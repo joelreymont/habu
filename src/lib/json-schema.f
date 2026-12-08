@@ -58,6 +58,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/adt/option.f
+require src/lib/adt/nullable.f
 require src/lib/arena.f
 require src/lib/reason.f
 require src/lib/json.f
@@ -92,7 +93,7 @@ private
 ENUM extras open closed ruled ;ENUM
 
 STRUCTURE entry DERIVE addr
-   FIELD next ^entry
+   FIELD next nullable<entry>
    FIELD name str
 ;STRUCTURE
 
@@ -117,24 +118,24 @@ STRUCTURE node DERIVE addr
    FIELD dated bool
    FIELD pattern REGEX:regex
    FIELD pattern-text str
-   FIELD properties ^property
+   FIELD properties nullable<property>
    FIELD property-map ^n
-   FIELD required ^entry
+   FIELD required nullable<entry>
    FIELD required-map ^n
    FIELD extras extras
    FIELD additional ^node
-   FIELD items ^node
+   FIELD items nullable<node>
    FIELD unique bool
-   FIELD any-of ^branch
-   FIELD one-of ^branch
+   FIELD any-of nullable<branch>
+   FIELD one-of nullable<branch>
 ;STRUCTURE
 STRUCTURE property DERIVE addr
-   FIELD next ^property
+   FIELD next nullable<property>
    FIELD name str
    FIELD node ^node
 ;STRUCTURE
 STRUCTURE branch DERIVE addr
-   FIELD next ^branch
+   FIELD next nullable<branch>
    FIELD node ^node
 ;STRUCTURE
 ;MUTUAL
@@ -160,17 +161,17 @@ STRUCTURE build DERIVE addr
    FIELD arena ^ARENA:arena
    FIELD scratch ^ARENA:arena
    FIELD root ^node
-   FIELD top ^level
+   FIELD top nullable<level>
    FIELD skip n
    FIELD asserts bool               \ whether format is asserted
 ;STRUCTURE
 STRUCTURE level DERIVE addr
    FIELD build ^build
-   FIELD outer ^level
+   FIELD outer nullable<level>
    FIELD node ^node
-   FIELD property-tail ^^property
-   FIELD entry-tail ^^entry
-   FIELD branch-tail ^^branch
+   FIELD property-tail ^nullable<property>
+   FIELD entry-tail ^nullable<entry>
+   FIELD branch-tail ^nullable<branch>
    FIELD phase reading
    FIELD names str
    FIELD base n
@@ -185,6 +186,9 @@ ARENA BRANCHES branch
 ARENA ENTRIES entry
 ARENA BUILDS build
 ARENA LEVELS level
+
+: SOME? ( nullable<a> -- bool )
+   MATCH nullable none OF false ENDOF some OF drop true ENDOF ;MATCH ;
 
 \ ---- rejections ------------------------------------------------------------
 
@@ -428,7 +432,7 @@ $73 constant SCALARS
    nd NODE-PROPERTIES lv LEVEL-PROPERTY-TAIL !
    nd NODE-REQUIRED lv LEVEL-ENTRY-TAIL !  READING-KEYWORDS lv LEVEL-PHASE !
    list lv LEVEL-NAMES !  base lv LEVEL-BASE !
-   lv b BUILD-TOP !
+   lv NULLABLE:SOME b BUILD-TOP !
    nd ;
 
 : SUB ( ^build -- ^node ) KEYWORDS$ 1 OPEN ;
@@ -453,7 +457,8 @@ CAST: >PROPERTY ( n -- ^property )
    v mp @ ns MAP:SET ;
 
 : APPEND-PROPERTY ( ^property ^level -- ) {: p:^ lv:^ :}
-   p lv LEVEL-PROPERTY-TAIL @ !  p PROPERTY-NEXT lv LEVEL-PROPERTY-TAIL ! ;
+   p NULLABLE:SOME lv LEVEL-PROPERTY-TAIL @ !
+   p PROPERTY-NEXT lv LEVEL-PROPERTY-TAIL ! ;
 
 \ The `{` of the schema of the member named last; its level is pushed.
 : OPEN-MEMBER ( ^level -- ) {: lv:^ :}
@@ -463,11 +468,12 @@ CAST: >PROPERTY ( n -- ^property )
    b BUILD-ARENA @ PROPERTIES-NEW {: p:^ :}
    lv LEVEL-NAME @ p PROPERTY-NAME !  child p PROPERTY-NODE !
    p lv APPEND-PROPERTY
-   p NULL-PTR -  lv LEVEL-NAME @
+   p PTR>N  lv LEVEL-NAME @
    lv LEVEL-NODE @ NODE-PROPERTY-MAP  b BUILD-ARENA @ NAME-PUT ;
 
 : APPEND-ENTRY ( ^entry ^level -- ) {: en:^ lv:^ :}
-   en lv LEVEL-ENTRY-TAIL @ !  en ENTRY-NEXT lv LEVEL-ENTRY-TAIL ! ;
+   en NULLABLE:SOME lv LEVEL-ENTRY-TAIL @ !
+   en ENTRY-NEXT lv LEVEL-ENTRY-TAIL ! ;
 
 : REQUIRED-EXPECTED$ ( -- str )
    s" `required` as an array of property names" ;
@@ -540,7 +546,8 @@ CAST: >PROPERTY ( n -- ^property )
    endcase ;
 
 : APPEND-BRANCH ( ^branch ^level -- ) {: br:^ lv:^ :}
-   br lv LEVEL-BRANCH-TAIL @ !  br BRANCH-NEXT lv LEVEL-BRANCH-TAIL ! ;
+   br NULLABLE:SOME lv LEVEL-BRANCH-TAIL @ !
+   br BRANCH-NEXT lv LEVEL-BRANCH-TAIL ! ;
 
 \ The `{` of an alternative; its level is pushed and its branch appended.
 : OPEN-BRANCH ( ^level -- ) {: lv:^ :}
@@ -562,7 +569,7 @@ CAST: >PROPERTY ( n -- ^property )
    16 = if s" an `anyOf` element as a schema object" exit then
    s" a `oneOf` element as a schema object" ;
 
-: CHOICE-LIST ( ^level -- ^^branch ) {: lv:^ :}
+: CHOICE-LIST ( ^level -- ^nullable<branch> ) {: lv:^ :}
    lv LEVEL-NODE @ {: nd:^ :}
    lv LEVEL-KEYWORD @ 16 = if nd NODE-ANY-OF exit then
    nd NODE-ONE-OF ;
@@ -573,7 +580,7 @@ CAST: >PROPERTY ( n -- ^property )
 
 \ At the choice array's `]`, the whole array.
 : CLOSE-CHOICE ( JSON:value ^level -- ) {: v lv:^ :}
-   lv CHOICE-LIST @ NULL-PTR = if
+   lv CHOICE-LIST @ SOME? 0= if
       v lv LEVEL-KEYWORD @ CHOICE-EXPECTED$ CHOICE-FIX$ REJECT
    then
    READING-KEYWORDS lv LEVEL-PHASE ! ;
@@ -597,12 +604,17 @@ CAST: >PROPERTY ( n -- ^property )
    idx 18 < if v idx CHOICE-EXPECTED$ CHOICE-FIX$ REJECT then
    idx 26 = if v lv FORMAT-RULE then ;
 
-\ Whether the node's items state scalar types only.
-: SCALAR-ITEMS? ( ^node -- bool )
-   NODE-ITEMS @ dup NULL-PTR = if drop false exit then
-   NODE-TYPES @ {: t:n :}
+\ Whether the type bits name scalar types only.
+: SCALARS? ( n -- bool ) {: t:n :}
    t 0= if false exit then
    t SCALARS invert and 0= ;
+
+\ Whether the node's items state scalar types only.
+: SCALAR-ITEMS? ( ^node -- bool )
+   NODE-ITEMS @ MATCH nullable
+      none OF false ENDOF
+      some OF NODE-TYPES @ SCALARS? ENDOF
+   ;MATCH ;
 
 \ At the schema's `}`, the whole schema: uniqueItems true needs items of
 \ scalar types.
@@ -628,7 +640,7 @@ CAST: >PROPERTY ( n -- ^property )
    idx 10 = if
       child nd NODE-ADDITIONAL !  EXTRAS-RULED nd NODE-EXTRAS ! exit
    then
-   child nd NODE-ITEMS ! ;
+   child NULLABLE:SOME nd NODE-ITEMS ! ;
 
 : OPEN-VALUE-ARRAY ( ^level -- ) {: lv:^ :}
    lv LEVEL-KEYWORD @ {: idx:n :}
@@ -637,8 +649,7 @@ CAST: >PROPERTY ( n -- ^property )
 
 \ A `{` comes only after a name or in an array: never in the keywords or
 \ properties phase.
-: OPENED-OBJECT ( ^build -- ) {: b:^ :}
-   b BUILD-TOP @ {: lv:^ :}
+: OPENED-OBJECT ( ^level -- ) {: lv:^ :}
    lv LEVEL-PHASE @ MATCH reading
       keywords OF ENDOF
       value OF lv OPEN-VALUE-OBJECT ENDOF
@@ -647,8 +658,8 @@ CAST: >PROPERTY ( n -- ^property )
       choice OF lv OPEN-BRANCH ENDOF
    ;MATCH ;
 
-: OPENED-ARRAY ( ^build -- ) {: b:^ :}
-   b BUILD-TOP @ {: lv:^ :}
+: OPENED-ARRAY ( ^level -- ) {: lv:^ :}
+   lv LEVEL-BUILD @ {: b:^ :}
    lv LEVEL-PHASE @ MATCH reading
       keywords OF ENDOF
       value OF lv OPEN-VALUE-ARRAY ENDOF
@@ -675,8 +686,7 @@ CAST: >PROPERTY ( n -- ^property )
    READING-MEMBER lv LEVEL-PHASE ! ;
 
 \ Names come only in the keywords and properties phases.
-: NAMED ( JSON:value ^build -- ) {: v b:^ :}
-   b BUILD-TOP @ {: lv:^ :}
+: NAMED ( JSON:value ^level -- ) {: v lv:^ :}
    lv LEVEL-PHASE @ MATCH reading
       keywords OF v lv KEYWORD-NAME ENDOF
       value OF ENDOF
@@ -706,8 +716,7 @@ CAST: >PROPERTY ( n -- ^property )
    lv LEVEL-OUTER @ lv LEVEL-BUILD @ BUILD-TOP ! ;
 
 \ A close never ends a value or a member's schema before it began.
-: CLOSED ( JSON:value ^build -- ) {: v b:^ :}
-   b BUILD-TOP @ {: lv:^ :}
+: CLOSED ( JSON:value ^level -- ) {: v lv:^ :}
    lv LEVEL-PHASE @ MATCH reading
       keywords OF v lv POP ENDOF
       value OF ENDOF
@@ -716,34 +725,40 @@ CAST: >PROPERTY ( n -- ^property )
       choice OF v lv CLOSE-CHOICE ENDOF
    ;MATCH ;
 
-: SKIPPED ( JSON:value ^build -- ) {: v b:^ :}
+: SKIPPED ( JSON:value ^level -- ) {: v lv:^ :}
+   lv LEVEL-BUILD @ {: b:^ :}
    -1 b BUILD-SKIP +!
-   b BUILD-SKIP @ 0= if v b BUILD-TOP @ WHOLE then ;
+   b BUILD-SKIP @ 0= if v lv WHOLE then ;
 
-: SKIP-STEP ( JSON:event ^build -- ) {: e b:^ :}
+: SKIP-STEP ( JSON:event ^level -- ) {: e lv:^ :}
+   lv LEVEL-BUILD @ {: b:^ :}
    e MATCH JSON:event
       open-object OF 1 b BUILD-SKIP +! ENDOF
       open-array OF 1 b BUILD-SKIP +! ENDOF
       name OF DROP-VALUE ENDOF
       scalar OF DROP-VALUE ENDOF
-      close OF b SKIPPED ENDOF
+      close OF lv SKIPPED ENDOF
+   ;MATCH ;
+
+\ One event at the innermost open level.
+: EVENT ( JSON:event ^level -- ) {: e lv:^ :}
+   lv LEVEL-BUILD @ BUILD-SKIP @ 0<> if e lv SKIP-STEP exit then
+   e MATCH JSON:event
+      open-object OF lv OPENED-OBJECT ENDOF
+      open-array OF lv OPENED-ARRAY ENDOF
+      name OF lv NAMED ENDOF
+      scalar OF lv WHOLE ENDOF
+      close OF lv CLOSED ENDOF
    ;MATCH ;
 
 \ Takes one event of the walk; false once the root's `}` is read. The root
 \ is an object, so the first event opens it.
 : STEP ( JSON:event ^build -- bool ) {: e b:^ :}
-   b BUILD-TOP @ NULL-PTR = if
-      b ROOT-KEYWORDS$ 0 OPEN b BUILD-ROOT !  true exit
-   then
-   b BUILD-SKIP @ 0<> if e b SKIP-STEP true exit then
-   e MATCH JSON:event
-      open-object OF b OPENED-OBJECT ENDOF
-      open-array OF b OPENED-ARRAY ENDOF
-      name OF b NAMED ENDOF
-      scalar OF b BUILD-TOP @ WHOLE ENDOF
-      close OF b CLOSED ENDOF
+   b BUILD-TOP @ MATCH nullable
+      none OF b ROOT-KEYWORDS$ 0 OPEN b BUILD-ROOT ! ENDOF
+      some OF {: lv:^ :} e lv EVENT ENDOF
    ;MATCH
-   b BUILD-TOP @ NULL-PTR <> ;
+   b BUILD-TOP @ SOME? ;
 
 \ s is the scratch arena.
 : READ-ROOT ( JSON:value bool ^ARENA:arena ^ARENA:arena -- schema )
@@ -774,34 +789,33 @@ ENUM judging value members member elements element pass skip mistyped
 MUTUAL walk lane piece place
 STRUCTURE walk DERIVE addr
    FIELD scratch ^ARENA:arena
-   FIELD lanes ^lane
-   FIELD last ^lane
-   FIELD spare ^place
-   FIELD idle ^lane
+   FIELD lanes nullable<lane>
+   FIELD last nullable<lane>
+   FIELD spare nullable<place>
+   FIELD idle nullable<lane>
 ;STRUCTURE
 STRUCTURE lane DERIVE addr
    FIELD walk ^walk
-   FIELD top ^place
+   FIELD top nullable<place>
    FIELD verdict bool
    FIELD first ^piece
    FIELD last ^piece
    FIELD before n
-   FIELD next ^lane
-   FIELD prev ^lane
-   FIELD sibling ^lane
+   FIELD next nullable<lane>
+   FIELD prev nullable<lane>
+   FIELD sibling nullable<lane>
 ;STRUCTURE
 STRUCTURE piece DERIVE addr
-   FIELD next ^piece
-   FIELD prev ^piece
+   FIELD next nullable<piece>
+   FIELD prev nullable<piece>
    FIELD text ^VEC:vector<u8>
    FIELD lane ^lane
 ;STRUCTURE
 STRUCTURE place DERIVE addr
    FIELD walk ^walk
    FIELD lane ^lane
-   FIELD outer ^place
-   FIELD inner ^place
-   FIELD rooted bool
+   FIELD outer nullable<place>
+   FIELD inner nullable<place>
    FIELD name str
    FIELD index n
    FIELD node ^node
@@ -814,8 +828,8 @@ STRUCTURE place DERIVE addr
    FIELD count n
    FIELD depth n
    FIELD marks ^u8
-   FIELD any-of ^lane
-   FIELD one-of ^lane
+   FIELD any-of nullable<lane>
+   FIELD one-of nullable<lane>
 ;STRUCTURE
 ;MUTUAL
 
@@ -832,23 +846,36 @@ ARENA PLACES place
 
 : MARK ( ^place -- n ) PLACE-LANE @ LANE-SIZE ;
 
+\ The lane first of the idle lanes.
+: IDLE ( ^lane -- ) {: ln:^ :}
+   ln LANE-WALK @ {: w:^ :}
+   w WALK-IDLE @ ln LANE-NEXT !  ln NULLABLE:SOME w WALK-IDLE ! ;
+
 \ A piece cut from another lane idles its own. Left set, its next leads
 \ EMPTY-LANE into a live lane, and its prev keeps UNLINK from idling the lane.
 : IDLE-PIECE ( ^piece -- ) {: p:^ :}
-   p PIECE-LANE @ {: ln:^ :}  ln LANE-WALK @ {: w:^ :}
-   NULL-PTR p PIECE-PREV !  NULL-PTR p PIECE-NEXT !
-   w WALK-IDLE @ ln LANE-NEXT !  ln w WALK-IDLE ! ;
+   NULLABLE:NONE p PIECE-PREV !  NULLABLE:NONE p PIECE-NEXT !
+   p PIECE-LANE @ IDLE ;
 
-: DROP-PIECE ( ^lane -- ) {: ln:^ :}
-   ln LANE-LAST @ {: q:^ :}  q PIECE-PREV @ {: p:^ :}
-   p ln LANE-LAST !  NULL-PTR p PIECE-NEXT !
+: CUT-PIECE ( ^piece ^piece ^lane -- ) {: p:^ q:^ ln:^ :}
+   p ln LANE-LAST !  NULLABLE:NONE p PIECE-NEXT !
    p PIECE-TEXT @ VEC:COUNT negate ln LANE-BEFORE +!
    q IDLE-PIECE ;
+
+\ The lane's last piece dropped when the text before it is longer than k
+\ bytes; false when none is.
+: DROP-PIECE ( n ^lane -- bool ) {: k:n ln:^ :}
+   ln LANE-BEFORE @ k <= if false exit then
+   ln LANE-LAST @ {: q:^ :}
+   q PIECE-PREV @ MATCH nullable
+      none OF false ENDOF
+      some OF q ln CUT-PIECE true ENDOF
+   ;MATCH ;
 
 \ The text cut to its first n bytes.
 : BACK ( n ^place -- ) {: k:n pl:^ :}
    pl PLACE-LANE @ {: ln:^ :}
-   begin k ln LANE-BEFORE @ < while ln DROP-PIECE repeat
+   begin k ln DROP-PIECE 0= until
    pl OUT  k ln LANE-BEFORE @ - VEC:RESIZE ;
 
 \ The lane's text after the place's lane's, its pieces moved.
@@ -856,14 +883,18 @@ ARENA PLACES place
    pl PLACE-LANE @ {: to:^ :}
    to LANE-LAST @ {: p:^ :}  ln LANE-FIRST @ {: q:^ :}
    to LANE-SIZE ln LANE-BEFORE @ + to LANE-BEFORE !
-   q p PIECE-NEXT !  p q PIECE-PREV !
+   q NULLABLE:SOME p PIECE-NEXT !  p NULLABLE:SOME q PIECE-PREV !
    ln LANE-LAST @ to LANE-LAST ! ;
 
 \ The lane last of the live lanes.
 : LINK ( ^lane ^walk -- ) {: ln:^ w:^ :}
-   w WALK-LAST @ {: up:^ :}  up ln LANE-PREV !  NULL-PTR ln LANE-NEXT !
-   up NULL-PTR = if ln w WALK-LANES ! else ln up LANE-NEXT ! then
-   ln w WALK-LAST ! ;
+   w WALK-LAST @ {: up :}  ln NULLABLE:SOME {: it :}
+   up ln LANE-PREV !  NULLABLE:NONE ln LANE-NEXT !
+   up MATCH nullable
+      none OF it w WALK-LANES ! ENDOF
+      some OF it swap LANE-NEXT ! ENDOF
+   ;MATCH
+   it w WALK-LAST ! ;
 
 \ A lane whose text goes on in the vector, last of the live lanes.
 : NEW-LANE ( ^VEC:vector<u8> ^walk -- ^lane ) {: v:^ w:^ :}
@@ -874,69 +905,94 @@ ARENA PLACES place
    ln w LINK  ln ;
 
 \ The lane's text and places emptied, its first piece kept.
+: IDLE-NEXT ( nullable<piece> -- nullable<piece> bool )
+   dup MATCH nullable
+      none OF false ENDOF
+      some OF nip dup PIECE-NEXT @ swap IDLE-PIECE true ENDOF
+   ;MATCH ;
+
 : EMPTY-LANE ( ^lane -- ) {: ln:^ :}
    ln LANE-FIRST @ {: p:^ :}
-   p PIECE-NEXT @ begin dup NULL-PTR <> while
-      dup PIECE-NEXT @ swap IDLE-PIECE
-   repeat drop
-   p PIECE-TEXT @ 0 VEC:RESIZE  NULL-PTR p PIECE-NEXT !
+   p PIECE-NEXT @ begin IDLE-NEXT 0= until drop
+   p PIECE-TEXT @ 0 VEC:RESIZE  NULLABLE:NONE p PIECE-NEXT !
    p ln LANE-LAST !  0 ln LANE-BEFORE !  false ln LANE-VERDICT !
-   NULL-PTR ln LANE-TOP !  NULL-PTR ln LANE-SIBLING ! ;
+   NULLABLE:NONE ln LANE-TOP !  NULLABLE:NONE ln LANE-SIBLING ! ;
+
+: REUSE-LANE ( ^lane ^walk -- ^lane ) {: ln:^ w:^ :}
+   ln LANE-NEXT @ w WALK-IDLE !
+   ln EMPTY-LANE  ln w LINK  ln ;
 
 \ An idle lane emptied, else a new one; last of the live lanes.
 : SPARE-LANE ( ^walk -- ^lane ) {: w:^ :}
-   w WALK-IDLE @ {: ln:^ :}
-   ln NULL-PTR = if
-      w WALK-SCRATCH @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW
-      w NEW-LANE exit
-   then
-   ln LANE-NEXT @ w WALK-IDLE !
-   ln EMPTY-LANE  ln w LINK  ln ;
+   w WALK-IDLE @ MATCH nullable
+      none OF
+         w WALK-SCRATCH @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW
+         w NEW-LANE
+      ENDOF
+      some OF w REUSE-LANE ENDOF
+   ;MATCH ;
 
 \ The lane leaves the live lanes, idle unless ADD-LANE moved its text. Only a
 \ step pops a place that opened lanes, so FEED's walk by next meets no idle one.
 : UNLINK ( ^lane -- ) {: ln:^ :}
    ln LANE-WALK @ {: w:^ :}
-   ln LANE-PREV @ {: up:^ :}  ln LANE-NEXT @ {: dn:^ :}
-   up NULL-PTR = if dn w WALK-LANES ! else dn up LANE-NEXT ! then
-   dn NULL-PTR = if up w WALK-LAST ! else up dn LANE-PREV ! then
-   ln LANE-FIRST @ PIECE-PREV @ NULL-PTR <> if exit then
-   w WALK-IDLE @ ln LANE-NEXT !  ln w WALK-IDLE ! ;
+   ln LANE-PREV @ {: up :}  ln LANE-NEXT @ {: dn :}
+   up MATCH nullable
+      none OF dn w WALK-LANES ! ENDOF
+      some OF dn swap LANE-NEXT ! ENDOF
+   ;MATCH
+   dn MATCH nullable
+      none OF up w WALK-LAST ! ENDOF
+      some OF up swap LANE-PREV ! ENDOF
+   ;MATCH
+   ln LANE-FIRST @ PIECE-PREV @ SOME? if exit then
+   ln IDLE ;
+
+: UNLINK-NEXT ( nullable<lane> -- nullable<lane> bool )
+   dup MATCH nullable
+      none OF false ENDOF
+      some OF nip dup UNLINK LANE-SIBLING @ true ENDOF
+   ;MATCH ;
 
 \ The lanes from ln on, chained by sibling, leave the live lanes.
-: UNLINK-ALL ( ^lane -- )
-   begin dup NULL-PTR <> while dup UNLINK LANE-SIBLING @ repeat drop ;
+: UNLINK-ALL ( nullable<lane> -- ) begin UNLINK-NEXT 0= until drop ;
 
 : SPARE-PLACE ( ^walk -- ^place ) {: w:^ :}
-   w WALK-SPARE @ {: pl:^ :}
-   pl NULL-PTR = if w WALK-SCRATCH @ PLACES-NEW exit then
-   pl PLACE-OUTER @ w WALK-SPARE !  pl ;
+   w WALK-SPARE @ MATCH nullable
+      none OF w WALK-SCRATCH @ PLACES-NEW ENDOF
+      some OF dup PLACE-OUTER @ w WALK-SPARE ! ENDOF
+   ;MATCH ;
 
 \ A place for the value whose first event comes next, judged against nd,
-\ pushed on the lane; rooted at the lane's bottom.
+\ pushed on the lane.
 : OPEN-PLACE ( ^node ^lane -- ^place ) {: nd:^ ln:^ :}
    ln LANE-WALK @ {: w:^ :}
    w SPARE-PLACE {: pl:^ :}
-   ln LANE-TOP @ {: up:^ :}
+   ln LANE-TOP @ {: up :}
    w pl PLACE-WALK !  ln pl PLACE-LANE !
-   up pl PLACE-OUTER !  NULL-PTR pl PLACE-INNER !
-   up NULL-PTR = pl PLACE-ROOTED !
+   up pl PLACE-OUTER !  NULLABLE:NONE pl PLACE-INNER !
    s" " pl PLACE-NAME !  -1 pl PLACE-INDEX !
    nd pl PLACE-NODE !  JUDGING-VALUE pl PLACE-PHASE !
    pl MARK pl PLACE-MARK !  0 pl PLACE-COUNT !  0 pl PLACE-DEPTH !
-   NULL-PTR pl PLACE-ANY-OF !  NULL-PTR pl PLACE-ONE-OF !
-   up NULL-PTR <> if pl up PLACE-INNER ! then
-   pl ln LANE-TOP !  pl ;
+   NULLABLE:NONE pl PLACE-ANY-OF !  NULLABLE:NONE pl PLACE-ONE-OF !
+   pl NULLABLE:SOME {: it :}
+   up MATCH nullable
+      none OF ENDOF
+      some OF it swap PLACE-INNER ! ENDOF
+   ;MATCH
+   it ln LANE-TOP !  pl ;
 
-\ The top place popped; the lanes it opened end with it.
-: POP-PLACE ( ^lane -- ) {: ln:^ :}
-   ln LANE-TOP @ {: pl:^ :}
+\ The place, its lane's top, popped; the lanes it opened end with it.
+: POP-PLACE ( ^place -- ) {: pl:^ :}
    pl PLACE-ANY-OF @ UNLINK-ALL  pl PLACE-ONE-OF @ UNLINK-ALL
-   pl PLACE-OUTER @ {: up:^ :}
-   up ln LANE-TOP !
-   up NULL-PTR <> if NULL-PTR up PLACE-INNER ! then
+   pl PLACE-OUTER @ {: up :}
+   up pl PLACE-LANE @ LANE-TOP !
+   up MATCH nullable
+      none OF ENDOF
+      some OF NULLABLE:NONE swap PLACE-INNER ! ENDOF
+   ;MATCH
    pl PLACE-WALK @ {: w:^ :}
-   w WALK-SPARE @ pl PLACE-OUTER !  pl w WALK-SPARE ! ;
+   w WALK-SPARE @ pl PLACE-OUTER !  pl NULLABLE:SOME w WALK-SPARE ! ;
 
 \ The place's verdict; its next step pops it.
 : DECIDE ( bool ^place -- ) {: ok:bool pl:^ :}
@@ -979,14 +1035,28 @@ ARENA PLACES place
    idx 0 >= if idx pl SAY-INDEX exit then
    s" ." pl ADD  pl PLACE-NAME @ pl ADD-CUT ;
 
-\ `.name` for each member and `[i]` for each element from the rooted place
-\ down to this one.
+\ The lane's bottom place, under which the place stands.
+: BOTTOM ( ^place -- ^place )
+   begin
+      dup PLACE-OUTER @ MATCH nullable
+         none OF true ENDOF
+         some OF nip false ENDOF
+      ;MATCH
+   until ;
+
+\ The place inside up, its step said and its path's end marked; pl when
+\ there is none.
+: STEP-IN ( ^place ^place -- ^place ) {: up:^ pl:^ :}
+   up PLACE-INNER @ MATCH nullable
+      none OF pl ENDOF
+      some OF dup SAY-STEP  dup MARK over PLACE-PATH-END ! ENDOF
+   ;MATCH ;
+
+\ `.name` for each member and `[i]` for each element from the lane's bottom
+\ place down to this one.
 : PATH ( ^place -- ) {: pl:^ :}
-   pl begin dup PLACE-ROOTED @ 0= while PLACE-OUTER @ repeat
-   dup MARK over PLACE-PATH-END !
-   begin dup pl <> while
-      PLACE-INNER @ dup SAY-STEP  dup MARK over PLACE-PATH-END !
-   repeat drop ;
+   pl BOTTOM  dup MARK over PLACE-PATH-END !
+   begin dup pl <> while pl STEP-IN repeat drop ;
 
 : EXPECTED ( ^place -- ) {: pl:^ :}
    pl PATH  s" : expected " pl ADD ;
@@ -1043,15 +1113,37 @@ $40 constant INTEGER-BIT
    then
    s" send a whole number" ;
 
+\ The text before a listed name, given the name after it: `, ` when there
+\ is one, else ` and `.
+: JOINER ( nullable<a> -- str ) SOME? if s" , " else s"  and " then ;
+
+\ The entry's name quoted, and the joiner when another follows; the next.
+: SAY-ENTRY ( nullable<entry> ^place -- nullable<entry> bool )
+   {: nx pl:^ :}
+   nx MATCH nullable
+      none OF nx false ENDOF
+      some OF {: en:^ :}
+         en ENTRY-NAME @ pl QUOTE  en ENTRY-NEXT @ {: up :}
+         up MATCH nullable
+            none OF ENDOF
+            some OF ENTRY-NEXT @ JOINER pl ADD ENDOF
+         ;MATCH
+         up true
+      ENDOF
+   ;MATCH ;
+
 \ The quoted names the node requires, in the schema's order: `a`, `b` and `c`.
 : SAY-REQUIRED ( ^node ^place -- ) {: nd:^ pl:^ :}
-   nd NODE-REQUIRED @ begin dup NULL-PTR <> while
-      dup ENTRY-NAME @ pl QUOTE
-      ENTRY-NEXT @ dup NULL-PTR <> if
-         dup ENTRY-NEXT @ NULL-PTR = if s"  and " else s" , " then
-         pl ADD
-      then
-   repeat drop ;
+   nd NODE-REQUIRED @ begin pl SAY-ENTRY 0= until drop ;
+
+\ The fix for an object without the members the node requires.
+: SEND-MEMBERS ( ^node ^place -- ) {: nd:^ pl:^ :}
+   s" ; send an object with member" pl ADD
+   nd NODE-REQUIRED @ MATCH nullable
+      none OF ENDOF
+      some OF ENTRY-NEXT @ SOME? if s" s" pl ADD then ENDOF
+   ;MATCH
+   s"  " pl ADD  nd pl SAY-REQUIRED ;
 
 \ The fix for a value not of the node's type; a node whose one type is
 \ `object` and which requires names says the members to send.
@@ -1060,11 +1152,8 @@ $40 constant INTEGER-BIT
    pl PLACE-KIND @ NUMBER-BIT and 0<> t INTEGER-BIT and 0<> and if
       pl WHOLE-FIX$ pl FIX exit
    then
-   nd NODE-REQUIRED @ {: en:^ :}
-   t OBJECT-BIT = en NULL-PTR <> and if
-      s" ; send an object with member" pl ADD
-      en ENTRY-NEXT @ NULL-PTR <> if s" s" pl ADD then
-      s"  " pl ADD  nd pl SAY-REQUIRED exit
+   t OBJECT-BIT = nd NODE-REQUIRED @ SOME? and if
+      nd pl SEND-MEMBERS exit
    then
    t dup 1- and 0= if s" send a value of that type" pl FIX exit then
    s" send a value of one of those types" pl FIX ;
@@ -1183,33 +1272,48 @@ $40 constant INTEGER-BIT
 
 \ ---- objects ---------------------------------------------------------------
 
+\ The property's name quoted, and the joiner when another follows; the
+\ next.
+: SAY-PROPERTY ( nullable<property> ^place -- nullable<property> bool )
+   {: nx pl:^ :}
+   nx MATCH nullable
+      none OF nx false ENDOF
+      some OF {: p:^ :}
+         p PROPERTY-NAME @ pl QUOTE  p PROPERTY-NEXT @ {: up :}
+         up MATCH nullable
+            none OF ENDOF
+            some OF PROPERTY-NEXT @ JOINER pl ADD ENDOF
+         ;MATCH
+         up true
+      ENDOF
+   ;MATCH ;
+
 \ The quoted names of the properties from p on: `a`, `b` and `c`.
 : SAY-NAMES ( ^property ^place -- ) {: p:^ pl:^ :}
-   p begin dup NULL-PTR <> while
-      dup PROPERTY-NAME @ pl QUOTE
-      PROPERTY-NEXT @ dup NULL-PTR <> if
-         dup PROPERTY-NEXT @ NULL-PTR = if s"  and " else s" , " then
-         pl ADD
-      then
-   repeat drop ;
+   p NULLABLE:SOME begin pl SAY-PROPERTY 0= until drop ;
+
+: FOUND-NAME ( str ^place -- ) {: ns:str pl:^ :}
+   s" , found " pl ADD  ns pl QUOTE ;
+
+\ The member named ns where only the properties from p on are taken.
+: NOT-NAMED ( ^property str ^place -- ) {: p:^ ns:str pl:^ :}
+   p PROPERTY-NEXT @ SOME? {: many:bool :}
+   s" only the member" pl ADD  many if s" s" pl ADD then
+   s"  " pl ADD  p pl SAY-NAMES  ns pl FOUND-NAME
+   many if s" rename it to one of those or remove it" pl FIX exit then
+   s" ; rename it to " pl ADD  p PROPERTY-NAME @ pl QUOTE
+   s"  or remove it" pl ADD ;
 
 \ The member named ns that additionalProperties false rejects in the object
 \ at pl.
 : EXTRA ( str ^node ^place -- ) {: ns:str nd:^ pl:^ :}
-   nd NODE-PROPERTIES @ {: p:^ :}
    pl EXPECTED
-   p NULL-PTR = if s" no members" else s" only the member" then pl ADD
-   p NULL-PTR <> if
-      p PROPERTY-NEXT @ NULL-PTR <> if s" s" pl ADD then
-      s"  " pl ADD  p pl SAY-NAMES
-   then
-   s" , found " pl ADD  ns pl QUOTE
-   p NULL-PTR = if s" remove it" pl FIX exit then
-   p PROPERTY-NEXT @ NULL-PTR <> if
-      s" rename it to one of those or remove it" pl FIX exit
-   then
-   s" ; rename it to " pl ADD  p PROPERTY-NAME @ pl QUOTE
-   s"  or remove it" pl ADD ;
+   nd NODE-PROPERTIES @ MATCH nullable
+      none OF
+         s" no members" pl ADD  ns pl FOUND-NAME  s" remove it" pl FIX
+      ENDOF
+      some OF ns pl NOT-NAMED ENDOF
+   ;MATCH ;
 
 : ABSENT ( ^entry ^place -- ) {: en:^ pl:^ :}
    pl EXPECTED  s" a member " pl ADD  en ENTRY-NAME @ pl QUOTE
@@ -1235,14 +1339,23 @@ $40 constant INTEGER-BIT
       some OF pl PLACE-MARKS @ swap + 1 swap c! ENDOF
    ;MATCH ;
 
-\ The first required name no member held, else NULL-PTR.
-: UNREAD-REQUIRED ( ^place -- ^entry ) {: pl:^ :}
+\ nx and false when it is none or its name, required name idx, is not
+\ marked; else the next entry, idx + 1 and true.
+: UNREAD-STEP ( nullable<entry> n ^u8 -- nullable<entry> n bool )
+   {: nx idx:n marks:^ :}
+   nx MATCH nullable
+      none OF nx idx false ENDOF
+      some OF {: en:^ :}
+         marks idx + c@ 0= if nx idx false
+         else en ENTRY-NEXT @ idx 1+ true then
+      ENDOF
+   ;MATCH ;
+
+\ The first required name no member held, if any.
+: UNREAD-REQUIRED ( ^place -- nullable<entry> ) {: pl:^ :}
    pl PLACE-MARKS @ {: marks:^ :}
    pl PLACE-NODE @ NODE-REQUIRED @ 0
-   begin over NULL-PTR <> while
-      marks over + c@ 0= if drop exit then
-      1+ swap ENTRY-NEXT @ swap
-   repeat drop ;
+   begin marks UNREAD-STEP 0= until drop ;
 
 \ A violation is written: the place reads past its container's events to
 \ its close.
@@ -1254,35 +1367,47 @@ $40 constant INTEGER-BIT
    nd pl PLACE-LANE @ OPEN-PLACE {: kid:^ :}
    ns kid PLACE-NAME ! ;
 
-: FIND-PROPERTY ( str ^node -- ^property ) {: ns:str nd:^ :}
+: FIND-PROPERTY ( str ^node -- nullable<property> ) {: ns:str nd:^ :}
    ns nd NODE-PROPERTY-MAP @ NAME-GET
    MATCH option
-      none OF NULL-PTR ENDOF
-      some OF >PROPERTY ENDOF
+      none OF NULLABLE:NONE ENDOF
+      some OF >PROPERTY NULLABLE:SOME ENDOF
    ;MATCH ;
 
-\ A member's name: its value is pushed against its property's or
-\ additionalProperties' schema, read past, or rejected.
-: KEY-STEP ( JSON:value ^place -- ) {: v pl:^ :}
+\ A member no property names: read past, rejected, or pushed against
+\ additionalProperties' schema.
+: EXTRA-STEP ( str ^place -- ) {: ns:str pl:^ :}
    pl PLACE-NODE @ {: nd:^ :}
-   v pl DECODE {: ns:str :}
-   ns nd FIND-PROPERTY {: p:^ :}
-   ns pl MARK-REQUIRED
-   p NULL-PTR <> if p PROPERTY-NODE @ ns pl PUSH-MEMBER exit then
    nd NODE-EXTRAS @ MATCH extras
       open OF JUDGING-PASS pl PLACE-PHASE ! ENDOF
       closed OF ns nd pl EXTRA  pl FAIL ENDOF
       ruled OF nd NODE-ADDITIONAL @ ns pl PUSH-MEMBER ENDOF
    ;MATCH ;
 
-\ At the `}`: the first required name unread, then maxProperties.
-: OBJECT-END ( ^place -- bool ) {: pl:^ :}
-   pl UNREAD-REQUIRED {: en:^ :}
-   en NULL-PTR <> if en pl ABSENT false exit then
+\ A member's name: its value is pushed against its property's or
+\ additionalProperties' schema, read past, or rejected.
+: KEY-STEP ( JSON:value ^place -- ) {: v pl:^ :}
+   v pl DECODE {: ns:str :}
+   ns pl PLACE-NODE @ FIND-PROPERTY {: p :}
+   ns pl MARK-REQUIRED
+   p MATCH nullable
+      none OF ns pl EXTRA-STEP ENDOF
+      some OF PROPERTY-NODE @ ns pl PUSH-MEMBER ENDOF
+   ;MATCH ;
+
+\ Whether the object keeps to maxProperties.
+: FEW-ENOUGH? ( ^place -- bool ) {: pl:^ :}
    pl PLACE-NODE @ NODE-MAX-PROPERTIES @ {: most:n :}
    pl PLACE-COUNT @ {: k:n :}
    most 0 >= k most > and if most k pl TOO-MANY false exit then
    true ;
+
+\ At the `}`: the first required name unread, then maxProperties.
+: OBJECT-END ( ^place -- bool ) {: pl:^ :}
+   pl UNREAD-REQUIRED MATCH nullable
+      none OF pl FEW-ENOUGH? ENDOF
+      some OF pl ABSENT false ENDOF
+   ;MATCH ;
 
 \ A member that fails fails its object.
 : MEMBER-DONE ( ^place -- ) {: pl:^ :}
@@ -1394,18 +1519,18 @@ ARENA TABLES table
       some OF drop false ENDOF
    ;MATCH ;
 
-\ Element idx rejected at a place pushed for it and popped.
-: HUGE-AT ( n ^table ^place -- ) {: idx:n tb:^ pl:^ :}
-   pl PLACE-LANE @ {: ln:^ :}
-   pl PLACE-NODE @ NODE-ITEMS @ ln OPEN-PLACE {: kid:^ :}
+\ Element idx rejected at a place pushed for it against items and popped.
+: HUGE-AT ( n ^table ^node ^place -- ) {: idx:n tb:^ items:^ pl:^ :}
+   items pl PLACE-LANE @ OPEN-PLACE {: kid:^ :}
    idx kid PLACE-INDEX !  idx tb ELEMENT$ kid PLACE-TEXT !
-   kid HUGE  ln POP-PLACE ;
+   kid HUGE  kid POP-PLACE ;
 
 \ The first number NUMBER-COMPARE cannot order, if any, rejected at its
 \ place.
-: ORDERABLE? ( n ^table ^place -- bool ) {: k:n tb:^ pl:^ :}
+: ORDERABLE? ( n ^table ^node ^place -- bool )
+   {: k:n tb:^ items:^ pl:^ :}
    k 0 ?do
-      i tb HUGE? if i tb pl HUGE-AT unloop false exit then
+      i tb HUGE? if i tb items pl HUGE-AT unloop false exit then
    loop true ;
 
 \ Whether the elements at positions p - 1 and p of order are equal and
@@ -1438,8 +1563,9 @@ ARENA TABLES table
 
 \ uniqueItems over the k recorded elements: sorted by kind, value and
 \ index, equal elements are neighbours.
-: DISTINCT? ( n ^table ^place -- bool ) {: k:n tb:^ pl:^ :}
-   k tb pl ORDERABLE? 0= if false exit then
+: DISTINCT? ( n ^table ^node ^place -- bool )
+   {: k:n tb:^ items:^ pl:^ :}
+   k tb items pl ORDERABLE? 0= if false exit then
    pl PLACE-WALK @ WALK-SCRATCH @ k cells 1 max ARENA:ALLOC drop
    CELL-VIEW {: order:^ :}
    k 0 ?do i order i cells + ! loop
@@ -1450,11 +1576,11 @@ ARENA TABLES table
 
 \ Each element of the array recorded; items took them all, so they are
 \ scalars.
-: UNIQUE? ( ^place -- bool ) {: pl:^ :}
+: UNIQUE? ( ^node ^place -- bool ) {: items:^ pl:^ :}
    pl PLACE-COUNT @ {: k:n :}
    pl TEXT$ k pl NEW-TABLE {: tb:^ :}
    tb 0 pl PLACE-VALUE @ [: RECORD ;] JSON:EACH drop drop
-   k tb pl DISTINCT? ;
+   k tb items pl DISTINCT? ;
 
 \ k elements break the count lim, a most when most: the text after the path.
 : COUNT-SAYS ( n n bool ^place -- ) {: lim:n k:n most:bool pl:^ :}
@@ -1479,16 +1605,23 @@ ARENA TABLES table
 : ARRAY-END ( ^place -- bool ) {: pl:^ :}
    pl PLACE-NODE @ {: nd:^ :}
    pl PLACE-COUNT @ nd pl COUNT-OK? 0= if false exit then
-   nd NODE-UNIQUE @ nd NODE-ITEMS @ NULL-PTR <> and 0= if true exit then
-   pl UNIQUE? ;
+   nd NODE-UNIQUE @ 0= if true exit then
+   nd NODE-ITEMS @ MATCH nullable
+      none OF true ENDOF
+      some OF pl UNIQUE? ENDOF
+   ;MATCH ;
 
-\ The next element is pushed against items, or read past and counted.
-: START-ELEMENT ( ^place -- ) {: pl:^ :}
-   pl PLACE-NODE @ NODE-ITEMS @ {: items:^ :}
-   items NULL-PTR = if JUDGING-PASS pl PLACE-PHASE ! exit then
+: PUSH-ELEMENT ( ^node ^place -- ) {: items:^ pl:^ :}
    JUDGING-ELEMENT pl PLACE-PHASE !
    items pl PLACE-LANE @ OPEN-PLACE {: kid:^ :}
    pl PLACE-COUNT @ kid PLACE-INDEX ! ;
+
+\ The next element is pushed against items, or read past and counted.
+: START-ELEMENT ( ^place -- ) {: pl:^ :}
+   pl PLACE-NODE @ NODE-ITEMS @ MATCH nullable
+      none OF JUDGING-PASS pl PLACE-PHASE ! ENDOF
+      some OF pl PUSH-ELEMENT ENDOF
+   ;MATCH ;
 
 \ A failing element fails its array.
 : ELEMENT-DONE ( ^place -- ) {: pl:^ :}
@@ -1517,15 +1650,29 @@ ARENA TABLES table
    pl PLACE-WALK @ SPARE-LANE {: ln:^ :}
    br BRANCH-NODE @ ln OPEN-PLACE drop  ln ;
 
+\ The lane up's sibling a lane for the alternative nx, if any: that lane,
+\ the branch after nx and true; else up, nx and false.
+: SIBLING ( ^lane nullable<branch> ^place -- ^lane nullable<branch> bool )
+   {: up:^ nx pl:^ :}
+   nx MATCH nullable
+      none OF up nx false ENDOF
+      some OF {: br:^ :}
+         br pl ALTERNATIVE {: ln:^ :}
+         ln NULLABLE:SOME up LANE-SIBLING !
+         ln br BRANCH-NEXT @ true
+      ENDOF
+   ;MATCH ;
+
 \ A lane for each alternative from br on, chained by sibling.
-: ALTERNATIVES ( ^branch ^place -- ^lane ) {: br:^ pl:^ :}
-   br NULL-PTR = if NULL-PTR exit then
+: CHAIN ( ^branch ^place -- ^lane ) {: br:^ pl:^ :}
    br pl ALTERNATIVE {: head:^ :}
-   head br BRANCH-NEXT @
-   begin dup NULL-PTR <> while
-      swap over pl ALTERNATIVE tuck swap LANE-SIBLING !
-      swap BRANCH-NEXT @
-   repeat 2drop head ;
+   head br BRANCH-NEXT @ begin pl SIBLING 0= until 2drop head ;
+
+: ALTERNATIVES ( nullable<branch> ^place -- nullable<lane> ) {: br pl:^ :}
+   br MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF pl CHAIN NULLABLE:SOME ENDOF
+   ;MATCH ;
 
 \ At the value's first event, once its type holds: the lanes of its
 \ anyOf's and oneOf's alternatives, which take the event next.
@@ -1534,43 +1681,72 @@ ARENA TABLES table
    nd NODE-ANY-OF @ pl ALTERNATIVES pl PLACE-ANY-OF !
    nd NODE-ONE-OF @ pl ALTERNATIVES pl PLACE-ONE-OF ! ;
 
+\ k counted on when the lane nx passes; the next lane and true, or false
+\ after the last.
+: PASS-STEP ( n nullable<lane> -- n nullable<lane> bool ) {: k:n nx :}
+   nx MATCH nullable
+      none OF k nx false ENDOF
+      some OF {: ln:^ :}
+         ln LANE-VERDICT @ if k 1+ else k then  ln LANE-SIBLING @ true
+      ENDOF
+   ;MATCH ;
+
 \ The lanes from ln on whose verdict is true.
 : PASSING ( ^lane -- n )
-   0 swap begin dup NULL-PTR <> while
-      dup LANE-VERDICT @ if swap 1+ swap then  LANE-SIBLING @
-   repeat drop ;
+   0 swap NULLABLE:SOME begin PASS-STEP 0= until drop ;
 
 \ `[k]` on a line of its own, then lane k's violation.
 : SAY-ALTERNATIVE ( ^lane n ^place -- ) {: ln:^ k:n pl:^ :}
    s\" \n  " pl ADD  k pl SAY-INDEX  ln pl ADD-LANE ;
 
+\ Lane nx's violation as alternative k; the next lane, k + 1 and true, or
+\ false after the last.
+: SAY-NEXT ( nullable<lane> n ^place -- nullable<lane> n bool )
+   {: nx k:n pl:^ :}
+   nx MATCH nullable
+      none OF nx k false ENDOF
+      some OF {: ln:^ :}
+         ln k pl SAY-ALTERNATIVE  ln LANE-SIBLING @ k 1+ true
+      ENDOF
+   ;MATCH ;
+
 \ Each lane's from ln on, all of which failed.
 : SAY-ALTERNATIVES ( ^lane ^place -- ) {: ln:^ pl:^ :}
    s" meet one of them:" pl FIX
-   ln 0 begin over NULL-PTR <> while
-      2dup pl SAY-ALTERNATIVE  1+ swap LANE-SIBLING @ swap
-   repeat 2drop ;
+   ln NULLABLE:SOME 0 begin pl SAY-NEXT 0= until 2drop ;
 
-\ The anyOf's lanes all failing fails the place.
-: ANY-OF-STEP ( ^place -- ) {: pl:^ :}
-   pl PLACE-ANY-OF @ {: ln:^ :}
-   ln NULL-PTR = ln PASSING 0<> or if
-      JUDGING-ONE-OF pl PLACE-PHASE ! exit
-   then
+\ The anyOf's lanes, from ln on, all failing fails the place.
+: ANY-OF-LANES ( ^lane ^place -- ) {: ln:^ pl:^ :}
+   ln PASSING 0<> if JUDGING-ONE-OF pl PLACE-PHASE ! exit then
    ANY-OF$ pl CHOICE-HEAD  ln pl SAY-ALTERNATIVES  false pl DECIDE ;
+
+: ANY-OF-STEP ( ^place -- ) {: pl:^ :}
+   pl PLACE-ANY-OF @ MATCH nullable
+      none OF JUDGING-ONE-OF pl PLACE-PHASE ! ENDOF
+      some OF pl ANY-OF-LANES ENDOF
+   ;MATCH ;
 
 \ `[i]` for lane i when it passes, then `, ` or ` and ` when more pass
 \ after it, r passing from lane i on; the next lane, its index and r.
-: SAY-PASS ( ^lane n n ^place -- ^lane n n ) {: ln:^ idx:n r:n pl:^ :}
+: SAY-LANE ( ^lane n n ^place -- nullable<lane> n n )
+   {: ln:^ idx:n r:n pl:^ :}
    ln LANE-SIBLING @  idx 1+
    ln LANE-VERDICT @ 0= if r exit then
    idx pl SAY-INDEX  r 1- {: left:n :}
    left 1 = if s"  and " pl ADD then
    left 1 > if s" , " pl ADD then  left ;
 
+\ SAY-LANE of lane nx; none passes after the last.
+: SAY-PASS ( nullable<lane> n n ^place -- nullable<lane> n n )
+   {: nx idx:n r:n pl:^ :}
+   nx MATCH nullable
+      none OF nx idx 0 ENDOF
+      some OF idx r pl SAY-LANE ENDOF
+   ;MATCH ;
+
 \ The indexes of the lanes from ln on that pass: `[0], [1] and [2]`.
 : SAY-PASSES ( ^lane ^place -- ) {: ln:^ pl:^ :}
-   ln 0 ln PASSING begin dup 0<> while pl SAY-PASS repeat
+   ln NULLABLE:SOME 0 ln PASSING begin dup 0<> while pl SAY-PASS repeat
    drop 2drop ;
 
 : AMBIGUOUS ( ^lane ^place -- ) {: ln:^ pl:^ :}
@@ -1578,15 +1754,20 @@ ARENA TABLES table
    s" , which schemas " pl ADD  ln pl SAY-PASSES  s"  take" pl ADD
    s" send a value only one of them takes" pl FIX ;
 
-\ Exactly one of the oneOf's lanes passing passes the place; none lists
-\ their violations, more names them.
-: ONE-OF-STEP ( ^place -- ) {: pl:^ :}
-   pl PLACE-ONE-OF @ {: ln:^ :}
+\ Exactly one of the oneOf's lanes, from ln on, passing passes the place;
+\ none lists their violations, more names them.
+: ONE-OF-LANES ( ^lane ^place -- ) {: ln:^ pl:^ :}
    ln PASSING {: k:n :}
-   ln NULL-PTR = k 1 = or if true pl DECIDE exit then
+   k 1 = if true pl DECIDE exit then
    k 0= if ONE-OF$ pl CHOICE-HEAD  ln pl SAY-ALTERNATIVES
    else ln pl AMBIGUOUS then
    false pl DECIDE ;
+
+: ONE-OF-STEP ( ^place -- ) {: pl:^ :}
+   pl PLACE-ONE-OF @ MATCH nullable
+      none OF true pl DECIDE ENDOF
+      some OF pl ONE-OF-LANES ENDOF
+   ;MATCH ;
 
 \ ---- judging ---------------------------------------------------------------
 
@@ -1708,9 +1889,8 @@ ARENA TABLES table
       close OF true ENDOF
    ;MATCH ;
 
-\ Steps the lane's top place; false when it waits for an event.
-: JUDGE-STEP ( ^lane -- bool ) {: ln:^ :}
-   ln LANE-TOP @ {: pl:^ :}
+\ Steps the place, its lane's top; false when it waits for an event.
+: JUDGE-STEP ( ^place -- bool ) {: pl:^ :}
    pl PLACE-PHASE @ MATCH judging
       value OF false ENDOF
       members OF false ENDOF
@@ -1722,37 +1902,64 @@ ARENA TABLES table
       mistyped OF false ENDOF
       any-of OF pl ANY-OF-STEP true ENDOF
       one-of OF pl ONE-OF-STEP true ENDOF
-      close OF ln POP-PLACE true ENDOF
+      close OF pl POP-PLACE true ENDOF
    ;MATCH ;
 
 \ Steps the lane's places until one waits for an event or the last pops.
 : SETTLE ( ^lane -- ) {: ln:^ :}
-   begin ln LANE-TOP @ NULL-PTR <> while
-      ln JUDGE-STEP 0= if exit then
-   repeat ;
+   begin
+      ln LANE-TOP @ MATCH nullable
+         none OF false ENDOF
+         some OF JUDGE-STEP ENDOF
+      ;MATCH
+   0= until ;
 
 \ The event taken by the lane's top place or the place it pushes for it.
 : HAND ( JSON:event ^lane -- ) {: e ln:^ :}
-   begin e ln LANE-TOP @ TAKE until ;
+   begin
+      ln LANE-TOP @ MATCH nullable
+         none OF true ENDOF
+         some OF {: pl:^ :} e pl TAKE ENDOF
+      ;MATCH
+   until ;
+
+\ The event handed to lane nx; the next lane and true, or false after the
+\ last.
+: HAND-NEXT ( nullable<lane> JSON:event -- nullable<lane> bool ) {: nx e :}
+   nx MATCH nullable
+      none OF nx false ENDOF
+      some OF {: ln:^ :} e ln HAND  ln LANE-NEXT @ true ENDOF
+   ;MATCH ;
+
+\ Lane nx settled; the lane before it and true, or false before the first.
+: SETTLE-PREV ( nullable<lane> -- nullable<lane> bool )
+   dup MATCH nullable
+      none OF false ENDOF
+      some OF nip dup SETTLE  LANE-PREV @ true ENDOF
+   ;MATCH ;
 
 \ Each live lane takes the event, first to last, a lane opened at it too;
 \ then each steps, last to first, a place's lanes before the place.
 : FEED ( ^walk JSON:event -- ^walk bool ) {: w:^ e :}
-   w WALK-LANES @ begin dup NULL-PTR <> while
-      e over HAND  LANE-NEXT @
-   repeat drop
-   w WALK-LAST @ begin dup NULL-PTR <> while
-      dup SETTLE  LANE-PREV @
-   repeat drop
+   w WALK-LANES @ begin e HAND-NEXT 0= until drop
+   w WALK-LAST @ begin SETTLE-PREV 0= until drop
    w true ;
+
+\ Piece nx's text appended to the vector; the next piece and true, or
+\ false after the last.
+: APPEND-NEXT ( nullable<piece> ^VEC:vector<u8> -- nullable<piece> bool )
+   {: nx v:^ :}
+   nx MATCH nullable
+      none OF nx false ENDOF
+      some OF {: p:^ :}
+         p PIECE-TEXT @ VEC:BYTES v VEC:APPEND  p PIECE-NEXT @ true
+      ENDOF
+   ;MATCH ;
 
 \ The pieces after the lane's first appended to it.
 : FLATTEN ( ^lane -- ) {: ln:^ :}
    ln LANE-FIRST @ {: p:^ :}
-   p PIECE-NEXT @ begin dup NULL-PTR <> while
-      dup PIECE-TEXT @ VEC:BYTES p PIECE-TEXT @ VEC:APPEND
-      PIECE-NEXT @
-   repeat drop ;
+   p PIECE-NEXT @ begin p PIECE-TEXT @ APPEND-NEXT 0= until drop ;
 
 \ s is the scratch arena.
 : WALK-ROOT ( JSON:value schema ^VEC:vector<u8> ^ARENA:arena -- bool )
