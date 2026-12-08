@@ -1922,9 +1922,8 @@ variable MDV-I   variable MDV-F
    MDIAG-CELL @ T-RES T-UNSTALE  MDIAG-CELL-VAR @ 1 - TYPE-MEMBER-AT OPEN-VAR ;
 
 : LOCAL-OPEN-COUNTS ( -- )
-   OPEN-CELL-VAR {: v:n :}
-   v 0 = IF EXIT THEN
-   AT-PIN
+   AT-PIN  OPEN-CELL-VAR {: v:n :}
+   v 0 = IF ;AT-PIN EXIT THEN
    s" ; `" EMIT-STR  v REND-TYPE  s" ` leaves the width of `" EMIT-STR
    MDIAG-CELL @ REND-TYPE  s" ` open" EMIT-STR
    ;AT-PIN ;
@@ -3050,9 +3049,8 @@ OPTION-CELL HOLDER-FIRST
    AT-PIN  s"  `" EMIT-STR  CELL-TYPE REND-TYPE  s" `" EMIT-STR  ;AT-PIN ;
 
 : MEMORY-OPEN-HELP ( -- )
-   OPEN-CELL-VAR {: v:n :}
-   v 0 = IF MD-MEMORY-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
-   AT-PIN
+   AT-PIN  OPEN-CELL-VAR {: v:n :}
+   v 0 = IF ;AT-PIN  MD-MEMORY-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
    MDIAG-CELL @ T-RES T-UNSTALE PARAM>FAM TFAM-PRODUCT? IF
       s" reach the fields through their accessors, or " EMIT-STR
    THEN
@@ -3060,9 +3058,8 @@ OPTION-CELL HOLDER-FIRST
    ;AT-PIN ;
 
 : LOCAL-OPEN-HELP ( -- )
-   OPEN-CELL-VAR {: v:n :}
-   v 0 = IF MD-LOCAL-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
-   AT-PIN
+   AT-PIN  OPEN-CELL-VAR {: v:n :}
+   v 0 = IF ;AT-PIN  MD-LOCAL-OPEN MD-SUGGEST$ EMIT-STR EXIT THEN
    s" give `" EMIT-STR  v REND-TYPE
    s" ` a concrete type in the effect, or take the value apart before binding it" EMIT-STR
    ;AT-PIN ;

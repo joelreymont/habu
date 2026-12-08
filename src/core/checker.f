@@ -22371,6 +22371,7 @@ TABLE-BASE WFPS-P     variable WFP-CAP   variable WFP-N   \ the places
    t LAYOUT-MEM-WHY {: why:n :}
    MDIAG @  why MDIAG!  MDIAG @ <>  why MD-MEMORY-OPEN = and IF
       t MDIAG-CELL !  t TFAM-MEMBERS-XT MEMBERS-OPEN nip MDIAG-CELL-VAR !
+      ROWS-PIN
    THEN
    0 OK !  -1 FAILSET ! ;
 

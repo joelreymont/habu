@@ -5764,6 +5764,50 @@ HB-TARGET-LINUX? 0= [if]
    GT-OUT$ s\" inferred c: n\n" STR:CONTAINS? TTRUE
    GT-OUT$ s\" inferred q: [ A -- B n ]\n" STR:CONTAINS? TTRUE ;
 
+\ The load and --verify-only reject line BODY, after box<a> and the lines in
+\ PRE, with the whole message MSG and help SUG.
+: OPEN-WIDTH ( str str str str -- )
+   {: pre:str body:str msg:str sug:str :}
+   SB-RESET
+   s" SUMTYPE box<a> VARIANT make a ;VARIANT ;SUMTYPE" SB-APPEND LF+
+   pre SB-APPEND LF+
+   body SB-APPEND LF+
+   s" open-width.f" FIXTURE!
+   SB-RESET s" error[E-MISMATCH]: " SB-APPEND msg SB-APPEND LF+
+   SB$ 70 LOADED
+   SB-RESET s"   = help: " SB-APPEND sug SB-APPEND LF+
+   GT-ERR$ SB$ STR:CONTAINS? TTRUE
+   s" --verify-only" CHECK
+   GJA-LINE# @ 1 T=
+   0 s" code" s" E-MISMATCH" FIELD=
+   0 s" message" msg FIELD=
+   0 s" help" sug FIELD= ;
+
+: OPEN-LOCAL ( str str -- )
+   s" a local cannot hold a value whose width is open; `a` leaves the width of `box<a>` open"
+   s" give `a` a concrete type in the effect, or take the value apart before binding it"
+   OPEN-WIDTH ;
+
+\ A token after the rejected one binds the variable that leaves the width open.
+: TEST-OPEN-WIDTH ( -- )
+   s" a local of open width, then its variable bound to a quotation" T-LABEL
+   s" : Q ( [ -- ] -- ) drop ;"
+   s" : L [: ;] drop dup BOX:MAKE {: w :} Q ;" OPEN-LOCAL
+   s" a local of open width, then its variable bound to n" T-LABEL
+   s" " s" : L {: v :} v BOX:MAKE {: w :} v 1 + drop ;" OPEN-LOCAL
+   s" a local of open width, then its variable bound to another" T-LABEL
+   s" " s" : L dup BOX:MAKE {: w :} drop ;" OPEN-LOCAL
+   s" a declared open width at @, then its variable bound to a quotation" T-LABEL
+   s" defer D ( -- )"
+   s" : L ( ^box<a> a -- ) [: ;] drop {: p v :} p @ drop v is D ;"
+   s" a value whose width is open cannot go through memory; variant `make` holds `a`"
+   s" give `a` a concrete type" OPEN-WIDTH
+   s" an inferred open width at @, then its variable bound to a quotation" T-LABEL
+   s" : K ( ^box<a> a -- ^box<a> a ) ; defer D ( -- )"
+   s" : L K swap @ drop is D ;"
+   s" a value whose width is open cannot go through memory; variant `make` holds `b`"
+   s" give `b` a concrete type" OPEN-WIDTH ;
+
 \ The top-level dp-held, after DP-HOLD's public dp-held, is rejected in
 \ each check mode, and the last run names DP-HOLD in its help.
 : TEST-UNDEF-HOLDER ( -- )
@@ -5986,6 +6030,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-GROWN-PARSES
    TEST-PARSES-PAYLOAD
    TEST-SHOW-LAYOUT-LOCAL
+   TEST-OPEN-WIDTH
    TEST-LITERAL-FIT
    TEST-NARROW-POINTEE
    FS:CLEANUP-RUN

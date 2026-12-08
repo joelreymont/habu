@@ -4348,12 +4348,8 @@ TFAM-INST-LIN-INSTALL
    node EFFECT-KINDS
    owner node TFC-USE SCHEMA-TERM-FOR ;
 
-\ A layout value's members for checker.f's CAST: walks (CAST-INTRO? and
-\ CAST-MAY-LINEAR?): every product field and every variant payload, in either
-\ payload form, instantiated over the value's own arguments and pushed on one
-\ row. Schemas index parameters by position, so the term must carry the
-\ family's argument count: the cast gate rejects any other count before its
-\ walks.
+\ A layout value's members on one row. The caller gives a resolved family term
+\ with the family's argument count: schemas index parameters by position.
 : MEMBER+ ( n n n -- n ) {: term:n root:n row:n :}
    term root SCHEMA-ROOT@ TFC-ASK SCHEMA-TERM-FOR row MK-PUSH ;
 : FIELD-MEMBERS ( n n n -- n ) {: term:n fam:n row:n :}
