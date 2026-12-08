@@ -19,8 +19,6 @@ Cause: INT-WIDENS? (src/core/checker.f:3442) and CON-OK? (:3476) answer true for
 
 Settled: any integer passes to `n`. `n` into a fixed-width input needs a conversion, except a literal that fits. `i64` is fixed-width, so `n` into `i64` needs `>I64`. `n` into `addr` is rejected. A join of `n` with a fixed-width type gives `n`. Every integer type and `addr` pass to `cell`; `cell` into `i64` needs `>I64`, and into `addr` a `CAST:` the program declares, so `cell` sits above `i64` and `addr` in the flow as in the generic join. At a loop, entry `n` with back edge `u8` is sound, and entry `u8` with back edge `n` is the narrowing; a literal's known value is dropped at loop entry.
 
-Steps, in order: Habu's own sites are given their width; then the rule.
-
 Acceptance: each program above is rejected at the call that narrows, the joins in either arm order, and each is a test through the load.
 
 - A literal, a constant or a `[char]` that fits stays accepted, in a body and at top level (`: X ( -- ) [char] A U8C ;`, `char A U8C`), and so does `: COUNTED ( n -- n ) {: c:n :} 0 c [: 1+ ;] TIMES ;`.
@@ -32,5 +30,6 @@ Acceptance: each program above is rejected at the call that narrows, the joins i
 - A generic call's verdict does not depend on its argument order where `n` or `cell` meets a fixed-width type: GK's call above, both ways.
 - `c,` and `c!` declare the same type for the byte they store (`c,` says `n`, `c!` says `u8`).
 - An `i64` stored in a raw variable does not reach a `u8` input without a conversion.
+- A join of two fixed widths gives the wider where it holds both: `: JOIN16 ( ^u8 bool -- u16 ) if c@ else drop 7 >U16 then ;` loads (today E-MISMATCH `then takes u16; the stack holds u8`).
 
 Depends: none. Claim: unassigned.
