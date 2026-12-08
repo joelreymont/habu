@@ -5634,7 +5634,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ Inside an EXISTS, the outer ?w meets the BIND's: its CTE keeps ?w
    \ alone.
    s" SELECT ?s WHERE { ?s t:30 ?w FILTER EXISTS { ?s a ?k BIND(IF(RAND() < 2, 12, 0) AS ?w) } }"
-   s" WITH t4 AS MATERIALIZED (SELECT (CASE" s" t2.v2 AS v2"
+   s" WITH t4 AS MATERIALIZED (SELECT (CASE" s" t3.v"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
    ALONE
    \ A union's first branch drops ?z, which nothing after it reads; the
