@@ -1171,7 +1171,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" E-BAD-STORAGE" s" [ -- xt ]" 2 9 18 27 REJECTED-MODES ;
 
 \ A storage type that does not parse is rejected at the token the parse stopped
-\ on, or on the type where the parse ran off its end.
+\ on, or on the type where the parse ran off its end; one that leaves a bracket
+\ open, at that bracket, whether the source ends on its line or later.
 : TEST-STORAGE-MALFORMED ( -- )
    s" a storage type that does not parse is rejected at the token the parse stopped on" T-LABEL
    SB-RESET
@@ -1188,7 +1189,17 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" ;package" SB-APPEND LF+
    s" typed-var-bare-ptr.f" FIXTURE!
    s" E-BAD-STORAGE" s" ^" 2 19 28 29 REJECTED-MODES
-   0 s" label" s" `^` with no element type" FIELD= ;
+   0 s" label" s" `^` with no element type" FIELD=
+   s" an unclosed storage type on the last line is rejected at its `[`" T-LABEL
+   s" TYPED-VARIABLE XB [ n -- n" s" typed-var-open-last.f" LINE-FIXTURE
+   s" E-BAD-STORAGE" s" [" 1 19 18 19 REJECTED-MODES
+   s" an unclosed storage type before more source is rejected at its `[`" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XB [ n -- n" SB-APPEND LF+
+   s" : X ( -- ) ;" SB-APPEND LF+
+   s" typed-var-open-more.f" FIXTURE!
+   s" E-BAD-STORAGE" s" [" 1 19 18 19 REJECTED-MODES
+   0 s" help" s" close `[` with `]` where the type of `XB` ends" FIELD= ;
 
 \ Under --verify-only the declaration pre-pass alone rejects the fixture; the
 \ record's label says why.
@@ -1198,6 +1209,21 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    c REJECTED-AS
    0 s" label" why FIELD=
    0 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
+
+: TEST-STORAGE-COUNT ( -- )
+   s" a constant count of 0 under --verify-only, as the load rejects it" T-LABEL
+   SB-RESET
+   s" 0 constant XZ" SB-APPEND LF+
+   s" XZ TYPED-BUFFER XZB n" SB-APPEND LF+
+   s" typed-buffer-named-zero.f" FIXTURE!
+   s" E-BAD-STORAGE" s" count outside the buffer's extent" s" XZB" 2 17 30 33
+   PREPASS-REJECTED
+   0 s" message" s" the count of `XZB` is 0, outside the buffer's extent" FIELD=
+   s" a literal count of 0 under --verify-only, as the load rejects it" T-LABEL
+   s" 0 TYPED-BUFFER XLB n" s" typed-buffer-literal-zero.f" LINE-FIXTURE
+   s" E-BAD-STORAGE" s" count outside the buffer's extent" s" XLB" 1 16 15 18
+   PREPASS-REJECTED
+   0 s" message" s" the count of `XLB` is 0, outside the buffer's extent" FIELD= ;
 
 : TEST-PREPASS-NOMINAL ( -- )
    s" a reserved DEFLINEAR name under --verify-only" T-LABEL
@@ -5643,6 +5669,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-PREPASS-NAME-COMMENT
    TEST-ARENA
    TEST-STORAGE-MALFORMED
+   TEST-STORAGE-COUNT
    TEST-BAD-SIGNATURE
    TEST-LOCAL-GROUP
    TEST-STORED-SIGNATURE

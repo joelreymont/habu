@@ -146,7 +146,7 @@ TYPED-VARIABLE TSL tsres<n,n>
    1 TLB-GET 22 T= ;
 
 \ 5. Define-time admissibility rejects — a stored type is the checker's rejection,
-\    and a count outside the buffer's extent is rejected at its token
+\    and a count outside the buffer's extent is rejected at the name
 : TS-SECTION-ADMISSIBILITY ( -- )
    s" TYPED-VARIABLE BAD-OPEN ^a" TS-EVAL 70 T=
    s" TYPED-VARIABLE BAD-VAR a" TS-EVAL 70 T=

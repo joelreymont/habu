@@ -17266,13 +17266,14 @@ package CHECK
 \ --- storage declaration rejections ---------------------------------------------
 1 constant STG-UNKNOWN-TYPE     \ the type names nothing the checker knows
 2 constant STG-MALFORMED-TYPE   \ the type does not parse
+21 constant STG-UNCLOSED-TYPE   \ the type leaves a `[` or `<` open to the end of the source
 global
 3 constant STG-UNSTORABLE-TYPE  \ the type parses, and this definer cannot store it
 private
 4 constant STG-MALFORMED-NAME   \ the name has more than one inner ':'
 19 constant STG-COLON-END       \ the name ends in ':'
 global
-6 constant STG-BAD-COUNT        \ the literal count is outside the definer's extent
+6 constant STG-BAD-COUNT        \ the count is outside the definer's extent
 7 constant STG-NO-COUNT         \ no token precedes the definer to be its count
 private
 8 constant STG-SCHEME-TYPE      \ the type parses and holds a scheme, which no storage holds
@@ -17308,10 +17309,6 @@ private
       s" the name " REJECTION:EMIT-STR  ns CODE-SPAN
       s"  ends in `:`" REJECTION:EMIT-STR EXIT
    THEN
-   why STG-BAD-COUNT = IF
-      s" the count of " REJECTION:EMIT-STR  ns CODE-SPAN
-      s"  is outside the buffer's extent" REJECTION:EMIT-STR EXIT
-   THEN
    why STG-COUNT-WORD = IF
       s" the count of " REJECTION:EMIT-STR  ns CODE-SPAN
       s"  names no `( -- n )` word" REJECTION:EMIT-STR EXIT
@@ -17319,6 +17316,7 @@ private
    s" the type of " REJECTION:EMIT-STR  ns CODE-SPAN
    why STG-UNKNOWN-TYPE = IF s"  names no known type" REJECTION:EMIT-STR EXIT THEN
    why STG-MALFORMED-TYPE = IF s"  does not parse" REJECTION:EMIT-STR EXIT THEN
+   why STG-UNCLOSED-TYPE = IF s"  leaves a bracket open" REJECTION:EMIT-STR EXIT THEN
    why STG-SCHEME-TYPE = IF
       s"  holds a scheme, which no storage holds" REJECTION:EMIT-STR EXIT
    THEN
@@ -17342,6 +17340,7 @@ private
 
 : STGR-REASON$ ( n -- str ) {: why:n :}
    why STG-UNKNOWN-TYPE = IF s" unknown type" EXIT THEN
+   why STG-UNCLOSED-TYPE = IF s" never closed" EXIT THEN
    why STG-UNSTORABLE-TYPE = IF s" type this definer cannot store" EXIT THEN
    why STG-SCHEME-TYPE = IF s" scheme in a stored type" EXIT THEN
    why STG-XT-TYPE = IF s" xt in a stored type" EXIT THEN
@@ -17396,10 +17395,6 @@ private
       s" write the word after " REJECTION:EMIT-STR  ns CODE-SPAN
       s" , as in `pkg:name`, or drop the `:`" REJECTION:EMIT-STR EXIT
    THEN
-   why STG-BAD-COUNT = IF
-      s" replace " REJECTION:EMIT-STR  ts CODE-SPAN
-      s"  with a positive count whose elements fit in memory" REJECTION:EMIT-STR EXIT
-   THEN
    why STG-COUNT-WORD = IF
       s" replace " REJECTION:EMIT-STR  ts CODE-SPAN
       s"  with a literal, a constant or a `( -- n )` word" REJECTION:EMIT-STR EXIT
@@ -17412,6 +17407,12 @@ private
    why STG-MALFORMED-TYPE = IF
       s" write one whole type after " REJECTION:EMIT-STR  ns CODE-SPAN
       s" , such as `n`, `^t` or `[ n -- n ]`" REJECTION:EMIT-STR EXIT
+   THEN
+   why STG-UNCLOSED-TYPE = IF
+      s" close " REJECTION:EMIT-STR  ts CODE-SPAN  s"  with " REJECTION:EMIT-STR
+      ts STR:DATA c@ 91 = IF s" `]`" ELSE s" `>`" THEN REJECTION:EMIT-STR
+      s"  where the type of " REJECTION:EMIT-STR  ns CODE-SPAN
+      s"  ends" REJECTION:EMIT-STR EXIT
    THEN
    why STG-SCHEME-TYPE = IF
       s" declare " REJECTION:EMIT-STR  ns CODE-SPAN
@@ -18062,11 +18063,27 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 : STORAGE-UNRESOLVED? ( -- bool )
    SIG-UNRES @ 0 <> SGBAD @ 0= and LBI-BAD @ 0= and LBI-SCHEME @ 0= and ;
 
+\ The depth and outermost open bracket after byte i of type ts, from
+\ those before it.
+: OPEN-STEP ( n n str n -- n n ) {: depth:n at:n ts:str i:n :}
+   depth  ts STR:DATA i + c@  SIG-NEST {: after:n :}
+   depth 0=  after 0 >  and IF after i EXIT THEN
+   after at ;
+
+\ The bracket of type ts no closer matches, the outermost of several, or no
+\ bytes. A storage type reads on to the end of the source while one is open.
+: UNCLOSED-AT ( str -- str ) {: ts:str :}
+   0 0  ts STR:LEN 0 ?DO ts i OPEN-STEP LOOP {: depth:n at:n :}
+   depth 0 > IF ts STR:DATA at + 1 >str EXIT THEN
+   ts STR:DATA 0 >str ;
+
 \ A missing nominal leaves no allocation or row; for a layout buffer (lay), a
 \ bare or pointed-to xt or another unstorable type is STG-LAYOUT-TYPE.
 : STORAGE-TYPE-REJECT ( str str bool -- )
    {: ns:str ts:str lay:bool :}
    ts STR:LEN 0= IF ns ns STG-NO-TYPE CHECKER-STORAGE-REJECT EXIT THEN
+   ts UNCLOSED-AT {: open:str :}
+   open STR:LEN 0 > IF ns open STG-UNCLOSED-TYPE CHECKER-STORAGE-REJECT EXIT THEN
    STORAGE-UNRESOLVED? IF E-CHECKER-STORAGE-UNRESOLVED throw THEN
    SGBAD-AMBIG? IF ns SGBAD-A @ SGBAD-U @ >str STGR-AMBIG EXIT THEN
    SGBAD-UNKNOWN? IF
@@ -19195,6 +19212,7 @@ variable LBUF-INFO-W
 ;package
 package CHECKER-LBUF
 EXPORT CHECK:CHECKER-LBUF-EXTENT?
+EXPORT CHECK:CHECKER-STORAGE-COUNT-REJECT
 EXPORT CHECK:CHECKER-STORAGE-REJECT
 EXPORT CHECK:E-INST
 EXPORT CHECK:E-INST-RESET
@@ -19207,6 +19225,7 @@ EXPORT CHECK:MK-CON
 EXPORT CHECK:MK-PUSH
 EXPORT CHECK:UNIFY-IN
 EXPORT CHECKER-RESOLVE:REJECTS?
+EXPORT CHECKER-OVERLAY:VALUE
 : BY-EFFECT? ( str -- bool ) {: s:str :}
    s REJECTS? IF RES-FALSE EXIT THEN
    s EFFECT-QUERY 0= IF RES-FALSE EXIT THEN
@@ -19215,13 +19234,17 @@ EXPORT CHECKER-RESOLVE:REJECTS?
    EFFQ-DIN @ E-INST {: din:n :}
    EFFQ-DOUT @ E-INST  CC-N MK-CON din MK-PUSH  UNIFY-IN ;
 
+\ A literal or a constant of known value is judged here with the record the
+\ definer gives the value at run time; a word's value is left to the run.
 : COUNT-OK? ( str str n -- bool )
    {: ns:str s:str width:n :}
    s STR:LEN 0= IF ns ns STG-NO-COUNT CHECKER-STORAGE-REJECT RES-FALSE EXIT THEN
    s num-parse {: v:n flt:bool ok:bool :}
-   flt 0= ok and IF
-      v width CHECKER-LBUF-EXTENT? IF RES-TRUE EXIT THEN
-      ns s STG-BAD-COUNT CHECKER-STORAGE-REJECT RES-FALSE EXIT
+   flt 0= ok and IF v RES-TRUE ELSE s scope-find drop drop drop VALUE THEN
+   {: c:n known:bool :}
+   known IF
+      c width CHECKER-LBUF-EXTENT? IF RES-TRUE EXIT THEN
+      ns c CHECKER-STORAGE-COUNT-REJECT RES-FALSE EXIT
    THEN
    s BY-EFFECT? IF RES-TRUE EXIT THEN
    ns s STG-COUNT-WORD CHECKER-STORAGE-REJECT RES-FALSE ;
