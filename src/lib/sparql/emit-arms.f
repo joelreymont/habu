@@ -279,7 +279,7 @@ private
 \ answers its name.
 : HOIST-DISTINCT ( ^plan ^relation -- str )
    {: plan r:^ :}
-   plan NEXT-ALIAS {: name:str :}
+   plan NAMING-ALIAS {: name:str :}
    plan [:
       plan NEW-SQL dup s" (SELECT DISTINCT * FROM " +TEXT
       dup plan r SUBSELECT drop +REL dup s"  AS p)" +TEXT >r
@@ -551,7 +551,7 @@ private
    plan NEW-SQL {: t:^ :}
    t s" (" +TEXT plan t r s" row_number() OVER ()" +NUMBERED t s" )" +TEXT
    r RELATION-BINDINGS @ {: cols:^ :}
-   plan NEXT-ALIAS {: name:str :} plan NEXT-ALIAS {: met:str :}
+   plan NEXT-ALIAS {: name:str :} plan NAMING-ALIAS {: met:str :}
    plan AL 0 [type] relation VEC:NEW {: arms:^ :}
    plan AL 0 [type] str VEC:NEW {: nums:^ :}
    it ITEM-BRANCHES @ NULL-PTR = if plan it ONE-BRANCH then

@@ -1964,6 +1964,18 @@ HEAVY-SLICE-READ
       s" )" q VEC:APPEND
    loop  q VEC:BYTES ;
 
+\ SELECT, on the wide store, over a union of groups read as one CTE and n
+\ lines ` ?f z:evidence z:K .`, two reads each.
+: ONCE-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE
+   s\" PREFIX z: <urn:zen:>\nSELECT ?f ?o WHERE {\n ?f z:base ?k .\n { ?f z:unit ?o FILTER NOT EXISTS { ?o z:evidence ?z } }\n UNION { ?f z:state ?o FILTER NOT EXISTS { ?f z:evidence ?z } }"
+   q VEC:APPEND
+   n 0 ?do
+      s\" \n ?f z:evidence z:" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ." q VEC:APPEND
+   loop  s\" \n}" q VEC:APPEND  q VEC:BYTES ;
+
 \ Each bound's rejection points at the pattern, object, name or expression
 \ crossing it: the 7th of 15 on the wide store, the 6th on 400 sources.
 : TEST-MOST ( ^ARENA:arena -- ) {: arena:^ :}
@@ -1976,6 +1988,14 @@ HEAVY-SLICE-READ
    15 wide
    s\" 8:2: expected at most 512 patterns, sources they match and variables, found `?s6`; split the query, or state predicates so that fewer sources match\n8 |  ?s6 ?p ?v6 .\n     ^"
    q out SCANS-REJECTED
+   s" a union's CTE name counts no read: MOST reads compile, a pattern more not"
+   T-LABEL
+   248 q ONCE-LINES wide out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES s" WITH t4 AS MATERIALIZED (SELECT " STR:STARTS-WITH? TTRUE
+   249 q ONCE-LINES wide out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 3:2: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n3 |  ?f z:base ?k .\n     ^"
+   T$=
    s" past MOST-CHOICES at the pattern whose sources cross it" T-LABEL
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: many:^ :}

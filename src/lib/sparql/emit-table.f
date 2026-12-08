@@ -857,7 +857,7 @@ STRUCTURE chain DERIVE addr
 \ body is the derived table t.
 : ONCE-TABLE ( ^plan ^rel -- ^rel )
    {: plan t:^ :}
-   plan NEXT-ALIAS {: name:str :}
+   plan NAMING-ALIAS {: name:str :}
    plan [: plan NEW-SQL dup t +REL >r
       plan AL plan PLAN-CTES @ name CTE-AS-MATERIALIZED false r> +CTE ;]
    IN-STATEMENT

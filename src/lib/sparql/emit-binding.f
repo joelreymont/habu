@@ -143,8 +143,8 @@ private
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
-\ The next alias, of a FROM item naming values, uncounted by MOST: a query that
-\ fits with the values written in place fits with them named.
+\ The next alias, of a FROM item's values or of a CTE, uncounted by MOST:
+\ values read no source, and each FROM item that reads a CTE counts its own.
 : NAMING-ALIAS ( ^plan -- str )
    {: plan :} 1 plan PLAN-SERIAL +! plan plan PLAN-SERIAL @ ALIAS-AT ;
 
