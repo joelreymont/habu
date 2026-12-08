@@ -3129,6 +3129,28 @@ sections above.
   the loop started with lacks, as in
   `[: drop ;] begin dup XV ! drop [: create , ;] over 0 > until`, is
   `E-LOOP-CARRIED`: start the loop with a quotation whose type states the facts.
+- **A join of literals widens an input that is also an output.** A literal
+  that hands back the quotation it takes, as `[: dup KV ! ;]` does, has one
+  term for both, so joined at `then` with a literal that returns a quotation
+  with more facts, its input takes them too. With
+  `TYPED-VARIABLE KV [ -- ]`, `: S ( bool -- ) [: ;] swap if [: dup KV ! ;]
+  else [: KV ! [: parse-name drop ;] ;] then execute drop ;` is `E-MISMATCH`
+  at `then`, though each arm stores only the `[ -- ]` it is given. Run each
+  literal in its arm: `if [: dup KV ! ;] execute else [: KV ! [: parse-name
+  drop ;] ;] execute then drop`.
+- **Quotations brought together are kept together.** Once two quotations meet,
+  storing one keeps the other, so a quotation that is only run is judged
+  against the type that keeps its partner. They meet in a join, in a join of
+  literals that return them, in one literal run on both, and in a recursive
+  call that hands a stored parameter on as another. With
+  `TYPED-VARIABLE FL bool`, `: R2 ( [ -- ] [ -- ] -- ) {: q k :} FL @ if k
+  else q then execute k KV ! ;` stores only k, yet `[: parse-name drop ;]
+  [: ;] R2` is `E-MISMATCH` at `R2`, `this quotation does more than the type
+  that keeps it states`. Run each where it is chosen (`FL @ if k execute else
+  q execute then k KV !`), give each quotation its own literal (`k [: dup
+  drop ;] execute KV !` and `q [: dup drop ;] execute execute`, not one local
+  run on both), and recurse through a word that takes only the stored one. A
+  store of the joined value itself, `FL @ if k else q then KV !`, keeps both.
 - **Return-stack cells never cross a signature or quotation boundary.** The
   only admitted `|` notation is the same single row variable on both sides;
   cell entries, a bar on only one side, and such entries in quotation types
