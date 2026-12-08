@@ -115,9 +115,8 @@ TASK:MIN-STACK TASK:TASK SETTING-UP
    false SEEN-IDLE ! ;
 
 : QUEUED ( ^n -- ) {: t:^ :}
-   begin
-      CASE-POOL @ PG-POOL-TEST-QUEUED? t TASK:DONE? or 0=
-   while TASK:PAUSE repeat ;
+   [: CASE-POOL @ PG-POOL-TEST-QUEUED? t TASK:DONE? or ;]
+   TEST-WAIT:POLL ;
 
 : WAITER ( -- )
    CASE-POOL @ [: dup IDLE? SEEN-IDLE ! PID SEEN-PID ! ;] WITH-CONNECTION
@@ -194,7 +193,7 @@ TASK:MIN-STACK TASK:TASK SETTING-UP
 
 : AWAIT-SLEEP ( -- )
    SUPER {: c :}
-   begin c SLEEPS? 0= while TASK:PAUSE repeat
+   [: c SLEEPS? ;] TEST-WAIT:POLL
    c PG:CLOSE ;
 
 TYPED-VARIABLE TWO-INFO ^VEC:vector<u8>   \ conninfo of a second role limited to 1
@@ -287,8 +286,9 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
 
 \ The taker borrows the idle connection with its halt pending, which no PAUSE
 \ has served: a halt under the pool's facility would hang the next borrow.
+\ The halt's request wakes its WAIT, which serves no halt.
 : TAKER ( -- )
-   begin TASK:HALTED? until
+   begin TASK:HALTED? 0= while TASK:WAIT repeat
    ONE @ [: drop ;] WITH-CONNECTION
    TASK:PAUSE
    0 TASK:RETURN ;
@@ -383,7 +383,8 @@ TASK:MIN-STACK TASK:TASK STREAMER
 
 : STREAM-BODY ( PG:connection -- ) {: c :}
    [: STREAMING ;] STREAMER TASK:ACTIVATE
-   begin c WRITE-BLOCKED? STREAMER TASK:DONE? or 0= while TASK:PAUSE repeat ;
+   [: c WRITE-BLOCKED? STREAMER TASK:DONE? or ;]
+   TEST-WAIT:POLL ;
 
 \ A pool of the script's own conninfo, its idle bound in ms.
 : SUPER-POOL ( n -- PG:pool ) {: bound:n :}
@@ -472,7 +473,7 @@ variable HOLDING                          \ burst borrowers holding
 
 : HOLD-ALL ( PG:connection -- )
    drop 1 HOLDING atomic-add drop
-   begin HOLDING atomic@ BURST-N < while TASK:PAUSE repeat ;
+   [: HOLDING atomic@ BURST-N >= ;] TEST-WAIT:POLL ;
 
 : BURSTER ( -- )
    CASE-POOL @ [: HOLD-ALL ;] WITH-CONNECTION 0 TASK:RETURN ;
@@ -511,7 +512,7 @@ variable DIALS                            \ connects FAIL-CONNECT began
 \ The first connect is rejected once a borrower waits behind it.
 : FAIL-CONNECT ( -- PG:connect-result )
    1 DIALS atomic-add 0<> if 0 SCRIPT-ARGV$ s" " CONNECT COUNTED exit then
-   begin CASE-POOL @ PG-POOL-TEST-QUEUED? 0= while TASK:PAUSE repeat
+   [: CASE-POOL @ PG-POOL-TEST-QUEUED? ;] TEST-WAIT:POLL
    NONE-INFO @ VEC:BYTES s" " CONNECT COUNTED ;
 
 : FAIL-CASES ( -- )
@@ -520,7 +521,7 @@ variable DIALS                            \ connects FAIL-CONNECT began
    s" user=habu_pool_none" INFO NONE-INFO !
    [: FAIL-CONNECT ;] [: drop ;] 0 POOL-OPEN CASE-POOL !
    [: CASE-POOL @ [: drop ;] WITH-CONNECTION 0 TASK:RETURN ;] FAIL-DIALER TASK:ACTIVATE
-   begin DIALS atomic@ 0= while TASK:PAUSE repeat
+   [: DIALS atomic@ 0<> ;] TEST-WAIT:POLL
    [: WAITER ;] FAIL-WAITER TASK:ACTIVATE
    FAIL-DIALER E-CONNECT JOINED-ERR
    FAIL-WAITER JOINED
@@ -565,16 +566,15 @@ TYPED-VARIABLE PARTY-B PG:party
    name ASKER-NEW {: w:^ :}
    ONE @ PG-POOL-TEST-WAITERS {: n:n :}
    w body w ASKER-TASK @ TASK:ACTIVATE-WITH
-   begin
-      ONE @ PG-POOL-TEST-WAITERS n > w ASKER-TASK @ TASK:DONE? or 0=
-   while TASK:PAUSE repeat ;
+   [: ONE @ PG-POOL-TEST-WAITERS n > w ASKER-TASK @ TASK:DONE? or ;]
+   TEST-WAIT:POLL ;
 
 \ Halts the case's nth borrower, from 0, and waits until it ended.
 : HALTS ( n -- )
    ASKERS @ swap VEC:AT @ {: w:^ :}
    true w ASKER-HALTED !
    w ASKER-TASK @ TASK:HALT
-   begin w ASKER-TASK @ TASK:DONE? 0= while TASK:PAUSE repeat ;
+   [: w ASKER-TASK @ TASK:DONE? ;] TEST-WAIT:POLL ;
 
 : ASKER-END ( ^asker -- ) {: w:^ :}
    w ASKER-TASK @ {: t:^ :}

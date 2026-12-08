@@ -1081,17 +1081,21 @@ HB-TARGET-WINDOWS? [if]
       failed OF TCP4:ERRNO>N SERVER-ERRNO ! -1 ENDOF
    ;MATCH ;
 
-\ The same answers, asking the pooled socket and then the listener without
-\ waiting, and yielding between rounds.
-: RETRY-NEXT ( TCP4:connection -- n ) {: conn:TCP4:connection :}
-   begin
-      conn TCP4:READABLE? RETRY-READY {: pooled:n :}
-      pooled 0 > if 1 exit then
-      LISTENER@ TCP4:PENDING? RETRY-READY {: fresh:n :}
-      fresh 0 > if 0 exit then
-      pooled 0 < fresh 0 < or if 1 SERVER-BAD +! -1 exit then
-      TASK:PAUSE
-   again ;
+\ One round of RETRY-NEXT, asking the pooled socket and then the listener
+\ without waiting: the answer and true once it has one.
+: RETRY-ROUND ( TCP4:connection n -- TCP4:connection n bool )
+   drop {: conn:TCP4:connection :}
+   conn TCP4:READABLE? RETRY-READY {: pooled:n :}
+   conn
+   pooled 0 > if 1 true exit then
+   LISTENER@ TCP4:PENDING? RETRY-READY {: fresh:n :}
+   fresh 0 > if 0 true exit then
+   pooled 0 < fresh 0 < or if 1 SERVER-BAD +! -1 true exit then
+   0 false ;
+
+\ The same answers, asking until one of them is ready.
+: RETRY-NEXT ( TCP4:connection -- n )
+   0 ['] RETRY-ROUND TEST-WAIT:POLL nip ;
 [then]
 
 

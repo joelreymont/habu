@@ -443,18 +443,12 @@ HB-TARGET-LINUX? 0= [if]
 
 \ Returns once a connection is pending on the listener.
 : WAIT-PENDING ( n -- ) {: fd:n :}
-   begin
-      fd TCP4:>LISTENER TCP4:PENDING? SETTLED? 0= while
-      TASK:PAUSE
-   repeat ;
+   [: fd TCP4:>LISTENER TCP4:PENDING? SETTLED? ;] TEST-WAIT:POLL ;
 
 
 \ Returns once the connection is readable.
 : WAIT-READABLE ( n -- ) {: fd:n :}
-   begin
-      fd TCP4:>CONNECTION TCP4:READABLE? SETTLED? 0= while
-      TASK:PAUSE
-   repeat ;
+   [: fd TCP4:>CONNECTION TCP4:READABLE? SETTLED? ;] TEST-WAIT:POLL ;
 
 
 \ A loopback pair the timed cases share: the listener plus both ends of one
@@ -495,12 +489,8 @@ HB-TARGET-WINDOWS? 0= [if]
 
 \ True once the count answers the bytes wanted; false once it fails.
 : COUNTS? ( [ -- n ] n -- bool ) {: count want:n :}
-   begin
-      count execute {: got:n :}
-      got want = if true exit then
-      got 0 < if false exit then
-      TASK:PAUSE
-   again ;
+   false [: drop count execute dup want = swap 0 < over or ;]
+   TEST-WAIT:POLL ;
 
 
 \ Winsock reports no count of bytes written and not yet acknowledged.

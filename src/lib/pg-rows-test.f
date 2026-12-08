@@ -584,7 +584,7 @@ TASK:MIN-STACK TASK:TASK SIDE-B
 
 : SIDE ( n -- ) {: k:n :}
    CONNINFO$ OPEN k SIDE-CONN !
-   k 0<> if begin ARRIVED atomic@ 1 < while TASK:PAUSE repeat then
+   k 0<> if [: ARRIVED atomic@ 1 >= ;] TEST-WAIT:POLL then
    k SIDE-CONN @ k 1 + ID-OF k 1 + = if 1 else 0 then k SIDE-READ !
    k 0= if
       [: 0 SIDE-MISSING ;] catch PG:E-QUERY =
@@ -592,7 +592,7 @@ TASK:MIN-STACK TASK:TASK SIDE-B
       if 1 else 0 then SIDE-REJECTED !
    then
    k ARRIVE
-   begin ARRIVED atomic@ 2 < while TASK:PAUSE repeat
+   [: ARRIVED atomic@ 2 >= ;] TEST-WAIT:POLL
    k SIDE-CONN @ PG:CLOSE ;
 
 
@@ -610,7 +610,7 @@ TASK:MIN-STACK TASK:TASK SIDE-B
 
 
 : AWAIT-FINISHED ( n -- ) {: want:n :}
-   begin FINISHED atomic@ want < while TASK:PAUSE repeat ;
+   [: FINISHED atomic@ want >= ;] TEST-WAIT:POLL ;
 
 
 : TASK-CASES ( -- )
