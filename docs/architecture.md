@@ -296,24 +296,30 @@ that acts outside the process does not run. Everything else runs, because
 running words decides which names exist: `ENUM` and the sum-type definers
 generate definitions by `evaluate`, and `STRUCTURE` reads ahead. The check's
 process exits, so what ran leaves nothing behind, and its verdict is the load's.
-- each primitive entry says whether it acts outside the process: writing or
-  changing files, processes, signals, the network, terminal input or a foreign
-  call;
-- a word's type says whether it acts: the checker sets that at `;` when the
-  definition calls a word that acts;
-- in check mode the interpreter keeps the top-level stack's types; a top-level
-  word runs only when it does not act and every input it takes is known, and
-  otherwise the checker applies its type and its outputs are unknown;
-- a quotation type states what running the quotation may do, and a place
-  that keeps a quotation states each of its facts; a quotation literal or a
-  tick carries its word's facts, and a call charges a word with the facts of
-  the quotations it takes and runs;
-- a definition that calls an immediate word that acts is left to the run.
+- **What acts.** A primitive acts when it changes a file, a process or a signal,
+  or calls foreign code. A check's standard input and output are `/dev/null`,
+  its result going to a copy of the output it was started with, and opening a
+  file to write acts, so no descriptor a check holds reaches anything: reading,
+  printing, `write`, `ioctl` and `poll` do not act.
+- **A word acts when its body calls or names one that acts**, in a tick or a
+  quotation literal as much as in a call. A quotation that acts is therefore
+  never made during a check, so running a kept one is safe, and no type says
+  whether a quotation acts. The quotations the engine's image keeps are the
+  exception, and a test lists them.
+- **A top-level word runs only when it does not act, takes no unknown value and
+  was not rejected.** Otherwise the checker applies its type and its outputs are
+  unknown; a tick of a word that acts is unknown too. When a word that does not
+  run may define a name, load a file, move the source root or read text of a
+  length only a run can tell, the check stops there and says why.
+- **An immediate word that acts is not run in a body**: it adds nothing to the
+  body, so the definition is checked whole.
+- **After a word was not run, memory may differ from the load's**, so a throw
+  from a later top-level word is no verdict: that word counts as not run.
 
 No definer acts: `require`, `create`, `STRUCTURE`, `SUMTYPE`, `ENUM`,
-`FUNCTION:` and the buffer and variable definers reach no file, process,
-signal, terminal or foreign-call primitive, only the stderr report and `die`
-of a rejection. The words that act are entry words such as `RUN` and `MAIN`.
+`FUNCTION:` and the buffer and variable definers change no file, process or
+signal and call no foreign code. The words that act are entry words such as
+`RUN` and `MAIN`.
 
 **A check reports every independent error.** When the check sets the
 multi-error flag, a rejected definition is rewound as always and the
