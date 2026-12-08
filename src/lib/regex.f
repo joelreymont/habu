@@ -68,12 +68,13 @@ private
 ENUM opcode single class any start end split jump accept ;ENUM
 
 \ x: single's code point, class's pair count, split's and jump's target; y:
-\ split's other target. ranges: class's lo hi pairs, ascending, not touching.
+\ split's other target. ranges: class's lo hi pairs, ascending, not touching,
+\ none for no pairs.
 STRUCTURE inst DERIVE addr
    FIELD op opcode
    FIELD x n
    FIELD y n
-   FIELD ranges ^n
+   FIELD ranges nullable<n>
    FIELD negated bool
 ;STRUCTURE
 
@@ -113,23 +114,23 @@ STRUCTURE node DERIVE addr
    FIELD op opcode
    FIELD x n
    FIELD y n
-   FIELD ranges ^n
+   FIELD ranges nullable<n>
    FIELD negated bool
-   FIELD first ^node
-   FIELD next ^node
+   FIELD first nullable<node>
+   FIELD next nullable<node>
    FIELD size n
 ;STRUCTURE
 
-\ An open group. last is seq's last member, NULL-PTR before the first;
+\ An open group. last is seq's last member, none before the first;
 \ repeatable is whether a quantifier may follow it; fold is whether it
-\ matches ignoring case.
+\ matches ignoring case; outer is the group around it, none for the pattern.
 STRUCTURE frame DERIVE addr
    FIELD choice ^node
    FIELD seq ^node
-   FIELD last ^node
+   FIELD last nullable<node>
    FIELD repeatable bool
    FIELD fold bool
-   FIELD outer ^frame
+   FIELD outer nullable<frame>
 ;STRUCTURE
 
 \ The pattern, the offset read next, the innermost open group, and the
@@ -641,7 +642,7 @@ ENUM escaped
    r p PARSER-COUNT @ NORMALIZE {: k:n :}
    p FOLDING? if p r k CASE-CLOSURE else r k then {: cr:^ ck:n :}
    p OPCODE-CLASS ck ATOM {: nd:^ :}
-   cr nd NODE-RANGES !
+   cr NULLABLE:SOME nd NODE-RANGES !
    neg nd NODE-NEGATED !  nd ;
 
 : POINT-NODE ( ^parser n -- ^node ) {: p:^ cp:n :}
@@ -672,12 +673,20 @@ ENUM escaped
    a SIZE-CAP b / > if SIZE-CAP exit then
    a b * SIZE-CAP min ;
 
+\ The sum and count with member nd added, and the member after it; false
+\ past the last.
+: ADD-MEMBER ( n n nullable<node> -- n n nullable<node> bool )
+   {: sum:n k:n nd :}
+   nd MATCH nullable
+      none OF sum k NULLABLE:NONE false ENDOF
+      some OF {: m:^ :}
+         sum m NODE-SIZE @ SAT+  k 1+  m NODE-NEXT @ true
+      ENDOF
+   ;MATCH ;
+
 \ The members' sizes added, and how many there are.
 : MEMBERS ( ^node -- n n )
-   0 0 rot NODE-FIRST @ begin dup NULL-PTR <> while
-      >r swap r@ NODE-SIZE @ SAT+ swap 1+ r> NODE-NEXT @
-   repeat
-   drop ;
+   0 0 rot NODE-FIRST @ begin ADD-MEMBER 0= until drop ;
 
 : SEAL-SEQ ( ^node -- ) {: nd:^ :}
    nd MEMBERS drop nd NODE-SIZE ! ;
@@ -695,21 +704,23 @@ ENUM escaped
 
 \ ---- reading the pattern ---------------------------------------------------
 
-: OPEN-FRAME ( ^parser bool -- ) {: p:^ fold:bool :}
+: OPEN-FRAME ( ^parser nullable<frame> bool -- )
+   {: p:^ outer fold:bool :}
    p PARSER-SCRATCH @ FRAMES-NEW {: f:^ :}
    fold f FRAME-FOLD !
    p KIND-CHOICE NEW-NODE f FRAME-CHOICE !
    p KIND-SEQUENCE NEW-NODE f FRAME-SEQ !
-   p PARSER-TOP @ f FRAME-OUTER !
+   outer f FRAME-OUTER !
    f p PARSER-TOP ! ;
 
 : APPEND ( ^parser ^node bool -- ) {: p:^ nd:^ rep:bool :}
    p PARSER-TOP @ {: f:^ :}
-   f FRAME-LAST @ {: l:^ :}
-   l NULL-PTR = if
-      nd f FRAME-SEQ @ NODE-FIRST !
-   else nd l NODE-NEXT ! then
-   nd f FRAME-LAST !
+   nd NULLABLE:SOME {: it :}
+   f FRAME-LAST @ MATCH nullable
+      none OF it f FRAME-SEQ @ NODE-FIRST ! ENDOF
+      some OF it swap NODE-NEXT ! ENDOF
+   ;MATCH
+   it f FRAME-LAST !
    rep f FRAME-REPEATABLE ! ;
 
 \ Seals the sequence being read into the frame's choice, which holds its
@@ -719,14 +730,14 @@ ENUM escaped
    s SEAL-SEQ
    f FRAME-CHOICE @ {: c:^ :}
    c NODE-FIRST @ s NODE-NEXT !
-   s c NODE-FIRST ! ;
+   s NULLABLE:SOME c NODE-FIRST ! ;
 
 : BAR ( ^parser -- ) {: p:^ :}
    p 1 SKIP
    p PARSER-TOP @ {: f:^ :}
    f CLOSE-SEQ
    p KIND-SEQUENCE NEW-NODE f FRAME-SEQ !
-   NULL-PTR f FRAME-LAST !
+   NULLABLE:NONE f FRAME-LAST !
    false f FRAME-REPEATABLE ! ;
 
 \ At `(?i`, at the `(`.
@@ -750,17 +761,24 @@ ENUM escaped
 : OPEN-GROUP ( ^parser -- ) {: p:^ :}
    p 1 BYTE-AT [char] ? = if p GROUP-FORM else p 1 SKIP false then
    p FOLDING? or {: fold:bool :}
-   p fold OPEN-FRAME ;
+   p  p PARSER-TOP @ NULLABLE:SOME  fold OPEN-FRAME ;
 
-: CLOSE-GROUP ( ^parser -- ) {: p:^ :}
-   p PARSER-TOP @ {: f:^ :}
-   f FRAME-OUTER @ NULL-PTR = if p STRAY then
+\ At `)`: closes group f, which up holds.
+: CLOSE-FRAME ( ^parser ^frame ^frame -- ) {: p:^ f:^ up:^ :}
    p 1 SKIP
    f CLOSE-SEQ
    f FRAME-CHOICE @ {: c:^ :}
    c SEAL-CHOICE
-   f FRAME-OUTER @ p PARSER-TOP !
+   up p PARSER-TOP !
    p c true APPEND ;
+
+\ A `)` with no group open is stray.
+: CLOSE-GROUP ( ^parser -- ) {: p:^ :}
+   p PARSER-TOP @ {: f:^ :}
+   f FRAME-OUTER @ MATCH nullable
+      none OF p STRAY ENDOF
+      some OF p f rot CLOSE-FRAME ENDOF
+   ;MATCH ;
 
 : QUANTIFIER? ( n -- bool ) {: c:n :}
    c [char] * = c [char] + = or c [char] ? = or c [char] { = or ;
@@ -791,20 +809,25 @@ ENUM escaped
    then
    p PEEK [char] ? = if p 1 SKIP then ;
 
-\ Turns the frame's last member into a counted node over a copy of itself,
-\ so the member list keeps its links.
-: WRAP-LAST ( ^parser n n -- ) {: p:^ least:n most:n :}
-   p PARSER-TOP @ FRAME-LAST @ {: l:^ :}
+\ Turns member l into a counted node over a copy of itself, so the member
+\ list keeps its links.
+: WRAP ( ^parser ^node n n -- ) {: p:^ l:^ least:n most:n :}
    p l COPY-NODE {: e:^ :}
    KIND-COUNTED l NODE-FORM !
-   e l NODE-FIRST !
+   e NULLABLE:SOME l NODE-FIRST !
    least l NODE-X !  most l NODE-Y !
    e NODE-SIZE @ least most COUNTED-SIZE l NODE-SIZE ! ;
 
+\ The member a quantifier repeats: the last, while it is repeatable.
+: REPEATED ( ^frame -- nullable<node> ) {: f:^ :}
+   f FRAME-REPEATABLE @ if f FRAME-LAST @ else NULLABLE:NONE then ;
+
 : QUANTIFY ( ^parser -- ) {: p:^ :}
    p PARSER-TOP @ {: f:^ :}
-   f FRAME-REPEATABLE @ 0= if p NOTHING-TO-REPEAT then
-   p p BOUNDS WRAP-LAST
+   f REPEATED MATCH nullable
+      none OF p NOTHING-TO-REPEAT ENDOF
+      some OF p swap p BOUNDS WRAP ENDOF
+   ;MATCH
    false f FRAME-REPEATABLE ! ;
 
 \ At `[`: the `]` that closes it, which no escaped byte is.
@@ -880,10 +903,13 @@ ENUM escaped
    p p ITEM true APPEND ;
 
 : READ-PATTERN ( ^parser -- ^node ) {: p:^ :}
-   p false OPEN-FRAME
+   p NULLABLE:NONE false OPEN-FRAME
    begin p POS p PARSER-LEN @ < while p STEP repeat
    p PARSER-TOP @ {: f:^ :}
-   f FRAME-OUTER @ NULL-PTR <> if p UNCLOSED-GROUP then
+   f FRAME-OUTER @ MATCH nullable
+      none OF ENDOF
+      some OF drop p UNCLOSED-GROUP ENDOF
+   ;MATCH
    f CLOSE-SEQ
    f FRAME-CHOICE @ {: c:^ :}
    c SEAL-CHOICE  c ;
@@ -900,7 +926,7 @@ STRUCTURE work DERIVE addr
    FIELD tree ^node
    FIELD dx n
    FIELD dy n
-   FIELD below ^work
+   FIELD below nullable<work>
 ;STRUCTURE
 
 ARENA WORKS work
@@ -913,9 +939,9 @@ STRUCTURE gen DERIVE addr
    FIELD code ^inst
    FIELD pc n
    FIELD scratch ^ARENA:arena
-   FIELD top ^work
-   FIELD pending ^work
-   FIELD spare ^work
+   FIELD top nullable<work>
+   FIELD pending nullable<work>
+   FIELD spare nullable<work>
 ;STRUCTURE
 
 ARENA GENS gen
@@ -927,20 +953,23 @@ ARENA GENS gen
    op i INST-OP !  x i INST-X !  y i INST-Y !
    1 g GEN-PC +! ;
 
-\ Moves the first record of one chain onto another.
-: MOVE-WORK ( ^^work ^^work -- ) {: from:^ to:^ :}
-   from @ {: w:^ :}
-   w WORK-BELOW @ from !
+\ Puts w first on the chain the cell holds.
+: PUSH-WORK ( ^work ^nullable<work> -- ) {: w:^ to:^ :}
    to @ w WORK-BELOW !
-   w to ! ;
+   w NULLABLE:SOME to ! ;
+
+\ Moves w, the first record of one chain, onto another.
+: MOVE-WORK ( ^work ^nullable<work> ^nullable<work> -- )
+   {: w:^ from:^ to:^ :}
+   w WORK-BELOW @ from !
+   w to PUSH-WORK ;
 
 \ A record put first on the pending chain, a spare one when there is one.
 : PEND ( ^gen -- ^work ) {: g:^ :}
-   g GEN-SPARE @ NULL-PTR = if
-      g GEN-SCRATCH @ WORKS-NEW g GEN-SPARE !
-   then
-   g GEN-SPARE g GEN-PENDING MOVE-WORK
-   g GEN-PENDING @ ;
+   g GEN-SPARE @ MATCH nullable
+      none OF g GEN-SCRATCH @ WORKS-NEW  dup g GEN-PENDING PUSH-WORK ENDOF
+      some OF dup g GEN-SPARE g GEN-PENDING MOVE-WORK ENDOF
+   ;MATCH ;
 
 : PEND-NODE ( ^gen ^node -- ) {: g:^ nd:^ :}
    nd NODE-SIZE @ 0= if exit then
@@ -955,21 +984,31 @@ ARENA GENS gen
    g PEND {: w:^ :}
    ACT-JUMP w WORK-FORM !  dx w WORK-DX ! ;
 
+\ Moves the first pending record onto the stack; false when none is left.
+: SPILL-ONE ( ^gen -- bool ) {: g:^ :}
+   g GEN-PENDING @ MATCH nullable
+      none OF false ENDOF
+      some OF g GEN-PENDING g GEN-TOP MOVE-WORK true ENDOF
+   ;MATCH ;
+
 \ Moving the pending chain onto the stack reverses it, so the work that runs
 \ first is on top.
-: SPILL ( ^gen -- ) {: g:^ :}
-   begin g GEN-PENDING @ NULL-PTR <> while
-      g GEN-PENDING g GEN-TOP MOVE-WORK
-   repeat ;
+: SPILL ( ^gen -- )
+   begin dup SPILL-ONE 0= until drop ;
 
-\ A class's pairs, copied out of the scratch arena; NULL-PTR for no pairs.
-: COPY-RANGES ( ^gen ^node -- ^n ) {: g:^ nd:^ :}
-   nd NODE-RANGES @ {: r:^ :}
-   r NULL-PTR = if r exit then
-   nd NODE-X @ 0= if NULL-PTR exit then
-   g GEN-ARENA @ nd NODE-X @ 2 * cells ARENA:ALLOC drop CELL-VIEW {: dst:^ :}
-   r dst nd NODE-X @ COPY-PAIRS
-   dst ;
+\ The k pairs at r, copied out of the scratch arena; none for no pairs.
+: COPY-PAIRS-OUT ( ^gen ^n n -- nullable<n> ) {: g:^ r:^ k:n :}
+   k 0= if NULLABLE:NONE exit then
+   g GEN-ARENA @ k 2 * cells ARENA:ALLOC drop CELL-VIEW {: dst:^ :}
+   r dst k COPY-PAIRS
+   dst NULLABLE:SOME ;
+
+\ A class's pairs, copied out of the scratch arena; none for no pairs.
+: COPY-RANGES ( ^gen ^node -- nullable<n> ) {: g:^ nd:^ :}
+   nd NODE-RANGES @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF g swap nd NODE-X @ COPY-PAIRS-OUT ENDOF
+   ;MATCH ;
 
 : EMIT-ATOM ( ^gen ^node -- ) {: g:^ nd:^ :}
    g HERE-INST {: i:^ :}
@@ -977,11 +1016,16 @@ ARENA GENS gen
    nd NODE-NEGATED @ i INST-NEGATED !
    g nd COPY-RANGES i INST-RANGES ! ;
 
+\ Pends member nd's work; the member after it, false past the last.
+: PEND-MEMBER ( ^gen nullable<node> -- ^gen nullable<node> bool )
+   {: g:^ nd :}
+   nd MATCH nullable
+      none OF g NULLABLE:NONE false ENDOF
+      some OF {: m:^ :} g m PEND-NODE  g m NODE-NEXT @ true ENDOF
+   ;MATCH ;
+
 : EMIT-MEMBERS ( ^gen ^node -- )
-   NODE-FIRST @ begin dup NULL-PTR <> while
-      2dup PEND-NODE NODE-NEXT @
-   repeat
-   2drop ;
+   NODE-FIRST @ begin PEND-MEMBER 0= until 2drop ;
 
 \ A member but the last: a split to it or past it, and a jump to the
 \ choice's end, rest instructions past the jump.
@@ -990,15 +1034,32 @@ ARENA GENS gen
    g m PEND-NODE
    g rest 1+ PEND-JUMP ;
 
+\ Member m of a choice with left instructions from it to the end: an
+\ alternative when a member follows it, else pended as it is; the
+\ instructions left after it.
+: EMIT-MEMBER ( ^gen n ^node -- n ) {: g:^ left:n m:^ :}
+   m NODE-NEXT @ MATCH nullable
+      none OF g m PEND-NODE left ENDOF
+      some OF
+         drop left m NODE-SIZE @ 2 + - {: rest:n :}
+         g m rest EMIT-ALTERNATIVE  rest
+      ENDOF
+   ;MATCH ;
+
+\ Lays member nd; the instructions left after it and the member after it,
+\ false past the last.
+: CHOICE-STEP ( ^gen n nullable<node> -- ^gen n nullable<node> bool )
+   {: g:^ left:n nd :}
+   nd MATCH nullable
+      none OF g left NULLABLE:NONE false ENDOF
+      some OF {: m:^ :}
+         g  g left m EMIT-MEMBER  m NODE-NEXT @ true
+      ENDOF
+   ;MATCH ;
+
 : EMIT-CHOICE ( ^gen ^node -- ) {: g:^ nd:^ :}
-   nd NODE-SIZE @ nd NODE-FIRST @
-   begin dup NODE-NEXT @ NULL-PTR <> while
-      {: left:n m:^ :}
-      left m NODE-SIZE @ 2 + - {: rest:n :}
-      g m rest EMIT-ALTERNATIVE
-      rest m NODE-NEXT @
-   repeat
-   nip g swap PEND-NODE ;
+   g nd NODE-SIZE @ nd NODE-FIRST @
+   begin CHOICE-STEP 0= until drop 2drop ;
 
 : EMIT-STAR ( ^gen ^node -- ) {: g:^ e:^ :}
    e NODE-SIZE @ {: s:n :}
@@ -1016,11 +1077,16 @@ ARENA GENS gen
 
 \ A count over an operand with instructions is bounded by the program's size,
 \ allocated before layout; over an empty one it may near a cell's maximum.
-: EMIT-COUNTED ( ^gen ^node -- ) {: g:^ nd:^ :}
-   nd NODE-FIRST @ {: e:^ :}
+: EMIT-COUNT ( ^gen ^node ^node -- ) {: g:^ nd:^ e:^ :}
    e NODE-SIZE @ 0<> if nd NODE-X @ 0 ?do g e PEND-NODE loop then
    nd NODE-Y @ UNBOUNDED = if g e EMIT-STAR exit then
    g e nd NODE-Y @ nd NODE-X @ - EMIT-OPTIONALS ;
+
+: EMIT-COUNTED ( ^gen ^node -- ) {: g:^ nd:^ :}
+   nd NODE-FIRST @ MATCH nullable
+      none OF s" regex: a counted node has no operand" EXIT-STATUS:INTERNAL die ENDOF
+      some OF g nd rot EMIT-COUNT ENDOF
+   ;MATCH ;
 
 \ Puts an atom; any other node pends its work.
 : EMIT-NODE ( ^gen ^node -- ) {: g:^ nd:^ :}
@@ -1041,13 +1107,20 @@ ARENA GENS gen
       jump OF g OPCODE-JUMP pc dx + 0 PUT-OP ENDOF
    ;MATCH ;
 
-: TAKE ( ^gen -- ^work ) {: g:^ :}
-   g GEN-TOP @ {: w:^ :}
-   g GEN-TOP g GEN-SPARE MOVE-WORK  w ;
+\ Runs the top record's work once it is moved onto the spare chain; false
+\ when the stack is empty.
+: RUN-TOP ( ^gen -- bool ) {: g:^ :}
+   g GEN-TOP @ MATCH nullable
+      none OF false ENDOF
+      some OF {: w:^ :}
+         w g GEN-TOP g GEN-SPARE MOVE-WORK
+         g w RUN-WORK  true
+      ENDOF
+   ;MATCH ;
 
 : LAYOUT ( ^gen ^node -- ) {: g:^ tree:^ :}
    g tree PEND-NODE  g SPILL
-   begin g GEN-TOP @ NULL-PTR <> while g g TAKE RUN-WORK repeat ;
+   begin g RUN-TOP 0= until ;
 
 : BUILD ( str ^ARENA:arena ^ARENA:arena -- regex )
    {: src:str a:^ s:^ :}
@@ -1127,12 +1200,17 @@ CAST: >VM ( ^u8 -- ^vm )
 : TERMINATOR? ( n -- bool ) {: c:n :}
    c $A = c $D = or c $2028 = or c $2029 = or ;
 
-: IN-RANGES? ( ^inst n -- bool ) {: ins:^ c:n :}
-   ins INST-RANGES @ {: r:^ :}
-   ins INST-X @ 0 ?do
+: IN-PAIRS? ( ^n n n -- bool ) {: r:^ k:n c:n :}
+   k 0 ?do
       r i PAIR@ c >= swap c <= and if unloop true exit then
    loop
    false ;
+
+: IN-RANGES? ( ^inst n -- bool ) {: ins:^ c:n :}
+   ins INST-RANGES @ MATCH nullable
+      none OF false ENDOF
+      some OF ins INST-X @ c IN-PAIRS? ENDOF
+   ;MATCH ;
 
 : TAKES? ( ^inst n -- bool ) {: ins:^ c:n :}
    ins INST-OP @ MATCH opcode

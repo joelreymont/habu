@@ -35,19 +35,18 @@ $10000 constant CHUNK-BYTES
 92 constant BACKSLASH
 
 \ Each record in source order, and each chunk, whose first cell holds its
-\ length; each vector is NULL-PTR while it is not made.
-TYPED-VARIABLE RECS ^VEC:vector<^u8>
-TYPED-VARIABLE CHUNKS ^VEC:vector<^u8>
-TYPED-VARIABLE CHUNK ^u8                   \ the chunk records are taken from
+\ length; each vector is none while it is not made.
+TYPED-VARIABLE RECS nullable<VEC:vector<^u8>>
+TYPED-VARIABLE CHUNKS nullable<VEC:vector<^u8>>
+TYPED-VARIABLE CHUNK nullable<u8>         \ the chunk records are taken from
 variable USED                                 \ bytes of CHUNK taken
-variable ROOM                                 \ CHUNK's length; 0 when there is none
+variable ROOM                                 \ CHUNK's length
 
-TYPED-VARIABLE SRC ^u8                     \ the text FILE reads; null outside FILE
-variable SRC-U
-TYPED-VARIABLE PKG ^u8                     \ the open package's name, in the text
-variable PKG-U                                \ 0 at top level
-TYPED-VARIABLE PART ^u8                    \ the part open in PKG, in the text
-variable PART-U                               \ 0 outside a part
+\ The text FILE reads, the open package's name in it and the part open in
+\ that package; each is empty while there is none.
+TYPED-VARIABLE SRC str
+TYPED-VARIABLE PKG str
+TYPED-VARIABLE PART str
 variable PUB                                  \ the open section is public
 variable IN-GLOBAL                            \ the open section is `global`
 
@@ -57,42 +56,63 @@ variable IN-GLOBAL                            \ the open section is `global`
 : CELL@ ( ^u8 -- n )
    CELL-VIEW @ ;
 
-: LIVE? ( -- bool )
-   RECS @ NULL-PTR <> ;
+\ The vector c holds, made when it holds none.
+: VECTOR ( ^nullable<VEC:vector<^u8>> -- ^VEC:vector<^u8> )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] ^u8 VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ CHUNKS first: a made RECS says both are made (LIVE?).
-: INIT ( -- )
-   HEAP:ALLOCATOR 0 [type] ^u8 VEC:NEW CHUNKS !
-   HEAP:ALLOCATOR 0 [type] ^u8 VEC:NEW RECS ! ;
+: DROP-VECTOR ( ^nullable<VEC:vector<^u8>> -- )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
+
+: RELEASE-CHUNK ( ^u8 -- ) {: base:^ :}
+   base base CELL@ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 : RELEASE-CHUNKS ( -- )
-   CHUNKS @ VEC:COUNT 0 ?do
-      CHUNKS @ i VEC:AT @ {: base:^ :}
-      base base CELL@ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
-   loop ;
+   CHUNKS @ MATCH nullable
+      none OF ENDOF
+      some OF {: v:^ :}
+         v VEC:COUNT 0 ?do v i VEC:AT @ RELEASE-CHUNK loop
+      ENDOF
+   ;MATCH ;
 
 : ALIGNED ( n -- n )
    CELL 1- + CELL negate and ;
 
 \ Map a chunk with room for n bytes past its length cell and take from it.
-: NEW-CHUNK ( n -- ) {: need:n :}
+: NEW-CHUNK ( n -- ^u8 ) {: need:n :}
    need CELL + CHUNK-BYTES max {: len:n :}
    len MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: base:^ :}
-   base CHUNKS @ VEC:PUSH !
+   base CHUNKS VECTOR VEC:PUSH !
    len base CELL!
-   base CHUNK !
+   base NULLABLE:SOME CHUNK !
    CELL USED !
-   len ROOM ! ;
+   len ROOM !
+   base ;
+
+\ The chunk with room for n more bytes, made when there is none or it is full.
+: CURRENT ( n -- ^u8 ) {: need:n :}
+   CHUNK @ MATCH nullable
+      none OF need NEW-CHUNK ENDOF
+      some OF ROOM @ USED @ ALIGNED - need < if drop need NEW-CHUNK then ENDOF
+   ;MATCH ;
 
 \ n bytes at a cell boundary, which stay in place until RESET.
 : TAKE ( n -- ^u8 ) {: need:n :}
-   ROOM @ USED @ ALIGNED - need < if need NEW-CHUNK then
+   need CURRENT {: base:^ :}
    USED @ ALIGNED {: at:n :}
    at need + USED !
-   CHUNK @ at + ;
+   base at + ;
 
 : SRC@ ( -- ^u8 )
-   SRC @ ;
+   SRC @ STR:DATA ;
 
 : BYTE ( n -- n )
    SRC@ + c@ ;
@@ -102,7 +122,7 @@ variable IN-GLOBAL                            \ the open section is `global`
 
 \ The newline that ends the line holding byte i, or the text's end.
 : LINE-END ( n -- n )
-   begin dup SRC-U @ < if dup BYTE STR:LF <> else false then while 1+ repeat ;
+   begin dup SRC @ STR:LEN < if dup BYTE STR:LF <> else false then while 1+ repeat ;
 
 \ The first byte in [i, e) that ends no token, or e.
 : INK ( n n -- n ) {: e:n :}
@@ -168,7 +188,7 @@ variable IN-GLOBAL                            \ the open section is `global`
 
 : REC ( n -- ^u8 )
    {: k:n :}
-   RECS @ k VEC:AT @ ;
+   RECS VECTOR k VEC:AT @ ;
 
 : FIELD@ ( n n -- n ) {: k:n f:n :}
    k REC f cells + CELL@ ;
@@ -185,15 +205,16 @@ variable IN-GLOBAL                            \ the open section is `global`
 \ The open package's path, as the engine names its entry: PKG, or PKG:PART.
 : PATH-U ( -- n )
    IN-GLOBAL @ if 0 exit then
-   PART-U @ 0= if PKG-U @ exit then
-   PKG-U @ 1+ PART-U @ + ;
+   PART @ STR:LEN 0= if PKG @ STR:LEN exit then
+   PKG @ STR:LEN 1+ PART @ STR:LEN + ;
 
 : PATH-COPY ( ^u8 -- ) {: t:^ :}
    PATH-U 0= if exit then
-   PKG @ t PKG-U @ BYTE-COPY
-   PART-U @ 0= if exit then
-   COLON-BYTE t PKG-U @ + c!
-   PART @ t PKG-U @ 1+ + PART-U @ BYTE-COPY ;
+   PKG @ PART @ {: pkg:str part:str :}
+   pkg STR:DATA t pkg STR:LEN BYTE-COPY
+   part STR:LEN 0= if exit then
+   COLON-BYTE t pkg STR:LEN + c!
+   part STR:DATA t pkg STR:LEN 1+ + part STR:LEN BYTE-COPY ;
 
 : SECTION ( -- n )
    PUB @ if PUBLIC-BIT else 0 then ;
@@ -221,7 +242,7 @@ variable IN-GLOBAL                            \ the open section is `global`
    s STR:DATA t pu + s STR:LEN BYTE-COPY
    e STR:DATA t pu + s STR:LEN + e STR:LEN BYTE-COPY
    t pu + s STR:LEN + e STR:LEN + top stop NOTES-COPY
-   r RECS @ VEC:PUSH ! ;
+   r RECS VECTOR VEC:PUSH ! ;
 
 : LEXED ( -- )
    LINT-LEX:ERROR? if E-SOURCE throw then ;
@@ -260,15 +281,11 @@ variable IN-GLOBAL                            \ the open section is `global`
 \ to the package's private section.
 : OPEN-PKG ( n -- )
    NAMED LINT-LEX:TOKEN
-   PKG-U @ 0= if
-      dup STR:LEN PKG-U ! STR:DATA PKG !
-   else
-      dup STR:LEN PART-U ! STR:DATA PART !
-   then
+   PKG @ STR:LEN 0= if PKG ! else PART ! then
    false SECTION! ;
 
 : CLOSE-PKG ( -- )
-   PART-U @ 0= if 0 PKG-U ! else 0 PART-U ! then
+   PART @ STR:LEN 0= if s" " PKG ! else s" " PART ! then
    false SECTION! ;
 
 : STEP ( n -- ) {: k:n :}
@@ -277,7 +294,7 @@ variable IN-GLOBAL                            \ the open section is `global`
    k LINT-LEX:TOKEN {: t:str :}
    t s" :" STR:= if k COLON exit then
    t s" package" STR:=CI if k OPEN-PKG exit then
-   PKG-U @ 0= if exit then
+   PKG @ STR:LEN 0= if exit then
    t s" ;package" STR:=CI if CLOSE-PKG exit then
    t s" public" STR:=CI if true SECTION! exit then
    t s" private" STR:=CI if false SECTION! exit then
@@ -285,13 +302,11 @@ variable IN-GLOBAL                            \ the open section is `global`
    t s" EXPORT" STR:=CI if k EXPORT-AT then ;
 
 : READ-ALL ( -- )
-   SRC@ SRC-U @ >str LINT-LEX:SOURCE LEXED
+   SRC @ LINT-LEX:SOURCE LEXED
    0 begin dup LINT-LEX:COUNT < while dup STEP 1+ repeat drop ;
 
 : FORGET-TEXT ( -- )
-   NULL-PTR SRC !  0 SRC-U !
-   NULL-PTR PKG !  0 PKG-U !
-   NULL-PTR PART !  0 PART-U !
+   s" " SRC !  s" " PKG !  s" " PART !
    LINT-LEX:RELEASE ;
 
 public
@@ -299,18 +314,15 @@ public
 \ Appends a record per `: NAME`, and per `EXPORT NAME` in a package, in source
 \ order; a lexer rejection or an unnamed definer throws E-SOURCE, records kept.
 : FILE ( str -- ) {: s:str :}
-   LIVE? 0= if INIT then
-   s STR:DATA SRC !  s STR:LEN SRC-U !
-   s STR:DATA PKG !  0 PKG-U !  s STR:DATA PART !  0 PART-U !  false SECTION!
+   s SRC !  s" " PKG !  s" " PART !  false SECTION!
    [: READ-ALL ;] [: FORGET-TEXT ;] finally ;
 
 \ Drops every record and releases their storage.
 : RESET ( -- )
-   LIVE? 0= if exit then
    RELEASE-CHUNKS
-   CHUNKS @ VEC:DELETE  NULL-PTR CHUNKS !
-   RECS @ VEC:DELETE  NULL-PTR RECS !
-   NULL-PTR CHUNK !
+   CHUNKS DROP-VECTOR
+   RECS DROP-VECTOR
+   NULLABLE:NONE CHUNK !
    0 ROOM !
    0 USED ! ;
 
@@ -342,7 +354,9 @@ public
 
 \ Defined last: inside this package a bare COUNT is this word from here on.
 : COUNT ( -- n )
-   LIVE? 0= if 0 exit then
-   RECS @ VEC:COUNT ;
+   RECS @ MATCH nullable
+      none OF 0 ENDOF
+      some OF VEC:COUNT ENDOF
+   ;MATCH ;
 
 ;package

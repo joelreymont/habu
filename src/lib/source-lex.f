@@ -27,8 +27,8 @@ $22 constant DQUOTE             \ the byte that closes a string literal
 \ partial: the tables possibly part made.
 ENUM tables released partial made ;ENUM
 TYPED-VARIABLE TABLES tables
-TYPED-VARIABLE SRC-A ^u8   \ start of the source span being lexed
-variable TOK-N   variable SRC-U   variable POS
+TYPED-VARIABLE SRC str     \ the source span being lexed
+variable TOK-N   variable POS
 variable LINE-N  variable COL-N  variable START  variable START-LINE  variable START-COL
 variable CSTART
 variable CLEN
@@ -42,47 +42,67 @@ variable FAM                    \ family of the entry being scanned
 variable FOFF   variable FLEN   variable FLINE   variable FCOL
 variable R-BYTE variable R-LINE variable R-COL   \ opener site of the entry being scanned
 
-\ Each table is a vector the cell holds, NULL-PTR while it is not made.
-TYPED-VARIABLE KIND-V ^VEC:vector<n>
+\ Each table is a vector the cell holds, none while it is not made.
+TYPED-VARIABLE KIND-V nullable<VEC:vector<n>>
 \ The two address columns hold starts into the linted source.
-TYPED-VARIABLE ADDR-V ^VEC:vector<^u8>
-TYPED-VARIABLE LEN-V ^VEC:vector<n>
-TYPED-VARIABLE BYTE-V ^VEC:vector<n>
-TYPED-VARIABLE LINE-V ^VEC:vector<n>
-TYPED-VARIABLE COL-V ^VEC:vector<n>
-TYPED-VARIABLE CADDR-V ^VEC:vector<^u8>
-TYPED-VARIABLE CLEN-V ^VEC:vector<n>
-TYPED-VARIABLE OPND-V ^VEC:vector<n>   \ the token is a raw operand
+TYPED-VARIABLE ADDR-V nullable<VEC:vector<^u8>>
+TYPED-VARIABLE LEN-V nullable<VEC:vector<n>>
+TYPED-VARIABLE BYTE-V nullable<VEC:vector<n>>
+TYPED-VARIABLE LINE-V nullable<VEC:vector<n>>
+TYPED-VARIABLE COL-V nullable<VEC:vector<n>>
+TYPED-VARIABLE CADDR-V nullable<VEC:vector<^u8>>
+TYPED-VARIABLE CLEN-V nullable<VEC:vector<n>>
+TYPED-VARIABLE OPND-V nullable<VEC:vector<n>>   \ the token is a raw operand
 \ The locals live after the tokens below STEPPED, read from those tokens (STEP):
 \ the token of each live local's name and the block depth that declared it.
-TYPED-VARIABLE LOCAL-V ^VEC:vector<n>
-TYPED-VARIABLE LDEPTH-V ^VEC:vector<n>
+TYPED-VARIABLE LOCAL-V nullable<VEC:vector<n>>
+TYPED-VARIABLE LDEPTH-V nullable<VEC:vector<n>>
 variable STEPPED
 variable DEPTH                  \ blocks open, counted while a local lives
 variable IN-GROUP               \ those tokens end inside a `{: … :}` group
 variable IN-BODY                \ those tokens end inside a definition body
 
 : SRC@ ( -- ^u8 )
-   SRC-A @ ;
+   SRC @ STR:DATA ;
 
-: SRC! ( ^u8 -- )
-   SRC-A ! ;
+: SRC-LEN ( -- n )
+   SRC @ STR:LEN ;
 
-\ NULL-PTR goes in before NEW: a rejected NEW leaves no vector to delete twice.
-: INIT-ONE ( ^^VEC:vector<n> -- )
+\ The table c holds, made when it holds none.
+: TABLE ( ^nullable<VEC:vector<n>> -- ^VEC:vector<n> )
    {: c:^ :}
-   c @ VEC:DELETE  NULL-PTR c !
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW c ! ;
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] n VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-: INIT-ADDR ( ^^VEC:vector<^u8> -- )
+: ADDR-TABLE ( ^nullable<VEC:vector<^u8>> -- ^VEC:vector<^u8> )
    {: c:^ :}
-   c @ VEC:DELETE  NULL-PTR c !
-   HEAP:ALLOCATOR 0 [type] ^u8 VEC:NEW c ! ;
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] ^u8 VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-: CLEAR-ONE ( ^^VEC:vector<t> -- )
+: DROP-TABLE ( ^nullable<VEC:vector<t>> -- )
    {: c:^ :}
-   c @ NULL-PTR = if exit then
-   c @ 0 VEC:RESIZE ;
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
+
+\ None goes in before NEW: a rejected NEW leaves no vector to delete twice.
+: INIT-ONE ( ^nullable<VEC:vector<n>> -- )
+   dup DROP-TABLE TABLE drop ;
+
+: INIT-ADDR ( ^nullable<VEC:vector<^u8>> -- )
+   dup DROP-TABLE ADDR-TABLE drop ;
+
+: CLEAR-ONE ( ^nullable<VEC:vector<t>> -- )
+   @ MATCH nullable
+      none OF ENDOF
+      some OF 0 VEC:RESIZE ENDOF
+   ;MATCH ;
 
 : CLEAR-ERROR ( -- )
    NO-ERROR ERR-KIND !
@@ -129,17 +149,17 @@ TABLES-RELEASED TABLES !
    false IN-BODY ! ;
 
 : DISPOSE-VECTORS ( -- )
-   KIND-V @ VEC:DELETE  NULL-PTR KIND-V !
-   ADDR-V @ VEC:DELETE  NULL-PTR ADDR-V !
-   LEN-V @ VEC:DELETE  NULL-PTR LEN-V !
-   BYTE-V @ VEC:DELETE  NULL-PTR BYTE-V !
-   LINE-V @ VEC:DELETE  NULL-PTR LINE-V !
-   COL-V @ VEC:DELETE  NULL-PTR COL-V !
-   CADDR-V @ VEC:DELETE  NULL-PTR CADDR-V !
-   CLEN-V @ VEC:DELETE  NULL-PTR CLEN-V !
-   OPND-V @ VEC:DELETE  NULL-PTR OPND-V !
-   LOCAL-V @ VEC:DELETE  NULL-PTR LOCAL-V !
-   LDEPTH-V @ VEC:DELETE  NULL-PTR LDEPTH-V ! ;
+   KIND-V DROP-TABLE
+   ADDR-V DROP-TABLE
+   LEN-V DROP-TABLE
+   BYTE-V DROP-TABLE
+   LINE-V DROP-TABLE
+   COL-V DROP-TABLE
+   CADDR-V DROP-TABLE
+   CLEN-V DROP-TABLE
+   OPND-V DROP-TABLE
+   LOCAL-V DROP-TABLE
+   LDEPTH-V DROP-TABLE ;
 
 \ The state is partial before any table is made: a rejected NEW leaves partial,
 \ and the retry makes each table again.
@@ -154,23 +174,23 @@ TABLES-RELEASED TABLES !
    LOCALS-RESET ;
 
 : SYNC-COUNT ( -- )
-   KIND-V @ VEC:COUNT TOK-N ! ;
+   KIND-V TABLE VEC:COUNT TOK-N ! ;
 
 : ADD ( n str n n n str -- ) {: kind:n s:str byte:n line:n col:n cs:str :}
-   kind KIND-V @ VEC:PUSH !
-   s STR:DATA ADDR-V @ VEC:PUSH !
-   s STR:LEN LEN-V @ VEC:PUSH !
-   byte BYTE-V @ VEC:PUSH !
-   line LINE-V @ VEC:PUSH !
-   col COL-V @ VEC:PUSH !
-   cs STR:DATA CADDR-V @ VEC:PUSH !
-   cs STR:LEN CLEN-V @ VEC:PUSH !
-   false bool>n OPND-V @ VEC:PUSH !
+   kind KIND-V TABLE VEC:PUSH !
+   s STR:DATA ADDR-V ADDR-TABLE VEC:PUSH !
+   s STR:LEN LEN-V TABLE VEC:PUSH !
+   byte BYTE-V TABLE VEC:PUSH !
+   line LINE-V TABLE VEC:PUSH !
+   col COL-V TABLE VEC:PUSH !
+   cs STR:DATA CADDR-V ADDR-TABLE VEC:PUSH !
+   cs STR:LEN CLEN-V TABLE VEC:PUSH !
+   false bool>n OPND-V TABLE VEC:PUSH !
    SYNC-COUNT ;
 
 \ The locals state reads the marks, so a mark on a token it has read forgets it.
 : MARK-OPERAND ( n -- ) {: k:n :}
-   true bool>n OPND-V @ k VEC:AT !
+   true bool>n OPND-V TABLE k VEC:AT !
    k STEPPED @ < if LOCALS-RESET then ;
 
 public
@@ -186,30 +206,30 @@ public
    TOK-N @ ;
 
 : TOKEN ( n -- str ) {: k:n :}
-   ADDR-V @ k VEC:AT @
-   LEN-V @ k VEC:AT @ >str ;
+   ADDR-V ADDR-TABLE k VEC:AT @
+   LEN-V TABLE k VEC:AT @ >str ;
 
 : CONTENT ( n -- str ) {: k:n :}
-   CADDR-V @ k VEC:AT @
-   CLEN-V @ k VEC:AT @ >str ;
+   CADDR-V ADDR-TABLE k VEC:AT @
+   CLEN-V TABLE k VEC:AT @ >str ;
 
 : KIND@ ( n -- n ) {: k:n :}
-   KIND-V @ k VEC:AT @ ;
+   KIND-V TABLE k VEC:AT @ ;
 
 \ A token's byte offset is 0-based; its line and column are 1-based.
 : BYTE@ ( n -- n ) {: k:n :}
-   BYTE-V @ k VEC:AT @ ;
+   BYTE-V TABLE k VEC:AT @ ;
 
 : LINE@ ( n -- n ) {: k:n :}
-   LINE-V @ k VEC:AT @ ;
+   LINE-V TABLE k VEC:AT @ ;
 
 : COL@ ( n -- n ) {: k:n :}
-   COL-V @ k VEC:AT @ ;
+   COL-V TABLE k VEC:AT @ ;
 
 \ Token k is a raw operand: data the source never runs, so it starts nothing,
 \ ends nothing and makes no name of the token after it.
 : OPERAND? ( n -- bool ) {: k:n :}
-   OPND-V @ k VEC:AT @ 0<> ;
+   OPND-V TABLE k VEC:AT @ 0<> ;
 
 \ The diagnostic is one record, written at most once per scan: the writer stops
 \ the scan at the malformed site, so no token after it is exposed. A rescan by
@@ -243,7 +263,7 @@ public
 private
 
 : END? ( -- bool )
-   POS @ SRC-U @ >= ;
+   POS @ SRC-LEN >= ;
 
 : CUR ( -- n )
    SRC@ POS @ + c@ ;
@@ -270,7 +290,7 @@ private
 \ as a missing quote does.
 : SKIP-ESC-QUOTE ( -- bool )
    END? if false exit then
-   SRC@ POS @ + 1 +  SRC@ SRC-U @ +  ESCAPE:SPAN nip
+   SRC@ POS @ + 1 +  SRC@ SRC-LEN +  ESCAPE:SPAN nip
    {: q:^ ok:bool :}
    ok 0= if TO-END false exit then
    q SRC@ - 1 + {: stop:n :}
@@ -310,7 +330,7 @@ private
 \ Engine parity: `(` opens a comment only as a standalone token (followed by
 \ an engine delimiter or EOF). A `(`-initial token such as `(CMP)` is one word.
 : PAREN-STANDALONE? ( -- bool )
-   POS @ 1+ SRC-U @ >= if true exit then
+   POS @ 1+ SRC-LEN >= if true exit then
    SRC@ POS @ 1+ + c@ ENGINE-DELIM? ;
 
 \ Emit one COMMENT token from the `(` at POS through its `)`; one that never
@@ -438,19 +458,20 @@ private
    t STR:DATA swap >str ;
 
 : LIVE ( -- n )
-   LOCAL-V @ {: v:^ :}
-   v NULL-PTR = if 0 exit then
-   v VEC:COUNT ;
+   LOCAL-V @ MATCH nullable
+      none OF 0 ENDOF
+      some OF VEC:COUNT ENDOF
+   ;MATCH ;
 
 : LOCAL? ( str -- bool ) {: s:str :}
    LIVE 0 ?do
-      s LOCAL-V @ i VEC:AT @ LOCAL$ STR:= if true unloop exit then
+      s LOCAL-V TABLE i VEC:AT @ LOCAL$ STR:= if true unloop exit then
    loop
    false ;
 
 : LOCAL-PUSH ( n -- )
-   LOCAL-V @ VEC:PUSH !
-   DEPTH @ LDEPTH-V @ VEC:PUSH ! ;
+   LOCAL-V TABLE VEC:PUSH !
+   DEPTH @ LDEPTH-V TABLE VEC:PUSH ! ;
 
 : LOCALS-DROP ( -- )
    LOCAL-V CLEAR-ONE
@@ -458,11 +479,11 @@ private
 
 : BLOCK-DROP ( -- )
    begin
-      LIVE 0 > if LDEPTH-V @ LIVE 1- VEC:AT @ DEPTH @ >= else false then
+      LIVE 0 > if LDEPTH-V TABLE LIVE 1- VEC:AT @ DEPTH @ >= else false then
    while
       LIVE 1- {: l:n :}
-      LOCAL-V @ l VEC:RESIZE
-      LDEPTH-V @ l VEC:RESIZE
+      LOCAL-V TABLE l VEC:RESIZE
+      LDEPTH-V TABLE l VEC:RESIZE
    repeat ;
 
 \ Block word k acts unless it is a name or names a live local.
@@ -643,13 +664,13 @@ private
 \ The first byte at or after a byte index that is not an engine delimiter, or
 \ the end of the source.
 : INK-FROM ( n -- n )
-   begin dup SRC-U @ < if SRC@ over + c@ ENGINE-DELIM? else false then while
+   begin dup SRC-LEN < if SRC@ over + c@ ENGINE-DELIM? else false then while
       1+
    repeat ;
 
 \ The first engine delimiter at or after a byte index, or the end of the source.
 : GAP-FROM ( n -- n )
-   begin dup SRC-U @ < if SRC@ over + c@ ENGINE-DELIM? 0= else false then while
+   begin dup SRC-LEN < if SRC@ over + c@ ENGINE-DELIM? 0= else false then while
       1+
    repeat ;
 
@@ -669,15 +690,15 @@ private
 : KEEP ( n -- )
    dup STEPPED @ < if LOCALS-RESET then
    {: l:n :}
-   KIND-V @ l VEC:RESIZE
-   ADDR-V @ l VEC:RESIZE
-   LEN-V @ l VEC:RESIZE
-   BYTE-V @ l VEC:RESIZE
-   LINE-V @ l VEC:RESIZE
-   COL-V @ l VEC:RESIZE
-   CADDR-V @ l VEC:RESIZE
-   CLEN-V @ l VEC:RESIZE
-   OPND-V @ l VEC:RESIZE
+   KIND-V TABLE l VEC:RESIZE
+   ADDR-V ADDR-TABLE l VEC:RESIZE
+   LEN-V TABLE l VEC:RESIZE
+   BYTE-V TABLE l VEC:RESIZE
+   LINE-V TABLE l VEC:RESIZE
+   COL-V TABLE l VEC:RESIZE
+   CADDR-V ADDR-TABLE l VEC:RESIZE
+   CLEN-V TABLE l VEC:RESIZE
+   OPND-V TABLE l VEC:RESIZE
    SYNC-COUNT ;
 
 \ Token k, read as a plain word, steers how the scan reads the token after it.
@@ -702,7 +723,7 @@ public
    k CONTENT STR:DATA t STR:DATA t STR:LEN + 1+ = ;
 
 : SOURCE ( str -- ) {: s:str :}
-   s STR:DATA SRC! s STR:LEN SRC-U ! 0 POS ! 1 LINE-N ! 1 COL-N !
+   s SRC !  0 POS ! 1 LINE-N ! 1 COL-N !
    CLEAR-ERROR
    RESET-TABLES
    SCAN ;
@@ -712,7 +733,7 @@ public
 : RELEASE ( -- )
    DISPOSE-VECTORS
    TABLES-RELEASED TABLES !
-   NULL-PTR SRC!  0 SRC-U !  0 TOK-N !  0 POS !
+   s" " SRC !  0 TOK-N !  0 POS !
    LOCALS-RESET ;
 
 \ Token k is a word that takes the next whitespace-delimited token as its
