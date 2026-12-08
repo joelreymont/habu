@@ -133,7 +133,7 @@ variable ROW-SHIFT
 
 : ROW-RUN ( n -- ) ['] GROW ROW-STORE ;
 
-: ROW-FRAME ( n -- n ) ['] ROW-RUN catch drop  ROW-SHIFT @ ;
+: ROW-FRAME ( n -- n ) ['] ROW-RUN catch 2drop  ROW-SHIFT @ ;
 
 \ A body that never returns leaves its catch the depth it found.
 : DROP-THROW ( n -- ) drop 7311 throw ;

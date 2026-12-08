@@ -282,6 +282,14 @@ variable NAMES
    l 1+ RECURSE if true exit then
    l ACTS?  N-ACT l AT@ 2 >=  and ;
 
+\ Whether NPL-NEST-k never returns: level 0 never ends
+\ normally and no level's text holds an exit.
+: NEVER-RETURNS? ( -- bool )
+   0 STUCK?
+   LEVELS @ 0 ?do
+      N-ACT i AT@ 2 =  i 1+ STUCK? 0=  and if drop false then
+   loop ;
+
 : LEVEL-TEXT ( n -- ) {: l:n :}
    N-LIM l AT@ N+  N-ST l AT@ N+
    N-KIND l AT@ K-QDO and 0<> if s"  ?do" else s"  do" then
@@ -300,7 +308,8 @@ variable NAMES
 \ NPL-NEST-k runs the nest and answers its count;
 \ NPL-CATCH-k calls it under a catch inside a loop of its
 \ own and keeps the code, the count unless it threw, and its
-\ own index.
+\ own index. A nest that never returns leaves its catch no
+\ count.
 : NEST-TEXT ( -- )
    NAMES @ 1+ NAMES !
    PROP:BUF-RESET
@@ -311,8 +320,10 @@ variable NAMES
    s"  ( -- ) 2 1 do ['] NPL-NEST-" PROP:BUF+
    NAMES @ FMT:INT$ PROP:BUF+
    s"  catch {: code:n :} code NPL-FIXTURE:CODE!" PROP:BUF+
-   s"  code 0= if NPL-FIXTURE:COUNT! else drop then"
-   PROP:BUF+
+   NEVER-RETURNS? 0= if
+      s"  code 0= if NPL-FIXTURE:COUNT! else drop then"
+      PROP:BUF+
+   then
    s"  i NPL-FIXTURE:OUTER! loop ;" PROP:BUF+
    s"  NPL-CATCH-" PROP:BUF+  NAMES @ FMT:INT$ PROP:BUF+ ;
 

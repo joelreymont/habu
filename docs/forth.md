@@ -2281,20 +2281,20 @@ answers alike.
   ```
 
   Write `if CHILD-MAIN then`: the rest of the definition runs only on paths that
-  can return. `execute` of a `[: … ;]` literal whose body never returns ends
-  the branch the same way, and so do `finally` when its body or cleanup never
-  returns and `catch` when its body dies (a `throw` returns to `catch`). The
-  checker follows the literal itself through stack words and locals of one
-  definition; a word's result, a `then` joining two different literals and a
-  cell carried into a loop are quotations that may return. A call to a word
-  whose result row its inputs name only as quotations' outputs, such as
-  `MEM:WITH-BYTES`'s `( … [ R ^u8 NUM:alloc-byte-len -- S ] -- S )`, ends the
-  branch when each of those quotations is such a literal:
-  `[: REJECT-SCOPE ;] MEM:WITH-BYTES ;` needs no `throw` after it. The
-  checker does not follow such a call through a word with a return-stack
-  clause (`| U -- U`), or to a quotation taken below a hidden- or
-  layout-parameter cell, whose width differs between caller and word: those
-  calls return.
+  can return. `execute` of a `[: … ;]` literal or a tick `['] W` whose body
+  never returns ends the branch the same way, and so do `finally` when its
+  body or cleanup never returns and `catch` when its body dies (a `throw`
+  returns to `catch`). The checker follows the literal itself through stack
+  words and locals of one definition; a word's result, a `then` joining two
+  different literals and a cell carried into a loop are quotations that may
+  return. A call to a word whose result row its inputs name only as
+  quotations' outputs, such as `MEM:WITH-BYTES`'s
+  `( … [ R ^u8 NUM:alloc-byte-len -- S ] -- S )`, ends the branch when each of
+  those quotations is such a literal: `[: REJECT-SCOPE ;] MEM:WITH-BYTES ;`
+  needs no `throw` after it. The checker does not follow such a call through a
+  word with a return-stack clause (`| U -- U`), or to a quotation taken below a
+  hidden- or layout-parameter cell, whose width differs between caller and
+  word: those calls return.
 
 ## Engine limits ordinary source reaches
 

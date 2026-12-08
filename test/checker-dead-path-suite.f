@@ -3,8 +3,8 @@
 \ A call ends its path when the word its token resolves to never returns,
 \ whatever its spelling: a package's own `throw` returns. `execute`,
 \ `finally` and a word whose result row only its quotations' outputs name end
-\ it when the quotation cells they take hold `[: … ;]` literals that never
-\ return; `catch` only when its literal never throws either, as a throw
+\ it when the quotation cells they take hold `[: … ;]` literals or ticks of
+\ words that never return; `catch` only when its literal never throws either, as a throw
 \ returns to it. The fact rides on the cell, so a word's result, a join of
 \ two different literals and a cell carried into a loop do not carry it.
 
@@ -238,8 +238,8 @@ s" DN-L ( bool -- n ) [: 5 throw ;] swap if dup drop else 0 drop then execute" C
 s" catch around a throwing literal returns" T-LABEL
 s" DN-M ( -- n ) [: 5 throw ;] catch 1 +" CHECK-QUIET-CANDIDATE! -1 T=
 
-s" a tick of a never-returning word returns" T-LABEL
-s" DN-N ( -- n ) ['] DEADPATH-FIX:GONE execute 1" CHECK-QUIET-CANDIDATE! -1 T=
+s" a tick of a never-returning word ends the path" T-LABEL
+s" DN-N ( -- n ) ['] DEADPATH-FIX:GONE execute" CHECK-QUIET-CANDIDATE! -1 T=
 
 \ ---- 6. a value that only shares a term with a dead literal returns -----------
 s" a word's result is not the literal: CHOOSE then execute" T-LABEL
