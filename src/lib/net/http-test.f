@@ -2515,7 +2515,8 @@ variable V6-TARGET
    HTTP:KILLED-TASKS 0 T=
    HTTP:RUNNING? TFALSE
    part CLOSED-WITHIN? TTRUE
-   part TCP4:CLOSE DROP-TCP-STATUS ;
+   part TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
 
 
 \ Timeout and STOP can interrupt an allocated body. A fresh request is served
@@ -2549,7 +2550,8 @@ variable V6-TARGET
    s" GET" s" /api/ping" FETCH 200 T=
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   0 HTTP:BODY-TIMEOUT! ;
+   0 HTTP:BODY-TIMEOUT!
+   T-LABEL-CLEAR ;
 
 
 \ A killed handler never reaches normal retirement. Its task's exit cleanup
@@ -2567,7 +2569,8 @@ variable V6-TARGET
    s" a stop kills a held handler, whose exit can no longer read its request" T-LABEL
    HTTP:KILLED-TASKS 1 T=
    EXIT-HANDLE-CODE @ HTTP:E-HANDLE T=
-   held TCP4:CLOSE DROP-TCP-STATUS ;
+   held TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
 
 
 : LARGE-BODY-CASES ( -- )
@@ -2810,7 +2813,8 @@ variable V6-TARGET
    RESPONSES 2 T=
    S\" Connection: keep-alive\r\nKeep-Alive: timeout=3600\r\n" HAS? TTRUE
    HTTP:STOP
-   HTTP:KILLED-TASKS 0 T= ;
+   HTTP:KILLED-TASKS 0 T=
+   T-LABEL-CLEAR ;
 
 
 \ The default is set after registration. One server answers all cases;
@@ -2841,7 +2845,8 @@ variable V6-TARGET
    mono-ns began - SHARED-MS TIME:NS-PER-MS * >= TTRUE
    old TCP4:CLOSE DROP-TCP-STATUS
    ECHO-HITS atomic@ 0 T=
-   HTTP:STOP ;
+   HTTP:STOP
+   T-LABEL-CLEAR ;
 
 
 \ Sends the head of a request to a watched route and waits for its handler,
@@ -2878,7 +2883,8 @@ variable V6-TARGET
    late TCP4:CLOSE DROP-TCP-STATUS
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    S\" {\qbytes\q:2}" HAS? TTRUE
-   HTTP:STOP ;
+   HTTP:STOP
+   T-LABEL-CLEAR ;
 
 
 50 constant SLOW-MS
@@ -2922,7 +2928,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    0 ECHO-HITS atomic!
    begin SLOW-CLOSED? STALLED? while drop repeat
    TTRUE
-   ECHO-HITS atomic@ 0 T= ;
+   ECHO-HITS atomic@ 0 T=
+   T-LABEL-CLEAR ;
 
 
 : PING-KEPT ( TCP4:connection -- ) {: conn:TCP4:connection :}
@@ -2936,7 +2943,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    idle PING-KEPT
    s" GET" s" /api/ping" FETCH 200 T=
    idle PING-KEPT
-   idle TCP4:CLOSE DROP-TCP-STATUS ;
+   idle TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
 
 
 : BODY-TIMEOUT-CASES ( -- )
@@ -2956,7 +2964,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    HTTP:BODY-TIMEOUT SLOW-MS T=
-   0 HTTP:BODY-TIMEOUT! ;
+   0 HTTP:BODY-TIMEOUT!
+   T-LABEL-CLEAR ;
 
 
 : KEEP-ALIVE-CASE ( -- )
@@ -2986,7 +2995,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    mono-ns began - IDLE-MS TIME:NS-PER-MS * >= TTRUE
    quiet TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
-   HTTP:KILLED-TASKS 0 T= ;
+   HTTP:KILLED-TASKS 0 T=
+   T-LABEL-CLEAR ;
 
 
 \ The body is sent only once its handler has started, so the head read cannot
@@ -3005,7 +3015,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    s" a body queued when its deadline has passed is served from the late budget" T-LABEL
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    RES$ S\" \r\n\r\nlate body" STR:ENDS-WITH? TTRUE
-   BODY-UNTAKEN @ 0 T= ;
+   BODY-UNTAKEN @ 0 T=
+   T-LABEL-CLEAR ;
 
 
 : HEAD-CASE ( -- )
@@ -3074,7 +3085,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    PING-ANSWERS
    s" the routes reset while serving" T-LABEL
    [: HTTP:ROUTES-RESET ;] HTTP:E-STATE TTHROWSQ
-   PING-ANSWERS ;
+   PING-ANSWERS
+   T-LABEL-CLEAR ;
 
 
 : GET-ROUTE ( str -- ) s" GET" swap [: PING ;] HTTP:ROUTE ;
@@ -3083,13 +3095,15 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
 : COVERED-CASE ( str str -- )
    {: label:str pattern:str :}
    label T-LABEL
-   [: pattern GET-ROUTE ;] HTTP:E-ROUTE TTHROWSQ ;
+   [: pattern GET-ROUTE ;] HTTP:E-ROUTE TTHROWSQ
+   T-LABEL-CLEAR ;
 
 
 : UNCOVERED-CASE ( str [ -- ] -- )
    {: label:str add :}
    label T-LABEL
-   add catch 0 T= ;
+   add catch 0 T=
+   T-LABEL-CLEAR ;
 
 
 \ Run before the file's routes are added.
@@ -3108,7 +3122,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    [: s" POST" s" /items/new" [: PING ;] HTTP:ROUTE ;] UNCOVERED-CASE
    s" a method that is not a token is E-ROUTE" T-LABEL
    [: s\" G\r\nX" s" /items/old" [: PING ;] HTTP:ROUTE ;] HTTP:E-ROUTE TTHROWSQ
-   HTTP:ROUTES-RESET ;
+   HTTP:ROUTES-RESET
+   T-LABEL-CLEAR ;
 
 
 \ The connection's task retires the kept request before it reads the next, so
@@ -3171,7 +3186,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   DEFAULT-GRACE ;
+   DEFAULT-GRACE
+   T-LABEL-CLEAR ;
 
 
 \ A connection its peer keeps open, waiting under an idle bound far past the
@@ -3187,7 +3203,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    s" STOP closes an idle kept connection within its bound" T-LABEL
    HTTP:KILLED-TASKS 0 T=
    held CLOSED-WITHIN? TTRUE
-   held TCP4:CLOSE DROP-TCP-STATUS ;
+   held TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
 
 
 200 constant KEPT-COUNT            \ connections kept open at once
@@ -3211,7 +3228,8 @@ KEPT-COUNT TYPED-BUFFER KEPT-CONN TCP4:connection
    KEPT-COUNT 0 ?do i KEPT-CONN @ PING-KEPT loop
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   KEPT-COUNT 0 ?do i KEPT-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop ;
+   KEPT-COUNT 0 ?do i KEPT-CONN @ TCP4:CLOSE DROP-TCP-STATUS loop
+   T-LABEL-CLEAR ;
 
 
 $40 constant PEERS                 \ idle peers beside a handler that never answers
@@ -3273,7 +3291,8 @@ variable OPENED
    CLOSED-PEERS PEERS T=
    held CLOSED-WITHIN? TTRUE
    held TCP4:CLOSE DROP-TCP-STATUS
-   DROP-PEERS ;
+   DROP-PEERS
+   T-LABEL-CLEAR ;
 
 
 $1000 constant CHUNK-BYTES
@@ -3320,7 +3339,8 @@ TASK:MIN-STACK TASK:TASK SENDER-TASK
    HTTP:KILLED-TASKS 0 T=
    SENDER-TASK TASK-AWAIT
    SENDER-TASK TASK:KILL
-   conn TCP4:CLOSE DROP-TCP-STATUS ;
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
 
 
 $1B58 constant FLOOD-EXTENSION    \ most of what a size line may take
@@ -3378,7 +3398,8 @@ TASK:MIN-STACK TASK:TASK FLOOD-TASK
    first TCP4:CLOSE DROP-TCP-STATUS
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
-   FLOOD-TASK TASK:KILL ;
+   FLOOD-TASK TASK:KILL
+   T-LABEL-CLEAR ;
 
 
 : START-ANY-PORT ( -- )
@@ -3481,7 +3502,8 @@ GATED-COUNT 2 / constant STOP-GATED  \ of a stop's live connections, those in a 
    s" a stop halts every held handler before it waits for one" T-LABEL
    HTTP:KILLED-TASKS 2 T=
    MET atomic@ 2 T=
-   2 CLOSE-KEPT ;
+   2 CLOSE-KEPT
+   T-LABEL-CLEAR ;
 
 
 \ Every handler is inside its route before any answers: no count of tasks
@@ -3500,7 +3522,8 @@ GATED-COUNT 2 / constant STOP-GATED  \ of a stop's live connections, those in a 
    HTTP:STOP
    HTTP:KILLED-TASKS 0 T=
    GATED-COUNT CLOSE-KEPT
-   GATE TASK:SEMAPHORE-DESTROY ;
+   GATE TASK:SEMAPHORE-DESTROY
+   T-LABEL-CLEAR ;
 
 
 \ Half of GATED-COUNT connections wait in a handler the stop lets answer,
@@ -3518,7 +3541,8 @@ GATED-COUNT 2 / constant STOP-GATED  \ of a stop's live connections, those in a 
    HTTP:KILLED-TASKS 0 T=
    GATE-OPENER TASK:JOIN DROP-OPENER-RESULT
    GATED-COUNT CLOSE-KEPT
-   GATE TASK:SEMAPHORE-DESTROY ;
+   GATE TASK:SEMAPHORE-DESTROY
+   T-LABEL-CLEAR ;
 
 
 HB-TARGET-LINUX? [if]
@@ -3546,7 +3570,8 @@ variable LISTED
    s" and a second such run leaves no descriptor behind" T-LABEL
    DESCRIPTORS fds T=
    s" and no thread but the main one" T-LABEL T-LABEL.
-   [: THREADS 1 = ;] TEST-WAIT:POLL ;
+   [: THREADS 1 = ;] TEST-WAIT:POLL
+   T-LABEL-CLEAR ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : STOP-MANY-CASE ( -- ) STOP-MANY ;
@@ -3589,7 +3614,8 @@ HB-TARGET-LINUX? 0= [if]
    ERR$ s\"  error http: request r1-1 failed, throw -9992\n" STR:CONTAINS? TTRUE
    ERR$ s\"  error http: request r3-1 failed, throw -9992\n" STR:CONTAINS? TTRUE
    ERR$ s" failed, throw -9347" STR:CONTAINS? TFALSE
-   RENDERS @ 3 T= ;
+   RENDERS @ 3 T=
+   T-LABEL-CLEAR ;
 
 
 \ The span past the decimal digits a span starts with.
@@ -3652,7 +3678,8 @@ $20 constant ID-CAP               \ room for one request id
    \ Its body stalls past the body timeout, which is answered with nothing.
    s\" POST /api/uploads HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\nabc" RAW-ONE
    HTTP:STOP
-   0 HTTP:BODY-TIMEOUT! ;
+   0 HTTP:BODY-TIMEOUT!
+   T-LABEL-CLEAR ;
 
 
 : UNLOGGED-CASE ( -- )
@@ -3661,7 +3688,8 @@ $20 constant ID-CAP               \ room for one request id
    [: LOGGED-SERVER ;] [: STDERR:;CAPTURE ;] finally
    READ-STDERR
    s" without HTTP:LOG a request writes no access line" T-LABEL
-   ACCESS-LINES 0 T= ;
+   ACCESS-LINES 0 T=
+   T-LABEL-CLEAR ;
 
 
 \ LOG is set only while no server runs: this case's own server numbers its
@@ -3684,7 +3712,8 @@ $20 constant ID-CAP               \ room for one request id
    s" req r5-1 HEAD - 404 0 B " ACCESS? TTRUE
    s" req r6-1 POST /api/uploads 413 109 B " ACCESS? TTRUE
    s" req r7-1 POST /api/uploads unanswered " ACCESS? TTRUE
-   ERR$ s" secret" STR:CONTAINS? TFALSE ;
+   ERR$ s" secret" STR:CONTAINS? TFALSE
+   T-LABEL-CLEAR ;
 
 
 \ Connection 0 sends nothing and is closed at IDLE-MS, 1 closes at once, 2 is
@@ -3719,7 +3748,8 @@ $20 constant ID-CAP               \ room for one request id
    ACCESS? TTRUE
    ERR$ s" req r2-1 GET /api/ping 200 " STR:CONTAINS? TTRUE
    s" a kept connection idle after a request writes no such line" T-LABEL
-   ERR$ s"  info http: connection 2 " STR:CONTAINS? TFALSE ;
+   ERR$ s"  info http: connection 2 " STR:CONTAINS? TFALSE
+   T-LABEL-CLEAR ;
 
 
 $C0000201 constant TEST-NET-1     \ 192.0.2.1, reserved for documentation: no host holds it
@@ -3812,7 +3842,8 @@ variable REJECTED-CODE
    READ-STDERR
    ERR$ s\"  error http: listener stopped, accept failed, errno 22\n"
    STR:CONTAINS? TTRUE
-   ERR$ s" error http:" STR:COUNT-SUB 1 T= ;
+   ERR$ s" error http:" STR:COUNT-SUB 1 T=
+   T-LABEL-CLEAR ;
 
 
 : SAID ( str -- ) HTTP:E-IDLE REASON:TEXT$ swap T$= ;
@@ -3826,7 +3857,8 @@ variable REJECTED-CODE
    SAID
    HTTP:RUNNING? TFALSE
    s" a fresh load's stop grace" T-LABEL
-   HTTP-TEST:STOP-GRACE DEFAULT-GRACE-MS T= ;
+   HTTP-TEST:STOP-GRACE DEFAULT-GRACE-MS T=
+   T-LABEL-CLEAR ;
 
 
 40 constant BIG-DIRS
@@ -3905,7 +3937,8 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
    S\" Content-Length: 4194305\r\n" HAS? TTRUE
    HTTP:STOP
    HTTP:STATIC-COUNT 0 T=
-   TREE$ FS:REMOVE-TREE ;
+   TREE$ FS:REMOVE-TREE
+   T-LABEL-CLEAR ;
 
 
 \ A directory whose identity matches an ancestor's is a cycle and rejects the
@@ -3945,7 +3978,8 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
    \ One level down, so the root's file loads before the cycle in any listing order.
    s" d" TREE-DIR
    s" .." s" d/a" TREE-LINK
-   CYCLE-REJECTED ;
+   CYCLE-REJECTED
+   T-LABEL-CLEAR ;
 
 
 : TWO-SELF-LINKS-CASE ( -- )
@@ -3954,7 +3988,8 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
    s" index.html" INDEX-TEXT$ TREE-FILE
    s" ." s" a" TREE-LINK
    s" ." s" b" TREE-LINK
-   CYCLE-REJECTED ;
+   CYCLE-REJECTED
+   T-LABEL-CLEAR ;
 
 
 : LINKED-TREE-CASE ( -- )
@@ -3983,7 +4018,8 @@ BIG-DIRS 2 * LONG-NAMES + 1+ constant BIG-FILES
    RES$ s" x" T$=
    HTTP:STOP
    HTTP:STATIC-COUNT 0 T=
-   TREE$ FS:REMOVE-TREE ;
+   TREE$ FS:REMOVE-TREE
+   T-LABEL-CLEAR ;
 
 
 variable LATER-U
@@ -4150,7 +4186,8 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    conn CLOSED-WITHIN? TTRUE
    conn TCP4:CLOSE DROP-TCP-STATUS
    LATER-TASK TASK-AWAIT
-   LATER-RESULT @ 1 T= ;
+   LATER-RESULT @ 1 T=
+   T-LABEL-CLEAR ;
 
 
 \ A peer that reset the connection before its answer: REPLY answers false.
@@ -4161,7 +4198,8 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    conn TCP4:CLOSE DROP-TCP-STATUS
    1 LATER-GO !
    LATER-TASK TASK-AWAIT
-   LATER-RESULT @ 2 T= ;
+   LATER-RESULT @ 2 T=
+   T-LABEL-CLEAR ;
 
 
 \ LONG-TYPE holds letters: a NUL would be E-HEADER before the head is built.
@@ -4174,7 +4212,8 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    LATER-TASK TASK-AWAIT
    LATER-CODE @ E-STR-CAPACITY T=
    conn CLOSED-WITHIN? TTRUE
-   conn TCP4:CLOSE DROP-TCP-STATUS ;
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
 
 
 : CR-TYPE-CASE ( -- )
@@ -4185,7 +4224,8 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    LATER-TASK TASK-AWAIT
    LATER-CODE @ HTTP:E-HEADER T=
    conn CLOSED-WITHIN? TTRUE
-   conn TCP4:CLOSE DROP-TCP-STATUS ;
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
 
 
 \ The peer reads the head and no more of a body far past what the sockets hold,
@@ -4203,7 +4243,8 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    LATER-RESULT @ 0 T=
    conn [: dup RESET-SEEN? ;] TEST-WAIT:POLL
    TCP4:CLOSE DROP-TCP-STATUS
-   0 HUGE-VALUE @ MEM:FREE-SPAN ;
+   0 HUGE-VALUE @ MEM:FREE-SPAN
+   T-LABEL-CLEAR ;
 
 
 : TAKE-OVER-CASES ( -- )
@@ -4236,7 +4277,8 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    [: STDERR:;CAPTURE HTTP-TEST:UNLOG LATER-TASK TASK:KILL ;] finally
    READ-STDERR
    LATER-ID$ s" r0-1" T$=
-   s" req r0-1 POST /api/later taken " ACCESS? TTRUE ;
+   s" req r0-1 POST /api/later taken " ACCESS? TTRUE
+   T-LABEL-CLEAR ;
 
 
 1 constant SAW-GONE               \ the client's close was seen
@@ -4295,7 +4337,8 @@ variable BODY-SENT
    conn TCP4:CLOSE DROP-TCP-STATUS
    1 BODY-SENT !
    WATCH-AWAIT
-   WATCH-SEEN @ SAW-GONE T= ;
+   WATCH-SEEN @ SAW-GONE T=
+   T-LABEL-CLEAR ;
 
 
 : CLIENT-THERE-CASE ( -- )
@@ -4310,7 +4353,8 @@ variable BODY-SENT
    FIRST-SEEN @ SAW-THERE T=
    WATCH-SEEN @ SAW-THERE T=
    conn S\" {\qbytes\q:2}" RAW-COLLECT TTRUE
-   conn TCP4:CLOSE DROP-TCP-STATUS ;
+   conn TCP4:CLOSE DROP-TCP-STATUS
+   T-LABEL-CLEAR ;
 
 
 : CLIENT-GONE-CASES ( -- )
@@ -4321,7 +4365,8 @@ variable BODY-SENT
 \ Read after the take-over cases have run.
 : TAKEN-ID-CASE ( -- )
    s" CURRENT-ID$ after TAKE-OVER, on the handler's task, is true" T-LABEL
-   LATER-ID-FLAG @ 0<> TTRUE ;
+   LATER-ID-FLAG @ 0<> TTRUE
+   T-LABEL-CLEAR ;
 
 
 : ID-FIELDS ( -- str str str )
@@ -4338,12 +4383,14 @@ variable BODY-SENT
    ID-FIELDS {: id:str flag:str req:str :}
    flag s" 1" T$=
    id req T$=
-   req STR:LEN 0 > TTRUE ;
+   req STR:LEN 0 > TTRUE
+   T-LABEL-CLEAR ;
 
 
 : OWN-TASK-ID-CASE ( -- )
    s" CURRENT-ID$ on a task that serves no request is empty and false" T-LABEL
-   HTTP:CURRENT-ID$ TFALSE s" " T$= ;
+   HTTP:CURRENT-ID$ TFALSE s" " T$=
+   T-LABEL-CLEAR ;
 
 
 : CURRENT-ID-CASES ( -- )
@@ -4408,7 +4455,8 @@ $80000 constant AS-HEADROOM
    HTTP:RUNNING? TFALSE
    READ-STDERR
    ERR$ s"  warn http: connection not started, throw " STR:CONTAINS? TTRUE
-   ERR$ s" error http:" STR:COUNT-SUB 0 T= ;
+   ERR$ s" error http:" STR:COUNT-SUB 0 T=
+   T-LABEL-CLEAR ;
 
 
 $100000 constant HOARD-MOST       \ bytes of a hoarded block, the answer vector's first room
@@ -4576,7 +4624,8 @@ TYPED-VARIABLE HOARD ^hoarded
    s" HTTP/1.1 500 Internal Server Error" BEGINS? TTRUE
    RES$ S\" \qrequest_id\q:\qr6-2\q}" STR:ENDS-WITH? TTRUE
    HTTP:STOP
-   HTTP:KILLED-TASKS 0 T= ;
+   HTTP:KILLED-TASKS 0 T=
+   T-LABEL-CLEAR ;
 
 
 : STARVED-READ-CASE ( -- )
@@ -4600,7 +4649,8 @@ TYPED-VARIABLE HOARD ^hoarded
    ERR$ s"  error http: request r0-3 failed, throw -3201 " STR:CONTAINS? TTRUE
    ERR$ s"  error http: request r2-3 failed, throw -3201 " STR:CONTAINS? TTRUE
    ERR$ s"  error http: connection failed, throw -3201 " STR:COUNT-SUB 1 T=
-   ERR$ s"  error http: request r6-2 failed, throw -3201 " STR:CONTAINS? TTRUE ;
+   ERR$ s"  error http: request r6-2 failed, throw -3201 " STR:CONTAINS? TTRUE
+   T-LABEL-CLEAR ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : STARVED-CONNECTION-CASE ( -- ) ;
