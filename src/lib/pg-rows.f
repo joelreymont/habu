@@ -11,6 +11,7 @@ require src/lib/fsm.f
 require src/lib/pg.f
 require src/lib/vector.f
 require src/lib/reason.f
+require src/lib/adt/nullable.f
 require src/lib/be.f
 require src/lib/adt/result.f
 
@@ -223,7 +224,7 @@ STRUCTURE copy DERIVE addr
    FIELD waited bool              \ some wait of the copy has been made
    FIELD want n                   \ the first result's status that starts it
    FIELD code n                   \ a lost step's throw, for THROW-CLOSED
-   FIELD text ^VEC:vector<u8>     \ the text it stated, NULL-PTR for none
+   FIELD text nullable<VEC:vector<u8>>  \ the text it stated
    FIELD row str                  \ libpq's, until the body's turn frees it
    FIELD piece str                \ the body's last answer, sent next
    FIELD more bool                \ false once the body answered false
@@ -315,10 +316,17 @@ ENUM clear-event cleared lost ;ENUM
    c COPY-WAITED @ c COPY-SLOT c COPY-DEADLINE @ WAIT-RESULT nip ;
 
 
+\ Deletes the kept text, if any; the field still names it.
+: FREE-TEXT ( ^copy -- )
+   COPY-TEXT @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH ;
+
 \ Keeps n, a code just caught, with a copy of its text in place of any kept.
 : KEEP-LOST ( ^copy n -- ) {: c code:n :}
    code c COPY-CODE !
-   c COPY-TEXT @ VEC:DELETE
+   c FREE-TEXT
    code REASON:KEEP c COPY-TEXT ! ;
 
 
@@ -434,7 +442,7 @@ ENUM clear-event cleared lost ;ENUM
 
 : THROW-CLOSED ( ^copy -- ) {: c :}
    c ABANDON-LIVE
-   c COPY-TEXT @  NULL-PTR c COPY-TEXT !
+   c COPY-TEXT @  NULLABLE:NONE c COPY-TEXT !
    c COPY-CODE @ REASON:THROW-KEPT ;
 
 
@@ -484,7 +492,7 @@ FSM:DEFINE COPY-EXCHANGE ( ^copy ) copy-state copy-event
 
 \ The text a lost step kept is freed however the copy ends.
 : RUN-TURNS ( ^copy [ -- ] -- ) {: c take :}
-   [: c take TURNS ;] [: c COPY-TEXT @ VEC:DELETE ;] finally ;
+   [: c take TURNS ;] [: c FREE-TEXT ;] finally ;
 
 
 \ The empty first piece makes a copy in's first step send nothing and hand

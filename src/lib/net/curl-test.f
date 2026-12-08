@@ -42,6 +42,8 @@ HB-TARGET-WINDOWS? 0= [if] require src/lib/net/test-tls-peer.f [then]
 require src/lib/arena.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
+require src/core/exit-status.f
 require src/lib/test/stderr.f
 require src/lib/test/fd-limit.f
 require src/lib/adt/result.f
@@ -85,8 +87,8 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
    subject OPT-EXPECT-100-MS MAX-TIMEOUT SET-NUM-RAW CODE>STATUS ;
 
 
-: CURL-TEST:EASY ( CURL:handle -- ^u8 )
-   HANDLE>ADDR ;
+: CURL-TEST:EASY ( CURL:handle -- n )
+   HANDLE-CELL ;
 
 
 \ Whether FINISH published the response in the record at state.
@@ -305,7 +307,7 @@ variable LAST-CODE
 variable LAST-KIND
 variable TRANSCRIPT-U
 TYPED-VARIABLE HEADER-HANDLE CURL:handle
-PTR-VARIABLE HUGE-SENT                  \ the huge body the server writes
+TYPED-VARIABLE HUGE-SENT nullable<u8> SCRATCH-ONLY  \ the huge body the server writes
 TYPED-VARIABLE BODY-VEC ^VEC:vector<u8> \ the vector a fetch appends to
 TYPED-VARIABLE HEADER-VEC ^VEC:vector<u8>
 
@@ -364,7 +366,15 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-MOVED-EMPTY$ ( -- str ) s" /moved-empty" ;
 : PATH-CHAIN-A$ ( -- str ) s" /chain-a" ;
 : PATH-CHAIN-B$ ( -- str ) s" /chain-b" ;
-: SENT-BYTES ( -- ^u8 ) HUGE-SENT @ ;
+\ Read only between HUGE-ALLOC's store and HUGE-RELEASE.
+: SENT-BYTES ( -- ^u8 )
+   HUGE-SENT @ MATCH nullable
+      none OF
+         s" curl-test.f: the huge body was read while none was made"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 : FORM$ ( -- str ) s" a=1" ;
 : JSON$ ( -- str ) s" {}" ;
 : HEADERS$ ( -- str )
@@ -1914,7 +1924,7 @@ HB-TARGET-WINDOWS? [if]
 \ The socket of the handle's last connection while libcurl pools it, else -1.
 : ACTIVE-SOCKET ( CURL:handle -- n ) {: subject:CURL:handle :}
    -1 SOCKET-CELL LE:U32!
-   subject CURL-TEST:EASY PTR>N INFO-SOCKET SOCKET-CELL SOCKET-INFO 0 T=
+   subject CURL-TEST:EASY INFO-SOCKET SOCKET-CELL SOCKET-INFO 0 T=
    SOCKET-CELL LE:S32@ ;
 
 
@@ -2106,13 +2116,16 @@ HB-TARGET-WINDOWS? [if]
    HUGE-U MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop ;
 
 
-: HUGE-FREE ( ^u8 -- ) {: p :}
-   p NULL-PTR = if exit then
-   p HUGE-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+: HUGE-FREE ( ^u8 -- )
+   HUGE-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 
 : HUGE-RELEASE ( -- )
-   SENT-BYTES HUGE-FREE NULL-PTR HUGE-SENT ! ;
+   HUGE-SENT @ MATCH nullable
+      none OF ENDOF
+      some OF HUGE-FREE ENDOF
+   ;MATCH
+   NULLABLE:NONE HUGE-SENT ! ;
 
 
 : HUGE-FILL ( -- )
@@ -2133,7 +2146,7 @@ HB-TARGET-WINDOWS? [if]
 
 
 : HUGE-CASE ( -- )
-   HUGE-ALLOC HUGE-SENT !
+   HUGE-ALLOC NULLABLE:SOME HUGE-SENT !
    HUGE-FILL
    RESULT-RESET
    PATH-HUGE$ GET-READY {: subject:CURL:handle :}
@@ -3091,22 +3104,22 @@ $61 constant TEXT-BYTE
 
 TEST-ALIGN8
 TYPED-VARIABLE LONG-HANDLE CURL:handle
-PTR-VARIABLE LONG-PTR
-variable LONG-U
+TYPED-VARIABLE LONG-BYTES str SCRATCH-ONLY
 variable LONG-ANSWER
 
 : LONG-TEXT ( -- str )
-   LONG-PTR @ LONG-U @ >str ;
+   LONG-BYTES @ ;
 
 : LONG-OPEN ( n -- ) {: u:n :}
    OPEN-HANDLE LONG-HANDLE !
    u MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: p :}
    u 0 do TEXT-BYTE p i + c! loop
-   p LONG-PTR !  u LONG-U ! ;
+   p u >str LONG-BYTES ! ;
 
 : LONG-CLOSE ( -- )
    LONG-HANDLE @ CURL:CLEANUP
-   LONG-PTR @ LONG-U @ MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+   LONG-TEXT {: t:str :}
+   t STR:DATA t STR:LEN MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 
 : LONG-SETTERS ( -- )
    LONG-HANDLE @ LONG-TEXT CURL:URL! EXPECT-OK
@@ -3624,7 +3637,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
 \ byte would hold the whole body, a paused read the stream hold and one piece.
 : BOUNDED-RUN ( -- )
    s" a streamed body holds only what NEXT has not taken" T-LABEL
-   HUGE-ALLOC HUGE-SENT !
+   HUGE-ALLOC NULLABLE:SOME HUGE-SENT !
    HUGE-FILL
    0 BOUNDED-READ ! 0 BOUNDED-BAD ! 0 BOUNDED-MOST ! 0 LAST-STATUS !
    PATH-HUGE$ GET-READY {: subject:CURL:handle :}
@@ -4273,7 +4286,7 @@ variable DEFER-RETURNED
 \ Read the handle's existing libcurl private slot before START transfers it to
 \ the loop, so that polling its record does not call libcurl on a busy handle.
 : DONE-STATE ( CURL:handle -- n ) {: subject:CURL:handle :}
-   subject CURL-TEST:EASY PTR>N INFO-PRIVATE DONE-STATE-CELL PRIVATE-GET 0 T=
+   subject CURL-TEST:EASY INFO-PRIVATE DONE-STATE-CELL PRIVATE-GET 0 T=
    DONE-STATE-CELL LE:U64@ ;
 
 
@@ -4475,7 +4488,8 @@ TYPED-VARIABLE TIGHT-ALLOCATOR ALLOC:allocator
    HEAP:ALLOCATOR p ALLOC:FREE ;
 
 : TIGHT-FILL ( -- )
-   NULL-PTR [: TIGHT-ALLOC ;] [: TIGHT-RESIZE ;] [: TIGHT-FREE ;]
+   TIGHT-ALLOCATOR BYTE-VIEW
+   [: TIGHT-ALLOC ;] [: TIGHT-RESIZE ;] [: TIGHT-FREE ;]
    TIGHT-ALLOCATOR ALLOC:INIT ;
 
 TIGHT-FILL

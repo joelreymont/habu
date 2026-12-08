@@ -223,7 +223,7 @@ $30 constant ZERO-BYTE
 \ first: a body that does not finish leaves none.
 : OPEN-JSON ( ^conn -- ) {: rec:^conn :}
    rec DROP-BODY
-   rec CONN-JSON-W rec CONN-JSON-OUT @ JSON:OPEN drop ;
+   rec CONN-JSON-W rec JSON-OUT JSON:OPEN drop ;
 
 
 \ Whatever the body left behind, the writer is done with: a closed writer
@@ -320,7 +320,7 @@ public
    {: subject:response body :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
    rec DROP-BODY
-   rec CONN-JSON-OUT @ {: out:^VEC:vector<u8> :}
+   rec JSON-OUT {: out:^VEC:vector<u8> :}
    out 0 VEC:RESIZE
    out body execute
    out VEC:BYTES rec RESPONSE-BODY! ;
@@ -331,14 +331,14 @@ private
 \ The whole error answer as text in the record's JSON vector: the code, the
 \ message and the request id the fault was reported under, on one line.
 : ERROR-TEXT+ ( str ^conn -- ) {: src:str rec:^conn :}
-   src rec CONN-JSON-OUT @ VEC:APPEND ;
+   src rec JSON-OUT VEC:APPEND ;
 
 
 : PLAIN-ERROR ( response n str str -- )
    {: subject:response status:n code:str message:str :}
    subject CONN-OF-RESPONSE {: rec:^conn :}
    subject status STATUS!
-   rec CONN-JSON-OUT @ 0 VEC:RESIZE
+   rec JSON-OUT 0 VEC:RESIZE
    code rec ERROR-TEXT+
    s" : " rec ERROR-TEXT+
    message rec ERROR-TEXT+
@@ -346,7 +346,7 @@ private
    rec SLOT-ID$ rec ERROR-TEXT+
    S\" )\n" rec ERROR-TEXT+
    subject s" Content-Type" s" text/plain; charset=utf-8" HEADER!
-   rec CONN-JSON-OUT @ VEC:BYTES rec RESPONSE-BODY! ;
+   rec JSON-OUT VEC:BYTES rec RESPONSE-BODY! ;
 
 
 \ The quotation lives in a buffer declared to hold one, the checker's proven
@@ -419,10 +419,12 @@ public
 \ On a connection's task serving a request, handed off or not, that request's
 \ REQUEST-ID$ and true; anywhere else an empty string and false.
 : CURRENT-ID$ ( -- str bool )
-   MY-CONN @ {: rec:^conn :}
-   rec NULL-PTR = if s" " false exit then
-   rec IN-REQUEST? 0= if s" " false exit then
-   rec SLOT-ID$ true ;
+   MY-CONN @ MATCH nullable
+      none OF s" " false ENDOF
+      some OF {: rec:^conn :}
+         rec IN-REQUEST? if rec SLOT-ID$ true else s" " false then
+      ENDOF
+   ;MATCH ;
 
 
 \ Every rejection and fault this server answers, and any a handler answers

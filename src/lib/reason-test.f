@@ -196,13 +196,16 @@ TASK:MIN-STACK TASK:TASK WORKER-B
 \ a plain throw keeps none and goes out plain.
 : CHECK-KEEP ( -- )
    s" the kept text" CODE-A STATE
-   CODE-A REASON:KEEP {: v:^ :}
+   CODE-A REASON:KEEP {: v :}
    s" a later text" CODE-B STATE
    [: v CODE-A REASON:THROW-KEPT ;] CODE-A TTHROWSQ
    CODE-A REASON:TEXT$ s" the kept text" T$=
    [: CODE-B throw ;] CODE-B TTHROWSQ
-   CODE-B REASON:KEEP {: p:^ :}
-   p NULL-PTR = TTRUE
+   CODE-B REASON:KEEP {: p :}
+   p MATCH nullable
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH TTRUE
    [: p CODE-B REASON:THROW-KEPT ;] CODE-B TTHROWSQ
    CODE-B REASON:TEXT$ STR:LEN 0 T= ;
 

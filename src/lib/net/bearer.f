@@ -71,6 +71,8 @@ require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/adt/option.f
+require src/lib/adt/nullable.f
+require src/core/exit-status.f
 require src/lib/crypto/evp.f
 require src/lib/net/curl.f
 require src/lib/net/http.f
@@ -114,27 +116,26 @@ variable KEYS-TIMEOUT-MS            \ protective: the bound on the key set's who
 2 constant INVALID                  \ 401 challenging Bearer error="invalid_token"
 3 constant UNAVAILABLE              \ 503: no key set, and none could be fetched
 
-PTR-VARIABLE ISSUER-AT   SCRATCH-VARIABLE ISSUER-LEN
-PTR-VARIABLE AUDIENCE-AT   SCRATCH-VARIABLE AUDIENCE-LEN
-PTR-VARIABLE KEYS-URL-AT   SCRATCH-VARIABLE KEYS-URL-LEN
+TYPED-VARIABLE ISSUER str SCRATCH-ONLY
+TYPED-VARIABLE AUDIENCE str SCRATCH-ONLY
+TYPED-VARIABLE KEYS-URL str SCRATCH-ONLY
 
-: ISSUER$ ( -- str ) ISSUER-AT @ ISSUER-LEN @ >str ;
-: AUDIENCE$ ( -- str ) AUDIENCE-AT @ AUDIENCE-LEN @ >str ;
-: KEYS-URL$ ( -- str ) KEYS-URL-AT @ KEYS-URL-LEN @ >str ;
+: ISSUER$ ( -- str ) ISSUER @ ;
+: AUDIENCE$ ( -- str ) AUDIENCE @ ;
+: KEYS-URL$ ( -- str ) KEYS-URL @ ;
 
-\ NAMED-LEN bytes at NAMED, an allocation holding METADATA!'s statement: the
-\ two challenges naming its URL and scope, CHALLENGES-U bytes, the no-token
-\ one's NAMED-U bytes first; then the resource its URL names, RESOURCE-U
-\ bytes, none without a URL; then the scope. Empty while neither is stated. A
-\ built program starts with the plain challenges: NAMED is a PTR-VARIABLE and
-\ the lengths are scratch cells, each written as 0 in the built program.
-PTR-VARIABLE NAMED
-SCRATCH-VARIABLE NAMED-LEN
+\ NAMED, an allocation holding METADATA!'s statement: the two challenges
+\ naming its URL and scope, CHALLENGES-U bytes, the no-token one's NAMED-U
+\ bytes first; then the resource its URL names, RESOURCE-U bytes, none
+\ without a URL; then the scope. Empty while neither is stated. A built
+\ program starts with the plain challenges: every cell here is scratch, zero
+\ in the built program.
+TYPED-VARIABLE NAMED SPAN:span<u8> SCRATCH-ONLY
 SCRATCH-VARIABLE NAMED-U
 SCRATCH-VARIABLE CHALLENGES-U
 SCRATCH-VARIABLE RESOURCE-U
 
-: NAMED-SPAN ( -- SPAN:span<u8> ) NAMED @ NAMED-LEN @ SPAN:MAKE ;
+: NAMED-SPAN ( -- SPAN:span<u8> ) NAMED @ ;
 : CHALLENGES ( -- SPAN:span<u8> ) NAMED-SPAN CHALLENGES-U @ SPAN:TAKE ;
 
 : RESOURCE$ ( -- str )
@@ -145,15 +146,24 @@ SCRATCH-VARIABLE RESOURCE-U
 
 \ The path METADATA-ROUTES gave HTTP, whose routes read it in place; made at
 \ its first call, so a built program keeps none.
-TYPED-VARIABLE ROUTE-PATH ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE ROUTE-PATH nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 \ The ids APP! lists, one space apart; made at the first APP!, so a built
 \ program keeps none.
-TYPED-VARIABLE APPS ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE APPS nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 : APPS$ ( -- str )
-   APPS @ dup NULL-PTR = if drop s" " exit then
-   VEC:BYTES ;
+   APPS @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
+
+\ The vector the cell holds, made if it holds none.
+: MADE-VEC ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> ) {: c:^ :}
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The key set's text, under KEYS-LOCK with KEYS-AT, FETCHING, WAITERS, ROUND
 \ and the JWKS words below; FETCHED and ACCEPTED are the fetcher's alone.
@@ -164,7 +174,7 @@ TYPED-VARIABLE FETCHING bool SCRATCH-ONLY
 SCRATCH-VARIABLE WAITERS            \ WAKE posts RETURNED owes, one per wait
 SCRATCH-VARIABLE ROUND              \ fetches returned
 TASK:SEMAPHORE WAKE
-TYPED-VARIABLE FETCHED ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE FETCHED nullable<VEC:vector<u8>> SCRATCH-ONLY
 TYPED-VARIABLE ACCEPTED bool SCRATCH-ONLY \ FETCHED holds a key set
 TASK:FACILITY KEYS-LOCK
 KEYS-LOCK TASK:FACILITY-INIT
@@ -462,9 +472,9 @@ TASK:+USER FROM n
    {: h:CURL:handle :}
    h KEYS-URL$ CURL:URL! OK? 0= if -1 exit then
    h KEYS-TIMEOUT-MS @ >MS CURL:TIMEOUT! OK? 0= if -1 exit then
-   h KEYS-CAP >LEN FETCHED @ CURL:PERFORM FETCHED-LEN ;
+   h KEYS-CAP >LEN FETCHED MADE-VEC CURL:PERFORM FETCHED-LEN ;
 
-: FETCHED$ ( -- str ) FETCHED @ VEC:BYTES ;
+: FETCHED$ ( -- str ) FETCHED MADE-VEC VEC:BYTES ;
 
 : KEY-SET? ( -- bool )
    FETCHED$ JSON:PARSE {: set :}
@@ -480,8 +490,7 @@ TASK:+USER FROM n
 \ FETCHED is made on the first fetch: a block made at load lives in the
 \ loading process, never in a program built from it.
 : FETCHED-READY ( -- )
-   FETCHED @ NULL-PTR <> if FETCHED @ 0 VEC:RESIZE exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW FETCHED ! ;
+   FETCHED MADE-VEC 0 VEC:RESIZE ;
 
 \ The issuer's key set appended to the empty FETCHED, at most KEYS-CAP bytes,
 \ outside KEYS-LOCK: ACCEPTED when it was answered whole with 200 and is a
@@ -940,9 +949,7 @@ public
    {: iss:str aud:str url:str :}
    HTTP:RUNNING? if E-HTTP-STATE throw then
    iss s" ISSUER!'s iss" SECURE  url s" ISSUER!'s key set URL" SECURE
-   iss STR:DATA ISSUER-AT ! iss STR:LEN ISSUER-LEN !
-   aud STR:DATA AUDIENCE-AT ! aud STR:LEN AUDIENCE-LEN !
-   url STR:DATA KEYS-URL-AT ! url STR:LEN KEYS-URL-LEN !
+   iss ISSUER !  aud AUDIENCE !  url KEYS-URL !
    0 KEYS-U ! 0 KEYS-AT !
    WAKE TASK:SEMAPHORE-DESTROY 0 WAKE TASK:SEMAPHORE-INIT ;
 
@@ -970,7 +977,7 @@ public
    scope s" METADATA!'s scope" SCOPE-TOKENS
    url scope end COMPOSED {: buf split:n cu:n :}
    NAMED-SPAN {: was :}
-   buf SPAN:$ dup STR:LEN NAMED-LEN ! STR:DATA NAMED !
+   buf NAMED !
    split NAMED-U ! cu CHALLENGES-U !
    url STR:LEN RESOURCE-LEN RESOURCE-U !
    was MEM:FREE-SPAN ;
@@ -989,14 +996,9 @@ public
 
 private
 
-: ROUTE-PATH-READY ( -- )
-   ROUTE-PATH @ NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ROUTE-PATH ! ;
-
 \ METADATA!'s URL path: RESOURCE$ is that URL less the well-known segment.
 : METADATA-PATH ( -- str )
-   ROUTE-PATH-READY
-   ROUTE-PATH @ {: path:^ :}
+   ROUTE-PATH MADE-VEC {: path:^ :}
    path 0 VEC:RESIZE
    WELL-KNOWN path VEC:APPEND
    RESOURCE$ URI:REQUEST-TARGET$ path VEC:APPEND
@@ -1132,10 +1134,6 @@ private
    CLAIMS@ s" scp" HAS? if false exit then
    APPS$ APP-ID 0 WORD-FROM? ;
 
-: APPS-READY ( -- )
-   APPS @ NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW APPS ! ;
-
 : CLAIM+ ( str ^VEC:vector<u8> -- )
    {: name:str buf:^ :}
    CLAIMS@ name NOTE$ drop buf VEC:APPEND ;
@@ -1170,8 +1168,7 @@ public
    {: id:str :}
    HTTP:RUNNING? if E-HTTP-STATE throw then
    id ID? 0= if id APP-WRONG then
-   APPS-READY
-   id APPS @ WORD+ ;
+   id APPS MADE-VEC WORD+ ;
 
 
 \ Whether the admitted request this task answers carries a person's token: a
@@ -1233,25 +1230,25 @@ ENUM kept-state empty kept failed ;ENUM
 \ identity set IDENTITY-TOKEN's, or USER-IDENTITY-TOKEN's when client is not
 \ empty; region holds its lock.
 STRUCTURE entry DERIVE addr
-   FIELD next ^entry
+   FIELD next nullable<entry>
    FIELD users n
    FIELD identity bool
    FIELD state kept-state  \ whether one is kept or the last ask failed
    FIELD since n  \ the epoch second before the kept token's ask
    FIELD life n  \ seconds after since when it is asked again
    FIELD code n
-   FIELD why ^VEC:vector<u8>  \ the text code's throw stated, NULL-PTR for none
+   FIELD why nullable<VEC:vector<u8>>  \ the text code's throw stated
    FIELD asks n  \ the asks ended
    FIELD region SPAN:span<u8>
    FIELD origin ^VEC:vector<u8>  \ the IMDS's, for an identity entry
    FIELD client ^VEC:vector<u8>
    FIELD scope ^VEC:vector<u8>  \ CURRENT's scope, or the identity's resource
-   FIELD digest ^VEC:vector<u8>  \ a person's assertion's SHA-256
+   FIELD digest nullable<VEC:vector<u8>>  \ a person's assertion's SHA-256
    FIELD token ^VEC:vector<u8>
    FIELD answer ^VEC:vector<u8>
 ;STRUCTURE
 
-TYPED-VARIABLE NEWEST ^entry SCRATCH-ONLY
+TYPED-VARIABLE NEWEST nullable<entry> SCRATCH-ONLY
 
 \ Held to find, link or walk the entries, never across an ask.
 TASK:FACILITY ENTRIES-LOCK
@@ -1262,17 +1259,23 @@ ENTRIES-LOCK TASK:FACILITY-INIT
 : LISTED ( R [ R -- S ] -- S )
    ENTRIES-LOCK TASK:GET [: ENTRIES-LOCK TASK:RELEASE ;] finally ;
 
-\ Empties CURRENT's entries. The walk holds ENTRIES-LOCK: IDENTITY-TOKEN or
-\ USER-IDENTITY-TOKEN may link an entry while CLIENT! runs.
-: DROP-KEPT ( -- )
-   [: NEWEST @
-      begin dup NULL-PTR <> while
+\ Under ENTRIES-LOCK: CURRENT's entries emptied.
+: KEPT-DROPPED ( -- )
+   NEWEST @ begin MATCH nullable
+      none OF exit ENDOF
+      some OF
          dup ENTRY-IDENTITY @ 0= if
             dup ENTRY-TOKEN @ 0 VEC:RESIZE
             construct kept-state empty over ENTRY-STATE !
          then
          ENTRY-NEXT @
-      repeat drop ;] LISTED ;
+      ENDOF
+   ;MATCH again ;
+
+\ Empties CURRENT's entries. The walk holds ENTRIES-LOCK: IDENTITY-TOKEN or
+\ USER-IDENTITY-TOKEN may link an entry while CLIENT! runs.
+: DROP-KEPT ( -- )
+   [: KEPT-DROPPED ;] LISTED ;
 
 public
 
@@ -1434,30 +1437,36 @@ private
    ;MATCH ;
 
 \ The idle handles, none in use by a task; null until the first is kept.
-TYPED-VARIABLE POOL ^VEC:vector<CURL:handle> SCRATCH-ONLY
+TYPED-VARIABLE POOL nullable<VEC:vector<CURL:handle>> SCRATCH-ONLY
 TASK:FACILITY POOL-LOCK
 POOL-LOCK TASK:FACILITY-INIT
 
 : POOLED ( R [ R -- S ] -- S )
    POOL-LOCK TASK:GET [: POOL-LOCK TASK:RELEASE ;] finally ;
 
+\ Under POOL-LOCK: the pool's vector, made if it has none.
+: POOL-VEC ( -- ^VEC:vector<CURL:handle> )
+   POOL @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] CURL:handle VEC:NEW
+         dup NULLABLE:SOME POOL !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 \ Under POOL-LOCK: the vector's last handle, taken out.
 : LAST-HANDLE ( ^VEC:vector<CURL:handle> -- option<CURL:handle> )
    {: v:^ :}
-   v NULL-PTR = if OPTION:NONE exit then
    v VEC:COUNT 1- {: i:n :}
    i 0< if OPTION:NONE exit then
    v i VEC:AT @  v i VEC:RESIZE  OPTION:SOME ;
 
 : IDLE-HANDLE ( -- option<CURL:handle> )
-   [: POOL @ LAST-HANDLE ;] POOLED ;
+   [: POOL-VEC LAST-HANDLE ;] POOLED ;
 
 : IDLED ( CURL:handle -- )
    {: h:CURL:handle :}
-   [: POOL @ NULL-PTR = if
-         HEAP:ALLOCATOR 0 [type] CURL:handle VEC:NEW POOL !
-      then
-      h POOL @ VEC:PUSH ! ;] POOLED ;
+   [: h POOL-VEC VEC:PUSH ! ;] POOLED ;
 
 : NEW-HANDLE ( -- option<CURL:handle> )
    CURL:INIT MATCH CURL:init-result
@@ -1741,23 +1750,28 @@ private
 \ The task's vector for the ID token REDEEM decodes, made on the task's first
 \ REDEEM and freed when it ends: a block made at load lives in the loading
 \ process.
-TASK:+USER ID-CELL ^VEC:vector<u8>
+TASK:+USER ID-CELL nullable<VEC:vector<u8>>
 
-: GIVE-BACK ( ^^VEC:vector<u8> -- )
+: GIVE-BACK ( ^nullable<VEC:vector<u8>> -- )
    {: cell:^ :}
-   cell @ NULL-PTR = if exit then
-   cell @ VEC:DELETE  NULL-PTR cell ! ;
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE cell ! ;
 
 : TASK-END ( -- ) ID-CELL GIVE-BACK ;
 
 \ The main thread has no end to release at.
-: TASK-MINE ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+: TASK-MINE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
    {: cell:^ :}
-   cell @ NULL-PTR = if
-      TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
-      HEAP:ALLOCATOR 0 [type] u8 VEC:NEW cell !
-   then
-   cell @ ;
+   cell @ MATCH nullable
+      none OF
+         TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
+         cell MADE-VEC
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : ID-ROOM ( -- ^VEC:vector<u8> ) ID-CELL TASK-MINE ;
 
@@ -1816,22 +1830,36 @@ private
 : ENTRY-ORIGIN$ ( ^entry -- str ) ENTRY-ORIGIN @ VEC:BYTES ;
 : ENTRY-CLIENT$ ( ^entry -- str ) ENTRY-CLIENT @ VEC:BYTES ;
 : ENTRY-SCOPE$ ( ^entry -- str ) ENTRY-SCOPE @ VEC:BYTES ;
-: ENTRY-DIGEST$ ( ^entry -- str ) ENTRY-DIGEST @ VEC:BYTES ;
+: DIGEST ( ^entry -- ^VEC:vector<u8> )
+   ENTRY-DIGEST @ MATCH nullable
+      none OF s" bearer.f: an entry's digest was read before MADE made it"
+         EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+: ENTRY-DIGEST$ ( ^entry -- str ) DIGEST VEC:BYTES ;
 : ENTRY-KEPT$ ( ^entry -- str ) ENTRY-TOKEN @ VEC:BYTES ;
 
+\ Whether the entry is of the kind, origin, client id, scope and digest.
+: KEYED? ( bool str str str str ^entry -- bool )
+   {: id:bool o:str cid:str scope:str d:str r:^ :}
+   r ENTRY-IDENTITY @ bool>n id bool>n =
+   r ENTRY-ORIGIN$ o STR:= and
+   r ENTRY-CLIENT$ cid STR:= and
+   r ENTRY-SCOPE$ scope STR:= and
+   r ENTRY-DIGEST$ d STR:= and ;
+
 \ Under ENTRIES-LOCK: the linked entry of the kind, origin, client id, scope and
-\ digest, else null.
-: FOUND ( bool str str str str -- ^entry )
+\ digest, else none.
+: FOUND ( bool str str str str -- nullable<entry> )
    {: id:bool o:str cid:str scope:str d:str :}
    NEWEST @
-   begin dup NULL-PTR <> while
-      dup ENTRY-IDENTITY @ bool>n id bool>n =
-      over ENTRY-ORIGIN$ o STR:= and
-      over ENTRY-CLIENT$ cid STR:= and
-      over ENTRY-SCOPE$ scope STR:= and
-      over ENTRY-DIGEST$ d STR:= and if exit then
-      ENTRY-NEXT @
-   repeat ;
+   begin dup MATCH nullable
+      none OF exit ENDOF
+      some OF {: r:^ :}
+         id o cid scope d r KEYED? if exit then
+         drop r ENTRY-NEXT @
+      ENDOF
+   ;MATCH again ;
 
 : EMPTY ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
@@ -1844,21 +1872,30 @@ private
    0 r ENTRY-REGION @ SPAN:FILL
    r ENTRY-REGION @ GUARD TASK:FACILITY-INIT
    EMPTY r ENTRY-ORIGIN !  EMPTY r ENTRY-CLIENT !  EMPTY r ENTRY-SCOPE !
-   EMPTY r ENTRY-DIGEST !  EMPTY r ENTRY-TOKEN !  EMPTY r ENTRY-ANSWER !
-   NULL-PTR r ENTRY-WHY !
+   EMPTY NULLABLE:SOME r ENTRY-DIGEST !  EMPTY r ENTRY-TOKEN !  EMPTY r ENTRY-ANSWER !
+   NULLABLE:NONE r ENTRY-WHY !
    o r ENTRY-ORIGIN @ VEC:APPEND
    cid r ENTRY-CLIENT @ VEC:APPEND
    scope r ENTRY-SCOPE @ VEC:APPEND
-   d r ENTRY-DIGEST @ VEC:APPEND ;
+   d r DIGEST VEC:APPEND ;
+
+\ The entry's stated text deleted, if it holds one; the field still names it.
+: WHY-DELETE ( ^entry -- )
+   ENTRY-WHY @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH ;
 
 \ Frees what MADE made of an unlinked entry, and the entry, the digest wiped.
 : UNMADE ( ^entry -- )
    {: r:^ :}
-   r ENTRY-DIGEST @ {: d:^ :}
-   d NULL-PTR <> if d 0 VEC:RESIZE then
+   r ENTRY-DIGEST @ MATCH nullable
+      none OF ENDOF
+      some OF dup 0 VEC:RESIZE  VEC:DELETE ENDOF
+   ;MATCH
    r ENTRY-ORIGIN @ VEC:DELETE  r ENTRY-CLIENT @ VEC:DELETE
-   r ENTRY-SCOPE @ VEC:DELETE  d VEC:DELETE
-   r ENTRY-TOKEN @ VEC:DELETE  r ENTRY-WHY @ VEC:DELETE
+   r ENTRY-SCOPE @ VEC:DELETE
+   r ENTRY-TOKEN @ VEC:DELETE  r WHY-DELETE
    r ENTRY-ANSWER @ VEC:DELETE  r ENTRY-REGION @ MEM:FREE-SPAN
    HEAP:ALLOCATOR r ALLOC:DELETE ;
 
@@ -1875,15 +1912,17 @@ private
 : LINKED ( ^entry -- ^entry )
    {: r:^ :}
    NEWEST @ r ENTRY-NEXT !
-   r NEWEST !  r ;
+   r NULLABLE:SOME NEWEST !  r ;
 
 \ The token, the endpoint's answer and the stated text wiped, none kept.
 : WIPED ( ^entry -- )
    {: r:^ :}
    r ENTRY-TOKEN @ 0 VEC:RESIZE  r ENTRY-ANSWER @ 0 VEC:RESIZE
-   r ENTRY-WHY @ {: why:^ :}
-   why NULL-PTR <> if why 0 VEC:RESIZE  why VEC:DELETE then
-   NULL-PTR r ENTRY-WHY !
+   r ENTRY-WHY @ MATCH nullable
+      none OF ENDOF
+      some OF dup 0 VEC:RESIZE  VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE r ENTRY-WHY !
    construct kept-state empty r ENTRY-STATE ! ;
 
 \ Under the entry's lock, or ENTRIES-LOCK for an entry no task uses: whether its
@@ -1904,18 +1943,20 @@ private
    r ENTRY-DIGEST$ STR:LEN 0= if false exit then
    r STALE? ;
 
-\ Under ENTRIES-LOCK: the link to look at next; the entry the link holds is
-\ unlinked, wiped and freed when spent.
-: SWEEP ( ^^entry -- ^^entry )
-   {: at:^ :}
-   at @ {: r:^ :}
+\ Under ENTRIES-LOCK: the link to look at next; the entry r, which the link
+\ holds, is unlinked, wiped and freed when spent.
+: SWEEP ( ^nullable<entry> ^entry -- ^nullable<entry> )
+   {: at:^ r:^ :}
    r SPENT? 0= if r ENTRY-NEXT exit then
    r ENTRY-NEXT @ at !
    r WIPED  r UNMADE  at ;
 
 \ Under ENTRIES-LOCK: every spent entry unlinked, wiped and freed.
 : SWEPT ( -- )
-   NEWEST begin dup @ NULL-PTR <> while SWEEP repeat drop ;
+   NEWEST begin dup @ MATCH nullable
+      none OF drop exit ENDOF
+      some OF SWEEP ENDOF
+   ;MATCH again ;
 
 \ Under ENTRIES-LOCK: the entry for a key no entry has, linked; for a person,
 \ once every spent entry is freed.
@@ -1932,9 +1973,10 @@ private
 \ Under ENTRIES-LOCK: the key's entry, handed out.
 : ENTRY-FOR ( bool str str str str -- ^entry )
    {: id:bool o:str cid:str scope:str d:str :}
-   id o cid scope d FOUND dup NULL-PTR = if
-      drop id o cid scope d ADDED
-   then HANDED ;
+   id o cid scope d FOUND MATCH nullable
+      none OF id o cid scope d ADDED ENDOF
+      some OF ENDOF
+   ;MATCH HANDED ;
 
 \ Under ENTRIES-LOCK, at HELD's end: the entry loses a user.
 : LET-GO ( ^entry -- )
@@ -1954,8 +1996,10 @@ private
    {: r:^ seen:n :}
    r ENTRY-ASKS @ seen > 0= if exit then
    r FAILED? 0= if exit then
-   r ENTRY-WHY @ {: why:^ :}
-   why NULL-PTR = if s" " else why VEC:BYTES then r ENTRY-CODE @ REASON:THROW ;
+   r ENTRY-WHY @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH r ENTRY-CODE @ REASON:THROW ;
 
 \ The entry's token and expires_in: the IMDS's for an identity entry, else
 \ TOKEN's with the grant.
@@ -1980,13 +2024,16 @@ private
 
 \ Under the entry's lock: one more ask ended, failed with code n and the kept
 \ text unless n is 0. GUARDED reads asks outside the lock: atomic!.
-: ENDED ( ^entry ^VEC:vector<u8> n -- )
-   {: r:^ why:^ code:n :}
+: ENDED ( ^entry nullable<VEC:vector<u8>> n -- )
+   {: r:^ why code:n :}
    code 0<> if
       code r ENTRY-CODE !  construct kept-state failed r ENTRY-STATE !
-      r ENTRY-WHY @ VEC:DELETE  why r ENTRY-WHY !
+      r WHY-DELETE  why r ENTRY-WHY !
    else
-      why VEC:DELETE
+      why MATCH nullable
+         none OF ENDOF
+         some OF VEC:DELETE ENDOF
+      ;MATCH
    then
    r ENTRY-ASKS @ 1+ r ENTRY-ASKS atomic! ;
 
@@ -1997,7 +2044,7 @@ private
    r STALE? 0= if exit then
    [: [: r g KEEP ;] [: r ENTRY-ANSWER @ 0 VEC:RESIZE ;] finally ;] catch
    {: code:n :}
-   code REASON:KEEP {: why:^ :}
+   code REASON:KEEP {: why :}
    r why code ENDED
    code 0<> if code throw then ;
 

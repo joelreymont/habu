@@ -33,6 +33,7 @@ require src/lib/span.f
 require src/lib/heap.f
 require src/lib/allocator.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 require src/lib/memory.f
 require src/lib/os-memory.f
 require src/lib/time.f
@@ -97,14 +98,16 @@ package HTTP
 \ The rest read the newest live record, which the listener gives back once its
 \ connection's task ends: the caller keeps that task from ending.
 : HTTP-TEST:BODY-TAKEN ( -- n )
-   LIVE @ {: rec:^conn :}
-   rec NULL-PTR = if 0 exit then
-   rec BODY-U@ ;
+   LIVE @ MATCH nullable
+      none OF 0 ENDOF
+      some OF BODY-U@ ENDOF
+   ;MATCH ;
 \ Bytes the connection has read into its input since it began.
 : HTTP-TEST:HEAD-TAKEN ( -- n )
-   LIVE @ {: rec:^conn :}
-   rec NULL-PTR = if 0 exit then
-   rec IN-U@ ;
+   LIVE @ MATCH nullable
+      none OF 0 ENDOF
+      some OF IN-U@ ENDOF
+   ;MATCH ;
 \ LOG has no public undoing: the cases after ACCESS-LOG-CASE run without it.
 : HTTP-TEST:UNLOG ( -- ) 0 LOGGING ! ;
 ;package
@@ -257,11 +260,20 @@ TYPED-VARIABLE RES ^VEC:vector<u8>
 
 
 \ Made by the first request PARAMS answers; the case deletes it once answered.
-TYPED-VARIABLE PARAM-VEC ^VEC:vector<u8>
+TYPED-VARIABLE PARAM-VEC nullable<VEC:vector<u8>>
+
+
+: PARAM-OUT ( -- ^VEC:vector<u8> )
+   PARAM-VEC @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME PARAM-VEC !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 
 : PARAM-TEXT ( str -- )
-   PARAM-VEC @ VEC:APPEND ;
+   PARAM-OUT VEC:APPEND ;
 
 
 \ `key=[value] true`, or `key=[] false` for a parameter the query lacks.
@@ -269,22 +281,19 @@ TYPED-VARIABLE PARAM-VEC ^VEC:vector<u8>
    {: asked:HTTP:request key:str :}
    key PARAM-TEXT
    s" =[" PARAM-TEXT
-   asked key PARAM-VEC @ HTTP:PARAM+ {: found:bool :}
+   asked key PARAM-OUT HTTP:PARAM+ {: found:bool :}
    found if s" ] true" else s" ] false" then PARAM-TEXT ;
 
 
 : PARAMS ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   PARAM-VEC @ NULL-PTR = if
-      HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PARAM-VEC !
-   then
-   PARAM-VEC @ 0 VEC:RESIZE
+   PARAM-OUT 0 VEC:RESIZE
    asked s" session" PARAM-ONE
    s" , " PARAM-TEXT
    asked s" b" PARAM-ONE
    s" , " PARAM-TEXT
    asked s" missing" PARAM-ONE
-   answer PARAM-VEC @ VEC:BYTES HTTP:BODY!
+   answer PARAM-OUT VEC:BYTES HTTP:BODY!
    answer 200 HTTP:STATUS! ;
 
 
@@ -306,7 +315,7 @@ TYPED-VARIABLE PARAM-VEC ^VEC:vector<u8>
 \ the first stated.
 5 constant BAD-HEADER-N
 BAD-HEADER-N TYPED-BUFFER BAD-HEADER-CODES n
-TYPED-VARIABLE BAD-HEADER-TEXT ^VEC:vector<u8>
+TYPED-VARIABLE BAD-HEADER-TEXT nullable<VEC:vector<u8>>
 
 
 : TRY-HEADER ( HTTP:response str str n -- )
@@ -327,20 +336,18 @@ TYPED-VARIABLE BAD-HEADER-TEXT ^VEC:vector<u8>
    answer 200 HTTP:STATUS! ;
 
 
-PTR-VARIABLE VERSION-A
-variable VERSION-N
+TYPED-VARIABLE VERSION-SEEN str SCRATCH-ONLY
 
 : VERSION-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START
-   s" version" VERSION-A @ VERSION-N @ >str JSON:WRITE-FIELD-S
+   s" version" VERSION-SEEN @ JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END ;
 
 
 : ASKED-VERSION ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    asked HTTP:VERSION$ {: version:str :}
-   version STR:DATA VERSION-A !
-   version STR:LEN VERSION-N !
+   version VERSION-SEEN !
    answer 200 HTTP:STATUS!
    answer [: VERSION-BODY ;] HTTP:JSON! ;
 
@@ -1517,7 +1524,11 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
 : PARAM-CASES ( -- )
    s" GET" s" /api/params?a=1&session=4f2c%2Dx+y&b&session=2" FETCH 200 T=
    RES$ s" session=[4f2c-x y] true, b=[] true, missing=[] false" T$=
-   PARAM-VEC @ VEC:DELETE  NULL-PTR PARAM-VEC ! ;
+   PARAM-VEC @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE PARAM-VEC ! ;
 
 
 : OWNED-BYTES-CASE ( -- )
@@ -1532,10 +1543,16 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
    s\" GET /api/bad-headers HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
    s\" HTTP/1.1 200 OK\r\nX-Good: yes\r\nRequest-Id: " BEGINS? TTRUE
    BAD-HEADER-N 0 ?do i BAD-HEADER-CODES @ HTTP:E-HEADER T= loop
-   BAD-HEADER-TEXT @ VEC:BYTES
+   BAD-HEADER-TEXT @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH
    s" header `X-Bad`'s value: expected no CR, LF or NUL (RFC 9110 5.5), found byte $0D at offset 1; encode the value or drop the byte"
    T$=
-   BAD-HEADER-TEXT @ VEC:DELETE ;
+   BAD-HEADER-TEXT @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH ;
 
 
 \ The first cookie of the asked name answers, as sent; a pair with no "=" is
@@ -4688,16 +4705,16 @@ $400 constant FULL-DEADLINES      \ fills AIO's doubling heap; its next size is 
 70000 constant STARVED-BODY-BYTES \ past the 64 KiB from which a buffer is its own mapping
 
 STRUCTURE hoarded DERIVE addr
-   FIELD older ^hoarded
+   FIELD older nullable<hoarded>
 ;STRUCTURE
 CAST: >HOARDED ( ^u8 -- ^hoarded )
-TYPED-VARIABLE HOARD ^hoarded
+TYPED-VARIABLE HOARD nullable<hoarded>
 
 
 : HOARD+ ( n -- ) {: size:n :}
    HEAP:ALLOCATOR size ALLOC:BYTES drop >HOARDED {: block:^hoarded :}
    HOARD @ block HOARDED-OLDER !
-   block HOARD ! ;
+   block NULLABLE:SOME HOARD ! ;
 
 
 : HOARD-SIZE ( n -- ) {: size:n :}
@@ -4717,10 +4734,13 @@ TYPED-VARIABLE HOARD ^hoarded
 
 : FEED ( -- )
    SAVED-AS @ AS-LIMIT!
-   begin HOARD @ {: block:^hoarded :} block NULL-PTR <> while
-      block HOARDED-OLDER @ HOARD !
-      HEAP:ALLOCATOR block ALLOC:DELETE
-   repeat ;
+   begin HOARD @ MATCH nullable
+      none OF exit ENDOF
+      some OF
+         dup HOARDED-OLDER @ HOARD !
+         HEAP:ALLOCATOR swap ALLOC:DELETE
+      ENDOF
+   ;MATCH again ;
 
 
 : BODY-WHOLE ( HTTP:request -- )

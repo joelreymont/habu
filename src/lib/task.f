@@ -93,6 +93,7 @@ require src/lib/reason.f
 require src/lib/heap.f
 require src/lib/pool.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 require src/lib/time.f
 
 package TASK
@@ -125,12 +126,11 @@ $10000 constant TASK-MIN-STACK
 $10000 constant TASK-REGION-BYTES
 
 BEGIN-STRUCTURE TASK-FACILITY-SIZE
+   dup constant TASK-FACILITY-OWNER-OFF
    CELL +FIELD FACILITY.OWNER
+   dup constant TASK-FACILITY-MUTEX-OFF
    OS-TASK:LOCK-BYTES +FIELD FACILITY.MUTEX
 END-STRUCTURE
-
-NULL-PTR FACILITY.OWNER NULL-PTR - constant TASK-FACILITY-OWNER-OFF
-NULL-PTR FACILITY.MUTEX NULL-PTR - constant TASK-FACILITY-MUTEX-OFF
 TASK-FACILITY-SIZE constant TASK-FACILITY-BYTES
 
 $7FFFFFFF constant TASK-SEM-MAX          \ SEM_VALUE_MAX
@@ -234,25 +234,26 @@ CAST: TASK-CELL>ARG-SLOT ( ^n -- ^[ ^x -- ] )
 : TASK-SELF-N ( -- n )
    data-base TASK-TCB-CELL + @ ;
 
-\ The cell holds a heap vector or NULL-PTR.
-CAST: >END-TEXT-CELL ( ^n -- ^^VEC:vector<u8> )
+CAST: >END-TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
 
 \ REASON:KEEP's copy of the text the task's end code's throw stated; the region
 \ holds it, so it lasts until TASK-RELEASE-MEM.
-: END-TEXT-CELL ( ^n -- ^^VEC:vector<u8> )
+: END-TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
    TCB.REGION @ TASK-REGION-BYTES + TASK-END-TEXT-OFF + >END-TEXT-CELL ;
 
 \ Records n, a code just caught, as the task's end code with its text.
 : END-CODE! ( n -- ) {: code:n :}
-   code REASON:KEEP {: t:^ :}
+   code REASON:KEEP {: t :}
    TASK-SELF {: self:^ :}
    code self TASK-THROW!
    t self END-TEXT-CELL ! ;
 
 \ The end code's kept text, empty when it kept none.
 : END-TEXT$ ( ^n -- str )
-   END-TEXT-CELL @ dup NULL-PTR = if drop s" " exit then
-   VEC:BYTES ;
+   END-TEXT-CELL @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
 
 \ The end code as data, thrown with its kept text under a catch, so that the
 \ joiner's REASON:TEXT$ of it answers that text as after any catch.
@@ -873,7 +874,10 @@ variable ENTRY-N
 \ block heap. The cells keep naming them until REGION-CLEAR or TASK-UNMAP.
 : REGION-RELEASE ( ^n -- ) {: tcb:^ :}
    tcb TCB.REGION-U @ 0= if exit then
-   tcb END-TEXT-CELL @ VEC:DELETE
+   tcb END-TEXT-CELL @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
    tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
    tcb TCB.REGION @ BYTE-VIEW BLOCK-HEAP:RELEASE ;
 
@@ -884,26 +888,30 @@ variable ENTRY-N
    0 tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ SPAN:MAKE SPAN:FILL ;
 
 \ ---- every declared TCB ------------------------------------------------------
-\ Head and links (TASK-LINK@) are declared address cells; 0 ends. Read unlocked:
-\ a live task's rollback keeps what it unlinks; TASK:FREE pools what it frees.
-PERSISTED-PTR-VARIABLE TASK-CHAIN
+\ Head and links (TASK-LINK) are declared address cells; none ends. Read
+\ unlocked: a live task's rollback keeps what it unlinks; TASK:FREE pools what
+\ it frees.
+TYPED-VARIABLE TASK-CHAIN nullable<n>
 
 \ The crash handler reads this chain after an instruction fetch faults in a
 \ task's guard, where task-local RBP is unavailable, so the head is published in
 \ root DATA, declared a DATA pointer so an image remaps it with the window.
 : TASK-CHAIN-PUBLISH ( -- )
-   TASK-CHAIN data-base TASK-CHAIN-CELL + 0 ptr-field ptr-cell! ;
+   TASK-CHAIN BYTE-VIEW CELL-VIEW
+   data-base TASK-CHAIN-CELL + 0 ptr-field ptr-cell! ;
 TASK-CHAIN-PUBLISH
 
-: TASK-CHAIN@ ( -- ^n )
+: TASK-CHAIN@ ( -- nullable<n> )
    TASK-CHAIN @ ;
 
-: TASK-CHAIN! ( ^n -- )
+: TASK-CHAIN! ( nullable<n> -- )
    TASK-CHAIN ! ;
 
+CAST: >TASK-LINK ( ^n -- ^nullable<n> )
+
 \ The link cell sits after the TCB, outside what TASK-ABI declares.
-: TASK-LINK@ ( ^n -- n )
-   TASK-TCB-BYTES + 0 ptr-field @ FFI:>CELL ;
+: TASK-LINK ( ^n -- ^nullable<n> )
+   TASK-TCB-BYTES + >TASK-LINK ;
 
 \ A TASK:NEW task's record is an entry of TCBS: its TCB, then its claim:
 \ CLAIM-FREE, CLAIM-HELD while TASK:NEW has handed it out, CLAIM-FREEING while
@@ -948,18 +956,20 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    0 tcb TCB.NDICT !
    0 tcb TCB.CP ! ;
 
-: CHAIN-QUEUES-FORGET ( n -- )
-   begin dup 0 <> while
-      TASK-N>PTR 0 over TCB.QUEUE !
-      0 over TCB.WAKERS ! TASK-LINK@
-   repeat
-   drop ;
+: CHAIN-QUEUES-FORGET ( nullable<n> -- )
+   MATCH nullable
+      none OF ENDOF
+      some OF {: tcb:^ :}
+         0 tcb TCB.QUEUE !  0 tcb TCB.WAKERS !
+         tcb TASK-LINK @ RECURSE
+      ENDOF
+   ;MATCH ;
 
 \ A fork copies every record's queue cell and wake count; the descriptors it
 \ inherits name the parent's instances, and no waker of the parent's runs here.
 : QUEUES-FORGET ( -- )
    0 MAIN-QUEUE !
-   TASK-CHAIN@ FFI:>CELL CHAIN-QUEUES-FORGET
+   TASK-CHAIN@ CHAIN-QUEUES-FORGET
    TCBS POOL:BOUNDS ?do
       TCBS i POOL:AT BYTE-VIEW CELL-VIEW
       0 over TCB.QUEUE ! 0 swap TCB.WAKERS !
@@ -1485,8 +1495,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
       ,  TASK-ABI:EXIT-SLOT-OFF CELL - SCRATCH-ALLOT
       0 ,  TASK-TCB-BYTES TASK-ABI:EXIT-SLOT-OFF - CELL - SCRATCH-ALLOT
       here 0 , ptr-cell-mark
-      TASK-CHAIN@ r@ TASK-TCB-BYTES + 0 ptr-field !
-      r> TASK-CHAIN!
+      TASK-CHAIN@ r@ TASK-LINK !
+      r> NULLABLE:SOME TASK-CHAIN!
    does> ( -- ^n ) ;
 
 \ The largest claim end whose TASK-REGION-TOTAL cannot wrap.
@@ -1501,7 +1511,7 @@ MEM-MAX-N TASK-REGION-BYTES - STACK-ABI:PAGE-BYTES - constant USER-END-MAX
    data-base TASKS-LIVE-CELL + atomic@ 0<> if E-TASK-USER throw then
    off size + ;
 
-\ A slot body: area offset, size, previous body (null ends), element bytes,
+\ A slot body: area offset, size, previous body (none ends), element bytes,
 \ main's copy. Only main's region holds 0 at TASK-AREA-OFF; a task's holds its
 \ area.
 0 constant SLOT-OFF
@@ -1510,13 +1520,18 @@ CELL constant SLOT-SIZE
 3 cells constant SLOT-STRIDE
 4 cells constant SLOT-DATA
 
-PERSISTED-PTR-VARIABLE SLOT-LAST
+TYPED-VARIABLE SLOT-LAST nullable<n>
 
-: SLOT-LAST@ ( -- ^n )
+: SLOT-LAST@ ( -- nullable<n> )
    SLOT-LAST @ ;
 
-: SLOT-LAST! ( ^n -- )
+: SLOT-LAST! ( nullable<n> -- )
    SLOT-LAST ! ;
+
+CAST: >SLOT-LINK ( ^n -- ^nullable<n> )
+
+: SLOT-PREV@ ( ^n -- nullable<n> )
+   SLOT-PREV + >SLOT-LINK @ ;
 
 : SLOT-LAY ( n n n -- ) {: off:n size:n stride:n :}
    here CELL-VIEW {: body:^ :}
@@ -1524,8 +1539,8 @@ PERSISTED-PTR-VARIABLE SLOT-LAST
    here 0 , ptr-cell-mark
    stride ,
    size SCRATCH-ALLOT
-   SLOT-LAST@ body SLOT-PREV + 0 ptr-field !
-   body SLOT-LAST! ;
+   SLOT-LAST@ body SLOT-PREV + >SLOT-LINK !
+   body NULLABLE:SOME SLOT-LAST! ;
 
 \ The calling thread's copy of the slot.
 : SLOT ( ^n -- ^n ) {: body:^ :}
@@ -1579,16 +1594,18 @@ private
    at b SLOT-DATA + FFI:>CELL - {: d:n :}
    d 0 >= d b SLOT-SIZE + @ < and ;
 
+\ The body of the slot holding the address, searched from the link.
+: SLOT-OF ( n nullable<n> -- ^n ) {: at:n link :}
+   link MATCH nullable
+      none OF E-TASK-USER throw ENDOF
+      some OF {: b:^ :}
+         at b SLOT-HOLDS? if b else at b SLOT-PREV@ RECURSE then
+      ENDOF
+   ;MATCH ;
+
 : MAIN-SLOT-OFF ( ^t -- n )
    FFI:>CELL {: at:n :}
-   SLOT-LAST@
-   begin
-      dup FFI:>CELL 0= if E-TASK-USER throw then
-      at over SLOT-HOLDS? 0=
-   while
-      SLOT-PREV + 0 ptr-field @
-   repeat
-   {: b:^ :}
+   at SLOT-LAST@ SLOT-OF {: b:^ :}
    b SLOT-OFF + @ at b SLOT-DATA + FFI:>CELL - + ;
 
 CAST: >SLOT-AT ( n -- ^t )

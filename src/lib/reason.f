@@ -25,6 +25,7 @@ require src/lib/error.f
 require src/lib/heap.f
 require src/lib/span.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 require src/lib/fmt.f
 require src/lib/unicode/visible.f
 require src/lib/utf8-scalar.f
@@ -49,26 +50,34 @@ BAND-AGREE
 : HIDE-COUNT ( -- ^n )
    data-base REASON-ABI:HIDE-OFF + ;
 
-\ The band's text cells hold a vector's address.
-CAST: >TEXT-CELL ( ^n -- ^^VEC:vector<u8> )
+\ The band's text cells hold a vector's address, none until its first use.
+CAST: >TEXT-CELL ( ^n -- ^nullable<VEC:vector<u8>> )
 
-: LAST-CELL ( -- ^^VEC:vector<u8> )
+: LAST-CELL ( -- ^nullable<VEC:vector<u8>> )
    data-base REASON-ABI:TEXT-OFF + >TEXT-CELL ;
 
-: NEXT-CELL ( -- ^^VEC:vector<u8> )
+: NEXT-CELL ( -- ^nullable<VEC:vector<u8>> )
    data-base REASON-ABI:NEXT-OFF + >TEXT-CELL ;
 
-\ The cell's vector, made on its first use; the cell is NULL-PTR until then.
-: MADE ( ^^VEC:vector<u8> -- ^VEC:vector<u8> ) {: c:^ :}
-   c @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! then
-   c @ ;
+\ The cell's vector, made on its first use.
+: MADE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> ) {: c:^ :}
+   c @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : LAST-TEXT ( -- ^VEC:vector<u8> )  LAST-CELL MADE ;
 
 : NEXT-TEXT ( -- ^VEC:vector<u8> )  NEXT-CELL MADE ;
 
-: DELETE-TEXT ( ^^VEC:vector<u8> -- ) {: c:^ :}
-   c @ VEC:DELETE  NULL-PTR c ! ;
+: DELETE-TEXT ( ^nullable<VEC:vector<u8>> -- ) {: c:^ :}
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
 
 public
 
@@ -104,22 +113,25 @@ public
    t s STR:LEN VEC:RESIZE
    t VEC:BYTES code REJECTION:PASS-TEXT ;
 
-\ A heap copy of the text code n's throw stated, NULL-PTR when it stated
-\ none or no memory holds one; called first after the catch that took n.
-: KEEP ( n -- ^VEC:vector<u8> ) {: code:n :}
+\ A heap copy of the text code n's throw stated, none when it stated none
+\ or no memory holds one; called first after the catch that took n.
+: KEEP ( n -- nullable<VEC:vector<u8>> ) {: code:n :}
    code TEXT$ {: t:str :}
-   t STR:LEN 0= if NULL-PTR exit then
+   t STR:LEN 0= if NULLABLE:NONE exit then
    [: HEAP:ALLOCATOR t STR:LEN [type] u8 VEC:NEW ;] catch {: rc:n :}
-   rc 0<> if drop NULL-PTR exit then
+   rc 0<> if drop NULLABLE:NONE exit then
    {: v:^ :}
    t STR:DATA v VEC:BYTES STR:DATA t STR:LEN BYTE-COPY
-   v ;
+   v NULLABLE:SOME ;
 
-\ Throws n with the vector's bytes as its text, plain for NULL-PTR, and
-\ deletes the vector.
-: THROW-KEPT ( ^VEC:vector<u8> n -- ) {: v:^ code:n :}
-   v NULL-PTR = if s" " code THROW then
-   [: v VEC:BYTES code THROW ;] [: v VEC:DELETE ;] finally ;
+\ Throws n with the kept text, plain for none, and deletes the vector.
+: THROW-KEPT ( nullable<VEC:vector<u8>> n -- ) {: v code:n :}
+   v MATCH nullable
+      none OF s" " code THROW ENDOF
+      some OF {: w:^ :}
+         [: w VEC:BYTES code THROW ;] [: w VEC:DELETE ;] finally
+      ENDOF
+   ;MATCH ;
 
 \ The most bytes of the input a quoted part shows.
 32 constant QUOTE-MOST

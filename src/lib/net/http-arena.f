@@ -22,6 +22,8 @@ require src/lib/task.f
 require src/lib/byte-buffer.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
+require src/core/exit-status.f
 require src/lib/net/tcp4.f
 require src/lib/json/write.f
 
@@ -102,15 +104,15 @@ STRUCTURE conn DERIVE addr
    \ What the task runs, given after-arg, once a handler took the connection.
    FIELD after [ n -- ]
    FIELD after-arg n
-   FIELD next ^conn           \ the LIVE list's links (src/lib/net/http.f)
-   FIELD prev ^conn
-   FIELD gone ^conn           \ the ENDED stack's link
+   FIELD next nullable<conn>  \ the LIVE list's links
+   FIELD prev nullable<conn>
+   FIELD gone nullable<conn>  \ the ENDED stack's link
    FIELD in-u n               \ bytes read into the input buffer
    FIELD in-at n              \ bytes of it already consumed
    FIELD body-at n            \ where the current request's head ends
    FIELD given-back n         \ 1: the answer buffers wait for MAKE-ROOM
-   \ What JSON! writes, or the error text; NULL while the record has none.
-   FIELD json-out ^VEC:vector<u8>
+   \ What JSON! writes, or the error text; none while the record has none.
+   FIELD json-out nullable<VEC:vector<u8>>
    FIELD json-w JSON:writer
    \ 1: JSON! has added its Content-Type to this answer's headers.
    FIELD json-typed n
@@ -162,7 +164,7 @@ variable BODY-TIMEOUT-MS             \ 0 shares START's deadline with the head
 SCRATCH-VARIABLE IDLE-MS            \ how long a kept connection may stay silent; START sets it
 SCRATCH-VARIABLE SERIALS            \ the serials minted so far, process-wide
 
-TASK:+USER MY-CONN ^conn
+TASK:+USER MY-CONN nullable<conn>
 
 \ Decoded path segments are never longer than the path they decode, which is
 \ part of a head no longer than HEAD-LIMIT, so this buffer never grows.
@@ -185,16 +187,32 @@ TASK:+USER MY-CONN ^conn
    CONN-SERIAL @ ;
 
 
-\ Whether h names the calling task's current request.
-: CURRENT? ( n -- bool ) {: h:n :}
-   MY-CONN @ {: rec:^conn :}
-   rec NULL-PTR = if false exit then
+\ Whether h names the record's current request.
+: NAMES? ( n ^conn -- bool ) {: h:n rec:^conn :}
    rec CONN-LIVE @ 0<>  rec CONN-SERIAL @ h =  and ;
 
 
-: RESOLVE ( n -- ^conn )
-   CURRENT? 0= if E-HANDLE throw then
-   MY-CONN @ ;
+\ Whether h names the calling task's current request.
+: CURRENT? ( n -- bool ) {: h:n :}
+   MY-CONN @ MATCH nullable
+      none OF false ENDOF
+      some OF h swap NAMES? ENDOF
+   ;MATCH ;
+
+
+\ The running task's record, the only one a handler reaches without a handle.
+\ A task that holds none gets E-HANDLE.
+: SELF-CONN ( -- ^conn )
+   MY-CONN @ MATCH nullable
+      none OF E-HANDLE throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+
+: RESOLVE ( n -- ^conn ) {: h:n :}
+   SELF-CONN {: rec:^conn :}
+   h rec NAMES? 0= if E-HANDLE throw then
+   rec ;
 
 
 private
@@ -213,14 +231,6 @@ private
 
 : RESPONSE-OF ( ^conn -- response )
    HANDLE >RESPONSE ;
-
-
-\ The running task's record, the only one a handler reaches without a handle.
-\ A task that holds none gets E-HANDLE.
-: SELF-CONN ( -- ^conn )
-   MY-CONN @ {: rec:^conn :}
-   rec NULL-PTR = if E-HANDLE throw then
-   rec ;
 
 
 \ A fresh serial retires every handle of the request before.
@@ -245,8 +255,23 @@ private
 
 \ The record's JSON vector deleted, if it has one.
 : DROP-JSON ( ^conn -- ) {: rec:^conn :}
-   rec CONN-JSON-OUT @ VEC:DELETE
-   NULL-PTR rec CONN-JSON-OUT ! ;
+   rec CONN-JSON-OUT @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE rec CONN-JSON-OUT ! ;
+
+
+\ The record's JSON vector, which it holds while ANSWER-MADE?: every reader
+\ runs only then.
+: JSON-OUT ( ^conn -- ^VEC:vector<u8> )
+   CONN-JSON-OUT @ MATCH nullable
+      none OF
+         s" http-arena.f: the JSON vector was read while given back"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 
 \ The record's JSON vector deleted and made again with room for JSON-START
@@ -255,7 +280,7 @@ private
 : REMAKE-JSON ( ^conn -- ) {: rec:^conn :}
    rec DROP-JSON
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   v rec CONN-JSON-OUT !
+   v NULLABLE:SOME rec CONN-JSON-OUT !
    v JSON-START VEC:RESERVE ;
 
 
@@ -499,7 +524,7 @@ private
 : GIVE-BACK ( ^conn -- ) {: rec:^conn :}
    rec CONN-GIVEN-BACK @ 0<> if exit then
    rec HDR-BUF HDR-START GROWN?
-   rec CONN-JSON-OUT @ VEC:CAP JSON-START > or
+   rec JSON-OUT VEC:CAP JSON-START > or
    rec OUT-BUF OUT-START GROWN? or 0= if exit then
    1 rec CONN-GIVEN-BACK !
    rec HDR-BUF BUF:DISPOSE

@@ -65,6 +65,7 @@ require tools/lsp-workspace.f
 require tools/lsp-references.f
 require tools/lsp-rename.f
 require src/core/exit-status.f
+require src/lib/adt/nullable.f
 require src/lib/json/write.f
 require src/lib/json/read.f
 require src/lib/json/value.f
@@ -131,7 +132,7 @@ TYPED-VARIABLE ID-B ^VEC:vector<u8> SCRATCH-ONLY \ a request's string id, decode
 TYPED-VARIABLE KEPT-ID SPAN:span<u8>      \ a request's id, copied out of the held bodies
 TYPED-VARIABLE AT-END bool                \ whether the input has ended,
 variable FAULT                            \ and the throw a read of it took, 0 while none has,
-TYPED-VARIABLE FAULT-B ^VEC:vector<u8> SCRATCH-ONLY \ with the text that throw stated, or NULL-PTR
+TYPED-VARIABLE FAULT-B nullable<VEC:vector<u8>> SCRATCH-ONLY \ with the text that throw stated
 
 : STATE! ( state -- )  0 STATE-BUF ! ;
 : STATE@ ( -- state )  0 STATE-BUF @ ;
@@ -573,11 +574,15 @@ TYPED-VARIABLE FAULT-B ^VEC:vector<u8> SCRATCH-ONLY \ with the text that throw s
 : READ-ON ( -- )
    SETTLED? if exit then
    [: READ-MESSAGE ;] catch {: code:n :}
-   code REASON:KEEP {: why:^ :}
+   code REASON:KEEP {: why :}
    code 0<> REJECTION:CARRIED? and if REJECTION:SEND-SAVED then
    code FAULT !
    code 0= if exit then
-   FAULT-B @ VEC:DELETE  why FAULT-B ! ;
+   FAULT-B @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   why FAULT-B ! ;
 
 \ A message begun is read whole, which waits for the rest of it.
 : READ-WAITING ( -- )
@@ -1051,7 +1056,7 @@ TYPED-VARIABLE FAULT-B ^VEC:vector<u8> SCRATCH-ONLY \ with the text that throw s
 
 : SETTLE ( -- )
    FAULT @ {: code:n :}
-   code 0<> if TURNS FAULT-B @ NULL-PTR FAULT-B ! code REASON:THROW-KEPT then
+   code 0<> if TURNS FAULT-B @ NULLABLE:NONE FAULT-B ! code REASON:THROW-KEPT then
    AT-END @ if ENDED then ;
 
 \ A fault in the framing stops the server, but only once the messages held
@@ -1069,7 +1074,7 @@ TYPED-VARIABLE FAULT-B ^VEC:vector<u8> SCRATCH-ONLY \ with the text that throw s
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW QUERY-B !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW NAME-B !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ID-B !
-   NULL-PTR FAULT-B !
+   NULLABLE:NONE FAULT-B !
    0 HELD-COUNT !
    0 HELD-NEXT !
    false AT-END !

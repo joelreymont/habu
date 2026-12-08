@@ -36,6 +36,7 @@ require src/lib/time.f
 require src/lib/reason.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 require src/lib/byte-buffer.f
 require src/lib/adt/result.f
 require src/os/env-base.f
@@ -86,7 +87,7 @@ TASK-STACK TASK:TASK LISTENER-TASK
 
 \ Every record made and not yet given back, linked through next and prev. The
 \ listener alone writes it while it runs, STOP once it has joined the listener.
-TYPED-VARIABLE LIVE ^conn SCRATCH-ONLY
+TYPED-VARIABLE LIVE nullable<conn> SCRATCH-ONLY
 \ The records whose task has left, newest first through gone, as n, 0 for
 \ none: any task pushes, the listener takes them all at once.
 SCRATCH-VARIABLE ENDED
@@ -102,7 +103,7 @@ SCRATCH-VARIABLE STARTED-COUNT    \ connection tasks started since START
 SCRATCH-VARIABLE LEFT-COUNT       \ tasks that left their body, however they left it
 SCRATCH-VARIABLE KILLED-COUNT     \ tasks a stop had to kill past its bound
 SCRATCH-VARIABLE START-ERROR      \ the throw code of the listener's arming
-TYPED-VARIABLE START-TEXT ^VEC:vector<u8> SCRATCH-ONLY  \ the text it stated, NULL-PTR for none
+TYPED-VARIABLE START-TEXT nullable<VEC:vector<u8>> SCRATCH-ONLY  \ the text it stated
 variable LOGGING                  \ set by LOG: each request read writes its line
 
 \ REPLY's drain room: a taker drains into this, not into a record's input.
@@ -110,7 +111,7 @@ variable LOGGING                  \ set by LOG: each request read writes its lin
 TASK:+USER REPLYING n
 LINGER-CAP TASK:+USERS LINGER-SCRATCH u8
 
-CAST: >CONN ( n -- ^conn )
+CAST: >GONE ( n -- nullable<conn> )
 
 public
 
@@ -570,7 +571,7 @@ ENUM opening opened ended late broken stopped ;ENUM
 \ past the catch, through the finally.
 : SERVE-CONNECTION ( ^conn -- ) {: rec:^conn :}
    mono-ns {: began:n :}
-   rec MY-CONN !
+   rec NULLABLE:SOME MY-CONN !
    \ The queue is made and fenced before the first STOPPING? read, so STOP's
    \ wake, posted after the run moves to stopping, ends the next wait.
    [:
@@ -587,23 +588,23 @@ ENUM opening opened ended late broken stopped ;ENUM
    rec PTR>N {: rn:n :}
    ENDED atomic@
    begin
-      dup >CONN rec CONN-GONE !
+      dup >GONE rec CONN-GONE !
       dup rn ENDED atomic-cas
       2dup <> while nip
    repeat
    2drop ;
 
 
-\ Every record on ENDED, newest first, NULL-PTR for none; a CAS loop, as no
-\ word exchanges a cell.
-: TAKE-ENDED ( -- ^conn )
+\ Every record on ENDED, newest first; a CAS loop, as no word exchanges a
+\ cell.
+: TAKE-ENDED ( -- nullable<conn> )
    ENDED atomic@
    begin
-      dup 0= if >CONN exit then
+      dup 0= if >GONE exit then
       dup 0 ENDED atomic-cas
       2dup <> while nip
    repeat
-   drop >CONN ;
+   drop >GONE ;
 
 
 \ HTTP's cleanup on a connection task, registered first so that it runs last.
@@ -618,19 +619,27 @@ ENUM opening opened ended late broken stopped ;ENUM
 
 
 : LINK ( ^conn -- ) {: rec:^conn :}
-   LIVE @ {: head:^conn :}
+   LIVE @ {: head :}
    head rec CONN-NEXT !
-   NULL-PTR rec CONN-PREV !
-   head NULL-PTR <> if rec head CONN-PREV ! then
-   rec LIVE ! ;
+   NULLABLE:NONE rec CONN-PREV !
+   head MATCH nullable
+      none OF ENDOF
+      some OF rec NULLABLE:SOME swap CONN-PREV ! ENDOF
+   ;MATCH
+   rec NULLABLE:SOME LIVE ! ;
 
 
 : UNLINK ( ^conn -- ) {: rec:^conn :}
-   rec CONN-PREV @ {: prev:^conn :}
-   rec CONN-NEXT @ {: next:^conn :}
-   next NULL-PTR <> if prev next CONN-PREV ! then
-   prev NULL-PTR = if next LIVE ! exit then
-   next prev CONN-NEXT ! ;
+   rec CONN-PREV @ {: prev :}
+   rec CONN-NEXT @ {: next :}
+   next MATCH nullable
+      none OF ENDOF
+      some OF prev swap CONN-PREV ! ENDOF
+   ;MATCH
+   prev MATCH nullable
+      none OF next LIVE ! ENDOF
+      some OF next swap CONN-NEXT ! ENDOF
+   ;MATCH ;
 
 
 \ The record in LIVE and its task running on it; a start that fails takes the
@@ -792,11 +801,10 @@ ENUM opening opened ended late broken stopped ;ENUM
 \ JOIN waits on a semaphore, which a halt does not end, and nothing else here
 \ pauses, so the records taken are all given back before a halt.
 : REAP ( -- )
-   TAKE-ENDED
-   begin dup NULL-PTR <> while
-      dup CONN-GONE @ swap REAP-ONE
-   repeat
-   drop ;
+   TAKE-ENDED begin MATCH nullable
+      none OF exit ENDOF
+      some OF dup CONN-GONE @ swap REAP-ONE ENDOF
+   ;MATCH again ;
 
 
 \ The waker is drained before ENDED is taken, so a push after the take wakes
@@ -1042,22 +1050,21 @@ ENUM opening opened ended late broken stopped ;ENUM
 \ Ends each live connection task's wait, on its queue or in TASK:WAIT, so it
 \ reads the run as stopping.
 : WAKE-LIVE ( -- )
-   LIVE @
-   begin dup NULL-PTR <> while
-      dup CONN-TASK @ dup TASK:WAKE TASK:QUEUE-WAKE
-      CONN-NEXT @
-   repeat
-   drop ;
+   LIVE @ begin MATCH nullable
+      none OF exit ENDOF
+      some OF
+         dup CONN-TASK @ dup TASK:WAKE TASK:QUEUE-WAKE
+         CONN-NEXT @
+      ENDOF
+   ;MATCH again ;
 
 
 \ Halts every live connection task, so the kills that follow wait side by side.
 : HALT-LIVE ( -- )
-   LIVE @
-   begin dup NULL-PTR <> while
-      dup CONN-TASK @ TASK:HALT
-      CONN-NEXT @
-   repeat
-   drop ;
+   LIVE @ begin MATCH nullable
+      none OF exit ENDOF
+      some OF dup CONN-TASK @ TASK:HALT  CONN-NEXT @ ENDOF
+   ;MATCH again ;
 
 
 \ A linked record given back by STOP: its task halted unless it has ended,
@@ -1070,11 +1077,10 @@ ENUM opening opened ended late broken stopped ;ENUM
 
 
 : DROP-FIRST ( -- bool )
-   LIVE @ {: rec:^conn :}
-   rec NULL-PTR = if false exit then
-   rec UNLINK
-   rec DROP-RECORD
-   true ;
+   LIVE @ MATCH nullable
+      none OF false ENDOF
+      some OF dup UNLINK  DROP-RECORD  true ENDOF
+   ;MATCH ;
 
 
 : PIPE-OPEN ( -- )
@@ -1111,10 +1117,16 @@ ENUM opening opened ended late broken stopped ;ENUM
 \ Rolls back a start whose arming failed and throws START-ERROR's code n with
 \ that step's text; the listener has signalled, so START-TEXT is written.
 : START-FAILED ( n -- ) {: code:n :}
-   START-TEXT @ {: v:^ :}
-   NULL-PTR START-TEXT !
+   START-TEXT @ {: v :}
+   NULLABLE:NONE START-TEXT !
    [: LISTENER-TASK JOIN-TASK UNLAUNCH ;] catch {: rc:n :}
-   rc 0<> if v VEC:DELETE rc throw then
+   rc 0<> if
+      v MATCH nullable
+         none OF ENDOF
+         some OF VEC:DELETE ENDOF
+      ;MATCH
+      rc throw
+   then
    v code REASON:THROW-KEPT ;
 
 
@@ -1292,7 +1304,7 @@ private
    0 LEFT-COUNT !
    0 KILLED-COUNT !
    0 START-ERROR atomic!
-   NULL-PTR LIVE !
+   NULLABLE:NONE LIVE !
    0 ENDED atomic!
    1 ACCEPTING !
    0 ACCEPT-ARMED !

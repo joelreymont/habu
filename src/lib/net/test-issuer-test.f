@@ -95,12 +95,16 @@ package HTTP
 : TEST-ISSUER-TEST:ACCEPTED ( -- n ) ACCEPTED-COUNT atomic@ ;
 ;package
 package BEARER
-: TEST-ISSUER-TEST:PERSON-ENTRIES ( -- n )
-   [: 0 NEWEST @
-      begin dup NULL-PTR <> while
+: TEST-ISSUER-TEST:PERSONS ( -- n )
+   0 NEWEST @ begin MATCH nullable
+      none OF exit ENDOF
+      some OF
          dup ENTRY-DIGEST$ STR:LEN 0<> if swap 1+ swap then
          ENTRY-NEXT @
-      repeat drop ;] LISTED ;
+      ENDOF
+   ;MATCH again ;
+: TEST-ISSUER-TEST:PERSON-ENTRIES ( -- n )
+   [: TEST-ISSUER-TEST:PERSONS ;] LISTED ;
 ;package
 
 package TEST-ISSUER-TEST

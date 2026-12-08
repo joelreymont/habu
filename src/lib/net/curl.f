@@ -83,6 +83,7 @@ require src/lib/os-socket.f
 require src/lib/log.f
 require src/lib/adt/result.f
 require src/lib/vector.f
+require src/lib/adt/nullable.f
 require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/pool.f
@@ -92,18 +93,18 @@ require src/os/env-base.f
 package CURL
 public
 
-NEWTYPE handle ^u8
+NEWTYPE handle nullable<u8>
 DEFTYPE CODE
 DEFTYPE HTTP-STATUS
 
 private
-CAST: ADDR>HANDLE ( ^u8 -- handle )
-CAST: HANDLE>ADDR ( handle -- ^u8 )
+CAST: >HANDLE ( nullable<u8> -- handle )
+CAST: HANDLE>ADDR ( handle -- nullable<u8> )
 public
 
 \ The handle a closed or never-opened holder keeps; every use of it, CLEANUP
 \ included, throws E-STATE.
-: EMPTY-HANDLE ( -- handle ) NULL-PTR ADDR>HANDLE ;
+: EMPTY-HANDLE ( -- handle ) NULLABLE:NONE >HANDLE ;
 
 : UNAVAILABLE? ( http-status -- bool )
    HTTP-STATUS>N {: status:n :}
@@ -309,8 +310,11 @@ FUNCTION: MULTI-WAKEUP curl_multi_wakeup ( n -- i32 ) ;FUNCTION
    CELL-BYTES 0 do 0 target i + c! loop ;
 
 
-: HANDLE-CELL ( handle -- n ) {: subject:handle :}
-   subject HANDLE>ADDR dup NULL-PTR = if E-STATE throw then PTR>N ;
+: HANDLE-CELL ( handle -- n )
+   HANDLE>ADDR MATCH nullable
+      none OF E-STATE throw ENDOF
+      some OF PTR>N ENDOF
+   ;MATCH ;
 
 
 : CODE>STATUS ( n -- status ) {: rc:n :}
@@ -470,6 +474,7 @@ CAST: >BYTES ( n -- ^u8 )
 2 constant VALID-EARLY
 
 CAST: VEC-SLOT ( ^n -- ^^VEC:vector<u8> )
+CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 
 : STATE-GET ( n -- n ) {: easy:n :}
    INFO-CELL CELL-CLEAR
@@ -801,7 +806,7 @@ public
    easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if
       state STATE-DESTROY easy EASY-CLEANUP >CODE CURL-INIT--RESULT:FAILED exit
    then drop
-   easy >BYTES ADDR>HANDLE CURL-INIT--RESULT:READY ;
+   easy >BYTES NULLABLE:SOME >HANDLE CURL-INIT--RESULT:READY ;
 
 
 : URL! ( handle str -- status ) {: subject:handle text:str :}
@@ -1151,7 +1156,7 @@ STRUCTURE record DERIVE addr
    FIELD window n                   \ a WINDOW- state
    FIELD wanted n                   \ the room a full window waits for
    FIELD throw n                    \ what the callback's append threw
-   FIELD text n                     \ the text it stated, a vector or NULL-PTR
+   FIELD text n                     \ the text it stated, a vector or none
    FIELD private n                  \ the handle's state record
 ;STRUCTURE
 
@@ -1218,13 +1223,21 @@ CAST: TARGET-SLOT ( ^n -- ^^u8 )
    0 r RECORD-LEN !
    0 r RECORD-WANTED !
    0 r RECORD-THROW !
-   NULL-PTR r RECORD-TEXT VEC-SLOT !
+   NULLABLE:NONE r RECORD-TEXT TEXT-SLOT !
    WINDOW-OPEN r WINDOW! ;
 
 
 \ The record's text, which it no longer holds.
-: TEXT-TAKE ( ^record -- ^VEC:vector<u8> ) {: r:^ :}
-   r RECORD-TEXT VEC-SLOT @  NULL-PTR r RECORD-TEXT VEC-SLOT ! ;
+: TEXT-TAKE ( ^record -- nullable<VEC:vector<u8>> ) {: r:^ :}
+   r RECORD-TEXT TEXT-SLOT @  NULLABLE:NONE r RECORD-TEXT TEXT-SLOT ! ;
+
+
+\ The record's text deleted, if it holds one.
+: TEXT-DROP ( ^record -- )
+   TEXT-TAKE MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH ;
 
 
 \ The loop's callback, under CURL-LOCK: only the owner moves a full window.
@@ -1269,10 +1282,10 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    data N>RECORD {: r:^ :}
    [: src size count * >str r PIECE-PUT ;] catch {: code:n :}
    code 0= if exit then
-   code REASON:KEEP {: why:^ :}
+   code REASON:KEEP {: why :}
    drop code r RECORD-THROW !
-   r TEXT-TAKE VEC:DELETE
-   why r RECORD-TEXT VEC-SLOT !
+   r TEXT-DROP
+   why r RECORD-TEXT TEXT-SLOT !
    0 ;
 ' PIECE-BODY PIECE-WRITE-BODY !
 
@@ -1337,7 +1350,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    MODE-WHOLE idx REC RECORD-MODE !
    REQUEST-NONE idx REC RECORD-REQUEST atomic!
    0 idx REC RECORD-ADDED !
-   idx REC TEXT-TAKE VEC:DELETE
+   idx REC TEXT-DROP
    STATE-FREE idx REC-STATE!
    CURL-RECS idx POOL:RELEASE ;
 
@@ -1821,7 +1834,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    CURL-LOCK TASK:GET
    idx REC RECORD-KIND @ idx REC RECORD-STATUS @ idx REC RECORD-LEN @ idx REC RECORD-CODE @
    idx REC RECORD-THROW @ {: fault:n :}
-   idx REC TEXT-TAKE {: why:^ :}
+   idx REC TEXT-TAKE {: why :}
    idx REC-RELEASE
    CURL-LOCK TASK:RELEASE
    fault 0<> if why fault REASON:THROW-KEPT then
