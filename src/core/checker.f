@@ -7789,11 +7789,6 @@ $10 constant LOST-INIT
    out R-RES {: node:n :}
    node P>TYPE  node P>REST cnt 1 - base RECURSE  MK-PUSH ;
 
-: SPLICE-ROW ( n n n n -- n bool ) {: pre:n cells:n dout:n terms:n :}   \ pre less cells, dout's terms on top
-   cells 0 < IF 0 RES-FALSE EXIT THEN
-   pre cells SPLICE-POP 0= IF drop 0 RES-FALSE EXIT THEN
-   {: rest:n :}
-   dout terms rest SPLICE-PUSH RES-TRUE ;
 : SPLICE-INPUTS ( n n n n n -- n bool ) {: pre:n in:n cnt:n dout:n terms:n :}   \ pre less in's top cnt inputs, dout's terms on top
    cnt 0 < IF 0 RES-FALSE EXIT THEN
    pre 0 in cnt SPLICE-TAKE 0= IF drop 0 RES-FALSE EXIT THEN
@@ -7806,8 +7801,6 @@ $10 constant LOST-INIT
    row DCUR !
    rpre RCUR !
    CALL-ARMED @ IF 0 CALL-ARMED !  CALL-FREEZE-XT THEN ;
-: UNJ-SPLICE ( n n n n n -- ) {: pre:n rpre:n cells:n dout:n terms:n :}
-   pre cells dout terms SPLICE-ROW rpre UNJ-SPLICE-ROW ;
 
 \ The live type at the nth input from the top that is variable v alone, a
 \ bundle's logical type, v for none. Inputs sharing a value: skip is their cells.
@@ -23587,10 +23580,10 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
 : LOC-UNJ-BIND ( n n n n -- ) {: decl:n pre:n rpre:n wf0:n :}
    decl 0= IF
       #LOC @ 1 - LOC-WIDE-TYPE dup -1 = IF drop ELSE SCAN-LOST THEN
-      pre rpre -1 0 0 UNJ-SPLICE EXIT
+      0 RES-FALSE rpre UNJ-SPLICE-ROW EXIT
    THEN
    decl wf0 LOC-DECL-GROUPS
-   pre rpre  decl ROW-CELLS  0 0 UNJ-SPLICE ;
+   pre decl ROW-CELLS SPLICE-POP rpre UNJ-SPLICE-ROW ;
 
 \ The step bound CAP, the row it read, to the declared cells: each local
 \ captures its group of CAP, and DCUR stays the step's output row.
@@ -23669,8 +23662,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-DECL
       LOC-OPEN-DECL 0 < IF pre  #LOC @ 1 -  LOC-FRAME-FROM THEN
       pre LOC-DECL-ROW {: decl:n :}
       decl WF-N @ LOC-FAIL-GROUPS
-      pre  decl 0= IF -1 ELSE decl ROW-CELLS THEN  0 0 SPLICE-ROW
-      0= IF drop FRESH MK-ROW THEN DCUR !
+      decl 0= IF FRESH MK-ROW ELSE
+         pre decl ROW-CELLS SPLICE-POP 0= IF drop FRESH MK-ROW THEN
+      THEN DCUR !
       EXIT
    THEN
    FRESH {: tail:n :}
