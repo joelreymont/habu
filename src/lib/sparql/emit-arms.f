@@ -9,6 +9,8 @@
 \ Both CTEs are at the statement's WITH, as PostgreSQL plans a derived
 \ table's own WITH again at each level around it; where the rows may read a
 \ row around the statement, they are the derived table's own WITH.
+\ A branch on whose every pair its constants or shapes make the FILTERs
+\ false or an error is left out; with none left the rows stay as they are.
 \ Where the bindings so far bind always each variable they share with the
 \ union, that CTE is the branches' arms, grouped as a joined union's are
 \ below, under the FILTERs. Each join meets the variables both sides
@@ -42,6 +44,7 @@
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/expression.f
 require src/lib/vector.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/statement.f
@@ -468,6 +471,64 @@ private
       then
    loop true ;
 
+\ The value code of test e on every pair of the scope, the outer rows
+\ binding what the scope does not: V-UNSURE where no binding settles it.
+: SETTLED-IN ( ^plan ^VEC:vector<binding> n -- n )
+   {: plan scope:^ e:n :}
+   plan TREE {: state :}
+   state e OP-NOT OP? if plan scope state e NODE-A@ RECURSE NOT-TEST exit then
+   state e OP-AND OP? state e OP-OR OP? or if
+      plan scope state e NODE-A@ RECURSE plan scope state e NODE-B@ RECURSE
+      state e OP-AND OP? if AND-TEST else OR-TEST then exit
+   then
+   plan e TEST-CALL {: call:n :}
+   state e NODE-K N-CALL = state e OP-BOUND OP? and if e else call then
+   {: at:n :}
+   at 0= if V-UNSURE exit then
+   state at 0 ARGUMENT@ {: v:n :}
+   state v VARIABLE? 0= if V-UNSURE exit then
+   plan v FOUND-VAR {: var:n :}
+   var 0< if V-UNSURE exit then
+   scope var FIND-VAR {: k:n :}
+   k -1 > if scope k VEC:AT else plan plan PLAN-OUTER @ var BOUND-IN then
+   {: b:^ :}
+   b NULL-PTR = if call 0= if V-FALSE else V-ERROR then exit then
+   b BINDING-ALWAYS? 0= if V-UNSURE exit then
+   call 0= if V-TRUE exit then
+   b BINDING-SHAPE @ {: shape:n :}
+   shape 0< if V-UNSURE exit then
+   plan e shape SHAPE-TEST$ ANSWER-CHOICE {: c:n :}
+   c 1 = if V-TRUE exit then
+   c 2 = if V-FALSE else V-UNSURE then ;
+
+\ Whether conjunct e of a FILTER's `&&` chain is false or an error on every
+\ pair of the scope.
+: CONJUNCT-FAILS? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan scope:^ e:n :}
+   plan TREE {: state :}
+   state e OP-AND OP? if
+      plan scope state e NODE-A@ RECURSE if true exit then
+      plan scope state e NODE-B@ RECURSE exit
+   then
+   plan e TEST-VAR {: var:n :}
+   var -1 > if scope var FIND-VAR else -1 then {: k:n :}
+   k -1 > if
+      scope k VEC:AT {: b:^ :}
+      b BINDING-ALWAYS? b BINDING-TERM @ STR:LEN 0<> and if
+         plan e b BINDING-TERM @ TERM-OUT? exit
+      then
+   then
+   plan scope e SETTLED-IN {: c:n :}
+   c V-FALSE = c V-ERROR = or ;
+
+\ Whether the FILTERs are false or an error on each pair of the scope.
+: FAILS-IN? ( ^plan ^VEC:vector<binding> ^VEC:vector<n> -- bool )
+   {: plan scope:^ filters:^ :}
+   filters LEN 0 ?do
+      plan scope plan TREE filters i VEC:AT @ NODE-A@ CONJUNCT-FAILS?
+      if true unloop exit then
+   loop false ;
+
 \ The arms' text, of columns cols and rn, as a derived table of the pairs
 \ that pass the OPTIONAL's volatile conjuncts, if any.
 : PASSED ( ^plan ^item ^rel ^VEC:vector<binding> -- ^rel )
@@ -593,10 +654,13 @@ private
          plan NEXT-ALIAS {: c:str :}
          plan plan AL it ITEM-FILTERS @ bs i VEC:AT name c cols JOINED-BRANCH
          {: a:^ :}
-         plan arms a +RELATION
-         plan TREE c s" .rn" JOIN$ nums VEC:PUSH !
+         plan a RELATION-BINDINGS @ it ITEM-FILTERS @ FAILS-IN? 0= if
+            plan arms a +RELATION
+            plan TREE c s" .rn" JOIN$ nums VEC:PUSH !
+         then
       loop
    then
+   arms VEC:COUNT 0= if rg NULL-PTR <> if rg END-REGION then exit then
    plan it r t name met arms nums JOIN-MET
    rg NULL-PTR <> if rg END-REGION then ;
 

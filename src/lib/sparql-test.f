@@ -2270,6 +2270,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s WHERE { ?s a ?c FILTER(?c IN (t:10, t:11)) FILTER EXISTS { ?s a ?k OPTIONAL { { ?k rdfs:label ?w FILTER(?w = 'Machine') } UNION { ?k rdfs:label ?l FILTER(?l = 'Part') } FILTER(?s != t:2) } FILTER(!BOUND(?w) && !BOUND(?l)) } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'}}]}}"
    EXPECT
+   \ ?m, maybe bound on the left, is an IRI as the subject of `a` or from the
+   \ BIND, a literal from rdfs:label or t:30; 4 keeps its own ?m in each query.
+   s" SELECT ?s ?m WHERE { ?s a t:11 OPTIONAL { ?s t:22 ?m } OPTIONAL { { ?s t:20 ?m . ?m a ?k } UNION { ?s rdfs:label ?m } FILTER(isLiteral(?m)) } }"
+   s" {'head':{'vars':['s','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'m':{'type':'literal','value':'Spindle'}},{'s':{'type':'uri','value':'urn:test:4'},'m':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   EXPECT
+   s" SELECT ?s ?m WHERE { ?s a t:11 OPTIONAL { ?s t:22 ?m } OPTIONAL { { ?s t:30 ?m } UNION { ?s t:20 ?x BIND(t:9 AS ?m) } FILTER(isLiteral(?m)) } }"
+   s" {'head':{'vars':['s','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'m':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:4'},'m':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   EXPECT
+   s" SELECT ?s ?m WHERE { ?s a t:11 OPTIONAL { ?s t:22 ?m } OPTIONAL { { ?s t:20 ?m . ?m a ?k } UNION { ?s a ?k BIND(t:9 AS ?m) } FILTER(isLiteral(?m)) } }"
+   s" {'head':{'vars':['s','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'},'m':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   EXPECT
    \ The label, one row by node's unique id, joins after the slice: 5 has
    \ none.
    s" SELECT ?l WHERE { ?s t:20 ?o OPTIONAL { ?s rdfs:label ?l } } ORDER BY DESC(?s) LIMIT 2"

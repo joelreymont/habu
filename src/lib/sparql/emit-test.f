@@ -1518,6 +1518,34 @@ HEAVY-SLICE-READ
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<> ;
 
+\ Sources: urn:p:1 to urn:p:5 in t.f1 to t.f5, whose objects are IRIs but
+\ those of urn:p:3 and urn:p:4, plain strings.
+: MIXED-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"t.text\", \"out\": \"t.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.f2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.f3\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\"}}, \"o\": {\"col\": \"o\", \"shape\": \"text\"}}, {\"from\": \"t.f4\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:4\"}}, \"o\": {\"col\": \"o\", \"shape\": \"text\"}}, {\"from\": \"t.f5\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:5\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ A by-branch OPTIONAL union leaves out each branch whose shapes or constant
+\ fail its FILTER, and with none left joins nothing.
+: TEST-FAILED-BRANCHES ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
+   s" optional union without its IRI-only branch" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?o OPTIONAL { ?s <urn:p:4> ?m } OPTIONAL { { ?s <urn:p:2> ?m } UNION { ?s <urn:p:3> ?m } FILTER(isLiteral(?m)) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<>
+   sql VEC:BYTES s" t.f2" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" t.f3" STR:COUNT-SUB 0 T<>
+   s" optional union without its BIND-constant branch" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?o OPTIONAL { ?s <urn:p:4> ?m } OPTIONAL { { ?s <urn:p:3> ?m } UNION { ?s <urn:p:5> ?x BIND(<urn:c> AS ?m) } FILTER(isLiteral(?m)) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<>
+   sql VEC:BYTES s" t.f5" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" t.f3" STR:COUNT-SUB 0 T<>
+   s" optional union every branch of which its FILTER fails" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?o OPTIONAL { ?s <urn:p:4> ?m } OPTIONAL { { ?s <urn:p:2> ?m } UNION { ?s <urn:p:5> ?m } FILTER(isLiteral(?m)) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" t.f2" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" t.f5" STR:COUNT-SUB 0 T= ;
+
 \ A constant subject's sources of one FROM item are one branch: their
 \ common condition once, a VALUES row per source, with no ok where no
 \ source has a condition of its own.
@@ -1724,6 +1752,7 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: many:^ :}
    many q sql TEST-MET-BRANCHES
+   MIXED-STORE s" {}" arena SCOPED-READ sql TEST-FAILED-BRANCHES
    many sql TEST-FUSED
    many sql TEST-FUSED-NEED
    s" 400 sources" many q sql buf HEAVY-MANY
