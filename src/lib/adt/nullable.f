@@ -1,9 +1,15 @@
-\ nullable.f - nullable<a>: an address of an `a` (some) or no address (none).
-\ The value is one cell: the address for some, zero for none, so zero-filled
-\ storage reads as none. MATCH is the only way to the address.
-\ STORAGE CLASS. None: a type declaration only.
+\ nullable.f - SOME and NONE make a nullable<a>; MATCH is the only way to the
+\ address.
+\ STORAGE CLASS. None.
 
-ENUM nullable<a> POLICY niche-null
-  VARIANT none ;VARIANT
-  VARIANT some FIELD value ^a ;VARIANT
-;ENUM
+package NULLABLE
+
+private
+CAST: >NONE ( n -- nullable<a> )
+CAST: >SOME ( ^a -- nullable<a> )
+
+public
+: SOME ( ^a -- nullable<a> ) >SOME ;
+: NONE ( -- nullable<a> ) 0 >NONE ;
+
+;package

@@ -47,6 +47,7 @@ private
 : FILL ( -- )
    CHECKER COMMON s" src/core/exit-status.f" FILE
    CHECKER COMMON s" src/core/util.f" FILE
+   CHECKER COMMON s" src/lib/adt/nullable.f" FILE
    CHECKER COMMON s" src/core/cell.f" FILE
    CHECKER COMMON s" src/core/pointer-storage.f" FILE
    CHECKER COMMON s" src/lib/string.f" FILE
@@ -128,7 +129,6 @@ private
    RESTLIB COMMON s" src/lib/span.f" FILE
    RESTLIB COMMON s" src/core/sha256.f" FILE
    RESTLIB COMMON s" src/lib/adt/option.f" FILE
-   RESTLIB COMMON s" src/lib/adt/nullable.f" FILE
    RESTLIB COMMON s" src/lib/num-types.f" FILE
    RESTLIB COMMON s" src/lib/num-arithmetic.f" FILE
    RESTLIB COMMON s" src/lib/string-option.f" FILE

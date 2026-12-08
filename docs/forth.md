@@ -745,9 +745,9 @@ multi-cell type rationale is `docs/design.md` "Types".
   losing the payload (`LOPT:NONE` where it was live), rejects. `MATCH`
   consumes the sum and gives the arm the payload once, which the arm must
   consume: re-mint it or call its destructor.
-- **`nullable<a>` is an address of an `a` or none, in one cell**
-  (`src/lib/adt/nullable.f`, `POLICY niche-null`): `NULLABLE:SOME ( ^a --
-  nullable<a> )` stores the address, `NULLABLE:NONE` and zero-filled storage
+- **`nullable<a>` is an address of an `a` or none, in one cell**, built in,
+  so every file names it with no require: `NULLABLE:SOME ( ^a -- nullable<a> )`
+  (`src/lib/adt/nullable.f`) stores the address, `NULLABLE:NONE` and zero-filled storage
   are zero, and `MATCH nullable` with `none` and `some` arms is the only way to
   the address; a `some` of a null pointer matches `none`.
 - **A `FUNCTION:` result declared `nullable<u8>`** is the C pointer as a
