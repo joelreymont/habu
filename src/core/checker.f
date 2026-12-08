@@ -6029,23 +6029,22 @@ variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-
 \ it is given, its inputs' role, and whether it is a quotation.
 variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 
-\ Whether output type t is or stores a quotation with want's block part that does
-\ not take the facts want is given. Want's own term takes them where own is set:
-\ in a quotation's output or an output a variable names.
-: RETURNS?* ( n n bool -- bool ) {: t:n want:n own0:bool :}
-   own0 t T-BOUND-VAR? or {: own:bool :}
+\ Whether type t is or stores a quotation with block b. Term skip, 0 for none, does
+\ not count where own is set or a variable names the type it is in.
+: HOLDS-BLOCK?* ( n n n bool -- bool ) {: t:n b:n skip:n own0:bool :}
+   own0 t T-BOUND-VAR? or  skip 0 <> and {: own:bool :}
    t E-RES {: x:n :}
-   x TAG T-STALE = IF x STALE>INNER want own TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PTR = IF x PTR>INNER want own TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER b skip own TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER b skip own TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
-      x want = own and IF RES-FALSE EXIT THEN
-      x Q>BLOCK T-RES  want Q>BLOCK T-RES = EXIT
+      x skip = own and IF RES-FALSE EXIT THEN
+      x Q>BLOCK T-RES b = EXIT
    THEN
    x TAG T-PARAM <> IF RES-FALSE EXIT THEN
    own Q-FLAG>N {: ctx:n :}
    x ctx TWALK-PASSED? IF RES-FALSE EXIT THEN
    0 BEGIN dup x PARAM>ARGC < WHILE
-      x over PARAM>ARG want own TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+      x over PARAM>ARG b skip own TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
       1 +
    REPEAT drop
    x ctx TWALK-PASS
@@ -6058,13 +6057,13 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
       P>REST
    REPEAT drop RES-FALSE ;
 
-\ RETURNS?* over the callee's output row, which ends where the cells it was given
-\ begin: they keep their own terms.
+\ Whether the callee's output row, up to the cells it was given, has want's block in a term
+\ not given want's facts. Want itself takes them in a quotation's output or where a variable names it.
 : ROW-RETURNS? ( n n bool -- bool ) {: row:n want:n own0:bool :}
    own0  row TAG S-PUSH <>  or {: own:bool :}
    row R-RES {: r:n :}
    r TAG S-PUSH <>  r RET-FROM @ ROW-NODE-IN? or IF RES-FALSE EXIT THEN
-   r P>TYPE want own RETURNS?* IF RES-TRUE EXIT THEN
+   r P>TYPE  want Q>BLOCK T-RES  want own HOLDS-BLOCK?* IF RES-TRUE EXIT THEN
    r P>REST want own RECURSE ;
 
 \ Whether want, met at role, is an input the callee returns.
@@ -6259,13 +6258,12 @@ variable SGIN   variable SGOUT
 \ only the run can tell, waits on the definition's facts, or leaves the word where the slot is left.
 1 constant KT-REJECT   2 constant KT-LEAVE   4 constant KT-DUE   8 constant KT-LEFT
 
-\ Whether a quotation on row row, not nested, has block b.
+\ Whether a term on row row is or stores a quotation with block b.
 : ROW-HOLDS-BLOCK? ( n n -- bool ) {: row:n b:n :}
    row 0= IF RES-FALSE EXIT THEN
+   TWALK-RESET
    row R-RES BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE E-RES dup TAG T-QUOT = IF
-         Q>BLOCK T-RES b = IF drop RES-TRUE EXIT THEN
-      ELSE drop THEN
+      dup P>TYPE b 0 RES-FALSE HOLDS-BLOCK?* IF drop RES-TRUE EXIT THEN
       P>REST R-RES
    REPEAT drop RES-FALSE ;
 

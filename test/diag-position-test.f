@@ -3122,6 +3122,68 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    2 s" recurse" 5 92 196 203 KEPT-AT
    s" E-MISMATCH" s" :5:92" 70 LOADED-AT ;
 
+\ A parameter's record or enum holds the quotation the recursive call hands it.
+: TEST-RECURSE-RECORD ( -- )
+   s" a record of a quotation that parses, handed by RECURSE to a parameter kept later" T-LABEL
+   KV-LINE
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" : B ( box<[ -- ]> n -- ) 0= IF drop [: parse-name type ;] BOX:MAKE 1 RECURSE ELSE BOX:UNMAKE KV ! THEN ;" SB-APPEND LF+
+   s" rec-box-kept.f" FIXTURE!
+   0 s" RECURSE" 3 70 132 139 KEPT-AT
+   s" E-MISMATCH" s" :3:70" 70 LOADED-AT
+   s" the same with the record returned through the call" T-LABEL
+   KV-LINE
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" : B ( box<[ -- ]> n -- box<[ -- ]> ) 0= IF drop [: parse-name type ;] BOX:MAKE 1 RECURSE THEN ;" SB-APPEND LF+
+   s" rec-box-returned.f" FIXTURE!
+   0 s" RECURSE" 3 82 144 151 KEPT-AT
+   s" E-MISMATCH" s" :3:82" 70 LOADED-AT
+   s" the same with an enum" T-LABEL
+   KV-LINE
+   s" ENUM opt<a> VARIANT none ;VARIANT VARIANT some FIELD v a ;VARIANT ;ENUM" SB-APPEND LF+
+   s" : B ( opt<[ -- ]> n -- ) 0= IF drop [: parse-name drop ;] OPT:SOME 1 RECURSE ELSE MATCH opt none OF ENDOF some OF KV ! ENDOF ;MATCH THEN ;" SB-APPEND LF+
+   s" rec-enum-kept.f" FIXTURE!
+   0 s" RECURSE" 3 70 166 173 KEPT-AT
+   s" E-MISMATCH" s" :3:70" 70 LOADED-AT
+   s" the same record where the body only runs its quotation" T-LABEL
+   KV-LINE
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" : B ( box<[ -- ]> n -- ) 0= IF drop [: parse-name type ;] BOX:MAKE 1 RECURSE ELSE BOX:UNMAKE execute THEN ;" SB-APPEND LF+
+   s" rec-box-run.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED ;
+
+\ A parameter's record joined with a record of a quotation that parses, which is
+\ dropped, keeps its own type.
+: TEST-RECORD-DROPPED ( -- )
+   s" a record of a quotation that parses dropped beside a parameter's record kept later" T-LABEL
+   KV-LINE
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" : DROPS ( a a -- ) 2drop ;" SB-APPEND LF+
+   s" : K ( box<[ -- ]> -- ) {: x :} [: parse-name drop ;] BOX:MAKE x DROPS x BOX:UNMAKE KV ! ;" SB-APPEND LF+
+   s" box-dropped.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED
+   s" the same with the parameter's record handed to RECURSE" T-LABEL
+   KV-LINE
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" : DROPS ( a a -- ) 2drop ;" SB-APPEND LF+
+   s" : B ( box<[ -- ]> n -- ) {: x k:n :} [: parse-name drop ;] BOX:MAKE x DROPS k 0 > IF x k 1 - RECURSE ELSE x BOX:UNMAKE KV ! THEN ;" SB-APPEND LF+
+   s" box-dropped-rec.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED
+   s" the same where the record of the quotation that parses is kept" T-LABEL
+   KV-LINE
+   s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" : DROPS ( a a -- ) 2drop ;" SB-APPEND LF+
+   s" : K ( box<[ -- ]> -- ) {: x :} [: parse-name drop ;] BOX:MAKE dup x DROPS BOX:UNMAKE KV ! ;" SB-APPEND LF+
+   s" box-dropped-kept.f" FIXTURE!
+   0 s" !" 4 89 178 179 KEPT-AT
+   s" E-MISMATCH" s" :4:89" 70 LOADED-AT ;
+
 \ A join widens copies, so the cell or loop start a quotation came from keeps its
 \ own facts, and the place that stores or carries the joined one is named.
 : TEST-JOINED-QUOT ( -- )
@@ -6168,6 +6230,8 @@ HB-TARGET-LINUX? 0= [if]
    TEST-FIELD-PARAM-QUOT
    TEST-RETURNED-QUOT
    TEST-RECURSE-KEPT
+   TEST-RECURSE-RECORD
+   TEST-RECORD-DROPPED
    TEST-JOINED-QUOT
    TEST-VAR-QUOT
    TEST-CATCH-LEFT
