@@ -75,7 +75,6 @@ require src/lib/crypto/evp.f
 require src/lib/net/curl.f
 require src/lib/net/http.f
 require src/lib/reason.f
-require src/lib/fmt.f
 require src/lib/uri.f
 require src/lib/net/http-arena.f
 require src/lib/net/http-request.f

@@ -13,7 +13,6 @@ require src/lib/net/tcp4.f
 require src/lib/byte-buffer.f
 require src/lib/json/write.f
 require src/lib/reason.f
-require src/lib/fmt.f
 
 package HTTP
 
