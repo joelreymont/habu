@@ -735,7 +735,7 @@ STRUCTURE term-list DERIVE addr
    plan down up var kept lists reds true
    [: >r 0= >r plan cols r> r> plan TEXTS +BRANCH-COLUMNS ;] EACH-NODE
    {: count:n :}
-   cols END-COLUMNS
+   plan cols END-COLUMNS
    plan NEW-SQL {: out:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}

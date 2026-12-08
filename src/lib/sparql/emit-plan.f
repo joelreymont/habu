@@ -660,6 +660,8 @@ STRUCTURE plan DERIVE addr
    \ The blocks ended regions and outgrown records give back, which every
    \ region and the statement's lasting allocator take first.
    FIELD spare ^block
+   \ The spreads folds gave back, handed out again before a new one is made.
+   FIELD spreads ^VEC:vector<^spread>
    FIELD writer ^JSON:writer
    \ While a run is put in connected order, the variables each solution has.
    FIELD bound ^VEC:vector<bool>

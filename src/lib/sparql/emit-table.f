@@ -44,6 +44,9 @@
 \ term faster than a NULL per part of S in each such branch, or than K's
 \ constants each through `in`.
 \
+\ The fold holds its spreads from the plan and gives each back where its
+\ column drops it; after the fold an S or NK column's is copied at its size.
+\
 \ [NOT] EXISTS substitutes the solution it reads (SPARQL 1.1 section
 \ 18.6): each binding of a variable that solution binds meets its binding
 \ once, where it is made: a slot, GRAPH's variable, BIND's, a VALUES or
@@ -69,9 +72,15 @@ private
 \ behind it.
 : COPIED ( ^binding -- n ) BINDING-SQL @ dup SQL-LEN swap COPIES + ;
 
+\ Gives column c's spread, where it has one, back to the plan.
+: SPARE-SPREAD ( ^plan ^binding -- )
+   {: plan c:^ :} c BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if exit then
+   sp plan PLAN-SPREADS @ VEC:PUSH !  NULL-PTR c BINDING-SPREAD ! ;
+
 \ c becomes a term column.
-: TERM-COLUMN ( ^binding -- )
-   {: c:^ :} GENERIC c BINDING-SHAPE ! NULL-PTR c BINDING-SPREAD ! ;
+: TERM-COLUMN ( ^plan ^binding -- )
+   {: plan c:^ :} GENERIC c BINDING-SHAPE ! plan c SPARE-SPREAD ;
 
 \ Folds shape t into the spread: the part of t's root takes their UNITED
 \ shape, else t adds one.
@@ -87,25 +96,29 @@ private
    t p SPREAD-PART-SHAPE !
    s" " 0 PART-SOURCE-NAMED p SPREAD-PART-SOURCE ! ;
 
-\ A spread of no parts, in the syntax arena: it lasts as long as the
-\ columns it describes.
-: BARE-SPREAD ( ^plan -- ^spread )
-   SYNTAX-AL {: al:^ :}
-   al [type] spread ALLOC:NEW {: c:^ :}
+\ A spread of no parts: the last given back, its room kept, else a new
+\ one in the syntax arena.
+: HELD-SPREAD ( ^plan -- ^spread )
+   {: plan :} plan PLAN-SPREADS @ {: held:^ :} held VEC:COUNT {: k:n :}
+   k 0 > if
+      held k 1- VEC:AT @  held k 1- VEC:RESIZE
+      dup SPREAD-PARTS @ 0 VEC:RESIZE exit
+   then
+   plan SYNTAX-AL {: al:^ :} al [type] spread ALLOC:NEW {: c:^ :}
    s" " c SPREAD-ALIAS ! NULL-PTR c SPREAD-CHOSEN !
    al 0 [type] spread-part VEC:NEW c SPREAD-PARTS ! c ;
 
 \ A part per root of spread sp.
 : ROOT-PARTS ( ^plan ^spread -- ^spread )
    {: plan sp:^ :}
-   plan BARE-SPREAD {: c:^ :}
+   plan HELD-SPREAD {: c:^ :}
    sp PART-COUNT 0 ?do plan c sp i PART-AT SPREAD-PART-SHAPE @ +ROOT-PART loop
    c ;
 
-\ A part of t's root then a term part, in the syntax arena.
+\ A part of t's root then a term part.
 : TERM-PARTS ( ^plan n -- ^spread )
    {: plan t:n :}
-   plan BARE-SPREAD {: c:^ :}
+   plan HELD-SPREAD {: c:^ :}
    plan c plan t ROOT +ROOT-PART plan c GENERIC +ROOT-PART c ;
 
 \ Whether spread sp has a part of shape t's root.
@@ -131,9 +144,9 @@ private
 : +SPREAD-FORM ( ^plan ^binding ^spread -- )
    {: plan c:^ ys:^ :}
    c BINDING-SPREAD @ {: cs:^ :}
-   cs NULL-PTR = if c TERM-COLUMN exit then
+   cs NULL-PTR = if plan c TERM-COLUMN exit then
    plan cs ys ROOTS-IN? plan ys cs ROOTS-IN? and 0= if
-      c TERM-COLUMN exit
+      plan c TERM-COLUMN exit
    then
    ys PART-COUNT 0 ?do
       plan cs ys i PART-AT SPREAD-PART-SHAPE @ +ROOT-PART
@@ -156,7 +169,7 @@ private
       plan cs 0 PART-AT SPREAD-PART-SHAPE @ t ONE-ROOT? if
          plan cs t +ROOT-PART exit
       then
-   then c TERM-COLUMN ;
+   then plan c TERM-COLUMN ;
 
 \ Column c of form f folds y of shape t, neither a spread, one or both
 \ KNOWN: K while both are, NK of the native one, as KNOWN is below every
@@ -164,7 +177,7 @@ private
 : +KNOWN-FORM ( ^plan ^binding n n -- )
    {: plan c:^ f:n t:n :}
    f KNOWN = t KNOWN = and if exit then
-   f GENERIC = t GENERIC = or if c TERM-COLUMN exit then
+   f GENERIC = t GENERIC = or if plan c TERM-COLUMN exit then
    plan f t max TERM-PARTS c BINDING-SPREAD ! GENERIC c BINDING-SHAPE ! ;
 
 \ Folds branch binding y into column c by the header's machine.
@@ -177,7 +190,7 @@ private
    f KNOWN = t KNOWN = or if plan c f t +KNOWN-FORM exit then
    f 0< if exit then
    plan f t ONE-ROOT? if plan f t UNITED c BINDING-SHAPE ! exit then
-   c TERM-COLUMN ;
+   plan c TERM-COLUMN ;
 
 \ Column c, made for y, the first branch binding it: S of y's spread's
 \ roots where the branch is the union's first, they are several and y has
@@ -187,9 +200,9 @@ private
    y BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR = first 0= or if exit then
    sp TERM-PART? if exit then
-   plan sp ROOT-PARTS {: ps:^ :}
-   ps PART-COUNT 1 = if exit then
-   ps c BINDING-SPREAD ! s" " c BINDING-DIGEST ! ;
+   plan sp ROOT-PARTS c BINDING-SPREAD !
+   c BINDING-SPREAD @ PART-COUNT 1 = if plan c SPARE-SPREAD exit then
+   s" " c BINDING-DIGEST ! ;
 
 \ Whether column c is NK.
 : TERM-BESIDE? ( ^binding -- bool )
@@ -207,7 +220,7 @@ private
       k 0< if
          false c BINDING-ALWAYS!
          c BINDING-SPREAD @ NULL-PTR <> c TERM-BESIDE? 0= and
-         if c TERM-COLUMN then
+         if plan c TERM-COLUMN then
       else
          bs k VEC:AT {: y:^ :}
          y BINDING-ALWAYS? 0= if false c BINDING-ALWAYS! then
@@ -265,17 +278,26 @@ private
       cols i VEC:AT {: c:^ :}
       c BINDING-SHAPE @ KNOWN = c BINDING-ALWAYS? and c TERM-BESIDE? or if
          plan branches c KEEPING-ROOT {: k:n :}
-         k -1 > if k c BINDING-SHAPE ! NULL-PTR c BINDING-SPREAD ! then
+         k -1 > if k c BINDING-SHAPE ! plan c SPARE-SPREAD then
       then
    loop ;
 
-\ Each column the fold left K, or NK and not always bound, becomes T.
-: END-COLUMNS ( ^VEC:vector<binding> -- )
-   {: cols:^ :}
+\ Column c's spread, where it has one, copied to the syntax arena at its
+\ size; the held one goes back to the plan.
+: LASTING-SPREAD ( ^plan ^binding -- )
+   {: plan c:^ :} c BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if exit then
+   plan SYNTAX-AL sp COPY-SPREAD  plan c SPARE-SPREAD  c BINDING-SPREAD ! ;
+
+\ Each column the fold left K, or NK and not always bound, becomes T;
+\ each other column's spread is copied to last the compile.
+: END-COLUMNS ( ^plan ^VEC:vector<binding> -- )
+   {: plan cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       c BINDING-ALWAYS? 0= c TERM-BESIDE? and c BINDING-SHAPE @ KNOWN = or
-      if c TERM-COLUMN then
+      if plan c TERM-COLUMN then
+      plan c LASTING-SPREAD
    loop ;
 
 \ The cells of a set of one bit per store shape.
@@ -327,7 +349,7 @@ private
    al 0 BINDINGS-IN {: cols:^ :}
    branches VEC:COUNT 0 ?do
       plan cols i 0= branches i VEC:AT ts +BRANCH-COLUMNS
-   loop plan branches cols KEEP-CONSTANTS cols END-COLUMNS cols ;
+   loop plan branches cols KEEP-CONSTANTS plan cols END-COLUMNS cols ;
 
 : COLUMNS ( ^plan ^VEC:vector<relation> -- ^VEC:vector<binding> )
    {: plan branches:^ :} plan plan AL plan TEXTS branches COLUMNS-IN ;

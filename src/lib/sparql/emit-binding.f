@@ -960,6 +960,46 @@ private
    al [type] spread ALLOC:NEW {: c:^ :}
    alias c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
 
+\ A copy of the data keys, their vector and their key records in the
+\ allocator, with no places: they stay in a region the copy may outlive.
+: COPY-DATA ( ^ALLOC:allocator ^data-keys -- ^data-keys )
+   {: al:^ d:^ :}
+   d DATA-KEYS-KEYS @ {: ks:^ :}
+   al ks [type] data-key COPY-VEC {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: e:^ :}
+      al [type] key ALLOC:NEW {: k:^ :}
+      e DATA-KEY-KEY @ BYTE-VIEW k BYTE-VIEW [type] key width>n BYTE-COPY
+      k e DATA-KEY-KEY !
+      NULL-PTR e DATA-KEY-PLACES !
+   loop
+   al [type] data-keys ALLOC:NEW {: c:^ :}
+   d BYTE-VIEW c BYTE-VIEW [type] data-keys width>n BYTE-COPY
+   cs c DATA-KEYS-KEYS ! c ;
+
+\ A copy of the spread, its parts and its chosen record in the allocator,
+\ each arm copied as COPY-BINDINGS copies a binding; the rels as they are.
+: COPY-SPREAD ( ^ALLOC:allocator ^spread -- ^spread )
+   {: al:^ sp:^ :}
+   al sp SPREAD-PARTS @ [type] spread-part COPY-VEC {: ps:^ :}
+   al [type] spread ALLOC:NEW {: c:^ :}
+   sp SPREAD-ALIAS @ c SPREAD-ALIAS ! ps c SPREAD-PARTS !
+   NULL-PTR c SPREAD-CHOSEN !
+   sp SPREAD-CHOSEN @ {: ch:^ :}
+   ch NULL-PTR = if c exit then
+   ch CHOSEN-ARMS @ {: arms:^ :}
+   al arms VEC:COUNT BINDINGS-IN {: copy:^ :}
+   arms VEC:COUNT 0 ?do
+      arms i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
+      b BINDING-SPREAD @ {: s:^ :}
+      s NULL-PTR <> if al s RECURSE b BINDING-SPREAD ! then
+      b BINDING-DATA @ {: d:^ :}
+      d NULL-PTR <> if al d COPY-DATA b BINDING-DATA ! then
+   loop
+   al [type] chosen ALLOC:NEW {: cc:^ :}
+   ch CHOSEN-TEST @ cc CHOSEN-TEST ! copy cc CHOSEN-ARMS !
+   cc c SPREAD-CHOSEN ! c ;
+
 \ Appends ` AND d(x) = d(y)` for x's digest d, nothing for none: description
 \ constant y in the type of x's shape where it keeps y, else f(y).
 : +DIGEST-OF ( ^plan ^rel ^binding ^binding str -- )

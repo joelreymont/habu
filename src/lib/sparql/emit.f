@@ -596,6 +596,7 @@ private
    al 0 [type] node-test VEC:NEW plan PLAN-TESTS !
    al 0 [type] ^data-set VEC:NEW plan PLAN-DATA-SETS !
    al 0 [type] ^walk VEC:NEW plan PLAN-WALKS !
+   al 0 [type] ^spread VEC:NEW plan PLAN-SPREADS !
    al 0 [type] ^item VEC:NEW plan PLAN-AFTER-SLICE !
    al 0 [type] merged VEC:NEW plan PLAN-MERGES !
    al 0 [type] bool VEC:NEW plan PLAN-BOUND !
