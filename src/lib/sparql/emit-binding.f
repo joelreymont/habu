@@ -7,15 +7,25 @@
 \ in(term)` against a term, a keyed column's key `=` or `= ANY` a VALUES
 \ column's keys in its set, JSONB `=` between terms. A maybe binding
 \ meets also where either is NULL, and the variable is then the first
-\ bound of the two, their COALESCE: a merged value. One that a meeting would
+\ bound of the two, their COALESCE: a merged value. PostgreSQL tests
+\ `IS NULL OR` row by row, so a triple's FROM item X that meets maybe bindings
+\ k1..kn of the items on its left by e1..en tests those meetings itself, as
+\ `LATERAL (SELECT * FROM X WHERE M AND e1 UNION ALL SELECT * FROM X WHERE M
+\ AND k1 IS NULL AND (k1 IS NULL OR e1))`, M its meetings with always ones: a
+\ row that binds k1 finds X's rows by index. Of n, branch i holds
+\ k1..k(i-1) IS NULL, ei and `(kj IS NULL OR ej)` for each later j, and the
+\ last each k IS NULL, so a pair of rows is in one branch. The last repeats
+\ the meetings, true there, since PostgreSQL estimates that a test of no
+\ column of X keeps every row, and a later join would then hash its whole
+\ table for each row on X's left. One that a meeting would
 \ merge again, or that a group's or an OPTIONAL's FILTERs, a BIND together
 \ with what reads it after the BIND, or the projection with ORDER BY's keys
 \ read more than once, is first a column,
 \ `CROSS JOIN LATERAL (SELECT COALESCE(..) AS vK OFFSET 0)`, so k meetings
 \ of a variable write k values, not k squared, and k reads one.
 \ A native COALESCE of two unmerged values stays as it is: the planner reads
-\ its columns, and the one merging it is named. Each condition is written
-\ once, a volatile one (RAND, UUID, STRUUID) at each writing.
+\ its columns, and the one merging it is named. Each condition but such an
+\ X's is written once, a volatile one (RAND, UUID, STRUUID) at each writing.
 
 require src/lib/sparql/store.f
 require src/lib/fmt.f
@@ -46,9 +56,11 @@ private
       plan MOST-TEXT TOO-MANY
    then ;
 
-\ Counts one more read.
-: +READ ( ^plan -- )
-   {: plan :} plan 1 CHECK-READS 1 plan PLAN-READS +! ;
+\ Counts n more reads.
+: COUNT-READS ( ^plan n -- )
+   {: plan more:n :} plan more CHECK-READS more plan PLAN-READS +! ;
+
+: +READ ( ^plan -- ) 1 COUNT-READS ;
 
 \ Choices a compile builds, one per record a pattern fits;
 \ so many fit in the 1 MiB a compile maps.
@@ -255,7 +267,7 @@ private
    {: from:^ where:^ r:^ :}
    from r RELATION-FROM ! s" " r RELATION-TABLE ! where r RELATION-WHERE !
    NULLABLE:NONE r RELATION-ROWS ! NULLABLE:NONE r RELATION-SUBJECTS !
-   NULLABLE:NONE r RELATION-BRANCHES !
+   NULLABLE:NONE r RELATION-INSIDE ! NULLABLE:NONE r RELATION-BRANCHES !
    false r RELATION-JOINED!
    HELD-TRIPLE-NONE r RELATION-TRIPLE ! 0 r RELATION-GROUPED !
    NULL-PTR r RELATION-READ ! ;
@@ -1298,6 +1310,64 @@ private
    plan NEW-SQL {: v:^ :}
    v s" (" +SQL v s +NULL-OR v o +NULL-OR v eq +REL v s" )" +SQL
    plan where v +CONDITION false ;
+
+\ Whether the scope binds maybe a variable the list binds always.
+: GATED? ( ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
+   {: scope:^ list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: o:^ :}
+      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > o BINDING-ALWAYS? and if
+         scope k VEC:AT BINDING-ALWAYS? 0= if true unloop exit then
+      then
+   loop false ;
+
+\ Whether a FROM item that binds o can test that it meets the scope's s: adds
+\ the test to strict where s is always bound, else to the gates. Not where o
+\ may be unbound, no test is needed or none holds.
+: INSIDE ( ^plan ^binding ^binding ^clause ^VEC:vector<gate> -- bool )
+   {: plan s:^ o:^ strict:^ gates:^ :}
+   o BINDING-ALWAYS? 0= if false exit then
+   plan s o SAME-SQL {: eq:^ :}
+   eq EMPTY? eq plan PLAN-FALSE @ CONDITION-SQL @ = or if false exit then
+   s BINDING-ALWAYS? if
+      plan strict eq s BINDING-SQL @ NULLABLE:SOME o BINDING-SQL @ NULLABLE:SOME
+      +STRICT true exit
+   then
+   gates VEC:PUSH {: g:^ :}
+   s BINDING-SQL @ g GATE-LEFT ! eq g GATE-SAME ! true ;
+
+\ Appends the gate's condition in the branch n before its own: its meeting
+\ in its own, that it is unbound in a later one, either in an earlier one.
+: +GATE ( ^rel ^gate n -- )
+   {: out:^ g:^ n:n :}
+   n 0= if out g GATE-SAME @ +REL exit then
+   n 0 > if out s" (" +SQL then
+   out g GATE-LEFT @ +REL out s"  IS NULL" +SQL
+   n 0 > if out s"  OR " +SQL out g GATE-SAME @ +REL out s" )" +SQL then ;
+
+\ Appends branch n, from 0, of the item's rows that meet the gates, the last
+\ with each meeting after the tests that none is bound.
+: +GATE-BRANCH ( ^plan ^rel ^rel ^clause ^VEC:vector<gate> n -- )
+   {: plan out:^ item:^ strict:^ gates:^ n:n :}
+   out s" SELECT * FROM " +SQL out item +REL out s"  WHERE " +SQL
+   strict CLAUSE-EMPTY? 0= if plan out strict +CLAUSE out s"  AND " +SQL then
+   gates VEC:COUNT 0 ?do
+      i 0<> if out s"  AND " +SQL then
+      out gates i VEC:AT i n - +GATE
+   loop
+   n gates VEC:COUNT < if exit then
+   gates VEC:COUNT 0 ?do out s"  AND " +SQL out gates i VEC:AT 1 +GATE loop ;
+
+\ Appends under the alias the rows of item, a FROM item of that alias, that
+\ strict holds of and that meet the gates, at least one.
+: +GATED ( ^plan ^rel ^rel str ^clause ^VEC:vector<gate> -- )
+   {: plan out:^ item:^ alias:str strict:^ gates:^ :}
+   out s" (" +SQL
+   gates VEC:COUNT 1+ 0 ?do
+      i 0<> if out s"  UNION ALL " +SQL then
+      plan out item strict gates i +GATE-BRANCH
+   loop out s" ) AS " +SQL out alias +SQL ;
 
 \ s takes o's sql and what describes it.
 : TAKE ( ^binding ^binding -- )

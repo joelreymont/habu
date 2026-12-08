@@ -54,6 +54,9 @@
 \ row for its own, and where the type is matched by a `carries` key, as an
 \ index of F may then answer them.
 \ Any other triple that reads the row reads `from`.
+\ The triple that opens a row decides, for each triple that will read it,
+\ whether the row's FROM item tests its meetings with the bindings so far: it
+\ does where one of them is maybe.
 \
 \ A slot with a `lookup` is read through one LEFT JOIN per row and key,
 \ appended to the row's FROM the first time a variable or !(...) reads it;
@@ -1564,12 +1567,127 @@ STRUCTURE reader DERIVE addr
 
 \ SLOTS-SQL with AL the work arena's: the occurrences' spreads go with
 \ the occurrences, and a caller copies each one it keeps.
-: SCRATCH-SLOTS ( ^plan ^reader str ^joins ^VEC:vector<binding> ^clause n -- )
-   {: plan rd:^ alias:str j:^ occs:^ where:^ first:n :}
+: SCRATCH-SLOTS ( ^plan ^reader str ^joins ^VEC:vector<binding>
+      nullable<clause> n -- )
+   {: plan rd:^ alias:str j:^ occs:^ where:nullable<clause> first:n :}
    plan AL {: al:^ :} plan WORK-AL plan PLAN-AL !
-   plan rd alias j occs where NULLABLE:SOME first SLOTS-SQL
+   plan rd alias j occs where first SLOTS-SQL
    al plan PLAN-AL !
-   plan rd alias j where NULLABLE:SOME first +LIMITS ;
+   plan rd alias j where first +LIMITS ;
+
+\ The first part reader n of a row's readers reads: its opener alone reads
+\ the subject.
+: FIRST-PART ( n -- n ) 0= if 0 else 1 then ;
+
+\ The variables a row's readers bind, always, with no value, in the work
+\ arena.
+: READ-VARIABLES ( ^plan ^VEC:vector<^reader> -- ^VEC:vector<binding> )
+   {: plan rs:^ :}
+   plan WORK-AL 0 BINDINGS-IN {: list:^ :}
+   rs VEC:COUNT 0 ?do
+      rs i VEC:AT @ {: rd:^ :}
+      3 i FIRST-PART ?do
+         rd i READER-CLASS PART-VAR = if
+            list plan rd i READER-PART VAR GENERIC plan PLAN-EMPTY @ s" " BIND
+         then
+      loop
+   loop list ;
+
+\ r's occurrences met inside, made at the first.
+: INSIDES ( ^plan ^relation -- ^VEC:vector<inside> )
+   {: plan r:^ :}
+   r RELATION-INSIDE @ MATCH nullable
+      none OF
+         plan AL 0 [type] inside VEC:NEW dup NULLABLE:SOME r RELATION-INSIDE !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ Notes in r that rd's occurrence n meets the value inside its FROM item.
+: NOTE-INSIDE ( ^plan ^relation ^reader n ^rel -- )
+   {: plan r:^ rd:^ n:n left:^ :}
+   plan r INSIDES VEC:PUSH {: e:^ :}
+   rd READER-TRIPLE @ e INSIDE-TRIPLE !  rd 2 READER-PART e INSIDE-OBJECT !
+   n e INSIDE-PLACE !  left e INSIDE-LEFT ! ;
+
+\ Whether r's FROM tests that rd's occurrence n meets the value.
+: MET-INSIDE? ( ^relation ^reader n ^rel -- bool )
+   {: r:^ rd:^ n:n left:^ :}
+   r RELATION-INSIDE @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: e:^ :}
+      e INSIDE-LEFT @ left =  e INSIDE-PLACE @ n = and
+      e INSIDE-TRIPLE @ rd READER-TRIPLE @ = and
+      e INSIDE-OBJECT @ rd 2 READER-PART = and if true unloop exit then
+   loop false ;
+
+\ INSIDE of each occurrence under the alias, from part first on, that r
+\ binds already, noting in r each it takes. No clause or join is open yet: a
+\ value tests its own guard and reads its `lookup` by a subquery.
+: READ-INSIDE ( ^plan ^reader str n ^relation ^clause ^VEC:vector<gate> -- )
+   {: plan rd:^ alias:str first:n r:^ strict:^ gates:^ :}
+   plan WORK-AL rd first OCCURRENCES BINDINGS-IN {: occs:^ :}
+   plan rd alias NULL-PTR occs NULLABLE:NONE first SCRATCH-SLOTS
+   r RELATION-BINDINGS @ {: scope:^ :}
+   occs VEC:COUNT 0 ?do
+      occs i VEC:AT {: o:^ :}
+      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         scope k VEC:AT {: s:^ :}
+         plan s o strict gates INSIDE if
+            plan r rd i s BINDING-SQL @ NOTE-INSIDE
+         then
+      then
+   loop ;
+
+\ Drops what was read under the alias, none of it written: its rows read
+\ lists no column.
+: UNREAD ( ^plan str -- )
+   ROWS-READ-OF MATCH nullable
+      none OF ENDOF
+      some OF {: r:^ :}
+         NULLABLE:NONE r ROWS-READ-FIRST !  NULLABLE:NONE r ROWS-READ-LAST !
+      ENDOF
+   ;MATCH ;
+
+\ The meetings of the readers' row under the alias with r's bindings that its
+\ FROM item is to test, strict's and the gates answered, noted in r; no gate
+\ and nothing noted or read where none of them is maybe.
+: GATES ( ^plan ^VEC:vector<^reader> str ^relation ^clause
+      -- ^VEC:vector<gate> )
+   {: plan rs:^ alias:str r:^ strict:^ :}
+   plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
+   r RELATION-BINDINGS @ plan rs READ-VARIABLES GATED? 0= if gates exit then
+   r RELATION-INSIDE @ LEN {: was:n :}
+   rs VEC:COUNT 0 ?do
+      plan rs i VEC:AT @ alias i FIRST-PART r strict gates READ-INSIDE
+   loop
+   gates VEC:COUNT 0= if
+      plan r INSIDES was VEC:RESIZE plan alias UNREAD
+   then gates ;
+
+\ Joins into r, by +TRIPLE-FROM's rules, the FROM item a row's readers read
+\ through, which tests the meetings GATES finds.
+: +ROW-FROM
+   ( ^plan ^VEC:vector<^reader> str ^joins ^relation bool bool -- )
+   {: plan rs:^ alias:str j:^ r:^ held:bool typed:bool :}
+   r RELATION-WHERE @ {: where:^ :}
+   plan plan WORK-AL CLAUSE-IN {: strict:^ :}
+   plan rs alias r strict GATES {: gates:^ :}
+   gates VEC:COUNT 0= if
+      plan rs alias j r held typed false +TRIPLE-FROM exit
+   then
+   \ +GATED writes the read once more for each gate.
+   plan gates VEC:COUNT COUNT-READS
+   r RELATION-FROM @ {: from:^ :}
+   plan WORK-AL [type] relation ALLOC:NEW {: x:^ :}
+   from REL-TEXTS @ NEW-REL where r RELATION-BINDINGS @ x INIT-RELATION
+   \ A join through j would stand before the item it reads.
+   plan rs alias NULL-PTR x held typed false +TRIPLE-FROM
+   r s"  CROSS JOIN LATERAL " +JOIN
+   plan from x RELATION-FROM @ alias strict gates +GATED
+   plan where strict +READS ;
 
 \ Item at, rd's pattern over one description source's live records, and its
 \ occurrences, in the work arena: it reads its subject's row in the group,
@@ -1587,8 +1705,8 @@ STRUCTURE reader DERIVE addr
             rows k VEC:AT {: row:^ :}
             plan rd LOOKUP-READER? {: lookup:bool :}
             plan group row SUBJECT-ROW-ALIAS @ lookup JOINS-THROUGH {: j:^ :}
-            plan rd row SUBJECT-ROW-ALIAS @ j occs where 1 SCRATCH-SLOTS
-            occs exit
+            plan rd row SUBJECT-ROW-ALIAS @ j occs where NULLABLE:SOME 1
+            SCRATCH-SLOTS occs exit
          then
       ENDOF
    ;MATCH
@@ -1600,9 +1718,9 @@ STRUCTURE reader DERIVE addr
    plan items rd TYPED-SUBJECT? {: typed:bool :}
    plan items at to rd group READERS {: rs:^ :}
    plan group row rs ROW-JOINS {: j:^ :}
-   plan rs alias j group held typed false +TRIPLE-FROM
+   plan rs alias j group held typed +ROW-FROM
    plan rd group +SUBJECT
-   plan rd alias j occs where 0 SCRATCH-SLOTS occs ;
+   plan rd alias j occs where NULLABLE:SOME 0 SCRATCH-SLOTS occs ;
 
 \ col under u, NULL-PTR where col is empty.
 : U-COLUMN ( ^plan str -- ^rel )

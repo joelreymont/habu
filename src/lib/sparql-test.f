@@ -6766,13 +6766,18 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
 : GUARD-ROW ( str str -- ) [: GUARD-ROW-IN ;] ARENA:WITH ;
 
 \ The one guarded entry a read takes holds its value where its guard is true:
-\ in a WHERE, read from an OPTIONAL's kept row and in an OPTIONAL's ON.
+\ in a WHERE, read from an OPTIONAL's kept row, met there by a later triple
+\ and in an OPTIONAL's ON.
 : GUARDED-ROWS ( -- )
    s" SELECT ?f ?o WHERE { ?f t:87 t:70 ; t:88 ?o }"
    s" {'head':{'vars':['f','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
    GUARD-ROW
    s" SELECT ?f ?o WHERE { ?f t:87 t:70 OPTIONAL { ?f t:88 ?o } }"
    s" {'head':{'vars':['f','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}},{'f':{'type':'uri','value':'urn:test:41'}},{'f':{'type':'uri','value':'urn:test:43'}}]}}"
+   GUARD-ROW
+   \ 41, its guard false, and 43 leave ?o unbound: a triple then binds it.
+   s" SELECT ?f ?o WHERE { ?f t:87 t:70 OPTIONAL { ?f t:88 ?o } ?o a t:10 }"
+   s" {'head':{'vars':['f','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}},{'f':{'type':'uri','value':'urn:test:41'},'o':{'type':'uri','value':'urn:test:1'}},{'f':{'type':'uri','value':'urn:test:41'},'o':{'type':'uri','value':'urn:test:2'}},{'f':{'type':'uri','value':'urn:test:43'},'o':{'type':'uri','value':'urn:test:1'}},{'f':{'type':'uri','value':'urn:test:43'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
    GUARD-ROW
    s" SELECT ?f ?o WHERE { ?f a t:12 OPTIONAL { ?f t:87 t:70 ; t:88 ?o } }"
    s" {'head':{'vars':['f','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}},{'f':{'type':'uri','value':'urn:test:41'}},{'f':{'type':'uri','value':'urn:test:42'}},{'f':{'type':'uri','value':'urn:test:43'}}]}}"

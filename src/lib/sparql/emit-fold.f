@@ -14,7 +14,8 @@
 \
 \ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
 \ FROM of CROSS JOINs: a joined item meets the bindings so far in the
-\ WHERE, an OPTIONAL is a LEFT JOIN whose ON holds the meeting and the
+\ WHERE, or a triple in its own FROM item, an OPTIONAL is a LEFT JOIN whose
+\ ON holds the meeting and the
 \ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. A merged value of
 \ the bindings so far that the item binds maybe, or that an OPTIONAL binds,
 \ is named before the item joins; so is one an EXISTS's substitution merges
@@ -268,6 +269,20 @@ private
       ;MATCH
    loop ;
 
+\ Joins rd's occurrences into r's bindings, their conditions to its WHERE but
+\ for those r's FROM tests.
+: MEET-READ ( ^plan ^reader ^VEC:vector<binding> ^relation -- )
+   {: plan rd:^ occs:^ r:^ :}
+   r RELATION-BINDINGS @ {: scope:^ :}
+   r RELATION-WHERE @ NULLABLE:SOME {: where:nullable<clause> :}
+   occs VEC:COUNT 0 ?do
+      occs i VEC:AT {: o:^ :}
+      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      k 0< if false else r rd i scope k VEC:AT BINDING-SQL @ MET-INSIDE? then
+      {: met:bool :}
+      plan scope o met if NULLABLE:NONE else where then false MEET
+   loop ;
+
 \ Joins item at, a triple of one description source, a group union or
 \ another derived table, into r less settled variables; the drivers after
 \ it before index to join this r.
@@ -287,7 +302,7 @@ private
             plan it recs READER-OF {: rd:^ :}
             plan items at to rd r SINGLE-SQL {: occs:^ :}
             plan scope occs SETTLED {: done :}
-            plan scope occs r RELATION-WHERE @ NULLABLE:SOME false MEET-ALL
+            plan rd occs r MEET-READ
             r done FORGET-ALL
             plan scope occs KEEP-SPREADS
          ENDOF
@@ -1459,8 +1474,7 @@ STRUCTURE ranking DERIVE addr
       none OF false ENDOF
       some OF nip swap 1+ swap ITEM-JOINED @ true ENDOF
    ;MATCH while repeat drop {: per:n :}
-   plan it ORIGIN-COUNT 1- per * {: reads:n :}
-   plan reads CHECK-READS reads plan PLAN-READS +! ;
+   plan plan it ORIGIN-COUNT 1- per * COUNT-READS ;
 
 \ Valid until the next push.
 : UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;

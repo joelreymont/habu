@@ -6857,6 +6857,72 @@ HEAVY-SLICE-READ
    8 s" nested OPTIONALs grow linearly" store q sql [: HEAVY-MET-NEST ;]
    HEAVY-LINEAR ;
 
+\ SLOTS-STORE's sources beside `rows` facts, one row of which, by its unique
+\ subject, urn:live, urn:of, urn:kind and urn:value read.
+: GATE-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:live\"}}, \"o\": {\"col\": \"live\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:of\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:kind\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:value\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ What a query of GATE-STORE joining the pattern to ?x and the maybe ?shown and
+\ ?other writes after the table that binds ?x, their values as K1 and K2.
+: GATE-SQL ( str ^ALLOC:allocator -- str )
+   {: pattern:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE { { SELECT ?x (COUNT(?n) AS ?nn) (SAMPLE(?n) AS ?n1) WHERE { ?x <urn:p> ?n } GROUP BY ?x } BIND(IF(?nn = 1, ?n1, ?x) AS ?shown) BIND(IF(?nn = 2, ?n1, ?x) AS ?other) "
+   q VEC:APPEND  pattern q VEC:APPEND  s"  }" q VEC:APPEND
+   al 0 [type] u8 VEC:NEW {: one:^ :}  al 0 [type] u8 VEC:NEW {: two:^ :}
+   q VEC:BYTES GATE-STORE al PAIR-SQL s"  AS t4" TEXT-AFTER
+   s" ((CASE sparql.equal(t4.v5,$1) WHEN true THEN t4.v6 WHEN false THEN t4.v4 END))"
+   s" K1" one PAIR-REPLACE
+   one VEC:BYTES
+   s" ((CASE sparql.equal(t4.v5,$2) WHEN true THEN t4.v6 WHEN false THEN t4.v4 END))"
+   s" K2" two PAIR-REPLACE
+   two VEC:BYTES {: text:str :}
+   s" ) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" {: end:str :}
+   text end STR:ENDS-WITH? TTRUE
+   text 0 text STR:LEN end STR:LEN - STR:SLICE ;
+
+\ n OPTIONALs binding ?aK and n lines ` ?aK <urn:q> ?m .`, each a gated read.
+: GATE-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE  s\" SELECT ?x WHERE {\n ?x <urn:p> ?m" q VEC:APPEND
+   n 0 ?do
+      s\" \n OPTIONAL { ?x <urn:q> ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  }" q VEC:APPEND
+   loop
+   n 0 ?do
+      s\" \n ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  <urn:q> ?m ." q VEC:APPEND
+   loop  s\" \n}" q VEC:APPEND  q VEC:BYTES ;
+
+\ A triple that meets a maybe variable tests it in its own FROM item, the rows
+\ that bind it by `=` alone, for each triple that reads the item's row.
+: TEST-GATED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a triple's maybe subject meets in its FROM item" T-LABEL
+   s" ?shown <urn:q> ?z" al GATE-SQL
+   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id UNION ALL SELECT * FROM t.prod AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.id)) AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL"
+   T$=
+   s" a maybe variable a later triple of the row meets is tested at its open" T-LABEL
+   s" ?st <urn:live> <urn:yes> ; <urn:of> ?shown ; <urn:kind> <urn:k> ; <urn:value> ?v"
+   al GATE-SQL
+   s"  CROSS JOIN LATERAL (SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.o AS c3, u.live AS c4, u.p AS c5 FROM t.fact_rows AS u WHERE u.ok) AS t5 WHERE K1 = t5.c2 UNION ALL SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.o AS c3, u.live AS c4, u.p AS c5 FROM t.fact_rows AS u WHERE u.ok) AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.c2)) AS t5 WHERE t5.c4 = t.id($3) AND t5.c5 = t.id($4) AND t5.c1 IS NOT NULL AND t5.c2 IS NOT NULL AND t5.c3 IS NOT NULL"
+   T$=
+   s" each of two maybe variables of a triple meets in its own branch" T-LABEL
+   s" ?shown <urn:q> ?other" al GATE-SQL
+   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id AND (K2 IS NULL OR K2 = t5.z) UNION ALL SELECT * FROM t.prod AS t5 WHERE K1 IS NULL AND K2 = t5.z UNION ALL SELECT * FROM t.prod AS t5 WHERE K1 IS NULL AND K2 IS NULL AND (K1 IS NULL OR K1 = t5.id) AND (K2 IS NULL OR K2 = t5.z)) AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL"
+   T$=
+   s" a meeting with a variable bound always joins the maybe one's branches" T-LABEL
+   s" ?x <urn:q> ?shown" al GATE-SQL
+   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE t4.v4 = t5.id AND K1 = t5.z UNION ALL SELECT * FROM t.prod AS t5 WHERE t4.v4 = t5.id AND K1 IS NULL AND (K1 IS NULL OR K1 = t5.z)) AS t5 WHERE t5.z IS NOT NULL"
+   T$=
+   s" a gated read counts once for each branch: past MOST at the line" T-LABEL
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
+   GATE-STORE s" {}" arena SCOPED-READ {: sc:^ :}
+   73 q GATE-LINES sc out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 147:2: expected at most 512 patterns, sources they match and variables, found `?a71`; split the query, or state predicates so that fewer sources match\n147 |  ?a71 <urn:q> ?m .\n       ^"
+   T$= ;
+
 : TEST-OPTIONAL-OWN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an OPTIONAL's FILTER meets the group's own variable with a strict =" T-LABEL
@@ -7809,6 +7875,7 @@ HEAVY-SLICE-READ
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
    [: TEST-MET-AGAIN ;] ARENA:WITH
+   [: TEST-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
    [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH

@@ -236,6 +236,17 @@ ENUM held-triple<a>
    VARIANT unfolded FIELD item ^a ;VARIANT
 ;ENUM
 
+\ One meeting of a FROM item with a maybe binding, whose value is left: same
+\ is that it and the item's hold one term, true of no NULL left.
+STRUCTURE gate DERIVE addr FIELD left ^rel FIELD same ^rel ;STRUCTURE
+
+\ An occurrence whose meeting with the value left its FROM item tests: its
+\ place among those a join step reads of the triple with that object.
+STRUCTURE inside DERIVE addr
+   FIELD triple n  FIELD object n  FIELD place n
+   FIELD left ^rel
+;STRUCTURE
+
 \ The branches whose union some solutions are.
 MUTUAL relation item branches
 STRUCTURE branches DERIVE addr
@@ -265,6 +276,8 @@ STRUCTURE relation DERIVE addr
    \ Subject variables a read of a source with `scope` binds; none until the
    \ first.
    FIELD subjects nullable<VEC:vector<n>>
+   \ The occurrences from's items meet themselves; none until the first.
+   FIELD inside nullable<VEC:vector<inside>>
    FIELD branches nullable<branches>
    \ Bit 0: empty; bit 1: joined, from holds more than one FROM item.
    \ flags and grouped share a cell.
