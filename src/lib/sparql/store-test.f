@@ -537,6 +537,33 @@ package SPARQL
    s\" 1:77: expected a string without U+0000, found `\"f\\u0000\"`; remove U+0000 from the string: PostgreSQL text cannot hold it"
    arena ST-SOURCE-REJECTS ;
 
+: TEST-HOST-REFERENCES ( ^ARENA:arena -- ) {: arena :}
+   s" host SQL holds no parameter reference" T-LABEL
+   s\" {\"from\": \"(SELECT $1)\"}"
+   s\" 1:77: expected a SQL FROM item without a parameter reference, found `\"(SELECT $1)\"`; remove `$1`: the compile numbers the statement's parameters"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"(SELECT $0)\"}"
+   s\" 1:77: expected a SQL FROM item without a parameter reference, found `\"(SELECT $0)\"`; remove `$0`: the compile numbers the statement's parameters"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"(SELECT $18446744073709551616)\"}"
+   s\" 1:77: expected a SQL FROM item without a parameter reference, found `\"(SELECT $18446744073709551616)\"`; remove `$18446744073709551616`: the compile numbers the statement's parameters"
+   arena ST-SOURCE-REJECTS ;
+
+: TEST-HOST-UNCLOSED ( ^ARENA:arena -- ) {: arena :}
+   s" host SQL closes each quote and comment it opens" T-LABEL
+   s\" {\"from\": \"t.a /* /* */\"}"
+   s\" 1:77: expected a SQL FROM item that closes each quote and comment it opens, found `\"t.a /* /* */\"`; close the quote or comment it leaves open: the statement continues after it"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"t.a '\"}"
+   s\" 1:77: expected a SQL FROM item that closes each quote and comment it opens, found `\"t.a '\"`; close the quote or comment it leaves open: the statement continues after it"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"t.a -- c\"}"
+   s\" 1:77: expected a SQL FROM item that closes each quote and comment it opens, found `\"t.a -- c\"`; close the quote or comment it leaves open: the statement continues after it"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"t.a /*\"}, {\"from\": \"t.b '*/ $7 '\"}"
+   s\" 1:77: expected a SQL FROM item that closes each quote and comment it opens, found `\"t.a /*\"`; close the quote or comment it leaves open: the statement continues after it"
+   arena ST-SOURCE-REJECTS ;
+
 : TEST-TERM-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a graph is null or a uri term" T-LABEL
    s\" {\"from\": \"f\", \"graph\": 1}"
@@ -908,6 +935,8 @@ package SPARQL
    [: TEST-IMPLIES ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-EMPTY-NAME ;] ARENA:WITH
+   [: TEST-HOST-REFERENCES ;] ARENA:WITH
+   [: TEST-HOST-UNCLOSED ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
    [: TEST-ESCAPED-TERMS ;] ARENA:WITH
    [: TEST-KEY-REJECTS ;] ARENA:WITH

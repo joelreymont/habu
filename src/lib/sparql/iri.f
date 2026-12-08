@@ -79,14 +79,17 @@ private
    else start then {: path:n :}
    text path + query path - >str parts IRI-PATH ! ;
 
-: JOIN$ ( ^syntax str str -- str )
-   {: state left:str right:str :}
+: JOIN-IN$ ( ^ALLOC:allocator str str -- str )
+   {: al:^ left:str right:str :}
    left str> {: from ln:n :}
    right str> {: tail rn:n :}
-   state SYNTAX-ARENA @ ARENA:ALLOCATOR ln rn +
-      ALLOC:BYTES {: out size:n :}
+   al ln rn + ALLOC:BYTES {: out size:n :}
    from out ln BYTE-COPY tail out ln + rn BYTE-COPY
    out size >str ;
+
+: JOIN$ ( ^syntax str str -- str )
+   {: state left:str right:str :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR left right JOIN-IN$ ;
 
 \ An IRI node's text follows the first d bytes of IRI node c, 0 for none.
 \ A head is whole: it is made whole before it becomes one.

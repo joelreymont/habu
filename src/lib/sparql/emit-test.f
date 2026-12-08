@@ -93,8 +93,8 @@
 \ binds also where it is NULL.
 \ A statement sends only the parameters its text reads, numbered from $1
 \ with no gap, as PostgreSQL's lexer finds them: none in a quoted text, a
-\ dollar quote, a comment, an identifier or `$0` of host SQL, which reaches
-\ the statement as written.
+\ dollar quote, a comment or an identifier of host SQL, which reaches the
+\ statement as written.
 \ A statement writes only the CTEs its text reads, directly or through a
 \ CTE it writes, and sends no parameter only an unwritten one reads.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
@@ -7050,14 +7050,14 @@ HEAVY-SLICE-READ
    got s" k.name($1)" STR:CONTAINS? TTRUE  got s" $4" STR:COUNT-SUB 0 T=
    got s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
 
-\ KIND-STORE whose t.facts is a FROM item holding `$1`, `$2`, `$3` and `$0`
-\ where PostgreSQL's lexer reads no reference.
+\ KIND-STORE whose t.facts is a FROM item holding `$1`, `$2` and `$3` where
+\ PostgreSQL's lexer reads no reference.
 : FORMS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"(SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\\n'\\\\'$3' AS e, X'$1', U&'$2', $0 AS U&\\\"$3\\\" /* /* $1 */ $2 */ FROM t.facts -- $3\\r)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"(SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\\n'\\\\'$3' AS e, X'$1', U&'$2', 0 AS U&\\\"$3\\\" /* /* $1 */ $2 */ FROM t.facts -- $3\\r)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
 
 \ FORMS-STORE's t.facts FROM item.
 : FORMS-SQL ( -- str )
-   s\" (SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\n'\\'$3' AS e, X'$1', U&'$2', $0 AS U&\"$3\" /* /* $1 */ $2 */ FROM t.facts -- $3\r)" ;
+   s\" (SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\n'\\'$3' AS e, X'$1', U&'$2', 0 AS U&\"$3\" /* /* $1 */ $2 */ FROM t.facts -- $3\r)" ;
 
 \ Appends the text to out with its first from replaced by to.
 : +SWAPPED ( str str str ^VEC:vector<u8> -- )

@@ -124,9 +124,11 @@
 \ wherever x >= v is, x a value of a column whose `digest` is f and v a
 \ value a statement compares with it in SQL; a name no slot's `digest`
 \ gives says nothing. `keys` and `shapes` come before `sources`, and no
-\ object holds a member the format does not name. A description not in
-\ the format is the host's defect, rejected with JSON:E-MEMBER at its
-\ place.
+\ object holds a member the format does not name. No SQL text it names, a
+\ FROM item or a column, function or type name, holds a parameter
+\ reference: the compile numbers the statement's parameters from $1. A
+\ description not in the format is the host's defect, rejected with
+\ JSON:E-MEMBER at its place.
 \ The keys text is a JSON object naming key sets of `keys`, each `{c: a}`,
 \ c a constant's text: an IRI, or the lexical form of a plain xsd:string
 \ literal (written `"x"` or `"x"^^xsd:string`), and a, a string, c's keys
@@ -135,6 +137,16 @@
 \ listed, and a set the text leaves out lists no constant. A keys text not
 \ in this form, or naming a set `keys` does not declare, a set twice or a
 \ constant twice in one set, is rejected the same way.
+\ A SQL text is read for parameter references forward from its start in
+\ the states of PostgreSQL's lexer, scan.l, with standard_conforming_strings
+\ on, its default: an identifier, a letter, `_` or a byte past 127 then
+\ those, digits and `$`; '…' with '' doubled, and E'…', a backslash
+\ escaping the next byte, where the `E` starts a token (B'…', X'…', N'…'
+\ and U&'…' read as '…'), each continued by a `'` after whitespace holding
+\ a line break; "…" with "" doubled, and U&"…" as it; $tag$…$tag$; `--` to
+\ the line's end; nested `/* */`. None holds a reference; elsewhere `$` and
+\ digits is one. A SQL text ends outside any quote or comment, since the
+\ statement goes on after it.
 \ STORAGE CLASS. CALLER-OWNED: the store lives in the arena READ-STORE is
 \ given, a keys text's members in the compile's; their spans lie there or
 \ borrow the text read, which outlives them.
@@ -497,12 +509,231 @@ STRUCTURE reading DERIVE addr
    s" remove U+0000 from the string: PostgreSQL text cannot hold it"
    JSON:REJECT-PLACE ;
 
+\ A byte's class in SQL text; a byte of class SQL-DOLLAR or above may stand
+\ in an unquoted identifier, and one of SQL-LETTER or above may start one.
+0 constant SQL-NONE
+1 constant SQL-QUOTE
+2 constant SQL-DQUOTE
+3 constant SQL-DASH
+4 constant SQL-SLASH
+5 constant SQL-DOLLAR
+6 constant SQL-DIGIT
+7 constant SQL-LETTER
+8 constant SQL-E                 \ E or e, which may open an E'' text
+
+create SQL-CLASSES
+   0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $00
+   0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $10
+   0 c, 0 c, 2 c, 0 c, 5 c, 0 c, 0 c, 1 c, 0 c, 0 c, 0 c, 0 c, 0 c, 3 c, 0 c, 4 c,   \ $20
+   6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $30
+   0 c, 7 c, 7 c, 7 c, 7 c, 8 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $40
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 0 c, 0 c, 0 c, 0 c, 7 c,   \ $50
+   0 c, 7 c, 7 c, 7 c, 7 c, 8 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $60
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $70
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $80
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $90
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $A0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $B0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $C0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $D0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $E0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $F0
+
+: SQL-CLASS ( n -- n ) SQL-CLASSES BYTE-VIEW + c@ ;
+
+\ The bytes of the identifier token at the offset, 0 where none is there.
+: TOKEN-LEN ( str n -- n )
+   {: text:str at:n :}
+   text STR:DATA {: d:^ :}  text STR:LEN {: len:n :}
+   SQL-CLASSES BYTE-VIEW {: cls:^ :}
+   at begin
+      dup len < if d over + c@ cls + c@ SQL-DOLLAR >= else false then
+   while 1+ repeat at - ;
+
+\ Whether t holds s at the offset; false for offset -1.
+: HOLDS-HERE? ( str n str -- bool )
+   {: t:str at:n s:str :}
+   at 0< if false exit then
+   t at t STR:LEN at - STR:SLICE s STR:STARTS-WITH? ;
+
+\ The text's byte at the offset, -1 past its end.
+: BYTE-AT ( str n -- n )
+   {: t:str at:n :}
+   at t STR:LEN < if t STR:DATA at + c@ else -1 then ;
+
+\ Whether the byte, -1 for none, may start an unquoted identifier.
+: IDENT-START? ( n -- bool )
+   {: b:n :} b 0< if false else b SQL-CLASS SQL-LETTER >= then ;
+
+\ Past the text quoted by q from the offset on, a doubled q inside it, and
+\ where escapes is true a backslash's next byte too; length + 1 if unclosed.
+: PAST-QUOTED ( str n n bool -- n )
+   {: t:str at:n q:n escapes:bool :}
+   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
+   at begin dup len < while
+      {: p:n :} d p + c@ {: b:n :}
+      b q = if
+         t p 1+ BYTE-AT q = if p 2 + else p 1+ exit then
+      else b [char] \ = escapes and if p 2 + else p 1+ then then
+   repeat drop len 1+ ;
+
+\ Past the `--` comment at the offset, to its line's end; length + 1 where
+\ no line break ends it.
+: PAST-LINE ( str n -- n )
+   {: t:str at:n :}
+   at begin dup t STR:LEN < while
+      {: p:n :} t p BYTE-AT {: b:n :}
+      b 10 = b 13 = or if p exit then p 1+
+   repeat drop t STR:LEN 1+ ;
+
+\ Past the quote continuation from the offset, just past a closing `'`:
+\ spaces and `--` comments holding a line break, no \v before it, then the
+\ `'` that reopens the text; -1 where none is there.
+: REOPENED ( str n -- n )
+   {: t:str at:n :}
+   at false begin
+      {: p:n nl:bool :} t p BYTE-AT {: b:n :}
+      b 10 = b 13 = or if p 1+ true
+      else b 32 = b 9 = or b 12 = or b 11 = nl and or if p 1+ nl
+      else b [char] - = t p 1+ BYTE-AT [char] - = and if t p PAST-LINE nl
+      else b [char] ' = nl and if p 1+ else -1 then exit
+      then then then
+   again ;
+
+\ Past the '' text whose body starts at the offset, and the texts its quote
+\ continuations join to it; escapes as PAST-QUOTED takes it.
+: PAST-TEXT ( str n bool -- n )
+   {: t:str at:n escapes:bool :}
+   at begin
+      t swap [char] ' escapes PAST-QUOTED {: e:n :}
+      t e REOPENED dup 0< if drop e exit then
+   again ;
+
+\ Past the identifier characters from the offset on, `$` not among them.
+: PAST-TAG ( str n -- n )
+   {: t:str at:n :}
+   at begin dup t STR:LEN < while
+      {: p:n :} t p BYTE-AT {: b:n :}
+      b SQL-CLASS SQL-DIGIT < if p exit then p 1+
+   repeat ;
+
+\ The length of the dollar quote delimiter at the offset, `$` its tag `$`,
+\ the tag empty or an identifier with no `$`; 0 where none is there.
+: DOLLAR-TAG ( str n -- n )
+   {: t:str at:n :}
+   t at 1+ BYTE-AT IDENT-START? if t at 1+ PAST-TAG else at 1+ then
+   {: e:n :}
+   t e BYTE-AT [char] $ = if e 1+ at - else 0 then ;
+
+\ Past the dollar quote whose delimiter, k bytes, is at the offset; length
+\ + 1 if unclosed.
+: PAST-DOLLARS ( str n n -- n )
+   {: t:str at:n k:n :}
+   t at k STR:SLICE {: tag:str :}
+   at k + begin dup t STR:LEN < while
+      {: p:n :} t p tag HOLDS-HERE? if p k + exit then p 1+
+   repeat drop t STR:LEN 1+ ;
+
+\ Past the `/*` comment at the offset and the ones nested in it; length + 1
+\ if unclosed.
+: PAST-COMMENT ( str n -- n )
+   {: t:str at:n :}
+   at 2 + 1 begin dup 0 > while
+      {: p:n depth:n :}
+      p t STR:LEN < 0= if t STR:LEN 1+ exit then
+      t p s" /*" HOLDS-HERE? if p 2 + depth 1+ else
+      t p s" */" HOLDS-HERE? if p 2 + depth 1- else
+      p 1+ depth then then
+   repeat drop ;
+
+\ Past the digits from the offset on.
+: PAST-DIGITS ( str n -- n )
+   {: t:str at:n :}
+   at begin dup t STR:LEN < while
+      {: p:n :} t p BYTE-AT DIGIT? 0= if p exit then p 1+
+   repeat ;
+
+\ The number of the `$` and digits at the offset, and the offset past them.
+: REFERENCE ( str n -- n n )
+   {: t:str at:n :}
+   t at 1+ PAST-DIGITS {: e:n :}
+   0 e at 1+ ?do 10 * t i BYTE-AT [char] 0 - + loop e ;
+
+\ The offset past the plain-state token at the offset: an identifier, a text,
+\ a quoted identifier, `$` and digits, a dollar quote, a comment or a byte.
+: PAST-SQL-TOKEN ( str n -- n )
+   {: t:str p:n :}
+   t p BYTE-AT SQL-CLASS {: c:n :}
+   c SQL-LETTER >= if
+      c SQL-E = if t p 1+ BYTE-AT [char] ' = else false then
+      if t p 2 + true PAST-TEXT else t p TOKEN-LEN p + then
+   else c SQL-QUOTE = if t p 1+ false PAST-TEXT
+   else c SQL-DQUOTE = if t p 1+ [char] " false PAST-QUOTED
+   else c SQL-DOLLAR = if
+      t p 1+ BYTE-AT DIGIT? if t p REFERENCE nip
+      else
+         t p DOLLAR-TAG {: k:n :}
+         k 0= if p 1+ else t p k PAST-DOLLARS then
+      then
+   else c SQL-DASH = t p 1+ BYTE-AT [char] - = and if t p PAST-LINE
+   else c SQL-SLASH = t p 1+ BYTE-AT [char] * = and if t p PAST-COMMENT
+   else p 1+
+   then then then then then then ;
+
+\ The offset, from the offset on, of the first plain-state `$` and digit,
+\ `$0` too; else the text's length, + 1 where the text ends inside a token.
+: REFERENCE-OR-END ( str n -- n )
+   {: t:str at:n :}
+   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
+   SQL-CLASSES BYTE-VIEW {: cls:^ :}
+   at begin dup len < while
+      {: p:n :} d p + c@ cls + c@ {: c:n :}
+      c SQL-NONE = if p 1+
+      else c SQL-DOLLAR = t p 1+ BYTE-AT DIGIT? and if p exit
+      else t p PAST-SQL-TOKEN
+      then then
+   repeat ;
+
+: NEXT-REFERENCE ( str n -- n )
+   {: t:str at:n :}
+   t at REFERENCE-OR-END t STR:LEN min ;
+
+\ Rejects the SQL text at at, what naming it, for holding the parameter
+\ reference ref.
+: REFERENCE-REJECT ( JSON:place ^reading str str -- )
+   {: at rd:^ what:str ref:str :}
+   rd READING-WORK @ ARENA:ALLOCATOR {: al:^ :}
+   al s" remove `" ref JOIN-IN$ {: head:str :}
+   at al what s"  without a parameter reference" JOIN-IN$
+   al head s" `: the compile numbers the statement's parameters" JOIN-IN$
+   JSON:REJECT-PLACE ;
+
+\ Rejects the SQL text at at, what naming it, for ending inside a quote or
+\ comment.
+: UNCLOSED-REJECT ( JSON:place ^reading str -- )
+   {: at rd:^ what:str :}
+   at rd READING-WORK @ ARENA:ALLOCATOR what
+   s"  that closes each quote and comment it opens" JOIN-IN$
+   s" close the quote or comment it leaves open: the statement continues after it"
+   JSON:REJECT-PLACE ;
+
+\ Rejects the SQL text at the reader, what naming it, where it holds a
+\ parameter reference or ends inside a quote or comment.
+: CHECK-SQL ( JSON:reader ^reading str str -- JSON:reader )
+   {: rd:^ what:str sql:str :}
+   sql 0 REFERENCE-OR-END {: p:n :}  sql STR:LEN {: len:n :}
+   p len > if JSON:READ-PLACE rd what UNCLOSED-REJECT then
+   p len = if exit then
+   sql p REFERENCE nip p - {: k:n :}
+   JSON:READ-PLACE rd what sql p k STR:SLICE REFERENCE-REJECT ;
+
 \ A SQL name, which PostgreSQL would reject empty or holding U+0000 only
 \ when the statement runs.
 : NAME$ ( JSON:reader ^reading str str -- JSON:reader str )
    {: rd:^ what:str fix:str :}
    REQUIRE-STRING rd SAVED$ {: name:str :}
    name ZERO? if JSON:READ-PLACE ZERO-REJECT then
+   rd what name CHECK-SQL
    name STR:LEN 0<> if name exit then
    JSON:READ-PLACE what fix JSON:REJECT-PLACE ;
 
@@ -1801,55 +2032,8 @@ STRUCTURE reading DERIVE addr
       some OF drop true ENDOF
    ;MATCH and ;
 
-\ A byte's class in SQL text; a byte of class SQL-DOLLAR or above may stand
-\ in an unquoted identifier, and one of SQL-LETTER or above may start one.
-0 constant SQL-NONE
-1 constant SQL-QUOTE
-2 constant SQL-DQUOTE
-3 constant SQL-DASH
-4 constant SQL-SLASH
-5 constant SQL-DOLLAR
-6 constant SQL-DIGIT
-7 constant SQL-LETTER
-8 constant SQL-E                 \ E or e, which may open an E'' text
-
-create SQL-CLASSES
-   0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $00
-   0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $10
-   0 c, 0 c, 2 c, 0 c, 5 c, 0 c, 0 c, 1 c, 0 c, 0 c, 0 c, 0 c, 0 c, 3 c, 0 c, 4 c,   \ $20
-   6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $30
-   0 c, 7 c, 7 c, 7 c, 7 c, 8 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $40
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 0 c, 0 c, 0 c, 0 c, 7 c,   \ $50
-   0 c, 7 c, 7 c, 7 c, 7 c, 8 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $60
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $70
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $80
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $90
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $A0
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $B0
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $C0
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $D0
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $E0
-   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $F0
-
-: SQL-CLASS ( n -- n ) SQL-CLASSES BYTE-VIEW + c@ ;
-
-\ The bytes of the identifier token at the offset, 0 where none is there.
-: TOKEN-LEN ( str n -- n )
-   {: text:str at:n :}
-   text STR:DATA {: d:^ :}  text STR:LEN {: len:n :}
-   SQL-CLASSES BYTE-VIEW {: cls:^ :}
-   at begin
-      dup len < if d over + c@ cls + c@ SQL-DOLLAR >= else false then
-   while 1+ repeat at - ;
-
-\ Whether t holds s at the offset; false for offset -1.
-: HOLDS-HERE? ( str n str -- bool )
-   {: t:str at:n s:str :}
-   at 0< if false exit then
-   t at t STR:LEN at - STR:SLICE s STR:STARTS-WITH? ;
-
-\ The PAST- words answer the offset past what they read at the offset, -1
-\ where it is not there or the offset is -1.
+\ The PAST- words from here on answer the offset past what they read at
+\ the offset, -1 where it is not there or the offset is -1.
 : PAST-SPACES ( str n -- n )
    {: t:str at:n :}
    at 0< if -1 exit then
