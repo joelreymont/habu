@@ -36,7 +36,7 @@
 require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/string.f
-require src/lib/entropy.f
+require src/lib/map.f
 require src/lib/siphash.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
@@ -788,8 +788,7 @@ STRUCTURE syntax DERIVE addr
    {: interns:^ arena :}
    NULL-PTR interns INTERNS-TABLE !
    arena interns INTERNS-ARENA !
-   ENTROPY:RANDOM interns INTERNS-K0 !
-   ENTROPY:RANDOM interns INTERNS-K1 ! ;
+   MAP:HASH-KEY interns INTERNS-K1 !  interns INTERNS-K0 ! ;
 
 : COPY$ ( ^syntax str -- str )
    {: state source:str :}

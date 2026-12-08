@@ -1,23 +1,45 @@
-\ map.f - package MAP's INIT, and maps made and grown through an allocator. A
-\ target with no OS generator (wasm) requires src/lib/map-core.f, the rest of
-\ MAP, and makes its maps with INIT-KEYED.
-\ STORAGE CLASS. CALLER-OWNED: the caller's cells; no module state.
+\ map.f - package MAP's INIT, HASH-KEY and SEED, and maps made and grown
+\ through an allocator. A target with no OS generator (wasm) requires
+\ src/lib/map-core.f, the rest of MAP, and makes its maps with INIT-KEYED.
+\ STORAGE CLASS. CALLER-OWNED: the caller's cells. PROCESS-WIDE: SEED's seed,
+\ the stream's next index, and whether HASH-KEY draws from the stream.
 
 require src/lib/map-core.f
 require src/lib/entropy.f
 require src/lib/allocator.f
 
 package MAP
+
+TYPED-VARIABLE SEEDED bool
+variable STREAM-SEED
+variable STREAM-NEXT
+
+\ The stream's k-th value: splitmix64's output mix of seed + k * its gamma.
+: STREAM@ ( n -- n )
+   $9E3779B97F4A7C15 * STREAM-SEED @ +
+   dup 30 rshift xor $BF58476D1CE4E5B9 *
+   dup 27 rshift xor $94D049BB133111EB *
+   dup 31 rshift xor ;
+
 public
 
-\ Draws the SipHash-2-4 key into the header from the OS generator
-\ (src/lib/entropy.f), so crafted keys cannot aim at one probe chain: chains are
-\ expected short over the secret, not guaranteed. The key lives in the map's
-\ cells, so a map INITed while building an image carries it into every run; a
-\ map for untrusted keys is INITed at run time.
+\ For a run that must repeat its work: HASH-KEY then draws n's stream from its
+\ start. Never for keys others craft; call it while no other task draws.
+: SEED ( n -- )
+   STREAM-SEED !  0 STREAM-NEXT !  true SEEDED ! ;
+
+\ A SipHash-2-4 key pair, secret until SEED, so crafted keys cannot aim at one
+\ probe chain; concurrent draws from the stream get distinct pairs.
+: HASH-KEY ( -- n n )
+   SEEDED @ 0= if ENTROPY:RANDOM ENTROPY:RANDOM exit then
+   2 STREAM-NEXT atomic-add {: k:n :}
+   k 1 + STREAM@  k 2 + STREAM@ ;
+
+\ The key lives in the map's cells: a map INITed while building an image keeps
+\ it in every run, so a map for crafted keys is INITed at run time.
 : INIT ( ^a count -- )
    {: m:^ cap :}
-   m cap ENTROPY:RANDOM ENTROPY:RANDOM INIT-KEYED ;
+   m cap HASH-KEY INIT-KEYED ;
 
 : IN-KEYED ( ^ALLOC:allocator count n n -- ^n )
    {: al:^ cap:count k0 k1 :}
@@ -27,7 +49,7 @@ public
    m ;
 
 : IN ( ^ALLOC:allocator count -- ^n )
-   ENTROPY:RANDOM ENTROPY:RANDOM IN-KEYED ;
+   HASH-KEY IN-KEYED ;
 
 private
 

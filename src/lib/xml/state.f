@@ -8,7 +8,7 @@ require src/lib/utf8-scalar.f
 require src/lib/vector.f
 require src/lib/allocator.f
 require src/lib/siphash.f
-require src/lib/entropy.f
+require src/lib/map.f
 require src/lib/xml/reject.f
 require src/lib/xml/scalar.f
 
@@ -518,8 +518,7 @@ LINEAR: ERASE ( XML:reader -- ^cursor )
 
 : READER-TABLES ( ^cursor -- )
    {: state :}
-   ENTROPY:RANDOM state CURSOR-HASH-K0 !
-   ENTROPY:RANDOM state CURSOR-HASH-K1 !
+   MAP:HASH-KEY state CURSOR-HASH-K1 !  state CURSOR-HASH-K0 !
    state CURSOR-ALLOCATOR @ {: al:^ :}
    al TABLE-START [type] frame VEC:NEW state CURSOR-FRAMES !
    al TABLE-START [type] attribute VEC:NEW state CURSOR-ATTRS !

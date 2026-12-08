@@ -645,6 +645,22 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    26 0 ?do MT-HEAP-MAP @ i MT-LETTER 1 >str i MT-ASSERT-HIT loop
    HEAP:ALLOCATOR MT-HEAP-MAP @ BYTE-VIEW ALLOC:FREE ;
 
+: MT-KEY-CELLS ( ^a -- n n ) {: m:^ :}
+   m HASH-K0-OFF HEADER-FIELD @  m HASH-K1-OFF HEADER-FIELD @ ;
+
+\ The same seed gives the same HASH-KEY pairs and a map INITed after it the
+\ same key cells. Runs last: nothing turns the stream off.
+: MT-TEST-SEED ( -- )
+   $5EED SEED  HASH-KEY HASH-KEY {: a0 a1 b0 b1 :}
+   MT-SPREAD-A MT-SPREAD-CAP MT-MAP-INIT
+   $5EED SEED  HASH-KEY HASH-KEY {: c0 c1 d0 d1 :}
+   MT-SPREAD-B MT-SPREAD-CAP MT-MAP-INIT
+   a0 c0 MT=  a1 c1 MT=  b0 d0 MT=  b1 d1 MT=
+   a0 b0 <> a1 b1 <> or MT-ASSERT
+   MT-SPREAD-A MT-KEY-CELLS {: m0 m1 :}
+   MT-SPREAD-B MT-KEY-CELLS {: n0 n1 :}
+   m0 n0 MT=  m1 n1 MT= ;
+
 : MT-REPORT ( -- )
    MT-FAIL @ 0= if s" map-test: ok" type cr exit then
    s" map-test: " type MT-FAIL @ FMT:.INT s"  failure(s)" type cr
@@ -660,6 +676,7 @@ TYPED-VARIABLE MT-PROP-RUN PROP:config
    MT-TEST-MAP-MIX
    MT-TEST-ROOM
    MT-TEST-ROOM-HEAP
+   MT-TEST-SEED
    MT-REPORT ;
 
 MT-MAIN
