@@ -362,6 +362,14 @@ STRUCTURE walk DERIVE addr
 \ MINUS's group, an EXISTS's, a walk's steps or a query's solutions.
 ENUM edge DERIVE eq group minus exists steps select ;ENUM
 
+\ A GRAPH of a variable around the group compiling.
+STRUCTURE graph-var DERIVE addr
+   FIELD node n  \ the variable
+   FIELD term str  \ the graph it is bound to
+   FIELD under ^graph-var  \ the one around it, else NULL-PTR
+   FIELD level n  \ the index of the level whose cell holds it
+;STRUCTURE
+
 \ A pattern enclosing the one compiling. A marker's items and filters
 \ are NULL-PTR.
 STRUCTURE level DERIVE addr
@@ -584,6 +592,8 @@ STRUCTURE plan DERIVE addr
    FIELD serial n
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph
+   \ The GRAPHs of a variable around the branch compiling, innermost first.
+   FIELD graphs ^graph-var
    FIELD out ^rel
    \ The test node a condition's root reaches through `&&` and `||` alone, 0
    \ outside a condition.
@@ -645,6 +655,9 @@ STRUCTURE plan DERIVE addr
    FIELD marks ^marks  \ in the work arena until the CTE point cuts it
    FIELD lower ^lower-marks  \ NULL-PTR until the first are kept
    FIELD pushes n  \ the levels pushed so far
+   \ The highest level whose group is whole, else lower: a query's WHERE, or
+   \ at the cell of a whole group whose list holds that cell alone.
+   FIELD whole n
    \ The folding group's FILTERs as GROUP collected them, then the VALUES
    \ +JOINED-VALUES finds apart; NULL-PTR outside a group's fold.
    FIELD collected ^VEC:vector<n>
@@ -714,10 +727,48 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 : VALUED? ( ^form -- bool )
    dup FORM-SHAPE @ 0< 0= swap FORM-ROOTS @ NULL-PTR <> or ;
 
-\ A pushed level stays until the word that pushed it pops it.
+\ Whether the list of level l's group holds no cell but its cell and picks's.
+: CELL-ALONE? ( ^plan ^level n -- bool )
+   {: plan l:^ picks:n :}
+   plan TREE {: state :}
+   state l LEVEL-NODE @ NODE-A@ begin dup 0<> while
+      {: list:n :}
+      list l LEVEL-CELL @ <> state list NODE-A@ picks <> and
+      if false exit then
+      state list NODE-B@
+   repeat drop true ;
+
+\ The query whose solutions level l compiles, else 0.
+: LEVEL-QUERY ( ^level -- n )
+   {: l:^ :}
+   l LEVEL-KIND @ MATCH edge
+      group OF 0 ENDOF
+      minus OF 0 ENDOF
+      exists OF 0 ENDOF
+      steps OF 0 ENDOF
+      select OF l LEVEL-NODE @ ENDOF
+   ;MATCH ;
+
+\ Whether the top level's part, the VALUES picks aside, is all that a query's
+\ WHERE holds, each group between alone in the one around it.
+: WHOLE-WHERE? ( ^plan n -- bool )
+   {: plan picks:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT {: k:n :}
+   k 0= if false exit then
+   ls k 1- VEC:AT {: l:^ :}
+   l LEVEL-ITEMS @ NULL-PTR = if l LEVEL-QUERY 0<> exit then
+   plan PLAN-WHOLE @ k 1- = if plan l picks CELL-ALONE? else false then ;
+
+\ A level stays until the word that pushed it pops it; a pop caps the whole
+\ level at the new top, so the pusher of a sub-SELECT's marker restores it.
 : PUSH-LEVEL ( ^plan edge n ^VEC:vector<item> ^VEC:vector<n> -- )
    {: plan kind:edge node:n items:^ filters:^ :}
-   plan PLAN-LEVELS @ VEC:PUSH {: l:^ :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   items NULL-PTR <> if
+      plan 0 WHOLE-WHERE? if ls VEC:COUNT plan PLAN-WHOLE ! then
+   then
+   ls VEC:PUSH {: l:^ :}
    1 plan PLAN-PUSHES +!
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
@@ -725,7 +776,10 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    NULL-PTR l LEVEL-REACH ! s" " l LEVEL-REACH-NAME ! ;
 
 : POP-LEVEL ( ^plan -- )
-   PLAN-LEVELS @ dup VEC:COUNT 1- VEC:RESIZE ;
+   {: plan :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls ls VEC:COUNT 1- VEC:RESIZE
+   plan PLAN-WHOLE @ ls VEC:COUNT 1- min plan PLAN-WHOLE ! ;
 
 \ Valid until the next push.
 : TOP-LEVEL ( ^plan -- ^level )

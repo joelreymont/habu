@@ -10,8 +10,12 @@
 \ derived table.
 \
 \ UNION being associative, a branch of a chain of UNIONs that is itself only
-\ a UNION or a path that is one, alone in its group or in nested groups and
-\ GRAPHs of a named graph's IRI, adds its branches to the chain in its place.
+\ a UNION, a path that is one or a GRAPH, alone in its group or in nested
+\ groups, adds its branches to the chain in its place: a GRAPH those of its
+\ group in each graph it reads, its variable bound to the graph. A GRAPH that
+\ is an item is such a chain. Where the chain is all that a query's WHERE
+\ holds, a GRAPH of a variable keeps a table per graph instead: a grouped
+\ query groups each apart, the variable being one constant there.
 \
 \ A FILTER's or HAVING's conjunct that calls RAND, UUID or STRUUID is tested
 \ in the WHERE over a stand of the group's solutions: beside a join PostgreSQL
@@ -370,20 +374,54 @@ STRUCTURE leaf DERIVE addr
    RELATION-BRANCHES @ {: b:^ :}
    b NULL-PTR = if false else b BRANCHES-KEPT @ NULL-PTR <> then ;
 
-\ Adds the group's relation build makes to the branches unless it is empty:
-\ own never ends where r keeps the branches it built, else r's parts go out
-\ via the work arena before it ends.
-: +BUILT ( ^plan ^VEC:vector<relation> n [ -- ^relation ] -- )
-   {: plan branches:^ group:n build :}
+\ Joins r, not statically empty, with x's variable bound to its graph.
+: +GRAPH-VAR ( ^plan ^relation ^graph-var -- )
+   {: plan r:^ x:^ :}
+   x GRAPH-VAR-TERM @ {: t:str :} plan x GRAPH-VAR-NODE @ VAR {: v:n :}
+   \ Meeting a variable that r binds adds to r's WHERE, or while r's union
+   \ is unjoined to its branches' meets.
+   r RELATION-BINDINGS @ v FIND-VAR -1 > {: binds:bool :}
+   binds if NULL-PTR r RELATION-TRIPLE ! then
+   plan 0 NEW-BINDINGS {: own:^ :}
+   own v KNOWN plan t TERM-LITERAL t BIND
+   plan own LAST r RELATION-WHERE @ +OUTER
+   r RELATION-BRANCHES @ {: b:^ :}
+   binds b NULL-PTR <> and
+   if b BRANCHES-COLUMNS @ NULL-PTR <> else false then
+   {: pending:bool :}
+   pending if
+      b BRANCHES-MEETS @ {: ms:^ :}
+      ms NULL-PTR = if own b BRANCHES-MEETS ! else own LAST ms COPY-BINDING then
+   then
+   plan r RELATION-BINDINGS @ own
+   pending if NULL-PTR else r RELATION-WHERE @ then false MEET-ALL ;
+
+\ The group as a branch: CLOSED and, unless statically empty, joined with the
+\ variables of the GRAPHs around it at the top level.
+: BRANCH ( ^plan n ^VEC:vector<item> -- ^relation )
+   {: plan group:n given:^ :}
+   plan group given CLOSED {: r:^ :}
+   r RELATION-EMPTY? if r exit then
+   plan PLAN-LEVELS @ VEC:COUNT 1- {: top:n :}
+   plan PLAN-GRAPHS @ begin
+      dup NULL-PTR <> if dup GRAPH-VAR-LEVEL @ top = else false then
+   while
+      {: x:^ :} plan r x +GRAPH-VAR x GRAPH-VAR-UNDER @
+   repeat drop r ;
+
+\ Adds the group's BRANCH unless it is empty: own never ends where r keeps the
+\ branches it built, else r's parts go out via the work arena before it ends.
+: +GROUP ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> -- )
+   {: plan branches:^ group:n given:^ :}
    plan TREE group SOLE-UNION? if
-      build execute {: r:^ :}
+      plan group given BRANCH {: r:^ :}
       r RELATION-EMPTY? 0= if plan branches r +RELATION then exit
    then
    plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing:^ :}
    enclosing NULL-PTR = if plan PLAN-UNIONS @ else enclosing then {: into:^ :}
    plan into REGION-IN {: own:^ :}
    own REGION-ALLOCATOR plan PLAN-AL ! own plan PLAN-REGION !
-   build execute {: r:^ :}
+   plan group given BRANCH {: r:^ :}
    al plan PLAN-AL ! enclosing plan PLAN-REGION !
    r RELATION-EMPTY? if own END-REGION exit then
    r KEEPS-BUILT? if
@@ -396,10 +434,6 @@ STRUCTURE leaf DERIVE addr
    plan branches w +RELATION
    plan al branches dup VEC:COUNT 1- VEC:AT COPY-PARTS
    work mark ARENA:CUT ;
-
-: +GROUP ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> -- )
-   {: plan branches:^ group:n given:^ :}
-   plan branches group [: plan group given CLOSED ;] +BUILT ;
 
 \ Marks in bound, a byte per binding of r, each binding of r that b binds
 \ too.
@@ -739,52 +773,31 @@ STRUCTURE leaf DERIVE addr
    picks 0= if true exit then
    plan picks t HOLDS-TERM? ;
 
-\ The GRAPH's group with source k's graph active, a variable g joined with
-\ that graph unless statically empty.
-: GRAPH-BRANCH ( ^plan n n ^VEC:vector<item> -- ^relation )
-   {: plan node:n k:n given:^ :}
-   plan TREE {: state :}
-   plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
-   plan PLAN-GRAPH @ {: outer:str :}
-   t plan PLAN-GRAPH !
-   plan state node NODE-B@ given CLOSED {: r:^ :}
-   outer plan PLAN-GRAPH !
-   r RELATION-EMPTY? if r exit then
-   state node NODE-A@ {: g:n :}
-   state g VARIABLE? if
-      plan g VAR {: v:n :}
-      \ Meeting a g that r binds adds to r's WHERE, or while r's union is
-      \ unjoined to its branches' meets.
-      r RELATION-BINDINGS @ v FIND-VAR -1 > {: binds:bool :}
-      binds if NULL-PTR r RELATION-TRIPLE ! then
-      plan 0 NEW-BINDINGS {: own:^ :}
-      own v KNOWN plan t TERM-LITERAL t BIND
-      plan own LAST r RELATION-WHERE @ +OUTER
-      r RELATION-BRANCHES @ {: b:^ :}
-      binds b NULL-PTR <> and
-      if b BRANCHES-COLUMNS @ NULL-PTR <> else false then
-      {: pending:bool :}
-      pending if own b BRANCHES-MEETS ! then
-      plan r RELATION-BINDINGS @ own
-      pending if NULL-PTR else r RELATION-WHERE @ then false MEET-ALL
-   then r ;
-
-: +GRAPH ( ^plan ^VEC:vector<relation> n n ^VEC:vector<item> -- )
-   {: plan branches:^ node:n k:n given:^ :}
-   plan branches plan TREE node NODE-B@
-   [: plan node k given GRAPH-BRANCH ;] +BUILT ;
-
-\ GRAPH g { P } (SPARQL 1.1 section 18.5), each branch keeping its columns'
-\ forms; picks, unless 0, is the VALUES whose graphs alone g can be.
-: GRAPH-ITEM ( ^plan ^VEC:vector<item> n n bool -- )
-   {: plan items:^ node:n picks:n exact:bool :}
+\ Runs q in each graph a GRAPH reads, that graph active and, where its name
+\ is a variable, bound to it in the top level's branches; picks is READS?'s.
+: EACH-GRAPH ( ^plan n n [ -- ] -- )
+   {: plan node:n picks:n q :}
    plan TREE node NODE-A@ {: g:n :}
-   plan AL 0 [type] relation VEC:NEW {: branches:^ :}
+   plan PLAN-GRAPH @ {: outer:str :}
+   plan PLAN-GRAPHS @ {: under:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan TREE g VARIABLE? {: var:bool :}
+   var if plan WORK-AL [type] graph-var ALLOC:NEW else NULL-PTR then {: x:^ :}
+   var if
+      g x GRAPH-VAR-NODE ! under x GRAPH-VAR-UNDER !
+      plan PLAN-LEVELS @ VEC:COUNT 1- x GRAPH-VAR-LEVEL !
+      x plan PLAN-GRAPHS !
+   then
    plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
    firsts VEC:COUNT 0 ?do
       firsts i VEC:AT @ {: k:n :}
-      plan g picks k READS? if plan branches node k items +GRAPH then
-   loop plan items node branches exact UNION-CHILD ;
+      plan g picks k READS? if
+         plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
+         t plan PLAN-GRAPH ! var if t x GRAPH-VAR-TERM ! then q execute
+      then
+   loop
+   outer plan PLAN-GRAPH ! under plan PLAN-GRAPHS !
+   work mark ARENA:CUT ;
 
 : AS-IS? ( ^relation -- bool )
    {: r:^ :}
@@ -1637,41 +1650,41 @@ STRUCTURE leaf DERIVE addr
    plan TREE {: state :}
    plan t state t NODE-A@ state t NODE-B@ state t NODE-C@ PATH-UNION ;
 
-\ The UNION, or the triple of a UNION-PATH?, whose solutions are the group's,
-\ alone in it or in the groups and JOINED-GRAPHs each alone in the one
-\ before, else 0; and the graph active there.
-: WHOLE-UNION ( ^plan n -- n str )
-   {: plan group:n :}
-   plan TREE {: state :}
-   group plan PLAN-GRAPH @ begin
-      {: g:n graph:str :}
-      state g SOLE-PART {: part:n :}
-      part 0= if 0 graph exit then
+\ The UNION, the GRAPH, with tables of an IRI, or the triple of a UNION-PATH?
+\ whose solutions are the group's, alone in it or in the groups each alone in
+\ the one before, else 0.
+: WHOLE-UNION ( ^syntax n bool -- n )
+   {: state group:n tables:bool :}
+   group begin
+      state swap SOLE-PART {: part:n :}
+      part 0= if 0 exit then
       state part NODE-K {: kind:n :}
-      kind N-UNION = if part graph exit then
+      kind N-UNION = if part exit then
+      kind N-GRAPH = if
+         state state part NODE-A@ VARIABLE? tables and if 0 else part then exit
+      then
       kind N-TRIPLE = if
-         state state part NODE-B@ UNION-PATH? if part else 0 then graph exit
+         state state part NODE-B@ UNION-PATH? if part else 0 then exit
       then
-      kind N-GROUP = if part graph else
-         kind N-GRAPH <> if 0 graph exit then
-         plan part JOINED-GRAPH {: k:n :}
-         k 0< if 0 graph exit then
-         state part NODE-B@ plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @
-      then
+      kind N-GROUP <> if 0 exit then part
    again ;
 
 \ Whether each branch +CHAIN makes of the chain of UNIONs, or the lone group,
 \ at node is of an EXACT-ARM?, as a path's members, each a triple, are.
-: EXACT-ARMS? ( ^plan n -- bool )
-   {: plan node:n :}
+: EXACT-ARMS? ( ^plan n bool -- bool )
+   {: plan node:n tables:bool :}
    plan TREE {: state :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
    true leaf spine begin
       {: exact:bool group:n next:^ :}
-      plan group WHOLE-UNION {: part:n graph:str :}
+      state group tables WHOLE-UNION {: part:n :}
       part 0= if plan group EXACT-ARM? else
-         state part NODE-K N-UNION = if plan part RECURSE else true then
+         state part NODE-K case
+            N-UNION of plan part tables RECURSE endof
+            N-GRAPH of plan state part NODE-B@ tables RECURSE endof
+            true swap
+         endcase
       then exact and
       next NULL-PTR <> while
       state next LINK-NODE @ NODE-B@ next LINK-NEXT @
@@ -1683,7 +1696,7 @@ STRUCTURE leaf DERIVE addr
 : GRAPH-ARMS? ( ^plan n -- bool )
    {: plan node:n :}
    plan node JOINED-GRAPH 0< 0= if false exit then
-   plan plan TREE node NODE-B@ EXACT-ARMS? ;
+   plan plan TREE node NODE-B@ plan 0 WHOLE-WHERE? EXACT-ARMS? ;
 
 \ Sets the top level's cell to list and its arms, which the list's UNION or
 \ GRAPH item and PART-READ? both read, so a UNION chain is walked once.
@@ -1694,29 +1707,35 @@ STRUCTURE leaf DERIVE addr
    plan TOP-LEVEL {: l:^ :}
    list l LEVEL-CELL !
    state node NODE-K case
-      N-UNION of plan node EXACT-ARMS? endof
+      N-UNION of plan node plan 0 WHOLE-WHERE? EXACT-ARMS? endof
       N-GRAPH of plan node GRAPH-ARMS? endof
       false swap
    endcase l LEVEL-ARMS ! ;
 
-\ Adds the branches of the chain of UNIONs at node, a group that is a
-\ WHOLE-UNION giving its own under the graph active there; it recurses once
-\ per group the parser nests and once for a path's alternatives.
-: +CHAIN ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> -- )
-   {: plan branches:^ node:n given:^ :}
+\ Adds the branches of the chain of UNIONs, or the lone group, at node; it
+\ recurses once per group the parser nests and once for a path's alternatives.
+: +CHAIN ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> bool -- )
+   {: plan branches:^ node:n given:^ tables:bool :}
    plan TREE {: state :}
-   plan PLAN-GRAPH @ plan PLAN-NODE @ {: outer:str was:n :}
+   plan PLAN-NODE @ {: was:n :}
    state node N-UNION N-UNION SPINE {: spine:^ leaf:n :}
    1 spine begin dup NULL-PTR <> while swap 1+ swap LINK-NEXT @ repeat drop
    branches swap branches VEC:COUNT + VEC:RESERVE
    leaf spine begin
       {: group:n next:^ :}
-      plan group WHOLE-UNION {: part:n graph:str :}
+      state group tables WHOLE-UNION {: part:n :}
       part 0= if plan branches group given +GROUP else
-         graph plan PLAN-GRAPH !  part plan PLAN-NODE !
-         state part NODE-K N-UNION = if part else plan part TRIPLE-UNION then
-         plan branches rot given RECURSE
-         outer plan PLAN-GRAPH !  was plan PLAN-NODE !
+         part plan PLAN-NODE !
+         state part NODE-K case
+            N-UNION of plan branches part given tables RECURSE endof
+            N-GRAPH of
+               plan part 0
+               [: plan branches state part NODE-B@ given tables RECURSE ;]
+               EACH-GRAPH
+            endof
+            plan branches plan part TRIPLE-UNION given tables RECURSE
+         endcase
+         was plan PLAN-NODE !
       then
       next NULL-PTR <> while
       state next LINK-NODE @ NODE-B@ next LINK-NEXT @
@@ -1729,9 +1748,23 @@ STRUCTURE leaf DERIVE addr
    plan TOP-LEVEL LEVEL-ARMS @ {: arms:bool :}
    exact plan TOP-LEVEL LEVEL-ARMS !
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
-   plan branches node items +CHAIN
+   plan branches node items plan 0 WHOLE-WHERE? +CHAIN
    arms plan TOP-LEVEL LEVEL-ARMS !
    plan items at branches exact UNION-CHILD ;
+
+\ GRAPH g { P } (SPARQL 1.1 section 18.5), each branch keeping its columns'
+\ forms; picks, unless 0, is the VALUES whose graphs alone g can be.
+: GRAPH-ITEM ( ^plan ^VEC:vector<item> n n bool -- )
+   {: plan items:^ node:n picks:n exact:bool :}
+   plan TREE {: state :}
+   state node NODE-B@ {: group:n :}
+   plan AL 0 [type] relation VEC:NEW {: branches:^ :}
+   state state node NODE-A@ VARIABLE?
+   if plan picks WHOLE-WHERE? else false then {: tables:bool :}
+   plan node picks
+   [: tables if plan branches group items +GROUP
+      else plan branches group items false +CHAIN then ;] EACH-GRAPH
+   plan items node branches exact UNION-CHILD ;
 
 \ A `+`, `*` or `?` triple, a walk the group joins after its joined items.
 : WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -1746,7 +1779,7 @@ STRUCTURE leaf DERIVE addr
    then
    state path UNION-PATH? if
       plan at s path o PATH-UNION {: u:n :}
-      plan items at u plan u EXACT-ARMS? UNION-ITEM exit
+      plan items at u plan u false EXACT-ARMS? UNION-ITEM exit
    then
    state path NODE-A@ {: x:n :}
    state path NODE-B@ {: y:n :}

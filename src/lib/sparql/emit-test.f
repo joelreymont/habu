@@ -41,9 +41,10 @@
 \ literal of another datatype narrows nothing. A FILTER conjunct over one
 \ variable and IRI or plain string constants kills each candidate on whose
 \ constant, or each text its part's `values` lists, it is false or an error.
-\ A UNION's branch that is a UNION or a path alternative, alone in its group,
-\ in a nested group or in a GRAPH of an IRI, adds its branches to the chain
-\ in its place; one beside a FILTER is a table of its own.
+\ A UNION's branch that is a UNION, a path alternative or a GRAPH, alone in its
+\ group or in nested groups, adds its branches to the chain in its place, a
+\ GRAPH of a variable unless the chain is all the WHERE holds; one beside a
+\ FILTER is a table of its own.
 \ A union every source of which gives `rows` reads each `rows` FROM item
 \ with no WHERE and no arms.
 \ A constant term meets a column whose shape holds its datatype, or for a
@@ -3606,6 +3607,64 @@ HEAVY-SLICE-READ
    s" SELECT * WHERE { ?p <urn:t> <urn:k> ; <urn:b> ?k { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { ?p <urn:d> ?o FILTER(?o != ?k) } } }"
    src al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
 
+\ A GRAPH in a union that joins adds the branches of its group in each graph it
+\ reads, so a union under GRAPHs writes what it writes spelled out.
+: TEST-GRAPH-CHAIN ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al GRAPH-LATE-STORE {: src:str :}
+   s" a GRAPH of a union writes no arm the bindings so far cannot meet" T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . GRAPH ?g { { ?p <urn:d> ?o } UNION { ?o <urn:d> ?p } } }"
+   src al PAIR-SQL {: met:str :}
+   met s" WHERE false" STR:COUNT-SUB 0 T=
+   met s" UNION ALL" STR:COUNT-SUB 1 T=
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { GRAPH ?g { ?p <urn:d> ?o } } UNION { GRAPH ?g { ?o <urn:d> ?p } } }"
+   src al PAIR-SQL met T$=
+   s" a branch that is a GRAPH the store lacks adds no branch" T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { GRAPH <urn:g9> { { ?p <urn:d> ?o } UNION { ?p <urn:d> ?x } } } UNION { ?p <urn:b> ?o } }"
+   src al PAIR-SQL {: lacks:str :}
+   lacks s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { GRAPH <urn:g9> { ?p <urn:d> ?o } } UNION { GRAPH <urn:g9> { ?p <urn:d> ?x } } UNION { ?p <urn:b> ?o } }"
+   src al PAIR-SQL lacks T$=
+   s" a branch that is a GRAPH of a variable adds an arm per graph and branch"
+   T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { GRAPH ?g { { ?p <urn:d> ?o } UNION { ?p <urn:d> ?x } } } }"
+   src al PAIR-SQL {: each:str :}
+   each s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   each s" CROSS JOIN k.d1 AS t" STR:COUNT-SUB 2 T=
+   each s" CROSS JOIN k.d2 AS t" STR:COUNT-SUB 2 T=
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { GRAPH ?g { ?p <urn:d> ?o } } UNION { GRAPH ?g { ?p <urn:d> ?x } } }"
+   src al PAIR-SQL STR:LEN each STR:LEN T=
+   s" a branch that is a GRAPH in GRAPHs adds the innermost's" T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { GRAPH <urn:g1> { GRAPH <urn:g2> { ?p <urn:d> ?o } } } } }"
+   src al PAIR-SQL {: nest:str :}
+   nest s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { GRAPH <urn:g2> { ?p <urn:d> ?o } } }"
+   src al PAIR-SQL nest T$=
+   s" a FILTER in GRAPHs of a variable its group leaves unbound keeps one table"
+   T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> ; <urn:b> ?k { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { GRAPH <urn:g2> { ?p <urn:d> ?o FILTER(?o != ?k) } } } }"
+   src al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" each arm meets the variables of both GRAPHs around it" T-LABEL
+   s" SELECT * WHERE { ?g <urn:t> <urn:k> . GRAPH ?g { GRAPH ?h { ?g ?q ?h } } }"
+   al SHARED-GRAPH-STORE al PAIR-SQL {: two:str :}
+   two s\" .id = k.id(E'{\"type\":\"uri\",\"value\":\"urn:g1" STR:COUNT-SUB 2 T=
+   two s\" .d = k.name(E'{\"type\":\"uri\",\"value\":\"urn:g1" STR:COUNT-SUB 2 T=
+   s" a GRAPH of a union that joins nothing is grouped a graph at a time" T-LABEL
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { { ?p <urn:d> ?o } UNION { ?p <urn:d> ?x } } } GROUP BY ?g"
+   src al PAIR-SQL s\" GROUP BY E'{\"type\":\"uri\",\"value\":\"urn:g"
+   STR:COUNT-SUB 2 T=
+   s" a sub-SELECT's own variable of a GRAPH's name around it is not read"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> <urn:k> . GRAPH ?g { ?s ?p ?o { SELECT ?s WHERE { ?s <urn:d> ?z . {?s ?q ?g} UNION {?s ?r ?g} } } } }"
+   src al PAIR-SQL
+   s" SELECT * WHERE { ?x <urn:t> <urn:k> . GRAPH ?g { ?s ?p ?o { SELECT ?s WHERE { ?s <urn:d> ?z . {?s ?q ?h} UNION {?s ?r ?h} } } } }"
+   src al PAIR-SQL T$=
+   s" a GRAPH after a sub-SELECT in a group not whole binds its graph per arm"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> <urn:k> OPTIONAL { { { SELECT ?s WHERE { ?s <urn:d> ?o } } UNION { OPTIONAL { GRAPH ?h { { ?s <urn:d> ?z } UNION { ?s <urn:d> ?w } } } } } } }"
+   src al PAIR-SQL s\" E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'"
+   STR:COUNT-SUB 2 T= ;
+
 \ before, the group and after as one query, on src.
 : AROUND-SQL ( str str str str ^ALLOC:allocator -- str )
    {: before:str group:str after:str src:str al:^ :}
@@ -6588,6 +6647,7 @@ HEAVY-SLICE-READ
    [: TEST-DOCUMENT-ORDER ;] ARENA:WITH [: TEST-SLICED-ORDER ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH
+   [: TEST-GRAPH-CHAIN ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH

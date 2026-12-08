@@ -236,13 +236,12 @@ private
    repeat 2drop ;
 
 \ Marks the later reads of the part a level compiles: an object list's,
-\ a path triple's object that is its subject, a GRAPH's g.
+\ a path triple's object that is its subject.
 : +PART-AHEAD ( ^plan ^level -- )
    {: plan l:^ :}
    plan TREE {: state :}
    state l LEVEL-CELL @ NODE-A@ {: part:n :}
    state part NODE-K {: kind:n :}
-   kind N-GRAPH = if plan state part NODE-A@ +TERM-READ exit then
    kind N-TRIPLE = if plan part state part NODE-C@ +PATH-AHEAD exit then
    kind N-OBJECTS <> if exit then
    l LEVEL-OBJECT @ {: o:n :}
@@ -399,14 +398,28 @@ private
       select OF plan l +SUBQUERY-READS ENDOF
    ;MATCH ;
 
-\ Marks what the levels from the scan's last to below the top one read.
+\ For x and each GRAPH around it between low and top, outermost first, marks
+\ what the levels up to its own read, then its variable; gives the next level.
+: +GRAPH-LEVELS ( ^plan ^graph-var n n -- n )
+   {: plan x:^ low:n top:n :}
+   x NULL-PTR = if low 1+ exit then
+   plan x GRAPH-VAR-UNDER @ low top RECURSE {: from:n :}
+   x GRAPH-VAR-LEVEL @ {: k:n :}
+   k low > k top < and 0= if from exit then
+   plan PLAN-LEVELS @ {: ls:^ :}
+   k 1+ from ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop
+   plan x GRAPH-VAR-NODE @ +TERM-READ k 1+ ;
+
+\ Marks what the levels from the scan's last to below the top one read, the
+\ variables of their GRAPHs around the branch compiling included.
 : +LOWER-READS ( ^plan n -- )
    {: plan low:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
    ls VEC:COUNT 1- {: top:n :}
    low top = if exit then
    plan low +LOW-READS
-   top low 1+ ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop ;
+   plan plan PLAN-GRAPHS @ low top +GRAPH-LEVELS {: from:n :}
+   top from ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop ;
 
 \ Marks what the top level reads once the item has folded.
 : +TOP-READS ( ^plan n ^item -- )

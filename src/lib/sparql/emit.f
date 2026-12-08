@@ -403,13 +403,14 @@ private
    plan PLAN-SCOPE @ {: scope:^ :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-AGGREGATES @ {: as:^ :}
+   plan PLAN-WHOLE @ {: whole:n :}
    plan AL 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
    plan query plan query SOLUTIONS outer NULL-PTR plan query NAMES false
       SELECTED drop {: t:^ cols:^ :}
    plan query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
-   plan POP-LEVEL
+   plan POP-LEVEL  whole plan PLAN-WHOLE !
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
    plan items query plan table cols SUBSTITUTED cols false CHILD-ITEM ;
@@ -515,9 +516,10 @@ private
    al 0 [type] bool VEC:NEW plan PLAN-BOUND !
    INDEXES plan PLAN-FRESH !
    al NEW-CURSORS plan PLAN-CURSORS !
-   al 0 [type] level VEC:NEW plan PLAN-LEVELS !
+   al 0 [type] level VEC:NEW plan PLAN-LEVELS !  -1 plan PLAN-WHOLE !
    NULL-PTR plan PLAN-LOWER !
    NULL-PTR plan PLAN-COLLECTED !
+   NULL-PTR plan PLAN-GRAPHS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
    sets NULL-PTR <> if plan sets SPLIT-SETS then

@@ -113,17 +113,6 @@ private
    plan query GROUPS? 0= if false exit then
    plan query k BY-BRANCHES? ;
 
-\ The query whose solutions level l compiles, else 0.
-: LEVEL-QUERY ( ^level -- n )
-   {: l:^ :}
-   l LEVEL-KIND @ MATCH edge
-      group OF 0 ENDOF
-      minus OF 0 ENDOF
-      exists OF 0 ENDOF
-      steps OF 0 ENDOF
-      select OF l LEVEL-NODE @ ENDOF
-   ;MATCH ;
-
 \ Whether level l is a query's, and it GROUPS-BRANCHES? of n.
 : LEVEL-GROUPS? ( ^plan ^level n -- bool )
    {: plan l:^ k:n :}
