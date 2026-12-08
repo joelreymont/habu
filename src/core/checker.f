@@ -14502,6 +14502,70 @@ variable RECW   0 RECW !
    0 RECW ! ;
 
 EXPORT CHECKER-EFFECT-AUTHORITY:PUBLISH
+EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
+
+\ Whether type or row t has a quotation with block b at any depth, inside quotations' rows too.
+: BLOCK-IN?* ( n n -- bool ) {: t:n b:n :}
+   t 0= IF RES-FALSE EXIT THEN
+   t E-RES {: x:n :}
+   x TAG S-PUSH = IF
+      x BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+         P>REST R-RES
+      REPEAT drop RES-FALSE EXIT
+   THEN
+   x TAG T-PTR = IF x PTR>INNER b TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY b TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      x Q>BLOCK T-RES b = IF RES-TRUE EXIT THEN
+      x Q>DIN b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x Q>DOUT b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x Q>RIN b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x Q>ROUT b TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   x 0 TWALK-PASSED? IF RES-FALSE EXIT THEN
+   0 BEGIN dup x PARAM>ARGC < WHILE
+      x over PARAM>ARG b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop
+   x 0 TWALK-PASS
+   RES-FALSE ;
+: BLOCK-IN? ( n n -- bool ) TWALK-RESET BLOCK-IN?* ;
+
+\ Whether input row row has block b other than as an input quotation's own.
+: BLOCK-IN-INPUT? ( n n -- bool ) {: row:n b:n :}
+   row 0= IF RES-FALSE EXIT THEN
+   row R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE T-RES dup TAG T-QUOT = IF
+         dup Q>DIN b BLOCK-IN?  over Q>DOUT b BLOCK-IN? or
+         over Q>RIN b BLOCK-IN? or  swap Q>ROUT b BLOCK-IN? or
+      ELSE b BLOCK-IN? THEN IF drop RES-TRUE EXIT THEN
+      P>REST R-RES
+   REPEAT drop RES-FALSE ;
+
+\ Whether the callee only runs input quotations with block b. An output, a type's argument or
+\ a quotation's row with b types a place the callee may put the input, which the caller judges by b.
+: BLOCK-RUN? ( n n n n n -- bool ) {: b:n din:n dout:n rin:n rout:n :}
+   b ISVAR 0= IF RES-FALSE EXIT THEN
+   b PAY NSCOPE@ IF RES-FALSE EXIT THEN
+   dout b BLOCK-IN?  rout b BLOCK-IN? or
+   din b BLOCK-IN-INPUT? or  rin b BLOCK-IN-INPUT? or 0= ;
+
+\ Input row row of an effect, each quotation the callee only runs under a block of its
+\ own: a join in the body gives two one block, though the call stores neither.
+: INPUTS-APART ( n n n n n -- n ) {: row:n din:n dout:n rin:n rout:n :}
+   row 0= IF 0 EXIT THEN
+   row R-RES {: r:n :}
+   r TAG S-PUSH <> IF row EXIT THEN
+   r P>REST din dout rin rout RECURSE {: rest:n :}
+   r P>TYPE T-RES {: x:n :}
+   x TAG T-QUOT = IF x Q>BLOCK T-RES din dout rin rout BLOCK-RUN? ELSE RES-FALSE THEN IF
+      x x Q>DIN x Q>DOUT x Q>RIN x Q>ROUT QUOT-COPY {: copy:n :}
+      FRESH MK-VAR copy Q-BLOCK!
+      row r rest copy REPUSH EXIT
+   THEN
+   row r rest r P>TYPE REPUSH ;
 
 : E-ADD-EFFECT ( n n n n bool bool -- )
    {: din:n dout:n rin:n rout:n hasr:bool external:bool :}
@@ -14509,7 +14573,9 @@ EXPORT CHECKER-EFFECT-AUTHORITY:PUBLISH
    din ROW-WIDE?  dout ROW-WIDE? or
    hasr IF rin ROW-WIDE? or  rout ROW-WIDE? or THEN
    RECW !
-   din dout rin rout hasr E-BUILD-EFFECT {: off:n :}
+   hasr IF rin rout ELSE 0 0 THEN {: ri:n ro:n :}
+   din din dout ri ro INPUTS-APART  dout  ri din dout ri ro INPUTS-APART  ro
+   hasr E-BUILD-EFFECT {: off:n :}
    off 1 + DL-NEW !                     \ the record a registrar's DL-TAKE locates
    CHECKER-REC-SYM @ 0 <> HIDX-VALID @ and IF
       off 1 + CHECKER-REC-SYM @ HIDX-EFF!

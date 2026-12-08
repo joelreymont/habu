@@ -3091,6 +3091,21 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" rec-kept-run.f" FIXTURE!
    0 s" execute" 2 70 94 101 KEPT-AT
    s" E-MISMATCH" s" :2:70" 70 LOADED-AT
+   s" the same where another callee typed the input first" T-LABEL
+   KV-LINE
+   s" : RUN1 ( [ -- ] -- ) execute ;" SB-APPEND LF+
+   s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 [: over RUN1 RECURSE ;] execute ELSE KV ! THEN ;" SB-APPEND LF+
+   s" rec-kept-typed.f" FIXTURE!
+   0 s" execute" 3 80 135 142 KEPT-AT
+   s" E-MISMATCH" s" :3:80" 70 LOADED-AT
+   s" the same with RECURSE in one arm of a join" T-LABEL
+   KV-LINE
+   s" TYPED-VARIABLE FL bool" SB-APPEND LF+
+   s" : RUNN ( [ -- ] n -- ) drop execute ;" SB-APPEND LF+
+   s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 FL @ IF [: RUNN ;] ELSE [: RECURSE ;] THEN execute ELSE KV ! THEN ;" SB-APPEND LF+
+   s" rec-kept-arm.f" FIXTURE!
+   0 s" execute" 4 99 184 191 KEPT-AT
+   s" E-MISMATCH" s" :4:99" 70 LOADED-AT
    s" the same with the parameter returned through the call" T-LABEL
    KV-LINE
    s" : P ( [ -- ] n -- [ -- ] ) 0= IF EXIT THEN drop [: parse-name drop ;] 0 recurse ;" SB-APPEND LF+
@@ -3121,6 +3136,52 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" rec-kept-left.f" FIXTURE!
    2 s" recurse" 5 92 196 203 KEPT-AT
    s" E-MISMATCH" s" :5:92" 70 LOADED-AT ;
+
+\ A callee that joins its two quotations and only runs them: a caller may keep
+\ one and not the other. One it may keep through a type's argument is kept.
+: TEST-RUN-APART ( -- )
+   s" two quotations a callee joins and runs, one of them kept by the caller" T-LABEL
+   KV-LINE
+   s" TYPED-VARIABLE FL bool" SB-APPEND LF+
+   s" : RUN2 ( [ -- ] [ -- ] -- ) FL @ IF swap THEN execute execute ;" SB-APPEND LF+
+   s" : B ( [ -- ] -- ) {: own :} [: parse-name drop ;] own RUN2 own KV ! ;" SB-APPEND LF+
+   s" : C ( [ -- ] -- ) {: own :} own KV ! [: parse-name drop ;] own RUN2 ;" SB-APPEND LF+
+   s" : D ( [ -- ] n -- ) {: own x :} [: x . ;] own RUN2 own KV ! ;" SB-APPEND LF+
+   s" run-apart.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED
+   s" the same with the callee's effect inferred" T-LABEL
+   KV-LINE
+   s" TYPED-VARIABLE FL bool" SB-APPEND LF+
+   s" : RUN1 ( [ -- ] -- ) execute ;" SB-APPEND LF+
+   s" : RUN2 FL @ IF swap THEN RUN1 RUN1 ;" SB-APPEND LF+
+   s" : B ( [ -- ] -- ) {: own :} [: parse-name drop ;] own RUN2 own KV ! ;" SB-APPEND LF+
+   s" : C ( [ -- ] -- ) {: own :} own KV ! [: parse-name drop ;] own RUN2 ;" SB-APPEND LF+
+   s" : D ( [ -- ] n -- ) {: own x :} [: x . ;] own RUN2 own KV ! ;" SB-APPEND LF+
+   s" run-apart-inferred.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 0 T=
+   s" " 0 LOADED
+   s" a quotation that reads a local, kept through a type's argument" T-LABEL
+   KV-LINE
+   s" STRUCTURE slot<a> FIELD id n ;STRUCTURE" SB-APPEND LF+
+   s" TYPED-VARIABLE SV slot<[ -- ]>" SB-APPEND LF+
+   s" TRUSTED: PUT ( a slot<a> -- ) SLOT:UNMAKE drop KV ! ;" SB-APPEND LF+
+   s" : ADDQ ( [ -- ] slot<[ -- ]> -- ) PUT ;" SB-APPEND LF+
+   s" : KEEPQ ( n -- ) {: x :} [: x . ;] SV @ ADDQ ;" SB-APPEND LF+
+   s" run-slot-local.f" FIXTURE!
+   0 s" E-LOCAL-ESCAPE" s" ADDQ" s" :6:41" 6 41 230 234 REJECTED-BOTH
+   s" a quotation that parses, kept the same way" T-LABEL
+   KV-LINE
+   s" STRUCTURE slot<a> FIELD id n ;STRUCTURE" SB-APPEND LF+
+   s" TYPED-VARIABLE SV slot<[ -- ]>" SB-APPEND LF+
+   s" TRUSTED: PUT ( a slot<a> -- ) SLOT:UNMAKE drop KV ! ;" SB-APPEND LF+
+   s" : ADDQ ( [ -- ] slot<[ -- ]> -- ) PUT ;" SB-APPEND LF+
+   s" : KEEPQ ( -- ) [: parse-name drop ;] SV @ ADDQ ;" SB-APPEND LF+
+   s" run-slot-parses.f" FIXTURE!
+   0 s" ADDQ" 6 43 232 236 KEPT-AT
+   s" E-MISMATCH" s" :6:43" 70 LOADED-AT ;
 
 \ A parameter's record or enum holds the quotation the recursive call hands it.
 : TEST-RECURSE-RECORD ( -- )
@@ -6230,6 +6291,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-FIELD-PARAM-QUOT
    TEST-RETURNED-QUOT
    TEST-RECURSE-KEPT
+   TEST-RUN-APART
    TEST-RECURSE-RECORD
    TEST-RECORD-DROPPED
    TEST-JOINED-QUOT
