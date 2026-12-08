@@ -631,6 +631,14 @@ create XE-EMPTY 1 allot
    SB$ s" GT: declares a type that states `renders`, which this quotation does not have, but not `parses creates`, which it has"
       XE-FACT-REJECTED
    XE-ERR$ s" state `parses creates` in place of `renders` in the type GT: declares" STR:CONTAINS? TTRUE
+   s" a declared output rejected for a fact the definition lacks infers the quotation's own facts" T-LABEL
+   SB-RESET  s" defer NP ( a -- ^a )" XE-LINE
+   s" : GT: ( n -- ^[ n -- renders parses creates ] ) create , [: recurse drop ;] NP ;" XE-LINE
+   SB$ s" = inferred: n -- ^[ A n -- A parses creates ]" XE-FACT-REJECTED
+   s" a declared output rejected for facts it does not state infers the quotation's own facts" T-LABEL
+   SB-RESET  s" defer NP ( a -- ^a )" XE-LINE
+   s" : GT: ( n -- ^[ n -- ] ) create , [: recurse drop ;] NP ;" XE-LINE
+   SB$ s" = inferred: n -- ^[ A n -- A parses creates ]" XE-FACT-REJECTED
    s" pointers to quotations that meet at a join name no type that keeps them" T-LABEL
    s" TYPED-VARIABLE FL bool"
    s" : GT: ( n -- ) create 0 , drop FL @ if [: create 0 , recurse ;] NP else [: drop ;] NP then drop ;" XE-RECURSE-PTR

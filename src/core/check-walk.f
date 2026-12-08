@@ -1672,10 +1672,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN MAY-END
    CHECK-SIG? CHECK-RETURNS? and OK @ and IF PASS-FACT ELSE 0 THEN CTLPNEW !
    END-COERCES? {: coerces:bool :}
-   CHECK-SIG? CHECK-RETURNS? and coerces and IF
-      CHECK-FRESH-OUTPUT
-      OK @ IF SGIN @ BROW !  SGOUT @ DCUR ! THEN
-   THEN
+   CHECK-SIG? CHECK-RETURNS? and coerces and IF CHECK-FRESH-OUTPUT THEN
    CHECK-SIG? CHECK-RETURNS? 0= and IF FRESH-CLAIM THEN   \ a body that never returns resolves its fresh names too
    \ An inferred effect records its data rows only (CHECKER-USIG-CERT-CURRENT);
    \ they hold a binder only where a declared one may (PSIG).
@@ -1689,13 +1686,15 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    DEF-LSC-CK
    CF-OPEN? IF MD-CF-OPEN CF-FAIL THEN
    CHECK-RBALANCE
-   CHECK-RET-SIG? coerces and IF
-      SGROUT @ RSUNI-COERCE
-      OK @ IF SGRIN @ RBROW !  SGROUT @ RCUR ! THEN
-   THEN
+   CHECK-RET-SIG? coerces and IF SGROUT @ RSUNI-COERCE THEN
    LIN-TAINT-RAISE                                    \ before RECUR-CHECK meets the recursive calls
    CHECK-SIG? OK @ and IF NP-CHECK THEN               \ declared quantifiers must stay parametric
    NPBAD @ 0= IF DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN DUE-RAISE THEN
+   \ Only a body whose deferred pairs pass takes the declared rows: a rejection renders its own.
+   OK @ IF
+      CHECK-SIG? CHECK-RETURNS? and coerces and IF SGIN @ BROW !  SGOUT @ DCUR ! THEN
+      CHECK-RET-SIG? coerces and IF SGRIN @ RBROW !  SGROUT @ RCUR ! THEN
+   THEN
    OK @ BWIN-UNJUDGED @ or 0 <> IF TFC-PADS-SETTLE THEN
    LIN-TAINT-SCAN
    CHECK-DEPTH-FITS
