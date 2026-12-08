@@ -29,17 +29,19 @@ package ZIP
 : OFFSET-PLAIN-AFTER$ ( -- str )
    S\" \x50\x4B\x01\x02\x3F\x03\x2D\x00\x00\x00\x00\x00\x34\x12\x78\x56\x78\x56\x34\x12\x04\x00\x00\x00\x04\x00\x00\x00\x01\x00\x1C\x00\x03\x00\x00\x00\x01\x00\x00\x00\xA4\x81\xFF\xFF\xFF\xFF\x78\xFE\xCA\x04\x00\x6B\x65\x65\x70\xEF\xBE\x04\x00\x74\x61\x69\x6C\x01\x00\x08\x00\x03\x00\x00\x00\x01\x00\x00\x00\x65\x6E\x64" ;
 
-: OFFSET-SOURCE ( ^n str -- )
+: OFFSET-SOURCE ( ^archive-rec str -- )
    {: node:^ data:str :}
-   node SNAPSHOT-OPEN node SNAP-FD @ {: fd:n :}
-   node SOURCE-PTR @ node PATH-PTR ! node SOURCE-LEN @ node PATH-LEN !
-   node FILE-CHUNK BUFFER-ALLOC node COPY-BUF !
-   fd >FD data FD:WRITE-FULL data STR:LEN node RAW-LEN !
+   node SNAPSHOT-OPEN node ARCHIVE-REC-SNAP-FD @ {: fd:n :}
+   node ARCHIVE-REC-SOURCE-PTR @ node ARCHIVE-REC-PATH-PTR !
+   node ARCHIVE-REC-SOURCE-LEN @ node ARCHIVE-REC-PATH-LEN !
+   node FILE-CHUNK BUFFER-ALLOC node ARCHIVE-REC-COPY-BUF !
+   fd >FD data FD:WRITE-FULL data STR:LEN node ARCHIVE-REC-RAW-LEN !
    fd data STR:LEN OS-FILE:MAP-READ {: mapped:^ :}
    mapped NULL? if E-READ throw then
-   mapped node RAW-PTR !
-   node node RAW-PTR @ data STR:LEN >str COPY-IN STR:DATA node DIRECTORY-PTR !
-   data STR:LEN node DIRECTORY-SIZE ! ;
+   mapped NULLABLE:SOME node ARCHIVE-REC-RAW-PTR !
+   node mapped data STR:LEN >str COPY-IN STR:DATA
+   node ARCHIVE-REC-DIRECTORY-PTR !
+   data STR:LEN node ARCHIVE-REC-DIRECTORY-SIZE ! ;
 
 : OFFSET-PROMOTION-CASE ( str str -- )
    {: before:str after:str :}
@@ -47,16 +49,16 @@ package ZIP
    node before OFFSET-SOURCE
    node MEMBER-CELLS cells BUFFER-ALLOC CELL-VIEW {: member:^ :}
    node member 0 MEMBER-CENTRAL drop
-   node RAW-PTR @ node RAW-LEN @ OS-FILE:UNMAP-FILE 0<>
+   node RAW-BASE node ARCHIVE-REC-RAW-LEN @ OS-FILE:UNMAP-FILE 0<>
    if E-READ throw then
-   NULL-PTR node RAW-PTR !
+   NULLABLE:NONE node ARCHIVE-REC-RAW-PTR !
    $100000003 member NEW-LOCAL !
-   s" habu-zip-offset" FS:MKTEMP FD>N node TEMP-FD ! {: out:str :}
+   s" habu-zip-offset" FS:MKTEMP FD>N node ARCHIVE-REC-TEMP-FD ! {: out:str :}
    node member WRITE-CENTRAL
-   node node OUT-LEN @ BUFFER-ALLOC {: output:^ :}
-   out output node OUT-LEN @ FS:READ-ALL
+   node node ARCHIVE-REC-OUT-LEN @ BUFFER-ALLOC {: output:^ :}
+   out output node ARCHIVE-REC-OUT-LEN @ FS:READ-ALL
    output swap >str after T$=
-   node TEMP-FD @ OS-FILE:CLOSE-ERRNO 0 T=
+   node ARCHIVE-REC-TEMP-FD @ OS-FILE:CLOSE-ERRNO 0 T=
    out FS:REMOVE-FILE node DISCARD-NODE ;
 
 : OFFSET-PROMOTION-TEST ( -- )

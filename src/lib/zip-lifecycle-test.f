@@ -27,7 +27,7 @@ variable BASE-LEN
 create PATH-BUF PATH-CAP allot
 create SNAP-PATH PATH-CAP allot
 variable SNAP-PATH-U
-PTR-VARIABLE CLOSE-NODE
+TYPED-VARIABLE CLOSE-NODE ^archive-rec
 variable CLOSE-STARTED
 variable CLOSE-FINISHED
 variable LOCK-HELD
@@ -82,13 +82,15 @@ TASK:SEMAPHORE LOCK-RELEASE
    ZIP-LOCK-HOLDER TASK:JOIN HOLDER-JOIN-OK
    ZIP-CLOSER TASK:JOIN CLOSER-JOIN-HALTED
    CLOSE-FINISHED @ 1 T=
-   ARCHIVES @ NULL? TTRUE
+   ARCHIVES @ MATCH nullable none OF true ENDOF some OF drop false ENDOF ;MATCH
+   TTRUE
    LOCK-RELEASE TASK:SEMAPHORE-DESTROY ;
 
 
 : KEEP-SNAP-PATH ( archive -- ) ARCHIVE-NODE {: node:^ :}
-   node SOURCE-PTR @ SNAP-PATH node SOURCE-LEN @ BYTE-COPY
-   node SOURCE-LEN @ SNAP-PATH-U ! ;
+   node ARCHIVE-REC-SOURCE-PTR @ SNAP-PATH
+   node ARCHIVE-REC-SOURCE-LEN @ BYTE-COPY
+   node ARCHIVE-REC-SOURCE-LEN @ SNAP-PATH-U ! ;
 
 : SNAPSHOT-REMOVED ( -- )
    INPUT$ OPEN {: archive:archive :}
@@ -113,7 +115,7 @@ TASK:SEMAPHORE LOCK-RELEASE
 : SOURCE-FD-GONE ( -- )
    INPUT$ OPEN {: archive:archive :}
    s" the source input's descriptor closes under it" T-LABEL
-   archive OPEN-SOURCE INPUT-NODE INPUT-FD @ OS-FILE:CLOSE-ERRNO 0 T=
+   archive OPEN-SOURCE INPUT-NODE INPUT-REC-FD @ OS-FILE:CLOSE-ERRNO 0 T=
    s" CLOSE with an open source input's descriptor closed is E-FS-IO" T-LABEL
    archive [: CLOSE-KEEP ;] catch E-FS-IO T= drop
    s" CLOSE retired the archive whose input's descriptor was closed" T-LABEL

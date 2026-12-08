@@ -29,22 +29,6 @@ $38 constant END64-BYTES
 $14 constant LOCATOR-BYTES
 16 constant MEMBER-CELLS
 
-: PATH-PTR ( ^n -- ^^u8 ) 6 ptr-field ;
-: PATH-LEN ( ^n -- ^n ) 7 cells + ;
-: MEMBERS ( ^n -- ^^n ) 10 ptr-field ;
-: MEMBER-COUNT ( ^n -- ^n ) 11 cells + ;
-: END-OFF ( ^n -- ^n ) 12 cells + ;
-: DIRECTORY-OFF ( ^n -- ^n ) 13 cells + ;
-: DIRECTORY-SIZE ( ^n -- ^n ) 14 cells + ;
-: ZIP-BASE ( ^n -- ^n ) 15 cells + ;
-: PREFIX-SIZE ( ^n -- ^n ) 16 cells + ;
-: DIRECTORY-TAIL ( ^n -- ^n ) 17 cells + ;
-: OUT-LEN ( ^n -- ^n ) 18 cells + ;
-: OUT-DIRECTORY ( ^n -- ^n ) 19 cells + ;
-: TEMP-FD ( ^n -- ^n ) 20 cells + ;
-: END64-OFF ( ^n -- ^n ) 21 cells + ;
-: DIRTY ( ^n -- ^n ) 22 cells + ;
-
 : CENTRAL-OFF ( ^n -- ^n ) 0 cells + ;
 : CENTRAL-LEN ( ^n -- ^n ) 1 cells + ;
 : LOCAL-OFF ( ^n -- ^n ) 2 cells + ;
@@ -86,74 +70,83 @@ MEMBER-CELLS 3 + constant ADDED-CELLS
 : U32! ( n ^u8 -- ) 4 LE! ;
 : U64! ( n ^u8 -- ) 8 LE! ;
 
-: RAW-RANGE ( ^n n n -- ) {: node:^ off:n len:n :}
+: RAW-RANGE ( ^archive-rec n n -- ) {: node:^ off:n len:n :}
    off SIZE-CHECK len SIZE-CHECK
-   off node RAW-LEN @ > if E-READ throw then
-   len node RAW-LEN @ off - > if E-READ throw then ;
+   off node ARCHIVE-REC-RAW-LEN @ > if E-READ throw then
+   len node ARCHIVE-REC-RAW-LEN @ off - > if E-READ throw then ;
 
-: RAW-READ ( ^n n n ^u8 -- ) {: node:^ off:n len:n dst:^ :}
+: RAW-READ ( ^archive-rec n n ^u8 -- ) {: node:^ off:n len:n dst:^ :}
    0 begin dup len < while
       dup {: done:n :}
-      node SNAP-FD @ dst done + len done - off done +
+      node ARCHIVE-REC-SNAP-FD @ dst done + len done - off done +
       OS-FILE:PREAD {: got:n :}
       got 0 < if E-FS-IO throw then
       got 0= got len done - > or if E-READ throw then
       got +
    repeat drop ;
 
-: RAW-SPAN ( ^n n n -- ^u8 ) {: node:^ off:n len:n :}
-   node off len RAW-RANGE
-   node RAW-PTR @ dup NULL? 0= if off + exit then drop
-   off node DIRECTORY-OFF @ >= if
-      off node DIRECTORY-OFF @ - {: delta:n :}
-      delta node DIRECTORY-SIZE @ <= if
-         len node DIRECTORY-SIZE @ delta - <= if
-            node DIRECTORY-PTR @ delta + exit
+: SNAPSHOT-SPAN ( ^archive-rec n n -- ^u8 ) {: node:^ off:n len:n :}
+   off node ARCHIVE-REC-DIRECTORY-OFF @ >= if
+      off node ARCHIVE-REC-DIRECTORY-OFF @ - {: delta:n :}
+      delta node ARCHIVE-REC-DIRECTORY-SIZE @ <= if
+         len node ARCHIVE-REC-DIRECTORY-SIZE @ delta - <= if
+            node ARCHIVE-REC-DIRECTORY-PTR @ delta + exit
          then
       then
    then
    len $10000 > if E-READ throw then
-   node off len node RAW-SCRATCH @ RAW-READ
-   node RAW-SCRATCH @ ;
-: RAW-U16 ( ^n n -- n ) 2 RAW-SPAN U16@ ;
-: PARTS ( ^n -- n ) PART-COUNT @ 1 max ;
+   node off len node ARCHIVE-REC-RAW-SCRATCH @ RAW-READ
+   node ARCHIVE-REC-RAW-SCRATCH @ ;
+: RAW-SPAN ( ^archive-rec n n -- ^u8 ) {: node:^ off:n len:n :}
+   node off len RAW-RANGE
+   node ARCHIVE-REC-RAW-PTR @ MATCH nullable
+      none OF node off len SNAPSHOT-SPAN ENDOF
+      some OF off + ENDOF
+   ;MATCH ;
+\ The mapped snapshot's first byte; parsing runs only while it is mapped.
+: RAW-BASE ( ^archive-rec -- ^u8 )
+   ARCHIVE-REC-RAW-PTR @
+   MATCH nullable none OF E-READ throw ENDOF some OF ENDOF ;MATCH ;
+: RAW-U16 ( ^archive-rec n -- n ) 2 RAW-SPAN U16@ ;
+: PARTS ( ^archive-rec -- n ) ARCHIVE-REC-PART-COUNT @ 1 max ;
 \ The snapshot offset of part disk's first byte, from which the offsets the
 \ records give on that part count (APPNOTE 4.4.16); one file is part 0.
-: PART-START ( ^n n -- n ) {: node:^ disk:n :}
+: PART-START ( ^archive-rec n -- n ) {: node:^ disk:n :}
    disk 0 < disk node PARTS >= or if E-READ throw then
    disk 0= if 0 exit then
-   node PART-STARTS @ disk cells + @ ;
-: RAW-U32 ( ^n n -- n ) 4 RAW-SPAN U32@ ;
-: RAW-U64 ( ^n n -- n ) 8 RAW-SPAN U64@ ;
-: SIGNATURE! ( ^n n n -- ) {: node:^ off:n sig:n :}
+   node ARCHIVE-REC-PART-STARTS @ disk SPAN:CELL@ ;
+: RAW-U32 ( ^archive-rec n -- n ) 4 RAW-SPAN U32@ ;
+: RAW-U64 ( ^archive-rec n -- n ) 8 RAW-SPAN U64@ ;
+: SIGNATURE! ( ^archive-rec n n -- ) {: node:^ off:n sig:n :}
    node off RAW-U32 sig <> if E-READ throw then ;
 
-: END-MATCH? ( ^n n -- bool ) {: node:^ off:n :}
+: END-MATCH? ( ^archive-rec n -- bool ) {: node:^ off:n :}
    node off RAW-U32 END-SIG <> if false exit then
-   node off $14 + RAW-U16 off + END-BYTES + node RAW-LEN @ = ;
-: FIND-END ( ^n -- n ) {: node:^ :}
-   node RAW-LEN @ END-BYTES - dup 0 < if E-OPEN throw then
-   begin dup node RAW-LEN @ END-BYTES - U16-MAX - 0 max >= while
+   node off $14 + RAW-U16 off + END-BYTES + node ARCHIVE-REC-RAW-LEN @ = ;
+: FIND-END ( ^archive-rec -- n ) {: node:^ :}
+   node ARCHIVE-REC-RAW-LEN @ END-BYTES - dup 0 < if E-OPEN throw then
+   begin dup node ARCHIVE-REC-RAW-LEN @ END-BYTES - U16-MAX - 0 max >= while
       node over END-MATCH? if exit then 1-
    repeat E-OPEN throw ;
 
-: HAS-END64? ( ^n -- bool ) {: node:^ :}
-   node END-OFF @ LOCATOR-BYTES < if false exit then
-   node node END-OFF @ LOCATOR-BYTES - RAW-U32 LOCATOR-SIG = ;
-: END64-MATCH? ( ^n n -- bool ) {: node:^ off:n :}
+: HAS-END64? ( ^archive-rec -- bool ) {: node:^ :}
+   node ARCHIVE-REC-END-OFF @ LOCATOR-BYTES < if false exit then
+   node node ARCHIVE-REC-END-OFF @ LOCATOR-BYTES - RAW-U32 LOCATOR-SIG = ;
+: END64-MATCH? ( ^archive-rec n -- bool ) {: node:^ off:n :}
    node off RAW-U32 END64-SIG <> if false exit then
    node off 4 + 8 RAW-SPAN 8 >str LE@
-   node END-OFF @ LOCATOR-BYTES - off - $C - = ;
+   node ARCHIVE-REC-END-OFF @ LOCATOR-BYTES - off - $C - = ;
 
-: LOCATOR-OFFSET ( ^n -- n ) {: node:^ :}
-   node END-OFF @ LOCATOR-BYTES - {: loc:n :}
+: LOCATOR-OFFSET ( ^archive-rec -- n ) {: node:^ :}
+   node ARCHIVE-REC-END-OFF @ LOCATOR-BYTES - {: loc:n :}
    node loc 8 + RAW-U64 node node loc 4 + RAW-U32 PART-START SAFE+ ;
 
-: DIRECT-END64? ( ^n n -- bool ) {: node:^ off:n :}
-   off node END-OFF @ LOCATOR-BYTES - END64-BYTES - > if false exit then
+: DIRECT-END64? ( ^archive-rec n -- bool ) {: node:^ off:n :}
+   off node ARCHIVE-REC-END-OFF @ LOCATOR-BYTES - END64-BYTES - >
+   if false exit then
    node off END64-MATCH? ;
 
-: DIRECTORY-STRUCTURE? ( ^n n n n -- bool )
+: DIRECTORY-STRUCTURE? ( ^archive-rec n n n -- bool )
    {: node:^ start:n size:n count:n :}
    count 0 < if false exit then
    count size CENTRAL-BYTES / > if false exit then
@@ -167,7 +160,7 @@ MEMBER-CELLS 3 + constant ADDED-CELLS
       dup size > if drop false unloop exit then
    loop size = ;
 
-: PREFIX-END64? ( ^n n -- bool ) {: node:^ off:n :}
+: PREFIX-END64? ( ^archive-rec n -- bool ) {: node:^ off:n :}
    node off END64-MATCH? 0= if false exit then
    node LOCATOR-OFFSET {: located:n :}
    off located < if false exit then
@@ -179,73 +172,74 @@ MEMBER-CELLS 3 + constant ADDED-CELLS
    node off $20 + 8 RAW-SPAN 8 >str LE@ {: count:n :}
    node off size - size count DIRECTORY-STRUCTURE? ;
 
-: FIND-END64 ( ^n -- n ) {: node:^ :}
+: FIND-END64 ( ^archive-rec -- n ) {: node:^ :}
    node LOCATOR-OFFSET dup node swap DIRECT-END64? if exit then drop
-   node END-OFF @ LOCATOR-BYTES - END64-BYTES -
+   node ARCHIVE-REC-END-OFF @ LOCATOR-BYTES - END64-BYTES -
    begin dup 0 >= while
       node over PREFIX-END64? if exit then 1-
    repeat E-READ throw ;
 
 \ A split archive's last part holds only the directory entries written to it.
-: ENTRIES-CHECK ( n n ^n -- ) {: here:n total:n node:^ :}
+: ENTRIES-CHECK ( n n ^archive-rec -- ) {: here:n total:n node:^ :}
    node PARTS 1 = if here total <> else here total > then
    if E-READ throw then ;
 
 \ The base: the directory's offset in the snapshot less its offset recorded
 \ on its part. Only a split archive's first part could carry a prefix, which
 \ would shift its records alone, so a split archive with one is E-OPEN.
-: BASE! ( ^n n n -- ) {: node:^ disk:n recorded:n :}
-   node DIRECTORY-OFF @ node disk PART-START - recorded - {: base:n :}
-   base node ZIP-BASE !
+: BASE! ( ^archive-rec n n -- ) {: node:^ disk:n recorded:n :}
+   node ARCHIVE-REC-DIRECTORY-OFF @ node disk PART-START - recorded -
+   {: base:n :}
+   base node ARCHIVE-REC-ZIP-BASE !
    node PARTS 1 > base 0<> and if E-OPEN throw then ;
 
 \ The end record is on the last part, and names the part the directory
 \ starts on.
-: END-CLASSIC ( ^n -- ) {: node:^ :}
-   node END-OFF @ {: off:n :}
+: END-CLASSIC ( ^archive-rec -- ) {: node:^ :}
+   node ARCHIVE-REC-END-OFF @ {: off:n :}
    node off 4 + RAW-U16 1+ node PARTS <> if E-PARTS throw then
    node off 8 + RAW-U16 node off $A + RAW-U16 node ENTRIES-CHECK
-   node off $A + RAW-U16 node MEMBER-COUNT !
-   node off $C + RAW-U32 node DIRECTORY-SIZE !
-   off node DIRECTORY-SIZE @ - node DIRECTORY-OFF !
+   node off $A + RAW-U16 node ARCHIVE-REC-MEMBER-COUNT !
+   node off $C + RAW-U32 node ARCHIVE-REC-DIRECTORY-SIZE !
+   off node ARCHIVE-REC-DIRECTORY-SIZE @ - node ARCHIVE-REC-DIRECTORY-OFF !
    node node off 6 + RAW-U16 node off $10 + RAW-U32 BASE! ;
 
 : END-FIELD-MATCH? ( n n n -- bool )
    {: found:n expected:n sentinel:n :}
    found expected = found sentinel = or ;
 
-: LOCATOR-CHECK ( ^n -- ) {: node:^ :}
-   node END-OFF @ LOCATOR-BYTES - {: loc:n :}
+: LOCATOR-CHECK ( ^archive-rec -- ) {: node:^ :}
+   node ARCHIVE-REC-END-OFF @ LOCATOR-BYTES - {: loc:n :}
    node loc $10 + RAW-U32 node PARTS <> if E-PARTS throw then
    node loc 4 + RAW-U32 node PARTS >= if E-OPEN throw then ;
 
-: END-WIDE ( ^n -- ) {: node:^ :}
+: END-WIDE ( ^archive-rec -- ) {: node:^ :}
    node LOCATOR-CHECK
    node FIND-END64 {: off:n :}
-   off node END64-OFF !
+   off node ARCHIVE-REC-END64-OFF !
    node off $10 + RAW-U32 {: last:n :}
    node off $14 + RAW-U32 {: first:n :}
    node off $18 + RAW-U64 {: here:n :}
    last 1+ node PARTS <> if E-READ throw then
    here node off $20 + RAW-U64 node ENTRIES-CHECK
-   node off $20 + RAW-U64 node MEMBER-COUNT !
-   node off $28 + RAW-U64 node DIRECTORY-SIZE !
-   node END-OFF @ {: classic:n :}
+   node off $20 + RAW-U64 node ARCHIVE-REC-MEMBER-COUNT !
+   node off $28 + RAW-U64 node ARCHIVE-REC-DIRECTORY-SIZE !
+   node ARCHIVE-REC-END-OFF @ {: classic:n :}
    node classic 4 + RAW-U16 last U16-MAX END-FIELD-MATCH? 0= if E-OPEN throw then
    node classic 6 + RAW-U16 first U16-MAX END-FIELD-MATCH? 0= if E-OPEN throw then
    node classic 8 + RAW-U16 here U16-MAX
       END-FIELD-MATCH? 0= if E-OPEN throw then
-   node classic $A + RAW-U16 node MEMBER-COUNT @ U16-MAX
+   node classic $A + RAW-U16 node ARCHIVE-REC-MEMBER-COUNT @ U16-MAX
       END-FIELD-MATCH? 0= if E-OPEN throw then
-   node classic $C + RAW-U32 node DIRECTORY-SIZE @ U32-MAX
+   node classic $C + RAW-U32 node ARCHIVE-REC-DIRECTORY-SIZE @ U32-MAX
       END-FIELD-MATCH? 0= if E-OPEN throw then
    node classic $10 + RAW-U32 node off $30 + RAW-U64 U32-MAX
       END-FIELD-MATCH? 0= if E-OPEN throw then
-   off node DIRECTORY-SIZE @ - node DIRECTORY-OFF !
+   off node ARCHIVE-REC-DIRECTORY-SIZE @ - node ARCHIVE-REC-DIRECTORY-OFF !
    node first node off $30 + RAW-U64 BASE! ;
 
-: MEMBER-AT ( ^n n -- ^n ) {: node:^ idx:n :}
-   node MEMBERS @ idx MEMBER-CELLS * cells + ;
+: MEMBER-AT ( ^archive-rec n -- ^n ) {: node:^ idx:n :}
+   node ARCHIVE-REC-MEMBERS @ idx MEMBER-CELLS * cells + ;
 \ zlib's crc32 reads at most U32-MAX bytes a call; a member may be longer.
 : CRC-STEP ( n str -- n str ) {: crc:n data:str :}
    data STR:LEN U32-MAX min {: step:n :}
@@ -257,11 +251,11 @@ MEMBER-CELLS 3 + constant ADDED-CELLS
    begin dup STR:LEN 0 > while CRC-STEP repeat drop ;
 : CRC32 ( str -- n ) 0 swap CRC-FEED ;
 
-: CENTRAL-PTR ( ^n ^n -- ^u8 )
+: CENTRAL-PTR ( ^archive-rec ^n -- ^u8 )
    CENTRAL-OFF @ CENTRAL-BYTES RAW-SPAN ;
-: CENTRAL-NAME ( ^n ^n -- str )
+: CENTRAL-NAME ( ^archive-rec ^n -- str )
    CENTRAL-PTR dup CENTRAL-BYTES + swap $1C + U16@ >str ;
-: EXTRA-SPAN ( ^n ^n -- str )
+: EXTRA-SPAN ( ^archive-rec ^n -- str )
    CENTRAL-PTR {: data:^ :}
    data CENTRAL-BYTES + data $1C + U16@ + data $1E + U16@ >str ;
 
@@ -286,7 +280,7 @@ $7075 constant UNICODE-PATH-TAG
 
 \ Info-ZIP's Unicode Path field (APPNOTE 4.6.9): version 1, the CRC-32 of the
 \ header's name, then a nonempty UTF-8 name; any other field declares nothing.
-: UNICODE-PATH ( ^n ^n -- str bool ) {: node:^ member:^ :}
+: UNICODE-PATH ( ^archive-rec ^n -- str bool ) {: node:^ member:^ :}
    node member EXTRA-SPAN UNICODE-PATH-TAG EXTRA-FIND {: field:str :}
    field STR:LEN 0= if field false exit then
    field STR:DATA 2 + U16@ 5 - {: len:n :}
@@ -296,7 +290,7 @@ $7075 constant UNICODE-PATH-TAG
    body 1 + U32@ node member CENTRAL-NAME CRC32 <> if field false exit then
    body 5 + len >str true ;
 
-: UNICODE-CHECK ( ^n ^n -- ) {: node:^ member:^ :}
+: UNICODE-CHECK ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    node member UNICODE-PATH {: path:str found:bool :}
    found if path UTF8:VALID? 0= if E-OPEN throw then then ;
 
@@ -307,7 +301,7 @@ $7075 constant UNICODE-PATH-TAG
    data STR:LEN 4 < if E-READ throw then
    data STR:DATA U32@ member MEMBER-DISK !
    data STR:DATA 4 + data STR:LEN 4 - >str ;
-: PARSE-WIDE ( ^n ^n -- ) {: node:^ member:^ :}
+: PARSE-WIDE ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    node member CENTRAL-PTR {: central:^ :}
    node member EXTRA-SPAN 1 EXTRA-FIND {: extra:str :}
    central $18 + U32@ U32-MAX =
@@ -324,7 +318,7 @@ $7075 constant UNICODE-PATH-TAG
    central $18 + U32@ U32-MAX = if WIDE-FIELD member PLAIN-SIZE ! then
    central $14 + U32@ U32-MAX = if WIDE-FIELD member PACKED-SIZE ! then
    central $2A + U32@ U32-MAX = if
-      dup STR:DATA node RAW-PTR @ - member ZIP64-OFFSET !
+      dup STR:DATA node RAW-BASE - member ZIP64-OFFSET !
       WIDE-FIELD member LOCAL-OFF !
    then
    central $22 + U16@ U16-MAX = if member WIDE-DISK then
@@ -338,7 +332,7 @@ $7075 constant UNICODE-PATH-TAG
       then
    then drop ;
 
-: MEMBER-CENTRAL ( ^n ^n n -- n ) {: node:^ member:^ off:n :}
+: MEMBER-CENTRAL ( ^archive-rec ^n n -- n ) {: node:^ member:^ off:n :}
    node off RAW-U32 CENTRAL-SIG <> if E-OPEN throw then
    off member CENTRAL-OFF !
    node member CENTRAL-PTR {: data:^ :}
@@ -357,12 +351,13 @@ $7075 constant UNICODE-PATH-TAG
    else node member UNICODE-CHECK then
    node member PARSE-WIDE next ;
 
-: WIDE-DESCRIPTOR? ( ^n ^n -- bool ) {: node:^ member:^ :}
+: WIDE-DESCRIPTOR? ( ^archive-rec ^n -- bool ) {: node:^ member:^ :}
    node member LOCAL-OFF @ LOCAL-BYTES RAW-SPAN {: local:^ :}
    local $12 + U32@ U32-MAX = local $16 + U32@ U32-MAX = or
    member PACKED-SIZE @ U32-MAX >= or member PLAIN-SIZE @ U32-MAX >= or ;
 
-: DESCRIPTOR-MATCH? ( ^n ^n n bool -- bool ) {: node:^ member:^ off:n wide:bool :}
+: DESCRIPTOR-MATCH? ( ^archive-rec ^n n bool -- bool )
+   {: node:^ member:^ off:n wide:bool :}
    node off RAW-U32 node member CENTRAL-PTR $10 + U32@ <> if false exit then
    wide if
       node off 4 + RAW-U64 member PACKED-SIZE @ =
@@ -372,7 +367,7 @@ $7075 constant UNICODE-PATH-TAG
       node off 8 + RAW-U32 member PLAIN-SIZE @ = and
    then ;
 
-: DESCRIPTOR-LEN ( ^n ^n n -- n ) {: node:^ member:^ off:n :}
+: DESCRIPTOR-LEN ( ^archive-rec ^n n -- n ) {: node:^ member:^ off:n :}
    node member WIDE-DESCRIPTOR? {: wide:bool :}
    wide if $14 else $C then {: len:n :}
    node off RAW-U32 DESCRIPTOR-SIG = if
@@ -380,8 +375,8 @@ $7075 constant UNICODE-PATH-TAG
    then
    node member off wide DESCRIPTOR-MATCH? 0= if E-READ throw then len ;
 
-: MEMBER-LOCAL ( ^n ^n -- ) {: node:^ member:^ :}
-   member LOCAL-OFF @ node ZIP-BASE @ SAFE+
+: MEMBER-LOCAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
+   member LOCAL-OFF @ node ARCHIVE-REC-ZIP-BASE @ SAFE+
    node member MEMBER-DISK @ PART-START SAFE+ {: off:n :}
    off member LOCAL-OFF ! node off LOCAL-SIG SIGNATURE!
    node off LOCAL-BYTES RAW-SPAN {: data:^ :}
@@ -393,75 +388,81 @@ $7075 constant UNICODE-PATH-TAG
       len node member off len SAFE+ DESCRIPTOR-LEN SAFE+
    else len then member LOCAL-LEN !
    node off member LOCAL-LEN @ RAW-SPAN drop
-   off node PREFIX-SIZE @ min node PREFIX-SIZE ! ;
+   off node ARCHIVE-REC-PREFIX-SIZE @ min node ARCHIVE-REC-PREFIX-SIZE ! ;
 
-: PARSE-MEMBERS ( ^n -- ) {: node:^ :}
-   node node MEMBER-COUNT @ MEMBER-CELLS cells SAFE* BUFFER-ALLOC CELL-VIEW node MEMBERS !
-   node DIRECTORY-OFF @ node PREFIX-SIZE !
-   node DIRECTORY-OFF @ node MEMBER-COUNT @ 0 ?do
-      dup node DIRECTORY-OFF @ node DIRECTORY-SIZE @ +
+: PARSE-MEMBERS ( ^archive-rec -- ) {: node:^ :}
+   node node ARCHIVE-REC-MEMBER-COUNT @ MEMBER-CELLS cells SAFE* BUFFER-ALLOC
+      CELL-VIEW node ARCHIVE-REC-MEMBERS !
+   node ARCHIVE-REC-DIRECTORY-OFF @ node ARCHIVE-REC-PREFIX-SIZE !
+   node ARCHIVE-REC-DIRECTORY-OFF @ node ARCHIVE-REC-MEMBER-COUNT @ 0 ?do
+      dup node ARCHIVE-REC-DIRECTORY-OFF @ node ARCHIVE-REC-DIRECTORY-SIZE @ +
          CENTRAL-BYTES - > if E-OPEN throw then
       node i MEMBER-AT {: member:^ :}
       node member rot MEMBER-CENTRAL
-      dup node DIRECTORY-OFF @ node DIRECTORY-SIZE @ + > if E-OPEN throw then
+      dup node ARCHIVE-REC-DIRECTORY-OFF @ node ARCHIVE-REC-DIRECTORY-SIZE @ +
+         > if E-OPEN throw then
       node member MEMBER-LOCAL
-   loop dup node DIRECTORY-TAIL !
-   node DIRECTORY-OFF @ node DIRECTORY-SIZE @ SAFE+ <> if E-OPEN throw then ;
+   loop dup node ARCHIVE-REC-DIRECTORY-TAIL !
+   node ARCHIVE-REC-DIRECTORY-OFF @ node ARCHIVE-REC-DIRECTORY-SIZE @ SAFE+ <>
+      if E-OPEN throw then ;
 
-: PARSE-RAW ( ^n -- )
+: PARSE-RAW ( ^archive-rec -- )
    {: node:^ :}
-   node FIND-END node END-OFF !
+   node FIND-END node ARCHIVE-REC-END-OFF !
    node HAS-END64? if node END-WIDE else node END-CLASSIC then
-   node ZIP-BASE @ SIZE-CHECK
-   node node node DIRECTORY-OFF @ node DIRECTORY-SIZE @ RAW-SPAN
-      node DIRECTORY-SIZE @ >str COPY-IN STR:DATA node DIRECTORY-PTR !
+   node ARCHIVE-REC-ZIP-BASE @ SIZE-CHECK
+   node node node ARCHIVE-REC-DIRECTORY-OFF @
+      node ARCHIVE-REC-DIRECTORY-SIZE @ RAW-SPAN
+      node ARCHIVE-REC-DIRECTORY-SIZE @ >str COPY-IN STR:DATA
+   node ARCHIVE-REC-DIRECTORY-PTR !
    node PARSE-MEMBERS ;
 
-: EMIT-BYTES ( ^n str -- )
+: EMIT-BYTES ( ^archive-rec str -- )
    {: node:^ data:str :}
-   node OUT-LEN @ data STR:LEN SAFE+ {: next:n :}
-   node TEMP-FD @ >FD data FD:WRITE-FULL next node OUT-LEN ! ;
-: EMIT-RAW ( ^n n n -- )
+   node ARCHIVE-REC-OUT-LEN @ data STR:LEN SAFE+ {: next:n :}
+   node ARCHIVE-REC-TEMP-FD @ >FD data FD:WRITE-FULL
+   next node ARCHIVE-REC-OUT-LEN ! ;
+: EMIT-RAW ( ^archive-rec n n -- )
    {: node:^ off:n len:n :}
    node off len RAW-RANGE
    0 begin dup len < while
       dup {: cursor:n :}
       len cursor - $4000 min {: want:n :}
-      node SNAP-FD @ node COPY-BUF @ want off cursor +
+      node ARCHIVE-REC-SNAP-FD @ node ARCHIVE-REC-COPY-BUF @ want off cursor +
       OS-FILE:PREAD {: got:n :}
       got 0 <= got want > or if E-COMMIT throw then
-      node node COPY-BUF @ got >str EMIT-BYTES got +
+      node node ARCHIVE-REC-COPY-BUF @ got >str EMIT-BYTES got +
    repeat drop ;
-: EMIT-NUMBER ( ^n n n -- )
+: EMIT-NUMBER ( ^archive-rec n n -- )
    {: node:^ value:n width:n :}
    value PATCH width LE!
    node PATCH width >str EMIT-BYTES ;
-: EMIT-U16 ( ^n n -- ) 2 EMIT-NUMBER ;
-: EMIT-U32 ( ^n n -- ) 4 EMIT-NUMBER ;
-: EMIT-U64 ( ^n n -- ) 8 EMIT-NUMBER ;
-: READ-PATCH ( ^n n n -- ) {: node:^ off:n len:n :}
+: EMIT-U16 ( ^archive-rec n -- ) 2 EMIT-NUMBER ;
+: EMIT-U32 ( ^archive-rec n -- ) 4 EMIT-NUMBER ;
+: EMIT-U64 ( ^archive-rec n -- ) 8 EMIT-NUMBER ;
+: READ-PATCH ( ^archive-rec n n -- ) {: node:^ off:n len:n :}
    0 begin dup len < while
       dup {: done:n :}
-      node TEMP-FD @ PATCH done + len done - off done +
+      node ARCHIVE-REC-TEMP-FD @ PATCH done + len done - off done +
       OS-FILE:PREAD
       {: got:n :}
       got 0 <= got len done - > or if E-COMMIT throw then
       got +
    repeat drop ;
-: WRITE-PATCH ( ^n n n -- ) {: node:^ off:n len:n :}
+: WRITE-PATCH ( ^archive-rec n n -- ) {: node:^ off:n len:n :}
    0 begin dup len < while
       dup {: done:n :}
-      node TEMP-FD @ PATCH done + len done - >str off done +
+      node ARCHIVE-REC-TEMP-FD @ PATCH done + len done - >str off done +
       OS-FILE:PWRITE
       {: got:n :}
       got 0 <= got len done - > or if E-COMMIT throw then
       got +
    repeat drop ;
-: OUT-AT ( ^n n n -- ^u8 )
+: OUT-AT ( ^archive-rec n n -- ^u8 )
    {: node:^ off:n len:n :}
    len SCRATCH-BYTES > if E-COMMIT throw then
    node off len READ-PATCH PATCH ;
-: PATCH-FLUSH ( ^n n n -- ) WRITE-PATCH ;
+: PATCH-FLUSH ( ^archive-rec n n -- ) WRITE-PATCH ;
 : REPLACED? ( ^n -- bool ) REPLACEMENT @ NULL? 0= ;
 : OUTPUT-SIZE ( ^n -- n )
    dup REPLACED? if REPLACE-LEN else PLAIN-SIZE then @ ;
@@ -472,21 +473,21 @@ $7075 constant UNICODE-PATH-TAG
 : OFFSET64? ( ^n -- bool ) NEW-LOCAL @ U32-MAX >= ;
 : CENTRAL64? ( ^n -- bool ) dup SIZE64? swap OFFSET64? or ;
 
-: EMIT-EXTRAS ( ^n str -- ) {: node:^ data:str :}
+: EMIT-EXTRAS ( ^archive-rec str -- ) {: node:^ data:str :}
    data begin dup STR:LEN 0 > while
       dup EXTRA-CHECK dup STR:DATA 2 + U16@ 4 + {: step:n :}
       dup STR:DATA U16@ 1 <> if node over STR:DATA step >str EMIT-BYTES then
       dup STR:DATA step + swap STR:LEN step - >str
    repeat drop ;
 
-: EMIT-WIDE-SIZES ( ^n ^n -- ) {: node:^ member:^ :}
+: EMIT-WIDE-SIZES ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    node member OUTPUT-SIZE EMIT-U64
    node member OUTPUT-COMPRESSED EMIT-U64 ;
 \ A local record's ZIP64 field (APPNOTE 4.5.3), which holds both sizes.
-: LOCAL-WIDE ( ^n ^n -- ) {: node:^ member:^ :}
+: LOCAL-WIDE ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    member SIZE64? 0= if exit then
    node 1 EMIT-U16 node $10 EMIT-U16 node member EMIT-WIDE-SIZES ;
-: LOCAL-EXTRAS ( ^n ^n ^u8 -- ) {: node:^ member:^ data:^ :}
+: LOCAL-EXTRAS ( ^archive-rec ^n ^u8 -- ) {: node:^ member:^ data:^ :}
    data $1C + U16@ {: extra-len:n :}
    node node member LOCAL-OFF @ LOCAL-BYTES + data $1A + U16@ +
       extra-len RAW-SPAN
@@ -502,19 +503,21 @@ $7075 constant UNICODE-PATH-TAG
 
 : WIDE-VERSION ( bool -- n ) if $2D else $14 then ;
 
-: WRITE-LOCAL ( ^n ^n -- ) {: node:^ member:^ :}
-   node OUT-LEN @ node ZIP-BASE @ - dup SIZE-CHECK member NEW-LOCAL !
+: WRITE-LOCAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
+   node ARCHIVE-REC-OUT-LEN @ node ARCHIVE-REC-ZIP-BASE @ - dup SIZE-CHECK
+      member NEW-LOCAL !
    member REPLACED? 0= if
       node member LOCAL-OFF @ member LOCAL-LEN @ EMIT-RAW exit
    then
-   node OUT-LEN @ {: start:n :}
+   node ARCHIVE-REC-OUT-LEN @ {: start:n :}
    node member LOCAL-OFF @ LOCAL-BYTES RAW-SPAN {: original:^ :}
    node original LOCAL-BYTES >str EMIT-BYTES
    node member LOCAL-OFF @ LOCAL-BYTES + original $1A + U16@ EMIT-RAW
-   node OUT-LEN @ {: extras:n :}
+   node ARCHIVE-REC-OUT-LEN @ {: extras:n :}
    node member original LOCAL-EXTRAS
    node start LOCAL-BYTES OUT-AT {: header:^ :}
-   node OUT-LEN @ extras - dup U16-MAX > if E-SIZE throw then header $1C + U16!
+   node ARCHIVE-REC-OUT-LEN @ extras - dup U16-MAX > if E-SIZE throw then
+      header $1C + U16!
    member header 0 PATCH-CONTENT
    member SIZE64? WIDE-VERSION header 4 + U16!
    node start LOCAL-BYTES PATCH-FLUSH
@@ -525,15 +528,16 @@ $7075 constant UNICODE-PATH-TAG
 : WIDE-BYTES ( ^n -- n ) {: member:^ :}
    member CENTRAL64? 0= if 0 exit then
    member SIZE64? if $14 else 4 then member OFFSET64? if 8 + then ;
-: CENTRAL-WIDE ( ^n ^n -- ) {: node:^ member:^ :}
+: CENTRAL-WIDE ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    member CENTRAL64? 0= if exit then
    node 1 EMIT-U16 node member WIDE-BYTES 4 - EMIT-U16
    member SIZE64? if node member EMIT-WIDE-SIZES then
    member OFFSET64? if node member NEW-LOCAL @ EMIT-U64 then ;
-: CENTRAL-EXTRAS ( ^n ^n -- ) {: node:^ member:^ :}
+: CENTRAL-EXTRAS ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    node node member EXTRA-SPAN EMIT-EXTRAS node member CENTRAL-WIDE ;
 
-: PATCH-CENTRAL ( ^n ^n n n -- ) {: node:^ member:^ start:n extras:n :}
+: PATCH-CENTRAL ( ^archive-rec ^n n n -- )
+   {: node:^ member:^ start:n extras:n :}
    node start CENTRAL-BYTES OUT-AT {: header:^ :}
    extras dup U16-MAX > if E-SIZE throw then header $1E + U16!
    member NEW-LOCAL @ U32-MAX min header $2A + U32!
@@ -547,19 +551,19 @@ $7075 constant UNICODE-PATH-TAG
    member REPLACED? if member header 2 PATCH-CONTENT then
    node start CENTRAL-BYTES PATCH-FLUSH ;
 
-: REBUILD-CENTRAL ( ^n ^n -- ) {: node:^ member:^ :}
-   node OUT-LEN @ {: start:n :}
+: REBUILD-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
+   node ARCHIVE-REC-OUT-LEN @ {: start:n :}
    node member CENTRAL-PTR {: original:^ :}
    node original CENTRAL-BYTES original $1C + U16@ + >str EMIT-BYTES
-   node OUT-LEN @ {: extra-start:n :}
+   node ARCHIVE-REC-OUT-LEN @ {: extra-start:n :}
    node member CENTRAL-EXTRAS
-   node OUT-LEN @ extra-start - {: extras:n :}
+   node ARCHIVE-REC-OUT-LEN @ extra-start - {: extras:n :}
    node original CENTRAL-BYTES + original $1C + U16@ + original $1E + U16@ +
    original $20 + U16@ >str EMIT-BYTES
    node member start extras PATCH-CENTRAL ;
 
-: COPY-CENTRAL ( ^n ^n -- ) {: node:^ member:^ :}
-   node OUT-LEN @ {: start:n :}
+: COPY-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
+   node ARCHIVE-REC-OUT-LEN @ {: start:n :}
    node member CENTRAL-OFF @ member CENTRAL-LEN @ EMIT-RAW
    member ZIP64-OFFSET @ 0 <> if
       member NEW-LOCAL @
@@ -575,25 +579,25 @@ $7075 constant UNICODE-PATH-TAG
    central $18 + U32@ U32-MAX = if 8 + then
    central $14 + U32@ U32-MAX = if 8 + then ;
 
-: PROMOTE-EXISTING ( ^n ^n ^u8 -- n ) {: node:^ member:^ extra:^ :}
+: PROMOTE-EXISTING ( ^archive-rec ^n ^u8 -- n ) {: node:^ member:^ extra:^ :}
    node member CENTRAL-PTR {: central:^ :}
    central extra OFFSET-INSERTION {: split:n :}
-   node OUT-LEN @ extra central - + {: extra-out:n :}
+   node ARCHIVE-REC-OUT-LEN @ extra central - + {: extra-out:n :}
    node member CENTRAL-OFF @ split EMIT-RAW
    node member NEW-LOCAL @ EMIT-U64
    node member CENTRAL-OFF @ split + member CENTRAL-LEN @ split - EMIT-RAW
    extra 2 + U16@ 8 + node extra-out 4 OUT-AT 2 + U16!
    node extra-out 4 PATCH-FLUSH 8 ;
 
-: PROMOTE-NEW ( ^n ^n -- n ) {: node:^ member:^ :}
+: PROMOTE-NEW ( ^archive-rec ^n -- n ) {: node:^ member:^ :}
    node member CENTRAL-PTR {: central:^ :}
    CENTRAL-BYTES central $1C + U16@ + central $1E + U16@ + {: split:n :}
    node member CENTRAL-OFF @ split EMIT-RAW
    node 1 EMIT-U16 node 8 EMIT-U16 node member NEW-LOCAL @ EMIT-U64
    node member CENTRAL-OFF @ split + member CENTRAL-LEN @ split - EMIT-RAW $C ;
 
-: PROMOTE-CENTRAL ( ^n ^n -- ) {: node:^ member:^ :}
-   node OUT-LEN @ {: start:n :}
+: PROMOTE-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
+   node ARCHIVE-REC-OUT-LEN @ {: start:n :}
    node member EXTRA-SPAN 1 EXTRA-FIND {: extra:str :}
    extra STR:LEN 0= if node member PROMOTE-NEW else node member extra STR:DATA PROMOTE-EXISTING then
    {: added:n :}
@@ -602,7 +606,7 @@ $7075 constant UNICODE-PATH-TAG
    header 6 + U16@ $2D max header 6 + U16! U32-MAX header $2A + U32!
    node start CENTRAL-BYTES PATCH-FLUSH ;
 
-: WRITE-CENTRAL ( ^n ^n -- ) {: node:^ member:^ :}
+: WRITE-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    member REPLACED? if node member REBUILD-CENTRAL exit then
    member OFFSET64? member ZIP64-OFFSET @ 0= and if
       node member PROMOTE-CENTRAL
@@ -628,8 +632,9 @@ $21 constant FIRST-DATE
    added REPLACE-LEN @ U32-MAX min dup at $C + U32! at $10 + U32!
    added ADDED-NAME-LEN @ at $14 + U16! ;
 
-: ADDED-LOCAL ( ^n ^n -- ) {: node:^ added:^ :}
-   node OUT-LEN @ node ZIP-BASE @ - dup SIZE-CHECK added NEW-LOCAL !
+: ADDED-LOCAL ( ^archive-rec ^n -- ) {: node:^ added:^ :}
+   node ARCHIVE-REC-OUT-LEN @ node ARCHIVE-REC-ZIP-BASE @ - dup SIZE-CHECK
+      added NEW-LOCAL !
    LOCAL-SIG PATCH U32!
    added SIZE64? WIDE-VERSION PATCH 4 + U16!
    added PATCH 6 + ADDED-FIELDS
@@ -643,7 +648,7 @@ $21 constant FIRST-DATE
 3 constant HOST-UNIX
 $81A40000 constant FILE-ATTRIBUTES
 
-: ADDED-CENTRAL ( ^n ^n -- ) {: node:^ added:^ :}
+: ADDED-CENTRAL ( ^archive-rec ^n -- ) {: node:^ added:^ :}
    CENTRAL-SIG PATCH U32!
    added CENTRAL64? WIDE-VERSION {: version:n :}
    version HOST-UNIX 8 lshift or PATCH 4 + U16!
@@ -656,98 +661,108 @@ $81A40000 constant FILE-ATTRIBUTES
    node PATCH CENTRAL-BYTES >str EMIT-BYTES
    node added ADDED-NAME EMIT-BYTES node added CENTRAL-WIDE ;
 
-: EACH-ADDED ( ^n [ ^n ^n -- ] -- ) {: node:^ emit :}
-   node ADDED @ begin dup NULL? 0= while
+: EACH-ADDED ( ^archive-rec [ ^archive-rec ^n -- ] -- ) {: node:^ emit :}
+   node ARCHIVE-REC-ADDED @ begin dup NULL? 0= while
       node over emit execute ADDED-LINK @
    repeat drop ;
 
-: ADDED-COUNT ( ^n -- n )
-   0 swap ADDED @ begin dup NULL? 0= while
+: ADDED-COUNT ( ^archive-rec -- n )
+   0 swap ARCHIVE-REC-ADDED @ begin dup NULL? 0= while
       swap 1+ swap ADDED-LINK @
    repeat drop ;
 
-: WRITE-MEMBERS ( ^n -- ) {: node:^ :}
-   node 0 node PREFIX-SIZE @ EMIT-RAW
-   node MEMBER-COUNT @ 0 ?do
+: WRITE-MEMBERS ( ^archive-rec -- ) {: node:^ :}
+   node 0 node ARCHIVE-REC-PREFIX-SIZE @ EMIT-RAW
+   node ARCHIVE-REC-MEMBER-COUNT @ 0 ?do
       node i MEMBER-AT {: member:^ :}
       member REMOVED? 0= if node member WRITE-LOCAL then
    loop
    node [: ADDED-LOCAL ;] EACH-ADDED
-   node OUT-LEN @ node OUT-DIRECTORY !
-   node MEMBER-COUNT @ 0 ?do
+   node ARCHIVE-REC-OUT-LEN @ node ARCHIVE-REC-OUT-DIRECTORY !
+   node ARCHIVE-REC-MEMBER-COUNT @ 0 ?do
       node i MEMBER-AT {: member:^ :}
       member REMOVED? 0= if node member WRITE-CENTRAL then
    loop
    node [: ADDED-CENTRAL ;] EACH-ADDED
-   node node DIRECTORY-TAIL @
-   node DIRECTORY-OFF @ node DIRECTORY-SIZE @ + node DIRECTORY-TAIL @ - EMIT-RAW ;
+   node node ARCHIVE-REC-DIRECTORY-TAIL @
+   node ARCHIVE-REC-DIRECTORY-OFF @ node ARCHIVE-REC-DIRECTORY-SIZE @ +
+      node ARCHIVE-REC-DIRECTORY-TAIL @ - EMIT-RAW ;
 
-: OUTPUT-COUNT ( ^n -- n ) {: node:^ :}
-   node ADDED-COUNT node MEMBER-COUNT @ 0 ?do
+: OUTPUT-COUNT ( ^archive-rec -- n ) {: node:^ :}
+   node ADDED-COUNT node ARCHIVE-REC-MEMBER-COUNT @ 0 ?do
       node i MEMBER-AT REMOVED? 0= if 1+ then
    loop ;
 
-: NEED-END64? ( ^n n -- bool ) {: node:^ dirsize:n :}
-   node END64-OFF @ 0 <> node OUTPUT-COUNT U16-MAX >= or
-   dirsize U32-MAX >= or node OUT-DIRECTORY @ node ZIP-BASE @ - U32-MAX >= or ;
+: NEED-END64? ( ^archive-rec n -- bool ) {: node:^ dirsize:n :}
+   node ARCHIVE-REC-END64-OFF @ 0 <> node OUTPUT-COUNT U16-MAX >= or
+   dirsize U32-MAX >= or
+   node ARCHIVE-REC-OUT-DIRECTORY @ node ARCHIVE-REC-ZIP-BASE @ -
+   U32-MAX >= or ;
 
-: NEW-END64 ( ^n -- ) {: node:^ :}
+: NEW-END64 ( ^archive-rec -- ) {: node:^ :}
    node END64-SIG EMIT-U32 node $2C EMIT-U64
    node $2D EMIT-U16 node $2D EMIT-U16 node 0 EMIT-U64
    node 0 EMIT-U64 node 0 EMIT-U64 node 0 EMIT-U64 node 0 EMIT-U64 ;
 
-: WRITE-END64 ( ^n n -- ) {: node:^ dirsize:n :}
-   node OUT-LEN @ {: start:n :}
-   node END64-OFF @ 0 <> if
-      node node END64-OFF @ node END-OFF @ LOCATOR-BYTES - node END64-OFF @ - EMIT-RAW
+: WRITE-END64 ( ^archive-rec n -- ) {: node:^ dirsize:n :}
+   node ARCHIVE-REC-OUT-LEN @ {: start:n :}
+   node ARCHIVE-REC-END64-OFF @ 0 <> if
+      node node ARCHIVE-REC-END64-OFF @ node ARCHIVE-REC-END-OFF @
+         LOCATOR-BYTES - node ARCHIVE-REC-END64-OFF @ - EMIT-RAW
    else node NEW-END64 then
    node start END64-BYTES OUT-AT {: header:^ :}
    node OUTPUT-COUNT header $18 + U64! node OUTPUT-COUNT header $20 + U64!
    dirsize header $28 + U64!
-   node OUT-DIRECTORY @ node ZIP-BASE @ - header $30 + U64!
+   node ARCHIVE-REC-OUT-DIRECTORY @ node ARCHIVE-REC-ZIP-BASE @ -
+      header $30 + U64!
    node start END64-BYTES PATCH-FLUSH
    node LOCATOR-SIG EMIT-U32 node 0 EMIT-U32
-   node start node ZIP-BASE @ - EMIT-U64 node 1 EMIT-U32 ;
+   node start node ARCHIVE-REC-ZIP-BASE @ - EMIT-U64 node 1 EMIT-U32 ;
 
-: WRITE-END ( ^n -- ) {: node:^ :}
-   node OUT-LEN @ node OUT-DIRECTORY @ - {: dirsize:n :}
+: WRITE-END ( ^archive-rec -- ) {: node:^ :}
+   node ARCHIVE-REC-OUT-LEN @ node ARCHIVE-REC-OUT-DIRECTORY @ - {: dirsize:n :}
    node dirsize NEED-END64? if node dirsize WRITE-END64 then
-   node OUT-LEN @ {: start:n :}
-   node node END-OFF @ node RAW-LEN @ node END-OFF @ - EMIT-RAW
+   node ARCHIVE-REC-OUT-LEN @ {: start:n :}
+   node node ARCHIVE-REC-END-OFF @
+      node ARCHIVE-REC-RAW-LEN @ node ARCHIVE-REC-END-OFF @ - EMIT-RAW
    node start END-BYTES OUT-AT {: header:^ :}
    node OUTPUT-COUNT U16-MAX min dup header 8 + U16! header $A + U16!
    dirsize U32-MAX min header $C + U32!
-   node OUT-DIRECTORY @ node ZIP-BASE @ - U32-MAX min header $10 + U32!
+   node ARCHIVE-REC-OUT-DIRECTORY @ node ARCHIVE-REC-ZIP-BASE @ - U32-MAX min
+      header $10 + U32!
    node start END-BYTES PATCH-FLUSH ;
 
-: BUILD-OUTPUT ( ^n -- )
+: BUILD-OUTPUT ( ^archive-rec -- )
    dup WRITE-MEMBERS WRITE-END ;
 
-: TEMP-WRITE ( ^n -- )
+: TEMP-WRITE ( ^archive-rec -- )
    {: node:^ :}
-   node TEMP-FD @ -1 node TEMP-FD !
+   node ARCHIVE-REC-TEMP-FD @ -1 node ARCHIVE-REC-TEMP-FD !
    OS-FILE:CLOSE-ERRNO 0 <> if E-COMMIT throw then ;
-: FILL-SIBLING ( ^n str -- ^n )
+: FILL-SIBLING ( ^archive-rec str -- ^archive-rec )
    {: node:^ tmp:str :}
    tmp FS:>PATHZ FS:O-RDWR 0 OS-FILE:OPEN
-   dup 0 < if E-COMMIT throw then node TEMP-FD !
-   0 node OUT-LEN ! node BUILD-OUTPUT node TEMP-WRITE
+   dup 0 < if E-COMMIT throw then node ARCHIVE-REC-TEMP-FD !
+   0 node ARCHIVE-REC-OUT-LEN ! node BUILD-OUTPUT node TEMP-WRITE
    node ;
-: COMMIT-WORK ( ^n -- ^n )
+: COMMIT-WORK ( ^archive-rec -- ^archive-rec )
    {: node:^ :}
-   node node PATH-PTR @ node PATH-LEN @ >str [: FILL-SIBLING ;]
+   node node ARCHIVE-REC-PATH-PTR @ node ARCHIVE-REC-PATH-LEN @ >str
+      [: FILL-SIBLING ;]
    FS:REPLACE-STAGED ;
 
 \ `catch` restores the DEPTH of both stacks and never their contents, so the
 \ node the caught body was handed comes back stale and the cleanup below must
 \ use the handle this word already holds.
-: COMMIT-RAW ( ^n -- ) {: node:^ :}
-   node DIRTY @ 0= if exit then
-   -1 node TEMP-FD !
+: COMMIT-RAW ( ^archive-rec -- ) {: node:^ :}
+   node ARCHIVE-REC-DIRTY @ 0= if exit then
+   -1 node ARCHIVE-REC-TEMP-FD !
    node [: COMMIT-WORK ;] catch {: code:n :}
    drop
    code 0 <> if
-      node TEMP-FD @ 0 >= if node TEMP-FD @ OS-FILE:CLOSE then
+      node ARCHIVE-REC-TEMP-FD @ 0 >= if
+         node ARCHIVE-REC-TEMP-FD @ OS-FILE:CLOSE
+      then
       code E-FS-SYNC = if code throw then
       E-COMMIT throw
    then ;

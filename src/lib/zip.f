@@ -31,7 +31,7 @@ using MEM
    {: len:n :}
    len SIZE-CHECK len 0= if E-PATH throw then ;
 
-: DISCARD-FAILED ( ^n n -- ) {: node:^ code:n :}
+: DISCARD-FAILED ( ^archive-rec n -- ) {: node:^ code:n :}
    node [: dup DISCARD-NODE ;] catch 2drop
    code throw ;
 
@@ -41,61 +41,62 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
 \ The path, which the task's next temp reuses, goes into room allocated first,
 \ so the node owns the file once it is made; the exit removes it unless the
 \ node discards it.
-: SNAPSHOT-WORK ( ^n ^u8 -- ^n ^u8 )
+: SNAPSHOT-WORK ( ^archive-rec ^u8 -- ^archive-rec ^u8 )
    {: node:^ copy:^ :}
-   s" habu-zip-source" FS:MKTEMP FD>N node SNAP-FD ! {: path:str :}
+   s" habu-zip-source" FS:MKTEMP FD>N node ARCHIVE-REC-SNAP-FD ! {: path:str :}
    path copy SNAPSHOT-ROOM SPAN:MAKE CSTR
-   node SOURCE-PTR ! path STR:LEN node SOURCE-LEN ! 1 node SOURCE-LIVE !
+   node ARCHIVE-REC-SOURCE-PTR ! path STR:LEN node ARCHIVE-REC-SOURCE-LEN !
+   1 node ARCHIVE-REC-SOURCE-LIVE !
    path FS:CLEANUP+
    node copy ;
 
 \ The snapshot file made, and the buffer a source is copied into it through.
-: SNAPSHOT-OPEN ( ^n -- )
+: SNAPSHOT-OPEN ( ^archive-rec -- )
    {: node:^ :}
    node SNAPSHOT-ROOM BUFFER-ALLOC {: copy:^ :}
    node copy SNAPSHOT-WORK 2drop
-   node FILE-CHUNK BUFFER-ALLOC node COPY-BUF ! ;
+   node FILE-CHUNK BUFFER-ALLOC node ARCHIVE-REC-COPY-BUF ! ;
 
-: SOURCE-STEP ( ^n ^u8 n -- n ) {: node:^ buf:^ cap:n :}
-   node SOURCE-FD @ buf cap SPAN:MAKE OS-FILE:READ {: got:n :}
+: SOURCE-STEP ( ^archive-rec ^u8 n -- n ) {: node:^ buf:^ cap:n :}
+   node ARCHIVE-REC-SOURCE-FD @ buf cap SPAN:MAKE OS-FILE:READ {: got:n :}
    got 0 < got cap > or if E-FS-IO throw then
-   got 0 > if node SNAP-FD @ >FD buf got >str FD:WRITE-FULL then
+   got 0 > if node ARCHIVE-REC-SNAP-FD @ >FD buf got >str FD:WRITE-FULL then
    got ;
 
-: COPY-SOURCE ( ^n -- ) {: node:^ :}
-   node COPY-BUF @ {: buf:^ :}
-   node RAW-LEN @
+: COPY-SOURCE ( ^archive-rec -- ) {: node:^ :}
+   node ARCHIVE-REC-COPY-BUF @ {: buf:^ :}
+   node ARCHIVE-REC-RAW-LEN @
    begin node buf FILE-CHUNK SOURCE-STEP dup 0 > while SAFE+ repeat
-   drop node RAW-LEN ! ;
+   drop node ARCHIVE-REC-RAW-LEN ! ;
 
-: CLOSE-SOURCE-FD ( ^n -- ) {: node:^ :}
-   node SOURCE-FD @ {: fd:n :}
-   -1 node SOURCE-FD !
+: CLOSE-SOURCE-FD ( ^archive-rec -- ) {: node:^ :}
+   node ARCHIVE-REC-SOURCE-FD @ {: fd:n :}
+   -1 node ARCHIVE-REC-SOURCE-FD !
    fd OS-FILE:CLOSE-ERRNO 0<> if E-FS-IO throw then ;
 
 \ The file at the path appended to the snapshot; the node names it after.
-: PART-COPY ( ^n str -- ) {: node:^ path:str :}
+: PART-COPY ( ^archive-rec str -- ) {: node:^ path:str :}
    path STR:LEN CSTR-ROOM {: room:n :}
-   path node room BUFFER-ALLOC room SPAN:MAKE CSTR node PATH-PTR !
-   path STR:LEN node PATH-LEN !
-   node PATH-PTR @ COMPILE-READS:FILE+ OS-FILE:OPEN-RD {: src:n :}
-   src 0 < if path FS:OPEN-FAIL then src node SOURCE-FD !
+   path node room BUFFER-ALLOC room SPAN:MAKE CSTR node ARCHIVE-REC-PATH-PTR !
+   path STR:LEN node ARCHIVE-REC-PATH-LEN !
+   node ARCHIVE-REC-PATH-PTR @ COMPILE-READS:FILE+ OS-FILE:OPEN-RD {: src:n :}
+   src 0 < if path FS:OPEN-FAIL then src node ARCHIVE-REC-SOURCE-FD !
    node COPY-SOURCE node CLOSE-SOURCE-FD ;
 
-: SNAPSHOT-PARSE ( ^n -- ) {: node:^ :}
-   node RAW-LEN @ dup END-BYTES < if E-OPEN throw then
-   node SNAP-FD @ swap OS-FILE:MAP-READ {: mapped:^ :}
+: SNAPSHOT-PARSE ( ^archive-rec -- ) {: node:^ :}
+   node ARCHIVE-REC-RAW-LEN @ dup END-BYTES < if E-OPEN throw then
+   node ARCHIVE-REC-SNAP-FD @ swap OS-FILE:MAP-READ {: mapped:^ :}
    mapped NULL? if E-FS-IO throw then
-   mapped node RAW-PTR !
+   mapped NULLABLE:SOME node ARCHIVE-REC-RAW-PTR !
    node PARSE-RAW
-   node $10000 BUFFER-ALLOC node RAW-SCRATCH !
-   node RAW-PTR @ node RAW-LEN @ OS-FILE:UNMAP-FILE 0<>
+   node $10000 BUFFER-ALLOC node ARCHIVE-REC-RAW-SCRATCH !
+   mapped node ARCHIVE-REC-RAW-LEN @ OS-FILE:UNMAP-FILE 0<>
    if E-FS-IO throw then
-   NULL-PTR node RAW-PTR ! ;
+   NULLABLE:NONE node ARCHIVE-REC-RAW-PTR ! ;
 
-: OPEN-WORK ( ^n str n -- ^n str n )
+: OPEN-WORK ( ^archive-rec str n -- ^archive-rec str n )
    {: node:^ path:str flags:n :}
-   flags node MODE !
+   flags node ARCHIVE-REC-MODE !
    node SNAPSHOT-OPEN
    node path PART-COPY
    node SNAPSHOT-PARSE
@@ -111,18 +112,19 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    archive ;
 
 \ Each part appended in order, its first byte's offset kept as its start.
-: PARTS-COPY ( ^n ^VEC:vector<str> -- ) {: node:^ parts:^ :}
+: PARTS-COPY ( ^archive-rec ^VEC:vector<str> -- ) {: node:^ parts:^ :}
    parts VEC:COUNT {: count:n :}
-   node count cells BUFFER-ALLOC CELL-VIEW node PART-STARTS !
-   count node PART-COUNT !
+   node count cells BUFFER-ALLOC count cells SPAN:MAKE SPAN:>CELLS
+   node ARCHIVE-REC-PART-STARTS !
+   count node ARCHIVE-REC-PART-COUNT !
    count 0 ?do
-      node RAW-LEN @ node PART-STARTS @ i cells + !
+      node ARCHIVE-REC-RAW-LEN @ node ARCHIVE-REC-PART-STARTS @ i SPAN:CELL!
       node parts i VEC:AT @ PART-COPY
    loop ;
 
-: PARTS-WORK ( ^n ^VEC:vector<str> -- ^n ^VEC:vector<str> )
+: PARTS-WORK ( ^archive-rec ^VEC:vector<str> -- ^archive-rec ^VEC:vector<str> )
    {: node:^ parts:^ :}
-   READONLY-FLAG node MODE !
+   READONLY-FLAG node ARCHIVE-REC-MODE !
    node SNAPSHOT-OPEN
    node parts PARTS-COPY
    node SNAPSHOT-PARSE
@@ -141,17 +143,16 @@ PATH-CAP CSTR-ROOM constant SNAPSHOT-ROOM   \ a temp path and its terminator
    code 0<> if node code DISCARD-FAILED then
    archive ;
 
-: COUNT-NODE ( ^n -- n ) MEMBER-COUNT @ ;
+: COUNT-NODE ( ^archive-rec -- n ) ARCHIVE-REC-MEMBER-COUNT @ ;
 
-: INDEX-CHECK ( ^n n -- ) {: node:^ idx:n :}
+: INDEX-CHECK ( ^archive-rec n -- ) {: node:^ idx:n :}
    idx 0 < if E-ENTRY throw then
    idx node COUNT-NODE >= if E-ENTRY throw then ;
 
-: NEW-ENTRY ( ^n n -- entry )
+: NEW-ENTRY ( ^archive-rec n -- entry )
    {: archive:^ idx:n :}
-   archive idx INDEX-CHECK NEXT-ID archive ENTRY-CELLS cells CHUNK-RESERVE CELL-VIEW
-   {: ident:n node:^ :}
-   ident node ID ! idx node INDEX ! node archive ENTRIES ADD-NODE
+   archive idx INDEX-CHECK NEXT-ID {: ident:n :}
+   archive ident idx ADD-ENTRY
    ident >ENTRY ;
 
 \ Code page 437's scalars for the bytes $80-$FF (APPNOTE Appendix D); the
@@ -232,20 +233,20 @@ create CP852-HIGH
       raw STR:DATA i + c@ page PAGE-SCALAR UTF8:SCALAR-WIDTH +
    loop ;
 
-: PAGE-COPY ( ^n str code-page -- str )
+: PAGE-COPY ( ^archive-rec str code-page -- str )
    {: node:^ raw:str page:code-page :}
    raw page PAGE-LEN {: len:n :}
-   node len 1 max CHUNK-RESERVE {: dst:^ :}
+   node len 1 max ARENA-RESERVE {: dst:^ :}
    dst raw STR:LEN 0 ?do
       raw STR:DATA i + c@ page PAGE-SCALAR swap UTF8:SCALAR!
    loop drop dst len >str ;
 
-: BYTES-COPY ( ^n str -- str ) {: node:^ name:str :}
-   node name STR:LEN 1 max CHUNK-RESERVE {: dst:^ :}
+: BYTES-COPY ( ^archive-rec str -- str ) {: node:^ name:str :}
+   node name STR:LEN 1 max ARENA-RESERVE {: dst:^ :}
    name STR:DATA dst name STR:LEN BYTE-COPY dst name STR:LEN >str ;
 
 \ OPEN checked a flagged name and a matching Unicode Path name as UTF-8.
-: NAME-DECODE ( ^n n code-page -- str )
+: NAME-DECODE ( ^archive-rec n code-page -- str )
    {: node:^ idx:n page:code-page :}
    node idx MEMBER-AT {: member:^ :}
    node member CENTRAL-NAME {: raw:str :}
@@ -277,28 +278,28 @@ create CP852-HIGH
 
 \ APPNOTE 4.4.17.1 separates a path's parts with / only; archivers on a DOS
 \ host wrote \ there.
-: NAME-COPY ( ^n n code-page -- str )
+: NAME-COPY ( ^archive-rec n code-page -- str )
    {: node:^ idx:n page:code-page :}
    node idx page NAME-DECODE
    node node idx MEMBER-AT CENTRAL-PTR DOS-HOST? if SLASHES then ;
 
-: HELD? ( ^n str -- bool ) {: node:^ name:str :}
-   node MEMBER-COUNT @ 0 ?do
+: HELD? ( ^archive-rec str -- bool ) {: node:^ name:str :}
+   node ARCHIVE-REC-MEMBER-COUNT @ 0 ?do
       node i MEMBER-AT REMOVED? 0= if
          node i ZIP-CODE--PAGE:CP437 NAME-COPY name STR:=
          if true unloop exit then
       then
    loop false ;
 
-: STAGED? ( ^n str -- bool ) {: node:^ name:str :}
-   node ADDED @ begin dup NULL? 0= while
+: STAGED? ( ^archive-rec str -- bool ) {: node:^ name:str :}
+   node ARCHIVE-REC-ADDED @ begin dup NULL? 0= while
       dup ADDED-NAME name STR:= if drop true exit then
       ADDED-LINK @
    repeat drop false ;
 
 \ OPEN rejects a flagged name that is not UTF-8, and APPNOTE 4.4.17.1 bars a
 \ leading slash.
-: NAME-CHECK ( ^n str -- ) {: node:^ name:str :}
+: NAME-CHECK ( ^archive-rec str -- ) {: node:^ name:str :}
    name STR:LEN U16-MAX > if E-SIZE throw then
    name STR:LEN 0= if E-ENTRY throw then
    name STR:DATA c@ [char] / = if E-ENTRY throw then
@@ -306,11 +307,11 @@ create CP852-HIGH
    node name HELD? if E-ENTRY throw then
    node name STAGED? if E-ENTRY throw then ;
 
-: MEMBER-SIZE ( ^n n -- n ) MEMBER-AT PLAIN-SIZE @ ;
+: MEMBER-SIZE ( ^archive-rec n -- n ) MEMBER-AT PLAIN-SIZE @ ;
 
 \ The central record's flags and method (APPNOTE 4.4.4, 4.4.5): flag bit 0
 \ marks an encrypted member, method 0 a stored one, 8 a deflated one.
-: MEMBER-KIND ( ^n ^n -- n ) {: owner:^ member:^ :}
+: MEMBER-KIND ( ^archive-rec ^n -- n ) {: owner:^ member:^ :}
    member REPLACED? if 0 exit then
    owner member CENTRAL-PTR {: central:^ :}
    central 8 + U16@ 1 and 0<> if E-LOCKED throw then
@@ -319,104 +320,108 @@ create CP852-HIGH
    method 8 = if 3 exit then
    E-METHOD throw ;
 
-: STREAM-OPEN ( ^n -- ^n ) {: node:^ :}
-   ZLIB:INFLATE-RAW-OPEN node INPUT-STREAM ! node ;
+: STREAM-OPEN ( ^input-rec -- ^input-rec ) {: node:^ :}
+   ZLIB:INFLATE-RAW-OPEN node INPUT-REC-STREAM ! node ;
 
-: OPEN-INPUT ( ^n n -- input ) {: owner:^ idx:n :}
+: OPEN-INPUT ( ^archive-rec n -- input ) {: owner:^ idx:n :}
    owner idx MEMBER-AT {: member:^ :}
    owner member MEMBER-KIND {: kind:n :}
    NEXT-ID {: ident:n :}
-   kind 3 = if INFLATE-NODE-ALLOC else NODE-ALLOC then {: node:^ :}
+   INPUT-RECS-NEW {: node:^ :}
    kind 3 = if
+      PACKED-ROOM HEAP-BYTES NULLABLE:SOME node INPUT-REC-PACKED !
       node [: STREAM-OPEN ;] catch {: code:n :}
-      drop code 0<> if node NODE-FREE code throw then
+      drop code 0<> if node INPUT-FREE code throw then
    then
-   ident node ID !
-   owner node INPUT-OWNER !
-   0 node INPUT-CRC !
-   kind node INPUT-KIND !
+   ident node INPUT-REC-ID !
+   owner node INPUT-REC-OWNER !
+   0 node INPUT-REC-CRC !
+   kind node INPUT-REC-KIND !
    member REPLACED? if
-      member REPLACEMENT @ node INPUT-DATA !
-      member REPLACE-LEN @ node INPUT-LEN !
-      member REPLACE-CRC @ node INPUT-EXPECT !
+      member REPLACEMENT @ node INPUT-REC-DATA !
+      member REPLACE-LEN @ node INPUT-REC-LEN !
+      member REPLACE-CRC @ node INPUT-REC-EXPECT !
    else
-      member PAYLOAD-OFF @ node INPUT-PAYLOAD !
-      member PACKED-SIZE @ node INPUT-COMPRESSED !
-      member PLAIN-SIZE @ node INPUT-LEN !
-      owner member CENTRAL-PTR $10 + U32@ node INPUT-EXPECT !
+      member PAYLOAD-OFF @ node INPUT-REC-PAYLOAD !
+      member PACKED-SIZE @ node INPUT-REC-COMPRESSED !
+      member PLAIN-SIZE @ node INPUT-REC-LEN !
+      owner member CENTRAL-PTR $10 + U32@ node INPUT-REC-EXPECT !
    then
    node REGISTER-INPUT ;
 
-: OPEN-SOURCE-INPUT ( ^n -- input )
+: OPEN-SOURCE-INPUT ( ^archive-rec -- input )
    {: owner:^ :}
    NEXT-ID {: ident:n :}
-   NODE-ALLOC {: node:^ :}
-   ident node ID !
-   owner node INPUT-OWNER ! owner RAW-LEN @ node INPUT-LEN !
-   owner SOURCE-PTR @ OS-FILE:OPEN-RD {: fd:n :}
+   INPUT-RECS-NEW {: node:^ :}
+   ident node INPUT-REC-ID !
+   owner node INPUT-REC-OWNER ! owner ARCHIVE-REC-RAW-LEN @ node INPUT-REC-LEN !
+   owner ARCHIVE-REC-SOURCE-PTR @ OS-FILE:OPEN-RD {: fd:n :}
    fd 0 < if
-      FS:ERRNO node NODE-FREE FS:CAUSE!
-      owner SOURCE-PTR @ owner SOURCE-LEN @ >str FS:OPEN-FAIL
+      FS:ERRNO node INPUT-FREE FS:CAUSE!
+      owner ARCHIVE-REC-SOURCE-PTR @ owner ARCHIVE-REC-SOURCE-LEN @ >str
+         FS:OPEN-FAIL
    then
-   fd node INPUT-FD ! 1 node INPUT-KIND !
+   fd node INPUT-REC-FD ! 1 node INPUT-REC-KIND !
    node REGISTER-INPUT ;
 
-: INPUT-END ( ^n -- ) {: node:^ :}
-   node INPUT-OFF @ node INPUT-LEN @ <> if E-READ throw then
-   node INPUT-KIND @ 2 = if
-      node INPUT-OFF @ node INPUT-COMPRESSED @ <> if E-READ throw then
+: INPUT-END ( ^input-rec -- ) {: node:^ :}
+   node INPUT-REC-OFF @ node INPUT-REC-LEN @ <> if E-READ throw then
+   node INPUT-REC-KIND @ 2 = if
+      node INPUT-REC-OFF @ node INPUT-REC-COMPRESSED @ <> if E-READ throw then
    then
-   node INPUT-KIND @ 3 = if
-      node INPUT-PHASE @ STREAM-ENDED <> if E-READ throw then
-      node INPUT-FED @ node INPUT-COMPRESSED @ <> if E-READ throw then
-      node INPUT-POS @ node INPUT-FILL @ <> if E-READ throw then
+   node INPUT-REC-KIND @ 3 = if
+      node INPUT-REC-PHASE @ STREAM-ENDED <> if E-READ throw then
+      node INPUT-REC-FED @ node INPUT-REC-COMPRESSED @ <> if E-READ throw then
+      node INPUT-REC-POS @ node INPUT-REC-FILL @ <> if E-READ throw then
    then
-   node INPUT-KIND @ 1 <> if
-      node INPUT-CRC @ node INPUT-EXPECT @ <> if E-READ throw then
+   node INPUT-REC-KIND @ 1 <> if
+      node INPUT-REC-CRC @ node INPUT-REC-EXPECT @ <> if E-READ throw then
    then
-   DONE node INPUT-PHASE ! ;
+   DONE node INPUT-REC-PHASE ! ;
 
-: REFILL ( ^n -- ) {: node:^ :}
-   node INPUT-COMPRESSED @ node INPUT-FED @ - PACKED-ROOM min {: len:n :}
-   node INPUT-OWNER @ node INPUT-PAYLOAD @ node INPUT-FED @ + len
+: REFILL ( ^input-rec -- ) {: node:^ :}
+   node INPUT-REC-COMPRESSED @ node INPUT-REC-FED @ - PACKED-ROOM min
+   {: len:n :}
+   node INPUT-REC-OWNER @ node INPUT-REC-PAYLOAD @ node INPUT-REC-FED @ + len
       node INPUT-PACKED RAW-READ
-   node INPUT-FED @ len + node INPUT-FED !
-   0 node INPUT-POS ! len node INPUT-FILL ! ;
+   node INPUT-REC-FED @ len + node INPUT-REC-FED !
+   0 node INPUT-REC-POS ! len node INPUT-REC-FILL ! ;
 
 \ Invalid deflate data is the member's bytes disagreeing with its records.
 : DATA-THROW ( n -- ) dup ZLIB:E-DATA = if drop E-READ throw then throw ;
 
-: INFLATE-PIECE ( ^n ^u8 n -- n n bool ) {: node:^ dst:^ cap:n :}
-   node INPUT-STREAM @
-   node INPUT-PACKED node INPUT-POS @ + node INPUT-FILL @ node INPUT-POS @ - >str
+: INFLATE-PIECE ( ^input-rec ^u8 n -- n n bool ) {: node:^ dst:^ cap:n :}
+   node INPUT-REC-STREAM @
+   node INPUT-PACKED node INPUT-REC-POS @ +
+      node INPUT-REC-FILL @ node INPUT-REC-POS @ - >str
    dst cap SPAN:MAKE [: ZLIB:INFLATE-STEP ;] catch
    dup 0<> if nip nip nip DATA-THROW then drop ;
 
 \ 0 at the stream's end or where libz cannot move on, which INPUT-END rejects.
-: INFLATE-BYTES ( ^n ^u8 n -- n ) {: node:^ dst:^ cap:n :}
-   begin node INPUT-PHASE @ LIVE = while
-      node INPUT-POS @ node INPUT-FILL @ = if node REFILL then
+: INFLATE-BYTES ( ^input-rec ^u8 n -- n ) {: node:^ dst:^ cap:n :}
+   begin node INPUT-REC-PHASE @ LIVE = while
+      node INPUT-REC-POS @ node INPUT-REC-FILL @ = if node REFILL then
       node dst cap INFLATE-PIECE {: used:n made:n end:bool :}
-      node INPUT-POS @ used + node INPUT-POS !
-      end if STREAM-ENDED node INPUT-PHASE ! then
+      node INPUT-REC-POS @ used + node INPUT-REC-POS !
+      end if STREAM-ENDED node INPUT-REC-PHASE ! then
       made 0<> if made exit then
       used 0= if 0 exit then
    repeat 0 ;
 
-: INPUT-BYTES ( ^n ^u8 n -- n ) {: node:^ dst:^ cap:n :}
-   node INPUT-KIND @ 1 = if
-      node INPUT-FD @ dst cap SPAN:MAKE OS-FILE:READ exit
+: INPUT-BYTES ( ^input-rec ^u8 n -- n ) {: node:^ dst:^ cap:n :}
+   node INPUT-REC-KIND @ 1 = if
+      node INPUT-REC-FD @ dst cap SPAN:MAKE OS-FILE:READ exit
    then
-   node INPUT-KIND @ 2 = if
-      node INPUT-LEN @ node INPUT-OFF @ -
-      node INPUT-COMPRESSED @ node INPUT-OFF @ - min cap min {: len:n :}
+   node INPUT-REC-KIND @ 2 = if
+      node INPUT-REC-LEN @ node INPUT-REC-OFF @ -
+      node INPUT-REC-COMPRESSED @ node INPUT-REC-OFF @ - min cap min {: len:n :}
       len 0= if 0 exit then
-      node INPUT-OWNER @ SNAP-FD @ dst len
-         node INPUT-PAYLOAD @ node INPUT-OFF @ + OS-FILE:PREAD exit
+      node INPUT-REC-OWNER @ ARCHIVE-REC-SNAP-FD @ dst len
+         node INPUT-REC-PAYLOAD @ node INPUT-REC-OFF @ + OS-FILE:PREAD exit
    then
-   node INPUT-KIND @ 3 = if node dst cap INFLATE-BYTES exit then
-   node INPUT-LEN @ node INPUT-OFF @ - cap min {: got:n :}
-   node INPUT-DATA @ node INPUT-OFF @ + dst got BYTE-COPY got ;
+   node INPUT-REC-KIND @ 3 = if node dst cap INFLATE-BYTES exit then
+   node INPUT-REC-LEN @ node INPUT-REC-OFF @ - cap min {: got:n :}
+   node INPUT-REC-DATA @ node INPUT-REC-OFF @ + dst got BYTE-COPY got ;
 
 
 \ The most one read takes: macOS read and pread answer -1 (EINVAL) to a count
@@ -424,9 +429,9 @@ create CP852-HIGH
 $7FFFFFFF constant PIECE-MAX
 
 
-: READ-INNER ( ^n SPAN:span<u8> -- n )
+: READ-INNER ( ^input-rec SPAN:span<u8> -- n )
    {: node:^ dst :}
-   node INPUT-PHASE @ DONE = if 0 exit then
+   node INPUT-REC-PHASE @ DONE = if 0 exit then
    dst SPAN:$ {: whole:str :}
    whole STR:DATA whole STR:LEN PIECE-MAX min {: data:^ cap:n :}
    cap 0= if 0 exit then
@@ -435,33 +440,35 @@ $7FFFFFFF constant PIECE-MAX
    got 0 < if E-FS-IO throw then
    got cap > if E-READ throw then
    got 0= if node INPUT-END 0 exit then
-   node INPUT-OFF @ got SAFE+ dup node INPUT-LEN @ > if E-READ throw then
-   node INPUT-OFF !
-   node INPUT-KIND @ 1 <> if
-      node INPUT-CRC @ data got >str CRC-FEED node INPUT-CRC !
+   node INPUT-REC-OFF @ got SAFE+
+   dup node INPUT-REC-LEN @ > if E-READ throw then
+   node INPUT-REC-OFF !
+   node INPUT-REC-KIND @ 1 <> if
+      node INPUT-REC-CRC @ data got >str CRC-FEED node INPUT-REC-CRC !
    then got ;
 
 
 \ Discards the input, then throws code n when it is not 0, else what ending
 \ the input threw.
-: DISCARD-THROW ( ^n n -- ) {: node:^ code:n :}
+: DISCARD-THROW ( ^input-rec n -- ) {: node:^ code:n :}
    node UNREGISTER-INPUT
    node [: dup SHUT-INPUT ;] catch nip {: close-code:n :}
-   node NODE-FREE
+   node INPUT-FREE
    code 0<> if code throw then
    close-code 0<> if close-code throw then ;
 
-: READ-IN-TRY ( ^n SPAN:span<u8> -- ^n SPAN:span<u8> ) {: node:^ dst :}
-   node dst READ-INNER node INPUT-LAST ! node dst ;
+: READ-IN-TRY ( ^input-rec SPAN:span<u8> -- ^input-rec SPAN:span<u8> )
+   {: node:^ dst :}
+   node dst READ-INNER node INPUT-REC-LAST ! node dst ;
 
 : READ-IN-CHECKED ( input SPAN:span<u8> -- n ) {: handle:input dst :}
    handle INPUT-NODE {: node:^ :}
    node dst [: READ-IN-TRY ;] catch >r 2drop r> {: code:n :}
    code 0<> if node code DISCARD-THROW then
-   node INPUT-LAST @ ;
+   node INPUT-REC-LAST @ ;
 
-: CLOSE-IN-WORK ( ^n -- ^n ) {: node:^ :}
-   node INPUT-KIND @ 1 = if node exit then
+: CLOSE-IN-WORK ( ^input-rec -- ^input-rec ) {: node:^ :}
+   node INPUT-REC-KIND @ 1 = if node exit then
    begin node DRAIN SCRATCH-BYTES SPAN:MAKE READ-INNER 0<> while
    repeat node ;
 
@@ -470,7 +477,7 @@ $7FFFFFFF constant PIECE-MAX
    node [: CLOSE-IN-WORK ;] catch {: code:n :}
    drop node code DISCARD-THROW ;
 
-: COPY-INPUT ( ^n str -- ^n str )
+: COPY-INPUT ( ^input-rec str -- ^input-rec str )
    {: node:^ buf:str :}
    0 begin dup buf STR:LEN < while
       dup {: off:n :}
@@ -480,7 +487,7 @@ $7FFFFFFF constant PIECE-MAX
    node buf STR:DATA 1 SPAN:MAKE READ-INNER 0<> if E-READ throw then
    node buf ;
 
-: READ-COPY ( ^n n -- str ) {: node:^ idx:n :}
+: READ-COPY ( ^archive-rec n -- str ) {: node:^ idx:n :}
    node idx MEMBER-AT {: member:^ :}
    member REPLACED? if member REPLACEMENT @ member REPLACE-LEN @ >str exit then
    node member MEMBER-KIND drop
@@ -492,36 +499,36 @@ $7FFFFFFF constant PIECE-MAX
    input code DISCARD-THROW
    buf len >str ;
 
-: WRITABLE ( ^n -- )
-   MODE @ READONLY-FLAG and 0 <> if E-READONLY throw then ;
+: WRITABLE ( ^archive-rec -- )
+   ARCHIVE-REC-MODE @ READONLY-FLAG and 0 <> if E-READONLY throw then ;
 
-: REPLACE-COPY ( ^n n str -- ) {: node:^ idx:n data:str :}
+: REPLACE-COPY ( ^archive-rec n str -- ) {: node:^ idx:n data:str :}
    node WRITABLE
    node idx MEMBER-AT {: member:^ :}
    member REMOVED? if E-ENTRY throw then
    node data COPY-IN {: copy:str :}
    copy STR:DATA member REPLACEMENT ! copy STR:LEN member REPLACE-LEN !
-   copy CRC32 member REPLACE-CRC ! 1 node DIRTY ! ;
+   copy CRC32 member REPLACE-CRC ! 1 node ARCHIVE-REC-DIRTY ! ;
 
-: ADDED-TAIL ( ^n -- ^^n )
-   ADDED begin dup @ NULL? 0= while @ ADDED-LINK repeat ;
+: ADDED-TAIL ( ^archive-rec -- ^^n )
+   ARCHIVE-REC-ADDED begin dup @ NULL? 0= while @ ADDED-LINK repeat ;
 
-: ADD-COPY ( ^n str str -- ) {: node:^ name:str data:str :}
+: ADD-COPY ( ^archive-rec str str -- ) {: node:^ name:str data:str :}
    node WRITABLE node name NAME-CHECK
-   node ADDED-CELLS cells CHUNK-RESERVE CELL-VIEW {: added:^ :}
+   node ADDED-CELLS cells ARENA-RESERVE CELL-VIEW {: added:^ :}
    node name BYTES-COPY {: kept:str :}
    kept STR:DATA added ADDED-NAME-PTR ! kept STR:LEN added ADDED-NAME-LEN !
    node data COPY-IN {: copy:str :}
    copy STR:DATA added REPLACEMENT ! copy STR:LEN added REPLACE-LEN !
    copy CRC32 added REPLACE-CRC ! NULL-PTR added ADDED-LINK !
-   added node ADDED-TAIL ! 1 node DIRTY ! ;
+   added node ADDED-TAIL ! 1 node ARCHIVE-REC-DIRTY ! ;
 
 : FILL-BUFFER ( a str [ a SPAN:span<u8> -- ] -- a str [ a SPAN:span<u8> -- ] )
    {: ctx buf:str fill :}
    ctx buf STR:DATA buf STR:LEN SPAN:MAKE fill execute
    ctx buf fill ;
 
-: REPLACE-FILL ( ^n n n a [ a SPAN:span<u8> -- ] -- )
+: REPLACE-FILL ( ^archive-rec n n a [ a SPAN:span<u8> -- ] -- )
    {: node:^ idx:n len:n ctx fill :}
    node WRITABLE node idx MEMBER-AT {: member:^ :}
    member REMOVED? if E-ENTRY throw then
@@ -529,7 +536,19 @@ $7FFFFFFF constant PIECE-MAX
    ctx buf len >str fill [: FILL-BUFFER ;] catch >r drop drop drop r> {: code:n :}
    code 0<> if node buf BUFFER-RELEASE code throw then
    buf member REPLACEMENT ! len member REPLACE-LEN !
-   buf len >str CRC32 member REPLACE-CRC ! 1 node DIRTY ! ;
+   buf len >str CRC32 member REPLACE-CRC ! 1 node ARCHIVE-REC-DIRTY ! ;
+
+\ The snapshot, mapped once and kept until the archive is discarded.
+: MAPPED ( ^archive-rec -- ^u8 ) {: node:^ :}
+   node ARCHIVE-REC-RAW-PTR @ MATCH nullable
+      some OF ENDOF
+      none OF
+         node ARCHIVE-REC-SNAP-FD @ node ARCHIVE-REC-RAW-LEN @
+         OS-FILE:MAP-READ {: mapped:^ :}
+         mapped NULL? if E-FS-IO throw then
+         mapped NULLABLE:SOME node ARCHIVE-REC-RAW-PTR ! mapped
+      ENDOF
+   ;MATCH ;
 
 public
 
@@ -553,12 +572,7 @@ public
 \ READ answer archive-owned copies valid until a successful COMMIT or CLOSE.
 : SOURCE$ ( archive -- str )
    ARCHIVE-NODE {: node:^ :}
-   node RAW-PTR @ NULL? if
-      node SNAP-FD @ node RAW-LEN @ OS-FILE:MAP-READ {: mapped:^ :}
-      mapped NULL? if E-FS-IO throw then
-      mapped node RAW-PTR !
-   then
-   node RAW-PTR @ node RAW-LEN @ >str ;
+   node MAPPED node ARCHIVE-REC-RAW-LEN @ >str ;
 : COUNT ( archive -- n ) ARCHIVE-NODE COUNT-NODE ;
 \ Entries are zero-based indices, so duplicate names stay distinct; there is no
 \ fixed entry limit.
@@ -616,7 +630,7 @@ public
    node entry ENTRY-INDEX {: idx:n :}
    node WRITABLE
    1 node idx MEMBER-AT REMOVED !
-   1 node DIRTY ! ;
+   1 node ARCHIVE-REC-DIRTY ! ;
 
 \ Copies name and bytes at once; the opened view gains no entry. ZIP:E-ENTRY for
 \ a name empty, not UTF-8, staged, starting with / or a kept member's NAME$.
