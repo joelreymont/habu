@@ -59,8 +59,7 @@ private
    REASON:OPEN
    REASON:EXPECTED
    s" ASCII letters, digits, `_`, `+`, `-` or `/` in a zone name" REASON:APPEND
-   REASON:FOUND s STR:DATA at + c@ REASON:BYTE
-   s"  at offset " REASON:APPEND at FMT:INT$ REASON:APPEND
+   s STR:DATA at + c@ at REASON:FOUND-BYTE
    s"  of " REASON:APPEND s REASON:SHOWN REASON:QUOTE
    s" spell the zone's IANA name, such as `America/New_York`" NAME-FIX ;
 

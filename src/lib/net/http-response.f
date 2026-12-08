@@ -234,12 +234,6 @@ $30 constant ZERO-BYTE
    rec CONN-JSON-W JSON:CLOSE ;
 
 
-: FOUND-AT ( str n -- ) {: s:str at:n :}
-   REASON:FOUND s STR:DATA at + c@ REASON:BYTE
-   s"  at offset " REASON:APPEND at FMT:INT$ REASON:APPEND
-   REASON:FIX ;
-
-
 : BAD-NAME ( str -- ) {: name:str :}
    REASON:OPEN s" header name " REASON:APPEND
    name REASON:SHOWN REASON:QUOTE s" : " REASON:APPEND REASON:EXPECTED
@@ -248,7 +242,8 @@ $30 constant ZERO-BYTE
    name STR:LEN 0= if
       REASON:FOUND s" an empty name" REASON:APPEND REASON:FIX
    else
-      name name NON-TOKEN-AT FOUND-AT
+      name NON-TOKEN-AT {: at:n :}
+      name STR:DATA at + c@ at REASON:FOUND-BYTE REASON:FIX
    then
    s" spell the name with those bytes only" REASON:APPEND
    E-HEADER REASON:STOP ;
@@ -260,7 +255,8 @@ $30 constant ZERO-BYTE
    REASON:OPEN s" header " REASON:APPEND
    name REASON:SHOWN REASON:QUOTE s" 's value: " REASON:APPEND REASON:EXPECTED
    s" no CR, LF or NUL (RFC 9110 5.5)" REASON:APPEND
-   value value NON-VALUE-AT FOUND-AT
+   value NON-VALUE-AT {: at:n :}
+   value STR:DATA at + c@ at REASON:FOUND-BYTE REASON:FIX
    s" encode the value or drop the byte" REASON:APPEND
    E-HEADER REASON:STOP ;
 

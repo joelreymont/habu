@@ -108,7 +108,6 @@ EXPORT BEARER:REDEEMABLE
 EXPORT BEARER:LEEWAY-S
 EXPORT BEARER:CLIENT-ID
 EXPORT BEARER:SETTING
-EXPORT BEARER:FOUND-BYTE
 EXPORT BEARER:ADMIT-SESSION?
 EXPORT HTTP:COOKIE-NEXT
 
@@ -820,7 +819,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
          back name SETTING REASON:EXPECTED
          s" an origin and a path, with no query, fragment or brace"
          REASON:APPEND
-         c i FOUND-BYTE c BARE-FIX REASON:APPEND
+         c i REASON:FOUND-BYTE REASON:FIX c BARE-FIX REASON:APPEND
          BEARER:E-OPERAND REASON:STOP
       then
    loop ;
@@ -833,7 +832,8 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
       url STR:DATA i + c@ [char] # = if
          url name SETTING REASON:EXPECTED
          s" a URL with no fragment" REASON:APPEND
-         [char] # i FOUND-BYTE s" drop the fragment" REASON:APPEND
+         [char] # i REASON:FOUND-BYTE REASON:FIX
+         s" drop the fragment" REASON:APPEND
          BEARER:E-OPERAND REASON:STOP
       then
    loop ;
@@ -845,7 +845,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
       url STR:DATA i + c@ {: c:n :}
       c $21 < c $7E > or if
          url name SETTING REASON:EXPECTED s" bytes $21 to $7E" REASON:APPEND
-         c i FOUND-BYTE s" percent-encode it" REASON:APPEND
+         c i REASON:FOUND-BYTE REASON:FIX s" percent-encode it" REASON:APPEND
          BEARER:E-OPERAND REASON:STOP
       then
    loop ;

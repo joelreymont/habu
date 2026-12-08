@@ -165,6 +165,10 @@ public
    HIDDEN? if drop s" (hidden)" APPEND exit then
    s" byte $" APPEND  2 FMT:HEX-WIDTH$ APPEND ;
 
+\ Appends `, found byte $HH at offset N`, the byte `(hidden)` inside HIDDEN.
+: FOUND-BYTE ( n n -- ) {: c:n at:n :}
+   FOUND c BYTE  s"  at offset " APPEND  at FMT:INT$ APPEND ;
+
 \ Throws code n with the next text through REASON:THROW.
 : STOP ( n -- ) {: code:n :}
    NEXT-TEXT VEC:BYTES code THROW ;

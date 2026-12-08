@@ -783,14 +783,6 @@ ENUM lookup-step
    value REASON:SHOWN REASON:QUOTE
    s" : " REASON:APPEND ;
 
-\ Appends `, found `, the byte, `(hidden)` inside REASON:HIDDEN, and its
-\ offset in the value, then `; `.
-: FOUND-BYTE ( n n -- )
-   {: c:n at:n :}
-   REASON:FOUND c REASON:BYTE
-   s"  at offset " REASON:APPEND at FMT:INT$ REASON:APPEND
-   REASON:FIX ;
-
 \ RFC 3986 2: a URL holds no control, non-ASCII or brace byte, and a quote or
 \ backslash would end resource_metadata's quoted string early.
 : QUOTABLE ( str -- )
@@ -800,7 +792,7 @@ ENUM lookup-step
       c $22 = c $5C = or c $7B = or c $7D = or c $20 < or c $7E > or if
          text s" METADATA!'s URL" SETTING REASON:EXPECTED
          s" no quote, backslash, brace, control or non-ASCII byte" REASON:APPEND
-         c i FOUND-BYTE s" percent-encode it" REASON:APPEND
+         c i REASON:FOUND-BYTE REASON:FIX s" percent-encode it" REASON:APPEND
          E-OPERAND REASON:STOP
       then
    loop ;
@@ -814,7 +806,7 @@ ENUM lookup-step
       text STR:DATA i + c@ {: c :}
       c $20 < c $7E > or if
          text name SETTING REASON:EXPECTED s" bytes $20 to $7E" REASON:APPEND
-         c i FOUND-BYTE
+         c i REASON:FOUND-BYTE REASON:FIX
          s" remove it, as the line end a pasted or piped value keeps" REASON:APPEND
          E-OPERAND REASON:STOP
       then
@@ -826,7 +818,7 @@ ENUM lookup-step
    text name SETTING REASON:EXPECTED
    s" tokens of printable ASCII but quote and backslash, one space apart"
    REASON:APPEND
-   c at FOUND-BYTE s" remove it" REASON:APPEND
+   c at REASON:FOUND-BYTE REASON:FIX s" remove it" REASON:APPEND
    E-OPERAND REASON:STOP ;
 
 \ RFC 6749 3.3: tokens of NQCHAR (%x21, %x23-5B, %x5D-7E), each one space
@@ -1164,7 +1156,7 @@ private
    id STR:LEN 0= if
       id FOUND-PART s" state the app's client id" REASON:APPEND
    else
-      id STR:DATA at + c@ at FOUND-BYTE
+      id STR:DATA at + c@ at REASON:FOUND-BYTE REASON:FIX
       s" state the app's client id alone" REASON:APPEND
    then
    E-OPERAND REASON:STOP ;
