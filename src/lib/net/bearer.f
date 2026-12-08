@@ -791,10 +791,8 @@ ENUM lookup-step
    s"  at offset " REASON:APPEND at FMT:INT$ REASON:APPEND
    REASON:FIX ;
 
-\ HTTP writes a header value as it is: a quote or backslash would end the
-\ quoted resource_metadata early, and a CR or LF would start a line of its own.
-\ A brace, no URI byte (RFC 3986 2), would make a named segment of a route.
-\ E-OPERAND names METADATA!'s URL and the first such byte.
+\ RFC 3986 2: a URL holds no control, non-ASCII or brace byte, and a quote or
+\ backslash would end resource_metadata's quoted string early.
 : QUOTABLE ( str -- )
    {: text:str :}
    text STR:LEN 0 ?do

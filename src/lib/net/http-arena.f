@@ -35,6 +35,7 @@ E-HTTP-CAPACITY constant E-CAPACITY
 E-HTTP-ROUTE constant E-ROUTE
 E-HTTP-STATIC constant E-STATIC
 E-HTTP-SOCKET constant E-SOCKET
+E-HTTP-HEADER constant E-HEADER
 
 \ A connection's request under two names: the request it is parsing and the
 \ response it is building. Both carry a serial no other request has had, so a

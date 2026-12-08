@@ -225,7 +225,7 @@ SCRATCH-VARIABLE ROUTE-COUNT
 : ADD-ROUTE ( str str n [ request response -- ] -- )
    {: method:str pattern:str cap:n handler :}
    NOT-RUNNING
-   method STR:LEN 0 <= if E-ROUTE throw then
+   method TOKEN? 0= if E-ROUTE throw then
    pattern STR:LEN 0 <= if E-ROUTE throw then
    pattern STR:DATA c@ SLASH <> if E-ROUTE throw then
    method pattern COVERED? if E-ROUTE throw then

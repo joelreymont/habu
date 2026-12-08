@@ -838,8 +838,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
       then
    loop ;
 
-\ HTTP writes a header value as it is: a CR or LF in a URL a Location names
-\ would start a line of its own. E-OPERAND names the setting and the byte.
+\ RFC 3986 2: a URL holds bytes $21 to $7E only.
 : PRINTABLE ( str str -- )
    {: url:str name:str :}
    url STR:LEN 0 ?do

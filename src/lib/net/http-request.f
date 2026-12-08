@@ -304,12 +304,16 @@ ENUM first-read taken empty closed failed ;ENUM
    c $5E = c $5F = or c $60 = or c $7C = or c $7E = or ;
 
 
-: TOKEN? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
-   len 0 <= if false exit then
-   len 0 ?do
-      rec at i + AT-BYTE TOKEN-BYTE? 0= if false unloop exit then
+: NON-TOKEN-AT ( str -- n ) {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ TOKEN-BYTE? 0= if i unloop exit then
    loop
-   true ;
+   -1 ;
+
+
+\ RFC 9110 5.6.2: a token is one byte or more.
+: TOKEN? ( str -- bool ) {: s:str :}
+   s STR:LEN 0 > s NON-TOKEN-AT 0 < and ;
 
 
 \ Percent escapes are validated once, here, so a route that decodes a bound
@@ -397,7 +401,7 @@ ENUM first-read taken empty closed failed ;ENUM
    rec first 1+ end first - 1- SP BYTE-INDEX {: gap:n :}
    gap 1 < if false exit then
    first 1+ gap + {: second:n :}
-   rec at len TOKEN? 0= if false exit then
+   rec at len SPAN$ TOKEN? 0= if false exit then
    rec first 1+ second first - 1- TARGET-OK? 0= if false exit then
    rec second 1+ end second - 1- VERSION-OK? 0= if false exit then
    at len rec METHOD!
@@ -406,14 +410,21 @@ ENUM first-read taken empty closed failed ;ENUM
    true ;
 
 
-\ RFC 9110 5.5: a recipient rejects a field value that holds a CR, an LF or a
-\ NUL, since a peer that ends a line at a bare LF reads a different request.
-: VALUE-BYTES-OK? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
-   len 0 ?do
-      rec at i + AT-BYTE {: byte:n :}
-      byte CR = byte LF = or byte 0= or if false unloop exit then
+\ RFC 9110 5.5: a field value never holds a CR, an LF or a NUL, since a peer
+\ that ends a line at a bare LF reads a different message.
+: VALUE-BYTE? ( n -- bool ) {: c:n :}
+   c CR <> c LF <> and c 0<> and ;
+
+
+: NON-VALUE-AT ( str -- n ) {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ VALUE-BYTE? 0= if i unloop exit then
    loop
-   true ;
+   -1 ;
+
+
+: FIELD-VALUE? ( str -- bool )
+   NON-VALUE-AT 0 < ;
 
 
 \ name ":" OWS value OWS, with no space before the colon, no obsolete fold, and
@@ -422,9 +433,9 @@ ENUM first-read taken empty closed failed ;ENUM
    rec at AT-BYTE SP = rec at AT-BYTE TAB = or if false exit then
    rec at end at - COLON BYTE-INDEX {: mark:n :}
    mark 1 < if false exit then
-   rec at mark TOKEN? 0= if false exit then
+   rec at mark SPAN$ TOKEN? 0= if false exit then
    rec at mark + 1+ end at - mark - 1- TRIM-OWS {: va:n vl:n :}
-   rec va vl VALUE-BYTES-OK? 0= if false exit then
+   rec va vl SPAN$ FIELD-VALUE? 0= if false exit then
    at mark va vl rec HEADER+
    true ;
 

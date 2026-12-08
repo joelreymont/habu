@@ -12,6 +12,8 @@ require src/lib/net/http-arena.f
 require src/lib/net/tcp4.f
 require src/lib/byte-buffer.f
 require src/lib/json/write.f
+require src/lib/reason.f
+require src/lib/fmt.f
 
 package HTTP
 
@@ -232,6 +234,37 @@ $30 constant ZERO-BYTE
    rec CONN-JSON-W JSON:CLOSE ;
 
 
+: FOUND-AT ( str n -- ) {: s:str at:n :}
+   REASON:FOUND s STR:DATA at + c@ REASON:BYTE
+   s"  at offset " REASON:APPEND at FMT:INT$ REASON:APPEND
+   REASON:FIX ;
+
+
+: BAD-NAME ( str -- ) {: name:str :}
+   REASON:OPEN s" header name " REASON:APPEND
+   name REASON:SHOWN REASON:QUOTE s" : " REASON:APPEND REASON:EXPECTED
+   s" a token (RFC 9110 5.6.2): letters, digits and !#$%&'*+-.^_`|~"
+   REASON:APPEND
+   name STR:LEN 0= if
+      REASON:FOUND s" an empty name" REASON:APPEND REASON:FIX
+   else
+      name name NON-TOKEN-AT FOUND-AT
+   then
+   s" spell the name with those bytes only" REASON:APPEND
+   E-HEADER REASON:STOP ;
+
+
+\ The value may be a secret: the text shows of it only the CR, LF or NUL and
+\ its offset.
+: BAD-VALUE ( str str -- ) {: name:str value:str :}
+   REASON:OPEN s" header " REASON:APPEND
+   name REASON:SHOWN REASON:QUOTE s" 's value: " REASON:APPEND REASON:EXPECTED
+   s" no CR, LF or NUL (RFC 9110 5.5)" REASON:APPEND
+   value value NON-VALUE-AT FOUND-AT
+   s" encode the value or drop the byte" REASON:APPEND
+   E-HEADER REASON:STOP ;
+
+
 public
 
 : STATUS! ( response n -- ) {: subject:response status:n :}
@@ -239,9 +272,12 @@ public
    status rec SLOT-STATUS! ;
 
 
-\ One header line. The caller owns the name and the value only for this call.
+\ The caller owns the name and the value only for this call. A name that is not
+\ a token, or a value holding CR, LF or NUL, throws E-HEADER before any write.
 : HEADER! ( response str str -- )
    {: subject:response name:str value:str :}
+   name TOKEN? 0= if name BAD-NAME then
+   value FIELD-VALUE? 0= if name value BAD-VALUE then
    subject CONN-OF-RESPONSE {: rec:^conn :}
    name rec HDR+
    COLON rec HDR+C

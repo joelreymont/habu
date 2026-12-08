@@ -322,6 +322,11 @@ require src/os/env-base.f
 
 \ MCP tool server and client (package MCP, src/lib/net/mcp.f): -9420..-9439,
 \ minted there.
+
+\ The HTTP/1.1 server's growth region: -9440..-9449, declared at this file's end.
+-9440 constant E-HTTP-GROWTH-FIRST
+-9449 constant E-HTTP-GROWTH-LAST
+
 \ SSE owns -9450..-9459. DECIMAL owns -9460..-9469.
 \ JSONL framing (package JSONL, src/lib/jsonl.f): -9470..-9479.
 \ SVG to PDF (package SVG-PDF): -9490..-9499, minted in src/lib/svg-pdf.f.
@@ -838,7 +843,7 @@ generates: FAULT ( -- n )
 -9341 s" a request or response handle past its request or not the calling task's, or a request asked of a task that serves none" ERROR:CODE E-HTTP-HANDLE
 -9342 s" an idle deadline under 1 ms" ERROR:CODE E-HTTP-IDLE
 -9343 s" more headers or bound segments than a table holds, or a negative body length or body timeout" ERROR:CODE E-HTTP-CAPACITY
--9344 s" an empty method, a pattern not starting with /, or a route an earlier route of its method covers" ERROR:CODE E-HTTP-ROUTE
+-9344 s" a method that is not a token, a pattern not starting with /, or a route an earlier route of its method covers" ERROR:CODE E-HTTP-ROUTE
 -9345 s" a bad or non-directory static root, a URL wider than PATH-CAP, or a directory cycle" ERROR:CODE E-HTTP-STATIC
 -9346 s" the listener could not be bound, put to listen or asked its own address" ERROR:CODE E-HTTP-SOCKET
 -9347 s" a handler's body read that did not complete; the server answers it with the read's rejection, never as a fault" ERROR:CODE E-HTTP-BODY-READ
@@ -862,6 +867,7 @@ generates: FAULT ( -- n )
 -9411 s" a close status no endpoint may send: outside 1000..4999, reserved or unassigned" ERROR:CODE E-WS-CODE
 -9414 s" SEND-TEXT of bytes that are not UTF-8 (RFC 6455 section 5.6)" ERROR:CODE E-WS-TEXT
 -9415 s" ACCEPT or STOP outside a run or while START still starts it, a START while one starts or runs, a STOP while another STOP runs or on WS's own task" ERROR:CODE E-WS-STATE
+-9440 s" a response header whose name is empty or not an RFC 9110 token, or whose value holds a CR, an LF or a NUL" ERROR:CODE E-HTTP-HEADER
 -9604 s" the body binds other than its scan's count of locals" ERROR:FAULT E-T0-BINDS
 -9608 s" an operation over a width it cannot move" ERROR:FAULT E-T0-BUNDLE
 

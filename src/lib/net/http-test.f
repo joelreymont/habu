@@ -300,6 +300,31 @@ TYPED-VARIABLE PARAM-VEC ^VEC:vector<u8>
    answer 200 HTTP:STATUS! ;
 
 
+\ What each rejected HEADER! in BAD-HEADERS threw, in its order, and the text
+\ the first stated.
+5 constant BAD-HEADER-N
+BAD-HEADER-N TYPED-BUFFER BAD-HEADER-CODES n
+TYPED-VARIABLE BAD-HEADER-TEXT ^VEC:vector<u8>
+
+
+: TRY-HEADER ( HTTP:response str str n -- )
+   {: answer:HTTP:response name:str value:str at:n :}
+   [: answer name value HTTP:HEADER! ;] catch {: code:n :}
+   at 0= if code REASON:KEEP BAD-HEADER-TEXT ! then
+   code at BAD-HEADER-CODES ! ;
+
+
+: BAD-HEADERS ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   answer s" X-Bad" s\" a\rX-Forged: 1" 0 TRY-HEADER
+   answer s" X-Bad" s\" a\nX-Forged: 1" 1 TRY-HEADER
+   answer s" X-Bad" s\" a\zb" 2 TRY-HEADER
+   answer s" " s" yes" 3 TRY-HEADER
+   answer s" X Bad" s" yes" 4 TRY-HEADER
+   answer s" X-Good" s" yes" HTTP:HEADER!
+   answer 200 HTTP:STATUS! ;
+
+
 PTR-VARIABLE VERSION-A
 variable VERSION-N
 
@@ -817,6 +842,7 @@ variable BODY-UNTAKEN              \ nonzero: LATE-BODY's read took no late budg
    s" GET" s" /api/items/{id}" [: ITEM ;] HTTP:ROUTE
    s" GET" s" /api/params" [: PARAMS ;] HTTP:ROUTE
    s" GET" s" /api/owned-bytes" [: OWNED-BYTES ;] HTTP:ROUTE
+   s" GET" s" /api/bad-headers" [: BAD-HEADERS ;] HTTP:ROUTE
    s" GET" s" /api/version" [: ASKED-VERSION ;] HTTP:ROUTE
    s" POST" s" /api/echo" [: ECHO ;] HTTP:ROUTE
    s" POST" s" /api/chat" [: ECHO ;] HTTP:ROUTE
@@ -1488,6 +1514,19 @@ ERR-CAP SPAN-BUFFER: ERR-BUF
 : OWNED-BYTES-CASE ( -- )
    s" GET" s" /api/owned-bytes" FETCH 200 T=
    RES$ s" kept by the record" T$= ;
+
+
+\ A rejected header leaves the head as it was, and a rejected value's text
+\ shows none of the value's bytes but the one at fault.
+: BAD-HEADER-CASE ( -- )
+   BAD-HEADER-N 0 ?do 0 i BAD-HEADER-CODES ! loop
+   s\" GET /api/bad-headers HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" RAW-ONE
+   s\" HTTP/1.1 200 OK\r\nX-Good: yes\r\nRequest-Id: " BEGINS? TTRUE
+   BAD-HEADER-N 0 ?do i BAD-HEADER-CODES @ HTTP:E-HEADER T= loop
+   BAD-HEADER-TEXT @ VEC:BYTES
+   s" header `X-Bad`'s value: expected no CR, LF or NUL (RFC 9110 5.5), found byte $0D at offset 1; encode the value or drop the byte"
+   T$=
+   BAD-HEADER-TEXT @ VEC:DELETE ;
 
 
 \ The first cookie of the asked name answers, as sent; a pair with no "=" is
@@ -3024,8 +3063,7 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    add catch 0 T= ;
 
 
-\ A request takes the first route that matches: one an earlier route of its
-\ method covers could never answer. Run before the file's routes are added.
+\ Run before the file's routes are added.
 : ROUTE-COVER-CASES ( -- )
    HTTP:ROUTES-RESET
    s" /items/{id}" GET-ROUTE
@@ -3039,6 +3077,8 @@ variable LAST-SENT                \ mono-ns before the send of the last byte see
    [: s" /items/{id}" GET-ROUTE ;] UNCOVERED-CASE
    s" the same pattern under another method is a route"
    [: s" POST" s" /items/new" [: PING ;] HTTP:ROUTE ;] UNCOVERED-CASE
+   s" a method that is not a token is E-ROUTE" T-LABEL
+   [: s\" G\r\nX" s" /items/old" [: PING ;] HTTP:ROUTE ;] HTTP:E-ROUTE TTHROWSQ
    HTTP:ROUTES-RESET ;
 
 
@@ -3975,6 +4015,11 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    0 HUGE-VALUE @ SPAN:$ REPLY-WITH ;
 
 
+: CR-TYPE-REPLY ( -- )
+   0 LATER-CONN @ LATER-ID$
+   LATER-STATUS @ s\" text/plain\r\nX-Forged: 1" LATER$ HTTP:REPLY drop ;
+
+
 : LATER-WRITE ( -- )
    0 LATER-CONN @ s" later" TCP4:WRITE DROP-TCP-STATUS
    0 LATER-CONN @ TCP4:CLOSE DROP-TCP-STATUS ;
@@ -4090,14 +4135,26 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    LATER-RESULT @ 2 T= ;
 
 
-\ A content type past the task's string builder throws, and REPLY still closes.
+\ LONG-TYPE holds letters: a NUL would be E-HEADER before the head is built.
 : LONG-TYPE-CASE ( -- )
    s" REPLY past the string builder throws and closes" T-LABEL
+   $61 LONG-TYPE SPAN:FILL
    200 REPLY-ASK {: conn:TCP4:connection :}
    1 LATER-LONG !
    1 LATER-GO !
    LATER-TASK TASK-AWAIT
    LATER-CODE @ E-STR-CAPACITY T=
+   conn CLOSED-WITHIN? TTRUE
+   conn TCP4:CLOSE DROP-TCP-STATUS ;
+
+
+: CR-TYPE-CASE ( -- )
+   s" REPLY of a content type with a CR throws and closes" T-LABEL
+   200 LATER-STATUS !
+   [: CR-TYPE-REPLY ;] LATER-ASK {: conn:TCP4:connection :}
+   1 LATER-GO !
+   LATER-TASK TASK-AWAIT
+   LATER-CODE @ HTTP:E-HEADER T=
    conn CLOSED-WITHIN? TTRUE
    conn TCP4:CLOSE DROP-TCP-STATUS ;
 
@@ -4125,6 +4182,7 @@ LATER-WANT-CAP SPAN-BUFFER: LATER-WANT-BUF
    NO-CONTENT-CASE
    GONE-PEER-CASE
    LONG-TYPE-CASE
+   CR-TYPE-CASE
    HALTED-REPLY-CASE
    LATER-TASK TASK:KILL ;
 
@@ -4573,6 +4631,7 @@ HB-TARGET-LINUX? 0= [if]
    PARAM-CASES
    COOKIE-CASE
    OWNED-BYTES-CASE
+   BAD-HEADER-CASE
    \ Last: their requests would lengthen the ids the transcript pins.
    HOST-PROPERTY
    CHUNK-SIZE-PROPERTY
