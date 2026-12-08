@@ -48,14 +48,13 @@ private
 EXPORT BOOT:data-base
 EXPORT BOOT:MAIN-REGION
 
-\ prev is the block before it, NULL for the first; size its payload bytes,
-\ FREE-BIT and the heap's index or'ed in; next-free and prev-free its links,
-\ in the payload.
+\ prev: the block before, none for the first; size: payload bytes, FREE-BIT
+\ and the heap's index or'ed in; next-free, prev-free: links in the payload.
 STRUCTURE block DERIVE addr
-   FIELD prev ^block
+   FIELD prev nullable<block>
    FIELD size n
-   FIELD next-free ^block
-   FIELD prev-free ^block
+   FIELD next-free nullable<block>
+   FIELD prev-free nullable<block>
 ;STRUCTURE
 
 CAST: >BLOCK ( ^u8 -- ^block )
@@ -96,24 +95,24 @@ SLOTS cells constant TABLE-BYTES
 1 constant HELD
 
 \ sl-maps is per first level the lists not empty, fl-map the first levels not
-\ empty, kept the empty region the lists keep or NULL.
+\ empty, kept the empty region the lists keep or none.
 STRUCTURE heap DERIVE addr
    FIELD fl-map n
-   FIELD kept ^block
+   FIELD kept nullable<block>
    FIELD index n
    FIELD claim n
    BUFFER heads HEADS-BYTES
    BUFFER sl-maps MAPS-BYTES
-   FIELD remote ^block
+   FIELD remote nullable<block>
 ;STRUCTURE
 
 CAST: >HEAP ( ^u8 -- ^heap )
-CAST: >LINKS ( ^u8 -- ^^block )
-CAST: >SLOTS ( ^u8 -- ^^heap )
-CAST: >BAND ( ^u8 -- ^^heap )
-CAST: >TABLE ( ^u8 -- ^^^heap )
+CAST: >LINKS ( ^u8 -- ^nullable<block> )
+CAST: >SLOTS ( ^u8 -- ^nullable<heap> )
+CAST: >BAND ( ^u8 -- ^nullable<heap> )
+CAST: >TABLE ( ^u8 -- ^nullable<nullable<heap>> )
 
-: TABLE ( -- ^^^heap ) MAIN-REGION BLOCK-HEAP-ABI:TABLE-CELL + >TABLE ;
+: TABLE ( -- ^nullable<nullable<heap>> ) MAIN-REGION BLOCK-HEAP-ABI:TABLE-CELL + >TABLE ;
 
 
 \ The highest set bit of a nonzero n.
@@ -134,17 +133,15 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 
 : ROUND ( n -- n ) GRAIN 1- + GRAIN negate and GRAIN max ;
 
-: SLOT ( ^^heap n -- ^^heap ) cells + ;
+: SLOT ( ^nullable<heap> n -- ^nullable<heap> ) record-at ;
 
-: HEADS ( ^heap n -- ^^block )
+: HEADS ( ^heap n -- ^nullable<block> )
    cells swap HEAP-HEADS span> drop + >LINKS ;
 
 : SL-MAPS ( ^heap n -- ^n )
    cells swap HEAP-SL-MAPS span> drop + cell-view ;
 
 : INDEX-OF ( ^block -- n ) BLOCK-SIZE @ INDEX-SHIFT rshift ;
-
-: HEAP-OF ( ^block -- ^heap ) TABLE @  swap INDEX-OF  SLOT @ ;
 
 
 \ The class of a size: its first level and its list's index.
@@ -168,11 +165,15 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    {: h:^ b:^ :}
    b SIZE-OF CLASS {: fl:n idx:n :}
    h idx HEADS {: cell:^ :}
-   cell @ {: head:^ :}
+   b NULLABLE:SOME {: it :}
+   cell @ {: head :}
    head b BLOCK-NEXT-FREE !
-   NULL-PTR b BLOCK-PREV-FREE !
-   head NULL-PTR <> if b head BLOCK-PREV-FREE ! then
-   b cell !
+   NULLABLE:NONE b BLOCK-PREV-FREE !
+   head MATCH nullable
+      none OF ENDOF
+      some OF it swap BLOCK-PREV-FREE ! ENDOF
+   ;MATCH
+   it cell !
    h fl SL-MAPS {: map:^ :}
    map @  1 idx fl SL-COUNT * - lshift or  map !
    h HEAP-FL-MAP @  1 fl lshift or  h HEAP-FL-MAP ! ;
@@ -180,22 +181,31 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 
 : REMOVE ( ^heap ^block -- )
    {: h:^ b:^ :}
-   b h HEAP-KEPT @ = if NULL-PTR h HEAP-KEPT ! then
+   b NULLABLE:SOME h HEAP-KEPT @ = if NULLABLE:NONE h HEAP-KEPT ! then
    b SIZE-OF CLASS {: fl:n idx:n :}
-   b BLOCK-NEXT-FREE @ {: next:^ :}
-   b BLOCK-PREV-FREE @ {: prev:^ :}
-   next NULL-PTR <> if prev next BLOCK-PREV-FREE ! then
-   prev NULL-PTR <> if next prev BLOCK-NEXT-FREE ! exit then
+   b BLOCK-NEXT-FREE @ {: next :}
+   b BLOCK-PREV-FREE @ {: prev :}
+   next MATCH nullable
+      none OF ENDOF
+      some OF prev swap BLOCK-PREV-FREE ! ENDOF
+   ;MATCH
+   prev MATCH nullable
+      none OF ENDOF
+      some OF next swap BLOCK-NEXT-FREE ! exit ENDOF
+   ;MATCH
    next h idx HEADS !
-   next NULL-PTR <> if exit then
+   next MATCH nullable
+      none OF ENDOF
+      some OF drop exit ENDOF
+   ;MATCH
    h fl SL-MAPS {: map:^ :}
    map @  1 idx fl SL-COUNT * - lshift invert and  dup map !
    0= if h HEAP-FL-MAP @  1 fl lshift invert and  h HEAP-FL-MAP ! then ;
 
 
 \ The first block on the lists from the size's own class up when the size sits
-\ on a class boundary, else from the next class up; NULL when none.
-: FIND ( ^heap n -- ^block )
+\ on a class boundary, else from the next class up; none when no list has one.
+: FIND ( ^heap n -- nullable<block> )
    {: h:^ len:n :}
    len CLASS-UP CLASS {: fl:n idx:n :}
    h fl SL-MAPS @  -1 idx fl SL-COUNT * - lshift and {: here:n :}
@@ -203,7 +213,7 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
       h  fl SL-COUNT * here trailing-zeros +  HEADS @ exit
    then
    h HEAP-FL-MAP @  -1 fl 1+ lshift and {: above:n :}
-   above 0= if NULL-PTR exit then
+   above 0= if NULLABLE:NONE exit then
    above trailing-zeros {: up:n :}
    h  up SL-COUNT *  h up SL-MAPS @ trailing-zeros +  HEADS @ ;
 
@@ -225,10 +235,10 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    bytes map-anon 0< if
       drop bytes s" a heap block" REJECTION:MAP-PASS
    then >BLOCK {: b:^ :}
-   NULL-PTR b BLOCK-PREV !
+   NULLABLE:NONE b BLOCK-PREV !
    bytes HEAD 2 * -  h HEAP-INDEX @ INDEX-SHIFT lshift or  b BLOCK-SIZE !
    b NEXT {: end:^ :}
-   b end BLOCK-PREV !
+   b NULLABLE:SOME end BLOCK-PREV !
    0 end BLOCK-SIZE !
    b ;
 
@@ -247,16 +257,18 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    next FREE? if
       h next REMOVE
       b SIZE-OF HEAD + next SIZE-OF + b SIZE!
-      b b NEXT BLOCK-PREV !
+      b NULLABLE:SOME b NEXT BLOCK-PREV !
    then
-   b BLOCK-PREV @ {: prev:^ :}
-   prev NULL-PTR <> if prev FREE? if
-      h prev REMOVE
-      prev SIZE-OF HEAD + b SIZE-OF + prev SIZE!
-      prev prev NEXT BLOCK-PREV !
-      prev SIZE-OF FREE-BIT or prev SIZE!
-      prev exit
-   then then
+   b BLOCK-PREV @ MATCH nullable
+      none OF ENDOF
+      some OF {: prev:^ :} prev FREE? if
+         h prev REMOVE
+         prev SIZE-OF HEAD + b SIZE-OF + prev SIZE!
+         prev NULLABLE:SOME prev NEXT BLOCK-PREV !
+         prev SIZE-OF FREE-BIT or prev SIZE!
+         prev exit
+      then ENDOF
+   ;MATCH
    b SIZE-OF FREE-BIT or b SIZE!
    b ;
 
@@ -268,10 +280,10 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    b SIZE-OF len - {: spare:n :}
    spare MIN-BLOCK < if exit then
    b PAYLOAD len + >BLOCK {: rest:^ :}
-   b rest BLOCK-PREV !
+   b NULLABLE:SOME rest BLOCK-PREV !
    spare HEAD -  b TAG or  rest BLOCK-SIZE !
    len b SIZE!
-   rest rest NEXT BLOCK-PREV !
+   rest NULLABLE:SOME rest NEXT BLOCK-PREV !
    h  h rest MERGE  INSERT ;
 
 
@@ -283,22 +295,29 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 \ region of REGION-BYTES emptied while none is kept.
 : KEEP? ( ^heap ^block -- bool )
    {: h:^ b:^ :}
-   b REGION-OF REGION-BYTES =  h HEAP-KEPT @ NULL-PTR =  and
-   dup if b h HEAP-KEPT ! then ;
+   b REGION-OF REGION-BYTES <> if false exit then
+   h HEAP-KEPT @ MATCH nullable
+      none OF b NULLABLE:SOME h HEAP-KEPT ! true ENDOF
+      some OF drop false ENDOF
+   ;MATCH ;
 
 
 \ The table, mapped by the first take; a racing loser unmaps its own.
-: TABLE@ ( -- ^^heap )
+: TABLE@ ( -- ^nullable<heap> )
    TABLE {: cell:^ :}
-   cell atomic@ {: t:^ :}
-   t NULL-PTR <> if t exit then
+   cell atomic@ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
    TABLE-BYTES map-anon 0< if
       drop TABLE-BYTES s" a heap table" REJECTION:MAP-PASS
    then >SLOTS {: mine:^ :}
-   NULL-PTR mine cell atomic-cas {: was:^ :}
-   was NULL-PTR = if mine exit then
-   mine byte-view TABLE-BYTES UNMAP
-   was ;
+   NULLABLE:NONE  mine NULLABLE:SOME  cell atomic-cas MATCH nullable
+      none OF mine ENDOF
+      some OF mine byte-view TABLE-BYTES UNMAP ENDOF
+   ;MATCH ;
+
+: HEAP-OF ( ^block -- nullable<heap> ) TABLE@  swap INDEX-OF  SLOT @ ;
 
 
 \ Whether the claim moved a record from UNHELD to HELD. A held record is only
@@ -308,25 +327,29 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    cell atomic@ UNHELD <> if false exit then
    UNHELD HELD cell atomic-cas UNHELD = ;
 
-\ A record the scan claimed, else NULL and the first empty slot: records are
+\ A record the scan claimed, else none and the first empty slot: records are
 \ published in slot order, so the held slots are a prefix.
-: SCAN ( ^^heap -- ^heap n )
+: SCAN ( ^nullable<heap> -- nullable<heap> n )
    {: t:^ :}
    SLOTS 0 ?do
       t i SLOT atomic@
-      dup NULL-PTR = if i unloop exit then
-      dup CLAIM? if i unloop exit then
+      dup MATCH nullable
+         none OF i unloop exit ENDOF
+         some OF CLAIM? if i unloop exit then ENDOF
+      ;MATCH
       drop
    loop
-   NULL-PTR SLOTS ;
+   NULLABLE:NONE SLOTS ;
 
 \ Whether a held record went into the first empty slot from one on; its
 \ index is the slot.
-: PUBLISH ( ^^heap ^heap n -- bool )
+: PUBLISH ( ^nullable<heap> ^heap n -- bool )
    {: t:^ h:^ from:n :}
    SLOTS from ?do
       i h HEAP-INDEX !
-      NULL-PTR h t i SLOT atomic-cas NULL-PTR = if true unloop exit then
+      NULLABLE:NONE h NULLABLE:SOME t i SLOT atomic-cas NULLABLE:NONE = if
+         true unloop exit
+      then
    loop
    false ;
 
@@ -343,8 +366,11 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 : CLAIM ( n -- ^heap )
    {: len:n :}
    TABLE@ {: t:^ :}
-   t SCAN {: found:^ from:n :}
-   found NULL-PTR <> if found exit then
+   t SCAN {: found from:n :}
+   found MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
    from SLOTS < if
       NEW-RECORD {: h:^ :}
       t h from PUBLISH if h exit then
@@ -352,23 +378,23 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    then
    len s" a heap block" REJECTION:MAP-PASS ;
 
-: BAND ( ^u8 -- ^^heap ) BLOCK-HEAP-ABI:HEAP-OFF + >BAND ;
+: BAND ( ^u8 -- ^nullable<heap> ) BLOCK-HEAP-ABI:HEAP-OFF + >BAND ;
 
 \ The running region's heap, claimed by its first take of n bytes.
 : OWN ( n -- ^heap )
    {: len:n :}
    data-base BYTE-VIEW BAND {: cell:^ :}
-   cell @ {: h:^ :}
-   h NULL-PTR <> if h exit then
-   len CLAIM dup cell ! ;
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   len CLAIM dup NULLABLE:SOME cell ! ;
 
-\ The running region's heap, NULL before its first take.
-: OWN@ ( -- ^heap ) data-base BYTE-VIEW BAND @ ;
+\ The running region's heap, none before its first take.
+: OWN@ ( -- nullable<heap> ) data-base BYTE-VIEW BAND @ ;
 
-\ Whether a block is of the heap, the running region's or NULL.
 : MINE? ( ^heap ^block -- bool )
    {: h:^ b:^ :}
-   h NULL-PTR = if false exit then
    h HEAP-INDEX @  b INDEX-OF = ;
 
 : UNCLAIM ( ^heap -- ) UNHELD swap HEAP-CLAIM atomic! ;
@@ -378,53 +404,70 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 : PUT ( ^heap ^block -- )
    {: h:^ u:^ :}
    h u MERGE {: b:^ :}
-   b BLOCK-PREV @ NULL-PTR =  b NEXT END?  and if
-      h b KEEP? 0= if b UNMAP-REGION exit then
-   then
+   b BLOCK-PREV @ MATCH nullable
+      none OF
+         b NEXT END? if h b KEEP? 0= if b UNMAP-REGION exit then then
+      ENDOF
+      some OF drop ENDOF
+   ;MATCH
    h b INSERT ;
 
 \ Each block of a chain taken off REMOTE, put by the holder; a block's link is
 \ read before PUT reuses its payload.
-: PUT-CHAIN ( ^heap ^block -- )
-   {: h:^ chain:^ :}
-   chain begin dup NULL-PTR <> while
-      dup BLOCK-NEXT-FREE @  h rot PUT
-   repeat drop ;
+: PUT-CHAIN ( ^heap nullable<block> -- )
+   {: h:^ chain :}
+   chain begin MATCH nullable
+      none OF exit ENDOF
+      some OF dup BLOCK-NEXT-FREE @  h rot PUT ENDOF
+   ;MATCH again ;
 
 : DRAIN ( ^heap -- )
    {: h:^ :}
    h HEAP-REMOTE {: cell:^ :}
    cell atomic@
-   begin dup NULL-PTR <> while
-      dup NULL-PTR cell atomic-cas  tuck = if h swap PUT-CHAIN exit then
-   repeat drop ;
+   begin dup MATCH nullable
+      none OF drop exit ENDOF
+      some OF drop ENDOF
+   ;MATCH
+      dup NULLABLE:NONE cell atomic-cas  tuck =
+   until h swap PUT-CHAIN ;
 
 : PUSH ( ^heap ^block -- )
    {: h:^ b:^ :}
    h HEAP-REMOTE {: cell:^ :}
    cell atomic@
-   begin dup b BLOCK-NEXT-FREE !  dup b cell atomic-cas  tuck <> while repeat
+   b NULLABLE:SOME {: it :}
+   begin dup b BLOCK-NEXT-FREE !  dup it cell atomic-cas  tuck <> while repeat
    drop ;
 
 : LET-GO ( ^heap -- )
    {: h:^ :}
    h DRAIN
-   h HEAP-KEPT @ {: kept:^ :}
-   kept NULL-PTR <> if h kept REMOVE  kept UNMAP-REGION then
+   h HEAP-KEPT @ MATCH nullable
+      none OF ENDOF
+      some OF dup h swap REMOVE  UNMAP-REGION ENDOF
+   ;MATCH
    h UNCLAIM ;
 
 : SETTLE ( ^heap -- )
    {: h:^ :}
-   begin h HEAP-REMOTE atomic@ NULL-PTR <> while
+   begin
+      h HEAP-REMOTE atomic@ MATCH nullable
+         none OF exit ENDOF
+         some OF drop ENDOF
+      ;MATCH
       h CLAIM? 0= if exit then
       h LET-GO
-   repeat ;
+   again ;
 
 \ The first block holding a size, REMOTE drained into the lists when they
-\ have none; NULL when neither has one.
-: SEARCH ( ^heap n -- ^block )
+\ have none; none when neither has one.
+: SEARCH ( ^heap n -- nullable<block> )
    {: h:^ len:n :}
-   h len FIND dup NULL-PTR <> if exit then drop
+   h len FIND dup MATCH nullable
+      none OF ENDOF
+      some OF drop exit ENDOF
+   ;MATCH drop
    h DRAIN
    h len FIND ;
 
@@ -436,7 +479,7 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
       b SIZE-OF HEAD + next SIZE-OF + want >= if
          h next REMOVE
          b SIZE-OF HEAD + next SIZE-OF + b SIZE!
-         b b NEXT BLOCK-PREV !
+         b NULLABLE:SOME b NEXT BLOCK-PREV !
       then
    then ;
 
@@ -449,15 +492,17 @@ public
    len CHECK
    len ROUND {: want:n :}
    len OWN {: h:^ :}
-   h want SEARCH {: found:^ :}
-   found NULL-PTR <> if
-      h found REMOVE
-      found SIZE-OF found SIZE!
-      h found want TRIM
-      found PAYLOAD {: p:^ :}
-      p len >span ARENA-ZERO
-      p exit
-   then
+   h want SEARCH MATCH nullable
+      none OF ENDOF
+      some OF {: found:^ :}
+         h found REMOVE
+         found SIZE-OF found SIZE!
+         h found want TRIM
+         found PAYLOAD {: p:^ :}
+         p len >span ARENA-ZERO
+         p exit
+      ENDOF
+   ;MATCH
    h want MAP-REGION {: b:^ :}
    h b want TRIM
    b PAYLOAD ;
@@ -470,11 +515,13 @@ public
    new MOST > if false exit then
    p OWNER {: b:^ :}
    new ROUND {: want:n :}
-   OWN@ {: h:^ :}
-   h b MINE? {: mine:bool :}
-   mine if h b want ABSORB then
+   OWN@ MATCH nullable
+      none OF ENDOF
+      some OF {: h:^ :}
+         h b MINE? if h b want ABSORB  h b want TRIM then
+      ENDOF
+   ;MATCH
    want b SIZE-OF > if false exit then
-   mine if h b want TRIM then
    new old > if p old + new old - >span ARENA-ZERO then
    true ;
 
@@ -483,22 +530,27 @@ public
 \ that heap's REMOTE, which is then settled.
 : FREE ( ^u8 -- )
    OWNER {: b:^ :}
-   OWN@ {: h:^ :}
-   h b MINE? if h b PUT exit then
-   b HEAP-OF {: other:^ :}
-   other b PUSH
-   other SETTLE ;
+   OWN@ MATCH nullable
+      none OF ENDOF
+      some OF dup b MINE? if b PUT exit then drop ENDOF
+   ;MATCH
+   b HEAP-OF MATCH nullable
+      none OF
+         s" block heap: FREE of a block TAKE did not give"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF dup b PUSH  SETTLE ENDOF
+   ;MATCH ;
 
 
 \ Lets go of the heap of the region at the base, if it has one, for the next
 \ claimer, then settles it.
 : RELEASE ( ^u8 -- )
    BAND {: cell:^ :}
-   cell @ {: h:^ :}
-   h NULL-PTR = if exit then
-   NULL-PTR cell !
-   h LET-GO
-   h SETTLE ;
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF NULLABLE:NONE cell !  dup LET-GO  SETTLE ENDOF
+   ;MATCH ;
 
 seal-package
 ;package

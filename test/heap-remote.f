@@ -5,7 +5,7 @@
 \ records, and the rest after. A task parked on a semaphore keeps main's free
 \ on its REMOTE until it ends. A task ends while another frees its blocks, so
 \ pushes race the join's drain and unclaim. After each test the records are
-\ unheld, their REMOTEs empty, their kept regions NULL, and every free block
+\ unheld, their REMOTEs empty, their kept regions none, and every free block
 \ of their regions is on exactly one list of its own heap. The offsets below are
 \ src/core/block-heap.f's heap record on a 64-bit target.
 require src/lib/test/assert.f
