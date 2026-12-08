@@ -140,12 +140,6 @@ private
    {: plan it:^ r:^ :}
    plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
 
-\ Whether the union's text reads no enclosing row: no EXISTS around it
-\ substitutes a binding or is volatile.
-: ROW-FREE? ( ^plan -- bool )
-   {: plan :}
-   plan PLAN-OUTER @ BINDS-ANY? 0= plan PLAN-ROW @ STR:LEN 0= and ;
-
 \ Whether a walk's steps enclose the compile: the steps' table meets each
 \ walked row's start, a given end PostgreSQL pushes into each branch.
 : IN-STEPS? ( ^plan -- bool )

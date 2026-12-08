@@ -263,6 +263,12 @@ private
       LAYER-UNDER @
    repeat drop false ;
 
+\ Whether the text compiled now reads no enclosing row: no EXISTS around it
+\ substitutes a binding or is volatile.
+: ROW-FREE? ( ^plan -- bool )
+   {: plan :}
+   plan PLAN-OUTER @ BINDS-ANY? 0= plan PLAN-ROW @ STR:LEN 0= and ;
+
 : SHAPE@ ( ^plan n -- ^shape )
    {: plan k:n :} plan PLAN-STORE @ STORE-SHAPES @ k VEC:AT ;
 

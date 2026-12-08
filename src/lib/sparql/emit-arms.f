@@ -6,6 +6,9 @@
 \ materialized CTE of the bindings so far, each row numbered, of a materialized
 \ CTE of each branch joined to it, the FILTERs in each join, and of its rows
 \ whose number that CTE does not carry, so each branch is read once.
+\ Both CTEs are at the statement's WITH, as PostgreSQL plans a derived
+\ table's own WITH again at each level around it; where the rows may read a
+\ row around the statement, they are the derived table's own WITH.
 \ Where the bindings so far bind always each variable they share with the
 \ union, that CTE is the branches' arms, grouped as a joined union's are
 \ below, under the FILTERs. Each join meets the variables both sides
@@ -479,8 +482,15 @@ private
    plan plan row cols ALIASED it ITEM-FILTERS @ row where +FILTERS
    plan out where +WHERE out s" )" +TEXT out ;
 
-\ r becomes `(WITH name AS MATERIALIZED (t), met AS MATERIALIZED (<arms,
-\ numbered by nums, PASSED>) <met's rows> UNION ALL <name's UNMET rows>)`.
+\ Appends to cs materialized CTEs name of t and met of pass.
+: +MET-CTES ( ^plan ^ctes str ^rel str ^rel -- )
+   {: plan cs:^ name:str t:^ met:str pass:^ :}
+   plan SQL-AL cs name CTE-AS-MATERIALIZED false t +CTE
+   plan SQL-AL cs met CTE-AS-MATERIALIZED false pass +CTE ;
+
+\ r becomes `(<met's rows> UNION ALL <name's UNMET rows>)` reading CTEs name
+\ of t and met of pass: the statement's, or r's own where its text reads an
+\ enclosing row.
 : JOIN-MET ( ^plan ^item ^relation ^rel str str ^VEC:vector<relation>
       ^VEC:vector<str> -- )
    {: plan it:^ r:^ t:^ name:str met:str arms:^ nums:^ :}
@@ -500,11 +510,16 @@ private
    plan AL 0 [type] relation VEC:NEW {: outs:^ :}
    plan outs plan mf plan NEW-CLAUSE mcols RELATION-OF +RELATION
    plan outs un +RELATION
-   plan SQL-AL NEW-CTES {: ws:^ :}
-   plan SQL-AL ws name CTE-AS-MATERIALIZED false t +CTE
-   plan SQL-AL ws met CTE-AS-MATERIALIZED false plan it mb ucols PASSED +CTE
+   plan it mb ucols PASSED {: pass:^ :}
    plan NEW-SQL {: u:^ :}
-   u ws CTES-FIRST @ +WITH
+   plan ROW-FREE? 0= if
+      plan SQL-AL NEW-CTES {: ws:^ :}
+      plan ws name t met pass +MET-CTES
+      u ws CTES-FIRST @ +WITH
+   else
+      plan [: plan plan PLAN-CTES @ name plan NEW-SQL dup t +REL
+         met plan NEW-SQL dup pass +REL +MET-CTES ;] IN-STATEMENT
+   then
    plan u outs ucols false +UNION-ALL
    plan NEW-SQL {: out:^ :}
    out s" (" +TEXT out u +REL out s" )" +TEXT
