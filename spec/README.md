@@ -1410,3 +1410,38 @@ Two mutants, each a copy of `Capture.tla` with one change, must fail: a
 DRAINING that reads to end of file instead of the count violates EndsOnExit,
 a holder outside the tree writing for ever; a Finish enabled before the
 counted reads violates AnswerWhole.
+
+## ProcTree
+
+`ProcTree.tla` models the walk by which KILL-TREE (`src/lib/process-tree.f`)
+freezes a tree on Linux before it kills it: SETTLE's phases, with the
+processes of the tree. A process spawns, sleeps in a spawn, or sleeps in a
+call that makes no process, until its stop reaches it; a stop sent during a call waits for the
+call's end, and a spawn in progress still makes its child. A stranger may
+resume any process. A check reads one member at a time and a listing one
+process at a time, in any order, so a process born during a listing may be
+missed. A thread asleep in a call the walk may not read is held, as one asleep
+in a spawn is. Each check, listing and wait on a held member spends a step of
+the walk's budget, a check that finds threads stopping spends none, and a walk
+that has spent it is cut off before its next step, as SETTLE is. A running
+spawn ends, but a call asleep need never end. It proves that a walk that ends `frozen`, with no process resumed since its last
+check began, holds every process of the tree, and that none of them can spawn
+(Whole); and that every walk ends (Ends). Left out are the groups a member
+leads, a member's death, and macOS, where a check is also a listing. The
+bounds are four processes, two resumes and a budget of three steps.
+
+Check it from the repository root:
+
+```sh
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/ProcTree.cfg spec/ProcTree.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+Four mutants, each a copy of `ProcTree.tla` with one change, must fail. Three
+fail Whole: a listing that goes to `confirming` when it added a member; a
+sweeping that goes to `confirming` in place of `holding`, the held member's
+child born after it; and a `Reads` of a `"spawning"` process with its stop
+pending that answers `"settled"`. One fails Ends: a hold in `holding` that
+goes on to `holding` without the budget test (`Go(next)` in place of
+`Go(After(next, s))`), a process asleep for ever.

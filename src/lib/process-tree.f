@@ -25,22 +25,38 @@ split-str
 \ counter coming round during the walk, whose wall time nothing bounds. SIGKILL
 \ ends a stopped process without running it again.
 \ A STOPPED PROCESS STILL FINISHES THE SYSTEM CALL IT WAS IN, and a spawn is
-\ one. So a member is settled only when it is stopped and no thread of it runs
-\ in the kernel; on Linux a thread waiting there for its child's exec, with the
-\ stop pending, has made that child and makes no other. The walk ends on
-\ QUIET-PASSES passes in a row that find every member settled and none new. A
-\ member found running is stopped again, on every host.
-\ A RUNNABLE THREAD WITH ITS OWN STOP PENDING IS STOPPING: it returns to none of
-\ its own code, but may still be finishing a spawn, so it is not settled. So is
-\ a runnable thread with SIGKILL pending or in its exit, which drops every stop:
-\ its death resumes any stopped group it orphans. A pass that adds no member and
-\ finds threads stopping but none awake does not count toward the limit, and the
-\ walk then sleeps, to leave them the CPU. macOS shows no pending stop: there a
-\ runnable thread is awake, and every pass counts.
-\ A pass that adds a member or finds one awake cuts the walk off once the passes
-\ that count have taken SETTLE-MS of its thread's CPU time: the members are
-\ killed as they stand, and one line, in one write, says so on fd 2. Wall time
-\ would count time the host keeps the walker from running.
+\ one. So a member is settled only when no thread of it can spawn before it
+\ stops: each is stopped, or, on Linux, sleeps uninterruptibly with its stop
+\ pending in a call that makes no process, or in the wait for the exec of a
+\ child it has made. A thread found with no stop pending is awake, and is
+\ stopped again. Threads with a stop pending that may still be in a spawn are
+\ stopping if runnable and held if asleep, and no host reports their stop to a
+\ process that is not their parent, so the walk looks again after a sleep.
+\ A DYING THREAD, in its exit or with SIGKILL pending, spawns nothing, but the
+\ death of its process resumes any stopped group it orphans: beside another
+\ member it is stopping or held, alone it is settled.
+\ macOS shows no pending stop: there a runnable thread is awake.
+\
+\ THE WALK'S PHASES (SETTLE). A check reads the members alone; a listing, the
+\ costly step on Linux, reads every process in /proc and adds whoever belongs.
+\   freezing    a check: settled lists, held sweeps, else freezing again
+\   sweeping    a listing while a member is held, which stops the rest of the
+\               tree meanwhile: holding, or freezing if it added a member
+\   holding     a check after which a held member is slept on: settled lists
+\   listing     the listing that counts, as no member could spawn when it
+\               began: confirming, or freezing if it added a member
+\   confirming  a check that no member was resumed since: settled is frozen,
+\               any other as in freezing
+\   frozen      the tree is whole
+\   overrun     the walk is cut off
+\ So a lone process takes one listing, and a tree one more for each time a
+\ listing finds it grown. On macOS a check also lists the children and group of
+\ each member it reads, and the listing phases add nothing.
+\ The walk is cut off once its steps have taken SETTLE-MS: the members are
+\ killed as they stand, and one line, in one write, says so on fd 2. CPU time
+\ and the sleeps on a held member count, and a check that finds threads stopping
+\ but none held or awake does not. Wall time would count time the host keeps the
+\ walker from running.
 \
 \ CPU-NS adds up the CPU time, user and system, that a process and every live
 \ process descended from it have run, each with the time of the children it
@@ -78,8 +94,9 @@ package PROC-TREE
 
 private
 
-2000 constant SETTLE-MS             \ of the walking thread's CPU time, in passes that count
-2 constant QUIET-PASSES
+2000 constant SETTLE-MS             \ of the time the header counts
+1 constant STOPPING-MS              \ slept to leave stopping threads the CPU
+10 constant HELD-MS                 \ slept on a held member, as long as a disk's wait
 
 DYNAMIC-BUFFER MEMBERS n
 DYNAMIC-BUFFER OWNERS n             \ a CPU reading's, by member: its root's index
@@ -91,7 +108,8 @@ SCRATCH-VARIABLE GROUP              \ a peer walk's group, 0 in a tree walk
 SCRATCH-VARIABLE ADDED
 SCRATCH-VARIABLE AWAKE
 SCRATCH-VARIABLE STOPPING
-SCRATCH-VARIABLE SPENT              \ CPU nanoseconds of the passes that count
+SCRATCH-VARIABLE HELD
+SCRATCH-VARIABLE SPENT              \ nanoseconds that count toward SETTLE-MS
 SCRATCH-VARIABLE WALKING            \ 1 while a walk or a reading holds the storage above and below
 
 \ SIGKILL is 9 on every host; SIGSTOP is not one number.
@@ -99,8 +117,17 @@ SCRATCH-VARIABLE WALKING            \ 1 while a walk or a reading holds the stor
 : SIGSTOP ( -- n )
    HB-TARGET-MACOS? if 17 else 19 then ;
 
-\ A thread's; a pass's is its least settled thread's, or awake if it adds a member.
-ENUM freeze DERIVE eq settled stopping awake ;ENUM
+1 constant EPERM
+\ A member the caller may not signal can be neither stopped nor killed: the
+\ walk cannot end its tree.
+: STOP ( n -- ) {: pid:n :}
+   pid SIGSTOP kill-errno EPERM negate = if E-PROC-OUTPUT throw then ;
+
+\ A thread's; a check's is its least settled thread's, or awake if it adds a member.
+ENUM freeze DERIVE eq settled stopping held awake ;ENUM
+
+ENUM phase DERIVE eq
+   freezing sweeping holding listing confirming frozen overrun ;ENUM
 
 : MEMBER ( n -- n ) {: i:n :}
    i MEMBERS @ ;
@@ -120,11 +147,10 @@ ENUM freeze DERIVE eq settled stopping awake ;ENUM
    MEMBER-N @ 1+ MEMBER-N !
    ADDED @ 1+ ADDED ! ;
 
-\ The answer is not read: one that ended since the scan saw it has nothing left
-\ to stop.
+\ One that ended since the scan saw it has nothing left to stop.
 : MEMBER+ ( n -- ) {: pid:n :}
    pid JOIN
-   pid SIGSTOP kill drop ;
+   pid STOP ;
 
 \ macOS, sys/proc_info.h in the local SDK. proc_listpids filters the kernel's
 \ own process list by parent (PROC_PPID_ONLY) or by group (PROC_PGRP_ONLY) and
@@ -202,8 +228,8 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 \ before the child is made (a page-in, an allocation, a lock such as the walk's
 \ own libproc calls take) is not counted and its member reads as settled; the
 \ SIGKILL then lets the spawn finish, and the child, leading its own group under
-\ launchd, outlives the walk. QUIET-PASSES quiet passes narrow that window to a
-\ spawn blocked across the last of them; they do not close it. Linux reads each
+\ launchd, outlives the walk. Two settled checks in a row narrow that window to a
+\ spawn blocked across both; they do not close it. Linux reads each
 \ thread's own state, where a blocked thread is not a stopped one.
 : RUNNING ( n -- n )
    TASK-FLAVOR LIVE-ONLY TASK TASK-BYTES RECORD? 0= if 0 exit then
@@ -216,14 +242,14 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 : MEMBER-SETTLE ( n -- ) {: pid:n :}
    pid SHORT? 0= if exit then
    SHORT SHORT-STATUS + LE:U32@ SSTOP <> if
-      pid SIGSTOP kill drop
+      pid STOP
       AWAKE @ 1+ AWAKE !
       exit
    then
    pid RUNNING 0 > if AWAKE @ 1+ AWAKE ! then ;
 
 \ A child of the caller is the caller's own, zombie or not; an unborn process
-\ keeps the pass from counting as quiet and is met again, born, on the next.
+\ keeps the check from settling and is met again, born, on the next.
 : CANDIDATE ( n -- ) {: pid:n :}
    pid MEMBER? if exit then
    pid SELF @ = if exit then
@@ -251,9 +277,9 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 : LISTED ( n n -- )
    LIST! 0 ?do i LISTED@ CANDIDATE loop ;
 
-\ The table grows under the loop, so a member found in this pass has its own
-\ children asked for in the same pass.
-: SCAN-MACOS ( -- )
+\ The table grows under the loop, so a member found in this check has its own
+\ children asked for in the same check.
+: CHECK-MACOS ( -- )
    GROUP @ 0 > if LIST-GROUP GROUP @ LISTED then
    0 begin dup MEMBER-N @ < while
       dup MEMBER MEMBER-SETTLE
@@ -273,10 +299,10 @@ FUNCTION: PID-INFO proc_pidinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 \ shows T, stopped by a signal, or t, by a tracer, only on its way back out of
 \ the kernel, so a clone it was in has returned and the child it made, if any,
 \ is already listed; Z and X are a thread that has exited. A member is settled
-\ when every thread of it shows one of the four, or waits for its child's exec
-\ with a stop pending; a SIGCONT drops every stop pending in its process. A
+\ when every thread of it shows one of the four, or sleeps in state D where the
+\ header settles it; a SIGCONT drops every stop pending in its process. A
 \ thread made after its task directory was listed stops with its process or is
-\ met awake on the next pass.
+\ met awake on the next check.
 \
 \ A stat file or task directory that is gone (ENOENT or ESRCH) is a process or
 \ thread that ended since it was listed. A rejected one (EACCES under hidepid,
@@ -481,34 +507,66 @@ SCRATCH-VARIABLE STATUS-U
 : THREAD-STATUS? ( str -- bool )
    s" /status" THREAD-PATHZ LOAD-STATUS LOAD-LOADED LOAD-EQ ;
 
-: STOP-PENDING? ( str -- bool )
-   THREAD-STATUS? 0= if false exit then
-   s" SigPnd:" STATUS-SET s" ShdPnd:" STATUS-SET or SIGSTOP SIGNAL-IN? ;
+\ The signals sent to the thread itself. The shared set does not count: the
+\ kernel marks one thread to take a stop from it, and a sibling never looks.
+: OWN-PENDING ( str -- n )
+   THREAD-STATUS? 0= if 0 exit then
+   s" SigPnd:" STATUS-SET ;
 
-\ The shared set does not count for a runnable thread: the kernel marks one
-\ thread to take a stop from it, and a sibling in user code never looks.
-: OWN-HALT-PENDING? ( str -- bool )
-   THREAD-STATUS? 0= if false exit then
-   s" SigPnd:" STATUS-SET {: own:n :}
-   own SIGSTOP SIGNAL-IN? own SIGKILL SIGNAL-IN? or ;
+$40000000 constant X32-BIT          \ __X32_SYSCALL_BIT, set in an x32 task's call number
 
-\ The wait is read before the stop: the other way round, a SIGCONT between the
-\ two lets the thread spawn again and still read as settled.
-: THREAD-SETTLED? ( n str -- bool )
-   {: state:n tid:^ tidu:n :}
-   state SETTLED-STATE? if true exit then
-   state [char] D <> if false exit then
-   tid tidu EXEC-WAIT? if tid tidu STOP-PENDING? else false then ;
+\ fork, clone, vfork and clone3, with the numbers a 32-bit process has for
+\ them; an x32 task's carry X32-BIT.
+: SPAWN-CALL? ( n -- bool ) {: nr:n :}
+   nr 2 = nr 120 = or nr 190 = or if true exit then
+   HB-TARGET-X86-64? if nr X32-BIT invert and else nr then {: call:n :}
+   call 435 = if true exit then
+   HB-TARGET-X86-64? if call 56 >= call 58 <= and else call 220 = then ;
 
-: THREAD-STOPPING? ( n str -- bool )
-   {: state:n tid:^ tidu:n :}
-   state [char] R = if tid tidu OWN-HALT-PENDING? else false then ;
+\ STAT's bytes before its first space.
+: FIRST-FIELD ( -- str )
+   0 CUR !
+   begin FIELD-BYTE? while 1 CUR +! repeat
+   STAT CUR @ ;
+
+\ TRUE for a thread asleep in a call that makes no process, or in none (-1, a
+\ page fault). /proc's syscall file starts with the call's number, or reads
+\ `running`; where Yama lets a process trace only its descendants, the kernel
+\ rejects the read for an orphan and for a peer.
+: SPAWNLESS? ( str -- bool )
+   s" /syscall" THREAD-PATHZ LOAD-STAT LOAD-LOADED LOAD-EQ 0= if false exit then
+   FIRST-FIELD STR:>NUMBER? MATCH option
+      none OF false ENDOF
+      some OF SPAWN-CALL? 0= ENDOF
+   ;MATCH ;
+
+\ The given freeze beside another member, whose stop the death may undo.
+: DYING ( freeze -- freeze )
+   MEMBER-N @ 1 = if drop FREEZE-SETTLED then ;
+
+: RUNNABLE-FREEZE ( bool str -- freeze )
+   {: exiting:bool tid:^ tidu:n :}
+   exiting if FREEZE-STOPPING DYING exit then
+   tid tidu OWN-PENDING {: own:n :}
+   own SIGKILL SIGNAL-IN? if FREEZE-STOPPING DYING exit then
+   own SIGSTOP SIGNAL-IN? if FREEZE-STOPPING else FREEZE-AWAKE then ;
+
+\ Where the thread sleeps is read before its stop: the other way round, a
+\ SIGCONT between the two lets it spawn again and still read as settled.
+: ASLEEP-FREEZE ( bool str -- freeze )
+   {: exiting:bool tid:^ tidu:n :}
+   exiting if FREEZE-HELD DYING exit then
+   tid tidu EXEC-WAIT? tid tidu SPAWNLESS? or {: safe:bool :}
+   tid tidu OWN-PENDING {: own:n :}
+   own SIGKILL SIGNAL-IN? if FREEZE-HELD DYING exit then
+   own SIGSTOP SIGNAL-IN? 0= if FREEZE-AWAKE exit then
+   safe if FREEZE-SETTLED else FREEZE-HELD then ;
 
 : THREAD-FREEZE ( n bool str -- freeze )
    {: state:n exiting:bool tid:^ tidu:n :}
-   state [char] R = exiting and if FREEZE-STOPPING exit then
-   state tid tidu THREAD-SETTLED? if FREEZE-SETTLED exit then
-   state tid tidu THREAD-STOPPING? if FREEZE-STOPPING exit then
+   state SETTLED-STATE? if FREEZE-SETTLED exit then
+   state [char] R = if exiting tid tidu RUNNABLE-FREEZE exit then
+   state [char] D = if exiting tid tidu ASLEEP-FREEZE exit then
    FREEZE-AWAKE ;
 
 FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
@@ -519,7 +577,7 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
 \ asleep while the main thread, waiting for an exec, keeps the other pending.
 : THREAD-STOP ( n str -- )
    {: pid:n tid:^ tidu:n :}
-   pid SIGSTOP kill drop
+   pid STOP
    tid tidu STR:>NUMBER? MATCH option
       none OF E-PROC-OUTPUT throw ENDOF
       some OF NR-TGKILL pid rot SIGSTOP TGKILL-CALL drop ENDOF
@@ -534,6 +592,7 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    ;MATCH MATCH freeze
       settled OF ENDOF
       stopping OF 1 STOPPING +! ENDOF
+      held OF 1 HELD +! ENDOF
       awake OF 1 AWAKE +!  pid tid tidu THREAD-STOP ENDOF
    ;MATCH ;
 
@@ -553,32 +612,39 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    FAILURE LOAD-GONE LOAD-EQ if exit then
    code FS-LIST:E-READ = if code throw then
    AWAKE @ 1+ AWAKE !
-   pid SIGSTOP kill drop ;
+   pid STOP ;
 
-: SCAN-LINUX ( -- )
-   s" /proc" [: VISIT-LINUX ;] FS-LIST:EACH
+: CHECK-LINUX ( -- )
    MEMBER-N @ 0 ?do
       i MEMBER MEMBER-SETTLE-LINUX
    loop ;
 
-: SCAN ( -- )
-   HB-TARGET-MACOS? if SCAN-MACOS else SCAN-LINUX then ;
-
-: PASS ( -- freeze )
+: CHECK-MEMBERS ( -- freeze )
    0 ADDED !
    0 AWAKE !
    0 STOPPING !
-   SCAN
+   0 HELD !
+   HB-TARGET-MACOS? if CHECK-MACOS else CHECK-LINUX then
    ADDED @ 0<> AWAKE @ 0<> or if FREEZE-AWAKE exit then
+   HELD @ 0<> if FREEZE-HELD exit then
    STOPPING @ 0<> if FREEZE-STOPPING exit then
    FREEZE-SETTLED ;
 
-: COUNTED-PASS ( -- freeze )
-   TIME:THREAD-CPU-NS PASS {: start:n found:freeze :}
-   found FREEZE-STOPPING FREEZE-EQ 0= if
-      TIME:THREAD-CPU-NS start - SPENT +!
-   then
+: SPENT+ ( n -- ) {: start:n :}
+   TIME:THREAD-CPU-NS start - SPENT +! ;
+
+: CHECK ( -- freeze )
+   TIME:THREAD-CPU-NS CHECK-MEMBERS {: start:n found:freeze :}
+   found FREEZE-STOPPING FREEZE-EQ 0= if start SPENT+ then
    found ;
+
+\ TRUE when the listing added a member.
+: GROWN? ( -- bool )
+   TIME:THREAD-CPU-NS {: start:n :}
+   0 ADDED !
+   HB-TARGET-MACOS? 0= if s" /proc" [: VISIT-LINUX ;] FS-LIST:EACH then
+   start SPENT+
+   ADDED @ 0<> ;
 
 : WALK-NAME ( -- )
    GROUP @ 0<> if s" group " SB-APPEND  GROUP @ FMT:SB-U exit then
@@ -590,22 +656,63 @@ FUNCTION: TGKILL-CALL syscall ( n n n n -- n ) 1 VARIADIC ;FUNCTION
    SB-RESET
    s" proc-tree: walk of " SB-APPEND  WALK-NAME
    s"  cut off at " SB-APPEND  SETTLE-MS FMT:SB-U
-   s"  ms of its counted CPU time, " SB-APPEND  MEMBER-N @ FMT:SB-U
+   s"  ms of its counted time, " SB-APPEND  MEMBER-N @ FMT:SB-U
    s"  members killed as they stood" SB-APPEND  $0A SB-APPEND-C
    2 SB$ write drop ;
 
 : SPENT-OUT? ( -- bool )
    SPENT @ SETTLE-MS TIME:NS-PER-MS * >= ;
 
+: IN-TIME ( phase -- phase )
+   SPENT-OUT? if drop PHASE-OVERRUN then ;
+
+: STOPPING-WAIT ( -- )
+   STOPPING-MS >MS TASK:SLEEP ;
+
+: HELD-WAIT ( -- )
+   HELD-MS >MS TASK:SLEEP
+   HELD-MS TIME:NS-PER-MS * SPENT +! ;
+
+\ Freezing and confirming, given the phase after a settled check.
+: CHECK-TURN ( phase -- phase )
+   CHECK MATCH freeze
+      settled OF ENDOF
+      stopping OF drop STOPPING-WAIT PHASE-FREEZING ENDOF
+      held OF drop PHASE-SWEEPING ENDOF
+      awake OF drop PHASE-FREEZING ENDOF
+   ;MATCH ;
+
+: HOLDING-TURN ( -- phase )
+   CHECK MATCH freeze
+      settled OF PHASE-LISTING ENDOF
+      stopping OF STOPPING-WAIT PHASE-HOLDING ENDOF
+      held OF HELD-WAIT PHASE-HOLDING ENDOF
+      awake OF PHASE-FREEZING ENDOF
+   ;MATCH ;
+
+\ Sweeping and listing, given the phase after one that added nobody.
+: LIST-TURN ( phase -- phase )
+   GROWN? if drop PHASE-FREEZING then ;
+
+: TURN ( phase -- phase )
+   MATCH phase
+      freezing OF PHASE-LISTING CHECK-TURN ENDOF
+      sweeping OF PHASE-HOLDING LIST-TURN ENDOF
+      holding OF HOLDING-TURN ENDOF
+      listing OF PHASE-CONFIRMING LIST-TURN ENDOF
+      confirming OF PHASE-FROZEN CHECK-TURN ENDOF
+      frozen OF PHASE-FROZEN ENDOF
+      overrun OF PHASE-OVERRUN ENDOF
+   ;MATCH ;
+
 : SETTLE ( -- )
    0 SPENT !
-   0 begin dup QUIET-PASSES < while
-      COUNTED-PASS MATCH freeze
-         settled OF 1+ ENDOF
-         stopping OF drop 0  1 >MS TASK:SLEEP ENDOF
-         awake OF drop 0  SPENT-OUT? if drop CUT-OFF exit then ENDOF
-      ;MATCH
-   repeat drop ;
+   PHASE-FREEZING begin
+      dup PHASE-FROZEN PHASE-EQ if drop exit then
+      IN-TIME
+      dup PHASE-OVERRUN PHASE-EQ if drop CUT-OFF exit then
+      TURN
+   again ;
 
 \ Last joined first: a member's death resumes any stopped group it orphans,
 \ which by then holds its SIGKILL. A member that ended has nothing to kill.
@@ -1024,10 +1131,14 @@ public
 \ process group of its own, so a kill of pid's group misses what it spawned. A
 \ pid at or below 1 names init or a group rather than a process, and the caller
 \ cannot be its own tree.
-\ Whatever the walk throws - a process table it could not read, memory the
-\ host would not map - every member found by then is still killed, so none is
-\ left stopped. A SIGKILL of the caller runs no finally: what the walk had
-\ stopped is left stopped.
+\ Whatever the walk throws - a process table it could not read, a member it may
+\ not signal, memory the host would not map - every member found by then is
+\ still killed, so none is left stopped. A SIGKILL of the caller runs no
+\ finally: what the walk had stopped is left stopped.
+\ A walk that has not settled once its steps have taken SETTLE-MS (a member
+\ held asleep that long, say) is cut off: it kills the members as they stand,
+\ writes one line on fd 2 and returns normally, and a child a member makes
+\ after the last listing survives.
 : KILL-TREE ( pid -- ) {: pid:pid :}
    pid PID>N 1 <= if E-PROC-OUTPUT throw then
    WALK-GET

@@ -1,4 +1,5 @@
-\ process-tree-test.f - a walk the kernel rejects says so; a big tree dies whole.
+\ process-tree-test.f - a walk the kernel rejects says so; a big tree dies whole,
+\ and so does one that forks or sleeps uninterruptibly while it is stopped.
 \ KILL-TREE decides who is in a tree from what the kernel answers, so a rejection
 \ must never read as "nobody there". On macOS libproc answers a rejected listing
 \ as empty and a rejected record as none; only errno tells them apart (measured:
@@ -294,9 +295,6 @@ PROCESS:NO-FD PING-WR !
    PING-RD PROCESS:CLOSE-CELL
    got 1 = ;
 
-: RESUMED-KILL ( -- )
-   RESUMED @ >PID PROC-TREE:KILL-TREE ;
-
 : WALK-LOG$ ( -- str ) WALK-LOG WALK-LOG-U @ >str ;
 
 : WALK-LOG-MAKE ( -- )
@@ -311,18 +309,25 @@ PROCESS:NO-FD PING-WR !
    n 0<> if text type then
    n ;
 
-: RESUME-WALK-IN ( ^ARENA:arena -- )
-   {: a:^ :}
-   s" resume: KILL-TREE ends a tree a SIGCONT keeps resuming" T-LABEL
-   [: [: RESUMED-KILL ;] 0 TTHROWSQ ;] WALK-LOG$ a STDERR:CAPTURING
+: KILL-WHOLE-IN ( n str str ^ARENA:arena -- )
+   {: pid:n ends:str settles:str a:^ :}
+   ends T-LABEL
+   [: [: pid >PID PROC-TREE:KILL-TREE ;] 0 TTHROWSQ ;] WALK-LOG$ a STDERR:CAPTURING
    {: code:n text:str :}
    code 0 T=
-   s" resume: the walk stops the resumed member again and settles" T-LABEL
+   settles T-LABEL
    text CUT-OFFS 0 T= ;
 
-: RESUME-WALK ( -- )
+\ Kills the pid's tree under the first label; under the second, no cut-off.
+: KILL-WHOLE ( n str str -- )
    WALK-LOG-MAKE
-   [: RESUME-WALK-IN ;] ARENA:WITH ;
+   [: KILL-WHOLE-IN ;] ARENA:WITH ;
+
+: RESUME-WALK ( -- )
+   RESUMED @
+   s" resume: KILL-TREE ends a tree a SIGCONT keeps resuming"
+   s" resume: the walk stops the resumed member again and settles"
+   KILL-WHOLE ;
 
 : RESUME-BODY ( -- )
    RESUME-START
@@ -426,26 +431,19 @@ FUNCTION: RAW-CLONE syscall ( n n n n n n -- n ) 1 VARIADIC ;FUNCTION
 : IN-STATE? ( n str -- bool ) {: pid:n state:str :}
    pid HALF-STAT$ state STR:COUNT-SUB 0<> ;
 
-\ With its child made, the one wait in state D left to the spawner is for the
-\ child's exec. FALSE for a spawner that ended.
-: SPAWNER-WAITS? ( -- bool )
+\ Until the pid sleeps in state D; FALSE for one that ended.
+: ASLEEP? ( n -- bool ) {: pid:n :}
    begin
-      SPAWNER @ s" ) D " IN-STATE? if true exit then
-      SPAWNER @ s" ) Z " IN-STATE? if false exit then
+      pid s" ) D " IN-STATE? if true exit then
+      pid s" ) Z " IN-STATE? if false exit then
       10 >MS TASK:SLEEP
    again ;
 
-: SPAWNER-KILL ( -- )
-   SPAWNER @ >PID PROC-TREE:KILL-TREE ;
-
-: HALF-WALK-IN ( ^ARENA:arena -- )
-   {: a:^ :}
-   s" half-spawn: KILL-TREE ends a tree whose child never execs" T-LABEL
-   [: [: SPAWNER-KILL ;] 0 TTHROWSQ ;] WALK-LOG$ a STDERR:CAPTURING
-   {: code:n text:str :}
-   code 0 T=
-   s" half-spawn: a thread waiting for its child's exec is settled" T-LABEL
-   text CUT-OFFS 0 T= ;
+: HALF-WALK ( -- )
+   SPAWNER @
+   s" half-spawn: KILL-TREE ends a tree whose child never execs"
+   s" half-spawn: a thread waiting for its child's exec is settled"
+   KILL-WHOLE ;
 
 \ The spawner and its child hold the pipe's write ends: its end of file says
 \ both are dead. A child the walk missed, still stopped, would hold it open.
@@ -454,11 +452,11 @@ FUNCTION: RAW-CLONE syscall ( n n n n n n -- n ) 1 VARIADIC ;FUNCTION
    s" half-spawn: the spawner's clone made its child" T-LABEL
    HALF-CHILD-MADE? dup TTRUE
    0= if exit then
+   \ With its child made, that is the one wait in state D left to the spawner.
    s" half-spawn: the spawner waits for its child's exec" T-LABEL
-   SPAWNER-WAITS? dup TTRUE
+   SPAWNER @ ASLEEP? dup TTRUE
    0= if exit then
-   WALK-LOG-MAKE
-   [: HALF-WALK-IN ;] ARENA:WITH
+   HALF-WALK
    s" half-spawn: the walk left no stopped child" T-LABEL
    HALF-CHILD @ s" ) T " IN-STATE? dup TFALSE
    if exit then
@@ -483,6 +481,281 @@ FUNCTION: RAW-CLONE syscall ( n n n n n n -- n ) 1 VARIADIC ;FUNCTION
    then ;
 
 : HALF-SPAWN ( -- ) [: HALF-BODY ;] [: HALF-END ;] finally ;
+
+\ HELD, Linux only: a process sleeps uninterruptibly in a call that makes no
+\ process, for longer than the walk may take: its main thread's exec waits for a
+\ sibling that this process, its tracer, holds at its exit. Its stop stays
+\ pending, and the walk must settle without it.
+$4206 constant PTRACE-SEIZE
+$40 constant TRACE-EXIT              \ PTRACE_O_TRACEEXIT
+$40000000 constant WALL              \ wait4's __WALL: a thread too
+
+TASK:MIN-STACK TASK:TASK HELD-SIBLING
+variable HOLDER                      \ the process until it is reaped
+variable HOLDER-TID                  \ its sibling thread, as it wrote it
+variable HOLD-RD
+variable HOLD-WR
+variable GO-RD
+variable GO-WR
+PROCESS:NO-PID HOLDER !
+PROCESS:NO-FD HOLD-RD !
+PROCESS:NO-FD HOLD-WR !
+PROCESS:NO-FD GO-RD !
+PROCESS:NO-FD GO-WR !
+
+PROCESS-SYMBOLS
+FUNCTION: RAW-GETTID syscall ( n -- n ) 1 VARIADIC ;FUNCTION
+FUNCTION: RAW-PTRACE syscall ( n n n n n -- n ) 1 VARIADIC ;FUNCTION
+FUNCTION: RAW-EXECVE syscall ( n ^u8 n n -- n ) 1 VARIADIC ;FUNCTION
+FUNCTION: RAW-WAIT4 syscall ( n n n n n -- n ) 1 VARIADIC ;FUNCTION
+
+: GETTID-NR ( -- n ) HB-TARGET-ARM64? if 178 else 186 then ;
+: PTRACE-NR ( -- n ) HB-TARGET-ARM64? if 117 else 101 then ;
+: EXECVE-NR ( -- n ) HB-TARGET-ARM64? if 221 else 59 then ;
+: WAIT4-NR ( -- n ) HB-TARGET-ARM64? if 260 else 61 then ;
+
+: HELD-SIBLING-RUN ( -- )
+   GETTID-NR RAW-GETTID HOLDER-TID !
+   HOLD-WR @ HOLDER-TID BYTE-VIEW CELL >str write drop
+   begin 1000 >MS TASK:SLEEP again ;
+
+: HOLDER-RUN ( -- )
+   ['] HELD-SIBLING-RUN HELD-SIBLING TASK:ACTIVATE
+   GO-RD @ PING-BYTE 1 SPAN:MAKE read drop
+   EXECVE-NR s" /bin/sleep" FS:>PATHZ 0 0 RAW-EXECVE drop
+   s" " 1 die ;
+
+: HOLDER-START ( -- )
+   FD:PIPE-PAIR FD>N HOLD-WR ! FD>N HOLD-RD !
+   FD:PIPE-PAIR FD>N GO-WR ! FD>N GO-RD !
+   PROC-FORK:CHECKED PID>N {: pid:n :}
+   pid 0= if HOLDER-RUN then
+   pid HOLDER !
+   HOLD-WR PROCESS:CLOSE-CELL ;
+
+\ The sibling, waited on as a thread: its stop at its exit, then its end.
+: SIBLING-WAIT ( -- n )
+   WAIT4-NR HOLDER-TID @ 0 WALL 0 RAW-WAIT4 ;
+
+\ TRUE once the sibling is held at its exit and the exec waits for it.
+: HOLDER-HELD? ( -- bool )
+   HOLD-RD @ HOLDER-TID BYTE-VIEW CELL SPAN:MAKE read CELL <> if false exit then
+   PTRACE-NR PTRACE-SEIZE HOLDER-TID @ 0 TRACE-EXIT RAW-PTRACE 0<> if false exit then
+   GO-WR @ s" x" write drop
+   SIBLING-WAIT HOLDER-TID @ <> if false exit then
+   HOLDER @ ASLEEP? ;
+
+\ The kernel keeps the process's end from its parent until the tracer has
+\ reaped the sibling. A tid of 0 is a sibling that never ran.
+: HOLDER-REAP ( -- PROCESS:status )
+   HOLDER-TID @ 0<> if begin SIBLING-WAIT 0 < until then
+   HOLDER @ >PID PROCESS:WAIT
+   PROCESS:NO-PID HOLDER ! ;
+
+: HELD-BODY ( -- )
+   HOLDER-START
+   s" held: the process sleeps uninterruptibly in its exec" T-LABEL
+   HOLDER-HELD? dup TTRUE
+   0= if exit then
+   HOLDER @
+   s" held: KILL-TREE ends a process asleep in state D"
+   s" held: a sleep in a call that makes no process is settled"
+   KILL-WHOLE
+   s" held: the process died of SIGKILL" T-LABEL
+   HOLDER-REAP PROCESS:SIGKILL KILLED-BY? TTRUE ;
+
+: HELD-END ( -- )
+   HOLD-WR PROCESS:CLOSE-CELL
+   HOLD-RD PROCESS:CLOSE-CELL
+   GO-WR PROCESS:CLOSE-CELL
+   GO-RD PROCESS:CLOSE-CELL
+   HOLDER @ PROCESS:NO-PID <> if
+      HOLDER @ PROCESS:SIGKILL kill drop
+      HOLDER-REAP drop
+   then ;
+
+: HELD ( -- ) [: HELD-BODY ;] [: HELD-END ;] finally ;
+
+\ STORM, Linux only: chains of processes that fork while the walk stops them,
+\ each link once and then asleep, so the walk meets the newest in its fork. Each
+\ leads a group of its own, so only its parent names it. One the walk missed
+\ marks the pipe at the end of its nap; dead ones leave it unmarked.
+32 constant CHAINS
+60 constant CHAIN-FORKS
+3 constant STORMS                    \ a walk that lists once misses a link in most
+10000 constant STORM-NAP-MS          \ passes long after the walk ends
+
+variable STORM-ROOT
+variable STORM-RD
+variable STORM-WR
+variable MARKS
+PROCESS:NO-PID STORM-ROOT !
+PROCESS:NO-FD STORM-RD !
+PROCESS:NO-FD STORM-WR !
+
+: STORM-NAP ( -- )
+   STORM-NAP-MS >MS TASK:SLEEP
+   STORM-WR @ s" x" write drop
+   s" " 0 die ;
+
+: CHAIN-RUN ( -- )
+   CHAIN-FORKS 0 ?do
+      0 0 setpgid drop
+      PROC-FORK:CHECKED PID>N 0<> if STORM-NAP then
+   loop
+   STORM-NAP ;
+
+: STORM-RUN ( -- )
+   0 0 setpgid drop
+   CHAINS 0 ?do
+      PROC-FORK:CHECKED PID>N 0= if CHAIN-RUN then
+   loop
+   STORM-WR @ s" s" write drop
+   STORM-NAP ;
+
+: STORM-START ( -- )
+   FD:PIPE-PAIR FD>N STORM-WR ! FD>N STORM-RD !
+   PROC-FORK:CHECKED PID>N {: pid:n :}
+   pid 0= if STORM-RUN then
+   pid STORM-ROOT !
+   STORM-WR PROCESS:CLOSE-CELL ;
+
+\ One byte of the pipe; FALSE once no process holds its write end.
+: STORM-BYTE? ( -- bool )
+   STORM-RD @ PING-BYTE 1 SPAN:MAKE read 1 = ;
+
+: STORM-BODY ( -- )
+   STORM-START
+   s" storm: the root has started its chains" T-LABEL
+   STORM-BYTE? dup TTRUE
+   0= if exit then
+   STORM-ROOT @
+   s" storm: KILL-TREE ends a tree that forks while it is stopped"
+   s" storm: the walk settles"
+   KILL-WHOLE
+   0 MARKS !
+   begin STORM-BYTE? while 1 MARKS +! repeat
+   s" storm: no link of a chain outlived the walk" T-LABEL
+   MARKS @ 0 T= ;
+
+: STORM-END ( -- )
+   STORM-WR PROCESS:CLOSE-CELL
+   STORM-RD PROCESS:CLOSE-CELL
+   STORM-ROOT @ PROCESS:NO-PID <> if
+      STORM-ROOT @ PROCESS:SIGKILL kill drop
+      STORM-ROOT @ >PID PROCESS:WAIT drop
+      PROCESS:NO-PID STORM-ROOT !
+   then ;
+
+: STORM ( -- )
+   [: STORM-BODY ;] [: STORM-END ;] finally ;
+
+\ LATE, Linux only: an orphan joins the group of a process forked after it, so
+\ a listing reads the orphan before the leader that names it, and the leader,
+\ stopped before the walk, settles as soon as it joins. Only a listing after
+\ the one that added the leader finds the orphan. A survivor marks the pipe at
+\ the end of its nap.
+variable LATE-ROOT
+variable LATE-ORPHAN
+variable LATE-LEADER
+variable LATE-RD
+variable LATE-WR
+variable MID-RD                      \ the middle process to the root: the orphan's pid
+variable MID-WR
+variable LEAD-RD                     \ the root to the orphan: the leader's pid
+variable LEAD-WR
+variable JOINED-RD                   \ the orphan to the root: it joined
+variable JOINED-WR
+variable PIDS-RD                     \ the root to the case: both pids
+variable PIDS-WR
+PROCESS:NO-PID LATE-ROOT !
+PROCESS:NO-FD LATE-RD !  PROCESS:NO-FD LATE-WR !  PROCESS:NO-FD MID-RD !
+PROCESS:NO-FD MID-WR !  PROCESS:NO-FD LEAD-RD !  PROCESS:NO-FD LEAD-WR !
+PROCESS:NO-FD JOINED-RD !  PROCESS:NO-FD JOINED-WR !  PROCESS:NO-FD PIDS-RD !
+PROCESS:NO-FD PIDS-WR !
+
+: LATE-NAP ( -- )
+   STORM-NAP-MS >MS TASK:SLEEP
+   LATE-WR @ s" x" write drop
+   s" " 0 die ;
+
+: ORPHAN-RUN ( -- )
+   LEAD-RD @ LATE-LEADER BYTE-VIEW CELL SPAN:MAKE read drop
+   0 LATE-LEADER @ setpgid drop
+   JOINED-WR @ s" j" write drop
+   LATE-NAP ;
+
+: MIDDLE-RUN ( -- )
+   PROC-FORK:CHECKED PID>N LATE-ORPHAN !
+   LATE-ORPHAN @ 0= if ORPHAN-RUN then
+   MID-WR @ LATE-ORPHAN BYTE-VIEW CELL >str write drop
+   s" " 0 die ;
+
+: LEADER-RUN ( -- )
+   0 0 setpgid drop
+   LATE-NAP ;
+
+: LATE-ROOT-RUN ( -- )
+   PROC-FORK:CHECKED PID>N {: mid:n :}
+   mid 0= if MIDDLE-RUN then
+   MID-RD @ LATE-ORPHAN BYTE-VIEW CELL SPAN:MAKE read drop
+   mid >PID PROCESS:WAIT drop
+   PROC-FORK:CHECKED PID>N LATE-LEADER !
+   LATE-LEADER @ 0= if LEADER-RUN then
+   LATE-LEADER @ dup setpgid drop
+   LEAD-WR @ LATE-LEADER BYTE-VIEW CELL >str write drop
+   JOINED-RD @ PING-BYTE 1 SPAN:MAKE read drop
+   LATE-LEADER @ SIGSTOP-LINUX kill drop
+   begin LATE-LEADER @ s" ) T " IN-STATE? 0= while 1 >MS TASK:SLEEP repeat
+   PIDS-WR @ LATE-ORPHAN BYTE-VIEW CELL >str write drop
+   PIDS-WR @ LATE-LEADER BYTE-VIEW CELL >str write drop
+   LATE-NAP ;
+
+: LATE-START ( -- )
+   FD:PIPE-PAIR FD>N LATE-WR ! FD>N LATE-RD !
+   FD:PIPE-PAIR FD>N MID-WR ! FD>N MID-RD !
+   FD:PIPE-PAIR FD>N LEAD-WR ! FD>N LEAD-RD !
+   FD:PIPE-PAIR FD>N JOINED-WR ! FD>N JOINED-RD !
+   FD:PIPE-PAIR FD>N PIDS-WR ! FD>N PIDS-RD !
+   PROC-FORK:CHECKED PID>N {: pid:n :}
+   pid 0= if LATE-ROOT-RUN then
+   pid LATE-ROOT !
+   LATE-WR PROCESS:CLOSE-CELL
+   PIDS-WR PROCESS:CLOSE-CELL ;
+
+\ TRUE once the root wrote both pids and the orphan's is the lower.
+: LATE-READY? ( -- bool )
+   PIDS-RD @ LATE-ORPHAN BYTE-VIEW CELL SPAN:MAKE read CELL <> if false exit then
+   PIDS-RD @ LATE-LEADER BYTE-VIEW CELL SPAN:MAKE read CELL <> if false exit then
+   LATE-ORPHAN @ LATE-LEADER @ < ;
+
+: LATE-BODY ( -- )
+   LATE-START
+   s" late: an orphan is listed before the stopped leader of its group" T-LABEL
+   LATE-READY? dup TTRUE
+   0= if exit then
+   LATE-ROOT @
+   s" late: KILL-TREE ends an orphan that only a later leader names"
+   s" late: the walk settles"
+   KILL-WHOLE
+   s" late: no process of the tree outlived the walk" T-LABEL
+   LATE-RD @ PING-BYTE 1 SPAN:MAKE read 0 T= ;
+
+\ The leader is the root's child, unreaped while the root lives, so its group's
+\ id names nobody else until the root is reaped.
+: LATE-END ( -- )
+   LATE-WR PROCESS:CLOSE-CELL  LATE-RD PROCESS:CLOSE-CELL
+   MID-WR PROCESS:CLOSE-CELL  MID-RD PROCESS:CLOSE-CELL
+   LEAD-WR PROCESS:CLOSE-CELL  LEAD-RD PROCESS:CLOSE-CELL
+   JOINED-WR PROCESS:CLOSE-CELL  JOINED-RD PROCESS:CLOSE-CELL
+   PIDS-WR PROCESS:CLOSE-CELL  PIDS-RD PROCESS:CLOSE-CELL
+   LATE-ROOT @ PROCESS:NO-PID <> if
+      LATE-ROOT @ PROCESS:SIGKILL kill drop
+      LATE-ROOT @ >PID PROCESS:WAIT drop
+      PROCESS:NO-PID LATE-ROOT !
+   then ;
+
+: LATE ( -- ) [: LATE-BODY ;] [: LATE-END ;] finally ;
 
 \ ENDED: a reaped process's /proc files are gone, which CATCHES? and CPU-NS
 \ read as a process that ended, never as a rejection that throws.
@@ -765,6 +1038,9 @@ variable IDLE-COPY-U
       ONE-FD
       LEADERLESS
       HALF-SPAWN
+      HELD
+      STORMS 0 ?do STORM loop
+      LATE
       s" process-tree-test: the rejection cases need macOS sandbox-exec" type cr
       exit
    then
