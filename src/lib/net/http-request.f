@@ -386,9 +386,22 @@ ENUM first-read taken empty closed failed ;ENUM
    at mark + 1+ len mark - 1- rec QUERY! ;
 
 
+\ RFC 9112 3.2 and RFC 3986 2: a request target holds visible ASCII only.
+: URI-BYTE? ( n -- bool ) {: c:n :}
+   c $21 >= c $7E <= and ;
+
+
+: NON-URI-AT ( str -- n ) {: s:str :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ URI-BYTE? 0= if i unloop exit then
+   loop
+   -1 ;
+
+
 : TARGET-OK? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
    len 0 <= if false exit then
    rec at AT-BYTE SLASH <> if false exit then
+   rec at len SPAN$ NON-URI-AT 0 >= if false exit then
    rec at len ESCAPES-OK? ;
 
 

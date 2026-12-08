@@ -1739,6 +1739,35 @@ HB-TARGET-WINDOWS? [if]
    s" bad_request: " HAS? TTRUE ;
 
 
+\ A POST to the echo route whose query holds the given bytes between a and b.
+: TARGET-ASK ( str -- ) {: bytes:str :}
+   REQ-RESET
+   s" POST /api/echo?a" REQ+
+   bytes REQ+
+   s\" b HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" REQ+
+   REQ$ RAW-EXCHANGE ;
+
+
+: TARGET-REJECTED ( str -- )
+   TARGET-ASK
+   s" HTTP/1.1 400 Bad Request" BEGINS? TTRUE
+   s" bad_request: " HAS? TTRUE ;
+
+
+\ RFC 9112 3.2: a target holds only bytes $21..$7E, so one holding another is
+\ rejected before its route's handler runs; an escaped CR still parses.
+: CONTROL-TARGET-CASE ( -- )
+   0 ECHO-HITS atomic!
+   s\" \x01" TARGET-REJECTED
+   s\" \r" TARGET-REJECTED
+   s\" \x7f" TARGET-REJECTED
+   s\" \x80" TARGET-REJECTED
+   ECHO-HITS atomic@ 0 T=
+   s" %0D" TARGET-ASK
+   s" HTTP/1.1 200 OK" BEGINS? TTRUE
+   ECHO-HITS atomic@ 1 T= ;
+
+
 : HOST-REJECTED ( -- )
    s" HTTP/1.1 400 Bad Request" BEGINS? TTRUE
    s" bad_request: " HAS? TTRUE ;
@@ -4605,6 +4634,7 @@ HB-TARGET-LINUX? 0= [if]
    STATIC-CASES
    MALFORMED-CASE
    CONTROL-VALUE-CASE
+   CONTROL-TARGET-CASE
    HOST-CASE
    BIG-HEADER-CASE
    BIG-BODY-CASE
