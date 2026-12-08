@@ -605,6 +605,8 @@ STRUCTURE plan DERIVE addr
    \ By key set, NULL-PTR until asked, then by kept place: the place of its
    \ key name among the set's members plus 1, 0 until asked.
    FIELD places ^VEC:vector<^VEC:vector<u32>>
+   \ By node, NULL-PTR until asked: its first row + 1 in a column, 0 after it.
+   FIELD firsts ^VEC:vector<u32>
    \ By a fit's p, s, o and graph mixed and masked to the count, a power of
    \ two at least twice the fits': its chain's newest place plus 1, else 0.
    FIELD heads-of-fits ^VEC:vector<u32>

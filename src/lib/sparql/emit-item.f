@@ -58,6 +58,7 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/expression.f
@@ -1084,9 +1085,17 @@ STRUCTURE leaf DERIVE addr
       then
    loop ;
 
-\ Column k's key columns, of variable var, where each of its terms but
-\ UNDEF has a key name; NULL-PTR for none. A set lacks one where it lists
-\ none of the terms.
+\ Row idx of each set's places in ps takes row f's: equal constants are one
+\ node, so a term met again has its first row f's flags and places.
+: COPY-PLACES ( ^VEC:vector<^VEC:vector<u32>> n n -- )
+   {: ps:^ f:n idx:n :}
+   ps VEC:COUNT 0 ?do
+      ps i VEC:AT @ {: p:^ :}
+      p NULL-PTR <> if p f VEC:AT @ p idx VEC:AT ! then
+   loop ;
+
+\ Column k's key columns, of variable var, where each term but UNDEF has a
+\ key name, NULL-PTR for none; a set lacks one where it lists none of them.
 : COLUMN-KEYS ( ^plan n n n -- ^data-keys )
    {: plan rows:n k:n var:n :}
    plan PLAN-STORE @ STORE-KEYS @ VEC:COUNT {: sets:n :}
@@ -1096,6 +1105,11 @@ STRUCTURE leaf DERIVE addr
    then
    plan TREE {: state :}
    state rows LIST-LENGTH {: count:n :}
+   plan PLAN-FIRSTS @ NULL-PTR = if
+      plan SYNTAX-AL state SYNTAX-NODES @ SEG-COUNT [type] u32 VEC:NEW
+      plan PLAN-FIRSTS !
+   then
+   plan PLAN-FIRSTS @ {: firsts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR sets ALLOC:BYTES drop {: flags :}
    work ARENA:ALLOCATOR sets [type] ^VEC:vector<u32> VEC:NEW {: ps:^ :}
@@ -1103,10 +1117,20 @@ STRUCTURE leaf DERIVE addr
       {: idx:n list:n :}
       state state list NODE-A@ k ROW-CELL {: t:n :}
       state t NODE-K N-UNDEF <> if
-         plan t idx count flags ps +TERM-FLAGS
+         firsts t VEC:AT {: first:^ :}
+         first @ 0= if
+            idx 1+ >U32 first !
+            plan t idx count flags ps +TERM-FLAGS
+         else ps first @ 1- idx COPY-PLACES then
       then
       idx 1+ state list NODE-B@
    repeat 2drop
+   rows begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ k ROW-CELL {: t:n :}
+      state t NODE-K N-UNDEF <> if 0 >U32 firsts t VEC:AT ! then
+      state list NODE-B@
+   repeat drop
    plan AL 0 [type] data-key VEC:NEW {: ks:^ :}
    sets 0 ?do
       flags i + c@ {: f:n :}

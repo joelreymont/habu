@@ -2388,6 +2388,7 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) (<urn:a> 2) } ?s ?p ?o }"
    store keys al PAIR-KEYED-SQL {: b:str :}
    b s" t2.c4 = t1.v0k0" STR:COUNT-SUB 1 T=
+   b s" (E'{1}'::bigint[])[1]" STR:COUNT-SUB 2 T=
    b s"  = ANY(" STR:COUNT-SUB 0 T=  b s" k.name(" STR:COUNT-SUB 0 T=
    s" a VALUES column with a term its slot's shape does not hold meets by in" T-LABEL
    s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) ('urn:a' 2) } ?s ?p ?o }"
