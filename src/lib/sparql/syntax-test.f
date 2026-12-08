@@ -73,6 +73,10 @@ MIGRATION
    s" SELECT ?א WHERE { }" ACCEPT
    s" a prefix may start with a Hebrew letter" T-LABEL
    s" PREFIX א: <urn:x:> SELECT * WHERE { ?s א:p ?o }" ACCEPT
+   s" a name holds characters past ASCII between ASCII ones" T-LABEL
+   s" PREFIX aéb: <urn:x:> SELECT * { ?s <urn:p> aéb:cé·d.e }"
+      N-IRI s" urn:x:cé·d.e" PARSES-TO
+   s" SELECT * { ?s <urn:p> ?aé·b }" N-IRI s" aé·b" PARSES-TO
    s" a sign right before a number is the object's" T-LABEL
    s" SELECT * { ?s <urn:p> +1 }" N-IRI s" +1" PARSES-TO
    s" a + apart from the number is the path's" T-LABEL
@@ -1678,6 +1682,27 @@ DOTTED-AUTHORITY
    \ A byte not in UTF-8 right after a token the parser rejects.
    s\" ASK { ?s ?p ?o )\xFF }"
    s\" 1:17: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o )\\xFF }\n                    ^"
+      REJECTS
+   \ A byte not in UTF-8 inside a name, a variable, a string and an IRI.
+   s\" PREFIX ex: <urn:x:> ASK { ?s ?p ex:ab\xFFcd }"
+   s\" 1:38: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | PREFIX ex: <urn:x:> ASK { ?s ?p ex:ab\\xFFcd }\n                                         ^"
+      REJECTS
+   s\" ASK { ?s ?p ?o ?ab\xFF }"
+   s\" 1:19: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p ?o ?ab\\xFF }\n                      ^"
+      REJECTS
+   s\" ASK { ?s ?p \"ab\xFFcd\" }"
+   s\" 1:16: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p \"ab\\xFFcd\" }\n                   ^"
+      REJECTS
+   s\" ASK { ?s ?p <urn:ab\xFFcd> }"
+   s\" 1:20: expected UTF-8 text, found `\\xFF`; write the query in UTF-8\n1 | ASK { ?s ?p <urn:ab\\xFFcd> }\n                       ^"
+      REJECTS
+   \ A parser mistake before white space up to a byte not in UTF-8.
+   s\" ASK { ?s ?p ?o } }   \xFF"
+   s\" 1:18: expected the end of the query, found `}`; remove the text from here on\n1 | ASK { ?s ?p ?o } }   \\xFF\n                     ^"
+      REJECTS
+   \ A character no name holds, after ASCII ones.
+   s" PREFIX ex: <urn:x:> SELECT * { ?s <urn:p> ex:ab×cd }"
+   s\" 1:48: expected a keyword, name, variable, IRI, literal or punctuation, found `×`; remove the character\n1 | PREFIX ex: <urn:x:> SELECT * { ?s <urn:p> ex:ab×cd }\n                                                   ^"
       REJECTS
    \ A percent escape without two hex digits.
    s\" PREFIX ex: <urn:x> ASK { ?s ?p ex:a%2x }"

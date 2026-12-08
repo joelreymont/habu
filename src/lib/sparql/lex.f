@@ -106,6 +106,72 @@ private
 : PN-CHAR? ( n -- bool )
    dup 45 = swap VAR-CHAR? or ;
 
+: IRI-BYTE? ( n -- bool )
+   {: value:n :}
+   value 32 <= if false exit then
+   value 34 = value 92 = or if false exit then
+   value s" <>{}|^`" swap STR:INDEX-OF
+   MATCH option
+      none OF true ENDOF
+      some OF drop false ENDOF
+   ;MATCH ;
+
+: PUNCT-BYTE? ( n -- bool )
+   s" {}()[];,.=<>!+-*/|^?&" swap STR:INDEX-OF
+   MATCH option
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
+1 constant C-WHITE
+2 constant C-DIGIT
+4 constant C-NAME
+8 constant C-VAR
+16 constant C-STRING
+32 constant C-IRI
+64 constant C-COMMENT
+128 constant C-PUNCT
+
+256 BUFFER: CLASS
+
+\ A byte at or above $80 is content of a string, IRI or comment only: a name
+\ or a variable reads its code point.
+: BYTE-CLASS ( n -- n )
+   {: byte:n :}
+   C-STRING C-IRI or C-COMMENT or
+   byte $80 >= if exit then
+   byte 34 = byte 39 = or byte 92 = or byte 0= or byte 10 = or byte 13 = or
+   if C-STRING xor then
+   byte IRI-BYTE? 0= if C-IRI xor then
+   byte 10 = byte 13 = or if C-COMMENT xor then
+   byte WHITE? if C-WHITE or then
+   byte DIGIT? if C-DIGIT or then
+   byte PN-CHAR? byte 46 = or if C-NAME or then
+   byte VAR-CHAR? if C-VAR or then
+   byte PUNCT-BYTE? if C-PUNCT or then ;
+
+: FILL-CLASS ( -- )
+   256 0 ?do i BYTE-CLASS >U8 CLASS i + c! loop ;
+FILL-CLASS
+
+\ The first offset from offset n whose byte has none of the class bits, or
+\ the source's end.
+: CLASS-END ( ^syntax n n -- n )
+   {: state at:n mask:n :}
+   state SYNTAX-SOURCE @ str> {: text size:n :}
+   at begin
+      dup size < if text over + c@ CLASS + c@ mask and 0<> else false then
+   while 1+ repeat ;
+
+: CLASS-RUN ( ^syntax n n -- n )
+   {: state at:n mask:n :}
+   state at mask CLASS-END {: stop:n :}
+   state stop AT-BYTE drop stop ;
+
+: STEP-RUN ( ^syntax n -- )
+   {: state mask:n :}
+   state state SYNTAX-POSITION @ mask CLASS-RUN state SYNTAX-POSITION ! ;
+
 \ What a token may start with, expected where none does.
 : ANY-TOKEN ( -- str )
    s" a keyword, name, variable, IRI, literal or punctuation" ;
@@ -187,13 +253,22 @@ private
 \ rejecting nothing; whether one is at the position.
 : TO-ESCAPE? ( ^syntax -- bool )
    {: state :}
-   begin state SOURCE-PEEK -1 <> while
-      state ESCAPE-STOP? if true exit then
-      state SYNTAX-SOURCE @ state SYNTAX-POSITION @ UTF8:NEXT
-      MATCH UTF8:scalar-step
-         scalar OF nip state SYNTAX-POSITION ! ENDOF
-         raw-byte OF 2drop true exit ENDOF
-      ;MATCH
+   state SYNTAX-SOURCE @ str> {: text size:n :}
+   begin
+      state SYNTAX-POSITION @ begin
+         dup size < if text over + c@ dup $80 < swap 92 <> and else false then
+      while 1+ repeat
+      dup state SYNTAX-POSITION !  size <
+   while
+      state SOURCE-PEEK 92 = if
+         state ESCAPE-STOP? if true exit then state STEP
+      else
+         state SYNTAX-SOURCE @ state SYNTAX-POSITION @ UTF8:NEXT
+         MATCH UTF8:scalar-step
+            scalar OF nip state SYNTAX-POSITION ! ENDOF
+            raw-byte OF 2drop true exit ENDOF
+         ;MATCH
+      then
    repeat false ;
 
 \ Appends the character at the position to the copy, past it.
@@ -237,17 +312,16 @@ private
 
 : SKIP-COMMENT ( ^syntax -- )
    {: state :}
-   begin state SOURCE-PEEK dup -1 <> over 10 <> and swap 13 <> and
-   while state STEP repeat ;
+   state state SYNTAX-POSITION @ C-COMMENT CLASS-END
+   state SYNTAX-POSITION ! ;
 
 : SKIP-WHITE ( ^syntax -- )
    {: state :}
    begin
-      state SOURCE-PEEK WHITE? if state STEP true else
-         state SOURCE-PEEK 35 = if state SKIP-COMMENT true
-         else false then
-      then
-   while repeat ;
+      state state SYNTAX-POSITION @ C-WHITE CLASS-END
+      state SYNTAX-POSITION !
+      state SOURCE-PEEK 35 =
+   while state SKIP-COMMENT repeat ;
 
 : TOKEN! ( ^syntax n n -- )
    {: state kind:n start:n :}
@@ -345,7 +419,10 @@ private
    state PEEK {: quote:n :}
    state quote 3 QUOTED? if 3 else 1 then {: width:n :}
    width state SYNTAX-POSITION +!
-   begin state quote width QUOTED? 0= while
+   begin
+      state C-STRING STEP-RUN
+      state quote width QUOTED? 0=
+   while
       state PEEK -1 = if state start width + UNCLOSED then
       width 1 = state PEEK dup 10 = swap 13 = or and if
          state start quote LINE-BREAK
@@ -359,23 +436,12 @@ private
    width state SYNTAX-POSITION +!
    state T-STRING start TOKEN! ;
 
-: IRI-BYTE? ( n -- bool )
-   {: value:n :}
-   value 32 <= if false exit then
-   value 34 = value 92 = or if false exit then
-   value s" <>{}|^`" swap STR:INDEX-OF
-   MATCH option
-      none OF true ENDOF
-      some OF drop false ENDOF
-   ;MATCH ;
-
 \ The offset of the first byte at or after offset n that an IRI cannot
 \ hold, -1 at the source's end.
 : IRI-STOP ( ^syntax n -- n )
    {: state at:n :}
-   at begin state over AT-BYTE dup -1 <> while
-      IRI-BYTE? 0= if exit then 1+
-   repeat 2drop -1 ;
+   state at C-IRI CLASS-RUN {: stop:n :}
+   state stop SOURCE-BYTE -1 = if -1 else stop then ;
 
 : IRI-AHEAD? ( ^syntax -- bool )
    {: state :}
@@ -385,12 +451,11 @@ private
    {: state :}
    state SYNTAX-POSITION @ {: start:n :}
    state STEP
-   begin state PEEK 62 <> while state STEP repeat
+   state C-IRI STEP-RUN             \ to the `>` IRI-AHEAD? found
    state STEP state T-IRI start TOKEN! ;
 
 : SCAN-DIGITS ( ^syntax -- )
-   {: state :}
-   begin state PEEK DIGIT? while state STEP repeat ;
+   C-DIGIT STEP-RUN ;
 
 \ At the exponent of a number. An `e` without digits starts a name.
 : EXPONENT? ( ^syntax n -- bool )
@@ -420,18 +485,20 @@ private
    then
    state swap start TOKEN! ;
 
+\ Past the non-ASCII variable character at the position, if one is there.
+: VAR-STEP? ( ^syntax -- bool )
+   {: state :}
+   state SOURCE-PEEK $80 < if false exit then
+   state SCALAR {: scalar:n next:n :}
+   scalar VAR-CHAR? if next state SYNTAX-POSITION ! true else false then ;
+
 : SCAN-VARIABLE ( ^syntax -- )
    {: state :}
    state T-VAR KIND!
    state SYNTAX-POSITION @ {: start:n :}
    state STEP
-   begin state PEEK -1 <> while
-      state SCALAR {: scalar:n next:n :}
-      scalar VAR-CHAR? 0= if
-         state T-VAR start TOKEN! exit
-      then
-      next state SYNTAX-POSITION !
-   repeat state T-VAR start TOKEN! ;
+   begin state C-VAR STEP-RUN state VAR-STEP? while repeat
+   state T-VAR start TOKEN! ;
 
 \ Past a local name's escape, if one is here.
 : ESCAPE-STEP? ( ^syntax -- bool )
@@ -454,11 +521,19 @@ private
       next state SYNTAX-POSITION ! true
    else false then ;
 
+\ Past a run of name bytes and the non-ASCII name character after it, if
+\ one is there; whether it was.
+: NAME-RUN? ( ^syntax -- bool )
+   {: state :}
+   state C-NAME STEP-RUN
+   state SOURCE-PEEK $80 < if false exit then
+   state NAME-STEP? ;
+
 : LOCAL-STEP? ( ^syntax -- bool )
    {: state :}
+   state NAME-RUN? if true exit then
    state PEEK 58 = if state STEP true exit then
-   state ESCAPE-STEP? if true exit then
-   state NAME-STEP? ;
+   state ESCAPE-STEP? ;
 
 : TRIM-DOTS ( ^syntax n -- )
    {: state start:n :}
@@ -501,7 +576,7 @@ private
       state start s" a blank node label after _:"
          s" write a label after _:, as in _:b1" REJECT-SPAN
    then state T-BNODE KIND!
-   begin state NAME-STEP? while repeat
+   begin state NAME-RUN? while repeat
    state start TRIM-DOTS
    state T-BNODE start TOKEN! ;
 
@@ -571,7 +646,10 @@ private
    {: state :}
    state LABEL? if state SCAN-LABEL exit then
    state SYNTAX-POSITION @ {: start:n :}
-   begin state WORD-EDGE? if false else state NAME-STEP? then
+   begin
+      state SYNTAX-POSITION @ state SYNTAX-WORD-END @ < if
+         state WORD-EDGE? if false else state NAME-STEP? then
+      else state NAME-RUN? then
    while repeat
    state PEEK dup 92 = swap 37 = or if
       state s" a name character; escapes go only after the colon"
@@ -681,16 +759,10 @@ private
    state SCALAR drop PN-U? char 58 = or if
       state SCAN-NAME exit
    then
-   char s" {}()[];,.=<>!+-*/|^?" swap STR:INDEX-OF
-   MATCH option
-      none OF
-         char dup 38 = swap 124 = or 0= if
-            state ANY-TOKEN s" remove the character" REJECT-BYTE
-         then
-         state SCAN-PUNCT
-      ENDOF
-      some OF drop state SCAN-PUNCT ENDOF
-   ;MATCH ;
+   CLASS char + c@ C-PUNCT and 0= if
+      state ANY-TOKEN s" remove the character" REJECT-BYTE
+   then
+   state SCAN-PUNCT ;
 
 \ Keeps decoded offset n as the start of the token lexed to an early end:
 \ the first token whose rejection, str, is the one that end keeps.
