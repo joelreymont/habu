@@ -1,13 +1,12 @@
 \ Narrowing a triple's candidates before shape inference: pins, fixed
 \ term sets and FILTER conjuncts decided on constants.
 \
-\ A variable fixed to a set of terms, by a joined VALUES column with no
-\ UNDEF, a BIND of a constant or, where neither fixes it, its first
-\ FILTER conjunct `=` of it and a constant `=` finds equal to no other
-\ term, or IN of it and a list of such constants, narrows as those
-\ constants would:
-\ before shape inference a joined triple loses each candidate whose slot
-\ at that variable holds none of them. Each other conjunct of the group's
+\ A variable's fixes, each a set of terms, narrow as those terms would: a
+\ joined VALUES column with no UNDEF, a BIND of a constant, each FILTER
+\ conjunct `=` of it and a constant `=` finds equal to no other term, and
+\ each IN of it and a list of such constants. Before shape inference a
+\ joined triple loses each candidate whose slot at that variable holds
+\ none of one fix's terms. Each other conjunct of the group's
 \ FILTERs that reads one variable and is built only of `=`, `!=`, IN,
 \ NOT IN, sameTerm, isIRI, isURI, isLiteral, isBlank, STR, STRSTARTS,
 \ STRENDS, CONTAINS, `&&`, `||` and `!` over it and IRI or plain string
@@ -391,30 +390,29 @@ STRUCTURE fixes DERIVE addr
    v 0< if exit then
    fx v BY-TERM NULL-PTR 0 value +FIX ;
 
-\ Adds a fix of the kind and term to node a when a is a variable with no
-\ fix, and whether it did.
-: +FREE-FIX ( ^plan ^fixes n n n -- bool )
+\ Adds a fix of the kind and term to node a when a is a variable, and
+\ whether it did.
+: +VAR-FIX ( ^plan ^fixes n n n -- bool )
    {: plan fx:^ a:n kind:n term:n :}
    plan a FOUND-VAR {: v:n :}
    v 0< if false exit then
-   fx FIXES-HEADS @ v VEC:AT @ 0 >= if false exit then
    fx v kind NULL-PTR 0 term +FIX true ;
 
-\ Adds the fix of `a = b` when a is a variable with no fix and b
-\ UNTYPED?, and whether it did.
+\ Adds the fix of `a = b` when a is a variable and b UNTYPED?, and whether
+\ it did.
 : +EQUAL-FIX ( ^plan ^fixes n n -- bool )
    {: plan fx:^ a:n b:n :}
    plan b UNTYPED? 0= if false exit then
-   plan fx a BY-TERM b +FREE-FIX ;
+   plan fx a BY-TERM b +VAR-FIX ;
 
 \ Adds the fix of conjunct e when it is `=` +EQUAL-FIX takes either way round
-\ or IN of a variable with no fix and an ALL-UNTYPED? list; whether it did.
+\ or IN of a variable and an ALL-UNTYPED? list; whether it did.
 : +EQUALITY ( ^plan ^fixes n -- bool )
    {: plan fx:^ e:n :}
    plan TREE {: state :}
    state e OP-IN OP? if
       plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
-      plan fx state e NODE-A@ BY-TERMS state e NODE-B@ +FREE-FIX exit
+      plan fx state e NODE-A@ BY-TERMS state e NODE-B@ +VAR-FIX exit
    then
    state e OP-EQ OP? 0= if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}

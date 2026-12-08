@@ -2365,6 +2365,25 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s ?p ?o FILTER(?o IN (\"x\", STR(?s))) }"
    store keys al PAIR-KEYED-SQL iris STR:COUNT-SUB 1 T= ;
 
+\ Sources of urn:a: fa's object a column whose shape holds xsd:integer and
+\ rdf:langString, fb's one whose shape holds xsd:string.
+: TAGGED-STORE ( -- str )
+   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}, \"n\": {\"in\": \"ni\", \"out\": \"no\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}, \"str\": {\"in\": \"si\", \"out\": \"so\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"fa\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"n\"}}, {\"from\": \"fb\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\"}}]}" ;
+
+\ Each FILTER `=` and IN of a variable narrows, whichever comes first.
+: TEST-EVERY-FIX ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an = after an IN reads the plain-string source alone" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o IN (\"p\", \"e\"@en) && ?o = \"p\") }"
+   TAGGED-STORE al PAIR-SQL {: late:str :}
+   late s" FROM fa " STR:COUNT-SUB 0 T=
+   late s" FROM fb " STR:COUNT-SUB 1 T=
+   s" so does an = before an IN" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = \"p\" && ?o IN (\"p\", \"e\"@en)) }"
+   TAGGED-STORE al PAIR-SQL {: early:str :}
+   early s" FROM fa " STR:COUNT-SUB 0 T=
+   early s" FROM fb " STR:COUNT-SUB 1 T= ;
+
 \ Two Fs by `rows`, each read by a keyed rdf:predicate and by rdf:subject.
 : IN-JOIN-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"f1\": {\"within\": \"id\"}, \"f2\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
@@ -6646,8 +6665,8 @@ HEAVY-SLICE-READ
    f s" t.f" STR:COUNT-SUB 0 T=
    f s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=
    s" an undecided FILTER IN of unlisted texts writes false alone" T-LABEL
-   \ The `=` fixes ?o first, and the language tag leaves the IN undecided.
-   s\" SELECT ?s ?o WHERE { ?s <urn:state> ?o FILTER(?o = \"known\" && ?o IN (\"C-100\", \"zz\"@en)) }"
+   \ No triple reads ?p, a BIND of ?o, so narrowing leaves the IN undecided.
+   s\" SELECT ?s ?p WHERE { ?s <urn:state> ?o BIND(?o AS ?p) FILTER(?p IN (\"C-100\", \"zz\")) }"
    VALUES-STORE al PAIR-SQL {: g:str :}
    g s" t.f AS t1 WHERE false)" STR:COUNT-SUB 1 T=
    g s" sparql.in" STR:COUNT-SUB 0 T=
@@ -7002,8 +7021,8 @@ HEAVY-SLICE-READ
    one s" measure_ok" STR:COUNT-SUB 0 T=
    s" an IN list over a spread has no arm for an entry taking no member"
    T-LABEL
-   \ isIRI fixes ?o first, so narrowing keeps the o_measure entry.
-   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(isIRI(?o) && ?o IN (<urn:a>, <urn:b>)) }"
+   \ The IN reads an IF, no variable, so narrowing keeps the o_measure entry.
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(IF(isIRI(?o), ?o, <urn:z>) IN (<urn:a>, <urn:b>)) }"
    false true arena GUARD-KEYED-SQL {: arm:str :}
    arm s" ((t1.object_ok AND t1.o_ref IN (t.id($1),t.id($2))))" STR:CONTAINS? TTRUE
    s" an IN list over a spread no entry takes is false" T-LABEL
@@ -7378,7 +7397,7 @@ HEAVY-SLICE-READ
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-MOST ;] ARENA:WITH
    [: TEST-PAIR ;] ARENA:WITH [: TEST-KEYED-FILTER ;] ARENA:WITH
-   [: TEST-IN-NARROWS ;] ARENA:WITH
+   [: TEST-IN-NARROWS ;] ARENA:WITH [: TEST-EVERY-FIX ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
