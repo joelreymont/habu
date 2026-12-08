@@ -147,6 +147,7 @@ require src/core/requires.f
 require src/core/render.f
 require src/lib/string.f
 require src/lib/fs.f
+require src/lib/adt/nullable.f
 require src/habu/boot-cells.f
 require src/habu/layout.f
 require src/habu/xref.f
@@ -246,7 +247,7 @@ variable STR-LAST-AT
 variable STR-LAST-END
 PTR-VARIABLE TOP-PREV-A
 variable TOP-PREV-U
-PTR-VARIABLE TOP-REJECTED
+TYPED-VARIABLE TOP-REJECTED nullable<u8> SCRATCH-ONLY
 PTR-VARIABLE TOP-CUR-A
 variable TOP-CUR-U
 variable TOP-DEFER                               \ a stretch is open
@@ -520,7 +521,7 @@ variable FLAG-N
    repeat ;
 
 : STR-LAST-RESET ( -- )
-   NULL-PTR STR-LAST-A !  0 STR-LAST-U !  0 STR-LAST-KIND !
+   s" " STR:DATA STR-LAST-A !  0 STR-LAST-U !  0 STR-LAST-KIND !
    0 STR-LAST-AT !  0 STR-LAST-END ! ;
 
 \ Record the bytes A U a literal of the given kind makes and its text as
@@ -1059,7 +1060,7 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
 : OWNER-STOP ( -- )
    TOP-CUR-A @ {: p:^ :}
    p REJECTION:PLACES? IF p ELSE NULL-PTR THEN {: t:^ :}
-   NULL-PTR 0 >str t 0 >str CHECKER-OWNER-GUARD:MISSING-OP ;
+   s" " t 0 >str CHECKER-OWNER-GUARD:MISSING-OP ;
 
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 NCOMP-DISPATCH:DECL-CELL RESERVED-PTR-U8-CELL SOURCE-OWNER-A
@@ -1632,7 +1633,7 @@ CB-CLOSED!
    DEFER-REPORT @ IF s why ns REPORT-STRETCH THEN ;
 
 : DEFER-AT ( str n -- ) {: s:str why:n :}
-   why DEFER-DECL  s why NULL-PTR 0 >str REPORT-DEFERRAL ;
+   why DEFER-DECL  s why s" " REPORT-DEFERRAL ;
 
 : QUIET-TYPE-CLEAR ( -- )
    CHECKER-SIG-UNRES-TAKE drop drop ;
@@ -2064,7 +2065,7 @@ private
 \ text makes has none, as the load's command-line text's has none.
 : LOAD-PLACE! ( str -- ) {: s:str :}
    ENTRY-TEXT @ SUBJECT? and IF
-      NULL-PTR LOAD-PLACE-A !  0 LOAD-PLACE-U ! EXIT
+      s" " STR:DATA LOAD-PLACE-A !  0 LOAD-PLACE-U ! EXIT
    THEN
    s STR:DATA LOAD-PLACE-A !  s STR:LEN LOAD-PLACE-U ! ;
 
@@ -2939,7 +2940,10 @@ variable STG-TYPE-U
 \ count is rejected once.
 : COUNT-REJECTED? ( str -- bool )
    {: s:str :}
-   s STR:LEN 0<>  s STR:DATA TOP-REJECTED @ =  and ;
+   TOP-REJECTED @ MATCH nullable
+      none OF false ENDOF
+      some OF s STR:DATA =  s STR:LEN 0<>  and ENDOF
+   ;MATCH ;
 
 \ Whether NAME+SFX, a word the definer derives from NAME, read from byte AT,
 \ is free: a taken one is the duplicate, rejected at NAME.
@@ -3203,7 +3207,7 @@ DYNAMIC-BUFFER PRS-LEN n                   \ their bytes; 0 for a `parses:` decl
 DYNAMIC-BUFFER PRS-TERMS u8
 
 : PRS-OWNER-BASE ( -- n )
-   SOURCE-OWNER-A @ BYTE-VIEW NULL-PTR BYTE-VIEW - ;
+   SOURCE-OWNER-A @ PTR>N ;
 
 CAST: TOP-ACTION ( n -- [ str bool -- n ] )
 : TOP-VERDICT ( str bool -- n )
@@ -3569,7 +3573,7 @@ variable LOAD-END
 
 : COMPOSE-SCRIPT-REQUIRED ( str -- )
    {: s:str :}
-   s  NULL-PTR 0 >str s [: drop SOURCE-ROOT:ENTRY-RESOLVE ;] LOADER:RESOLVE
+   s  s" " s [: drop SOURCE-ROOT:ENTRY-RESOLVE ;] LOADER:RESOLVE
    SOURCE-ROOT:RESOLVED-ROOT$ COMPOSE-REQUIRE ;
 
 : COMPOSE-PROVIDED ( str str -- )
@@ -3661,7 +3665,7 @@ variable LOAD-U
    CB-OPEN?  CB-OPENER-A @ CB-OPENER-U @ >str SCANNED? and IF
       CB-OPENER-A @ CB-OPENER-U @ >str s" ;CALLBACK" EXIT
    THEN
-   NULL-PTR 0 >str NULL-PTR 0 >str ;
+   s" " s" " ;
 
 \ The load words; `provided` loads nothing.
 : LOADS? ( str -- bool ) {: s:str :}
@@ -3844,7 +3848,7 @@ private
    name at STRUCTURE-SIZE
    BEGIN
       NEXT-SCAN
-      dup STR:LEN 0= IF TOP-CUR-A @ TOP-CUR-U @ >str s" END-STRUCTURE" NULL-PTR 0 >str UNCLOSED-DECL-STOP THEN
+      dup STR:LEN 0= IF TOP-CUR-A @ TOP-CUR-U @ >str s" END-STRUCTURE" s" " UNCLOSED-DECL-STOP THEN
       dup STRUCTURE-OPENED
       dup STRUCTURE-LOADS
       dup STRUCTURE-SECTION
@@ -4451,7 +4455,7 @@ ENUM definer-arm DERIVE eq
    THEN
    \ A stretch holds names rendered text may define; an undefined name defines
    \ nothing, so the names after it are still resolved and rejected one by one.
-   v 0= IF s STR:DATA TOP-REJECTED !  runs IF s SKIP-OPERAND THEN  EXIT THEN
+   v 0= IF s STR:DATA NULLABLE:SOME TOP-REJECTED !  runs IF s SKIP-OPERAND THEN  EXIT THEN
    -1 TOP-DEFER !
    s STR:DATA TOP-DEFER-A !  s STR:LEN TOP-DEFER-U ! ;
 
@@ -4666,11 +4670,11 @@ variable ARM-RESUME
 : VERIFY-SOURCE ( -- )
    SCAN-RESET
    SOURCE@ SOURCE-U @ >str SPLIT-STR-FILE? CHECKER-SPLIT-STR !
-   NULL-PTR TOP-PREV-A !  0 TOP-PREV-U !  NULL-PTR TOP-REJECTED !
+   s" " STR:DATA TOP-PREV-A !  0 TOP-PREV-U !  NULLABLE:NONE TOP-REJECTED !
    0 SHADOWED !  0 RETIRED !  0 NEWEST-SYM !
    TOP-CLOSE
    BEGIN
-      TICK-REMAINDER @ IF NULL-PTR 0 >str ELSE NEXT-SCAN THEN
+      TICK-REMAINDER @ IF s" " ELSE NEXT-SCAN THEN
       dup STR:LEN 0 > WHILE
       TOP-DUE
       dup dup STR:LEN TOP-CUR-U !  STR:DATA TOP-CUR-A !
@@ -4680,7 +4684,7 @@ variable ARM-RESUME
    TICK-REMAINDER @ IF EXIT THEN
    CSR-TOP                                      \ a cursor in the blanks the source ends with
    TOP-DUE
-   NULL-PTR 0 >str FFI-UNCLOSED ;
+   s" " FFI-UNCLOSED ;
 
 : SOURCE-ARM ( -- )
    SOURCE@ SOURCE-U @ >str 1 1 0 REJECTION:SOURCE! ;
@@ -4704,7 +4708,7 @@ variable ARM-RESUME
    SHADOWED @ RETIRED @ CHECKER-SPLIT-STR @
    {: olds:str oldi:n
       oldprev:str oldcur:str
-      olddefer:n olddefs:str oldrejected:^ olddef:def-state
+      olddefer:n olddefs:str oldrejected:nullable<u8> olddef:def-state
       oldpath:str
       oldvisit:n oldsubj:n
       oldshadowed:n oldretired:n oldsplit:n :}
@@ -4959,7 +4963,7 @@ private
    label STR:DATA COMPOSE-SUBJ-LABEL label STR:LEN BYTE-COPY
    label STR:LEN COMPOSE-SUBJ-LABEL-U !
    src STR:DATA COMPOSE-SUBJ-A !  src STR:LEN COMPOSE-SUBJ-U !
-   NULL-PTR COMPOSE-CUR-PATH-A !  0 COMPOSE-CUR-PATH-U !
+   s" " STR:DATA COMPOSE-CUR-PATH-A !  0 COMPOSE-CUR-PATH-U !
    0 PRIM-OPEN-READY !
    REQUIRE-REG:COUNT COMPOSE-REQ0 !
    idx 0 < IF
