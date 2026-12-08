@@ -14,9 +14,13 @@
 \ asked again; a 403, or a metadata 400 during a read, not E-ACCESS; a 503, or a
 \ metadata 410 during a read, not E-UNAVAILABLE; another service, an account
 \ with `/` or of 128 bytes not E-CONFIG, or sending a request; a malformed 200
-\ vault or metadata answer's bytes in the JSON code's text; a write or erase
-\ admitted; an http URL to another host bound, or a rejected bind changing the
-\ bound store; tasks reading at once given another's value.
+\ vault or metadata answer's bytes in the JSON code's text; a 200 whose value
+\ is a number, an object, absent or a lone surrogate escape not E-ACCESS; an
+\ answer past the cap read or held; a transfer cut mid-answer not
+\ E-UNAVAILABLE, or an answer that is not HTTP not E-ACCESS; an empty value,
+\ one holding NUL or one of 20000 bytes read back other than whole; a write or
+\ erase admitted; an http URL to another host bound, or a rejected bind
+\ changing the bound store; tasks reading at once given another's value.
 require src/lib/secret/azure.f
 require src/lib/secret.f
 require src/lib/net/http-request.f
@@ -32,14 +36,17 @@ require src/lib/task.f
 require src/lib/vector.f
 require src/lib/net/http.f
 require src/lib/net/http-arena.f
+require src/lib/net/tcp4.f
 require src/lib/json.f
 require src/lib/reason.f
 require src/lib/json/read.f
 require src/lib/adt/result.f
 
-\ White-box: reopens SECRET to lift its bound on a vault answer.
+\ White-box: reopens SECRET to lift its bound on a vault answer and to read
+\ the most bytes of one it reads.
 package SECRET
 : SECRET-AZURE-TEST:NO-BOUND ( -- ) $7FFFFFFF AZURE-TIMEOUT-MS ! ;
+: SECRET-AZURE-TEST:ANSWER-CAP ( -- n ) AZURE-ANSWER-CAP ;
 ;package
 
 package SECRET-AZURE-TEST
@@ -53,6 +60,7 @@ READERS ITEMS * constant SLOTS
 $20 constant SLOT-CAP
 128 constant LONG-U                 \ one past Key Vault's longest name
 2 constant OVERLAP                  \ vault requests in flight at once
+20000 constant LONG-VALUE-U          \ past curl's 16 KiB writes
 
 TYPED-VARIABLE CFG HTTP:config
 TYPED-VARIABLE OUT-VEC ^VEC:vector<u8>
@@ -90,6 +98,15 @@ TASK:MIN-STACK TASK:TASK READER-7
 : CONTROL-VALUE$ ( -- str ) S\" {\"value\": \"SECRETMARK\x01\"}" ;
 : LITERAL-VALUE$ ( -- str ) S\" {\"value\": tSECRETMARK}" ;
 : LEAD-BYTE-VALUE$ ( -- str ) S\" {\"value\": \x01SECRETMARK}" ;
+: NUMBER-VALUE$ ( -- str ) S\" {\"value\": 42}" ;
+: OBJECT-VALUE$ ( -- str ) S\" {\"value\": {\"v\": \"SECRETMARK\"}}" ;
+: NO-VALUE$ ( -- str ) S\" {\"id\": \"SECRETMARK\"}" ;
+: SURROGATE-VALUE$ ( -- str ) S\" {\"value\": \"a\\ud800b\"}" ;
+: EMPTY-VALUE$ ( -- str ) S\" {\"value\": \"\"}" ;
+: NUL-VALUE$ ( -- str ) S\" {\"value\": \"a\\u0000b\"}" ;
+: CUT$ ( -- str )
+   S\" HTTP/1.1 200 OK\r\nContent-Length: 64\r\n\r\n{\"value\"" ;
+: GARBLED$ ( -- str ) S\" garbled\r\n\r\n" ;
 : OUT ( -- ^VEC:vector<u8> ) OUT-VEC @ ;
 : OUT$ ( -- str ) OUT VEC:BYTES ;
 : ORIGIN$ ( -- str ) ORIGIN-VEC @ VEC:BYTES ;
@@ -176,8 +193,50 @@ TASK:MIN-STACK TASK:TASK READER-7
    SLOTS 0 ?do name i ACCOUNT$ STR:= if i unloop exit then loop
    -1 ;
 
+\ The fixed answer to the account, if it has one.
+: FIXED ( str -- str bool )
+   {: name:str :}
+   name s" number" STR:= if NUMBER-VALUE$ true exit then
+   name s" object" STR:= if OBJECT-VALUE$ true exit then
+   name s" no-value" STR:= if NO-VALUE$ true exit then
+   name s" surrogate" STR:= if SURROGATE-VALUE$ true exit then
+   name s" empty" STR:= if EMPTY-VALUE$ true exit then
+   name s" nul" STR:= if NUL-VALUE$ true exit then
+   s" " false ;
+
+: LONG-VALUE+ ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   LONG-VALUE-U 10 / 0 ?do s" 0123456789" v VEC:APPEND loop ;
+
+: LONG-ANSWER+ ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   S\" {\"value\":\"" v VEC:APPEND
+   v LONG-VALUE+
+   S\" \"}" v VEC:APPEND ;
+
+\ The value ends before the cap and blanks run one byte past it, so only the
+\ cap's handling keeps the value from being read.
+: PAST-CAP+ ( ^VEC:vector<u8> -- )
+   {: v:^ :}
+   S\" {\"value\":\"x\"}" v VEC:APPEND
+   ANSWER-CAP 1+ v VEC:COUNT - 0 ?do $20 v VEC:PUSH c! loop ;
+
+\ Whether the account's answer is built, and then it is.
+: BUILT ( str HTTP:response -- bool )
+   {: name:str answer:HTTP:response :}
+   name s" long" STR:= if
+      answer [: LONG-ANSWER+ ;] HTTP:BYTES! true exit
+   then
+   name s" past-cap" STR:= if
+      answer [: PAST-CAP+ ;] HTTP:BYTES! true exit
+   then
+   false ;
+
 : ITEM ( str HTTP:response -- )
    {: name:str answer:HTTP:response :}
+   name FIXED {: fixed:str found:bool :}
+   found if answer fixed HTTP:BODY! exit then
+   name answer BUILT if exit then
    name s" escaped" STR:=  name s" rebound" STR:=  or if
       answer ESCAPED-ANSWER$ HTTP:BODY! exit
    then
@@ -194,13 +253,29 @@ TASK:MIN-STACK TASK:TASK READER-7
    k 0 < if answer 404 HTTP:STATUS! exit then
    answer k BODY$ HTTP:BODY! ;
 
+: DROP-STATUS ( TCP4:status -- )
+   MATCH TCP4:status
+      ok OF ENDOF
+      failed OF drop ENDOF
+   ;MATCH ;
+
+\ The bytes in place of an answer the server builds, then the close.
+: RAW-ANSWER ( HTTP:request str -- )
+   {: asked:HTTP:request bytes:str :}
+   asked HTTP:TAKE-OVER drop {: conn:TCP4:connection :}
+   conn bytes TCP4:WRITE DROP-STATUS
+   conn TCP4:CLOSE DROP-STATUS ;
+
 : VAULT-ANSWER ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    asked v VAULT-ASKED? {: ok:bool :}
    v VEC:DELETE
    ok 0= if answer 401 HTTP:STATUS! exit then
-   asked s" name" HTTP:SEGMENT-OF$ drop answer ITEM ;
+   asked s" name" HTTP:SEGMENT-OF$ drop {: name:str :}
+   name s" cut" STR:= if asked CUT$ RAW-ANSWER exit then
+   name s" garbled" STR:= if asked GARBLED$ RAW-ANSWER exit then
+   name answer ITEM ;
 
 : RAISE-PEAK ( n -- )
    {: now:n :}
@@ -317,6 +392,51 @@ TASK:MIN-STACK TASK:TASK READER-7
    REASON:HIDDEN? TFALSE ;
 
 
+\ Reading the account is E-ACCESS and leaves the vector's bytes.
+: REJECTED ( str -- )
+   {: account:str :}
+   HOLD account SECRET:E-ACCESS READS-ITEM HELD ;
+
+: TEST-ANSWERS ( -- )
+   s" a 200 whose value is a number or an object is E-ACCESS" T-LABEL
+   s" number" REJECTED  s" object" REJECTED
+   s" a 200 with no value member is E-ACCESS" T-LABEL
+   s" no-value" REJECTED
+   s" a 200 past the cap is E-ACCESS, and held nothing" T-LABEL
+   s" past-cap" REJECTED
+   ASKS @ {: seen:n :}
+   s" past-cap" REJECTED
+   ASKS @ seen 2 + T=
+   s" a transfer cut mid-answer is E-UNAVAILABLE" T-LABEL
+   s" cut" SECRET:E-UNAVAILABLE READS-ITEM
+   s" an answer that is not HTTP is E-ACCESS" T-LABEL
+   s" garbled" SECRET:E-ACCESS READS-ITEM ;
+
+
+: LONG-FOUND ( -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   s" held" v VEC:APPEND  v LONG-VALUE+
+   HOLD s" long" v VEC:BYTES FOUND
+   v VEC:DELETE ;
+
+: TEST-VALUES ( -- )
+   \ The JSON reader rejects half a surrogate pair: no value string.
+   s" a value with a lone surrogate escape is E-ACCESS" T-LABEL
+   s" surrogate" REJECTED
+   \ An empty string is a value: found, appending nothing, held.
+   s" an empty value is found, appends nothing and is held" T-LABEL
+   HOLD s" empty" s" held" FOUND
+   ASKS @ {: seen:n :}
+   HOLD s" empty" s" held" FOUND
+   ASKS @ seen T=
+   \ The reader decodes \u0000 to a NUL byte, which a vector keeps.
+   s" a value holding \u0000 reads back with its NUL byte" T-LABEL
+   HOLD s" nul" s\" helda\x00b" FOUND
+   \ Curl hands the answer over in more than one write.
+   s" a value of 20000 bytes reads back whole" T-LABEL
+   LONG-FOUND ;
+
+
 : TEST-REJECTIONS ( -- )
    ASKS @ {: seen:n :}
    s" another service is E-CONFIG with no request" T-LABEL
@@ -381,7 +501,8 @@ TASK:MIN-STACK TASK:TASK READER-7
 
 
 : CASES ( -- )
-   SERVE TEST-READS TEST-HELD TEST-HIDDEN TEST-REJECTIONS TEST-TASKS ;
+   SERVE TEST-READS TEST-HELD TEST-HIDDEN TEST-ANSWERS TEST-VALUES
+   TEST-REJECTIONS TEST-TASKS ;
 
 
 : TEST-MAIN ( -- )
