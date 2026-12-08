@@ -1777,8 +1777,10 @@ exceptional edge for catchable `throw` paths:
   not their contents, so a cell of the quotation's declared input window that
   a throw path may have overwritten comes back as `stale<t>`: it may be moved,
   dropped or bound to an untyped local; reading it is `E-STALE-READ`
-  (`keep_value_before_catch`). A cell every throw path left untouched keeps its
-  type (**Rules learned by rejection**). A body that changes the stack leaves
+  (`keep_value_before_catch`). A cell every throw path left untouched is not
+  stale: it holds what the throw left or what the body returned, a quotation
+  there with both's facts, and the body's where the code is 0 (**Rules learned
+  by rejection**). A body that changes the stack leaves
   each of its outputs `stale<t>` the same way, since a throw left none of them.
 
 A guard may therefore throw directly, with no dummy value for the join:

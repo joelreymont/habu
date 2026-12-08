@@ -577,7 +577,7 @@ TYPED-VARIABLE CS-KEEP [ -- ]
    s" S7 ( CATCH-STALE-TEST:cslease -- n n ) [: CS-SPEND ;] catch" CS-CODE<
    s\" \"code\":\"E-LINEAR-DROP\"" CS-CODE?
    s" open the handle inside the caught body" CS-CODE?  CS-CODE-END
-   \ a misfit body's trial gives back what it charged the quotation below it
+   \ a misfit body is not charged with the quotation below it
    s" S8 ( -- ) [: [: parse-name drop ;] 5 [: drop [: ;] 0 ;] catch drop drop drop drop ;] CS-KEEP !"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ at top level the engine's catch gives back the depth the body took
@@ -688,6 +688,28 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    s" M7 ( n bool -- n ) if ['] CS-EMPTY else [: dup 99 = if 3 throw then ;] then catch drop 1+"
       CHECK-QUIET-CANDIDATE! -1 T= ;
 
+TYPED-VARIABLE CS-KV [ -- ]
+: CS-RUNP ( [ -- parses ] -- [ -- ] n ) execute [: ;] 0 ;
+: CS-KEPT? ( -- ) s" does more than the type that keeps it states" CS-CODE? ;
+
+\ A cell holds what the body returned, or either path's quotation where a throw
+\ leaves it in place, the body's where the code is 0; the fit runs neither.
+: CS-SECTION-LEFT ( -- )
+   s" what a catch leaves in a cell" T-LABEL
+   s" K1 ( -- ) [: parse-name drop ;] [: drop [: ;] ;] catch drop CS-KV !"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" K2 ( -- ) [: parse-name drop ;] [: CS-EMPTY drop [: ;] ;] catch drop CS-KV !" CS-CODE<
+   CS-KEPT?  CS-CODE-END
+   s" K3 ( -- ) [: ;] [: CS-EMPTY drop [: parse-name drop ;] ;] catch drop CS-KV !" CS-CODE<
+   CS-KEPT?  CS-CODE-END
+   s" K4 ( -- ) [: parse-name drop ;] [: CS-EMPTY drop [: ;] ;] catch dup 0= if drop CS-KV ! else drop drop then"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" K5 ( -- ) [: [: parse-name drop ;] 5 [: drop drop [: ;] 0 ;] catch drop drop drop ;] CS-KV !"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a body that runs the parsing quotation it is given is charged with it
+   s" K6 ( -- ) [: [: parse-name drop ;] ['] CS-RUNP catch drop drop drop ;] CS-KV !" CS-CODE<
+   CS-KEPT?  CS-CODE-END ;
+
 \ A caught body that reaches the open row below its window leaves it stale<R>,
 \ named by the declared row; a helper returns that row only on the success arm.
 : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ;
@@ -791,6 +813,7 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    CS-SECTION-RUNTIME
    CS-SECTION-TICK
    CS-SECTION-JOINS
+   CS-SECTION-LEFT
    CS-SECTION-OPEN
    CS-SECTION-IMAGE
    T-REPORT ;

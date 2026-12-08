@@ -648,6 +648,18 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
    s" : E ( n -- ) [: ;] dup rot case >r drop [: parse-name drop ;] r> 1 of drop endof nip endcase KV ! ;" XE-LINE
    SB$ XE-FACT-ACCEPTED
+   s" a cell a catch leaves holds the quotation its body returned" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : T ( -- ) [: ;] [: drop [: parse-name drop ;] ;] catch drop KV ! ;" XE-LINE
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a quotation a catch leaves may throw where the one its body returned may" T-LABEL
+   SB-RESET
+   s" : T ( -- ) [: ;] [: drop [: 5 throw ;] ;] catch drop execute ;" XE-LINE
+   s" variable BUF" XE-LINE
+   s" : M ( n -- n ) [: drop T BUF ;] catch drop @ ;" XE-LINE
+   SB$ s" E-STALE-READ" XE-FACT-REJECTED
+   XE-ERR$ s" cand.f:3:44" STR:CONTAINS? TTRUE
    s" a callback is judged with no tail a finished join left instantiable" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE

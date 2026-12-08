@@ -8711,6 +8711,13 @@ variable QUOT-LOSS
    normal R-RES dup TAG S-PUSH <> IF drop EXIT THEN
    P>TYPE copy P>TYPE CP-NORMAL CATCH-N @ 2swap CP-NEW copy P-PROOF! ;
 
+\ Rows a and b met as two paths' rows meet after an `if`: a join runs neither,
+\ and it widens copies of each side's quotations, never the paths' own.
+: CATCH-MEET ( n n -- n bool ) {: a:n b:n :}
+   FACTS @ JOIN-FACTS !
+   a b ROW-JOIN-PREP {: ca:n cb:n :}
+   ca  ca cb UNIFY-JOIN ;
+
 \ An `open` window's body can reach the row below its cnt fixed cells: on the
 \ exceptional edge each cell there is uncertain and its tail stale.
 : ROW-STALE-FROM ( n n n n n bool bool -- n )
@@ -8722,20 +8729,22 @@ variable QUOT-LOSS
       row EXIT
    THEN
    normal 0= IF 0 ELSE
-      normal R-RES dup TAG S-PUSH = IF P>REST ELSE drop 0 THEN
-   THEN {: next:n :}
-   r P>REST next  cnt 0= IF 0 ELSE cnt 1 - THEN  d 1 + mask exceptional open RECURSE {: rest:n :}
-   r P>TYPE {: t:n :}
+      normal R-RES dup TAG S-PUSH <> IF drop 0 THEN
+   THEN {: body:n :}
+   r P>REST  body 0= IF 0 ELSE body P>REST THEN
+   cnt 0= IF 0 ELSE cnt 1 - THEN  d 1 + mask exceptional open RECURSE {: rest:n :}
    exceptional IF
       cnt 0=  d XMASK-BITS >= or IF RES-TRUE ELSE mask 1 d lshift and 0= THEN
    ELSE RES-FALSE THEN {: uncertain:bool :}
-   uncertain IF t MK-STALE ELSE t THEN
-   rest MK-PUSH {: copy:n :}
+   \ left in place by a throw: either path's value, the body's where code is 0
+   exceptional  uncertain 0= and  body 0 <> and {: joined:bool :}
+   uncertain IF r P>TYPE MK-STALE ELSE joined IF
+      r 0 P-COPY  body 0 P-COPY  CATCH-MEET OK @ and OK !  P>TYPE
+   ELSE exceptional body 0= or IF r ELSE body THEN P>TYPE THEN THEN {: t:n :}
+   t rest MK-PUSH {: copy:n :}
    r P>LOST normal ROW-FIRST-LOST or copy P-LOST!
-   uncertain IF
-      -1 copy P-LOST!
-      normal copy ROW-NORMAL-PROOF
-   THEN
+   uncertain IF -1 copy P-LOST! THEN
+   uncertain joined or IF normal copy ROW-NORMAL-PROOF THEN
    copy ;
 
 : ROW-STALE-TOP ( n n n n bool bool -- n )
@@ -8766,11 +8775,11 @@ variable QUOT-LOSS
    own 0= IF RES-TRUE EXIT THEN
    t q Q>DIN CWIN-DTERMS @ TERMS-OCC?  t q Q>RIN CWIN-RTERMS @ TERMS-OCC?  or ;
 
-\ The fit as a trial: a unify that fails is taken back with its failure record,
+\ The fit as a trial: a meet that fails is taken back with its failure record,
 \ so a body that changes the stack is judged on rows the trial left alone.
 : CATCH-FITS? ( -- bool )
    U-TRIAL
-   DCUR @ QTT @ Q>DOUT UNIFY-IN {: fit:bool :}
+   DCUR @ QTT @ Q>DOUT CATCH-MEET nip {: fit:bool :}
    fit 0= IF U-UNFAIL THEN  fit ;U-TRIAL
    fit ;
 
@@ -8826,9 +8835,8 @@ variable QUOT-LOSS
      ELSE 0 THEN {: miss:n :}
      QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
      QTT @ QTT @ Q>RIN rmine QUOT-TAIL-REACH? {: ropen:bool :}
-     \ A body that leaves the stack it found (expected the live row, actual
-     \ what the body leaves) keeps each cell its throw paths left alone. One
-     \ that changes it over the same tail is applied as `execute` applies it.
+     \ A body that leaves the stack it found is met with the live row; one that
+     \ changes it over the same tail is applied as `execute` applies it.
      noret 0=  OK @ and IF CATCH-FITS? ELSE RES-FALSE THEN {: fit:bool :}
      noret 0=  OK @ and  fit 0= and IF CATCH-ONE-TAIL? ELSE RES-FALSE THEN {: reshape:bool :}
      \ A catch that does not reshape the stack gives back the depth it found,
@@ -8844,13 +8852,13 @@ variable QUOT-LOSS
      ELSE reshape IF
         CATCH-RESHAPE-REJECT
      ELSE fit 0=  miss 0= and IF   \ this unify would type miss's outputs from the live row
-        DCUR @ QTT @ Q>DOUT  UNIFY-IN {: fits:bool :}
+        DCUR @ QTT @ Q>DOUT  CATCH-MEET nip {: fits:bool :}
         fits 0=  FAILSET @ 0=  and  OK @ and  IF DCUR @ QTT @ Q>DOUT UF-CAPTURE THEN
         fits 0= IF 0 UNJ-SPLICED ! THEN   \ the rows did not apply: an unjudged scan splices
         fits OK @ and OK !
      THEN THEN THEN
      \ the body's return output, no call's input: its view keeps no failed binds
-     noret 0= IF RCUR @ QTT @ Q>ROUT UNIFY-IN  QTT @ Q>ROUT 7 RSUNI-END THEN
+     noret 0= IF RCUR @ QTT @ Q>ROUT CATCH-MEET nip  QTT @ Q>ROUT 5 RSUNI-END THEN
      CWIN-LIVE
      DCUR @ {: window:n :}
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
