@@ -21,17 +21,6 @@
 \ a line break in a one-quote string and a prefixed name whose prefix ends
 \ in `.`; an unclosed string, at its line's first `}`, `)` or `]` after its
 \ quote or at its end.
-\ An interns table holds node indexes by key with linear probing: the
-\ interns' first slot count at its first entry, at most half full, the entry
-\ past half doubling it in place. Both vectors grow by VEC:RESIZE, the new
-\ half empty; then each entry of the old half not yet placed, in slot order,
-\ is taken out and inserted under the doubled mask. Its probe passes slots
-\ holding placed entries, every new-half one being placed, and stops at an
-\ empty slot, where it goes, or at an entry not yet placed, whose slot it
-\ takes and which is inserted next. So no entry is overwritten, a placed one
-\ never moves and every probe path holds only placed entries: the table is
-\ the one inserting the entries in the order placed makes, a cluster that
-\ wraps past the old or the new end included.
 
 require src/lib/arena.f
 require src/lib/vector.f
@@ -224,14 +213,16 @@ STRUCTURE iri DERIVE addr
 ;STRUCTURE
 
 STRUCTURE intern-table DERIVE addr
+   FIELD older ^intern-table
    FIELD indexes ^VEC:vector<u32>  \ the node indexes, by FIRST-SLOT
    FIELD hashes ^VEC:vector<n>  \ each index's key's hash, in its slot
    FIELD count n  \ the entries it holds
 ;STRUCTURE
 
-\ Node indexes by key, in one table grown as the header says.
+\ Node indexes by key, in tables newest first, each made at its final size,
+\ so no entry is copied.
 STRUCTURE interns DERIVE addr
-   FIELD table ^intern-table  \ NULL-PTR until the first entry
+   FIELD newest ^intern-table  \ NULL-PTR until the first entry
    FIELD slots n  \ the first table's slot count
    FIELD k0 n
    FIELD k1 n
@@ -702,90 +693,46 @@ STRUCTURE syntax DERIVE addr
 \ The node index under the hash that the quotation finds equal, 0 for none.
 : INTERNED ( ^interns n [ n -- bool ] -- n )
    {: interns:^ hash:n same :}
-   interns INTERNS-TABLE @ {: t:^ :}
-   t NULL-PTR = if 0 exit then
-   t hash same PROBE ;
+   interns INTERNS-NEWEST @ begin dup NULL-PTR <> while
+      {: t:^ :}
+      t hash same PROBE dup 0<> if exit then drop
+      t INTERN-TABLE-OLDER @
+   repeat drop 0 ;
 
-\ Puts node index n under the hash in the slots, which have an empty one.
-: PUT-SLOT ( ^VEC:vector<u32> ^VEC:vector<n> n n -- )
-   {: slots:^ hashes:^ hash:n index:n :}
+\ Puts node index n under the hash in the table, which has an empty slot.
+: PLACE ( ^intern-table n n -- )
+   {: t:^ hash:n index:n :}
+   t INTERN-TABLE-INDEXES @ {: slots:^ :}
    slots hash EMPTY-SLOT {: j:n :}
-   index >U32 slots j VEC:AT !  hash hashes j VEC:AT ! ;
+   index >U32 slots j VEC:AT !  hash t INTERN-TABLE-HASHES @ j VEC:AT !
+   1 t INTERN-TABLE-COUNT +! ;
 
 : FULL? ( ^intern-table -- bool )
    {: t:^ :}
    t INTERN-TABLE-COUNT @ 2 * t INTERN-TABLE-INDEXES @ VEC:COUNT >= ;
 
-\ Whether bit j of done is set: old-half slot j holds a placed entry.
-: PLACED? ( ^u8 n -- bool )
-   {: done j:n :} done j 3 rshift + c@ j 7 and rshift 1 and 0<> ;
-
-: PLACED! ( ^u8 n -- )
-   {: done j:n :}
-   done j 3 rshift + {: at :}
-   at c@ 1 j 7 and lshift or >U8 at c! ;
-
-\ The first slot from hash h's that is empty or holds an entry not yet
-\ placed; half is the old table's slots.
-: OPEN-SLOT ( ^VEC:vector<u32> ^u8 n n -- n )
-   {: slots:^ done half:n h:n :}
-   slots h FIRST-SLOT begin
-      dup {: j:n :}
-      slots j VEC:AT @ 0<> if
-         j half >= if true else done j PLACED? then
-      else false then
-   while slots swap NEXT-SLOT repeat ;
-
-\ Inserts node index n under the hash into the doubled table.
-: REINSERT ( ^VEC:vector<u32> ^VEC:vector<n> ^u8 n n n -- )
-   {: slots:^ hashes:^ done half:n hash:n index:n :}
-   hash index begin
-      {: h:n x:n :}
-      slots done half h OPEN-SLOT {: j:n :}
-      hashes j VEC:AT @  slots j VEC:AT @ {: was-hash:n was:n :}
-      x >U32 slots j VEC:AT !  h hashes j VEC:AT !
-      j half < if done j PLACED! then
-      was-hash was  was 0<>
-   while repeat 2drop ;
-
-\ Doubles the table in place, as the header says.
-: GROW-TABLE ( ^interns ^intern-table -- )
-   {: interns:^ t:^ :}
-   t INTERN-TABLE-INDEXES @ {: slots:^ :}
-   t INTERN-TABLE-HASHES @ {: hashes:^ :}
-   slots VEC:COUNT {: half:n :}
-   slots half 2 * VEC:RESIZE  hashes half 2 * VEC:RESIZE
-   interns INTERNS-ARENA @ ARENA:ALLOCATOR {: al:^ :}
-   al half 3 rshift ALLOC:BYTES drop {: done :}
-   half 0 ?do
-      slots i VEC:AT @ {: index:n :}
-      index 0<> if done i PLACED? 0= if
-         0 >U32 slots i VEC:AT !
-         slots hashes done half hashes i VEC:AT @ index REINSERT
-      then then
-   loop
-   al done ALLOC:FREE ;
-
-\ The interns' table, made at its first slot count when it has none. Its
-\ vectors start empty, so growth leaves no elements in their headers' blocks.
-: TABLE-OF ( ^interns -- ^intern-table )
+\ A new newest table, as many slots as all before it or the first slot count
+\ if more; elements apart from headers, so a header adds no granule.
+: ADD-TABLE ( ^interns -- ^intern-table )
    {: interns:^ :}
-   interns INTERNS-TABLE @ {: had:^ :}
-   had NULL-PTR <> if had exit then
+   0 interns INTERNS-NEWEST @ begin dup NULL-PTR <> while
+      {: total:n t:^ :}
+      total t INTERN-TABLE-INDEXES @ VEC:COUNT +  t INTERN-TABLE-OLDER @
+   repeat drop interns INTERNS-SLOTS @ max {: size:n :}
    interns INTERNS-ARENA @ ARENA:ALLOCATOR {: al:^ :}
-   interns INTERNS-SLOTS @ {: slots:n :}
    al [type] intern-table ALLOC:NEW {: t:^ :}
-   al 0 [type] u32 VEC:NEW dup slots VEC:RESIZE t INTERN-TABLE-INDEXES !
-   al 0 [type] n VEC:NEW dup slots VEC:RESIZE t INTERN-TABLE-HASHES !
-   t interns INTERNS-TABLE ! t ;
+   al 0 [type] u32 VEC:NEW dup size VEC:RESIZE t INTERN-TABLE-INDEXES !
+   al 0 [type] n VEC:NEW dup size VEC:RESIZE t INTERN-TABLE-HASHES !
+   interns INTERNS-NEWEST @ t INTERN-TABLE-OLDER !
+   t interns INTERNS-NEWEST ! t ;
 
 \ Adds node index n under the hash.
 : +INTERN ( ^interns n n -- )
    {: interns:^ hash:n index:n :}
-   interns TABLE-OF {: t:^ :}
-   t FULL? if interns t GROW-TABLE then
-   t INTERN-TABLE-INDEXES @ t INTERN-TABLE-HASHES @ hash index PUT-SLOT
-   1 t INTERN-TABLE-COUNT +! ;
+   interns INTERNS-NEWEST @
+   dup NULL-PTR = if drop interns ADD-TABLE then
+   dup FULL? if drop interns ADD-TABLE then
+   hash index PLACE ;
 
 \ The interns' SipHash key, k0 then k1.
 : INTERNS-KEY ( ^interns -- n n )
@@ -797,11 +744,11 @@ STRUCTURE syntax DERIVE addr
    table INTERNS-SIP {: sip :}
    sip table INTERNS-KEY SIPHASH:INIT sip ;
 
-\ Empty interns whose table the arena holds, made with the slot count, a
-\ power of two, at its first entry, and keyed k0 k1.
+\ Empty interns whose tables the arena holds, the first made with the slot
+\ count, a power of two, at its first entry, and keyed k0 k1.
 : INTERNS-INIT ( ^interns ^ARENA:arena n n n -- )
    {: interns:^ arena slots:n k0:n k1:n :}
-   NULL-PTR interns INTERNS-TABLE !
+   NULL-PTR interns INTERNS-NEWEST !
    slots interns INTERNS-SLOTS !
    arena interns INTERNS-ARENA !
    k0 interns INTERNS-K0 !  k1 interns INTERNS-K1 ! ;
@@ -853,8 +800,8 @@ STRUCTURE syntax DERIVE addr
    state kind left UNARY-NODE {: index:n :}
    state index right NODE-B! index ;
 
-\ A parse's first intern slot count for a source of n bytes: room for an
-\ entry per 64 bytes before the table doubles.
+\ A parse's first terms table slot count for a source of n bytes: room for
+\ an entry per 64 bytes before a second table.
 : FIRST-SLOTS ( n -- n )
    31 + 32 / {: least:n :}
    16 begin dup least < while 2 * repeat ;
@@ -872,7 +819,7 @@ STRUCTURE syntax DERIVE addr
    work ARENA:ALLOCATOR 0 [type] spelling VEC:NEW
       state SYNTAX-SPELLINGS !
    work ARENA:ALLOCATOR 0 [type] n VEC:NEW state SYNTAX-FILTERED !
-   state SYNTAX-NAMES arena slots k0 k1 INTERNS-INIT
+   state SYNTAX-NAMES arena 16 k0 k1 INTERNS-INIT
    arena ARENA:ALLOCATOR KNOWN-IRIS [type] n VEC:NEW state SYNTAX-KNOWN !
    text state SYNTAX-SOURCE !
    text state SYNTAX-ORIGINAL !

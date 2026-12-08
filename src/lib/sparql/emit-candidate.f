@@ -136,23 +136,27 @@ private
 \ order, the order the constants first appear; the slots are in hash order.
 : EACH-TERM ( ^syntax [ n -- ] -- )
    {: state each :}
-   state SYNTAX-INTERNS INTERNS-TABLE @ {: t:^ :}
-   t NULL-PTR = if exit then
+   state SYNTAX-INTERNS INTERNS-NEWEST @ {: newest:^ :}
+   newest NULL-PTR = if exit then
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
    state SYNTAX-WORK @ ARENA:ALLOCATOR nodes 7 + 3 rshift ALLOC:BYTES drop
    {: seen :}
-   t INTERN-TABLE-INDEXES @ {: slots:^ :}
-   slots VEC:COUNT 0 ?do
-      slots i VEC:AT @ {: node:n :}
-      seen node 3 rshift + {: at :}
-      at c@ 1 node 7 and lshift or >U8 at c!
-   loop
+   newest begin dup NULL-PTR <> while
+      {: t:^ :}
+      t INTERN-TABLE-INDEXES @ {: slots:^ :}
+      slots VEC:COUNT 0 ?do
+         slots i VEC:AT @ {: node:n :}
+         seen node 3 rshift + {: at :}
+         at c@ 1 node 7 and lshift or >U8 at c!
+      loop
+      t INTERN-TABLE-OLDER @
+   repeat drop
    nodes 1 ?do
       seen i 3 rshift + c@ i 7 and rshift 1 and 0<> if i each execute then
    loop ;
 
 \ Runs the quotation on each constant's name (TERM-NAME), valid until the
-\ next, then frees the terms' table: resets work, where a compile frames.
+\ next, then frees the terms' tables: resets work, where a compile frames.
 : TERM-NAMES ( ^syntax [ str -- ] -- )
    {: state named :}
    state SYNTAX-WORK @ {: work:^ :}

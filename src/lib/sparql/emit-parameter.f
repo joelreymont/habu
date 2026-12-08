@@ -145,12 +145,12 @@ private
    {: plan q :}
    plan PLAN-ARGUMENTS @ {: args:^ :}  plan PLAN-TEXTED @ {: texted:^ :}
    plan PLAN-NUMBERS @ {: numbers:^ :}  plan PLAN-STRINGS {: strings:^ :}
-   strings INTERNS-TABLE @ {: table:^ :}  strings INTERNS-ARENA @ {: arena:^ :}
+   strings INTERNS-NEWEST @ {: table:^ :}  strings INTERNS-ARENA @ {: arena:^ :}
    args SEG-COUNT {: n0:n :}  texted SEG-COUNT {: t0:n :}
    args plan WORK-AL [type] n SEG-FORK plan PLAN-ARGUMENTS !
    texted plan WORK-AL [type] argument SEG-FORK {: forked:^ :}
    forked plan PLAN-TEXTED !
-   NULL-PTR strings INTERNS-TABLE !  plan WORK-ARENA strings INTERNS-ARENA !
+   NULL-PTR strings INTERNS-NEWEST !  plan WORK-ARENA strings INTERNS-ARENA !
    q execute
    plan PLAN-ARGUMENTS @ SEG-COUNT 1+ n0 1+ ?do
       plan i PARAMETER-NODE {: node:n :}
@@ -164,7 +164,7 @@ private
       then
    loop
    args plan PLAN-ARGUMENTS !  texted plan PLAN-TEXTED !
-   table strings INTERNS-TABLE !  arena strings INTERNS-ARENA ! ;
+   table strings INTERNS-NEWEST !  arena strings INTERNS-ARENA ! ;
 
 \ The offset, from the offset on where a plain-state token starts, of the
 \ first unquoted identifier or `$` and digit; else the text's length.

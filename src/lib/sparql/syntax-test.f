@@ -4,7 +4,7 @@
 \ takes one per mistake it holds. Flat chains of 700 parse, variables
 \ under nested groups make at most 10 nodes per token, relative IRIs take
 \ little more arena than their text, and only nesting and length are
-\ bounded. An intern table doubled in place finds every key it holds.
+\ bounded. Interns find each key in their chain of tables and copy none.
 
 require src/lib/test/assert.f
 require src/lib/sparql/parse.f
@@ -2692,34 +2692,45 @@ PROGRESS
    [: RESOLVED-BYTES ;] ARENA:WITH
       dup 0 > swap RESOLVED-MOST-BYTES < and TTRUE ;
 
-\ Key k's hash: three keys in four go to slot 0, the last slot or, at 1,024
-\ slots, the old last one, so clusters wrap past the old end and the new.
+\ Key k's hash: one key in two goes to slot 0 or a table's last slot, so
+\ clusters wrap past its end.
 : KEY-HASH ( n -- n )
    {: k:n :}
    k 3 and 0= if k 16 lshift 1023 or exit then
-   k 3 and 1 = if k 16 lshift 511 or exit then
    k 3 and 2 = if k 16 lshift exit then
    k 2654435761 * ;
 
 : FOUND? ( ^interns n -- bool )
    {: table:^ k:n :} table k KEY-HASH [: k = ;] INTERNED k = ;
 
-\ Adds keys 1 to 300, checking each added so far after each add, then that
-\ 300 slots are full.
+\ Whether the table has n slots and holds c entries, each in a slot of its own.
+: TABLE-HOLDS? ( ^intern-table n n -- bool )
+   {: t:^ n:n c:n :}
+   t INTERN-TABLE-INDEXES @ {: slots:^ :}
+   0 slots VEC:COUNT 0 ?do slots i VEC:AT @ 0<> if 1+ then loop c =
+   slots VEC:COUNT n = and  t INTERN-TABLE-COUNT @ c = and ;
+
+\ Slot 0 of the first table keeps its address: no table's storage is copied.
 : INTERNS-FILL ( ^ARENA:arena -- bool )
    {: arena :}
    arena ARENA:ALLOCATOR [type] interns ALLOC:NEW {: table:^ :}
    table arena 16 MAP:HASH-KEY INTERNS-INIT
-   true 301 1 ?do
+   table 1 KEY-HASH 1 +INTERN
+   table INTERNS-NEWEST @ INTERN-TABLE-INDEXES @ 0 VEC:AT {: first:^ :}
+   table 1 FOUND?
+   21 2 ?do
       table i KEY-HASH i +INTERN
       i 1+ 1 ?do table i FOUND? and loop
    loop
-   table INTERNS-TABLE @ INTERN-TABLE-INDEXES @ {: slots:^ :}
-   slots VEC:COUNT 1024 = and
-   0 slots VEC:COUNT 0 ?do slots i VEC:AT @ 0<> if 1+ then loop 300 = and ;
+   table INTERNS-NEWEST @ {: c:^ :}
+   c INTERN-TABLE-OLDER @ {: b:^ :}
+   b INTERN-TABLE-OLDER @ {: a:^ :}
+   c 32 4 TABLE-HOLDS? and  b 16 8 TABLE-HOLDS? and  a 16 8 TABLE-HOLDS? and
+   a INTERN-TABLE-OLDER @ NULL-PTR = and
+   a INTERN-TABLE-INDEXES @ 0 VEC:AT first = and ;
 
 : INTERN-GROWTH ( -- )
-   s" a table doubled six times in place holds each of its 300 keys once and finds it" T-LABEL
+   s" interns of 20 keys fill tables of 16, 16 and 32 slots, find each key and move none" T-LABEL
    [: INTERNS-FILL ;] ARENA:WITH TTRUE ;
 
 \ A comment of n bytes, a line break, then the query.
