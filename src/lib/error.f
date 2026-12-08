@@ -962,7 +962,7 @@ public
    REJECTION:RELEASE
    rc 0 >  rc 256 <  and if rc throw then
    rc UNCAUGHT
-   NULL$ rc STATUS die ;
+   s" " rc STATUS die ;
 
 \ Runs q as a just-forked child's root and exits 0 after it, never returning: it
 \ clears the catch chain the fork copied (HND-CELL), so no throw resumes the parent's.

@@ -533,12 +533,13 @@ TASK:+USER IO-LINE ^VEC:vector<u8>
 public
 
 \ The terminal's line is the tty editor's own, with its history; another device's
-\ comes through its accept. NULL$ is the end of input, never an empty line.
-: READ-LINE ( -- str )
+\ comes through its accept. The flag is false at the end of input, never for an
+\ empty line.
+: READ-LINE ( -- str bool )
    INPUT@ DEVICE>N TERMINAL-HANDLE = if LINE-EDITOR:READ-LINE exit then
    LINE-OPEN
    IO-LINE @ 0 VEC:RESIZE
-   LINE-FILL 0= if NULL$ exit then
-   IO-LINE @ VEC:BYTES ;
+   LINE-FILL 0= if s" " false exit then
+   IO-LINE @ VEC:BYTES true ;
 
 ;package

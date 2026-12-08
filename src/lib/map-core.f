@@ -135,7 +135,7 @@ private
 
 : SLOT-CLEAR ( ^a idx -- ) {: m:^ ix :}
    0 m ix SLOT-HASH!
-   NULL$ STR:DATA m ix SLOT-KEY-A!
+   s" " STR:DATA m ix SLOT-KEY-A!
    0 m ix SLOT-KEY-U!
    0 m ix SLOT-VALUE-OFF >OFF NUM-FIELD !
    MAP-SLOT--STATE:EMPTY m ix SLOT-STATE! ;

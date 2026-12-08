@@ -44,9 +44,6 @@ $2D constant ENV-DASH
 : ENV-STR ( ^u8 n -- str )
    ZPTR+ dup ZLEN >str ;
 
-: NULL$ ( -- str )
-   NULL-PTR 0 >str ;
-
 \ CURRENT$ reads a variable unrecorded; GETENV records the read. Both answer
 \ the value and whether the variable is set, an unset one's value empty.
 package ENV-INPUT

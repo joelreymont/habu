@@ -3289,8 +3289,8 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    true REPL-OK !
    begin
       REPL-OK @ if S\"  ok\n" type then
-      DEBUG:REPL-READ {: line:str :}
-      line STR:DATA 0= if REPL-END exit then
+      DEBUG:REPL-READ {: line:str more:bool :}
+      more 0= if REPL-END exit then
       line REJECTION:KEEP-LINE REPL-LINE REPL-OK !
    again ;
 

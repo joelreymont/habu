@@ -235,8 +235,8 @@ public
 
 \ A rejected line stays out of the history ring; the outer session sees only
 \ whole lines.
-: READ-LINE ( -- str )
-   TTY? 0= IF NULL$ exit THEN
+: READ-LINE ( -- str bool )
+   TTY? 0= IF s" " false exit THEN
    MODE-SAVE
    begin
       RAW-ON  CLEARLN  HN @ HV !  0 DONE !  REDRAW
@@ -244,6 +244,6 @@ public
       RAW-OFF
       DONE @ 1 =  LOVER @ 0 > and
    while LINE-FULL repeat
-   DONE @ 2 = IF NULL$ ELSE HSAVE  LBUF LLEN @ >str THEN ;
+   DONE @ 2 = IF s" " false ELSE HSAVE  LBUF LLEN @ >str true THEN ;
 
 ;package

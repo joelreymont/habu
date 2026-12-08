@@ -65,7 +65,7 @@ variable SLEN  variable SPOS  variable STEPPING
 
 
 \ Stepping is over, so SBUF can go.
-: S-LINE ( -- str )
+: S-LINE ( -- str bool )
    SBUF-RELEASE GENIO:READ-LINE ;
 
 
@@ -74,7 +74,7 @@ variable SLEN  variable SPOS  variable STEPPING
    s" watch:" type cr
    BPW. ;
 
-: S-NEXT-TOK ( -- str )
+: S-NEXT-TOK ( -- str bool )
    .s
    BPW-DUMP
    S-SKIP
@@ -84,13 +84,13 @@ variable SLEN  variable SPOS  variable STEPPING
       0 STEPPING !  REST-OF S-OUT                 \ definition -> run whole, stop stepping
    ELSE
       S-OUT  s" step> " type  dup type  s"  " type
-   THEN ;
+   THEN true ;
 
 public
 
 \ The REPL's next input: the stepped line's next token while stepping, else the
 \ next line.
-: REPL-READ ( -- str )  STEPPING @ IF S-NEXT-TOK ELSE S-LINE THEN ;
+: REPL-READ ( -- str bool )  STEPPING @ IF S-NEXT-TOK ELSE S-LINE THEN ;
 
 : STEP ( -- )
    SINP@ {: p :}

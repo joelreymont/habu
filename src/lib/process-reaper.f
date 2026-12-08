@@ -100,7 +100,7 @@ public
    ARGC 1 < if exit then
    0 ARGV$ MARK$ STR:= 0= if exit then
    [: REAP ;] ERROR:TOP-LEVEL
-   NULL$ EXIT-STATUS:SUCCESS die ;
+   s" " EXIT-STATUS:SUCCESS die ;
 
 \ Spawns this program as a reaper on a fresh pipe and keeps the write end.
 : REAPER-START ( -- PROCESS:reaper )

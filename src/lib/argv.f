@@ -109,8 +109,8 @@ public
    0 ARGV-I !
    0 ARGV-NPOS !
    ARGV-FALSE ARGV-JSON !
-   NULL$ >SPAN construct configured-value defaulted ARGV-LABEL !
-   NULL$ >SPAN construct configured-value defaulted ARGV-OUT ! ;
+   s" " >SPAN construct configured-value defaulted ARGV-LABEL !
+   s" " >SPAN construct configured-value defaulted ARGV-OUT ! ;
 
 : USE-SCRIPT ( -- )  0 ARGV-USE-MOCK? ! ;
 

@@ -118,7 +118,7 @@ public
 \ Throws n with the vector's bytes as its text, plain for NULL-PTR, and
 \ deletes the vector.
 : THROW-KEPT ( ^VEC:vector<u8> n -- ) {: v:^ code:n :}
-   v NULL-PTR = if NULL$ code THROW then
+   v NULL-PTR = if s" " code THROW then
    [: v VEC:BYTES code THROW ;] [: v VEC:DELETE ;] finally ;
 
 \ The most bytes of the input a quoted part shows.

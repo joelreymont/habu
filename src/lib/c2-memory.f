@@ -128,7 +128,7 @@ CAST: >APPEND ( ^u8 -- ^append )
    repeat ;
 
 : CLOSE-BYTES ( -- )
-   NULL$ drop HEAD-FRAME FRAME-APPEND-CURSOR !
+   NULL-PTR HEAD-FRAME FRAME-APPEND-CURSOR !
    0 HEAD-FRAME FRAME-APPEND-REMAIN !
    [: CLOSE-APPENDS ;] [: DISPOSE-HEAD ;] finally ;
 
@@ -141,7 +141,7 @@ CAST: >APPEND ( ^u8 -- ^append )
    [: state LIVE = if
       frame FRAME-KIND @ BYTES-FRAME = if CLOSE-BYTES else INIT-CLEAR then
    then ;] catch {: rc:n :}
-   NULL$ drop frame FRAME-RESOURCE !
+   NULL-PTR frame FRAME-RESOURCE !
    CLOSED frame FRAME-STATE !
    frame FRAME-PREV @ HEAD-CELL !
    -1 DEPTH-CELL +!
@@ -185,7 +185,7 @@ CAST: >APPEND ( ^u8 -- ^append )
    BYTES-FRAME frame FRAME-KIND !
    NULL-PTR frame FRAME-APPEND-HEAD !
    NULL-PTR frame FRAME-APPEND-PENDING !
-   NULL$ drop frame FRAME-APPEND-CURSOR !
+   NULL-PTR frame FRAME-APPEND-CURSOR !
    0 frame FRAME-APPEND-REMAIN !
    PENDING frame FRAME-STATE !
    DEPTH-CELL @ 1+ dup DEPTH-CELL ! HEAD-CELL ! ;

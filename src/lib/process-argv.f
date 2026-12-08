@@ -91,7 +91,7 @@ public
    path STR:LEN 0 <= if E-PROC-OUTPUT throw then
    path PROCESS:PATHZ {: pathz:^ :}
    pathz 0 >IDX PROC-ARGV-SLOT !
-   NULL$ STR:DATA PROC-ARGV-N @ COUNT>N 1+ >IDX PROC-ARGV-SLOT !
+   NULL-PTR PROC-ARGV-N @ COUNT>N 1+ >IDX PROC-ARGV-SLOT !
    pathz 0 >IDX PROC-ARGV-SLOT ;
 
 : PROC-SPAWN-ARGV-IO ( str fd fd fd -- pid ) {: s:str infd outfd errfd :}

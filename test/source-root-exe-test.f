@@ -464,12 +464,12 @@ variable DEEP-U
    s" so does one for a program file, whose own directory is its first root" T-LABEL
    PROC-ARGV-RESET
    s" wd-app/wd.f" A$ PROC-ARGV+
-   s" tree/bin/hb" HB-AT$ s" shadow" A$ NULL$ RUN-EXE
+   s" tree/bin/hb" HB-AT$ s" shadow" A$ s" " RUN-EXE
    S\" yes\n" 0 EXPECT
    s" a program behind a renamed symlink loads once, from its own directory" T-LABEL
    PROC-ARGV-RESET
    s" links/tool" A$ PROC-ARGV+
-   s" tree/bin/hb" HB-AT$ s" shadow" A$ NULL$ RUN-EXE
+   s" tree/bin/hb" HB-AT$ s" shadow" A$ s" " RUN-EXE
    S\" y\nx\n" 0 EXPECT ;
 
 : ENTRY ( -- )
@@ -478,7 +478,7 @@ variable DEEP-U
    s" --load" PROC-ARGV+
    s" test/fixtures/source-root-exe/inner.f" PROC-ARGV+
    s" tree/bin/hb" HB-AT$ FOREIGN$ RUN-ARGS
-   NULL$ STDOUT
+   s" " STDOUT
    FOREIGN$ s" test/fixtures/source-root-exe/inner.f" CANNOT-OPEN ;
 
 \ The root's src is a symlink into the gate tree; branch is a symlink
@@ -514,7 +514,7 @@ variable DEEP-U
    PROC-ARGV-RESET
    s" tree/bin/hb" HB-AT$ s" wd" A$ S\" require src/lib/string.f\nrequire src/lib/fs.f\n"
    RUN-EXE
-   NULL$ 0 EXPECT ;
+   s" " 0 EXPECT ;
 
 \ The working directory's src/lib/error.f is provided by its absolute path, so a
 \ require of src/lib/error.f stops there, at the application's fact.

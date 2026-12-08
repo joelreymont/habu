@@ -67,7 +67,7 @@ variable SRC-AT
 variable DEV
 variable GOT-LEN
 variable GOT-SAME
-variable GOT-NULL
+variable GOT-END
 variable WANT-CH
 variable GOT-CODE
 variable SINK-N
@@ -140,14 +140,14 @@ TASK:MIN-STACK TASK:TASK WRITER
 
 
 : LINE-BODY ( -- )
-   GENIO:READ-LINE {: s:str :}
-   s STR:DATA 0= GOT-NULL !  s STR:LEN GOT-LEN !  s WANT-CH @ SAME? GOT-SAME ! ;
+   GENIO:READ-LINE {: s:str more:bool :}
+   more 0= GOT-END !  s STR:LEN GOT-LEN !  s WANT-CH @ SAME? GOT-SAME ! ;
 
 : LINE-TRY ( -- )
    ['] LINE-BODY catch GOT-CODE ! ;
 
 : TERMINAL-RUN ( [ -- ] n -- ) {: body c:n :}
-   -1 GOT-LEN !  false GOT-SAME !  false GOT-NULL !  0 GOT-CODE !  c WANT-CH !
+   -1 GOT-LEN !  false GOT-SAME !  false GOT-END !  0 GOT-CODE !  c WANT-CH !
    DEV@ GENIO:TERMINAL body GENIO:WITH-IO ;
 
 : T-LINE ( n n str -- ) {: want:n c:n ls:str :}
@@ -156,13 +156,13 @@ TASK:MIN-STACK TASK:TASK WRITER
    GOT-CODE @ 0 T=
    GOT-LEN @ want T=
    GOT-SAME @ TTRUE
-   GOT-NULL @ TFALSE ;
+   GOT-END @ TFALSE ;
 
-: T-NULL-LINE ( str -- ) {: ls:str :}
+: T-END-LINE ( str -- ) {: ls:str :}
    ls T-LABEL
    [: LINE-TRY ;] 0 TERMINAL-RUN
    GOT-CODE @ 0 T=
-   GOT-NULL @ TTRUE ;
+   GOT-END @ TTRUE ;
 
 \ ---- a device write that faults ---------------------------------------------
 \ The sink appends what it is written; the faulty device's write reads address 0.
@@ -620,7 +620,7 @@ variable TYPE-CLOSES
 \ The worker's line is released on its exit chain, which TASK:JOIN has run.
 : READER-BODY ( -- )
    DEV@ GENIO:INPUT!
-   GENIO:READ-LINE {: s:str :}
+   GENIO:READ-LINE drop {: s:str :}
    s CH-C SAME? if s STR:LEN else -1 then TASK:RETURN ;
 
 : T-WORKER ( -- )
@@ -681,7 +681,7 @@ public
    T-WORKER
    0 CH-A s" READ-LINE answers an empty line, not the end of input" T-LINE
    TAIL-LEN CH-D s" READ-LINE answers a last line that fills its chunk and has no newline" T-LINE
-   s" the end of input answers a null line" T-NULL-LINE
+   s" the end of input answers no line" T-END-LINE
    CLOSE-ALL
    T-FAULTING-WRITE
    T-WRITER-EMIT

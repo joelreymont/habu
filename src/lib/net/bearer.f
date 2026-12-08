@@ -1955,7 +1955,7 @@ private
    r ENTRY-ASKS @ seen > 0= if exit then
    r FAILED? 0= if exit then
    r ENTRY-WHY @ {: why:^ :}
-   why NULL-PTR = if NULL$ else why VEC:BYTES then r ENTRY-CODE @ REASON:THROW ;
+   why NULL-PTR = if s" " else why VEC:BYTES then r ENTRY-CODE @ REASON:THROW ;
 
 \ The entry's token and expires_in: the IMDS's for an identity entry, else
 \ TOKEN's with the grant.

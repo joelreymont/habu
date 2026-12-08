@@ -2509,7 +2509,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" PTY:SLAVE-PATH-CAP SCRATCH-BUFFER: SLAVE\n" SRC+
    s\" : TYPED ( PTY:master n -- ) {: m f:n :}\n   f 0 dup2 drop  f close\n" SRC+
    s\"    m s\" TMPDIR\" GETENV drop PTY:WRITE  m s\\\" \\n\" PTY:WRITE\n" SRC+
-   s\"    LINE-EDITOR:READ-LINE drop  m PTY:CLOSE ;\n" SRC+
+   s\"    LINE-EDITOR:READ-LINE 2drop  m PTY:CLOSE ;\n" SRC+
    s\" : TYPE-LINE ( -- ) SLAVE PTY:SLAVE-PATH-CAP PTY:OPEN drop\n" SRC+
    s\"    SLAVE PTY:PTY-OPEN-FLAGS 0 open TYPED ;\n" SRC+
    s\" : FN ( -- n ) s\" TMPDIR\" GETENV drop 0 0 1 WLINK-ORIGIN:KERNEL WLINK:FUNCTION+ ;\n" SRC+
@@ -2523,7 +2523,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" ASK  TYPE-LINE  CHILD HOLD WAIT\n" SRC+
    s\" : MAIN ( -- ) ASK  HTTP:STATIC-COUNT . HTTP:STATIC-CLOSE\n   s\" " SRC+
    NEST-DIR NEST-DIR-U @ >str SRC+
-   s\" \" HTTP:STATIC-ROOT HTTP:STATIC-COUNT .  LINE-EDITOR:READ-LINE drop\n" SRC+
+   s\" \" HTTP:STATIC-ROOT HTTP:STATIC-COUNT .  LINE-EDITOR:READ-LINE 2drop\n" SRC+
    s\"    FN dup . WLINK:LINK drop  CHILD WAIT\n" SRC+
    s\"    1 WEB ;\n" SRC+  s" main.f" NEST-WRITE ;
 

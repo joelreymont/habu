@@ -760,7 +760,7 @@ $10000 constant GROW-CHUNK
 
 : READ-GROWING ( ^n ^n [ n -- ^u8 ] n -- )
    {: fdp:^ lenp:^ sink limit:n :}
-   NULL$ STR:DATA sink lenp [: SINK-ROOM ;] catch {: buf s lp code:n :}
+   NULL-PTR sink lenp [: SINK-ROOM ;] catch {: buf s lp code:n :}
    code 0= if fdp buf GROW-CHUNK limit min lp READ-UPTO exit then
    code THROW-CAPTURE ;
 
@@ -956,10 +956,10 @@ ENUM phase running draining ended ;ENUM
 
 public
 : RUN-CAPTURE-LOOP ( ^u8 len ^u8 len -- ) {: out:^ outcap err:^ errcap :}
-   NULL$ [: out outcap err errcap DRAIN-FIXED ;] true RUN-MACHINE ;
+   s" " [: out outcap err errcap DRAIN-FIXED ;] true RUN-MACHINE ;
 
 : RUN-CAPTURE-ENDING-LOOP ( ^u8 len ^u8 len -- ) {: out:^ outcap err:^ errcap :}
-   NULL$ [: out outcap err errcap DRAIN-FIXED ;] false RUN-MACHINE ;
+   s" " [: out outcap err errcap DRAIN-FIXED ;] false RUN-MACHINE ;
 
 : RUN-STDIN-CAPTURE-LOOP ( str ^u8 len ^u8 len -- )
    {: in:str out:^ outcap err:^ errcap :}
@@ -1102,8 +1102,8 @@ private
 \ The span a capture loop takes for a stream: a pipe's, else an empty one.
 : BYTES$ ( stdio -- str )
    MATCH stdio
-     inherit OF NULL$ ENDOF
-     null OF NULL$ ENDOF
+     inherit OF s" " ENDOF
+     null OF s" " ENDOF
      pipe OF SPAN:$ ENDOF
    ;MATCH ;
 

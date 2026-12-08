@@ -107,7 +107,7 @@ private
    {: f:n :}
    f MONTH = if s" janfebmaraprmayjunjulaugsepoctnovdec" exit then
    f WEEKDAY = if s" sunmontuewedthufrisat" exit then
-   NULL$ ;
+   s" " ;
 
 \ --- Refusals ---
 

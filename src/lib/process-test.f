@@ -1034,7 +1034,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
 \ The fds of run-in, holding "kept", and of run-out, made empty.
 : PT-RUN-FILES ( -- n n )
    PT-RUN-IN s" kept" FS:WRITE-ALL
-   PT-RUN-OUT NULL$ FS:WRITE-ALL
+   PT-RUN-OUT s" " FS:WRITE-ALL
    PT-RUN-IN FS:>PATHZ open-rd {: in:n :}
    in 0 < if E-FS-OPEN throw then
    PT-RUN-OUT FS:OPEN-APPEND-FD {: out:n :}

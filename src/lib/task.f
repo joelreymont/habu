@@ -168,7 +168,7 @@ USER-BAND:AREA-OFF constant TASK-AREA-OFF
    -1 TASK-DEFER-DEPTH +! ;
 
 : TASK-NULL ( -- ^n )
-   NULL$ STR:DATA CELL-VIEW ;
+   NULL-PTR CELL-VIEW ;
 
 \ An address this module keeps as a number, such as a TCB.
 CAST: TASK-N>PTR ( n -- ^n )
@@ -251,7 +251,7 @@ CAST: >END-TEXT-CELL ( ^n -- ^^VEC:vector<u8> )
 
 \ The end code's kept text, empty when it kept none.
 : END-TEXT$ ( ^n -- str )
-   END-TEXT-CELL @ dup NULL-PTR = if drop NULL$ exit then
+   END-TEXT-CELL @ dup NULL-PTR = if drop s" " exit then
    VEC:BYTES ;
 
 \ The end code as data, thrown with its kept text under a catch, so that the

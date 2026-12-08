@@ -135,7 +135,7 @@ variable WANT-U
    OUT CAP >LEN ERR CAP >LEN TIME:FOREVER
    PROC-CWD:RUN-ARGV-ENV-CWD-CAPTURE PCAP-RESULT:>N ;
 
-: RUN-BUILD ( -- n n n ) NULL$ RUN-BUILD-AS ;
+: RUN-BUILD ( -- n n n ) s" " RUN-BUILD-AS ;
 
 \ The program RUN-BUILD wrote, with no arguments.
 : RUN-TARGET ( -- n n n )
