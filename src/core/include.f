@@ -2414,9 +2414,9 @@ private
 defer INCLUDE-INTERPRET ( str n n -- nominal )
 
 \ Once the seal is set a file is read by `evaluate-range`, which reads the seal,
-\ whatever INCLUDE-INTERPRET holds. `0 <>`: prelude.f's `0<>` loads after this.
+\ whatever INCLUDE-INTERPRET holds.
 : POLICY-SEALED? ( -- bool )
-   data-base POLICY-NDICT-CELL + @ 0 <> ;
+   data-base POLICY-NDICT-CELL + @ 0<> ;
 
 \ The OS reader has filled the frame already, learning the size as it read;
 \ another reader's bytes come with their length, and the frame grows to fit

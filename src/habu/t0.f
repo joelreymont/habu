@@ -2145,7 +2145,7 @@ variable THROW-REC                   \ throw's
    s" span>" 75 OP-MAP  s" >span" 76 OP-MAP  s" atomic@" 77 OP-MAP
    s" atomic!" 78 OP-MAP  s" atomic-u32@" 79 OP-MAP  s" atomic-u32!" 80 OP-MAP
    s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
-   s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP
+   s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
    s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
@@ -2442,6 +2442,7 @@ DYNAMIC-BUFFER HOP-SLOT n
       85 of a CELL1 false CONVERT true endof
       86 of a CELL1 TUCK1 CELL-W false FETCH [: + ;] OP-ADD true ALU2 SWAP1 CELL-W STORE
          true endof
+      87 of a CELL1 [: 0<> bool>n ;] CC-NE CMP0 true endof
       NO-INLINE
    endcase ;
 

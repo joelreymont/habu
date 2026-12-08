@@ -7,7 +7,6 @@
 
 : true  ( -- bool ) 0 0= ;
 : false ( -- bool ) 0 0= 0= ;
-: 0<>   ( n -- bool ) 0 <> ;
 \ True is -1 and false 0, as `true` and `0=` produce.
 : bool>n ( bool -- n ) if -1 else 0 then ;
 \ Unsigned order: flipping both sign bits maps it onto signed order.
