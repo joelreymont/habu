@@ -60,5 +60,3 @@ TRUSTED: SEED ( mut-view<p,l,a,u8> -- mut-view<p,l,a,u8> state<p> ) 0 0 ;
    {: loan :} GENERIC-SCOPE loan C2-MEM:WITH-READ ;
 
 ;package
-
-s" c2-forall-input: ok" type cr

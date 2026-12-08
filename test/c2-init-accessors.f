@@ -38,5 +38,3 @@ STRUCTURE scalar DERIVE init FIELD value n ;STRUCTURE
    [: C2IA-SHELF:COUNT@ ;] execute ;
 
 ;package
-
-s" c2-init-accessors: ok" type cr
