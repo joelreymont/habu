@@ -241,9 +241,8 @@ private
    {: plan node:n sl:^ alias:str where:^ f:str :}
    sl SLOT-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
-   where s"  AND " +SQL where d +SQL where s" (" +SQL
-   plan where sl alias NULL-PTR +UNGUARDED-SQL where s" ) = " +SQL where d +SQL
-   where s" (" +SQL
+   where s"  AND " +SQL where d +OPEN-CALL
+   plan where sl alias NULL-PTR +UNGUARDED-SQL where s" ) = " +SQL where d +OPEN-CALL
    plan where sl SLOT-KIND drop plan node NODE-KNOWN +TYPED? 0= if
       plan where f node +CALL-TERM
    then where s" )" +SQL ;
@@ -325,9 +324,9 @@ private
    {: plan pred:n obj:n k:^ sl:^ r:^ alias:str v:^ :}
    sl SLOT-KIND drop {: shape:n :}
    r PAIR-CALL @ {: f:str :}
-   v f +SQL v s" (" +SQL plan v k alias +KEY-COL
+   v f +OPEN-CALL plan v k alias +KEY-COL
    v s" , " +SQL plan v sl alias NULL-PTR +UNGUARDED-SQL
-   v s" ) = ANY(" +SQL v f +SQL v s" (" +SQL
+   v s" ) = ANY(" +SQL v f +OPEN-CALL
    plan pred k v +KEY-ARRAY v s" , " +SQL
    plan v shape plan obj NODE-KNOWN +TYPED? 0= if
       plan v plan shape SHAPE@ SHAPE-IN @ obj +CALL-TERM
@@ -508,8 +507,8 @@ STRUCTURE reader DERIVE addr
       i 0<> if v s" ," +SQL then
       plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       form 0< if
-         v plan plan recs i k RECORD-SHAPE SHAPE@ SHAPE-OUT @ +SQL
-         v s" (" +SQL plan v sl alias NULL-PTR +SLOT-SQL v s" )" +SQL
+         v plan plan recs i k RECORD-SHAPE SHAPE@ SHAPE-OUT @ +OPEN-CALL
+         plan v sl alias NULL-PTR +SLOT-SQL v s" )" +SQL
       else plan v sl alias NULL-PTR +SLOT-SQL then
    loop v s" )" +SQL form v ;
 
@@ -915,7 +914,7 @@ ENUM row-test scoped unscoped untested ;ENUM
       plan TREE each NODE-A@ {: c:n :}
       plan c sl TERM-FITS? if
          ins s" ," +SEP
-         d STR:LEN 0<> if ins d +SQL ins s" (" +SQL then
+         d STR:LEN 0<> if ins d +OPEN-CALL then
          plan ins shape plan c NODE-KNOWN +TYPED? 0= if
             plan ins f c +CALL-TERM
          then
@@ -954,9 +953,9 @@ ENUM row-test scoped unscoped untested ;ENUM
    then
    plan d SET-CTE {: name:str :}
    v s"  = ANY(ARRAY(SELECT " +SQL
-   f STR:LEN 0<> if v f +SQL v s" (" +SQL then
-   v plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ +SQL
-   v s" (" +SQL v name +SQL v s" .column1)" +SQL
+   f STR:LEN 0<> if v f +OPEN-CALL then
+   v plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ +OPEN-CALL
+   v name +SQL v s" .column1)" +SQL
    f STR:LEN 0<> if v s" )" +SQL then
    v s"  FROM " +SQL v name +SQL v s" ))" +SQL ;
 
@@ -971,7 +970,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan v sl alias NULL-PTR +UNGUARDED-SQL plan sl list d s" " v +ONE-OF
    sl SLOT-DIGEST @ {: f:str :}
    f STR:LEN 0= if exit then
-   v s"  AND " +SQL v f +SQL v s" (" +SQL
+   v s"  AND " +SQL v f +OPEN-CALL
    plan v sl alias NULL-PTR +UNGUARDED-SQL v s" )" +SQL
    plan sl list d f v +ONE-OF ;
 

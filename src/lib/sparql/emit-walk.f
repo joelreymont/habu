@@ -814,7 +814,7 @@ STRUCTURE term-list DERIVE addr
       i 0<> if out s" ," +SQL then
       shape 0< if out ts i VEC:AT @ +TERM-LITERAL
       else
-         out plan shape SHAPE@ SHAPE-IN @ +SQL out s" (" +SQL
+         out plan shape SHAPE@ SHAPE-IN @ +OPEN-CALL
          out ts i VEC:AT @ +TERM-LITERAL out s" )" +SQL
       then
    loop

@@ -433,7 +433,7 @@ private
 \ Appends `d(x)` for operand x of class c.
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )
    {: plan v:^ d:str c:n k:^ x:n :}
-   v d +SQL v s" (" +SQL
+   v d +OPEN-CALL
    plan v c k BINDING-SHAPE @ x NULL-PTR +NATIVE
    v s" )" +SQL ;
 
@@ -530,7 +530,7 @@ private
    plan NEW-SQL {: v:^ :} plan v k +OPEN-GUARD
    v s" (" +SQL plan v k +BARE v s" , " +SQL plan v d k +APPLY-BARE
    v s" ) = (SELECT " +SQL v alias 1 +NAME-OF v s" , " +SQL
-   v d +SQL v s" (" +SQL v alias 1 +NAME-OF v s" ) FROM (SELECT " +SQL
+   v d +OPEN-CALL v alias 1 +NAME-OF v s" ) FROM (SELECT " +SQL
    plan v c k BINDING-SHAPE @ e x +NATIVE
    v s"  AS " +SQL v 1 +NAME v s"  OFFSET 0) AS " +SQL v alias +SQL
    v s" )" +SQL v k +CLOSE-GUARD plan where v k +STRICT-ON ;
@@ -593,7 +593,7 @@ private
       {: each:n :}
       plan TREE each NODE-A@ {: c:n :}
       plan k c HOLDS-CONSTANT? if
-         ins s" ," +SEP ins d +SQL ins s" (" +SQL
+         ins s" ," +SEP ins d +OPEN-CALL
          plan ins shape plan c NODE-KNOWN +TYPED? 0= if
             plan ins f c +CALL-TERM
          then ins s" )" +SQL
@@ -738,7 +738,7 @@ private
    plan NEW-SQL {: v:^ :} plan v k +OPEN-GUARD
    plan v d k +APPLY-BARE v test +SQL
    plan x FLOATING? if
-      v d +SQL v s" (" +SQL plan v s" sparql.promoted_edge" x op +EDGE-CALL
+      v d +OPEN-CALL plan v s" sparql.promoted_edge" x op +EDGE-CALL
       v s" )" +SQL
    else plan v d c k x +DIGEST-NATIVE then
    v k +CLOSE-GUARD plan where v k +STRICT-ON ;
