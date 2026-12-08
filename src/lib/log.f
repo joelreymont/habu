@@ -8,8 +8,10 @@
 \ process's start, info when it is unset or empty. The first LINE reads it, and
 \ the process keeps that answer. Any other value is written as one warn line,
 \ tag log, and reads as info. A LINE above the threshold writes nothing.
-\ LINE opens a line, TEXT+, JSON+, INT+ and CODE+ append to it, ;LINE writes
-\ it as `<YYYY-MM-DDTHH:MM:SSZ> <level> <tag>: <text>` and LF, the stamp UTC.
+\ LINE opens a line, TEXT+, JSON+, INT+, CODE+ and CODE-TEXT+ append to it,
+\ CODE-TEXT+ a code with a text its caller kept, CODE+ with the text it caught;
+\ ;LINE writes it as `<YYYY-MM-DDTHH:MM:SSZ> <level> <tag>: <text>` and LF, the
+\ stamp UTC.
 \ The tag is the caller's package name in lower case; LOG does not check it.
 \ TEXT+ writes a byte below $20, $7F and `\` as `\xHH`, so a line stays one
 \ line and reads one way. JSON+ keeps a valid JSON text the same JSON: it
@@ -337,13 +339,20 @@ public
 : INT+ ( n -- )  FMT:INT$ TEXT+ ;
 
 
-\ A code, its declared name and the text its throw stated, else its declared text:
-\ `-9701 MODEL:E-KEY: the provider rejected the key`, the number alone when unnamed.
-: CODE+ ( n -- ) {: code:n :}
+\ A code, its declared name and the given text, else its declared text:
+\ `-9701 MODEL:E-KEY: the provider rejected the key`, the number alone when
+\ unnamed. The text may be one REASON:KEEP kept, logged after later throws.
+: CODE-TEXT+ ( n str -- ) {: code:n s:str :}
    code INT+
    code ERROR:NAME$ {: name:str :}
    name STR:LEN 0= if exit then
-   s"  " TEXT+ name TEXT+ s" : " TEXT+ code REASON:CAUGHT$ TEXT+ ;
+   s"  " TEXT+ name TEXT+ s" : " TEXT+
+   s STR:LEN 0= if code ERROR:TEXT$ TEXT+ exit then
+   s TEXT+ ;
+
+
+\ CODE-TEXT+ with the text code n's throw stated, read as REASON:TEXT$ is.
+: CODE+ ( n -- )  dup REASON:TEXT$ CODE-TEXT+ ;
 
 
 private

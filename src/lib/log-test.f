@@ -720,6 +720,23 @@ HB-TARGET-WINDOWS? [if]
    CODE-REST$ LINE-OK STR:LEN 0 T= ;
 
 
+\ A later stated throw replaces the caught text; each line gives its own.
+: KEPT-LINES ( -- )
+   [: s" at byte 9" E-LOG-CODE REASON:THROW ;] catch {: code:n :}
+   LOG:ERROR s" t" LOG:LINE code s" at byte 7" LOG:CODE-TEXT+ LOG:;LINE
+   LOG:ERROR s" t" LOG:LINE code s" " LOG:CODE-TEXT+ LOG:;LINE ;
+
+
+: KEPT-CASE ( -- )
+   s" a code is written with the text given, else the declared one" T-LABEL
+   [: KEPT-LINES ;] CAPTURED
+   FILE$ {: at:str :}
+   at STR:LEN DATE:TIME-LEN 2 * STATED-REST$ STR:LEN +
+   CODE-REST$ STR:LEN + T=
+   at STATED-REST$ LINE-OK
+   CODE-REST$ LINE-OK STR:LEN 0 T= ;
+
+
 : C+ ( str -- )
    CHILD CODEGEN:APPEND-STRING
    LF CHILD CODEGEN:APPEND-BYTE ;
@@ -842,6 +859,7 @@ HB-TARGET-WINDOWS? [if]
    CUT-CASE
    CODE-CASE
    STATED-CASE
+   KEPT-CASE
    THRESHOLD-CASES
    BIG-B @ VEC:DELETE
    FILE-B @ VEC:DELETE ;
