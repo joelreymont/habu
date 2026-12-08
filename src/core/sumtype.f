@@ -362,9 +362,10 @@ EXPORT CHECK:WRITE-WINDOW-CK
    LOOP
    s STR:DATA tail >str count RES-TRUE ;
 
+EXPORT POINTER-STORAGE:PTR-TABLE-BASE
 \ Keep names already parsed so a later duplicate still rejects when an earlier
 \ missing type prevented a record.
-PTR-U8-TABLE-VARIABLE TDECL-SEEN-A
+PTR-TABLE-BASE TDECL-SEEN-A
 PTR-VARIABLE TDECL-SEEN-U
 SCRATCH-VARIABLE TDECL-SEEN-A-CAP
 SCRATCH-VARIABLE TDECL-SEEN-U-CAP
@@ -532,7 +533,7 @@ variable TDECL-FAM-REG   \ family id the LAST successful NEWTYPE or DEFTYPE regi
 \ One entry per token copied into TDECL-BUF: its offset there and the address it
 \ was copied from.
 PTR-VARIABLE TDECL-TOK-OFF
-PTR-U8-TABLE-VARIABLE TDECL-TOK-SRC
+PTR-TABLE-BASE TDECL-TOK-SRC
 SCRATCH-VARIABLE TDECL-TOK-OFF-CAP
 SCRATCH-VARIABLE TDECL-TOK-SRC-CAP
 variable TDECL-TOK-N

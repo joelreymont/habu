@@ -14,6 +14,30 @@ EXPORT BOOT:scratch-cell-mark
 \ reserves at `off`, found from data-base on each read, never baked absolute.
 : RESERVED-PTR-U8-CELL ( n -- )
    create , does> ( -- ^^u8 ) @ DATA-CELL ;
+
+\ Each declares a definer's created body as the cell its clause names.
+CAST: >ADDRESS-CELL ( ^u8 -- ^^a )
+CAST: >OPTION-CELL ( ^u8 -- ^nullable<a> )
+
+\ A TABLE-BASE that keeps its base across a save.
+: PERSISTED-TABLE-BASE ( -- )
+   create here 0 , ptr-cell-mark does> ( -- ^^a ) >ADDRESS-CELL ;
+
+\ An OPTION-CELL that keeps its address across a save.
+: PERSISTED-OPTION-CELL ( -- )
+   create here 0 , ptr-cell-mark does> ( -- ^nullable<a> ) >OPTION-CELL ;
+
+\ n address slots, each read only below a count that its writer raises.
+: PERSISTED-ADDRESS-SLOTS ( n -- )
+   create here over cells allot
+   swap 0 ?do dup i cells + ptr-cell-mark loop drop
+   does> ( -- ^^u8 ) >ADDRESS-CELL ;
+
+\ n slots, each none until stored.
+: PERSISTED-OPTION-SLOTS ( n -- )
+   create here over cells allot
+   swap 0 ?do dup i cells + ptr-cell-mark loop drop
+   does> ( n -- ^nullable<u8> ) swap cells + >OPTION-CELL ;
 public
 \ The DATA cell holding the newest datum's address, 0 before the first.
 $3820 constant DATUM-CELL
@@ -37,8 +61,8 @@ global
    newest @  at 0 ptr-field !
    at newest ! ;
 
-\ Scratch slots (PTR-VARIABLE, PTR-U8-TABLE, PTR-U8-TABLE-VARIABLE) are saved as null; a slot
-\ whose value must survive an image or capture uses this definer.
+\ A scratch slot (SCRATCH-ALLOT) is saved as null; a slot whose value must survive an image or
+\ capture uses a PERSISTED- definer.
 TRUSTED: PERSISTED-PTR-VARIABLE ( -- )
    create here 0 , ptr-cell-mark does> ( -- ^^a ) ;
 
@@ -51,10 +75,28 @@ TRUSTED: PERSISTED-PTR-U8-TABLE ( n -- )
 \ starts in a boot table and is repointed at a grown allocation.
 TRUSTED: PERSISTED-PTR-U8-TABLE-VARIABLE ( -- )
    create here 0 , ptr-cell-mark does> ( -- ^^^u8 ) ;
+
+private
+\ A growable table's base, paired with a scratch capacity; read only below the
+\ capacity, so a zero base is never reached.
+: TABLE-BASE ( -- )
+   create 1 cells SCRATCH-ALLOT does> ( -- ^^a ) >ADDRESS-CELL ;
+
+\ A cell that is none until stored, read through MATCH.
+: OPTION-CELL ( -- )
+   create 1 cells SCRATCH-ALLOT does> ( -- ^nullable<a> ) >OPTION-CELL ;
+
+\ A TABLE-BASE whose entries are byte pointers.
+: PTR-TABLE-BASE ( -- )
+   create 1 cells SCRATCH-ALLOT does> ( -- ^^^u8 ) >ADDRESS-CELL ;
+
+\ n slots, each a copy of an address cell, written before it is read.
+: ADDRESS-SLOTS ( n -- )
+   create cells SCRATCH-ALLOT does> ( -- ^^u8 ) >ADDRESS-CELL ;
 ;package
 
-\ An empty clause declares the effect only, so a read costs one load. A definer
-\ whose cell holds an address is TRUSTED: and lays marked storage.
+\ An empty clause declares the effect only, so a read costs one load. A public
+\ definer whose cell holds an address is TRUSTED: and lays marked storage.
 : SCRATCH-VARIABLE ( -- )
    create 1 cells SCRATCH-ALLOT does> ( -- ^a ) ;
 

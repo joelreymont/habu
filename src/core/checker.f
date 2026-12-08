@@ -3088,15 +3088,19 @@ private
 4 constant STORE-WIDTH
 create STORE-TABLE STORE-CAP STORE-WIDTH * cells allot
 variable STORE-N   0 STORE-N !
-\ Each store's saved pointer, null outside a build:
-\ a `create` cell holds no address.
-STORE-CAP PTR-U8-TABLE SAVED-PTRS
+EXPORT POINTER-STORAGE:ADDRESS-SLOTS
+EXPORT POINTER-STORAGE:PERSISTED-ADDRESS-SLOTS
+EXPORT POINTER-STORAGE:PERSISTED-OPTION-SLOTS
+EXPORT POINTER-STORAGE:PTR-TABLE-BASE
+\ Each store's saved pointer: SAVE-STORE writes it, and FRESH-STORE or
+\ RESTORE-STORE reads it after that.
+STORE-CAP ADDRESS-SLOTS SAVED-PTRS
 \ The link columns hold addresses, not DATA offsets: a warm build replays a
 \ later file's store here, relocating a pointer cell and copying an integer as
 \ is.
-STORE-CAP PERSISTED-PTR-U8-TABLE PTR-LINKS
-STORE-CAP PERSISTED-PTR-U8-TABLE CAP-LINKS
-STORE-CAP PERSISTED-PTR-U8-TABLE COUNT-LINKS
+STORE-CAP PERSISTED-ADDRESS-SLOTS PTR-LINKS
+STORE-CAP PERSISTED-ADDRESS-SLOTS CAP-LINKS
+STORE-CAP PERSISTED-OPTION-SLOTS COUNT-LINKS
 
 
 : STORE-CELL ( n n -- ^n )
@@ -3107,7 +3111,7 @@ STORE-CAP PERSISTED-PTR-U8-TABLE COUNT-LINKS
 : STORE.PTR ( n -- ^^u8 ) cells PTR-LINKS + 0 ptr-field ;
 : STORE.CAP ( n -- ^^u8 ) cells CAP-LINKS + 0 ptr-field ;
 : STORE.BYTES ( n -- ^n ) 0 STORE-CELL ;
-: STORE.COUNT ( n -- ^^u8 ) cells COUNT-LINKS + 0 ptr-field ;
+: STORE.COUNT ( n -- ^nullable<u8> ) COUNT-LINKS ;
 : STORE.PREFIX ( n -- ^n ) 1 STORE-CELL ;
 : STORE.SAVED-CAP ( n -- ^n ) 2 STORE-CELL ;
 : STORE.SAVED-COUNT ( n -- ^n ) 3 STORE-CELL ;
@@ -3123,11 +3127,10 @@ STORE-CAP PERSISTED-PTR-U8-TABLE COUNT-LINKS
    pv BYTE-VIEW st STORE.PTR !
    capv BYTE-VIEW st STORE.CAP !
    bytes st STORE.BYTES !
-   NULL-PTR st STORE.COUNT !
+   NULLABLE:NONE st STORE.COUNT !
    0 st STORE.PREFIX !
    0 st STORE.SAVED-CAP !
    0 st STORE.SAVED-COUNT !
-   NULL-PTR st STORE.SAVED-PTR !
    st 1 + STORE-N !
    st ;
 
@@ -3136,19 +3139,18 @@ STORE-CAP PERSISTED-PTR-U8-TABLE COUNT-LINKS
 : STORE+ ( ^^a ^n n ^n -- )
    {: countv:^ :}
    ENTRY+ {: st:n :}
-   countv BYTE-VIEW st STORE.COUNT !
+   countv BYTE-VIEW NULLABLE:SOME st STORE.COUNT !
    countv @ st STORE.PREFIX ! ;
 
 
-\ A table has no count and no prefix: its count field holds the null link.
+\ A table has no count and no prefix: its count field holds none.
 : TABLE+ ( ^^a ^n n -- ) ENTRY+ drop ;
-: COUNTED? ( n -- bool ) STORE.COUNT @ NULL-PTR <> ;
 
 64 constant CELL-ENTRY-CAP
 2 constant CELL-ENTRY-WIDTH
 create CELL-TABLE CELL-ENTRY-CAP CELL-ENTRY-WIDTH * cells allot
 variable CELL-ENTRY-N   0 CELL-ENTRY-N !
-CELL-ENTRY-CAP PERSISTED-PTR-U8-TABLE CELL-LINKS
+CELL-ENTRY-CAP PERSISTED-ADDRESS-SLOTS CELL-LINKS
 
 
 : CELL-ENTRY ( n n -- ^n )
@@ -9575,7 +9577,7 @@ variable SIG-LEVEL         \ the level TERM-DEPTH gives the type SIG-TYPE reads,
 
 \ A signature's fresh names, by index: each spelling's address and length.
 SCRATCH{
-PTR-U8-TABLE-VARIABLE FAM-A-P
+PTR-TABLE-BASE FAM-A-P
 PTR-VARIABLE FAM-U-P
 variable FAM-CAP
 variable FAM-N
@@ -12964,7 +12966,10 @@ EXPORT POINTER-STORAGE:DATA-CELL
    {: st:n :}
    st PTR-CELL @ st STORE.SAVED-PTR !
    st STORE.CAP @ CELL-VIEW @ st STORE.SAVED-CAP !
-   st COUNTED? IF st STORE.COUNT @ CELL-VIEW @ st STORE.SAVED-COUNT ! THEN ;
+   st STORE.COUNT @ MATCH nullable
+      none OF ENDOF
+      some OF CELL-VIEW @ st STORE.SAVED-COUNT ! ENDOF
+   ;MATCH ;
 
 
 : FRESH-STORE ( n -- )
@@ -12973,7 +12978,10 @@ EXPORT POINTER-STORAGE:DATA-CELL
    st st STORE.PREFIX @ STORE-BYTES CELL + 1- CELL / {: n:n :}
    st STORE.SAVED-PTR @ dst n ARENA-CELLS-COPY
    dst st PTR-CELL !
-   st COUNTED? IF st STORE.PREFIX @ st STORE.COUNT @ CELL-VIEW ! THEN ;
+   st STORE.COUNT @ MATCH nullable
+      none OF ENDOF
+      some OF st STORE.PREFIX @ swap CELL-VIEW ! ENDOF
+   ;MATCH ;
 
 
 \ A store that grew in the build has its own pointer and capacity by now.
@@ -12986,8 +12994,10 @@ EXPORT POINTER-STORAGE:DATA-CELL
    {: st:n :}
    st STORE.SAVED-PTR @ st PTR-CELL !
    st STORE.SAVED-CAP @ st STORE.CAP @ CELL-VIEW !
-   st COUNTED? IF st STORE.SAVED-COUNT @ st STORE.COUNT @ CELL-VIEW ! THEN
-   NULL-PTR st STORE.SAVED-PTR !
+   st STORE.COUNT @ MATCH nullable
+      none OF ENDOF
+      some OF st STORE.SAVED-COUNT @ swap CELL-VIEW ! ENDOF
+   ;MATCH
    0 st STORE.SAVED-CAP !
    0 st STORE.SAVED-COUNT ! ;
 
