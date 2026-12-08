@@ -66,8 +66,8 @@ private
    wid r BAD-WID ;
 
 
-TYPED-VARIABLE MAP-TEXT ^VEC:vector<u8>
-TYPED-VARIABLE MAP-PATH ^VEC:vector<u8>
+TYPED-VARIABLE MAP-TEXT nullable<VEC:vector<u8>>
+TYPED-VARIABLE MAP-PATH nullable<VEC:vector<u8>>
 DYNAMIC-BUFFER MAP-START n           \ row k's code offset, -1 for none
 DYNAMIC-BUFFER MAP-BYTES n           \ its length
 DYNAMIC-BUFFER MAP-FILE n            \ build row k's BUILT file, -1 for one the build's body made
@@ -185,7 +185,7 @@ variable REGION-N
    loop ;
 
 
-: MAP+ ( str -- ) MAP-TEXT @ VEC:APPEND ;
+: MAP+ ( str -- ) MAP-TEXT BYTES@ VEC:APPEND ;
 : MAP-NL ( -- ) S\" \n" MAP+ ;
 
 : MAP-INT+ ( n -- )
@@ -235,7 +235,7 @@ variable REGION-N
 : FILE-PATH$ ( n -- str )
    {: file:n :}
    file 0 < if s" " exit then
-   LOAD-PATHS @ BYTES$ STR:DATA  file BUILT-PATHS @ + {: at:^ :}
+   LOAD-PATHS BYTES@ BYTES$ STR:DATA  file BUILT-PATHS @ + {: at:^ :}
    at 8 +  at LE:U64@ >str ;
 
 
@@ -348,11 +348,11 @@ variable REGION-N
    {: path:str image:str end:n :}
    MAP-TEXT BYTES-NEW  MAP-PATH BYTES-NEW
    MAP-FILL MAP-SORT MAP-ALIASES
-   S\" habu-names 1\nimage " MAP+  image MAP-TEXT @ SHA256:HEX+  MAP-NL
+   S\" habu-names 1\nimage " MAP+  image MAP-TEXT BYTES@ SHA256:HEX+  MAP-NL
    s" columns rec named start len wid name kind origin source" MAP+  MAP-NL
    0 MAP-REC !  end CODE-ROWS  end REGION-ROWS  PACKAGE-ROWS
-   path MAP-PATH @ VEC:APPEND  s" .map" MAP-PATH @ VEC:APPEND
-   MAP-PATH @ BYTES$ [: MAP-TEXT @ BYTES$ FS:WRITE-ALL ;] FS:REPLACE-CACHED ;
+   path MAP-PATH BYTES@ VEC:APPEND  s" .map" MAP-PATH BYTES@ VEC:APPEND
+   MAP-PATH BYTES@ BYTES$ [: MAP-TEXT BYTES@ BYTES$ FS:WRITE-ALL ;] FS:REPLACE-CACHED ;
 
 : MAP-RELEASE ( -- )
    MAP-TEXT BYTES-DELETE  MAP-PATH BYTES-DELETE

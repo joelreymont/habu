@@ -113,9 +113,8 @@ variable N-HOSTS
 \ CHECK passes only an object as hb wrote it, and BAD stops one whose layout
 \ this hb does not read, so the readers index it unchecked.
 
-TYPED-VARIABLE KOBJ-CELL ^VEC:vector<u8> SCRATCH-ONLY
-PTR-VARIABLE PARSED                  \ the bytes NEXT parses: READ's object, or the specs STATE-PRIMS states
-variable PARSED-U                    \ their length
+TYPED-VARIABLE KOBJ-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
+TYPED-VARIABLE PARSED str SCRATCH-ONLY  \ the bytes NEXT parses: READ's object, or the specs STATE-PRIMS states
 variable AT                          \ NEXT's offset in them
 variable CODE-AT
 variable CODE-U
@@ -158,10 +157,10 @@ variable PATH-U
    s" link: this hb does not read the kernel object's layout: build its tree with a stage (docs/bootstrap.md)" EXIT-STATUS:DATAERR die ;
 
 : KOBJ-VEC ( -- ^VEC:vector<u8> )
-   KOBJ-CELL @ NULL-PTR = if
-      HEAP:ALLOCATOR 0 [type] u8 VEC:NEW KOBJ-CELL !
-   then
-   KOBJ-CELL @ ;
+   KOBJ-CELL @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME KOBJ-CELL ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The address of the object's byte n; KOBJ-VEC's COUNT is its length, 0
 \ before READ.
@@ -169,29 +168,30 @@ variable PATH-U
 
 : KOBJ@ ( n -- n ) 0 KOBJ swap + LE:U64@ ;
 
-: PARSED-BASE ( -- ^u8 ) PARSED @ ;
+: PARSED-BASE ( -- ^u8 ) PARSED @ STR:DATA ;
+: PARSED-U@ ( -- n ) PARSED @ STR:LEN ;
 
 : NEXT ( -- n )
-   AT @ 8 + PARSED-U @ > if BAD then
+   AT @ 8 + PARSED-U@ > if BAD then
    PARSED-BASE AT @ + LE:U64@  8 AT +! ;
 
 : SKIP ( n -- )
    {: u:n :}
-   u 0<  u PARSED-U @ > or if BAD then
+   u 0<  u PARSED-U@ > or if BAD then
    u 7 + -8 and AT +!
-   AT @ PARSED-U @ > if BAD then ;
+   AT @ PARSED-U@ > if BAD then ;
 
 \ A section of entries of n cells each: its first entry's offset and its count.
 : TABLE ( n -- n n )
    {: each:n :}
    NEXT {: count:n :}
-   count 0<  count PARSED-U @ > or if BAD then
+   count 0<  count PARSED-U@ > or if BAD then
    AT @  count each * 8 * SKIP  count ;
 
 \ Each primitive's offset: three cells, then its name.
 : PRIM-TABLE ( -- )
    NEXT {: count:n :}
-   count 0<  count PARSED-U @ > or if BAD then
+   count 0<  count PARSED-U@ > or if BAD then
    count PRIMS-N !
    count 1 max PRIM-AT-RESERVE
    count 0 ?do  AT @ i PRIM-AT !  24 SKIP  NEXT SKIP  loop ;
@@ -199,7 +199,7 @@ variable PATH-U
 \ Each symbol: its name, then its value.
 : SYMBOLS ( -- )
    NEXT {: count:n :}
-   count 0<  count PARSED-U @ > or if BAD then
+   count 0<  count PARSED-U@ > or if BAD then
    AT @ SYMS-AT !  count SYMS-N !
    count 0 ?do  NEXT SKIP  8 SKIP  loop ;
 
@@ -230,7 +230,7 @@ variable PATH-U
    IMPORTS PE-U ! PE-AT !
    NEXT {: specsu:n :}
    AT @ SPECS-AT !  specsu SPECS-U !  specsu SKIP
-   AT @ PARSED-U @ <> if BAD then ;
+   AT @ PARSED-U@ <> if BAD then ;
 
 : CHECK ( -- )
    KOBJ-VEC VEC:COUNT 40 < if PATH PATH-U @ >str s" checksum" DAMAGED then
@@ -307,7 +307,7 @@ variable PATH-U
    AT @ 8 + {: pkg-at:n :}
    NAME-NEXT {: pkg:str :}
    NEXT {: atoms:n :}
-   atoms 0<  atoms PARSED-U @ > or if BAD then
+   atoms 0<  atoms PARSED-U@ > or if BAD then
    kind PRIM-SPEC:K-PKG-PRIVATE = {: owned:bool :}
    owned if
       OWNED-COUNT @ 4 * {: o:n :}
@@ -427,7 +427,7 @@ public
       s" link: the kernel object is missing" EXIT-STATUS:NOINPUT die
    then
    CHECK
-   0 KOBJ PARSED !  KOBJ-VEC VEC:COUNT PARSED-U !
+   KOBJ-VEC VEC:BYTES PARSED !
    SECTIONS
    s" DATA-START" SYM {: theirs:n :}
    theirs DATA-START > if
@@ -445,12 +445,12 @@ public
 \ keep. OWNED-PKG$ and OWNED-NAME$ read the bytes, so the caller keeps them until it has read those.
 : STATE-PRIMS ( str -- )
    {: s:str :}
-   s STR:DATA PARSED !  s STR:LEN PARSED-U !  0 AT !
+   s PARSED !  0 AT !
    NEXT {: count:n :}
-   count 0<  count PARSED-U @ > or if BAD then
+   count 0<  count PARSED-U@ > or if BAD then
    0 OWNED-COUNT !
    count 0 ?do STATE-SPEC loop
-   AT @ PARSED-U @ <> if BAD then
+   AT @ PARSED-U@ <> if BAD then
    PRIMS-END ;
 
 : HOST-KERNEL? ( n -- bool )

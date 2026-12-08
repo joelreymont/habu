@@ -92,7 +92,7 @@ variable LIST-OFF                    \ the list's byte offset in the image's dat
 DYNAMIC-BUFFER STR-AT n              \ the build's string bodies, ascending
 DYNAMIC-BUFFER STR-KEPT n            \ 1 once body k is kept
 variable STR-N
-\ LAY-DATA's segments, in build order: build start from NULL-PTR, length,
+\ LAY-DATA's segments, in build order: build start address, length,
 \ image offset, and 1 when the build holds a nonzero byte there.
 4 constant SEG-CELLS
 DYNAMIC-BUFFER SEGS n
@@ -142,7 +142,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 \ piece's alignment bytes.
 : UNIT-OF ( n -- n )
    {: v:n :}
-   v BASE @ - {: off:n :}
+   v BASE@ - {: off:n :}
    off 0<  off SPACE-SIZE @ >= or if -1 exit then
    v OPEN-DP @ < if HEADER-UNIT exit then
    v PIECE-OF {: file:n :}
@@ -270,7 +270,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    count 0 ?do
       entries i cells + @ ENTRY-OFF {: off:n :}
       off i CELL-OFF !
-      off BASE @ + UNIT-OF  i CELL-UNIT !
+      off BASE@ + UNIT-OF  i CELL-UNIT !
       0 i CELL-READ !
    loop
    count BY-OFF-RESERVE
@@ -365,7 +365,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    r NSHADOW:ENTRY@ 0<> if -1 exit then
    r NSHADOW:EMISSION@ EM-DATA {: a:n :}
    a 0< if -1 exit then
-   a BASE @ - {: off:n :}
+   a BASE@ - {: off:n :}
    CELLS-N @ 0 ?do i CELL-OFF @ off = if i unloop exit then loop
    -1 ;
 
@@ -407,21 +407,21 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 
 
 \ The build's DP, where the space's data ends.
-: SPACE-END ( -- n ) SPACE-DATA STR:LEN BASE @ + ;
+: SPACE-END ( -- n ) SPACE-DATA STR:LEN BASE@ + ;
 
 : SEG ( n n -- ^n ) swap SEG-CELLS * + SEGS ;
 
 \ After the last store into the space before a walk of its runs.
 : TAKE-RUNS ( -- )
-   SPACE-RUNS @ {: v:^ :}
+   SPACE-RUNS RUNS@ {: v:^ :}
    v 0 VEC:RESIZE
-   0 SPACE-BYTES  SPACE-END BASE @ -  v OS-MEMORY:TOUCHED+
+   0 SPACE-BYTES  SPACE-END BASE@ -  v OS-MEMORY:TOUCHED+
    0 RUN-I ! ;
 
 \ Run k's part of the offsets [from, to).
 : CLIP ( n n n -- n n )
    {: k:n from:n to:n :}
-   SPACE-RUNS @ k RUN@ {: a:n b:n :}
+   SPACE-RUNS RUNS@ k RUN@ {: a:n b:n :}
    a from max  b to min ;
 
 \ The len bytes at build address start as the next segment, laid later.
@@ -431,7 +431,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    SEG-N @ {: s:n :}
    s 1 + SEG-CELLS * SEGS-RESERVE
    start s 0 SEG !  len s 1 SEG !  0 s 2 SEG !
-   start len  SPACE-RUNS @ RUN-I BASE @  ZEROS? if 0 else 1 then  s 3 SEG !
+   start len  SPACE-RUNS RUNS@ RUN-I BASE@  ZEROS? if 0 else 1 then  s 3 SEG !
    1 SEG-N +! ;
 
 \ BUILT-EXTS extent b, laid when live.
@@ -540,7 +540,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : LAY-SEG ( n -- )
    {: s:n :}
    LAID-END @ {: at:n :}
-   s 0 SEG @ BASE @ -  at -  CELL 1- and  at + {: img:n :}
+   s 0 SEG @ BASE@ -  at -  CELL 1- and  at + {: img:n :}
    img s 2 SEG !
    img s 1 SEG @ + LAID-END !
    s REACH-CK ;
@@ -554,7 +554,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 \ the segments again.
 : LAY-REGIONS ( n -- )
    {: slide:n :}
-   OPEN-DP @ BASE @ - REGION-UP  slide +  dup STORED-START !  LAID-END !
+   OPEN-DP @ BASE@ - REGION-UP  slide +  dup STORED-START !  LAID-END !
    1 LAY-REGION
    LAID-END @ STORED-END !
    LAID-END @ REGION-UP LAID-END !
@@ -614,10 +614,10 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    {: v:n :}
    v SEG-OF {: s:n :}
    s 0 >= if s 2 SEG @  v +  s 0 SEG @ - exit then
-   v OPEN-DP @ < if v BASE @ - exit then
+   v OPEN-DP @ < if v BASE@ - exit then
    SPACE-END {: end:n :}
    v end = if LAID-END @ exit then
-   v end > if v BASE @ - exit then
+   v end > if v BASE@ - exit then
    s" E-LINK-DATA-POINTER" REJECTION:OPEN
    s" the data address " REJECTION:EMIT-STR  v REJECTION:EMIT-N
    s"  lies in no data the program keeps" REJECTION:EMIT-STR
@@ -630,7 +630,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 \ engine's from the space's start.
 : DATA-OFFSET ( n -- n )
    {: v:n :}
-   v BASE @ - {: off:n :}
+   v BASE@ - {: off:n :}
    off 0<  off SPACE-SIZE @ >=  or if
       s" E-LINK-DATA-POINTER" REJECTION:OPEN
       s" the data address " REJECTION:EMIT-STR  v REJECTION:EMIT-N
@@ -644,7 +644,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    v LAID-OFFSET ;
 
 \ Address entry n's cell's offset in the image, and the entry with that offset.
-: IMAGE-OFF ( n -- n ) ENTRY-OFF BASE @ + DATA-OFFSET ;
+: IMAGE-OFF ( n -- n ) ENTRY-OFF BASE@ + DATA-OFFSET ;
 : IMAGE-ENTRY ( n -- n )
    dup RELOC:XTCELL-OFF-MASK invert and  swap IMAGE-OFF or ;
 
@@ -696,7 +696,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : COPY-BYTES-AT ( n n n -- )
    {: from:n at:n u:n :}
    from u + {: to:n :}
-   SPACE-RUNS @ {: v:^ :}
+   SPACE-RUNS RUNS@ {: v:^ :}
    v RUNS-N  v RUN-I from RUN-PAST ?do
       v i RUN@ drop to >= if unloop exit then
       from at  i from to CLIP  COPY-PART
@@ -707,8 +707,8 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 
 \ The header and each segment.
 : COPY-LAID ( -- )
-   0 0  OPEN-DP @ BASE @ -  COPY-BYTES-AT
-   SEG-N @ 0 ?do  i 0 SEG @ BASE @ -  i 2 SEG @  i 1 SEG @  COPY-BYTES-AT  loop ;
+   0 0  OPEN-DP @ BASE@ -  COPY-BYTES-AT
+   SEG-N @ 0 ?do  i 0 SEG @ BASE@ -  i 2 SEG @  i 1 SEG @  COPY-BYTES-AT  loop ;
 
 \ A fresh COPY-CELLS reads zero.
 : FILL-COPY ( -- )
@@ -728,7 +728,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
    STR-N @ 0 ?do
       i STR-AT @ {: b:n :}
       b CELL - {: at:n :}
-      at BASE @ -  {: from:n :}
+      at BASE@ -  {: from:n :}
       from 0 >=  at OPEN-DP @ <  and  i STR-KEPT @ 0=  and if
          from  from CELL + b BODY-U +  ZERO-COPY
       then

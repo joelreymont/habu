@@ -139,36 +139,18 @@ global
    dup XREF-NAME-A swap XREF-NAME-LEN >str ;
 ;package
 
-PTR-VARIABLE XREF-A
-variable XREF-U
-PTR-VARIABLE XREF-SN
-variable XREF-SU
-PTR-VARIABLE XREF-FN
-variable XREF-FU
+TYPED-VARIABLE XREF-A str SCRATCH-ONLY
+TYPED-VARIABLE XREF-SN str SCRATCH-ONLY
+TYPED-VARIABLE XREF-FN str SCRATCH-ONLY
 variable XREF-IDX
 variable XREF-NV
 
-: XREF-A@ ( -- ^u8 )
-   XREF-A @ ;
-
 : XREF-SN@ ( -- ^u8 )
-   XREF-SN @ ;
-
-: XREF-FN@ ( -- ^u8 )
-   XREF-FN @ ;
-
-: XREF-A! ( ^u8 -- )
-   XREF-A ! ;
-
-: XREF-SN! ( ^u8 -- )
-   XREF-SN ! ;
-
-: XREF-FN! ( ^u8 -- )
-   XREF-FN ! ;
+   XREF-SN @ STR:DATA ;
 
 : XREF-MATCH? ( ^n str -- bool )
-   dup STR:LEN XREF-U ! STR:DATA XREF-A!
-   XREF-NAME$ XREF-A@ XREF-U @ >str STR:=CI ;
+   XREF-A !
+   XREF-NAME$ XREF-A @ STR:=CI ;
 
 package PKG-AUTH
 private
@@ -257,11 +239,11 @@ INSTALL
       s wid CHECKER-RESOLVE:WL-PROBE exit
    then
    s wid COMPILE-READS:NAME+
-   s STR:LEN XREF-FU !  s STR:DATA XREF-FN!
+   s XREF-FN !
    ndict@ 1-
    begin dup 0 >= while
       dup XREF-REC XREF-WORDLIST wid = if
-         dup XREF-REC XREF-FN@ XREF-FU @ >str XREF-MATCH? if
+         dup XREF-REC XREF-FN @ XREF-MATCH? if
             XREF-REC NULLABLE:SOME exit
          then
       then
@@ -273,11 +255,11 @@ INSTALL
 \ built-ins' wordlist (kernel-x64.f FIND-HELPER, does the same).
 : XREF-FIND-WL-INDEX ( str n -- n ) {: s:str wid:n :}
    s wid COMPILE-READS:NAME+
-   s STR:LEN XREF-FU !  s STR:DATA XREF-FN!
+   s XREF-FN !
    ndict@ 1-
    begin dup 0 >= while
       dup XREF-REC XREF-WORDLIST wid = if
-         dup XREF-REC XREF-FN@ XREF-FU @ >str XREF-MATCH? if exit then
+         dup XREF-REC XREF-FN @ XREF-MATCH? if exit then
       then
       1-
    repeat drop
@@ -287,9 +269,9 @@ INSTALL
 variable XREF-QI
 
 : XREF-QUAL-INDEX ( str -- n )
-   dup STR:LEN XREF-SU ! STR:DATA XREF-SN!
+   XREF-SN !
    -1 XREF-QI !
-   0 begin dup XREF-SU @ < while
+   0 begin dup XREF-SN @ STR:LEN < while
       XREF-SN@ over ZBYTE@ $3A = if
          dup 0= if drop -1 exit then
          XREF-QI @ 0 >= if drop -2 exit then
@@ -298,16 +280,16 @@ variable XREF-QI
       1+
    repeat drop
    XREF-QI @ dup 0 < if exit then
-   dup XREF-SU @ 1- = if drop -1 exit then ;
+   dup XREF-SN @ STR:LEN 1- = if drop -1 exit then ;
 
 \ The tail after XREF-FIND-QUALIFIED's qualifier, in the public wordlist of the
 \ package record given.
 : XREF-FIND-TAIL ( ^n -- nullable<n> )
    XREF-PKG-PUBLIC {: qwid:n :}
-   XREF-SN@ XREF-IDX @ 1 + ZPTR+  XREF-SU @ XREF-IDX @ - 1- >str  qwid  XREF-FIND-WL ;
+   XREF-SN@ XREF-IDX @ 1 + ZPTR+  XREF-SN @ STR:LEN XREF-IDX @ - 1- >str  qwid  XREF-FIND-WL ;
 
 : XREF-FIND-QUALIFIED ( str n -- nullable<n> )
-   XREF-IDX ! dup STR:LEN XREF-SU ! STR:DATA XREF-SN!
+   XREF-IDX ! XREF-SN !
    XREF-SN@ XREF-IDX @ >str BOOT:NAMESPACE-WL XREF-FIND-WL MATCH nullable
       none OF NULLABLE:NONE ENDOF
       some OF XREF-FIND-TAIL ENDOF
@@ -316,8 +298,8 @@ variable XREF-QI
 : XREF-FIND ( str -- nullable<n> )
    XREF-QUAL-INDEX
    dup -2 = if drop NULLABLE:NONE exit then
-   dup 0 >= if XREF-SN@ XREF-SU @ >str swap XREF-FIND-QUALIFIED exit then
-   drop XREF-SN@ XREF-SU @ >str BOOT:GLOBAL-WL
+   dup 0 >= if XREF-SN @ swap XREF-FIND-QUALIFIED exit then
+   drop XREF-SN @ BOOT:GLOBAL-WL
    XREF-FIND-WL ;
 names: XREF-FIND
 
@@ -519,11 +501,11 @@ seal-package
 
 : XREF-RETIRE-WL ( str n -- ) {: s:str wid:n :}
    s wid COMPILE-READS:NAME+
-   s STR:LEN XREF-FU !  s STR:DATA XREF-FN!
+   s XREF-FN !
    ndict@ 1-
    begin dup 0 >= while
       dup XREF-REC XREF-WORDLIST wid = if
-         dup XREF-REC XREF-FN@ XREF-FU @ >str XREF-MATCH? if
+         dup XREF-REC XREF-FN @ XREF-MATCH? if
             dup XREF-REC XREF:RETIRE
          then
       then
@@ -624,10 +606,10 @@ public
    s UNDEFINE-FIND  s XREF-REQUIRE-UNDEFINE ;
 
 : UNDEFINE-NAME ( str -- )
-   dup STR:LEN XREF-SU ! STR:DATA XREF-SN!
-   XREF-SN@ XREF-SU @ >str XREF-UNDEFINE-GUARD
-   XREF-SN@ XREF-SU @ >str UNDEFINE-INDEX XREF-IDX !
-   XREF-SN@ XREF-SU @ >str CHECKER-UNDEFINE   \ guarded checker mutation completes before retirement
+   XREF-SN !
+   XREF-SN @ XREF-UNDEFINE-GUARD
+   XREF-SN @ UNDEFINE-INDEX XREF-IDX !
+   XREF-SN @ CHECKER-UNDEFINE   \ guarded checker mutation completes before retirement
    XREF-IDX @ XREF-RETIRE-INDEX ;
 ;package
 
@@ -736,8 +718,8 @@ public
    XREF-NAME$ type ;
 
 : XREF-N. ( str n -- )
-   XREF-NV ! dup STR:LEN XREF-FU ! STR:DATA XREF-FN!
-   XREF-FN@ XREF-FU @ >str type
+   XREF-NV ! XREF-FN !
+   XREF-FN @ type
    XREF-SP emit
    XREF-NV @ . ;
 

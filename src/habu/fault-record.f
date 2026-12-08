@@ -23,29 +23,38 @@ private
 \ A file link zeroes scratch cells after each piece, so the texts are made when
 \ first needed and released by the emitter that lays them. They live in an arena:
 \ a cross-build runs this file on its host, and the heap here is the target's.
-TYPED-VARIABLE TEXTS ^ARENA:arena SCRATCH-ONLY
-TYPED-VARIABLE PROSE-TEXT ^VEC:vector<u8> SCRATCH-ONLY
-TYPED-VARIABLE JSON-TEXT ^VEC:vector<u8> SCRATCH-ONLY
-TYPED-VARIABLE GUARD-TEXT ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE TEXTS nullable<ARENA:arena> SCRATCH-ONLY
+TYPED-VARIABLE PROSE-TEXT nullable<VEC:vector<u8>> SCRATCH-ONLY
+TYPED-VARIABLE JSON-TEXT nullable<VEC:vector<u8>> SCRATCH-ONLY
+TYPED-VARIABLE GUARD-TEXT nullable<VEC:vector<u8>> SCRATCH-ONLY
+: TEXT-ARENA ( -- ^ARENA:arena )
+   TEXTS @ MATCH nullable
+      none OF ARENA:NEW dup NULLABLE:SOME TEXTS ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 : NEW-TEXT ( -- ^VEC:vector<u8> )
-   TEXTS @ NULL-PTR = if ARENA:NEW TEXTS ! then
-   TEXTS @ ARENA:ALLOCATOR 0 [type] u8 VEC:NEW ;
-: PROSE ( -- ^VEC:vector<u8> )
-   PROSE-TEXT @ NULL-PTR = if NEW-TEXT PROSE-TEXT ! then
-   PROSE-TEXT @ ;
-: JSON ( -- ^VEC:vector<u8> )
-   JSON-TEXT @ NULL-PTR = if NEW-TEXT JSON-TEXT ! then
-   JSON-TEXT @ ;
-: GUARD ( -- ^VEC:vector<u8> )
-   GUARD-TEXT @ NULL-PTR = if NEW-TEXT GUARD-TEXT ! then
-   GUARD-TEXT @ ;
+   TEXT-ARENA ARENA:ALLOCATOR 0 [type] u8 VEC:NEW ;
+\ The text in cell c, made when c holds none.
+: CELL-TEXT ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF NEW-TEXT dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+: PROSE ( -- ^VEC:vector<u8> ) PROSE-TEXT CELL-TEXT ;
+: JSON ( -- ^VEC:vector<u8> ) JSON-TEXT CELL-TEXT ;
+: GUARD ( -- ^VEC:vector<u8> ) GUARD-TEXT CELL-TEXT ;
 public
 \ The text an emitter lays next, then empties.
 : FAULT-PROSE$ ( -- str ) PROSE VEC:BYTES ;
 : FAULT-JSON$ ( -- str ) JSON VEC:BYTES ;
 : FAULT-EMPTY ( -- )
-   TEXTS @ ARENA:RELEASE  NULL-PTR TEXTS !
-   NULL-PTR PROSE-TEXT !  NULL-PTR JSON-TEXT !  NULL-PTR GUARD-TEXT ! ;
+   TEXTS @ MATCH nullable
+      none OF ENDOF
+      some OF ARENA:RELEASE ENDOF
+   ;MATCH
+   NULLABLE:NONE TEXTS !  NULLABLE:NONE PROSE-TEXT !
+   NULLABLE:NONE JSON-TEXT !  NULLABLE:NONE GUARD-TEXT ! ;
 private
 \ An open record carries its open part: its message, or a note.
 1 constant PART-MESSAGE

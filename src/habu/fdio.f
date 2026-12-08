@@ -10,17 +10,11 @@ package FDIO
 variable WR                \ bytes the last write accepted
 variable OFF               \ bytes handed over so far
 variable FD
-\ The span's address is a pointer, so its cell is declared storage rather than a
-\ plain cell.
-PTR-VARIABLE A
-variable U
+TYPED-VARIABLE TEXT str SCRATCH-ONLY
 
-: A@ ( -- ^u8 ) A @ ;
-: A! ( ^u8 -- ) A ! ;
-
-: LEFT ( -- n ) U @ OFF @ - ;
-: DST ( -- ^u8 ) A@ OFF @ + ;
-: MORE? ( -- bool ) OFF @ U @ < ;
+: LEFT ( -- n ) TEXT @ STR:LEN OFF @ - ;
+: DST ( -- ^u8 ) TEXT @ STR:DATA OFF @ + ;
+: MORE? ( -- bool ) OFF @ TEXT @ STR:LEN < ;
 
 : STEP ( -- )
    FD @ DST LEFT >str write WR !
@@ -30,8 +24,7 @@ variable U
 public
 
 : WALL ( n str -- )
-   dup STR:LEN U !
-   STR:DATA A!
+   TEXT !
    FD !
    0 OFF !
    begin MORE? while STEP repeat ;

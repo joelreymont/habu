@@ -123,13 +123,12 @@ variable REWIND-NDICT-CELL
 \ specifies: SPEC-CHECK checks each body, and ENGINE-PRIMS:COMPLETE rejects a
 \ specified row that no body answered.
 defer BODY ( -- )
-PTR-VARIABLE ROW-A
-variable ROW-U
-: ROW$ ( -- str ) ROW-A @ ROW-U @ >str ;
+TYPED-VARIABLE ROW-NAME str SCRATCH-ONLY
+: ROW$ ( -- str ) ROW-NAME @ ;
 
 : ARGS ( str [ -- ] -- )
    is BODY  {: name:str :}
-   name STR:DATA ROW-A !  name STR:LEN ROW-U !
+   name ROW-NAME !
    ROW$ ENGINE-PRIMS:SPEC-CHECK ;
 
 \ The record spans [first, last): the body and the ret after it.

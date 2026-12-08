@@ -82,7 +82,6 @@ EXPORT SOURCE-EVENT:EVENT-SPELLED@
 EXPORT SOURCE-EVENT:EVENT-TOK@
 EXPORT XREF:REVIVE-BELOW
 EXPORT XREF:RETIRE-IF-TASKS
-EXPORT XREF:XREF-REC-ADDR
 EXPORT XREF:XREF-PKG-PRIVATE
 
 TYPED-VARIABLE ENGINE? bool          \ the mode is "engine"
@@ -96,7 +95,7 @@ TYPED-VARIABLE TARGET RTARGET:resolved-target   \ the target the build's program
 \ opens stands.
 TYPED-VARIABLE EVEN-ARCH CTARGET:arch
 TYPED-VARIABLE ODD-ARCH CTARGET:arch
-variable BASE                        \ the space's address, its distance from NULL-PTR
+TYPED-VARIABLE BASE nullable<u8> SCRATCH-ONLY   \ the space's first byte, once MAP maps it
 variable SPACE-SIZE                  \ the space's size; MAP maps ROUTED-BYTES more below BASE
 variable FIRST-REC                   \ ndict@ at the open: records from here are the space's
 variable OPEN-DP                     \ here's distance once open; header data is [BASE, OPEN-DP)
@@ -154,15 +153,32 @@ $4000 constant MEM-DECOMMIT
 
 : HOST@ ( n -- n ) HOST @ ;
 : HOST! ( n n -- ) HOST ! ;
-: DATA-N ( -- n ) data-base NULL-PTR - ;
+: DATA-N ( -- n ) data-base PTR>N ;
+
+\ MAP sets BASE before a build reads the space.
+: SPACE-BASE ( -- ^u8 )
+   BASE @ MATCH nullable
+      none OF s" linker.f: the space is read before MAP maps it" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ The space's address, 0 before MAP.
+: BASE@ ( -- n )
+   BASE @ MATCH nullable
+      none OF 0 ENDOF
+      some OF PTR>N ENDOF
+   ;MATCH ;
+
+\ The space's byte at address v.
+: SPACE-ADDR ( n -- ^u8 ) BASE@ - SPACE-BASE + ;
 
 : SPACE-AT ( n -- ^n )
    {: off:n :}
-   NULL-PTR BYTE-VIEW BASE @ + off + CELL-VIEW ;
+   SPACE-BASE off + CELL-VIEW ;
 
 \ The open space's bytes, [BASE, DP).
 : SPACE-DATA ( -- str )
-   NULL-PTR BYTE-VIEW BASE @ +  DP-CELL HOST@ BASE @ - >str ;
+   SPACE-BASE  DP-CELL HOST@ BASE@ - >str ;
 
 : CELL-ENTRIES ( -- ^n n ) SPACE-DATA ADDRESS-CELLS:DATA-SPAN ;
 
@@ -180,7 +196,7 @@ $4000 constant MEM-DECOMMIT
 : UNMAP ( -- )
    ADDRESS-CELLS:INDEX-CELL SPACE-AT ADDRESS-CELLS:INDEX-RELEASE
    RELOC:XTCELL-N-CELL SPACE-AT ADDRESS-CELLS:ENTRIES-RELEASE
-   BASE @ ROUTED-BYTES -  SPACE-SIZE @ ROUTED-BYTES +  RENEW 0= if E-MEM-UNMAP throw then ;
+   BASE@ ROUTED-BYTES -  SPACE-SIZE @ ROUTED-BYTES +  RENEW 0= if E-MEM-UNMAP throw then ;
 
 \ A build for another target than hb's own.
 : CROSS? ( -- bool ) TARGET @ RTARGET:HOST-TARGET RTARGET:SAME? 0= ;
@@ -225,56 +241,55 @@ BUILT-DP 16 + constant BUILT-HEADER
 BUILT-HEADER 8 + constant BUILT-STORES
 KEY-BYTES 16 + constant FILES-ENTRY-BYTES
 KEY-BYTES 8 + constant LOADER-BYTES
-TYPED-VARIABLE LOADERS ^VEC:vector<u8>
-TYPED-VARIABLE LOADS ^VEC:vector<u8>
-TYPED-VARIABLE BUILT ^VEC:vector<u8>
-TYPED-VARIABLE REFS ^VEC:vector<u8>  \ the object's FILES entries
+TYPED-VARIABLE LOADERS nullable<VEC:vector<u8>>
+TYPED-VARIABLE LOADS nullable<VEC:vector<u8>>
+TYPED-VARIABLE BUILT nullable<VEC:vector<u8>>
+TYPED-VARIABLE REFS nullable<VEC:vector<u8>>  \ the object's FILES entries
 \ The object's WORDS entries (WORD-ENTRY+), one per earlier word it uses: its FILES entry k from 1, its sum and count
 \ (REC-IDS) and its time (WORD-TIMES); WORD-RECS holds each entry's record index.
-TYPED-VARIABLE WORD-ENTRIES ^VEC:vector<u8>
-TYPED-VARIABLE WORD-RECS ^VEC:vector<u8>
+TYPED-VARIABLE WORD-ENTRIES nullable<VEC:vector<u8>>
+TYPED-VARIABLE WORD-RECS nullable<VEC:vector<u8>>
 \ The object's EXTENTS entries, one per earlier extent a data reference names (USED-EXT+): its FILES
 \ entry k from 1, its kind, sum and count and its time (BUILT-EXTS).
-TYPED-VARIABLE USED-EXTS ^VEC:vector<u8>
+TYPED-VARIABLE USED-EXTS nullable<VEC:vector<u8>>
 40 constant USED-EXT-BYTES
-TYPED-VARIABLE REQUESTS ^VEC:vector<u8> \ the object's REQUESTS entries
-TYPED-VARIABLE PIECES ^VEC:vector<u8> \ the object's PIECES
-TYPED-VARIABLE TIMES ^VEC:vector<u8> \ the object's TIMES: the part's block (TIMES+)
-TYPED-VARIABLE NAMED-ENTRIES ^VEC:vector<u8> \ the BUILT entries the compiling part's source and spelled texts name whole, 8 bytes each
-TYPED-VARIABLE NAMED-RECS ^VEC:vector<u8> \ the records with a time the running scan hit, 8 bytes each, in hit order
-TYPED-VARIABLE SPELLS ^VEC:vector<u8> \ the object's NAMES: SPELL-HIT's sums, each open a 0 then its sum
-TYPED-VARIABLE RAN-RECS ^VEC:vector<u8> \ the records the compiling part ran, 8 bytes each (RAN-RECORD)
-\ Each DYNAMIC-BUFFER word the build compiled or linked, 16 bytes: its record and its buffer's head's distance from
-\ NULL-PTR.
-TYPED-VARIABLE BUFFER-RECS ^VEC:vector<u8>
+TYPED-VARIABLE REQUESTS nullable<VEC:vector<u8>> \ the object's REQUESTS entries
+TYPED-VARIABLE PIECES nullable<VEC:vector<u8>> \ the object's PIECES
+TYPED-VARIABLE TIMES nullable<VEC:vector<u8>> \ the object's TIMES: the part's block (TIMES+)
+TYPED-VARIABLE NAMED-ENTRIES nullable<VEC:vector<u8>> \ the BUILT entries the compiling part's source and spelled texts name whole, 8 bytes each
+TYPED-VARIABLE NAMED-RECS nullable<VEC:vector<u8>> \ the records with a time the running scan hit, 8 bytes each, in hit order
+TYPED-VARIABLE SPELLS nullable<VEC:vector<u8>> \ the object's NAMES: SPELL-HIT's sums, each open a 0 then its sum
+TYPED-VARIABLE RAN-RECS nullable<VEC:vector<u8>> \ the records the compiling part ran, 8 bytes each (RAN-RECORD)
+\ Each DYNAMIC-BUFFER word the build compiled or linked, 16 bytes: its record and its buffer's head's address.
+TYPED-VARIABLE BUFFER-RECS nullable<VEC:vector<u8>>
 \ The object's REACHED: per piece whose data or stores RAN-FILES+ reached, its FILES entry and its stores time, 8 bytes each.
-TYPED-VARIABLE REACHED ^VEC:vector<u8>
-TYPED-VARIABLE PENDING-PATHS ^VEC:vector<u8> \ the paths the checked part's earlier acts provided, each a FIELD+
-TYPED-VARIABLE REQ-PATH ^VEC:vector<u8> \ the path a linked request spells
+TYPED-VARIABLE REACHED nullable<VEC:vector<u8>>
+TYPED-VARIABLE PENDING-PATHS nullable<VEC:vector<u8>> \ the paths the checked part's earlier acts provided, each a FIELD+
+TYPED-VARIABLE REQ-PATH nullable<VEC:vector<u8>> \ the path a linked request spells
 PATH-CAP BUFFER: UNDER-PATH          \ RESOLVE-UNDER's answer under another root
 variable UNDER-PATH-N
-TYPED-VARIABLE ENTRY-ROOT ^VEC:vector<u8> \ the root current as the part started (MARKS)
-TYPED-VARIABLE EXIT-ROOT ^VEC:vector<u8> \ the root current as the part ended
-TYPED-VARIABLE PART-READS ^VEC:vector<u8> \ the reads the part's compile made (READS-KEEP)
-TYPED-VARIABLE PART-TEXTS ^VEC:vector<u8> \ the texts the part's compile spelled and the names it looked up (READS-KEEP)
+TYPED-VARIABLE ENTRY-ROOT nullable<VEC:vector<u8>> \ the root current as the part started (MARKS)
+TYPED-VARIABLE EXIT-ROOT nullable<VEC:vector<u8>> \ the root current as the part ended
+TYPED-VARIABLE PART-READS nullable<VEC:vector<u8>> \ the reads the part's compile made (READS-KEEP)
+TYPED-VARIABLE PART-TEXTS nullable<VEC:vector<u8>> \ the texts the part's compile spelled and the names it looked up (READS-KEEP)
 \ Per record of another file the part's compile called (READS-KEEP), its index and the part's held requires before its
 \ first call, 8 bytes each.
-TYPED-VARIABLE CALL-RECS ^VEC:vector<u8>
-TYPED-VARIABLE CALLS ^VEC:vector<u8> \ the object's CALLS (CALLS-LAY)
-TYPED-VARIABLE OBJECT ^VEC:vector<u8> \ the object WRITE-OBJECT lays or READ-OBJECT reads
-TYPED-VARIABLE PRIOR ^VEC:vector<u8> \ the compiling file's object as the last build left it
+TYPED-VARIABLE CALL-RECS nullable<VEC:vector<u8>>
+TYPED-VARIABLE CALLS nullable<VEC:vector<u8>> \ the object's CALLS (CALLS-LAY)
+TYPED-VARIABLE OBJECT nullable<VEC:vector<u8>> \ the object WRITE-OBJECT lays or READ-OBJECT reads
+TYPED-VARIABLE PRIOR nullable<VEC:vector<u8>> \ the compiling file's object as the last build left it
 \ What the build's one open of the object at READ-PATH found: found holds it in OBJECT with memory keys, missing none.
 ENUM last-read unread found missing ;ENUM
 TYPED-VARIABLE LAST-READ last-read
-TYPED-VARIABLE READ-PATH ^VEC:vector<u8> \ the object path READ-OBJECT read, empty for none
-TYPED-VARIABLE OBJ-GROUP ^VEC:vector<u8> \ the objects the build stages, published when it ends
+TYPED-VARIABLE READ-PATH nullable<VEC:vector<u8>> \ the object path READ-OBJECT read, empty for none
+TYPED-VARIABLE OBJ-GROUP nullable<VEC:vector<u8>> \ the objects the build stages, published when it ends
 variable OBJ-OWNER \ the data base of the thread that runs the build
-TYPED-VARIABLE CODE-COPY ^VEC:vector<u8> \ an emission's bytes as the link fills and places them
-TYPED-VARIABLE LATE ^VEC:vector<u8>  \ the file's late private wordlists
-TYPED-VARIABLE LOAD-PATHS ^VEC:vector<u8> \ each load's key, then its path below its root as a FIELD+
-TYPED-VARIABLE KEY-PATHS ^VEC:vector<u8> \ each loaded or named file's path once, a FIELD+; a key's first cell is its offset
-TYPED-VARIABLE OBJ-PATHS ^VEC:vector<u8> \ the object's PATHS as WRITE-OBJECT lays it
-TYPED-VARIABLE OBJ-NAME ^VEC:vector<u8> \ an object's name below BUILD-OUT:OBJ$'s directory
+TYPED-VARIABLE CODE-COPY nullable<VEC:vector<u8>> \ an emission's bytes as the link fills and places them
+TYPED-VARIABLE LATE nullable<VEC:vector<u8>>  \ the file's late private wordlists
+TYPED-VARIABLE LOAD-PATHS nullable<VEC:vector<u8>> \ each load's key, then its path below its root as a FIELD+
+TYPED-VARIABLE KEY-PATHS nullable<VEC:vector<u8>> \ each loaded or named file's path once, a FIELD+; a key's first cell is its offset
+TYPED-VARIABLE OBJ-PATHS nullable<VEC:vector<u8>> \ the object's PATHS as WRITE-OBJECT lays it
+TYPED-VARIABLE OBJ-NAME nullable<VEC:vector<u8>> \ an object's name below BUILD-OUT:OBJ$'s directory
 \ INPUTS: a record per part the build linked or compiled and per loader event made while no load was open other than the
 \ request that starts a load, which is that load's first part's (TOP-EV), in the order they ran, each number 8 bytes and
 \ each path a FIELD+, each record its kind first. A part's (INPUT-PART): its canonical source path; its stamp
@@ -284,7 +299,7 @@ TYPED-VARIABLE OBJ-NAME ^VEC:vector<u8> \ an object's name below BUILD-OUT:OBJ$'
 \ kind, -1 for none, spelled and loaded paths. An UNLINKABLE part's record keeps its source path; its size is -1, its
 \ roots and reads empty, its requests -1 and its acts none. An event's (EV-INPUT): the root current as it was made, its
 \ spelled path and the canonical path it found.
-TYPED-VARIABLE INPUTS ^VEC:vector<u8>
+TYPED-VARIABLE INPUTS nullable<VEC:vector<u8>>
 0 constant INPUT-PART
 1 constant INPUT-SKIP                \ a require the registry held
 2 constant INPUT-PROVIDE
@@ -314,25 +329,25 @@ variable OWNED-TEXT-N
 \ As the file's compile starts (COPY-BELOW): the pages holding BELOW at their offsets from BASE, the records [FIRST-REC - 1,
 \ FILE-REC) and NSHADOW:PATCHES. Only COPY-RANGE takes the space's written pages, so each page it skips already matches.
 DYNAMIC-BUFFER OLD-SPACE u8
-TYPED-VARIABLE OLD-RECS ^VEC:vector<u8>
+TYPED-VARIABLE OLD-RECS nullable<VEC:vector<u8>>
 variable OLD-PATCHES
-DYNAMIC-BUFFER STORED n              \ the stores' cells as distances from NULL-PTR (FIND-STORES)
+DYNAMIC-BUFFER STORED n              \ the stores' cells' addresses (FIND-STORES)
 variable STORED-N
 DYNAMIC-BUFFER DIFF-RECS n           \ ascending OLD-REC indexes whose copy differs from the record (DIFF-RECS!)
 variable DIFF-RECS-N
-\ The running piece's anchors (ANCHOR+), 3 cells each: the address as a distance from NULL-PTR, its
+\ The running piece's anchors (ANCHOR+), 3 cells each: the address, its
 \ rank at one address (1 a record, 2 a string), the record's index or the string's body.
 DYNAMIC-BUFFER ANCHORS n
 variable ANCHORS-N
 DYNAMIC-BUFFER ORDER n               \ EXTENTS!'s sorts: anchor numbers, then string extents
-\ The running piece's extents in address order (EXTENTS!, OWN-IDS!), EXT-CELLS cells: start from NULL-PTR, kind, sum,
+\ The running piece's extents in address order (EXTENTS!, OWN-IDS!), EXT-CELLS cells: start address, kind, sum,
 \ count; PIECES span, TOP-FILE (EXTENT+); EXT-ENTRIES slot, count (GROUP-ENTRIES); bytes; time (TIMES+); anchor's record or -1.
 12 constant EXT-CELLS
 DYNAMIC-BUFFER EXTS n
 variable EXTS-N
 \ Touched runs as from/to pairs, refilled by each reader: the running piece's from FILE-DP (DATA+), or a
 \ range's written pages from BASE (RANGE-RUNS); and the first one ZEROS? has not passed in DATA+.
-TYPED-VARIABLE TOUCHED ^VEC:vector<n>
+TYPED-VARIABLE TOUCHED nullable<VEC:vector<n>>
 variable TOUCHED-AT
 DYNAMIC-BUFFER PICKED n              \ the piece's cell entries in the space's order, each then its extent (GROUP-ENTRIES)
 DYNAMIC-BUFFER EXT-ENTRIES n            \ the same entries grouped by extent
@@ -374,7 +389,7 @@ DYNAMIC-BUFFER REF-OF n
 \ to REC-BUILT-N are written.
 DYNAMIC-BUFFER REC-BUILT n
 variable REC-BUILT-N
-\ The build table (BUILT+), per built part's extent: BUILT entry, kind, sum, count, start from NULL-PTR, length, time;
+\ The build table (BUILT+), per built part's extent: BUILT entry, kind, sum, count, start address, length, time;
 \ a part's extents in address order, then its laid texts (TEXT-EXTS+). ENTRY-EXTS: entry r's first at 2r, count at 2r + 1.
 7 constant BUILT-EXT-CELLS
 DYNAMIC-BUFFER BUILT-EXTS n
@@ -389,9 +404,9 @@ DYNAMIC-BUFFER RETIRED n             \ the piece's retired records (RETIRED!): i
 variable RETIRED-N                   \ its records
 DYNAMIC-BUFFER COPY-CELLS n          \ the image copy WRITE patches (link-copy.f), zero-padded cells
 \ The space's touched host pages up to its DP, from and to offset pairs from BASE, ascending.
-TYPED-VARIABLE SPACE-RUNS ^VEC:vector<n> SCRATCH-ONLY
+TYPED-VARIABLE SPACE-RUNS nullable<VEC:vector<n>> SCRATCH-ONLY
 \ The copy's touched host pages as cell runs, pairs [from, to) of cell indices, ascending.
-TYPED-VARIABLE COPY-RUNS ^VEC:vector<n> SCRATCH-ONLY
+TYPED-VARIABLE COPY-RUNS nullable<VEC:vector<n>> SCRATCH-ONLY
 DYNAMIC-BUFFER CARRIER u8            \ an ELF image's carrier's bytes (link-data.f)
 variable CARRIER-N
 DYNAMIC-BUFFER LISTED n              \ the DATA list's offsets, sorted before WRITE lays them (link-data.f)
@@ -424,7 +439,7 @@ DYNAMIC-BUFFER EM-EDGES n            \ the same by emission number
 DYNAMIC-BUFFER ENTRY-EDGES n           \ the same by BUILT entry, for its STORES values
 DYNAMIC-BUFFER EXT-EDGES n           \ the same by build-table entry, for its cell entries
 
-\ ndict@, CHECK:HELD-FACTS, NSHADOW:RECORDS, NSHADOW:EMISSIONS, here's distance from NULL-PTR, WIDN-CELL,
+\ ndict@, CHECK:HELD-FACTS, NSHADOW:RECORDS, NSHADOW:EMISSIONS, here's address, WIDN-CELL,
 \ the loader's SOURCE-EVENT:COUNT, INTERPRETER:RUN-COUNT and INTERPRETER:DECL-COUNT as a file's load or its piece after
 \ a request starts (MARKS).
 variable FILE-REC
@@ -435,8 +450,7 @@ variable FILE-VRECS                  \ CHECK:VREC-N as the running piece starts
 variable FILE-SHADOW
 variable FILE-EM
 variable FILE-DP
-variable FILE-SRC                    \ the compiling file's source, its distance from NULL-PTR (LOAD)
-variable FILE-SRC-U                  \ its length in bytes
+TYPED-VARIABLE FILE-SRC str SCRATCH-ONLY   \ the compiling file's source (LOAD)
 variable FILE-PART                   \ the part compiling or linking, from 0
 variable FILE-OFF                    \ the offset in the source the compiling or linking part starts at
 variable FILE-WID                    \ the first wordlist id the file's compile can mint
@@ -548,10 +562,44 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    cap 2 * 0 ?do 0 i RUN-SUMS ! loop
    cap RUN-CAP !  0 RUN-N ! ;
 
-: BYTES-NEW ( ^^VEC:vector<u8> -- ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW swap ! ;
+: BYTES-NEW ( ^nullable<VEC:vector<u8>> -- )
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW NULLABLE:SOME swap ! ;
 
-\ The cell holds NULL-PTR after, so a second delete does nothing.
-: BYTES-DELETE ( ^^VEC:vector<u8> -- ) {: c:^ :} c @ VEC:DELETE  NULL-PTR c ! ;
+\ The vector cell c holds, made when it holds none.
+: BYTES@ ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: RUNS-NEW ( ^nullable<VEC:vector<n>> -- )
+   HEAP:ALLOCATOR 0 [type] n VEC:NEW NULLABLE:SOME swap ! ;
+
+\ The runs cell c holds, made when it holds none.
+: RUNS@ ( ^nullable<VEC:vector<n>> -- ^VEC:vector<n> )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] n VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ The cell holds none after, so a second delete does nothing.
+: BYTES-DELETE ( ^nullable<VEC:vector<u8>> -- )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
+
+: RUNS-DELETE ( ^nullable<VEC:vector<n>> -- )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
 
 : DISPOSE-OBJECTS ( -- )
    WORD-SPANS-RELEASE  EM-SPANS-RELEASE  WORD-TIMES-RELEASE  LISTED-BY-RELEASE  USED-BY-RELEASE  REC-IDS-RELEASE  PLACES-RELEASE  OLD-PLACES-RELEASE  REF-OF-RELEASE  REC-BUILT-RELEASE  TIMES BYTES-DELETE
@@ -569,8 +617,7 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    SPELLS BYTES-DELETE  NAMED-RECS BYTES-DELETE  NAMED-ENTRIES BYTES-DELETE  PIECES BYTES-DELETE  REQUESTS BYTES-DELETE  WORD-RECS BYTES-DELETE  WORD-ENTRIES BYTES-DELETE  USED-EXTS BYTES-DELETE  REFS BYTES-DELETE
    BUILT BYTES-DELETE  LOADS BYTES-DELETE  LOADERS BYTES-DELETE  RUN-SUMS-RELEASE  HIT-STAMPS-RELEASE  HITS-RELEASE  OPENED-RELEASE
    OLD-NAMES-RELEASE  NAMES-RELEASE  OWNED-RELEASE  OWNED-TEXT-RELEASE
-   TOUCHED @ VEC:DELETE  NULL-PTR TOUCHED !
-   SPACE-RUNS @ VEC:DELETE  NULL-PTR SPACE-RUNS !  COPY-RUNS @ VEC:DELETE  NULL-PTR COPY-RUNS ! ;
+   TOUCHED RUNS-DELETE  SPACE-RUNS RUNS-DELETE  COPY-RUNS RUNS-DELETE ;
 
 : INIT-BUFFERS ( -- )
    LOADERS BYTES-NEW
@@ -608,9 +655,9 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
    OBJ-PATHS BYTES-NEW
    OBJ-NAME BYTES-NEW
    OLD-RECS BYTES-NEW
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW TOUCHED !
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW SPACE-RUNS !
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW COPY-RUNS !
+   TOUCHED RUNS-NEW
+   SPACE-RUNS RUNS-NEW
+   COPY-RUNS RUNS-NEW
    0 HSTORES-N !  0 STORERS-N !  0 STORED-N !  0 ALIASES-N !  0 GRANTS-N !
    0 EDGES-N !  0 BUILT-EXTS-N !
    1024 NAMES-CLEAR  1024 RUN-CLEAR  FIRST-REC @ INDEXED !  0 IDENTIFIED !  0 OWN-SERIAL !  FIRST-REC @ REC-BUILT-N !
@@ -626,12 +673,12 @@ variable RUN-AT                      \ the offset in SPELLS of the running run's
 
 \ OBJECT's bytes, which every field read of OBJECT reads: READ-OBJECT, WRITE-OBJECT and PRIOR-READ,
 \ the only words that move them, take them again (OBJ-TAKE) before they return, as RD-OPEN does.
-PTR-VARIABLE OBJ-BASE
+TYPED-VARIABLE OBJ-BYTES str SCRATCH-ONLY
 
 \ Answers OBJECT's length.
-: OBJ-TAKE ( -- n ) OBJECT @ BYTES$ dup STR:DATA OBJ-BASE !  STR:LEN ;
+: OBJ-TAKE ( -- n ) OBJECT BYTES@ BYTES$ dup OBJ-BYTES !  STR:LEN ;
 
-: OBJ-PTR ( n -- ^u8 ) OBJ-BASE @ swap + ;
+: OBJ-PTR ( n -- ^u8 ) OBJ-BYTES @ STR:DATA swap + ;
 
 \ n as eight bytes, low byte first.
 : U64+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :}
@@ -658,25 +705,25 @@ PTR-VARIABLE OBJ-BASE
 \ The path the key at the address names (KEY-PATHS).
 : CANON$ ( ^u8 -- str )
    LE:U64@ {: at:n :}
-   KEY-PATHS @ BYTES$ STR:DATA {: a:^ :}
+   KEY-PATHS BYTES@ BYTES$ STR:DATA {: a:^ :}
    a at + 8 +  a at + LE:U64@ >str ;
 
 \ The key of the file whose compile or link is running, empty for the build's body.
 : LOADER$ ( -- str )
-   LOADERS @ BYTES$ {: a:str :}
+   LOADERS BYTES@ BYTES$ {: a:str :}
    a STR:LEN 0= if a exit then
    a STR:DATA a STR:LEN LOADER-BYTES - +  KEY-BYTES >str ;
 
 \ The running file is being linked, so a file it requests links too.
 : LINKING? ( -- bool )
-   LOADERS @ BYTES$ {: a:str :}
+   LOADERS BYTES@ BYTES$ {: a:str :}
    a STR:LEN 0= if false exit then
    a STR:DATA a STR:LEN 8 - + LE:U64@ 1 = ;
 
 \ The build's earlier loads of the path at the offset in KEY-PATHS (LOADS).
 : SEEN ( n -- n )
    {: at:n :}
-   LOADS @ BYTES$ {: entries:str :}
+   LOADS BYTES@ BYTES$ {: entries:str :}
    0  entries STR:LEN 8 / 0 ?do
       entries STR:DATA i 8 * + LE:U64@ at = if 1 + then
    loop ;
@@ -685,22 +732,22 @@ PTR-VARIABLE OBJ-BASE
 \ offset goes onto LOADS.
 : KEY! ( str -- )
    {: path:str :}
-   path KEY-PATHS @ PATH-IN {: at:n :}
+   path KEY-PATHS BYTES@ PATH-IN {: at:n :}
    at FILE-KEY LE:U64!
    at SEEN FILE-KEY 8 + LE:U64!
-   at LOADS @ U64+ ;
+   at LOADS BYTES@ U64+ ;
 
 \ FILE-KEY onto the stack, true for a link.
 : PUSH-KEY ( bool -- )
    {: link:bool :}
-   FILE-KEY KEY-BYTES >str LOADERS @ VEC:APPEND
-   link if 1 else 0 then LOADERS @ U64+ ;
+   FILE-KEY KEY-BYTES >str LOADERS BYTES@ VEC:APPEND
+   link if 1 else 0 then LOADERS BYTES@ U64+ ;
 
 \ The stack's top back into FILE-KEY, and off the stack.
 : POP-KEY ( -- )
    LOADER$ {: top:str :}
    top STR:DATA FILE-KEY top STR:LEN BYTE-COPY
-   LOADERS @  LOADERS @ VEC:COUNT LOADER-BYTES -  VEC:RESIZE ;
+   LOADERS BYTES@  LOADERS BYTES@ VEC:COUNT LOADER-BYTES -  VEC:RESIZE ;
 
 : PATH! ( str -- )
    {: path:str :}
@@ -711,12 +758,12 @@ PTR-VARIABLE OBJ-BASE
 \ program's map names the file.
 : PATH+ ( str str -- )
    SOURCE-ROOT:RELATIVE {: rel:str :}
-   FILE-KEY KEY-BYTES >str LOAD-PATHS @ VEC:APPEND
-   rel LOAD-PATHS @ FIELD+ ;
+   FILE-KEY KEY-BYTES >str LOAD-PATHS BYTES@ VEC:APPEND
+   rel LOAD-PATHS BYTES@ FIELD+ ;
 
 \ The offset in LOAD-PATHS of FILE-KEY's path; a piece's BUILT entry follows its file's load.
 : KEY-PATH ( -- n )
-   LOAD-PATHS @ BYTES$ {: a:str :}
+   LOAD-PATHS BYTES@ BYTES$ {: a:str :}
    0 begin dup a STR:LEN < while
       a STR:DATA over + KEY-BYTES >str  FILE-KEY KEY-BYTES >str  STR:= if KEY-BYTES + exit then
       KEY-BYTES +  a STR:DATA over + LE:U64@ +  8 +
@@ -735,24 +782,24 @@ PTR-VARIABLE OBJ-BASE
 \ The object of FILE-KEY's part FILE-PART. A source named a.f.2 or a.f+1 shares the name of a.f's second load or
 \ second part: each fails the other's object at HEADER-CK's key and compiles.
 : OBJECT$ ( -- str )
-   OBJ-NAME @ 0 VEC:RESIZE
-   TARGET @ RTARGET:PROFILE$ OBJ-NAME @ VEC:APPEND  s" /" OBJ-NAME @ VEC:APPEND
-   BASIS-HEX 64 >str OBJ-NAME @ VEC:APPEND
+   OBJ-NAME BYTES@ 0 VEC:RESIZE
+   TARGET @ RTARGET:PROFILE$ OBJ-NAME BYTES@ VEC:APPEND  s" /" OBJ-NAME BYTES@ VEC:APPEND
+   BASIS-HEX 64 >str OBJ-NAME BYTES@ VEC:APPEND
    \ The modes share the objects of the shared start's parts (STARTED?); a later part follows its build's own loads, so
    \ the mode names it too: an engine build and a REPL build are both mode engine and still share it.
    STARTED? @ if
-      s" /" OBJ-NAME @ VEC:APPEND
-      ENGINE? @ if s" engine" else KERNEL? @ if s" kernel" else s" app" then then OBJ-NAME @ VEC:APPEND
+      s" /" OBJ-NAME BYTES@ VEC:APPEND
+      ENGINE? @ if s" engine" else KERNEL? @ if s" kernel" else s" app" then then OBJ-NAME BYTES@ VEC:APPEND
    then
    FILE-KEY CANON$ PATH-ROOT-NAME {: root:str rest:str :}
-   root STR:LEN 0 > if  s" /" OBJ-NAME @ VEC:APPEND  root OBJ-NAME @ VEC:APPEND  then
-   rest OBJ-NAME @ VEC:APPEND
+   root STR:LEN 0 > if  s" /" OBJ-NAME BYTES@ VEC:APPEND  root OBJ-NAME BYTES@ VEC:APPEND  then
+   rest OBJ-NAME BYTES@ VEC:APPEND
    FILE-KEY 8 + LE:U64@ {: n:n :}
-   n 0 > if  s" ." OBJ-NAME @ VEC:APPEND  n 1 + FMT:INT$ OBJ-NAME @ VEC:APPEND  then
+   n 0 > if  s" ." OBJ-NAME BYTES@ VEC:APPEND  n 1 + FMT:INT$ OBJ-NAME BYTES@ VEC:APPEND  then
    FILE-PART @ {: k:n :}
-   k 0 > if  s" +" OBJ-NAME @ VEC:APPEND  k FMT:INT$ OBJ-NAME @ VEC:APPEND  then
-   s" .hfo" OBJ-NAME @ VEC:APPEND
-   OBJ-NAME @ BYTES$ BUILD-OUT:OBJ$ ;
+   k 0 > if  s" +" OBJ-NAME BYTES@ VEC:APPEND  k FMT:INT$ OBJ-NAME BYTES@ VEC:APPEND  then
+   s" .hfo" OBJ-NAME BYTES@ VEC:APPEND
+   OBJ-NAME BYTES@ BYTES$ BUILD-OUT:OBJ$ ;
 
 \ The object path's directory made, so the object can be written there.
 : OBJECT-DIR ( str -- )
@@ -764,11 +811,11 @@ PTR-VARIABLE OBJ-BASE
 \ ---- the records ---------------------------------------------------------------
 \ No address reaches PIECES, so larger earlier files leave its bytes alone (test/file-objects.f).
 
-: BUILT-N ( -- n ) BUILT @ BYTES$ STR:LEN BUILT-BYTES / ;
+: BUILT-N ( -- n ) BUILT BYTES@ BYTES$ STR:LEN BUILT-BYTES / ;
 
 : BUILT-AT ( n -- ^u8 )
    {: entry:n :}
-   BUILT @ BYTES$ STR:DATA entry BUILT-BYTES * + ;
+   BUILT BYTES@ BYTES$ STR:DATA entry BUILT-BYTES * + ;
 
 : HOLDS? ( n n -- bool )
    {: idx:n entry:n :}
@@ -804,7 +851,7 @@ PTR-VARIABLE OBJ-BASE
    entry 1 + 2 * REF-OF-RESERVE
    entry 2 * REF-OF @ OBJECT-SERIAL @ = if  entry 2 * 1 + REF-OF @ 1 -  exit then
    entry BUILT-AT {: at:^ :}
-   REFS @ BYTES$ {: refs:str :}
+   REFS BYTES@ BYTES$ {: refs:str :}
    refs STR:LEN FILES-ENTRY-BYTES / {: n:n :}
    n 0 ?do
       refs STR:DATA i FILES-ENTRY-BYTES * +  KEY-BYTES 8 + >str  at KEY-BYTES 8 + >str  STR:= if i unloop exit then
@@ -816,7 +863,7 @@ PTR-VARIABLE OBJ-BASE
 : REF-FILE ( n bool -- n )
    {: entry:n whole:bool :}
    entry BUILT-AT {: at:^ :}
-   REFS @ BYTES$ {: refs:str :}
+   REFS BYTES@ BYTES$ {: refs:str :}
    refs STR:LEN FILES-ENTRY-BYTES / {: n:n :}
    entry FIND-REF {: i:n :}
    OBJECT-SERIAL @ entry 2 * REF-OF !  i 1 + entry 2 * 1 + REF-OF !
@@ -827,8 +874,8 @@ PTR-VARIABLE OBJ-BASE
       then
       i 1 + TOPPED exit
    then
-   at FILES-ENTRY-BYTES >str REFS @ VEC:APPEND
-   whole 0= if  0  REFS @ BYTES$ STR:DATA  n FILES-ENTRY-BYTES * +  BUILT-TIME +  LE:U64!  then
+   at FILES-ENTRY-BYTES >str REFS BYTES@ VEC:APPEND
+   whole 0= if  0  REFS BYTES@ BYTES$ STR:DATA  n FILES-ENTRY-BYTES * +  BUILT-TIME +  LE:U64!  then
    n 1 + TOPPED ;
 
 \ Record r's time in WORD-TIMES, 0 for none.
@@ -849,8 +896,8 @@ PTR-VARIABLE OBJ-BASE
    idx LISTED-BY @ OBJECT-SERIAL @ = if exit then
    OBJECT-SERIAL @ idx LISTED-BY !
    idx REC-ID {: sum:n count:n :}
-   k WORD-ENTRIES @ U64+  sum WORD-ENTRIES @ U64+  count WORD-ENTRIES @ U64+  idx REC-TIME WORD-ENTRIES @ U64+
-   idx WORD-RECS @ U64+ ;
+   k WORD-ENTRIES BYTES@ U64+  sum WORD-ENTRIES BYTES@ U64+  count WORD-ENTRIES BYTES@ U64+  idx REC-TIME WORD-ENTRIES BYTES@ U64+
+   idx WORD-RECS BYTES@ U64+ ;
 
 \ An earlier record's FILES entry, whole (REF-FILE) for a word with no time for its WORDS entry to
 \ check.
@@ -875,7 +922,7 @@ PTR-VARIABLE OBJ-BASE
 
 : ID-REF+ ( n -- )
    ID-REF {: k:n sum:n count:n :}
-   k PIECES @ U64+  sum PIECES @ U64+  count PIECES @ U64+ ;
+   k PIECES BYTES@ U64+  sum PIECES BYTES@ U64+  count PIECES BYTES@ U64+ ;
 
 \ ---- dependencies by name -------------------------------------------------------
 \ A spelled record with a time gets a WORDS entry; one without names its piece whole, as do the pieces that changed it.
@@ -1116,7 +1163,7 @@ EXPORT BOOT:TYPES-WL
    v -1 < if 1  -2 v -  HITS ! exit then
    v 1 + HIT-STAMPS-RESERVE
    v HIT-STAMPS @ HIT-STAMP @ = if exit then
-   HIT-STAMP @ v HIT-STAMPS !  1 HIT-N +!  v NAMED-RECS @ U64+ ;
+   HIT-STAMP @ v HIT-STAMPS !  1 HIT-N +!  v NAMED-RECS BYTES@ U64+ ;
 
 \ Marks every record NAMES holds the sum for, a private name's only once its package is open.
 : HIT ( n -- )
@@ -1151,23 +1198,23 @@ EXPORT BOOT:TYPES-WL
 \ RUN-SUMS with twice its slots, holding the running run's sums from SPELLS.
 : GROW-RUN ( -- )
    RUN-CAP @ 2 * RUN-CLEAR
-   SPELLS @ BYTES$ {: a:str :}
+   SPELLS BYTES@ BYTES$ {: a:str :}
    a STR:LEN RUN-AT @ - 8 / 0 ?do a STR:DATA RUN-AT @ + i 8 * + LE:U64@ RUN-SUM+ drop loop ;
 
-: RUN! ( -- ) 1 RUN-ID +!  0 RUN-N !  SPELLS @ BYTES$ STR:LEN RUN-AT ! ;
+: RUN! ( -- ) 1 RUN-ID +!  0 RUN-N !  SPELLS BYTES@ BYTES$ STR:LEN RUN-AT ! ;
 
 \ SPELL-TEXT's HIT: SPELLS gains the sum once per run, as a repeat with no open between marks
 \ nothing more. Half RUN-SUMS' slots at most are filled, so a probe always ends.
 : SPELL-HIT ( n -- )
    {: sum:n :}
    RUN-N @ 1 + 2 *  RUN-CAP @ > if GROW-RUN then
-   sum RUN-SUM+ if  sum SPELLS @ U64+  sum HIT  then ;
+   sum RUN-SUM+ if  sum SPELLS BYTES@ U64+  sum HIT  then ;
 
 \ SPELL-TEXT's OPENED+ of a sum OPENED? lacks: SPELLS gains 0, which no NAME-SUM is, then the sum, and a run starts.
 : SPELL-OPEN ( n -- )
    {: sum:n :}
    sum OPENED? if exit then
-   0 SPELLS @ U64+  sum SPELLS @ U64+  sum OPENED+  RUN! ;
+   0 SPELLS BYTES@ U64+  sum SPELLS BYTES@ U64+  sum OPENED+  RUN! ;
 
 \ A byte that ends a spelled name: white space, or ':' and '"', which join a package to its
 \ word and a string's quote to its first word.
@@ -1245,7 +1292,7 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
 \ A scan of the text from an empty SPELLS; SPELL-TEXT after it appends another text's names.
 : SPELLED ( str -- )
    {: src:str :}
-   0 OPENED-N !  SPELLS @ 0 VEC:RESIZE  RUN!
+   0 OPENED-N !  SPELLS BYTES@ 0 VEC:RESIZE  RUN!
    src SPELL-TEXT ;
 
 \ A new scan: no entry marked, nor the build's body, nor a record (HIT-STAMPS).
@@ -1253,7 +1300,7 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    BUILT-N 1 + HITS-RESERVE
    BUILT-N 0 ?do 0 i HITS ! loop
    false BODY-HIT !
-   2 HIT-STAMP +!  0 HIT-N !  NAMED-RECS @ 0 VEC:RESIZE ;
+   2 HIT-STAMP +!  0 HIT-N !  NAMED-RECS BYTES@ 0 VEC:RESIZE ;
 
 \ After KEY!, before LINK-PART: INPUT-STAMP, the active file's stamp (SOURCE-ROOT:ACTIVE-STAMP),
 \ and HITS-CLEAR, NAMES first taking the records the build's body made since the last file.
@@ -1273,8 +1320,8 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
 \ After PART-NAMES' scan, before WRITE-OBJECT: NAMED-ENTRIES from HITS, the pieces the source and its texts name whole, which
 \ a requested file's load overwrites.
 : NAMED! ( -- )
-   NAMED-ENTRIES @ 0 VEC:RESIZE
-   BUILT-N 0 ?do i HITS @ 0<> if i NAMED-ENTRIES @ U64+ then loop ;
+   NAMED-ENTRIES BYTES@ 0 VEC:RESIZE
+   BUILT-N 0 ?do i HITS @ 0<> if i NAMED-ENTRIES BYTES@ U64+ then loop ;
 
 \ A record the source spells: its FILES entry and WORDS entry (WORD-REF), unless the object lists it.
 : NAMED-REC+ ( n -- )
@@ -1306,9 +1353,9 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
 \ After the files PIECES and REQUESTS reference: FILES gains a whole entry for each piece the source
 \ names whole, then each record of NAMED-RECS gains its entries (NAMED-REC+).
 : NAMED+ ( -- )
-   NAMED-ENTRIES @ BYTES$ {: a:str :}
+   NAMED-ENTRIES BYTES@ BYTES$ {: a:str :}
    a STR:LEN 8 / 0 ?do a STR:DATA i 8 * + LE:U64@ true REF-FILE drop loop
-   NAMED-RECS @ BYTES$ {: r:str :}
+   NAMED-RECS BYTES@ BYTES$ {: r:str :}
    r STR:LEN 8 / 0 ?do r STR:DATA i 8 * + LE:U64@ NAMED-REC+ loop ;
 
 
@@ -1323,7 +1370,7 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    idx 1 + RAN-BY-RESERVE
    idx RAN-BY @ OBJECT-SERIAL @ = if exit then
    OBJECT-SERIAL @ idx RAN-BY !
-   idx RAN-RECS @ U64+ ;
+   idx RAN-RECS BYTES@ U64+ ;
 
 
 \ After PIECE+: the records of the words the piece ran onto RAN-RECS, its own among them.
@@ -1341,8 +1388,8 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    b 1 + USED-BY-RESERVE
    b USED-BY @ OBJECT-SERIAL @ = if exit then
    OBJECT-SERIAL @ b USED-BY !
-   k USED-EXTS @ U64+  b 1 BUILT-EXT @ USED-EXTS @ U64+  b 2 BUILT-EXT @ USED-EXTS @ U64+
-   b 3 BUILT-EXT @ USED-EXTS @ U64+  b 6 BUILT-EXT @ USED-EXTS @ U64+ ;
+   k USED-EXTS BYTES@ U64+  b 1 BUILT-EXT @ USED-EXTS BYTES@ U64+  b 2 BUILT-EXT @ USED-EXTS BYTES@ U64+
+   b 3 BUILT-EXT @ USED-EXTS BYTES@ U64+  b 6 BUILT-EXT @ USED-EXTS BYTES@ U64+ ;
 
 \ The FILES entry of the BUILT entry, which holds build-table entry b, asked for by b's EXTENTS entry, or
 \ whole for a laid text, which has no time.
@@ -1456,22 +1503,22 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
 \ The walk from RAN-RECS' records, after NAMED+; REACHED takes each WALKED piece's FILES entry and its stores time
 \ (BUILT-STORES), 0 unless its stores are reached, then -1 when header storers count; REACHED-CK reads it before requests.
 : RAN-FILES+ ( -- )
-   REACHED @ 0 VEC:RESIZE
-   RAN-RECS @ BYTES$ STR:LEN 0= if exit then
+   REACHED BYTES@ 0 VEC:RESIZE
+   RAN-RECS BYTES@ BYTES$ STR:LEN 0= if exit then
    OWN-HEADER? {: own:bool :}
    BUILT-N 1 + WALKED-RESERVE
    BUILT-N 1 + 0 ?do 0 i WALKED ! loop
    1 REACH-STAMP +!  0 REACH-N !  false HEADER-SEEN !
-   RAN-RECS @ BYTES$ STR:LEN 8 / 0 ?do  RAN-RECS @ BYTES$ STR:DATA i 8 * + LE:U64@ 4 * SEE  loop
+   RAN-RECS BYTES@ BYTES$ STR:LEN 8 / 0 ?do  RAN-RECS BYTES@ BYTES$ STR:DATA i 8 * + LE:U64@ 4 * SEE  loop
    0 begin  FOLLOW-REST  own WALK-STORERS 0=  until drop
    BUILT-N 0 ?do
       i WALKED @ {: marks:n :}
       marks 0<> if
-         i false REF-FILE REACHED @ U64+
-         marks 2 and 0<> if  i BUILT-AT BUILT-STORES + LE:U64@  else 0 then  REACHED @ U64+
+         i false REF-FILE REACHED BYTES@ U64+
+         marks 2 and 0<> if  i BUILT-AT BUILT-STORES + LE:U64@  else 0 then  REACHED BYTES@ U64+
       then
    loop
-   own HEADER-SEEN @ or if -1 REACHED @ U64+ then ;
+   own HEADER-SEEN @ or if -1 REACHED BYTES@ U64+ then ;
 
 
 \ One reference onto EDGES as 4 * id + kind: 0 a record by index, 1 an emission by shadow number, 2 an extent by its
@@ -1537,11 +1584,11 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
       BUILT-EXTS-N @ e + DATA-EDGE+
       e 1 EXT @ {: kind:n :}
       kind 3 <> if
-         kind KIND>TAG PIECES @ U64+  0 PIECES @ U64+
-         e 2 EXT @ PIECES @ U64+  e 3 EXT @ PIECES @ U64+  v e 0 EXT @ - PIECES @ U64+ exit
+         kind KIND>TAG PIECES BYTES@ U64+  0 PIECES BYTES@ U64+
+         e 2 EXT @ PIECES BYTES@ U64+  e 3 EXT @ PIECES BYTES@ U64+  v e 0 EXT @ - PIECES BYTES@ U64+ exit
       then
    then
-   7 PIECES @ U64+  0 PIECES @ U64+  v FILE-DP @ - PIECES @ U64+ ;
+   7 PIECES BYTES@ U64+  0 PIECES BYTES@ U64+  v FILE-DP @ - PIECES BYTES@ U64+ ;
 
 \ An address in the BUILT entry's data, and true: the tag of the build-table entry holding it (ENTRY-EXT-OF, KIND>TAG) or the
 \ head's tag 7, then the offset; its FILES entry and edge name that entry. False, writing nothing, if none holds it.
@@ -1553,9 +1600,9 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    v  start b 5 BUILT-EXT @ +  >= if false exit then
    b entry EXT-FILE {: k:n :}
    b DATA-EDGE+
-   kind 3 = if  7 PIECES @ U64+  k PIECES @ U64+  v start - PIECES @ U64+  true exit  then
-   kind KIND>TAG PIECES @ U64+  k PIECES @ U64+
-   b 2 BUILT-EXT @ PIECES @ U64+  b 3 BUILT-EXT @ PIECES @ U64+  v start - PIECES @ U64+  true ;
+   kind 3 = if  7 PIECES BYTES@ U64+  k PIECES BYTES@ U64+  v start - PIECES BYTES@ U64+  true exit  then
+   kind KIND>TAG PIECES BYTES@ U64+  k PIECES BYTES@ U64+
+   b 2 BUILT-EXT @ PIECES BYTES@ U64+  b 3 BUILT-EXT @ PIECES BYTES@ U64+  v start - PIECES BYTES@ U64+  true ;
 
 \ A data address's reference, and true: the running piece's data (OWN-DATA-REF+), an earlier piece's data a BUILT entry
 \ names (ENTRY-DATA-REF+) or the open's header data; else false.
@@ -1564,8 +1611,8 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    v FILE-DP @ >=  v FILE-END @ <  and if  v OWN-DATA-REF+ true exit  then
    v DP-ENTRY {: entry:n hit:bool :}
    hit if  v entry ENTRY-DATA-REF+ exit  then
-   v BASE @ >=  v OPEN-DP @ <  and if
-      true HOLDS-HEADER !  HEADER-EDGE+  4 PIECES @ U64+  v BASE @ - PIECES @ U64+ true exit
+   v BASE@ >=  v OPEN-DP @ <  and if
+      true HOLDS-HEADER !  HEADER-EDGE+  4 PIECES BYTES@ U64+  v BASE@ - PIECES BYTES@ U64+ true exit
    then
    false ;
 
@@ -1592,8 +1639,8 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
 \ neither. The space lies inside hb's DATA, so it is tested first.
 : DATA-VALUE. ( n -- )
    {: v:n :}
-   v BASE @ >=  v BASE @ SPACE-SIZE @ + <  and if
-      s" the build's space +" REJECTION:EMIT-STR  v BASE @ - REJECTION:EMIT-N
+   v BASE@ >=  v BASE@ SPACE-SIZE @ + <  and if
+      s" the build's space +" REJECTION:EMIT-STR  v BASE@ - REJECTION:EMIT-N
       s" , in no record's extent" REJECTION:EMIT-STR exit
    then
    v DATA-N >=  v DATA-N DATA-SIZE + <  and if
@@ -1634,7 +1681,7 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
 \ The token the newest entry for record n in the piece's declaration log holds, empty when none does.
 : DECL$ ( n -- str )
    {: r:n :}
-   NULL-PTR 0 >str  INTERPRETER:DECL-COUNT FILE-DECL @ ?do
+   s" "  INTERPRETER:DECL-COUNT FILE-DECL @ ?do
       i INTERPRETER:DECL@ {: x:n d:str :}
       x r = if drop d then
    loop ;
@@ -1676,7 +1723,7 @@ TYPED-VARIABLE AFTER-PACKAGE bool    \ the last word ended was `package`
    s" LINKER:E-ADDRESS" REJECTION:OPEN
    s" a cell the file keeps holds an address made while the build ran" REJECTION:EMIT-STR
    r 0< if FILE-NOTE else r s" this storage keeps the address" DECL-AT then
-   s" cell" REJECTION:NOTE  s" space +" REJECTION:EMIT-STR  at BASE @ - REJECTION:EMIT-N
+   s" cell" REJECTION:NOTE  s" space +" REJECTION:EMIT-STR  at BASE@ - REJECTION:EMIT-N
    r 0< if
       at OWNER.
    else
@@ -1739,13 +1786,13 @@ EXPORT CHECK:HELD-RETIRED@
 : WORDLIST+ ( n -- )
    {: idx:n :}
    idx MADE-WID {: wid:n :}
-   wid BOOT:GLOBAL-WL = if 0 PIECES @ U64+ exit then
-   wid WL:PRIMITIVES = if 1 PIECES @ U64+ exit then
-   wid BOOT:NAMESPACE-WL = if 2 PIECES @ U64+ exit then
-   wid TYPES-WL = if 5 PIECES @ U64+ exit then
+   wid BOOT:GLOBAL-WL = if 0 PIECES BYTES@ U64+ exit then
+   wid WL:PRIMITIVES = if 1 PIECES BYTES@ U64+ exit then
+   wid BOOT:NAMESPACE-WL = if 2 PIECES BYTES@ U64+ exit then
+   wid TYPES-WL = if 5 PIECES BYTES@ U64+ exit then
    wid WORDLIST-PACKAGE {: pkg:n hit:bool :}
    hit 0=  pkg FIRST-REC @ <  or  pkg idx >=  or if E-COMP-STATE throw then
-   pkg XREF-REC XREF-PKG-PUBLIC wid = if 3 else 4 then PIECES @ U64+
+   pkg XREF-REC XREF-PKG-PUBLIC wid = if 3 else 4 then PIECES BYTES@ U64+
    pkg ID-REF+ ;
 
 variable SHADOW-AT                   \ SHADOW-ENTRY's cursor in the shadow entries
@@ -1801,7 +1848,7 @@ variable SHADOW-AT                   \ SHADOW-ENTRY's cursor in the shadow entri
 \ the value's data reference.
 : STEP-REF+ ( n n -- )
    {: at:n v:n :}
-   0  PIECES @ at VEC:AT  LE:U64!
+   0  PIECES BYTES@ at VEC:AT  LE:U64!
    v DATA-REF+ 0= if E-COMP-STATE throw then ;
 
 \ The record's dispatch cell, a defer's trailer cell, as a data reference, 5 for none; then a
@@ -1810,14 +1857,14 @@ variable SHADOW-AT                   \ SHADOW-ENTRY's cursor in the shadow entri
 : DISPATCH+ ( ^n -- )
    {: rec:^ :}
    rec NDICT:TRAILER-CELL {: cell:n :}
-   cell 0= if 5 PIECES @ U64+ else
+   cell 0= if 5 PIECES BYTES@ U64+ else
       cell DATA-REF+ 0= if E-COMP-STATE throw then
    then
-   rec XREF-FLAGS DNAME-COPY and 0= if  NULL-PTR 0 >str PIECES @ FIELD+ exit  then
+   rec XREF-FLAGS DNAME-COPY and 0= if  s" " PIECES BYTES@ FIELD+ exit  then
    \ The trailer follows the field's 8-byte length.
-   PIECES @ VEC:COUNT 8 + {: base:n :}
+   PIECES BYTES@ VEC:COUNT 8 + {: base:n :}
    rec NDICT:COPY-TRAILER {: t:str :}
-   t PIECES @ FIELD+
+   t PIECES BYTES@ FIELD+
    t [: swap base + swap STEP-REF+ ;] NDICT:EACH-ADDR-STEP ;
 
 EXPORT CHECKER-RESOLVE:REC>INDEX
@@ -1842,14 +1889,14 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    idx XREF-REC {: rec:^ :}
    idx SHADOW-ENTRY {: entry:n :}
    entry idx MADE-WID KIND {: kind:n :}
-   kind PIECES @ U64+
-   rec XREF-NAME$ PIECES @ FIELD+
-   rec XREF-FLAGS  DNAME-LEN-MASK DNAME-EXT or invert and  PIECES @ U64+
+   kind PIECES BYTES@ U64+
+   rec XREF-NAME$ PIECES BYTES@ FIELD+
+   rec XREF-FLAGS  DNAME-LEN-MASK DNAME-EXT or invert and  PIECES BYTES@ U64+
    idx WORDLIST+
    kind KIND-DEF = if rec DISPATCH+  -1 exit then
-   kind KIND-DOES = if entry NSHADOW:ENTRY@ PIECES @ U64+  -1 exit then
+   kind KIND-DOES = if entry NSHADOW:ENTRY@ PIECES BYTES@ U64+  -1 exit then
    kind KIND-PACKAGE = if
-      idx OWN-PRIVATE? if 1 else 0 then PIECES @ U64+  -1 exit
+      idx OWN-PRIVATE? if 1 else 0 then PIECES BYTES@ U64+  -1 exit
    then
    kind KIND-TYPE = if TYPE-SOURCE exit then
    idx SAME-START {: src:n :}
@@ -1878,7 +1925,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 : WORD-RECORD+ ( n -- )
    {: idx:n :}
    idx FILE-REC @ - {: w:n :}
-   PIECES @ BYTES$ STR:LEN {: at:n :}
+   PIECES BYTES@ BYTES$ STR:LEN {: at:n :}
    0 TOP-FILE !
    EDGES-N @ {: start:n :}
    idx RECORD+ {: bound:n :}
@@ -1890,18 +1937,18 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    coded if  entry NSHADOW:EMISSION@ COPY-EDGES+  then
    idx start REC-EDGES!
    at  w 0 WORD-SPAN !
-   PIECES @ BYTES$ STR:LEN at -  w 1 WORD-SPAN !
+   PIECES BYTES@ BYTES$ STR:LEN at -  w 1 WORD-SPAN !
    em  w 2 WORD-SPAN !
    0 w 3 WORD-SPAN !  0 w 4 WORD-SPAN !
    TOP-FILE @  w 5 WORD-SPAN !
    bound  w 7 WORD-SPAN ! ;
 
 \ The late private wordlists in id order, 16 bytes each: the id, then the package.
-: LATE-N ( -- n ) LATE @ BYTES$ STR:LEN 16 / ;
+: LATE-N ( -- n ) LATE BYTES@ BYTES$ STR:LEN 16 / ;
 
 : LATE-AT ( n -- ^u8 )
    {: k:n :}
-   LATE @ BYTES$ STR:DATA k 16 * + ;
+   LATE BYTES@ BYTES$ STR:DATA k 16 * + ;
 
 : LATE-W ( n -- n ) LATE-AT LE:U64@ ;
 : LATE-P ( n -- n ) LATE-AT 8 + LE:U64@ ;
@@ -1920,7 +1967,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    {: w:n p:n :}
    LATE-N {: n:n :}
    0  n 0 ?do i LATE-W w < if 1 + then loop {: k:n :}
-   w LATE @ U64+  p LATE @ U64+
+   w LATE BYTES@ U64+  p LATE BYTES@ U64+
    n k ?do  n k + 1- i - LATE-SHIFT  loop
    w p k LATE! ;
 
@@ -1965,7 +2012,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 
 : LATE+ ( n -- )
    LATE-P {: p:n :}
-   KIND-PRIVATE PIECES @ U64+  p ID-REF+  p NAMED-LATE NAMED-BY! ;
+   KIND-PRIVATE PIECES BYTES@ U64+  p ID-REF+  p NAMED-LATE NAMED-BY! ;
 
 \ Writes into PIECES each late private wordlist from the kth whose id is below
 \ the mark, and answers the next k.
@@ -1992,13 +2039,13 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    {: a:n :}
    a REC-AT {: r:n :}
    r 0 >= if
-      r NSHADOW:RECORD@ REC-EDGE+  0 PIECES @ U64+  r NSHADOW:RECORD@ ID-REF+ true exit
+      r NSHADOW:RECORD@ REC-EDGE+  0 PIECES BYTES@ U64+  r NSHADOW:RECORD@ ID-REF+ true exit
    then
    a NSHADOW:SOURCE-FUNCTION {: qe:n qf:n :}
    qe 0 >= if
-      qe EM-EDGE+  2 PIECES @ U64+  qe EM-OWNER ID-REF+  qf PIECES @ U64+ true exit
+      qe EM-EDGE+  2 PIECES BYTES@ U64+  qe EM-OWNER ID-REF+  qf PIECES BYTES@ U64+ true exit
    then
-   a NATIVE:HOST-KERNEL? if 1 PIECES @ U64+  a rbase - PIECES @ U64+ true exit then
+   a NATIVE:HOST-KERNEL? if 1 PIECES BYTES@ U64+  a rbase - PIECES BYTES@ U64+ true exit then
    false ;
 
 \ Whether a is the entry of one of hb's own words, which every build's process holds where this
@@ -2025,10 +2072,10 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 : SITE-REF+ ( n n -- bool )
    {: e:n v:n :}
    e v OWN-FUNCTION {: f:n :}
-   f 0 >= if  e EM-EDGE+  2 PIECES @ U64+  e EM-OWNER ID-REF+  f PIECES @ U64+ true exit  then
+   f 0 >= if  e EM-EDGE+  2 PIECES BYTES@ U64+  e EM-OWNER ID-REF+  f PIECES BYTES@ U64+ true exit  then
    v CODE-REF+ if true exit then
    v  e HOST-COPY?  HB-CODE? 0= if false exit then
-   1 PIECES @ U64+  v rbase - PIECES @ U64+ true ;
+   1 PIECES BYTES@ U64+  v rbase - PIECES BYTES@ U64+ true ;
 
 
 \ One emission of CODE+, the address values in its bytes cleared.
@@ -2038,45 +2085,45 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    e NSHADOW:BYTES {: src:^ :}
    e NSHADOW:PATCH-SITE@ {: p:n :}
    e NSHADOW:CALL-SITES {: calls:n :}
-   s PIECES @ U64+
-   src s >str PIECES @ VEC:APPEND
-   PIECES @ BYTES$ STR:LEN s - {: off:n :}
+   s PIECES BYTES@ U64+
+   src s >str PIECES BYTES@ VEC:APPEND
+   PIECES BYTES@ BYTES$ STR:LEN s - {: off:n :}
    e NSHADOW:FUNCTIONS {: f:n :}
-   f PIECES @ U64+
-   f 0 ?do e i NSHADOW:FUNCTION-OFFSET@ PIECES @ U64+ loop
-   0  calls 0 ?do e i NSHADOW:PATCH-CALL? 0= if 1 + then loop  PIECES @ U64+
+   f PIECES BYTES@ U64+
+   f 0 ?do e i NSHADOW:FUNCTION-OFFSET@ PIECES BYTES@ U64+ loop
+   0  calls 0 ?do e i NSHADOW:PATCH-CALL? 0= if 1 + then loop  PIECES BYTES@ U64+
    calls 0 ?do
       e i NSHADOW:PATCH-CALL? 0= if
          e i NSHADOW:CALL-KIND@ {: kind:n :}
-         e i NSHADOW:CALL-SITE@ PIECES @ U64+
-         kind NEMIT:TAIL = if 1 else 0 then PIECES @ U64+
+         e i NSHADOW:CALL-SITE@ PIECES BYTES@ U64+
+         kind NEMIT:TAIL = if 1 else 0 then PIECES BYTES@ U64+
          e i NSHADOW:CALL-TARGET@ {: t:n :}
          e t SITE-REF+ 0= if e  e i NSHADOW:CALL-SITE@  t true REJECT-SITE then
       then
    loop
-   e NSHADOW:ADDR-SITES PIECES @ U64+
+   e NSHADOW:ADDR-SITES PIECES BYTES@ U64+
    e NSHADOW:ADDR-SITES 0 ?do
       e i NSHADOW:ADDR-SITE@ {: at:n :}
       e i NSHADOW:ADDR-SITE-KIND@ {: kind:n :}
       e i SITE-VALUE {: v:n :}
-      0  e NSHADOW:ARCH@  PIECES @ BYTES$ STR:DATA off +  s  at  kind  ADDRESS!
-      at PIECES @ U64+
+      0  e NSHADOW:ARCH@  PIECES BYTES@ BYTES$ STR:DATA off +  s  at  kind  ADDRESS!
+      at PIECES BYTES@ U64+
       kind NEMIT:ADDR-CODE = {: code:bool :}
       code if
-         0 PIECES @ U64+  e v SITE-REF+
+         0 PIECES BYTES@ U64+  e v SITE-REF+
       else
-         1 PIECES @ U64+  v DATA-REF+
+         1 PIECES BYTES@ U64+  v DATA-REF+
       then
       0= if e at v code REJECT-SITE then
    loop
-   p PIECES @ U64+
+   p PIECES BYTES@ U64+
    p 0 >= if
       calls 0 > if calls 1 - else -1 then {: k:n :}
       k 0 >= if e k NSHADOW:PATCH-CALL? else false then if
          e k NSHADOW:CALL-TARGET@ {: t:n :}
          e t SITE-REF+ 0= if e p t true REJECT-SITE then
       else
-         5 PIECES @ U64+
+         5 PIECES BYTES@ U64+
       then
    then ;
 
@@ -2085,13 +2132,13 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    {: e:n :}
    e FILE-EM @ - 3 * {: at3:n :}
    at3 3 + EM-SPANS-RESERVE
-   PIECES @ BYTES$ STR:LEN {: at:n :}
+   PIECES BYTES@ BYTES$ STR:LEN {: at:n :}
    0 TOP-FILE !
    EDGES-N @ {: start:n :}
    e EMISSION-CODE+
    e start EM-EDGES!
    at  at3 EM-SPANS !
-   PIECES @ BYTES$ STR:LEN at -  at3 1 + EM-SPANS !
+   PIECES BYTES@ BYTES$ STR:LEN at -  at3 1 + EM-SPANS !
    TOP-FILE @  at3 2 + EM-SPANS ! ;
 
 
@@ -2125,11 +2172,11 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 \ only moved keeps its references' bytes.
 : CODE+ ( -- )
    ENTRIES
-   NSHADOW:EMISSIONS FILE-EM @ - PIECES @ U64+
+   NSHADOW:EMISSIONS FILE-EM @ - PIECES BYTES@ U64+
    NSHADOW:EMISSIONS FILE-EM @ ?do i EM-CODE+ loop ;
 
-\ The distance from NULL-PTR of an entry's cell, when it lies whole in the file's data.
-: ENTRY-AT ( n -- n ) ENTRY-OFF BASE @ + ;
+\ The address of an entry's cell, when it lies whole in the file's data.
+: ENTRY-AT ( n -- n ) ENTRY-OFF BASE@ + ;
 : IN-FILE? ( n -- bool ) ENTRY-AT {: at:n :}  at FILE-DP @ >=  at CELL + FILE-END @ <=  and ;
 
 \ A cell entry's kind: 0 xt, 1 data, 2 scratch.
@@ -2142,12 +2189,12 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 : CELL-REF+ ( n -- )
    {: entry:n :}
    entry CELL-VALUE {: v:n :}
-   entry SCRATCH-ENTRY?  v 0=  or if 5 PIECES @ U64+ exit then
+   entry SCRATCH-ENTRY?  v 0=  or if 5 PIECES BYTES@ U64+ exit then
    entry DATA-ENTRY? {: data:bool :}
    data if v DATA-REF+ else v CODE-REF+ then if exit then
    entry ENTRY-AT v data 0= REJECT-CELL ;
 
-: BODY-U ( n -- n ) CELL - BASE @ - SPACE-AT @ ;
+: BODY-U ( n -- n ) CELL - BASE@ - SPACE-AT @ ;
 
 \ ---- extents ---------------------------------------------------------------------
 \ Extents cut a piece's data at its anchors: kind 1 a record's (REC-ID), 2 a string's (STRING-COUNTS), 3 the head (0 0),
@@ -2187,7 +2234,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    POINTER-STORAGE:DATUM-CELL HOST@
    begin  dup FILE-DP @ >=  over FILE-END @ <  and  while
       dup 4 0 ANCHOR+
-      BASE @ - SPACE-AT @
+      BASE@ - SPACE-AT @
    repeat drop ;
 
 \ Whether anchor j sorts before anchor k: by address, then rank, then record index.
@@ -2275,7 +2322,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
       else rank 4 = if
          at 4 0 d -1 EXT+  d 1 +
       else
-         at 2  NULL-PTR BYTE-VIEW x +  x BODY-U >str  BYTES-SUM  0 -1 EXT+  d
+         at 2  x SPACE-ADDR  x BODY-U >str  BYTES-SUM  0 -1 EXT+  d
       then then
    loop drop
    EXTS-N @ 0 ?do
@@ -2338,7 +2385,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    u 0 ?do p i + c@ 0<> if true unloop exit then loop
    false ;
 
-\ Whether the u bytes at distance at hold no non-zero byte, v's runs being offsets from distance base; at ascends
+\ Whether the u bytes at address at hold no non-zero byte, v's runs being offsets from address base; at ascends
 \ across the calls that share cur.
 : ZEROS? ( n n ^VEC:vector<n> ^n n -- bool )
    {: at:n u:n v:^ cur:^n base:n :}
@@ -2348,15 +2395,15 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
       v i RUN@ {: from:n to:n :}
       from hi >= if true unloop exit then
       from lo max {: a:n :}
-      NULL-PTR BYTE-VIEW base + a +  to hi min a -  NONZERO-BYTE?
+      base SPACE-ADDR a +  to hi min a -  NONZERO-BYTE?
       if false unloop exit then
    loop
    true ;
 
-\ Zeroes extent e's address cells in the u bytes PIECES ends with, laid from distance at.
+\ Zeroes extent e's address cells in the u bytes PIECES ends with, laid from address at.
 : CLEAR-CELLS ( n n n -- )
    {: e:n at:n u:n :}
-   PIECES @ BYTES$ {: buf:str :}
+   PIECES BYTES@ BYTES$ {: buf:str :}
    buf STR:DATA buf STR:LEN + u - {: bytes:^ :}
    e 7 EXT @  e 8 EXT @ {: first:n k:n :}
    k 0 ?do  0  bytes  first i + EXT-ENTRIES @ ENTRY-AT at - +  LE:U64!  loop ;
@@ -2365,30 +2412,30 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 : STORED-LEN ( n n n -- n )
    {: e:n at:n u:n :}
    e 1 EXT @ 2 = if u exit then
-   at u  TOUCHED @ TOUCHED-AT FILE-DP @  ZEROS? if 0 else u then ;
+   at u  TOUCHED RUNS@ TOUCHED-AT FILE-DP @  ZEROS? if 0 else u then ;
 
 \ Extent e onto PIECES (DATA+), its span and the highest FILES entry its entries name into EXTS, and
 \ its entries' references as the EXT-EDGES of its build-table entry to be, BUILT-EXTS-N plus e.
 : EXTENT+ ( n -- )
    {: e:n :}
-   PIECES @ BYTES$ STR:LEN {: from:n :}
+   PIECES BYTES@ BYTES$ STR:LEN {: from:n :}
    e 0 EXT @ {: at:n :}
    e EXT-END at - {: u:n :}
    e at u STORED-LEN {: stored:n :}
-   e 1 EXT @ PIECES @ U64+  e 2 EXT @ PIECES @ U64+  e 3 EXT @ PIECES @ U64+  u PIECES @ U64+
-   stored PIECES @ U64+
-   NULL-PTR BYTE-VIEW at +  stored >str  PIECES @ VEC:APPEND
+   e 1 EXT @ PIECES BYTES@ U64+  e 2 EXT @ PIECES BYTES@ U64+  e 3 EXT @ PIECES BYTES@ U64+  u PIECES BYTES@ U64+
+   stored PIECES BYTES@ U64+
+   at SPACE-ADDR  stored >str  PIECES BYTES@ VEC:APPEND
    stored 0<> if e at u CLEAR-CELLS then
    e 7 EXT @  e 8 EXT @ {: first:n k:n :}
-   k PIECES @ U64+
+   k PIECES BYTES@ U64+
    0 TOP-FILE !
    EDGES-N @ {: start:n :}
    k 0 ?do
       first i + EXT-ENTRIES @ {: entry:n :}
-      entry ENTRY-AT at - PIECES @ U64+  entry ENTRY-KIND PIECES @ U64+  entry CELL-REF+
+      entry ENTRY-AT at - PIECES BYTES@ U64+  entry ENTRY-KIND PIECES BYTES@ U64+  entry CELL-REF+
    loop
    BUILT-EXTS-N @ e +  start EXT-EDGES!
-   from e 4 EXT !  PIECES @ BYTES$ STR:LEN from - e 5 EXT !  TOP-FILE @ e 6 EXT ! ;
+   from e 4 EXT !  PIECES BYTES@ BYTES$ STR:LEN from - e 5 EXT !  TOP-FILE @ e 6 EXT ! ;
 
 \ DATA, STORES and FACTS, after CODE:
 \   D                      the bytes the file's compile laid, FILE-END - FILE-DP
@@ -2416,11 +2463,11 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 \ so an extent that only moved keeps its span's bytes.
 : DATA+ ( -- )
    GROUP-ENTRIES
-   TOUCHED @ 0 VEC:RESIZE  0 TOUCHED-AT !
-   NULL-PTR BYTE-VIEW FILE-DP @ +  FILE-END @ FILE-DP @ -  TOUCHED @ OS-MEMORY:TOUCHED+
-   FILE-END @ FILE-DP @ - PIECES @ U64+
-   EXTS-N @ PIECES @ U64+
-   EXTS-N @ 0 ?do  i 0 EXT @ FILE-DP @ - PIECES @ U64+  loop
+   TOUCHED RUNS@ 0 VEC:RESIZE  0 TOUCHED-AT !
+   FILE-DP @ SPACE-ADDR  FILE-END @ FILE-DP @ -  TOUCHED RUNS@ OS-MEMORY:TOUCHED+
+   FILE-END @ FILE-DP @ - PIECES BYTES@ U64+
+   EXTS-N @ PIECES BYTES@ U64+
+   EXTS-N @ 0 ?do  i 0 EXT @ FILE-DP @ - PIECES BYTES@ U64+  loop
    EXTS-N @ 0 ?do  i EXTENT+  loop ;
 
 \ ---- the stores ----------------------------------------------------------------
@@ -2428,19 +2475,19 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 
 \ The compared cells, as [from, to) offsets from BASE: the header above its address-cell entries,
 \ the open's data and every earlier file's data.
-: BELOW ( -- n n ) RELOC:XTCELL-END  FILE-DP @ BASE @ - ;
+: BELOW ( -- n n ) RELOC:XTCELL-END  FILE-DP @ BASE@ - ;
 
 
-: SPACE-BYTES ( n -- ^u8 ) NULL-PTR BYTE-VIEW BASE @ + swap + ;
+: SPACE-BYTES ( n -- ^u8 ) SPACE-BASE swap + ;
 
 \ The band's cell that marks the header cell at offset off: a routed store wrote the cell's
 \ address there (MAP).
 : MARK-AT ( n -- ^n )
    {: off:n :}
-   NULL-PTR BYTE-VIEW  BASE @ ROUTED-BYTES - off +  + CELL-VIEW ;
+   SPACE-BASE ROUTED-BYTES - off + CELL-VIEW ;
 
 \ The band's last cell: nonzero once a routed store marked a cell.
-: ANY-MARK ( -- ^n ) NULL-PTR BYTE-VIEW  BASE @ CELL -  + CELL-VIEW ;
+: ANY-MARK ( -- ^n ) SPACE-BASE CELL - CELL-VIEW ;
 
 : CLEAR-MARKS ( -- )
    ANY-MARK @ 0= if exit then
@@ -2470,7 +2517,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 : RANGE-RUNS ( n n bool -- ^VEC:vector<n> )
    {: from:n to:n take:bool :}
    from to PAGE-BOUNDS {: lo:n hi:n :}
-   TOUCHED @ {: v:^ :}
+   TOUCHED RUNS@ {: v:^ :}
    v 0 VEC:RESIZE
    lo SPACE-BYTES  hi lo -  v
    take if OS-MEMORY:TAKE-WRITTEN+ else OS-MEMORY:WRITTEN+ then
@@ -2493,8 +2540,8 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    BELOW  2dup PAGE-BOUNDS nip OLD-SPACE-RESERVE  COPY-RANGE
    FIRST-REC @ 1 - {: first:n :}
    FILE-REC @ first - DREC * {: len:n :}
-   OLD-RECS @ len VEC:RESIZE
-   first XREF-REC BYTE-VIEW  OLD-RECS @ BYTES$ STR:DATA  len BYTE-COPY
+   OLD-RECS BYTES@ len VEC:RESIZE
+   first XREF-REC BYTE-VIEW  OLD-RECS BYTES@ BYTES$ STR:DATA  len BYTE-COPY
    NSHADOW:PATCHES OLD-PATCHES !
    CELL-ENTRIES nip FILE-CELLS ! ;
 
@@ -2502,13 +2549,13 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 \ Earlier record k's copy (COPY-BELOW) and its index.
 : OLD-REC ( n -- ^u8 n )
    {: k:n :}
-   OLD-RECS @ BYTES$ STR:DATA  k DREC * +  FIRST-REC @ 1 - k + ;
+   OLD-RECS BYTES@ BYTES$ STR:DATA  k DREC * +  FIRST-REC @ 1 - k + ;
 
-: OLD-RECS-N ( -- n ) OLD-RECS @ BYTES$ STR:LEN DREC / ;
+: OLD-RECS-N ( -- n ) OLD-RECS BYTES@ BYTES$ STR:LEN DREC / ;
 
 : DIFF-RECS! ( -- )
    0 DIFF-RECS-N !
-   OLD-RECS @ BYTES$ {: old:str :}
+   OLD-RECS BYTES@ BYTES$ {: old:str :}
    old  FIRST-REC @ 1 - XREF-REC BYTE-VIEW old STR:LEN >str  STR:= if exit then
    OLD-RECS-N DIFF-RECS-RESERVE
    OLD-RECS-N 0 ?do
@@ -2569,7 +2616,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    v OPEN-DP @ < 0= if exit then
    HSTORES-N @ 1 + {: n:n :}
    n HSTORE-AT-RESERVE  n HSTORE-ENTRY-RESERVE
-   v BASE @ - HSTORES-N @ HSTORE-AT !
+   v BASE@ - HSTORES-N @ HSTORE-AT !
    BUILT-N HSTORES-N @ HSTORE-ENTRY !
    n HSTORES-N ! ;
 
@@ -2620,7 +2667,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 
 \ The cell at offset o from BASE into STORED, other than a scratch cell.
 : CELL-CHANGED ( n -- )
-   BASE @ + dup SCRATCH-CELL? if drop else STORED+ then ;
+   BASE@ + dup SCRATCH-CELL? if drop else STORED+ then ;
 
 \ Each cell of the n bytes at offset o that differs from the copy at the
 \ address.
@@ -2667,7 +2714,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    {: o:n :}
    o MARK-AT @ {: m:n :}
    m 0= if exit then
-   BASE @ o + {: v:n :}
+   BASE@ o + {: v:n :}
    m v <> if E-COMP-STATE throw then
    v STORED+ ;
 
@@ -2689,7 +2736,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
    count FILE-CELLS @ ?do
       entries i cells + @ ENTRY-AT {: at:n :}
       at FILE-DP @ < if
-         at BASE @ - 7 and 0<> if E-COMP-STATE throw then
+         at BASE@ - 7 and 0<> if E-COMP-STATE throw then
          at STORED+
       then
    loop
@@ -2701,7 +2748,7 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
 
 \ STORES, after DATA's extents (DATA+).
 : STORES+ ( -- )
-   STORED-N @ PIECES @ U64+
+   STORED-N @ PIECES BYTES@ U64+
    STORED-N @ 0 ?do
       i STORED @ {: v:n :}
       HOLDS-HEADER @ {: held:bool :}  EDGES-N @ {: edges:n :}
@@ -2709,9 +2756,9 @@ EXPORT CHECKER-RESOLVE:FOUND>INDEX
       held HOLDS-HEADER !  edges EDGES-N !        \ the store's cell is no address or edge the piece holds
       v ENTRY-OF {: entry:n hit:bool :}
       hit if
-         entry ENTRY-KIND PIECES @ U64+  0 PIECES @ U64+  entry CELL-REF+
+         entry ENTRY-KIND PIECES BYTES@ U64+  0 PIECES BYTES@ U64+  entry CELL-REF+
       else
-         3 PIECES @ U64+  v BASE @ - SPACE-AT @ PIECES @ U64+  5 PIECES @ U64+
+         3 PIECES BYTES@ U64+  v BASE@ - SPACE-AT @ PIECES BYTES@ U64+  5 PIECES BYTES@ U64+
       then
    loop ;
 
@@ -2750,13 +2797,13 @@ EXPORT CHECK:HELD-AMENDED
    ix HELD-RETIRED = if
       k HELD-RETIRED@ nip {: r:n made:n :}
       r FILE-REC @ < if true CHANGED-EARLIER ! then
-      ix PIECES @ U64+  r ID-REF+  made FILE-REC @ - PIECES @ U64+  r NAMED-RETIRED NAMED-BY!  exit
+      ix PIECES BYTES@ U64+  r ID-REF+  made FILE-REC @ - PIECES BYTES@ U64+  r NAMED-RETIRED NAMED-BY!  exit
    then
    ix 0 >= if
       ix FILE-REC @ < if true CHANGED-EARLIER ! then
-      HELD-AMENDED PIECES @ U64+  ix ID-REF+  a PIECES @ FIELD+  exit
+      HELD-AMENDED PIECES BYTES@ U64+  ix ID-REF+  a PIECES BYTES@ FIELD+  exit
    then
-   ix PIECES @ U64+  a PIECES @ FIELD+ ;
+   ix PIECES BYTES@ U64+  a PIECES BYTES@ FIELD+ ;
 
 
 \ FACT+, then for a text of the piece's own record its span into WORD-SPANS.
@@ -2765,17 +2812,17 @@ EXPORT CHECK:HELD-AMENDED
    k HELD-FACT@ {: ix:n a:str :}
    ix FILE-REC @ < if k FACT+ exit then
    ix FILE-REC @ - {: w:n :}
-   PIECES @ BYTES$ STR:LEN {: at:n :}
+   PIECES BYTES@ BYTES$ STR:LEN {: at:n :}
    k FACT+
    at  w 3 WORD-SPAN !
-   PIECES @ BYTES$ STR:LEN at -  w 4 WORD-SPAN ! ;
+   PIECES BYTES@ BYTES$ STR:LEN at -  w 4 WORD-SPAN ! ;
 
 
 \ FACTS, after STORES, in held order. Each text is copied before anything writes facts,
 \ which can overwrite it (CHECK:HELD-FACT@).
 : FACTS+ ( -- )
    LAST-HELD!
-   0  HELD-FACTS FILE-HELD @ ?do i KEPT? if 1 + then loop  PIECES @ U64+
+   0  HELD-FACTS FILE-HELD @ ?do i KEPT? if 1 + then loop  PIECES BYTES@ U64+
    HELD-FACTS FILE-HELD @ ?do  i KEPT? if i WORD-FACT+ then  loop ;
 
 
@@ -2785,7 +2832,7 @@ EXPORT CHECK:HELD-AMENDED
 : SEAL+ ( ^u8 n -- )
    {: old:^ idx:n :}
    old idx SEALED-NOW? 0= if exit then
-   KIND-SEALED PIECES @ U64+  idx ID-REF+  idx CHANGER+ ;
+   KIND-SEALED PIECES BYTES@ U64+  idx ID-REF+  idx CHANGER+ ;
 
 
 \ An event of the loader's log an ACTS entry carries: a require the registry already held, or a
@@ -2800,10 +2847,10 @@ EXPORT CHECK:HELD-AMENDED
 : ACTS+ ( n -- )
    {: req:n :}
    SOURCE-EVENT:COUNT  req 0 >= if 1 - then {: end:n :}
-   0  end FILE-EVENT @ ?do i ACT? if 1 + then loop  PIECES @ U64+
+   0  end FILE-EVENT @ ?do i ACT? if 1 + then loop  PIECES BYTES@ U64+
    end FILE-EVENT @ ?do
       i ACT? if
-         i SOURCE-EVENT:KIND@ PIECES @ U64+  i EVENT-SPELLED@ PIECES @ FIELD+  i SOURCE-EVENT:CURRENT@ PIECES @ FIELD+
+         i SOURCE-EVENT:KIND@ PIECES BYTES@ U64+  i EVENT-SPELLED@ PIECES BYTES@ FIELD+  i SOURCE-EVENT:CURRENT@ PIECES BYTES@ FIELD+
       else
          true UNLINKABLE !
       then
@@ -2834,7 +2881,7 @@ EXPORT CHECK:HELD-AMENDED
    e 0< if E-COMP-STATE throw then
    e EM-DATA {: at:n :}
    at 0< if E-COMP-STATE throw then
-   r BUFFER-RECS @ U64+  at BUFFER-RECS @ U64+ ;
+   r BUFFER-RECS BYTES@ U64+  at BUFFER-RECS BYTES@ U64+ ;
 
 : BUFFER-RECS+ ( -- ) ndict@ FILE-REC @ ?do i BUFFER-REC+ loop ;
 
@@ -2877,12 +2924,12 @@ EXPORT CHECK:HELD-AMENDED
 \ zeroes its head while values stored beside it are kept.
 : RESERVED-CK ( n -- )
    {: req:n :}
-   BUFFER-RECS @ BYTES$ {: b:str :}
+   BUFFER-RECS BYTES@ BYTES$ {: b:str :}
    b STR:LEN 16 / 0 ?do
       b STR:DATA i 16 * + {: p:^ :}
       p LE:U64@  p 8 + LE:U64@ {: r:n at:n :}
       at OPEN-DP @ >=  at DP-CELL HOST@ <  and if
-         at BASE @ - SPACE-AT @ 0<> if r req REJECT-RESERVED then
+         at BASE@ - SPACE-AT @ 0<> if r req REJECT-RESERVED then
       then
    loop ;
 
@@ -2893,10 +2940,10 @@ EXPORT CHECK:HELD-AMENDED
    {: req:n :}
    false CHANGED-EARLIER !
    BUFFER-RECS+  req RESERVED-CK  IDENTIFY  EXTENTS!  RESET-SCRATCH
-   LATE @ 0 VEC:RESIZE
+   LATE BYTES@ 0 VEC:RESIZE
    FILE-SHADOW @ SHADOW-AT !
    LATE-COLLECT
-   ndict@ FILE-REC @ -  LATE-N +  SEALED-N +  PIECES @ U64+
+   ndict@ FILE-REC @ -  LATE-N +  SEALED-N +  PIECES BYTES@ U64+
    ndict@ FILE-REC @ - WORDS-N !
    WORDS-N @ SPAN-CELLS * WORD-SPANS-RESERVE
    WORDS-N @ 0 ?do  0 i 6 WORD-SPAN !  loop
@@ -2905,44 +2952,44 @@ EXPORT CHECK:HELD-AMENDED
    LATE-N 0 ?do i LATE-P CHANGER+ loop
    DIFF-RECS-N @ 0 ?do i DIFF-RECS @ OLD-REC SEAL+ loop
    CODE+  DATA+  EDGES-N @ {: start:n :}
-   PIECES @ BYTES$ STR:LEN STORES-AT !  STORES+  BUILT-N start ENTRY-EDGES!
-   PIECES @ BYTES$ STR:LEN FACTS-AT !  FACTS+
-   PIECES @ BYTES$ STR:LEN ACTS-AT !  req ACTS+
-   req PIECES @ U64+ ;
+   PIECES BYTES@ BYTES$ STR:LEN STORES-AT !  STORES+  BUILT-N start ENTRY-EDGES!
+   PIECES BYTES@ BYTES$ STR:LEN FACTS-AT !  FACTS+
+   PIECES BYTES@ BYTES$ STR:LEN ACTS-AT !  req ACTS+
+   req PIECES BYTES@ U64+ ;
 
 \ As the file's compile starts: no FILES, WORDS, EXTENTS, REQUESTS, RAN-RECS, TIMES or piece yet,
 \ and a new serial.
 : OBJECT-OPEN ( -- )
-   REFS @ 0 VEC:RESIZE  WORD-ENTRIES @ 0 VEC:RESIZE  WORD-RECS @ 0 VEC:RESIZE  USED-EXTS @ 0 VEC:RESIZE  REQUESTS @ 0 VEC:RESIZE  PIECES @ 0 VEC:RESIZE
-   RAN-RECS @ 0 VEC:RESIZE  TIMES @ 0 VEC:RESIZE  CALL-RECS @ 0 VEC:RESIZE
+   REFS BYTES@ 0 VEC:RESIZE  WORD-ENTRIES BYTES@ 0 VEC:RESIZE  WORD-RECS BYTES@ 0 VEC:RESIZE  USED-EXTS BYTES@ 0 VEC:RESIZE  REQUESTS BYTES@ 0 VEC:RESIZE  PIECES BYTES@ 0 VEC:RESIZE
+   RAN-RECS BYTES@ 0 VEC:RESIZE  TIMES BYTES@ 0 VEC:RESIZE  CALL-RECS BYTES@ 0 VEC:RESIZE
    1 SERIALS +!  SERIALS @ OBJECT-SERIAL !
    REQUIRES:ASKS PART-ASKS ! ;
 
 \ OBJ-PATHS: FILE-KEY's path, then each REFS entry's, once each.
 : PATHS-LAY ( -- )
-   OBJ-PATHS @ 0 VEC:RESIZE
-   FILE-KEY CANON$ OBJ-PATHS @ PATH-IN drop
-   REFS @ BYTES$ {: refs:str :}
-   refs STR:LEN FILES-ENTRY-BYTES / 0 ?do  refs STR:DATA i FILES-ENTRY-BYTES * + CANON$ OBJ-PATHS @ PATH-IN drop  loop ;
+   OBJ-PATHS BYTES@ 0 VEC:RESIZE
+   FILE-KEY CANON$ OBJ-PATHS BYTES@ PATH-IN drop
+   REFS BYTES@ BYTES$ {: refs:str :}
+   refs STR:LEN FILES-ENTRY-BYTES / 0 ?do  refs STR:DATA i FILES-ENTRY-BYTES * + CANON$ OBJ-PATHS BYTES@ PATH-IN drop  loop ;
 
 \ OBJECT's FILES entries at the offset, each key's first cell made its path's offset in OBJ-PATHS.
 : KEYS-OUT ( n -- )
    {: files-at:n :}
-   REFS @ BYTES$ {: refs:str :}
+   REFS BYTES@ BYTES$ {: refs:str :}
    refs STR:LEN FILES-ENTRY-BYTES / 0 ?do
-      refs STR:DATA i FILES-ENTRY-BYTES * + CANON$ OBJ-PATHS @ PATH-IN
-      OBJECT @ BYTES$ STR:DATA files-at + i FILES-ENTRY-BYTES * +  LE:U64!
+      refs STR:DATA i FILES-ENTRY-BYTES * + CANON$ OBJ-PATHS BYTES@ PATH-IN
+      OBJECT BYTES@ BYTES$ STR:DATA files-at + i FILES-ENTRY-BYTES * +  LE:U64!
    loop ;
 
 \ CALLS from CALL-RECS, after the FILES entries the piece and NAMED+ take, so a call leaves their numbers alone.
 : CALLS-LAY ( -- )
-   CALLS @ 0 VEC:RESIZE
-   CALL-RECS @ BYTES$ {: p:str :}
+   CALLS BYTES@ 0 VEC:RESIZE
+   CALL-RECS BYTES@ BYTES$ {: p:str :}
    p STR:LEN 16 / 0 ?do
       p STR:DATA i 16 * + {: at:^ :}
       at LE:U64@ ID-REF {: k:n sum:n count:n :}
-      k CALLS @ U64+  sum CALLS @ U64+  count CALLS @ U64+
-      at 8 + LE:U64@ CALLS @ U64+
+      k CALLS BYTES@ U64+  sum CALLS BYTES@ U64+  count CALLS BYTES@ U64+
+      at 8 + LE:U64@ CALLS BYTES@ U64+
    loop ;
 
 \ Part FILE-PART's object with time t, built for PIECE-PLACE's facts and written only with a stamp and for hb's target;
@@ -2953,17 +3000,17 @@ EXPORT CHECK:HELD-AMENDED
    \ (RAN-FILES+); WORDS lists the words the part refers to (ID-REF+), its source spells (NAMED+)
    \ and a run reaches; EXTENTS the earlier extents its data references name (ENTRY-DATA-REF+).
    NAMED+  RAN-FILES+  CALLS-LAY  PATHS-LAY
-   REFS @ BYTES$ {: refs:str :}
-   REQUESTS @ BYTES$ {: reqs:str :}
-   SPELLS @ BYTES$ {: nm:str :}
-   REACHED @ BYTES$ {: rch:str :}
-   OBJ-PATHS @ BYTES$ {: pth:str :}
-   CALLS @ BYTES$ {: cls:str :}
-   WORD-ENTRIES @ BYTES$ {: wds:str :}
-   USED-EXTS @ BYTES$ {: exts:str :}
-   TIMES @ BYTES$ {: tms:str :}
-   PIECES @ BYTES$ {: pieces:str :}
-   UNLINKABLE @ if 0 else ENTRY-ROOT @ BYTES$ STR:LEN  EXIT-ROOT @ BYTES$ STR:LEN +  PART-READS @ BYTES$ STR:LEN + then
+   REFS BYTES@ BYTES$ {: refs:str :}
+   REQUESTS BYTES@ BYTES$ {: reqs:str :}
+   SPELLS BYTES@ BYTES$ {: nm:str :}
+   REACHED BYTES@ BYTES$ {: rch:str :}
+   OBJ-PATHS BYTES@ BYTES$ {: pth:str :}
+   CALLS BYTES@ BYTES$ {: cls:str :}
+   WORD-ENTRIES BYTES@ BYTES$ {: wds:str :}
+   USED-EXTS BYTES@ BYTES$ {: exts:str :}
+   TIMES BYTES@ BYTES$ {: tms:str :}
+   PIECES BYTES@ BYTES$ {: pieces:str :}
+   UNLINKABLE @ if 0 else ENTRY-ROOT BYTES@ BYTES$ STR:LEN  EXIT-ROOT BYTES@ BYTES$ STR:LEN +  PART-READS BYTES@ BYTES$ STR:LEN + then
    STAMP-BYTES + 24 + {: inputu:n :}
    HEADER-BYTES inputu + {: files-at:n :}
    files-at refs STR:LEN + {: reqs-at:n :}
@@ -2975,48 +3022,48 @@ EXPORT CHECK:HELD-AMENDED
    words-at wds STR:LEN + {: exts-at:n :}
    exts-at exts STR:LEN + {: times-at:n :}
    times-at tms STR:LEN + {: pieces-at:n :}
-   OBJECT @ 0 VEC:RESIZE
-   s" HABUFOBJ" OBJECT @ VEC:APPEND  4 0 ?do 0 OBJECT @ U64+ loop
-   0 OBJECT @ U64+  FILE-KEY 8 + LE:U64@ OBJECT @ U64+
-   FILE-PART @ OBJECT @ U64+  t OBJECT @ U64+  FILE-OFF @ OBJECT @ U64+
-   HEADER-BYTES OBJECT @ U64+  inputu OBJECT @ U64+
-   refs STR:LEN 0<> if files-at else 0 then OBJECT @ U64+  refs STR:LEN OBJECT @ U64+
-   reqs STR:LEN 0<> if reqs-at else 0 then OBJECT @ U64+  reqs STR:LEN OBJECT @ U64+
-   nm STR:LEN 0<> if names-at else 0 then OBJECT @ U64+  nm STR:LEN OBJECT @ U64+
-   rch STR:LEN 0<> if reached-at else 0 then OBJECT @ U64+  rch STR:LEN OBJECT @ U64+
-   paths-at OBJECT @ U64+  pth STR:LEN OBJECT @ U64+
-   cls STR:LEN 0<> if calls-at else 0 then OBJECT @ U64+  cls STR:LEN OBJECT @ U64+
-   wds STR:LEN 0<> if words-at else 0 then OBJECT @ U64+  wds STR:LEN OBJECT @ U64+
-   exts STR:LEN 0<> if exts-at else 0 then OBJECT @ U64+  exts STR:LEN OBJECT @ U64+
-   times-at OBJECT @ U64+  tms STR:LEN OBJECT @ U64+
-   pieces-at OBJECT @ U64+  pieces STR:LEN OBJECT @ U64+
+   OBJECT BYTES@ 0 VEC:RESIZE
+   s" HABUFOBJ" OBJECT BYTES@ VEC:APPEND  4 0 ?do 0 OBJECT BYTES@ U64+ loop
+   0 OBJECT BYTES@ U64+  FILE-KEY 8 + LE:U64@ OBJECT BYTES@ U64+
+   FILE-PART @ OBJECT BYTES@ U64+  t OBJECT BYTES@ U64+  FILE-OFF @ OBJECT BYTES@ U64+
+   HEADER-BYTES OBJECT BYTES@ U64+  inputu OBJECT BYTES@ U64+
+   refs STR:LEN 0<> if files-at else 0 then OBJECT BYTES@ U64+  refs STR:LEN OBJECT BYTES@ U64+
+   reqs STR:LEN 0<> if reqs-at else 0 then OBJECT BYTES@ U64+  reqs STR:LEN OBJECT BYTES@ U64+
+   nm STR:LEN 0<> if names-at else 0 then OBJECT BYTES@ U64+  nm STR:LEN OBJECT BYTES@ U64+
+   rch STR:LEN 0<> if reached-at else 0 then OBJECT BYTES@ U64+  rch STR:LEN OBJECT BYTES@ U64+
+   paths-at OBJECT BYTES@ U64+  pth STR:LEN OBJECT BYTES@ U64+
+   cls STR:LEN 0<> if calls-at else 0 then OBJECT BYTES@ U64+  cls STR:LEN OBJECT BYTES@ U64+
+   wds STR:LEN 0<> if words-at else 0 then OBJECT BYTES@ U64+  wds STR:LEN OBJECT BYTES@ U64+
+   exts STR:LEN 0<> if exts-at else 0 then OBJECT BYTES@ U64+  exts STR:LEN OBJECT BYTES@ U64+
+   times-at OBJECT BYTES@ U64+  tms STR:LEN OBJECT BYTES@ U64+
+   pieces-at OBJECT BYTES@ U64+  pieces STR:LEN OBJECT BYTES@ U64+
    UNLINKABLE @ if
-      0 OBJECT @ U64+  0 OBJECT @ U64+  -1 OBJECT @ U64+
-      0 OBJECT @ U64+  0 OBJECT @ U64+  0 OBJECT @ U64+
+      0 OBJECT BYTES@ U64+  0 OBJECT BYTES@ U64+  -1 OBJECT BYTES@ U64+
+      0 OBJECT BYTES@ U64+  0 OBJECT BYTES@ U64+  0 OBJECT BYTES@ U64+
    else
-      INPUT-STAMP STAMP-BYTES >str OBJECT @ VEC:APPEND
-      ENTRY-ROOT @ BYTES$ OBJECT @ FIELD+  EXIT-ROOT @ BYTES$ OBJECT @ FIELD+  PART-READS @ BYTES$ OBJECT @ FIELD+
+      INPUT-STAMP STAMP-BYTES >str OBJECT BYTES@ VEC:APPEND
+      ENTRY-ROOT BYTES@ BYTES$ OBJECT BYTES@ FIELD+  EXIT-ROOT BYTES@ BYTES$ OBJECT BYTES@ FIELD+  PART-READS BYTES@ BYTES$ OBJECT BYTES@ FIELD+
    then
-   refs OBJECT @ VEC:APPEND
-   reqs OBJECT @ VEC:APPEND
-   nm OBJECT @ VEC:APPEND
-   rch OBJECT @ VEC:APPEND
-   pth OBJECT @ VEC:APPEND
-   cls OBJECT @ VEC:APPEND
-   wds OBJECT @ VEC:APPEND
-   exts OBJECT @ VEC:APPEND
-   tms OBJECT @ VEC:APPEND
-   pieces OBJECT @ VEC:APPEND
+   refs OBJECT BYTES@ VEC:APPEND
+   reqs OBJECT BYTES@ VEC:APPEND
+   nm OBJECT BYTES@ VEC:APPEND
+   rch OBJECT BYTES@ VEC:APPEND
+   pth OBJECT BYTES@ VEC:APPEND
+   cls OBJECT BYTES@ VEC:APPEND
+   wds OBJECT BYTES@ VEC:APPEND
+   exts OBJECT BYTES@ VEC:APPEND
+   tms OBJECT BYTES@ VEC:APPEND
+   pieces OBJECT BYTES@ VEC:APPEND
    OBJ-TAKE drop                       \ PIECE-PLACE reads the object with no RD-OPEN first
    files-at KEYS-OUT
    pieces-at STORES-AT +!  pieces-at FACTS-AT +!  pieces-at ACTS-AT +!
    reqs-at REQS-AT !  reqs STR:LEN 0<> if 1 else 0 then REQS-N !
    STAMPED? 0= if exit then
-   OBJECT @ BYTES$ SEAL
+   OBJECT BYTES@ BYTES$ SEAL
    \ The object appears when the build ends; a crash before then leaves the old one or none, as this build found.
    OBJECT$ {: obj:str :}
    obj OBJECT-DIR
-   obj OBJECT @ BYTES$ BUILD-OUT:STAGE$ OBJ-GROUP @ FS:STAGE-CACHED ;
+   obj OBJECT BYTES@ BYTES$ BUILD-OUT:STAGE$ OBJ-GROUP BYTES@ FS:STAGE-CACHED ;
 
 \ The running part's extents (EXTS) into the build table as BUILT entry BUILT-N's, each also into
 \ PLACES under -3; lengths and times come from EXTS, since FILE-END by now may lie past laid texts.
@@ -3097,12 +3144,12 @@ EXPORT CHECK:HELD-AMENDED
    IDENTIFY
    ndict@ BUILT-N INDEX-RECS
    BUILT-N 1 + BUILT-PATHS-RESERVE  KEY-PATH BUILT-N BUILT-PATHS !
-   FILE-KEY KEY-BYTES >str BUILT @ VEC:APPEND
-   FILE-PART @ BUILT @ U64+  t BUILT @ U64+
-   FILE-REC @ BUILT @ U64+  ndict@ BUILT @ U64+
-   FILE-EM @ BUILT @ U64+  NSHADOW:EMISSIONS BUILT @ U64+
-   FILE-DP @ BUILT @ U64+  FILE-END @ BUILT @ U64+
-   HOLDS-HEADER @ if 1 else 0 then BUILT @ U64+  st BUILT @ U64+ ;
+   FILE-KEY KEY-BYTES >str BUILT BYTES@ VEC:APPEND
+   FILE-PART @ BUILT BYTES@ U64+  t BUILT BYTES@ U64+
+   FILE-REC @ BUILT BYTES@ U64+  ndict@ BUILT BYTES@ U64+
+   FILE-EM @ BUILT BYTES@ U64+  NSHADOW:EMISSIONS BUILT BYTES@ U64+
+   FILE-DP @ BUILT BYTES@ U64+  FILE-END @ BUILT BYTES@ U64+
+   HOLDS-HEADER @ if 1 else 0 then BUILT BYTES@ U64+  st BUILT BYTES@ U64+ ;
 
 \ ---- reading an object ---------------------------------------------------------
 \ PART-FRESH? checks the part's object in OBJECT; these, ENTRY-OFFS, EM-OFFS and FILES-BUILT hold once it answers true.
@@ -3154,7 +3201,7 @@ variable RD-AT
 
 
 : OBJ@ ( n -- n ) OBJ-PTR LE:U64@ ;
-: PRIOR@ ( n -- n ) PRIOR @ BYTES$ STR:DATA swap + LE:U64@ ;
+: PRIOR@ ( n -- n ) PRIOR BYTES@ BYTES$ STR:DATA swap + LE:U64@ ;
 
 
 \ FILES-BUILT' value for a FILES entry no BUILT entry holds.
@@ -3766,7 +3813,7 @@ EXPORT CHECK:HELD-UNDEFINE
    {: key:^ paths:^ :}
    key LE:U64@ {: at:n :}
    paths at + LE:U64@ {: len:n :}
-   paths at + 8 + len >str KEY-PATHS @ PATH-IN  key LE:U64! ;
+   paths at + 8 + len >str KEY-PATHS BYTES@ PATH-IN  key LE:U64! ;
 
 \ The sealed object read into the vector, its header key and FILES entries made memory keys (KEY-IN).
 : KEYS-IN ( ^VEC:vector<u8> -- )
@@ -3784,11 +3831,11 @@ EXPORT CHECK:HELD-UNDEFINE
 \ READ-SEALED found none, so the file compiles and its write replaces the object. LAST-READ is found or missing.
 : READ-OBJECT ( -- bool )
    construct last-read unread LAST-READ !
-   READ-PATH @ 0 VEC:RESIZE  OBJECT$ READ-PATH @ VEC:APPEND
-   READ-PATH @ BYTES$ OBJECT @ READ-SEALED  OBJ-TAKE drop  0= if
+   READ-PATH BYTES@ 0 VEC:RESIZE  OBJECT$ READ-PATH BYTES@ VEC:APPEND
+   READ-PATH BYTES@ BYTES$ OBJECT BYTES@ READ-SEALED  OBJ-TAKE drop  0= if
       construct last-read missing LAST-READ !  false exit
    then
-   OBJECT @ KEYS-IN  construct last-read found LAST-READ !  true ;
+   OBJECT BYTES@ KEYS-IN  construct last-read found LAST-READ !  true ;
 
 
 \ ---- the last build's object ----------------------------------------------------
@@ -3796,7 +3843,7 @@ EXPORT CHECK:HELD-UNDEFINE
 
 \ LAST-READ at the path: its own state when READ-OBJECT read the path last, else unread.
 : READ-STATE ( str -- last-read )
-   READ-PATH @ BYTES$ STR:= if LAST-READ @ else construct last-read unread then ;
+   READ-PATH BYTES@ BYTES$ STR:= if LAST-READ @ else construct last-read unread then ;
 
 \ PRIOR as the path's object with memory keys: found moves OBJECT's (WRITE-OBJECT lays OBJECT afresh), unread
 \ reads it (READ-SEALED, KEYS-IN), missing has none; false for none.
@@ -3807,7 +3854,7 @@ EXPORT CHECK:HELD-UNDEFINE
       found OF  OBJECT @ PRIOR @ OBJECT ! PRIOR !  OBJ-TAKE drop  true ENDOF
       missing OF false ENDOF
       unread OF
-         path PRIOR @ READ-SEALED dup if PRIOR @ KEYS-IN then
+         path PRIOR BYTES@ READ-SEALED dup if PRIOR BYTES@ KEYS-IN then
       ENDOF
    ;MATCH ;
 
@@ -3815,7 +3862,7 @@ EXPORT CHECK:HELD-UNDEFINE
 \ A part PART-FRESH? did not read is unread: one LOAD compiles off TOP-SCOPE? or unstamped, one NEST compiles on.
 : PRIOR-READ ( -- bool )
    OBJECT$ PRIOR-TAKE 0= if false exit then
-   PRIOR @ BYTES$ STR:DATA KEY-AT + KEY-BYTES >str  FILE-KEY KEY-BYTES >str  STR:= ;
+   PRIOR BYTES@ BYTES$ STR:DATA KEY-AT + KEY-BYTES >str  FILE-KEY KEY-BYTES >str  STR:= ;
 
 
 \ PRIOR's piece (PRIOR-READ): its offset and length from the PIECES pair, and the header's time.
@@ -3825,9 +3872,9 @@ EXPORT CHECK:HELD-UNDEFINE
 
 \ The count of PRIOR's leading FILES entries from 1 that equal REFS' entries by key and piece number.
 : KEPT-FILES ( -- n )
-   REFS @ BYTES$ {: refs:str :}
+   REFS BYTES@ BYTES$ {: refs:str :}
    PAIRS-AT 16 + {: files:n :}
-   PRIOR @ BYTES$ STR:DATA  files PRIOR@ + {: old:^ :}
+   PRIOR BYTES@ BYTES$ STR:DATA  files PRIOR@ + {: old:^ :}
    files 8 + PRIOR@ FILES-ENTRY-BYTES /  refs STR:LEN FILES-ENTRY-BYTES /  min {: n:n :}
    n 0 ?do
       refs STR:DATA i FILES-ENTRY-BYTES * +  KEY-BYTES 8 + >str
@@ -3836,7 +3883,7 @@ EXPORT CHECK:HELD-UNDEFINE
    n ;
 
 \ PRIOR's FILES entries from 1 equal REFS' entries by key and piece number, every entry REFS holds.
-: REFS-KEPT? ( -- bool ) KEPT-FILES  REFS @ BYTES$ STR:LEN FILES-ENTRY-BYTES /  = ;
+: REFS-KEPT? ( -- bool ) KEPT-FILES  REFS BYTES@ BYTES$ STR:LEN FILES-ENTRY-BYTES /  = ;
 
 
 \ PRIOR's TIMES block (PRIOR-READ): the offset of its first word and its word count.
@@ -3947,7 +3994,7 @@ variable PRIOR-STORES-SIZE
    {: start:n noff:n nu:n ooff:n ou:n :}
    ooff 0<  ou 0<  or  ooff PRIOR-SIZE @ >  or  ou PRIOR-SIZE @ ooff - >  or if false exit then
    nu ou <> if false exit then
-   PIECES @ BYTES$ STR:DATA start + noff +  nu >str  PRIOR @ BYTES$ STR:DATA PRIOR-AT @ + ooff +  ou >str  STR:= ;
+   PIECES BYTES@ BYTES$ STR:DATA start + noff +  nu >str  PRIOR BYTES@ BYTES$ STR:DATA PRIOR-AT @ + ooff +  ou >str  STR:= ;
 
 \ Whether word w's range s holds the bytes of the old word's at offset old in PRIOR (SPAN=).
 : SAME-SPAN? ( n n n n -- bool )
@@ -3986,7 +4033,7 @@ variable PRIOR-STORES-SIZE
 \ Word w's range s onto TIMES, its offset then its length (NEW-SPAN).
 : SPAN-TIMES+ ( n n n -- )
    NEW-SPAN {: off:n u:n :}
-   off TIMES @ U64+  u TIMES @ U64+ ;
+   off TIMES BYTES@ U64+  u TIMES BYTES@ U64+ ;
 
 
 \ The offset in PRIOR of the old piece's extent with extent e's kind, sum and count, -1 for none;
@@ -4022,23 +4069,23 @@ variable PRIOR-STORES-SIZE
 \ also EXTS), span, kind, sum, count.
 : TIMES+ ( n n -- )
    {: start:n now:n :}
-   WORDS-N @ TIMES @ U64+
+   WORDS-N @ TIMES BYTES@ U64+
    FILE-REC @ WORDS-N @ + WORD-TIMES-RESERVE
    WORDS-N @ 0 ?do
       start i now WORD-TIME {: t:n :}
-      t TIMES @ U64+
+      t TIMES BYTES@ U64+
       start i 0 SPAN-TIMES+  start i 1 SPAN-TIMES+  start i 2 SPAN-TIMES+
-      i BOUND-TIME TIMES @ U64+  i 6 WORD-SPAN @ TIMES @ U64+
+      i BOUND-TIME TIMES BYTES@ U64+  i 6 WORD-SPAN @ TIMES BYTES@ U64+
       FILE-REC @ i + REC-ID {: sum:n count:n :}
-      sum TIMES @ U64+  count TIMES @ U64+
+      sum TIMES BYTES@ U64+  count TIMES BYTES@ U64+
       t  FILE-REC @ i +  WORD-TIMES !
    loop
-   EXTS-N @ TIMES @ U64+
+   EXTS-N @ TIMES BYTES@ U64+
    EXTS-N @ 0 ?do
       start i now EXT-TIME {: t:n :}
-      t TIMES @ U64+  t i 10 EXT !
-      i 4 EXT @ start - TIMES @ U64+  i 5 EXT @ TIMES @ U64+
-      i 1 EXT @ TIMES @ U64+  i 2 EXT @ TIMES @ U64+  i 3 EXT @ TIMES @ U64+
+      t TIMES BYTES@ U64+  t i 10 EXT !
+      i 4 EXT @ start - TIMES BYTES@ U64+  i 5 EXT @ TIMES BYTES@ U64+
+      i 1 EXT @ TIMES BYTES@ U64+  i 2 EXT @ TIMES BYTES@ U64+  i 3 EXT @ TIMES BYTES@ U64+
    loop ;
 
 
@@ -4049,9 +4096,9 @@ variable PRIOR-STORES-SIZE
    old 0= if now exit then
    PRIOR-PIECE {: at:n u:n t:n :}
    t 0= if now exit then
-   PIECES @ BYTES$ {: a:str :}
+   PIECES BYTES@ BYTES$ {: a:str :}
    a STR:LEN start - u <> if now exit then
-   a STR:DATA start + u >str  PRIOR @ BYTES$ STR:DATA at + u >str  STR:= 0= if now exit then
+   a STR:DATA start + u >str  PRIOR BYTES@ BYTES$ STR:DATA at + u >str  STR:= 0= if now exit then
    REFS-KEPT? 0= if now exit then
    t ;
 
@@ -4074,8 +4121,8 @@ variable PRIOR-STORES-SIZE
 : STORES-TIMES+ ( n n -- )
    {: start:n now:n :}
    STORES-AT @ start -  FACTS-AT @ STORES-AT @ - {: off:n u:n :}
-   start off u now STORES-TIME TIMES @ U64+
-   off TIMES @ U64+  u TIMES @ U64+ ;
+   start off u now STORES-TIME TIMES BYTES@ U64+
+   off TIMES BYTES@ U64+  u TIMES BYTES@ U64+ ;
 
 
 \ The part's time, its piece starting at the offset in PIECES (KEPT-TIME); its TIMES block (TIMES+, STORES-TIMES+).
@@ -4097,7 +4144,7 @@ variable PRIOR-STORES-SIZE
 \ Whether an earlier act of the checked part provided the path (PENDING-PATHS).
 : PENDING-PATH? ( str -- bool )
    {: s:str :}
-   PENDING-PATHS @ BYTES$ {: p:str :}
+   PENDING-PATHS BYTES@ BYTES$ {: p:str :}
    0 begin dup p STR:LEN < while
       {: at:n :}
       p STR:DATA at + LE:U64@ {: len:n :}
@@ -4123,7 +4170,7 @@ variable PRIOR-STORES-SIZE
       RD-NAME RD-NAME ACT-RESOLVE {: canon:str known:bool stands:bool :}
       stands 0= if BAD unloop exit then
       kind SOURCE-EVENT:KIND-PROVIDED = if
-         canon PENDING-PATHS @ FIELD+
+         canon PENDING-PATHS BYTES@ FIELD+
       else
          canon known REGISTERED? 0= if BAD unloop exit then
       then
@@ -4172,7 +4219,7 @@ variable PRIOR-STORES-SIZE
 : PART-FRESH? ( -- bool )
    STAMPED? 0= if false exit then
    HITS-CLEAR                          \ the check replays NAMES into HITS
-   PENDING-PATHS @ 0 VEC:RESIZE  0 GRANTS-N !
+   PENDING-PATHS BYTES@ 0 VEC:RESIZE  0 GRANTS-N !
    READ-OBJECT 0= if false exit then
    HEADER-CK
    PIECE-CK
@@ -4197,45 +4244,45 @@ variable PRIOR-STORES-SIZE
 
 \ The running part's request in INPUTS, from OBJECT's REQUESTS entry.
 : REQ-LOG ( -- )
-   REQS-N @ 0= if -1 INPUTS @ U64+  0 INPUTS @ U64+  0 INPUTS @ U64+ exit then
+   REQS-N @ 0= if -1 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+ exit then
    REQ-FIELDS {: kind:n spelled:n loaded:n :}
-   kind INPUTS @ U64+  spelled FIELD$ INPUTS @ FIELD+  loaded FIELD$ INPUTS @ FIELD+ ;
+   kind INPUTS BYTES@ U64+  spelled FIELD$ INPUTS BYTES@ FIELD+  loaded FIELD$ INPUTS BYTES@ FIELD+ ;
 
 \ The running part's acts in INPUTS, from OBJECT's ACTS entries, each with the path it resolves to (ACT-RESOLVE).
 : ACTS-LOG ( -- )
    ACTS-AT @ {: at:n :}
    at OBJ@ {: n:n :}
-   n INPUTS @ U64+
+   n INPUTS BYTES@ U64+
    at 8 +  n 0 ?do
       {: entry:n :}
       entry 8 + {: spelled:n :}
       spelled 8 + spelled OBJ@ + {: root:n :}
-      entry OBJ@ INPUTS @ U64+  spelled FIELD$ INPUTS @ FIELD+  root FIELD$ INPUTS @ FIELD+
-      spelled FIELD$ root FIELD$ ACT-RESOLVE 2drop INPUTS @ FIELD+
+      entry OBJ@ INPUTS BYTES@ U64+  spelled FIELD$ INPUTS BYTES@ FIELD+  root FIELD$ INPUTS BYTES@ FIELD+
+      spelled FIELD$ root FIELD$ ACT-RESOLVE 2drop INPUTS BYTES@ FIELD+
       root 8 + root OBJ@ +
    loop drop ;
 
 \ The request no part made that loaded the running part in INPUTS, from the loader's log event TOP-EV.
 : TOP-LOG ( -- )
    TOP-EV @ {: ev:n :}
-   ev 0< if ev INPUTS @ U64+  0 INPUTS @ U64+  0 INPUTS @ U64+ exit then
-   ev SOURCE-EVENT:KIND@ SOURCE-EVENT:KIND-INCLUDED = if SOURCE-UNIT:LOAD-INCLUDE else SOURCE-UNIT:LOAD-REQUIRE then INPUTS @ U64+
-   ev SOURCE-EVENT:CURRENT@ INPUTS @ FIELD+  ev EVENT-SPELLED@ INPUTS @ FIELD+ ;
+   ev 0< if ev INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+ exit then
+   ev SOURCE-EVENT:KIND@ SOURCE-EVENT:KIND-INCLUDED = if SOURCE-UNIT:LOAD-INCLUDE else SOURCE-UNIT:LOAD-REQUIRE then INPUTS BYTES@ U64+
+   ev SOURCE-EVENT:CURRENT@ INPUTS BYTES@ FIELD+  ev EVENT-SPELLED@ INPUTS BYTES@ FIELD+ ;
 
 \ The running part's INPUTS record, from OBJECT once HEADER-CK and SKIP-ACTS read it or WRITE-OBJECT laid it, and from
 \ the loader's log for a part a request no part made loaded (TOP-LOG).
 : PART-LOG ( -- )
-   INPUT-PART INPUTS @ U64+
-   FILE-KEY CANON$ INPUTS @ FIELD+
-   HEADER-BYTES OBJ-PTR STAMP-BYTES >str INPUTS @ VEC:APPEND
+   INPUT-PART INPUTS BYTES@ U64+
+   FILE-KEY CANON$ INPUTS BYTES@ FIELD+
+   HEADER-BYTES OBJ-PTR STAMP-BYTES >str INPUTS BYTES@ VEC:APPEND
    HEADER-BYTES 16 + OBJ@ -1 = if
-      0 INPUTS @ U64+  0 INPUTS @ U64+  0 INPUTS @ U64+
-      -1 INPUTS @ U64+  0 INPUTS @ U64+  0 INPUTS @ U64+
-      0 INPUTS @ U64+
-      -1 INPUTS @ U64+  0 INPUTS @ U64+  0 INPUTS @ U64+
+      0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+
+      -1 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+
+      0 INPUTS BYTES@ U64+
+      -1 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+  0 INPUTS BYTES@ U64+
       exit
    then
-   0 INPUT-AT FIELD$ INPUTS @ FIELD+  1 INPUT-AT FIELD$ INPUTS @ FIELD+  2 INPUT-AT FIELD$ INPUTS @ FIELD+
+   0 INPUT-AT FIELD$ INPUTS BYTES@ FIELD+  1 INPUT-AT FIELD$ INPUTS BYTES@ FIELD+  2 INPUT-AT FIELD$ INPUTS BYTES@ FIELD+
    TOP-LOG  ACTS-LOG  REQ-LOG ;
 
 \ PART-LOG with no recording active, so its resolves add no read to a compiling part.
@@ -4253,8 +4300,8 @@ variable PRIOR-STORES-SIZE
 : EVENTS-LOG ( n -- )
    {: end:n :}
    end LOGGED-EV @ ?do
-      i EV-INPUT INPUTS @ U64+
-      i SOURCE-EVENT:CURRENT@ INPUTS @ FIELD+  i EVENT-SPELLED@ INPUTS @ FIELD+  i SOURCE-EVENT:PATH@ INPUTS @ FIELD+
+      i EV-INPUT INPUTS BYTES@ U64+
+      i SOURCE-EVENT:CURRENT@ INPUTS BYTES@ FIELD+  i EVENT-SPELLED@ INPUTS BYTES@ FIELD+  i SOURCE-EVENT:PATH@ INPUTS BYTES@ FIELD+
    loop
    end LOGGED-EV ! ;
 
@@ -4329,7 +4376,7 @@ variable LOG-PART-U                  \ its length
 variable LOG-REQ                     \ the offset in the log of the request the last part ended with
 \ The roots the open loads restore, each with LOG-PART as the load began (the requesting file's path for a nested
 \ load): each one's LOG-ROOT, LOG-ROOT-U, LOG-PART and LOG-PART-U.
-TYPED-VARIABLE LOG-ROOTS ^VEC:vector<u8>
+TYPED-VARIABLE LOG-ROOTS nullable<VEC:vector<u8>>
 
 : CUR-ROOT$ ( ^u8 -- str )
    {: p:^ :}
@@ -4337,17 +4384,17 @@ TYPED-VARIABLE LOG-ROOTS ^VEC:vector<u8>
    p LOG-ROOT @ +  LOG-ROOT-U @ >str ;
 
 : ROOT-PUSH ( -- )
-   LOG-ROOT @ LOG-ROOTS @ U64+  LOG-ROOT-U @ LOG-ROOTS @ U64+
-   LOG-PART @ LOG-ROOTS @ U64+  LOG-PART-U @ LOG-ROOTS @ U64+ ;
+   LOG-ROOT @ LOG-ROOTS BYTES@ U64+  LOG-ROOT-U @ LOG-ROOTS BYTES@ U64+
+   LOG-PART @ LOG-ROOTS BYTES@ U64+  LOG-PART-U @ LOG-ROOTS BYTES@ U64+ ;
 
 \ The innermost open load's restored root made current and LOG-PART as that load began; false when no load is open.
 : ROOT-POP ( -- bool )
-   LOG-ROOTS @ BYTES$ {: a:str :}
+   LOG-ROOTS BYTES@ BYTES$ {: a:str :}
    a STR:LEN 32 < if false exit then
    a STR:DATA a STR:LEN + 32 - {: e:^ :}
    e LE:U64@ LOG-ROOT !  e 8 + LE:U64@ LOG-ROOT-U !
    e 16 + LE:U64@ LOG-PART !  e 24 + LE:U64@ LOG-PART-U !
-   LOG-ROOTS @ a STR:LEN 32 - VEC:RESIZE
+   LOG-ROOTS BYTES@ a STR:LEN 32 - VEC:RESIZE
    true ;
 
 \ The resolved path into the build's registry once, as `provided` stores it.
@@ -4434,7 +4481,7 @@ TYPED-VARIABLE LOG-ROOTS ^VEC:vector<u8>
    at3 0< if -1 exit then
    kind -1 = if
       ROOT-POP 0= if -1 exit then
-      LOG-ROOTS @ BYTES$ STR:LEN 0= if construct expect outside else construct expect resumed then NEXT-REC !
+      LOG-ROOTS BYTES@ BYTES$ STR:LEN 0= if construct expect outside else construct expect resumed then NEXT-REC !
       at3 exit
    then
    kind LOAD-KIND? 0= if -1 exit then
@@ -4572,15 +4619,14 @@ variable LINK-OWNER                  \ the record that emission makes, -1 for no
       b 0 >= if b DATA-EDGE+ then
       at exit
    then
-   tag 4 = if true HOLDS-HEADER !  HEADER-EDGE+  BASE @ x + exit then
+   tag 4 = if true HOLDS-HEADER !  HEADER-EDGE+  BASE@ x + exit then
    0 ;
 
 
 \ Record idx's flags cell, through the alias as habu2.f C-IMMEDIATE writes it.
 : REC-FLAGS ( n -- ^n )
-   XREF-REC-ADDR XREF-FLAGS-SLOT cells +
-   REGION-ALIAS:DELTA-CELL HOST@ + {: at:n :}
-   NULL-PTR BYTE-VIEW at + CELL-VIEW ;
+   XREF-REC BYTE-VIEW XREF-FLAGS-SLOT cells +
+   REGION-ALIAS:DELTA-CELL HOST@ + CELL-VIEW ;
 
 
 \ The saved flags into record idx's cell, which keeps its own name length and EXT:
@@ -4689,10 +4735,10 @@ EXPORT TFAM:TFAM-N@
    {: e:n :}
    e EM-OFFS @  RD-OPEN
    RD-U64 {: s:n :}
-   CODE-COPY @ 0 VEC:RESIZE
-   RD-AT @ OBJ-PTR s >str CODE-COPY @ VEC:APPEND
+   CODE-COPY BYTES@ 0 VEC:RESIZE
+   RD-AT @ OBJ-PTR s >str CODE-COPY BYTES@ VEC:APPEND
    s RD-SKIP
-   CODE-COPY @ BYTES$ STR:DATA {: copy:^ :}
+   CODE-COPY BYTES@ BYTES$ STR:DATA {: copy:^ :}
    copy s >str  e EM-ARCH  NEMIT:OPEN
    RD-U64 0 ?do RD-U64 NEMIT:FUNCTION+ loop
    RD-U64 0 ?do
@@ -4780,7 +4826,7 @@ EXPORT TFAM:TFAM-N@
    want NSHADOW:PUBLISH
    \ As the does> primitive's patch: PATCH then writes the slot as a branch to the clause.
    patch 0<> if want patch NSHADOW:PATCH-DOES then
-   CODE-COPY @ BYTES$ STR:DATA {: copy:^ :}
+   CODE-COPY BYTES@ BYTES$ STR:DATA {: copy:^ :}
    \ The call targets and chains already hold host values, so both resolvers answer what they get;
    \ the host runs every unit, so each site is written.
    NSHADOW:EMISSIONS 1 -  copy  fn  [: ;] [: ;] [: 2drop true ;]  NATIVE:PATCH
@@ -4821,10 +4867,10 @@ EXPORT TFAM:TFAM-N@
 CAST: >XT ( n -- [ -- ] )
 CAST: >XT-CELL ( ^n -- ^[ -- ] )
 
-\ v into the cell at distance at, stored and marked as the compile's word for the kind did.
+\ v into the cell at address at, stored and marked as the compile's word for the kind did.
 : PUT-CELL ( n n n -- )
    {: v:n kind:n at:n :}
-   NULL-PTR BYTE-VIEW at + CELL-VIEW {: p:^ :}
+   at SPACE-ADDR CELL-VIEW {: p:^ :}
    kind 0 = if v >XT  p >XT-CELL  xt! exit then
    kind 1 = if v p ptr-cell! exit then
    kind 2 = if p scratch-cell-mark exit then
@@ -4844,8 +4890,8 @@ CAST: >XT-CELL ( ^n -- ^[ -- ] )
       RD-AT @ {: bytes:n :}
       stored RD-SKIP
       \ An extent that stores none stays zero, as the space past DP is: DP only grows within a build.
-      pass 0 = if  bytes OBJ-PTR  NULL-PTR BYTE-VIEW at +  stored BYTE-COPY  then
-      pass 2 =  kind 2 =  and if  at 8 + INTERN:ADOPT  then
+      pass 0 = if  bytes OBJ-PTR  at SPACE-ADDR  stored BYTE-COPY  then
+      pass 2 =  kind 2 =  and if  at 8 + SPACE-ADDR INTERN:ADOPT  then
       EDGES-N @ {: start:n :}
       RD-U64 0 ?do
          RD-U64 RD-U64 {: off:n ck:n :}
@@ -4857,7 +4903,7 @@ CAST: >XT-CELL ( ^n -- ^[ -- ] )
 
 
 \ The object's DATA at here (LINK-EXTENTS' three passes), then its stores, after the file's entries. The caller first
-\ sets FILE-DP to here's distance from NULL-PTR, as MARKS does.
+\ sets FILE-DP to here's address, as MARKS does.
 : LINK-DATA ( -- )
    LINK-CLEAR
    DATA-AT @ OBJ@ {: d:n :}
@@ -4897,7 +4943,7 @@ CAST: >XT-CELL ( ^n -- ^[ -- ] )
    file HB-FILE = if sum exit then
    read if file sum count ID-REC exit then
    file 0= if  sum count PART-REC  else
-      REFS @ BYTES$ STR:DATA  file 1 - FILES-ENTRY-BYTES * +  sum count PLACE
+      REFS BYTES@ BYTES$ STR:DATA  file 1 - FILES-ENTRY-BYTES * +  sum count PLACE
    then ;
 
 \ A retirement entry: a link retires its record again (XREF:RETIRE) in the compile's order (DUE!), so both see one
@@ -5042,8 +5088,8 @@ EXPORT CHECK:PLACE-FACTS
       REJECTION:SAVE  E-DATA-SPACE REJECTION:PASS
    then
    lo  hi lo -  RENEW 0= if hi lo - s" the linker's space" REJECTION:MAP-PASS then
-   NULL-PTR BYTE-VIEW lo +  hi lo -  OS-MEMORY:WATCH drop
-   base BASE !  hi base - SPACE-SIZE !
+   data-base BYTE-VIEW BUILD-OFF + NULLABLE:SOME BASE !  hi base - SPACE-SIZE !
+   SPACE-BASE ROUTED-BYTES -  hi lo -  OS-MEMORY:WATCH drop
    construct step mapped PROGRESS !
    LAY-ADDRESS-HEADER ;
 
@@ -5094,10 +5140,10 @@ TYPED-VARIABLE EXITER [ -- ]
    wordlist wordlist negate wordlist {: global:n ns:n types:n :}
    ndict@ FIRST-REC !
    SAVE
-   BASE @ LAYOUT-START + {: start:n :}
+   BASE@ LAYOUT-START + {: start:n :}
    start DP-CELL HOST!
    start BOOT:DP-FLOOR-CELL HOST!
-   BASE @ ALLOT-BOUND + BOOT:DP-CEILING-CELL HOST!
+   BASE@ ALLOT-BOUND + BOOT:DP-CEILING-CELL HOST!
    0 DPHW-CELL HOST!
    0 LASTC-CELL HOST!
    0 POINTER-STORAGE:DATUM-CELL HOST!
@@ -5187,10 +5233,10 @@ EXPORT CHECK:VREC-N
    ndict@ FILE-REC !  HELD-FACTS FILE-HELD !  0 RETIRED-N !  false HOLDS-HEADER !
    TFAM-N@ FILE-TFAM !  TYPE-END FILE-TYPES !  VREC-N @ FILE-VRECS !
    NSHADOW:TRIM  NSHADOW:RECORDS FILE-SHADOW !  NSHADOW:EMISSIONS FILE-EM !
-   POINTER-STORAGE:ALIGN-APART here NULL-PTR - FILE-DP !
+   POINTER-STORAGE:ALIGN-APART here PTR>N FILE-DP !
    WIDN-CELL HOST@ FILE-WID !     \ hb's DATA, where namespace-record and namespace-private mint ids
    SOURCE-EVENT:COUNT FILE-EVENT !  INTERPRETER:RUN-COUNT FILE-RUN !  INTERPRETER:DECL-COUNT FILE-DECL !
-   ENTRY-ROOT @ 0 VEC:RESIZE  SOURCE-ROOT:CURRENT$ ENTRY-ROOT @ VEC:APPEND ;
+   ENTRY-ROOT BYTES@ 0 VEC:RESIZE  SOURCE-ROOT:CURRENT$ ENTRY-ROOT BYTES@ VEC:APPEND ;
 
 \ The loader's log event of the request no part made that loads the path, as LOAD starts: the newest event, an
 \ include or a require the registry did not hold for the path; -2 when it is not one.
@@ -5251,7 +5297,7 @@ EXPORT CHECK:VREC-N
 : LINK-PART ( -- bool )
    PART-FRESH? dup if
       LINK-OBJECT  BUFFER-RECS+  LINKED-TIMES  true LINK-FACTS  READ-ALIASES  LINK-ACTS
-      here NULL-PTR - FILE-END !
+      here PTR>N FILE-END !
       PIECE-TIME PIECE-STORES-TIME BUILT+
       INPUTS+
    then ;
@@ -5338,7 +5384,7 @@ EXPORT CHECK:RECORD-TEXT$
    FILE-HELD @ AMENDED   \ the facts its amenders changed
    TYPE-ENTRIES
    req 0< if SOURCE-ROOT:END-TYPES then   \ a request's part keeps its nodes through the request
-   POINTER-STORAGE:ALIGN-APART here NULL-PTR - FILE-END !
+   POINTER-STORAGE:ALIGN-APART here PTR>N FILE-END !
    FILE-END @ DATA-N - FIXED-LAYOUT:DATA-LOW >= if true UNLINKABLE ! then
    RETIRED!  CHECK-EARLIER  FIND-STORES
    STORED-N @ 0 ?do i STORED @ dup HSTORE+ STORER+ loop
@@ -5353,7 +5399,7 @@ EXPORT CHECK:DROP-FACTS
 : PIECE-PLACE ( n -- )
    {: t:n :}
    FILE-HELD @ DROP-FACTS  false LINK-FACTS
-   here NULL-PTR - FILE-END !          \ the piece's span ends after its texts
+   here PTR>N FILE-END !          \ the piece's span ends after its texts
    t PIECE-STORES-TIME BUILT+ ;
 
 
@@ -5390,9 +5436,9 @@ EXPORT CHECK:DROP-FACTS
 : PART-NAMES ( n -- )
    {: end:n :}
    HITS-CLEAR
-   NULL-PTR BYTE-VIEW FILE-SRC @ + FILE-OFF @ +  end FILE-OFF @ - >str {: src:str :}
+   FILE-SRC @ STR:DATA FILE-OFF @ +  end FILE-OFF @ - >str {: src:str :}
    src SPELLED
-   PART-TEXTS @ BYTES$ {: p:str :}
+   PART-TEXTS BYTES@ BYTES$ {: p:str :}
    2 0 do
       i 1 =  p STR:LEN 0 >  and if src SPELL-TEXT then
       0 begin dup p STR:LEN < while
@@ -5423,11 +5469,11 @@ EXPORT CHECK:DROP-FACTS
 : REPLAY ( -- n )
    REQ-FIELDS {: kind:n spelled:n loaded:n :}
    REQ-RESUME {: resume:n :}
-   REQ-PATH @ 0 VEC:RESIZE  spelled FIELD$ REQ-PATH @ VEC:APPEND
+   REQ-PATH BYTES@ 0 VEC:RESIZE  spelled FIELD$ REQ-PATH BYTES@ VEC:APPEND
    STAMP@ {: s:n ns:n size:n :}
    FILE-PART @ {: part:n :}
    true PUSH-KEY
-   kind REQ-PATH @ BYTES$ ['] SOURCE-UNIT:LOAD-PATH ['] POP-KEY finally
+   kind REQ-PATH BYTES@ BYTES$ ['] SOURCE-UNIT:LOAD-PATH ['] POP-KEY finally
    s ns size STAMP!
    part 1 + FILE-PART !
    resume ;
@@ -5436,7 +5482,7 @@ EXPORT CHECK:DROP-FACTS
 \ Record idx's CALL-RECS entry after asks requires: its index, then the part's own held requires before it.
 : CALL-REC+ ( n n -- )
    {: idx:n asks:n :}
-   idx CALL-RECS @ U64+  asks PART-ASKS @ - CALL-RECS @ U64+ ;
+   idx CALL-RECS BYTES@ U64+  asks PART-ASKS @ - CALL-RECS BYTES@ U64+ ;
 
 \ A call read of record idx after asks requires: the record's first, unless the record is this file's, into CALL-RECS.
 \ A record below FILE-REC no BUILT entry holds makes the part UNLINKABLE.
@@ -5456,7 +5502,7 @@ EXPORT CHECK:DROP-FACTS
 \ calls into CALL-RECS (CALL-KEEP), the others into PART-READS; none when no recording is active.
 : READS-KEEP ( -- )
    COMPILE-READS:MISSED? if true UNLINKABLE ! then
-   PART-READS @ 0 VEC:RESIZE  PART-TEXTS @ 0 VEC:RESIZE  CALL-RECS @ 0 VEC:RESIZE
+   PART-READS BYTES@ 0 VEC:RESIZE  PART-TEXTS BYTES@ 0 VEC:RESIZE  CALL-RECS BYTES@ 0 VEC:RESIZE
    1 CALL-STAMP +!
    COMPILE-READS:READS$ {: p:str :}
    0 begin dup p STR:LEN < while
@@ -5465,11 +5511,11 @@ EXPORT CHECK:DROP-FACTS
       at 24 + u + v + 7 + 8 / 8 * {: next:n :}
       p STR:DATA at + LE:U64@ {: kind:n :}
       kind COMPILE-READS:TEXT-READ =  kind COMPILE-READS:NAME-READ =  or if
-         p STR:DATA at + next at - >str PART-TEXTS @ VEC:APPEND
+         p STR:DATA at + next at - >str PART-TEXTS BYTES@ VEC:APPEND
       else kind COMPILE-READS:CALL-READ = if
          p STR:DATA at + 24 + LE:U64@  p STR:DATA at + 32 + LE:U64@ CALL-KEEP
       else
-         p STR:DATA at + next at - >str PART-READS @ VEC:APPEND
+         p STR:DATA at + next at - >str PART-READS BYTES@ VEC:APPEND
       then then
       next
    repeat drop ;
@@ -5487,7 +5533,7 @@ EXPORT CHECK:DROP-FACTS
    MARKS  top TOP-EV !
    INPUT!
    0 FILE-PART !  0 FILE-OFF !
-   source STR:DATA NULL-PTR - FILE-SRC !  source STR:LEN FILE-SRC-U !
+   source FILE-SRC !
    construct turn link TURN !
    false begin
       {: compiled:bool :}
@@ -5500,7 +5546,7 @@ EXPORT CHECK:DROP-FACTS
                else
                   REPLAY FILE-OFF !
                   path PATH!  MARKS
-                  source STR:DATA NULL-PTR - FILE-SRC !  source STR:LEN FILE-SRC-U !
+                  source FILE-SRC !
                   construct turn link TURN !
                   compiled false
                then
@@ -5530,7 +5576,7 @@ EXPORT CHECK:DROP-FACTS
                   SCOPE-CK
                   source STR:LEN PART-NAMES
                   -1 PIECE-END
-                  EXIT-ROOT @ 0 VEC:RESIZE  SOURCE-ROOT:CURRENT$ EXIT-ROOT @ VEC:APPEND   \ the file's load scope is still open
+                  EXIT-ROOT BYTES@ 0 VEC:RESIZE  SOURCE-ROOT:CURRENT$ EXIT-ROOT BYTES@ VEC:APPEND   \ the file's load scope is still open
                   0 COMPILED-TIME dup WRITE-OBJECT
                   INPUTS+
                   PIECE-PLACE
@@ -5555,16 +5601,16 @@ EXPORT CHECK:DROP-FACTS
 : RESUME ( n -- n )
    {: ev:n :}
    ev EVENT-TOK@ {: a:n u:n :}
-   FILE-SRC @ {: src:n :}
+   FILE-SRC @ STR:DATA PTR>N {: src:n :}
    TOP-SCOPE? 0= if -1 exit then
    SECTION-CELL HOST@ 0<> if -1 exit then
    ev EVENT-DEPTH@ 0<> if -1 exit then
    PEND-CELL HOST@ 0<> if -1 exit then
-   a src <  a u +  src FILE-SRC-U @ +  >  or if -1 exit then
+   a src <  a u +  src FILE-SRC @ STR:LEN +  >  or if -1 exit then
    INTERPRETER:RUN-COUNT FILE-RUN @ <= if -1 exit then
    INTERPRETER:RUN-COUNT 1 - INTERPRETER:RUN-RECORD@ {: idx:n :}
    idx XREF-REC XREF-START  SOURCE-UNIT:LOADER-KIND  SOURCE-UNIT:NONE = if -1 exit then
-   SRCLOC:INB-CELL HOST@ src <>  INE-CELL HOST@  src FILE-SRC-U @ +  <>  or
+   SRCLOC:INB-CELL HOST@ src <>  INE-CELL HOST@  src FILE-SRC @ STR:LEN +  <>  or
    INP-CELL HOST@  a u +  <>  or if -1 exit then
    a u + src - ;
 
@@ -5580,24 +5626,24 @@ EXPORT CHECK:DROP-FACTS
    resume 0< if true UNLINKABLE ! then
    SOURCE-ROOT:OUTER-FILE [:
       END-CK READS-KEEP              \ NEST runs inside the requesting part's RUN-UNIT, so the recording is its
-      resume 0< if FILE-SRC-U @ else resume then PART-NAMES
-      mode REQUESTS @ U64+  resume REQUESTS @ U64+
-      ev EVENT-SPELLED@ REQUESTS @ FIELD+  path REQUESTS @ FIELD+
+      resume 0< if FILE-SRC @ STR:LEN else resume then PART-NAMES
+      mode REQUESTS BYTES@ U64+  resume REQUESTS BYTES@ U64+
+      ev EVENT-SPELLED@ REQUESTS BYTES@ FIELD+  path REQUESTS BYTES@ FIELD+
       0 PIECE-END
       0 COMPILED-TIME
-      EXIT-ROOT @ 0 VEC:RESIZE  ev SOURCE-EVENT:CURRENT@ EXIT-ROOT @ VEC:APPEND   \ CURRENT$ is already the requested file's root
+      EXIT-ROOT BYTES@ 0 VEC:RESIZE  ev SOURCE-EVENT:CURRENT@ EXIT-ROOT BYTES@ VEC:APPEND   \ CURRENT$ is already the requested file's root
       dup WRITE-OBJECT
       INPUTS+
       PIECE-PLACE
       align   \ the next part starts at a cell boundary, as include.f LOAD-UNIT leaves here
    ;] REQUIRES:WITH-FILE
    STAMP@ {: s:n ns:n size:n :}
-   FILE-PART @  FILE-OFF @  FILE-SRC @  FILE-SRC-U @ {: part:n off:n src:n srcu:n :}
+   FILE-PART @  FILE-OFF @  FILE-SRC @ {: part:n off:n src:str :}
    UNLINKABLE @ {: unlinkable:bool :}
    TURN @ {: was:turn :}
    [: path root source q LOAD ;] COMPILE-READS:UNRECORDED
    s ns size STAMP!
-   part 1 + FILE-PART !  off FILE-OFF !  src FILE-SRC !  srcu FILE-SRC-U !
+   part 1 + FILE-PART !  off FILE-OFF !  src FILE-SRC !
    resume 0< if unlinkable UNLINKABLE ! then
    resume 0 >= if resume FILE-OFF ! then
    LOADER$ {: k:str :}
@@ -5679,7 +5725,7 @@ EXPORT CHECK:DROP-FACTS
 \ From here header stores go to the space; a rejection pending is a build's alone, which this and IMAGE-OUT drop.
 : IMAGE-IN ( -- )
    REJECTION:DROP-PENDING
-   BASE @ BOOT:IMAGE-BASE-CELL HOST!
+   BASE@ BOOT:IMAGE-BASE-CELL HOST!
    construct step open PROGRESS ! ;
 
 \ ---- owned primitives -----------------------------------------------------------
@@ -5797,9 +5843,9 @@ EXPORT CHECK:DROP-FACTS
    FIRST-REC @ FILE-REC !  NSHADOW:EMISSIONS FILE-EM !  false HOLDS-HEADER !
    OWNED-N @ 0 ?do i MAKE-OWNED loop
    0 PLACE-FACTS
-   s" " KEY-PATHS @ PATH-IN FILE-KEY LE:U64!  0 FILE-KEY 8 + LE:U64!  0 FILE-PART !
-   FILE-KEY KEY-BYTES >str LOAD-PATHS @ VEC:APPEND  s" " LOAD-PATHS @ FIELD+
-   here NULL-PTR - dup FILE-DP !  FILE-END !
+   s" " KEY-PATHS BYTES@ PATH-IN FILE-KEY LE:U64!  0 FILE-KEY 8 + LE:U64!  0 FILE-PART !
+   FILE-KEY KEY-BYTES >str LOAD-PATHS BYTES@ VEC:APPEND  s" " LOAD-PATHS BYTES@ FIELD+
+   here PTR>N dup FILE-DP !  FILE-END !
    ndict@ WORD-TIMES-RESERVE
    ndict@ FILE-REC @ ?do  OWNED-TIME i WORD-TIMES !  loop
    0 EXTS-N !  0 0 BUILT+ ;
@@ -5841,7 +5887,7 @@ EXPORT CHECK:DROP-FACTS
    MAP SHADOW MOVE-IN CHECK-IN PRIMS-IN REQUIRE-FRESH OBJECTS-IN ROUTE IMAGE-IN
    OWNED-RECORDS
    id REQUIRES:CURRENT!
-   POINTER-STORAGE:ALIGN-APART here NULL-PTR - OPEN-DP !
+   POINTER-STORAGE:ALIGN-APART here PTR>N OPEN-DP !
    TASKS-LIVE-CELL HOST@ OPEN-TASKS !
    REJECTION:SENT OPEN-SENT ! ;
 
@@ -5924,7 +5970,7 @@ EXPORT CHECK:STORES-CLOSE
 : RUN ( -- ) OPEN  BODY @ execute ;
 
 : PUBLISH ( -- )
-   [: OBJ-GROUP @ FS:PUBLISH-CACHED ;] [: OBJ-GROUP BYTES-DELETE ;] finally ;
+   [: OBJ-GROUP BYTES@ FS:PUBLISH-CACHED ;] [: OBJ-GROUP BYTES-DELETE ;] finally ;
 
 \ A build that throws still publishes the objects of the parts it finished.
 : RUN-STAGED ( -- )
@@ -5992,7 +6038,7 @@ public
 \ is open; valid until the next part or event is logged or the build closes.
 : INPUTS$ ( -- str )
    LOADER$ STR:LEN 0= if SOURCE-EVENT:COUNT EVENTS-LOG then
-   INPUTS @ BYTES$ ;
+   INPUTS BYTES@ BYTES$ ;
 
 : HOLD-CAUGHT ( str -- bool )
    {: p:str :}
@@ -6015,7 +6061,7 @@ private
 \ Only the build's thread touches OBJ-GROUP, so another thread's die leaves it; a failed publish
 \ is reported on fd 2 as one line, never thrown, so the exit status stands.
 : EXIT-PUBLISH ( -- )
-   OBJ-GROUP @ NULL-PTR = if exit then
+   OBJ-GROUP @ NULLABLE:SOME? 0= if exit then
    DATA-N OBJ-OWNER @ <> if exit then
    ['] PUBLISH catch {: code:n :}
    code 0= if exit then

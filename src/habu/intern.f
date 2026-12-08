@@ -27,10 +27,6 @@ BODIES-MAX 2 * constant SLOTS        \ a power of two
 
 3 cells constant OWNER-BYTES
 
-\ The elaborator stages the arena address as an ordinary integer literal: its
-\ distance from the null pointer.
-: PTR>N ( ^a -- n ) NULL-PTR - ;
-
 \ The arena field holds the arena's distance from the field, not an address: a
 \ native build moves the captured window as one block and relocates no raw
 \ cell, and a rewind of DATA has no pointer mark to drop.
@@ -67,18 +63,26 @@ create BOOT-OWNER OWNER-SIZE allot
 create BOOT-ARENA ARENA-CAP CELL + allot
 BOOT-OWNER BOOT-ARENA ARENA-CAP OWNER-INIT
 
-PERSISTED-PTR-VARIABLE WRITE-P       \ the segment that takes new bodies
-BOOT-OWNER WRITE-P !
+TYPED-VARIABLE WRITE-P nullable<u8>   \ the segment that takes new bodies
+BOOT-OWNER NULLABLE:SOME WRITE-P !
 
-: STRING-ARENA ( -- ^u8 ) WRITE-P @ ARENA@ ;
-: R-OFF ( -- ^n ) WRITE-P @ OFFSETS ;
-: R-LEN ( -- ^n ) WRITE-P @ LENGTHS ;
-: USED ( -- ^n ) WRITE-P @ USED-FIELD ;
-: BODIES ( -- ^n ) WRITE-P @ BODIES-FIELD ;
+\ WRITE-P is set as this file loads and only ever replaced.
+: WRITER ( -- ^u8 )
+   WRITE-P @ MATCH nullable
+      none OF s" intern.f: no segment takes new bodies" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: STRING-ARENA ( -- ^u8 ) WRITER ARENA@ ;
+: R-OFF ( -- ^n ) WRITER OFFSETS ;
+: R-LEN ( -- ^n ) WRITER LENGTHS ;
+: USED ( -- ^n ) WRITER USED-FIELD ;
+: BODIES ( -- ^n ) WRITER BODIES-FIELD ;
 
 create SLOT SLOTS cells allot       \ the last segment's hash slots: body index plus one
 variable PROBE
 
+\ The elaborator stages the arena address as an ordinary integer literal.
 : BASE ( -- n )
    STRING-ARENA PTR>N ;
 
@@ -122,8 +126,8 @@ variable PROBE
 
 public
 \ A file object's link puts a body the build's data holds into the table.
-: ADOPT ( n -- )
-   {: body:n :}
+: ADOPT ( ^u8 -- )
+   {: body:^ :}
    SPACE? 0= if E-COMP-STATE throw then
    data-base DPHW-CELL + @ 0<> if E-INTERN-REWIND throw then
    body SPACE-ADOPT 0<> if E-COMP-STATE throw then ;
@@ -138,7 +142,7 @@ private
    cap CELL + allot
    owner arena cap OWNER-INIT
    DATA-FLOOR:RAISE
-   owner WRITE-P !
+   owner NULLABLE:SOME WRITE-P !
    SLOT-CLEAR ;
 
 : ROOM? ( n -- bool ) {: u:n :}

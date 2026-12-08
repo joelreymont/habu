@@ -15,22 +15,31 @@ STRUCTURE datum DERIVE addr
 
 \ A file link zeroes scratch cells after each piece, so the list is made when
 \ first needed, in an arena: a cross-build runs this file on its host.
-TYPED-VARIABLE POOL-ARENA ^ARENA:arena SCRATCH-ONLY
-TYPED-VARIABLE POOL-VEC ^VEC:vector<datum> SCRATCH-ONLY
+TYPED-VARIABLE POOL-ARENA nullable<ARENA:arena> SCRATCH-ONLY
+TYPED-VARIABLE POOL-VEC nullable<VEC:vector<datum>> SCRATCH-ONLY
+
+: TEXTS ( -- ^ARENA:arena )
+   POOL-ARENA @ MATCH nullable
+      none OF ARENA:NEW dup NULLABLE:SOME POOL-ARENA ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: NEW-POOL ( -- ^VEC:vector<datum> )
+   TEXTS ARENA:ALLOCATOR 0 [type] datum VEC:NEW
+   dup NULLABLE:SOME POOL-VEC ! ;
 
 : POOL ( -- ^VEC:vector<datum> )
-   POOL-VEC @ NULL-PTR = if
-      ARENA:NEW POOL-ARENA !
-      POOL-ARENA @ ARENA:ALLOCATOR 0 [type] datum VEC:NEW POOL-VEC !
-   then
-   POOL-VEC @ ;
+   POOL-VEC @ MATCH nullable
+      none OF NEW-POOL ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 public
 
 \ Holds a copy of the bytes for the label numbered n.
 : ADD ( n str -- ) {: lbl:n text:str :}
    POOL VEC:PUSH {: d:^ :}
-   lbl d DATUM-LBL !  text POOL-ARENA @ ARENA:COPY d DATUM-TEXT ! ;
+   lbl d DATUM-LBL !  text TEXTS ARENA:COPY d DATUM-TEXT ! ;
 
 : COUNT ( -- n ) POOL VEC:COUNT ;
 
@@ -39,8 +48,10 @@ public
    d DATUM-LBL @  d DATUM-TEXT @ ;
 
 : EMPTY ( -- )
-   POOL-VEC @ NULL-PTR = if exit then
-   POOL-VEC @ 0 VEC:RESIZE ;
+   POOL-VEC @ MATCH nullable
+      none OF ENDOF
+      some OF 0 VEC:RESIZE ENDOF
+   ;MATCH ;
 
 \ When a build's code ends, every datum DATA-AFTER named has been laid.
 : ?LAID ( -- )

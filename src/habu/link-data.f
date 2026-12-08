@@ -241,7 +241,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    k 5 PRIM@ WL:PRIMITIVES <> if 0 exit then
    k PRIM-NAME$ PRIMITIVE-FACTS {: t:str :}
    t STR:LEN 0= if 0 exit then
-   t INTERN:TEXT BASE @ - ;
+   t INTERN:TEXT BASE@ - ;
 
 \ After the kernel and before DATA-IMAGE copies the space.
 : PRIM-TEXTS ( -- )
@@ -414,7 +414,7 @@ variable COPY-RUN-AT
 \ After the last store into the copy: each run's from rounded down to a cell,
 \ its to rounded up.
 : TOUCH-RUNS ( -- )
-   COPY-RUNS @ {: v:^ :}
+   COPY-RUNS RUNS@ {: v:^ :}
    v 0 VEC:RESIZE
    0 COPY-AT  COPY-N CELL *  v CELL-RUNS+
    v VEC:COUNT 0 ?do
@@ -429,14 +429,14 @@ variable COPY-RUN-AT
    begin dup end < if dup SET? 0= else false then while 1+ repeat ;
 
 \ COPY-RUN-AT's run's end, no later than end.
-: TOUCHED-END ( n -- n ) COPY-RUNS @ COPY-RUN-AT @ RUN@ nip min ;
+: TOUCHED-END ( n -- n ) COPY-RUNS RUNS@ COPY-RUN-AT @ RUN@ nip min ;
 
 \ The first non-zero cell at or after cell i and before end, or end; i itself
 \ when it is not before end.
 : NEXT-SET ( n n -- n )
    {: end:n :}
    dup end >= if exit then
-   COPY-RUNS @ {: v:^ :}
+   COPY-RUNS RUNS@ {: v:^ :}
    begin
       dup end < if dup v COPY-RUN-AT rot RUN-PAST v RUNS-N < else false then
    while
