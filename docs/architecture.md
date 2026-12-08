@@ -297,15 +297,17 @@ running words decides which names exist: `ENUM` and the sum-type definers
 generate definitions by `evaluate`, and `STRUCTURE` reads ahead. The check's
 process exits, so what ran leaves nothing behind, and its verdict is the load's.
 - **What acts.** A primitive acts when it changes a file, a process or a signal,
-  or calls foreign code. A check's standard input and output are `/dev/null`,
-  its result going to a copy of the output it was started with, and opening a
-  file to write acts, so no descriptor a check holds reaches anything: reading,
-  printing, `write`, `ioctl` and `poll` do not act.
+  or calls foreign code. A `FUNCTION:` word acts unless its declaration says
+  `READ-ONLY`, which the checker trusts as it does the signature. A check's
+  standard input and output are `/dev/null`, its result going to a copy of the
+  output it was started with, and opening a file to write acts, so no descriptor
+  a check holds reaches anything: reading, printing, `write`, `ioctl` and `poll`
+  do not act.
 - **A word acts when its body calls or names one that acts**, in a tick or a
   quotation literal as much as in a call. A quotation that acts is therefore
   never made during a check, so running a kept one is safe, and no type says
-  whether a quotation acts. The quotations the engine's image keeps are the
-  exception, and a test lists them.
+  whether a quotation acts. The engine's image keeps one that acts only where no
+  check runs it: the program's entry, the profiler and the linker's exit.
 - **A top-level word runs only when it does not act, takes no unknown value and
   was not rejected.** Otherwise the checker applies its type and its outputs are
   unknown; a tick of a word that acts is unknown too. When a word that does not
