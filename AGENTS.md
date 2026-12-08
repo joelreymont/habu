@@ -42,7 +42,9 @@ Application-specific policy and model workflows stay out of the language core.
 - Breaking changes are kept to a minimum: a change to a word, construct or
   effect a consumer uses is made only when nothing that keeps it will do
   (Joel, 2026-12-08: "we need to start minimizing breaking changes going
-  forward").
+  forward"). Those that remain reach consumers together in one Habu
+  install, never one install at a time (Joel, 2026-12-08: "do all those
+  dots as 1 habu rollout, not as constant breakage").
 - There are no runtime checks: check things statically as much as possible.
   Code instrumented with bounds and other checks may be generated on demand,
   never by default.
