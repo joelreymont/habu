@@ -281,15 +281,19 @@ private
 : SOURCE@ ( ^plan n -- ^source )
    {: plan k:n :} plan PLAN-STORE @ STORE-SOURCES @ k VEC:AT ;
 
+\ Appends `f(`, opening a call PostgreSQL may inline: a store's function
+\ or a LANGUAGE sql one of the runtime's.
+: +OPEN-CALL ( ^rel str -- ) {: v:^ f:str :} v f +SQL v s" (" +SQL ;
+
 \ Appends `f(a)`.
 : +CALL ( ^rel str str -- )
    {: v:^ f:str a:str :}
-   v f +SQL v s" (" +SQL v a +SQL v s" )" +SQL ;
+   v f +OPEN-CALL v a +SQL v s" )" +SQL ;
 
 \ Appends `f(` the rel `)`.
 : +APPLY ( ^rel str ^rel -- )
    {: v:^ f:str a:^ :}
-   v f +SQL v s" (" +SQL v a +REL v s" )" +SQL ;
+   v f +OPEN-CALL v a +REL v s" )" +SQL ;
 
 \ Appends the binding's value.
 : +BINDING ( ^rel ^binding -- ) BINDING-SQL @ +REL ;
@@ -297,12 +301,12 @@ private
 \ Appends `f(` the binding's value `)`.
 : +CALL-OF ( ^rel str ^binding -- )
    {: v:^ f:str b:^ :}
-   v f +SQL v s" (" +SQL v b +BINDING v s" )" +SQL ;
+   v f +OPEN-CALL v b +BINDING v s" )" +SQL ;
 
 \ Appends `f(` the term node's parameter `)`.
 : +CALL-TERM ( ^plan ^rel str n -- )
    {: plan v:^ f:str node:n :}
-   v f +SQL v s" (" +SQL plan v node +TERM-ARG v s" )" +SQL ;
+   v f +OPEN-CALL plan v node +TERM-ARG v s" )" +SQL ;
 
 \ Appends the binding's value as a JSONB term.
 : +TERM ( ^plan ^rel ^binding -- )
@@ -847,7 +851,7 @@ private
 \ +CALL-OF of f and x, x as +BARE writes it.
 : +APPLY-BARE ( ^plan ^rel str ^binding -- )
    {: plan v:^ f:str x:^ :}
-   v f +SQL v s" (" +SQL plan v x +BARE v s" )" +SQL ;
+   v f +OPEN-CALL plan v x +BARE v s" )" +SQL ;
 
 \ +PART-UNDER, a guarded part as its bare column: only after +PART-GUARD.
 : +BARE-PART ( ^plan ^rel ^spread-part str -- )
@@ -898,8 +902,8 @@ private
    {: plan v:^ p:^ alias:str :}
    p SPREAD-PART-SHAPE @ {: x:n :}
    x 0< if plan v p alias +PART-UNDER exit then
-   v plan x SHAPE@ SHAPE-OUT @ +SQL
-   v s" (" +SQL plan v p alias +PART-UNDER v s" )" +SQL ;
+   v plan x SHAPE@ SHAPE-OUT @ +OPEN-CALL
+   plan v p alias +PART-UNDER v s" )" +SQL ;
 
 \ The terms of the spread's columns whose number q chooses.
 : TERM-COLUMNS ( ^plan ^spread [ n -- bool ] -- ^rel )
@@ -985,7 +989,7 @@ private
    x BINDING-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
    v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
-   v d +SQL v s" (" +SQL
+   v d +OPEN-CALL
    plan v x BINDING-SHAPE @ y +OWN-TYPED? 0= if v f y +CALL-OF then
    v s" )" +SQL ;
 
@@ -1077,7 +1081,7 @@ private
    plan NEW-SQL {: v:^ :}
    plan v x +OPEN-GUARD plan v x +BARE v s"  = " +SQL
    cs EMPTY? if
-      v plan t SHAPE@ SHAPE-IN @ +SQL v s" (" +SQL
+      v plan t SHAPE@ SHAPE-IN @ +OPEN-CALL
       plan v sp LAST-PART alias +PART-UNDER v s" )" +SQL
    else v cs +REL then
    v x +CLOSE-GUARD v ;
@@ -1165,7 +1169,7 @@ private
 \ term: `alias.vK_i`, through the output function of its shape x.
 : +PART-READ ( ^plan ^rel str n n n -- )
    {: plan v:^ alias:str var:n i:n x:n :}
-   x 0< 0= if v plan x SHAPE@ SHAPE-OUT @ +SQL v s" (" +SQL then
+   x 0< 0= if v plan x SHAPE@ SHAPE-OUT @ +OPEN-CALL then
    v alias +SQL v s" ." +SQL v var i +PART-NAME
    x 0< 0= if v s" )" +SQL then ;
 
