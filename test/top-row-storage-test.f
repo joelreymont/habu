@@ -14,17 +14,16 @@ require src/lib/pty-harness.f
 require src/lib/engine-candidate.f
 require src/lib/process.f
 require src/lib/time.f
+require test/top-row-words.f
 
 \ File-global: the programs compile at run time in the scope a real program
 \ writes them in.
-variable TS-V
 create TS-B 8 allot
 : TS-BN ( -- ^n ) TS-B ;
 : TS-BC ( -- ^u8 ) TS-B ;
 PTR-VARIABLE TS-PV
 TYPED-VARIABLE TS-HK [ -- ]
 : TS-X ( -- ) ;
-: TS-F2 ( n -- n n ) dup ;
 : TS-RR ( r -- ) drop ;
 : TS-NN ( n -- ) drop ;
 TYPED-VARIABLE TS-SV str
@@ -292,6 +291,10 @@ private
 
 \ ---- children -----------------------------------------------------------------
 
+\ Text body as a subject that loads TS-V and TS-F2 first.
+: SRC$ ( str -- str ) {: body:str :}
+   SB-RESET  s\" require test/top-row-words.f\n" SB-APPEND  body SB-APPEND  SB$ ;
+
 : CHILD ( str -- PROCESS:ending ) {: src :}
    src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    oc ;
@@ -312,7 +315,7 @@ private
    [: s" : TS-B12 ( -- ) ['] TS-F2 execute ;" evaluate-closed ;] 70 TTHROWSQ
    S\" \"code\":\"E-INPUT-UNDERFLOW\"" HAS?  S\" \"token\":\"execute\"" HAS?
    DISARM
-   s" true REJECTION:JSON! ' TS-F2 execute" 70 EXITS
+   s" true REJECTION:JSON! ' TS-F2 execute" SRC$ 70 EXITS
    S\" \"code\":\"E-INPUT-UNDERFLOW\"" ERR-HAS?  S\" \"token\":\"execute\"" ERR-HAS? ;
 
 : CASE-CATCH-NON-XT ( -- )
@@ -391,7 +394,7 @@ private
 : CASE-LABEL ( -- )
    s" a tool's file label names an evaluated step's rejection at the word that ran it" T-LABEL
    S\" s\" /subject/label.f\" REJECTION:LABEL! true REJECTION:JSON! here TS-V !"
-   70 EXITS
+   SRC$ 70 EXITS
    S\" \"file\":\"/subject/label.f\"" ERR-HAS?
    S\" \"evaluated\":{\"source_line\":\"s\\\" /subject/label.f" ERR-HAS?
    S\" \"code\":\"E-RAW-CELL-PTR\"" ERR-HAS? ;

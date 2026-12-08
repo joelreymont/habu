@@ -6,100 +6,16 @@ require src/lib/test/subject.f
 require src/lib/test/ending.f
 require src/lib/process.f
 require src/lib/time.f
+require src/lib/string.f
+require test/checker-soundness-words.f
 
 package CHECKER-SOUNDNESS
+
+\ Text body as a subject that loads the cases' words first.
+: SRC$ ( str -- str ) {: body:str :}
+   SB-RESET  s\" require test/checker-soundness-words.f\n" SB-APPEND  body SB-APPEND  SB$ ;
+
 public
-
-STRUCTURE point FIELD x n FIELD y n ;STRUCTURE
-
-: TAKE-U8 ( u8 -- ) drop ;
-: TAKE-I64 ( i64 -- ) drop ;
-: MK-I64 ( -- i64 ) 300 ;
-: MK-U8 ( -- u8 ) 3 ;
-: CALL-I64 ( [ i64 -- ] -- ) MK-I64 swap execute ;
-: CALL-U8 ( [ u8 -- ] -- ) MK-U8 swap execute ;
-: CALL-I64-Q ( [ [ i64 -- ] -- ] -- ) ['] TAKE-I64 swap execute ;
-: CALL-U8-Q ( [ [ u8 -- ] -- ] -- ) ['] TAKE-U8 swap execute ;
-defer SET-U8 ( u8 -- )
-defer SET-I64 ( i64 -- )
-defer GET-U8 ( -- u8 )
-defer GET-I64 ( -- i64 )
-
-\ A callable declared `[ -- S ]` runs on whatever stack the callee holds.
-: TAIL-TWICE ( R [ -- S ] -- S ) dup >r execute r> execute ;
-: TAIL-ONCE ( R [ -- S ] -- S ) execute ;
-: TAIL-NAMED ( R [ R -- S ] -- S ) execute ;
-: TAIL-KEEP ( R [ -- ] -- R ) execute ;
-: TAIL-ARG ( R [ n -- ] -- R ) 1 swap execute ;
-: TAIL-NEST ( R [ R -- R [ -- S ] ] -- S ) execute execute ;
-: TAIL-UNDER ( R [ -- ] -- R ) >r 5 r> execute drop ;
-: TAIL-APPLY ( R [ R [ R -- R ] -- R ] [ R -- R ] -- R ) swap execute ;
-: TAIL-G ( R [ -- S ] -- S ) >r 5 r> execute ;
-: TAIL-PICK1 ( a a -- a ) nip ;
-: TAIL-PICK2 ( a a -- a ) drop ;
-: TAIL-EQ2 ( a a -- ) 2drop ;
-: TAIL-K ( a b [ a b -- ] -- ) execute ;
-: TAIL-N3 ( R [ R -- R [ R -- R [ -- S ] ] ] -- S ) execute execute execute ;
-: TAIL-D3 ( R [ R [ R [ -- S ] -- S ] -- S ] -- S ) [: TAIL-G ;] swap execute ;
-: TAIL-M4 ( R [ R -- R [ R [ R [ -- S ] -- S ] -- S ] ] -- S ) execute [: TAIL-G ;] swap execute ;
-: TAIL-RC3 ( R [ -- S ] n -- S ) dup 0 <> IF 1 - >r 7 swap r> RECURSE EXIT THEN drop execute ;
-: TAIL-MKT ( -- ) create does> ( R [ -- S ] -- S ) drop execute ;
-TAIL-MKT TAIL-T1
-: TAIL-MKU ( -- ) create does> ( R [ -- ] -- R ) drop >r 9 r> execute drop ;
-TAIL-MKU TAIL-U1
-TYPED-VARIABLE TAIL-QA [ -- n ]
-defer TAIL-QR ( R [ R -- R ] -- R )
-defer TAIL-DF ( R [ R -- S ] -- S )
-\ A family argument is read and written, as a pointee is.
-STRUCTURE tailvals<a> OPAQUE FIELD data ^a ;STRUCTURE
-: TAIL-VPUT ( a tailvals<a> -- ) TAILVALS-UNMAKE ! ;
-: TAIL-VK ( R tailvals<[ R -- R ]> -- R ) [: ;] swap TAIL-VPUT ;
-: TAIL-VKN ( R tailvals<tailvals<[ R -- R ]>> -- R ) drop ;
-: TAIL-RETAG ( tailvals<a> a -- tailvals<a> ) drop ;
-: TAIL-RETAGN ( tailvals<tailvals<a>> a -- tailvals<tailvals<a>> ) drop ;
-: TAIL-RETAGP ( ^a a -- ^a ) drop ;
-: TAIL-STORE ( R ^[ R -- R ] -- R ) [: ;] swap ! ;
-\ A view's element type names its storage, whatever record holds the view.
-STRUCTURE tailview<a,b,c,d> FIELD view mut-view<a,b,c,d> ;STRUCTURE
-: TAIL-TAKEV ( R tailview<p,q,a,[ R -- R ]> -- R tailview<p,q,a,[ R -- R ]> ) ;
-\ A literal runs on any stack, so it takes the row of the cell it is stored in.
-TYPED-VARIABLE TAIL-QI [ n -- n ]
-TYPED-VARIABLE TAIL-Q0 [ -- ]
-: TAIL-ST ( ^a a -- ) drop drop ;
-: TAIL-PIN ( R [ R -- R ] -- R [ R -- R ] ) ;
-: TAIL-TAKE0 ( [ -- ] -- ) drop ;
-\ A family built around a literal is a value, as the literal is.
-STRUCTURE tailhook<a> DERIVE addr FIELD fn a ;STRUCTURE
-TYPED-VARIABLE TAIL-QH tailhook<[ n -- n ]>
-: TAIL-TV ( R [ -- a ] -- R a ) execute ;
-defer TAIL-HF ( R [ R -- R ] -- R ^tailhook<[ R -- R ]> )
-defer TAIL-HG ( R [ R -- R ] -- R [ -- ^tailhook<[ R -- R ]> ] )
-\ A literal's open input row binds to the linear value its callee keeps.
-DEFLINEAR CHECKER-SOUNDNESS:ltok
-: LTOK-KEEP ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok ) ;
-defer LTOK-END ( CHECKER-SOUNDNESS:ltok -- )
-: TAIL-DUPAPPLY ( a [ a -- b ] -- a b ) over swap execute ;
-: TAIL-APPLY2 ( a [ a -- b ] -- b b ) over over execute >r execute r> ;
-defer TAIL-DUPAPPLY-D ( a [ a -- b ] -- a b )
-defer TAIL-APPLY2-D ( a [ a -- b ] -- b b )
-
-\ An inferred input that is a literal's own callable, met by a caller's.
-: TAIL-T6 IF drop [: ;] THEN [: ;] swap execute execute ;
-: TAIL-F6 IF drop [: ;] THEN [: ;] swap finally ;
-: TAIL-PICK3 ( a a bool -- a ) IF drop ELSE nip THEN ;
-: TAIL-T13 [: ;] true TAIL-PICK3 [: ;] swap execute execute ;
-: TAIL-RERUN ( R [ R -- R ] -- R ) dup >r execute r> execute ;
-
-\ A type whose name is the longest a family tail may be.
-NEWTYPE wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
-CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww )
-
-
-\ CS-K90's literal leaves 40 values of that type, so its escape rejection renders
-\ about 10 KB as the inferred effect and as much again as the actual callable.
-: CAPTURE-PAST$ ( -- str )
-   s" CS-K90 ( -- ) [: 0 CHECKER-SOUNDNESS:>WIDE dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup dup ;] CHECKER-SOUNDNESS:TAIL-ONCE" ;
-
 
 \ Source src, run as the subject, exits with code want.
 : RUNS ( str n -- ) {: src:str want:n :}
@@ -150,11 +66,11 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" CS-K9 ( -- n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-NAMED" CHECK-QUIET-CANDIDATE! -1 T=
    [: 1 ;] TAIL-NAMED 1 T=
    s" the rejection shows the callable's output keeping its input row" T-LABEL
-   s" : CS-K10 ( -- n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" : CS-K10 ( -- n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s" error[E-MISMATCH]: callable row escape" SUBJECT:REJECTED? TTRUE
-   s" : CS-K10 ( -- n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" : CS-K10 ( -- n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" = found: [ C -- C n ]\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K11 ( -- n ) [: ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" : CS-K11 ( -- n ) [: ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" = found: [ C -- C ]\n" SUBJECT:REJECTED? TTRUE
    s" a callable left under its own copy names the row that would contain itself" T-LABEL
    s" : CS-K98 ( R [ R -- R ] -- R ) dup execute ;" 70 SUBJECT:REJECTED {: e:str ok:bool :}
@@ -191,19 +107,19 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" : CS-K100 ( R [ R -- R | U -- U ] -- R ) dup >r execute r> drop ;" 70
    s" error[E-RETURN-STACK]" SUBJECT:REJECTED? TTRUE
    s" the rejection reads the same whatever the definition holds beneath it" T-LABEL
-   s" : CS-K19 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" : CS-K19 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s" error[E-MISMATCH]: callable row escape" SUBJECT:REJECTED? TTRUE
-   s" : CS-K19 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" : CS-K19 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" = found: [ C -- C n ]\n" SUBJECT:REJECTED? TTRUE
    s" its inferred effect is the body's up to the rejection, not the declared one" T-LABEL
-   s" true REJECTION:JSON! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" true REJECTION:JSON! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" \"code\":\"E-MISMATCH\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" true REJECTION:JSON! : CS-K22 ( x -- x n n ) [: 1 ;] CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" \"inferred\":\"x -- x [ -- n ]\"" SUBJECT:REJECTED? TTRUE
    s" a capture past the render buffers' first sizes grows them and leaves later renders without row tails" T-LABEL
    CAPTURE-PAST$ CHECK-QUIET-CANDIDATE! 0 T=
-   \ The subject is a fork of this process, so it renders with the grown buffers.
-   s" : CS-K91 ( -- ) [: CHECKER-SOUNDNESS:TAKE-U8 ;] CHECKER-SOUNDNESS:CALL-I64 ;" 70
+   \ The subject grows its own buffers, then renders with them.
+   s" CHECKER-SOUNDNESS:CAPTURE-PAST$ CHECK-QUIET-CANDIDATE! drop : CS-K91 ( -- ) [: CHECKER-SOUNDNESS:TAKE-U8 ;] CHECKER-SOUNDNESS:CALL-I64 ;" SRC$ 70
    s\" error[E-MISMATCH]: `CHECKER-SOUNDNESS:CALL-I64` takes [ i64 -- ]; the stack holds [ u8 -- ]\n"
       SUBJECT:REJECTED? TTRUE
    s" a forwarder may not pass the word's own input row as the callable's" T-LABEL
@@ -217,19 +133,19 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    \ `( R [ -- S ] -- S ) >r 1 r> execute` runs it on `R n`, so S = R is unsound.
    s" CS-K15 ( R [ -- ] -- R ) CHECKER-SOUNDNESS:TAIL-ONCE" CHECK-QUIET-CANDIDATE! 0 T=
    s" the rejection shows the word's own row standing in for the callable's" T-LABEL
-   s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s" error[E-MISMATCH]: callable row escape" SUBJECT:REJECTED? TTRUE
-   s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" = held: A would escape into R\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" : CS-K26 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" = found: [ R -- B ]\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K27 ( R [ A -- A ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP ;" 70
+   s" : CS-K27 ( R [ A -- A ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP ;" SRC$ 70
    s\" = held: B would escape into A\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K27 ( R [ A -- A ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP ;" 70
+   s" : CS-K27 ( R [ A -- A ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP ;" SRC$ 70
    s\" = found: [ A -- A ]\n" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K28 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" true REJECTION:JSON! : CS-K28 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" \"help\":\"declare the callable `[ R -- S ]` from the word's input row" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K72 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" 70
+   s" true REJECTION:JSON! : CS-K72 ( R [ R -- B ] -- B ) CHECKER-SOUNDNESS:TAIL-ONCE ;" SRC$ 70
    s\" ; held row A would escape into R\"" SUBJECT:REJECTED? TTRUE
    s" and the declarations it names certify" T-LABEL
    s" CS-K29 ( R [ -- ] -- R ) CHECKER-SOUNDNESS:TAIL-KEEP" CHECK-QUIET-CANDIDATE! -1 T=
@@ -248,7 +164,7 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" error[E-MISMATCH]: `execute` takes nothing; the stack holds n" SUBJECT:REJECTED? TTRUE
    s" : CS-K121 ( R [ R -- R ] -- R ) {: f :} 1 [: f execute ;] drop f execute drop ;" 70
    s" error[E-MISMATCH]: `execute` takes nothing; the stack holds n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K123 ( R [ R -- R ] -- R ) {: f :} 1 [: f CHECKER-SOUNDNESS:TAIL-NAMED ;] execute drop ;" 70
+   s" : CS-K123 ( R [ R -- R ] -- R ) {: f :} 1 [: f CHECKER-SOUNDNESS:TAIL-NAMED ;] execute drop ;" SRC$ 70
    s" error[E-MISMATCH]: `execute` takes nothing; the stack holds n" SUBJECT:REJECTED? TTRUE
    s" : CS-K124 ( R [ R -- R ] bool -- R ) {: f b :} 1 [: b IF f execute ELSE f execute THEN ;] execute drop ;" 70
    s" error[E-MISMATCH]: `execute` takes nothing; the stack holds n" SUBJECT:REJECTED? TTRUE
@@ -271,16 +187,16 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" CS-K128 ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP ['] CHECKER-SOUNDNESS:TAIL-NAMED execute ;] CHECKER-SOUNDNESS:TAIL-NAMED"
       CHECK-QUIET-CANDIDATE! -1 T=
    s" and one that copies it is rejected" T-LABEL
-   s" : CS-K129 ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-DUPAPPLY ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" 70
+   s" : CS-K129 ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-DUPAPPLY ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" SRC$ 70
    s" error[E-LINEAR-COPY]: a value copied while its type was open turned out linear" SUBJECT:REJECTED? TTRUE
-   s" : CS-K130 ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-APPLY2 ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" 70
+   s" : CS-K130 ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-APPLY2 ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" SRC$ 70
    s" error[E-LINEAR-COPY]: a value copied while its type was open turned out linear" SUBJECT:REJECTED? TTRUE
-   s" : CS-K129-D ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-DUPAPPLY-D ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" 70
+   s" : CS-K129-D ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-DUPAPPLY-D ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" SRC$ 70
    s" error[E-LINEAR-COPY]: a linear value is copied here" SUBJECT:REJECTED? TTRUE
-   s" : CS-K130-D ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-APPLY2-D ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" 70
+   s" : CS-K130-D ( CHECKER-SOUNDNESS:ltok -- CHECKER-SOUNDNESS:ltok CHECKER-SOUNDNESS:ltok ) [: ['] CHECKER-SOUNDNESS:LTOK-KEEP CHECKER-SOUNDNESS:TAIL-APPLY2-D ;] CHECKER-SOUNDNESS:TAIL-NAMED ;" SRC$ 70
    s" error[E-LINEAR-COPY]: a linear value is copied here" SUBJECT:REJECTED? TTRUE
    s" and one that drops it is rejected" T-LABEL
-   s" : CS-K131 ( CHECKER-SOUNDNESS:ltok -- ) [: ['] CHECKER-SOUNDNESS:LTOK-END CHECKER-SOUNDNESS:TAIL-NAMED ;] execute ;" 70
+   s" : CS-K131 ( CHECKER-SOUNDNESS:ltok -- ) [: ['] CHECKER-SOUNDNESS:LTOK-END CHECKER-SOUNDNESS:TAIL-NAMED ;] execute ;" SRC$ 70
    s" error[E-LINEAR-DROP]: a linear value is discarded here" SUBJECT:REJECTED? TTRUE
    s" a literal's callable demanded by a caller's input is held rigid" T-LABEL
    s" CS-K94 ( -- ) 5 [: drop 7 ;] false CHECKER-SOUNDNESS:TAIL-T6 ." CHECK-QUIET-CANDIDATE! 0 T=
@@ -290,7 +206,7 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" CS-K114 ( -- ) [: swap ;] false [: IF drop [: ;] THEN [: ;] swap finally ;] execute" CHECK-QUIET-CANDIDATE! 0 T=
    s" CS-K96 ( -- ) 5 [: drop 7 ;] CHECKER-SOUNDNESS:TAIL-T13 ." CHECK-QUIET-CANDIDATE! 0 T=
    s" a back edge tying one tail of a run quotation to another rejects" T-LABEL
-   s" : CS-K115 ( n -- ) [: CHECKER-SOUNDNESS:TAIL-NAMED ;] swap 0 ?do [: 1 ;] over execute drop drop [: CHECKER-SOUNDNESS:TAIL-RERUN ;] loop drop ;" 70
+   s" : CS-K115 ( n -- ) [: CHECKER-SOUNDNESS:TAIL-NAMED ;] swap 0 ?do [: 1 ;] over execute drop drop [: CHECKER-SOUNDNESS:TAIL-RERUN ;] loop drop ;" SRC$ 70
    s" = found: [ C [ C -- C ] -- C ]" SUBJECT:REJECTED? TTRUE
    s" a callable run through a quotation leaves nothing, so `.` after it underflows" T-LABEL
    s" : CS-RUN ( R [ R -- S ] -- S ) execute ; : CS-K107 ( -- ) [: ;] [: CS-RUN ;] execute . ; CS-K107" 70
@@ -327,9 +243,9 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" CS-K93 ( R [ R [ R -- R ] -- R ] -- R ) [: CHECKER-SOUNDNESS:TAIL-UNDER ;] swap [: CHECKER-SOUNDNESS:TAIL-EQ2 ;] CHECKER-SOUNDNESS:TAIL-K"
       CHECK-QUIET-CANDIDATE! 0 T=
    s" the rejection names the side whose row escaped, whichever branch holds it" T-LABEL
-   s" : CS-K71 ( R [ R [ R -- R ] -- R ] [ R -- R ] f -- R ) swap >r IF drop [: CHECKER-SOUNDNESS:TAIL-UNDER ;] ELSE THEN r> CHECKER-SOUNDNESS:TAIL-APPLY ;" 70
+   s" : CS-K71 ( R [ R [ R -- R ] -- R ] [ R -- R ] f -- R ) swap >r IF drop [: CHECKER-SOUNDNESS:TAIL-UNDER ;] ELSE THEN r> CHECKER-SOUNDNESS:TAIL-APPLY ;" SRC$ 70
    s\" = held: A would escape into R\n" SUBJECT:REJECTED? TTRUE
-   s" : CS-K71 ( R [ R [ R -- R ] -- R ] [ R -- R ] f -- R ) swap >r IF drop [: CHECKER-SOUNDNESS:TAIL-UNDER ;] ELSE THEN r> CHECKER-SOUNDNESS:TAIL-APPLY ;" 70
+   s" : CS-K71 ( R [ R [ R -- R ] -- R ] [ R -- R ] f -- R ) swap >r IF drop [: CHECKER-SOUNDNESS:TAIL-UNDER ;] ELSE THEN r> CHECKER-SOUNDNESS:TAIL-APPLY ;" SRC$ 70
    s\" = found: [ R -- R ]\n" SUBJECT:REJECTED? TTRUE
    \ Joins of two values: neither may narrow the other's declared row.
    s" CS-K44 ( R [ -- S ] -- S ) [: 1 ;] swap CHECKER-SOUNDNESS:TAIL-PICK2 execute" CHECK-QUIET-CANDIDATE! 0 T=
@@ -366,26 +282,26 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" a family built around a literal takes the declared callable's row" T-LABEL
    s" CS-K74 ( -- ) [: 1 + ;] CHECKER--SOUNDNESS-TAILHOOK:MAKE CHECKER-SOUNDNESS:TAIL-QH !" CHECK-QUIET-CANDIDATE! -1 T=
    s" a does> clause forwarding its row is rejected" T-LABEL
-   s" : CS-K37 ( -- ) create does> ( R [ R -- S ] -- S ) drop CHECKER-SOUNDNESS:TAIL-G ;" 70
+   s" : CS-K37 ( -- ) create does> ( R [ R -- S ] -- S ) drop CHECKER-SOUNDNESS:TAIL-G ;" SRC$ 70
    s" callable row escape" SUBJECT:REJECTED? TTRUE
-   s" : CS-K38 ( -- ) create does> ( R [ A -- B ] -- B ) drop CHECKER-SOUNDNESS:TAIL-G ;" 70
+   s" : CS-K38 ( -- ) create does> ( R [ A -- B ] -- B ) drop CHECKER-SOUNDNESS:TAIL-G ;" SRC$ 70
    s" callable row escape" SUBJECT:REJECTED? TTRUE
    s" a store or an install demands the declared callable" T-LABEL
    s" CS-K39 ( ^[ R [ R -- S ] -- S ] -- ) ['] CHECKER-SOUNDNESS:TAIL-G swap !" CHECK-QUIET-CANDIDATE! 0 T=
    s" CS-K48 ( -- ) ['] CHECKER-SOUNDNESS:TAIL-UNDER is CHECKER-SOUNDNESS:TAIL-QR" CHECK-QUIET-CANDIDATE! 0 T=
-   s" : CS-K48 ( -- ) ['] CHECKER-SOUNDNESS:TAIL-UNDER is CHECKER-SOUNDNESS:TAIL-QR ;" 70
+   s" : CS-K48 ( -- ) ['] CHECKER-SOUNDNESS:TAIL-UNDER is CHECKER-SOUNDNESS:TAIL-QR ;" SRC$ 70
    s" callable row escape" SUBJECT:REJECTED? TTRUE
    s" CS-K41 ( -- ) ['] CHECKER-SOUNDNESS:TAIL-G is CHECKER-SOUNDNESS:TAIL-DF" CHECK-QUIET-CANDIDATE! 0 T=
    s" an install with is names the escape" T-LABEL
-   s" : CS-K40 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
+   s" : CS-K40 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
    s" error[E-MISMATCH]: callable row escape: a callable declared with an implicit input row cannot keep or name the stack it runs on; held row A would escape into C" SUBJECT:REJECTED? TTRUE
-   s" : CS-K40 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
+   s" : CS-K40 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
    s\" = found: [ C -- D ]\n" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
+   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
    s\" \"code\":\"E-MISMATCH\",\"message\":\"callable row escape: a callable declared with an implicit input row cannot keep or name the stack it runs on; held row A would escape into C\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
+   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
    s\" \"token\":\"is\"" SUBJECT:REJECTED? TTRUE
-   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" 70
+   s" true REJECTION:JSON! : CS-K73 ( -- ) [: CHECKER-SOUNDNESS:TAIL-G ;] is CHECKER-SOUNDNESS:TAIL-DF ;" SRC$ 70
    s\" \"inferred\":\"-- [ E [ A -- F ] -- F ]\"" SUBJECT:REJECTED? TTRUE
    s" CS-K42 ( ^[ -- S ] -- ) [: ;] swap !" CHECK-QUIET-CANDIDATE! 0 T=
    s" CS-K43 ( R [ R -- S ] ^[ -- S ] -- R ) !" CHECK-QUIET-CANDIDATE! 0 T=
@@ -402,9 +318,9 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" error[E-BAD-STORAGE]: the type of `CS-QN` may hold a linear value" SUBJECT:REJECTED? TTRUE
    s" TYPED-VARIABLE CS-QN [ R [ R -- S ] -- S ]" 70
    s" = evaluated: TYPED-VARIABLE CS-QN [ R [ R -- S ] -- S ]" SUBJECT:REJECTED? TTRUE
-   s" TYPED-VARIABLE CS-QV CHECKER-SOUNDNESS:tailvals<[ -- S ]>" 70
+   s" TYPED-VARIABLE CS-QV CHECKER-SOUNDNESS:tailvals<[ -- S ]>" SRC$ 70
    s" error[E-BAD-STORAGE]: the type of `CS-QV` may hold a linear value" SUBJECT:REJECTED? TTRUE
-   s" TYPED-VARIABLE CS-QVV CHECKER-SOUNDNESS:tailvals<CHECKER-SOUNDNESS:tailvals<[ -- S ]>>" 70
+   s" TYPED-VARIABLE CS-QVV CHECKER-SOUNDNESS:tailvals<CHECKER-SOUNDNESS:tailvals<[ -- S ]>>" SRC$ 70
    s" error[E-BAD-STORAGE]: the type of `CS-QVV` may hold a linear value" SUBJECT:REJECTED? TTRUE
    s" a cell over a callable that names a row is rejected at its declaration" T-LABEL
    s" TYPED-VARIABLE CS-QR [ R -- R ]" 70
@@ -419,10 +335,10 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" stored type names row `R`" SUBJECT:REJECTED? TTRUE
    s" 2 TYPED-BUFFER CS-QT [ R -- R ]" 70
    s" error[E-BAD-STORAGE]: the type of `CS-QT` names a row" SUBJECT:REJECTED? TTRUE
-   s" TYPED-VARIABLE CS-QH CHECKER-SOUNDNESS:tailhook<[ R -- R ]>" 70
+   s" TYPED-VARIABLE CS-QH CHECKER-SOUNDNESS:tailhook<[ R -- R ]>" SRC$ 70
    s" error[E-BAD-STORAGE]: the type of `CS-QH` names a row" SUBJECT:REJECTED? TTRUE
    \ Admitted, the second callback would reach the minted token and print 4.
-   s" TYPED-VARIABLE CS-QF [ R [ R -- R ] [ S -- S ] -- R ] : CS-BOTH ( R [ R -- R ] [ R -- R ] -- R ) >r execute r> execute ; : CS-STB ( ^[ R [ R -- R ] [ R -- R ] -- R ] -- ) ['] CS-BOTH swap ! ; CS-QF CS-STB : CS-T ( -- ) 3 CSLN:SOME [: ;] [: swap 1 + swap ;] CS-QF @ execute CSLN:TAKE . ; CS-T" 70
+   s" TYPED-VARIABLE CS-QF [ R [ R -- R ] [ S -- S ] -- R ] : CS-BOTH ( R [ R -- R ] [ R -- R ] -- R ) >r execute r> execute ; : CS-STB ( ^[ R [ R -- R ] [ R -- R ] -- R ] -- ) ['] CS-BOTH swap ! ; CS-QF CS-STB : CS-T ( -- ) 3 CSLN:SOME [: ;] [: swap 1 + swap ;] CS-QF @ execute CSLN:TAKE . ; CS-T" SRC$ 70
    s" error[E-BAD-STORAGE]: the type of `CS-QF` names a row" SUBJECT:REJECTED? TTRUE
    s" a cell another rule rejects reports that rule, not its rows" T-LABEL
    s" TYPED-VARIABLE CS-QP ^[ R -- R ]" 70
@@ -525,7 +441,7 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s" defer CS-DR ( R -- R ) : CS-MK0 ( -- [ R -- R ] ) [: ;] ; : CS-K174 ( bool -- n ) CS-MK0 dup is CS-DR swap IF drop [: 1 + ;] THEN 1 swap execute ; true CS-K174 ."
       0 RUNS
    SUBJECT:OUT$ s\" 2\n" T$=
-   s" defer CS-RQ ( -- ^CHECKER-SOUNDNESS:point ) : CS-K175 ( [ -- ^CHECKER-SOUNDNESS:point ] -- ) is CS-RQ ;" 0 RUNS
+   s" defer CS-RQ ( -- ^CHECKER-SOUNDNESS:point ) : CS-K175 ( [ -- ^CHECKER-SOUNDNESS:point ] -- ) is CS-RQ ;" SRC$ 0 RUNS
    s" a word that only runs its quotation parameter takes a narrower one" T-LABEL
    s" : CS-RUNQ ( [ c -- c ] c -- c ) swap execute ; : CS-K167 ( -- n ) [: drop 5 ;] 3 CS-RUNQ ;" 0 RUNS ;
 
@@ -650,9 +566,9 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
 
 : WIDE-COUNT ( -- )
    s" depth and .s over a wide value or one of open width are rejected, naming the word and the value; a one-cell value is counted" T-LABEL
-   s" ENUM csdone solo pair ;ENUM : CS-D2 ( -- option<a> option<a> ) OPTION:NONE OPTION:NONE ; : CS-D3 ( option<n> -- ) drop ; : CS-D5 ( -- option<n> csdone n ) CS-D2 CS-D3 CHECKER--SOUNDNESS-CSDONE:SOLO depth ;" 70
+   s" ENUM csdone solo pair ;ENUM : CS-D2 ( -- option<a> option<a> ) OPTION:NONE OPTION:NONE ; : CS-D3 ( option<n> -- ) drop ; : CS-D5 ( -- option<n> csdone n ) CS-D2 CS-D3 CSDONE:SOLO depth ;" 70
    s" error[E-DEPTH-WIDE]: cannot count `option<n>`: it is one value held in 2 cells" SUBJECT:REJECTED? TTRUE
-   s\" ENUM csdone solo pair ;ENUM : CS-D6 ( -- csdone n ) CHECKER--SOUNDNESS-CSDONE:SOLO depth ; : CS-D7 ( -- ) CS-D6 nip 1 <> IF s\" depth counted a one-cell enum as other than 1\" 1 die THEN ; CS-D7" 0
+   s\" ENUM csdone solo pair ;ENUM : CS-D6 ( -- csdone n ) CSDONE:SOLO depth ; : CS-D7 ( -- ) CS-D6 nip 1 <> IF s\" depth counted a one-cell enum as other than 1\" 1 die THEN ; CS-D7" 0
       SUBJECT:EXITED? TTRUE
    s" true REJECTION:JSON! : CS-D4 ( -- option<n> ) 3 OPTION:SOME .s ;" 70
    s\" \"code\":\"E-DEPTH-WIDE\",\"message\":\"cannot count `option<n>`: it is one value held in 2 cells\"" SUBJECT:REJECTED? TTRUE
@@ -660,21 +576,6 @@ CAST: >WIDE ( n -- wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww
    s\" \"token\":\".s\"" SUBJECT:REJECTED? TTRUE
    s" : CS-D8 ( option<a> -- option<a> n ) depth ;" 70
    s" error[E-DEPTH-WIDE]: cannot count `option<a>`: it is one value, and how many cells it holds is not known here" SUBJECT:REJECTED? TTRUE ;
-
-private
-\ CSLN owns csln, so CS-L22 can mint one and erase it: a top-level DEFLINEAR
-\ has no owner to mint it.
-package CSLN
-public
-DEFLINEAR csln
-private
-LINEAR: MINT ( n -- csln )
-LINEAR: ERASE ( csln -- n )
-public
-: SOME ( n -- option<csln> ) MINT OPTION:SOME ;
-: TAKE ( option<csln> -- n ) MATCH option none OF 0 ENDOF some OF ERASE ENDOF ;MATCH ;
-;package
-public
 
 : LINEAR-LATE-COPY ( -- )
    s" a copy of a value that turns linear only at the definition's end is rejected at the copy" T-LABEL
@@ -722,7 +623,7 @@ public
    s\" \"code\":\"E-LINEAR-DROP\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"drop\"" STR:CONTAINS? TTRUE
    s" and one that only moves it is accepted, leaving what it moved" T-LABEL
-   S\" : CS-L21 ( option<csln> -- n option<csln> ) 3 [: swap ;] execute ; : CS-L22 ( -- ) 7 CSLN:SOME CS-L21 CSLN:TAKE 7 <> swap 3 <> or IF s\" CS-L21 did not leave 3 under the option it moved\" 1 die THEN ; CS-L22" 0
+   S\" : CS-L21 ( option<csln> -- n option<csln> ) 3 [: swap ;] execute ; : CS-L22 ( -- ) 7 CSLN:SOME CS-L21 CSLN:TAKE 7 <> swap 3 <> or IF s\" CS-L21 did not leave 3 under the option it moved\" 1 die THEN ; CS-L22" SRC$ 0
       SUBJECT:EXITED? TTRUE ;
 
 
@@ -743,5 +644,6 @@ public
    LINEAR-LATE-COPY
    T-REPORT ;
 
-RUN
 ;package
+
+CHECKER-SOUNDNESS:RUN

@@ -8,6 +8,7 @@
 require src/habu/verify-source.f
 require src/lib/test/assert.f
 require src/lib/test/subject.f
+require test/type-linear-rec.f
 
 T-RESET
 
@@ -254,7 +255,6 @@ cr
 
 \ A `nullable<t>` cell takes atomic@, atomic! and atomic-cas, and `=` and `<>`
 \ compare two of one `t`; atomic-add stays on plain cells.
-STRUCTURE rec FIELD a n ;STRUCTURE
 STRUCTURE other FIELD b n ;STRUCTURE
 s" TN1=" type s" TN1 ( ^nullable<rec> -- nullable<rec> ) atomic@" CHECK-QUIET-CANDIDATE! -1 T=
 s" TN2=" type s" TN2 ( nullable<rec> ^nullable<rec> -- ) atomic!" CHECK-QUIET-CANDIDATE! -1 T=
@@ -265,7 +265,7 @@ s" TN6=" type s" TN6 ( nullable<rec> nullable<other> -- bool ) =" CHECK-QUIET-CA
 s" TN7=" type s" TN7 ( n ^nullable<rec> -- n ) atomic-add" CHECK-QUIET-CANDIDATE! 0 T=
 s" TN8=" type s" TN8 ( nullable<lone> nullable<lone> ^nullable<lone> -- nullable<lone> ) atomic-cas" CHECK-QUIET-CANDIDATE! 0 T=
 s" a nullable cell takes SOME r once by atomic-cas against NONE" T-LABEL
-s\" require src/lib/adt/nullable.f\nTYPED-VARIABLE R rec  TYPED-VARIABLE C nullable<rec>\n: SWAP-IN ( -- nullable<rec> ) NULLABLE:NONE  R NULLABLE:SOME  C atomic-cas ;\n: CHECK ( -- ) NULLABLE:NONE C atomic!\n SWAP-IN NULLABLE:NONE = 0= IF s\" the first swap failed\" 1 die THEN\n SWAP-IN dup R NULLABLE:SOME = 0= IF s\" the second swap answered another value\" 1 die THEN\n MATCH nullable none OF s\" the cell held none\" 1 die ENDOF some OF R <> IF s\" the cell held another address\" 1 die THEN ENDOF ;MATCH ;\nCHECK\n" 0
+s\" require src/lib/adt/nullable.f\nrequire test/type-linear-rec.f\nTYPED-VARIABLE R TLIN:rec  TYPED-VARIABLE C nullable<TLIN:rec>\n: SWAP-IN ( -- nullable<TLIN:rec> ) NULLABLE:NONE  R NULLABLE:SOME  C atomic-cas ;\n: CHECK ( -- ) NULLABLE:NONE C atomic!\n SWAP-IN NULLABLE:NONE = 0= IF s\" the first swap failed\" 1 die THEN\n SWAP-IN dup R NULLABLE:SOME = 0= IF s\" the second swap answered another value\" 1 die THEN\n MATCH nullable none OF s\" the cell held none\" 1 die ENDOF some OF R <> IF s\" the cell held another address\" 1 die THEN ENDOF ;MATCH ;\nCHECK\n" 0
    SUBJECT:EXITED? TTRUE
 cr
 
