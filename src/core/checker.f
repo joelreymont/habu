@@ -907,8 +907,8 @@ EXPORT CHECK:REG-GROW1
 \ into fresh pages (REG-GROW1), which a written program cannot name.
 : GROW ( ^^u8 n n -- ) {: pv:^ ob:n nb:n :}
    data-base BOOT:IMAGE-BASE-CELL + @ {: image:n :}
-   pv @ NULL-PTR - {: at:n :}
-   image 0 =  at image < or  at here NULL-PTR - >= or IF pv ob nb REG-GROW1 EXIT THEN
+   pv @ PTR>N {: at:n :}
+   image 0 =  at image < or  at here PTR>N >= or IF pv ob nb REG-GROW1 EXIT THEN
    align here {: dst:^ :}
    nb CELL + 1- CELL / cells allot
    pv @ dst ob CELL + 1- CELL / ARENA-CELLS-COPY
@@ -935,10 +935,11 @@ package CHECK
 : ARENA-ENTRIES-RELEASE ( ^^n ^n n -- )
    {: pv:^ capv:^ width:n :}
    pv @ capv @ width * cells ARENA-UNMAP
-   NULL-PTR pv !  0 capv ! ;
+   0 capv ! ;
 
 \ --- the scratch region ------------------------------------------------------
-PTR-VARIABLE SCRATCH-OPEN   \ the open span's start, NULL when none
+EXPORT POINTER-STORAGE:OPTION-CELL
+OPTION-CELL SCRATCH-OPEN   \ the open span's start, none outside one
 
 ;package
 package CHECKER-REG
@@ -953,24 +954,27 @@ EXPORT CHECK:SCRATCH-OPEN
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : SCRATCH{ ( -- )
-   SCRATCH-OPEN @ NULL-PTR <> IF
+   SCRATCH-OPEN @ NULLABLE:SOME? IF
       s" `SCRATCH{` inside an open scratch span"
       s" a span is already open"
       s" close the open span with `}SCRATCH` first" SCRATCH-REJECT
    THEN
-   align here SCRATCH-OPEN ! ;
+   align here NULLABLE:SOME SCRATCH-OPEN ! ;
 
 : }SCRATCH ( -- )
-   SCRATCH-OPEN @ {: start:^ :}
-   start NULL-PTR = IF
-      s" `}SCRATCH` with no open scratch span"
-      s" no `SCRATCH{` before this"
-      s" open the span with `SCRATCH{`" SCRATCH-REJECT
-   THEN
-   here NULL-PTR - start NULL-PTR - - CELL / 0 ?do
-      start i cells + scratch-cell-mark
-   loop
-   NULL-PTR SCRATCH-OPEN ! ;
+   SCRATCH-OPEN @ MATCH nullable
+      none OF
+         s" `}SCRATCH` with no open scratch span"
+         s" no `SCRATCH{` before this"
+         s" open the span with `SCRATCH{`" SCRATCH-REJECT
+      ENDOF
+      some OF {: start:^u8 :}
+         here PTR>N start PTR>N - CELL / 0 ?do
+            start i cells + scratch-cell-mark
+         loop
+      ENDOF
+   ;MATCH
+   NULLABLE:NONE SCRATCH-OPEN ! ;
 ;package
 package CHECK
 
@@ -988,24 +992,28 @@ EXPORT POINTER-STORAGE:PERSISTED-OPTION-SLOTS
 EXPORT POINTER-STORAGE:PTR-TABLE-BASE
 EXPORT POINTER-STORAGE:TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
-EXPORT POINTER-STORAGE:OPTION-CELL
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 
 SCRATCH{
-PTR-VARIABLE SR-CHUNK   variable SR-USED   variable SR-SIZE
+OPTION-CELL SR-CHUNK   variable SR-USED   variable SR-SIZE
 }SCRATCH
 
 : SR-CHUNK-NEW ( n n -- ^n ) {: need:n bytes:n :}
    bytes ARENA-ALLOC {: c:^ :}
-   c SR-CHUNK !  bytes SR-SIZE !  need SR-USED !
+   c NULLABLE:SOME SR-CHUNK !  bytes SR-SIZE !  need SR-USED !
    c ;
 
 : SR-TAKE ( n -- ^n ) {: need:n :}
    SR-USED @ 7 + -8 and {: at:n :}
-   SR-CHUNK @ NULL-PTR <>  at need + SR-SIZE @ <=  and IF
-      at need + SR-USED !
-      SR-CHUNK @ at + EXIT
-   THEN
+   SR-CHUNK @ MATCH nullable
+      none OF ENDOF
+      some OF {: c:^n :}
+         at need + SR-SIZE @ <= IF
+            at need + SR-USED !
+            c at + EXIT
+         THEN
+      ENDOF
+   ;MATCH
    need  need SR-GRAIN max  SR-CHUNK-NEW ;
 
 \ The old bytes stay mapped: the region gives nothing back.
@@ -1028,22 +1036,22 @@ variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 \ admits only a plain scalar and never absorbs a nominal atom, arity-0 family,
 \ layout or nominal-bearing pointer. TVK is zeroed (TVK-ANY) on grow, reset and
 \ trial rollback; stored effect records (EN.B on var nodes) keep it in an image.
-PTR-VARIABLE TVT-P     PTR-VARIABLE RVT-P
-PTR-VARIABLE VRC-TV-P  PTR-VARIABLE VRC-RV-P   PTR-VARIABLE VRI-TV-P  PTR-VARIABLE VRI-RV-P
-PTR-VARIABLE EC-TV-P   PTR-VARIABLE EC-RV-P    PTR-VARIABLE EI-TV-P   PTR-VARIABLE EI-RV-P
-PTR-VARIABLE TVK-P
-PTR-VARIABLE NSCOPE-P   \ orthogonal storage restriction for type and row vars
-PTR-VARIABLE NLINEAR-P  \ why a type var takes no linear value (NLINEAR-WHY)
-PTR-VARIABLE TVP-P      \ how a type var was bound (TV-BIND)
-PTR-VARIABLE QCON-IDS-P   PTR-VARIABLE QCON-KINDS-P
-PTR-VARIABLE QCON-RIDS-P  PTR-VARIABLE QCON-NLIN-P
-PTR-VARIABLE QCON-SEEN-P   \ a taint row reached the var before its contract was taken
+TABLE-BASE TVT-P     TABLE-BASE RVT-P
+TABLE-BASE VRC-TV-P  TABLE-BASE VRC-RV-P   TABLE-BASE VRI-TV-P  TABLE-BASE VRI-RV-P
+TABLE-BASE EC-TV-P   TABLE-BASE EC-RV-P    TABLE-BASE EI-TV-P   TABLE-BASE EI-RV-P
+TABLE-BASE TVK-P
+TABLE-BASE NSCOPE-P   \ orthogonal storage restriction for type and row vars
+TABLE-BASE NLINEAR-P  \ why a type var takes no linear value (NLINEAR-WHY)
+TABLE-BASE TVP-P      \ how a type var was bound (TV-BIND)
+TABLE-BASE QCON-IDS-P   TABLE-BASE QCON-KINDS-P
+TABLE-BASE QCON-RIDS-P  TABLE-BASE QCON-NLIN-P
+TABLE-BASE QCON-SEEN-P   \ a taint row reached the var before its contract was taken
 \ A var E-I-TV minted: its record's offset + 1 (0 for none) and its id there.
-PTR-VARIABLE TVO-P  PTR-VARIABLE TVI-P
+TABLE-BASE TVO-P  TABLE-BASE TVI-P
 \ A var's letter, the one its signature or stored effect names it by; 0 for none.
-PTR-VARIABLE TVS-P
+TABLE-BASE TVS-P
 \ The letter E-LET-PLAN gives a var of the effect being stored, plus one; 0 for none.
-PTR-VARIABLE EC-LET-P
+TABLE-BASE EC-LET-P
 
 : TV-BYTES ( n -- n ) TV-PLANES * cells ;
 : TV-PLANE ( ^a n n -- ^a ) {: base:^ cap:n plane:n :}
@@ -1083,22 +1091,6 @@ PTR-VARIABLE EC-LET-P
    base cap 22 TV-PLANE QCON-SEEN-P !
    cap TV-CAP ! ;
 
-
-: TV-CLEAR ( -- )
-   NULL-PTR TVT-P !      NULL-PTR RVT-P !
-   NULL-PTR VRC-TV-P !   NULL-PTR VRC-RV-P !
-   NULL-PTR VRI-TV-P !   NULL-PTR VRI-RV-P !
-   NULL-PTR EC-TV-P !    NULL-PTR EC-RV-P !
-   NULL-PTR EI-TV-P !    NULL-PTR EI-RV-P !
-   NULL-PTR TVK-P !      NULL-PTR NSCOPE-P !
-   NULL-PTR QCON-IDS-P !   NULL-PTR QCON-KINDS-P !
-   NULL-PTR QCON-RIDS-P !   NULL-PTR TVP-P !
-   NULL-PTR NLINEAR-P !   NULL-PTR QCON-NLIN-P !
-   NULL-PTR TVO-P !   NULL-PTR TVI-P !
-   NULL-PTR TVS-P !   NULL-PTR EC-LET-P !
-   NULL-PTR QCON-SEEN-P !
-   0 TV-CAP ! ;
-TV-CLEAR
 
 : TV-GROW-CAP ( n -- n ) {: need:n :}
    need MAXTV-INIT max
@@ -2832,7 +2824,7 @@ defer CWIN-STATE ( -- ^^n ^n ^n )
 \ The bootstrap call-window store: the scan records an entry per call site
 \ through CWIN-STATE until the checked storage loads and takes these without
 \ copying.
-PTR-VARIABLE CWIN-BOOT  variable CWIN-BOOT-N  variable CWIN-BOOT-CAP
+TABLE-BASE CWIN-BOOT  variable CWIN-BOOT-N  variable CWIN-BOOT-CAP
 : CWIN-BOOT-DEFAULT ( -- ) [: CWIN-BOOT CWIN-BOOT-N CWIN-BOOT-CAP ;] is CWIN-STATE ;
 CWIN-BOOT-DEFAULT
 
@@ -3439,7 +3431,7 @@ CAST: REC-CELLS ( ^n -- ^^u8 )
 \ Every index from 0 names a record.
 : REC>INDEX ( ^n -- n )
    {: rec:^ :}
-   rec NULL-PTR - dbase@ - DICT-WORDLIST-SLOT 1+ cells / ;
+   rec PTR>N dbase@ - DICT-WORDLIST-SLOT 1+ cells / ;
 \ A lookup's record's index, -1 for none.
 : FOUND>INDEX ( nullable<n> -- n )
    MATCH nullable
@@ -3519,7 +3511,7 @@ EXPORT CHECKER-RESOLVE:REC-AT
    BUILDING? ix BUILD-FIRST @ >= and IF
       IMAGE-BASE ceiling
    ELSE
-      data-base NULL-PTR -  BUILDING? IF HB-CEILING @ ELSE ceiling THEN
+      data-base PTR>N  BUILDING? IF HB-CEILING @ ELSE ceiling THEN
    THEN {: base:n top:n :}
    top base - {: size:n :}
    off CELL < off size >= or IF s" checker: facts text outside DATA" EXIT-STATUS:INTERNAL die THEN
@@ -10181,7 +10173,7 @@ variable PKHAVE
    s STR:DATA c@ 94 = ;
 : SIG-CARET-BARE? ( str -- bool ) {: s:str :}
    s STR:LEN 1 <> IF RES-FALSE EXIT THEN
-   s STR:DATA NULL-PTR - SB@ NULL-PTR - - 1 + SL @ < 0= IF RES-TRUE EXIT THEN
+   s STR:DATA PTR>N SB@ PTR>N - 1 + SL @ < 0= IF RES-TRUE EXIT THEN
    s STR:DATA 1 + c@ 91 <> ;
 \ The pointee's first token of a `^` token SIG-CARET-BARE? passes: the rest of
 \ the token, else the `[` the lexer split from it.
@@ -11332,12 +11324,12 @@ variable ROOT-SET-W
 
 \ `( E1 E2 )`: the terminators, blank-separated; empty for a malformed list.
 : SIG-TERMS ( -- str )
-   SIG-RAW-TOK s" (" STR:= 0= IF NULL-PTR 0 >str EXIT THEN
+   SIG-RAW-TOK s" (" STR:= 0= IF s" " EXIT THEN
    SIG-RAW-TOK {: t:str :}
-   t STR:LEN 0=  t s" )" STR:=  or IF NULL-PTR 0 >str EXIT THEN
+   t STR:LEN 0=  t s" )" STR:=  or IF s" " EXIT THEN
    SI @ t STR:LEN - {: from:n :}
    SI @ SIG-TERMS-END {: to:n :}
-   to 0 < IF NULL-PTR 0 >str EXIT THEN
+   to 0 < IF s" " EXIT THEN
    SB@ from +  to from - >str ;
 
 
@@ -11440,9 +11432,9 @@ variable ROOT-SET-W
 
 : SIG-REST ( str -- str bool )
    {: ts:str :}
-   SIG-SPACE? 0= IF ts SGBAD-SYNTAX!  NULL-PTR 0 >str RES-FALSE EXIT THEN
+   SIG-SPACE? 0= IF ts SGBAD-SYNTAX!  s" " RES-FALSE EXIT THEN
    SL @ SI @ - 1 - {: u:n :}
-   u 1 < IF ts SGBAD-SYNTAX!  NULL-PTR 0 >str RES-FALSE EXIT THEN
+   u 1 < IF ts SGBAD-SYNTAX!  s" " RES-FALSE EXIT THEN
    SB@ SI @ + 1 +  u >str  RES-TRUE ;
 
 
@@ -12339,54 +12331,32 @@ variable CHK-CAND
 \ Per-symbol effect-record index state. USX-GEN is the mapping generation it was
 \ built at; USX-HI is the UEND it was last exact at; USX-BASE is the store its
 \ offsets were read against. An image holds them at 0: generation 0 is never
-\ HIDX-GEN's, and a null base is no store's.
+\ HIDX-GEN's, and a base of none is no store's.
 SCRATCH{
 variable USX-GEN   variable USX-HI
-PTR-VARIABLE USX-BASE
+OPTION-CELL USX-BASE
 \ The same three for the no-return/control-flag store.
 variable NRX-GEN   variable NRX-HI
-PTR-VARIABLE NRX-BASE
+OPTION-CELL NRX-BASE
 \ The node-intern index's store stamp. Its entries are store offsets, so a
-\ verbatim relocation changes only the address. Read through a cell-indexed
-\ ptr-field view so the nested pointer role survives the fetch.
-PTR-VARIABLE UIX-BASE
-PTR-VARIABLE CHX-BASE
+\ verbatim relocation changes only the address.
+OPTION-CELL UIX-BASE
+OPTION-CELL CHX-BASE
 \ The effect-cache owner: the store its memo cells were read against.
-PTR-VARIABLE HIDX-EFF-BASE
+OPTION-CELL HIDX-EFF-BASE
 variable CHX-HI
 }SCRATCH
 
 : USIGS ( -- ^u8 ) USIGS-P @ ;
 
-: UIX-BASE-FIELD ( -- ^^u8 )
-   UIX-BASE 0 ptr-field ;
-
-: UIX-BASE@ ( -- ^u8 )
-   UIX-BASE-FIELD @ ;
-
-: UIX-BASE! ( ^u8 -- )
-   UIX-BASE-FIELD ! ;
-
-: CHX-BASE@ ( -- ^u8 ) CHX-BASE 0 ptr-field @ ;
-: CHX-BASE! ( ^u8 -- ) CHX-BASE 0 ptr-field ! ;
-
-: USX-BASE-FIELD ( -- ^^u8 )
-   USX-BASE 0 ptr-field ;
-
-: USX-BASE@ ( -- ^u8 )
-   USX-BASE-FIELD @ ;
-
-: USX-BASE! ( ^u8 -- )
-   USX-BASE-FIELD ! ;
-
-: HIDX-EFF-BASE-FIELD ( -- ^^u8 )
-   HIDX-EFF-BASE 0 ptr-field ;
-
-: HIDX-EFF-BASE@ ( -- ^u8 )
-   HIDX-EFF-BASE-FIELD @ ;
-
-: HIDX-EFF-BASE! ( ^u8 -- )
-   HIDX-EFF-BASE-FIELD ! ;
+: UIX-BASE@ ( -- nullable<u8> ) UIX-BASE @ ;
+: UIX-BASE! ( nullable<u8> -- ) UIX-BASE ! ;
+: CHX-BASE@ ( -- nullable<u8> ) CHX-BASE @ ;
+: CHX-BASE! ( nullable<u8> -- ) CHX-BASE ! ;
+: USX-BASE@ ( -- nullable<u8> ) USX-BASE @ ;
+: USX-BASE! ( nullable<u8> -- ) USX-BASE ! ;
+: HIDX-EFF-BASE@ ( -- nullable<u8> ) HIDX-EFF-BASE @ ;
+: HIDX-EFF-BASE! ( nullable<u8> -- ) HIDX-EFF-BASE ! ;
 
 \ USIGS is a byte-addressed store (^u8), but its head cell holds a real cell
 \ value the checker metadata writes with `!`.
@@ -12541,7 +12511,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-START
    NAV-CLEAR                      \ no location or pending use outlives the store
    0 USX-GEN !                    \ every record the index points at is being dropped
    0 RECOVERY-START
-   NULL-PTR CHX-BASE! 0 CHX-HI !
+   NULLABLE:NONE CHX-BASE! 0 CHX-HI !
    0 UEND !
    0 USIGS-HEAD ! ;
 
@@ -12556,9 +12526,9 @@ USIGS-CLEAR
    USIGS {: next:^ :}
    \ Carry only a valid stamp: an invalidation must survive a grow. Any other
    \ stamp is dropped: the abandoned address may be mapped again.
-   old CHX-BASE@ = IF next ELSE NULL-PTR THEN CHX-BASE!
-   old UIX-BASE@ = IF next ELSE NULL-PTR THEN UIX-BASE!
-   NULL-PTR USX-BASE!   NULL-PTR HIDX-EFF-BASE!
+   old NULLABLE:SOME CHX-BASE@ = IF next NULLABLE:SOME ELSE NULLABLE:NONE THEN CHX-BASE!
+   old NULLABLE:SOME UIX-BASE@ = IF next NULLABLE:SOME ELSE NULLABLE:NONE THEN UIX-BASE!
+   NULLABLE:NONE USX-BASE!   NULLABLE:NONE HIDX-EFF-BASE!
    cap USIGS-CAP-U ! ;
 
 : USIGS-ENSURE {: need :}
@@ -12656,7 +12626,7 @@ variable SYM-ID
 \ A span inside the store is a stored, folded name: a copy would keep it twice,
 \ and a growth during the copy would read the abandoned pool.
 : SYM-COPY-FOLD ( str -- n n ) {: s:str :}
-   s STR:DATA NULL-PTR - SYM-STR NULL-PTR - - {: at:n :}
+   s STR:DATA PTR>N SYM-STR PTR>N - {: at:n :}
    s STR:LEN 0 > at 0 >= and at s STR:LEN + SYM-STR-U @ <= and IF at s STR:LEN EXIT THEN
    s STR:LEN SYM-STR-ENSURE
    SYM-STR-U @ {: off:n :}
@@ -12712,7 +12682,7 @@ private
 16 constant HT-NAME-BKT
 17 constant HT-NAME-NEXT
 18 constant HIDX-TABLES
-PTR-VARIABLE HIDX-MEM
+TABLE-BASE HIDX-MEM
 \ HIDX-GEN counts the times this mapping was dropped or re-laid-out. Starts at 1
 \ so a never-built index recorded as 0 can never look current.
 variable HIDX-GEN
@@ -12731,16 +12701,8 @@ variable HIDX-I
 variable HIDX-CUR
 }SCRATCH
 
-\ A plain variable @ yields a bare cell value, so the base is read through a
-\ cell-indexed ptr-field view to preserve the nested pointer role.
-: HIDX-MEM-FIELD ( -- ^^n )
-   HIDX-MEM 0 ptr-field ;
-
-: HIDX-MEM@ ( -- ^n )
-   HIDX-MEM-FIELD @ ;
-
-: HIDX-MEM! ( ^n -- )
-   HIDX-MEM-FIELD ! ;
+: HIDX-MEM@ ( -- ^n ) HIDX-MEM @ ;
+: HIDX-MEM! ( ^n -- ) HIDX-MEM ! ;
 
 1 HIDX-GEN !
 
@@ -12751,8 +12713,7 @@ variable HIDX-CUR
 \ it, so this is the one place HIDX-GEN moves.
 : HIDX-MEM-CLEAR ( -- )
    HIDX-GEN+
-   HIDX-MEM@ HIDX-MEM-U @ ARENA-UNMAP  0 HIDX-MEM-U !
-   NULL-PTR HIDX-MEM! ;
+   HIDX-MEM@ HIDX-MEM-U @ ARENA-UNMAP  0 HIDX-MEM-U ! ;
 
 HIDX-MEM-CLEAR
 
@@ -12837,9 +12798,9 @@ HIDX-MEM-CLEAR
 
 : HIDX-EFF-SYNC
    UEND @ HIDX-EFF-HI @ <
-   USIGS HIDX-EFF-BASE@ <> or IF
+   USIGS NULLABLE:SOME HIDX-EFF-BASE@ <> or IF
       HIDX-EPOCH+
-      USIGS HIDX-EFF-BASE!
+      USIGS NULLABLE:SOME HIDX-EFF-BASE!
    THEN ;
 
 : HIDX-ALLOC ( -- )
@@ -12957,12 +12918,6 @@ EXPORT POINTER-STORAGE:DATA-CELL
    units st STORE.BYTES @ * ;
 
 
-: FRESH-ARENA ( n -- ^u8 )
-   {: bytes:n :}
-   bytes 0= IF NULL-PTR EXIT THEN
-   bytes ARENA-ALLOC-BYTES ;
-
-
 : SAVE-STORE ( n -- )
    {: st:n :}
    st PTR-CELL @ st STORE.SAVED-PTR !
@@ -12973,12 +12928,20 @@ EXPORT POINTER-STORAGE:DATA-CELL
    ;MATCH ;
 
 
-: FRESH-STORE ( n -- )
+\ A store of no capacity keeps its saved base, which nothing reads at capacity 0.
+: FRESH-BASE ( n -- )
    {: st:n :}
-   st st STORE.SAVED-CAP @ STORE-BYTES FRESH-ARENA {: dst:^ :}
+   st st STORE.SAVED-CAP @ STORE-BYTES {: bytes:n :}
+   bytes 0= IF EXIT THEN
+   bytes ARENA-ALLOC-BYTES {: dst:^ :}
    st st STORE.PREFIX @ STORE-BYTES CELL + 1- CELL / {: n:n :}
    st STORE.SAVED-PTR @ dst n ARENA-CELLS-COPY
-   dst st PTR-CELL !
+   dst st PTR-CELL ! ;
+
+
+: FRESH-STORE ( n -- )
+   {: st:n :}
+   st FRESH-BASE
    st STORE.COUNT @ MATCH nullable
       none OF ENDOF
       some OF st STORE.PREFIX @ swap CELL-VIEW ! ENDOF
@@ -13217,7 +13180,7 @@ variable EC-RVN
 \ slot key -(idx+1), so a record never holds a live counter value.
 TABLE-BASE EC-AK-P     variable EC-AK-CAP
 variable EC-AKN
-PTR-VARIABLE FEP
+OPTION-CELL FEP
 variable FEP-OFF
 variable CHECKER-REC-SYM
 }SCRATCH
@@ -13230,16 +13193,23 @@ variable EC-RV-HW   variable EC-RV-LW
 
 \ Capacities are in cells. TOP-ROW-CELLS is the saved row's cell count, 0 when
 \ TOP-ROW-OFF is. TOP-RROW-OFF is the saved return row; 0 is none.
-PTR-VARIABLE TOP-READ-P   variable TOP-READ-CAP
-PTR-VARIABLE TOP-WRITE-P  variable TOP-WRITE-CAP
+SCRATCH{
+TABLE-BASE TOP-READ-P   variable TOP-READ-CAP
+TABLE-BASE TOP-WRITE-P  variable TOP-WRITE-CAP
+}SCRATCH
 variable TOP-WRITE-END    variable TOP-ROW-OFF
 variable TOP-READ-END     variable TOP-ROW-CELLS
 variable TOP-RROW-OFF
 variable TOP-ROW-TV       variable TOP-ROW-RV
 variable TOP-COPYING      variable TOP-SCOPE-SEEN
-NULL-PTR TOP-READ-P !  0 TOP-READ-CAP !  NULL-PTR TOP-WRITE-P !  0 TOP-WRITE-CAP !
+0 TOP-READ-CAP !  0 TOP-WRITE-CAP !
 0 TOP-WRITE-END !  0 TOP-ROW-OFF !  0 TOP-READ-END !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !
 0 TOP-COPYING !  0 TOP-SCOPE-SEEN !
+
+\ Whether pool is the interpret row's read store; at capacity 0 there is none.
+: TOP-READ-POOL? ( ^u8 -- bool ) {: pool:^ :}
+   TOP-READ-CAP @ 0= IF RES-FALSE EXIT THEN
+   pool TOP-READ-P @ BYTE-VIEW = ;
 
 : E-WBASE ( -- ^u8 )
    TOP-COPYING @ IF TOP-WRITE-P @ BYTE-VIEW ELSE USIGS THEN ;
@@ -13437,10 +13407,12 @@ $400 constant UIX-ENT-INIT        \ entries; grows geometrically
 1 constant UIX-E-BKT              \ the bucket it is chained in
 2 constant UIX-E-NEXT             \ the next entry in that bucket, +1; 0 ends it
 \ The mappings keep their largest capacity for the process; an image holds the
-\ pointers null, so UIX-EXACT allocates them again.
-PTR-VARIABLE UIX-BKT-P   PTR-VARIABLE UIX-ENT-P
+\ capacities 0, so UIX-EXACT allocates them again.
+SCRATCH{
+TABLE-BASE UIX-BKT-P   TABLE-BASE UIX-ENT-P
 variable UIX-BKT-CAP variable UIX-ENT-CAP
-\ In an image UIX-N rests 0 and the null base mismatches USIGS, so UIX-EXACT
+}SCRATCH
+\ In an image UIX-N rests 0 and the stamp of none mismatches USIGS, so UIX-EXACT
 \ drops the stale buckets before any chain walk.
 SCRATCH{
 variable UIX-N       variable UIX-HI
@@ -13460,14 +13432,14 @@ variable UIX-SPAN-LO   variable UIX-SPAN-HI   variable UIX-BN
    i UIX-ENT-CELLS * f + cells UIX-ENT + ;
 
 : UIX-READY? ( -- bool )
-   UIX-BKT-P @ 0= 0= ;
+   UIX-BKT-CAP @ 0 <> ;
 
 \ Every entry sits strictly below the mark, so a later UEND at or above it
 \ leaves every entry live and a UEND below it is a rewind this file did not
 \ perform.
 : UIX-STAMP ( -- )
    UEND @ UIX-HI !
-   USIGS UIX-BASE! ;
+   USIGS NULLABLE:SOME UIX-BASE! ;
 
 : UIX-DROP ( -- )
    0 UIX-N !
@@ -13483,8 +13455,6 @@ variable UIX-SPAN-LO   variable UIX-SPAN-HI   variable UIX-BN
 
 \ The index starts with no storage; the next append allocates it.
 : UIX-RESET ( -- )
-   NULL-PTR UIX-BKT-P !
-   NULL-PTR UIX-ENT-P !
    0 UIX-BKT-CAP !  0 UIX-ENT-CAP ! ;
 
 UIX-RESET
@@ -13710,7 +13680,7 @@ UIX-RESET
 : UIX-EXACT ( -- )
    UIX-READY? 0= IF UIX-ALLOC UIX-BUILD EXIT THEN
    UEND @ UIX-HI @ <
-   USIGS UIX-BASE@ <> or IF UIX-DROP UIX-BUILD EXIT THEN
+   USIGS NULLABLE:SOME UIX-BASE@ <> or IF UIX-DROP UIX-BUILD EXIT THEN
    UIX-STAMP ;
 
 \ The hit carries the table's mark down with the store: a bare `noff UEND !`
@@ -13878,11 +13848,11 @@ $400 constant CHX-ENT-INIT        \ entries; grows geometrically
 0 constant CHX-E-OFF              \ the interned content's store offset
 1 constant CHX-E-BKT              \ the bucket it is chained in
 2 constant CHX-E-NEXT             \ the next entry in that bucket, +1; 0 ends it
-\ CHX-N rests 0 and the null base mismatches USIGS, so CHX-EXACT drops the
-\ stale buckets before any chain walk.
-PTR-VARIABLE CHX-BKT-P   PTR-VARIABLE CHX-ENT-P
-variable CHX-BKT-CAP variable CHX-ENT-CAP
+\ CHX-N rests 0 and the stamp of none mismatches USIGS, so CHX-EXACT drops the
+\ stale buckets before any chain walk; an image holds the capacities 0.
 SCRATCH{
+TABLE-BASE CHX-BKT-P   TABLE-BASE CHX-ENT-P
+variable CHX-BKT-CAP variable CHX-ENT-CAP
 variable CHX-N
 variable CHX-I       variable CHX-J
 variable CHX-BP      \ the rebuild's record cursor
@@ -13899,11 +13869,11 @@ variable CHX-C
    i CHX-ENT-CELLS * f + cells CHX-ENT + ;
 
 : CHX-READY? ( -- bool )
-   CHX-BKT-P @ 0= 0= ;
+   CHX-BKT-CAP @ 0 <> ;
 
 : CHX-STAMP ( -- )
    UEND @ CHX-HI !
-   USIGS CHX-BASE! ;
+   USIGS NULLABLE:SOME CHX-BASE! ;
 
 : CHX-DROP ( -- )
    0 CHX-N !
@@ -13918,8 +13888,6 @@ variable CHX-C
    0 CHX-N !  CHX-STAMP ;
 
 : CHX-RESET ( -- )
-   NULL-PTR CHX-BKT-P !
-   NULL-PTR CHX-ENT-P !
    0 CHX-BKT-CAP !  0 CHX-ENT-CAP ! ;
 
 CHX-RESET
@@ -14014,7 +13982,7 @@ CHX-RESET
 
 : CHX-EXACT ( -- )
    CHX-READY? 0= IF CHX-ALLOC CHX-BUILD EXIT THEN
-   UEND @ CHX-HI @ < USIGS CHX-BASE@ <> or IF CHX-DROP CHX-BUILD EXIT THEN
+   UEND @ CHX-HI @ < USIGS NULLABLE:SOME CHX-BASE@ <> or IF CHX-DROP CHX-BUILD EXIT THEN
    CHX-STAMP ;
 
 \ Called only for a candidate at the top of an unfinished binding. A hit
@@ -14048,8 +14016,15 @@ CHX-RESET
    0 FEP-OFF ! ;
 
 : FEP-SET ( ^u8 -- )
-   dup FEP !
+   dup NULLABLE:SOME FEP !
    USIG-OFF 1 + FEP-OFF ! ;
+
+\ The record FEP-SET left; read only after a hit.
+: FEP@ ( -- ^u8 )
+   FEP @ MATCH nullable
+      none OF s" checker: FEP read before any record was found" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : FEP-OFF@ ( -- n )
    FEP-OFF @ ;
@@ -14084,11 +14059,11 @@ CHX-RESET
 
 : USX-STAMP ( -- )
    UEND @ USX-HI !
-   USIGS USX-BASE! ;
+   USIGS NULLABLE:SOME USX-BASE! ;
 
 : USX-SYNC ( -- )
    UEND @ USX-HI @ <
-   USIGS USX-BASE@ <> or IF 0 USX-GEN ! THEN ;
+   USIGS NULLABLE:SOME USX-BASE@ <> or IF 0 USX-GEN ! THEN ;
 
 SCRATCH{
 TABLE-BASE USX-P                            \ index-owned cursor
@@ -15230,7 +15205,7 @@ package CHECK
 
 : TOP-CELL-LOAD ( n ^u8 ^u8 -- n )
    {: cell:n node:^ pool:^ :}
-   pool TOP-READ-P @ BYTE-VIEW <> IF cell EXIT THEN
+   pool TOP-READ-POOL? 0= IF cell EXIT THEN
    node EN.D @ cell P-LOST!
    node EN.E @ 0 <> IF
       CP-LIT node EN.F @ 0 0 CP-NEW cell P-PROOF!
@@ -15284,7 +15259,7 @@ package CHECK
          pool RECURSE swap P-REST!                         \ ( head )
       endof
       EN-STALE of                                 \ EN.A 0: a cell lost to a live scope; EN.B: TOP-UNKNOWN
-         pool TOP-READ-P @ BYTE-VIEW <> IF
+         pool TOP-READ-POOL? 0= IF
             s" checker: stale type outside interpret row" EXIT-STATUS:INTERNAL die
          THEN
          r@ EN.B @ 0 <> IF TOP-UNKNOWN @ ELSE
@@ -15311,7 +15286,7 @@ package CHECK
          pool USIGS = IF r@ EN.C @ E-AK-BOUND ELSE 0 THEN {: bound:n :}
          bound 0 <> IF bound ELSE
             r@ pool E-I-STR r@ EN.C @
-            pool USIGS = pool TOP-READ-P @ BYTE-VIEW = or IF E-I-AK THEN
+            pool USIGS = pool TOP-READ-POOL? or IF E-I-AK THEN
             MK-ATOM-K
          THEN r> drop endof
       EN-PARAM of
@@ -18932,7 +18907,7 @@ variable EFFQ-DOUT          \ dout row offset
 
 : EFFECT-QUERY ( str -- bool )
    FIND-SIG dup EFFQ-OK !
-   if FEP @ E-DIN@ EFFQ-DIN !  FEP @ E-DOUT@ EFFQ-DOUT !
+   if FEP@ E-DIN@ EFFQ-DIN !  FEP@ E-DOUT@ EFFQ-DOUT !
    else 0 EFFQ-DIN !  0 EFFQ-DOUT ! then
    EFFQ-OK @ ;
 
@@ -19643,7 +19618,7 @@ EXPORT CHECKER-OVERLAY:LANDS-REC
 \ Whether the record in FEP is a recovery record, whose name stays free though
 \ the overlay holds it.
 : FEP-RECOVERY? ( -- bool )
-   FEP @ ER.ACTIVE @ EFF-RECOVERY = ;
+   FEP@ ER.ACTIVE @ EFF-RECOVERY = ;
 
 \ The duplicate guard of a certifying record.
 : CHECKER-CERT-DUP? ( str -- bool )
@@ -19923,7 +19898,7 @@ EXPORT CHECK:EFFECT-DIN-N
 EXPORT CHECK:EFFECT-QUERY
 EXPORT CHECK:EFFQ-DIN
 EXPORT CHECK:EFFQ-DOUT
-EXPORT CHECK:FEP
+EXPORT CHECK:FEP@
 EXPORT CHECK:MK-CON
 EXPORT CHECK:MK-PUSH
 EXPORT CHECK:UNIFY-IN
@@ -19933,7 +19908,7 @@ EXPORT CHECKER-OVERLAY:VALUE
    s REJECTS? IF RES-FALSE EXIT THEN
    s EFFECT-QUERY 0= IF RES-FALSE EXIT THEN
    EFFECT-DIN-N 0 <> IF RES-TRUE EXIT THEN
-   FEP @ E-INST-RESET
+   FEP@ E-INST-RESET
    EFFQ-DIN @ E-INST {: din:n :}
    EFFQ-DOUT @ E-INST  CC-N MK-CON din MK-PUSH  UNIFY-IN ;
 
@@ -20230,14 +20205,8 @@ variable NORET-CTL      \ the packed control word NORET-SCAN-SYM last read
 \ entry's, kept exact by the effect store's three seams (append, truncation,
 \ rebuild); a truncation walks NORET.SYMPREV instead of the whole store.
 
-: NRX-BASE-FIELD ( -- ^^u8 )
-   NRX-BASE 0 ptr-field ;
-
-: NRX-BASE@ ( -- ^u8 )
-   NRX-BASE-FIELD @ ;
-
-: NRX-BASE! ( ^u8 -- )
-   NRX-BASE-FIELD ! ;
+: NRX-BASE@ ( -- nullable<u8> ) NRX-BASE @ ;
+: NRX-BASE! ( nullable<u8> -- ) NRX-BASE ! ;
 
 : NRX@ ( n -- n )
    HT-NRX IDX-HEAD@ ;
@@ -20247,11 +20216,11 @@ variable NORET-CTL      \ the packed control word NORET-SCAN-SYM last read
 
 : NRX-STAMP ( -- )
    NORET-END @ NRX-HI !
-   NORETS NRX-BASE! ;
+   NORETS NULLABLE:SOME NRX-BASE! ;
 
 : NRX-SYNC ( -- )
    NORET-END @ NRX-HI @ <
-   NORETS NRX-BASE@ <> or IF 0 NRX-GEN ! THEN ;
+   NORETS NULLABLE:SOME NRX-BASE@ <> or IF 0 NRX-GEN ! THEN ;
 
 SCRATCH{
 variable NRX-POS                        \ byte offset cursor over the entry array
@@ -20309,7 +20278,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
 : NORET-GROW {: need :}
    need NORET-CAP-U @ 2 * max USIGS-ROUND-CAP {: cap:n :}
    NORET-P NORET-CAP-U @ cap GROW
-   NULL-PTR NRX-BASE!   \ the abandoned address may be mapped again
+   NULLABLE:NONE NRX-BASE!   \ the abandoned address may be mapped again
    cap NORET-CAP-U ! ;
 
 : NORET-ENSURE {: need :}
@@ -21594,7 +21563,7 @@ variable NZ-UNSET
    div thr or 0= IF
       CTL-FLAGS-CUR CTL-OPAQUE and 0 <>  i marks NZ-UNSET? and IF
          CURSYM @ CHECKER-FIND-USIG-SYM IF
-            FEP @ E-DIN@ i EN-INT-AT? IF DW-ZERO LEFT-CALL! THEN
+            FEP@ E-DIN@ i EN-INT-AT? IF DW-ZERO LEFT-CALL! THEN
          THEN
       THEN
       RES-FALSE EXIT
@@ -21917,10 +21886,10 @@ EXPORT CHECKER-OVERLAY:EXPORT-ROOM
 : CHECKER-EXPORT-RECORD ( str n nullable<n> bool -- )
    {: s:str src:n priv:nullable<n> publish:bool :}
    s priv EXPORT-CARRIES? {: carries:bool :}
-   FEP @ RECOVERY-RECORD? {: recovery:bool :}
+   FEP@ RECOVERY-RECORD? {: recovery:bool :}
    \ A failed declaration's record is uncertified outside its own run, and no copy
    \ can carry that.
-   FEP @ ER.ACTIVE @ EFF-RECOVERY = recovery 0= and IF s EXPORT-REJECTED THEN
+   FEP@ ER.ACTIVE @ EFF-RECOVERY = recovery 0= and IF s EXPORT-REJECTED THEN
    NEW
    FEP-OFF@ 1 - E-PTR EXPORT-EFF-INST
    s EXPORT-TAIL$ carries EXPORT-RECORD
@@ -23314,7 +23283,7 @@ EXPORT CHECKER-TAPE:K-NAME
    TOK-SYM @ 0= IF EXIT THEN
    BWIN-UNJUDGED @ 0= TOK-ABI-DONE @ 0= 0= or IF EXIT THEN
    -1 TOK-ABI-DONE !
-   TOK-SYM @ FIND-SIG-SYM IF FEP @ NULLABLE:SOME TOK-ABI-EFF ! THEN ;
+   TOK-SYM @ FIND-SIG-SYM IF FEP@ NULLABLE:SOME TOK-ABI-EFF ! THEN ;
 
 : TOK-INTRINSIC ( str -- n )
    BIND-TOK  TOK-CTL @ CTL>INTRINSIC ;
@@ -23332,11 +23301,11 @@ EXPORT CHECKER-TAPE:K-NAME
 
 : CALL-AUTHORITY ( n -- n ) {: sym:n :}
    sym PRIM-TRUSTED-SYM? IF CALL-REJECTED EXIT THEN
-   FEP @ RECOVERY-RECORD? IF CALL-RECOVERS EXIT THEN
+   FEP@ RECOVERY-RECORD? IF CALL-RECOVERS EXIT THEN
    ENFORCED? 0= IF CALL-APPLIES EXIT THEN
    sym EFFECT-EXTERNAL-SYM? IF CALL-APPLIES EXIT THEN
    sym PRIM-SYM? IF CALL-PRIMS EXIT THEN
-   FEP @ ER.ACTIVE @ EFF-RECOVERY = IF CALL-REJECTED EXIT THEN
+   FEP@ ER.ACTIVE @ EFF-RECOVERY = IF CALL-REJECTED EXIT THEN
    CALL-APPLIES ;
 
 variable CHECKER-PREFIX-CUT
@@ -25174,7 +25143,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 \ Defer sym's contract from its effect in FEP; the term states the defer's
 \ facts, which a stored callable must not exceed.
 : DEFER-QUOT ( n -- n ) {: sym:n :}
-   FEP @ EFF-QUOT {: q:n :}
+   FEP@ EFF-QUOT {: q:n :}
    sym CTL-WORD-SYM CTL-STATABLE and CTL-THROW or q Q-FACTS!
    q ;
 
@@ -27354,12 +27323,12 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
    \ A mover's token may be executed, so the body may move the root as a call does.
    sym CTL-FLAGS-SYM CTL-ROOTS and INH-ADD
    FEP-HIT? IF
-      FEP @ ER.ACTIVE @ EFF-RECOVERY = IF
-         FEP @ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
+      FEP@ ER.ACTIVE @ EFF-RECOVERY = IF
+         FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
          RES-TRUE RECOVERY-USED!
       THEN
-      FEP @ TICK-QUOT FEP @ USIG-SYM@ BTICK-EDGE BTICK-PUSH
-      TICK-PIN  sym FEP @ LEFT-TYPES
+      FEP@ TICK-QUOT FEP@ USIG-SYM@ BTICK-EDGE BTICK-PUSH
+      TICK-PIN  sym FEP@ LEFT-TYPES
    ELSE
       sym 0=  rec 0=  and IF TKF TKFU @ >str REJECT-UNDEFINED THEN
       OPAQUE-XT BTICK-PUSH
@@ -27617,7 +27586,7 @@ variable XPORT-TAIL
    CURSYM @ 0=  OK @ 0 <>  or IF EXIT THEN
    DCUR @ XE-PD @ <>  RCUR @ XE-PR @ <>  or IF EXIT THEN
    TOK-SYM @ FIND-SIG-SYM 0= IF EXIT THEN
-   FEP @ {: h:^ :}
+   FEP@ {: h:^ :}
    h E-HASR@ 0 <> IF EXIT THEN
    h EFF-DATA-ROWS SKIPPED-STEP ;
 

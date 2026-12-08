@@ -16,7 +16,6 @@ EXPORT CHECK:CWIN-STATE
    prior @ STATE !
    prior-n @ STATE-N !
    prior-cap @ STATE-CAP !
-   NULL-PTR prior !
    0 prior-n !
    0 prior-cap !
    [: STATE STATE-N STATE-CAP ;] is CWIN-STATE ;
