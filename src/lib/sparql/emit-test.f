@@ -3747,6 +3747,37 @@ HEAVY-SLICE-READ
    src al PAIR-SQL s\" E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'"
    STR:COUNT-SUB 2 T= ;
 
+\ A union's branch whose GRAPH beside other members holds GRAPHs joins by arms
+\ as the innermost GRAPHs do, alone or beside triples and FILTERs of their own.
+: TEST-GRAPH-NEST-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al GRAPH-LATE-STORE {: src:str :}
+   s" a GRAPH nest beside other members joins by the innermost's arms" T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { ?p <urn:b> ?k . GRAPH <urn:g1> { GRAPH <urn:g2> { ?p <urn:d> ?o } } } }"
+   src al PAIR-SQL {: nest:str :}
+   nest s" AS MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { ?p <urn:b> ?k . GRAPH <urn:g2> { ?p <urn:d> ?o } } }"
+   src al PAIR-SQL nest T$=
+   s" a GRAPH nest whose innermost FILTER reads its own variables keeps the arms"
+   T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { ?p <urn:b> ?k . GRAPH <urn:g1> { GRAPH <urn:g2> { ?p <urn:d> ?o FILTER(?o != <urn:z>) } } } }"
+   src al PAIR-SQL {: own:str :}
+   own s" AS MATERIALIZED" STR:COUNT-SUB 0 T=
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { ?p <urn:b> ?k . GRAPH <urn:g2> { ?p <urn:d> ?o FILTER(?o != <urn:z>) } } }"
+   src al PAIR-SQL own T$=
+   s" a GRAPH beside a member in a GRAPH joins by arms, one per outer graph"
+   T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { ?p <urn:b> ?k . GRAPH ?g { ?p <urn:d> ?x . GRAPH <urn:g2> { ?p <urn:d> ?o FILTER(?o != <urn:z>) } } } }"
+   src al PAIR-SQL {: beside:str :}
+   beside s" AS MATERIALIZED" STR:COUNT-SUB 0 T=
+   beside s" CROSS JOIN k.d2 AS t" STR:COUNT-SUB 2 T=
+   s" a GRAPH whose sibling in a GRAPH is a FILTER joins by the innermost's arms"
+   T-LABEL
+   s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { ?p <urn:b> ?k . GRAPH <urn:g1> { GRAPH <urn:g2> { ?p <urn:d> ?o } FILTER(?o != <urn:z>) } } }"
+   src al PAIR-SQL {: sibling:str :}
+   sibling s" AS MATERIALIZED" STR:COUNT-SUB 0 T=
+   sibling own T$= ;
+
 \ before, the group and after as one query, on src.
 : AROUND-SQL ( str str str str ^ALLOC:allocator -- str )
    {: before:str group:str after:str src:str al:^ :}
@@ -6970,7 +7001,7 @@ HEAVY-SLICE-READ
    [: TEST-DISTINCT-GROUPED ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
-   [: TEST-GRAPH-CHAIN ;] ARENA:WITH
+   [: TEST-GRAPH-CHAIN ;] ARENA:WITH [: TEST-GRAPH-NEST-ARMS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
    [: TEST-WALK-FUSED ;] ARENA:WITH [: TEST-STEP-SHAPES ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH

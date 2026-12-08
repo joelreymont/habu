@@ -2067,6 +2067,31 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?g ?s ?o WHERE { ?s a t:10 . GRAPH ?g { ?s t:23 ?o } }"
    s" {'head':{'vars':['g','s','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}}]}}"
    BOTH-EXPECT
+   \ A GRAPH nest beside another member answers as its innermost GRAPH joined to
+   \ the outer ones' other members, in each outer graph the store has, else none.
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH <urn:test:notes> { GRAPH t:7 { ?s t:23 ?o } } } }"
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH t:7 { ?s t:23 ?o } } }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}}]}}"
+   BOTH-EXPECT
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH t:7 { GRAPH <urn:test:notes> { ?s t:23 ?o } } } }"
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH <urn:test:notes> { ?s t:23 ?o } } }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
+   BOTH-EXPECT
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH t:9 { GRAPH t:7 { ?s t:23 ?o } } } }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH ?g { GRAPH t:7 { ?s t:23 ?o } } } }"
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH ?g {} GRAPH t:7 { ?s t:23 ?o } } }"
+   s" {'head':{'vars':['g','s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:8'}}]}}"
+   BOTH-EXPECT
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH ?g { ?s t:23 ?x . GRAPH t:7 { ?s t:23 ?o FILTER(?o != t:8) } } } }"
+   s" SELECT ?g ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH ?g { ?s t:23 ?x } GRAPH t:7 { ?s t:23 ?o FILTER(?o != t:8) } } }"
+   s" {'head':{'vars':['g','s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}}]}}"
+   BOTH-EXPECT
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH <urn:test:notes> { GRAPH t:7 { ?s t:23 ?o } FILTER(?o != t:8) } } }"
+   s" SELECT ?s ?o WHERE { ?s a t:10 . { ?s t:21 ?o } UNION { ?s a t:10 . GRAPH t:7 { ?s t:23 ?o } FILTER(?o != t:8) } }"
+   s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}}]}}"
+   BOTH-EXPECT
    \ The GRAPH's FILTER reads its own ?o.
    s" SELECT ?s ?o WHERE { ?s a t:10 ; rdfs:label ?l { ?s t:21 ?o } UNION { GRAPH t:7 { ?s t:23 ?o FILTER(?o != t:8) } } }"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:7'}}]}}"

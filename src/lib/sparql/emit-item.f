@@ -1685,7 +1685,7 @@ STRUCTURE leaf DERIVE addr
    again ;
 
 \ Whether each branch +CHAIN makes of the chain of UNIONs, or the lone group,
-\ at node is of an EXACT-ARM?, as a path's members, each a triple, are.
+\ at node joins its arm as SPARQL joins it, as a path's triples do.
 : EXACT-ARMS? ( ^plan n bool -- bool )
    {: plan node:n tables:bool :}
    plan TREE {: state :}
@@ -1694,7 +1694,7 @@ STRUCTURE leaf DERIVE addr
    true leaf spine begin
       {: exact:bool group:n next:^ :}
       state group tables WHOLE-UNION {: part:n :}
-      part 0= if plan group EXACT-ARM? else
+      part 0= if plan group EXACT-MEMBERS? else
          state part NODE-K case
             N-UNION of plan part tables RECURSE endof
             N-GRAPH of plan state part NODE-B@ tables RECURSE endof

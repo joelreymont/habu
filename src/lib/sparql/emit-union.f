@@ -184,22 +184,18 @@ private
    k N-FILTER = if plan group plan TREE node NODE-A@ MEMBERS-HOLD? exit then
    k N-TRIPLE = k N-OBJECTS = or k N-COLLECTION = or k N-BIND = or ;
 
-\ Whether each member of the group is an EXACT-MEMBER? or, where graphs holds,
-\ a GRAPH whose group's members each are; a GRAPH of a variable also binds it.
-: EXACT-MEMBERS? ( ^plan n bool -- bool )
-   {: plan group:n graphs:bool :}
+\ Whether each member of the group is an EXACT-MEMBER? or a GRAPH whose
+\ group is one in turn.
+: EXACT-MEMBERS? ( ^plan n -- bool )
+   {: plan group:n :}
    plan TREE {: state :}
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
-      state node NODE-K N-GRAPH = graphs and
-      if plan state node NODE-B@ false RECURSE
+      state node NODE-K N-GRAPH =
+      if plan state node NODE-B@ RECURSE
       else plan group node EXACT-MEMBER? then 0= if false exit then
       state list NODE-B@
    repeat drop true ;
-
-\ A GRAPH in a GRAPH is not exact: each nested GRAPH asks again, so a walk
-\ to the innermost would test its FILTERs once per GRAPH around it.
-: EXACT-ARM? ( ^plan n -- bool ) true EXACT-MEMBERS? ;
 
 \ How many branches b has, 0 for NULL-PTR: its source union item's sources
 \ where it has one, else its kept branches.

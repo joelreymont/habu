@@ -65,15 +65,16 @@
 \ walk's seeds; any other union or walk folds after the joined items up to the
 \ next OPTIONAL, MINUS or BIND.
 \
-\ A UNION of groups each holding only triples, BINDs and FILTERs reading
-\ only variables its triples and BINDs name joins by arms as such a union
-\ does, given end or not: its arms read each group, or the branches of a
-\ group whose solutions are a union's. Join distributes over Union (SPARQL
-\ 1.1 section 18.5). It folds where a union of sources does, by arms or as
-\ one derived table. Any other UNION of groups is a materialized CTE at the
-\ WITH, joined by name, where it has two or more kept branches, reads no
-\ enclosing row (no EXISTS around it substitutes a binding or is volatile),
-\ is in no walk's steps and has no given end; else it is one derived table.
+\ A UNION of groups each holding only triples, BINDs, GRAPHs of such groups
+\ and FILTERs reading only variables its other members name joins by arms as
+\ such a union does, given end or not: its arms read each group, or the
+\ branches of a group whose solutions are a union's. Join distributes over
+\ Union (SPARQL 1.1 section 18.5). It folds where a union of sources does,
+\ by arms or as one derived table. Any other UNION of groups is a
+\ materialized CTE at the WITH, joined by name, where it has two or more
+\ kept branches, reads no enclosing row (no EXISTS around it substitutes a
+\ binding or is volatile), is in no walk's steps and has no given end; else
+\ it is one derived table.
 \ PostgreSQL cannot pull such a union up into the query, so where it
 \ estimates one outer row it may put the derived table inside a Nested Loop
 \ with no Material node and evaluate the whole union again for each outer
