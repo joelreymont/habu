@@ -513,7 +513,7 @@ private
    {: plan a:^ o:^ :}
    a BINDING-SHAPE @ o BINDING-SHAPE @ <> if false exit then
    a BINDING-ALWAYS? o BINDING-ALWAYS? xor if false exit then
-   a BINDING-SPREAD @ o BINDING-SPREAD @ <> if false exit then
+   a BINDING-SPREAD @ o BINDING-SPREAD @ SAME-SPREAD? 0= if false exit then
    plan PLAN-CURSORS @ a BINDING-SQL @ o BINDING-SQL @ REL= ;
 
 \ Whether bindings a and o of one variable are both constants.
@@ -626,7 +626,7 @@ private
          it ITEM-UNION-COLUMNS @ {: cols:^ :} cols var FIND-VAR {: k:n :}
          k 0< if false exit then
          cols k VEC:AT {: c:^ :}
-         c BINDING-SHAPE @ -1 > c BINDING-SPREAD @ NULL-PTR = and exit
+         c BINDING-SHAPE @ -1 > c BINDING-SPREAD @ NULLABLE:SOME? 0= and exit
       ENDOF
       select OF false ENDOF
    ;MATCH 0= if false exit then
@@ -787,7 +787,7 @@ STRUCTURE from-run DERIVE addr
       bs shared i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT {: o:^ :}
-         o BINDING-SPREAD @ NULL-PTR = if ts list o +MEET-COPY then
+         o BINDING-SPREAD @ NULLABLE:SOME? 0= if ts list o +MEET-COPY then
       then
    loop list ;
 

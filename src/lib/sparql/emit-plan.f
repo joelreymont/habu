@@ -66,7 +66,6 @@ STRUCTURE spread-part DERIVE addr
 \ it holds each row's one key or an array of its keys.
 STRUCTURE data-key DERIVE addr
    FIELD key ^key FIELD one bool
-   FIELD places ^VEC:vector<u32>  \ per row: place in the set + 1, else 0
 ;STRUCTURE
 
 \ A VALUES column's key columns, of its data block's rows node and column.
@@ -82,13 +81,13 @@ MUTUAL spread chosen binding
 STRUCTURE spread DERIVE addr
    FIELD alias str
    FIELD parts ^VEC:vector<spread-part>
-   FIELD chosen ^chosen  \ NULL-PTR where it is no choice's
+   FIELD chosen nullable<chosen>
 ;STRUCTURE
 
-\ An IF's or COALESCE's choice: the IF's test, NULL-PTR for a COALESCE,
-\ and the value of each of its choices in order.
+\ An IF's or COALESCE's choice: the IF's test, none for a COALESCE, and
+\ the value of each of its choices in order.
 STRUCTURE chosen DERIVE addr
-   FIELD test ^rel
+   FIELD test nullable<rel>
    FIELD arms ^VEC:vector<binding>
 ;STRUCTURE
 
@@ -102,11 +101,11 @@ STRUCTURE binding DERIVE addr
    \ Bits 1 always, every row binds it; 2 merged, sql a COALESCE a meeting
    \ names; 4 a pair, a native COALESCE of two unmerged values; 8 column.
    FIELD flags n
-   FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
-   FIELD slot ^slot  \ the store's, its guard tested in sql; else NULL-PTR
+   FIELD spread nullable<spread>  \ a GENERIC binding's columns
+   FIELD slot nullable<slot>  \ the store's, its guard tested in sql
    FIELD alias str  \ the FROM item slot or data keys are read under, else empty
    FIELD digest str  \ sql's column's `digest`, empty with none
-   FIELD data ^data-keys  \ sql's VALUES column's keys, else NULL-PTR
+   FIELD data nullable<data-keys>  \ sql's VALUES column's keys
 ;STRUCTURE
 ;MUTUAL
 

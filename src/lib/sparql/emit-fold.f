@@ -243,14 +243,19 @@ private
 : KEEP-SPREADS ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- )
    {: plan scope:^ occs:^ :}
    occs VEC:COUNT 0 ?do
-      occs i VEC:AT {: o:^ :} o BINDING-SPREAD @ {: sp:^ :}
-      sp NULL-PTR = if -1 else scope o BINDING-VAR @ FIND-VAR then {: k:n :}
-      k -1 > if
-         scope k VEC:AT {: b:^ :}
-         b BINDING-SPREAD @ sp = if
-            plan AL sp COPY-SPREAD b BINDING-SPREAD !
-         then
-      then
+      occs i VEC:AT {: o:^ :}
+      o BINDING-SPREAD @ MATCH nullable
+         none OF ENDOF
+         some OF {: sp:^ :}
+            scope o BINDING-VAR @ FIND-VAR {: k:n :}
+            k -1 > if
+               scope k VEC:AT {: b:^ :}
+               b BINDING-SPREAD @ sp NULLABLE:SOME SAME-SPREAD? if
+                  plan AL sp COPY-SPREAD NULLABLE:SOME b BINDING-SPREAD !
+               then
+            then
+         ENDOF
+      ;MATCH
    loop ;
 
 \ Joins item at, a triple of one description source, a group union or

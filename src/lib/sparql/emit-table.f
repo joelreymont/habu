@@ -89,9 +89,12 @@ private
 
 \ Gives column c's spread, where it has one, back to the plan.
 : SPARE-SPREAD ( ^plan ^binding -- )
-   {: plan c:^ :} c BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if exit then
-   sp plan PLAN-SPREADS @ VEC:PUSH !  NULL-PTR c BINDING-SPREAD ! ;
+   {: plan c:^ :} c BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF
+         plan PLAN-SPREADS @ VEC:PUSH !  NULLABLE:NONE c BINDING-SPREAD !
+      ENDOF
+   ;MATCH ;
 
 \ c becomes a term column.
 : TERM-COLUMN ( ^plan ^binding -- )
@@ -142,7 +145,7 @@ private
       dup SPREAD-PARTS @ 0 VEC:RESIZE exit
    then
    plan SYNTAX-AL {: al:^ :} al [type] spread ALLOC:NEW {: c:^ :}
-   s" " c SPREAD-ALIAS ! NULL-PTR c SPREAD-CHOSEN !
+   s" " c SPREAD-ALIAS ! NULLABLE:NONE c SPREAD-CHOSEN !
    al 0 [type] spread-part VEC:NEW c SPREAD-PARTS ! c ;
 
 \ A part per root of spread sp.
@@ -186,20 +189,22 @@ private
    loop true ;
 
 \ Column c folds y's spread ys by the header's machine.
-: +SPREAD-FORM ( ^plan ^binding ^binding bool -- )
-   {: plan c:^ y:^ meet:bool :}
-   c BINDING-SPREAD @ {: cs:^ :} y BINDING-SPREAD @ {: ys:^ :}
+: +SPREAD-FORM ( ^plan ^binding ^binding ^spread bool -- )
+   {: plan c:^ y:^ ys:^ meet:bool :}
    ys TERM-PART? if plan c TERM-COLUMN exit then
-   cs NULL-PTR = if
-      meet c BINDING-SHAPE @ -1 > and c BINDING-SKIPPED? 0= and 0= if
-         plan c TERM-COLUMN exit
-      then
-      plan HELD-SPREAD dup plan swap c BINDING-SHAPE @ +ROOT-PART
-      dup c BINDING-SPREAD ! GENERIC c BINDING-SHAPE !
-   else
-      cs TERM-PART? if plan c TERM-COLUMN exit then
-      cs
-   then {: sp:^ :}
+   c BINDING-SPREAD @ MATCH nullable
+      none OF
+         meet c BINDING-SHAPE @ -1 > and c BINDING-SKIPPED? 0= and 0= if
+            plan c TERM-COLUMN exit
+         then
+         plan HELD-SPREAD dup plan swap c BINDING-SHAPE @ +ROOT-PART
+         dup NULLABLE:SOME c BINDING-SPREAD ! GENERIC c BINDING-SHAPE !
+      ENDOF
+      some OF {: cs:^ :}
+         cs TERM-PART? if plan c TERM-COLUMN exit then
+         cs
+      ENDOF
+   ;MATCH {: sp:^ :}
    plan sp ys ROOTS-IN? plan ys sp ROOTS-IN? and 0= if
       meet 0= if plan c TERM-COLUMN exit then
       true c BINDING-TYPED!
@@ -216,11 +221,11 @@ private
    {: y:^ :} y BINDING-SHAPE @ {: t:n :}
    t GENERIC = y BINDING-TERM @ STR:LEN 0<> and if KNOWN else t then ;
 
-\ Column c, a spread, folds y, which has none, by the header's machine; S
-\ taking a native y is TYPED unless y's root is its one part.
-: +PARTS-FORM ( ^plan ^binding ^binding bool -- )
-   {: plan c:^ y:^ meet:bool :}
-   c BINDING-SPREAD @ {: cs:^ :} y UNION-FORM {: t:n :}
+\ Column c, of spread cs, folds y, which has none, by the header's machine;
+\ S taking a native y is TYPED unless y's root is its one part.
+: +PARTS-FORM ( ^plan ^binding ^spread ^binding bool -- )
+   {: plan c:^ cs:^ y:^ meet:bool :}
+   y UNION-FORM {: t:n :}
    cs TERM-PART? if
       t KNOWN = if exit then
       plan cs 0 PART-AT SPREAD-PART-SHAPE @ t ONE-ROOT? if
@@ -241,15 +246,21 @@ private
    {: plan c:^ f:n t:n :}
    f KNOWN = t KNOWN = and if exit then
    f GENERIC = t GENERIC = or if plan c TERM-COLUMN exit then
-   plan f t max TERM-PARTS c BINDING-SPREAD ! GENERIC c BINDING-SHAPE ! ;
+   plan f t max TERM-PARTS NULLABLE:SOME c BINDING-SPREAD !
+   GENERIC c BINDING-SHAPE ! ;
 
 \ Folds branch binding y into column c by the header's machine; a native
 \ and a spread meet only where meet.
 : +BRANCH-FORM ( ^plan ^binding ^binding bool -- )
    {: plan c:^ y:^ meet:bool :}
-   y BINDING-SPREAD @ {: ys:^ :}
-   ys NULL-PTR <> if plan c y meet +SPREAD-FORM exit then
-   c BINDING-SPREAD @ NULL-PTR <> if plan c y meet +PARTS-FORM exit then
+   y BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF {: ys:^ :} plan c y ys meet +SPREAD-FORM exit ENDOF
+   ;MATCH
+   c BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF {: cs:^ :} plan c cs y meet +PARTS-FORM exit ENDOF
+   ;MATCH
    c BINDING-SHAPE @ {: f:n :} y UNION-FORM {: t:n :}
    f KNOWN = t KNOWN = or if plan c f t +KNOWN-FORM exit then
    f 0< if exit then
@@ -260,16 +271,22 @@ private
 \ roots where the branch is the union's first and y has no term part.
 : FIRST-FORM ( ^plan ^binding ^binding bool -- )
    {: plan c:^ y:^ first:bool :}
-   y BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = first 0= or if exit then
+   y BINDING-SPREAD @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
+   first 0= if exit then
    sp TERM-PART? if exit then
-   plan sp ROOT-PARTS c BINDING-SPREAD !  y BINDING-TYPED? c BINDING-TYPED!
-   c BINDING-SPREAD @ PART-COUNT 1 > if s" " c BINDING-DIGEST ! then ;
+   plan sp ROOT-PARTS {: rs:^ :} rs NULLABLE:SOME c BINDING-SPREAD !
+   y BINDING-TYPED? c BINDING-TYPED!
+   rs PART-COUNT 1 > if s" " c BINDING-DIGEST ! then ;
 
 \ Whether column c is NK.
 : TERM-BESIDE? ( ^binding -- bool )
-   BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if false else sp TERM-PART? then ;
+   BINDING-SPREAD @ MATCH nullable
+      none OF false ENDOF
+      some OF TERM-PART? ENDOF
+   ;MATCH ;
 
 \ Folds branch b, the first where first holds, into the union's columns; a
 \ new column's rel, of ts, is never written: it holds the column's copies.
@@ -282,7 +299,7 @@ private
       bs c BINDING-VAR @ FIND-VAR {: k:n :}
       k 0< if
          false c BINDING-ALWAYS! true c BINDING-SKIPPED!
-         c BINDING-SPREAD @ NULL-PTR <> c TERM-BESIDE? 0= and
+         c BINDING-SPREAD @ NULLABLE:SOME? c TERM-BESIDE? 0= and
          if plan c TERM-COLUMN then
       else
          bs k VEC:AT {: y:^ :}
@@ -328,11 +345,13 @@ private
 \ first part's, else GENERIC.
 : KEEPING-ROOT ( ^plan ^VEC:vector<relation> ^binding -- n )
    {: plan branches:^ c:^ :}
-   c BINDING-VAR @ {: var:n :} c BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR <> if
-      sp 0 PART-AT SPREAD-PART-SHAPE @ {: k:n :}
-      plan branches var k ALL-KEPT? if k else GENERIC then exit
-   then
+   c BINDING-VAR @ {: var:n :} c BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF {: sp:^ :}
+         sp 0 PART-AT SPREAD-PART-SHAPE @ {: k:n :}
+         plan branches var k ALL-KEPT? if k else GENERIC then exit
+      ENDOF
+   ;MATCH
    plan [: branches var rot ALL-KEPT? ;] ROOT-OF ;
 
 \ Each NK or always bound K column with a KEEPING-ROOT becomes N of it.
@@ -349,18 +368,25 @@ private
 \ Column c's spread, where it has one, copied to the syntax arena at its
 \ size; the held one goes back to the plan.
 : LASTING-SPREAD ( ^plan ^binding -- )
-   {: plan c:^ :} c BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if exit then
-   plan SYNTAX-AL sp COPY-SPREAD  plan c SPARE-SPREAD  c BINDING-SPREAD ! ;
+   {: plan c:^ :} c BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF {: sp:^ :}
+         plan SYNTAX-AL sp COPY-SPREAD  plan c SPARE-SPREAD
+         NULLABLE:SOME c BINDING-SPREAD !
+      ENDOF
+   ;MATCH ;
 
 \ Each column the fold left K, NK not always bound, or S of one part
 \ becomes T; each other column's spread is copied to last the compile.
 : END-COLUMNS ( ^plan ^VEC:vector<binding> -- )
    {: plan cols:^ :}
    cols VEC:COUNT 0 ?do
-      cols i VEC:AT {: c:^ :} c BINDING-SPREAD @ {: sp:^ :}
+      cols i VEC:AT {: c:^ :}
       c BINDING-ALWAYS? 0= c TERM-BESIDE? and c BINDING-SHAPE @ KNOWN = or
-      sp NULL-PTR <> if sp PART-COUNT 1 = or then
+      c BINDING-SPREAD @ MATCH nullable
+         none OF ENDOF
+         some OF PART-COUNT 1 = or ENDOF
+      ;MATCH
       if plan c TERM-COLUMN then
       plan c LASTING-SPREAD
    loop ;
@@ -508,11 +534,10 @@ private
       then
    else v b +BINDING then ;
 
-\ Appends ` p`, where named ` p AS vK_i`, for each part of b's spread, `,`
-\ between two.
-: +PART-COLUMNS ( ^plan ^rel ^binding bool -- )
-   {: plan v:^ b:^ named:bool :}
-   b BINDING-SPREAD @ {: sp:^ :}
+\ Appends ` p`, where named ` p AS vK_i`, for each part of sp, b's spread,
+\ `,` between two.
+: +PART-COLUMNS ( ^plan ^rel ^binding ^spread bool -- )
+   {: plan v:^ b:^ sp:^ named:bool :}
    sp PART-COUNT 0 ?do
       i 0<> if v s" ," +SQL then
       v s"  " +SQL plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
@@ -523,9 +548,10 @@ private
 \ shape; one with a spread as its parts.
 : +COLUMN-AS ( ^plan ^rel ^binding n bool -- )
    {: plan v:^ b:^ shape:n named:bool :}
-   b BINDING-SPREAD @ NULL-PTR <> if
-      plan v b named +PART-COLUMNS exit
-   then
+   b BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF {: sp:^ :} plan v b sp named +PART-COLUMNS exit ENDOF
+   ;MATCH
    v s"  " +SQL plan v b shape +VALUE
    named if v s"  AS " +SQL v b BINDING-VAR @ +NAME then ;
 
@@ -544,8 +570,10 @@ private
 \ parts' `vK_i`, `, ` between two.
 : +COLUMN-NAMES ( ^rel str ^binding -- )
    {: v:^ prefix:str c:^ :}
-   c BINDING-VAR @ {: var:n :} c BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if v prefix +SQL v var +NAME exit then
+   c BINDING-VAR @ {: var:n :} c BINDING-SPREAD @ MATCH nullable
+      none OF v prefix +SQL v var +NAME exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
    sp PART-COUNT 0 ?do
       i 0<> if v s" , " +SQL then
       v prefix +SQL v var i +PART-NAME
@@ -608,14 +636,16 @@ private
 \ T x's type: PostgreSQL flattens a UNION ALL only where its leaves agree.
 : +S-PART ( ^plan ^rel ^binding n bool -- )
    {: plan v:^ y:^ x:n typed:bool :}
-   y BINDING-SPREAD @ {: ys:^ :}
-   ys NULL-PTR = if
-      plan x y BINDING-SHAPE @ ONE-ROOT?
-      if y BINDING-SQL @ NULLABLE:SOME else NULLABLE:NONE then
-   else
-      plan x ys ROOT-COLUMNS dup EMPTY?
-      if drop NULLABLE:NONE else NULLABLE:SOME then
-   then MATCH nullable
+   y BINDING-SPREAD @ MATCH nullable
+      none OF
+         plan x y BINDING-SHAPE @ ONE-ROOT?
+         if y BINDING-SQL @ NULLABLE:SOME else NULLABLE:NONE then
+      ENDOF
+      some OF {: ys:^ :}
+         plan x ys ROOT-COLUMNS dup EMPTY?
+         if drop NULLABLE:NONE else NULLABLE:SOME then
+      ENDOF
+   ;MATCH MATCH nullable
       none OF plan v x +NULL ENDOF
       some OF {: w:^ :}
          plan x SHAPE@ SHAPE-TYPE @ {: t:str :}
@@ -629,22 +659,25 @@ private
 : PRESENTED-PART ( ^plan ^texts ^binding ^spread n bool -- ^rel )
    {: plan ts:^ y:^ sp:^ i:n typed:bool :}
    sp i PART-AT SPREAD-PART-SHAPE @ {: x:n :}
-   y BINDING-SPREAD @ {: ys:^ :}
-   sp TERM-PART? 0= ys NULL-PTR = typed or and if
+   y BINDING-SPREAD @ MATCH nullable
+      none OF true ENDOF
+      some OF drop typed ENDOF
+   ;MATCH sp TERM-PART? 0= and if
       ts NEW-REL {: out:^ :}
       plan ts [: plan out y x typed +S-PART out ;] IN-TEXTS-REL exit
    then
-   ys NULL-PTR <> x -1 > and if
-      plan ts [: plan x ys ROOT-COLUMNS ;] IN-TEXTS-REL exit
-   then
-   ts NEW-REL {: v:^ :}
-   ys NULL-PTR = if plan v y sp x +NK-PART v exit then
-   plan v ys LAST-PART ys SPREAD-ALIAS @ +PART-UNDER v ;
+   y BINDING-SPREAD @ MATCH nullable
+      none OF ts NEW-REL {: v:^ :} plan v y sp x +NK-PART v exit ENDOF
+      some OF ENDOF
+   ;MATCH {: ys:^ :}
+   x -1 > if plan ts [: plan x ys ROOT-COLUMNS ;] IN-TEXTS-REL exit then
+   ts NEW-REL {: w:^ :}
+   plan w ys LAST-PART ys SPREAD-ALIAS @ +PART-UNDER w ;
 
-\ Column c's spread's parts as branch binding y presents them: each part's
-\ sql its PRESENTED-PART, in ts.
-: PRESENTED-SPREAD ( ^plan ^texts ^binding ^binding -- ^spread )
-   {: plan ts:^ y:^ c:^ :} c BINDING-SPREAD @ {: sp:^ :}
+\ Column c's spread sp's parts as branch binding y presents them: each
+\ part's sql its PRESENTED-PART, in ts.
+: PRESENTED-SPREAD ( ^plan ^texts ^binding ^binding ^spread -- ^spread )
+   {: plan ts:^ y:^ c:^ sp:^ :}
    ts TEXTS-AL @ {: al:^ :}
    al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
    sp PART-COUNT 0 ?do
@@ -654,7 +687,7 @@ private
       p SPREAD-PART-SOURCE !
    loop
    al [type] spread ALLOC:NEW {: c:^ :}
-   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
+   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULLABLE:NONE c SPREAD-CHOSEN ! c ;
 
 \ Whether no two parts of spread sp are of one root; a term part has none.
 : ROOTS-APART? ( ^plan ^spread -- bool )
@@ -670,17 +703,28 @@ private
 \ from nothing: y's column, the constant it is, or NULL.
 : KEPT-COLUMN? ( ^plan ^binding ^binding -- bool )
    {: plan y:^ c:^ :}
-   c BINDING-SPREAD @ {: sp:^ :} y BINDING-SPREAD @ {: ys:^ :}
+   c BINDING-SPREAD @ {: sp :} y BINDING-SPREAD @ {: ys :}
    y UNION-FORM KNOWN = {: constant:bool :}
-   sp NULL-PTR <> constant and if
-      plan sp 0 PART-AT SPREAD-PART-SHAPE @ y BINDING-TERM @ HOLDS-KNOWN? 0=
-      exit
-   then
+   sp MATCH nullable
+      none OF ENDOF
+      some OF {: s:^ :}
+         constant if
+            plan s 0 PART-AT SPREAD-PART-SHAPE @ y BINDING-TERM @
+            HOLDS-KNOWN? 0= exit
+         then
+      ENDOF
+   ;MATCH
    constant y BINDING-COLUMN? or 0= if false exit then
-   ys NULL-PTR <> if
-      sp NULL-PTR = if false else plan ys ROOTS-APART? then exit
-   then
-   sp NULL-PTR <> if true exit then
+   ys MATCH nullable
+      none OF ENDOF
+      some OF {: t:^ :}
+         sp MATCH nullable
+            none OF false ENDOF
+            some OF drop plan t ROOTS-APART? ENDOF
+         ;MATCH exit
+      ENDOF
+   ;MATCH
+   sp NULLABLE:SOME? if true exit then
    y BINDING-SHAPE @ 0< if c BINDING-SHAPE @ 0< else c BINDING-SHAPE @ -1 > then ;
 
 \ Binds c's variable to branch b's value in c's form, NULL where b binds none,
@@ -688,7 +732,7 @@ private
 : +PRESENTED ( ^plan ^texts ^VEC:vector<binding> ^relation ^binding -- )
    {: plan ts:^ list:^ b:^ c:^ :}
    c BINDING-VAR @ {: var:n :} c BINDING-SHAPE @ {: shape:n :}
-   c BINDING-SPREAD @ {: sp:^ :}
+   c BINDING-SPREAD @ {: sp :}
    b RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
    k 0< if
@@ -697,12 +741,14 @@ private
       false list LAST BINDING-ALWAYS! true list LAST BINDING-COLUMN! exit
    then
    bs k VEC:AT {: y:^ :}
-   sp NULL-PTR = if NULL-PTR else plan ts y c PRESENTED-SPREAD then {: p:^ :}
-   p NULL-PTR = if
-      ts NEW-REL {: w:^ :} plan w y shape +VALUE w
-   else
-      plan ts [: plan p [: drop true ;] TERM-COLUMNS ;] IN-TEXTS-REL
-   then {: v:^ :}
+   sp MATCH nullable
+      none OF ts NEW-REL {: w:^ :} plan w y shape +VALUE w NULLABLE:NONE ENDOF
+      some OF {: s:^ :}
+         plan ts y c s PRESENTED-SPREAD {: q:^ :}
+         plan ts [: plan q [: drop true ;] TERM-COLUMNS ;] IN-TEXTS-REL
+         q NULLABLE:SOME
+      ENDOF
+   ;MATCH {: v:^ p :}
    list var shape v s" " BIND list LAST {: o:^ :}
    y BINDING-ALWAYS? o BINDING-ALWAYS! p o BINDING-SPREAD !
    plan y c KEPT-COLUMN? o BINDING-COLUMN! ;
@@ -937,11 +983,11 @@ STRUCTURE chain DERIVE addr
    {: plan b:^ alias:str c:^ :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS? {: always:bool :} c COPIED {: copied:n :}
-   c BINDING-DATA @ {: data:^ :} c BINDING-ALIAS @ {: was:str :}
+   c BINDING-DATA @ {: data :} c BINDING-ALIAS @ {: was:str :}
    var b BINDING-VAR ! always b BINDING-ALWAYS! b c TAKE
    plan b alias COLUMN-READ
    \ Only the first table c is read under selects c's key columns.
-   data NULL-PTR <> was STR:LEN 0= and if
+   data NULLABLE:SOME? was STR:LEN 0= and if
       data b BINDING-DATA ! alias b BINDING-ALIAS !
    then
    copied b BINDING-SQL @ REL-COPIES!
@@ -957,9 +1003,9 @@ STRUCTURE chain DERIVE addr
 
 \ Whether b holds sql, spread sp and shape x, which decide the column
 \ +COLUMN writes; a copy holds those of the binding it copies.
-: COLUMN-OF? ( ^binding ^rel ^spread n -- bool )
-   {: b:^ sql:^ sp:^ x:n :}
-   b BINDING-SQL @ sql = b BINDING-SPREAD @ sp = and
+: COLUMN-OF? ( ^binding ^rel nullable<spread> n -- bool )
+   {: b:^ sql:^ sp x:n :}
+   b BINDING-SQL @ sql = b BINDING-SPREAD @ sp SAME-SPREAD? and
    b BINDING-SHAPE @ x = and ;
 
 \ Whether binding k of bs holds an earlier binding's column.
@@ -992,7 +1038,7 @@ STRUCTURE chain DERIVE addr
    n 0 ?do
       cols i REPEATS? 0= if
          cols i VEC:AT {: c:^ :}
-         c BINDING-SQL @ {: sql:^ :} c BINDING-SPREAD @ {: sp:^ :}
+         c BINDING-SQL @ {: sql:^ :} c BINDING-SPREAD @ {: sp :}
          c BINDING-SHAPE @ {: x:n :}
          plan c alias c SET-COLUMN
          n i 1+ ?do

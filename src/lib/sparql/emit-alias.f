@@ -271,8 +271,8 @@ STRUCTURE extension DERIVE addr
       ENDOF
    ;MATCH ;
 
-: BIND-SPREAD ( ^VEC:vector<binding> n n ^spread ^rel -- )
-   {: list:^ var:n shape:n sp:^ x:^ :}
+: BIND-SPREAD ( ^VEC:vector<binding> n n nullable<spread> ^rel -- )
+   {: list:^ var:n shape:n sp x:^ :}
    list var shape x s" " BIND sp list LAST BINDING-SPREAD ! ;
 
 \ Appends a binding of var to x, of o's value's shape and spread; o may
@@ -319,8 +319,9 @@ STRUCTURE extension DERIVE addr
 
 \ The bytes a read of each part of the spread that is no bare column
 \ writes and copies, 0 for no spread.
-: PART-BYTES ( ^plan ^spread -- n )
-   {: plan sp:^ :} sp NULL-PTR = if 0 exit then
+: PART-BYTES ( ^plan nullable<spread> -- n )
+   {: plan s :} s MATCH nullable none OF 0 exit ENDOF some OF ENDOF ;MATCH
+   {: sp:^ :}
    plan WORK-AL NEW-TRANSIENT NEW-REL {: v:^ :}
    sp PART-COUNT 0 ?do
       sp i PART-AT {: p:^ :}

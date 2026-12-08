@@ -107,13 +107,13 @@ STRUCTURE keyed DERIVE addr
    b g BINDING-VAR @ NATIVE-OF {: n:^ :}
    n NULL-PTR = if g else n then ;
 
-\ g, a spread, reads p in each of its parts as a native branch's value
-\ is presented there, its term their COALESCE.
-: KEY-PARTS ( ^plan ^binding ^binding -- )
-   {: plan p:^ g:^ :}
-   plan plan TEXTS p g PRESENTED-SPREAD {: c:^ :}
+\ g, of spread sp, reads p in each of its parts as a native branch's
+\ value is presented there, its term their COALESCE.
+: KEY-PARTS ( ^plan ^binding ^binding ^spread -- )
+   {: plan p:^ g:^ sp:^ :}
+   plan plan TEXTS p g sp PRESENTED-SPREAD {: c:^ :}
    plan c [: drop true ;] TERM-COLUMNS g false SET-SQL
-   c g BINDING-SPREAD ! ;
+   c NULLABLE:SOME g BINDING-SPREAD ! ;
 
 \ Appends k's key ky's column to keys; g reads the slot's value from that
 \ column as g presents it, in each of its parts where g has a spread.
@@ -125,7 +125,10 @@ STRUCTURE keyed DERIVE addr
    plan probe ky alias +LOOKUP-SQL
    plan WORK-AL [type] binding ALLOC:NEW {: p:^ :}
    p k BINDING-VAR @ k BINDING-SHAPE @ probe s" " SET-BINDING
-   g BINDING-SPREAD @ NULL-PTR <> if plan p g KEY-PARTS exit then
+   g BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF {: sp:^ :} plan p g sp KEY-PARTS exit ENDOF
+   ;MATCH
    plan NEW-SQL {: v:^ :}
    plan v p g BINDING-SHAPE @ +VALUE
    v g false SET-SQL ;

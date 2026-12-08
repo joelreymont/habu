@@ -155,13 +155,11 @@ private
       +CTE ;] IN-STATEMENT
    plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
 
-\ The guarded slot of the part of b, a binding of the steps' start, of shape
-\ x's root, where it is the spread's one such part.
-: AN-PART ( ^plan n ^binding -- nullable<slot> )
-   {: plan x:n b:^ :}
+\ The guarded slot of the part of b, a binding of the steps' start, of
+\ spread sp, of shape x's root, where it is sp's one such part.
+: AN-PART ( ^plan n ^binding ^spread -- nullable<slot> )
+   {: plan x:n b:^ sp:^ :}
    plan b BINDING-SHAPE @ x ONE-ROOT? if NULLABLE:NONE exit then
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if NULLABLE:NONE exit then
    plan x sp LONE-ROOT {: k:n :}
    k 0< if NULLABLE:NONE exit then
    sp k PART-AT PART-SLOT ;
@@ -171,13 +169,18 @@ private
 : AN ( ^plan n ^binding ^rel -- ^rel )
    {: plan end:n b:^ g:^ :}
    g NULL-PTR <> if
-      plan end b AN-PART MATCH nullable
+      b BINDING-SPREAD @ MATCH nullable
          none OF ENDOF
-         some OF {: sl:^ :}
-            b BINDING-SPREAD @ SPREAD-ALIAS @ {: alias:str :}
-            plan g alias sl SLOT-GUARD @ +COL
-            plan NEW-SQL {: a:^ :}
-            plan a sl alias NULL-PTR +UNGUARDED-SQL a exit
+         some OF {: sp:^ :}
+            plan end b sp AN-PART MATCH nullable
+               none OF ENDOF
+               some OF {: sl:^ :}
+                  sp SPREAD-ALIAS @ {: alias:str :}
+                  plan g alias sl SLOT-GUARD @ +COL
+                  plan NEW-SQL {: a:^ :}
+                  plan a sl alias NULL-PTR +UNGUARDED-SQL a exit
+               ENDOF
+            ;MATCH
          ENDOF
       ;MATCH
       g s" true" +SQL
@@ -185,9 +188,10 @@ private
    plan NEW-SQL {: v:^ :}
    plan b BINDING-SHAPE @ end ONE-ROOT? if v b +BINDING v exit then
    b BINDING-SHAPE @ KNOWN = if plan v b plan end ROOT +KNOWN-PART v exit then
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if v exit then
-   plan end sp ROOT-COLUMNS ;
+   b BINDING-SPREAD @ MATCH nullable
+      none OF v ENDOF
+      some OF {: sp:^ :} plan end sp ROOT-COLUMNS ENDOF
+   ;MATCH ;
 
 \ AN of relation r's binding of the start's variable var, with g, empty
 \ where r binds none.
@@ -209,10 +213,12 @@ private
 \ those of the end's root may hold term t.
 : HELD? ( ^plan n str ^binding -- bool )
    {: plan end:n t:str b:^ :}
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if
-      plan end b BINDING-SHAPE @ b BINDING-TERM @ t ROOT-FOR? exit
-   then
+   b BINDING-SPREAD @ MATCH nullable
+      none OF
+         plan end b BINDING-SHAPE @ b BINDING-TERM @ t ROOT-FOR? exit
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
    sp PART-COUNT 0 ?do
       sp i PART-AT SPREAD-PART-SHAPE @ {: x:n :}
       plan end x s" " t ROOT-FOR? 0= if false unloop exit then
@@ -234,8 +240,10 @@ private
 : +START-ROOTS ( ^plan ^n ^n str ^binding -- )
    {: plan rs:^ hs:^ t:str b:^ :}
    plan rs hs t b b BINDING-SHAPE @ +START-ROOT
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if exit then
+   b BINDING-SPREAD @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
    sp PART-COUNT 0 ?do
       plan rs hs t b sp i PART-AT SPREAD-PART-SHAPE @ +START-ROOT
    loop ;
@@ -260,15 +268,17 @@ private
    x -1 > if
       bs x VEC:AT {: b:^ :}
       plan rs hs t b +START-ROOTS
-      b BINDING-SPREAD @ {: sp:^ :}
-      sp NULL-PTR <> if
-         sp PART-COUNT 0 ?do
-            sp i PART-AT SPREAD-PART-SHAPE @ {: y:n :}
-            plan y b AN-PART NULLABLE:SOME? if
-               w WALK-GUARDS @ plan y ROOT +BIT
-            then
-         loop
-      then
+      b BINDING-SPREAD @ MATCH nullable
+         none OF ENDOF
+         some OF {: sp:^ :}
+            sp PART-COUNT 0 ?do
+               sp i PART-AT SPREAD-PART-SHAPE @ {: y:n :}
+               plan y b sp AN-PART NULLABLE:SOME? if
+                  w WALK-GUARDS @ plan y ROOT +BIT
+               then
+            loop
+         ENDOF
+      ;MATCH
    then
    plan w WALK-ROOTS @ rs k 0= FOLD-BITS
    plan w WALK-HELDS @ hs k 0= FOLD-BITS

@@ -560,14 +560,17 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ the last where none is.
 : +CHOOSE ( ^plan ^chosen [ ^plan n -- ] str -- )
    {: plan c:^ q tail:str :}
-   c CHOSEN-ARMS @ {: bs:^ :} c CHOSEN-TEST @ {: t:^ :}
-   t NULL-PTR <> if
-      plan s" (CASE " SQL+ plan PLAN-OUT @ t +REL
-      plan s"  WHEN true THEN " SQL+ plan 0 q execute
-      plan s"  WHEN false THEN " SQL+ plan 1 q execute
-      tail STR:LEN 0<> if plan s"  ELSE " SQL+ plan tail SQL+ then
-      plan s"  END)" SQL+ exit
-   then
+   c CHOSEN-ARMS @ {: bs:^ :}
+   c CHOSEN-TEST @ MATCH nullable
+      none OF ENDOF
+      some OF {: t:^ :}
+         plan s" (CASE " SQL+ plan PLAN-OUT @ t +REL
+         plan s"  WHEN true THEN " SQL+ plan 0 q execute
+         plan s"  WHEN false THEN " SQL+ plan 1 q execute
+         tail STR:LEN 0<> if plan s"  ELSE " SQL+ plan tail SQL+ then
+         plan s"  END)" SQL+ exit
+      ENDOF
+   ;MATCH
    bs VEC:COUNT 1- {: last:n :}
    last 0= if plan 0 q execute exit then
    plan s" (CASE" SQL+
@@ -580,19 +583,21 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ whether the arm it takes is bound, a COALESCE's whether any arm is.
 : ANY-PART+ ( ^plan ^spread -- )
    {: plan sp:^ :}
-   sp SPREAD-CHOSEN @ {: c:^ :}
-   c NULL-PTR <> if
-      c CHOSEN-ARMS @ {: bs:^ :}
-      c CHOSEN-TEST @ NULL-PTR <> if
-         plan s" coalesce(" SQL+
-         plan c [: bs swap VEC:AT +IS-BOUND ;] s" " +CHOOSE
-         plan s" , false)" SQL+ exit
-      then
-      plan s" (" SQL+
-      bs VEC:COUNT 0 ?do
-         i 0<> if plan s"  OR " SQL+ then plan bs i VEC:AT +IS-BOUND
-      loop plan s" )" SQL+ exit
-   then
+   sp SPREAD-CHOSEN @ MATCH nullable
+      none OF ENDOF
+      some OF {: c:^ :}
+         c CHOSEN-ARMS @ {: bs:^ :}
+         c CHOSEN-TEST @ NULLABLE:SOME? if
+            plan s" coalesce(" SQL+
+            plan c [: bs swap VEC:AT +IS-BOUND ;] s" " +CHOOSE
+            plan s" , false)" SQL+ exit
+         then
+         plan s" (" SQL+
+         bs VEC:COUNT 0 ?do
+            i 0<> if plan s"  OR " SQL+ then plan bs i VEC:AT +IS-BOUND
+         loop plan s" )" SQL+ exit
+      ENDOF
+   ;MATCH
    plan s" (" SQL+
    sp PART-COUNT 0 ?do
       i 0<> if plan s"  OR " SQL+ then
@@ -604,8 +609,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ NULL in a row an OPTIONAL leaves out.
 : +BINDING-BOUND ( ^plan ^binding -- )
    {: plan b:^ :}
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR <> if plan sp ANY-PART+ exit then
+   b BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF {: sp:^ :} plan sp ANY-PART+ exit ENDOF
+   ;MATCH
    plan s" (" SQL+ plan PLAN-OUT @ b +BINDING
    plan s"  IS NOT NULL)" SQL+ ;
 
@@ -656,12 +663,16 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ STR of b's value; a choice's is the STR of the arm it takes, a
 \ COALESCE's the first of its arms' where no STR of a value is NULL.
 : STR-VALUE+ ( ^plan ^binding -- )
-   {: plan b:^ :} b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if plan b STR-LEAF+ exit then
-   sp SPREAD-CHOSEN @ {: c:^ :}
-   c NULL-PTR = if plan sp STR-SPREAD+ exit then
+   {: plan b:^ :} b BINDING-SPREAD @ MATCH nullable
+      none OF plan b STR-LEAF+ exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
+   sp SPREAD-CHOSEN @ MATCH nullable
+      none OF plan sp STR-SPREAD+ exit ENDOF
+      some OF ENDOF
+   ;MATCH {: c:^ :}
    c CHOSEN-ARMS @ {: bs:^ :}
-   c CHOSEN-TEST @ NULL-PTR <> plan BLANKLESS? 0= or if
+   c CHOSEN-TEST @ NULLABLE:SOME? plan BLANKLESS? 0= or if
       plan c [: bs swap VEC:AT RECURSE ;] s" " +CHOOSE exit
    then
    plan s" coalesce(" SQL+
@@ -1443,7 +1454,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ and no column of a subquery it may pull up, which copies its expression.
 : STORED? ( ^binding -- bool )
    {: b:^ :}
-   b BINDING-COLUMN? b BINDING-SPREAD @ NULL-PTR = and
+   b BINDING-COLUMN? b BINDING-SPREAD @ NULLABLE:SOME? 0= and
    b BINDING-SQL @ COPIES 0= and ;
 
 \ e's form in scope l after SET-ARM. Of that binding a form reads only the
@@ -1509,12 +1520,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan plan PLAN-OUT @ sp k PART-AT sp SPREAD-ALIAS @ +PART-GUARD exit
    then plan later if s"  WHEN " else s" (CASE WHEN " then SQL+ ;
 
-\ Where e reads part k of b's spread natively, sets its flag and appends its
-\ arm, its test and e over it, held, on its bare column; never a term part.
-: COLUMN-ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding n
+\ Where e reads part k of sp, b's spread, natively, sets its flag and
+\ appends its arm, its test and e over it, held, on its bare column; never
+\ a term part.
+: COLUMN-ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding ^spread n
       ^VEC:vector<bool> bool -- )
-   {: plan e:n g:^ q l:^ b:^ k:n natives:^ held:bool :}
-   b BINDING-SPREAD @ {: sp:^ :} sp k PART-AT SPREAD-PART-SHAPE @ {: shape:n :}
+   {: plan e:n g:^ q l:^ b:^ sp:^ k:n natives:^ held:bool :}
+   sp k PART-AT SPREAD-PART-SHAPE @ {: shape:n :}
    shape 0< if exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan plan WORK-AL NEW-TRANSIENT
@@ -1538,12 +1550,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
       natives i VEC:AT @ 0= if false unloop exit then
    loop sp TERM-PART? ;
 
-\ The arm of e over the terms of b's spread's unflagged parts, none where all
-\ are flagged; g is its form but over a lone term part that is STORED?.
-: REST-ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding
+\ The arm of e over the terms of sp's unflagged parts, sp b's spread, none
+\ where all are flagged; g is its form but over a lone term part that is
+\ STORED?.
+: REST-ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding ^spread
       ^VEC:vector<bool> bool -- )
-   {: plan e:n g:^ q l:^ b:^ natives:^ held:bool :}
-   b BINDING-SPREAD @ {: sp:^ :}
+   {: plan e:n g:^ q l:^ b:^ sp:^ natives:^ held:bool :}
    plan plan WORK-AL NEW-TRANSIENT
    [: plan sp [: natives swap VEC:AT @ 0= ;] TERM-COLUMNS ;]
    IN-TEXTS-REL {: rest:^ :}
@@ -1562,14 +1574,18 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ What an arm reads is copied into the statement, so the cuts may drop it.
 : SPREAD+ ( ^plan n ^form ^binding [ ^plan n ^form -- ] bool -- )
    {: plan e:n f:^ b:^ q held:bool :}
-   b BINDING-SPREAD @ {: sp:^ :}
+   \ A binding with no spread has nothing to split: e is written whole.
+   b BINDING-SPREAD @ MATCH nullable
+      none OF plan e f q execute exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e b ARM-LAYER {: l:^ :}
    plan WORK-AL sp PART-COUNT [type] bool VEC:NEW {: natives:^ :}
    plan e l plan GENERIC b BINDING-SQL @ false ARM-VALUE ARM-FORM {: g:^ :}
-   sp PART-COUNT 0 ?do plan e g q l b i natives held COLUMN-ARM+ loop
+   sp PART-COUNT 0 ?do plan e g q l b sp i natives held COLUMN-ARM+ loop
    natives ANY-SET? if
-      plan e g q l b natives held REST-ARM+
+      plan e g q l b sp natives held REST-ARM+
       plan held if s" )" else s"  END)" then SQL+
    else plan e f q execute then
    work mark ARENA:CUT ;
@@ -1641,8 +1657,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
          SOME-ROOT f FORM-HELD !
       then
    then
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if f exit then
+   b BINDING-SPREAD @ MATCH nullable
+      none OF f exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
    plan WORK-AL sp PART-COUNT [type] n VEC:NEW {: rs:^ :}
    sp PART-COUNT 0 ?do
       sp i PART-AT SPREAD-PART-SHAPE @ rs i VEC:AT !
@@ -2140,18 +2158,20 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ term part, a term binding's or a spread's term part's.
 : +ROOT-VALUE ( ^plan ^binding n -- )
    {: plan b:^ r:n :}
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR <> if
-      r 0< if
-         sp TERM-PART? if
-            plan plan PLAN-OUT @ sp LAST-PART sp SPREAD-ALIAS @
-            +PART-UNDER
-         else plan s" NULL::jsonb" SQL+ then exit
-      then
-      plan r sp ROOT-COLUMNS {: v:^ :}
-      v EMPTY? if plan s" NULL" SQL+ exit then
-      plan PLAN-OUT @ v +REL exit
-   then
+   b BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF {: sp:^ :}
+         r 0< if
+            sp TERM-PART? if
+               plan plan PLAN-OUT @ sp LAST-PART sp SPREAD-ALIAS @
+               +PART-UNDER
+            else plan s" NULL::jsonb" SQL+ then exit
+         then
+         plan r sp ROOT-COLUMNS {: v:^ :}
+         v EMPTY? if plan s" NULL" SQL+ exit then
+         plan PLAN-OUT @ v +REL exit
+      ENDOF
+   ;MATCH
    b BINDING-SHAPE @ {: x:n :}
    r 0< if
       x 0< if plan PLAN-OUT @ b +BINDING else plan s" NULL::jsonb" SQL+ then
@@ -2160,13 +2180,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
    x 0< 0= if plan x ROOT r = else false then
    if plan PLAN-OUT @ b +BINDING else plan s" NULL" SQL+ then ;
 
-\ The IF's test in a rel of its own, NULL-PTR for a COALESCE.
-: IF-TEST ( ^plan n ^form -- ^rel )
+\ The IF's test in a rel of its own, none for a COALESCE.
+: IF-TEST ( ^plan n ^form -- nullable<rel> )
    {: plan e:n f:^ :}
-   plan TREE e OP-IF OP? 0= if NULL-PTR exit then
+   plan TREE e OP-IF OP? 0= if NULLABLE:NONE exit then
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT ! plan plan TREE e 0 ARGUMENT@ f 0 ARG-FORM TEST-OF+
-   out plan PLAN-OUT ! v ;
+   out plan PLAN-OUT ! v NULLABLE:SOME ;
 
 \ The IF's value in root r, its test t appended.
 : +IF-ROOT ( ^plan ^rel ^VEC:vector<binding> n -- )
@@ -2213,17 +2233,22 @@ defer +IS-BOUND ( ^plan ^binding -- )
    loop plan s"  ELSE " SQL+ plan bs last VEC:AT r +ROOT-VALUE
    plan s"  END)" SQL+ ;
 
-: ROOT-SQL ( ^plan n ^rel ^VEC:vector<binding> n -- ^rel )
-   {: plan e:n t:^ bs:^ r:n :}
+\ The choice's value in root r: an IF's by its test t, a COALESCE's, t
+\ none, its first bound arm's.
+: ROOT-SQL ( ^plan nullable<rel> ^VEC:vector<binding> n -- ^rel )
+   {: plan t bs:^ r:n :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT !
-   plan TREE e OP-IF OP? if plan t bs r +IF-ROOT
-   else plan bs r +FIRST-BOUND then
+   t MATCH nullable
+      none OF plan bs r +FIRST-BOUND ENDOF
+      some OF {: test:^ :} plan test bs r +IF-ROOT ENDOF
+   ;MATCH
    out plan PLAN-OUT ! v ;
 
-\ The spread of choice e of form f, parts of shapes rs, over its values bs.
+\ The spread of choice e of form f, parts of shapes rs, over its values bs,
+\ and its choice.
 : SELECT-SPREAD ( ^plan n ^form ^VEC:vector<binding> ^VEC:vector<n>
-      -- ^spread )
+      -- ^spread ^chosen )
    {: plan e:n f:^ bs:^ rs:^ :}
    plan AL [type] chosen ALLOC:NEW {: c:^ :}
    plan e f IF-TEST c CHOSEN-TEST ! bs c CHOSEN-ARMS !
@@ -2232,18 +2257,19 @@ defer +IS-BOUND ( ^plan ^binding -- )
       rs i VEC:AT @ {: x:n :}  ps i VEC:AT {: p:^ :}
       x p SPREAD-PART-SHAPE !
       x 0< if GENERIC else plan x ROOT then {: r:n :}
-      plan e c CHOSEN-TEST @ bs r ROOT-SQL PART-SOURCE-WRITTEN
+      plan c CHOSEN-TEST @ bs r ROOT-SQL PART-SOURCE-WRITTEN
       p SPREAD-PART-SOURCE !
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
-   s" " sp SPREAD-ALIAS ! ps sp SPREAD-PARTS ! c sp SPREAD-CHOSEN ! sp ;
+   s" " sp SPREAD-ALIAS ! ps sp SPREAD-PARTS !
+   c NULLABLE:SOME sp SPREAD-CHOSEN ! sp c ;
 
 \ The choice's term: an IF's CASE of its arms' terms, a COALESCE's coalesce.
 : CHOSEN-TERM ( ^plan ^chosen -- ^rel )
    {: plan c:^ :} c CHOSEN-ARMS @ {: bs:^ :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT !
-   c CHOSEN-TEST @ NULL-PTR <> if
+   c CHOSEN-TEST @ NULLABLE:SOME? if
       plan c [: bs swap VEC:AT v swap +TERM ;] s" " +CHOOSE
    else
       plan s" coalesce(" SQL+
@@ -2260,15 +2286,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
          plan TREE e OP-COALESCE OP? if plan e f r COALESCE-SQL
          else
             plan e f CHOICE-VALUES {: bs:^ :}
-            plan e plan e f IF-TEST bs r ROOT-SQL
+            plan plan e f IF-TEST bs r ROOT-SQL
          then {: v:^ :}
          b -1 x v s" " SET-BINDING
       ENDOF
       some OF {: rs:^ :}
          plan e f CHOICE-VALUES {: bs:^ :}
-         plan e f bs rs SELECT-SPREAD {: sp:^ :}
-         plan sp SPREAD-CHOSEN @ CHOSEN-TERM {: term:^ :}
-         b -1 GENERIC term s" " SET-BINDING sp b BINDING-SPREAD !
+         plan e f bs rs SELECT-SPREAD {: sp:^ c:^ :}
+         plan c CHOSEN-TERM {: term:^ :}
+         b -1 GENERIC term s" " SET-BINDING sp NULLABLE:SOME b BINDING-SPREAD !
       ENDOF
    ;MATCH false b BINDING-ALWAYS! ;
 

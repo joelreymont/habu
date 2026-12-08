@@ -194,13 +194,15 @@ STRUCTURE leaf DERIVE addr
    al cols VEC:COUNT BINDINGS-IN {: copy:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
-      NULL-PTR b BINDING-DATA !
+      NULLABLE:NONE b BINDING-DATA !
       b BINDING-SQL @ {: sql:^ :}
       sql LASTING? 0= if
          ts NEW-REL {: v:^ :} v sql +REL v b BINDING-SQL !
       then
-      b BINDING-SPREAD @ {: sp:^ :}
-      sp NULL-PTR <> if al sp COPY-SPREAD b BINDING-SPREAD ! then
+      b BINDING-SPREAD @ MATCH nullable
+         none OF ENDOF
+         some OF al swap COPY-SPREAD NULLABLE:SOME b BINDING-SPREAD ! ENDOF
+      ;MATCH
    loop copy ;
 
 \ A copy of bs in the allocator with room for n bindings; spreads and
@@ -211,10 +213,14 @@ STRUCTURE leaf DERIVE addr
    al n BINDINGS-IN {: copy:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
-      b BINDING-SPREAD @ {: sp:^ :}
-      sp NULL-PTR <> if al sp COPY-SPREAD b BINDING-SPREAD ! then
-      b BINDING-DATA @ {: d:^ :}
-      d NULL-PTR <> if al d COPY-DATA b BINDING-DATA ! then
+      b BINDING-SPREAD @ MATCH nullable
+         none OF ENDOF
+         some OF al swap COPY-SPREAD NULLABLE:SOME b BINDING-SPREAD ! ENDOF
+      ;MATCH
+      b BINDING-DATA @ MATCH nullable
+         none OF ENDOF
+         some OF al swap COPY-DATA NULLABLE:SOME b BINDING-DATA ! ENDOF
+      ;MATCH
    loop copy ;
 
 \ A relation of the allocator: r's FROM and flags, copies of its WHERE and
@@ -890,7 +896,7 @@ STRUCTURE leaf DERIVE addr
    NULL-PTR bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :}
       b BINDING-ALWAYS? b BINDING-COLUMN? and
-      b BINDING-SPREAD @ NULL-PTR = and
+      b BINDING-SPREAD @ NULLABLE:SOME? 0= and
       picks VEC:COUNT 0 ?do picks i VEC:AT @ b <> and loop
       if dup NULL-PTR = if drop b else dup COPIED b COPIED > if drop b then then
       then
@@ -920,7 +926,7 @@ STRUCTURE leaf DERIVE addr
    picks VEC:COUNT 0 ?do
       picks i VEC:AT @ {: b:^ :}
       w NULL-PTR <> b BINDING-TERM @ STR:LEN 0<> and
-      b BINDING-SPREAD @ NULL-PTR = and
+      b BINDING-SPREAD @ NULLABLE:SOME? 0= and
       if w COPIED b COPIED + GUARD-BYTES + MOST-COPIED > 0= else false then
       if plan w b GUARDED else b rest VEC:PUSH ! then
    loop
@@ -1121,31 +1127,25 @@ STRUCTURE leaf DERIVE addr
    state b s FMT:INT$ JOIN$ ;
 
 \ Appends to ks the key column of set s for variable var, its cells one key
-\ each where one, with the places of its rows' cells.
-: +SET-KEY ( ^plan ^VEC:vector<data-key> n n bool ^VEC:vector<u32> -- )
-   {: plan ks:^ var:n s:n one:bool places:^ :}
+\ each where one.
+: +SET-KEY ( ^plan ^VEC:vector<data-key> n n bool -- )
+   {: plan ks:^ var:n s:n one:bool :}
    plan AL [type] key ALLOC:NEW {: key:^ :}
    plan var s KEY-COLUMN$ key KEY-COL ! s key KEY-SET !
    s" " key KEY-FROM ! s" " key KEY-ON !
    s" " key KEY-SLOT-COL !
-   ks VEC:PUSH {: e:^ :} key e DATA-KEY-KEY !
-   one e DATA-KEY-ONE ! places e DATA-KEY-PLACES ! ;
+   ks VEC:PUSH {: e:^ :} key e DATA-KEY-KEY ! one e DATA-KEY-ONE ! ;
 
 \ Ors into each key set's byte at flags 1 where the term's keys are not `{}`,
-\ 2 where not one key; a set listing it gets its place + 1 at row idx in ps.
-: +TERM-FLAGS ( ^plan n n n ^u8 ^VEC:vector<^VEC:vector<u32>> -- )
-   {: plan t:n idx:n count:n flags ps:^ :}
+\ 2 where not one key.
+: +TERM-FLAGS ( ^plan n ^u8 -- )
+   {: plan t:n flags :}
    plan t KEY-NAME drop {: name:str :}
    plan PLAN-MEMBERS @ {: sets:^ :}
    plan PLAN-STORE @ STORE-KEYS @ VEC:COUNT 0 ?do
       sets i VEC:AT @ {: ms:^ :}
       ms VEC:COUNT 0<> if
          ms name FIND-MEMBER {: m:n :}
-         m ms VEC:COUNT < if
-            ps i VEC:AT {: p:^ :}
-            p @ NULL-PTR = if plan AL count [type] u32 VEC:NEW p ! then
-            m 1+ >U32 p @ idx VEC:AT !
-         then
          m ms VEC:COUNT = if s" {}" else ms m VEC:AT MEMBER-KEYS @ then
          {: keys:str :}
          flags i + {: at :}
@@ -1154,26 +1154,16 @@ STRUCTURE leaf DERIVE addr
       then
    loop ;
 
-\ Row idx of each set's places in ps takes row f's: equal constants are one
-\ node, so a term met again has its first row f's flags and places.
-: COPY-PLACES ( ^VEC:vector<^VEC:vector<u32>> n n -- )
-   {: ps:^ f:n idx:n :}
-   ps VEC:COUNT 0 ?do
-      ps i VEC:AT @ {: p:^ :}
-      p NULL-PTR <> if p f VEC:AT @ p idx VEC:AT ! then
-   loop ;
-
 \ Column k's key columns, of variable var, where each term but UNDEF has a
-\ key name, NULL-PTR for none; a set lacks one where it lists none of them.
-: COLUMN-KEYS ( ^plan n n n -- ^data-keys )
+\ key name; a set lacks one where it lists none of them.
+: COLUMN-KEYS ( ^plan n n n -- nullable<data-keys> )
    {: plan rows:n k:n var:n :}
    plan PLAN-STORE @ STORE-KEYS @ VEC:COUNT {: sets:n :}
-   sets 0= if NULL-PTR exit then
+   sets 0= if NULLABLE:NONE exit then
    plan rows k [: plan TREE swap NAMED? ;] ALL-CELLS? 0= if
-      NULL-PTR exit
+      NULLABLE:NONE exit
    then
    plan TREE {: state :}
-   state rows LIST-LENGTH {: count:n :}
    plan PLAN-FIRSTS @ NULL-PTR = if
       plan SYNTAX-AL state SYNTAX-NODES @ SEG-COUNT [type] u32 VEC:NEW
       plan PLAN-FIRSTS !
@@ -1181,16 +1171,12 @@ STRUCTURE leaf DERIVE addr
    plan PLAN-FIRSTS @ {: firsts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR sets ALLOC:BYTES drop {: flags :}
-   work ARENA:ALLOCATOR sets [type] ^VEC:vector<u32> VEC:NEW {: ps:^ :}
    0 rows begin dup 0<> while
       {: idx:n list:n :}
       state state list NODE-A@ k ROW-CELL {: t:n :}
       state t NODE-K N-UNDEF <> if
          firsts t VEC:AT {: first:^ :}
-         first @ 0= if
-            idx 1+ >U32 first !
-            plan t idx count flags ps +TERM-FLAGS
-         else ps first @ 1- idx COPY-PLACES then
+         first @ 0= if idx 1+ >U32 first ! plan t flags +TERM-FLAGS then
       then
       idx 1+ state list NODE-B@
    repeat 2drop
@@ -1203,12 +1189,39 @@ STRUCTURE leaf DERIVE addr
    plan AL 0 [type] data-key VEC:NEW {: ks:^ :}
    sets 0 ?do
       flags i + c@ {: f:n :}
-      f 1 and 0<> if plan ks var i f 2 and 0= ps i VEC:AT @ +SET-KEY then
+      f 1 and 0<> if plan ks var i f 2 and 0= +SET-KEY then
    loop
    work mark ARENA:CUT
-   ks VEC:COUNT 0= if NULL-PTR exit then
+   ks VEC:COUNT 0= if NULLABLE:NONE exit then
    plan AL [type] data-keys ALLOC:NEW {: d:^ :}
-   ks d DATA-KEYS-KEYS ! rows d DATA-KEYS-ROWS ! k d DATA-KEYS-COLUMN ! d ;
+   ks d DATA-KEYS-KEYS ! rows d DATA-KEYS-ROWS ! k d DATA-KEYS-COLUMN !
+   d NULLABLE:SOME ;
+
+\ Per row of d, its term's place among set s's members + 1, 0 where they
+\ list none of it or it is UNDEF.
+: KEY-PLACES ( ^plan ^data-keys n -- ^VEC:vector<u32> )
+   {: plan d:^ s:n :}
+   plan TREE {: state :} d DATA-KEYS-ROWS @ {: rows:n :}
+   plan PLAN-MEMBERS @ s VEC:AT @ {: ms:^ :}
+   plan AL state rows LIST-LENGTH [type] u32 VEC:NEW {: p:^ :}
+   0 rows begin dup 0<> while
+      {: idx:n list:n :}
+      state state list NODE-A@ d DATA-KEYS-COLUMN @ ROW-CELL {: t:n :}
+      state t NODE-K N-UNDEF <> if
+         ms plan t KEY-NAME drop FIND-MEMBER {: m:n :}
+         m ms VEC:COUNT < if m 1+ >U32 p idx VEC:AT ! then
+      then
+      idx 1+ state list NODE-B@
+   repeat 2drop p ;
+
+\ Appends to places the KEY-PLACES of each key column of d.
+: +DATA-PLACES ( ^plan ^data-keys ^VEC:vector<^VEC:vector<u32>> -- )
+   {: plan d:^ places:^ :}
+   d DATA-KEYS-KEYS @ {: ks:^ :}
+   ks VEC:COUNT 0 ?do
+      plan d ks i VEC:AT DATA-KEY-KEY @ KEY-SET @ KEY-PLACES
+      places VEC:PUSH !
+   loop ;
 
 \ The query whose WHERE compiles, the nearest SELECT level's; 0 for none.
 : COMPILING-QUERY ( ^plan -- n )
@@ -1290,13 +1303,16 @@ STRUCTURE leaf DERIVE addr
    ;MATCH ;
 
 \ The data block's columns but those cells marks: each variable a term,
-\ always bound unless an UNDEF is in its column, with its COLUMN-KEYS. A
-\ marked one's variable still counts its read here, where a rejection points.
-: DATA-COLUMNS ( ^plan n nullable<VEC:vector<u8>> -- ^VEC:vector<binding> )
+\ always bound unless an UNDEF is in its column, with its COLUMN-KEYS; and
+\ their key columns' places, by column and key. A marked one's variable
+\ still counts its read here, where a rejection points.
+: DATA-COLUMNS ( ^plan n nullable<VEC:vector<u8>> -- ^VEC:vector<binding>
+      ^VEC:vector<^VEC:vector<u32>> )
    {: plan node:n cells:nullable<VEC:vector<u8>> :}
    plan TREE {: state :}
    state node NODE-B@ {: rows:n :}
    plan 0 NEW-BINDINGS {: cols:^ :}
+   plan AL 0 [type] ^VEC:vector<u32> VEC:NEW {: places:^ :}
    0 state node NODE-A@ begin dup 0<> while
       {: k:n list:n :}
       plan state list NODE-A@ VAR {: var:n :}
@@ -1305,18 +1321,22 @@ STRUCTURE leaf DERIVE addr
          cols LAST {: b:^ :}
          state rows k UNDEF-AT? 0= b BINDING-ALWAYS!
          plan rows k b BINDING-VAR @ COLUMN-KEYS b BINDING-DATA !
+         b BINDING-DATA @ MATCH nullable
+            none OF ENDOF
+            some OF plan swap places +DATA-PLACES ENDOF
+         ;MATCH
       then
       k 1+ state list NODE-B@
-   repeat 2drop cols ;
+   repeat 2drop cols places ;
 
-\ Appends `,` and the keys of term t, in row idx, for key column e: an
-\ array, `[1]` of it for one key, NULL for UNDEF.
-: +KEYS-CELL ( ^plan ^rel n n ^data-key -- )
-   {: plan v:^ t:n idx:n e:^ :}
+\ Appends `,` and the keys of term t, in row idx, for key column e of
+\ places p: an array, `[1]` of it for one key, NULL for UNDEF.
+: +KEYS-CELL ( ^plan ^rel n n ^data-key ^VEC:vector<u32> -- )
+   {: plan v:^ t:n idx:n e:^ p:^ :}
    v s" ," +SQL
    plan TREE t NODE-K N-UNDEF = if v s" NULL" +SQL exit then
    e DATA-KEY-KEY @ {: key:^ :}
-   e DATA-KEY-PLACES @ idx VEC:AT @ {: m:n :}
+   p idx VEC:AT @ {: m:n :}
    m 0= if s" {}" else
       plan PLAN-MEMBERS @ key KEY-SET @ VEC:AT @ m 1- VEC:AT MEMBER-KEYS @
    then {: keys:str :}
@@ -1325,23 +1345,35 @@ STRUCTURE leaf DERIVE addr
    plan keys key v +KEYS-ARRAY
    one if v s" )[1]" +SQL then ;
 
-\ Appends the cells of the row, row idx, of each key column of cols.
-: +KEY-CELLS ( ^plan ^rel n n ^VEC:vector<binding> -- )
-   {: plan v:^ row:n idx:n cols:^ :}
-   cols VEC:COUNT 0 ?do
-      cols i VEC:AT BINDING-DATA @ {: d:^ :}
-      d NULL-PTR <> if
-         plan TREE row d DATA-KEYS-COLUMN @ ROW-CELL {: t:n :}
-         d DATA-KEYS-KEYS @ {: ks:^ :}
-         ks VEC:COUNT 0 ?do plan v t idx ks i VEC:AT +KEYS-CELL loop
-      then
-   loop ;
+\ Appends the cells of the row, row idx, of the key columns of d, j the
+\ first's in places; answers the next's.
+: +DATA-CELLS ( ^plan ^rel n n ^data-keys ^VEC:vector<^VEC:vector<u32>>
+      n -- n )
+   {: plan v:^ row:n idx:n d:^ places:^ j:n :}
+   plan TREE row d DATA-KEYS-COLUMN @ ROW-CELL {: t:n :}
+   d DATA-KEYS-KEYS @ {: ks:^ :}
+   ks VEC:COUNT 0 ?do
+      plan v t idx ks i VEC:AT places j i + VEC:AT @ +KEYS-CELL
+   loop j ks VEC:COUNT + ;
+
+\ Appends the cells of the row, row idx, of each key column of cols, of
+\ DATA-COLUMNS' places.
+: +KEY-CELLS ( ^plan ^rel n n ^VEC:vector<binding>
+      ^VEC:vector<^VEC:vector<u32>> -- )
+   {: plan v:^ row:n idx:n cols:^ places:^ :}
+   0 cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-DATA @ MATCH nullable
+         none OF ENDOF
+         some OF {: j:n d:^ :} plan v row idx d places j +DATA-CELLS ENDOF
+      ;MATCH
+   loop drop ;
 
 \ Appends the row `(t,...)`, row idx, each term but those cells marks a
 \ parameter, UNDEF NULL, then its key cells.
 : +DATA-ROW ( ^plan ^rel n n ^VEC:vector<binding> nullable<VEC:vector<u8>>
-      -- )
-   {: plan v:^ row:n idx:n cols:^ cells:nullable<VEC:vector<u8>> :}
+      ^VEC:vector<^VEC:vector<u32>> -- )
+   {: plan v:^ row:n idx:n cols:^ cells:nullable<VEC:vector<u8>>
+      places:^ :}
    plan TREE {: state :}
    v s" (" +SQL
    false 0 row begin dup 0<> while
@@ -1352,26 +1384,29 @@ STRUCTURE leaf DERIVE addr
          else plan v term +TERM-ARG then true
       then
       k 1+ state list NODE-B@
-   repeat 2drop drop plan v row idx cols +KEY-CELLS v s" )" +SQL ;
+   repeat 2drop drop plan v row idx cols places +KEY-CELLS v s" )" +SQL ;
 
 \ Appends `,` and the name of each key column of cols.
 : +KEY-NAMES ( ^rel ^VEC:vector<binding> -- )
    {: v:^ cols:^ :}
    cols VEC:COUNT 0 ?do
-      cols i VEC:AT BINDING-DATA @ {: d:^ :}
-      d NULL-PTR <> if
-         d DATA-KEYS-KEYS @ {: ks:^ :}
-         ks VEC:COUNT 0 ?do
-            v s" ," +SQL v ks i VEC:AT DATA-KEY-KEY @ KEY-COL @ +SQL
-         loop
-      then
+      cols i VEC:AT BINDING-DATA @ MATCH nullable
+         none OF ENDOF
+         some OF
+            DATA-KEYS-KEYS @ {: ks:^ :}
+            ks VEC:COUNT 0 ?do
+               v s" ," +SQL v ks i VEC:AT DATA-KEY-KEY @ KEY-COL @ +SQL
+            loop
+         ENDOF
+      ;MATCH
    loop ;
 
 \ The data block as a derived table of cols, `(SELECT * FROM (VALUES ...)
 \ AS d(vK,...,vKkS,...))`, without the cells cells marks; with no columns,
 \ one empty solution per row.
-: DATA-TABLE ( ^plan n ^VEC:vector<binding> nullable<VEC:vector<u8>> -- ^rel )
-   {: plan node:n cols:^ cells:nullable<VEC:vector<u8>> :}
+: DATA-TABLE ( ^plan n ^VEC:vector<binding> nullable<VEC:vector<u8>>
+      ^VEC:vector<^VEC:vector<u32>> -- ^rel )
+   {: plan node:n cols:^ cells:nullable<VEC:vector<u8>> places:^ :}
    plan TREE {: state :}
    state node NODE-B@ {: rows:n :}
    plan NEW-SQL {: v:^ :}
@@ -1384,7 +1419,7 @@ STRUCTURE leaf DERIVE addr
    0 rows begin dup 0<> while
       {: idx:n list:n :}
       list rows <> if v s" ," +SQL then
-      plan v state list NODE-A@ idx cols cells +DATA-ROW
+      plan v state list NODE-A@ idx cols cells places +DATA-ROW
       idx 1+ state list NODE-B@
    repeat 2drop
    v s" ) AS d(" +SQL
@@ -1399,11 +1434,11 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n :}
    plan plan COMPILING-QUERY node PROJECTED-CELLS
    {: cells:nullable<VEC:vector<u8>> :}
-   plan node cells DATA-COLUMNS {: cols:^ :}
+   plan node cells DATA-COLUMNS {: cols:^ places:^ :}
    plan TREE node NODE-B@ 0= if
       plan items node plan NEW-SQL cols true CHILD-ITEM
    else
-      plan plan node cols cells DATA-TABLE cols SUBSTITUTED {: t:^ :}
+      plan plan node cols cells places DATA-TABLE cols SUBSTITUTED {: t:^ :}
       plan items node t cols false CHILD-ITEM
    then items dup VEC:COUNT 1- VEC:AT {: it:^ :}
    KIND-VALUES it ITEM-KIND ! ;

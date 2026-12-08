@@ -151,7 +151,7 @@ private
    state state call NODE-A@ NODE-A@ {: e:n :}
    plan r e VAR-SHAPE {: k:n :}
    k 0< if GENERIC exit then
-   plan r e VAR-BINDING BINDING-SPREAD @ NULL-PTR <>
+   plan r e VAR-BINDING BINDING-SPREAD @ NULLABLE:SOME?
    if GENERIC else k then ;
 
 : CALL-SHAPE ( ^plan ^relation n -- n )
@@ -245,16 +245,16 @@ private
    plan k NUMBERS? plan k STRINGS? or plan k INSTANTS? or plan k IRIS? or
    if k else -1 then ;
 
-: VAR-SPREAD ( ^plan ^relation n -- ^spread )
+: VAR-SPREAD ( ^plan ^relation n -- nullable<spread> )
    {: plan r:^ e:n :}
    plan e FOUND-VAR {: var:n :}
-   var 0< if NULL-PTR exit then
+   var 0< if NULLABLE:NONE exit then
    r RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
-   k 0< if NULL-PTR exit then
+   k 0< if NULLABLE:NONE exit then
    bs k VEC:AT BINDING-SPREAD @ ;
 
-: SPREAD-OVER ( ^plan ^rel ^relation n -- ^spread )
+: SPREAD-OVER ( ^plan ^rel ^relation n -- nullable<spread> )
    {: plan v:^ r:^ e:n :}
    plan TREE e VARIABLE? if plan r e VAR-SPREAD exit then
    plan PLAN-SCOPE @ {: outer :}
@@ -265,7 +265,7 @@ private
    f FORM-ROOTS @ NULLABLE:SOME? if
       plan e f WORK-VALUE nip {: b:^ m1:n :}
       b BINDING-SPREAD @ plan mark m1 DROP-FORMS
-   else work mark ARENA:CUT NULL-PTR then outer plan PLAN-SCOPE ! ;
+   else work mark ARENA:CUT NULLABLE:NONE then outer plan PLAN-SCOPE ! ;
 
 : +PART-FIELD ( ^plan ^rel ^spread-part str str -- )
    {: plan v:^ p:^ alias:str name:str :}
@@ -318,28 +318,33 @@ private
 
 \ b's spread, else a spread of one part, its native value.
 : ARM-SPREAD ( ^plan ^binding -- ^spread )
-   {: plan b:^ :} b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR <> if sp exit then
+   {: plan b:^ :} b BINDING-SPREAD @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
    plan AL 1 [type] spread-part VEC:NEW {: ps:^ :} ps 0 VEC:AT {: p:^ :}
    b BINDING-SHAPE @ p SPREAD-PART-SHAPE !
    b BINDING-SQL @ PART-SOURCE-WRITTEN p SPREAD-PART-SOURCE !
    plan AL [type] spread ALLOC:NEW {: c:^ :}
-   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
+   s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULLABLE:NONE c SPREAD-CHOSEN ! c ;
 
 \ A choice's key is the key of the arm it takes: a term's sparql.order, a
 \ native value's as a one-part spread's.
 : +SPREAD-KEY ( ^plan ^rel ^spread -- )
    {: plan v:^ sp:^ :}
-   sp SPREAD-CHOSEN @ {: c:^ :}
-   c NULL-PTR <> if
-      plan PLAN-OUT @ {: out:^ :} v plan PLAN-OUT !
-      plan c [: c CHOSEN-ARMS @ swap VEC:AT
-         dup BINDING-SHAPE @ 0< over BINDING-SPREAD @ NULL-PTR = and if
-            v s" sparql.order(" +SQL v swap +TERM v s" )" +SQL
-         else over swap ARM-SPREAD v swap RECURSE then ;]
-      s" " +CHOOSE
-      out plan PLAN-OUT ! exit
-   then
+   sp SPREAD-CHOSEN @ MATCH nullable
+      none OF ENDOF
+      some OF {: c:^ :}
+         plan PLAN-OUT @ {: out:^ :} v plan PLAN-OUT !
+         plan c [: c CHOSEN-ARMS @ swap VEC:AT
+            dup BINDING-SHAPE @ 0< over BINDING-SPREAD @ NULLABLE:SOME? 0=
+            and if
+               v s" sparql.order(" +SQL v swap +TERM v s" )" +SQL
+            else over swap ARM-SPREAD v swap RECURSE then ;]
+         s" " +CHOOSE
+         out plan PLAN-OUT ! exit
+      ENDOF
+   ;MATCH
    v s" CASE" +SQL
    sp PART-COUNT 0 ?do
       plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-WHEN
@@ -358,8 +363,10 @@ private
       plan v r e +VALUE-OVER
       plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then exit
    then
-   plan v r e SPREAD-OVER {: sp:^ :}
-   sp NULL-PTR <> if plan v sp +SPREAD-KEY exit then
+   plan v r e SPREAD-OVER MATCH nullable
+      none OF ENDOF
+      some OF {: sp:^ :} plan v sp +SPREAD-KEY exit ENDOF
+   ;MATCH
    v s" sparql.order(" +SQL
    plan v r e +EXPRESSION v s" )" +SQL ;
 
@@ -700,7 +707,7 @@ STRUCTURE order-key DERIVE addr
          plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
          plan r x VALUE-OVER {: o:^ :}
          o BINDING-SHAPE @ o BINDING-SPREAD @ o BINDING-SQL @
-         {: shape:n sp:^ sql:^ :}
+         {: shape:n sp sql:^ :}
          work mark ARENA:CUT gs var shape sp sql BIND-SPREAD
       then plan r x SURE? gs LAST BINDING-ALWAYS! exit
    then

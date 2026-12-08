@@ -286,8 +286,8 @@ private
 \ b reads no slot or VALUES column's key and, unless kept, no column
 \ with a digest.
 : UNKEYED ( ^binding bool -- )
-   {: b:^ kept:bool :} NULL-PTR b BINDING-SLOT ! s" " b BINDING-ALIAS !
-   NULL-PTR b BINDING-DATA !
+   {: b:^ kept:bool :} NULLABLE:NONE b BINDING-SLOT ! s" " b BINDING-ALIAS !
+   NULLABLE:NONE b BINDING-DATA !
    kept 0= if s" " b BINDING-DIGEST ! then ;
 
 \ b binds var in the shape to sql and the term, always, unmerged, no column,
@@ -296,7 +296,7 @@ private
    {: b:^ var:n shape:n sql:^ term:str :}
    var b BINDING-VAR ! shape b BINDING-SHAPE !
    sql b BINDING-SQL ! term b BINDING-TERM !
-   1 b BINDING-FLAGS ! NULL-PTR b BINDING-SPREAD ! b false UNKEYED ;
+   1 b BINDING-FLAGS ! NULLABLE:NONE b BINDING-SPREAD ! b false UNKEYED ;
 
 \ Appends a binding as SET-BINDING fills it.
 : BIND ( ^VEC:vector<binding> n n ^rel str -- )
@@ -849,6 +849,19 @@ private
 
 : PART-COUNT ( ^spread -- n ) SPREAD-PARTS @ LEN ;
 
+\ Whether a and b are one spread, or both none.
+: SAME-SPREAD? ( nullable<spread> nullable<spread> -- bool )
+   {: a b :}
+   a MATCH nullable
+      none OF b NULLABLE:SOME? 0= ENDOF
+      some OF {: x:^ :}
+         b MATCH nullable
+            none OF false ENDOF
+            some OF x = ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
 : PART-AT ( ^spread n -- ^spread-part )
    swap SPREAD-PARTS @ swap VEC:AT ;
 
@@ -859,9 +872,9 @@ private
 : TERM-PART? ( ^spread -- bool ) LAST-PART SPREAD-PART-SHAPE @ 0< ;
 
 \ A read of each named column of the spread, where there is one, copies n bytes.
-: SET-PART-COPIES ( n ^spread -- )
-   {: k:n sp:^ :}
-   sp NULL-PTR = if exit then
+: SET-PART-COPIES ( n nullable<spread> -- )
+   {: k:n s :}
+   s MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: sp:^ :}
    sp PART-COUNT 0 ?do
       sp i PART-AT SPREAD-PART-SOURCE {: at:^ :}
       at @ MATCH part-source
@@ -897,21 +910,36 @@ private
       some OF {: sl:^ :} plan v sl alias +GUARD-AND ENDOF
    ;MATCH ;
 
+\ b's slot where it is a guarded slot.
+: GUARD-SLOT ( ^binding -- nullable<slot> )
+   BINDING-SLOT @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         dup SLOT-GUARD @ STR:LEN 0= if drop NULLABLE:NONE
+         else NULLABLE:SOME then
+      ENDOF
+   ;MATCH ;
+
 \ Whether b's value is a guarded slot's.
-: GUARDED? ( ^binding -- bool )
-   BINDING-SLOT @ {: sl:^ :}
-   sl NULL-PTR = if false else sl SLOT-GUARD @ STR:LEN 0<> then ;
+: GUARDED? ( ^binding -- bool ) GUARD-SLOT NULLABLE:SOME? ;
 
 \ b's slot's key, none for a guarded slot.
 : BINDING-KEY@ ( ^binding -- nullable<key> )
-   {: b:^ :} b BINDING-SLOT @ {: sl:^ :}
-   sl NULL-PTR = b GUARDED? or if NULLABLE:NONE else sl SLOT-KEY @ then ;
+   {: b:^ :} b GUARDED? if NULLABLE:NONE exit then
+   b BINDING-SLOT @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF SLOT-KEY @ ENDOF
+   ;MATCH ;
 
 \ Appends `(<guard> AND ` where b is GUARDED?, nothing for another.
 : +OPEN-GUARD ( ^plan ^rel ^binding -- )
    {: plan v:^ b:^ :}
-   b GUARDED? 0= if exit then
-   v s" (" +SQL plan v b BINDING-SLOT @ b BINDING-ALIAS @ +GUARD-AND ;
+   b GUARD-SLOT MATCH nullable
+      none OF ENDOF
+      some OF {: sl:^ :}
+         v s" (" +SQL plan v sl b BINDING-ALIAS @ +GUARD-AND
+      ENDOF
+   ;MATCH ;
 
 \ Appends the `)` of +OPEN-GUARD.
 : +CLOSE-GUARD ( ^rel ^binding -- )
@@ -921,8 +949,12 @@ private
 \ finds: only inside +OPEN-GUARD, in a test that drops false and NULL alike.
 : +BARE ( ^plan ^rel ^binding -- )
    {: plan v:^ b:^ :}
-   b GUARDED? 0= if v b +BINDING exit then
-   plan v b BINDING-SLOT @ b BINDING-ALIAS @ NULL-PTR +UNGUARDED-SQL ;
+   b GUARD-SLOT MATCH nullable
+      none OF v b +BINDING ENDOF
+      some OF {: sl:^ :}
+         plan v sl b BINDING-ALIAS @ NULL-PTR +UNGUARDED-SQL
+      ENDOF
+   ;MATCH ;
 
 \ +CALL-OF of f and x, x as +BARE writes it.
 : +APPLY-BARE ( ^plan ^rel str ^binding -- )
@@ -1017,10 +1049,11 @@ private
       plan var i PART-NAME$ 0 PART-SOURCE-NAMED c SPREAD-PART-SOURCE !
    loop
    al [type] spread ALLOC:NEW {: c:^ :}
-   alias c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
+   alias c SPREAD-ALIAS ! ps c SPREAD-PARTS !
+   NULLABLE:NONE c SPREAD-CHOSEN ! c ;
 
 \ A copy of the data keys, their vector and their key records in the
-\ allocator, with no places: they stay in a region the copy may outlive.
+\ allocator.
 : COPY-DATA ( ^ALLOC:allocator ^data-keys -- ^data-keys )
    {: al:^ d:^ :}
    d DATA-KEYS-KEYS @ {: ks:^ :}
@@ -1030,7 +1063,6 @@ private
       al [type] key ALLOC:NEW {: k:^ :}
       e DATA-KEY-KEY @ BYTE-VIEW k BYTE-VIEW [type] key width>n BYTE-COPY
       k e DATA-KEY-KEY !
-      NULL-PTR e DATA-KEY-PLACES !
    loop
    al [type] data-keys ALLOC:NEW {: c:^ :}
    d BYTE-VIEW c BYTE-VIEW [type] data-keys width>n BYTE-COPY
@@ -1043,21 +1075,27 @@ private
    al sp SPREAD-PARTS @ [type] spread-part COPY-VEC {: ps:^ :}
    al [type] spread ALLOC:NEW {: c:^ :}
    sp SPREAD-ALIAS @ c SPREAD-ALIAS ! ps c SPREAD-PARTS !
-   NULL-PTR c SPREAD-CHOSEN !
-   sp SPREAD-CHOSEN @ {: ch:^ :}
-   ch NULL-PTR = if c exit then
+   NULLABLE:NONE c SPREAD-CHOSEN !
+   sp SPREAD-CHOSEN @ MATCH nullable
+      none OF c exit ENDOF
+      some OF ENDOF
+   ;MATCH {: ch:^ :}
    ch CHOSEN-ARMS @ {: arms:^ :}
    al arms VEC:COUNT BINDINGS-IN {: copy:^ :}
    arms VEC:COUNT 0 ?do
       arms i VEC:AT copy COPY-BINDING copy LAST {: b:^ :}
-      b BINDING-SPREAD @ {: s:^ :}
-      s NULL-PTR <> if al s RECURSE b BINDING-SPREAD ! then
-      b BINDING-DATA @ {: d:^ :}
-      d NULL-PTR <> if al d COPY-DATA b BINDING-DATA ! then
+      b BINDING-SPREAD @ MATCH nullable
+         none OF ENDOF
+         some OF al swap RECURSE NULLABLE:SOME b BINDING-SPREAD ! ENDOF
+      ;MATCH
+      b BINDING-DATA @ MATCH nullable
+         none OF ENDOF
+         some OF al swap COPY-DATA NULLABLE:SOME b BINDING-DATA ! ENDOF
+      ;MATCH
    loop
    al [type] chosen ALLOC:NEW {: cc:^ :}
    ch CHOSEN-TEST @ cc CHOSEN-TEST ! copy cc CHOSEN-ARMS !
-   cc c SPREAD-CHOSEN ! c ;
+   cc NULLABLE:SOME c SPREAD-CHOSEN ! c ;
 
 \ Appends ` AND d(x) = d(y)` for x's digest d, nothing for none: description
 \ constant y in the type of x's shape where it keeps y, else f(y).
@@ -1095,26 +1133,33 @@ private
    plan d DATA-KEYS-ROWS @ d DATA-KEYS-COLUMN @
    [: plan swap NODE-KNOWN plan x rot HOLDS? ;] ALL-CELLS? ;
 
-\ The VALUES column's key column of set k, NULL-PTR for none.
-: SET-KEY ( ^data-keys n -- ^data-key )
+\ The VALUES column's key column of set k.
+: SET-KEY ( ^data-keys n -- nullable<data-key> )
    {: d:^ k:n :}
    d DATA-KEYS-KEYS @ {: ks:^ :}
    ks VEC:COUNT 0 ?do
       ks i VEC:AT {: e:^ :}
-      e DATA-KEY-KEY @ KEY-SET @ k = if e unloop exit then
-   loop NULL-PTR ;
+      e DATA-KEY-KEY @ KEY-SET @ k = if e NULLABLE:SOME unloop exit then
+   loop NULLABLE:NONE ;
 
-\ y's key column in the set of x's key k, NULL-PTR unless y has its table's
+\ y's key column in the set of x's key k, none unless y has its table's
 \ alias and x's shape holds each term: a plain literal shares an IRI's key
 \ name.
-: DATA-KEY-OF ( ^plan ^binding ^key ^binding -- ^data-key )
+: DATA-KEY-OF ( ^plan ^binding ^key ^binding -- nullable<data-key> )
    {: plan x:^ k:^ y:^ :}
-   y BINDING-DATA @ {: d:^ :}
-   d NULL-PTR = if NULL-PTR exit then
-   y BINDING-ALIAS @ STR:LEN 0= if NULL-PTR exit then
-   d k KEY-SET @ SET-KEY {: e:^ :}
-   e NULL-PTR = if NULL-PTR exit then
-   plan x BINDING-SHAPE @ d HOLDS-COLUMN? 0= if NULL-PTR exit then e ;
+   y BINDING-ALIAS @ STR:LEN 0= if NULLABLE:NONE exit then
+   y BINDING-DATA @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: d:^ :}
+         d k KEY-SET @ SET-KEY MATCH nullable
+            none OF NULLABLE:NONE ENDOF
+            some OF {: e:^ :}
+               plan x BINDING-SHAPE @ d HOLDS-COLUMN?
+               if e NULLABLE:SOME else NULLABLE:NONE then
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
 
 \ `x's key k's column = y's`, `= ANY(y's)` where y's holds arrays of keys.
 : KEY-SAME ( ^plan ^binding ^key ^binding ^data-key -- ^rel )
@@ -1182,14 +1227,18 @@ private
    x BINDING-KEY@ MATCH nullable
       none OF ENDOF
       some OF {: k:^ :}
-         plan x k y DATA-KEY-OF {: e:^ :}
-         e NULL-PTR <> if plan x k y e KEY-SAME exit then
+         plan x k y DATA-KEY-OF MATCH nullable
+            none OF ENDOF
+            some OF {: e:^ :} plan x k y e KEY-SAME exit ENDOF
+         ;MATCH
       ENDOF
    ;MATCH
    x BINDING-SHAPE @ {: shape:n :}
    shape -1 > y BINDING-SHAPE @ 0< and if
-      y BINDING-SPREAD @ {: sp:^ :}
-      sp NULL-PTR <> if plan x sp SPREAD-SAME exit then
+      y BINDING-SPREAD @ MATCH nullable
+         none OF ENDOF
+         some OF {: sp:^ :} plan x sp SPREAD-SAME exit ENDOF
+      ;MATCH
       plan shape SHAPE@ SHAPE-IN @ {: f:str :}
       plan NEW-SQL {: v:^ :}
       plan v x +OPEN-GUARD plan v x +BARE v s"  = " +SQL
@@ -1248,7 +1297,7 @@ private
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
    false b BINDING-COLUMN! false b BINDING-LITERAL! false b BINDING-WITNESSED!
-   NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
+   NULLABLE:NONE b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ Appends part i of variable K's column of a derived table under alias, as a
 \ term: `alias.vK_i`, through the output function of its shape x.
@@ -1262,8 +1311,10 @@ private
 \ or its spread's parts as one term, their COALESCE.
 : +COLUMN-READ ( ^plan ^rel str ^binding -- )
    {: plan v:^ alias:str b:^ :}
-   b BINDING-VAR @ {: var:n :} b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if v alias var +NAME-OF exit then
+   b BINDING-VAR @ {: var:n :} b BINDING-SPREAD @ MATCH nullable
+      none OF v alias var +NAME-OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
    sp PART-COUNT 1 > {: several:bool :}
    several if v s" COALESCE(" +SQL then
    sp PART-COUNT 0 ?do
@@ -1278,22 +1329,25 @@ private
    {: plan b:^ alias:str :}
    plan PLAN-LEAVES @ NEW-REL {: v:^ :}
    plan v alias b +COLUMN-READ
-   v b b BINDING-SPREAD @ NULL-PTR = SET-SQL ;
+   v b b BINDING-SPREAD @ NULLABLE:SOME? 0= SET-SQL ;
 
 \ VALUE-READ, b's spread now its parts' columns `alias.vK_i`.
 : COLUMN-READ ( ^plan ^binding str -- )
    {: plan b:^ alias:str :}
-   b BINDING-SPREAD @ {: sp:^ :}
+   b BINDING-SPREAD @ {: s :}
    plan b alias VALUE-READ true b BINDING-COLUMN!
-   sp NULL-PTR = if exit then
+   s MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: sp:^ :}
    GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
-   plan alias b BINDING-VAR @ sp COLUMN-SPREAD b BINDING-SPREAD ! ;
+   plan alias b BINDING-VAR @ sp COLUMN-SPREAD NULLABLE:SOME
+   b BINDING-SPREAD ! ;
 
 \ Appends b's value, or each part's of its spread, `,` between two.
 : +PART-VALUES ( ^plan ^rel ^binding -- )
    {: plan v:^ b:^ :}
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR = if v b +BINDING exit then
+   b BINDING-SPREAD @ MATCH nullable
+      none OF v b +BINDING exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
    sp PART-COUNT 0 ?do
       i 0<> if v s" ," +SQL then
       plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER

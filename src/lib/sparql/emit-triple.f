@@ -115,22 +115,22 @@ private
    loop false ;
 
 \ b's sql reads spread sp, or slot sl under alias; its column has digest d.
-: DESCRIBED ( ^binding ^spread ^slot str str -- )
-   {: b:^ sp:^ sl:^ alias:str d:str :}
+: DESCRIBED ( ^binding nullable<spread> nullable<slot> str str -- )
+   {: b:^ sp sl alias:str d:str :}
    sp b BINDING-SPREAD ! sl b BINDING-SLOT ! alias b BINDING-ALIAS !
    d b BINDING-DIGEST ! ;
 
 \ Binds var into occs as DESCRIBED, so the group equates its later slots
 \ to it, and meets the substitution's binding; answers whether w must test
 \ the column, where it may hold NULL.
-: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str ^spread ^slot str str
-      ^clause -- bool )
-   {: plan occs:^ var:n shape:n sql:^ t:str sp:^ sl:^ al:str d:str w:^ :}
+: OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str nullable<spread>
+      nullable<slot> str str ^clause -- bool )
+   {: plan occs:^ var:n shape:n sql:^ t:str sp sl al:str d:str w:^ :}
    plan plan PLAN-OUTER @ var LOOKUP {: o :}
    occs var shape sql t BIND occs LAST {: b:^ :}
    b sp sl al d DESCRIBED
    \ A term slot's sql is its literal.
-   sl NULL-PTR <> shape KNOWN = and b BINDING-LITERAL!
+   sl NULLABLE:SOME? shape KNOWN = and b BINDING-LITERAL!
    w NULL-PTR = if false exit then
    o MATCH nullable
       none OF true ENDOF
@@ -385,13 +385,13 @@ private
    sl SLOT-KIND {: shape:n t:str :}
    plan TREE node VARIABLE? if
       plan NEW-SQL {: sql:^ :}
-      where NULL-PTR = if plan sql sl alias j +SLOT-SQL sl
+      where NULL-PTR = if plan sql sl alias j +SLOT-SQL sl NULLABLE:SOME
       else
          plan sql sl alias j +UNGUARDED-SQL plan sl alias where +GUARD
-         sl SLOT-GUARD @ STR:LEN 0= if sl else NULL-PTR then
-      then {: held:^ :}
+         sl SLOT-GUARD @ STR:LEN 0= if sl NULLABLE:SOME else NULLABLE:NONE then
+      then {: held :}
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
-      plan occs plan node VAR shape sql t NULL-PTR held alias
+      plan occs plan node VAR shape sql t NULLABLE:NONE held alias
       sl SLOT-DIGEST @ where OCCUR sl j COLUMN-SLOT? occs LAST BINDING-COLUMN!
       null and if
          plan where sl alias sql +SLOT-NEED
@@ -571,7 +571,7 @@ STRUCTURE reader DERIVE addr
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
    alias sp SPREAD-ALIAS ! ps sp SPREAD-PARTS !
-   NULL-PTR sp SPREAD-CHOSEN ! sp ;
+   NULLABLE:NONE sp SPREAD-CHOSEN ! sp ;
 
 \ Slot k over several columns: a variable binds their COALESCE, or one holds
 \ the constant.
@@ -580,10 +580,10 @@ STRUCTURE reader DERIVE addr
    {: plan node:n recs:^ k:n alias:str occs:^ where:^ :}
    plan TREE node VARIABLE? if
       plan recs k alias COALESCE-COLUMNS {: form:n sql:^ :}
-      form 0< if plan recs k alias NEW-SPREAD else NULL-PTR then
-      {: sp:^ :}
-      plan occs plan node VAR form sql s" " sp NULL-PTR s" " s" "
-      where OCCUR drop sp NULL-PTR <> occs LAST BINDING-COLUMN!
+      form 0< if plan recs k alias NEW-SPREAD NULLABLE:SOME
+      else NULLABLE:NONE then {: sp :}
+      plan occs plan node VAR form sql s" " sp NULLABLE:NONE s" " s" "
+      where OCCUR drop sp NULLABLE:SOME? occs LAST BINDING-COLUMN!
    then
    plan node recs k alias where +ANY-COLUMN ;
 
