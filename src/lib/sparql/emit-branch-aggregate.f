@@ -501,6 +501,7 @@ STRUCTURE grouping DERIVE addr
    FIELD cols ^VEC:vector<binding>
    FIELD aggregate ^aggregate  \ NULL-PTR for the WHERE's
    FIELD texts ^texts  \ of the kept firsts and rests
+   FIELD own bool  \ every leaf's conditions OWN-TESTS?
 ;STRUCTURE
 
 \ The rest in g of a leaf whose branch is b, of transient texts: its clause
@@ -522,6 +523,7 @@ STRUCTURE grouping DERIVE addr
    {: plan cols:^ a:^ n:n tx:^ :}
    plan WORK-AL {: al:^ :} al [type] grouping ALLOC:NEW {: g:^ :}
    cols g GROUPING-COLS ! a g GROUPING-AGGREGATE ! tx g GROUPING-TEXTS !
+   true g GROUPING-OWN !
    al 0 [type] group VEC:NEW {: gs:^ :} gs n 1+ VEC:RESERVE
    gs VEC:PUSH drop gs g GROUPING-GROUPS !
    al 0 [type] term VEC:NEW {: ts:^ :} ts n VEC:RESERVE
@@ -594,6 +596,38 @@ STRUCTURE grouping DERIVE addr
       slots j NEXT-SLOT
    again ;
 
+\ The origin of the records leaf f's FORM reads, of a run or of its triple
+\ reading F, else NULL-PTR.
+: LEAF-ORIGIN ( ^plan ^leaf -- ^origin )
+   {: plan f:^ :}
+   f LEAF-RUNS @ {: rs:^ :}
+   rs NULL-PTR <> if plan rs RUNS-RECS @ f LEAF-FIRST @ RECORD-ORIGIN exit then
+   f LEAF-TRIPLE @ {: t:^ :}
+   t NULL-PTR = if NULL-PTR exit then
+   plan plan t LIVE-RECORDS 0 RECORD-ORIGIN ;
+
+\ Whether condition e is column col under u, of transient texts ts; an empty
+\ col is none.
+: U-TEST? ( ^plan ^texts ^rel str -- bool )
+   {: plan ts:^ e:^ col:str :}
+   col STR:LEN 0= if false exit then
+   ts NEW-REL {: r:^ :} r s" u." +SQL r col +SQL
+   plan PLAN-CURSORS @ e r REL= ;
+
+\ Whether each condition of b's WHERE is origin o's `rows` c or d, a
+\ boolean column of its own; o NULL-PTR for none.
+: OWN-TESTS? ( ^plan ^origin ^relation -- bool )
+   {: plan o:^ b:^ :}
+   b RELATION-WHERE @ CLAUSE-CONDITIONS @ {: es:^ :}
+   es VEC:COUNT 0= if true exit then
+   o NULL-PTR = if false exit then
+   plan WORK-AL NEW-TRANSIENT {: ts:^ :}
+   es VEC:COUNT 0 ?do
+      es i VEC:AT CONDITION-SQL @ {: e:^ :}
+      plan ts e o ORIGIN-WHERE @ U-TEST?
+      plan ts e o ORIGIN-SCOPE @ U-TEST? or 0= if false unloop exit then
+   loop true ;
+
 \ Counts leaf f in its group, but where its WHERE holds false: in its plain
 \ count where its rest is empty, else in its term.
 : +GROUPED ( ^plan ^grouping ^leaf -- )
@@ -602,6 +636,9 @@ STRUCTURE grouping DERIVE addr
    plan f FORM {: b:^ rg:^ :}
    plan b RELATION-WHERE @ HOLDS-FALSE? if
       rg END-FORM work mark ARENA:CUT exit
+   then
+   g GROUPING-OWN @ if
+      plan plan f LEAF-ORIGIN b OWN-TESTS? g GROUPING-OWN !
    then
    plan g b LEAF-REST {: r:^ :}
    plan g b RELATION-WHERE @ GROUP-OF {: x:n :} rg END-FORM
@@ -787,14 +824,26 @@ STRUCTURE grouping DERIVE addr
       then
    loop ;
 
-\ Appends ` FROM` the FROM item of ks's leaves at ns and ` WHERE` their
-\ OR-OF; no WHERE when one has none.
+\ A fence computes an inlined source's columns once a row, pushing no test in.
+: FENCE? ( ^relation ^grouping -- bool )
+   {: s:^ g:^ :}
+   s RELATION-JOINED? s RELATION-FROM @ EMPTY? or if false exit then
+   g GROUPING-OWN @ ;
+
+\ Appends ` FROM` the FROM item of ks's leaves at ns, as `(SELECT * FROM
+\ item OFFSET 0) AS u` where FENCE? of their WHERE's grouping, and ` WHERE`
+\ their OR-OF; no WHERE when one has none.
 : +UNPIVOT-FROM ( ^plan ^rel ^keyed ^VEC:vector<n> -- )
    {: plan v:^ ks:^ ns:^ :}
-   v ks KEYED-LEAVES @ ns 0 VEC:AT @ VEC:AT LEAF-SCAN @ +FROM-OF
+   ks KEYED-LEAVES @ ns 0 VEC:AT @ VEC:AT LEAF-SCAN @ {: s:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan NULL-PTR ks ns NULL-PTR LEAF-GROUPS
-   plan swap OR-OF {: w:^ :} work mark ARENA:CUT
+   plan NULL-PTR ks ns NULL-PTR LEAF-GROUPS {: g:^ :}
+   s g FENCE? {: fence:bool :}
+   plan g OR-OF {: w:^ :} work mark ARENA:CUT
+   fence if
+      v s"  FROM (SELECT * FROM " +TEXT v s RELATION-FROM @ +VIEW
+      v s"  OFFSET 0) AS u" +SQL
+   else v s +FROM-OF then
    w EMPTY? if exit then
    v s"  WHERE " +TEXT v w +REL ;
 
