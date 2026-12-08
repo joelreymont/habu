@@ -38,6 +38,7 @@ STRUCTURE by-value<a> FIELD x a ;STRUCTURE
 STRUCTURE two FIELD x n FIELD y n ;STRUCTURE
 : FAM-FIRST ( by-value<a> a -- a ) nip ;
 : FAM-LAST ( a by-value<a> -- a ) drop ;
+: FAM-OPEN ( by-value<a> a -- a ) drop PTR--ELEM--TEST-BY--VALUE:UNMAKE ;
 : WRAP ( u8 -- by-value<u8> ) PTR--ELEM--TEST-BY--VALUE:MAKE ;
 : WRAP2 ( u8 -- by-value<by-value<u8>> ) WRAP PTR--ELEM--TEST-BY--VALUE:MAKE ;
 : UNWRAP ( by-value<u8> -- u8 ) PTR--ELEM--TEST-BY--VALUE:UNMAKE ;
@@ -170,6 +171,7 @@ private
 : FAMILY-VARIABLE ( -- )
    5 WRAP2 6 WRAP FAM-FIRST UNWRAP 6 T=
    7 WRAP 8 WRAP2 FAM-LAST UNWRAP 7 T=
+   9 WRAP2 5 WRAP FAM-OPEN UNWRAP 9 T=
    REJECTION:CAPTURE
    s" PE-FAM-WIDE ( by-value<two> two -- two ) FAM-FIRST" CHECK-CANDIDATE! REJECTED T=
    REJECTION:BUFFER$ s" `a` in `FAM-FIRST`'s effect is one cell; `two` is 2 cells" STR:CONTAINS? TTRUE

@@ -26876,7 +26876,7 @@ variable SD-MOVES   \ a checked `:` signature's rows: its body proves MOVED
 \ generated constructor's); a rejection records a bad one. Answers offset+1.
 : CHECKER-CHILD-ROWS ( str n n bool -- n )
    {: ns:str din:n dout:n ctor:bool :}
-   din dout 0 0 RES-FALSE RES-FALSE STORED-DERIVE-ROWS
+   din dout 0 0 RES-FALSE RES-TRUE STORED-DERIVE-ROWS
    SGBAD-CLEAR
    NULL-PTR 0 >str din dout 0 0 RES-FALSE ctor SIG-ROWS-CHECK
    SGBAD @ IF
