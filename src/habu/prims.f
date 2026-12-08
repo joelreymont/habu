@@ -165,6 +165,7 @@ PERSISTED-TABLE-BASE INDEX
 : PE-A-NOMINAL   A-VAR-A CODE, A-NOMINAL CODE, ;
 : PE-SPAN-U8     A-U8 CODE, A-SPAN CODE, ;
 : PE-SPAN-A      A-VAR-A CODE, A-SPAN CODE, ;
+: PE-NULLABLE-U8 A-U8 CODE, A-NULLABLE CODE, ;
 \ PE-Q opens a quotation the primitive runs before it returns; PE-QANY is an xt it keeps.
 : PE-Q           A-QUOT CODE, ;
 : PE-QIN         A-QUOT-IN CODE, ;
@@ -610,7 +611,7 @@ EPRIM: dbase@         PE-N PE-OUT EPRIM;
 EPRIM: check@         PE-N PE-OUT EPRIM;
 \ The compiler's prospective trusted-tick order and the owner whose installed
 \ query established it. Order 0 is checking first; 1 is trusted gate first.
-EPRIM: tick-order@    PE-N PE-OUT PE-PTR-U8 PE-OUT EPRIM;
+EPRIM: tick-order@    PE-N PE-OUT PE-NULLABLE-U8 PE-OUT EPRIM;
 EPPRIM: CHECK set-check PE-A PE-IN EFIXED-ABI ECLOSE-PRIVATE
 EPPRIM: CHECK set-preflight PE-A PE-IN EFIXED-ABI ECLOSE-PRIVATE
 EPRIM: ndict@         PE-N PE-OUT EPRIM;

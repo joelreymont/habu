@@ -9704,15 +9704,18 @@ variable TORDER-DEPTH
 
 \ The answer belongs to this owner instance and to the first matching scan
 \ inside the action. A different owner cannot interpret its symbol identities.
-: WITH-TICK-ORDER ( str n ^u8 [ -- ] -- bool )
-   {: s:str order:n owner:^ q :}
+: WITH-TICK-ORDER ( str n nullable<u8> [ -- ] -- bool )
+   {: s:str order:n owner q :}
    TORDER-A @ TORDER-U @ TORDER-KIND @
    TORDER-SCOPE @ TORDER-USED @ TORDER-ACTIVE @ TORDER-UNCERTAIN @ TORDER-SCAN-UNKNOWN @
    {: olda:^ oldu:n oldorder:n
       oldscope:n oldused:n oldactive:n olduncertain:n oldscan:n :}
    s STR:DATA TORDER-A !  s STR:LEN TORDER-U !
    order TORDER-GATE = order TORDER-PARENT-GATE = or
-   owner DECLARATIONS <> and IF
+   owner MATCH nullable
+      none OF true ENDOF
+      some OF DECLARATIONS <> ENDOF
+   ;MATCH and IF
       order TORDER-PARENT-GATE = IF TORDER-PARENT-UNKNOWN ELSE TORDER-UNKNOWN THEN
    ELSE order THEN TORDER-KIND !
    -1 TORDER-SCOPE !  0 TORDER-USED !  TORDER-CHECKING TORDER-ACTIVE !
