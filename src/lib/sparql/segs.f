@@ -43,12 +43,14 @@ CAST: >SEGS ( ^u8 -- ^segs<t> )
    {: s:^ k:n w :}
    k s SEGS-COUNT @ <= if exit then
    s SEGS-SEGMENTS @ {: dir:^ :}
-   k SEG-N 1- + SEG-N / {: need:n :}
-   begin dir VEC:COUNT need < while
-      s SEGS-ALLOCATOR @  SEG-N w width>n *  ALLOC:BYTES drop
-      dir VEC:PUSH !
-   repeat
-   dir 0 VEC:AT s SEGS-TABLE !
+   k 1- SEG-SHIFT rshift 1+ {: need:n :}
+   dir VEC:COUNT need < if
+      begin dir VEC:COUNT need < while
+         s SEGS-ALLOCATOR @  SEG-N w width>n *  ALLOC:BYTES drop
+         dir VEC:PUSH !
+      repeat
+      dir 0 VEC:AT s SEGS-TABLE !
+   then
    k s SEGS-COUNT ! ;
 
 : SEG-PUSH ( ^segs<t> width<t> -- ^t )
