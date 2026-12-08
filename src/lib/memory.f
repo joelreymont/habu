@@ -93,18 +93,14 @@ public
 : RELEASE-BYTES ( ^u8 NUM:alloc-byte-len -- )
    ALLOC-BYTES>N RELEASE-RANGE ;
 
-\ The bytes at a multiple of MEM-64K. Windows and Wasm map there already.
-HB-TARGET-WASM? HB-TARGET-WINDOWS? or [if]
-: ALLOC-ALIGNED ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len )
-   ALLOC-BYTES ;
-[then]
-
-\ Elsewhere a mapping MEM-64K - page longer is trimmed to them, so one mmap
-\ serves whatever address it gets.
-HB-TARGET-WASM? HB-TARGET-WINDOWS? or 0= [if]
+\ The bytes at a multiple of MEM-64K. A build host runs this for every target,
+\ so the address decides: one off it is mapped MEM-64K - page longer, trimmed.
 : ALLOC-ALIGNED ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len )
    {: len :}
    len ALLOC-BYTES>N {: bytes:n :}
+   bytes MEM-ALLOC-PTR {: p:^ :}
+   p NULL-PTR - MEM-64K 1- and 0= if p len exit then
+   p bytes RELEASE-RANGE
    bytes page-bytes 1- + page-bytes negate and {: whole:n :}
    whole MEM-64K + page-bytes - {: total:n :}
    total MEM-ALLOC-PTR {: q:^ :}
@@ -113,7 +109,6 @@ HB-TARGET-WASM? HB-TARGET-WINDOWS? or 0= [if]
    head 0 > if q head RELEASE-RANGE then
    tail 0 > if q head + whole + tail RELEASE-RANGE then
    q head + len ;
-[then]
 
 \ Callers name a raw size as the positive alloc role before the allocation
 \ sink.
