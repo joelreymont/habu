@@ -1864,18 +1864,45 @@ STRUCTURE reading DERIVE addr
       some OF drop true ENDOF
    ;MATCH and ;
 
-\ Whether the byte may stand in an unquoted SQL identifier.
-: IDENT? ( n -- bool )
-   {: byte:n :}
-   byte 128 >= byte [char] _ = or byte [char] $ = or if true exit then
-   byte [char] 0 >= byte [char] 9 <= and if true exit then
-   byte 32 or {: low:n :} low [char] a >= low [char] z <= and ;
+\ A byte's class in SQL text; a byte of class SQL-DOLLAR or above may stand
+\ in an unquoted identifier, and one of SQL-LETTER or above may start one.
+0 constant SQL-NONE
+1 constant SQL-QUOTE
+2 constant SQL-DQUOTE
+3 constant SQL-DASH
+4 constant SQL-SLASH
+5 constant SQL-DOLLAR
+6 constant SQL-DIGIT
+7 constant SQL-LETTER
+8 constant SQL-E                 \ E or e, which may open an E'' text
+
+create SQL-CLASSES
+   0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $00
+   0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $10
+   0 c, 0 c, 2 c, 0 c, 5 c, 0 c, 0 c, 1 c, 0 c, 0 c, 0 c, 0 c, 0 c, 3 c, 0 c, 4 c,   \ $20
+   6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 6 c, 0 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $30
+   0 c, 7 c, 7 c, 7 c, 7 c, 8 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $40
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 0 c, 0 c, 0 c, 0 c, 7 c,   \ $50
+   0 c, 7 c, 7 c, 7 c, 7 c, 8 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $60
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 0 c, 0 c, 0 c, 0 c, 0 c,   \ $70
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $80
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $90
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $A0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $B0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $C0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $D0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $E0
+   7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c, 7 c,   \ $F0
+
+: SQL-CLASS ( n -- n ) SQL-CLASSES BYTE-VIEW + c@ ;
 
 \ The bytes of the identifier token at the offset, 0 where none is there.
 : TOKEN-LEN ( str n -- n )
    {: text:str at:n :}
+   text STR:DATA {: d:^ :}  text STR:LEN {: len:n :}
+   SQL-CLASSES BYTE-VIEW {: cls:^ :}
    at begin
-      dup text STR:LEN < if text STR:DATA over + c@ IDENT? else false then
+      dup len < if d over + c@ cls + c@ SQL-DOLLAR >= else false then
    while 1+ repeat at - ;
 
 \ Whether t holds s at the offset; false for offset -1.

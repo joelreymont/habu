@@ -1,15 +1,28 @@
 \ The statement's writer, its parameters and its literals.
 \
+\ The text PostgreSQL reads decides the parameters: while compiling, a
+\ parameter's number is provisional; EMIT keeps those the written statement
+\ reads, numbered in ascending provisional order, so each keeps or lowers
+\ its number and a rewrite is never longer. The scan reads the text forward
+\ from its start in the states of PostgreSQL's lexer, scan.l, with
+\ standard_conforming_strings on, its default: an identifier, a letter, `_`
+\ or a byte past 127 then those, digits and `$`; '…' with '' doubled, and
+\ E'…', a backslash escaping the next byte, where the `E` starts a token
+\ (B'…', X'…', N'…' and U&'…' read as '…'), each continued by a `'` after
+\ whitespace holding a line break; "…" with "" doubled, and U&"…" as it;
+\ $tag$…$tag$; `--` to the line's end; nested `/* */`. None holds a
+\ reference; elsewhere `$` and digits is one unless its value is 0. One
+\ pass marks the read parameters; where one is unread, a second rewrites
+\ each reference in place.
+\
 \ The description's texts, a slot's `term`, a source's `graph` and a key
 \ set's keys, are string literals: the host wrote them, store.f checked
 \ them, and as parameters they would grow with the description past the
 \ 65,535 one PostgreSQL call takes. A `rows` call's strings are parameters
 \ while the statement has room for them, so a call read many times writes
 \ them once; PostgreSQL inlines the function and plans on their values. The
-\ store does not say their types, so they are untyped, which PostgreSQL
-\ rejects in a statement that does not use them: one of a call the statement
-\ ends without is sent as text. A compile for a sets statement, which takes
-\ the same parameters, writes each call's literals.
+\ store does not say their types, so they are untyped. A compile for a sets
+\ statement, which takes the same parameters, writes each call's literals.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f
@@ -134,6 +147,185 @@ private
    {: plan v:n :}
    plan PLAN-ARGUMENTS @ {: args:^ :}
    v args [type] n SEG-PUSH ! args SEG-COUNT >U16 ;
+
+\ The text's byte at the offset, -1 past its end.
+: BYTE-AT ( str n -- n )
+   {: t:str at:n :}
+   at t STR:LEN < if t STR:DATA at + c@ else -1 then ;
+
+\ Whether the byte, -1 for none, may start an unquoted identifier.
+: IDENT-START? ( n -- bool )
+   {: b:n :} b 0< if false else b SQL-CLASS SQL-LETTER >= then ;
+
+\ Past the text quoted by q from the offset on, a doubled q inside it, and
+\ where escapes is true a backslash's next byte too.
+: PAST-QUOTED ( str n n bool -- n )
+   {: t:str at:n q:n escapes:bool :}
+   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
+   at begin dup len < while
+      {: p:n :} d p + c@ {: b:n :}
+      b q = if
+         t p 1+ BYTE-AT q = if p 2 + else p 1+ exit then
+      else b [char] \ = escapes and if p 2 + else p 1+ then then
+   repeat ;
+
+\ Past the `--` comment at the offset, to its line's end.
+: PAST-LINE ( str n -- n )
+   {: t:str at:n :}
+   at begin dup t STR:LEN < while
+      {: p:n :} t p BYTE-AT {: b:n :}
+      b 10 = b 13 = or if p exit then p 1+
+   repeat ;
+
+\ Past the quote continuation from the offset, just past a closing `'`:
+\ spaces and `--` comments holding a line break, no \v before it, then the
+\ `'` that reopens the text; -1 where none is there.
+: REOPENED ( str n -- n )
+   {: t:str at:n :}
+   at false begin
+      {: p:n nl:bool :} t p BYTE-AT {: b:n :}
+      b 10 = b 13 = or if p 1+ true
+      else b 32 = b 9 = or b 12 = or b 11 = nl and or if p 1+ nl
+      else b [char] - = t p 1+ BYTE-AT [char] - = and if t p PAST-LINE nl
+      else b [char] ' = nl and if p 1+ else -1 then exit
+      then then then
+   again ;
+
+\ Past the '' text whose body starts at the offset, and the texts its quote
+\ continuations join to it; escapes as PAST-QUOTED takes it.
+: PAST-TEXT ( str n bool -- n )
+   {: t:str at:n escapes:bool :}
+   at begin
+      t swap [char] ' escapes PAST-QUOTED {: e:n :}
+      t e REOPENED dup 0< if drop e exit then
+   again ;
+
+\ Past the identifier characters from the offset on, `$` not among them.
+: PAST-TAG ( str n -- n )
+   {: t:str at:n :}
+   at begin dup t STR:LEN < while
+      {: p:n :} t p BYTE-AT {: b:n :}
+      b SQL-CLASS SQL-DIGIT < if p exit then p 1+
+   repeat ;
+
+\ The length of the dollar quote delimiter at the offset, `$` its tag `$`,
+\ the tag empty or an identifier with no `$`; 0 where none is there.
+: DOLLAR-TAG ( str n -- n )
+   {: t:str at:n :}
+   t at 1+ BYTE-AT IDENT-START? if t at 1+ PAST-TAG else at 1+ then
+   {: e:n :}
+   t e BYTE-AT [char] $ = if e 1+ at - else 0 then ;
+
+\ Past the dollar quote whose delimiter, k bytes, is at the offset.
+: PAST-DOLLARS ( str n n -- n )
+   {: t:str at:n k:n :}
+   t at k STR:SLICE {: tag:str :}
+   at k + begin dup t STR:LEN < while
+      {: p:n :} t p tag HOLDS-HERE? if p k + exit then p 1+
+   repeat ;
+
+\ Past the `/*` comment at the offset and the ones nested in it.
+: PAST-COMMENT ( str n -- n )
+   {: t:str at:n :}
+   at 2 + 1 begin dup 0 > while
+      {: p:n depth:n :}
+      p t STR:LEN < 0= if p exit then
+      t p s" /*" HOLDS-HERE? if p 2 + depth 1+ else
+      t p s" */" HOLDS-HERE? if p 2 + depth 1- else
+      p 1+ depth then then
+   repeat drop ;
+
+\ Past the digits from the offset on.
+: PAST-DIGITS ( str n -- n )
+   {: t:str at:n :}
+   at begin dup t STR:LEN < while
+      {: p:n :} t p BYTE-AT DIGIT? 0= if p exit then p 1+
+   repeat ;
+
+\ The number of the `$` and digits at the offset, and the offset past them.
+: REFERENCE ( str n -- n n )
+   {: t:str at:n :}
+   t at 1+ PAST-DIGITS {: e:n :}
+   0 e at 1+ ?do 10 * t i BYTE-AT [char] 0 - + loop e ;
+
+\ The offset of the first parameter reference from the offset, where a token
+\ starts in plain state, on; else the text's length.
+: NEXT-REFERENCE ( str n -- n )
+   {: t:str at:n :}
+   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
+   SQL-CLASSES BYTE-VIEW {: cls:^ :}
+   at begin dup len < while
+      {: p:n :} d p + c@ cls + c@ {: c:n :}
+      c SQL-NONE = if p 1+
+      else c SQL-LETTER >= if
+         c SQL-E = if t p 1+ BYTE-AT [char] ' = else false then
+         if t p 2 + true PAST-TEXT else t p TOKEN-LEN p + then
+      else c SQL-QUOTE = if t p 1+ false PAST-TEXT
+      else c SQL-DQUOTE = if t p 1+ [char] " false PAST-QUOTED
+      else c SQL-DOLLAR = if
+         t p 1+ BYTE-AT DIGIT? if
+            t p REFERENCE {: k:n e:n :} k 0<> if p exit then e
+         else
+            t p DOLLAR-TAG {: k:n :}
+            k 0= if p 1+ else t p k PAST-DOLLARS then
+         then
+      else c SQL-DASH = t p 1+ BYTE-AT [char] - = and if t p PAST-LINE
+      else c SQL-SLASH = t p 1+ BYTE-AT [char] * = and if t p PAST-COMMENT
+      else p 1+
+      then then then then then then then
+   repeat len min ;
+
+\ Marks in map each parameter the text reads, $k at place k-1, of those map
+\ has places for.
+: MARK-READ ( str ^VEC:vector<u16> -- )
+   {: t:str map:^ :}
+   t 0 NEXT-REFERENCE begin dup t STR:LEN < while
+      {: p:n :} t p REFERENCE {: k:n e:n :}
+      k map VEC:COUNT <= if 1 map k 1- VEC:AT ! then
+      t e NEXT-REFERENCE
+   repeat drop ;
+
+\ Numbers map's marked parameters from 1 in order; answers how many.
+: NUMBER-MARKED ( ^VEC:vector<u16> -- n )
+   {: map:^ :}
+   0 map VEC:COUNT 0 ?do
+      map i VEC:AT {: at:^ :}
+      at @ 0<> if 1+ dup >U16 at ! then
+   loop ;
+
+\ Reference k's number by map, or past map's places, k less them plus kept.
+: RENUMBERED ( ^VEC:vector<u16> n n -- n )
+   {: map:^ kept:n k:n :}
+   k map VEC:COUNT <= if map k 1- VEC:AT @ exit then
+   k map VEC:COUNT - kept + ;
+
+\ Copies the text's n bytes from the first offset to the second, no later;
+\ answers the second past them.
+: SHIFT ( str n n n -- n )
+   {: t:str from:n to:n len:n :}
+   t STR:DATA from + t STR:DATA to + len BYTE-COPY to len + ;
+
+\ Writes `$` and the number at the text's offset; answers the offset past.
+: +REFERENCE ( str n n -- n )
+   {: t:str at:n k:n :}
+   k FMT:INT$ {: digits:str :}
+   [char] $ t STR:DATA at + c!
+   digits STR:DATA t STR:DATA at 1+ + digits STR:LEN BYTE-COPY
+   at 1+ digits STR:LEN + ;
+
+\ Rewrites in place each reference of the text to its RENUMBERED number,
+\ closing the gaps; answers the text's new length.
+: RENUMBER ( str ^VEC:vector<u16> n -- n )
+   {: t:str map:^ kept:n :}
+   0 0 begin over t STR:LEN < while
+      {: r:n w:n :}
+      t r NEXT-REFERENCE {: p:n :}
+      t r w p r - SHIFT {: at:n :}
+      p t STR:LEN < if
+         t p REFERENCE {: k:n e:n :}
+         e t at map kept k RENUMBERED +REFERENCE
+      else p at then
+   repeat nip ;
 
 \ The term node's parameter number in this compile, given at its first use.
 : TERM-PARAMETER ( ^plan n -- n )
@@ -299,23 +491,28 @@ private
          v o ORIGIN-ROWS @ +TEXT exit
       then
       plan PLAN-STATEMENT @ NEW-REL {: w:^ :}
-      plan w c +ROWS-CALL  w r CALL-READ-REL !  n 1+ r CALL-READ-FIRST !
+      plan w c +ROWS-CALL  w r CALL-READ-REL !
    then v r CALL-READ-REL @ END-OPEN ;
 
-\ Sends as text the strings of each call read that r does not write.
-: TYPE-UNUSED ( ^plan ^rel -- )
-   {: plan r:^ :}
-   plan PLAN-CALLS @ {: calls:^ :}
-   calls VEC:COUNT 0 ?do
-      calls i VEC:AT {: c:^ :}  c CALL-READ-REL @ {: w:^ :}
-      w NULL-PTR = if true else r w HOLDS-REL? then 0= if
-         plan PLAN-STORE @ STORE-CALLS @ i VEC:AT ROWS-CALL-STRINGS @
-         VEC:COUNT 0 ?do
-            plan PLAN-TEXTED @
-            plan c CALL-READ-FIRST @ i + PARAMETER@ @ invert [type] argument
-            SEG-AT ARGUMENT-NODE 0 swap !
-         loop
-      then
-   loop ;
+\ Rewrites the vector's text from the offset by map and cuts it there.
+: RENUMBER-IN ( ^VEC:vector<u8> n ^VEC:vector<u16> n -- )
+   {: v:^ at:n map:^ kept:n :}
+   v VEC:BYTES at STR-SKIP map kept RENUMBER {: len:n :}
+   v at len + VEC:RESIZE ;
+
+\ Keeps the parameters the statement from sql's offset reads or, unless
+\ sets is NULL-PTR, the sets statement from its offset does, and rewrites
+\ both by one map; answers it, each parameter's new number, 0 for unread.
+: READ-PARAMETERS ( ^plan ^VEC:vector<u8> n ^VEC:vector<u8> n
+      -- ^VEC:vector<u16> )
+   {: plan sets:^ from:n sql:^ at:n :}
+   plan AL plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
+   sql VEC:BYTES at STR-SKIP map MARK-READ
+   sets NULL-PTR <> if sets VEC:BYTES from STR-SKIP map MARK-READ then
+   map NUMBER-MARKED {: kept:n :}
+   kept map VEC:COUNT = if map exit then
+   sql at map kept RENUMBER-IN
+   sets NULL-PTR <> if sets from map kept RENUMBER-IN then
+   map ;
 
 ;package

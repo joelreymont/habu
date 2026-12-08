@@ -403,10 +403,9 @@ private
    plan c k BINDING-KEY@ k BINDING-ALIAS @ v +KEY-MATCH drop ;
 
 \ Appends that native binding k, which no key fits, is constant c: k = c in
-\ k's type or k = in(c) where held, else `false`, c's parameter numbered.
+\ k's type or k = in(c) where held, else `false`.
 : +HELD-TERM ( ^plan ^rel ^binding n bool -- )
    {: plan v:^ k:^ c:n held:bool :}
-   plan c TERM-PARAMETER drop
    held 0= if v s" false" +SQL exit then
    plan v k +OPEN-GUARD plan v k +BARE v s"  = " +SQL
    k BINDING-SHAPE @ {: shape:n :}
@@ -423,7 +422,6 @@ private
    list begin dup 0<> while
       {: each:n :}
       plan TREE each NODE-A@ {: c:n :}
-      plan c TERM-PARAMETER drop
       plan k c HOLDS-CONSTANT? if
          ins s" ," +SEP
          plan ins k BINDING-SHAPE @ plan c NODE-KNOWN +TYPED? 0= if

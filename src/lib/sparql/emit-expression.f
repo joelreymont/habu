@@ -1350,8 +1350,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan PLAN-CURSORS @ a
    plan e g q l plan GENERIC t false ARM-VALUE ARM-SQL REL= 0= ;
 
-\ Stores NATIVE? at flag; the work arena drops the trial texts, not the
-\ parameters they add.
+\ Stores NATIVE? at flag; the work arena drops the trial texts.
 : MARK-NATIVE ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer ^binding
       ^bool -- )
    {: plan e:n f:^ g:^ q l:^ x:^ flag:^ :}

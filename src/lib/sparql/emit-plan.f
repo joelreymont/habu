@@ -541,9 +541,9 @@ STRUCTURE rows-read DERIVE addr
    FIELD list ^rel
 ;STRUCTURE
 
-\ A store's call as the statement writes it, each string a parameter, from
-\ first on; NULL-PTR and 0 until it is read.
-STRUCTURE call-read DERIVE addr FIELD rel ^rel FIELD first n ;STRUCTURE
+\ A store's call as the statement writes it, each string a parameter;
+\ NULL-PTR until it is read.
+STRUCTURE call-read DERIVE addr FIELD rel ^rel ;STRUCTURE
 
 \ The records fitting one predicate, subject, object and graph: fit-records
 \ from first to the next fit's first, or to their count for the newest fit.

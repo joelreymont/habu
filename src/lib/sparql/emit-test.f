@@ -95,6 +95,10 @@
 \ main statement taking its rows as arrays after the staged parameters and
 \ keeping as a CTE the arms CTE built from it; with no set it appends no
 \ sets statement and the main statement is COMPILE's.
+\ A statement sends only the parameters its text reads, numbered from $1
+\ with no gap, as PostgreSQL's lexer finds them: none in a quoted text, a
+\ dollar quote, a comment, an identifier or `$0` of host SQL, which reaches
+\ the statement as written; a sets statement's arrays follow those it sends.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
 \ plain xsd:string literal's lexical form, a text at most twice, and on
 \ nothing else: a PREFIX's or BASE's IRI only where a term is that IRI.
@@ -6773,6 +6777,70 @@ HEAVY-SLICE-READ
    MUTUAL-STORE s" {}" al PAIR-KEYED-SQL {: both:str :}
    both s" u.m1" STR:COUNT-SUB 1 T=  both s" u.m2" STR:COUNT-SUB 1 T= ;
 
+\ Compiles the query on the store into sql, each parameter's text and `|`
+\ onto sent.
+: SENT-COMPILE ( str str ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- )
+   {: query:str store:str sql:^ sent:^ arena:^ :}
+   store arena READ-STORE {: st:^ :}
+   query arena PARSE-IN st KIND-KEYS sql
+   [: drop sent VEC:APPEND s" |" sent VEC:APPEND ;] COMPILE-IN ;
+
+\ A clause settled false over a constant's condition sends no parameter
+\ of the constant: the statement reads $1 and $2, its only two.
+: TEST-READ-PARAMETERS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al VEC:NEW-BYTES {: sql:^ :}  al VEC:NEW-BYTES {: sent:^ :}
+   s" a clause settled false sends only the parameters it reads" T-LABEL
+   s" SELECT ?k WHERE { <urn:x> a ?k FILTER(isLiteral(?k)) }" KIND-STORE
+   sql sent [: SENT-COMPILE ;] ARENA:WITH
+   sent VEC:BYTES s\" {\"head\":{\"vars\":[\"k\"]},\"results\":{\"bindings\":[|k|"
+   T$=
+   sql VEC:BYTES {: got:str :}
+   got s" SELECT $1||" STR:STARTS-WITH? TTRUE
+   got s" jsonb_build_object($2," STR:CONTAINS? TTRUE
+   got s" $3" STR:COUNT-SUB 0 T= ;
+
+\ KIND-STORE whose t.facts is a FROM item holding `$1`, `$2`, `$3` and `$0`
+\ where PostgreSQL's lexer reads no reference.
+: FORMS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"(SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\\n'\\\\'$3' AS e, X'$1', U&'$2', $0 AS U&\\\"$3\\\" /* /* $1 */ $2 */ FROM t.facts -- $3\\r)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+
+\ FORMS-STORE's t.facts FROM item.
+: FORMS-SQL ( -- str )
+   s\" (SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\n'\\'$3' AS e, X'$1', U&'$2', $0 AS U&\"$3\" /* /* $1 */ $2 */ FROM t.facts -- $3\r)" ;
+
+\ Appends the text to out with its first from replaced by to.
+: +SWAPPED ( str str str ^VEC:vector<u8> -- )
+   {: text:str from:str to:str out:^ :}
+   text from STR:FIND-SUB MATCH option
+      none OF 0 ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH {: at:n :}
+   text 0 at STR:SLICE out VEC:APPEND  to out VEC:APPEND
+   text at from STR:LEN + text STR:LEN at - from STR:LEN - STR:SLICE
+   out VEC:APPEND ;
+
+\ The query on FORMS-STORE compiles to its statement on KIND-STORE with
+\ the FROM item in place of t.facts, sending the same parameters: those but
+\ urn:x's, which the false branch drops.
+: TEST-REFERENCES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" host SQL's quoted, commented and identifier `$k` reach the statement"
+   T-LABEL
+   s" SELECT * WHERE { { <urn:x> a ?k FILTER(isLiteral(?k)) } UNION { ?s <urn:p> ?o } }"
+   {: q:str :}
+   al VEC:NEW-BYTES {: sql:^ :}  al VEC:NEW-BYTES {: sent:^ :}
+   al VEC:NEW-BYTES {: plain:^ :}  al VEC:NEW-BYTES {: own:^ :}
+   q FORMS-STORE sql sent [: SENT-COMPILE ;] ARENA:WITH
+   q KIND-STORE plain own [: SENT-COMPILE ;] ARENA:WITH
+   own VEC:BYTES
+   s\" {\"head\":{\"vars\":[\"k\",\"s\",\"o\"]},\"results\":{\"bindings\":[|k|s|o|"
+   T$=
+   sent VEC:BYTES own VEC:BYTES T$=
+   al VEC:NEW-BYTES {: want:^ :}
+   plain VEC:BYTES s" t.facts" FORMS-SQL want +SWAPPED
+   sql VEC:BYTES want VEC:BYTES T$= ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-MOST ;] ARENA:WITH
    [: TEST-PAIR ;] ARENA:WITH
@@ -6850,7 +6918,8 @@ HEAVY-SLICE-READ
    [: TEST-MET-AGAIN ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
-   [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH ;
+   [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH
+   [: TEST-READ-PARAMETERS ;] ARENA:WITH [: TEST-REFERENCES ;] ARENA:WITH ;
 
 TEST-EMIT
 
@@ -7309,11 +7378,26 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    s" WITH t1 AS MATERIALIZED (VALUES ($1),($2)),t3 AS NOT MATERIALIZED (SELECT * FROM unnest("
    STR:STARTS-WITH? TTRUE ;
 
+\ COMPILE-SETS of a query whose false branch drops urn:x's parameter sends
+\ the other seven, and the main statement reads the set's array as $8.
+: TEST-SETS-DROPPED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   SETS-STORE arena SPARQL:READ-STORE {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: rej:^ :}
+   al 0 [type] u8 VEC:NEW {: sets:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW {: ps:^ :}  al 0 [type] u8 VEC:NEW {: one:^ :}
+   s" COMPILE-SETS numbers the arrays after the parameters it sends" T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a . ?s <urn:d> ?d } { <urn:x> <urn:t> ?k FILTER(isLiteral(?k)) } UNION { ?s <urn:a> ?b } }"
+   rej [: drop ;] [: store sets sql ps one SETS-AND-ONE ;] SPARQL:PARSE TTRUE
+   ps VEC:COUNT 7 T=
+   sql VEC:BYTES s" unnest($8::bigint[])" STR:CONTAINS? TTRUE ;
+
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH
    [: TEST-PARSE-REJECTS ;] ARENA:WITH [: TEST-LENGTH ;] ARENA:WITH
    [: TEST-CUT ;] ARENA:WITH
    [: TEST-TWICE ;] ARENA:WITH [: TEST-SETS ;] ARENA:WITH
+   [: TEST-SETS-DROPPED ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH
    [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-WIDE-SLICE ;] ARENA:WITH
    [: TEST-TYPED-REJECTS ;] ARENA:WITH

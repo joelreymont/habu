@@ -17,8 +17,7 @@
 \ the vector and the quotation is run on each of its parameters' text
 \ and PostgreSQL type (a pg_type OID), $1's first; a text is valid until
 \ the quotation returns. A string of a `rows` call is of type unknown, 705,
-\ which the call's argument decides as it does a literal's, or text where
-\ the statement does not read the call. False from
+\ which the call's argument decides as it does a literal's. False from
 \ either: the query is rejected, the vector holds the text `L:C: expected
 \ X, found Y; FIX`, the query's line L and a caret under column C, and no
 \ quotation is run. A description or keys text not in its format throws
@@ -81,8 +80,9 @@
 \ PARSE named. At most one of a `cols` slot's entries holds a value in a
 \ row, its column non-null and, for a `guard`ed entry, its guard true, and
 \ it holds the slot's value. `from`, `in`, `out`, `day`, every `col`, a
-\ `guard` and a key set's `type` are host SQL, emitted as written; query
-\ text reaches SQL only inside parameters.
+\ `guard` and a key set's `type` are host SQL, written for
+\ standard_conforming_strings on and emitted as written; query text
+\ reaches SQL only inside parameters.
 \ STORAGE CLASS. CALLER-OWNED: the host owns the store's arena; PARSE
 \ releases all it and COMPILE allocate when its second quotation returns.
 

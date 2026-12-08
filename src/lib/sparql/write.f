@@ -90,16 +90,6 @@ STRUCTURE sink DERIVE addr
       r p NEXT-PIECE
    repeat drop ;
 
-\ Whether WRITE-REL writes child c of the rel.
-: HOLDS-REL? ( ^rel ^rel -- bool )
-   {: r:^ c:^ :}
-   r c = if true exit then
-   r REL-FIRST@ begin dup NULL-PTR <> while
-      {: p:^ :} p PIECE-REL @ {: ch:^ :}
-      ch NULL-PTR <> if ch c RECURSE if true exit then then
-      r p NEXT-PIECE
-   repeat drop false ;
-
 \ The string's bytes from n on.
 : STR-SKIP ( str n -- str )
    {: s:str k:n :} s STR:DATA k + s STR:LEN k - SPAN:MAKE SPAN:$ ;

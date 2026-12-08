@@ -464,10 +464,20 @@ private
       ROWS-READ-NEXT @
    repeat drop ;
 
+\ Runs the quotation on parameter k's text and type.
+: SEND-PARAMETER ( ^plan n [ str n -- ] -- )
+   {: plan k:n params :}
+   plan k PARAMETER-NODE {: node:n :}
+   node 0 > if plan node TERM-JSON JSONB-OID
+   else plan k PARAMETER-TEXT
+      node CALL-NODE = if UNKNOWN-OID else TEXT-OID then
+   then
+   params execute ;
+
 \ Appends the query's statement, counted first so the arena holds no copy,
 \ and, unless sets is NULL-PTR, its sets statement (emit-sets.f) to sets;
-\ the quotation gets each parameter's type and its text, valid until it
-\ returns.
+\ the quotation gets the type and the text of each parameter either reads,
+\ the text valid until it returns.
 : EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
    ^VEC:vector<u8> [ str n -- ] -- )
    {: state store:^ members:^ sets:^ sql:^ params :}
@@ -525,6 +535,7 @@ private
    NULL-PTR plan PLAN-GRAPHS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
+   sets NULL-PTR <> if sets VEC:COUNT else 0 then {: from:n :}
    sets NULL-PTR <> if plan sets SPLIT-SETS then
    \ SPLIT-SETS rewrites the set CTEs, so the WITH is written after it.
    plan PLAN-CTES @ CTES-FIRST @ {: first:^ :}
@@ -533,17 +544,12 @@ private
    else t then {: r:^ :}
    al NULL-PTR NEW-SINK {: count:^ :}
    count r WRITE-REL
-   sql  sql VEC:COUNT count SINK-COUNT @ +  VEC:RESERVE
+   sql VEC:COUNT {: at:n :}
+   sql  at count SINK-COUNT @ +  VEC:RESERVE
    al sql NEW-SINK r WRITE-REL
-   plan r TYPE-UNUSED
-   plan PLAN-ARGUMENTS @ {: args:^ :}
-   args SEG-COUNT 0 ?do
-      plan i 1+ PARAMETER-NODE {: node:n :}
-      node 0 > if plan node TERM-JSON JSONB-OID
-      else plan i 1+ PARAMETER-TEXT
-         node CALL-NODE = if UNKNOWN-OID else TEXT-OID then
-      then
-      params execute
+   plan sets from sql at READ-PARAMETERS {: map:^ :}
+   map VEC:COUNT 0 ?do
+      map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
    loop ;
 
 : INSTALL-EMIT ( -- )
