@@ -82,7 +82,6 @@ package FILE-OBJECTS-TEST
 104 constant FILES-LEN-FIELD             \ the header's FILES length offset (linker.f WRITE-OBJECT)
 32 constant FILES-ENTRY                  \ a FILES entry's bytes (linker.f FILES-ENTRY-BYTES)
 24 constant STAMP-BYTES                  \ the stamp an object's INPUT starts with
-16384 constant CAP                       \ an object's bytes
 16384 constant STATE-CAP                 \ a build's output before its last line
 
 PATH-CAP BUFFER: OUT-A   variable OUT-A-U
@@ -103,8 +102,6 @@ PATH-CAP BUFFER: JOINED
 PATH-CAP BUFFER: JOINED-2
 PATH-CAP BUFFER: ROOT    variable ROOT-U     \ the obj directory a walk starts at
 PATH-CAP BUFFER: FOUND   variable FOUND-U    \ the walk's last path that ends with its tail, or REWRITTEN's
-CAP BUFFER: BYTES-A
-CAP BUFFER: BYTES-B
 DYNAMIC-BUFFER FIXTURE-BYTES u8
 STAMP-BYTES BUFFER: EXPECT
 PTY:SLAVE-PATH-CAP BUFFER: SLAVE
@@ -320,38 +317,37 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 : FOUND$ ( -- str ) FOUND FOUND-U @ >str ;
 
-\ Whether BYTES-A's first au bytes and BYTES-B's first bu have one length, one PIECES offset and
-\ the same bytes from it on.
-: FROM-PIECES? ( n n -- bool )
-   {: au:n bu:n :}
-   au bu <> if false exit then
-   au HEADER-BYTES < if false exit then
-   BYTES-A PIECES-FIELD + LE:U64@ {: at:n :}
-   BYTES-B PIECES-FIELD + LE:U64@ at <> if false exit then
-   at au > if false exit then
-   BYTES-A at +  au at - >str  BYTES-B at +  au at - >str  STR:= ;
+\ The file at the path, whole, in room its size takes from the arena.
+: WHOLE-FILE ( ^ARENA:arena str -- str )
+   {: a:^ s:str :}
+   a s FS:FILE-SIZE ARENA:ALLOC {: buf:^ cap:n :}
+   buf  s buf cap FS:READ-ALL >str ;
+
+\ Whether two objects have one length, one PIECES offset and the same bytes from it on.
+: FROM-PIECES? ( str str -- bool )
+   {: a:str b:str :}
+   a STR:LEN {: u:n :}
+   b STR:LEN u <> if false exit then
+   u HEADER-BYTES < if false exit then
+   a STR:DATA PIECES-FIELD + LE:U64@ {: at:n :}
+   b STR:DATA PIECES-FIELD + LE:U64@ at <> if false exit then
+   at u > if false exit then
+   a at u at - STR:SLICE  b at u at - STR:SLICE  STR:= ;
 
 \ A's object of tail i equals the peer's from PIECES on. The head before PIECES is not compared:
 \ it holds the pieces' times, which differ between out roots.
 : SAME-OBJECT ( str str n -- )
    {: out:str peer:str i:n :}
    A$ s" A" i FOUND? 0= if exit then
-   FOUND$ BYTES-A CAP FS:READ-ALL {: au:n :}
-   out peer i FOUND? 0= if exit then
-   FOUND$ BYTES-B CAP FS:READ-ALL {: bu:n :}
-   s" each of A's objects has " peer s" 's bytes from PIECES on" LABEL-NAMING
-   au bu FROM-PIECES? TTRUE ;
+   [: dup FOUND$ WHOLE-FILE swap
+      out peer i FOUND? 0= if drop drop exit then
+      s" each of A's objects has " peer s" 's bytes from PIECES on" LABEL-NAMING
+      FOUND$ WHOLE-FILE FROM-PIECES? TTRUE ;] ARENA:WITH ;
 
 \ D's shifted build moves records, emissions, wordlist ids and data, so an absolute index or address in an
 \ object would show as bytes different from A's; objects carry texts by value.
 : SAME-AS-D ( -- ) FILES 0 ?do D$ s" D" i SAME-OBJECT loop ;
 : SAME-AS-B ( -- ) FILES-B 0 ?do B$ s" B" i SAME-OBJECT loop ;
-
-\ The file at the path, whole, in room its size takes from the arena.
-: WHOLE-FILE ( ^ARENA:arena str -- str )
-   {: a:^ s:str :}
-   a s FS:FILE-SIZE ARENA:ALLOC {: buf:^ cap:n :}
-   buf  s buf cap FS:READ-ALL >str ;
 
 \ Whether the first out root's file holds the bytes of the second's.
 : SAME-FILE? ( str str str str -- bool )
@@ -372,11 +368,10 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the build wrote fifty-five objects" LABEL  C$ OBJECTS FILES-C T=
    C$ s" C" 0 SAME-OBJECT  C$ s" C" 1 SAME-OBJECT
    C$ s" C" 0 FOUND? 0= if exit then
-   FOUND$ BYTES-B CAP FS:READ-ALL {: u:n :}
    s" test/fixtures/file-objects/count.f" EXPECT!
-   u HEADER-BYTES - 0 max STAMP-BYTES min {: v:n :}
    s" count.f's object holds its stamp" LABEL
-   BYTES-B HEADER-BYTES + v >str EXPECT STAMP-BYTES >str T$= ;
+   [: FOUND$ WHOLE-FILE  dup STR:LEN HEADER-BYTES - 0 max STAMP-BYTES min  HEADER-BYTES swap STR:SLICE
+      EXPECT STAMP-BYTES >str T$= ;] ARENA:WITH ;
 
 \ A file compiles when it is edited, when what its object names in another file changes, when an
 \ earlier file that defines a public name it spells, or a private name of a package it opens, is
@@ -528,8 +523,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ A4's edit: count.f's object cut to half its length; false when A wrote no such object.
 : CUT ( -- bool )
    A$ s" A" 0 FOUND? 0= if false exit then
-   FOUND$ BYTES-A CAP FS:READ-ALL {: u:n :}
-   FOUND$ BYTES-A u 2 / >str FS:WRITE-ALL  true ;
+   [: FOUND$ WHOLE-FILE  0 over STR:LEN 2 / STR:SLICE  FOUND$ swap FS:WRITE-ALL ;] ARENA:WITH  true ;
 
 \ A5's edit: count.f's object grown in place to 2^48 bytes, past what mmap maps on an arm64
 \ host; the bytes added are a hole, so the disk holds none.
@@ -543,9 +537,9 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 \ and offset in it still holds.
 : FLIP ( -- bool )
    A$ s" A" 0 FOUND? 0= if false exit then
-   FOUND$ BYTES-A CAP FS:READ-ALL {: u:n :}
-   BYTES-A HEADER-BYTES + dup c@ $FF xor >U8 swap c!
-   FOUND$ BYTES-A u >str FS:WRITE-ALL  true ;
+   [: FOUND$ WHOLE-FILE
+      dup STR:DATA HEADER-BYTES + dup c@ $FF xor >U8 swap c!
+      FOUND$ swap FS:WRITE-ALL ;] ARENA:WITH  true ;
 
 \ After FOUND$'s edit the build stops with DATAERR, its record naming the object, which stays; once deleted,
 \ count.f compiles and its new time compiles shape.f, main.f, reopen.f and mark.f; again.f's loads link.
@@ -950,25 +944,29 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    s" the object it rewrites is app-end.f's" LABEL  FOUND$ s" /app-end.f.hfo" STR:ENDS-WITH? TTRUE
    LOG-RUN ;
 
+\ T2: pt-use.f's object, FOUND$, removed and compiled again against pt-def.f's kept object; false when
+\ the build fails.
+: PT-AGAIN ( CMD:command ^ARENA:arena -- CMD:command bool )
+   {: a:^ :}
+   a FOUND$ WHOLE-FILE {: t:str :}
+   FOUND$ FS:REMOVE-FILE  F$ MARK
+   s" T2" WHICH!  s" test/fixtures/file-objects/pt-main.f" FIXTURE-BUILD 0= if false exit then
+   s" the build links pt-def.f" PT-DEF LINKED
+   F$ REWRITTEN {: n:n :}
+   s" the build rewrites only pt-use.f's object" LABEL  n 1 T=
+   s" the object it rewrites is pt-use.f's" LABEL  FOUND$ PT-USE TAIL$ STR:ENDS-WITH? TTRUE
+   s" it has T's bytes from PIECES on" LABEL  t  a FOUND$ WHOLE-FILE  FROM-PIECES? TTRUE  true ;
+
 \ Guards a kept parses-through: declaration: T2 compiles pt-use.f's BLK use against pt-def.f's kept object
 \ into T's bytes; without the declaration pt-use.f's object differs.
 : PT-CASE ( CMD:command -- CMD:command )
    s" T" WHICH!  s" test/fixtures/file-objects/pt-main.f" FIXTURE-BUILD 0= if exit then
    F$ s" T" PT-DEF FOUND? 0= if exit then
-   FOUND$ BYTES-A CAP FS:READ-ALL {: u:n :}
    s" pt-def.f's object holds BLK's parses flag beside its parses-through declaration" LABEL
-   BYTES-A u >str s" ( -- ) parses reads-more parses-through 0 ( ;BLK )" STR:CONTAINS? TTRUE
+   [: FOUND$ WHOLE-FILE s" ( -- ) parses reads-more parses-through 0 ( ;BLK )" STR:CONTAINS? ;] ARENA:WITH TTRUE
    PT-DEF KEEP
    F$ s" T" PT-USE FOUND? 0= if exit then
-   FOUND$ BYTES-B CAP FS:READ-ALL {: bu:n :}
-   FOUND$ FS:REMOVE-FILE  F$ MARK
-   s" T2" WHICH!  s" test/fixtures/file-objects/pt-main.f" FIXTURE-BUILD 0= if exit then
-   s" the build links pt-def.f" PT-DEF LINKED
-   F$ REWRITTEN {: n:n :}
-   s" the build rewrites only pt-use.f's object" LABEL  n 1 T=
-   s" the object it rewrites is pt-use.f's" LABEL  FOUND$ PT-USE TAIL$ STR:ENDS-WITH? TTRUE
-   FOUND$ BYTES-A CAP FS:READ-ALL {: au:n :}
-   s" it has T's bytes from PIECES on" LABEL  au bu FROM-PIECES? TTRUE
+   [: PT-AGAIN ;] ARENA:WITH 0= if exit then
    s\" PT\n" s" the program prints PT" PRINTS-RUN ;
 
 \ R's program, run in its own process: its stderr is MAIN's record alone.
