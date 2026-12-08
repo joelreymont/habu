@@ -950,8 +950,9 @@ multi-cell type rationale is `docs/design.md` "Types".
   **Raw storage never holds an address** and **An undeclared cell holds no
   execution token** for the declared forms.
 - **A definer that only wants a type writes an EMPTY `does>` clause**: on a
-  fresh word it is elided, so a read costs one load; `0 ptr-field`
-  in the clause is a body and pays a call, a branch and a frame per read.
+  fresh word it is elided, so a read costs one load. A clause of `CAST:`
+  words only counts as empty; `0 ptr-field` in the clause is a body and pays
+  a call, a branch and a frame per read.
   Outside a `TRUSTED:` definer, such as `src/core/pointer-storage.f`'s, the
   cell is raw storage (**Raw storage never holds an address**): the clause
   cannot declare it holding an address, code, a nominal value or a linear

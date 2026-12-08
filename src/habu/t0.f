@@ -1936,10 +1936,26 @@ EXPORT CHECKER-TAPE:K-UNREACHED
 \ clause) and the clause's interned signature, then returns. The clause is the
 \ unit after every quotation of the parent text, nested ones included; its own quotations follow it, and an empty clause's unit is still
 \ built. The clause binds locals of its own, whose cells its own scan measured.
-variable EMPTY-CLAUSE               \ whether no token follows the split: the clause is empty
+variable EMPTY-CLAUSE               \ whether the clause compiles nothing
 variable CLAUSE-ORD                 \ the checker's ordinal of the clause's first token
 
-: CLAUSE-EMPTY? ( -- bool ) CLAUSE-ORD @ TOKENS @ >= ;
+\ Whether record r is a `CAST:` word's, whose call compiles nothing.
+: CAST-REC? ( n -- bool ) XREF-REC XREF-FLAGS DKIND:MASK and DKIND:CAST = ;
+
+EXPORT CHECKER-TAPE:K-CALL
+EXPORT CHECKER-TAPE:K-NAME
+
+: CAST-TOKEN? ( n -- bool ) {: k:n :}
+   k TOKEN-KIND @ {: kind:n :}
+   kind K-NAME =  kind K-CALL =  or 0= if false exit then
+   k TOKEN-A0 @ {: r:n :}
+   r 0< if false exit then
+   r CAST-REC? ;
+
+\ A clause of `CAST:` words only counts as empty: it compiles nothing.
+: CLAUSE-EMPTY? ( -- bool )
+   TOKENS @ CLAUSE-ORD @ ?do  i CAST-TOKEN? 0= if false unloop exit then  loop
+   true ;
 
 \ The clause's patch.
 : DOES-TAIL ( -- )
@@ -2042,9 +2058,7 @@ EXPORT TFAM:TFL-CON-FAM?
    k 1+ CS-WID-RESERVE
    w k CS-WID ! ;
 
-EXPORT CHECKER-TAPE:K-CALL
 EXPORT CHECKER-TAPE:K-MATCH-OF
-EXPORT CHECKER-TAPE:K-NAME
 
 \ A variant's tag; the checker files K-MATCH-OF only for an `of`, which a body
 \ ending here lacks.
@@ -2816,7 +2830,7 @@ EXPORT CHECK:WF-N@
 \ inputs go under a copy word's steps as they go under a call.
 : WORD-CALL ( n n n n -- )
    {: to:n kind:n r:n loc:n :}
-   kind DKIND:CAST = if exit then
+   r CAST-REC? if exit then
    kind DKIND:VAL = if
       to COMP-BODY:VALUE NDICT:BOUND-VALUE dup LIT+ PUSH-CONST exit
    then
