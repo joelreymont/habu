@@ -26,6 +26,7 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/test/stderr.f
 require src/lib/pg.f
+require src/lib/pg-parameter.f
 require src/lib/pg-rows.f
 require src/lib/adt/result.f
 require src/lib/time.f

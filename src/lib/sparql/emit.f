@@ -38,6 +38,7 @@ require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
+require src/lib/pg-parameter.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-union.f
@@ -464,22 +465,26 @@ private
       ROWS-READ-NEXT @
    repeat drop ;
 
-\ Runs the quotation on parameter k's text and type.
-: SEND-PARAMETER ( ^plan n [ str n -- ] -- )
-   {: plan k:n params :}
+\ Copies the text: the query's arenas end before the records do.
+: PARAMETER+ ( str u32 ^VEC:vector<PG:parameter> -- )
+   {: text:str oid:u32 params:^ :}
+   params VEC:ALLOCATOR text STR:LEN ALLOC:BYTES {: p:^ len:n :}
+   text STR:DATA p len BYTE-COPY
+   oid p len >str OPTION:SOME PG-PARAMETER:MAKE params VEC:PUSH ! ;
+
+: SEND-PARAMETER ( ^plan n ^VEC:vector<PG:parameter> -- )
+   {: plan k:n params:^ :}
    plan k PARAMETER-NODE {: node:n :}
    node 0 > if plan node TERM-JSON JSONB-OID
    else plan k PARAMETER-TEXT
       node CALL-NODE = if UNKNOWN-OID else TEXT-OID then
    then
-   params execute ;
+   params PARAMETER+ ;
 
-\ Appends the query's statement, counted first so the arena holds no copy,
-\ and, unless sets is NULL-PTR, its sets statement (emit-sets.f) to sets;
-\ the quotation gets the type and the text of each parameter either reads,
-\ the text valid until it returns.
+\ Appends the statement, counted first so the arena holds no copy, and the
+\ sets statement unless sets is NULL-PTR; pushes params' records, $1 first.
 : EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
-   ^VEC:vector<u8> [ str n -- ] -- )
+   ^VEC:vector<u8> ^VEC:vector<PG:parameter> -- )
    {: state store:^ members:^ sets:^ sql:^ params :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] plan ALLOC:NEW {: plan:^ :}
@@ -560,7 +565,7 @@ INSTALL-EMIT
 \ Emits a fork of the query on the store and the members the keys text
 \ lists, read with the scratch cut back to its mark before the emit.
 : COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<u8>
-      [ str n -- ] n -- )
+      ^VEC:vector<PG:parameter> n -- )
    {: state:^ store:^ keys:str sets:^ sql:^ params scratch:n :}
    state SYNTAX-WORK @ {: work:^ :}
    state SYNTAX-FORK {: fork:^ :}
@@ -572,7 +577,7 @@ INSTALL-EMIT
 \ return, so the parse's bytes and position stay as they were; the sets
 \ statement goes to sets unless it is NULL-PTR.
 : COMPILE-SETS-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<u8>
-      [ str n -- ] -- )
+      ^VEC:vector<PG:parameter> -- )
    {: state:^ store:^ keys:str sets:^ sql:^ params :}
    state SYNTAX-ARENA @ {: arena:^ :}
    state SYNTAX-WORK @ {: work:^ :}
@@ -582,7 +587,8 @@ INSTALL-EMIT
    [: work scratch ARENA:CUT  arena at ARENA:CUT ;] finally ;
 
 \ COMPILE-SETS-IN with no sets statement: one statement.
-: COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> [ str n -- ] -- )
+: COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
+      -- )
    {: state:^ store:^ keys:str sql:^ params :}
    state store keys NULL-PTR sql params COMPILE-SETS-IN ;
 

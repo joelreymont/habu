@@ -68,6 +68,7 @@ require src/lib/ffi-callback.f
 require src/lib/log.f
 require src/lib/fsm.f
 require src/lib/time.f
+require src/lib/pg-parameter.f
 
 -9250 constant E-PG-FIRST
 -9259 constant E-PG-LAST
@@ -138,10 +139,6 @@ ENUM origin
    VARIANT statement FIELD index n ;VARIANT
    VARIANT sync ;VARIANT
 ;ENUM
-
-\ A pipeline statement's parameter: its pg_type OID, 0 to have PostgreSQL
-\ infer it, and its text, none for NULL.
-STRUCTURE parameter FIELD oid u32 FIELD value option<str> ;STRUCTURE
 
 \ A pipeline statement: its SQL and its parameters, $1 first.
 STRUCTURE statement

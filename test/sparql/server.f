@@ -15,6 +15,7 @@ require src/lib/adt/option.f
 require src/lib/fs.f
 require src/lib/json.f
 require src/lib/pg.f
+require src/lib/pg-parameter.f
 require src/lib/sparql.f
 require src/lib/sparql/store.f
 require src/lib/json/value.f
@@ -89,11 +90,22 @@ public
 
 private
 
-: COMPILE-ON ( ^SPARQL:store str str ^VEC:vector<u8> -- bool )
-   {: st:^ query:str keys:str sql:^ :}
+: STAGE ( ^PG:parameter -- )
+   @ PG-PARAMETER:UNMAKE {: oid:u32 value:option<str> :}
+   value MATCH option
+      none OF CONN @ PG:NULL+ ENDOF
+      some OF {: text:str :} CONN @ text oid PG:TYPED+ ENDOF
+   ;MATCH ;
+
+: COMPILE-ON ( ^SPARQL:store str str ^VEC:vector<u8> ^ARENA:arena
+      -- bool )
+   {: st:^ query:str keys:str sql:^ a:^ :}
+   a ARENA:ALLOCATOR 0 [type] PG:parameter VEC:NEW {: params:^ :}
    query sql [: drop ;]
-   [: st keys sql [: CONN @ -rot PG:TYPED+ ;] SPARQL:COMPILE COMPILE-OK ! ;]
-   SPARQL:PARSE COMPILE-OK @ and ;
+   [: st keys sql params SPARQL:COMPILE COMPILE-OK ! ;]
+   SPARQL:PARSE COMPILE-OK @ and {: ok:bool :}
+   ok if params VEC:COUNT 0 ?do params i VEC:AT STAGE loop then
+   ok ;
 
 public
 
@@ -102,7 +114,8 @@ public
 : COMPILE ( str str str ^VEC:vector<u8> -- bool )
    {: query:str store:str keys:str sql:^ :}
    CONN @ PG:PARAMS false COMPILE-OK !
-   [: >r store r> SPARQL:READ-STORE query keys sql COMPILE-ON ;] ARENA:WITH ;
+   [: >r store r@ SPARQL:READ-STORE query keys sql r> COMPILE-ON ;]
+   ARENA:WITH ;
 
 : HAS? ( JSON:value str -- bool )
    JSON:FIND MATCH option

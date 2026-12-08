@@ -113,6 +113,8 @@
 \ throws E-LITERAL and appends nothing.
 \ SPARQL:COMPILE run twice on one parsed query appends the same statement
 \ and parameters both times, with a property path, IN, or GROUP BY and COUNT.
+\ SPARQL:COMPILE pushes a record of each parameter, $1 first, its pg_type
+\ OID and its text, which outlives the compile.
 \ A store read once compiles with each of several keys texts in turn as a
 \ store read anew with that text does.
 \ A compile leaves each node, extra cell and side text the parse made as it
@@ -137,10 +139,14 @@ require src/lib/sparql/store.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-expression.f
 require src/lib/sparql/region.f
+require src/lib/pg-parameter.f
 
 package SPARQL
 
 1048576 constant HEAVY-MAP
+: PARAMETERS ( ^VEC:vector<u8> -- ^VEC:vector<PG:parameter> )
+   VEC:ALLOCATOR 0 [type] PG:parameter VEC:NEW ;
+
 \ Whether the run threw nothing; an E-QUERY rejection is released.
 : HEAVY-OK? ( n -- bool )
    {: rc:n :}
@@ -161,7 +167,8 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    {: query:str sc:^ sql:^ arena:^ :}
    sql 0 VEC:RESIZE
    [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
-      sc SCOPED-STORE @ sc SCOPED-KEYS @ sql [: 2drop ;] COMPILE-IN ;] catch
+      sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN ;]
+   catch
    HEAVY-OK? arena ARENA:PEAK ;
 
 \ Whether the query was accepted, and the bytes its arena mapped at most.
@@ -174,7 +181,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    {: query:str sc:^ sets:^ sql:^ arena:^ :}
    sets 0 VEC:RESIZE  sql 0 VEC:RESIZE
    [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
-      sc SCOPED-STORE @ sc SCOPED-KEYS @ sets sql [: 2drop ;]
+      sc SCOPED-STORE @ sc SCOPED-KEYS @ sets sql sql PARAMETERS
       COMPILE-SETS-IN ;] catch
    HEAVY-OK? arena ARENA:PEAK ;
 
@@ -1916,12 +1923,14 @@ HEAVY-SLICE-READ
 \ The query's rejection on the store into out, else its statement.
 : REJECTION-IN ( str ^scoped ^VEC:vector<u8> ^ARENA:arena -- )
    {: query:str sc:^ out:^ arena:^ :}
-   out 0 VEC:RESIZE
+   out 0 VEC:RESIZE  out PARAMETERS {: ps:^ :}
    [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
-      sc SCOPED-STORE @ sc SCOPED-KEYS @ out [: 2drop ;] COMPILE-IN ;] catch
+      sc SCOPED-STORE @ sc SCOPED-KEYS @ out ps COMPILE-IN ;]
+   catch
    {: rc:n :}
    rc 0= if exit then
    rc E-QUERY <> if rc throw then
+   ps VEC:COUNT 0 T=
    out 0 VEC:RESIZE  E-QUERY REASON:TEXT$ out VEC:APPEND  REASON:RELEASE ;
 
 \ The compile of n SCAN-LINES on the store is rejected with the text.
@@ -2056,7 +2065,7 @@ HEAVY-SLICE-READ
 : PAIR-COMPILE ( str str str ^VEC:vector<u8> ^ARENA:arena -- )
    {: query:str store:str keys:str sql:^ arena:^ :}
    store arena READ-STORE {: st:^ :}
-   query arena PARSE-IN st keys sql [: 2drop ;] COMPILE-IN ;
+   query arena PARSE-IN st keys sql sql PARAMETERS COMPILE-IN ;
 
 \ The statement the query compiles to on the store text and keys text.
 : PAIR-KEYED-SQL ( str str str ^ALLOC:allocator -- str )
@@ -5840,8 +5849,8 @@ HEAVY-SLICE-READ
 
 : COMPILE-INTO ( ^syntax ^scoped ^ALLOC:allocator -- )
    {: state:^ sc:^ al:^ :}
-   state sc SCOPED-STORE @ sc SCOPED-KEYS @ al 0 [type] u8 VEC:NEW
-   [: 2drop ;] COMPILE-IN ;
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   state sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN ;
 
 \ The allocator is outside the query's arena, so only the compiles can
 \ move that arena's position or peak.
@@ -6818,8 +6827,15 @@ HEAVY-SLICE-READ
 : SENT-COMPILE ( str str ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- )
    {: query:str store:str sql:^ sent:^ arena:^ :}
    store arena READ-STORE {: st:^ :}
-   query arena PARSE-IN st KIND-KEYS sql
-   [: drop sent VEC:APPEND s" |" sent VEC:APPEND ;] COMPILE-IN ;
+   sql PARAMETERS {: ps:^ :}
+   query arena PARSE-IN st KIND-KEYS sql ps COMPILE-IN
+   ps VEC:COUNT 0 ?do
+      ps i VEC:AT @ PG-PARAMETER:UNMAKE {: value:option<str> :} drop
+      value MATCH option
+         none OF false TTRUE ENDOF
+         some OF sent VEC:APPEND s" |" sent VEC:APPEND ENDOF
+      ;MATCH
+   loop ;
 
 \ A clause settled false over a constant's condition sends no parameter
 \ of the constant: the statement reads $1 and $2, its only two.
@@ -6968,9 +6984,30 @@ require src/lib/utf8-scalar.f
 
 package SPARQL-EMIT-TEST
 
+: PARAMETERS ( ^VEC:vector<u8> -- ^VEC:vector<PG:parameter> )
+   VEC:ALLOCATOR 0 [type] PG:parameter VEC:NEW ;
+
+\ The record's text; a NULL one fails.
+: RECORD-TEXT ( ^PG:parameter -- str )
+   @ PG-PARAMETER:UNMAKE {: value:option<str> :} drop
+   value MATCH option
+      none OF false TTRUE s" " ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: RECORD-OID ( ^PG:parameter -- u32 )
+   @ PG-PARAMETER:UNMAKE drop ;
+
 \ Appends `|text|`.
 : NAME+ ( str ^VEC:vector<u8> -- ) {: text:str out:^ :}
    s" |" out VEC:APPEND  text out VEC:APPEND  s" |" out VEC:APPEND ;
+
+\ Each record's text as `|text|`, $1 first.
+: RECORD-TEXTS ( ^VEC:vector<PG:parameter> ^ALLOC:allocator -- str )
+   {: params:^ al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   params VEC:COUNT 0 ?do params i VEC:AT RECORD-TEXT out NAME+ loop
+   out VEC:BYTES ;
 
 \ How often the text is among the names, asserted once or twice.
 : NAMED ( str str ^ALLOC:allocator -- n ) {: names:str text:str al:^ :}
@@ -7083,18 +7120,39 @@ package SPARQL-EMIT-TEST
    s" 2024-01-02" s" http://www.w3.org/2001/XMLSchema#date" out
    SPARQL:TYPED-LITERAL+  s"  AS ?x) }" out VEC:APPEND ;
 
-\ The parameters, each `|text|`, COMPILE gives for the query text on the
-\ wide store.
-: WIDE-PARAMETERS ( str ^ARENA:arena -- str ) {: query:str arena:^ :}
+\ The records COMPILE pushes for the query text on the wide store.
+: WIDE-RECORDS ( str ^ARENA:arena -- ^VEC:vector<PG:parameter> )
+   {: query:str arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
    s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
    file VEC:BYTES arena SPARQL:READ-STORE {: store:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   al 0 [type] u8 VEC:NEW {: params:^ :}
+   sql PARAMETERS {: params:^ :}
    query sql [: drop ;]
-   [: store s" {}" sql [: drop params NAME+ ;] SPARQL:COMPILE TTRUE ;]
-   SPARQL:PARSE TTRUE  params VEC:BYTES ;
+   [: store s" {}" sql params SPARQL:COMPILE TTRUE ;]
+   SPARQL:PARSE TTRUE  params ;
+
+\ The parameters, each `|text|`, COMPILE gives for the query text on the
+\ wide store.
+: WIDE-PARAMETERS ( str ^ARENA:arena -- str ) {: query:str arena:^ :}
+   query arena WIDE-RECORDS arena ARENA:ALLOCATOR RECORD-TEXTS ;
+
+\ Record k has the OID and the text.
+: RECORD= ( ^VEC:vector<PG:parameter> n n str -- )
+   {: ps:^ k:n oid:n text:str :}
+   ps k VEC:AT RECORD-OID oid T=  ps k VEC:AT RECORD-TEXT text T$= ;
+
+\ The texts are read after PARSE released the arena the compile wrote in.
+: TEST-RECORDS ( ^ARENA:arena -- ) {: arena:^ :}
+   s" COMPILE pushes each parameter's OID and text, $1 first" T-LABEL
+   s\" SELECT ?s ?x WHERE { ?s <urn:zen:choice> ?o BIND(CONCAT(STR(?s), \"x\") AS ?x) }"
+   arena WIDE-RECORDS {: ps:^ :}
+   ps VEC:COUNT 4 T=
+   ps 0 25 s" x" RECORD=
+   ps 1 3802 s\" {\"type\":\"literal\",\"value\":\"x\"}" RECORD=
+   ps 2 25 s\" {\"head\":{\"vars\":[\"s\",\"x\"]},\"results\":{\"bindings\":[" RECORD=
+   ps 3 25 s" s" RECORD= ;
 
 : TEST-WIDE-SLICE ( ^ARENA:arena -- ) {: arena:^ :}
    s" LIMIT and OFFSET past 32 bits reach their parameters whole" T-LABEL
@@ -7327,21 +7385,23 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
 
 \ Compiles the query on the store and keys text into a and b, each
 \ parameter onto pa and pb.
-: TWICE ( ^SPARQL:query ^SPARQL:store str ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+: TWICE ( ^SPARQL:query ^SPARQL:store str ^VEC:vector<u8>
+      ^VEC:vector<PG:parameter> ^VEC:vector<u8> ^VEC:vector<PG:parameter>
+      -- )
    {: q:^ store:^ keys:str a:^ pa:^ b:^ pb:^ :}
-   q store keys a [: drop pa NAME+ ;] SPARQL:COMPILE TTRUE
-   q store keys b [: drop pb NAME+ ;] SPARQL:COMPILE TTRUE ;
+   q store keys a pa SPARQL:COMPILE TTRUE
+   q store keys b pb SPARQL:COMPILE TTRUE ;
 
 \ The query, parsed once and compiled twice on the store, appends the same
 \ statement and parameters both times.
 : SAME-TWICE ( str ^SPARQL:store str ^ALLOC:allocator -- )
    {: query:str store:^ keys:str al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   al 0 [type] u8 VEC:NEW {: a:^ :}  al 0 [type] u8 VEC:NEW {: pa:^ :}
-   al 0 [type] u8 VEC:NEW {: b:^ :}  al 0 [type] u8 VEC:NEW {: pb:^ :}
+   al 0 [type] u8 VEC:NEW {: a:^ :}  a PARAMETERS {: pa:^ :}
+   al 0 [type] u8 VEC:NEW {: b:^ :}  b PARAMETERS {: pb:^ :}
    query sql [: drop ;] [: store keys a pa b pb TWICE ;] SPARQL:PARSE TTRUE
    a VEC:COUNT 0 > TTRUE  pa VEC:COUNT 0 > TTRUE
-   a VEC:BYTES b VEC:BYTES T$=  pa VEC:BYTES pb VEC:BYTES T$= ;
+   a VEC:BYTES b VEC:BYTES T$=  pa al RECORD-TEXTS pb al RECORD-TEXTS T$= ;
 
 : TEST-TWICE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -7368,21 +7428,18 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
 : SETS-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\", \"type\": \"bigint\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\", \"type\": \"text\"}}, \"sources\": [{\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\"}}, {\"from\": \"k.d1\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}]}" ;
 
-\ Compiles the query with COMPILE-SETS into sets and sql, a byte onto ps
-\ per parameter, and with COMPILE into one.
 : SETS-AND-ONE ( ^SPARQL:query ^SPARQL:store ^VEC:vector<u8>
-      ^VEC:vector<u8> ^VEC:vector<u8> ^VEC:vector<u8> -- )
+      ^VEC:vector<u8> ^VEC:vector<PG:parameter> ^VEC:vector<u8> -- )
    {: q:^ store:^ sets:^ sql:^ ps:^ one:^ :}
-   q store s" {}" sets sql [: 2drop s" ." ps VEC:APPEND ;]
-   SPARQL:COMPILE-SETS TTRUE
-   q store s" {}" one [: 2drop ;] SPARQL:COMPILE TTRUE ;
+   q store s" {}" sets sql ps SPARQL:COMPILE-SETS TTRUE
+   q store s" {}" one one PARAMETERS SPARQL:COMPILE TTRUE ;
 
 : TEST-SETS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    SETS-STORE arena SPARQL:READ-STORE {: store:^ :}
    al 0 [type] u8 VEC:NEW {: rej:^ :}
    al 0 [type] u8 VEC:NEW {: sets:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
-   al 0 [type] u8 VEC:NEW {: ps:^ :}  al 0 [type] u8 VEC:NEW {: one:^ :}
+   sql PARAMETERS {: ps:^ :}  al 0 [type] u8 VEC:NEW {: one:^ :}
    s" COMPILE-SETS reads a set first and keeps a CTE built from it" T-LABEL
    s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a . ?s <urn:d> ?d } }"
    rej [: drop ;] [: store sets sql ps one SETS-AND-ONE ;] SPARQL:PARSE TTRUE
@@ -7422,7 +7479,7 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    SETS-STORE arena SPARQL:READ-STORE {: store:^ :}
    al 0 [type] u8 VEC:NEW {: rej:^ :}
    al 0 [type] u8 VEC:NEW {: sets:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
-   al 0 [type] u8 VEC:NEW {: ps:^ :}  al 0 [type] u8 VEC:NEW {: one:^ :}
+   sql PARAMETERS {: ps:^ :}  al 0 [type] u8 VEC:NEW {: one:^ :}
    s" COMPILE-SETS numbers the arrays after the parameters it sends" T-LABEL
    s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> ?a . ?s <urn:d> ?d } { <urn:x> <urn:t> ?k FILTER(isLiteral(?k)) } UNION { ?s <urn:a> ?b } }"
    rej [: drop ;] [: store sets sql ps one SETS-AND-ONE ;] SPARQL:PARSE TTRUE
@@ -7437,6 +7494,7 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    [: TEST-SETS-DROPPED ;] ARENA:WITH
    [: TEST-LITERAL ;] ARENA:WITH [: TEST-LITERAL-REJECTS ;] ARENA:WITH
    [: TEST-TYPED-LITERAL ;] ARENA:WITH [: TEST-WIDE-SLICE ;] ARENA:WITH
+   [: TEST-RECORDS ;] ARENA:WITH
    [: TEST-TYPED-REJECTS ;] ARENA:WITH
    TEST-LITERAL-PROPERTY ;
 

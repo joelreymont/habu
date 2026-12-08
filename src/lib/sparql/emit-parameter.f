@@ -400,10 +400,10 @@ private
    table hash k +INTERN k ;
 
 \ PostgreSQL's pg_type OID of text.
-25 constant TEXT-OID
+25 >U32 constant TEXT-OID
 
 \ PostgreSQL's pg_type OID of jsonb.
-3802 constant JSONB-OID
+3802 >U32 constant JSONB-OID
 
 \ Appends parameter k, `$k`.
 : +PARAMETER ( ^rel n -- )
@@ -456,7 +456,7 @@ private
 
 \ PostgreSQL's pg_type OID of unknown, a quoted literal's type, which a
 \ parameter's use decides.
-705 constant UNKNOWN-OID
+705 >U32 constant UNKNOWN-OID
 
 \ The parameters a statement's calls may take: PostgreSQL's 65,535 less the
 \ 16,400 NEW-PARAMETER leaves the query.

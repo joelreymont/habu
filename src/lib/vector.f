@@ -110,6 +110,9 @@ public
 
 : COUNT ( ^vector<t> -- n ) VECTOR-COUNT @ ;
 
+\ The allocator the header and elements come from.
+: ALLOCATOR ( ^vector<t> -- ^ALLOC:allocator ) VECTOR-ALLOCATOR @ ;
+
 : AT ( ^vector<t> n -- ^t )
    {: v:^ i:n :}
    v VECTOR-DATA @  i v VECTOR-WIDTH @ * +  >ELEM ;

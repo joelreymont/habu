@@ -13,15 +13,16 @@
 \ form, a text perhaps twice, then the second on the parsed query, which
 \ lasts until it returns. COMPILE takes the parsed query, a store, the
 \ keys text (store.f), which lists each key set's members for this
-\ compile, a vector and a quotation. True: the statement is appended to
-\ the vector and the quotation is run on each of its parameters' text
-\ and PostgreSQL type (a pg_type OID), $1's first; a text is valid until
-\ the quotation returns. A string of a `rows` call is of type unknown, 705,
-\ which the call's argument decides as it does a literal's. False from
-\ either: the query is rejected, the vector holds the text `L:C: expected
-\ X, found Y; FIX`, the query's line L and a caret under column C, and no
-\ quotation is run. A description or keys text not in its format throws
-\ JSON:E-MEMBER.
+\ compile, a vector and a vector of PG:parameter. True: the statement is
+\ appended to the first and a record of each of its parameters, its text
+\ and PostgreSQL type (a pg_type OID), is pushed to the second, $1's
+\ first, each text a block of that vector's allocator, not freed with the
+\ vector. A string of a `rows` call is of type unknown, 705, which the
+\ call's argument decides as it does a literal's. False from either: the
+\ query is rejected, the byte vector holds the text `L:C: expected X,
+\ found Y; FIX`, the query's line L and a caret under column C, and no
+\ quotation is run or record pushed. A description or keys text not in its
+\ format throws JSON:E-MEMBER.
 \ SPARQL:COMPILE-SETS takes what COMPILE takes and a second vector before
 \ it, and answers as COMPILE does, a rejection's text in the second
 \ vector. True: the first vector gets the sets statement and the second
@@ -35,7 +36,7 @@
 \ set in order, one array per column, of the column's type, `{}` for no
 \ row, a set's arrays aligned by one scan of it. The main statement reads
 \ each set as `unnest($k::type[], ...)` of its arrays: its parameters are
-\ the ones the quotation is run on, $1 to $n, which the sets statement
+\ the ones the records hold, $1 to $n, which the sets statement
 \ also takes, then each answered array in the row's order from $n+1, as
 \ text, its type given by the statement. The host runs both in one
 \ transaction that sees one state, REPEATABLE READ, sets statement first,
@@ -47,8 +48,8 @@
 \ nothing, for text that is not UTF-8 or holds U+0000, which PARSE
 \ rejects in any string; TYPED-LITERAL+ also for an IRI that is empty,
 \ not UTF-8 or holds a byte an IRIREF cannot.
-\ CONTRACT. The statement takes its parameters as text, of the types the
-\ quotation is given, and answers one row of one text, the SPARQL Results
+\ CONTRACT. The statement takes its parameters as text, of the types their
+\ records hold, and answers one row of one text, the SPARQL Results
 \ JSON document; once the document passes the description's `bytes` it
 \ raises SQLSTATE 54000, and so does a value the statement builds once it
 \ passes its share of them: all of them in a query with at most 16 calls
@@ -84,7 +85,8 @@
 \ standard_conforming_strings on and emitted as written; query text
 \ reaches SQL only inside parameters.
 \ STORAGE CLASS. CALLER-OWNED: the host owns the store's arena; PARSE
-\ releases all it and COMPILE allocate when its second quotation returns.
+\ releases all it and COMPILE allocate, the records' texts aside, when its
+\ second quotation returns.
 
 require src/lib/sparql/emit-expression.f
 require src/lib/sparql/syntax.f
@@ -97,6 +99,7 @@ require src/lib/sparql/store.f
 require src/lib/sparql/results.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
+require src/lib/pg-parameter.f
 
 package SPARQL
 public
@@ -126,7 +129,7 @@ private
 
 \ COMPILE-SETS, one statement where sets is NULL-PTR.
 : COMPILE-WITH ( ^query ^store str ^VEC:vector<u8> ^VEC:vector<u8>
-      [ str n -- ] -- bool )
+      ^VEC:vector<PG:parameter> -- bool )
    {: q:^ store:^ keys:str sets:^ sql:^ params :}
    q @ QUERY-UNMAKE {: state:^ :}
    [: state store keys sets sql params COMPILE-SETS-IN ;] catch
@@ -137,18 +140,13 @@ private
 
 public
 
-: COMPILE ( ^query ^store str ^VEC:vector<u8> [ str n -- ] -- bool )
+: COMPILE ( ^query ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
+      -- bool )
    {: q:^ store:^ keys:str sql:^ params :}
    q store keys NULL-PTR sql params COMPILE-WITH ;
 
-\ Compiles as COMPILE does into two statements the host runs in that
-\ order in one snapshot: the sets statement, appended to the first vector,
-\ nothing where the query has no set, and the main statement, to the
-\ second. The quotation is run on the parameters of both, $1 to $n; the
-\ sets statement answers one row of arrays, which the main statement
-\ takes, after them, as $n+1 on in that row's order.
 : COMPILE-SETS ( ^query ^store str ^VEC:vector<u8> ^VEC:vector<u8>
-      [ str n -- ] -- bool )
+      ^VEC:vector<PG:parameter> -- bool )
    COMPILE-WITH ;
 
 private
