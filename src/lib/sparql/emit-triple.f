@@ -536,14 +536,16 @@ STRUCTURE reader DERIVE addr
 : +ANY-COLUMN ( ^plan n ^VEC:vector<n> n str ^clause -- )
    {: plan node:n recs:^ k:n alias:str where:^ :}
    where NULL-PTR = if exit then
-   plan TREE node VARIABLE? plan recs k COLS-NOTNULL? and if exit then
+   plan TREE node VARIABLE? {: var:bool :}
+   var plan recs k COLS-NOTNULL? and if exit then
    plan NEW-SQL {: v:^ :}
    v s" (" +SQL
    recs LEN 0 ?do
       i 0<> if v s"  OR " +SQL then
       plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       plan node sl alias v +COLUMN-COND
-   loop v s" )" +SQL plan where v +CONDITION ;
+   loop v s" )" +SQL
+   var if plan where v +OWN-TEST else plan where v +CONDITION then ;
 
 \ The part of a spread that reads the store's slot.
 : SLOT-PART ( ^slot ^spread-part -- )
@@ -1457,9 +1459,9 @@ ENUM row-test scoped unscoped untested ;ENUM
 : +ROWS-OK ( ^plan ^source ^rel ^clause -- )
    {: plan src:^ c:^ where:^ :}
    where NULL-PTR = if exit then
-   c NULL-PTR <> if plan where c +CONDITION then
+   c NULL-PTR <> if plan where c +OWN-TEST then
    plan src SOURCE-ORIGIN @ ORIGIN-SCOPE @ U-COLUMN {: d:^ :}
-   d NULL-PTR <> if plan where d +CONDITION then ;
+   d NULL-PTR <> if plan where d +OWN-TEST then ;
 
 \ Writes the source's `rows` F as u into r, and c and its d first in r's WHERE.
 : +ROWS-FROM ( ^plan ^source ^rel ^relation -- )

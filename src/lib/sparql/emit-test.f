@@ -3006,6 +3006,11 @@ HEAVY-SLICE-READ
    s\" \"urn:g3\"}, \"s\": {\"col\": \"s\", \"shape\": \"doc\"" out PAIR-REPLACE
    out VEC:BYTES ;
 
+\ Role graphs urn:g0 and urn:g1 of `rows` F t.r: urn:g0's object a `cols`
+\ of no `present`, urn:g1's read through its key's `lookup`.
+: PRESENCE-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"unit\", \"shape\": \"id\"}]}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"o_ref\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+
 \ Role graphs of one source each, whose `from`s differ and whose `rows` F
 \ is one: a count per graph reads F once where the graphs share its scan.
 : TEST-GRAPH-ROWS ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3021,6 +3026,12 @@ HEAVY-SLICE-READ
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { <urn:x:1> ?p ?o } } GROUP BY ?g"
    src al PAIR-SQL
    s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t7.v2,$4,t7.v3))::text AS b FROM (SELECT t6.v2 AS v2, (t6.a0) AS v3 FROM (SELECT t5.v2 AS v2, sparql.number(coalesce(sum(t5.a0),0),'integer') AS a0 FROM (SELECT x.v2, x.a0 FROM (SELECT count(*) FILTER (WHERE u.c0 AND u.s = t.id($1)) AS c0, count(*) FILTER (WHERE u.c1 AND u.s = t.id($1)) AS c2, count(*) FILTER (WHERE u.c2 AND u.s = t.id($1)) AS c4, count(*) FILTER (WHERE u.c3 AND u.s = t.id($1)) AS c6 FROM t.r AS u WHERE (u.c0 AND (u.s = t.id($1))) OR (u.c1 AND (u.s = t.id($1))) OR (u.c2 AND (u.s = t.id($1))) OR (u.c3 AND (u.s = t.id($1)))) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb, s.c0), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb, s.c2), (s.c4 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g2\"}'::jsonb, s.c4), (s.c6 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g3\"}'::jsonb, s.c6)) AS x(ok, v2, a0) WHERE x.ok) AS t5 GROUP BY t5.v2) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" a count per role graph whose objects test presence reads t.r fenced"
+   T-LABEL
+   s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"
+   PRESENCE-STORE al PAIR-SQL
+   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t5.v3,$3,t5.v4))::text AS b FROM (SELECT t4.v3 AS v3, (t4.a0) AS v4 FROM (SELECT t3.v3 AS v3, sparql.number(coalesce(sum(t3.a0),0),'integer') AS a0 FROM (SELECT x.v3, x.a0 FROM (SELECT count(*) FILTER (WHERE u.c0 AND (u.o IS NOT NULL OR u.unit IS NOT NULL)) AS c0, count(*) FILTER (WHERE u.c1 AND (SELECT a.label FROM t.ol AS a WHERE a.id = u.o_ref) IS NOT NULL) AS c2 FROM (SELECT * FROM t.r AS u OFFSET 0) AS u WHERE (u.c0 AND ((u.o IS NOT NULL OR u.unit IS NOT NULL))) OR (u.c1 AND ((SELECT a.label FROM t.ol AS a WHERE a.id = u.o_ref) IS NOT NULL))) AS s CROSS JOIN LATERAL (VALUES (s.c0 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g0\"}'::jsonb, s.c0), (s.c2 > 0, E'{\"type\":\"uri\",\"value\":\"urn:g1\"}'::jsonb, s.c2)) AS x(ok, v3, a0) WHERE x.ok) AS t3 GROUP BY t3.v3) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a count of a variable bound always reads its graph's one count" T-LABEL
    s" SELECT ?g (COUNT(?s) AS ?n) WHERE { VALUES ?g { <urn:g0> <urn:g1> <urn:g2> <urn:g3> } GRAPH ?g { ?s ?p ?o } } GROUP BY ?g"

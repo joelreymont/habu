@@ -718,7 +718,8 @@ STRUCTURE from-run DERIVE addr
       e CONDITION-DIGEST @ {: h:n :}
       h a OWN-DIGEST <> if
          al [type] condition ALLOC:NEW {: d:^ :}
-         ts a COPY-REL d CONDITION-SQL ! h d CONDITION-DIGEST ! d cs VEC:PUSH !
+         ts a COPY-REL d CONDITION-SQL ! h d CONDITION-DIGEST !
+         e CONDITION-TERM @ d CONDITION-TERM ! d cs VEC:PUSH !
       then
    loop cs ;
 
@@ -815,7 +816,7 @@ STRUCTURE from-run DERIVE addr
    cs VEC:COUNT 0 ?do
       cs i VEC:AT @ {: e:^ :}
       plan c plan TEXTS e CONDITION-SQL @ COPY-REL e CONDITION-DIGEST @
-      +LISTED
+      e CONDITION-TERM @ +LISTED
    loop
    p FUSING-NEEDS @ {: ns:^ :}
    ns VEC:COUNT 0 ?do

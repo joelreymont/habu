@@ -149,7 +149,10 @@ STRUCTURE col DERIVE addr
 ;STRUCTURE
 
 \ digest: sql's REL-HASH, or OWN-DIGEST's for one equal to no other.
-STRUCTURE condition DERIVE addr FIELD sql ^rel  FIELD digest n ;STRUCTURE
+\ term: false where +OWN-TEST made it.
+STRUCTURE condition DERIVE addr
+   FIELD sql ^rel  FIELD digest n  FIELD term bool
+;STRUCTURE
 
 \ A WHERE or ON. An index holds entry numbers, from 1, by digest, and is
 \ NULL-PTR to SCAN-MOST entries.
@@ -949,11 +952,13 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       x swap NEXT-SLOT
    repeat drop drop 0 ;
 
-\ Adds the condition, whose digest is h, to the clause.
-: +LISTED ( ^plan ^clause ^rel n -- )
-   {: plan c:^ a:^ h:n :}
+\ Adds the condition, whose digest is h and CONDITION-TERM term, to the
+\ clause.
+: +LISTED ( ^plan ^clause ^rel n bool -- )
+   {: plan c:^ a:^ h:n term:bool :}
    c CLAUSE-CONDITIONS @ {: v:^ :}
    v VEC:PUSH {: e:^ :} a e CONDITION-SQL ! h e CONDITION-DIGEST !
+   term e CONDITION-TERM !
    c CLAUSE-INDEX c CLAUSE-AL @ v VEC:COUNT h
    [: c swap CONDITION-OF CONDITION-DIGEST @ ;] +INDEXED ;
 
@@ -980,21 +985,28 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
 : +FRESH ( ^plan ^clause ^rel -- )
    {: plan c:^ a:^ :}
    a EMPTY? if exit then
-   plan c a a OWN-DIGEST +LISTED ;
+   plan c a a OWN-DIGEST true +LISTED ;
 
 \ Adds the condition, whose text names an alias made for it, to the
 \ clause: it equals no other, aliases being unique within a compile.
 : +NAMED ( ^plan ^clause ^rel -- )
-   {: plan c:^ a:^ :} plan c a a OWN-DIGEST +LISTED ;
+   {: plan c:^ a:^ :} plan c a a OWN-DIGEST true +LISTED ;
 
-\ Adds the condition to the clause unless it is empty or a condition of
-\ the clause writes its text.
-: +CONDITION ( ^plan ^clause ^rel -- )
-   {: plan c:^ a:^ :}
+\ Adds the condition, of CONDITION-TERM term, to the clause unless it is
+\ empty or a condition of the clause writes its text.
+: +TESTED ( ^plan ^clause ^rel bool -- )
+   {: plan c:^ a:^ term:bool :}
    a EMPTY? if exit then
    plan a REL-HASH {: h:n :}
    plan c a h WRITES? if exit then
-   plan c a h +LISTED ;
+   plan c a h term +LISTED ;
+
+\ +TESTED of a condition that may hold a term of the query.
+: +CONDITION ( ^plan ^clause ^rel -- ) true +TESTED ;
+
+\ +TESTED of an origin's own test, which holds no term of the query: its
+\ `rows` c or d, or that a variable's column holds a value.
+: +OWN-TEST ( ^plan ^clause ^rel -- ) false +TESTED ;
 
 \ Col k of the clause, from 1.
 : COL-OF ( ^clause n -- ^col ) 1- swap CLAUSE-COLS @ swap VEC:AT ;
@@ -1077,8 +1089,8 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan c:^ inner:^ w:^ :}
    inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
       inner i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
-      e CONDITION-DIGEST @ {: h:n :}
-      plan w a h WRITES? 0= if plan c a h +LISTED then
+      e CONDITION-DIGEST @ {: h:n :} e CONDITION-TERM @ {: term:bool :}
+      plan w a h WRITES? 0= if plan c a h term +LISTED then
    loop
    plan c inner +READS
    inner CLAUSE-COLS @ VEC:COUNT 1+ 1 ?do
