@@ -982,6 +982,14 @@ EXPORT BOOT:scratch-cell-mark
 EXPORT BOOT:xt!
 EXPORT CHECKER-REG:SCRATCH{
 EXPORT CHECKER-REG:}SCRATCH
+EXPORT POINTER-STORAGE:ADDRESS-SLOTS
+EXPORT POINTER-STORAGE:PERSISTED-ADDRESS-SLOTS
+EXPORT POINTER-STORAGE:PERSISTED-OPTION-SLOTS
+EXPORT POINTER-STORAGE:PTR-TABLE-BASE
+EXPORT POINTER-STORAGE:TABLE-BASE
+EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
+EXPORT POINTER-STORAGE:OPTION-CELL
+EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 
 SCRATCH{
 PTR-VARIABLE SR-CHUNK   variable SR-USED   variable SR-SIZE
@@ -1342,7 +1350,7 @@ $300 constant MEM-MARK
 
 1024 constant MAXPTR-INIT
 SCRATCH{
-variable PTRN   PTR-VARIABLE PTRA-P   variable PTR-CAP
+variable PTRN   TABLE-BASE PTRA-P   variable PTR-CAP
 }SCRATCH
 : PTRA ( -- ^n ) PTRA-P @ ;
 
@@ -1371,7 +1379,7 @@ variable PTRN   PTR-VARIABLE PTRA-P   variable PTR-CAP
 \ catch whose success arm gives it back, 0 for a stale cell.
 1024 constant MAXSTALE-INIT
 SCRATCH{
-variable STLN   PTR-VARIABLE STLA-P   PTR-VARIABLE STLC-P   variable STL-CAP
+variable STLN   TABLE-BASE STLA-P   TABLE-BASE STLC-P   variable STL-CAP
 }SCRATCH
 : STLA ( -- ^n ) STLA-P @ ;
 : STLC ( -- ^n ) STLC-P @ ;
@@ -1417,8 +1425,8 @@ private
 256 constant MAXQE-INIT
 SCRATCH{
 variable QEN
-PTR-VARIABLE QEA-P   PTR-VARIABLE QXDA-P   PTR-VARIABLE QXRA-P
-PTR-VARIABLE QXBA-P   PTR-VARIABLE QXFA-P   PTR-VARIABLE QXKA-P
+TABLE-BASE QEA-P   TABLE-BASE QXDA-P   TABLE-BASE QXRA-P
+TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXKA-P
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1449,8 +1457,8 @@ variable QE-CAP
 \ kind or scope raise, run record, left call, due pair, or quotation's facts or kept mask.
 4096 constant TRAIL-INIT
 SCRATCH{
-PTR-VARIABLE TRAIL-P   variable TRAIL-CAP   variable TRAIL-N
-PTR-VARIABLE TRAIL-OLD-P   \ by trail index: the value a kind, scope, link or provenance entry replaced
+TABLE-BASE TRAIL-P   variable TRAIL-CAP   variable TRAIL-N
+TABLE-BASE TRAIL-OLD-P   \ by trail index: the value a kind, scope, link or provenance entry replaced
 variable TRAIL-PIN   \ trail height + 1 where the rejection's rows were pinned (ROWS-PIN), 0 none
 variable FAIL-MARK   \ 1 + the height the latest failed unify unwound to, 0 none
 variable PIN-FAIL-N  \ AT-PIN puts back FAIL-REC entries below this index on top of the view
@@ -1464,7 +1472,7 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
 \ Pairs the definition's facts decide, in walk order: a quotation that runs it, the type it met, each one's facts there,
 \ MD- reason (MD-FACT-EXTRA: both must match), token start, end, UNIFY-KIND, a kept rejection's term, KT- bits (0 none).
 10 constant DUE-WIDTH
-PTR-VARIABLE DUE-P   variable DUE-CAP   variable DUE-N
+TABLE-BASE DUE-P   variable DUE-CAP   variable DUE-N
 }SCRATCH
 : TRAIL ( -- ^n ) TRAIL-P @ ;
 : TRAIL-OLD ( -- ^n ) TRAIL-OLD-P @ ;
@@ -1550,7 +1558,7 @@ PTR-VARIABLE DUE-P   variable DUE-CAP   variable DUE-N
 
 
 SCRATCH{
-PTR-VARIABLE PIN-SAVE-P   variable PIN-SAVE-CAP   variable PIN-TOP
+TABLE-BASE PIN-SAVE-P   variable PIN-SAVE-CAP   variable PIN-TOP
 }SCRATCH
 : PIN-SAVE ( -- ^n ) PIN-SAVE-P @ ;
 : PIN-SAVE-ENSURE ( n -- ) {: need:n :}
@@ -1562,7 +1570,7 @@ PTR-VARIABLE PIN-SAVE-P   variable PIN-SAVE-CAP   variable PIN-TOP
 \ A failed unify's trail entries, three cells each: the entry, its TRAIL-OLD
 \ cell and its slot's value when the failing step began (unused for a record).
 SCRATCH{
-PTR-VARIABLE FAIL-REC-P   variable FAIL-REC-CAP   variable FAIL-N
+TABLE-BASE FAIL-REC-P   variable FAIL-REC-CAP   variable FAIL-N
 variable FAIL-QN   \ how many last FAIL-REC entries, the failing step's facts and masks, AT-PIN puts back at any capture
 }SCRATCH
 : FAIL-REC-ENSURE ( n -- ) {: need:n :}
@@ -1682,7 +1690,7 @@ variable ENTRIES-PENDING   -1 ENTRIES-PENDING !
 4096 constant LTNT-INIT
 4 constant LTNT-WIDTH
 SCRATCH{
-PTR-VARIABLE LTNT-P   variable LTNT-CAP   variable LTNT-N
+TABLE-BASE LTNT-P   variable LTNT-CAP   variable LTNT-N
 }SCRATCH
 : LTNT ( -- ^n ) LTNT-P @ ;
 : LIN-TAINT-RESET ( -- ) 0 LTNT-N ! ;
@@ -1877,7 +1885,7 @@ create ATOMU-BOOT MAXATOM-INIT cells allot
 create ATOMK-BOOT MAXATOM-INIT cells allot
 SCRATCH{
 variable ATOMN
-PTR-VARIABLE TERM-NAME-P   variable TERM-NAME-N   variable TERM-NAME-CAP
+TABLE-BASE TERM-NAME-P   variable TERM-NAME-N   variable TERM-NAME-CAP
 }SCRATCH
 variable RIGID-N
 variable RGN-N   variable EXT-N   variable GEN-N
@@ -1886,7 +1894,7 @@ variable FB-N       \ fresh-name keys below FB-N may be body-supplied (SIG-BODY-
 \ One entry per fresh-name key: the body's variable, 0 if none, and one atom
 \ spelling the name.
 SCRATCH{
-PTR-VARIABLE FB-P   variable FB-CAP
+TABLE-BASE FB-P   variable FB-CAP
 }SCRATCH
 2 constant FB-WIDTH
 : FB-VAR ( n -- ^n ) FB-WIDTH * cells FB-P @ + ;
@@ -1894,9 +1902,9 @@ PTR-VARIABLE FB-P   variable FB-CAP
 variable SCOPE-N   1 SCOPE-N !
 256 constant SCOPE-PARENT-INIT
 create SCOPE-PARENT-BOOT SCOPE-PARENT-INIT cells allot
-PERSISTED-PTR-VARIABLE SCOPE-PARENT-P
+PERSISTED-TABLE-BASE SCOPE-PARENT-P
 create SCOPE-SECOND-BOOT SCOPE-PARENT-INIT cells allot
-PERSISTED-PTR-VARIABLE SCOPE-SECOND-P
+PERSISTED-TABLE-BASE SCOPE-SECOND-P
 variable SCOPE-PARENT-CAP
 SCOPE-PARENT-BOOT SCOPE-PARENT-P !  SCOPE-PARENT-INIT SCOPE-PARENT-CAP !
 SCOPE-SECOND-BOOT SCOPE-SECOND-P !
@@ -1910,8 +1918,8 @@ SCOPE-SECOND-BOOT SCOPE-SECOND-P !
    cap SCOPE-PARENT-CAP ! ;
 : SCOPE-PARENT@ ( n -- n ) PAY cells SCOPE-PARENTS + @ ;
 : SCOPE-SECOND@ ( n -- n ) PAY cells SCOPE-SECONDS + @ ;
-PERSISTED-PTR-VARIABLE ATOMA-P
-PERSISTED-PTR-VARIABLE ATOMU-P   PERSISTED-PTR-VARIABLE ATOMK-P   variable ATOM-CAP
+PERSISTED-TABLE-BASE ATOMA-P
+PERSISTED-TABLE-BASE ATOMU-P   PERSISTED-TABLE-BASE ATOMK-P   variable ATOM-CAP
 ATOMA-BOOT ATOMA-P !   ATOMU-BOOT ATOMU-P !   ATOMK-BOOT ATOMK-P !   MAXATOM-INIT ATOM-CAP !
 : ATOMA ( -- ^n ) ATOMA-P @ ;
 : ATOMU ( -- ^n ) ATOMU-P @ ;
@@ -1995,25 +2003,25 @@ ATOMA-BOOT ATOMA-P !   ATOMU-BOOT ATOMU-P !   ATOMK-BOOT ATOMK-P !   MAXATOM-INI
 SCRATCH{
 variable PARAMN
 variable PARAM-SCR-N
-PTR-VARIABLE PARAMA-P   \ name offsets in TERM-NAMES
-PTR-VARIABLE PARAMU-P   PTR-VARIABLE PARAMC-P
-PTR-VARIABLE PARAMFAM-P   \ resolved family-id per param term (identity)
-PTR-VARIABLE PARAMOFF-P   \ arg-run start index into the flat PARGP pool
-PTR-VARIABLE PARAMHID-P   \ hidden physical-field slot+1 per param term (0 = logical)
-PTR-VARIABLE PARAMCPG-P   \ the TWALK-GEN of the E-COPY that last copied each param term
-PTR-VARIABLE PARAMCPO-P   \ the node offset that copy answered
+TABLE-BASE PARAMA-P   \ name offsets in TERM-NAMES
+TABLE-BASE PARAMU-P   TABLE-BASE PARAMC-P
+TABLE-BASE PARAMFAM-P   \ resolved family-id per param term (identity)
+TABLE-BASE PARAMOFF-P   \ arg-run start index into the flat PARGP pool
+TABLE-BASE PARAMHID-P   \ hidden physical-field slot+1 per param term (0 = logical)
+TABLE-BASE PARAMCPG-P   \ the TWALK-GEN of the E-COPY that last copied each param term
+TABLE-BASE PARAMCPO-P   \ the node offset that copy answered
 variable TWALK-GEN   \ bumped by TWALK-RESET, so the walk stamps need no clearing
-PTR-VARIABLE PARAMWG-P   \ the TWALK-GEN of the walk that last passed each param term
-PTR-VARIABLE PARAMWC-P   \ the context that walk passed it with
+TABLE-BASE PARAMWG-P   \ the TWALK-GEN of the walk that last passed each param term
+TABLE-BASE PARAMWC-P   \ the context that walk passed it with
 \ A param term's stamp: the term, context and CUR-LIT this UNIFY-GEN paired it
 \ with. A repeat is dropped: a drive stops at its first failure, so that passed.
 variable UNIFY-GEN
-PTR-VARIABLE PARAMUG-P   \ the UNIFY-GEN that last paired each param term
-PTR-VARIABLE PARAMUB-P   \ the term it was paired with
-PTR-VARIABLE PARAMUC-P   \ the packed context of that pair
-PTR-VARIABLE PARAMUL-P   \ the CUR-LIT of that pair
-PTR-VARIABLE PARGP-P   variable PARG-N   variable PARG-CAP-V
-PTR-VARIABLE PARAM-SCR-P
+TABLE-BASE PARAMUG-P   \ the UNIFY-GEN that last paired each param term
+TABLE-BASE PARAMUB-P   \ the term it was paired with
+TABLE-BASE PARAMUC-P   \ the packed context of that pair
+TABLE-BASE PARAMUL-P   \ the CUR-LIT of that pair
+TABLE-BASE PARGP-P   variable PARG-N   variable PARG-CAP-V
+TABLE-BASE PARAM-SCR-P
 variable PARAM-CAP     variable PARAM-SCR-CAP-V
 }SCRATCH
 : PARAMA ( -- ^n ) PARAMA-P @ ;
@@ -2187,7 +2195,7 @@ $60000 constant SYM-STR-INIT
 variable SYM-STR-CAP-V   SYM-STR-INIT SYM-STR-CAP-V !
 : SYM-STR-CAP ( -- n ) SYM-STR-CAP-V @ ;
 create SYM-STR-BOOT SYM-STR-INIT allot
-PERSISTED-PTR-VARIABLE SYM-STR-P  SYM-STR-BOOT SYM-STR-P !
+PERSISTED-TABLE-BASE SYM-STR-P  SYM-STR-BOOT SYM-STR-P !
 variable SYM-STR-U
 : SYM-STR ( -- ^u8 ) SYM-STR-P @ ;
 0 SYM-STR-U !
@@ -2389,7 +2397,7 @@ UK-EXACT UNIFY-KIND !
 4096 constant MAXPUSH-INIT     \ push records
 $7FFFFFFFFFFFFFFF 32 / constant MAXPUSH
 SCRATCH{
-variable SPN   PTR-VARIABLE SPA-P   variable SPA-CAP
+variable SPN   TABLE-BASE SPA-P   variable SPA-CAP
 }SCRATCH
 : SPA ( -- ^n ) SPA-P @ ;
 
@@ -2433,7 +2441,7 @@ variable SPN   PTR-VARIABLE SPA-P   variable SPA-CAP
 \ and independent lost lineage; neither is a type term or an effect field.
 256 constant CP-INIT
 SCRATCH{
-PTR-VARIABLE CP-P   variable CP-CAP   variable CATCH-PF-N
+TABLE-BASE CP-P   variable CP-CAP   variable CATCH-PF-N
 variable CATCH-N  variable FACTS
 }SCRATCH
 1 constant CP-CODE
@@ -2766,7 +2774,7 @@ variable JOIN-FACTS
 \ holds the actual term, the expected term, then the pair's CUR- cells declared
 \ below.
 SCRATCH{
-PTR-VARIABLE UWL   variable UWL-CAP   variable USP
+TABLE-BASE UWL   variable UWL-CAP   variable USP
 }SCRATCH
 11 constant UWL-WIDTH
 : UWL-AT ( n -- ^n ) UWL-WIDTH * cells UWL @ + ;
@@ -3088,14 +3096,6 @@ private
 4 constant STORE-WIDTH
 create STORE-TABLE STORE-CAP STORE-WIDTH * cells allot
 variable STORE-N   0 STORE-N !
-EXPORT POINTER-STORAGE:ADDRESS-SLOTS
-EXPORT POINTER-STORAGE:PERSISTED-ADDRESS-SLOTS
-EXPORT POINTER-STORAGE:PERSISTED-OPTION-SLOTS
-EXPORT POINTER-STORAGE:PTR-TABLE-BASE
-EXPORT POINTER-STORAGE:TABLE-BASE
-EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
-EXPORT POINTER-STORAGE:OPTION-CELL
-EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 \ Each store's saved pointer: SAVE-STORE writes it, and FRESH-STORE or
 \ RESTORE-STORE reads it after that.
 STORE-CAP ADDRESS-SLOTS SAVED-PTRS
@@ -3194,17 +3194,17 @@ create CT-ENTRY-BOOT CT-CAP-INIT cells allot   \ a linear type's type entry: rec
 create CT-FILE-BOOT CT-CAP-INIT cells allot    \ the require check's id of its declaring file, 0 for none
 create CT-SEAL-BOOT CT-CAP-INIT cells allot    \ the seal in force when its source declared it, 0 for none
 create CT-STR-BOOT CT-STR-INIT allot
-PERSISTED-PTR-VARIABLE CT-NAME-A-P   PERSISTED-PTR-VARIABLE CT-NAME-U-P   PERSISTED-PTR-VARIABLE CT-CLASS-P
-PERSISTED-PTR-VARIABLE CT-WIDTH-P    PERSISTED-PTR-VARIABLE CT-SIGN-P     PERSISTED-PTR-VARIABLE CT-STR-P
-PERSISTED-PTR-VARIABLE CT-PKG-A-P    PERSISTED-PTR-VARIABLE CT-PKG-U-P
-PERSISTED-PTR-VARIABLE CT-ENTRY-P    PERSISTED-PTR-VARIABLE CT-FILE-P
-PERSISTED-PTR-VARIABLE CT-SEAL-P
+PERSISTED-TABLE-BASE CT-NAME-A-P   PERSISTED-TABLE-BASE CT-NAME-U-P   PERSISTED-TABLE-BASE CT-CLASS-P
+PERSISTED-TABLE-BASE CT-WIDTH-P    PERSISTED-TABLE-BASE CT-SIGN-P     PERSISTED-TABLE-BASE CT-STR-P
+PERSISTED-TABLE-BASE CT-PKG-A-P    PERSISTED-TABLE-BASE CT-PKG-U-P
+PERSISTED-TABLE-BASE CT-ENTRY-P    PERSISTED-TABLE-BASE CT-FILE-P
+PERSISTED-TABLE-BASE CT-SEAL-P
 variable CTN
 variable CT-STR-U
 variable CT-J
 SCRATCH{
 variable CT-I
-PTR-VARIABLE CT-DST
+TABLE-BASE CT-DST
 }SCRATCH
 
 : CT-ARENA-BOOT ( -- )
@@ -3665,7 +3665,7 @@ variable MOVE-TRY
 
 64 constant FO-INIT-CAP
 create FO-BOOT FO-INIT-CAP cells allot
-PERSISTED-PTR-VARIABLE FO-P
+PERSISTED-TABLE-BASE FO-P
 variable FO-CAP
 FO-BOOT FO-P !  FO-INIT-CAP FO-CAP !
 
@@ -4031,13 +4031,14 @@ variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
 
 ;package
 package CHECKER-QUOT-FRESH
+EXPORT POINTER-STORAGE:TABLE-BASE
 EXPORT CHECKER-REG:SCRATCH{
 EXPORT CHECKER-REG:}SCRATCH
 
 SCRATCH{
-PTR-VARIABLE LIST-P   variable LIST-CAP   variable LIST-N
-PTR-VARIABLE PAIR-P   variable PAIR-CAP   variable PAIR-N   \ one execution's (own, new) pairs
-PTR-VARIABLE COPIES-P  variable COPIES-CAP  variable COPIES-N  \ (tail, quotation or var, copy) pairs
+TABLE-BASE LIST-P   variable LIST-CAP   variable LIST-N
+TABLE-BASE PAIR-P   variable PAIR-CAP   variable PAIR-N   \ one execution's (own, new) pairs
+TABLE-BASE COPIES-P  variable COPIES-CAP  variable COPIES-N  \ (tail, quotation or var, copy) pairs
 variable COPY-BASE   \ the first of the pairs the walk made
 variable COPY-MODE   \ the quotations RENEW* copies: 0 none, or COPY-ONCE
 }SCRATCH
@@ -4495,7 +4496,7 @@ package CHECK
 \ reached at. Entry i's head cell is bucket i; a link is an entry plus one, 0
 \ ends a chain.
 SCRATCH{
-PTR-VARIABLE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
+TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 }SCRATCH
 5 constant CAST-SEEN-WIDTH
 : CAST-SEEN-CELL ( n n -- ^n )
@@ -5658,7 +5659,7 @@ variable FORALL-OPEN-ON
    actual FORALL-PREFIX-LEN required FORALL-PREFIX-LEN > ;
 
 SCRATCH{
-PTR-VARIABLE FORALL-OPEN-RECS   variable FORALL-OPEN-CAP
+TABLE-BASE FORALL-OPEN-RECS   variable FORALL-OPEN-CAP
 variable FORALL-INPUT-ROOT
 }SCRATCH
 : FORALL-OPEN-REC ( n -- ^n ) 4 * cells FORALL-OPEN-RECS @ + ;
@@ -5749,10 +5750,10 @@ variable FORALL-INPUT-ROOT
 8 HOLD-FRAME * constant HOLD-INIT
 32 constant HOLD-I-INIT
 SCRATCH{
-PTR-VARIABLE HOLD-P   variable HOLD-CAP
-PTR-VARIABLE HOLD-I-P   variable HOLD-I-CAP   variable HOLD-I-N
-PTR-VARIABLE HOLD-IX-P   variable HOLD-IX-CAP
-PTR-VARIABLE HOLD-KF-P   variable HOLD-KF-CAP
+TABLE-BASE HOLD-P   variable HOLD-CAP
+TABLE-BASE HOLD-I-P   variable HOLD-I-CAP   variable HOLD-I-N
+TABLE-BASE HOLD-IX-P   variable HOLD-IX-CAP
+TABLE-BASE HOLD-KF-P   variable HOLD-KF-CAP
 }SCRATCH
 \ HOLD-I lives as long as the outermost comparison: a nested frame's entries
 \ stay its parent's while the parent is open.
@@ -6234,7 +6235,7 @@ variable STEP-MARK
 \ and what a drain changes off the trail; QUOT-PAIR-AS restores its frame, UNPAIR CUR- cells.
 9 UREC-CELLS + constant UTRY-WIDTH
 SCRATCH{
-PTR-VARIABLE UTRY   variable UTRY-CAP   variable UTRY-N
+TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
 }SCRATCH
 : UTRY-AT ( n -- ^n ) UTRY-WIDTH * cells UTRY @ + ;
 
@@ -7042,7 +7043,7 @@ PTR-VARIABLE DEADTA  variable DEADTU
 6 constant DEAD-MATCH-OF    \ `of` or its stand-in, then DEAD-MATCH-ARM
 7 constant DEAD-MATCH-ARM   \ dead code; `endof` to DEAD-MATCH-VAR, `case` to DEAD-CASE
 8 constant DEAD-CASE        \ dead code, its `endof`s its own; `endcase` closes
-PTR-VARIABLE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
+TABLE-BASE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
 \ True while a dead form reads its next token as a name, `:}`, `;match` or `of`.
 : DEAD-NAME? ( -- bool ) DEAD-FORM @ DEAD-NONE <>  DEAD-FORM @ DEAD-MATCH-ARM < and ;
 \ True while a dead match is open: the match states, and any form an arm holds.
@@ -7066,8 +7067,8 @@ PTR-VARIABLE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
 
 \ NMAP and ROWMAP hold variable ids NEW gives out, so NEW clears them.
 SCRATCH{
-PTR-VARIABLE NMAP-P   variable NMAP-CAP   \ the slots and their count
-PTR-VARIABLE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
+TABLE-BASE NMAP-P   variable NMAP-CAP   \ the slots and their count
+TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
 }SCRATCH
 : NMAP-RESET ( -- )
    NMAP-P @ 0 NMAP-CAP @ ARENA-CELLS-UNBOUND ;
@@ -7123,7 +7124,7 @@ create NMB-BOOT TOKBUF-INIT-CAP allot
 \ CHECK-RESET ensures the family for the whole scan text, and a decoded payload
 \ is never longer than its raw slice of that text, so it needs no ceiling.
 create SDEC-BOOT TOKBUF-INIT-CAP allot
-PERSISTED-PTR-VARIABLE FAILTK-P   PERSISTED-PTR-VARIABLE TKF-P   PERSISTED-PTR-VARIABLE NMB-P   PERSISTED-PTR-VARIABLE SDEC-P   variable TOKBUF-CAP-U
+PERSISTED-TABLE-BASE FAILTK-P   PERSISTED-TABLE-BASE TKF-P   PERSISTED-TABLE-BASE NMB-P   PERSISTED-TABLE-BASE SDEC-P   variable TOKBUF-CAP-U
 variable FAILTU
 FAILTK-BOOT FAILTK-P !   TKF-BOOT TKF-P !   NMB-BOOT NMB-P !   SDEC-BOOT SDEC-P !
 TOKBUF-INIT-CAP TOKBUF-CAP-U !
@@ -8128,7 +8129,7 @@ variable XE-PD  variable XE-PR       \ the rows a token step started from
 
 PTR-VARIABLE TOK-SPELL-A   variable TOK-SPELL-U   \ the token being judged
 SCRATCH{
-PTR-VARIABLE LOSTS-P   variable LOST-CAP   variable LOST-N   \ the tokens that lost a width fact
+TABLE-BASE LOSTS-P   variable LOST-CAP   variable LOST-N   \ the tokens that lost a width fact
 variable UNJ-SPLICED       \ a committed step settled this token's rows
 variable STEP-R            \ the applying effect has a return-stack part (EFF-APPLY)
 variable UNJ-PD   variable UNJ-PR   \ the token's pre-token data and return rows
@@ -9080,14 +9081,14 @@ create VRN-G-BOOT VREC-NODE-INIT cells allot
 create VRN-H-BOOT VREC-NODE-INIT cells allot
 create VRN-I-BOOT VREC-NODE-INIT cells allot
 create VREC-STR-BOOT VREC-STR-INIT allot
-PERSISTED-PTR-VARIABLE VREC-NAME-A-P   PERSISTED-PTR-VARIABLE VREC-NAME-U-P   PERSISTED-PTR-VARIABLE VREC-START-P
-PERSISTED-PTR-VARIABLE VREC-COUNT-P    PERSISTED-PTR-VARIABLE VREC-TVN-P      PERSISTED-PTR-VARIABLE VREC-RVN-P
-PERSISTED-PTR-VARIABLE VREC-ENTRY-P   PERSISTED-PTR-VARIABLE VREC-FILE-P
-PERSISTED-PTR-VARIABLE VREC-SEAL-P
-PERSISTED-PTR-VARIABLE VREC-FIELDS-P
-PERSISTED-PTR-VARIABLE VRN-TAG-P   PERSISTED-PTR-VARIABLE VRN-A-P   PERSISTED-PTR-VARIABLE VRN-B-P   PERSISTED-PTR-VARIABLE VRN-C-P
-PERSISTED-PTR-VARIABLE VRN-D-P     PERSISTED-PTR-VARIABLE VRN-E-P   PERSISTED-PTR-VARIABLE VRN-F-P   PERSISTED-PTR-VARIABLE VRN-G-P
-PERSISTED-PTR-VARIABLE VRN-H-P     PERSISTED-PTR-VARIABLE VRN-I-P   PERSISTED-PTR-VARIABLE VREC-STR-P
+PERSISTED-TABLE-BASE VREC-NAME-A-P   PERSISTED-TABLE-BASE VREC-NAME-U-P   PERSISTED-TABLE-BASE VREC-START-P
+PERSISTED-TABLE-BASE VREC-COUNT-P    PERSISTED-TABLE-BASE VREC-TVN-P      PERSISTED-TABLE-BASE VREC-RVN-P
+PERSISTED-TABLE-BASE VREC-ENTRY-P   PERSISTED-TABLE-BASE VREC-FILE-P
+PERSISTED-TABLE-BASE VREC-SEAL-P
+PERSISTED-TABLE-BASE VREC-FIELDS-P
+PERSISTED-TABLE-BASE VRN-TAG-P   PERSISTED-TABLE-BASE VRN-A-P   PERSISTED-TABLE-BASE VRN-B-P   PERSISTED-TABLE-BASE VRN-C-P
+PERSISTED-TABLE-BASE VRN-D-P     PERSISTED-TABLE-BASE VRN-E-P   PERSISTED-TABLE-BASE VRN-F-P   PERSISTED-TABLE-BASE VRN-G-P
+PERSISTED-TABLE-BASE VRN-H-P     PERSISTED-TABLE-BASE VRN-I-P   PERSISTED-TABLE-BASE VREC-STR-P
 
 : VREC-ARENA-BOOT ( -- )
    VREC-NAME-A-BOOT VREC-NAME-A-P !   VREC-NAME-U-BOOT VREC-NAME-U-P !
@@ -9124,7 +9125,7 @@ VREC-ARENA-BOOT
 variable VRI-AK-CAP-V   VRI-AK-INIT VRI-AK-CAP-V !
 : VRI-AK-CAP ( -- n ) VRI-AK-CAP-V @ ;
 create VRI-AK-BOOT VRI-AK-INIT cells allot
-PERSISTED-PTR-VARIABLE VRI-AK-P   VRI-AK-BOOT VRI-AK-P !
+PERSISTED-TABLE-BASE VRI-AK-P   VRI-AK-BOOT VRI-AK-P !
 : VRI-AK ( -- ^n ) VRI-AK-P @ ;
 
 \ VNARG: flat per-node arg pool for persisted VR-PARAM nodes. A VR-PARAM node
@@ -9133,7 +9134,7 @@ PERSISTED-PTR-VARIABLE VRI-AK-P   VRI-AK-BOOT VRI-AK-P !
 \ VREC-NODE-N.
 $200 constant VNARG-INIT
 create VNARG-BOOT VNARG-INIT cells allot
-PERSISTED-PTR-VARIABLE VNARG-P   VNARG-BOOT VNARG-P !
+PERSISTED-TABLE-BASE VNARG-P   VNARG-BOOT VNARG-P !
 variable VNARG-CAP-V   VNARG-INIT VNARG-CAP-V !
 variable VNARG-N   0 VNARG-N !
 : VNARG ( -- ^n ) VNARG-P @ ;
@@ -9583,7 +9584,7 @@ variable SIG-LEVEL         \ the level TERM-DEPTH gives the type SIG-TYPE reads,
 \ A signature's fresh names, by index: each spelling's address and length.
 SCRATCH{
 PTR-TABLE-BASE FAM-A-P
-PTR-VARIABLE FAM-U-P
+TABLE-BASE FAM-U-P
 variable FAM-CAP
 variable FAM-N
 variable FAM-I
@@ -10263,7 +10264,7 @@ variable PKHAVE
 
 \ A linear type's type entry text, the form CHECK:HEAD$ states.
 private
-PTR-VARIABLE LINEAR-TEXT-P        \ the head and the package, grown on demand
+TABLE-BASE LINEAR-TEXT-P        \ the head and the package, grown on demand
 SCRATCH-VARIABLE LINEAR-TEXT-CAP  \ LINEAR-TEXT-P's room, in cells
 : LINEAR-TEXT ( -- ^u8 ) LINEAR-TEXT-P @ ;
 : TEXT+ ( str n -- ) {: s:str at:n :}
@@ -10510,7 +10511,7 @@ SIG-BINDER-BODY-INSTALL
 \ SQUOT holds each quotation a signature text gives, numbered from 1 as its `[`
 \ is read, for the facts tags that name it.
 SCRATCH{
-PTR-VARIABLE SQUOT-P   variable SQUOT-CAP
+TABLE-BASE SQUOT-P   variable SQUOT-CAP
 }SCRATCH
 variable SQUOT-N   0 SQUOT-N !
 : SQUOT! ( n n -- ) {: t:n q:n :}
@@ -10701,8 +10702,8 @@ variable PD-ATOM0                        \ the first atom index this signature p
 \ slots' start in ROOT-VAR-P, and -1 once computed, else its computing level.
 SCRATCH{
 variable ROOT-GEN   variable ROOT-LEVEL   variable ROOT-LOW
-PTR-VARIABLE ROOT-FAM-P   variable ROOT-FAM-CAP
-PTR-VARIABLE ROOT-VAR-P   variable ROOT-VAR-CAP   variable ROOT-VAR-N
+TABLE-BASE ROOT-FAM-P   variable ROOT-FAM-CAP
+TABLE-BASE ROOT-VAR-P   variable ROOT-VAR-CAP   variable ROOT-VAR-N
 }SCRATCH
 3 constant ROOT-FAM-WIDTH
 : ROOT-FAM-CELL ( n n -- ^n ) swap ROOT-FAM-WIDTH * + cells ROOT-FAM-P @ + ;
@@ -10807,8 +10808,8 @@ defer ROOT-VAR-AT-XT ( n -- n )
 ROOT-VAR-AT-INSTALL
 \ A set has ROOT-SET-W cells, a bit per ROOT-RG-P region.
 SCRATCH{
-PTR-VARIABLE ROOT-RG-P   variable ROOT-RG-CAP   variable ROOT-RG-N
-PTR-VARIABLE ROOT-SET-P   variable ROOT-SET-CAP   variable ROOT-SET-N
+TABLE-BASE ROOT-RG-P   variable ROOT-RG-CAP   variable ROOT-RG-N
+TABLE-BASE ROOT-SET-P   variable ROOT-SET-CAP   variable ROOT-SET-N
 variable ROOT-SET-W
 }SCRATCH
 0 constant ROOT-NEED   2 constant ROOT-LONE   4 constant ROOT-HOLD
