@@ -16894,7 +16894,7 @@ public
 : TOKEN! ( ^u8 n -- ) data-base TKL-CELL + ! LAST-TOKEN ! ;
 
 \ Records the copy c of a string literal whose text in the source is t; an
-\ empty str at NULL-PTR for both drops the record.
+\ empty copy matches nothing, so it drops the record.
 : LITERAL! ( str str -- ) {: c:str t:str :}
    c STR:DATA COPY-A !  c STR:LEN COPY-U !  t STR:DATA TEXT-A !  t STR:LEN TEXT-U !
    data-base INB-CELL + @ REC-INB !  data-base TOKENS-CELL + @ REC-TOKENS ! ;

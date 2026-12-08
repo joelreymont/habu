@@ -907,7 +907,7 @@ DYNAMIC-BUFFER SD-DEC u8
    SRCLOC:TOKEN$ {: oa:^ ou:n :}
    off len SD-TOK$ str> SRCLOC:TOKEN!
    [: off len kind SD-CALL-ACT ;] [: oa ou SRCLOC:TOKEN! ;] finally
-   NULL-PTR 0 >str NULL-PTR 0 >str SRCLOC:LITERAL! ;   \ a literal's record lasts one loader call
+   s" " s" " SRCLOC:LITERAL! ;   \ a literal's record lasts one loader call
 
 \ Whether the loader can take the path SD-PATH$ when a body calls it: false,
 \ with nothing written, for one that is empty, holds a NUL byte or resolves

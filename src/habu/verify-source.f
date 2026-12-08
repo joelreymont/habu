@@ -1055,12 +1055,8 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
    o LIT-KIND BODY-LIT-KIND ! ;
 
 \ The record of a declaration-owner record with no operation for a step the
-\ scan takes, at the statement it is in when a source the record knows holds
-\ it. The scan knows the field's offset only, so no operation is named.
-: OWNER-STOP ( -- )
-   TOP-CUR-A @ {: p:^ :}
-   p REJECTION:PLACES? IF p ELSE NULL-PTR THEN {: t:^ :}
-   s" " t 0 >str CHECKER-OWNER-GUARD:MISSING-OP ;
+\ scan takes, at the statement it is in.
+: OWNER-STOP ( -- ) TOP-CUR-A @ CHECKER-OWNER-GUARD:MISSING-OP ;
 
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 NCOMP-DISPATCH:DECL-CELL RESERVED-PTR-U8-CELL SOURCE-OWNER-A
@@ -4662,7 +4658,7 @@ variable ARM-RESUME
    dup COMPOSE-TOP? IF drop TOP-CLOSE ELSE
    dup TOP-DEFINER? IF drop ELSE TOP-TOKEN THEN THEN THEN THEN THEN
    \ A literal's record lasts the token after it.
-   NULL-PTR 0 >str NULL-PTR 0 >str SRCLOC:LITERAL!
+   s" " s" " SRCLOC:LITERAL!
    TOP-CUR-A @ TOP-CUR-U @ >str FFI-LITERAL
    TOP-CUR-A @ TOP-CUR-U @ >str FLAG-STEP ;     \ after any file this token loaded
 

@@ -7,18 +7,12 @@ package CHECKER-OWNER-GUARD
 public
 
 \ The checker that owns the source published a declaration-owner record
-\ without the operation op, needed at t. An empty op names none; a
-\ NULL-PTR t leaves the record unplaced.
-: MISSING-OP ( str str -- ) {: op:str t:str :}
+\ without the operation for the step at p; placed at p where a source holds it.
+: MISSING-OP ( ^u8 -- ) {: p:^ :}
    s" E-COMP-OWNER" REJECTION:OPEN
-   s" the checker that owns the source carries no " REJECTION:EMIT-STR
-   op STR:LEN 0= IF
-      s" operation for this step" REJECTION:EMIT-STR
-   ELSE
-      96 REJECTION:EMIT1  op REJECTION:EMIT-STR
-      s" ` operation" REJECTION:EMIT-STR
-   THEN
-   t STR:DATA NULL-PTR = 0= IF t REJECTION:AT  s" needed here" REJECTION:EMIT-STR THEN
+   s" the checker that owns the source carries no operation for this step"
+   REJECTION:EMIT-STR
+   p REJECTION:PLACES? IF p 0 >str REJECTION:AT  s" needed here" REJECTION:EMIT-STR THEN
    REJECTION:HELP
    s" publish a declaration-owner record that carries every operation"
    REJECTION:EMIT-STR
