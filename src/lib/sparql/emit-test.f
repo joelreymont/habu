@@ -2478,8 +2478,17 @@ HEAVY-SLICE-READ
    s" a walk after a source union links it by its ends" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor>/<urn:a>* ?o }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION ALL SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k,k FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION ALL SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w WHERE k <> e UNION ALL SELECT k,k FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
+
+: TEST-STAR-WALK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a star from no end starts from the pairs, its nodes after by UNION ALL"
+   T-LABEL
+   s" SELECT * WHERE { ?s <urn:a>* ?o } LIMIT 10"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: u:str :}
+   u s" (SELECT p.a AS k,p.b AS e FROM " STR:COUNT-SUB 1 T=
+   u s"  WHERE k <> e UNION ALL SELECT k,k FROM " STR:COUNT-SUB 1 T= ;
 
 \ A walk's first steps from the solutions so far join the seeds to each
 \ source of each branch, an arms union's by a LATERAL subquery.
@@ -7117,7 +7126,8 @@ HEAVY-SLICE-READ
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-VALUES-BRANCHES ;] ARENA:WITH
-   [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-BRANCH-WALK ;] ARENA:WITH
+   [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-STAR-WALK ;] ARENA:WITH
+   [: TEST-BRANCH-WALK ;] ARENA:WITH
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
    [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH

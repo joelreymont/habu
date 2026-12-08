@@ -6,9 +6,9 @@
 \ the substitution binds always, its value, else the distinct values of an end
 \ the solutions so far bind always, which are then written once, with each group
 \ FILTER those solutions settle, as a CTE both read, else every subject and
-\ object in the active graph for `*` and `?`; a `+` from none of these has no
-\ seeds: its first steps are all of p's. From the object end the walk steps
-\ backwards.
+\ object in the active graph for `*` and `?`; from none of these the first
+\ steps of `+` and `*` are all of p's, and `*`'s seeds answer only at length
+\ zero. From the object end the walk steps backwards.
 \ From a given end, unless the steps are a CTE, the first steps are the steps
 \ compiled from that end: each source meets it in its own column, and one
 \ whose column cannot hold it is left out. Only `*` and `?` write its seeds,
@@ -19,10 +19,14 @@
 \ scan that table once each, keep a LATERAL subquery ending OFFSET 0, as
 \ further steps do: PostgreSQL takes their work table at ten times the first
 \ steps and would hash-join all the pairs.
-\ `*` and `?` add each seed as its own end. A walk's steps, when its operand
-\ has a walk in it, are a CTE at the statement's WITH, which reads no scope, so
-\ a nested path writes each walk once; the active graph's subjects and objects
-\ are one CTE there, which the seeds of every walk from every node read.
+\ `*` and `?` add each seed as its own end, by UNION, except that `*` from no
+\ given end adds it by UNION ALL beside the walk's rows whose end is not their
+\ seed, so that a LIMIT need not wait for the whole walk; `?`'s rows, not
+\ recursive, would need a DISTINCT, which reads them all. A walk's steps, when
+\ its operand has a walk in it, are a CTE at the statement's WITH, which reads
+\ no scope, so a nested path writes each walk once; the active graph's
+\ subjects and objects are one CTE there, which the seeds of every walk from
+\ every node read.
 \ The node test and the node CTE leave out a column read that implies another of
 \ the active graph (one FROM item, one column under shapes of one root, every
 \ column the other tests non-null tested too), the first of equal ones kept,
@@ -89,6 +93,9 @@ private
    w s o false false SEED! w ;
 
 : PLUS? ( ^walk -- bool ) WALK-OP @ OP-ONE-OR-MORE = ;
+
+\ Whether the walk steps more than once: it is not `?`.
+: MORE? ( ^walk -- bool ) WALK-OP @ OP-ZERO-OR-ONE <> ;
 
 : WALK-CTE-NAME ( ^plan ^walk str -- str )
    {: plan w:^ s:str :} plan TREE w WALK-NAME @ s JOIN$ ;
@@ -376,12 +383,11 @@ private
    plan w GIVEN-KIND {: b:^ :}
    plan v b w WALK-KIND @ +VALUE v s"  AS k" +SQL ;
 
-\ Whether the walk's first steps are all its steps: `+` from no given end and
-\ no end the solutions so far bind always.
+\ Whether the walk's first steps are all its steps: `+` or `*` from no given
+\ end and no end the solutions so far bind always.
 : PAIR-SEEDED? ( ^plan ^walk -- bool )
    {: plan w:^ :}
-   w PLUS? w WALK-REST @ 0= and
-   plan w WALK-SEED @ GIVEN? 0= and ;
+   w MORE? w WALK-REST @ 0= and plan w WALK-SEED @ GIVEN? 0= and ;
 
 \ Whether the walk's first steps are the steps compiled from its given end:
 \ its pairs are not a CTE.
@@ -911,12 +917,11 @@ STRUCTURE term-list DERIVE addr
    t STR:LEN 0= if v s" NULL::jsonb AS k WHERE false" +SQL exit then
    v s" k FROM " +SQL v t +SQL ;
 
-\ Adds to the walk's CTEs nameS, the distinct seeds k the walk at index at in
-\ items, in a run ending before index to, starts from, unless PAIR-SEEDED?
-\ or, for `+`, GIVEN-START?: only a zero-length answer reads a given seed.
+\ Adds to the walk's CTEs nameS, the distinct seeds k of the walk at index at
+\ in items, of a run ending before index to; for `+`, only where nameW joins it.
 : SEEDS ( ^plan ^VEC:vector<item> n n ^walk ^relation -- )
    {: plan items:^ at:n to:n w:^ r:^ :}
-   plan w PAIR-SEEDED? if w WALK-START @ w WALK-KIND ! exit then
+   w PLUS? plan w PAIR-SEEDED? and if w WALK-START @ w WALK-KIND ! exit then
    w PLUS? plan w GIVEN-START? and if plan w GIVEN-KIND drop exit then
    plan TEXTS s" (SELECT DISTINCT " TEXT-REL {: body:^ :}
    plan w WALK-SEED @ GIVEN? if plan w body GIVEN-SEEDS
@@ -980,9 +985,6 @@ STRUCTURE term-list DERIVE addr
    v plan shape SHAPE@ SHAPE-IN @ s" s.k" +CALL
    plan AL [type] binding ALLOC:NEW {: b:^ :}
    b -1 shape v s" " SET-BINDING b ;
-
-\ Whether the walk steps more than once: it is not `?`.
-: MORE? ( ^walk -- bool ) WALK-OP @ OP-ZERO-OR-ONE <> ;
 
 \ Whether a further step starts from n, the end in the start form: one of
 \ the steps' forms is a term and they hold no an.
@@ -1176,11 +1178,11 @@ STRUCTURE term-list DERIVE addr
    list s" ," +SEP plan list b form +VALUE
    first if list s"  AS " +SQL list var +NAME then ;
 
-\ Appends `SELECT ... FROM t WHERE ...`, a part of the walk's answer
-\ whose start is k and end e, the end in the form; answers its columns.
-: +PART ( ^plan ^walk str ^binding ^binding n ^rel bool
+\ Appends `SELECT ... FROM t WHERE ...`, a part of the walk's answer from k to
+\ e, the end in the form, its WHERE also holding c; answers its columns.
+: +PART ( ^plan ^walk str ^binding ^binding n ^rel ^rel bool
       -- ^VEC:vector<binding> )
-   {: plan w:^ t:str k:^ e:^ form:n v:^ first:bool :}
+   {: plan w:^ t:str k:^ e:^ form:n c:^ v:^ first:bool :}
    \ The seed and the far end bind at most one variable each.
    plan 2 NEW-BINDINGS {: seen:^ :} plan 2 NEW-BINDINGS {: cols:^ :}
    plan NEW-SQL {: list:^ :} plan NEW-CLAUSE {: cond:^ :}
@@ -1188,6 +1190,7 @@ STRUCTURE term-list DERIVE addr
       plan w WALK-SEED @ k w WALK-KIND @ seen cols list cond first +END
    then
    plan w WALK-FAR @ e form seen cols list cond first +END
+   plan cond c +CONDITION
    v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +SQL
    plan v cond +WHERE cols ;
 
@@ -1209,12 +1212,17 @@ STRUCTURE term-list DERIVE addr
    w PLUS? kind end = or if end else GENERIC then {: form:n :}
    plan NEW-SQL {: v:^ :}
    w WALK-REST @ w WALK-SHARED @ or 0= if w v WALK-WITH! then
-   plan w plan w s" w" WALK-CTE-NAME plan kind s" k" VALUE plan end s" e" VALUE
-      form v true +PART {: cols:^ :}
+   plan w PAIR-SEEDED? if w WALK-START @ else kind then {: ks:n :}
+   plan ks s" k" VALUE {: k:^ :} plan end s" e" VALUE {: e:^ :}
+   w PLUS? 0= w MORE? and plan w SEED-READ? and {: apart:bool :}
+   apart if plan NEW-SQL else plan PLAN-EMPTY @ then {: c:^ :}
+   apart if plan c k form +VALUE c s"  <> " +SQL plan c e form +VALUE then
+   plan w plan w s" w" WALK-CTE-NAME k e form c v true +PART
+      {: cols:^ :}
    w PLUS? 0= if
-      v s"  UNION " +SQL
+      apart if v s"  UNION ALL " +SQL else v s"  UNION " +SQL then
       plan w plan w s" s" WALK-CTE-NAME plan kind s" k" VALUE
-         plan kind s" k" VALUE form v false +PART drop
+         plan kind s" k" VALUE form plan PLAN-EMPTY @ v false +PART drop
    then
    plan v PARENS cols ;
 

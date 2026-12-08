@@ -5315,6 +5315,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT (COUNT(*) AS ?n) WHERE { ?x t:25* ?y }"
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'48','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    EXPECT
+   \ From neither end bound, the first steps are all the pairs, and each
+   \ node answers itself once beside them: the self loop's and the cycle's too.
+   s" SELECT ?x ?y WHERE { ?x (t:22|t:25)* ?y FILTER(?x IN (t:4, t:50)) }"
+   s" SELECT p.a AS k,p.b AS e" s"  UNION SELECT k,k"
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:4'}},{'x':{'type':'uri','value':'urn:test:50'},'y':{'type':'uri','value':'urn:test:50'}},{'x':{'type':'uri','value':'urn:test:50'},'y':{'type':'uri','value':'urn:test:51'}},{'x':{'type':'uri','value':'urn:test:50'},'y':{'type':'uri','value':'urn:test:52'}}]}}"
+   ALONE
    \ The nodes of urn:test:7, where no t:25 triple is.
    s" SELECT ?x ?y WHERE { GRAPH t:7 { ?x t:25* ?y } }"
    s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:2'}},{'x':{'type':'uri','value':'urn:test:7'},'y':{'type':'uri','value':'urn:test:7'}},{'x':{'type':'uri','value':'urn:test:8'},'y':{'type':'uri','value':'urn:test:8'}}]}}"
@@ -5498,10 +5504,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" 1::bigint AS id) AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}}]}}"
    SPELLED-TIMES
-   \ The node table: 30 nodes, one t:91 step; 13 branches for 24 reads,
-   \ the two constants over `(SELECT 1::bigint AS id)` one list.
+   \ 30 nodes, one t:91 step: 13 node branches for 24 reads, the two constants
+   \ over `(SELECT 1::bigint AS id)` one list; one UNION ALL more for the step.
    s" SELECT (COUNT(*) AS ?n) WHERE { ?x t:91* ?y }"
-   s"  UNION ALL " 12
+   s"  UNION ALL " 13
    s" {'head':{'vars':['n']},'results':{'bindings':[{'n':{'type':'literal','value':'31','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    SPELLED-TIMES ;
 
