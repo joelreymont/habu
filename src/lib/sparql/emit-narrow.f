@@ -113,7 +113,7 @@ STRUCTURE pinned DERIVE addr
 \ slot m keyed on column k.
 : ROW-SLOT? ( ^source ^source n str -- bool )
    {: ra:^ r:^ m:n k:str :}
-   ra SOURCE-ORIGIN @ ORIGIN-TABLE @ r SOURCE-ORIGIN @ ORIGIN-TABLE @ STR:=
+   ra SOURCE-ORIGIN @ ORIGIN-TABLE @ r SOURCE-ORIGIN @ ORIGIN-TABLE @ ONE-SQL?
    0= if false exit then
    ra SOURCE-S @ r SOURCE-S @ SAME-SLOT?
    ra SOURCE-S @ SLOT-UNIQUE? and

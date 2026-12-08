@@ -278,7 +278,8 @@ STRUCTURE rows-call DERIVE addr
 ;STRUCTURE
 
 \ A description source; its records are from first to before end in the
-\ store's sources.
+\ store's sources. The store's origins hold one string for each `from`,
+\ `table` and `unscoped` text.
 STRUCTURE origin DERIVE addr
    FIELD from str
    FIELD table str  \ its `table`, else its `from`
@@ -296,6 +297,11 @@ STRUCTURE origin DERIVE addr
    FIELD first n
    FIELD end n
 ;STRUCTURE
+
+\ Whether two `from`, `table` or `unscoped` texts of one store's origins are
+\ equal.
+: ONE-SQL? ( str str -- bool ) {: a:str b:str :}
+   a str> drop b str> drop =  a STR:LEN b STR:LEN = and ;
 
 \ A record: one combination of its origin's slot alternatives, which the
 \ store's arena holds once for each origin, or once for a run of
@@ -449,6 +455,8 @@ STRUCTURE reading DERIVE addr
    FIELD calls ^VEC:vector<rows-call>
    FIELD headed ^n  \ a MAP of each written-once item's text to its place in heads
    FIELD heads ^VEC:vector<str>
+   FIELD sql-places ^n  \ a MAP of each text in sql-texts to its place there
+   FIELD sql-texts ^VEC:vector<str>  \ origins' `from`, `table` and `unscoped` texts
    FIELD blocks ^VEC:vector<record-block>  \ one for each source, in order
    FIELD records n  \ the records the blocks hold
    FIELD writer ^JSON:writer  \ Writes a term text with an escape.
@@ -2343,6 +2351,19 @@ ENUM host-text column function type item ;ENUM
    f c ROWS-CALL-TEXT !  kept c ROWS-CALL-STRINGS !
    rd READING-CALLED work MAP:ROOM  k rd READING-CALLED @ f MAP:SET  k ;
 
+\ The origins' string of t's text, t at its first ask.
+: SQL-TEXT$ ( ^reading str -- str )
+   {: rd:^ t:str :}
+   rd READING-SQL-TEXTS @ {: ts:^ :}
+   rd READING-SQL-PLACES @ t MAP:GET MATCH option
+      some OF ts swap VEC:AT @ exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   ts VEC:COUNT {: k:n :}
+   t ts VEC:PUSH !
+   rd READING-SQL-PLACES rd READING-WORK @ ARENA:ALLOCATOR MAP:ROOM
+   k rd READING-SQL-PLACES @ t MAP:SET  t ;
+
 \ Adds the source's block, its count records in work with their slots
 \ unset.
 : ADD-BLOCK ( ^reading n -- ^VEC:vector<source> ) {: rd:^ count:n :}
@@ -2352,10 +2373,11 @@ ENUM host-text column function type item ;ENUM
    {: list:^ :}
    list b RECORD-BLOCK-RECORDS !
    b RECORD-BLOCK-ORIGIN {: org:^ :}
-   src SOURCE-READ-FROM @ org ORIGIN-FROM !
-   src SOURCE-READ-TABLE @ dup STR:LEN 0= if drop src SOURCE-READ-FROM @ then
+   rd src SOURCE-READ-FROM @ SQL-TEXT$ org ORIGIN-FROM !
+   src SOURCE-READ-TABLE @ {: t:str :}
+   t STR:LEN 0= if org ORIGIN-FROM @ else rd t SQL-TEXT$ then
    org ORIGIN-TABLE !
-   src SOURCE-READ-UNSCOPED @ org ORIGIN-UNSCOPED !
+   rd src SOURCE-READ-UNSCOPED @ SQL-TEXT$ org ORIGIN-UNSCOPED !
    src SOURCE-READ-ROWS @ org ORIGIN-ROWS !
    rd src SOURCE-READ-ROWS @ CALL-PLACE org ORIGIN-CALL !
    src SOURCE-READ-ROWS @ {: rows:str :}
@@ -2941,6 +2963,7 @@ ENUM host-text column function type item ;ENUM
    al 0 [type] n VEC:NEW rd READING-GRAPHS !
    al 0 [type] rows-call VEC:NEW rd READING-CALLS !
    al 0 [type] str VEC:NEW rd READING-HEADS !
+   al 0 [type] str VEC:NEW rd READING-SQL-TEXTS !
    al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
    al 0 [type] carry-read VEC:NEW rd READING-CARRIES !
    al 0 [type] slot VEC:NEW rd READING-S !
@@ -2960,7 +2983,7 @@ ENUM host-text column function type item ;ENUM
    0 rd READING-RECORDS !
    rd NEW-VECTORS-OF
    rd READING-NAMED 8 work MAP-FOR  rd READING-CALLED 8 work MAP-FOR
-   rd READING-HEADED 8 work MAP-FOR
+   rd READING-HEADED 8 work MAP-FOR  rd READING-SQL-PLACES 8 work MAP-FOR
    work NEW-WRITER rd READING-WRITER !
    rd NEW-RECORDS-OF
    rd ;

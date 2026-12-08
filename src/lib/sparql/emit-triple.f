@@ -1111,16 +1111,16 @@ ENUM row-test scoped unscoped untested ;ENUM
       plan r test execute if r unloop exit then
    loop NULL-PTR ;
 
-\ rs's readers of a source whose F's rows where c is true are wide: a row's
-\ readers share `from`, so these sources have one F, c and d, and only their
-\ keys and subjects give d to F's rows.
+\ rs's readers of a source whose F's rows where c is true are wide, an
+\ origin's `unscoped`: a row's readers share `from`, so these sources have one
+\ F, c and d, and only their keys and subjects give d to F's rows.
 : SCOPE-READERS ( ^plan ^VEC:vector<^reader> str -- ^VEC:vector<^reader> )
    {: plan rs:^ wide:str :}
    plan WORK-AL 0 [type] ^reader VEC:NEW {: kept:^ :}
    rs VEC:COUNT 0 ?do
       rs i VEC:AT @ {: rd:^ :}
       plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ SOURCE-ORIGIN @
-      ORIGIN-UNSCOPED @ wide STR:= if rd kept VEC:PUSH ! then
+      ORIGIN-UNSCOPED @ wide ONE-SQL? if rd kept VEC:PUSH ! then
    loop kept ;
 
 \ Writes into r the FROM item a row's readers read through. typed: a type read
@@ -1162,7 +1162,7 @@ ENUM row-test scoped unscoped untested ;ENUM
 : ROW-OF? ( ^plan ^subject-row n ^source -- bool )
    {: plan row:^ node:n src:^ :}
    plan TREE row SUBJECT-ROW-NODE @ node SAME-NODE? 0= if false exit then
-   row SUBJECT-ROW-FROM @ src SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
+   row SUBJECT-ROW-FROM @ src SOURCE-ORIGIN @ ORIGIN-FROM @ ONE-SQL?
    0= if false exit then
    row SUBJECT-ROW-SLOT @ src SOURCE-S @ SAME-SLOT? ;
 
@@ -1402,7 +1402,7 @@ ENUM row-test scoped unscoped untested ;ENUM
       c CHOICE-ALIVE @ if
          plan c CHOICE-SOURCE @ SOURCE@ {: src:^ :}
          src TYPE-RECORD?
-         src SOURCE-ORIGIN @ ORIGIN-FROM @ o ORIGIN-FROM @ STR:= and if
+         src SOURCE-ORIGIN @ ORIGIN-FROM @ o ORIGIN-FROM @ ONE-SQL? and if
             true unloop exit
          then
       then

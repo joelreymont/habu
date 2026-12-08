@@ -505,7 +505,7 @@ private
    {: plan k:n :} plan k READ-REC k READ-END RECORD-SLOT SLOT-KIND drop ;
 
 STRUCTURE run-key DERIVE addr
-   FIELD from str
+   FIELD from str  \ its read's origin's `from`, in the store
    FIELD col str
    FIELD root n
 ;STRUCTURE
@@ -521,7 +521,7 @@ STRUCTURE run-key DERIVE addr
    {: keys:^ x:n y:n :}
    keys x VEC:AT {: p:^ :} keys y VEC:AT {: q:^ :}
    p RUN-KEY-FROM @ q RUN-KEY-FROM @ {: a:str b:str :}
-   a b STR:= 0= if a b STR:< exit then
+   a b ONE-SQL? 0= if a b STR:< exit then
    p RUN-KEY-COL @ q RUN-KEY-COL @ {: c:str d:str :}
    c d STR:= 0= if c d STR:< exit then
    p RUN-KEY-ROOT @ q RUN-KEY-ROOT @ {: u:n v:n :}
@@ -530,7 +530,7 @@ STRUCTURE run-key DERIVE addr
 : SAME-KEY? ( ^VEC:vector<run-key> n n -- bool )
    {: keys:^ x:n y:n :}
    keys x VEC:AT {: p:^ :} keys y VEC:AT {: q:^ :}
-   p RUN-KEY-FROM @ q RUN-KEY-FROM @ STR:=
+   p RUN-KEY-FROM @ q RUN-KEY-FROM @ ONE-SQL?
    p RUN-KEY-COL @ q RUN-KEY-COL @ STR:= and
    p RUN-KEY-ROOT @ q RUN-KEY-ROOT @ = and ;
 
@@ -634,7 +634,7 @@ STRUCTURE term-list DERIVE addr
 : ROWS-ALIKE? ( ^plan n n n n -- bool )
    {: plan r:n e:n j:n f:n :}
    plan r SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @
-   plan j SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
+   plan j SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @ ONE-SQL?
    0= if false exit then
    plan r e j f TESTS-WITHIN? plan j f r e TESTS-WITHIN? and ;
 

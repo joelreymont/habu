@@ -432,8 +432,8 @@ private
    [: plan rows rot RECORD-ORIGIN ORIGIN-ROWS @ f swap STR:< 0= ;]
    SORT:PARTITION-POINT {: hi:n :}
    \ By F, then `from`: another `from`'s records lie at an end of F's.
-   plan rows lo RECORD-ORIGIN ORIGIN-FROM @ g STR:= 0=
-   plan rows hi 1- RECORD-ORIGIN ORIGIN-FROM @ g STR:= 0= or ;
+   plan rows lo RECORD-ORIGIN ORIGIN-FROM @ g ONE-SQL? 0=
+   plan rows hi 1- RECORD-ORIGIN ORIGIN-FROM @ g ONE-SQL? 0= or ;
 
 \ The `rows` c of the run at record k by ROWS-TEST, or c where its text
 \ is w, c's.
@@ -675,7 +675,7 @@ private
       c CHOICE-ALIVE @ if
          plan c ORIGIN {: prev:^ o:^ :}
          prev NULL-PTR <> prev o <> and if
-            prev ORIGIN-FROM @ o ORIGIN-FROM @ STR:=
+            prev ORIGIN-FROM @ o ORIGIN-FROM @ ONE-SQL?
             if true unloop exit then
          then o
       then

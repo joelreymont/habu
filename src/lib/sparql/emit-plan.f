@@ -132,7 +132,7 @@ STRUCTURE merged DERIVE addr
 \ a unique column slot, for the subject node.
 STRUCTURE subject-row DERIVE addr
    FIELD node n
-   FIELD from str
+   FIELD from str  \ its source's origin's `from`, in the store
    FIELD slot ^slot  \ its source's s, in the store
    FIELD alias str
    FIELD maybe bool  \ left joined: NULL where its subject has no such row
