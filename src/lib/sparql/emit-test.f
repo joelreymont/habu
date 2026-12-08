@@ -1445,8 +1445,8 @@ HEAVY-SLICE-READ
 : ONE-FROM-ROWS-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
 
-\ A count over one `rows` FROM item scans it once, F inline as no other item
-\ gives it; its sum tests per row only what the WHERE does not hold.
+\ A count over sources of one `rows` FROM item scans it once; its sum tests
+\ per row only what the WHERE does not hold.
 : TEST-ONE-FROM-ROWS ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
    s" one from rows scan" T-LABEL
@@ -1454,13 +1454,13 @@ HEAVY-SLICE-READ
    s" SELECT (COUNT(*) AS ?n) WHERE { ?s ?p ?o }" store sql
    HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" (SELECT * FROM t.r AS u WHERE u.c1) AS u" STR:COUNT-SUB 1 T=
+   text s" FROM t.r AS u WHERE (u.c1)" STR:COUNT-SUB 1 T=
    text s" t.r AS u" STR:COUNT-SUB 1 T=
    s" SELECT (COUNT(*) AS ?n) WHERE { <urn:k> ?p <urn:k> }" store sql
    HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: keyed:str :}
    keyed s" sum(2) AS a0 " STR:COUNT-SUB 1 T=
-   keyed s" WHERE (u.s = t.id($2) AND (u.o = t.id($2)))" STR:COUNT-SUB 1 T=
+   keyed s" WHERE (u.c1 AND (u.s = t.id($2) AND u.o = t.id($2)))" STR:COUNT-SUB 1 T=
    keyed s" CASE" STR:COUNT-SUB 0 T=
    s" SELECT (COUNT(STR(?o)) AS ?n) WHERE { ?s ?p ?o }"
    store sql HEAVY-COMPILE drop TTRUE
@@ -2540,8 +2540,7 @@ HEAVY-SLICE-READ
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: i:str :}
    s" u.p = ANY(E'{1,2,3}'::bigint[])" {: um:str :}
-   i s" (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE "
-   LAST-BRANCH {: d1:str :}
+   i s" k.d1_rows AS u WHERE " LAST-BRANCH {: d1:str :}
    i s" k.d2 AS u WHERE " LAST-BRANCH {: d2:str :}
    s" (u.predicate IN (" {: in:str :}
    d1 in STR:COUNT-SUB 0 T=  d1 um STR:COUNT-SUB 1 T=
@@ -2629,17 +2628,16 @@ HEAVY-SLICE-READ
    s" an OPTIONAL's union written later keeps its key match" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o <urn:maybe> ?w OPTIONAL { ?w <urn:maybe> ?v } OPTIONAL { ?o ?p ?v FILTER (?p IN (<urn:a>, <urn:b>)) } } }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: a:str :}
-   a s" (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE " LAST-BRANCH
-   s" u.p = ANY(E'{1,2,3}'::bigint[]) AND u.s = t1.v1 AND u.o IS NOT NULL"
+   a s" k.d1_rows AS u WHERE " LAST-BRANCH
+   s" u.ok AND u.p = ANY(E'{1,2,3}'::bigint[]) AND u.s = t1.v1 AND u.o IS NOT NULL"
    T$=
    a s" k.d2 AS u WHERE " LAST-BRANCH
    s" u.s = t1.v1 AND u.predicate IS NOT NULL AND u.o IS NOT NULL" T$=
    s" a rebuilt union takes no key match from an outer FILTER" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor> ?o OPTIONAL { ?s <urn:maybe> ?v } OPTIONAL { ?o ?p ?v } FILTER (?p IN (<urn:a>, <urn:b>)) }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: b:str :}
-   b s" CROSS JOIN (SELECT * FROM k.d1_rows AS u WHERE u.ok AND u.scope) AS u WHERE "
-   LAST-BRANCH
-   s" t13.v1 = u.s AND (t13.v2 IS NULL OR t13.v2 = u.o) AND u.predicate IS NOT NULL AND u.o IS NOT NULL"
+   b s" CROSS JOIN k.d1_rows AS u WHERE " LAST-BRANCH
+   s" u.ok AND u.scope AND t13.v1 = u.s AND (t13.v2 IS NULL OR t13.v2 = u.o) AND u.predicate IS NOT NULL AND u.o IS NOT NULL"
    T$=
    b s" {1,2,3}" STR:COUNT-SUB 0 T= ;
 
@@ -2659,34 +2657,34 @@ HEAVY-SLICE-READ
    s" PRECEDING),1000000) AS n FROM (SELECT " e VEC:APPEND
    s" (jsonb_build_object($2,k.id_term(t15.v0),$3,k.id_term(" e VEC:APPEND
    s" t15.v1)))::text AS b FROM (SELECT t1.v0 AS v0, t1.v1 AS v1 " e VEC:APPEND
-   s" FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM " e VEC:APPEND
-   s" k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = " e VEC:APPEND
+   s" FROM (SELECT u.s AS v0, u.o AS v1 FROM " e VEC:APPEND
+   s" k.d1_rows AS u WHERE u.ok AND u.p = " e VEC:APPEND
    s" (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT " e VEC:APPEND
    s" NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u " e VEC:APPEND
    s" WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
    s" u.o IS NOT NULL) AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT " e VEC:APPEND
-   s" u.s AS v1, u.o AS v2 FROM (SELECT * FROM k.d1_rows AS u " e VEC:APPEND
-   s" WHERE u.ok) AS u WHERE u.s = t1.v1 AND u.p = " e VEC:APPEND
+   s" u.s AS v1, u.o AS v2 FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
+   s" u.s = t1.v1 AND u.p = " e VEC:APPEND
    s" (E'{5}'::bigint[])[1] AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
    s" u.s, u.o FROM k.d2 AS u WHERE u.s = t1.v1 AND " e VEC:APPEND
    s" u.p = (E'{5}'::bigint[])[1] AND u.o IS NOT NULL) AS t14 " e VEC:APPEND
    s" LEFT JOIN (WITH t3 AS MATERIALIZED (SELECT t2.v2 AS v2, " e VEC:APPEND
    s" t2.v3 AS v3, row_number() OVER () AS rn FROM (SELECT u.s " e VEC:APPEND
-   s" AS v2, u.o AS v3 FROM (SELECT * FROM k.d1_rows AS u WHERE " e VEC:APPEND
-   s" u.ok) AS u WHERE u.p = (E'{5}'::bigint[])[1] AND u.s IS " e VEC:APPEND
+   s" AS v2, u.o AS v3 FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
+   s" u.p = (E'{5}'::bigint[])[1] AND u.s IS " e VEC:APPEND
    s" NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, " e VEC:APPEND
    s" u.o FROM k.d2 AS u WHERE u.p = (E'{5}'::bigint[])[1] " e VEC:APPEND
    s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t2),t4 AS " e VEC:APPEND
    s" MATERIALIZED (SELECT t9.v2 AS v2, t9.rn AS rn FROM (SELECT " e VEC:APPEND
    s" t7.* FROM t3 AS t7 CROSS JOIN (SELECT u.s AS v3, u.o AS v4 " e VEC:APPEND
-   s" FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE " e VEC:APPEND
+   s" FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
    s" u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS " e VEC:APPEND
    s" NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 " e VEC:APPEND
    s" AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL " e VEC:APPEND
    s" AND u.o IS NOT NULL) AS t5 WHERE t7.v3 = t5.v3 UNION ALL " e VEC:APPEND
    s" SELECT t8.* FROM t3 AS t8 CROSS JOIN (SELECT u.s AS v3, " e VEC:APPEND
-   s" u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) " e VEC:APPEND
-   s" AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) AND u.s IS NOT " e VEC:APPEND
+   s" u.o AS v4 FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
+   s" u.p = ANY(E'{2,3}'::bigint[]) AND u.s IS NOT " e VEC:APPEND
    s" NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o " e VEC:APPEND
    s" FROM k.d2 AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) " e VEC:APPEND
    s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t6 WHERE t8.v3 " e VEC:APPEND
@@ -2705,7 +2703,7 @@ HEAVY-SLICE-READ
    s" a walk after a source union links it by its ends" T-LABEL
    s" SELECT * WHERE { ?s <urn:anchor>/<urn:a>* ?o }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION ALL SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w WHERE k <> e UNION ALL SELECT k,k FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM k.d1_rows AS u WHERE u.ok AND u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM k.d1_rows AS u WHERE u.ok AND u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION ALL SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM k.d1_rows AS u WHERE u.ok AND u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w WHERE k <> e UNION ALL SELECT k,k FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
 : TEST-STAR-WALK ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3341,13 +3339,13 @@ HEAVY-SLICE-READ
    per s"  t.r AS" STR:COUNT-SUB per s"  t.q AS" STR:COUNT-SUB + 0 T=
    s" a lone leaf counted alone reads its scan, tested as F" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
-   SCAN-STORE al PAIR-SQL
-   s" FROM (SELECT * FROM t.q_scan AS u WHERE u.c2 AND u.d) AS u GROUP BY"
-   STR:COUNT-SUB 1 T=
+   SCAN-STORE al PAIR-SQL {: lone:str :}
+   lone s" FROM t.q_scan AS u WHERE u.c2 AND u.d GROUP BY" STR:COUNT-SUB 1 T=
+   lone s" u.c2" STR:COUNT-SUB 1 T=  lone s" u.d" STR:COUNT-SUB 1 T=
    s" each branch grouped alone reads its scan" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
    SCAN-APART al PAIR-SQL {: each:str :}
-   each s" _scan AS u WHERE u.ok) AS u GROUP BY" STR:COUNT-SUB 2 T=
+   each s" _scan AS u WHERE u.ok GROUP BY" STR:COUNT-SUB 2 T=
    each s"  t.r AS" STR:COUNT-SUB each s"  t.q AS" STR:COUNT-SUB + 0 T=
    s" a branch a term narrows reads F" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { { <urn:x:1> <urn:p:1> ?o BIND(<urn:p:1> AS ?p) } UNION { ?s <urn:p:2> ?o BIND(<urn:p:2> AS ?p) } } GROUP BY ?p"
@@ -3359,8 +3357,7 @@ HEAVY-SLICE-READ
    s" SELECT ?p WHERE { ?s ?p ?o } GROUP BY ?p" SCAN-STORE al PAIR-SQL
    s" SELECT DISTINCT ?p WHERE { ?s ?p ?o }" SCAN-STORE al PAIR-SQL
    {: grouped:str distinct:str :}
-   grouped s" EXISTS (SELECT FROM (SELECT * FROM t.q AS u WHERE u.c2 AND u.d) AS u)"
-   STR:COUNT-SUB 1 T=
+   grouped s" EXISTS (SELECT FROM t.q AS u WHERE u.c2 AND u.d)" STR:COUNT-SUB 1 T=
    grouped s" FROM (SELECT * FROM t.r_scan AS u OFFSET 0) AS u" STR:COUNT-SUB 1 T=
    distinct grouped T$=
    al 0 [type] u8 VEC:NEW {: one:^ :}

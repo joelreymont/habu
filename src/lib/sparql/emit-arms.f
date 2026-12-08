@@ -34,8 +34,11 @@
 \ variable they share with it, at least one not to a constant. One branch is
 \ `SELECT c.*, <columns> FROM <CTE> AS c CROSS JOIN <FROM> WHERE <its WHERE and
 \ meet>`; several are `... CROSS JOIN LATERAL (VALUES (<ok>, <columns>), ...) AS
-\ x(ok, ...) WHERE <meet> AND x.ok`, a row per branch, its ok the branch's WHERE
-\ and its constants' tests of the CTE's row. The columns are the bindings the
+\ x(ok, ...) WHERE <meet> AND <shared> AND x.ok`, a row per branch: shared the
+\ tests every branch's WHERE writes, there so PostgreSQL prunes the FROM's scan
+\ by them, which it does not from VALUES rows; ok the rest of the branch's
+\ WHERE and its constants' tests of the CTE's row, and no ok where no row has
+\ a rest. The columns are the bindings the
 \ branches add that something after the union reads. The CTE is at the WITH,
 \ since one inside the union's derived table would stop PostgreSQL flattening
 \ the union. Rows one source read gives are inlined with the FILTERs they
@@ -163,27 +166,43 @@ private
    plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN {: r:^ :}
    m RELATION-JOINED? r RELATION-JOINED! r ;
 
-\ The arm of group leader k under alias c of CTE name: the header's VALUES
-\ form over k's MET bound to x's cols, each led MET cut after its row.
+\ Group leader k's arm under alias c of CTE name: the header's VALUES form of
+\ its METs.
 : GROUP-ARM ( ^plan ^VEC:vector<relation> ^VEC:vector<n> n str str
       ^VEC:vector<binding> ^VEC:vector<binding> -- ^relation )
    {: plan bs:^ lead:^ k:n name:str c:str shared:^ cols:^ :}
    plan WORK-ARENA {: work:^ :}
+   plan WORK-AL [type] fusing ALLOC:NEW {: p:^ :} shared p FUSING-SHARED !
+   plan p bs k VEC:AT OPEN-RUN
+   lead LEN k 1+ ?do
+      lead i VEC:AT @ k = if plan p bs i VEC:AT NARROW-COMMON then
+   loop
+   plan WORK-AL 1 [type] ^clause VEC:NEW 0 VEC:AT {: cell:^ :}
+   plan plan WORK-AL NEW-TRANSIENT [: plan p SHARED-COPY cell ! ;] IN-TEXTS
+   cell @ {: all:^ :} p FUSING-REGION @ END-REGION
    plan plan WORK-AL CLAUSE-IN {: ok:^ :}
    plan bs k VEC:AT name c shared ok LEAD-MET {: m:^ head:^ :}
+   plan plan WORK-AL CLAUSE-IN {: own:^ :} plan own ok all +UNWRITTEN
+   \ Rows carry ok where one writes more than all; by ONE-MEET? each row meets
+   \ constants where the leader's does. A VALUES row needs a column.
+   p FUSING-MOST @ all CLAUSE-WRITES <> own CLAUSE-WRITES 0<> or
+   cols LEN 0= or {: kept:bool :}
    m RELATION-FROM @ {: from:^ :}
    m s"  CROSS JOIN LATERAL (VALUES " +JOIN
-   plan from ok m cols +VALUES-ROW
+   plan from kept if own else NULL-PTR then m cols +VALUES-ROW
    lead LEN k 1+ ?do
       lead i VEC:AT @ k = if
          from s" , " +SQL
          work ARENA:MARK {: mark:n :}
          plan plan WORK-AL CLAUSE-IN {: led:^ :}
          plan bs i VEC:AT m head led LED-MET {: e:^ :}
-         plan from led e cols +VALUES-ROW
+         plan plan WORK-AL CLAUSE-IN {: rest:^ :} plan rest led all +UNWRITTEN
+         plan from kept if rest else NULL-PTR then e cols +VALUES-ROW
          work mark ARENA:CUT
       then
-   loop plan from m RELATION-WHERE @ cols true VALUES-RELATION ;
+   loop
+   m RELATION-WHERE @ {: where:^ :} plan where all ABSORB
+   plan from where cols kept VALUES-RELATION ;
 
 \ The rows of CTE name, columns cols, whose rn CTE met lacks, in rn order, by a
 \ count per rn: no join to misplan; whole rows as n.*, which no column shadows.
@@ -315,8 +334,8 @@ private
       BINDING-SHAPE @ KNOWN <> if true unloop exit then
    loop false ;
 
-\ The first group leader before branch k that reads k's FROM item and is
-\ k's ONE-MEET?, else k.
+\ The first group leader before branch k that reads k's FROM item and table
+\ and is k's ONE-MEET?, else k.
 : LEADER ( ^plan ^VEC:vector<relation> ^VEC:vector<n>
       ^VEC:vector<binding> n -- n )
    {: plan bs:^ lead:^ shared:^ k:n :}
@@ -326,6 +345,7 @@ private
       bs i VEC:AT {: a:^ :}
       lead i VEC:AT @ i = if
          cs a RELATION-FROM @ b RELATION-FROM @ REL=
+         a RELATION-TABLE @ b RELATION-TABLE @ STR:= and
          if plan shared a b ONE-MEET? if i unloop exit then then
       then
    loop k ;

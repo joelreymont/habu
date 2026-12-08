@@ -699,11 +699,12 @@ private
       [: k swap q execute false ;] ONCE drop stop
    repeat drop ;
 
-\ Pass 1's open run of branches of one FROM text, copied into its region:
-\ its first branch's FROM and what every branch since has in common.
+\ Pass 1's open run of branches of one FROM text and table: its first
+\ branch's table, and its FROM and what all since share, in its region.
 STRUCTURE fusing DERIVE addr
    FIELD region ^region  \ NULL-PTR while no run is open
    FIELD from ^rel
+   FIELD table str
    FIELD common ^VEC:vector<^condition>
    FIELD needs ^VEC:vector<^col>  \ written ones
    FIELD most n  \ CLAUSE-WRITES of its branch with the most
@@ -791,13 +792,14 @@ STRUCTURE from-run DERIVE addr
    loop list ;
 
 \ Opens p's run at branch b, b's FROM, conditions, written needs and
-\ COPY-MEET copied into a region of the run's own.
+\ COPY-MEET copied into a region of the run's own, and b's table.
 : OPEN-RUN ( ^plan ^fusing ^relation -- )
    {: plan p:^ b:^ :}
    plan OWN-REGION {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    rg p FUSING-REGION ! 1 p FUSING-COUNT !
    b RELATION-WHERE @ {: w:^ :}
    ts b RELATION-FROM @ COPY-REL p FUSING-FROM !
+   b RELATION-TABLE @ p FUSING-TABLE !
    ts p FUSING-SHARED @ b COPY-MEET p FUSING-MEET !
    ts w COPY-CONDITIONS p FUSING-COMMON !
    ts w COPY-NEEDS p FUSING-NEEDS !
@@ -873,13 +875,13 @@ STRUCTURE from-run DERIVE addr
       p FUSING-LEAST @ common <> r FROM-RUN-OWN !
    then rg END-REGION NULL-PTR p FUSING-REGION ! ;
 
-\ Pass 1 at branch b, at record k: narrows p's run where b's FROM is its
-\ and b meets its shared variables alike, else ends the run at k and
-\ opens one at b.
+\ Pass 1 at branch b, record k: narrows p's run where b has its FROM and
+\ table and meets its shared variables alike, else ends it at k, opens at b.
 : PROBE-BRANCH ( ^plan ^fusing ^VEC:vector<from-run> n ^relation -- )
    {: plan p:^ runs:^ k:n b:^ :}
    p FUSING-REGION @ NULL-PTR <> if
-      plan PLAN-CURSORS @ p FUSING-FROM @ b RELATION-FROM @ REL= if
+      plan PLAN-CURSORS @ p FUSING-FROM @ b RELATION-FROM @ REL=
+      p FUSING-TABLE @ b RELATION-TABLE @ STR:= and if
          plan p FUSING-SHARED @ p FUSING-MEET @ b RELATION-BINDINGS @ ALIKE?
          if plan p b NARROW-COMMON exit then
       then

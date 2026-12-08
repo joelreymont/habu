@@ -173,6 +173,13 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{sources,6}',((s#>'{sources,6}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false))','where','ok','scope','scope')))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's text, its fact source last of `rows` F, c ok, d scope, p t:91,
+\ then one of F, c ok2, no `scope`, p t:90; F has ok2 beside SCOPE-STORE's.
+: SCOPE-TWO-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',((s->'sources')-6)||jsonb_build_array(b||jsonb_build_object('rows',jsonb_build_object('from',f,'where','ok','scope','scope'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:91'))),b||jsonb_build_object('rows',jsonb_build_object('from',f,'where','ok2'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:90')))))::text from sparql_test.store($1::bigint) s, lateral (select (s#>'{sources,6}')-'from' as b, '(SELECT *, true AS ok, true AS scope, true AS ok2 FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false,true))'::text as f) x"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description of its rdfs:label and fact sources alone, each
 \ giving `rows` with `scope`, F holding also a row outside it of no subject a
 \ row in it holds: a label 'Ghost' of 97, and a fact 47 t:70 97 in it.
@@ -187,6 +194,13 @@ STRUCTURE texts DERIVE addr
 : ROWS-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else (e-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,10,10,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ The store's description with its rdfs:label source and two copies of its
+\ edge source, `p` t:90 and t:91.
+: EDGE-PAIR-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,0}',jsonb_set(s#>'{sources,2}','{p}','{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:90\"}}'),jsonb_set(s#>'{sources,2}','{p}','{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:91\"}}')))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The store's description of its fact source alone, `rows` F.
@@ -661,6 +675,25 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ On SCOPE-STORE the query answers the expected document and its
 \ statement names keep but never gone.
 : SCOPED ( str str str str -- ) [: SCOPE-IN ;] ARENA:WITH ;
+
+: SCOPE-EACH-IN ( str str str str ^ARENA:arena -- )
+   {: q:str at:str next:str w:str a:^ :}
+   q a SCOPE-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   a TEXT-VEC {: t:^ :} at t VEC:APPEND next t VEC:APPEND
+   sql $ at STR:COUNT-SUB {: n:n :} n 0<> TTRUE
+   sql $ t $ STR:COUNT-SUB n T=
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+\ On SCOPE-STORE the query answers the expected document and its
+\ statement names at, each time followed by next.
+: SCOPED-EACH ( str str str str -- ) [: SCOPE-EACH-IN ;] ARENA:WITH ;
+
+: SCOPE-TWO-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a SCOPE-TWO-STORE a TIMES-ON ;
+
+\ On SCOPE-TWO-STORE the query answers the expected document and its
+\ statement names t n times.
+: SCOPE-TWO ( str str n str -- ) [: SCOPE-TWO-IN ;] ARENA:WITH ;
 
 : SCOPE-MARK-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a SCOPE-MARK-STORE a TIMES-ON ;
@@ -1279,23 +1312,85 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ `from`.
 : SCOPE-READS ( -- )
    s" SELECT ?s ?o WHERE { ?s t:70 ?o }"
-   s" FROM t1 AS u WHERE u.ok) AS u WHERE u.pid = ANY("
+   s" FROM t1 AS u WHERE u.ok AND u.pid = ANY("
    s" EXISTS"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
-   s" FROM t1 AS u WHERE u.ok) AS u WHERE EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
-   s" WHERE u.ok AND u.scope) AS u"
+   s" FROM t1 AS u WHERE u.ok AND EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
+   s" FROM t1 AS u WHERE u.ok AND u.scope"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
-   s" FROM t1 AS u WHERE u.ok) AS u WHERE EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
-   s" WHERE u.ok AND u.scope) AS u"
+   s" FROM t1 AS u WHERE u.ok AND EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
+   s" FROM t1 AS u WHERE u.ok AND u.scope"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
    SCOPED
    s" SELECT ?s ?p WHERE { ?s ?p t:41 }"
-   s" WHERE u.ok AND u.scope) AS u" s" WHERE u.ok) AS u"
+   s" FROM t1 AS u WHERE u.ok AND " s" u.scope"
    s" {'head':{'vars':['s','p']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'}}]}}"
+   SCOPED-EACH ;
+
+\ Sources of one `rows` F whose c differ read F apart, each its own FROM
+\ item.
+: SCOPE-TWO-C ( -- )
+   s" SELECT ?p ?o WHERE { t:99 ?p ?o }" s" FROM t1 AS u" 2
+   s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   SCOPE-TWO
+   s" SELECT ?s ?p ?o WHERE { ?s ?p ?o FILTER (?s = t:99) }" s" FROM t1 AS u" 2
+   s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:99'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   SCOPE-TWO ;
+
+: ROWS-ARM-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?s ?l ?p ?o WHERE { ?s rdfs:label ?l OPTIONAL { ?s ?p ?o } }"
+   {: q:str :}
+   a ROWS-STORE {: store:^ :}
+   q store a ANSWER-ON {: sql:^ doc:^ :}
+   q s" 1048576" a ANSWER nip {: want:^ :}
+   doc $ want $ a false SAME? TTRUE
+   sql $ s" CROSS JOIN LATERAL (VALUES " 0 OFFSET {: v:n :}
+   sql $ s"  WHERE " v OFFSET {: e:n :}
+   sql $ s"  UNION ALL " e OFFSET {: u:n :}
+   u sql $ STR:LEN < TTRUE
+   sql $ v e v - STR:SLICE s" u.ok" STR:COUNT-SUB 0 T=
+   sql $ e u e - STR:SLICE s" u.ok" STR:COUNT-SUB 1 T=
+   s" COSTS OFF" q store a PLAN-ON {: plan:^ :}
+   plan $ s\" \"One-Time Filter\": \"false\"" STR:COUNT-SUB 7 T= ;
+
+\ On ROWS-STORE a group arm's VALUES rows leave out the c their sources
+\ share, its WHERE tests it once, so each F's part c excludes is pruned.
+: ROWS-ARM ( -- ) [: ROWS-ARM-IN ;] ARENA:WITH ;
+
+: ARM-NO-OK-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?s ?p ?o WHERE { ?s rdfs:label 'Bolt' OPTIONAL { ?s ?p ?o } }"
+   a EDGE-PAIR-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Bolt'}},{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:4'}}]}}" a UNQUOTE $ a false SAME? TTRUE
+   sql $ s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
+   sql $ s" (ok" STR:COUNT-SUB 0 T=
+   s" SELECT ?s ?p ?o WHERE { ?s rdfs:label ?l . VALUES ?p { t:90 t:91 } ?s ?p ?o }"
+   a EDGE-PAIR-STORE a ANSWER-ON {: sql2:^ doc2:^ :}
+   doc2 $ s" {'head':{'vars':['s','p','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'urn:test:90'},'o':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'urn:test:91'},'o':{'type':'uri','value':'urn:test:4'}}]}}" a UNQUOTE $ a false SAME? TTRUE
+   sql2 $ s" (ok" STR:COUNT-SUB 1 T= ;
+
+\ On EDGE-PAIR-STORE the edge sources' group arm's VALUES rows carry no ok,
+\ each testing only the arm's WHERE, unless ?p is bound first: each tests its p.
+: ARM-NO-OK ( -- ) [: ARM-NO-OK-IN ;] ARENA:WITH ;
+
+\ A walk's arms and its node test's EXISTS read the fact source's F bare,
+\ its tests in their own WHERE: t:99 is a node only through the row outside
+\ the scope.
+: SCOPE-ARMS ( -- )
+   s" SELECT ?o WHERE { BIND(t:99 AS ?s) ?s t:72* ?o }"
+   s" EXISTS (SELECT 1 FROM t3 AS u WHERE u.ok AND u.scope AND "
+   s" (SELECT * FROM t3 AS u"
+   s" {'head':{'vars':['o']},'results':{'bindings':[]}}"
+   SCOPED
+   s" SELECT ?o WHERE { BIND(t:43 AS ?s) ?s t:71* ?o }"
+   s" FROM t3 AS u WHERE u.ok AND u.pid = "
+   s" (SELECT * FROM t3 AS u"
+   s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:43'}},{'o':{'type':'uri','value':'urn:test:40'}}]}}"
    SCOPED ;
 
 \ A read of a subject a keyed read of a source with `scope` binds reads F
@@ -6634,7 +6729,7 @@ TYPED-VARIABLE DRAWS PROP:config
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
    MISSING-ROWS ONE-ROW-VALUES
-   SCOPE-READS SCOPE-JOINS SCOPE-TERMS
+   SCOPE-READS SCOPE-TWO-C ROWS-ARM ARM-NO-OK SCOPE-ARMS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN MET-REREAD COPIED-ONCE SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS

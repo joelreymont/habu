@@ -676,39 +676,6 @@ STRUCTURE reader DERIVE addr
    {: plan v:^ o:^ scan:bool :}
    scan if v o ORIGIN-SCAN @ +TEXT exit then plan v o +ROWS-F ;
 
-\ Appends o's read under the alias to r, tested as t says, by +ROWS-SOURCE
-\ inside any head, call or rows read's list; item stays r's table.
-: +ROWS-READ ( ^plan ^relation ^origin row-test str bool -- )
-   {: plan r:^ o:^ t:row-test alias:str scan:bool :}
-   t MATCH row-test
-      scoped OF o ORIGIN-FROM @ true true ENDOF
-      unscoped OF o ORIGIN-UNSCOPED @ true false ENDOF
-      untested OF o ORIGIN-ROWS @ false false ENDOF
-   ;MATCH {: item:str c-test:bool d-test:bool :}
-   plan alias ROWS-READ-OF {: rd :}
-   o ORIGIN-HEAD @ {: h:n :}
-   rd NULLABLE:SOME? 0= o ORIGIN-CALL @ 0< and scan 0= and if
-      h 0< if r item alias +FROM exit then
-      o ORIGIN-ROWS @ STR:LEN 0= if
-         r item JOIN-FROM {: from:^ :}
-         plan from h +HEAD from s"  AS " +SQL from alias +TEXT exit
-      then
-   then
-   r item JOIN-FROM {: from:^ :}
-   rd NULLABLE:SOME? 0= c-test 0= and if
-      plan from o scan +ROWS-SOURCE from s"  AS " +SQL from alias +TEXT exit
-   then
-   from s" (SELECT " +SQL
-   rd MATCH nullable
-      none OF from s" * " +SQL ENDOF
-      some OF ROWS-READ-LIST @ NULLABLE:SOME from swap END-OPEN ENDOF
-   ;MATCH
-   from s" FROM " +SQL plan from o scan +ROWS-SOURCE from s"  AS u" +SQL
-   c-test if from s"  WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT then
-   o ORIGIN-SCOPE @ {: d:str :}
-   d-test d STR:LEN 0<> and if from s"  AND u." +SQL from d +TEXT then
-   from s" ) AS " +SQL from alias +TEXT ;
-
 \ A rows read under `u`, in the allocator of r's FROM's texts: it lasts as
 \ that FROM does.
 : U-READ ( ^relation -- ^rows-read )
@@ -731,12 +698,64 @@ STRUCTURE reader DERIVE addr
    ;MATCH {: x:^ :}
    o x ROWS-READ-ORIGIN !  t x ROWS-READ-TEST !  x r RELATION-READ ! ;
 
-\ Appends the source's read of F under the alias to r, tested as t says.
-: +READ-FROM ( ^plan ^relation ^source row-test str -- )
-   {: plan r:^ src:^ t:row-test alias:str :}
-   src SOURCE-ORIGIN @ {: o:^ :}
-   plan r o t alias NOTE-READ
-   plan r o t alias false +ROWS-READ ;
+\ col, not empty, under the alias.
+: ALIAS-COLUMN ( ^plan str str -- ^rel )
+   {: plan alias:str col:str :}
+   plan NEW-SQL {: v:^ :}
+   v alias +SQL v s" ." +SQL v col +SQL v ;
+
+\ Appends o's read under the alias to r, tested as t says, by +ROWS-SOURCE
+\ inside any head, call or rows read's list; item stays r's table. own: r's
+\ FROM is this read alone, so a `rows` F read whole is written bare, its
+\ tests in r's WHERE, and NOTE-READ notes it untested. scan: a read of S,
+\ which nothing notes.
+: +ROWS-READ ( ^plan ^relation ^origin row-test str bool bool -- )
+   {: plan r:^ o:^ t:row-test alias:str own:bool scan:bool :}
+   t MATCH row-test
+      scoped OF o ORIGIN-FROM @ true true ENDOF
+      unscoped OF o ORIGIN-UNSCOPED @ true false ENDOF
+      untested OF o ORIGIN-ROWS @ false false ENDOF
+   ;MATCH {: item:str c-test:bool d-test:bool :}
+   plan alias ROWS-READ-OF {: rd :}
+   o ORIGIN-HEAD @ {: h:n :}
+   o ORIGIN-SCOPE @ {: d:str :}
+   own rd NULLABLE:SOME? 0= and c-test and o ORIGIN-ROWS @ STR:LEN 0<> and if
+      plan r o ROW-TEST-UNTESTED alias NOTE-READ
+      r item JOIN-FROM {: from:^ :}
+      plan from o +ROWS-F from s"  AS " +SQL from alias +TEXT
+      r RELATION-WHERE @ {: where:^ :}
+      plan where plan alias o ORIGIN-WHERE @ ALIAS-COLUMN +OWN-TEST
+      d-test d STR:LEN 0<> and if
+         plan where plan alias d ALIAS-COLUMN +OWN-TEST
+      then exit
+   then
+   scan 0= if plan r o t alias NOTE-READ then
+   rd NULLABLE:SOME? 0= o ORIGIN-CALL @ 0< and scan 0= and if
+      h 0< if r item alias +FROM exit then
+      o ORIGIN-ROWS @ STR:LEN 0= if
+         r item JOIN-FROM {: from:^ :}
+         plan from h +HEAD from s"  AS " +SQL from alias +TEXT exit
+      then
+   then
+   r item JOIN-FROM {: from:^ :}
+   rd NULLABLE:SOME? 0= c-test 0= and if
+      plan from o scan +ROWS-SOURCE from s"  AS " +SQL from alias +TEXT exit
+   then
+   from s" (SELECT " +SQL
+   rd MATCH nullable
+      none OF from s" * " +SQL ENDOF
+      some OF ROWS-READ-LIST @ NULLABLE:SOME from swap END-OPEN ENDOF
+   ;MATCH
+   from s" FROM " +SQL plan from o scan +ROWS-SOURCE from s"  AS u" +SQL
+   c-test if from s"  WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT then
+   d-test d STR:LEN 0<> and if from s"  AND u." +SQL from d +TEXT then
+   from s" ) AS " +SQL from alias +TEXT ;
+
+\ Appends the source's read of F under the alias to r, tested as t says; own
+\ as +ROWS-READ.
+: +READ-FROM ( ^plan ^relation ^source row-test str bool -- )
+   {: plan r:^ src:^ t:row-test alias:str own:bool :}
+   plan r src SOURCE-ORIGIN @ t alias own false +ROWS-READ ;
 
 \ The FROM of a read of origin o, tested as t says, under the alias of
 \ number k, `u` for -1, with o's `scan` S in place of F.
@@ -745,7 +764,7 @@ STRUCTURE reader DERIVE addr
    k 0< if s" u" else plan k ALIAS-AT then {: alias:str :}
    plan WORK-AL [type] relation ALLOC:NEW {: r:^ :}
    plan NEW-SQL NULL-PTR NULL-PTR r INIT-RELATION
-   plan r o t alias true +ROWS-READ r RELATION-FROM @ ;
+   plan r o t alias false true +ROWS-READ r RELATION-FROM @ ;
 
 \ Whether the reader's records read part k from one slot.
 : ONE-SLOT? ( ^plan ^reader n -- bool ) SLOTS-AT LEN 1 = ;
@@ -1181,28 +1200,29 @@ STRUCTURE reader DERIVE addr
    loop kept ;
 
 \ Writes into r the FROM item a row's readers read through. typed: a type read
-\ of its subject tests the row; held: a read with `scope` in r binds it.
+\ of its subject tests the row; held: a read with `scope` in r binds it; own
+\ as +READ-FROM.
 : +TRIPLE-FROM
-   ( ^plan ^VEC:vector<^reader> str ^joins ^relation bool bool -- )
-   {: plan rs:^ alias:str j:^ r:^ held:bool typed:bool :}
+   ( ^plan ^VEC:vector<^reader> str ^joins ^relation bool bool bool -- )
+   {: plan rs:^ alias:str j:^ r:^ held:bool typed:bool own:bool :}
    r RELATION-WHERE @ {: where:^ :}
    plan rs 0 VEC:AT @ READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
-   typed if plan r src ROW-TEST-UNTESTED alias +READ-FROM exit then
+   typed if plan r src ROW-TEST-UNTESTED alias own +READ-FROM exit then
    src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
-   wide STR:LEN 0= if plan r src ROW-TEST-SCOPED alias +READ-FROM exit then
+   wide STR:LEN 0= if plan r src ROW-TEST-SCOPED alias own +READ-FROM exit then
    plan rs wide SCOPE-READERS {: ss:^ :}
    plan ss [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
-      plan r src ROW-TEST-UNSCOPED alias +READ-FROM exit
+      plan r src ROW-TEST-UNSCOPED alias own +READ-FROM exit
    then
    plan ss [: KEYED-IN-SLOT nip nip NULLABLE:SOME? ;] FIRST-READER {: kr:^ :}
    kr NULL-PTR <> if
-      plan r src ROW-TEST-UNSCOPED alias +READ-FROM
+      plan r src ROW-TEST-UNSCOPED alias own +READ-FROM
       plan kr alias j where +SLOT-IN exit
    then
-   held if plan r src ROW-TEST-UNSCOPED alias +READ-FROM exit then
+   held if plan r src ROW-TEST-UNSCOPED alias own +READ-FROM exit then
    plan ss [: PINS-SUBJECT? ;] FIRST-READER {: sr:^ :}
-   sr NULL-PTR = if plan r src ROW-TEST-SCOPED alias +READ-FROM exit then
-   plan r src ROW-TEST-UNSCOPED alias +READ-FROM
+   sr NULL-PTR = if plan r src ROW-TEST-SCOPED alias own +READ-FROM exit then
+   plan r src ROW-TEST-UNSCOPED alias own +READ-FROM
    plan sr src where +SUBJECT-EXISTS ;
 
 \ The row becomes the one the reader's records read under the alias for
@@ -1536,7 +1556,7 @@ STRUCTURE reader DERIVE addr
    plan items rd TYPED-SUBJECT? {: typed:bool :}
    plan items at to rd group READERS {: rs:^ :}
    plan group row rs ROW-JOINS {: j:^ :}
-   plan rs alias j group held typed +TRIPLE-FROM
+   plan rs alias j group held typed false +TRIPLE-FROM
    plan rd group +SUBJECT
    plan rd alias j occs where 0 SCRATCH-SLOTS occs ;
 
@@ -1562,7 +1582,7 @@ STRUCTURE reader DERIVE addr
 \ Writes the source's `rows` F as u into r, and c and its d first in r's WHERE.
 : +ROWS-FROM ( ^plan ^source ^rel ^relation -- )
    {: plan src:^ c:^ r:^ :}
-   plan r src ROW-TEST-UNTESTED s" u" +READ-FROM
+   plan r src ROW-TEST-UNTESTED s" u" false +READ-FROM
    plan src c r RELATION-WHERE @ +ROWS-OK ;
 
 \ Branch r, its own relation, of the triple over one source's records, room
@@ -1584,7 +1604,7 @@ STRUCTURE reader DERIVE addr
       rows if
          plan plan recs 0 VEC:AT @ SOURCE@ c r +ROWS-FROM
          plan rd s" u" j where +SLOT-IN
-      else plan plan rd NEW-READERS s" u" j r false false +TRIPLE-FROM then
+      else plan plan rd NEW-READERS s" u" j r false false true +TRIPLE-FROM then
    then
    \ Room for one occurrence of each part.
    plan WORK-AL 3 BINDINGS-IN {: occs:^ :}

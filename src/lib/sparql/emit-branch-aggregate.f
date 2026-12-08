@@ -246,12 +246,13 @@ STRUCTURE keyed DERIVE addr
       state list NODE-B@
    repeat drop true ;
 
-\ Whether leaves i and j of ls read one FROM item, by its text.
+\ Whether leaves i and j of ls read one FROM item, by its text and table.
 : ONE-FROM? ( ^plan ^VEC:vector<leaf> n n -- bool )
    {: plan ls:^ i:n j:n :}
-   ls i VEC:AT LEAF-SCAN @ RELATION-FROM @ {: a:^ :}
-   ls j VEC:AT LEAF-SCAN @ RELATION-FROM @ {: b:^ :}
-   plan PLAN-CURSORS @ a b REL= ;
+   ls i VEC:AT LEAF-SCAN @ {: a:^ :}
+   ls j VEC:AT LEAF-SCAN @ {: b:^ :}
+   plan PLAN-CURSORS @ a RELATION-FROM @ b RELATION-FROM @ REL=
+   a RELATION-TABLE @ b RELATION-TABLE @ STR:= and ;
 
 : SHARE-FROM? ( ^plan ^VEC:vector<leaf> -- bool )
    {: plan ls:^ :}
@@ -823,8 +824,9 @@ STRUCTURE grouping DERIVE addr
       then
    loop ;
 
-\ A fence computes an inlined source's columns once a row, pushing no test
-\ in; with no term of the query in a condition, it reads any LEAVES-SCAN S.
+\ A fence computes an inlined source's columns once a row; only the tests
+\ every leaf writes go inside it. With no term of the query in a condition,
+\ it reads any LEAVES-SCAN S.
 : FENCE? ( ^relation ^grouping -- bool )
    {: s:^ g:^ :}
    s RELATION-JOINED? s RELATION-FROM @ EMPTY? or if false exit then
@@ -854,8 +856,41 @@ STRUCTURE grouping DERIVE addr
    o NULL-PTR = if NULL-PTR exit then
    plan o t k SCAN-FROM ;
 
-\ Appends ` FROM` ks's leaves at ns' item, fenced where FENCE? and then read
-\ from their LEAVES-SCAN if any, and ` WHERE` their OR-OF unless one has none.
+\ Appends to v ` WHERE` and the conditions the WHERE of each leaf of ks at
+\ ns writes, a leaf whose WHERE holds false aside; nothing for none.
+: +SHARED-TESTS ( ^plan ^rel ^keyed ^VEC:vector<n> -- )
+   {: plan v:^ ks:^ ns:^ :}
+   ks KEYED-LEAVES @ {: ls:^ :} plan WORK-ARENA {: work:^ :}
+   plan OWN-REGION {: own:^ :} own REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
+   NULLABLE:NONE ns LEN 0 ?do {: acc:nullable<VEC:vector<^condition>> :}
+      work ARENA:MARK {: mark:n :}
+      plan ls ns i VEC:AT @ VEC:AT FORM {: b:^ rg:^ :}
+      b RELATION-WHERE @ {: w:^ :}
+      plan w HOLDS-FALSE? if acc
+      else acc MATCH nullable
+         none OF ts w COPY-CONDITIONS ENDOF
+         some OF {: cs:^ :}
+            0 cs VEC:COUNT 0 ?do
+               cs i VEC:AT @ {: e:^ :}
+               plan w e CONDITION-SQL @ e CONDITION-DIGEST @ WRITES?
+               if e over cs swap VEC:AT ! 1+ then
+            loop cs swap VEC:RESIZE cs
+         ENDOF
+      ;MATCH NULLABLE:SOME then
+      rg END-FORM work mark ARENA:CUT
+   loop MATCH nullable
+      none OF ENDOF
+      some OF {: cs:^ :}
+         cs VEC:COUNT 0 ?do
+            i 0= if v s"  WHERE " +TEXT else v s"  AND " +SQL then
+            v cs i VEC:AT @ CONDITION-SQL @ +REL
+         loop
+      ENDOF
+   ;MATCH own END-REGION ;
+
+\ Appends ` FROM` ks's leaves at ns' item, fenced where FENCE? with their
+\ +SHARED-TESTS inside and then read from their LEAVES-SCAN if any, and
+\ ` WHERE` their OR-OF unless one has none.
 : +UNPIVOT-FROM ( ^plan ^rel ^keyed ^VEC:vector<n> -- )
    {: plan v:^ ks:^ ns:^ :}
    ks KEYED-LEAVES @ ns 0 VEC:AT @ VEC:AT LEAF-SCAN @ {: s:^ :}
@@ -867,7 +902,7 @@ STRUCTURE grouping DERIVE addr
       plan ks ns LEAVES-SCAN {: scan:^ :}
       scan NULL-PTR = if s RELATION-FROM @ else scan then {: item:^ :}
       v s"  FROM (SELECT * FROM " +TEXT v item +VIEW
-      v s"  OFFSET 0) AS u" +SQL
+      plan v ks ns +SHARED-TESTS v s"  OFFSET 0) AS u" +SQL
    else v s +FROM-OF then
    w EMPTY? if exit then
    v s"  WHERE " +TEXT v w +REL ;

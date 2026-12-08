@@ -442,7 +442,7 @@ private
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    plan src NEXT-READ-ALIAS {: alias:str :}
    it ITEM-UNFOLDED @ {: g:^ :}
-   plan g src ROW-TEST-SCOPED alias +READ-FROM
+   plan g src ROW-TEST-SCOPED alias false +READ-FROM
    plan rd 0 alias NULL-PTR g RELATION-BINDINGS @ g RELATION-WHERE @ +PART-SQL
    plan g UNSUBSTITUTE
    g it AS-IS!  plan it r OPTIONAL-STEP
