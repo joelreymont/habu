@@ -1426,7 +1426,7 @@ SUITE process-reaper
 \ A tree walk the kernel rejects throws rather than reading the rejection as
 \ nobody there, and one at a capture's early end leaves the capture its own
 \ answer and names the walk's code. A walk ends every process of a tree that
-\ forks while it is stopped, and settles one that sleeps uninterruptibly.
+\ spawns while it is stopped, and settles one that sleeps uninterruptibly.
 SUITE process-tree
    src/lib/process-tree-test.f
 ;SUITE

@@ -7,13 +7,13 @@
 \ RELEASE leaves the lock held while its descriptor stays open; a failed open
 \ leaves an older errno in FS:ERRNO or names no path.
 
+require src/core/exit-status.f
 require src/lib/test/assert.f
 require src/lib/reason.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/process-argv.f
-HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
-require src/lib/task.f
+require src/lib/spawn.f
 require src/lib/fs-lock.f
 require src/lib/fs.f
 require src/lib/fd.f
@@ -27,11 +27,6 @@ create MARK-PATH PATH-CAP allot
 create SIGNAL 1 allot
 variable ROOT-U
 variable MARK-U
-variable HELD-FD
-\ The holder's lead over the parent's WAIT. WAIT-BLOCKS proves its order by the
-\ marker the holder writes before releasing, never by this length: a slow host
-\ that reaches WAIT late still passes, only with less of a wait in between.
-200 constant HOLD-MS
 
 : ROOT$ ( -- str ) ROOT ROOT-U @ >str ;
 
@@ -40,76 +35,60 @@ variable HELD-FD
    path STR:DATA ROOT path STR:LEN BYTE-COPY
    path STR:LEN ROOT-U ! ;
 
-\ Off on Windows: these cases fork, which Windows cannot, and
-\ EXEC-DOES-NOT-INHERIT reads descriptor flags with fcntl and runs /bin/cat.
+\ Off on Windows: a dead holder's lock is freed there at a time nothing bounds,
+\ and EXEC-DOES-NOT-INHERIT reads descriptor flags with fcntl and runs /bin/cat.
 HB-TARGET-WINDOWS? 0= [if]
-: CHILD-EXIT ( n -- ) s" " swap die ;
+: EXPECT-EXIT ( pid n -- ) {: status:n :}
+   PROCESS:WAIT PROCESS:STATUS>RC RC>N status T= ;
 
-: EXPECT-CLEAN ( pid -- )
-   PROCESS:WAIT PROCESS:STATUS>RC RC>N 0 T= ;
+: EXPECT-CLEAN ( pid -- ) EXIT-STATUS:SUCCESS EXPECT-EXIT ;
 
-: CHILD-BUSY ( -- )
-   HELD-FD @ close
-   ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
-   fd FS-LOCK:TRY if 1 else 0 then {: result:n :}
-   fd FD>N close
-   result CHILD-EXIT ;
+\ src/lib/fs-lock-fixture.f as the case named, on the directory.
+: FIXTURE ( str -- PROCESS:request ) {: name:str :}
+   PROCESS:OWN-PATH PROCESS:NEW
+   s" --load" PROCESS:ARG
+   s" src/lib/fs-lock-fixture.f" PROCESS:ARG
+   s" --" PROCESS:ARG
+   name PROCESS:ARG
+   ROOT$ PROCESS:ARG ;
+
+\ Another process finds the lock held.
+: EXPECT-BUSY ( -- )
+   s" try" FIXTURE PROCESS:SPAWN EXIT-STATUS:FAILURE EXPECT-EXIT ;
 
 : BUSY-AND-CLOSE ( -- )
    ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
-   fd FD>N HELD-FD !
    fd FS-LOCK:TRY TTRUE
-   PROC-FORK:CHECKED {: child:pid :}
-   child PID>N 0= if CHILD-BUSY then
-   child EXPECT-CLEAN
+   EXPECT-BUSY
    fd FD>N close
    ROOT$ FS-LOCK:OPEN-DIR {: again:fd :}
    again FS-LOCK:TRY TTRUE
    again FD>N close ;
 
-: CHILD-DIES ( -- )
-   ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
-   fd FS-LOCK:TRY if 0 else 1 then CHILD-EXIT ;
-
+\ The other process ends holding the lock it took.
 : DEATH-RELEASES ( -- )
-   PROC-FORK:CHECKED {: child:pid :}
-   child PID>N 0= if CHILD-DIES then
-   child EXPECT-CLEAN
+   s" try" FIXTURE PROCESS:SPAWN EXPECT-CLEAN
    ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
    fd FS-LOCK:TRY TTRUE
    fd FD>N close ;
-
-\ The holder takes the lock, tells the parent through the pipe, and HOLD-MS
-\ later writes the marker and then releases the lock.
-: CHILD-HOLDS ( fd -- )
-   {: w:fd :}
-   ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
-   fd FS-LOCK:TRY 0= if 1 CHILD-EXIT then
-   w FD>N SIGNAL 1 >str write 1 <> if 2 CHILD-EXIT then
-   HOLD-MS >MS TASK:SLEEP
-   MARK-PATH MARK-U @ >str s" released" FS:WRITE-ALL
-   fd FD>N close
-   0 CHILD-EXIT ;
-
 
 \ The parent's WAIT starts while the holder holds the lock, so it returns only
 \ after the release, when the marker exists; then the parent holds the lock
 \ and a further holder's TRY answers false.
 : WAIT-BLOCKS ( -- )
    ROOT$ s" released" MARK-PATH FS:JOIN-PATH MARK-U !
-   FD:PIPE-PAIR {: r:fd w:fd :}
-   PROC-FORK:CHECKED {: holder:pid :}
-   holder PID>N 0= if w CHILD-HOLDS then
+   FD:PIPE {: r:fd w:fd :}
+   s" hold" FIXTURE
+   MARK-PATH MARK-U @ >str PROCESS:ARG
+   FD:STDOUT w PROCESS:FD
+   PROCESS:SPAWN {: holder:pid :}
    w FD>N close
    r FD>N SIGNAL 1 SPAN:MAKE read 1 T=
    r FD>N close
    ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
    fd FS-LOCK:WAIT
    MARK-PATH MARK-U @ >str FS:EXISTS? TTRUE
-   fd FD>N HELD-FD !
-   PROC-FORK:CHECKED {: child:pid :}
-   child PID>N 0= if CHILD-BUSY then
-   child EXPECT-CLEAN
+   EXPECT-BUSY
    holder EXPECT-CLEAN
    fd FD>N close ;
 

@@ -376,13 +376,14 @@ variable BIG-U
    limit MAP-FRAME
    limit MAP-STREAM ;
 
-\ hb starts and forks under a file-size limit below the code region's size: the
-\ region and a forked child's copy of it are no file the limit counts.
-: FSIZE-FORK ( -- )
-   s" fsize-fork" {: label:str :}
-   GE-HB-RESET  s" -c" GE-ARG+  s" ulimit -f 1; exec bin/hb --load test/fsize-fork.f" GE-ARG+
+\ hb starts under a file-size limit below the code region's size: the region is
+\ no file the limit counts.
+: FSIZE-START ( -- )
+   s" fsize-start" {: label:str :}
+   GE-HB-RESET  s" -c" GE-ARG+
+   S\" ulimit -f 1; echo 's\" started\" type cr' | bin/hb" GE-ARG+
    s" /bin/sh" GE-RUN-ENV
-   S\" child\nparent\n" label GE-EXPECT-OUT
+   S\" started\n" label GE-EXPECT-OUT
    label GE-EXPECT-OK ;
 
 create NEED-PATH PATH-CAP allot
@@ -461,7 +462,7 @@ create NEED-PATH PATH-CAP allot
    FREE-NAME
    MAP-REJECTS
    HB-TARGET-LINUX? if MAP-LIMITED then
-   FSIZE-FORK
+   FSIZE-START
    s" test/program-diagnostic-long-row.f" 70 s" LONG-ROW-ARMED"
       s" error[E-MISMATCH]: LONG-ROW ends with n n" NEGATIVE
    s" test/program-diagnostic-long-quot.f" 70 s" LONG-QUOT-ARMED"
