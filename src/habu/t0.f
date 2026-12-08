@@ -298,10 +298,11 @@ EXPORT CHECKER-TAPE:K-CONTROL
 7 constant CS-ENDOF
 8 constant CS-MATCH
 9 constant CS-LAST                   \ a MATCH's last arm, which compares no tag
+10 constant CS-NICHE
 
 DYNAMIC-BUFFER CS-KIND n
 DYNAMIC-BUFFER CS-LOC n              \ the locals' slots in scope where the block opened
-DYNAMIC-BUFFER CS-WID n              \ a MATCH's cells, the tag on top
+DYNAMIC-BUFFER CS-WID n              \ a MATCH's cells under its tag, all a niche's
 DYNAMIC-BUFFER CS-LAY n              \ layout k's vregs from k*EMIT-VREGS, bottom first
 DYNAMIC-BUFFER CS-LAY-N n            \ layout k's count, -1 unrecorded
 variable CS-N
@@ -1077,11 +1078,9 @@ variable CLAUSE                      \ a does> definer's clause unit, else -1
    d a v c EMIT-FLAG-LIT
    d PUSH-REG ;
 
-\ One more than the condition (CC>N) of a compare whose flag is still
-\ in the condition codes, 0 none. A compare leaves it only when the next token
-\ is `if`, `while` or `until`, whose DO-IF, DO-WHILE or DO-UNTIL takes it, so
-\ no other word ever finds it set. Of a replay's steps only the last may leave
-\ it: the token after the mention is the branch.
+\ One more than the condition (CC>N) of a compare still in the condition codes,
+\ 0 none. Its setter's next call is DO-IF, DO-WHILE or DO-UNTIL, which takes it;
+\ of a replay's steps only the last may set it.
 variable PENDING
 
 : BRANCH-NEXT? ( -- bool )
@@ -1969,8 +1968,8 @@ EXPORT CHECKER-TAPE:K-NAME
 \ ---- MATCH and construct -----------------------------------------------------
 \ `MATCH fam` reads its value as the cells the checker proved at the family
 \ token, tag on top, and opens a case over the tag; each arm drops the tag and
-\ the pads proved at its `of`. A niche family's one cell is first given its tag
-\ (NICHE-TAG), and the value's width counts it. The checker proved the arms
+\ the pads proved at its `of`. A niche family's MATCH has no tag: it is an `if`
+\ on its one cell, zero for the empty variant. The checker proved the arms
 \ exhaustive, so the last arm compares no tag and falls through to `;MATCH`.
 \ `construct fam v` pushes the variant's pads as zeros, then its tag, which a
 \ niche family omits. A call
@@ -1984,10 +1983,24 @@ EXPORT CHECKER-TAPE:K-NAME
 \ them.
 : MATCH-CK ( bool -- ) 0= if ORD @ 1- TOKEN$ NO-FACTS then ;
 
-\ `;MATCH` closes the MATCH its arms' `endof`s sit on: the last arm falls
-\ through to it, and every other `endof` lands with it. Its entry holds
-\ the facts all of them share.
+\ The niche MATCH whose arm is open on top, or -1: before its first arm, in it
+\ (`if`) or in its last (`else`).
+: NICHE-AT ( -- n )
+   CS-N @ 1- {: t:n :}
+   t 0< if -1 exit then
+   t CS-KIND @ CS-NICHE = if t exit then
+   t 1 < if -1 exit then
+   t CS-KIND @ {: kind:n :}
+   kind CS-IF =  kind CS-ELSE = or  t 1- CS-KIND @ CS-NICHE = and if t 1- exit then
+   -1 ;
+
+\ The last arm falls through to `;MATCH` and every other `endof` lands here;
+\ a MATCH not on a niche holds in its entry the facts its arms share.
 : CLOSE-MATCH ( -- )
+   NICHE-AT 0 >= if
+      CS-TOP-KIND CS-ELSE = MATCH-CK
+      DO-THEN  CS-NICHE CS-POP  SCOPE-END exit
+   then
    CS-TOP-KIND CS-MATCH <> MATCH-CK
    begin CS-TOP-KIND CS-ENDOF = while CS-ENDOF CS-POP repeat
    CS-MATCH CS-POP
@@ -2022,25 +2035,38 @@ EXPORT CHECKER-TAPE:K-MATCH-ARM
    DROP1 DROP1
    CS-LAST L-N @ CS-PUSH ;
 
-\ The mismatch keeps the value for the next arm. A niche family's empty arm
-\ drops the cell as its one pad.
+\ A niche MATCH's first arm opens an `if` on the cell, which the empty
+\ variant's arm drops as its one pad.
+: NICHE-OF ( n -- ) {: at:n :}
+   TOP CONST? MATCH-CK
+   TOP VS-VAL @ {: tag:n :}
+   DROP1
+   at LAST-ARM? if
+      CS-TOP-KIND CS-ELSE = MATCH-CK
+   else
+      CS-TOP-KIND CS-NICHE = MATCH-CK
+      1 ENSURE  TOP MAT 0 EMIT-CMP-LIT
+      tag 0= if CC-EQ else CC-NE then PEND
+      DO-IF
+   then ;
+
+\ The mismatch keeps the value for the next arm.
 : ARM-OF ( n -- ) {: at:n :}
-   ARMS-AT {: k:n :}
-   k CS-KIND @ CS-MATCH = MATCH-CK
+   NICHE-AT {: j:n :}
+   j 0 >= if j else ARMS-AT dup CS-KIND @ CS-MATCH = MATCH-CK then {: k:n :}
    at NDICT:MATCH-CELLS {: pads:n :}
    pads NDICT:MATCH-NONE <> MATCH-CK
-   k CS-WID @ 1- pads - {: pay:n :}
+   k CS-WID @ pads - {: pay:n :}
    pay 0 >= MATCH-CK
    at CHECKER-OWNER:MATCH-PAYLOAD drop pay = MATCH-CK
-   at LAST-ARM? if LAST-TEST else OF-TEST then
+   j 0 >= if at NICHE-OF else at LAST-ARM? if LAST-TEST else OF-TEST then then
    pads 0 ?do DROP1 loop ;
 
-\ A niche cell's tag, 0 for a zero cell and else 1, pushed above the cell. The
-\ token after a MATCH's family is an arm or `;MATCH`, so CMP0 leaves its flag.
-: NICHE-TAG ( -- )
-   DUP1
-   [: 0<> bool>n ;] CC-NE CMP0
-   [: negate ;] [: EMIT-NEG ;] UNARY ;
+\ A niche MATCH's first arm's `endof` is an `else`, and its last arm's waits
+\ for `;MATCH`.
+: ARM-ENDOF ( -- )
+   NICHE-AT 0< if DO-ENDOF exit then
+   CS-TOP-KIND CS-IF = if DO-ELSE then ;
 
 EXPORT TFAM:TFAM-NICHE?
 EXPORT TFAM:TFAM-SLOTS@
@@ -2048,15 +2074,16 @@ EXPORT TFAM:TFL-CON-FAM?
 
 : DO-MATCH ( n n -- ) {: fam:n at:n :}
    fam 0 >= MATCH-CK
-   at NDICT:MATCH-CELLS {: w0:n :}
-   w0 NDICT:MATCH-NONE <> MATCH-CK
-   fam TFAM-NICHE? if NICHE-TAG w0 1+ else w0 then {: w:n :}
-   w fam TFAM-SLOTS@ 1+ >= MATCH-CK
-   EMIT-CASE,
+   at NDICT:MATCH-CELLS {: w:n :}
+   w NDICT:MATCH-NONE <> MATCH-CK
+   fam TFAM-NICHE? {: niche:bool :}
+   niche if w else w 1- then {: wid:n :}
+   wid fam TFAM-SLOTS@ >= MATCH-CK
+   niche if CS-NICHE else EMIT-CASE, CS-MATCH then {: kind:n :}
    CS-N @ {: k:n :}
-   CS-MATCH L-N @ CS-PUSH
+   kind L-N @ CS-PUSH
    k 1+ CS-WID-RESERVE
-   w k CS-WID ! ;
+   wid k CS-WID ! ;
 
 EXPORT CHECKER-TAPE:K-MATCH-OF
 
@@ -2761,7 +2788,7 @@ variable FLOAT-NEXT          \ SETTLE-OPEN: bit k for a float name k of the next
       CF-THEN of DO-THEN endof
       CF-CASE of DO-CASE endof
       CF-OF of DO-OF endof
-      CF-ENDOF of DO-ENDOF endof        \ a case's `endof` or a MATCH's
+      CF-ENDOF of ARM-ENDOF endof       \ a case's `endof` or a MATCH's
       CF-ENDCASE of DO-ENDCASE endof
       CF-BEGIN of DO-BEGIN endof
       CF-UNTIL of DO-UNTIL endof
