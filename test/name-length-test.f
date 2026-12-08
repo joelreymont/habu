@@ -56,7 +56,7 @@ variable LBL-U
    {: at:str src:str :}
    0 LBL-U !  src LBL+  s"  at " LBL+  at LBL+ ;
 
-\ A declaring word's rejection ends the process, so `src` runs in a forked
+\ A declaring word's rejection ends the process, so `src` runs in a
 \ child.
 : RUN-AT ( str -- str str PROCESS:ending )
    {: src:str :}
@@ -114,6 +114,11 @@ variable LBL-U
    b STR:DATA p a STR:LEN + b STR:LEN BYTE-COPY
    p a STR:LEN b STR:LEN + >str ;
 
+\ `decl` on two lines.
+: TWICE ( str -- str )
+   {: decl:str :}
+   decl S\" \n" JOIN decl JOIN ;
+
 \ A LONG-LEN package and part, a word in each and a SUMTYPE whose constructor
 \ package is longer still: each runs, qualified and under `using`; prints PWWS.
 : PKG-SRC$ ( -- str )
@@ -164,7 +169,7 @@ variable LBL-U
 
 \ The word this file defines below, with a long name, and long-named types, a
 \ field and a defer, each declared through source. A second declaration of a type ends
-\ the process, so a child makes it.
+\ the process, so a child makes both.
 : TEST-LONG ( -- )
    s" a word with a long name resolves" T-LABEL
    CALL-LONG$ CHECK-QUIET-CANDIDATE! -1 T=
@@ -174,12 +179,12 @@ variable LBL-U
    s" VALUE-RECORD " LONG-LEN 114 LETTERS JOIN s"  f n END-VALUE-RECORD" JOIN
    {: rs:str :}
    rs TEST-EVAL:RC 0 T=
-   s" again" rs 70 S\" error[E-BAD-DECLARATION]: value record `"
+   s" again" rs TWICE 70 S\" error[E-BAD-DECLARATION]: value record `"
    s" already a type or reserved" REJECTS-AT
    s" a linear type with a long name is declared" T-LABEL
    s" DEFLINEAR " LONG-LEN 115 LETTERS JOIN {: ls:str :}
    ls TEST-EVAL:RC 0 T=
-   s" again" ls 70 S\" error[E-BAD-DECLARATION]: `DEFLINEAR "
+   s" again" ls TWICE 70 S\" error[E-BAD-DECLARATION]: `DEFLINEAR "
    s" already a type or reserved" REJECTS-AT
    s" a structure with a long field name is declared" T-LABEL
    s" STRUCTURE nlt-long FIELD " LONG-LEN 116 LETTERS JOIN s"  n ;STRUCTURE" JOIN

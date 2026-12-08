@@ -58,10 +58,13 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
    want if got TTRUE else got TFALSE then ;
 
 
+\ In a package, since `-` and `.` are global words.
 : HOSTILE-EVAL ( str -- n ) {: s:str :}
    GE-SRC-RESET
+   s" package NUMBER-NAME" GE-SRC-LINE
    s" : " GE-SRC+ s GE-SRC+ s"  ( -- n ) 42 ;" GE-SRC-LINE
    s GE-SRC+ s"  drop" GE-SRC-LINE
+   s" ;package" GE-SRC-LINE
    GE-EVAL-FORK-CAPTURE
    GT-RC@ ;
 
@@ -138,15 +141,20 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
    s"  rejected as definition names" type cr ;
 
 
-T-RESET
-INTEGERS
-OVERFLOWS
-DECLINES
-SHAPES
-FLOATS
-ROUNDING
-FORMATTED-REPLAY
-SUMMARY
-T-REPORT
+public
+
+: RUN ( -- )
+   T-RESET
+   INTEGERS
+   OVERFLOWS
+   DECLINES
+   SHAPES
+   FLOATS
+   ROUNDING
+   FORMATTED-REPLAY
+   SUMMARY
+   T-REPORT ;
 
 ;package
+
+INTERPRETER-NUMBER-TEST:RUN

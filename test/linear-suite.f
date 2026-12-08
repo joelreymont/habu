@@ -2,7 +2,7 @@
 \ In its owner's private section `LINEAR: NAME ( payload -- PKG:tok )` mints and
 \ `( PKG:tok -- payload )` erases once CHECKER-LINEAR certifies the declaration; nothing
 \ mints a top-level DEFLINEAR. Fronts: the engine keyword, the source pre-pass,
-\ tools/check.f fixtures in fork children, an hb built with --repl, and a
+\ tools/check.f fixtures in children, an hb built with --repl, and a
 \ program tools/hb-build.f builds from files that name a linear type.
 
 require src/lib/error.f
@@ -14,7 +14,6 @@ require src/lib/test/subject-report.f
 require src/habu/verify-source.f
 require src/lib/engine-candidate.f
 require test/pcap-result.f
-require tools/check-core.f
 require src/lib/process.f
 require src/lib/process-env.f
 require src/lib/fs.f
@@ -318,8 +317,7 @@ REJECTION:CAPTURE ' LIN-VRF:DISTINCT-TAILS catch s" error[E-CAST-ARITY]" s" `lin
 REJECTION:CAPTURE ' LIN-VRF:CAST-TAIL catch s" error[E-CAST-ARITY]" s" `cast: LV-BAD-TAIL`" LIN-RUN:REJECTS
 
 \ ---- what the engine itself rejects at top level --------------------------------
-\ The reader exits after these diagnostics, so each runs in a child. A forked
-\ child keeps the capture, so records go to stderr again.
+\ The reader exits after these diagnostics, so each runs in a child.
 REJECTION:BUFFER-OFF
 package LIN-CHILD
 public
@@ -342,7 +340,7 @@ s" error[E-MISSING-NAME]" s" `linear:`" LIN-CHILD:SAYS
 s" a declaration's bare call at an empty stack is rejected by name" T-LABEL
 s" package LCH public DEFLINEAR LCH:tok ;package package LCH LINEAR: LCM ( n -- LCH:tok ) LCM"
    LIN-CHILD:RUN 70 T=
-s" error[E-INPUT-UNDERFLOW]" LIN-CHILD:HAS  SUBJECT:ERR$ s" linear-suite.f" 4 s" LIN-CHILD:RUN 70 T=" T-PLACED
+s" error[E-INPUT-UNDERFLOW]" LIN-CHILD:HAS
 s" LCM" LIN-CHILD:HAS
 
 \ ---- tools/check.f, an hb built with --repl and a built program -----------------
@@ -387,40 +385,47 @@ variable PROG-U
    path STR:DATA ROOT-BUF path STR:LEN BYTE-COPY path STR:LEN ROOT-U !
    ROOT-BUF ROOT-U @ >str FS:CLEANUP-TREE+ ;
 
-\ Ends as tools/check.f does: a rejection's status is the child's exit code.
-: CHECK-RUN ( -- )
-   PATH$ LSP-CHECK:FILE
-   LSP-CHECK:RUN ;
-
-: CHECK-CHILD ( -- )
-   LSP-CHECK:RESET
-   s" json-errors" LSP-CHECK:OPT
-   CHECK-RUN ;
-
-: PROSE-CHILD ( -- )
-   LSP-CHECK:RESET
-   CHECK-RUN ;
-
-\ Checks the file CHECK-IN wrote as source under a label that starts with `-`.
-: DASH-LABEL-CHILD ( -- )
-   LSP-CHECK:RESET
-   PATH$ PROG PROG-CAP FS:READ-ALL PROG-U !
-   PROG$ s" -lin-bad.f" LSP-CHECK:SOURCE
-   LSP-CHECK:RUN ;
-
-\ Checks PROG$ written as NAME, in the forked CHILD word; SUBJECT:ERR$ holds
-\ its stderr.
-: CHECK-IN ( str str -- )
-   {: name:str child:str :}
+\ Writes PROG$ as NAME, the file PATH$ names.
+: STAGE ( str -- )
+   {: name:str :}
    ROOT-BUF ROOT-U @ >str name PATH-BUF FS:JOIN-PATH PATH-U !
    PATH$ PROG$ FS:WRITE-ALL
-   0 PROG-U !
-   child TIME:FOREVER SUBJECT:RUN
+   0 PROG-U ! ;
+
+\ The check programs end as tools/check.f does: a rejection's status is the
+\ child's exit code.
+: CORE+ ( -- )
+   SB-RESET
+   S\" require tools/check-core.f\nLSP-CHECK:RESET\n" SB-APPEND ;
+
+: PATH+ ( -- )
+   S\" s\" " SB-APPEND  PATH$ SB-APPEND  S\" \" " SB-APPEND ;
+
+: FILE$ ( -- str )
+   PATH+ S\" LSP-CHECK:FILE\nLSP-CHECK:RUN\n" SB-APPEND
+   SB$ ;
+
+\ Runs the check program; SUBJECT:ERR$ holds its stderr.
+: CHECK-RUN ( str -- )
+   TIME:FOREVER SUBJECT:RUN
    PROCESS:ENDING>RC RC>N {: out:str err:str rc:n :}
    rc RC ! ;
 
-: CHECK ( str -- )  s" CHECK-CHILD" CHECK-IN ;
-: CHECK-PROSE ( str -- )  s" PROSE-CHILD" CHECK-IN ;
+: CHECK ( str -- )
+   STAGE CORE+
+   S\" s\" json-errors\" LSP-CHECK:OPT\n" SB-APPEND
+   FILE$ CHECK-RUN ;
+
+: CHECK-PROSE ( str -- )
+   STAGE CORE+ FILE$ CHECK-RUN ;
+
+\ Checks the file's bytes as source under a label that starts with `-`.
+: CHECK-DASH-LABEL ( str -- )
+   STAGE CORE+
+   S\" create LIN-SRC 8192 allot\n" SB-APPEND
+   PATH+ S\" LIN-SRC 8192 FS:READ-ALL LIN-SRC swap >str\n" SB-APPEND
+   S\" s\" -lin-bad.f\" LSP-CHECK:SOURCE\nLSP-CHECK:RUN\n" SB-APPEND
+   SB$ CHECK-RUN ;
 
 : OK-FIXTURE ( -- )
    0 PROG-U !
@@ -608,6 +613,8 @@ SLOTS TYPED-BUFFER KEPT-NS n
    i KEPT$ FS:FILE-META {: size:n ms:n mns:n cs:n cns:n :}
    size i KEPT-SIZE @ =  cs i KEPT-S @ =  and  cns i KEPT-NS @ =  and TTRUE ;
 
+public
+
 : MAIN ( -- )
    FS:CLEANUP-RESET
    ROOT
@@ -627,7 +634,7 @@ SLOTS TYPED-BUFFER KEPT-NS n
    SUBJECT:ERR$ s" lin-bad.f:4:" STR:CONTAINS? TTRUE
    SUBJECT:ERR$ S\" \"code\":" STR:CONTAINS? TFALSE
    s" and takes a label that starts with -" T-LABEL
-   BAD-FIXTURE s" lin-bad.f" s" DASH-LABEL-CHILD" CHECK-IN
+   BAD-FIXTURE s" lin-bad.f" CHECK-DASH-LABEL
    RC @ 70 T=
    SUBJECT:ERR$ s" error[E-LINEAR-SCOPE]: in `linear: MINT`" STR:CONTAINS? TTRUE
    SUBJECT:ERR$ s" -lin-bad.f:4:" STR:CONTAINS? TTRUE
@@ -696,7 +703,8 @@ SLOTS TYPED-BUFFER KEPT-NS n
    ERR$ s" error[E-LINEAR-COPY]" STR:CONTAINS? TTRUE
    FS:CLEANUP-RUN ;
 
-MAIN
 ;package
+
+LIN-FILES:MAIN
 
 T-REPORT

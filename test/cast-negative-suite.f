@@ -489,10 +489,10 @@ public
 : HAS ( str -- ) {: s :}   SUBJECT:ERR$ s STR:CONTAINS? TTRUE ;
 ;package
 
-\ A cast's bare call on an empty stack is rejected at its place before it reads
-\ the cell below the base.
+\ A cast's bare call on an empty stack is rejected before it reads the cell
+\ below the base.
 s\" NEWTYPE cnmrole\ncast: >CNMROLE ( n -- cnmrole )  >CNMROLE" CN-CHILD:RUN 70 T=
-s" error[E-INPUT-UNDERFLOW]" CN-CHILD:HAS  SUBJECT:ERR$ s" cast-negative-suite.f" 65 s\" s\\\" NEWTYPE cnmrole\\ncast: >CNMROLE ( n -- cnmrole )  >CNMROLE\" CN-CHILD:RUN" T-PLACED
+s" error[E-INPUT-UNDERFLOW]" CN-CHILD:HAS
 s" >CNMROLE" CN-CHILD:HAS
 
 \ The trailing `;` of the retired spelling ends no definition.
