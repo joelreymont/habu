@@ -6,7 +6,6 @@ require src/lib/test/assert.f
 require src/lib/test/eval.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
-require src/lib/fmt.f
 require src/compiler/workspace.f
 require src/lib/process.f
 require src/lib/time.f
@@ -54,18 +53,9 @@ public
 \ typed pointers past it.
 create CWK-FOOB 1 allot
 
-\ The text `value CWORK-VARIABLE <name><i> n`.
-: CWK-SRC$ ( n str n -- str ) {: value:n ns:str i:n :}
-   SB-RESET  value FMT:SB-INT  s"  CWORK-VARIABLE " SB-APPEND
-   ns SB-APPEND  i FMT:SB-INT  s"  n" SB-APPEND  SB$ ;
-
-\ Declares CWK-Di with a default for more i than the default table holds.
-: CWK-FILL ( -- )
-   $101 0 ?do 1 s" CWK-D" i CWK-SRC$ TEST-EVAL:RC drop loop ;
-
 \ A full default table ends the process, so CWK-FILL runs in a child.
 : CWK-FULL ( -- )
-   s" CWKT:CWK-FILL" {: src:str :}
+   s\" require test/compiler/workspace-fill.f\nCWKT:CWK-FILL" {: src:str :}
    src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc 90 T-ENDING-EXITED=
    err

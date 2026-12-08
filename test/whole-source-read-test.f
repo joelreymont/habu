@@ -3,7 +3,7 @@
 \ itself call) rejects a file that yields more bytes than a short size sample,
 \ as when the file grew after its size was taken, and reads the file to its end
 \ short of a long one, as when it shrank. The language server counts a file it
-\ cannot read as empty (test/whole-source-read-child.f, run in a fork child).
+\ cannot read as empty (test/whole-source-read-child.f, run in a child).
 
 require src/lib/string.f
 require src/lib/test/assert.f
@@ -12,7 +12,6 @@ require src/lib/fs-mutate.f
 require src/lib/process.f
 require src/lib/source.f
 require src/lib/test/subject.f
-require test/whole-source-read-child.f
 require src/lib/time.f
 
 package WHOLE-SOURCE-READ-TEST
@@ -60,12 +59,15 @@ DYNAMIC-BUFFER READ-BUF u8
    SUBJECT$ 1 [: READ-ROOM ;] SOURCE:READ-WHOLE-SAMPLED drop ;
 
 
+: CHILD$ ( -- str )
+   SB-RESET s\" require test/whole-source-read-child.f\ns\" " SB-APPEND
+   SUBJECT$ SB-APPEND s\" \" s\" " SB-APPEND MISSING$ SB-APPEND
+   s\" \" WHOLE-SOURCE-READ-CHILD:MAIN" SB-APPEND SB$ ;
+
 \ The server publishes a packet about a file that does not exist, its first
 \ read of it: the file is named on standard error and its text counts as empty.
 : LSP-MISSING-CASE ( -- )
-   SUBJECT$ MISSING$ WHOLE-SOURCE-READ-CHILD:CASE!
-   s" WHOLE-SOURCE-READ-CHILD:MAIN"
-   TIME:FOREVER SUBJECT:RUN
+   CHILD$ TIME:FOREVER SUBJECT:RUN
    PROCESS:ENDING>RC RC>N
    {: out:str err:str rc:n :}
    s" the language server counts a file it cannot read as empty" T-LABEL

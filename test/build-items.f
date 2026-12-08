@@ -40,6 +40,7 @@ require src/lib/test/eval.f
 require src/lib/c2-memory.f
 require src/lib/adt/nullable.f
 require src/lib/test/subject.f
+require test/build-items-definers.f
 require test/decl-diag-capture.f
 require src/lib/memory.f
 require src/lib/string-option.f
@@ -74,7 +75,6 @@ ENUM bfam ba bb ;ENUM
 
 : BI-SEVEN ( -- n ) 7 ;
 
-: KW ( str -- ) EFFECT:KEYWORD ;
 : OPND ( str -- ) EFFECT:OPERAND ;
 : BFAM ( -- EFFECT:type ) s" bitem:bfam" EFFECT:NAMED ;
 : BFAM-ITEM ( -- ) s" bfam" BFAM EFFECT:TYPE-ITEM ;
@@ -166,8 +166,6 @@ BI-BAD-CALL 4 T=
    s" ;match" KW
    postpone ; ;
 
-: GROUP ( -- n ) s" {:" KW  EFFECT:N EFFECT:LOCAL  s" :}" KW ;
-
 \ : NAME ( n n -- n ) {: a:n :} {: b:n :} a b - ;
 : MAKE-GROUPS ( str -- )
    EFFECT:EMPTY EFFECT:N EFFECT:IN EFFECT:N EFFECT:IN EFFECT:N EFFECT:OUT
@@ -195,18 +193,11 @@ s" BI-GROUPS" MAKE-GROUPS
 10 3 BI-GROUPS -7 T=
 10 3 BI-GROUPS 10 3 BI-GROUPS-TEXT T=
 
-\ : NAME ( -- ) l0 ; with the local outside a group.
-: MAKE-STRAY ( str -- )
-   EFFECT:EMPTY define-word  EFFECT:N EFFECT:LOCAL drop  postpone ; ;
 : BAD-STRAY ( -- n ) [: s" BI-BAD-STRAY" MAKE-STRAY ;] catch ;
 BAD-STRAY 70 T=
 s" : BI-BAD-STRAY ( -- n ) 5 ;" evaluate-closed
 BI-BAD-STRAY 5 T=
 
-\ : NAME ( -- n ) l9 ; with no local declared; UNREAD-OPEN leaves the word
-\ open before its `;`.
-: UNREAD-OPEN ( str -- )
-   EFFECT:EMPTY EFFECT:N EFFECT:OUT define-word  9 EFFECT:LOCAL@ ;
 : MAKE-UNREAD ( str -- ) UNREAD-OPEN  postpone ; ;
 : BAD-UNREAD ( -- n ) [: s" BI-BAD-UNREAD" MAKE-UNREAD ;] catch ;
 BAD-UNREAD 70 T=
@@ -217,7 +208,6 @@ BI-BAD-UNREAD 6 T=
 \    drop drop drop {: x:nullable<a> :} x ;
 \ The local's type is the file's fourth parameter, which the effect numbers
 \ first: the local is the first input's type value.
-: NUL ( -- EFFECT:type ) s" nullable" EFFECT:NAMED ;
 : MAKE-KEEP ( str -- )
    NUL NUL NUL NUL {: b c d t :}
    EFFECT:EMPTY t EFFECT:IN b EFFECT:IN c EFFECT:IN d EFFECT:IN t EFFECT:OUT
@@ -253,43 +243,11 @@ BAD-WRONG 70 T=
 s" : BI-BAD-WRONG ( -- n ) 7 ;" evaluate-closed
 BI-BAD-WRONG 7 T=
 
-\ : NAME ( n bool -- n ) if {: a:n :} a then {: b:n :} a ; with b in the
-\ slot a's block left; ENDED-OPEN leaves the word open before its `;`.
-: ENDED-OPEN ( str -- )
-   EFFECT:EMPTY EFFECT:N EFFECT:IN s" bool" EFFECT:NAMED EFFECT:IN
-   EFFECT:N EFFECT:OUT define-word
-   s" if" KW  GROUP {: a:n :}  a EFFECT:LOCAL@  s" then" KW
-   GROUP drop  a EFFECT:LOCAL@ ;
-: MAKE-ENDED ( str -- ) ENDED-OPEN  postpone ; ;
 : BAD-ENDED ( -- n ) [: s" BI-BAD-ENDED" MAKE-ENDED ;] catch ;
 BAD-ENDED 70 T=
 s" : BI-BAD-ENDED ( -- n ) 8 ;" evaluate-closed
 BI-BAD-ENDED 8 T=
 
-\ : NAME ( n -- n ) {: a:n :} l-1 ; inside a's block.
-: MAKE-LNEG ( str -- )
-   EFFECT:EMPTY EFFECT:N EFFECT:IN EFFECT:N EFFECT:OUT define-word
-   GROUP drop  -1 EFFECT:LOCAL@
-   postpone ; ;
-
-\ : NAME ( nullable<a> ... -- ) {: x:nullable<z> :} drop ... ; with 23
-\ inputs, so the local's z is a 24th parameter.
-: MAKE-WIDE ( str -- )
-   EFFECT:EMPTY  23 0 ?do NUL EFFECT:IN loop  define-word
-   s" {:" KW  NUL EFFECT:LOCAL drop  s" :}" KW
-   22 0 ?do postpone drop loop
-   postpone ; ;
-
-\ TYPED-VARIABLE NAME [ nullable<a> ... -- ] with 24 parameters.
-: MAKE-VWIDE ( str -- )
-   EFFECT:EMPTY  24 0 ?do NUL EFFECT:IN loop  EFFECT:VARIABLE-OF ;
-
-\ : NAME ( -- ) [ EFFECT:N EFFECT:LOCAL drop ] ; as text, which no
-\ define-word effect numbers; LOCAL-READ-NOW reads local 0 the same way.
-public
-: LOCAL-NOW ( -- ) EFFECT:N EFFECT:LOCAL drop ; immediate
-: LOCAL-READ-NOW ( -- ) 0 EFFECT:LOCAL@ ; immediate
-private
 : BAD-TEXT ( -- n )
    [: s" : BI-BAD-TEXT ( -- ) LOCAL-NOW ;" evaluate-closed ;] catch ;
 BAD-TEXT 70 T=
@@ -556,19 +514,12 @@ s"  297 298 -- ]" DECL-DIAG:HAS? TTRUE  DECL-DIAG:OFF
 
 public
 : SUB2-GO ( -- ) s" BI-SUB2" SUB2-OPEN ;
-: ENDED-TEXT-GO ( -- ) s" BI-ENDED-TEXT" ENDED-OPEN ;
-: UNREAD-GO ( -- ) s" BI-UNREAD-TEXT" UNREAD-OPEN ;
-: WIDE-GO ( -- ) s" BI-WIDE" MAKE-WIDE ;
-: VWIDE-GO ( -- ) s" BI-VWIDE" MAKE-VWIDE ;
-: TEXT-GO ( -- ) s" : BI-TEXT ( -- ) BITEM:LOCAL-NOW ;" evaluate-closed ;
-: TEXT-REF-GO ( -- )
-   s" : BI-TEXT-REF ( -- ) BITEM:LOCAL-READ-NOW ;" evaluate-closed ;
-: ENDED-GO ( -- ) s" BI-ENDED" MAKE-ENDED ;
-: STRAY-GO ( -- ) s" BI-STRAY" MAKE-STRAY ;
-: LNEG-GO ( -- ) s" BI-LNEG" MAKE-LNEG ;
+: SRC$ ( str -- str )
+   SB-RESET s\" require test/build-items-definers.f\n" SB-APPEND SB-APPEND SB$ ;
+
 \ A read of local -1 names no bind: unbound, never an ended block.
 : LNEG-CHILD ( -- )
-   s" BITEM:LNEG-GO" 70 SUBJECT:REJECTED {: e:str exited:bool :}
+   s" BITEM:LNEG-GO" SRC$ 70 SUBJECT:REJECTED {: e:str exited:bool :}
    exited TTRUE
    e s" reads built local -1, which no `{:` group bound before it"
    STR:CONTAINS? TTRUE
@@ -605,7 +556,7 @@ public
 \ A read no group bound, in a body text finishes, names the local by its
 \ index, never by its listing token.
 : UNREAD-CHILD ( -- )
-   s" BITEM:UNREAD-GO 1 + ;" 70 SUBJECT:REJECTED {: e:str exited:bool :}
+   s" BITEM:UNREAD-GO 1 + ;" SRC$ 70 SUBJECT:REJECTED {: e:str exited:bool :}
    exited TTRUE
    e s" reads built local 9, which no `{:` group bound before it"
    STR:CONTAINS? TTRUE
@@ -630,23 +581,23 @@ JSON-FORM
 ;package
 
 \ A rejection's text goes to fd 2, which a child's capture reads.
-s" BITEM:WIDE-GO" 70
+s" BITEM:WIDE-GO" BITEM:SRC$ 70
 s" the effect `define-word` got for `BI-WIDE` has too many type parameters"
 SUBJECT:REJECTED? TTRUE
-s" BITEM:VWIDE-GO" 70
+s" BITEM:VWIDE-GO" BITEM:SRC$ 70
 s" the type `EFFECT:VARIABLE-OF` got for `BI-VWIDE` has too many type parameters"
 SUBJECT:REJECTED? TTRUE
-s" BITEM:TEXT-GO" 70
-s" EFFECT:LOCAL needs a definition define-word opened" SUBJECT:REJECTED? TTRUE
-s" BITEM:TEXT-REF-GO" 70
-s" EFFECT:LOCAL@ needs a definition define-word opened" SUBJECT:REJECTED? TTRUE
-s" BITEM:ENDED-GO" 70
+s" BITEM:TEXT-GO" BITEM:SRC$ 70
+s" error[E-UNMODELED-IMMEDIATE]: `BITEM:LOCAL-NOW`" SUBJECT:REJECTED? TTRUE
+s" BITEM:TEXT-REF-GO" BITEM:SRC$ 70
+s" error[E-UNMODELED-IMMEDIATE]: `BITEM:LOCAL-READ-NOW`" SUBJECT:REJECTED? TTRUE
+s" BITEM:ENDED-GO" BITEM:SRC$ 70
 s" reads built local 0, whose `{:` block has ended" SUBJECT:REJECTED? TTRUE
 \ A local outside a group is rejected as a stray local.
-s" BITEM:STRAY-GO" 70
+s" BITEM:STRAY-GO" BITEM:SRC$ 70
 s" is a built local outside a `{:` group" SUBJECT:REJECTED? TTRUE
 \ A read of a local whose block ended, in a body text finishes, is rejected.
-s" BITEM:ENDED-TEXT-GO 1 + ;" 70
+s" BITEM:ENDED-TEXT-GO 1 + ;" BITEM:SRC$ 70
 s" `n` reads built local 0, whose `{:` block has ended" SUBJECT:REJECTED? TTRUE
 BITEM:PLACED-CHILD
 BITEM:UNBOUND-CHILD

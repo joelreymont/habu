@@ -36,9 +36,7 @@ variable SDT-ROOT-U
 variable SDT-ENTRY-U
 
 : SDT-ROOT$ ( -- str )   SDT-ROOT SDT-ROOT-U @ >str ;
-public
 : SDT-ENTRY$ ( -- str )  SDT-ENTRY SDT-ENTRY-U @ >str ;
-private
 
 : SDT-COPY! ( str ^u8 ^n -- ) {: s:str dst:^ lenp:^ :}
    s STR:DATA dst s STR:LEN BYTE-COPY
@@ -375,6 +373,10 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
    S\" MUTUAL \\ the ( pair\nma STRUCTURE ma FIELD x n ;STRUCTURE ;MUTUAL\nrequire sd-raw.f\n"
    s" sd-raw.f" SDT-ONE-EVENT ;
 
+: SDT-INCLUDED$ ( -- str )
+   SB-RESET s\" s\" " SB-APPEND SDT-ENTRY$ SB-APPEND
+   s\" \" included" SB-APPEND SB$ ;
+
 \ A package word may replace a family opener. The file really loads dep.f;
 \ discovery must include it or reject at the ambiguous opener.
 : SDT-TEST-FAMILY-SHADOW ( -- )
@@ -382,17 +384,17 @@ create SDT-WIDE SDT-WIDE-N SDT-WIDE-LINE * allot
    s" family-shadow.f"
    S\" package DEMO : structure ( -- ) ; structure require dep.f ;package\n"
    SDT-WRITE-ENTRY
-   s" SD-TEST:SDT-ENTRY$ included"
-   TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
-   s" SD-TEST:SDT-ENTRY$ included" out err oc 0 T-ENDING-EXITED=
+   SDT-INCLUDED$ {: src:str :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src out err oc 0 T-ENDING-EXITED=
    out s" LOADED" T$=
    E-DISC-SHADOW 34 9 SDT-STOPS-AT
    s" family-qualified-shadow.f"
    S\" package DEMO : DEMO:structure ( -- ) ; structure require dep.f ;package\n"
    SDT-WRITE-ENTRY
-   s" SD-TEST:SDT-ENTRY$ included"
-   TIME:FOREVER SUBJECT:RUN {: qout:str qerr:str qoc :}
-   s" SD-TEST:SDT-ENTRY$ included" qout qerr qoc 0 T-ENDING-EXITED=
+   SDT-INCLUDED$ {: qsrc:str :}
+   qsrc TIME:FOREVER SUBJECT:RUN {: qout:str qerr:str qoc :}
+   qsrc qout qerr qoc 0 T-ENDING-EXITED=
    qout s" LOADED" T$=
    [: SDT-DISCOVER ;] E-DISC-SHADOW SDT-STOPS
    s" mutual-shadow.f"
