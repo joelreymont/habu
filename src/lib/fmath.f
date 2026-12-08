@@ -1826,6 +1826,14 @@ $BE3202F686000000 , $3FE68ED1E0990551 , $3FE6B25CF728C350 ,
    {: x:r :}
    128 begin x over TAN-AT 0= while drop 2 * repeat nip ;
 
+\ sin(y0 + y1 + n pi/2), y1 the tail of y0 and |y0 + y1| <= pi/4.
+: SIN-QUARTERS ( r r n -- r ) {: y0:r y1:r n:n :}
+   n 3 and {: q:n :}
+   q 0 = if y0 y1 KSIN exit then
+   q 1 = if y0 y1 KCOS exit then
+   q 2 = if y0 y1 KSIN fnegate exit then
+   y0 y1 KCOS fnegate ;
+
 public
 
 \ SIN and COS are within 1 ulp of correctly rounded; a NaN or infinite x
@@ -1833,22 +1841,47 @@ public
 : SIN ( r -- r ) {: x:r :}
    x ABS-BITS PIO4-BITS < if x KSIN-DIRECT exit then
    x ABS-BITS MEDIUM-BITS >= if x SIN-WIDE exit then
-   x PIO2-REDUCE {: y0:r y1:r n:n :}
-   n 3 and {: q:n :}
-   q 0 = if y0 y1 KSIN exit then
-   q 1 = if y0 y1 KCOS exit then
-   q 2 = if y0 y1 KSIN fnegate exit then
-   y0 y1 KCOS fnegate ;
+   x PIO2-REDUCE SIN-QUARTERS ;
 
 : COS ( r -- r ) {: x:r :}
    x ABS-BITS PIO4-BITS < if x 0.0 KCOS exit then
    x ABS-BITS MEDIUM-BITS >= if x COS-WIDE exit then
-   x PIO2-REDUCE {: y0:r y1:r n:n :}
-   n 3 and {: q:n :}
-   q 0 = if y0 y1 KCOS exit then
-   q 1 = if y0 y1 KSIN fnegate exit then
-   q 2 = if y0 y1 KCOS fnegate exit then
-   y0 y1 KSIN ;
+   x PIO2-REDUCE 1+ SIN-QUARTERS ;
+
+private
+
+$4340000000000000 constant TWO53-BITS   \ 2^53: every double from here up is even
+
+\ pi r as a double-double for |r| <= 1/4: pi's product with r split exactly by
+\ fma, pi's own tail times r added, then renormalized for KSIN and KCOS.
+: PI-TIMES ( r -- r r ) {: r:r :}
+   PI r f* {: h:r :}
+   h  PI r h fnegate fma  PI-LO r f* f+  FAST-TWO-SUM ;
+
+\ x = n/2 + r with n = 2x rounded to an integer and |r| <= 1/4, both exact
+\ for |x| < 2^53: r is a multiple of x's ulp.
+: QUARTER-TURNS ( r -- r n ) {: x:r :}
+   x 2.0 f* FROUND {: n:n :}
+   x  n s>f 0.5 f*  f-  n ;
+
+public
+
+\ SINPI is sin(pi x) and COSPI cos(pi x), within 1 ulp of correctly rounded
+\ as SIN and COS are, and exact wherever the value is 0 or +-1, x a multiple of
+\ 1/2. Signs as IEEE 754-2019 9.2.1: sinPi(+n) = +0, sinPi(-n) = -0 and
+\ cosPi(n + 1/2) = +0 for an integer n. A NaN or infinite x answers NaN.
+: SINPI ( r -- r ) {: x:r :}
+   x ABS-BITS TWO53-BITS >= if x 0.0 f* exit then
+   x QUARTER-TURNS {: r:r n:n :}
+   r f0= n 1 and 0= and if x 0.0 f* exit then
+   r PI-TIMES n SIN-QUARTERS ;
+
+: COSPI ( r -- r ) {: x:r :}
+   x FINITE? 0= if x INVALID exit then
+   x ABS-BITS TWO53-BITS >= if 1.0 exit then
+   x QUARTER-TURNS {: r:r n:n :}
+   r f0= n 1 and 0<> and if 0.0 exit then
+   r PI-TIMES n 1+ SIN-QUARTERS ;
 
 \ The tangent of x radians, correctly rounded; tan(+-0) = +-0. A NaN or an
 \ infinity answers NaN.
