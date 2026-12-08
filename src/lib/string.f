@@ -36,10 +36,10 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
 : FALSE ( -- bool )
    TRUE 0= ;
 
-: ASCII-LOWER ( n -- n )
+: ASCII-LOWER ( u8 -- u8 )
    dup BEFORE-A > over AFTER-Z < and if SPACE + then ;
 
-: ASCII-UPPER ( n -- n )
+: ASCII-UPPER ( u8 -- u8 )
    dup BEFORE-LOWER-A > over AFTER-LOWER-Z < and if SPACE - then ;
 
 : =CI ( str str -- bool ) {: s:str t:str :}
