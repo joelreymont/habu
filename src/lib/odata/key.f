@@ -261,10 +261,13 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
 
 : MEMBER-OF? ( ^enum-type str -- bool )
    {: e:^ s:str :}
-   e ENUM-TYPE-MEMBERS @ begin dup NULL-PTR <> while
-      dup ENUM-MEMBER-NAME @ s STR:= if drop true exit then
-      ENUM-MEMBER-NEXT @
-   repeat drop false ;
+   e ENUM-TYPE-MEMBERS @ begin dup MATCH nullable
+      none OF false ENDOF
+      some OF
+         dup ENUM-MEMBER-NAME @ s STR:= if drop false
+         else nip ENUM-MEMBER-NEXT @ true then
+      ENDOF
+   ;MATCH while repeat NULLABLE:SOME? ;
 
 \ Member names, each before a comma or the end.
 : FLAGS ( ^enum-type str -- )
@@ -349,9 +352,12 @@ CAST: >PREDICATE ( ^u8 -- ^predicate )
    else
       s" a member name of that type"
    then REASON:APPEND
-   e ENUM-TYPE-MEMBERS @ {: m:^ :}
-   m NULL-PTR = if exit then
-   s" , such as " REASON:APPEND m ENUM-MEMBER-NAME @ false REASON:QUOTE ;
+   e ENUM-TYPE-MEMBERS @ MATCH nullable
+      none OF ENDOF
+      some OF
+         s" , such as " REASON:APPEND ENUM-MEMBER-NAME @ false REASON:QUOTE
+      ENDOF
+   ;MATCH ;
 
 : UTC-FORM ( -- )
    s" an ISO 8601 UTC timestamp `yyyy-mm-ddThh:mm:ss[.fff]Z`, such as `2026-12-01T00:00:00Z`"

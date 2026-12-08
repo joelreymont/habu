@@ -256,10 +256,11 @@ ENUM slot root plain element dropped timed complex nav results record
 ;ENUM
 
 \ A wrong frame rejects its container as its `fault`; `done` is set at a
-\ results object's `results` member.
+\ results object's `results` member. An entity, entities, results or expanded
+\ frame has its `type`; an object, array, skip or wrong frame has none.
 STRUCTURE frame DERIVE addr
    FIELD nest nest
-   FIELD type ^entity-type
+   FIELD type nullable<entity-type>
    FIELD slot slot
    FIELD fault slot
    FIELD property ^property
@@ -311,8 +312,8 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 : DROP-FRAMES ( ^copy -- ) COPY-MAPPING @ MEM:FREE-SPAN ;
 
 \ A frame read after a PUSH is read afresh: a PUSH may move the frames.
-: PUSH ( ^copy nest ^entity-type slot -- )
-   {: c:^ kind:nest t:^ s:slot :}
+: PUSH ( ^copy nest nullable<entity-type> slot -- )
+   {: c:^ kind:nest t s:slot :}
    c COPY-DEPTH @ c COPY-ROOM @ = if c GROW then
    1 c COPY-DEPTH +!
    c TOP {: f:^ :}
@@ -329,21 +330,21 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 
 : OPEN-RECORD ( ^JSON:writer ^copy ^entity-type -- ^JSON:writer )
    {: c:^ t:^ :}
-   JSON:WRITE-OBJECT-START c NEST-ENTITY t SLOT-DROPPED PUSH ;
+   JSON:WRITE-OBJECT-START c NEST-ENTITY t NULLABLE:SOME SLOT-DROPPED PUSH ;
 
 : OPEN-RECORDS ( ^JSON:writer ^copy ^entity-type -- ^JSON:writer )
    {: c:^ t:^ :}
-   JSON:WRITE-ARRAY-START c NEST-ENTITIES t SLOT-RECORD PUSH ;
+   JSON:WRITE-ARRAY-START c NEST-ENTITIES t NULLABLE:SOME SLOT-RECORD PUSH ;
 
 : OPEN-OBJECT ( ^JSON:writer ^copy -- ^JSON:writer )
    {: c:^ :}
-   JSON:WRITE-OBJECT-START c NEST-OBJECT NULL-PTR SLOT-DROPPED PUSH ;
+   JSON:WRITE-OBJECT-START c NEST-OBJECT NULLABLE:NONE SLOT-DROPPED PUSH ;
 
 : OPEN-ARRAY ( ^JSON:writer ^copy -- ^JSON:writer )
    {: c:^ :}
-   JSON:WRITE-ARRAY-START c NEST-ARRAY NULL-PTR SLOT-ELEMENT PUSH ;
+   JSON:WRITE-ARRAY-START c NEST-ARRAY NULLABLE:NONE SLOT-ELEMENT PUSH ;
 
-: PUSH-SKIP ( ^copy -- ) NEST-SKIP NULL-PTR SLOT-DROPPED PUSH ;
+: PUSH-SKIP ( ^copy -- ) NEST-SKIP NULLABLE:NONE SLOT-DROPPED PUSH ;
 
 \ Reads the container past, to reject it as FAULT at its close; the
 \ innermost frame holds its member.
@@ -358,7 +359,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 
 : PUSH-EXPANDED ( ^copy ^navigation -- )
    {: c:^ n:^ :}
-   c NEST-EXPANDED n NAVIGATION-TARGET-TYPE @ SLOT-DROPPED PUSH
+   c NEST-EXPANDED n NAVIGATION-TARGET-TYPE @ NULLABLE:SOME SLOT-DROPPED PUSH
    n c TOP FRAME-NAVIGATION ! ;
 
 \ V2's `__metadata` and every V4 member whose name holds `@`.
@@ -371,7 +372,6 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 \ A declared V2 Edm.DateTime or Edm.DateTimeOffset.
 : DATED? ( ^entity-type ^property -- bool )
    {: t:^ p:^ :}
-   p NULL-PTR = if false exit then
    t TYPE-V2? 0= if false exit then
    p PROPERTY-TYPE @ {: ty:str :}
    ty s" Edm.DateTime" STR:= ty s" Edm.DateTimeOffset" STR:= or ;
@@ -382,13 +382,9 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 : TIMED? ( ^entity-type ^property -- bool )
    {: t:^ p:^ :}
    t p DATED? if true exit then
-   p NULL-PTR = if false exit then
    t TYPE-V2? if p TIME? else false then ;
 
-: COMPLEX? ( ^property -- bool )
-   {: p:^ :}
-   p NULL-PTR = if false exit then
-   p PROPERTY-COMPLEX-TYPE @ NULL-PTR <> ;
+: COMPLEX? ( ^property -- bool ) PROPERTY-COMPLEX-TYPE @ NULLABLE:SOME? ;
 
 86400000 constant MS-DAY
 -1 12 30 DATE:YMD>DAYS MS-DAY * constant MS-FIRST   \ Julian 0000-01-01
@@ -752,21 +748,35 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    n TO-MANY? 0= if c SLOT-NAV PUSH-WRONG exit then
    n NAV-KEY c n NAVIGATION-TARGET-TYPE @ OPEN-RECORDS ;
 
+\ The complex type of a complex slot's property, which COMPLEX? held.
+: COMPLEX-TYPE ( ^property -- ^entity-type )
+   PROPERTY-COMPLEX-TYPE @ MATCH nullable
+      none OF s" response.f: a complex slot's property has no complex type" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 : COMPLEX-OBJECT ( ^JSON:writer ^copy -- ^JSON:writer )
    {: c:^ :}
    c TOP FRAME-PROPERTY @ {: p:^ :}
-   p PROPERTY-COMPLEX-TYPE @ {: t:^ :}
+   p COMPLEX-TYPE {: t:^ :}
    p PROPERTY-MANY @ 0= if c t OPEN-RECORD exit then
-   t TYPE-V2? if c NEST-RESULTS t SLOT-DROPPED PUSH exit then
+   t TYPE-V2? if c NEST-RESULTS t NULLABLE:SOME SLOT-DROPPED PUSH exit then
    c SLOT-COMPLEX PUSH-WRONG ;
 
 : COMPLEX-ARRAY ( ^JSON:writer ^copy -- ^JSON:writer )
    {: c:^ :}
    c TOP FRAME-PROPERTY @ {: p:^ :}
    p PROPERTY-MANY @ 0= if c SLOT-COMPLEX PUSH-WRONG exit then
-   c p PROPERTY-COMPLEX-TYPE @ OPEN-RECORDS ;
+   c p COMPLEX-TYPE OPEN-RECORDS ;
 
-: TOP-TYPE ( ^copy -- ^entity-type ) TOP FRAME-TYPE @ ;
+\ The type of an entity, entities, results or expanded frame.
+: RECORD-TYPE ( ^frame -- ^entity-type )
+   FRAME-TYPE @ MATCH nullable
+      none OF s" response.f: a record's frame has no type" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: TOP-TYPE ( ^copy -- ^entity-type ) TOP RECORD-TYPE ;
 
 \ An object opened as the innermost frame's slot.
 : OBJECT-OPENED ( ^JSON:writer ^copy -- ^JSON:writer )
@@ -808,20 +818,34 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    {: f:^ s:slot :}
    f FRAME-PROPERTY @ PROPERTY-NAME @ f s KEYED ;
 
+\ A member NAME of a record of the frame's type, a navigation or else copied
+\ as it is; the frame holds the navigation.
+: NAVIGATION-MEMBER ( ^JSON:writer str ^frame -- ^JSON:writer )
+   {: name:str f:^ :}
+   f RECORD-TYPE name FIND-NAVIGATION MATCH nullable
+      none OF name f SLOT-PLAIN KEYED ENDOF
+      some OF f FRAME-NAVIGATION !  SLOT-NAV f FRAME-SLOT ! ENDOF
+   ;MATCH ;
+
+\ A member NAME of a record of the frame's type, its property P held by the
+\ frame.
+: PROPERTY-MEMBER ( ^JSON:writer str ^property ^frame -- ^JSON:writer )
+   {: name:str p:^ f:^ :}
+   p f FRAME-PROPERTY !
+   f RECORD-TYPE p TIMED? if f SLOT-TIMED PROPERTY-KEYED exit then
+   p COMPLEX? if f SLOT-COMPLEX PROPERTY-KEYED exit then
+   name f NAVIGATION-MEMBER ;
+
 \ A member of a record of the frame's type, by its decoded name.
 : MEMBER ( ^JSON:writer str ^frame -- ^JSON:writer )
    {: name:str f:^ :}
-   f FRAME-TYPE @ {: t:^ :}
+   f RECORD-TYPE {: t:^ :}
    SLOT-DROPPED f FRAME-SLOT !
    t name DROPPED? if exit then
-   t name FIND-PROPERTY {: p:^ :}
-   p f FRAME-PROPERTY !
-   t p TIMED? if f SLOT-TIMED PROPERTY-KEYED exit then
-   p COMPLEX? if f SLOT-COMPLEX PROPERTY-KEYED exit then
-   t name FIND-NAVIGATION {: n:^ :}
-   n f FRAME-NAVIGATION !
-   n NULL-PTR <> if SLOT-NAV f FRAME-SLOT ! exit then
-   name f SLOT-PLAIN KEYED ;
+   t name FIND-PROPERTY MATCH nullable
+      none OF name f NAVIGATION-MEMBER ENDOF
+      some OF name swap f PROPERTY-MEMBER ENDOF
+   ;MATCH ;
 
 \ A member of a copied object, copied as it is.
 : OBJECT-MEMBER ( ^JSON:writer str ^frame -- ^JSON:writer ) SLOT-PLAIN KEYED ;

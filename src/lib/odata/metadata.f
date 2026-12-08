@@ -67,12 +67,12 @@ STRUCTURE annotation DERIVE addr
    FIELD name str
    FIELD text str
    FIELD offset n
-   FIELD next ^annotation
+   FIELD next nullable<annotation>
 ;STRUCTURE
 
 STRUCTURE path DERIVE addr
    FIELD text str
-   FIELD next ^path
+   FIELD next nullable<path>
 ;STRUCTURE
 
 \ The capability a V4 Capabilities restriction term restricts: $filter's,
@@ -88,16 +88,16 @@ STRUCTURE restriction DERIVE addr
    FIELD capability capability
    FIELD namespace str
    FIELD allowed bool
-   FIELD paths ^path
+   FIELD paths nullable<path>
    FIELD required bool
-   FIELD required-paths ^path
+   FIELD required-paths nullable<path>
    FIELD allowed-at n
    FIELD paths-at n
    FIELD required-at n
    FIELD required-paths-at n
    FIELD twice-at n     \ the first PropertyValue giving a member again
    FIELD twice member   \ the member it gives
-   FIELD next ^restriction
+   FIELD next nullable<restriction>
 ;STRUCTURE
 
 \ A V2 Association End: many when its Multiplicity is `*`.
@@ -106,15 +106,15 @@ STRUCTURE association-end DERIVE addr
    FIELD type str
    FIELD many bool
    FIELD offset n
-   FIELD next ^association-end
+   FIELD next nullable<association-end>
 ;STRUCTURE
 
 STRUCTURE association DERIVE addr
    FIELD name str
    FIELD namespace str
-   FIELD ends ^association-end
+   FIELD ends nullable<association-end>
    FIELD offset n
-   FIELD next ^association
+   FIELD next nullable<association>
 ;STRUCTURE
 
 \ A key property's type: an Edm type V2, V4 or both write in a key, a V4
@@ -127,7 +127,7 @@ ENUM key-kind DERIVE eq
 
 STRUCTURE enum-member DERIVE addr
    FIELD name str
-   FIELD next ^enum-member
+   FIELD next nullable<enum-member>
 ;STRUCTURE
 
 \ A V4 EnumType; a value of a `flags` one names one or more members.
@@ -135,7 +135,7 @@ STRUCTURE enum-type DERIVE addr
    FIELD name str
    FIELD namespace str
    FIELD flags bool
-   FIELD members ^enum-member
+   FIELD members nullable<enum-member>
 ;STRUCTURE
 
 \ A V4 TypeDefinition's UnderlyingType.
@@ -149,31 +149,31 @@ STRUCTURE type-definition DERIVE addr
 \ An entity type's `rank-end` is 0 until the walk of the base types leaves it.
 \ `types` heads the ENTITY-TYPE-NEXT chain of every type.
 \ A property's `complex-type` is the complex type its Type names, or names in
-\ `Collection(...)` with `many` set; null for any other.
+\ `Collection(...)` with `many` set; none for any other.
 public
 MUTUAL metadata entity-set entity-type property navigation key-ref
 STRUCTURE metadata OPAQUE DERIVE addr
    FIELD version version
-   FIELD sets ^entity-set
+   FIELD sets nullable<entity-set>
    FIELD names ^n
    FIELD targets ^n
-   FIELD types ^entity-type
+   FIELD types nullable<entity-type>
 ;STRUCTURE
 \ A set's `restrictions` are the restriction terms read for it, `filter`,
-\ `sort` and `read` each term's restrictions combined, null for none.
+\ `sort` and `read` each term's restrictions combined, none without one.
 STRUCTURE entity-set OPAQUE DERIVE addr
    FIELD name str
    FIELD type-name str
    FIELD type ^entity-type
-   FIELD annotations ^annotation
-   FIELD restrictions ^restriction
-   FIELD filter ^restriction
-   FIELD sort ^restriction
-   FIELD read ^restriction
+   FIELD annotations nullable<annotation>
+   FIELD restrictions nullable<restriction>
+   FIELD filter nullable<restriction>
+   FIELD sort nullable<restriction>
+   FIELD read nullable<restriction>
    FIELD body-start n
    FIELD body-end n
    FIELD offset n
-   FIELD next ^entity-set
+   FIELD next nullable<entity-set>
 ;STRUCTURE
 STRUCTURE entity-type OPAQUE DERIVE addr
    FIELD name str
@@ -181,35 +181,35 @@ STRUCTURE entity-type OPAQUE DERIVE addr
    FIELD complex bool
    FIELD version version
    FIELD base-name str
-   FIELD base ^entity-type
-   FIELD derived ^entity-type
-   FIELD sibling ^entity-type
+   FIELD base nullable<entity-type>
+   FIELD derived nullable<entity-type>
+   FIELD sibling nullable<entity-type>
    FIELD rank n
    FIELD rank-end n
    FIELD depth n
    FIELD key-holder ^entity-type
-   FIELD property-base ^entity-type
-   FIELD navigation-base ^entity-type
+   FIELD property-base nullable<entity-type>
+   FIELD navigation-base nullable<entity-type>
    FIELD model ^metadata
-   FIELD properties ^property
-   FIELD navigations ^navigation
-   FIELD key ^key-ref
-   FIELD annotations ^annotation
+   FIELD properties nullable<property>
+   FIELD navigations nullable<navigation>
+   FIELD key nullable<key-ref>
+   FIELD annotations nullable<annotation>
    FIELD body-start n
    FIELD body-end n
    FIELD offset n
-   FIELD next ^entity-type
+   FIELD next nullable<entity-type>
 ;STRUCTURE
 STRUCTURE property OPAQUE DERIVE addr
    FIELD name str
    FIELD type str
    FIELD nullable bool
-   FIELD complex-type ^entity-type
+   FIELD complex-type nullable<entity-type>
    FIELD many bool
    FIELD owner ^entity-type
-   FIELD annotations ^annotation
+   FIELD annotations nullable<annotation>
    FIELD offset n
-   FIELD next ^property
+   FIELD next nullable<property>
 ;STRUCTURE
 STRUCTURE navigation OPAQUE DERIVE addr
    FIELD name str
@@ -224,7 +224,7 @@ STRUCTURE navigation OPAQUE DERIVE addr
    FIELD many bool
    FIELD owner ^entity-type
    FIELD offset n
-   FIELD next ^navigation
+   FIELD next nullable<navigation>
 ;STRUCTURE
 STRUCTURE key-ref OPAQUE DERIVE addr
    FIELD name str
@@ -232,17 +232,17 @@ STRUCTURE key-ref OPAQUE DERIVE addr
    FIELD kind key-kind
    FIELD enum-type ^enum-type
    FIELD offset n
-   FIELD next ^key-ref
+   FIELD next nullable<key-ref>
 ;STRUCTURE
 ;MUTUAL
 
 private
 
 STRUCTURE named DERIVE addr
-   FIELD set ^entity-set
-   FIELD properties ^^property
+   FIELD set nullable<entity-set>
+   FIELD properties nullable<^property>
    FIELD property-count n
-   FIELD navigations ^^navigation
+   FIELD navigations nullable<^navigation>
    FIELD navigation-count n
 ;STRUCTURE
 
@@ -252,16 +252,16 @@ STRUCTURE set-end DERIVE addr
    FIELD end ^association-end
    FIELD set ^entity-set
    FIELD offset n
-   FIELD next ^set-end
+   FIELD next nullable<set-end>
 ;STRUCTURE
 
 STRUCTURE association-set DERIVE addr
    FIELD name str
    FIELD association-name str
    FIELD association ^association
-   FIELD ends ^set-end
+   FIELD ends nullable<set-end>
    FIELD offset n
-   FIELD next ^association-set
+   FIELD next nullable<association-set>
 ;STRUCTURE
 
 \ A singleton as read, until its type resolves.
@@ -269,24 +269,24 @@ STRUCTURE singleton DERIVE addr
    FIELD name str
    FIELD type-name str
    FIELD offset n
-   FIELD next ^singleton
+   FIELD next nullable<singleton>
 ;STRUCTURE
 
 STRUCTURE binding DERIVE addr
    FIELD set ^entity-set
    FIELD path str
    FIELD target-name str
-   FIELD target ^entity-set
+   FIELD target nullable<entity-set>
    FIELD offset n
-   FIELD next ^binding
+   FIELD next nullable<binding>
 ;STRUCTURE
 
 \ An `<Annotations Target>` block, attached at the end of the read.
 STRUCTURE block DERIVE addr
    FIELD target str
-   FIELD annotations ^annotation
-   FIELD restrictions ^restriction
-   FIELD next ^block
+   FIELD annotations nullable<annotation>
+   FIELD restrictions nullable<restriction>
+   FIELD next nullable<block>
 ;STRUCTURE
 
 \ The namespace an edmx:Include's or a Schema's Alias names.
@@ -339,18 +339,18 @@ STRUCTURE doc DERIVE addr
    FIELD home phase
    FIELD member member
    FIELD enum-type ^enum-type
-   FIELD set-last ^entity-set
-   FIELD property-last ^property
-   FIELD navigation-last ^navigation
-   FIELD types ^entity-type
+   FIELD set-last nullable<entity-set>
+   FIELD property-last nullable<property>
+   FIELD navigation-last nullable<navigation>
+   FIELD types nullable<entity-type>
    FIELD type-count n
    FIELD ranked ^^entity-type
-   FIELD associations ^association
-   FIELD association-sets ^association-set
-   FIELD singletons ^singleton
-   FIELD bindings ^binding
-   FIELD blocks ^block
-   FIELD key-ref-last ^key-ref
+   FIELD associations nullable<association>
+   FIELD association-sets nullable<association-set>
+   FIELD singletons nullable<singleton>
+   FIELD bindings nullable<binding>
+   FIELD blocks nullable<block>
+   FIELD key-ref-last nullable<key-ref>
    FIELD names ^ARENA:arena
    FIELD map ^n
    FIELD key ^u8
@@ -390,6 +390,134 @@ CAST: >SET-ENDS ( ^u8 -- ^^set-end )
 CAST: >TYPES ( ^u8 -- ^^entity-type )
 \ A record's address a map holds.
 CAST: >RECORD ( n -- ^t )
+
+\ Each WALK- word runs its action on each record of a list, from the first,
+\ reading a record's next after the action ran on it.
+: WALK-TYPES ( R nullable<entity-type> [ R ^entity-type -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x ENTITY-TYPE-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-PROPERTIES ( R nullable<property> [ R ^property -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x PROPERTY-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-NAVIGATIONS ( R nullable<navigation> [ R ^navigation -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x NAVIGATION-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-SETS ( R nullable<entity-set> [ R ^entity-set -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x ENTITY-SET-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-KEY-REFS ( R nullable<key-ref> [ R ^key-ref -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x KEY-REF-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-ANNOTATIONS ( R nullable<annotation> [ R ^annotation -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x ANNOTATION-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-RESTRICTIONS ( R nullable<restriction> [ R ^restriction -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x RESTRICTION-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-ASSOCIATIONS ( R nullable<association> [ R ^association -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x ASSOCIATION-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-ENDS ( R nullable<association-end> [ R ^association-end -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x ASSOCIATION-END-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-ASSOCIATION-SETS ( R nullable<association-set> [ R ^association-set -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x ASSOCIATION-SET-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-SET-ENDS ( R nullable<set-end> [ R ^set-end -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x SET-END-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-SINGLETONS ( R nullable<singleton> [ R ^singleton -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x SINGLETON-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-BINDINGS ( R nullable<binding> [ R ^binding -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x BINDING-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-BLOCKS ( R nullable<block> [ R ^block -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x BLOCK-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
 
 : EDMX2$ ( -- str ) s" http://schemas.microsoft.com/ado/2007/06/edmx" ;
 : EDMX4$ ( -- str ) s" http://docs.oasis-open.org/odata/ns/edmx" ;
@@ -604,7 +732,7 @@ CAST: >RECORD ( n -- ^t )
    v d DOC-KEY @ d DOC-KEY-LEN @ + CELL-VIEW !
    1 cells d DOC-KEY-LEN +! ;
 
-: KEY-AT+ ( ^doc ^t -- ) NULL-PTR - KEY-CELL+ ;
+: KEY-AT+ ( ^doc ^t -- ) PTR>N KEY-CELL+ ;
 
 : KEY-NEW ( ^doc kind -- )
    {: d:^ k:kind :}
@@ -646,14 +774,14 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d MAP-OF d KEY$ MAP:HAS? ;
 
-\ The record KEY names in the map, null for none.
-: MAP-RECORD ( ^n str -- ^t )
+\ The record KEY names in the map.
+: MAP-RECORD ( ^n str -- nullable<t> )
    MAP:GET MATCH option
-      none OF 0 >RECORD ENDOF
-      some OF >RECORD ENDOF
+      none OF NULLABLE:NONE ENDOF
+      some OF >RECORD NULLABLE:SOME ENDOF
    ;MATCH ;
 
-: FIND ( ^doc -- ^t ) dup MAP-OF swap KEY$ MAP-RECORD ;
+: FIND ( ^doc -- nullable<t> ) dup MAP-OF swap KEY$ MAP-RECORD ;
 
 \ Sets the key to V; a new key is copied into the names arena.
 : REMEMBER ( ^doc n -- )
@@ -664,15 +792,16 @@ CAST: >RECORD ( n -- ^t )
    d DOC-KEY @ copy len BYTE-COPY
    v d MAP-OF copy len >str MAP:SET ;
 
-: REMEMBER-AT ( ^doc ^t -- ) NULL-PTR - REMEMBER ;
+: REMEMBER-AT ( ^doc ^t -- ) PTR>N REMEMBER ;
 
 \ Names.
 : ALIAS ( ^doc str -- str )
    {: d:^ name:str :}
    d KIND-ALIAS-NAME name NAME-KEY
-   d FIND {: a:^alias :}
-   a NULL-PTR = if name exit then
-   a ALIAS-NAMESPACE @ ;
+   d FIND MATCH nullable
+      none OF name ENDOF
+      some OF ALIAS-NAMESPACE @ ENDOF
+   ;MATCH ;
 
 \ A qualified name, its qualifier an alias or a namespace, as a key of K.
 : REFERENCE-KEY ( ^doc kind str -- )
@@ -681,27 +810,27 @@ CAST: >RECORD ( n -- ^t )
    d q ALIAS {: ns:str :}
    d k ns tail QUALIFIED-KEY ;
 
-: FIND-TYPE ( ^doc str -- ^entity-type )
+: FIND-TYPE ( ^doc str -- nullable<entity-type> )
    {: d:^ name:str :}
    d KIND-TYPE-NAME name REFERENCE-KEY d FIND ;
 
-: FIND-ENUM ( ^doc str -- ^enum-type )
+: FIND-ENUM ( ^doc str -- nullable<enum-type> )
    {: d:^ name:str :}
    d KIND-ENUM-NAME name REFERENCE-KEY d FIND ;
 
-: FIND-DEFINITION ( ^doc str -- ^type-definition )
+: FIND-DEFINITION ( ^doc str -- nullable<type-definition> )
    {: d:^ name:str :}
    d KIND-DEFINITION-NAME name REFERENCE-KEY d FIND ;
 
-: FIND-ASSOCIATION ( ^doc str -- ^association )
+: FIND-ASSOCIATION ( ^doc str -- nullable<association> )
    {: d:^ name:str :}
    d KIND-ASSOCIATION-NAME name REFERENCE-KEY d FIND ;
 
-: FIND-END ( ^doc ^association str -- ^association-end )
+: FIND-END ( ^doc ^association str -- nullable<association-end> )
    {: d:^ a:^ role:str :}
    d KIND-END-ROLE a role OWNED-KEY d FIND ;
 
-: FIND-SET ( ^doc str -- ^entity-set )
+: FIND-SET ( ^doc str -- nullable<entity-set> )
    {: d:^ name:str :}
    d KIND-SET-NAME name NAME-KEY d FIND ;
 
@@ -716,14 +845,15 @@ CAST: >RECORD ( n -- ^t )
 \ The model's index of names.
 : NAMES-OF ( ^metadata -- ^n ) METADATA-NAMES @ ;
 
-\ The `named` of NAME, null for none.
-: INDEXED ( ^metadata str -- ^named ) swap NAMES-OF swap MAP-RECORD ;
+\ The `named` of NAME.
+: INDEXED ( ^metadata str -- nullable<named> ) swap NAMES-OF swap MAP-RECORD ;
 
-\ The set NAME, null for none.
-: INDEXED-SET ( ^metadata str -- ^entity-set )
-   INDEXED {: x:^named :}
-   x NULL-PTR = if NULL-PTR exit then
-   x NAMED-SET @ ;
+\ The set NAME.
+: INDEXED-SET ( ^metadata str -- nullable<entity-set> )
+   INDEXED MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF NAMED-SET @ ENDOF
+   ;MATCH ;
 
 \ The last index below COUNT whose owner's rank, as Q answers it, is at most
 \ RANK, -1 for none; the ranks rise with the index.
@@ -735,36 +865,57 @@ CAST: >RECORD ( n -- ^t )
       mid q execute rank <= if mid hi else lo mid then
    repeat drop ;
 
-\ T's or a base type's member NAME, null for none.
-: FIND-PROPERTY ( ^entity-type str -- ^property )
-   {: t:^ name:str :}
-   t ENTITY-TYPE-MODEL @ name INDEXED {: x:^named :}
-   x NULL-PTR = if NULL-PTR exit then
-   x NAMED-PROPERTIES @ {: ps:^ :}
-   t ENTITY-TYPE-RANK @ x NAMED-PROPERTY-COUNT @
+\ T's member in the array PS of COUNT members of one name.
+: PROPERTY-IN ( ^entity-type ^^property n -- nullable<property> )
+   {: t:^ ps:^ count:n :}
+   t ENTITY-TYPE-RANK @ count
    [: cells ps + @ PROPERTY-OWNER @ ENTITY-TYPE-RANK @ ;]
    AT-OR-BELOW {: i:n :}
-   i 0< if NULL-PTR exit then
+   i 0< if NULLABLE:NONE exit then
    ps i cells + @ {: p:^ :}
    t ENTITY-TYPE-RANK @ p PROPERTY-OWNER @ ENTITY-TYPE-RANK-END @ > if
-      NULL-PTR exit
+      NULLABLE:NONE exit
    then
-   p ;
+   p NULLABLE:SOME ;
 
-: FIND-NAVIGATION ( ^entity-type str -- ^navigation )
+\ T's or a base type's member NAME.
+: FIND-PROPERTY ( ^entity-type str -- nullable<property> )
    {: t:^ name:str :}
-   t ENTITY-TYPE-MODEL @ name INDEXED {: x:^named :}
-   x NULL-PTR = if NULL-PTR exit then
-   x NAMED-NAVIGATIONS @ {: ns:^ :}
-   t ENTITY-TYPE-RANK @ x NAMED-NAVIGATION-COUNT @
+   t ENTITY-TYPE-MODEL @ name INDEXED MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         {: x:^named :}
+         x NAMED-PROPERTIES @ MATCH nullable
+            none OF NULLABLE:NONE ENDOF
+            some OF t swap x NAMED-PROPERTY-COUNT @ PROPERTY-IN ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+: NAVIGATION-IN ( ^entity-type ^^navigation n -- nullable<navigation> )
+   {: t:^ ns:^ count:n :}
+   t ENTITY-TYPE-RANK @ count
    [: cells ns + @ NAVIGATION-OWNER @ ENTITY-TYPE-RANK @ ;]
    AT-OR-BELOW {: i:n :}
-   i 0< if NULL-PTR exit then
+   i 0< if NULLABLE:NONE exit then
    ns i cells + @ {: n:^ :}
    t ENTITY-TYPE-RANK @ n NAVIGATION-OWNER @ ENTITY-TYPE-RANK-END @ > if
-      NULL-PTR exit
+      NULLABLE:NONE exit
    then
-   n ;
+   n NULLABLE:SOME ;
+
+: FIND-NAVIGATION ( ^entity-type str -- nullable<navigation> )
+   {: t:^ name:str :}
+   t ENTITY-TYPE-MODEL @ name INDEXED MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         {: x:^named :}
+         x NAMED-NAVIGATIONS @ MATCH nullable
+            none OF NULLABLE:NONE ENDOF
+            some OF t swap x NAMED-NAVIGATION-COUNT @ NAVIGATION-IN ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
 
 \ Annotations: a V2 attribute outside the CSDL, XML and xmlns namespaces, or
 \ a V4 Annotation whose value is one constant or path attribute.
@@ -779,7 +930,7 @@ CAST: >RECORD ( n -- ^t )
    name STR:LEN 0 ?do name STR:DATA i + c@ [char] : = if true unloop exit then loop
    false ;
 
-: ADD-ANNOTATION ( ^doc ^^annotation str str str -- )
+: ADD-ANNOTATION ( ^doc ^nullable<annotation> str str str -- )
    {: d:^ list:^ ns:str nm:str tx:str :}
    d DOC-ARENA @ ANNOTATIONS-NEW {: a:^ :}
    ns a ANNOTATION-NAMESPACE !
@@ -787,17 +938,26 @@ CAST: >RECORD ( n -- ^t )
    tx a ANNOTATION-TEXT !
    d DOC-OFFSET @ a ANNOTATION-OFFSET !
    list @ a ANNOTATION-NEXT !
-   a list ! ;
+   a NULLABLE:SOME list ! ;
 
-: ANNOTATION ( ^annotation str str -- str bool )
-   {: a:^ ns:str name:str :}
-   a begin dup NULL-PTR <> while
-      dup ANNOTATION-NAME @ name STR:=
-      over ANNOTATION-NAMESPACE @ ns STR:= and if
-         ANNOTATION-TEXT @ true exit
-      then
-      ANNOTATION-NEXT @
-   repeat drop name STR:DATA 0 >str false ;
+\ The annotation of the term NS, NAME from A on.
+: ANNOTATION-OF ( nullable<annotation> str str -- nullable<annotation> )
+   {: ns:str name:str :}
+   begin dup MATCH nullable
+      none OF false ENDOF
+      some OF
+         dup ANNOTATION-NAME @ name STR:=
+         over ANNOTATION-NAMESPACE @ ns STR:= and if drop false
+         else nip ANNOTATION-NEXT @ true then
+      ENDOF
+   ;MATCH while repeat ;
+
+: ANNOTATION ( nullable<annotation> str str -- str bool )
+   {: ns:str name:str :}
+   ns name ANNOTATION-OF MATCH nullable
+      none OF name STR:DATA 0 >str false ENDOF
+      some OF ANNOTATION-TEXT @ true ENDOF
+   ;MATCH ;
 
 : FOREIGN? ( str -- bool )
    SPACE-OF {: sp:space :}
@@ -813,7 +973,7 @@ CAST: >RECORD ( n -- ^t )
    d SCRATCH$ FOREIGN? ;
 
 \ The current attribute, an annotation, onto LIST.
-: ADD-ATTR-ANNOTATION ( XML:reader ^doc ^^annotation -- XML:reader )
+: ADD-ATTR-ANNOTATION ( XML:reader ^doc ^nullable<annotation> -- XML:reader )
    {: d:^ list:^ :}
    d d SCRATCH$ KEEP {: ns:str :}
    XML:ATTR-LOCAL$ {: local:str :}
@@ -822,11 +982,11 @@ CAST: >RECORD ( n -- ^t )
    d list ns nm d v KEEP ADD-ANNOTATION ;
 
 \ The current attribute, when it is an annotation, onto LIST.
-: ATTR-ANNOTATION ( XML:reader ^doc ^^annotation -- XML:reader )
+: ATTR-ANNOTATION ( XML:reader ^doc ^nullable<annotation> -- XML:reader )
    {: d:^ list:^ :}
    d ANNOTATION-ATTR? if d list ADD-ATTR-ANNOTATION then ;
 
-: ATTR-ANNOTATIONS ( XML:reader ^doc ^^annotation -- XML:reader )
+: ATTR-ANNOTATIONS ( XML:reader ^doc ^nullable<annotation> -- XML:reader )
    {: d:^ list:^ :}
    d DOC-V2? 0= if exit then
    XML:ATTR-RESET
@@ -869,7 +1029,7 @@ CAST: >RECORD ( n -- ^t )
 
 \ A V4 Annotation onto LIST; one with a Qualifier or no value attribute is
 \ not kept.
-: ANNOTATION-START ( XML:reader ^doc ^^annotation -- XML:reader )
+: ANNOTATION-START ( XML:reader ^doc ^nullable<annotation> -- XML:reader )
    {: d:^ list:^ :}
    s" Qualifier" FIND-ATTR if d SKIP-START exit then
    d TERM-OF {: q:str tail:str :}
@@ -1013,7 +1173,7 @@ CAST: >RECORD ( n -- ^t )
 
 \ The repeat's annotation attribute has the text of the first's of its name,
 \ or joins LIST when the first has none.
-: REPEAT-ANNOTATION ( XML:reader ^doc str ^^annotation -- XML:reader )
+: REPEAT-ANNOTATION ( XML:reader ^doc str ^nullable<annotation> -- XML:reader )
    {: d:^ name:str list:^ :}
    d ANNOTATION-ATTR? 0= if exit then
    XML:ATTR-LOCAL$ {: local:str :}
@@ -1025,7 +1185,7 @@ CAST: >RECORD ( n -- ^t )
    d name attr now was s"  where an earlier declaration has "
    [: QUOTE ;] ATTR-DIFFERS ;
 
-: REPEAT-ANNOTATIONS ( XML:reader ^doc str ^^annotation -- XML:reader )
+: REPEAT-ANNOTATIONS ( XML:reader ^doc str ^nullable<annotation> -- XML:reader )
    {: d:^ name:str list:^ :}
    d DOC-V2? 0= if exit then
    XML:ATTR-RESET
@@ -1082,16 +1242,23 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ k:kind name:str :}
    d k d DOC-NAMESPACE @ name QUALIFIED-KEY ;
 
-\ This Schema's earlier EntityType NAME, or ComplexType when COMPLEX, else
-\ null; each Schema holds its own copy of its namespace.
-: FIRST-TYPE ( ^doc str bool -- ^entity-type )
+\ Whether T is this Schema's ComplexType when COMPLEX, else its EntityType;
+\ each Schema holds its own copy of its namespace.
+: SCHEMA-TYPE? ( ^doc ^entity-type bool -- bool )
+   {: d:^ t:^ complex:bool :}
+   t ENTITY-TYPE-COMPLEX @ complex xor if false exit then
+   t ENTITY-TYPE-NAMESPACE @ STR:DATA d DOC-NAMESPACE @ STR:DATA = ;
+
+\ This Schema's earlier EntityType NAME, or ComplexType when COMPLEX.
+: FIRST-TYPE ( ^doc str bool -- nullable<entity-type> )
    {: d:^ name:str complex:bool :}
-   d KIND-TYPE-NAME name DECLARED-KEY d FIND {: t:^entity-type :}
-   t NULL-PTR = if t exit then
-   t ENTITY-TYPE-COMPLEX @ complex xor if NULL-PTR exit then
-   t ENTITY-TYPE-NAMESPACE @ STR:DATA
-   d DOC-NAMESPACE @ STR:DATA <> if NULL-PTR exit then
-   t ;
+   d KIND-TYPE-NAME name DECLARED-KEY d FIND MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         {: t:^entity-type :}
+         d t complex SCHEMA-TYPE? if t NULLABLE:SOME else NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
 
 : TYPE-REPEAT ( XML:reader ^doc ^entity-type -- XML:reader )
    {: d:^ t:^ :}
@@ -1109,11 +1276,8 @@ CAST: >RECORD ( n -- ^t )
    d KIND-ENUM-NAME name DECLARED-KEY d HELD? or
    d KIND-DEFINITION-NAME name DECLARED-KEY d HELD? or ;
 
-: TYPE-START ( XML:reader ^doc bool -- XML:reader )
-   {: d:^ complex:bool :}
-   d s" Name" NEED {: name:str :}
-   d name complex FIRST-TYPE {: first:^entity-type :}
-   first NULL-PTR <> if d first TYPE-REPEAT exit then
+: NEW-TYPE ( XML:reader ^doc str bool -- XML:reader )
+   {: d:^ name:str complex:bool :}
    d name TYPE-TAKEN? if d name REPEATED then
    d DOC-ARENA @ TYPES-NEW {: t:^ :}
    name t ENTITY-TYPE-NAME !
@@ -1124,15 +1288,23 @@ CAST: >RECORD ( n -- ^t )
    d BODY-START t ENTITY-TYPE-BODY-START !
    d s" BaseType" OPTIONAL t ENTITY-TYPE-BASE-NAME !
    d t ENTITY-TYPE-ANNOTATIONS ATTR-ANNOTATIONS
-   d DOC-TYPES @ t ENTITY-TYPE-NEXT ! t d DOC-TYPES !
+   d DOC-TYPES @ t ENTITY-TYPE-NEXT !  t NULLABLE:SOME d DOC-TYPES !
    d KIND-TYPE-NAME name DECLARED-KEY d t REMEMBER-AT
    d DOC-MODEL @ t ENTITY-TYPE-MODEL !
    1 d DOC-TYPE-COUNT +!
    t d DOC-TYPE !
-   NULL-PTR d DOC-PROPERTY-LAST !
-   NULL-PTR d DOC-NAVIGATION-LAST !
-   NULL-PTR d DOC-KEY-REF-LAST !
+   NULLABLE:NONE d DOC-PROPERTY-LAST !
+   NULLABLE:NONE d DOC-NAVIGATION-LAST !
+   NULLABLE:NONE d DOC-KEY-REF-LAST !
    d PHASE-TYPE-BODY ENTER ;
+
+: TYPE-START ( XML:reader ^doc bool -- XML:reader )
+   {: d:^ complex:bool :}
+   d s" Name" NEED {: name:str :}
+   d name complex FIRST-TYPE MATCH nullable
+      none OF d name complex NEW-TYPE ENDOF
+      some OF d swap TYPE-REPEAT ENDOF
+   ;MATCH ;
 
 \ T's own members only: a base type's are checked when the walk holds them.
 : MEMBER-TAKEN? ( ^doc ^entity-type str -- bool )
@@ -1167,10 +1339,12 @@ CAST: >RECORD ( n -- ^t )
 
 : ADD-PROPERTY ( ^doc ^property -- )
    {: d:^ p:^ :}
-   d DOC-PROPERTY-LAST @ dup NULL-PTR = if
-      drop p d DOC-TYPE @ ENTITY-TYPE-PROPERTIES !
-   else PROPERTY-NEXT p swap ! then
-   p d DOC-PROPERTY-LAST !
+   p NULLABLE:SOME {: it :}
+   d DOC-PROPERTY-LAST @ MATCH nullable
+      none OF it d DOC-TYPE @ ENTITY-TYPE-PROPERTIES ! ENDOF
+      some OF it swap PROPERTY-NEXT ! ENDOF
+   ;MATCH
+   it d DOC-PROPERTY-LAST !
    d KIND-PROPERTY-NAME d DOC-TYPE @ p PROPERTY-NAME @ OWNED-KEY
    d p REMEMBER-AT ;
 
@@ -1192,10 +1366,12 @@ CAST: >RECORD ( n -- ^t )
 
 : ADD-NAVIGATION ( ^doc ^navigation -- )
    {: d:^ n:^ :}
-   d DOC-NAVIGATION-LAST @ dup NULL-PTR = if
-      drop n d DOC-TYPE @ ENTITY-TYPE-NAVIGATIONS !
-   else NAVIGATION-NEXT n swap ! then
-   n d DOC-NAVIGATION-LAST !
+   n NULLABLE:SOME {: it :}
+   d DOC-NAVIGATION-LAST @ MATCH nullable
+      none OF it d DOC-TYPE @ ENTITY-TYPE-NAVIGATIONS ! ENDOF
+      some OF it swap NAVIGATION-NEXT ! ENDOF
+   ;MATCH
+   it d DOC-NAVIGATION-LAST !
    d KIND-NAVIGATION-NAME d DOC-TYPE @ n NAVIGATION-NAME @ OWNED-KEY
    d n REMEMBER-AT ;
 
@@ -1223,10 +1399,12 @@ CAST: >RECORD ( n -- ^t )
    d DOC-ARENA @ KEY-REFS-NEW {: k:^ :}
    d s" Name" NEED k KEY-REF-NAME !
    d DOC-OFFSET @ k KEY-REF-OFFSET !
-   d DOC-KEY-REF-LAST @ dup NULL-PTR = if
-      drop k d DOC-TYPE @ ENTITY-TYPE-KEY !
-   else KEY-REF-NEXT k swap ! then
-   k d DOC-KEY-REF-LAST !
+   k NULLABLE:SOME {: it :}
+   d DOC-KEY-REF-LAST @ MATCH nullable
+      none OF it d DOC-TYPE @ ENTITY-TYPE-KEY ! ENDOF
+      some OF it swap KEY-REF-NEXT ! ENDOF
+   ;MATCH
+   it d DOC-KEY-REF-LAST !
    d SKIP-START ;
 
 : IN-TYPE ( XML:reader ^doc -- XML:reader )
@@ -1263,7 +1441,7 @@ CAST: >RECORD ( n -- ^t )
    name a ASSOCIATION-NAME !
    d DOC-NAMESPACE @ a ASSOCIATION-NAMESPACE !
    d DOC-OFFSET @ a ASSOCIATION-OFFSET !
-   d DOC-ASSOCIATIONS @ a ASSOCIATION-NEXT ! a d DOC-ASSOCIATIONS !
+   d DOC-ASSOCIATIONS @ a ASSOCIATION-NEXT !  a NULLABLE:SOME d DOC-ASSOCIATIONS !
    d KIND-ASSOCIATION-NAME name DECLARED-KEY d a REMEMBER-AT
    a d DOC-ASSOCIATION !
    d PHASE-ASSOCIATION-BODY ENTER ;
@@ -1287,7 +1465,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d s" Role" NEED {: role:str :}
    d DOC-ASSOCIATION @ {: a:^ :}
-   d a role FIND-END NULL-PTR <> if
+   d a role FIND-END NULLABLE:SOME? if
       d PLACE-HERE
       s" Association" a ASSOCIATION-NAME @ role ROLE-TWICE
    then
@@ -1296,7 +1474,7 @@ CAST: >RECORD ( n -- ^t )
    d s" Type" NEED e ASSOCIATION-END-TYPE !
    d MULTIPLICITY e ASSOCIATION-END-MANY !
    d DOC-OFFSET @ e ASSOCIATION-END-OFFSET !
-   a ASSOCIATION-ENDS @ e ASSOCIATION-END-NEXT ! e a ASSOCIATION-ENDS !
+   a ASSOCIATION-ENDS @ e ASSOCIATION-END-NEXT !  e NULLABLE:SOME a ASSOCIATION-ENDS !
    d KIND-END-ROLE a role OWNED-KEY d e REMEMBER-AT
    d SKIP-START ;
 
@@ -1319,7 +1497,7 @@ CAST: >RECORD ( n -- ^t )
 
 : NAME-TAKEN? ( ^doc str -- bool )
    {: d:^ name:str :}
-   d name FIND-SET NULL-PTR <>
+   d name FIND-SET NULLABLE:SOME?
    d name MEMBER? or ;
 
 : ADD-MEMBER ( ^doc str -- )
@@ -1334,7 +1512,7 @@ CAST: >RECORD ( n -- ^t )
    d s" Type" NEED s SINGLETON-TYPE-NAME !
    d DOC-OFFSET @ s SINGLETON-OFFSET !
    d DOC-SINGLETONS @ s SINGLETON-NEXT !
-   s d DOC-SINGLETONS ! ;
+   s NULLABLE:SOME d DOC-SINGLETONS ! ;
 
 : MEMBER-START ( XML:reader ^doc bool -- XML:reader )
    {: d:^ singleton:bool :}
@@ -1347,10 +1525,12 @@ CAST: >RECORD ( n -- ^t )
 
 : ADD-SET ( ^doc ^entity-set -- )
    {: d:^ s:^ :}
-   d DOC-SET-LAST @ dup NULL-PTR = if
-      drop s d DOC-MODEL @ METADATA-SETS !
-   else ENTITY-SET-NEXT s swap ! then
-   s d DOC-SET-LAST !
+   s NULLABLE:SOME {: it :}
+   d DOC-SET-LAST @ MATCH nullable
+      none OF it d DOC-MODEL @ METADATA-SETS ! ENDOF
+      some OF it swap ENTITY-SET-NEXT ! ENDOF
+   ;MATCH
+   it d DOC-SET-LAST !
    d KIND-SET-NAME s ENTITY-SET-NAME @ NAME-KEY d s REMEMBER-AT ;
 
 : SET-REPEAT ( XML:reader ^doc ^entity-set -- XML:reader )
@@ -1361,12 +1541,8 @@ CAST: >RECORD ( n -- ^t )
    d name s ENTITY-SET-BODY-START @ s ENTITY-SET-BODY-END @ SAME-BODY
    d SKIP-START ;
 
-: SET-START ( XML:reader ^doc -- XML:reader )
-   {: d:^ :}
-   d s" Name" NEED {: name:str :}
-   d name IDENTIFIER
-   d name FIND-SET {: first:^entity-set :}
-   first NULL-PTR <> if d first SET-REPEAT exit then
+: NEW-SET ( XML:reader ^doc str -- XML:reader )
+   {: d:^ name:str :}
    d name MEMBER? if d name REPEATED then
    d DOC-ARENA @ SETS-NEW {: s:^ :}
    name s ENTITY-SET-NAME !
@@ -1378,6 +1554,15 @@ CAST: >RECORD ( n -- ^t )
    s d DOC-SET !
    d PHASE-SET-BODY ENTER ;
 
+: SET-START ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d s" Name" NEED {: name:str :}
+   d name IDENTIFIER
+   d name FIND-SET MATCH nullable
+      none OF d name NEW-SET ENDOF
+      some OF d swap SET-REPEAT ENDOF
+   ;MATCH ;
+
 : ASSOCIATION-SET-START ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
    d s" Name" NEED {: name:str :}
@@ -1388,7 +1573,7 @@ CAST: >RECORD ( n -- ^t )
    d s" Association" NEED a ASSOCIATION-SET-ASSOCIATION-NAME !
    d DOC-OFFSET @ a ASSOCIATION-SET-OFFSET !
    d DOC-ASSOCIATION-SETS @ a ASSOCIATION-SET-NEXT !
-   a d DOC-ASSOCIATION-SETS !
+   a NULLABLE:SOME d DOC-ASSOCIATION-SETS !
    a d DOC-ASSOCIATION-SET !
    d PHASE-SET-PAIRS ENTER ;
 
@@ -1406,10 +1591,10 @@ CAST: >RECORD ( n -- ^t )
 : ADD-BINDING ( ^doc ^binding -- )
    {: d:^ b:^ :}
    b BINDING-SET @ b BINDING-PATH @ {: s:^ p:str :}
-   d KIND-BINDING-PATH s p OWNED-KEY d FIND {: old:^binding :}
-   old NULL-PTR <> if
-      d KIND-BINDING-SECOND s p OWNED-KEY d old REMEMBER-AT
-   then
+   d KIND-BINDING-PATH s p OWNED-KEY d FIND MATCH nullable
+      none OF ENDOF
+      some OF {: old:^binding :} d KIND-BINDING-SECOND s p OWNED-KEY d old REMEMBER-AT ENDOF
+   ;MATCH
    d KIND-BINDING-PATH s p OWNED-KEY d b REMEMBER-AT ;
 
 : BINDING-START ( XML:reader ^doc -- XML:reader )
@@ -1419,7 +1604,7 @@ CAST: >RECORD ( n -- ^t )
    d s" Path" NEED b BINDING-PATH !
    d s" Target" NEED b BINDING-TARGET-NAME !
    d DOC-OFFSET @ b BINDING-OFFSET !
-   d DOC-BINDINGS @ b BINDING-NEXT ! b d DOC-BINDINGS !
+   d DOC-BINDINGS @ b BINDING-NEXT !  b NULLABLE:SOME d DOC-BINDINGS !
    d b ADD-BINDING
    d SKIP-START ;
 
@@ -1460,7 +1645,7 @@ CAST: >RECORD ( n -- ^t )
 
 \ A restriction term with no Qualifier onto LIST, read in restriction-body;
 \ any other Annotation is read past.
-: RESTRICTION-START ( XML:reader ^doc ^^restriction -- XML:reader )
+: RESTRICTION-START ( XML:reader ^doc ^nullable<restriction> -- XML:reader )
    {: d:^ list:^ :}
    s" Qualifier" FIND-ATTR if d SKIP-START exit then
    d TERM-OF {: q:str tail:str :}
@@ -1470,7 +1655,7 @@ CAST: >RECORD ( n -- ^t )
    c r RESTRICTION-CAPABILITY !
    q r RESTRICTION-NAMESPACE !
    true r RESTRICTION-ALLOWED !
-   list @ r RESTRICTION-NEXT ! r list !
+   list @ r RESTRICTION-NEXT !  r NULLABLE:SOME list !
    r d DOC-RESTRICTION !
    d DOC-PHASE @ d DOC-HOME !
    d PHASE-RESTRICTION-BODY ENTER ;
@@ -1490,7 +1675,7 @@ CAST: >RECORD ( n -- ^t )
    d s" EntitySet" NEED e SET-END-SET-NAME !
    d DOC-OFFSET @ e SET-END-OFFSET !
    d DOC-ASSOCIATION-SET @ {: a:^ :}
-   a ASSOCIATION-SET-ENDS @ e SET-END-NEXT ! e a ASSOCIATION-SET-ENDS !
+   a ASSOCIATION-SET-ENDS @ e SET-END-NEXT !  e NULLABLE:SOME a ASSOCIATION-SET-ENDS !
    d SKIP-START ;
 
 : IN-SET-PAIRS ( XML:reader ^doc -- XML:reader )
@@ -1503,7 +1688,7 @@ CAST: >RECORD ( n -- ^t )
    s" Qualifier" FIND-ATTR if d SKIP-START exit then
    d DOC-ARENA @ BLOCKS-NEW {: b:^ :}
    d s" Target" NEED b BLOCK-TARGET !
-   d DOC-BLOCKS @ b BLOCK-NEXT ! b d DOC-BLOCKS !
+   d DOC-BLOCKS @ b BLOCK-NEXT !  b NULLABLE:SOME d DOC-BLOCKS !
    b d DOC-BLOCK !
    d PHASE-ANNOTATIONS ENTER ;
 
@@ -1535,7 +1720,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-ARENA @ ENUM-MEMBERS-NEW {: m:^ :}
    d s" Name" NEED m ENUM-MEMBER-NAME !
    d DOC-ENUM-TYPE @ {: e:^ :}
-   e ENUM-TYPE-MEMBERS @ m ENUM-MEMBER-NEXT ! m e ENUM-TYPE-MEMBERS !
+   e ENUM-TYPE-MEMBERS @ m ENUM-MEMBER-NEXT !  m NULLABLE:SOME e ENUM-TYPE-MEMBERS !
    d SKIP-START ;
 
 : IN-ENUM ( XML:reader ^doc -- XML:reader )
@@ -1713,9 +1898,9 @@ CAST: >RECORD ( n -- ^t )
    d DOC-SCRATCH @ XML:TEXT ;
 
 \ P onto LIST.
-: PATH+ ( ^path ^^path -- )
+: PATH+ ( ^path ^nullable<path> -- )
    {: p:^ list:^ :}
-   list @ p PATH-NEXT ! p list ! ;
+   list @ p PATH-NEXT !  p NULLABLE:SOME list ! ;
 
 \ The path read onto the paths member the open PropertyValue fills; a flag
 \ member is never in paths-value.
@@ -1791,7 +1976,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ t:^ :}
    t ENTITY-TYPE-BASE-NAME @ {: bn:str :}
    bn STR:LEN 0= if exit then
-   d bn FIND-TYPE dup NULL-PTR = if
+   d bn FIND-TYPE dup NULLABLE:SOME? 0= if
       drop d t BASE-PLACE
       s"  to name a type the document declares" REASON:APPEND
       bn s" declare that type, or name one the document declares" FOUND-QUOTED
@@ -1802,31 +1987,33 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ at:n name:str el:str :}
    d at PLACE el name NOT-NEW ;
 
-\ The open type holding NAME, null for none.
-: HOLDER ( ^doc str -- ^entity-type )
+\ The open type holding NAME.
+: HOLDER ( ^doc str -- nullable<entity-type> )
    {: d:^ name:str :}
-   d KIND-VISIBLE name NAME-KEY d FIND {: h:^entity-type :}
-   h NULL-PTR = if h exit then
-   h ENTITY-TYPE-RANK-END @ 0= if h exit then
-   NULL-PTR ;
+   d KIND-VISIBLE name NAME-KEY d FIND MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         dup ENTITY-TYPE-RANK-END @ 0= if NULLABLE:SOME else drop NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
 
 : HOLD ( ^doc ^entity-type str n str -- )
    {: d:^ t:^ name:str at:n el:str :}
-   d name HOLDER NULL-PTR <> if d at name el REDECLARED then
+   d name HOLDER NULLABLE:SOME? if d at name el REDECLARED then
    d KIND-VISIBLE name NAME-KEY d t REMEMBER-AT ;
+
+: HOLD-PROPERTY ( ^doc ^entity-type ^property -- )
+   {: d:^ t:^ p:^ :}
+   d t p PROPERTY-NAME @ p PROPERTY-OFFSET @ s" Property" HOLD ;
+
+: HOLD-NAVIGATION ( ^doc ^entity-type ^navigation -- )
+   {: d:^ t:^ n:^ :}
+   d t n NAVIGATION-NAME @ n NAVIGATION-OFFSET @ s" NavigationProperty" HOLD ;
 
 : HOLD-MEMBERS ( ^doc ^entity-type -- )
    {: d:^ t:^ :}
-   t ENTITY-TYPE-PROPERTIES @ begin dup NULL-PTR <> while
-      {: p:^ :}
-      d t p PROPERTY-NAME @ p PROPERTY-OFFSET @ s" Property" HOLD
-      p PROPERTY-NEXT @
-   repeat drop
-   t ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while
-      {: n:^ :}
-      d t n NAVIGATION-NAME @ n NAVIGATION-OFFSET @ s" NavigationProperty" HOLD
-      n NAVIGATION-NEXT @
-   repeat drop ;
+   t ENTITY-TYPE-PROPERTIES @ [: d t rot HOLD-PROPERTY ;] WALK-PROPERTIES
+   t ENTITY-TYPE-NAVIGATIONS @ [: d t rot HOLD-NAVIGATION ;] WALK-NAVIGATIONS ;
 
 \ Each takes an Edm type's name without `Edm.` and answers its kind,
 \ none for a name it does not list.
@@ -1907,13 +2094,16 @@ CAST: >RECORD ( n -- ^t )
 : ENUM-KIND ( ^doc ^key-ref ^property -- )
    {: d:^ k:^ p:^ :}
    p PROPERTY-TYPE @ {: t:str :}
-   d t FIND-ENUM {: e:^enum-type :}
-   e NULL-PTR = if
-      t QUALIFIED? 0= d t FIND-TYPE NULL-PTR <> or if d k p UNKEYED then
-      KEY-KIND-UNDECLARED k KEY-REF-KIND ! exit
-   then
-   KEY-KIND-ENUMERATION k KEY-REF-KIND !
-   e k KEY-REF-ENUM-TYPE ! ;
+   d t FIND-ENUM MATCH nullable
+      none OF
+         t QUALIFIED? 0= d t FIND-TYPE NULLABLE:SOME? or if d k p UNKEYED then
+         KEY-KIND-UNDECLARED k KEY-REF-KIND !
+      ENDOF
+      some OF
+         KEY-KIND-ENUMERATION k KEY-REF-KIND !
+         k KEY-REF-ENUM-TYPE !
+      ENDOF
+   ;MATCH ;
 
 \ Sets K's kind from its property P's type: an Edm type, a V4 type definition
 \ over one or enumeration type, else `undeclared`, rejecting any other.
@@ -1922,32 +2112,60 @@ CAST: >RECORD ( n -- ^t )
    p PROPERTY-TYPE @ {: t:str :}
    t PRIMITIVE? if d k p t EDM-KIND exit then
    d DOC-V2? if d k p UNKEYED then
-   d t FIND-DEFINITION {: def:^type-definition :}
-   def NULL-PTR = if d k p ENUM-KIND exit then
-   d k p def TYPE-DEFINITION-UNDERLYING @ EDM-KIND ;
+   d t FIND-DEFINITION MATCH nullable
+      none OF d k p ENUM-KIND ENDOF
+      some OF {: def:^type-definition :} d k p def TYPE-DEFINITION-UNDERLYING @ EDM-KIND ENDOF
+   ;MATCH ;
 
 \ A property in T's Key is marked under `keyed`.
 : KEYED? ( ^doc ^entity-type ^property -- bool )
    {: d:^ t:^ p:^ :}
    d KIND-KEYED t p PAIR-KEY d HELD? ;
 
-: KEY-REF ( ^doc ^entity-type ^key-ref -- )
+\ K names no property of T, or one T's Key names before.
+: UNNAMED ( ^doc ^entity-type ^key-ref -- )
+   {: d:^ t:^ k:^ :}
+   d k KEY-REF-OFFSET @ PLACE
+   s" `Name` of `PropertyRef` to name a property of " REASON:APPEND
+   t ENTITY-TYPE-NAME @ QUOTE s"  once" REASON:APPEND
+   k KEY-REF-NAME @
+   s" name a property the type declares or inherits, each once" FOUND-QUOTED ;
+
+\ The property of T, the open type holding NAME, that K names.
+: KEY-PROPERTY ( ^doc ^entity-type ^key-ref -- ^property )
    {: d:^ t:^ k:^ :}
    k KEY-REF-NAME @ {: name:str :}
-   d name HOLDER {: h:^entity-type :}
-   h NULL-PTR = if NULL-PTR else
-      d KIND-PROPERTY-NAME h name OWNED-KEY d FIND
-   then {: p:^property :}
-   p NULL-PTR = p NULL-PTR <> if d t p KEYED? or then if
-      d k KEY-REF-OFFSET @ PLACE
-      s" `Name` of `PropertyRef` to name a property of " REASON:APPEND
-      t ENTITY-TYPE-NAME @ QUOTE s"  once" REASON:APPEND
-      k KEY-REF-NAME @
-      s" name a property the type declares or inherits, each once" FOUND-QUOTED
-   then
+   d name HOLDER MATCH nullable
+      none OF d t k UNNAMED ENDOF
+      some OF
+         {: h:^entity-type :}
+         d KIND-PROPERTY-NAME h name OWNED-KEY d FIND MATCH nullable
+            none OF d t k UNNAMED ENDOF
+            some OF ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH {: p:^property :}
+   d t p KEYED? if d t k UNNAMED then
+   p ;
+
+: KEY-REF ( ^doc ^entity-type ^key-ref -- )
+   {: d:^ t:^ k:^ :}
+   d t k KEY-PROPERTY {: p:^property :}
    d KIND-KEYED t p PAIR-KEY d 0 REMEMBER
    p k KEY-REF-PROPERTY !
    d k p KEY-REF-TYPE ;
+
+\ T's depth, key holder and member bases from its base B's.
+: INHERIT ( ^entity-type ^entity-type -- )
+   {: t:^ b:^ :}
+   b ENTITY-TYPE-DEPTH @ 1+ t ENTITY-TYPE-DEPTH !
+   t ENTITY-TYPE-KEY @ NULLABLE:SOME? 0= if
+      b ENTITY-TYPE-KEY-HOLDER @ t ENTITY-TYPE-KEY-HOLDER !
+   then
+   b ENTITY-TYPE-PROPERTIES @ NULLABLE:SOME? if b NULLABLE:SOME
+   else b ENTITY-TYPE-PROPERTY-BASE @ then t ENTITY-TYPE-PROPERTY-BASE !
+   b ENTITY-TYPE-NAVIGATIONS @ NULLABLE:SOME? if b NULLABLE:SOME
+   else b ENTITY-TYPE-NAVIGATION-BASE @ then t ENTITY-TYPE-NAVIGATION-BASE ! ;
 
 \ Sets T's fields from its base's, then holds its members and resolves its
 \ Key.
@@ -1956,148 +2174,159 @@ CAST: >RECORD ( n -- ^t )
    rank t ENTITY-TYPE-RANK !
    t d DOC-RANKED @ rank 1- cells + !
    t t ENTITY-TYPE-KEY-HOLDER !
-   t ENTITY-TYPE-BASE @ {: b:^ :}
-   b NULL-PTR <> if
-      b ENTITY-TYPE-DEPTH @ 1+ t ENTITY-TYPE-DEPTH !
-      t ENTITY-TYPE-KEY @ NULL-PTR = if
-         b ENTITY-TYPE-KEY-HOLDER @ t ENTITY-TYPE-KEY-HOLDER !
-      then
-      b ENTITY-TYPE-PROPERTIES @ NULL-PTR <> if b
-      else b ENTITY-TYPE-PROPERTY-BASE @ then t ENTITY-TYPE-PROPERTY-BASE !
-      b ENTITY-TYPE-NAVIGATIONS @ NULL-PTR <> if b
-      else b ENTITY-TYPE-NAVIGATION-BASE @ then t ENTITY-TYPE-NAVIGATION-BASE !
-   then
+   t ENTITY-TYPE-BASE @ MATCH nullable
+      none OF ENDOF
+      some OF t swap INHERIT ENDOF
+   ;MATCH
    d t HOLD-MEMBERS
-   t ENTITY-TYPE-KEY @ begin dup NULL-PTR <> while
-      {: k:^ :} d t k KEY-REF k KEY-REF-NEXT @
-   repeat drop ;
+   t ENTITY-TYPE-KEY @ [: d t rot KEY-REF ;] WALK-KEY-REFS ;
 
 \ After T, of rank LAST: its first derived type, else the sibling of T or of
-\ its nearest base with one, each type left getting rank-end LAST; null at end.
-: NEXT-TYPE ( ^entity-type n -- ^entity-type )
+\ its nearest base with one, each type left getting rank-end LAST; none at end.
+: NEXT-TYPE ( ^entity-type n -- nullable<entity-type> )
    {: t:^ last:n :}
-   t ENTITY-TYPE-DERIVED @ dup NULL-PTR <> if exit then drop
-   t begin
-      last over ENTITY-TYPE-RANK-END !
-      dup ENTITY-TYPE-SIBLING @ dup NULL-PTR <> if nip exit then drop
-      ENTITY-TYPE-BASE @ dup NULL-PTR =
+   t ENTITY-TYPE-DERIVED @ dup NULLABLE:SOME? if exit then drop
+   t NULLABLE:SOME begin
+      MATCH nullable
+         none OF NULLABLE:NONE true ENDOF
+         some OF
+            last over ENTITY-TYPE-RANK-END !
+            dup ENTITY-TYPE-SIBLING @ dup NULLABLE:SOME? if nip true
+            else drop ENTITY-TYPE-BASE @ false then
+         ENDOF
+      ;MATCH
    until ;
 
 \ Links T into its base's `derived` list, or ROOTS when it has none; linking
 \ the doc's list, last declared first, leaves each list in declaration order.
-: ADOPT ( ^entity-type ^entity-type -- ^entity-type )
-   {: roots:^ t:^ :}
-   t ENTITY-TYPE-BASE @ {: b:^ :}
-   b NULL-PTR = if roots t ENTITY-TYPE-SIBLING ! t exit then
-   b ENTITY-TYPE-DERIVED @ t ENTITY-TYPE-SIBLING !
-   t b ENTITY-TYPE-DERIVED !
-   roots ;
+: ADOPT ( nullable<entity-type> ^entity-type -- nullable<entity-type> )
+   {: roots t:^ :}
+   t ENTITY-TYPE-BASE @ MATCH nullable
+      none OF roots t ENTITY-TYPE-SIBLING !  t NULLABLE:SOME ENDOF
+      some OF
+         {: b:^ :}
+         b ENTITY-TYPE-DERIVED @ t ENTITY-TYPE-SIBLING !
+         t NULLABLE:SOME b ENTITY-TYPE-DERIVED !
+         roots
+      ENDOF
+   ;MATCH ;
 
 \ Enters each type whose base chain ends, depth first from the first of
 \ ROOTS: down `derived`, across `sibling`, back up `base`.
-: WALK-BASES ( ^doc ^entity-type -- )
-   {: d:^ roots:^ :}
-   0 roots begin dup NULL-PTR <> while
-      {: last:n t:^ :}
-      last 1+ {: rank:n :}
-      d t rank ENTER-TYPE
-      rank t rank NEXT-TYPE
-   repeat 2drop ;
+: WALK-BASES ( ^doc nullable<entity-type> -- )
+   {: d:^ roots :}
+   0 roots begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF
+            {: last:n t:^ :}
+            last 1+ {: rank:n :}
+            d t rank ENTER-TYPE
+            rank t rank NEXT-TYPE true
+         ENDOF
+      ;MATCH
+   while repeat 2drop ;
+
+\ The last of the types from T on that no walk ranked.
+: UNRANKED ( nullable<entity-type> ^entity-type -- nullable<entity-type> )
+   dup ENTITY-TYPE-RANK @ 0= if nip NULLABLE:SOME else drop then ;
 
 \ A type no walk reaches is in a cycle of base types or leads to one; the
 \ first declared, the last such in the doc's list, is rejected.
 : RESOLVE-BASES ( ^doc -- )
    {: d:^ :}
-   d DOC-TYPES @ begin dup NULL-PTR <> while
-      d over BASE ENTITY-TYPE-NEXT @
-   repeat drop
-   NULL-PTR d DOC-TYPES @ begin dup NULL-PTR <> while
-      dup ENTITY-TYPE-NEXT @ -rot ADOPT swap
-   repeat drop
+   d DOC-TYPES @ [: d swap BASE ;] WALK-TYPES
+   NULLABLE:NONE d DOC-TYPES @ [: ADOPT ;] WALK-TYPES
    d DOC-NAMES @ d DOC-TYPE-COUNT @ cells ARENA:ALLOC drop >TYPES
    d DOC-RANKED !
    d swap WALK-BASES
-   NULL-PTR d DOC-TYPES @ begin dup NULL-PTR <> while
-      dup ENTITY-TYPE-RANK @ 0= if nip dup then ENTITY-TYPE-NEXT @
-   repeat drop
-   dup NULL-PTR = if drop exit then
-   {: t:^ :}
-   d t BASE-PLACE
-   s"  to lead to a type with none" REASON:APPEND
-   s" a cycle" s" remove a `BaseType` from the cycle" FOUND ;
+   NULLABLE:NONE d DOC-TYPES @ [: UNRANKED ;] WALK-TYPES
+   MATCH nullable
+      none OF ENDOF
+      some OF
+         {: t:^ :}
+         d t BASE-PLACE
+         s"  to lead to a type with none" REASON:APPEND
+         s" a cycle" s" remove a `BaseType` from the cycle" FOUND
+      ENDOF
+   ;MATCH ;
 
 \ The model's index of names, made once the walk has ranked the types.
 : OWN-MEMBERS ( ^entity-type -- n )
    {: t:^ :}
-   0 t ENTITY-TYPE-PROPERTIES @ begin dup NULL-PTR <> while
-      swap 1+ swap PROPERTY-NEXT @
-   repeat drop
-   t ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while
-      swap 1+ swap NAVIGATION-NEXT @
-   repeat drop ;
+   0 t ENTITY-TYPE-PROPERTIES @ [: drop 1+ ;] WALK-PROPERTIES
+   t ENTITY-TYPE-NAVIGATIONS @ [: drop 1+ ;] WALK-NAVIGATIONS ;
 
 \ The model's sets and every type's members.
 : NAME-COUNT ( ^doc -- n )
    {: d:^ :}
-   0 d DOC-MODEL @ METADATA-SETS @ begin dup NULL-PTR <> while
-      swap 1+ swap ENTITY-SET-NEXT @
-   repeat drop
-   d DOC-TYPES @ begin dup NULL-PTR <> while
-      dup OWN-MEMBERS rot + swap ENTITY-TYPE-NEXT @
-   repeat drop ;
+   0 d DOC-MODEL @ METADATA-SETS @ [: drop 1+ ;] WALK-SETS
+   d DOC-TYPES @ [: OWN-MEMBERS + ;] WALK-TYPES ;
 
 \ NAME's `named`, made in the caller's arena under the name's own bytes
 \ when the name is new.
 : INDEX-ENTRY ( ^doc str -- ^named )
    {: d:^ name:str :}
-   d DOC-MODEL @ name INDEXED {: x:^named :}
-   x NULL-PTR <> if x exit then
-   d DOC-ARENA @ NAMEDS-NEW {: y:^ :}
-   y NULL-PTR - d DOC-MODEL @ NAMES-OF name MAP:SET
-   y ;
+   d DOC-MODEL @ name INDEXED MATCH nullable
+      none OF
+         d DOC-ARENA @ NAMEDS-NEW {: y:^ :}
+         y PTR>N d DOC-MODEL @ NAMES-OF name MAP:SET
+         y
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: TALLY-SET ( ^doc ^entity-set -- )
+   {: d:^ s:^ :}
+   s NULLABLE:SOME d s ENTITY-SET-NAME @ INDEX-ENTRY NAMED-SET ! ;
+
+: TALLY-PROPERTY ( ^doc ^property -- )
+   {: d:^ p:^ :}
+   1 d p PROPERTY-NAME @ INDEX-ENTRY NAMED-PROPERTY-COUNT +! ;
+
+: TALLY-NAVIGATION ( ^doc ^navigation -- )
+   {: d:^ n:^ :}
+   1 d n NAVIGATION-NAME @ INDEX-ENTRY NAMED-NAVIGATION-COUNT +! ;
+
+: TALLY-TYPE ( ^doc ^entity-type -- )
+   {: d:^ t:^ :}
+   t ENTITY-TYPE-PROPERTIES @ [: d swap TALLY-PROPERTY ;] WALK-PROPERTIES
+   t ENTITY-TYPE-NAVIGATIONS @ [: d swap TALLY-NAVIGATION ;] WALK-NAVIGATIONS ;
 
 \ Records each set under its name and counts each name's members.
 : TALLY-NAMES ( ^doc -- )
    {: d:^ :}
-   d DOC-MODEL @ METADATA-SETS @ begin dup NULL-PTR <> while
-      dup d over ENTITY-SET-NAME @ INDEX-ENTRY NAMED-SET ! ENTITY-SET-NEXT @
-   repeat drop
-   d DOC-TYPES @ begin dup NULL-PTR <> while
-      dup ENTITY-TYPE-PROPERTIES @ begin dup NULL-PTR <> while
-         {: p:^ :}
-         1 d p PROPERTY-NAME @ INDEX-ENTRY NAMED-PROPERTY-COUNT +!
-         p PROPERTY-NEXT @
-      repeat drop
-      dup ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while
-         {: n:^ :}
-         1 d n NAVIGATION-NAME @ INDEX-ENTRY NAMED-NAVIGATION-COUNT +!
-         n NAVIGATION-NEXT @
-      repeat drop
-      ENTITY-TYPE-NEXT @
-   repeat drop ;
+   d DOC-MODEL @ METADATA-SETS @ [: d swap TALLY-SET ;] WALK-SETS
+   d DOC-TYPES @ [: d swap TALLY-TYPE ;] WALK-TYPES ;
 
 \ The first append to a name's array makes it, of the counted cells, and
 \ counts again from 0.
 : FILE-PROPERTY ( ^doc ^property -- )
    {: d:^ p:^ :}
-   d DOC-MODEL @ p PROPERTY-NAME @ INDEXED {: x:^named :}
-   x NAMED-PROPERTIES @ NULL-PTR = if
-      d DOC-ARENA @ x NAMED-PROPERTY-COUNT @ cells ARENA:ALLOC drop >PROPS
-      x NAMED-PROPERTIES !
-      0 x NAMED-PROPERTY-COUNT !
-   then
-   p x NAMED-PROPERTIES @ x NAMED-PROPERTY-COUNT @ cells + !
+   d p PROPERTY-NAME @ INDEX-ENTRY {: x:^named :}
+   x NAMED-PROPERTIES @ MATCH nullable
+      none OF
+         d DOC-ARENA @ x NAMED-PROPERTY-COUNT @ cells ARENA:ALLOC drop >PROPS
+         dup NULLABLE:SOME x NAMED-PROPERTIES !
+         0 x NAMED-PROPERTY-COUNT !
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: ps:^ :}
+   p ps x NAMED-PROPERTY-COUNT @ cells + !
    1 x NAMED-PROPERTY-COUNT +! ;
 
 : FILE-NAVIGATION ( ^doc ^navigation -- )
    {: d:^ n:^ :}
-   d DOC-MODEL @ n NAVIGATION-NAME @ INDEXED {: x:^named :}
-   x NAMED-NAVIGATIONS @ NULL-PTR = if
-      d DOC-ARENA @ x NAMED-NAVIGATION-COUNT @ cells ARENA:ALLOC drop >NAVS
-      x NAMED-NAVIGATIONS !
-      0 x NAMED-NAVIGATION-COUNT !
-   then
-   n x NAMED-NAVIGATIONS @ x NAMED-NAVIGATION-COUNT @ cells + !
+   d n NAVIGATION-NAME @ INDEX-ENTRY {: x:^named :}
+   x NAMED-NAVIGATIONS @ MATCH nullable
+      none OF
+         d DOC-ARENA @ x NAMED-NAVIGATION-COUNT @ cells ARENA:ALLOC drop >NAVS
+         dup NULLABLE:SOME x NAMED-NAVIGATIONS !
+         0 x NAMED-NAVIGATION-COUNT !
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: ns:^ :}
+   n ns x NAMED-NAVIGATION-COUNT @ cells + !
    1 x NAMED-NAVIGATION-COUNT +! ;
 
 \ The map holds at most half its capacity, so it never grows.
@@ -2109,16 +2338,15 @@ CAST: >RECORD ( n -- ^t )
    d TALLY-NAMES
    d DOC-TYPE-COUNT @ 0 ?do
       d DOC-RANKED @ i cells + @ {: t:^ :}
-      t ENTITY-TYPE-PROPERTIES @ begin dup NULL-PTR <> while
-         d over FILE-PROPERTY PROPERTY-NEXT @
-      repeat drop
-      t ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while
-         d over FILE-NAVIGATION NAVIGATION-NEXT @
-      repeat drop
+      t ENTITY-TYPE-PROPERTIES @ [: d swap FILE-PROPERTY ;] WALK-PROPERTIES
+      t ENTITY-TYPE-NAVIGATIONS @ [: d swap FILE-NAVIGATION ;] WALK-NAVIGATIONS
    loop ;
 
 : ROOT-OF ( ^entity-type -- ^entity-type )
-   begin dup ENTITY-TYPE-BASE @ dup NULL-PTR <> while nip repeat drop ;
+   begin dup ENTITY-TYPE-BASE @ MATCH nullable
+      none OF false ENDOF
+      some OF nip true ENDOF
+   ;MATCH while repeat ;
 
 \ Whether S's type is in T's inheritance tree.
 : IN-TREE? ( ^entity-set ^entity-type -- bool )
@@ -2136,35 +2364,34 @@ CAST: >RECORD ( n -- ^t )
    s"  of `EntityType` " REASON:APPEND s ENTITY-SET-TYPE-NAME @ QUOTE
    s" name an entity set of a type in that tree" FIX ;
 
-: ENTITY? ( ^entity-type -- bool )
-   {: t:^ :}
-   t NULL-PTR = if false exit then
-   t ENTITY-TYPE-COMPLEX @ 0= ;
-
-\ The found and fix of NAME where an entity type is expected, T what it
-\ resolves to.
-: ENTITY-FOUND ( ^entity-type str -- )
-   {: t:^ name:str :}
-   t NULL-PTR = if
-      name
-      s" declare that entity type, or name one the document declares"
-      FOUND-QUOTED
-   else
-      REASON:FOUND name QUOTE s" , a `ComplexType`" REASON:APPEND
+\ The entity type NAME names; else the rejection PLACE opens is closed with
+\ what NAME, shown as SHOWN, resolves to.
+: ENTITY-NAMED ( ^doc str str [ -- ] -- ^entity-type )
+   {: d:^ name:str shown:str place :}
+   d name FIND-TYPE MATCH nullable
+      none OF
+         place execute
+         shown s" declare that entity type, or name one the document declares"
+         FOUND-QUOTED
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: t:^ :}
+   t ENTITY-TYPE-COMPLEX @ if
+      place execute
+      REASON:FOUND shown QUOTE s" , a `ComplexType`" REASON:APPEND
       s" name an `EntityType` instead" FIX
-   then ;
+   then
+   t ;
 
 : SET-TYPE ( ^doc ^entity-set -- )
    {: d:^ s:^ :}
    s ENTITY-SET-TYPE-NAME @ {: name:str :}
-   d name FIND-TYPE {: t:^ :}
-   t ENTITY? 0= if
+   d name name [:
       d s ENTITY-SET-OFFSET @ PLACE
       s" `EntityType` of `EntitySet` " REASON:APPEND s ENTITY-SET-NAME @ QUOTE
       s"  to name an entity type the document declares" REASON:APPEND
-      t name ENTITY-FOUND
-   then
-   t ENTITY-TYPE-KEY-HOLDER @ ENTITY-TYPE-KEY @ NULL-PTR = if
+   ;] ENTITY-NAMED {: t:^ :}
+   t ENTITY-TYPE-KEY-HOLDER @ ENTITY-TYPE-KEY @ NULLABLE:SOME? 0= if
       d s ENTITY-SET-OFFSET @ PLACE
       s" `EntityType` " REASON:APPEND s ENTITY-SET-TYPE-NAME @ QUOTE
       s"  of `EntitySet` " REASON:APPEND s ENTITY-SET-NAME @ QUOTE
@@ -2176,32 +2403,26 @@ CAST: >RECORD ( n -- ^t )
 : SINGLETON-RESOLVES ( ^doc ^singleton -- )
    {: d:^ s:^ :}
    s SINGLETON-TYPE-NAME @ {: name:str :}
-   d name FIND-TYPE {: t:^ :}
-   t ENTITY? 0= if
+   d name name [:
       d s SINGLETON-OFFSET @ PLACE
       s" `Type` of `Singleton` " REASON:APPEND s SINGLETON-NAME @ QUOTE
       s"  to name an entity type the document declares" REASON:APPEND
-      t name ENTITY-FOUND
-   then ;
+   ;] ENTITY-NAMED drop ;
 
 : RESOLVE-CONTAINER-TYPES ( ^doc -- )
    {: d:^ :}
-   d DOC-MODEL @ METADATA-SETS @ begin dup NULL-PTR <> while
-      d over SET-TYPE ENTITY-SET-NEXT @
-   repeat drop
-   d DOC-SINGLETONS @ begin dup NULL-PTR <> while
-      d over SINGLETON-RESOLVES SINGLETON-NEXT @
-   repeat drop ;
+   d DOC-MODEL @ METADATA-SETS @ [: d swap SET-TYPE ;] WALK-SETS
+   d DOC-SINGLETONS @ [: d swap SINGLETON-RESOLVES ;] WALK-SINGLETONS ;
 
-: END-RESOLVES ( ^doc ^association-end -- )
+\ The entity type the End E names.
+: END-TYPE ( ^doc ^association-end -- ^entity-type )
    {: d:^ e:^ :}
    e ASSOCIATION-END-TYPE @ {: name:str :}
-   d name FIND-TYPE {: t:^ :}
-   t ENTITY? if exit then
-   d e ASSOCIATION-END-OFFSET @ PLACE
-   s" `Type` of `End` " REASON:APPEND e ASSOCIATION-END-ROLE @ QUOTE
-   s"  to name an entity type the document declares" REASON:APPEND
-   t name ENTITY-FOUND ;
+   d name name [:
+      d e ASSOCIATION-END-OFFSET @ PLACE
+      s" `Type` of `End` " REASON:APPEND e ASSOCIATION-END-ROLE @ QUOTE
+      s"  to name an entity type the document declares" REASON:APPEND
+   ;] ENTITY-NAMED ;
 
 \ What EL named NAME is expected to hold: an End for each of two roles.
 : ENDS ( str str -- )
@@ -2214,18 +2435,14 @@ CAST: >RECORD ( n -- ^t )
 
 : ASSOCIATION-RESOLVES ( ^doc ^association -- )
    {: d:^ a:^ :}
-   0 a ASSOCIATION-ENDS @ begin dup NULL-PTR <> while
-      d over END-RESOLVES ASSOCIATION-END-NEXT @ swap 1+ swap
-   repeat drop {: count:n :}
+   0 a ASSOCIATION-ENDS @ [: d swap END-TYPE drop 1+ ;] WALK-ENDS {: count:n :}
    count 2 = if exit then
    d a ASSOCIATION-OFFSET @ PLACE
    s" Association" a ASSOCIATION-NAME @ ENDS count ENDS-FOUND ;
 
 : RESOLVE-ENDS ( ^doc -- )
    {: d:^ :}
-   d DOC-ASSOCIATIONS @ begin dup NULL-PTR <> while
-      d over ASSOCIATION-RESOLVES ASSOCIATION-NEXT @
-   repeat drop ;
+   d DOC-ASSOCIATIONS @ [: d swap ASSOCIATION-RESOLVES ;] WALK-ASSOCIATIONS ;
 
 \ Opens the text with ATTR of the navigation property N.
 : NAVIGATION-PLACE ( ^doc ^navigation str -- )
@@ -2236,28 +2453,34 @@ CAST: >RECORD ( n -- ^t )
 
 : ROLE ( ^doc ^navigation ^association str str -- ^association-end )
    {: d:^ n:^ a:^ role:str attr:str :}
-   d a role FIND-END dup NULL-PTR <> if exit then drop
-   d n attr NAVIGATION-PLACE
-   s"  to name a role an `End` of `Association` " REASON:APPEND
-   a ASSOCIATION-NAME @ QUOTE s"  declares" REASON:APPEND
-   role s" name a role an `End` of the `Association` declares"
-   FOUND-QUOTED ;
+   d a role FIND-END MATCH nullable
+      none OF
+         d n attr NAVIGATION-PLACE
+         s"  to name a role an `End` of `Association` " REASON:APPEND
+         a ASSOCIATION-NAME @ QUOTE s"  declares" REASON:APPEND
+         role s" name a role an `End` of the `Association` declares"
+         FOUND-QUOTED
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : V2-NAVIGATION ( ^doc ^navigation -- )
    {: d:^ n:^ :}
-   d n NAVIGATION-RELATIONSHIP @ FIND-ASSOCIATION {: a:^ :}
-   a NULL-PTR = if
-      d n s" Relationship" NAVIGATION-PLACE
-      s"  to name an `Association` the document declares" REASON:APPEND
-      n NAVIGATION-RELATIONSHIP @
-      s" declare that `Association`, or name one the document declares"
-      FOUND-QUOTED
-   then
+   d n NAVIGATION-RELATIONSHIP @ FIND-ASSOCIATION MATCH nullable
+      none OF
+         d n s" Relationship" NAVIGATION-PLACE
+         s"  to name an `Association` the document declares" REASON:APPEND
+         n NAVIGATION-RELATIONSHIP @
+         s" declare that `Association`, or name one the document declares"
+         FOUND-QUOTED
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: a:^ :}
    a n NAVIGATION-ASSOCIATION !
    d n a n NAVIGATION-FROM-ROLE @ s" FromRole" ROLE n NAVIGATION-FROM !
    d n a n NAVIGATION-TO-ROLE @ s" ToRole" ROLE {: e:^ :}
    e n NAVIGATION-TO !
-   d e ASSOCIATION-END-TYPE @ FIND-TYPE n NAVIGATION-TARGET-TYPE !
+   d e END-TYPE n NAVIGATION-TARGET-TYPE !
    e ASSOCIATION-END-MANY @ n NAVIGATION-MANY ! ;
 
 \ `Collection(X)` is to-many X.
@@ -2272,72 +2495,77 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ n:^ :}
    n NAVIGATION-TYPE @ COLLECTION n NAVIGATION-MANY !
    {: tn:str :}
-   d tn FIND-TYPE {: t:^ :}
-   t ENTITY? 0= if
+   d tn n NAVIGATION-TYPE @ [:
       d n s" Type" NAVIGATION-PLACE
       s"  to name an entity type the document declares" REASON:APPEND
-      t n NAVIGATION-TYPE @ ENTITY-FOUND
-   then
-   t n NAVIGATION-TARGET-TYPE ! ;
+   ;] ENTITY-NAMED n NAVIGATION-TARGET-TYPE ! ;
 
 : VALUE-TYPE ( ^doc ^property -- )
    {: d:^ p:^ :}
    p PROPERTY-TYPE @ COLLECTION {: tn:str many:bool :}
-   d tn FIND-TYPE {: t:^ :}
-   t NULL-PTR = if exit then
-   t ENTITY-TYPE-COMPLEX @ 0= if exit then
-   t p PROPERTY-COMPLEX-TYPE !
-   many p PROPERTY-MANY ! ;
+   d tn FIND-TYPE MATCH nullable
+      none OF ENDOF
+      some OF
+         {: t:^ :}
+         t ENTITY-TYPE-COMPLEX @ if
+            t NULLABLE:SOME p PROPERTY-COMPLEX-TYPE !
+            many p PROPERTY-MANY !
+         then
+      ENDOF
+   ;MATCH ;
+
+: TYPE-VALUE-TYPES ( ^doc ^entity-type -- )
+   {: d:^ t:^ :}
+   t ENTITY-TYPE-PROPERTIES @ [: d swap VALUE-TYPE ;] WALK-PROPERTIES ;
 
 : RESOLVE-VALUE-TYPES ( ^doc -- )
    {: d:^ :}
-   d DOC-TYPES @ begin dup NULL-PTR <> while
-      dup ENTITY-TYPE-PROPERTIES @ begin dup NULL-PTR <> while
-         d over VALUE-TYPE PROPERTY-NEXT @
-      repeat drop
-      ENTITY-TYPE-NEXT @
-   repeat drop ;
+   d DOC-TYPES @ [: d swap TYPE-VALUE-TYPES ;] WALK-TYPES ;
+
+: RESOLVE-NAVIGATION ( ^doc ^navigation -- )
+   {: d:^ n:^ :}
+   d DOC-V2? if d n V2-NAVIGATION else d n V4-NAVIGATION then ;
+
+: TYPE-NAVIGATIONS ( ^doc ^entity-type -- )
+   {: d:^ t:^ :}
+   t ENTITY-TYPE-NAVIGATIONS @ [: d swap RESOLVE-NAVIGATION ;] WALK-NAVIGATIONS ;
 
 : RESOLVE-NAVIGATIONS ( ^doc -- )
    {: d:^ :}
-   d DOC-TYPES @ begin dup NULL-PTR <> while
-      dup ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while
-         d DOC-V2? if d over V2-NAVIGATION else d over V4-NAVIGATION then
-         NAVIGATION-NEXT @
-      repeat drop
-      ENTITY-TYPE-NEXT @
-   repeat drop ;
+   d DOC-TYPES @ [: d swap TYPE-NAVIGATIONS ;] WALK-TYPES ;
 
 \ Rejects E when its set is outside its End's Type's inheritance tree.
 : END-FITS ( ^doc ^set-end -- )
    {: d:^ e:^ :}
    e SET-END-SET @ {: s:^ :}
    e SET-END-END @ ASSOCIATION-END-TYPE @ {: tn:str :}
-   s d tn FIND-TYPE IN-TREE? if exit then
+   s d e SET-END-END @ END-TYPE IN-TREE? if exit then
    d e SET-END-OFFSET @ PLACE
    s" `EntitySet` of `End` " REASON:APPEND e SET-END-ROLE @ QUOTE
    tn TREE-EXPECTED s TREE-FOUND ;
 
 : SET-END ( ^set-end ^doc ^association -- )
    {: e:^ d:^ a:^ :}
-   d a e SET-END-ROLE @ FIND-END {: ae:^ :}
-   ae NULL-PTR = if
-      d e SET-END-OFFSET @ PLACE
-      s" `Role` of `End` to name a role of `Association` " REASON:APPEND
-      a ASSOCIATION-NAME @ QUOTE
-      e SET-END-ROLE @ s" name a role an `End` of the `Association` declares"
-      FOUND-QUOTED
-   then
-   ae e SET-END-END !
-   d e SET-END-SET-NAME @ FIND-SET {: s:^ :}
-   s NULL-PTR = if
-      d e SET-END-OFFSET @ PLACE
-      s" `EntitySet` of `End` " REASON:APPEND e SET-END-ROLE @ QUOTE
-      s"  to name an entity set the document declares" REASON:APPEND
-      e SET-END-SET-NAME @
-      s" declare that entity set, or name one the document declares" FOUND-QUOTED
-   then
-   s e SET-END-SET !
+   d a e SET-END-ROLE @ FIND-END MATCH nullable
+      none OF
+         d e SET-END-OFFSET @ PLACE
+         s" `Role` of `End` to name a role of `Association` " REASON:APPEND
+         a ASSOCIATION-NAME @ QUOTE
+         e SET-END-ROLE @ s" name a role an `End` of the `Association` declares"
+         FOUND-QUOTED
+      ENDOF
+      some OF ENDOF
+   ;MATCH e SET-END-END !
+   d e SET-END-SET-NAME @ FIND-SET MATCH nullable
+      none OF
+         d e SET-END-OFFSET @ PLACE
+         s" `EntitySet` of `End` " REASON:APPEND e SET-END-ROLE @ QUOTE
+         s"  to name an entity set the document declares" REASON:APPEND
+         e SET-END-SET-NAME @
+         s" declare that entity set, or name one the document declares" FOUND-QUOTED
+      ENDOF
+      some OF ENDOF
+   ;MATCH e SET-END-SET !
    d e END-FITS ;
 
 : TARGETS-OF ( ^metadata -- ^n ) METADATA-TARGETS @ ;
@@ -2351,7 +2579,6 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d DOC-MODEL @ TARGETS-OF d KEY$ MAP:HAS? ;
 
-: TARGET-FIND ( ^doc -- ^t ) dup DOC-MODEL @ TARGETS-OF swap KEY$ MAP-RECORD ;
 
 \ Sets the key to V, the key copied into the caller's arena.
 : ADD-TARGET ( ^doc n -- )
@@ -2363,15 +2590,10 @@ CAST: >RECORD ( n -- ^t )
 \ The bindings and the association sets' Ends: a targets entry each at most.
 : TARGET-COUNT ( ^doc -- n )
    {: d:^ :}
-   0 d DOC-BINDINGS @ begin dup NULL-PTR <> while
-      swap 1+ swap BINDING-NEXT @
-   repeat drop
-   d DOC-ASSOCIATION-SETS @ begin dup NULL-PTR <> while
-      dup ASSOCIATION-SET-ENDS @ begin dup NULL-PTR <> while
-         rot 1+ -rot SET-END-NEXT @
-      repeat drop
-      ASSOCIATION-SET-NEXT @
-   repeat drop ;
+   0 d DOC-BINDINGS @ [: drop 1+ ;] WALK-BINDINGS
+   d DOC-ASSOCIATION-SETS @ [:
+      ASSOCIATION-SET-ENDS @ [: drop 1+ ;] WALK-SET-ENDS
+   ;] WALK-ASSOCIATION-SETS ;
 
 \ `targets` holds at most half its capacity, so it never grows.
 : TARGETS-NEW ( ^doc -- )
@@ -2393,7 +2615,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ x:^ e:^ :}
    e SET-END-END @ e SET-END-SET @ {: ae:^ s:^ :}
    d s ae TARGET-KEY
-   d TARGET-HELD? 0= if d x NULL-PTR - ADD-TARGET exit then
+   d TARGET-HELD? 0= if d x PTR>N ADD-TARGET exit then
    d KIND-LINK-SECOND ae s PAIR-KEY
    d HELD? if exit then
    d x REMEMBER-AT
@@ -2403,27 +2625,38 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ x:^ :}
    d x ASSOCIATION-SET-OFFSET @ PLACE ;
 
+\ Rejects X, whose Ends are not two, with their count.
+: ENDS-REJECTED ( ^doc ^association-set -- )
+   {: d:^ x:^ :}
+   0 x ASSOCIATION-SET-ENDS @ [: drop 1+ ;] WALK-SET-ENDS {: count:n :}
+   d x ASSOCIATION-SET-PLACE
+   s" AssociationSet" x ASSOCIATION-SET-NAME @ ENDS count ENDS-FOUND ;
+
+\ The End after E's place in X's list, X rejected without one.
+: NEXT-END ( ^doc ^association-set nullable<set-end> -- ^set-end )
+   {: d:^ x:^ e :}
+   e MATCH nullable
+      none OF d x ENDS-REJECTED ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 : ASSOCIATION-SET ( ^doc ^association-set -- )
    {: d:^ x:^ :}
-   d x ASSOCIATION-SET-ASSOCIATION-NAME @ FIND-ASSOCIATION {: a:^ :}
-   a NULL-PTR = if
-      d x ASSOCIATION-SET-PLACE
-      s" `Association` of `AssociationSet` " REASON:APPEND x ASSOCIATION-SET-NAME @ QUOTE
-      s"  to name an `Association` the document declares" REASON:APPEND
-      x ASSOCIATION-SET-ASSOCIATION-NAME @
-      s" declare that `Association`, or name one the document declares"
-      FOUND-QUOTED
-   then
+   d x ASSOCIATION-SET-ASSOCIATION-NAME @ FIND-ASSOCIATION MATCH nullable
+      none OF
+         d x ASSOCIATION-SET-PLACE
+         s" `Association` of `AssociationSet` " REASON:APPEND x ASSOCIATION-SET-NAME @ QUOTE
+         s"  to name an `Association` the document declares" REASON:APPEND
+         x ASSOCIATION-SET-ASSOCIATION-NAME @
+         s" declare that `Association`, or name one the document declares"
+         FOUND-QUOTED
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: a:^ :}
    a x ASSOCIATION-SET-ASSOCIATION !
-   0 x ASSOCIATION-SET-ENDS @ begin dup NULL-PTR <> while
-      SET-END-NEXT @ swap 1+ swap
-   repeat drop {: count:n :}
-   count 2 <> if
-      d x ASSOCIATION-SET-PLACE
-      s" AssociationSet" x ASSOCIATION-SET-NAME @ ENDS count ENDS-FOUND
-   then
-   x ASSOCIATION-SET-ENDS @ {: e:^ :}
-   e SET-END-NEXT @ {: f:^ :}
+   d x x ASSOCIATION-SET-ENDS @ NEXT-END {: e:^ :}
+   d x e SET-END-NEXT @ NEXT-END {: f:^ :}
+   f SET-END-NEXT @ NULLABLE:SOME? if d x ENDS-REJECTED then
    e d a SET-END f d a SET-END
    e SET-END-END @ f SET-END-END @ = if
       d x ASSOCIATION-SET-PLACE
@@ -2434,9 +2667,7 @@ CAST: >RECORD ( n -- ^t )
 
 : RESOLVE-ASSOCIATION-SETS ( ^doc -- )
    {: d:^ :}
-   d DOC-ASSOCIATION-SETS @ begin dup NULL-PTR <> while
-      d over ASSOCIATION-SET ASSOCIATION-SET-NEXT @
-   repeat drop ;
+   d DOC-ASSOCIATION-SETS @ [: d swap ASSOCIATION-SET ;] WALK-ASSOCIATION-SETS ;
 
 \ A binding Target is a set or singleton, alone or after the container's name;
 \ a containment path (a slash and navigations after it) leads to no set.
@@ -2465,17 +2696,17 @@ CAST: >RECORD ( n -- ^t )
    name SLASH {: j:n :}
    j 0 >= if
       name j SPLIT drop {: owner:str :}
-      d owner FIND-SET NULL-PTR = d owner SINGLETON? 0= and if
+      d owner FIND-SET NULLABLE:SOME? 0= d owner SINGLETON? 0= and if
          d b TARGET-PLACE
          s"  to name an entity set or singleton of " REASON:APPEND
          d DOC-CONTAINER @ QUOTE
          b BINDING-TARGET-NAME @
          s" name an entity set or singleton the container declares" FOUND-QUOTED
       then
-      NULL-PTR b BINDING-TARGET ! exit
+      NULLABLE:NONE b BINDING-TARGET ! exit
    then
    d name FIND-SET dup b BINDING-TARGET !
-   NULL-PTR <> if exit then
+   NULLABLE:SOME? if exit then
    d name SINGLETON? if exit then
    d b TARGET-PLACE
    s"  to name an entity set or singleton the document declares" REASON:APPEND
@@ -2483,58 +2714,80 @@ CAST: >RECORD ( n -- ^t )
    s" declare that entity set or singleton, or name one the document declares"
    FOUND-QUOTED ;
 
-\ The navigation a Path without a slash names; null for a Path with one.
-: PATH-RESOLVES ( ^doc ^binding -- ^navigation )
+\ The navigation a Path without a slash names; none for a Path with one.
+: PATH-RESOLVES ( ^doc ^binding -- nullable<navigation> )
    {: d:^ b:^ :}
-   b BINDING-PATH @ HAS-SLASH? if NULL-PTR exit then
+   b BINDING-PATH @ HAS-SLASH? if NULLABLE:NONE exit then
    b BINDING-SET @ ENTITY-SET-TYPE @
-   b BINDING-PATH @ FIND-NAVIGATION dup NULL-PTR <> if exit then
+   b BINDING-PATH @ FIND-NAVIGATION dup NULLABLE:SOME? if exit then
    drop d b BINDING-OFFSET @ PLACE
    s" `Path` of `NavigationPropertyBinding` to name a navigation property of " REASON:APPEND
    b BINDING-SET @ ENTITY-SET-TYPE @ ENTITY-TYPE-NAME @ QUOTE
    b BINDING-PATH @
    s" name a navigation property the type declares or inherits" FOUND-QUOTED ;
 
-\ Rejects B when the set it targets along N is outside N's target type's
+\ Rejects B when the set S it targets along N is outside N's target type's
 \ inheritance tree.
-: TARGET-FITS ( ^doc ^binding ^navigation -- )
-   {: d:^ b:^ n:^ :}
-   b BINDING-TARGET @ {: s:^ :}
-   n NULL-PTR = s NULL-PTR = or if exit then
+: SET-FITS ( ^doc ^binding ^navigation ^entity-set -- )
+   {: d:^ b:^ n:^ s:^ :}
    s n NAVIGATION-TARGET-TYPE @ IN-TREE? if exit then
    d b TARGET-PLACE
    n NAVIGATION-TYPE @ COLLECTION drop TREE-EXPECTED s TREE-FOUND ;
 
+: TARGET-FITS ( ^doc ^binding nullable<navigation> -- )
+   {: d:^ b:^ n :}
+   n MATCH nullable
+      none OF ENDOF
+      some OF
+         b BINDING-TARGET @ MATCH nullable
+            none OF drop ENDOF
+            some OF {: nv:^ s:^ :} d b nv s SET-FITS ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
 \ V4: a second binding of N on the set is rejected; the target is kept.
-: ADD-BINDING-TARGET ( ^doc ^binding ^navigation -- )
+: BIND-TARGET ( ^doc ^binding ^navigation -- )
    {: d:^ b:^ n:^ :}
-   n NULL-PTR = d DOC-V2? or if exit then
    b BINDING-SET @ {: s:^ :}
    d KIND-BINDING-SECOND s b BINDING-PATH @ OWNED-KEY
-   d FIND {: c:^binding :}
-   c NULL-PTR <> if
-      d c BINDING-OFFSET @ PLACE
-      s" a `Path` no other `NavigationPropertyBinding` of `EntitySet` " REASON:APPEND
-      s ENTITY-SET-NAME @ QUOTE s"  has" REASON:APPEND
-      c BINDING-PATH @ s" remove one of the two bindings" FOUND-QUOTED
-   then
-   d s n TARGET-KEY
-   d b BINDING-TARGET @ NULL-PTR - ADD-TARGET ;
+   d FIND MATCH nullable
+      none OF ENDOF
+      some OF
+         {: c:^binding :}
+         d c BINDING-OFFSET @ PLACE
+         s" a `Path` no other `NavigationPropertyBinding` of `EntitySet` " REASON:APPEND
+         s ENTITY-SET-NAME @ QUOTE s"  has" REASON:APPEND
+         c BINDING-PATH @ s" remove one of the two bindings" FOUND-QUOTED
+      ENDOF
+   ;MATCH
+   b BINDING-TARGET @ MATCH nullable
+      none OF ENDOF
+      some OF d s n TARGET-KEY  d swap PTR>N ADD-TARGET ENDOF
+   ;MATCH ;
+
+: ADD-BINDING-TARGET ( ^doc ^binding nullable<navigation> -- )
+   {: d:^ b:^ n :}
+   d DOC-V2? if exit then
+   n MATCH nullable
+      none OF ENDOF
+      some OF d b rot BIND-TARGET ENDOF
+   ;MATCH ;
+
+: RESOLVE-BINDING ( ^doc ^binding -- )
+   {: d:^ b:^ :}
+   d b TARGET-RESOLVES
+   d b PATH-RESOLVES {: n :}
+   d b n TARGET-FITS
+   d b n ADD-BINDING-TARGET ;
 
 : RESOLVE-BINDINGS ( ^doc -- )
    {: d:^ :}
-   d DOC-BINDINGS @ begin dup NULL-PTR <> while
-      {: b:^ :}
-      d b TARGET-RESOLVES
-      d b PATH-RESOLVES {: n:^ :}
-      d b n TARGET-FITS
-      d b n ADD-BINDING-TARGET
-      b BINDING-NEXT @
-   repeat drop ;
+   d DOC-BINDINGS @ [: d swap RESOLVE-BINDING ;] WALK-BINDINGS ;
 
 \ Seconds sort by their End's role end, then by their set's type's rank.
 : SECOND-KEY ( ^set-end -- n n )
-   dup SET-END-END @ NULL-PTR -
+   dup SET-END-END @ PTR>N
    swap SET-END-SET @ ENTITY-SET-TYPE @ ENTITY-TYPE-RANK @ ;
 
 : KEY<? ( n n n n -- bool )
@@ -2545,12 +2798,21 @@ CAST: >RECORD ( n -- ^t )
 : SECOND<? ( ^set-end ^set-end -- bool )
    swap SECOND-KEY rot SECOND-KEY KEY<? ;
 
+\ An association set SECOND-REJECTED looks up: ADD-LINK put an End in
+\ `seconds` only with its set and role in `targets` and its pair under
+\ `link-second`, and no entry leaves either map.
+: HELD-SET ( nullable<t> -- ^t )
+   MATCH nullable
+      none OF s" metadata.f: a second End's association set is not held" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 \ The second association set at E's role and set is rejected for N.
 : SECOND-REJECTED ( ^doc ^set-end ^navigation -- )
    {: d:^ e:^ n:^ :}
    e SET-END-END @ e SET-END-SET @ {: ae:^ s:^ :}
-   d KIND-LINK-SECOND ae s PAIR-KEY d FIND {: y:^association-set :}
-   d s ae TARGET-KEY d TARGET-FIND {: x:^association-set :}
+   d KIND-LINK-SECOND ae s PAIR-KEY d FIND HELD-SET {: y:^association-set :}
+   d s ae TARGET-KEY d DOC-MODEL @ TARGETS-OF d KEY$ MAP-RECORD HELD-SET {: x:^association-set :}
    d y ASSOCIATION-SET-PLACE
    s" `AssociationSet` " REASON:APPEND y ASSOCIATION-SET-NAME @ QUOTE
    s"  to be the only one for `EntitySet` " REASON:APPEND s ENTITY-SET-NAME @ QUOTE
@@ -2562,7 +2824,7 @@ CAST: >RECORD ( n -- ^t )
 \ interval; the first second at or above the owner's rank decides.
 : REACHES-SECOND ( ^doc ^navigation -- )
    {: d:^ n:^ :}
-   n NAVIGATION-FROM @ NULL-PTR - {: from:n :}
+   n NAVIGATION-FROM @ PTR>N {: from:n :}
    n NAVIGATION-OWNER @ {: o:^ :}
    d DOC-SECONDS @ {: es:^ :}
    d DOC-SECOND-COUNT @ {: count:n :}
@@ -2575,37 +2837,60 @@ CAST: >RECORD ( n -- ^t )
    end from = rank o ENTITY-TYPE-RANK-END @ <= and 0= if exit then
    d e n SECOND-REJECTED ;
 
+: TYPE-SECONDS ( ^doc ^entity-type -- )
+   {: d:^ t:^ :}
+   t ENTITY-TYPE-NAVIGATIONS @ [: d swap REACHES-SECOND ;] WALK-NAVIGATIONS ;
+
 \ V2: a role and a set two association sets share are rejected when a
 \ navigation from that role is the set's type's or a base type's.
 : RESOLVE-SECONDS ( ^doc -- )
    {: d:^ :}
    d DOC-V2? 0= d DOC-SECOND-COUNT @ 0= or if exit then
    d DOC-SECONDS @ d DOC-SECOND-COUNT @ [: SECOND<? ;] SORT:SORT!
-   d DOC-TYPES @ begin dup NULL-PTR <> while
-      dup ENTITY-TYPE-NAVIGATIONS @ begin dup NULL-PTR <> while
-         d over REACHES-SECOND NAVIGATION-NEXT @
-      repeat drop
-      ENTITY-TYPE-NEXT @
-   repeat drop ;
+   d DOC-TYPES @ [: d swap TYPE-SECONDS ;] WALK-TYPES ;
 
 \ Moves A's list onto LIST's.
-: ATTACH ( ^annotation ^^annotation -- )
-   {: a:^ list:^ :}
-   a begin dup NULL-PTR <> while
-      {: b:^annotation :}
-      b ANNOTATION-NEXT @
-      list @ b ANNOTATION-NEXT !
-      b list !
-   repeat drop ;
+: ATTACH ( nullable<annotation> ^nullable<annotation> -- )
+   {: list:^ :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF
+            {: b:^annotation :}
+            b ANNOTATION-NEXT @
+            list @ b ANNOTATION-NEXT !
+            b NULLABLE:SOME list ! true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
 
-: ATTACH-RESTRICTIONS ( ^restriction ^^restriction -- )
-   {: r:^ list:^ :}
-   r begin dup NULL-PTR <> while
-      {: g:^restriction :}
-      g RESTRICTION-NEXT @
-      list @ g RESTRICTION-NEXT !
-      g list !
-   repeat drop ;
+: ATTACH-RESTRICTIONS ( nullable<restriction> ^nullable<restriction> -- )
+   {: list:^ :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF
+            {: g:^restriction :}
+            g RESTRICTION-NEXT @
+            list @ g RESTRICTION-NEXT !
+            g NULLABLE:SOME list ! true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
+
+\ The property NAME of the type HEAD names takes the block's annotations.
+: PROPERTY-BLOCK ( ^doc ^block str str -- )
+   {: d:^ b:^ head:str tail:str :}
+   d head FIND-TYPE MATCH nullable
+      none OF ENDOF
+      some OF
+         {: t:^ :}
+         d KIND-PROPERTY-NAME t tail OWNED-KEY d FIND MATCH nullable
+            none OF ENDOF
+            some OF b BLOCK-ANNOTATIONS @ swap PROPERTY-ANNOTATIONS ATTACH ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
 
 \ A Target naming a type or property takes the block's annotations, a set of
 \ the container its restrictions; others, as SAP's navigations, are read past.
@@ -2614,25 +2899,25 @@ CAST: >RECORD ( n -- ^t )
    b BLOCK-TARGET @ {: text:str :}
    text SLASH {: i:n :}
    i 0 < if
-      d text FIND-TYPE dup NULL-PTR = if drop exit then
-      b BLOCK-ANNOTATIONS @ swap ENTITY-TYPE-ANNOTATIONS ATTACH exit
+      d text FIND-TYPE MATCH nullable
+         none OF ENDOF
+         some OF b BLOCK-ANNOTATIONS @ swap ENTITY-TYPE-ANNOTATIONS ATTACH ENDOF
+      ;MATCH exit
    then
    text i SPLIT {: head:str tail:str :}
    d head CONTAINER-PATH? if
-      d tail FIND-SET dup NULL-PTR = if drop exit then
-      b BLOCK-RESTRICTIONS @ swap ENTITY-SET-RESTRICTIONS ATTACH-RESTRICTIONS exit
+      d tail FIND-SET MATCH nullable
+         none OF ENDOF
+         some OF
+            b BLOCK-RESTRICTIONS @ swap ENTITY-SET-RESTRICTIONS ATTACH-RESTRICTIONS
+         ENDOF
+      ;MATCH exit
    then
-   d head FIND-TYPE {: t:^ :}
-   t NULL-PTR = if exit then
-   d KIND-PROPERTY-NAME t tail OWNED-KEY d FIND {: p:^property :}
-   p NULL-PTR = if exit then
-   b BLOCK-ANNOTATIONS @ p PROPERTY-ANNOTATIONS ATTACH ;
+   d b head tail PROPERTY-BLOCK ;
 
 : RESOLVE-BLOCKS ( ^doc -- )
    {: d:^ :}
-   d DOC-BLOCKS @ begin dup NULL-PTR <> while
-      d over BLOCK BLOCK-NEXT @
-   repeat drop ;
+   d DOC-BLOCKS @ [: d swap BLOCK ;] WALK-BLOCKS ;
 
 \ An alias becomes its namespace.
 : TERM ( ^doc ^annotation -- )
@@ -2646,21 +2931,35 @@ CAST: >RECORD ( n -- ^t )
    d KIND-TERM KEY-NEW d list KEY-AT+ d ns STR:LEN KEY-CELL+ d ns KEY+
    d a ANNOTATION-NAME @ KEY+ ;
 
-\ The earlier of A and B in the document; either may be null.
-: EARLIER ( ^annotation ^annotation -- ^annotation )
-   {: a:^ b:^ :}
-   a NULL-PTR = if b exit then
-   b NULL-PTR = if a exit then
-   a ANNOTATION-OFFSET @ b ANNOTATION-OFFSET @ < if a else b then ;
+\ The earlier of A and B in the document.
+: EARLIER ( nullable<annotation> nullable<annotation> -- nullable<annotation> )
+   {: a b :}
+   a MATCH nullable
+      none OF b ENDOF
+      some OF
+         {: x:^annotation :}
+         b MATCH nullable
+            none OF a ENDOF
+            some OF
+               {: y:^annotation :}
+               x ANNOTATION-OFFSET @ y ANNOTATION-OFFSET @ < if a else b then
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
 
-\ The candidate A makes when an annotation in LIST has its term, else null.
-: UNIQUE ( ^doc ^annotation ^annotation -- ^annotation )
+\ The candidate A makes when an annotation in LIST has its term.
+: UNIQUE ( ^doc ^annotation ^annotation -- nullable<annotation> )
    {: d:^ list:^ a:^ :}
    d list a TERM-KEY
-   d HELD? 0= if d a REMEMBER-AT NULL-PTR exit then
-   d FIND {: held:^annotation :}
-   held ANNOTATION-OFFSET @ a ANNOTATION-OFFSET @ < if a exit then
-   d a REMEMBER-AT held ;
+   d FIND MATCH nullable
+      none OF d a REMEMBER-AT NULLABLE:NONE ENDOF
+      some OF
+         {: held:^annotation :}
+         held ANNOTATION-OFFSET @ a ANNOTATION-OFFSET @ < if a NULLABLE:SOME
+         else d a REMEMBER-AT held NULLABLE:SOME then
+      ENDOF
+   ;MATCH ;
 
 \ The Annotation at AT is rejected as a second of the term NAMESPACE, NAME.
 : SECOND-TERM ( ^doc n str str -- )
@@ -2670,36 +2969,44 @@ CAST: >RECORD ( n -- ^t )
    s"  of " REASON:APPEND ns QUOTE s"  per target" REASON:APPEND
    s" a second" s" remove one of the two" FOUND ;
 
-\ A, unless null, is rejected as a second annotation of its term.
-: DUPLICATE ( ^doc ^annotation -- )
-   {: d:^ a:^ :}
-   a NULL-PTR = if exit then
-   d a ANNOTATION-OFFSET @ a ANNOTATION-NAMESPACE @ a ANNOTATION-NAME @
-   SECOND-TERM ;
+\ A, unless none, is rejected as a second annotation of its term.
+: DUPLICATE ( ^doc nullable<annotation> -- )
+   {: d:^ a :}
+   a MATCH nullable
+      none OF ENDOF
+      some OF
+         {: x:^annotation :}
+         d x ANNOTATION-OFFSET @ x ANNOTATION-NAMESPACE @ x ANNOTATION-NAME @
+         SECOND-TERM
+      ENDOF
+   ;MATCH ;
+
+\ A, an annotation of the list from LIST, read; LEAST the least candidate yet.
+: TERM-STEP ( nullable<annotation> ^doc ^annotation ^annotation -- nullable<annotation> )
+   {: least d:^ list:^ a:^ :}
+   d a TERM
+   least d list a UNIQUE EARLIER ;
 
 \ Rejects a second annotation of one term on one target, at its later copy.
-: TERMS ( ^doc ^annotation -- )
-   {: d:^ list:^ :}
-   NULL-PTR list begin dup NULL-PTR <> while
-      {: least:^annotation a:^annotation :}
-      d a TERM
-      least d list a UNIQUE EARLIER
-      a ANNOTATION-NEXT @
-   repeat drop
-   d swap DUPLICATE ;
+: TERMS ( ^doc nullable<annotation> -- )
+   {: d:^ list :}
+   list MATCH nullable
+      none OF ENDOF
+      some OF
+         {: head:^annotation :}
+         NULLABLE:NONE list [: d head rot TERM-STEP ;] WALK-ANNOTATIONS
+         d swap DUPLICATE
+      ENDOF
+   ;MATCH ;
 
 : TYPE-TERMS ( ^doc ^entity-type -- )
    {: d:^ t:^ :}
    d t ENTITY-TYPE-ANNOTATIONS @ TERMS
-   t ENTITY-TYPE-PROPERTIES @ begin dup NULL-PTR <> while
-      d over PROPERTY-ANNOTATIONS @ TERMS PROPERTY-NEXT @
-   repeat drop ;
+   t ENTITY-TYPE-PROPERTIES @ [: PROPERTY-ANNOTATIONS @ d swap TERMS ;] WALK-PROPERTIES ;
 
 : RESOLVE-TERMS ( ^doc -- )
    {: d:^ :}
-   d DOC-TYPES @ begin dup NULL-PTR <> while
-      d over TYPE-TERMS ENTITY-TYPE-NEXT @
-   repeat drop ;
+   d DOC-TYPES @ [: d swap TYPE-TERMS ;] WALK-TYPES ;
 
 : CAPABILITIES$ ( -- str ) s" Org.OData.Capabilities.V1" ;
 
@@ -2755,20 +3062,26 @@ CAST: >RECORD ( n -- ^t )
    k at r g MEMBER-ALLOWED CLASH r g MEMBER-EXCLUDED CLASH
    r g MEMBER-REQUIRED CLASH r g MEMBER-REQUIRED-PATHS CLASH ;
 
-\ S's restrictions of C combined into one, in any order; null for none.
-: COMBINED ( ^doc ^entity-set capability -- ^restriction )
+\ G, when a restriction of C, combined into R, the restrictions combined so
+\ far, with the earliest clash K at AT.
+: COMBINE-STEP ( nullable<restriction> member n ^doc capability ^restriction -- nullable<restriction> member n )
+   {: r k:member at:n d:^ c:capability g:^ :}
+   g RESTRICTION-CAPABILITY @ c CAPABILITY-EQ d g CAPABILITIES? and 0= if
+      r k at exit
+   then
+   k at g RESTRICTION-TWICE @ g RESTRICTION-TWICE-AT @ EARLIER-CLASH
+   {: k2:member at2:n :}
+   r MATCH nullable
+      none OF g NULLABLE:SOME k2 at2 ENDOF
+      some OF {: held:^restriction :} r k2 at2 held g COMBINE ENDOF
+   ;MATCH ;
+
+\ S's restrictions of C combined into one, in any order.
+: COMBINED ( ^doc ^entity-set capability -- nullable<restriction> )
    {: d:^ s:^ c:capability :}
-   NULL-PTR MEMBER-ALLOWED 0
-   s ENTITY-SET-RESTRICTIONS @ begin dup NULL-PTR <> while
-      {: r:^restriction k:member at:n g:^restriction :}
-      g RESTRICTION-CAPABILITY @ c CAPABILITY-EQ d g CAPABILITIES? and if
-         r NULL-PTR = if g else r then
-         k at g RESTRICTION-TWICE @ g RESTRICTION-TWICE-AT @ EARLIER-CLASH
-         r NULL-PTR <> if r g COMBINE then
-      else r k at then
-      g RESTRICTION-NEXT @
-   repeat drop
-   {: r:^restriction k:member at:n :}
+   NULLABLE:NONE MEMBER-ALLOWED 0
+   s ENTITY-SET-RESTRICTIONS @ [: d c rot COMBINE-STEP ;] WALK-RESTRICTIONS
+   {: r k:member at:n :}
    at 0<> if d at k c SECOND-MEMBER then
    r ;
 
@@ -2780,9 +3093,7 @@ CAST: >RECORD ( n -- ^t )
 
 : RESOLVE-RESTRICTIONS ( ^doc -- )
    {: d:^ :}
-   d DOC-MODEL @ METADATA-SETS @ begin dup NULL-PTR <> while
-      d over SET-RESTRICTIONS ENTITY-SET-NEXT @
-   repeat drop ;
+   d DOC-MODEL @ METADATA-SETS @ [: d swap SET-RESTRICTIONS ;] WALK-SETS ;
 
 : RESOLVE ( ^doc -- )
    {: d:^ :}
@@ -2813,14 +3124,20 @@ CAST: >RECORD ( n -- ^t )
 \ base type and T, so the callback runs over them from the top down.
 : PROPERTIES-IN ( ^entity-type [ ^property -- ] ^u8 NUM:alloc-byte-len -- )
    drop >TYPES {: t:^ q buf:^ :}
-   0 t ENTITY-TYPE-PROPERTIES @ NULL-PTR <> if t
+   0 t ENTITY-TYPE-PROPERTIES @ NULLABLE:SOME? if t NULLABLE:SOME
    else t ENTITY-TYPE-PROPERTY-BASE @ then
-   begin dup NULL-PTR <> while
-      2dup swap cells buf swap + ! ENTITY-TYPE-PROPERTY-BASE @ swap 1+ swap
-   repeat drop
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF
+            2dup swap cells buf swap + ! ENTITY-TYPE-PROPERTY-BASE @ swap 1+ swap
+            true
+         ENDOF
+      ;MATCH
+   while repeat drop
    begin dup 0 > while
       1- dup cells buf swap + @ ENTITY-TYPE-PROPERTIES @
-      begin dup NULL-PTR <> while dup q execute PROPERTY-NEXT @ repeat drop
+      [: q execute ;] WALK-PROPERTIES
    repeat drop ;
 
 : PROPERTIES-OF ( ^entity-type [ ^property -- ] -- )
@@ -2829,14 +3146,20 @@ CAST: >RECORD ( n -- ^t )
 
 : NAVIGATIONS-IN ( ^entity-type [ ^navigation -- ] ^u8 NUM:alloc-byte-len -- )
    drop >TYPES {: t:^ q buf:^ :}
-   0 t ENTITY-TYPE-NAVIGATIONS @ NULL-PTR <> if t
+   0 t ENTITY-TYPE-NAVIGATIONS @ NULLABLE:SOME? if t NULLABLE:SOME
    else t ENTITY-TYPE-NAVIGATION-BASE @ then
-   begin dup NULL-PTR <> while
-      2dup swap cells buf swap + ! ENTITY-TYPE-NAVIGATION-BASE @ swap 1+ swap
-   repeat drop
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF
+            2dup swap cells buf swap + ! ENTITY-TYPE-NAVIGATION-BASE @ swap 1+ swap
+            true
+         ENDOF
+      ;MATCH
+   while repeat drop
    begin dup 0 > while
       1- dup cells buf swap + @ ENTITY-TYPE-NAVIGATIONS @
-      begin dup NULL-PTR <> while dup q execute NAVIGATION-NEXT @ repeat drop
+      [: q execute ;] WALK-NAVIGATIONS
    repeat drop ;
 
 : NAVIGATIONS-OF ( ^entity-type [ ^navigation -- ] -- )
@@ -2855,47 +3178,55 @@ CAST: >RECORD ( n -- ^t )
    b key 1 cells + CELL-VIEW !
    m TARGETS-OF key 2 cells >str MAP:GET ;
 
-\ The targets entry under the addresses A and B, as distances from null.
+\ The targets entry under the addresses A and B.
 : TARGET-OF ( ^metadata n n -- option<n> )
    2 cells MEM:BYTES-ALLOC-LEN [: TARGET-IN ;] MEM:WITH-BYTES ;
 
 \ The set at X's End for the role E plays.
-: END-SET ( ^association-set ^association-end -- ^entity-set )
+: END-SET ( ^association-set ^association-end -- nullable<entity-set> )
    {: x:^ e:^ :}
-   x ASSOCIATION-SET-ENDS @ begin dup NULL-PTR <> while
-      dup SET-END-END @ e = if SET-END-SET @ exit then
-      SET-END-NEXT @
-   repeat drop NULL-PTR ;
+   x ASSOCIATION-SET-ENDS @ begin dup MATCH nullable
+      none OF false ENDOF
+      some OF
+         dup SET-END-END @ e = if drop false
+         else nip SET-END-NEXT @ true then
+      ENDOF
+   ;MATCH while repeat
+   MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF SET-END-SET @ NULLABLE:SOME ENDOF
+   ;MATCH ;
 
 : V2-TARGET ( ^entity-set ^navigation -- nullable<entity-set> )
    {: s:^ n:^ :}
    n NAVIGATION-OWNER @ ENTITY-TYPE-MODEL @
-   s NULL-PTR - n NAVIGATION-FROM @ NULL-PTR - TARGET-OF MATCH option
+   s PTR>N n NAVIGATION-FROM @ PTR>N TARGET-OF MATCH option
       none OF NULLABLE:NONE ENDOF
-      some OF >RECORD n NAVIGATION-TO @ END-SET NULLABLE:SOME ENDOF
+      some OF >RECORD n NAVIGATION-TO @ END-SET ENDOF
    ;MATCH ;
 
 : V4-TARGET ( ^entity-set ^navigation -- nullable<entity-set> )
    {: s:^ n:^ :}
    n NAVIGATION-OWNER @ ENTITY-TYPE-MODEL @
-   s NULL-PTR - n NULL-PTR - TARGET-OF MATCH option
+   s PTR>N n PTR>N TARGET-OF MATCH option
       none OF NULLABLE:NONE ENDOF
       some OF >RECORD NULLABLE:SOME ENDOF
    ;MATCH ;
 
 : KEY-REFS-OF ( ^entity-type [ ^key-ref -- ] -- )
    {: t:^ q :}
-   t ENTITY-TYPE-KEY-HOLDER @ ENTITY-TYPE-KEY @ begin dup NULL-PTR <> while
-      dup q execute KEY-REF-NEXT @
-   repeat drop ;
+   t ENTITY-TYPE-KEY-HOLDER @ ENTITY-TYPE-KEY @ [: q execute ;] WALK-KEY-REFS ;
 
-\ Whether the paths from PATH on list P's name.
-: LISTS? ( ^path ^property -- bool )
-   {: path:^ p:^ :}
-   path begin dup NULL-PTR <> while
-      dup PATH-TEXT @ p PROPERTY-NAME @ STR:= if drop true exit then
-      PATH-NEXT @
-   repeat drop false ;
+\ Whether the paths from the first on list P's name.
+: LISTS? ( nullable<path> ^property -- bool )
+   {: p:^ :}
+   begin dup MATCH nullable
+      none OF false ENDOF
+      some OF
+         dup PATH-TEXT @ p PROPERTY-NAME @ STR:= if drop false
+         else nip PATH-NEXT @ true then
+      ENDOF
+   ;MATCH while repeat NULLABLE:SOME? ;
 
 \ Whether R allows its capability on no property or lists P's name.
 : RESTRICTS? ( ^restriction ^property -- bool )
@@ -2904,17 +3235,19 @@ CAST: >RECORD ( n -- ^t )
    r RESTRICTION-PATHS @ p LISTS? ;
 
 \ Whether LIST holds the sap: attribute NAME with the text TEXT exactly.
-: SAP? ( ^annotation str str -- bool )
-   {: list:^ name:str text:str :}
+: SAP? ( nullable<annotation> str str -- bool )
+   {: list name:str text:str :}
    list s" http://www.sap.com/Protocols/SAPData" name ANNOTATION
    if text STR:= else drop false then ;
 
-\ Whether P's sap: attribute NAME and R, unless null, allow P.
-: ALLOWED? ( ^property str ^restriction -- bool )
-   {: p:^ name:str r:^ :}
+\ Whether P's sap: attribute NAME and R, unless none, allow P.
+: ALLOWED? ( ^property str nullable<restriction> -- bool )
+   {: p:^ name:str r :}
    p PROPERTY-ANNOTATIONS @ name s" false" SAP? if false exit then
-   r NULL-PTR = if true exit then
-   r p RESTRICTS? 0= ;
+   r MATCH nullable
+      none OF true ENDOF
+      some OF p RESTRICTS? 0= ENDOF
+   ;MATCH ;
 
 public
 
@@ -2932,16 +3265,11 @@ public
    d DOC-TYPES @ d DOC-MODEL @ METADATA-TYPES !
    d DOC-MODEL @ ;
 
-: ENTITY-SET ( ^metadata str -- nullable<entity-set> )
-   INDEXED-SET {: s:^ :}
-   s NULL-PTR = if NULLABLE:NONE exit then
-   s NULLABLE:SOME ;
+: ENTITY-SET ( ^metadata str -- nullable<entity-set> ) INDEXED-SET ;
 
 : EACH-ENTITY-SET ( ^metadata [ ^entity-set -- ] -- )
    {: m:^ q :}
-   m METADATA-SETS @ begin dup NULL-PTR <> while
-      dup q execute ENTITY-SET-NEXT @
-   repeat drop ;
+   m METADATA-SETS @ [: q execute ;] WALK-SETS ;
 
 : ENTITY-SET-NAME$ ( ^entity-set -- str ) ENTITY-SET-NAME @ ;
 
@@ -2951,10 +3279,7 @@ public
 : EACH-PROPERTY ( ^entity-type [ ^property -- ] -- ) PROPERTIES-OF ;
 
 \ The type's or a base type's property NAME.
-: PROPERTY ( ^entity-type str -- nullable<property> )
-   FIND-PROPERTY {: p:^ :}
-   p NULL-PTR = if NULLABLE:NONE exit then
-   p NULLABLE:SOME ;
+: PROPERTY ( ^entity-type str -- nullable<property> ) FIND-PROPERTY ;
 
 \ The key in declared order: the type's own, else its nearest base type's.
 : EACH-KEY ( ^entity-type [ ^property -- ] -- )
@@ -2969,10 +3294,7 @@ public
 : EACH-NAVIGATION ( ^entity-type [ ^navigation -- ] -- ) NAVIGATIONS-OF ;
 
 \ The type's or a base type's navigation property NAME.
-: NAVIGATION ( ^entity-type str -- nullable<navigation> )
-   FIND-NAVIGATION {: n:^ :}
-   n NULL-PTR = if NULLABLE:NONE exit then
-   n NULLABLE:SOME ;
+: NAVIGATION ( ^entity-type str -- nullable<navigation> ) FIND-NAVIGATION ;
 
 : NAVIGATION-NAME$ ( ^navigation -- str ) NAVIGATION-NAME @ ;
 : TO-MANY? ( ^navigation -- bool ) NAVIGATION-MANY @ ;
@@ -3031,9 +3353,10 @@ public
    {: s:^ :}
    s ENTITY-SET-ANNOTATIONS @ s" addressable" s" false" SAP?
    if false exit then
-   s ENTITY-SET-READ @ {: r:^restriction :}
-   r NULL-PTR = if true exit then
-   r RESTRICTION-ALLOWED @ ;
+   s ENTITY-SET-READ @ MATCH nullable
+      none OF true ENDOF
+      some OF RESTRICTION-ALLOWED @ ENDOF
+   ;MATCH ;
 
 \ Whether a read of SET must give a $filter: true when SET's
 \ sap:requires-filter or its FilterRestrictions says so, else false.
@@ -3041,9 +3364,10 @@ public
    {: s:^ :}
    s ENTITY-SET-ANNOTATIONS @ s" requires-filter" s" true" SAP?
    if true exit then
-   s ENTITY-SET-FILTER @ {: r:^restriction :}
-   r NULL-PTR = if false exit then
-   r RESTRICTION-REQUIRED @ ;
+   s ENTITY-SET-FILTER @ MATCH nullable
+      none OF false ENDOF
+      some OF RESTRICTION-REQUIRED @ ENDOF
+   ;MATCH ;
 
 \ Whether a $filter on SET must name PROP, a property of SET's type: true when
 \ PROP's sap:required-in-filter or SET's FilterRestrictions says so, else false.
@@ -3051,8 +3375,9 @@ public
    {: s:^ p:^ :}
    p PROPERTY-ANNOTATIONS @ s" required-in-filter" s" true" SAP?
    if true exit then
-   s ENTITY-SET-FILTER @ {: r:^restriction :}
-   r NULL-PTR = if false exit then
-   r RESTRICTION-REQUIRED-PATHS @ p LISTS? ;
+   s ENTITY-SET-FILTER @ MATCH nullable
+      none OF false ENDOF
+      some OF RESTRICTION-REQUIRED-PATHS @ p LISTS? ENDOF
+   ;MATCH ;
 
 ;package
