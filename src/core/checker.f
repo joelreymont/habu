@@ -1461,9 +1461,9 @@ variable LEFT-WHY    \ its DW- code
 PTR-VARIABLE LEFT-NAME-A  variable LEFT-NAME-U   \ the call it names, empty for none
 PTR-VARIABLE MAY-CALL-A  variable MAY-CALL-U     \ the call that made the path PATH-MAY
 variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL holds an earlier one
-\ Pairs the definition's facts decide, in walk order: a quotation that runs it, the type it met, each
-\ one's facts there, MD-FACT- or MD-LOOP-FACTS reason (MD-FACT-EXTRA: both must match), token start, end, UNIFY-KIND.
-8 constant DUE-WIDTH
+\ Pairs the definition's facts decide, in walk order: a quotation that runs it, the type it met, each one's facts there,
+\ MD- reason (MD-FACT-EXTRA: both must match), token start, end, UNIFY-KIND, a kept rejection's term, KT- bits (0 none).
+10 constant DUE-WIDTH
 PTR-VARIABLE DUE-P   variable DUE-CAP   variable DUE-N
 }SCRATCH
 : TRAIL ( -- ^n ) TRAIL-P @ ;
@@ -6108,7 +6108,8 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 : DUE-AT ( n -- ^n ) DUE-WIDTH * cells DUE-P @ + ;
 
 \ The trail takes the pair back with a trial. A pinned failure decides the body.
-: DUE+ ( n n n -- ) {: q:n t:n md:n :}
+: DUE-PUT ( n n n n n n n -- )
+   {: q:n t:n f:n g:n md:n term:n how:n :}
    FAILSET @ 0 <> IF EXIT THEN
    DUE-N @ {: k:n :}
    k 1+ DUE-CAP @ > IF
@@ -6118,8 +6119,12 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    THEN
    k 0 9 TRAIL-LINK  k 1+ DUE-N !
    k DUE-AT {: e:^n :}
-   q e !  t e 1 cells + !  q Q>FACTS e 2 cells + !  t Q>FACTS e 3 cells + !
-   md e 4 cells + !  FAILB @ e 5 cells + !  FAILE @ e 6 cells + !  UNIFY-KIND @ e 7 cells + ! ;
+   q e !  t e 1 cells + !  f e 2 cells + !  g e 3 cells + !
+   md e 4 cells + !  FAILB @ e 5 cells + !  FAILE @ e 6 cells + !  UNIFY-KIND @ e 7 cells + !
+   term e 8 cells + !  how e 9 cells + ! ;
+
+: DUE+ ( n n n -- ) {: q:n t:n md:n :}
+   q t  q Q>FACTS  t Q>FACTS  md 0 0 DUE-PUT ;
 
 \ The reason a type that keeps a quotation at role, in a kept pair's role outer or
 \ 0, rejects its facts.
@@ -6198,10 +6203,90 @@ variable CALL-TYPE
    from Q>KEPT to Q>KEPT and to TRAIL-MASK!
    to d XMASK r XMASK QX! ;
 
-\ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept
-\ roles a quotation pair changes.
-: QUOT-PAIR ( n n -- )
-   {: got:n want:n :}
+\ The trail height where the root-spine step being drained began.
+variable STEP-MARK
+
+\ A unify's failure record: the UF capture and every hit flag with its data.
+\ UREC-CELLS counts the cells UREC-COPY copies.
+23 constant UREC-CELLS
+: UREC-CELL ( ^n bool ^n -- ^n bool ) {: p:^ back:bool v:^ :}
+   back IF p @ v ! ELSE v @ p ! THEN  p cell+ back ;
+\ Copies the record into the cells at p, or back from them.
+: UREC-COPY ( ^n bool -- )
+   UF-ACT UREC-CELL  UF-EXP UREC-CELL  UF-SET UREC-CELL  UF-POSN UREC-CELL
+   LIT-HIT UREC-CELL  LIT-V UREC-CELL  LIT-T UREC-CELL  CYCLE-HIT UREC-CELL
+   TAIL-HIT UREC-CELL  TAIL-SKOLEM UREC-CELL  TAIL-ROW UREC-CELL
+   STALE-HIT UREC-CELL  STALE-SELF UREC-CELL  SCOPE-HIT UREC-CELL
+   RAW-FENCE UREC-CELL  CELL-HIT UREC-CELL  CELL-HIT-TYPE UREC-CELL
+   ONE-CELL-VAR UREC-CELL  CELL-HIT-MEM UREC-CELL  FACT-HIT UREC-CELL
+   FACT-TERM UREC-CELL  FACT-KIND UREC-CELL  BASE-PTR-HIT UREC-CELL
+   2drop ;
+
+\ Open trials, innermost last: each saves the trail height, the failure record
+\ and what a drain changes off the trail; QUOT-PAIR-AS restores its frame, UNPAIR CUR- cells.
+9 UREC-CELLS + constant UTRY-WIDTH
+SCRATCH{
+PTR-VARIABLE UTRY   variable UTRY-CAP   variable UTRY-N
+}SCRATCH
+: UTRY-AT ( n -- ^n ) UTRY-WIDTH * cells UTRY @ + ;
+
+: U-TRIAL ( -- )
+   UTRY UTRY-CAP UTRY-N @ 1 + UTRY-WIDTH ARENA-ENTRIES-ENSURE
+   UTRY-N @ UTRY-AT {: e:^ :}
+   TRAIL-N @ e !  USP @ e cell+ !  HOLD-I-N @ e 2 cells + !
+   KEPT-RUN @ e 3 cells + !  KEPT-RUN-T @ e 4 cells + !  MOVED @ e 5 cells + !
+   FORALL-OPEN-N @ e 6 cells + !  INHSET @ e 7 cells + !  STEP-MARK @ e 8 cells + !
+   e 9 cells + RES-FALSE UREC-COPY
+   1 UTRY-N +! ;
+
+: UTRY-TOP ( -- ^n ) UTRY-N @ 1 - UTRY-AT ;
+
+\ Takes back all the innermost trial changed but its failure record; it stays
+\ open. A new UNIFY-GEN drops the PARAM-REPEAT? stamps of binds taken back.
+: U-UNDO ( -- )
+   UTRY-TOP {: e:^ :}
+   e cell+ @ USP !  e @ TRAIL-UNWIND  e 2 cells + @ HOLD-I-N !
+   e 3 cells + @ KEPT-RUN !  e 4 cells + @ KEPT-RUN-T !  e 5 cells + @ MOVED !
+   e 6 cells + @ FORALL-OPEN-N !  e 7 cells + @ INHSET !  e 8 cells + @ STEP-MARK !
+   1 UNIFY-GEN +! ;
+
+\ Gives the failure record back what it held when the innermost trial opened.
+: U-UNFAIL ( -- ) UTRY-TOP 9 cells + RES-TRUE UREC-COPY ;
+
+\ Closes the innermost trial; false takes back all but its failure record.
+: ;U-TRIAL ( bool -- ) 0= IF U-UNDO THEN  -1 UTRY-N +! ;
+
+SCRATCH{
+variable SGIN   variable SGOUT
+}SCRATCH
+
+\ What a pair met before its slot is kept does as a kept pair: rejects a stated fact, leaves one
+\ only the run can tell, waits on the definition's facts, or leaves the word where the slot is left.
+1 constant KT-REJECT   2 constant KT-LEAVE   4 constant KT-DUE   8 constant KT-LEFT
+
+\ Whether a quotation on row row, not nested, has block b.
+: ROW-HOLDS-BLOCK? ( n n -- bool ) {: row:n b:n :}
+   row 0= IF RES-FALSE EXIT THEN
+   row R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE E-RES dup TAG T-QUOT = IF
+         Q>BLOCK T-RES b = IF drop RES-TRUE EXIT THEN
+      ELSE drop THEN
+      P>REST R-RES
+   REPEAT drop RES-FALSE ;
+
+\ Whether block variable b is a declared input quotation's, which a RECURSE instance shares.
+: OWN-INPUT? ( n -- bool ) SGIN @ swap ROW-HOLDS-BLOCK? ;
+
+\ Whether own input o is kept: its block is a kept one or a declared output's.
+: OWN-KEPT? ( n -- bool ) {: o:n :}
+   o Q>BLOCK T-RES {: b:n :}
+   b ISVAR IF b PAY NSCOPE-OF NS-KEPT = IF RES-TRUE EXIT THEN THEN
+   SGOUT @ b ROW-HOLDS-BLOCK? ;
+
+\ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept roles a pair changes.
+\ As-kept pairs as if want's slot kept got; an own input not yet kept is also paired so, in a trial.
+: QUOT-PAIR-AS ( n n bool -- n n n n )
+   {: got:n want:n as-kept:bool :}
    CUR-ROLE @ {: role:n :}   role ROLE-FLIP {: flip:n :}
    USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
    KEPT-ROLE @ {: kr0:n :}   KEPT-WANT @ {: kw0:n :}
@@ -6212,7 +6297,7 @@ variable CALL-TYPE
    dem ROLE-D1 ROLE-D2 or = {: inv:bool :}
    want Q>BLOCK T-RES {: b:n :}
    inv 0=  role ROLE-D2 and 0 <> and IF
-      role ROLE-NEG and 0= UNIFY-KIND @ UK-COERCE = and IF NS-KEPT ELSE
+      role ROLE-NEG and 0= UNIFY-KIND @ UK-COERCE = and  as-kept or IF NS-KEPT ELSE
          b ISVAR IF b PAY NSCOPE-OF ELSE 0 THEN
          dup 0= IF want role RETURNED? IF drop NS-KEPT THEN THEN
       THEN
@@ -6224,6 +6309,17 @@ variable CALL-TYPE
    inv kept or handed or join or 0= {: runs:bool :}
    \ Both hold the value itself: a stored one, not one a run is handed.
    inv  role ROLE-NEG and 0= and {: stores:bool :}
+   \ An own input the body has not kept yet may be kept later in the walk.
+   as-kept inv or 0=  role ROLE-D2 and 0 <> and  keeps NS-KEPT <> and
+   dup IF b OWN-INPUT? and THEN {: maybe:bool :}
+   want Q>FACTS {: wf0:n :}
+   maybe IF
+      UOK @ {: uok:bool :}
+      got want PAIR  U-TRIAL
+      got want RES-TRUE RECURSE
+      U-UNFAIL  RES-FALSE ;U-TRIAL  UNPAIR 2drop  uok UOK !
+   ELSE 0 0 0 0 THEN {: kh:n khas:n kmd:n kterm:n :}
+   as-kept UOK @ and {: judged:bool :}
    kept IF role KEPT-ROLE !  want Q>FACTS KEPT-WANT !  0 KEPT-RUN !  0 KEPT-RUN-T ! THEN
    got want role HOLD-PUSH {: g:n w:n :}
    g Q>DOUT RET-ROW !  w Q>DIN RET-FROM !  flip RET-ROLE !  -1 RET-QUOT !
@@ -6241,15 +6337,20 @@ variable CALL-TYPE
    UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
    has want Q>FACTS FACTS-LACKED {: lack:n :}
    has want Q>FACTS FACTS-DUE {: due:n :}
-   keeps NS-LEFT =  lack due or 0 <>  has CTL-OPAQUE and 0 <>  or  and {: left:bool :}
+   lack due or 0 <>  has CTL-OPAQUE and 0 <>  or {: leaves:bool :}
+   keeps NS-LEFT =  leaves and {: left:bool :}
    \ No type states the entry: a body keeping or carrying a quotation where it is
    \ lacked is charged with it, as a call would be, and fails on other facts only.
    kept left 0= and  back or  lack CTL-ENTRY and 0 <> and {: entry:bool :}
    lack CTL-ENTRY invert and {: stated:n :}
    \ Only the run can tell a fact of a body the check left.
-   kept back or  has want Q>FACTS LACKED-LEFT? and
+   has want Q>FACTS LACKED-LEFT? {: lacked:bool :}
+   kept back or  lacked and
    inv  has want Q>FACTS FACTS-LEFT? and  or {: opaque:bool :}
    inv  has want Q>FACTS FACTS-LATER? and {: later:bool :}
+   role ROLE-NEG and 0 <> IF want ELSE
+      got Q>FACTS stated and 0= IF run-t ELSE 0 THEN
+   THEN {: fterm:n :}
    UOK @ IF
       inv IF
          \ A definition that runs the entry is charged with it, so only a side's own CTL-ENTRY counts.
@@ -6266,13 +6367,12 @@ variable CALL-TYPE
          stated FACT-HIT !  MD-LOOP-FACTS FACT-KIND !  0 FACT-TERM !  got want U-FAIL
       THEN
       kept left 0= and  stated 0 <> and IF
-         role ROLE-NEG and 0 <> {: input:bool :}
-         input IF want ELSE got Q>FACTS stated and 0= IF run-t ELSE 0 THEN THEN FACT-TERM !
-         role kr0 KEPT-MD FACT-KIND !
+         fterm FACT-TERM !  role kr0 KEPT-MD FACT-KIND !
          has got TRAIL-FACTS!  stated FACT-HIT !  got want U-FAIL
       THEN
    THEN
    UOK @ IF
+      maybe kh 0 <> and IF got want khas wf0 kmd kterm kh DUE-PUT THEN
       left opaque or IF DW-QUOT LEFT-CALL! ELSE
          kept IF has got TRAIL-FACTS!  due 0 <> IF got want role kr0 KEPT-MD DUE+ THEN THEN
          back due 0 <> and IF got want MD-LOOP-FACTS DUE+ THEN
@@ -6296,7 +6396,16 @@ variable CALL-TYPE
    THEN
    HOLD-N @ 1 = IF 0 HF-IS HF @ HOLD-I-N ! THEN
    -1 HOLD-N +!
-   1 UNIFY-GEN +! ;
+   1 UNIFY-GEN +!
+   judged IF
+      stated 0 <> IF KT-REJECT ELSE 0 THEN
+      lacked IF KT-LEAVE or THEN
+      due 0 <> IF KT-DUE or THEN
+      leaves IF KT-LEFT or THEN
+   ELSE 0 THEN
+   has  role kr0 KEPT-MD  fterm ;
+
+: QUOT-PAIR ( n n -- ) RES-FALSE QUOT-PAIR-AS 2drop 2drop ;
 
 
 \ A strict pair's and a layout family argument's demand stands whatever its
@@ -6416,59 +6525,6 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET
    v T-BIND-END PAY TV-HOW {: how:n :}
    how TVP-FIX and 0 <> IF RES-FALSE EXIT THEN
    CUR-STRICT @ 0 <>  how TVP-DOWN and dir =  or ;
-
-\ The trail height where the root-spine step being drained began.
-variable STEP-MARK
-
-\ A unify's failure record: the UF capture and every hit flag with its data.
-\ UREC-CELLS counts the cells UREC-COPY copies.
-23 constant UREC-CELLS
-: UREC-CELL ( ^n bool ^n -- ^n bool ) {: p:^ back:bool v:^ :}
-   back IF p @ v ! ELSE v @ p ! THEN  p cell+ back ;
-\ Copies the record into the cells at p, or back from them.
-: UREC-COPY ( ^n bool -- )
-   UF-ACT UREC-CELL  UF-EXP UREC-CELL  UF-SET UREC-CELL  UF-POSN UREC-CELL
-   LIT-HIT UREC-CELL  LIT-V UREC-CELL  LIT-T UREC-CELL  CYCLE-HIT UREC-CELL
-   TAIL-HIT UREC-CELL  TAIL-SKOLEM UREC-CELL  TAIL-ROW UREC-CELL
-   STALE-HIT UREC-CELL  STALE-SELF UREC-CELL  SCOPE-HIT UREC-CELL
-   RAW-FENCE UREC-CELL  CELL-HIT UREC-CELL  CELL-HIT-TYPE UREC-CELL
-   ONE-CELL-VAR UREC-CELL  CELL-HIT-MEM UREC-CELL  FACT-HIT UREC-CELL
-   FACT-TERM UREC-CELL  FACT-KIND UREC-CELL  BASE-PTR-HIT UREC-CELL
-   2drop ;
-
-\ Open trials, innermost last: each saves the trail height, the failure record
-\ and what a drain changes off the trail; QUOT-PAIR restores its frame, UNPAIR CUR- cells.
-9 UREC-CELLS + constant UTRY-WIDTH
-SCRATCH{
-PTR-VARIABLE UTRY   variable UTRY-CAP   variable UTRY-N
-}SCRATCH
-: UTRY-AT ( n -- ^n ) UTRY-WIDTH * cells UTRY @ + ;
-
-: U-TRIAL ( -- )
-   UTRY UTRY-CAP UTRY-N @ 1 + UTRY-WIDTH ARENA-ENTRIES-ENSURE
-   UTRY-N @ UTRY-AT {: e:^ :}
-   TRAIL-N @ e !  USP @ e cell+ !  HOLD-I-N @ e 2 cells + !
-   KEPT-RUN @ e 3 cells + !  KEPT-RUN-T @ e 4 cells + !  MOVED @ e 5 cells + !
-   FORALL-OPEN-N @ e 6 cells + !  INHSET @ e 7 cells + !  STEP-MARK @ e 8 cells + !
-   e 9 cells + RES-FALSE UREC-COPY
-   1 UTRY-N +! ;
-
-: UTRY-TOP ( -- ^n ) UTRY-N @ 1 - UTRY-AT ;
-
-\ Takes back all the innermost trial changed but its failure record; it stays
-\ open. A new UNIFY-GEN drops the PARAM-REPEAT? stamps of binds taken back.
-: U-UNDO ( -- )
-   UTRY-TOP {: e:^ :}
-   e cell+ @ USP !  e @ TRAIL-UNWIND  e 2 cells + @ HOLD-I-N !
-   e 3 cells + @ KEPT-RUN !  e 4 cells + @ KEPT-RUN-T !  e 5 cells + @ MOVED !
-   e 6 cells + @ FORALL-OPEN-N !  e 7 cells + @ INHSET !  e 8 cells + @ STEP-MARK !
-   1 UNIFY-GEN +! ;
-
-\ Gives the failure record back what it held when the innermost trial opened.
-: U-UNFAIL ( -- ) UTRY-TOP 9 cells + RES-TRUE UREC-COPY ;
-
-\ Closes the innermost trial; false takes back all but its failure record.
-: ;U-TRIAL ( bool -- ) 0= IF U-UNDO THEN  -1 UTRY-N +! ;
 
 \ Whether a fits b by the moves' order in the top pair's context, literal and
 \ strictness aside. A query: it leaves the failure record as it found it.
@@ -7045,7 +7101,7 @@ variable CONFAM    \ resolved family id while CONM = 2
 \ Payload slot of the captured mismatch from the top of the failed expected-row
 \ element; -1 is unknown (a row-level or post-LOGHID failure).
 variable DPOS
-variable SGSEEN   variable SGDECL-BAD   variable SGIN   variable SGOUT
+variable SGSEEN   variable SGDECL-BAD
 variable SGRIN  variable SGROUT  variable SGDBASE  variable SGRBASE
 \ The rows a split-str definition was written with, which its callers see.
 variable SGWIN  variable SGWOUT  variable SGWRIN  variable SGWROUT
@@ -27217,8 +27273,9 @@ variable XPORT-TAIL
    \ the loop's start lacks the facts it has.
    e 7 cells + @ dup UK-JOIN = swap UK-LOOP = or  e 4 cells + @ MD-LOOP-FACTS <> and {: join:bool :}
    md FACT-KIND !  join IF 0 ELSE extra 0 <> IF extra ELSE lack THEN THEN FACT-HIT !
-   md MD-FACT-EXTRA = IF lack ELSE md MD-FACT-UNSTATED =  md MD-LOOP-FACTS = or IF 0 ELSE t THEN THEN
-   FACT-TERM !
+   md MD-FACT-EXTRA = IF lack ELSE
+      md MD-FACT-UNSTATED = IF e 8 cells + @ ELSE md MD-LOOP-FACTS = IF 0 ELSE t THEN THEN
+   THEN FACT-TERM !
    t QUOT-PROV-INST {: t2:n :}   f q Q-FACTS!  g t2 Q-FACTS!
    FRESH MK-ROW {: tail:n :}
    e 7 cells + @ UK-COERCE = IF -1 DEND ! THEN
@@ -27243,15 +27300,37 @@ variable XPORT-TAIL
 \ A kept pair's type may state more than its quotation has. An opaque definition
 \ leaves what the quotation has of its own certain.
 : DUE-JUDGE ( str ^n n -- ) {: cs:str e:^n def:n :}
+   e 9 cells + @ 0 <> IF EXIT THEN
    e 2 cells + @ def FACTS-END {: f:n :}   e 3 cells + @ def FACTS-END {: g:n :}
    f g FACTS-LACKED  e 2 cells + @ g FACTS-LACKED or  CTL-STATABLE and {: lack:n :}
    e 4 cells + @ MD-FACT-EXTRA = IF g f FACTS-LACKED CTL-STATABLE and ELSE 0 THEN {: extra:n :}
    lack extra or 0 <> IF cs e f g lack extra DUE-REJECT EXIT THEN
    f g FACTS-LEFT? IF e DUE-LEFT THEN ;
 
-\ At closer CS, when the definition's facts are known: rejects the first pair they do not fit.
+\ Settles pair e by its block's keep at `;`: left, KT-LEFT leaves the word; kept, the first of
+\ KT-REJECT, KT-LEAVE, KT-DUE rejects, leaves, or hands the pair to DUE-JUDGE; else nothing.
+: DUE-SETTLE ( str ^n -- ) {: cs:str e:^n :}
+   e 9 cells + @ {: how:n :}   e 1 cells + @ {: t:n :}
+   t Q>BLOCK T-RES {: b:n :}
+   b ISVAR IF b PAY NSCOPE-OF NS-LEFT = ELSE RES-FALSE THEN IF
+      how KT-LEFT and 0 <> IF e DUE-LEFT THEN EXIT
+   THEN
+   t OWN-KEPT? 0= IF EXIT THEN
+   how KT-REJECT and 0 <> IF
+      e 2 cells + @ {: f:n :}   e 3 cells + @ {: g:n :}
+      cs e f g  f g FACTS-LACKED CTL-STATABLE and  0 DUE-REJECT EXIT
+   THEN
+   how KT-LEAVE and 0 <> IF e DUE-LEFT EXIT THEN
+   how KT-DUE and 0 <> IF 0 e 8 cells + !  0 e 9 cells + ! THEN ;
+
+\ At closer CS, when the definition's facts are known: settles the pairs a later
+\ keep decides, then rejects the first pair the facts do not fit.
 : DUE-RAISE ( str -- ) {: cs:str :}
    OK @ 0=  FAILSET @ 0 <>  or IF EXIT THEN
+   DUE-N @ 0 ?do
+      cs i DUE-AT DUE-SETTLE
+      OK @ 0= IF unloop EXIT THEN
+   loop
    INH-FACTS {: def:n :}
    DUE-N @ 0 ?do
       cs i DUE-AT def DUE-JUDGE

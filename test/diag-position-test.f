@@ -2934,6 +2934,82 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 0 T=
    s" " 0 LOADED ;
 
+\ The check gives K + 1 records; record K rejects the quotation kept at TOK.
+: KEPT-AT ( n str n n n n -- )
+   {: k:n tok:str line:n col:n bs:n be:n :}
+   s" --verify-only" CHECK
+   GJA-LINE# @ k 1 + T=
+   k s" code" s" E-MISMATCH" FIELD=
+   k s" message" s" this quotation does more than the type that keeps it states" FIELD-HAS
+   k tok line col bs be AT ;
+
+: KV-LINE ( -- )
+   SB-RESET  s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+ ;
+
+\ A recursive call that hands a parameter the body keeps in a later arm is
+\ rejected at the call, as it is with the keeping arm first.
+: TEST-RECURSE-KEPT ( -- )
+   s" a quotation that parses, handed by RECURSE to a parameter kept later" T-LABEL
+   KV-LINE
+   s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 recurse ELSE KV ! THEN ;" SB-APPEND LF+
+   s" rec-kept.f" FIXTURE!
+   0 s" recurse" 2 56 80 87 KEPT-AT
+   s" E-MISMATCH" s" :2:56" 70 LOADED-AT
+   s" the same, the argument moved to another parameter" T-LABEL
+   KV-LINE
+   s" : R ( n [ -- ] [ -- ] -- ) {: a p q :} a 0 > if a 1- [: parse-name drop ;] p RECURSE else q KV ! then ;" SB-APPEND LF+
+   s" rec-kept-moved.f" FIXTURE!
+   0 s" RECURSE" 2 78 102 109 KEPT-AT
+   s" E-MISMATCH" s" :2:78" 70 LOADED-AT
+   s" the same over two calls" T-LABEL
+   KV-LINE
+   s" : R ( n [ -- ] [ -- ] -- ) {: a p q :} a 2 = if 1 p p RECURSE else a 3 = if 2 [: parse-name drop ;] [: ;] RECURSE else q KV ! then then ;" SB-APPEND LF+
+   s" rec-kept-twice.f" FIXTURE!
+   0 s" RECURSE" 2 107 131 138 KEPT-AT
+   s" E-MISMATCH" s" :2:107" 70 LOADED-AT
+   s" the same with a join before the call" T-LABEL
+   KV-LINE
+   s" : R ( n [ -- ] -- ) {: a q :} a 5 > if [: ;] else q then {: p :} a 0 > if a 1- [: parse-name drop ;] RECURSE else p KV ! then ;" SB-APPEND LF+
+   s" rec-kept-joined.f" FIXTURE!
+   0 s" RECURSE" 2 102 126 133 KEPT-AT
+   s" E-MISMATCH" s" :2:102" 70 LOADED-AT
+   s" the same with RECURSE in a quotation that is run" T-LABEL
+   KV-LINE
+   s" : P ( [ -- ] n -- ) 0= IF drop [: parse-name drop ;] 1 [: RECURSE ;] execute ELSE KV ! THEN ;" SB-APPEND LF+
+   s" rec-kept-run.f" FIXTURE!
+   0 s" execute" 2 70 94 101 KEPT-AT
+   s" E-MISMATCH" s" :2:70" 70 LOADED-AT
+   s" the same with the parameter returned through the call" T-LABEL
+   KV-LINE
+   s" : P ( [ -- ] n -- [ -- ] ) 0= IF EXIT THEN drop [: parse-name drop ;] 0 recurse ;" SB-APPEND LF+
+   s" : USE ( -- ) [: ;] 1 P KV ! ;" SB-APPEND LF+
+   s" rec-kept-returned.f" FIXTURE!
+   0 s" recurse" 2 73 97 104 KEPT-AT
+   s" E-MISMATCH" s" :2:73" 70 LOADED-AT
+   KV-LINE
+   s" : P ( [ -- ] n -- [ -- ] ) 0= IF drop [: parse-name drop ;] 1 recurse THEN ;" SB-APPEND LF+
+   s" : USE ( -- ) [: ;] 1 P KV ! ;" SB-APPEND LF+
+   s" rec-kept-returned2.f" FIXTURE!
+   0 s" recurse" 2 63 87 94 KEPT-AT
+   s" E-MISMATCH" s" :2:63" 70 LOADED-AT
+   s" a quotation that runs one its keeper hands it, handed by RECURSE" T-LABEL
+   SB-RESET
+   s" : RUN ( [ -- ] -- ) execute ;" SB-APPEND LF+
+   s" TYPED-VARIABLE XC [ [ -- parses ] -- ]" SB-APPEND LF+
+   s" : P ( [ [ -- parses ] -- ] n -- ) 0= IF drop [: RUN ;] 1 recurse ELSE XC ! THEN ;" SB-APPEND LF+
+   s" rec-kept-hands.f" FIXTURE!
+   0 s" recurse" 3 58 126 133 KEPT-AT
+   0 s" note" s" it may run the `[ -- parses ]` the type that keeps it hands it" NOTE=
+   s" E-MISMATCH" s" :3:58" 70 LOADED-AT
+   s" a quotation that parses, handed by RECURSE after an arm left to the run" T-LABEL
+   MADE-LINES
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : RUNL ( [ -- ] -- ) MADE drop KV ! ;" SB-APPEND LF+
+   s" : P ( [ -- ] n -- ) dup 1 = IF drop RUNL ELSE dup 2 = IF drop drop [: parse-name drop ;] 1 recurse ELSE drop KV ! THEN THEN ;" SB-APPEND LF+
+   s" rec-kept-left.f" FIXTURE!
+   2 s" recurse" 5 92 196 203 KEPT-AT
+   s" E-MISMATCH" s" :5:92" 70 LOADED-AT ;
+
 \ A join widens copies, so the cell or loop start a quotation came from keeps its
 \ own facts, and the place that stores or carries the joined one is named.
 : TEST-JOINED-QUOT ( -- )
@@ -5776,6 +5852,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-QUOT-LEFT-FACT
    TEST-PAYLOAD-QUOT
    TEST-RETURNED-QUOT
+   TEST-RECURSE-KEPT
    TEST-JOINED-QUOT
    TEST-CATCH-LEFT
    TEST-MAYDIE-LEFT
