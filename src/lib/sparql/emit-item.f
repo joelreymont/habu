@@ -174,7 +174,7 @@ STRUCTURE leaf DERIVE addr
    plan r filters false TESTED r ;
 
 \ A copy of the data keys, their vector and their key records in the
-\ allocator.
+\ allocator, with no places: they stay in a region the copy may outlive.
 : COPY-DATA ( ^ALLOC:allocator ^data-keys -- ^data-keys )
    {: al:^ d:^ :}
    d DATA-KEYS-KEYS @ {: ks:^ :}
@@ -184,6 +184,7 @@ STRUCTURE leaf DERIVE addr
       al [type] key ALLOC:NEW {: k:^ :}
       e DATA-KEY-KEY @ BYTE-VIEW k BYTE-VIEW [type] key width>n BYTE-COPY
       k e DATA-KEY-KEY !
+      NULL-PTR e DATA-KEY-PLACES !
    loop
    al [type] data-keys ALLOC:NEW {: c:^ :}
    d BYTE-VIEW c BYTE-VIEW [type] data-keys width>n BYTE-COPY
@@ -1090,26 +1091,31 @@ STRUCTURE leaf DERIVE addr
    state b s FMT:INT$ JOIN$ ;
 
 \ Appends to ks the key column of set s for variable var, its cells one key
-\ each where one.
-: +SET-KEY ( ^plan ^VEC:vector<data-key> n n bool -- )
-   {: plan ks:^ var:n s:n one:bool :}
+\ each where one, with the places of its rows' cells.
+: +SET-KEY ( ^plan ^VEC:vector<data-key> n n bool ^VEC:vector<u32> -- )
+   {: plan ks:^ var:n s:n one:bool places:^ :}
    plan AL [type] key ALLOC:NEW {: key:^ :}
    plan var s KEY-COLUMN$ key KEY-COL ! s key KEY-SET !
    s" " key KEY-FROM ! s" " key KEY-ON !
    s" " key KEY-SLOT-COL !
    ks VEC:PUSH {: e:^ :} key e DATA-KEY-KEY !
-   one e DATA-KEY-ONE ! ;
+   one e DATA-KEY-ONE ! places e DATA-KEY-PLACES ! ;
 
-\ Ors into the byte at flags of each key set with members 1 where the
-\ term's keys in it are not `{}`, and 2 where they are not one key.
-: +TERM-FLAGS ( ^plan n ^u8 -- )
-   {: plan t:n flags :}
+\ Ors into each key set's byte at flags 1 where the term's keys are not `{}`,
+\ 2 where not one key; a set listing it gets its place + 1 at row idx in ps.
+: +TERM-FLAGS ( ^plan n n n ^u8 ^VEC:vector<^VEC:vector<u32>> -- )
+   {: plan t:n idx:n count:n flags ps:^ :}
    plan t KEY-NAME drop {: name:str :}
    plan PLAN-MEMBERS @ {: sets:^ :}
    plan PLAN-STORE @ STORE-KEYS @ VEC:COUNT 0 ?do
       sets i VEC:AT @ {: ms:^ :}
       ms VEC:COUNT 0<> if
          ms name FIND-MEMBER {: m:n :}
+         m ms VEC:COUNT < if
+            ps i VEC:AT {: p:^ :}
+            p @ NULL-PTR = if plan AL count [type] u32 VEC:NEW p ! then
+            m 1+ >U32 p @ idx VEC:AT !
+         then
          m ms VEC:COUNT = if s" {}" else ms m VEC:AT MEMBER-KEYS @ then
          {: keys:str :}
          flags i + {: at :}
@@ -1129,18 +1135,22 @@ STRUCTURE leaf DERIVE addr
       NULL-PTR exit
    then
    plan TREE {: state :}
+   state rows LIST-LENGTH {: count:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR sets ALLOC:BYTES drop {: flags :}
-   rows begin dup 0<> while
-      {: list:n :}
+   work ARENA:ALLOCATOR sets [type] ^VEC:vector<u32> VEC:NEW {: ps:^ :}
+   0 rows begin dup 0<> while
+      {: idx:n list:n :}
       state state list NODE-A@ k ROW-CELL {: t:n :}
-      state t NODE-K N-UNDEF <> if plan t flags +TERM-FLAGS then
-      state list NODE-B@
-   repeat drop
+      state t NODE-K N-UNDEF <> if
+         plan t idx count flags ps +TERM-FLAGS
+      then
+      idx 1+ state list NODE-B@
+   repeat 2drop
    plan AL 0 [type] data-key VEC:NEW {: ks:^ :}
    sets 0 ?do
       flags i + c@ {: f:n :}
-      f 1 and 0<> if plan ks var i f 2 and 0= +SET-KEY then
+      f 1 and 0<> if plan ks var i f 2 and 0= ps i VEC:AT @ +SET-KEY then
    loop
    work mark ARENA:CUT
    ks VEC:COUNT 0= if NULL-PTR exit then
@@ -1163,33 +1173,38 @@ STRUCTURE leaf DERIVE addr
       k 1+ state list NODE-B@
    repeat 2drop cols ;
 
-\ Appends `,` and the term's keys for key column e: an array, `[1]` of it
-\ for one key, NULL for UNDEF.
-: +KEYS-CELL ( ^plan ^rel n ^data-key -- )
-   {: plan v:^ t:n e:^ :}
+\ Appends `,` and the keys of term t, in row idx, for key column e: an
+\ array, `[1]` of it for one key, NULL for UNDEF.
+: +KEYS-CELL ( ^plan ^rel n n ^data-key -- )
+   {: plan v:^ t:n idx:n e:^ :}
    v s" ," +SQL
    plan TREE t NODE-K N-UNDEF = if v s" NULL" +SQL exit then
+   e DATA-KEY-KEY @ {: key:^ :}
+   e DATA-KEY-PLACES @ idx VEC:AT @ {: m:n :}
+   m 0= if s" {}" else
+      plan PLAN-MEMBERS @ key KEY-SET @ VEC:AT @ m 1- VEC:AT MEMBER-KEYS @
+   then {: keys:str :}
    e DATA-KEY-ONE @ {: one:bool :}
    one if v s" (" +SQL then
-   plan t e DATA-KEY-KEY @ v +KEY-ARRAY
+   plan keys key v +KEYS-ARRAY
    one if v s" )[1]" +SQL then ;
 
-\ Appends the row's cells of each key column of cols.
-: +KEY-CELLS ( ^plan ^rel n ^VEC:vector<binding> -- )
-   {: plan v:^ row:n cols:^ :}
+\ Appends the cells of the row, row idx, of each key column of cols.
+: +KEY-CELLS ( ^plan ^rel n n ^VEC:vector<binding> -- )
+   {: plan v:^ row:n idx:n cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT BINDING-DATA @ {: d:^ :}
       d NULL-PTR <> if
          plan TREE row d DATA-KEYS-COLUMN @ ROW-CELL {: t:n :}
          d DATA-KEYS-KEYS @ {: ks:^ :}
-         ks VEC:COUNT 0 ?do plan v t ks i VEC:AT +KEYS-CELL loop
+         ks VEC:COUNT 0 ?do plan v t idx ks i VEC:AT +KEYS-CELL loop
       then
    loop ;
 
-\ Appends the row `(t,...)`, each term a parameter, UNDEF NULL, then its
-\ key cells.
-: +DATA-ROW ( ^plan ^rel n ^VEC:vector<binding> -- )
-   {: plan v:^ row:n cols:^ :}
+\ Appends the row `(t,...)`, row idx, each term a parameter, UNDEF NULL,
+\ then its key cells.
+: +DATA-ROW ( ^plan ^rel n n ^VEC:vector<binding> -- )
+   {: plan v:^ row:n idx:n cols:^ :}
    plan TREE {: state :}
    v s" (" +SQL
    row begin dup 0<> while
@@ -1198,7 +1213,7 @@ STRUCTURE leaf DERIVE addr
       state term NODE-K N-UNDEF = if v s" NULL::jsonb" +SQL
       else plan v term +TERM-ARG then
       state list NODE-B@
-   repeat drop plan v row cols +KEY-CELLS v s" )" +SQL ;
+   repeat drop plan v row idx cols +KEY-CELLS v s" )" +SQL ;
 
 \ Appends `,` and the name of each key column of cols.
 : +KEY-NAMES ( ^rel ^VEC:vector<binding> -- )
@@ -1226,12 +1241,12 @@ STRUCTURE leaf DERIVE addr
       v exit
    then
    v s" (SELECT * FROM (VALUES " +SQL
-   rows begin dup 0<> while
-      {: list:n :}
+   0 rows begin dup 0<> while
+      {: idx:n list:n :}
       list rows <> if v s" ," +SQL then
-      plan v state list NODE-A@ cols +DATA-ROW
-      state list NODE-B@
-   repeat drop
+      plan v state list NODE-A@ idx cols +DATA-ROW
+      idx 1+ state list NODE-B@
+   repeat 2drop
    v s" ) AS d(" +SQL
    cols VEC:COUNT 0 ?do
       i 0<> if v s" ," +SQL then

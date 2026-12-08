@@ -165,12 +165,17 @@ private
       some OF {: r:^ :} p r PAIR-COL @ KEYED-ON? ENDOF
    ;MATCH ;
 
-\ Appends the constant's keys in the key's set, `E'<keys>'::<type>`.
+\ Appends the keys, an SQL array literal, as `E'<keys>'::<type>` of the
+\ key's set.
+: +KEYS-ARRAY ( ^plan str ^key ^rel -- )
+   {: plan keys:str k:^ where:^ :}
+   where s" E'" +SQL where keys +ESCAPED
+   where s" '::" +SQL where plan k KEY-SET@ KEY-SET-TYPE @ +SQL ;
+
+\ Appends the constant's keys in the key's set.
 : +KEY-ARRAY ( ^plan n ^key ^rel -- )
    {: plan node:n k:^ where:^ :}
-   where s" E'" +SQL
-   where plan k KEY-SET @ node KEYS-AMONG +ESCAPED
-   where s" '::" +SQL where plan k KEY-SET@ KEY-SET-TYPE @ +SQL ;
+   plan plan k KEY-SET @ node KEYS-AMONG k where +KEYS-ARRAY ;
 
 \ Appends key k's column under alias `= ANY(<keys>)`, `= (<keys>)[1]` for one
 \ key so the planner folds it to a constant; answers the column it matches.

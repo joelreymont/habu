@@ -64,7 +64,10 @@ STRUCTURE spread-part DERIVE addr
 
 \ A VALUES column's key column of one key set: its name and set, and whether
 \ it holds each row's one key or an array of its keys.
-STRUCTURE data-key DERIVE addr FIELD key ^key FIELD one bool ;STRUCTURE
+STRUCTURE data-key DERIVE addr
+   FIELD key ^key FIELD one bool
+   FIELD places ^VEC:vector<u32>  \ per row: place in the set + 1, else 0
+;STRUCTURE
 
 \ A VALUES column's key columns, of its data block's rows node and column.
 STRUCTURE data-keys DERIVE addr
