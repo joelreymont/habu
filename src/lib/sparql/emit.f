@@ -309,6 +309,13 @@ private
    t s" )" +SQL
    t cols keys ;
 
+\ Each binding of cols becomes, in place, its column of the projection under
+\ alias: its value alone where no late item joins it after the slice.
+: READ-PROJECTION ( ^plan str ^VEC:vector<^item> ^VEC:vector<binding> -- )
+   {: plan alias:str late:^ cols:^ :}
+   late VEC:COUNT 0<> if plan alias cols RELABEL exit then
+   cols VEC:COUNT 0 ?do plan cols i VEC:AT alias VALUE-READ loop ;
+
 \ A statement whose document, its head (parameter k) and `]}}`, passes the
 \ byte limit whatever it holds.
 : OVERSIZE ( ^rel n n -- )
@@ -332,7 +339,7 @@ private
       {: t:^ cols:^ keys:^ :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan t from +AS {: alias:str :}
-   plan alias cols RELABEL
+   plan alias late cols READ-PROJECTION
    plan from where cols RELATION-OF {: p:^ :}
    plan PLAN-NODE @ {: was:n :}
    late VEC:COUNT 0 ?do

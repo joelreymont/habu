@@ -119,11 +119,6 @@ private
    {: plan node:n :}
    plan node plan PLAN-FRAME @ VAR-IN ;
 
-\ A leaf of `alias.vK`.
-: COLUMN-OF ( ^plan str n -- ^rel )
-   {: plan alias:str var:n :}
-   plan PLAN-LEAVES @ NEW-REL {: v:^ :} v alias var +NAME-OF v ;
-
 \ The number of the first of count new aliases, each counted a read.
 : TAKE-ALIASES ( ^plan n -- n )
    {: plan count:n :}
@@ -1087,32 +1082,44 @@ private
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
    NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
 
-\ b reads sp's parts as its variable's columns vK_i of a derived table
-\ under alias: GENERIC, its term their COALESCE, a leaf.
-: SET-PARTS ( ^plan ^binding str ^spread -- )
-   {: plan b:^ alias:str sp:^ :}
-   plan alias b BINDING-VAR @ sp COLUMN-SPREAD {: c:^ :}
-   plan plan PLAN-LEAVES @
-   [: plan c [: drop true ;] TERM-COLUMNS ;] IN-TEXTS-REL {: v:^ :}
-   GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
-   v b false SET-SQL c b BINDING-SPREAD ! ;
+\ Appends part i of variable K's column of a derived table under alias, as a
+\ term: `alias.vK_i`, through the output function of its shape x.
+: +PART-READ ( ^plan ^rel str n n n -- )
+   {: plan v:^ alias:str var:n i:n x:n :}
+   x 0< 0= if v plan x SHAPE@ SHAPE-OUT @ +SQL v s" (" +SQL then
+   v alias +SQL v s" ." +SQL v var i +PART-NAME
+   x 0< 0= if v s" )" +SQL then ;
 
-\ b reads its variable's column of a derived table under alias: `alias.vK`,
-\ its digest kept, or its spread's parts `alias.vK_i`.
-: COLUMN-READ ( ^plan ^binding str -- )
-   {: plan b:^ alias:str :}
-   b BINDING-SPREAD @ {: sp:^ :}
-   sp NULL-PTR <> if plan b alias sp SET-PARTS exit then
-   plan alias b BINDING-VAR @ COLUMN-OF b true SET-SQL ;
-
-\ Appends b's variable's column of a derived table under alias as
-\ COLUMN-READ binds it: `alias.vK`, or the term of its parts.
+\ Appends b's variable's column of a derived table under alias: `alias.vK`,
+\ or its spread's parts as one term, their COALESCE.
 : +COLUMN-READ ( ^plan ^rel str ^binding -- )
    {: plan v:^ alias:str b:^ :}
    b BINDING-VAR @ {: var:n :} b BINDING-SPREAD @ {: sp:^ :}
    sp NULL-PTR = if v alias var +NAME-OF exit then
-   plan alias var sp COLUMN-SPREAD {: c:^ :}
-   v plan c [: drop true ;] TERM-COLUMNS +REL ;
+   sp PART-COUNT 1 > {: several:bool :}
+   several if v s" COALESCE(" +SQL then
+   sp PART-COUNT 0 ?do
+      i 0<> if v s" ," +SQL then
+      plan v alias var i sp i PART-AT SPREAD-PART-SHAPE @ +PART-READ
+   loop
+   several if v s" )" +SQL then ;
+
+\ b reads its variable's column of a derived table under alias by value
+\ alone: a leaf, its digest kept where b had no spread, and it has none now.
+: VALUE-READ ( ^plan ^binding str -- )
+   {: plan b:^ alias:str :}
+   plan PLAN-LEAVES @ NEW-REL {: v:^ :}
+   plan v alias b +COLUMN-READ
+   v b b BINDING-SPREAD @ NULL-PTR = SET-SQL ;
+
+\ VALUE-READ, b's spread now its parts' columns `alias.vK_i`.
+: COLUMN-READ ( ^plan ^binding str -- )
+   {: plan b:^ alias:str :}
+   b BINDING-SPREAD @ {: sp:^ :}
+   plan b alias VALUE-READ
+   sp NULL-PTR = if exit then
+   GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
+   plan alias b BINDING-VAR @ sp COLUMN-SPREAD b BINDING-SPREAD ! ;
 
 \ Appends b's value, or each part's of its spread, `,` between two.
 : +PART-VALUES ( ^plan ^rel ^binding -- )
