@@ -2,6 +2,7 @@
 \ throw, nested, recursive and in two tasks at once.
 require src/lib/test/assert.f
 require src/lib/task.f
+require src/lib/test/wait.f
 
 package QUOTATION-LOCALS-TEST
 private
@@ -63,7 +64,7 @@ defer PLAIN ( -- n )
 
 : MEET ( -- )
    1 ARRIVED atomic-add drop
-   begin ARRIVED atomic@ 2 < while TASK:PAUSE repeat ;
+   [: ARRIVED atomic@ 2 >= ;] TEST-WAIT:POLL ;
 
 
 : MET-SCOPE ( ^n ^n -- )
@@ -77,7 +78,7 @@ defer PLAIN ( -- n )
 
 : WAIT ( ^n -- )
    {: t:^ :}
-   begin t TASK:DONE? 0= while TASK:PAUSE repeat
+   [: t TASK:DONE? ;] TEST-WAIT:POLL
    t TASK:KILL ;
 
 

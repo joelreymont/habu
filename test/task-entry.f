@@ -1,6 +1,7 @@
 \ Starting and restarting workers must not append process code to the image.
 require src/lib/test/assert.f
 require src/lib/task.f
+require src/lib/test/wait.f
 
 package TASK-ENTRY-TEST
 private
@@ -13,7 +14,7 @@ variable CALLS
 : RUN-STABLE ( -- )
    cp@ {: before:n :}
    ['] STEP WORKER TASK:ACTIVATE
-   begin WORKER TASK:DONE? 0= while TASK:PAUSE repeat
+   [: WORKER TASK:DONE? ;] TEST-WAIT:POLL
    WORKER TASK:KILL
    cp@ before T= ;
 

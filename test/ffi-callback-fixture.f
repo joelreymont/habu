@@ -8,6 +8,7 @@ require src/lib/string.f
 require src/lib/ffi-abi.f
 require src/lib/ffi-callback.f
 require src/lib/task.f
+require src/lib/test/wait.f
 require src/lib/codegen.f
 require src/lib/adt/result.f
 
@@ -165,7 +166,7 @@ CALLBACK: CMP-CALLER ( ^u8 ^u8 -- i32 ) 0 FALLBACK ;CALLBACK
    CALLER-ENTERED band cells + @ 0<> if exit then
    1 CALLER-ENTERED band cells + !
    1 CALLER-INSIDE atomic-add drop
-   begin CALLER-INSIDE atomic@ CALLER-WANT @ < while TASK:PAUSE repeat ;
+   [: CALLER-INSIDE atomic@ CALLER-WANT @ >= ;] TEST-WAIT:POLL ;
 
 
 \ For a slot on TASK:CALLER-CONTEXT: a value's hundreds name the sorter whose
@@ -282,7 +283,7 @@ HB-TARGET-WINDOWS? 0= [if]
 [then]
 
 : WAIT-INSIDE ( -- )
-   begin INSIDE atomic@ 0= while TASK:PAUSE repeat ;
+   [: INSIDE atomic@ 0<> ;] TEST-WAIT:POLL ;
 
 \ ---- worker bodies -------------------------------------------------------------
 : JOINED ( result<n,n> -- n )

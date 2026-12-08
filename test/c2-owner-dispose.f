@@ -191,7 +191,7 @@ TASK:MIN-STACK TASK:TASK WORKER-C
 : TASK-A-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
    C2-MEM:BIND 16 ACQUIRE 16 ALLOC-ID TASK-A-INNER
    1 READY atomic!
-   begin GO atomic@ 0= while TASK:PAUSE repeat
+   [: GO atomic@ 0<> ;] TEST-WAIT:POLL
    C2-MEM:UNBIND ;
 
 : TASK-A-ROOT ( mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> )
@@ -251,7 +251,7 @@ TASK:MIN-STACK TASK:TASK WORKER-C
    20 CALLS @ SEEN-CALLS !
    20 CALLS @ 0= if 20 FOREIGN-CELL @ c@ SEEN-BYTE ! then ;
 
-: WAIT-GO ( -- ) begin GO atomic@ 0= while TASK:PAUSE repeat ;
+: WAIT-GO ( -- ) [: GO atomic@ 0<> ;] TEST-WAIT:POLL ;
 
 : HALT-FIN-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
    C2-MEM:BIND 20 ACQUIRE 20 ALLOC-ID

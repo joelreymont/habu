@@ -1,6 +1,7 @@
 \ Independent buffers grow and release on four native tasks at once.
 require src/lib/test/assert.f
 require src/lib/task.f
+require src/lib/test/wait.f
 
 package DYNAMIC-BUFFER-TASK-TEST
 private
@@ -19,7 +20,7 @@ variable START
 
 : GATE ( -- )
    1 READY atomic-add drop
-   begin START atomic@ 0= while TASK:PAUSE repeat ;
+   [: START atomic@ 0<> ;] TEST-WAIT:POLL ;
 
 : CHURN-A ( n -- )
    {: k:n :}
@@ -42,7 +43,7 @@ variable START
    GATE ROUNDS-N 0 ?do i churn execute loop ;
 
 : JOIN ( ^n -- n ) {: worker:^ :}
-   begin worker TASK:DONE? 0= while TASK:PAUSE repeat
+   [: worker TASK:DONE? ;] TEST-WAIT:POLL
    worker TASK:THROW@
    worker TASK:KILL ;
 
@@ -51,7 +52,7 @@ variable START
    0 READY atomic! 0 START atomic!
    a WORKER-A TASK:ACTIVATE  b WORKER-B TASK:ACTIVATE
    c WORKER-C TASK:ACTIVATE  d WORKER-D TASK:ACTIVATE
-   begin READY atomic@ 4 < while TASK:PAUSE repeat
+   [: READY atomic@ 4 >= ;] TEST-WAIT:POLL
    1 START atomic! ;
 
 : JOIN-ALL ( -- )

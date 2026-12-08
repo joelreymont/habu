@@ -402,10 +402,11 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
 : TASK-ALLOTS$ ( -- str )
    SB-RESET
    s" require src/lib/task.f" SB-APPEND TASK-LF
+   s" require src/lib/test/wait.f" SB-APPEND TASK-LF
    s" variable TTA-GO" SB-APPEND TASK-LF
    s" variable TTA-DONE" SB-APPEND TASK-LF
-   s" : TTA-BODY ( -- ) begin TTA-GO atomic@ 0= while TASK:PAUSE repeat 8 allot 1 TTA-DONE atomic! ;" SB-APPEND TASK-LF
-   s" : TTA-RUN ( -- ) 1 TTA-GO atomic! begin TTA-DONE atomic@ 0= while TASK:PAUSE repeat ;" SB-APPEND TASK-LF
+   s" : TTA-BODY ( -- ) [: TTA-GO atomic@ 0<> ;] TEST-WAIT:POLL 8 allot 1 TTA-DONE atomic! ;" SB-APPEND TASK-LF
+   s" : TTA-RUN ( -- ) 1 TTA-GO atomic! [: TTA-DONE atomic@ 0<> ;] TEST-WAIT:POLL ;" SB-APPEND TASK-LF
    s" TASK:MIN-STACK TASK:TASK TTA-WORKER" SB-APPEND TASK-LF
    s" ' TTA-BODY TTA-WORKER TASK:ACTIVATE" SB-APPEND TASK-LF
    s" : TTA-AFTER ( -- n ) 7 ;" SB-APPEND TASK-LF
@@ -421,11 +422,12 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
 : TASK-ROLLBACK-LIVE$ ( -- str )
    SB-RESET
    s" require src/lib/task.f" SB-APPEND TASK-LF
+   s" require src/lib/test/wait.f" SB-APPEND TASK-LF
    s" package RW" SB-APPEND TASK-LF
    s" TASK:MIN-STACK TASK:TASK W" SB-APPEND TASK-LF
    s" variable N" SB-APPEND TASK-LF
    S\" : TRY ( -- n ) [: s\" : SPIN ( -- ) begin 1 N +! TASK:PAUSE again ; ' SPIN W TASK:ACTIVATE MISSING-WORD\" evaluate-closed ;] catch ;" SB-APPEND TASK-LF
-   s" : ADVANCE ( -- ) N atomic@ begin dup N atomic@ = while TASK:PAUSE repeat drop ;" SB-APPEND TASK-LF
+   s" : ADVANCE ( -- ) N atomic@ [: dup N atomic@ <> ;] TEST-WAIT:POLL drop ;" SB-APPEND TASK-LF
    S\" : GONE? ( -- bool ) [: s\" ' SPIN drop\" evaluate-closed ;] catch 0<> ;" SB-APPEND TASK-LF
    s" TRY 0<> ADVANCE GONE? and bool>n ." SB-APPEND TASK-LF
    s" : F1 ( n -- n ) 3 * 7 + 11 xor 13 and 5 lshift ;" SB-APPEND TASK-LF
@@ -2529,16 +2531,17 @@ variable BIND-PAIR-MAIN-WON
 : TASK-WORKER-ACTIVATES$ ( -- str )
    SB-RESET
    s" require src/lib/task.f" SB-APPEND TASK-LF
+   s" require src/lib/test/wait.f" SB-APPEND TASK-LF
    s" TASK:MIN-STACK TASK:TASK TWW-OUTER" SB-APPEND TASK-LF
    s" TASK:MIN-STACK TASK:TASK TWW-INNER" SB-APPEND TASK-LF
    s" variable TWW-N" SB-APPEND TASK-LF
    s" variable TWW-UP" SB-APPEND TASK-LF
-   s" : TWW-WAIT ( -- ) begin TWW-UP atomic@ 0= while TASK:PAUSE repeat ;" SB-APPEND TASK-LF
+   s" : TWW-WAIT ( -- ) [: TWW-UP atomic@ 0<> ;] TEST-WAIT:POLL ;" SB-APPEND TASK-LF
    S\" : TWW-TRY ( -- n ) [: s\" : TWW-SPIN ( -- ) begin 1 TWW-N +! TASK:PAUSE again ;" SB-APPEND
    s"  : TWW-START ( -- ) ['] TWW-SPIN TWW-INNER TASK:ACTIVATE 1 TWW-UP atomic! ;" SB-APPEND
    s"  ' TWW-START TWW-OUTER TASK:ACTIVATE TWW-WAIT TWW-OUTER TASK:KILL MISSING-WORD" SB-APPEND
    S\" \" evaluate-closed ;] catch ;" SB-APPEND TASK-LF
-   s" : TWW-ADVANCE ( -- ) TWW-N atomic@ begin dup TWW-N atomic@ = while TASK:PAUSE repeat drop ;" SB-APPEND TASK-LF
+   s" : TWW-ADVANCE ( -- ) TWW-N atomic@ [: dup TWW-N atomic@ <> ;] TEST-WAIT:POLL drop ;" SB-APPEND TASK-LF
    S\" : TWW-GONE? ( -- bool ) [: s\" ' TWW-SPIN drop\" evaluate-closed ;] catch 0<> ;" SB-APPEND TASK-LF
    s" TWW-TRY 0<> TWW-ADVANCE TWW-GONE? and bool>n ." SB-APPEND TASK-LF
    s" : TWW-F1 ( n -- n ) 3 * 7 + 11 xor 13 and 5 lshift ;" SB-APPEND TASK-LF

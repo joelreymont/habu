@@ -34,7 +34,7 @@ variable IMAGE-U
    S\" : R ( n -- n ) 1 + recurse 1 + ;\n: T ( -- n n ) 0 [: R ;] catch ;\nT\n" ;
 
 : TASK$ ( -- str )
-   S\" require src/lib/task.f\nTRUSTED: R ( -- ) recurse recurse ;\n: R0 ( -- ) R ;\nTASK:MIN-STACK TASK:TASK WORKER\n: GO ( -- ) ['] R0 WORKER TASK:ACTIVATE begin WORKER TASK:DONE? 0= while TASK:PAUSE repeat ;\nGO\n" ;
+   S\" require src/lib/task.f\nrequire src/lib/test/wait.f\nTRUSTED: R ( -- ) recurse recurse ;\n: R0 ( -- ) R ;\nTASK:MIN-STACK TASK:TASK WORKER\n: GO ( -- ) ['] R0 WORKER TASK:ACTIVATE [: WORKER TASK:DONE? ;] TEST-WAIT:POLL ;\nGO\n" ;
 
 \ stderr starts with the record's first line.
 : EXPECT-LINE ( str str -- ) {: want:str label:str :}

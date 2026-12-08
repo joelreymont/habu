@@ -51,7 +51,7 @@ create LIT-SRC LIT-SRC-CAP allot
 \ ( n -- ) overflow word.
 : TASK-OVERFLOW ( -- )
    s" a task that overflows its own data stack exits 102 (data)" T-LABEL
-   s" require src/lib/task.f : X ( n -- ) begin dup recurse again ; : X0 ( -- ) 0 X ; TASK:MIN-STACK TASK:TASK WORKER : GO ( -- ) ['] X0 WORKER TASK:ACTIVATE begin WORKER TASK:DONE? 0= while TASK:PAUSE repeat ; GO"
+   s" require src/lib/task.f require src/lib/test/wait.f : X ( n -- ) begin dup recurse again ; : X0 ( -- ) 0 X ; TASK:MIN-STACK TASK:TASK WORKER : GO ( -- ) ['] X0 WORKER TASK:ACTIVATE [: WORKER TASK:DONE? ;] TEST-WAIT:POLL ; GO"
    REJECTED-DATA ;
 
 public

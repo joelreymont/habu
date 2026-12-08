@@ -6,6 +6,7 @@ require src/core/exit-status.f
 require test/ffi-callback-fixture.f
 require src/lib/string.f
 require src/lib/task.f
+require src/lib/test/wait.f
 require src/lib/ffi-callback.f
 
 package FFI-CB-TEST
@@ -17,7 +18,7 @@ using FFI-CB
 : RAID ( n -- ) {: wait:n :}
    PARK
    wait 0 <> if
-      begin DATA-VA >CELL CB-OWNER + atomic@ 0= while TASK:PAUSE repeat
+      [: DATA-VA >CELL CB-OWNER + atomic@ 0<> ;] TEST-WAIT:POLL
    then
    THREAD-ARRAY 200 ARRAY-FILL
    THREAD-ARRAY BYTE-VIEW ARRAY-N CELL CMP-FN @ QSORT ;

@@ -8,6 +8,7 @@ require src/lib/test/assert.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
 require src/lib/task.f
+require src/lib/test/wait.f
 require src/lib/process.f
 require src/lib/time.f
 
@@ -49,7 +50,7 @@ $400000000000000 constant BIG-N
 
 : GATE ( -- )
    1 READY atomic-add drop
-   begin START atomic@ 0= while TASK:PAUSE repeat ;
+   [: START atomic@ 0<> ;] TEST-WAIT:POLL ;
 
 \ One round: a caught E-MEM-MAP whose sent record is exp counts in caught, any
 \ other outcome in odd.
@@ -69,7 +70,7 @@ $400000000000000 constant BIG-N
    REJECTION:CAPTURE  REJECTION:BUFFER-OFF ;
 
 : JOIN ( ^n -- n ) {: worker:^ :}
-   begin worker TASK:DONE? 0= while TASK:PAUSE repeat
+   [: worker TASK:DONE? ;] TEST-WAIT:POLL
    worker TASK:THROW@
    worker TASK:KILL ;
 
@@ -89,7 +90,7 @@ public
    [: ['] TRY-B EXP-B EXP-B-U @ >str CAUGHT-B ODD-B SPIN ;] WORKER-B TASK:ACTIVATE
    [: ['] TRY-C EXP-C EXP-C-U @ >str CAUGHT-C ODD-C SPIN ;] WORKER-C TASK:ACTIVATE
    [: ['] TRY-D EXP-D EXP-D-U @ >str CAUGHT-D ODD-D SPIN ;] WORKER-D TASK:ACTIVATE
-   begin READY atomic@ 4 < while TASK:PAUSE repeat
+   [: READY atomic@ 4 >= ;] TEST-WAIT:POLL
    1 START atomic!
    WORKER-A JOIN {: ra:n :}  WORKER-B JOIN {: rb:n :}
    WORKER-C JOIN {: rc:n :}  WORKER-D JOIN {: rd:n :}
