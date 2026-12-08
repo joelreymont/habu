@@ -318,6 +318,8 @@ variable BIG-U
    S\" = declared: str --\n   = inferred: str -- str pdc-lin\n   = help: give `+`" path GE-EXPECT-ERR-HAS
    S\" = declared: pdc-two --\n   = inferred: pdc-two --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
    S\" = declared: ^pdc-own --\n   = inferred: ^pdc-own -- pdc-own\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: --\n   = help: give `is` [ [ -- ] -- ]" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: --\n   = help: state `renders` in the type that keeps it" path GE-EXPECT-ERR-HAS
    S\" = declared: --\n   = inferred: -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS
    S\" = declared: n --\n   = inferred: n --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
    S\" = declared: n -- n\n   = inferred: n -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS ;

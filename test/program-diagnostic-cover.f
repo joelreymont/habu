@@ -63,5 +63,12 @@ defer PDC-2P ( -- ^pdc-two )
 : PDC-OLD ( -- ) true 1 + drop 5 PDC-OWN PDC-N atomic-cas ;
 : PDC-STALE1 ( n -- ) [: drop 3 7 throw ;] catch {: code:n :} true 1 + drop PDC-N ! ;
 : PDC-STALECAS ( n -- n ) 5 swap [: drop 3 7 throw ;] catch {: code:n :} true 1 + drop PDC-N atomic-cas ;
+\ A rejected `is` takes the callable it judged.
+defer PDC-DX ( [ -- ] -- )
+: PDC-RUN2 ( n -- ) drop ;
+: PDC-INST2 ( -- ) 5 ['] PDC-RUN2 is PDC-DX drop ;
+: PDC-RUN ( [ -- ] -- ) execute ;
+defer PDC-DR ( [ -- renders ] -- )
+: PDC-INST ( -- ) ['] PDC-RUN is PDC-DR ;
 CHECK:MULTI-ERR-END . cr
 s" ok" type cr

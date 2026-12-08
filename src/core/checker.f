@@ -24487,7 +24487,10 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    q QCON-BEGIN
    FRESH MK-ROW {: rest :}   q rest MK-PUSH {: want:n :}
    TRAIL-N @ {: mark:n :}
-   want SUNI-IN   \ the callable meets the defer's effect as a call's argument does
+   DCUR @ {: pre:n :}
+   \ the callable meets the defer's effect as a call's argument does; a failed
+   \ unify took back its binds, so the splice drops the callable from pre
+   pre want UNIFY-IN {: fit:bool :}  fit want SUNI-END
    edge IF
       OK @ IF QCON-OK? IF ROOT-CHOSEN 0= IF rest DCUR ! EXIT THEN THEN THEN
       want mark sym KEEP-REJECT  rest DCUR ! EXIT
@@ -24510,7 +24513,8 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
          sym MD-CALLABLE-CHOSEN IS-REJECT
       THEN
    THEN
-   rest DCUR ! ;
+   rest DCUR !
+   fit 0= IF want rest pre JUDGED-SPLICE THEN ;
 
 \ Defer sym's contract from its effect in FEP; the term states the defer's
 \ facts, which a stored callable must not exceed.
