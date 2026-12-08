@@ -349,11 +349,10 @@ TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERN
 : END-WRITE ( n bool -- )
    {: app:n entry:bool :}
    0 TEXT-U !
-   s\" REQUIRE-REG:BOOT-OPEN\n" TEXT+
    REQUIRE-REG:COUNT REQUIRE-REG:BASE ?do
       i REQUIRE-REG:SLOT i REQUIRE-REG:LEN >str i app < i REG-FILE? REG-ENTRY
    loop
-   s\" REQUIRE-REG:BOOT-FREEZE\nREQUIRE-REG:PERSIST\n" TEXT+
+   s\" REQUIRE-REG:PERSIST\n" TEXT+
    SPANS+
    s\" REQUIRES:PERSIST\nRUNTIME:INSTALL\n" TEXT+
    POSIX? if s\" PROFILER:INSTALL\n" TEXT+ then

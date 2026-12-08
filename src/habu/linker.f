@@ -4353,7 +4353,7 @@ TYPED-VARIABLE LOG-ROOTS ^VEC:vector<u8>
 \ The resolved path into the build's registry once, as `provided` stores it.
 : REG+ ( str -- )
    dup REQUIRE-KNOWN? if drop exit then
-   REQUIRE-REG:STORE drop ;
+   REQUIRE-REG:APPEND ;
 
 : LOAD-KIND? ( n -- bool )
    {: kind:n :}

@@ -1,15 +1,14 @@
 \ include.f: checked source loading. SOURCE-ROOT resolves paths against the owner
-\ root, REQUIRE-REG records loaded files (engine entries frozen at boot), the event
-\ log feeds a discovery pass, and the frames hold each open file. `include` only
-\ composes source; package reopening owns shared namespace.
+\ root, REQUIRE-REG records loaded files, the event log feeds a discovery pass,
+\ and the frames hold each open file. `include` only composes source; package
+\ reopening owns shared namespace.
 \
 \ The engine's own source root: the working directory when it carries the
 \ engine's first entry; else the executable's tree when that does (`%`, two
 \ levels above <tree>/bin/hb); else the working directory. The working
 \ directory comes first because a stdin session's requires search it before
 \ the root and only the root's physical copy of an entry is frozen: with `%`
-\ first, a copied tree there would load as application source. A build's fresh
-\ registry holds no entry, so its entries are relative to the working directory.
+\ first, a copied tree there would load as application source.
 \ Derived on first need from the executable's path and realpath, not through
 \ SOURCE-INPUT: it is a fact of this process. Deriving touches only JOIN, WORK,
 \ Z and CANON scratch, so NORMAL-BUF and CANDIDATE-BUF survive.
@@ -65,24 +64,16 @@ variable REQUIRE-SAVE-BASE
 
 public
 
-\ Entries recorded while the boot registry is open describe what the ENGINE
-\ carries; every other entry, what a process loaded. Only the boot prefix opens
-\ it. Loading this file is not the signal: a build
-\ re-loads it into a booted engine, which would then record every later require
-\ portably and stop recognising its own canonical entries.
+\ An end.f written by an hb older than this include.f calls this; nothing reads what it sets.
 : BOOT-OPEN ( -- )
    INCLUDE-TRUE REQUIRE-BOOT-V ! ;
 
 private
 
-: REQUIRE-BOOT-OPEN? ( -- bool )
-   REQUIRE-BOOT-V @ 0= 0= ;
-
-\ While the registry is open every entry so far is the engine's, because only the
-\ prefix records there; once closed, the frozen count says.
+\ The engine's entries are the first PREFIX-N, the block PERSIST lays from its
+\ build's end file; every later entry is one this process loaded.
 : REQUIRE-BOOT-LIMIT ( -- n )
-   REQUIRE-BOOT-OPEN? if REQUIRE-N @ exit then
-   REQUIRE-BOOT-N @ ;
+   PREFIX-N @ ;
 
 ;package
 
@@ -1286,7 +1277,6 @@ public
       s" require: truncate outside the registry" EXIT-STATUS:INTERNAL die
    then
    keep REWIND
-   REQUIRE-BOOT-N @ keep > if keep REQUIRE-BOOT-N ! then
    REQUIRE-BASE @ keep > if keep REQUIRE-BASE ! then
    REQUIRE-SAVE-N @ keep > if keep REQUIRE-SAVE-N ! then
    REQUIRE-SAVE-BASE @ keep > if keep REQUIRE-SAVE-BASE ! then ;
@@ -1308,7 +1298,6 @@ public
       loop
       -1 REQUIRE-N +!
    then
-   REQUIRE-BOOT-N @ idx > if -1 REQUIRE-BOOT-N +! then
    REQUIRE-BASE @ idx > if -1 REQUIRE-BASE +! then
    REQUIRE-SAVE-N @ idx > if -1 REQUIRE-SAVE-N +! then
    REQUIRE-SAVE-BASE @ idx > if -1 REQUIRE-SAVE-BASE +! then ;
@@ -1358,7 +1347,8 @@ private
 
 public
 
-\ The known entry holding path a u, or -1.
+\ The known entry holding path a u, or -1. An entry is its canonical path, which is
+\ absolute where a portable name below the engine root never is, so the two never meet.
 : ENTRY-OF ( str -- n ) {: s:str :}
    REQUIRE-BASE @ begin dup REQUIRE-N @ < while
       dup s rot REQUIRE-PATH= if exit then
@@ -1902,35 +1892,6 @@ public
    OWNER-SAVE OWNER-BUF owner BYTE-COPY
    owner OWNER-U ! ;
 
-: BOOT-REJECT ( str -- ) {: root:str :}
-   s" E-SOURCE-ROOT" REJECTION:OPEN
-   96 REJECTION:EMIT1  REQUEST$ REJECTION:EMIT-STR
-   s" ` is a boot file outside the engine root" REJECTION:EMIT-STR
-   s" root" REJECTION:NOTE  root REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" require it after `REQUIRE-REG:BOOT-FREEZE`, or move it under `" REJECTION:EMIT-STR
-   root REJECTION:EMIT-STR  96 REJECTION:EMIT1
-   EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-\ The name a boot file is recorded as: the spelling BOOT-CANDIDATE asks for. That
-\ is its path below the engine root, or, for a file a directory symlink inside
-\ the root carries from outside it, the request spelled under the root when that
-\ resolves to this very file.
-\ Any other file is rejected by name: its name could only be its canonical path,
-\ and an engine carrying one takes that file for a stranger under every other
-\ root.
-: BOOT-NAME ( str -- str str ) {: s:str :}
-   s STR:LEN CANDIDATE-U ! s STR:DATA CANDIDATE-BUF s STR:LEN BYTE-COPY
-   ENGINE$ {: root:str :}
-   CANDIDATE$ root BELOW? if
-      CANDIDATE$ CANDIDATE$ root RELATIVE exit
-   then
-   root REQUEST$ UNDER root BELOW? if
-      NORMAL-BUF NORMAL-U @ >str CANONICAL drop CANDIDATE$ STR:=
-   else INCLUDE-FALSE then
-   0= if root BOOT-REJECT then
-   CANDIDATE$ root REQUEST$ UNDER root RELATIVE ;
-
 ;package
 
 package REQUIRE-REG
@@ -1943,20 +1904,6 @@ public
    idx SLOT idx LEN >str root FILE-ID {: id:n :}
    id idx ENTRY-ID-ADDR !
    id ;
-
-\ A boot entry is recorded portably, in the one spelling BOOT-ENTRY-OF asks for,
-\ relative to the engine root; a build's fresh registry makes that root the
-\ working directory. Against the load's own owner root a require issued by a
-\ boot file would shorten to a bare basename no query spells, naming a
-\ different file in every directory. A canonical absolute spelling would bake
-\ the build directory into the engine, so two builds of one revision from two
-\ directories would differ. An application entry keeps its canonical identity;
-\ the two cannot collide, as a canonical name begins with `/` and a portable
-\ one never does. The path comes back in storage the store did not reuse, for
-\ the caller's load.
-: STORE ( str -- str )
-   REQUIRE-BOOT-OPEN? if BOOT-NAME else dup then
-   APPEND ;
 
 ;package
 
@@ -2947,10 +2894,10 @@ private
    known if s path REQUIRE-HELD exit then
    w path BUILD-REJECT
    REQUIRE-REG:MARK {: entry:n :}
-   path REQUIRE-REG:STORE {: entry-path:str :}
+   path REQUIRE-REG:APPEND
    DISCOVERY? if exit then
    s entry RESOLVED-ROOT$ REQUIRE-STORED {: id:n :}
-   s SRCLOC:ORIGIN$ w entry-path id entry LOAD-RUN ;
+   s SRCLOC:ORIGIN$ w path id entry LOAD-RUN ;
 
 public
 
@@ -2966,8 +2913,8 @@ public
    s SRCLOC:ORIGIN$ {: t:str :}
    known if t w path REQUIRES:CURRENT@ NO-ENTRY LOAD-RUN exit then
    REQUIRE-REG:MARK {: entry:n :}
-   path REQUIRE-REG:STORE {: entry-path:str :}
-   t w entry-path REQUIRES:CURRENT@ entry LOAD-RUN ;
+   path REQUIRE-REG:APPEND
+   t w path REQUIRES:CURRENT@ entry LOAD-RUN ;
 
 \ `required` of a u for loader word w, the word the program called.
 : REQUIRED-AS ( str str -- )
@@ -3009,7 +2956,7 @@ global
    s" provided" path SOURCE-ROOT:BUILD-REJECT
    s path SOURCE-EVENT:KIND-PROVIDED known REQUIRE-STATE EVENT-RECORD
    known if exit then
-   path REQUIRE-REG:STORE drop ;
+   path REQUIRE-REG:APPEND ;
 
 private
 
@@ -3171,10 +3118,7 @@ public
 : BASE ( -- n )
    REQUIRE-BASE @ ;
 
-\ What the ENGINE provides, as opposed to what this process loaded: the boot
-\ prefix marks its own files `provided` before any user token runs, and freezing
-\ the count at its end separates the two, which REQUIRE-KNOWN? cannot once a
-\ tool's own dependencies are in the registry.
+\ An end.f written by an hb older than this include.f calls this; nothing reads what it sets.
 : BOOT-FREEZE ( -- )
    REQUIRE-N @ REQUIRE-BOOT-N !
    INCLUDE-FALSE REQUIRE-BOOT-V ! ;

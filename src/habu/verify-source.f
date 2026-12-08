@@ -3552,8 +3552,8 @@ variable LOAD-END
    w s [: SOURCE-ROOT:RESOLVE-AT ;] LOADER:RESOLVE {: path:str known:bool :}
    SOURCE-ROOT:RESOLVED-ROOT$ {: root:str :}
    known IF s path root REQUIRES:CURRENT@ COMPOSE-OPEN EXIT THEN
-   path REQUIRE-REG:STORE {: rp:str :}
-   s rp root REQUIRES:CURRENT@ COMPOSE-OPEN ;
+   path REQUIRE-REG:APPEND
+   s path root REQUIRES:CURRENT@ COMPOSE-OPEN ;
 
 \ A require of a u that resolved to path under root: a held path is not
 \ loaded; either way the current file requires its file.
@@ -3561,9 +3561,9 @@ variable LOAD-END
    {: s:str path:str held:bool root:str :}
    held IF s path SOURCE-ROOT:REQUIRE-HELD  path LOAD-HELD LOADED EXIT THEN
    REQUIRE-REG:MARK {: idx:n :}
-   path REQUIRE-REG:STORE {: rp:str :}
+   path REQUIRE-REG:APPEND
    s idx root SOURCE-ROOT:REQUIRE-STORED {: id:n :}
-   s rp root id COMPOSE-OPEN ;
+   s path root id COMPOSE-OPEN ;
 
 : COMPOSE-REQUIRED ( str str -- )
    {: w:str s:str :}
@@ -3577,7 +3577,7 @@ variable LOAD-END
 
 : COMPOSE-PROVIDED ( str str -- )
    [: SOURCE-ROOT:RESOLVE-AT ;] LOADER:RESOLVE IF drop EXIT THEN
-   REQUIRE-REG:STORE drop ;
+   REQUIRE-REG:APPEND ;
 
 PTR-VARIABLE LOAD-A                           \ the path a top-level load loads
 variable LOAD-U
@@ -4966,7 +4966,7 @@ private
    0 PRIM-OPEN-READY !
    REQUIRE-REG:COUNT COMPOSE-REQ0 !
    idx 0 < IF
-      COMPOSE-SUBJ-PATH COMPOSE-SUBJ-PATH-U @ >str REQUIRE-REG:STORE drop
+      COMPOSE-SUBJ-PATH COMPOSE-SUBJ-PATH-U @ >str REQUIRE-REG:APPEND
       COMPOSE-REQ0 @ SOURCE-ROOT:CURRENT$ REQUIRE-REG:MINT
    ELSE
       idx REQUIRE-REG:ID

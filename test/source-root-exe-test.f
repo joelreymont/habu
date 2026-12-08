@@ -533,21 +533,6 @@ variable DEEP-U
    RUN-TREE
    SB-RESET s" no" LINE s" tree" A$ LINE SB$ 0 EXPECT ;
 
-: BOOT-OUTSIDE ( -- )
-   s" a boot file outside the root is rejected by name" T-LABEL
-   PROG-RESET
-   s" package SOURCE-ROOT-EXE-BOOT" PLINE
-   s" : RUN ( -- )" PLINE
-   s"    REQUIRE-REG:BOOT-OPEN" PLINE
-   S\"    SOURCE-ROOT:CWD$ s\q x.f\q SOURCE-ROOT:JOIN required ;" PLINE
-   s" RUN" PLINE
-   s" ;package" PLINE
-   s" foreign/x.f" NULL$ TEXT
-   RUN-TREE
-   s" error[E-SOURCE-ROOT]" REJECTED
-   SB-RESET 96 SB-APPEND-C s" foreign/x.f" A$ SB-APPEND
-   s" ` is a boot file outside the engine root" SB-APPEND SB$ SAYS ;
-
 : CD-PROG ( str -- ) {: rel:str :}
    PROG-RESET s" source-root:cd" rel PATH-LINE ;
 
@@ -681,7 +666,7 @@ variable DEEP-U
    T-RESET
    PREP
    EXE-TREE CWD-TREE LONE PARTIAL NOT-TREE
-   APP WD ENTRY ALIAS FIX-1 FIX-2 BOOT-OUTSIDE
+   APP WD ENTRY ALIAS FIX-1 FIX-2
    PATH-WORDS
    FS:CLEANUP-RUN
    T-REPORT
