@@ -2769,7 +2769,15 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 0 CHECK-EXIT
    GJA-LINE# @ 3 T=
    2 s" !" 7 31 197 198 LEFT-AT
-   s" " 0 LOADED ;
+   s" " 0 LOADED
+   s" a made word whose clause parses, kept where nothing may" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : DF ( -- ) create does> ( -- ) drop parse-name drop ;" SB-APPEND LF+
+   s" DF W1" SB-APPEND LF+
+   s" : USE ( -- ) [: W1 ;] KV ! ;" SB-APPEND LF+
+   s" record-made-parses.f" FIXTURE!
+   0 s" E-MISMATCH" s" !" s" :4:26" 4 26 111 112 REJECTED-BOTH ;
 
 \ LATE calls a word only rendered text defines, which parses.
 : RENDERED-LATE-LINES ( -- )

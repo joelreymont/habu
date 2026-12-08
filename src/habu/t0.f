@@ -1936,7 +1936,7 @@ EXPORT CHECKER-TAPE:K-UNREACHED
 \ A `does>` definer is one text split at M-DOES, just past its `does> `, which
 \ NDEFINITION:CHECK-DOES-HEAD checks. The parent is unit 0 up to the `does>`
 \ token, where it calls `does-patch` with the clause's address (0 for an empty
-\ clause) and the clause's interned signature, then returns. The clause is the
+\ clause) and its made words' interned facts text, then returns. The clause is the
 \ unit after every quotation of the parent text, nested ones included; its own quotations follow it, and an empty clause's unit is still
 \ built. The clause binds locals of its own, whose cells its own scan measured.
 variable EMPTY-CLAUSE               \ whether the clause compiles nothing
@@ -1964,8 +1964,9 @@ EXPORT CHECKER-TAPE:K-NAME
 : DOES-TAIL ( -- )
    NQ @ NESTED @ + CLAUSE !
    EMPTY-CLAUSE @ if 0 PUSH-CONST else CLAUSE @ PUSH-UNIT then
-   NDEFINITION:M-DOES-SIG @ NDEFINITION:M-DOES-SIG-U @ >str INTERN:STRING PUSH-ADDR
-   NDEFINITION:M-DOES-SIG-U @ PUSH-CONST
+   NDEFINITION:DOES-TEXT {: s:str :}
+   s INTERN:STRING PUSH-ADDR
+   s STR:LEN PUSH-CONST
    SPILL-ALL
    NDICT:DOES-PATCH-ENTRY CUT @ NDEFINITION:DOES-SPAN - EMIT-CALL ;
 

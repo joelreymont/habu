@@ -516,8 +516,8 @@ package DOESPATCH
 
 public
 
-\ Native defining words pass the measured clause entry and the already
-\ parsed created-word signature.
+\ Native defining words pass the measured clause entry and the made word's
+\ facts text.
 : PRIM ( -- )
    C G-POP  B G-POP  A G-POP
    B XREG-RBASE CRSIG-A-CELL STR,  C XREG-RBASE CRSIG-U-CELL STR,

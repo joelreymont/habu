@@ -27,6 +27,13 @@ public
 EXPORT CDD-RESP:CDD-RP-D
 ;package
 
+\ Section 13's definer, whose clause names a type only its package sees.
+package CDD-WP
+NEWTYPE cdd-wid
+public
+: CDD-WD ( -- ) create 0 , does> ( cdd-wid -- cdd-wid ) drop ;
+;package
+
 \ The text-writing definer of sections 9-12: MAKE builds `: NAME ( -- ^n )
 \ CDD-GEN:AREA OFF + ;` for the next name and evaluates it, so its word has no
 \ `does>` clause for a checker to read.
@@ -258,11 +265,8 @@ package CERTIFY-DOES-DEFINER
    s" and leaves nothing for the next definition to inherit" T-LABEL
    s" C23 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-AFTER-MADE" CDD-VERDICT UNRESOLVED T= ;
 
-\ Section 7: the wrapper latch's lifetime. The wrapper fact is learned by the
-\ body walk, and three walks are not a definition's own body: a candidate, a
-\ `does>` clause, and the definer body whose own clause already says what it
-\ creates. Each case below checks a record published right after one of those
-\ walks, which must be untouched by it.
+\ Section 7: a candidate, a clause or a definer's own body teaches the next record
+\ nothing; the name after a made word whose clause calls a definer is left to the run.
 : CDD-SECTION-WRAP-LATCH ( -- )
    s" a candidate body may be a wrapper shape and still teach nothing" T-LABEL
    s" C28 ( n -- ) CDD-RES-D" CDD-LIVE-VERDICT ACCEPTED T=
@@ -279,15 +283,15 @@ package CERTIFY-DOES-DEFINER
    s" C31 ( -- ) CERTIFY-DOES-DEFINER:CDD-CD-MADE" CDD-VERDICT ACCEPTED T=
    s" and not the record the definer that clause calls creates" T-LABEL
    s" C32 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-CD-MADE" CDD-VERDICT REJECTED T=
-   s" what that clause created is no definer either" T-LABEL
-   s" C33 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-CD-X" CDD-VERDICT UNRESOLVED T=
+   s" what that clause created is left to the run: the clause calls a definer" T-LABEL
+   s" C33 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-CD-X" CDD-VERDICT DEFERRED T=
    \ The same clause in source order, which is the order that could inherit: the
    \ pre-pass checks the definer's body first and the clause last, so the next
-   \ record published is the created word's (verify-source CREATED-TRUST-NEXT?).
+   \ record published is the created word's.
    s\" package CERTIFY-DOES-DEFINER\npublic\n: CDD-SRC-CD ( n -- ) create , does> ( -- ) drop 3 CDD-RES-D ;\n5 CDD-SRC-CD CDD-SRC-MADE\nCDD-SRC-MADE CDD-SRC-X\n;package\n"
       VERIFY:SOURCE-BUF-IN-SCOPE
-   s" a clause read from source arms nothing the created word takes" T-LABEL
-   s" C34 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-SRC-X" CDD-VERDICT UNRESOLVED T=
+   s" a clause read from source that calls a definer leaves the next name to the run" T-LABEL
+   s" C34 ( -- ^n ) CERTIFY-DOES-DEFINER:CDD-SRC-X" CDD-VERDICT DEFERRED T=
    ;] CHECK:SCOPED ;
 
 \ Section 9: a definer that writes its word as text; a `generates: D ( effect )`
@@ -445,6 +449,8 @@ defer CDD-VSAME ( mut-view<p,q,a,u8> mut-view<p,q,a,u8> -- )
    REJECTION:BUFFER$ s\" \"token\":\"cdd-zz\"}" STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF
    s" false REJECTION:JSON!" TEST-EVAL:RC 0 T=
+   s" a clause's type name is the one its definer's package sees" T-LABEL
+   s" CDD-WP:CDD-WD CDD-WX" TEST-EVAL:RC 0 T=
    s" a clause that never returns owes no output" T-LABEL
    s" : CDD-NORET ( n -- ) create , does> ( n -- ^u8 ) drop 5 throw ;" TEST-EVAL:RC 0 T= ;
 
@@ -500,6 +506,25 @@ defer CDD-VSAME ( mut-view<p,q,a,u8> mut-view<p,q,a,u8> -- )
    s" C59 ( -- n n ) CERTIFY-DOES-DEFINER:CDD-QX-MADE" CDD-VERDICT ACCEPTED T=
    s" C60 ( -- n ) CERTIFY-DOES-DEFINER:CDD-QX-MADE" CDD-VERDICT REJECTED T= ;
 
+\ Section 18: a made word answers its caller as its colon twin does.
+: CDD-BINDER$ ( -- str )
+   s\" : CDD-FD ( -- ) create 0 , does> ( forall<p,[ a -- ]> -- ) drop drop ;\nCDD-FD CDD-FF\n" ;
+
+: CDD-SECTION-TWIN ( -- )
+   s" a made word takes a view" T-LABEL
+   s" : CDD-VD ( -- ) create 0 , does> ( read-view<p,q,u8> -- n ) drop drop 0 ;" TEST-EVAL:RC 0 T=
+   s" CDD-VD CDD-VF  : CDD-VU ( read-view<p,q,u8> -- n ) CDD-VF ;" TEST-EVAL:RC 0 T=
+   s" the pre-pass rejects a made word whose clause binds a callback scope" T-LABEL
+   REJECTION:CAPTURE
+   CDD-BINDER$ CDD-SCOPED 70 T=
+   REJECTION:BUFFER$ s" the declared signature of `CDD-FF` binds a callback scope" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER-OFF
+   s" and so does the load" T-LABEL
+   CDD-BINDER$ s" the declared signature of `CDD-FF` binds a callback scope" CDD-NOT-CERTIFIED
+   s" an immediate made word that evaluates text is rejected in a body" T-LABEL
+   s\" : CDD-ID ( -- ) create 0 , does> ( -- ) drop s\q 8\q evaluate-closed ;  CDD-ID CDD-IV immediate" TEST-EVAL:RC 0 T=
+   s" : CDD-IP ( -- n ) CDD-IV ;" s" error[E-UNMODELED-IMMEDIATE]: `CDD-IV`" CDD-NOT-CERTIFIED ;
+
 \ The native compiler's frame machine is the table its model checks.
 : CDD-SECTION-FRAME-TABLE ( -- )
    s" DOES-FRAME is the table spec/DoesFrameTable.tla holds" T-LABEL
@@ -533,6 +558,7 @@ CDD-SECTION-QUIET-CLAUSE
 CDD-SECTION-PATCH
 CDD-SECTION-QUALIFIED
 CDD-SECTION-OWN-TAIL-LIVE
+CDD-SECTION-TWIN
 CDD-SECTION-FRAME-TABLE
 T-REPORT
 

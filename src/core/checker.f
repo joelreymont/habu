@@ -56,7 +56,7 @@
 \ of NZ-DIV or NZ-THROW where the callee's NORET.NONZERO marks that input and
 \ bit j of NZ-TAKEN is clear; otherwise it sets bit j of NZ-TAKEN. A cell at or
 \ under a value wider than one cell pairs inexactly: taken. A check starts with
-\ every input taken; SIG-INSTALL clears such an input's NZ-TAKEN bit as it seeds it,
+\ every input taken; ROW-SEED clears such an input's NZ-TAKEN bit as it seeds it,
 \ so only a declared signature's inputs are ever marked.
 \ NZ-UNSET holds the inputs the run may still divide by or throw where the
 \ check cannot see: those untaken when a token leaves the rest of the body to
@@ -250,7 +250,7 @@
 \ A cell is intact only when the edge holds there the value the body was given
 \ there, never by its type: another value of that type is not evidence. Each
 \ window cell j starts with a CP-ARG fact of id j, its seed: a declared input's
-\ from SIG-INSTALL, a quotation literal's as the window grows down to the cell.
+\ from ROW-SEED, a quotation literal's as the window grows down to the cell.
 \ The stack words carry the fact; a join keeps it where both paths hold it; a
 \ quotation run or caught gives it back to each cell its literal body or ticked
 \ word leaves in place (Q>KEPT); a called word gives it to each output its
@@ -3885,6 +3885,10 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
    THEN
    RES-FALSE ;
 : SCHEME-TYPE? ( n -- bool ) TWALK-RESET SCHEME-TYPE?* ;
+\ Whether an effect's rows hold a callback binder.
+: ROWS-SCHEME? ( n n n n -- bool ) {: din:n dout:n rin:n rout:n :}
+   din SCHEME-TYPE? dout SCHEME-TYPE? or
+   rin SCHEME-TYPE? or rout SCHEME-TYPE? or ;
 
 SCRATCH{
 variable SCOPE-HIT       \ 1 = scoped storage, 2 = scope used as a value type, 3 = a quotation's block part,
@@ -7988,10 +7992,10 @@ variable XE-PD  variable XE-PR       \ the rows a token step started from
    REPEAT
    2drop XM-ACC @ ;
 
-\ WHICH ROW A MASK'S BITS INDEX. At definition level it is the DECLARED input
-\ row: a signature is parsed onto a base of its own.
+\ WHICH ROW A MASK'S BITS INDEX: at definition level the seeded declared input
+\ row XIN, which a does> clause's data-field address lies above.
 : XBASE-D ( -- n )
-   QDEPTH @ 0=  SGSEEN @ 0 <>  and IF XIN @ ELSE BROW @ THEN ;
+   QDEPTH @ 0=  XIN @ 0 <>  and IF XIN @ ELSE BROW @ THEN ;
 
 \ A signature with no `| rin -- rout` clause leaves SGRIN 0 and its sealed base
 \ row IS RBROW.
@@ -9795,8 +9799,8 @@ variable NPBAD-TERM          \ resolved sealed-family term (kind 0), for family 
 4 constant PE-FIXED-ABI
 32 constant PE-TOP-ONLY           \ prim types a top-level keyword: a body token never takes the row
 
-\ While set, every type var the signature parser mints is TVK-RAW, so raw
-\ dictionary storage does not publish an unrestricted polymorphic effect.
+\ While set, a parsed signature's type vars are TVK-RAW but the scopes and
+\ regions, so raw storage does not publish an unrestricted polymorphic effect.
 variable SIG-RAW-MODE   0 SIG-RAW-MODE !
 : SIG-RAW-DEFINER! ( bool -- ) SIG-RAW-MODE ! ;
 
@@ -9863,7 +9867,7 @@ PTR-VARIABLE SB variable SL variable SI PTR-VARIABLE SS
    @ dup UNBOUND < IF
       negate 2 - dup 1 rshift BIND-DEPTH @ swap - 1- swap 1 and
       MK-BVAR-DOMAIN EXIT THEN
-   SIG-RAW-MODE @ IF dup TVK-RAW! THEN MK-VAR ;
+   MK-VAR ;
 
 : VAR-OF ( n -- n ) 97 - SLOT>VAR ;
 
@@ -11195,6 +11199,13 @@ variable ROOT-SET-W
       ELSE s SGBAD-UNSUPPLIED! THEN
    THEN ;
 
+\ Raises each var to TVK-RAW but a scope's or a region's, which TVK-MEET keeps.
+\ Run at the text's end: a later slot may make a var a scope or a region.
+: SIG-RAW-SEAL ( -- )
+   NMAP-CAP @ 0 ?do
+      i NMAP-SLOT @ dup 0 >= IF TVK-RAW TVK-RAISE-TO ELSE drop THEN
+   loop ;
+
 : PSIG ( -- n n n n )
    PKRESET NMAP-RESET ROWMAP-RESET FAM-RESET  0 SQUOT-N !  0 BIND-DEPTH !  0 SIG-LEVEL !  0 SGHASR !  0 RR-SHARED !
    0 PD-FACTS !
@@ -11206,6 +11217,7 @@ variable ROOT-SET-W
    NEXT-SIG-TOK dup STR:LEN 0 <> IF SGBAD-SYNTAX! ELSE drop THEN
    SB@ SL @ >str PD-IN @ PD-OUT @ PR-IN @ PR-OUT @ SGHASR @ RES-FALSE
    SIG-ROWS-CHECK
+   SIG-RAW-MODE @ IF SIG-RAW-SEAL THEN
    PD-IN @ PD-OUT @ PR-IN @ PR-OUT @ ;
 
 : TAG-VAR ( str bool bool -- n )
@@ -13046,7 +13058,12 @@ $20 constant ER-CONTENT-OFF
 \ The file the record is of, REQUIRES:FILE@: a record with no dictionary slot
 \ is judged by it (USE-CHECK).
 $28 constant ER-FILE-OFF
-$30 constant EFF-REC
+\ A made word's record: the facts its definer's does> clause measured, as a
+\ NORET entry's FLAG, NONZERO and PASS hold them; 0 in every other record.
+$30 constant ER-CTL-OFF
+$38 constant ER-NONZERO-OFF
+$40 constant ER-PASS-OFF
+$48 constant EFF-REC
 
 : ER.NEXT ( ^u8 -- ^n ) ER-NEXT-OFF + CELL-VIEW ;
 : ER.ACTIVE ( ^u8 -- ^n ) ER-ACTIVE-OFF + CELL-VIEW ;
@@ -13054,6 +13071,9 @@ $30 constant EFF-REC
 : ER.SYMPREV ( ^u8 -- ^n ) ER-SYMPREV-OFF + CELL-VIEW ;
 : ER.CONTENT ( ^u8 -- ^n ) ER-CONTENT-OFF + CELL-VIEW ;
 : ER.FILE ( ^u8 -- ^n ) ER-FILE-OFF + CELL-VIEW ;
+: ER.CTL ( ^u8 -- ^n ) ER-CTL-OFF + CELL-VIEW ;
+: ER.NONZERO ( ^u8 -- ^n ) ER-NONZERO-OFF + CELL-VIEW ;
+: ER.PASS ( ^u8 -- ^n ) ER-PASS-OFF + CELL-VIEW ;
 
 7 constant EFF-CONTENT-CELLS
 $38 constant EFF-CONTENT
@@ -14378,6 +14398,7 @@ CUR-DEFAULT
    0 p ER.CONTENT !
    0 p ER.SYMPREV !
    REQUIRES:FILE@ p ER.FILE !
+   0 p ER.CTL !  0 p ER.NONZERO !  0 p ER.PASS !
    CHECKER-REC-SYM @ p ER.SYM ! ;
 
 : E-REC-START ( -- ^u8 )
@@ -15096,8 +15117,7 @@ package CHECK
    ss PARSE-SIG-RAW {: din:n dout:n rin:n rout:n :}
    \ No check verifies these rows, so none may bring a callback binder; a signature
    \ that did not parse gets USIG-ADD-ROWS's record instead.
-   din SCHEME-TYPE? dout SCHEME-TYPE? or
-   rin SCHEME-TYPE? or rout SCHEME-TYPE? or  SGBAD @ 0= and IF
+   din dout rin rout ROWS-SCHEME?  SGBAD @ 0= and IF
       ss at USIG-SCHEME-REJECT
    THEN
    ss at din dout rin rout external NS-KEPT USIG-ADD-ROWS ;
@@ -21315,20 +21335,39 @@ INSTALL
 ;package
 package CHECK
 
-\ ---- what a definer creates, asked about a resident definer -------------------
+\ ---- what a definer creates, asked by the pre-pass --------------------------
 \ The created word is registered from the rows the clause certified, not
 \ re-parsed text: instantiating them keeps each type variable's kind.
 : CHECKER-CREATES-SYM? ( n -- n )           \ sym's created effect, offset+1, 0 = not a definer
    NORET-CREATES@ ;
 
-: CHECKER-RECORD-CREATED ( str n -- bool ) {: ns:str dsym:n :}
-   dsym CHECKER-CREATES-SYM? dup 0= IF drop RES-FALSE EXIT THEN
-   1 - E-PTR {: rec:^ :}
+\ Gives made word SYM its clause's facts (control word CTL, NONZERO NZ, PASS
+\ places PASS); of an earlier definition only the symbol's identity stays.
+: MADE-GIVE ( n n n n -- ) {: sym:n ctl:n nz:n pass:n :}
+   sym CTL-FLAGS-SYM CTL-IDENTITY CTL-RENDERS or CTL-NOMINAL or and
+   ctl XFER-FLAGS or {: flags:n :}
+   sym CTL-WORD-SYM  flags ctl XFER-DMASK ctl XFER-RMASK XFER-PACK <>
+   sym NORET-NONZERO@ nz <> or
+   sym NORET-PASS@ pass <> or IF
+      sym flags ctl XFER-DMASK ctl XFER-RMASK
+      sym NORET-CREATES@ nz pass NORET-ADD-PASS
+   THEN ;
+
+\ MADE-GIVE from the facts record REC's header holds.
+: MADE-NORET ( n ^u8 -- ) {: sym:n rec:^ :}
+   sym rec ER.CTL @ rec ER.NONZERO @ rec ER.PASS @ MADE-GIVE ;
+
+\ Registers NS as the word a definer makes from created record MADE, offset+1;
+\ false for 0.
+: CHECKER-RECORD-CREATED ( str n -- bool ) {: ns:str made:n :}
+   made 0= IF RES-FALSE EXIT THEN
+   made 1 - E-PTR {: rec:^ :}
    NEW
    rec E-INST-RESET
    rec E-DIN@ E-INST  rec E-DOUT@ E-INST
    rec E-RIN@ E-INST  rec E-ROUT@ E-INST
    ns CHECKER-REC-NAME!
+   CHECKER-REC-SYM @ rec MADE-NORET
    rec E-HASR@ 0 <> RES-TRUE E-ADD-EFFECT DL-TAKE
    RES-TRUE ;
 
@@ -21456,9 +21495,12 @@ variable NZ-UNSET
    THEN
    copy ;
 
-: INPUTS-SEED ( -- )
+\ Row ROW with each input seeded, its top input 0, kept as XIN.
+: ROW-SEED ( n -- n )
    XFER-MASK-ALL NZ-TAKEN !
-   DCUR @ 0 SEED-ROW  dup XIN !  DCUR ! ;
+   0 SEED-ROW  dup XIN ! ;
+
+: INPUTS-SEED ( -- ) DCUR @ ROW-SEED DCUR ! ;
 
 \ Whether MARKS has input I always divided by, and always thrown.
 : NZ-MARKS ( n n -- bool bool ) {: i:n marks:n :}
@@ -26406,33 +26448,46 @@ private
    effect 0= IF 0 EXIT THEN
    effect 1- E-PTR ER.SYM @ ;
 
+\ Takes the effect just recorded for the word ns, under symbol linked when that
+\ is not 0, and that symbol.
+: CREATED-TAKE ( str n -- n n )
+   {: ns:str linked:n :}
+   DL-NEW @
+   DL-TAKE
+   linked 0= IF ns CHECKER-RECORD-SYM? ELSE linked THEN ;
+
+\ Links effect, recorded for sym, to the last created record.
+: CREATED-LINK-SYM ( n n -- ) {: effect:n sym:n :}
+   effect sym NORET-NEWEST data-base LASTC-CELL +
+      0 ptr-field @ RECORD-CREATED-XT ;
+
 \ Links the effect just recorded for the word ns, under symbol linked when that
 \ is not 0, to the last created record.
 : CREATED-LINK ( str n -- )
-   {: ns:str linked:n :}
-   DL-NEW @ {: effect:n :}
-   DL-TAKE
-   linked 0= IF ns CHECKER-RECORD-SYM? ELSE linked THEN {: sym:n :}
+   CREATED-TAKE {: effect:n sym:n :}
    \ A created word takes no CTL-INHERITED fact: those come from the hook's walk
    \ of an interpret-mode `create`, read as a call to it.
    sym CTL-FLAGS-SYM {: flags:n :}
    flags CTL-INHERITED and 0 <> IF
       sym flags CTL-INHERITED invert and sym CTL-MASKS-SYM NORET-ADD-SYM
    THEN
-   effect sym NORET-NEWEST data-base LASTC-CELL +
-      0 ptr-field @ RECORD-CREATED-XT ;
+   effect sym CREATED-LINK-SYM ;
 
-\ A created word's row, registered in raw-definer mode: every type variable is
-\ TVK-RAW, so the cell read back cannot bind a nominal family.
+\ A created word's facts text, registered in raw-definer mode (SIG-RAW-MODE).
+\ Its tags replace the facts the walk of create gave it.
 : TRUST-RAW {: ns:str ss:str :}
    \ A does> patch publishes under the symbol LASTC's record links, if any.
    LASTC-LINK-SYM {: linked:n :}
-   RES-TRUE SIG-RAW-DEFINER!
+   RES-TRUE SIG-RAW-DEFINER!  RES-TRUE SIG-FACTS!
    0 DL-NEW !
    \ Off on every exit, not restored: raw registration never nests, and a
    \ latched mode would seal later ordinary signatures.
-   ns ss linked [: TRUST-USIG-SYM! drop ;] [: RES-FALSE SIG-RAW-DEFINER! ;] finally
-   ns linked CREATED-LINK ;
+   ns ss linked [: TRUST-USIG-SYM! drop ;]
+   [: RES-FALSE SIG-RAW-DEFINER!  RES-FALSE SIG-FACTS! ;] finally
+   SIG-CTL @ SIG-NONZERO @ SIG-PASS @ {: ctl:n nz:n pass:n :}
+   ns linked CREATED-TAKE {: effect:n sym:n :}
+   sym 0 <> IF sym ctl nz pass MADE-GIVE THEN
+   effect sym CREATED-LINK-SYM ;
 ' TRUST-RAW DECLARATIONS CHECKER-OWNER-ABI:RAW-OFF + xt!
 
 

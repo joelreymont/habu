@@ -462,6 +462,25 @@ variable STAGED-FILES
    s" a program whose MAIN dies exits with its code" T-LABEL
    pu pe prc 3 EXPECT-RC ;
 
+\ The build of MAIN, then the text, fails 70 with E-ENTRY-AT-LOAD and runs no MAIN.
+: ENTRY-REJECTED ( str str -- ) {: body:str at:str :}
+   s" build-entry.f" s" build-entry-out" CASE-PATHS
+   0 TEXT-U !
+   S\" : MAIN ( -- ) .\q x\q ;\n" TEXT+  body TEXT+
+   RUN-BUILD {: outu:n erru:n rc:n :}
+   outu erru rc 70 EXPECT-RC
+   outu 0 T=
+   erru s" error[E-ENTRY-AT-LOAD]" ERR-HAS? TTRUE
+   erru at ERR-HAS? TTRUE ;
+
+\ A word's declared output alone gives each quotation to the top level.
+: CASE-BUILD-ENTRY ( -- )
+   s" a top-level execute of a quotation that runs MAIN is rejected" T-LABEL
+   S\" : Q ( -- [ -- ] ) [: MAIN ;] ;\nQ execute\n" s" build-entry.f:3:1" ENTRY-REJECTED
+   s" a does> clause that returns a quotation that runs MAIN is rejected" T-LABEL
+   S\" : DEF ( -- ) create does> ( -- [ -- ] ) drop [: MAIN ;] ;\nDEF GET\nGET execute\n"
+   s" build-entry.f:2:54" ENTRY-REJECTED ;
+
 \ The source's top level dies; its newer exit action dies too, and the older one still
 \ runs, before hb-build's line.
 : CASE-BUILD-EXIT ( -- )
@@ -772,6 +791,7 @@ variable AWAY-KERNELS
    CASE-FORK-OWNER
    CASE-BUILD
    CASE-BUILD-DIE
+   CASE-BUILD-ENTRY
    CASE-BUILD-EXIT
    CASE-BUILD-TASK
    CASE-BUILT

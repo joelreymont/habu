@@ -1660,6 +1660,26 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 : NAME-PINNED? ( -- bool )
    NMU @ 0 >  FAILB @ NMOFF @ =  and ;
 
+\ The body's facts but PASS, read after its coercions, which may charge one. MAY
+\ is PATH-MAY? before MAY-END; without declared inputs, SIG, no mask claims any.
+: WALK-FACTS ( bool bool -- ) {: may:bool sig:bool :}
+   0
+   may 0=  PATH-DEAD? and  XSET @ 0= and IF CTL-DEAD or THEN
+   may  XSET @ 0= and IF CTL-MAYDEAD or THEN
+   THSET @ IF CTL-THROW or THEN
+   INH-FACTS or
+   TAKES-LEFT @ IF CTL-OPAQUE or THEN
+   ZSUMMARY-EFFECT? IF
+      ZSHAPE @ 1 = IF CTL-ZERO-TRUE or THEN
+      ZSHAPE @ 3 = IF CTL-ZERO-FALSE or THEN
+   THEN CTLNEW !
+   THSET @ sig and IF
+      THDMASK @ XBASE-D ROW-TERMS XMASK-LOW
+      THRMASK @ XBASE-R ROW-TERMS XMASK-LOW
+   ELSE 0 0 THEN
+   CTLRNEW !  CTLDNEW !
+   sig IF NZ-FACT ELSE 0 THEN CTLZNEW ! ;
+
 : CHECK   \ ( a u -- -1=certified | 0=rejected | 1=uncheckable | 2=deferred )
    {: s:str :}
    CELLS-NONE UNREC-DIN !  CELLS-NONE UNREC-DOUT !
@@ -1750,33 +1770,15 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       \ never about what its name binds: the lookup cannot see a definition the
       \ engine has not published, and answers the word it shadows.
       NMA @ NMU @ >str CHECKER-RECORD-SYM {: sym:n :}
+      may CHECK-SIG? WALK-FACTS
       \ The identity the symbol already carries (CTL-IDENTITY: the intrinsic
       \ tag and the engine's-own-word mark) stays: a replay of the engine's
       \ own source re-records the word and never runs the line that tagged
       \ it, while `undefine` zeroed it, so a redefinition carries none.
       \ CTL-RENDERS stays for the same reason: the evaluate boundary's is an
       \ axiom, and no body derives it.
-      sym CTL-FLAGS-SYM CTL-IDENTITY CTL-RENDERS or CTL-NOMINAL or and CTLNEW !
-      may 0=  PATH-DEAD? and  XSET @ 0= and IF CTLNEW @ CTL-DEAD or CTLNEW ! THEN
-      may  XSET @ 0= and IF CTLNEW @ CTL-MAYDEAD or CTLNEW ! THEN
-      THSET @ IF CTLNEW @ CTL-THROW or CTLNEW ! THEN
-      CTLNEW @ INH-FACTS or CTLNEW !
-      TAKES-LEFT @ IF CTLNEW @ CTL-OPAQUE or CTLNEW ! THEN
-      ZSUMMARY-EFFECT? IF
-         ZSHAPE @ 1 = IF CTLNEW @ CTL-ZERO-TRUE or CTLNEW ! THEN
-         ZSHAPE @ 3 = IF CTLNEW @ CTL-ZERO-FALSE or CTLNEW ! THEN
-      THEN
-      \ The body's folded evidence, which is about the DECLARED input rows the
-      \ edges were measured against (XBASE-D): with no declared signature there
-      \ is no such row and nothing is claimed.
-      THSET @ CHECK-SIG? and IF
-         THDMASK @ XBASE-D ROW-TERMS XMASK-LOW
-         THRMASK @ XBASE-R ROW-TERMS XMASK-LOW
-      ELSE 0 0 THEN
-      CTLRNEW !  CTLDNEW !
-      \ The inputs the body divides by or throws before anything takes them, about
-      \ the same rows.
-      CHECK-SIG? IF NZ-FACT ELSE 0 THEN CTLZNEW !
+      sym CTL-FLAGS-SYM CTL-IDENTITY CTL-RENDERS or CTL-NOMINAL or and
+      CTLNEW @ or CTLNEW !
       \ The control word and the NONZERO cell together say whether this
       \ definition adds anything the store does not already hold about its
       \ symbol.
@@ -2366,8 +2368,8 @@ variable DOES-CELL   \ the type variable of the data-field address's pointee
 : DOES-DIN ( n -- n )
    FRESH dup DOES-CELL !  dup TVK-RAW! MK-VAR MK-PTR swap MK-PUSH ;
 
-\ trust-raw publishes every quantifier of a created word's signature RAW,
-\ so the clause may narrow any of them to RAW.
+\ trust-raw publishes a created word's quantifiers RAW, all but its scopes and
+\ regions, so the clause may narrow any of those to RAW.
 : DOES-RAW-DECLARE ( -- )
    0 BEGIN dup NP-ORIG-N @ < WHILE
       dup cells NP-ORIG + @ MK-VAR T-RES
@@ -2522,12 +2524,18 @@ EXPORT CHECK:CHECKER-LINEAR
 ;package
 package CHECK
 
-\ A certified clause's created effect, its record's offset+1, else 0. A
-\ candidate scope's records are truncated when it ends, so it gives none.
+\ A certified clause's created effect, its record's offset+1, else 0, the walk's
+\ facts in its header. A candidate scope's records are truncated: it gives none.
 : CREATED-EFFECT ( str -- n ) {: ss:str :}
    DVERD @ VERDICT-CHECKED <> IF 0 EXIT THEN
    CHK-CAND @ 0 <> IF 0 EXIT THEN
-   ss CREATED-RECORD-BUILD ;
+   ss CREATED-RECORD-BUILD {: made:n :}
+   made 0= IF 0 EXIT THEN
+   made 1 - E-PTR {: rec:^ :}
+   CTLNEW @ CTLDNEW @ CTLRNEW @ XFER-PACK rec ER.CTL !
+   CTLZNEW @ rec ER.NONZERO !
+   CTLPNEW @ rec ER.PASS !
+   made ;
 
 \ Starts the walk of a DOES> body BA BU; false leaves it to the run. A created
 \ word declared `( in -- out )` needs a body typing as `( in ^a -- out )`, since
@@ -2562,6 +2570,8 @@ package CHECK
    BROW @ DCUR !
    SGHASR @ IF SGRIN @ dup RBROW ! RCUR ! THEN
    SIG-BODY-FRESH
+   \ Only the declared inputs are seeded: the address above them is in no fact.
+   DCUR @ R-RES dup P>REST ROW-SEED P-COPY DCUR !
    RES-TRUE ;
 
 : CHECK-DOES-RUN {: bs:str ss:str :}
@@ -2576,12 +2586,13 @@ package CHECK
    FAILSET @ 0= FAILTU @ 0= and IF s" ;" CLOSER-PIN! THEN
    0 LAYOUT-XPORT !                  \ boundary unification is never in transport mode
    s" ;" CHECK-FOLD-EXITS
-   CK-ENTRY-U @ 0 <>  INHSET @ CTL-ENTRY and 0 <>  and IF MD-DOES-ENTRY CF-FAIL THEN
    CONM @ 0 <> IF MD-CON-TRUNC MDIAG! THEN     \ latch truncation BEFORE the boundary
    FIELD-LOAN-PENDING @ IF MD-FIELD-NAME MDIAG! SCOPE-FIELD-REJECT THEN
    CHECKER-MATCH-MODE @ 0 <>  MF-DEPTH @ 0 <>  or IF MD-TRUNC MDIAG! THEN
    CHECK-NO-BORROW
+   PATH-MAY? {: may:bool :}
    s" ;" MAY-END
+   CHECK-RETURNS? OK @ and IF PASS-FACT ELSE 0 THEN CTLPNEW !
    END-COERCES? {: coerces:bool :}
    CHECK-RETURNS? coerces and IF
       CHECK-FRESH-OUTPUT
@@ -2591,6 +2602,7 @@ package CHECK
    CF-OPEN? IF MD-CF-OPEN CF-FAIL THEN
    CHECK-RBALANCE
    SGHASR? CHECK-RETURNS? and coerces and IF SGROUT @ RSUNI-COERCE THEN
+   CK-ENTRY-U @ 0 <>  INHSET @ CTL-ENTRY and 0 <>  and IF MD-DOES-ENTRY CF-FAIL THEN
    LIN-TAINT-RAISE
    OK @ IF DOES-RAW-DECLARE NP-CHECK THEN
    OK @ IF TFC-PADS-SETTLE THEN
@@ -2599,7 +2611,7 @@ package CHECK
    CHECK-VERDICT dup DVERD !
    dup VERDICT-CHECKED =  over VERDICT-DEFERRED =  or IF SIG-EFF-DROP THEN
    dup 0= IF RIGID-DIAG-CLASSIFY THEN
-   dup -1 = IF CALL-FINALIZE WF-NOTE-SCAN LOC-CLASS-SCAN THEN
+   dup -1 = IF CALL-FINALIZE WF-NOTE-SCAN LOC-CLASS-SCAN  may RES-TRUE WALK-FACTS THEN
    \ A clause body is walked like any other but is nobody's definition body, and
    \ the next record after it is the CREATED word's, so what this walk armed
    \ dies here, before the tape's observer, which may reject the clause.
@@ -2649,11 +2661,17 @@ package CHECK
 \ its diagnostic.
 PTR-VARIABLE SRC-DOES-BA   variable SRC-DOES-BU
 PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
+variable SRC-DOES-MADE
 
+\ The clause's verdict and its created record, none for a callback binder: the
+\ signature's text then declares each made word, which rejects the binder.
 : SRC-DOES-BODY ( -- )
    SRC-DOES-BA @ SRC-DOES-BU @ >str  SRC-DOES-SA @ SRC-DOES-SU @ >str
    CHECK-DOES-RUN
-   SRC-DOES-VERDICT ! ;
+   SRC-DOES-VERDICT !
+   SRC-DOES-SA @ SRC-DOES-SU @ >str CREATED-EFFECT {: made:n :}
+   made 0= IF EXIT THEN
+   made 1 - RECORD-ROWS drop ROWS-SCHEME? 0= IF made SRC-DOES-MADE ! THEN ;
 
 \ Drops a thrown clause's effect and, when the load resumes past its rejection,
 \ clears what the walk left; its catcher throws any other code on.
@@ -2661,9 +2679,12 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    SIG-EFF-DROP
    rc DEF-RESUMES? IF DEF-RESUMED WRAP-CLEAR THEN ;
 
-: CHECKER-SOURCE-DOES! ( str str str -- n )
+\ The clause's verdict and its created effect, offset+1 or 0, which the
+\ pre-pass gives the words its definer makes.
+: CHECKER-SOURCE-DOES! ( str str str -- n n )
    {: bs:str ss:str ns:str :}
    WRITE-WINDOW-CK
+   0 SRC-DOES-MADE !
    bs STR:DATA SRC-DOES-BA !  bs STR:LEN SRC-DOES-BU !  ss STR:DATA SRC-DOES-SA !  ss STR:LEN SRC-DOES-SU !
    TORDER-ACTIVE @ TORDER-SCAN-UNKNOWN @ {: oldactive:n oldunknown:n :}
    1 TORDER-DEPTH +!
@@ -2677,10 +2698,10 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    [: pu0 took PUBLISH-EXIT ;] catch {: prc:n :}
    rc 0 <> rc DEF-RESUMES? 0= and IF rc throw THEN
    prc 0 <> IF prc throw THEN
-   rc 0 <> IF 0 EXIT THEN
+   rc 0 <> IF 0 0 EXIT THEN
    SRC-DOES-VERDICT @ {: v:n :}
    v VERDICT-CHECKED =  v VERDICT-DEFERRED =  or IF ns CHECKER-SOURCE-CLAUSE THEN
-   v ns DOES-REPORT ;
+   v ns DOES-REPORT  SRC-DOES-MADE @ ;
 
 : TOP-ROW? ( n str -- bool )
    {: sym:n s:str :}
@@ -4115,14 +4136,18 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    SGBAD @ 0= IF s SGBAD-SYNTAX! THEN
    s ns USIG-ADD-BAD ;
 
-\ The created words' effect, offset+1, under symbol 0; 0 for none.
+\ The created words' effect, offset+1, under symbol 0; 0 for none. Its header
+\ takes the facts the text's tags state.
 : READ-MADE ( str -- n bool )
    {: cs:str :}
    cs STR:LEN 0= IF 0 RES-TRUE EXIT THEN
    cs READ-ROWS {: din:n dout:n rin:n rout:n ok:bool :}
    ok 0=  SIG-TAGS-ONLY @ or IF 0 RES-FALSE EXIT THEN
    0 CHECKER-REC-SYM !
-   din dout rin rout SGHASR @ E-BUILD-EFFECT 1 + RES-TRUE ;
+   din dout rin rout SGHASR @ E-BUILD-EFFECT {: off:n :}
+   off E-PTR {: rec:^ :}
+   SIG-CTL @ rec ER.CTL !  SIG-NONZERO @ rec ER.NONZERO !  SIG-PASS @ rec ER.PASS !
+   off 1 + RES-TRUE ;
 
 \ A primitive entry of sym as the table states one, its record under symbol 0, so a
 \ call tries every entry (TRY-PRIMS).

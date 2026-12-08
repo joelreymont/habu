@@ -204,9 +204,15 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    TEXT TEXT-LEN @ >str ix FACTS!
    sym NORET-CREATES@ {: made:n :}
    made 0= if exit then
-   0 TEXT-LEN !  made 1 - REND-RECORD
+   0 TEXT-LEN !  made 1 - REND-MADE
    RQM @ 0 <> if drop exit then
    LAY-FACTS ;
+
+\ Created effect made's facts text, made its offset+1, in TEXT; false when a
+\ text cannot say it.
+: MADE-TEXT ( n -- str bool )
+   {: made:n :}
+   0 TEXT-LEN !  made 1 - REND-MADE  RQM @ 0= ;
 
 \ The checker's registrars the fields held; each entry calls its token.
 variable RAW-REG

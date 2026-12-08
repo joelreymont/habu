@@ -31,6 +31,7 @@ public
 0 CWORK-VARIABLE M-DOES n                      \ byte split after `does> `, or zero
 0 CWORK-VARIABLE M-DOES-SIG ^u8
 0 CWORK-VARIABLE M-DOES-SIG-U n
+0 CWORK-VARIABLE M-DOES-MADE n                 \ the created effect the clause certified, offset+1, or zero
 0 CWORK-VARIABLE M-FIXED-VAL n                  \ the pending definer's value or dispatch cell
 0 CWORK-VARIABLE M-OPEN n                      \ a compilation is running
 
@@ -53,6 +54,7 @@ EXPORT CHECK:CHECK-DOES-DIN-CELLS
 EXPORT CHECK:CHECK-DOES-DOUT-CELLS
 EXPORT CHECK:CHECK-UNRECORDED-DIN
 EXPORT CHECK:CHECK-UNRECORDED-DOUT
+EXPORT CHECK:MADE-TEXT
 
 0 CWORK-VARIABLE M-SRC ^u8
 0 CWORK-VARIABLE M-SRC-U n
@@ -183,10 +185,19 @@ public
    RECOVERING? v 0 = v 1 = or and if v ns CHECKER-OWNER:DOES-REPORT drop 0 exit then
    v ns CLAUSE-CK
    CHECK-DOES-DIN-CELLS 0 <  CHECK-DOES-DOUT-CELLS 0 <  or if E-COMP-ARITY throw then
+   eff M-DOES-MADE !
    eff DOES-FRAME:CLAUSE
    -1 ;
 
 public
+
+\ The facts text a does> patch gives each made word: the certified clause's
+\ created effect with its measured facts. No signature, no text.
+: DOES-TEXT ( -- str )
+   M-DOES-SIG-U @ 0= if s" " exit then
+   M-DOES-MADE @ {: made:n :}
+   made 0= if E-COMP-STATE throw then
+   made MADE-TEXT 0= if E-COMP-STATE throw then ;
 
 \ A TRUSTED: definition's signature, which no scan certified, and whether the
 \ checker rejected it. Run once the scan has recorded the name's exact spelling
@@ -339,6 +350,7 @@ public
    DOES-BYTE@ M-DOES !
    DOES-SIG-FIELD @ M-DOES-SIG !
    data-base TCSIG-U-CELL + @ M-DOES-SIG-U !
+   0 M-DOES-MADE !
    false M-HEAD-RECOVERY !
    0 M-FIXED-VAL !
    0 NAME-U ! ;

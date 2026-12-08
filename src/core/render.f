@@ -1052,6 +1052,17 @@ LOCSHOW-INSTALL
 : REND-RECORD-EFFECT ( n -- str ) RECORD-ROWS REND-EFFECT ;
 
 
+\ A made word's record off as its facts text at TEXT-LEN: the rows, then ER.CTL,
+\ ER.NONZERO and ER.PASS as tags, in a word's own order: the two are compared.
+: REND-MADE ( n -- str )
+   {: off:n :}
+   off REND-RECORD drop
+   off E-PTR {: rec:^ :}
+   rec ER.CTL @ REND-CTL drop
+   rec ER.NONZERO @ REND-NONZERO drop
+   rec ER.PASS @ REND-PASSES ;
+
+
 \ `creates-effect ` and the facts text of created effect n, its record offset + 1,
 \ appended at TEXT-LEN; 0 appends nothing. RQM keeps a cause set before it.
 : REND-CREATES ( n -- str )
@@ -1059,7 +1070,7 @@ LOCSHOW-INSTALL
    n 0= IF 0 DEST !  TEXT TEXT-LEN @ >str EXIT THEN
    RQM @ {: qm:n :}
    1 DEST !  s" creates-effect " EMIT-STR
-   n 1 - REND-RECORD
+   n 1 - REND-MADE
    qm 0 <> IF qm RQM ! THEN ;
 
 

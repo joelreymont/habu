@@ -1275,7 +1275,7 @@ CAST: IDENTITY-ACTION ( n -- [ n -- str str n ] )
 CAST: SOURCE-ACTION ( n -- [ n -- n ] )
 CAST: CREATES-ACTION ( n -- [ n -- n ] )
 CAST: CREATED-ACTION ( n -- [ str n -- bool ] )
-CAST: DOES-ACTION ( n -- [ str str str -- n ] )
+CAST: DOES-ACTION ( n -- [ str str str -- n n ] )
 CAST: RENDERS-ACTION ( n -- [ str n -- bool ] )
 CAST: REACH-ACTION ( n -- [ str str -- ] )
 CAST: CLAUSE-ACTION ( n -- [ str -- ] )
@@ -1449,7 +1449,9 @@ private
 \ which the checker's own body walk records against the wrapper's symbol the
 \ same way. The effect stays where the checker built it: it is handed over as
 \ a record, not as text, so the type variables the clause declared keep the
-\ raw-definer seal the engine's own `trust-raw` gives them.
+\ raw-definer seal the engine's own `trust-raw` gives them, and the facts its
+\ walk measured. RECORD-CREATED registers a name from such a record or from one
+\ a clause this pre-pass read gave.
 : CREATES-SYM? ( n -- n )
    NCOMP-DISPATCH:DECL-VERIFY-CREATES-SYM-OFF OWNER-XT CREATES-ACTION execute ;
 : RECORD-CREATED ( str n -- bool )
@@ -1489,6 +1491,7 @@ DYNAMIC-BUFFER DEFINER-SYM n
 DYNAMIC-BUFFER DEFINER-LEN n               \ its effect's length, 0 for a retired entry
 DYNAMIC-BUFFER DEFINER-AT n
 DYNAMIC-BUFFER DEFINER-GEN bool            \ its own `generates:` declaration states it
+DYNAMIC-BUFFER DEFINER-MADE n              \ its clause's created record, offset+1, 0 for none
 DYNAMIC-BUFFER DEFINER-SIG u8
 
 : DEFINER-SIG@ ( n -- str ) {: idx:n :}
@@ -1516,8 +1519,9 @@ DYNAMIC-BUFFER DEFINER-SIG u8
    VERIFY-DEFINER-N @
    {: idx:n :}
    idx 1 + DEFINER-SYM-RESERVE  idx 1 + DEFINER-LEN-RESERVE  idx 1 + DEFINER-AT-RESERVE
-   idx 1 + DEFINER-GEN-RESERVE
+   idx 1 + DEFINER-GEN-RESERVE  idx 1 + DEFINER-MADE-RESERVE
    sym idx DEFINER-SYM !  0 idx DEFINER-LEN !  0 idx DEFINER-AT !  false idx DEFINER-GEN !
+   0 idx DEFINER-MADE !
    idx 1 + VERIFY-DEFINER-N !
    idx ;
 
@@ -1536,12 +1540,13 @@ DYNAMIC-BUFFER DEFINER-SIG u8
 \ what the run time does: a replacement clause replaces the old created-word
 \ effect. An empty effect holds no byte: its entry's length is 0, which
 \ DEFINER-FIND reads as retired, and no place in DEFINER-SIG, which may hold no
-\ byte yet, is formed for it.
-: DEFINER-ADD ( str bool n -- ) {: sig:str gen:bool sym:n :}
+\ byte yet, is formed for it. MADE is the clause's created record, offset+1, 0
+\ when only the text states the effect.
+: DEFINER-ADD ( str n bool n -- ) {: sig:str made:n gen:bool sym:n :}
    sym 0= IF EXIT THEN                        \ never recorded: nothing to hang it on
    sym DEFINER-ENTRY
    {: idx:n :}
-   gen idx DEFINER-GEN !
+   gen idx DEFINER-GEN !  made idx DEFINER-MADE !
    sig STR:LEN 0= IF 0 idx DEFINER-AT !  0 idx DEFINER-LEN !  EXIT THEN
    sig STR:LEN DEFINER-ROOM
    {: at:n :}
@@ -1559,7 +1564,8 @@ DYNAMIC-BUFFER DEFINER-SIG u8
    u DEFINER-ROOM
    {: at:n :}
    from DEFINER-SIG@ STR:DATA  at DEFINER-SIG  u BYTE-COPY
-   at idx DEFINER-AT !  u idx DEFINER-LEN ! ;
+   at idx DEFINER-AT !  u idx DEFINER-LEN !
+   from DEFINER-MADE @ idx DEFINER-MADE ! ;
 
 : DEFINER-RETIRE ( n -- )
    {: sym:n :}
@@ -1576,6 +1582,11 @@ DYNAMIC-BUFFER DEFINER-SIG u8
 : DEFINER-EFFECT ( str -- str )
    DEFINER-OF dup 0= IF drop SOURCE@ 0 >str EXIT THEN
    1 - DEFINER-SIG@ ;
+
+\ The created record a token's definer's clause gave, offset+1, 0 for none.
+: DEFINER-MADE-OF ( str -- n )
+   DEFINER-OF dup 0= IF EXIT THEN
+   1 - DEFINER-MADE @ ;
 
 variable DEFER-REPORT                            \ the child reports deferrals
 \ The last run reached uncertain source. Only REPORT-DEFERRAL and REPORT-DEFERRED
@@ -1687,12 +1698,13 @@ variable TICK-BODY-VERDICT
 
 \ The pre-pass's entry for a does> clause: what it learns of a definer it read
 \ goes into the table above, and the definer's name names a rejected clause.
-: CHECK-DOES-BODY ( str str str -- n )
+: CHECK-DOES-BODY ( str str str -- n n )
    NCOMP-DISPATCH:DECL-VERIFY-SOURCE-DOES-OFF OWNER-XT DOES-ACTION execute ;
 
 TYPED-VARIABLE TICK-DOES-SIG str SCRATCH-ONLY
 TYPED-VARIABLE TICK-DOES-NAMES str SCRATCH-ONLY
 variable TICK-DOES-VERDICT
+variable TICK-DOES-MADE
 
 \ The native compiler can reject an earlier parent token before it reaches a
 \ does> clause, then checks the clause before the parent's closing check.
@@ -1734,12 +1746,13 @@ TYPED-VARIABLE DOES-CLAUSE-NAME str SCRATCH-ONLY
 : TICK-DOES-CHECK ( -- )
    TICK-BODY @
    TICK-DOES-SIG @ TICK-DOES-NAMES @
-   CHECK-DOES-BODY TICK-DOES-VERDICT ! ;
+   CHECK-DOES-BODY TICK-DOES-MADE !  TICK-DOES-VERDICT ! ;
 
 : TICK-DOES-RUN ( -- )
    TICK-BODY @ STR:LEN ['] TICK-DOES-CHECK CSR-CHECK ;
 
 : VERIFY-DOES-BODY ( str str -- n ) {: sig:str ns:str :}
+   0 TICK-DOES-MADE !
    DEF-BODY$ {: b:str :}
    b TICK-BODY !
    sig TICK-DOES-SIG !
@@ -1775,10 +1788,10 @@ variable WRAP-MAKES                           \ a `create` or definer call befor
 : WRAP-RESET ( -- )
    0 WRAP-DEFINERS !  0 WRAP-CTL !  0 WRAP-DEFINER !  0 WRAP-MAKES ! ;
 
-: DEFINER-RECORD-AS ( str str -- ) {: sig:str ns:str :}
-   sig false ns RECORD-SYM? DEFINER-ADD ;
+: DEFINER-RECORD-AS ( str n str -- ) {: sig:str made:n ns:str :}
+   sig made false ns RECORD-SYM? DEFINER-ADD ;
 
-: DEFINER-RECORD ( str -- )
+: DEFINER-RECORD ( str n -- )
    DEF-NAME-TEXT @ DEFINER-RECORD-AS ;
 
 \ A definer this pre-pass read is in its table; one compiled in the checking
@@ -1910,7 +1923,7 @@ DYNAMIC-BUFFER TICK-QUAL u8
       TOKEN-TEXT @ s" ;" STR:= IF
          TICK-REMAINDER @ DOES-PARENT-REJECTED @ or IF false EXIT THEN
          sig DEF-NAME-TEXT @ VERIFY-DOES-BODY
-         {: clause:n :}
+         TICK-DOES-MADE @ {: clause:n made:n :}
          TICK-REMAINDER @ IF clause REPORT-DEFERRED  false EXIT THEN
          clause 0= IF false EXIT THEN
          gate unknown or IF
@@ -1931,7 +1944,7 @@ DYNAMIC-BUFFER TICK-QUAL u8
             DOES-DEF-VERDICT @ 2 <> IF clause REPORT-DEFERRED THEN
          THEN
          DOES-DEF-VERDICT @ 0<> IF
-            sig DEFINER-RECORD
+            sig made DEFINER-RECORD
             DOES-DEF-VERDICT @ -1 =  clause -1 =  and IF -1 ELSE 2 THEN TALLY
          THEN
          DOES-DEF-VERDICT @ -1 =  clause -1 = and DOES-ACCEPTED !
@@ -2282,9 +2295,9 @@ ENGINE-TARGET-INIT
    s s" variable" STR:=CI IF s" variable" EXIT THEN
    s" create" ;
 
-\ Registers the effect for the word the next token names with TVK-RAW type
-\ vars, so its cell cannot launder into a nominal atom or family. Answers the
-\ name and whether the registrar retained it.
+\ Registers the effect for the word the next token names in raw-definer mode, so
+\ its cell cannot launder into a nominal atom or family. Answers the name and
+\ whether the registrar retained it.
 : RAW-TRUST-NAME ( str n -- str bool )
    {: sig:str class:n :}
    NAME-TOKEN
@@ -2343,8 +2356,9 @@ EXPORT CHECKER-OVERLAY:UNSTATED?
       some OF stated IF v VALUE! ELSE UNSTATED! THEN ENDOF
    ;MATCH ;
 
+\ Registers the word the next token names from created record MADE, offset+1.
 : CREATED-TRUST-NEXT ( n -- )
-   {: dsym:n :}
+   {: made:n :}
    NAME-TOKEN {: name:str :}
    name STR:LEN 0= IF NAME-STOP THEN
    STORAGE-KEYWORD name REJECTION:NOT-A-NAME
@@ -2352,7 +2366,7 @@ EXPORT CHECKER-OVERLAY:UNSTATED?
    TOKEN-BYTE @ {: at:n :}
    name at REJECT-DUPLICATE IF EXIT THEN
    name at name STR:LEN ARM
-   name dsym RECORD-CREATED
+   name made RECORD-CREATED
    DISARM
    IF name at DEF-STORAGE DEFINED-MADE THEN ;
 
@@ -2469,7 +2483,7 @@ TYPED-VARIABLE TRUSTED-SIG str SCRATCH-ONLY
             TOKEN-TEXT @ 0 DEFER-AT EXIT
          THEN
          TOKEN-TEXT @ SIGNATURE-AT
-         kept IF ns DEFINER-RECORD-AS ELSE drop THEN
+         kept IF 0 ns DEFINER-RECORD-AS ELSE drop THEN
          -1 TRUSTED-DOES !
       ELSE
          kept IF ns TRUSTED-CALL THEN
@@ -3884,7 +3898,7 @@ private
    name FIND-SYM
    {: sym:n :}
    name sig sym DEFINER-FIND 0<> CHECKER-GENERATES nip 0= IF EXIT THEN
-   sig true sym DEFINER-ADD ;
+   sig 0 true sym DEFINER-ADD ;
 
 \ A FUNCTION: declaration's effect or a callback body's type, from FFI's texts:
 \ BODY-BUF holds only runs of the source.
@@ -4279,13 +4293,16 @@ ENUM definer-arm DERIVE eq
    renders IF DEF-OPENED THEN
    s renders BOUND-CALL
    TICK-CONTEXT-UNKNOWN
+   \ The clause's record carries what its walk measured; the text only its rows.
+   s DEFINER-MADE-OF {: made:n :}
+   made 0<> IF made CREATED-TRUST-NEXT EXIT THEN
    s DEFINER-EFFECT DEF-STORAGE RAW-TRUST-NEXT ;
 
 : RUN-CREATED ( str -- )
    {: s:str :}
    s FIND-SYM {: dsym:n :}
    s  s CALL-RENDERS?  BOUND-CALL
-   dsym CREATED-TRUST-NEXT  TICK-CONTEXT-UNKNOWN ;
+   dsym CREATES-SYM? CREATED-TRUST-NEXT  TICK-CONTEXT-UNKNOWN ;
 
 : RUN-ARM ( str definer-arm -- )
    {: s:str arm:definer-arm :}

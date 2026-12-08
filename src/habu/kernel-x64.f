@@ -3903,17 +3903,6 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    RAX ASM-SINK ENC-CALL-REG
    done X64CODE:LBL, ;
 
-\ does-patch ( n str -- ) clause entry, created signature: the twin of
-\ habu2.f DOESPATCH:PRIM and LDOESPATCH over the record LASTC-CELL names. Its
-\ absent or retired record throws named code 70 before any patch. Its routine
-\ must end in the slot, E9 at slot and C3 at slot+5, else the row exits 83
-\ before it writes. Through the alias the displacement becomes the entry
-\ less the slot's end, and the
-\ record's DKIND clears: the body is a clause now, not a push. Entry 0 writes
-\ displacement 0, the bare body, and leaves the kind as it is; with the
-\ displacement already 0 it writes nothing. A signature then registers as
-\ the created word's raw effect, the record's DNAME-WIDE clears for the
-\ checker's tail to set again, and CRSIG clears.
 \ Clear the DKIND of the record LASTC-CELL names and of every record that
 \ shares its body: the twin of habu2.f DOESPATCH CLEAR-KIND. An alias
 \ (alias-record) copies its source's [0] and DKIND:VAL, so the patch falsifies
@@ -3956,6 +3945,8 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
 : DOES-NONE$ ( -- str )
    S\" does> has no created word\n" ;
 
+\ does-patch ( n str -- ) clause entry, facts text. The created word's routine ends in
+\ the slot, E9 at slot and C3 at slot+5; entry 0 is the bare body, which keeps its kind.
 : DOES-PATCH-BODY ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: patch:label write:label declared:label nocr:label noshadow:label :}

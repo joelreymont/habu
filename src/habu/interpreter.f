@@ -2476,15 +2476,16 @@ DYNAMIC-BUFFER STRING-TEXT u8
    then
    target ;
 
-\ A created word's effect, raw dictionary storage; the checker seals it.
+\ A created word's effect, raw dictionary storage, as the facts text the
+\ checker's trust-raw reads; the checker seals it.
 : DEF-ADDR-PUBLISH ( -- )
    DEF-RAW-ACTIVE {: own:n :}
-   s" -- ^a" own DEF-DECLARE
+   s" ( -- ^a ) " own DEF-DECLARE
    SOURCE-OWNER-A @ 0= if exit then
    NCOMP-DISPATCH:DECL-RAW-OFF PKG-TARGET {: target:n :}
    target 0= if exit then
    SOURCE-OWNER-A @ NCOMP-DISPATCH:DECL-RAW-OFF PKG-OPERATION target = if exit then
-   s" -- ^a" target DEF-DECLARE ;
+   s" ( -- ^a ) " target DEF-DECLARE ;
 
 \ The DATA address a created word's body pushes, as a number.
 : DEF-HERE ( -- n ) here PTR>N ;
