@@ -5843,6 +5843,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { t:60 t:26+ ?x } }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}}]}}"
    EXPECT
+   \ The EXISTS's walk equals the outer one: both read its CTEs, written once.
+   s" SELECT ?x WHERE { t:60 t:26+ ?x FILTER EXISTS { t:60 t:26+ ?x } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:62'}}]}}"
+   EXPECT
+   \ The outer ?y seeds a walk whose steps hold a walk; from t:62 no step leads.
+   s" SELECT ?x ?y WHERE { ?x t:26 ?y FILTER EXISTS { ?y (t:26/t:26*)+ ?z } }"
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:61'}}]}}"
+   EXPECT
    \ A BIND reads the end of the walk before it.
    s" SELECT ?x ?z WHERE { t:60 t:26+ ?x BIND(STR(?x) AS ?z) }"
    s" {'head':{'vars':['x','z']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'},'z':{'type':'literal','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:62'},'z':{'type':'literal','value':'urn:test:62'}}]}}"
@@ -6048,8 +6056,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A rooted `?` over an operand holding a walk steps once from a seed of
    \ the end's root: its P writes an but no a.
    s" SELECT ?x WHERE { ?x (t:70/t:71*/t:80)? t:1 }"
-   s" t1p AS MATERIALIZED (SELECT t7.v1 AS b,COALESCE(t8.o_id,t8.o_kind) AS an FROM"
-   s" AS a,t7.v1 AS b"
+   s" t1p AS MATERIALIZED (SELECT t5.v1 AS b,COALESCE(t7.o_id,t7.o_kind) AS an FROM"
+   s" AS a,t5.v1 AS b"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:42'}}]}}"
    FACT-TYPED-ALONE
    \ SELECT * reads every variable.
@@ -6143,7 +6151,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A union's first branch drops ?z, which nothing after it reads; the
    \ second, whose FILTER reads it and the walk's end, keeps it.
    s" SELECT ?o WHERE { { ?s a ?z . ?s t:21+ ?o } UNION { ?s a ?z . ?s t:21+ ?o FILTER(?z != ?o) } }"
-   s" t8r AS (SELECT t7.v0 AS v0, t7.v1 AS v1 FROM" s" t1.v1 AS v1"
+   s" t7r AS (SELECT t6.v0 AS v0, t6.v1 AS v1 FROM" s" t1.v1 AS v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ A SELECT expression's CTE drops ?o, which nothing after it reads.

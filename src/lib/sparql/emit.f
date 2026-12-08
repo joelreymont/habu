@@ -722,6 +722,7 @@ private
       plan PLAN-SHARE !
    al plan PLAN-SPARE REUSING-ALLOCATOR {: lasting:^ :}
    lasting NEW-CTES plan PLAN-CTES ! lasting NEW-TEXTS plan PLAN-TEXTS !
+   plan PLAN-CTES @ plan PLAN-HOME !
    plan TEXTS plan PLAN-STATEMENT ! plan TEXTS plan PLAN-LEAVES !
    plan NEW-SQL plan PLAN-EMPTY !
    al [type] binding ALLOC:NEW plan PLAN-COLUMN !

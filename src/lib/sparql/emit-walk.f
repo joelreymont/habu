@@ -63,6 +63,7 @@ require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-narrow.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-union.f
+require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-item.f
 require src/lib/sparql/emit-reads.f
 require src/lib/sparql/emit-arms.f
@@ -339,19 +340,21 @@ private
    w WALK-HELDS @ root BIT-SET? w WALK-HELD !
    w WALK-GUARDS @ root BIT-SET? w WALK-GUARDED ! ;
 
-\ The relation of the walk's steps from node n to a fresh b, b to n when
-\ inverse; b's variable becomes the walk's b unless the relation is empty.
+\ The relation of the walk's steps from n to a fresh b, b to n when inverse;
+\ a walk in them writes its CTEs in the statement's WITH, where nameP is.
 : STEPS-AT ( ^plan ^walk n -- ^relation )
    {: plan w:^ n:n :}
    plan TREE ANONYMOUS {: b:n :}
    w WALK-INVERSE @ if b n else n b then {: x:n y:n :}
    plan w WALK-NODE @ x w WALK-OPERAND @ y TRIPLE-NODE {: t:n :}
    plan t GROUP-NODE {: g:n :}
+   plan PLAN-HOME @ {: home:^ :} plan PLAN-CTES @ plan PLAN-HOME !
    plan EDGE-STEPS t NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    \ Steps from the seed are written whole: only the pairs' branches are read.
    n w WALK-SEED @ <> if w NULLABLE:SOME plan TOP-LEVEL LEVEL-WALK ! then
    plan g NULLABLE:NONE CLOSED {: r:^ :}
    plan POP-LEVEL
+   home plan PLAN-HOME !
    r RELATION-EMPTY? 0= if plan b VAR w WALK-B ! then r ;
 
 \ The walk's steps, fresh a to b, b to a when inverse: their relation,
@@ -383,18 +386,24 @@ private
    plan PLAN-LEAVES @ {: leaves:^ :} ts plan PLAN-LEAVES !
    plan alias cols RELABEL leaves plan PLAN-LEAVES ! ;
 
-\ r's solutions, less the bindings unread once the walk item folds,
-\ become CTE nameR, which r then reads; its bindings are leaves of ts.
-: REST ( ^plan ^item ^walk ^relation ^texts -- )
-   {: plan it:^ w:^ r:^ ts:^ :}
+\ r's solutions, less the bindings unread once the walk item folds, become
+\ CTE nameR, which r then reads; answers the region holding r's columns.
+: REST ( ^plan ^item ^walk ^relation ^region -- ^region )
+   {: plan it:^ w:^ r:^ held:^ :}
    plan it r DROP-BEFORE
    plan r SUBSELECT {: t:^ cols:^ :}
    plan w s" r" WALK-CTE-NAME {: n:str :}
    plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false t +CTE
+   plan OWN-REGION {: next:^ :}
+   \ r's new WHERE and relabelled bindings outlive the walk's region.
+   plan AL {: al:^ :} r RELATION-WHERE @ CLAUSE-AL @ plan PLAN-AL !
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan plan TEXTS n TEXT-REL from +AS {: alias:str :}
-   plan alias cols ts RELABEL-IN
-   from where cols r INIT-RELATION ;
+   plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
+   \ nameR's text and the relabel read r's column rels out of held.
+   held NULL-PTR <> if held END-REGION then
+   al plan PLAN-AL !
+   from where cols r INIT-RELATION next ;
 
 \ The given end's value, the seeds' form its shape where it has one. A known
 \ term stays one: `*` and `?` answer it even where no shape's `in` takes it.
@@ -1271,11 +1280,6 @@ STRUCTURE term-list DERIVE addr
    v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +SQL
    plan v cond +WHERE cols ;
 
-\ Writes the walk's CTE list into the empty rel as its WITH.
-: WALK-WITH! ( ^walk ^rel -- )
-   {: w:^ r:^ :}
-   r w WALK-CTES @ CTES-FIRST @ +WITH ;
-
 : PARENS ( ^plan ^rel -- ^rel )
    {: plan r:^ :}
    plan TEXTS s" (" TEXT-REL {: out:^ :}
@@ -1288,7 +1292,6 @@ STRUCTURE term-list DERIVE addr
    w WALK-KIND @ {: kind:n :} w WALK-END @ {: end:n :}
    w PLUS? kind end = or if end else GENERIC then {: form:n :}
    plan NEW-SQL {: v:^ :}
-   w WALK-REST @ w WALK-SHARED @ or 0= if w v WALK-WITH! then
    plan w PAIR-SEEDED? if w WALK-START @ else kind then {: ks:n :}
    plan ks s" k" VALUE {: k:^ :} plan end s" e" VALUE {: e:^ :}
    w PLUS? 0= w MORE? and plan w SEED-READ? and {: apart:bool :}
@@ -1303,27 +1306,12 @@ STRUCTURE term-list DERIVE addr
    then
    plan v PARENS cols ;
 
-\ r, reading nameR joined with the walk, becomes one derived table under
-\ the walk's CTEs; held, unread since REST, ends before the region answered.
-: WRAP ( ^plan ^walk ^relation ^region -- ^region )
-   {: plan w:^ r:^ held:^ :}
-   plan NEW-SQL {: c:^ :}
-   w c WALK-WITH! plan c r +SELECT
-   plan c PARENS {: out:^ :}
-   r RELATION-BINDINGS @ {: cols:^ :}
-   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan out from +AS {: alias:str :}
-   held NULL-PTR <> if held END-REGION then
-   plan OWN-REGION {: next:^ :}
-   plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
-   from where cols r INIT-RELATION next ;
-
-\ Whether the walk reads no outer binding: it has no rest and an empty
-\ substitution, so its seed is a constant or not given.
+\ Whether the walk's CTEs read no outer binding, so the statement's WITH
+\ holds them once: no nameR, and a seed the substitution does not give.
 : SHAREABLE? ( ^plan ^walk -- bool )
    {: plan w:^ :}
    w WALK-REST @ if false exit then
-   plan PLAN-OUTER @ BINDS-ANY? 0= ;
+   plan w WALK-SEED @ OUTER-ALWAYS NULLABLE:SOME? 0= ;
 
 \ Whether paths a and b are one path: one operator over equal operands, or
 \ one term, which the query holds once.
@@ -1384,11 +1372,46 @@ STRUCTURE term-list DERIVE addr
       v b BINDING-SQL @ +REL v b BINDING-SQL !
    loop held END-REGION ;
 
+\ Whether node n names a variable the substitution binds, or calls something
+\ volatile while an enclosing row is tested.
+: MENTIONS-OUTER? ( ^plan n -- bool )
+   {: plan n:n :}
+   plan PLAN-ROW @ STR:LEN 0<> plan TREE n VOLATILE? and if true exit then
+   plan n [: plan plan PLAN-OUTER @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY? ;
+
+\ Whether a FILTER of group g, or of a group or GRAPH in it, that the fold
+\ applied MENTIONS-OUTER?; GROUP-FILTERS holds those still pending.
+: FILTERS-OUTER? ( ^plan n -- bool )
+   {: plan g:n :}
+   plan TREE {: state :}
+   state g NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K {: k:n :}
+      k N-FILTER = if
+         plan GROUP-FILTERS node INDEXED? 0= plan node MENTIONS-OUTER? and
+      else k N-GROUP = if plan node RECURSE
+      else k N-GRAPH = if plan state node NODE-B@ RECURSE
+      else false then then then
+      if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether the group's relation may read an enclosing row: an item folded into
+\ it or a FILTER applied to it MENTIONS-OUTER?.
+: HELD-OUTER? ( ^plan ^VEC:vector<item> -- bool )
+   {: plan items:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: x:^ :}
+      x ITEM-FOLDED @ if
+         plan x ITEM-NODE @ MENTIONS-OUTER? if true unloop exit then
+      then
+   loop
+   plan plan TOP-LEVEL LEVEL-NODE @ FILTERS-OUTER? ;
+
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables it settles.
-: JOIN-WALK ( ^plan ^VEC:vector<item> n n ^relation ^region ^region
-      -- ^walk )
-   {: plan items:^ at:n to:n r:^ rg:^ held:^ :}
+: JOIN-WALK ( ^plan ^VEC:vector<item> n n ^relation ^region -- ^region )
+   {: plan items:^ at:n to:n r:^ held:^ :}
    items at VEC:AT {: it:^ :}
    plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
    \ A meet records r's columns in r's WHERE, which outlasts held.
@@ -1397,28 +1420,29 @@ STRUCTURE term-list DERIVE addr
    \ The group's FILTERs compile in its graph, the walk in its item's.
    plan PLAN-GRAPH @ {: outer:str :} it ITEM-GRAPH @ plan PLAN-GRAPH !
    plan w SHAREABLE? w WALK-SHARED !
-   w WALK-SHARED @ if plan PLAN-CTES @ else plan SQL-AL NEW-CTES then
-      w WALK-CTES !
+   \ A rest walk's CTEs read the outer row only through nameR, r's text.
+   w WALK-SHARED @ if false
+   else w WALK-REST @ if plan items HELD-OUTER? else true then then
+   if plan PLAN-HOME @ else plan PLAN-CTES @ then w WALK-CTES !
    w WALK-SHARED @ if plan w SHARE else false then 0= if
       plan NEXT-ALIAS w WALK-NAME !
-      [: plan w STEPS
-         plan w PAIRS-CTE
-         w WALK-REST @ if
-            plan it w r rg REGION-ALLOCATOR NEW-TRANSIENT REST
-         then
-         plan items at to w r SEEDS
-         plan w WRITE-STEPS
-         plan w WALK-CTE ;] {: write :}
-      \ The statement's CTEs hold the steps' and seeds' rels.
+      \ The WITH is written after the regions around the walk end.
+      plan TEXTS {: was:^ :} plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+      plan w STEPS
+      plan w PAIRS-CTE
+      w WALK-REST @ if plan it w r held REST else NULL-PTR then
+      plan items at to w r SEEDS
+      plan w WRITE-STEPS
+      plan w WALK-CTE
+      was plan PLAN-TEXTS !
       w WALK-SHARED @ if
-         plan TEXTS plan PLAN-STATEMENT @ plan PLAN-TEXTS ! write execute
-         plan PLAN-TEXTS !
          plan [: plan w KEPT-WALK plan PLAN-WALKS @ VEC:PUSH ! ;] IN-STATEMENT
-      else write execute then
-   then outer plan PLAN-GRAPH !
+      then
+   else NULL-PTR then {: next:^ :}
+   outer plan PLAN-GRAPH !
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
-   plan a cols r JOIN-TABLE drop w ;
+   plan a cols r JOIN-TABLE drop next ;
 
 \ Joins the walk at index at in items to r, planned in a region of its own;
 \ takes and answers the region holding r's columns, NULL-PTR for none.
@@ -1427,10 +1451,8 @@ STRUCTURE term-list DERIVE addr
    plan AL {: al:^ :}
    plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR plan PLAN-AL !
-   plan items at to r rg held JOIN-WALK {: w:^ :}
+   plan items at to r held JOIN-WALK
    al plan PLAN-AL !
-   w WALK-REST @ {: rest:bool :}
-   rest if plan w r held WRAP else NULL-PTR then
    rg END-REGION ;
 
 ;package

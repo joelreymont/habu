@@ -2053,8 +2053,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    loop work mark ARENA:CUT
    plan r ms NAME-MERGES ;
 
-\ Appends [NOT] EXISTS (SELECT 1 ...) of the call's group, the scope its
-\ substitution, to out; the group's rels but the leaves are the statement's.
+\ Appends [NOT] EXISTS ([WITH] SELECT 1 ...) of the call's group to out, the
+\ scope its substitution; the group's rels but the leaves are the statement's.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
@@ -2065,6 +2065,11 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan NESTED-REGION {: a:^ :}
    a plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
+   plan PLAN-HOME @ {: was-home:^ :}
+   \ The list outlives a, which FILTER-COPY ends before the WITH is written.
+   plan ROW-FREE? if plan PLAN-CTES @
+   else plan PLAN-STATEMENT @ TEXTS-AL @ NEW-CTES then {: home:^ :}
+   home plan PLAN-HOME !
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
@@ -2076,12 +2081,18 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
    plan POP-LEVEL
-   outer plan PLAN-OUTER !
+   outer plan PLAN-OUTER ! was-home plan PLAN-HOME !
    r RELATION-EMPTY? if
       negated if out s" true" +SQL else out s" false" +SQL then
    else
       negated if out s" NOT " +SQL then
-      out s" EXISTS (SELECT 1" +SQL
+      out s" EXISTS (" +SQL
+      home plan PLAN-CTES @ = if NULLABLE:NONE else home CTES-FIRST @ then
+      {: first :}
+      first NULLABLE:SOME? if
+         plan NEW-SQL {: v:^ :} v first +WITH out v +REL
+      then
+      out s" SELECT 1" +SQL
       r RELATION-FROM @ EMPTY? 0= if
          out s"  FROM " +SQL out r RELATION-FROM @ +REL
       then

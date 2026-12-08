@@ -708,6 +708,9 @@ STRUCTURE plan DERIVE addr
    \ The branches unions outside any region keep, NULL-PTR until the first.
    FIELD unions ^region
    FIELD ctes ^ctes  \ the statement's
+   \ Where a walk's CTEs that read an enclosing row go: the innermost
+   \ EXISTS's whose text reads one, else the statement's.
+   FIELD home ^ctes
    FIELD aggregates ^VEC:vector<aggregate>
    FIELD constant known-term  \ a node's term, refilled by each call
    FIELD key-name ^VEC:vector<u8>  \ a constant's key name, refilled per call
