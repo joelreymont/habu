@@ -293,8 +293,8 @@ ArmFor(c, r) ==
 (*   it copies the chunk.                                                  *)
 (*   NEXT-ARM in REARM or REARM-DROP: E-STATE, no owned streamed record or *)
 (*   a read still armed; E-OPERAND, a span under one byte.                 *)
-(*   CURL:CANCEL in DROP-REPLY: E-STATE, no record; when it marked the     *)
-(*   record, REARM-DROP's NEXT-ARM may still throw.                        *)
+(*   CURL:CANCEL in DROP-REPLY: E-STATE, no record; when it                *)
+(*   marked the record, REARM-DROP's NEXT-ARM may still throw.             *)
 (* An end's take releases the record and has nothing after it that throws. *)
 Throws(c) ==
     {<<req[c], rec[c]>>}
@@ -351,7 +351,9 @@ TakeFault(c) == \E t \in Throws(c) : FaultAs(c, t)
 
 (* NEXT-TAKE of an answered request (STREAM-RESULT-TAKE), as SERVE and     *)
 (* AWAIT do it: a chunk is fed and the next read armed at once, or it      *)
-(* spoils the reply (DROP: CURL:CANCEL, rest dropping, re-arm); an end     *)
+(* spoils the reply (DROP: CURL:CANCEL, rest dropping, re-arm), or it ends *)
+(* a chat's response at a terminal event before the transfer's end         *)
+(* (the same DROP, the reply kept); an end                                 *)
 (* releases the record, ends the transfer (END-TRANSFER) and lands; or the *)
 (* receive throws (TakeFault). END-RUN reads the cancel: a cut call lands  *)
 (* E-CANCELLED (cut, or cut-failed after a failure the send met first,     *)

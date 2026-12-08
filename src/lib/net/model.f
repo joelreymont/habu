@@ -4190,12 +4190,14 @@ ENUM receive-step
    heading head-waiting reading waiting dropping drop-waiting
    parked parked-heading parked-dropping ended lost
 ;ENUM
-ENUM answer fed spoiled done ;ENUM
+\ What a take answers; finished: a chat's response ended before its
+\ transfer did.
+ENUM answer fed spoiled finished done ;ENUM
 \ What SERVE's takes answer: none while the armed read holds nothing yet.
-ENUM poll none fed spoiled done ;ENUM
+ENUM poll none fed spoiled finished done ;ENUM
 \ What a chat's or an embedding's first take answers: as poll, with the
 \ transfer's end told apart as answered, a response that has a head, or failed.
-ENUM head-poll none fed spoiled answered failed ;ENUM
+ENUM head-poll none fed spoiled finished answered failed ;ENUM
 
 \ Records how the transfer ended: its status, libcurl code and fault, a code
 \ just caught, kept with its text, or 0.
@@ -4238,7 +4240,8 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    ;MATCH ;
 
 
-\ A 200 chunk feeds the decoder; any other is kept as the reply.
+\ A 200 chunk feeds the decoder; any other is kept as the reply. A chunk that
+\ ends the response with a terminal event answers finished.
 : CHAT-CHUNK ( CURL:http-status n ^call -- answer )
    {: status:CURL:http-status got:n c :}
    c CHUNK-BUF HELD SPAN:$ STR:DATA {: room:^ :}
@@ -4253,7 +4256,11 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    else
       [: c KEEP-CHUNK ;] catch
    then {: fault:n :}
-   fault 0= if construct answer fed exit then
+   fault 0= if
+      c STREAM STREAM-DONE @ 0= if construct answer fed exit then
+      status 0 0 c KEEP-ENDING
+      construct answer finished exit
+   then
    status 0 fault READ-FAULT c KEEP-ENDING
    construct answer spoiled ;
 
@@ -4288,26 +4295,13 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
 : ENDED-NOW ( ^call -- ) TIME:MONO-NS swap LEDGER LEDGER-ENDED-NS ! ;
 
 
-\ A chat whose response already ended keeps it, however the transfer ends.
-: FAILED-END ( n ^call -- )
-   {: rc:n c :}
-   c MODEL-CALL:KIND @ MATCH call-kind
-      chat OF c STREAM STREAM-DONE @ ENDOF
-      embed OF false ENDOF
-      tally OF false ENDOF
-      compaction OF false ENDOF
-   ;MATCH
-   if 200 CURL:>HTTP-STATUS 0 0 c KEEP-ENDING exit then
-   0 CURL:>HTTP-STATUS rc 0 c KEEP-ENDING ;
-
-
 : RESPONSE-TAKEN ( CURL:http-status ^call -- )
    {: status:CURL:http-status c :}
    status 0 0 c KEEP-ENDING c TRANSFER-ENDED ;
 
 : FAILURE-TAKEN ( CURL:code ^call -- )
    {: code:CURL:code c :}
-   code CURL:CODE>N c FAILED-END c TRANSFER-ENDED ;
+   0 CURL:>HTTP-STATUS code CURL:CODE>N 0 c KEEP-ENDING c TRANSFER-ENDED ;
 
 : CHUNK-FED ( CURL:http-status n ^call -- answer )
    {: status:CURL:http-status got:n c :}
@@ -4334,6 +4328,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
             fed OF construct head-poll fed ENDOF
             spoiled OF construct head-poll spoiled ENDOF
             done OF E-STATE throw ENDOF
+            finished OF construct head-poll finished ENDOF
          ;MATCH
       ENDOF
       response OF c RESPONSE-TAKEN construct head-poll answered ENDOF
@@ -4341,8 +4336,8 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    ;MATCH ;
 
 
-\ The receipt keeps the fault that spoiled the reply, however the drained
-\ transfer ends.
+\ The receipt keeps the ending the take that spoiled or finished the reply
+\ kept, however the drained transfer ends.
 : DISCARD-WAIT ( ^call -- answer )
    {: c :}
    c CALL-HANDLE CURL:NEXT-TAKE MATCH CURL:chunk-result
@@ -4356,6 +4351,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    MATCH answer
       fed OF construct poll fed ENDOF
       spoiled OF construct poll spoiled ENDOF
+      finished OF construct poll finished ENDOF
       done OF construct poll done ENDOF
    ;MATCH ;
 
@@ -4513,6 +4509,7 @@ ENUM head-poll none fed spoiled answered failed ;ENUM
    c CLEAR-REPLY MATCH answer
       fed OF c REARM c FED-REST ENDOF
       spoiled OF c DROP-REPLY construct receive-rest dropping ENDOF
+      finished OF E-STATE throw ENDOF
       done OF E-STATE throw ENDOF
    ;MATCH c MODEL-CALL:RECEIVE ! ;
 
@@ -5981,40 +5978,45 @@ CAST: N>CALL ( n -- ^call )
 : LAND ( ^call -- )
    dup SETTLE ACCOUNT ;
 
-\ Receives the reply, a WINDOWED? call's head first, or drops one the call
-\ cannot keep and drains it, settling the call at its end; heading, reading and
-\ dropping park, not wait.
+\ Receives the reply, a WINDOWED? call's head first, draining a transfer it
+\ ends early; heading, reading and dropping park, not wait.
 FSM:DEFINE RECEIVE-MACHINE ( ^call ) receive-step answer
    IN heading       TAKE-HEAD ( head-poll )
-      none      -           >parked-heading
-      fed       HEAD-REARM  >reading
-      spoiled   HEAD-DROP   >dropping
-      answered  READ-HEAD   >ended
-      failed    -           >ended
+      none      -            >parked-heading
+      fed       HEAD-REARM   >reading
+      spoiled   HEAD-DROP    >dropping
+      finished  HEAD-DROP    >dropping
+      answered  READ-HEAD    >ended
+      failed    -            >ended
    IN head-waiting  TAKE-HEAD-WAIT ( head-poll )
-      none      -           >lost
-      fed       HEAD-REARM  >waiting
-      spoiled   HEAD-DROP   >drop-waiting
-      answered  READ-HEAD   >ended
-      failed    -           >ended
+      none      -            >lost
+      fed       HEAD-REARM   >waiting
+      spoiled   HEAD-DROP    >drop-waiting
+      finished  HEAD-DROP    >drop-waiting
+      answered  READ-HEAD    >ended
+      failed    -            >ended
    IN reading       TAKE ( poll )
-      none     -           >parked
-      fed      REARM       >reading
-      spoiled  DROP-REPLY  >dropping
-      done     -           >ended
+      none      -           >parked
+      fed       REARM       >reading
+      spoiled   DROP-REPLY  >dropping
+      finished  DROP-REPLY  >dropping
+      done      -           >ended
    IN waiting       TAKE-WAIT
-      fed      REARM       >waiting
-      spoiled  DROP-REPLY  >drop-waiting
-      done     -           >ended
+      fed       REARM       >waiting
+      spoiled   DROP-REPLY  >drop-waiting
+      finished  DROP-REPLY  >drop-waiting
+      done      -           >ended
    IN dropping      DISCARD ( poll )
-      none     -           >parked-dropping
-      fed      REARM-DROP  >dropping
-      spoiled  -           >lost
-      done     -           >ended
+      none      -           >parked-dropping
+      fed       REARM-DROP  >dropping
+      spoiled   -           >lost
+      finished  -           >lost
+      done      -           >ended
    IN drop-waiting  DISCARD-WAIT
-      fed      REARM-DROP  >drop-waiting
-      spoiled  -           >lost
-      done     -           >ended
+      fed       REARM-DROP  >drop-waiting
+      spoiled   -           >lost
+      finished  -           >lost
+      done      -           >ended
    FINAL parked           PARK
    FINAL parked-heading   PARK-HEAD
    FINAL parked-dropping  PARK-DROP

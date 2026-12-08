@@ -460,13 +460,12 @@ $300000 constant BIG-U
 : PARTS-GAP ( -- ) PARTS-GAP-MS >MS TASK:SLEEP ;
 
 
-\ Signals HELD and keeps the connection open until the client closes it, with
-\ the turn given up.
-: HOLD-OPEN ( TCP4:connection -- )
-   {: conn:TCP4:connection :}
-   HELD TASK:SIGNAL-SEM
+\ Waits, with the turn given up, up to wait for the client to close the
+\ connection, then closes it.
+: CLOSED-WITHIN ( TCP4:connection ms -- )
+   {: conn:TCP4:connection wait:ms :}
    TURN TASK:SIGNAL-SEM
-   conn [: TCP4:CONNECTION-FD AIO:READABLE TIME:FOREVER AIO:WAIT-READY ;]
+   conn [: TCP4:CONNECTION-FD AIO:READABLE wait AIO:WAIT-READY ;]
    [: TURN TASK:WAIT-SEM ;] finally
    MATCH AIO:readiness
       ready OF drop ENDOF
@@ -474,6 +473,15 @@ $300000 constant BIG-U
       rejected OF drop FAIL ENDOF
    ;MATCH
    conn RAW-CLOSE ;
+
+\ Signals HELD and keeps the connection open until the client closes it,
+\ with the turn given up.
+: HOLD-OPEN ( TCP4:connection -- )
+   HELD TASK:SIGNAL-SEM TIME:FOREVER CLOSED-WITHIN ;
+
+
+\ The ms a held stream waits for the client to close it.
+3000 constant CLOSE-WAIT-MS
 
 
 \ Signals HELD and waits, with the turn given up, until LET-GO.
@@ -918,6 +926,12 @@ $300000 constant BIG-U
          response [: S\" \qflex\q" TIERED-RESPONSE ;] COMPLETED$ STREAMED exit
       then
       response [: CHAT-RESPONSE ;] COMPLETED$ STREAMED exit
+   then
+   \ flex-out's stream, left open: the client closes it at the error event.
+   t s" flex-held" STR:= if
+      r STREAM-OPEN s" resp_1" OPENING
+      s" data: " JSON:WRITE-RAW FLEX-OUT$ JSON:WRITE-RAW S\" \n\n" JSON:WRITE-RAW
+      RAW-STREAM CLOSE-WAIT-MS >MS CLOSED-WITHIN exit
    then
    \ flex-out to a request that names a service tier, else hold's stream.
    t s" flex-hold" STR:= if
@@ -3708,7 +3722,8 @@ variable LOOKUPS    \ COUNT-GET's lookups
 \ tier a generation request sent, NULL when it sent none; an embedding sends
 \ none whatever tier generation requests, and names none after a tiered reply. An
 \ empty or non-string reply tier is rejected. A tier with no room fails E-TIER
-\ and records tier_unavailable. A purpose's entry sets the tier of that
+\ and records tier_unavailable, at its error event even while the peer holds
+\ the stream open. A purpose's entry sets the tier of that
 \ purpose's calls in place of the call's, an empty one sending none; a
 \ negative tier length is rejected. The record names the model and creation
 \ time a reply names, and NULL for each after a reply that names neither.
@@ -3739,6 +3754,9 @@ variable LOOKUPS    \ COUNT-GET's lookups
    s" http_status" RECORDED 200 INT-IS
    s" requested_tier" RECORDED s" flex" STR-IS
    s" service_tier" RECORDED NULL-IS
+   PURPOSE s" flex-held" MODEL:E-TIER FAILS
+   s" outcome" RECORDED s" tier_unavailable" STR-IS
+   s" http_status" RECORDED 200 INT-IS
    TIER-RESENDS
    s" auto" M MODEL:SERVICE-TIER!
    PURPOSE s" tiered" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
