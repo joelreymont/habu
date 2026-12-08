@@ -162,7 +162,7 @@ public
 \ The bytes are borrowed until another read through this package.
 : FILE-BYTES ( str -- str bool )
    READ-FILE if 0 SOURCE-B SOURCE-U @ >str true exit then
-   NULL$ false ;
+   s" " false ;
 
 : ENGINE-PATH$ ( -- str bool )
    ENGINE-PATH

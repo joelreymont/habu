@@ -1380,7 +1380,7 @@ CAST: VISIBLE-ACTION ( n -- [ str n [ str n n n -- ] -- ] )
 : CSR-VISIT ( str n n n -- )
    {: name:str v:n s:n e:n :}
    v VISIT-IN? IF name v VISIT-PATH s e ON-CANDIDATE EXIT THEN
-   name NULL$ 0 0 ON-CANDIDATE ;
+   name s" " 0 0 ON-CANDIDATE ;
 
 \ One arm per composition, so a does> parent checked twice offers once.
 : CSR-ARM ( n -- bool )
@@ -2096,7 +2096,7 @@ DEFINITION-INIT
 
 FILE-INIT
 
-: SUPPLIED-NONE ( str -- str bool )  drop NULL$ false ;
+: SUPPLIED-NONE ( str -- str bool )  drop s" " false ;
 
 : SUPPLIED-INIT ( -- )
    ['] SUPPLIED-NONE is SUPPLIED ;
@@ -2123,7 +2123,7 @@ variable PRIM-OPEN-READY
 defer ENGINE-TARGET ( n -- str n n bool )
 
 : ENGINE-TARGET-NONE ( n -- str n n bool )
-   drop NULL$ 0 0 false ;
+   drop s" " 0 0 false ;
 
 : ENGINE-TARGET-INIT ( -- ) ['] ENGINE-TARGET-NONE is ENGINE-TARGET ;
 ENGINE-TARGET-INIT
@@ -2131,7 +2131,7 @@ ENGINE-TARGET-INIT
 : PRIM-TARGET ( n -- str n n bool )
    {: prim:n :}
    PRIM-SOURCE:ENGINE-PATH$ {: path:str ready:bool :}
-   ready 0= if NULL$ 0 0 false exit then
+   ready 0= if s" " 0 0 false exit then
    path SUPPLIED {: src:str open:bool :}
    open if
       PRIM-OPEN-READY @ 0= if
@@ -2175,7 +2175,7 @@ ENGINE-TARGET-INIT
    v VISIT-IN? IF
       s e v VISIT-PATH  ds de sym v ON-USE
    ELSE
-      s e NULL$ 0 0 sym -1 ON-USE
+      s e s" " 0 0 sym -1 ON-USE
    THEN ;
 
 \ The record of a duplicate named a u, placed at the source token t tu. Under
@@ -2698,7 +2698,7 @@ variable SUM-VAR-NEXT
          i SUM-VAR-AT @ {: at:n :}
          sym VISIT-CUR @ at at name STR:LEN +
             NCOMP-DISPATCH:DECL-VERIFY-CTOR-DECL-OFF OWNER-XT CTOR-DECL-ACTION execute
-         s" VARIANT" name sym NULL$ at at name STR:LEN + DEF-CONSTRUCTOR VISIT-CUR @ ON-DEFINITION
+         s" VARIANT" name sym s" " at at name STR:LEN + DEF-CONSTRUCTOR VISIT-CUR @ ON-DEFINITION
       THEN
    LOOP ;
 
@@ -4848,7 +4848,7 @@ create ENGINE-PATH PATH-CAP allot
 : ENGINE-FULL-PATH ( str -- str bool )
    {: rel:str :}
    SOURCE-ROOT:ENGINE$ {: root:str :}
-   root STR:LEN rel STR:LEN + 1+ PATH-CAP > if NULL$ false exit then
+   root STR:LEN rel STR:LEN + 1+ PATH-CAP > if s" " false exit then
    root STR:DATA ENGINE-PATH root STR:LEN BYTE-COPY
    47 ENGINE-PATH root STR:LEN + c!
    rel STR:DATA ENGINE-PATH root STR:LEN 1+ + rel STR:LEN BYTE-COPY
@@ -4857,7 +4857,7 @@ create ENGINE-PATH PATH-CAP allot
 : ENGINE-TARGET-READ ( n -- str n n bool )
    ENGINE-ORIGIN:TARGET
    {: rel:str at:n end:n name:str found:bool :}
-   found 0= if NULL$ 0 0 false exit then
+   found 0= if s" " 0 0 false exit then
    rel ENGINE-FULL-PATH {: path:str fits:bool :}
    path at end fits ;
 

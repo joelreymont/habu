@@ -320,7 +320,7 @@ variable SLOT-BASE
 : CURRENT! ( str -- )
    dup STR:LEN CURRENT-U !  STR:DATA CURRENT-A ! ;
 
-\ The current path as set, null for the top-level root, which a scope saves
+\ The current path as set, empty for the top-level root, which a scope saves
 \ and restores: CURRENT$ would hand back CWD-BUF, which no top-level path may
 \ hold (CD and POPPATH release the path they replace).
 : CURRENT@ ( -- str )
@@ -868,7 +868,7 @@ private
          s" source root: cannot release a saved path" EXIT-STATUS:IOERR die
       then
    then
-   NULL$ STR:DATA ix SLOT-FIELD !
+   s" " STR:DATA ix SLOT-FIELD !
    0 ix SLOT-U! ;
 
 : ROOT-ENTER ( str str -- str n )
@@ -920,7 +920,7 @@ private
          s" source root: cannot release the current path" EXIT-STATUS:IOERR die
       then
    then
-   NULL$ CURRENT! ;
+   s" " CURRENT! ;
 
 CAST: >SLOTS ( ^u8 -- ^^u8 )
 
@@ -1000,7 +1000,7 @@ ROOT-MOVER
    w parse-name ROOT-SET ;
 ROOT-MOVER
 
-\ A null slot is the top-level root.
+\ An empty slot is the top-level root.
 : PUSHPATH ( -- )
    SLOT-N @ SLOT-CAP @ >= if SLOT-GROW then
    SLOT-N @ {: ix:n :}
@@ -1025,7 +1025,7 @@ ROOT-MOVER
    RELEASE-CURRENT
    ix SLOT-U@ {: u:n :}
    u 0 > if ix SLOT-FIELD @ u >str CURRENT! then
-   NULL$ STR:DATA ix SLOT-FIELD !
+   s" " STR:DATA ix SLOT-FIELD !
    0 ix SLOT-U!
    ix SLOT-N ! ;
 ROOT-MOVER
@@ -1266,7 +1266,7 @@ public
 \ for: the entries' order is their ids'.
 : APPEND-FILE ( str -- ) {: s:str :}
    s APPEND
-   s NULL$ REQUIRES:MINT  REQUIRE-N @ 1- ENTRY-ID-ADDR ! ;
+   s s" " REQUIRES:MINT  REQUIRE-N @ 1- ENTRY-ID-ADDR ! ;
 
 : REWIND ( n -- ) {: keep:n :}
    keep PREFIX-N @ <= if
@@ -1390,13 +1390,13 @@ private
 \ The strings past envp's terminator can be empty, so the scan ends at the
 \ null pointer.
 : EXE-PATH$ ( -- str )
-   ENVP-BASE 0= if NULL$ exit then
+   ENVP-BASE 0= if s" " exit then
    ENVP-END begin dup ENVP 0= 0= while
       dup ENVP s" executable_path" env-match dup 0< 0= if
          swap ENVP swap ENV-STR exit
       then
       drop 1+
-   repeat drop NULL$ ;
+   repeat drop s" " ;
 
 \ `%` in CANON-BUF, as a length. 0 when there is no path, it is longer than
 \ PATH-CAP or realpath rejects it; never a throw: the length is checked before
@@ -1583,7 +1583,7 @@ private
    drop drop drop
    rc E-PATH-RANGE =  rc EXIT-STATUS:REJECTED =  or
    0= if rc throw then
-   NULL$ INCLUDE-FALSE ;
+   s" " INCLUDE-FALSE ;
 
 : SELECTED-INSTALL ( -- ) [: SELECT-UNDER ;] is REQUIRES:SELECTED ;
 SELECTED-INSTALL
@@ -1818,8 +1818,8 @@ HB-TARGET-WINDOWS? [if]
 
 public
 
-\ Rejects request a u, which no root holds, at p, unplaced when pu is 0; as
-\ unreadable where a denied lookup hides it. An entry is searched for and
+\ Rejects request s, which no root holds, at place p, unplaced when p is empty;
+\ as unreadable where a denied lookup hides it. An entry is searched for and
 \ helped as a command-line path. Public for check.f's and the verifier's walks.
 : MISSING-SOURCE ( str str bool -- )
    {: s:str p:str entry:bool :}

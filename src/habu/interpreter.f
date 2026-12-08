@@ -205,7 +205,7 @@ create NL NEWLINE c,
 
 \ The name of the definition the engine holds open, empty when none is.
 : OPEN-NAME ( -- str )
-   PEND-CELL CELL@ 0= if NULL$ exit then
+   PEND-CELL CELL@ 0= if s" " exit then
    DEF-CAPTURED-NAME ;
 
 \ Placed at the name's own line when its bytes lie in the open file: a definer
@@ -3280,7 +3280,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
       then
    then
    [: DEF-SOURCE-END DECL-SOURCE-END ;] catch {: code:n :}
-   code 0<> if NULL$ code die then ;
+   code 0<> if s" " code die then ;
 
 \ A definition may span lines; EOF rejects one still open.
 : REPL ( -- )

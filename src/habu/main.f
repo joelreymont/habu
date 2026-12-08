@@ -45,7 +45,7 @@ ENUM route load plain ;ENUM
 
 \ The open record has no place: no source holds an argument or stdin.
 : REJECT ( n -- ) {: rc:n :}
-   REJECTION:KEEP  NULL$ rc die ;
+   REJECTION:KEEP  s" " rc die ;
 
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
@@ -217,7 +217,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
 \ Normal completion follows die's deliberate exit path, which runs the hook.
 : MAIN ( -- )
    ROUTED
-   NULL$ EXIT-STATUS:SUCCESS die ;
+   s" " EXIT-STATUS:SUCCESS die ;
 
 public
 

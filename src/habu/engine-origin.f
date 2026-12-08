@@ -9,7 +9,7 @@ public
 
 \ Path, start, end and name of SYM's definition.
 : TARGET ( n -- str n n str bool )
-   drop NULL$ 0 0 NULL$ false ;
+   drop s" " 0 0 s" " false ;
 
 \ The symbol defined at a byte of a file.
 : SYMBOL-AT ( str n -- n bool )

@@ -2914,7 +2914,7 @@ EXPORT CHECKER-TAPE:K-CONSTRUCT
    k TOKEN-A0 @ 0< 0= if exit then
    k TOKEN-KIND @ {: kind:n :}
    kind K-NAME =  kind K-CALL =  or if k TOKEN$ NDEFINITION:NAME$ NOT-FOUND then
-   kind K-TICK = if k 1+ TOKEN$ NULL$ NOT-FOUND then ;
+   kind K-TICK = if k 1+ TOKEN$ s" " NOT-FOUND then ;
 
 EXPORT TFAM:TFAM-NAME$
 
@@ -3474,7 +3474,7 @@ EXPORT TFAM:PF-CELLS@
    {: val:n entry:n kind:body :}
    kind FIXED-KIND? 0= if E-COMP-STATE throw then
    IDLE-CK
-   NULL$ STAGE-UNIT
+   s" " STAGE-UNIT
    val FIXED-VAL !  entry FIXED-ENTRY !  kind BODY-KIND !
    1 M-OPEN !
    [: FIXED-RUN ;] catch {: rc:n :}
