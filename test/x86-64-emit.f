@@ -15,8 +15,9 @@ require src/arch/x86-64/icode.f
 \ Own suite: the seam's sys.f redefines host syscall words.
 require src/os/linux-x86-64/sys.f
 require src/arch/x86-64/rt.f
-require src/lib/vector.f
+require src/lib/string.f
 require src/lib/time.f
+require test/x86-64-emit-rejections.f
 
 s" src/os/linux-x86-64/proc-watch.f" required
 s" src/os/linux-x86-64/proc-control.f" required
@@ -219,9 +220,7 @@ variable WANT-N
    E= ;
 
 \ ---- the code layer's label sites ---------------------------------------------
-\ Sites are emitted zero and patched by ASM-LINK. $401000 is the -Ttext address
-\ GNU ld linked the llvm-mc object at.
-$401000 constant LINK-VA
+\ Sites are emitted zero and patched by ASM-LINK.
 
 : NOPS ( n -- )  0 ?do ASM-SINK ENC-NOP loop ;
 
@@ -291,10 +290,6 @@ $401000 constant LINK-VA
    E= ;
 
 \ ---- cutting the code ---------------------------------------------------------
-4 TYPED-BUFFER RANGES n
-: RANGE! ( n n n -- ) {: a:n b:n k:n :}
-   a k 2 * RANGES !  b k 2 * 1 + RANGES ! ;
-
 \ The offsets are: 0 nop, 1 A, 3 the cut routine with its text, 7 B, 23 the end.
 : CUT-FIXTURE ( -- label label )
    LBL LBL LBL {: a:label gone:label b:label :}
@@ -324,46 +319,12 @@ $401000 constant LINK-VA
    E= ;
 
 \ ---- the code layer's rejections ----------------------------------------------
-\ A rejection dies before a byte is patched; a child runs each fixture so the
-\ suite survives it. A rel32 site out of reach needs a 2 GB stream: not built.
-: UNRESOLVED ( -- )  LBL JMP,  LINK-VA ASM-LINK ;
-: REDEFINED ( -- )  LBL {: l:label :}  l LBL,  l LBL, ;
-: FOREIGN ( -- )  LBL LABEL>N 1 + >LABEL JMP, ;
-
-: STALE-LINKED ( -- )
-   LBL {: old:label :}
-   old LBL,  LINK-VA ASM-LINK
-   LBL LBL,  old JMP, ;
-: STALE-RESET ( -- )
-   LBL {: old:label :}
-   old LBL,  ASM-RESET
-   LBL LBL,  old JMP, ;
-
-: TRUNCATED ( -- )
-   LBL {: l:label :}
-   l JMP,  l LBL,
-   ASM-SINK 0 VEC:RESIZE
-   LINK-VA ASM-LINK ;
-
-\ A jump to the ret after it, then two bytes of data, keeping [0, n).
-: KEEP-FIRST ( n -- ) {: n:n :}
-   LBL {: l:label :}
-   l JMP,  l LBL,  RET,  s" hi" BYTES,
-   0 n 0 RANGE!
-   0 RANGES 1 0 X64CODE:CUT ;
-
-: CUT-LABEL ( -- ) 2 KEEP-FIRST ;
-\ A call's rel32 field is [1, 5); keeping [0, 3) splits it.
-: CUT-SITE ( -- )
-   LBL {: l:label :}
-   l CALL,  l LBL,  RET,
-   0 3 0 RANGE!
-   0 RANGES 1 0 X64CODE:CUT ;
-: CUT-DATA ( -- ) 4 KEEP-FIRST ;
-: CUT-BEYOND ( -- ) 6 KEEP-FIRST ;
-
+\ A child runs each fixture so the suite survives its rejection.
 : REJECTS ( str str -- )
-   {: source:str want:str :}
+   {: name:str want:str :}
+   SB-RESET
+   s\" require test/x86-64-emit-rejections.f\nX64-EMIT-TEST:" SB-APPEND
+   name SB-APPEND  SB$ {: source:str :}
    source TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    source out err oc EXIT-STATUS:ENCODE T-ENDING-EXITED=
    out STR:LEN 0 T=

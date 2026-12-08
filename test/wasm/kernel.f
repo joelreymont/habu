@@ -6,8 +6,6 @@ require src/lib/test/subject.f
 require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/process.f
-require src/lib/ieee754.f
-require src/arch/wasm/kernel-words.f
 require src/arch/wasm/kernel-map.f
 require src/lib/time.f
 
@@ -23,11 +21,14 @@ DYNAMIC-BUFFER ERR-E u8
    w STR:LEN 0= if  s" the map answers a word" T-LABEL  false TTRUE  then
    w ;
 
-\ The text args, w and tail, run in a child: its stdout and stderr, valid until
-\ the next CHILD, and its exit status.
+\ The text args, w and tail, run in a child that loads WKWORDS and BITS>REALS:
+\ its stdout and stderr, valid until the next CHILD, and its exit status.
 : CHILD ( str str str -- str str n )
    {: a:str w:str t:str :}
-   SB-RESET  a SB-APPEND  s"  " SB-APPEND  w SB-APPEND
+   SB-RESET
+   s\" require src/arch/wasm/kernel-words.f\n" SB-APPEND
+   s\" require test/wasm/kernel-reals.f\n" SB-APPEND
+   a SB-APPEND  s"  " SB-APPEND  w SB-APPEND
    s"  " SB-APPEND  t SB-APPEND
    SB$  TIME:FOREVER  SUBJECT:RUN
    PROCESS:ENDING>RC RC>N ;
@@ -151,10 +152,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d, then called by RUN
    s" " s" false" s" bool>n ." SAME ;
 
 public
-
-\ The doubles of three bit patterns, for a case's args.
-: BITS>REALS ( n n n -- r r r ) {: x:n y:n z:n :}
-   x IEEE754:BITS>F64 y IEEE754:BITS>F64 z IEEE754:BITS>F64 ;
 
 : RUN ( -- )
    T-RESET
