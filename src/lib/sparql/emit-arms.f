@@ -416,8 +416,9 @@ private
 
 \ Joins the union item into r by arms, with the union's columns read off the
 \ branches: r reads the arms' UNION ALL, own columns first, less settled ones.
-: DISTRIBUTE ( ^plan ^item ^VEC:vector<relation> ^relation -- )
-   {: plan it:^ bs:^ r:^ :}
+: DISTRIBUTE ( ^plan ^item ^VEC:vector<relation> ^relation ^region bool
+      -- ^region )
+   {: plan it:^ bs:^ r:^ held:^ hold:bool :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan it r DROP-BEFORE
    plan LONE-SCAN? if CTE-AS-INLINED else CTE-AS-MATERIALIZED then
@@ -436,12 +437,21 @@ private
    plan bs lead name shared cols ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: alias:str :}
+   \ r's new column rels go in a region answered where hold, else in the
+   \ leaves, NULL-PTR answered; held holds the rels they replace.
+   plan PLAN-LEAVES @ {: leaves:^ :}
+   hold if plan OWN-REGION else NULL-PTR then {: next:^ :}
+   hold if next REGION-ALLOCATOR NEW-TRANSIENT plan PLAN-LEAVES ! then
    plan alias scope RELABEL
    cols VEC:COUNT 0 ?do
       plan scope VEC:PUSH alias cols i VEC:AT SET-COLUMN
    loop
+   leaves plan PLAN-LEAVES !
+   \ held ends unread: appends copied its rels, and r's WHERE and the work
+   \ arena, which still point at them, are dropped below.
+   held NULL-PTR <> if held END-REGION then
    from plan NEW-CLAUSE scope r INIT-RELATION
-   r done FORGET-ALL work mark ARENA:CUT ;
+   r done FORGET-ALL work mark ARENA:CUT next ;
 
 \ Whether r binds always each variable it shares with the item.
 : SHARES-ALWAYS? ( ^plan ^item ^relation -- bool )

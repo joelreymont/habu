@@ -848,14 +848,14 @@ private
 \ Joins the union item into r by arms over a source union's branches or a
 \ group union's leaves; r then drops the variables it settles. The arms
 \ read none of the item's union tables, so it keeps no branches to write.
-: ARMS-STEP ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
+: ARMS-STEP ( ^plan ^item ^relation ^region bool -- ^region )
+   {: plan it:^ r:^ held:^ hold:bool :}
    plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    it ITEM-KIND @ KIND-UNION KIND-EQ if plan it ts NULL-PTR BRANCHES
    else plan it ts LEAVES then {: bs:^ :}
-   plan it bs r DISTRIBUTE
+   plan it bs r held hold DISTRIBUTE
    work mark ARENA:CUT rg END-REGION
    NULL-PTR it ITEM-BRANCHES ! ;
 
@@ -874,14 +874,14 @@ private
 
 \ Joins the union item into r, by arms where DISTRIBUTED? holds, else as one
 \ table, whose branches the join probes where it is a rows union.
-: UNION-STEP ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
-   plan it r DISTRIBUTED? if plan it r ARMS-STEP exit then
+: UNION-STEP ( ^plan ^item ^relation ^region bool -- ^region )
+   {: plan it:^ r:^ held:^ hold:bool :}
+   plan it r DISTRIBUTED? if plan it r held hold ARMS-STEP exit then
+   plan r held KEEP-COLUMNS
    it ITEM-KIND @ KIND-UNION KIND-EQ if
       plan it ROWS-UNION? {: rows:bool :}
-      rows 0= if plan it +BESIDE then plan it rows r UNION-SQL exit
-   then
-   plan it r GROUP-UNION-STEP ;
+      rows 0= if plan it +BESIDE then plan it rows r UNION-SQL
+   else plan it r GROUP-UNION-STEP then NULL-PTR ;
 
 \ The inputs a run's waiting unions and walks fold on: before a driver
 \ UNLINKED? holds of, and at the run's end.
@@ -927,20 +927,31 @@ ENUM fold-on unlinked end ;ENUM
    loop {: last:^ :} was plan PLAN-NODE !
    plan r last KEEP-COLUMNS ;
 
+\ Whether a union after index at, before index to, is not folded yet: one
+\ READY? then turns down costs only a region and a copy of r's columns.
+: UNION-AFTER? ( ^VEC:vector<item> n n -- bool )
+   {: items:^ at:n to:n :}
+   to at 1+ ?do
+      items i VEC:AT {: it:^ :}
+      it LATE-UNION? it ITEM-FOLDED @ 0= and if true unloop exit then
+   loop false ;
+
 \ Folds each union among items from..to that READY? takes on the input, then
-\ WALKS on it.
+\ WALKS on it; nothing else changes r's columns between two unions.
 : LATE ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
    {: plan items:^ from:n to:n input:fold-on r:^ :}
    plan PLAN-NODE @ {: was:n :}
-   to from ?do
+   NULL-PTR to from ?do
       items i VEC:AT {: it:^ :}
       it LATE-UNION? if
          plan it input r READY? if
+            {: held:^ :}
             plan it AT-ITEM
-            plan it r UNION-STEP true it ITEM-FOLDED !
+            plan it r held items i to UNION-AFTER? UNION-STEP
+            true it ITEM-FOLDED !
          then
       then
-   loop
+   loop {: last:^ :} plan r last KEEP-COLUMNS
    was plan PLAN-NODE !
    plan items from to input r WALKS ;
 
