@@ -4291,18 +4291,18 @@ HEAVY-SLICE-READ
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(?o = LCASE(\"X\")) }"
    typed al PAIR-SQL {: right:str :}
    right
-   s" WHERE (t1.o, md5(t1.o)) = (SELECT t2.v1, md5(t2.v1) FROM (SELECT (CASE WHEN "
+   s" WHERE (t1.o, md5(t1.o)) = (SELECT t2.v1, md5(t2.v1) FROM (SELECT sparql.lcase($1)"
    STR:COUNT-SUB 1 T=
    right s" AS v1 OFFSET 0) AS t2) AND " STR:COUNT-SUB 1 T=
-   right s" CASE WHEN " STR:COUNT-SUB 1 T=  right s" t1.o" STR:COUNT-SUB 2 T=
+   right s" CASE WHEN " STR:COUNT-SUB 0 T=  right s" t1.o" STR:COUNT-SUB 2 T=
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(LCASE(\"X\") = ?o) }"
    typed al PAIR-SQL right T$=
    s" so does one compared with a group key" T-LABEL
    s\" SELECT ?o WHERE { ?s <urn:a> ?o } GROUP BY ?o HAVING(?o = LCASE(\"X\"))"
    typed al PAIR-SQL {: key:str :}
-   key s" .v1)) = (SELECT t3.v1, md5(t3.v1) FROM (SELECT (CASE WHEN "
+   key s" .v1)) = (SELECT t3.v1, md5(t3.v1) FROM (SELECT sparql.lcase($2)"
    STR:COUNT-SUB 1 T=
-   key s" CASE WHEN " STR:COUNT-SUB 1 T=
+   key s" CASE WHEN " STR:COUNT-SUB 0 T=
    s" one that reads a variable, an aggregate or a volatile call has one compare"
    T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o . ?s <urn:f> ?y FILTER(UCASE(?y) = ?o) }"
@@ -5389,6 +5389,16 @@ HEAVY-SLICE-READ
    s" a text of a volatile EXISTS holds it once" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(STR(EXISTS { <urn:x:1> <urn:un> ?m FILTER(RAND() < 0.5) }))) }"
    CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 1 T=
+   s" LCASE of STR of an EXISTS is built with no size" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(STR(EXISTS { ?s <urn:line> ?m }))) }"
+   CHOICE-STORE al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t3.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.u AS t1 WHERE (t1.o = sparql.lcase(((t.flag_term(EXISTS (SELECT 1 FROM t.l AS t2 WHERE t2.s = t1.s)))->>'value'))) AND t1.s IS NOT NULL) AS t3 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" CONCAT of STR of an EXISTS sizes it as a number" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = CONCAT(STR(EXISTS { ?s <urn:line> ?m }), ?o)) }"
+   CHOICE-STORE al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t4.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.u AS t1 WHERE (t1.o = (CASE WHEN (0::bigint+5+octet_length(t1.o))<=1048576 THEN (''||((t.flag_term(EXISTS (SELECT 1 FROM t.l AS t2 WHERE t2.s = t1.s)))->>'value')||t1.o) ELSE (sparql.concat(1048576,ARRAY[t.txt_term(((t.flag_term(EXISTS (SELECT 1 FROM t.l AS t3 WHERE t3.s = t1.s)))->>'value')),t.txt_term(t1.o)]::jsonb[],ARRAY[1,2]::int[]))->>'value' END)) AND t1.s IS NOT NULL) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
    s" a text of STR of a volatile test draws once" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(STR(RAND() < 0.5))) }"
    CHOICE-STORE al PAIR-SQL s" sparql.rand(" STR:COUNT-SUB 1 T=

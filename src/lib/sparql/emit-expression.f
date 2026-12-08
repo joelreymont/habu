@@ -21,13 +21,15 @@
 \ where its size is within the share of the byte limit, so no text its build
 \ or its generic call makes passes it; else it is the generic call's, which
 \ fails with SQLSTATE 54000 where one does. One holding a volatile call is
-\ the generic call's alone, drawn once for each row. The size is a column's or
-\ STR's bytes, a literal's, three times an LCASE's or UCASE's argument's,
-\ the sum of CONCAT's arguments'. A NULL text's is NULL, which takes the
-\ generic call, and 0 in an IF's, COALESCE's or STR's size, as is an
-\ operand's no solution binds: else an IF's size, 0 where its test is NULL,
-\ would drop a NULL branch's other texts, and a COALESCE that passes an
-\ arm would take the generic call. An IF,
+\ the generic call's alone, drawn once for each row, unless constants,
+\ booleans and IFs bound it as below. The size is a column's or STR's
+\ bytes, a literal's, three times an LCASE's or UCASE's argument's, the sum
+\ of CONCAT's arguments', and the bound of a part they bound within the
+\ share, NULL or not. Another NULL text's is NULL, which takes the generic
+\ call, and 0 in an IF's, COALESCE's or STR's size, as is an operand's no
+\ solution binds: else an IF's size, 0 where its test is NULL, would drop a
+\ NULL branch's other texts, and a COALESCE that passes an arm would take
+\ the generic call. An IF,
 \ COALESCE or STR that holds such a text inside another is written in its
 \ size, its build and its generic call, so the outermost call's one size
 \ serves every text in it: an IF's is its branch's, 0 where its test is
@@ -47,12 +49,14 @@
 \ and other values, a COALESCE that bounds each arm or an EXISTS's group, is
 \ instead written once, as a column of a sub-SELECT whose OFFSET 0 keeps
 \ PostgreSQL from copying it into the reads. Where constants, booleans and
-\ settled IFs bound such a text within the share, it is built with no bound;
-\ else one that may hold a volatile call is the generic call alone: a
+\ IFs bound a text within the share, it is built with no bound; else a
+\ nested one that may hold a volatile call is the generic call alone: a
 \ sub-SELECT runs one that reads no column once for all rows. One that may
 \ hold an EXISTS, no such call in its arguments holding another, is written
 \ three times: a sub-SELECT runs for each row an EXISTS PostgreSQL hashes
-\ once outside it.
+\ once outside it. An EXISTS under SUBSTR in an LCASE, UCASE or CONCAT is in
+\ that text's size as well as its build: PostgreSQL reads it, hashed, twice
+\ for each row.
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 \
@@ -684,34 +688,6 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan TREE e NODE-K N-LITERAL = if plan e f LEAF-BYTES+ exit then
    plan s" coalesce(" SQL+ plan e f LEAF-BYTES+ plan s" ,0)" SQL+ ;
 
-\ The size of native text e, at least the bytes of every text its build
-\ makes; LCASE's and UCASE's is cut so no depth overflows a bigint.
-: MAX-BYTES+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
-   {: plan e:n f:^ q :} plan TREE {: state :}
-   f HOLDS-BUILT? if
-      state e OP-COALESCE OP? if
-         plan s" (0::bigint+" SQL+
-         plan e f 0 s" +" [: [: HELD-BYTES+ ;] RECURSE ;] +SPLICED-BY drop
-         plan s" )" SQL+ exit
-      then
-      state e OP-IF OP? f FORM-CHOSEN @ 0= and {: tested:bool :}
-      tested if plan s" coalesce(" SQL+ then
-      plan e f [: [: HELD-BYTES+ ;] RECURSE ;] HOLDER-BY+
-      tested if plan s" ,0)" SQL+ then exit
-   then
-   f LEAF? if plan e f q execute exit then
-   state e OP-CONCAT OP? if
-      plan s" (0::bigint" SQL+
-      0 state e NODE-A@ begin dup 0<> while
-         {: i:n list:n :} plan s" +" SQL+
-         plan state list NODE-A@ f i ARG-FORM q recurse
-         i 1+ state list NODE-B@
-      repeat 2drop plan s" )" SQL+ exit
-   then
-   plan s" least(3::bigint*" SQL+
-   plan state e 0 ARGUMENT@ f 0 ARG-FORM q recurse
-   plan s" ," SQL+ plan 1 SHARE+ plan s" )" SQL+ ;
-
 \ Native text e built with no bound.
 : PLAIN+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
@@ -780,6 +756,36 @@ defer +IS-BOUND ( ^plan ^binding -- )
       i 1+ state list NODE-B@
    repeat 2drop ;
 
+\ The size of native text e, at least the bytes of every text its build
+\ makes; LCASE's and UCASE's is cut so no depth overflows a bigint.
+: MAX-BYTES+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
+   {: plan e:n f:^ q :} plan TREE {: state :}
+   plan e f MOST-BYTES {: most:n :}
+   most plan PLAN-SHARE @ <= if plan PLAN-OUT @ most +INT exit then
+   f HOLDS-BUILT? if
+      state e OP-COALESCE OP? if
+         plan s" (0::bigint+" SQL+
+         plan e f 0 s" +" [: [: HELD-BYTES+ ;] RECURSE ;] +SPLICED-BY drop
+         plan s" )" SQL+ exit
+      then
+      state e OP-IF OP? f FORM-CHOSEN @ 0= and {: tested:bool :}
+      tested if plan s" coalesce(" SQL+ then
+      plan e f [: [: HELD-BYTES+ ;] RECURSE ;] HOLDER-BY+
+      tested if plan s" ,0)" SQL+ then exit
+   then
+   f LEAF? if plan e f q execute exit then
+   state e OP-CONCAT OP? if
+      plan s" (0::bigint" SQL+
+      0 state e NODE-A@ begin dup 0<> while
+         {: i:n list:n :} plan s" +" SQL+
+         plan state list NODE-A@ f i ARG-FORM q recurse
+         i 1+ state list NODE-B@
+      repeat 2drop plan s" )" SQL+ exit
+   then
+   plan s" least(3::bigint*" SQL+
+   plan state e 0 ARGUMENT@ f 0 ARG-FORM q recurse
+   plan s" ," SQL+ plan 1 SHARE+ plan s" )" SQL+ ;
+
 \ Whether e may hold an EXISTS's SQL: it calls one, or an `AS` of the query
 \ does, whose value a variable may copy.
 : HOLDS-EXISTS? ( ^syntax n -- bool )
@@ -831,7 +837,6 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ Native text e, NESTED?, so that a nest of such texts grows linearly.
 : NESTED+ ( ^plan n ^form -- )
    {: plan e:n f:^ :}
-   plan e f MOST-BYTES plan PLAN-SHARE @ <= if plan e f PLAIN+ exit then
    plan TREE {: state :}
    state e VOLATILE? if plan e f CALL-VALUE+ exit then
    state e HOLDS-EXISTS? state state e NODE-A@ NESTS? 0= and if
@@ -846,6 +851,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :}
    f LEAF? if plan e f LEAF+ exit then
+   plan e f MOST-BYTES plan PLAN-SHARE @ <= if plan e f PLAIN+ exit then
    plan e f NESTED? if plan e f NESTED+ exit then
    plan TREE e VOLATILE? if plan e f CALL-VALUE+ exit then
    plan s" (" SQL+ plan e f BOUNDED+ plan s" )" SQL+ ;
