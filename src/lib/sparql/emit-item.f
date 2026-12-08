@@ -45,7 +45,7 @@
 \ projection writes the cell, its parameter, in its place, and UNDEF leaves
 \ the variable unbound. PostgreSQL plans each column at every step it
 \ passes; a constant read once is not copied. With no column left, the
-\ VALUES joins as one with no variables.
+\ VALUES adds no item: one empty solution is the identity of a join.
 \
 \ An OPTIONAL's group with a FROM item and no union's branches joins as its
 \ FROM, in parentheses when it holds several items, its WHERE in the ON; any
@@ -1429,15 +1429,18 @@ STRUCTURE leaf DERIVE addr
    loop v cols +KEY-NAMES v s" ))" +SQL v ;
 
 \ VALUES: its data block as a joined derived table, without the columns
-\ the projection writes; one with no rows is statically empty.
+\ the projection writes; one with no rows is statically empty, and one row
+\ with no column left, one empty solution, adds no item.
 : VALUES-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan plan COMPILING-QUERY node PROJECTED-CELLS
    {: cells:nullable<VEC:vector<u8>> :}
    plan node cells DATA-COLUMNS {: cols:^ places:^ :}
-   plan TREE node NODE-B@ 0= if
+   plan TREE node NODE-B@ {: rows:n :}
+   rows 0= if
       plan items node plan NEW-SQL cols true CHILD-ITEM
    else
+      cols VEC:COUNT 0=  plan TREE rows NODE-B@ 0=  and if exit then
       plan plan node cols cells places DATA-TABLE cols SUBSTITUTED {: t:^ :}
       plan items node t cols false CHILD-ITEM
    then items dup VEC:COUNT 1- VEC:AT {: it:^ :}

@@ -1244,10 +1244,12 @@ STRUCTURE grouping DERIVE addr
    plan query s g keys GROUPS-OF g ;
 
 \ Joins the trailing VALUES' data block with s; no rows is no solution.
+\ No item, one empty solution, is a join's identity: s stays as it is.
 : JOIN-VALUES ( ^plan ^relation n -- )
    {: plan s:^ node:n :}
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    plan items node VALUES-ITEM
+   items VEC:COUNT 0= if exit then
    items 0 VEC:AT {: it:^ :}
    it LIVE-COUNT 0= if
       plan s RELATION-WHERE @ plan TEXTS s" false" TEXT-REL +CONDITION

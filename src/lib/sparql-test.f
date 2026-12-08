@@ -1172,6 +1172,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : ONE-ROW-VALUES ( -- ) [: ONE-ROW-VALUES-IN ;] ARENA:WITH ;
 
+\ A one-row VALUES with no variable, one empty solution, answers one row
+\ alone and, trailing the query, leaves its rows as they are.
+: EMPTY-ROW-VALUES ( -- )
+   s" SELECT * WHERE { VALUES () { () } }"
+   s" {'head':{'vars':[]},'results':{'bindings':[{}]}}" EXPECT
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:42'}}]}}"
+   {: rows:str :}
+   s" SELECT ?s WHERE { ?s t:70 ?o }" rows EXPECT
+   s" SELECT ?s WHERE { ?s t:70 ?o } VALUES () { () }" rows EXPECT ;
+
 \ ?o's ?p, unbound for ?o 41, NOT IN (t:70, t:99), t:99 keyed by no row,
 \ and != t:71.
 : NEGATED-70 ( -- str )
@@ -6728,7 +6738,7 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
-   MISSING-ROWS ONE-ROW-VALUES
+   MISSING-ROWS ONE-ROW-VALUES EMPTY-ROW-VALUES
    SCOPE-READS SCOPE-TWO-C ROWS-ARM ARM-NO-OK SCOPE-ARMS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN MET-REREAD COPIED-ONCE SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS

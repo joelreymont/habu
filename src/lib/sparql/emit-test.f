@@ -41,6 +41,7 @@
 \ literal of another datatype narrows nothing. A FILTER conjunct over one
 \ variable and IRI or plain string constants kills each candidate on whose
 \ constant, or each text its part's `values` lists, it is false or an error.
+\ A one-row VALUES whose every cell the projection writes joins no table.
 \ A UNION's branch that is a UNION, a path alternative or a GRAPH, alone in its
 \ group or in nested groups, adds its branches to the chain in its place, a
 \ GRAPH of a variable unless the chain is all the WHERE holds; one beside a
@@ -6921,6 +6922,15 @@ HEAVY-SLICE-READ
    g s" sparql.in" STR:COUNT-SUB 0 T=
    al TEST-TESTED-VALUES al TEST-TERM-VALUES ;
 
+\ A one-row VALUES whose every cell the projection writes is one empty
+\ solution and joins no table.
+: TEST-ONE-ROW-VALUES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a one-row VALUES of cells written inline writes no table" T-LABEL
+   s" SELECT ?s ?x WHERE { VALUES (?x) { (1) } ?s <urn:state> ?o }"
+   VALUES-STORE al PAIR-SQL {: a:str :}
+   a s" generate_series" STR:COUNT-SUB 0 T=  a s" $2 AS v0" STR:COUNT-SUB 1 T= ;
+
 \ Labels in t.node, read by urn:label and urn:name, maybe NULL; t.facts
 \ by its predicate column p; urn:b in t.many's `cols`; t.pairs by its
 \ predicate `cols`.
@@ -7724,7 +7734,8 @@ HEAVY-SLICE-READ
    [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
    [: TEST-REGION-SPLIT ;] ARENA:WITH
-   [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
+   [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-ONE-ROW-VALUES ;] ARENA:WITH
+   [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
    [: TEST-MET-AGAIN ;] ARENA:WITH
