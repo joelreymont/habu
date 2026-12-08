@@ -25162,12 +25162,15 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    idx CF-CASE-HAS! ;
 
 
+\ The rows at `of` must match the ones `case` saw, CF.SA and CF.RA; `of` keeps
+\ the rows it saw, whose cells keep their own proofs for the arm and for `endof`.
 : CF-OF ( -- )
    7 7 MD-NO-CASE CF-AT? IF
       STEP-N-IN
       CF-TOP CF.FA @ FACTS @ FACT-MEET JOIN-FACTS !
-      DCUR @ CF@A CF-JOIN-D DCUR !  RCUR @ CF@RA CF-JOIN-R RCUR !
       DCUR @ RCUR @ {: data:n ret:n :}
+      data CF@A CF-JOIN-D drop  ret CF@RA CF-JOIN-R drop
+      data DCUR !  ret RCUR !
       STEP-N-IN
       8 data 0 ret 0 CF-PUSH
    THEN ;
