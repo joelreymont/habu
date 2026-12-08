@@ -591,6 +591,14 @@ s" BITEM:TEXT-GO" BITEM:SRC$ 70
 s" error[E-UNMODELED-IMMEDIATE]: `BITEM:LOCAL-NOW`" SUBJECT:REJECTED? TTRUE
 s" BITEM:TEXT-REF-GO" BITEM:SRC$ 70
 s" error[E-UNMODELED-IMMEDIATE]: `BITEM:LOCAL-READ-NOW`" SUBJECT:REJECTED? TTRUE
+\ An immediate whose cast hides the item from the check meets the item's own
+\ rejection.
+s" BITEM:BARE-GO" BITEM:SRC$ 70
+s" error[E-NO-DEFINITION]: the local `EFFECT:LOCAL` needs a definition `define-word` opened"
+SUBJECT:REJECTED? TTRUE
+s" BITEM:BARE-REF-GO" BITEM:SRC$ 70
+s" error[E-NO-DEFINITION]: the local `EFFECT:LOCAL@` needs a definition `define-word` opened"
+SUBJECT:REJECTED? TTRUE
 s" BITEM:ENDED-GO" BITEM:SRC$ 70
 s" reads built local 0, whose `{:` block has ended" SUBJECT:REJECTED? TTRUE
 \ A local outside a group is rejected as a stray local.
