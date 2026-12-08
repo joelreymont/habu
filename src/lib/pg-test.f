@@ -326,7 +326,12 @@ TYPED-VARIABLE HELD-ID n
    HELD-ID @ PG:OF-ID PG:LIVE? TFALSE
    fresh PG:LIVE? TTRUE
    fresh s" select 1" EXEC-TAG TAG-ROWS T=
-   fresh PG:CLOSE ;
+   fresh PG:CLOSE
+   s" a connection's server process id is the one it reads" T-LABEL
+   OPEN {: c :}
+   c PG:BACKEND-PID
+   c s" select pg_backend_pid()" [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT T=
+   c PG:CLOSE ;
 
 
 \ PROGRESS-CASES's one task advances both connections, so no progress call

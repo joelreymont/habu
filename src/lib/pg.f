@@ -319,6 +319,7 @@ FUNCTION: LIB-STATUS PQstatus ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-TRANSACTION-STATUS PQtransactionStatus ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-SET-NONBLOCKING PQsetnonblocking ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: LIB-SOCKET PQsocket ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-BACKEND-PID PQbackendPID ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-ERROR-MESSAGE PQerrorMessage ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-FINISH PQfinish ( ^u8 -- ) ;FUNCTION
 FUNCTION: LIB-SET-ERROR-VERBOSITY PQsetErrorVerbosity ( ^u8 n -- i32 ) ;FUNCTION
@@ -1904,6 +1905,13 @@ public
 \ is in flight, inside a transaction block and after a failed statement there.
 : IDLE? ( connection -- bool )
    CONN-SLOT CONN-PG@ LIB-TRANSACTION-STATUS TRANS-IDLE = ;
+
+
+\ BACKEND-PID answers the id of the server process serving the connection, as
+\ pg_backend_pid() answers in it, from what libpq kept at connect, so it sends
+\ nothing. It is 0 once libpq has found the connection broken.
+: BACKEND-PID ( connection -- n )
+   CONN-SLOT CONN-PG@ LIB-BACKEND-PID ;
 
 
 \ True when what has arrived ends the connection, which it then closes; it never
