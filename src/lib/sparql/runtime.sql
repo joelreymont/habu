@@ -744,9 +744,10 @@ GRANT SELECT ON sparql.cases TO PUBLIC;
 -- where those bytes pass 4 MiB, and where the states its start reaches by no
 -- character times its arcs pass 2,000,000: makesearch moves each in-arc of each such state
 -- (regcomp.c:622-716), scanning a chain of arcs for each (newarc,
--- regc_nfa.c:298-310). They bound REPLACE's compile with captures too: each
--- node's NFA is part of the counted text, freed before the next (nfanode,
--- regcomp.c:2352-2384; regc_nfa.c:117, :124).
+-- regc_nfa.c:298-310). They bound what REPLACE's compile with captures takes
+-- at once too: each node's NFA is part of the counted text, freed before the
+-- next (nfanode, regcomp.c:2352-2384; regc_nfa.c:117, :124). Its time is the
+-- nodes' together, which a statement timeout ends.
 CREATE FUNCTION sparql.regex_operand(pattern text,flags text,extent boolean DEFAULT false) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE translated text; operand text; empty boolean;
