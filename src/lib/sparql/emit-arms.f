@@ -4,8 +4,10 @@
 \ a variable the bindings so far bind always, joins
 \ branch by branch, never as a rows union: the FROM becomes a UNION ALL, under a
 \ materialized CTE of the bindings so far, each row numbered, of a materialized
-\ CTE of each branch joined to it, the FILTERs in each join, and of its rows
-\ whose number that CTE does not carry, so each branch is read once.
+\ CTE of the branches joined to it, under the FILTERs written once over the
+\ joins' UNION ALL behind `OFFSET 0`, which keeps PostgreSQL from planning a
+\ copy in each join, and of its rows whose number that CTE does not carry, so
+\ each branch is read once.
 \ Both CTEs are at the statement's WITH, as PostgreSQL plans a derived
 \ table's own WITH again at each level around it; where the rows may read a
 \ row around the statement, they are the derived table's own WITH.
@@ -20,8 +22,8 @@
 \ running the union once per row on the left.
 \
 \ So does an OPTIONAL with a volatile FILTER beside a pattern, its group one
-\ branch where it is no union's: that CTE is then the volatile conjuncts' WHERE
-\ over a stand of the joined pairs, which tests each pair once. In a LEFT JOIN's
+\ branch where it is no union's: that CTE then tests the volatile conjuncts
+\ over the fenced pairs, grouped arms' included, once each pair. In a LEFT JOIN's
 \ ON PostgreSQL would test one that reads the group's side alone in its scan.
 \
 \ A union joined by arms has the bindings so far as a CTE at the statement's
@@ -89,7 +91,7 @@ private
    plan b [: nip RELATION-BINDINGS @ scope swap ANCHORED? 0= ;] ANY-OF 0= ;
 
 \ Appends branch b's FROM to r's, and to r's WHERE b's WHERE, its meeting
-\ with r's bindings and the FILTERs; r's bindings take b's.
+\ with r's bindings and what the FILTERs imply; r's bindings take b's.
 : +MET-BRANCH ( ^plan ^VEC:vector<n> ^relation ^relation -- )
    {: plan filters:^ b:^ r:^ :}
    b RELATION-FROM @ {: bf:^ :}
@@ -99,10 +101,10 @@ private
    r RELATION-WHERE @ {: where:^ :} r RELATION-BINDINGS @ {: scope:^ :}
    plan where b RELATION-WHERE @ ABSORB
    plan scope b RELATION-BINDINGS @ where false MEET-ALL
-   plan scope filters s" " where +FILTERS ;
+   plan scope filters where +IMPLIED-FILTERS ;
 
-\ Branch b joined to CTE name of columns cols, under alias c, under the
-\ FILTERs; the relation, WHERE and bindings of the allocator.
+\ Branch b joined to CTE name of columns cols, under alias c, under what
+\ the FILTERs imply; the relation, WHERE and bindings of the allocator.
 : JOINED-BRANCH ( ^plan ^ALLOC:allocator ^VEC:vector<n> ^relation str str
       ^VEC:vector<binding> -- ^relation )
    {: plan al:^ filters:^ b:^ name:str c:str cols:^ :}
@@ -529,18 +531,22 @@ private
       if true unloop exit then
    loop false ;
 
-\ The arms' text, of columns cols and rn, as a derived table of the pairs
-\ that pass the OPTIONAL's volatile conjuncts, if any.
-: PASSED ( ^plan ^item ^rel ^VEC:vector<binding> -- ^rel )
-   {: plan it:^ arms:^ cols:^ :}
+\ The arms' text, columns cols and rn, as a derived table of the pairs that
+\ pass the other conjuncts where whole is set, the volatile where TESTS-PAIRS?.
+: PASSED ( ^plan ^item ^rel ^VEC:vector<binding> bool -- ^rel )
+   {: plan it:^ arms:^ cols:^ whole:bool :}
+   plan it TESTS-PAIRS? {: pairs:bool :}
+   whole it ITEM-FILTERS @ LEN 0<> and {: tests:bool :}
    plan NEW-SQL {: t:^ :}
    t s" (" +TEXT t arms +REL
-   plan it TESTS-PAIRS? 0= if t s" )" +TEXT t exit then
+   pairs tests or 0= if t s" )" +TEXT t exit then
    t s"  OFFSET 0)" +TEXT
    plan NEW-SQL {: out:^ :} plan NEW-CLAUSE {: where:^ :}
    out s" (SELECT * FROM " +TEXT
    plan t out +AS {: row:str :}
-   plan plan row cols ALIASED it ITEM-FILTERS @ row where +FILTERS
+   plan row cols ALIASED {: scope:^ :}
+   tests if plan scope it ITEM-FILTERS @ s" " where +FILTERS then
+   pairs if plan scope it ITEM-FILTERS @ row where +FILTERS then
    plan out where +WHERE out s" )" +TEXT out ;
 
 \ Appends to cs materialized CTEs name of t and met of pass.
@@ -549,17 +555,16 @@ private
    plan SQL-AL cs name CTE-AS-MATERIALIZED false t +CTE
    plan SQL-AL cs met CTE-AS-MATERIALIZED false pass +CTE ;
 
-\ r becomes `(<met's rows> UNION ALL <name's UNMET rows>)` reading CTEs name
-\ of t and met of pass: the statement's, or r's own where its text reads an
-\ enclosing row.
+\ r becomes met's rows UNION ALL name's UNMET rows, CTEs name of t and met of
+\ pass, r's own where its text reads an enclosing row; whole: no FILTER in arms.
 : JOIN-MET ( ^plan ^item ^relation ^rel str str ^VEC:vector<relation>
-      ^VEC:vector<str> -- )
-   {: plan it:^ r:^ t:^ name:str met:str arms:^ nums:^ :}
+      ^VEC:vector<str> bool -- )
+   {: plan it:^ r:^ t:^ name:str met:str arms:^ nums:^ whole:bool :}
    r RELATION-BINDINGS @ {: cols:^ :}
    arms VEC:COUNT {: k:n :}
    plan name met cols UNMET {: un:^ :}
    plan arms un +RELATION
-   plan it arms DROP-AFTER
+   plan it arms whole DROP-AFTER
    plan arms COLUMNS {: ucols:^ :}
    plan NEW-SQL {: mb:^ :}
    NULL-PTR k 0 ?do
@@ -571,7 +576,7 @@ private
    plan AL 0 [type] relation VEC:NEW {: outs:^ :}
    plan outs plan mf plan NEW-CLAUSE mcols RELATION-OF +RELATION
    plan outs un +RELATION
-   plan it mb ucols PASSED {: pass:^ :}
+   plan it mb ucols whole PASSED {: pass:^ :}
    plan NEW-SQL {: u:^ :}
    plan ROW-FREE? 0= if
       plan SQL-AL NEW-CTES {: ws:^ :}
@@ -647,7 +652,8 @@ private
    {: ts:^ :}
    plan b ts false BRANCHES-OF {: bs:^ :}
    bs VEC:COUNT 0 ?do plan bs i VEC:AT UNSUBSTITUTE loop
-   plan it r SHARES-ALWAYS? if
+   plan it r SHARES-ALWAYS? {: grouped:bool :}
+   grouped if
       plan it r bs name arms nums +GROUPED-ARMS
    else
       bs VEC:COUNT 0 ?do
@@ -661,7 +667,7 @@ private
       loop
    then
    arms VEC:COUNT 0= if rg NULL-PTR <> if rg END-REGION then exit then
-   plan it r t name met arms nums JOIN-MET
+   plan it r t name met arms nums grouped 0= JOIN-MET
    rg NULL-PTR <> if rg END-REGION then ;
 
 ;package

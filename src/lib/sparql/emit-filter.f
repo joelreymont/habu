@@ -921,19 +921,21 @@ private
 \ Whether PARSE marked node n repeated.
 : REPEATED? ( ^syntax n -- bool ) NODE-FLAGS@ F-REPEATED and 0<> ;
 
-\ Adds the native equalities +CONJUNCTS's conjuncts imply and the reads of
-\ their native comparisons and pattern tests, an `||`'s by +EITHER-READS.
-: +IMPLIED ( ^plan n bool ^clause -- )
-   {: plan e:n volatile:bool where:^ :}
+\ Adds what +CONJUNCTS's conjuncts imply and, with reads, their columns' reads,
+\ which drop those columns' null tests: only a WHERE holding the conjuncts may.
+: +IMPLIED ( ^plan n bool bool ^clause -- )
+   {: plan e:n volatile:bool reads:bool where:^ :}
    plan TREE {: state :}
    state e REPEATED? if exit then
    state e OP-AND OP? if
-      plan state e NODE-A@ volatile where RECURSE
-      plan state e NODE-B@ volatile where RECURSE exit
+      plan state e NODE-A@ volatile reads where RECURSE
+      plan state e NODE-B@ volatile reads where RECURSE exit
    then
    state e VOLATILE? volatile xor if exit then
-   state e OP-OR OP? if plan e e where +EITHER-READS exit then
-   plan e where +COMPARED
+   state e OP-OR OP? if
+      reads if plan e e where +EITHER-READS then exit
+   then
+   reads if plan e where +COMPARED then
    plan e where +BOUNDS
    state e OP-EQ OP? if plan e where +EQUAL-FIXED exit then
    state e OP-IN OP? if plan e where +IN-FIXED exit then
@@ -987,7 +989,8 @@ private
    plan WORK-AL plan scope SEEN plan PLAN-SCOPE ! v plan PLAN-OUT !
    plan e volatile +CONJUNCTS out plan PLAN-OUT !
    volatile if plan where v +FRESH else plan where v +CONDITION then
-   plan e volatile where +IMPLIED outer plan PLAN-SCOPE ! work mark ARENA:CUT ;
+   plan e volatile true where +IMPLIED outer plan PLAN-SCOPE !
+   work mark ARENA:CUT ;
 
 \ Adds to where the FILTER's volatile conjuncts, or its others.
 : +FILTER ( ^plan ^VEC:vector<binding> n bool ^clause -- )
@@ -1017,6 +1020,19 @@ private
       plan scope filters i VEC:AT @ volatile where +FILTER
    loop enclosing plan PLAN-ROW ! ;
 
+\ Adds to where what the FILTERs' conjuncts that call nothing volatile imply
+\ on the scope, but not the conjuncts nor their reads: a branch an
+\ OPTIONAL's FILTERs test once keeps each, which cuts its rows before its
+\ join even on an earlier pattern's column, and its null tests.
+: +IMPLIED-FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^clause -- )
+   {: plan scope:^ filters:^ where:^ :}
+   plan PLAN-SCOPE @ {: outer:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL plan scope SEEN plan PLAN-SCOPE !
+   filters LEN 0 ?do
+      plan plan TREE filters i VEC:AT @ NODE-A@ false false where +IMPLIED
+   loop outer plan PLAN-SCOPE ! work mark ARENA:CUT ;
+
 : ANY-VOLATILE? ( ^syntax ^VEC:vector<n> -- bool )
    {: state filters:^ :}
    filters LEN 0 ?do
@@ -1024,8 +1040,8 @@ private
       if true unloop exit then
    loop false ;
 
-\ Whether the OPTIONAL's pairs are tested as one table: a FILTER is volatile,
-\ and its group no empty one, which leaves each solution as it is.
+\ Whether a volatile FILTER tests the OPTIONAL's pairs as one table, its group
+\ no empty one, which leaves each solution as it is.
 : TESTS-PAIRS? ( ^plan ^item -- bool )
    {: plan it:^ :}
    plan TREE {: state :}

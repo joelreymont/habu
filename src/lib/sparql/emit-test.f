@@ -1509,14 +1509,20 @@ HEAVY-SLICE-READ
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" GROUP BY " STR:COUNT-SUB 13 T= ;
 
-\ An OPTIONAL union whose branches meet a variable the scope binds only
-\ sometimes joins branch by branch, each branch's rows numbered.
-: TEST-MET-BRANCHES ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: store:^ q:^ sql:^ :}
+\ An OPTIONAL union meeting a variable the scope binds sometimes joins branch
+\ by branch, each branch with its null tests, its FILTER once over the pairs.
+: TEST-MET-BRANCHES ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
    s" optional union by branch" T-LABEL
-   q 0 VEC:RESIZE  q 2 HEAVY-OPTIONAL-UNION
-   q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s"  AS rn" STR:COUNT-SUB 0 T<> ;
+   s" SELECT * WHERE { ?s <urn:p:1> ?o OPTIONAL { ?s <urn:p:398> ?m } OPTIONAL { { ?s <urn:p:2> ?a0 . ?m <urn:p:399> ?z } UNION { ?s <urn:p:3> ?a1 . ?m <urn:p:399> ?z } FILTER(?z != <urn:x> && ?m != ?z && STRLEN(STR(?z)) > 3) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s"  AS rn" STR:COUNT-SUB 0 T<>
+   text s" <> t.id(" STR:COUNT-SUB 1 T=
+   text s" sparql.strlen(" STR:COUNT-SUB 1 T=
+   text s"  OFFSET 0) AS t14 WHERE (CASE WHEN t14.v4 IS NOT NULL" STR:COUNT-SUB 1 T=
+   text s" t3.o IS NOT NULL UNION ALL " STR:COUNT-SUB 1 T=
+   text s" t5.o IS NOT NULL OFFSET 0)" STR:COUNT-SUB 1 T= ;
 
 \ Sources: urn:p:1 to urn:p:5 in t.f1 to t.f5, whose objects are IRIs but
 \ those of urn:p:3 and urn:p:4, plain strings.
@@ -1751,7 +1757,7 @@ HEAVY-SLICE-READ
    al 0 [type] u8 VEC:NEW {: buf:^ :}
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: many:^ :}
-   many q sql TEST-MET-BRANCHES
+   many sql TEST-MET-BRANCHES
    MIXED-STORE s" {}" arena SCOPED-READ sql TEST-FAILED-BRANCHES
    many sql TEST-FUSED
    many sql TEST-FUSED-NEED
@@ -2311,10 +2317,13 @@ HEAVY-SLICE-READ
    LAST-BRANCH {: d1:str :}
    i s" k.d2 AS u WHERE " LAST-BRANCH {: d2:str :}
    s" (u.predicate IN (" {: in:str :}
-   d1 in STR:COUNT-SUB 1 T=  d1 um STR:COUNT-SUB 1 T=
+   d1 in STR:COUNT-SUB 0 T=  d1 um STR:COUNT-SUB 1 T=
    d1 s"  = ANY(" STR:COUNT-SUB 1 T=
-   d2 in STR:COUNT-SUB 1 T=  d2 um STR:COUNT-SUB 1 T=
-   d2 s"  = ANY(" STR:COUNT-SUB 1 T= ;
+   d2 in STR:COUNT-SUB 0 T=  d2 um STR:COUNT-SUB 1 T=
+   d2 s"  = ANY(" STR:COUNT-SUB 1 T=
+   i s" IN (k.name(" STR:COUNT-SUB 1 T=
+   i s" OFFSET 0) AS t18 WHERE t18.v3 IN (k.name($1),k.name($2)))"
+   STR:COUNT-SUB 1 T= ;
 
 \ An IN of an IF whose test the column's shape settles to its variable
 \ reads F where c is true with the variable's key match.

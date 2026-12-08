@@ -517,13 +517,13 @@ private
    plan NULL-PTR r 0 DROP-BEFORE-NODE  plan POP-LEVEL ;
 
 \ Each relation drops the bindings unread once item it has folded, keeping
-\ those its FILTERs read where it TESTS-PAIRS?.
-: DROP-AFTER ( ^plan ^item ^VEC:vector<relation> -- )
-   {: plan it:^ rs:^ :}
+\ those its FILTERs read where whole is set or it TESTS-PAIRS?.
+: DROP-AFTER ( ^plan ^item ^VEC:vector<relation> bool -- )
+   {: plan it:^ rs:^ whole:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it NEEDED
-   plan it TESTS-PAIRS? if plan it ITEM-FILTERS @ +FILTER-READS then
+   whole plan it TESTS-PAIRS? or if plan it ITEM-FILTERS @ +FILTER-READS then
    rs VEC:COUNT 0 ?do plan rs i VEC:AT DROP-DEAD loop
    work mark ARENA:CUT ;
 
