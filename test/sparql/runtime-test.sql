@@ -127,18 +127,6 @@ BEGIN
               sparql.term(CASE WHEN replacement LIKE '%$2%' THEN '(a)(t)' ELSE '(a)' END),
               sparql.term(replacement))->>'value' IS DISTINCT FROM expected)
        THEN RAISE EXCEPTION 'replacement'; END IF;
-    -- A pattern PostgreSQL compiles only without its captures.
-    IF sparql.replace(max_bytes,sparql.term('a'),sparql.term('[^\w\W](abcdefgh(?:.?){255}(?:.?){255}(?:.?){200})'),
-            sparql.term('x'))->>'value' IS DISTINCT FROM 'a'
-       THEN RAISE EXCEPTION 'replacement that names no group'; END IF;
-    BEGIN
-        PERFORM sparql.replace(max_bytes,sparql.term('a'),sparql.term('[^\w\W](abcdefgh(?:.?){255}(?:.?){255}(?:.?){200})'),
-            sparql.term('$1'));
-        RAISE EXCEPTION 'replacement that names a group';
-    EXCEPTION WHEN feature_not_supported THEN
-        IF strpos(SQLERRM,'PostgreSQL can compile, found `[^\w\W](abcdefgh')=0
-           THEN RAISE EXCEPTION 'regex message: %',SQLERRM; END IF;
-    END;
     IF EXISTS (SELECT FROM unnest(ARRAY['''([^'']*)''','''([a-z]{2}.*?)''']) pattern
           WHERE sparql.replace(max_bytes,sparql.term('say ''hi'' and ''bye'''),sparql.term(pattern),
               sparql.term('<$1>'))->>'value' IS DISTINCT FROM 'say <hi> and <bye>')

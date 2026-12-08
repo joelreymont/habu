@@ -2526,20 +2526,35 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" ASK { t:3 t:20 t:1 }" LIMITED
    s\" SELECT ?s WHERE { ?s rdfs:label ?l FILTER(REGEX(?l, '^\\\\p{Lu}')) }"
    s\" 0A000: expected an XPath escape PostgreSQL has, found `\\p`" FAILS
-   \ A constant pattern, or a value built from constants past its share,
-   \ fails while planning, over no row or in an arm no row takes.
-   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, 'abc1(?:(?:.?){255}){4}')) }"
-   s" 0A000: expected a pattern PostgreSQL can compile, found `abc1(?:(?:.?){255}){4}`:" FAILS
-   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, 'abcde(?:(?:.?){99}){9}', 'b') = 'x') }"
+   \ A pattern built from constants fails while planning, over no row:
+   \ 20,000 nested groups pass PostgreSQL's stack.
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, CONCAT('.', REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'x', '(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:'), 'a', REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'x', '))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))')))) }"
+   s" 0A000: expected a pattern PostgreSQL can compile, found `.(?:(?:" FAILS
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, CONCAT(REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'x', '(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:'), 'a', REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'x', '))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))')), 'b') = 'x') }"
    s" 0A000: expected a pattern PostgreSQL can compile" FAILS
-   \ So does one PostgreSQL compiles only without the captures the
-   \ replacement names, and one whose replacement is computed.
-   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, '[^\\w\\W](abcdefgh(?:.?){255}(?:.?){255}(?:.?){200})', '$1') = 'x') }"
+   \ So does one whose replacement is computed.
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, CONCAT(REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'x', '(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:'), 'a', REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'x', '))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))')), STR(?l)) = 'x') }"
    s" 0A000: expected a pattern PostgreSQL can compile" FAILS
-   s" SELECT ?l ?v WHERE { ?s rdfs:label ?l BIND(COALESCE(CONCAT(?l, 'b'), REPLACE(?l, '[^\\w\\W](abcdefgh(?:.?){255}(?:.?){255}(?:.?){200})', '$1')) AS ?v) }"
-   s" 0A000: expected a pattern PostgreSQL can compile" FAILS
-   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REPLACE(?l, 'abcde(?:(?:.?){99}){9}', STR(?l)) = 'x') }"
-   s" 0A000: expected a pattern PostgreSQL can compile" FAILS
+   \ A pattern whose compile passes 4 MiB, and one whose start skips too
+   \ many items; a count in place of the optional items compiles.
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, 'abc(?:(?:.?){255}){3}')) }"
+   s" 0A000: expected a pattern PostgreSQL compiles in 4 MiB, found one whose compile can take " FAILS
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, '(?:a?){200}')) }"
+   s" 0A000: expected a pattern whose start skips fewer items, found `(?:a?){200}`; start it with an item it must match, such as x(?:a?){255}" FAILS
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, 'abc(?:.{0,255}){3}')) }"
+   s" {'head':{'vars':['l']},'results':{'bindings':[]}}" EXPECT
+   \ Also rejected: characters above U+07FF among classes; counts nested past
+   \ a float's range; anchors matching empty, under m, in \1 or at the start.
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, '\\w\\d\\s[[:punct:]][[:upper:]]x(?:€?){150}(?:€?){150}')) }"
+   s" 0A000: expected a pattern PostgreSQL compiles in 4 MiB, found one whose compile can take " FAILS
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, '(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:(?:a?){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}){255}')) }"
+   s" 0A000: expected a pattern whose matcher fits in 4 MiB, found one that can take more than 1,048,576 KiB" FAILS
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, 'x(?:$\\n?){255}(?:$\\n?){255}', 'm')) }"
+   s" 0A000: expected a pattern PostgreSQL compiles in 4 MiB, found one whose compile can take " FAILS
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, 'x((?:a?){64}^(?:a?){64}^(?:a?){64}^(?:a?){64}^(?:a?){64}^(?:a?){64})\\1')) }"
+   s" 0A000: expected a pattern PostgreSQL compiles in 4 MiB, found one whose compile can take " FAILS
+   s" SELECT ?l WHERE { t:999 rdfs:label ?l FILTER(REGEX(?l, '^(?:a?){200}')) }"
+   s" 0A000: expected a pattern whose start skips fewer items, found `^(?:a?){200}`" FAILS
    s" SELECT ?l WHERE { ?s rdfs:label ?l VALUES ?x2 { '*' } BIND(IF(REGEX(?l, ?x2), ?l, 'c') AS ?r) FILTER(STRSTARTS(CONCAT(COALESCE(CONCAT(?l, 'b'), CONCAT(?r, 'd')), 'q'), 'b')) }"
    s\" 0A000: expected a pattern that starts with no quantifier, found `*`; write an asterisk as \\*" FAILS
    s" SELECT ?l ?v WHERE { ?s rdfs:label ?l BIND(COALESCE(CONCAT(?l, 'b'), REPLACE(REPLACE('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', '(x)', '$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1'), '(x)', '$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1$1')) AS ?v) }"

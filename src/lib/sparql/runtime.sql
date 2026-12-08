@@ -736,6 +736,17 @@ GRANT SELECT ON sparql.cases TO PUBLIC;
 -- together, which cdissect keeps until the execution ends (getsubdfa,
 -- regexec.c:377-391). ^ and $ in groups that follow one another multiply the
 -- states, and in a loop past any bound.
+-- Its compile is bounded too, by arcs counted from its text. fixempties gives
+-- each state a copy of every other in-arc of each state that reaches it by no
+-- character (regc_nfa.c:2076, :2222, :2242): N optional items of k colors in a
+-- row leave kN(N+1)/2 arcs, which every later pass walks and the compile holds
+-- at up to 89 bytes an arc. So a pattern raises 0A000 where its arcs take more
+-- than 4 MiB, and where the states its start reaches by no character times its
+-- arcs pass 2,000,000: makesearch moves each in-arc of each such state
+-- (regcomp.c:622-716), scanning a chain of arcs for each (newarc,
+-- regc_nfa.c:298-310). They bound REPLACE's compile with captures too: each
+-- node's NFA is part of the counted text, freed before the next (nfanode,
+-- regcomp.c:2352-2384; regc_nfa.c:117, :124).
 CREATE FUNCTION sparql.regex_operand(pattern text,flags text,extent boolean DEFAULT false) RETURNS text
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE translated text; operand text; empty boolean;
@@ -756,6 +767,8 @@ DECLARE translated text; operand text; empty boolean;
         ko int; kq int; odd boolean; sub float8; sn float8; base float8[]; wa float8[]; repeated boolean:=false;
         spans float8[]:='{}'; ns int:=0; opens float8[]:='{}'; ot int:=0; ob int:=0; sb int:=0; alts boolean:=false;
         le float8:=0; lm int:=-1; again boolean:=false; lazy int[]:='{}';
+        av float8[]:='{0,0,0,0,0,0,0,1}'; ab float8[]:='{0,0,0,0,0,0,0,0}'; ap float8[]; al float8[]; ai float8[]; ar float8[];
+        ac float8[]:='{}'; arcs float8; kl int; reps float8; parted boolean;
 BEGIN
     IF translate(flags,'ismxq','')<>'' THEN RETURN NULL; END IF;
     -- Bounds never below PostgreSQL 18.6's, whose source lines are cited, counted
@@ -786,7 +799,7 @@ BEGIN
     -- such a path joins two anchors in a walk; {m,n} counts as its group written
     -- out with the copies that may be skipped first (repeat, regcomp.c:1587), * or
     -- + as three copies more, and a back-reference as its group without anchors
-    -- (removeconstraints, regcomp.c:1281). A loop whose group holds two walks open
+    -- (removeconstraints, regcomp.c:1282). A loop whose group holds two walks open
     -- at both ends, or one of two anchors, makes a cycle fixconstraintloops clones
     -- past any bound (:2370, :2704).
     -- Subexpressions: with a back-reference, or where REPLACE keeps captures, each
@@ -814,6 +827,30 @@ BEGIN
     -- follow (specialcolors, regc_nfa.c:1555). marks holds a bit per code point
     -- and use: 0 a character, 1 the lower case of a pair whose cases map to each
     -- other, 2 a character above U+07FF with its row, 3 a bracket's end.
+    -- Arcs: a piece has A arcs after fixempties, E of them whose ends reach its
+    -- end by no character, Z states its start so reaches (its end too when it
+    -- can match empty) and nul; an atom of k colors is (k,k,0,f). P then Q is
+    -- (A_P+A_Q+E_P·Z_Q, E_Q, Z_P, nul_P and nul_Q), E_P added where Q can match
+    -- empty and Z_Q where P can; branches sum. x? adds a state to Z unless x can
+    -- match empty, x* is (A+E(Z+1),E,Z+1,t) and x+ (A+E(Z+1),E,Z,nul); x{0,n} is
+    -- x{1,n}?, x{1,n} x{1,n-1}? x and x{m,n} x{m-1,n-1} x (repeat, regcomp.c:1587),
+    -- so x{1,c} is (cA+E·Z·c(c-1)/2,cE,cZ,t) where x can match empty and
+    -- (cA+(c-1)E·Z,E,cZ+c-1,f) where not, and the copies after it join it as
+    -- P then Q; a back-reference is its group (:1277). k is 1 for a character
+    -- below U+0800 and . under s, and cols for one above (an arc per color of
+    -- its row, subcoloronerow, regc_color.c:894); under i, cases that map to
+    -- each other share their colors and count once, cols if either is above,
+    -- and other cases count each, as each may share another's color; an
+    -- anchor, whose compile peaks at about 1.6 times an arc's, is 2, and 4
+    -- under m, its newline arc beside it, and can match empty: a newline arc
+    -- meeting that arc moves past it (combine, regc_nfa.c:1987), and a
+    -- back-reference's copy makes it an empty arc (removeconstraints,
+    -- regcomp.c:1282); a bracket of characters is the characters; a range or
+    -- class takes every color and a complement or other . all but one, of the
+    -- live colors at the end, which later atoms may still split. So av, ab, ap,
+    -- al and ai, as wv and its kin, hold A and E each as arcs, as times the
+    -- live colors less one and as times cols, then Z and nul; ac holds each
+    -- capture's.
     IF quoted THEN
         -- A literal of L characters has L+3 states, and its colors are those its
         -- characters leave live.
@@ -910,6 +947,42 @@ BEGIN
                     WHEN rmax<0 AND rmin=1 THEN CASE WHEN lkind=2 THEN lt+lz+2 ELSE lz+1 END
                     WHEN rmin<=1 OR lnul THEN it ELSE lz END
                     +CASE WHEN lkind=2 AND rmin=0 AND rmax<>0 THEN 1 ELSE 0 END);
+                IF rmax=0 THEN ai:='{0,0,0,0,0,0,0,1}';
+                ELSE
+                    IF rmax<0 THEN
+                        ar:=ARRAY[least(1e100,al[1]+al[4]*(al[7]+1)),least(1e100,al[2]+al[5]*(al[7]+1)),
+                            least(1e100,al[3]+al[6]*(al[7]+1)),al[4],al[5],al[6],
+                            least(1e100,al[7]+CASE WHEN rmin=0 THEN 1 ELSE 0 END),CASE WHEN rmin=0 THEN 1 ELSE al[8] END];
+                    ELSE
+                        reps:=greatest(1,rmax-greatest(rmin,1)+1);
+                        IF al[8]=1 THEN
+                            ar:=ARRAY[least(1e100,reps*al[1]+al[4]*al[7]*reps*(reps-1)/2),
+                                least(1e100,reps*al[2]+al[5]*al[7]*reps*(reps-1)/2),
+                                least(1e100,reps*al[3]+al[6]*al[7]*reps*(reps-1)/2),least(1e100,reps*al[4]),
+                                least(1e100,reps*al[5]),least(1e100,reps*al[6]),least(1e100,reps*al[7]),1];
+                        ELSE
+                            ar:=ARRAY[least(1e100,reps*al[1]+(reps-1)*al[4]*al[7]),
+                                least(1e100,reps*al[2]+(reps-1)*al[5]*al[7]),
+                                least(1e100,reps*al[3]+(reps-1)*al[6]*al[7]),al[4],al[5],al[6],
+                                least(1e100,reps*al[7]+reps-1),0];
+                        END IF;
+                        IF rmin=0 THEN ar[7]:=least(1e100,ar[7]+1-ar[8]); ar[8]:=1; END IF;
+                    END IF;
+                    reps:=rmin-1;
+                    IF reps>0 AND al[8]=1 THEN
+                        ar:=ARRAY[least(1e100,ar[1]+reps*al[1]+reps*ar[4]*al[7]+al[4]*al[7]*reps*(reps-1)/2),
+                            least(1e100,ar[2]+reps*al[2]+reps*ar[5]*al[7]+al[5]*al[7]*reps*(reps-1)/2),
+                            least(1e100,ar[3]+reps*al[3]+reps*ar[6]*al[7]+al[6]*al[7]*reps*(reps-1)/2),
+                            least(1e100,ar[4]+reps*al[4]),least(1e100,ar[5]+reps*al[5]),least(1e100,ar[6]+reps*al[6]),
+                            least(1e100,ar[7]+reps*ar[8]*al[7]),ar[8]];
+                    ELSIF reps>0 THEN
+                        ar:=ARRAY[least(1e100,ar[1]+reps*al[1]+ar[4]*al[7]+(reps-1)*al[4]*al[7]),
+                            least(1e100,ar[2]+reps*al[2]+ar[5]*al[7]+(reps-1)*al[5]*al[7]),
+                            least(1e100,ar[3]+reps*al[3]+ar[6]*al[7]+(reps-1)*al[6]*al[7]),al[4],al[5],al[6],
+                            least(1e100,ar[7]+ar[8]*al[7]),0];
+                    END IF;
+                    ai:=ar;
+                END IF;
                 inul:=lnul OR rmin=0; kind:=lkind;
                 IF kind=2 THEN spans[ns+1]:=it+2; spans[ns+2]:=it+2; ns:=ns+2; again:=true; END IF;
                 IF wl[1:6]=zero[1:6] AND wl[9]=0 THEN
@@ -937,47 +1010,58 @@ BEGIN
                     END LOOP;
                     wi[7]:=wi[7]+2; wi[4]:=wi[4]+2*wi[3]; wi[6]:=wi[6]+2*wi[5];
                 END IF;
-                t:=pt; z:=pz; nul:=pnul; wv:=wp; items:=items-1;
+                t:=pt; z:=pz; nul:=pnul; wv:=wp; av:=ap; items:=items-1;
             END IF;
         WHEN token='|' THEN
             greedy:=token; alts:=true; le:=0; lm:=-1;
             bt:=bt+t; bz:=bz+z; bnul:=bnul OR nul; t:=0; z:=0; nul:=true; items:=0; lkind:=NULL;
             wb:=ARRAY[wb[1]+wv[1],wb[2]+wv[2],wb[3]+wv[3],wb[4]+wv[4],wb[5]+wv[5],wb[6]+wv[6],wb[7]+wv[7]+2,greatest(wb[8],wv[8]),wb[9]+wv[9]];
             wv:='{0,0,0,0,0,0,0,1,0}';
+            ab:=ARRAY[least(1e100,ab[1]+av[1]),least(1e100,ab[2]+av[2]),least(1e100,ab[3]+av[3]),least(1e100,ab[4]+av[4]),
+                least(1e100,ab[5]+av[5]),least(1e100,ab[6]+av[6]),least(1e100,ab[7]+av[7]),greatest(ab[8],av[8])];
+            av:='{0,0,0,0,0,0,0,1}';
         WHEN token IN ('(','(?:') THEN
-            fr:=ARRAY[t,z,nul::int,items,bt,bz,bnul::int,messy::int,cap,gpos,ob,sb,alts::int,le,lm]::float8[]||wv||wb;
+            fr:=ARRAY[t,z,nul::int,items,bt,bz,bnul::int,messy::int,cap,gpos,ob,sb,alts::int,le,lm]::float8[]||wv||wb||av||ab;
             -- Assigned and read an element at a time, which PL/pgSQL does in place.
-            FOR n IN 1..33 LOOP stack[sd+n]:=fr[n]; END LOOP; sd:=sd+33;
+            FOR n IN 1..49 LOOP stack[sd+n]:=fr[n]; END LOOP; sd:=sd+49;
             IF token='(' THEN ncap:=ncap+1; cap:=ncap; ELSE cap:=0; END IF;
             gpos:=pos; t:=0; z:=0; nul:=true; items:=0; bt:=0; bz:=0; bnul:=false; messy:=false; lkind:=NULL;
             ob:=ot; sb:=ns; alts:=false; le:=0; lm:=-1;
-            wv:='{0,0,0,0,0,0,0,1,0}'; wb:=zero;
+            wv:='{0,0,0,0,0,0,0,1,0}'; wb:=zero; av:='{0,0,0,0,0,0,0,1}'; ab:='{0,0,0,0,0,0,0,0}';
         WHEN token=')' AND sd>0 THEN
             it:=bt+t; iz:=bz+z; inul:=bnul OR nul;
             -- Each branch's two ends and the group's own two (regcomp.c:738-742, :1034).
             wi:=ARRAY[wb[1]+wv[1],wb[2]+wv[2],wb[3]+wv[3],wb[4]+wv[4]+2*(wb[3]+wv[3]),wb[5]+wv[5],
                 wb[6]+wv[6]+2*(wb[5]+wv[5]),wb[7]+wv[7]+4,greatest(wb[8],wv[8]),wb[9]+wv[9]];
-            IF cap>0 THEN it:=it+2; iz:=iz+2; caps[cap]:=it; FOR n IN 1..9 LOOP capw[cap*9-9+n]:=wi[n]; END LOOP; END IF;
+            ai:=ARRAY[least(1e100,ab[1]+av[1]),least(1e100,ab[2]+av[2]),least(1e100,ab[3]+av[3]),least(1e100,ab[4]+av[4]),
+                least(1e100,ab[5]+av[5]),least(1e100,ab[6]+av[6]),least(1e100,ab[7]+av[7]),greatest(ab[8],av[8])];
+            IF cap>0 THEN
+                it:=it+2; iz:=iz+2; caps[cap]:=it;
+                FOR n IN 1..9 LOOP capw[cap*9-9+n]:=wi[n]; END LOOP; FOR n IN 1..8 LOOP ac[cap*8-8+n]:=ai[n]; END LOOP;
+            END IF;
             kind:=CASE WHEN messy OR cap>0 THEN 2 ELSE 1 END; lpos:=gpos;
             IF NOT messy THEN ns:=sb; END IF;
             IF kind=2 THEN ns:=ns+1; spans[ns]:=it+2; END IF;
-            sd:=sd-33;
+            sd:=sd-49;
             t:=stack[sd+1]; z:=stack[sd+2]; nul:=stack[sd+3]=1; items:=stack[sd+4]; bt:=stack[sd+5]; bz:=stack[sd+6];
             bnul:=stack[sd+7]=1; messy:=stack[sd+8]=1 OR kind=2; cap:=stack[sd+9]; gpos:=stack[sd+10];
             ob:=stack[sd+11]; sb:=stack[sd+12]; alts:=stack[sd+13]=1; le:=stack[sd+14]; lm:=stack[sd+15];
             FOR n IN 1..9 LOOP wv[n]:=stack[sd+15+n]; wb[n]:=stack[sd+24+n]; END LOOP;
+            FOR n IN 1..8 LOOP av[n]:=stack[sd+33+n]; ab[n]:=stack[sd+41+n]; END LOOP;
         WHEN token IN ('^','$') THEN
             it:=2; iz:=2; inul:=true; kind:=3; lpos:=pos; anchors:=anchors+1;
+            ai:=CASE WHEN flags LIKE '%m%' THEN '{4,0,0,4,0,0,1,1}' ELSE '{2,0,0,2,0,0,1,1}' END;
             wi:=CASE token WHEN '^' THEN '{1,0,1,1,0,0,0,0,1}'::float8[] ELSE '{1,1,0,0,0,0,0,0,1}' END;
         WHEN token ~ '^\\[1-9]' THEN
             it:=coalesce(caps[right(token,1)::int],0)+2; iz:=it; inul:=true; kind:=2; lpos:=pos; messy:=true;
             k:=right(token,1)::int; wi:=zero; wi[7]:=it; backref:=true; ns:=ns+1; spans[ns]:=it+2;
+            ai:='{0,0,0,0,0,0,0,1}'; FOR n IN 1..8 LOOP ai[n]:=coalesce(ac[k*8-8+n],ai[n]); END LOOP;
             wi[8]:=CASE WHEN capw[k*9-8]>0 OR capw[k*9-1]=1 THEN 1 ELSE 0 END;
         WHEN token ~ '^\\[dswDSW]' THEN
             peak:=greatest(peak,2*live);
             name:=CASE lower(right(token,1)) WHEN 'd' THEN 'digit' WHEN 's' THEN 'space' ELSE 'word' END;
             IF strpos(classes,','||name||',')=0 THEN classes:=classes||name||','; cols:=cols*2; END IF;
-            it:=-1;
+            ai:=CASE WHEN token ~ '[DSW]' THEN '{0,1,0,0,1,0,0,0}' ELSE '{1,1,0,1,1,0,0,0}' END; it:=-1;
         WHEN token LIKE '[_%' THEN
             IF firsts[pos]=pos THEN
                 -- w counts the colors a bracket of characters touches, -1 any.
@@ -1028,12 +1112,13 @@ BEGIN
             ELSE w:=ws[firsts[pos]];
             END IF;
             peak:=greatest(peak,live+CASE WHEN w<0 THEN live ELSE least(w,live) END);
+            ai:=CASE WHEN token LIKE '[^%' THEN '{0,1,0,0,1,0,0,0}' WHEN w<0 THEN '{1,1,0,1,1,0,0,0}' ELSE ARRAY[w,0,0,w,0,0,0,0] END;
             it:=-1;
         WHEN token='.' THEN
             IF flags NOT LIKE '%s%' THEN
                 peak:=greatest(peak,live+1); pts:='{10,11}';
             END IF;
-            it:=-1;
+            ai:=CASE WHEN flags LIKE '%s%' THEN '{1,0,0,1,0,0,0,0}' ELSE '{0,1,0,0,1,0,0,0}' END; it:=-1;
         WHEN token LIKE '\\_' THEN
             ch:=CASE right(token,1) WHEN 'n' THEN E'\n' WHEN 'r' THEN E'\r' WHEN 't' THEN E'\t' ELSE right(token,1) END;
         ELSE ch:=token;
@@ -1048,17 +1133,25 @@ BEGIN
         END IF;
         IF ch IS NOT NULL THEN
             peak:=greatest(peak,live+CASE WHEN icase THEN 2*cols WHEN ascii(ch)<2048 THEN 1 ELSE cols END);
+            IF icase THEN
+                lc:=lower(ch COLLATE "pg_c_utf8"); uc:=upper(ch COLLATE "pg_c_utf8");
+                parted:=lc<>uc AND NOT (ch IN (lc,uc) AND upper(lc COLLATE "pg_c_utf8")=uc AND lower(uc COLLATE "pg_c_utf8")=lc);
+            ELSE lc:=ch; uc:=ch; parted:=false;
+            END IF;
+            IF parted THEN
+                kl:=CASE WHEN ascii(lc)<2048 THEN 1 ELSE 0 END+CASE WHEN ascii(uc)<2048 THEN 1 ELSE 0 END;
+                ai:=ARRAY[kl,0,2-kl,kl,0,2-kl,0,0];
+            ELSE
+                ai:=CASE WHEN ascii(lc)<2048 AND ascii(uc)<2048 THEN '{1,0,0,1,0,0,0,0}'::float8[] ELSE '{0,0,1,0,0,1,0,0}' END;
+            END IF;
             key:=4*ascii(ch); bit:=1<<(key&31);
             IF coalesce(marks[key>>5],0)&bit=0 AND (ch<>E'\n' OR flags NOT LIKE '%m%') THEN
-                marks[key>>5]:=coalesce(marks[key>>5],0)|bit; lc:=ch; uc:=ch;
-                IF icase THEN
-                    lc:=lower(ch COLLATE "pg_c_utf8"); uc:=upper(ch COLLATE "pg_c_utf8");
-                    IF lc<>uc AND NOT (ch IN (lc,uc) AND upper(lc COLLATE "pg_c_utf8")=uc AND lower(uc COLLATE "pg_c_utf8")=lc) THEN
-                        l:=l+2;
-                    ELSE
-                        key:=4*ascii(lc)+1; bit:=1<<(key&31);
-                        IF coalesce(marks[key>>5],0)&bit=0 THEN marks[key>>5]:=coalesce(marks[key>>5],0)|bit; ELSE lc:=NULL; END IF;
-                    END IF;
+                marks[key>>5]:=coalesce(marks[key>>5],0)|bit;
+                IF parted THEN
+                    l:=l+2;
+                ELSIF icase THEN
+                    key:=4*ascii(lc)+1; bit:=1<<(key&31);
+                    IF coalesce(marks[key>>5],0)&bit=0 THEN marks[key>>5]:=coalesce(marks[key>>5],0)|bit; ELSE lc:=NULL; END IF;
                 END IF;
                 IF lc IS NOT NULL THEN
                     IF ascii(lc)<2048 OR ascii(uc)<2048 THEN l:=l+1; END IF;
@@ -1075,7 +1168,10 @@ BEGIN
             it:=-1;
         END IF;
         IF it IS NOT NULL THEN
-            pt:=t; pz:=z; pnul:=nul; wp:=wv;
+            pt:=t; pz:=z; pnul:=nul; wp:=wv; ap:=av;
+            av:=ARRAY[least(1e100,av[1]+ai[1]+av[4]*ai[7]),least(1e100,av[2]+ai[2]+av[5]*ai[7]),
+                least(1e100,av[3]+ai[3]+av[6]*ai[7]),least(1e100,ai[4]+ai[8]*av[4]),least(1e100,ai[5]+ai[8]*av[5]),
+                least(1e100,ai[6]+ai[8]*av[6]),least(1e100,av[7]+av[8]*ai[7]),av[8]*ai[8]]; al:=ai;
             IF it<0 THEN
                 IF items>0 THEN t:=t+1; IF nul THEN z:=z+1; END IF; END IF;
                 nul:=false; lkind:=0; wv:=ARRAY[0,0,0,wv[4],0,wv[6],wv[7],0,0];
@@ -1138,6 +1234,17 @@ BEGIN
     IF need>4194304 THEN
         RAISE EXCEPTION 'expected a pattern whose matcher fits in 4 MiB, found one that can take % KiB: `%`; write fewer or smaller repetitions, or fewer distinct characters or classes',
             CASE WHEN need>1073741824 THEN 'more than 1,048,576' ELSE ceil(need/1024)::text END,left(pattern,20) USING ERRCODE='0A000';
+    END IF;
+    IF NOT quoted THEN
+        arcs:=least(1e100,ab[1]+av[1]+(ab[2]+av[2])*((CASE WHEN nb=0 THEN 1 ELSE nb+2 END+h)*cols+l-1)+(ab[3]+av[3])*cols);
+        IF 89*arcs>4194304 THEN
+            RAISE EXCEPTION 'expected a pattern PostgreSQL compiles in 4 MiB, found one whose compile can take % KiB: `%`; write a count in place of optional items in a row, such as x{0,255} for (?:x?){255}',
+                CASE WHEN 89*arcs>1073741824 THEN 'more than 1,048,576' ELSE ceil(89*arcs/1024)::text END,left(pattern,20) USING ERRCODE='0A000';
+        END IF;
+        IF (ab[7]+av[7])*arcs>2000000 THEN
+            RAISE EXCEPTION 'expected a pattern whose start skips fewer items, found `%`; start it with an item it must match, such as x(?:a?){255}',
+                left(pattern,20) USING ERRCODE='0A000';
+        END IF;
     END IF;
     translated:=CASE WHEN quoted THEN pattern ELSE array_to_string(tokens,'') END;
     operand:='(?'||CASE WHEN quoted THEN 'q' WHEN flags LIKE '%m%' THEN 'w' ELSE 's' END
@@ -1606,16 +1713,8 @@ BEGIN
     END IF;
     result := regexp_replace(value,operand.regex COLLATE "pg_unicode_fast",operand.replacement,'g');
     RETURN sparql.tagged(result,term);
-EXCEPTION WHEN invalid_regular_expression THEN
-    PERFORM sparql.regex_limit(substr(operand.regex,strpos(operand.regex,')')+1),SQLERRM);
-    RETURN NULL;
 END $$;
 
--- Where the replacement names a group, regexp_replace compiles the operand with
--- its captures (varlena.c:4491), which can pass PostgreSQL's limits where
--- regex_operand's compile did not; for a constant pattern, flags and
--- replacement that compile runs while planning, and PostgreSQL's cache serves
--- sparql.replaced's.
 CREATE FUNCTION sparql.replace_operand(regex text,replacement text) RETURNS sparql.replacement
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
 DECLARE items text[]; item text; translated text; literal bigint; refs bigint := 0; groups text[] := '{}';
@@ -1647,14 +1746,6 @@ BEGIN
                 END IF;
             END LOOP;
         END IF;
-    END IF;
-    IF translated ~ '^(?:[^\\]|\\.)*\\[1-9]' THEN
-        BEGIN
-            PERFORM regexp_replace('',regex COLLATE "pg_unicode_fast",translated);
-        EXCEPTION WHEN invalid_regular_expression THEN
-            PERFORM sparql.regex_limit(substr(regex,strpos(regex,')')+1),SQLERRM);
-            RETURN NULL;
-        END;
     END IF;
     literal := octet_length(regexp_replace(translated,'\\([&1-9])|\\(\\)','\2','g'));
     RETURN ROW(regex,translated,literal,refs,groups,times);
