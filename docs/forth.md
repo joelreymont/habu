@@ -750,8 +750,8 @@ multi-cell type rationale is `docs/design.md` "Types".
   (`src/lib/adt/nullable.f`) stores the address, `NULLABLE:NONE` and zero-filled storage
   are zero, and `MATCH nullable` with `none` and `some` arms is the only way to
   the address; a `some` of a null pointer matches `none`.
-- **A `FUNCTION:` result declared `nullable<u8>`** is the C pointer as a
-  `nullable<u8>`: NULL is `none`.
+- **A `FUNCTION:` result or input declared `nullable<u8>`** is the C pointer
+  as a `nullable<u8>`: NULL is `none`, and an input passes NULL for `none`.
 - **A `FUNCTION:` input declared `str`** passes its base and its byte length
   as two C arguments.
 - **A public, non-`OPAQUE` package family's generated words are

@@ -101,6 +101,8 @@ FFI-ABI:FBUF-BYTES 1 cells / constant REG-MAX
 \ that knows the callee's width may publish one.
 : PTR>CELL ( ^a -- n ) NULL-PTR - ;
 CAST: CELL>PTR ( n -- ^u8 )
+\ A nullable<u8> is its address or 0, the C argument's NULL.
+CAST: NULLABLE>CELL ( nullable<u8> -- n )
 
 \ ---- argument marshalling -------------------------------------------------
 \ Integer slot 8 is x8, the AAPCS64 indirect-result register. The stack buffer
@@ -971,13 +973,14 @@ $10 constant TYPE-CAP
 8 constant WINDOWS-ARG-MAX                \ the Windows seam's ffi-call-8
 4 constant WINDOWS-REGS                   \ rcx, rdx, r8, r9
 
-\ An input's kind: a cell, a `^u8`, an `r` or an `f32`.
+\ An input's kind: a cell, a `^u8`, an `r`, an `f32` or a `nullable<u8>`.
 public
 0 constant K-VALUE
 2 constant K-FLOAT
 private
 1 constant K-POINTER
 3 constant K-FLOAT32
+4 constant K-NULLABLE
 
 public
 
@@ -1300,7 +1303,7 @@ private
 
 : IN-REJECT ( -- )
    s" an input"
-   s" ^u8, str, f32, r, i32, n, i64, cell, addr, u8, u16, u32 or char"
+   s" ^u8, str, f32, r, i32, nullable<u8>, n, i64, cell, addr, u8, u16, u32 or char"
    TYPE-REJECT ;
 
 : OUT-REJECT ( -- )
@@ -1327,6 +1330,10 @@ private
    then
    s" i32" TOK-IS? if
       K-VALUE size ARG+ s" n" IN-TEXT exit
+   then
+   s" nullable<u8>" TOK-IS? if
+      s EFFECT:READ-TYPE drop
+      K-NULLABLE size ARG+ s IN-TEXT exit
    then
    s" r" TOK-IS? SCALAR? or 0= if IN-REJECT then
    s EFFECT:READ-TYPE drop
@@ -1631,6 +1638,7 @@ private
 : LOCAL-TYPE ( n -- EFFECT:type ) {: i:n :}
    i ARG-KIND@ K-VALUE = if EFFECT:N exit then
    i ARG-KIND@ K-POINTER = if s" u8" EFFECT:NAMED EFFECT:PTR exit then
+   i ARG-KIND@ K-NULLABLE = if s" nullable<u8>" EFFECT:READ-TYPE exit then
    s" r" EFFECT:NAMED ;
 
 \ One local per argument, in order; answers the
@@ -1673,6 +1681,7 @@ private
    postpone STACK-VALUE! ;
 
 : STAGE-SPILL ( n -- ) {: i:n :}
+   i ARG-KIND@ K-NULLABLE = if postpone NULLABLE>CELL then
    i STACK-POS
    i ARG-KIND@ K-FLOAT = if postpone STACK-FLOAT! exit then
    i ARG-KIND@ K-FLOAT32 = if postpone STACK-FLOAT32! exit then
@@ -1683,6 +1692,7 @@ private
    i ARG-KIND@ K-FLOAT = if i STAGE-FLOAT exit then
    i ARG-KIND@ K-FLOAT32 = if i STAGE-FLOAT32 exit then
    i ARG-KIND@ K-VALUE = if i STAGE-VALUE exit then
+   i ARG-KIND@ K-NULLABLE = if postpone NULLABLE>CELL i STAGE-VALUE exit then
    i STAGE-POINTER ;
 
 : STAGE-ONE ( n -- ) {: i:n :}
@@ -1699,18 +1709,17 @@ private
    RES-KIND @ R-POINTER = if postpone CALL-ABI-PTR exit then
    postpone CALL-ABI ;
 
-\ The deepest pointer argument's index, ARG-N when none is.
-: FIRST-POINTER ( -- n )
+\ The deepest ^u8 or nullable<u8> argument's index, ARG-N when none is.
+: FIRST-ADDRESS ( -- n )
    ARG-N @ 0 ?do
-      i ARG-KIND@ K-POINTER = if i unloop exit then
+      i ARG-KIND@ K-POINTER = i ARG-KIND@ K-NULLABLE = or if i unloop exit then
    loop
    ARG-N @ ;
 
-\ Leaves every argument a cell in place: the arguments from the deepest
-\ pointer up are bound to locals and pushed back in order, each pointer as
-\ its cell; those below it stay where they are, with no local.
+\ Leaves every argument a cell: from FIRST-ADDRESS's up each is bound to a
+\ local and pushed back, an address as its cell; those below get no local.
 : ARG-CELLS ( -- )
-   FIRST-POINTER {: first:n :}
+   FIRST-ADDRESS {: first:n :}
    first ARG-N @ = if exit then
    s" {:" EFFECT:KEYWORD
    first LOCAL-TYPE EFFECT:LOCAL {: base:n :}
@@ -1719,6 +1728,7 @@ private
    ARG-N @ first ?do
       i first - base + EFFECT:LOCAL@
       i ARG-KIND@ K-POINTER = if postpone PTR>CELL then
+      i ARG-KIND@ K-NULLABLE = if postpone NULLABLE>CELL then
    loop ;
 
 \ Appends CALL-k for argc arguments: a POSIX C-REG call has at most INT-REGS,

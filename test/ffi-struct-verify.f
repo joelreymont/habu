@@ -280,7 +280,7 @@ variable FFI-SV-SRC-U
    S\" \"token\":\"n\"" FFI-SV-SAYS
    S\" \"column\":35," FFI-SV-SAYS
    s" ( fd -- n )"
-   s" 'fd' is not an input type: an input is ^u8, str, f32, r, i32, n, i64, cell, addr, u8, u16, u32 or char"
+   s" 'fd' is not an input type: an input is ^u8, str, f32, r, i32, nullable<u8>, n, i64, cell, addr, u8, u16, u32 or char"
    FFI-SV-SYNTAX
    S\" \"token\":\"fd\"" FFI-SV-SAYS
    s" ( ^ -- n )" s" expected 'u8' after '^'" FFI-SV-SYNTAX

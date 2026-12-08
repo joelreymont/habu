@@ -420,11 +420,11 @@ s\" \"field\":\"y\"" MDG?
 MDG-END
 s" ENUM-CONSTRUCT-MATCH" type cr
 
-\ nullable<u8> through the load path: built by construct, read from zero-filled
-\ typed storage and returned by a C call. Each byte read is non-zero, so 0 is
-\ the none arm.
+\ nullable<u8> on the load path: built by construct, read from zeroed typed
+\ storage, returned by and passed to C. Bytes read are non-zero: 0 is none.
 PROCESS-SYMBOLS
 FUNCTION: TMN-MEMCHR memchr ( ^u8 n n -- nullable<u8> ) ;FUNCTION
+FUNCTION: TMN-TIME time ( nullable<u8> -- n ) ;FUNCTION
 
 TYPED-VARIABLE TMN-HELD nullable<u8>
 
@@ -456,9 +456,18 @@ TYPED-VARIABLE TMN-HELD nullable<u8>
    s" memchr answers none for a byte the buffer lacks" T-LABEL
    buf STR:DATA [char] Z buf STR:LEN TMN-MEMCHR TMN-BYTE 0 T= ;
 
+variable TMN-CLOCK
+
+: TMN-C-INPUT ( -- )
+   s" time answers a positive count for none" T-LABEL
+   TMN-NONE TMN-TIME 0 > TTRUE
+   s" time answers the count it leaves in some's cell" T-LABEL
+   TMN-CLOCK BYTE-VIEW TMN-SOME TMN-TIME TMN-CLOCK @ T= ;
+
 TMN-CONSTRUCT
 TMN-STORAGE
 TMN-C-RESULT
+TMN-C-INPUT
 s" NULLABLE-LOAD-PATH" type cr
 
 T-REPORT

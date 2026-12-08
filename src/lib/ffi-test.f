@@ -986,11 +986,11 @@ create FFI-T-LONG FFI-T-LONG-U allot
    [: FFI-T-BAD-RESULTS ;]
    s" error[E-FFI-SYNTAX]: a FUNCTION: declaration has at most one output" FFI-T-RECORD
    [: FFI-T-BAD-IN-TYPE ;]
-   s" error[E-FFI-SYNTAX]: 'fd' is not an input type: an input is ^u8, str, f32, r, i32, n, i64, cell, addr, u8, u16, u32 or char"
+   s" error[E-FFI-SYNTAX]: 'fd' is not an input type: an input is ^u8, str, f32, r, i32, nullable<u8>, n, i64, cell, addr, u8, u16, u32 or char"
    FFI-T-RECORD
    \ A pointer input is spelled ^u8: `ptr` is no input type.
    [: FFI-T-PTR-IN ;]
-   s" error[E-FFI-SYNTAX]: 'ptr' is not an input type: an input is ^u8, str, f32, r, i32, n, i64, cell, addr, u8, u16, u32 or char"
+   s" error[E-FFI-SYNTAX]: 'ptr' is not an input type: an input is ^u8, str, f32, r, i32, nullable<u8>, n, i64, cell, addr, u8, u16, u32 or char"
    FFI-T-RECORD
    [: FFI-T-BAD-OUT-TYPE ;]
    s" error[E-FFI-SYNTAX]: 'bool' is not an output type: an output is ^u8, f32, i32, nullable<u8>, r, n, i64, cell, addr, u8, u16, u32 or char"
