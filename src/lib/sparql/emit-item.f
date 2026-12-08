@@ -1051,6 +1051,26 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n r:^ k:kind :}
    plan items node k NEW-ITEM {: it:^ :} r it AS-IS! drop it ;
 
+\ Adds to the columns, as maybe, those of the OPTIONALs after r's triple
+\ they lack.
+: +TRAIL-COLUMNS ( ^VEC:vector<binding> ^relation -- )
+   {: cols:^ r:^ :}
+   r RELATION-TRAIL @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: items:^ :}
+   items VEC:COUNT 1 ?do
+      items i VEC:AT ITEM-COLUMNS @ MATCH nullable
+         none OF ENDOF
+         some OF {: as:^ :}
+            as VEC:COUNT 0 ?do
+               as i VEC:AT {: b:^ :}
+               cols b BINDING-VAR @ FIND-VAR 0< if
+                  b cols COPY-BINDING false cols LAST BINDING-ALWAYS!
+               then
+            loop
+         ENDOF
+      ;MATCH
+   loop ;
+
 \ The OPTIONAL of the unfolded group r of triple x, its columns the
 \ variables r keeps once folded.
 : UNFOLDED-ITEM ( ^plan ^VEC:vector<item> n ^relation ^item ^VEC:vector<n>
@@ -1059,7 +1079,10 @@ STRUCTURE leaf DERIVE addr
    plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
    x ITEM-COLUMNS @ MATCH nullable
       none OF NULLABLE:NONE ENDOF
-      some OF plan swap UNSUBSTITUTED NULLABLE:SOME ENDOF
+      some OF
+         plan swap UNSUBSTITUTED {: cols:^ :}
+         cols r +TRAIL-COLUMNS cols NULLABLE:SOME
+      ENDOF
    ;MATCH it ITEM-COLUMNS !
    filters NULLABLE:SOME it ITEM-FILTERS !
    x 0 ITEM-PART it ITEM-SUBJECT !
@@ -1093,6 +1116,21 @@ STRUCTURE leaf DERIVE addr
    part 0= if false exit then
    state part NODE-K N-TRIPLE <> if false exit then
    state state part NODE-B@ NODE-K N-PATH <> ;
+
+\ Whether the group's first part is a triple whose verb is no path and the
+\ rest OPTIONALs.
+: TRIPLE-FIRST? ( ^syntax n -- bool )
+   {: state group:n :}
+   state group NODE-A@ {: list:n :}
+   list 0= if false exit then
+   state list NODE-A@ {: first:n :}
+   state first NODE-K N-TRIPLE <> if false exit then
+   state state first NODE-B@ NODE-K N-PATH = if false exit then
+   state list NODE-B@ begin dup 0<> while
+      {: rest:n :}
+      state state rest NODE-A@ NODE-K N-OPTIONAL <> if false exit then
+      state rest NODE-B@
+   repeat drop true ;
 
 \ Whether the group is SOLE-UNION?, or SOLE-TRIPLE?, whose triple may stay
 \ unfolded and be read after its item is made.
@@ -1128,12 +1166,8 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
 
-\ OPTIONAL { P }: P before the FILTERs it has not applied, which the
-\ LeftJoin holds, and the branches of P's solutions when they are a union's.
-\ P but an UNFRAMED? group compiles in a region nested in the enclosing one,
-\ if any: never ended where r keeps a union's branches, else ended once the
-\ fields go out through the work arena or, outside any region, straight to
-\ the enclosing allocator.
+\ A framed P's region ends once its item's fields are copied out, but never
+\ where r keeps a union's branches or stays unfolded: both are read later.
 : OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan PLAN-OPTIONAL @ {: outer:n :}
@@ -1166,6 +1200,14 @@ STRUCTURE leaf DERIVE addr
       plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
       plan group r filters as-is it OPTIONAL-FIELDS exit
    then
+   r RELATION-TRIPLE @ MATCH held-triple
+      none OF ENDOF
+      lone OF drop ENDOF
+      unfolded OF {: x:^ :}
+         al plan PLAN-AL ! enclosing plan PLAN-REGION !
+         plan items node r x filters UNFOLDED-ITEM exit
+      ENDOF
+   ;MATCH
    enclosing NULL-PTR = if
       plan AL [type] item ALLOC:NEW {: w:^ :}
       plan group r filters as-is w OPTIONAL-FIELDS

@@ -250,7 +250,7 @@ private
    {: plan k:n :} plan AL k BINDINGS-IN ;
 
 \ r becomes the FROM and the WHERE, every other field but its bindings
-\ cleared; its emptiness stays.
+\ cleared; its emptiness and its trail stay.
 : RESET-RELATION ( ^rel ^clause ^relation -- )
    {: from:^ where:^ r:^ :}
    from r RELATION-FROM ! s" " r RELATION-TABLE ! where r RELATION-WHERE !
@@ -264,7 +264,8 @@ private
 \ the rest.
 : INIT-RELATION ( ^rel ^clause ^VEC:vector<binding> ^relation -- )
    {: from:^ where:^ bs:^ r:^ :}
-   bs r RELATION-BINDINGS ! from where r RESET-RELATION ;
+   bs r RELATION-BINDINGS ! NULLABLE:NONE r RELATION-TRAIL !
+   from where r RESET-RELATION ;
 
 \ Appends the join to r's FROM before its next item, which an empty FROM
 \ starts with no join.

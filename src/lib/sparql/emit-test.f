@@ -7197,12 +7197,12 @@ HEAVY-SLICE-READ
    text s" o_name" STR:COUNT-SUB 0 T=
    text lone true false arena GUARD-KEYED-SQL T$= ;
 
-\ t.f's unique s, its urn:pred keyed on p, and its urn:obj, a `cols` of o_ref
-\ under valued for urn:cites and o_name for urn:names.
+\ t.f's unique s, its urn:pred keyed on p, its urn:obj a `cols` of o_ref under
+\ valued for urn:cites and o_name for urn:names; t.n's unique id, its urn:label.
 : GUARD-ROW-SQL ( str ^ARENA:arena -- str )
    {: q:str arena:^ :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
-   q s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:obj\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"valued\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}}, {\"col\": \"o_name\", \"shape\": \"str\", \"only\": {\"col\": \"p\", \"set\": \"names\"}}]}}]}"
+   q s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:obj\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"valued\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}}, {\"col\": \"o_name\", \"shape\": \"str\", \"only\": {\"col\": \"p\", \"set\": \"names\"}}]}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\"}}]}"
    s\" {\"P\": {\"urn:cites\": \"{7}\", \"urn:names\": \"{8}\"}, \"refs\": {\"urn:cites\": \"{7}\"}, \"names\": {\"urn:names\": \"{8}\"}}"
    arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE sql VEC:BYTES ;
 
@@ -7226,6 +7226,13 @@ HEAVY-SLICE-READ
    s" a FILTER on it compares its bare column under its guard" T-LABEL
    s" SELECT * WHERE { ?f <urn:pred> <urn:cites> OPTIONAL { ?f <urn:obj> ?o } FILTER(?o = <urn:a>) }"
    arena GUARD-ROW-SQL s" (t1.valued AND t1.o_ref = t.id(" STR:CONTAINS? TTRUE ;
+
+: TEST-TRAIL-ROW ( ^ARENA:arena -- ) {: arena:^ :}
+   s" an OPTIONAL's two-record object before a nested OPTIONAL is read from the kept row" T-LABEL
+   s" SELECT * WHERE { ?f <urn:pred> ?p OPTIONAL { ?f <urn:obj> ?o OPTIONAL { ?o <urn:label> ?l } } }"
+   arena GUARD-ROW-SQL {: trail:str :}
+   trail s" t.f AS" STR:COUNT-SUB 1 T=
+   trail s" t.n AS" STR:COUNT-SUB 1 T= ;
 
 : TEST-COPIED ( ^ARENA:arena -- ) {: arena:^ :}
    s" a copy of a guarded value compares as the value" T-LABEL
@@ -7772,6 +7779,7 @@ HEAVY-SLICE-READ
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH [: TEST-GUARD-KEYED ;] ARENA:WITH
    [: TEST-GUARD-BARE ;] ARENA:WITH [: TEST-COPIED ;] ARENA:WITH
+   [: TEST-TRAIL-ROW ;] ARENA:WITH
    [: TEST-TABLE-PIN ;] ARENA:WITH
    [: TEST-GUARD-CHUNK ;] ARENA:WITH
    [: TEST-GUARD-IN ;] ARENA:WITH [: TEST-SPREAD-IN ;] ARENA:WITH

@@ -23,13 +23,18 @@
 \ group or meeting merges that its FILTERs read more than once is named on
 \ its side of the LEFT JOIN, by a lateral reading the bindings so far on the
 \ left: the ON tests the FILTERs only on the rows the group matched. An
-\ OPTIONAL whose group is one triple ?s p ?o, no path and no FILTER, whose
+\ OPTIONAL whose group is a triple ?s p ?o, no path and no FILTER, whose
 \ subject the bindings so far read a row of by the unique subject slot the
 \ triple reads, p a constant at a term and ?o a variable they do not bind,
-\ at a column slot with no `key` (a key column may hold a key where the slot
-\ has no value, which a negated key test would read as a value), joins no
-\ table: ?o is that column of the row, NULL where it holds none, as the row
-\ is the triple's one match. A group that may be so read stays unfolded
+\ at column slots with no `key` (a key column may hold a key where the slot
+\ has no value, which a negated key test would read as a value), entries of
+\ one `cols` of which a row holds at most one, joins no table: ?o is that
+\ column of the row, NULL where it holds none, as the row is the triple's
+\ one match. OPTIONALs after the triple in the group, none joined by branch,
+\ each binding ?o always and reading no variable but ?s the bindings so far
+\ S bind, then fold into S, meeting ?o strictly: LeftJoin(S, LeftJoin(T, A))
+\ is LeftJoin(LeftJoin(S, T), A) where A matches nothing T did not and shares
+\ with S only T's variables. A group that may be so read stays unfolded
 \ until the OPTIONAL's turn, which folds it where it reads no row. Two or
 \ more such OPTIONALs in a row, or with OPTIONALs not joined by branch
 \ between them, share a row the bindings so far read none of where their
@@ -441,14 +446,15 @@ private
    sl SLOT-KEY @ NULLABLE:SOME? 0=  sl SLOT-GUARD @ STR:LEN 0<>  or ;
 
 \ Whether the reader's triple has a constant predicate and a variable object
-\ the outer layers do not bind, and its one record is OBJECT-SLOT?.
+\ the outer layers do not bind, and each of its records is OBJECT-SLOT?.
 : OBJECT-COLUMN? ( ^plan ^reader -- bool )
    {: plan rd:^ :}
    rd 2 READER-CLASS PART-VAR <> if false exit then
    rd 1 READER-CLASS PART-VAR = if false exit then
    rd READER-RECS @ {: recs:^ :}
-   recs VEC:COUNT 1 <> if false exit then
-   plan recs 0 VEC:AT @ OBJECT-SLOT? 0= if false exit then
+   recs VEC:COUNT 0 ?do
+      plan recs i VEC:AT @ OBJECT-SLOT? 0= if false unloop exit then
+   loop
    plan plan PLAN-OUTER @ plan rd 2 READER-PART VAR BOUND-IN NULLABLE:SOME? 0= ;
 
 \ Binds the reader's object, maybe, to its column of r's row under the alias.
@@ -482,17 +488,87 @@ private
 
 : UNFOLDED-OBJECT ( ^plan ^item -- n ) 2 ITEM-PART VAR ;
 
-\ Whether r binds the object of the unfolded OPTIONAL's triple x, which no
-\ row then gives.
-: OBJECT-BOUND? ( ^plan ^item ^relation -- bool )
-   {: plan x:^ r:^ :}
-   r RELATION-BINDINGS @ plan x UNFOLDED-OBJECT FIND-VAR -1 > ;
+\ The unfolded OPTIONAL's group's `trail`.
+: UNFOLDED-TRAIL ( ^item -- nullable<VEC:vector<item>> )
+   ITEM-UNFOLDED @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF RELATION-TRAIL @ ENDOF
+   ;MATCH ;
 
-\ LeftJoin of the unfolded OPTIONAL's triple x read from r's row, where r
-\ does not bind its object, as the file header says; answers whether it was.
-: ROW-OPTIONAL ( ^plan ^item ^relation -- bool )
-   {: plan x:^ r:^ :}
-   plan x r OBJECT-BOUND? if false exit then
+\ Whether OPTIONAL a reads, by its columns or FILTERs, a variable of bs
+\ but subject variable s.
+: SHARES-SCOPE? ( ^plan ^item ^VEC:vector<binding> n -- bool )
+   {: plan a:^ bs:^ s:n :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT BINDING-VAR @ {: var:n :}
+      var s <> if
+         a ITEM-COLUMNS @ var FIND-COLUMN -1 > if true unloop exit then
+         a ITEM-FILTERS @ MATCH nullable
+            none OF ENDOF
+            some OF {: fs:^ :}
+               fs VEC:COUNT 0 ?do
+                  plan fs i VEC:AT @ var NODE-READ-COUNT 0<>
+                  if true unloop unloop exit then
+               loop
+            ENDOF
+         ;MATCH
+      then
+   loop false ;
+
+\ Whether r binds the object of the unfolded OPTIONAL it's triple x, or any
+\ variable but the subject that an OPTIONAL after x reads.
+: OBJECT-BOUND? ( ^plan ^item ^item ^relation -- bool )
+   {: plan it:^ x:^ r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs plan x UNFOLDED-OBJECT FIND-VAR -1 > if true exit then
+   it UNFOLDED-TRAIL MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: items:^ :}
+   plan it ITEM-SUBJECT @ VAR {: s:n :}
+   items VEC:COUNT 1 ?do
+      plan items i VEC:AT bs s SHARES-SCOPE? if true unloop exit then
+   loop false ;
+
+\ FOLD-OPTIONAL, which folds the OPTIONALs after a triple by itself.
+defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
+   ^relation bool -- bool )
+
+: FOLD-TRAIL ( ^plan ^VEC:vector<item> ^relation -- )
+   {: plan items:^ r:^ :}
+   items VEC:COUNT 1 ?do
+      items i VEC:AT ITEM-COLUMNS @ MATCH nullable
+         none OF ENDOF
+         some OF {: cols:^ :} plan items i cols r false TRAIL-OPTIONAL drop ENDOF
+      ;MATCH
+   loop ;
+
+\ Folds the OPTIONALs after triple x into r, x's object bound always until
+\ they have; the rows they keep go, as no maybe subject may read a row.
+: TRAIL-FOLD ( ^plan ^item ^item ^relation -- )
+   {: plan it:^ x:^ r:^ :}
+   it UNFOLDED-TRAIL MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: items:^ :}
+   plan x UNFOLDED-OBJECT {: o:n :}
+   r RELATION-BINDINGS @ dup o FIND-VAR VEC:AT true swap BINDING-ALWAYS!
+   r RELATION-ROWS @ MATCH nullable
+      none OF 0 ENDOF
+      some OF VEC:COUNT ENDOF
+   ;MATCH {: kept:n :}
+   plan items r FOLD-TRAIL
+   r RELATION-BINDINGS @ dup o FIND-VAR VEC:AT false swap BINDING-ALWAYS!
+   r RELATION-ROWS @ MATCH nullable
+      none OF ENDOF
+      some OF kept VEC:RESIZE ENDOF
+   ;MATCH ;
+
+\ LeftJoin of the unfolded OPTIONAL it of triple x, read from a row r keeps;
+\ answers whether r kept one that gives it.
+: ROW-OPTIONAL ( ^plan ^item ^item ^relation -- bool )
+   {: plan it:^ x:^ r:^ :}
+   plan it x r OBJECT-BOUND? if false exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan x UNFOLDED-READER MATCH nullable
       none OF -1 ENDOF
@@ -509,17 +585,17 @@ private
          ;MATCH at
       ENDOF
    ;MATCH {: k:n :}
-   work mark ARENA:CUT k -1 > ;
+   work mark ARENA:CUT
+   k 0< if false exit then
+   plan it x r TRAIL-FOLD true ;
 
-\ LEFT JOINs the row the unfolded OPTIONAL of group g and triple x reads
-\ into r, by its subject alone, keeps it as a maybe row and binds the object
-\ to its column; one that reads no record has no solution to join, and r
-\ stays as it is.
+\ LEFT JOINs by its subject alone the row triple x of it's group g reads,
+\ kept as a maybe row; r stays as it is where x reads no record.
 : ROW-STEP ( ^plan ^item ^relation ^item ^relation -- )
    {: plan it:^ g:^ x:^ r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan x UNFOLDED-READER MATCH nullable
-      none OF ENDOF
+      none OF false ENDOF
       some OF {: rd:^ :}
          plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
          plan src NEXT-READ-ALIAS {: alias:str :}
@@ -529,9 +605,11 @@ private
          plan g UNSUBSTITUTE
          g it AS-IS! {: cols:^ :}  plan it cols r OPTIONAL-STEP
          true plan rd alias r KEEP-ROW SUBJECT-ROW-MAYBE !
-         plan rd r alias +ROW-OBJECT
+         plan rd r alias +ROW-OBJECT true
       ENDOF
-   ;MATCH work mark ARENA:CUT ;
+   ;MATCH {: read:bool :}
+   work mark ARENA:CUT
+   read if plan it x r TRAIL-FOLD then ;
 
 \ LeftJoin of the OPTIONAL: one still unfolded reads its row, joined first
 \ where r keeps none.
@@ -544,7 +622,7 @@ private
             none OF ENDOF
             lone OF drop ENDOF
             unfolded OF {: x:^ :}
-               plan x r ROW-OPTIONAL 0= if plan it g x r ROW-STEP then exit
+               plan it x r ROW-OPTIONAL 0= if plan it g x r ROW-STEP then exit
             ENDOF
          ;MATCH
       ENDOF
@@ -692,7 +770,7 @@ private
    {: plan x:^ t:^ row:^ r:^ :}
    plan TREE row SUBJECT-ROW-NODE @ x ITEM-SUBJECT @ SAME-NODE?
    0= if false exit then
-   plan t r OBJECT-BOUND? if false exit then
+   plan x t r OBJECT-BOUND? if false exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan t UNFOLDED-READER MATCH nullable
       none OF false ENDOF
@@ -741,7 +819,7 @@ private
       none OF ss exit ENDOF
       some OF ENDOF
    ;MATCH {: t:^ :}
-   plan t r OBJECT-BOUND? if ss exit then
+   plan it t r OBJECT-BOUND? if ss exit then
    it ITEM-SUBJECT @ {: s:n :}
    plan r s BOUND? plan plan s VAR SUBSTITUTED? or 0= if ss exit then
    plan t UNFOLDED-ROW MATCH nullable none OF ss exit ENDOF some OF ENDOF
@@ -1554,8 +1632,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan items from to FOLD-ON-END r LATE
    plan r UNSUBSTITUTE ;
 
-\ Folds the OPTIONAL's group g's unfolded triple x under none of the
-\ enclosing group's FILTERs.
+\ Folds the OPTIONAL's group g's unfolded triple x, then the OPTIONALs
+\ after it, under none of the enclosing group's FILTERs.
 : FOLD-TRIPLE ( ^plan ^item ^relation ^item -- )
    {: plan it:^ g:^ x:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -1564,6 +1642,10 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan PLAN-COLLECTED @ {: outer :}
    it ITEM-FILTERS @ plan PLAN-COLLECTED !
    plan one 0 1 g RUN
+   g RELATION-TRAIL @ MATCH nullable
+      none OF ENDOF
+      some OF plan swap g FOLD-TRAIL ENDOF
+   ;MATCH
    outer plan PLAN-COLLECTED !
    work mark ARENA:CUT ;
 
@@ -1585,31 +1667,45 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan PLAN-AFTER-SLICE @ {: late:^ :}
    ss VEC:COUNT 0 ?do ss i VEC:AT @ late VEC:PUSH ! loop ;
 
-\ Whether r joined the OPTIONAL at; one set aside joins after the slice, with
-\ all that share its row.
+\ Whether the unfolded OPTIONALs hold any OPTIONAL after their triple, which
+\ may extend a solution by more than one row.
+: ANY-TRAIL? ( ^VEC:vector<^item> -- bool )
+   {: ss:^ :}
+   ss VEC:COUNT 0 ?do
+      ss i VEC:AT @ UNFOLDED-TRAIL NULLABLE:SOME? if true unloop exit then
+   loop false ;
+
+\ Whether r joined the OPTIONAL at; one set aside, where slice and none of
+\ those that share its row is ANY-TRAIL?, joins after the slice, with them.
 : FOLD-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding> ^relation
-      -- bool )
-   {: plan items:^ at:n cols:^ r:^ :}
+      bool -- bool )
+   {: plan items:^ at:n cols:^ r:^ slice:bool :}
    items at VEC:AT {: it:^ :}
    plan it SET-ASIDE? if false exit then
    it ITEM-UNFOLDED @ {: unfolded:nullable<relation> :}
    it UNFOLDED-TRIPLE MATCH nullable
       none OF ENDOF
-      some OF plan swap r ROW-OPTIONAL if true exit then ENDOF
+      some OF {: x:^ :} plan it x r ROW-OPTIONAL if true exit then ENDOF
    ;MATCH
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan items at r SHARERS {: ss:^ :}
+   slice unfolded NULLABLE:SOME? if ss ANY-TRAIL? 0= else true then and
+   {: may:bool :}
    ss VEC:COUNT 1 = if
       unfolded MATCH nullable
          none OF cols ENDOF
          some OF plan it rot FOLD-UNFOLDED ENDOF
       ;MATCH
    else cols then {: joined:^ :}
-   plan ss r ALL-AFTER-SLICE? {: late:bool :}
+   may if plan ss r ALL-AFTER-SLICE? else false then {: late:bool :}
    late if plan ss SET-ASIDE then
    work mark ARENA:CUT
    late if false exit then
    plan it joined r OPTIONAL-JOIN true ;
+
+: INSTALL-FOLD ( -- ) ['] FOLD-OPTIONAL is TRAIL-OPTIONAL ;
+
+INSTALL-FOLD
 
 \ Whether r joined item at.
 : FOLD ( ^plan ^VEC:vector<item> n ^relation ^VEC:vector<n> ^extension
@@ -1626,7 +1722,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       ENDOF
       some OF {: cols:^ :}
          k KIND-OPTIONAL KIND-EQ if
-            plan items at cols r FOLD-OPTIONAL exit
+            plan items at cols r true FOLD-OPTIONAL exit
          then
          k KIND-MINUS KIND-EQ if plan it cols r MINUS-STEP then
       ENDOF
@@ -1935,19 +2031,30 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    false CHILD-ITEM
    items LAST-FIRST ;
 
-\ The OPTIONAL's group's one triple where ROW-OPTIONAL may read it from
-\ the enclosing row: the group SOLE-TRIPLE?, its triple of one description
-\ source, its subject a variable at a unique slot and its object
-\ OBJECT-COLUMN?.
+\ Whether each item after triple x, items 1 on, binds x's object always and
+\ KEEPS-ROWS?: a join by branch tests the enclosing group's FILTERs early.
+: OBJECT-MET? ( ^plan ^item ^VEC:vector<item> -- bool )
+   {: plan x:^ items:^ :}
+   plan x 2 ITEM-PART VAR {: o:n :}
+   items VEC:COUNT 1 ?do
+      items i VEC:AT {: a:^ :}
+      plan a KEEPS-ROWS? 0= if false unloop exit then
+      a ITEM-COLUMNS @ MATCH nullable
+         none OF false ENDOF
+         some OF o BINDS-ALWAYS? ENDOF
+      ;MATCH 0= if false unloop exit then
+   loop true ;
+
+\ The OPTIONAL's group's triple where ROW-OPTIONAL may read it from the
+\ enclosing row, by the file header's rule; else none.
 : ROW-TRIPLE ( ^plan n ^VEC:vector<item> -- nullable<item> )
    {: plan group:n items:^ :}
    plan TREE {: state :}
-   plan PLAN-OPTIONAL @ group <> state group SOLE-TRIPLE? 0= or
+   plan PLAN-OPTIONAL @ group <> state group TRIPLE-FIRST? 0= or
    if NULLABLE:NONE exit then
-   items LONE-TRIPLE MATCH nullable
-      none OF NULLABLE:NONE exit ENDOF
-      some OF ENDOF
-   ;MATCH {: x:^ :}
+   items VEC:COUNT 0= if NULLABLE:NONE exit then
+   items 0 VEC:AT {: x:^ :}
+   x ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if NULLABLE:NONE exit then
    plan x ORIGIN-COUNT 1 <> if NULLABLE:NONE exit then
    state x 0 ITEM-PART NODE-K N-VAR <> if NULLABLE:NONE exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -1958,7 +2065,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          plan x recs READER-OF {: rd:^ :}
          plan rd UNIQUE-SUBJECT? if plan rd OBJECT-COLUMN? else false then
       ENDOF
-   ;MATCH work mark ARENA:CUT if x NULLABLE:SOME else NULLABLE:NONE then ;
+   ;MATCH work mark ARENA:CUT 0= if NULLABLE:NONE exit then
+   plan x items OBJECT-MET? if x NULLABLE:SOME else NULLABLE:NONE then ;
 
 \ PLAN-COLLECTED of the top level's group, whose FILTERs the fold drops.
 : COLLECTED ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
@@ -1998,7 +2106,10 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
                ;MATCH r RELATION-TRIPLE !
             then
          ENDOF
-         some OF HELD-TRIPLE-UNFOLDED r RELATION-TRIPLE ! ENDOF
+         some OF
+            HELD-TRIPLE-UNFOLDED r RELATION-TRIPLE !
+            items VEC:COUNT 1 > if items NULLABLE:SOME r RELATION-TRAIL ! then
+         ENDOF
       ;MATCH
    then
    outer plan PLAN-COLLECTED !  was plan PLAN-NODE !

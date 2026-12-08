@@ -536,6 +536,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : NODES ( str n str -- )
    {: q:str n:n w:str :} q s" sparql_test.node" n w ON-NODES ;
 
+: NODES-ANSWER-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q a NODE-STORE a ANSWER-ON nip {: doc:^ :}
+   doc $ w a UNQUOTE $ a false SAME? dup TTRUE
+   0= if doc $ type cr then ;
+
+\ On the node sources alone, the query answers the expected document.
+: NODES-ANSWER ( str str -- ) [: NODES-ANSWER-IN ;] ARENA:WITH ;
+
 \ The store's description with a third source of node, `t:90` from a
 \ class to its members: its subject is node's kind.
 : MEMBER-STORE ( ^ARENA:arena -- ^texts )
@@ -937,10 +946,26 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    SPELLED
    \ An OPTIONAL group joined as it is puts its WHERE in the ON unwrapped,
    \ less the null test of the column the ON's `=` reads.
-   s" SELECT * WHERE { ?s rdfs:label 'Lathe' OPTIONAL { ?s a ?k OPTIONAL { ?k rdfs:label ?m } } }"
+   s" SELECT * WHERE { ?s rdfs:label 'Lathe' OPTIONAL { ?s a ?k OPTIONAL { ?s rdfs:label ?m } } }"
    s" = t1.id AND t1.kind IS NOT NULL WHERE" 1
-   s" {'head':{'vars':['s','k','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'},'m':{'type':'literal','value':'Machine'}}]}}"
+   s" {'head':{'vars':['s','k','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'},'m':{'type':'literal','value':'Lathe'}}]}}"
    ON-NODES
+   \ One whose nested OPTIONAL reads its triple's object reads the object
+   \ from the row in hand, and node only twice.
+   s" SELECT * WHERE { ?s rdfs:label 'Lathe' OPTIONAL { ?s a ?k OPTIONAL { ?k rdfs:label ?m } } }"
+   2
+   s" {'head':{'vars':['s','k','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'},'m':{'type':'literal','value':'Machine'}}]}}"
+   NODES
+   \ A FILTER after an OPTIONAL whose nested OPTIONAL joins by branch removes
+   \ a solution, here t:3's, that the OPTIONAL matched.
+   s" SELECT * WHERE { VALUES ?f { t:3 t:4 t:10 } OPTIONAL { ?f a ?o OPTIONAL { { ?o rdfs:label ?l } UNION { ?o a ?l } } } FILTER(?f != t:3) }"
+   s" {'head':{'vars':['f','o','l']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:4'},'o':{'type':'uri','value':'urn:test:11'},'l':{'type':'literal','value':'Part'}},{'f':{'type':'uri','value':'urn:test:10'}}]}}"
+   NODES-ANSWER
+   \ t:5 has no label, so its OPTIONAL binds no ?k, whose own OPTIONAL binds
+   \ ?o only maybe.
+   s" SELECT * WHERE { ?f a t:11 OPTIONAL { ?f rdfs:label ?o OPTIONAL { ?f a ?k OPTIONAL { ?k rdfs:label ?o ; a ?z } } } }"
+   s" {'head':{'vars':['f','o','k','z']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:3'},'o':{'type':'literal','value':'Spindle'},'k':{'type':'uri','value':'urn:test:11'}},{'f':{'type':'uri','value':'urn:test:4'},'o':{'type':'literal','value':'Bolt'},'k':{'type':'uri','value':'urn:test:11'}},{'f':{'type':'uri','value':'urn:test:5'}}]}}"
+   NODES-ANSWER
    \ A met branch drops the null test of the column the meet's `=` reads;
    \ the one left is the outer triple's edge branch.
    s" SELECT ?s ?w WHERE { ?s a t:10 OPTIONAL { ?s t:30 ?w } }"

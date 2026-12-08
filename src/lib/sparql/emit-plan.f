@@ -229,7 +229,7 @@ ENUM branch-source<a,b>
 
 \ A relation's triple item of one description source whose solutions, each
 \ with the other bindings, all KNOWN, are the relation's: lone, its group's
-\ one triple; unfolded, an OPTIONAL's group's one triple not yet folded in.
+\ one triple; unfolded, an OPTIONAL's group's first, not yet folded in.
 ENUM held-triple<a>
    VARIANT none ;VARIANT
    VARIANT lone FIELD item ^a ;VARIANT
@@ -273,6 +273,9 @@ STRUCTURE relation DERIVE addr
    \ groups by; 0 where a term leads them or from reads none directly.
    FIELD grouped u32
    FIELD triple held-triple<item>
+   \ An unfolded group's items where OPTIONALs follow its triple: the triple,
+   \ then those OPTIONALs; else none.
+   FIELD trail nullable<VEC:vector<item>>
    \ The rows read of an origin with a `scan` that began from; else NULL-PTR.
    FIELD read ^rows-read
 ;STRUCTURE
