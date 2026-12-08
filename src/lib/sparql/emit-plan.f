@@ -363,6 +363,15 @@ STRUCTURE joined DERIVE addr
 : BINDING-WITNESSED? ( ^binding -- bool ) BINDING-FLAGS 32 FLAG? ;
 : BINDING-WITNESSED! ( bool ^binding -- ) BINDING-FLAGS 32 FLAG! ;
 
+\ Whether some branch of the union whose column it is binds none of it, or
+\ a branch after the first made the column.
+: BINDING-SKIPPED? ( ^binding -- bool ) BINDING-FLAGS 64 FLAG? ;
+: BINDING-SKIPPED! ( bool ^binding -- ) BINDING-FLAGS 64 FLAG! ;
+\ Whether the union column's parts are cast to their shapes' types, as its
+\ branches bind it through different roots or a branch's parts are cast.
+: BINDING-TYPED? ( ^binding -- bool ) BINDING-FLAGS 128 FLAG? ;
+: BINDING-TYPED! ( bool ^binding -- ) BINDING-FLAGS 128 FLAG! ;
+
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )
    ITEM-KIND @ MATCH kind
@@ -796,6 +805,20 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
       steps OF 0 ENDOF
       select OF l LEVEL-NODE @ ENDOF
    ;MATCH ;
+
+\ Whether a walk's steps enclose the compile: the steps' table meets each
+\ walked row's start, a given end PostgreSQL pushes into each branch.
+: IN-STEPS? ( ^plan -- bool )
+   PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT LEVEL-KIND @ MATCH edge
+         group OF false ENDOF
+         minus OF false ENDOF
+         exists OF false ENDOF
+         steps OF true ENDOF
+         select OF false ENDOF
+      ;MATCH if true unloop exit then
+   loop false ;
 
 \ Whether the top level's part, the VALUES picks aside, is all that a query's
 \ WHERE holds, each group between alone in the one around it.

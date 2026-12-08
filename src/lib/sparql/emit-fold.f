@@ -140,20 +140,6 @@ private
    {: plan it:^ r:^ :}
    plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
 
-\ Whether a walk's steps enclose the compile: the steps' table meets each
-\ walked row's start, a given end PostgreSQL pushes into each branch.
-: IN-STEPS? ( ^plan -- bool )
-   PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT 0 ?do
-      ls i VEC:AT LEVEL-KIND @ MATCH edge
-         group OF false ENDOF
-         minus OF false ENDOF
-         exists OF false ENDOF
-         steps OF true ENDOF
-         select OF false ENDOF
-      ;MATCH if true unloop exit then
-   loop false ;
-
 \ Whether each member of the list is a constant.
 : ALL-CONSTANT? ( ^syntax n -- bool )
    {: state list:n :}
@@ -1258,7 +1244,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       ^VEC:vector<unshared> -- )
    {: k:n b:^ plan it:^ cols:^ xs:^ :}
    plan it b +PROBES
-   plan cols k 0= b plan TEXTS +BRANCH-COLUMNS
+   plan cols k 0= plan IN-STEPS? 0= b plan TEXTS +BRANCH-COLUMNS
    xs NULL-PTR <> if
       xs b +UNSHARED
       xs b LOOKUP-IN? if true it ITEM-LOOKUP ! then

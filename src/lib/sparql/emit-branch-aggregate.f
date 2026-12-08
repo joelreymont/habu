@@ -111,7 +111,7 @@ STRUCTURE keyed DERIVE addr
 \ is presented there, its term their COALESCE.
 : KEY-PARTS ( ^plan ^binding ^binding -- )
    {: plan p:^ g:^ :}
-   plan plan TEXTS p g BINDING-SPREAD @ PRESENTED-SPREAD {: c:^ :}
+   plan plan TEXTS p g PRESENTED-SPREAD {: c:^ :}
    plan c [: drop true ;] TERM-COLUMNS g false SET-SQL
    c g BINDING-SPREAD ! ;
 

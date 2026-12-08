@@ -739,7 +739,7 @@ STRUCTURE term-list DERIVE addr
    {: plan down:n up:n var:n kept:^ lists:^ reds:^ :}
    plan AL 0 BINDINGS-IN {: cols:^ :}
    plan down up var kept lists reds true
-   [: >r 0= >r plan cols r> r> plan TEXTS +BRANCH-COLUMNS ;] EACH-NODE
+   [: >r 0= >r plan cols r> false r> plan TEXTS +BRANCH-COLUMNS ;] EACH-NODE
    {: count:n :}
    plan cols END-COLUMNS
    plan NEW-SQL {: out:^ :}

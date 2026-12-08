@@ -2420,6 +2420,118 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['n','d']},'results':{'bindings':[{'n':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'d':{'type':'literal','value':'4','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    HOLDS ;
 
+: SETTING ( str ^ARENA:arena -- )
+   {: sql:str a:^ :}
+   a TEXT-VEC {: out:^ :} sql out RUN TFALSE out VEC:COUNT 0 T= ;
+
+\ The store's description with its node kinds, its typed objects and
+\ sparql_test.event's instants as t:89's objects, a root of their own.
+: EVENT-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,7}','{\"from\":\"sparql_test.event\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:89\"}},\"o\":{\"col\":\"at\",\"shape\":\"instant\"}}'::jsonb))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ EVENT-STORE whose number shape states no `type`.
+: UNTYPED-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select (jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,7}','{\"from\":\"sparql_test.event\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:89\"}},\"o\":{\"col\":\"at\",\"shape\":\"instant\"}}'::jsonb)) #- '{shapes,number,type}')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ The typed objects, t:80, beside held's statements of t:84, a number or a
+\ text.
+: HELD-TYPED-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,7}','{\"from\":\"sparql_test.held\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"thing\"},\"p\":{\"col\":\"p\",\"shape\":\"id\"},\"o\":{\"cols\":[{\"col\":\"o_num\",\"shape\":\"number\"},{\"col\":\"o_text\",\"shape\":\"string\"}]}}'::jsonb))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ On the store the quotation describes the query answers the expected
+\ document and its statement names t where named, else not.
+: EVENT-HOLDS-IN ( str str bool str [ ^ARENA:arena -- ^texts ] ^ARENA:arena
+      -- )
+   dup >r swap execute r>
+   {: q:str t:str named:bool w:str store:^ a:^ :}
+   q store a ANSWER-ON {: sql:^ doc:^ :}
+   sql $ t STR:CONTAINS? named xor TFALSE
+   doc $ w a UNQUOTE $ a false SAME? TTRUE ;
+
+: EVENT-HOLDS ( str str bool str [ ^ARENA:arena -- ^texts ] -- )
+   [: EVENT-HOLDS-IN ;] ARENA:WITH ;
+
+\ With the typed source's numbers of a domain over numeric, PostgreSQL
+\ flattens q's UNION ALL on the store the quotation describes: no branch
+\ is a `*SELECT* n` scan.
+: DOMAIN-PLAN-IN ( str [ ^ARENA:arena -- ^texts ] ^ARENA:arena -- )
+   dup >r swap execute r>
+   {: q:str store:^ a:^ :}
+   s" begin" a SETTING
+   s" create domain sparql_test.amount as numeric" a SETTING
+   s" alter table sparql_test.typed alter column o_num type sparql_test.amount"
+   a SETTING
+   s" COSTS OFF" q store a PLAN-ON {: plan:^ :}
+   plan $ s\" \"Node Type\": \"Append\"" STR:CONTAINS? TTRUE
+   plan $ s" *SELECT*" STR:CONTAINS? TFALSE
+   s" rollback" a SETTING ;
+
+: SPREAD-MEETS ( -- )
+   \ A native of a root of its own meets a spread of other roots in a spread:
+   \ the typed objects' three parts, then the instant's, by root.
+   s" SELECT ?v WHERE { { t:2 t:89 ?v } UNION { ?s t:80 ?v } }"
+   s"  AS v0_3" true
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'literal','value':'2020-06-01T12:00:00Z','datatype':'http://www.w3.org/2001/XMLSchema#dateTime'}},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: EVENT-STORE ;] EVENT-HOLDS
+   \ Its parts' types are all stated, so each part's value is cast; where the
+   \ number shape states none, the column is a term.
+   s" SELECT ?v WHERE { { t:2 t:89 ?v } UNION { ?s t:80 ?v } }"
+   s" )::timestamptz" true
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'literal','value':'2020-06-01T12:00:00Z','datatype':'http://www.w3.org/2001/XMLSchema#dateTime'}},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: EVENT-STORE ;] EVENT-HOLDS
+   s" SELECT ?v WHERE { { t:2 t:89 ?v } UNION { ?s t:80 ?v } }"
+   s"  AS v0_" false
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'literal','value':'2020-06-01T12:00:00Z','datatype':'http://www.w3.org/2001/XMLSchema#dateTime'}},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: UNTYPED-STORE ;] EVENT-HOLDS
+   \ The same where the spread comes first and the native meets it.
+   s" SELECT ?v WHERE { { ?s t:80 ?v } UNION { t:2 t:89 ?v } }"
+   s"  AS v1_" true
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'literal','value':'2020-06-01T12:00:00Z','datatype':'http://www.w3.org/2001/XMLSchema#dateTime'}},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: EVENT-STORE ;] EVENT-HOLDS
+   s" SELECT ?v WHERE { { ?s t:80 ?v } UNION { t:2 t:89 ?v } }"
+   s"  AS v1_" false
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'literal','value':'2020-06-01T12:00:00Z','datatype':'http://www.w3.org/2001/XMLSchema#dateTime'}},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: UNTYPED-STORE ;] EVENT-HOLDS
+   \ A branch binding none before the spread leaves the column a term.
+   s" SELECT ?v WHERE { { t:2 t:89 ?v } UNION { t:5 a t:11 } UNION { ?s t:80 ?v } }"
+   s"  AS v0_" false
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'literal','value':'2020-06-01T12:00:00Z','datatype':'http://www.w3.org/2001/XMLSchema#dateTime'}},{},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: EVENT-STORE ;] EVENT-HOLDS
+   \ t:84's spread meets t:80's, of other roots, in a spread of the roots of
+   \ both: t:80's id, then number and text.
+   s" SELECT ?v WHERE { { ?s t:84 ?v } UNION { ?s t:80 ?v } }"
+   s" NULL::bigint AS v1_0" true
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'v':{'type':'literal','value':'d'}},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: HELD-TYPED-STORE ;] EVENT-HOLDS
+   \ t:80's branch, a union of its two sources, lists its parts in the
+   \ order t:84's branch begins, so PostgreSQL flattens it.
+   s" SELECT ?v WHERE { { ?s t:84 ?v } UNION { ?s t:80 ?v } }"
+   [: HELD-TYPED-STORE ;] [: DOMAIN-PLAN-IN ;] ARENA:WITH
+   \ The parts' types differ from the typed source's numbers, of a domain.
+   s" SELECT ?v WHERE { { t:2 t:89 ?v } UNION { ?s t:80 ?v } }"
+   [: EVENT-STORE ;] [: DOMAIN-PLAN-IN ;] ARENA:WITH
+   \ A sub-select's cast parts meet a spread of the same roots, whose parts
+   \ are then cast too.
+   s" SELECT ?v WHERE { { ?s t:80 ?v } UNION { SELECT ?s ?v WHERE { { ?s t:80 ?v } UNION { ?s a ?v } } } }"
+   [: EVENT-STORE ;] [: DOMAIN-PLAN-IN ;] ARENA:WITH
+   s" SELECT ?v WHERE { { ?s t:80 ?v } UNION { SELECT ?s ?v WHERE { { ?s t:80 ?v } UNION { ?s a ?v } } } }"
+   s" )::numeric AS v1_1" true
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}},{'v':{'type':'uri','value':'urn:test:10'}},{'v':{'type':'uri','value':'urn:test:10'}},{'v':{'type':'uri','value':'urn:test:11'}},{'v':{'type':'uri','value':'urn:test:11'}},{'v':{'type':'uri','value':'urn:test:11'}},{'v':{'type':'uri','value':'urn:test:12'}},{'v':{'type':'uri','value':'urn:test:12'}},{'v':{'type':'uri','value':'urn:test:12'}},{'v':{'type':'uri','value':'urn:test:12'}}]}}"
+   [: EVENT-STORE ;] EVENT-HOLDS
+   \ The same where the sub-select is the union's first branch.
+   s" SELECT ?v WHERE { { SELECT ?s ?v WHERE { { ?s t:80 ?v } UNION { ?s a ?v } } } UNION { ?s t:80 ?v } }"
+   [: EVENT-STORE ;] [: DOMAIN-PLAN-IN ;] ARENA:WITH
+   s" SELECT ?v WHERE { { SELECT ?s ?v WHERE { { ?s t:80 ?v } UNION { ?s a ?v } } } UNION { ?s t:80 ?v } }"
+   s" )::numeric AS v3_1" true
+   s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}},{'v':{'type':'uri','value':'urn:test:10'}},{'v':{'type':'uri','value':'urn:test:10'}},{'v':{'type':'uri','value':'urn:test:11'}},{'v':{'type':'uri','value':'urn:test:11'}},{'v':{'type':'uri','value':'urn:test:11'}},{'v':{'type':'uri','value':'urn:test:12'}},{'v':{'type':'uri','value':'urn:test:12'}},{'v':{'type':'uri','value':'urn:test:12'}},{'v':{'type':'uri','value':'urn:test:12'}},{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'literal','value':'a'}},{'v':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}},{'v':{'type':'uri','value':'urn:test:10'}}]}}"
+   [: EVENT-STORE ;] EVENT-HOLDS ;
+
 : MINUSES ( -- )
    s" SELECT ?s WHERE { ?s a t:11 MINUS { ?s t:30 ?w } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:5'}}]}}"
@@ -2875,10 +2987,6 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: q:^ n:n :}
    q s"  BIND(IF(?v" n +N q s"  = 1, ?v" n +N
    q s" , 2) AS ?v" n 1+ +N s" )" q VEC:APPEND ;
-
-: SETTING ( str ^ARENA:arena -- )
-   {: sql:str a:^ :}
-   a TEXT-VEC {: out:^ :} sql out RUN TFALSE out VEC:COUNT 0 T= ;
 
 \ UNMET-ROWS's check of the document, its parameter: how many rows the bindings
 \ hold, how many of those are not expected and how many expected are missing.
@@ -6452,7 +6560,7 @@ TYPED-VARIABLE DRAWS PROP:config
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS
-   UNIONS MINUSES FILTER-EXISTS
+   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS
