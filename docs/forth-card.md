@@ -122,7 +122,7 @@ cannot execute: `E-EXEC-OPAQUE-XT`.
 them, `width<u8>` is not `width<u32>` or `width<n>`, and no storage, field or
 cast holds or yields one.
 `[type] t` in a body makes one for a closed type `ARENA` stores; it rejects a
-linear, `xt`, `u32` or quotation type, or one open in a scope or of open
+linear, `xt` or quotation type, or one open in a scope or of open
 width (`E-BAD-STORAGE`, naming a linear, quotation, scope or open-width
 cause). Of `node<q>`, a record open in `q`, it makes a `width-in<q,node<q>>`
 (`width-in>n` reads it) when every other variable stands beneath a pointer in
