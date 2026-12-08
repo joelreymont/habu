@@ -38,7 +38,8 @@ public
 \ The caller's process group, on POSIX while PGROUP is 0; on Windows the
 \ caller's console group.
 1 constant CALLER-GROUP
-\ Windows only: no console and no job of its own.
+\ On POSIX, while PGROUP is 0, a session and a group of its own, each with the
+\ child's pid as its id; on Windows no console and no job of its own.
 2 constant DETACHED
 
 ;package

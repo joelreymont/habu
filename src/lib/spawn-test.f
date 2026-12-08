@@ -37,6 +37,8 @@ $0A constant LF-BYTE
 HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
 FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
+FUNCTION: GETPGID getpgid ( n -- i32 ) ;FUNCTION
+FUNCTION: GETSID getsid ( n -- i32 ) ;FUNCTION
 [then]
 
 $1000 constant READ-CHUNK
@@ -729,20 +731,42 @@ HB-TARGET-LINUX? 0= [if]
 : TEST-OPEN-FILES-START ( -- ) ;
 [then]
 
+10000 constant KILLED-MS                \ ms; SLEEPER runs 30 s, so only a kill ends it within the wait
+HB-TARGET-WINDOWS? 0= [if]
+: SLEEPER ( -- PROCESS:request ) s" /bin/sleep" PROCESS:NEW s" 30" PROCESS:ARG ;
+[then]
 HB-TARGET-WINDOWS? [if]
-\ ping.exe -n 30 runs past it, so only a kill ends the child within the wait.
-10000 constant KILLED-MS
-22 constant EINVAL
-
-: TEST-DETACHED-KILL ( -- )
-   s" KILL-TREE ends a DETACHED child, which WAIT then reaps" T-LABEL
+: SLEEPER ( -- PROCESS:request )
    s" ping.exe" SYS$ PROCESS:NEW
-   s" -n" PROCESS:ARG s" 30" PROCESS:ARG s" 127.0.0.1" PROCESS:ARG
-   PROCESS:DETACHED
-   PROCESS:SPAWN {: pid :}
+   s" -n" PROCESS:ARG s" 30" PROCESS:ARG s" 127.0.0.1" PROCESS:ARG ;
+[then]
+
+: ENDS-KILLED ( pid -- )
+   {: pid:pid :}
    pid PROCESS:KILL-TREE
    pid KILLED-MS >MS PROCESS:WAIT-BOUNDED PROCESS:ENDING>DEADLINE-RC RC>N
    128 PROCESS:SIGKILL + T= ;
+
+HB-TARGET-WINDOWS? 0= [if]
+: TEST-DETACHED-SESSION ( -- )
+   s" a DETACHED child leads a session of its own; a plain one keeps this one" T-LABEL
+   SLEEPER PROCESS:DETACHED PROCESS:SPAWN {: apart:pid :}
+   SLEEPER PROCESS:SPAWN {: plain:pid :}
+   apart PID>N GETSID apart PID>N T=
+   apart PID>N GETPGID apart PID>N T=
+   plain PID>N GETSID 0 GETSID T=
+   apart ENDS-KILLED
+   plain ENDS-KILLED ;
+
+: TARGET-TESTS ( -- ) TEST-DETACHED-SESSION ;
+[then]
+
+HB-TARGET-WINDOWS? [if]
+: TEST-DETACHED-KILL ( -- )
+   s" KILL-TREE ends a DETACHED child, which WAIT then reaps" T-LABEL
+   SLEEPER PROCESS:DETACHED PROCESS:SPAWN ENDS-KILLED ;
+
+22 constant EINVAL
 
 : TEST-FD-PAST-2 ( -- )
    s" FD rejects a Windows child fd past 2 and states it" T-LABEL
@@ -759,10 +783,6 @@ HB-TARGET-WINDOWS? [if]
    CAUGHT$ s" cannot pass a descriptor to the child: " EBADF STATES? ;
 
 : TARGET-TESTS ( -- ) TEST-DETACHED-KILL TEST-FD-PAST-2 TEST-PASS-CLOSED ;
-[then]
-
-HB-TARGET-WINDOWS? 0= [if]
-: TARGET-TESTS ( -- ) ;
 [then]
 
 public

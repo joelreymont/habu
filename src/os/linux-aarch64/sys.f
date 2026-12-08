@@ -49,6 +49,7 @@ public
 57  constant NR-CLOSE
 129 constant NR-KILL
 154 constant NR-SETPGID
+157 constant NR-SETSID
 172 constant NR-GETPID
 178 constant NR-GETTID
 131 constant NR-TGKILL

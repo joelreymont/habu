@@ -35,6 +35,7 @@ $5   constant NR-OPEN
 $6   constant NR-CLOSE
 $25  constant NR-KILL
 $52  constant NR-SETPGID
+$93  constant NR-SETSID
 $14  constant NR-GETPID
 private
 $148 constant NR-PTHREAD-KILL  \ __pthread_kill(thread port, sig) — BSD syscall 328
@@ -78,7 +79,7 @@ $1D9 constant NR-READLINKAT
 $1DA constant NR-SYMLINKAT
 $7   constant NR-WAIT4     \ wait4(pid, &status, 0, 0)
 $3B  constant NR-EXECVE    \ execve(path, argv, envp) — BSD syscall 59
-$C   constant NR-CHDIR     \ chdir(path) — BSD syscall 12; only Linux emitters use it today
+$C   constant NR-CHDIR     \ chdir(path) — BSD syscall 12
 $1   constant NR-EXIT-GROUP
 
 \ A Linux-only call has no Darwin number: its constant is -1 and SYS, rejects
@@ -97,7 +98,7 @@ $3   constant MREMAP-MOVE-FIXED
 private
 -2 constant AT-FDCWD
 public
-$20 constant AT-SYMLINK-NOFOLLOW   \ sys/fcntl.h AT_SYMLINK_NOFOLLOW; only Linux emitters use it today
+$20 constant AT-SYMLINK-NOFOLLOW   \ sys/fcntl.h AT_SYMLINK_NOFOLLOW
 
 : SYS, ( n -- )
    dup 0 < if s" hb: sys: a Linux-only syscall number" EXIT-STATUS:INTERNAL die then

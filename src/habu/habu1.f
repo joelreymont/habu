@@ -22,7 +22,8 @@
 \ caller was compiled.
 \
 \ spawn-fds's Linux child blocks BLOCKED's signals, then setpgid(0, PGROUP)
-\ puts it in the request's group. Every descriptor is then marked close-on-exec,
+\ puts it in the request's group, or setsid() in a session of its own where
+\ PGROUP is 0 and PLACE is DETACHED. Every descriptor is then marked close-on-exec,
 \ so a -1 slot and every fd at or above NFDS close at exec. Each source is then
 \ lifted to a fresh fd at or above the floor in the cell past the request,
 \ kept in a scratch array, before any slot is placed, so a source that is
@@ -38,7 +39,8 @@
 \ targets: a -1 slot and every fd at or above NFDS. Each source is first
 \ duplicated to T+i, T above NFDS and every source, so a source that is another
 \ slot's target (map [0 2 1]) survives until it is read; then T+i goes to i and
-\ is closed. POSIX_SPAWN_SETPGROUP puts the child in the request's PGROUP, and
+\ is closed. POSIX_SPAWN_SETPGROUP puts the child in the request's PGROUP, or
+\ POSIX_SPAWN_SETSID in a session of its own where Linux calls setsid, and
 \ a BLOCKED set takes POSIX_SPAWN_SETSIGMASK with this thread's mask and that
 \ set.
 require src/core/exit-status.f
@@ -530,12 +532,19 @@ private
    LBL {: unmasked:label :}
    LBL {: unlimited:label :}
    LBL {: nofiles:label :}
+   LBL {: group:label :}
+   LBL {: joined:label :}
    LINUX-SPAWN-CLOSE-R
    0 SP SPAWN-ABI:BLOCKED LDR,  0 unmasked CBZ,
       0 LINUX-SIG-BLOCK MOVZ,  1 SP SPAWN-ABI:BLOCKED ADDI,  2 0 MOVZ,
       3 LINUX-SIGSET-SIZE MOVZ,  NR-RT-SIGPROCMASK SYS,  C-CS fail BCOND,
    unmasked LBL,
-   0 0 MOVZ,  1 SP SPAWN-ABI:PGROUP LDR,  NR-SETPGID SYS,  C-CS fail BCOND,
+   1 SP SPAWN-ABI:PGROUP LDR,  1 group CBNZ,
+   0 SP SPAWN-ABI:PLACE LDR,  0 SPAWN-ABI:DETACHED CMPI,  C-NE group BCOND,
+      NR-SETSID SYS,  C-CS fail BCOND,  joined B,
+   group LBL,
+      0 0 MOVZ,  NR-SETPGID SYS,  C-CS fail BCOND,
+   joined LBL,
    0 SP SPAWN-ABI:CWD LDR,  0 nocwd CBZ,
       NR-CHDIR SYS,  C-CS fail BCOND,
    nocwd LBL,
@@ -867,6 +876,7 @@ private
 112 constant SPAWN-ATTR-SUBCPU-OFF
 2 constant POSIX-SPAWN-SETPGROUP
 8 constant POSIX-SPAWN-SETSIGMASK
+$400 constant POSIX-SPAWN-SETSID
 1 constant DARWIN-SIG-BLOCK
 368 constant SPAWN-ACTIONS-OFF
 0 constant SPAWN-FA-CAP-OFF
@@ -1225,6 +1235,7 @@ $4000 constant POSIX-SPAWN-CLOEXEC-DEFAULT
    LBL {: leave:label :}
    LBL {: masked:label :}
    LBL {: unmasked:label :}
+   LBL {: flagged:label :}
    SP SP SPAWN-FDS-FRAME SUBI,
    8 SP SPAWN-FDS-REQ-OFF STR,
    6 8 SPAWN-ABI:NFDS LDR,
@@ -1282,10 +1293,14 @@ $4000 constant POSIX-SPAWN-CLOEXEC-DEFAULT
    SPAWN-DARWIN-ZERO-ADESC
    SPAWN-DARWIN-ZERO-ATTR
    SPAWN-DARWIN-FILL-ADESC
-   14 POSIX-SPAWN-SETPGROUP POSIX-SPAWN-CLOEXEC-DEFAULT or MOVZ,
-   14 SP SPAWN-ATTR-OFF SPAWN-ATTR-FLAGS-OFF + STRW,
    14 8 SPAWN-ABI:PGROUP LDR,
    14 SP SPAWN-ATTR-OFF SPAWN-ATTR-PGROUP-OFF + STRW,
+   15 POSIX-SPAWN-SETPGROUP POSIX-SPAWN-CLOEXEC-DEFAULT or MOVZ,
+   14 flagged CBNZ,
+   14 8 SPAWN-ABI:PLACE LDR,  14 SPAWN-ABI:DETACHED CMPI,  C-NE flagged BCOND,
+      15 POSIX-SPAWN-SETSID POSIX-SPAWN-CLOEXEC-DEFAULT or MOVZ,
+   flagged LBL,
+   15 SP SPAWN-ATTR-OFF SPAWN-ATTR-FLAGS-OFF + STRW,
    14 8 SPAWN-ABI:BLOCKED LDR,  14 unmasked CBZ,
       0 DARWIN-SIG-BLOCK MOVZ,  1 0 MOVZ,
       2 SP SPAWN-ATTR-OFF SPAWN-ATTR-SIGMASK-OFF + ADDI,

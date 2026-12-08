@@ -4,9 +4,8 @@
 \ reads) under FD-LOCK (src/lib/fd-lock.f), takes whether its exec worked from
 \ OS-PROCESS:STARTED outside the lock, and answers its pid; a spawn the OS
 \ rejects throws E-PROC-SPAWN stating the program, the directory, the host's
-\ reason and what must hold (REASON:TEXT$). The child runs
-\ in a process group of its own; PROCESS:WITH-CALLER puts it in the caller's,
-\ and on Windows PROCESS:DETACHED gives it no console and no job of its own.
+\ reason and what must hold (REASON:TEXT$). The child runs in a process group of
+\ its own unless PROCESS:WITH-CALLER or PROCESS:DETACHED places it elsewhere.
 \ PROCESS:PASS-FD answers the child fd one past the map's end on POSIX, and on
 \ Windows the value of an inheritable duplicate the request holds until it is
 \ freed.
@@ -487,14 +486,14 @@ public
    h MINT ;
 
 
-HB-TARGET-WINDOWS? [if]
-\ The child has no console and no job of its own, and leaves this process's jobs
-\ unless one forbids it. KILL ends it alone; WAIT works.
+\ On POSIX the child leads a session of its own with no controlling terminal,
+\ but joining a reaper's group keeps it in this one. On Windows it has no
+\ console and no job of its own, leaves this process's jobs unless one forbids
+\ it, and KILL-TREE ends it alone.
 : DETACHED ( PROCESS:request -- PROCESS:request )
    ERASE {: h:^ :}
    SPAWN-ABI:DETACHED h PLACE-CELL !
    h MINT ;
-[then]
 
 
 \ Appends a copy of one argument; the first is argv[1], and a request with none

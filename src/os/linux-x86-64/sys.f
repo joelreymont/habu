@@ -64,6 +64,7 @@ $1 constant MREMAP-MAYMOVE
 3   constant NR-CLOSE
 62  constant NR-KILL
 109 constant NR-SETPGID
+112 constant NR-SETSID
 39  constant NR-GETPID
 186 constant NR-GETTID
 234 constant NR-TGKILL

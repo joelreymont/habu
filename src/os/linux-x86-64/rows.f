@@ -3,7 +3,8 @@
 \ they call, and PRIMS-COMPLETE. The Windows seam gives these rows its own forms.
 \
 \ spawn-fds's child blocks BLOCKED's signals, then setpgid(0, PGROUP) puts it in
-\ the request's group. Every descriptor is marked close-on-exec, each source is
+\ the request's group, or setsid() in a session of its own where PGROUP is 0 and
+\ PLACE is DETACHED. Every descriptor is marked close-on-exec, each source is
 \ lifted to a fresh fd at or above the floor in the cell past the request, in a
 \ mapped scratch array, before any slot is placed, and dup3 with no flags
 \ places each one. Then a DATA-LIMIT other than 0 becomes its RLIMIT_DATA, soft
@@ -433,12 +434,19 @@ SPN-ARGV0 constant SPN-LIFTED
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: fail:label nocwd:label lift:label keep:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: lifted:label place:label skip:label placed:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: unmasked:label unlimited:label nofiles:label :}
+   X64CODE:LBL X64CODE:LBL {: group:label joined:label :}
    SPN-PIPE-R CLOSE-SLOT,
    RAX SPAWN-ABI:BLOCKED FRAME@,  RAX RAX ASM-SINK ENC-TEST-RR  C-E unmasked JCC,
    RDI ZERO-REG,  RSI SPAWN-ABI:BLOCKED FRAME-AT,  RDX ZERO-REG,
    R10 SIGSET-BYTES IMM32,  NR-RT-SIGPROCMASK SYS,  C-B fail JCC,
    unmasked X64CODE:LBL,
-   RDI ZERO-REG,  RSI SPAWN-ABI:PGROUP FRAME@,  NR-SETPGID SYS,  C-B fail JCC,
+   RSI SPAWN-ABI:PGROUP FRAME@,  RSI RSI ASM-SINK ENC-TEST-RR  C-NE group JCC,
+   RAX SPAWN-ABI:PLACE FRAME@,
+   RAX SPAWN-ABI:DETACHED >IMM8 ASM-SINK ENC-CMP-RI8  C-NE group JCC,
+   NR-SETSID SYS,  C-B fail JCC,  joined JMP,
+   group X64CODE:LBL,
+   RDI ZERO-REG,  NR-SETPGID SYS,  C-B fail JCC,
+   joined X64CODE:LBL,
    RDI SPAWN-ABI:CWD FRAME@,  RDI RDI ASM-SINK ENC-TEST-RR  C-E nocwd JCC,
    NR-CHDIR SYS,  C-B fail JCC,
    nocwd X64CODE:LBL,

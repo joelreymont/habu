@@ -5,14 +5,13 @@
 \ are src/lib/spawn.f's, tree kills OS-PROCESS's; process-argv.f,
 \ process-env.f and process-cwd.f add spawn shapes.
 \
-\ SPAWN. A spawned child joins its request's process group before it execs, by
-\ default one of its own: macOS spawns with POSIX_SPAWN_SETPGROUP; on Linux the
-\ child calls setpgid(0, group) and the parent answers a pid only once a
-\ close-on-exec pipe reports the exec or its failure. A parent-side setpgid
-\ would race; the gate pool's reaper relies on this. The child's fds 0, 1 and 2
-\ are the fds a PROC-RAW word names; a negative one inherits the parent's fd
-\ of that number while it is open, close-on-exec or not, and the child gets no
-\ other descriptor. A forked child (src/lib/process-fork.f) copies every
+\ SPAWN. A spawned child is in its request's group, by default one of its own,
+\ or in its DETACHED session before it execs: a setpgid by the parent would race
+\ the exec. On Linux the parent answers a pid only once a close-on-exec pipe
+\ reports the exec or its failure. The child's fds 0, 1 and 2 are the fds a
+\ PROC-RAW word names; a negative one inherits the parent's fd of that number
+\ while it is open, close-on-exec or not, and the child gets no other descriptor.
+\ A forked child (src/lib/process-fork.f) copies every
 \ descriptor and keeps across exec those not marked close-on-exec: mark
 \ parent-only pipe and pty ends close-on-exec, or that child holds a writer and
 \ the parent never sees EOF. src/lib/fd-lock.f orders the mark against forks.
