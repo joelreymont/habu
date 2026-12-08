@@ -7,8 +7,6 @@
 \ CP, the live code and dictionary below it, the control-flow stack. The read
 \ control pins that the rejection is about writability, not an unmapped address.
 
-require src/lib/error.f
-require src/lib/process-fork.f
 require src/lib/test/assert.f
 require src/lib/test/ending.f
 require src/lib/test/subject.f
@@ -55,7 +53,7 @@ package CODE-WINDOW-TEST
 \ either mapping would hide CW-KEEP from the parent's next token.
 : TEST-FORK-REGION ( -- )
    s" a forked child's dictionary writes leave the parent unchanged" T-LABEL
-   S\" : CW-KEEP ( -- n ) 17 ;\n: CW-CHILD ( -- ) s\" undefine CW-KEEP\" evaluate-closed ;\n: CW-FORK ( -- ) PROC-FORK:CHECKED dup PID>N 0= if drop ['] CW-CHILD ERROR:CHILD-TOP then PID>N wait-status 0<> if 75 throw then ;\nCW-FORK CW-KEEP .\n"
+   S\" require src/lib/error.f\nrequire src/lib/process-fork.f\n: CW-KEEP ( -- n ) 17 ;\n: CW-CHILD ( -- ) s\" undefine CW-KEEP\" evaluate-closed ;\n: CW-FORK ( -- ) PROC-FORK:CHECKED dup PID>N 0= if drop ['] CW-CHILD ERROR:CHILD-TOP then PID>N wait-status 0<> if 75 throw then ;\nCW-FORK CW-KEEP .\n"
    dup CAPTURE {: out:str err:str oc :}
    out err oc 0 T-ENDING-EXITED=
    out S\" 17\n" T$=

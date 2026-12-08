@@ -423,7 +423,7 @@ variable SRC-LEN
    15 VALID 2 T= ;
 
 
-\ Off on Windows: SUBJECT forks, and Windows has no fork.
+\ Off on Windows, where src/lib/test/subject.f does not load.
 HB-TARGET-WINDOWS? 0= [if]
 \ A table word's undefined ACTION is placed at the ACTION's own line.
 : PLACED-ACTION ( -- )

@@ -2,7 +2,6 @@
 \ C2-MEM's pack private.
 require src/lib/test/assert.f
 require src/lib/test/subject.f
-require src/lib/c2-bytes.f
 
 package C2-BYTES-REJECTIONS
 private

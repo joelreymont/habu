@@ -65,7 +65,7 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
    s" : " GE-SRC+ s GE-SRC+ s"  ( -- n ) 42 ;" GE-SRC-LINE
    s GE-SRC+ s"  drop" GE-SRC-LINE
    s" ;package" GE-SRC-LINE
-   GE-EVAL-FORK-CAPTURE
+   GE-EVAL-CAPTURE
    GT-RC@ ;
 
 

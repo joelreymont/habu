@@ -52,8 +52,8 @@ suite runs in two to three minutes, five at most.
   package-scoped, safe to load twice and closes its package by its last line,
   and its fixture names carry its own tag.
 - A CLI tool that reads argv is spawned, never included; its assertions live in
-  an argv-free `-test.f`. `SUBJECT:RUN` forks the test process: call it with no
-  package open.
+  an argv-free `-test.f`. `SUBJECT:RUN` starts a fresh `hb`, which knows only
+  what the case's source requires.
 - A spawned `bin/hb` is given what it runs: with no argument it reads its
   program from stdin, and a pipe left open blocks it.
 - A hang is named by its WAIT line, never ended by a clock. A test that sets a

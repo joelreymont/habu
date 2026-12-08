@@ -3,7 +3,6 @@
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/test/subject.f
-require test/c2-init-accessors.f
 
 package C2-INIT-ACCESSOR-REJECTIONS
 private

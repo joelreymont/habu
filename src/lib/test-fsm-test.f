@@ -2,7 +2,7 @@
 \ TMPDIR: a two-state table renders to its whole Table module past a table
 \ and a comment its name prefixes, a PICK line renders with its pick word as
 \ its next state, and a file without the named table fails the running test,
-\ seen in a subject child.
+\ seen in a subject child. A failed SUBJECT:REJECTED? prints its child's stderr.
 
 require src/lib/test/assert.f
 require src/lib/test/ending.f
@@ -91,7 +91,7 @@ variable TFT-FILE-U
    s" renders a PICK line with its pick word" T-LABEL
    [: TFT-PICKED ;] ARENA:WITH ;
 
-\ Off on Windows: SUBJECT forks, and Windows has no fork.
+\ Off on Windows, where src/lib/test/subject.f does not load.
 HB-TARGET-WINDOWS? 0= [if]
 \ The child src prints `test: 1 failure(s)` and exits FAILURE.
 : TFT-FAILS ( str -- )
@@ -105,9 +105,20 @@ HB-TARGET-WINDOWS? 0= [if]
    SB-RESET s" require src/lib/test-fsm-missing.f" TFT-LINE
    S\" s\q " SB-APPEND TFT-FILE$ SB-APPEND
    S\" \q TEST-FSM-MISSING:RUN" TFT-LINE SB$ TFT-FAILS ;
+
+\ The code is on the inner child's stderr only: no text holds it.
+: TFT-SHOWN ( -- )
+   s" a failed REJECTED? shows its child's stderr" T-LABEL
+   SB-RESET s" require src/lib/test/subject.f" TFT-LINE
+   S\" s\q TFT-NO-WORD\q 70 s\q absent\q SUBJECT:REJECTED? drop"
+   TFT-LINE SB$ {: src:str :}
+   src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
+   src out err oc EXIT-STATUS:SUCCESS T-ENDING-EXITED=
+   out s" E-UNDEFINED" STR:CONTAINS? TTRUE ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : TFT-MISSING ( -- ) ;
+: TFT-SHOWN ( -- ) ;
 [then]
 
 public
@@ -118,6 +129,7 @@ public
    TFT-RENDERS
    TFT-PICK
    TFT-MISSING
+   TFT-SHOWN
    TFT-DIR$ FS:REMOVE-TREE
    T-REPORT ;
 

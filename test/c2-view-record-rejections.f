@@ -1,8 +1,6 @@
 \ Rejections through fresh evaluators in the native C2 image.
 require src/lib/test/assert.f
 require src/lib/test/subject.f
-require src/lib/c2-memory.f
-require test/c2-view-record-defs.f
 require test/c2-view-record-use-rejections.f
 
 package C2-VIEW-RECORD-REJECTIONS

@@ -253,7 +253,7 @@ variable LABEL-U
    GE-HB-RESET
    GE-SRC-RESET
    s" TRUSTED: BADARR ( n -- ) create cells allot does> ( n -- ^a ) drop ;" GE-SRC-LINE
-   70 s" error[E-MISMATCH]: the `does>` clause of BADARR ends with n on the stack; its signature promises ^a" s" hb bad trusted DOES> diagnostic" GE-EVAL-FORK-BAD
+   70 s" error[E-MISMATCH]: the `does>` clause of BADARR ends with n on the stack; its signature promises ^a" s" hb bad trusted DOES> diagnostic" GE-EVAL-BAD
    s" = evaluated: TRUSTED: BADARR ( n -- ) create cells allot does> ( n -- ^a ) drop ;" s" hb bad trusted DOES> diagnostic evaluated note" GE-EXPECT-ERR-HAS
    s" the stack holds n after this" s" hb bad trusted DOES> diagnostic label" GE-EXPECT-ERR-HAS
    s" = help: leave ^a after `drop`, or declare ( n -- n )" s" hb bad trusted DOES> diagnostic help" GE-EXPECT-ERR-HAS
@@ -261,7 +261,7 @@ variable LABEL-U
    GE-HB-RESET
    GE-SRC-RESET
    s" TRUSTED: BADDEF ( n -- ) create cells allot does> drop ;" GE-SRC-LINE
-   70 s" error[E-MISSING-SIGNATURE]: `does>` has no closed" s" hb trusted DOES> without created signature diagnostic" GE-EVAL-FORK-BAD ;
+   70 s" error[E-MISSING-SIGNATURE]: `does>` has no closed" s" hb trusted DOES> without created signature diagnostic" GE-EVAL-BAD ;
 
 \ Each failed `is` and `defer` names its cause; the message is asserted, as the
 \ exit codes alone are not distinct. The checker rejects the three `is` cases.
@@ -271,24 +271,24 @@ variable LABEL-U
    s" defer DHOOK ( -- )" GE-SRC-LINE
    s" : DMINE ( -- ) ;" GE-SRC-LINE
    s" : DARM ( -- ) [: DMINE ;] is DNOSUCH ;" GE-SRC-LINE
-   70 s" error[E-UNDEFINED]" s" hb is-target-not-found names the word" GE-EVAL-FORK-BAD
+   70 s" error[E-UNDEFINED]" s" hb is-target-not-found names the word" GE-EVAL-BAD
    s" `DNOSUCH`" s" hb is-target-not-found names DNOSUCH" GE-EXPECT-ERR-HAS
    GE-HB-RESET
    GE-SRC-RESET
    s" : DPLAIN ( -- ) ;" GE-SRC-LINE
    s" : DMINE3 ( -- ) ;" GE-SRC-LINE
    s" : DARM3 ( -- ) [: DMINE3 ;] is DPLAIN ;" GE-SRC-LINE
-   70 s" error[E-NOT-DEFERRED]" s" hb is-target-not-a-defer names the word" GE-EVAL-FORK-BAD
+   70 s" error[E-NOT-DEFERRED]" s" hb is-target-not-a-defer names the word" GE-EVAL-BAD
    s" `DPLAIN`" s" hb is-target-not-a-defer names DPLAIN" GE-EXPECT-ERR-HAS
    GE-HB-RESET
    GE-SRC-RESET
    s" : DMINE4 ( -- ) ;" GE-SRC-LINE
    s" : DARM4 ( -- ) [: DMINE4 ;] is ;" GE-SRC-LINE
-   70 s" error[E-MISSING-NAME]: missing target word after is" s" hb is-missing-target names the cause" GE-EVAL-FORK-BAD
+   70 s" error[E-MISSING-NAME]: missing target word after is" s" hb is-missing-target names the cause" GE-EVAL-BAD
    GE-HB-RESET
    GE-SRC-RESET
    s" defer" GE-SRC-LINE
-   70 s" error[E-MISSING-NAME]: `defer` needs a name" s" hb defer-missing-name names the cause" GE-EVAL-FORK-BAD ;
+   70 s" error[E-MISSING-NAME]: `defer` needs a name" s" hb defer-missing-name names the cause" GE-EVAL-BAD ;
 
 : ROW-QUOT-CHECKS ( -- )
    GE-HB-RESET
@@ -588,7 +588,7 @@ variable LABEL-U
    s" `GD-NRA:STOP`" s" package undefine keeps GD-NRA:STOP no-return" GE-EXPECT-ERR-HAS ;
 
 : RUN-BAD-SOURCE ( n str str -- )
-   GE-EVAL-FORK-BAD ;
+   GE-EVAL-BAD ;
 
 : RUN-BAD-CHILD ( n str str -- )
    {: rc:n needle:str label:str :}
@@ -701,7 +701,7 @@ variable LABEL-U
    s"  ( -- n ) 42 ;" GE-SRC-LINE
    lit GE-SRC+ s"  ." GE-SRC-LINE
    70 lit
-   s" hb rejects a decimal name before hostile dictionary lookup" GE-EVAL-FORK-BAD ;
+   s" hb rejects a decimal name before hostile dictionary lookup" GE-EVAL-BAD ;
 
 : LITERAL-FLOAT-HOSTILE-NAME ( -- )
    s" 0.0000000000000000000" LITERAL-FLOAT-HOSTILE
@@ -1366,7 +1366,7 @@ variable LABEL-U
    GE-HB-RESET
    GE-SRC-RESET
    s" $10000000001 allot" GE-SRC-LINE
-   85 s" " s" data-space overflow rc" GE-EVAL-FORK-BAD ;
+   85 s" " s" data-space overflow rc" GE-EVAL-BAD ;
 
 : NAMED-ROW-RUN ( -- )
    GE-HB-RESET

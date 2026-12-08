@@ -4,9 +4,6 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/test/subject.f
 require src/lib/test/ending.f
-require src/lib/c2-memory.f
-require test/c2-records-types.f
-require test/c2-forall-input.f
 require src/lib/process.f
 require src/lib/time.f
 

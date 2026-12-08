@@ -1555,7 +1555,7 @@ HB-TARGET-LINUX? 0= [if]
 : JRT-BAD-NULL-SOURCE ( -- )
    JRT-A JRT-ZERO-U8 1 >str JSON:READ-INIT JSON:READ-CLOSE ;
 
-\ Off on Windows: SUBJECT forks, and Windows has no fork.
+\ Off on Windows, where src/lib/test/subject.f does not load.
 HB-TARGET-WINDOWS? 0= [if]
 : JRT-TEST-SEALED ( -- )
    s" package JSON : FORGE ( ^JSON:cursor -- JSON:reader ) MINT-READER ; ;package"

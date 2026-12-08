@@ -68,7 +68,7 @@ create SLV-EMPTY 1 allot            \ zero-length stdin
    SLV-ERR SLV-CAP >LEN  TIME:FOREVER  RUN-ARGV-STDIN-CAPTURE-OUTCOME
    SLV-CAPTURED src SLV-STORE! ;
 
-\ Fixtures run in SUBJECT forks of the sealed candidate.
+\ Fixtures run as SUBJECT children of the sealed candidate.
 : SLV-SUBJECT ( str -- ) {: src:str :}
    src TIME:FOREVER SUBJECT:RUN src SLV-STORE! ;
 

@@ -294,24 +294,24 @@ variable GE-ARGV-U
    q GT-ROOT [: GT-OUT-ROOM ;] [: GT-ERR-ROOM ;] GT-CAPTURE-ACTION {: outu:len erru:len rc:n :}
    outu erru rc PROCESS-ENDING:EXITED GE-STORE-OUTCOME ;
 
-: GE-EVAL-FORK-CAPTURE ( -- )
+: GE-EVAL-CAPTURE ( -- )
    GE-SRC-BUF GE-SRC-U @ >str TIME:FOREVER SUBJECT:RUN
    {: out:str err:str oc :}
    out STR:DATA  out STR:LEN GT-OUT-ROOM  out STR:LEN BYTE-COPY
    err STR:DATA  err STR:LEN GT-ERR-ROOM  err STR:LEN BYTE-COPY
    out STR:LEN >LEN  err STR:LEN >LEN  oc GE-STORE-OUTCOME ;
 
-: GE-EVAL-FORK-BAD ( n str str -- )
+: GE-EVAL-BAD ( n str str -- )
    {: rc:n needle:str label:str :}
    label GT-PROGRESS-RUN
-   GE-EVAL-FORK-CAPTURE
+   GE-EVAL-CAPTURE
    rc label GE-EXPECT-RC
    needle label GE-EXPECT-ERR-HAS
    label GT-PROGRESS-PASS ;
 
 : GE-EVAL-RUN-STDIN ( str -- ) {: label:str :}
    label GT-PROGRESS-RUN
-   GE-EVAL-FORK-CAPTURE
+   GE-EVAL-CAPTURE
    label GE-EXPECT-OK
    label GT-PROGRESS-PASS ;
 

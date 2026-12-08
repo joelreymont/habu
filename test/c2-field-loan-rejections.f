@@ -1,8 +1,6 @@
 \ Authenticated selection and the child field view cannot be forged or escaped.
 require src/lib/test/assert.f
 require src/lib/test/subject.f
-require src/lib/c2-memory.f
-require test/c2-field-loan-wrapper.f
 
 package C2-FIELD-LOAN-REJECTIONS
 private

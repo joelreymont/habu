@@ -1,8 +1,6 @@
 \ Checker rejections for the opaque table control and its element loans.
 require src/lib/test/assert.f
 require src/lib/test/subject.f
-require src/lib/c2-memory.f
-require test/c2-records-types.f
 
 package C2-RECORDS-REJECTIONS
 private

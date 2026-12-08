@@ -80,7 +80,7 @@ TYPED-VARIABLE UDG-AT-U len
    s STR:DATA UDG-IN s STR:LEN BYTE-COPY
    s STR:LEN UDG-IN-U ! ;
 
-\ Cases run in SUBJECT forks; output parity keeps direct --load and stdin
+\ Cases run as SUBJECT children; output parity keeps direct --load and stdin
 \ representatives.
 : UDG-RUN-LOAD ( str -- ) {: src:str :}
    UDG-CHILD src FS:WRITE-ALL
