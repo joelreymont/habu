@@ -73,6 +73,8 @@ MIGRATION
    s" SELECT ?א WHERE { }" ACCEPT
    s" a prefix may start with a Hebrew letter" T-LABEL
    s" PREFIX א: <urn:x:> SELECT * WHERE { ?s א:p ?o }" ACCEPT
+   s" a variable or label may start with _ or a digit" T-LABEL
+   s" PREFIX : <urn:> SELECT * WHERE { ?_a :1 ?1 . ?1 <urn:q> _:1 }" ACCEPT
    s" a name holds characters past ASCII between ASCII ones" T-LABEL
    s" PREFIX aéb: <urn:x:> SELECT * { ?s <urn:p> aéb:cé·d.e }"
       N-IRI s" urn:x:cé·d.e" PARSES-TO

@@ -53,10 +53,12 @@ FILL-ID-BYTES
    id 128 < if ID-BYTES id + 1 >str exit then
    id 128 - ID-TEXTS @ ;
 
+\ Bit 5 folds A-Z into a-z, so texts equal in any case hash equal; SLOT-FITS?
+\ tells apart the other texts it merges.
 : TEXT-HASH ( str -- n )
    str> {: text size:n :}
    2166136261 size 0 ?do
-      text i + c@ STR:ASCII-LOWER xor 16777619 *
+      text i + c@ 32 or xor 16777619 *
    loop ;
 
 \ Whether slot n is free or holds the id of the text.
@@ -617,8 +619,9 @@ FILL-CLASS
 : TRIM-DOTS ( ^syntax n -- )
    {: state start:n :}
    begin state SYNTAX-POSITION @ start > if
-      state state SYNTAX-POSITION @ 1- AT-BYTE 46 =
-      state state SYNTAX-POSITION @ 2 - AT-BYTE 92 <> and
+      state state SYNTAX-POSITION @ 1- AT-BYTE 46 = if
+         state state SYNTAX-POSITION @ 2 - AT-BYTE 92 <>
+      else false then
    else false then while
       -1 state SYNTAX-POSITION +!
    repeat ;
@@ -644,14 +647,19 @@ FILL-CLASS
       then
    loop ;
 
-: LABEL-START? ( n -- bool )
-   dup PN-U? swap DIGIT? or ;
+\ Whether the character at offset n may start a variable or label.
+: VAR-START? ( ^syntax n -- bool )
+   {: state at:n :}
+   state at AT-BYTE {: byte:n :}
+   byte -1 = if false exit then
+   byte $80 < if CLASS byte + c@ C-VAR and 0<> exit then
+   state state SYNTAX-SOURCE @ at SPAN-SCALAR drop PN-BASE? ;
 
 : SCAN-LABEL ( ^syntax -- )
    {: state :}
    state SYNTAX-POSITION @ {: start:n :}
    2 state SYNTAX-POSITION +!
-   state state SYNTAX-POSITION @ SCALAR-AT LABEL-START? 0= if
+   state state SYNTAX-POSITION @ VAR-START? 0= if
       state start s" a blank node label after _:"
          s" write a label after _:, as in _:b1" REJECT-SPAN
    then state T-BNODE KIND!
@@ -661,9 +669,9 @@ FILL-CLASS
 
 : LOCAL-START? ( ^syntax -- bool )
    {: state :}
-   state state SYNTAX-POSITION @ SCALAR-AT {: first:n :}
-   first LABEL-START? first 58 = or
-   first 92 = or first 37 = or ;
+   state state SYNTAX-POSITION @ VAR-START? if true exit then
+   state PEEK {: first:n :}
+   first 58 = first 92 = or first 37 = or ;
 
 : SCAN-LOCAL ( ^syntax -- )
    {: state :}
@@ -827,8 +835,9 @@ FILL-CLASS
       62 = if state swap SCAN-IRI exit then drop
    then
    char dup 63 = swap 36 = or if
-      state state SYNTAX-POSITION @ 1+ SCALAR-AT {: next:n :}
-      next PN-U? next DIGIT? or if state SCAN-VARIABLE exit then
+      state SYNTAX-POSITION @ 1+ {: at:n :}
+      state at VAR-START? if state SCAN-VARIABLE exit then
+      state at SCALAR-AT {: next:n :}
       next -1 <> next ENDS-VARIABLE? 0= and if
          state char BAD-VARIABLE
       then
@@ -839,7 +848,7 @@ FILL-CLASS
       if state SCAN-NUMBER exit then
    then
    char 64 = if state SCAN-LANGUAGE exit then
-   state SCALAR drop PN-U? char 58 = or if
+   state state SYNTAX-POSITION @ VAR-START? char 58 = or if
       state SCAN-NAME exit
    then
    CLASS char + c@ C-PUNCT and 0= if
@@ -860,8 +869,8 @@ FILL-CLASS
 : LEX-NEXT ( ^syntax -- )
    {: state :}
    state SYNTAX-POSITION @ {: start:n :}
-   state SOURCE-PEEK -1 =  state ENDS-EARLY? 0=  and if
-      state 0 start TOKEN! exit
+   state SOURCE-PEEK -1 = if
+      state ENDS-EARLY? 0= if state 0 start TOKEN! exit then
    then
    state T-REJECTED KIND!
    [: state LEX-ONE ;] catch {: code:n :}
