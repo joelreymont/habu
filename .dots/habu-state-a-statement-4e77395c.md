@@ -6,4 +6,4 @@ issue-type: task
 created-at: "2026-12-07T17:22:53.205078+01:00"
 ---
 
-Problem: a query that names a statement's rdf:predicate and rdf:object reads the object from several sources without the predicate the other triple fixes, so branches that cannot match stay: Zen corpus record 3055 costs 106,937 where stating p on that read costs 11,893, and 93, 98, 99 and 141 run faster with it; 2,134 of 3,059 corpus queries name both. Acceptance: the word that writes that read found, the read states the predicate, sources that cannot hold it go, answers unchanged. Depends: none.
+Problem: a query that fixes a statement's rdf:predicate in one graph (GRAPH urn:zen:latest, `sparql_fact_latest_rows`) and reads its rdf:object in another (the default graph, `sparql_fact_rows`) reads every object column (up to 9), since ROW-SLOT? (src/lib/sparql/emit-narrow.f:114) pins only reads of the same `from`: 1,040 of 3,059 Zen corpus queries, records 547 and 587 among them. Acceptance: the cost measured on live; if it costs, the object read keeps only the columns the fixed predicate fills, answers unchanged. Depends: none.
