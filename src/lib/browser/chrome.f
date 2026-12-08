@@ -86,7 +86,6 @@ CAST: CHROME> ( chrome -- ^state )
 $10000 constant CHUNK                   \ the bytes one read asks for
 1000 constant CLOSE-MS                  \ the Browser.close write's limit
 5000 constant EXIT-MS                   \ Chrome's own exit after Browser.close
-5000 constant GROUP-MS                  \ the group's end after SIGKILL
 32 constant EPIPE
 
 : FAULT ( str str n -- )
@@ -499,14 +498,6 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    repeat
    s ;
 
-: WAIT-KILLED ( pid -- )
-   GROUP-MS >MS PROCESS:WAIT-BOUNDED
-   MATCH PROCESS:ending
-      exited OF drop ENDOF
-      signaled OF drop ENDOF
-      timeout OF E-PROC-TIMEOUT throw ENDOF
-   ;MATCH ;
-
 \ Reaps Chrome, after EXIT-MS for one that took Browser.close and at once for
 \ one that did not; one still running then is killed with its group.
 : REAP ( ^state n bool -- ^state )
@@ -516,19 +507,19 @@ $10000 constant CHUNK                   \ the bytes one read asks for
    MATCH PROCESS:ending
       exited OF drop ENDOF
       signaled OF drop ENDOF
-      timeout OF s STATE-PID @ KILL-GROUP  p WAIT-KILLED ENDOF
+      timeout OF
+         s STATE-PID @ KILL-GROUP  p TIME:FOREVER PROCESS:WAIT-BOUNDED drop
+      ENDOF
    ;MATCH
    s ;
 
-\ SIGKILLs the group's helpers until none is live, not until they are reaped,
-\ which their new parent may take seconds to do; E-PROC-TIMEOUT past GROUP-MS.
+\ SIGKILLs the group's helpers until none is live, however late the host gives
+\ each a CPU to end on. Their new parent may take seconds more to reap them.
 : EMPTY-GROUP ( ^state -- ^state )
    {: s:^ :}
    s STATE-PID @ {: g:n :}
-   GROUP-MS >MS TIME:DEADLINE {: deadline:n :}
    begin g PROC-TREE:GROUP-LIVE? while
       g KILL-GROUP
-      deadline TIME:LEFT MS>N 0= if E-PROC-TIMEOUT throw then
       1 >MS TASK:SLEEP
    repeat
    0 s STATE-PID !
@@ -661,8 +652,8 @@ public
 : FD ( chrome -- fd ) CHROME> STATE-FROM @ ;
 
 
-\ Ends Chrome and its process group, bounded by CLOSE-MS, EXIT-MS and GROUP-MS,
-\ and removes its directory; every step runs and the first failure is thrown.
+\ Ends Chrome, killing it after CLOSE-MS and EXIT-MS, and its process group, and
+\ removes its directory; every step runs and the first failure is thrown.
 : CLOSE ( chrome -- ) CHROME> END ;
 
 ;package
