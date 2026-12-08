@@ -125,6 +125,13 @@
 \ 52 of m set, a subnormal normalised to e < 1. Once per exponent step from
 \ x's down to y's, x's significand subtracts y's when it holds it, then
 \ doubles; what stays is the exact remainder, on y's exponent.
+\ HYPOT3 scales the magnitudes a >= b >= c by 2^-k, k a's exponent field less
+\ the bias and at least -1022, exactly for a; a square that underflows is below
+\ 2^-2000 of the sum. fma squares them as h + l and FAST-TWO-SUM, given its
+\ larger operand first, adds the h parts; the root of their sum takes one
+\ Newton step with the l parts and 2^k scales it back, which rounds again only
+\ into the subnormals, so the error stays under 1 ulp and the result overflows
+\ only when the true one does.
 \ Where DEG-REDUCE's s is 0 in radians, SINCOS-DEG-BOUND's values are exactly
 \ 1, 0 or -1, every zero +0.0, and each bound DEG>RAD's bound of |s| plus the
 \ input error in radians, which is the input error alone at s = 0. Otherwise
@@ -2253,6 +2260,17 @@ $3E57137449123EF6 constant ASIN-TINY-BITS   \ below: asin x rounds to x
    x fabs  y fabs PIO2-HI FMIN  ASIN-STEPS
    x f0< if fnegate then ;
 
+\ Three magnitudes' bits, largest first.
+: SORT3 ( n n n -- n n n ) {: x:n y:n z:n :}
+   x y max {: hi:n :}  x y min {: lo:n :}
+   hi z max  hi z min lo max  hi z min lo min ;
+
+\ The square of the magnitude with bits m times 2^-k, as h + l, l the rounding
+\ error of h.
+: SCALED-SQUARE ( n n -- r r ) {: m:n k:n :}
+   m IEEE754:BITS>F64 k negate LDEXP-STEPS {: v:r :}
+   v v f* {: h:r :}  h  v v h fnegate fma ;
+
 public
 
 \ The arc sine in [-PI/2, PI/2], correctly rounded; ASIN(+-0) = +-0. A NaN, an
@@ -2275,6 +2293,25 @@ public
    x f0= n 0= or if x exit then
    n LDEXP-MAX min LDEXP-MIN max {: k:n :}
    x k LDEXP-STEPS ;
+
+\ sqrt(x^2 + y^2 + z^2) within 1 ulp, the same in every order; zeros answer +0,
+\ an infinity +inf even beside a NaN, and otherwise a NaN answers NaN.
+: HYPOT3 ( r r r -- r )
+   {: x:r y:r z:r :}
+   x ABS-BITS y ABS-BITS z ABS-BITS SORT3 {: a:n b:n c:n :}
+   a $7FF0000000000000 >= if
+      a IEEE754:BITS>F64 b IEEE754:BITS>F64 HYPOT c IEEE754:BITS>F64 HYPOT exit
+   then
+   a 0= if 0.0 exit then
+   a 52 rshift 1023 - -1022 max {: k:n :}
+   a k SCALED-SQUARE {: ah:r al:r :}
+   b k SCALED-SQUARE {: bh:r bl:r :}
+   c k SCALED-SQUARE {: ch:r cl:r :}
+   ah bh FAST-TWO-SUM {: s1:r t1:r :}
+   s1 ch FAST-TWO-SUM {: sh:r t2:r :}
+   t1 t2 f+ al f+ bl f+ cl f+ {: sl:r :}
+   sh fsqrt {: r:r :}
+   r  r fnegate r sh fma sl f+  r 2.0 f* f/  f+  k LDEXP-STEPS ;
 
 private
 
