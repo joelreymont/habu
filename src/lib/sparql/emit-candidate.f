@@ -423,13 +423,12 @@ STRUCTURE part-test DERIVE addr
       -- nullable<VEC:vector<n>> )
    {: plan list k:n :} plan WORK-AL list k +INDEX-IN ;
 
-\ The list with record k pushed, counted as a candidate, when it holds the
-\ parts but part skip.
+\ The list with record k pushed when it holds the parts but part skip.
 : +FIT ( ^plan nullable<VEC:vector<n>> ^VEC:vector<part-test> n n
       -- nullable<VEC:vector<n>> )
    {: plan list parts:^ k:n skip:n :}
    plan parts k skip HOLDS-PARTS? 0= if list exit then
-   plan 1 +CANDIDATES plan list k +WORK-INDEX ;
+   plan list k +WORK-INDEX ;
 
 \ The records that fit the parts, in record order.
 : ALL-FITTING ( ^plan ^VEC:vector<part-test> -- nullable<VEC:vector<n>> )
@@ -569,7 +568,7 @@ STRUCTURE part-test DERIVE addr
    ;MATCH
    heads fits at CHAIN-FIT ;
 
-\ The records of the fit at, in the work arena, counted as candidates.
+\ The records of the fit at, in the work arena.
 : FIT-RECORDS ( ^plan n -- nullable<VEC:vector<n>> )
    {: plan at:n :}
    plan PLAN-FITS @ {: fits:^ :}
@@ -577,7 +576,6 @@ STRUCTURE part-test DERIVE addr
    fits at VEC:AT FIT-FIRST @ {: first:n :}
    at 1+ fits VEC:COUNT = if records VEC:COUNT
    else fits at 1+ VEC:AT FIT-FIRST @ then {: past:n :}
-   plan past first - +CANDIDATES
    INDEXES past first ?do plan swap records i VEC:AT @ +WORK-INDEX loop ;
 
 \ IRI-FITTING's records, which depend only on the parts' kept places and
@@ -593,7 +591,7 @@ STRUCTURE part-test DERIVE addr
    plan p s o g recs KEEP-FIT recs ;
 
 \ Each record is tested once, its index kept in the work arena until the
-\ choices are made; the triple's read and sources are counted at its node.
+\ choices are made; a rejection meanwhile is at the triple.
 : TRIPLE-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ triple:n :}
    plan PLAN-NODE @ {: was:n :}  triple plan PLAN-NODE !

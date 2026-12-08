@@ -18,7 +18,9 @@
 \ and PostgreSQL type (a pg_type OID), is pushed to the second, $1's
 \ first, each text a block of that vector's allocator, not freed with the
 \ vector. A string of a `rows` call is of type unknown, 705, which the
-\ call's argument decides as it does a literal's. False from either: the
+\ call's argument decides as it does a literal's. COMPILE rejects a query
+\ whose arena, its parse included, would map more than 1 MiB while it
+\ compiles, at the part being compiled. False from either: the
 \ query is rejected, the byte vector holds the text `L:C: expected X,
 \ found Y; FIX`, the query's line L and a caret under column C, and no
 \ quotation is run or record pushed. A description or keys text not in its

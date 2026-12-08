@@ -412,6 +412,7 @@ require src/os/env-base.f
 \ package POOL.
 \ Base32 (package BASE32): -10190..-10199, minted in src/lib/base32.f.
 \ WebP decoding (package WEBP): -10200..-10209, minted in src/lib/webp.f.
+\ Arenas (package ARENA): -10210..-10219, minted in src/lib/arena.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

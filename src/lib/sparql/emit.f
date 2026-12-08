@@ -25,6 +25,7 @@
 \ a nested group's and an OPTIONAL group's records unless the group is one
 \ triple or one UNION, in blocks of the syntax's arena later regions reuse.
 
+require src/lib/arena.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
@@ -32,6 +33,7 @@ require src/lib/sparql/store.f
 require src/lib/json/write.f
 require src/lib/map.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/lex.f
 require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/sparql/statement.f
@@ -438,7 +440,6 @@ private
    plan TREE {: state :}
    state SYNTAX-ROOT @ {: query:n :}
    state query NODE-K {: kind:n :}
-   query plan PLAN-NODE !
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    \ A fixed read, counted first: a rejection points at what to cut.
    kind N-SELECT = if plan +READ then
@@ -526,11 +527,11 @@ private
 
 \ Appends the statement with only the CTEs it reads, counted first so the
 \ arena holds no copy; pushes to params each parameter it reads, $1 first.
-: EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
+: EMIT-PLAN ( ^plan ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
    ^VEC:vector<PG:parameter> -- )
-   {: state store:^ members:^ sql:^ params :}
+   {: plan:^ store:^ members:^ sql:^ params :}
+   plan TREE {: state :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
-   al [type] plan ALLOC:NEW {: plan:^ :}
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
    al nodes [type] u16 VEC:NEW plan PLAN-NUMBERS !
    al nodes [type] u16 VEC:NEW plan PLAN-KEPT-PLACES !
@@ -539,7 +540,7 @@ private
    al 16 [type] u32 VEC:NEW plan PLAN-HEADS-OF-FITS !
    al 0 [type] fit VEC:NEW plan PLAN-FITS !
    al 0 [type] u32 VEC:NEW plan PLAN-FIT-RECORDS !
-   state plan PLAN-SYNTAX ! store plan PLAN-STORE ! al plan PLAN-AL !
+   store plan PLAN-STORE ! al plan PLAN-AL !
    members plan PLAN-MEMBERS !
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
@@ -601,6 +602,25 @@ private
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
    loop ;
 
+\ Answers the first quotation's n, or the second's where an arena's limit
+\ stops the first.
+: UNDER-LIMIT ( [ -- n ] [ -- n ] -- n )
+   {: body token :}
+   body catch {: rc:n :}
+   rc 0= if exit then
+   drop rc ARENA:E-LIMIT <> if rc throw then
+   token execute ;
+
+\ Answers -1, or past the arena's limit the token of the node whose compile
+\ ran.
+: EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
+   ^VEC:vector<PG:parameter> -- n )
+   {: state store:^ members:^ sql:^ params :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR [type] plan ALLOC:NEW {: plan:^ :}
+   state plan PLAN-SYNTAX !  state SYNTAX-ROOT @ plan PLAN-NODE !
+   [: plan store members sql params EMIT-PLAN -1 ;]
+   [: state plan PLAN-NODE @ NODE-TOKEN@ ;] UNDER-LIMIT ;
+
 : INSTALL-EMIT ( -- )
    ['] GROUP is GROUP-SQL ['] SELECT-ITEM is SUBQUERY-ITEM ;
 
@@ -608,8 +628,8 @@ INSTALL-EMIT
 
 \ Emits a fork of the query on the store and the members the keys text
 \ lists, read with the scratch cut back to its mark before the emit.
-: COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8>
-      ^VEC:vector<PG:parameter> n -- )
+: EMIT-FORK ( ^syntax ^store str ^VEC:vector<u8>
+      ^VEC:vector<PG:parameter> n -- n )
    {: state:^ store:^ keys:str sql:^ params scratch:n :}
    state SYNTAX-WORK @ {: work:^ :}
    state SYNTAX-FORK {: fork:^ :}
@@ -617,8 +637,32 @@ INSTALL-EMIT
    work scratch ARENA:CUT
    fork store members sql params EMIT ;
 
-\ Compiles in frames of the query's arena and of its scratch, both cut on
-\ return, so the parse's bytes and position stay as they were.
+\ EMIT-FORK; past the limit before there is a plan, the query's token.
+: COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8>
+      ^VEC:vector<PG:parameter> n -- n )
+   {: state:^ store:^ keys:str sql:^ params scratch:n :}
+   [: state store keys sql params scratch EMIT-FORK ;]
+   [: state state SYNTAX-ROOT @ NODE-TOKEN@ ;] UNDER-LIMIT ;
+
+\ Rejects the query, its compile past MOST-MAPPED, at decoded offset n's token.
+: TOO-LARGE ( ^syntax n -- )
+   s" a query that compiles in at most 1 MiB"
+   s" split the query, or state predicates so that fewer sources match"
+   REJECT-TOKEN ;
+
+\ Cuts params back to its first `had`, freeing the texts of the others.
+: CUT-PARAMETERS ( ^VEC:vector<PG:parameter> n -- )
+   {: params:^ had:n :}
+   params VEC:COUNT had ?do
+      params i VEC:AT @ PG-PARAMETER:UNMAKE {: value:option<str> :} drop
+      value MATCH option
+         none OF ENDOF
+         some OF STR:DATA params VEC:ALLOCATOR swap ALLOC:FREE ENDOF
+      ;MATCH
+   loop  params had VEC:RESIZE ;
+
+\ Compiles in frames of the query's arena and its scratch, both cut on return;
+\ a compile past MOST-MAPPED leaves sql and params as they were.
 : COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
       -- )
    {: state:^ store:^ keys:str sql:^ params :}
@@ -626,7 +670,13 @@ INSTALL-EMIT
    state SYNTAX-WORK @ {: work:^ :}
    arena ARENA:MARK {: at:n :}
    work ARENA:MARK {: scratch:n :}
+   sql VEC:COUNT {: sql-had:n :}  params VEC:COUNT {: params-had:n :}
+   arena MOST-MAPPED ARENA:LIMIT!
    [: state store keys sql params scratch COMPILE-FORK ;]
-   [: work scratch ARENA:CUT  arena at ARENA:CUT ;] finally ;
+   [: arena 0 ARENA:LIMIT!  work scratch ARENA:CUT  arena at ARENA:CUT ;]
+   finally {: token:n :}
+   token 0< if exit then
+   sql sql-had VEC:RESIZE  params params-had CUT-PARAMETERS
+   state token TOO-LARGE ;
 
 ;package

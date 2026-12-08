@@ -1,5 +1,7 @@
-\ Every compile of a query of at most 16,384 characters maps at most 1 MiB,
-\ the arenas made in its arena included, on test/sparql/wide-store.json,
+\ A compile that would map more than 1 MiB, its parse and the arenas made in
+\ its arena included, is rejected at the node being compiled and leaves sql
+\ and the parameters as they were; its parse then compiles on a smaller store.
+\ The queries below compile on test/sparql/wide-store.json,
 \ on descriptions of 100 and of 400 sources of one table whose objects are
 \ a column, on ones of 2 and of 400 each with `rows` and a shape of its own
 \ for its subject and object, on one of 504 sources sharing one `rows` F
@@ -18,16 +20,8 @@
 \ OFFER-STORE's graph.
 \ Each family below is the heaviest query shape found; each shape after
 \ them fills the cap with one construct and is checked at its largest size.
-\ Bisection finds the largest size k a family accepts within the cap and
-\ the largest size p it parses, each falling once with size; the peak is
-\ checked at k, at k+1, at p and at the largest size whose text fits.
-\ A compile's peak is not monotone in size, so those sizes can miss a
-\ family's maximum. Too slow for the suite, HABU_SPARQL_SIZES=I/N numbers
-\ the families and shapes from 0 as they run and compiles each whose
-\ number modulo N is I at every size up to the largest whose text fits,
-\ printing the greatest peak, the first size with it and whether that
-\ size was accepted; it runs as one process per I:
-\   HABU_SPARQL_SIZES=I/N hb --load src/lib/sparql/emit-test.f </dev/null
+\ Each family accepts at least the size stated with it; the peak of its
+\ parse is checked at the largest size it parses and the largest that fits.
 \ On that store with `pair` on its object columns, a constant predicate
 \ and object compile to one pair match.
 \ On a store whose keyed sources have `scope`, a triple whose variable its
@@ -141,6 +135,7 @@ require src/lib/sparql/parse.f
 require src/lib/sparql/emit.f
 require src/lib/sparql/store.f
 require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-expression.f
 require src/lib/sparql/region.f
 require src/lib/sparql/statement.f
@@ -700,8 +695,14 @@ private
 : HEAVY-WALKS ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    q k HEAVY-WALK-LIST  s"  }" q VEC:APPEND ;
 
-\ k triples ?s <urn:p:<i+1>> ?o<i>: over 400 sources of seven `cols`, one
-\ pattern of an unstated predicate has more choices than a pattern may.
+\ k triples ?s ?p ?o<i>, patterns every source matches.
+: HEAVY-UNSTATED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{" q VEC:APPEND
+   k 0 ?do
+      s" ?s ?p ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" ." q VEC:APPEND
+   loop  s" }" q VEC:APPEND ;
+
+\ k triples ?s <urn:p:<i+1>> ?o<i>.
 : HEAVY-STATED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT * WHERE{" q VEC:APPEND
    k 0 ?do
@@ -883,6 +884,23 @@ private
       s"  } UNION { ?x <urn:p:0> ?w" q VEC:APPEND  n q VEC:APPEND
       s"  }" q VEC:APPEND
    loop  s"  }" q VEC:APPEND ;
+
+\ k groups `FILTER(?A!=5){}UNION{`, each in the last branch of the one
+\ around it, around a VALUES of 200 variables.
+: HEAVY-AROUND-VALUES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{" q VEC:APPEND
+   q s" FILTER(?A!=5){}UNION{" k HEAVY-REPEAT  s" VALUES(" q VEC:APPEND
+   200 0 ?do s" ?v" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
+   s" ){(" q VEC:APPEND  q s" 1 " 200 HEAVY-REPEAT  s" )}" q VEC:APPEND
+   q s" }" k HEAVY-REPEAT  s" }" q VEC:APPEND ;
+
+\ A VALUES of 480 variables beside a UNION of k empty branches.
+: HEAVY-EMPTY-BRANCHES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s" SELECT * WHERE{VALUES(" q VEC:APPEND
+   480 0 ?do s" ?v" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
+   s" ){(" q VEC:APPEND  q s" 1 " 480 HEAVY-REPEAT  s" )}" q VEC:APPEND
+   k 0 ?do i 0<> if s" UNION" q VEC:APPEND then s" {}" q VEC:APPEND loop
+   s" }" q VEC:APPEND ;
 
 \ A VALUES of 1,000 IRIs, then k UNIONs of two branches that each bind its
 \ variable.
@@ -1231,8 +1249,8 @@ private
 : HEAVY-PARSES? ( n ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- bool )
    HEAVY-TEXT [: HEAVY-PARSE ;] ARENA:WITH ;
 
-\ The largest n from lo below hi the quotation holds for, given it holds
-\ for lo, not for hi, and falls once.
+\ An n from lo below hi the quotation holds for and n+1 not, given it holds
+\ for lo and not for hi: the largest such n where it falls once.
 : HEAVY-LARGEST ( n n [ n -- bool ] -- n ) {: pred :}
    begin 2dup swap - 1 > while
       2dup + 2 / dup pred execute if rot drop swap else nip then
@@ -1292,86 +1310,14 @@ private
    top k 1+ > if top check execute then
    p k 1+ > p top < and if p check execute then ;
 
-\ Slice HEAVY-SLICE of HEAVY-SLICES, 0 when HABU_SPARQL_SIZES is unset.
-variable HEAVY-SLICE
-variable HEAVY-SLICES
-variable HEAVY-NEXT
-
-: HEAVY-SLICE-USAGE ( -- )
-   s" HABU_SPARQL_SIZES is I/N, 0 <= I < N" EXIT-STATUS:USAGE die ;
-
-: HEAVY-SLICE-N ( str -- n )
-   STR:>NUMBER? MATCH option
-     none OF HEAVY-SLICE-USAGE ENDOF
-     some OF ENDOF
-   ;MATCH ;
-
-\ text is `I/N`, its `/` at at.
-: HEAVY-SLICE-SPLIT ( str n -- )
-   {: text:str at:n :}
-   text 0 at STR:SLICE HEAVY-SLICE-N HEAVY-SLICE !
-   text at 1+ text STR:LEN at - 1- STR:SLICE HEAVY-SLICE-N
-   HEAVY-SLICES !
-   HEAVY-SLICE @ 0< HEAVY-SLICE @ HEAVY-SLICES @ >= or
-   if HEAVY-SLICE-USAGE then ;
-
-: HEAVY-SLICE-READ ( -- )
-   s" HABU_SPARQL_SIZES" GETENV drop {: text:str :}
-   text STR:LEN 0= if exit then
-   text [char] / STR:INDEX-OF MATCH option
-     none OF HEAVY-SLICE-USAGE ENDOF
-     some OF text swap IDX>N HEAVY-SLICE-SPLIT ENDOF
-   ;MATCH ;
-
-HEAVY-SLICE-READ
-
-\ The greatest of peak, at, ok and size k's, the earlier on a tie.
-: HEAVY-MORE ( n n bool n bool n -- n n bool )
-   {: peak:n at:n ok:bool k:n k-ok:bool k-peak:n :}
-   k-peak peak > if k-peak k k-ok else peak at ok then ;
-
-: HEAVY-EVERY-LABEL ( str n n n bool ^VEC:vector<u8> -- str )
-   {: name:str sizes:n peak:n at:n ok:bool q:^ :}
-   q 0 VEC:RESIZE  name q VEC:APPEND
-   s"  sizes=" q VEC:APPEND  sizes FMT:INT$ q VEC:APPEND
-   s"  max=" q VEC:APPEND  peak FMT:INT$ q VEC:APPEND
-   s"  at k=" q VEC:APPEND  at FMT:INT$ q VEC:APPEND
-   ok if s"  accepted" else s"  rejected" then q VEC:APPEND
-   q VEC:BYTES ;
-
-: HEAVY-EVERY
-   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: name:str store:^ q:^ sql:^ make :}
-   q make HEAVY-TOP {: top:n :}
-   -1 0 false
-   top 1+ 0 ?do
-      i  i q make HEAVY-TEXT store sql HEAVY-COMPILE  HEAVY-MORE
-   loop {: peak:n at:n ok:bool :}
-   name top 1+ peak at ok q HEAVY-EVERY-LABEL
-   dup type cr  T-LABEL
-   peak HEAVY-MAP <= TTRUE ;
-
-: HEAVY-SLICED
-   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: name:str store:^ q:^ sql:^ make :}
-   HEAVY-NEXT @ HEAVY-SLICES @ mod HEAVY-SLICE @ =
-   1 HEAVY-NEXT +!
-   if name store q sql make HEAVY-EVERY then ;
-
 : HEAVY-FAMILY
-   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: name:str store:^ q:^ sql:^ make :}
-   HEAVY-SLICES @ 0<> if name store q sql make HEAVY-SLICED exit then
+   ( n str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: least:n name:str store:^ q:^ sql:^ make :}
    q make HEAVY-TOP {: top:n :}
    0 top [: store q sql make HEAVY-ACCEPTS? ;] HEAVY-UPTO {: k:n :}
+   name T-LABEL  k least min least T=
    k  k top [: q make HEAVY-PARSES? ;] HEAVY-UPTO  top
    [: name store q sql make HEAVY-CHECK ;] HEAVY-SIZES ;
-
-: HEAVY-SHAPE
-   ( str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
-   {: name:str store:^ q:^ sql:^ make :}
-   HEAVY-SLICES @ 0<> if name store q sql make HEAVY-SLICED exit then
-   q make HEAVY-TOP  name store q sql make HEAVY-CHECK ;
 
 \ A count over sources of one FROM item scans it once, their counts one
 \ sum per row.
@@ -1647,26 +1593,27 @@ HEAVY-SLICE-READ
    {: tag:str many:^ q:^ sql:^ buf:^ :}
    1 tag s" optional" buf HEAVY-TAGGED many q sql [: HEAVY-OPTIONALS ;]
    HEAVY-ACCEPTED
-   tag s" optional union" buf HEAVY-TAGGED many q sql
+   82 tag s" optional union" buf HEAVY-TAGGED many q sql
    [: HEAVY-OPTIONAL-UNION ;] HEAVY-FAMILY
-   tag s" values-iri" buf HEAVY-TAGGED many q sql [: HEAVY-VALUES-IRI ;]
-   HEAVY-SHAPE
-   tag s" in-iri" buf HEAVY-TAGGED many q sql [: HEAVY-IN-IRI ;] HEAVY-SHAPE
-   tag s" union-in" buf HEAVY-TAGGED many q sql [: HEAVY-UNION-IN ;]
-   HEAVY-SHAPE
-   tag s" exists-in" buf HEAVY-TAGGED many q sql [: HEAVY-EXISTS-IN ;]
-   HEAVY-SHAPE
-   tag s" exists-plain" buf HEAVY-TAGGED many q sql [: HEAVY-EXISTS-PLAIN ;]
+   1342 tag s" values-iri" buf HEAVY-TAGGED many q sql [: HEAVY-VALUES-IRI ;]
+   HEAVY-ACCEPTED
+   1342 tag s" in-iri" buf HEAVY-TAGGED many q sql [: HEAVY-IN-IRI ;]
+   HEAVY-ACCEPTED
+   923 tag s" union-in" buf HEAVY-TAGGED many q sql [: HEAVY-UNION-IN ;]
+   HEAVY-ACCEPTED
+   733 tag s" exists-in" buf HEAVY-TAGGED many q sql [: HEAVY-EXISTS-IN ;]
+   HEAVY-ACCEPTED
+   253 tag s" exists-plain" buf HEAVY-TAGGED many q sql
+   [: HEAVY-EXISTS-PLAIN ;] HEAVY-FAMILY
+   254 tag s" patterns" buf HEAVY-TAGGED many q sql [: HEAVY-PATTERNS ;]
    HEAVY-FAMILY
-   tag s" patterns" buf HEAVY-TAGGED many q sql [: HEAVY-PATTERNS ;]
-   HEAVY-FAMILY
-   tag s" exists-filter" buf HEAVY-TAGGED many q sql
+   253 tag s" exists-filter" buf HEAVY-TAGGED many q sql
    [: HEAVY-EXISTS-FILTER ;] HEAVY-FAMILY
-   tag s" exists-siblings" buf HEAVY-TAGGED many q sql
+   251 tag s" exists-siblings" buf HEAVY-TAGGED many q sql
    [: HEAVY-EXISTS-SIBLINGS ;] HEAVY-FAMILY
-   tag s" exists-nested" buf HEAVY-TAGGED many q sql
+   169 tag s" exists-nested" buf HEAVY-TAGGED many q sql
    [: s"  FILTER EXISTS{" HEAVY-GROUPS-NESTED ;] HEAVY-FAMILY
-   tag s" groups-nested" buf HEAVY-TAGGED many q sql
+   101 tag s" groups-nested" buf HEAVY-TAGGED many q sql
    [: s"  {" HEAVY-GROUPS-NESTED ;] HEAVY-FAMILY ;
 
 \ A query of k + 27 characters: a literal of k U+1F600, four bytes each.
@@ -1794,14 +1741,14 @@ HEAVY-SLICE-READ
    store q sql TEST-WIDE-SUMS
    store q sql TEST-BRANCH-COUNTS
    store q sql TEST-WIDE
-   s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
-   s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
-   s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
+   14 s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
+   18 s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
+   19 s" union" store q sql [: HEAVY-UNION ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 100 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: sources:^ :}
-   s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
-   s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
-   s" sources optional" sources q sql [: HEAVY-OPTIONALS ;] HEAVY-FAMILY
+   4 s" seeded" sources q sql [: HEAVY-SEEDED ;] HEAVY-FAMILY
+   4 s" sources join" sources q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
+   4 s" sources optional" sources q sql [: HEAVY-OPTIONALS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW {: buf:^ :}
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: many:^ :}
@@ -1810,22 +1757,20 @@ HEAVY-SLICE-READ
    many sql TEST-FUSED
    many sql TEST-FUSED-NEED
    s" 400 sources" many q sql buf HEAVY-MANY
-   s" 400 sources blank" many q sql [: HEAVY-BLANK ;] HEAVY-FAMILY
-   s" 400 sources constant subject" many q sql [: HEAVY-CONST-SUBJECT ;]
+   16359 s" 400 sources blank" many q sql [: HEAVY-BLANK ;] HEAVY-FAMILY
+   1 s" 400 sources constant subject" many q sql [: HEAVY-CONST-SUBJECT ;]
    HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 400 HEAVY-OWN-ROWS
    s" {}" arena SCOPED-READ {: own:^ :}
    arena q sql TEST-ROW-FOLD
    own q sql TEST-REST-RELABEL
-   s" 400 own rows" own q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
-   s" 400 own rows nodes" own q sql [: HEAVY-NODES ;] HEAVY-FAMILY
-   s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
-   s" 400 own rows walks" own q sql [: HEAVY-WALKS ;] HEAVY-FAMILY
+   1 s" 400 own rows" own q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
+   1452 s" 400 own rows nodes" own q sql [: HEAVY-NODES ;] HEAVY-FAMILY
+   1451 s" 400 own rows node test" own q sql [: HEAVY-NODE-TEST ;] HEAVY-FAMILY
+   56 s" 400 own rows walks" own q sql [: HEAVY-WALKS ;] HEAVY-FAMILY
    \ A FILTER's `&&` chain writes one condition, never one per conjunct.
-   50 s" 400 own rows walks and" own q sql [: HEAVY-WALKS-AND ;]
-   HEAVY-ACCEPTED
-   s" 400 own rows walks and" own q sql [: HEAVY-WALKS-AND ;] HEAVY-FAMILY
-   s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
+   56 s" 400 own rows walks and" own q sql [: HEAVY-WALKS-AND ;] HEAVY-FAMILY
+   105 s" 400 own rows mins" own q sql [: HEAVY-P-MINS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 504 HEAVY-SHARED-ROWS
    s" {}" arena SCOPED-READ {: shared:^ :}
    \ The sources share one scan of F, a CASE per source counting its rows.
@@ -1841,122 +1786,132 @@ HEAVY-SLICE-READ
    HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: cols:^ :}
-   s" 400 cols" cols q sql [: HEAVY-STATED ;] HEAVY-FAMILY
+   170 s" 400 cols" cols q sql [: HEAVY-STATED ;] HEAVY-FAMILY
+   \ The pattern matches 2,800 sources.
+   1 s" 400 cols unstated" cols q sql [: HEAVY-UNSTATED ;] HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-GUARDED-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: guarded:^ :}
-   s" 400 guarded cols" guarded q sql [: HEAVY-STATED ;] HEAVY-FAMILY
-   \ A negated path matches every source: 292 sources of seven `cols` are
-   \ the most whose choices one pattern may have.
+   170 s" 400 guarded cols" guarded q sql [: HEAVY-STATED ;] HEAVY-FAMILY
+   \ A negated path matches every source.
    al 0 [type] u8 VEC:NEW 292 [: HEAVY-COLS ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: fewer:^ :}
-   s" 292 cols negated" fewer q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
+   71 s" 292 cols negated" fewer q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
    \ A walk's first steps and its further ones scan the sources' table once each.
    1 s" 292 cols negated scans" fewer q sql [: HEAVY-NEGATED ;] HEAVY-ACCEPTED
    sql VEC:BYTES s" t.facts AS " STR:COUNT-SUB 2 T=
    al 0 [type] u8 VEC:NEW 292 [: HEAVY-KEYED-COLS ;]
    s\" \"keys\": {\"ks\": \"text[]\"}, " HEAVY-SOURCES-AFTER
    s\" {\"ks\": {\"urn:a\": \"{a}\"}}" arena SCOPED-READ {: keyed:^ :}
-   s" 292 keyed cols negated" keyed q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
+   71 s" 292 keyed cols negated" keyed q sql [: HEAVY-NEGATED ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS
    s" {}" arena SCOPED-READ {: two:^ :}
-   s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
-   s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
+   127 s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
+   23 s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
    HEAVY-FAMILY
-   s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
-   s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
-   63 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-ACCEPTED
-   s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
-   s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
+   17 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
+   1617 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
+   46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
+   20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
+   151 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
+   19 s" count" store q sql [: HEAVY-COUNT ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW 256 false GRAPH-ROWS-STORE
    s" {}" arena SCOPED-READ {: roles:^ :}
    roles q sql TEST-NO-ROWS
-   s" 256 role graphs" roles q sql [: HEAVY-GRAPH-VALUES ;] HEAVY-FAMILY
-   s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
-   s" negS" store q sql [: HEAVY-NEG-S ;] HEAVY-FAMILY
-   s" Sboth" store q sql [: HEAVY-S-BOTH ;] HEAVY-FAMILY
-   s" seqS" store q sql [: HEAVY-SEQ-S ;] HEAVY-FAMILY
-   s" alt" store q sql [: HEAVY-ALT ;] HEAVY-FAMILY
-   s" mixed" store q sql [: names ends HEAVY-MIXED ;] HEAVY-FAMILY
-   s" exists" store q sql [: s" FILTER EXISTS" HEAVY-NEST ;] HEAVY-FAMILY
-   s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
-   s" exists-early" store q sql [: HEAVY-EARLY-NEST ;] HEAVY-FAMILY
-   s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
-   s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
+   251 s" 256 role graphs" roles q sql [: HEAVY-GRAPH-VALUES ;] HEAVY-FAMILY
+   84 s" const" store q sql [: HEAVY-CONST ;] HEAVY-FAMILY
+   254 s" negS" store q sql [: HEAVY-NEG-S ;] HEAVY-FAMILY
+   254 s" Sboth" store q sql [: HEAVY-S-BOTH ;] HEAVY-FAMILY
+   56 s" seqS" store q sql [: HEAVY-SEQ-S ;] HEAVY-FAMILY
+   127 s" alt" store q sql [: HEAVY-ALT ;] HEAVY-FAMILY
+   23 s" mixed" store q sql [: names ends HEAVY-MIXED ;] HEAVY-FAMILY
+   169 s" exists" store q sql [: s" FILTER EXISTS" HEAVY-NEST ;] HEAVY-FAMILY
+   169 s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
+   72 s" exists-early" store q sql [: HEAVY-EARLY-NEST ;] HEAVY-FAMILY
+   169 s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
+   83 s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
    4 s" exists-optional grows linearly" store q sql
    [: HEAVY-OPTIONAL-NEST ;] HEAVY-LINEAR
-   s" exists-optional-filter" store q sql [: HEAVY-OPTIONAL-EXISTS ;]
+   72 s" exists-optional-filter" store q sql [: HEAVY-OPTIONAL-EXISTS ;]
    HEAVY-FAMILY
-   s" exists-optional-filters" store q sql [: HEAVY-OPTIONAL-FILTERS ;]
+   70 s" exists-optional-filters" store q sql [: HEAVY-OPTIONAL-FILTERS ;]
    HEAVY-FAMILY
-   s" optional-joins" store q sql [: HEAVY-OPTIONAL-JOINS ;] HEAVY-FAMILY
-   s" exists-sole" store q sql [: HEAVY-SOLE-EXISTS ;] HEAVY-FAMILY
-   s" minus-filters" store q sql [: HEAVY-MINUS-FILTERS ;] HEAVY-FAMILY
-   s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
-   s" values-minus" store q sql [: HEAVY-VALUES-MINUS ;] HEAVY-FAMILY
-   s" opt" store q sql [: s" OPTIONAL" HEAVY-NEST ;] HEAVY-FAMILY
-   s" values-optionals" store q sql [: HEAVY-VALUES-OPTIONALS ;] HEAVY-FAMILY
-   s" own-optionals" store q sql [: HEAVY-OWN-OPTIONALS ;] HEAVY-FAMILY
-   s" shared-optionals" store q sql [: HEAVY-SHARED-OPTIONALS ;] HEAVY-FAMILY
-   s" counts" store q sql [: HEAVY-COUNTS ;] HEAVY-FAMILY
-   s" samples" store q sql [: HEAVY-SAMPLES ;] HEAVY-FAMILY
-   s" one-counts" store q sql [: names ends HEAVY-ONE-COUNTS ;] HEAVY-FAMILY
-   s" keys" store q sql [: HEAVY-KEYS ;] HEAVY-FAMILY
-   s" count-keys" store q sql [: HEAVY-COUNT-KEYS ;] HEAVY-FAMILY
-   s" str-keys" store q sql [: HEAVY-STR-KEYS ;] HEAVY-FAMILY
-   s" concat" store q sql [: HEAVY-CONCAT ;] HEAVY-FAMILY
-   s" opt-nested" store q sql [: HEAVY-OPT-NESTED ;] HEAVY-FAMILY
+   251 s" optional-joins" store q sql [: HEAVY-OPTIONAL-JOINS ;] HEAVY-FAMILY
+   69 s" exists-sole" store q sql [: HEAVY-SOLE-EXISTS ;] HEAVY-FAMILY
+   117 s" minus-filters" store q sql [: HEAVY-MINUS-FILTERS ;] HEAVY-FAMILY
+   101 s" minus" store q sql [: s" MINUS" HEAVY-NEST ;] HEAVY-FAMILY
+   51 s" values-minus" store q sql [: HEAVY-VALUES-MINUS ;] HEAVY-FAMILY
+   126 s" opt" store q sql [: s" OPTIONAL" HEAVY-NEST ;] HEAVY-FAMILY
+   128 s" values-optionals" store q sql [: HEAVY-VALUES-OPTIONALS ;]
+   HEAVY-FAMILY
+   126 s" own-optionals" store q sql [: HEAVY-OWN-OPTIONALS ;] HEAVY-FAMILY
+   168 s" shared-optionals" store q sql [: HEAVY-SHARED-OPTIONALS ;]
+   HEAVY-FAMILY
+   480 s" counts" store q sql [: HEAVY-COUNTS ;] HEAVY-FAMILY
+   480 s" samples" store q sql [: HEAVY-SAMPLES ;] HEAVY-FAMILY
+   505 s" one-counts" store q sql [: names ends HEAVY-ONE-COUNTS ;]
+   HEAVY-FAMILY
+   481 s" keys" store q sql [: HEAVY-KEYS ;] HEAVY-FAMILY
+   1627 s" count-keys" store q sql [: HEAVY-COUNT-KEYS ;] HEAVY-FAMILY
+   2037 s" str-keys" store q sql [: HEAVY-STR-KEYS ;] HEAVY-FAMILY
+   5428 s" concat" store q sql [: HEAVY-CONCAT ;] HEAVY-FAMILY
+   120 s" opt-nested" store q sql [: HEAVY-OPT-NESTED ;] HEAVY-FAMILY
    \ 81 groups of a BIND each are rejected: more than 512 patterns, sources
    \ they match and variables.
-   s" opt-nested-bind" store q sql [: HEAVY-OPT-NESTED-BIND ;] HEAVY-FAMILY
-   s" opt-nested-sum" store q sql [: HEAVY-OPT-NESTED-SUM ;] HEAVY-SHAPE
+   80 s" opt-nested-bind" store q sql [: HEAVY-OPT-NESTED-BIND ;] HEAVY-FAMILY
+   4164 s" opt-nested-sum" store q sql [: HEAVY-OPT-NESTED-SUM ;]
+   HEAVY-ACCEPTED
    EQUAL-STORE s" {}" arena SCOPED-READ {: equal:^ :}
-   s" opt-nested-constant" equal q sql [: HEAVY-OPT-CONSTANTS ;] HEAVY-FAMILY
+   101 s" opt-nested-constant" equal q sql [: HEAVY-OPT-CONSTANTS ;]
+   HEAVY-FAMILY
    10 s" opt-nested-constant grows linearly" equal q sql
    [: HEAVY-OPT-CONSTANTS ;] HEAVY-LINEAR
-   s" opt-nested-spread" store q sql
+   48 s" opt-nested-spread" store q sql
    [: s" <zen:of>" s" <zen:has>" HEAVY-OPT-SPREADS ;] HEAVY-FAMILY
    10 s" opt-nested-spread grows linearly" equal q sql
    [: s" <urn:p>" s" <urn:p>" HEAVY-OPT-SPREADS ;] HEAVY-LINEAR
-   s" opt-sibling" store q sql [: HEAVY-OPT-SIBLING ;] HEAVY-FAMILY
-   s" values-int" store q sql [: HEAVY-VALUES-INT ;] HEAVY-SHAPE
-   s" in-int" store q sql [: HEAVY-IN-INT ;] HEAVY-SHAPE
-   s" equals" store q sql [: HEAVY-EQUALS ;] HEAVY-SHAPE
-   s" var-sum" store q sql [: HEAVY-VAR-SUM ;] HEAVY-SHAPE
-   s" one-sum" store q sql [: HEAVY-ONE-SUM ;] HEAVY-SHAPE
-   s" prefix-names" store q sql [: HEAVY-PREFIX-NAMES ;] HEAVY-SHAPE
-   s" base-relative" store q sql [: HEAVY-BASE-RELATIVE ;] HEAVY-SHAPE
-   s" order-by" store q sql [: HEAVY-ORDER-BY ;] HEAVY-SHAPE
-   s" concat-distinct" store q sql [: HEAVY-CONCAT-DISTINCT ;]
-   HEAVY-SHAPE
-   s" optional-tests" store q sql [: HEAVY-OPTIONAL-TESTS ;] HEAVY-SHAPE
-   s" both-tests" store q sql [: HEAVY-BOTH-TESTS ;] HEAVY-SHAPE
+   120 s" opt-sibling" store q sql [: HEAVY-OPT-SIBLING ;] HEAVY-FAMILY
+   3490 s" values-int" store q sql [: HEAVY-VALUES-INT ;] HEAVY-ACCEPTED
+   2908 s" in-int" store q sql [: HEAVY-IN-INT ;] HEAVY-ACCEPTED
+   2306 s" equals" store q sql [: HEAVY-EQUALS ;] HEAVY-ACCEPTED
+   5448 s" var-sum" store q sql [: HEAVY-VAR-SUM ;] HEAVY-ACCEPTED
+   8172 s" one-sum" store q sql [: HEAVY-ONE-SUM ;] HEAVY-ACCEPTED
+   3023 s" prefix-names" store q sql [: HEAVY-PREFIX-NAMES ;] HEAVY-ACCEPTED
+   3023 s" base-relative" store q sql [: HEAVY-BASE-RELATIVE ;] HEAVY-ACCEPTED
+   5449 s" order-by" store q sql [: HEAVY-ORDER-BY ;] HEAVY-ACCEPTED
+   5421 s" concat-distinct" store q sql [: HEAVY-CONCAT-DISTINCT ;]
+   HEAVY-ACCEPTED
+   1734 s" optional-tests" store q sql [: HEAVY-OPTIONAL-TESTS ;]
+   HEAVY-ACCEPTED
+   877 s" both-tests" store q sql [: HEAVY-BOTH-TESTS ;] HEAVY-ACCEPTED
    \ Of 80 tests of 40 variables in one clause, each is written once.
    80 s" both-tests repeated" store q sql [: HEAVY-BOTH-TESTS ;]
    HEAVY-ACCEPTED
    sql VEC:BYTES s" NOT sparql.equal(" STR:COUNT-SUB 40 T=
-   s" both-filters 20" store q sql [: 20 HEAVY-BOTH-FILTERS ;] HEAVY-SHAPE
-   s" both-filters 40" store q sql [: 40 HEAVY-BOTH-FILTERS ;] HEAVY-SHAPE
-   s" both-binds 20" store q sql [: 20 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
-   s" both-binds 40" store q sql [: 40 HEAVY-BOTH-BINDS ;] HEAVY-SHAPE
+   147 s" both-filters 20" store q sql [: 20 HEAVY-BOTH-FILTERS ;]
+   HEAVY-ACCEPTED
+   68 s" both-filters 40" store q sql [: 40 HEAVY-BOTH-FILTERS ;]
+   HEAVY-ACCEPTED
+   143 s" both-binds 20" store q sql [: 20 HEAVY-BOTH-BINDS ;] HEAVY-ACCEPTED
+   67 s" both-binds 40" store q sql [: 40 HEAVY-BOTH-BINDS ;] HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-CONSTANT ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: constants:^ :}
-   s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
-   HEAVY-SHAPE
-   s" 400 constants bind-or" constants q sql [: HEAVY-BIND-OR ;]
-   HEAVY-SHAPE
-   s" 400 constants subject filters" constants q sql
+   692 s" 400 constants union-or" constants q sql [: HEAVY-UNION-OR ;]
+   HEAVY-ACCEPTED
+   692 s" 400 constants bind-or" constants q sql [: HEAVY-BIND-OR ;]
+   HEAVY-ACCEPTED
+   715 s" 400 constants subject filters" constants q sql
    [: HEAVY-SUBJECT-FILTERS ;] HEAVY-FAMILY
    al 0 [type] u8 VEC:NEW al 0 [type] u8 VEC:NEW
    2000 1 [: HEAVY-URN-C ;] HEAVY-KEY-SET arena SCOPED-READ {: keyed:^ :}
-   s" 2000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-SHAPE
+   1341 s" 2000 keys keyed-in" keyed q sql [: HEAVY-KEYED-IN ;] HEAVY-ACCEPTED
    q [: HEAVY-SHORT-IN ;] HEAVY-TOP {: most:n :}
    al 0 [type] u8 VEC:NEW al 0 [type] u8 VEC:NEW
    most 1 [: HEAVY-U-NAME ;] HEAVY-KEY-SET arena SCOPED-READ {: short:^ :}
-   s" short keys keyed-in" short q sql [: HEAVY-SHORT-IN ;] HEAVY-SHAPE
+   4101 s" short keys keyed-in" short q sql [: HEAVY-SHORT-IN ;] HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW al 0 [type] u8 VEC:NEW
    most 3 [: HEAVY-U-NAME ;] HEAVY-KEY-SET arena SCOPED-READ {: three:^ :}
-   s" short keys in three sets" three q sql [: HEAVY-SHORT-IN ;]
-   HEAVY-SHAPE
+   4101 s" short keys in three sets" three q sql [: HEAVY-SHORT-IN ;]
+   HEAVY-ACCEPTED
    al 0 [type] u8 VEC:NEW 40 HEAVY-GRAPH-SOURCES
    s" {}" arena SCOPED-READ {: graphs:^ :}
    \ A walk's seed under GRAPH ?g is kept once, never once per graph.
@@ -2069,8 +2024,117 @@ HEAVY-SLICE-READ
       s" ))" q VEC:APPEND
    loop  q VEC:BYTES ;
 
+: COMPILE-ON ( ^syntax ^scoped ^VEC:vector<u8> -- )
+   {: state:^ sc:^ sql:^ :}
+   state sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN ;
+
+\ Asserts the compile's rejection for its memory, found a text that starts
+\ with found; which of several like constructs crosses is left open.
+: MEMORY-REJECTED ( [ -- ] str ^VEC:vector<u8> -- )
+   {: body found:str q:^ :}
+   body E-QUERY TTHROWSQ
+   q 0 VEC:RESIZE
+   s" : expected a query that compiles in at most 1 MiB, found `" q VEC:APPEND
+   found q VEC:APPEND
+   E-QUERY REASON:TEXT$ q VEC:BYTES STR:CONTAINS? TTRUE  REASON:RELEASE ;
+
+\ The query's compile on sc is rejected for its memory, sql as it was, its
+\ arena within HEAVY-MAP; its parse then compiles on small.
+: PAST-MAPPED ( str ^scoped ^scoped str ^VEC:vector<u8> ^ARENA:arena -- )
+   {: query:str sc:^ small:^ found:str sql:^ arena:^ :}
+   sql VEC:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
+   sql 0 VEC:RESIZE  s" sql" sql VEC:APPEND
+   query arena PARSE-IN {: state:^ :}
+   [: state sc sql COMPILE-ON ;] found buf MEMORY-REJECTED
+   sql VEC:BYTES s" sql" T$=
+   arena ARENA:PEAK HEAVY-MAP <= TTRUE
+   state small sql COMPILE-ON
+   sql VEC:BYTES s" sqlSELECT " STR:STARTS-WITH? TTRUE ;
+
+\ Allocates in the arena until HEAVY-MAP stops it.
+: FILL-MAPPED ( ^ARENA:arena -- )
+   {: arena:^ :}
+   arena HEAVY-MAP ARENA:LIMIT!
+   [: begin arena 64 ARENA:ALLOC 2drop again ;] ARENA:E-LIMIT TTHROWSQ ;
+
+\ The query's rejection maps nothing more in an arena full after its parse.
+: FULL-REJECTED ( str ^scoped ^VEC:vector<u8> ^ARENA:arena -- )
+   {: query:str sc:^ sql:^ arena:^ :}
+   sql VEC:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
+   query arena PARSE-IN {: state:^ :}
+   arena FILL-MAPPED  arena ARENA:PEAK {: peak:n :}
+   [: state sc sql COMPILE-ON ;] s" SELECT`" buf MEMORY-REJECTED
+   arena ARENA:PEAK peak T= ;
+
+\ A VALUES of <urn:a>, then an IRI of 15000 four-byte characters, whose JSON
+\ is first written once <urn:a>'s parameter is pushed.
+: LATE-QUERY ( ^VEC:vector<u8> -- str )
+   {: q:^ :}
+   q 0 VEC:RESIZE
+   s" SELECT * WHERE { VALUES ?x { <urn:a> <urn:" q VEC:APPEND
+   15000 0 ?do s\" \xF0\x9F\x98\x80" q VEC:APPEND loop
+   s" > } }" q VEC:APPEND  q VEC:BYTES ;
+
+\ A compile that crosses the limit once it has pushed a parameter leaves sql
+\ and the parameters as they were.
+: LATE-LIMIT ( str ^scoped ^VEC:vector<u8> ^ARENA:arena -- )
+   {: query:str sc:^ sql:^ arena:^ :}
+   sql VEC:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
+   query sc sql HEAVY-COMPILE swap TTRUE {: peak:n :}
+   sql 0 VEC:RESIZE  s" sql" sql VEC:APPEND
+   query arena PARSE-IN {: state:^ :}
+   \ A block alone is whole granules, so the compile lacks its last one.
+   arena MOST-MAPPED peak - 1+ ARENA:ALLOC 2drop
+   sql PARAMETERS {: params:^ :}  s" x" TEXT-OID params PARAMETER+
+   [: state sc SCOPED-STORE @ sc SCOPED-KEYS @ sql params COMPILE-IN ;]
+   s" " buf MEMORY-REJECTED
+   sql VEC:BYTES s" sql" T$=  params VEC:COUNT 1 T= ;
+
+\ The query's rejection, off 64-byte blocks and pad bytes beside its parse, is
+\ at one of its tokens, not its end.
+: STEP-REJECTED ( str ^scoped n n ^VEC:vector<u8> ^ARENA:arena -- )
+   {: query:str sc:^ off:n pad:n sql:^ arena:^ :}
+   query arena PARSE-IN {: state:^ :}
+   off 0 ?do arena 64 ARENA:ALLOC 2drop loop  arena pad ARENA:ALLOC 2drop
+   [: state sc sql COMPILE-ON ;] catch {: rc:n :}
+   rc 0= if exit then  rc E-QUERY <> if rc throw then
+   E-QUERY REASON:TEXT$ s" found the end of the query" STR:CONTAINS? TFALSE
+   REASON:RELEASE ;
+
+\ Crosses the limit at each 64-byte block of the query's first granule.
+: STEP-LIMIT ( str ^scoped ^VEC:vector<u8> -- )
+   {: query:str sc:^ sql:^ :}
+   query sc sql HEAVY-COMPILE swap TTRUE {: peak:n :}
+   256 0 ?do
+      query sc i MOST-MAPPED peak - 1+ sql [: STEP-REJECTED ;] ARENA:WITH
+   loop ;
+
+\ A compile past 1 MiB is rejected at the part of the query being compiled.
+: TEST-MAPPED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: sql:^ :}
+   al 0 [type] u8 VEC:NEW 2 HEAVY-OWN-ROWS
+   s" {}" arena SCOPED-READ {: two:^ :}
+   al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
+   s" {}" arena SCOPED-READ {: many:^ :}
+   s" past 1 MiB at a pattern" T-LABEL
+   160 q [: HEAVY-UNSTATED ;] HEAVY-TEXT many two s" ?s" sql
+   [: PAST-MAPPED ;] ARENA:WITH
+   s" past 1 MiB at a nested UNION's branch" T-LABEL
+   120 q [: HEAVY-AROUND-VALUES ;] HEAVY-TEXT two sql [: REJECTION-IN ;] ARENA:WITH
+   sql VEC:BYTES
+   s\" : expected a query that compiles in at most 1 MiB, found `{`; split the query, or state predicates so that fewer sources match\n"
+   STR:CONTAINS? TTRUE
+   s" past 1 MiB at each 64-byte block of a path alternative's compile" T-LABEL
+   s" SELECT * WHERE { ?s (<urn:p:0>|<urn:p:1>) ?o } LIMIT 5" two sql STEP-LIMIT
+   s" past 1 MiB in an arena full after its parse" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?o }" two sql
+   [: FULL-REJECTED ;] ARENA:WITH
+   s" past 1 MiB after the compile wrote parameters" T-LABEL
+   q LATE-QUERY two sql [: LATE-LIMIT ;] ARENA:WITH ;
+
 \ Each bound's rejection points at the construct that crosses it: the 7th
-\ of 15 on the wide store, the 6th on 400 sources.
+\ of 15 on the wide store.
 : TEST-MOST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -2096,25 +2160,8 @@ HEAVY-SLICE-READ
    out VEC:BYTES
    s\" 3:2: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n3 |  ?f z:base ?k .\n     ^"
    T$=
-   s" past MOST-CHOICES at the pattern whose sources cross it" T-LABEL
    al 0 [type] u8 VEC:NEW 400 [: HEAVY-COLUMN ;] HEAVY-SOURCES
    s" {}" arena SCOPED-READ {: many:^ :}
-   6 many
-   s\" 7:2: expected at most 2048 sources matched, counted once per pattern, found `?s5`; state predicates so that fewer sources match\n7 |  ?s5 ?p ?v5 .\n     ^"
-   q out SCANS-REJECTED
-   s" past MOST-CHOICES at the pattern, not an earlier one of its subject IRI"
-   T-LABEL
-   s\" SELECT * WHERE {\n <urn:a> <urn:p:1> ?x .\n <urn:a> ?p ?v0 .\n <urn:a> ?p ?v1 .\n <urn:a> ?p ?v2 .\n <urn:a> ?p ?v3 .\n <urn:a> ?p ?v4 .\n <urn:a> ?p ?v5 .\n}"
-   many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 8:2: expected at most 2048 sources matched, counted once per pattern, found `<urn:a>`; state predicates so that fewer sources match\n8 |  <urn:a> ?p ?v5 .\n     ^"
-   T$=
-   s" past MOST-CHOICES at the object, not its list's first" T-LABEL
-   s\" SELECT * WHERE {\n ?s ?p ?v0 ,\n ?v1 ,\n ?v2 ,\n ?v3 ,\n ?v4 ,\n ?v5 ,\n ?v6 .\n}"
-   many out [: REJECTION-IN ;] ARENA:WITH
-   out VEC:BYTES
-   s\" 7:2: expected at most 2048 sources matched, counted once per pattern, found `?v5`; state predicates so that fewer sources match\n7 |  ?v5 ,\n     ^"
-   T$=
    s" past MOST at a path's pattern, not a step's blank node" T-LABEL
    200 q PATH-LINES many out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
@@ -4674,10 +4721,11 @@ HEAVY-SLICE-READ
    al DIGEST-ONE-STORE s" {}" arena SCOPED-READ {: one:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" typed digest in" typed q sql [: HEAVY-IN-ONES ;] HEAVY-SHAPE
-   s" typed digest equals" typed q sql [: HEAVY-EQUAL-ONES ;] HEAVY-SHAPE
-   s" digest equals" one q sql [: HEAVY-EQUAL-EMPTY ;] HEAVY-SHAPE
-   s" digest in" one q sql [: HEAVY-IN-EMPTY ;] HEAVY-SHAPE ;
+   8166 s" typed digest in" typed q sql [: HEAVY-IN-ONES ;] HEAVY-ACCEPTED
+   2723 s" typed digest equals" typed q sql [: HEAVY-EQUAL-ONES ;]
+   HEAVY-ACCEPTED
+   2334 s" digest equals" one q sql [: HEAVY-EQUAL-EMPTY ;] HEAVY-ACCEPTED
+   5444 s" digest in" one q sql [: HEAVY-IN-EMPTY ;] HEAVY-ACCEPTED ;
 
 \ The store text with one more source, of graph urn:zen:offer, whose objects
 \ are seven columns, each of a shape of its own.
@@ -4714,9 +4762,9 @@ HEAVY-SLICE-READ
    file VEC:BYTES al OFFER-STORE kf VEC:BYTES arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" graph count" store q sql [: HEAVY-GRAPH-COUNT ;] HEAVY-FAMILY
-   s" union nest" store q sql [: HEAVY-UNION-NEST ;] HEAVY-FAMILY
-   s" framed union" store q sql [: HEAVY-FRAMED-UNION ;] HEAVY-FAMILY ;
+   251 s" graph count" store q sql [: HEAVY-GRAPH-COUNT ;] HEAVY-FAMILY
+   47 s" union nest" store q sql [: HEAVY-UNION-NEST ;] HEAVY-FAMILY
+   504 s" framed union" store q sql [: HEAVY-FRAMED-UNION ;] HEAVY-FAMILY ;
 
 : TEST-BOUND-DIGEST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -5695,7 +5743,7 @@ HEAVY-SLICE-READ
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" text nest" store q sql [: HEAVY-TEXT-NEST ;] HEAVY-FAMILY ;
+   253 s" text nest" store q sql [: HEAVY-TEXT-NEST ;] HEAVY-FAMILY ;
 
 \ fn of k+1 calls of SUBSTR of a text column, no two beside each other alike.
 : HEAVY-SUBSTRS ( ^VEC:vector<u8> n str -- ) {: q:^ k:n fn:str :}
@@ -5712,8 +5760,9 @@ HEAVY-SLICE-READ
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" concat substrs" store q sql [: s" CONCAT" HEAVY-SUBSTRS ;] HEAVY-FAMILY
-   s" coalesce substrs" store q sql [: s" COALESCE" HEAVY-SUBSTRS ;]
+   1255 s" concat substrs" store q sql [: s" CONCAT" HEAVY-SUBSTRS ;]
+   HEAVY-FAMILY
+   1255 s" coalesce substrs" store q sql [: s" COALESCE" HEAVY-SUBSTRS ;]
    HEAVY-FAMILY ;
 
 \ arg reads ?x, a text column.
@@ -5732,13 +5781,13 @@ HEAVY-SLICE-READ
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" concat coalesces" store q sql [: s" COALESCE(?x)" HEAVY-CONCAT-OF ;]
+   1255 s" concat coalesces" store q sql [: s" COALESCE(?x)" HEAVY-CONCAT-OF ;]
    HEAVY-FAMILY
-   s" concat strs of str" store q sql [: s" STR(STR(?x))" HEAVY-CONCAT-OF ;]
+   1255 s" concat strs of str" store q sql
+   [: s" STR(STR(?x))" HEAVY-CONCAT-OF ;] HEAVY-FAMILY
+   8167 s" coalesce constants" store q sql [: s" 1" HEAVY-COALESCE-OF ;]
    HEAVY-FAMILY
-   s" coalesce constants" store q sql [: s" 1" HEAVY-COALESCE-OF ;]
-   HEAVY-FAMILY
-   s" coalesce variables" store q sql [: s" ?x" HEAVY-COALESCE-OF ;]
+   5444 s" coalesce variables" store q sql [: s" ?x" HEAVY-COALESCE-OF ;]
    HEAVY-FAMILY ;
 
 \ STR of an EXISTS is written apart while the EXISTS's group builds in a
@@ -5768,7 +5817,7 @@ HEAVY-SLICE-READ
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" str nest" store q sql [: HEAVY-STR-NEST ;] HEAVY-FAMILY ;
+   255 s" str nest" store q sql [: HEAVY-STR-NEST ;] HEAVY-FAMILY ;
 
 \ ?y, a number, leaves no call native text, so each is the generic call.
 : HEAVY-GENERIC-NEST ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -5782,7 +5831,7 @@ HEAVY-SLICE-READ
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" generic text nest" store q sql [: HEAVY-GENERIC-NEST ;] HEAVY-FAMILY ;
+   254 s" generic text nest" store q sql [: HEAVY-GENERIC-NEST ;] HEAVY-FAMILY ;
 
 \ A FILTER of k calls, each inside the one before, of a text column, then
 \ tail; a call is open, its argument, then close.
@@ -6133,11 +6182,13 @@ HEAVY-SLICE-READ
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   s" replace binds" store q sql [: false HEAVY-REPLACE-BINDS ;] HEAVY-FAMILY
-   s" replace chain" store q sql [: true HEAVY-REPLACE-BINDS ;] HEAVY-FAMILY
-   s" replace select" store q sql [: HEAVY-REPLACE-SELECT ;] HEAVY-FAMILY
-   s" rand select" store q sql [: HEAVY-RAND-SELECT ;] HEAVY-FAMILY
-   s" rand binds" store q sql [: HEAVY-RAND-BINDS ;] HEAVY-FAMILY ;
+   252 s" replace binds" store q sql [: false HEAVY-REPLACE-BINDS ;]
+   HEAVY-FAMILY
+   168 s" replace chain" store q sql [: true HEAVY-REPLACE-BINDS ;]
+   HEAVY-FAMILY
+   460 s" replace select" store q sql [: HEAVY-REPLACE-SELECT ;] HEAVY-FAMILY
+   506 s" rand select" store q sql [: HEAVY-RAND-SELECT ;] HEAVY-FAMILY
+   253 s" rand binds" store q sql [: HEAVY-RAND-BINDS ;] HEAVY-FAMILY ;
 
 \ ?v a spread of six roots, ?line an IRI column, ?un an optional text
 \ column, on CHOICE-STORE.
@@ -6514,8 +6565,7 @@ HEAVY-SLICE-READ
 : COMPILE-INTO ( ^syntax ^scoped ^ALLOC:allocator -- )
    {: state:^ sc:^ al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   state sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN
-   sql EMIT-TEST-HIDDEN-CTES ;
+   state sc sql COMPILE-ON  sql EMIT-TEST-HIDDEN-CTES ;
 
 \ The allocator is outside the query's arena, so only the compiles can
 \ move that arena's position or peak.
@@ -6876,7 +6926,7 @@ HEAVY-SLICE-READ
    sql VEC:BYTES {: selected:str :}
    selected s" CROSS JOIN LATERAL (SELECT COALESCE(" STR:COUNT-SUB 0 T=
    selected s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
-   s" met again guarded" guarded q sql [: HEAVY-MET ;] HEAVY-FAMILY
+   168 s" met again guarded" guarded q sql [: HEAVY-MET ;] HEAVY-FAMILY
    8 s" siblings grow linearly" store q sql [: HEAVY-MET ;] HEAVY-LINEAR
    8 s" guarded siblings grow linearly" guarded q sql [: HEAVY-MET ;]
    HEAVY-LINEAR
@@ -7813,7 +7863,8 @@ HEAVY-SLICE-READ
    sql VEC:BYTES want VEC:BYTES T$= ;
 
 : TEST-EMIT ( -- )
-   [: TEST-HEAVY ;] ARENA:WITH [: TEST-MOST ;] ARENA:WITH
+   [: TEST-HEAVY ;] ARENA:WITH [: TEST-MAPPED ;] ARENA:WITH
+   [: TEST-MOST ;] ARENA:WITH
    [: TEST-PAIR ;] ARENA:WITH [: TEST-KEYED-FILTER ;] ARENA:WITH
    [: TEST-IN-NARROWS ;] ARENA:WITH [: TEST-EVERY-FIX ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH

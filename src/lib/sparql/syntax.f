@@ -60,9 +60,12 @@ private
    s" at most 512 patterns, sources they match and variables"
    s" split the query, or state predicates so that fewer sources match" ;
 
-\ The characters, Unicode scalar values, a query may have; each compile of
-\ a query within it maps at most 1 MiB.
+\ The characters, Unicode scalar values, a query may have.
 16384 constant MOST-CHARS
+
+\ The bytes a query's arena may map while the query compiles, its parse's
+\ included.
+1048576 constant MOST-MAPPED
 
 1 constant N-IRI
 2 constant N-LITERAL

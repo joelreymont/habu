@@ -703,7 +703,6 @@ STRUCTURE plan DERIVE addr
    \ At the variable count less a key, the newest one with that key, else -1.
    FIELD heads ^VEC:vector<n>
    FIELD reads n
-   FIELD choices n
    FIELD serial n
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph

@@ -33,12 +33,14 @@
 \ MARK, CUT, RESET and RELEASE empty every class. A child is an arena with a
 \ chain of its own, linked to its parent only to end with it and to count in its
 \ PEAK: PEAK is the most bytes the arena, its blocks alone and its children have
-\ mapped at once. CUT leaves children; it unmaps each block alone born at or
-\ above its mark and each chunk whose positions start at or above it, and zeroes
-\ the bytes above the mark in the chunk left newest. RESET is a CUT to the start
-\ that ends every child too. RELEASE ends every child and gives back every
-\ mapping. No lock: one task uses
-\ an arena at a time. A handle used after RELEASE is undefined.
+\ mapped at once. LIMIT! sets the most those may map at once: a mapping that
+\ would pass the limit of the arena or of one above it is not made, and the
+\ request throws E-LIMIT. CUT leaves children; it unmaps each block alone born
+\ at or above its mark and each chunk whose positions start at or above it, and
+\ zeroes the bytes above the mark in the chunk left newest. RESET is a CUT to
+\ the start that ends every child too. RELEASE ends every child and gives back
+\ every mapping. No lock: one task uses an arena at a time. A handle used after
+\ RELEASE is undefined.
 \ The arena's allocator frees without a size: its free unmaps a block alone and
 \ leaves any other. Its resize grows a block alone within its mapping while
 \ that has room, else maps the new size, copies and unmaps the old mapping; the
@@ -48,12 +50,22 @@
 \ RESET or RELEASE.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
 
+require src/lib/error.f
 require src/lib/span.f
 require src/lib/allocator.f
 require src/lib/memory.f
 require src/lib/adt/nullable.f
 
 package ARENA
+private
+
+-10210 constant E-FIRST
+-10219 constant E-LAST
+
+public
+
+-10210 s" an arena would map more bytes than its limit" ERROR:CODE E-LIMIT
+
 private
 
 \ A release action and the allocation it receives, newest first; `born` is the
@@ -105,6 +117,7 @@ STRUCTURE arena OPAQUE DERIVE addr
    FIELD floor n       \ the last MARK's answer or CUT's mark
    FIELD mapped n      \ bytes it, its blocks alone and its live children map
    FIELD peak n        \ the most `mapped` has been
+   FIELD limit n       \ the most `mapped` may be, 0 for no limit
    BUFFER spans HEADS  \ each class's first span, if it has one
    FIELD listed bool   \ a span was listed since the classes were last emptied
    FIELD allocator ALLOC:allocator
@@ -186,6 +199,29 @@ CAST: >HEAD ( ^u8 -- ^nullable<free-span> )
    ;MATCH ;
 
 
+\ Whether `n` more bytes pass the limit of the arena or of one above it.
+: PAST-LIMIT? ( ^arena n -- bool )
+   {: a:^ n:n :}
+   a ARENA-LIMIT @ {: most:n :}
+   most 0<>  a ARENA-MAPPED @ n + most >  and if true exit then
+   a ARENA-PARENT @ MATCH nullable
+      none OF false ENDOF
+      some OF n RECURSE ENDOF
+   ;MATCH ;
+
+
+: CHECK-LIMIT ( ^arena n -- ) PAST-LIMIT? if E-LIMIT throw then ;
+
+
+\ Maps `n` bytes, counted in `mapped`; a throw changes nothing.
+: MAP-IN ( ^arena n -- ^u8 )
+   {: a:^ n:n :}
+   a n CHECK-LIMIT
+   n MAP {: p:^ :}
+   a n ADD-MAPPED
+   p ;
+
+
 \ The class of `n` bytes, `n` above 0: its highest set bit.
 : CLASS ( n -- n ) leading-zeros 63 swap - ;
 
@@ -264,16 +300,14 @@ public
 
 : PEAK ( ^arena -- n ) ARENA-PEAK @ ;
 
+
+\ 0 lifts the limit; one below what is mapped stops only further mappings.
+: LIMIT! ( ^arena n -- ) swap ARENA-LIMIT ! ;
+
 private
 
 
-\ A new chunk of `size` bytes, counted in `mapped`; a failed map throws,
-\ changing nothing.
-: TAKE-CHUNK ( ^arena n -- ^chunk )
-   {: a:^ size:n :}
-   size MAP-CHUNK {: c:^chunk :}
-   a size ADD-MAPPED
-   c ;
+: TAKE-CHUNK ( ^arena n -- ^chunk ) MAP-IN >CHUNK ;
 
 
 \ A new newest chunk twice the newest, up to LARGEST: as the newest is a
@@ -297,8 +331,7 @@ private
 : ALONE ( ^arena n -- ^u8 )
    {: a:^ bytes:n :}
    bytes WHOLE-GRANULES {: size:n :}
-   size MAP {: p:^ :}
-   a size ADD-MAPPED
+   a size MAP-IN {: p:^ :}
    a ARENA-TOP @ {: at:n :}
    a at ADDRESS >LONE {: r:^lone :}
    at LONE-BYTES + a ARENA-TOP !
@@ -593,8 +626,7 @@ private
    r LONE-BLOCK @ {: block:^ :}
    bytes r LONE-SIZE @ <= if block exit then
    bytes WHOLE-GRANULES {: size:n :}
-   size MAP {: p:^ :}
-   a size ADD-MAPPED
+   a size MAP-IN {: p:^ :}
    block p old BYTE-COPY
    a r UNMAP-LONE
    p r LONE-BLOCK !
@@ -673,6 +705,7 @@ public
 
 : NEW-IN ( ^arena -- ^arena )
    {: parent:^ :}
+   parent GRANULE CHECK-LIMIT
    START {: a:^ :}
    parent ARENA-KIDS @ {: older :}
    parent NULLABLE:SOME a ARENA-PARENT !

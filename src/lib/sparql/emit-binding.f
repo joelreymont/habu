@@ -62,19 +62,6 @@ private
 
 : +READ ( ^plan -- ) 1 COUNT-READS ;
 
-\ Choices a compile builds, one per record a pattern fits;
-\ so many fit in the 1 MiB a compile maps.
-2048 constant MOST-CHOICES
-
-\ Rejects the query when n choices more than those so far pass
-\ MOST-CHOICES, else counts them.
-: +CANDIDATES ( ^plan n -- )
-   {: plan fit:n :}
-   plan PLAN-CHOICES @ fit + MOST-CHOICES > if
-      plan s" at most 2048 sources matched, counted once per pattern"
-         s" state predicates so that fewer sources match" TOO-MANY
-   then fit plan PLAN-CHOICES +! ;
-
 \ Heads with room for each key the syntax holds so far, all -1.
 : NEW-HEADS ( ^ALLOC:allocator ^syntax -- ^VEC:vector<n> )
    {: al:^ state :}

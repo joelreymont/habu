@@ -38,7 +38,8 @@
 \ after a MARK above it, hands a span's bytes out not zeroed, leaves them
 \ written past a CUT to a mark taken before them or runs an action they hold at
 \ a CUT to a MARK taken after it; or whose child takes bytes of its parent or
-\ maps more than its first chunk while its blocks fit in it; or whose parent
+\ maps more than its first chunk while its blocks fit in it; or that maps past
+\ its limit or its parent's, or is unusable after; or whose parent
 \ maps more for children it opens and releases one at a time than one first
 \ chunk; or that maps a chunk or a block alone off a multiple of LARGEST; or
 \ that, in random op lists checked against MODEL, changes a live block's bytes,
@@ -481,6 +482,44 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:PEAK {: before:n :}
    begin a 1000 ARENA:ALLOC 2drop a ARENA:PEAK before <> until
    a ARENA:PEAK before - ;
+
+
+\ 14a. An arena maps up to its limit; a chunk, a block alone or a block alone's
+\ growth past it throws, the arena usable after, and 0 lifts the limit.
+: LIMITS ( -- )
+   s" limit" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   a FIRST SECOND-CHUNK + ARENA:LIMIT!
+   a NEXT-STEP SECOND-CHUNK T=
+   [: a NEXT-STEP drop ;] ARENA:E-LIMIT TTHROWSQ
+   [: a BIG ARENA:ALLOC 2drop ;] ARENA:E-LIMIT TTHROWSQ
+   a ARENA:PEAK FIRST SECOND-CHUNK + T=
+   a 8 ARENA:ALLOC >str ZEROED? TTRUE
+   a 0 ARENA:LIMIT!
+   al BIG ALLOC:BYTES drop {: block:^ :}
+   block BIG >str FILL-FF
+   a ARENA:PEAK {: most:n :}
+   a most ARENA:LIMIT!
+   [: al block BIG BIGGER ALLOC:RESIZE 2drop ;] ARENA:E-LIMIT TTHROWSQ
+   block BIG >str ALL-FF? TTRUE
+   a ARENA:PEAK most T=
+   a ARENA:RELEASE ;
+
+
+\ 14b. A child's bytes, its first chunk's too, count against its parent's limit.
+: KID-LIMIT ( -- )
+   s" kid limit" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a FIRST 2 * ARENA:LIMIT!
+   a ARENA:NEW-IN {: kid:^ :}
+   [: a ARENA:NEW-IN drop ;] ARENA:E-LIMIT TTHROWSQ
+   [: kid BIG ARENA:ALLOC 2drop ;] ARENA:E-LIMIT TTHROWSQ
+   a ARENA:PEAK FIRST 2 * T=
+   kid 8 ARENA:ALLOC >str ZEROED? TTRUE
+   a 0 ARENA:LIMIT!
+   kid BIG ARENA:ALLOC >str ZEROED? TTRUE
+   a ARENA:RELEASE ;
 
 
 \ 15. Each next chunk is twice the newest, up to LARGEST.
@@ -1596,7 +1635,8 @@ public
    T-RESET
    MANY RESET-ZEROES WITH-RELEASES ACTION-THROWS ACTION-TEXT
    EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
-   PEAKS FILLS GROWTH ALONE GROWN-HOLDS CUT-CHUNKS RESIZE-CHUNK GIVEN-BACK
+   PEAKS FILLS LIMITS KID-LIMIT GROWTH ALONE GROWN-HOLDS CUT-CHUNKS
+   RESIZE-CHUNK GIVEN-BACK
    KID-INSIDE KID-TURNS CUT-UNMAPS SPAN-REUSE SPAN-ACTION SPANS-LISTED SPAN-OLDER
    FLOOR-KEEPS CUT-CLEARS SPAN-CARVES SPAN-CLASSES SPAN-FITS LONE-GROWS
    LONE-MOVES LONE-FREES LONE-CROSSES ALIGNED-MAPS MODEL T-REPORT ;

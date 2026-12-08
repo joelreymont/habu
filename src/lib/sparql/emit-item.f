@@ -1964,6 +1964,7 @@ STRUCTURE leaf DERIVE addr
    {: plan triple:n :}
    plan TREE {: state :}
    state N-GROUP ADD-NODE {: g:n :}
+   state g state triple NODE-TOKEN@ NODE-TOKEN!
    state triple 0 CONS state g rot NODE-A! g ;
 
 \ The directions of !(...)'s members: 1 for a forward one, 2 for an inverse
