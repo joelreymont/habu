@@ -453,7 +453,7 @@ STRUCTURE order-key DERIVE addr
 : +COLUMN-TERM ( ^plan ^rel str n n -- )
    {: plan v:^ prefix:str k:n f:n :}
    f 0< if v prefix k +NODE-COLUMN exit then
-   v plan f SHAPE@ SHAPE-OUT @ +SQL v s" (" +SQL
+   v plan f SHAPE@ SHAPE-OUT @ +OPEN-CALL
    v prefix k +NODE-COLUMN v s" )" +SQL ;
 
 \ List n's ORDER BY keys over r, `,`-joined, each read from CONCAT-ROWS's
@@ -492,7 +492,7 @@ STRUCTURE order-key DERIVE addr
    {: plan v:^ r:^ call:n :}
    plan TREE {: state :}
    state call NODE-FLAGS@ F-DISTINCT and 0<> {: unique:bool :}
-   unique if v s" DISTINCT sparql.normalize(" +SQL then
+   unique if v s" DISTINCT " +SQL v s" sparql.normalize" +OPEN-CALL then
    plan v r state state call NODE-A@ NODE-A@ +EXPRESSION
    unique if v s" )" +SQL then ;
 
@@ -550,7 +550,7 @@ STRUCTURE order-key DERIVE addr
    v s" CASE WHEN sparql.concat_bound(" +SQL
    plan v s" c" call f +COLUMN-TERM
    plan v sep +CONCAT-ARGS state v call +BOUND-END v s"  THEN " +SQL
-   k 0< if v s" sparql.term(" +SQL then
+   k 0< if v s" sparql.term" +OPEN-CALL then
    v s" coalesce(string_agg(" +SQL
    plan v call f +CONCAT-TEXT v s" ," +SQL
    plan v sep +SEPARATOR plan v r call +CONCAT-END v s" ,'')" +SQL
@@ -859,7 +859,7 @@ STRUCTURE order-key DERIVE addr
    plan s call OPERAND-FORM 0< {: term:bool :}
    v s"  row_number() OVER (PARTITION BY " +SQL
    parts EMPTY? 0= if v parts +REL v s" ," +SQL then
-   term if v s" sparql.normalize(" +SQL then
+   term if v s" sparql.normalize" +OPEN-CALL then
    v s" c" call +NODE-COLUMN term if v s" )" +SQL then
    conditions 0<> if
       v s"  ORDER BY " +SQL v plan s conditions ORDER-COLUMNS +REL

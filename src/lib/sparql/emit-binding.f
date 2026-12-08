@@ -281,9 +281,12 @@ private
 : SOURCE@ ( ^plan n -- ^source )
    {: plan k:n :} plan PLAN-STORE @ STORE-SOURCES @ k VEC:AT ;
 
-\ Appends `f(`, opening a call PostgreSQL may inline: a store's function
+\ Appends `(` after the name of a function PostgreSQL may inline: a store's
 \ or a LANGUAGE sql one of the runtime's.
-: +OPEN-CALL ( ^rel str -- ) {: v:^ f:str :} v f +SQL v s" (" +SQL ;
+: +OPEN-INLINED ( ^rel -- ) s" (" +SQL ;
+
+\ Appends `f(`, opening a call +OPEN-INLINED opens.
+: +OPEN-CALL ( ^rel str -- ) {: v:^ f:str :} v f +SQL v +OPEN-INLINED ;
 
 \ Appends `f(a)`.
 : +CALL ( ^rel str str -- )

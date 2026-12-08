@@ -294,10 +294,19 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : GROWS? ( ^syntax n -- bool )
    NODE-OP@ {: op:n :} op OP-REPLACE OP-ENCODE-FOR-URI BETWEEN? ;
 
+\ Whether the runtime function NAMED-BY+ calls for op is LANGUAGE sql, so
+\ PostgreSQL may inline it.
+: INLINED-OP? ( n -- bool )
+   {: op:n :}
+   op OP-REPLACE =  op OP-YEAR OP-DAY BETWEEN? or
+   op OP-NOW OP-STRUUID BETWEEN? or  op OP-ISIRI OP-ISLITERAL BETWEEN? or
+   op OP-REGEX = or ;
+
 : NAMED-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ q :} plan TREE {: state :}
    plan s" sparql." SQL+ plan state call TEXT$ LOWER+
-   plan s" (" SQL+
+   state call NODE-OP@ INLINED-OP?
+   if plan PLAN-OUT @ +OPEN-INLINED else plan s" (" SQL+ then
    state call GROWS? if plan LIMIT+ then
    plan state call NODE-A@ f 0 q EACH+
    plan s" )" SQL+ ;
@@ -357,7 +366,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : GENERIC-TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
    f FORM-TEXT @ 0< if
-      plan s" sparql.term(" SQL+ plan f ONCE-COLUMN+ plan s" )" SQL+ exit
+      plan PLAN-OUT @ s" sparql.term" +OPEN-CALL
+      plan f ONCE-COLUMN+ plan s" )" SQL+ exit
    then
    f HOLDS-BUILT? if plan e f [: RECURSE ;] HOLDER-BY+ exit then
    f LEAF? if plan e f TERM-OF+ exit then
@@ -704,8 +714,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
          i 1+ state list NODE-B@
       repeat 2drop plan s" )" SQL+ exit
    then
-   state e OP-LCASE OP?
-   if plan s" sparql.lcase(" SQL+ else plan s" sparql.ucase(" SQL+ then
+   plan PLAN-OUT @ state e OP-LCASE OP?
+   if s" sparql.lcase" else s" sparql.ucase" then +OPEN-CALL
    plan state e 0 ARGUMENT@ f 0 ARG-FORM recurse plan s" )" SQL+ ;
 
 \ Runs q on each leaf of native text e that is BUILT?, a settled IF where the
@@ -2027,7 +2037,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : GENERIC-TERM+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
    f FORM-TEST @ if
-      plan s" sparql.boolean(" SQL+ plan node f BOOLEAN+
+      plan PLAN-OUT @ s" sparql.boolean" +OPEN-CALL plan node f BOOLEAN+
       plan s" )" SQL+ exit
    then
    plan node f TERM-FORM+ ;
@@ -2044,7 +2054,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : INTEGER+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} f 0 ARG-FORM {: fa:^ :}
    plan fa FORM-SHAPE @ NUMBERS?
-   if plan s" trunc(" SQL+ else plan s" sparql.text_integer(" SQL+ then
+   if plan s" trunc(" SQL+
+   else plan PLAN-OUT @ s" sparql.text_integer" +OPEN-CALL then
    plan plan TREE e 0 ARGUMENT@ fa VALUE-OF+ plan s" )" SQL+ ;
 
 \ b, a constant's binding, becomes its value in root h, whose `in` keeps
@@ -2281,8 +2292,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan node:n f:^ :}
    f FORM-SHAPE @ {: x:n :}
    x 0< if plan node f GENERIC-TERM+ exit then
-   plan plan x SHAPE@ SHAPE-OUT @ SQL+
-   plan s" (" SQL+ plan node f VALUE-OF+ plan s" )" SQL+ ;
+   plan PLAN-OUT @ plan x SHAPE@ SHAPE-OUT @ +OPEN-CALL
+   plan node f VALUE-OF+ plan s" )" SQL+ ;
 
 \ The expression's term.
 : EXPRESSION+ ( ^plan n ^form -- )
