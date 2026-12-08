@@ -221,8 +221,7 @@ s" WHERE" ID-OF constant K-WHERE
 : BROKEN-IRI ( ^syntax -- )
    {: state :}
    state TOKEN$ s" <" STR:= 0= if exit then
-   state  state SYNTAX-CURSOR @ 1+  IRI-STOP {: at:n :}
-   state at AT-BYTE {: byte:n :}
+   state  state SYNTAX-CURSOR @ 1+  C-IRI CLASS-RUN {: at:n byte:n :}
    byte -1 =  byte 62 =  or if exit then
    state at CLOSED-ON-LINE? 0= if exit then
    state s" write it as %" byte 2 FMT:HEX-WIDTH$ JOIN$ {: fix:str :}
