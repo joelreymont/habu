@@ -459,9 +459,20 @@ $300000 constant BIG-U
 : RAW-CHUNK ( TCP4:connection ^JSON:writer -- ) JSON:CLOSE CHUNK-SEND ;
 
 
+$20 constant EPIPE
+: ECONNRESET ( -- n ) HB-TARGET-MACOS? if 54 else $68 then ;
+
+\ The client settles at the terminal event and may hang up before this chunk.
+: END-WRITE ( TCP4:connection -- )
+   S\" 0\r\n\r\n" TCP4:WRITE
+   MATCH TCP4:status
+      ok OF ENDOF
+      failed OF TCP4:ERRNO>N dup EPIPE = swap ECONNRESET = or 0= if FAIL then ENDOF
+   ;MATCH ;
+
+
 \ Ends a stream RAW-HEADED began with its last chunk, and closes it.
-: RAW-END ( TCP4:connection -- )
-   dup S\" 0\r\n\r\n" RAW-WRITE RAW-CLOSE ;
+: RAW-END ( TCP4:connection -- ) dup END-WRITE RAW-CLOSE ;
 
 
 50 constant PARTS-GAP-MS
