@@ -11895,7 +11895,7 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
 \ field text of the field being parsed; VREC-TYPE-A U is its type's token, empty
 \ where no type follows.
 variable VREC-AT
-PTR-VARIABLE VREC-TYPE-A
+TABLE-BASE VREC-TYPE-A
 variable VREC-TYPE-U
 
 : VREC-REJECT ( n -- n n ) VREC-AT @ swap ;
@@ -12336,7 +12336,7 @@ variable QCON-IN    variable QCON-OUT
 $1000 constant USIGS-INIT-CAP
 $10000 constant USIGS-GRAIN
 create USIGS-BOOT USIGS-INIT-CAP allot
-PERSISTED-PTR-VARIABLE USIGS-P   variable USIGS-CAP-U   variable UEND
+PERSISTED-TABLE-BASE USIGS-P     variable USIGS-CAP-U   variable UEND
 USIGS-BOOT USIGS-P !   USIGS-INIT-CAP USIGS-CAP-U !
 variable USIGS-USER-OFF
 variable CHK-CAND
@@ -12418,9 +12418,9 @@ variable CHX-HI
 variable DL-ON   variable DL-VISIT   variable DL-START   variable DL-END
 PTR-VARIABLE DL-NA   variable DL-NU    \ the armed name, until DL-TAKE copies it
 variable DL-NEW                        \ offset+1 of the record E-ADD-EFFECT built last
-PTR-VARIABLE DL-P   variable DL-CAP   variable DL-N      \ DECL-LOCS, in entries
-PTR-VARIABLE DLB-P  variable DLB-CAP  variable DLB-N     \ their names: cells, bytes
-PTR-VARIABLE PU-P   variable PU-CAP   variable PU-N      \ pending uses, in entries
+TABLE-BASE DL-P     variable DL-CAP   variable DL-N      \ DECL-LOCS, in entries
+TABLE-BASE DLB-P    variable DLB-CAP  variable DLB-N     \ their names: cells, bytes
+TABLE-BASE PU-P     variable PU-CAP   variable PU-N      \ pending uses, in entries
 6 constant DL-WIDTH                    \ record offset, visit, start, end, name offset, length
 7 constant PU-WIDTH                    \ use start, end, record offset, symbol, visit, start, end
 
@@ -12624,7 +12624,7 @@ $28 constant SYM-REC
    SYM-VIS-OFF + CELL-VIEW ;
 
 create SYMS-BOOT SYM-CAP-INIT SYM-REC * allot
-PERSISTED-PTR-VARIABLE SYMS-P     SYMS-BOOT SYMS-P !
+PERSISTED-TABLE-BASE SYMS-P       SYMS-BOOT SYMS-P !
 variable SYM-N
 variable SYM-ID
 
@@ -13145,7 +13145,7 @@ $50 constant EFF-NODE
 \ and, for a slot E-AK-BIND bound, the variable that takes the argument's
 \ identity and an atom spelling the name, 0 for a slot E-I-AK mints.
 SCRATCH{
-PTR-VARIABLE EI-AK-P   variable EI-AK-CAP
+TABLE-BASE EI-AK-P     variable EI-AK-CAP
 variable EI-AK-HW              \ E-I-AK-RESET clears only [0, EI-AK-HW), the span E-I-AK and E-AK-BIND wrote
 variable EI-REC                \ the record being instantiated: its offset + 1, 0 for the TOP row
 }SCRATCH
@@ -13160,7 +13160,7 @@ variable EI-REC                \ the record being instantiated: its offset + 1, 
 
 \ Per node address, the param term this instantiation built.
 SCRATCH{
-PTR-VARIABLE EI-MEMO-P   variable EI-MEMO-CAP
+TABLE-BASE EI-MEMO-P     variable EI-MEMO-CAP
 variable EI-MEMO-N   variable EI-MEMO-GEN
 }SCRATCH
 3 constant EI-MEMO-CELLS
@@ -13220,7 +13220,7 @@ variable EC-TVN
 variable EC-RVN
 \ A record's rigid identities in first-seen order. E-COPY* stores each as the
 \ slot key -(idx+1), so a record never holds a live counter value.
-PTR-VARIABLE EC-AK-P   variable EC-AK-CAP
+TABLE-BASE EC-AK-P     variable EC-AK-CAP
 variable EC-AKN
 PTR-VARIABLE FEP
 variable FEP-OFF
@@ -13262,9 +13262,9 @@ NULL-PTR TOP-READ-P !  0 TOP-READ-CAP !  NULL-PTR TOP-WRITE-P !  0 TOP-WRITE-CAP
 
 SCRATCH{
 variable ELET-MASK      \ the letters given, bit i for name index i
-PTR-VARIABLE ELET-ROW-P   variable ELET-ROW-CAP   variable ELET-ROW-N
+TABLE-BASE ELET-ROW-P     variable ELET-ROW-CAP   variable ELET-ROW-N
 \ The vars the walk gave no letter, in first-visit order.
-PTR-VARIABLE ELET-WAIT-P   variable ELET-WAIT-CAP   variable ELET-WAIT-N
+TABLE-BASE ELET-WAIT-P     variable ELET-WAIT-CAP   variable ELET-WAIT-N
 }SCRATCH
 
 : E-COPY-MAPS-RESET ( -- )
@@ -14096,7 +14096,7 @@ CHX-RESET
    USIGS USX-BASE@ <> or IF 0 USX-GEN ! THEN ;
 
 SCRATCH{
-PTR-VARIABLE USX-P                          \ index-owned cursor
+TABLE-BASE USX-P                            \ index-owned cursor
 variable USX-BP   variable USX-BN        \ the rebuild's record cursor and its next link
 }SCRATCH
 
@@ -14638,10 +14638,11 @@ package CHECKER-RESOLVE
 
 EXPORT CHECKER-REG:SCRATCH{
 EXPORT CHECKER-REG:}SCRATCH
+EXPORT POINTER-STORAGE:TABLE-BASE
 
 \ The key `A:<head>`.
 SCRATCH{
-PTR-VARIABLE HEAD-KEY-P
+TABLE-BASE HEAD-KEY-P
 SCRATCH-VARIABLE HEAD-KEY-CAP     \ HEAD-KEY-P's room, in cells
 }SCRATCH
 : HEAD-KEY ( -- ^u8 ) HEAD-KEY-P @ ;
@@ -14693,7 +14694,7 @@ EXPORT CHECK:CHECKER-COLON-SCAN
 \ top-level `a-b-c` derives `A--B--C`; top level derives the bare escaped tail
 \ (`result` -> `RESULT`).
 
-PTR-VARIABLE HOLDER-P            \ the derived name, grown on demand
+TABLE-BASE HOLDER-P              \ the derived name, grown on demand
 SCRATCH-VARIABLE HOLDER-CAP      \ HOLDER-P's room, in cells
 variable HOLDER-U                \ derived-name length
 : HOLDER-BUF ( -- ^u8 ) HOLDER-P @ ;
@@ -14759,7 +14760,7 @@ variable HOLDER-U                \ derived-name length
       s" rename this family or that package" EXIT THEN
    s" " s" " ;
 
-PTR-VARIABLE HOLDER-WORD-P       \ the word's name, grown on demand
+TABLE-BASE HOLDER-WORD-P         \ the word's name, grown on demand
 SCRATCH-VARIABLE HOLDER-WORD-CAP \ HOLDER-WORD-P's room, in cells
 variable HOLDER-WORD-U           \ the name's length
 
@@ -15328,7 +15329,7 @@ package CHECK
 \ LVM-IN and LVM-OUT count each var id below the effect's E-TVN@ on their side.
 256 constant LVM-INIT
 SCRATCH{
-PTR-VARIABLE LVM-IN-P   PTR-VARIABLE LVM-OUT-P   variable LVM-CAP
+TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
 }SCRATCH
 : LVM-IN ( -- ^n ) LVM-IN-P @ ;
 : LVM-OUT ( -- ^n ) LVM-OUT-P @ ;
@@ -15455,7 +15456,7 @@ create NP-ORIG NP-CAP cells allot   variable NP-ORIG-N   \ distinct declared qua
 \ RECUR-INST entry: declared id, instance, RECURSE's TSTART, TOKIX, length.
 SCRATCH{
 create RECUR-MAP NP-CAP 2 * cells allot   variable RECUR-MAP-N
-PTR-VARIABLE RECUR-INST-P   variable RECUR-INST-CAP   variable RECUR-INST-N
+TABLE-BASE RECUR-INST-P     variable RECUR-INST-CAP   variable RECUR-INST-N
 create RECUR-MARK NP-CAP cells allot
 }SCRATCH
 
@@ -15600,7 +15601,7 @@ create RECUR-MARK NP-CAP cells allot
 \ The identities E-AK-HOLD-NEW gave this definition's free variables, which
 \ INFER-RIGID-TYPE admits on an inferred input.
 SCRATCH{
-PTR-VARIABLE CALL-MINT-P   variable CALL-MINT-CAP   variable CALL-MINT-N
+TABLE-BASE CALL-MINT-P     variable CALL-MINT-CAP   variable CALL-MINT-N
 }SCRATCH
 : CALL-MINT+ ( n -- )
    CALL-MINT-N @ 1+ CALL-MINT-CAP @ > IF
@@ -15792,7 +15793,7 @@ $18 constant PE-REC
 \ A fresh source window can declare more entries than the baked engine. Keep
 \ entry indices stable as the backing grows.
 create PES PE-CAP-INIT PE-REC * allot
-PERSISTED-PTR-VARIABLE PES-P   PES PES-P !
+PERSISTED-TABLE-BASE PES-P     PES PES-P !
 variable PE-CAP-V   PE-CAP-INIT PE-CAP-V !
 variable #PE
 variable PE-I
@@ -15985,7 +15986,7 @@ variable PE-QDOUT
    FRESH MK-ROW PE-QDIN !  FRESH MK-ROW PE-QDOUT !  ;PE-Q ;
 
 SCRATCH{
-PTR-VARIABLE PE-NA
+TABLE-BASE PE-NA
 variable PE-NU
 }SCRATCH
 variable PE-BASE
@@ -16231,11 +16232,11 @@ PTABLE-END
 private
 
 SCRATCH{
-PTR-VARIABLE CHECKER-REC-A
+TABLE-BASE CHECKER-REC-A
 variable CHECKER-REC-U
-PTR-VARIABLE CHECKER-QA
+TABLE-BASE CHECKER-QA
 variable CHECKER-QU
-PTR-VARIABLE CHECKER-TA
+TABLE-BASE CHECKER-TA
 variable CHECKER-TU
 }SCRATCH
 
@@ -16252,7 +16253,7 @@ $10 constant DFER-REC
 \ table is reached through a pointer a build points at a copy of its own
 \ (CHECK:STORES-OPEN); none of hb's entries is a prefix symbol's.
 create DFERS-BOOT DFER-INIT allot
-PERSISTED-PTR-VARIABLE DFERS-P   variable DFER-CAP-V   variable DFER-END
+PERSISTED-TABLE-BASE DFERS-P     variable DFER-CAP-V   variable DFER-END
 DFERS-BOOT DFERS-P !   DFER-INIT DFER-CAP-V !
 0 DFERS-BOOT !
 0 DFER-END !
@@ -16444,7 +16445,7 @@ variable USING-UNBOUND   \ no global binds the tail the walk rejected: the engin
 variable WALK-REC        \ the walk bound the name to the record the engine's own lookup found (LIVE-BIND)
 variable WALK-USED       \ the record the walk bound is only a used public's (LIVE-BIND)
 SCRATCH{
-PTR-VARIABLE USH-TOK-A   variable USH-TOK-U     \ the diagnostic's token as written
+TABLE-BASE USH-TOK-A     variable USH-TOK-U     \ the diagnostic's token as written
 variable USH-PKG-A   variable USH-PKG-U     \ the used package's folded name, its SYM-STR offset (renders PKG:WORD)
 variable USING-HOLD      \ a body token's walk holds its using rejection for the selector (DO-TOK1)
 variable CK-USED-MASK    \ bit i set when used-scan slot i matched, for the using diagnostics
@@ -16638,10 +16639,10 @@ EXPORT CHECK:FLODIG?
 
 \ The packages the verified source sealed: the verifier does not run
 \ seal-package, so their records carry no DNAME-SEALED flag.
-PTR-VARIABLE SEALS-P              \ the names, end to end
+TABLE-BASE SEALS-P                \ the names, end to end
 SCRATCH-VARIABLE SEALS-CAP        \ SEALS-P's room, in bytes
 variable SEALS-U                  \ the bytes the names take
-PTR-VARIABLE SEAL-SPANS-P          \ per seal: its name's offset, length
+TABLE-BASE SEAL-SPANS-P            \ per seal: its name's offset, length
 SCRATCH-VARIABLE SEAL-SPANS-CAP    \ SEAL-SPANS-P's room, in seals
 variable SEALS-N
 
@@ -17635,7 +17636,7 @@ EXPORT CHECKER-RESOLVE:HEAD-RECORD
 package CHECKER-RESOLVE
 EXPORT CHECK:PACKAGE-COLON-REJECT
 SCRATCH{
-PTR-VARIABLE PATH-KEY-P
+TABLE-BASE PATH-KEY-P
 SCRATCH-VARIABLE PATH-KEY-CAP     \ PATH-KEY-P's room, in cells
 }SCRATCH
 : PATH-KEY ( -- ^u8 ) PATH-KEY-P @ ;
@@ -18509,7 +18510,7 @@ package CHECK
 \ The using rejection the selector took: its token and what the walk captured for
 \ it, kept from the later lookups and rejections that move them.
 SCRATCH{
-PTR-VARIABLE UHELD-TOK-A   variable UHELD-TOK-U
+TABLE-BASE UHELD-TOK-A     variable UHELD-TOK-U
 variable UHELD-PKG-A   variable UHELD-PKG-U
 variable UHELD-MASK
 }SCRATCH
@@ -18578,7 +18579,7 @@ package CHECK
 
 \ `unseen NAME` marks the one word NAME the run may define, and `unresolved
 \ nominal type NAME` the one type.
-PTR-VARIABLE MARK-NAME-P        \ the mark, grown on demand
+TABLE-BASE MARK-NAME-P          \ the mark, grown on demand
 SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 
 \ PREFIX then NAME, valid until the next call.
@@ -18864,7 +18865,7 @@ variable PARSE-COMPLETE
 
 16 constant BWIN-INIT
 $7FFFFFFFFFFFFFFF CHECKER-OWNER-ABI:BOUND-CELLS cells / constant BWIN-MAX
-PTR-VARIABLE BWIN-P
+TABLE-BASE BWIN-P
 variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
 
 : BIND-ROW-GLUE ( n -- n )
@@ -19213,7 +19214,7 @@ CALL-FREEZE-INSTALL
 \ One entry per construction whose width its consumer decides: its family term,
 \ variant, token position and the pad cells its instance adds once the
 \ definition's unify is done.
-PTR-VARIABLE PADQ-P   variable PADQ-CAP   variable PADQ-N
+TABLE-BASE PADQ-P     variable PADQ-CAP   variable PADQ-N
 4 constant PADQ-CELLS
 
 : PADQ-AT ( n -- ^n ) PADQ-P swap PADQ-CELLS NAV-CELL ;
@@ -19324,7 +19325,7 @@ EXPORT CHECKER-TAPE:K-OPERAND
 
 \ One event (kind, a0, a1) per reported token; event i is the token at ordinal
 \ EV-LO + i.
-PTR-VARIABLE EV-P   variable EV-CAP
+TABLE-BASE EV-P     variable EV-CAP
 variable EV-LO   variable EV-N
 global
 3 constant EV-CELLS
@@ -19692,7 +19693,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED?
 SCRATCH{
 \ (term, facts) of each declared quotation; a keep or a loop's back edge in the
 \ body widens a term, and the word is saved with the facts its signature states.
-PTR-VARIABLE OWNQ-P   variable OWNQ-CAP   variable OWNQ-N
+TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
 }SCRATCH
 
 : OWNQ+ ( n -- ) {: q:n :}
@@ -19750,7 +19751,7 @@ PTR-VARIABLE OWNQ-P   variable OWNQ-CAP   variable OWNQ-N
 
 $7FFFFFFFFFFFFFFF constant LBUF-COUNT-MAX
 \ The scratch every stored type is spelled into in the checker's registration.
-PTR-VARIABLE LBUF-SIG-P
+TABLE-BASE LBUF-SIG-P
 SCRATCH-VARIABLE LBUF-SIG-CAP
 variable LBUF-SIG-U
 variable LBUF-SIG-I
@@ -19920,7 +19921,7 @@ EXPORT CHECKER-LBUF:COUNT-OK?
 \ runs the definer, so all three are registered here, or a later call in the
 \ same source is E-UNDEFINED. Publishing a generated word holds its name and
 \ its signature at once, so the name has its own scratch beside LBUF-SIG-BUF.
-PTR-VARIABLE LBUF-NM-P
+TABLE-BASE LBUF-NM-P
 SCRATCH-VARIABLE LBUF-NM-CAP
 variable LBUF-NM-U
 variable LBUF-NM-I
@@ -19960,8 +19961,8 @@ variable LBUF-NM-I
 
 \ A suffix row is generated: its registration runs paused, its signature and
 \ name passed through cells to the quotation.
-PTR-VARIABLE SFX-SIG-A   variable SFX-SIG-U
-PTR-VARIABLE SFX-GEN-A   variable SFX-GEN-U
+TABLE-BASE SFX-SIG-A     variable SFX-SIG-U
+TABLE-BASE SFX-GEN-A     variable SFX-GEN-U
 : CHECKER-DEFSUFFIX-NAME ( str str str -- )
    {: name:str sfx:str sig:str :}
    name sfx CHECKER-LBUF-SUFFIXED$ {: gen:str :}
@@ -20072,7 +20073,7 @@ $38 constant NORET-ENTRY
 
 
 create NORETS-BOOT NORET-INIT-CAP allot
-PERSISTED-PTR-VARIABLE NORET-P   variable NORET-CAP-U   variable NORET-END
+PERSISTED-TABLE-BASE NORET-P     variable NORET-CAP-U   variable NORET-END
 NORETS-BOOT NORET-P !   NORET-INIT-CAP NORET-CAP-U !   0 NORET-END !
 SCRATCH{
 variable NORET-CTL      \ the packed control word NORET-SCAN-SYM last read
@@ -20652,7 +20653,7 @@ $8 constant PDECL.COUNT
 $10 constant PDECL.LEN
 $18 constant PDECL-HEAD
 create PDECL-BOOT PDECL-INIT allot
-PERSISTED-PTR-VARIABLE PDECL-P   variable PDECL-CAP-V   variable PDECL-END
+PERSISTED-TABLE-BASE PDECL-P     variable PDECL-CAP-V   variable PDECL-END
 PDECL-BOOT PDECL-P !   PDECL-INIT PDECL-CAP-V !   0 PDECL-END !
 : PDECL ( -- ^u8 ) PDECL-P @ ;
 PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
@@ -22036,13 +22037,13 @@ $10 constant WFP-INIT
 
 $80 constant WF-INIT
 SCRATCH{
-PTR-VARIABLE WFS-P   variable WF-CAP   variable WF-N
+TABLE-BASE WFS-P     variable WF-CAP   variable WF-N
 variable WF-CURROW   variable WF-POS-I
-PTR-VARIABLE WFNS-P   variable WFN-CAP   variable WFN-N   \ the noted tokens
+TABLE-BASE WFNS-P     variable WFN-CAP   variable WFN-N   \ the noted tokens
 \ The current token's transport read: its offset, row and operand count, 0 for
 \ no read.
 variable WFN-OFF   variable WFN-ROW   variable WFN-K
-PTR-VARIABLE WFPS-P   variable WFP-CAP   variable WFP-N   \ the places
+TABLE-BASE WFPS-P     variable WFP-CAP   variable WFP-N   \ the places
 }SCRATCH
 
 : WFS ( -- ^n ) WFS-P @ ;
@@ -23007,7 +23008,7 @@ package CHECK
 \ when DICT-CHANGES-CELL moved from NS-CHANGES, so a miss is final. A row naming
 \ a record retired since fails NS-HOLDS?. The cells rest in a scratch span.
 SCRATCH{
-PTR-VARIABLE NS-ROWS-P   variable NS-CAP   variable NS-SEEN   variable NS-CHANGES
+TABLE-BASE NS-ROWS-P     variable NS-CAP   variable NS-SEEN   variable NS-CHANGES
 }SCRATCH
 
 : NS-ENSURE ( n -- ) {: need:n :}
@@ -23365,8 +23366,8 @@ EXPORT CHECKER-RESOLVE:BODY-KEYWORD?
 \ XG-START and XG-LEN hold one cell per logical group.
 64 constant XG-INIT
 SCRATCH{
-PTR-VARIABLE XG-P   variable XG-CAP
-PTR-VARIABLE XG-START-P   PTR-VARIABLE XG-LEN-P   variable XG-GROUP-CAP
+TABLE-BASE XG-P     variable XG-CAP
+TABLE-BASE XG-START-P     TABLE-BASE XG-LEN-P     variable XG-GROUP-CAP
 }SCRATCH
 2 constant XG-ENTRY-CELLS
 : XG-TERM ( n -- ^n ) XG-ENTRY-CELLS * cells XG-P @ + ;
@@ -23672,9 +23673,9 @@ variable XG-N   variable XG-TN   variable XG-ROW
 \ names end to end; LOCEND holds where each ends.
 64 constant LOC-INIT
 SCRATCH{
-PTR-VARIABLE LOCNB-P   variable LOCNB-CAP   PTR-VARIABLE LOCEND-P
-PTR-VARIABLE LOCTV-P   PTR-VARIABLE LOCSHOW-P
-PTR-VARIABLE LOCW-P   PTR-VARIABLE LOCVAL-P   PTR-VARIABLE LOCSEQIX-P
+TABLE-BASE LOCNB-P     variable LOCNB-CAP   TABLE-BASE LOCEND-P
+TABLE-BASE LOCTV-P     TABLE-BASE LOCSHOW-P
+TABLE-BASE LOCW-P     TABLE-BASE LOCVAL-P     TABLE-BASE LOCSEQIX-P
 variable LOC-CAP
 }SCRATCH
 : LOCNB ( -- ^u8 ) LOCNB-P @ ;
@@ -23698,7 +23699,7 @@ variable #LOC  variable LMODE  variable LGRP  variable LI  variable LRF
 256 constant LOC-HW-INIT
 $0FFFFFFFFFFFFFFF constant LOC-HW-MAX-CELLS
 SCRATCH{
-PTR-VARIABLE LOC-HW-P   variable LOC-HW-CAP   variable LOCSEQ   PTR-VARIABLE LOC-CLASS-P
+TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-CLASS-P
 }SCRATCH
 : LOCSEQIX ( -- ^n ) LOCSEQIX-P @ ;
 : LOC-ENSURE ( n -- ) {: need:n :}
@@ -24284,7 +24285,7 @@ $D8 constant CFS-REC
 
 
 SCRATCH{
-PTR-VARIABLE CFS-P   variable CFS-CAP
+TABLE-BASE CFS-P     variable CFS-CAP
 \ The live loops: 0 for none, else 1 + the innermost live DO frame's slot,
 \ whose CF.LA holds the loops live outside it. A quotation starts at none.
 variable CF-LOOPS
@@ -24611,7 +24612,7 @@ variable RECEFF   variable RECEFF-ON
 SCRATCH{
 variable RECEFF-UEND   variable RECEFF-SYM
 variable CLAUSE-WALK   \ -1 while CHECK-DOES-RUN walks a does> clause; CHECK-CLEAR zeroes it
-PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, OWN-BLOCKS
+TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, OWN-BLOCKS
 }SCRATCH
 
 : RECEFF-ON? ( -- bool )
@@ -25675,7 +25676,7 @@ $50 constant MF-REC
 8 constant MF-CAP-INIT
 variable MF-CAP-V   MF-CAP-INIT MF-CAP-V !
 create MF-A-BOOT   MF-CAP-INIT MF-REC * allot
-PERSISTED-PTR-VARIABLE MF-A-P    MF-A-BOOT MF-A-P !
+PERSISTED-TABLE-BASE MF-A-P      MF-A-BOOT MF-A-P !
 : MF-ARENA ( -- ^n ) MF-A-P @ ;
 variable MF-DEPTH   0 MF-DEPTH !
 
@@ -25694,7 +25695,7 @@ variable MF-DEPTH   0 MF-DEPTH !
 8 constant MSEEN-CAP-INIT
 variable MSEEN-CAP-V   MSEEN-CAP-INIT MSEEN-CAP-V !
 create MSEEN-BOOT   MSEEN-CAP-INIT cells allot
-PERSISTED-PTR-VARIABLE MSEEN-P   MSEEN-BOOT MSEEN-P !
+PERSISTED-TABLE-BASE MSEEN-P     MSEEN-BOOT MSEEN-P !
 : MSEEN-POOL ( -- ^n ) MSEEN-P @ ;
 variable MSEEN-N   0 MSEEN-N !
 
@@ -25995,7 +25996,7 @@ variable SKI  variable SKF
 
 \ A `[package]` literal's body: the open package's record name, folded.
 SCRATCH{
-PTR-VARIABLE PKG-LIT-P
+TABLE-BASE PKG-LIT-P
 SCRATCH-VARIABLE PKG-LIT-CAP      \ PKG-LIT-P's room, in cells
 variable PKG-LIT-U
 }SCRATCH
@@ -26343,7 +26344,7 @@ variable IMMERR
 16 constant SIMM-CAP-INIT
 create SIMM-SYMS-BOOT SIMM-CAP-INIT cells allot
 create SIMM-ONS-BOOT SIMM-CAP-INIT cells allot
-PERSISTED-PTR-VARIABLE SIMM-SYMS-P   PERSISTED-PTR-VARIABLE SIMM-ONS-P
+PERSISTED-TABLE-BASE SIMM-SYMS-P     PERSISTED-TABLE-BASE SIMM-ONS-P
 variable SIMM-CAP-V   variable SIMM-N
 SIMM-SYMS-BOOT SIMM-SYMS-P !   SIMM-ONS-BOOT SIMM-ONS-P !   SIMM-CAP-INIT SIMM-CAP-V !
 0 SIMM-N !
@@ -26524,10 +26525,10 @@ PTR-VARIABLE VQ-P   variable VQ-CAP                   \ a qualified spelling: ce
 2 constant VE-CELLS
 64 constant VS-CAP0
 variable VIS-KIND
-PTR-VARIABLE VIS-A   variable VIS-U                    \ the prefix, whole
+TABLE-BASE VIS-A     variable VIS-U                    \ the prefix, whole
 variable VIS-QUAL                                      \ the prefix is PKG:tail
-PTR-VARIABLE VIS-PA  variable VIS-PU                   \ its PKG, or PKG: less the colon; 0 bytes for none
-PTR-VARIABLE VIS-OA  variable VIS-OU                   \ the open package; 0 bytes for none
+TABLE-BASE VIS-PA    variable VIS-PU                   \ its PKG, or PKG: less the colon; 0 bytes for none
+TABLE-BASE VIS-OA    variable VIS-OU                   \ the open package; 0 bytes for none
 defer VIS-VISIT ( str n n n -- )
 
 : VB-AT ( n -- ^u8 ) VB-P @ swap + ;
@@ -26933,7 +26934,7 @@ package CHECK
    CUR-OWNED @ 0 <>  CUR-DONE @ 0 = and  VIS-OPEN @ 0 = and ;
 
 SCRATCH{
-PTR-VARIABLE IS-TA
+TABLE-BASE IS-TA
 variable IS-TU
 }SCRATCH
 
