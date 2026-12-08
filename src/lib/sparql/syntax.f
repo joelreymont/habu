@@ -194,6 +194,7 @@ STRUCTURE token DERIVE addr
    FIELD kind n
    FIELD text str
    FIELD rejected bool
+   FIELD id n
 ;STRUCTURE
 
 \ Where an escape ends, in the decoded query and in the query as written.

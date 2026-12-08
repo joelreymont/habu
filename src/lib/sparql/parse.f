@@ -17,22 +17,22 @@ private
 \ FROM, WHERE or the pattern's {.
 : PROJECTION-FOLLOWS? ( ^syntax -- bool )
    {: state :}
-   state TOKEN-K T-VAR = state s" (" IS$ or
-   state s" FROM" IS$ or state s" WHERE" IS$ or
-   state s" {" IS$ or ;
+   state TOKEN-K T-VAR = state [char] ( IS? or
+   state K-FROM IS? or state K-WHERE IS? or
+   state [char] { IS? or ;
 
 : PROJECTION ( ^syntax n -- )
    {: state query:n :}
-   state s" DISTINCT" ACCEPT$ if
+   state K-DISTINCT TAKE? if
       state query F-DISTINCT NODE-FLAGS!
-   else state s" REDUCED" ACCEPT$ drop then
-   state s" *" IS$ if
+   else state K-REDUCED TAKE? drop then
+   state [char] * IS? if
       state query state SYNTAX-CURSOR @ QUERY-STAR!
       state NEXT-TOKEN
       state query state query NODE-FLAGS@ F-STAR + NODE-FLAGS! exit
    then
    0 begin
-      state TOKEN-K T-VAR = state s" (" IS$ or
+      state TOKEN-K T-VAR = state [char] ( IS? or
    while
       state TOKEN-K T-VAR = if state READ-VAR
       else state [: PROJECTION-FOLLOWS? ;] ALIAS then
@@ -58,15 +58,15 @@ private
    t STR:LEN 0=  t s" VALUES" STR:=CI or  t MODIFIER? or ;
 
 : MODIFIER-END? ( ^syntax -- bool )
-   {: state :} state TOKEN$ LIST-END? state s" }" IS$ or ;
+   {: state :} state TOKEN$ LIST-END? state [char] } IS? or ;
 
 : GROUP-EXPRESSION ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state SYNTAX-CURSOR @ {: start:n :}
-   state s" (" ACCEPT$ if
+   state [char] ( TAKE? if
       state 0 follows EXPRESSION {: expression:n :}
-      state s" AS" ACCEPT$ if
-         state T-VAR s" a variable" [: s" )" IS$ ;] REQUIRE-KIND
+      state K-AS TAKE? if
+         state T-VAR s" a variable" [: [char] ) IS? ;] REQUIRE-KIND
          state N-ALIAS expression state READ-VAR BINARY-NODE {: alias:n :}
          state alias start NODE-TOKEN!
          state s" " follows CLOSE-PAREN alias exit
@@ -95,7 +95,7 @@ private
 
 : GROUP-BY ( ^syntax n -- n )
    {: state query:n :}
-   state s" BY" EXPECT$
+   state K-BY EXPECT
    0 begin
       state EXPRESSION-START?
    while
@@ -126,7 +126,7 @@ private
 
 : ORDER-BY ( ^syntax -- n )
    {: state :}
-   state s" BY" ACCEPT$ 0= if state state MODIFIER-END? NO-BY then
+   state K-BY TAKE? 0= if state state MODIFIER-END? NO-BY then
    0 begin
       state ORDER-START?
    while
@@ -165,23 +165,23 @@ private
 
 : MODIFIERS ( ^syntax n -- )
    {: state query:n :}
-   state s" GROUP" ACCEPT$ if
+   state K-GROUP TAKE? if
       state state query GROUP-BY 0 CONS
    else 0 then
-   state s" HAVING" ACCEPT$ if
+   state K-HAVING TAKE? if
       state HAVING-EXPRESSIONS state swap rot CONS
    then state swap REVERSE
-   state s" ORDER" ACCEPT$ if
+   state K-ORDER TAKE? if
       state swap state ORDER-BY CONCAT-LISTS
    then
-   state s" LIMIT" ACCEPT$ if
+   state K-LIMIT TAKE? if
       state swap N-LIMIT ADD-SLICE
-      state s" OFFSET" ACCEPT$ if
+      state K-OFFSET TAKE? if
          state swap N-OFFSET ADD-SLICE
       then
-   else state s" OFFSET" ACCEPT$ if
+   else state K-OFFSET TAKE? if
       state swap N-OFFSET ADD-SLICE
-      state s" LIMIT" ACCEPT$ if
+      state K-LIMIT TAKE? if
          state swap N-LIMIT ADD-SLICE
       then
    then then state query rot NODE-D! ;
@@ -194,7 +194,7 @@ private
 \ triple before a } lacks the WHERE { that opens its group.
 : WHERE-FIX ( ^syntax -- str )
    {: state :}
-   state s" FROM" IS$ if
+   state K-FROM IS? if
       s" remove FROM, any NAMED and its IRI: the base you query is the dataset"
       exit
    then
@@ -207,20 +207,20 @@ private
 
 : WHERE-GROUP ( ^syntax n -- )
    {: state query:n :}
-   state s" WHERE" ACCEPT$ 0= state s" {" IS$ 0= and if
+   state K-WHERE TAKE? 0= state [char] { IS? 0= and if
       state s" WHERE or {" state WHERE-FIX REJECT
    then state GROUP-PATTERN state query rot NODE-B! ;
 
 : TAIL-VALUES ( ^syntax n -- )
    {: state query:n :}
-   state s" VALUES" ACCEPT$ 0= if exit then
-   state [: dup END? swap s" }" IS$ or ;] VALUES
+   state K-VALUES TAKE? 0= if exit then
+   state [: dup END? swap [char] } IS? or ;] VALUES
    state query rot QUERY-VALUES! ;
 
 : SELECT-QUERY ( ^syntax -- n )
    {: state :}
    state N-SELECT NEW-QUERY {: query:n :}
-   state s" SELECT" EXPECT$
+   state K-SELECT EXPECT
    state query PROJECTION state query WHERE-GROUP
    state query MODIFIERS state query TAIL-VALUES query ;
 
@@ -233,19 +233,19 @@ private
 \ The rewrite of a query form this endpoint drops, or the forms to start with.
 : FORM-FIX ( ^syntax -- str )
    {: state :}
-   state s" CONSTRUCT" IS$ if
+   state K-CONSTRUCT IS? if
       s" write SELECT ?s ?p ?o WHERE { ... } to read the triples"
       exit
    then
-   state s" DESCRIBE" IS$ if
+   state K-DESCRIBE IS? if
       s" write SELECT ?p ?o WHERE { <iri> ?p ?o } to read what is said about <iri>"
       exit
    then s" start the query with SELECT or ASK" ;
 
 : QUERY-FORM ( ^syntax -- n )
    {: state :}
-   state s" SELECT" IS$ if state SELECT-QUERY exit then
-   state s" ASK" ACCEPT$ if state ASK-QUERY exit then
+   state K-SELECT IS? if state SELECT-QUERY exit then
+   state K-ASK TAKE? if state ASK-QUERY exit then
    state s" SELECT or ASK" state FORM-FIX REJECT ;
 
 \ The fix of text after the query: a modifier out of order, a stray token

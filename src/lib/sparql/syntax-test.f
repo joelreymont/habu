@@ -171,6 +171,44 @@ STAR-ORDER
 
 CALL-FLAGS
 
+\ Whether node n is the same in both parses; texts compare in any case, as
+\ a node may hold a keyword as written.
+: SAME-NODE? ( ^syntax ^syntax n -- bool )
+   {: one two at:n :}
+   one at NODE-K two at NODE-K =
+   one at NODE-FLAGS@ two at NODE-FLAGS@ = and
+   one at NODE-OP@ two at NODE-OP@ = and
+   one at NODE-TOKEN@ two at NODE-TOKEN@ = and
+   one at NODE-A@ two at NODE-A@ = and
+   one at NODE-B@ two at NODE-B@ = and
+   one at NODE-C@ two at NODE-C@ = and
+   one at NODE-D@ two at NODE-D@ = and
+   one at NODE-VALUE@ two at NODE-VALUE@ = and
+   one at TEXT$ two at TEXT$ STR:=CI and ;
+
+: SAME-TREE? ( ^syntax ^syntax -- bool )
+   {: one two :}
+   one SYNTAX-NODES @ SEG-COUNT {: count:n :}
+   count two SYNTAX-NODES @ SEG-COUNT <> if false exit then
+   one SYNTAX-ROOT @ two SYNTAX-ROOT @ <> if false exit then
+   count 1 ?do
+      one two i SAME-NODE? 0= if false unloop exit then
+   loop true ;
+
+\ The two queries differ only in their keywords' case.
+: ANY-CASE-IN ( ^ARENA:arena -- bool )
+   {: arena :}
+   s" PREFIX p: <urn:p:> SELECT DISTINCT ?s ?v WHERE { ?s p:a ?o OPTIONAL { ?s p:b ?v } { ?s p:c ?w } UNION { ?s p:d ?w } MINUS { ?s p:e ?o } BIND(?o AS ?b) VALUES ?u { UNDEF 1 } } ORDER BY ?s LIMIT 5 OFFSET 2"
+      arena PARSE-IN
+   s" prefix p: <urn:p:> Select distinct ?s ?v where { ?s p:a ?o optional { ?s p:b ?v } { ?s p:c ?w } union { ?s p:d ?w } Minus { ?s p:e ?o } bind(?o as ?b) values ?u { undef 1 } } order By ?s limit 5 oFFset 2"
+      arena PARSE-IN SAME-TREE? ;
+
+: ANY-CASE ( -- )
+   s" keywords in lower and mixed case parse as in upper case" T-LABEL
+   [: ANY-CASE-IN ;] ARENA:WITH TTRUE ;
+
+ANY-CASE
+
 : NAMES ( -- )
    s" a prefix does not end in a dot" T-LABEL
    s" PREFIX : <urn:> SELECT * { ?s <urn:p> true.:p <urn:q> 1 }"

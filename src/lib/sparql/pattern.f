@@ -65,21 +65,21 @@ defer SUBQUERY ( ^syntax -- n )
    kind T-VAR = kind T-IRI = or kind T-NAME = or
    kind T-BNODE = or kind T-STRING = or kind T-INTEGER = or
    kind T-DECIMAL = or kind T-DOUBLE = or
-   state s" true" IS$ or state s" false" IS$ or
-   state s" +" IS$ or state s" -" IS$ or
-   state s" [" IS$ or state s" (" IS$ or ;
+   state K-TRUE IS? or state K-FALSE IS? or
+   state [char] + IS? or state [char] - IS? or
+   state [char] [ IS? or state [char] ( IS? or ;
 
 \ Whether the current token may follow an IRI in a path: a modifier, / or |,
 \ and ) when the flag says the path is in ( ), else an object.
 : PATH-FOLLOWS? ( ^syntax bool -- bool )
    {: state nested:bool :}
-   state s" *" IS$ state s" ?" IS$ or state s" +" IS$ or
-   state s" /" IS$ or state s" |" IS$ or
-   nested if state s" )" IS$ else state GRAPH-NODE? then or ;
+   state [char] * IS? state [char] ? IS? or state [char] + IS? or
+   state [char] / IS? or state [char] | IS? or
+   nested if state [char] ) IS? else state GRAPH-NODE? then or ;
 
 \ Whether the current token may follow a member of !(...).
 : MEMBER-FOLLOWS? ( ^syntax -- bool )
-   {: state :} state s" |" IS$ state s" )" IS$ or ;
+   {: state :} state [char] | IS? state [char] ) IS? or ;
 
 \ An IRI or a; the quotation tests whether the current token may follow
 \ one.
@@ -94,7 +94,7 @@ defer SUBQUERY ( ^syntax -- n )
 \ may follow it.
 : NEGATED-MEMBER ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
-   state s" ^" ACCEPT$ {: inverse:bool :}
+   state [char] ^ TAKE? {: inverse:bool :}
    state follows PATH-IRI {: iri:n :}
    inverse if state N-PATH s" ^" iri 0 OPERATOR-NODE
    else iri then ;
@@ -103,7 +103,7 @@ defer SUBQUERY ( ^syntax -- n )
 : MEMBER-START? ( ^syntax -- bool )
    {: state :}
    state TOKEN-K dup T-IRI = swap T-NAME = or
-   state TOKEN$ s" a" STR:= or state s" ^" IS$ or ;
+   state TOKEN$ s" a" STR:= or state [char] ^ IS? or ;
 
 \ Whether the current token may follow a path's ( ) or !( ) or end what
 \ holds it.
@@ -121,15 +121,15 @@ defer SUBQUERY ( ^syntax -- n )
 \ before it. The flag holds inside a path's ( ).
 : NEGATED-MEMBERS ( ^syntax bool -- n )
    {: state nested:bool :}
-   state s" (" ACCEPT$ 0= if
+   state [char] ( TAKE? 0= if
       state state [: nested PATH-FOLLOWS? ;] NEGATED-MEMBER 0 CONS exit
    then
-   state s" )" ACCEPT$ if 0 exit then
+   state [char] ) TAKE? if 0 exit then
    state AFTER-OBJECT? if
       state s" an IRI, prefixed name or )" s" write ) here" REJECT
    then
    state state [: MEMBER-FOLLOWS? ;] NEGATED-MEMBER 0 CONS
-   begin state s" |" ACCEPT$ while
+   begin state [char] | TAKE? while
       {: list:n :} state state [: MEMBER-FOLLOWS? ;] NEGATED-MEMBER list CONS
    repeat
    state MEMBER-START? if
@@ -141,17 +141,17 @@ defer SUBQUERY ( ^syntax -- n )
    {: state :}
    state TOKEN-K dup T-IRI = over T-NAME = or swap T-VAR = or
    state TOKEN$ s" a" STR:= or
-   state s" (" IS$ or state s" ^" IS$ or state s" !" IS$ or ;
+   state [char] ( IS? or state [char] ^ IS? or state [char] ! IS? or ;
 
 \ An IRI, a negated set or a path in ( ); a path element after the path
 \ asks for / or | there. The flag holds inside ( ).
 : PATH-PRIMARY ( ^syntax bool -- n )
    {: state nested:bool :}
-   state s" !" ACCEPT$ if
+   state [char] ! TAKE? if
       state nested NEGATED-MEMBERS {: members:n :}
       state N-PATH s" !" members 0 OPERATOR-NODE exit
    then
-   state s" (" ACCEPT$ if
+   state [char] ( TAKE? if
       state 1 true PATH
       state VERB? state TOKEN-K T-VAR <> and if
          state s" ), / or |" s" write / or | here" REJECT
@@ -219,10 +219,10 @@ defer SUBQUERY ( ^syntax -- n )
 
 : PATH-ELEMENT ( ^syntax bool -- n )
    {: state nested:bool :}
-   state s" ^" ACCEPT$ {: inverse:bool :}
+   state [char] ^ TAKE? {: inverse:bool :}
    state nested PATH-PRIMARY {: path:n :}
-   state s" *" IS$ state s" ?" IS$ or
-   state s" +" IS$ state SIGNED-NUMBER? 0= and or if
+   state [char] * IS? state [char] ? IS? or
+   state [char] + IS? state SIGNED-NUMBER? 0= and or if
       state TOKEN$ {: text:str :} state NEXT-TOKEN
       state text path PATH-WALK
    else path then {: element:n :}
@@ -230,8 +230,8 @@ defer SUBQUERY ( ^syntax -- n )
 
 : PATH-PRECEDENCE ( ^syntax -- n )
    {: state :}
-   state s" |" IS$ if 1 exit then
-   state s" /" IS$ if 2 exit then 0 ;
+   state [char] | IS? if 1 exit then
+   state [char] / IS? if 2 exit then 0 ;
 
 \ A path whose operators bind at least the minimum; the flag holds inside
 \ ( ).
@@ -299,7 +299,7 @@ defer SUBQUERY ( ^syntax -- n )
 : COLLECTION ( ^syntax -- n )
    {: state :}
    state PREVIOUS-AT {: open:n :}
-   state s" )" ACCEPT$ if state RDF-NIL exit then
+   state [char] ) TAKE? if state RDF-NIL exit then
    state ANONYMOUS {: head:n :}
    0 state head NODE-VALUE@ begin
       {: run:n cell:n :}
@@ -312,9 +312,9 @@ defer SUBQUERY ( ^syntax -- n )
       then
       state 2 +PATTERNS
       state run state RDF-FIRST cell open state SYNTAX-CURSOR @
-         state [: dup GRAPH-NODE? swap s" )" IS$ or ;] GRAPH-NODE MEMBER+
+         state [: dup GRAPH-NODE? swap [char] ) IS? or ;] GRAPH-NODE MEMBER+
       {: last:n list:n :}
-      state s" )" ACCEPT$ if
+      state [char] ) TAKE? if
          state RDF-REST state last rot NODE-C!
          state RDF-NIL state last rot NODE-D! head exit
       then
@@ -327,15 +327,15 @@ defer SUBQUERY ( ^syntax -- n )
 \ it.
 : GRAPH-NODE-BODY ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
-   state s" [" ACCEPT$ if
+   state [char] [ TAKE? if
       state ANONYMOUS {: blank:n :}
-      state s" ]" ACCEPT$ 0= if
+      state [char] ] TAKE? 0= if
          state blank state SYNTAX-CURSOR @ true PROPERTY-LIST
-         state s" ]" EXPECT$
+         state [char] ] EXPECT
       then blank exit
    then
-   state s" (" ACCEPT$ if state COLLECTION exit then
-   state s" +" IS$ state s" -" IS$ or if
+   state [char] ( TAKE? if state COLLECTION exit then
+   state [char] + IS? state [char] - IS? or if
       state SIGNED-NUMBER exit
    then state follows READ-TERM ;
 
@@ -366,7 +366,7 @@ defer SUBQUERY ( ^syntax -- n )
       state follows GRAPH-NODE {: at:n run:n object:n :}
       state run LAST? if state run object at MORE-OBJECTS run
       else state subject predicate object at TRIPLE+ then {: next:n :}
-      state s" ," ACCEPT$ state SYNTAX-CURSOR @ next rot 0=
+      state [char] , TAKE? state SYNTAX-CURSOR @ next rot 0=
    until 2drop ;
 
 \ Rejects a subject with no predicate: the fix writes a predicate and an
@@ -390,7 +390,7 @@ defer SUBQUERY ( ^syntax -- n )
       state VERB? if
          state subject state VERB at OBJECT-LIST
       then
-      state s" ;" ACCEPT$ 0= state SYNTAX-CURSOR @ swap
+      state [char] ; TAKE? 0= state SYNTAX-CURSOR @ swap
    until drop ;
 
 \ Rejects a UNION where a pattern starts, keeping the query a union: the
@@ -480,7 +480,7 @@ defer SUBQUERY ( ^syntax -- n )
 : TRIPLES ( ^syntax -- )
    {: state :}
    state GRAPH-NODE? 0= if
-      state s" UNION" IS$ if state STRAY-UNION then
+      state K-UNION IS? if state STRAY-UNION then
       state VERB? 0=  state NODES-AFTER 2 <>  and if
          state ANY-TERM s" remove it" REJECT
       then state ANY-TERM TERM-EXAMPLE state VERB? MISSING
@@ -495,41 +495,41 @@ defer SUBQUERY ( ^syntax -- n )
    {: state :} state TOKEN-K {: kind:n :}
    kind T-IRI = kind T-NAME = or kind T-STRING = or
    kind T-INTEGER = or kind T-DECIMAL = or kind T-DOUBLE = or
-   state s" true" IS$ or state s" false" IS$ or state s" UNDEF" IS$ or
-   state s" +" IS$ or state s" -" IS$ or ;
+   state K-TRUE IS? or state K-FALSE IS? or state K-UNDEF IS? or
+   state [char] + IS? or state [char] - IS? or ;
 
 \ The value at the current token, which VALUE-START? admits; the quotation
 \ tests whether the current token may follow it.
 : VALUES-TERM ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
-   state s" UNDEF" ACCEPT$ if state N-UNDEF ADD-NODE exit then
-   state s" +" IS$ state s" -" IS$ or if
+   state K-UNDEF TAKE? if state N-UNDEF ADD-NODE exit then
+   state [char] + IS? state [char] - IS? or if
       state SIGNED-NUMBER exit
    then state follows READ-TERM ;
 
 \ Whether a row ends before the current token: a ( or } or the end of
 \ the query.
 : ROW-BREAK? ( ^syntax -- bool )
-   {: state :} state s" (" IS$ state s" }" IS$ or state END? or ;
+   {: state :} state [char] ( IS? state [char] } IS? or state END? or ;
 
 : ROW-VALUE ( ^syntax -- n )
    {: state :}
    state VALUE-START? 0= if
       state s" a value or )" s" an IRI, literal or UNDEF"
          s" an IRI, literal or UNDEF" state ROW-BREAK? CLOSE-OR-REPLACE
-   then state [: dup VALUE-START? swap s" )" IS$ or ;] VALUES-TERM ;
+   then state [: dup VALUE-START? swap [char] ) IS? or ;] VALUES-TERM ;
 
 : VALUES-VARIABLES ( ^syntax -- n bool )
    {: state :}
    state TOKEN-K T-VAR = if
       state state READ-VAR 0 CONS true exit
    then
-   state s" (" EXPECT$
-   0 begin state s" )" ACCEPT$ 0= while
+   state [char] ( EXPECT
+   0 begin state [char] ) TAKE? 0= while
       state TOKEN-K T-VAR <> if
          \ The list ends before a { or the end of the query.
          state s" a variable or )" s" a variable" s" a variable"
-            state s" {" IS$ state END? or CLOSE-OR-REPLACE
+            state [char] { IS? state END? or CLOSE-OR-REPLACE
       then
       state READ-VAR state swap rot CONS
    repeat state swap REVERSE false ;
@@ -578,7 +578,7 @@ defer SUBQUERY ( ^syntax -- n )
 \ past them as FULL-ROW says or at a ) before them.
 : ROW-VALUES ( ^syntax n -- n )
    {: state width:n :}
-   0 0 begin state s" )" IS$ 0= while
+   0 0 begin state [char] ) IS? 0= while
       dup width = if state FULL-ROW then
       1+ swap  state ROW-VALUE state swap rot CONS  swap
    repeat
@@ -595,10 +595,10 @@ defer SUBQUERY ( ^syntax -- n )
          state s" a value or }" s" an IRI, literal or UNDEF"
             follows NO-VALUE
       then
-      state state [: dup VALUE-START? swap s" }" IS$ or ;] VALUES-TERM
+      state state [: dup VALUE-START? swap [char] } IS? or ;] VALUES-TERM
          0 CONS exit
    then
-   state s" (" IS$ 0= if
+   state [char] ( IS? 0= if
       value if state UNOPENED then
       state s" ( or }" s" a row in parentheses" follows NO-VALUE
    then state NEXT-TOKEN  state width ROW-VALUES ;
@@ -608,9 +608,9 @@ defer SUBQUERY ( ^syntax -- n )
    {: state follows :}
    state VALUES-VARIABLES {: names:n single:bool :}
    state names LIST-LENGTH {: width:n :}
-   state s" {" EXPECT$
-   0 begin state s" }" ACCEPT$ 0= while
-      state END? if state s" }" EXPECT$ then
+   state [char] { EXPECT
+   0 begin state [char] } TAKE? 0= while
+      state END? if state [char] } EXPECT then
       state single width follows VALUES-ROW  state swap rot CONS
    repeat
    state swap REVERSE {: rows:n :}
@@ -621,16 +621,16 @@ defer SUBQUERY ( ^syntax -- n )
    state TOKEN-K dup T-IRI = over T-NAME = or swap T-VAR = or
    0= if
       state s" a variable, IRI or prefixed name" s" a variable or an IRI"
-         state s" {" IS$ MISSING
+         state [char] { IS? MISSING
    then
-   state [: s" {" IS$ ;] READ-TERM {: graph:n :}
+   state [: [char] { IS? ;] READ-TERM {: graph:n :}
    state GROUP-PATTERN {: group:n :}
    state N-GRAPH graph group BINARY-NODE ;
 
 : UNION-PATTERN ( ^syntax -- n )
    {: state :}
    state GROUP-PATTERN
-   begin state s" UNION" ACCEPT$ while
+   begin state K-UNION TAKE? while
       {: left:n :} state GROUP-PATTERN {: right:n :}
       state N-UNION left right BINARY-NODE
    repeat ;
@@ -638,24 +638,24 @@ defer SUBQUERY ( ^syntax -- n )
 \ Read at a token NONTRIPLE? holds for.
 : NONTRIPLE-BODY ( ^syntax -- n )
    {: state :}
-   state s" {" IS$ if state UNION-PATTERN exit then
-   state s" OPTIONAL" ACCEPT$ if
+   state [char] { IS? if state UNION-PATTERN exit then
+   state K-OPTIONAL TAKE? if
       state N-OPTIONAL state GROUP-PATTERN UNARY-NODE exit
    then
-   state s" MINUS" ACCEPT$ if
+   state K-MINUS TAKE? if
       state N-MINUS state GROUP-PATTERN UNARY-NODE exit
    then
-   state s" GRAPH" ACCEPT$ if state GRAPH-PATTERN exit then
-   state s" SERVICE" IS$ if
+   state K-GRAPH TAKE? if state GRAPH-PATTERN exit then
+   state K-SERVICE IS? if
       state s" a graph pattern"
          s" remove SERVICE, any SILENT, its IRI or variable and its group: a query reads only its base"
          REJECT
    then
-   state s" FILTER" ACCEPT$ if
+   state K-FILTER TAKE? if
       state N-FILTER state [: PATTERN-FOLLOWS? ;] CONSTRAINT
       UNARY-NODE exit
    then
-   state s" BIND" ACCEPT$ if
+   state K-BIND TAKE? if
       state [: PATTERN-FOLLOWS? ;] ALIAS {: alias:n :}
       state alias N-BIND NODE-KIND! alias exit
    then
@@ -684,10 +684,10 @@ defer SUBQUERY ( ^syntax -- n )
 \ before itself; and any other token is removed.
 : AFTER-TRIPLE ( ^syntax -- )
    {: state :}
-   state s" ." ACCEPT$ if exit then
-   state s" }" IS$ state END? or state NONTRIPLE? or if exit then
+   state [char] . TAKE? if exit then
+   state [char] } IS? state END? or state NONTRIPLE? or if exit then
    s" . or } after a triple" {: x:str :}
-   state s" UNION" IS$ if
+   state K-UNION IS? if
       state x s" put the triples before it in braces" REJECT
    then
    state GRAPH-NODE? if
@@ -702,15 +702,15 @@ defer SUBQUERY ( ^syntax -- n )
 \ A group's patterns up to its }, which the end of the query asks for.
 : GROUP-BODY ( ^syntax -- )
    {: state :}
-   state s" SELECT" IS$ if
+   state K-SELECT IS? if
       state state SUBQUERY APPEND-PATTERN
-      state s" }" EXPECT$ exit
+      state [char] } EXPECT exit
    then
-   begin state s" }" ACCEPT$ 0= while
-      state END? if state s" }" EXPECT$ then
+   begin state [char] } TAKE? 0= while
+      state END? if state [char] } EXPECT then
       state NONTRIPLE? if
          state state NONTRIPLE APPEND-PATTERN
-         state s" ." ACCEPT$ drop
+         state [char] . TAKE? drop
       else
          state TRIPLES state AFTER-TRIPLE
       then
@@ -727,7 +727,7 @@ defer SUBQUERY ( ^syntax -- n )
 : READ-GROUP ( ^syntax -- n )
    {: state :}
    state NEST
-   state s" {" EXPECT$
+   state [char] { EXPECT
    state SYNTAX-GROUP @ {: outer:n :}
    state N-GROUP ADD-NODE {: group:n :}
    state group state PREVIOUS-AT NODE-TOKEN!

@@ -43,18 +43,70 @@ private
       state text state fix s"  here" JOIN$ REJECT
    then ;
 
+\ The current token's id; the token lexed to an early end throws its
+\ rejection.
+: CURRENT-ID ( ^syntax -- n )
+   {: state :}
+   state SYNTAX-CURRENT TOKEN-ID @ {: id:n :}
+   id 0< if state state SYNTAX-CURSOR @ THROW-CUT then id ;
+
+: IS? ( ^syntax n -- bool )
+   swap CURRENT-ID = ;
+
+: TAKE? ( ^syntax n -- bool )
+   {: state id:n :}
+   state id IS? if state NEXT-TOKEN true
+   else false then ;
+
+: EXPECT ( ^syntax n -- )
+   {: state id:n :}
+   state id TAKE? 0= if
+      id ID$ {: text:str :}
+      state s" write " text JOIN$ {: fix:str :}
+      state text state fix s"  here" JOIN$ REJECT
+   then ;
+
+s" AS" ID-OF constant K-AS
+s" ASK" ID-OF constant K-ASK
+s" BASE" ID-OF constant K-BASE
+s" BIND" ID-OF constant K-BIND
+s" BY" ID-OF constant K-BY
+s" CONSTRUCT" ID-OF constant K-CONSTRUCT
+s" DESCRIBE" ID-OF constant K-DESCRIBE
+s" DISTINCT" ID-OF constant K-DISTINCT
+s" false" ID-OF constant K-FALSE
+s" FILTER" ID-OF constant K-FILTER
+s" FROM" ID-OF constant K-FROM
+s" GRAPH" ID-OF constant K-GRAPH
+s" GROUP" ID-OF constant K-GROUP
+s" HAVING" ID-OF constant K-HAVING
+s" LIMIT" ID-OF constant K-LIMIT
+s" MINUS" ID-OF constant K-MINUS
+s" OFFSET" ID-OF constant K-OFFSET
+s" OPTIONAL" ID-OF constant K-OPTIONAL
+s" ORDER" ID-OF constant K-ORDER
+s" PREFIX" ID-OF constant K-PREFIX
+s" REDUCED" ID-OF constant K-REDUCED
+s" SELECT" ID-OF constant K-SELECT
+s" SERVICE" ID-OF constant K-SERVICE
+s" true" ID-OF constant K-TRUE
+s" UNDEF" ID-OF constant K-UNDEF
+s" UNION" ID-OF constant K-UNION
+s" VALUES" ID-OF constant K-VALUES
+s" WHERE" ID-OF constant K-WHERE
+
 \ The token ends the query, a triple, a list or a [ ] property list.
 : CLOSES? ( ^syntax -- bool )
    {: state :}
-   state END? state s" ." IS$ or state s" ;" IS$ or
-   state s" ," IS$ or state s" }" IS$ or state s" ]" IS$ or ;
+   state END? state [char] . IS? or state [char] ; IS? or
+   state [char] , IS? or state [char] } IS? or state [char] ] IS? or ;
 
 \ The token starts a pattern other than triples.
 : NONTRIPLE? ( ^syntax -- bool )
    {: state :}
-   state s" {" IS$ state s" OPTIONAL" IS$ or state s" MINUS" IS$ or
-   state s" GRAPH" IS$ or state s" SERVICE" IS$ or
-   state s" FILTER" IS$ or state s" BIND" IS$ or state s" VALUES" IS$ or ;
+   state [char] { IS? state K-OPTIONAL IS? or state K-MINUS IS? or
+   state K-GRAPH IS? or state K-SERVICE IS? or
+   state K-FILTER IS? or state K-BIND IS? or state K-VALUES IS? or ;
 
 \ Whether the token may follow an object: it ends a triple, a list or the
 \ group, or starts a pattern other than triples.
@@ -203,7 +255,7 @@ private
 \ holds it, and runs first: it rejects a token wrong wherever it stands.
 : CLOSE-PAREN ( ^syntax str [ ^syntax -- bool ] -- )
    {: state w:str follows :}
-   state s" )" ACCEPT$ if exit then
+   state [char] ) TAKE? if exit then
    state follows execute {: fits:bool :}
    state s" )" CLOSER-AHEAD? if state s" )" s" )" w STRAY then
    state s" )" s" )" fits MISSING ;
@@ -472,7 +524,7 @@ private
 : READ-STRING ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state STRING-VALUE {: value:str :}
-   state s" ^^" ACCEPT$ if
+   state K-^^ TAKE? if
       state value state follows READ-IRI LITERAL-NODE exit
    then
    state TOKEN-K T-LANG = if state value READ-LANGUAGE exit then
@@ -497,7 +549,7 @@ private
 
 : SIGNED-NUMBER? ( ^syntax -- bool )
    {: state :}
-   state s" +" IS$ state s" -" IS$ or 0= if false exit then
+   state [char] + IS? state [char] - IS? or 0= if false exit then
    state SYNTAX-NEXT {: token :}
    state TOKEN$ str> + token TOKEN-TEXT @ str> drop <> if false exit then
    state state token TOKEN-OFFSET THROW-CUT
@@ -517,7 +569,7 @@ private
 
 : BOOLEAN-TERM ( ^syntax -- n )
    {: state :}
-   state s" true" IS$ if s" true" else s" false" then
+   state K-TRUE IS? if s" true" else s" false" then
       {: text:str :}
    state text state XSD-BOOLEAN$ IRI-NODE
       LITERAL-NODE
@@ -559,9 +611,9 @@ private
 \ Whether the current token may follow a PREFIX or BASE declaration.
 : PROLOGUE-NEXT? ( ^syntax -- bool )
    {: state :}
-   state s" PREFIX" IS$ state s" BASE" IS$ or
-   state s" SELECT" IS$ or state s" ASK" IS$ or
-   state s" CONSTRUCT" IS$ or state s" DESCRIBE" IS$ or ;
+   state K-PREFIX IS? state K-BASE IS? or
+   state K-SELECT IS? or state K-ASK IS? or
+   state K-CONSTRUCT IS? or state K-DESCRIBE IS? or ;
 
 \ The IRI a PREFIX or BASE declares is the current token.
 : DECLARED-IRI ( ^syntax -- )
@@ -617,8 +669,8 @@ private
 : PROLOGUE ( ^syntax -- )
    {: state :}
    begin
-      state s" PREFIX" ACCEPT$ if state READ-PREFIX true else
-         state s" BASE" ACCEPT$ if state READ-BASE true
+      state K-PREFIX TAKE? if state READ-PREFIX true else
+         state K-BASE TAKE? if state READ-BASE true
          else false then
       then
    while repeat ;

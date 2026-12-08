@@ -6,13 +6,14 @@
 \ lexer had fixed before it rejected, or rejected without a kind (T-REJECTED).
 \ A rejected token's text ends past what its rejection found. Its rejection
 \ is thrown when the parser leaves it, asks the kind it lacks, or reads its
-\ text when cut, so a parser rejection before it or at its start wins. A
-\ source that ends early, cut for its length or at a bad escape or byte, is
+\ text or id when cut, so a parser rejection before it or at its start wins.
+\ A source that ends early, cut for its length or at a bad escape or byte, is
 \ judged only before that end: a parser rejection at the start of the token
 \ lexed to it, or one a look at that token decides, is that token's own,
 \ whatever it might have become.
 
 require src/lib/sparql/syntax.f
+require src/core/rejection.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
@@ -33,6 +34,80 @@ private
 11 constant T-PUNCT
 \ A token the lexer rejects before it knows its kind.
 12 constant T-REJECTED
+
+\ At most SPELLINGS spellings take ids from 128, so ID-SLOTS is at most half
+\ full and every probe ends at a free slot; a power of two, as ID-SLOT masks.
+128 constant SPELLINGS
+128 BUFFER: ID-BYTES  \ the text of each id below 128
+SPELLINGS TYPED-BUFFER ID-TEXTS str  \ the spelling of id 128 + i
+SPELLINGS 2 * TYPED-BUFFER ID-SLOTS n  \ the spellings' ids, 0 in a free slot
+variable IDS
+0 IDS !
+
+: FILL-ID-BYTES ( -- ) 128 0 do i >U8 ID-BYTES i + c! loop ;
+FILL-ID-BYTES
+
+\ The text of id n.
+: ID$ ( n -- str )
+   {: id:n :}
+   id 128 < if ID-BYTES id + 1 >str exit then
+   id 128 - ID-TEXTS @ ;
+
+: TEXT-HASH ( str -- n )
+   str> {: text size:n :}
+   2166136261 size 0 ?do
+      text i + c@ STR:ASCII-LOWER xor 16777619 *
+   loop ;
+
+\ Whether slot n is free or holds the id of the text.
+: SLOT-FITS? ( str n -- bool )
+   ID-SLOTS @ {: text:str id:n :}
+   id 0= if true exit then
+   id ID$ text STR:=CI ;
+
+\ The slot that holds the text's id, else the free slot it would take.
+: ID-SLOT ( str -- n )
+   {: text:str :}
+   text TEXT-HASH begin SPELLINGS 2 * 1- and
+      text over SLOT-FITS? 0= while 1+ repeat ;
+
+\ The id of the text, a longer text's in any case; 0 for a text with none.
+: TEXT-ID ( str -- n )
+   {: text:str :}
+   text STR:LEN 1 = if
+      text STR:DATA c@ {: byte:n :}
+      byte 128 < if byte else 0 then exit
+   then text ID-SLOT ID-SLOTS @ ;
+
+\ Rejects the spelling past the SPELLINGS that take ids.
+: SPELLING-REJECT ( str -- )
+   {: text:str :}
+   s" E-BAD-DECLARATION" REJECTION:OPEN
+   s" `" REJECTION:EMIT-STR  text REJECTION:EMIT-STR
+   s" ` is spelling " REJECTION:EMIT-STR  SPELLINGS 1+ REJECTION:EMIT-U
+   s" , more than the " REJECTION:EMIT-STR  SPELLINGS REJECTION:EMIT-U
+   s"  that take ids" REJECTION:EMIT-STR
+   text REJECTION:AT  s" one spelling too many" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" double SPELLINGS in src/lib/sparql/lex.f" REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
+
+\ The id of the spelling, numbered if it has none.
+: ID-OF ( str -- n )
+   {: text:str :}
+   text TEXT-ID {: known:n :}
+   known 0<> if known exit then
+   IDS @ SPELLINGS = if text SPELLING-REJECT then
+   IDS @ 128 + {: id:n :}
+   text IDS @ ID-TEXTS !  1 IDS +!
+   id text ID-SLOT ID-SLOTS ! id ;
+
+s" <=" ID-OF constant K-<=
+s" >=" ID-OF constant K->=
+s" !=" ID-OF constant K-!=
+s" &&" ID-OF constant K-&&
+s" ||" ID-OF constant K-||
+s" ^^" ID-OF constant K-^^
 
 \ The token being lexed is of kind n, kept if the lexer then rejects it.
 : KIND! ( ^syntax n -- )
@@ -323,13 +398,18 @@ FILL-CLASS
       state SOURCE-PEEK 35 =
    while state SKIP-COMMENT repeat ;
 
+\ Only a word or punctuation spells an id: no other kind's text is a keyword
+\ or the text of a punctuation token.
 : TOKEN! ( ^syntax n n -- )
    {: state kind:n start:n :}
    state SYNTAX-NEXT {: token :}
    kind token TOKEN-KIND !
    false token TOKEN-REJECTED !
    state SYNTAX-SOURCE @ str> drop start +
-   state SYNTAX-POSITION @ start - >str token TOKEN-TEXT ! ;
+   state SYNTAX-POSITION @ start - >str {: text:str :}
+   text token TOKEN-TEXT !
+   kind T-WORD = kind T-PUNCT = or if text TEXT-ID else 0 then
+   token TOKEN-ID ! ;
 
 \ Steps over count hex digits; the position follows a %.
 : REQUIRE-HEX ( ^syntax n -- )
@@ -772,8 +852,8 @@ FILL-CLASS
    caught state SYNTAX-PENDING @ STR:= 0= if exit then
    start state SYNTAX-CUT-TOKEN ! ;
 
-\ Lexes the token at the position, and the white space after it, as the
-\ next: kind 0 at a whole source's end; rejected, the lexer is at the end.
+\ Lexes the next token and the white space after it: kind 0 at a whole
+\ source's end; rejected, the lexer is at the end and the id is -1 if cut.
 : LEX-NEXT ( ^syntax -- )
    {: state :}
    state SYNTAX-POSITION @ {: start:n :}
@@ -788,6 +868,8 @@ FILL-CLASS
    state SYNTAX-NEXT {: next :}
    state next TOKEN-KIND @ start TOKEN!
    true next TOKEN-REJECTED !
+   start state SYNTAX-CUT-TOKEN @ = if -1 else next TOKEN-TEXT @ TEXT-ID then
+   next TOKEN-ID !
    state SYNTAX-SOURCE @ str> nip state SYNTAX-POSITION ! ;
 
 \ Lexes on from decoded offset n, a token's start or the query's.
@@ -806,7 +888,8 @@ FILL-CLASS
    {: from to :}
    from TOKEN-KIND @ to TOKEN-KIND !
    from TOKEN-TEXT @ to TOKEN-TEXT !
-   from TOKEN-REJECTED @ to TOKEN-REJECTED ! ;
+   from TOKEN-REJECTED @ to TOKEN-REJECTED !
+   from TOKEN-ID @ to TOKEN-ID ! ;
 
 \ Throws the current token's rejection, if it has one, by lexing it again.
 : THROW-REJECTED ( ^syntax -- )
@@ -860,10 +943,11 @@ FILL-CLASS
    next TOKEN-KIND @ {: kind:n :}
    next TOKEN-TEXT @ {: text:str :}
    next TOKEN-REJECTED @ {: rejected:bool :}
+   next TOKEN-ID @ {: id:n :}
    scan execute
    at state SYNTAX-POSITION !  end state SYNTAX-WORD-END !
    kind next TOKEN-KIND !  text next TOKEN-TEXT !
-   rejected next TOKEN-REJECTED ! ;
+   rejected next TOKEN-REJECTED !  id next TOKEN-ID ! ;
 
 : LEX ( ^syntax -- )
    {: state :}
