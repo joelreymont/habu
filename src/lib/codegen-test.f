@@ -1,5 +1,5 @@
 \ codegen-test.f - the shared codegen byte buffer (src/lib/codegen.f): a text
-\ past the first mapping is kept whole, and a negative decimal keeps its sign.
+\ grown many times is kept whole, and a negative decimal keeps its sign.
 \ Run: bin/hb --load src/lib/codegen.f src/lib/codegen-test.f
 
 require src/lib/test/assert.f
@@ -8,7 +8,7 @@ require src/lib/codegen.f
 CODEGEN:BUFFER CGT-D
 CODEGEN:BUFFER CGT-W
 
-\ 1000 bytes, each the low digit of its index, past the 256-byte first mapping.
+\ 1000 bytes, each the low digit of its index.
 1000 constant CGT-LONG
 : CGT-DIGIT ( n -- n )  10 mod [char] 0 + ;
 : CGT-LONG-FILL ( -- )

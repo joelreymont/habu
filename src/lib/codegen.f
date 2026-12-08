@@ -1,59 +1,40 @@
 \ codegen.f - a shared growing byte buffer for building text: a generated word's
 \ name, or a generator tool's output. STORAGE CLASS. CALLER-OWNED: each buffer's
-\ header is its definer's dictionary storage and its text dynamic storage that
-\ grows as text is appended, so CONTENTS holds only until the next append; the
-\ module keeps no state.
+\ text lives in a vector made on first use, so CONTENTS holds only until the
+\ next append or reset; the module keeps no state.
 
 require src/lib/prelude.f
-require src/core/dynamic-storage.f
+require src/lib/heap.f
+require src/lib/vector.f
+require src/lib/adt/nullable.f
 
 package CODEGEN
 
 private
 
-\ Header: a dynamic control record (src/core/dynamic-storage.f: the head cell
-\ and its CONTROL-CELLS count cells), scratch as DYNAMIC-BUFFER's: a save or a
-\ file's object holds it released.
-1 DYNAMIC-STORAGE:CONTROL-CELLS + constant CB-CELLS
-$100 constant CB-FIRST
-CAST: CB-HEAD ( ^n -- ^^u8 )
-: CB-CTL   ( ^n -- ^n )  CELL + ;
+CAST: >CELL ( ^n -- ^nullable<VEC:vector<u8>> )
 
-\ The storage, reserved at first use: the length cell and CB-FIRST bytes.
-: CB-MAP ( ^n -- ^u8 ) {: d:^ :}
-   d CB-CTL @ 0= if
-      CELL CB-FIRST + d CB-HEAD d CB-CTL 1 DYNAMIC-STORAGE:RESERVE
-   then
-   d CB-HEAD @ ;
-: CB-LEN@  ( ^n -- n )  CB-MAP CELL-VIEW @ ;
-: CB-LEN!  ( n ^n -- )  CB-MAP CELL-VIEW ! ;
-: CB-DATA  ( ^n -- ^u8 )  CB-MAP CELL + ;   \ content bytes past the length
-
-\ Room for one more byte. RESERVE at least doubles storage it grows and keeps
-\ its bytes.
-: CB-ROOM ( ^n -- ) {: d:^ :}
-   CELL d CB-LEN@ + 1 + d CB-HEAD d CB-CTL 1 DYNAMIC-STORAGE:RESERVE ;
-
-: CB-HEADER, ( -- )
-   CB-CELLS cells SCRATCH-ALLOT ;
+: VECTOR ( ^n -- ^VEC:vector<u8> ) {: d:^ :}
+   d >CELL @ MATCH nullable
+      none OF HEAP:ALLOCATOR VEC:NEW-BYTES dup NULLABLE:SOME d >CELL ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 public
 
-\ Defines NAME as a buffer descriptor. `CODEGEN:BUFFER NAME` reads like
-\ `create`. The definer has no trailing colon: a package word ending in `:`
-\ cannot be resolved through a `CODEGEN:` qualifier.
+\ Defines NAME as a buffer descriptor, its cell scratch so a save holds no
+\ vector. `CODEGEN:BUFFER NAME` reads like `create`. The definer has no
+\ trailing colon: a package word ending in `:` cannot be resolved through a
+\ `CODEGEN:` qualifier.
 : BUFFER ( -- )
-   create CB-HEADER,  does> ( -- ^n ) ;
+   create 1 cells SCRATCH-ALLOT  does> ( -- ^n ) ;
 
-: RESET ( ^n -- )  0 swap CB-LEN! ;
+: RESET ( ^n -- )  VECTOR 0 VEC:RESIZE ;
 
 : APPEND-BYTE ( n ^n -- ) {: c:n d:^ :}
-   d CB-ROOM
-   c >U8  d CB-DATA d CB-LEN@ +  c!
-   d CB-LEN@ 1 + d CB-LEN! ;
+   c >U8  d VECTOR VEC:PUSH  c! ;
 
-: APPEND-STRING ( str ^n -- ) {: s:str d:^ :}
-   0 begin dup s STR:LEN < while  dup s STR:DATA + c@ d APPEND-BYTE  1 +  repeat drop ;
+: APPEND-STRING ( str ^n -- )  VECTOR VEC:APPEND ;
 
 private
 
@@ -69,6 +50,6 @@ public
    v 0 < if [char] - d APPEND-BYTE then
    v 0 > if v negate else v then d CB-DIGITS ;
 
-: CONTENTS ( ^n -- str ) {: d:^ :}  d CB-DATA d CB-LEN@ >str ;
+: CONTENTS ( ^n -- str )  VECTOR VEC:BYTES ;
 
 ;package
