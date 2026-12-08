@@ -43,6 +43,7 @@ require src/lib/fmt.f
 require src/lib/sparql/lex.f
 require src/core/rejection.f
 require src/lib/siphash.f
+require src/habu/fnv.f
 require src/lib/vector.f
 
 package SPARQL
@@ -895,28 +896,35 @@ FILL-RANKS
    state state a NODE-B@ state b NODE-B@ RECURSE 0= if false exit then
    state state a NODE-C@ state b NODE-C@ RECURSE ;
 
-\ Absorbs expression e, or 0, so that expressions SAME-EXPRESSION? finds
-\ one absorb the same words.
-: ABSORB-EXPRESSION ( ^syntax ^SIPHASH:state n -- )
-   {: state sip e:n :}
-   e 0= if sip -1 SIPHASH:ABSORB-WORD exit then
+\ A head's op, which follows its text, or an IRI's call's keyed text digest:
+\ that call has op 0, and unkeyed, crafted calls collide in every SEEN? scan.
+: HEAD-WORD ( ^syntax n -- n )
+   {: state e:n :}
+   state e NODE-OP@ {: op:n :}
+   op 0<> if op exit then
+   state SYNTAX-NAMES INTERNS-HASH {: sip :}
+   sip state e TEXT$ ABSORB-TEXT sip SIPHASH:FINISH ;
+
+\ Digest h mixed with expression e, or 0, so that expressions
+\ SAME-EXPRESSION? finds one mix the same words.
+: MIX-EXPRESSION ( ^syntax n n -- n )
+   {: state h:n e:n :}
+   e 0= if h -1 FNV:STEP exit then
    state e NODE-K {: k:n :}
    k N-UNDEF <= if
-      sip k SIPHASH:ABSORB-WORD
-      state e VARIABLE? if sip state e TEXT$ ABSORB-TEXT exit then
-      sip e SIPHASH:ABSORB-WORD exit
+      k N-VAR = if state e NODE-VALUE@
+      else k N-BNODE = if 0 else e then then
+      h k FNV:STEP swap FNV:STEP exit
    then
-   state e HEADED? 0= if sip e SIPHASH:ABSORB-WORD exit then
-   sip k SIPHASH:ABSORB-WORD sip state e TEXT$ ABSORB-TEXT
-   sip state e NODE-FLAGS@ SIPHASH:ABSORB-WORD
-   state sip state e NODE-A@ RECURSE
-   state sip state e NODE-B@ RECURSE
-   state sip state e NODE-C@ RECURSE ;
+   state e HEADED? 0= if h e FNV:STEP exit then
+   h k FNV:STEP state e HEAD-WORD FNV:STEP
+   state e NODE-FLAGS@ FNV:STEP
+   state swap state e NODE-A@ RECURSE
+   state swap state e NODE-B@ RECURSE
+   state swap state e NODE-C@ RECURSE ;
 
-: EXPRESSION-HASH ( ^syntax n -- n )
-   {: state e:n :}
-   state SYNTAX-NAMES INTERNS-HASH {: sip :}
-   state sip e ABSORB-EXPRESSION sip SIPHASH:FINISH ;
+\ A digest that only filters a scan SAME-EXPRESSION? settles.
+: EXPRESSION-HASH ( ^syntax n -- n ) 0 swap MIX-EXPRESSION ;
 
 \ An expression and its EXPRESSION-HASH.
 STRUCTURE hashed DERIVE addr FIELD node n FIELD digest n ;STRUCTURE
