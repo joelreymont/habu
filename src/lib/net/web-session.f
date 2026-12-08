@@ -524,13 +524,12 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    asked HTTP:QUERY$ {: q:str :}
    q STR:LEN 0 > if [char] ? buf VEC:PUSH c! q buf VEC:APPEND then ;
 
-\ The target the request's page returns to, in the vector, `/` when the rule
-\ rejects it.
+\ The target the request's page returns to, in the vector, `/` when its state
+\ would pass STATE-MOST. HTTP admits only a target of `/`, then bytes $21 to $7E.
 : RETURN-TO ( HTTP:request ^VEC:vector<u8> -- )
    {: asked:HTTP:request buf:^ :}
    asked buf TARGET+
-   buf VEC:COUNT URL-LEN SECRET-LEN + 1+ STATE-MOST > 0=
-   buf VEC:BYTES TARGET? and if exit then
+   buf VEC:COUNT URL-LEN SECRET-LEN + 1+ STATE-MOST > 0= if exit then
    buf 0 VEC:RESIZE  s" /" buf VEC:APPEND ;
 
 \ The authorization request for the challenge and the request's page, in the

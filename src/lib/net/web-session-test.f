@@ -18,9 +18,9 @@
 \ origin_rejected and keeps the session; END clears the session cookie, with or
 \ without one, and the ended session is 401 signed_out, as is a session unused
 \ longer than idle, and the most milliseconds an idle holds admit a session; a
-\ target with a byte outside $21..$7E, or whose state would pass an eighth of a
-\ request head, returns to `/`, and so does a callback's state that names
-\ another host or passes that eighth; START while serving and before ISSUER! and
+\ target whose state would pass an eighth of a request head returns to `/`, and
+\ so does a callback's state that names another host, holds a byte outside
+\ $21..$7E or passes that eighth; START while serving and before ISSUER! and
 \ CLIENT! is E-HTTP-STATE, and an http authorize URL to a named host, one with a
 \ fragment, a redirect URI with a query or a brace, a scope with two spaces and
 \ an idle of 0 are E-OPERAND naming the setting; a second START on the redirect
@@ -564,9 +564,6 @@ EDGE-LEN 1+ BUFFER: EDGE-PAGE
    EDGE-PAGE len >str ;
 
 : TARGETS ( -- )
-   s" a target with a byte outside $21..$7E returns to /" T-LABEL
-   S\" /page?x=\xC3\xA9" s" user-9" SIGNED 302 T=
-   LOCATION$ s" /" URL T$=
    s" the longest target whose state fits STATE-MOST returns to itself"
    T-LABEL
    EDGE-LEN EDGE$ s" user-9" SIGNED 302 T=
@@ -607,6 +604,10 @@ OVERLONG-LEN BUFFER: OVERLONG
 : RETARGETS ( -- )
    s" a callback whose state's target is @evil.example/ returns to /" T-LABEL
    s" QGV2aWwuZXhhbXBsZS8" RETARGET-CALLED 302 T=
+   LOCATION$ s" /" URL T$=
+   s" a callback whose state's target holds a byte outside $21..$7E returns to /"
+   T-LABEL
+   s" L3BhZ2U_eD3DqQ" RETARGET-CALLED 302 T=
    LOCATION$ s" /" URL T$=
    s" a callback whose state passes STATE-MOST returns to /" T-LABEL
    OVERLONG$ RETARGET-CALLED 302 T=
