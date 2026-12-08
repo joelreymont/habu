@@ -175,7 +175,7 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if exit then
    sym FACTS-SAME? if
       CK-LIVE-PEND? 0= if exit then
-      DOES-SPLIT @ 0 <> if exit then
+      DOES-HELD @ 0 <> if exit then
       sym FACTS-TAGS
       RQM @ 0= if TEXT TEXT-LEN @ >str ndict@ FACTS! exit then
    then
@@ -195,13 +195,11 @@ BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
    sym FACTS-TAGS
    RQM @ 0= ;
 
-\ A does> clause's publication, once the definer's record ix is appended, or -1
-\ for none: it rejects nothing and marks only ix's own symbol, never a name's.
-: DOES-PUBLISHED ( n bool -- )
-   {: ix:n committed:bool :}
-   ix 0 < if 0 else ix REC-AT REC-HOME-SYM then {: sym:n :}
-   sym committed CHECKER-NATIVE-DOES-FINISH
-   committed 0= if exit then
+\ The facts text of a does> definer whose record ix is appended: it rejects
+\ nothing and marks only ix's own symbol, never a name's.
+: DOES-PUBLISHED ( n -- )
+   {: ix:n :}
+   ix REC-AT REC-HOME-SYM {: sym:n :}
    sym FACTS-TEXT? 0= if exit then
    TEXT TEXT-LEN @ >str ix FACTS!
    sym NORET-CREATES@ {: made:n :}
@@ -245,7 +243,7 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
    {: s:str :}
    CK-LIVE-PEND? 0= if exit then
    CK-CLOSED-OPEN @ 0= if exit then
-   DOES-SPLIT @ 0 <> if exit then
+   DOES-HELD @ 0 <> if exit then
    CK-CLOSED-SYM @ CK-CLOSED-IX @ CK-CLOSED-OFF@ CK-PEND-SYM {: sym:n :}
    sym 0= if exit then
    s CHECKER-RECORD-SYM? sym <> if exit then

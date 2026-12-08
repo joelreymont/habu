@@ -1688,12 +1688,8 @@ variable TICK-BODY-VERDICT
    b [: TICK-BODY-RUN ;] WITH-BODY-TICK-ORDER
    IF true TICK-REMAINDER ! 2 ELSE TICK-BODY-VERDICT @ THEN BODY-VERDICT ;
 
-\ The pre-pass's own does>-clause entry point. It is not the engine's
-\ CHECK-DOES!: this scan reaches a clause AFTER the definer's own body has been
-\ checked and recorded, so the checker must not latch the created effect here -
-\ the next record belongs to the next definition. What this scan learns about a
-\ definer it READ goes into the table above instead. It takes the definer's
-\ name, which names the clause in the diagnostic of a rejected one.
+\ The pre-pass's entry for a does> clause: what it learns of a definer it read
+\ goes into the table above, and the definer's name names a rejected clause.
 : CHECK-DOES-BODY ( str str str -- n )
    NCOMP-DISPATCH:DECL-VERIFY-SOURCE-DOES-OFF OWNER-XT DOES-ACTION execute ;
 

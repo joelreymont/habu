@@ -1445,3 +1445,26 @@ child born after it; and a `Reads` of a `"spawning"` process with its stop
 pending that answers `"settled"`. One fails Ends: a hold in `holding` that
 goes on to `holding` without the budget test (`Go(next)` in place of
 `Go(After(next, s))`), a process asleep for ever.
+
+## DoesFrame
+
+`DoesFrame.tla` models the checker frame of one `create … does>` definer as
+the native compiler drives its DOES-FRAME table
+(`src/compiler/native/does-frame.f`). It proves that no step meets a
+pair outside the table, that the definer's frame is on the stack exactly while
+the machine is not idle and is closed once per push, that every exit returns to
+idle with no frame and no effect, and that the definer's record is published,
+kept or rolled back once. The bound is two compile units, each a colon word, a
+checked definer or a TRUSTED: definer, its unit giving the definer a record
+or not, with one inner scope per scan: 784 distinct states.
+`DoesFrameFollows.tla` ties it to the code: every step that moves the frame is
+one line of `DoesFrameTable.tla`, and every line's step moves as it says;
+`test/certify-does-definer.f` keeps that file equal to the table.
+`DoesFrameFollows.cfg` checks DoesFrame's properties and Follows:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/DoesFrameFollows.cfg spec/DoesFrameFollows.tla
+```
+
+Two mutants must fail: a SettleFail that skips Close violates OneFrame; a line
+of `DoesFrameTable.tla` moved to another state violates Follows.

@@ -75,10 +75,10 @@ START
 : DEFINER-USE ( -- ) 3 DEFINER-FOLLOW ;
 CHECK-DEFINER
 
-\ A definer whose does> clause alone binds a recovery record is rolled back, so a
-\ word that calls it is reported undefined.
+\ A definer whose does> clause alone binds a recovery record stays as a recovery
+\ record, so a word that calls it is withheld with no second report.
 : CHECK-CLAUSE-DEFINER ( -- )
-   FINISH 2 <> if s" native clause definer recovery count" 1 die then
+   FINISH 1 <> if s" native clause definer recovery count" 1 die then
    s" CLAUSE-DEFINER" get-current search-wl 0<> if s" native clause definer published" 1 die then
    s" CLAUSE-USE" get-current search-wl 0<> if s" native clause definer caller published" 1 die then ;
 
@@ -88,10 +88,10 @@ START
 : CLAUSE-USE ( -- ) 3 CLAUSE-DEFINER ;
 CHECK-CLAUSE-DEFINER
 
-\ A TRUSTED: definer whose head binds a recovery record is rolled back, as its
-\ declared record has no recovery mark; a word that calls it is reported undefined.
+\ A TRUSTED: definer whose head binds a recovery record keeps its declared record
+\ as a recovery record, so a word that calls it is withheld with no second report.
 : CHECK-TRUSTED-DEFINER ( -- )
-   FINISH 2 <> if s" native trusted definer recovery count" 1 die then
+   FINISH 1 <> if s" native trusted definer recovery count" 1 die then
    s" TRUSTED-DEFINER" get-current search-wl 0<> if s" native trusted definer published" 1 die then
    s" TRUSTED-DEFINER-USE" get-current search-wl 0<> if s" native trusted definer caller published" 1 die then ;
 

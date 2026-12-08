@@ -18,6 +18,7 @@ require src/compiler/native/checker-owner.f
 require src/compiler/native/dict.f
 require src/compiler/native/emission.f
 require src/compiler/native/publish.f
+require src/compiler/native/does-frame.f
 require src/compiler/native/callback-stub.f
 
 package NDEFINITION
@@ -27,7 +28,6 @@ public
 \ Everything the run needs, parked in cells: the whole run is one quotation under catch (compiler.f RUN).
 0 CWORK-VARIABLE M-VERDICT n                   \ the verdict the recorded scan reached
 0 CWORK-VARIABLE M-SIG-REJECTED bool           \ the checker rejected a TRUSTED: definition's signature
-0 CWORK-VARIABLE M-DOES-FRAME n                \ checker-owned transaction spans a split compilation
 0 CWORK-VARIABLE M-DOES n                      \ byte split after `does> `, or zero
 0 CWORK-VARIABLE M-DOES-SIG ^u8
 0 CWORK-VARIABLE M-DOES-SIG-U n
@@ -46,16 +46,13 @@ public
 private
 
 EXPORT BOOT:data-base
-EXPORT CHECK:DOES-PUBLISHED
 EXPORT CHECK:CLOSER-ARM
 EXPORT CHECK:TRUST-DECLARED
 EXPORT CHECK:CHECK-UNJUDGED!
-EXPORT CHECK:CHECKER-NATIVE-DOES-BEGIN
 EXPORT CHECK:CHECK-DOES-DIN-CELLS
 EXPORT CHECK:CHECK-DOES-DOUT-CELLS
 EXPORT CHECK:CHECK-UNRECORDED-DIN
 EXPORT CHECK:CHECK-UNRECORDED-DOUT
-EXPORT CHECK:CHECKER-NATIVE-DOES-COMMIT
 
 0 CWORK-VARIABLE M-SRC ^u8
 0 CWORK-VARIABLE M-SRC-U n
@@ -159,13 +156,13 @@ public
 \ `does>` token and checks the clause (CHECK-DOES-CLAUSE).
 : CHECK-DOES-HEAD ( -- )
    DOES-CUT-CK
-   CHECKER-NATIVE-DOES-BEGIN
-   1 M-DOES-FRAME !
+   DOES--FRAME-INPUT:START DOES-FRAME:MOVE
    M-DOES @ {: cut:n :}
    M-SRC @ cut DOES-SPAN - >str CHECK-PARENT
    TRUSTED? if drop else -1 <> if E-COMP-VERDICT throw then then
    \ The clause's scan clears the checker's recovery flag, so keep the head's.
-   RECOVERY-USED? M-HEAD-RECOVERY ! ;
+   RECOVERY-USED? M-HEAD-RECOVERY !
+   DOES--FRAME-INPUT:HEAD DOES-FRAME:MOVE ;
 
 \ The `does>` clause, named for a rejection by the unit's name. The checker's
 \ token ordinal first steps past the `does>` keyword between the two bodies.
@@ -176,8 +173,10 @@ public
    M-SRC @ cut +  M-SRC-U @ cut -  >str {: c:str :}
    c CLOSER-ARM
    c  M-DOES-SIG @ M-DOES-SIG-U @ >str
-   CHECKER-OWNER:DOES-CHECK ns CLAUSE-CK
+   CHECKER-OWNER:DOES-CHECK {: v:n eff:n :}
+   v ns CLAUSE-CK
    CHECK-DOES-DIN-CELLS 0 <  CHECK-DOES-DOUT-CELLS 0 <  or if E-COMP-ARITY throw then
+   eff DOES-FRAME:CLAUSE
    -1 ;
 
 public
@@ -285,13 +284,7 @@ private
 \ Drops a rejected definition's checker records from M-STORE-END on, or its
 \ does> frame, so a redefinition is no duplicate.
 : RETRACT ( -- )
-   M-DOES @ 0<> if
-      M-DOES-FRAME @ 0<> if
-         -1 false DOES-PUBLISHED
-         0 M-DOES-FRAME !
-      then
-      exit
-   then
+   M-DOES @ 0<> if DOES--FRAME-INPUT:FAIL DOES-FRAME:MOVE exit then
    M-STORE-END @ CHECKER-RETRACT-RECORDS ;
 
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
@@ -320,28 +313,18 @@ public
 \ address in the input places a rejection there on its line.
 : CLOSE$ ( -- str ) READ-AT @ data-base TKL-CELL + @ >str ;
 
-private
-
-\ A recovery-bound head's scan marks its record (checker.f RECOVERY-RECORD)
-\ unless deferred; a TRUSTED: head's newer TRUST-DECL record has none.
-: HEAD-MARKED? ( -- bool )
-   M-HEAD-RECOVERY @ TRUSTED? 0= and ;
-
-public
-
 \ Rolls back a unit whose compile ended with code rc, and throws nothing: the
 \ compile throws rc in its catch's own unit, which keeps a carried record.
 : SETTLE-UNIT ( n -- )
    {: rc:n :}
    rc E-COMP-RECOVERY = if
-      \ A HEAD-MARKED? definer keeps its checker records, as a withheld colon
-      \ word does; every other withheld definer is rolled back.
-      M-DOES-FRAME @ 0<> if
-         -1 HEAD-MARKED? DOES-PUBLISHED
-         HEAD-MARKED? if CHECKER-NATIVE-DOES-COMMIT then
-         0 M-DOES-FRAME !
+      \ A withheld definer whose unit gave it no record to mark is rolled back.
+      M-DOES @ 0<> if
+         M-STORE-END @ DOES-FRAME:MADE? 0= if
+            DOES--FRAME-INPUT:FAIL DOES-FRAME:MOVE exit
+         then
       then
-      exit
+      DOES--FRAME-INPUT:WITHHELD DOES-FRAME:MOVE exit
    then
    rc 0 <> if RETRACT then ;
 
@@ -352,7 +335,6 @@ public
    0 M-VERDICT !
    false M-SIG-REJECTED !
    CHECKER-RECORDS-END M-STORE-END !
-   0 M-DOES-FRAME !
    DOES-BYTE@ M-DOES !
    DOES-SIG-FIELD @ M-DOES-SIG !
    data-base TCSIG-U-CELL + @ M-DOES-SIG-U !

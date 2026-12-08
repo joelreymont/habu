@@ -15,6 +15,7 @@ require src/compiler/binding.f
 require src/compiler/native/abi.f
 require src/compiler/native/checker-owner.f
 require src/compiler/native/dict.f
+require src/compiler/native/does-frame.f
 require src/compiler/native/emission.f
 require src/compiler/native/shadow.f
 require src/compiler/workspace.f
@@ -23,9 +24,7 @@ package NPUB
 
 private
 
-EXPORT CHECK:DOES-PUBLISHED
 EXPORT CODE-RECLAIM:TRUNCATE
-EXPORT CHECK:CHECKER-NATIVE-DOES-COMMIT
 EXPORT XREF:XREF-EXT?
 
 : CODE-WINDOW ( str n -- ) {: s:str dst:n :}
@@ -225,10 +224,10 @@ public
    idx NSHADOW:PUBLISH
    fn off + size off - does-record
    idx APPEND-PENDING
-   idx true DOES-PUBLISHED
+   DOES--FRAME-INPUT:PUBLISH DOES-FRAME:MOVE
    REC-WIDE-PUBLISH
    idx 1+ APPEND-PENDING
-   CHECKER-NATIVE-DOES-COMMIT ;
+   DOES--FRAME-INPUT:COMMIT DOES-FRAME:MOVE ;
 
 : NEXT-SLOT ( -- n )
    cp@ ;

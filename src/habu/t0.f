@@ -3233,13 +3233,11 @@ EXPORT CHECKER-TAPE:DISARM
 
 : COPY-WORD? ( -- bool ) RECORDER @ RECORDING =  TARGET-FLAG? 0= and  STEPS-FIT? and ;
 
-\ A `does>` publication ends the split's checker frame, which RETRACT and
-\ SETTLE-UNIT read.
 : PUBLISH-IT ( -- )
    BODY-KIND @ MATCH body
       compiled OF
          M-DOES @ 0<> if
-            CLAUSE @ NPUB:PUBLISH-PENDING-DOES  0 M-DOES-FRAME !
+            CLAUSE @ NPUB:PUBLISH-PENDING-DOES
          else
             COPY-WORD? if CODED$ NPUB:PUBLISH-PENDING-COPY
             else NPUB:PUBLISH-PENDING then

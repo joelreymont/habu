@@ -6,6 +6,7 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/test/eval.f
+require src/lib/test-fsm.f
 require src/lib/codegen.f
 require src/lib/ffi-abi.f
 require src/habu/verify-source.f
@@ -500,6 +501,12 @@ defer CDD-VSAME ( mut-view<p,q,a,u8> mut-view<p,q,a,u8> -- )
    s" C59 ( -- n n ) CERTIFY-DOES-DEFINER:CDD-QX-MADE" CDD-VERDICT ACCEPTED T=
    s" C60 ( -- n ) CERTIFY-DOES-DEFINER:CDD-QX-MADE" CDD-VERDICT REJECTED T= ;
 
+\ The native compiler's frame machine is the table its model checks.
+: CDD-SECTION-FRAME-TABLE ( -- )
+   s" DOES-FRAME is the table spec/DoesFrameTable.tla holds" T-LABEL
+   s" src/compiler/native/does-frame.f" s" DOES-FRAME" s" DoesFrame"
+   TEST-FSM:TABLE-IS-MODEL ;
+
 \ Each scan runs with its probes in one scope that opens no package: a source
 \ naming this file's private fixtures opens the package and is probed qualified.
 T-RESET
@@ -527,6 +534,7 @@ CDD-SECTION-QUIET-CLAUSE
 CDD-SECTION-PATCH
 CDD-SECTION-QUALIFIED
 CDD-SECTION-OWN-TAIL-LIVE
+CDD-SECTION-FRAME-TABLE
 T-REPORT
 
 ;package

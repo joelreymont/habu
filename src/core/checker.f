@@ -482,29 +482,18 @@
 \ or enumerating while a check owns one or a visitor runs, is rejected before
 \ it touches either.
 \
-\ Created effects: DOESEFF carries the effect a `create … does>` definer gives
-\ its created words from the clause check, which sees the clause but not the
-\ definer's name, to the definer's body check, which sees the name but not the
-\ clause. The native compiler checks the definer first and sets the latch at
-\ its publication. The latch (DOESPEND) fails closed, since the two checks also
-\ run in the other order and a latch left armed would teach the next record
-\ that an ordinary word creates something. Every body check steps it: a
-\ certified clause becomes a body check under way, and any other state clears.
-\ Only that body check's record takes it (DOES-EFF-TAKE); a rejected clause
-\ clears instead of arming, and a publication clears what it left. The
-\ unjudged scan is no body check: on return it restores the latch, a TRUSTED:
-\ definer's publication steps it, and on a throw it clears. A wrapper of a
-\ definer inherits the same effect when its body makes exactly one definer call
-\ on a straight line, with no control frame, quotation, `exit`, `leave` or
-\ `recurse`: the walk of every certified body counts the calls (WRAPN, WRAPC)
-\ and notes any bend (WRAPBENT), since a wrapper compiled in this process has
-\ no text. Every walk that is not a definition's own body clears these, and a
-\ candidate never inherits: its record is truncated when the scope ends. The
-\ same walk notes a `create` or definer call made before any bend (WRAPMADE):
-\ a head that reaches `does>` without one is rejected there, since the clause
-\ would have no word of this definition's to act for. Only a scan's start
-\ clears WRAPMADE. A facts read inside the walk keeps all of this state for
-\ the definition's own record (READ-ENTER).
+\ Created effects: a certified `create … does>` clause's check answers the
+\ effect its definer gives its created words. A wrapper of a definer inherits
+\ the same effect when its body makes exactly one definer call on a straight
+\ line, with no control frame, quotation, `exit`, `leave` or `recurse`: the walk
+\ of every certified body counts the calls (WRAPN, WRAPC) and notes any bend
+\ (WRAPBENT), since a wrapper compiled in this process has no text. Every walk
+\ that is not a definition's own body clears these, and a candidate never
+\ inherits: its record is truncated when the scope ends. The same walk notes a
+\ `create` or definer call made before any bend (WRAPMADE): a head that reaches
+\ `does>` without one is rejected there, since the clause would have no word of
+\ this definition's to act for. Only a scan's start clears WRAPMADE. A facts
+\ read inside the walk keeps all of this state for the definition's own record.
 \
 \ The checker overlay: a replay binds every name through the engine's own
 \ lookup, so while it runs the engine's dictionary holds what a compile of the
@@ -14243,31 +14232,9 @@ CUR-DEFAULT
      drop P>REST
    REPEAT drop RES-FALSE ;
 
-\ DOESEFF holds the effect a `create … does>` definer gives its created words:
-\ the clause signature, certified against the clause body by CHECK-DOES!, as an
-\ anonymous effect record's offset+1.
-\   0  nothing latched
-\   1  a clause certified: the next body check is the definer's own
-\   2  that body check is under way; only its record takes it
-variable DOESEFF   0 DOESEFF !
-variable DOESPEND  0 DOESPEND !
-\ 1 from CHECKER-NATIVE-DOES-BEGIN to CHECKER-NATIVE-DOES-FINISH: CHECK-FACTS
-\ writes no facts text while a does> head and its clause are checked apart.
-variable DOES-SPLIT   0 DOES-SPLIT !
-
-: DOES-EFF-CLEAR ( -- )
-   0 DOESEFF !  0 DOESPEND ! ;
-
-: DOES-EFF-ARM ( n -- ) {: off:n :}         \ the created effect's record offset+1
-   off DOESEFF !  1 DOESPEND ! ;
-
-: DOES-EFF-STEP ( -- )
-   DOESPEND @ 1 = IF 2 DOESPEND ! EXIT THEN
-   DOES-EFF-CLEAR ;
-
-: DOES-EFF-TAKE ( -- n )                    \ the created effect of the record being published
-   DOESPEND @ 2 = IF DOESEFF @ ELSE 0 THEN
-   DOES-EFF-CLEAR ;
+\ True while a does> definer's head and clause are checked apart: a check
+\ ends at `does>` and writes no facts text.
+variable DOES-HELD   0 DOES-HELD !
 
 SCRATCH{
 variable WRAPN     0 WRAPN !
@@ -14295,8 +14262,7 @@ variable RECW   0 RECW !
 }SCRATCH
 : REC-WIDE-PUBLISH ( -- )
    RECW @ 0 <> IF wide-mark THEN
-   0 RECW !
-   DOES-EFF-CLEAR ;                   \ no definition's clause outlives its own publication
+   0 RECW ! ;
 
 EXPORT CHECKER-EFFECT-AUTHORITY:PUBLISH
 
@@ -14372,8 +14338,11 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
    rec ER.ACTIVE @ EFF-RECOVERY =
    rec USIG-OFF RECOVERY-NEW? and ;
 
-: RECOVERY-RECORD ( -- )
-   EFF-RECOVERY CHECKER-REC-SYM @ USIG-NEWEST 1- E-PTR ER.ACTIVE ! ;
+: RECOVERY-RECORD-OF ( n -- )
+   {: sym:n :}
+   EFF-RECOVERY sym USIG-NEWEST 1- E-PTR ER.ACTIVE ! ;
+
+: RECOVERY-RECORD ( -- ) CHECKER-REC-SYM @ RECOVERY-RECORD-OF ;
 
 \ A rollback lowers SYM-N and SYM-STR-U only here. The indexes retire while HIDX
 \ can read the symbol records; zeroed records and bytes leave no retired symbol
@@ -20973,7 +20942,6 @@ package CHECKER-EFFECT-AUTHORITY
 private
 EXPORT CHECK:CTL-FLAGS-SYM
 EXPORT CHECK:CTL-MASKS-SYM
-EXPORT CHECK:DOES-EFF-TAKE
 EXPORT CHECK:MADE-FACTS
 EXPORT CHECK:NORET-ADD-CREATES
 EXPORT CHECK:NORET-CREATES@
@@ -20981,11 +20949,11 @@ EXPORT CHECK:NORET-NONZERO@
 EXPORT CHECK:NORET-PASS@
 EXPORT CHECK:NORET-ADD-PASS
 EXPORT CHECK:WRAP-TAKE
-\ Both takes are unconditional, so a latch never outlives one record. An entry
-\ appended for the authority bit alone carries the symbol's masks forward.
+\ The take of a wrapper's created effect is unconditional, so its latch never
+\ outlives one record; an entry for the authority bit alone keeps the masks.
 : STORE ( n bool -- ) {: sym:n external:bool :}
-   DOES-EFF-TAKE WRAP-TAKE {: latched:n wrapped:n :}
-   external IF latched 0 <> IF latched ELSE wrapped THEN ELSE 0 THEN {: creates:n :}
+   WRAP-TAKE {: wrapped:n :}
+   external IF wrapped ELSE 0 THEN {: creates:n :}
    sym CTL-FLAGS-SYM {: old:n :}
    old EFFECT-EXTERNAL CTL-GENERATES or invert and
    external IF EFFECT-EXTERNAL or THEN
@@ -25954,16 +25922,11 @@ private
 \ The engine's publish tail runs before the record is findable (absent from
 \ `search-wl` at its own tail, present one statement later), so a definer-facing
 \ registration must never consult the dictionary.
-\ A trusted definer's clause is taken here by stepping the latch the clause
-\ armed: `TRUSTED: D ( … ) create … does> ( … ) ;` runs CHECK-DOES! at its `;`,
-\ but a trusted definition has no body check to step the latch past state 1.
-\ The step is unconditional: a latch in any other state dies here.
 \ Source cannot call it: a declaration registered here asks nothing, so it would record
 \ any effect for a name in the open section's wordlist.
 : TRUST-DECL-RECORD ( str str -- n )
    {: ns:str ss:str :}
-   WRITE-WINDOW-CK                       \ before the does> latch steps
-   DOES-EFF-STEP
+   WRITE-WINDOW-CK                       \ before DL-NEW moves
    0 DL-NEW !
    ns ss TRUST-USIG!
    {: outcome:n :}
@@ -28126,8 +28089,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    FO-RESET
    t STR:LEN TOKBUF-ENSURE
    t STR:DATA TBASE !  t STR:LEN TBLEN !  NEW
-   CHECK-CLEAR
-   DOES-EFF-STEP ;                     \ only the check that FOLLOWS a clause is its definer's
+   CHECK-CLEAR ;
 
 \ ---- reporting one token to the source-tape observer ---------------------------
 \ The report follows the judgement: a string literal's body is known only after

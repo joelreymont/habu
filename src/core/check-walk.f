@@ -1661,8 +1661,8 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    WRITE-WINDOW-CK
    -1 PARSE-COMPLETE !
    s CHECK-RESET
-   DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN CHECK-SCAN
-   DOES-SPLIT @ 0 <>  TORDER-SCAN-UNKNOWN @ 0=  and IF s" does>" DOES-UNMADE-REJECT THEN
+   DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN CHECK-SCAN
+   DOES-HELD @ 0 <>  TORDER-SCAN-UNKNOWN @ 0=  and IF s" does>" DOES-UNMADE-REJECT THEN
    \ A definition left to the run makes only itself, so it marks its own name.
    SIG-UNRES @ SGBAD @ 0= and IF
       0 LAYOUT-XPORT !  0 BIND-HORIZON !  CK-CLOSE-CLEAR
@@ -1685,16 +1685,16 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    THEN
    \ A body that walked no token past its name is pinned at its closer.
    FAILSET @ 0=  FAILTU @ 0=  NAME-PINNED? or  and IF
-      DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN CLOSER-PIN!
+      DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN CLOSER-PIN!
    THEN
    0 LAYOUT-XPORT !                  \ boundary unification is never in transport mode
-   DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN CHECK-FOLD-EXITS
+   DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN CHECK-FOLD-EXITS
    CONM @ 0 <> IF MD-CON-TRUNC MDIAG! THEN     \ latch truncation BEFORE the boundary
    FIELD-LOAN-PENDING @ IF MD-FIELD-NAME MDIAG! SCOPE-FIELD-REJECT THEN
    CHECKER-MATCH-MODE @ 0 <>  MF-DEPTH @ 0 <>  or IF MD-TRUNC MDIAG! THEN   \ unify pins its own mismatch
    CHECK-NO-BORROW
    PATH-MAY? {: may:bool :}
-   DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN MAY-END
+   DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN MAY-END
    CHECK-SIG? CHECK-RETURNS? and OK @ and IF PASS-FACT ELSE 0 THEN CTLPNEW !
    END-COERCES? {: coerces:bool :}
    CHECK-SIG? CHECK-RETURNS? and coerces and IF CHECK-FRESH-OUTPUT THEN
@@ -1714,7 +1714,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CHECK-RET-SIG? coerces and IF SGROUT @ RSUNI-COERCE THEN
    LIN-TAINT-RAISE                                    \ before RECUR-CHECK meets the recursive calls
    CHECK-SIG? OK @ and IF NP-CHECK THEN               \ declared quantifiers must stay parametric
-   NPBAD @ 0= IF DOES-SPLIT @ 0 <> IF s" does>" ELSE s" ;" THEN DUE-RAISE THEN
+   NPBAD @ 0= IF DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN DUE-RAISE THEN
    \ Only a body whose deferred pairs pass takes the declared rows: a rejection renders its own.
    OK @ IF
       CHECK-SIG? CHECK-RETURNS? and coerces and IF SGIN @ BROW !  SGOUT @ DCUR ! THEN
@@ -2195,11 +2195,11 @@ package CHECK
 \ the checker cells such a walk moves.
 : CELLS-KEPT ( R [ R -- S ] -- S )
    RECOVERY-USED?  BIND-HORIZON @  CHK-PROBE @  PU-N @  CUR-DONE @  CUR-GAP @
-   VSIG @  DOESEFF @  DOESPEND @
-   {: recovery:bool horizon:n probe:n pu:n done:n gap:n vsig:n eff:n pend:n :}
+   VSIG @
+   {: recovery:bool horizon:n probe:n pu:n done:n gap:n vsig:n :}
    [: recovery RECOVERY-USED!  horizon BIND-HORIZON !  probe CHK-PROBE !
       pu PU-N !  done CUR-DONE !  gap CUR-GAP !
-      vsig VSIG !  eff DOESEFF !  pend DOESPEND ! ;] finally ;
+      vsig VSIG ! ;] finally ;
 
 \ Runs Q in a candidate scope of its own, off the completion cursor.
 : CANDIDATE-WALK ( R [ R -- S ] -- S )
@@ -2312,19 +2312,13 @@ EXPORT CHECKER-EFFECT-AUTHORITY:SCAN
 \ A TRUSTED: definition's declared effect is the assertion: the body is scanned
 \ only to fill the source tape the optimizing elaborator reads, and its verdict
 \ is never acted on, so the verdict's record stays silent while BWIN-UNJUDGED
-\ is set; a rejection that stops the definition still prints. A scan that
-\ returns leaves the clause latch as it found it: its record grants no
-\ authority. A scan that throws abandons the definition, so it clears the
-\ latch: a restored arm would be stepped by the next body check into the
-\ record of whatever is defined next.
+\ is set; a rejection that stops the definition still prints.
 : CHECK-UNJUDGED! ( str -- n ) {: s:str :}
    WRITE-WINDOW-CK
-   DOESEFF @ DOESPEND @ {: eff:n pend:n :}
    -1 BWIN-UNJUDGED !
    0 [: drop s CHECK! ;] SCAN {: v rc:n :}
    0 BWIN-UNJUDGED !
-   rc 0 <> IF DOES-EFF-CLEAR rc throw THEN
-   eff DOESEFF !  pend DOESPEND !
+   rc 0 <> IF rc throw THEN
    ARMED @ 0= 0=  LMODE @ 0= and  #CFC @ 0= and
    CONM @ 0= and  CHECKER-MATCH-MODE @ 0= and  MF-DEPTH @ 0= and
    FIELD-LOAN-PENDING @ 0= and PARSE-COMPLETE @ 0= 0= and UWIN-VALID !
@@ -2523,16 +2517,12 @@ EXPORT CHECK:CHECKER-LINEAR
 ;package
 package CHECK
 
-\ A candidate scope latches nothing: its records are truncated when it ends, so
-\ a stored offset would name a record that no longer exists.
-: DOES-EFF-LATCH! ( str -- ) {: ss:str :}
-   DOES-EFF-CLEAR
-   DVERD @ VERDICT-CHECKED <> IF EXIT THEN
-   CHK-CAND @ 0 <> IF EXIT THEN
-   ss CREATED-RECORD-BUILD
-   {: rec:n :}
-   rec 0= IF EXIT THEN                       \ unresolvable family: no record, no latch
-   rec DOES-EFF-ARM ;
+\ A certified clause's created effect, its record's offset+1, else 0. A
+\ candidate scope's records are truncated when it ends, so it gives none.
+: CREATED-EFFECT ( str -- n ) {: ss:str :}
+   DVERD @ VERDICT-CHECKED <> IF 0 EXIT THEN
+   CHK-CAND @ 0 <> IF 0 EXIT THEN
+   ss CREATED-RECORD-BUILD ;
 
 \ Starts the walk of a DOES> body BA BU; false leaves it to the run. A created
 \ word declared `( in -- out )` needs a body typing as `( in ^a -- out )`, since
@@ -2611,14 +2601,10 @@ package CHECK
    WRAP-CLEAR
    ARMED @ IF bs DVERD @ DONE THEN ;
 
-\ The retained engine reaches CHECK-DOES! at the `;` of a definition it is
-\ compiling, before that definition's own body is checked and recorded, so the
-\ certified effect belongs to the record that follows. The source pre-verifier
-\ reaches the clause after the definer's body, so its next record is the next
-\ definition's, which would take a latch left armed.
-: CHECK-DOES! {: bs:str ss:str :}
+\ The clause's verdict and created effect, which its caller gives the definer.
+: CHECK-DOES! ( str str -- n n ) {: bs:str ss:str :}
    bs ss CHECK-DOES-RUN
-   ss DOES-EFF-LATCH! ;            \ last: that parse reopens the term arena
+   ss CREATED-EFFECT ;             \ last: that parse reopens the term arena
 
 \ A CLAUSE IS CHECKED IN ITS PARENT'S REGIME: unjudged bindings and no call
 \ authority, as tier 0 checks it. With authority, a clause would be rejected a
@@ -2630,11 +2616,10 @@ package CHECK
    SCAN
    0 BWIN-UNJUDGED ! ;
 
-: CHECK-DOES-UNJUDGED! ( str str -- n ) {: bs:str ss:str :}
+: CHECK-DOES-UNJUDGED! ( str str -- n n ) {: bs:str ss:str :}
    bs ss CLAUSE-UNJUDGED {: v:n rc:n :}
    rc 0 <> IF rc throw THEN
-   ss DOES-EFF-LATCH!
-   v ;
+   v  ss CREATED-EFFECT ;
 
 \ The pre-verifier's entry also reports what it rejects, since CHECK-DOES-RUN
 \ renders nothing. An uncheckable clause is rendered here too: the pre-pass
@@ -2685,7 +2670,6 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    oldactive TORDER-ACTIVE !  oldunknown TORDER-SCAN-UNKNOWN !
    rc 0 <> IF rc SRC-DOES-THREW THEN
    [: pu0 took PUBLISH-EXIT ;] catch {: prc:n :}
-   DOES-EFF-CLEAR
    rc 0 <> rc DEF-RESUMES? 0= and IF rc throw THEN
    prc 0 <> IF prc throw THEN
    rc 0 <> IF 0 EXIT THEN
@@ -2806,15 +2790,8 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    THEN
    v ns DOES-REPORT ;
 
-\ One rollback frame spans the head's scan, the clause's and publication; while
-\ open, RBF-DEPTH stays nonzero so compaction relocates none of its cursors.
-: CHECKER-NATIVE-DOES-BEGIN ( -- )
-   RBF-PUSH  1 DOES-SPLIT ! ;
-
-: CHECKER-NATIVE-DOES-PUBLISH ( n -- ) {: sym:n :}
-   DOESPEND @ 1 <> IF DOES-EFF-CLEAR EXIT THEN
-   DOESEFF @ {: creates:n :}
-   DOES-EFF-CLEAR
+\ The definer sym's record takes creates, its clause's created effect or 0.
+: CHECKER-NATIVE-DOES-PUBLISH ( n n -- ) {: sym:n creates:n :}
    creates 0= IF EXIT THEN
    sym CHECKER-FIND-USIG-SYM 0= IF EXIT THEN
    sym EFFECT-EXTERNAL-SYM? 0= IF EXIT THEN
@@ -2823,17 +2800,6 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    NORET-ADD-CREATES
    sym VIS-SYM-REC sym RECORD-CONTROL-AT! ;
 
-\ sym is the definer's own symbol, 0 for none.
-: CHECKER-NATIVE-DOES-FINISH ( n bool -- )
-   {: sym:n committed:bool :}
-   0 DOES-SPLIT !
-   committed 0= IF
-      DOES-EFF-CLEAR WRAP-CLEAR RBF-POP EXIT
-   THEN
-   sym CHECKER-NATIVE-DOES-PUBLISH ;
-
-: CHECKER-NATIVE-DOES-COMMIT ( -- )
-   RBF-FINALIZE ;
 2 constant GENR-BADSIG                    \ the effect does not parse or no record
                                           \ holds it (SGBAD-UNFIT!); SGBAD says why
 
@@ -4093,7 +4059,6 @@ PTR-VARIABLE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 : GUEST-LATCHES ( n bool -- n ) {: save:bool :}
    DL-NEW save GUEST-CELL  RECW save GUEST-CELL
    CHECKER-REC-SYM save GUEST-CELL
-   DOESEFF save GUEST-CELL  DOESPEND save GUEST-CELL
    WRAPN save GUEST-CELL  WRAPC save GUEST-CELL  WRAPBENT save GUEST-CELL ;
 
 : GUEST-POINTERS ( bool -- ) {: save:bool :}
@@ -4124,7 +4089,7 @@ PTR-VARIABLE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 : READ-ENTER ( -- )
    GUEST-OPEN @ IF s" checker: a facts read inside another" EXIT-STATUS:INTERNAL die THEN
    RES-TRUE GUEST-KEEP  -1 GUEST-OPEN !
-   DOES-EFF-CLEAR  WRAP-CLEAR
+   WRAP-CLEAR
    0 SIG-RAW-MODE ! ;
 
 \ A read's records are what an earlier file's compile taught, not the host
