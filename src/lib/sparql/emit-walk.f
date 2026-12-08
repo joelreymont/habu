@@ -33,7 +33,9 @@
 \ start's columns of the end's root, each branch's when they are a union, a
 \ further step compares an with the end instead, and the first step an with the
 \ seed when the seeds' form is of that root, or with the root's `in` of a given
-\ term only those columns may hold.
+\ term only those columns may hold. Where a relation's an is one guarded part,
+\ the steps hold its bare column as an and its guard as ag, `true` in the
+\ others, and a step tests ag beside an, which the column's index serves.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -140,10 +142,31 @@ private
       +CTE plan PLAN-CTES @ CTES-LAST @ w WALK-PAIRS-CTE ! ;] IN-STATEMENT
    plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
 
-\ The columns of the end's root that b, a binding of the steps' start, reads:
-\ b native of that root, a constant through the root's `in`, else b's spread's.
-: AN ( ^plan n ^binding -- ^rel )
-   {: plan end:n b:^ :}
+\ The part of b, a binding of the steps' start, of shape x's root, where it is
+\ the spread's one such part and guarded; NULL-PTR else.
+: AN-PART ( ^plan n ^binding -- ^spread-part )
+   {: plan x:n b:^ :}
+   plan b BINDING-SHAPE @ x ONE-ROOT? if NULL-PTR exit then
+   b BINDING-SPREAD @ {: sp:^ :}
+   sp NULL-PTR = if NULL-PTR exit then
+   plan x sp LONE-ROOT {: k:n :}
+   k 0< if NULL-PTR exit then
+   sp k PART-AT {: p:^ :}
+   p PART-SLOT NULL-PTR = if NULL-PTR else p then ;
+
+\ The end's root's columns b, a binding of the steps' start, reads, or its
+\ constant in them; with g, an AN-PART's bare column, its guard appended to g.
+: AN ( ^plan n ^binding ^rel -- ^rel )
+   {: plan end:n b:^ g:^ :}
+   g NULL-PTR <> if
+      plan end b AN-PART {: p:^ :}
+      p NULL-PTR <> if
+         b BINDING-SPREAD @ SPREAD-ALIAS @ {: alias:str :}
+         plan g alias p PART-SLOT @ SLOT-GUARD +COL
+         plan NEW-SQL {: a:^ :} plan a p alias +BARE-PART a exit
+      then
+      g s" true" +SQL
+   then
    plan NEW-SQL {: v:^ :}
    plan b BINDING-SHAPE @ end ONE-ROOT? if v b +BINDING v exit then
    b BINDING-SHAPE @ KNOWN = if plan v b plan end ROOT +KNOWN-PART v exit then
@@ -151,14 +174,14 @@ private
    sp NULL-PTR = if v exit then
    plan end sp ROOT-COLUMNS ;
 
-\ AN of relation r's binding of the start's variable var, empty where r
-\ binds none.
-: REL-AN ( ^plan n n ^relation -- ^rel )
-   {: plan end:n var:n r:^ :}
+\ AN of relation r's binding of the start's variable var, with g, empty
+\ where r binds none.
+: REL-AN ( ^plan n n ^relation ^rel -- ^rel )
+   {: plan end:n var:n r:^ g:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
    k 0< if plan NEW-SQL exit then
-   plan end bs k VEC:AT AN ;
+   plan end bs k VEC:AT g AN ;
 
 \ Whether a column of kind x, holding term s when known, cannot hold
 \ term t or is of the end's root.
@@ -210,8 +233,8 @@ private
       first if x else at @ x and then at !
    loop ;
 
-\ Folds relation r of the steps, number k, into the walk's roots and its
-\ helds, which stay clear where the seed's term t is empty.
+\ Folds relation r of the steps, number k, into the walk's roots, guards and
+\ helds; the helds stay clear where the seed's term t is empty.
 : +WALK-ROOTS ( n ^relation ^plan ^walk str -- )
    {: k:n r:^ plan w:^ t:str :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -219,7 +242,19 @@ private
    plan plan WORK-AL NEW-BITS {: hs:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    bs w WALK-A @ FIND-VAR {: x:n :}
-   x -1 > if plan rs hs t bs x VEC:AT +START-ROOTS then
+   x -1 > if
+      bs x VEC:AT {: b:^ :}
+      plan rs hs t b +START-ROOTS
+      b BINDING-SPREAD @ {: sp:^ :}
+      sp NULL-PTR <> if
+         sp PART-COUNT 0 ?do
+            sp i PART-AT SPREAD-PART-SHAPE @ {: y:n :}
+            plan y b AN-PART NULL-PTR <> if
+               w WALK-GUARDS @ plan y ROOT +BIT
+            then
+         loop
+      then
+   then
    plan w WALK-ROOTS @ rs k 0= FOLD-BITS
    plan w WALK-HELDS @ hs k 0= FOLD-BITS
    work mark ARENA:CUT ;
@@ -248,11 +283,11 @@ private
    then
    work mark ARENA:CUT ;
 
-\ Sets whether the steps hold an and whether the seed is a given term only an
-\ may hold: the end's root's bits in the walk's roots and helds.
+\ Sets whether the steps hold an and ag and whether the seed is a given term
+\ only an may hold: the end's root's bits in the walk's roots, guards and helds.
 : ROOTS! ( ^plan ^walk ^relation -- )
    {: plan w:^ r:^ :}
-   false w WALK-ROOTED ! false w WALK-HELD !
+   false w WALK-ROOTED ! false w WALK-HELD ! false w WALK-GUARDED !
    w WALK-END @ {: end:n :}
    end 0< w WALK-START @ GENERIC <> or if exit then
    r RELATION-BRANCHES @ {: b:^ :}
@@ -260,7 +295,8 @@ private
    if plan w r FOLD-ROOTS then
    plan end ROOT {: root:n :}
    w WALK-ROOTS @ root BIT-SET? w WALK-ROOTED !
-   w WALK-HELDS @ root BIT-SET? w WALK-HELD ! ;
+   w WALK-HELDS @ root BIT-SET? w WALK-HELD !
+   w WALK-GUARDS @ root BIT-SET? w WALK-GUARDED ! ;
 
 \ The walk's steps, fresh a to b, b to a when inverse: their relation,
 \ their ends' forms and whether they hold an; WRITE-STEPS writes them.
@@ -273,6 +309,7 @@ private
    plan t GROUP-NODE {: g:n :}
    plan plan AL NEW-BITS w WALK-ROOTS !
    plan plan AL NEW-BITS w WALK-HELDS !
+   plan plan AL NEW-BITS w WALK-GUARDS !
    plan EDGE-STEPS t NULL-PTR NULL-PTR PUSH-LEVEL
    w plan TOP-LEVEL LEVEL-WALK !
    plan g NULL-PTR CLOSED {: rp:^ :}
@@ -891,7 +928,10 @@ STRUCTURE term-list DERIVE addr
 : STEP-FROM ( ^plan ^walk ^binding -- ^rel )
    {: plan w:^ at:^ :}
    plan w at BINDING-SHAPE @ AN-AT? if
-      plan plan plan w WALK-END @ ROOT s" p.an" VALUE at SAME-SQL exit
+      plan plan plan w WALK-END @ ROOT s" p.an" VALUE at SAME-SQL {: c:^ :}
+      w WALK-GUARDED @ 0= if c exit then
+      plan NEW-SQL {: v:^ :} v s" p.ag" +SQL
+      c EMPTY? 0= if v s"  AND " +SQL v c +REL then v exit
    then
    plan plan w WALK-START @ s" p.a" VALUE at SAME-SQL ;
 
@@ -948,8 +988,8 @@ STRUCTURE term-list DERIVE addr
    w MORE? 0= if false exit then
    plan w w NEXT-SHAPE AN-AT? 0= ;
 
-\ Appends branch r, number k, of the walk's steps: `SELECT [a,]b[,an]`, the
-\ columns a reader reads, named in branch 0, and r's FROM and WHERE.
+\ Appends branch r, number k, of the walk's steps: `SELECT [a,]b[,an[,ag]]`,
+\ the columns a reader reads, named in branch 0, and r's FROM and WHERE.
 : +PAIRS ( n ^relation ^plan ^walk ^rel -- )
    {: k:n r:^ plan w:^ v:^ :}
    k 0<> if v s"  UNION ALL " +SQL then
@@ -961,8 +1001,12 @@ STRUCTURE term-list DERIVE addr
    then
    plan v bs w WALK-B @ w WALK-END @ k 0= if s"  AS b" else s" " then +PAIR
    plan w AN-READ? if
-      v s" ," +SQL v plan w WALK-END @ w WALK-A @ r REL-AN +REL
+      w WALK-GUARDED @ if plan NEW-SQL else NULL-PTR then {: g:^ :}
+      v s" ," +SQL v plan w WALK-END @ w WALK-A @ r g REL-AN +REL
       k 0= if v s"  AS an" +SQL then
+      g NULL-PTR <> if
+         v s" ," +SQL v g +REL k 0= if v s"  AS ag" +SQL then
+      then
    then plan v r +FROM-WHERE ;
 
 \ Where the plan splits, the walk's pairs CTE is a set of the columns +PAIRS
@@ -978,10 +1022,12 @@ STRUCTURE term-list DERIVE addr
    plan w A-READ? if c s" a" plan w WALK-START @ FORM-TYPE +SET-COL then
    plan w WALK-END @ FORM-TYPE {: end:str :}
    c s" b" end +SET-COL
-   plan w AN-READ? if c s" an" end +SET-COL then ;
+   plan w AN-READ? 0= if exit then
+   c s" an" end +SET-COL
+   w WALK-GUARDED @ if c s" ag" s" boolean" +SET-COL then ;
 
-\ Writes the steps `(SELECT [a,]b[,an] ...)` into the walk's body after SEEDS,
-\ whose form SEED-SHAPE reads: holding an, one pass's branch each.
+\ Writes the steps into the walk's body after SEEDS, whose form SEED-SHAPE
+\ reads: holding an, one pass's branch each.
 : WRITE-STEPS ( ^plan ^walk -- )
    {: plan w:^ :}
    w WALK-ONCE @ if plan w PAIRS-SET then

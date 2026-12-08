@@ -338,12 +338,16 @@ STRUCTURE walk DERIVE addr
    FIELD end n  \ the form of the steps' second end
    FIELD rooted bool  \ the steps hold an, the start's columns of the end's root
    FIELD held bool  \ the seed is a given term only an may hold
+   FIELD guarded bool  \ the steps hold ag beside an
    \ Bit k, one per store shape, set where every relation of the steps
    \ binds the start to columns of root k.
    FIELD roots ^n
    \ Bit k set where, in every relation, root k is the start's and only its
    \ columns may hold the seed, a given known term, for end root k.
    FIELD helds ^n
+   \ Bit k set where a relation of the steps reads the start's columns of
+   \ root k as one guarded part.
+   FIELD guards ^n
    FIELD kind n  \ the seeds' form
    FIELD ctes ^ctes
    FIELD shared bool  \ its CTEs are the statement's

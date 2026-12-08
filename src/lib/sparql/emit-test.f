@@ -5940,11 +5940,15 @@ HEAVY-SLICE-READ
    s" u.label IS NOT NULL" 1 al PRESENT-SAME ;
 
 \ urn:p's object in t.f: kind 0 a `cols` of o_ref under object_ok and
-\ o_name under measure_ok, 1 o_ref alone, 2 the two in two sources.
+\ o_name under measure_ok, 1 o_ref alone, 2 the two in two sources, 3 kind 0
+\ and o in t.g.
 : GUARD-STORE ( n -- str )
    {: kind:n :}
    kind 0= if
       s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\"}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\"}]}}]}" exit
+   then
+   kind 3 = if
+      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\"}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\"}]}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" exit
    then
    kind 1 = if
       s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}]}" exit
@@ -6004,7 +6008,19 @@ HEAVY-SLICE-READ
    sql VEC:BYTES s"  AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
    s" SELECT * WHERE { ?s <urn:p> ?o . ?o <urn:p> ?x FILTER(?s = ?o) }"
    0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s"  AND (t1.s = t1.o_ref)" STR:CONTAINS? TTRUE ;
+   sql VEC:BYTES s"  AND (t1.s = t1.o_ref)" STR:CONTAINS? TTRUE
+   s" a walk from a guarded value's end steps by its guard and bare column"
+   T-LABEL
+   s" SELECT ?s WHERE { <urn:o> ^<urn:p>+ ?s }"
+   0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" p.ag AND p.an = " STR:COUNT-SUB 2 T=
+   sql VEC:BYTES s" END AS an" STR:COUNT-SUB 0 T=
+   s" a walk over a guarded value and another source steps by its guard"
+   T-LABEL
+   s" SELECT ?s WHERE { <urn:o> ^<urn:p>+ ?s }"
+   3 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" p.ag AND p.an = " STR:COUNT-SUB 3 T=
+   sql VEC:BYTES s" END AS an" STR:COUNT-SUB 0 T= ;
 
 \ urn:p's object in t.f, a `cols` of o_name, or o_ref with named false,
 \ under object_ok, and o_measure under measure_ok, keyed on o_key in set

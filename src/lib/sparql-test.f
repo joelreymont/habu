@@ -6019,7 +6019,7 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
 : GUARDED ( str str -- ) [: GUARDED-IN ;] ARENA:WITH ;
 
 \ A guarded entry holds its column's value only where its guard is true,
-\ read by a variable, a constant, a FILTER and a subquery.
+\ read by a variable, a constant, a FILTER, a subquery and a walk.
 : GUARDED-COLS ( -- )
    s" SELECT ?s ?o WHERE { ?s t:86 ?o }"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'literal','value':'weight'}}]}}"
@@ -6044,6 +6044,9 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
    GUARDED
    s" SELECT ?s ?k WHERE { { SELECT ?s ?o WHERE { ?s t:86 ?o } } ?o a ?k }"
    s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   GUARDED
+   s" SELECT ?s WHERE { t:2 ^t:86+ ?s }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'}}]}}"
    GUARDED ;
 
 \ t:87 the predicate and t:88 the object of rows 40-43, read by a unique s:
