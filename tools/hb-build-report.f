@@ -30,14 +30,15 @@ variable SIZE-PAD
 variable SIZE-OTHER
 
 \ Made by the first report and kept for the process.
-TYPED-VARIABLE REPORT-OUT ^VEC:vector<u8>
+TYPED-VARIABLE REPORT-OUT nullable<VEC:vector<u8>>
 TYPED-VARIABLE REPORT-W JSON:writer
 
 : REPORT-OPEN ( -- ^JSON:writer )
-   REPORT-OUT @ NULL-PTR = if
-      HEAP:ALLOCATOR 0 [type] u8 VEC:NEW REPORT-OUT !
-   then
-   REPORT-W REPORT-OUT @ JSON:OPEN ;
+   REPORT-OUT @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME REPORT-OUT ! ENDOF
+      some OF ENDOF
+   ;MATCH
+   REPORT-W swap JSON:OPEN ;
 
 : STATE-PTR ( -- ^state )
    0 STATE-BUF ;

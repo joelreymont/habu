@@ -20,11 +20,11 @@ private
 60000 constant INDEX-MS
 
 TYPED-VARIABLE JSON-ST JSON:cursor
-TYPED-VARIABLE ID-PKG ^VEC:vector<u8> SCRATCH-ONLY
-TYPED-VARIABLE ID-TAIL ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE ID-PKG nullable<VEC:vector<u8>> SCRATCH-ONLY
+TYPED-VARIABLE ID-TAIL nullable<VEC:vector<u8>> SCRATCH-ONLY
 variable ID-VIS
-TYPED-VARIABLE DECL-PKG ^VEC:vector<u8> SCRATCH-ONLY
-TYPED-VARIABLE DECL-TAIL ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE DECL-PKG nullable<VEC:vector<u8>> SCRATCH-ONLY
+TYPED-VARIABLE DECL-TAIL nullable<VEC:vector<u8>> SCRATCH-ONLY
 variable DECL-VIS
 variable DECL-START
 variable DECL-END
@@ -36,10 +36,12 @@ variable START
 variable END
 variable RESULT-SYM
 
-: MADE ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+: MADE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
    {: c:^ :}
-   c @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! then
-   c @ ;
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : ID! ( str str n -- )
    {: pkg:str tail:str vis:n :}
@@ -62,10 +64,10 @@ variable RESULT-SYM
 
 : MEMBER ( JSON:reader -- JSON:reader )
    s" package" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop DECL-PKG @ JSON:READ-STR drop 1 DECL-FIELDS +! exit
+      JSON:READ-NEXT drop DECL-PKG MADE JSON:READ-STR drop 1 DECL-FIELDS +! exit
    then
    s" decl_name" JSON:READ-STR-EQ? if
-      JSON:READ-NEXT drop DECL-TAIL @ JSON:READ-STR drop 2 DECL-FIELDS +! exit
+      JSON:READ-NEXT drop DECL-TAIL MADE JSON:READ-STR drop 2 DECL-FIELDS +! exit
    then
    s" visibility" JSON:READ-STR-EQ? if
       JSON:READ-NEXT drop VISIBILITY 4 DECL-FIELDS +! exit
@@ -87,11 +89,11 @@ variable RESULT-SYM
    begin JSON:READ-NEXT JSON:T-KEY = while MEMBER repeat
    JSON:READ-CLOSE
    DECL-FIELDS @ 31 = DECL-VIS @ 0 >= and
-   DECL-TAIL @ VEC:COUNT 0 > and DECL-START @ 0 >= and
+   DECL-TAIL MADE VEC:COUNT 0 > and DECL-START @ 0 >= and
    DECL-END @ DECL-START @ > and ;
 
 : DECL-ID ( -- str str n )
-   DECL-PKG @ VEC:BYTES DECL-TAIL @ VEC:BYTES DECL-VIS @ ;
+   DECL-PKG MADE VEC:BYTES DECL-TAIL MADE VEC:BYTES DECL-VIS @ ;
 
 : DECL-SELECT ( -- )
    MODE @ 0= if

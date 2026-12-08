@@ -57,11 +57,9 @@ variable SD-ENTRY-U
 variable SD-LOADING-U
 
 TYPED-VARIABLE SD-STORAGE SPAN:span<u8>
-PTR-VARIABLE SD-A
-variable SD-U
+TYPED-VARIABLE SD-SRC str               \ the bytes the walk reads
 variable SD-I
-variable SD-PATH-U
-PTR-VARIABLE SD-PATH-SRC                \ the bytes SD-PATH copies: the source's, unless decoded
+TYPED-VARIABLE SD-PATH-SRC str          \ the bytes SD-PATH copies: the source's, unless decoded
 variable SD-PATH-AT                     \ where the last string literal's payload starts
 variable SD-PATH-SPAN                   \ and its length in the source
 variable SD-PEND
@@ -148,7 +146,10 @@ variable SD-SCOPES
 : SD-BODY? ( -- bool ) SD-DEF @ 0<> ;
 
 : SD-BUF ( -- ^u8 )
-   SD-A @ ;
+   SD-SRC @ STR:DATA ;
+
+: SD-LEN ( -- n )
+   SD-SRC @ STR:LEN ;
 
 \ The read grows this span as it fills it,
 \ installing a larger one before the old is released: no scanner pointer
@@ -165,8 +166,8 @@ variable SD-SCOPES
    SD-STORAGE @ SPAN:$ STR:DATA ;
 
 : SD-BYTE ( n -- u8 )   SD-BUF + c@ ;
-: SD-AT? ( n -- bool )  SD-U @ < ;
-: SD-PATH$ ( -- str )  0 SD-PATH SD-PATH-U @ >str ;
+: SD-AT? ( n -- bool )  SD-LEN < ;
+: SD-PATH$ ( -- str )  0 SD-PATH SD-PATH-SRC @ STR:LEN >str ;
 : SD-TOK$ ( n n -- str ) {: off:n len:n :}  off SD-BUF + len >str ;
 
 \ A stop's record stands at the token read last if the caller armed BYTES$. A
@@ -806,17 +807,16 @@ variable SD-TERM-END
 
 \ One byte more than the path, so an empty one still has a byte 0.
 : SD-PATH-FILL ( str -- ) {: s:str :}
-   s STR:DATA SD-PATH-SRC !
+   s SD-PATH-SRC !
    s STR:LEN 1+ SD-PATH-RESERVE
-   s STR:DATA 0 SD-PATH s STR:LEN BYTE-COPY
-   s STR:LEN SD-PATH-U ! ;
+   s STR:DATA 0 SD-PATH s STR:LEN BYTE-COPY ;
 
 \ Fills the path from the string, the payload of the literal SD-PATH-AT and
 \ SD-PATH-SPAN place or its decode, and records the string, which the loader
 \ is given, as that literal's copy.
 : SD-LITERAL-FILL ( str -- )
    SD-PATH-FILL
-   SD-PATH-SRC @ SD-PATH-U @ >str
+   SD-PATH-SRC @
    SD-PATH-AT @ SD-BUF +  SD-PATH-SPAN @ >str  SRCLOC:LITERAL! ;
 
 \ Room for an escaped literal's decode: as many bytes as its payload, since a
@@ -827,7 +827,7 @@ DYNAMIC-BUFFER SD-DEC u8
 \ where the load stops. The walk ends there, follows nothing and rejects
 \ nothing; the check rejects it at its opener.
 : SD-REJECTED-LITERAL ( -- )
-   SD-U @ SD-I ! ;
+   SD-LEN SD-I ! ;
 
 \ An escaped literal's path is what the engine's literal makes of its payload,
 \ the payload decoded by the engine's escape table, unless an escape is bad.
@@ -895,7 +895,7 @@ DYNAMIC-BUFFER SD-DEC u8
 : SD-CALL-ACT ( n n n -- )
    {: off:n len:n kind:n :}
    off len SD-TOK$ {: w:str :}
-   SD-PATH-SRC @ SD-PATH-U @ >str {: p:str :}
+   SD-PATH-SRC @ {: p:str :}
    kind SD-K-INCLUDED = if w p INCLUDED-AS exit then
    kind SD-K-REQUIRED = if w p REQUIRED-AS exit then
    p provided ;
@@ -1188,7 +1188,7 @@ DYNAMIC-BUFFER SD-DEC u8
    then
    off len SD-TOK$ s" include" STR:=CI if off len SD-K-INCLUDED SD-LOADER-IMM exit then
    off len SD-TOK$ s" require" STR:=CI if off len SD-K-REQUIRED SD-LOADER-IMM exit then
-   off len SD-ROOT-MOVE? if SD-U @ SD-I ! exit then
+   off len SD-ROOT-MOVE? if SD-LEN SD-I ! exit then
    off len SD-R-USE? if exit then
    off len SD-SCOPE-STEP ;
 
@@ -1210,8 +1210,8 @@ DYNAMIC-BUFFER SD-DEC u8
    again ;
 
 : SD-READ-ENTRY ( str -- ) {: ps:str :}
-   ps  ps FS:FILE-SIZE  [: SD-ROOM ;] READ-WHOLE-SAMPLED SD-U !
-   SD-STORAGE @ SPAN:$ STR:DATA SD-A ! ;
+   ps  ps FS:FILE-SIZE  [: SD-ROOM ;] READ-WHOLE-SAMPLED {: u:n :}
+   SD-STORAGE @ SPAN:$ STR:DATA u >str SD-SRC ! ;
 
 : SD-KIND-NAME ( n -- str ) {: ix:n :}
    ix SOURCE-EVENT:KIND@ SOURCE-EVENT:KIND-INCLUDED = if s" included" exit then
@@ -1330,12 +1330,12 @@ public
 : RUN-BYTES ( str str str -- )
    {: ps:str root:str bytes:str :}
    ps root SELECT-ENTRY
-   bytes STR:DATA SD-A ! bytes STR:LEN SD-U !
+   bytes SD-SRC !
    RUN-SELECTED ;
 
 \ The bytes the last run read.
 : BYTES$ ( -- str )
-   SD-BUF SD-U @ >str ;
+   SD-SRC @ ;
 
 : EMIT ( ^u8 n -- n ) {: dst:^ cap:n :}
    0 >LEN SD-EMIT-LEN !

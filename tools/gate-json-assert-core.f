@@ -12,7 +12,7 @@ require src/lib/json/read.f
 $100 constant GJA-LINE-MAX
 
 TYPED-VARIABLE GJA-CURSOR JSON:cursor
-TYPED-VARIABLE GJA-STR-V ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE GJA-STR-V nullable<VEC:vector<u8>> SCRATCH-ONLY
 GJA-LINE-MAX TYPED-BUFFER GJA-LINE-A ^u8   \ one line start per captured line
 create GJA-LINE-U GJA-LINE-MAX cells allot
 
@@ -117,8 +117,10 @@ variable GJA-LX
    GJA-STR= 0= IF s" unexpected JSON string" GJA-FAIL THEN ;
 
 : GJA-STR-VEC ( -- ^VEC:vector<u8> )
-   GJA-STR-V @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW GJA-STR-V ! then
-   GJA-STR-V @ ;
+   GJA-STR-V @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME GJA-STR-V ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : GJA-STRING$ ( SPAN:span<u8> -- str )
    {: value:SPAN:span<u8> :}

@@ -46,14 +46,11 @@ private
 \ open; between in its body outside a top-level file; loading such a file.
 ENUM stage idle opening between loading ;ENUM
 1 LAYOUT-BUFFER STAGE-BUF stage
-PTR-VARIABLE MODE-PATH                  \ the open build's LINKER:WITH mode
-variable MODE-LEN
-PTR-VARIABLE FILE-PATH                  \ the file a loading build loads
-variable FILE-LEN
+TYPED-VARIABLE MODE-PATH str            \ the open build's LINKER:WITH mode
+TYPED-VARIABLE FILE-PATH str            \ the file a loading build loads
 \ WHERE$'s text; the longest, the kernel build outside its files, is 34 bytes.
 create WHERE-BUF 64 allot  variable WHERE-U
-PTR-VARIABLE SRC-PATH
-variable SRC-LEN
+TYPED-VARIABLE SRC-PATH str
 TYPED-VARIABLE OUT-Q [ -- str ]
 create DIR PATH-CAP allot  variable DIR-U
 create END-PATH PATH-CAP allot  variable END-U
@@ -67,38 +64,43 @@ TYPED-VARIABLE KERNEL-ENGINE? bool
 TYPED-VARIABLE TARGET RTARGET:resolved-target
 DYNAMIC-BUFFER TEXT u8                  \ the end file's text until it is written
 variable TEXT-U
-TYPED-VARIABLE RECORD-CELL ^VEC:vector<u8>   \ an inputs file's bytes while KERNEL-WRITE or ADOPT? holds them
+TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes while KERNEL-WRITE or ADOPT? holds them
 
-: CELL-VEC ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+\ The vector c holds, made when it holds none.
+: CELL-VEC ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
    {: c:^ :}
-   c @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! then
-   c @ ;
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ The cell holds NULL-PTR after, so a second delete does nothing.
-: CELL-DELETE ( ^^VEC:vector<u8> -- )
+\ The cell holds none after, so a second delete does nothing.
+: CELL-DELETE ( ^nullable<VEC:vector<u8>> -- )
    {: c:^ :}
-   c @ VEC:DELETE  NULL-PTR c ! ;
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
 
 : RECORD-VEC ( -- ^VEC:vector<u8> ) RECORD-CELL CELL-VEC ;
 : RECORD ( n -- ^u8 ) RECORD-VEC swap VEC:AT ;
 
 : END$ ( -- str ) END-PATH END-U @ >str ;
-: SRC$ ( -- str ) SRC-PATH @ SRC-LEN @ >str ;
+: SRC$ ( -- str ) SRC-PATH @ ;
 : OUT$ ( -- str ) OUT-Q @ execute ;
 
 : STAGE! ( stage -- ) 0 STAGE-BUF ! ;
 : STAGE@ ( -- stage ) 0 STAGE-BUF @ ;
-: MODE$ ( -- str ) MODE-PATH @ MODE-LEN @ >str ;
-: FILE$ ( -- str ) FILE-PATH @ FILE-LEN @ >str ;
+: MODE$ ( -- str ) MODE-PATH @ ;
+: FILE$ ( -- str ) FILE-PATH @ ;
 
 : OPENING ( str -- )
-   {: s:str :}
-   s STR:DATA MODE-PATH !  s STR:LEN MODE-LEN !
+   MODE-PATH !
    construct stage opening STAGE! ;
 
 : LOADING ( str -- )
-   {: s:str :}
-   s STR:DATA FILE-PATH !  s STR:LEN FILE-LEN !
+   FILE-PATH !
    construct stage loading STAGE! ;
 
 : BETWEEN ( -- ) construct stage between STAGE! ;
@@ -715,7 +717,7 @@ public
 : REPL ( str [ -- str ] RTARGET:resolved-target -- )
    {: src:str out target:RTARGET:resolved-target :}
    target REJECT-PROGRAM-ONLY
-   src STR:DATA SRC-PATH !  src STR:LEN SRC-LEN !  out OUT-Q !
+   src SRC-PATH !  out OUT-Q !
    true target KERNEL-BUILD  REPL-END!
    s" engine" target ['] REPL-BODY LINK ;
 
@@ -723,7 +725,7 @@ public
 \ the path the quotation answers when the build writes.
 : APP ( str [ -- str ] RTARGET:resolved-target -- )
    {: src:str out target:RTARGET:resolved-target :}
-   src STR:DATA SRC-PATH !  src STR:LEN SRC-LEN !  out OUT-Q !
+   src SRC-PATH !  out OUT-Q !
    target TARGET !
    WASM? 0= if false target KERNEL-BUILD then
    s" app" target ['] APP-BODY LINK ;

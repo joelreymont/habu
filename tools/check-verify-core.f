@@ -788,11 +788,11 @@ STRUCTURE vfy-lane DERIVE addr
    FIELD of-u n
    FIELD ref bool
    FIELD code n
-   FIELD task ^n
+   FIELD task nullable<n>
    FIELD end PROCESS:ending
 ;STRUCTURE
 
-TYPED-VARIABLE VFY-LANE-VEC ^VEC:vector<vfy-lane> SCRATCH-ONLY
+TYPED-VARIABLE VFY-LANE-VEC nullable<VEC:vector<vfy-lane>> SCRATCH-ONLY
 DYNAMIC-BUFFER VFY-LANE-IN u8
 DYNAMIC-BUFFER VFY-LANE-META n
 variable VFY-LANE-IN-TOP
@@ -800,13 +800,19 @@ variable VFY-LANE-META-TOP
 create VFY-LANE-ENGINE PATH-CAP allot
 variable VFY-LANE-ENGINE-U
 
-: VFY-LANE ( n -- ^vfy-lane ) VFY-LANE-VEC @ swap VEC:AT ;
+\ The lanes, made when VFY-LANE-VEC holds none.
+: VFY-LANES ( -- ^VEC:vector<vfy-lane> )
+   VFY-LANE-VEC @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] vfy-lane VEC:NEW dup NULLABLE:SOME VFY-LANE-VEC !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: VFY-LANE ( n -- ^vfy-lane ) VFY-LANES swap VEC:AT ;
 
 : VFY-LANES-CLEAR ( -- )
-   VFY-LANE-VEC @ NULL-PTR = if
-      HEAP:ALLOCATOR 0 [type] vfy-lane VEC:NEW VFY-LANE-VEC !
-   then
-   VFY-LANE-VEC @ {: v:^ :}
+   VFY-LANES {: v:^ :}
    v VEC:COUNT 0 ?do
       v i VEC:AT {: l:^ :}
       l VFY-LANE-OUT @ VEC:DELETE
@@ -816,7 +822,7 @@ variable VFY-LANE-ENGINE-U
 
 : VFY-LANE-SAVE ( -- )
    s" 0 0" VFY-IN+ s\" \n" VFY-IN+
-   VFY-LANE-VEC @ VEC:PUSH {: l:^ :}
+   VFY-LANES VEC:PUSH {: l:^ :}
    HEAP:ALLOCATOR VEC:NEW-BYTES l VFY-LANE-OUT !
    HEAP:ALLOCATOR VEC:NEW-BYTES l VFY-LANE-ERR !
    VFY-BATCH-N @ l VFY-LANE-N !
@@ -877,23 +883,28 @@ variable VFY-LANE-ENGINE-U
    TASK:MIN-STACK TASK:NEW {: t:^ :}
    l t [: VFY-LANE-ACTIVATE ;] catch {: code:n :} drop drop
    code 0<> if t TASK:KILL t TASK:FREE code throw then
-   t l VFY-LANE-TASK ! ;
+   t NULLABLE:SOME l VFY-LANE-TASK ! ;
 
 : VFY-LANE-START-KEEP ( ^vfy-lane -- ^vfy-lane ) dup VFY-LANE-START ;
 
-: VFY-LANE-JOIN ( ^vfy-lane -- )
-   {: l:^ :}
-   l VFY-LANE-TASK @ {: t:^ :}
-   t NULL-PTR = if exit then
+: VFY-LANE-REAP ( ^vfy-lane ^n -- )
+   {: l:^ t:^ :}
    t TASK:JOIN MATCH result
       ok OF drop ENDOF
       err OF l VFY-LANE-CODE ! ENDOF
    ;MATCH
-   NULL-PTR l VFY-LANE-TASK !
+   NULLABLE:NONE l VFY-LANE-TASK !
    t TASK:FREE ;
 
+: VFY-LANE-JOIN ( ^vfy-lane -- )
+   {: l:^ :}
+   l VFY-LANE-TASK @ MATCH nullable
+      none OF ENDOF
+      some OF l swap VFY-LANE-REAP ENDOF
+   ;MATCH ;
+
 : VFY-LANES-JOIN ( -- )
-   VFY-LANE-VEC @ {: v:^ :}
+   VFY-LANES {: v:^ :}
    v VEC:COUNT 0 ?do v i VEC:AT VFY-LANE-JOIN loop ;
 
 : VFY-LANE-RESTORE ( n -- )
@@ -936,7 +947,7 @@ public
 \ returns or throws.
 : VERIFY-BATCH-WAVE-RUN ( ms -- )
    VFY-DEADLINE !
-   VFY-LANE-VEC @ {: v:^ :}
+   VFY-LANES {: v:^ :}
    v VEC:COUNT 0 ?do
       v i VEC:AT [: VFY-LANE-START-KEEP ;] catch {: code:n :} drop
       code 0<> if VFY-LANES-JOIN code throw then

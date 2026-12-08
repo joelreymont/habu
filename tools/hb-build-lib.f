@@ -246,18 +246,28 @@ variable HBB-ELAPSED-NS
    HBB-GOT$ tmp FS:COPY-FILE-STREAM
    tmp FS:CHMOD-X ;
 
-TYPED-VARIABLE HBB-BUILT ^VEC:vector<u8>  \ a built file's bytes while HBB-SAME-PAIR compares them
-TYPED-VARIABLE HBB-HELD ^VEC:vector<u8>   \ the installed file's bytes beside them
+TYPED-VARIABLE HBB-BUILT nullable<VEC:vector<u8>>  \ a built file's bytes while HBB-SAME-PAIR compares them
+TYPED-VARIABLE HBB-HELD nullable<VEC:vector<u8>>   \ the installed file's bytes beside them
 TYPED-VARIABLE HBB-SAME-OUT bool
 
-: HBB-BUFS-NEW ( -- )
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW HBB-BUILT !
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW HBB-HELD ! ;
+\ The vector c holds, made when it holds none.
+: HBB-BUF ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ Either cell may hold NULL-PTR when HBB-BUFS-NEW threw part way.
+: HBB-BUF-DELETE ( ^nullable<VEC:vector<u8>> -- )
+   {: c:^ :}
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
+
 : HBB-BUFS-DELETE ( -- )
-   HBB-BUILT @ VEC:DELETE  NULL-PTR HBB-BUILT !
-   HBB-HELD @ VEC:DELETE  NULL-PTR HBB-HELD ! ;
+   HBB-BUILT HBB-BUF-DELETE  HBB-HELD HBB-BUF-DELETE ;
 
 \ The vector holds the file whole, empty when it is missing.
 : HBB-READ ( str ^VEC:vector<u8> -- )
@@ -266,12 +276,13 @@ TYPED-VARIABLE HBB-SAME-OUT bool
    s v FS:READ-FILE+ drop ;
 
 \ True when the built file and the installed one, a regular file and no
-\ symlink, compare equal by the quotation; HBB-BUFS-NEW made the vectors.
+\ symlink, compare equal by the quotation.
 : HBB-SAME-FILE? ( str str [ str str -- bool ] -- bool )
    {: s:str b:str same :}
    b FS:FILE? 0= b FS:SYMLINK? or if false exit then
-   s HBB-BUILT @ HBB-READ  b HBB-HELD @ HBB-READ
-   HBB-BUILT @ VEC:BYTES HBB-HELD @ VEC:BYTES same execute ;
+   HBB-BUILT HBB-BUF {: built:^ :}  HBB-HELD HBB-BUF {: held:^ :}
+   s built HBB-READ  b held HBB-READ
+   built VEC:BYTES held VEC:BYTES same execute ;
 
 \ The ad hoc build and a team-signed -o hold the same code whatever signed
 \ them; the team check runs codesign, so it goes last.
@@ -284,7 +295,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
 \ install leaves both untouched; an unreadable -o counts as differing.
 : HBB-SAME-OUT? ( -- bool )
    false HBB-SAME-OUT !
-   [: HBB-BUFS-NEW HBB-SAME-PAIR ;] catch {: rc:n :}
+   ['] HBB-SAME-PAIR catch {: rc:n :}
    HBB-BUFS-DELETE
    rc 0= HBB-SAME-OUT @ and ;
 
@@ -299,7 +310,7 @@ TYPED-VARIABLE HBB-SAME-OUT bool
 \ True when -o already holds the module's bytes, as HBB-SAME-OUT? tells a program's.
 : HBB-SAME-MODULE? ( -- bool )
    false HBB-SAME-OUT !
-   [: HBB-BUFS-NEW HBB-SAME-MODULE ;] catch {: rc:n :}
+   ['] HBB-SAME-MODULE catch {: rc:n :}
    HBB-BUFS-DELETE
    rc 0= HBB-SAME-OUT @ and ;
 

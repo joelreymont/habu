@@ -52,7 +52,7 @@ STRUCTURE file DERIVE addr
    FIELD tail ^VEC:vector<u8>
 ;STRUCTURE
 STRUCTURE process DERIVE addr
-   FIELD files ^VEC:vector<file>
+   FIELD files nullable<VEC:vector<file>>
 ;STRUCTURE
 \ By pid. A pid's files stay until it is used again, not until its exit line: the
 \ main thread can end before the process's other threads.
@@ -118,8 +118,10 @@ TYPED-VARIABLE OTHER-ID ^VEC:vector<u8>
    {: pid:n :}
    pid PROCESSES @ VEC:COUNT >= if PROCESSES @ pid 1+ VEC:RESIZE then
    PROCESSES @ pid VEC:AT PROCESS-FILES {: at:^ :}
-   at @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] file VEC:NEW at ! then
-   at @ ;
+   at @ MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] file VEC:NEW dup NULLABLE:SOME at ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : TAIL$ ( ^VEC:vector<file> n -- str ) VEC:AT FILE-TAIL @ VEC:BYTES ;
 
