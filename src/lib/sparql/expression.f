@@ -41,6 +41,7 @@ require src/lib/sparql/syntax.f
 require src/lib/sparql/iri.f
 require src/lib/fmt.f
 require src/lib/sparql/lex.f
+require src/core/rejection.f
 require src/lib/siphash.f
 require src/lib/vector.f
 
@@ -55,13 +56,31 @@ defer ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
 \ rows, and the builtins are the rows OP-STR to OP-GROUP-CONCAT.
 1 OP-BITS nip lshift TYPED-BUFFER OP-KINDS n
 1 OP-BITS nip lshift TYPED-BUFFER OP-NAMES str
+1 OP-BITS nip lshift TYPED-BUFFER OP-IDS n  \ the id of each row's name
+128 SPELLINGS + TYPED-BUFFER ID-OPS n  \ the builtin row of each id, 0 for none
 variable OPS
 0 OPS !
+
+\ Rejects the row past the numbers a node's op holds.
+: ROW-REJECT ( str -- )
+   {: name:str :}
+   s" E-BAD-DECLARATION" REJECTION:OPEN
+   s" `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+   s" ` is row " REJECTION:EMIT-STR  OPS @ 1+ REJECTION:EMIT-U
+   s" , more than the " REJECTION:EMIT-STR
+   1 OP-BITS nip lshift 1- REJECTION:EMIT-U
+   s"  a node's op holds" REJECTION:EMIT-STR
+   name REJECTION:AT  s" one row too many" REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" widen OP-BITS in src/lib/sparql/syntax.f" REJECTION:EMIT-STR
+   EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : OP-ROW ( n str -- n )
    {: kind:n name:str :}
    OPS @ 1+ {: op:n :}
-   kind op OP-KINDS !  name op OP-NAMES !  op OPS ! op ;
+   op 1 OP-BITS nip lshift = if name ROW-REJECT then
+   kind op OP-KINDS !  name op OP-NAMES !  name ID-OF op OP-IDS !
+   op OPS ! op ;
 
 N-CALL s" STR" OP-ROW constant OP-STR
 N-CALL s" LANG" OP-ROW constant OP-LANG
@@ -147,14 +166,16 @@ N-PATH s" ?" OP-ROW constant OP-ZERO-OR-ONE
 N-PATH s" |" OP-ROW constant OP-ALTERNATIVE
 N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
+: FILL-ID-OPS ( -- )
+   OP-GROUP-CONCAT 1+ OP-STR do i  i OP-IDS @ ID-OPS ! loop ;
+FILL-ID-OPS
+
 \ The number of the kind's operator or builtin the name spells in any case;
 \ 0 if none.
 : OP-OF ( n str -- n )
-   {: kind:n name:str :}
+   TEXT-ID {: kind:n id:n :}
    OPS @ 1+ 1 ?do
-      i OP-KINDS @ kind = if
-         i OP-NAMES @ name STR:=CI if i unloop exit then
-      then
+      i OP-IDS @ id =  i OP-KINDS @ kind =  and if i unloop exit then
    loop 0 ;
 
 : OP? ( ^syntax n n -- bool )
@@ -181,15 +202,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : LISTS? ( str str -- bool ) LISTED str> nip 0<> ;
 
-\ The builtin the text names in any case, upper case as its row spells it;
-\ empty if none.
-: BUILTIN-NAME ( str -- str )
-   {: text:str :}
-   OP-GROUP-CONCAT 1+ OP-STR ?do
-      i OP-NAMES @ text STR:=CI if i OP-NAMES @ unloop exit then
-   loop s" " ;
-
-: BUILTIN? ( str -- bool ) BUILTIN-NAME str> nip 0<> ;
+: BUILTIN? ( ^syntax -- bool ) CURRENT-ID ID-OPS @ 0<> ;
 
 \ Whether operator number op is a builtin call's.
 : BUILTIN-OP? ( n -- bool ) OP-STR OP-GROUP-CONCAT BETWEEN? ;
@@ -220,9 +233,9 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ `= string` after a call's SEPARATOR, stored in call n.
 : CALL-SEPARATOR ( ^syntax n -- )
    {: state call:n :}
-   state s" =" EXPECT$
+   state [char] = EXPECT
    state T-STRING s" a string"
-      [: dup s" ;" IS$ swap s" )" IS$ or ;] REQUIRE-KIND
+      [: dup [char] ; IS? swap [char] ) IS? or ;] REQUIRE-KIND
    state STRING-TOKEN state call rot NODE-B! ;
 
 \ Whether a term other than a blank node starts at the current token.
@@ -230,45 +243,49 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    {: state :} state TOKEN-K {: kind:n :}
    kind T-VAR = kind T-IRI = or kind T-NAME = or kind T-STRING = or
    kind T-INTEGER T-DOUBLE BETWEEN? or
-   state s" true" IS$ or state s" false" IS$ or ;
+   state K-TRUE IS? or state K-FALSE IS? or ;
 
 \ Whether an expression, a blank node, BNODE or SHA1 starts at the current
 \ token: PRIMARY names a fix of its own for the three.
 : EXPRESSION-START? ( ^syntax -- bool )
    {: state :}
    state TERM? state TOKEN-K T-BNODE = or
-   state TOKEN$ BUILTIN? or state s" NOT" IS$ or
-   state s" EXISTS" IS$ or state s" BNODE" IS$ or
-   state s" SHA1" IS$ or state s" (" IS$ or state s" !" IS$ or
-   state s" +" IS$ or state s" -" IS$ or ;
+   state BUILTIN? or state K-NOT IS? or
+   state K-EXISTS IS? or state K-BNODE IS? or
+   state K-SHA1 IS? or state [char] ( IS? or state [char] ! IS? or
+   state [char] + IS? or state [char] - IS? or ;
 
 \ Whether an ORDER BY condition starts at the current token.
 : ORDER-START? ( ^syntax -- bool )
    {: state :} state EXPRESSION-START?
-   state s" ASC" IS$ or state s" DESC" IS$ or ;
+   state K-ASC IS? or state K-DESC IS? or ;
 
 \ Whether the current token is SEPARATOR or ORDER, which begin a clause.
 : CLAUSE-WORD? ( ^syntax -- bool )
-   {: state :} state s" SEPARATOR" IS$ state s" ORDER" IS$ or ;
+   {: state :} state K-SEPARATOR IS? state K-ORDER IS? or ;
 
 \ Whether the current token may follow a condition of a call's ORDER BY:
 \ another condition, a clause, ; or ).
 : CONDITION-FOLLOWS? ( ^syntax -- bool )
    {: state :}
    state ORDER-START? state CLAUSE-WORD? or
-   state s" ;" IS$ or state s" )" IS$ or ;
+   state [char] ; IS? or state [char] ) IS? or ;
+
+128 SPELLINGS + TYPED-BUFFER RANKS n  \ the precedence of each id, 0 for none
+
+: FILL-RANKS ( -- )
+   1 K-|| RANKS !  2 K-&& RANKS !
+   3 [char] = RANKS !  3 K-!= RANKS !  3 [char] < RANKS !  3 [char] > RANKS !
+   3 K-<= RANKS !  3 K->= RANKS !  3 K-IN RANKS !  3 K-NOT RANKS !
+   4 [char] + RANKS !  4 [char] - RANKS !
+   5 [char] * RANKS !  5 [char] / RANKS ! ;
+FILL-RANKS
 
 \ The precedence of the operator the text spells, 0 for none.
-: OPERATOR-RANK ( str -- n )
-   {: t:str :}
-   s" ||" t LISTS? if 1 exit then
-   s" &&" t LISTS? if 2 exit then
-   s" = != < > <= >= IN NOT" t LISTS? if 3 exit then
-   s" + -" t LISTS? if 4 exit then
-   s" * /" t LISTS? if 5 exit then 0 ;
+: OPERATOR-RANK ( str -- n ) TEXT-ID RANKS @ ;
 
 : PRECEDENCE ( ^syntax -- n )
-   TOKEN$ OPERATOR-RANK ;
+   CURRENT-ID RANKS @ ;
 
 \ The text of the token at decoded offset n, empty at the end or for a
 \ rejected token; a scan.
@@ -310,8 +327,8 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ Whether the current token may follow a term in an expression.
 : TERM-FOLLOWS? ( ^syntax -- bool )
    {: state :}
-   state PRECEDENCE 0<> state s" )" IS$ or state s" ," IS$ or
-   state s" ;" IS$ or state s" AS" IS$ or ;
+   state PRECEDENCE 0<> state [char] ) IS? or state [char] , IS? or
+   state [char] ; IS? or state K-AS IS? or ;
 
 \ The ) of a call, a list or a parenthesized expression inside an
 \ expression; w is what else the construct takes there, empty for
@@ -338,9 +355,9 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    {: state most:n follows :}
    0 begin
       state 0 follows EXPRESSION state swap rot CONS
-      state s" ," ACCEPT$ 0=
+      state [char] , TAKE? 0=
    until {: list:n :}
-   state s" )" IS$ 0=  state EXPRESSION-START? and if
+   state [char] ) IS? 0=  state EXPRESSION-START? and if
       state list LIST-LENGTH most >= if
          state CONTINUED-OPERAND
          state s" )" s" remove it" REJECT
@@ -349,7 +366,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : ARGUMENTS ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
-   state s" )" ACCEPT$ if 0 exit then
+   state [char] ) TAKE? if 0 exit then
    state MEM-MAX-N follows EXPRESSIONS
    state s" an operator" follows CLOSE-NESTED ;
 
@@ -357,7 +374,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ a call that has none.
 : LATE-SEPARATOR ( ^syntax -- )
    {: state :}
-   state s" SEPARATOR" IS$ if
+   state K-SEPARATOR IS? if
       state s" )" s" write SEPARATOR before ORDER BY" REJECT
    then ;
 
@@ -365,7 +382,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ a call that has no SEPARATOR.
 : LATE-EQUALS ( ^syntax -- )
    {: state :}
-   state s" =" IS$ if
+   state [char] = IS? if
       state s" )"
       s" write SEPARATOR before the =, then move SEPARATOR, the = and its string before ORDER BY"
       REJECT
@@ -407,7 +424,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ a token no condition starts with.
 : CALL-ORDER ( ^syntax n -- )
    {: state call:n :}
-   state s" BY" ACCEPT$ 0= if
+   state K-BY TAKE? 0= if
       state state CONDITION-FOLLOWS? NO-BY
    then
    state call ORDER-FOLLOWS {: follows :}
@@ -441,7 +458,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ The fix of the clause at the current token, SEPARATOR or ORDER, in a
 \ call that cannot take it.
 : CLAUSE-FIX ( ^syntax -- str )
-   s" SEPARATOR" IS$ if
+   K-SEPARATOR IS? if
       s" remove any ;, SEPARATOR, its = and its string"
    else s" remove any ;, ORDER BY and its conditions" then ;
 
@@ -457,7 +474,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    state follows execute drop
    state CLAUSE-FIX {: fix:str :}
    state call NODE-OP@ BUILTIN-OP? 0= if state call fix REJECT-IRI-CALL then
-   state s" SEPARATOR" IS$ if
+   state K-SEPARATOR IS? if
       state call s" GROUP_CONCAT, the only function that takes SEPARATOR"
          fix REJECT-NODE
    then
@@ -472,19 +489,19 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ SEPARATOR and no ORDER BY.
 : SEPARATED-CLAUSE ( ^syntax -- )
    {: state :}
-   state s" SEPARATOR" IS$ if
+   state K-SEPARATOR IS? if
       state s" ORDER" SEPARATOR-FIX REJECT
    then
-   state s" =" IS$ if
+   state [char] = IS? if
       state s" ORDER" s" remove the ;, its = and its string" REJECT
    then
-   state s" BY" IS$ if state s" ORDER" s" write ORDER here" REJECT then
+   state K-BY IS? if state s" ORDER" s" write ORDER here" REJECT then
    state REMOVE-CLAUSE ;
 
 \ Rejects an ORDER at the current token in a call that has its ORDER BY.
 : SECOND-ORDER ( ^syntax -- )
    {: state :}
-   state s" ORDER" IS$ if
+   state K-ORDER IS? if
       state s" )" s" write the conditions in one ORDER BY" REJECT
    then ;
 
@@ -494,9 +511,9 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    state call NODE-B@ 0= if
       state LATE-SEPARATOR  state LATE-EQUALS
    then
-   state s" SEPARATOR" IS$ if state s" )" SEPARATOR-FIX REJECT then
+   state K-SEPARATOR IS? if state s" )" SEPARATOR-FIX REJECT then
    state SECOND-ORDER
-   state s" =" IS$ if
+   state [char] = IS? if
       state s" remove the ;, its = and its string" REJECT-AT-SEMICOLON
    then state REJECT-SEMICOLON ;
 
@@ -506,15 +523,15 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    state call OP-GROUP-CONCAT OP? 0= if
       state call follows NO-CLAUSES
    then
-   state s" )" IS$ state s" ;" IS$ or if state REJECT-SEMICOLON then
+   state [char] ) IS? state [char] ; IS? or if state REJECT-SEMICOLON then
    state call NODE-C@ 0<> if state call ORDERED-CLAUSE then
-   state s" ORDER" ACCEPT$ if state call CALL-ORDER exit then
+   state K-ORDER TAKE? if state call CALL-ORDER exit then
    state call NODE-B@ 0<> if state SEPARATED-CLAUSE then
-   state s" SEPARATOR" ACCEPT$ if state call CALL-SEPARATOR exit then
-   state s" BY" IS$ if
+   state K-SEPARATOR TAKE? if state call CALL-SEPARATOR exit then
+   state K-BY IS? if
       state s" SEPARATOR or ORDER" s" write ORDER here" REJECT
    then
-   state s" =" IS$ if
+   state [char] = IS? if
       state s" SEPARATOR or ORDER" s" write SEPARATOR here" REJECT
    then state REMOVE-CLAUSE ;
 
@@ -522,7 +539,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 \ n, which has one.
 : SECOND-SEPARATOR ( ^syntax n -- )
    {: state call:n :}
-   state s" SEPARATOR" IS$ 0=  state call NODE-B@ 0=  or if exit then
+   state K-SEPARATOR IS? 0=  state call NODE-B@ 0=  or if exit then
    state  state call NODE-C@ 0<> if s" )" else s" ; or )" then
    s" remove the second SEPARATOR, its = and its string" REJECT ;
 
@@ -533,7 +550,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    state call OP-GROUP-CONCAT OP? if
       state call NODE-C@ 0<> if state SECOND-ORDER then
       state call SECOND-SEPARATOR
-      state s" ;" EXPECT$
+      state [char] ; EXPECT
    then state call follows NO-CLAUSES ;
 
 \ The `; SEPARATOR = string` and `; ORDER BY` clauses of call n, by the file
@@ -542,7 +559,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    {: state call:n follows :}
    begin
       state CLAUSE-WORD? if state call follows UNSEPARATED-CLAUSE then
-      state s" ;" ACCEPT$
+      state [char] ; TAKE?
    while state call follows CLAUSE repeat ;
 
 \ What call n takes before its ): nothing after * or a clause, else an
@@ -561,13 +578,13 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : CALL-ARGUMENTS ( ^syntax n [ ^syntax -- bool ] -- )
    {: state call:n follows :}
-   state s" DISTINCT" ACCEPT$ if
+   state K-DISTINCT TAKE? if
       state call F-DISTINCT NODE-FLAGS!
    then
-   state s" *" ACCEPT$ if
+   state [char] * TAKE? if
       state call state call NODE-FLAGS@ F-STAR + NODE-FLAGS!
    else
-      state s" )" ACCEPT$ if exit then
+      state [char] ) TAKE? if exit then
       state state call CALL-MOST follows EXPRESSIONS
       state call rot NODE-A!
    then
@@ -659,20 +676,20 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : READ-CALL ( ^syntax str [ ^syntax -- bool ] -- n )
    {: state text:str follows :}
-   text BUILTIN-NAME {: name:str :}
-   name str> nip 0<> if name else text then {: called:str :}
+   text TEXT-ID ID-OPS @ {: op:n :}
+   op 0<> if op OP-NAMES @ else text then {: called:str :}
    state N-CALL called TEXT-NODE {: call:n :}
-   state call N-CALL name OP-OF NODE-OP!
+   state call op NODE-OP!
    state call VOLATILE-CALL? state call BUILDS? or if
       true state SYNTAX-FLAG-CALLS !
    then
    state PREVIOUS-AT state call rot NODE-TOKEN!
-   state s" (" EXPECT$ state call follows CALL-ARGUMENTS
+   state [char] ( EXPECT state call follows CALL-ARGUMENTS
    state call CHECK-CALL call ;
 
 : READ-EXISTS ( ^syntax bool -- n )
    {: state negative:bool :}
-   state s" EXISTS" EXPECT$
+   state K-EXISTS EXPECT
    state GROUP-PATTERN {: group:n :}
    state N-CALL
    negative if s" NOT EXISTS" else s" EXISTS" then
@@ -680,12 +697,12 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : DROPPED-CALL ( ^syntax -- )
    {: state :}
-   state s" BNODE" IS$ if
+   state K-BNODE IS? if
       state s" a function this endpoint provides"
          s" bind a variable instead: a query cannot make blank nodes"
          REJECT
    then
-   state s" SHA1" IS$ if
+   state K-SHA1 IS? if
       state s" a function this endpoint provides" s" use SHA256"
          REJECT
    then ;
@@ -701,16 +718,16 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 : ATOM ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state SIGNED-NUMBER? if state SIGNED-NUMBER exit then
-   state s" (" ACCEPT$ if
+   state [char] ( TAKE? if
       state 0 follows EXPRESSION
       state s" an operator" follows CLOSE-NESTED exit
    then
-   state s" NOT" ACCEPT$ if state true READ-EXISTS exit then
-   state s" EXISTS" IS$ if state false READ-EXISTS exit then
+   state K-NOT TAKE? if state true READ-EXISTS exit then
+   state K-EXISTS IS? if state false READ-EXISTS exit then
    state TOKEN-K T-WORD = if
       state DROPPED-CALL
       state TOKEN$ {: text:str :}
-      text BUILTIN? if
+      state BUILTIN? if
          state NEXT-TOKEN state text follows READ-CALL exit
       then
    then
@@ -720,7 +737,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    then
    state TERM? 0= if state follows NO-OPERAND then
    state [: TERM-FOLLOWS? ;] READ-TERM {: term:n :}
-   state term NODE-K N-IRI = state s" (" IS$ and if
+   state term NODE-K N-IRI = state [char] ( IS? and if
       state state term IRI$ follows READ-CALL
    else term then ;
 
@@ -729,8 +746,8 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 : PRIMARY ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state SIGNED-NUMBER? if state SIGNED-NUMBER exit then
-   state s" !" IS$ state s" +" IS$ or
-   state s" -" IS$ or if
+   state [char] ! IS? state [char] + IS? or
+   state [char] - IS? or if
       state TOKEN$ {: text:str :} state NEXT-TOKEN
       state follows ATOM {: value:n :}
       state N-UNARY text value 0 OPERATOR-NODE
@@ -738,13 +755,13 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : INFIX ( ^syntax n n [ ^syntax -- bool ] -- n )
    {: state left:n precedence:n follows :}
-   state s" NOT" ACCEPT$ if
-      state s" IN" EXPECT$ state s" (" EXPECT$
+   state K-NOT TAKE? if
+      state K-IN EXPECT state [char] ( EXPECT
       state follows ARGUMENTS {: right:n :}
       state N-BINARY s" NOT IN" left right OPERATOR-NODE exit
    then
-   state s" IN" ACCEPT$ if
-      state s" (" EXPECT$ state follows ARGUMENTS
+   state K-IN TAKE? if
+      state [char] ( EXPECT state follows ARGUMENTS
       {: right:n :}
       state N-BINARY s" IN" left right OPERATOR-NODE exit
    then
@@ -779,7 +796,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 : AT-OPERATOR? ( ^syntax -- bool )
    {: state :}
    state PRECEDENCE 0= if false exit then
-   state s" NOT" IS$ 0= if true exit then
+   state K-NOT IS? 0= if true exit then
    state state state SYNTAX-NEXT TOKEN-OFFSET THROW-CUT
    state NEXT-TOKEN$ s" EXISTS" STR:=CI 0= ;
 
@@ -792,7 +809,7 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 : CONSTRAINT ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state SYNTAX-CURSOR @ {: start:n :}
-   state s" (" ACCEPT$ if
+   state [char] ( TAKE? if
       state 0 follows EXPRESSION
       state follows CLOSE-OPERATION
       state start WHOLE-CONDITION exit
@@ -809,10 +826,10 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 
 : READ-ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
-   state s" ASC" IS$ state s" DESC" IS$ or if
-      state s" DESC" IS$ if F-DESC else 0 then
+   state K-ASC IS? state K-DESC IS? or if
+      state K-DESC IS? if F-DESC else 0 then
          {: flags:n :}
-      state NEXT-TOKEN state s" (" EXPECT$
+      state NEXT-TOKEN state [char] ( EXPECT
       state 0 follows EXPRESSION {: expression:n :}
       state follows CLOSE-OPERATION
       state N-ORDER expression UNARY-NODE {: node:n :}
@@ -828,12 +845,12 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
 : ALIAS ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
    state SYNTAX-CURSOR @ {: open:n :}
-   state s" (" EXPECT$
+   state [char] ( EXPECT
    state SYNTAX-CURRENT TOKEN-TEXT @ str> drop {: from :}
    state 0 follows EXPRESSION {: value:n :}
    state SYNTAX-PREVIOUS TOKEN-TEXT @ str> + {: past :}
-   state s" AS" EXPECT$
-   state T-VAR s" a variable" [: s" )" IS$ ;] REQUIRE-KIND
+   state K-AS EXPECT
+   state T-VAR s" a variable" [: [char] ) IS? ;] REQUIRE-KIND
    state READ-VAR {: name:n :}
    state s" " follows CLOSE-PAREN
    state N-ALIAS value name BINARY-NODE {: alias:n :}

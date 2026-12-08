@@ -27,22 +27,6 @@ private
    state SYNTAX-CURRENT TOKEN-KIND @ {: kind:n :}
    kind T-REJECTED = if state THROW-REJECTED then kind ;
 
-: IS$ ( ^syntax str -- bool )
-   {: state text:str :}
-   state TOKEN$ text STR:=CI ;
-
-: ACCEPT$ ( ^syntax str -- bool )
-   {: state text:str :}
-   state text IS$ if state NEXT-TOKEN true
-   else false then ;
-
-: EXPECT$ ( ^syntax str -- )
-   {: state text:str :}
-   state text ACCEPT$ 0= if
-      state s" write " text JOIN$ {: fix:str :}
-      state text state fix s"  here" JOIN$ REJECT
-   then ;
-
 \ The current token's id; the token lexed to an early end throws its
 \ rejection.
 : CURRENT-ID ( ^syntax -- n )
@@ -67,28 +51,36 @@ private
    then ;
 
 s" AS" ID-OF constant K-AS
+s" ASC" ID-OF constant K-ASC
 s" ASK" ID-OF constant K-ASK
 s" BASE" ID-OF constant K-BASE
 s" BIND" ID-OF constant K-BIND
+s" BNODE" ID-OF constant K-BNODE
 s" BY" ID-OF constant K-BY
 s" CONSTRUCT" ID-OF constant K-CONSTRUCT
+s" DESC" ID-OF constant K-DESC
 s" DESCRIBE" ID-OF constant K-DESCRIBE
 s" DISTINCT" ID-OF constant K-DISTINCT
+s" EXISTS" ID-OF constant K-EXISTS
 s" false" ID-OF constant K-FALSE
 s" FILTER" ID-OF constant K-FILTER
 s" FROM" ID-OF constant K-FROM
 s" GRAPH" ID-OF constant K-GRAPH
 s" GROUP" ID-OF constant K-GROUP
 s" HAVING" ID-OF constant K-HAVING
+s" IN" ID-OF constant K-IN
 s" LIMIT" ID-OF constant K-LIMIT
 s" MINUS" ID-OF constant K-MINUS
+s" NOT" ID-OF constant K-NOT
 s" OFFSET" ID-OF constant K-OFFSET
 s" OPTIONAL" ID-OF constant K-OPTIONAL
 s" ORDER" ID-OF constant K-ORDER
 s" PREFIX" ID-OF constant K-PREFIX
 s" REDUCED" ID-OF constant K-REDUCED
 s" SELECT" ID-OF constant K-SELECT
+s" SEPARATOR" ID-OF constant K-SEPARATOR
 s" SERVICE" ID-OF constant K-SERVICE
+s" SHA1" ID-OF constant K-SHA1
 s" true" ID-OF constant K-TRUE
 s" UNDEF" ID-OF constant K-UNDEF
 s" UNION" ID-OF constant K-UNION
