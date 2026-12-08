@@ -54,21 +54,11 @@ EXPORT LOADER:INCLUDE-FALSE
 EXPORT LOADER:INCLUDE-TRUE
 
 variable REQUIRE-N
-variable REQUIRE-BOOT-N
-variable REQUIRE-BOOT-V
 variable REQUIRE-BASE
 variable REQUIRE-SAVE-N
 variable REQUIRE-SAVE-BASE
 
 -1 REQUIRE-SAVE-N !                                \ no snapshot in effect
-
-public
-
-\ An end.f written by an hb older than this include.f calls this; nothing reads what it sets.
-: BOOT-OPEN ( -- )
-   INCLUDE-TRUE REQUIRE-BOOT-V ! ;
-
-private
 
 \ The engine's entries are the first PREFIX-N, the block PERSIST lays from its
 \ build's end file; every later entry is one this process loaded.
@@ -3117,11 +3107,6 @@ public
 \ The first entry the registry counts as known; SNAPSHOT sets it to the count.
 : BASE ( -- n )
    REQUIRE-BASE @ ;
-
-\ An end.f written by an hb older than this include.f calls this; nothing reads what it sets.
-: BOOT-FREEZE ( -- )
-   REQUIRE-N @ REQUIRE-BOOT-N !
-   INCLUDE-FALSE REQUIRE-BOOT-V ! ;
 
 : ENGINE-PROVIDES? ( str -- bool )
    ENGINE-KNOWN? ;
