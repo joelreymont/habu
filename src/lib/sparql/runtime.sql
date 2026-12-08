@@ -779,6 +779,7 @@ DECLARE translated text; operand text; empty boolean;
         av float8[]:='{0,0,0,0,0,1,0,0,0,0}'; ab float8[]:='{0,0,0,0,0,0,0,0,0,0}'; ap float8[]; al float8[]; ai float8[]; ar float8[];
         rn int:=0; ra float8:=0; rc float8:=0; rf int; rt int;
         ac float8[]:='{}'; arcs float8; kl int; reps float8; parted boolean; hws float8[]; bytes float8; bat float8; room float8; nbat float8;
+        cells int[]; prs int[]:='{}';
 BEGIN
     IF translate(flags,'ismxq','')<>'' THEN RETURN NULL; END IF;
     -- Bounds never below PostgreSQL 18.6's, whose source lines are cited, counted
@@ -871,7 +872,9 @@ BEGIN
     -- below U+0800, and cols for one above (an arc per color of its row,
     -- subcoloronerow, regc_color.c:894); under i, cases that map to
     -- each other share their colors and count once, cols if either is above,
-    -- and other cases count each, as each may share another's color; an
+    -- until an atom parts their blocks, as ſ's cases ſ and S part S from s, and
+    -- the color's arcs gain the subcolor's (okcolors, regc_color.c:962-971);
+    -- other cases count each, as each may share another's color; an
     -- anchor, whose compile peaks at about 1.6 times an arc's, is 2, and 4
     -- under m, its newline arc beside it, and can match empty: a newline arc
     -- meeting that arc moves past it (combine, regc_nfa.c:1987), and a
@@ -1008,6 +1011,7 @@ BEGIN
             END IF;
             -- Its cases (allcases, regc_locale.c:717).
             cv:=CASE WHEN lc=uc THEN ARRAY[ascii(lc),ascii(lc)] ELSE ARRAY[ascii(lc),ascii(lc),ascii(uc),ascii(uc)] END;
+            cells:='{}';
         END IF;
         IF cv IS NOT NULL AND (seen[fi] IS NULL OR ch IS NULL AND seen[fi]<>gen) THEN
             rec:=ch IS NULL AND rs[fi] IS NULL;
@@ -1097,6 +1101,7 @@ BEGIN
                             END IF;
                         END IF;
                     END LOOP;
+                    IF ch IS NOT NULL THEN cells:=cells||els; END IF;
                 END LOOP;
                 IF pcl<>'{}' THEN
                     -- A color of a block of n characters may open a subcolor where it
@@ -1125,8 +1130,18 @@ BEGIN
                 END IF;
             END LOOP;
             IF rec THEN rz[fi]:=nr; END IF;
+            IF ch IS NOT NULL AND lc<>uc AND NOT parted THEN prs:=prs||fi||cells; END IF;
             IF bump THEN gen:=gen+1; END IF;
             IF NOT bump OR ch IS NOT NULL THEN seen[fi]:=gen; END IF;
+        END IF;
+    END LOOP;
+    -- prs holds each character whose cases count once, then its cases' cells: a
+    -- character or 2048 plus a row. One whose cases ended in two blocks counts each.
+    FOR i IN 1..cardinality(prs)/3 LOOP
+        IF (CASE WHEN prs[3*i-1]<2048 THEN lows[prs[3*i-1]] ELSE rb[prs[3*i-1]-2048] END
+            <>CASE WHEN prs[3*i]<2048 THEN lows[prs[3*i]] ELSE rb[prs[3*i]-2048] END) THEN
+            kl:=CASE WHEN prs[3*i-1]<2048 THEN 1 ELSE 0 END+CASE WHEN prs[3*i]<2048 THEN 1 ELSE 0 END;
+            ka[prs[3*i-2]]:=kl; kc[prs[3*i-2]]:=2-kl;
         END IF;
     END LOOP;
     -- Each recorded atom's colors, from each block's and those of the blocks
