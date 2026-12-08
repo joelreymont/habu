@@ -1,12 +1,15 @@
 \ os-process/posix.f - OS-PROCESS on macOS and Linux: the process primitives,
 \ libc's process calls and src/lib/process-tree.f's walks.
 \ STORAGE CLASS. PROCESS-WIDE: SA-ACT, SA-OLD and MASK-SET, scratch each signal
-\ call fills.
+\ call fills. TASK-LOCAL: ERRNO-BUF, the errno STARTED reads.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
 require src/lib/span.f
 require src/lib/le.f
+require src/lib/task.f
+require src/lib/fs.f
+require src/lib/os-file.f
 require src/lib/process-tree.f
 require src/habu/spawn-abi.f
 
@@ -40,6 +43,7 @@ FUNCTION: SIGMASK-CALL pthread_sigmask ( n ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: GETPGRP getpgrp ( -- i32 ) ;FUNCTION
 
 : PGROUP-CELL ( ^n -- ^n ) SPAWN-ABI:PGROUP + ;
+: REPORT-CELL ( ^n -- ^n ) SPAWN-ABI:REPORT + ;
 
 public
 PROCESS-SYMBOLS
@@ -57,6 +61,38 @@ FUNCTION: OPENED-INFO proc_pidfdinfo ( n n n ^u8 n -- i32 ) ;FUNCTION
 
 \ The primitive wait-status: the child's wait status, negative on failure.
 : WAIT-STATUS ( n -- n ) wait-status ;
+
+private
+TASK:+USER ERRNO-BUF n
+
+\ One read of the error pipe's read end into ERRNO-BUF, one a signal
+\ interrupted retried: 0 at end of file, the bytes read, or -errno.
+: REPORT-READ ( n -- n ) {: fd :}
+   0 ERRNO-BUF !
+   begin
+      fd ERRNO-BUF BYTE-VIEW SPAWN-ABI:ERRNO-BYTES SPAN:MAKE OS-FILE:READ
+      dup 0< FS:ERRNO OS-FILE:EINTR = and
+   while drop repeat
+   dup 0< if drop FS:ERRNO negate then ;
+
+\ The pid when the read end reaches end of file, an exec that worked; else the
+\ child reaped and -errno answered, the child's or the failed read's.
+: REPORTED ( n n -- n ) {: pid fd :}
+   fd REPORT-READ {: got :}
+   got 0= if pid exit then
+   pid WAIT-STATUS drop
+   got 0< if got exit then
+   ERRNO-BUF BYTE-VIEW LE:U32@ negate ;
+
+public
+\ SPAWN's answer once the child reached its exec: the answer where negative or
+\ REPORT is -1, else the pid or -errno REPORT's pipe tells, and REPORT closed.
+: STARTED ( ^n n -- n ) {: req:^ pid :}
+   pid 0< if pid exit then
+   req REPORT-CELL @ {: fd :}
+   fd 0< if pid exit then
+   pid fd REPORTED
+   fd OS-FILE:CLOSE ;
 
 private
 : REAPED ( n ^u8 ^u8 n -- n ) {: pid buf:^ use:^ flags :}

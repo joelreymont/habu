@@ -387,8 +387,9 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
 \ child's 7 is the parent's 8 and its 8 the parent's 7, so the first pipe reads
 \ what sh wrote to 8. The second child's map of eight sets slot 7 to -1 and
 \ leaves the parent's 8 past its end, so both its writes fail and sh exits 9.
-\ The failures take their own image, since each PIPE, is a check too: a missing
-\ file answers -ENOENT and a negative map length -EINVAL.
+\ The failures take their own image, since each PIPE, is a check too: a
+\ missing file's ENOENT comes through REPORT's pipe, a negative map length
+\ answers -EINVAL.
 $380 constant REQ                       \ a SPAWN-ABI record, then its map
 REQ SPAWN-ABI:BYTES + constant FDS
 FDS 9 CELL * + constant PID2
@@ -415,9 +416,11 @@ FDS 9 CELL * + constant PID2
    2 2 FD-SLOT,  8 7 FD-SLOT,  7 8 FD-SLOT,
    s" echo a >&7; echo b >&8" 9 SH-REQ,
    REQ AT, s" spawn-fds" ROW  KEPT2 KEEP,
+   REQ SPAWN-ABI:REPORT + RECALL, s" close" ROW
    -1 7 FD-SLOT,
    s" echo x >&7 && exit 7; echo x >&8 && exit 8; exit 9" 8 SH-REQ,
    REQ AT, s" spawn-fds" ROW  PID2 KEEP,
+   REQ SPAWN-ABI:REPORT + RECALL, s" close" ROW
    7 N, s" close" ROW  8 N, s" close" ROW
    KEPT RECALL, BUF AT, 8 N, s" read" ROW  2 WANT
    BUF RECALL, $FFFF MASK,  $0A61 WANT
@@ -431,7 +434,12 @@ FDS 9 CELL * + constant PID2
    3 0 do  i i FD-SLOT,  loop
    s" exit 0" 3 SH-REQ,
    s" /nonexistent" PATH, SPAWN-ABI:PATH REQ-CELL,
-   REQ AT, s" spawn-fds" ROW  ENOENT negate WANT
+   REQ AT, s" spawn-fds" ROW  KEPT KEEP,
+   0 N, BUF KEEP,
+   REQ SPAWN-ABI:REPORT + RECALL, BUF AT, 4 N, s" read" ROW  4 WANT
+   BUF RECALL, ENOENT WANT
+   REQ SPAWN-ABI:REPORT + RECALL, s" close" ROW
+   KEPT RECALL, s" wait-status" ROW  $7F00 WANT
    -1 N, SPAWN-ABI:NFDS REQ-CELL,
    REQ AT, s" spawn-fds" ROW  EINVAL negate WANT ;
 
@@ -439,13 +447,18 @@ FDS 9 CELL * + constant PID2
 \ spawn-fds's own pipe2 puts the error pipe's write end on the second, which
 \ slot 2 names as its source. That write end, and the child's lifted copies of
 \ slots 0 and 1, must sit past every source: the child then finds the source
-\ closed, -EBADF, rather than placing the pipe or a copy on slot 2 and running
-\ sh.
+\ closed and writes EBADF to REPORT's pipe rather than placing the pipe or a
+\ copy on slot 2 and running sh.
 : SPAWN-FDS-EBADF-CASE ( -- )
    PIPE,  KEPT RECALL, s" close" ROW  KEPT2 RECALL, s" close" ROW
    0 0 FD-SLOT,  1 1 FD-SLOT,  KEPT2 RECALL, FDS 2 CELL * + KEEP,
    s" exit 0" 3 SH-REQ,
-   REQ AT, s" spawn-fds" ROW  EBADF negate WANT ;
+   REQ AT, s" spawn-fds" ROW  KEPT KEEP,
+   0 N, BUF KEEP,
+   REQ SPAWN-ABI:REPORT + RECALL, BUF AT, 4 N, s" read" ROW  4 WANT
+   BUF RECALL, EBADF WANT
+   REQ SPAWN-ABI:REPORT + RECALL, s" close" ROW
+   KEPT RECALL, s" wait-status" ROW  $7F00 WANT ;
 
 \ A row image: the case, then the stack checks every case ends with, at most
 \ ten checks in all.

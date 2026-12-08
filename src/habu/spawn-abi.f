@@ -13,6 +13,8 @@ public
 \ one of the three values below. DATA-LIMIT: the child's RLIMIT_DATA in bytes,
 \ soft and hard, on Linux; 0 sets none. OPEN-FILES: the child's soft
 \ RLIMIT_NOFILE, at most its hard one, which it keeps, on Linux; 0 sets none.
+\ REPORT: on Linux, once spawn-fds has forked, the read end of the child's
+\ error pipe, which the caller reads and closes; -1 otherwise.
 0 constant PATH
 8 constant ARGV
 16 constant ENVP
@@ -24,7 +26,12 @@ public
 64 constant PLACE
 72 constant DATA-LIMIT
 80 constant OPEN-FILES
-88 constant BYTES
+88 constant REPORT
+96 constant BYTES
+
+\ The bytes of the child's errno, a u32, that it writes to the error pipe before
+\ it exits.
+4 constant ERRNO-BYTES
 
 \ A process group of its own, whose id is its pid.
 0 constant OWN-GROUP

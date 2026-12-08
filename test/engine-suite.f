@@ -1660,9 +1660,10 @@ s" CBAD-LOCAL-SCOPE ( i64 bool -- i64 ) if {: drop:i64 :} drop else drop 0 then 
 s" CBAD-LOCAL-DEAD ( i64 -- i64 ) exit {: x:i64 :} x" T-CHECK-REJECTS
 
 \ spawn-fds: the child's descriptor table is exactly the request's map, through
-\ the primitive itself.
+\ the primitive itself, its answer read as every caller reads it.
 require src/habu/spawn-abi.f
 require src/lib/fs.f
+require src/lib/os-process.f
 1 constant ES-F-GETFD
 16 constant ES-SF-SCRIPT
 create ES-SFZ 64 allot
@@ -1699,7 +1700,7 @@ variable ES-FA  variable ES-FB
 : ES-SFUNMAP ( n -- ) {: n:n :}                    \ slots 0 .. n-1 closed
    0 begin dup n < while  -1 over ES-SFMAP!  1+ repeat drop ;
 : ES-SFSCRIPT ( str -- ) ES-SF-SCRIPT ES-SFZ! ;
-: ES-SFSPAWN ( n -- n ) SPAWN-ABI:NFDS ES-REQ!  ES-SFREQ spawn-fds ;
+: ES-SFSPAWN ( n -- n ) SPAWN-ABI:NFDS ES-REQ!  ES-SFREQ dup spawn-fds OS-PROCESS:STARTED ;
 : ES-FREE-FD ( n -- n ) begin dup ES-F-GETFD 0 fcntl 0 < 0= while 1+ repeat ;
 : ES-SFREAD ( n -- n ) ES-SFBUF 16 SPAN:MAKE read ;
 : ES-SFLINE? ( str n -- bool ) {: s:str got:n :}

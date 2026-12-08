@@ -1,7 +1,8 @@
 \ spawn.f - a child-process request, built word by word and spawned once:
 \ PROCESS:NEW starts one for a program path, the builders add to it, PROCESS:SPAWN
 \ spawns it through OS-PROCESS:SPAWN (src/habu/spawn-abi.f lays out what it
-\ reads) under FD-LOCK (src/lib/fd-lock.f) and answers its pid; a spawn the OS
+\ reads) under FD-LOCK (src/lib/fd-lock.f), takes whether its exec worked from
+\ OS-PROCESS:STARTED outside the lock, and answers its pid; a spawn the OS
 \ rejects throws E-PROC-SPAWN stating the program, the directory, the host's
 \ reason and what must hold (REASON:TEXT$). The child runs
 \ in a process group of its own; PROCESS:WITH-CALLER puts it in the caller's,
@@ -57,7 +58,7 @@ STRUCTURE vectors DERIVE addr
 CAST: >VECTORS ( ^n -- ^vectors )
 
 \ The SPAWN-ABI cells come first: PATH, CWD, PGROUP, BLOCKED, PLACE, DATA-LIMIT
-\ and OPEN-FILES written as given, the rest just before the spawn.
+\ and OPEN-FILES written as given, REPORT by the spawn, the rest just before it.
 SPAWN-ABI:BYTES 1 cells / constant ABI-CELLS
 \ The owned string chunks.
 ABI-CELLS constant CHUNKS-AT
@@ -363,7 +364,7 @@ HB-TARGET-WINDOWS? 0= [if]
    h ENVS @ 0 VEC:AT h ENVP-CELL !
    h MAP @ 0 VEC:AT h FDS-CELL !
    h MAP-LEN h NFDS-CELL !
-   h [: OS-PROCESS:SPAWN ;] FD-LOCK:WITH ;
+   h h [: OS-PROCESS:SPAWN ;] FD-LOCK:WITH OS-PROCESS:STARTED ;
 
 \ Appends a C string's bytes in backticks, whole.
 : QUOTE-Z ( ^u8 -- ) dup ZLEN >str false REASON:QUOTE ;

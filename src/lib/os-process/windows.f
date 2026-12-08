@@ -551,6 +551,9 @@ public
    req REJECTED? if OS-FILE:EINVAL negate exit then
    req req AREA-BYTES MEM:BYTES-ALLOC-LEN [: LAUNCH ;] MEM:WITH-BYTES ;
 
+\ SPAWN's answer as it is: CreateProcessW reports a failed start itself.
+: STARTED ( ^n n -- n ) nip ;
+
 private
 \ The exit code GetExitCodeProcess wrote at buf, as a wait status there.
 : STATUS! ( ^u8 -- ) {: buf:^ :}

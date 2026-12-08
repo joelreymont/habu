@@ -523,8 +523,6 @@ variable NUM-LINT
 4 constant LINUX-CLOSE-RANGE-CLOEXEC
 3 constant SPAWN-PROT-RW                \ PROT_READ | PROT_WRITE
 22 constant SPAWN-EINVAL
-4 constant SPAWN-EINTR
-4 constant SPAWN-ERRNO-BYTES
 0 constant LINUX-SIG-BLOCK
 public
 8 constant LINUX-SIGSET-SIZE
@@ -598,40 +596,17 @@ private
    fail LBL,
    9 31 0 SUB,  9 SP LINUX-SPAWN-ERR-OFF STRW,
    0 SP LINUX-SPAWN-PIPE-W-OFF LDRW,  1 SP LINUX-SPAWN-ERR-OFF ADDI,
-   2 SPAWN-ERRNO-BYTES MOVZ,  NR-WRITE SYS,
+   2 SPAWN-ABI:ERRNO-BYTES MOVZ,  NR-WRITE SYS,
    0 EXIT-STATUS:EXEC MOVZ,  NR-EXIT-GROUP SYS, ;
 
-\ The parent, with the child's pid in x0: read the pipe until end of file (an
-\ execve that worked: x9 becomes the pid) or the child's errno (x9 becomes
-\ -errno and the child is reaped). An interrupted read is retried; any other
-\ failed read is its -errno, and the child is reaped.
+\ The parent: x9 the child's pid and x10 the request, which close keeps; the
+\ read end goes in REPORT.
 : LINUX-SPAWN-FDS-PARENT ( -- )
-   LBL {: retry:label :}
-   LBL {: got:label :}
-   LBL {: reap:label :}
-   LBL {: done:label :}
-   0 SP LINUX-SPAWN-PID-OFF STR,
    LINUX-SPAWN-CLOSE-W
-   31 SP LINUX-SPAWN-ERR-OFF STRW,
-   retry LBL,
-   0 SP LINUX-SPAWN-PIPE-R-OFF LDRW,  1 SP LINUX-SPAWN-ERR-OFF ADDI,
-   2 SPAWN-ERRNO-BYTES MOVZ,  NR-READ SYS,
-   C-CC got BCOND,
-      14 0 SPAWN-EINTR ADDI,  14 retry CBZ,
-      9 0 0 ADDI,  reap B,
-   got LBL,
-   9 SP LINUX-SPAWN-PID-OFF LDR,  0 done CBZ,
-   9 SP LINUX-SPAWN-ERR-OFF LDRW,  9 31 9 SUB,
-   reap LBL,
-   LINUX-SPAWN-WAIT-STORED
-   done LBL,
-   LINUX-SPAWN-CLOSE-R ;
+   0 SP LINUX-SPAWN-PIPE-R-OFF LDRW,  0 10 SPAWN-ABI:REPORT STR, ;
 
-\ The request's address is in x10. x9 becomes the child's pid or -errno. The
-\ floor, max(NFDS, highest source + 1), goes in the cell past the request, and
-\ the error pipe's write end is lifted to it or above: no slot targets it and no
-\ source names it, so a closed source fd is EBADF in the child rather than the
-\ pipe placed onto a slot.
+\ x10 the request; x9 becomes the pid or the pipe's, lift's or clone's -errno.
+\ The write end is lifted past every slot and source: a closed source is EBADF.
 : LINUX-SPAWN-FDS ( -- )
    LBL {: child:label :}
    LBL {: closefail:label :}
@@ -1359,6 +1334,7 @@ $4000 constant POSIX-SPAWN-CLOEXEC-DEFAULT
    LBL {: push:label :}
    HB-TARGET-LINUX? HB-TARGET-MACOS? or 0= IF ENGINE-EMIT:TARGET-UNKNOWN THEN
    10 G-POP
+   11 0 MOVN,  11 10 SPAWN-ABI:REPORT STR,
    11 10 SPAWN-ABI:NFDS LDR,  11 0 CMPI,  C-GE valid BCOND,
       9 SPAWN-EINVAL 1- MOVN,  push B,
    valid LBL,

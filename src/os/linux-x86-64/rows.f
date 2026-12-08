@@ -419,12 +419,10 @@ SPN-LIMIT 2 CELL * + constant SPN-FRAME
    RDI RCX ASM-SINK ENC-CMP-RR  C-A RDI RCX ASM-SINK ENC-CMOVCC
    RDX ZERO-REG,  NR-CLOSE-RANGE SYS-PUSH, ;
 
-\ spawn-fds over the same frame: SPN-BYTE's cell holds the child's errno (four
-\ bytes), SPN-ARGV0 the address of its mapped array of lifted descriptors.
+\ spawn-fds over the same frame: SPN-BYTE's cell holds the child's errno,
+\ SPN-ARGV0 the address of its mapped array of lifted descriptors.
 4 constant CLOSE-RANGE-CLOEXEC
-4 constant SPAWN-EINTR
 22 constant SPAWN-EINVAL
-4 constant SPAWN-ERRNO-BYTES
 SPN-ARGV0 constant SPN-LIFTED
 
 : NFDS@, ( r64 -- ) SPAWN-ABI:NFDS FRAME@, ;
@@ -489,38 +487,20 @@ SPN-ARGV0 constant SPN-LIFTED
    NR-EXECVE SYS,
    fail X64CODE:LBL,
    RAX ASM-SINK ENC-NEG  RAX SPN-BYTE FRAME32!,
-   RDI SPN-PIPE-W FRAME32@,  RSI SPN-BYTE FRAME-AT,  RDX SPAWN-ERRNO-BYTES IMM32,
+   RDI SPN-PIPE-W FRAME32@,  RSI SPN-BYTE FRAME-AT,  RDX SPAWN-ABI:ERRNO-BYTES IMM32,
    NR-WRITE SYS,
    EXIT-STATUS:EXEC EXIT-GROUP, ;
 
-\ The twin of habu1.f LINUX-SPAWN-FDS-PARENT, with the child's pid in rax:
-\ end of file leaves the pid in rax; the child's errno makes rax -errno and
-\ reaps it. An interrupted read is retried; any other failed read is its
-\ -errno, and the child is reaped.
+\ The twin of habu1.f LINUX-SPAWN-FDS-PARENT: rax the pid, r9 the request,
+\ which syscall keeps; the read end goes in REPORT.
 : SPAWN-FDS-PARENT, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL {: retry:label got:label reap:label done:label :}
-   RAX SPN-PID FRAME!,
+   R8 RAX ASM-SINK ENC-MOV-RR
    SPN-PIPE-W CLOSE-SLOT,
-   RAX ZERO-REG,  RAX SPN-BYTE FRAME32!,
-   retry X64CODE:LBL,
-   RDI SPN-PIPE-R FRAME32@,  RSI SPN-BYTE FRAME-AT,  RDX SPAWN-ERRNO-BYTES IMM32,
-   NR-READ SYS,  C-AE got JCC,
-   RAX SPAWN-EINTR negate >IMM8 ASM-SINK ENC-CMP-RI8  C-E retry JCC,
-   R8 RAX ASM-SINK ENC-MOV-RR  reap JMP,
-   got X64CODE:LBL,
-   R8 SPN-PID FRAME@,  RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
-   R8 SPN-BYTE FRAME32@,  R8 ASM-SINK ENC-NEG
-   reap X64CODE:LBL,
-   RDI SPN-PID FRAME@,  RSI SPN-STATUS FRAME-AT,  RDX ZERO-REG,  R10 ZERO-REG,
-   NR-WAIT4 SYS,
-   done X64CODE:LBL,
-   SPN-PIPE-R CLOSE-SLOT,
+   RCX SPN-PIPE-R FRAME32@,  RCX R9 SPAWN-ABI:REPORT MEM-OFF ASM-SINK ENC-MOV-MR
    RAX R8 ASM-SINK ENC-MOV-RR ;
 
-\ The twin of habu1.f LINUX-SPAWN-FDS over the frame at rsp: rax becomes the
-\ child's pid or -errno. The floor, max(NFDS, highest source + 1), goes in the
-\ cell past the request, and the pipe's write end is lifted to it or above, so
-\ no slot targets it and no source names it.
+\ The twin of habu1.f LINUX-SPAWN-FDS over the frame at rsp, the request in
+\ r9: rax becomes the pid or the pipe's, lift's or clone's -errno.
 : SPAWN-FDS, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: child:label closefail:label done:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: top:label below:label topped:label :}
@@ -587,6 +567,7 @@ SPN-ARGV0 constant SPN-LIFTED
 : SPAWN-FDS-ROW ( -- )
    X64CODE:LBL X64CODE:LBL {: valid:label done:label :}
    RAX POP,
+   RCX MINUS-1,  RCX RAX SPAWN-ABI:REPORT MEM-OFF ASM-SINK ENC-MOV-MR
    RCX RAX SPAWN-ABI:NFDS MEM-OFF ASM-SINK ENC-MOV-RM
    RCX RCX ASM-SINK ENC-TEST-RR  C-NS valid JCC,
    RAX SPAWN-EINVAL negate >IMM32 ASM-SINK ENC-MOV-RI32  done JMP,
@@ -595,6 +576,7 @@ SPN-ARGV0 constant SPN-LIFTED
    SPAWN-ABI:BYTES 0 ?do
       RCX RAX i MEM-OFF ASM-SINK ENC-MOV-RM  RCX i FRAME!,
    CELL +loop
+   R9 RAX ASM-SINK ENC-MOV-RR
    SPAWN-FDS,
    RSP SPN-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
    done X64CODE:LBL,
