@@ -7752,6 +7752,12 @@ $10 constant LOST-INIT
 : UNJ-ARMED? ( -- bool )   \ a committed step of an unjudged token: its failure splices
    UNJ-TOK @ 0 <>  TRIAL-DEPTH @ 0=  and ;
 
+\ A step rejected before it ran takes and leaves what it would have; an
+\ unjudged token's failure is UNJ-SETTLE's, from the rows the token began with.
+: SKIPPED-STEP ( n n -- ) {: din:n dout:n :}
+   UNJ-TOK @ 0 <> IF EXIT THEN
+   din dout DCUR @ JUDGED-SPLICE ;
+
 \ armed: a committed step's failure splices the pre-step rows; a caller that
 \ settles its own failure (LOC-BIND) steps unarmed.
 : CHECKER-STEP-UNJ
@@ -11743,21 +11749,27 @@ variable QCON-IN    variable QCON-OUT
       1 +
    REPEAT drop QCON-ROW-OK? ;
 
+: CELL-FETCH-ROWS ( n -- n n ) {: t:n :}   \ ^t -- t
+   FRESH MK-ROW {: rest:n :}
+   t MK-PTR rest MK-PUSH  t rest MK-PUSH ;
+: CELL-STORE-ROWS ( n -- n n ) {: t:n :}   \ t ^t --
+   FRESH MK-ROW {: rest:n :}
+   t MK-PTR  t rest MK-PUSH  MK-PUSH  rest ;
+: CAS-ROWS ( n -- n n ) {: t:n :}   \ t t ^t -- t
+   FRESH MK-ROW {: rest:n :}
+   t MK-PTR  t  t rest MK-PUSH  MK-PUSH  MK-PUSH  t rest MK-PUSH ;
+
 \ The fetch and the store step through a fresh pointee of kind k, which they
 \ answer.
 : STEP-FETCH ( n -- n ) {: k:n :}
-   FRESH MK-VAR FRESH MK-ROW {: t:n rest:n :}
+   FRESH MK-VAR {: t:n :}
    k t PAY TVK!
-   t MK-PTR rest MK-PUSH
-   t rest MK-PUSH
-   RECORDED-STEP t ;
+   t CELL-FETCH-ROWS RECORDED-STEP t ;
 
 : STEP-STORE ( n -- n ) {: k:n :}
-   FRESH MK-VAR FRESH MK-ROW {: t:n rest:n :}
+   FRESH MK-VAR {: t:n :}
    k t PAY TVK!
-   t rest MK-PUSH
-   t MK-PTR swap MK-PUSH
-   rest RECORDED-STEP t ;
+   t CELL-STORE-ROWS RECORDED-STEP t ;
 
 : STEP-FIELD ( n -- )
    FRESH MK-ROW {: base:n rest:n :}
@@ -11765,12 +11777,9 @@ variable QCON-IN    variable QCON-OUT
    base rest MK-PUSH  RECORDED-STEP ;
 
 : STEP-ATOMIC-CAS ( -- n )
-   FRESH MK-VAR FRESH MK-ROW {: t:n rest:n :}
+   FRESH MK-VAR {: t:n :}
    t PAY TVK-CELL!
-   t rest MK-PUSH
-   t swap MK-PUSH
-   t MK-PTR swap MK-PUSH
-   t rest MK-PUSH RECORDED-STEP t ;
+   t CAS-ROWS RECORDED-STEP t ;
 
 \ The boot holds the grammar's effects a product starts with; a load grows the
 \ store on demand.
@@ -20681,8 +20690,8 @@ package CHECK
 : PTX-BARRIER-SET-INSTALL ( -- ) [: PTX-BARRIER-SET ;] is PTX-BARRIER-SET-XT ;
 PTX-BARRIER-SET-INSTALL
 
-\ The resolved symbol of the current body token (0 for literals, definers and
-\ memory tokens).
+\ The current body token's symbol; 0 for a literal, unbound name, definer,
+\ declaration, immediate, memory token or ptr-field on a raw or pointer pointee.
 variable CURSYM
 0 CURSYM !
 
@@ -21622,21 +21631,22 @@ PTR-VARIABLE WFPS-P   variable WFP-CAP   variable WFP-N   \ the places
 
 : LAYOUT-FETCH-STEP ( n -- )   \ ( ^fam -- fam ) from the pointee term
    {: t:n :}
-   t LAYOUT-MEM-OK? 0= IF t LAYOUT-MEM-REJECT EXIT THEN
-   t LAYOUT-PARAM? IF t WF-MEM-RECORD THEN
    FRESH MK-ROW {: rest:n :}
-   t MK-PTR rest MK-PUSH
-   t rest PUSH-LOGICAL
-   RECORDED-STEP ;
+   t MK-PTR rest MK-PUSH  t rest PUSH-LOGICAL {: din:n dout:n :}
+   t LAYOUT-MEM-OK? 0= IF t LAYOUT-MEM-REJECT  din dout SKIPPED-STEP EXIT THEN
+   t LAYOUT-PARAM? IF t WF-MEM-RECORD THEN
+   din dout RECORDED-STEP ;
+
+: LAYOUT-STORE-ROWS ( n -- n n ) {: t:n :}
+   FRESH MK-ROW {: rest:n :}
+   t MK-PTR  t rest PUSH-LOGICAL  MK-PUSH  rest ;
 
 : LAYOUT-STORE-STEP ( n -- )   \ ( fam ^fam -- ) from the pointee term
    {: t:n :}
-   t LAYOUT-MEM-OK? 0= IF t LAYOUT-MEM-REJECT EXIT THEN
+   t LAYOUT-STORE-ROWS {: din:n dout:n :}
+   t LAYOUT-MEM-OK? 0= IF t LAYOUT-MEM-REJECT  din dout SKIPPED-STEP EXIT THEN
    t LAYOUT-PARAM? IF t WF-MEM-RECORD THEN
-   FRESH MK-ROW {: rest:n :}
-   t rest PUSH-LOGICAL
-   t MK-PTR swap MK-PUSH
-   rest RECORDED-STEP ;
+   din dout RECORDED-STEP ;
 
 \ STEP-STORE/STEP-FETCH unify a fresh-var pointee, so a byte pointer clears
 \ their unify and only the width rule rejects, with no captured pair.
@@ -21759,6 +21769,10 @@ $10 constant WFN-INIT
    MDIAG @ 0=  FAILSET @ 0= and IF c MDIAG-CELL ! THEN
    MD-WHOLE-CELL MDIAG!  0 OK !  -1 FAILSET ! ;
 
+\ The pointee pt a memory step reads before it runs, else a fresh one as the
+\ step's own.
+: MEM-POINTEE ( n bool -- n ) IF EXIT THEN drop FRESH MK-VAR ;
+
 \ A linear pointee is rejected before the step would call the fetch a copy. The
 \ cell's class is filed at the end: it may become a float or an output's type.
 : CELL-FETCH-STEP ( bool -- ) {: layout:bool :}
@@ -21766,7 +21780,10 @@ $10 constant WFN-INIT
    ptr IF pt BYTE-CON? ELSE RES-FALSE THEN {: bad :}
    pt ptr RAW-POINTEE? {: raw:bool :}
    layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
-   FETCHED-LINEAR? IF MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT THEN
+   FETCHED-LINEAR? IF
+      MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET !
+      pt CELL-FETCH-ROWS SKIPPED-STEP EXIT
+   THEN
    k STEP-FETCH {: t:n :}
    t open MEM-MOVE-NOTE
    bad IF MEM-BYTE-PTR-REJECT THEN
@@ -21806,13 +21823,19 @@ $10 constant WFN-INIT
 \ A linear value is rejected before the step would call its store a drop.
 \ `layout` is false for the one-cell stores, which store a whole cell.
 : CELL-STORE-TOK ( bool -- ) {: layout:bool :}
-   1 STORE-STALE-REJECT? IF EXIT THEN
-   layout IF LAYOUT-MEM-INNER IF LAYOUT-STORE-STEP EXIT THEN drop THEN
+   layout IF LAYOUT-MEM-INNER ELSE 0 RES-FALSE THEN {: fam:n whole:bool :}
    DCUR @ ROW-TOP-POINTEE {: pt:n ptr:bool :}
+   pt ptr MEM-POINTEE {: cell:n :}
+   1 STORE-STALE-REJECT? IF
+      whole IF fam LAYOUT-STORE-ROWS ELSE cell CELL-STORE-ROWS THEN SKIPPED-STEP EXIT
+   THEN
+   whole IF fam LAYOUT-STORE-STEP EXIT THEN
    ptr IF pt BYTE-CON? ELSE RES-FALSE THEN {: bad :}
    pt ptr RAW-POINTEE? {: raw:bool :}
    layout IF OPEN-POINTEE ELSE TVK-CELL RES-FALSE THEN {: k:n open:bool :}
-   STORED-LINEAR? IF MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT THEN
+   STORED-LINEAR? IF
+      MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET !  cell CELL-STORE-ROWS SKIPPED-STEP EXIT
+   THEN
    STORE-QUOT-CONTRACT {: contract:n retained:bool :}
    retained IF contract QCON-BEGIN THEN
    k STEP-STORE {: t:n :}
@@ -21825,12 +21848,13 @@ $10 constant WFN-INIT
    OK @  raw 0= and IF t T-RES WF-NARROW-RECORD THEN ;
 
 : ATOMIC-CAS-TOK ( -- )
-   2 STORE-STALE-REJECT? IF EXIT THEN
    DCUR @ ROW-TOP-POINTEE {: pt:n ptr:bool :}
+   pt ptr MEM-POINTEE {: cell:n :}
+   2 STORE-STALE-REJECT? IF cell CAS-ROWS SKIPPED-STEP EXIT THEN
    ptr IF pt BYTE-CON? ELSE RES-FALSE THEN {: bad :}
    pt ptr RAW-POINTEE? {: raw:bool :}
    FETCHED-LINEAR? STORED-LINEAR? or IF
-      MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET ! EXIT
+      MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET !  cell CAS-ROWS SKIPPED-STEP EXIT
    THEN
    STORE-QUOT-CONTRACT {: contract:n retained:bool :}
    retained IF contract QCON-BEGIN THEN
@@ -26776,6 +26800,11 @@ variable XPORT-TAIL
    cs CLOSER-PIN!
    MD-DOES-UNMADE CF-FAIL ;
 
+\ the data rows h declares, instantiated; a caller rejects a return part first
+: EFF-DATA-ROWS ( ^u8 -- n n ) {: h:^ :}
+   h E-INST-RESET
+   h E-DIN@ E-INST  h E-DOUT@ E-INST ;
+
 \ A failed unjudged token no step settled drops its steps' width facts and
 \ splices its declared ABI effect; an unsafe token has no effect to splice.
 : UNJ-SETTLE ( bool -- ) {: unsafe:bool :}
@@ -26784,11 +26813,19 @@ variable XPORT-TAIL
    TOK-ABI-EFF @ {: h:^ :}
    h NULL-PTR = IF UNJ-LOST EXIT THEN
    h E-HASR@ 0 <> IF UNJ-LOST EXIT THEN
-   h E-INST-RESET
-   h E-DIN@ E-INST {: din:n :}
-   h E-DOUT@ E-INST {: dout:n :}
+   h EFF-DATA-ROWS {: din:n dout:n :}
    UNJ-WF0 @ WF-TOKEN-CUT
    UNJ-PD @ UNJ-PR @  din dout UNJ-PD @ SPLICE-SHAPE  dout swap  UNJ-SPLICE ;
+
+\ A call rejected before its step ran, rows untouched, takes and leaves what its
+\ declared effect does; a token CURSYM does not name keeps its rows as they are.
+: CALL-SETTLE ( -- )
+   CURSYM @ 0=  OK @ 0 <>  or IF EXIT THEN
+   DCUR @ XE-PD @ <>  RCUR @ XE-PR @ <>  or IF EXIT THEN
+   TOK-SYM @ FIND-SIG-SYM 0= IF EXIT THEN
+   FEP @ {: h:^ :}
+   h E-HASR@ 0 <> IF EXIT THEN
+   h EFF-DATA-ROWS SKIPPED-STEP ;
 
 \ A body's `[char] x` compiles the literal x by its primitive entry, never by a
 \ word of that spelling, swallows its operand and leaves x's first byte.

@@ -311,7 +311,16 @@ variable BIG-U
    S\" = declared: a --\n   = inferred: a -- a\n   = help: give `PDC-UNDER` b n:" path GE-EXPECT-ERR-HAS
    S\" = declared: a ^a [ a n -- a ] -- a\n   = inferred: a ^a [ a n -- a ] -- a\n" path GE-EXPECT-ERR-HAS
    S\" = inferred: -- a pdc-own\n   = help: give `PDC-TWICE`" path GE-EXPECT-ERR-HAS
-   S\" = inferred: -- c b ^str\n   = help: give `PDC-TURN`" path GE-EXPECT-ERR-HAS ;
+   S\" = inferred: -- c b ^str\n   = help: give `PDC-TURN`" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: n --\n   = inferred: n -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: bool --\n   = inferred: bool -- bool\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: str --\n   = inferred: str -- str pdc-lin\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: pdc-two --\n   = inferred: pdc-two --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: ^pdc-own --\n   = inferred: ^pdc-own -- pdc-own\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: n --\n   = inferred: n --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: n -- n\n   = inferred: n -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS ;
 
 \ A failed reserve of the engine's own, the stdin stream's text, is one
 \ E-MEM-MAP record whose help holds though the program reserved nothing, and

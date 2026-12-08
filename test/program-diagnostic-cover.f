@@ -46,5 +46,22 @@ STRUCTURE pdc-two FIELD x n FIELD y n ;STRUCTURE
 defer PDC-2 ( -- pdc-two )
 defer PDC-TURN ( a b c n -- c b a )
 : PDC-SPLIT ( -- ) PDC-V PDC-2 true PDC-TURN ;
+\ A store, fetch or atomic-cas rejected before it runs takes its inputs, a
+\ record's two cells too; an earlier rejection is the one that shows the effect.
+TYPED-VARIABLE PDC-N n
+: PDC-STORED ( -- ) PDC-OWN true 1 + drop PDC-N ! ;
+: PDC-SWAPPED ( n -- ) 5 PDC-OWN true 1 + drop PDC-N atomic-cas drop ;
+STRUCTURE pdc-lin FIELD z pdc-own FIELD w n ;STRUCTURE
+defer PDC-LIN ( -- pdc-lin )
+defer PDC-LINP ( -- ^pdc-lin )
+: PDC-LSTORED ( bool -- ) PDC-LIN true 1 + drop PDC-LINP ! ;
+: PDC-LFETCHED ( str -- ) true 1 + drop PDC-LINP @ ;
+defer PDC-2P ( -- ^pdc-two )
+: PDC-BUMP2 ( pdc-two -- pdc-two ) drop PDC-2 7 throw ;
+: PDC-STALE2 ( pdc-two -- ) ['] PDC-BUMP2 catch {: code:n :} true 1 + drop PDC-2P ! ;
+: PDC-OWNED ( ^pdc-own -- ) true 1 + drop @ ;
+: PDC-OLD ( -- ) true 1 + drop 5 PDC-OWN PDC-N atomic-cas ;
+: PDC-STALE1 ( n -- ) [: drop 3 7 throw ;] catch {: code:n :} true 1 + drop PDC-N ! ;
+: PDC-STALECAS ( n -- n ) 5 swap [: drop 3 7 throw ;] catch {: code:n :} true 1 + drop PDC-N atomic-cas ;
 CHECK:MULTI-ERR-END . cr
 s" ok" type cr
