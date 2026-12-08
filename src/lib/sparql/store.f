@@ -973,17 +973,18 @@ STRUCTURE reading DERIVE addr
    while 1+ repeat
    dup i = if drop -1 then ;
 
-\ Whether t is a one-dimensional array literal as PostgreSQL writes one:
-\ `{}`, or `{`, elements ELEMENT-END reads separated by `,`, then `}` last.
-: ARRAY? ( str -- bool ) {: t:str :}
-   t s" {}" STR:= if true exit then
-   t s" {" STR:STARTS-WITH? 0= if false exit then
-   1 begin
-      t swap ELEMENT-END dup 0< if drop false exit then
-      dup t STR:LEN < 0= if drop false exit then
-      t STR:DATA over + c@ [char] , =
+\ Whether t is a one-dimensional array literal as PostgreSQL writes one,
+\ then, for one, whether it holds an unquoted NULL, which reads as no value.
+: ARRAY? ( str -- bool bool ) {: t:str :}
+   t s" {}" STR:= if true false exit then
+   t s" {" STR:STARTS-WITH? 0= if false false exit then
+   false 1 begin
+      t over ELEMENT-END {: null:bool i:n e:n :}
+      e 0< e t STR:LEN < 0= or if false false exit then
+      null t i e i - STR:SLICE s" NULL" STR:=CI or  e
+      t STR:DATA e + c@ [char] , =
    while 1+ repeat
-   dup t STR:DATA + c@ [char] } = swap 1+ t STR:LEN = and ;
+   t STR:DATA over + c@ [char] } = swap 1+ t STR:LEN = and swap ;
 
 \ Whether t, an ARRAY? literal, holds one element.
 : ONE-ELEMENT? ( str -- bool ) {: t:str :}
@@ -993,16 +994,6 @@ STRUCTURE reading DERIVE addr
    s" a one-dimensional SQL array literal"
    s" write the keys as PostgreSQL writes an array, such as {1,2}"
    JSON:REJECT-PLACE ;
-
-\ Whether t, an ARRAY? literal, holds an unquoted NULL in any case, which
-\ PostgreSQL reads as no value.
-: NULL-ELEMENT? ( str -- bool ) {: t:str :}
-   t s" {}" STR:= if false exit then
-   1 begin
-      t over ELEMENT-END {: i:n e:n :}
-      t i e i - STR:SLICE s" NULL" STR:=CI if true exit then
-      e t STR:LEN 1- <
-   while e 1+ repeat false ;
 
 : NULL-REJECT ( JSON:place -- )
    s" keys without NULL"
@@ -1015,8 +1006,9 @@ STRUCTURE reading DERIVE addr
    rd SAVED$ m MEMBER-NAME !
    JSON:READ-NEXT drop
    rd dup READING-ARENA @ TERM-STRING$ {: keys:str :}
-   keys ARRAY? 0= if JSON:READ-PLACE ARRAY-REJECT then
-   keys NULL-ELEMENT? if JSON:READ-PLACE NULL-REJECT then
+   keys ARRAY? {: array:bool null:bool :}
+   array 0= if JSON:READ-PLACE ARRAY-REJECT then
+   null if JSON:READ-PLACE NULL-REJECT then
    keys m MEMBER-KEYS ! ;
 
 \ The members of the object the reader is on, in read order, exact, in work.
