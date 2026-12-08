@@ -471,10 +471,22 @@ private
    text STR:DATA p len BYTE-COPY
    oid p len >str OPTION:SOME PG-PARAMETER:MAKE params VEC:PUSH ! ;
 
+\ Parameter k's constant's JSON text. A kept constant with neither copy nor
+\ store text is written again: a copy kept per constant would pass 1 MiB.
+: CONSTANT-JSON ( ^plan n -- str )
+   {: plan k:n :}
+   plan k PARAMETER-TEXT {: had:str :}
+   had STR:LEN 0<> if had exit then
+   plan k PARAMETER-NODE {: node:n :}
+   plan node KEPT-TERM {: kept:n :}
+   kept 0< if plan node TERM-JSON exit then
+   plan kept KEPT-TEXT {: s:str has:bool :}
+   has if s else plan node TERM-JSON then ;
+
 : SEND-PARAMETER ( ^plan n ^VEC:vector<PG:parameter> -- )
    {: plan k:n params:^ :}
    plan k PARAMETER-NODE {: node:n :}
-   node 0 > if plan node TERM-JSON JSONB-OID
+   node 0 > if plan k CONSTANT-JSON JSONB-OID
    else plan k PARAMETER-TEXT
       node CALL-NODE = if UNKNOWN-OID else TEXT-OID then
    then

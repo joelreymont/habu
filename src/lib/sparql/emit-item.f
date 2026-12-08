@@ -769,7 +769,7 @@ STRUCTURE leaf DERIVE addr
    {: plan g:n picks:n k:n :}
    plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @ {: t:str :}
    plan TREE g VARIABLE? 0= if
-      plan g KEEP-TERM drop plan g t TERM-SAME? exit
+      plan g t TERM-SAME? exit
    then
    picks 0= if true exit then
    plan picks t HOLDS-TERM? ;

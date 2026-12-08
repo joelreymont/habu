@@ -41,9 +41,7 @@ private
 \ Whether the store's text t is the constant's.
 : TERM-SAME? ( ^plan n str -- bool )
    {: plan node:n t:str :}
-   plan node KEPT-TERM {: k:n :}
-   k 0< if plan node TERM-JSON t STR:= exit then
-   plan k t KEPT-SAME? ;
+   plan plan node KEEP-TERM t KEPT-SAME? ;
 
 \ Whether the texts list the term.
 : LISTED? ( ^VEC:vector<str> str -- bool )
