@@ -433,7 +433,7 @@ BEGIN
         -- pattern's staying under it.
         UNION ALL SELECT p,'',false,'KiB: `' || left(p,20) || '`'
             FROM (SELECT string_agg('(' || chr(19968+n) || ')','') || '\1' p FROM generate_series(0,49) n) b
-        UNION ALL SELECT repeat('(?:',10000) || 'a' || repeat(')',10000),'',false,'too complex'
+        UNION ALL SELECT repeat('(?:',10000) || 'a' || repeat(')',10000),'',false,'compile can take 10231 KiB: `(?:(?:(?:(?:(?:(?:(?`'
         UNION ALL SELECT '((z)|' || string_agg(chr(97+n%26)||chr(97+n*7%26)||chr(97+n/26%26)||chr(97+n*3%26),'|') || ')','',true,'KiB: `((z)|' FROM generate_series(1,300) n
         UNION ALL VALUES ('((a{1,255}){1,255}){1,255}','',true,'KiB: `((a{1,255}){1,255}){`'),
             ('a*?*','',false,'found `*?*`: quantifier operand invalid'),
