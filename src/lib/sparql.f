@@ -116,6 +116,11 @@ public
    rc E-QUERY <> if rc throw then
    E-QUERY REASON:TEXT$ sql VEC:APPEND false ;
 
+\ The most bytes the query's arena and its children have mapped since
+\ PARSE began; read inside PARSE's body, while the query lasts.
+: PEAK ( ^query -- n )
+   @ QUERY-UNMAKE SYNTAX-ARENA @ ARENA:PEAK ;
+
 private
 
 \ The ECHAR escape of the byte, empty for one written as it is.
