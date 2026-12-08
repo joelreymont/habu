@@ -2440,19 +2440,19 @@ HEAVY-SLICE-READ
    s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM (SELECT (jsonb_build_object($2,k.id_term(t7.v0),$3,k.id_term(t7.v2)))::text AS b FROM (SELECT t6.v0 AS v0, t6.v2 AS v2 FROM (WITH RECURSIVE t2r AS (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM (SELECT u.s AS v0, u.o AS v1 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1),t2s AS (SELECT DISTINCT t2r.v1 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION ALL SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT u.s AS a,u.o AS b FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.v3 AS a,t4.v4 AS b FROM (SELECT u.s AS v3, u.o AS v4 FROM (SELECT * FROM k.d1_rows AS u WHERE u.ok) AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t4) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT t3.v0 AS v0, t5.v2 AS v2 FROM t2r AS t3 CROSS JOIN (SELECT k AS v1,e AS v2 FROM t2w UNION SELECT k,k FROM t2s) AS t5 WHERE t3.v1 = t5.v1) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
-\ A walk's first steps join the seeds to each source of each branch, an arms
-\ union's by a LATERAL subquery.
+\ A walk's first steps from the solutions so far join the seeds to each
+\ source of each branch, an arms union's by a LATERAL subquery.
 : TEST-BRANCH-WALK ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a walk over a union of source unions joins the seeds to each source"
    T-LABEL
-   s" SELECT * WHERE { <urn:x> (<urn:a>|<urn:b>)+ ?o }"
+   s" SELECT * WHERE { ?x <urn:anchor> ?y . ?x (<urn:a>|<urn:b>)+ ?o }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: u:str :}
    u s"  AS s JOIN (" STR:COUNT-SUB 4 T=
    u s"  AS s JOIN (SELECT t" STR:COUNT-SUB 0 T=
    s" a walk over a sequence joins the seeds to it by a LATERAL subquery"
    T-LABEL
-   s" SELECT * WHERE { <urn:x> (<urn:a>/<urn:a>)+ ?o }"
+   s" SELECT * WHERE { ?x <urn:anchor> ?y . ?x (<urn:a>/<urn:a>)+ ?o }"
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
    s" s AS s CROSS JOIN LATERAL" STR:COUNT-SUB 1 T= ;
 
@@ -2463,9 +2463,9 @@ HEAVY-SLICE-READ
 
 : TEST-CONST-WALK ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   s" a walk's first step from a constant start reads an through `in`"
+   s" a walk's first step over a source's constant start reads an through `in`"
    T-LABEL
-   s" SELECT ?o WHERE { <urn:test:1> (<urn:test:901>|<urn:test:902>)+ ?o }"
+   s" SELECT ?o WHERE { ?y <urn:test:902> ?x . ?x (<urn:test:901>|<urn:test:902>)+ ?o }"
    CONST-START-STORE al PAIR-SQL {: u:str :}
    u s" , AS an" STR:COUNT-SUB 0 T=
    u s\" sparql_test.id(E'{\"type\":\"uri\",\"value\":\"urn:test:2\"}'::jsonb) AS an"
@@ -2900,7 +2900,7 @@ HEAVY-SLICE-READ
    s" a walk in an EXISTS writes its WITH in the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?s <urn:seed>+ ?x } }"
    src al PAIR-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2s AS (SELECT DISTINCT t1.s AS k),t2w AS (SELECT p.b AS e FROM t2s AS s JOIN (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v4 FROM t2w) AS t4) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (WITH RECURSIVE t2w AS (SELECT p.b AS e FROM (SELECT t4.o AS b FROM t.facts AS t4 WHERE t4.s = t1.s AND t4.o IS NOT NULL) AS p UNION SELECT p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v5 FROM t2w) AS t5) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
 \ Whether sql holds alias tN followed by no digit.
@@ -2931,7 +2931,7 @@ HEAVY-SLICE-READ
    src al PAIR-SQL al ALIASES-NAMED? TTRUE
    s" a walk to an outer variable meets it" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:seed>+ ?s } }"
-   src al PAIR-SQL s" WHERE t4.v0 = t1.s)" STR:COUNT-SUB 1 T= ;
+   src al PAIR-SQL s" WHERE t5.v0 = t1.s)" STR:COUNT-SUB 1 T= ;
 
 \ Sources each binding the GROUP BY variable to a constant of its own
 \ group on their own by a SAMPLE; a count of them is one scan.
@@ -3549,6 +3549,36 @@ HEAVY-SLICE-READ
    PATH-FUSED-STORE al PAIR-SQL {: written:str :}
    written s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
    path written T$= ;
+
+\ Steps fused over one FROM write the walk's start once, outside the VALUES
+\ rows, so the join of a step to its start probes an index on it.
+: TEST-WALK-FUSED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk's fused steps write its start outside the VALUES rows" T-LABEL
+   s" SELECT ?o WHERE { <urn:x> !(<urn:q>)? ?o }" PATH-FUSED-STORE al PAIR-SQL
+   {: sql:str :}
+   sql s" (VALUES (u.o1 IS NOT NULL, u.o1), (u.o2 IS NOT NULL, u.o2))"
+   STR:COUNT-SUB 1 T=
+   sql s" WHERE u.s = t.id($1) AND ((u.o1 IS NOT NULL) OR (u.o2 IS NOT NULL))"
+   STR:COUNT-SUB 1 T= ;
+
+\ Objects: t.ids's an id column, t.strs's a string column, t.names's a name
+\ column.
+: STEP-SHAPES-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"t.name\", \"out\": \"t.name_term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.ids\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.strs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:s\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\"}}, {\"from\": \"t.names\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\"}}]}" ;
+
+\ A walk's first steps from a constant end meet it in each source's own
+\ column and leave out a source whose column cannot hold it.
+: TEST-STEP-SHAPES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk's first steps meet a constant end in each source's own column"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s !(<urn:z>)? <urn:c> }" STEP-SHAPES-STORE al PAIR-SQL
+   {: sql:str :}
+   sql s" u.o = t.id($1) AND " STR:COUNT-SUB 1 T=
+   sql s" u.o = t.name($1) AND " STR:COUNT-SUB 1 T=
+   sql s" t.strs" STR:COUNT-SUB 0 T=
+   sql s" p.a = s.k" STR:COUNT-SUB 0 T= ;
 
 \ An arms join reads urn:p1's arm from its sources, so their union's table
 \ is not written and takes no alias; through a carried path it is read.
@@ -4328,24 +4358,26 @@ HEAVY-SLICE-READ
 : ROOTED-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.more\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.nat\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
-\ A walk seeded by its end joins each step source on the end's id column.
+\ A walk from a constant end meets it in each source's id column, and its
+\ further steps join on that column.
 : TEST-ROOTED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a walk to a constant over one source joins on its id column" T-LABEL
    s" SELECT * WHERE { ?x <urn:q>+ <urn:c> }" ROOTED-STORE al PAIR-SQL
    {: one:str :}
-   one s" p.an = " STR:COUNT-SUB 2 T=
-   one s" .o_ref AS an FROM t.other " STR:COUNT-SUB 2 T=
+   one s" .o_ref = t.id($1) AND " STR:COUNT-SUB 1 T=
+   one s" p.an = " STR:COUNT-SUB 1 T=
+   one s" .o_ref AS an FROM t.other " STR:COUNT-SUB 1 T=
    s" a walk to a constant over a source union joins each on its id column"
    T-LABEL
    s" SELECT * WHERE { ?x <urn:p>+ <urn:c> }" ROOTED-STORE al PAIR-SQL
    {: all:str :}
-   all s" p.an = " STR:COUNT-SUB 4 T=
-   all s" u.o_ref AS an FROM t.facts " STR:COUNT-SUB 2 T=
+   all s" u.o_ref = t.id($1) AND " STR:COUNT-SUB 2 T=
+   all s" u.o = t.id($1) AND " STR:COUNT-SUB 1 T=
+   all s" p.an = " STR:COUNT-SUB 1 T=
+   all s" u.o_ref AS an FROM t.facts " STR:COUNT-SUB 1 T=
    all s" ,u.o_ref FROM t.more " STR:COUNT-SUB 1 T=
-   all s" u.o_ref AS an FROM t.more " STR:COUNT-SUB 1 T=
-   all s" ,u.o FROM t.nat " STR:COUNT-SUB 1 T=
-   all s" u.o AS an FROM t.nat " STR:COUNT-SUB 1 T= ;
+   all s" ,u.o FROM t.nat " STR:COUNT-SUB 1 T= ;
 
 \ A VALUES of 1,100 strings joined to a UNION of four branches.
 : LISTED-BRANCHES ( ^ALLOC:allocator -- str )
@@ -6190,13 +6222,13 @@ HEAVY-SLICE-READ
    sql VEC:BYTES s"  AND (t1.s = t1.o_ref)" STR:CONTAINS? TTRUE
    s" a walk from a guarded value's end steps by its guard and bare column"
    T-LABEL
-   s" SELECT ?s WHERE { <urn:o> ^<urn:p>+ ?s }"
+   s" SELECT ?s WHERE { ?x <urn:p> ?z . ?x ^<urn:p>+ ?s }"
    0 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" p.ag AND p.an = " STR:COUNT-SUB 2 T=
    sql VEC:BYTES s" END AS an" STR:COUNT-SUB 0 T=
    s" a walk over a guarded value and another source steps by its guard"
    T-LABEL
-   s" SELECT ?s WHERE { <urn:o> ^<urn:p>+ ?s }"
+   s" SELECT ?s WHERE { ?x <urn:p> ?z . ?x ^<urn:p>+ ?s }"
    3 GUARD-STORE s" {}" arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" p.ag AND p.an = " STR:COUNT-SUB 3 T=
    sql VEC:BYTES s" END AS an" STR:COUNT-SUB 0 T= ;
@@ -6701,6 +6733,7 @@ HEAVY-SLICE-READ
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
    [: TEST-GRAPH-CHAIN ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
+   [: TEST-WALK-FUSED ;] ARENA:WITH [: TEST-STEP-SHAPES ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH

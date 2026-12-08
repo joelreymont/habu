@@ -388,7 +388,7 @@ STRUCTURE level DERIVE addr
    \ A joined nested group's are its enclosing group's.
    FIELD items ^VEC:vector<item>
    FIELD filters ^VEC:vector<n>
-   FIELD walk ^walk  \ the walk whose steps it compiles, else NULL-PTR
+   FIELD walk ^walk  \ the walk whose pairs it compiles, else NULL-PTR
    \ A group's: the enclosing items so far it was compiled with, else
    \ NULL-PTR.
    FIELD given ^VEC:vector<item>

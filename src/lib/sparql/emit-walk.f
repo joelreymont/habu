@@ -9,12 +9,16 @@
 \ object in the active graph for `*` and `?`; a `+` from none of these has no
 \ seeds: its first steps are all of p's. From the object end the walk steps
 \ backwards.
-\ The first steps join the seeds plainly to each base relation of the steps,
-\ a union's branch by branch, so PostgreSQL estimates them from the seeds. An
-\ arms union, and a source union the steps read whole with two sources in a row
-\ of one `from`, which read apart would scan that table once each, keep a
-\ LATERAL subquery ending OFFSET 0, as further steps do: PostgreSQL takes their
-\ work table at ten times the first steps and would hash-join all the pairs.
+\ From a given end, unless the steps are a CTE, the first steps are the steps
+\ compiled from that end: each source meets it in its own column, and one
+\ whose column cannot hold it is left out. Only `*` and `?` write its seeds,
+\ which answer it at length zero. Other first steps join the seeds plainly to
+\ each base relation of the steps, a union's branch by branch, so PostgreSQL
+\ estimates them from the seeds. An arms union, and a source union the steps
+\ read whole with two sources in a row of one `from`, which read apart would
+\ scan that table once each, keep a LATERAL subquery ending OFFSET 0, as
+\ further steps do: PostgreSQL takes their work table at ten times the first
+\ steps and would hash-join all the pairs.
 \ `*` and `?` add each seed as its own end. A walk's steps, when its operand
 \ has a walk in it, are a CTE at the statement's WITH, which reads no scope, so
 \ a nested path writes each walk once; the active graph's subjects and objects
@@ -32,10 +36,11 @@
 \ not a term the host parses per pair scanned; where the steps hold an, the
 \ start's columns of the end's root, each branch's when they are a union, a
 \ further step compares an with the end instead, and the first step an with the
-\ seed when the seeds' form is of that root, or with the root's `in` of a given
-\ term only those columns may hold. Where a relation's an is one guarded part,
-\ the steps hold its bare column as an and its guard as ag, `true` in the
-\ others, and a step tests ag beside an, which the column's index serves.
+\ seed when the seeds' form is of that root, or, where the steps are a CTE,
+\ with the root's `in` of a given term only those columns may hold. Where a
+\ relation's an is one guarded part, the steps hold its bare column as an and
+\ its guard as ag, `true` in the others, and a step tests ag beside an, which
+\ the column's index serves.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -298,22 +303,34 @@ private
    w WALK-HELDS @ root BIT-SET? w WALK-HELD !
    w WALK-GUARDS @ root BIT-SET? w WALK-GUARDED ! ;
 
+\ The relation of the walk's steps from node n to a fresh b, b to n when
+\ inverse, compiled under the layer unless it is NULL-PTR; b's variable
+\ becomes the walk's b unless the relation is empty.
+: STEPS-AT ( ^plan ^walk n ^layer -- ^relation )
+   {: plan w:^ n:n layer:^ :}
+   plan TREE ANONYMOUS {: b:n :}
+   w WALK-INVERSE @ if b n else n b then {: x:n y:n :}
+   plan w WALK-NODE @ x w WALK-OPERAND @ y TRIPLE-NODE {: t:n :}
+   plan t GROUP-NODE {: g:n :}
+   plan PLAN-OUTER @ {: outer:^ :}
+   layer NULL-PTR <> if layer plan PLAN-OUTER ! then
+   plan EDGE-STEPS t NULL-PTR NULL-PTR PUSH-LEVEL
+   \ Steps from the seed are written whole: only the pairs' branches are read.
+   n w WALK-SEED @ <> if w plan TOP-LEVEL LEVEL-WALK ! then
+   plan g NULL-PTR CLOSED {: r:^ :}
+   plan POP-LEVEL
+   outer plan PLAN-OUTER !
+   r RELATION-EMPTY? 0= if plan b VAR w WALK-B ! then r ;
+
 \ The walk's steps, fresh a to b, b to a when inverse: their relation,
 \ their ends' forms and whether they hold an; WRITE-STEPS writes them.
 : STEPS ( ^plan ^walk -- )
    {: plan w:^ :}
-   plan TREE {: state :}
-   state ANONYMOUS {: a:n :} state ANONYMOUS {: b:n :}
-   w WALK-INVERSE @ if b a else a b then {: x:n y:n :}
-   plan w WALK-NODE @ x w WALK-OPERAND @ y TRIPLE-NODE {: t:n :}
-   plan t GROUP-NODE {: g:n :}
+   plan TREE ANONYMOUS {: a:n :}
    plan plan AL NEW-BITS w WALK-ROOTS !
    plan plan AL NEW-BITS w WALK-HELDS !
    plan plan AL NEW-BITS w WALK-GUARDS !
-   plan EDGE-STEPS t NULL-PTR NULL-PTR PUSH-LEVEL
-   w plan TOP-LEVEL LEVEL-WALK !
-   plan g NULL-PTR CLOSED {: rp:^ :}
-   plan POP-LEVEL
+   plan w a NULL-PTR STEPS-AT {: rp:^ :}
    rp RELATION-EMPTY? if
       GENERIC w WALK-START ! GENERIC w WALK-END !
       NULL-PTR w WALK-STEPS !
@@ -321,8 +338,8 @@ private
          PAIRS! exit
    then
    rp RELATION-BINDINGS @ {: bs:^ :}
-   plan a VAR {: av:n :} plan b VAR {: bv:n :}
-   av w WALK-A ! bv w WALK-B !
+   plan a VAR {: av:n :} w WALK-B @ {: bv:n :}
+   av w WALK-A !
    bs av SHAPE-OF w WALK-START ! bs bv SHAPE-OF w WALK-END !
    plan w rp ROOTS!
    rp w WALK-STEPS !
@@ -347,14 +364,18 @@ private
    plan alias cols ts RELABEL-IN
    from where cols r INIT-RELATION ;
 
-\ Appends the given end's value as k, native where it has a shape. A known
+\ The given end's value, the seeds' form its shape where it has one. A known
 \ term stays one: `*` and `?` answer it even where no shape's `in` takes it.
+: GIVEN-KIND ( ^plan ^walk -- ^binding )
+   {: plan w:^ :}
+   plan w WALK-SEED @ GIVEN {: b:^ :}
+   b BINDING-SHAPE @ dup 0< if drop GENERIC then w WALK-KIND ! b ;
+
+\ Appends the given end's value as k, in the seeds' form.
 : GIVEN-SEEDS ( ^plan ^walk ^rel -- )
    {: plan w:^ v:^ :}
-   plan w WALK-SEED @ GIVEN {: b:^ :}
-   b BINDING-SHAPE @ dup 0< if drop GENERIC then {: kind:n :}
-   kind w WALK-KIND !
-   plan v b kind +VALUE v s"  AS k" +SQL ;
+   plan w GIVEN-KIND {: b:^ :}
+   plan v b w WALK-KIND @ +VALUE v s"  AS k" +SQL ;
 
 \ Whether the walk's first steps are all its steps: `+` from no given end and
 \ no end the solutions so far bind always.
@@ -362,6 +383,12 @@ private
    {: plan w:^ :}
    w PLUS? w WALK-REST @ 0= and
    plan w WALK-SEED @ GIVEN? 0= and ;
+
+\ Whether the walk's first steps are the steps compiled from its given end:
+\ its pairs are not a CTE.
+: GIVEN-START? ( ^plan ^walk -- bool )
+   {: plan w:^ :}
+   w WALK-ONCE @ 0= plan w WALK-SEED @ GIVEN? and ;
 
 \ Triples n q x and x q n of fresh variables at the walk's node, and n's
 \ variable: a node of a source is n in either.
@@ -885,10 +912,12 @@ STRUCTURE term-list DERIVE addr
    v s" k FROM " +SQL v t +SQL ;
 
 \ Adds to the walk's CTEs nameS, the distinct seeds k the walk at index at in
-\ items, in a run ending before index to, starts from, unless PAIR-SEEDED?.
+\ items, in a run ending before index to, starts from, unless PAIR-SEEDED?
+\ or, for `+`, GIVEN-START?: only a zero-length answer reads a given seed.
 : SEEDS ( ^plan ^VEC:vector<item> n n ^walk ^relation -- )
    {: plan items:^ at:n to:n w:^ r:^ :}
    plan w PAIR-SEEDED? if w WALK-START @ w WALK-KIND ! exit then
+   w PLUS? plan w GIVEN-START? and if plan w GIVEN-KIND drop exit then
    plan TEXTS s" (SELECT DISTINCT " TEXT-REL {: body:^ :}
    plan w WALK-SEED @ GIVEN? if plan w body GIVEN-SEEDS
    else w WALK-REST @ if plan items at to w r body REST-SEEDS
@@ -971,10 +1000,15 @@ STRUCTURE term-list DERIVE addr
    {: plan w:^ :}
    plan w NEXT-SHAPE w KEY? if s" w.n" else s" w.e" then VALUE ;
 
+\ Whether the first steps join the seeds to the pairs.
+: SEEDS-JOINED? ( ^plan ^walk -- bool )
+   {: plan w:^ :}
+   plan w PAIR-SEEDED? 0= plan w GIVEN-START? 0= and ;
+
 \ Whether a step reads p.an: the first or a further one.
 : AN-READ? ( ^plan ^walk -- bool )
    {: plan w:^ :}
-   plan w PAIR-SEEDED? 0= if
+   plan w SEEDS-JOINED? if
       plan w plan w SEED-SHAPE AN-AT? if true exit then
    then
    w MORE? 0= if false exit then
@@ -984,7 +1018,9 @@ STRUCTURE term-list DERIVE addr
 : A-READ? ( ^plan ^walk -- bool )
    {: plan w:^ :}
    plan w PAIR-SEEDED? if true exit then
-   plan w plan w SEED-SHAPE AN-AT? 0= if true exit then
+   plan w SEEDS-JOINED? if
+      plan w plan w SEED-SHAPE AN-AT? 0= if true exit then
+   then
    w MORE? 0= if false exit then
    plan w w NEXT-SHAPE AN-AT? 0= ;
 
@@ -1090,13 +1126,36 @@ STRUCTURE term-list DERIVE addr
    v p lateral 0= c +STEP
    work mark ARENA:CUT ;
 
-\ Appends nameW's first steps: all the pairs where PAIR-SEEDED?, else the
-\ seeds joined to each branch of the steps, UNION ALL.
+\ Appends `SELECT p.b AS e[,n]` from the steps from the given end, compiled
+\ with it, AS p. That compile sets the walk's b, which is put back.
+: +GIVEN-STEPS ( ^plan ^walk ^rel -- )
+   {: plan w:^ v:^ :}
+   w WALK-B @ {: b:n :}
+   \ A walk is one pattern: its pairs counted these choices and reads, and more.
+   plan PLAN-CHOICES @ {: choices:n :} 0 plan PLAN-CHOICES !
+   plan PLAN-READS @ {: reads:n :} 0 plan PLAN-READS !
+   plan w w WALK-SEED @ NULL-PTR STEPS-AT {: r:^ :}
+   choices plan PLAN-CHOICES ! reads plan PLAN-READS !
+   v s" SELECT p.b AS e" +SQL w KEY? if plan v w +KEY v s"  AS n" +SQL then
+   v s"  FROM (SELECT " +SQL
+   r RELATION-EMPTY? if
+      plan v w WALK-END @ +NULL v s"  AS b WHERE false" +SQL
+   else
+      plan r WRITE-WHOLE
+      plan v r RELATION-BINDINGS @ w WALK-B @ w WALK-END @ s"  AS b" +PAIR
+      plan v r +FROM-WHERE
+   then v s" ) AS p" +SQL
+   b w WALK-B ! ;
+
+\ Appends nameW's first steps: all the pairs where PAIR-SEEDED?, the steps
+\ from the given end where GIVEN-START?, else the seeds joined to each
+\ branch of the steps, UNION ALL.
 : +FIRST-STEPS ( ^plan ^walk ^rel -- )
    {: plan w:^ v:^ :}
    plan w PAIR-SEEDED? if
       plan w v true +FIRST-HEAD exit
    then
+   plan w GIVEN-START? if plan w v +GIVEN-STEPS exit then
    plan w v w WALK-STEPS @ plan w plan w SEED-AT STEP-FROM false +FIRST-ARMS ;
 
 \ Adds nameW([k,]e[, n]) to the walk's CTEs: the seed k where SEED-READ?, and

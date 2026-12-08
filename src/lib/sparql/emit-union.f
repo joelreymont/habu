@@ -25,7 +25,7 @@
 \ arms, a grouped union's counts, or a union whose runs fuse, built a branch at
 \ a time in two passes. Its first pass folds its columns. A step after its fold
 \ may read its branches only where it is its group's one joined item: the
-\ group is an OPTIONAL's, or has no FILTER and is a walk's steps, a group of a
+\ group is an OPTIONAL's, or has no FILTER and is a walk's pairs, a group of a
 \ UNION or GRAPH that may join by arms, or, where the query groups and may
 \ group per branch, its WHERE or a union, GRAPH or path member in the WHERE or
 \ in nested groups the WHERE joins. There the fold leaves the union's table
@@ -294,7 +294,7 @@ private
       group OF plan t 1- it bare PART-READ? ENDOF
       minus OF false ENDOF
       exists OF false ENDOF
-      steps OF bare ENDOF
+      steps OF bare b LEVEL-WALK @ NULL-PTR <> and ENDOF
       select OF
          plan b LEVEL-NODE @ plan it ITEM-COUNT GROUPS-BRANCHES?
          bare and

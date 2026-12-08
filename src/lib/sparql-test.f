@@ -5247,12 +5247,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    KIND-TYPED-ALONE
    \ So does its first step from a constant only that column may hold.
    s" SELECT ?x WHERE { ?x t:80* t:1 }"
-   s" p.an = sparql_test.id(s.k)" s" p.a = s.k"
+   s" .o_kind = sparql_test.id($1)" s" p.a = s.k"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:40'}}]}}"
    TYPED-ALONE
    \ A seed that no `in` takes still answers itself at length zero.
    s" SELECT ?x WHERE { ?x t:80* <urn:other:1> }"
-   s" p.an = sparql_test.id(s.k)" s" p.a = s.k"
+   s" .o_kind = sparql_test.id($1)" s" p.a = s.k"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:other:1'}}]}}"
    TYPED-ALONE
    \ From neither end bound, its first steps are typed's pairs, less the row

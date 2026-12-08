@@ -1069,7 +1069,7 @@ ENUM fold-on unlinked end ;ENUM
 \ Valid until the next push.
 : UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;
 
-\ The walk whose steps the level under the top compiles, else NULL-PTR;
+\ The walk whose pairs the level under the top compiles, else NULL-PTR;
 \ sets its start's variable, found as their compile numbered it.
 : STEPS-WALK ( ^plan -- ^walk )
    {: plan :}
