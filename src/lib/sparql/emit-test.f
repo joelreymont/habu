@@ -5191,7 +5191,12 @@ HEAVY-SLICE-READ
    k 1+ 0 ?do i 0<> if s" ," q VEC:APPEND then arg q VEC:APPEND loop
    s" ) AS ?z) WHERE { ?s <urn:n> ?x }" q VEC:APPEND ;
 
-: TEST-CONCAT-ARGS ( ^ARENA:arena -- ) {: arena:^ :}
+: HEAVY-COALESCE-OF ( ^VEC:vector<u8> n str -- ) {: q:^ k:n arg:str :}
+   s" SELECT (COALESCE(" q VEC:APPEND
+   k 1+ 0 ?do i 0<> if s" ," q VEC:APPEND then arg q VEC:APPEND loop
+   s" ) AS ?z) WHERE { ?s <urn:n> ?x }" q VEC:APPEND ;
+
+: TEST-CALL-ARGS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
@@ -5199,6 +5204,10 @@ HEAVY-SLICE-READ
    s" concat coalesces" store q sql [: s" COALESCE(?x)" HEAVY-CONCAT-OF ;]
    HEAVY-FAMILY
    s" concat strs of str" store q sql [: s" STR(STR(?x))" HEAVY-CONCAT-OF ;]
+   HEAVY-FAMILY
+   s" coalesce constants" store q sql [: s" 1" HEAVY-COALESCE-OF ;]
+   HEAVY-FAMILY
+   s" coalesce variables" store q sql [: s" ?x" HEAVY-COALESCE-OF ;]
    HEAVY-FAMILY ;
 
 \ STR of an EXISTS is written apart while the EXISTS's group builds in a
@@ -7008,7 +7017,7 @@ HEAVY-SLICE-READ
    [: TEST-WIDE-CONSTANT ;] ARENA:WITH
    [: TEST-COMPARE-NEST ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
-   [: TEST-SUBSTRS ;] ARENA:WITH [: TEST-CONCAT-ARGS ;] ARENA:WITH
+   [: TEST-SUBSTRS ;] ARENA:WITH [: TEST-CALL-ARGS ;] ARENA:WITH
    [: TEST-APART-EXISTS ;] ARENA:WITH
    [: TEST-STR-NEST ;] ARENA:WITH
    [: TEST-GENERIC-NEST ;] ARENA:WITH [: TEST-NATIVE-NEST ;] ARENA:WITH

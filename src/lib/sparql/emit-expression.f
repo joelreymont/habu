@@ -1978,23 +1978,27 @@ defer +IS-BOUND ( ^plan ^binding -- )
    v plan h SHAPE@ SHAPE-IN @ b +CALL-OF
    b -1 h v s" " SET-BINDING ;
 
-: CHOICE-VALUE ( ^plan n ^form n ^VEC:vector<binding> -- )
-   {: plan arg:n f:^ i:n bs:^ :}
-   bs VEC:PUSH {: b:^ :} plan arg f i ARG-FORM b VALUE-AT
-   f i ARG-FORM FORM-HELD @ {: h:n :}
+\ b becomes choice e of form f's value, a held constant's in its root.
+: SET-CHOICE ( ^plan n ^form ^binding -- )
+   {: plan e:n f:^ b:^ :}
+   plan e f b VALUE-AT f FORM-HELD @ {: h:n :}
    h 0< 0= if plan b h KEEP-HELD then ;
 
-\ Pushes the COALESCE call's argument values onto bs, each SPLICED? one's
-\ in its place, an unbound one's none; their forms from index at, the
-\ index after them.
-: +SPLICED-VALUES ( ^plan n ^form ^VEC:vector<binding> n -- n )
-   {: plan call:n f:^ bs:^ at:n :} plan TREE {: state :}
-   at state call NODE-A@ begin dup 0<> while
-      {: i:n list:n :} state list NODE-A@ {: arg:n :}
-      state arg SPLICED? if plan arg f bs i RECURSE
+: CHOICE-VALUE ( ^plan n ^form n ^VEC:vector<binding> -- )
+   {: plan arg:n f:^ i:n bs:^ :}
+   bs VEC:PUSH {: b:^ :} plan arg f i ARG-FORM b SET-CHOICE ;
+
+\ q runs on each bound COALESCE argument from index at, a SPLICED? one's own
+\ in place, with its index and whether one came before; the index after, that.
+: EACH-BOUND ( ^plan n ^form [ n n bool -- ] n bool -- n bool )
+   {: plan call:n f:^ q at:n any:bool :} plan TREE {: state :}
+   at any state call NODE-A@ begin dup 0<> while
+      {: i:n done:bool list:n :} state list NODE-A@ {: arg:n :}
+      state arg SPLICED? if plan arg f q i done RECURSE
       else
-         f i ARG-FORM FORM-UNBOUND @ 0= if plan arg f i bs CHOICE-VALUE then
-         i 1+
+         f i ARG-FORM FORM-UNBOUND @ if done
+         else arg i done q execute true then
+         i 1+ swap
       then
       state list NODE-B@
    repeat drop ;
@@ -2007,7 +2011,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan AL 0 [type] binding VEC:NEW {: bs:^ :}
    bs limit start - VEC:RESERVE
    state e OP-COALESCE OP? if
-      plan e f bs 0 +SPLICED-VALUES drop bs exit
+      plan e f [: drop plan -rot f swap bs CHOICE-VALUE ;] 0 false
+      EACH-BOUND 2drop bs exit
    then
    limit start ?do
       plan state e i ARGUMENT@ f i bs CHOICE-VALUE
@@ -2053,12 +2058,29 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan s"  WHEN false THEN " SQL+ plan bs 1 VEC:AT r +ROOT-VALUE
    plan s"  END)" SQL+ ;
 
-: +COALESCE-ROOT ( ^plan ^VEC:vector<binding> n -- )
-   {: plan bs:^ r:n :}
-   plan s" coalesce(" SQL+
-   bs VEC:COUNT 0 ?do
-      i 0<> if plan s" ," SQL+ then plan bs i VEC:AT r +ROOT-VALUE
-   loop plan s" )" SQL+ ;
+\ Argument e of form f's value in root r, in a work binding cut after.
+: +ARM-ROOT ( ^plan n ^form n -- )
+   {: plan e:n f:^ r:n :} plan WORK-BINDING {: b:^ m0:n m1:n :}
+   plan e f b SET-CHOICE plan b r +ROOT-VALUE plan m0 m1 DROP-FORMS ;
+
+\ A variable with no spread is written as its scope binding's SQL; any other
+\ arm is written apart, so no rel its value or its columns make outlasts it.
+: +ARG-ROOT ( ^plan n ^form n -- )
+   {: plan e:n f:^ r:n :}
+   plan TREE e VARIABLE? f FORM-ROOTS @ NULL-PTR = and if
+      plan e f r +ARM-ROOT exit
+   then
+   plan [: plan e f r +ARM-ROOT ;] APART+ ;
+
+\ The COALESCE's coalesce in root r, each argument written as it is made.
+: COALESCE-SQL ( ^plan n ^form n -- ^rel )
+   {: plan e:n f:^ r:n :}
+   plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
+   v plan PLAN-OUT ! plan s" coalesce(" SQL+
+   plan e f [: if plan s" ," SQL+ then
+      f swap ARG-FORM plan -rot r +ARG-ROOT ;] 0 false EACH-BOUND 2drop
+   plan s" )" SQL+
+   out plan PLAN-OUT ! v ;
 
 \ The last choice needs no bound test: where it is unbound its value is
 \ NULL, as the CASE's would be.
@@ -2073,14 +2095,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
    loop plan s"  ELSE " SQL+ plan bs last VEC:AT r +ROOT-VALUE
    plan s"  END)" SQL+ ;
 
-\ one: r is the root of every choice.
-: ROOT-SQL ( ^plan n ^rel ^VEC:vector<binding> n bool -- ^rel )
-   {: plan e:n t:^ bs:^ r:n one:bool :}
+: ROOT-SQL ( ^plan n ^rel ^VEC:vector<binding> n -- ^rel )
+   {: plan e:n t:^ bs:^ r:n :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT !
    plan TREE e OP-IF OP? if plan t bs r +IF-ROOT
-   else one if plan bs r +COALESCE-ROOT
-   else plan bs r +FIRST-BOUND then then
+   else plan bs r +FIRST-BOUND then
    out plan PLAN-OUT ! v ;
 
 : SELECT-SPREAD ( ^plan n ^form ^VEC:vector<binding> -- ^spread )
@@ -2093,7 +2113,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       rs i VEC:AT @ {: x:n :}  ps i VEC:AT {: p:^ :}
       x p SPREAD-PART-SHAPE !
       x 0< if GENERIC else plan x ROOT then {: r:n :}
-      plan e c CHOSEN-TEST @ bs r false ROOT-SQL PART-SOURCE-WRITTEN
+      plan e c CHOSEN-TEST @ bs r ROOT-SQL PART-SOURCE-WRITTEN
       p SPREAD-PART-SOURCE !
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
@@ -2115,12 +2135,16 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : SELECT-VALUE ( ^plan n ^form ^binding -- )
    {: plan e:n f:^ b:^ :}
-   plan e f CHOICE-VALUES {: bs:^ :}
    f FORM-ROOTS @ NULL-PTR = if
-      f FORM-SHAPE @ {: x:n :}
-      plan e plan e f IF-TEST bs plan x ROOT true ROOT-SQL {: v:^ :}
+      f FORM-SHAPE @ {: x:n :} plan x ROOT {: r:n :}
+      plan TREE e OP-COALESCE OP? if plan e f r COALESCE-SQL
+      else
+         plan e f CHOICE-VALUES {: bs:^ :}
+         plan e plan e f IF-TEST bs r ROOT-SQL
+      then {: v:^ :}
       b -1 x v s" " SET-BINDING
    else
+      plan e f CHOICE-VALUES {: bs:^ :}
       plan e f bs SELECT-SPREAD {: sp:^ :}
       plan sp SPREAD-CHOSEN @ CHOSEN-TERM {: term:^ :}
       b -1 GENERIC term s" " SET-BINDING sp b BINDING-SPREAD !
