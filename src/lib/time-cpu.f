@@ -31,8 +31,9 @@ STRUCTURE thread-times DERIVE addr
 TASK:+USER CPU-TIMES thread-times
 
 LIBRARY KERNEL32.dll
-FUNCTION: CURRENT-THREAD GetCurrentThread ( -- n ) ;FUNCTION
+FUNCTION: CURRENT-THREAD GetCurrentThread ( -- n ) READ-ONLY ;FUNCTION
 FUNCTION: THREAD-TIMES-CALL GetThreadTimes ( n ^u8 ^u8 ^u8 ^u8 -- i32 )
+   READ-ONLY
 ;FUNCTION
 
 : TIMES-CALL ( -- n )
@@ -63,6 +64,7 @@ TASK:+USER CPU-SPEC TASK:timespec
 PROCESS-SYMBOLS
 
 FUNCTION: CLOCK-GETTIME-CALL clock_gettime ( n ^u8 -- i32 )
+   READ-ONLY
 ;FUNCTION
 
 : THREAD-CPU-CLOCK ( -- n )

@@ -38,8 +38,8 @@ private
 
 HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
-FUNCTION: SYSCONF-CALL sysconf ( n -- n ) ;FUNCTION
-FUNCTION: GETLOADAVG-CALL getloadavg ( ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: SYSCONF-CALL sysconf ( n -- n ) READ-ONLY ;FUNCTION
+FUNCTION: GETLOADAVG-CALL getloadavg ( ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 \ _SC_NPROCESSORS_ONLN is 58 in the macOS SDK's unistd.h, 84 on Linux on both
 \ architectures (musl unistd.h, glibc bits/confname.h).
 58 constant ONLN-MACOS
@@ -48,14 +48,15 @@ FUNCTION: GETLOADAVG-CALL getloadavg ( ^u8 n -- i32 ) ;FUNCTION
    HB-TARGET-MACOS? if ONLN-MACOS else ONLN-LINUX then ;
 [then]
 HB-TARGET-LINUX? [if]
-FUNCTION: AFFINITY-CALL sched_getaffinity ( n n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: AFFINITY-CALL sched_getaffinity ( n n ^u8 -- i32 ) READ-ONLY ;FUNCTION
 [then]
 HB-TARGET-WINDOWS? [if]
 LIBRARY KERNEL32.dll
-FUNCTION: CURRENT-PROCESS GetCurrentProcess ( -- n ) ;FUNCTION
-FUNCTION: ACTIVE-COUNT GetActiveProcessorCount ( n -- u32 ) ;FUNCTION
+FUNCTION: CURRENT-PROCESS GetCurrentProcess ( -- n ) READ-ONLY ;FUNCTION
+FUNCTION: ACTIVE-COUNT GetActiveProcessorCount ( n -- u32 ) READ-ONLY ;FUNCTION
 $FFFF constant ALL-GROUPS   \ winnt.h's ALL_PROCESSOR_GROUPS
 FUNCTION: AFFINITY-CALL GetProcessAffinityMask ( n ^u8 ^u8 -- i32 )
+   READ-ONLY
 ;FUNCTION
 [then]
 

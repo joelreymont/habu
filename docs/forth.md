@@ -752,6 +752,12 @@ multi-cell type rationale is `docs/design.md` "Types".
   as a `nullable<u8>`: NULL is `none`, and an input passes NULL for `none`.
 - **A `FUNCTION:` input declared `str`** passes its base and its byte length
   as two C arguments.
+- **`READ-ONLY` between a `FUNCTION:` signature and `;FUNCTION`** says that the
+  C function changes no file, process or signal and nothing another process
+  sees: `FUNCTION: FSTAT fstat ( n ^u8 -- i32 ) READ-ONLY ;FUNCTION`. Writing
+  this process's own memory is allowed. The checker takes it on trust, as it
+  does the signature, and a check runs such a word; a word that calls any other
+  C function is one that acts outside the process.
 - **A public, non-`OPAQUE` package family's generated words are
   `PKG-FAMILY:TAIL` with every hyphen in the package and family names
   doubled**: an `ENUM read-result` in `package TCP4` constructs its `data`

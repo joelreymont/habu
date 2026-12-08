@@ -370,7 +370,7 @@ public
 
 private
 PROCESS-SYMBOLS
-FUNCTION: PREAD-CALL pread ( n ^u8 n n -- n ) ;FUNCTION
+FUNCTION: PREAD-CALL pread ( n ^u8 n n -- n ) READ-ONLY ;FUNCTION
 FUNCTION: PWRITE-CALL pwrite ( n str n -- n ) ;FUNCTION
 FUNCTION: WRITE-CALL write ( n str -- n ) ;FUNCTION
 
@@ -380,7 +380,7 @@ PROCESS-SYMBOLS
 FUNCTION: CLOSE-ERRNO close ( n -- i32 ) ;FUNCTION
 
 \ libc's struct stat, not the normalized stat64 layout.
-FUNCTION: FSTAT fstat ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FSTAT fstat ( n ^u8 -- i32 ) READ-ONLY ;FUNCTION
 
 \ pread(fd, buf, count, offset), answering ssize_t: bytes read, 0 at end of
 \ file, or -1 with errno set.
@@ -396,8 +396,8 @@ FUNCTION: FSTAT fstat ( n ^u8 -- i32 ) ;FUNCTION
 
 \ `strerror_r` is the XSI form on macOS, copying the text into the buffer, and the
 \ GNU form on glibc, answering a static text or the buffer holding "Unknown error N".
-FUNCTION: STRERROR strerror_r ( n ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: GNU-STRERROR strerror_r ( n ^u8 n -- ^u8 ) ;FUNCTION
+FUNCTION: STRERROR strerror_r ( n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
+FUNCTION: GNU-STRERROR strerror_r ( n ^u8 n -- ^u8 ) READ-ONLY ;FUNCTION
 
 \ Errno n's text and the host call's result, 0 on Linux.
 : ERRNO-TEXT ( n ^u8 n -- str n ) {: e buf:^ cap :}
@@ -406,7 +406,7 @@ FUNCTION: GNU-STRERROR strerror_r ( n ^u8 n -- ^u8 ) ;FUNCTION
 
 \ fstatat(2): the NUL-terminated name relative to a directory descriptor into a
 \ buffer of libc's struct stat, not lstat64's layout.
-FUNCTION: STAT-AT fstatat ( n ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: STAT-AT fstatat ( n ^u8 ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 
 \ openat(2) and unlinkat(2): the NUL-terminated name relative to a directory
 \ descriptor.
@@ -536,8 +536,8 @@ FUNCTION: UNMAP-FILE munmap ( ^u8 n -- i32 ) ;FUNCTION
 
 private
 PROCESS-SYMBOLS
-FUNCTION: GETCWD getcwd ( ^u8 n -- nullable<u8> ) ;FUNCTION
-FUNCTION: GETEUID geteuid ( -- u32 ) ;FUNCTION
+FUNCTION: GETCWD getcwd ( ^u8 n -- nullable<u8> ) READ-ONLY ;FUNCTION
+FUNCTION: GETEUID geteuid ( -- u32 ) READ-ONLY ;FUNCTION
 
 public
 \ getcwd(3)'s directory into dst, no NUL: its length, -2 when it and its NUL

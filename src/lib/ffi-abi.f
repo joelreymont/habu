@@ -59,6 +59,7 @@ EXPORT BOOT:ptr-cell-mark
 EXPORT BOOT:scratch-cell-mark
 EXPORT BOOT:cell-mark-room
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
+EXPORT PROVIDED-XT:ACTS-OFF
 EXPORT CHECK:DEFINER-PLACE
 EXPORT CHECK:INTRINSIC
 EXPORT CHECK:INTRINSIC-TOP-ONLY
@@ -556,9 +557,11 @@ HB-TARGET-WINDOWS? 0= [if]
 \ errno is a four-byte C int at the address the errno function answers.
 : ERR-SAVE ( -- n )
    FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n CELL>PTR LE:U32@ ;
+ACTS-OFF
 
 : ERR-RESTORE ( n -- ) {: saved:n :}
    saved FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n CELL>PTR LE:U32! ;
+ACTS-OFF
 [then]
 
 HB-TARGET-WINDOWS? [if]
@@ -569,8 +572,10 @@ HB-TARGET-WINDOWS? [if]
 : ERR-SAVE ( -- n )
    ERRNO-SET-FN FN-RESOLVE drop
    FFI-BUF 0 ERRNO-FN FN-RESOLVE ffi-call-n ;
+ACTS-OFF
 
 : ERR-RESTORE ( n -- ) ERRNO-SET-FN FN-RESOLVE ffi-call-1 drop ;
+ACTS-OFF
 [then]
 
 \ The functions ERR-SAVE calls resolve first, so a lookup gives back errno or
@@ -850,10 +855,12 @@ HB-TARGET-WINDOWS? 0= [if]
 \ libc's location is thread-local and the value is a four-byte C int.
 : ERRNO ( -- n )
    ERRNO-FN CALL-0 CELL>PTR LE:U32@ ;
+ACTS-OFF
 
 \ Sets errno to 0, for a call whose failure only errno tells.
 : ERRNO-CLEAR ( -- )
    0 ERRNO-FN CALL-0 CELL>PTR LE:U32! ;
+ACTS-OFF
 
 ERRNO-SYMBOL$ PROCESS 0 DECLARE-FN ERRNO-FN-CELL !
 
@@ -864,10 +871,12 @@ HB-TARGET-WINDOWS? [if]
 \ The thread's last-error code, a DWORD.
 : ERRNO ( -- n )
    ERRNO-FN CALL-0 $FFFFFFFF and ;
+ACTS-OFF
 
 \ Sets the last error to 0, for a call whose failure only it tells.
 : ERRNO-CLEAR ( -- )
    0 ERRNO-SET-FN CALL-1 drop ;
+ACTS-OFF
 
 \ GetLastError is both the errno function and the loader's reason function.
 s" GetLastError" s" KERNEL32.dll" LIBRARY-PATH 0 DECLARE-FN
@@ -892,9 +901,9 @@ ERRNO-SET-FN-CELL !
 \ The declared effect becomes the generated word's effect, with `f32` mapped
 \ to Habu `r` and `i32` to `n` on either side. A `str` input is two C
 \ arguments, its base then its byte length as a C size_t; a clause names an
-\ input by its place in the effect. The clauses STRUCT-ARG, STRUCT-RESULT and
-\ VARIADIC are ordinary words the interpreter runs between the two keywords,
-\ so their numbers are literals and comments sit among them.
+\ input by its place in the effect. The clauses STRUCT-ARG, STRUCT-RESULT,
+\ VARIADIC and READ-ONLY are ordinary words the interpreter runs between the two
+\ keywords, so their numbers are literals and comments sit among them.
 \ Convert a nominal at the call site: a declaration speaks the C function's own
 \ types.
 \
@@ -960,6 +969,10 @@ ERRNO-SET-FN-CELL !
 \ A scalar input past its kind's registers takes the next 8-byte stack slot,
 \ the value in its low bytes; Apple arm64 packs a fixed one at its C width and
 \ alignment and puts every variadic input in a slot.
+\
+\ `READ-ONLY` declares that the function changes no file, process or signal and
+\ nothing another process sees; it may write this process's own memory. The
+\ checker takes it on trust, as it does the effect.
 \
 \ ;FUNCTION builds the declared word with define-word: its
 \ effect from the types read where the declaration stands, its body from
@@ -1046,6 +1059,7 @@ variable RES-KIND
 variable RES-NULLABLE                      \ 1 for a nullable<u8> result
 variable VAR-START
 variable STRUCT-BYTES                      \ STRUCT-RESULT's record width; 0 when none
+variable READS                             \ 1 once READ-ONLY is declared
 create RES-TEXT TYPE-CAP allot             \ the result's type as DECLARED-EFFECT reads it
 variable RES-TEXT-U
 variable CUR-LIB
@@ -1087,7 +1101,7 @@ SCRATCH-VARIABLE SCOPE-SET
       0 ARG-TEXT-U i cells + !
    loop
    0 ARG-N ! 0 RES-KIND ! 0 RES-NULLABLE !
-   0 VAR-START ! 0 STRUCT-BYTES ! ;
+   0 VAR-START ! 0 STRUCT-BYTES ! 0 READS ! ;
 
 : KEEP-REST ( R [ R -- S ] -- S )
    [: OPEN? if REST-TOKENS else REST then ;] finally ;
@@ -1946,7 +1960,8 @@ HB-TARGET-WINDOWS? [if]
    1 data-base SECTION-CELL + !
    0 NAME-BUF NAME-U @ >str DECLARED-EFFECT define-word
    sec data-base SECTION-CELL + !
-   stk kind slot BODY ;
+   stk kind slot BODY
+   READS @ 0 <> if ACTS-OFF then ;
 
 \ The selection scope is the current wordlist, not the loading file:
 \ INCLUDE-PATH names the last file opened, so every consumer would share one
@@ -2007,7 +2022,7 @@ HB-TARGET-WINDOWS? [if]
          EXIT-STATUS:REJECTED REJECTION:STOP
       then
       CLOSED!
-      0 ARG-N ! -1 VAR-START ! 0 STRUCT-BYTES !
+      0 ARG-N ! -1 VAR-START ! 0 STRUCT-BYTES ! 0 READS !
       R-NONE RES-KIND ! 0 RES-NULLABLE !
       src TOK-SPAN NAME!
       src TOK@ SYM!
@@ -2198,6 +2213,13 @@ private
    then
    bytes idx ARG-SBYTES! ;
 
+: READ-ONLY-CLAUSE ( -- )
+   CLAUSE? 0= if exit then
+   READS @ 0 <> if
+      s" a second READ-ONLY" s" declare READ-ONLY once" SYNTAX-REJECT
+   then
+   1 READS ! ;
+
 \ VERSIONED-LIBRARY's next operand from src, copied; with none left the record
 \ stands at the token read last, which why labels.
 : LIB-OPERAND ( [ -- str ] str -- str ) {: src why:str :}
@@ -2215,6 +2237,7 @@ public
 : SET-VARIADIC ( n -- ) [: VARIADIC-CLAUSE ;] KEEP-REST ;
 : SET-STRUCT-RESULT ( n -- ) [: STRUCT-RESULT-CLAUSE ;] KEEP-REST ;
 : SET-STRUCT-ARG ( n n -- ) [: STRUCT-ARG-CLAUSE ;] KEEP-REST ;
+: SET-READ-ONLY ( -- ) [: READ-ONLY-CLAUSE ;] KEEP-REST ;
 
 : SELECT-LIBRARY ( str -- ) {: path:str :}
    path [: CHECK-PATH ;] KEEP-REST
@@ -2258,6 +2281,8 @@ INTRINSIC-TOP-ONLY INTRINSIC
 : STRUCT-RESULT ( n -- ) FFI:SET-STRUCT-RESULT ;
 
 : STRUCT-ARG ( n n -- ) FFI:SET-STRUCT-ARG ;
+
+: READ-ONLY ( -- ) FFI:SET-READ-ONLY ;
 
 : ;FUNCTION ( -- )
    FFI:CLOSE-FUNCTION ;

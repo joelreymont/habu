@@ -32,15 +32,17 @@ private
 LIBRARY icu.dll
 
 \ UErrorCode, the enums and int32_t are i32; a status is in and out.
-FUNCTION: ICU-ZONES ucal_openTimeZoneIDEnumeration ( i32 nullable<u8> nullable<u8> ^u8 -- ^u8 ) ;FUNCTION
-FUNCTION: ICU-NEXT uenum_next ( ^u8 ^u8 ^u8 -- nullable<u8> ) ;FUNCTION
-FUNCTION: ICU-ZONES-CLOSE uenum_close ( ^u8 -- ) ;FUNCTION
-FUNCTION: ICU-OPEN ucal_open ( ^u8 i32 nullable<u8> i32 ^u8 -- ^u8 ) ;FUNCTION
-FUNCTION: ICU-MILLIS! ucal_setMillis ( ^u8 r ^u8 -- ) ;FUNCTION
-FUNCTION: ICU-FIELD ucal_get ( ^u8 i32 ^u8 -- i32 ) ;FUNCTION
-FUNCTION: ICU-CLOSE ucal_close ( ^u8 -- ) ;FUNCTION
-FUNCTION: ICU-ERROR$ u_errorName ( i32 -- ^u8 ) ;FUNCTION
-FUNCTION: ICU-DEFAULT ucal_getDefaultTimeZone ( nullable<u8> i32 ^u8 -- i32 ) ;FUNCTION
+FUNCTION: ICU-ZONES ucal_openTimeZoneIDEnumeration ( i32 nullable<u8> nullable<u8> ^u8 -- ^u8 )
+   READ-ONLY
+;FUNCTION
+FUNCTION: ICU-NEXT uenum_next ( ^u8 ^u8 ^u8 -- nullable<u8> ) READ-ONLY ;FUNCTION
+FUNCTION: ICU-ZONES-CLOSE uenum_close ( ^u8 -- ) READ-ONLY ;FUNCTION
+FUNCTION: ICU-OPEN ucal_open ( ^u8 i32 nullable<u8> i32 ^u8 -- ^u8 ) READ-ONLY ;FUNCTION
+FUNCTION: ICU-MILLIS! ucal_setMillis ( ^u8 r ^u8 -- ) READ-ONLY ;FUNCTION
+FUNCTION: ICU-FIELD ucal_get ( ^u8 i32 ^u8 -- i32 ) READ-ONLY ;FUNCTION
+FUNCTION: ICU-CLOSE ucal_close ( ^u8 -- ) READ-ONLY ;FUNCTION
+FUNCTION: ICU-ERROR$ u_errorName ( i32 -- ^u8 ) READ-ONLY ;FUNCTION
+FUNCTION: ICU-DEFAULT ucal_getDefaultTimeZone ( nullable<u8> i32 ^u8 -- i32 ) READ-ONLY ;FUNCTION
 
 0 constant ZONE-TYPE-ANY
 1 constant ZONE-GREGORIAN

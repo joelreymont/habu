@@ -94,7 +94,7 @@ private
 
 HB-TARGET-WINDOWS? 0= [if]
 PROCESS-SYMBOLS
-FUNCTION: PAGE-SIZE-CALL getpagesize ( -- i32 ) ;FUNCTION
+FUNCTION: PAGE-SIZE-CALL getpagesize ( -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: SYSCALL-CALL syscall ( n n -- n ) 1 VARIADIC ;FUNCTION
 FUNCTION: IOCTL-CALL ioctl ( n n ^u8 -- i32 ) 2 VARIADIC ;FUNCTION
 FUNCTION: OPEN-CALL open ( ^u8 n -- i32 ) ;FUNCTION
@@ -111,9 +111,9 @@ $7FFFFFFFFFFFFFFF KB / constant KB-MAX    \ the most kB a cell holds as bytes
 
 HB-TARGET-WINDOWS? [if]
 LIBRARY KERNEL32.dll
-FUNCTION: SYSTEM-INFO GetSystemInfo ( ^u8 -- ) ;FUNCTION
-FUNCTION: MEMORY-STATUS GlobalMemoryStatusEx ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: REGION-QUERY VirtualQuery ( n ^u8 n -- n ) ;FUNCTION
+FUNCTION: SYSTEM-INFO GetSystemInfo ( ^u8 -- ) READ-ONLY ;FUNCTION
+FUNCTION: MEMORY-STATUS GlobalMemoryStatusEx ( ^u8 -- i32 ) READ-ONLY ;FUNCTION
+FUNCTION: REGION-QUERY VirtualQuery ( n ^u8 n -- n ) READ-ONLY ;FUNCTION
 
 48 constant INFO-BYTES      \ SYSTEM_INFO
 4 constant INFO-PAGE        \ its dwPageSize, u32

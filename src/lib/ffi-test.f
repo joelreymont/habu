@@ -196,6 +196,10 @@ FFI-T-DEPTH-AFTER FFI-T-DEPTH!
    s" FUNCTION: FFI-T-XV getpid ( n -- n ) 2 VARIADIC ;FUNCTION" evaluate-closed ;
 : FFI-T-NO-FIXED ( -- )
    s" FUNCTION: FFI-T-XZ getpid ( n -- n ) 0 VARIADIC ;FUNCTION" evaluate-closed ;
+: FFI-T-READ-ONLY-TWICE ( -- )
+   s" FUNCTION: FFI-T-XR getpid ( -- n ) READ-ONLY READ-ONLY ;FUNCTION" evaluate-closed ;
+: FFI-T-READ-ONLY-OUTSIDE ( -- )
+   s" READ-ONLY" evaluate-closed ;
 
 \ Promotion reaches only the variadic tail: a fixed f32 before it is admitted.
 : FFI-T-F32-FIXED ( -- )
@@ -501,7 +505,9 @@ FUNCTION: FFI-T-SCALBLN-CALL scalbln ( r i32 -- r ) ;FUNCTION
 \ ucrtbase.dll exports no snprintf; msvcrt.dll's _snprintf is the C one.
 LIBRARY msvcrt.dll
 FUNCTION: FFI-T-PRINTF _snprintf ( ^u8 n ^u8 n r ^u8 -- i32 ) 3 VARIADIC ;FUNCTION
-FUNCTION: FFI-T-SNPRINT-SHORT _snprintf ( ^u8 n ^u8 n -- i32 ) 3 VARIADIC ;FUNCTION
+FUNCTION: FFI-T-SNPRINT-SHORT _snprintf ( ^u8 n ^u8 n -- i32 )
+   3 VARIADIC READ-ONLY
+;FUNCTION
 FUNCTION: FFI-T-SNPRINT-LONG _snprintf ( ^u8 n ^u8 n n n n n n n -- i32 )
    3 VARIADIC
 ;FUNCTION
@@ -521,7 +527,7 @@ FUNCTION: FFI-T-PRINTF snprintf ( ^u8 n ^u8 n r ^u8 -- i32 )
    3 VARIADIC
 ;FUNCTION
 FUNCTION: FFI-T-SNPRINT-SHORT snprintf ( ^u8 n ^u8 n -- i32 )
-   3 VARIADIC
+   3 VARIADIC READ-ONLY
 ;FUNCTION
 FUNCTION: FFI-T-SNPRINT-LONG snprintf ( ^u8 n ^u8 n n n n n n n -- i32 )
    3 VARIADIC
@@ -1005,6 +1011,10 @@ create FFI-T-LONG FFI-T-LONG-U allot
    s" error[E-FFI-SYNTAX]: VARIADIC's fixed count is not from 1 to the inputs declared" FFI-T-RECORD
    [: FFI-T-NO-FIXED ;]
    s" error[E-FFI-SYNTAX]: VARIADIC's fixed count is not from 1 to the inputs declared" FFI-T-RECORD
+   [: FFI-T-READ-ONLY-TWICE ;]
+   s" error[E-FFI-SYNTAX]: a second READ-ONLY" FFI-T-RECORD
+   [: FFI-T-READ-ONLY-OUTSIDE ;]
+   s" error[E-FFI-SYNTAX]: a clause outside a FUNCTION: declaration" FFI-T-RECORD
    [: FFI-T-LIST-END ;]
    s" error[E-FFI-SYNTAX]: a library version is not a number" FFI-T-RECORD
    [: FFI-T-LIST-START ;]

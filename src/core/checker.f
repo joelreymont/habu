@@ -1783,7 +1783,8 @@ CHECKER-OWNER-ABI:BINDING-ROOTS constant CTL-ROOTS
 \ CTL-READS-MORE means a call may read more than one name.
 $80000 constant CTL-READS-MORE
 \ CTL-ACTS means a call may change a file, a process or a signal, or call foreign
-\ code. A body that names such a word has it too, so no quotation carries it.
+\ code not declared to only read. A body that names such a word has it too, so no
+\ quotation carries it.
 1 59 lshift constant CTL-ACTS
 \ A call with either fact may read the source after it.
 CTL-PARSES CTL-CREATES or constant CTL-READS

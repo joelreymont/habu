@@ -60,11 +60,12 @@ FUNCTION: CREATE-FILE CreateFileW ( ^u8 n n n n n n -- n ) ;FUNCTION
 FUNCTION: READ-FILE ReadFile ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: WRITE-FILE WriteFile ( n ^u8 n ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: CLOSE-HANDLE CloseHandle ( n -- i32 ) ;FUNCTION
-FUNCTION: FILE-INFO GetFileInformationByHandle ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FILE-INFO GetFileInformationByHandle ( n ^u8 -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: FILE-INFO-EX GetFileInformationByHandleEx ( n n ^u8 n -- i32 )
+   READ-ONLY
 ;FUNCTION
 FUNCTION: CREATE-DIRECTORY CreateDirectoryW ( ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: FILE-ATTRS GetFileAttributesW ( ^u8 -- i32 ) ;FUNCTION
+FUNCTION: FILE-ATTRS GetFileAttributesW ( ^u8 -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: FLUSH-FILE FlushFileBuffers ( n -- i32 ) ;FUNCTION
 FUNCTION: SET-POINTER SetFilePointerEx ( n n nullable<u8> n -- i32 ) ;FUNCTION
 FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
@@ -72,20 +73,21 @@ FUNCTION: SET-FILE-INFO SetFileInformationByHandle ( n n ^u8 n -- i32 )
 FUNCTION: HARD-LINK CreateHardLinkW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
 \ CreateSymbolicLinkW answers a BOOLEAN, which only the low byte holds.
 FUNCTION: SYMBOLIC-LINK CreateSymbolicLinkW ( ^u8 ^u8 n -- n ) ;FUNCTION
-FUNCTION: DOS-DEVICE QueryDosDeviceW ( ^u8 ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: FULL-PATH GetFullPathNameW ( ^u8 n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: DOS-DEVICE QueryDosDeviceW ( ^u8 ^u8 n -- i32 ) READ-ONLY ;FUNCTION
+FUNCTION: FULL-PATH GetFullPathNameW ( ^u8 n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: DEVICE-CONTROL DeviceIoControl ( n n n n ^u8 n ^u8 n -- i32 )
 ;FUNCTION
 FUNCTION: CREATE-PIPE CreateNamedPipeW ( ^u8 n n n n n n n -- n )
 ;FUNCTION
-FUNCTION: PEEK-PIPE PeekNamedPipe ( n n n n ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: PEEK-PIPE PeekNamedPipe ( n n n n ^u8 n -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: PIPE-STATE GetNamedPipeHandleStateW ( n ^u8 n n n n n -- i32 )
+   READ-ONLY
 ;FUNCTION
 FUNCTION: SET-PIPE-STATE SetNamedPipeHandleState ( n ^u8 n n -- i32 )
 ;FUNCTION
-FUNCTION: FILE-TYPE GetFileType ( n -- i32 ) ;FUNCTION
+FUNCTION: FILE-TYPE GetFileType ( n -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: SET-HANDLE-INFO SetHandleInformation ( n n n -- i32 ) ;FUNCTION
-FUNCTION: HANDLE-INFO GetHandleInformation ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: HANDLE-INFO GetHandleInformation ( n ^u8 -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: CREATE-EVENT CreateEventW ( n n n n -- n ) ;FUNCTION
 FUNCTION: WAIT-ANY WaitForMultipleObjects ( n n n n -- i32 ) ;FUNCTION
 FUNCTION: WAIT-ONE WaitForSingleObject ( n n -- i32 ) ;FUNCTION
@@ -100,9 +102,9 @@ FUNCTION: UNLOCK-FILE UnlockFileEx ( n n n n n -- i32 ) ;FUNCTION
 FUNCTION: SLEEP Sleep ( n -- ) ;FUNCTION
 FUNCTION: SRW-LOCK AcquireSRWLockExclusive ( ^u8 -- ) ;FUNCTION
 FUNCTION: SRW-UNLOCK ReleaseSRWLockExclusive ( ^u8 -- ) ;FUNCTION
-FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) ;FUNCTION
-FUNCTION: TEMP-PATH GetTempPathW ( n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: CURRENT-PATH GetCurrentDirectoryW ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: STD-HANDLE GetStdHandle ( n -- n ) READ-ONLY ;FUNCTION
+FUNCTION: TEMP-PATH GetTempPathW ( n ^u8 -- i32 ) READ-ONLY ;FUNCTION
+FUNCTION: CURRENT-PATH GetCurrentDirectoryW ( n ^u8 -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: CREATE-MAPPING CreateFileMappingW ( n n n n n n -- n )
    ;FUNCTION
 FUNCTION: MAP-VIEW MapViewOfFile ( n n n n n -- nullable<u8> ) ;FUNCTION
@@ -114,10 +116,12 @@ LIBRARY ntdll.dll
 FUNCTION: CREATE-RELATIVE NtCreateFile ( ^u8 n ^u8 ^u8 n n n n n n n -- i32 )
 ;FUNCTION
 FUNCTION: QUERY-FILE NtQueryInformationFile ( n ^u8 ^u8 n n -- i32 )
+   READ-ONLY
 ;FUNCTION
 FUNCTION: QUERY-VOLUME NtQueryVolumeInformationFile ( n ^u8 ^u8 n n -- i32 )
+   READ-ONLY
 ;FUNCTION
-FUNCTION: STATUS>WIN RtlNtStatusToDosError ( n -- i32 ) ;FUNCTION
+FUNCTION: STATUS>WIN RtlNtStatusToDosError ( n -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: SET-INFORMATION NtSetInformationFile ( n ^u8 ^u8 n n -- i32 )
 ;FUNCTION
 
