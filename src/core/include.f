@@ -114,21 +114,21 @@ package LOADER
 \ The place of a record of loader word w, given the path a u: the source a u
 \ stands for, else the token the engine read last where it spells w, which it
 \ does only when source calls w directly: called from a definition at run
-\ time, that token is another word. Else no place, NULL-PTR 0.
+\ time, that token is another word. Else no place, empty.
 : LOADER-PLACE$ ( str str -- str ) {: w:str s:str :}
    s SRCLOC:ORIGIN$ {: t:str :}
-   t STR:DATA NULL-PTR <> if t exit then
+   t STR:LEN 0<> if t exit then
    w TOKEN-SPELLS? if SRCLOC:TOKEN$ >str exit then
-   NULL-PTR 0 >str ;
+   s" " ;
 
 \ Places the record of word w, given the path a u, and opens its label, true;
 \ the caller writes the rest, which reads after the path or after "that". With
 \ no place the record has no label, false.
 : LOADER-PATH-AT ( str str -- bool ) {: w:str s:str :}
    w s LOADER-PLACE$ {: t:str :}
-   t STR:DATA NULL-PTR = if 0 0= 0= exit then
+   t STR:LEN 0= if 0 0= 0= exit then
    t REJECTION:AT
-   s SRCLOC:ORIGIN$ STR:DATA NULL-PTR = if
+   s SRCLOC:ORIGIN$ STR:LEN 0= if
       s" passes a path that " REJECTION:EMIT-STR
    then
    0 0= ;
@@ -208,8 +208,8 @@ public
 \ is a command-line entry, whose record has no place.
 : RESOLVE ( str str [ str str -- str bool ] -- str bool )
    {: w:str s:str q :}
-   w STR:LEN 0= if NULL-PTR 0 >str else s then {: p:str :}
-   w STR:LEN 0= if NULL-PTR 0 >str else w s LOADER-PLACE$ then {: t:str :}
+   w STR:LEN 0= if s" " else s then {: p:str :}
+   w STR:LEN 0= if s" " else w s LOADER-PLACE$ then {: t:str :}
    w p s LOADER-PATH-CHECK
    [: s t q execute ;] catch {: rc:n :}
    rc E-PATH-RANGE = if w p E-PATH-RANGE 0 INCLUDE-TRUE LOADER-PATH-STOP then
@@ -332,7 +332,7 @@ variable SLOT-BASE
 \ and go on.
 : PATH-PASS ( str n n bool n -- )
    {: s:str kind:n len:n resolved:bool cap:n :}
-   NULL-PTR 0 >str s kind len resolved cap LOADER-PATH-RECORD
+   s" " s kind len resolved cap LOADER-PATH-RECORD
    REJECTION:SAVE  kind REJECTION:PASS ;
 
 : CHECK ( str -- )
@@ -839,7 +839,7 @@ public
    CANON-BUF n >str INCLUDE-TRUE ;
 
 : CONFINE ( str -- str ) {: s:str :}
-   s s NULL-PTR 0 >str CONFINE-AS ;
+   s s s" " CONFINE-AS ;
 
 private
 
@@ -1885,7 +1885,7 @@ public
    s REQUEST!
    CWD$ REQUIRE-BASE @ CANDIDATE
    {: path:str known:bool found:bool :}
-   found 0= if s NULL-PTR 0 >str INCLUDE-TRUE MISSING-SOURCE then
+   found 0= if s s" " INCLUDE-TRUE MISSING-SOURCE then
    path DIRNAME OWNER!
    path CONFINE known ;
 
@@ -2361,7 +2361,7 @@ private
 \ that asked for it, whose frame it publishes; an entry's has no place.
 : ASKED-AT$ ( -- str )
    TOP@ FRAME-PREV @ {: prev:^ :}
-   prev 0= if NULL-PTR 0 >str else prev PUBLISH-FRAME REQUEST-AT$ then ;
+   prev 0= if s" " else prev PUBLISH-FRAME REQUEST-AT$ then ;
 
 \ GROW publishes the top frame, so the read takes ASKED-AT$ after it; the top is
 \ published again once the bytes are in.
@@ -2775,13 +2775,13 @@ public
 : RUN-PROGRAM ( str -- ) {: s:str :}
    s" SOURCE-ROOT:RUN-PROGRAM" s BUILD-REJECT
    PROGRAM-ID @ {: was:n :}
-   NULL-PTR 0 >str s [: drop CANONICAL ;] LOADER:RESOLVE {: path:str exists:bool :}
-   path s NULL-PTR 0 >str CONFINE-AS INCLUDE-PATH0 drop
-   exists 0= if s NULL-PTR 0 >str INCLUDE-TRUE MISSING-SOURCE then
+   s" " s [: drop CANONICAL ;] LOADER:RESOLVE {: path:str exists:bool :}
+   path s s" " CONFINE-AS INCLUDE-PATH0 drop
+   exists 0= if s s" " INCLUDE-TRUE MISSING-SOURCE then
    path CURRENT$ FILE-ID {: id:n :}
    path PROGRAM? if id PROGRAM-ID ! then
    id PUSH
-   REQUEST-AT$ {: ra:str :}  NULL-PTR 0 >str REQUEST-AT!
+   REQUEST-AT$ {: ra:str :}  s" " REQUEST-AT!
    [: LOAD-UNIT ;] catch {: rc:n :}
    ra REQUEST-AT!
    POP
@@ -2811,7 +2811,7 @@ public
    s" SOURCE-ROOT:WITH-BYTES" path BUILD-REJECT
    path CONFINE INCLUDE-PATH0 drop
    s" SOURCE-ROOT:WITH-BYTES" root ROOT-ENTER {: old:str base:n :}
-   REQUEST-AT$ {: ra:str :}  NULL-PTR 0 >str REQUEST-AT!
+   REQUEST-AT$ {: ra:str :}  s" " REQUEST-AT!
    TOKEN-CLEAR {: t:str :}
    id q [: WITH-BYTES-CURRENT ;] catch {: rc:n :}
    2drop
@@ -2828,7 +2828,7 @@ public
    s" SOURCE-ROOT:WITH-SUPPLIED" path BUILD-REJECT
    path CONFINE INCLUDE-PATH0 drop
    s" SOURCE-ROOT:WITH-SUPPLIED" root ROOT-ENTER {: old:str base:n :}
-   REQUEST-AT$ {: ra:str :}  NULL-PTR 0 >str REQUEST-AT!
+   REQUEST-AT$ {: ra:str :}  s" " REQUEST-AT!
    TOKEN-CLEAR {: t:str :}
    src id q [: WITH-SUPPLIED-CURRENT ;] catch {: rc:n :}
    2drop drop

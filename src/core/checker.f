@@ -16908,23 +16908,23 @@ private
    k 0 =  k 1 =  or ;
 
 \ The source text of the last string literal when s is exactly its copy and
-\ its record holds, else empty at NULL-PTR.
+\ its record holds, else empty.
 : LITERAL$ ( str -- str ) {: s:str :}
    s STR:DATA COPY-A @ =  s STR:LEN COPY-U @ =  and IF
       HELD? IF TEXT-A @ TEXT-U @ >str EXIT THEN
    THEN
-   NULL-PTR 0 >str ;
+   s" " ;
 public
 
 \ The source bytes a nonempty s stands for: itself where a source holds it,
-\ else the literal it copies where a source holds that; else empty at NULL-PTR.
+\ else the literal it copies where a source holds that; else empty.
 : ORIGIN$ ( str -- str ) {: s:str :}
-   s STR:LEN 0 <= IF NULL-PTR 0 >str EXIT THEN
+   s STR:LEN 0 <= IF s" " EXIT THEN
    s STR:DATA REJECTION:PLACES-IN? IF s EXIT THEN
    s LITERAL$ {: t:str :}
-   t STR:DATA NULL-PTR = IF NULL-PTR 0 >str EXIT THEN
+   t STR:LEN 0= IF s" " EXIT THEN
    t STR:DATA REJECTION:PLACES-IN? IF t EXIT THEN
-   NULL-PTR 0 >str ;
+   s" " ;
 
 \ The token read last and true when it finds the same word as w; else w and false.
 \ A w of length 0 is spelled by no token.
