@@ -580,7 +580,7 @@ private
    al nodes [type] u16 VEC:NEW plan PLAN-KEPT-PLACES !
    al 0 [type] u32 VEC:NEW plan PLAN-KEPT !
    al 0 [type] ^VEC:vector<u32> VEC:NEW plan PLAN-PLACES !
-   al 0 [type] u32 VEC:NEW plan PLAN-HEADS-OF-FITS !
+   al 16 [type] u32 VEC:NEW plan PLAN-HEADS-OF-FITS !
    al 0 [type] fit VEC:NEW plan PLAN-FITS !
    al 0 [type] u32 VEC:NEW plan PLAN-FIT-RECORDS !
    state plan PLAN-SYNTAX ! store plan PLAN-STORE ! al plan PLAN-AL !

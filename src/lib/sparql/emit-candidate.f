@@ -5,6 +5,7 @@ require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/segs.f
 require src/lib/vector.f
+require src/habu/fnv.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/expression.f
@@ -476,19 +477,44 @@ STRUCTURE part-test DERIVE addr
    g STR:LEN 0= if 0 exit then
    plan PLAN-STORE @ STORE-TEXTS @ g FIND-MEMBER 1+ ;
 
+\ The head of the chain that holds the fit of predicate p, subject s,
+\ object o and graph g.
+: FIT-HEAD ( ^VEC:vector<u32> n n n n -- ^u32 )
+   {: heads:^ p:n s:n o:n g:n :}
+   0 p FNV:STEP s FNV:STEP o FNV:STEP g FNV:STEP
+   heads VEC:COUNT 1- and  heads swap VEC:AT ;
+
+: FIT-OF? ( ^fit n n n n -- bool )
+   {: f:^ p:n s:n o:n g:n :}
+   f FIT-P @ p =  f FIT-S @ s = and
+   f FIT-O @ o = and  f FIT-GRAPH @ g = and ;
+
+\ Links the fit at as the newest of its chain.
+: CHAIN-FIT ( ^VEC:vector<u32> ^VEC:vector<fit> n -- )
+   {: heads:^ fits:^ at:n :}
+   fits at VEC:AT {: f:^ :}
+   heads f FIT-P @ f FIT-S @ f FIT-O @ f FIT-GRAPH @ FIT-HEAD
+   {: head:^ :}
+   head @ f FIT-OLDER !  at 1+ >U32 head ! ;
+
+\ Doubles the heads and chains every fit again, oldest first, so each
+\ chain stays newest first.
+: WIDEN-FITS ( ^VEC:vector<u32> ^VEC:vector<fit> -- )
+   {: heads:^ fits:^ :}
+   heads VEC:COUNT 2 * {: n:n :}
+   heads 0 VEC:RESIZE  heads n VEC:RESIZE
+   fits VEC:COUNT 0 ?do heads fits i CHAIN-FIT loop ;
+
 \ The place in fits of the fit of predicate p, subject s, object o and
 \ graph g, else -1.
 : FIND-FIT ( ^plan n n n n -- n )
    {: plan p:n s:n o:n g:n :}
-   plan PLAN-HEADS-OF-FITS @ {: heads:^ :}
-   p heads VEC:COUNT < 0= if -1 exit then
    plan PLAN-FITS @ {: fits:^ :}
-   heads p VEC:AT @
+   plan PLAN-HEADS-OF-FITS @ p s o g FIT-HEAD @
    begin dup 0<> while
       1- {: at:n :}
       fits at VEC:AT {: f:^ :}
-      f FIT-S @ s =  f FIT-O @ o = and  f FIT-GRAPH @ g = and
-      if at exit then
+      f p s o g FIT-OF? if at exit then
       f FIT-OLDER @
    repeat drop -1 ;
 
@@ -498,14 +524,13 @@ STRUCTURE part-test DERIVE addr
    plan PLAN-HEADS-OF-FITS @ {: heads:^ :}
    plan PLAN-FITS @ {: fits:^ :}
    plan PLAN-FIT-RECORDS @ {: records:^ :}
-   heads p 1+ VEC:ENSURE
-   heads p VEC:AT {: head:^ :}
    fits VEC:COUNT {: at:n :}
+   at 1+ 2 * heads VEC:COUNT > if heads fits WIDEN-FITS then
    fits VEC:PUSH {: f:^ :}
-   head @ f FIT-OLDER !  s >U16 f FIT-S !  o >U16 f FIT-O !  g >U32 f FIT-GRAPH !
-   records VEC:COUNT >U32 f FIT-FIRST !
+   p >U16 f FIT-P !  s >U16 f FIT-S !  o >U16 f FIT-O !
+   g >U32 f FIT-GRAPH !  records VEC:COUNT >U32 f FIT-FIRST !
    recs LEN 0 ?do recs i VEC:AT @ >U32 records VEC:PUSH ! loop
-   at 1+ >U32 head ! ;
+   heads fits at CHAIN-FIT ;
 
 \ The records of the fit at, in the work arena, counted as candidates.
 : FIT-RECORDS ( ^plan n -- ^VEC:vector<n> )

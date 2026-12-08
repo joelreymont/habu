@@ -565,7 +565,8 @@ STRUCTURE call-read DERIVE addr FIELD rel ^rel ;STRUCTURE
 \ The records fitting one predicate, subject, object and graph: fit-records
 \ from first to the next fit's first, or to their count for the newest fit.
 STRUCTURE fit DERIVE addr
-   FIELD older u32  \ its predicate's older fit's place plus 1, 0 for none
+   FIELD older u32  \ its chain's older fit's place plus 1, 0 for none
+   FIELD p u16  \ the predicate's kept place
    FIELD s u16  \ the subject's kept place plus 1, 0 for a variable
    FIELD o u16  \ the object's, likewise
    FIELD graph u32
@@ -604,7 +605,8 @@ STRUCTURE plan DERIVE addr
    \ By key set, NULL-PTR until asked, then by kept place: the place of its
    \ key name among the set's members plus 1, 0 until asked.
    FIELD places ^VEC:vector<^VEC:vector<u32>>
-   \ By a predicate's kept place, its newest fit's place plus 1, 0 for none.
+   \ By a fit's p, s, o and graph mixed and masked to the count, a power of
+   \ two at least twice the fits': its chain's newest place plus 1, else 0.
    FIELD heads-of-fits ^VEC:vector<u32>
    FIELD fits ^VEC:vector<fit>
    FIELD fit-records ^VEC:vector<u32>
