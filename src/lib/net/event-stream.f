@@ -22,15 +22,15 @@ public
 -9452 s" FEED was given a negative length, or bytes at a null address" ERROR:CODE E-SOURCE
 -9453 s" an event's type or data is not valid UTF-8" ERROR:CODE E-UTF8
 
-\ A vector not made is NULL-PTR in its field.
+\ Each vector is made at its first use and deleted by CLOSE.
 STRUCTURE state OPAQUE DERIVE addr
    FIELD run n
    FIELD bom n
    FIELD cr bool
    FIELD data bool
-   FIELD line ^VEC:vector<u8>
-   FIELD body ^VEC:vector<u8>
-   FIELD event ^VEC:vector<u8>
+   FIELD line nullable<VEC:vector<u8>>
+   FIELD body nullable<VEC:vector<u8>>
+   FIELD event nullable<VEC:vector<u8>>
 ;STRUCTURE
 
 STRUCTURE decoder OPAQUE FIELD state ^state ;STRUCTURE
@@ -62,9 +62,19 @@ $BF constant BOM-THIRD
 : CR! ( bool ^state -- ) STATE-CR ! ;
 : DATA? ( ^state -- bool ) STATE-DATA @ ;
 : DATA! ( bool ^state -- ) STATE-DATA ! ;
-: LINE ( ^state -- ^VEC:vector<u8> ) STATE-LINE @ ;
-: BODY ( ^state -- ^VEC:vector<u8> ) STATE-BODY @ ;
-: EVENT ( ^state -- ^VEC:vector<u8> ) STATE-EVENT @ ;
+\ The cell's vector, made when the cell holds none.
+: MADE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
+   {: cell:^ :}
+   cell @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME cell !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: LINE ( ^state -- ^VEC:vector<u8> ) STATE-LINE MADE ;
+: BODY ( ^state -- ^VEC:vector<u8> ) STATE-BODY MADE ;
+: EVENT ( ^state -- ^VEC:vector<u8> ) STATE-EVENT MADE ;
 
 : CHECK-LIVE ( ^state -- ) ST@ LIVE <> if E-STATE throw then ;
 : CHECK-OPEN ( ^state -- )
@@ -74,27 +84,20 @@ $BF constant BOM-THIRD
    FAILED = if exit then
    E-STATE throw ;
 
-: NULL-VECS ( ^state -- )
-   {: state:^ :}
-   NULL-PTR state STATE-LINE !
-   NULL-PTR state STATE-BODY !
-   NULL-PTR state STATE-EVENT ! ;
-
-: FRESH ( ^^VEC:vector<u8> -- )
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW swap ! ;
-
-: MAKE-VECS ( ^state -- ^state )
-   {: state:^ :}
-   state STATE-LINE FRESH
-   state STATE-BODY FRESH
-   state STATE-EVENT FRESH
-   state ;
+\ The cell's vector deleted, if made, and the cell holding none.
+: DELETED ( ^nullable<VEC:vector<u8>> -- )
+   {: cell:^ :}
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE cell ! ;
 
 : DELETE-VECS ( ^state -- )
    {: state:^ :}
-   state LINE VEC:DELETE
-   state BODY VEC:DELETE
-   state EVENT VEC:DELETE ;
+   state STATE-LINE DELETED
+   state STATE-BODY DELETED
+   state STATE-EVENT DELETED ;
 
 : RESET-EVENT ( ^state -- )
    {: state:^ :}
@@ -228,9 +231,6 @@ public
 : OPEN ( ^state -- decoder )
    {: state:^ :}
    state ST@ CLOSED <> if E-STATE throw then
-   state NULL-VECS
-   state [: MAKE-VECS ;] catch {: code:n :} drop
-   code 0<> if state DELETE-VECS code throw then
    BOM-START state BOM!
    false state CR! false state DATA!
    LIVE state ST!

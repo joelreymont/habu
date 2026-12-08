@@ -271,37 +271,48 @@ STRUCTURE exchange DERIVE addr
    \ The TIME:MONO-NS reading the message's microseconds count from.
    FIELD start n
    \ Where a fault's message, a -32603 reply's or a fault line's, is written.
-   FIELD fault-texts ^VEC:vector<u8>
+   FIELD fault-texts nullable<VEC:vector<u8>>
    \ Where a method error's message is copied for its log line, written after
    \ the body returns.
-   FIELD error-texts ^VEC:vector<u8>
+   FIELD error-texts nullable<VEC:vector<u8>>
    \ Where a tools/call's arguments' violation is written.
-   FIELD violations ^VEC:vector<u8>
+   FIELD violations nullable<VEC:vector<u8>>
    \ Where a tool error's text is copied for LOG's debug line.
-   FIELD tool-errors ^VEC:vector<u8>
+   FIELD tool-errors nullable<VEC:vector<u8>>
    \ A decoded Mcp-Name.
-   FIELD names ^VEC:vector<u8>
+   FIELD names nullable<VEC:vector<u8>>
 ;STRUCTURE
 
 HEAP EXCHANGES exchange
-\ The calling task's record, set by WITH-RECORD for its message; NULL-PTR
+\ The calling task's record, set by WITH-RECORD for its message; none
 \ outside one.
-TASK:+USER OWN ^exchange
+TASK:+USER OWN nullable<exchange>
 
 \ The calling message's record; E-STATE outside HANDLE or ANSWER.
-: RECORD ( -- ^exchange ) OWN @ {: w:^ :} w NULL-PTR = if E-STATE throw then w ;
+: RECORD ( -- ^exchange )
+   OWN @ MATCH nullable
+      none OF E-STATE throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ The vector in a record's cell, made when the cell holds none.
-: MADE-VEC ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+\ The vector in a cell, made when the cell holds none.
+: MADE-VEC ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
    {: c:^ :}
-   c @ NULL-PTR = if HEAP:ALLOCATOR 0 [type] u8 VEC:NEW c ! then
-   c @ ;
+   c @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME c !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ The vector in a record's cell deleted, the cell NULL-PTR again.
-: DROP-VEC ( ^^VEC:vector<u8> -- )
+\ The vector in a cell deleted, the cell none again.
+: DROP-VEC ( ^nullable<VEC:vector<u8>> -- )
    {: c:^ :}
-   c @ VEC:DELETE
-   NULL-PTR c ! ;
+   c @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE c ! ;
 
 \ The record's vectors given back, each one made or none.
 : DROP-TEXTS ( ^exchange -- )
@@ -315,9 +326,9 @@ TASK:+USER OWN ^exchange
 \ The message's record, made for it and given back with all it holds however it ends.
 : WITH-RECORD ( [ -- ] -- )
    {: q :}
-   OWN @ {: outer:^ :}
+   OWN @ {: outer :}
    EXCHANGES-NEW {: w:^ :}
-   w OWN !
+   w NULLABLE:SOME OWN !
    q [: w DROP-TEXTS  w EXCHANGE-READER JSON:READ-DISPOSE
         w EXCHANGES-RELEASE  outer OWN ! ;] finally ;
 
@@ -1843,14 +1854,14 @@ ENUM reply-text
    VARIANT absent FIELD why str ;VARIANT
 ;ENUM
 \ An entry's record, kept by the entry for its next client: the cursor parses a
-\ reply and the writer builds a request in request, the client's vector, NULL
+\ reply and the writer builds a request in request, the client's vector, none
 \ for a free entry; status is the HTTP status the last exchange ended with, and
 \ stream whether its reply was an event stream, which sse decodes; region is
 \ the client's memory, empty for a free entry.
 STRUCTURE peer DERIVE addr
    FIELD cursor JSON:cursor
    FIELD writer JSON:writer
-   FIELD request ^VEC:vector<u8>
+   FIELD request nullable<VEC:vector<u8>>
    FIELD status CURL:http-status
    FIELD stream bool
    FIELD sse SSE:state
@@ -1859,9 +1870,9 @@ STRUCTURE peer DERIVE addr
 ;STRUCTURE
 
 ARENA PEERS peer
-\ The records' arena, null until the first GROW makes it and never released: the
-\ records live as long as the process.
-TYPED-VARIABLE RECORDS ^ARENA:arena SCRATCH-ONLY
+\ The records' arena, none until the first GROW makes it and never released:
+\ the records live as long as the process.
+TYPED-VARIABLE RECORDS nullable<ARENA:arena> SCRATCH-ONLY
 
 $1000 constant FIRST-CAP
 0 constant URL-OFF
@@ -1921,7 +1932,7 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    idx REGION off BUF:HDR-BYTES SPAN:SUB SPAN:$ STR:DATA CELL-VIEW ;
 
 : URL-BUF ( n -- ^n ) URL-OFF BUF-AT ;
-: REQUEST-VEC ( n -- ^VEC:vector<u8> ) PEER-OF PEER-REQUEST @ ;
+: REQUEST-VEC ( n -- ^VEC:vector<u8> ) PEER-OF PEER-REQUEST MADE-VEC ;
 : REPLY-BUF ( n -- ^n ) REPLY-OFF BUF-AT ;
 : LIST-BUF ( n -- ^n ) LIST-OFF BUF-AT ;
 : MESSAGE-BUF ( n -- ^n ) MESSAGE-OFF BUF-AT ;
@@ -1940,6 +1951,16 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
       i ENTRY-PEER @ PEER-REGION @ SPAN:LEN 0= if i unloop exit then
    loop -1 ;
 
+\ The records' arena, made when RECORDS holds none.
+: RECORDS-ARENA ( -- ^ARENA:arena )
+   RECORDS @ MATCH nullable
+      none OF ARENA:NEW dup NULLABLE:SOME RECORDS ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ A free entry's region.
+: EMPTY-REGION ( -- SPAN:span<u8> ) s" " STR:DATA 0 SPAN:MAKE ;
+
 \ A free entry at the table's end; under LOCK.
 : GROW ( -- )
    ENTRY-COUNT @ {: count:n :}
@@ -1947,9 +1968,8 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    count 1+ ENTRY-HANDLE-RESERVE
    count 1+ ENTRY-RUN-RESERVE
    count 1+ ENTRY-GEN-RESERVE
-   RECORDS @ NULL-PTR = if ARENA:NEW RECORDS ! then
-   RECORDS @ PEERS-NEW {: rec:^ :}
-   NULL-PTR 0 SPAN:MAKE rec PEER-REGION !
+   RECORDS-ARENA PEERS-NEW {: rec:^ :}
+   EMPTY-REGION rec PEER-REGION !
    rec count ENTRY-PEER !
    0 count ENTRY-GEN !
    count 1+ ENTRY-COUNT ! ;
@@ -2000,26 +2020,21 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
 : RELEASE ( n -- )
    {: idx:n :}
    idx URL-BUF BUF:DISPOSE
-   idx REQUEST-VEC VEC:DELETE
-   NULL-PTR idx PEER-OF PEER-REQUEST !
+   idx PEER-OF PEER-REQUEST DROP-VEC
    idx REPLY-BUF BUF:DISPOSE
    idx LIST-BUF BUF:DISPOSE
    idx MESSAGE-BUF BUF:DISPOSE
    idx TOKEN-BUF BUF:DISPOSE
    idx REGION {: region :}
    LOCK TASK:GET
-   NULL-PTR 0 SPAN:MAKE idx ENTRY-PEER @ PEER-REGION !
+   EMPTY-REGION idx ENTRY-PEER @ PEER-REGION !
    0 idx ENTRY-GEN !
    LOCK TASK:RELEASE
    region MEM:FREE-SPAN ;
 
 \ The entry's request vector, held before its room is reserved, so RELEASE
 \ deletes it whatever the reserve does.
-: MAKE-REQUEST ( n -- )
-   {: idx:n :}
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   v idx PEER-OF PEER-REQUEST !
-   v FIRST-CAP VEC:RESERVE ;
+: MAKE-REQUEST ( n -- ) REQUEST-VEC FIRST-CAP VEC:RESERVE ;
 
 \ Readies a claimed entry's buffers and copies the URL; answers its operands.
 : FILL-ENTRY ( n str -- n str )

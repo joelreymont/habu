@@ -164,7 +164,7 @@ create OLLAMA-URL 64 allot
 variable BASE-URL-U
 variable OLLAMA-URL-U
 variable CALLS
-PTR-VARIABLE BIG
+TYPED-VARIABLE BIG str
 \ The last chat, count, compaction or embedding request body, or -1 after one
 \ past SENT-CAP.
 65536 constant SENT-CAP
@@ -188,7 +188,7 @@ TASK:SEMAPHORE GO
 \ Each task's event stream and its writer, the stream made on the task's first
 \ reply and deleted as it ends: a reply's bytes stay unchanged until its task
 \ has sent them, after the turn is given up.
-TASK:+USER STREAM-OUT ^VEC:vector<u8>
+TASK:+USER STREAM-OUT nullable<VEC:vector<u8>>
 TASK:+USER STREAM-W JSON:writer
 create ECHO 256 allot
 variable ECHO-U
@@ -204,7 +204,7 @@ variable RAW-SENT
 variable RECEIVED-N
 \ Three mebibytes of content: a reply grows with its data, whatever its size.
 $300000 constant BIG-U
-: BIG$ ( -- str ) BIG @ BIG-U >str ;
+: BIG$ ( -- str ) BIG @ ;
 : ECHO$ ( -- str ) ECHO ECHO-U @ >str ;
 : RECEIVED$ ( -- str ) RECEIVED RECEIVED-U @ >str ;
 
@@ -376,13 +376,21 @@ $300000 constant BIG-U
    s" keepalive" 9 EVENT-OPEN EVENT-CLOSE ;
 
 
-: STREAM-GONE ( -- ) STREAM-OUT @ VEC:DELETE  NULL-PTR STREAM-OUT ! ;
+: STREAM-GONE ( -- )
+   STREAM-OUT @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE STREAM-OUT ! ;
 
 : STREAM ( -- ^VEC:vector<u8> )
-   STREAM-OUT @ NULL-PTR <> if STREAM-OUT @ exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW STREAM-OUT !
-   [: STREAM-GONE ;] TASK:SELF TASK:AT-EXIT
-   STREAM-OUT @ ;
+   STREAM-OUT @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME STREAM-OUT !
+         [: STREAM-GONE ;] TASK:SELF TASK:AT-EXIT
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : STREAM-OPEN ( -- ^JSON:writer ) STREAM-W STREAM JSON:OPEN ;
 : STREAM$ ( -- str ) STREAM VEC:BYTES ;
@@ -528,7 +536,7 @@ $300000 constant BIG-U
 
 \ The big content, a JSON object whose one string fills it.
 : BIG-FILL ( -- )
-   BIG @ {: a:^ :}
+   BIG @ STR:DATA {: a:^ :}
    BIG-U 0 ?do [char] x a i + c! loop
    S\" {\qpad\q:\q" a BIG-U SPAN:MAKE SPAN:COPY
    S\" \q}" a BIG-U + 2 - 2 SPAN:MAKE SPAN:COPY ;
@@ -1394,7 +1402,7 @@ EXPORT WIDE-DIMS
 
 
 : START ( -- )
-   BIG-U MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop BIG !
+   BIG-U MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop BIG-U >str BIG !
    BIG-FILL
    0 HELD TASK:SEMAPHORE-INIT
    1 TURN TASK:SEMAPHORE-INIT
@@ -1416,7 +1424,7 @@ EXPORT WIDE-DIMS
    HELD TASK:SEMAPHORE-DESTROY
    TURN TASK:SEMAPHORE-DESTROY
    GO TASK:SEMAPHORE-DESTROY
-   BIG @ BIG-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
+   BIG @ STR:DATA BIG-U MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES ;
 ;using
 ;package
 

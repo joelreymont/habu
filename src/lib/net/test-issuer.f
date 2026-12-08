@@ -192,31 +192,35 @@ DYNAMIC-BUFFER HELD-RES-LEN n
 15 constant LOGIN-HINT
 16 constant FIELDS
 
-VECS TASK:+USERS HEADS ^VEC:vector<u8>
+VECS TASK:+USERS HEADS nullable<VEC:vector<u8>>
 TASK:+USER WRITER JSON:writer
 TASK:+USER PRESENTED JSON:value   \ the assertion's or refresh token's claims, parsed, in SCRATCH
 FIELDS TASK:+USERS FIELD-AT n    \ a value's offset in FORM, -1 absent
 FIELDS TASK:+USERS FIELD-LEN n
 
-: VEC-OF ( n -- ^VEC:vector<u8> ) HEADS @ ;
-: CLAIMS ( -- ^VEC:vector<u8> ) CLAIMED VEC-OF ;
-: CLAIMS$ ( -- str ) CLAIMS VEC$ ;
-
-: GIVE-BACK ( ^^VEC:vector<u8> -- )
+: GIVE-BACK ( ^nullable<VEC:vector<u8>> -- )
    {: cell:^ :}
-   cell @ NULL-PTR = if exit then
-   cell @ VEC:DELETE  NULL-PTR cell ! ;
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE  NULLABLE:NONE cell ! ENDOF
+   ;MATCH ;
 
 : TASK-END ( -- ) VECS 0 ?do i HEADS GIVE-BACK loop ;
 
-\ The main thread has no end to release at.
-: MINE ( ^^VEC:vector<u8> -- )
-   {: cell:^ :}
-   cell @ NULL-PTR <> if exit then
-   TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
-   NEW-VEC cell ! ;
+\ The task's vector n, made at its first use. The main thread has no end to
+\ release at.
+: VEC-OF ( n -- ^VEC:vector<u8> )
+   HEADS {: cell:^ :}
+   cell @ MATCH nullable
+      none OF
+         TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
+         NEW-VEC dup NULLABLE:SOME cell !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-: READY ( -- ) VECS 0 ?do i HEADS MINE loop ;
+: CLAIMS ( -- ^VEC:vector<u8> ) CLAIMED VEC-OF ;
+: CLAIMS$ ( -- str ) CLAIMS VEC$ ;
 
 
 \ The first index of the byte at or after from, else the text's length.
@@ -809,7 +813,6 @@ STAMP-BYTES TASK:+USERS STAMPS u8
 
 : TOKEN-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   READY
    asked FORM-TYPE? 0= if answer 400 s" invalid_request" UNFORMATTED REJECT exit then
    asked HTTP:BODY$ FORM! 0= if answer 400 s" invalid_request" REPEATED REJECT exit then
    answer CLIENT? 0= if exit then
@@ -817,7 +820,6 @@ STAMP-BYTES TASK:+USERS STAMPS u8
 
 : MINT-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   READY
    asked HTTP:BODY$ TOKEN VEC-OF MINT {: t:str :}
    answer s" Content-Type" s" text/plain" HTTP:HEADER!
    answer t HTTP:BODY! ;
@@ -934,7 +936,6 @@ STAMP-BYTES TASK:+USERS STAMPS u8
 \ twice is answered here; any other fault is sent back to the redirect URI.
 : AUTHORIZE-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   READY
    asked HTTP:QUERY$ FORM! 0= if answer 400 s" invalid_request" REPEATED REJECT exit then
    CLIENT-ID FIELD$ 0= if drop answer 400 s" invalid_request" NO-CLIENT REJECT exit then
    CONFIDENTIAL? 0= if answer 400 s" unauthorized_client" UNKNOWN-APP REJECT exit then

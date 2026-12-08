@@ -134,7 +134,7 @@ TYPED-VARIABLE SETTINGS config SCRATCH-ONLY
 : BACK$ ( -- str ) SETTINGS WEB--SESSION-CONFIG:REDIRECT @ ;
 
 \ The scope a sign-in and a refresh ask for.
-TYPED-VARIABLE SCOPE-ASKED ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE SCOPE-ASKED nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 : SIGNIN-PREFIX ( -- str ) s" __Host-signin-" ;
 : SESSION-NAME ( -- str ) s" __Host-session" ;
@@ -146,17 +146,17 @@ $380 constant STATE-MOST
 ENUM renewal settled asking ;ENUM
 
 STRUCTURE session DERIVE addr
-   FIELD next ^session
+   FIELD next nullable<session>
    BUFFER digest RAW-BYTES
-   FIELD access ^VEC:vector<u8>
-   FIELD refresh ^VEC:vector<u8>
+   FIELD access nullable<VEC:vector<u8>>
+   FIELD refresh nullable<VEC:vector<u8>>
    FIELD since n
    FIELD life n
    FIELD used n                     \ a mono-ns
    FIELD renewal renewal
 ;STRUCTURE
 
-TYPED-VARIABLE NEWEST ^session SCRATCH-ONLY
+TYPED-VARIABLE NEWEST nullable<session> SCRATCH-ONLY
 
 \ A look at the table for a session: its token given, none, held stale and now
 \ this guard's to renew, or held stale, another guard's to renew, expired.
@@ -196,33 +196,40 @@ SCRATCH-BYTES TASK:+USERS SCRATCH u8
 
 : EMPTY ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 
-: MINE ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+: MINE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
    {: cell:^ :}
-   cell @ NULL-PTR = if EMPTY cell ! then
-   cell @ ;
+   cell @ MATCH nullable
+      none OF EMPTY dup NULLABLE:SOME cell ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The task's vector for a text it composes or reads from the request.
-TASK:+USER NOTE-CELL ^VEC:vector<u8>
+TASK:+USER NOTE-CELL nullable<VEC:vector<u8>>
 
 \ The task's vectors for an ask: the issuer's answer, and the copy of the
 \ refresh token presented.
-TASK:+USER ANSWER-CELL ^VEC:vector<u8>
-TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
+TASK:+USER ANSWER-CELL nullable<VEC:vector<u8>>
+TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
 
-: GIVE-BACK ( ^^VEC:vector<u8> -- )
+: GIVE-BACK ( ^nullable<VEC:vector<u8>> -- )
    {: cell:^ :}
-   cell @ NULL-PTR = if exit then
-   cell @ VEC:DELETE  NULL-PTR cell ! ;
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE  NULLABLE:NONE cell ! ENDOF
+   ;MATCH ;
 
 : TASK-END ( -- )
    NOTE-CELL GIVE-BACK  ANSWER-CELL GIVE-BACK  RENEWAL-CELL GIVE-BACK ;
 
 \ The main thread has no end to release at.
-: TASK-MINE ( ^^VEC:vector<u8> -- ^VEC:vector<u8> )
+: TASK-MINE ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
    {: cell:^ :}
-   cell @ NULL-PTR = TASK:SELF-N 0<> and if
-      ['] TASK-END TASK:SELF TASK:AT-EXIT
-   then
+   cell @ MATCH nullable
+      none OF
+         TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
+      ENDOF
+      some OF drop ENDOF
+   ;MATCH
    cell MINE ;
 
 : NOTE ( -- ^VEC:vector<u8> ) NOTE-CELL TASK-MINE dup 0 VEC:RESIZE ;
@@ -308,36 +315,55 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 : LINKED ( ^session -- )
    {: session:^ :}
    NEWEST @ session SESSION-NEXT !
-   session NEWEST ! ;
+   session NULLABLE:SOME NEWEST ! ;
 
-\ Frees a session whose vectors are made or null, wiping its tokens.
+\ The token in the cell wiped and its vector deleted, if made.
+: WIPED ( ^nullable<VEC:vector<u8>> -- )
+   @ MATCH nullable
+      none OF ENDOF
+      some OF dup 0 VEC:RESIZE VEC:DELETE ENDOF
+   ;MATCH ;
+
+\ Frees a session, wiping its tokens.
 : FREED ( ^session -- )
    {: session:^ :}
-   session SESSION-ACCESS @ dup NULL-PTR <> if dup 0 VEC:RESIZE VEC:DELETE
-   else drop then
-   session SESSION-REFRESH @ dup NULL-PTR <> if dup 0 VEC:RESIZE VEC:DELETE
-   else drop then
+   session SESSION-ACCESS WIPED
+   session SESSION-REFRESH WIPED
    HEAP:ALLOCATOR session ALLOC:DELETE ;
 
 \ Under TABLE-LOCK: the session the cell links taken out and freed.
-: UNLINKED ( ^^session -- )
-   {: link:^ :}
-   link @ {: session:^ :}
+: UNLINKED ( ^nullable<session> ^session -- )
+   {: link:^ session:^ :}
    session SESSION-NEXT @ link !
    session FREED ;
 
-\ Under TABLE-LOCK: the cell linking the session of the digest, holding null
+\ Under TABLE-LOCK: the cell after the link's session when that session is
+\ not the digest's and true, else the link and false.
+: LINK-STEP ( ^nullable<session> SPAN:span<u8> -- ^nullable<session> bool )
+   {: link:^ d :}
+   link @ MATCH nullable
+      none OF link false ENDOF
+      some OF
+         dup SESSION-DIGEST SPAN:$ d SPAN:$ STR:=
+         if drop link false else SESSION-NEXT true then
+      ENDOF
+   ;MATCH ;
+
+\ Under TABLE-LOCK: the cell linking the session of the digest, holding none
 \ when none has it.
-: LINK-OF ( SPAN:span<u8> -- ^^session )
+: LINK-OF ( SPAN:span<u8> -- ^nullable<session> )
    {: d :}
-   NEWEST
-   begin dup @ NULL-PTR <> while
-      dup @ SESSION-DIGEST SPAN:$ d SPAN:$ STR:= if exit then
-      @ SESSION-NEXT
-   repeat ;
+   NEWEST begin d LINK-STEP 0= until ;
+
+\ Under TABLE-LOCK: the newest session dropped; false when none is held.
+: DROP-NEWEST ( -- bool )
+   NEWEST @ MATCH nullable
+      none OF false ENDOF
+      some OF NEWEST swap UNLINKED true ENDOF
+   ;MATCH ;
 
 : DROP-ALL ( -- )
-   [: begin NEWEST @ NULL-PTR <> while NEWEST UNLINKED repeat ;] TABLED ;
+   [: begin DROP-NEWEST 0= until ;] TABLED ;
 
 : STALE? ( ^session -- bool )
    {: session:^ :}
@@ -355,7 +381,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 : USED ( ^session ^VEC:vector<u8> -- )
    {: session:^ dest:^ :}
    mono-ns session SESSION-USED !
-   session SESSION-ACCESS @ VEC:BYTES dest VEC:APPEND ;
+   session SESSION-ACCESS MINE VEC:BYTES dest VEC:APPEND ;
 
 \ Whether the access token is inside the expires_in it was answered with.
 : UNEXPIRED? ( ^session -- bool )
@@ -364,13 +390,12 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 
 \ Under TABLE-LOCK, a stale settled session the cell links: stale, its refresh
 \ token copied into RENEWAL, then asking; absent, dropped, with none.
-: CLAIMED ( ^^session -- found )
-   {: link:^ :}
-   link @ {: session:^ :}
-   session SESSION-REFRESH @ VEC:COUNT 0= if
-      link UNLINKED construct found absent exit
+: CLAIMED ( ^nullable<session> ^session -- found )
+   {: link:^ session:^ :}
+   session SESSION-REFRESH MINE VEC:COUNT 0= if
+      link session UNLINKED construct found absent exit
    then
-   session SESSION-REFRESH @ VEC:BYTES RENEWAL VEC:APPEND
+   session SESSION-REFRESH MINE VEC:BYTES RENEWAL VEC:APPEND
    construct renewal asking session SESSION-RENEWAL !
    construct found stale ;
 
@@ -387,12 +412,17 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 : HELD ( SPAN:span<u8> ^VEC:vector<u8> -- found )
    {: d dest:^ :}
    d LINK-OF {: link:^ :}
-   link @ NULL-PTR = if construct found absent exit then
-   link @ IDLE? if link UNLINKED construct found absent exit then
-   link @ STALE? 0= if link @ dest USED construct found fresh exit then
-   link @ SESSION-RENEWAL @ MATCH renewal
-      settled OF link CLAIMED ENDOF
-      asking OF link @ dest WAITED ENDOF
+   link @ MATCH nullable
+      none OF construct found absent exit ENDOF
+      some OF ENDOF
+   ;MATCH {: session:^ :}
+   session IDLE? if
+      link session UNLINKED construct found absent exit
+   then
+   session STALE? 0= if session dest USED construct found fresh exit then
+   session SESSION-RENEWAL @ MATCH renewal
+      settled OF link session CLAIMED ENDOF
+      asking OF session dest WAITED ENDOF
    ;MATCH ;
 
 \ The vector's content replaced by the text, the old bytes wiped.
@@ -405,10 +435,12 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 \ the session of the digest, used now: admitted; absent when it is gone.
 : RENEWED ( str str n n SPAN:span<u8> ^VEC:vector<u8> -- guard )
    {: a:str r:str secs:n since:n d dest:^ :}
-   d LINK-OF @ {: session:^ :}
-   session NULL-PTR = if construct guard absent exit then
-   a session SESSION-ACCESS @ REPLACED
-   r STR:LEN 0 > if r session SESSION-REFRESH @ REPLACED then
+   d LINK-OF @ MATCH nullable
+      none OF construct guard absent exit ENDOF
+      some OF ENDOF
+   ;MATCH {: session:^ :}
+   a session SESSION-ACCESS MINE REPLACED
+   r STR:LEN 0 > if r session SESSION-REFRESH MINE REPLACED then
    since session SESSION-SINCE !
    secs LEEWAY-S - session SESSION-LIFE !
    session dest USED
@@ -417,10 +449,13 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 \ Under TABLE-LOCK: the session of the digest dropped when it is held.
 : DROPPED ( SPAN:span<u8> -- )
    LINK-OF {: link:^ :}
-   link @ NULL-PTR <> if link UNLINKED then ;
+   link @ MATCH nullable
+      none OF ENDOF
+      some OF link swap UNLINKED ENDOF
+   ;MATCH ;
 
 \ The scope asked for, raw.
-: SCOPE$ ( -- str ) SCOPE-ASKED @ VEC:BYTES ;
+: SCOPE$ ( -- str ) SCOPE-ASKED MINE VEC:BYTES ;
 
 \ RENEWAL presented for the digest's session: RENEWED's answer; absent,
 \ the session dropped, or unavailable, the session kept, by REFRESH's code.
@@ -440,10 +475,10 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 
 \ Under TABLE-LOCK.
 : SETTLED ( SPAN:span<u8> -- )
-   LINK-OF @ {: session:^ :}
-   session NULL-PTR <> if
-      construct renewal settled session SESSION-RENEWAL !
-   then ;
+   LINK-OF @ MATCH nullable
+      none OF ENDOF
+      some OF construct renewal settled swap SESSION-RENEWAL ! ENDOF
+   ;MATCH ;
 
 \ REFRESHED's answer, holding no lock; however it ends, ANSWER and RENEWAL cut
 \ to 0, then the session, when still held, settled.
@@ -471,12 +506,20 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
       renewing OF construct guard unavailable ENDOF
    ;MATCH ;
 
+\ Under TABLE-LOCK: the link's session dropped when idle, the link kept,
+\ else the cell after it; false at the list's end.
+: SWEEP-STEP ( ^nullable<session> -- ^nullable<session> bool )
+   {: link:^ :}
+   link @ MATCH nullable
+      none OF link false ENDOF
+      some OF {: session:^ :}
+         session IDLE? if link session UNLINKED link
+         else session SESSION-NEXT then true
+      ENDOF
+   ;MATCH ;
+
 \ Under TABLE-LOCK: every idle session dropped.
-: SWEPT ( -- )
-   NEWEST
-   begin dup @ NULL-PTR <> while
-      dup @ IDLE? if dup UNLINKED else @ SESSION-NEXT then
-   repeat drop ;
+: SWEPT ( -- ) NEWEST begin SWEEP-STEP 0= until drop ;
 
 \ The session the request's cookie names dropped, if one is held.
 : ENDED ( HTTP:request -- )
@@ -697,7 +740,7 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 : REJECTED-LINE ( -- )
    LOG:ERROR s" web-session" LOG:LINE
    s" the issuer answered a sign-in with error " LOG:TEXT+
-   NOTE-CELL @ VEC:BYTES LOG:TEXT+ LOG:;LINE ;
+   NOTE-CELL TASK-MINE VEC:BYTES LOG:TEXT+ LOG:;LINE ;
 
 : STALE-LINE ( -- )
    LOG:ERROR s" web-session" LOG:LINE
@@ -712,13 +755,13 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
    asked s" code" buf HTTP:PARAM+ drop
    buf VEC:BYTES ;
 
-\ Fills a session whose vectors are null: the digest's room, the tokens and
+\ Fills a session whose vectors are none: the digest's room, the tokens and
 \ the times.
 : FILLED ( str str n n ^session -- )
    {: a:str r:str since:n life:n session:^ :}
    DIGEST SPAN:$ session SESSION-DIGEST SPAN:COPY
-   EMPTY session SESSION-ACCESS !  a session SESSION-ACCESS @ VEC:APPEND
-   EMPTY session SESSION-REFRESH !  r session SESSION-REFRESH @ VEC:APPEND
+   a session SESSION-ACCESS MINE VEC:APPEND
+   r session SESSION-REFRESH MINE VEC:APPEND
    since session SESSION-SINCE !  life session SESSION-LIFE !
    mono-ns session SESSION-USED ! ;
 
@@ -726,8 +769,9 @@ TASK:+USER RENEWAL-CELL ^VEC:vector<u8>
 : MADE ( str str n n -- ^session )
    {: a:str r:str since:n life:n :}
    HEAP:ALLOCATOR [type] session ALLOC:NEW {: session:^ :}
-   NULL-PTR session SESSION-NEXT !
-   NULL-PTR session SESSION-ACCESS !  NULL-PTR session SESSION-REFRESH !
+   NULLABLE:NONE session SESSION-NEXT !
+   NULLABLE:NONE session SESSION-ACCESS !
+   NULLABLE:NONE session SESSION-REFRESH !
    construct renewal settled session SESSION-RENEWAL !
    [: a r since life session FILLED ;] catch {: code:n :}
    code 0<> if session FREED code throw then

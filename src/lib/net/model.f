@@ -197,7 +197,7 @@ public
 8192 constant TOKENS-PER-INPUT-MAX
 
 STRUCTURE allocation DERIVE addr
-   FIELD base ^u8
+   FIELD base nullable<u8>
    FIELD size n
 ;STRUCTURE
 
@@ -394,7 +394,7 @@ STRUCTURE meter DERIVE addr
 \ A provider's window, made at its key's first report or throttle: until,
 \ the TIME:MONO-NS a throttled reply asked no send before.
 STRUCTURE window DERIVE addr
-   FIELD next ^window
+   FIELD next nullable<window>
    BUFFER key 32
    FIELD requests meter
    FIELD tokens meter
@@ -409,7 +409,7 @@ STRUCTURE window DERIVE addr
 \ the feeding send's ticket (the probe's number, 0 for any other send) and
 \ how a send begun goes.
 STRUCTURE flex DERIVE addr
-   FIELD next ^flex
+   FIELD next nullable<flex>
    BUFFER key 32
    FIELD step flex-step
    FIELD probe n
@@ -419,11 +419,11 @@ STRUCTURE flex DERIVE addr
    FIELD answer tier-route
 ;STRUCTURE
 
-\ A paced send's charge: the window it was added to, NULL-PTR while none is
+\ A paced send's charge: the window it was added to, none while none is
 \ out, the next on its task's CHARGES, and what its three meters took into out.
 STRUCTURE charge DERIVE addr
-   FIELD window ^window
-   FIELD next ^charge
+   FIELD window nullable<window>
+   FIELD next nullable<charge>
    FIELD requests n
    FIELD tokens n
    FIELD project n
@@ -447,8 +447,8 @@ STRUCTURE charge DERIVE addr
 \ received, first-byte and os-errno, CURL's CONNECTION-ID, CONNECTS, SENT,
 \ UPLOADED, RESPONSE-STATUS, HTTP-VERSION, RECEIVED, FIRST-BYTE-US and OS-ERRNO
 \ of the last transfer that ended, connection below 0 while none has; flex,
-\ the flex state the send that names its tier feeds as it ends, NULL-PTR when
-\ it feeds none or has fed it; ticket, the send's number as the probe, 0 when
+\ the flex state the send that names its tier feeds as it ends, none when it
+\ feeds none or has fed it; ticket, the send's number as the probe, 0 when
 \ it is not one.
 STRUCTURE receipt DERIVE addr
    FIELD status CURL:http-status
@@ -482,7 +482,7 @@ STRUCTURE receipt DERIVE addr
    FIELD received n
    FIELD first-byte n
    FIELD os-errno n
-   FIELD flex ^flex
+   FIELD flex nullable<flex>
    FIELD ticket n
 ;STRUCTURE
 
@@ -593,9 +593,16 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    s SERVED-BY-TIER @ VEC:DELETE
    s SERVED-BY-MODEL @ VEC:DELETE ;
 
+\ A call is open while its arena has a base.
+: OPEN-BASE ( ^call -- ^u8 )
+   MODEL-CALL:ARENA MODEL-ALLOCATION:BASE @ MATCH nullable
+      none OF E-STATE throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 : INIT-BUFFERS ( ^call -- )
    {: c :}
-   c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE @ {: base:^ :}
+   c OPEN-BASE {: base:^ :}
    base GEN-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base EMBED-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
    base KEY-SPEC-HDR-AT + CELL-VIEW 64 BUF:N>BLEN BUF:INIT
@@ -688,8 +695,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 
 : STORAGE ( ^call -- SPAN:span<u8> )
    {: c :}
-   c MODEL-CALL:ARENA {: at :}
-   at MODEL-ALLOCATION:BASE @ at MODEL-ALLOCATION:SIZE @
+   c OPEN-BASE c MODEL-CALL:ARENA MODEL-ALLOCATION:SIZE @
    MEM:BYTES-ALLOC-LEN MEM:ALLOCATION>SPAN ;
 
 : REGION ( ^call n n -- SPAN:span<u8> )
@@ -748,7 +754,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 \ The last failed reply's error code, empty when the reply named none.
 : ERROR-CODE-BYTES ( ^call -- ^VEC:vector<u8> )
    ERROR-CODE-AT BYTES-AT ;
-\ The KEY-LINE-AT cell holds the key line's vector, NULL-PTR until it is made.
+\ The KEY-LINE-AT cell holds the key line's vector.
 : KEY-LINE-BUF ( ^call -- ^VEC:vector<u8> )
    KEY-LINE-AT 1 cells REGION SPAN:$ STR:DATA >VEC-CELL @ ;
 : VECTORS-BUF ( ^call -- ^n ) VECTORS-HDR-AT HEADER ;
@@ -960,8 +966,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    {: c :}
    c RESPONSE-BUF HELD c MODEL-CALL:RESPONSE-U @ SPAN:TAKE SPAN:$ ;
 
-: REQUIRE-OPEN ( ^call -- )
-   MODEL-CALL:ARENA MODEL-ALLOCATION:BASE @ 0= if E-STATE throw then ;
+: REQUIRE-OPEN ( ^call -- ) OPEN-BASE drop ;
 
 : IDLE! ( ^call -- ) construct call-state idle swap MODEL-CALL:STATE ! ;
 
@@ -1258,8 +1263,8 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    false c MODEL-CALL:SYSTEM-CACHED !
    0 c MODEL-CALL:RESEND-WAIT !
    construct tier-step preferred c RECEIPT RECEIPT-TIER !
-   NULL-PTR c RECEIPT RECEIPT-CHARGE CHARGE-WINDOW !
-   NULL-PTR c RECEIPT RECEIPT-FLEX !
+   NULLABLE:NONE c RECEIPT RECEIPT-CHARGE CHARGE-WINDOW !
+   NULLABLE:NONE c RECEIPT RECEIPT-FLEX !
    0 c RECEIPT RECEIPT-TICKET !
    OPTION:NONE c MODEL-CALL:REPLAY-KIND !
    0 c PICK-CELL !
@@ -1274,10 +1279,10 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
       c MODEL-CALL:GATE @ TASK:FREE-SEMAPHORE
       false c MODEL-CALL:GATE-READY !
    then
-   c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE @ {: base:^ :}
+   c OPEN-BASE {: base:^ :}
    base DISPOSE-BUFFERS
    base ARENA-BYTES MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
-   NULL-PTR c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE !
+   NULLABLE:NONE c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE !
    0 c MODEL-CALL:ARENA MODEL-ALLOCATION:SIZE ! ;
 
 : SCHEME-LEN ( str -- n )
@@ -1355,10 +1360,13 @@ public
 
 : OPEN ( ^call -- )
    {: c :}
-   c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE @ 0= 0= if E-STATE throw then
+   c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE @ MATCH nullable
+      none OF ENDOF
+      some OF drop E-STATE throw ENDOF
+   ;MATCH
    ARENA-BYTES MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop {: base:^ :}
    \ Fresh anonymous pages are zero; leave unused arena regions untouched.
-   base c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE !
+   base NULLABLE:SOME c MODEL-CALL:ARENA MODEL-ALLOCATION:BASE !
    ARENA-BYTES c MODEL-CALL:ARENA MODEL-ALLOCATION:SIZE !
    false c MODEL-CALL:GATE-READY !
    c [: OPEN-PREP ;] catch {: code:n :} drop
@@ -1654,7 +1662,7 @@ public
 \ zeroed storage (1 TYPED-BUFFER S MODEL:settings); SETTINGS-OPEN reads the
 \ model and base once into bytes the settings own until SETTINGS-CLOSE.
 STRUCTURE settings DERIVE addr
-   FIELD bufs ^u8
+   FIELD bufs nullable<u8>
    FIELD ready n
 ;STRUCTURE
 
@@ -1666,11 +1674,9 @@ private
 3 constant SETTING-BUFFERS
 
 \ BUFS holds SETTING-BUFFERS cells, each a setting's vector once READY counts it.
-: SETTING-CELL ( ^settings n -- ^^VEC:vector<u8> )
-   {: s idx:n :}
-   s MODEL-SETTINGS:BUFS @ idx cells + >VEC-CELL ;
+: SETTING-CELL ( ^u8 n -- ^^VEC:vector<u8> ) cells + >VEC-CELL ;
 
-: SETTING-BUF ( ^settings n -- ^VEC:vector<u8> ) SETTING-CELL @ ;
+: SETTING-BUF ( ^u8 n -- ^VEC:vector<u8> ) SETTING-CELL @ ;
 
 : SETTING-ACCOUNT$ ( n -- str )
    case
@@ -1679,32 +1685,32 @@ private
       E-STATE throw
    endcase ;
 
-: SETTING$ ( ^settings n -- str ) SETTING-BUF VEC:BYTES ;
+: SETTING$ ( ^u8 n -- str ) SETTING-BUF VEC:BYTES ;
 
 
 \ Reads the item of setting idx into its vector and returns its length; a
 \ missing item reads as empty.
-: SETTING-READ ( ^settings n -- n )
-   {: s idx:n :}
-   s idx SETTING-BUF {: v:^ :}
-   s SETTING-SERVICE SETTING$ idx SETTING-ACCOUNT$
+: SETTING-READ ( ^u8 n -- n )
+   {: bufs:^ idx:n :}
+   bufs idx SETTING-BUF {: v:^ :}
+   bufs SETTING-SERVICE SETTING$ idx SETTING-ACCOUNT$
    v SECRET:READ if v VEC:COUNT else 0 then ;
 
 
-: SETTINGS-FILL ( str ^settings -- str ^settings )
-   {: svc:str s :}
+: SETTINGS-FILL ( str ^settings ^u8 -- str ^settings )
+   {: svc:str s bufs:^ :}
    SETTING-BUFFERS 0 ?do
-      HEAP:WIPING 0 [type] u8 VEC:NEW s i SETTING-CELL !
+      HEAP:WIPING 0 [type] u8 VEC:NEW bufs i SETTING-CELL !
       i 1+ s MODEL-SETTINGS:READY !
    loop
-   s SETTING-SERVICE SETTING-BUF {: sv:^ :}
+   bufs SETTING-SERVICE SETTING-BUF {: sv:^ :}
    svc sv VEC:APPEND
-   s SETTING-MODEL SETTING-READ 0= if
+   bufs SETTING-MODEL SETTING-READ 0= if
       s" a service whose model item names the generation model" svc
       s" file the model's name in the service's model item" CONFIG-REJECT
    then
-   s SETTING-BASE SETTING-READ {: bu:n :}
-   bu 0<> if s SETTING-BASE SETTING$ BASE-URL? 0= if
+   bufs SETTING-BASE SETTING-READ {: bu:n :}
+   bu 0<> if bufs SETTING-BASE SETTING$ BASE-URL? 0= if
       s" a service whose base-url item holds a base BASE-URL! takes" svc
       s" file an http or https base with no trailing slash, userinfo, query or fragment in the service's base-url item, or erase the item"
       CONFIG-REJECT
@@ -1712,16 +1718,25 @@ private
    svc s ;
 
 
-: SETTINGS-RELEASE ( ^settings -- )
-   {: s :}
-   s MODEL-SETTINGS:READY @ 0 ?do s i SETTING-BUF VEC:DELETE loop
-   s MODEL-SETTINGS:BUFS @ SETTING-BUFFERS cells
-      MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
-   NULL-PTR s MODEL-SETTINGS:BUFS !
+: SETTINGS-RELEASE ( ^settings ^u8 -- )
+   {: s bufs:^ :}
+   s MODEL-SETTINGS:READY @ 0 ?do bufs i SETTING-BUF VEC:DELETE loop
+   bufs SETTING-BUFFERS cells MEM:BYTES-ALLOC-LEN MEM:RELEASE-BYTES
+   NULLABLE:NONE s MODEL-SETTINGS:BUFS !
    0 s MODEL-SETTINGS:READY ! ;
 
 : SETTINGS-OPEN? ( ^settings -- bool )
-   MODEL-SETTINGS:BUFS @ NULL-PTR = 0= ;
+   MODEL-SETTINGS:BUFS @ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
+\ The open settings' bufs; closed settings are E-STATE.
+: OPEN-BUFS ( ^settings -- ^u8 )
+   MODEL-SETTINGS:BUFS @ MATCH nullable
+      none OF E-STATE throw ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 public
 
@@ -1735,13 +1750,14 @@ public
    s SETTINGS-OPEN? if E-STATE throw then
    svc s" SETTINGS-OPEN's service" REQUIRE-SOME
    SETTING-BUFFERS cells MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES drop
-      s MODEL-SETTINGS:BUFS !
+   {: bufs:^ :}
+   bufs NULLABLE:SOME s MODEL-SETTINGS:BUFS !
    0 s MODEL-SETTINGS:READY !
-   svc s [: SETTINGS-FILL ;] catch {: code:n :}
+   svc s [: bufs SETTINGS-FILL ;] catch {: code:n :}
    code REASON:TEXT$ {: t:str :}
    drop drop
    code 0<> if
-      s SETTINGS-RELEASE
+      s bufs SETTINGS-RELEASE
       t STR:LEN 0<> if t code REASON:THROW then
       code throw
    then ;
@@ -1749,26 +1765,16 @@ public
 \ Releases the settings' bytes; closed settings are E-STATE.
 : SETTINGS-CLOSE ( ^settings -- )
    {: s :}
-   s SETTINGS-OPEN? 0= if E-STATE throw then
-   s SETTINGS-RELEASE ;
+   s s OPEN-BUFS SETTINGS-RELEASE ;
 
 \ The open settings' service, model and base URL (empty when its item is
 \ absent or empty). The bytes stay owned by the settings until SETTINGS-CLOSE.
 \ Closed settings are E-STATE.
-: SETTINGS-SERVICE$ ( ^settings -- str )
-   {: s :}
-   s SETTINGS-OPEN? 0= if E-STATE throw then
-   s SETTING-SERVICE SETTING$ ;
+: SETTINGS-SERVICE$ ( ^settings -- str ) OPEN-BUFS SETTING-SERVICE SETTING$ ;
 
-: SETTINGS-MODEL$ ( ^settings -- str )
-   {: s :}
-   s SETTINGS-OPEN? 0= if E-STATE throw then
-   s SETTING-MODEL SETTING$ ;
+: SETTINGS-MODEL$ ( ^settings -- str ) OPEN-BUFS SETTING-MODEL SETTING$ ;
 
-: SETTINGS-BASE$ ( ^settings -- str )
-   {: s :}
-   s SETTINGS-OPEN? 0= if E-STATE throw then
-   s SETTING-BASE SETTING$ ;
+: SETTINGS-BASE$ ( ^settings -- str ) OPEN-BUFS SETTING-BASE SETTING$ ;
 
 \ Sets the call's generation model, base URL and the service's "api-key" item
 \ as its key, copying each into the call: the settings may close after.
@@ -2719,8 +2725,8 @@ private
    m JSON:STRING? 0= if exit then
    m [: b VEC:APPEND ;] JSON:WITH-STRING ;
 
-TYPED-VARIABLE WINDOW-LIST ^window SCRATCH-ONLY
-TYPED-VARIABLE FLEX-LIST ^flex SCRATCH-ONLY
+TYPED-VARIABLE WINDOW-LIST nullable<window> SCRATCH-ONLY
+TYPED-VARIABLE FLEX-LIST nullable<flex> SCRATCH-ONLY
 \ Held for the two lists, a window's arithmetic and a flex state's step only.
 TASK:FACILITY WINDOW-LOCK
 WINDOW-LOCK TASK:FACILITY-INIT
@@ -2761,40 +2767,63 @@ WINDOW-LOCK TASK:FACILITY-INIT
    w w SHA256-CTX-BYTES + SHA256-END
    w SHA256-CTX-BYTES + 32 >str ;
 
-\ Under WINDOW-LOCK: the window keyed so, NULL-PTR for none.
-: KEYED-WINDOW ( str -- ^window )
+\ The window after w and true when w is a window not keyed so, else w and
+\ false.
+: WINDOW-SEEK ( nullable<window> str -- nullable<window> bool )
+   {: w key:str :}
+   w MATCH nullable
+      none OF w false ENDOF
+      some OF
+         dup WINDOW-KEY SPAN:$ key STR:=
+         if drop w false else WINDOW-NEXT @ true then
+      ENDOF
+   ;MATCH ;
+
+\ Under WINDOW-LOCK: the window keyed so, none for none.
+: KEYED-WINDOW ( str -- nullable<window> )
    {: key:str :}
-   WINDOW-LIST @
-   begin dup NULL-PTR <> while
-      dup WINDOW-KEY SPAN:$ key STR:= if exit then
-      WINDOW-NEXT @
-   repeat ;
+   WINDOW-LIST @ begin key WINDOW-SEEK 0= until ;
 
 \ Under WINDOW-LOCK: the window keyed so, a new one with zero meters when none
 \ is.
 : WINDOW-FOR ( str -- ^window )
    {: key:str :}
-   key KEYED-WINDOW dup NULL-PTR <> if exit then
-   drop HEAP:ALLOCATOR [type] window ALLOC:NEW {: r:^ :}
+   key KEYED-WINDOW MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR [type] window ALLOC:NEW {: r:^ :}
    key r WINDOW-KEY SPAN:COPY
    WINDOW-LIST @ r WINDOW-NEXT !
-   r WINDOW-LIST !  r ;
+   r NULLABLE:SOME WINDOW-LIST !  r ;
+
+\ The flex state after f and true when f is one not keyed so, else f and
+\ false.
+: FLEX-SEEK ( nullable<flex> str -- nullable<flex> bool )
+   {: f key:str :}
+   f MATCH nullable
+      none OF f false ENDOF
+      some OF
+         dup FLEX-KEY SPAN:$ key STR:=
+         if drop f false else FLEX-NEXT @ true then
+      ENDOF
+   ;MATCH ;
 
 \ Under WINDOW-LOCK: the flex state keyed so, a new open one when none is.
 : FLEX-FOR ( str -- ^flex )
    {: key:str :}
-   FLEX-LIST @
-   begin dup NULL-PTR <> while
-      dup FLEX-KEY SPAN:$ key STR:= if exit then
-      FLEX-NEXT @
-   repeat
-   drop HEAP:ALLOCATOR [type] flex ALLOC:NEW {: f:^ :}
+   FLEX-LIST @ begin key FLEX-SEEK 0= until
+   MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR [type] flex ALLOC:NEW {: f:^ :}
    key f FLEX-KEY SPAN:COPY
    construct flex-step open f FLEX-STEP !
    0 f FLEX-PROBE !
    0 f FLEX-OWNER !
    FLEX-LIST @ f FLEX-NEXT !
-   f FLEX-LIST !  f ;
+   f NULLABLE:SOME FLEX-LIST !  f ;
 
 : FEED-SENSE ( ^flex -- flex-event ) FLEX-INPUT @ ;
 
@@ -2866,22 +2895,29 @@ FSM:DEFINE FLEX-MACHINE ( ^flex ) flex-step flex-event
       probing OF construct flex-event ended f FLEX-PROBE @ f FLEX-FEED ENDOF
    ;MATCH ;
 
+\ The probe self has out on f ended; the flex state after f and true, or f
+\ and false at the list's end.
+: PROBE-STEP ( nullable<flex> n -- nullable<flex> bool )
+   {: self:n :}
+   dup MATCH nullable
+      none OF false ENDOF
+      some OF nip dup self swap OWNED-PROBE-END FLEX-NEXT @ true ENDOF
+   ;MATCH ;
+
 \ Ends each probe the calling task has out.
 : PROBES-END ( -- )
    TASK:SELF-N {: self:n :}
-   [: FLEX-LIST @
-      begin dup NULL-PTR <> while
-         dup self swap OWNED-PROBE-END
-         FLEX-NEXT @
-      repeat drop ;] WITH-WINDOW-LOCK ;
+   [: FLEX-LIST @ begin self PROBE-STEP 0= until drop ;] WITH-WINDOW-LOCK ;
 
 \ Feeds the flex state the call's send fed as it began, once, how it ended.
 : FLEX-LANDED ( flex-event ^call -- )
    {: e c :}
    c RECEIPT {: r :}
-   r RECEIPT-FLEX @ {: f:^ :}
-   f NULL-PTR = if exit then
-   NULL-PTR r RECEIPT-FLEX !
+   r RECEIPT-FLEX @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: f:^ :}
+   NULLABLE:NONE r RECEIPT-FLEX !
    r RECEIPT-TICKET @ {: t:n :}
    [: e t f FLEX-FEED ;] WITH-WINDOW-LOCK ;
 
@@ -3130,31 +3166,47 @@ STRUCTURE gauge
 
 \ The calling task's charges out, linked by their next. The main thread has no
 \ OWNER-END: it ends only with the process.
-TASK:+USER CHARGES ^charge
+TASK:+USER CHARGES nullable<charge>
 
 \ Unlinks the charge from the calling task's charges out, where it must be.
 : UNLINK ( ^charge -- )
    {: g :}
+   g NULLABLE:SOME {: it :}
    CHARGES
-   begin dup @ g <> while @ CHARGE-NEXT repeat
+   begin dup @ it <> while
+      @ MATCH nullable
+         none OF exit ENDOF
+         some OF CHARGE-NEXT ENDOF
+      ;MATCH
+   repeat
    g CHARGE-NEXT @ swap ! ;
 
 \ Gives the charge back to its window's meters, once.
 : GIVE-BACK ( ^charge -- )
    {: g :}
-   g CHARGE-WINDOW @ {: r:^ :}
-   r NULL-PTR = if exit then
-   NULL-PTR g CHARGE-WINDOW !
+   g CHARGE-WINDOW @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: r:^ :}
+   NULLABLE:NONE g CHARGE-WINDOW !
    g UNLINK
    [: g CHARGE-REQUESTS @ negate r WINDOW-REQUESTS METER-OUT +!
       g CHARGE-TOKENS @ negate r WINDOW-TOKENS METER-OUT +!
       g CHARGE-PROJECT @ negate r WINDOW-PROJECT METER-OUT +! ;]
    WITH-WINDOW-LOCK ;
 
+\ The first charge the calling task has out given back; false when it has
+\ none.
+: GIVE-FIRST ( -- bool )
+   CHARGES @ MATCH nullable
+      none OF false ENDOF
+      some OF GIVE-BACK true ENDOF
+   ;MATCH ;
+
 \ An ending task's cleanup: gives back every charge it has out and ends
 \ every probe it has out.
 : OWNER-END ( -- )
-   begin CHARGES @ dup NULL-PTR <> while GIVE-BACK repeat drop
+   begin GIVE-FIRST 0= until
    PROBES-END ;
 
 \ Adds the amounts to the window's meters' out and keeps them, with the window, as
@@ -3165,10 +3217,10 @@ TASK:+USER CHARGES ^charge
    tk r WINDOW-TOKENS METER-OUT +!
    pj r WINDOW-PROJECT METER-OUT +!
    c RECEIPT RECEIPT-CHARGE {: g :}
-   r g CHARGE-WINDOW !
+   r NULLABLE:SOME g CHARGE-WINDOW !
    rq g CHARGE-REQUESTS !
    tk g CHARGE-TOKENS !  pj g CHARGE-PROJECT !
-   CHARGES @ g CHARGE-NEXT !  g CHARGES ! ;
+   CHARGES @ g CHARGE-NEXT !  g NULLABLE:SOME CHARGES ! ;
 
 \ The tokens a send charges its window: a token per 4 bytes of its request
 \ body, and for a chat at least its output limit.
@@ -3195,10 +3247,12 @@ TASK:+USER CHARGES ^charge
 \ 0 when the call's window has room for its send and took its charge, else
 \ the TIME:MONO-NS it has room at; a key with no window holds nothing.
 \ Under WINDOW-LOCK: WINDOW-DUE's part, on the window keyed so.
-: DUE-AT ( ^window ^call -- n )
-   {: r:^ c :}
-   r NULL-PTR = if 0 exit then
-   r TIME:MONO-NS c TRY-CHARGE ;
+: DUE-AT ( nullable<window> ^call -- n )
+   {: w c :}
+   w MATCH nullable
+      none OF 0 ENDOF
+      some OF TIME:MONO-NS c TRY-CHARGE ENDOF
+   ;MATCH ;
 
 : WINDOW-DUE ( ^call -- n )
    {: c :}
@@ -3217,9 +3271,11 @@ TASK:+USER CHARGES ^charge
 \ The call's window as lines show it: tokens left and limit, requests left
 \ and limit, and tokens out; -1 each and 0 out for a key with no window.
 \ Under WINDOW-LOCK: WINDOW-SHOWN's part, on the window keyed so.
-: METERS-SHOWN ( ^window -- n n n n n )
-   {: r:^ :}
-   r NULL-PTR = if -1 -1 -1 -1 0 exit then
+: METERS-SHOWN ( nullable<window> -- n n n n n )
+   MATCH nullable
+      none OF -1 -1 -1 -1 0 exit ENDOF
+      some OF ENDOF
+   ;MATCH {: r:^ :}
    r WINDOW-TOKENS SHOWN r WINDOW-REQUESTS SHOWN
    r WINDOW-TOKENS METER-OUT @ ;
 
@@ -5780,7 +5836,7 @@ ENUM dispatch-event armed faulted ;ENUM
 : ROUTE ( ^call -- ^call )
    {: c :}
    c RECEIPT {: r :}
-   NULL-PTR r RECEIPT-FLEX !
+   NULLABLE:NONE r RECEIPT-FLEX !
    0 r RECEIPT-TICKET !
    c MODEL-CALL:TIER-RESEND @ 0= if c exit then
    c BODY-TIER? 0= if c exit then
@@ -5789,8 +5845,10 @@ ENUM dispatch-event armed faulted ;ENUM
    c WINDOW-KEY$ {: key:str :}
    [: key FLEX-BEGUN ;] WITH-WINDOW-LOCK {: f:^ answer n:n :}
    answer MATCH tier-route
-      named OF f r RECEIPT-FLEX ! ENDOF
-      probe OF f r RECEIPT-FLEX !  n r RECEIPT-TICKET ! ENDOF
+      named OF f NULLABLE:SOME r RECEIPT-FLEX ! ENDOF
+      probe OF
+         f NULLABLE:SOME r RECEIPT-FLEX !  n r RECEIPT-TICKET !
+      ENDOF
       unnamed OF
          construct tier-step standard r RECEIPT-TIER !
          construct tier-step standard r RECEIPT-SENT !

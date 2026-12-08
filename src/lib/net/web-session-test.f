@@ -325,24 +325,36 @@ variable PORT-KEPT                  \ the server's port, across its restart
 
 \ The token each route answers stays in its task's vector until that
 \ task's next request, which the response is sent before.
-TASK:+USER GIVEN ^VEC:vector<u8>
+TASK:+USER GIVEN nullable<VEC:vector<u8>>
 
 \ Each task's BEARER:CALLER-KEY, composed while it answers.
-TASK:+USER CALLER ^VEC:vector<u8>
+TASK:+USER CALLER nullable<VEC:vector<u8>>
 
-: GIVE-BACK ( -- )
-   GIVEN @ VEC:DELETE  NULL-PTR GIVEN !
-   CALLER @ VEC:DELETE  NULL-PTR CALLER ! ;
+: DROPPED ( ^nullable<VEC:vector<u8>> -- )
+   {: cell:^ :}
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE cell ! ;
 
-\ Both vectors, made on the task's first request and given back as it ends.
-: OWN-VECS ( -- )
-   GIVEN @ NULL-PTR <> if exit then
-   NEW-VEC GIVEN !  NEW-VEC CALLER !
-   [: GIVE-BACK ;] TASK:SELF TASK:AT-EXIT ;
+: GIVE-BACK ( -- ) GIVEN DROPPED  CALLER DROPPED ;
 
-: GIVEN-VEC ( -- ^VEC:vector<u8> ) OWN-VECS GIVEN @ ;
+\ The task's vector in the cell, made at its first use and given back as the
+\ task ends.
+: OWN-VEC ( ^nullable<VEC:vector<u8>> -- ^VEC:vector<u8> )
+   {: cell:^ :}
+   cell @ MATCH nullable
+      none OF
+         NEW-VEC dup NULLABLE:SOME cell !
+         [: GIVE-BACK ;] TASK:SELF TASK:AT-EXIT
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-: CALLER-VEC ( -- ^VEC:vector<u8> ) OWN-VECS CALLER @ ;
+: GIVEN-VEC ( -- ^VEC:vector<u8> ) GIVEN OWN-VEC ;
+
+: CALLER-VEC ( -- ^VEC:vector<u8> ) CALLER OWN-VEC ;
 
 : BEARER-ADMITTED ( -- )
    BEARER:TOKEN$ TTRUE GIVEN-VEC VEC:BYTES T$=

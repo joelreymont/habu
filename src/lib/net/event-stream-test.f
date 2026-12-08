@@ -32,8 +32,8 @@ variable CALLS
    [char] : out @ VEC:PUSH c!
    s out APPEND ;
 
-: RECORD ( ^a str str -- )
-   {: ctx:^ kind:str data:str :}
+: RECORD ( n str str -- )
+   {: ctx:n kind:str data:str :}
    ctx drop
    kind GOT PART+  data GOT PART+
    1 CALLS +! ;
@@ -53,7 +53,7 @@ variable CALLS
 : B-OPEN ( -- SSE:decoder ) DEC-B SSE:OPEN ;
 
 : SEND ( SSE:decoder str -- )
-   NULL-PTR [: RECORD ;] SSE:FEED ;
+   0 [: RECORD ;] SSE:FEED ;
 
 \ ---- FEED at drawn cuts against a line model ------------------------------
 \ A stream is an optional BOM, then lines: blank, a field (data, event, id,
@@ -257,13 +257,13 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
    ACTIVE @ SSE:CLOSE
    0 CHECK ;
 
-: BOOM ( ^a str str -- )
+: BOOM ( n str str -- )
    drop drop drop -12345 throw ;
 
 : CALLBACK-FAILURE ( -- )
    RESET
    A-OPEN ACTIVE !
-   [: ACTIVE @ s\" data: x\n\n" NULL-PTR [: BOOM ;] SSE:FEED ;]
+   [: ACTIVE @ s\" data: x\n\n" 0 [: BOOM ;] SSE:FEED ;]
       -12345 TTHROWSQ
    [: ACTIVE @ s\" data: x\n\n" SEND ;] SSE:E-STATE TTHROWSQ
    ACTIVE @ SSE:CLOSE
@@ -281,7 +281,7 @@ TYPED-VARIABLE CUTS ^VEC:vector<n>
 
 : BAD-SOURCE ( -- )
    A-OPEN ACTIVE !
-   [: ACTIVE @ NULL-PTR -1 >str SEND ;] SSE:E-SOURCE TTHROWSQ
+   [: ACTIVE @ s" x" STR:DATA -1 >str SEND ;] SSE:E-SOURCE TTHROWSQ
    [: ACTIVE @ NULL-PTR 1 >str SEND ;] SSE:E-SOURCE TTHROWSQ
    ACTIVE @ SSE:CLOSE ;
 

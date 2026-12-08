@@ -47,7 +47,7 @@ DIR-ROOM BUFFER: DIR                    \ the scratch directory's path
 variable DIR-U
 variable SERVER-PID                     \ 0 while no server runs
 variable SERVER-IN                      \ its stdin's write end; 0 while none
-TYPED-VARIABLE SERVER-LOG ^VEC:vector<u8>   \ its output as last read
+TYPED-VARIABLE SERVER-LOG nullable<VEC:vector<u8>>   \ its output as last read
 variable SERVER-PORT
 
 
@@ -101,13 +101,23 @@ private
 \ The file the server writes its stdout and stderr to, in SB's buffer.
 : LOG$ ( -- str ) s" server.log" IN-DIR ;
 
+\ SERVER-LOG's vector, made at its first use.
+: LOG-VEC ( -- ^VEC:vector<u8> )
+   SERVER-LOG @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR VEC:NEW-BYTES dup NULLABLE:SOME SERVER-LOG !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 \ The server's output so far, valid until the next READ-LOG. The server only
 \ appends to the file, so every byte of the size read first is there.
 : READ-LOG ( -- str )
    LOG$ FS:FILE-SIZE {: size:n :}
-   SERVER-LOG @ size VEC:RESIZE
-   LOG$ 0 SERVER-LOG @ VEC:BYTES STR:DATA size FS:READ-AT
-   SERVER-LOG @ VEC:BYTES ;
+   LOG-VEC {: v:^ :}
+   v size VEC:RESIZE
+   LOG$ 0 v VEC:BYTES STR:DATA size FS:READ-AT
+   v VEC:BYTES ;
 
 : ACCEPT$ ( -- str ) s" ACCEPT 127.0.0.1:" ;
 
@@ -165,7 +175,6 @@ private
    1 >FD log >FD PROCESS:FD 2 >FD log >FD PROCESS:FD
    PROCESS:SPAWN PID>N SERVER-PID !
    log close
-   HEAP:ALLOCATOR VEC:NEW-BYTES SERVER-LOG !
    AWAIT-PORT
    PORT$ STR:PARSE-POS MATCH option
       none OF s" no port" T-FAIL-AS ENDOF
@@ -205,7 +214,11 @@ public
       SERVER-PID @ >PID PROCESS:WAIT PROCESS:STATUS>RC drop
       0 SERVER-PID !
    then
-   SERVER-LOG @ VEC:DELETE  NULL-PTR SERVER-LOG !
+   SERVER-LOG @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE SERVER-LOG !
    SERVER-IN @ 0<> if SERVER-IN @ close  0 SERVER-IN ! then ;
 
 \ The server stopped and the scratch directory removed.

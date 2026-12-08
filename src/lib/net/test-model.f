@@ -39,21 +39,28 @@ require src/lib/float32-buffer.f
 package TEST-MODEL
 private
 
-TASK:+USER REPLY-CELL ^VEC:vector<u8>
+TASK:+USER REPLY-CELL nullable<VEC:vector<u8>>
 TASK:+USER WRITER JSON:writer
 
-: REPLY ( -- ^VEC:vector<u8> ) REPLY-CELL @ ;
-: REPLY$ ( -- str ) REPLY VEC:BYTES ;
-
 : TASK-END ( -- )
-   REPLY NULL-PTR = if exit then
-   REPLY VEC:DELETE  NULL-PTR REPLY-CELL ! ;
+   REPLY-CELL @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE REPLY-CELL ! ;
 
-\ The main thread has no end to release at.
-: READY ( -- )
-   REPLY NULL-PTR <> if exit then
-   TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW REPLY-CELL ! ;
+\ The task's reply vector, made at its first use. The main thread has no
+\ end to release at.
+: REPLY ( -- ^VEC:vector<u8> )
+   REPLY-CELL @ MATCH nullable
+      none OF
+         TASK:SELF-N 0<> if ['] TASK-END TASK:SELF TASK:AT-EXIT then
+         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME REPLY-CELL !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: REPLY$ ( -- str ) REPLY VEC:BYTES ;
 
 
 \ Opens the data of an event of the type numbered n, after its type and number.
@@ -186,7 +193,6 @@ TASK:+USER WRITER JSON:writer
 \ Answers with the bytes the quotation appends to an empty vector.
 : SENT ( HTTP:response [ ^VEC:vector<u8> -- ] -- )
    {: answer:HTTP:response write :}
-   READY
    REPLY 0 VEC:RESIZE  REPLY write execute
    answer s" Content-Type" s" text/event-stream" HTTP:HEADER!
    answer REPLY$ HTTP:BODY! ;
@@ -239,7 +245,6 @@ TASK:+USER WRITER JSON:writer
 
 : EMBEDDINGS-REPLY ( HTTP:response JSON:value n [ ^JSON:writer -- ^JSON:writer ] -- )
    {: answer:HTTP:response body count:n vector :}
-   READY
    WRITER REPLY JSON:OPEN
    S\" {\qobject\q:\qlist\q," JSON:WRITE-RAW
    count vector DATA JSON:WRITE-COMMA
@@ -340,7 +345,6 @@ public
 \ /responses/input_tokens: one JSON object, no event stream and no usage.
 : INPUT-TOKENS! ( HTTP:response n -- )
    {: answer:HTTP:response tokens:n :}
-   READY
    WRITER REPLY JSON:OPEN
    S\" {\qobject\q:\qresponse.input_tokens\q,\qinput_tokens\q:" JSON:WRITE-RAW
    tokens JSON:WRITE-U s" }" JSON:WRITE-RAW
@@ -354,7 +358,6 @@ public
 \ exactly the JSON array and whose usage is the terminal replies' own.
 : COMPACTION! ( HTTP:response str -- )
    {: answer:HTTP:response items:str :}
-   READY
    WRITER REPLY JSON:OPEN
    S\" {\qid\q:\qcmp_1\q,\qobject\q:\qresponse.compaction\q,\qcreated_at\q:0,\qoutput\q:" JSON:WRITE-RAW
    items JSON:WRITE-RAW USAGE s" }" JSON:WRITE-RAW

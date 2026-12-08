@@ -27,17 +27,23 @@ EXPORT BEARER:WORD+
 
 \ The origins ORIGIN! lists, one space apart; made at the first ORIGIN!, so a
 \ built program keeps none.
-TYPED-VARIABLE ORIGINS ^VEC:vector<u8> SCRATCH-ONLY
+TYPED-VARIABLE ORIGINS nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 TYPED-VARIABLE ROUTE-BODY [ HTTP:request HTTP:response -- ] SCRATCH-ONLY
 
 : ORIGINS$ ( -- str )
-   ORIGINS @ dup NULL-PTR = if drop s" " exit then
-   VEC:BYTES ;
+   ORIGINS @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
 
-: ORIGINS-READY ( -- )
-   ORIGINS @ NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ORIGINS ! ;
+: ORIGINS-VEC ( -- ^VEC:vector<u8> )
+   ORIGINS @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME ORIGINS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : ORIGIN-ERROR ( str -- )
    {: s:str :}
@@ -81,8 +87,7 @@ public
    {: origin:str :}
    HTTP:RUNNING? if E-STATE throw then
    origin URI:ORIGIN? 0= if origin ORIGIN-ERROR then
-   ORIGINS-READY
-   origin ORIGINS @ WORD+ ;
+   origin ORIGINS-VEC WORD+ ;
 
 
 \ Adds the POST route of /mcp and BEARER:METADATA-ROUTES. A request with no
