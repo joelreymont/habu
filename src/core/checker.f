@@ -4432,12 +4432,18 @@ EXPORT CHECK:TWALK-SHALLOWER
    UNLIST
    TWALK-RESET data RES-TRUE RENEW*
    TWALK-RESET ret RES-TRUE RENEW* ;
-\ Type or row t with one copy of its own of each quotation term it holds; t
-\ itself when it holds none.
-: QUOTS-OWN ( n -- n ) {: t:n :}
+\ Type or row t with a copy of its own of each quotation term it holds, of which,
+\ when blind, no more is known than its type; t itself when it holds none.
+: QUOTS-OWN ( n bool -- n ) {: t:n blind:bool :}
    PAIR-N @ {: pairs:n :}   COPIES-N @ {: base:n :}
    0 PAIR-N !  base COPY-BASE !  COPY-ONCE COPY-MODE !
    TWALK-RESET t RES-FALSE RENEW*
+   blind IF
+      COPIES-N @ base ?do
+         i 2 * 1+ cells COPIES-P @ + @
+         dup TAG T-QUOT = IF  dup Q>FACTS CTL-THROW or over Q-FACTS!  0 over Q-KEPT!  0 0 QX!  ELSE drop THEN
+      loop
+   THEN
    0 COPY-MODE !  0 COPY-BASE !  base COPIES-N !  pairs PAIR-N ! ;
 \ List each identity a direct call minted that its rows hold only in quotations
 \ its execution leaves closed.
@@ -4916,13 +4922,13 @@ EXPORT CHECKER-QUOT-FRESH:QUOTS-OWN
 EXPORT CHECKER-QUOT-FRESH:COPY-ONCE
 EXPORT CHECKER-QUOT-FRESH:COPY-BASE
 
-\ The var is provided when its side (CUR-ROLE mask) is. Outside a join and a pair
-\ (HOLD-PUSH's copies) it binds a copy, so what meets it widens no other cell.
+\ Provided when its side (CUR-ROLE mask) is. Outside a join it binds a copy that widens
+\ no other cell, blind for a pointee, which no store widens; in a pair, only a pointee's.
 : TV-BIND ( n n n -- )
    {: term:n id:n mask:n :}
    mask ROLE-D1 = IF CUR-HOLD1 @ ELSE mask ROLE-D2 = IF CUR-HOLD2 @ ELSE 0 THEN THEN
    {: hold:n :}
-   JOIN-KIND? CUR-QUOT @ 0 <> or IF term ELSE term QUOTS-OWN THEN
+   JOIN-KIND?  CUR-QUOT @ 0 <> POINTEE? 0= and  or IF term ELSE term POINTEE? QUOTS-OWN THEN
    id hold TV-HOLD!
    CUR-ROLE @ mask and 0= IF TVP-PROV ELSE 0 THEN
    mask ROLE-D2 = IF TVP-DOWN or THEN
@@ -6708,7 +6714,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 \ the join then widens.
 : CELL-COPIES ( n n -- n n ) {: a:n b:n :}
    a T-RES b T-RES = IF a b EXIT THEN
-   a QUOTS-OWN  b QUOTS-OWN ;
+   a RES-FALSE QUOTS-OWN  b RES-FALSE QUOTS-OWN ;
 
 \ A logical cell meeting its group joins as its W fields, each merged with the
 \ group's field, so the joined row holds the group.

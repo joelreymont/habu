@@ -710,6 +710,24 @@ TYPED-VARIABLE CS-KV [ -- ]
    s" K6 ( -- ) [: [: parse-name drop ;] ['] CS-RUNP catch drop drop drop ;] CS-KV !" CS-CODE<
    CS-KEPT?  CS-CODE-END ;
 
+defer CS-NP ( a -- ^a )
+: CS-GET ( ^a -- a ) @ ;
+: CS-GETQ ( [ -- ^a ] -- a ) execute @ ;
+\ A quotation read through a pointer leaves no cell intact, as one read from a
+\ typed variable: the cell may hold a later store's quotation.
+: CS-SECTION-CELLS ( -- )
+   s" quotations read through a pointer" T-LABEL
+   s" P1 ( n -- n ) [: dup 99 = if 3 throw then ;] CS-NP {: p :} [: drop 8 dup 0 > if 5 throw then ;] p ! p @ catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" P4 ( n -- n ) [: dup 99 = if 3 throw then ;] CS-NP {: p :} [: drop 8 dup 0 > if 5 throw then ;] p ! p CS-GET catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ even one whose stores cannot throw leaves none: a read knows only the type
+   s" P5 ( n -- n ) [: 1+ ;] CS-NP {: p :} [: 2 + ;] p ! p @ catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ through a pointer a quotation returns
+   s" P7 ( n -- n ) [: dup 99 = if 3 throw then ;] CS-NP {: p :} [: drop 8 dup 0 > if 5 throw then ;] p ! [: p ;] CS-GETQ catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END ;
+
 \ A caught body that reaches the open row below its window leaves it stale<R>,
 \ named by the declared row; a helper returns that row only on the success arm.
 : CS-EXEC ( R [ R -- R ] -- R [ R -- R ] ) dup >r execute r> ;
@@ -814,6 +832,7 @@ TYPED-VARIABLE CS-KV [ -- ]
    CS-SECTION-TICK
    CS-SECTION-JOINS
    CS-SECTION-LEFT
+   CS-SECTION-CELLS
    CS-SECTION-OPEN
    CS-SECTION-IMAGE
    T-REPORT ;
