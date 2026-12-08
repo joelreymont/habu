@@ -3,7 +3,7 @@
 \ doubles the room the block holds, so n pushes make about log2 n resize calls.
 \ NEW takes one block, the header with the first elements after it; the first
 \ growth moves the elements to a block of their own, which later growth
-\ resizes. The header never moves.
+\ resizes and a TRIM to no room gives back. The header never moves.
 \ A bad count is E-VEC-CAPACITY. AT trusts its index: the caller keeps it within
 \ 0 to COUNT - 1.
 \ STORAGE CLASS. CALLER-OWNED: the caller frees a vector with DELETE.
@@ -22,8 +22,8 @@ public
 
 \ A typed vector: its allocator, its elements' bytes, their count, the elements
 \ the bytes hold, the bytes each takes and whether the bytes share the header's
-\ block. The bytes of elements from count to room are zero. No field holds a
-\ `t`, so every vector<t> has one layout.
+\ block, as they do when they hold no element. The bytes of elements from count
+\ to room are zero. No field holds a `t`, so every vector<t> has one layout.
 STRUCTURE vector<t> OPAQUE DERIVE addr
    FIELD allocator ^ALLOC:allocator
    FIELD data ^u8
@@ -71,8 +71,14 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
       v VECTOR-DATA @  p  v VECTOR-COUNT @ w *  BYTE-COPY
       p v VECTOR-DATA !  false v VECTOR-SHARED !
    else
-      al  v VECTOR-DATA @  v VECTOR-ROOM @ w *  r w *
-      ALLOC:RESIZE drop  v VECTOR-DATA !
+      \ A block of no bytes has no address, so the data returns to the header's.
+      r w * 0= if
+         al v VECTOR-DATA @ ALLOC:FREE
+         v VECTOR> HEAD + v VECTOR-DATA !  true v VECTOR-SHARED !
+      else
+         al  v VECTOR-DATA @  v VECTOR-ROOM @ w *  r w *
+         ALLOC:RESIZE drop  v VECTOR-DATA !
+      then
    then
    r v VECTOR-ROOM ! ;
 
@@ -94,7 +100,7 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
    k wn CHECK-COUNT
    al HEAD k wn * + ALLOC:BYTES drop >VECTOR {: v:^ :}
    al v VECTOR-ALLOCATOR !
-   k wn * 0<> if  v VECTOR> HEAD + v VECTOR-DATA !  true v VECTOR-SHARED !  then
+   v VECTOR> HEAD + v VECTOR-DATA !  true v VECTOR-SHARED !
    k v VECTOR-COUNT !  k v VECTOR-ROOM !  wn v VECTOR-WIDTH !
    v ;
 

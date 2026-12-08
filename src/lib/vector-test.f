@@ -79,6 +79,23 @@ STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
    v VEC:BYTES s" abc" T$=
    v VEC:DELETE ;
 
+: EMPTY-DATA ( ^ALLOC:allocator -- )
+   {: al:^ :}
+   s" an empty vector's span names memory, after a VEC:TRIM to 0 and from VEC:NEW" T-LABEL
+   al 0 [type] n VEC:NEW {: v:^ :}
+   7 v VEC:PUSH !  8 v VEC:PUSH !
+   v 0 VEC:RESIZE  v 0 VEC:TRIM
+   v VEC:COUNT 0 T=  v VEC:CAP 0 T=
+   v VEC:SPAN span> {: at:^ len:n :}  len 0 T=  at NULL-PTR = TFALSE
+   9 v VEC:PUSH !
+   v VEC:COUNT 1 T=  v 0 VEC:AT @ 9 T=
+   v VEC:DELETE
+   al 0 [type] u8 VEC:NEW {: b:^ :}
+   b VEC:SPAN span> {: p:^ n:n :}  n 0 T=  p NULL-PTR = TFALSE
+   s" xy" b VEC:APPEND
+   b VEC:BYTES s" xy" T$=
+   b VEC:DELETE ;
+
 : PUSH-TURNS ( ^ALLOC:allocator -- )
    {: al:^ :}
    s" and pushes records whose fields read back through VEC:AT" T-LABEL
@@ -468,7 +485,7 @@ public
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
    al CELLS-N  al CELLS-R  al RECORDS  al PLACES  al EMPTY  al NEW-BYTES
-   al PUSH-TURNS  al SPANS  al BAD-COUNTS  DELETE-NULL
+   al EMPTY-DATA  al PUSH-TURNS  al SPANS  al BAD-COUNTS  DELETE-NULL
    DELETES  REJECTED  REJECTED-GROWTH  AMORTIZED
    MODELED
    a ARENA:RELEASE ;
