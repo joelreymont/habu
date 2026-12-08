@@ -1093,20 +1093,9 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    out close
    PT-RUN-OUT$ STR:LEN 0 T= ;
 
-\ Run in a subject child: with fd 0 closed, the shell's inherited stdin is closed
-\ too, so duplicating it fails. A Rust program such as uutils cat would reopen a
-\ closed fd 0 on /dev/null and hide the fault.
-: PT-RUN-CLOSED-STDIN ( -- )
-   0 close
-   s" /bin/sh" PROCESS:NEW
-   s" -c" PROCESS:ARG
-   s" exec 3<&0" PROCESS:ARG
-   PROCESS-STDIO:INHERIT PT-OUT 32 PT-PIPE PROCESS-STDIO:INHERIT PROCESS:RUN
-   PT-EXITED nip nip
-   0<> if s" stdin-closed" type then ;
-
 : TEST-RUN-CLOSED-STDIN ( -- )
-   s" PT-RUN-CLOSED-STDIN" {: src:str :}
+   s\" require src/lib/process-closed-stdin.f\nPROCESS-CLOSED-STDIN:RUN"
+   {: src:str :}
    src TIME:FOREVER SUBJECT:RUN {: out:str err:str ending :}
    s" run: a closed parent stdin stays closed in the child" T-LABEL
    out s" stdin-closed" T$=

@@ -1,7 +1,7 @@
 \ signal-test.f - package SIGNAL against real deliveries. This process raises
 \ only SIGUSR1 and SIGUSR2: SIGTERM and SIGINT would end the run on any path
 \ that reaches them before their disposition is installed. SIGSTOP and SIGCONT
-\ go to a child, and a forked child raises SIGTERM at itself.
+\ go to a child, and a subject child raises SIGTERM at itself.
 \ Off on Windows: every case uses POSIX signals, fork, fcntl or /bin programs.
 HB-TARGET-WINDOWS? 0= [if]
 
@@ -20,7 +20,7 @@ require src/lib/ffi-abi.f
 require src/lib/signal.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
-require src/lib/at-exit.f
+require src/lib/signal-children.f
 require src/habu/layout.f
 require src/lib/time.f
 require src/lib/adt/result.f
@@ -28,8 +28,8 @@ require src/lib/adt/result.f
 package SIGNAL-TEST
 private
 
-\ src/lib/signal.f selects its record layout, SA_RESTART and the SIGUSR, SIGSTOP
-\ and SIGCONT numbers per target. These arms spell the same platform facts
+\ src/lib/signal.f selects SA_RESTART and the SIGUSR, SIGSTOP and SIGCONT
+\ numbers per target. These arms spell the same platform facts
 \ independently, so a wrong library arm fails here; asserting one host's values
 \ would make this suite red on the other target. A third target is rejected by
 \ name.
@@ -45,14 +45,8 @@ private
 : EXPECT-SIGCONT ( -- n )
    HB-TARGET-LINUX? if 18 else 19 then ;
 
-: SA-FLAGS-OFF ( -- n )
-   HB-TARGET-LINUX? if $88 else $0C then ;
-
 : SA-RESTART ( -- n )
    HB-TARGET-LINUX? if $10000000 else 2 then ;
-
-: SA-RESETHAND ( -- n )
-   HB-TARGET-LINUX? if $80000000 else 4 then ;
 
 \ glibc supplies the x86-64 restorer when it installs a sigaction, including
 \ the default disposition restored by RELEASE. It is part of the observed
@@ -60,9 +54,6 @@ private
 : EXPECT-FLAGS ( n -- n )
    HB-TARGET-LINUX? HB-TARGET-X86-64? and if $04000000 or then ;
 
-\ One buffer of the larger record ($98 on glibc/aarch64, $10 on macOS) serves
-\ both, exactly as the library's does, so only the offset above needs an arm.
-$98 constant SA-BUF-BYTES
 0 constant SA-NO-FLAGS
 0 constant SIG-DFL                 \ the handler an unarmed signal carries
 $FFFFFFFF constant INT-MASK        \ sa_flags is an int; the cell read carries its padding
@@ -84,8 +75,6 @@ $FFFFFFFF constant INT-MASK        \ sa_flags is an int; the cell read carries i
 2 constant WUNTRACED               \ waitpid's flag on Linux and macOS
 $7F constant STOP-MARK             \ a stop report's low status byte
 
-create SA-ACT SA-BUF-BYTES allot
-create SA-OLD SA-BUF-BYTES allot
 create SIGNO-OUT 1 cells allot    \ the bytes a stub writes for one signal
 
 PTR-VARIABLE ABI-KEPT
@@ -125,17 +114,8 @@ TASK:MIN-STACK TASK:TASK WAITER
 
 PROCESS-SYMBOLS
 
-FUNCTION: SIGACTION-CALL sigaction ( n ^u8 ^u8 -- i32 )
-;FUNCTION
-
 FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 ;FUNCTION
-
-: ZERO-BYTES ( ^u8 n -- ) {: a:^ u :}
-   0 begin dup u < while
-      0 over a + c!
-      1+
-   repeat drop ;
 
 \ Read in the MAIN task, where the boot wrote it: the fd word's absolute
 \ address. A spawned task's region carries neither published cell, so this
@@ -146,9 +126,6 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 
 : FD-WORD ( -- ^n )
    ABI-KEPT @ ;
-
-: RAISE ( n -- ) {: sig:n :}
-   getpid sig kill 0 <> if E-PROC-OUTPUT throw then ;
 
 : FD-OPEN? ( n -- bool ) {: fd:n :}
    fd F-GETFD 0 fcntl 0 >= ;
@@ -162,16 +139,6 @@ FUNCTION: WAITPID-CALL waitpid ( n ^u8 n -- i32 )
 
 : ELAPSED-MS ( n -- n ) {: started:n :}
    mono-ns started - TIME:NS-PER-MS / ;
-
-\ Hands back the disposition a signal is carrying, by installing the one it is
-\ expected to hold over it: the record sigaction returns in oldact is the
-\ assertion, and the disposition is where it was when this returns.
-: SET-DISPOSITION ( n n n -- ) {: sig:n handler:n flags:n :}
-   SA-ACT SA-BUF-BYTES ZERO-BYTES
-   SA-OLD SA-BUF-BYTES ZERO-BYTES
-   handler SA-ACT cell-view !
-   flags SA-ACT SA-FLAGS-OFF + cell-view !
-   sig SA-ACT SA-OLD SIGACTION-CALL 0 <> if E-PROC-OUTPUT throw then ;
 
 : REINSTALL ( n -- ) {: sig:n :}
    sig SIGNAL-ABI:STUB SA-RESTART SET-DISPOSITION ;
@@ -680,26 +647,15 @@ HB-TARGET-LINUX? 0= [if]
    dst u >str s" made" FS:ATOMIC-WRITE-FILE
    u ;
 
-\ Raises SIGTERM at itself and answers it as a program that caught stops does.
-: STOP-SELF ( -- )
-   SIGNAL:SIGTERM RAISE
-   SIGNAL:TAKE MATCH SIGNAL:signal-result
-      signal OF s" signal-test: stopped" swap SIGNAL:DIE-OF ENDOF
-      timeout OF s" signal-test: no SIGTERM taken" 3 die ENDOF
-   ;MATCH ;
+: CHILD-WAIT ( str -- str str PROCESS:ending ) {: src:str :}
+   SB-RESET s\" require src/lib/signal-children.f\n" SB-APPEND src SB-APPEND
+   SB$ TIME:FOREVER SUBJECT:RUN ;
 
-\ The throwing action runs before the registry's, which was added first.
-: DIE-CHILD ( -- )
-   SIGNAL:INIT
-   SIGNAL:SIGTERM SIGNAL:CATCH
-   DIE-PATH DIE-PATH-U @ >str FS:CLEANUP+
-   [: E-FS-IO throw ;] AT-EXIT:ADD
-   STOP-SELF ;
-
-\ SUBJECT:RUN evaluates text with no package open, so the text reopens this
-\ package to name DIE-CHILD.
 : DIE-WAIT ( -- str str PROCESS:ending )
-   s" package SIGNAL-TEST DIE-CHILD ;package" TIME:FOREVER SUBJECT:RUN ;
+   SB-RESET s\" require src/lib/signal-children.f\ns\q " SB-APPEND
+   DIE-PATH DIE-PATH-U @ >str SB-APPEND
+   s\" \q SIGNAL-TEST:DIE-CHILD" SB-APPEND
+   SB$ TIME:FOREVER SUBJECT:RUN ;
 
 : DIE-OF-CASE ( -- )
    s" signal-test" FS:MKTEMP-DIR {: root:str :}
@@ -719,36 +675,13 @@ HB-TARGET-LINUX? 0= [if]
    s" ... once its exit actions removed the path it registered" T-LABEL
    DIE-PATH DIE-PATH-U @ >str FS:EXISTS? 0= TTRUE ;
 
-\ The read end closed under it, RELEASE's drain read fails, and DIE-OF still
-\ ends the child by the signal.
-: BROKEN-DIE-CHILD ( -- )
-   SIGNAL:INIT
-   SIGNAL:SIGTERM SIGNAL:CATCH
-   SIGNAL:FD FD>N close-rc drop
-   s" signal-test: stopped" SIGNAL:SIGTERM SIGNAL:DIE-OF ;
-
 : BROKEN-DIE-CASE ( -- )
-   s" package SIGNAL-TEST BROKEN-DIE-CHILD ;package" TIME:FOREVER
-   SUBJECT:RUN {: out:str err:str done :}
+   s" SIGNAL-TEST:BROKEN-DIE-CHILD" CHILD-WAIT {: out:str err:str done :}
    s" a child whose drain read fails still dies of its signal" T-LABEL
    s" BROKEN-DIE-CHILD" out err done SIGNAL:SIGTERM T-ENDING-SIGNALED= ;
 
-\ RELEASE cleared the stub's bit, so a stub still installed sends the signal
-\ on. SA_RESETHAND puts SIG_DFL back as the stub enters, so the child dies of
-\ it: a stub that wrote it to the re-armed pipe would leave the child running.
-: RESEND-CHILD ( -- )
-   SIGNAL:INIT
-   SIGNAL:SIGUSR1 SIGNAL:CATCH
-   SIGNAL:RELEASE drop
-   SIGNAL:INIT
-   SIGNAL:SIGUSR1 SIGNAL-ABI:STUB SA-RESETHAND SET-DISPOSITION
-   SIGNAL:SIGUSR1 RAISE ;
-
-: RESEND-WAIT ( -- str str PROCESS:ending )
-   s" package SIGNAL-TEST RESEND-CHILD ;package" TIME:FOREVER SUBJECT:RUN ;
-
 : RESEND-CASE ( -- )
-   RESEND-WAIT {: out:str err:str done :}
+   s" SIGNAL-TEST:RESEND-CHILD" CHILD-WAIT {: out:str err:str done :}
    s" a stub RELEASE replaced sends its signal on to the default" T-LABEL
    s" RESEND-CHILD" out err done
    SIGNAL:SIGUSR1 T-ENDING-SIGNALED= ;

@@ -76,12 +76,6 @@ variable TFT-FILE-U
    s" renders a table as its module" T-LABEL
    [: TFT-RENDER ;] ARENA:WITH ;
 
-\ A file without the table answers an empty text.
-: TFT-ABSENT ( ^ARENA:arena -- )
-   {: ar :}
-   TFT-FILE$ s" WINDOW" s" Window" ar TEST-FSM:TABLE-MODULE
-   STR:LEN 0 T= ;
-
 \ The module TABLE-MODULE answers for GATE, whose one line is a PICK.
 : TFT-GATE$ ( -- str )
    s" GATE" s" Gate" TFT-HEAD
@@ -97,14 +91,6 @@ variable TFT-FILE-U
    s" renders a PICK line with its pick word" T-LABEL
    [: TFT-PICKED ;] ARENA:WITH ;
 
-public
-
-\ The subject child's half of TFT-MISSING: one failure, an empty text.
-: TFT-MISSING-CHILD ( -- )
-   T-RESET  [: TFT-ABSENT ;] ARENA:WITH  T-REPORT ;
-
-private
-
 \ Off on Windows: SUBJECT forks, and Windows has no fork.
 HB-TARGET-WINDOWS? 0= [if]
 \ The child src prints `test: 1 failure(s)` and exits FAILURE.
@@ -116,7 +102,9 @@ HB-TARGET-WINDOWS? 0= [if]
 
 : TFT-MISSING ( -- )
    s" fails without the table" T-LABEL
-   s" TEST-FSM-TEST:TFT-MISSING-CHILD" TFT-FAILS ;
+   SB-RESET s" require src/lib/test-fsm-missing.f" TFT-LINE
+   S\" s\q " SB-APPEND TFT-FILE$ SB-APPEND
+   S\" \q TEST-FSM-MISSING:RUN" TFT-LINE SB$ TFT-FAILS ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : TFT-MISSING ( -- ) ;
