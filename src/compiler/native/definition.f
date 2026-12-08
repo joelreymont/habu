@@ -31,8 +31,6 @@ public
 0 CWORK-VARIABLE M-DOES n                      \ byte split after `does> `, or zero
 0 CWORK-VARIABLE M-DOES-SIG ^u8
 0 CWORK-VARIABLE M-DOES-SIG-U n
-0 CWORK-VARIABLE M-DOES-FUN n                  \ hidden clause function ordinal
-0 CWORK-VARIABLE M-DOES-OFF n                  \ published clause's byte offset, or zero
 0 CWORK-VARIABLE M-FIXED-VAL n                  \ the pending definer's value or dispatch cell
 0 CWORK-VARIABLE M-OPEN n                      \ a compilation is running
 
@@ -44,18 +42,6 @@ public
 \ next definition is recorded: no copy that a longer name could run past.
 0 CWORK-VARIABLE NAME-A ^u8
 0 CWORK-VARIABLE NAME-U n
-
-\ How PUBLISH-IT publishes the emission: a pending body (its `does>` clause,
-\ when M-DOES is set), a defer body through M-FIXED-VAL's cell, or a raw body.
-0 constant PUB-PENDING
-1 constant PUB-DEFER
-2 constant PUB-RAW
-0 CWORK-VARIABLE M-PUB n
-
-\ The published emission's function offsets, which a publication callback reads
-\ after the backend has cleared NEMIT.
-0 CWORK-VARIABLE PUB-FUNS n
-DYNAMIC-BUFFER PUB-OFF n
 
 private
 
@@ -296,28 +282,6 @@ public
 private
 
 \ ---- publication and rejection -------------------------------------------------
-\ Room for the offsets is made before the commit, so nothing past it throws.
-: KEEP-OFFSETS ( -- )
-   NEMIT:FUNCTIONS {: n:n :}
-   n PUB-OFF-RESERVE
-   n 0 ?do i NEMIT:FUNCTION-OFFSET@ i PUB-OFF ! loop
-   n PUB-FUNS ! ;
-
-public
-
-: PUBLISH-IT ( -- )
-   KEEP-OFFSETS
-   M-PUB @ PUB-RAW = if NPUB:PUBLISH-RAW exit then
-   M-PUB @ PUB-DEFER = if M-FIXED-VAL @ NPUB:PUBLISH-PENDING-DEFER exit then
-   M-DOES @ 0<> if
-      M-DOES-FUN @ NEMIT:FUNCTION-OFFSET@ M-DOES-OFF !
-      M-DOES-FUN @ NPUB:PUBLISH-PENDING-DOES
-      0 M-DOES-FRAME ! exit
-   then
-   NPUB:PUBLISH-PENDING ;
-
-private
-
 \ Drops a rejected definition's checker records from M-STORE-END on, or its
 \ does> frame, so a redefinition is no duplicate.
 : RETRACT ( -- )
@@ -393,9 +357,6 @@ public
    DOES-SIG-FIELD @ M-DOES-SIG !
    data-base TCSIG-U-CELL + @ M-DOES-SIG-U !
    false M-HEAD-RECOVERY !
-   -1 M-DOES-FUN !
-   0 M-DOES-OFF !
-   PUB-PENDING M-PUB !
    0 M-FIXED-VAL !
    0 NAME-U ! ;
 
