@@ -132,8 +132,9 @@ source tags a word with (the running checker cannot write that word's facts
 text and stops `no facts text says the amended effect of`), a facts-text tag the running checker writes
 and the tree no longer reads (the build rejects its own stored signatures,
 E-BAD-STORED-SIGNATURE), a type-entry field the tree reads and the running hb
-does not write (the running hb writes the image's type entries, so the engine
-it builds stops at start-up with `tfam: bad type entry`), an existing atom code
+does not write (the running hb writes the image's type entries, and the engine
+it builds reads their fields in order with no check, src/core/type-family.f
+ER-READ, so it misreads every field from the missing one on), an existing atom code
 given a new meaning (the running
 checker replays the entries with the old meaning and says nothing), a step value
 given a new meaning (the engine replays, by its tree's STEP-NEXT, the steps the
