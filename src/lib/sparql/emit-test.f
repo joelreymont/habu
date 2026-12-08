@@ -171,9 +171,15 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       t p BYTE-AT IDENT-START? if
          t e s"  AS (" HOLDS-HERE?  t e s"  AS MATERIALIZED (" HOLDS-HERE? or
          t e s"  AS NOT MATERIALIZED (" HOLDS-HERE? or
-         t p e p - STR:SLICE false HIDDEN-NAME STR:LEN 0= and if false exit then
+         t p e p - STR:SLICE HIDDEN-NAME STR:LEN 0= and if false exit then
       then e
    repeat drop true ;
+
+global
+\ Asserts CTES-HIDDEN? of the statement an accepted compile wrote; global
+\ for SPARQL-EMIT-TEST's compiles too.
+: EMIT-TEST-HIDDEN-CTES ( ^VEC:vector<u8> -- ) VEC:BYTES CTES-HIDDEN? TTRUE ;
+private
 
 : HEAVY-MEASURE ( str ^scoped ^VEC:vector<u8> ^ARENA:arena -- bool n )
    {: query:str sc:^ sql:^ arena:^ :}
@@ -181,7 +187,7 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
    [: query arena PARSE-IN dup [: drop ;] TERM-NAMES
       sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN ;]
    catch
-   HEAVY-OK? dup if sql VEC:BYTES CTES-HIDDEN? TTRUE then arena ARENA:PEAK ;
+   HEAVY-OK? dup if sql EMIT-TEST-HIDDEN-CTES then arena ARENA:PEAK ;
 
 \ Whether the query was accepted, and the bytes its arena mapped at most.
 \ sql holds the statement outside that arena, as COMPILE's caller does.
@@ -1946,7 +1952,7 @@ HEAVY-SLICE-READ
       sc SCOPED-STORE @ sc SCOPED-KEYS @ out ps COMPILE-IN ;]
    catch
    {: rc:n :}
-   rc 0= if exit then
+   rc 0= if out EMIT-TEST-HIDDEN-CTES exit then
    rc E-QUERY <> if rc throw then
    ps VEC:COUNT 0 T=
    out 0 VEC:RESIZE  E-QUERY REASON:TEXT$ out VEC:APPEND  REASON:RELEASE ;
@@ -2163,7 +2169,8 @@ HEAVY-SLICE-READ
 : PAIR-COMPILE ( str str str ^VEC:vector<u8> ^ARENA:arena -- )
    {: query:str store:str keys:str sql:^ arena:^ :}
    store arena READ-STORE {: st:^ :}
-   query arena PARSE-IN st keys sql sql PARAMETERS COMPILE-IN ;
+   query arena PARSE-IN st keys sql sql PARAMETERS COMPILE-IN
+   sql EMIT-TEST-HIDDEN-CTES ;
 
 \ The statement the query compiles to on the store text and keys text.
 : PAIR-KEYED-SQL ( str str str ^ALLOC:allocator -- str )
@@ -4317,6 +4324,74 @@ HEAVY-SLICE-READ
    s" a walk's nodes keep the subjects of rows a lookup tests" T-LABEL
    a s" SELECT u.s " STR:COUNT-SUB 3 T= ;
 
+\ Sources: urn:a from a head, urn:b of `rows` from a head, urn:c from the name
+\ t.g with a lookup from a head, urn:d from a call of a string literal.
+: HEADS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"(SELECT * FROM t.f)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"(SELECT * FROM t.r)\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"(SELECT id, label FROM t.l)\", \"on\": \"id\"}}}}, {\"from\": \"t.fn('x')\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ The offset of t in the text, its length where it holds none.
+: AT-OF ( str str -- n )
+   {: text:str t:str :}
+   text t STR:FIND-SUB MATCH option
+      none OF text STR:LEN ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH ;
+
+\ The offset of F's head `tK AS NOT MATERIALIZED (SELECT * FROM F)`, which
+\ the statement holds once, and its name tK, after `WITH ` or `,`.
+: HEAD-OF ( str str ^ALLOC:allocator -- n str )
+   {: sql:str f:str al:^ :}
+   al VEC:NEW-BYTES {: h:^ :}
+   s"  AS NOT MATERIALIZED (SELECT * FROM " h VEC:APPEND  f h VEC:APPEND
+   s" )" h VEC:APPEND
+   sql h VEC:BYTES STR:COUNT-SUB 1 T=
+   sql h VEC:BYTES AT-OF {: at:n :}
+   at begin dup 0 > if sql over 1- BYTE-AT dup [char] , <> swap 32 <> and
+   else false then while 1- repeat {: from:n :}
+   from sql from at from - STR:SLICE ;
+
+\ How many FROM items read the name: `FROM name AS ` or `JOIN name AS `.
+: READS-OF ( str str ^ALLOC:allocator -- n )
+   {: sql:str name:str al:^ :}
+   al VEC:NEW-BYTES {: f:^ :}  al VEC:NEW-BYTES {: j:^ :}
+   s" FROM " f VEC:APPEND name f VEC:APPEND s"  AS " f VEC:APPEND
+   s" JOIN " j VEC:APPEND name j VEC:APPEND s"  AS " j VEC:APPEND
+   sql f VEC:BYTES STR:COUNT-SUB sql j VEC:BYTES STR:COUNT-SUB + ;
+
+: TEST-WRITTEN-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" each read of a written-once FROM item names its head" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?x . ?x <urn:a> ?y . ?y <urn:b> ?z . ?z <urn:c> ?w . ?w <urn:d> ?v }"
+   HEADS-STORE al PAIR-SQL {: sql:str :}
+   sql s" (SELECT * FROM t.f)" al HEAD-OF nip sql swap al READS-OF 2 T=
+   sql s" (SELECT * FROM t.r)" al HEAD-OF nip sql swap al READS-OF 1 T=
+   sql s" (SELECT id, label FROM t.l)" al HEAD-OF nip sql swap al READS-OF
+   1 T=
+   s" a name and a call of literals are written where they are read" T-LABEL
+   sql s" JOIN t.g AS " STR:COUNT-SUB 1 T=
+   sql s" JOIN t.fn('x') AS " STR:COUNT-SUB 1 T=
+   sql s" NOT MATERIALIZED (SELECT * FROM t." STR:COUNT-SUB 0 T=
+   s" the heads come ahead of every other WITH entry" T-LABEL
+   s" SELECT * WHERE { ?s <urn:d> ?n OPTIONAL { ?s ?p ?l } } LIMIT 3"
+   HEADS-STORE al PAIR-SQL {: opt:str :}
+   opt s" WITH " STR:STARTS-WITH? TTRUE
+   opt s"  AS MATERIALIZED (" AT-OF {: other:n :}
+   other opt STR:LEN < TTRUE
+   opt s" (SELECT * FROM t.f)" al HEAD-OF drop other < TTRUE
+   opt s" (SELECT * FROM t.r)" al HEAD-OF drop other < TTRUE
+   opt s" (SELECT id, label FROM t.l)" al HEAD-OF drop other < TTRUE ;
+
+: TEST-WALK-UNREAD-HEAD ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk names no head for a lookup it does not read" T-LABEL
+   al VEC:NEW-BYTES {: other:^ :}  al VEC:NEW-BYTES {: named:^ :}
+   HEADS-STORE s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}"
+   s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}"
+   other PAIR-REPLACE
+   other VEC:BYTES s" (SELECT id, label FROM t.l)" s" t.l" named PAIR-REPLACE
+   s" SELECT * WHERE { ?x <urn:d>* ?y }" {: q:str :}
+   q named VEC:BYTES al PAIR-SQL  q other VEC:BYTES al PAIR-SQL  T$= ;
+
 \ Sources: urn:a to column o, urn:b to `cols` o_text and o_name, all of
 \ shape str, and predicate column p to column v.
 : DIGEST-BASE ( -- str )
@@ -6279,7 +6354,8 @@ HEAVY-SLICE-READ
 : COMPILE-INTO ( ^syntax ^scoped ^ALLOC:allocator -- )
    {: state:^ sc:^ al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}
-   state sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN ;
+   state sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN
+   sql EMIT-TEST-HIDDEN-CTES ;
 
 \ The allocator is outside the query's arena, so only the compiles can
 \ move that arena's position or peak.
@@ -7312,7 +7388,7 @@ HEAVY-SLICE-READ
    {: query:str store:str sql:^ sent:^ arena:^ :}
    store arena READ-STORE {: st:^ :}
    sql PARAMETERS {: ps:^ :}
-   query arena PARSE-IN st KIND-KEYS sql ps COMPILE-IN
+   query arena PARSE-IN st KIND-KEYS sql ps COMPILE-IN sql EMIT-TEST-HIDDEN-CTES
    ps VEC:COUNT 0 ?do
       ps i VEC:AT @ PG-PARAMETER:UNMAKE {: value:option<str> :} drop
       value MATCH option
@@ -7373,9 +7449,8 @@ HEAVY-SLICE-READ
    text at from STR:LEN + text STR:LEN at - from STR:LEN - STR:SLICE
    out VEC:APPEND ;
 
-\ The query on FORMS-STORE compiles to its statement on KIND-STORE with
-\ the FROM item in place of t.facts, sending the same parameters: those but
-\ urn:x's, which the false branch drops.
+\ FORMS-STORE's statement and parameters are KIND-STORE's with t.facts
+\ `(SELECT * FROM t.facts)`, FORMS-SQL in its place; none is urn:x's.
 : TEST-REFERENCES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" host SQL's quoted, commented and identifier `$k` reach the statement"
@@ -7385,13 +7460,16 @@ HEAVY-SLICE-READ
    al VEC:NEW-BYTES {: sql:^ :}  al VEC:NEW-BYTES {: sent:^ :}
    al VEC:NEW-BYTES {: plain:^ :}  al VEC:NEW-BYTES {: own:^ :}
    q FORMS-STORE sql sent [: SENT-COMPILE ;] ARENA:WITH
-   q KIND-STORE plain own [: SENT-COMPILE ;] ARENA:WITH
+   al VEC:NEW-BYTES {: kinds:^ :}
+   KIND-STORE s\" \"from\": \"t.facts\""
+   s\" \"from\": \"(SELECT * FROM t.facts)\"" kinds PAIR-REPLACE
+   q kinds VEC:BYTES plain own [: SENT-COMPILE ;] ARENA:WITH
    own VEC:BYTES
    s\" {\"head\":{\"vars\":[\"k\",\"s\",\"o\"]},\"results\":{\"bindings\":[|k|s|o|"
    T$=
    sent VEC:BYTES own VEC:BYTES T$=
    al VEC:NEW-BYTES {: want:^ :}
-   plain VEC:BYTES s" t.facts" FORMS-SQL want +SWAPPED
+   plain VEC:BYTES s" (SELECT * FROM t.facts)" FORMS-SQL want +SWAPPED
    sql VEC:BYTES want VEC:BYTES T$= ;
 
 : TEST-EMIT ( -- )
@@ -7470,6 +7548,7 @@ HEAVY-SLICE-READ
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
+   [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
@@ -7637,7 +7716,7 @@ package SPARQL-EMIT-TEST
    al 0 [type] u8 VEC:NEW {: sql:^ :}
    sql PARAMETERS {: params:^ :}
    query sql [: drop ;]
-   [: store s" {}" sql params SPARQL:COMPILE TTRUE ;]
+   [: store s" {}" sql params SPARQL:COMPILE TTRUE sql EMIT-TEST-HIDDEN-CTES ;]
    SPARQL:PARSE TTRUE  params ;
 
 \ The parameters, each `|text|`, COMPILE gives for the query text on the
@@ -7896,8 +7975,8 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
       ^VEC:vector<PG:parameter> ^VEC:vector<u8> ^VEC:vector<PG:parameter>
       -- )
    {: q:^ store:^ keys:str a:^ pa:^ b:^ pb:^ :}
-   q store keys a pa SPARQL:COMPILE TTRUE
-   q store keys b pb SPARQL:COMPILE TTRUE ;
+   q store keys a pa SPARQL:COMPILE TTRUE a EMIT-TEST-HIDDEN-CTES
+   q store keys b pb SPARQL:COMPILE TTRUE b EMIT-TEST-HIDDEN-CTES ;
 
 \ The query, parsed once and compiled twice on the store, appends the same
 \ statement and parameters both times.

@@ -232,11 +232,11 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_insert(jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (3,9,true,false))','where','ok','scope','scope'))),'{sources,-1}',jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node WHERE id = 1)','where','ok','scope','scope'),'graph',jsonb_build_object('type','uri','value','urn:test:7'),'s',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:3')),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:24')),'o',jsonb_build_object('col','label','shape','string')),true)::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
-\ The store's two node sources, their shape `string` without its type and
-\ its `in` of 5,018 bytes, more than a chunk of the statement's text.
-: LONG-NAME-STORE ( ^ARENA:arena -- ^texts )
+\ The store's two node sources, the first's `from` of 5,032 bytes, more than
+\ a chunk of the statement's text, and their shape `string` without its type.
+: LONG-FROM-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')),'{shapes,string}',((s#>'{shapes,string}')-'type')||jsonb_build_object('in','sparql_test.'||repeat(' ',5000)||'string'))::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')),'{sources,0,from}',to_jsonb('(SELECT * FROM sparql_test.node'||repeat(' ',5000)||')')),'{shapes,string}',(s#>'{shapes,string}')-'type')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : PREFIXES ( -- str )
@@ -706,11 +706,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    q s" 1048576" a ANSWER {: psql:^ pdoc:^ :}
    pdoc $ w a UNQUOTE $ a false SAME? TTRUE
    q a ROWS-STORE a ANSWER-ON {: sql:^ doc:^ :}
-   sql $ s" ) AS ok FROM (SELECT *, true AS ok FROM " STR:CONTAINS? TTRUE
+   sql $ s" ) AS ok FROM t" STR:CONTAINS? TTRUE
+   sql $ s"  AS NOT MATERIALIZED (SELECT * FROM (SELECT *, true AS ok FROM "
+   STR:CONTAINS? TTRUE
    doc $ w a UNQUOTE $ a false SAME? TTRUE ;
 
 \ The query answers the expected document on the store and on ROWS-STORE,
-\ whose statement reads a union from its sources' `rows`.
+\ whose statement reads its sources' `rows` unions by their WITH names.
 : ROWS-ALIKE ( str str -- ) [: ROWS-ALIKE-IN ;] ARENA:WITH ;
 
 : ROW-JOIN-IN ( str str str n ^ARENA:arena -- )
@@ -939,22 +941,22 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    SPELLED-ALONE
    \ A join's `=` on a column drops every slot's null test of it.
    s" SELECT ?s ?t WHERE { ?s t:94 ?o . ?t t:94 ?o }"
-   s" t1.id = t2.id" s" .id IS NOT NULL"
+   s" t1.id = t3.id" s" .id IS NOT NULL"
    s" {'head':{'vars':['s','t']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'},'t':{'type':'uri','value':'urn:test:601'}},{'s':{'type':'uri','value':'urn:test:602'},'t':{'type':'uri','value':'urn:test:602'}}]}}"
    SPELLED-ALONE
    \ An EXISTS group's own FILTER `=` drops its slots' null tests.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER(?o = t:601) FILTER EXISTS { ?y t:94 ?z FILTER(?z = t:602) } }"
-   s" t2.id = sparql_test.id(" s" .id IS NOT NULL"
+   s" t3.id = sparql_test.id(" s" .id IS NOT NULL"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'}}]}}"
    SPELLED-ALONE
    \ An outer variable's `=` drops a later slot's null test of its column.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER(?o = t:601) FILTER EXISTS { ?s t:94 ?z } }"
-   s" t2.id = t1.id" s" .id IS NOT NULL"
+   s" t3.id = t1.id" s" .id IS NOT NULL"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'}}]}}"
    SPELLED-ALONE
    \ An outer variable's `=` drops an earlier slot's null test of its column.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER(?o = t:601) FILTER EXISTS { ?z t:94 ?s } }"
-   s" t2.id = t1.id" s" .id IS NOT NULL"
+   s" t3.id = t1.id" s" .id IS NOT NULL"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'}}]}}"
    SPELLED-ALONE
    \ An EXISTS's `=` with the outer row drops a kept row's earlier null
@@ -971,7 +973,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ON-NODES
    \ An EXISTS reading a maybe bound outer variable tests its column once.
    s" SELECT ?s ?o WHERE { ?s rdfs:label ?l OPTIONAL { { SELECT ?s ?o WHERE { ?s t:94 ?o } } } FILTER EXISTS { ?o t:94 ?z } }"
-   s" t5.id IS NOT NULL" 1
+   s" t6.id IS NOT NULL" 1
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:20'}},{'s':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'}},{'s':{'type':'uri','value':'urn:test:43'}}]}}"
    SPELLED-TIMES
    \ The FILTER reads ?f, bound maybe by the first OPTIONAL and always by the
@@ -987,7 +989,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    \ An outer variable in two slots on one column meets it once.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER EXISTS { ?s t:94 ?s } }"
-   s" t2.id = t1.id" 1
+   s" t3.id = t1.id" 1
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'}},{'s':{'type':'uri','value':'urn:test:602'}}]}}"
    SPELLED-TIMES
    \ A FILTER written twice is one condition.
@@ -1238,11 +1240,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ grouped by its key; a HAVING on ?p would hide a group with ?p unbound.
 : MISSING-ROWS ( -- )
    s" SELECT * WHERE { ?s ?p ?o }"
-   s" LEFT JOIN (SELECT * FROM sparql_test.predicate WHERE pid <> 710) AS up"
+   s" LEFT JOIN t1 AS up"
    s" SELECT * WHERE { ?s ?p ?o FILTER(?p != t:71) }"
    [: MISSING-AS ;] ARENA:WITH
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
-   s" (SELECT a.p FROM (SELECT * FROM sparql_test.predicate WHERE pid <> 710) AS a WHERE a.pid = "
+   s" (SELECT a.p FROM t1 AS a WHERE a.pid = "
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o FILTER(?p != t:71) } GROUP BY ?p"
    [: MISSING-AS ;] ARENA:WITH ;
 
@@ -1259,17 +1261,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ `from`.
 : SCOPE-READS ( -- )
    s" SELECT ?s ?o WHERE { ?s t:70 ?o }"
-   s" VALUES (99,72,720,40,NULL::bigint,12,true,false)) AS u WHERE u.ok) AS u WHERE u.pid = ANY("
+   s" FROM t1 AS u WHERE u.ok) AS u WHERE u.pid = ANY("
    s" EXISTS"
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'},'o':{'type':'uri','value':'urn:test:43'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:40 ?p ?o }"
-   s" WHERE u.ok) AS u WHERE EXISTS (SELECT FROM (SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false)) AS x WHERE x.ok AND x.scope AND "
+   s" FROM t1 AS u WHERE u.ok) AS u WHERE EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
    s" WHERE u.ok AND u.scope) AS u"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:12'}},{'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'p':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:1'}}]}}"
    SCOPED
    s" SELECT ?p ?o WHERE { t:99 ?p ?o }"
-   s" WHERE u.ok) AS u WHERE EXISTS (SELECT FROM (SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (99,72,720,40,NULL::bigint,12,true,false)) AS x WHERE x.ok AND x.scope AND "
+   s" FROM t1 AS u WHERE u.ok) AS u WHERE EXISTS (SELECT FROM t1 AS x WHERE x.ok AND x.scope AND "
    s" WHERE u.ok AND u.scope) AS u"
    s" {'head':{'vars':['p','o']},'results':{'bindings':[]}}"
    SCOPED
@@ -1282,13 +1284,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ where c is true; a read of its object tests the scope.
 : SCOPE-JOINS ( -- )
    s" SELECT ?f ?l WHERE { ?f rdfs:label ?l ; t:70 ?o }"
-   s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok) AS "
-   s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok AND u.scope)"
+   s" FROM t2 AS u WHERE u.ok) AS "
+   s" FROM t2 AS u WHERE u.ok AND u.scope)"
    s" {'head':{'vars':['f','l']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'l':{'type':'literal','value':'b'}},{'f':{'type':'uri','value':'urn:test:42'},'l':{'type':'literal','value':'a'}}]}}"
    SCOPE-JOINED
    s" SELECT ?x ?l WHERE { ?x t:70 ?f . ?f rdfs:label ?l }"
-   s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok AND u.scope)"
-   s" VALUES (97,'Ghost',12,true,false)) AS u WHERE u.ok) AS "
+   s" FROM t4 AS u WHERE u.ok AND u.scope)"
+   s" FROM t4 AS u WHERE u.ok) AS "
    s" {'head':{'vars':['x','l']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'l':{'type':'literal','value':'B'}},{'x':{'type':'uri','value':'urn:test:42'},'l':{'type':'literal','value':'é'}}]}}"
    SCOPE-JOINED ;
 
@@ -1296,7 +1298,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ t:3 outside it stays unseen.
 : SCOPE-TERMS ( -- )
    s" SELECT ?o WHERE { GRAPH t:7 { ?s t:24 ?l . ?s t:23 ?o } }"
-   s" VALUES (3,9,true,false)) AS u WHERE u.ok AND u.scope)" 1
+   s" FROM t4 AS u WHERE u.ok AND u.scope)" 1
    s" {'head':{'vars':['o']},'results':{'bindings':[]}}"
    SCOPE-TERM ;
 
@@ -2312,7 +2314,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?a ?b ?c WHERE { { t:1 rdfs:label ?a, ?b, ?c } UNION { t:2 rdfs:label ?b } UNION { t:5 a t:11 } }"
    s" string(NULL::jsonb), "
    s" {'head':{'vars':['a','b','c']},'results':{'bindings':[{'a':{'type':'literal','value':'Lathe'},'b':{'type':'literal','value':'Lathe'},'c':{'type':'literal','value':'Lathe'}},{'b':{'type':'literal','value':'Mill'}},{}]}}"
-   [: LONG-NAME-STORE ;] HOLDS-ON
+   [: LONG-FROM-STORE ;] HOLDS-ON
    \ Joined by arms, its FILTER reading variables the union binds first.
    s" SELECT ?q ?o WHERE { ?p a t:10 . ?p t:21 ?k { ?p ?q ?o } UNION { ?o ?q ?p FILTER(?o != ?q && ?o != t:3) } }"
    s" {'head':{'vars':['q','o']},'results':{'bindings':[{'q':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Lathe'}},{'q':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:10'}},{'q':{'type':'uri','value':'urn:test:21'},'o':{'type':'uri','value':'urn:test:2'}},{'q':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'q':{'type':'uri','value':'urn:test:31'},'o':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'q':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:5'}},{'q':{'type':'uri','value':'urn:test:80'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
@@ -2867,6 +2869,81 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : UNMET-ROWS ( -- )
    [: UNMET-ROWS-IN ;] ARENA:WITH [: SHADOWED-ROWS-IN ;] ARENA:WITH ;
 
+\ The store's description with one more source, the JSON text.
+: HOST-STORE ( str ^ARENA:arena -- ^texts )
+   {: src:str a:^ :}
+   a TEXT-VEC {: sql:^ :}
+   s" select jsonb_set(s,'{sources}',(s->'sources')||jsonb_build_array($h$"
+   sql VEC:APPEND  src sql VEC:APPEND
+   s" $h$::jsonb))::text from sparql_test.store($1::bigint) s" sql VEC:APPEND
+   sql $ s" 1048576" a KEYED-STORE ;
+
+\ A source of urn:test:90 from F, its subject column id, its object label.
+: LABEL-SOURCE ( str ^ARENA:arena -- str )
+   {: f:str a:^ :}
+   a TEXT-VEC {: out:^ :}
+   s\" {\"from\": \"" out VEC:APPEND  f out VEC:APPEND
+   s\" \", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:90\"}}, \"o\": {\"col\": \"label\", \"shape\": \"string\"}}"
+   out VEC:APPEND  out $ ;
+
+\ A source of urn:test:91 from F, its subject column s, its object o.
+: NEAR-SOURCE ( str ^ARENA:arena -- str )
+   {: f:str a:^ :}
+   a TEXT-VEC {: out:^ :}
+   s\" {\"from\": \"" out VEC:APPEND  f out VEC:APPEND
+   s\" \", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:91\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   out VEC:APPEND  out $ ;
+
+\ On HOST-STORE of the source the query's statement reads F through its
+\ head, and answers the expected document, or fails with the text w.
+: HOST-CASE ( str str str str ^ARENA:arena -- )
+   {: q:str src:str f:str w:str a:^ :}
+   q src a HOST-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   a TEXT-VEC {: h:^ :}
+   s" AS NOT MATERIALIZED (SELECT * FROM " h VEC:APPEND  f h VEC:APPEND
+   s" )" h VEC:APPEND
+   sql $ h $ STR:COUNT-SUB 1 T=
+   w s" {" STR:STARTS-WITH? if
+      doc $ w a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then
+   else doc $ w T$= then ;
+
+\ A head reads no name the statement makes: a call of v0, x.k or k, each in
+\ scope where its source is read, fails naming it; a head's own names answer.
+: HOST-NAMES-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" create schema sparql_hcc" a SETTING
+   s" create function sparql_hcc.tag(x anyelement) returns table(id bigint, label text) language sql as $$ select 2::bigint, 'call of '||x $$"
+   a SETTING
+   s" create function sparql_hcc.near(x jsonb) returns table(s bigint, o bigint) language sql as $$ select sparql_test.id(x), sparql_test.id(x) $$"
+   a SETTING
+   s" create function sparql_hcc.near(x bigint) returns table(s bigint, o bigint) language sql as $$ select x, x $$"
+   a SETTING
+   s" create function sparql_hcc.u(x bigint) returns table(id bigint, label text) language sql as $$ select x, 'u of '||x $$"
+   a SETTING
+   s" SELECT ?s ?l WHERE { VALUES ?s { t:2 } ?s t:90 ?l }" {: valued:str :}
+   s" SELECT ?s ?o WHERE { VALUES ?s { t:77 } ?s t:20* ?o }" {: walked:str :}
+   s" sparql_hcc.tag(v0)" {: tag:str :}
+   valued tag a LABEL-SOURCE tag s\" 42703: column \"v0\" does not exist"
+   a HOST-CASE
+   s" sparql_hcc.near(x.k)" {: xk:str :}
+   walked xk a NEAR-SOURCE xk
+   s\" 42P01: missing FROM-clause entry for table \"x\"" a HOST-CASE
+   s" sparql_hcc.near(k)" {: k:str :}
+   walked k a NEAR-SOURCE k s\" 42703: column \"k\" does not exist"
+   a HOST-CASE
+   s" (SELECT v0 AS id, k AS label FROM (VALUES (2::bigint, true, 'own'), (3, false, 'not')) AS d(v0, ok, k) WHERE ok)"
+   {: own:str :}
+   valued own a LABEL-SOURCE own
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'l':{'type':'literal','value':'own'}}]}}"
+   a HOST-CASE
+   s" (SELECT * FROM sparql_hcc.u(2) AS u)" {: u:str :}
+   valued u a LABEL-SOURCE u
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'l':{'type':'literal','value':'u of 2'}}]}}"
+   a HOST-CASE
+   s" drop schema sparql_hcc cascade" a SETTING ;
+
+: HOST-NAMES ( -- ) [: HOST-NAMES-IN ;] ARENA:WITH ;
+
 \ The query answers ?v14 1. PostgreSQL would copy a BIND it pulls up into each
 \ read, 2^14 in all, then fold them to a constant: only planning memory shows it.
 : CHAIN ( ^VEC:vector<u8> ^ARENA:arena -- )
@@ -2936,7 +3013,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT (COUNT(*) AS ?n) WHERE { VALUES ?s { 1 2 } BIND(RAND() AS ?r) FILTER(?r = ?r) }"
    TWO
    s" SELECT ?x WHERE { ?s t:93 ?o BIND(STR(?o) AS ?x) }"
-   s" sparql.rand(" s" MATERIALIZED"
+   s" sparql.rand(" s"  AS MATERIALIZED"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'literal','value':'sparql.rand('}}]}}"
    SPELLED-ALONE ;
 
@@ -5502,27 +5579,27 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : NODE-READS ( -- )
    \ Equal subject reads of two sources: one EXISTS.
    s" SELECT ?v WHERE { VALUES ?v { t:1 t:999 } ?v t:91? ?v }"
-   s" 1::bigint AS id) AS u WHERE u.id = " 1
+   s" FROM t4 AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}}]}}"
    SPELLED-TIMES
    \ A subject and object on one column: one EXISTS.
    s" SELECT ?v WHERE { VALUES ?v { t:601 t:603 } ?v t:91? ?v }"
-   s" t(id)) AS u WHERE u.id = " 1
+   s" FROM t7 AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:601'}}]}}"
    SPELLED-TIMES
    \ A node read testing no column absorbs the label read.
    s" SELECT ?v WHERE { VALUES ?v { t:1 t:5 t:999 } ?v t:91? ?v }"
-   s" node AS u WHERE u.id = " s" .label IS NOT NULL"
+   s\" FROM \"sparql_test\".node AS u WHERE u.id = " s" .label IS NOT NULL"
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}},{'v':{'type':'uri','value':'urn:test:5'}}]}}"
    SPELLED-ALONE
    \ One column under a part and under its root: one EXISTS.
    s" SELECT ?v WHERE { VALUES ?v { t:7 t:999 } ?v t:91? ?v }"
-   s" 7::bigint AS id) AS u WHERE u.id = " 1
+   s" FROM t8 AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:7'}}]}}"
    SPELLED-TIMES
    \ An equal read of another graph absorbs none of o'k's: t:1 stays.
    s" SELECT ?v WHERE { VALUES ?v { t:1 t:999 } GRAPH <urn:test:o'k> { ?v t:91? ?v } }"
-   s" 1::bigint AS id) AS u WHERE u.id = " 1
+   s" FROM t4 AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}}]}}"
    SPELLED-TIMES
    \ 30 nodes, one t:91 step: 13 node branches for 24 reads, the two constants
@@ -6319,7 +6396,7 @@ TYPED-VARIABLE DRAWS PROP:config
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
    VOLATILE-VALUES VOLATILE-CHOICE FENCES EARLY-EXISTS
    DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS
-   CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS
+   CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS HOST-NAMES
    REWRITES UNBALANCED ;
 
 T-RESET

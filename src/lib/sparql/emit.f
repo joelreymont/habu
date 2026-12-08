@@ -625,6 +625,7 @@ private
    strings state SYNTAX-ARENA @ 16 MAP:HASH-KEY INTERNS-INIT
    NULL-PTR plan PLAN-ROWS-READS !
    al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
+   al store STORE-HEADS @ VEC:COUNT [type] str VEC:NEW plan PLAN-HEAD-NAMES !
    al [type] condition ALLOC:NEW {: no:^ :}
    plan TEXTS s" false" TEXT-REL {: f:^ :}
    f no CONDITION-SQL !  plan f REL-HASH no CONDITION-DIGEST !

@@ -666,10 +666,8 @@ STRUCTURE reader DERIVE addr
 \ or neither.
 ENUM row-test scoped unscoped untested ;ENUM
 
-\ +FROM of the source's `from` where scoped, `unscoped` where unscoped, its
-\ `rows` F where untested; under a rows read's alias, or where F is a call, F
-\ written in place, through the read's list, tested as the item is, the item
-\ staying r's table.
+\ Appends the source's read under the alias to r, tested as t says. A head, a
+\ call or a rows read's list is written around +ROWS-F; item stays r's table.
 : +READ-FROM ( ^plan ^relation ^source row-test str -- )
    {: plan r:^ src:^ t:row-test alias:str :}
    src SOURCE-ORIGIN @ {: o:^ :}
@@ -679,7 +677,14 @@ ENUM row-test scoped unscoped untested ;ENUM
       untested OF o ORIGIN-ROWS @ false false ENDOF
    ;MATCH {: item:str c-test:bool d-test:bool :}
    plan alias ROWS-READ-OF {: rd:^ :}
-   rd NULL-PTR = o ORIGIN-CALL @ 0< and if r item alias +FROM exit then
+   o ORIGIN-HEAD @ {: h:n :}
+   rd NULL-PTR = o ORIGIN-CALL @ 0< and if
+      h 0< if r item alias +FROM exit then
+      o ORIGIN-ROWS @ STR:LEN 0= if
+         r item JOIN-FROM {: from:^ :}
+         plan from h +HEAD from s"  AS " +SQL from alias +TEXT exit
+      then
+   then
    r item JOIN-FROM {: from:^ :}
    rd NULL-PTR = c-test 0= and if
       plan from o +ROWS-F from s"  AS " +SQL from alias +TEXT exit

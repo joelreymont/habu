@@ -615,8 +615,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" a function a shape names is no relation of the statement's own" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"t2\", \"out\": \"o\"}}, \"sources\": []}"
-   s\" 1:38: expected a SQL function name that names no relation the statement names, found `\"t2\"`; qualify `t2` with its schema, as `public.t2`, or rename it: the statement names its own relations `t`, a number and at most one of `p`, `r`, `s` and `w`"
-   arena ST-READ-REJECTS
+   arena READ-STORE STORE-SHAPES @ 0 VEC:AT SHAPE-IN @ s" t2" T$=
    s" host SQL may name a qualified, quoted or other relation" T-LABEL
    s\" \"public.t2\"" arena ST-FROM s" public.t2" T$=
    s\" \"x.t2\"" arena ST-FROM s" x.t2" T$=
@@ -632,6 +631,90 @@ package SPARQL
    s" a column, written after its relation's alias, may be named t2" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"t2\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
    arena READ-STORE STORE-SOURCES @ 0 VEC:AT SOURCE-S @ SLOT-COL @ s" t2" T$= ;
+
+\ A description whose one shape `id` has the members m.
+: ST-SHAPE ( str ^ARENA:arena -- str ) {: m:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", " ST-PART
+   out m ST-PART  out s\" }}, \"sources\": []}" ST-PART  out ST-TEXT ;
+
+\ A description whose one source's `s` column is the JSON string.
+: ST-COLUMN ( str ^ARENA:arena -- str ) {: col:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, " ST-PART
+   out s\" \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": " ST-PART
+   out col ST-PART
+   out s\" , \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ST-PART
+   out ST-TEXT ;
+
+: TEST-HOST-FORMS ( ^ARENA:arena -- ) {: arena :}
+   s" a column name is one name" T-LABEL
+   s\" \"v0 + 1\"" arena ST-COLUMN
+   s\" 1:111: expected a SQL column name that is one name, found `\"v0 + 1\"`; name one column of the FROM item; give an expression as a column of the FROM item, as `(SELECT …, <expression> AS c FROM …)`"
+   arena ST-READ-REJECTS
+   s\" \"\\\"\\\"\"" arena ST-COLUMN
+   s\" 1:111: expected a SQL column name that is one name, found `\"\\\"\\\"\"`; name one column of the FROM item; give an expression as a column of the FROM item, as `(SELECT …, <expression> AS c FROM …)`"
+   arena ST-READ-REJECTS
+   s\" \"\\\"Odd Col\\\"\"" arena ST-COLUMN arena READ-STORE
+   STORE-SOURCES @ 0 VEC:AT SOURCE-S @ SLOT-COL @ s\" \"Odd Col\"" T$=
+   s" a function name is a name, its parts joined by ." T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"f(x)\", \"out\": \"o\"}}, \"sources\": []}"
+   s\" 1:38: expected a SQL function name that is a name, its parts joined by `.`, found `\"f(x)\"`; name the function alone, as `schema.f`: the statement writes the call"
+   arena ST-READ-REJECTS
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"s.\\\"f\\\"\", \"out\": \"o\"}}, \"sources\": []}"
+   arena READ-STORE STORE-SHAPES @ 0 VEC:AT SHAPE-IN @ s\" s.\"f\"" T$=
+   s" a type name is a name, a size and array brackets" T-LABEL
+   s\" \"type\": \"bigint) + (v0\"" arena ST-SHAPE
+   s\" 1:63: expected a SQL type name that is a name, then optionally a size and any `[]`, found `\"bigint) + (v0\"`; write the type by its name, as `timestamptz`, `float8` or `numeric(10,2)`, with `[]` for an array"
+   arena ST-READ-REJECTS
+   s\" \"type\": \"numeric(10,2)[]\"" arena ST-SHAPE arena READ-STORE
+   STORE-SHAPES @ 0 VEC:AT SHAPE-TYPE @ s" numeric(10,2)[]" T$= ;
+
+\ The head of record k's origin.
+: ST-HEAD ( ^store n -- n ) {: store:^ k:n :}
+   store STORE-SOURCES @ k VEC:AT SOURCE-ORIGIN @ ORIGIN-HEAD @ ;
+
+: TEST-HEADS ( ^ARENA:arena -- ) {: arena :}
+   s" a name or a call of literals is written where it is read" T-LABEL
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [" ST-PART
+   out s\" {\"from\": \"t.facts\"" ST-PART  out ST-SLOTS ST-PART
+   out s\" , {\"from\": \"f('x')\"" ST-PART  out ST-SLOTS ST-PART
+   out s\" , {\"from\": \"f(1, 'a'::text)\"" ST-PART  out ST-SLOTS ST-PART
+   out s\" , {\"from\": \"\\\"t\\\".\\\"facts\\\"\"" ST-PART  out ST-SLOTS ST-PART
+   out s\" , {\"from\": \"\\\"f\\\"('x')\"" ST-PART  out ST-SLOTS ST-PART
+   out s\" , {\"from\": \"f('x'::numeric(10,2))\"" ST-PART  out ST-SLOTS ST-PART
+   out s\" , {\"from\": \"(SELECT * FROM t.facts)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"(SELECT * FROM t.facts)\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}" ST-PART
+   out s\" , {\"from\": \"(SELECT * FROM t.facts)\"" ST-PART  out ST-SLOTS ST-PART
+   out s\" , {\"from\": \"f(v0)\"" ST-PART  out ST-SLOTS ST-PART
+   out s\" , {\"rows\": {\"from\": \"(SELECT * FROM t.facts WHERE ok)\", \"where\": \"c\"}" ST-PART
+   out ST-SLOTS ST-PART  out s" ]}" ST-PART
+   out ST-TEXT arena READ-STORE {: store:^ :}
+   store 0 ST-HEAD -1 T=  store 1 ST-HEAD -1 T=  store 2 ST-HEAD -1 T=
+   store 3 ST-HEAD -1 T=  store 4 ST-HEAD -1 T=  store 5 ST-HEAD -1 T=
+   s" one text in sources and a lookup takes one place" T-LABEL
+   store 6 ST-HEAD 0 T=  store 7 ST-HEAD 0 T=
+   store STORE-SOURCES @ 6 VEC:AT SOURCE-P @ SLOT-KEY @ MATCH nullable
+      none OF -2 ENDOF
+      some OF KEY-LOOKUP-HEAD @ ENDOF
+   ;MATCH 0 T=
+   s" a call with a name argument and a rows F take places of their own" T-LABEL
+   store 8 ST-HEAD 1 T=  store 9 ST-HEAD 2 T=
+   store STORE-HEADS @ {: heads:^ :}
+   heads VEC:COUNT 3 T=
+   heads 0 VEC:AT @ s" (SELECT * FROM t.facts)" T$=
+   heads 1 VEC:AT @ s" f(v0)" T$=
+   heads 2 VEC:AT @ s" (SELECT * FROM t.facts WHERE ok)" T$=
+   s" host SQL closes each parenthesis it opens and no other" T-LABEL
+   s\" {\"from\": \"t) SELECT (1\"}"
+   s\" 1:77: expected a SQL FROM item that closes each parenthesis it opens and no other, found `\"t) SELECT (1\"`; balance its parentheses: the statement continues after it"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"(SELECT 1))\"}"
+   s\" 1:77: expected a SQL FROM item that closes each parenthesis it opens and no other, found `\"(SELECT 1))\"`; balance its parentheses: the statement continues after it"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"(SELECT (1)\"}"
+   s\" 1:77: expected a SQL FROM item that closes each parenthesis it opens and no other, found `\"(SELECT (1)\"`; balance its parentheses: the statement continues after it"
+   arena ST-SOURCE-REJECTS ;
 
 : TEST-TERM-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a graph is null or a uri term" T-LABEL
@@ -1008,6 +1091,8 @@ package SPARQL
    [: TEST-HOST-REFERENCES ;] ARENA:WITH
    [: TEST-HOST-UNCLOSED ;] ARENA:WITH
    [: TEST-HOST-HIDDEN ;] ARENA:WITH
+   [: TEST-HOST-FORMS ;] ARENA:WITH
+   [: TEST-HEADS ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
    [: TEST-ESCAPED-TERMS ;] ARENA:WITH
    [: TEST-KEY-REJECTS ;] ARENA:WITH

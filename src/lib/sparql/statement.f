@@ -133,6 +133,14 @@ STRUCTURE ctes DERIVE addr
    last NULL-PTR = if c list CTES-FIRST ! else c last CTE-NEXT ! then
    c list CTES-LAST ! ;
 
+\ +CTE, the CTE put first in the list: a CTE later entries read goes first.
+: +CTE-FIRST ( ^ALLOC:allocator ^ctes str cte-as bool ^rel -- )
+   {: al:^ list:^ name:str as:cte-as rec:bool body:^ :}
+   al name as rec body NEW-CTE {: c:^ :}
+   list CTES-FIRST @ {: first:^ :}
+   first c CTE-NEXT !  c list CTES-FIRST !
+   first NULL-PTR = if c list CTES-LAST ! then ;
+
 \ A rel of the texts with no text and no tail.
 : NEW-REL ( ^texts -- ^rel )
    {: ts:^ :}

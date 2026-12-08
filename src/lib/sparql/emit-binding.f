@@ -17,6 +17,7 @@
 require src/lib/sparql/store.f
 require src/lib/fmt.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/segs.f
 require src/lib/sparql/lex.f
 require src/lib/vector.f
 require src/lib/sparql/iri.f
@@ -151,6 +152,47 @@ private
 \ values read no source, and each FROM item that reads a CTE counts its own.
 : NAMING-ALIAS ( ^plan -- str )
    {: plan :} 1 plan PLAN-SERIAL +! plan plan PLAN-SERIAL @ ALIAS-AT ;
+
+\ Head n's WITH name; its first ask puts the head first in the statement's
+\ WITH, where no column or qualifier the statement writes is in scope.
+: HEAD-NAME ( ^plan n -- str )
+   {: plan k:n :}
+   plan PLAN-HEAD-NAMES @ k VEC:AT {: at:^ :}
+   at @ STR:LEN 0<> if at @ exit then
+   plan NAMING-ALIAS {: name:str :}  name at !
+   plan PLAN-STORE @ STORE-HEADS @ k VEC:AT @ {: f:str :}
+   plan [:
+      plan NEW-SQL dup s" (SELECT * FROM " +SQL dup f +TEXT dup s" )" +SQL >r
+      plan AL plan PLAN-CTES @ name CTE-AS-INLINED false r> +CTE-FIRST
+   ;] IN-STATEMENT name ;
+
+\ Appends head n's WITH name, its copies F's bytes less the name's, as F
+\ written in place would make them.
+: +HEAD ( ^plan ^rel n -- )
+   {: plan v:^ k:n :}
+   plan k HEAD-NAME {: name:str :}
+   v name +SQL
+   plan PLAN-STORE @ STORE-HEADS @ k VEC:AT @ STR:LEN name STR:LEN -
+   v +COPIES ;
+
+\ Appends the origin's `rows` F: its head's name where it has one, which
+\ is no call, else a call by its one rel in the statement.
+: +ROWS-F ( ^plan ^rel ^origin -- )
+   {: plan v:^ o:^ :}
+   o ORIGIN-HEAD @ {: h:n :}
+   h 0< 0= if plan v h +HEAD exit then
+   o ORIGIN-CALL @ {: k:n :}
+   k 0< if v o ORIGIN-ROWS @ +TEXT exit then
+   plan PLAN-CALLS @ k VEC:AT {: r:^ :}
+   r CALL-READ-REL @ NULL-PTR = if
+      plan PLAN-STORE @ STORE-CALLS @ k VEC:AT {: c:^ :}
+      plan PLAN-ARGUMENTS @ SEG-COUNT {: n:n :}
+      n c ROWS-CALL-STRINGS @ VEC:COUNT + CALLS-MOST > if
+         v o ORIGIN-ROWS @ +TEXT exit
+      then
+      plan PLAN-STATEMENT @ NEW-REL {: w:^ :}
+      plan w c +ROWS-CALL  w r CALL-READ-REL !
+   then v r CALL-READ-REL @ END-OPEN ;
 
 \ The next alias, for a read of the source, and its rows read where the
 \ source has `rows`, in the statement's allocator: no region's end frees it.
@@ -679,12 +721,13 @@ private
    {: plan where:^ k:^ alias:str :}
    plan where alias k KEY-COL @ +COL ;
 
-\ Appends `(SELECT a.c FROM F2 AS a WHERE a.c2 = <k's column under alias>)`,
-\ column c of key k's `lookup` F2 on c2, c its slot's col.
+\ Appends `(SELECT a.c FROM F2 AS a WHERE a.c2 = <k's column under alias>)`:
+\ c the slot's col of key k, c2 its `lookup`'s on, F2 its item or head name.
 : +LOOKUP-SQL ( ^plan ^rel ^key str -- )
    {: plan v:^ k:^ alias:str :}
    v s" (SELECT a." +SQL v k KEY-SLOT-COL @ +SQL
-   v s"  FROM " +SQL v k KEY-FROM @ +TEXT
+   v s"  FROM " +SQL k KEY-LOOKUP-HEAD @ {: h:n :}
+   h 0< if v k KEY-FROM @ +TEXT else plan v h +HEAD then
    v s"  AS a WHERE a." +SQL v k KEY-ON @ +SQL
    v s"  = " +SQL plan v k alias +KEY-COL v s" )" +SQL ;
 
@@ -706,9 +749,8 @@ private
       then
    loop false ;
 
-\ The number of key k's join among its part's under j, from 0; the first
-\ time, appends `LEFT JOIN F2 AS A ON A.c2 = <k's column under alias>` to
-\ j's FROM.
+\ Key k's join number among its part's under j, from 0; its first ask appends
+\ `LEFT JOIN F2 AS A ON A.c2 = <k's column under alias>`, F2 as +LOOKUP-SQL's.
 : +LOOKUP-JOIN ( ^plan ^joins ^key str -- n )
    {: plan j:^ k:^ alias:str :}
    j JOINS-KEYS @ k KEY-INDEX {: idx:n had:bool :}
@@ -717,7 +759,9 @@ private
    j JOINS-FROM @ {: r:^ :}
    r s"  LEFT JOIN " +JOIN
    r RELATION-FROM @ {: from:^ :}
-   from k KEY-FROM @ +TEXT from s"  AS " +SQL
+   k KEY-LOOKUP-HEAD @ {: h:n :}
+   h 0< if from k KEY-FROM @ +TEXT else plan from h +HEAD then
+   from s"  AS " +SQL
    from k alias idx +JOIN-ALIAS from s"  ON " +SQL
    from k alias idx +JOIN-ALIAS from s" ." +SQL
    from k KEY-ON @ +SQL from s"  = " +SQL plan from k alias +KEY-COL idx ;

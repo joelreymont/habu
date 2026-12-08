@@ -132,11 +132,22 @@
 \ wherever x >= v is, x a value of a column whose `digest` is f and v a
 \ value a statement compares with it in SQL; a name no slot's `digest`
 \ gives says nothing. `keys` and `shapes` come before `sources`, and no
-\ object holds a member the format does not name. No SQL text it names, a
-\ FROM item or a column, function or type name, holds a parameter
+\ object holds a member the format does not name.
+\ A column name is one part, a function name parts joined by `.`, and a
+\ type name parts joined by `.`, then optionally `(n)` or `(n,m)`, n and m
+\ digits, then any number of `[]`, nothing between; a part is an identifier
+\ or a non-empty "…" name, as read below. No FROM item holds a parameter
 \ reference: the compile numbers the statement's parameters from $1. A
 \ description not in the format is the host's defect, rejected with
 \ JSON:E-MEMBER at its place.
+\ A FROM item closes each parenthesis it opens and no other. One that is a
+\ name, or a call of one or more arguments, each a '…' string holding
+\ neither `''` nor `\` or a token that starts with a digit, which `label =>`
+\ may precede and `::type` follow, is written where it is read. Any other is
+\ written once at the statement's head as `(SELECT * FROM F)`, where no
+\ column or qualifier of the statement's is in scope, and read by name;
+\ PostgreSQL plans it in place unless it calls a volatile function, which
+\ makes it one evaluation per statement.
 \ The keys text is a JSON object naming key sets of `keys`, each `{c: a}`,
 \ c a constant's text: an IRI, or the lexical form of a plain xsd:string
 \ literal (written `"x"` or `"x"^^xsd:string`), and a, a string, c's keys
@@ -218,6 +229,9 @@ STRUCTURE key DERIVE addr
    FIELD on str
    FIELD part n  \ its slot's, 1 p or 2 o; 0 for a subject's, an `only` or a `cols` entry's
    FIELD slot-col str  \ its slot's col where part is set, else empty
+   \ The `lookup` item's place in the store's heads, -1 for one written where
+   \ it is read; 0 and unread in a key without a `lookup`.
+   FIELD lookup-head n
 ;STRUCTURE
 
 STRUCTURE pair DERIVE addr FIELD col str FIELD call str ;STRUCTURE
@@ -271,6 +285,9 @@ STRUCTURE origin DERIVE addr
    FIELD unscoped str  \ F's rows where c is true, for a source with `scope`; else empty
    FIELD rows str  \ its `rows` F, empty for a source without `rows`
    FIELD call n  \ F's place in the store's calls, -1 for no such call
+   \ F's place in the store's heads, -1 for an F written where it is read;
+   \ F the `rows` F where there is one, else `from`.
+   FIELD head n
    FIELD where str  \ its `rows` c, empty for a source without `rows`
    FIELD scope str  \ its `rows` d, else empty
    FIELD implies ^VEC:vector<str>  \ its `rows`' `implies`, else empty
@@ -312,6 +329,7 @@ STRUCTURE store OPAQUE DERIVE addr
    \ it, then `terms`' count: text m's run is runs[m] to before runs[m+1].
    FIELD runs ^VEC:vector<n>
    FIELD calls ^VEC:vector<rows-call>  \ each `rows` F that is one, once
+   FIELD heads ^VEC:vector<str>  \ each FROM item the statement writes once at its head, once
 ;STRUCTURE
 
 private
@@ -429,6 +447,8 @@ STRUCTURE reading DERIVE addr
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
    FIELD called ^n  \ a MAP of each call's text to its place in calls
    FIELD calls ^VEC:vector<rows-call>
+   FIELD headed ^n  \ a MAP of each written-once item's text to its place in heads
+   FIELD heads ^VEC:vector<str>
    FIELD blocks ^VEC:vector<record-block>  \ one for each source, in order
    FIELD records n  \ the records the blocks hold
    FIELD writer ^JSON:writer  \ Writes a term text with an escape.
@@ -590,6 +610,23 @@ create SQL-CLASSES
          t p 1+ BYTE-AT q = if p 2 + else p 1+ exit then
       else b [char] \ = escapes and if p 2 + else p 1+ then then
    repeat drop len 1+ ;
+
+\ Past a name part here: an identifier or a non-empty closed "…"; else -1.
+: PAST-PART ( str n -- n )
+   {: t:str at:n :}
+   t at BYTE-AT {: b:n :}
+   b IDENT-START? if t at TOKEN-LEN at + exit then
+   b [char] " <> if -1 exit then
+   t at 1+ [char] " false PAST-QUOTED {: e:n :}
+   e t STR:LEN > e at 2 + = or if -1 else e then ;
+
+\ Past name parts at the offset joined by `.` alone; -1 where none.
+: PAST-PARTS ( str n -- n )
+   {: t:str at:n :}
+   at begin
+      t swap PAST-PART dup 0< if exit then
+      t over BYTE-AT [char] . = while 1+
+   repeat ;
 
 \ Past the `--` comment at the offset, to its line's end; length + 1 where
 \ no line break ends it.
@@ -759,11 +796,11 @@ create SQL-CLASSES
    b SQL-SPACE? c SQL-DASH = c SQL-SLASH = or e p - 1 > and or if dot exit then
    false ;
 
-\ In SQL text that closes its quotes and comments, past a `.` if dot: the first
-\ unqualified name the statement's own relations hide or `U&"` name, else empty.
-: HIDDEN-NAME ( str bool -- str )
-   {: t:str dot:bool :}
-   dot 0 begin dup t STR:LEN < while
+\ In SQL text that closes its quotes and comments: the first unqualified name
+\ the statement's own relations hide or `U&"` name, else empty.
+: HIDDEN-NAME ( str -- str )
+   {: t:str :}
+   false 0 begin dup t STR:LEN < while
       {: after:bool p:n :} t p PAST-SQL-TOKEN {: e:n :}
       t p BYTE-AT {: b:n :}
       b IDENT-START? t p TOKEN-LEN e p - = and if
@@ -800,29 +837,155 @@ create SQL-CLASSES
    then
    JSON:REJECT-PLACE ;
 
-\ Rejects the SQL text at the reader, what naming it, where it ends inside a
-\ quote or comment or holds a parameter reference or a name HIDDEN-NAME finds.
-: CHECK-SQL ( JSON:reader ^reading str str bool -- JSON:reader )
-   {: rd:^ what:str sql:str dot:bool :}
+\ Whether SQL text that closes its quotes and comments closes each
+\ parenthesis it opens and no other.
+: BALANCED? ( str -- bool )
+   {: t:str :}
+   0 0 begin dup t STR:LEN < while
+      {: depth:n p:n :} t p BYTE-AT {: b:n :}
+      depth b [char] ( = if 1+ then b [char] ) = if 1- then {: d:n :}
+      d 0< if false exit then
+      d t p PAST-SQL-TOKEN
+   repeat drop 0= ;
+
+\ Rejects the SQL text, what naming it, that ends inside a quote or comment,
+\ holds a parameter reference or a HIDDEN-NAME, or fails BALANCED?.
+: CHECK-SQL ( JSON:reader ^reading str str -- JSON:reader )
+   {: rd:^ what:str sql:str :}
    sql 0 REFERENCE-OR-END {: p:n :}  sql STR:LEN {: len:n :}
    p len > if JSON:READ-PLACE rd what UNCLOSED-REJECT then
    p len < if
       sql p REFERENCE nip p - {: k:n :}
       JSON:READ-PLACE rd what sql p k STR:SLICE REFERENCE-REJECT
    then
-   sql dot HIDDEN-NAME {: name:str :}
-   name STR:LEN 0= if exit then
-   JSON:READ-PLACE rd what name HIDDEN-REJECT ;
+   sql HIDDEN-NAME {: name:str :}
+   name STR:LEN 0<> if JSON:READ-PLACE rd what name HIDDEN-REJECT then
+   sql BALANCED? if exit then
+   JSON:READ-PLACE rd READING-WORK @ ARENA:ALLOCATOR what
+   s"  that closes each parenthesis it opens and no other" JOIN-IN$
+   s" balance its parentheses: the statement continues after it"
+   JSON:REJECT-PLACE ;
+
+\ What a SQL text names.
+ENUM host-text column function type item ;ENUM
+
+\ Past a type name at the offset: parts, then optionally `(n)` or `(n,m)`, n
+\ and m digits, then any number of `[]`; -1 where none.
+: PAST-TYPE ( str n -- n )
+   {: t:str at:n :}
+   t at PAST-PARTS dup 0< if exit then
+   t over BYTE-AT [char] ( = if
+      1+ t over PAST-DIGITS {: open:n e:n :}
+      e open = if -1 exit then
+      t e BYTE-AT [char] , = if
+         t e 1+ PAST-DIGITS dup e 1+ = if drop -1 exit then
+      else e then
+      t over BYTE-AT [char] ) <> if drop -1 exit then 1+
+   then
+   begin t over s" []" HOLDS-HERE? while 2 + repeat ;
 
 \ A SQL name, which PostgreSQL would reject empty or holding U+0000 only
-\ when the statement runs.
-: NAME$ ( JSON:reader ^reading str str bool -- JSON:reader str )
-   {: rd:^ what:str fix:str dot:bool :}
+\ when the statement runs, in the form its kind takes.
+: NAME$ ( JSON:reader ^reading str str host-text -- JSON:reader str )
+   {: rd:^ what:str fix:str kind:host-text :}
    REQUIRE-STRING rd SAVED$ {: name:str :}
    name ZERO? if JSON:READ-PLACE ZERO-REJECT then
-   rd what name dot CHECK-SQL
-   name STR:LEN 0<> if name exit then
-   JSON:READ-PLACE what fix JSON:REJECT-PLACE ;
+   name STR:LEN 0= if JSON:READ-PLACE what fix JSON:REJECT-PLACE then
+   kind MATCH host-text
+      column OF name 0 PAST-PART
+         s"  that is one name"
+         s" name one column of the FROM item; give an expression as a column of the FROM item, as `(SELECT …, <expression> AS c FROM …)`"
+      ENDOF
+      function OF name 0 PAST-PARTS
+         s"  that is a name, its parts joined by `.`"
+         s" name the function alone, as `schema.f`: the statement writes the call"
+      ENDOF
+      type OF name 0 PAST-TYPE
+         s"  that is a name, then optionally a size and any `[]`"
+         s" write the type by its name, as `timestamptz`, `float8` or `numeric(10,2)`, with `[]` for an array"
+      ENDOF
+      item OF rd what name CHECK-SQL name STR:LEN s" " s" " ENDOF
+   ;MATCH {: e:n tail:str fix2:str :}
+   e name STR:LEN = if name exit then
+   JSON:READ-PLACE rd READING-WORK @ ARENA:ALLOCATOR what tail JOIN-IN$ fix2
+   JSON:REJECT-PLACE ;
+
+\ The PAST- words from here on answer the offset past what they read at
+\ the offset, -1 where it is not there or the offset is -1.
+: PAST-SPACES ( str n -- n )
+   {: t:str at:n :}
+   at 0< if -1 exit then
+   at begin
+      dup t STR:LEN < if t STR:DATA over + c@ 33 < else false then
+   while 1+ repeat ;
+
+\ A quoted string that holds neither `''` nor `\`.
+: PAST-STRING ( str n -- n )
+   {: t:str at:n :}
+   t STR:LEN at 1+ ?do
+      t STR:DATA i + c@ {: b:n :}
+      b [char] \ = if -1 unloop exit then
+      b [char] ' = if i 1+ unloop exit then
+   loop -1 ;
+
+\ An argument's `name =>` and the spaces after it, if it has one.
+: PAST-LABEL ( str n -- n )
+   {: t:str at:n :}
+   t t at PAST-PARTS PAST-SPACES {: e:n :}
+   t e s" =>" HOLDS-HERE? if t e 2 + PAST-SPACES else at then ;
+
+\ A value's `::type`, if it has one.
+: PAST-CAST ( str n -- n )
+   {: t:str at:n :}
+   t at s" ::" HOLDS-HERE? if t at 2 + PAST-TYPE else at then ;
+
+\ An argument and the spaces around it, its string literal added to ss: a
+\ string or a token that starts with a digit, so no name.
+: PAST-ARGUMENT ( str n ^VEC:vector<call-string> -- n )
+   {: t:str at:n ss:^ :}
+   t t at PAST-SPACES PAST-LABEL {: v:n :}
+   t v s" '" HOLDS-HERE? if
+      t v PAST-STRING {: e:n :}
+      ss VEC:PUSH {: a:^ :} v a CALL-STRING-FROM ! e a CALL-STRING-END !
+      e
+   else t v BYTE-AT DIGIT? if v t v TOKEN-LEN + else -1 then then {: e:n :}
+   t t e PAST-CAST PAST-SPACES ;
+
+\ Whether F is `name(arguments)`; adds its string literals to ss. An
+\ argument of a form not read here makes F no call.
+: CALL-FORM? ( str ^VEC:vector<call-string> -- bool )
+   {: f:str ss:^ :}
+   f 0 PAST-PARTS {: open:n :}
+   f open s" (" HOLDS-HERE? 0= if false exit then
+   open begin 1+ f swap ss PAST-ARGUMENT f over s" ," HOLDS-HERE? while repeat
+   {: close:n :}
+   f close s" )" HOLDS-HERE? close 1+ f STR:LEN = and ;
+
+\ Whether F is a call and an argument a string literal; adds its literals to
+\ ss.
+: ROWS-CALL? ( str ^VEC:vector<call-string> -- bool )
+   {: f:str ss:^ :}
+   f ss CALL-FORM? ss VEC:COUNT 0<> and ;
+
+\ Whether F is a name or a call CALL-FORM? reads: such an F names no column or
+\ relation of the statement's, so the statement writes it where it is read.
+: IN-PLACE? ( str ^ALLOC:allocator -- bool )
+   {: f:str al:^ :}
+   f 0 PAST-PARTS f STR:LEN = if true exit then
+   f al 0 [type] call-string VEC:NEW CALL-FORM? ;
+
+\ F's place in the heads, added at its first ask; -1 where it is IN-PLACE?.
+: HEAD-PLACE ( ^reading str -- n )
+   {: rd:^ f:str :}
+   rd READING-HEADED @ f MAP:GET MATCH option
+      some OF exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   rd READING-WORK @ ARENA:ALLOCATOR {: work:^ :}
+   f work IN-PLACE? if -1 exit then
+   rd READING-HEADS @ {: heads:^ :}  heads VEC:COUNT {: k:n :}
+   f heads VEC:PUSH !
+   rd READING-HEADED work MAP:ROOM  k rd READING-HEADED @ f MAP:SET  k ;
 
 \ The string, decoded into arena a where it holds an escape, rejected where
 \ it holds U+0000, which only an escape can write.
@@ -1011,23 +1174,23 @@ create SQL-CLASSES
    k 0 = if
       rd s" a SQL function name"
       s" name the function from a term to the shape's value in `in`"
-      false NAME$ shape SHAPE-IN ! exit
+      HOST-TEXT-FUNCTION NAME$ shape SHAPE-IN ! exit
    then
    k 1 = if
       rd s" a SQL function name"
       s" name the function from the shape's value to a term in `out`"
-      false NAME$ shape SHAPE-OUT ! exit
+      HOST-TEXT-FUNCTION NAME$ shape SHAPE-OUT ! exit
    then
    k 2 = if rd READ-HOLDS shape SHAPE-HOLDS ! exit then
    k 3 = if
       rd s" a SQL type name"
       s" name the SQL type of the shape's values in `type`, or remove `type`"
-      false NAME$ shape SHAPE-TYPE ! exit
+      HOST-TEXT-TYPE NAME$ shape SHAPE-TYPE ! exit
    then
    k 4 = if
       rd s" a SQL function name"
       s" name the function from the shape's value to a date in `day`, or remove `day`"
-      false NAME$ shape SHAPE-DAY ! exit
+      HOST-TEXT-FUNCTION NAME$ shape SHAPE-DAY ! exit
    then
    k 5 = if rd item READ-WITHIN exit then
    JSON:READ-PLACE item SHAPE-ITEM-VALUES-AT !
@@ -1373,7 +1536,7 @@ create SQL-CLASSES
    JSON:READ-NEXT drop
    rd s" a SQL array type name"
    s" name the set's SQL array type in `keys`"
-   false NAME$ {: type:str :}
+   HOST-TEXT-TYPE NAME$ {: type:str :}
    rd READING-SETS @ VEC:PUSH {: set:^ :}
    name set KEY-SET-NAME !  type set KEY-SET-TYPE ! ;
 
@@ -1643,12 +1806,12 @@ create SQL-CLASSES
    name s" from" STR:= if
       rd READING-LOOKUP 0 MARK
       rd s" a SQL FROM item" s" name the lookup's FROM item in `from`"
-      false NAME$ key KEY-FROM ! exit
+      HOST-TEXT-ITEM NAME$ key KEY-FROM ! exit
    then
    name s" on" STR:= if
       rd READING-LOOKUP 1 MARK
       rd s" a SQL column name" s" name the lookup's column in `on`"
-      true NAME$ key KEY-ON ! exit
+      HOST-TEXT-COLUMN NAME$ key KEY-ON ! exit
    then
    s" `from` or `on`" s" remove the member: a lookup has no other"
    JSON:READ-REJECT ;
@@ -1660,7 +1823,8 @@ create SQL-CLASSES
    0 rd READING-LOOKUP !
    begin JSON:READ-NEXT JSON:T-KEY = while rd key LOOKUP-MEMBER repeat
    rd READING-LOOKUP @ 0 s" a member `from`" NEED
-   rd READING-LOOKUP @ 1 s" a member `on`" NEED ;
+   rd READING-LOOKUP @ 1 s" a member `on`" NEED
+   rd key KEY-FROM @ HEAD-PLACE key KEY-LOOKUP-HEAD ! ;
 
 \ A member of a `key`, where keyed, or of an `only`.
 : KEY-MEMBER ( JSON:reader ^reading ^key bool -- JSON:reader )
@@ -1669,7 +1833,7 @@ create SQL-CLASSES
    name s" col" STR:= if
       rd READING-LEAF 0 MARK
       rd s" a SQL column name" s" name the key's column of `from` in `col`"
-      true NAME$ key KEY-COL ! exit
+      HOST-TEXT-COLUMN NAME$ key KEY-COL ! exit
    then
    name s" set" STR:= if
       rd READING-LEAF 1 MARK rd SET-AT key KEY-SET ! exit
@@ -1701,12 +1865,12 @@ create SQL-CLASSES
    name s" col" STR:= if
       rd READING-LEAF 0 MARK
       rd s" a SQL column name" s" name the pair's key column of `from` in `col`"
-      true NAME$ pair PAIR-COL ! exit
+      HOST-TEXT-COLUMN NAME$ pair PAIR-COL ! exit
    then
    name s" call" STR:= if
       rd READING-LEAF 1 MARK
       rd s" a SQL function name" s" name the pair's function in `call`"
-      false NAME$ pair PAIR-CALL ! exit
+      HOST-TEXT-FUNCTION NAME$ pair PAIR-CALL ! exit
    then
    s" `col` or `call`" s" remove the member: a pair has no other"
    JSON:READ-REJECT ;
@@ -1803,7 +1967,7 @@ create SQL-CLASSES
    {: rd:^ r:^ k:n :}
    k 0 = if
       rd s" a SQL column name" s" name the slot's column of `from` in `col`"
-      true NAME$ r SLOT-READ-COL ! exit
+      HOST-TEXT-COLUMN NAME$ r SLOT-READ-COL ! exit
    then
    k 1 = if rd SHAPE-NAMED r SLOT-READ-SHAPE ! exit then
    k 2 = if
@@ -1816,18 +1980,18 @@ create SQL-CLASSES
    k 9 = if
       rd s" a SQL function name"
       s" name the function the column is indexed through"
-      false NAME$ r SLOT-READ-DIGEST ! exit
+      HOST-TEXT-FUNCTION NAME$ r SLOT-READ-DIGEST ! exit
    then
    k 10 = if
       rd s" a SQL column name"
       s" name the boolean column of `from` true where the slot's column holds a value"
-      true NAME$ r SLOT-READ-PRESENT ! exit
+      HOST-TEXT-COLUMN NAME$ r SLOT-READ-PRESENT ! exit
    then
    k 11 = if rd READ-CARRIES NULLABLE:SOME r SLOT-READ-CARRIES ! exit then
    k 12 = if
       rd s" a SQL column name"
       s" name the boolean column of `from` true where the entry holds the slot's value"
-      true NAME$ r SLOT-READ-GUARD ! exit
+      HOST-TEXT-COLUMN NAME$ r SLOT-READ-GUARD ! exit
    then
    FLAG k 7 = if r SLOT-READ-UNIQUE ! exit then
    r SLOT-READ-NOTNULL ! ;
@@ -2161,71 +2325,6 @@ create SQL-CLASSES
       some OF drop true ENDOF
    ;MATCH and ;
 
-\ The PAST- words from here on answer the offset past what they read at
-\ the offset, -1 where it is not there or the offset is -1.
-: PAST-SPACES ( str n -- n )
-   {: t:str at:n :}
-   at 0< if -1 exit then
-   at begin
-      dup t STR:LEN < if t STR:DATA over + c@ 33 < else false then
-   while 1+ repeat ;
-
-\ A name, its parts joined by `.`, or an unsigned number. No part starts with
-\ `$`, which opens a dollar quote or a parameter.
-: PAST-NAME ( str n -- n )
-   {: t:str at:n :}
-   at 0< if -1 exit then
-   at begin
-      {: p:n :} t p TOKEN-LEN {: k:n :}
-      k 0= if -1 exit then
-      t STR:DATA p + c@ [char] $ = if -1 exit then
-      p k + t over s" ." HOLDS-HERE? while 1+
-   repeat ;
-
-\ A quoted string that holds neither `''` nor `\`.
-: PAST-STRING ( str n -- n )
-   {: t:str at:n :}
-   t STR:LEN at 1+ ?do
-      t STR:DATA i + c@ {: b:n :}
-      b [char] \ = if -1 unloop exit then
-      b [char] ' = if i 1+ unloop exit then
-   loop -1 ;
-
-\ An argument's `name =>` and the spaces after it, if it has one.
-: PAST-LABEL ( str n -- n )
-   {: t:str at:n :}
-   t t at PAST-NAME PAST-SPACES {: e:n :}
-   t e s" =>" HOLDS-HERE? if t e 2 + PAST-SPACES else at then ;
-
-\ A value's `::type`, if it has one.
-: PAST-CAST ( str n -- n )
-   {: t:str at:n :}
-   t at s" ::" HOLDS-HERE? 0= if at exit then
-   t at 2 + PAST-NAME
-   begin t over s" []" HOLDS-HERE? while 2 + repeat ;
-
-\ An argument and the spaces around it, its string literal added to ss.
-: PAST-ARGUMENT ( str n ^VEC:vector<call-string> -- n )
-   {: t:str at:n ss:^ :}
-   t t at PAST-SPACES PAST-LABEL {: v:n :}
-   t v s" '" HOLDS-HERE? if
-      t v PAST-STRING {: e:n :}
-      ss VEC:PUSH {: a:^ :} v a CALL-STRING-FROM ! e a CALL-STRING-END !
-      e
-   else t v PAST-NAME then {: e:n :}
-   t t e PAST-CAST PAST-SPACES ;
-
-\ Whether F is `name(arguments)` and an argument a string literal; adds its
-\ literals to ss. An argument of a form not read here makes F no call.
-: ROWS-CALL? ( str ^VEC:vector<call-string> -- bool )
-   {: f:str ss:^ :}
-   f 0 PAST-NAME {: open:n :}
-   f open s" (" HOLDS-HERE? 0= if false exit then
-   open begin 1+ f swap ss PAST-ARGUMENT f over s" ," HOLDS-HERE? while repeat
-   {: close:n :}
-   f close s" )" HOLDS-HERE? close 1+ f STR:LEN = and
-   ss VEC:COUNT 0<> and ;
-
 \ F's place in the calls, added at its first source; -1 where it is none.
 : CALL-PLACE ( ^reading str -- n )
    {: rd:^ f:str :}
@@ -2259,6 +2358,10 @@ create SQL-CLASSES
    src SOURCE-READ-UNSCOPED @ org ORIGIN-UNSCOPED !
    src SOURCE-READ-ROWS @ org ORIGIN-ROWS !
    rd src SOURCE-READ-ROWS @ CALL-PLACE org ORIGIN-CALL !
+   src SOURCE-READ-ROWS @ {: rows:str :}
+   org ORIGIN-CALL @ 0< if
+      rd rows STR:LEN 0<> if rows else src SOURCE-READ-FROM @ then HEAD-PLACE
+   else -1 then org ORIGIN-HEAD !
    src SOURCE-READ-WHERE @ org ORIGIN-WHERE !
    src SOURCE-READ-SCOPE @ org ORIGIN-SCOPE !
    rd READING-IMPLIES @ {: from:^ :}
@@ -2398,7 +2501,7 @@ create SQL-CLASSES
    begin JSON:READ-NEXT JSON:T-ARR-END <> while
       rd s" a SQL column name"
       s" name a boolean column of `rows` that its `where` and `scope` make true"
-      true NAME$ rd READING-IMPLIES @ VEC:PUSH !
+      HOST-TEXT-COLUMN NAME$ rd READING-IMPLIES @ VEC:PUSH !
    repeat ;
 
 : ROWS-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -2407,18 +2510,18 @@ create SQL-CLASSES
    name s" from" STR:= if
       rd READING-LEAF 0 MARK
       rd s" a SQL FROM item" s" name the FROM item `rows` reads in `from`"
-      false NAME$ src SOURCE-READ-ROWS ! exit
+      HOST-TEXT-ITEM NAME$ src SOURCE-READ-ROWS ! exit
    then
    name s" where" STR:= if
       rd READING-LEAF 1 MARK
       rd s" a SQL column name" s" name the boolean column of `rows` in `where`"
-      true NAME$ src SOURCE-READ-WHERE ! exit
+      HOST-TEXT-COLUMN NAME$ src SOURCE-READ-WHERE ! exit
    then
    name s" scope" STR:= if
       rd READING-LEAF 2 MARK
       rd s" a SQL column name"
       s" name the scope column of `rows` in `scope`, or remove `scope`"
-      true NAME$ src SOURCE-READ-SCOPE ! exit
+      HOST-TEXT-COLUMN NAME$ src SOURCE-READ-SCOPE ! exit
    then
    name s" implies" STR:= if
       rd READING-LEAF 3 MARK rd READ-IMPLIES exit
@@ -2487,7 +2590,7 @@ create SQL-CLASSES
    src SOURCE-READ-SEEN k MARK
    k 0 = if
       rd s" a SQL FROM item" s" name the FROM item the source reads in `from`"
-      false NAME$ src SOURCE-READ-FROM ! exit
+      HOST-TEXT-ITEM NAME$ src SOURCE-READ-FROM ! exit
    then
    k 1 = if rd READ-ROWS exit then
    k 2 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
@@ -2683,6 +2786,10 @@ create SQL-CLASSES
    al calls VEC:COUNT [type] rows-call VEC:NEW {: called:^ :}
    calls VEC:COUNT 0 ?do calls i VEC:AT @ called i VEC:AT ! loop
    called store STORE-CALLS !
+   rd READING-HEADS @ {: heads:^ :}
+   al heads VEC:COUNT [type] str VEC:NEW {: headed:^ :}
+   heads VEC:COUNT 0 ?do heads i VEC:AT @ headed i VEC:AT ! loop
+   headed store STORE-HEADS !
    al blocks VEC:COUNT [type] origin VEC:NEW {: origins:^ :}
    al rd READING-RECORDS @ [type] source VEC:NEW store STORE-SOURCES !
    0 blocks VEC:COUNT 0 ?do
@@ -2738,7 +2845,8 @@ create SQL-CLASSES
       s" list the digests that keep order in an array" JSON:READ-REJECT
    then
    begin JSON:READ-NEXT JSON:T-ARR-END <> while
-      rd s" a SQL function name" s" name a digest that keeps order" false NAME$
+      rd s" a SQL function name" s" name a digest that keeps order"
+      HOST-TEXT-FUNCTION NAME$
       rd READING-ORDERED @ VEC:PUSH !
    repeat ;
 
@@ -2832,6 +2940,7 @@ create SQL-CLASSES
    al 0 [type] str VEC:NEW rd READING-IMPLIES !
    al 0 [type] n VEC:NEW rd READING-GRAPHS !
    al 0 [type] rows-call VEC:NEW rd READING-CALLS !
+   al 0 [type] str VEC:NEW rd READING-HEADS !
    al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
    al 0 [type] carry-read VEC:NEW rd READING-CARRIES !
    al 0 [type] slot VEC:NEW rd READING-S !
@@ -2851,6 +2960,7 @@ create SQL-CLASSES
    0 rd READING-RECORDS !
    rd NEW-VECTORS-OF
    rd READING-NAMED 8 work MAP-FOR  rd READING-CALLED 8 work MAP-FOR
+   rd READING-HEADED 8 work MAP-FOR
    work NEW-WRITER rd READING-WRITER !
    rd NEW-RECORDS-OF
    rd ;

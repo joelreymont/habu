@@ -599,6 +599,8 @@ STRUCTURE plan DERIVE addr
    FIELD strings interns  \ the string parameters' numbers by text
    FIELD rows-reads ^rows-read  \ the newest rows read, NULL-PTR before one
    FIELD calls ^VEC:vector<call-read>  \ by the place in the store's calls
+   \ By the place in the store's heads: its WITH name, empty until first read.
+   FIELD head-names ^VEC:vector<str>
    \ By node PARSE made, each below 65,536 in 16,384 characters.
    FIELD numbers ^VEC:vector<u16>  \ its term's parameter number, 0 for none
    FIELD kept-places ^VEC:vector<u16>  \ its kept place plus 1, 0 for none

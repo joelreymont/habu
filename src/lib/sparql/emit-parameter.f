@@ -370,22 +370,6 @@ private
    v f at f STR:LEN at - STR:SLICE +SQL
    f STR:LEN v SQL-LEN - v +COPIES ;
 
-\ Appends the origin's `rows` F, a call by its one rel in the statement.
-: +ROWS-F ( ^plan ^rel ^origin -- )
-   {: plan v:^ o:^ :}
-   o ORIGIN-CALL @ {: k:n :}
-   k 0< if v o ORIGIN-ROWS @ +TEXT exit then
-   plan PLAN-CALLS @ k VEC:AT {: r:^ :}
-   r CALL-READ-REL @ NULL-PTR = if
-      plan PLAN-STORE @ STORE-CALLS @ k VEC:AT {: c:^ :}
-      plan PLAN-ARGUMENTS @ SEG-COUNT {: n:n :}
-      n c ROWS-CALL-STRINGS @ VEC:COUNT + CALLS-MOST > if
-         v o ORIGIN-ROWS @ +TEXT exit
-      then
-      plan PLAN-STATEMENT @ NEW-REL {: w:^ :}
-      plan w c +ROWS-CALL  w r CALL-READ-REL !
-   then v r CALL-READ-REL @ END-OPEN ;
-
 \ Numbers map's marked parameters, each mark becoming its new number, and
 \ rewrites the statement from sql's offset by map where one is unread.
 : NUMBER-READ ( ^VEC:vector<u8> n ^VEC:vector<u16> -- )
