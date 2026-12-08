@@ -133,6 +133,17 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" program-diagnostic-definer.f:29:23" path GE-EXPECT-ERR-HAS
    s" error[E-MISMATCH]: the `does>` clause of TD" path GE-EXPECT-ERR-HAS ;
 
+\ A definition a multi-error load rejected leaves its name free: the next load
+\ rejects the same body again, and a good definition or TYPED-VARIABLE after it
+\ in a load is published.
+: FREE-NAME ( -- )
+   s" test/program-diagnostic-free-name.f" {: path:str :}
+   path RUN-LOAD
+   path GE-EXPECT-OK
+   GT-OUT$ S\" 1\n1\n6\n1\n1\nok\n" STR:= 0= if s" free name" GE-FAIL then
+   RECORDS 4 <> if s" free name reports" GE-FAIL then
+   GT-ERR$ s" error[E-INPUT-UNDERFLOW]" STR:COUNT-SUB 4 <> if s" free name rejections" GE-FAIL then ;
+
 \ A computed 0 that a top-level call throws stops its text with one record at
 \ the call: the line after it never runs and hb exits 85. A literal 0 there is
 \ rejected before the line runs.
@@ -447,6 +458,7 @@ create NEED-PATH PATH-CAP allot
    GENERATED-DUPLICATE
    PUBLIC-DUPLICATE
    QUIET-COUNT-ONCE
+   FREE-NAME
    MAP-REJECTS
    HB-TARGET-LINUX? if MAP-LIMITED then
    FSIZE-FORK

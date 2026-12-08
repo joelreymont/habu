@@ -958,6 +958,32 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    PROCESS:ENDING>RC RC>N 0 T=
    CMD:OUT$ s" check-verify: verified" STR:CONTAINS? TTRUE ;
 
+1024 BUFFER: FREE-IN
+variable FREE-BOUND
+
+\ Whether LINE is the use of BADY at byte 544 (18:3) bound to the good BADY at
+\ byte 521 (17:3).
+: FREE-USE? ( str -- bool )
+   {: line:str :}
+   line S\" check-verify: use {\"byte_start\":544," STR:STARTS-WITH?
+   line S\" \"target_start\":521," STR:CONTAINS? and ;
+
+: FREE-NAME-CASE ( CMD:command -- CMD:command )
+   s" the verifier leaves a name a multi-error load rejected free" T-LABEL
+   s" test/program-diagnostic-free-name.f" {: path:str :}
+   10 FREE-IN c!
+   path FREE-IN 1+ 1023 FS:READ-ALL {: got:n :}
+   CMD:RESET
+   s" --load" CMD:ARG+  s" tools/check-verify-child.f" CMD:ARG+
+   s" --" CMD:ARG+  path CMD:ARG+
+   FREE-IN got 1+ >str CMD:IN!
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME
+   PROCESS:ENDING>RC RC>N 0 T=
+   CMD:OUT$ s" E-DUPLICATE-DEFINITION" STR:CONTAINS? TFALSE
+   0 FREE-BOUND !
+   CMD:OUT$ 10 [: FREE-USE? if 1 FREE-BOUND +! then ;] STR:EACH-SPLIT
+   FREE-BOUND @ 1 T= ;
+
 : PROV-VERIFY-CASES ( CMD:command -- CMD:command )
    s" check.f --verify-only rejects a call in a provided file it includes"
    T-LABEL
@@ -986,7 +1012,7 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" and passes the file that requires it" VERIFIES
    s" test/fixtures/require-check/incl-req.f"
    s" and passes a file that includes a file, then requires it" VERIFIES
-   USE-CASES  INDEX-CASE  PROV-VERIFY-CASES ;
+   USE-CASES  INDEX-CASE  FREE-NAME-CASE  PROV-VERIFY-CASES ;
 
 public
 

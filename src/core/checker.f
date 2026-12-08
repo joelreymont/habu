@@ -19421,21 +19421,33 @@ EXPORT CHECKER-RESOLVE:REJECT-QUALIFIED
 EXPORT CHECKER-OVERLAY:DUPLICATE?
 EXPORT CHECKER-OVERLAY:LANDS-REC
 
-\ The duplicate guard of a certifying record. It interns nothing, and
-\ reads the facts NAME lands on first, so an unused engine word is found.
-: CHECKER-CERT-DUP? ( str -- bool )
+\ Whether NAME's newest visible record, left in FEP, is neither deleted nor
+\ a primitive entry's. Interns nothing; reads an unused engine word's facts.
+: CHECKER-RECORD-LIVE? ( str -- bool )
    {: s:str :}
-   CHK-CAND @ 0 <>  CHK-PROBE @ 0 <>  and IF RES-FALSE EXIT THEN
-   s DUPLICATE? IF RES-TRUE EXIT THEN
-   CHK-CAND @ 0 <> IF
-      PASS-FLOOR @ 0 <= IF RES-FALSE EXIT THEN
-      s OWN-RECORD PASS-FLOOR @ >= EXIT
-   THEN
    s LANDS-REC {: rec:^ :}
    rec NULL-PTR <> IF rec FACTS-READ-XT THEN
    s CHECKER-RECORD-SYM? {: sym:n :}
    sym CHECKER-FIND-USIG-SYM 0= IF RES-FALSE EXIT THEN
    sym FEP-OFF@ 1 - PE-ENTRY-EFF? 0= ;
+
+\ Whether the record in FEP is a recovery record, whose name stays free though
+\ the overlay holds it.
+: FEP-RECOVERY? ( -- bool )
+   FEP @ ER.ACTIVE @ EFF-RECOVERY = ;
+
+\ The duplicate guard of a certifying record.
+: CHECKER-CERT-DUP? ( str -- bool )
+   {: s:str :}
+   CHK-CAND @ 0 <>  CHK-PROBE @ 0 <>  and IF RES-FALSE EXIT THEN
+   s CHECKER-RECORD-LIVE? {: live:bool :}
+   live IF FEP-RECOVERY? IF RES-FALSE EXIT THEN THEN
+   s DUPLICATE? IF RES-TRUE EXIT THEN
+   CHK-CAND @ 0 <> IF
+      PASS-FLOOR @ 0 <= IF RES-FALSE EXIT THEN
+      s OWN-RECORD PASS-FLOOR @ >= EXIT
+   THEN
+   live ;
 
 EXPORT CHECKER-OVERLAY:OTHER-SHAPE?
 
@@ -19447,7 +19459,8 @@ EXPORT CHECKER-OVERLAY:OTHER-SHAPE?
 \ The defining-scope question: a package-local tail may shadow an unrelated
 \ global.
 : CHECKER-DEFINED-HERE? ( str -- bool )
-   CHECKER-FIND-USIG ;
+   CHECKER-FIND-USIG 0= IF RES-FALSE EXIT THEN
+   FEP-RECOVERY? 0= ;
 
 \ The name, the token that defines it again, is rejected.
 : CHECKER-DUP-DEFINITION ( str -- )

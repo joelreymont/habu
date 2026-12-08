@@ -23,8 +23,8 @@ s" DQ4" PROGRAM-DIAG-DEFINER:FOUND .
 s" DQU" PROGRAM-DIAG-DEFINER:FOUND .
 s" DQ-NEXT" PROGRAM-DIAG-DEFINER:FOUND .
 
-\ A name rejected in an earlier load is a duplicate in a later one, so this
-\ definer is not DEFR.
+\ A good definer after a rejected one in the same load is published, and so is
+\ what it makes.
 PROGRAM-DIAG-DEFINER:START
 : DEFR2 ( n -- ) drop drop create 0 , does> ( -- n ) @ ;
 : DEFG ( n -- ) create , does> ( -- n ) @ ;
