@@ -132,25 +132,33 @@ private
    k ms VEC:COUNT = if s" {}" exit then
    ms k VEC:AT MEMBER-KEYS @ ;
 
+\ Sets the bit in seen of each node in the tables from this one to the
+\ oldest.
+: MARK-NODES ( nullable<intern-table> ^u8 -- )
+   {: seen :}
+   begin MATCH nullable
+      none OF exit ENDOF
+      some OF {: t:^ :}
+         t INTERN-TABLE-INDEXES @ {: slots:^ :}
+         slots VEC:COUNT 0 ?do
+            slots i VEC:AT @ {: node:n :}
+            seen node 3 rshift + {: at :}
+            at c@ 1 node 7 and lshift or >U8 at c!
+         loop
+         t INTERN-TABLE-OLDER @
+      ENDOF
+   ;MATCH again ;
+
 \ Runs the quotation on each IRI and literal node of the query in node
 \ order, the order the constants first appear; the slots are in hash order.
 : EACH-TERM ( ^syntax [ n -- ] -- )
    {: state each :}
-   state SYNTAX-INTERNS INTERNS-NEWEST @ {: newest:^ :}
-   newest NULL-PTR = if exit then
+   state SYNTAX-INTERNS INTERNS-NEWEST @ {: newest :}
+   newest MATCH nullable none OF exit ENDOF some OF drop ENDOF ;MATCH
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
    state SYNTAX-WORK @ ARENA:ALLOCATOR nodes 7 + 3 rshift ALLOC:BYTES drop
    {: seen :}
-   newest begin dup NULL-PTR <> while
-      {: t:^ :}
-      t INTERN-TABLE-INDEXES @ {: slots:^ :}
-      slots VEC:COUNT 0 ?do
-         slots i VEC:AT @ {: node:n :}
-         seen node 3 rshift + {: at :}
-         at c@ 1 node 7 and lshift or >U8 at c!
-      loop
-      t INTERN-TABLE-OLDER @
-   repeat drop
+   newest seen MARK-NODES
    nodes 1 ?do
       seen i 3 rshift + c@ i 7 and rshift 1 and 0<> if i each execute then
    loop ;
@@ -291,7 +299,7 @@ STRUCTURE part-test DERIVE addr
    FIELD var bool
    FIELD kept n  \ a constant's kept place, else -1
    FIELD known known-term
-   FIELD members ^VEC:vector<str>  \ !(...)'s, else NULL-PTR
+   FIELD members nullable<VEC:vector<str>>  \ !(...)'s
 ;STRUCTURE
 
 \ The JSON texts of the list of IRI nodes, copied into the work arena.
@@ -312,11 +320,11 @@ STRUCTURE part-test DERIVE addr
 : PART-TEST! ( ^plan ^part-test n -- )
    {: plan pt:^ node:n :}
    plan TREE {: state :}
-   node pt PART-TEST-NODE ! NULL-PTR pt PART-TEST-MEMBERS !
+   node pt PART-TEST-NODE ! NULLABLE:NONE pt PART-TEST-MEMBERS !
    -1 pt PART-TEST-KEPT !
    state node VARIABLE? dup pt PART-TEST-VAR ! if exit then
    state node NEGATED? if
-      plan state node NODE-A@ MEMBER-TEXTS pt PART-TEST-MEMBERS !
+      plan state node NODE-A@ MEMBER-TEXTS NULLABLE:SOME pt PART-TEST-MEMBERS !
       exit
    then
    plan WORK-ARENA {: work:^ :}
@@ -348,8 +356,10 @@ STRUCTURE part-test DERIVE addr
 \ own term, or for !(...) one outside it.
 : PART-FITS? ( ^plan ^part-test ^slot -- bool )
    {: plan pt:^ sl:^ :}
-   pt PART-TEST-MEMBERS @ {: ts:^ :}
-   ts NULL-PTR <> if ts sl OUTSIDE? exit then
+   pt PART-TEST-MEMBERS @ MATCH nullable
+      none OF ENDOF
+      some OF sl OUTSIDE? exit ENDOF
+   ;MATCH
    sl SLOT-TERM? if
       plan pt PART-TEST-KEPT @ sl SLOT-TEXT @ KEPT-SAME? exit
    then

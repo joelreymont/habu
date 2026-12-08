@@ -22,6 +22,7 @@
 \ in `.`; an unclosed string, at its line's first `}`, `)` or `]` after its
 \ quote or at its end.
 
+require src/lib/adt/nullable.f
 require src/lib/arena.f
 require src/lib/vector.f
 require src/lib/string.f
@@ -213,7 +214,7 @@ STRUCTURE iri DERIVE addr
 ;STRUCTURE
 
 STRUCTURE intern-table DERIVE addr
-   FIELD older ^intern-table
+   FIELD older nullable<intern-table>
    FIELD indexes ^VEC:vector<u32>  \ the node indexes, by FIRST-SLOT
    FIELD hashes ^VEC:vector<n>  \ each index's key's hash, in its slot
    FIELD count n  \ the entries it holds
@@ -222,7 +223,7 @@ STRUCTURE intern-table DERIVE addr
 \ Node indexes by key, in tables newest first, each made at its final size,
 \ so no entry is copied.
 STRUCTURE interns DERIVE addr
-   FIELD newest ^intern-table  \ NULL-PTR until the first entry
+   FIELD newest nullable<intern-table>  \ none until the first entry
    FIELD slots n  \ the first table's slot count
    FIELD k0 n
    FIELD k1 n
@@ -693,11 +694,13 @@ STRUCTURE syntax DERIVE addr
 \ The node index under the hash that the quotation finds equal, 0 for none.
 : INTERNED ( ^interns n [ n -- bool ] -- n )
    {: interns:^ hash:n same :}
-   interns INTERNS-NEWEST @ begin dup NULL-PTR <> while
-      {: t:^ :}
-      t hash same PROBE dup 0<> if exit then drop
-      t INTERN-TABLE-OLDER @
-   repeat drop 0 ;
+   interns INTERNS-NEWEST @ begin MATCH nullable
+      none OF 0 exit ENDOF
+      some OF {: t:^ :}
+         t hash same PROBE dup 0<> if exit then drop
+         t INTERN-TABLE-OLDER @
+      ENDOF
+   ;MATCH again ;
 
 \ Puts node index n under the hash in the table, which has an empty slot.
 : PLACE ( ^intern-table n n -- )
@@ -711,26 +714,34 @@ STRUCTURE syntax DERIVE addr
    {: t:^ :}
    t INTERN-TABLE-COUNT @ 2 * t INTERN-TABLE-INDEXES @ VEC:COUNT >= ;
 
+\ The slots of the tables from this one to the oldest.
+: SLOTS-FROM ( nullable<intern-table> -- n )
+   0 swap begin MATCH nullable
+      none OF exit ENDOF
+      some OF {: total:n t:^ :}
+         total t INTERN-TABLE-INDEXES @ VEC:COUNT +  t INTERN-TABLE-OLDER @
+      ENDOF
+   ;MATCH again ;
+
 \ A new newest table, as many slots as all before it or the first slot count
 \ if more; elements apart from headers, so a header adds no granule.
 : ADD-TABLE ( ^interns -- ^intern-table )
    {: interns:^ :}
-   0 interns INTERNS-NEWEST @ begin dup NULL-PTR <> while
-      {: total:n t:^ :}
-      total t INTERN-TABLE-INDEXES @ VEC:COUNT +  t INTERN-TABLE-OLDER @
-   repeat drop interns INTERNS-SLOTS @ max {: size:n :}
+   interns INTERNS-NEWEST @ SLOTS-FROM interns INTERNS-SLOTS @ max {: size:n :}
    interns INTERNS-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] intern-table ALLOC:NEW {: t:^ :}
    al 0 [type] u32 VEC:NEW dup size VEC:RESIZE t INTERN-TABLE-INDEXES !
    al 0 [type] n VEC:NEW dup size VEC:RESIZE t INTERN-TABLE-HASHES !
    interns INTERNS-NEWEST @ t INTERN-TABLE-OLDER !
-   t interns INTERNS-NEWEST ! t ;
+   t NULLABLE:SOME interns INTERNS-NEWEST ! t ;
 
 \ Adds node index n under the hash.
 : +INTERN ( ^interns n n -- )
    {: interns:^ hash:n index:n :}
-   interns INTERNS-NEWEST @
-   dup NULL-PTR = if drop interns ADD-TABLE then
+   interns INTERNS-NEWEST @ MATCH nullable
+      none OF interns ADD-TABLE ENDOF
+      some OF ENDOF
+   ;MATCH
    dup FULL? if drop interns ADD-TABLE then
    hash index PLACE ;
 
@@ -748,7 +759,7 @@ STRUCTURE syntax DERIVE addr
 \ count, a power of two, at its first entry, and keyed k0 k1.
 : INTERNS-INIT ( ^interns ^ARENA:arena n n n -- )
    {: interns:^ arena slots:n k0:n k1:n :}
-   NULL-PTR interns INTERNS-NEWEST !
+   NULLABLE:NONE interns INTERNS-NEWEST !
    slots interns INTERNS-SLOTS !
    arena interns INTERNS-ARENA !
    k0 interns INTERNS-K0 !  k1 interns INTERNS-K1 ! ;

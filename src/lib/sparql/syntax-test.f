@@ -2703,12 +2703,34 @@ PROGRESS
 : FOUND? ( ^interns n -- bool )
    {: table:^ k:n :} table k KEY-HASH [: k = ;] INTERNED k = ;
 
-\ Whether the table has n slots and holds c entries, each in a slot of its own.
-: TABLE-HOLDS? ( ^intern-table n n -- bool )
-   {: t:^ n:n c:n :}
-   t INTERN-TABLE-INDEXES @ {: slots:^ :}
-   0 slots VEC:COUNT 0 ?do slots i VEC:AT @ 0<> if 1+ then loop c =
-   slots VEC:COUNT n = and  t INTERN-TABLE-COUNT @ c = and ;
+\ Whether there is a table and it has n slots and holds c entries, each in a
+\ slot of its own.
+: TABLE-HOLDS? ( nullable<intern-table> n n -- bool )
+   {: n:n c:n :}
+   MATCH nullable
+      none OF false ENDOF
+      some OF {: t:^ :}
+         t INTERN-TABLE-INDEXES @ {: slots:^ :}
+         0 slots VEC:COUNT 0 ?do slots i VEC:AT @ 0<> if 1+ then loop c =
+         slots VEC:COUNT n = and  t INTERN-TABLE-COUNT @ c = and
+      ENDOF
+   ;MATCH ;
+
+: OLDER ( nullable<intern-table> -- nullable<intern-table> )
+   MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF INTERN-TABLE-OLDER @ ENDOF
+   ;MATCH ;
+
+: NONE? ( nullable<intern-table> -- bool )
+   MATCH nullable none OF true ENDOF some OF drop false ENDOF ;MATCH ;
+
+\ Slot 0's address in the table.
+: SLOT-0 ( nullable<intern-table> -- nullable<u32> )
+   MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF INTERN-TABLE-INDEXES @ 0 VEC:AT NULLABLE:SOME ENDOF
+   ;MATCH ;
 
 \ Slot 0 of the first table keeps its address: no table's storage is copied.
 : INTERNS-FILL ( ^ARENA:arena -- bool )
@@ -2716,18 +2738,18 @@ PROGRESS
    arena ARENA:ALLOCATOR [type] interns ALLOC:NEW {: table:^ :}
    table arena 16 MAP:HASH-KEY INTERNS-INIT
    table 1 KEY-HASH 1 +INTERN
-   table INTERNS-NEWEST @ INTERN-TABLE-INDEXES @ 0 VEC:AT {: first:^ :}
+   table INTERNS-NEWEST @ SLOT-0 {: first :}
    table 1 FOUND?
    21 2 ?do
       table i KEY-HASH i +INTERN
       i 1+ 1 ?do table i FOUND? and loop
    loop
-   table INTERNS-NEWEST @ {: c:^ :}
-   c INTERN-TABLE-OLDER @ {: b:^ :}
-   b INTERN-TABLE-OLDER @ {: a:^ :}
+   table INTERNS-NEWEST @ {: c :}
+   c OLDER {: b :}
+   b OLDER {: a :}
    c 32 4 TABLE-HOLDS? and  b 16 8 TABLE-HOLDS? and  a 16 8 TABLE-HOLDS? and
-   a INTERN-TABLE-OLDER @ NULL-PTR = and
-   a INTERN-TABLE-INDEXES @ 0 VEC:AT first = and ;
+   a OLDER NONE? and
+   a SLOT-0 first = and ;
 
 : INTERN-GROWTH ( -- )
    s" interns of 20 keys fill tables of 16, 16 and 32 slots, find each key and move none" T-LABEL
