@@ -13,19 +13,21 @@
 \ has a payload of FIRST-PAYLOAD, so a region holding a few hundred bytes,
 \ as each of a nest of regions open together does, takes no CHUNK-BYTES
 \ block. A request of CHUNK-BYTES or more takes a block of its own; a
-\ smaller one that lacks room makes a new block of CHUNK-BYTES the block
-\ being filled, whatever the last one's size: a region holding a few KiB
-\ takes two blocks, and the blocks it spares fit the statement's lasting
-\ texts.
-\ A block is the least spare whose payload holds the size asked for and
-\ is at most twice it, taken whole, so a later region finds its
-\ CHUNK-BYTES block whole; else one the backing allocator makes with that
-\ payload or, above CHUNK-BYTES and once a spare of that class is too
-\ small, the least power of two holding it and its record. A resize stays
-\ in place when it shrinks, or when the record is the newest in the block
-\ being filled and the new size, below CHUNK-BYTES, fits there; else it
-\ allocates and copies, and a record of CHUNK-BYTES or more puts its block,
-\ zeroed, on the spare list. Free does nothing.
+\ smaller one that lacks room makes a new block of at least CHUNK-BYTES the
+\ block being filled, whatever the last one's size: a region holding a few
+\ KiB takes two blocks, and the blocks it spares fit the statement's
+\ lasting texts.
+\ A block is the least spare whose payload holds the size asked for, taken
+\ whole where that payload is at most twice the size, so a later region
+\ finds its CHUNK-BYTES block whole, or where a region takes it to fill
+\ after its first block: the region fills that payload before it takes
+\ another, so a larger spare is not bytes lost. Else it is one the backing
+\ allocator makes with that payload or, above CHUNK-BYTES and once a spare
+\ of that class is too small, the least power of two holding it and its
+\ record. A resize stays in place when it shrinks, or when the record is
+\ the newest in the block being filled and the new size, below CHUNK-BYTES,
+\ fits there; else it allocates and copies, and a record of CHUNK-BYTES or
+\ more puts its block, zeroed, on the spare list. Free does nothing.
 \ END-REGION zeroes what the stack took since the region began, puts the
 \ blocks it added on the spare list and leaves the stack where it stood:
 \ nothing the region held is read again.
@@ -106,16 +108,25 @@ CAST: >STACK ( ^u8 -- ^stack )
    if cell else best then {: next:^ :}
    b BLOCK-NEXT n next RECURSE ;
 
+\ What TAKE-FIT does with a spare of more than twice the request.
+ENUM large DERIVE eq
+   carve  \ a lasting record's
+   pass  \ a record's own block, or a region's first
+   whole  \ a block a region fills after its first
+;ENUM
+
 \ A zeroed block of at least n payload bytes, else NULL-PTR: the least spare
-\ holding n, whole where it holds at most 2n, else n from its end if carve.
-: TAKE-FIT ( ^^block n bool -- ^block )
-   {: cell:^ n:n carve:bool :}
+\ holding n, whole where it holds at most 2n, else as use says.
+: TAKE-FIT ( ^^block n large -- ^block )
+   {: cell:^ n:n use:large :}
    cell n NULL-PTR LEAST-FIT {: at:^ :}
    at NULL-PTR = if NULL-PTR exit then
    at @ {: b:^ :}
    b BLOCK-SIZE @ {: size:n :}
-   size n 2 * <= if b BLOCK-NEXT @ at ! b exit then
-   carve 0= if NULL-PTR exit then
+   size n 2 * <= use LARGE-WHOLE LARGE-EQ or if
+      b BLOCK-NEXT @ at ! b exit
+   then
+   use LARGE-PASS LARGE-EQ if NULL-PTR exit then
    size n - [type] block width>n - {: rest:n :}
    rest b BLOCK-SIZE !
    b PAYLOAD rest + >BLOCK {: nb:^ :}
@@ -129,10 +140,10 @@ CAST: >STACK ( ^u8 -- ^stack )
    b BLOCK-NEXT @ c RECURSE ;
 
 \ A block of at least n payload bytes, zeroed.
-: TAKE-BLOCK ( ^ALLOC:allocator ^^block n -- ^block )
-   {: al:^ cell:^ n:n :}
+: TAKE-BLOCK ( ^ALLOC:allocator ^^block n large -- ^block )
+   {: al:^ cell:^ n:n use:large :}
    [type] block width>n {: record:n :}
-   cell n false TAKE-FIT {: b:^ :}
+   cell n use TAKE-FIT {: b:^ :}
    b NULL-PTR <> if b exit then
    n record + POWER-OF-TWO {: c:n :}
    n CHUNK-BYTES > if cell @ c CLASS-SPARE? else false then
@@ -141,9 +152,9 @@ CAST: >STACK ( ^u8 -- ^stack )
    whole record - nb BLOCK-SIZE ! nb ;
 
 \ A block of at least n payload bytes, the stack's newest.
-: NEW-BLOCK ( ^stack n -- ^block )
-   {: sk:^ n:n :}
-   sk STACK-BACKING @ sk STACK-SPARE @ n TAKE-BLOCK {: b:^ :}
+: NEW-BLOCK ( ^stack n large -- ^block )
+   {: sk:^ n:n use:large :}
+   sk STACK-BACKING @ sk STACK-SPARE @ n use TAKE-BLOCK {: b:^ :}
    sk STACK-BLOCKS @ b BLOCK-NEXT ! b sk STACK-BLOCKS ! b ;
 
 \ Makes b the block being filled.
@@ -170,11 +181,11 @@ CAST: >STACK ( ^u8 -- ^stack )
    {: sk:^ n:n bytes:n :}
    n CHUNK-BYTES < sk ROOM bytes >= and if sk bytes BUMP-FILL exit then
    n CHUNK-BYTES >= if
-      sk STACK-SPARE @ bytes true TAKE-FIT {: b:^ :}
+      sk STACK-SPARE @ bytes LARGE-CARVE TAKE-FIT {: b:^ :}
       b NULL-PTR = if sk STACK-BACKING @ n ALLOC:BYTES drop exit then
       b PAYLOAD exit
    then
-   sk STACK-SPARE @ CHUNK-BYTES true TAKE-FIT {: b:^ :}
+   sk STACK-SPARE @ CHUNK-BYTES LARGE-CARVE TAKE-FIT {: b:^ :}
    b NULL-PTR = if sk STACK-BACKING @ n ALLOC:BYTES drop exit then
    sk b FILL-BLOCK sk bytes BUMP-FILL ;
 
@@ -182,8 +193,8 @@ CAST: >STACK ( ^u8 -- ^stack )
    {: st:^ n:n :}
    st >STACK {: sk:^ :} n CELL-EXTENT {: bytes:n :}
    sk STACK-REUSES @ if sk n bytes REUSE-ALLOC exit then
-   n CHUNK-BYTES >= if sk bytes NEW-BLOCK PAYLOAD exit then
-   sk ROOM bytes < if sk sk CHUNK-BYTES NEW-BLOCK FILL-BLOCK then
+   n CHUNK-BYTES >= if sk bytes LARGE-PASS NEW-BLOCK PAYLOAD exit then
+   sk ROOM bytes < if sk sk CHUNK-BYTES LARGE-WHOLE NEW-BLOCK FILL-BLOCK then
    sk bytes BUMP-FILL ;
 
 \ Whether the record at p, old bytes, is the newest in the block being
@@ -251,7 +262,7 @@ CAST: >STACK ( ^u8 -- ^stack )
 
 : NEW-REGION ( ^ALLOC:allocator ^^block -- ^region )
    {: al:^ cell:^ :}
-   al cell FIRST-PAYLOAD TAKE-BLOCK {: b:^ :}
+   al cell FIRST-PAYLOAD LARGE-PASS TAKE-BLOCK {: b:^ :}
    b PAYLOAD >STACK {: sk:^ :}
    sk al cell INIT-STACK NULL-PTR b BLOCK-NEXT !
    b sk STACK-BLOCKS ! b sk STACK-FILL !

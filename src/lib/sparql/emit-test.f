@@ -6448,7 +6448,7 @@ HEAVY-SLICE-READ
    arena ARENA:PEAK 65536 <= TTRUE ;
 
 \ The arena's position: a 4,096-byte request moves it inside a mapped chunk.
-\ No lasting record carved from a spare, nor a region in its rest, moves it.
+\ Each record and region after the first region takes its block from a spare.
 : TEST-REGION-SPLIT ( ^ARENA:arena -- ) {: arena:^ :}
    s" a lasting record is carved from a spare more than twice it" T-LABEL
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -6458,6 +6458,9 @@ HEAVY-SLICE-READ
    arena ARENA:MARK {: mark:n :}
    lasting CHUNK-BYTES ALLOC:BYTES 2drop
    al spare CHUNK-BYTES 2 * ASK-AND-END
+   arena ARENA:MARK mark T=
+   s" a region's fill block takes a spare more than twice it whole" T-LABEL
+   al spare CHUNK-BYTES 2 / ASK-AND-END
    arena ARENA:MARK mark T= ;
 
 \ Objects of t.f: urn:state's a column of the part state of str, which
