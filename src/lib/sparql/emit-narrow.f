@@ -109,14 +109,15 @@ STRUCTURE pinned DERIVE addr
       then
    loop false ;
 
-\ Whether record ra reads r's row through a unique subject slot, with
+\ Whether record ra reads r's row through a subject slot `unique` in both, with
 \ slot m keyed on column k.
 : ROW-SLOT? ( ^source ^source n str -- bool )
    {: ra:^ r:^ m:n k:str :}
-   ra SOURCE-ORIGIN @ ORIGIN-FROM @ r SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
+   ra SOURCE-ORIGIN @ ORIGIN-TABLE @ r SOURCE-ORIGIN @ ORIGIN-TABLE @ STR:=
    0= if false exit then
    ra SOURCE-S @ r SOURCE-S @ SAME-SLOT?
    ra SOURCE-S @ SLOT-UNIQUE? and
+   r SOURCE-S @ SLOT-UNIQUE? and
    ra m SOURCE-SLOT k KEYED-ON? and ;
 
 \ Whether every live choice of the item reads r's row, slot m keyed on

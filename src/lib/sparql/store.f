@@ -42,7 +42,7 @@
 \ an RDF subject or predicate is an IRI, a term is a uri and a column's or
 \ `cols` entry's shape lists no datatype in `holds`. A datatype, in `holds` or
 \ a term, is an IRI: no byte of it is a space, a control byte or one of
-\ "\<>{}|^`. A source of one table gives, in place of `from`, `rows`,
+\ "\<>{}|^`. A source reading one SQL table gives, in place of `from`, `rows`,
 \ `{"from": F, "where": c, "scope": d}`, F a SQL FROM item the statement
 \ aliases and c and d, d optional, boolean columns of F: its `from` is F's
 \ rows where c and d are true. PostgreSQL can probe a union of such sources by
@@ -56,6 +56,14 @@
 \ optional `"implies": [c1, ...]` lists boolean columns of F, each true in
 \ every row of F where c, and d where given, are true; a statement may read a
 \ row so tested as another source's without testing the listed columns.
+\ A source's optional `"table"`, a string that is not empty, names the table
+\ its rows come from, a name no statement holds. Two sources of one table
+\ whose `s` slots are one column, `unique` in each, read for one subject the
+\ same row where each holds it, each column a `key` or `guard` of either names
+\ holding one value in both: a host names one table for two sources only
+\ where this holds, and an `only` holds across them. A source without `table`
+\ is of the table its `from` text names, with `rows` the `from` built of F, c
+\ and d.
 \ A column slot's optional `"key": {"col": k, "set": name}` names a key set in
 \ `keys`: a row holds constant c in the slot exactly where column k of
 \ `from` is one of c's keys, and a constant the set does not list is in no
@@ -112,9 +120,9 @@
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot or `cols` entry keyed on column k, where its `guard`, if it has one,
-\ is true, of this source or another of the same `from`, where the set of
-\ some entry of this slot lists i, the slot's value is in an entry whose set
-\ lists i; an IRI none of them lists says nothing. An
+\ is true, of the same table, where the set of some entry of this slot lists
+\ i, the slot's value is in an entry whose set lists i; an IRI none of them
+\ lists says nothing. An
 \ entry's optional `"pair": {"col": k, "call": f}`, f a SQL function
 \ name: in a row of `from`, f(k, c), c the entry's column, is an element
 \ of f(K, v) exactly where column k is one of K and c holds v, K an array
@@ -259,6 +267,7 @@ STRUCTURE rows-call DERIVE addr
 \ store's sources.
 STRUCTURE origin DERIVE addr
    FIELD from str
+   FIELD table str  \ its `table`, else its `from`
    FIELD unscoped str  \ F's rows where c is true, for a source with `scope`; else empty
    FIELD rows str  \ its `rows` F, empty for a source without `rows`
    FIELD call n  \ F's place in the store's calls, -1 for no such call
@@ -370,6 +379,7 @@ STRUCTURE term-read DERIVE addr
 STRUCTURE source-read DERIVE addr
    FIELD seen n
    FIELD from str
+   FIELD table str
    FIELD unscoped str
    FIELD rows str
    FIELD where str
@@ -2244,6 +2254,8 @@ create SQL-CLASSES
    list b RECORD-BLOCK-RECORDS !
    b RECORD-BLOCK-ORIGIN {: org:^ :}
    src SOURCE-READ-FROM @ org ORIGIN-FROM !
+   src SOURCE-READ-TABLE @ dup STR:LEN 0= if drop src SOURCE-READ-FROM @ then
+   org ORIGIN-TABLE !
    src SOURCE-READ-UNSCOPED @ org ORIGIN-UNSCOPED !
    src SOURCE-READ-ROWS @ org ORIGIN-ROWS !
    rd src SOURCE-READ-ROWS @ CALL-PLACE org ORIGIN-CALL !
@@ -2431,6 +2443,7 @@ create SQL-CLASSES
    name s" s" STR:= if 3 exit then
    name s" p" STR:= if 4 exit then
    name s" o" STR:= if 5 exit then
+   name s" table" STR:= if 6 exit then
    -1 ;
 
 \ The alternatives of slot member k: 3 s, 4 p, 5 o.
@@ -2447,6 +2460,14 @@ create SQL-CLASSES
    rd READING-SOURCE @ SOURCE-READ-NOTNULL {: m:^ :}
    m @ k 3 - BIT or m ! ;
 
+\ A source's `table`, a name no statement holds.
+: READ-TABLE ( JSON:reader ^reading -- JSON:reader str ) {: rd:^ :}
+   REQUIRE-STRING rd SAVED$ {: name:str :}
+   name STR:LEN 0<> if name exit then
+   JSON:READ-PLACE s" a table name that is not empty"
+   s" name the table the source's rows come from in `table`, or remove `table`"
+   JSON:REJECT-PLACE ;
+
 \ Rejects member k, the reader on its key, where it is `from` or `rows` and
 \ seen holds the other.
 : FROM-AND-ROWS ( JSON:reader n n -- JSON:reader ) {: seen:n k:n :}
@@ -2459,7 +2480,7 @@ create SQL-CLASSES
    rd READING-SOURCE @ {: src:^ :}
    rd SCRATCH$ SOURCE-INDEX {: k:n :}
    k 0< if
-      s" `from`, `rows`, `graph`, `s`, `p` or `o`"
+      s" `from`, `rows`, `table`, `graph`, `s`, `p` or `o`"
       s" remove the member: a source has no other" JSON:READ-REJECT
    then
    src SOURCE-READ-SEEN @ k FROM-AND-ROWS
@@ -2470,6 +2491,7 @@ create SQL-CLASSES
    then
    k 1 = if rd READ-ROWS exit then
    k 2 = if rd READ-GRAPH src SOURCE-READ-GRAPH ! exit then
+   k 6 = if rd READ-TABLE src SOURCE-READ-TABLE ! exit then
    rd rd k ALTS k 3 - READ-SLOT rd k +NOTNULL ;
 
 : SOURCE-START ( ^reading -- ) {: rd:^ :}
@@ -2477,6 +2499,7 @@ create SQL-CLASSES
    0 src SOURCE-READ-SEEN !
    0 src SOURCE-READ-NOTNULL !
    s" " src SOURCE-READ-FROM !
+   s" " src SOURCE-READ-TABLE !
    s" " src SOURCE-READ-UNSCOPED !
    s" " src SOURCE-READ-ROWS !
    s" " src SOURCE-READ-WHERE !
@@ -2512,7 +2535,7 @@ create SQL-CLASSES
    seen 0 BIT? if exit then
    seen 1 BIT? 0= if
       s" a member `from` or `rows`"
-      s" give a source `from`, or `rows` for a source of one table"
+      s" give a source `from`, or `rows` for a source reading one SQL table"
       JSON:READ-REJECT
    then
    rd ROWS-FROM ;

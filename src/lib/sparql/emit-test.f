@@ -6763,6 +6763,41 @@ HEAVY-SLICE-READ
    s" SELECT ?f WHERE { ?f <urn:pred> ?o BIND(?o AS ?y) FILTER(?o IN (<urn:cites>, <urn:names>)) }"
    arena GUARD-ROW-SQL T$= ;
 
+\ t.latest's urn:pred keyed on p; t.all's urn:obj, o_ref for urn:cites, o_name
+\ for urn:names; s unique in t.latest, in t.all where uniq; of t.q where table.
+: TABLE-PIN-SQL ( str bool bool ^ARENA:arena -- str )
+   {: q:str table:bool uniq:bool arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: d:^ :}
+   table if s\" \"table\": \"t.q\", " else s" " then {: t:str :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.latest\", \"where\": \"ok\"}, "
+   d VEC:APPEND  t d VEC:APPEND
+   s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}}}, {\"rows\": {\"from\": \"t.all\", \"where\": \"ok\"}, "
+   d VEC:APPEND  t d VEC:APPEND
+   s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"" d VEC:APPEND
+   uniq if s\" , \"unique\": true" d VEC:APPEND then
+   s\" }, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:obj\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}}, {\"col\": \"o_name\", \"shape\": \"str\", \"only\": {\"col\": \"p\", \"set\": \"names\"}}]}}]}"
+   d VEC:APPEND
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   q d VEC:BYTES
+   s\" {\"P\": {\"urn:cites\": \"{7}\", \"urn:names\": \"{8}\"}, \"refs\": {\"urn:cites\": \"{7}\"}, \"names\": {\"urn:names\": \"{8}\"}}"
+   arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE sql VEC:BYTES ;
+
+: TEST-TABLE-PIN ( ^ARENA:arena -- ) {: arena:^ :}
+   s" SELECT ?o WHERE { ?f <urn:pred> <urn:cites> ; <urn:obj> ?o }"
+   {: q:str :}
+   s" a pin holds across sources of one table" T-LABEL
+   q true true arena TABLE-PIN-SQL {: one:str :}
+   one s" o_ref" STR:CONTAINS? TTRUE
+   one s" o_name" STR:COUNT-SUB 0 T=
+   s" a pin holds only within a source's own table" T-LABEL
+   q false true arena TABLE-PIN-SQL {: own:str :}
+   own s" o_ref" STR:CONTAINS? TTRUE
+   own s" o_name" STR:CONTAINS? TTRUE
+   s" a pin holds across sources only by an s unique in both" T-LABEL
+   q true false arena TABLE-PIN-SQL {: loose:str :}
+   loose s" o_ref" STR:CONTAINS? TTRUE
+   loose s" o_name" STR:CONTAINS? TTRUE ;
+
 \ t.f's unique s, keyed urn:pred on p, urn:n's title and urn:g's `cols`, its
 \ text entry under a guard, both names longer than a text piece; t.n's urn:m.
 : LONG-GUARD-STORE ( -- str )
@@ -7249,6 +7284,7 @@ HEAVY-SLICE-READ
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH [: TEST-GUARD-KEYED ;] ARENA:WITH
    [: TEST-GUARD-BARE ;] ARENA:WITH [: TEST-COPIED ;] ARENA:WITH
+   [: TEST-TABLE-PIN ;] ARENA:WITH
    [: TEST-GUARD-CHUNK ;] ARENA:WITH
    [: TEST-GUARD-IN ;] ARENA:WITH [: TEST-SPREAD-IN ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-GRAPH-CARRIES ;] ARENA:WITH

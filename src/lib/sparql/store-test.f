@@ -470,7 +470,7 @@ package SPARQL
    one ORIGIN-UNSCOPED @ s" " T$=
    s" a source has no unscoped" T-LABEL
    s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\"}, \"unscoped\": \"u\"}"
-   s\" 1:106: expected `from`, `rows`, `graph`, `s`, `p` or `o`, found `\"unscoped\"`; remove the member: a source has no other"
+   s\" 1:106: expected `from`, `rows`, `table`, `graph`, `s`, `p` or `o`, found `\"unscoped\"`; remove the member: a source has no other"
    arena ST-SOURCE-REJECTS
    s" a source gives from or rows, not both, in either order" T-LABEL
    s\" {\"from\": \"f\", \"rows\": {\"from\": \"t\", \"where\": \"c\"}}"
@@ -481,7 +481,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" a source gives from or rows" T-LABEL
    s\" {\"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
-   s" 1:184: expected a member `from` or `rows`, found `}`; give a source `from`, or `rows` for a source of one table"
+   s" 1:184: expected a member `from` or `rows`, found `}`; give a source `from`, or `rows` for a source reading one SQL table"
    arena ST-SOURCE-REJECTS
    s" a rows scope is a string" T-LABEL
    s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"scope\": 1}}"
@@ -511,6 +511,22 @@ package SPARQL
    s" a rows implies lists no empty string" T-LABEL
    s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"implies\": [\"a\", \"\"]}}"
    s\" 1:122: expected a SQL column name, found `\"\"`; name a boolean column of `rows` that its `where` and `scope` make true"
+   arena ST-SOURCE-REJECTS ;
+
+: TEST-TABLE ( ^ARENA:arena -- ) {: arena :}
+   s" a source names its table" T-LABEL
+   s\" {\"from\": \"f\", \"where\": \"c\"}, \"table\": \"t\""
+   arena ST-ROWS-ORIGIN ORIGIN-TABLE @ s" t" T$=
+   s" a source without table is of its from's" T-LABEL
+   s\" {\"from\": \"f\", \"where\": \"c\"}" arena ST-ROWS-ORIGIN
+   ORIGIN-TABLE @ s" (SELECT * FROM f AS u WHERE u.c)" T$=
+   s" a table is a string" T-LABEL
+   s\" {\"from\": \"f\", \"table\": 1}"
+   s" 1:91: expected a string, found `1`; write the value as a JSON string"
+   arena ST-SOURCE-REJECTS
+   s" a table is not empty" T-LABEL
+   s\" {\"from\": \"f\", \"table\": \"\"}"
+   s\" 1:91: expected a table name that is not empty, found `\"\"`; name the table the source's rows come from in `table`, or remove `table`"
    arena ST-SOURCE-REJECTS ;
 
 : TEST-ROWS-REJECTS ( ^ARENA:arena -- ) {: arena :}
@@ -836,7 +852,7 @@ package SPARQL
    arena ST-READ-REJECTS
    s" an unknown source member is rejected" T-LABEL
    s\" {\"form\": \"f\"}"
-   s\" 1:69: expected `from`, `rows`, `graph`, `s`, `p` or `o`, found `\"form\"`; remove the member: a source has no other"
+   s\" 1:69: expected `from`, `rows`, `table`, `graph`, `s`, `p` or `o`, found `\"form\"`; remove the member: a source has no other"
    arena ST-SOURCE-REJECTS
    s" an unknown slot member is rejected" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"uniq\": true}}"
@@ -986,6 +1002,7 @@ package SPARQL
    [: TEST-LOOKUP-APART ;] ARENA:WITH
    [: TEST-SCOPE ;] ARENA:WITH
    [: TEST-IMPLIES ;] ARENA:WITH
+   [: TEST-TABLE ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH
    [: TEST-EMPTY-NAME ;] ARENA:WITH
    [: TEST-HOST-REFERENCES ;] ARENA:WITH
