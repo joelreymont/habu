@@ -18,4 +18,4 @@ Settled: the words that step a pointer leave ordinary source, by being private a
 
 Acceptance: each program above is rejected at the step, in the load and the check, as a test; no checked program reads or writes outside the object its pointer names. With that and habu-make-the-main-9c45a882 no program can store into the current-wordlist cell, so CHECKER-RESOLVE:AUTHORITY (src/core/checker.f:2190) loses its answers for a current wordlist that is no definition context, and becomes the decoding of the open section.
 
-Depends: habu-make-the-main-9c45a882, for AUTHORITY only; the rest is done in the children habu-convert-cell-stepping-e464c2f9, habu-delete-cell-stepping-09f5cf39, habu-design-strings-as-0e813b5d and habu-bound-byte-stepping-01f99cb9. Claim: unassigned.
+Depends: none; the rest is done in the children habu-convert-cell-stepping-e464c2f9, habu-delete-cell-stepping-09f5cf39, habu-design-strings-as-0e813b5d and habu-bound-byte-stepping-01f99cb9. Claim: unassigned.

@@ -3,8 +3,6 @@ title: Retire the audited evaluate in source-generating definers
 status: closed
 priority: 2
 issue-type: task
-blocks:
-  - habu-add-the-evaluate-12ffa000
 created-at: "2026-09-16T16:59:57.429065+03:00"
 closed-at: "2026-10-02T12:40:00.000000+02:00"
 close-reason: "NG-EVAL, INCLUDE-EVALUATE and EVAL-HOST are checked words over evaluate-closed; every generated declaration and every require/include/--load runs closed (floor at the loader depth, residue refused E-EVAL-RESIDUE -3804); the FFI declarer, +USER and CMD:COMMAND cross INCLUDE-EVALUATE unchanged; residue-leaving files fixed at the file (xlmuwoml d95e3a32, Fable review accepted)"

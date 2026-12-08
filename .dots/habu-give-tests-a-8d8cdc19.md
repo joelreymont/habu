@@ -3,8 +3,6 @@ title: "Retire the TRUSTED: evaluate wrappers left in tests"
 status: open
 priority: 2
 issue-type: task
-blocks:
-  - habu-add-the-evaluate-12ffa000
 created-at: "2026-09-16T16:57:00.779496+03:00"
 ---
 

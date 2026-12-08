@@ -6,9 +6,6 @@ issue-type: task
 created-at: "2026-09-30T14:52:44.697860+03:00"
 closed-at: "2026-10-22T12:36:34.458397+03:00"
 close-reason: "Triage 2026-10-22, DONE: the Habu loop calls the unit hook: src/habu/interpret.f:62-90 (UNIT-TOKEN, UNIT-END, does> refusal), packages.f:191, definers.f:529."
-blocks:
-  - habu-move-pkgs-using-22f18b81
-  - habu-compile-definer-bodies-1292d049
 ---
 
 Problem: the engine loop calls the unit hook (UNIT-COMPILE-CELL, armed by `unit-compile-run` for `tools/native-unit-build-core.f`) at five sites and refuses two unit misuses; the Habu loop does none of it, so once I9a makes `evaluate` the Habu loop a unit would load unguarded.

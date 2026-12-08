@@ -12,4 +12,4 @@ Cause: M is the distance between two addresses in different files, and nothing t
 
 Acceptance: the program builds warm to what a cold build gives, and so does the form that hides the subtraction in a word, `: OFF ( -- n ) here A-BUF - ;` and `OFF constant M`. One dependency rule covers every file that reads the layout at top level, not a list of words; test/file-objects.f holds both forms.
 
-Depends: a design of that rule. Open children: habu-a-link-s-1b847f18, habu-a-store-brings-1ba604bf, habu-three-stored-hooks-5f1d6294 and habu-name-a-file-1ce8f6b8. Claim: unassigned.
+Depends: a design of that rule. Open children: habu-a-store-brings-1ba604bf, habu-three-stored-hooks-5f1d6294 and habu-name-a-file-1ce8f6b8. Claim: unassigned.

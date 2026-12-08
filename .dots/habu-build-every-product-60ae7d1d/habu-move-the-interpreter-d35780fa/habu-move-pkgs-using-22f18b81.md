@@ -4,8 +4,6 @@ status: closed
 priority: 2
 issue-type: task
 created-at: "2026-09-29T12:51:36.680527+03:00"
-blocks:
-  - habu-add-the-engine-ebe5d757
 closed-at: "2026-10-01T00:30:00.000000+03:00"
 close-reason: "Package keywords in the Habu loop (packages.f, interpret.f): outer-interpret 81 route-equality cases agree, outer-find and outer-number ok on eff4ff42; Opus review LAND"
 ---

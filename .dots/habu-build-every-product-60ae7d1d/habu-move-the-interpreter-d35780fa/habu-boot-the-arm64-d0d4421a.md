@@ -6,9 +6,6 @@ issue-type: task
 created-at: "2026-09-29T12:51:36.697835+03:00"
 closed-at: "2026-11-10T21:52:35.186427+02:00"
 close-reason: "done: the arm64 start ends at ENGINE-MAIN:XT-CELL CALL-EXIT, (src/arch/arm64/boot.f:198) and main.f:274 stores MAIN there; master's engine prints main.f:55's text; the habu2.f steps of its acceptance no longer apply"
-blocks:
-  - habu-route-stdin-repl-d7e12895
-  - habu-compile-definer-bodies-1292d049
 ---
 
 Problem: the seeded product's `EM-STARTUP` (`src/habu/habu2.f:7428-7451`) never walks `LAOTBOOTRUN`, which is emitted only for cold engines (`habu2.f:10016-10023`), and `APP-ENTRY:XT-CELL` cannot carry the engine's `MAIN` because it also flips the argv and stdin conventions (`src/habu/aot-owned-cells.f:171-179`, `habu2.f:1305,1747,1869`); the product's REPL installs at window time (`src/habu/repl.f:237-240`, `src/habu/native-runtime.f:130`). This is the one leaf that changes the kernel boot on ARM64.

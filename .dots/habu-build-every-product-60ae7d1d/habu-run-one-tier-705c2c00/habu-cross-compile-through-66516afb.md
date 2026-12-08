@@ -6,8 +6,6 @@ issue-type: task
 created-at: "2026-10-28T14:52:51.618180+02:00"
 closed-at: "2026-11-10T21:52:35.495573+02:00"
 close-reason: "obsolete: C0-C2 landed (ef1f85cb, 10ecb68f); C3 and C4 target the deleted capture build; C3 is now Wasm step 2 (0d5dab47) and C4 is x86-64's (3ed6f45d)"
-blocks:
-  - habu-move-t0-into-16d2feab
 ---
 
 Problem: the shadow/capture path needs the target machine's walk from the host's T0, and T0 compiles no shadow routine today. Joel 2026-11-02 approved the design: every pass seals unplaced, only the host pass places, before sealing; T0 keeps its own private SHADOW-TAKE; T0's five files become package COMP, the emitter seam's words named EMIT-*. Approved public changes: COMP:INSTALL replaces T0:INSTALL and every other public word of T0, T0-EMIT, T0-LABEL, T0-A64 and T0-X64 goes private; EMIT-PLACE and EMIT-SEAL are private COMP words. Any other public word needs Joel's approval through the interview.
