@@ -330,6 +330,10 @@ STRUCTURE joined DERIVE addr
 \ clears it.
 : BINDING-LITERAL? ( ^binding -- bool ) BINDING-FLAGS 16 FLAG? ;
 : BINDING-LITERAL! ( bool ^binding -- ) BINDING-FLAGS 16 FLAG! ;
+\ Whether sql is a constant made NULL where a column of its FROM is, so NULL
+\ where that FROM's columns are, as a column is; setting other sql clears it.
+: BINDING-WITNESSED? ( ^binding -- bool ) BINDING-FLAGS 32 FLAG? ;
+: BINDING-WITNESSED! ( bool ^binding -- ) BINDING-FLAGS 32 FLAG! ;
 
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )

@@ -1199,6 +1199,7 @@ private
    o BINDING-SQL @ s BINDING-SQL ! o BINDING-MERGED? s BINDING-MERGED!
    o BINDING-PAIR? s BINDING-PAIR! o BINDING-COLUMN? s BINDING-COLUMN!
    o BINDING-LITERAL? s BINDING-LITERAL!
+   o BINDING-WITNESSED? s BINDING-WITNESSED!
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !
@@ -1209,7 +1210,7 @@ private
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
-   false b BINDING-COLUMN! false b BINDING-LITERAL!
+   false b BINDING-COLUMN! false b BINDING-LITERAL! false b BINDING-WITNESSED!
    NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ Appends part i of variable K's column of a derived table under alias, as a

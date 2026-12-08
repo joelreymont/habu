@@ -44,9 +44,13 @@
 \ FROM, in parentheses when it holds several items, its WHERE in the ON; any
 \ other is a derived table, unless its union's branches join branch by
 \ branch. Each constant it binds always, and each of its BINDs' values but a
-\ copy of a column it binds always, is a column of a lateral table on that
-\ FROM, unless it is already a column of it, so NULL on the rows the LEFT
-\ JOIN extends.
+\ copy of a column it binds always, unless already NULL wherever that FROM's
+\ columns are, is NULL on the rows the LEFT JOIN extends: a constant `CASE
+\ WHEN c IS NOT NULL THEN constant END`, c a column of that FROM it binds
+\ always, where that CASE is short enough to copy into each read; any other a
+\ column of a lateral table on that FROM. One-row laterals in a chain of
+\ explicit joins grow PostgreSQL's planning memory with the cube of their
+\ number.
 \
 \ A triple whose verb is a path expands before shape inference: `^p`
 \ swaps subject and object, `p/q` is two triples joined on a fresh
@@ -801,12 +805,12 @@ STRUCTURE leaf DERIVE addr
 : KNOWN-ALWAYS? ( ^binding -- bool )
    {: b:^ :} b BINDING-SHAPE @ KNOWN = b BINDING-ALWAYS? and ;
 
-\ Whether r's binding k is BINDING-COLUMN? and no BIND of binds copies into it
-\ what is not a FROM-COLUMN? of r before k, r's bindings in the order bound.
+\ Whether r's binding k is NULL wherever r's FROM's columns are and no BIND of
+\ binds copies into it what is not a FROM-COLUMN? of r bound before it.
 : FROM-COLUMN? ( ^plan ^VEC:vector<n> ^relation n -- bool )
    {: plan binds:^ r:^ k:n :}
    r RELATION-BINDINGS @ k VEC:AT {: b:^ :}
-   b BINDING-COLUMN? 0= if false exit then
+   b BINDING-COLUMN? b BINDING-WITNESSED? or 0= if false exit then
    plan TREE {: state :}
    binds VEC:COUNT 0 ?do
       binds i VEC:AT @ {: bind:n :}
@@ -853,14 +857,50 @@ STRUCTURE leaf DERIVE addr
       then
    loop picks ;
 
-\ r reads its LATERAL-PICKS as columns of a lateral table on its FROM, NULL
-\ with it on rows a LEFT JOIN extends.
+\ The shortest of r's columns it binds always, none of picks and no spread:
+\ NULL just where a LEFT JOIN extends r's FROM; NULL-PTR for none.
+: WITNESS ( ^relation ^VEC:vector<^binding> -- ^binding )
+   {: r:^ picks:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   NULL-PTR bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      b BINDING-ALWAYS? b BINDING-COLUMN? and
+      b BINDING-SPREAD @ NULL-PTR = and
+      picks VEC:COUNT 0 ?do picks i VEC:AT @ b <> and loop
+      if dup NULL-PTR = if drop b else dup COPIED b COPIED > if drop b then then
+      then
+   loop ;
+
+\ The texts GUARDED writes before w, between w and b, and after b.
+: GUARD-TEXTS ( -- str str str )
+   s" CASE WHEN " s"  IS NOT NULL THEN " s"  END" ;
+
+\ The bytes GUARD-TEXTS add to a read.
+: GUARD-BYTES ( -- n ) GUARD-TEXTS STR:LEN swap STR:LEN + swap STR:LEN + ;
+
+\ b, a constant, becomes NULL wherever w is.
+: GUARDED ( ^plan ^binding ^binding -- )
+   {: plan w:^ b:^ :} GUARD-TEXTS {: head:str mid:str tail:str :}
+   plan NEW-SQL {: v:^ :}
+   v head +SQL v w +BINDING v mid +SQL v b +BINDING v tail +SQL
+   v b false SET-SQL true b BINDING-WITNESSED! ;
+
+\ r reads its LATERAL-PICKS NULL with it on rows a LEFT JOIN extends.
 : LATERAL-VALUES ( ^plan n ^relation -- )
    {: plan group:n r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan group r LATERAL-PICKS {: picks:^ :}
-   picks VEC:COUNT 0<> if
-      plan r picks s" )" plan NEXT-ALIAS +LATERAL-COLUMNS
+   r picks WITNESS {: w:^ :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: rest:^ :}
+   picks VEC:COUNT 0 ?do
+      picks i VEC:AT @ {: b:^ :}
+      w NULL-PTR <> b BINDING-TERM @ STR:LEN 0<> and
+      b BINDING-SPREAD @ NULL-PTR = and
+      if w COPIED b COPIED + GUARD-BYTES + MOST-COPIED > 0= else false then
+      if plan w b GUARDED else b rest VEC:PUSH ! then
+   loop
+   rest VEC:COUNT 0<> if
+      plan r rest s" )" plan NEXT-ALIAS +LATERAL-COLUMNS
    then work mark ARENA:CUT ;
 
 \ The item becomes r as it is: its FROM, its bindings and its WHERE.

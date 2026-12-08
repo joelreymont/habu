@@ -4,8 +4,8 @@
 \ A BIND's variable is its expression, written at each read however many
 \ there are: computing it once in a lateral join measured 0.4% faster on
 \ Zen's corpus, 1% on its statement with the most copies. One that calls
-\ a value-building function outside an aggregate, or that PostgreSQL
-\ would plan as more than MOST-COPIED bytes, is a column of a lateral
+\ a value-building function outside an aggregate, or that is too long
+\ to copy into each read, is a column of a lateral
 \ `(SELECT e AS vK, ... OFFSET 0)` on the FROM: each solution evaluates a
 \ building call once, which its share of the byte limit counts on.
 \ Without OFFSET 0 PostgreSQL pulls the subquery up and copies e into each
@@ -63,10 +63,6 @@ require src/lib/sparql/emit-arms.f
 
 package SPARQL
 private
-
-\ The bytes a read of a BIND's variable may copy, doubled by a BIND read
-\ twice: 100 chained BINDs copied into their readers took the planner 2.9 GB.
-4096 constant MOST-COPIED
 
 \ In idle and lateral r's FROM is a stand or none, then laterals; in open and
 \ open-lateral it may hold more; volatile and both bind values no CTE has yet.

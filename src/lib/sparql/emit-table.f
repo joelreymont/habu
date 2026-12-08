@@ -72,6 +72,11 @@ private
 \ behind it.
 : COPIED ( ^binding -- n ) BINDING-SQL @ dup SQL-LEN swap COPIES + ;
 
+\ The bytes a read of a value written at each read may copy, doubled by a
+\ value read twice: 100 chained BINDs copied into their readers took the
+\ planner 2.9 GB.
+4096 constant MOST-COPIED
+
 \ Gives column c's spread, where it has one, back to the plan.
 : SPARE-SPREAD ( ^plan ^binding -- )
    {: plan c:^ :} c BINDING-SPREAD @ {: sp:^ :}

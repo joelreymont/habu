@@ -2169,6 +2169,34 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['g','s','p','o']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:notes'},'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#comment'},'o':{'type':'literal','value':'worn'}}]}}"
    EXPECT ;
 
+\ A constant an OPTIONAL binds, nested in another or not, is unbound on the
+\ rows its group leaves unmatched: written behind a CASE on a column of the
+\ group, no lateral.
+: GUARDED-CONSTANTS-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?s ?f ?k ?x ?j WHERE { ?s t:30 ?w OPTIONAL { ?f t:20 ?s BIND(t:9 AS ?k) OPTIONAL { ?f t:22 ?x BIND(t:8 AS ?j) } } }"
+   s" 1048576" a ANSWER {: sql:^ doc:^ :}
+   sql $ s"  LATERAL (SELECT " STR:CONTAINS? TFALSE
+   sql $ s"  IS NOT NULL THEN " STR:COUNT-SUB 2 T=
+   doc $ s" {'head':{'vars':['s','f','k','x','j']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'f':{'type':'uri','value':'urn:test:3'},'k':{'type':'uri','value':'urn:test:9'}},{'s':{'type':'uri','value':'urn:test:1'},'f':{'type':'uri','value':'urn:test:5'},'k':{'type':'uri','value':'urn:test:9'}},{'s':{'type':'uri','value':'urn:test:2'},'f':{'type':'uri','value':'urn:test:4'},'k':{'type':'uri','value':'urn:test:9'},'x':{'type':'uri','value':'urn:test:4'},'j':{'type':'uri','value':'urn:test:8'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then
+   \ A copy of the nested constant is NULL where it is: read as it is, with
+   \ or without a column of the enclosing group to guard it.
+   s" SELECT ?s ?f ?x ?z WHERE { ?s t:30 ?w OPTIONAL { ?f t:20 ?s OPTIONAL { ?f t:22 ?x BIND(t:8 AS ?j) } BIND(?j AS ?z) } }"
+   s" 1048576" a ANSWER {: sql2:^ doc2:^ :}
+   sql2 $ s"  LATERAL (SELECT " STR:CONTAINS? TFALSE
+   sql2 $ s"  IS NOT NULL THEN " STR:COUNT-SUB 1 T=
+   doc2 $ s" {'head':{'vars':['s','f','x','z']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'f':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:1'},'f':{'type':'uri','value':'urn:test:5'}},{'s':{'type':'uri','value':'urn:test:2'},'f':{'type':'uri','value':'urn:test:4'},'x':{'type':'uri','value':'urn:test:4'},'z':{'type':'uri','value':'urn:test:8'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc2 $ type cr then
+   s" SELECT ?s ?x ?z WHERE { ?s t:30 ?w OPTIONAL { OPTIONAL { ?s t:22 ?x BIND(t:8 AS ?j) } BIND(?j AS ?z) } }"
+   s" 1048576" a ANSWER {: sql3:^ doc3:^ :}
+   sql3 $ s"  LATERAL (SELECT " STR:CONTAINS? TFALSE
+   sql3 $ s"  IS NOT NULL THEN " STR:COUNT-SUB 1 T=
+   doc3 $ s" {'head':{'vars':['s','x','z']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'},'x':{'type':'uri','value':'urn:test:4'},'z':{'type':'uri','value':'urn:test:8'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc3 $ type cr then ;
+
+: GUARDED-CONSTANTS ( -- ) [: GUARDED-CONSTANTS-IN ;] ARENA:WITH ;
+
 : OPTIONALS ( -- )
    \ No source matches the OPTIONAL, so the 'Gone' its nested group wrote is
    \ a parameter nothing in the statement reads.
@@ -6375,7 +6403,7 @@ TYPED-VARIABLE DRAWS PROP:config
    NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
-   GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS UNMET-ROWS
+   GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS
    UNIONS MINUSES FILTER-EXISTS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
