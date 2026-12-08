@@ -2,13 +2,13 @@
 (* One owner task's PTY targets (src/lib/process-pty-handle.f and          *)
 (* src/lib/process-pty-io.f) with one record per child, as WITH-TARGET and *)
 (* WITH-TTY-TARGET run them through IO-WITH. A scope RESERVEs a record     *)
-(* before the fork, then spawns: a failed spawn reaps any child it forked  *)
+(* before the spawn; a failed spawn reaps any child it started             *)
 (* (IO-SPAWN-CLEAN) and CANCELs the record; a spawn that succeeds COMMITs  *)
 (* the child's pid and descriptors into the record, LIVE, and IO-ENTER     *)
 (* saves IO-SCOPE in the record's `outer` and points IO-SCOPE at it. The   *)
 (* body may open scopes of its own, nested on a stack, and may close a     *)
-(* descriptor its handle holds, clearing the record's cell (END-INPUT,     *)
-(* LAUNCH). Whether the body returns or throws, the finally runs IO-LEAVE: *)
+(* descriptor its handle holds, clearing the record's cell (END-INPUT).    *)
+(* Whether the body returns or throws, the finally runs IO-LEAVE:          *)
 (* it reads the record IO-SCOPE names, restores IO-SCOPE from its `outer`, *)
 (* and TAKE-RAW makes it DRAINING; IO-RETIRE takes and closes the watch,   *)
 (* kills and reaps the child, takes and closes each other descriptor, and  *)
@@ -39,7 +39,7 @@ PCs == {"spawn", "commit", "body", "leave", "watch", "reap", "fds", "free",
 (* read from IO-SCOPE; before IO-SCOPE as the scope began; k the           *)
 (* descriptor IO-RETIRE takes next. scope: IO-SCOPE, 0 for none. rec: each *)
 (* address's record, "free" when no record is allocated there. outer: a    *)
-(* record's `outer` field. child: its child, "none" before the fork. cell: *)
+(* record's `outer` field. child: its child, "none" till spawned. cell:    *)
 (* the record holds descriptor f open. closes, frees: the closes of each   *)
 (* descriptor of the record's child and the frees of the record, since the *)
 (* RESERVE that allocated it.                                              *)
@@ -107,7 +107,7 @@ SpawnOk ==
     /\ SetTop([Top EXCEPT !.pc = "commit"])
     /\ UNCHANGED <<scope, rec, outer, cell, closes, frees>>
 
-(* The build threw, before or after the fork: IO-SPAWN-CLEAN reaps any     *)
+(* The build threw, before or after the spawn: IO-SPAWN-CLEAN reaps any    *)
 (* child, CANCEL frees the record, and the throw leaves IO-WITH.           *)
 SpawnFail ==
     /\ At("spawn")
@@ -118,17 +118,19 @@ SpawnFail ==
     /\ UNCHANGED <<scope, outer, cell, closes>>
 
 (* COMMIT fills the record with the child's descriptors, then IO-ENTER.    *)
+(* Descriptor 1, the watch, is absent when the child had already exited.   *)
 Commit ==
     /\ At("commit")
     /\ LET a == Top.own IN
         /\ rec' = [rec EXCEPT ![a] = "live"]
-        /\ cell' = [cell EXCEPT ![a] = [f \in F |-> TRUE]]
+        /\ \E watch \in BOOLEAN :
+            cell' = [cell EXCEPT ![a] = [f \in F |-> f # 1 \/ watch]]
         /\ outer' = [outer EXCEPT ![a] = scope]
         /\ scope' = a
     /\ SetTop([Top EXCEPT !.pc = "body"])
     /\ UNCHANGED <<child, closes, frees>>
 
-(* END-INPUT or LAUNCH through any open scope's handle: the body may hold  *)
+(* END-INPUT through any open scope's handle: the body may hold            *)
 (* the handles of the scopes around it. The watch stays with the record.   *)
 BodyClose ==
     /\ At("body")

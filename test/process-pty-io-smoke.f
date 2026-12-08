@@ -1,20 +1,18 @@
 \ process-pty-io-smoke.f - the checked PTY process supervisor
 \ (src/lib/process-pty-io.f) through its public PROCESS-PTY:* lifecycle.
 
-require src/core/exit-status.f
 require src/lib/process-pty-io.f
 require src/lib/process-pty-handle.f
 require src/lib/prelude.f
-require src/lib/process-fork.f
 require src/lib/test/assert.f
 require src/lib/test/fd-limit.f
 require src/lib/test/wait.f
 require src/lib/task.f
-require src/lib/fd.f
 require src/lib/heap.f
 require src/lib/process.f
 require src/lib/process-argv.f
-require src/lib/os-process.f
+require src/lib/spawn.f
+require src/lib/os-file.f
 require src/lib/vector.f
 require src/habu/profiler.f
 require src/lib/adt/result.f
@@ -30,10 +28,9 @@ package PTY-IO-SMOKE
 1024 constant FD-SCAN              \ descriptors below this are counted
 -7001 constant BODY-THROW          \ a scope body's own throw code, no library's
 
-create WAIT-BYTE 1 allot
 $200 constant FDS-CAP              \ room for one `ls /dev/fd` listing
 create FDS-BASE FDS-CAP allot      \ the listing with no target alive
-create FDS-SEEN FDS-CAP allot      \ the listing while a target is gated
+create FDS-SEEN FDS-CAP allot      \ the listing while a target is alive
 create FDS-ERR FDS-CAP allot
 variable FDS-BASE-U
 TYPED-VARIABLE SIGNAL-BYTES ^VEC:vector<u8>   \ SIGNAL-OUTPUT's
@@ -41,7 +38,6 @@ TYPED-VARIABLE HIGH-BYTES ^VEC:vector<u8>     \ HIGH-FD-CLOSED's
 variable TGT-PID
 DEPTH TYPED-BUFFER NEST-PIDS n           \ each nested target's pid
 variable NEST-LEVEL                      \ nested scopes entered so far
-variable ALIVE-R   variable ALIVE-W       \ alive-pipe: child holds write end, closes on exit
 variable IN-SCOPE                         \ set by the halted task's body once its target is up
 TASK:MIN-STACK TASK:TASK HALTEE
 
@@ -49,27 +45,27 @@ TASK:MIN-STACK TASK:TASK HALTEE
 : TRUE-PATH ( -- str )
    s" /usr/bin/true" ;
 
+\ Lives until its input ends.
+: CAT-PATH ( -- str )
+   s" /bin/cat" ;
+
 : SAVE-TGT ( pid -- )
    PID>N TGT-PID ! ;
-
-: CLOSE-OK ( fd -- ) {: f:fd :}
-   f FD>N 0 < if exit then
-   f FD>N close ;
 
 \ ---- full supervised lifecycle ----------------------------------------------
 \ Teardown reaps: the target's pid then answers the null signal with -ESRCH
 \ (gone), which the supervisor tells apart from -EPERM.
 : LIFECYCLE ( -- )
-   TRUE-PATH [:
+   CAT-PATH [:
       PROCESS-PTY:ALIVE? TTRUE
-      PROCESS-PTY:LAUNCH
+      PROCESS-PTY:END-INPUT
       TIME:FOREVER MS>N PROCESS-PTY:AWAIT TTRUE
       PROCESS-PTY:TARGET SAVE-TGT
    ;] PROCESS-PTY:WITH-TARGET
    TGT-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
 
 \ ---- nested scopes, each with its own live target ---------------------------
-\ DEPTH gated targets are alive at once, each scope inside the last; the
+\ DEPTH targets are alive at once, each scope inside the last; the
 \ outermost scope's end leaves every target reaped and no descriptor open.
 : OPEN-FD? ( n -- bool )
    1 0 fcntl 0 >= ;
@@ -98,7 +94,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    PROCESS-PTY:TARGET PID>N NEST-LEVEL @ NEST-PIDS !
    1 NEST-LEVEL +!
    NEST-LEVEL @ DEPTH < if
-      TRUE-PATH [: NEST ;] PROCESS-PTY:WITH-TARGET exit
+      CAT-PATH [: NEST ;] PROCESS-PTY:WITH-TARGET exit
    then
    ALL-LIVE ;
 
@@ -106,7 +102,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    ['] NEST-STEP is NEST
    FD-CENSUS {: open:n high:n :}
    0 NEST-LEVEL !
-   TRUE-PATH [: NEST ;] PROCESS-PTY:WITH-TARGET
+   CAT-PATH [: NEST ;] PROCESS-PTY:WITH-TARGET
    s" every nested scope ran" T-LABEL
    NEST-LEVEL @ DEPTH T=
    ALL-REAPED
@@ -114,18 +110,18 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    FD-CENSUS high T= open T= ;
 
 \ ---- a throwing body ---------------------------------------------------------
-\ The body throws with its target still gated, before LAUNCH. The scope passes
-\ the throw on, and by then has reaped the target.
+\ The body throws with its target alive. The scope passes the throw on, and by
+\ then has reaped the target.
 : THROW-BODY ( process-pty-handle -- process-pty-handle )
    PROCESS-PTY:TARGET SAVE-TGT
    BODY-THROW throw ;
 
 : THROWN ( -- )
-   [: TRUE-PATH [: THROW-BODY ;] PROCESS-PTY:WITH-TARGET ;] BODY-THROW TTHROWSQ
+   [: CAT-PATH [: THROW-BODY ;] PROCESS-PTY:WITH-TARGET ;] BODY-THROW TTHROWSQ
    TGT-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
 
 \ ---- a task halted inside the scope ----------------------------------------
-\ TASK:KILL halts the task parked at TASK:PAUSE with its target still gated;
+\ TASK:KILL halts the task parked at TASK:PAUSE with its target alive;
 \ the unwind runs the scope's cleanup, which must reap the target.
 : PARK-BODY ( process-pty-handle -- process-pty-handle )
    PROCESS-PTY:TARGET SAVE-TGT
@@ -133,7 +129,7 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    begin TASK:PAUSE again ;
 
 : PARKED ( -- )
-   TRUE-PATH [: PARK-BODY ;] PROCESS-PTY:WITH-TARGET ;
+   CAT-PATH [: PARK-BODY ;] PROCESS-PTY:WITH-TARGET ;
 
 : HALTED ( -- )
    0 IN-SCOPE atomic!
@@ -152,34 +148,19 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    s" PIS-DUP-TEARDOWN ( process-pty-teardown -- process-pty-teardown process-pty-teardown ) dup"
    CHECK-QUIET-CANDIDATE! 0 T= ;
 
-\ ---- OS-divergent watch-open-on-dead (the reason spawn gates) ---------------
-\ Opening a lifetime watch on an exited process diverges by backend, so the
-\ supervisor opens it while the target is still gated and alive.
-: DEAD-CHILD ( -- )
-   ALIVE-R @ >FD CLOSE-OK             \ child drops the read end; holds only the write end
-   s" " EXIT-STATUS:SUCCESS die ;      \ exit closes the write end -> parent read EOFs
+\ ---- a target that exits at once is heard -----------------------------------
+\ The target may exit before its watch opens.
+: EXITS-AT-ONCE ( -- )
+   PROC-ARGV-RESET
+   s" a target that exits at once is heard" T-LABEL
+   TRUE-PATH [:
+      TIME:FOREVER MS>N PROCESS-PTY:AWAIT TTRUE
+      PROCESS-PTY:TARGET SAVE-TGT
+   ;] PROCESS-PTY:WITH-TARGET
+   TGT-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
 
-: FORK-DEAD ( -- pid )
-   PROC-FORK:CHECKED dup PID>N 0= if drop DEAD-CHILD then ;
-
-: DEAD-WATCH ( -- )
-   FD:PIPE-PAIR ALIVE-W ! ALIVE-R !
-   FORK-DEAD {: cpid:pid :}
-   ALIVE-W @ >FD CLOSE-OK
-   ALIVE-R @ >FD FD>N WAIT-BYTE 1 SPAN:MAKE read 0 T=       \ block until the child has exited (EOF)
-   ALIVE-R @ >FD CLOSE-OK
-   cpid PID>N proc-watch-open {: wfd:n :}
-   HB-TARGET-LINUX? if
-      wfd 0 >= TTRUE                               \ Linux pidfd_open opens on the surviving zombie
-      wfd 0 >= if wfd close then
-   else
-      wfd 0 < TTRUE                                \ macOS kqueue cannot register on the exited process
-   then
-   cpid PROCESS:WAIT drop ;                           \ reap the zombie
-
-\ A gated target stays alive beyond the 100 ms deadline. A 1 kHz profiler storms
-\ the process while its watch waits in its task's AIO queue; the wait must
-\ neither throw nor shorten, and one each tick renewed never ends.
+\ A 1 kHz profiler interrupts the wait on a live target's watch: the wait must
+\ not throw or end early, and a tick must not renew it.
 : SIGNAL-WATCH-BODY ( process-pty-handle -- process-pty-handle )
    1000 prof-rate 0 prof-on
    mono-ns {: started:n :}
@@ -191,37 +172,34 @@ defer NEST ( process-pty-handle -- process-pty-handle )
 
 : SIGNAL-WATCH ( -- )
    PROC-ARGV-RESET
-   TRUE-PATH [: SIGNAL-WATCH-BODY ;] PROCESS-PTY:WITH-TARGET ;
+   CAT-PATH [: SIGNAL-WATCH-BODY ;] PROCESS-PTY:WITH-TARGET ;
 
-\ Drive the same storm through the terminal's data descriptor, first a quiet
-\ deadline while the target is still gated, so nothing can arrive in it, then
-\ real bytes once it is launched. No input is written to echo back.
+\ The same storm on the terminal's data: a quiet deadline while the target waits
+\ for a line, then the line's echo and the target's bytes.
 : SIGNAL-OUTPUT-BODY ( process-pty-handle -- process-pty-handle )
    1000 prof-rate 0 prof-on
    mono-ns {: started:n :}
    SIGNAL-BYTES @ 64 100 PROCESS-PTY:AWAIT-BYTES {: quiet:n :}
    mono-ns started - {: elapsed:n :}
-   PROCESS-PTY:LAUNCH
+   s" " PROCESS-PTY:WRITE-LINE
    \ An endless window: POLL waits through signals.
-   SIGNAL-BYTES @ 64 TIME:FOREVER MS>N PROCESS-PTY:AWAIT-BYTES drop
+   begin SIGNAL-BYTES @ 64 TIME:FOREVER MS>N PROCESS-PTY:AWAIT-BYTES 0 < until
    prof-off
    quiet 0 T=
    elapsed 90000000 >= TTRUE
-   SIGNAL-BYTES @ VEC:BYTES s" habu-pty-eintr" T$= ;
+   SIGNAL-BYTES @ VEC:BYTES S\" \r\nhabu-pty-eintr" T$= ;
 
 : SIGNAL-OUTPUT ( -- )
    PROC-ARGV-RESET
    s" -c" PROC-ARGV+
-   s" sleep 0.3; printf %s habu-pty-eintr" PROC-ARGV+
+   s" read line; sleep 0.3; printf %s habu-pty-eintr" PROC-ARGV+
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW SIGNAL-BYTES !
    s" /bin/sh" [: SIGNAL-OUTPUT-BODY ;] PROCESS-PTY:WITH-TTY-TARGET
    SIGNAL-BYTES @ VEC:DELETE ;
 
 \ ---- no other spawn inherits the target's descriptors -------------------------
-\ `ls /dev/fd` lists its open descriptors, its own directory's among them. While
-\ a target is gated, its listing is compared with a baseline listing taken with
-\ no target alive: any pipe or terminal end the scope opened and the probe
-\ inherited would be an extra entry.
+\ Beside a live target `ls /dev/fd` must list what it lists with none: an end the
+\ scope opened and ls inherited would be an extra entry.
 : OPEN-FDS ( ^u8 -- n ) {: buf:^ :}
    PROC-ARGV-RESET
    s" /dev/fd" PROC-ARGV+
@@ -238,21 +216,20 @@ defer NEST ( process-pty-handle -- process-pty-handle )
 
 : NO-LEAK-BODY ( process-pty-handle -- process-pty-handle )
    FDS-SEEN OPEN-FDS {: n:n :}
-   s" a spawn beside a gated target inherits none of its descriptors" T-LABEL
+   s" a spawn beside a live target inherits none of its descriptors" T-LABEL
    FDS-SEEN n >str FDS-BASE FDS-BASE-U @ >str T$= ;
 
 : NO-LEAK ( -- )
    FDS-BASE OPEN-FDS FDS-BASE-U !
-   TRUE-PATH [: NO-LEAK-BODY ;] PROCESS-PTY:WITH-TARGET
-   TRUE-PATH [: NO-LEAK-BODY ;] PROCESS-PTY:WITH-TTY-TARGET ;
+   CAT-PATH [: NO-LEAK-BODY ;] PROCESS-PTY:WITH-TARGET
+   CAT-PATH [: NO-LEAK-BODY ;] PROCESS-PTY:WITH-TTY-TARGET ;
 
 \ ---- a high descriptor without close-on-exec does not reach the target -------
-\ dup2 leaves close-on-exec off, so only the target child's own close keeps
+\ dup2 leaves close-on-exec off, so only the spawn's own close keeps
 \ descriptor 1500 out of the target's `ls /dev/fd` listing.
 1500 constant HIGH-FD
 
 : HIGH-FD-BODY ( process-pty-handle -- process-pty-handle )
-   PROCESS-PTY:LAUNCH
    begin HIGH-BYTES @ 64 TIME:FOREVER MS>N PROCESS-PTY:AWAIT-BYTES 0 < until ;
 
 : HIGH-FD-CLOSED ( -- )
@@ -269,33 +246,25 @@ defer NEST ( process-pty-handle -- process-pty-handle )
    HIGH-BYTES @ VEC:BYTES s" 1500" STR:CONTAINS? TFALSE
    HIGH-BYTES @ VEC:DELETE ;
 
-\ ---- a target whose exec fails in its child ---------------------------------
-\ The child of an empty path exits after LAUNCH without unwinding into the
-\ test: no copy of it writes output, stops the outer target or returns.
-TYPED-VARIABLE EMPTY-BYTES ^VEC:vector<u8>
-variable OUTER-PID   variable INNER-PID
+\ ---- a path that cannot be executed -----------------------------------------
+: KEEP ( process-pty-handle -- process-pty-handle ) ;
 
-: EMPTY-INNER ( process-pty-handle -- process-pty-handle )
-   PROCESS-PTY:TARGET PID>N INNER-PID !
-   PROCESS-PTY:LAUNCH
-   begin EMPTY-BYTES @ 64 TIME:FOREVER MS>N PROCESS-PTY:AWAIT-BYTES 0 < until ;
-
-: EMPTY-OUTER ( process-pty-handle -- process-pty-handle )
-   PROCESS-PTY:TARGET PID>N OUTER-PID !
-   [: s" " [: EMPTY-INNER ;] PROCESS-PTY:WITH-TARGET ;] catch 0 T=
-   s" the outer target outlives the inner scope" T-LABEL
-   OUTER-PID @ SIG-PROBE kill-errno 0 T=
+\ The failed spawn's cleanup must not touch the target of the scope around it.
+: MISSING-PATH-BODY ( process-pty-handle -- process-pty-handle )
+   s" a missing path throws at entry with its errno" T-LABEL
+   [: s" /nonexistent/habu-pty" [: KEEP ;] PROCESS-PTY:WITH-TARGET ;]
+   E-PROC-SPAWN TTHROWSQ
+   PROCESS:ERRNO OS-FILE:ENOENT T=
+   s" the outer target outlives the failed spawn" T-LABEL
    0 PROCESS-PTY:AWAIT TFALSE ;
 
-: EMPTY-PATH ( -- )
-   PROC-ARGV-RESET
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW EMPTY-BYTES !
-   TRUE-PATH [: EMPTY-OUTER ;] PROCESS-PTY:WITH-TARGET
-   s" the failed exec's child wrote nothing" T-LABEL
-   EMPTY-BYTES @ VEC:COUNT 0 T=
-   EMPTY-BYTES @ VEC:DELETE
-   OUTER-PID @ SIG-PROBE kill-errno ESRCH# negate T=
-   INNER-PID @ SIG-PROBE kill-errno ESRCH# negate T= ;
+: MISSING-PATH ( -- )
+   FD-CENSUS {: open:n high:n :}
+   CAT-PATH [: MISSING-PATH-BODY ;] PROCESS-PTY:WITH-TARGET
+   s" the failed exec leaves no descriptor open" T-LABEL
+   FD-CENSUS high T= open T= ;
+
+variable OUTER-PID   variable INNER-PID
 
 \ ---- a body that hands back another scope's handle --------------------------
 \ The inner body returns the outer handle: the inner scope rejects it, and
@@ -318,31 +287,24 @@ variable OUTER-PID   variable INNER-PID
    s" the rejected scopes leave no descriptor open" T-LABEL
    FD-CENSUS high T= open T= ;
 
-\ ---- a spawn whose build throws ----------------------------------------------
-\ A limit one above the sixth free descriptor admits the build's pipe ends,
-\ not the watch: the spawn throws after the fork; the child dies at its lift.
-10 constant ECHILD#                \ "no child processes" (POSIX, identical Linux/macOS)
-create WAIT-RAW 1 cells allot
-create WAIT-USE OS-PROCESS:USAGE-CAP allot
-
-: KEEP ( process-pty-handle -- process-pty-handle ) ;
-
+\ ---- a spawn whose second pipe is rejected -----------------------------------
+\ A limit one above the second free descriptor admits the build's first pipe,
+\ not its second.
 : NEXT-FREE ( n -- n )
    begin dup OPEN-FD? while 1+ repeat 1+ ;
 
-: ABOVE-SIX-FREE ( -- n )
-   0 6 0 ?do NEXT-FREE loop ;
+: ABOVE-TWO-FREE ( -- n )
+   0 NEXT-FREE NEXT-FREE ;
 
-: FAILED-SPAWN ( -- )
+: HALF-BUILT ( -- )
    FD-CENSUS {: open:n high:n :}
    FD-LIMIT:SOFT {: saved:n :}
-   ABOVE-SIX-FREE FD-LIMIT:SOFT!
+   ABOVE-TWO-FREE FD-LIMIT:SOFT!
    [: TRUE-PATH [: KEEP ;] PROCESS-PTY:WITH-TARGET ;] catch {: code:n :}
    saved FD-LIMIT:SOFT!
-   code E-PROC-OUTPUT T=
-   s" the failed spawn left no child" T-LABEL
-   -1 WAIT-RAW WAIT-USE OS-PROCESS:TRY-STATUS ECHILD# negate T=
-   s" the failed spawn leaves no descriptor open" T-LABEL
+   s" a rejected pipe throws at entry" T-LABEL
+   code E-FS-IO T=
+   s" the half-made build leaves no descriptor open" T-LABEL
    FD-CENSUS high T= open T=
    LIFECYCLE ;
 
@@ -353,14 +315,14 @@ create WAIT-USE OS-PROCESS:USAGE-CAP allot
    THROWN
    HALTED
    STATIC
-   DEAD-WATCH
+   EXITS-AT-ONCE
    SIGNAL-WATCH
    SIGNAL-OUTPUT
    NO-LEAK
    HIGH-FD-CLOSED
-   EMPTY-PATH
+   MISSING-PATH
    FOREIGN-HANDLE
-   FAILED-SPAWN
+   HALF-BUILT
    T-REPORT
    s" process-pty-io-smoke: ok" type cr ;
 

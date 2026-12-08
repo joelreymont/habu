@@ -122,7 +122,6 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
 : PIPE-STOPS-BODY ( process-pty-handle -- process-pty-handle )
    WATCH-RESET
    s" 42" WATCH+ {: answered:watch :}   \ the claim below outlives every compaction
-   PROCESS-PTY:LAUNCH
    BAD-DEF$ TELL
    ARITH$ TELL
    PROCESS-PTY:END-INPUT
@@ -141,7 +140,6 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
 : TTY-RECOVERS ( -- )
    BUF-CLEAR
    HB$ [:
-      PROCESS-PTY:LAUNCH
       ANYWHERE$ SETTLE
       BAD-DEF$ TELL
       s" error[E-INPUT-UNDERFLOW]" s" TTY-BAD" EXPECT-AFTER!
@@ -156,7 +154,6 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
 \ projection run at the prompt as they do inside a checked definition; what the
 \ prompt rejects is an engine primitive that would move part of the value.
 : TTY-LAYOUT-BODY ( process-pty-handle -- process-pty-handle )
-   PROCESS-PTY:LAUNCH
    ANYWHERE$ SETTLE
    s" package PTYP public STRUCTURE point FIELD x n FIELD y n ;STRUCTURE : AT ( n n -- point ) PTYP-POINT:MAKE ; : FIRST ( point -- n ) PTYP-POINT:UNMAKE drop ; : FIRST-X ( -- n ) 2 3 AT FIRST ; ;package" TELL
    s"  ok" SETTLE
@@ -207,7 +204,6 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
 
 \ TREE-ENDS holds the scope's teardown to what the target started.
 : TREE-ENDS-BODY ( process-pty-handle -- n process-pty-handle )
-   PROCESS-PTY:LAUNCH
    ANYWHERE$ SETTLE
    s" require src/lib/process-argv.f" TELL
    s"  ok" SETTLE
@@ -226,7 +222,6 @@ TYPED-VARIABLE STEP-BYTES ^VEC:vector<u8>   \ RUN's, emptied for every read
 \ is one the editor redrew before the answer, which a bare `s" habu> " EXPECT!`
 \ takes; the barrier's prompt is a later one only the finished line could print.
 : ECHO-PROMPT-REJECTED-BODY ( process-pty-handle -- process-pty-handle )
-   PROCESS-PTY:LAUNCH
    ANYWHERE$ SETTLE
    ARITH$ TELL
    s" 42" PROMPT-AFTER!

@@ -3,14 +3,12 @@
 \ Off on Windows: the module is built for macOS and Linux only.
 HB-TARGET-WINDOWS? 0= [if]
 require src/lib/process-pty-handle.f
-require src/lib/process-fork.f
 require src/lib/test/assert.f
 require src/lib/fd.f
 require src/lib/process.f
+require src/lib/process-argv.f
 
 package PROCESS-PTY
-
-create WAIT-BYTE 1 allot
 
 variable TARGET-PID-V
 variable WAIT-R
@@ -24,20 +22,11 @@ variable WAIT-W
 : CLOSE-OK ( fd -- )
    CLOSE-BAD 0 T= ;
 
-: CHILD-DIE ( n -- ) {: rc:n :}
-   s" " rc die ;
-
-: WAITER-CHILD ( -- )
-   WAIT-W @ >FD CLOSE-BAD 0 <> if 1 CHILD-DIE then
-   WAIT-R @ WAIT-BYTE 1 SPAN:MAKE read 0= if 0 CHILD-DIE then
-   1 CHILD-DIE ;
-
-: SPAWN-WAITER ( -- pid )
-   PROC-FORK:CHECKED dup PID>N 0= if drop WAITER-CHILD then ;
-
+\ cat holds only the read end of its input, so it lives until WAIT-W closes.
 : SETUP-PID ( -- )
    FD:PIPE-PAIR WAIT-W ! WAIT-R !
-   SPAWN-WAITER TARGET-PID-V ! ;
+   PROC-ARGV-RESET
+   s" /bin/cat" WAIT-R @ >FD -1 >FD -1 >FD PROC-SPAWN-ARGV-IO TARGET-PID-V ! ;
 
 : TEARDOWN-PID ( -- )
    WAIT-W @ >FD CLOSE-OK
@@ -47,10 +36,11 @@ variable WAIT-W
 : TARGET-PID ( -- pid )
    TARGET-PID-V @ >PID ;
 
-: MAKE-FDS ( -- fd fd fd fd )
+: MAKE-FDS ( -- fd fd fd )
    FD:PIPE-PAIR {: master:fd done:fd :}
-   FD:PIPE-PAIR {: watch:fd gate:fd :}
-   master done watch gate ;
+   FD:PIPE-PAIR {: watch:fd spare:fd :}
+   spare CLOSE-OK
+   master done watch ;
 
 : MAKE ( -- process-pty-handle )
    RESERVE dup TARGET-PID MAKE-FDS COMMIT >HANDLE ;
@@ -58,8 +48,7 @@ variable WAIT-W
 : RETIRE-TEARDOWN ( process-pty-teardown -- )
    TEARDOWN-MASTER-TAKE CLOSE-BAD >r
    TEARDOWN-DONE-TAKE CLOSE-BAD r> + >r
-   TEARDOWN-WATCH-TAKE CLOSE-BAD r> + >r
-   TEARDOWN-GATE-TAKE CLOSE-BAD r> +
+   TEARDOWN-WATCH-TAKE CLOSE-BAD r> +
    swap TEARDOWN-DONE
    0 T= ;
 
@@ -69,10 +58,10 @@ variable WAIT-W
 : CHECK-PID ( -- )
    MAKE HANDLE-TARGET@ PID>N TARGET-PID PID>N T= RETIRE ;
 
-: CHECK-GATE ( -- )
+: CHECK-TAKE ( -- )
    MAKE
-   HANDLE-GATE-TAKE CLOSE-OK
-   HANDLE-GATE-TAKE FD>N -1 T=
+   HANDLE-REC PTY-TARGET-DONE FD-TAKE CLOSE-OK
+   HANDLE-REC PTY-TARGET-DONE FD-TAKE FD>N -1 T=
    RETIRE ;
 
 : PRIVATE? ( str -- )
@@ -94,7 +83,7 @@ variable WAIT-W
    T-RESET
    SETUP-PID
    CHECK-PID
-   CHECK-GATE
+   CHECK-TAKE
    CHECK-PRIVATE
    TEARDOWN-PID
    T-REPORT

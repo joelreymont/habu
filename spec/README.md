@@ -1028,10 +1028,11 @@ no CPU time is read after that.
 `PtyTarget.tla` models one owner task's PTY targets
 (`src/lib/process-pty-handle.f`, `src/lib/process-pty-io.f`) with one record
 per child, as WITH-TARGET and WITH-TTY-TARGET run them, nested scopes on a
-stack. A scope RESERVEs a record before the fork; a failed spawn reaps any
-child it forked and CANCELs the record; COMMIT fills it LIVE and IO-ENTER
-saves IO-SCOPE in its `outer`. The body may open scopes of its own and close a
-descriptor through END-INPUT or LAUNCH. Whether it returns or throws, IO-LEAVE
+stack. A scope RESERVEs a record before the spawn; a failed spawn reaps any
+child it started and CANCELs the record; COMMIT fills it LIVE, without a watch
+when the child has already exited, and IO-ENTER saves IO-SCOPE in its `outer`.
+The body may open scopes of its own and close a
+descriptor through END-INPUT. Whether it returns or throws, IO-LEAVE
 restores IO-SCOPE from the record IO-SCOPE names, TAKE-RAW makes that record
 DRAINING, and IO-RETIRE closes the watch, kills and reaps the child, closes
 each other descriptor and frees the record by TEARDOWN-DONE. A freed record's
@@ -1042,8 +1043,8 @@ most once (ClosedOnce), that no record is freed still holding a descriptor
 as a scope returns is what it was as the scope began (ScopeRestored), and that
 every record allocated is freed (Freed). The code's steps are weakly fair, and
 each depth's body ending strongly fair, since a body that opens a scope cannot
-end until that scope returns. The bounds are three nested scopes and four
-descriptors per record, at four addresses: 848,748 distinct states.
+end until that scope returns. The bounds are three nested scopes and three
+descriptors per record, at four addresses.
 
 Check it from the repository root:
 

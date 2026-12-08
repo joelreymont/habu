@@ -134,7 +134,6 @@ variable TARGET
 : PTY-WALK ( -- )
    T-RESET
    s" /usr/bin/true" [:
-      PROCESS-PTY:LAUNCH
       PROCESS-PTY:TARGET PID>N TARGET !
    ;] PROCESS-PTY:WITH-TARGET
    s" rejected: a torn-down session's target was reaped" T-LABEL

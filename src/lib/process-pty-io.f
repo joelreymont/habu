@@ -7,7 +7,6 @@
 \ task spawns at a time. TASK-LOCAL: IO-SCOPE, the innermost scope's record.
 
 require src/lib/process-pty-handle.f
-require src/lib/process-fork.f
 require src/lib/process-argv.f
 require src/lib/process.f
 require src/lib/fd-lock.f
@@ -18,32 +17,19 @@ require src/lib/vector.f
 require src/lib/aio.f
 require src/lib/task.f
 require src/lib/prelude.f
-require src/core/exit-status.f
 
 package PROCESS-PTY
 
-PATH-CAP 1 + constant IO-PATH-CAP  \ a supervised executable path of PATH-CAP bytes and its NUL
 10 constant IO-LF
 
-\ Load-time scratch shared by the parent build path and by each forked child (a
-\ fork copies this memory, so a child reads the same values the parent stored).
-create IO-PATH-BUF IO-PATH-CAP SCRATCH-ALLOT \ supervised executable path bytes (child reads)
-1 TYPED-BUFFER IO-ENVP ^u8          \ single NULL slot: the empty child environment
-create IO-GOBYTE 1 SCRATCH-ALLOT       \ the one-byte release token written by LAUNCH
 create IO-PTY-NAME PTY:SLAVE-PATH-CAP SCRATCH-ALLOT \ slave path (NUL-terminated)
 create IO-LFBYTE 1 SCRATCH-ALLOT        \ the line terminator WRITE-LINE appends
 
-SCRATCH-VARIABLE IO-PATH-LEN            \ supervised path length (n)
-SCRATCH-VARIABLE IO-TTY                 \ spawn mode: 0 pipes, -1 a pseudo-terminal
-
-\ In-flight spawn state. One spawn runs to completion before the next, so a single
-\ set of cells is enough; every cell holds -1 until the build assigns it, which
-\ lets the abort path close/reap only what actually opened.
+\ What a failed build's cleanup closes and reaps: every cell holds -1 until the
+\ build assigns it.
 SCRATCH-VARIABLE IO-T-PID                        \ target pid
 SCRATCH-VARIABLE IO-MASTER   SCRATCH-VARIABLE IO-DONE \ owner-kept stdout/stdin ends
-SCRATCH-VARIABLE IO-TW       SCRATCH-VARIABLE IO-GO-W \ target watch and release gate
 SCRATCH-VARIABLE IO-SOUT-W   SCRATCH-VARIABLE IO-SIN-R \ child-side stdout/stdin ends
-SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
 
 : IO-CLOSE-FD ( fd -- ) {: f:fd :}
    f FD>N 0 < if exit then
@@ -87,47 +73,10 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
       rejected OF drop E-PROC-OUTPUT throw ENDOF
    ;MATCH ;
 
-\ A close-on-exec copy of an inherited end at the lowest free number from 3
-\ up. An owner with a standard descriptor closed hands the child an end on
-\ that number, where wiring 0-2 would overwrite it.
-: IO-LIFT ( fd -- fd ) {: f:fd :}
-   f FD>N FD:F-DUPFD-CLOEXEC 3 fcntl {: n:n :}
-   n 0 < if s" " EXIT-STATUS:EXEC die then
-   n >FD ;
-
-\ Input on 0, output and diagnostics on 1 and 2. Every source is a lifted
-\ copy, so no dup2 lands on its own number, and dup2 clears close-on-exec.
-: IO-WIRE ( fd fd -- ) {: in:fd out:fd :}
-   in FD>N 0 dup2 drop
-   out FD>N 1 dup2 drop
-   out FD>N 2 dup2 drop ;
-
-\ The target child lifts the ends it still needs above 2, wires its standard
-\ descriptors from them (under WITH-TTY-TARGET all three are the slave), drops
-\ every other descriptor but the gate's read end, then blocks on the gate. It
-\ holds no write end of the gate, so a supervisor that closes or loses its end
-\ without LAUNCH gives it end of file and it exits without exec. That exit and
-\ a failed execve both exit with EXIT-STATUS:EXEC; the watch sees the exit.
-: IO-TARGET-CHILD ( -- )
-   IO-GO-R @ >FD IO-LIFT {: go:fd :}
-   IO-SIN-R @ >FD IO-LIFT {: in:fd :}
-   IO-TTY @ if in else IO-SOUT-W @ >FD IO-LIFT then {: out:fd :}
-   in out IO-WIRE
-   3 go PROC-FORK:CLOSE-EXCEPT
-   go FD>N IO-GOBYTE 1 SPAN:MAKE read 1 <> if s" " EXIT-STATUS:EXEC die then
-   go FD>N close
-   IO-PATH-BUF IO-PATH-LEN @ >str PROC-ARGV-PREPARE 0 IO-ENVP execve drop
-   s" " EXIT-STATUS:EXEC die ;
-
 : IO-RESET-STX ( -- )
    -1 IO-T-PID !
    -1 IO-MASTER !  -1 IO-DONE !
-   -1 IO-TW !  -1 IO-GO-W !
-   -1 IO-SOUT-W !  -1 IO-SIN-R !  -1 IO-GO-R ! ;
-
-: IO-STORE-PATH ( str -- ) {: path:str :}
-   path IO-PATH-BUF IO-PATH-CAP >LEN PROCESS:ZCOPY drop
-   path STR:LEN IO-PATH-LEN ! ;
+   -1 IO-SOUT-W !  -1 IO-SIN-R ! ;
 
 : IO-MK-STDIO ( -- )
    FD:PIPE IO-SOUT-W ! IO-MASTER !   \ stdout: owner reads master, child writes
@@ -148,77 +97,48 @@ SCRATCH-VARIABLE IO-GO-R                         \ child-side release gate
 : IO-MK-TTY ( -- )
    [: IO-MK-TTY-HELD ;] FD-LOCK:WITH ;
 
-\ Neither gate end reaches a process the owner spawns while a target is gated;
-\ the target closes its read end itself before execve.
-: IO-MK-GATE ( -- )
-   FD:PIPE IO-GO-W ! IO-GO-R ! ;
+\ Under WITH-TTY-TARGET the slave is the child's output and diagnostics too.
+: IO-SPAWN ( str bool -- ) {: path:str tty:bool :}
+   IO-SIN-R @ >FD {: in:fd :}
+   tty if in else IO-SOUT-W @ >FD then {: out:fd :}
+   path in out out PROC-SPAWN-ARGV-IO IO-T-PID ! ;
 
-\ The child exits on any throw: it holds copies of the parent's catch frames,
-\ and unwinding through them would run the parent's scopes' cleanup.
-: IO-FORK-TARGET ( -- )
-   PROC-FORK:CHECKED dup PID>N 0= if
-      drop [: IO-TARGET-CHILD ;] catch drop
-      s" " EXIT-STATUS:EXEC die
-   then IO-T-PID ! ;
-
-: IO-WATCH ( pid -- fd )
-   PID>N proc-watch-open dup 0 < if drop E-PROC-OUTPUT throw then >FD ;
-
-: IO-OPEN-WATCH ( -- )
-   IO-T-PID @ >PID IO-WATCH IO-TW ! ;
+\ ESRCH: the target has already exited.
+: IO-WATCH ( -- fd )
+   IO-T-PID @ proc-watch-open {: w:n :}
+   w PROCESS:ESRCH# negate = if -1 >FD exit then
+   w 0 < if E-PROC-OUTPUT throw then
+   w >FD ;
 
 : IO-CLOSE-CHILD-ENDS ( -- )
    IO-SOUT-W @ >FD IO-CLOSE-FD
-   -1 IO-SOUT-W !
-   IO-SIN-R @ >FD IO-CLOSE-FD
-   -1 IO-SIN-R !
-   IO-GO-R @ >FD IO-CLOSE-FD
-   -1 IO-GO-R ! ;
+   IO-SIN-R @ >FD IO-CLOSE-FD ;
 
-\ The target forks before its watch opens, so it inherits no watch, and never
-\ touches the AIO queue; opened while it lives, the watch sees it exit.
-: IO-BUILD ( -- )
-   IO-TTY @ if IO-MK-TTY else IO-MK-STDIO then
-   IO-MK-GATE
-   IO-FORK-TARGET
-   IO-OPEN-WATCH
-   IO-CLOSE-CHILD-ENDS ;
-
-: IO-COMMIT ( ^pty-target -- )
-   IO-T-PID @ >PID
-   IO-MASTER @ >FD
-   IO-DONE @ >FD
-   IO-TW @ >FD
-   IO-GO-W @ >FD
-   COMMIT ;
+\ Nothing after the watch opens may throw: the cleanup would close the child's
+\ ends again and miss the watch.
+: IO-BUILD ( str bool ^pty-target -- ) {: path:str tty:bool rec:^ :}
+   tty if IO-MK-TTY else IO-MK-STDIO then
+   path tty IO-SPAWN
+   IO-WATCH {: watch:fd :}
+   IO-CLOSE-CHILD-ENDS
+   rec IO-T-PID @ >PID IO-MASTER @ >FD IO-DONE @ >FD watch COMMIT ;
 
 \ Runs only when the build threw, before the record held any of these.
 \ The tree kill opens /proc, so a build out of descriptors frees its own first.
 : IO-SPAWN-CLEAN ( -- )
    IO-MASTER @ >FD IO-CLOSE-FD
    IO-DONE @ >FD IO-CLOSE-FD
-   IO-TW @ >FD IO-CLOSE-FD
-   IO-GO-W @ >FD IO-CLOSE-FD
-   IO-SOUT-W @ >FD IO-CLOSE-FD
-   IO-SIN-R @ >FD IO-CLOSE-FD
-   IO-GO-R @ >FD IO-CLOSE-FD
+   IO-CLOSE-CHILD-ENDS
    IO-T-PID @ >PID IO-KILL-REAP ;
-
-: IO-TXN ( ^pty-target -- )
-   IO-BUILD IO-COMMIT ;
 
 : IO-SPAWN-MODE ( str bool -- process-pty-handle ) {: path:str tty:bool :}
    IO-RESET-STX
-   tty IO-TTY !
-   path IO-STORE-PATH
    RESERVE {: rec:^pty-target :}
-   [: rec IO-TXN ;] catch dup 0 <> if
-      0 IO-TTY !
+   [: path tty rec IO-BUILD ;] catch dup 0 <> if
       IO-SPAWN-CLEAN
       rec CANCEL throw
    then
    drop
-   0 IO-TTY !
    rec >HANDLE ;
 
 \ The innermost scope's record, null for none. Its cleanup reads it here, the
@@ -239,7 +159,6 @@ TASK:+USER IO-SCOPE ^pty-target
    tgt IO-KILL-REAP
    TEARDOWN-MASTER-TAKE IO-CLOSE-FD
    TEARDOWN-DONE-TAKE IO-CLOSE-FD
-   TEARDOWN-GATE-TAKE IO-CLOSE-FD
    TEARDOWN-DONE ;
 
 : IO-LEAVE ( -- )
@@ -258,8 +177,8 @@ TASK:+USER IO-SCOPE ^pty-target
 
 public
 
-\ Runs the body with a target forked at path and gated before exec until
-\ LAUNCH; its return, throw or halt reaps the child and closes every descriptor.
+\ Spawns path with the staged arguments, which the spawn uses up, and no environment.
+\ The body's return, throw or halt reaps the target and closes every descriptor.
 : WITH-TARGET ( R str [ R process-pty-handle -- S process-pty-handle ] -- S )
    false IO-WITH ;
 
@@ -298,30 +217,17 @@ public
       rejected OF drop E-PROC-OUTPUT throw ENDOF
    ;MATCH ;
 
-\ Release the target to exec. Idempotent once the gate is spent.
-: LAUNCH ( process-pty-handle -- process-pty-handle )
-   HANDLE-GATE-TAKE {: gw:fd :}
-   gw FD>N 0 < if exit then
-   1 IO-GOBYTE c!
-   gw FD>N IO-GOBYTE 1 >str write drop
-   gw IO-CLOSE-FD ;
-
 : ALIVE? ( process-pty-handle -- process-pty-handle bool )
    HANDLE-TARGET@ PROCESS:ALIVE? ;
 
 : TARGET ( process-pty-handle -- process-pty-handle pid )
    HANDLE-TARGET@ ;
 
-\ Poll the target's lifetime watch up to ms, once at 0 or less, without end
-\ at TIME:FOREVER; true once its exit is signalled.
+\ Waits up to ms for the target's exit, once at 0 or less, without end at
+\ TIME:FOREVER; true once it has exited.
 : AWAIT ( process-pty-handle n -- process-pty-handle bool ) {: ms:n :}
-   HANDLE-REC PTY-TARGET-WATCH @ ms IO-POLL-READY? ;
-
-private
-
-: IO-INIT ( -- )
-   NULL-PTR 0 IO-ENVP ! ;
-
-IO-INIT
+   HANDLE-REC PTY-TARGET-WATCH @ {: watch:fd :}
+   watch FD>N 0 < if true exit then
+   watch ms IO-POLL-READY? ;
 
 ;package
