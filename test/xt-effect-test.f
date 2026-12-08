@@ -636,6 +636,13 @@ create XE-EMPTY 1 allot
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
    s" : E ( n -- ) [: ;] dup rot case >r drop [: parse-name drop ;] r> 1 of drop endof nip endcase KV ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a callback is judged with no tail a finished join left instantiable" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : F ( [ a -- ] a a -- ) {: f x y :} FL @ if x else y then f execute ;" XE-LINE
+   s" : T ( -- ) [: KV ! ;] [: ;] [: ;] F ;" XE-LINE
    SB$ XE-FACT-ACCEPTED ;
 
 : XE-RUN-LINE ( -- ) s" : RUN ( [ -- ] -- ) execute ;" XE-LINE ;

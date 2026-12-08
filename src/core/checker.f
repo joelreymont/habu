@@ -182,8 +182,8 @@
 \ the comparison may come to equal the tail or hold it. Each comparison
 \ pushes a hold frame (HOLD-PUSH): its trail mark, its var floor (a var at or
 \ above it was made by the comparison) and K, the unbound implicit tails of
-\ the data input and output it holds rigid. The instantiable tails of one
-\ UNIFY share one list, which a popped frame leaves in place. By side role, a
+\ the data input and output it holds rigid. Instantiable tails are kept on
+\ the shared list HOLD-I, not in a frame. By side role, a
 \ demanded side's declared tails are rigid; a value's own tails (a literal's
 \ or a tick's) are instantiable on either side, since the value runs on any
 \ stack; a provided side's tails, declared or inferred, are instantiated on a
@@ -5741,9 +5741,11 @@ PTR-VARIABLE HOLD-I-P   variable HOLD-I-CAP   variable HOLD-I-N
 PTR-VARIABLE HOLD-IX-P   variable HOLD-IX-CAP
 PTR-VARIABLE HOLD-KF-P   variable HOLD-KF-CAP
 }SCRATCH
+\ HOLD-I lives as long as the outermost comparison: a nested frame's entries
+\ stay its parent's while the parent is open.
 : HOLD-I ( -- ^n ) HOLD-I-P @ ;
-\ HOLD-IX: per var id, the HOLD-I index HOLD-PUT put it at. UNIFY and U-UNDO
-\ lower HOLD-I-N, so a stale or unwritten cell fails a bound or the match.
+\ HOLD-IX: per var id, the HOLD-I index HOLD-PUT put it at. HOLD-I-N falls, so
+\ a stale or unwritten cell fails a bound or the match.
 : HOLD-IX ( -- ^n ) HOLD-IX-P @ ;
 \ HOLD-KF: per var id, the frame HOLD-PUT last held it rigid in. HOLD-TAIL
 \ holds no id an active frame holds, so that frame is the only one.
@@ -6250,6 +6252,7 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
          got Q>FACTS FACTS-AGAIN INH-ADD
       THEN
    THEN
+   HOLD-N @ 1 = IF 0 HF-IS HF @ HOLD-I-N ! THEN
    -1 HOLD-N +!
    1 UNIFY-GEN +! ;
 
@@ -6822,6 +6825,8 @@ U-DRAIN-INSTALL
    mark CALL-MARK !  dup CALL-WANT !  RET-ROW @ CALL-RET !  0 MOVE-TRY !
    0 USP !  RES-TRUE UOK !  0 FORALL-OPEN-N !
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
+   \ A throw out of a comparison skips its pop and the load may go on at the
+   \ next definition, so each UNIFY starts with no frame and an empty HOLD-I.
    0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  -1 UF-POSN !
    ROOT-PAIR  0 U-DRAIN
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK ! THEN
