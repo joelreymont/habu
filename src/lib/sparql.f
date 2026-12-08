@@ -27,7 +27,8 @@
 \ it, and answers as COMPILE does, a rejection's text in the second
 \ vector. True: the first vector gets the sets statement and the second
 \ the main statement. A set is a CTE the compile hoists AS MATERIALIZED,
-\ its columns typed by the description, whose body reads no other CTE
+\ its columns typed by the description, whose body reads no other CTE but
+\ one of a VALUES column's terms, which each statement that reads it holds
 \ (src/lib/sparql/emit-sets.f); nothing is appended to the first vector
 \ where the query has none, and the main statement is then COMPILE's but
 \ that it writes each `rows` call's strings as literals.

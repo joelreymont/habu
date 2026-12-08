@@ -2882,6 +2882,26 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['o','n']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    EXPECT ;
 
+\ Each branch of a union tests a joined VALUES column's terms as the join
+\ does, 0.250 being no 0.25; a repeat repeats solutions, an UNDEF tests none.
+: BRANCH-SETS ( -- )
+   s" SELECT ?s ?l WHERE { VALUES ?l { 'Lathe' 'Mill' 'Lathe' t:10 5 } { ?m rdfs:label ?l . ?s t:20 ?m } UNION { ?s rdfs:label ?l FILTER NOT EXISTS { ?s t:20 ?x } } }"
+   s" label = ANY(ARRAY(SELECT sparql_test.string(" 2
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:5'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:5'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:4'},'l':{'type':'literal','value':'Mill'}},{'s':{'type':'uri','value':'urn:test:2'},'l':{'type':'literal','value':'Mill'}}]}}"
+   TIMES
+   s" SELECT ?s ?l WHERE { VALUES ?l { 'Lathe' t:10 } { ?m rdfs:label ?l . ?s t:20 ?m } UNION { ?s a ?l FILTER NOT EXISTS { ?s t:20 ?x } } }"
+   s" kind = ANY(ARRAY(SELECT sparql_test.id(" 1
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:5'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:2'},'l':{'type':'uri','value':'urn:test:10'}}]}}"
+   TIMES
+   s" SELECT ?s ?l WHERE { VALUES (?l ?s) { ('Lathe' t:3) (UNDEF t:4) } { ?m rdfs:label ?l . ?s t:20 ?m } UNION { ?s rdfs:label ?l FILTER NOT EXISTS { ?s t:20 ?x } } }"
+   s" label = ANY(" 0
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'l':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:4'},'l':{'type':'literal','value':'Mill'}}]}}"
+   TIMES
+   s" SELECT ?s ?v WHERE { VALUES ?v { 'a' t:1 '0.250'^^<http://www.w3.org/2001/XMLSchema#decimal> } { ?s t:80 ?v } UNION { ?v t:80 ?s } }"
+   s" o_num = ANY(ARRAY(SELECT sparql_test.number(" 1
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'v':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:41'},'v':{'type':'literal','value':'a'}}]}}"
+   TIMES ;
+
 \ A one-variable VALUES of distinct IRIs one slot reads is a keyed IN; a
 \ repeat, UNDEF, two variables, a typed literal or an OPTIONAL keeps a table.
 : RESTRICTING-VALUES ( -- )
@@ -6131,8 +6151,8 @@ TYPED-VARIABLE DRAWS PROP:config
    BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LEVELS UUIDS
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
    VOLATILE-VALUES VOLATILE-CHOICE FENCES EARLY-EXISTS
-   DATA-BLOCKS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS CTE-COLUMNS
-   TYPE-CARRIES GUARDED-COLS GUARDED-ROWS
+   DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS
+   CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS
    REWRITES UNBALANCED ;
 
 T-RESET

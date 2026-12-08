@@ -12,6 +12,13 @@
 \ group limits such a variable, the read keeps the rows where a column taking
 \ a member holds one, under its guard, by its key or by its column and digest
 \ IN the members' values, so PostgreSQL finds them by index; none: `false`.
+\ PostgreSQL pushes no join condition into a UNION ALL's branches or a
+\ materialized CTE. So where a VALUES column without UNDEF is joined around
+\ the folding group past a UNION or GRAPH, or beside a triple read as one UNION
+\ ALL table, each read that binds its variable always tests it by the join's
+\ own comparison: by the terms' keys, else `column = ANY(ARRAY(SELECT in(term)
+\ FROM set))` and the same of its digest, set being the one CTE of the column's
+\ terms.
 \ Where the candidates read one guarded entry alone, its guard is a condition
 \ of the WHERE or ON its row is read under and the value is the bare column,
 \ whose statistics PostgreSQL then reads.
@@ -729,14 +736,69 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ The list of CONJUNCT-IN in a FILTER of the folding group, 0 for none.
 : GROUP-IN ( ^plan n n -- n )
    {: plan v:n k:n :}
+   plan TREE {: state :}
    plan PLAN-COLLECTED @ {: fs:^ :}
    fs LEN 0 ?do
-      plan plan TREE fs i VEC:AT @ NODE-A@ v k CONJUNCT-IN
-      dup 0<> if unloop exit then drop
+      fs i VEC:AT @ {: f:n :}
+      state f NODE-K N-FILTER = if
+         plan state f NODE-A@ v k CONJUNCT-IN
+         dup 0<> if unloop exit then drop
+      then
    loop 0 ;
 
-\ The part of the triple holding a variable the records read from one
-\ slot with a key, and the list GROUP-IN finds for it; -1 and 0 for none.
+\ The terms of column k of the VALUES, a list in row order, 0 where one is
+\ UNDEF.
+: COLUMN-TERMS ( ^syntax n n -- n )
+   {: state node:n k:n :}
+   0 state node NODE-B@ begin dup 0<> while
+      {: tail:n list:n :}
+      state state list NODE-A@ k ROW-CELL {: t:n :}
+      state t NODE-K N-UNDEF = if 0 exit then
+      state t tail CONS state list NODE-B@
+   repeat drop state swap REVERSE ;
+
+\ The plan's data-set of column k of the VALUES, made at the first ask.
+: COLUMN-SET ( ^plan n n -- ^data-set )
+   {: plan node:n k:n :}
+   plan PLAN-DATA-SETS @ {: ds:^ :}
+   ds VEC:COUNT 0 ?do
+      ds i VEC:AT @ {: d:^ :}
+      d DATA-SET-VALUES @ node = d DATA-SET-COLUMN @ k = and
+      if d unloop exit then
+   loop
+   plan PLAN-STATEMENT @ TEXTS-AL @ [type] data-set ALLOC:NEW {: d:^ :}
+   node d DATA-SET-VALUES ! k d DATA-SET-COLUMN !
+   plan TREE node k COLUMN-TERMS d DATA-SET-TERMS !
+   s" " d DATA-SET-NAME ! d ds VEC:PUSH ! d ;
+
+\ The data-set of the VALUES' column of variable v; NULL-PTR where it has no
+\ such column, no row or an UNDEF there.
+: VARIABLE-SET ( ^plan n n -- ^data-set )
+   {: plan node:n v:n :}
+   plan TREE {: state :}
+   0 state node NODE-A@ begin dup 0<> while
+      {: k:n list:n :}
+      state state list NODE-A@ v ONE-NAME? if
+         plan node k COLUMN-SET {: d:^ :}
+         d DATA-SET-TERMS @ 0= if NULL-PTR else d then exit
+      then k 1+ state list NODE-B@
+   repeat 2drop NULL-PTR ;
+
+\ The terms of variable v's first data-set of a VALUES PLAN-COLLECTED lists,
+\ 0 for none.
+: JOINED-IN ( ^plan n -- n )
+   {: plan v:n :}
+   plan PLAN-COLLECTED @ {: es:^ :}
+   es LEN 0 ?do
+      es i VEC:AT @ {: e:n :}
+      plan TREE e NODE-K N-VALUES = if
+         plan e v VARIABLE-SET {: d:^ :}
+         d NULL-PTR <> if d DATA-SET-TERMS @ unloop exit then
+      then
+   loop 0 ;
+
+\ The part of the triple holding a variable the records read from one slot
+\ with a key, and its list by GROUP-IN, else JOINED-IN; -1 and 0 for none.
 : KEYED-IN-SLOT ( ^plan ^reader -- n n )
    {: plan rd:^ :}
    plan TREE {: state :}
@@ -745,7 +807,8 @@ ENUM row-test scoped unscoped untested ;ENUM
       state rd READER-TRIPLE @ i PART {: v:n :}
       state v VARIABLE? plan rd i ONE-SLOT? and
       plan r i RECORD-SLOT HAS-KEY? and if
-         plan v plan r i RECORD-SLOT SLOT-KIND drop GROUP-IN {: list:n :}
+         plan v plan r i RECORD-SLOT SLOT-KIND drop GROUP-IN
+         dup 0= if drop plan v JOINED-IN then {: list:n :}
          list 0<> if i list unloop exit then
       then
    loop -1 0 ;
@@ -819,60 +882,138 @@ ENUM row-test scoped unscoped untested ;ENUM
       then plan TREE each NODE-B@
    repeat drop ins ;
 
-\ Appends that entry sl under the alias holds a member of the list, after
-\ its guard: by its key, else its column IN and its digest's IN.
-: +ENTRY-IN ( ^plan slot str n ^rel -- )
-   {: plan sl alias:str list:n v:^ :}
-   v s" (" +SQL plan v sl alias +GUARD-AND
+\ `(VALUES (t),...)` of the list's terms; PostgreSQL names its one column
+\ column1.
+: TERMS-TABLE ( ^plan n -- ^rel )
+   {: plan first:n :}
+   plan NEW-SQL {: v:^ :}
+   v s" (VALUES " +SQL
+   first begin dup 0<> while
+      {: list:n :}
+      list first <> if v s" ," +SQL then
+      v s" (" +SQL plan v plan TREE list NODE-A@ +TERM-ARG v s" )" +SQL
+      plan TREE list NODE-B@
+   repeat drop v s" )" +SQL v ;
+
+\ The name of the CTE of the data-set's terms, written at the first ask.
+: SET-CTE ( ^plan ^data-set -- str )
+   {: plan d:^ :}
+   d DATA-SET-NAME @ STR:LEN 0<> if d DATA-SET-NAME @ exit then
+   plan NEXT-ALIAS {: name:str :} name d DATA-SET-NAME !
+   plan PLAN-CTES @ {: cs:^ :}
+   plan [: plan AL cs name CTE-AS-MATERIALIZED false
+      plan d DATA-SET-TERMS @ TERMS-TABLE +CTE ;] IN-STATEMENT
+   true cs CTES-LAST @ CTE-DATA ! name ;
+
+\ Appends that the value before it, the column slot's or its digest f's
+\ unless f is empty, is one of the list's: IN it, or = ANY of set d's CTE.
+: +ONE-OF ( ^plan slot n ^data-set str ^rel -- )
+   {: plan sl list:n d:^ f:str v:^ :}
+   d NULL-PTR = if
+      v s"  IN (" +SQL v plan sl list f TAKEN-SQL +REL v s" )" +SQL exit
+   then
+   plan d SET-CTE {: name:str :}
+   v s"  = ANY(ARRAY(SELECT " +SQL
+   f STR:LEN 0<> if v f +SQL v s" (" +SQL then
+   v plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ +SQL
+   v s" (" +SQL v name +SQL v s" .column1)" +SQL
+   f STR:LEN 0<> if v s" )" +SQL then
+   v s"  FROM " +SQL v name +SQL v s" ))" +SQL ;
+
+\ Appends that column slot sl under the alias, its guard aside, holds a
+\ member of the list, d's unless NULL-PTR: by its key, else it and its digest.
+: +MEMBER-HELD ( ^plan slot str n ^data-set ^rel -- )
+   {: plan sl alias:str list:n d:^ v:^ :}
    sl KEY-OF {: key:^ :}
    key NULL-PTR <> if
-      plan key sl SLOT-KIND drop alias list v +KEYED-IN v s" )" +SQL exit
+      plan key sl SLOT-KIND drop alias list v +KEYED-IN exit
    then
-   plan v sl alias NULL-PTR +UNGUARDED-SQL v s"  IN (" +SQL
-   v plan sl list s" " TAKEN-SQL +REL v s" )" +SQL
-   sl SLOT-DIGEST {: d:str :}
-   d STR:LEN 0<> if
-      v s"  AND " +SQL v d +SQL v s" (" +SQL
-      plan v sl alias NULL-PTR +UNGUARDED-SQL v s" ) IN (" +SQL
-      v plan sl list d TAKEN-SQL +REL v s" )" +SQL
-   then v s" )" +SQL ;
+   plan v sl alias NULL-PTR +UNGUARDED-SQL plan sl list d s" " v +ONE-OF
+   sl SLOT-DIGEST {: f:str :}
+   f STR:LEN 0= if exit then
+   v s"  AND " +SQL v f +SQL v s" (" +SQL
+   plan v sl alias NULL-PTR +UNGUARDED-SQL v s" )" +SQL
+   plan sl list d f v +ONE-OF ;
+
+\ +MEMBER-HELD of the entry after its guard.
+: +ENTRY-IN ( ^plan slot str n ^data-set ^rel -- )
+   {: plan sl alias:str list:n d:^ v:^ :}
+   v s" (" +SQL plan v sl alias +GUARD-AND
+   plan sl alias list d v +MEMBER-HELD v s" )" +SQL ;
+
+\ The list limiting variable v at the column slot: d's terms unless
+\ NULL-PTR, else GROUP-IN's for the slot's shape.
+: LIST-AT ( ^plan n ^data-set slot -- n )
+   {: plan v:n d:^ sl :}
+   d NULL-PTR <> if d DATA-SET-TERMS @ exit then
+   plan v sl SLOT-KIND drop GROUP-IN ;
 
 \ `(arm OR ...)` of variable v read from the records' columns at slot k
-\ under the alias: +ENTRY-IN of each column taking a member of the list
-\ GROUP-IN finds for its shape, `false` for none; NULL-PTR where a column
-\ has no list.
-: SPREAD-IN-SQL ( ^plan n ^VEC:vector<n> n str -- ^rel )
-   {: plan v:n recs:^ k:n alias:str :}
+\ under the alias: +ENTRY-IN of each column taking a member of its LIST-AT,
+\ `false` for none; NULL-PTR where a column has no list.
+: SPREAD-IN-SQL ( ^plan n ^data-set ^VEC:vector<n> n str -- ^rel )
+   {: plan v:n d:^ recs:^ k:n alias:str :}
    recs LEN 0 ?do
-      plan v plan recs i VEC:AT @ k RECORD-SLOT SLOT-KIND drop GROUP-IN
+      plan v d plan recs i VEC:AT @ k RECORD-SLOT LIST-AT
       0= if NULL-PTR unloop exit then
    loop
    plan NEW-SQL {: arms:^ :}
    recs LEN 0 ?do
       plan recs i VEC:AT @ k RECORD-SLOT {: sl :}
-      plan v sl SLOT-KIND drop GROUP-IN {: list:n :}
+      plan v d sl LIST-AT {: list:n :}
       plan sl list TAKES-ANY? if
-         arms s"  OR " +SEP plan sl alias list arms +ENTRY-IN
+         arms s"  OR " +SEP plan sl alias list d arms +ENTRY-IN
       then
    loop
    plan NEW-SQL {: w:^ :}
    arms EMPTY? if w s" false" +SQL w exit then
    w s" (" +SQL w arms +REL w s" )" +SQL w ;
 
-\ Adds to where, unless NULL-PTR, SPREAD-IN-SQL of each part from first on
-\ holding a variable the reader's records read from several columns.
+\ Adds to where SPREAD-IN-SQL of each part from first on holding a variable
+\ the reader's records read from several columns.
 : +SPREAD-IN ( ^plan ^reader str ^clause n -- )
    {: plan rd:^ alias:str where:^ first:n :}
-   where NULL-PTR = if exit then
    plan TREE {: state :}
    3 first ?do
       state rd READER-TRIPLE @ i PART {: v:n :}
       state v VARIABLE? if
          plan rd i SLOTS-AT {: cols:^ :}
          cols LEN 1 > if
-            plan v cols i alias SPREAD-IN-SQL {: sql:^ :}
+            plan v NULL-PTR cols i alias SPREAD-IN-SQL {: sql:^ :}
             sql NULL-PTR <> if plan where sql +CONDITION then
          then
+      then
+   loop ;
+
+\ Adds to where that the variable at the reader's part k holds a term of its
+\ column of the VALUES, where it has one; narrowing tests a term slot.
+: +PART-SET ( ^plan ^reader n n str ^joins ^clause -- )
+   {: plan rd:^ node:n k:n alias:str j:^ where:^ :}
+   plan TREE rd READER-TRIPLE @ k PART {: v:n :}
+   plan node v VARIABLE-SET {: d:^ :}
+   d NULL-PTR = if exit then
+   plan rd k SLOTS-AT {: cols:^ :}
+   cols LEN 1 > if
+      plan where plan v d cols k alias SPREAD-IN-SQL +CONDITION exit
+   then
+   plan cols 0 VEC:AT @ k RECORD-SLOT {: sl :}
+   sl SLOT-KIND drop 0< if exit then
+   plan sl alias where +GUARD
+   plan NEW-SQL {: c:^ :}
+   plan sl alias d DATA-SET-TERMS @ d c +MEMBER-HELD
+   plan where c plan sl alias j SLOT-SQL NULL-PTR +STRICT ;
+
+\ Adds to where, unless NULL-PTR, what limits the reader's parts from first
+\ on: +SPREAD-IN, and +PART-SET of each VALUES PLAN-COLLECTED lists.
+: +LIMITS ( ^plan ^reader str ^joins ^clause n -- )
+   {: plan rd:^ alias:str j:^ where:^ first:n :}
+   where NULL-PTR = if exit then
+   plan rd alias where first +SPREAD-IN
+   plan PLAN-COLLECTED @ {: es:^ :}
+   es LEN 0 ?do
+      es i VEC:AT @ {: e:n :}
+      plan TREE e NODE-K N-VALUES = if
+         3 first ?do plan rd e i alias j where +PART-SET loop
       then
    loop ;
 
@@ -1237,7 +1378,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan AL {: al:^ :} plan WORK-AL plan PLAN-AL !
    plan rd alias j occs where first SLOTS-SQL
    al plan PLAN-AL !
-   plan rd alias where first +SPREAD-IN ;
+   plan rd alias j where first +LIMITS ;
 
 \ Item at, rd's pattern over one description source's live records, and its
 \ occurrences, in the work arena: it reads its subject's row in the group,
@@ -1314,7 +1455,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    \ Room for one occurrence of each part.
    plan WORK-AL 3 BINDINGS-IN {: occs:^ :}
    plan rd s" u" j occs where 0 SLOTS-SQL
-   plan rd s" u" where 0 +SPREAD-IN
+   plan rd s" u" j where 0 +LIMITS
    plan occs where more JOINS r RELATION-BINDINGS !
    work mark ARENA:CUT ;
 

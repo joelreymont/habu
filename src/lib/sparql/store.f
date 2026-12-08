@@ -77,16 +77,17 @@
 \ "key": {"col": k, "set": name}}` names a key set in `keys`, t, a uri term as
 \ `{"term": t}` writes it, and g, optional, a graph as a source's `graph`
 \ writes it, without it the slot's own: in each row of `from`, and with `rows`
-\ in each row of F whatever its c and d hold, whose column holds x, each source
-\ of that graph whose s is a `unique` column slot, p the term t and o a keyed
-\ slot, or a `cols` whose entries are keyed, holds (x, t, y) exactly where the
-\ row's column k, in an entry where its `guard`, if it has one, is true, is
-\ one of y's keys in the set, y a constant; `rows`' F holds column k too.
+\ in each row of F whatever its c and d hold, whose column holds x, the union
+\ of that graph's sources whose s is a `unique` column slot, p the term t and
+\ o a keyed slot, or a `cols` whose entries are keyed, holds (x, t, y) exactly
+\ where the row's column k, in an entry where its `guard`, if it has one, is
+\ true, is one of y's keys in the set, y a constant; `rows`' F holds column
+\ k too.
 \ A column slot's or a `cols` entry's optional `"digest": f`, f a SQL
 \ function name, holds where f(x) = f(y) is true wherever x = y is, for values
 \ of the column: where a statement requires `column = v` in SQL, v a constant's
 \ or a term's value or one a filter computes once for the statement, or
-\ `column IN` a list of constants' values, and no key or pair match tests it,
+\ the column one of constants' values, and no key or pair match tests it,
 \ it also compares f(column) with f(v), so an index on f(column) finds the
 \ rows. A slot `{"cols": [e1, e2, ...]}` lists two or more
 \ column slots without `carries` or `notnull`, its entries: at most

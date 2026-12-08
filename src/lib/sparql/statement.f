@@ -58,6 +58,7 @@ STRUCTURE cte DERIVE addr
    \ The body's columns in order where a hoist wrote it as a set of rows,
    \ else NULL-PTR.
    FIELD set ^VEC:vector<set-col>
+   FIELD data bool  \ the body is a VALUES column's terms, reading no table
 ;STRUCTURE
 \ A rel's open text lies in a chunk of its texts, none when empty. Its
 \ tail is NULL-PTR until TAIL makes it for a piece, copies or a view, so
@@ -123,7 +124,8 @@ STRUCTURE ctes DERIVE addr
    {: al:^ name:str as:cte-as rec:bool body:^ :}
    al [type] cte ALLOC:NEW {: c:^ :}
    name c CTE-NAME ! as c CTE-AS ! rec c CTE-RECURSIVE !
-   body c CTE-BODY ! NULL-PTR c CTE-NEXT ! NULL-PTR c CTE-SET ! c ;
+   body c CTE-BODY ! NULL-PTR c CTE-NEXT ! NULL-PTR c CTE-SET !
+   false c CTE-DATA ! c ;
 
 : NEW-CTES ( ^ALLOC:allocator -- ^ctes )
    {: al:^ :}

@@ -12,7 +12,8 @@
 \ walk's own) is no hoist, since its body may read the rows around it.
 \ A set is such a CTE of the statement's WITH written AS MATERIALIZED, of
 \ one column at least, each typed, whose body names no other CTE of the
-\ WITH: no identifier token of its text equals another's name. NEXT-ALIAS
+\ WITH but a VALUES column's terms, which each statement writes: no
+\ identifier token of its text equals another's name. NEXT-ALIAS
 \ makes each name unique in the statement, so a token of host SQL that
 \ equals one only keeps a set a CTE.
 \ STORAGE CLASS. CALLER-OWNED: the records live in the statement's
@@ -66,17 +67,20 @@ private
       plan sp i PART-AT SPREAD-PART-SHAPE @ FORM-TYPE +SET-COL
    loop ;
 
-\ Whether the name is that of a CTE of the list from first other than c.
+\ Whether the name is that of a CTE of the list from first other than c and
+\ a VALUES column's terms.
 : OTHER-CTE? ( str ^cte ^cte -- bool )
    {: name:str first:^ c:^ :}
    first begin dup NULL-PTR <> while
       {: e:^ :}
-      e c <> if e CTE-NAME @ name STR:=CI if true exit then then
+      e c <> e CTE-DATA @ 0= and if
+         e CTE-NAME @ name STR:=CI if true exit then
+      then
       e CTE-NEXT @
    repeat drop false ;
 
 \ Whether an identifier token of the text names a CTE of the list from
-\ first other than c.
+\ first other than c, by OTHER-CTE?.
 : READS-OTHER? ( str ^cte ^cte -- bool )
    {: text:str first:^ c:^ :}
    0 begin dup text STR:LEN < while
@@ -102,7 +106,7 @@ private
       inlined OF false ENDOF
    ;MATCH ;
 
-\ Whether c's body reads a CTE of the list from first other than c.
+\ Whether c's body reads a CTE of the list from first, by OTHER-CTE?.
 : READS-CTE? ( ^plan ^cte ^cte -- bool )
    {: plan first:^ c:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -180,6 +184,12 @@ private
    plan c k UNNEST-BODY c CTE-BODY ! CTE-AS-INLINED c CTE-AS !
    k c CTE-SET @ VEC:COUNT + ;
 
+\ Adds CTE c to the sets statement's ws as the main statement holds it.
+: SHARE-CTE ( ^plan ^ctes ^cte -- )
+   {: plan ws:^ c:^ :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ ws c CTE-NAME @ c CTE-AS @ false
+   c CTE-BODY @ +CTE ;
+
 \ Appends to sets the sets statement of the main statement, and makes the
 \ main statement read each set from its arrays, numbered after the plan's
 \ parameters; appends nothing where the plan's CTEs hold no set.
@@ -192,10 +202,11 @@ private
    plan PLAN-ARGUMENTS @ SEG-COUNT 1+
    first begin dup NULL-PTR <> while
       {: k:n c:^ :}
+      c CTE-DATA @ if plan ws c SHARE-CTE then
       plan first c SET? if plan ws from c k TAKE-SET else k then
       c CTE-NEXT @
    repeat 2drop
-   ws CTES-FIRST @ NULL-PTR = if exit then
+   from EMPTY? if exit then
    ts NEW-REL {: s:^ :}
    s ws CTES-FIRST @ +WITH s s" SELECT * FROM " +SQL s from +REL
    plan AL NULL-PTR NEW-SINK {: count:^ :}

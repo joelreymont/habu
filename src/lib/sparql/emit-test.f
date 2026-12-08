@@ -868,6 +868,21 @@ STRUCTURE scoped DERIVE addr FIELD store ^store FIELD keys str ;STRUCTURE
       s"  }" q VEC:APPEND
    loop  s"  }" q VEC:APPEND ;
 
+\ A VALUES of 1,000 IRIs, then k UNIONs of two branches that each bind its
+\ variable.
+: HEAVY-LISTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   q HEAVY-PREFIXES  s" SELECT * WHERE { VALUES ?s {" q VEC:APPEND
+   1000 0 ?do
+      s" <a:" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s" >" q VEC:APPEND
+   loop  s" }" q VEC:APPEND
+   k 0 ?do
+      i FMT:INT$ {: n:str :}
+      s"  {?s zen:has ?o" q VEC:APPEND  n q VEC:APPEND
+      s" } UNION {?s zen:has ?o" q VEC:APPEND  n q VEC:APPEND
+      s"  MINUS {?s zen:of ?o" q VEC:APPEND  n q VEC:APPEND
+      s" }}" q VEC:APPEND
+   loop  s"  }" q VEC:APPEND ;
+
 \ A count over k unions, each the first branch of the one around it.
 : HEAVY-NESTED ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
    s" SELECT (COUNT(*) AS ?n) WHERE{" q VEC:APPEND
@@ -1782,6 +1797,7 @@ HEAVY-SLICE-READ
    HEAVY-FAMILY
    23 s" 2 own rows values unions sets" two q sql [: HEAVY-VALUES-UNIONS ;]
    HEAVY-SETS-ACCEPTED
+   s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    63 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-ACCEPTED
    s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
@@ -4217,6 +4233,55 @@ HEAVY-SLICE-READ
    all s" ,u.o FROM t.nat " STR:COUNT-SUB 1 T=
    all s" u.o AS an FROM t.nat " STR:COUNT-SUB 1 T= ;
 
+\ A VALUES of 1,100 strings joined to a UNION of four branches.
+: LISTED-BRANCHES ( ^ALLOC:allocator -- str )
+   0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE { VALUES ?o {" q VEC:APPEND
+   1100 0 ?do
+      s\" \"" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s\" \"" q VEC:APPEND
+   loop
+   s" } { ?s <urn:a> ?o } UNION { ?s <urn:a> ?o } UNION { ?s <urn:a> ?o } UNION { ?s <urn:a> ?o FILTER NOT EXISTS { ?s <urn:f> ?z } } }"
+   q VEC:APPEND q VEC:BYTES ;
+
+\ How many reads of a column under an alias test it against the set of a
+\ VALUES column's strings, and its digest against theirs.
+: SET-TESTS ( str str ^ALLOC:allocator -- n )
+   PAIR-SQL {: sql:str :}
+   sql s"  = ANY(ARRAY(SELECT t.txt(" STR:COUNT-SUB
+   sql s" ) = ANY(ARRAY(SELECT md5(t.txt(" STR:COUNT-SUB over T= ;
+
+\ Each branch of a union's table tests a joined VALUES column's set itself,
+\ as PostgreSQL moves no join's test into a UNION ALL.
+: TEST-VALUES-BRANCHES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al DIGEST-ONE-STORE {: one:str :}
+   s" each branch of a UNION tests the VALUES' terms" T-LABEL
+   s\" SELECT * WHERE { VALUES ?o { \"x\" \"y\" \"x\" <urn:i> 5 } { ?s <urn:a> ?o . ?s <urn:f> ?z } UNION { ?s <urn:a> ?o FILTER NOT EXISTS { ?s <urn:f> ?z } } }"
+   one al SET-TESTS 2 T=
+   s" so it does where the VALUES follows the UNION" T-LABEL
+   s\" SELECT * WHERE { { ?s <urn:a> ?o . ?s <urn:f> ?z } UNION { ?s <urn:a> ?o FILTER NOT EXISTS { ?s <urn:f> ?z } } VALUES ?o { \"x\" \"y\" } }"
+   one al SET-TESTS 2 T=
+   s" every branch does for a long list, which no branch repeats" T-LABEL
+   al LISTED-BRANCHES {: long:str :}
+   long one al SET-TESTS 4 T=
+   long one al PAIR-SQL s" ($1100)" STR:COUNT-SUB 2 T=
+   s" md5" al UNION-DIGEST-STORE {: two:str :}
+   s" each branch of a triple's table tests it in an EXISTS" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:b> ?z FILTER EXISTS { VALUES ?o { \"x\" \"y\" } ?s <urn:a> ?o } }"
+   two al SET-TESTS 2 T=
+   s" a branch tests it before an OPTIONAL of two sources reads its rows"
+   T-LABEL
+   s\" SELECT * WHERE { VALUES ?o { \"x\" \"y\" } { ?s <urn:c> ?o OPTIONAL { ?s <urn:a> ?z } } UNION { ?s <urn:d> ?o } }"
+   two al PAIR-SQL
+   s"  AND t1.v = ANY(ARRAY(SELECT t.txt(t2.column1) FROM t2)) AND md5(t1.v) = ANY(ARRAY(SELECT md5(t.txt(t2.column1)) FROM t2)) AND t1.s IS NOT NULL),t4 AS MATERIALIZED ("
+   STR:COUNT-SUB 1 T=
+   s" a variable of several columns is tested at each that takes a term"
+   T-LABEL
+   s\" SELECT * WHERE { VALUES ?o { \"x\" <urn:i> } { ?s <urn:q> ?o } UNION { ?o <urn:q> ?s } }"
+   ROOTED-STORE al PAIR-SQL
+   s" ((t1.o_ref = ANY(ARRAY(SELECT t.id(t2.column1) FROM t2))) OR (t1.o_text = ANY(ARRAY(SELECT t.txt(t2.column1) FROM t2))))"
+   STR:COUNT-SUB 1 T= ;
+
 \ The nested path, labelled by its rule, compiles to its folded form's
 \ statement.
 : FOLDS-TO ( str str str ^ALLOC:allocator -- )
@@ -6436,6 +6501,7 @@ HEAVY-SLICE-READ
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
+   [: TEST-VALUES-BRANCHES ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-BRANCH-WALK ;] ARENA:WITH
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
    [: TEST-IN-ROW ;] ARENA:WITH
@@ -6946,7 +7012,17 @@ TYPED-VARIABLE LITERAL-RUN PROP:config
    al 0 [type] u8 VEC:NEW {: only:^ :}
    s" SELECT ?s WHERE { ?s <urn:t> ?k }"
    rej [: drop ;] [: store none main ps only SETS-AND-ONE ;] SPARQL:PARSE TTRUE
-   none VEC:COUNT 0 T=  main VEC:BYTES only VEC:BYTES T$= ;
+   none VEC:COUNT 0 T=  main VEC:BYTES only VEC:BYTES T$=
+   s" a set that tests a VALUES column's terms stays a set" T-LABEL
+   al 0 [type] u8 VEC:NEW {: first:^ :}  al 0 [type] u8 VEC:NEW {: next:^ :}
+   s" SELECT * WHERE { VALUES ?a { <urn:x> <urn:y> } { ?s <urn:d> ?a . ?r <urn:d> ?a } UNION { ?s <urn:a> ?z } }"
+   rej [: drop ;] [: store first next ps only SETS-AND-ONE ;] SPARQL:PARSE TTRUE
+   first VEC:BYTES
+   s" WITH t1 AS MATERIALIZED (VALUES ($1),($2)),t3 AS MATERIALIZED ("
+   STR:STARTS-WITH? TTRUE
+   next VEC:BYTES
+   s" WITH t1 AS MATERIALIZED (VALUES ($1),($2)),t3 AS NOT MATERIALIZED (SELECT * FROM unnest("
+   STR:STARTS-WITH? TTRUE ;
 
 : TEST-API ( -- )
    [: TEST-NAMES ;] ARENA:WITH [: TEST-HEADS ;] ARENA:WITH

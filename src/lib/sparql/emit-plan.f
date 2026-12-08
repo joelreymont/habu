@@ -356,7 +356,7 @@ STRUCTURE walk DERIVE addr
 
 \ What a level stands for: a group, or a marker around the compile of a
 \ MINUS's group, an EXISTS's, a walk's steps or a query's solutions.
-ENUM edge group minus exists steps select ;ENUM
+ENUM edge DERIVE eq group minus exists steps select ;ENUM
 
 \ A pattern enclosing the one compiling. A marker's items and filters
 \ are NULL-PTR.
@@ -536,6 +536,15 @@ STRUCTURE fit DERIVE addr
    FIELD first u32
 ;STRUCTURE
 
+\ A VALUES node's column, one per column asked for; its terms are 0 where one
+\ is UNDEF.
+STRUCTURE data-set DERIVE addr
+   FIELD values n
+   FIELD column n
+   FIELD terms n  \ a list, each row's
+   FIELD name str  \ the CTE of its terms, empty until a test reads it
+;STRUCTURE
+
 \ An expression is written to out and reads the bindings in scope and the
 \ aggregates.
 STRUCTURE plan DERIVE addr
@@ -628,9 +637,10 @@ STRUCTURE plan DERIVE addr
    FIELD marks ^marks  \ in the work arena until the CTE point cuts it
    FIELD lower ^lower-marks  \ NULL-PTR until the first are kept
    FIELD pushes n  \ the levels pushed so far
-   \ The folding group's FILTERs as GROUP collected them, NULL-PTR
-   \ outside a group's fold.
+   \ The folding group's FILTERs as GROUP collected them, then the VALUES
+   \ +JOINED-VALUES finds apart; NULL-PTR outside a group's fold.
    FIELD collected ^VEC:vector<n>
+   FIELD data-sets ^VEC:vector<^data-set>
    FIELD optional n  \ the OPTIONAL's group being compiled, else 0
    \ The node whose compile runs.
    FIELD node n

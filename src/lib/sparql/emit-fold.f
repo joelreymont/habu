@@ -748,13 +748,27 @@ private
    work mark ARENA:CUT rg END-REGION
    NULL-PTR it ITEM-BRANCHES ! ;
 
+\ Gives the source union item's branches each VALUES its group joins as a
+\ table and each that +JOINED-VALUES finds not apart.
+: +BESIDE ( ^plan ^item -- )
+   {: plan it:^ :}
+   plan AL it ITEM-COLLECTED @ [type] n COPY-VEC {: es:^ :}
+   plan TOP-LEVEL LEVEL-ITEMS @ {: items:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: x:^ :}
+      x ITEM-KIND @ KIND-VALUES KIND-EQ if
+         x ITEM-NODE @ es VEC:PUSH !
+      then
+   loop plan es false +JOINED-VALUES es it ITEM-COLLECTED ! ;
+
 \ Joins the union item into r, by arms where DISTRIBUTED? holds, else as one
-\ table.
+\ table, whose branches the join probes where it is a rows union.
 : UNION-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan it r DISTRIBUTED? if plan it r ARMS-STEP exit then
    it ITEM-KIND @ KIND-UNION KIND-EQ if
-      plan it plan it ROWS-UNION? r UNION-SQL exit
+      plan it ROWS-UNION? {: rows:bool :}
+      rows 0= if plan it +BESIDE then plan it rows r UNION-SQL exit
    then
    plan it r GROUP-UNION-STEP ;
 
@@ -1416,6 +1430,12 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan rd UNIQUE-SUBJECT? if plan rd OBJECT-COLUMN? else false then
    work mark ARENA:CUT if x else NULL-PTR then ;
 
+\ PLAN-COLLECTED of the top level's group, whose FILTERs the fold drops.
+: COLLECTED ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
+   {: plan filters:^ :}
+   plan AL filters [type] n COPY-VEC {: es:^ :}
+   plan es true +JOINED-VALUES es ;
+
 \ The group's items folded in order, and its FILTERs the fold has not
 \ applied; a group of one triple under no FILTER records that triple, and
 \ an OPTIONAL's group ROW-TRIPLE answers stays unfolded.
@@ -1442,9 +1462,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       else
          plan items +REACH
          filters VEC:COUNT 0= {: bare:bool :}
-         \ The fold only drops FILTERs, so an empty list stays as collected.
-         bare if filters else plan AL filters [type] n COPY-VEC then
-         plan PLAN-COLLECTED !
+         plan filters COLLECTED plan PLAN-COLLECTED !
          plan items r filters FOLD-ALL items r KEEP-BRANCHES
          bare if items LONE-TRIPLE r RELATION-TRIPLE ! then
       then

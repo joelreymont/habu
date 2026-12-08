@@ -1358,6 +1358,46 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
+\ Appends to vs each VALUES of the group and of the groups and GRAPH groups
+\ ITEMS merges into top's items.
+: +GROUP-VALUES ( ^plan n n ^VEC:vector<n> -- )
+   {: plan top:n group:n vs:^ :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K case
+         N-VALUES of node vs VEC:PUSH ! endof
+         N-GROUP of
+            plan top node MERGED? if plan top node vs RECURSE then
+         endof
+         N-GRAPH of
+            plan node JOINED-GRAPH 0< 0= if
+               plan top state node NODE-B@ vs RECURSE
+            then
+         endof
+      endcase
+      state list NODE-B@
+   repeat drop ;
+
+\ Appends to vs each VALUES joined around the top level's group, out to an
+\ OPTIONAL or a marker: where apart, those past a UNION or GRAPH, else the rest.
+: +JOINED-VALUES ( ^plan ^VEC:vector<n> bool -- )
+   {: plan vs:^ apart:bool :}
+   plan TREE {: state :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   false ls VEC:COUNT 1- begin dup 0 > while
+      1- {: parted:bool k:n :}
+      ls k VEC:AT {: l:^ :}
+      l LEVEL-KIND @ EDGE-GROUP EDGE-EQ 0= if exit then
+      state state l LEVEL-CELL @ NODE-A@ NODE-K {: kind:n :}
+      kind N-OPTIONAL = if exit then
+      plan k ITEMS-LEVEL {: owner:n :}
+      ls owner VEC:AT LEVEL-NODE @ {: group:n :}
+      kind N-GROUP <> parted or {: now:bool :}
+      apart if now else now 0= then
+      if plan group group vs +GROUP-VALUES then now owner
+   repeat 2drop ;
+
 \ The part of triple n that names the variable, else -1.
 : NAMED-PART ( ^syntax n str -- n )
    {: state t:n name:str :}
@@ -1462,11 +1502,7 @@ STRUCTURE leaf DERIVE addr
 : IN-FILTER ( ^plan n -- n )
    {: plan node:n :}
    plan TREE {: state :}
-   0 state node NODE-B@ begin dup 0<> while
-      {: tail:n list:n :}
-      state state state list NODE-A@ NODE-A@ tail CONS
-      state list NODE-B@
-   repeat drop state swap REVERSE {: terms:n :}
+   state node 0 COLUMN-TERMS {: terms:n :}
    state state node NODE-A@ NODE-A@ {: var:n :}
    state N-BINARY s" IN" var terms OPERATOR-NODE {: e:n :}
    state N-FILTER e UNARY-NODE {: f:n :}

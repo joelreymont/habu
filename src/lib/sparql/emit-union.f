@@ -19,19 +19,19 @@
 \ none, or to a constant in each.
 \
 \ A source union's branches are never kept: each use builds them from the
-\ union's item under the FILTERs its group had when it started, one at a time,
-\ or together in a region scoped to the step that reads them together: an
-\ OPTIONAL joined branch by branch, a join by arms, a grouped union's counts,
-\ or a union whose runs fuse, built a branch at a time in two passes. Its
-\ first pass folds its columns. A step after its fold may read its branches
-\ only where it is its group's one joined item: the group is an OPTIONAL's, or
-\ has no FILTER and is a walk's steps, a group of a UNION or GRAPH that may
-\ join by arms, or, where the query groups and may group per branch, its WHERE
-\ or a union, GRAPH or path member in the WHERE or in nested groups the WHERE
-\ joins. There the fold leaves the union's table unjoined, and each step
-\ that reads the relation whole, not branch by branch, joins it first; one
-\ that reads only the branches never builds it. Elsewhere its fold builds
-\ its branches again, to write its table or to join by arms.
+\ union's item under the FILTERs its group had when it started and the VALUES
+\ joined around that group, one at a time, or together in a region scoped to the step
+\ that reads them together: an OPTIONAL joined branch by branch, a join by
+\ arms, a grouped union's counts, or a union whose runs fuse, built a branch at
+\ a time in two passes. Its first pass folds its columns. A step after its fold
+\ may read its branches only where it is its group's one joined item: the
+\ group is an OPTIONAL's, or has no FILTER and is a walk's steps, a group of a
+\ UNION or GRAPH that may join by arms, or, where the query groups and may
+\ group per branch, its WHERE or a union, GRAPH or path member in the WHERE or
+\ in nested groups the WHERE joins. There the fold leaves the union's table
+\ unjoined, and each step that reads the relation whole, not branch by branch,
+\ joins it first; one that reads only the branches never builds it. Elsewhere
+\ its fold builds its branches again, to write its table or to join by arms.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/parse.f
@@ -323,7 +323,7 @@ private
    plan rd s" u" NULL-PTR where +SLOT-IN
    plan WORK-AL 2 BINDINGS-IN {: occs:^ :}
    plan rd s" u" NULL-PTR occs where 1 SLOTS-SQL
-   plan rd s" u" where 1 +SPREAD-IN
+   plan rd s" u" NULL-PTR where 1 +LIMITS
    plan b RELATION-BINDINGS @ occs where false MEET-ALL ;
 
 \ The records of the item's live choices, in the work arena; a description
