@@ -1034,7 +1034,7 @@ s" locals inside a quotation reject" T-LABEL
 s" CBAD-LOC-QUOTE ( -- n ) [: 1 {: x:n :} x ;] execute" CHECK-CANDIDATE! 0 T=
 s" quotation locals keep E-BAD-LOCAL-SHAPE" T-LABEL
 REJECTION:BUFFER$ s" E-BAD-LOCAL-SHAPE" STR:CONTAINS? TTRUE
-REJECTION:BUFFER$ s" a local cannot be bound inside a quotation, or bound on a dead path" STR:CONTAINS? TTRUE
+REJECTION:BUFFER$ s" a local cannot be bound inside a quotation" STR:CONTAINS? TTRUE
 defer QL-ACT ( -- )
 TYPED-VARIABLE QL-KEPT [ -- ]
 : QL-KEEP ( [ -- ] -- ) is QL-ACT ;

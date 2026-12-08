@@ -650,6 +650,46 @@ undefine include
    s" error[E-CONSTRUCT-WIDE]: the variant is wider than the declared widest variant"
       s" :1:184" BODY-REJECT-AT ;
 
+\ A dead parsing word reads its text as live code does: a closer in it ends
+\ nothing.
+: TEST-DEAD-PARSE ( -- )
+   s" a dead string holding ;] inside a quotation is rejected at its opener" T-LABEL
+   BODY$ S\" : LRD-DEADQS ( -- [ -- n ] ) [: 1 exit s\" a ;] b\" drop ;] ;" FS:WRITE-ALL
+   BODY$ RUN
+   S\" error[E-DEAD-CODE]: `s\"` never runs" s" :1:40" BODY-REJECT-AT
+   s" a dead [char] taking ;] inside a quotation is rejected at its opener" T-LABEL
+   BODY$ s" : LRD-DEADQC ( -- [ -- n ] ) [: 1 exit [char] ;] nosuch ;] ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-DEAD-CODE]: `[char]` never runs" s" :1:40" BODY-REJECT-AT ;
+
+\ A dead form reads its operands as live code does: a closer there ends nothing.
+: TEST-DEAD-FORM ( -- )
+   s" a dead match reading then as its variant is rejected at its opener" T-LABEL
+   BODY$ s" : LRD-DEADM7 ( n -- n ) dup 0= if exit match fam then of then ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-DEAD-CODE]: `match` never runs" s" :1:40" BODY-REJECT-AT
+   s" a dead construct reading then as its variant is rejected at its opener" T-LABEL
+   BODY$ s" : LRD-DEADC7 ( n -- n ) dup 0= if exit construct fam then then ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-DEAD-CODE]: `construct` never runs" s" :1:40" BODY-REJECT-AT
+   s" a dead match closed by ;match is rejected at its opener" T-LABEL
+   BODY$ s" : LRD-DEADM3 ( n -- n ) exit match fam ;match ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-DEAD-CODE]: `match` never runs" s" :1:30" BODY-REJECT-AT
+   s" a dead construct open at ; is rejected as its live twin is" T-LABEL
+   BODY$ s" SUMTYPE lrd-rrc VARIANT none ;VARIANT VARIANT some n ;VARIANT ;SUMTYPE : LRD-RRT1 ( -- ) exit construct lrd-rrc ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-CONSTRUCT-UNTERMINATED]: bad construct: missing family or variant token" s" :1:113" BODY-REJECT-AT
+   s" a dead match open at ; is rejected as its live twin is" T-LABEL
+   BODY$ s" SUMTYPE lrd-rrc VARIANT none ;VARIANT VARIANT some n ;VARIANT ;SUMTYPE : LRD-RRT2 ( n -- ) exit match lrd-rrc some ;" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-MATCH-UNTERMINATED]: bad match: unterminated match" s" :1:116" BODY-REJECT-AT
+   s" a dead locals group is rejected at its opener, not at a name it binds" T-LABEL
+   BODY$ S\" package LRD-PA public : FOO ( n -- n ) ; ;package\npackage LRD-PB public : FOO ( n -- n ) ; ;package\nusing LRD-PA using LRD-PB\n: LRD-GO ( n -- n ) exit {: foo:n :} foo ;\n;using ;using\n" FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-DEAD-CODE]: `{:` never runs" s" :4:26" BODY-REJECT-AT
+   ERR$ s" E-USING-AMBIGUOUS" STR:CONTAINS? TFALSE ;
+
 \ T0, arm64's tier 0, rejects a body no scan certified at its first token the
 \ scan could not bind or no path reaches.
 : TEST-T0-UNBOUND ( -- )
@@ -1857,6 +1897,8 @@ variable LONG-U
    TEST-REJECTED-STORED
    TEST-SECTION-CLASH
    TEST-CONSTRUCT-WIDE-AT
+   TEST-DEAD-PARSE
+   TEST-DEAD-FORM
    HB-TARGET-ARM64? if
       TEST-UNCERTIFIED-MALFORMED
       TEST-T0-UNBOUND

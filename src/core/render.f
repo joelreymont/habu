@@ -2209,7 +2209,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 
 : LOCAL-MESSAGE ( -- )
    LOCALBAD-GROUP? IF LOCALBAD-REASON$ EMIT-STR EXIT THEN
-   s" a local cannot be bound inside a quotation, or bound on a dead path" EMIT-STR ;
+   s" a local cannot be bound inside a quotation" EMIT-STR ;
 
 \ Names the local l whose annotation the verdict rejects.
 : LOCAL-PHRASE ( str -- ) {: l:str :}

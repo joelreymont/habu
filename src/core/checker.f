@@ -6547,6 +6547,7 @@ variable XSET  variable PATH
 \ the scope of the definition's own locals block, 0 for none
 variable DEF-LSC
 variable DEADERR
+variable DEAD-FORM
 variable OK   variable DCUR   variable UNCK   variable BROW
 variable RCUR   variable RBROW
 variable XFACT
@@ -6555,6 +6556,15 @@ PTR-VARIABLE DEADTA  variable DEADTU
 0 constant PATH-LIVE
 1 constant PATH-MAY
 2 constant PATH-DEAD
+\ What an open dead form reads next (DEAD-FORM): a group's name or `:}`; a
+\ construct's family, its variant; a match's family, a variant or `;match`, `of`.
+0 constant DEAD-NONE
+1 constant DEAD-GROUP
+2 constant DEAD-CON-FAM
+3 constant DEAD-CON-VAR
+4 constant DEAD-MATCH-FAM
+5 constant DEAD-MATCH-VAR
+6 constant DEAD-MATCH-OF
 : PATH! ( n -- ) PATH ! ;
 : PATH-LIVE? ( -- bool ) PATH @ PATH-LIVE = ;
 : PATH-MAY? ( -- bool ) PATH @ PATH-MAY = ;
@@ -9164,7 +9174,7 @@ PTR-VARIABLE SGBAD-EXP-A \ syntax kind: the word the parser expected there, if o
 variable SGBAD-EXP-U
 variable SGBAD-USED      \ ambiguous kind: bit i set when using slot i offers the family
 variable SGBAD-LOCAL     \ a local's annotation gave the verdict: its token's offset from the colon
-0 constant LOCALBAD-SCOPE    \ a local inside a quotation or on a dead path
+0 constant LOCALBAD-SCOPE    \ a local inside a quotation
 1 constant LOCALBAD-DASH     \ `--` in a locals group
 2 constant LOCALBAD-BAR      \ `|` in a locals group
 SCRATCH{
@@ -23293,10 +23303,8 @@ variable #CFC
       1 +
    repeat drop ;
 
-\ A local bound inside a quotation or on a dead path, which the load rejects
-\ while compiling the body, or read inside an unjudged body's quotation: the
-\ fault rejects the definition at its token unless an earlier compile-time
-\ rejection holds the diagnostic.
+\ A local bound inside a quotation, which the load rejects while compiling the
+\ body, or read inside an unjudged body's quotation: a compile-time rejection.
 : LOC-REJECT ( -- )
    RCOMPILE @ 0= IF
       LOCALBAD-SCOPE LOCALBAD-KIND !  RF-LOCAL CREJECT!
@@ -23675,21 +23683,22 @@ EXPORT CHECKER-TAPE:K-LOCAL-CLOSE
 : LOC-CLOSE ( -- )
    K-LOCAL-CLOSE 0 0 EVENT!  0 LMODE !  LOC-BIND ;
 
-\ `--` and `|` bind as in the load, so a body reference finds them and they
-\ take a local's slot and a cell.
+\ `--` and `|` open locals as in the load, so a body reference finds them.
+: LOC-NAME-TOK
+   {: ra t:str :}
+   ra t LOC-ADD
+   t s" --" STR:= IF LOCALBAD-DASH LOC-GROUP-REJECT THEN
+   t s" |" STR:= IF LOCALBAD-BAR LOC-GROUP-REJECT THEN ;
+
 : LOC-TOK
    {: ra t:str :}
    NZ-MOVED
-   t s" :}" STR:= IF LOC-CLOSE ELSE
-   ra t LOC-ADD
-   t s" --" STR:= IF LOCALBAD-DASH LOC-GROUP-REJECT THEN
-   t s" |" STR:= IF LOCALBAD-BAR LOC-GROUP-REJECT THEN THEN ;
+   t s" :}" STR:= IF LOC-CLOSE ELSE ra t LOC-NAME-TOK THEN ;
 
 : LOC-BEGIN ( -- )
    NZ-MOVED
    EV-OPERAND
-   QDEPTH @ 0 >  PATH-DEAD? or IF LOC-REJECT ELSE
-   1 LMODE !  #LOC @ LGRP ! THEN ;
+   QDEPTH @ 0 > IF LOC-REJECT ELSE 1 LMODE !  #LOC @ LGRP ! THEN ;
 
 \ A local binds once, so its read in the body holds the bound cell's input as
 \ `dup` would; read in a quotation, whose window has other inputs, it names the
@@ -25805,15 +25814,6 @@ variable RTL-I                        \ retired-token local scan index
       RTL-I @ 1 + RTL-I !
    REPEAT RES-FALSE ;
 
-EXPORT CHECKER-TAPE:K-UNREACHED
-
-\ A token no path reaches, as spelled, moves no cells; its binding answers the
-\ language server.
-: DEAD-TOK ( str -- ) {: s:str :}
-   s LOC-NAME? 0= IF TKF TKFU @ >str BIND-SOURCE-CALL THEN
-   -1 UNJ-SPLICED !
-   K-UNREACHED 0 0 EVENT! ;
-
 \ Locals shadow retirement as they shadow every other resolution: the
 \ checker resolves a local before any dictionary lookup.
 : RETIRED-GLOBAL? ( str -- bool ) {: s:str :}
@@ -26770,7 +26770,7 @@ variable XPORT-TAIL
    FAILSET @ 0 <>  REJECTION @ 0=  and  UNSEEN @ 0=  and IF REJECTION-OF REJECTION ! THEN ;
 
 : CF-OPEN? ( -- bool )
-   LMODE @ 0 <>  #CFC @ 0 <>  or  CONM @ 0 <>  or  CHECKER-MATCH-MODE @ 0 <>  or ;
+   LMODE @ 0 <>  #CFC @ 0 <>  or  CONM @ 0 <>  or  CHECKER-MATCH-MODE @ 0 <>  or  DEAD-FORM @ DEAD-NONE <>  or ;
 
 \ The span of closer CS: one past the body's end, or the given closer's own bytes.
 : CLOSER-SPAN ( str -- n n )
@@ -26853,8 +26853,10 @@ variable XPORT-TAIL
    {: cs:str :}
    CF-OPEN? 0=  RCOMPILE @ 0 <>  or  LEFT-OFF? or IF EXIT THEN
    TBASE @ REJECTION:CLOSES? IF REJECTION:CLOSER$ STR:LEN ELSE cs STR:LEN THEN 0= IF EXIT THEN
-   CONM @ 0 <> IF MD-CON-TRUNC ELSE
-      CHECKER-MATCH-MODE @ 0 <>  MF-DEPTH @ 0 <>  or IF MD-TRUNC ELSE MD-CF-OPEN THEN
+   DEAD-FORM @ {: dead:n :}
+   CONM @ 0 <>  dead DEAD-CON-FAM =  or  dead DEAD-CON-VAR =  or IF MD-CON-TRUNC ELSE
+      CHECKER-MATCH-MODE @ 0 <>  MF-DEPTH @ 0 <>  or  dead DEAD-MATCH-FAM =  or  dead DEAD-MATCH-VAR =  or
+      dead DEAD-MATCH-OF =  or IF MD-TRUNC ELSE MD-CF-OPEN THEN
    THEN {: why:n :}
    why MDIAG !  RF-REASON REJECTION-TAKE  -1 RCOMPILE !
    cs CLOSER-PIN!
@@ -27843,7 +27845,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    RBROW @ SGRBASE !   \ a definition with no signature reads only what it pushed too
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
-   0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  NULL-PTR DEADTA !  0 DEADTU !
+   0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  NULL-PTR DEADTA !  0 DEADTU !
    0 THDMASK !  0 THRMASK !  0 THSET !  -1 LOOP-EDGES !  0 XIN !  0 INHSET !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
@@ -27987,7 +27989,8 @@ EXPORT CHECKER-TAPE:ARMED
    CUR-LIVE? 0= IF EXIT THEN
    CUR-AT @ CUR-GAP @ < IF -1 CUR-DONE ! EXIT THEN
    CUR-AT @ TI @ > IF EXIT THEN
-   TOK0 @ 0 <>  LMODE @ 0 <> or  FIELD-LOAN-PENDING @ 0 <> or  CONM @ 0 <> or  CHECKER-MATCH-MODE @ 0 <> or IF
+   TOK0 @ 0 <>  LMODE @ 0 <> or  FIELD-LOAN-PENDING @ 0 <> or  CONM @ 0 <> or  CHECKER-MATCH-MODE @ 0 <> or
+   DEAD-FORM @ DEAD-NONE <> or IF
       -1 CUR-DONE ! EXIT
    THEN
    TSTART @ TADDR  CUR-AT @ TSTART @ - 0 max >str  CHECKER-OWNER-ABI:VISIBLE-BODY CUR-FIRE ;

@@ -562,11 +562,55 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    OK @ #CFC @ 0 > and IF BARRIER-CUR? IF ALL-CF-UNIFORM? 0= IF REJECT-DIVBAR THEN THEN THEN
    LITERAL-PAYLOAD-STEP ;
 
+\ Takes a token an open dead form reads as its live twin does, binding no
+\ cells; true when it took one. A is its unfolded spelling.
+: DEAD-FORM-TOK? ( ^u8 -- bool ) {: a:^ :}
+   DEAD-FORM @ {: f:n :}
+   f DEAD-NONE = IF RES-FALSE EXIT THEN
+   TKF TKFU @ >str {: t:str :}
+   f DEAD-GROUP = IF
+      t s" :}" STR:= IF DEAD-NONE DEAD-FORM ! ELSE a t LOC-NAME-TOK THEN
+      RES-TRUE EXIT
+   THEN
+   f DEAD-MATCH-VAR = IF
+      t s" ;match" STR:= IF DEAD-NONE ELSE DEAD-MATCH-OF THEN DEAD-FORM !  RES-TRUE EXIT
+   THEN
+   f DEAD-CON-FAM = IF DEAD-CON-VAR ELSE
+   f DEAD-MATCH-FAM = IF DEAD-MATCH-VAR ELSE DEAD-NONE THEN THEN
+   DEAD-FORM !  RES-TRUE ;
+
+\ A dead parsing word's text, read by the live readers and judged by none; the
+\ target `[']`, `is` or `postpone` takes binds, so the language server finds it.
+: DEAD-OPEN ( -- )
+   TKF TKFU @ >str {: t:str :}
+   t ESCAPED-STRING-OPENER? IF SKIP-ESCAPED-STRING-PAYLOAD EXIT THEN
+   t NORMAL-STRING-OPENER? IF SKIP-STRING-PAYLOAD EXIT THEN
+   t PARSE-LIT? IF SKIP-PARSE-LIT-PAYLOAD EXIT THEN
+   t BTICK-CAND?  t s" is" STR:= or  t s" postpone" STR:= or IF
+      IS-TARGET-TOK? IF IS-TARGET-SYM drop THEN EXIT
+   THEN
+   t s" {:" STR:= IF DEAD-GROUP DEAD-FORM ! EXIT THEN
+   t s" construct" STR:= IF DEAD-CON-FAM DEAD-FORM ! EXIT THEN
+   t s" match" STR:= IF DEAD-MATCH-FAM DEAD-FORM ! THEN ;
+
+EXPORT CHECKER-TAPE:K-UNREACHED
+
+\ A token no path reaches, as spelled, moves no cells; its binding answers the
+\ language server. A is its unfolded spelling.
+: DEAD-TOK ( ^u8 -- ) {: a:^ :}
+   a DEAD-FORM-TOK? 0= IF
+      a TKFU @ >str LOC-NAME? 0= IF TKF TKFU @ >str BIND-SOURCE-CALL THEN
+      DEAD-OPEN
+   THEN
+   -1 UNJ-SPLICED !
+   K-UNREACHED 0 0 EVENT! ;
+
 \ The step a dead token, a locals group's token or a field loan's name takes
 \ before any other; true when it took one. A is its unfolded spelling.
 : MODE-TOK? ( ^u8 -- bool ) {: a:^ :}
+   PATH-DEAD?  DEAD-FORM @ DEAD-NONE <> and IF a DEAD-TOK  RES-TRUE EXIT THEN
    TKF TKFU @ >str LIVE-TOKEN? 0= IF
-      PATH-MAY? 0= IF -1 DEADERR !  0 OK !  a TKFU @ >str DEAD-TOK  RES-TRUE EXIT THEN
+      PATH-MAY? 0= IF -1 DEADERR !  0 OK !  a DEAD-TOK  RES-TRUE EXIT THEN
       DW-MAYDIE LEFT-CALL!  PATH-LIVE PATH!
    THEN
    LMODE @ IF a TKF TKFU @ >str LOC-TOK  RES-TRUE EXIT THEN
