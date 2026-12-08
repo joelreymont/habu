@@ -5830,8 +5830,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?m ?y WHERE { t:60 t:26 ?m . ?m t:26* ?y }"
    s" {'head':{'vars':['m','y']},'results':{'bindings':[{'m':{'type':'uri','value':'urn:test:61'},'y':{'type':'uri','value':'urn:test:61'}},{'m':{'type':'uri','value':'urn:test:61'},'y':{'type':'uri','value':'urn:test:62'}}]}}"
    ALIKE
-   \ The walk from ?x folds before ?s a t:11, which shares no variable
-   \ with ?x a t:10.
+   \ A walk folds before the patterns only its far end connects to its seed,
+   \ and before a pattern nothing connects, and a FILTER may read both sides.
+   s" SELECT ?m ?y WHERE { ?z t:31 ?y . ?o rdfs:label ?m . ?s a t:10 . ?s t:21* ?o }"
+   s" {'head':{'vars':['m','y']},'results':{'bindings':[{'m':{'type':'literal','value':'Lathe'},'y':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'m':{'type':'literal','value':'Mill'},'y':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'m':{'type':'literal','value':'Mill'},'y':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   EXPECT
+   s" SELECT ?n ?c ?m WHERE { ?c rdfs:label ?m . ?b a ?k . ?a rdfs:label ?n . ?b t:21+ ?c . ?a t:20+ ?b }"
+   s" {'head':{'vars':['n','c','m']},'results':{'bindings':[{'n':{'type':'literal','value':'Spindle'},'c':{'type':'uri','value':'urn:test:2'},'m':{'type':'literal','value':'Mill'}}]}}"
+   EXPECT
+   s" SELECT ?o WHERE { ?s ?p ?l . ?s t:21+ ?o . ?o rdfs:label ?m FILTER(?l < ?m) }"
+   s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
    s" SELECT ?x ?s WHERE { ?x a t:10 . ?s t:20+ ?x . ?s a t:11 }"
    s" {'head':{'vars':['x','s']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'s':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:1'},'s':{'type':'uri','value':'urn:test:5'}},{'x':{'type':'uri','value':'urn:test:2'},'s':{'type':'uri','value':'urn:test:4'}}]}}"
    EXPECT
@@ -6110,8 +6119,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : CTE-COLUMNS ( -- )
    \ A rest walk's CTE drops ?p, which nothing after the walk reads, and
    \ ?l and ?m, which only the FILTER in it reads.
-   s" SELECT ?o WHERE { ?s ?p ?l . ?s t:21+ ?o . ?o rdfs:label ?m FILTER(?l < ?m) }"
-   s" t4r AS (SELECT t2.v0 AS v0, t3.v3 AS v3 FROM" s" t2.v1"
+   s" SELECT ?o WHERE { ?s ?p ?l . ?s rdfs:label ?m . ?s t:21+ ?o FILTER(?l <= ?m) }"
+   s" t8r AS (SELECT t7.v0 AS v0 FROM" s" t2.v1 AS v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ A walk from a given seed writes no k into W.

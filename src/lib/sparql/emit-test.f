@@ -2793,6 +2793,42 @@ private
    IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
    s" s AS s CROSS JOIN LATERAL" STR:COUNT-SUB 1 T= ;
 
+\ The WHERE group's one walk seed CTE, or first of them, reads union t1 alone
+\ and has the columns.
+: SEEDED-FROM ( str str ^ALLOC:allocator -- )
+   {: group:str cols:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE { " q VEC:APPEND group q VEC:APPEND s"  }" q VEC:APPEND
+   al 0 [type] u8 VEC:NEW {: want:^ :}
+   s" WITH RECURSIVE t2r AS (SELECT " want VEC:APPEND
+   cols want VEC:APPEND s"  FROM (" want VEC:APPEND
+   q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
+   want VEC:BYTES STR:COUNT-SUB 1 T= ;
+
+: TEST-WALK-SEEDS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk's seeds hold no pattern only its far end connects" T-LABEL
+   s" ?s <urn:anchor> ?k . ?o <urn:b> ?m . ?s <urn:a>+ ?o"
+   s" t1.v0 AS v0, t1.v1 AS v1" al SEEDED-FROM
+   s" a walk both sides bind is seeded from its subject" T-LABEL
+   s" ?o <urn:b> ?m . ?s <urn:anchor> ?k . ?s <urn:a>* ?o"
+   s" t1.v2 AS v2, t1.v3 AS v3" al SEEDED-FROM
+   s" a walk is seeded from the side with a given end" T-LABEL
+   s" ?s <urn:anchor> ?k . ?o <urn:b> <urn:c> . ?s <urn:a>? ?o"
+   s" t1.v2 AS v2" al SEEDED-FROM
+   s" a pattern unconnected to a walk joins after it" T-LABEL
+   s" ?z <urn:b> <urn:c> . ?s <urn:anchor> ?k . ?s <urn:a>+ ?o"
+   s" t1.v1 AS v1, t1.v2 AS v2" al SEEDED-FROM
+   s" a chain of walks is seeded from its first subject" T-LABEL
+   s" ?c <urn:b> ?w . ?b <urn:b> ?m . ?a <urn:anchor> ?k . ?b <urn:a>+ ?c . ?a <urn:a>+ ?b"
+   s" t1.v4 AS v4, t1.v5 AS v5" al SEEDED-FROM
+   s" a walk is seeded without an item binding its end only maybe" T-LABEL
+   s" VALUES ?s { <urn:x> UNDEF } ?o <urn:b> ?m . ?s <urn:a>+ ?o"
+   s" t1.v1 AS v1, t1.v2 AS v2" al SEEDED-FROM
+   s" a walk is seeded without a union an earlier item links only maybe" T-LABEL
+   s" ?o <urn:b> ?m . { ?o <urn:anchor> ?k } UNION { ?s <urn:anchor> ?z } ?s <urn:a>+ ?o"
+   s" t1.v0 AS v0, t1.v1 AS v1" al SEEDED-FROM ;
+
 \ urn:test:901 from a column subject and from the constant subject
 \ urn:test:2, urn:test:902 from a column subject, all of one root.
 : CONST-START-STORE ( -- str )
@@ -8045,7 +8081,7 @@ private
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
    [: TEST-VALUES-BRANCHES ;] ARENA:WITH [: TEST-SHAPE-LISTS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-STAR-WALK ;] ARENA:WITH
-   [: TEST-BRANCH-WALK ;] ARENA:WITH
+   [: TEST-BRANCH-WALK ;] ARENA:WITH [: TEST-WALK-SEEDS ;] ARENA:WITH
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
    [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
