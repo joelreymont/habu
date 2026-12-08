@@ -206,80 +206,28 @@ STRUCTURE carry DERIVE addr
    FIELD graph str
 ;STRUCTURE
 
-\ shape indexes the store's shapes.
-ENUM slot
-   VARIANT column
-      FIELD col str FIELD shape n FIELD key nullable<key>
-      FIELD only nullable<key> FIELD pair nullable<pair>
-      FIELD unique bool FIELD notnull bool
-      FIELD digest str  \ empty for none
-      FIELD present str  \ empty for none
-      FIELD carries nullable<carry>
-      FIELD guard str  \ a `cols` entry's `guard`, empty for none
-   ;VARIANT
-   VARIANT term FIELD text str ;VARIANT
-;ENUM
+\ shape indexes the store's shapes. A term slot's text is its term's, its
+\ other fields empty, none, false or 0; a column slot's text is empty.
+STRUCTURE slot DERIVE addr
+   FIELD col str
+   FIELD shape n
+   FIELD key nullable<key>
+   FIELD only nullable<key>
+   FIELD pair nullable<pair>
+   FIELD unique bool
+   FIELD notnull bool
+   FIELD digest str  \ empty for none
+   FIELD present str  \ empty for none
+   FIELD carries nullable<carry>
+   FIELD guard str  \ a `cols` entry's `guard`, empty for none
+   FIELD text str
+;STRUCTURE
 
-: SLOT-NOTNULL? ( slot -- bool )
-   MATCH slot
-      column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} nn
-      ENDOF
-      term OF drop false ENDOF
-   ;MATCH ;
+: SLOT-TERM? ( ^slot -- bool ) SLOT-TEXT @ STR:LEN 0<> ;
 
-: SLOT-UNIQUE? ( slot -- bool )
-   MATCH slot
-      column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} u
-      ENDOF
-      term OF drop false ENDOF
-   ;MATCH ;
+: SLOT-NOTNULL? ( ^slot -- bool ) SLOT-NOTNULL @ ;
 
-\ The column slot's key, none for a term slot.
-: SLOT-KEY ( slot -- nullable<key> )
-   MATCH slot
-      column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} k
-      ENDOF
-      term OF drop NULLABLE:NONE ENDOF
-   ;MATCH ;
-
-\ The column slot's `digest`, empty for a term slot.
-: SLOT-DIGEST ( slot -- str )
-   MATCH slot
-      column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} d
-      ENDOF
-      term OF drop s" " ENDOF
-   ;MATCH ;
-
-\ The column slot's `present`, empty for a term slot.
-: SLOT-PRESENT ( slot -- str )
-   MATCH slot
-      column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} pc
-      ENDOF
-      term OF drop s" " ENDOF
-   ;MATCH ;
-
-\ The column slot's `carries`, none for a term slot.
-: SLOT-CARRIES ( slot -- nullable<carry> )
-   MATCH slot
-      column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} ca
-      ENDOF
-      term OF drop NULLABLE:NONE ENDOF
-   ;MATCH ;
-
-\ The `cols` entry's `guard`, empty for none and for a term slot.
-: SLOT-GUARD ( slot -- str )
-   MATCH slot
-      column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} g
-      ENDOF
-      term OF drop s" " ENDOF
-   ;MATCH ;
+: SLOT-UNIQUE? ( ^slot -- bool ) SLOT-UNIQUE @ ;
 
 \ Where a `rows` call's F holds a string literal, its quotes included.
 STRUCTURE call-string DERIVE addr FIELD from n FIELD end n ;STRUCTURE
@@ -1550,12 +1498,25 @@ STRUCTURE reading DERIVE addr
    NULLABLE:NONE r SLOT-READ-CARRIES !
    s" " r SLOT-READ-GUARD ! ;
 
-: COLUMN ( ^slot-read -- slot ) {: r:^ :}
-   r SLOT-READ-COL @ r SLOT-READ-SHAPE @
-   r SLOT-READ-KEY @ r SLOT-READ-ONLY @ r SLOT-READ-PAIR @
-   r SLOT-READ-UNIQUE @ r SLOT-READ-NOTNULL @ r SLOT-READ-DIGEST @
-   r SLOT-READ-PRESENT @ r SLOT-READ-CARRIES @ r SLOT-READ-GUARD @
-   SLOT-COLUMN ;
+: SLOT-COLUMN! ( ^slot-read ^slot -- ) {: r:^ sl:^ :}
+   r SLOT-READ-COL @ sl SLOT-COL !  r SLOT-READ-SHAPE @ sl SLOT-SHAPE !
+   r SLOT-READ-KEY @ sl SLOT-KEY !  r SLOT-READ-ONLY @ sl SLOT-ONLY !
+   r SLOT-READ-PAIR @ sl SLOT-PAIR !
+   r SLOT-READ-UNIQUE @ sl SLOT-UNIQUE !
+   r SLOT-READ-NOTNULL @ sl SLOT-NOTNULL !
+   r SLOT-READ-DIGEST @ sl SLOT-DIGEST !
+   r SLOT-READ-PRESENT @ sl SLOT-PRESENT !
+   r SLOT-READ-CARRIES @ sl SLOT-CARRIES !
+   r SLOT-READ-GUARD @ sl SLOT-GUARD !  s" " sl SLOT-TEXT ! ;
+
+: SLOT-TERM! ( str ^slot -- ) {: t:str sl:^ :}
+   s" " sl SLOT-COL !  0 sl SLOT-SHAPE !
+   NULLABLE:NONE sl SLOT-KEY !  NULLABLE:NONE sl SLOT-ONLY !
+   NULLABLE:NONE sl SLOT-PAIR !
+   false sl SLOT-UNIQUE !  false sl SLOT-NOTNULL !
+   s" " sl SLOT-DIGEST !  s" " sl SLOT-PRESENT !
+   NULLABLE:NONE sl SLOT-CARRIES !
+   s" " sl SLOT-GUARD !  t sl SLOT-TEXT ! ;
 
 : STRING-TYPES? ( ^VEC:vector<datatype> -- bool ) {: list:^ :}
    list VEC:COUNT 0 ?do
@@ -1614,7 +1575,7 @@ STRUCTURE reading DERIVE addr
       s" move `notnull` beside `cols`: a column of `cols` is NULL where another holds the value"
       JSON:REJECT-PLACE
    then
-   r COLUMN alts VEC:PUSH ! ;
+   r alts VEC:PUSH SLOT-COLUMN! ;
 
 \ Rejects a shape that lists a datatype in an s or p slot, or in a column
 \ of its `cols`.
@@ -1683,16 +1644,6 @@ STRUCTURE reading DERIVE addr
       r SLOT-READ-GUARD-AT @ s" no `guard` beside `cols`" REJECT-GUARD
    then ;
 
-\ The column slot with `carries` ca, a term slot as it is.
-: SLOT-CARRYING ( slot nullable<carry> -- slot ) {: ca :}
-   MATCH slot
-      column OF
-         {: c:str shape:n k o r u:bool nn:bool d:str pc:str old g:str :}
-         c shape k o r u nn d pc ca g SLOT-COLUMN
-      ENDOF
-      term OF SLOT-TERM ENDOF
-   ;MATCH ;
-
 \ At the `}` of a slot with `cols`, whose columns alts holds.
 : COLS-END ( ^slot-read ^VEC:vector<slot> -- ) {: r:^ alts:^ :}
    r BESIDE-CHECK
@@ -1718,7 +1669,7 @@ STRUCTURE reading DERIVE addr
    then
    r SLOT-READ-CARRIES @ {: ca :}
    alts VEC:COUNT 0 ?do
-      alts i VEC:AT {: at:^ :}  at @ ca SLOT-CARRYING at !
+      ca alts i VEC:AT SLOT-CARRIES !
    loop ;
 
 \ The members a term slot rejects beside `term`, at their values.
@@ -1773,9 +1724,9 @@ STRUCTURE reading DERIVE addr
       r SLOT-READ-GUARD-AT @ s" no `guard` outside a column of `cols`"
       REJECT-GUARD
    then
-   term if r TERM-CHECK r SLOT-READ-TEXT @ SLOT-TERM alts VEC:PUSH ! exit then
+   term if r TERM-CHECK r SLOT-READ-TEXT @ alts VEC:PUSH SLOT-TERM! exit then
    rd r CHECK-KEY-SHAPE
-   r COLUMN alts VEC:PUSH ! ;
+   r alts VEC:PUSH SLOT-COLUMN! ;
 
 \ Rejects a `lookup` on a subject slot: rows, `unique` and subject tests
 \ read a subject's `col` as a column of `from`.
@@ -1840,18 +1791,12 @@ STRUCTURE reading DERIVE addr
    alts VEC:COUNT {: w:n :}
    w 0 ?do alts i VEC:AT pos i w inner list PLACE-ENTRY loop ;
 
-: TERM-SLOT? ( slot -- bool )
-   MATCH slot
-      column OF 2drop 2drop 2drop 2drop 2drop drop false ENDOF
-      term OF drop true ENDOF
-   ;MATCH ;
-
 \ Whether the record reads a type, as `carries` names its source: its s a
 \ `unique` column, its p a term and its o a column with a `key`.
 : TYPE-RECORD? ( ^source -- bool )
    {: r:^ :}
-   r SOURCE-S @ @ SLOT-UNIQUE?  r SOURCE-P @ @ TERM-SLOT? and
-   r SOURCE-O @ @ SLOT-KEY MATCH nullable
+   r SOURCE-S @ SLOT-UNIQUE?  r SOURCE-P @ SLOT-TERM? and
+   r SOURCE-O @ SLOT-KEY @ MATCH nullable
       none OF false ENDOF
       some OF drop true ENDOF
    ;MATCH and ;
@@ -2066,42 +2011,26 @@ create SQL-CLASSES
 
 : BOOL= ( bool bool -- bool ) bool>n swap bool>n = ;
 
-\ Whether the slot is a column equal in every field to the one given.
-: COLUMN=
-      ( str n nullable<key> nullable<key> nullable<pair> bool bool str
-        str nullable<carry> str slot -- bool )
-   {: c:str sh:n k o r u:bool nn:bool d:str pc:str ca g:str sl :}
-   sl MATCH slot
-      column OF
-         {: c2:str sh2:n k2 o2 r2 u2:bool nn2:bool d2:str pc2:str ca2 g2:str :}
-         c c2 STR:= sh sh2 = and
-         k k2 KEY= and  o o2 KEY= and  r r2 PAIR= and
-         u u2 BOOL= and  nn nn2 BOOL= and  d d2 STR:= and
-         pc pc2 STR:= and  ca ca2 CARRY= and  g g2 STR:= and
-      ENDOF
-      term OF drop false ENDOF
-   ;MATCH ;
-
-: TERM= ( str slot -- bool )
-   {: t:str sl :}
-   sl MATCH slot
-      column OF 2drop 2drop 2drop 2drop 2drop drop false ENDOF
-      term OF t STR:= ENDOF
-   ;MATCH ;
-
 \ Whether two slots are equal in every field, strings by their text.
-: SLOT= ( slot slot -- bool )
-   {: a b :}
-   a MATCH slot
-      column OF b COLUMN= ENDOF
-      term OF b TERM= ENDOF
-   ;MATCH ;
+: SLOT= ( ^slot ^slot -- bool )
+   {: a:^ b:^ :}
+   a SLOT-COL @ b SLOT-COL @ STR:=  a SLOT-SHAPE @ b SLOT-SHAPE @ = and
+   a SLOT-KEY @ b SLOT-KEY @ KEY= and
+   a SLOT-ONLY @ b SLOT-ONLY @ KEY= and
+   a SLOT-PAIR @ b SLOT-PAIR @ PAIR= and
+   a SLOT-UNIQUE @ b SLOT-UNIQUE @ BOOL= and
+   a SLOT-NOTNULL @ b SLOT-NOTNULL @ BOOL= and
+   a SLOT-DIGEST @ b SLOT-DIGEST @ STR:= and
+   a SLOT-PRESENT @ b SLOT-PRESENT @ STR:= and
+   a SLOT-CARRIES @ b SLOT-CARRIES @ CARRY= and
+   a SLOT-GUARD @ b SLOT-GUARD @ STR:= and
+   a SLOT-TEXT @ b SLOT-TEXT @ STR:= and ;
 
 : SAME-ALTS? ( ^VEC:vector<slot> ^VEC:vector<slot> -- bool )
    {: a:^ b:^ :}
    a VEC:COUNT b VEC:COUNT <> if false exit then
    a VEC:COUNT 0 ?do
-      a i VEC:AT @ b i VEC:AT @ SLOT= 0= if false unloop exit then
+      a i VEC:AT b i VEC:AT SLOT= 0= if false unloop exit then
    loop true ;
 
 \ alts in the store's arena: last's vector where its slots equal alts',
@@ -2137,7 +2066,7 @@ create SQL-CLASSES
    rd rd READING-O @ rd READING-KEPT-O KEEP-ALTS 2 1 list PLACE-SLOT
    rd INDEX-GRAPH
    count rd READING-RECORDS +!
-   rd READING-P @ 0 VEC:AT @ TERM-SLOT? if rd READING-TERMS else rd READING-COLUMNS then
+   rd READING-P @ 0 VEC:AT SLOT-TERM? if rd READING-TERMS else rd READING-COLUMNS then
    count swap +! ;
 
 : ROWS-REJECT ( JSON:reader -- )
@@ -2311,17 +2240,10 @@ create SQL-CLASSES
    rd first OWN-CARRIES
    rd ADD-RECORDS ;
 
-\ The term slot's text, empty for a column.
-: SLOT-TEXT ( slot -- str )
-   MATCH slot
-      column OF 2drop 2drop 2drop 2drop 2drop drop s" " ENDOF
-      term OF ENDOF
-   ;MATCH ;
-
 \ The text of record k's `p` term, empty for a column.
 : P-TEXT ( ^store n -- str )
    {: store:^ k:n :}
-   store STORE-SOURCES @ k VEC:AT SOURCE-P @ @ SLOT-TEXT ;
+   store STORE-SOURCES @ k VEC:AT SOURCE-P @ SLOT-TEXT @ ;
 
 \ Whether record j's `p` text sorts before record k's, or they are equal
 \ and j is before k.
@@ -2358,9 +2280,9 @@ create SQL-CLASSES
    store STORE-SOURCES @ {: list:^ :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: src:^ :}
-      read src SOURCE-S @ @ SLOT-TEXT +TEXT-MEMBER
-      read src SOURCE-P @ @ SLOT-TEXT +TEXT-MEMBER
-      read src SOURCE-O @ @ SLOT-TEXT +TEXT-MEMBER
+      read src SOURCE-S @ SLOT-TEXT @ +TEXT-MEMBER
+      read src SOURCE-P @ SLOT-TEXT @ +TEXT-MEMBER
+      read src SOURCE-O @ SLOT-TEXT @ +TEXT-MEMBER
    loop
    store STORE-GRAPHS @ {: firsts:^ :}
    firsts VEC:COUNT 0 ?do
@@ -2393,7 +2315,7 @@ create SQL-CLASSES
    store STORE-TERMS @ {: terms:^ :}  store STORE-COLUMNS @ {: columns:^ :}
    store STORE-SOURCES @ {: list:^ :}
    list VEC:COUNT 0 ?do
-      list i VEC:AT SOURCE-P @ @ TERM-SLOT? if terms else columns then
+      list i VEC:AT SOURCE-P @ SLOT-TERM? if terms else columns then
       VEC:PUSH i swap !
    loop
    terms VEC:COUNT {: k:n :}
@@ -2449,7 +2371,7 @@ create SQL-CLASSES
    list VEC:COUNT 1 <> if false exit then
    list 0 VEC:AT {: r:^ :}
    r TYPE-RECORD? 0= if false exit then
-   r SOURCE-P @ @ SLOT-TEXT p STR:= ;
+   r SOURCE-P @ SLOT-TEXT @ p STR:= ;
 
 \ Rejects a `carries` whose p is the p of no source of its graph that
 \ TYPE-BLOCK? holds of: at its `graph` where it names one and such a source

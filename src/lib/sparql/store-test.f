@@ -315,16 +315,16 @@ package SPARQL
    s" a column's notnull is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": false}}]}"
    arena READ-STORE STORE-SOURCES @ 0 VEC:AT {: src:^ :}
-   src SOURCE-S @ @ SLOT-NOTNULL? TTRUE
-   src SOURCE-O @ @ SLOT-NOTNULL? TFALSE ;
+   src SOURCE-S @ SLOT-NOTNULL? TTRUE
+   src SOURCE-O @ SLOT-NOTNULL? TFALSE ;
 
 : TEST-READ-DIGEST ( ^ARENA:arena -- ) {: arena :}
    s" a column's and a column of cols's digest is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"digest\": \"md5\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"digest\": \"h\"}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
    arena READ-STORE STORE-SOURCES @ {: list:^ :}
-   list 0 VEC:AT SOURCE-S @ @ SLOT-DIGEST s" md5" T$=
-   list 0 VEC:AT SOURCE-O @ @ SLOT-DIGEST s" h" T$=
-   list 1 VEC:AT SOURCE-O @ @ SLOT-DIGEST s" " T$=
+   list 0 VEC:AT SOURCE-S @ SLOT-DIGEST @ s" md5" T$=
+   list 0 VEC:AT SOURCE-O @ SLOT-DIGEST @ s" h" T$=
+   list 1 VEC:AT SOURCE-O @ SLOT-DIGEST @ s" " T$=
    s" a digest is a string that is not empty" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"digest\": \"\"}}"
    s\" 1:140: expected a SQL function name, found `\"\"`; name the function the column is indexed through"
@@ -346,10 +346,10 @@ package SPARQL
    s" a column's and a column of cols's present is read" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"present\": \"has_s\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"present\": \"has_a\"}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
    arena READ-STORE STORE-SOURCES @ {: list:^ :}
-   list 0 VEC:AT SOURCE-S @ @ SLOT-PRESENT s" has_s" T$=
-   list 0 VEC:AT SOURCE-P @ @ SLOT-PRESENT s" " T$=
-   list 0 VEC:AT SOURCE-O @ @ SLOT-PRESENT s" has_a" T$=
-   list 1 VEC:AT SOURCE-O @ @ SLOT-PRESENT s" " T$=
+   list 0 VEC:AT SOURCE-S @ SLOT-PRESENT @ s" has_s" T$=
+   list 0 VEC:AT SOURCE-P @ SLOT-PRESENT @ s" " T$=
+   list 0 VEC:AT SOURCE-O @ SLOT-PRESENT @ s" has_a" T$=
+   list 1 VEC:AT SOURCE-O @ SLOT-PRESENT @ s" " T$=
    s" a present is a column name that is not empty" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"present\": \"\"}}"
    s\" 1:141: expected a SQL column name, found `\"\"`; name the boolean column of `from` true where the slot's column holds a value"
@@ -378,15 +378,10 @@ package SPARQL
    arena ST-READ-REJECTS ;
 
 \ The `from` and `on` of the column slot's key's lookup, empty for none.
-: ST-LOOKUP ( slot -- str str )
-   MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
-         k MATCH nullable
-            none OF s" " s" " ENDOF
-            some OF {: x:^ :} x KEY-FROM @ x KEY-ON @ ENDOF
-         ;MATCH
-      ENDOF
-      term OF drop s" " s" " ENDOF
+: ST-LOOKUP ( ^slot -- str str )
+   SLOT-KEY @ MATCH nullable
+      none OF s" " s" " ENDOF
+      some OF {: x:^ :} x KEY-FROM @ x KEY-ON @ ENDOF
    ;MATCH ;
 
 \ A description declaring key set k, with one source whose `p` and the
@@ -402,7 +397,7 @@ package SPARQL
    s" a key's lookup is read" T-LABEL
    s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
    arena ST-WITH-P arena READ-STORE STORE-SOURCES @ 0 VEC:AT
-   SOURCE-P @ @ ST-LOOKUP s" id" T$= s" t.pl" T$=
+   SOURCE-P @ ST-LOOKUP s" id" T$= s" t.pl" T$=
    s" a lookup names its on" T-LABEL
    s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\"}}}"
    arena ST-WITH-P
@@ -426,7 +421,7 @@ package SPARQL
    s" a column of an o slot's cols takes a key" T-LABEL
    s\" {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\"}, {\"col\": \"b\", \"shape\": \"id\", \"guard\": \"g\", \"key\": {\"col\": \"bk\", \"set\": \"k\"}}]}"
    arena ST-WITH-P arena READ-STORE STORE-SOURCES @ 1 VEC:AT
-   SOURCE-O @ @ SLOT-KEY MATCH nullable
+   SOURCE-O @ SLOT-KEY @ MATCH nullable
       none OF s" " ENDOF
       some OF KEY-COL @ ENDOF
    ;MATCH s" bk" T$=
@@ -444,7 +439,7 @@ package SPARQL
    s" a lookup's on keeps two slots apart" T-LABEL
    s\" {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id2\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
    arena ST-WITH-P arena READ-STORE STORE-SOURCES @ 1 VEC:AT
-   SOURCE-P @ @ ST-LOOKUP s" id2" T$= s" t.pl" T$= ;
+   SOURCE-P @ ST-LOOKUP s" id2" T$= s" t.pl" T$= ;
 
 \ A source's graph and id-shaped slots, from its `,` to its `}`.
 : ST-SLOTS ( -- str )
@@ -624,7 +619,7 @@ package SPARQL
 
 \ The text of record k's `o` term.
 : ST-O-TEXT ( ^store n -- str ) {: store:^ k:n :}
-   store STORE-SOURCES @ k VEC:AT SOURCE-O @ @ SLOT-TEXT ;
+   store STORE-SOURCES @ k VEC:AT SOURCE-O @ SLOT-TEXT @ ;
 
 \ Records of two sources whose `o` terms are a and b give one `o` text.
 : ST-SAME-O ( str str ^ARENA:arena -- ) {: a:str b:str arena :}

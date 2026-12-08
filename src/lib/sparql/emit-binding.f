@@ -660,20 +660,17 @@ private
    al scope VEC:COUNT BINDINGS-IN {: copy:^ :}
    scope VEC:COUNT 0 ?do scope i VEC:AT copy COPY-BINDING loop copy ;
 
-: SLOT-AT ( ^source n -- ^slot )
+: SOURCE-SLOT ( ^source n -- ^slot )
    {: src:^ k:n :}
    k 0= if src SOURCE-S @ exit then
    k 1 = if src SOURCE-P @ exit then
    src SOURCE-O @ ;
 
-: SLOT@ ( ^source n -- slot ) SLOT-AT @ ;
-
 \ The column's shape and no term, or known and the term's text.
-: SLOT-KIND ( slot -- n str )
-   MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} shape s" " ENDOF
-      term OF {: t:str :} KNOWN t ENDOF
-   ;MATCH ;
+: SLOT-KIND ( ^slot -- n str )
+   {: sl:^ :}
+   sl SLOT-TERM? if KNOWN sl SLOT-TEXT @ exit then
+   sl SLOT-SHAPE @ s" " ;
 
 \ Appends `alias.col`, or `alias.c<n>` under a rows read's alias, n col's place,
 \ exact whatever the store's spelling; col must live as long as the plan.
@@ -758,36 +755,32 @@ private
 
 \ Appends the slot under the alias, its `guard` aside: its column, as
 \ +COLUMN-SQL reads it through j, or its term's reference.
-: +UNGUARDED-SQL ( ^plan ^rel slot str ^joins -- )
-   {: plan v:^ sl alias:str j:^ :}
-   sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
-         plan v c k LOOKUP-OF alias j +COLUMN-SQL
-      ENDOF
-      term OF {: t:str :} v t +TERM-LITERAL ENDOF
-   ;MATCH ;
+: +UNGUARDED-SQL ( ^plan ^rel ^slot str ^joins -- )
+   {: plan v:^ sl:^ alias:str j:^ :}
+   sl SLOT-TERM? if v sl SLOT-TEXT @ +TERM-LITERAL exit then
+   plan v sl SLOT-COL @ sl SLOT-KEY @ LOOKUP-OF alias j +COLUMN-SQL ;
 
 \ Appends `<guard> AND ` under the alias for a guarded `cols` entry,
 \ nothing for another slot.
-: +GUARD-AND ( ^plan ^rel slot str -- )
-   {: plan v:^ sl alias:str :}
-   sl SLOT-GUARD {: g:str :}
+: +GUARD-AND ( ^plan ^rel ^slot str -- )
+   {: plan v:^ sl:^ alias:str :}
+   sl SLOT-GUARD @ {: g:str :}
    g STR:LEN 0= if exit then
    plan v alias g +COL v s"  AND " +SQL ;
 
 \ Appends the slot's value under the alias: +UNGUARDED-SQL's, NULL in a
 \ row where a guarded entry's guard is not true.
-: +SLOT-SQL ( ^plan ^rel slot str ^joins -- )
-   {: plan v:^ sl alias:str j:^ :}
-   sl SLOT-GUARD {: g:str :}
+: +SLOT-SQL ( ^plan ^rel ^slot str ^joins -- )
+   {: plan v:^ sl:^ alias:str j:^ :}
+   sl SLOT-GUARD @ {: g:str :}
    g STR:LEN 0= if plan v sl alias j +UNGUARDED-SQL exit then
    v s" CASE WHEN " +SQL plan v alias g +COL v s"  THEN " +SQL
    plan v sl alias j +UNGUARDED-SQL v s"  END" +SQL ;
 
-: RECORD-SLOT ( ^plan n n -- slot )
-   {: plan r:n k:n :} plan r SOURCE@ k SLOT@ ;
+: RECORD-SLOT ( ^plan n n -- ^slot )
+   {: plan r:n k:n :} plan r SOURCE@ k SOURCE-SLOT ;
 
-: SLOT-SHAPE ( ^plan ^VEC:vector<n> n n -- n )
+: RECORD-SHAPE ( ^plan ^VEC:vector<n> n n -- n )
    {: plan recs:^ j:n k:n :}
    plan recs j VEC:AT @ k RECORD-SLOT SLOT-KIND drop ;
 
@@ -821,7 +814,7 @@ private
    p SPREAD-PART-SOURCE @ MATCH part-source
       named OF {: col:str copies:n :} plan v alias col +COL copies v +COPIES
       ENDOF
-      guarded OF {: sl:^ :} plan v sl @ alias NULL-PTR +SLOT-SQL ENDOF
+      guarded OF {: sl:^ :} plan v sl alias NULL-PTR +SLOT-SQL ENDOF
       written OF {: sql:^ :} v sql +REL ENDOF
    ;MATCH ;
 
@@ -837,11 +830,11 @@ private
 : +PART-GUARD ( ^plan ^rel ^spread-part str -- )
    {: plan v:^ p:^ alias:str :}
    p PART-SLOT {: sl:^ :}
-   sl NULL-PTR <> if plan v sl @ alias +GUARD-AND then ;
+   sl NULL-PTR <> if plan v sl alias +GUARD-AND then ;
 
 \ The column slot's key, NULL-PTR for none.
-: KEY-OF ( slot -- ^key )
-   SLOT-KEY MATCH nullable
+: KEY-OF ( ^slot -- ^key )
+   SLOT-KEY @ MATCH nullable
       none OF NULL-PTR ENDOF
       some OF ENDOF
    ;MATCH ;
@@ -849,18 +842,18 @@ private
 \ Whether b's value is a guarded slot's.
 : GUARDED? ( ^binding -- bool )
    BINDING-SLOT @ {: sl:^ :}
-   sl NULL-PTR = if false else sl @ SLOT-GUARD STR:LEN 0<> then ;
+   sl NULL-PTR = if false else sl SLOT-GUARD @ STR:LEN 0<> then ;
 
 \ b's slot's key, NULL-PTR for none and for a guarded slot.
 : BINDING-KEY@ ( ^binding -- ^key )
    {: b:^ :} b BINDING-SLOT @ {: sl:^ :}
-   sl NULL-PTR = b GUARDED? or if NULL-PTR else sl @ KEY-OF then ;
+   sl NULL-PTR = b GUARDED? or if NULL-PTR else sl KEY-OF then ;
 
 \ Appends `(<guard> AND ` where b is GUARDED?, nothing for another.
 : +OPEN-GUARD ( ^plan ^rel ^binding -- )
    {: plan v:^ b:^ :}
    b GUARDED? 0= if exit then
-   v s" (" +SQL plan v b BINDING-SLOT @ @ b BINDING-ALIAS @ +GUARD-AND ;
+   v s" (" +SQL plan v b BINDING-SLOT @ b BINDING-ALIAS @ +GUARD-AND ;
 
 \ Appends the `)` of +OPEN-GUARD.
 : +CLOSE-GUARD ( ^rel ^binding -- )
@@ -871,7 +864,7 @@ private
 : +BARE ( ^plan ^rel ^binding -- )
    {: plan v:^ b:^ :}
    b GUARDED? 0= if v b +BINDING exit then
-   plan v b BINDING-SLOT @ @ b BINDING-ALIAS @ NULL-PTR +UNGUARDED-SQL ;
+   plan v b BINDING-SLOT @ b BINDING-ALIAS @ NULL-PTR +UNGUARDED-SQL ;
 
 \ +CALL-OF of f and x, x as +BARE writes it.
 : +APPLY-BARE ( ^plan ^rel str ^binding -- )
@@ -883,7 +876,7 @@ private
    {: plan v:^ p:^ alias:str :}
    p PART-SLOT {: sl:^ :}
    sl NULL-PTR = if plan v p alias +PART-UNDER exit then
-   plan v sl @ alias NULL-PTR +UNGUARDED-SQL ;
+   plan v sl alias NULL-PTR +UNGUARDED-SQL ;
 
 \ Column i of the spread: its shape and its SQL.
 : SPREAD-PART ( ^plan ^spread n -- n ^rel )

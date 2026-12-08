@@ -166,7 +166,7 @@ private
       plan end b AN-PART {: p:^ :}
       p NULL-PTR <> if
          b BINDING-SPREAD @ SPREAD-ALIAS @ {: alias:str :}
-         plan g alias p PART-SLOT @ SLOT-GUARD +COL
+         plan g alias p PART-SLOT SLOT-GUARD @ +COL
          plan NEW-SQL {: a:^ :} plan a p alias +BARE-PART a exit
       then
       g s" true" +SQL
@@ -411,49 +411,50 @@ private
 
 \ Whether two slots of one FROM item read one column: of one name, one
 \ `guard` and one lookup.
-: SAME-COL? ( slot slot -- bool )
-   {: a b :}
-   a SLOT-COL b SLOT-COL STR:= 0= if false exit then
-   a SLOT-GUARD b SLOT-GUARD STR:= 0= if false exit then
-   a SLOT-KEY LOOKUP-OF b SLOT-KEY LOOKUP-OF ONE-LOOKUP? ;
+: SAME-COL? ( ^slot ^slot -- bool )
+   {: a:^ b:^ :}
+   a SLOT-COL @ b SLOT-COL @ STR:= 0= if false exit then
+   a SLOT-GUARD @ b SLOT-GUARD @ STR:= 0= if false exit then
+   a SLOT-KEY @ LOOKUP-OF b SLOT-KEY @ LOOKUP-OF ONE-LOOKUP? ;
 
 \ Slot sl's column as a walk tells it apart, in the work arena: its `col`,
 \ else the guard's CASE or the `lookup`'s subquery around it.
-: READ-COL$ ( ^plan slot -- str )
-   {: plan sl :}
-   sl SLOT-GUARD {: g:str :}
+: READ-COL$ ( ^plan ^slot -- str )
+   {: plan sl:^ :}
+   sl SLOT-GUARD @ {: g:str :}
    g STR:LEN 0<> if
       plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}
       s" CASE WHEN " v VEC:APPEND g v VEC:APPEND s"  THEN " v VEC:APPEND
-      sl SLOT-COL v VEC:APPEND s"  END" v VEC:APPEND v VEC:BYTES exit
+      sl SLOT-COL @ v VEC:APPEND s"  END" v VEC:APPEND v VEC:BYTES exit
    then
-   sl SLOT-KEY LOOKUP-OF {: k:^ :}
-   k NULL-PTR = if sl SLOT-COL exit then
+   sl SLOT-KEY @ LOOKUP-OF {: k:^ :}
+   k NULL-PTR = if sl SLOT-COL @ exit then
    plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}
-   s" (SELECT a." v VEC:APPEND sl SLOT-COL v VEC:APPEND
+   s" (SELECT a." v VEC:APPEND sl SLOT-COL @ v VEC:APPEND
    s"  FROM " v VEC:APPEND k KEY-FROM @ v VEC:APPEND
    s"  AS a WHERE a." v VEC:APPEND k KEY-ON @ v VEC:APPEND
    s"  = " v VEC:APPEND k KEY-COL @ v VEC:APPEND
    s" )" v VEC:APPEND v VEC:BYTES ;
 
 \ Whether slot a is sl's column and may hold NULL.
-: NULLABLE-ON? ( slot slot -- bool )
-   {: a sl :}
+: NULLABLE-ON? ( ^slot ^slot -- bool )
+   {: a:^ sl:^ :}
    a sl SAME-COL? a SLOT-NOTNULL? 0= and ;
 
 \ Slot sl's column, READ-COL$, where one of a b c may hold NULL there and
 \ the end's `=` does not read it, end the end's slot; else s" ".
-: TESTED-COL ( ^plan slot slot slot slot slot -- str )
-   {: plan a b c sl end :}
-   sl SLOT-COL STR:LEN 0= sl end SAME-COL? or if s" " exit then
+: TESTED-COL ( ^plan ^slot ^slot ^slot ^slot ^slot -- str )
+   {: plan a:^ b:^ c:^ sl:^ end:^ :}
+   sl SLOT-COL @ STR:LEN 0= sl end SAME-COL? or if s" " exit then
    a sl NULLABLE-ON? b sl NULLABLE-ON? or c sl NULLABLE-ON? or
    if plan sl READ-COL$ else s" " then ;
 
 \ Read (r, e)'s columns tested IS NOT NULL by slot of record r, s" " none.
 : READ-TESTS ( ^plan n n -- str str str )
    {: plan r:n e:n :}
-   plan r 0 RECORD-SLOT plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT {: a b c :}
-   e 0= if a else e 1 = if b else c then then {: end :}
+   plan r 0 RECORD-SLOT plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT
+   {: a:^ b:^ c:^ :}
+   e 0= if a else e 1 = if b else c then then {: end:^ :}
    plan a b c a end TESTED-COL plan a b c b end TESTED-COL
    plan a b c c end TESTED-COL ;
 
@@ -506,7 +507,7 @@ STRUCTURE run-key DERIVE addr
 \ Read k's key, its column READ-COL$; its shape is 0 or more.
 : RUN-KEY ( ^plan n -- str str n )
    {: plan k:n :}
-   plan k READ-REC k READ-END RECORD-SLOT {: sl :}
+   plan k READ-REC k READ-END RECORD-SLOT {: sl:^ :}
    plan k READ-REC SOURCE@ SOURCE-ORIGIN @ ORIGIN-FROM @
    plan sl READ-COL$ plan sl SLOT-KIND drop ROOT ;
 

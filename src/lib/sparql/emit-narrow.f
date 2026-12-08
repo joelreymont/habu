@@ -72,17 +72,10 @@ STRUCTURE pinned DERIVE addr
    FIELD verdicts ^VEC:vector<u8>
 ;STRUCTURE
 
-\ The column slot's `only`, none for a term slot.
-: SLOT-ONLY ( slot -- nullable<key> )
-   MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} o ENDOF
-      term OF drop NULLABLE:NONE ENDOF
-   ;MATCH ;
-
 \ Whether the slot's `only` is on column k and lists the node.
-: ONLY-LISTS? ( ^plan slot str n -- bool )
-   {: plan sl k:str node:n :}
-   sl SLOT-ONLY MATCH nullable
+: ONLY-LISTS? ( ^plan ^slot str n -- bool )
+   {: plan sl:^ k:str node:n :}
+   sl SLOT-ONLY @ MATCH nullable
       none OF false ENDOF
       some OF {: o:^ :}
          o KEY-COL @ k STR:= plan node o LISTED-KEY? and
@@ -110,7 +103,7 @@ STRUCTURE pinned DERIVE addr
 : OWN-PIN? ( ^plan ^item ^source n ^key -- bool )
    {: plan b:^ r:^ j:n o:^ :}
    3 0 do
-      r i SLOT@ o KEY-COL @ KEYED-ON? if
+      r i SOURCE-SLOT o KEY-COL @ KEYED-ON? if
          plan r j o b i ITEM-PART EXCLUDES?
          if true unloop exit then
       then
@@ -122,9 +115,9 @@ STRUCTURE pinned DERIVE addr
    {: ra:^ r:^ m:n k:str :}
    ra SOURCE-ORIGIN @ ORIGIN-FROM @ r SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
    0= if false exit then
-   ra SOURCE-S @ @ r SOURCE-S @ @ SAME-SLOT?
-   ra SOURCE-S @ @ SLOT-UNIQUE? and
-   ra m SLOT@ k KEYED-ON? and ;
+   ra SOURCE-S @ r SOURCE-S @ SAME-SLOT?
+   ra SOURCE-S @ SLOT-UNIQUE? and
+   ra m SOURCE-SLOT k KEYED-ON? and ;
 
 \ Whether every live choice of the item reads r's row, slot m keyed on
 \ column k.
@@ -206,7 +199,7 @@ STRUCTURE pinned DERIVE addr
    a m PART-CLASS PART-IRI <> if exit then
    a m ITEM-PART {: iri:n :}
    a SUBJECT-OF {: subj:n :}
-   ra m SLOT@ SLOT-KEY MATCH nullable
+   ra m SOURCE-SLOT SLOT-KEY @ MATCH nullable
       none OF ENDOF
       some OF {: key:^ :}
          plan a ra m key KEY-COL @ SHARES-ROW? if
@@ -282,7 +275,7 @@ STRUCTURE pinned DERIVE addr
    plan k SOURCE@ {: r:^ :}
    3 0 do
       i {: j:n :}
-      r j SLOT@ SLOT-ONLY MATCH nullable
+      r j SOURCE-SLOT SLOT-ONLY @ MATCH nullable
          none OF false ENDOF
          some OF {: o:^ :} plan g b k j o PINNED-OUT? ENDOF
       ;MATCH
@@ -666,8 +659,8 @@ INSTALL-NARROW
    loop fx ;
 
 \ Whether a term in column k of the data block's rows fits the slot.
-: COLUMN-FITS? ( ^plan n n slot -- bool )
-   {: plan node:n k:n sl :}
+: COLUMN-FITS? ( ^plan n n ^slot -- bool )
+   {: plan node:n k:n sl:^ :}
    plan TREE {: state :}
    state node NODE-B@ begin dup 0<> while
       {: rows:n :} state rows NODE-A@
@@ -692,8 +685,8 @@ INSTALL-NARROW
 
 \ Whether a term of fix x's column fits the slot, store slot at; found
 \ once per fix and slot.
-: COLUMN-HOLDS? ( ^plan ^fix n slot -- bool )
-   {: plan x:^ at:n sl :}
+: COLUMN-HOLDS? ( ^plan ^fix n ^slot -- bool )
+   {: plan x:^ at:n sl:^ :}
    plan x plan SLOTS VERDICTS at VEC:AT [:
       plan x FIX-ITEM @ ITEM-NODE @ x FIX-COLUMN @ sl COLUMN-FITS?
    ;] CACHED? ;
@@ -740,20 +733,17 @@ INSTALL-NARROW
 
 \ Whether BY-TEST fix x's conjunct is false or an error on each term the
 \ slot holds; found once per fix and shape for a column slot.
-: TESTED-OUT? ( ^plan ^fix slot -- bool )
-   {: plan x:^ sl :}
+: TESTED-OUT? ( ^plan ^fix ^slot -- bool )
+   {: plan x:^ sl:^ :}
    x FIX-TERM @ {: e:n :}
-   sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
-         plan x plan SHAPES VERDICTS shape VEC:AT
-         [: plan e shape VALUES-OUT? ;] CACHED?
-      ENDOF
-      term OF {: t:str :} plan e t TERM-OUT? ENDOF
-   ;MATCH ;
+   sl SLOT-TERM? if plan e sl SLOT-TEXT @ TERM-OUT? exit then
+   sl SLOT-SHAPE @ {: shape:n :}
+   plan x plan SHAPES VERDICTS shape VEC:AT
+   [: plan e shape VALUES-OUT? ;] CACHED? ;
 
 \ Whether fix x leaves the slot, store slot at, holding none of its terms.
-: FIX-OUT? ( ^plan ^fix n slot -- bool )
-   {: plan x:^ at:n sl :}
+: FIX-OUT? ( ^plan ^fix n ^slot -- bool )
+   {: plan x:^ at:n sl:^ :}
    x FIX-KIND @ {: kind:n :}
    kind BY-TEST = if plan x sl TESTED-OUT? exit then
    kind BY-TERM = if plan x FIX-TERM @ sl TERM-FITS? 0= exit then
@@ -761,8 +751,8 @@ INSTALL-NARROW
 
 \ Whether a fix of variable v leaves the slot, store slot at, holding none
 \ of its terms.
-: VAR-OUT? ( ^plan ^fixes n n slot -- bool )
-   {: plan fx:^ v:n at:n sl :}
+: VAR-OUT? ( ^plan ^fixes n n ^slot -- bool )
+   {: plan fx:^ v:n at:n sl:^ :}
    fx FIXES-HEADS @ v VEC:AT @ begin dup 0 >= while
       fx FIXES-LIST @ swap VEC:AT {: x:^ :}
       plan x at sl FIX-OUT? if true exit then
@@ -778,7 +768,7 @@ INSTALL-NARROW
    b ITEM-COLUMNS @ {: cols:^ :}
    cols VEC:COUNT 0 ?do
       b i COLUMN-PART {: part:n :}
-      plan fx cols i VEC:AT BINDING-VAR @ k 3 * part + r part SLOT@
+      plan fx cols i VEC:AT BINDING-VAR @ k 3 * part + r part SOURCE-SLOT
       VAR-OUT? if true unloop exit then
    loop false ;
 
@@ -864,7 +854,7 @@ INSTALL-NARROW
       none OF false ENDOF
       some OF {: carry:^ :}
          carry CARRY-GRAPH @ a ITEM-GRAPH @ STR:=
-         plan a FIRST-LIVE SOURCE@ SOURCE-P @ @ SLOT-TEXT
+         plan a FIRST-LIVE SOURCE@ SOURCE-P @ SLOT-TEXT @
          carry CARRY-P @ STR:= and
       ENDOF
    ;MATCH ;
@@ -881,7 +871,7 @@ INSTALL-NARROW
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if
-         plan a plan c CHOICE-SOURCE @ SOURCE@ j SLOT@ SLOT-CARRIES
+         plan a plan c CHOICE-SOURCE @ SOURCE@ j SOURCE-SLOT SLOT-CARRIES @
          CARRIES-TYPE? 0= if false unloop exit then
       then
    loop true ;
@@ -912,7 +902,7 @@ INSTALL-NARROW
       c CHOICE-ALIVE @ if
          plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
          false 3 0 do
-            state state t i PART CONSTANT? if r i SLOT@ TERM-SLOT? 0= or then
+            state state t i PART CONSTANT? if r i SOURCE-SLOT SLOT-TERM? 0= or then
          loop if true unloop exit then
       then
    loop false ;
@@ -944,7 +934,7 @@ INSTALL-NARROW
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if
          plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
-         r SOURCE-S @ @ SLOT-UNIQUE? 0= if false unloop exit then
+         r SOURCE-S @ SLOT-UNIQUE? 0= if false unloop exit then
          plan a r COVERED-BY? 0= if false unloop exit then
       then
    loop true ;

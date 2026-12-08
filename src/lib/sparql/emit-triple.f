@@ -143,24 +143,17 @@ private
    plan b o where +MEETS drop ;
 
 \ Whether the slot is a column keyed on column k.
-: KEYED-ON? ( slot str -- bool )
-   {: sl k:str :}
-   sl SLOT-KEY MATCH nullable
+: KEYED-ON? ( ^slot str -- bool )
+   {: sl:^ k:str :}
+   sl SLOT-KEY @ MATCH nullable
       none OF false ENDOF
       some OF {: key:^ :} key KEY-COL @ k STR:= ENDOF
    ;MATCH ;
 
-\ The column slot's `pair`, none for a term slot.
-: SLOT-PAIR ( slot -- nullable<pair> )
-   MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} r ENDOF
-      term OF drop NULLABLE:NONE ENDOF
-   ;MATCH ;
-
 \ Whether slot q has a `pair` on the column slot p is keyed on.
-: PAIRED-ON? ( slot slot -- bool )
-   {: p q :}
-   q SLOT-PAIR MATCH nullable
+: PAIRED-ON? ( ^slot ^slot -- bool )
+   {: p:^ q:^ :}
+   q SLOT-PAIR @ MATCH nullable
       none OF false ENDOF
       some OF {: r:^ :} p r PAIR-COL @ KEYED-ON? ENDOF
    ;MATCH ;
@@ -229,8 +222,8 @@ private
 
 \ Appends to where that column slot holds none of !(...)'s IRIs, nothing for
 \ none; IS NOT TRUE reads a NULL `in`, a member outside the shape, unmatched.
-: +NOT-IN ( ^plan n slot str ^joins ^rel -- )
-   {: plan node:n sl alias:str j:^ where:^ :}
+: +NOT-IN ( ^plan n ^slot str ^joins ^rel -- )
+   {: plan node:n sl:^ alias:str j:^ where:^ :}
    plan TREE node NODE-A@ {: list:n :}
    list 0= if exit then
    sl SLOT-KIND {: shape:n t:str :}
@@ -244,9 +237,9 @@ private
 
 \ Appends ` AND d(column) = d(c)` for the slot's digest d, nothing for none:
 \ constant c `$j::type` where the slot's shape keeps it, else f(c).
-: +COLUMN-DIGEST ( ^plan n slot str ^rel str -- )
-   {: plan node:n sl alias:str where:^ f:str :}
-   sl SLOT-DIGEST {: d:str :}
+: +COLUMN-DIGEST ( ^plan n ^slot str ^rel str -- )
+   {: plan node:n sl:^ alias:str where:^ f:str :}
+   sl SLOT-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
    where s"  AND " +SQL where d +SQL where s" (" +SQL
    plan where sl alias NULL-PTR +UNGUARDED-SQL where s" ) = " +SQL where d +SQL
@@ -256,17 +249,17 @@ private
    then where s" )" +SQL ;
 
 \ The column slot's `present` column under the alias, NULL-PTR for none.
-: PRESENT-SQL ( ^plan slot str -- ^rel )
-   {: plan sl alias:str :}
-   sl SLOT-PRESENT {: pc:str :}
+: PRESENT-SQL ( ^plan ^slot str -- ^rel )
+   {: plan sl:^ alias:str :}
+   sl SLOT-PRESENT @ {: pc:str :}
    pc STR:LEN 0= if NULL-PTR exit then
    plan NEW-SQL {: v:^ :} plan v alias pc +COL v ;
 
 \ Appends to where that the column slot under the alias holds a value: its
 \ `present` column, else the column IS NOT NULL, after its guard.
-: +HAS-VALUE ( ^plan slot str ^rel -- )
-   {: plan sl alias:str where:^ :}
-   sl SLOT-GUARD STR:LEN 0<> {: guarded:bool :}
+: +HAS-VALUE ( ^plan ^slot str ^rel -- )
+   {: plan sl:^ alias:str where:^ :}
+   sl SLOT-GUARD @ STR:LEN 0<> {: guarded:bool :}
    guarded if where s" (" +SQL plan where sl alias +GUARD-AND then
    plan sl alias PRESENT-SQL {: p:^ :}
    p NULL-PTR <> if where p +REL
@@ -275,24 +268,24 @@ private
 
 \ Adds to where a guarded entry's guard under the alias, as a condition of
 \ its own: several reads of the entry's row then test it once.
-: +GUARD ( ^plan slot str ^clause -- )
-   {: plan sl alias:str where:^ :}
-   sl SLOT-GUARD {: g:str :}
+: +GUARD ( ^plan ^slot str ^clause -- )
+   {: plan sl:^ alias:str where:^ :}
+   sl SLOT-GUARD @ {: g:str :}
    g STR:LEN 0= if exit then
    plan NEW-SQL {: v:^ :} plan v alias g +COL plan where v +CONDITION ;
 
 \ Marks the column slot's column sql under the alias to test in where.
-: +SLOT-NEED ( ^plan ^clause slot str ^rel -- )
-   {: plan where:^ sl alias:str sql:^ :}
+: +SLOT-NEED ( ^plan ^clause ^slot str ^rel -- )
+   {: plan where:^ sl:^ alias:str sql:^ :}
    plan where sql plan sql REL-HASH plan sl alias PRESENT-SQL +NEED ;
 
 \ Appends to where that column slot holds the constant, by its key if any,
 \ its guard aside, or for !(...) none of its IRIs; answers the column it
 \ matches.
-: +CONSTANT ( ^plan n slot str ^rel -- ^rel )
-   {: plan node:n sl alias:str where:^ :}
+: +CONSTANT ( ^plan n ^slot str ^rel -- ^rel )
+   {: plan node:n sl:^ alias:str where:^ :}
    plan TREE node NEGATED? 0= if
-      sl SLOT-KEY MATCH nullable
+      sl SLOT-KEY @ MATCH nullable
          none OF ENDOF
          some OF {: k:^ :}
             plan node k alias where +KEY-MATCH exit
@@ -315,8 +308,8 @@ private
 
 \ The constant a column slot holds, to where; a negated one tests the
 \ column at the end of where.
-: +HELD-CONSTANT ( ^plan n slot str ^joins ^clause -- )
-   {: plan node:n sl alias:str j:^ where:^ :}
+: +HELD-CONSTANT ( ^plan n ^slot str ^joins ^clause -- )
+   {: plan node:n sl:^ alias:str j:^ where:^ :}
    where NULL-PTR = if exit then
    plan NEW-SQL {: v:^ :}
    plan TREE node NEGATED? if
@@ -328,8 +321,8 @@ private
 
 \ Appends the pair match of the predicate IRI's keys under key k and the
 \ object constant at slot sl, its guard aside.
-: +PAIR-MATCH ( ^plan n n ^key slot ^pair str ^rel -- )
-   {: plan pred:n obj:n k:^ sl r:^ alias:str v:^ :}
+: +PAIR-MATCH ( ^plan n n ^key ^slot ^pair str ^rel -- )
+   {: plan pred:n obj:n k:^ sl:^ r:^ alias:str v:^ :}
    sl SLOT-KIND drop {: shape:n :}
    r PAIR-CALL @ {: f:str :}
    v f +SQL v s" (" +SQL plan v k alias +KEY-COL
@@ -342,12 +335,12 @@ private
 
 \ Adds to where the pair match of the triple's predicate, keyed by k,
 \ and its object at slot sl, which drops a NULL of both columns.
-: +PAIR-AT ( ^plan n ^key slot str ^clause -- )
-   {: plan triple:n k:^ sl alias:str where:^ :}
+: +PAIR-AT ( ^plan n ^key ^slot str ^clause -- )
+   {: plan triple:n k:^ sl:^ alias:str where:^ :}
    plan TREE {: state :}
    plan NEW-SQL {: v:^ :} plan NEW-SQL {: x:^ :}
    plan x k alias +KEY-COL
-   sl SLOT-PAIR MATCH nullable
+   sl SLOT-PAIR @ MATCH nullable
       none OF ENDOF
       some OF {: r:^ :}
          plan state triple 1 PART state triple 2 PART k sl r alias v
@@ -363,47 +356,37 @@ private
    {: plan triple:n recs:^ alias:str where:^ :}
    where NULL-PTR = if exit then
    recs 0 VEC:AT @ {: r:n :}
-   plan r 1 RECORD-SLOT SLOT-KEY MATCH nullable
+   plan r 1 RECORD-SLOT SLOT-KEY @ MATCH nullable
       none OF ENDOF
       some OF {: k:^ :}
          plan triple k plan r 2 RECORD-SLOT alias where +PAIR-AT
       ENDOF
    ;MATCH ;
 
-: SLOT-COL ( slot -- str )
-   MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :} c ENDOF
-      term OF drop s" " ENDOF
-   ;MATCH ;
-
 \ Whether the slot, read through j, is a column under an alias: a term, or a
 \ `lookup` read by a subquery where j is NULL-PTR, is none.
-: COLUMN-SLOT? ( slot ^joins -- bool )
-   {: j:^ :}
-   MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
-         k LOOKUP-OF NULL-PTR = j NULL-PTR <> or
-      ENDOF
-      term OF drop false ENDOF
-   ;MATCH ;
+: COLUMN-SLOT? ( ^slot ^joins -- bool )
+   {: sl:^ j:^ :}
+   sl SLOT-TERM? if false exit then
+   sl SLOT-KEY @ LOOKUP-OF NULL-PTR = j NULL-PTR <> or ;
 
 \ A variable's occurrence of the slot under alias to occs, by its key when
 \ it has one, a `lookup` read through j; a constant a column holds, to where.
 \ With no clause (where NULL-PTR) nothing can test a guard, so the value does;
 \ where one does, the value is the bare column and the occurrence has no slot.
 : +SLOT ( ^plan n ^slot str ^joins ^VEC:vector<binding> ^clause -- )
-   {: plan node:n at:^ alias:str j:^ occs:^ where:^ :}
-   at @ {: sl :} sl SLOT-KIND {: shape:n t:str :}
+   {: plan node:n sl:^ alias:str j:^ occs:^ where:^ :}
+   sl SLOT-KIND {: shape:n t:str :}
    plan TREE node VARIABLE? if
       plan NEW-SQL {: sql:^ :}
-      where NULL-PTR = if plan sql sl alias j +SLOT-SQL at
+      where NULL-PTR = if plan sql sl alias j +SLOT-SQL sl
       else
          plan sql sl alias j +UNGUARDED-SQL plan sl alias where +GUARD
-         sl SLOT-GUARD STR:LEN 0= if at else NULL-PTR then
+         sl SLOT-GUARD @ STR:LEN 0= if sl else NULL-PTR then
       then {: held:^ :}
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
       plan occs plan node VAR shape sql t NULL-PTR held alias
-      sl SLOT-DIGEST where OCCUR sl j COLUMN-SLOT? occs LAST BINDING-COLUMN!
+      sl SLOT-DIGEST @ where OCCUR sl j COLUMN-SLOT? occs LAST BINDING-COLUMN!
       null and if
          plan where sl alias sql +SLOT-NEED
       then exit
@@ -412,19 +395,20 @@ private
 
 \ Whether two slots of one FROM item are one: a column of one name, shape,
 \ `guard` and `lookup` key, or a term of one description source.
-: SAME-SLOT? ( slot slot -- bool )
-   {: a b :}
-   a SLOT-COL b SLOT-COL STR:=
+: SAME-SLOT? ( ^slot ^slot -- bool )
+   {: a:^ b:^ :}
+   a b = if true exit then
+   a SLOT-COL @ b SLOT-COL @ STR:=
    a SLOT-KIND drop b SLOT-KIND drop = and
-   a SLOT-GUARD b SLOT-GUARD STR:= and 0= if false exit then
-   a SLOT-KEY LOOKUP-OF NULL-PTR =
-   b SLOT-KEY LOOKUP-OF NULL-PTR = and if true exit then
-   a SLOT-KEY b SLOT-KEY KEY= ;
+   a SLOT-GUARD @ b SLOT-GUARD @ STR:= and 0= if false exit then
+   a SLOT-KEY @ LOOKUP-OF NULL-PTR =
+   b SLOT-KEY @ LOOKUP-OF NULL-PTR = and if true exit then
+   a SLOT-KEY @ b SLOT-KEY @ KEY= ;
 
 \ Whether a record of the list has record r's slot k.
 : SLOT-LISTED? ( ^plan ^VEC:vector<n> n n -- bool )
    {: plan list:^ r:n k:n :}
-   plan r k RECORD-SLOT {: sl :}
+   plan r k RECORD-SLOT {: sl:^ :}
    list LEN 0 ?do
       plan list i VEC:AT @ k RECORD-SLOT sl SAME-SLOT? if
          true unloop exit
@@ -506,9 +490,9 @@ STRUCTURE reader DERIVE addr
 \ of shapes of one root that differ, else generic.
 : COLUMNS-FORM ( ^plan ^VEC:vector<n> n -- n )
    {: plan recs:^ k:n :}
-   plan recs 0 k SLOT-SHAPE
+   plan recs 0 k RECORD-SHAPE
    recs LEN 1 ?do
-      {: form:n :} plan recs i k SLOT-SHAPE {: y:n :}
+      {: form:n :} plan recs i k RECORD-SHAPE {: y:n :}
       plan form y ONE-ROOT? 0= if GENERIC unloop exit then
       plan form y UNITED
    loop ;
@@ -522,17 +506,17 @@ STRUCTURE reader DERIVE addr
    v s" COALESCE(" +SQL
    recs LEN 0 ?do
       i 0<> if v s" ," +SQL then
-      plan recs i VEC:AT @ k RECORD-SLOT {: sl :}
+      plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       form 0< if
-         v plan plan recs i k SLOT-SHAPE SHAPE@ SHAPE-OUT @ +SQL
+         v plan plan recs i k RECORD-SHAPE SHAPE@ SHAPE-OUT @ +SQL
          v s" (" +SQL plan v sl alias NULL-PTR +SLOT-SQL v s" )" +SQL
       else plan v sl alias NULL-PTR +SLOT-SQL then
    loop v s" )" +SQL form v ;
 
 \ Appends to where what one column slot needs for the node: not null for
 \ a variable, the constant held otherwise.
-: +COLUMN-COND ( ^plan n slot str ^rel -- )
-   {: plan node:n sl alias:str where:^ :}
+: +COLUMN-COND ( ^plan n ^slot str ^rel -- )
+   {: plan node:n sl:^ alias:str where:^ :}
    plan TREE node VARIABLE? if plan sl alias where +HAS-VALUE exit then
    where s" (" +SQL plan where sl alias +GUARD-AND
    plan node sl alias where +CONSTANT drop
@@ -558,16 +542,16 @@ STRUCTURE reader DERIVE addr
    v s" (" +SQL
    recs LEN 0 ?do
       i 0<> if v s"  OR " +SQL then
-      plan recs i VEC:AT @ k RECORD-SLOT {: sl :}
+      plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       plan node sl alias v +COLUMN-COND
    loop v s" )" +SQL plan where v +CONDITION ;
 
 \ The part of a spread that reads the store's slot.
 : SLOT-PART ( ^slot ^spread-part -- )
-   {: at:^ p:^ :}
-   at @ {: sl :} sl SLOT-KIND drop p SPREAD-PART-SHAPE !
-   sl SLOT-GUARD STR:LEN 0= if sl SLOT-COL 0 PART-SOURCE-NAMED
-   else at PART-SOURCE-GUARDED then p SPREAD-PART-SOURCE ! ;
+   {: sl:^ p:^ :}
+   sl SLOT-KIND drop p SPREAD-PART-SHAPE !
+   sl SLOT-GUARD @ STR:LEN 0= if sl SLOT-COL @ 0 PART-SOURCE-NAMED
+   else sl PART-SOURCE-GUARDED then p SPREAD-PART-SOURCE ! ;
 
 \ The spread of the records' columns at slot k under the alias, in record
 \ order, in AL, which may be the work arena's.
@@ -575,7 +559,7 @@ STRUCTURE reader DERIVE addr
    {: plan recs:^ k:n alias:str :}
    plan AL recs LEN [type] spread-part VEC:NEW {: ps:^ :}
    recs LEN 0 ?do
-      plan recs i VEC:AT @ SOURCE@ k SLOT-AT ps i VEC:AT SLOT-PART
+      plan recs i VEC:AT @ SOURCE@ k SOURCE-SLOT ps i VEC:AT SLOT-PART
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
    alias sp SPREAD-ALIAS ! ps sp SPREAD-PARTS !
@@ -619,13 +603,13 @@ STRUCTURE reader DERIVE addr
    rd k READER-PART {: node:n :}
    plan rd k SLOTS-AT {: cols:^ :}
    cols LEN 1 = if
-      plan node plan cols 0 VEC:AT @ SOURCE@ k SLOT-AT alias j occs where
+      plan node plan cols 0 VEC:AT @ SOURCE@ k SOURCE-SLOT alias j occs where
       +SLOT exit
    then plan node cols k alias occs where +COLUMNS ;
 
 \ The `carries` key of a column slot that has one.
-: CARRIES-KEY ( slot -- ^key )
-   SLOT-CARRIES MATCH nullable
+: CARRIES-KEY ( ^slot -- ^key )
+   SLOT-CARRIES @ MATCH nullable
       none OF NULL-PTR ENDOF
       some OF CARRY-KEY @ ENDOF
    ;MATCH ;
@@ -742,8 +726,8 @@ ENUM row-test scoped unscoped untested ;ENUM
       plan TREE each NODE-B@
    repeat drop true ;
 
-: HAS-KEY? ( slot -- bool )
-   SLOT-KEY MATCH nullable
+: HAS-KEY? ( ^slot -- bool )
+   SLOT-KEY @ MATCH nullable
       none OF false ENDOF
       some OF drop true ENDOF
    ;MATCH ;
@@ -886,7 +870,7 @@ ENUM row-test scoped unscoped untested ;ENUM
 : +SUBJECT-EXISTS ( ^plan ^reader ^source ^clause -- )
    {: plan rd:^ src:^ where:^ :}
    rd 0 READER-PART {: node:n :}
-   src SOURCE-S @ @ {: sl :}
+   src SOURCE-S @ {: sl:^ :}
    plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
    src SOURCE-ORIGIN @ {: o:^ :}
    plan NEW-SQL {: v:^ :}
@@ -903,7 +887,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    where NULL-PTR = if exit then
    plan rd KEYED-IN-SLOT {: k:n list:n :}
    k -1 = if exit then
-   plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: sl :}
+   plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
    sl KEY-OF {: key:^ :}
    plan sl alias where +GUARD
    plan NEW-SQL {: v:^ :}
@@ -911,8 +895,8 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan where v plan sl alias j SLOT-SQL NULL-PTR +STRICT ;
 
 \ Whether the column slot takes a member of the list.
-: TAKES-ANY? ( ^plan slot n -- bool )
-   {: plan sl list:n :}
+: TAKES-ANY? ( ^plan ^slot n -- bool )
+   {: plan sl:^ list:n :}
    list begin dup 0<> while
       {: each:n :}
       plan plan TREE each NODE-A@ sl TERM-FITS? if true exit then
@@ -921,8 +905,8 @@ ENUM row-test scoped unscoped untested ;ENUM
 
 \ `c,...` of the members c the column slot takes, `$j::type` where its shape
 \ keeps c, else in(c), each in `d(...)` for a non-empty digest d.
-: TAKEN-SQL ( ^plan slot n str -- ^rel )
-   {: plan sl list:n d:str :}
+: TAKEN-SQL ( ^plan ^slot n str -- ^rel )
+   {: plan sl:^ list:n d:str :}
    sl SLOT-KIND drop {: shape:n :}
    plan shape SHAPE@ SHAPE-IN @ {: f:str :}
    plan NEW-SQL {: ins:^ :}
@@ -963,8 +947,8 @@ ENUM row-test scoped unscoped untested ;ENUM
 
 \ Appends that the value before it, the column slot's or its digest f's
 \ unless f is empty, is one of the list's: IN it, or = ANY of set d's CTE.
-: +ONE-OF ( ^plan slot n ^data-set str ^rel -- )
-   {: plan sl list:n d:^ f:str v:^ :}
+: +ONE-OF ( ^plan ^slot n ^data-set str ^rel -- )
+   {: plan sl:^ list:n d:^ f:str v:^ :}
    d NULL-PTR = if
       v s"  IN (" +SQL v plan sl list f TAKEN-SQL +REL v s" )" +SQL exit
    then
@@ -978,29 +962,29 @@ ENUM row-test scoped unscoped untested ;ENUM
 
 \ Appends that column slot sl under the alias, its guard aside, holds a
 \ member of the list, d's unless NULL-PTR: by its key, else it and its digest.
-: +MEMBER-HELD ( ^plan slot str n ^data-set ^rel -- )
-   {: plan sl alias:str list:n d:^ v:^ :}
+: +MEMBER-HELD ( ^plan ^slot str n ^data-set ^rel -- )
+   {: plan sl:^ alias:str list:n d:^ v:^ :}
    sl KEY-OF {: key:^ :}
    key NULL-PTR <> if
       plan key sl SLOT-KIND drop alias list v +KEYED-IN exit
    then
    plan v sl alias NULL-PTR +UNGUARDED-SQL plan sl list d s" " v +ONE-OF
-   sl SLOT-DIGEST {: f:str :}
+   sl SLOT-DIGEST @ {: f:str :}
    f STR:LEN 0= if exit then
    v s"  AND " +SQL v f +SQL v s" (" +SQL
    plan v sl alias NULL-PTR +UNGUARDED-SQL v s" )" +SQL
    plan sl list d f v +ONE-OF ;
 
 \ +MEMBER-HELD of the entry after its guard.
-: +ENTRY-IN ( ^plan slot str n ^data-set ^rel -- )
-   {: plan sl alias:str list:n d:^ v:^ :}
+: +ENTRY-IN ( ^plan ^slot str n ^data-set ^rel -- )
+   {: plan sl:^ alias:str list:n d:^ v:^ :}
    v s" (" +SQL plan v sl alias +GUARD-AND
    plan sl alias list d v +MEMBER-HELD v s" )" +SQL ;
 
 \ The list limiting variable v at the column slot: d's terms unless
 \ NULL-PTR, else GROUP-IN's for the slot's shape.
-: LIST-AT ( ^plan n ^data-set slot -- n )
-   {: plan v:n d:^ sl :}
+: LIST-AT ( ^plan n ^data-set ^slot -- n )
+   {: plan v:n d:^ sl:^ :}
    d NULL-PTR <> if d DATA-SET-TERMS @ exit then
    plan v sl SLOT-KIND drop GROUP-IN ;
 
@@ -1015,7 +999,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    loop
    plan NEW-SQL {: arms:^ :}
    recs LEN 0 ?do
-      plan recs i VEC:AT @ k RECORD-SLOT {: sl :}
+      plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       plan v d sl LIST-AT {: list:n :}
       plan sl list TAKES-ANY? if
          arms s"  OR " +SEP plan sl alias list d arms +ENTRY-IN
@@ -1051,7 +1035,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    cols LEN 1 > if
       plan where plan v d cols k alias SPREAD-IN-SQL +CONDITION exit
    then
-   plan cols 0 VEC:AT @ k RECORD-SLOT {: sl :}
+   plan cols 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
    sl SLOT-KIND drop 0< if exit then
    plan sl alias where +GUARD
    plan NEW-SQL {: c:^ :}
@@ -1131,7 +1115,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    rd 0 READER-PART row SUBJECT-ROW-NODE !
    src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
-   src SOURCE-S @ @ row SUBJECT-ROW-SLOT !
+   src SOURCE-S @ row SUBJECT-ROW-SLOT !
    alias row SUBJECT-ROW-ALIAS !  false row SUBJECT-ROW-MAYBE ! ;
 
 \ Whether the row is the source's by its subject slot for the node.
@@ -1140,7 +1124,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan TREE row SUBJECT-ROW-NODE @ node SAME-NODE? 0= if false exit then
    row SUBJECT-ROW-FROM @ src SOURCE-ORIGIN @ ORIGIN-FROM @ STR:=
    0= if false exit then
-   row SUBJECT-ROW-SLOT @ src SOURCE-S @ @ SAME-SLOT? ;
+   row SUBJECT-ROW-SLOT @ src SOURCE-S @ SAME-SLOT? ;
 
 \ The group's row the reader's records read for its subject, else -1; a
 \ maybe row only where maybe: a joined triple tests no `notnull` slot for
@@ -1168,7 +1152,7 @@ ENUM row-test scoped unscoped untested ;ENUM
 
 \ Whether record r reads a `lookup` at part k.
 : LOOKUP-AT? ( ^plan n n -- bool )
-   RECORD-SLOT SLOT-KEY LOOKUP-OF NULL-PTR <> ;
+   RECORD-SLOT SLOT-KEY @ LOOKUP-OF NULL-PTR <> ;
 
 \ Whether a record of the reader reads a `lookup`; a subject has none.
 : LOOKUP-READER? ( ^plan ^reader -- bool )
@@ -1347,7 +1331,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    ty SOURCE-ORIGIN @ src SOURCE-ORIGIN @ {: t:^ o:^ :}
    t ORIGIN-SCOPE @ STR:LEN 0<> if false exit then
    t ORIGIN-ROWS @ o ORIGIN-ROWS @ STR:= 0= if false exit then
-   ty SOURCE-S @ @ SLOT-COL src SOURCE-S @ @ SLOT-COL STR:= 0= if
+   ty SOURCE-S @ SLOT-COL @ src SOURCE-S @ SLOT-COL @ STR:= 0= if
       false exit
    then
    t o ORIGIN-WHERE @ IMPLIED? 0= if false exit then

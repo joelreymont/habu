@@ -34,8 +34,8 @@ private
 
 \ A leaf of the slot under the alias, its `guard` aside, its `lookup` read
 \ through j.
-: SLOT-SQL ( ^plan slot str ^joins -- ^rel )
-   {: plan sl alias:str j:^ :}
+: SLOT-SQL ( ^plan ^slot str ^joins -- ^rel )
+   {: plan sl:^ alias:str j:^ :}
    plan NEW-SQL {: v:^ :} plan v sl alias j +UNGUARDED-SQL v ;
 
 \ Whether the store's text t is the constant's.
@@ -52,12 +52,10 @@ private
 
 \ Whether the slot holds a predicate outside !(...)'s member texts: any
 \ column, or a term not among them.
-: OUTSIDE? ( ^VEC:vector<str> slot -- bool )
-   {: ts:^ sl :}
-   sl MATCH slot
-      column OF 2drop 2drop 2drop 2drop 2drop drop true ENDOF
-      term OF {: t:str :} ts t LISTED? 0= ENDOF
-   ;MATCH ;
+: OUTSIDE? ( ^VEC:vector<str> ^slot -- bool )
+   {: ts:^ sl:^ :}
+   sl SLOT-TERM? 0= if true exit then
+   ts sl SLOT-TEXT @ LISTED? 0= ;
 
 \ The IRIs of !(...)'s members of one direction, `^p` giving p.
 : MEMBERS ( ^syntax n bool -- n )
@@ -201,7 +199,7 @@ private
       it ITEM-COLUMNS @ kind VEC:AT {: b:^ :}
       b BINDING-SHAPE @ b BINDING-TERM @ exit
    then
-   plan c CHOICE-SOURCE @ SOURCE@ it kind COLUMN-PART SLOT@ SLOT-KIND ;
+   plan c CHOICE-SOURCE @ SOURCE@ it kind COLUMN-PART SOURCE-SLOT SLOT-KIND ;
 
 \ Whether every column of column k's variable can meet it under choice c.
 : MEETS? ( ^plan ^item ^choice n -- bool )
@@ -339,27 +337,21 @@ STRUCTURE part-test DERIVE addr
 
 \ Whether the constant fits the slot: a column that takes it, the slot's
 \ own term, or for !(...) one outside it.
-: PART-FITS? ( ^plan ^part-test slot -- bool )
-   {: plan pt:^ sl :}
+: PART-FITS? ( ^plan ^part-test ^slot -- bool )
+   {: plan pt:^ sl:^ :}
    pt PART-TEST-MEMBERS @ {: ts:^ :}
    ts NULL-PTR <> if ts sl OUTSIDE? exit then
-   sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
-         plan shape k pt PART-TEST-KNOWN COLUMN-TAKES?
-      ENDOF
-      term OF {: t:str :} plan pt PART-TEST-KEPT @ t KEPT-SAME? ENDOF
-   ;MATCH ;
+   sl SLOT-TERM? if
+      plan pt PART-TEST-KEPT @ sl SLOT-TEXT @ KEPT-SAME? exit
+   then
+   plan sl SLOT-SHAPE @ sl SLOT-KEY @ pt PART-TEST-KNOWN COLUMN-TAKES? ;
 
 \ Whether the constant at the node fits the slot, tested in place, as a
 \ part-test kept per VALUES term would pass 1 MiB.
-: TERM-FITS? ( ^plan n slot -- bool )
-   {: plan node:n sl :}
-   sl MATCH slot
-      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
-         plan shape k plan node NODE-KNOWN COLUMN-TAKES?
-      ENDOF
-      term OF {: t:str :} plan node t TERM-SAME? ENDOF
-   ;MATCH ;
+: TERM-FITS? ( ^plan n ^slot -- bool )
+   {: plan node:n sl:^ :}
+   sl SLOT-TERM? if plan node sl SLOT-TEXT @ TERM-SAME? exit then
+   plan sl SLOT-SHAPE @ sl SLOT-KEY @ plan node NODE-KNOWN COLUMN-TAKES? ;
 
 \ Whether source k holds the graph and each constant part but part skip,
 \ -1 for none.
@@ -370,7 +362,7 @@ STRUCTURE part-test DERIVE addr
    3 0 do
       parts i VEC:AT {: pt:^ :}
       pt PART-TEST-VAR @ 0= i skip <> and if
-         plan pt src i SLOT@ PART-FITS? 0= if false unloop exit then
+         plan pt src i SOURCE-SLOT PART-FITS? 0= if false unloop exit then
       then
    loop true ;
 

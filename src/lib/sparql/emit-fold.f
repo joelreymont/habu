@@ -359,9 +359,9 @@ private
 : OBJECT-SLOT? ( ^plan n -- bool )
    {: plan rec:n :}
    plan rec 1 RECORD-SLOT SLOT-KIND drop 0< 0= if false exit then
-   plan rec 2 RECORD-SLOT {: sl :}
+   plan rec 2 RECORD-SLOT {: sl:^ :}
    sl SLOT-KIND drop 0< if false exit then
-   sl KEY-OF NULL-PTR =  sl SLOT-GUARD STR:LEN 0<>  or ;
+   sl KEY-OF NULL-PTR =  sl SLOT-GUARD @ STR:LEN 0<>  or ;
 
 \ Whether the reader's triple has a constant predicate and a variable object
 \ the outer layers do not bind, and its one record is OBJECT-SLOT?.
@@ -665,7 +665,7 @@ private
    plan it BRANCHES-READ? 0= ;
 
 \ A column's shape index: ROW-HEADS admits only unique column subjects.
-: SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ @ SLOT-KIND drop ;
+: SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ SLOT-KIND drop ;
 
 : SUBJECT< ( ^plan n n -- bool )
    {: plan x:n y:n :} plan x SUBJECT-SHAPE plan y SUBJECT-SHAPE < ;
@@ -680,9 +680,9 @@ private
    0 begin dup recs VEC:COUNT < while
       {: k:n :}
       plan recs k RUN-STOP {: stop:n :}
-      plan recs k VEC:AT @ SOURCE@ SOURCE-S @ @ {: first :}
+      plan recs k VEC:AT @ SOURCE@ SOURCE-S @ {: first:^ :}
       stop k ?do
-         plan recs i VEC:AT @ SOURCE@ SOURCE-S @ @ {: s :}
+         plan recs i VEC:AT @ SOURCE@ SOURCE-S @ {: s:^ :}
          s SLOT-UNIQUE? 0= s first SAME-SLOT? 0= or
          if NULL-PTR unloop exit then
       loop
@@ -711,7 +711,7 @@ private
       plan h SUBJECT-SHAPE s <> if true exit then
       plan h SOURCE@ {: y:^ :}
       y SOURCE-ORIGIN @ ORIGIN-ROWS @ r SOURCE-ORIGIN @ ORIGIN-ROWS @ STR:=
-      y SOURCE-S @ @ r SOURCE-S @ @ SAME-SLOT? and 0= if false exit then
+      y SOURCE-S @ r SOURCE-S @ SAME-SLOT? and 0= if false exit then
       k 1+
    repeat drop true ;
 

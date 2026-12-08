@@ -133,7 +133,7 @@ STRUCTURE merged DERIVE addr
 STRUCTURE subject-row DERIVE addr
    FIELD node n
    FIELD from str
-   FIELD slot slot
+   FIELD slot ^slot  \ its source's s, in the store
    FIELD alias str
    FIELD maybe bool  \ left joined: NULL where its subject has no such row
 ;STRUCTURE
