@@ -9,6 +9,7 @@ require src/core/rejection.f
 require src/arch/arm64/asm.f
 require src/core/layout-buffer.f
 require src/core/dynamic-storage.f
+require src/lib/adt/nullable.f
 require src/habu/layout.f
 require src/habu/literal-pool.f
 package A64ICODE
@@ -29,8 +30,8 @@ CODE-CAP-BYTES 4 / constant CODE-CAP-WORDS
 $2000 constant ICODE-TAB-CELLS
 $3 constant ICODE-TAB-COUNT
 ICODE-TAB-CELLS ICODE-TAB-COUNT * cells constant ICODE-TAB-BYTES
-PTR-VARIABLE CODE-A
-PTR-VARIABLE ICODE-TAB-A
+TYPED-VARIABLE CODE-A nullable<u8> SCRATCH-ONLY
+TYPED-VARIABLE ICODE-TAB-A nullable<n> SCRATCH-ONLY
 variable ASM-CP
 variable I-SITE
 variable I-LBL
@@ -46,8 +47,10 @@ variable I-W
       drop CODE-CAP-BYTES s" the image writer's code buffer" REJECTION:MAP-PASS then ;
 
 : CODE ( -- ^u8 )
-   CODE-A @ NULL-PTR = IF CODE-ALLOC CODE-A ! THEN
-   CODE-A @ ;
+   CODE-A @ MATCH nullable
+      none OF CODE-ALLOC dup NULLABLE:SOME CODE-A ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : ICODE-TAB-ALLOC ( -- ^n )
    ICODE-TAB-BYTES map-anon 0 <> if
@@ -55,8 +58,10 @@ variable I-W
    CELL-VIEW ;
 
 : ICODE-TABS ( -- ^n )
-   ICODE-TAB-A @ NULL-PTR = IF ICODE-TAB-ALLOC ICODE-TAB-A ! THEN
-   ICODE-TAB-A @ ;
+   ICODE-TAB-A @ MATCH nullable
+      none OF ICODE-TAB-ALLOC dup NULLABLE:SOME ICODE-TAB-A ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 : ICODE-TAB ( n -- ^n )
    ICODE-TABS swap ICODE-TAB-CELLS * cells + ;
@@ -183,12 +188,14 @@ public
 
 \ Unmaps the window and the tables the assembler fills; the next emit maps again.
 : ASM-RELEASE ( -- )
-   CODE-A @ NULL-PTR <> if
-      CODE-A @ CODE-CAP-BYTES ICODE-UNMAP  NULL-PTR CODE-A !
-   then
-   ICODE-TAB-A @ NULL-PTR <> if
-      ICODE-TAB-A @ ICODE-TAB-BYTES ICODE-UNMAP  NULL-PTR ICODE-TAB-A !
-   then
+   CODE-A @ MATCH nullable
+      none OF ENDOF
+      some OF CODE-CAP-BYTES ICODE-UNMAP  NULLABLE:NONE CODE-A ! ENDOF
+   ;MATCH
+   ICODE-TAB-A @ MATCH nullable
+      none OF ENDOF
+      some OF ICODE-TAB-BYTES ICODE-UNMAP  NULLABLE:NONE ICODE-TAB-A ! ENDOF
+   ;MATCH
    0 ASM-CP !  BUFFERS-RELEASE ;
 
 : FX-FREE-BAD? ( -- bool )

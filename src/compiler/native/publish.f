@@ -197,10 +197,10 @@ public
 \ Each publishes the emission NEMIT holds sealed, so it runs before
 \ NEMIT:CLEAR clears it.
 : PUBLISH-PENDING ( -- )
-   NULL-PTR 0 >str PUBLISH-CODE  REC-WIDE-PUBLISH ;
+   s" " PUBLISH-CODE  REC-WIDE-PUBLISH ;
 
 : PUBLISH-RAW ( -- )
-   NULL-PTR 0 >str PUBLISH-CODE ;
+   s" " PUBLISH-CODE ;
 
 : PUBLISH-RAW-COPY ( str -- )
    PUBLISH-CODE ;
@@ -209,7 +209,7 @@ public
    PENDING-PROVE {: idx:n fn:n size:n :}
    size TRAILER-BYTES TRAILED-SIZE CODE-ROOM
    fn NSHADOW:SOURCE-FUNS
-   idx fn size cell NULL-PTR 0 >str COMMIT-OWNED
+   idx fn size cell s" " COMMIT-OWNED
    idx NSHADOW:PUBLISH
    idx APPEND-PENDING
    REC-WIDE-PUBLISH ;
@@ -220,7 +220,7 @@ public
 : PUBLISH-PENDING-DOES ( n -- ) {: fun:n :}
    fun DOES-PROVE {: idx:n fn:n size:n off:n :}
    fn NSHADOW:SOURCE-FUNS
-   idx fn size 0 NULL-PTR 0 >str COMMIT-OWNED
+   idx fn size 0 s" " COMMIT-OWNED
    idx NSHADOW:PUBLISH
    fn off + size off - does-record
    idx APPEND-PENDING

@@ -154,7 +154,7 @@ public
 : FIXED-OWNER ( str -- n )
    SPELL-REC {: rec:^ :}
    rec REC-FIXED COMP-BODY:ADDRESS COMP-BODY:EQ 0= if -1 exit then
-   rec XREF-A>U8 NULL-PTR BYTE-VIEW - dbase@ - DREC / ;
+   rec XREF-A>U8 PTR>N dbase@ - DREC / ;
 
 \ Enter the exact fixed implementation the scan selected. The caller checked
 \ its captured definer stamp; no spelling is resolved again here.

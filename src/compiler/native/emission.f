@@ -132,7 +132,7 @@ ADDR-CODE constant ADDR-KIND-MAX
 \ included.
 : CLEAR ( -- )
    construct state empty ST !
-   NULL-PTR CODE-AT !
+   s" " STR:DATA CODE-AT !
    0 CODE-N !
    -1 PATCH-AT !
    0 HAS-PLACE !  0 PLACE-N !
