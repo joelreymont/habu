@@ -189,6 +189,15 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{sources}',(select jsonb_agg(case when f.r is null then e else (e-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok FROM '||(e->>'from')||' UNION ALL VALUES '||f.r||')','where','ok')) end order by x.i) from jsonb_array_elements(s->'sources') with ordinality x(e,i) left join (values (1,'(6,''Ghost'',1,false)'),(2,'(6,''Ghost'',1,false)'),(3,'(2,21,1,false)'),(4,'(2,31,7,false)'),(7,'(2,70,700,1,10,10,false)'),(8,'(2,1,NULL::text,NULL::numeric,NULL::bigint,NULL::bigint,false)'),(9,'(2,''erp'',851,false)')) f(k,r) on f.k=x.i))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's description of its fact source alone, `rows` F.
+: CALL-STORE ( str ^ARENA:arena -- ^texts )
+   {: f:str a:^ :}
+   a TEXT-VEC {: sql:^ :}
+   s" select jsonb_set(s,'{sources}',jsonb_build_array(((s#>'{sources,6}')-'from')||jsonb_build_object('rows',jsonb_build_object('from',$f$" sql VEC:APPEND
+   f sql VEC:APPEND
+   s" $f$::text,'where','ok'))))::text from sparql_test.store($1::bigint) s" sql VEC:APPEND
+   sql $ s" 1048576" a KEYED-STORE ;
+
 \ Four `rows` sources over all nodes: rdfs:label and rdf:type of classes 10
 \ and 11 and of things, whose Fs add a false row 6; type ends the rdf:type Fs.
 : ROW-JOIN-STORE ( str ^ARENA:arena -- ^texts )
@@ -661,6 +670,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : SCOPE-TERM-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a SCOPE-TERM-STORE a TIMES-ON ;
+
+: CALL-TIMES-IN ( str str n str str ^ARENA:arena -- )
+   {: f:str a:^ :} f a CALL-STORE a TIMES-ON ;
+
+\ On CALL-STORE of F the query answers the expected document and its
+\ statement holds t n times.
+: CALL-TIMES ( str str n str str -- ) [: CALL-TIMES-IN ;] ARENA:WITH ;
 
 \ On SCOPE-TERM-STORE the query answers the expected document and its
 \ statement names t n times.
@@ -1283,6 +1299,30 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s WHERE { ?s a t:10 MINUS { ?s ?p t:1 } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}}]}}"
    ROWS-ALIKE ;
+
+\ A call's strings are parameters each read of it shares, typed by the call,
+\ and PostgreSQL takes them where the statement ends without the call.
+: CALL-STRINGS ( -- )
+   s" SELECT ?a ?c WHERE { ?a t:70 ?b . ?c t:71 ?a }"
+   s" sparql_test.fact_rows(kinds => $1, mark => $2::text)" 2
+   s" {'head':{'vars':['a','c']},'results':{'bindings':[{'a':{'type':'uri','value':'urn:test:40'},'c':{'type':'uri','value':'urn:test:43'}}]}}"
+   s" sparql_test.fact_rows(kinds => '{}', mark => '{}'::text)" CALL-TIMES
+   s" SELECT ?a ?b ?c WHERE { ?a a t:99 ; t:70 ?b . OPTIONAL { ?a t:71 ?c } }"
+   s" WHERE false" 1
+   s" {'head':{'vars':['a','b','c']},'results':{'bindings':[]}}"
+   s" sparql_test.fact_rows(kinds => '{}', mark => '{}'::text)" CALL-TIMES ;
+
+\ A call holding a dollar-quoted argument is no call: the statement writes it
+\ as it is.
+: DOLLAR-CALLS ( -- )
+   s" SELECT ?a ?b WHERE { ?a t:70 ?b }"
+   s" sparql_test.fact_rows('{}', $$a,'b',c$$)" 1
+   s" {'head':{'vars':['a','b']},'results':{'bindings':[]}}"
+   s" sparql_test.fact_rows('{}', $$a,'b',c$$)" CALL-TIMES
+   s" SELECT ?a ?b WHERE { ?a t:70 ?b }"
+   s" sparql_test.fact_rows(mark => $t$a,'{}',b$t$, kinds => '{}'::bigint[])" 1
+   s" {'head':{'vars':['a','b']},'results':{'bindings':[]}}"
+   s" sparql_test.fact_rows(mark => $t$a,'{}',b$t$, kinds => '{}'::bigint[])" CALL-TIMES ;
 
 \ A rows union's keyed branch matches a keyed IN list by its key.
 : ROWS-KEYED ( -- )
@@ -6048,7 +6088,7 @@ TYPED-VARIABLE DRAWS PROP:config
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
    MISSING-ROWS
    SCOPE-READS SCOPE-JOINS SCOPE-TERMS
-   ROWS-READS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
+   ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS

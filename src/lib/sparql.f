@@ -16,17 +16,21 @@
 \ compile, a vector and a quotation. True: the statement is appended to
 \ the vector and the quotation is run on each of its parameters' text
 \ and PostgreSQL type (a pg_type OID), $1's first; a text is valid until
-\ the quotation returns. False from either: the query is rejected, the
-\ vector holds the text `L:C: expected X, found Y; FIX`, the query's
-\ line L and a caret under column C, and no quotation is run. A
-\ description or keys text not in its format throws JSON:E-MEMBER.
+\ the quotation returns. A string of a `rows` call is of type unknown, 705,
+\ which the call's argument decides as it does a literal's, or text where
+\ the statement does not read the call. False from
+\ either: the query is rejected, the vector holds the text `L:C: expected
+\ X, found Y; FIX`, the query's line L and a caret under column C, and no
+\ quotation is run. A description or keys text not in its format throws
+\ JSON:E-MEMBER.
 \ SPARQL:COMPILE-SETS takes what COMPILE takes and a second vector before
 \ it, and answers as COMPILE does, a rejection's text in the second
 \ vector. True: the first vector gets the sets statement and the second
 \ the main statement. A set is a CTE the compile hoists AS MATERIALIZED,
 \ its columns typed by the description, whose body reads no other CTE
 \ (src/lib/sparql/emit-sets.f); nothing is appended to the first vector
-\ where the query has none, and the main statement is then COMPILE's.
+\ where the query has none, and the main statement is then COMPILE's but
+\ that it writes each `rows` call's strings as literals.
 \ The sets statement holds the sets as CTEs and answers one row: for each
 \ set in order, one array per column, of the column's type, `{}` for no
 \ row, a set's arrays aligned by one scan of it. The main statement reads

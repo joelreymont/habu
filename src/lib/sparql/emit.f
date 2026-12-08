@@ -1,6 +1,7 @@
 \ emit.f - a parsed query compiled to one PostgreSQL statement on the native
 \ columns the store describes. Its parameters are the query's constants and
-\ names; no query text enters the statement.
+\ names and the strings of the store's `rows` calls; no query text enters the
+\ statement.
 \
 \ SELECT's expressions bind as BIND's do, over the solutions, each a maybe
 \ binding but an always bound aggregate's. DISTINCT groups the projected
@@ -501,6 +502,7 @@ private
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ INTERNS-INIT
    NULL-PTR plan PLAN-ROWS-READS !
+   al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
    al [type] condition ALLOC:NEW {: no:^ :}
    plan TEXTS s" false" TEXT-REL {: f:^ :}
    f no CONDITION-SQL !  plan f REL-HASH no CONDITION-DIGEST !
@@ -528,11 +530,14 @@ private
    count r WRITE-REL
    sql  sql VEC:COUNT count SINK-COUNT @ +  VEC:RESERVE
    al sql NEW-SINK r WRITE-REL
+   plan r TYPE-UNUSED
    plan PLAN-ARGUMENTS @ {: args:^ :}
    args SEG-COUNT 0 ?do
       plan i 1+ PARAMETER-NODE {: node:n :}
-      node 0<> if plan node TERM-JSON JSONB-OID
-      else plan i 1+ PARAMETER-TEXT TEXT-OID then
+      node 0 > if plan node TERM-JSON JSONB-OID
+      else plan i 1+ PARAMETER-TEXT
+         node CALL-NODE = if UNKNOWN-OID else TEXT-OID then
+      then
       params execute
    loop ;
 

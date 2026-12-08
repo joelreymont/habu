@@ -617,8 +617,9 @@ STRUCTURE reader DERIVE addr
 ENUM row-test scoped unscoped untested ;ENUM
 
 \ +FROM of the source's `from` where scoped, `unscoped` where unscoped, its
-\ `rows` F where untested; under a rows read's alias, F through the read's
-\ list, tested as the item is, the item staying r's table.
+\ `rows` F where untested; under a rows read's alias, or where F is a call, F
+\ written in place, through the read's list, tested as the item is, the item
+\ staying r's table.
 : +READ-FROM ( ^plan ^relation ^source row-test str -- )
    {: plan r:^ src:^ t:row-test alias:str :}
    src SOURCE-ORIGIN @ {: o:^ :}
@@ -628,10 +629,14 @@ ENUM row-test scoped unscoped untested ;ENUM
       untested OF o ORIGIN-ROWS @ false false ENDOF
    ;MATCH {: item:str c-test:bool d-test:bool :}
    plan alias ROWS-READ-OF {: rd:^ :}
-   rd NULL-PTR = if r item alias +FROM exit then
+   rd NULL-PTR = o ORIGIN-CALL @ 0< and if r item alias +FROM exit then
    r item JOIN-FROM {: from:^ :}
-   from s" (SELECT " +SQL from rd ROWS-READ-LIST @ END-OPEN
-   from s" FROM " +SQL from o ORIGIN-ROWS @ +TEXT from s"  AS u" +SQL
+   rd NULL-PTR = c-test 0= and if
+      plan from o +ROWS-F from s"  AS " +SQL from alias +TEXT exit
+   then
+   from s" (SELECT " +SQL
+   rd NULL-PTR = if from s" * " +SQL else from rd ROWS-READ-LIST @ END-OPEN then
+   from s" FROM " +SQL plan from o +ROWS-F from s"  AS u" +SQL
    c-test if from s"  WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT then
    o ORIGIN-SCOPE @ {: d:str :}
    d-test d STR:LEN 0<> and if from s"  AND u." +SQL from d +TEXT then
@@ -767,7 +772,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: f:str :}
    src SOURCE-ORIGIN @ {: o:^ :}
    plan NEW-SQL {: v:^ :}
-   v s" EXISTS (SELECT FROM " +SQL v o ORIGIN-ROWS @ +TEXT
+   v s" EXISTS (SELECT FROM " +SQL plan v o +ROWS-F
    v s"  AS x WHERE x." +SQL v o ORIGIN-WHERE @ +TEXT
    v s"  AND x." +SQL v o ORIGIN-SCOPE @ +TEXT v s"  AND " +SQL
    plan v sl s" x" NULL-PTR +SLOT-SQL v s"  = " +SQL
@@ -1284,7 +1289,7 @@ ENUM row-test scoped unscoped untested ;ENUM
 \ Writes the source's `rows` F as u into r, and c and its d first in r's WHERE.
 : +ROWS-FROM ( ^plan ^source ^rel ^relation -- )
    {: plan src:^ c:^ r:^ :}
-   r src SOURCE-ORIGIN @ ORIGIN-ROWS @ s" u" +FROM
+   plan r src ROW-TEST-UNTESTED s" u" +READ-FROM
    plan src c r RELATION-WHERE @ +ROWS-OK ;
 
 \ Branch r, its own relation, of the triple over one source's records, room

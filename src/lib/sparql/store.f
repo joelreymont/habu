@@ -280,12 +280,23 @@ ENUM slot
       term OF drop s" " ENDOF
    ;MATCH ;
 
+\ Where a `rows` call's F holds a string literal, its quotes included.
+STRUCTURE call-string DERIVE addr FIELD from n FIELD end n ;STRUCTURE
+
+\ An F that is one function call whose arguments hold a string literal, and
+\ those literals in order.
+STRUCTURE rows-call DERIVE addr
+   FIELD text str
+   FIELD strings ^VEC:vector<call-string>
+;STRUCTURE
+
 \ A description source; its records are from first to before end in the
 \ store's sources.
 STRUCTURE origin DERIVE addr
    FIELD from str
    FIELD unscoped str  \ F's rows where c is true, for a source with `scope`; else empty
    FIELD rows str  \ its `rows` F, empty for a source without `rows`
+   FIELD call n  \ F's place in the store's calls, -1 for no such call
    FIELD where str  \ its `rows` c, empty for a source without `rows`
    FIELD scope str  \ its `rows` d, else empty
    FIELD implies ^VEC:vector<str>  \ its `rows`' `implies`, else empty
@@ -326,6 +337,7 @@ STRUCTURE store OPAQUE DERIVE addr
    \ Per text of `texts`, the count of `terms` whose `p` text sorts before
    \ it, then `terms`' count: text m's run is runs[m] to before runs[m+1].
    FIELD runs ^VEC:vector<n>
+   FIELD calls ^VEC:vector<rows-call>  \ each `rows` F that is one, once
 ;STRUCTURE
 
 private
@@ -440,6 +452,8 @@ STRUCTURE reading DERIVE addr
    FIELD places ^n  \ a MAP of each shape's name to its index in shapes
    FIELD named ^n  \ a MAP of each named graph's text to its first record
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
+   FIELD called ^n  \ a MAP of each call's text to its place in calls
+   FIELD calls ^VEC:vector<rows-call>
    FIELD blocks ^VEC:vector<record-block>  \ one for each source, in order
    FIELD records n  \ the records the blocks hold
    FIELD writer ^JSON:writer  \ Writes a term text with an escape.
@@ -1849,6 +1863,109 @@ STRUCTURE reading DERIVE addr
       some OF drop true ENDOF
    ;MATCH and ;
 
+\ Whether the byte may stand in an unquoted SQL identifier.
+: IDENT? ( n -- bool )
+   {: byte:n :}
+   byte 128 >= byte [char] _ = or byte [char] $ = or if true exit then
+   byte [char] 0 >= byte [char] 9 <= and if true exit then
+   byte 32 or {: low:n :} low [char] a >= low [char] z <= and ;
+
+\ The bytes of the identifier token at the offset, 0 where none is there.
+: TOKEN-LEN ( str n -- n )
+   {: text:str at:n :}
+   at begin
+      dup text STR:LEN < if text STR:DATA over + c@ IDENT? else false then
+   while 1+ repeat at - ;
+
+\ Whether t holds s at the offset; false for offset -1.
+: HOLDS-HERE? ( str n str -- bool )
+   {: t:str at:n s:str :}
+   at 0< if false exit then
+   t at t STR:LEN at - STR:SLICE s STR:STARTS-WITH? ;
+
+\ The PAST- words answer the offset past what they read at the offset, -1
+\ where it is not there or the offset is -1.
+: PAST-SPACES ( str n -- n )
+   {: t:str at:n :}
+   at 0< if -1 exit then
+   at begin
+      dup t STR:LEN < if t STR:DATA over + c@ 33 < else false then
+   while 1+ repeat ;
+
+\ A name, its parts joined by `.`, or an unsigned number. No part starts with
+\ `$`, which opens a dollar quote or a parameter.
+: PAST-NAME ( str n -- n )
+   {: t:str at:n :}
+   at 0< if -1 exit then
+   at begin
+      {: p:n :} t p TOKEN-LEN {: k:n :}
+      k 0= if -1 exit then
+      t STR:DATA p + c@ [char] $ = if -1 exit then
+      p k + t over s" ." HOLDS-HERE? while 1+
+   repeat ;
+
+\ A quoted string that holds neither `''` nor `\`.
+: PAST-STRING ( str n -- n )
+   {: t:str at:n :}
+   t STR:LEN at 1+ ?do
+      t STR:DATA i + c@ {: b:n :}
+      b [char] \ = if -1 unloop exit then
+      b [char] ' = if i 1+ unloop exit then
+   loop -1 ;
+
+\ An argument's `name =>` and the spaces after it, if it has one.
+: PAST-LABEL ( str n -- n )
+   {: t:str at:n :}
+   t t at PAST-NAME PAST-SPACES {: e:n :}
+   t e s" =>" HOLDS-HERE? if t e 2 + PAST-SPACES else at then ;
+
+\ A value's `::type`, if it has one.
+: PAST-CAST ( str n -- n )
+   {: t:str at:n :}
+   t at s" ::" HOLDS-HERE? 0= if at exit then
+   t at 2 + PAST-NAME
+   begin t over s" []" HOLDS-HERE? while 2 + repeat ;
+
+\ An argument and the spaces around it, its string literal added to ss.
+: PAST-ARGUMENT ( str n ^VEC:vector<call-string> -- n )
+   {: t:str at:n ss:^ :}
+   t t at PAST-SPACES PAST-LABEL {: v:n :}
+   t v s" '" HOLDS-HERE? if
+      t v PAST-STRING {: e:n :}
+      ss VEC:PUSH {: a:^ :} v a CALL-STRING-FROM ! e a CALL-STRING-END !
+      e
+   else t v PAST-NAME then {: e:n :}
+   t t e PAST-CAST PAST-SPACES ;
+
+\ Whether F is `name(arguments)` and an argument a string literal; adds its
+\ literals to ss. An argument of a form not read here makes F no call.
+: ROWS-CALL? ( str ^VEC:vector<call-string> -- bool )
+   {: f:str ss:^ :}
+   f 0 PAST-NAME {: open:n :}
+   f open s" (" HOLDS-HERE? 0= if false exit then
+   open begin 1+ f swap ss PAST-ARGUMENT f over s" ," HOLDS-HERE? while repeat
+   {: close:n :}
+   f close s" )" HOLDS-HERE? close 1+ f STR:LEN = and
+   ss VEC:COUNT 0<> and ;
+
+\ F's place in the calls, added at its first source; -1 where it is none.
+: CALL-PLACE ( ^reading str -- n )
+   {: rd:^ f:str :}
+   rd READING-CALLED @ f MAP:GET MATCH option
+      some OF exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   rd READING-WORK @ ARENA:ALLOCATOR {: work:^ :}
+   work 0 [type] call-string VEC:NEW {: ss:^ :}
+   f ss ROWS-CALL? 0= if -1 exit then
+   rd READING-ARENA @ ARENA:ALLOCATOR ss VEC:COUNT [type] call-string VEC:NEW
+   {: kept:^ :}
+   ss VEC:COUNT 0 ?do ss i VEC:AT @ kept i VEC:AT ! loop
+   rd READING-CALLS @ {: calls:^ :}  calls VEC:COUNT {: k:n :}
+   calls VEC:PUSH {: c:^ :}
+   f c ROWS-CALL-TEXT !  kept c ROWS-CALL-STRINGS !
+   rd READING-CALLED work MAP:ROOM  k rd READING-CALLED @ f MAP:SET  k ;
+
 \ Adds the source's block, its count records in work with their slots
 \ unset.
 : ADD-BLOCK ( ^reading n -- ^VEC:vector<source> ) {: rd:^ count:n :}
@@ -1861,6 +1978,7 @@ STRUCTURE reading DERIVE addr
    src SOURCE-READ-FROM @ org ORIGIN-FROM !
    src SOURCE-READ-UNSCOPED @ org ORIGIN-UNSCOPED !
    src SOURCE-READ-ROWS @ org ORIGIN-ROWS !
+   rd src SOURCE-READ-ROWS @ CALL-PLACE org ORIGIN-CALL !
    src SOURCE-READ-WHERE @ org ORIGIN-WHERE !
    src SOURCE-READ-SCOPE @ org ORIGIN-SCOPE !
    rd READING-IMPLIES @ {: from:^ :}
@@ -2293,6 +2411,10 @@ STRUCTURE reading DERIVE addr
    al graphs VEC:COUNT [type] n VEC:NEW {: kept:^ :}
    graphs VEC:COUNT 0 ?do graphs i VEC:AT @ kept i VEC:AT ! loop
    kept store STORE-GRAPHS !
+   rd READING-CALLS @ {: calls:^ :}
+   al calls VEC:COUNT [type] rows-call VEC:NEW {: called:^ :}
+   calls VEC:COUNT 0 ?do calls i VEC:AT @ called i VEC:AT ! loop
+   called store STORE-CALLS !
    al blocks VEC:COUNT [type] origin VEC:NEW {: origins:^ :}
    al rd READING-RECORDS @ [type] source VEC:NEW store STORE-SOURCES !
    0 blocks VEC:COUNT 0 ?do
@@ -2441,6 +2563,7 @@ STRUCTURE reading DERIVE addr
    al 0 [type] str VEC:NEW rd READING-ORDERED !
    al 0 [type] str VEC:NEW rd READING-IMPLIES !
    al 0 [type] n VEC:NEW rd READING-GRAPHS !
+   al 0 [type] rows-call VEC:NEW rd READING-CALLS !
    al 0 [type] record-block VEC:NEW rd READING-BLOCKS !
    al 0 [type] carry-read VEC:NEW rd READING-CARRIES !
    al 0 [type] slot VEC:NEW rd READING-S !
@@ -2459,7 +2582,7 @@ STRUCTURE reading DERIVE addr
    0 rd READING-SEEN !  0 rd READING-TERMS !  0 rd READING-COLUMNS !
    0 rd READING-RECORDS !
    rd NEW-VECTORS-OF
-   rd READING-NAMED 8 work MAP-FOR
+   rd READING-NAMED 8 work MAP-FOR  rd READING-CALLED 8 work MAP-FOR
    work NEW-WRITER rd READING-WRITER !
    rd NEW-RECORDS-OF
    rd ;

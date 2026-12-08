@@ -9,7 +9,8 @@
 \ the text of its WITH. A WITH is WITH RECURSIVE when one of its CTEs is
 \ recursive. A rel's copies are the hidden bytes behind the text copied
 \ into it, open or since turned into pieces: those of the expressions
-\ PostgreSQL copies in for the derived tables' columns that text reads.
+\ PostgreSQL copies in for the derived tables' columns that text reads, and
+\ a `rows` call's literals' bytes less its parameters'.
 \ A rel's texts hold its copied bytes: a rel's open text is a range of a
 \ chunk, which grows in place while it ends at the chunk's used end and
 \ fits, else goes on at the used end: copied there when no longer than a

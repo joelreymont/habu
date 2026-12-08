@@ -66,20 +66,6 @@ private
       plan sp i PART-AT SPREAD-PART-SHAPE @ FORM-TYPE +SET-COL
    loop ;
 
-\ Whether the byte may stand in an unquoted SQL identifier.
-: IDENT? ( n -- bool )
-   {: byte:n :}
-   byte 128 >= byte [char] _ = or byte [char] $ = or if true exit then
-   byte [char] 0 >= byte [char] 9 <= and if true exit then
-   byte 32 or {: low:n :} low [char] a >= low [char] z <= and ;
-
-\ The bytes of the identifier token at the offset, 0 where none is there.
-: TOKEN-LEN ( str n -- n )
-   {: text:str at:n :}
-   at begin
-      dup text STR:LEN < if text STR:DATA over + c@ IDENT? else false then
-   while 1+ repeat at - ;
-
 \ Whether the name is that of a CTE of the list from first other than c.
 : OTHER-CTE? ( str ^cte ^cte -- bool )
    {: name:str first:^ c:^ :}

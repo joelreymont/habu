@@ -3,7 +3,13 @@
 \ The description's texts, a slot's `term`, a source's `graph` and a key
 \ set's keys, are string literals: the host wrote them, store.f checked
 \ them, and as parameters they would grow with the description past the
-\ 65,535 one PostgreSQL call takes.
+\ 65,535 one PostgreSQL call takes. A `rows` call's strings are parameters
+\ while the statement has room for them, so a call read many times writes
+\ them once; PostgreSQL inlines the function and plans on their values. The
+\ store does not say their types, so they are untyped, which PostgreSQL
+\ rejects in a statement that does not use them: one of a call the statement
+\ ends without is sent as text. A compile for a sets statement, which takes
+\ the same parameters, writes each call's literals.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f
@@ -13,6 +19,7 @@ require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/statement.f
+require src/lib/sparql/write.f
 require src/lib/sparql/lex.f
 require src/lib/siphash.f
 require src/lib/sparql/emit-plan.f
@@ -105,15 +112,15 @@ private
    v 0< 0= if s" " exit then
    plan PLAN-TEXTED @ v invert [type] argument SEG-AT ARGUMENT-TEXT @ ;
 
-\ Parameter k's term node, 0 for a string.
+\ Parameter k's term node, 0 for a string, CALL-NODE for a call's.
 : PARAMETER-NODE ( ^plan n -- n )
    {: plan k:n :}
    plan k PARAMETER@ @ {: v:n :}
    v 0< 0= if v exit then
    plan PLAN-TEXTED @ v invert [type] argument SEG-AT ARGUMENT-NODE @ ;
 
-\ Appends the node, 0 for a string, and the text to texted; the value of
-\ their parameter.
+\ Appends the node, 0 or CALL-NODE for a string, and the text to texted; the
+\ value of their parameter.
 : +TEXTED ( ^plan n str -- n )
    {: plan node:n text:str :}
    plan PLAN-TEXTED @ {: all:^ :}
@@ -121,8 +128,8 @@ private
    node a ARGUMENT-NODE ! text a ARGUMENT-TEXT !
    all SEG-COUNT 1- invert ;
 
-\ A new parameter of the value; its number. A query makes under 16,400 of
-\ PostgreSQL's 65,535: each is a term or text it writes, or one of a dozen.
+\ A new parameter of the value; its number. But for calls' strings, a query
+\ makes under 16,400: each is a term or text it writes, or one of a dozen.
 : NEW-PARAMETER ( ^plan n -- n )
    {: plan v:n :}
    plan PLAN-ARGUMENTS @ {: args:^ :}
@@ -254,5 +261,61 @@ private
 : +NUMBER-ARG ( ^plan ^rel n -- )
    {: plan v:^ value:n :}
    plan v plan TREE s" " value FMT:INT$ JOIN$ +TEXT-ARG ;
+
+\ PostgreSQL's pg_type OID of unknown, a quoted literal's type, which a
+\ parameter's use decides.
+705 constant UNKNOWN-OID
+
+\ The parameters a statement's calls may take: PostgreSQL's 65,535 less the
+\ 16,400 NEW-PARAMETER leaves the query.
+49135 constant CALLS-MOST
+
+\ Appends the call to the empty rel, each string a new parameter; its copies,
+\ below 0 where a parameter outgrows its literal, make its length and copies
+\ the call's bytes.
+: +ROWS-CALL ( ^plan ^rel ^rows-call -- )
+   {: plan v:^ c:^ :}
+   c ROWS-CALL-TEXT @ {: f:str :}  c ROWS-CALL-STRINGS @ {: ss:^ :}
+   0 ss VEC:COUNT 0 ?do
+      {: at:n :} ss i VEC:AT {: s:^ :}
+      s CALL-STRING-FROM @ s CALL-STRING-END @ {: from:n end:n :}
+      v f at from at - STR:SLICE +SQL
+      v plan plan CALL-NODE f from 1+ end from - 2 - STR:SLICE +TEXTED
+      NEW-PARAMETER +PARAMETER end
+   loop {: at:n :}
+   v f at f STR:LEN at - STR:SLICE +SQL
+   f STR:LEN v SQL-LEN - v +COPIES ;
+
+\ Appends the origin's `rows` F, a call by its one rel in the statement.
+: +ROWS-F ( ^plan ^rel ^origin -- )
+   {: plan v:^ o:^ :}
+   o ORIGIN-CALL @ {: k:n :}
+   k 0< plan PLAN-SPLIT @ or if v o ORIGIN-ROWS @ +TEXT exit then
+   plan PLAN-CALLS @ k VEC:AT {: r:^ :}
+   r CALL-READ-REL @ NULL-PTR = if
+      plan PLAN-STORE @ STORE-CALLS @ k VEC:AT {: c:^ :}
+      plan PLAN-ARGUMENTS @ SEG-COUNT {: n:n :}
+      n c ROWS-CALL-STRINGS @ VEC:COUNT + CALLS-MOST > if
+         v o ORIGIN-ROWS @ +TEXT exit
+      then
+      plan PLAN-STATEMENT @ NEW-REL {: w:^ :}
+      plan w c +ROWS-CALL  w r CALL-READ-REL !  n 1+ r CALL-READ-FIRST !
+   then v r CALL-READ-REL @ END-OPEN ;
+
+\ Sends as text the strings of each call read that r does not write.
+: TYPE-UNUSED ( ^plan ^rel -- )
+   {: plan r:^ :}
+   plan PLAN-CALLS @ {: calls:^ :}
+   calls VEC:COUNT 0 ?do
+      calls i VEC:AT {: c:^ :}  c CALL-READ-REL @ {: w:^ :}
+      w NULL-PTR = if true else r w HOLDS-REL? then 0= if
+         plan PLAN-STORE @ STORE-CALLS @ i VEC:AT ROWS-CALL-STRINGS @
+         VEC:COUNT 0 ?do
+            plan PLAN-TEXTED @
+            plan c CALL-READ-FIRST @ i + PARAMETER@ @ invert [type] argument
+            SEG-AT ARGUMENT-NODE 0 swap !
+         loop
+      then
+   loop ;
 
 ;package

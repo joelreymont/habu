@@ -288,6 +288,12 @@ INSERT INTO sparql_test.mark VALUES (1,7),(2,8);
 INSERT INTO sparql_test.fact VALUES (40,70,700,41),(42,70,701,43),(43,71,710,40);
 UPDATE sparql_test.fact f SET s_kind = (SELECT kind FROM sparql_test.node WHERE id = f.s),
     o_kind = (SELECT kind FROM sparql_test.node WHERE id = f.o);
+-- The facts, ok where the subject is of none of the kinds and mark is '{}': one
+-- literal text serves arguments of two types.
+CREATE FUNCTION sparql_test.fact_rows(kinds bigint[], mark text)
+RETURNS TABLE (s bigint, p bigint, pid bigint, o bigint, ok boolean) LANGUAGE sql STABLE AS $$
+SELECT f.s, f.p, f.pid, f.o, f.s_kind <> ALL (kinds) AND mark = '{}' FROM sparql_test.fact f
+$$;
 INSERT INTO sparql_test.predicate VALUES (700,70),(701,70),(710,71);
 INSERT INTO sparql_test.typed VALUES (40,1,NULL,NULL,NULL),(41,NULL,'a',NULL,NULL),
     (42,NULL,NULL,0.25,NULL),(43,NULL,NULL,NULL,10),(43,NULL,NULL,NULL,NULL);

@@ -32,7 +32,11 @@ private
 -1 constant GENERIC
 -2 constant KNOWN
 
-\ A parameter with a text: 0 and a string, or a term node and its JSON text.
+\ The node of a parameter that is a `rows` call's string.
+-1 constant CALL-NODE
+
+\ A parameter with a text: 0 or CALL-NODE and a string, or a term node and its
+\ JSON text.
 STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
 
 \ A variable: its node's key and label, and its frame: 0 for the query's
@@ -513,6 +517,10 @@ STRUCTURE rows-read DERIVE addr
    FIELD list ^rel
 ;STRUCTURE
 
+\ A store's call as the statement writes it, each string a parameter, from
+\ first on; NULL-PTR and 0 until it is read.
+STRUCTURE call-read DERIVE addr FIELD rel ^rel FIELD first n ;STRUCTURE
+
 \ The records fitting one predicate, subject, object and graph: fit-records
 \ from first to the next fit's first, or to their count for the newest fit.
 STRUCTURE fit DERIVE addr
@@ -536,6 +544,7 @@ STRUCTURE plan DERIVE addr
    FIELD texted ^segs<argument>  \ the parameters with a text
    FIELD strings interns  \ the string parameters' numbers by text
    FIELD rows-reads ^rows-read  \ the newest rows read, NULL-PTR before one
+   FIELD calls ^VEC:vector<call-read>  \ by the place in the store's calls
    \ By node PARSE made, each below 65,536 in 16,384 characters.
    FIELD numbers ^VEC:vector<u16>  \ its term's parameter number, 0 for none
    FIELD kept-places ^VEC:vector<u16>  \ its kept place plus 1, 0 for none
