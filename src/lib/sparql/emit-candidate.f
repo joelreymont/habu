@@ -106,17 +106,17 @@ private
    plan TREE node plan PLAN-KEY-NAME @ TERM-NAME ;
 
 \ Key set s's entry for kept place k.
-: SET-PLACE ( ^plan n n -- ^u8 )
+: SET-PLACE ( ^plan n n -- ^u32 )
    {: plan s:n k:n :}
    plan PLAN-PLACES @ {: sets:^ :}
    sets s 1+ VEC:ENSURE
    sets s VEC:AT {: set:^ :}
    set @ NULL-PTR = if
-      plan SYNTAX-AL VEC:NEW-BYTES set !
+      plan SYNTAX-AL 0 [type] u32 VEC:NEW set !
    then
    set @ {: v:^ :}
-   v k 1+ 4 * VEC:ENSURE
-   v k 4 * VEC:AT ;
+   v k 1+ VEC:ENSURE
+   v k VEC:AT ;
 
 \ Where key set s's members list the constant's key name (a typed literal's
 \ lexical form), else their count; kept per set where it has a kept place.
@@ -125,11 +125,11 @@ private
    plan PLAN-MEMBERS @ s VEC:AT @ {: ms:^ :}
    plan node KEPT-TERM {: k:n :}
    k 0< if ms plan node KEY-NAME drop FIND-MEMBER exit then
-   plan s k SET-PLACE {: at :}
-   at LE:U32@ {: had:n :}
+   plan s k SET-PLACE {: at:^ :}
+   at @ {: had:n :}
    had 0<> if had 1- exit then
    ms plan node KEY-NAME drop FIND-MEMBER {: m:n :}
-   m 1+ at LE:U32! m ;
+   m 1+ >U32 at ! m ;
 
 \ Constant c's keys in key set s, their SQL array literal, `{}` where its
 \ members do not list c; c has a key name.

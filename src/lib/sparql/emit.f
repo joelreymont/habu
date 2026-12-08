@@ -459,10 +459,11 @@ private
    {: state store:^ members:^ sets:^ sql:^ params :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] plan ALLOC:NEW {: plan:^ :}
-   al state SYNTAX-NODES @ SEG-COUNT 4 * ALLOC:BYTES drop
-      plan PLAN-NUMBERS !
-   al VEC:NEW-BYTES plan PLAN-KEPT !
-   al 0 [type] ^VEC:vector<u8> VEC:NEW plan PLAN-PLACES !
+   state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
+   al nodes [type] u16 VEC:NEW plan PLAN-NUMBERS !
+   al nodes [type] u16 VEC:NEW plan PLAN-KEPT-PLACES !
+   al 0 [type] u32 VEC:NEW plan PLAN-KEPT !
+   al 0 [type] ^VEC:vector<u32> VEC:NEW plan PLAN-PLACES !
    al 0 [type] u32 VEC:NEW plan PLAN-HEADS-OF-FITS !
    al 0 [type] fit VEC:NEW plan PLAN-FITS !
    al 0 [type] u32 VEC:NEW plan PLAN-FIT-RECORDS !

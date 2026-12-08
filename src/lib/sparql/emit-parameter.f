@@ -131,16 +131,16 @@ private
 \ The term node's parameter number in this compile, given at its first use.
 : TERM-PARAMETER ( ^plan n -- n )
    {: plan node:n :}
-   plan PLAN-NUMBERS @ node ENTRY {: at :}
-   at LE:U16@ {: k:n :}
+   plan PLAN-NUMBERS @ node VEC:AT {: at:^ :}
+   at @ {: k:n :}
    k 0<> if k exit then
    plan node NEW-PARAMETER {: new:n :}
-   new at LE:U16! new ;
+   new >U16 at ! new ;
 
 \ The constant node's kept place, -1 until KEEP-TERM gives it one.
 : KEPT-TERM ( ^plan n -- n )
    {: plan node:n :}
-   plan PLAN-NUMBERS @ node ENTRY 2 + LE:U16@ 1- ;
+   plan PLAN-KEPT-PLACES @ node VEC:AT @ 1- ;
 
 \ The constant node's kept place, given at its first use with its text
 \ found once among the store's texts.
@@ -149,15 +149,14 @@ private
    plan node KEPT-TERM {: had:n :}
    had 0< 0= if had exit then
    plan PLAN-KEPT @ {: kept:^ :}
-   kept VEC:COUNT 4 / {: k:n :}
-   kept k 1+ 4 * VEC:ENSURE
    plan PLAN-STORE @ STORE-TEXTS @ plan node TERM-JSON FIND-MEMBER
-   kept k 4 * VEC:AT LE:U32!
-   k 1+ plan PLAN-NUMBERS @ node ENTRY 2 + LE:U16! k ;
+   >U32 kept VEC:PUSH !
+   kept VEC:COUNT {: k:n :}
+   k >U16 plan PLAN-KEPT-PLACES @ node VEC:AT ! k 1- ;
 
 : TEXT-PLACE ( ^plan n -- n )
    {: plan k:n :}
-   plan PLAN-KEPT @ k 4 * VEC:AT LE:U32@ ;
+   plan PLAN-KEPT @ k VEC:AT @ ;
 
 \ Kept place k's text among the store's texts and true, or false where
 \ the store states none: an absent store term fits no slot or graph.

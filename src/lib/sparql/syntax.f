@@ -637,10 +637,6 @@ STRUCTURE syntax DERIVE addr
    state kind ADD-NODE {: index:n :}
    state index text TEXT! index ;
 
-\ Four-byte element n of the array at the address.
-: ENTRY ( ^u8 n -- ^u8 )
-   4 * + ;
-
 12 constant INTERN-BYTES
 
 \ Slot n of the interns slots at the address.

@@ -552,15 +552,15 @@ STRUCTURE plan DERIVE addr
    FIELD texted ^segs<argument>  \ the parameters with a text
    FIELD strings interns  \ the string parameters' numbers by text
    FIELD rows-reads ^rows-read  \ the newest rows read, NULL-PTR before one
-   \ 4 B per node PARSE made, two u16, each 0 for none and below 65,536 in
-   \ 16,384 characters: its term's parameter number, its kept place and 1.
-   FIELD numbers ^u8
-   \ 4 B per kept place, a triple part's or GRAPH's constant: its text's
-   \ place in the store's texts, their count where the store states none.
-   FIELD kept ^VEC:vector<u8>
-   \ By key set, NULL-PTR until asked: 4 B per kept place, the place of
-   \ its key name among the set's members and 1, 0 until asked.
-   FIELD places ^VEC:vector<^VEC:vector<u8>>
+   \ By node PARSE made, each below 65,536 in 16,384 characters.
+   FIELD numbers ^VEC:vector<u16>  \ its term's parameter number, 0 for none
+   FIELD kept-places ^VEC:vector<u16>  \ its kept place plus 1, 0 for none
+   \ By kept place, a triple part's or GRAPH's constant: its text's place
+   \ in the store's texts, their count where the store states none.
+   FIELD kept ^VEC:vector<u32>
+   \ By key set, NULL-PTR until asked, then by kept place: the place of its
+   \ key name among the set's members plus 1, 0 until asked.
+   FIELD places ^VEC:vector<^VEC:vector<u32>>
    \ By a predicate's kept place, its newest fit's place plus 1, 0 for none.
    FIELD heads-of-fits ^VEC:vector<u32>
    FIELD fits ^VEC:vector<fit>
