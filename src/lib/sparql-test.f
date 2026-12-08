@@ -4002,6 +4002,21 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?x ?w ?c WHERE { ?s t:97 ?x OPTIONAL { ?s t:96 ?w } BIND(CONCAT(IF(isIRI(?s), CONCAT(?w, 'a'), 'b'), STR(COALESCE(CONCAT(?w, 'c'), ?x)), '.') AS ?c) }"
    true s" sparql.concat(" TYPED ;
 
+\ A built text whose argument holds a built text of its own answers as the
+\ generic calls do: within its bound and past it, with a language tag, in an
+\ aggregate, over one, and over an EXISTS.
+: TYPED-NESTS ( -- )
+   s" SELECT ?s (STRLEN(?c) AS ?n) WHERE { VALUES ?s { t:1 t:2 } ?s t:86 ?x BIND(LCASE(IF(CONTAINS(CONCAT(?x, 'Q'), 'Q'), ?x, 'B')) AS ?c) }"
+   true s" sparql.lcase(" TYPED
+   s" ASK { t:2 t:86 ?x FILTER(STRSTARTS(CONCAT(SUBSTR(CONCAT(?x, 'y'), 1), ?x), 'x')) }"
+   STARTS-CALL JOINED TYPED-OVER
+   s" SELECT ?s ?x ?t ?u ?v WHERE { ?s t:97 ?n OPTIONAL { ?s t:96 ?x } BIND(LCASE(IF(CONTAINS(LCASE(?x), 'b'), ?x, 'A'@en)) AS ?t) BIND(LCASE(STR(IF(CONTAINS(LCASE(?x), 'b'), ?x, 'A'@en))) AS ?u) BIND(UCASE(CONCAT(SUBSTR(CONCAT(?x, 'c'), 1), SUBSTR(LCASE(?x), 1))) AS ?v) }"
+   true s" sparql.lcase( sparql.ucase( sparql.concat(" TYPED
+   s" SELECT ?s (MAX(LCASE(STR(IF(CONTAINS(?x, LCASE(SUBSTR(?x, 1))), ?x, 'Q')))) AS ?m) (LCASE(SUBSTR(UCASE(MIN(?x)), 1)) AS ?l) WHERE { ?s t:96 ?x } GROUP BY ?s HAVING(CONCAT(SUBSTR(UCASE(MAX(?x)), 1), STR(COUNT(*) > 3)) != 'Ztrue')"
+   true s" sparql.lcase( sparql.ucase( sparql.concat(" TYPED
+   s" SELECT ?s ?x WHERE { ?s t:96 ?x FILTER(?x != LCASE(CONCAT(STR(EXISTS { ?s t:98 ?y FILTER(?y = UCASE(?x)) }), ?x))) FILTER('true' = LCASE(STR(EXISTS { ?s t:98 ?y FILTER(?y = LCASE(?x)) }))) }"
+   true s" sparql.lcase( sparql.concat(" TYPED ;
+
 \ A comparison of an instant column and instants compares natively,
 \ alike with the generic call.
 : TYPED-INSTANTS ( -- )
@@ -6101,7 +6116,7 @@ TYPED-VARIABLE DRAWS PROP:config
    ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-COLLATIONS COLLATED-INDEX
-   TYPED-GROWTHS TYPED-HOLDERS TYPED-INSTANTS
+   TYPED-GROWTHS TYPED-HOLDERS TYPED-NESTS TYPED-INSTANTS
    TYPED-DATES TYPED-TIMES TYPED-BOOLEANS TYPED-SCALARS INTEGER-LEXICALS
    SELECTED-FORMS IRI-COLUMNS
    CHOICE-FORMS ROOTED-CHOICES

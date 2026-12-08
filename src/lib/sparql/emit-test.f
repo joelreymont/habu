@@ -4897,8 +4897,17 @@ HEAVY-SLICE-READ
    open close 6 al CHAIN-LEN  open close 7 al CHAIN-LEN
    open close 8 al CHAIN-LEN  EVEN-GROWTH ;
 
-\ Statements of nested xsd:integer, of SUBSTR from 1 and of built texts in
-\ IF, COALESCE and STR grow linearly in the depth.
+\ The length of the statement of k FILTERs, each comparing a text column
+\ with LCASE of STR of an EXISTS that holds the next.
+: EXISTS-LEN ( n ^ALLOC:allocator -- n )
+   {: k:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT ?s WHERE { " q VEC:APPEND
+   q s" ?s <urn:un> ?o FILTER(?o = LCASE(STR(EXISTS { " k HEAVY-REPEAT
+   s" ?s <urn:un> ?o" q VEC:APPEND  q s"  })))" k HEAVY-REPEAT
+   s"  }" q VEC:APPEND
+   q VEC:BYTES CHOICE-STORE al PAIR-SQL STR:LEN ;
+
 : TEST-NATIVE-NEST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" <http://www.w3.org/2001/XMLSchema#integer>(" {: cast:str :}
@@ -4914,7 +4923,28 @@ HEAVY-SLICE-READ
    s" CONCAT(IF(?x != 'b', " s" , 'c'), 'd')" s"  = 'a'" al FILTER-GROWTH
    s" nested LCASE of COALESCE of CONCAT of STR grows linearly" T-LABEL
    s" LCASE(COALESCE(CONCAT(STR(" s" ), 'c'), 'd'))" s"  = 'a'"
-   al FILTER-GROWTH ;
+   al FILTER-GROWTH
+   s" nested LCASE of SUBSTR grows linearly" T-LABEL
+   s" LCASE(SUBSTR(" s" , 2))" s"  = 'a'" al FILTER-GROWTH
+   s" LCASE of an IF whose test nests it grows linearly" T-LABEL
+   s" LCASE(IF(CONTAINS(?x, " s" ), ?x, 'b'))" s"  = 'a'" al FILTER-GROWTH
+   s" LCASE of a settled IF of SUBSTR grows linearly" T-LABEL
+   s" LCASE(IF(isIRI(?s), SUBSTR(" s" , 1), 'b'))" s"  = 'a'" al FILTER-GROWTH
+   s" LCASE of a settled IF of COALESCE of SUBSTR grows linearly" T-LABEL
+   s" LCASE(IF(isIRI(?s), COALESCE(SUBSTR(" s" , 1), 'b'), 'c'))" s"  = 'a'"
+   al FILTER-GROWTH
+   s" a nest of a volatile text calls the generic form" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(SUBSTR(LCASE(STR(RAND() < 0.5)), 1))) }"
+   CHOICE-STORE al PAIR-SQL {: rand:str :}
+   rand s" t2.v1 = ((sparql.lcase(1048576," STR:CONTAINS? TTRUE
+   rand s" OFFSET 0) AS a)" STR:COUNT-SUB 0 T=
+   s" a settled IF nests only through the arm it takes" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(IF(isIRI(?s), ?o, SUBSTR(LCASE(?o), 1)))) }"
+   CHOICE-STORE al PAIR-SQL s" OFFSET 0) AS a)" STR:COUNT-SUB 0 T=
+   s" LCASE of STR of an EXISTS that nests it grows linearly" T-LABEL
+   2 al EXISTS-LEN  4 al EXISTS-LEN  8 al EXISTS-LEN
+   {: two:n four:n eight:n :}
+   eight four -  four two - 3 *  < TTRUE ;
 
 \ `REPLACE(x, 'a', 'bI') AS ?rI`, x ?o, or with chain ?r(I-1) after ?r1.
 : +REPLACE ( ^VEC:vector<u8> n bool -- ) {: q:^ i:n chain:bool :}

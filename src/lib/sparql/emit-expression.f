@@ -34,14 +34,24 @@
 \ has joined every operand before its unbound one. That computes arms the
 \ COALESCE never takes, so one bounds each arm by its own where an arm's
 \ size calls REGEX, holds a text with a bound of its own, or reads a variable
-\ that is not one stored column, which may copy a REGEX or an EXISTS.
+\ that is not one stored column, which may copy a REGEX or an EXISTS; so does
+\ an IF whose test holds a call whose value can outgrow its arguments or whose
+\ branch has a bound of its own.
 \ An LCASE or UCASE of a column, STR, literal or choice that LIKE reads, or
 \ that `=` or `!=` compares with a constant, has no bound of its own: it enters
 \ no answer, is at most three times its argument, and a per-row error would bar
 \ the index. Each part is written at most three times however deep the calls
-\ and such choices nest; a text in an IF's test, in SUBSTR, in STR of a choice
-\ of strings and other values, or in a COALESCE that bounds each arm has a
-\ bound of its own, so each level of a nest through those triples it.
+\ and such choices nest. A leaf holding a call whose value can outgrow its
+\ arguments, as in an IF's test or branch, SUBSTR, STR of a choice of strings
+\ and other values, a COALESCE that bounds each arm or an EXISTS's group, is
+\ instead written once, as a column of a sub-SELECT whose OFFSET 0 keeps
+\ PostgreSQL from copying it into the reads. Where constants, booleans and
+\ settled IFs bound such a text within the share, it is built with no bound;
+\ else one that may hold a volatile call is the generic call alone: a
+\ sub-SELECT runs one that reads no column once for all rows. One that may
+\ hold an EXISTS, no such call in its arguments holding another, is written
+\ three times: a sub-SELECT runs for each row an EXISTS PostgreSQL hashes
+\ once outside it.
 \ Native texts carry no language tag, so the two are compatible; a tagged
 \ argument stays generic.
 \
@@ -118,6 +128,7 @@ require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-alias.f
+require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
@@ -127,6 +138,8 @@ require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/vector.f
 require src/lib/sparql/expression.f
+require src/lib/sparql/validate.f
+require src/lib/sparql/segs.f
 
 package SPARQL
 private
@@ -326,9 +339,17 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : CONCAT+ ( ^plan n ^form -- ) [: TERM-OF+ ;] CONCAT-BY+ ;
 
+\ The column of NESTED+'s sub-SELECT that f, a leaf, is read from.
+: ONCE-COLUMN+ ( ^plan ^form -- )
+   {: plan f:^ :}
+   plan s" a.v" SQL+ plan PLAN-OUT @ f FORM-TEXT @ invert +INT ;
+
 \ Native text e's term by the generic calls of its LCASE, UCASE and CONCAT.
 : GENERIC-TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
+   f FORM-TEXT @ 0< if
+      plan s" sparql.term(" SQL+ plan f ONCE-COLUMN+ plan s" )" SQL+ exit
+   then
    f HOLDS-BUILT? if plan e f [: RECURSE ;] HOLDER-BY+ exit then
    f LEAF? if plan e f TERM-OF+ exit then
    state e OP-CONCAT OP? if
@@ -620,6 +641,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ operand, which may be unbound or a literal a settled IF selects.
 : LEAF+ ( ^plan n ^form -- )
    {: plan e0:n f0:^ :} plan TREE {: state :}
+   f0 FORM-TEXT @ 0< if plan f0 ONCE-COLUMN+ exit then
    f0 FORM-UNBOUND @ if plan s" NULL::text" SQL+ exit then
    plan e0 f0 RESOLVED drop {: e:n f:^ :}
    state e NODE-K {: k:n :}
@@ -691,14 +713,121 @@ defer +IS-BOUND ( ^plan ^binding -- )
    if plan s" sparql.lcase(" SQL+ else plan s" sparql.ucase(" SQL+ then
    plan state e 0 ARGUMENT@ f 0 ARG-FORM recurse plan s" )" SQL+ ;
 
+\ Runs q on each leaf of native text e that is BUILT?, a settled IF where the
+\ arm it takes is, its place counted from at; the place after them.
+: EACH-NESTED ( ^plan n ^form n [ ^plan n ^form n -- ] -- n )
+   {: plan e:n f:^ at:n q :} plan TREE {: state :}
+   f FORM-UNBOUND @ if at exit then
+   f FORM-CHOSEN @ {: k:n :}
+   f HOLDS-BUILT? if
+      k 0<> state e OP-STR OP? or 0= if at exit then
+      plan state e k ARGUMENT@ f k ARG-FORM at q RECURSE exit
+   then
+   f LEAF? if
+      state plan e f RESOLVED 2drop BUILT? 0= if at exit then
+      plan e f at q execute at 1+ exit
+   then
+   at 0 state e NODE-A@ begin dup 0<> while
+      {: next:n i:n list:n :}
+      plan state list NODE-A@ f i ARG-FORM next q RECURSE
+      i 1+ state list NODE-B@
+   repeat 2drop ;
+
+: NESTED? ( ^plan n ^form -- bool ) 0 [: 2drop 2drop ;] EACH-NESTED 0<> ;
+
+\ The most bytes native text e can have where its constants and booleans
+\ settle that, else a number past the share.
+: MOST-BYTES ( ^plan n ^form -- n )
+   {: plan e:n f:^ :} plan TREE {: state :} plan PLAN-SHARE @ 1+ {: past:n :}
+   f FORM-UNBOUND @ if 0 exit then
+   f FORM-TEXT @ 0= if past exit then
+   state e NODE-K N-LITERAL = if state e TEXT$ STR:LEN past min exit then
+   state e NODE-K N-CALL <> if past exit then
+   f FORM-CHOSEN @ {: k:n :}
+   k 0<> if plan state e k ARGUMENT@ f k ARG-FORM RECURSE exit then
+   state e OP-STR OP? if
+      f 0 ARG-FORM {: c:^ :}
+      c FORM-TEST @ if 5 past min exit then
+      plan state e 0 ARGUMENT@ c RECURSE exit
+   then
+   state e OP-IF OP? if
+      plan state e 1 ARGUMENT@ f 1 ARG-FORM RECURSE
+      plan state e 2 ARGUMENT@ f 2 ARG-FORM RECURSE max exit
+   then
+   f LEAF? if past exit then
+   state e OP-CONCAT OP? 0= if
+      plan state e 0 ARGUMENT@ f 0 ARG-FORM RECURSE 3 * past min exit
+   then
+   0 0 state e NODE-A@ begin dup 0<> while
+      {: sum:n i:n list:n :}
+      plan state list NODE-A@ f i ARG-FORM RECURSE sum + past min
+      i 1+ state list NODE-B@
+   repeat 2drop ;
+
+\ Whether e may hold an EXISTS's SQL: it calls one, or an `AS` of the query
+\ does, whose value a variable may copy.
+: HOLDS-EXISTS? ( ^syntax n -- bool )
+   {: state e:n :}
+   false state e [: EXISTS-LEAF ;] WALK if true exit then
+   state SYNTAX-NODES @ SEG-COUNT 1 ?do
+      state i NODE-K {: k:n :}
+      k N-BIND = k N-ALIAS = or if
+         false state state i NODE-A@ [: EXISTS-LEAF ;] WALK
+         if true unloop exit then
+      then
+   loop false ;
+
+\ Whether a BUILDS? call from node top on has a BUILT? argument.
+: NESTS? ( ^syntax n -- bool )
+   {: state top:n :}
+   top begin dup 0<> while
+      {: e:n :}
+      state e BUILT? 0= if false exit then
+      state e NODE-PARTS {: one:n two:n three:n next:n :}
+      state e BUILDS? next 0<> and if state next BUILT? if true exit then then
+      state one RECURSE if true exit then
+      state two RECURSE if true exit then
+      state three RECURSE if true exit then
+      next
+   repeat drop false ;
+
+\ Native text e, not LEAF?, its size, build and generic call each written.
+: BOUNDED+ ( ^plan n ^form -- )
+   {: plan e:n f:^ :}
+   plan s" CASE WHEN " SQL+ plan e f [: LEAF-BYTES+ ;] MAX-BYTES+
+   plan s" <=" SQL+ plan 0 SHARE+ plan s"  THEN " SQL+ plan e f PLAIN+
+   plan s"  ELSE (" SQL+ plan e f GENERIC-TEXT+
+   plan s" )->>'value' END" SQL+ ;
+
+\ Leaf e as column vK of the sub-SELECT, K its place, written as itself: its
+\ mark is cleared first.
+: ONCE-VALUE+ ( ^plan n ^form n -- )
+   {: plan e:n f:^ k:n :}
+   k 0<> if plan s" ," SQL+ then
+   1 f FORM-TEXT ! plan e f LEAF+ plan s"  AS v" SQL+ plan PLAN-OUT @ k +INT ;
+
+\ Native text e, NESTED?, so that a nest of such texts grows linearly.
+: NESTED+ ( ^plan n ^form -- )
+   {: plan e:n f:^ :}
+   plan e f MOST-BYTES plan PLAN-SHARE @ <= if plan e f PLAIN+ exit then
+   plan TREE {: state :}
+   state e VOLATILE? if
+      plan s" ((" SQL+ plan e f GENERIC-TEXT+ plan s" )->>'value')" SQL+ exit
+   then
+   state e HOLDS-EXISTS? state state e NODE-A@ NESTS? 0= and if
+      plan s" (" SQL+ plan e f BOUNDED+ plan s" )" SQL+ exit
+   then
+   plan e f 0 [: invert swap FORM-TEXT ! 2drop ;] EACH-NESTED drop
+   plan s" (SELECT " SQL+ plan e f BOUNDED+ plan s"  FROM (SELECT " SQL+
+   plan e f 0 [: ONCE-VALUE+ ;] EACH-NESTED drop
+   plan s"  OFFSET 0) AS a)" SQL+ ;
+
 \ Native text e as SQL text.
 : TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :}
    f LEAF? if plan e f LEAF+ exit then
-   plan s" (CASE WHEN " SQL+ plan e f [: LEAF-BYTES+ ;] MAX-BYTES+
-   plan s" <=" SQL+ plan 0 SHARE+ plan s"  THEN " SQL+ plan e f PLAIN+
-   plan s"  ELSE (" SQL+ plan e f GENERIC-TEXT+
-   plan s" )->>'value' END)" SQL+ ;
+   plan e f NESTED? if plan e f NESTED+ exit then
+   plan s" (" SQL+ plan e f BOUNDED+ plan s" )" SQL+ ;
 
 \ text as a LIKE pattern, `\`, `%` and `_` escaped, `%` before unless it
 \ starts and after unless it ends; in the syntax arena, as the plan keeps it.
@@ -1607,6 +1736,14 @@ defer +IS-BOUND ( ^plan ^binding -- )
       state list NODE-B@
    repeat drop true ;
 
+\ Whether IF e, its test not settled, has a BUILT? test or a NESTED? branch.
+: IF-NESTED? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   f FORM-CHOSEN @ 0<> if false exit then
+   state state e 0 ARGUMENT@ BUILT? if true exit then
+   plan state e 1 ARGUMENT@ f 1 ARG-FORM NESTED? if true exit then
+   plan state e 2 ARGUMENT@ f 2 ARG-FORM NESTED? ;
+
 : +HELD-TEXT ( ^plan n ^form -- )
    {: plan e:n f:^ :}
    f FORM-SHAPE @ {: x:n :}
@@ -1616,6 +1753,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    0= if exit then
    plan TREE e OP-COALESCE OP? if
       plan e f 0 SIZES-QUIET? nip 0= if exit then
+   else
+      plan e f IF-NESTED? if exit then
    then 3 f FORM-TEXT ! ;
 
 \ An IF whose settled test chooses branch k has its value.

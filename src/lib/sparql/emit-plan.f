@@ -429,7 +429,8 @@ STRUCTURE form DERIVE addr
    FIELD unbound bool  \ no solution binds it
    FIELD chosen n  \ the argument an IF's settled test selects, else 0
    \ 0, or native text: 2 LCASE, UCASE or CONCAT of such, 3 a choice or STR
-   \ holding a 2 or 3 that one size may bound with it, else 1.
+   \ holding a 2 or 3 that one size may bound with it, else 1; a leaf read
+   \ from column K of its text's sub-SELECT is K's invert.
    FIELD text n
    FIELD test bool  \ its value is an SQL boolean's
    \ The variable with a spread it reads, -1 for none, -2 for several or
