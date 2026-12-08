@@ -49,13 +49,12 @@ public
    release al ALLOCATOR-FREE ! ;
 
 
-\ Answers n as asked; no bytes are NULL-PTR, taken from no allocator, and a
-\ negative n is E-MEM-SIZE, so a function is asked only for more than zero.
+\ Answers n as asked, no bytes a block of their own; a negative n is
+\ E-MEM-SIZE, so a function is asked only for more than zero.
 : BYTES ( ^allocator n -- ^u8 n )
    {: al:^ len:n :}
-   len 0= if NULL-PTR 0 exit then
    len 0 < if E-MEM-SIZE throw then
-   al ALLOCATOR-STATE @ len al ALLOCATOR-ALLOCATE @ execute len ;
+   al ALLOCATOR-STATE @ len 1 max al ALLOCATOR-ALLOCATE @ execute len ;
 
 
 : FREE ( ^allocator ^u8 -- )
@@ -65,13 +64,12 @@ public
 
 
 \ Keeps a block's first bytes, up to the smaller count, and zeroes added ones;
-\ the block may move, and the old pointer is then dead to the caller.
+\ the block may move, the old pointer then dead; a rejection leaves the old.
 : RESIZE ( ^allocator ^u8 n n -- ^u8 n )
    {: al:^ block:^ old:n new:n :}
    old 0 < new 0 < or if E-MEM-SIZE throw then
-   new 0= if al block FREE NULL-PTR 0 exit then
-   block NULL-PTR = if al new BYTES exit then
    new old = if block new exit then
+   old 0= new 0= or if al new BYTES  al block FREE exit then
    al ALLOCATOR-STATE @ block old new al ALLOCATOR-RESIZE @ execute new ;
 
 

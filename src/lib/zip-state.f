@@ -285,7 +285,7 @@ variable SERIAL
    len SIZE-CHECK BUFFER-RECS-NEW {: node:^ :}
    archive ARCHIVE-REC-BUFFERS @ node BUFFER-REC-LINK !
    node NULLABLE:SOME archive ARCHIVE-REC-BUFFERS !
-   len 1 max HEAP-BYTES {: buf:^ :}
+   len HEAP-BYTES {: buf:^ :}
    buf node BUFFER-REC-DATA ! buf ;
 
 : BUFFER-RELEASE ( ^archive-rec ^u8 -- ) {: archive:^ buf:^ :}

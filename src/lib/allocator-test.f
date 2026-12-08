@@ -1,11 +1,12 @@
 \ ALLOC through an arena's allocator: NEW answers zeroed, distinct, cell-aligned
 \ records of a structure, `n` and `r` that keep their fields; BYTES answers
-\ zeroed bytes past the first chunk too; the allocator outlives a reset; a child
-\ arena has its own; DELETE and FREE leave earlier records readable; BYTES and
-\ FREE call a recording allocator's functions only for bytes, and INIT fills a
-\ record once; RESIZE keeps a block's bytes, allocates for NULL-PTR, frees at
-\ zero, rejects a negative count and skips an equal one; a region's NEW-IN
-\ answers zeroed bytes of its width from the allocator >ALLOCATOR answers.
+\ zeroed bytes past the first chunk too, and no bytes as a block of their own;
+\ the allocator outlives a reset; a child arena has its own; DELETE and FREE
+\ leave earlier records readable; BYTES and FREE call a recording allocator's
+\ functions once a block, and INIT fills a record once; RESIZE keeps a block's
+\ bytes, moves to and from zero bytes through a new block, rejects a negative
+\ count and skips an equal one; a region's NEW-IN answers zeroed bytes of its
+\ width from the allocator >ALLOCATOR answers.
 \ ALLOC:WIPING over a base whose free asserts the block all zero: it zeroes a
 \ block before the base frees it or it moves, keeps the bytes a resize keeps
 \ and answers added ones zero.
@@ -42,10 +43,11 @@ package ALLOC-TEST
    al 100 ALLOC:BYTES dup 100 T= >str ZEROED
    s" and so past the first chunk" T-LABEL
    al $8000 ALLOC:BYTES dup $8000 T= >str ZEROED
-   s" and no bytes as NULL-PTR, which ALLOC:FREE frees as nothing" T-LABEL
-   al 0 ALLOC:BYTES 0 T= {: z:^ :}
-   z NULL-PTR = TTRUE
-   al z ALLOC:FREE ;
+   s" and no bytes as a block of their own, which ALLOC:FREE frees" T-LABEL
+   al 0 ALLOC:BYTES 0 T= {: z1:^ :}
+   al 0 ALLOC:BYTES 0 T= {: z2:^ :}
+   z1 z2 <> TTRUE
+   al z1 ALLOC:FREE  al z2 ALLOC:FREE ;
 
 
 : RECORDS ( -- )
@@ -145,23 +147,23 @@ TYPED-VARIABLE WIPED ALLOC:allocator
    POOL [: P-ALLOC ;] [: P-RESIZE ;] [: P-FREE ;] al ALLOC:INIT ;
 
 
-: NO-CALLS ( -- )
+: NO-BYTES ( -- )
    AL 0 ALLOC:BYTES 0 T= {: z:^ :}
-   z NULL-PTR = TTRUE
+   ALLOCS @ 1 T=
    AL z ALLOC:FREE
-   ALLOCS @ 0 T=  FREES-MADE @ 0 T= ;
+   FREES-MADE @ 1 T= ;
 
 
 : ONE-CALL ( -- )
    AL 16 ALLOC:BYTES 16 T= {: b:^ :}
-   ALLOCS @ 1 T=  LAST-N @ 16 T=
+   ALLOCS @ 2 T=  LAST-N @ 16 T=
    AL b ALLOC:FREE
-   FREES-MADE @ 1 T=  FREED-STATE @ 0 T=  FREED-AT @ b OFFSET T= ;
+   FREES-MADE @ 2 T=  FREED-STATE @ 0 T=  FREED-AT @ b OFFSET T= ;
 
 
 : NEGATIVE-SIZE ( -- )
    [: AL -1 ALLOC:BYTES drop drop ;] E-MEM-SIZE TTHROWSQ
-   ALLOCS @ 1 T= ;
+   ALLOCS @ 2 T= ;
 
 
 : REFILLS ( -- )
@@ -173,9 +175,9 @@ TYPED-VARIABLE WIPED ALLOC:allocator
 
 \ TOP starts a cell in, so no pointer is the state itself.
 : CALLS ( -- )
-   s" ALLOC:BYTES asks the function only for bytes; ALLOC:FREE hands it the state and the pointer" T-LABEL
+   s" ALLOC:BYTES asks the function once a block; ALLOC:FREE hands it the state and the pointer" T-LABEL
    CELL TOP !  AL FILL
-   NO-CALLS ONE-CALL NEGATIVE-SIZE REFILLS ;
+   NO-BYTES ONE-CALL NEGATIVE-SIZE REFILLS ;
 
 
 : GROWN ( -- ^u8 )
@@ -204,22 +206,42 @@ TYPED-VARIABLE WIPED ALLOC:allocator
 
 : TO-ZERO ( ^u8 -- )
    {: block:^ :}
-   s" and frees the block at zero bytes" T-LABEL
-   FREES-MADE @ {: f0:n :}
-   AL block 24 0 ALLOC:RESIZE 0 T= NULL-PTR = TTRUE
-   FREES-MADE @ f0 - 1 T=  FREED-AT @ block OFFSET T= ;
-
-
-: FROM-NULL ( -- )
-   s" and allocates for a NULL-PTR block" T-LABEL
+   s" and takes a new block at zero bytes, freeing the old" T-LABEL
    ALLOCS @ {: a0:n :}
-   AL NULL-PTR 0 16 ALLOC:RESIZE 16 T= NULL-PTR <> TTRUE
-   ALLOCS @ a0 - 1 T=  RESIZES-MADE @ 1 T= ;
+   FREES-MADE @ {: f0:n :}
+   AL block 24 0 ALLOC:RESIZE 0 T= {: z:^ :}
+   ALLOCS @ a0 - 1 T=  FREES-MADE @ f0 - 1 T=  FREED-AT @ block OFFSET T=
+   RESIZES-MADE @ 1 T=
+   AL z ALLOC:FREE ;
+
+
+: FROM-ZERO ( -- )
+   s" and takes a new zeroed block from zero bytes, freeing the old" T-LABEL
+   AL 0 ALLOC:BYTES drop {: z:^ :}
+   FREES-MADE @ {: f0:n :}
+   AL z 0 16 ALLOC:RESIZE 16 T= {: grown:^ :}
+   grown z <> TTRUE  grown 16 >str ZEROED
+   FREES-MADE @ f0 - 1 T=  FREED-AT @ z OFFSET T=  RESIZES-MADE @ 1 T= ;
+
+
+TYPED-VARIABLE FULL ALLOC:allocator
+
+\ Rejects every request, as an allocator out of memory does.
+: P-REJECT ( ^u8 n -- ^u8 ) drop E-MEM-MAP throw ;
+
+
+: KEPT ( -- )
+   s" and frees nothing when the new block is rejected" T-LABEL
+   POOL [: P-REJECT ;] [: P-RESIZE ;] [: P-FREE ;] FULL ALLOC:INIT
+   AL 0 ALLOC:BYTES drop {: z:^ :}
+   FREES-MADE @ {: f0:n :}
+   [: FULL z 0 16 ALLOC:RESIZE drop drop ;] E-MEM-MAP TTHROWSQ
+   FREES-MADE @ f0 - 0 T= ;
 
 
 \ Runs after CALLS, on the pool allocator it filled.
 : RESIZES ( -- )
-   GROWN dup SAME-SIZE dup NEGATIVE TO-ZERO FROM-NULL ;
+   GROWN dup SAME-SIZE dup NEGATIVE TO-ZERO FROM-ZERO KEPT ;
 
 
 STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE

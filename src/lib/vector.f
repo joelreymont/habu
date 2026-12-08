@@ -71,7 +71,6 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
       v VECTOR-DATA @  p  v VECTOR-COUNT @ w *  BYTE-COPY
       p v VECTOR-DATA !  false v VECTOR-SHARED !
    else
-      \ A block of no bytes has no address, so the data returns to the header's.
       r w * 0= if
          al v VECTOR-DATA @ ALLOC:FREE
          v VECTOR> HEAD + v VECTOR-DATA !  true v VECTOR-SHARED !
