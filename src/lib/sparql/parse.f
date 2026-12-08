@@ -283,13 +283,6 @@ private
    kind N-SELECT = if b a d state node QUERY-VALUES@ exit then
    b c d a ;
 
-\ Whether the node is a call whose value can be longer than any one of
-\ its arguments.
-: BUILDS? ( ^syntax n -- bool )
-   NODE-OP@ {: op:n :}
-   op OP-CONCAT =  op OP-REPLACE OP-ENCODE-FOR-URI BETWEEN? or
-   op OP-IRI OP-URI BETWEEN? or  op OP-GROUP-CONCAT = or ;
-
 : +FLAG ( ^syntax n n -- )
    {: state node:n f:n :}
    state node state node NODE-FLAGS@ f or NODE-FLAGS! ;
@@ -410,25 +403,15 @@ private
    state seen group WHOLE-REPEATS
    state seen group FILTERS-REPEAT  work mark ARENA:CUT ;
 
-\ Runs GROUP-REPEATS on each group at or below top.
-: TREE-REPEATS ( ^syntax ^ARENA:arena n -- )
-   {: state work:^ top:n :}
-   top begin dup 0<> while
-      {: node:n :}
-      state node NODE-PARTS {: one:n two:n three:n next:n :}
-      state work one RECURSE
-      state work two RECURSE
-      state work three RECURSE
-      state node NODE-K N-GROUP = if state work node GROUP-REPEATS then
-      next
-   repeat drop ;
-
 \ A CUT keeps a chunk the seen vectors grew into: in a child of the work
 \ arena, its release unmaps that chunk before the compile's peak.
-: FLAG-REPEATS ( ^syntax n -- )
-   {: state top:n :}
+: FLAG-REPEATS ( ^syntax -- )
+   {: state :}
+   state SYNTAX-FILTERED @ {: groups:^ :}
+   groups VEC:COUNT 0= if exit then
    state SYNTAX-WORK @ ARENA:NEW-IN {: work:^ :}
-   state work top TREE-REPEATS  work ARENA:RELEASE ;
+   groups VEC:COUNT 0 ?do state work groups i VEC:AT @ GROUP-REPEATS loop
+   work ARENA:RELEASE ;
 
 \ The term interns' slots live in the syntax's work arena: the constants
 \ are named from them before it is reset.
@@ -438,8 +421,8 @@ private
    state SYNTAX-ROOT @ {: root:n :}
    state root QUERY-SCOPE drop
    \ The nodes a compile adds call nothing.
-   state root FLAG-CALLS drop
-   state root FLAG-REPEATS
+   state SYNTAX-FLAG-CALLS @ if state root FLAG-CALLS drop then
+   state FLAG-REPEATS
    state ;
 
 : INSTALL-PARSER ( -- )

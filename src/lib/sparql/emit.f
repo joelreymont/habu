@@ -26,6 +26,7 @@
 \ triple or one UNION, in blocks of the syntax's arena later regions reuse.
 
 require src/lib/sparql/parse.f
+require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
 require src/lib/sparql/store.f
 require src/lib/json/write.f

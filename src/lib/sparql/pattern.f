@@ -11,6 +11,7 @@ require src/lib/sparql/expression.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/terms.f
 require src/lib/sparql/lex.f
+require src/lib/vector.f
 
 package SPARQL
 private
@@ -715,6 +716,14 @@ defer SUBQUERY ( ^syntax -- n )
       then
    repeat ;
 
+: HOLDS-FILTER? ( ^syntax n -- bool )
+   {: state group:n :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :}
+      state state list NODE-A@ NODE-K N-FILTER = if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
 : READ-GROUP ( ^syntax -- n )
    {: state :}
    state NEST
@@ -726,6 +735,7 @@ defer SUBQUERY ( ^syntax -- n )
    state GROUP-BODY
    state state group NODE-A@ REVERSE
       state group rot NODE-A!
+   state group HOLDS-FILTER? if group state SYNTAX-FILTERED @ VEC:PUSH ! then
    outer state SYNTAX-GROUP ! state UNNEST group ;
 
 : INSTALL-PATTERN ( -- )

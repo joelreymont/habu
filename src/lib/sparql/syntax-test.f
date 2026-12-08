@@ -17,6 +17,7 @@ require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
+require src/lib/fmt.f
 
 package SPARQL
 package SYNTAX-TEST
@@ -133,6 +134,38 @@ OPERATORS
    [: STAR-ORDER-IN ;] ARENA:WITH ;
 
 STAR-ORDER
+
+: +FLAGS ( ^syntax ^VEC:vector<u8> -- )
+   {: state out :}
+   state SYNTAX-NODES @ SEG-COUNT 1 ?do
+      state i NODE-FLAGS@ {: f:n :}
+      f 0<> if
+         i FMT:INT$ out VEC:APPEND s" :" out VEC:APPEND
+         f FMT:INT$ out VEC:APPEND s"  " out VEC:APPEND
+      then
+   loop ;
+
+: FLAGS-IN ( str str ^ARENA:arena -- )
+   {: query:str want:str arena :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: out :}
+   query arena PARSE-IN out +FLAGS out VEC:BYTES want T$= ;
+
+: FLAGS-ARE ( str str -- )
+   {: query:str want:str :} [: query want rot FLAGS-IN ;] ARENA:WITH ;
+
+: CALL-FLAGS ( -- )
+   s" a volatile call and repeated FILTERs are flagged" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o > 1 && RAND() < 0.5) FILTER(?o > 1) { ?s <urn:q> ?t FILTER(?t != 2) FILTER(?t != 2) } }"
+   s" 1:2 5:2 10:2 14:16 15:2 18:2 19:2 20:2 21:2 38:16 " FLAGS-ARE
+   s" a building call and repeated FILTERs are flagged" T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o > 1 && ?o < 9) FILTER(?o > 1) { ?s <urn:q> ?t FILTER(?t != 2) FILTER(CONCAT(?t, \"x\") != ?o) FILTER(?t != 2) } }"
+   s" 1:8 5:8 10:8 14:16 20:8 24:8 25:8 30:8 35:8 36:8 43:8 44:8 45:8 47:16 50:8 "
+      FLAGS-ARE
+   s" with neither call, only repeated FILTERs are" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o > 1 && ?o < 9) FILTER(?o > 1) { ?s <urn:q> ?t FILTER(?t != 2) FILTER(?t != 2) } }"
+   s" 14:16 37:16 " FLAGS-ARE ;
+
+CALL-FLAGS
 
 : NAMES ( -- )
    s" a prefix does not end in a dot" T-LABEL

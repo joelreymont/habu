@@ -265,6 +265,8 @@ STRUCTURE syntax DERIVE addr
    FIELD patterns n  \ the triple patterns read; MOST bounds them
    FIELD interns interns  \ the IRI and literal nodes by key
    FIELD names interns
+   FIELD flag-calls bool  \ whether a call read is volatile or builds
+   FIELD filtered ^VEC:vector<n>  \ the groups holding a FILTER, as closed
 ;STRUCTURE
 
 \ The offset in the query as written of decoded offset n: the last escape
@@ -776,6 +778,8 @@ STRUCTURE syntax DERIVE addr
    arena state SYNTAX-ARENA !
    arena ARENA:NEW-IN state SYNTAX-WORK !
    state SYNTAX-INTERNS state SYNTAX-WORK @ INTERNS-INIT
+   state SYNTAX-WORK @ ARENA:ALLOCATOR 0 [type] n VEC:NEW
+      state SYNTAX-FILTERED !
    state SYNTAX-NAMES arena INTERNS-INIT
    text state SYNTAX-SOURCE !
    text state SYNTAX-ORIGINAL !

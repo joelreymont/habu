@@ -199,6 +199,13 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    NODE-OP@ {: op:n :}
    op OP-RAND =  op OP-UUID OP-STRUUID BETWEEN? or ;
 
+\ Whether the node is a call whose value can be longer than any one of
+\ its arguments.
+: BUILDS? ( ^syntax n -- bool )
+   NODE-OP@ {: op:n :}
+   op OP-CONCAT =  op OP-REPLACE OP-ENCODE-FOR-URI BETWEEN? or
+   op OP-IRI OP-URI BETWEEN? or  op OP-GROUP-CONCAT = or ;
+
 : CALL-ARITY ( ^syntax n -- n n )
    NODE-OP@ {: op:n :}
    op OP-RAND =  op OP-NOW OP-STRUUID BETWEEN? or if 0 0 exit then
@@ -656,6 +663,9 @@ N-PATH s" /" OP-ROW constant OP-SEQUENCE
    name str> nip 0<> if name else text then {: called:str :}
    state N-CALL called TEXT-NODE {: call:n :}
    state call N-CALL name OP-OF NODE-OP!
+   state call VOLATILE-CALL? state call BUILDS? or if
+      true state SYNTAX-FLAG-CALLS !
+   then
    state PREVIOUS-AT state call rot NODE-TOKEN!
    state s" (" EXPECT$ state call follows CALL-ARGUMENTS
    state call CHECK-CALL call ;
