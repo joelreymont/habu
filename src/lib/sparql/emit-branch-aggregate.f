@@ -1167,14 +1167,33 @@ STRUCTURE grouping DERIVE addr
    then
    plan items 0 1 s JOIN-STEP ;
 
+\ The node a query's grouping reads are counted at: its GROUP BY, else its
+\ first aggregate call, which the list of calls holds last.
+: GROUPING-NODE ( ^plan n -- n )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state query GROUP-BY-NODE {: by:n :}
+   by 0<> if by exit then
+   state query QUERY-AGGREGATES
+   begin state over NODE-B@ dup 0<> while nip repeat drop
+   state swap NODE-A@ ;
+
 \ The solutions SELECT and ASK read: the groups if the query groups, else r's
 \ solutions, those HAVING keeps, joined with the trailing VALUES.
 : GROUPS ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
    plan TREE {: state :}
-   plan query GROUPS? if plan query r GROUPED else r then {: s:^ :}
-   plan s plan query HAVINGS true TESTED
+   plan PLAN-NODE @ {: was:n :}
+   plan query GROUPS? if
+      plan query GROUPING-NODE plan PLAN-NODE !
+      plan query r GROUPED  was plan PLAN-NODE !
+   else r then {: s:^ :}
+   state state query NODE-D@ N-HAVING KIND-NODE {: having:n :}
+   having 0<> if having plan PLAN-NODE ! then
+   plan s plan query HAVINGS true TESTED  was plan PLAN-NODE !
    state query QUERY-VALUES@ {: data:n :}
-   data 0<> if plan s data JOIN-VALUES then s ;
+   data 0<> if
+      data plan PLAN-NODE !  plan s data JOIN-VALUES  was plan PLAN-NODE !
+   then s ;
 
 ;package

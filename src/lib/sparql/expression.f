@@ -867,6 +867,7 @@ FILL-TERM-FOLLOWS
 
 : READ-ORDER-CONDITION ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
+   state SYNTAX-CURSOR @ {: start:n :}
    state K-ASC IS? state K-DESC IS? or if
       state K-DESC IS? if F-DESC else 0 then
          {: flags:n :}
@@ -879,7 +880,8 @@ FILL-TERM-FOLLOWS
       state TOKEN-K T-VAR = if state VAR-CONDITION
       else state follows CONSTRAINT then
       state N-ORDER rot UNARY-NODE
-   then ;
+   then {: node:n :}
+   state node start NODE-TOKEN! node ;
 
 \ `(E AS ?v)`, its node's text E's source from its first token to its
 \ last.

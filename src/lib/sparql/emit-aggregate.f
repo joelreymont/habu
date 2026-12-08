@@ -411,15 +411,17 @@ STRUCTURE order-key DERIVE addr
    plan TREE {: state :}
    plan AL 0 [type] order-key VEC:NEW {: keys:^ :}
    plan list NEW-SEEN {: seen:^ :}
+   plan PLAN-NODE @ {: was:n :}
    list begin dup 0<> while
       {: each:n :} state each NODE-A@ {: m:n :}
       plan seen m NEW-KEY? if
          plan r m CONSTANT-ORDER? 0= if
+            m plan PLAN-NODE !
             plan NEW-SQL {: v:^ :} plan v r m +ORDER-TERM
             keys v plan r m DIRECTION$ +ORDER-KEY
          then
       then state each NODE-B@
-   repeat drop keys ;
+   repeat drop  was plan PLAN-NODE !  keys ;
 
 \ Whether ORDER BY's keys over r, bare and ascending, lead r's grouping
 \ columns in order.

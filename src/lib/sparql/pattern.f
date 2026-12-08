@@ -644,9 +644,11 @@ FILL-ROW-BREAK
       state s" ( or }" s" a row in parentheses" follows NO-VALUE
    then state NEXT-TOKEN  state width ROW-VALUES ;
 
-\ A VALUES block; the quotation tests whether the current token may follow it.
+\ A VALUES block, read past its VALUES token, where its node is placed; the
+\ quotation tests whether the current token may follow it.
 : VALUES ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
+   state PREVIOUS-AT {: at:n :}
    state VALUES-VARIABLES {: names:n single:bool :}
    state names LIST-LENGTH {: width:n :}
    state [char] { EXPECT
@@ -655,7 +657,8 @@ FILL-ROW-BREAK
       state single width follows VALUES-ROW  state swap rot CONS
    repeat
    state swap REVERSE {: rows:n :}
-   state N-VALUES names rows BINARY-NODE ;
+   state N-VALUES names rows BINARY-NODE {: data:n :}
+   state data at NODE-TOKEN! data ;
 
 : GRAPH-PATTERN ( ^syntax -- n )
    {: state :}

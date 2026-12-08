@@ -1991,32 +1991,51 @@ HEAVY-SLICE-READ
       s" )" q VEC:APPEND
    loop  q VEC:BYTES ;
 
-\ SELECT, on the wide store, over a union of groups read as one CTE and n
-\ lines ` ?f z:evidence z:K .`, two reads each.
-: ONCE-LINES ( n ^VEC:vector<u8> -- str )
-   {: n:n q:^ :}
-   q 0 VEC:RESIZE
-   s\" PREFIX z: <urn:zen:>\nSELECT ?f ?o WHERE {\n ?f z:base ?k .\n { ?f z:unit ?o FILTER NOT EXISTS { ?o z:evidence ?z } }\n UNION { ?f z:state ?o FILTER NOT EXISTS { ?f z:evidence ?z } }"
+\ The projection, on the wide store, over a union of groups read as one CTE
+\ and n lines ` ?f z:evidence z:K .`, two reads each, then the tail.
+: ONCE-QUERY ( n str str ^VEC:vector<u8> -- str )
+   {: n:n select:str tail:str q:^ :}
+   q 0 VEC:RESIZE  s\" PREFIX z: <urn:zen:>\n" q VEC:APPEND
+   select q VEC:APPEND
+   s\"  WHERE {\n ?f z:base ?k .\n { ?f z:unit ?o FILTER NOT EXISTS { ?o z:evidence ?z } }\n UNION { ?f z:state ?o FILTER NOT EXISTS { ?f z:evidence ?z } }"
    q VEC:APPEND
    n 0 ?do
       s\" \n ?f z:evidence z:" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ." q VEC:APPEND
+   loop  tail q VEC:APPEND  q VEC:BYTES ;
+
+: ONCE-LINES ( n ^VEC:vector<u8> -- str )
+   s" SELECT ?f ?o" s\" \n}" rot ONCE-QUERY ;
+
+\ COUNT(?v) then SUM(?v) over `?s <urn:p:1> ?v` and n lines ` ?s <urn:p:1> ?vK .`.
+: COUNT-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE
+   s\" SELECT (COUNT(?v) AS ?c) (SUM(?v) AS ?d) WHERE {\n ?s <urn:p:1> ?v ."
+   q VEC:APPEND
+   n 0 ?do
+      s\" \n ?s <urn:p:1> ?v" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
       s"  ." q VEC:APPEND
    loop  s\" \n}" q VEC:APPEND  q VEC:BYTES ;
 
-\ ONCE-LINES' body under SELECT DISTINCT * and ORDER BY ?f: `*` keeps
+\ ONCE-QUERY's body under SELECT DISTINCT * and ORDER BY ?f: `*` keeps
 \ DISTINCT from becoming GROUP BY, so DISTINCT-SQL reads.
 : DISTINCT-LINES ( n ^VEC:vector<u8> -- str )
+   s" SELECT DISTINCT *" s\" \n}\nORDER BY ?f" rot ONCE-QUERY ;
+
+\ SELECT ?s over `?s <urn:p:1> ?v`, ORDER BY ?s and n lines
+\ ` (COALESCE(?v, ?uK))`.
+: ORDER-KEY-LINES ( n ^VEC:vector<u8> -- str )
    {: n:n q:^ :}
    q 0 VEC:RESIZE
-   s\" PREFIX z: <urn:zen:>\nSELECT DISTINCT * WHERE {\n ?f z:base ?k .\n { ?f z:unit ?o FILTER NOT EXISTS { ?o z:evidence ?z } }\n UNION { ?f z:state ?o FILTER NOT EXISTS { ?f z:evidence ?z } }"
-   q VEC:APPEND
+   s" SELECT ?s WHERE { ?s <urn:p:1> ?v } ORDER BY ?s" q VEC:APPEND
    n 0 ?do
-      s\" \n ?f z:evidence z:" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
-      s"  ." q VEC:APPEND
-   loop  s\" \n}\nORDER BY ?f" q VEC:APPEND  q VEC:BYTES ;
+      s\" \n (COALESCE(?v, ?u" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" ))" q VEC:APPEND
+   loop  q VEC:BYTES ;
 
-\ Each bound's rejection points at the pattern, object, name or expression
-\ crossing it: the 7th of 15 on the wide store, the 6th on 400 sources.
+\ Each bound's rejection points at the construct that crosses it: the 7th
+\ of 15 on the wide store, the 6th on 400 sources.
 : TEST-MOST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -2093,6 +2112,41 @@ HEAVY-SLICE-READ
    600 q GROUP-KEY-LINES many out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
    s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (?v AS ?g507)\n       ^"
+   T$=
+   s" past MOST at GROUP, not the end of the query" T-LABEL
+   507 q GROUP-KEY-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 1:37: expected at most 512 patterns, sources they match and variables, found `GROUP`; split the query, or state predicates so that fewer sources match\n1 | SELECT ?s WHERE { ?s <urn:p:1> ?v } GROUP BY ?s\n                                        ^"
+   T$=
+   s" past MOST at the first aggregate, not the query" T-LABEL
+   169 q COUNT-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 1:9: expected at most 512 patterns, sources they match and variables, found `COUNT`; split the query, or state predicates so that fewer sources match\n1 | SELECT (COUNT(?v) AS ?c) (SUM(?v) AS ?d) WHERE {\n            ^"
+   T$=
+   s" past MOST at a trailing VALUES, not the end of the query" T-LABEL
+   506 q GROUP-KEY-LINES drop
+   s\" \nVALUES ?s { <urn:a> }" q VEC:APPEND
+   q VEC:BYTES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 508:1: expected at most 512 patterns, sources they match and variables, found `VALUES`; split the query, or state predicates so that fewer sources match\n508 | VALUES ?s { <urn:a> }\n      ^"
+   T$=
+   s" past MOST at a volatile HAVING, not the query" T-LABEL
+   506 q GROUP-KEY-LINES drop
+   s\" \nHAVING (RAND() < 0.5)" q VEC:APPEND
+   q VEC:BYTES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 508:1: expected at most 512 patterns, sources they match and variables, found `HAVING`; split the query, or state predicates so that fewer sources match\n508 | HAVING (RAND() < 0.5)\n      ^"
+   T$=
+   s" past MOST at the ORDER BY key, not the end of the query" T-LABEL
+   508 q ORDER-KEY-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 509:2: expected at most 512 patterns, sources they match and variables, found `(`; split the query, or state predicates so that fewer sources match\n509 |  (COALESCE(?v, ?u507))\n       ^"
+   T$=
+   s" past MOST at the name SELECT DISTINCT groups by first" T-LABEL
+   248 s" SELECT DISTINCT ?f ?o" s\" \n} ORDER BY ?f" q
+   ONCE-QUERY wide out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 2:17: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n2 | SELECT DISTINCT ?f ?o WHERE {\n                    ^"
    T$= ;
 
 \ text with each `from` replaced by `to`, appended to out.

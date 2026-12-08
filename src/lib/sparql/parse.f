@@ -104,8 +104,10 @@ FILL-LIST-END
    state s" write " state query names VARS-FIX JOIN$
    state swap s"  after GROUP BY" JOIN$ ;
 
+\ GROUP BY's keys, read past GROUP, where their node is placed.
 : GROUP-BY ( ^syntax n -- n )
    {: state query:n :}
+   state PREVIOUS-AT {: at:n :}
    state K-BY EXPECT
    0 begin
       state EXPRESSION-START?
@@ -118,10 +120,13 @@ FILL-LIST-END
          state query GROUP-BY-FIX REJECT
    then
    state swap REVERSE {: expressions:n :}
-   state N-GROUPBY expressions UNARY-NODE ;
+   state N-GROUPBY expressions UNARY-NODE {: by:n :}
+   state by at NODE-TOKEN! by ;
 
+\ HAVING's conditions, read past HAVING, where their node is placed.
 : HAVING-EXPRESSIONS ( ^syntax -- n )
    {: state :}
+   state PREVIOUS-AT {: at:n :}
    0 begin
       state EXPRESSION-START?
    while
@@ -133,7 +138,8 @@ FILL-LIST-END
          s" write a condition in parentheses after HAVING" REJECT
    then
    state swap REVERSE {: expressions:n :}
-   state N-HAVING expressions UNARY-NODE ;
+   state N-HAVING expressions UNARY-NODE {: having:n :}
+   state having at NODE-TOKEN! having ;
 
 : ORDER-BY ( ^syntax -- n )
    {: state :}

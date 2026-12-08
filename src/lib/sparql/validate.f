@@ -449,13 +449,17 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    {: state expression:n grouped selects:n :}
    state expression [: grouped selects GROUPED-LEAF ;] WALK ;
 
-: GROUP-BY-NODE ( ^syntax n -- n )
-   {: state query:n :}
-   state query NODE-D@ begin dup 0<> while
-      {: list:n :} state list NODE-A@ {: modifier:n :}
-      state modifier NODE-K N-GROUPBY = if modifier exit then
-      state list NODE-B@
+\ The list's first node of kind k, 0 for none.
+: KIND-NODE ( ^syntax n n -- n )
+   {: state list:n k:n :}
+   list begin dup 0<> while
+      {: at:n :} state at NODE-A@ {: node:n :}
+      state node NODE-K k = if node exit then
+      state at NODE-B@
    repeat drop 0 ;
+
+: GROUP-BY-NODE ( ^syntax n -- n )
+   {: state query:n :} state state query NODE-D@ N-GROUPBY KIND-NODE ;
 
 : TAIL-NAMES ( ^syntax n -- ^var-set )
    {: state query:n :}
@@ -627,14 +631,7 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
       else named then state list NODE-B@
    repeat drop ;
 
-\ Whether the list holds a node of the kind.
-: HOLDS-KIND? ( ^syntax n n -- bool )
-   {: state list:n kind:n :}
-   list begin dup 0<> while
-      {: at:n :}
-      state state at NODE-A@ NODE-K kind = if true exit then
-      state at NODE-B@
-   repeat drop false ;
+: HOLDS-KIND? ( ^syntax n n -- bool ) KIND-NODE 0<> ;
 
 \ Whether each GROUP BY key of query n is a variable, or a `(E AS ?k)`,
 \ whose name the list names holds.
@@ -699,6 +696,8 @@ STRUCTURE link DERIVE addr FIELD node n FIELD next ^link ;STRUCTURE
    state state query NODE-A@ N-ALIAS HOLDS-KIND? if exit then
    state query ORDER-NAMED? 0= if exit then
    state N-GROUPBY state query QUERY-NAMES UNARY-NODE {: by:n :}
+   state state query QUERY-NAMES NODE-A@ {: first:n :}
+   state by state first NODE-TOKEN@ NODE-TOKEN!
    state query state by state query NODE-D@ CONS NODE-D!
    state query flags F-DISTINCT invert and NODE-FLAGS! ;
 
