@@ -9,7 +9,8 @@
 \ text the byte FF. Typed "section" sends the section z >= 0.5 capped in
 \ c08040, "section-none" none and "section-short" its first 12 bytes;
 \ "section-zero" sends it with a zero normal, "section-nan" with d NaN and
-\ "section-colour" with its colour's fourth byte 1.
+\ "section-colour" with its colour's fourth byte 1. Its tree's Shelf opens
+\ and closes on a control's open and close, which send the tree again.
 require src/lib/string.f
 require src/lib/browser/event.f
 require test/browser/turn-revision.f
@@ -182,27 +183,34 @@ variable PRESS-MODS
    \ A section record of SECTION's 20 bytes.
    20 SECTION BYTES>N 20 0 RECORD ;
 
-: ENTRIES ( -- )
-   \ The tree's entries through Shelf's label; the caller closes Shelf's
-   \ entry and the array.
+: ENTRIES ( str -- )
+   \ The tree of count s through Shelf's label, Part pressed; the caller
+   \ closes Shelf's entry, the entries and the tree.
+   {: total:str :}
    SB-RESET
-   s\" [{\"key\":1,\"parent\":0,\"label\":\"Assembly\"}," SB-APPEND
-   s\" {\"key\":2,\"parent\":1,\"label\":\"Part\"}," SB-APPEND
-   s\" {\"key\":3,\"parent\":2,\"label\":\"Face\"}," SB-APPEND
-   s\" {\"key\":4,\"parent\":0,\"label\":\"Shelf\"" SB-APPEND ;
+   s\" {\"count\":" SB-APPEND total SB-APPEND s\" ,\"first\":0,\"entries\":[" SB-APPEND
+   s\" {\"key\":1,\"depth\":0,\"label\":\"Assembly\",\"open\":true}," SB-APPEND
+   s\" {\"key\":2,\"depth\":1,\"label\":\"Part\",\"open\":true,\"pressed\":true}," SB-APPEND
+   s\" {\"key\":3,\"depth\":2,\"label\":\"Face\"}," SB-APPEND
+   s\" {\"key\":4,\"depth\":0,\"label\":\"Shelf\"" SB-APPEND ;
+
+: CLOSED ( n -- )
+   \ The tree with Shelf closed, entry reveal brought into view.
+   {: reveal:n :}
+   s" 4" ENTRIES s\" ,\"open\":false}]}" SB-APPEND SB$ reveal TREE ;
 
 : START ( -- )
    INIT-GEOMETRY
    0 EVENT BYTES>N TURN-REVISION:PROTOCOL 0 RECORD
-   ENTRIES s\" ,\"more\":true}]" SB-APPEND SB$ 2 TREE
+   1 CLOSED
    104 7 MESH 1 HIGHLIGHT 2 DRAW ;
 
 : OPENED ( -- )
-   \ The tree again with Shelf's two children.
-   ENTRIES
-   s\" },{\"key\":5,\"parent\":4,\"label\":\"Board\"}," SB-APPEND
-   s\" {\"key\":6,\"parent\":4,\"label\":\"Bracket\"}]" SB-APPEND
-   SB$ 2 TREE ;
+   \ The tree with Shelf open, its two children shown.
+   s" 6" ENTRIES
+   s\" ,\"open\":true},{\"key\":5,\"depth\":1,\"label\":\"Board\"}," SB-APPEND
+   s\" {\"key\":6,\"depth\":1,\"label\":\"Bracket\"}]}" SB-APPEND
+   SB$ -1 TREE ;
 
 : EVENT-TEXT ( -- )
    0 TEXT-U !
@@ -259,25 +267,17 @@ variable PRESS-MODS
    s" json" IS? if s" nope" 0 TREE exit then
    s" utf8" IS? if 255 TEXT c! TEXT 1 >str 0 TREE exit then
    s" duplicate" IS? if
-      s\" [{\"key\":1,\"parent\":0,\"label\":\"A\"},{\"key\":1,\"parent\":0,\"label\":\"B\"}]" 0 TREE exit then
-   s" parent" IS? if
-      s\" [{\"key\":2,\"parent\":1,\"label\":\"Child\"}]" 0 TREE exit then
-   s" more" IS? if
-      s\" [{\"key\":1,\"parent\":0,\"label\":\"A\",\"more\":1}]" 0 TREE
-      exit
-   then
+      s\" {\"count\":2,\"first\":0,\"entries\":[{\"key\":1,\"depth\":0,\"label\":\"A\"},{\"key\":1,\"depth\":0,\"label\":\"B\"}]}" -1 TREE exit then
+   s" depth" IS? if
+      s\" {\"count\":1,\"first\":0,\"entries\":[{\"key\":1,\"label\":\"A\"}]}" -1 TREE exit then
    s" dim" IS? if
-      s\" [{\"key\":1,\"parent\":0,\"label\":\"A\",\"dim\":1}]" 0 TREE
+      s\" {\"count\":1,\"first\":0,\"entries\":[{\"key\":1,\"depth\":0,\"label\":\"A\",\"dim\":1}]}" -1 TREE
       exit
    then
-   s" unsent" IS? if
-      SB-RESET
-      s\" [{\"key\":1,\"parent\":0,\"label\":\"A\",\"more\":true}," SB-APPEND
-      s\" {\"key\":2,\"parent\":1,\"label\":\"B\"}]" SB-APPEND
-      SB$ 0 TREE exit
-   then
-   s" selected" IS? if
-      s\" [{\"key\":1,\"parent\":0,\"label\":\"A\"}]" 2 TREE exit then
+   s" count" IS? if
+      s\" {\"count\":1,\"first\":1,\"entries\":[{\"key\":1,\"depth\":0,\"label\":\"A\"}]}" -1 TREE exit then
+   s" reveal" IS? if
+      s\" {\"count\":1,\"first\":0,\"entries\":[{\"key\":1,\"depth\":0,\"label\":\"A\"}]}" 1 TREE exit then
    s" length" IS? if 103 8 MESH exit then
    s" index" IS? if 6 5 INDEX! 104 8 MESH exit then
    s" unheld" IS? if 9 INSTANCE-BUF 48 + U32! 2 DRAW exit then
@@ -312,7 +312,7 @@ variable PRESS-MODS
    s" section-nan" IS? if SECTION! $7FC00000 SECTION 12 + U32! SECTIONED exit then
    s" section-colour" IS? if SECTION! $014080C0 SECTION 16 + U32! SECTIONED exit then
    s" tree" IS? if
-      s\" [{\"key\":1,\"parent\":0,\"label\":\"Assembly\"},{\"key\":2,\"parent\":1,\"label\":\"Part\"},{\"key\":3,\"parent\":2,\"label\":\"Face\",\"dim\":true}]" 3 TREE exit then ;
+      s\" {\"count\":5,\"first\":2,\"entries\":[{\"key\":3,\"depth\":2,\"label\":\"Face\",\"dim\":true},{\"key\":7,\"depth\":0,\"label\":\"Rail\"}]}" 2 TREE exit then ;
 
 : BAR ( -- )
    \ A toolbar of every kind, a button with an icon and a shortcut; then one
@@ -376,7 +376,10 @@ variable PRESS-MODS
    0 EVENT@ {: kind:n :}
    kind 0 = if START exit then
    kind 4 = if INVALID BAR exit then
-   kind 10 = if 2 EVENT@ 1 = if OPENED exit then then
+   kind 10 = if
+      2 EVENT@ 1 = if OPENED exit then
+      2 EVENT@ 2 = if -1 CLOSED exit then
+   then
    kind 8 = if KEY-TEXT exit then
    kind 19 = if OCCLUDED-TEXT exit then
    kind 21 = if SET-TEXT exit then

@@ -1,9 +1,10 @@
 \ display.f - checked Wasm peer for SVG images and typed-input control. It
 \ echoes a load, focus or highlight event as a text record: the kind's name,
 \ a space and the event's bytes in lowercase hex. Typed "fetch" fetches the
-\ page-relative path slow. Typed "more" sends a tree whose entry Shelf has more;
-\ opening Shelf sends the text opened and the tree again with its child and
-\ its dim grandchild. Typed "draw" sends mesh 1, a square of two triangles of faces 0
+\ page-relative path slow. Typed "shelf" sends a tree of Van, open, and its
+\ closed child Shelf; opening Shelf sends the text opened and the tree again
+\ with Shelf open over its open child and its dim grandchild, and closing it
+\ sends the text closed and the first tree again. Typed "draw" sends mesh 1, a square of two triangles of faces 0
 \ and 1; mesh 2, one triangle of face 34 with normals (0, 0.8, -0.6); mesh
 \ 3, that triangle with normals +x; a highlight of two words, bit 1 of the
 \ first and bit 2 of the second set; and a draw of instances of handles 1, 2, 1,
@@ -367,22 +368,32 @@ TYPED-VARIABLE SHOWN held
 : UNMESH ( -- )
    INSTANCE-BUF 72 + 1 DRAW  14 1 0 0 RECORD  INSTANCE-BUF 72 + 1 DRAW ;
 
-: ENTRIES ( -- )
-   \ Van and its child Shelf through Shelf's label; the caller closes Shelf's
-   \ entry and the array.
+: ENTRIES ( str -- )
+   \ The tree of count s, Van and its child Shelf, through Shelf's label;
+   \ the caller closes Shelf's entry, the entries and the tree.
+   {: total:str :}
    SB-RESET
-   s\" [{\"key\":1,\"parent\":0,\"label\":\"Van\"}," SB-APPEND
-   s\" {\"key\":2,\"parent\":1,\"label\":\"Shelf\"" SB-APPEND ;
+   s\" {\"count\":" SB-APPEND total SB-APPEND s\" ,\"first\":0,\"entries\":[" SB-APPEND
+   s\" {\"key\":1,\"depth\":0,\"label\":\"Van\",\"open\":true}," SB-APPEND
+   s\" {\"key\":2,\"depth\":1,\"label\":\"Shelf\"" SB-APPEND ;
 
 : TREE ( str -- )
-   \ The entries closed by the string, sent with no selection.
-   SB-APPEND SB$ {: t:str :} 5 t STR:DATA BYTES>N t STR:LEN 0 RECORD ;
+   \ The tree closed by the string, sent with no entry to bring into view.
+   SB-APPEND SB$ {: t:str :} 5 t STR:DATA BYTES>N t STR:LEN -1 RECORD ;
+
+\ A text record of s.
+: SAID ( str -- )
+   {: s:str :} 3 s STR:DATA BYTES>N s STR:LEN 0 RECORD ;
+
+: CLOSED ( -- )
+   s" 2" ENTRIES s\" ,\"open\":false}]}" TREE ;
 
 : OPENED ( -- )
-   \ Shelf's child Bracket arrives with Bracket's dim child Bolt.
-   s" opened" {: s:str :} 3 s STR:DATA BYTES>N s STR:LEN 0 RECORD
-   ENTRIES s\" },{\"key\":3,\"parent\":2,\"label\":\"Bracket\"}," SB-APPEND
-   s\" {\"key\":4,\"parent\":3,\"label\":\"Bolt\",\"dim\":true}]" TREE ;
+   \ Shelf open over its open child Bracket and Bracket's dim child Bolt.
+   s" opened" SAID
+   s" 4" ENTRIES
+   s\" ,\"open\":true},{\"key\":3,\"depth\":2,\"label\":\"Bracket\",\"open\":true}," SB-APPEND
+   s\" {\"key\":4,\"depth\":3,\"label\":\"Bolt\",\"dim\":true}]}" TREE ;
 
 \ true or false, as the flag says.
 : BOOL+ ( bool -- )
@@ -613,9 +624,10 @@ TYPED-VARIABLE SHOWN held
    s" die" IS? if WARNED s" " 1 die then
    s" die-255" IS? if DIE-255 then
    s" tree" IS? if
-      s" []" {: s:str :} 5 s STR:DATA BYTES>N s STR:LEN 0 RECORD exit
+      s\" {\"count\":0,\"first\":0,\"entries\":[]}" {: s:str :}
+      5 s STR:DATA BYTES>N s STR:LEN -1 RECORD exit
    then
-   s" more" IS? if ENTRIES s\" ,\"more\":true}]" TREE exit then
+   s" shelf" IS? if CLOSED exit then
    s" bar" IS? if false BAR exit then
    s" bar-on" IS? if true BAR exit then
    s" bar-none" IS? if s" []" {: s:str :} 18 s STR:DATA BYTES>N s STR:LEN 0 RECORD exit then
@@ -670,7 +682,12 @@ TYPED-VARIABLE SHOWN held
    then
    0 EVENT@ 4 = if COMMAND exit then
    0 EVENT@ 9 = if REPAINT exit then
-   0 EVENT@ 10 = if 1 EVENT@ 2 = if 2 EVENT@ 1 = if OPENED then then exit then
+   0 EVENT@ 10 = if
+      1 EVENT@ 2 = if
+         2 EVENT@ 1 = if OPENED then
+         2 EVENT@ 2 = if s" closed" SAID CLOSED then
+      then exit
+   then
    0 EVENT@ 11 = if s" load " ECHO exit then
    0 EVENT@ 12 = if s" focus " ECHO exit then
    0 EVENT@ 13 = if s" highlight " ECHO exit then

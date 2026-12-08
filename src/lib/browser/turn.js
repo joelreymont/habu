@@ -18,9 +18,9 @@
 // mods, x, y. Kinds: 0 start, 1 bytes, 2 pointer, 3 answered, 4 typed, 5 moved,
 // 6 released, 7 wheel, 8 key, 9 resize, 10 control, 11 load, 12 focus,
 // 13 highlight, 14 notified, 15 tick, 16 file, 17 chunk, 18 picked,
-// 19 occluded, 20 light, 21 set, 22 inflated. c and d are the drawing buffer's
-// width and height in device pixels except for answered, file, chunk, picked,
-// occluded and inflated.
+// 19 occluded, 20 light, 21 set, 22 inflated, 23 scrolled. c and d are the
+// drawing buffer's width and height in device pixels except for answered,
+// file, chunk, picked, occluded and inflated.
 //   bytes, typed, key: a, b name the fetched bytes, the field's text or
 //     KeyboardEvent.key (sent only while the canvas has focus, or by a page
 //     control that names a key: a press of a toolbar button or item, record
@@ -37,10 +37,10 @@
 //     pointer's a, b give it; resize: a the page's
 //     devicePixelRatio, device pixels per CSS pixel (the screen's density
 //     times the page zoom), in thousandths, at least 1; b 0
-//   control: a is a tree entry's key, transient across sessions and never a
-//     persistent identity; b is 1 when the person opens an entry whose more is
-//     true, which the module answers by sending the tree again with that
-//     entry's children, else 0, a selection
+//   control: a is a tree entry's key (record 5), transient across sessions
+//     and never a persistent identity; b is 0 when the person selects the
+//     entry, 1 when they open it and 2 when they close it, which the module
+//     answers by sending the tree again
 //   load: a, b name the scene's bytes
 //   focus, highlight: a, b name packed 16-byte identities, b a multiple of 16;
 //     b 0 clears. What a scene or an identity means is the module's.
@@ -76,6 +76,9 @@
 //   inflated: a, b the inflate record's expanded bytes, c its id; buttons 1,
 //     or 0 when its bytes are not raw deflate or expand past its limit, with
 //     a, b String(error)
+//   scrolled: a is the index of the first tree entry (record 5) the page
+//     shows, with its margin, and b their count; the module answers with a
+//     tree whose entries are those, where the tree has them
 // buttons is the pointer's bitset; mods are Shift 1, Control 2, Alt 4, Meta 8.
 // x and y are 0 for every kind but wheel.
 // The host writes all 72 bytes on every event; a field that does not apply is 0.
@@ -114,16 +117,19 @@
 //     next draw
 //   3 text: a, b UTF-8 text
 //   4 post: span a, b whose first c bytes are the path and the rest the body
-//   5 tree: a, b strict UTF-8 JSON entries {key, parent, label} with an
-//     optional boolean more, true when the entry has children and none of them
-//     are among the entries (absent is false), an optional boolean open,
-//     whether the entry starts open (absent: open when its children are among
-//     the entries), and an optional boolean dim, whether the entry is drawn
-//     dimmed (absent is false), which changes nothing else; no other member is
-//     allowed; c the selected key or 0; keys are unique
-//     positive safe integers, a parent is 0 or an earlier entry's key whose
-//     more is not true; an entry the module sends again keeps its key from one
-//     tree to the next
+//   5 tree: a, b strict UTF-8 JSON of one object {count, first, entries},
+//     the slice of a tree the page shows: count, a safe integer of at least
+//     0, is the tree's entries as it stands, every open entry's children
+//     counted; first, a safe integer of at least 0, the index of entries' first
+//     in the tree, with first plus entries' length at most count; entries, in
+//     the tree's order, each {key, depth, label} with optional booleans open
+//     (absent: the entry has no toggle; true: shown open; false: closed), dim
+//     (drawn dimmed, which changes nothing else) and pressed (the selected
+//     entry), and no other member. A key is a positive safe integer unique in
+//     the record, and an entry sent in two consecutive records keeps its key;
+//     a depth is a safe integer of at least 0, 0 at the top level. c is the
+//     index of the entry to bring into view, below count, or -1 for none. The
+//     module states every open and pressed; the page keeps only its scroll
 //   6 highlight: a the address of b u32 words of face bits, c 0: bit i of word
 //     w is face 32w + i from an instance's offset. It holds for every later
 //     draw; before the first there are 0 words. b is at least the most words
@@ -312,11 +318,14 @@ const MAX_VERTICES = 65536; // a mesh's u16 indices name at most this many
 const MAX_ORIGIN = 0xFF0000; // a mesh origin plus a u16 is exact in f32
 const MESH_HEAD = 20; // a mesh's counts and origin, in bytes
 const MAX_KEY = BigInt(Number.MAX_SAFE_INTEGER);
-// A tree entry's members: TREE_NEEDS are required, TREE_FLAGS optional
-// booleans.
-const TREE_NEEDS = ["key", "parent", "label"];
-const TREE_FLAGS = ["more", "open", "dim"];
+// A tree record's members, then an entry's: TREE_NEEDS are required,
+// TREE_FLAGS optional booleans.
+const TREE_RECORD = ["count", "first", "entries"];
+const TREE_NEEDS = ["key", "depth", "label"];
+const TREE_FLAGS = ["open", "dim", "pressed"];
 const TREE_MEMBERS = new Set([...TREE_NEEDS, ...TREE_FLAGS]);
+// A control's act, as event control's b.
+const ACTS = new Map([["select", 0n], ["open", 1n], ["close", 2n]]);
 
 // Events; start, kind 0, is the zero event block the first run reads.
 const BYTES = 1n;
@@ -341,10 +350,11 @@ const OCCLUDED = 19n;
 const LIGHT = 20n;
 const SET = 21n;
 const INFLATED = 22n;
+const SCROLLED = 23n;
 const LIGHT_VALUES = 12; // the light event's f32s
 const ID_BYTES = 16;
 
-const PROTOCOL = 10n;
+const PROTOCOL = 11n;
 
 // Records.
 const HELLO = 0n;
@@ -402,22 +412,27 @@ const encoder = new TextEncoder();
 // its own content.
 const lenient = new TextDecoder();
 
-// A record's bytes as strict UTF-8 JSON that must be an array, its entries for
-// the caller to check. Each rejection names the record: "<record> UTF-8 is
-// invalid", "<record> JSON is invalid" or "<record> JSON must be an array".
-function jsonEntries(record, bytes) {
+// A record's bytes as strict UTF-8 JSON, its value for the caller to check.
+// Each rejection names the record: "<record> UTF-8 is invalid" or "<record>
+// JSON is invalid".
+function jsonValue(record, bytes) {
   let source;
   try {
     source = utf8.decode(bytes);
   } catch (e) {
     throw new Error(`${record} UTF-8 is invalid`, { cause: e });
   }
-  let entries;
   try {
-    entries = JSON.parse(source);
+    return JSON.parse(source);
   } catch (e) {
     throw new Error(`${record} JSON is invalid`, { cause: e });
   }
+}
+
+// A record's JSON value by jsonValue, which must be an array: else "<record>
+// JSON must be an array". Its entries are for the caller to check.
+function jsonEntries(record, bytes) {
+  const entries = jsonValue(record, bytes);
   if (!Array.isArray(entries)) throw new Error(`${record} JSON must be an array`);
   return entries;
 }
@@ -487,7 +502,8 @@ export class Module {
   // entries decoded, [] for none, section(plane, colour) with a copied
   // Float32Array of 4 and a Uint8Array of the colour's r, g and b, or
   // section(null) for none,
-  // text(string), tree(entries, selected), toolbar(entries), svg(copiedBytes),
+  // text(string), tree(tree, reveal) with the record's checked object and c
+  // as a number, toolbar(entries), svg(copiedBytes),
   // input(enabled),
   // size() -> [width, height] of the drawing buffer, and ratio() -> device
   // pixels per CSS pixel in thousandths, an integer of at least 1; 1000 for a
@@ -565,13 +581,22 @@ export class Module {
     await this.turn([SET, this.place(bytes), bytes.length, ...this.host.size(), 0, 0]);
   }
 
-  // A tree entry selected, or opened when opened is true.
-  control(key, opened = false) {
+  // A tree entry's key and act, "select", "open" or "close" (event control).
+  control(key, act) {
     const id = BigInt(key);
     if (id <= 0n || id > MAX_KEY) throw new RangeError(`control key ${id} is not a positive safe integer`);
-    if (typeof opened !== "boolean")
-      throw new TypeError("control opened must be a boolean");
-    return this.turn([CONTROL, id, opened ? 1 : 0, ...this.host.size(), 0, 0]);
+    if (!ACTS.has(act))
+      throw new TypeError(`control act ${act} is not "select", "open" or "close"`);
+    return this.turn([CONTROL, id, ACTS.get(act), ...this.host.size(), 0, 0]);
+  }
+
+  // The tree entries the page shows with its margin, the first's index and
+  // their count (event scrolled).
+  scrolled(first, count) {
+    const [a, b] = [BigInt(first), BigInt(count)];
+    if (a < 0n || a > MAX_KEY || b < 0n || b > MAX_KEY)
+      throw new RangeError(`scrolled ${a}, ${b} are not safe integers of at least 0`);
+    return this.turn([SCROLLED, a, b, ...this.host.size(), 0, 0]);
   }
 
   // A turn for a scene's bytes.
@@ -732,7 +757,12 @@ export class Module {
   // Writes the event and runs the module; handles the records but the
   // requests, starting each pick and occlude as it is read, and answers
   // [requests, the run's throw or null]. A run that throws has still made its
-  // records: the module waits on every request it wrote.
+  // records: the module waits on every request it wrote. The host's record
+  // callbacks run while the records are read out of the module's memory, so
+  // a host starts no turn inside one: a turn there would run the module over
+  // the records still being read. A page that answers a record with an
+  // event, such as a tree's scrolled, sends it from a microtask or a DOM
+  // event.
   run(event) {
     this.live();
     if (event) this.write(event);
@@ -979,34 +1009,38 @@ export class Module {
     }
   }
 
-  // A tree's entries, decoded by jsonEntries, checked entry by entry, passed on
-  // whole with the selected key c.
+  // A tree's object, decoded by jsonValue, checked member by member and entry
+  // by entry, passed on whole with c, the index to bring into view.
   tree(a, b, c) {
-    const entries = jsonEntries("tree", this.span(a, b));
+    const tree = jsonValue("tree", this.span(a, b));
+    if (tree === null || typeof tree !== "object" || Array.isArray(tree) ||
+        !TREE_RECORD.every((name) => Object.hasOwn(tree, name)) ||
+        Object.keys(tree).length !== TREE_RECORD.length)
+      throw new Error("tree JSON must be an object of count, first and entries");
+    const { count, first, entries } = tree;
+    if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(first) || first < 0)
+      throw new Error("tree count and first must be safe integers of at least 0");
+    if (!Array.isArray(entries)) throw new Error("tree entries must be an array");
+    if (first + entries.length > count)
+      throw new Error(`tree entries ${first} to ${first + entries.length} pass its count ${count}`);
     const keys = new Set();
-    const more = new Set(); // keys of entries whose more is true
     for (const entry of entries) {
       if (entry === null || typeof entry !== "object" || Array.isArray(entry) ||
           !TREE_NEEDS.every((name) => Object.hasOwn(entry, name)) ||
           !Object.keys(entry).every((name) => TREE_MEMBERS.has(name)) ||
           !Number.isSafeInteger(entry.key) || entry.key <= 0 ||
-          !Number.isSafeInteger(entry.parent) || entry.parent < 0 ||
+          !Number.isSafeInteger(entry.depth) || entry.depth < 0 ||
           typeof entry.label !== "string")
-        throw new Error("tree entry must have a positive safe key, earlier parent, and string label");
+        throw new Error("tree entry must have a positive safe key, a safe depth of at least 0 and a string label");
       for (const name of TREE_FLAGS)
         if (Object.hasOwn(entry, name) && typeof entry[name] !== "boolean")
           throw new Error(`tree entry ${entry.key} ${name} must be a boolean`);
       if (keys.has(entry.key)) throw new Error(`duplicate tree key ${entry.key}`);
-      if (entry.parent !== 0 && !keys.has(entry.parent))
-        throw new Error(`tree parent ${entry.parent} must be an earlier entry's key`);
-      if (more.has(entry.parent))
-        throw new Error(`tree entry ${entry.key}'s parent ${entry.parent} has more`);
       keys.add(entry.key);
-      if (entry.more) more.add(entry.key);
     }
-    if (c < 0n || c > MAX_KEY || (c !== 0n && !keys.has(Number(c))))
-      throw new Error(`selected tree key ${c} is missing`);
-    this.host.tree(entries, Number(c));
+    if (c < -1n || c >= BigInt(count))
+      throw new Error(`tree reveal index ${c} is not -1 or below its count ${count}`);
+    this.host.tree(tree, Number(c));
   }
 
   // A toolbar's entries, decoded by jsonEntries, checked member by member,

@@ -202,7 +202,7 @@ async function browser() {
       window.mountOne = () => mountOn(canvas);
       window.mountOn = (target) => mount(target, { Module, module: window.moduleUrl ?? '/module.wasm',
         fetch: (url, init) => fetch(url, window.ignoreAbort ? { ...init, signal: undefined } : init),
-        onTree: (entries, selected) => records.push(['tree', entries, selected]),
+        onTree: (tree, reveal) => records.push(['tree', tree, reveal]),
         onText: (text, error) => records.push(['text', text, error]),
         onSvg: (bytes) => records.push(['svg', bytes && bytes.length]),
         onInput: (enabled) => records.push(['input', enabled]), onLabels: () => {} });
@@ -304,34 +304,41 @@ async function browser() {
     assert.equal((await state()).error, "", "stale callbacks must not report an error");
     await command("text"); await command("tree");
     assert.equal((await state()).image, blue.image, "text and tree records must leave the viewport alone");
-    // An entry whose more is true opens from its toggle: the module sees b = 1
-    // and answers with the entry's child Bracket and Bracket's dim child Bolt.
-    // The rebuilt tree keeps the entry open and its toggle focused, Bracket,
-    // whose child arrived with it, starts open, and only Bolt's line is dim.
-    await command("more");
+    // An entry stated closed opens from its toggle: the module sees b = 1 and
+    // answers with the entry stated open over its child Bracket and Bracket's
+    // dim child Bolt. The new tree's lines show each entry as stated, focus
+    // stays on the toggle of the entry with the same key, and only Bolt's
+    // line is dim; the toggle then closes it: b = 2, and focus stays.
+    await command("shelf");
     const toggle = (label) =>
       `document.querySelector('#tree button[aria-label$=" ${label}"]')`;
     const shelf = toggle("Shelf");
     const expanded = (label) =>
       evaluate(`${toggle(label)}.getAttribute('aria-expanded')`);
-    assert.equal(await expanded("Shelf"), "false",
-      "a new entry with more starts closed");
+    assert.equal(await expanded("Shelf"), "false", "an entry stated closed shows closed");
     await evaluate(`${shelf}.focus(); ${shelf}.click()`);
     await until(() => evaluate(
       "document.querySelector('#tree').textContent.includes('Bolt')"));
     assert.equal(
       await evaluate("document.querySelector('#text').textContent"), "opened",
       "the opening reaches the module with b = 1");
-    assert.equal(await expanded("Shelf"), "true",
-      "an opened entry stays open across a changed tree");
+    assert.equal(await expanded("Shelf"), "true", "an entry stated open shows open");
     assert.equal(await evaluate(`document.activeElement === ${shelf}`), true,
-      "the opened entry's toggle keeps focus across the rebuild");
-    assert.equal(await expanded("Bracket"), "true",
-      "a new entry whose children arrive with it starts open");
+      "the opened entry's toggle keeps focus across a changed tree");
+    assert.equal(await expanded("Bracket"), "true", "a new entry stated open shows open");
     const dimmed = (label) => evaluate("[...document.querySelectorAll('#tree .tree-entry')]" +
       `.find((line) => line.lastChild.textContent === ${JSON.stringify(label)}).classList.contains('dim')`);
     assert.equal(await dimmed("Bolt"), true, "a dim entry's line has class dim");
     assert.equal(await dimmed("Bracket"), false, "an entry without dim has no class dim");
+    await evaluate(`${shelf}.click()`);
+    await until(() => evaluate(
+      "!document.querySelector('#tree').textContent.includes('Bolt')"));
+    assert.equal(
+      await evaluate("document.querySelector('#text').textContent"), "closed",
+      "the closing reaches the module with b = 2");
+    assert.equal(await expanded("Shelf"), "false", "the closed entry shows closed");
+    assert.equal(await evaluate(`document.activeElement === ${shelf}`), true,
+      "the closed entry's toggle keeps focus across a changed tree");
     // The toolbar (page.js toolbar): each button's press, a menu item's press
     // and a shortcut pressed away from the canvas reach the module as the
     // entry's key, a range's input and a text's change as a set; a toolbar

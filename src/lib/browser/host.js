@@ -18,8 +18,8 @@ async function main() {
     module: "/module.wasm",
     fetch: (url, init) => fetch(url, init),
     rpc,
-    onTree: sceneTree((key, opened) =>
-      view.post({ kind: "control", key, opened })),
+    onTree: sceneTree((key, act) => view.post({ kind: "control", key, act }),
+      (first, count) => view.post({ kind: "scrolled", first, count })),
     onToolbar: toolbar((event) => view.post(event)),
     onText: show,
     onSvg: svg,

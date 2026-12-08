@@ -14,13 +14,18 @@ canvas:focus-visible { outline: 2px solid #1168b6; outline-offset: -2px; }
 .label { position: absolute; transform: translate(-50%, -100%); pointer-events: none; white-space: nowrap;
   font: 600 12px/1.3 system-ui, sans-serif; color: #fff; background: rgb(24 24 24 / 0.8); padding: 1px 5px;
   border-radius: 3px; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.7); }
-/* The tree never scrolls sideways (#side). An entry is indented 4 px plus 16 px
-   a level from its depth (page.js sets --depth), at most 40% of the tree's
-   width, so a deep entry keeps room for its label; the toggle and the spacer
-   keep their size, and the label takes the width left and ends in an
-   ellipsis when cut, its title holding the whole label. */
+/* The tree never scrolls sideways (#side). An entry is one line 22 px tall,
+   a 16 px line box and its buttons' 3 px padding above and below, whatever
+   font its glyphs come from (a toggle's arrow may come from a fallback font),
+   so the line height page.js measures from one rendered entry holds for
+   every entry. It is indented 4 px plus 16 px a level from its depth (page.js
+   sets --depth), at most 40% of the tree's width, so a deep entry keeps room
+   for its label; the toggle and the spacer keep their size, and the label
+   takes the width left and ends in an ellipsis when cut, its title holding
+   the whole label. */
 #tree ul { list-style: none; margin: 0; padding: 0; }
-.tree-entry { display: flex; align-items: center; padding-left: min(4px + var(--depth) * 16px, 40%); }
+.tree-entry { display: flex; align-items: center; height: 22px; line-height: 16px;
+  padding-left: min(4px + var(--depth) * 16px, 40%); }
 .tree-entry > * { flex: none; }
 .tree-entry button { font: inherit; border: 0; background: none; padding: 3px 5px; text-align: left; cursor: pointer; }
 .tree-entry > .tree-label { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

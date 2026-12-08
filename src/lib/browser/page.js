@@ -1,7 +1,7 @@
 // page.js - a host page's view of a mounted module, shared by host.js
 // (index.html) and view.js (view.html): both pages hold a canvas and a
-// #toolbar under a #viewport, a #tree, a #text and a form's input, and no file
-// picker; view.html also holds #keys, buttons under #viewport whose data-key
+// #toolbar under a #viewport, a #tree whose parent #side scrolls it, a #text
+// and a form's input, and no file picker; view.html also holds #keys, buttons under #viewport whose data-key
 // names a zoom of a shown image. This file shows the module's text, tree,
 // toolbar, labels and SVG images, zooms and pans a shown image, enables its
 // field, and sends the view the field's text, each toolbar press, value and
@@ -36,90 +36,60 @@ export function enable(enabled) {
   field.disabled = !enabled;
 }
 
-// The nearest ancestor of el that scrolls its content, or null.
-const scroller = (el) => {
-  const scrolls = (o) => o === "auto" || o === "scroll";
-  for (let up = el.parentElement; up; up = up.parentElement) {
-    const { overflowX, overflowY } = getComputedStyle(up);
-    if ((scrolls(overflowY) && up.scrollHeight > up.clientHeight) ||
-        (scrolls(overflowX) && up.scrollWidth > up.clientWidth)) return up;
-  }
-  return null;
-};
-
 // How far a scroller's start edge moves so that a..b lies within its visible
 // lo..hi, keeping a in view when a..b is the longer: 0 when it lies within.
 const nearest = (a, b, lo, hi) => (a < lo ? a - lo : b > hi ? Math.min(b - hi, a - lo) : 0);
 
-// el scrolled into view within its scroller's visible area only, never the
-// page or the page that holds this one.
-const reveal = (el) => {
-  const box = scroller(el);
-  if (!box) return;
-  const r = el.getBoundingClientRect(), b = box.getBoundingClientRect();
-  const top = b.top + box.clientTop, left = b.left + box.clientLeft;
-  box.scrollTop += nearest(r.top, r.bottom, top, top + box.clientHeight);
-  box.scrollLeft += nearest(r.left, r.right, left, left + box.clientWidth);
-};
-
-// Native buttons remain keyboard reachable. A tree sent again with only its
-// selection changed keeps its buttons; a changed tree is rebuilt. A rebuild
-// keeps each entry's expansion by key, an entry the module sends again keeping
-// its key: an entry open before stays open, and a new entry starts open as its
-// open member says, else exactly when its children have been sent. When focus
-// was on an entry's toggle or label, the same control of the entry with the
-// same key has it after the rebuild, where the entry still has that control. An
-// entry whose dim is true has class dim on its line and is otherwise as any
-// entry. An entry whose more is true shows a toggle with no children; opening
-// it calls onControl(key, true), once per opening, and the module answers with
-// its children. A selection calls onControl(key, false). A pressed key that
-// differs from the one pressed before opens every ancestor of its entry, kept
-// open across rebuilds as any opened entry is, and scrolls the entry's label
-// into view within the tree's scroller, never the page; the same pressed key
-// sent again changes nothing, so an ancestor closed since stays closed.
-export function sceneTree(onControl) {
-  let snapshot = null;
-  let selected = 0;
+// The tree (turn.js record 5) as a scrolling list of one-line entries, lines
+// made only for the record's slice. #tree's parent, #side, scrolls it; #tree
+// is a block count lines tall that holds the slice's lines first lines down.
+// The line height is measured from one rendered entry: every entry is one
+// line of one fixed height (index.html, view.html), and no style or box of any
+// other entry is read. The page keeps no state of the tree's: an entry's toggle shows its
+// open, and a press calls onControl(key, "close") when it is true, else
+// onControl(key, "open"); a label shows its pressed, and a press calls
+// onControl(key, "select"); the module answers with a new tree. reveal, when
+// not -1, scrolls #side the least that brings entry reveal's line into view,
+// never the page. After each tree, scroll of #side and resize of it, when the
+// lines #side shows are not all among the tree's, the page calls
+// onScrolled(first, count) once for those lines and #side's height of lines
+// before and after them, within the tree, unless that is the range it last
+// asked for; a tree's call comes from a microtask, never inside the tree's
+// callback (turn.js run). When focus was on an entry's toggle or label, the
+// same control of the entry with the same key has it after a tree that has
+// that control. An entry whose dim is true has class dim on its line and is
+// otherwise as any entry. signal, when given, ends the scroll listener and the
+// resize observer on #side once it aborts, so a disposed view leaves neither
+// on a #side its restart detached.
+export function sceneTree(onControl, onScrolled, signal) {
+  const side = tree.parentElement;
+  let held = { count: 0, first: 0, entries: [] };
+  let line = 0; // the line height in CSS px, 0 until an entry is laid out
+  let asked = ""; // the range last asked for, "first,count"
   let buttons = new Map(); // an entry key -> its label button
   let toggles = new Map(); // an entry key -> its toggle
-  let opens = new Map(); // an entry key -> the function that opens or closes it
-  let parents = new Map(); // a built entry's key -> its parent's key
-  let expanded = new Map(); // an entry key -> whether its children are shown
 
-  const select = (key) => {
-    buttons.get(selected)?.setAttribute("aria-pressed", "false");
-    const moved = key !== selected;
-    selected = key;
-    const button = buttons.get(key);
-    button?.setAttribute("aria-pressed", "true");
-    if (!moved || !button) return;
-    // Parents hold only entries built from the root, so this walk ends there.
-    for (let up = parents.get(key); up; up = parents.get(up))
-      opens.get(up)(true);
-    reveal(button);
-  };
+  // #tree's top in #side's scrolled content.
+  const offset = () =>
+    tree.getBoundingClientRect().top - side.getBoundingClientRect().top - side.clientTop + side.scrollTop;
 
-  // The toggle of an entry shown with branch, its children's list, and the
-  // function that opens or closes it.
-  const toggle = (entry, descendants, branch, open) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    const expand = (open) => {
-      branch.hidden = !open;
-      button.textContent = open ? "▾" : "▸";
-      const verb = open ? "Collapse" : "Expand";
-      button.setAttribute("aria-label", `${verb} ${entry.label}`);
-      button.setAttribute("aria-expanded", String(open));
-      expanded.set(entry.key, open);
-    };
-    expand(open);
-    button.addEventListener("click", () => {
-      expand(branch.hidden);
-      if (!branch.hidden && entry.more && !descendants.length)
-        onControl(entry.key, true);
-    });
-    return [button, expand];
+  const ask = () => {
+    if (!line) return;
+    const { count, first, entries } = held;
+    const top = side.scrollTop - offset(), height = side.clientHeight;
+    const lo = Math.max(0, Math.floor(top / line));
+    const hi = Math.min(count, Math.ceil((top + height) / line));
+    if (lo >= hi || (lo >= first && hi <= first + entries.length)) return;
+    const margin = Math.ceil(height / line);
+    const from = Math.max(0, lo - margin), to = Math.min(count, hi + margin);
+    if (asked === `${from},${to - from}`) return;
+    asked = `${from},${to - from}`;
+    onScrolled(from, to - from);
   };
+  side.addEventListener("scroll", ask, { signal });
+  const observer = new ResizeObserver(ask);
+  observer.observe(side);
+  signal?.addEventListener("abort", () => observer.disconnect());
 
   // The key of the entry whose control in controls has focus, or undefined.
   const focused = (controls) => {
@@ -127,67 +97,52 @@ export function sceneTree(onControl) {
       if (button === document.activeElement) return key;
   };
 
-  return (entries, key) => {
-    const next = JSON.stringify(entries.map(({ key, parent, label, more, open, dim }) =>
-      [key, parent, label, more === true, open ?? null, dim === true]));
-    if (next !== snapshot) {
-      const children = new Map([[0, []]]);
-      for (const entry of entries) {
-        if (!children.has(entry.key)) children.set(entry.key, []);
-        children.get(entry.parent).push(entry);
+  return (next, reveal) => {
+    const label = focused(buttons);
+    const opener = focused(toggles);
+    const list = document.createElement("ul");
+    buttons = new Map();
+    toggles = new Map();
+    for (const entry of next.entries) {
+      const item = document.createElement("li");
+      item.className = entry.dim ? "tree-entry dim" : "tree-entry";
+      item.style.setProperty("--depth", entry.depth);
+      if (entry.open === undefined) {
+        const spacer = document.createElement("span");
+        spacer.className = "tree-spacer";
+        item.append(spacer);
+      } else {
+        const toggle = document.createElement("button");
+        toggle.type = "button";
+        toggle.textContent = entry.open ? "▾" : "▸";
+        toggle.setAttribute("aria-label", `${entry.open ? "Collapse" : "Expand"} ${entry.label}`);
+        toggle.setAttribute("aria-expanded", String(entry.open));
+        toggle.addEventListener("click", () => onControl(entry.key, entry.open ? "close" : "open"));
+        item.append(toggle);
+        toggles.set(entry.key, toggle);
       }
-      const label = focused(buttons);
-      const opener = focused(toggles);
-      const known = expanded;
-      expanded = new Map();
-      const nextButtons = new Map();
-      const nextToggles = new Map();
-      const nextOpens = new Map();
-      const nextParents = new Map();
-      const build = (parent, depth) => {
-        const list = document.createElement("ul");
-        for (const entry of children.get(parent)) {
-          const item = document.createElement("li");
-          const line = document.createElement("div");
-          line.className = entry.dim ? "tree-entry dim" : "tree-entry";
-          line.style.setProperty("--depth", depth);
-          const descendants = children.get(entry.key);
-          nextParents.set(entry.key, parent);
-          if (descendants.length || entry.more) {
-            const branch = build(entry.key, depth + 1);
-            const open = known.get(entry.key) ?? entry.open ?? descendants.length > 0;
-            const [button, expand] = toggle(entry, descendants, branch, open);
-            nextToggles.set(entry.key, button);
-            nextOpens.set(entry.key, expand);
-            line.append(button);
-            item.append(line, branch);
-          } else {
-            const spacer = document.createElement("span");
-            spacer.className = "tree-spacer";
-            line.append(spacer);
-            item.append(line);
-          }
-          const button = document.createElement("button");
-          button.type = "button";
-          button.className = "tree-label";
-          button.textContent = entry.label;
-          button.title = entry.label;
-          button.addEventListener("click", () => onControl(entry.key, false));
-          line.append(button);
-          nextButtons.set(entry.key, button);
-          list.append(item);
-        }
-        return list;
-      };
-      tree.replaceChildren(build(0, 0));
-      buttons = nextButtons;
-      toggles = nextToggles;
-      opens = nextOpens;
-      parents = nextParents;
-      snapshot = next;
-      (label === undefined ? toggles.get(opener) : buttons.get(label))?.focus();
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tree-label";
+      button.textContent = entry.label;
+      button.title = entry.label;
+      button.setAttribute("aria-pressed", String(entry.pressed === true));
+      button.addEventListener("click", () => onControl(entry.key, "select"));
+      item.append(button);
+      buttons.set(entry.key, button);
+      list.append(item);
     }
-    select(key);
+    tree.replaceChildren(list);
+    held = next;
+    line = list.firstElementChild?.offsetHeight || line;
+    tree.style.height = `${next.count * line}px`;
+    list.style.paddingTop = `${next.first * line}px`;
+    (label === undefined ? toggles.get(opener) : buttons.get(label))?.focus({ preventScroll: true });
+    if (reveal >= 0 && line) {
+      const at = offset() + reveal * line;
+      side.scrollTop += nearest(at, at + line, side.scrollTop, side.scrollTop + side.clientHeight);
+    }
+    queueMicrotask(ask);
   };
 }
 

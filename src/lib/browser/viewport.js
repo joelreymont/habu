@@ -15,7 +15,8 @@
 //   rpc(method, paramsJSON) an rpc record's method and params JSON text ->
 //                          Promise of { text, binary }; a rejection is a
 //                          transport failure
-//   onTree(entries, selected) a tree record's entries and selected key (turn.js)
+//   onTree(tree, reveal)   a tree record's checked object and the index of
+//                          the entry to bring into view, or -1 (turn.js)
 //   onToolbar(entries)     a toolbar record's checked entries (turn.js), held
 //                          until the next; [] removes the toolbar
 //   onText(text, error)    a text record, error false; a failure after mount
@@ -34,10 +35,13 @@
 //                          while an SVG shows
 //
 //   viewport.post(event)   { kind: "typed", text }, { kind: "control", key,
-//                          opened }, { kind: "key", key } or { kind: "set",
-//                          key, text }: the field's
-//                          submitted text, a tree entry's key, selected or, when
-//                          opened is true, opened (turn.js's control event),
+//                          act }, { kind: "scrolled", first, count }, { kind:
+//                          "key", key } or { kind: "set", key, text }: the
+//                          field's submitted text, a tree entry's key and its
+//                          act, "select", "open" or "close" (turn.js's control
+//                          event), the first index and count of the tree
+//                          entries the page shows with its margin (turn.js's
+//                          scrolled event),
 //                          a toolbar entry's key, sent by its button, its menu
 //                          item or its shortcut, a key turn with no
 //                          modifiers, or a toolbar range's or text entry's key
@@ -2164,7 +2168,9 @@ export async function mount(canvas, { Module, module: url, fetch: load, rpc, onT
       switch (event.kind) {
         case "typed": return send(() => module.typed(event.text));
         case "control":
-          return send(() => module.control(event.key, event.opened));
+          return send(() => module.control(event.key, event.act));
+        case "scrolled":
+          return send(() => module.scrolled(event.first, event.count));
         case "key": return send(() => module.key(event.key, 0));
         case "set": return send(() => module.set(event.key, event.text));
         default: throw new TypeError(`unknown viewport event ${event.kind}`);

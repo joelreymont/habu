@@ -7,8 +7,9 @@
 \ svg record and "draw" a draw of 0 instances, which removes it, so a page shows
 \ what it does while a drawing stands in the canvas's place. Typed "toolbar"
 \ sends a toolbar of the buttons Zoom in, Zoom out and Fit, keyed + - f, so a
-\ press shows as the key turn of its entry's key. Typed "tree" sends
-\ a tree of 40 entries with its last pressed, more than a 700 px frame shows. A
+\ press shows as the key turn of its entry's key. Typed "tree" sends the last
+\ ten entries of a tree of 40, more than a 700 px frame shows, its last pressed
+\ and brought into view; a scrolled event answers the entries it names. A
 \ view/restart notification also tells view/resume {"project":"p2"}.
 
 require src/lib/error.f
@@ -130,14 +131,19 @@ variable INFLATE-LIMIT
    8 s STR:DATA BYTES>N s STR:LEN 0 RECORD ;
 
 
-\ A tree of entries 1 to 40 under the root, labelled by key, the last pressed.
-: TREE ( -- )
-   0 TEXT-U !  91 SAY-C
-   41 1 do
-      i 1 > if 44 SAY-C then
-      s\" {\"key\":" SAY  i DIGITS  s\" ,\"parent\":0,\"label\":\"" SAY  i DIGITS  s\" \"}" SAY
+\ The n entries from index first of a tree of 40 top-level entries keyed and
+\ labelled 1 to 40, the last pressed; entry reveal brought into view, or -1.
+: TREE ( n n n -- )
+   {: first:n n:n reveal:n :}
+   0 TEXT-U !
+   s\" {\"count\":40,\"first\":" SAY  first DIGITS  s\" ,\"entries\":[" SAY
+   first n + 40 min first ?do
+      i first > if 44 SAY-C then
+      s\" {\"key\":" SAY  i 1+ DIGITS  s\" ,\"depth\":0,\"label\":\"" SAY  i 1+ DIGITS  34 SAY-C
+      i 39 = if s\" ,\"pressed\":true" SAY then
+      125 SAY-C
    loop
-   93 SAY-C  5 TEXT BYTES>N TEXT-U @ 40 RECORD ;
+   s" ]}" SAY  5 TEXT BYTES>N TEXT-U @ reveal RECORD ;
 
 
 \ The buttons +, - and f, each with an icon.
@@ -183,7 +189,7 @@ variable INFLATE-LIMIT
       at 8 + u 8 - DECIMAL INFLATE-LIMIT !  true INFLATING !
       FILE-NO @ 0 FILE-SIZE @ READ exit then then
    at u s" svg" IS? if SVG exit then
-   at u s" tree" IS? if TREE exit then
+   at u s" tree" IS? if 30 10 39 TREE exit then
    at u s" toolbar" IS? if TOOLBAR exit then
    at u s" draw" IS? if 2 MATRIX BYTES>N 0 MATRIX BYTES>N RECORD exit then ;
 
@@ -275,7 +281,8 @@ variable INFLATE-LIMIT
    kind 15 = if TICK exit then
    kind 16 = if FILE exit then
    kind 17 = if CHUNK exit then
-   kind 22 = if INFLATED exit then ;
+   kind 22 = if INFLATED exit then
+   kind 23 = if 1 EVENT@ 2 EVENT@ -1 TREE exit then ;
 
 public
 

@@ -17,8 +17,10 @@
 //                          signed device-pixel wheel deltas, the pointer at X, Y
 //    --key TEXT MODS       KeyboardEvent.key on the focused canvas
 //    --resize W H          change the drawing buffer and send a resize event
-//    --control KEY         select a transient tree entry
-//    --open KEY            open a transient tree entry whose more is true
+//    --control KEY, --open KEY, --close KEY
+//                          select, open or close a transient tree entry
+//    --scrolled FIRST COUNT
+//                          the tree entries FIRST to FIRST + COUNT shown
 //    --load FILE           FILE's bytes as a scene
 //    --focus HEX, --highlight HEX
 //                          focus or highlight HEX's packed 16-byte identities,
@@ -61,7 +63,7 @@
 // line per record, a request's when the host makes it: hello, fetch <path>,
 // post <path> <length> <body in hex>, request <method> <path> <id> <length>
 // <hex>, rpc <method> <id> <params JSON>, after <ms> <token>, read <file>
-// <offset> <length>, pick <x> <y> <id>, occlude <boxes> <id>, tree <selected>
+// <offset> <length>, pick <x> <y> <id>, occlude <boxes> <id>, tree <reveal>
 // <JSON>, toolbar <JSON>, mesh <handle> <V> <T> <origin x> <origin y> <origin z>, unmesh
 // <handle>, highlight <words> <words in
 // hex, little-endian>, draw <count> then each instance's
@@ -89,7 +91,7 @@ const USAGE =
   "usage: bun host-cli.mjs <module.wasm> [--size W H] [--mcp URL TOKEN-FILE] " +
   "[--pointer X Y BUTTONS MODS | --move X Y BUTTONS MODS | --release X Y BUTTONS MODS | " +
   "--wheel DX DY X Y MODS | --key TEXT MODS | --resize W H | --control KEY | " +
-  "--open KEY | " +
+  "--open KEY | --close KEY | --scrolled FIRST COUNT | " +
   "--load FILE | --focus HEX | --highlight HEX | " +
   "--typed TEXT | --set KEY TEXT | --repeat-typed TEXT N | --memory | " +
   "--answer STATUS FILE | --answer-id ID STATUS FILE | --fail | " +
@@ -231,14 +233,17 @@ function parse(args) {
         });
         break;
       }
-      case "--control": {
+      case "--control":
+      case "--open":
+      case "--close": {
+        const act = { "--control": "select", "--open": "open", "--close": "close" }[flag];
         const [key] = take(1).map(BigInt);
-        steps.push((m) => m.control(key).catch(report));
+        steps.push((m) => m.control(key, act).catch(report));
         break;
       }
-      case "--open": {
-        const [key] = take(1).map(BigInt);
-        steps.push((m) => m.control(key, true).catch(report));
+      case "--scrolled": {
+        const [first, count] = take(2).map(BigInt);
+        steps.push((m) => m.scrolled(first, count).catch(report));
         break;
       }
       case "--load": {
@@ -469,7 +474,7 @@ try {
       }
       print(line);
     },
-    tree: (entries, selected) => print(`tree ${selected} ${JSON.stringify(entries)}`),
+    tree: (tree, reveal) => print(`tree ${reveal} ${JSON.stringify(tree)}`),
     toolbar: (entries) => print(`toolbar ${JSON.stringify(entries)}`),
     highlight: (words) => {
       const hex = Buffer.from(words.buffer, words.byteOffset,

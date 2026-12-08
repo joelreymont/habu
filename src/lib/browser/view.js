@@ -8,7 +8,8 @@
 // page's field, toolbar, keys, zoom buttons and drops and to its tree toggle, which in a
 // narrow frame opens and closes the tree over the canvas (view.html). It
 // resolves with the viewport, whose dispose also ends the socket and removes
-// the page's listeners, so a restart leaves none of this view's.
+// the page's listeners and the tree's observer, so a restart leaves none of
+// this view's.
 //
 //   rpc    a module's tools/call rpc goes over the socket (socket.call), its
 //          view/resume P is kept by the socket and answered {} at once, and
@@ -181,6 +182,7 @@ export async function start({ meta, files, request, restart, carried, initialize
         : { response: await request(method, p), binary: [] };
       return { text: JSON.stringify("result" in r ? { result: r.result } : { error: r.error }), binary };
     };
+    const listening = new AbortController();
     try {
       mounted = await mount(canvas, {
         Module,
@@ -190,8 +192,8 @@ export async function start({ meta, files, request, restart, carried, initialize
           return new Response(bytes, { headers: { "Content-Type": "application/wasm" } });
         },
         rpc,
-        onTree: sceneTree((key, opened) =>
-          mounted.post({ kind: "control", key, opened })),
+        onTree: sceneTree((key, act) => mounted.post({ kind: "control", key, act }),
+          (first, count) => mounted.post({ kind: "scrolled", first, count }), listening.signal),
         onToolbar: toolbar((event) => mounted.post(event)),
         onText: show,
         onSvg: svg,
@@ -199,13 +201,13 @@ export async function start({ meta, files, request, restart, carried, initialize
         onLabels: labels,
       });
     } catch (e) {
+      listening.abort();
       socket.dispose();
       throw e;
     }
     if (carried?.resume != null) mounted.notify("view/resume", JSON.stringify(carried.resume));
     for (const [method, paramsJSON] of held) mounted.notify(method, paramsJSON);
     held = null;
-    const listening = new AbortController();
     listen(mounted, listening.signal);
     const toggle = document.querySelector("#tree-toggle");
     const side = document.querySelector("#side");

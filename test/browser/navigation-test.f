@@ -31,6 +31,15 @@ variable DIR-U
 PATH-CAP BUFFER: MOD
 variable MOD-U
 PATH-CAP BUFFER: FILE
+\ The expected output, longer than the string builder holds.
+CAP BUFFER: WANT
+TYPED-VARIABLE WANT-U len
+
+: WANT+ ( str -- )
+   WANT CAP WANT-U BUF-APPEND ;
+
+: WANT$ ( -- str )
+   WANT WANT-U BUF-LEN@ >str ;
 
 : ARG+ ( str -- ) PROC-ARGV+ ;
 
@@ -68,19 +77,26 @@ PATH-CAP BUFFER: FILE
    s" --typed" ARG+ ARG+ ;
 
 : LINE ( str -- )
-   SB-APPEND 10 SB-APPEND-C ;
+   WANT+ 10 WANT CAP WANT-U BUF-APPEND-C ;
 
-: ENTRIES-WANT ( -- )
-   \ navigation.f's tree line through Shelf's label.
-   s\" tree 2 [{\"key\":1,\"parent\":0,\"label\":\"Assembly\"}," SB-APPEND
-   s\" {\"key\":2,\"parent\":1,\"label\":\"Part\"}," SB-APPEND
-   s\" {\"key\":3,\"parent\":2,\"label\":\"Face\"}," SB-APPEND
-   s\" {\"key\":4,\"parent\":0,\"label\":\"Shelf\"" SB-APPEND ;
+: ENTRIES-WANT ( str str -- )
+   \ navigation.f's tree line of reveal r and count s through Shelf's label.
+   {: reveal:str total:str :}
+   s" tree " WANT+ reveal WANT+
+   s\"  {\"count\":" WANT+ total WANT+ s\" ,\"first\":0,\"entries\":[" WANT+
+   s\" {\"key\":1,\"depth\":0,\"label\":\"Assembly\",\"open\":true}," WANT+
+   s\" {\"key\":2,\"depth\":1,\"label\":\"Part\",\"open\":true,\"pressed\":true}," WANT+
+   s\" {\"key\":3,\"depth\":2,\"label\":\"Face\"}," WANT+
+   s\" {\"key\":4,\"depth\":0,\"label\":\"Shelf\"" WANT+ ;
+
+: CLOSED-WANT ( str -- )
+   \ navigation.f's tree line of reveal r with Shelf closed.
+   s" 4" ENTRIES-WANT s\" ,\"open\":false}]}" LINE ;
 
 : START-WANT ( -- )
-   SB-RESET
+   WANT-U BUF-RESET
    s" hello" LINE
-   ENTRIES-WANT s\" ,\"more\":true}]" LINE
+   s" 1" CLOSED-WANT
    s" mesh 7 6 2 0 0 0" LINE
    s" highlight 1 01000000" LINE
    s" draw 2 7/10/0/0/ff7314/0/32768 7/11/1/-/2060c0/65535/0"
@@ -105,6 +121,8 @@ PATH-CAP BUFFER: FILE
    s" --resize" ARG+ 100 N-ARG+ 80 N-ARG+
    s" --control" ARG+ 3 N-ARG+
    s" --open" ARG+ 4 N-ARG+
+   s" --close" ARG+ 4 N-ARG+
+   s" --scrolled" ARG+ 2 N-ARG+ 3 N-ARG+
    s" tree" TYPED+
    HOST 0 T=
    START-WANT
@@ -115,14 +133,16 @@ PATH-CAP BUFFER: FILE
    s" text key Escape 640,480 8" LINE
    s" text 9:1000,0@100,80 0,0 0,0" LINE
    s" text 10:3,0@100,80 0,0 0,0" LINE
-   ENTRIES-WANT
-   s\" },{\"key\":5,\"parent\":4,\"label\":\"Board\"}," SB-APPEND
-   s\" {\"key\":6,\"parent\":4,\"label\":\"Bracket\"}]" LINE
-   s\" tree 3 [{\"key\":1,\"parent\":0,\"label\":\"Assembly\"},{\"key\":2,\"parent\":1,\"label\":\"Part\"},{\"key\":3,\"parent\":2,\"label\":\"Face\",\"dim\":true}]" LINE
-   SB$ OUTPUT!
+   s" -1" s" 6" ENTRIES-WANT
+   s\" ,\"open\":true},{\"key\":5,\"depth\":1,\"label\":\"Board\"}," WANT+
+   s\" {\"key\":6,\"depth\":1,\"label\":\"Bracket\"}]}" LINE
+   s" -1" CLOSED-WANT
+   s" text 23:2,3@100,80 0,0 0,0" LINE
+   s\" tree 2 {\"count\":5,\"first\":2,\"entries\":[{\"key\":3,\"depth\":2,\"label\":\"Face\",\"dim\":true},{\"key\":7,\"depth\":0,\"label\":\"Rail\"}]}" LINE
+   WANT$ OUTPUT!
    ACTUAL!
-   s" input fields, tree opening, selection and a dim tree entry round-trip through Wasm" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   s" input fields, a tree entry's select, open and close, a scroll and a tree slice round-trip through Wasm" T-LABEL
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : ZERO-CASE ( -- )
    HOST-OPEN s" zero" TYPED+
@@ -131,7 +151,7 @@ PATH-CAP BUFFER: FILE
    s" draw 0" LINE
    s" highlight 0" LINE
    s" zero instances clear safely" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : REMESH-CASE ( -- )
    HOST-OPEN s" remesh" TYPED+
@@ -143,7 +163,7 @@ PATH-CAP BUFFER: FILE
    s" draw 2 7/10/0/0/ff7314/0/32768 7/11/1/-/2060c0/65535/0"
       LINE
    s" a mesh no instance draws unmeshes and meshes again by its handle" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : REDRAW-CASE ( -- )
    HOST-OPEN s" redraw" TYPED+
@@ -152,7 +172,7 @@ PATH-CAP BUFFER: FILE
    s" draw 2 7/10/0/0/ff7314/0/32768 7/11/1/-/2060c0/65535/0"
       LINE
    s" a redraw draws the held mesh with the held highlight" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : PICK-CASE ( -- )
    \ 0.5's f32 bits are 1056964608.
@@ -165,7 +185,7 @@ PATH-CAP BUFFER: FILE
    s" pick 5 6 9" LINE
    s" outstanding pick 9" LINE
    s" a pick's answer reaches the module as a picked event, and a pick no step answers is outstanding" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : OCCLUDE-CASE ( -- )
    HOST-OPEN s" occlude" TYPED+ s" --occluded" ARG+ s" 0100" ARG+
@@ -176,7 +196,7 @@ PATH-CAP BUFFER: FILE
       LINE
    s" text occluded 0100 0,9 640,480" LINE
    s" an occlude's answer reaches the module as event 19" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : UNANSWERED-CASE ( -- )
    HOST-OPEN s" occlude" TYPED+
@@ -187,22 +207,22 @@ PATH-CAP BUFFER: FILE
       LINE
    s" outstanding occlude 9" LINE
    s" an occlude no step answers is outstanding at the end" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : TOOLBAR-CASE ( -- )
    HOST-OPEN s" toolbar" TYPED+
    s" --set" ARG+ s" find" ARG+ s" bolt M6" ARG+
    HOST 0 T=
    START-WANT
-   s\" toolbar [{\"key\":\"fit\",\"label\":\"Fit\",\"shortcut\":\"f\"," SB-APPEND
-   s\" \"icon\":\"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5\"}," SB-APPEND
-   s\" {\"key\":\"mark\",\"label\":\"Mark\",\"pressed\":true}," SB-APPEND
-   s\" {\"key\":\"top\",\"label\":\"Top\",\"kind\":\"item\",\"group\":\"Views\",\"pressed\":false}," SB-APPEND
-   s\" {\"key\":\"cut\",\"label\":\"Section\",\"kind\":\"range\",\"min\":-50,\"max\":50,\"value\":0}," SB-APPEND
+   s\" toolbar [{\"key\":\"fit\",\"label\":\"Fit\",\"shortcut\":\"f\"," WANT+
+   s\" \"icon\":\"M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5\"}," WANT+
+   s\" {\"key\":\"mark\",\"label\":\"Mark\",\"pressed\":true}," WANT+
+   s\" {\"key\":\"top\",\"label\":\"Top\",\"kind\":\"item\",\"group\":\"Views\",\"pressed\":false}," WANT+
+   s\" {\"key\":\"cut\",\"label\":\"Section\",\"kind\":\"range\",\"min\":-50,\"max\":50,\"value\":0}," WANT+
    s\" {\"key\":\"find\",\"label\":\"Filter\",\"kind\":\"text\",\"value\":\"\"}]" LINE
    s" text set find bolt M6 640,480" LINE
    s" a toolbar of every kind reaches the host, and a set reaches the module with its key and text" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : LABELS-CASE ( -- )
    HOST-OPEN s" labels" TYPED+
@@ -210,7 +230,7 @@ PATH-CAP BUFFER: FILE
    START-WANT
    s\" labels 2 1,2,-0.5:\"A\" 0,0.25,0:\"Ø6\"" LINE
    s" a labels record reaches the host as its points and texts" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : SECTION-CASE ( -- )
    HOST-OPEN s" section" TYPED+ s" section-none" TYPED+
@@ -219,7 +239,7 @@ PATH-CAP BUFFER: FILE
    s" section 0 0 1 -0.5 c08040" LINE
    s" section none" LINE
    s" a section reaches the host as its plane and cap colour, and none clears it" T-LABEL
-   OUT OUT-U @ >str SB$ T$= ;
+   OUT OUT-U @ >str WANT$ T$= ;
 
 : REJECT ( str str -- )
    {: command:str why:str :}
@@ -232,11 +252,10 @@ PATH-CAP BUFFER: FILE
    s" json" s" tree JSON" REJECT
    s" utf8" s" UTF-8" REJECT
    s" duplicate" s" duplicate tree key" REJECT
-   s" parent" s" parent" REJECT
-   s" more" s" more must be a boolean" REJECT
+   s" depth" s" a safe depth of at least 0" REJECT
    s" dim" s" dim must be a boolean" REJECT
-   s" unsent" s" parent 1 has more" REJECT
-   s" selected" s" selected tree key" REJECT
+   s" count" s" tree entries 1 to 2 pass its count 1" REJECT
+   s" reveal" s" tree reveal index 1 is not -1 or below its count 1" REJECT
    s" length" s" triangles is 104 bytes, not 103" REJECT
    s" index" s" index 6 is not below its 6 vertices" REJECT
    s" unheld" s" a draw of handle 9, which is not held" REJECT

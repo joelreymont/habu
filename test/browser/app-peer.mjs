@@ -43,7 +43,8 @@
 // backoff, a view/code naming other code fetches view_code over the socket,
 // then notifies the old module view/restart and, once that turn has settled,
 // restarts the view through app.js, carrying the resume the module told in it
-// and the session, the new canvas has the focus the old one had, the
+// and the session, the new canvas has the focus the old one had, the old
+// view's detached #side is left with no resize observer or scroll listener, the
 // restarted module receives the bytes that precede a response's JSON in its
 // binary message, after that JSON, two calls sent at once are answered later one
 // first, each by its own id, a file dropped on the restarted view reaches its module
@@ -235,17 +236,39 @@ window.addRestart = (name, next) => {
 // session name, or with failure when it is given, and ui/initialize with
 // context as its hostContext when it is given; the messages it posts land
 // in window[name].log, each text its #text is given in window[name].shown,
-// and each error its window reports in window[name].errors.
+// each error its window reports in window[name].errors, and, from before
+// view.js starts, ["resize", side] for each element #side a ResizeObserver
+// reports and ["scroll", side] for each call of a scroll listener of one in
+// window[name].fired.
 window.addLive = (name, failure, context) => {
   const other = document.body.appendChild(document.createElement("iframe"));
-  const live = window[name] = { log: [], shown: [], errors: [], frame: other };
+  const live = window[name] = { log: [], shown: [], errors: [], fired: [], frame: other };
   other.src = "/app.html";
   window.addEventListener("message", ({ source, data }) => {
     if (source !== other.contentWindow || !("method" in data)) return;
     live.log.push(data);
     if (data.method === "ui/initialize") {
       record(other.contentDocument, live.shown);
-      other.contentWindow.addEventListener("error", (e) => live.errors.push(e.message));
+      const w = other.contentWindow;
+      w.addEventListener("error", (e) => live.errors.push(e.message));
+      w.ResizeObserver = class extends w.ResizeObserver {
+        constructor(callback) {
+          super((entries, observer) => {
+            for (const e of entries) if (e.target.id === "side") live.fired.push(["resize", e.target]);
+            callback(entries, observer);
+          });
+        }
+      };
+      const { addEventListener: add, removeEventListener: remove } = w.EventTarget.prototype;
+      const wrapped = new WeakMap(); // a scroll listener of a #side -> the listener added in its place
+      w.EventTarget.prototype.addEventListener = function (type, listener, options) {
+        if (type !== "scroll" || this.id !== "side") return add.call(this, type, listener, options);
+        if (!wrapped.has(listener)) wrapped.set(listener, (e) => { live.fired.push(["scroll", this]); listener(e); });
+        return add.call(this, type, wrapped.get(listener), options);
+      };
+      w.EventTarget.prototype.removeEventListener = function (type, listener, options) {
+        return remove.call(this, type, wrapped.get(listener) ?? listener, options);
+      };
     }
     if (!("id" in data)) return;
     const result = failure && data.method === "tools/call" && data.params.name === "view_socket" ?
@@ -459,10 +482,13 @@ try {
   const closed = await layout();
   assert.ok(closed.side === "hidden" && closed.expanded === "false", `the toggle closes the tree: ${JSON.stringify(closed)}`);
   // A row pressed while the tree is closed is scrolled into view, so it shows
-  // once the toggle opens the tree.
+  // once the toggle opens the tree. The module sends the last ten rows; the
+  // page asks for the rows it shows above them, and the module's answer
+  // fills them.
   const pressed = "frames[0].document.querySelector('#tree button[aria-pressed=\"true\"]')";
   await submit("tree");
   await until(async () => await evaluate(`${pressed}?.textContent ?? null`) === "40");
+  await until(async () => await evaluate("frames[0].document.querySelectorAll('#tree li').length") === 40);
   await clickToggle();
   const seen = await evaluate(`(() => { const side = frames[0].document.querySelector('#side');
     const r = ${pressed}.getBoundingClientRect(), b = side.getBoundingClientRect(), top = b.top + side.clientTop;
@@ -693,6 +719,7 @@ try {
   const canvasFocused = () => evaluate("live.frame.contentDocument.activeElement?.localName === 'canvas'");
   await evaluate("live.frame.contentDocument.querySelector('canvas').focus()");
   assert.equal(await canvasFocused(), true, "the canvas has focus before the restart");
+  await evaluate("live.oldSide = live.frame.contentDocument.querySelector('#side'), live.fired.length = 0");
   drop("live");
   // The old module, told view/restart once view_code is answered, tells
   // view/resume {"project":"p2"} over the p1 it told before; its turn settles
@@ -706,6 +733,17 @@ try {
   assert.deepEqual((await liveShown()).slice(before), after,
     "the old module sees the reopen, then view/restart and its resume's answer; the new one its resume, then its own socket's open");
   assert.equal(await canvasFocused(), true, "the restarted view's canvas has the focus the old one had");
+  // The old view's tree, its #side detached by the restart, is neither
+  // observed nor listened to: the detaching, two frames later, and a scroll
+  // event sent to it call none of its old view's code.
+  const oldFired = await evaluate(`new Promise((resolve) => {
+    const w = live.frame.contentWindow;
+    w.requestAnimationFrame(() => w.requestAnimationFrame(() => {
+      live.oldSide.dispatchEvent(new w.Event("scroll"));
+      resolve({ detached: !live.oldSide.isConnected, fired: live.fired.filter(([, side]) => side === live.oldSide).map(([kind]) => kind) });
+    }));
+  })`);
+  assert.deepEqual(oldFired, { detached: true, fired: [] }, "a restart leaves no observer or scroll listener on the old #side");
   assert.deepEqual(view.log.live.at(-1), { jsonrpc: "2.0", id: 3, method: "tools/call", params: view_code },
     "view_code is fetched over the socket");
   // The new view's socket brought view/code before this call's answer.
