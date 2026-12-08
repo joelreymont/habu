@@ -683,7 +683,7 @@ STRUCTURE plan DERIVE addr
    FIELD statement ^texts  \ the lasting texts
    \ The blocks ended regions and outgrown records give back, which every
    \ region and the statement's lasting allocator take first.
-   FIELD spare ^block
+   FIELD spare nullable<block>
    \ The spreads folds gave back, handed out again before a new one is made.
    FIELD spreads ^VEC:vector<^spread>
    FIELD writer ^JSON:writer

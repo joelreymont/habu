@@ -48,16 +48,16 @@ package SPARQL
 private
 
 STRUCTURE block DERIVE addr
-   FIELD next ^block
+   FIELD next nullable<block>
    FIELD size n  \ payload bytes
 ;STRUCTURE
 
 \ A stack of nested regions, at the start of the first one's first block,
 \ or REUSING-ALLOCATOR's, from the backing allocator.
 STRUCTURE stack DERIVE addr
-   FIELD spare ^^block  \ the spare list's cell
-   FIELD blocks ^block  \ newest first
-   FIELD fill ^block  \ the block being filled, or NULL-PTR
+   FIELD spare ^nullable<block>  \ the spare list's cell
+   FIELD blocks nullable<block>  \ newest first
+   FIELD fill nullable<block>  \ the block being filled
    FIELD top n  \ the bytes of fill's payload in use
    FIELD reuses bool  \ a REUSING-ALLOCATOR's
    FIELD backing ^ALLOC:allocator
@@ -67,8 +67,8 @@ STRUCTURE stack DERIVE addr
 \ A region's stack, and where the stack stood before it.
 STRUCTURE region DERIVE addr
    FIELD stack ^stack
-   FIELD blocks ^block
-   FIELD fill ^block  \ NULL-PTR for the stack's first region
+   FIELD blocks nullable<block>
+   FIELD fill nullable<block>  \ none for the stack's first region
    FIELD top n
 ;STRUCTURE
 
@@ -96,17 +96,23 @@ CAST: >STACK ( ^u8 -- ^stack )
    b BLOCK-SIZE @ [type] block width>n + {: whole:n :}
    whole c <= whole c 1 rshift > and ;
 
-\ The cell of the list from cell on linking the least spare of at least n
-\ payload bytes, else best.
-: LEAST-FIT ( ^^block n ^^block -- ^^block )
-   {: cell:^ n:n best:^ :}
-   cell @ {: b:^ :}
-   b NULL-PTR = if best exit then
+\ The least spare of at least n payload bytes on the list from cell on,
+\ else best, with the cell linking it, else at.
+: LEAST-FIT ( ^nullable<block> n ^nullable<block> nullable<block> --
+              ^nullable<block> nullable<block> )
+   {: cell:^ n:n at:^ best :}
+   cell @ MATCH nullable
+      none OF at best exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    b BLOCK-SIZE @ {: size:n :}
-   size n = if cell exit then
-   best NULL-PTR = if size n > else size n > size best @ BLOCK-SIZE @ < and then
-   if cell else best then {: next:^ :}
-   b BLOCK-NEXT n next RECURSE ;
+   size n = if cell b NULLABLE:SOME exit then
+   best MATCH nullable
+      none OF size n > ENDOF
+      some OF size n > swap BLOCK-SIZE @ size > and ENDOF
+   ;MATCH
+   if cell b NULLABLE:SOME else at best then {: next:^ least :}
+   b BLOCK-NEXT n next least RECURSE ;
 
 \ What TAKE-FIT does with a spare of more than twice the request.
 ENUM large DERIVE eq
@@ -115,36 +121,42 @@ ENUM large DERIVE eq
    whole  \ a block a region fills after its first
 ;ENUM
 
-\ A zeroed block of at least n payload bytes, else NULL-PTR: the least spare
+\ A zeroed block of at least n payload bytes, else none: the least spare
 \ holding n, whole where it holds at most 2n, else as use says.
-: TAKE-FIT ( ^^block n large -- ^block )
+: TAKE-FIT ( ^nullable<block> n large -- nullable<block> )
    {: cell:^ n:n use:large :}
-   cell n NULL-PTR LEAST-FIT {: at:^ :}
-   at NULL-PTR = if NULL-PTR exit then
-   at @ {: b:^ :}
+   cell n cell NULLABLE:NONE LEAST-FIT MATCH nullable
+      none OF drop NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: at:^ b:^ :}
    b BLOCK-SIZE @ {: size:n :}
    size n 2 * <= use LARGE-WHOLE LARGE-EQ or if
-      b BLOCK-NEXT @ at ! b exit
+      b BLOCK-NEXT @ at ! b NULLABLE:SOME exit
    then
-   use LARGE-PASS LARGE-EQ if NULL-PTR exit then
+   use LARGE-PASS LARGE-EQ if NULLABLE:NONE exit then
    size n - [type] block width>n - {: rest:n :}
    rest b BLOCK-SIZE !
    b PAYLOAD rest + >BLOCK {: nb:^ :}
-   n nb BLOCK-SIZE ! nb ;
+   n nb BLOCK-SIZE ! nb NULLABLE:SOME ;
 
 \ Whether a spare from b on is of class c.
-: CLASS-SPARE? ( ^block n -- bool )
-   {: b:^ c:n :}
-   b NULL-PTR = if false exit then
-   b c OF-CLASS? if true exit then
-   b BLOCK-NEXT @ c RECURSE ;
+: CLASS-SPARE? ( nullable<block> n -- bool )
+   {: b c:n :}
+   b MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sb:^ :}
+   sb c OF-CLASS? if true exit then
+   sb BLOCK-NEXT @ c RECURSE ;
 
 \ A block of at least n payload bytes, zeroed.
-: TAKE-BLOCK ( ^ALLOC:allocator ^^block n large -- ^block )
+: TAKE-BLOCK ( ^ALLOC:allocator ^nullable<block> n large -- ^block )
    {: al:^ cell:^ n:n use:large :}
    [type] block width>n {: record:n :}
-   cell n use TAKE-FIT {: b:^ :}
-   b NULL-PTR <> if b exit then
+   cell n use TAKE-FIT MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
    n record + POWER-OF-TWO {: c:n :}
    n CHUNK-BYTES > if cell @ c CLASS-SPARE? else false then
    if c else n record + then {: whole:n :}
@@ -155,79 +167,102 @@ ENUM large DERIVE eq
 : NEW-BLOCK ( ^stack n large -- ^block )
    {: sk:^ n:n use:large :}
    sk STACK-BACKING @ sk STACK-SPARE @ n use TAKE-BLOCK {: b:^ :}
-   sk STACK-BLOCKS @ b BLOCK-NEXT ! b sk STACK-BLOCKS ! b ;
+   sk STACK-BLOCKS @ b BLOCK-NEXT ! b NULLABLE:SOME sk STACK-BLOCKS ! b ;
 
 \ Makes b the block being filled.
 : FILL-BLOCK ( ^stack ^block -- )
-   {: sk:^ b:^ :} b sk STACK-FILL ! 0 sk STACK-TOP ! ;
+   {: sk:^ b:^ :} b NULLABLE:SOME sk STACK-FILL ! 0 sk STACK-TOP ! ;
 
-\ The byte after the last in use in the block being filled.
-: TOP-END ( ^stack -- ^u8 )
-   {: sk:^ :} sk STACK-FILL @ PAYLOAD sk STACK-TOP @ + ;
+\ The byte after the last in use in b, the block being filled.
+: TOP-END ( ^stack ^block -- ^u8 )
+   {: sk:^ b:^ :} b PAYLOAD sk STACK-TOP @ + ;
 
-\ n bytes, a cell multiple, at the top of the block being filled.
-: BUMP-FILL ( ^stack n -- ^u8 )
-   {: sk:^ bytes:n :}
-   sk TOP-END bytes sk STACK-TOP +! ;
+\ n bytes, a cell multiple, at the top of b, the block being filled.
+: BUMP-FILL ( ^stack ^block n -- ^u8 )
+   {: sk:^ b:^ bytes:n :}
+   sk b TOP-END bytes sk STACK-TOP +! ;
 
-\ The payload bytes free in the block being filled.
-: ROOM ( ^stack -- n )
-   {: sk:^ :} sk STACK-FILL @ {: b:^ :}
-   b NULL-PTR = if 0 exit then b BLOCK-SIZE @ sk STACK-TOP @ - ;
+\ Whether n more payload bytes fit in b, the block being filled.
+: FITS? ( ^stack ^block n -- bool )
+   {: sk:^ b:^ bytes:n :} b BLOCK-SIZE @ sk STACK-TOP @ - bytes >= ;
 
 \ n bytes, of which bytes is the cell extent, from the block being filled,
 \ a spare or the backing allocator.
 : REUSE-ALLOC ( ^stack n n -- ^u8 )
    {: sk:^ n:n bytes:n :}
-   n CHUNK-BYTES < sk ROOM bytes >= and if sk bytes BUMP-FILL exit then
+   sk STACK-FILL @ MATCH nullable
+      none OF ENDOF
+      some OF
+         sk over bytes FITS? n CHUNK-BYTES < and
+         if sk swap bytes BUMP-FILL exit then drop
+      ENDOF
+   ;MATCH
    n CHUNK-BYTES >= if
-      sk STACK-SPARE @ bytes LARGE-CARVE TAKE-FIT {: b:^ :}
-      b NULL-PTR = if sk STACK-BACKING @ n ALLOC:BYTES drop exit then
-      b PAYLOAD exit
+      sk STACK-SPARE @ bytes LARGE-CARVE TAKE-FIT MATCH nullable
+         none OF sk STACK-BACKING @ n ALLOC:BYTES drop ENDOF
+         some OF PAYLOAD ENDOF
+      ;MATCH exit
    then
-   sk STACK-SPARE @ CHUNK-BYTES LARGE-CARVE TAKE-FIT {: b:^ :}
-   b NULL-PTR = if sk STACK-BACKING @ n ALLOC:BYTES drop exit then
-   sk b FILL-BLOCK sk bytes BUMP-FILL ;
+   sk STACK-SPARE @ CHUNK-BYTES LARGE-CARVE TAKE-FIT MATCH nullable
+      none OF sk STACK-BACKING @ n ALLOC:BYTES drop ENDOF
+      some OF sk over FILL-BLOCK sk swap bytes BUMP-FILL ENDOF
+   ;MATCH ;
 
 : STACK-ALLOC ( ^u8 n -- ^u8 )
    {: st:^ n:n :}
    st >STACK {: sk:^ :} n CELL-EXTENT {: bytes:n :}
    sk STACK-REUSES @ if sk n bytes REUSE-ALLOC exit then
    n CHUNK-BYTES >= if sk bytes LARGE-PASS NEW-BLOCK PAYLOAD exit then
-   sk ROOM bytes < if sk sk CHUNK-BYTES LARGE-WHOLE NEW-BLOCK FILL-BLOCK then
-   sk bytes BUMP-FILL ;
+   sk STACK-FILL @ MATCH nullable
+      none OF ENDOF
+      some OF
+         sk over bytes FITS? if sk swap bytes BUMP-FILL exit then drop
+      ENDOF
+   ;MATCH
+   sk CHUNK-BYTES LARGE-WHOLE NEW-BLOCK {: b:^ :}
+   sk b FILL-BLOCK sk b bytes BUMP-FILL ;
 
-\ Whether the record at p, old bytes, is the newest in the block being
-\ filled with room for new bytes, cell multiples, new below CHUNK-BYTES.
-: GROWS-IN-PLACE? ( ^stack ^u8 n n -- bool )
-   {: sk:^ p:^ old:n new:n :}
-   sk STACK-FILL @ {: b:^ :}
-   b NULL-PTR = if false exit then
-   p old + sk TOP-END =
+\ Whether the record at p, old bytes, is the newest in b, the block being
+\ filled, with room for new bytes, cell multiples, new below CHUNK-BYTES.
+: GROWS-IN-PLACE? ( ^stack ^block ^u8 n n -- bool )
+   {: sk:^ b:^ p:^ old:n new:n :}
+   p old + sk b TOP-END =
    p b PAYLOAD - new + b BLOCK-SIZE @ <= and new CHUNK-BYTES < and ;
 
 \ The cell of the list from cell on linking b.
-: LINK-OF ( ^^block ^block -- ^^block )
+: LINK-OF ( ^nullable<block> ^block -- nullable<nullable<block>> )
    {: cell:^ b:^ :}
-   cell @ b = if cell exit then cell @ BLOCK-NEXT b RECURSE ;
+   cell @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         dup b = if drop cell NULLABLE:SOME else BLOCK-NEXT b RECURSE then
+      ENDOF
+   ;MATCH ;
 
 \ Puts the stack's block of the one record at p on the spare list, zeroed.
 : DROP-BLOCK ( ^stack ^u8 -- )
    {: sk:^ p:^ :}
    p [type] block width>n - >BLOCK {: b:^ :}
-   sk STACK-BLOCKS b LINK-OF {: at:^ :}
-   b BLOCK-NEXT @ at ! p b BLOCK-SIZE @ ZERO-BYTES
+   sk STACK-BLOCKS b LINK-OF MATCH nullable
+      none OF exit ENDOF
+      some OF b BLOCK-NEXT @ swap ! ENDOF
+   ;MATCH
+   p b BLOCK-SIZE @ ZERO-BYTES
    sk STACK-SPARE @ {: cell:^ :}
-   cell @ b BLOCK-NEXT ! b cell ! ;
+   cell @ b BLOCK-NEXT ! b NULLABLE:SOME cell ! ;
 
 : STACK-RESIZE ( ^u8 ^u8 n n -- ^u8 )
    {: st:^ p:^ old:n new:n :}
    st >STACK {: sk:^ :}
    old CELL-EXTENT {: oe:n :} new CELL-EXTENT {: ne:n :}
    new old < if p new + old new - ZERO-BYTES then
-   sk p oe ne GROWS-IN-PLACE? if
-      p sk STACK-FILL @ PAYLOAD - ne + sk STACK-TOP ! p exit
-   then
+   sk STACK-FILL @ MATCH nullable
+      none OF ENDOF
+      some OF
+         sk over p oe ne GROWS-IN-PLACE?
+         if p swap PAYLOAD - ne + sk STACK-TOP ! p exit then drop
+      ENDOF
+   ;MATCH
    new old < if p exit then
    st new STACK-ALLOC {: q:^ :} p q old BYTE-COPY
    old CHUNK-BYTES >= sk STACK-REUSES @ 0= and if sk p DROP-BLOCK then q ;
@@ -236,23 +271,28 @@ ENUM large DERIVE eq
 
 \ Zeroes each block from b on before last, fill up to top and any other
 \ whole, and puts it on the spare list in cell.
-: SPARE-BLOCKS ( ^^block ^block ^block ^block n -- )
-   {: cell:^ b:^ last:^ fill:^ top:n :}
+: SPARE-BLOCKS ( ^nullable<block> nullable<block> nullable<block>
+                 nullable<block> n -- )
+   {: cell:^ b last fill top:n :}
    b last = if exit then
-   b BLOCK-NEXT @ {: next:^ :}
-   b fill = if top else b BLOCK-SIZE @ then {: used:n :}
-   b PAYLOAD used ZERO-BYTES
-   cell @ b BLOCK-NEXT ! b cell !
+   b MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: sb:^ :}
+   sb BLOCK-NEXT @ {: next :}
+   b fill = if top else sb BLOCK-SIZE @ then {: used:n :}
+   sb PAYLOAD used ZERO-BYTES
+   cell @ sb BLOCK-NEXT ! b cell !
    cell next last fill top RECURSE ;
 
 \ Fills the zeroed stack sk, which has no block.
-: INIT-STACK ( ^stack ^ALLOC:allocator ^^block -- )
+: INIT-STACK ( ^stack ^ALLOC:allocator ^nullable<block> -- )
    {: sk:^ al:^ cell:^ :}
    cell sk STACK-SPARE ! al sk STACK-BACKING !
    sk BYTE-VIEW [: STACK-ALLOC ;] [: STACK-RESIZE ;] [: STACK-FREE ;]
    sk STACK-ALLOCATOR ALLOC:INIT ;
 
-: REUSING-ALLOCATOR ( ^ALLOC:allocator ^^block -- ^ALLOC:allocator )
+: REUSING-ALLOCATOR ( ^ALLOC:allocator ^nullable<block> -- ^ALLOC:allocator )
    {: al:^ cell:^ :}
    al [type] stack ALLOC:NEW {: sk:^ :}
    sk al cell INIT-STACK true sk STACK-REUSES ! sk STACK-ALLOCATOR ;
@@ -260,20 +300,20 @@ ENUM large DERIVE eq
 : REGION-ALLOCATOR ( ^region -- ^ALLOC:allocator )
    REGION-STACK @ STACK-ALLOCATOR ;
 
-: NEW-REGION ( ^ALLOC:allocator ^^block -- ^region )
+: NEW-REGION ( ^ALLOC:allocator ^nullable<block> -- ^region )
    {: al:^ cell:^ :}
    al cell FIRST-PAYLOAD LARGE-PASS TAKE-BLOCK {: b:^ :}
    b PAYLOAD >STACK {: sk:^ :}
-   sk al cell INIT-STACK NULL-PTR b BLOCK-NEXT !
-   b sk STACK-BLOCKS ! b sk STACK-FILL !
+   sk al cell INIT-STACK NULLABLE:NONE b BLOCK-NEXT !
+   b NULLABLE:SOME sk STACK-BLOCKS ! b NULLABLE:SOME sk STACK-FILL !
    [type] stack width>n CELL-EXTENT sk STACK-TOP !
    sk STACK-ALLOCATOR [type] region ALLOC:NEW {: rg:^ :}
    sk rg REGION-STACK ! rg ;
 
 : SUB-REGION ( ^region -- ^region )
    REGION-STACK @ {: sk:^ :}
-   sk STACK-BLOCKS @ {: blocks:^ :}
-   sk STACK-FILL @ {: fill:^ :} sk STACK-TOP @ {: top:n :}
+   sk STACK-BLOCKS @ {: blocks :}
+   sk STACK-FILL @ {: fill :} sk STACK-TOP @ {: top:n :}
    sk STACK-ALLOCATOR [type] region ALLOC:NEW {: rg:^ :}
    sk rg REGION-STACK ! blocks rg REGION-BLOCKS !
    fill rg REGION-FILL ! top rg REGION-TOP ! rg ;
@@ -281,13 +321,16 @@ ENUM large DERIVE eq
 \ Every field is read before the block holding it is zeroed.
 : END-REGION ( ^region -- )
    {: rg:^ :}
-   rg REGION-STACK @ {: sk:^ :} rg REGION-BLOCKS @ {: blocks:^ :}
-   rg REGION-FILL @ {: fill:^ :} rg REGION-TOP @ {: top:n :}
-   sk STACK-FILL @ {: last:^ :} sk STACK-TOP @ {: end:n :}
+   rg REGION-STACK @ {: sk:^ :} rg REGION-BLOCKS @ {: blocks :}
+   rg REGION-FILL @ {: fill :} rg REGION-TOP @ {: top:n :}
+   sk STACK-FILL @ {: last :} sk STACK-TOP @ {: end:n :}
    sk STACK-SPARE @ sk STACK-BLOCKS @ blocks last end SPARE-BLOCKS
-   fill NULL-PTR = if exit then
-   last fill = if end else fill BLOCK-SIZE @ then {: upto:n :}
-   fill PAYLOAD top + upto top - ZERO-BYTES
+   fill MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: fb:^ :}
+   last fill = if end else fb BLOCK-SIZE @ then {: upto:n :}
+   fb PAYLOAD top + upto top - ZERO-BYTES
    blocks sk STACK-BLOCKS ! fill sk STACK-FILL ! top sk STACK-TOP ! ;
 
 ;package

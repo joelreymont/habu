@@ -71,7 +71,7 @@ STRUCTURE tail DERIVE addr
 \ A texts' chunk is size bytes from base, used of them written.
 STRUCTURE texts DERIVE addr
    FIELD al ^ALLOC:allocator  \ the chunks and every record of the statement
-   FIELD base ^u8
+   FIELD base nullable<u8>  \ none until the first chunk
    FIELD used n
    FIELD size n
    \ The rel whose open text ends at the used end.
@@ -94,7 +94,7 @@ STRUCTURE ctes DERIVE addr
 : NEW-TEXTS ( ^ALLOC:allocator -- ^texts )
    {: al:^ :}
    al [type] texts ALLOC:NEW {: ts:^ :}
-   al ts TEXTS-AL ! NULL-PTR ts TEXTS-BASE ! 0 ts TEXTS-USED !
+   al ts TEXTS-AL ! NULLABLE:NONE ts TEXTS-BASE ! 0 ts TEXTS-USED !
    0 ts TEXTS-SIZE ! NULLABLE:NONE ts TEXTS-LAST !
    LIFETIME-LASTING ts TEXTS-LIFETIME ! CHUNK-BYTES ts TEXTS-LEAST ! ts ;
 
@@ -225,36 +225,46 @@ STRUCTURE ctes DERIVE addr
       some OF drop r s" " c LINK-PIECE ENDOF
    ;MATCH ;
 
-: USED-END ( ^texts -- ^u8 )
-   {: ts:^ :} ts TEXTS-BASE @ ts TEXTS-USED @ + ;
-
-: ROOM? ( ^texts n -- bool )
-   {: ts:^ k:n :} ts TEXTS-USED @ k + ts TEXTS-SIZE @ <= ;
+\ The used end, when the texts have a chunk with room for n more bytes.
+: FIT-END ( ^texts n -- nullable<u8> )
+   {: ts:^ k:n :}
+   ts TEXTS-USED @ k + ts TEXTS-SIZE @ > if NULLABLE:NONE exit then
+   ts TEXTS-BASE @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF ts TEXTS-USED @ + NULLABLE:SOME ENDOF
+   ;MATCH ;
 
 \ A chunk of n bytes or the texts' least, whichever is more, the old one
-\ left as written; the least doubles up to CHUNK-BYTES.
-: NEW-CHUNK ( ^texts n -- )
+\ left as written, answered by its base; the least doubles up to
+\ CHUNK-BYTES.
+: NEW-CHUNK ( ^texts n -- ^u8 )
    {: ts:^ k:n :}
    ts TEXTS-AL @ k ts TEXTS-LEAST @ max ALLOC:BYTES
-   ts TEXTS-SIZE ! ts TEXTS-BASE ! 0 ts TEXTS-USED !
-   ts TEXTS-LEAST @ 2 * CHUNK-BYTES min ts TEXTS-LEAST ! ;
+   ts TEXTS-SIZE ! {: base:^ :} base NULLABLE:SOME ts TEXTS-BASE !
+   0 ts TEXTS-USED !
+   ts TEXTS-LEAST @ 2 * CHUNK-BYTES min ts TEXTS-LEAST ! base ;
 
 \ Whether the rel's open text takes no more bytes than the text piece
 \ it would end as.
 : SHORT? ( ^rel -- bool ) OPEN$ STR:LEN [type] piece width>n <= ;
 
 \ Copies the rel's open text to the used end, in a new chunk when it and
-\ n more bytes do not fit, and goes on there; its old bytes stay unused.
-: COPY-OPEN ( ^rel n -- )
+\ n more bytes do not fit, and goes on there, answering the used end after
+\ it; its old bytes stay unused.
+: COPY-OPEN ( ^rel n -- ^u8 )
    {: r:^ k:n :}
    r REL-TEXTS @ {: ts:^ :} r OPEN$ {: t:str :} t STR:LEN {: m:n :}
-   ts m k + ROOM? 0= if ts m k + NEW-CHUNK then
-   t STR:DATA ts USED-END m BYTE-COPY
-   ts USED-END m SPAN:MAKE SPAN:$ r REL-OPEN !
-   m ts TEXTS-USED +! r NULLABLE:SOME ts TEXTS-LAST ! ;
+   ts m k + FIT-END MATCH nullable
+      none OF ts m k + NEW-CHUNK ENDOF
+      some OF ENDOF
+   ;MATCH {: at:^ :}
+   t STR:DATA at m BYTE-COPY
+   at m SPAN:MAKE SPAN:$ r REL-OPEN !
+   m ts TEXTS-USED +! r NULLABLE:SOME ts TEXTS-LAST ! at m + ;
 
-\ Goes on with the rel's open text at the used end, room for n more bytes.
-: MOVE-OPEN ( ^rel n -- )
+\ Goes on with the rel's open text at the used end, room for n more bytes,
+\ answering the used end.
+: MOVE-OPEN ( ^rel n -- ^u8 )
    {: r:^ k:n :}
    r SHORT? 0= if r NULLABLE:NONE END-OPEN then r k COPY-OPEN ;
 
@@ -262,9 +272,13 @@ STRUCTURE ctes DERIVE addr
 : OPEN-BYTES ( ^rel n -- ^u8 )
    {: r:^ k:n :}
    r REL-TEXTS @ {: ts:^ :}
-   ts TEXTS-LAST @ r NULLABLE:SOME = ts k ROOM? and 0= if r k MOVE-OPEN then
+   ts TEXTS-LAST @ r NULLABLE:SOME = if ts k FIT-END else NULLABLE:NONE then
+   MATCH nullable
+      none OF r k MOVE-OPEN ENDOF
+      some OF ENDOF
+   ;MATCH {: at:^ :}
    r OPEN$ {: t:str :} t STR:DATA t STR:LEN k + SPAN:MAKE SPAN:$ r REL-OPEN !
-   ts USED-END k ts TEXTS-USED +! ;
+   at k ts TEXTS-USED +! ;
 
 \ Copies the bytes onto the end of the rel's open text; none leaves it
 \ as it is.

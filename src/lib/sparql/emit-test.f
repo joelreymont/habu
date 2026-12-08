@@ -6514,7 +6514,7 @@ HEAVY-SLICE-READ
    store keys KEPT ;
 
 \ A region on the spare list that asks n bytes and ends.
-: ASK-AND-END ( ^ALLOC:allocator ^^block n -- )
+: ASK-AND-END ( ^ALLOC:allocator ^nullable<block> n -- )
    {: al:^ spare:^ n:n :}
    al spare NEW-REGION {: rg:^ :}
    rg REGION-ALLOCATOR n ALLOC:BYTES 2drop rg END-REGION ;
@@ -6525,7 +6525,7 @@ HEAVY-SLICE-READ
 : TEST-REGION-CLASSES ( ^ARENA:arena -- ) {: arena:^ :}
    s" regions asking more each time reuse the spares of a class" T-LABEL
    arena ARENA:ALLOCATOR {: al:^ :}
-   al [type] ^block ALLOC:NEW {: spare:^ :}
+   al [type] nullable<block> ALLOC:NEW {: spare:^ :}
    121 40 ?do al spare i 104 * ASK-AND-END loop
    arena ARENA:PEAK 65536 <= TTRUE ;
 
@@ -6534,7 +6534,7 @@ HEAVY-SLICE-READ
 : TEST-REGION-SPLIT ( ^ARENA:arena -- ) {: arena:^ :}
    s" a lasting record is carved from a spare more than twice it" T-LABEL
    arena ARENA:ALLOCATOR {: al:^ :}
-   al [type] ^block ALLOC:NEW {: spare:^ :}
+   al [type] nullable<block> ALLOC:NEW {: spare:^ :}
    al spare REUSING-ALLOCATOR {: lasting:^ :}
    al spare CHUNK-BYTES 4 * ASK-AND-END
    arena ARENA:MARK {: mark:n :}
