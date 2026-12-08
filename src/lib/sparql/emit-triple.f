@@ -8,10 +8,11 @@
 \ binds their COALESCE, a native binding meets it through the columns of
 \ its root, and a constant is held by one of them; a guarded entry's
 \ column is its value only where its guard is true, so the group stays one
-\ FROM item. Where an IN list of untyped constants in a FILTER of the folding
-\ group limits such a variable, the read keeps the rows where a column taking
-\ a member holds one, under its guard, by its key or by its column and digest
-\ IN the members' values, so PostgreSQL finds them by index; none: `false`.
+\ FROM item. Where an IN list of untyped constants, or an `=` of one, in a
+\ FILTER of the folding group limits such a variable, the read keeps the rows
+\ where a column taking a member holds one, under its guard, by its key or by
+\ its column and digest IN the members' values, so PostgreSQL finds them by
+\ index; none: `false`.
 \ PostgreSQL pushes no join condition into a UNION ALL's branches or a
 \ materialized CTE. So where a VALUES column without UNDEF is joined around
 \ the folding group past a UNION or GRAPH, or beside a triple read as one UNION
@@ -35,9 +36,9 @@
 \ that opens it, or a later driver of its run before the first sharing no
 \ variable with the bindings so far, of a source with that F, c and d,
 \ holds a constant IRI or plain string through a key, a variable its
-\ group's keyed IN list limits there, with that list's key match, or a
-\ constant subject at one column, a subject under an EXISTS that `from`
-\ holds it; so PostgreSQL's estimate multiplies
+\ group's keyed IN list or `=` limits there, with its key match, or a
+\ constant subject at one column, a subject under an EXISTS that
+\ `from` holds it; so PostgreSQL's estimate multiplies
 \ in no scope test the constant makes redundant. It does so too when it
 \ reads its subject, a variable, at a column that a read of a source with
 \ `scope` binds at its subject column in the relation, before it or in a
@@ -764,8 +765,19 @@ ENUM row-test scoped unscoped untested ;ENUM
    c 0= if false exit then
    plan state a c ARGUMENT@ v k RECURSE ;
 
-\ The list of a conjunct of test e, through `&&` alone, that is `a IN
-\ (list)`, a SETTLES-TO? v of shape k, and ALL-UNTYPED?; 0 for none.
+\ The plan's one-member list of constant c, made at the first ask.
+: EQ-LIST ( ^plan n -- n )
+   {: plan c:n :}
+   plan TREE {: state :}
+   plan PLAN-EQ-LISTS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT @ {: l:n :}
+      state l NODE-A@ c = if l unloop exit then
+   loop
+   state c 0 CONS {: l:n :} l ls VEC:PUSH ! l ;
+
+\ The list a conjunct of e through `&&` holds a SETTLES-TO? v of shape k in,
+\ 0 for none: an ALL-UNTYPED? IN's, or EQ-LIST of an `=`'s UNTYPED? side.
 : CONJUNCT-IN ( ^plan n n n -- n )
    {: plan e:n v:n k:n :}
    plan TREE {: state :}
@@ -774,10 +786,16 @@ ENUM row-test scoped unscoped untested ;ENUM
       dup 0<> if exit then drop
       plan state e NODE-B@ v k RECURSE exit
    then
-   state e OP-IN OP? 0= if 0 exit then
-   plan state e NODE-A@ v k SETTLES-TO? 0= if 0 exit then
-   state e NODE-B@ {: list:n :}
-   plan list ALL-UNTYPED? if list else 0 then ;
+   state e OP-IN OP? if
+      plan state e NODE-A@ v k SETTLES-TO? 0= if 0 exit then
+      state e NODE-B@ {: list:n :}
+      plan list ALL-UNTYPED? if list else 0 then exit
+   then
+   state e OP-EQ OP? 0= if 0 exit then
+   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   plan a v k SETTLES-TO? plan b UNTYPED? and if plan b EQ-LIST exit then
+   plan b v k SETTLES-TO? plan a UNTYPED? and if plan a EQ-LIST exit then
+   0 ;
 
 \ The list of CONJUNCT-IN in a FILTER of the folding group, 0 for none.
 : GROUP-IN ( ^plan n n -- n )

@@ -2448,9 +2448,8 @@ HEAVY-SLICE-READ
       then 1-
    repeat drop s" " ;
 
-\ A triple whose variable a keyed IN list of its group limits carries that
-\ list's key match on its alias, over F where c is true where its source has
-\ `scope`, or over a rows union's F.
+\ A group's keyed IN list or `=` puts its key match on the triple it limits,
+\ over F where c is true for a source with `scope`, or a rows union's F.
 : TEST-IN-SCOPE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    IN-STORE {: store:str :}  IN-KEYS {: keys:str :}
@@ -2509,6 +2508,14 @@ HEAVY-SLICE-READ
    store keys al PAIR-KEYED-SQL {: g:str :}
    g s" (SELECT u.w AS c1, u.word AS c2, u.id AS c3 FROM k.word_rows AS u WHERE u.ok) AS t1 WHERE t1.c1 = (E'{7}'::bigint[])[1]"
    STR:COUNT-SUB 1 T=
+   s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER(?o IN (\"x\")) }" {: qin:str :}
+   s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER(?o = \"x\") }" {: qeq:str :}
+   s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER(\"x\" = ?o) }" {: qqe:str :}
+   s" an = of a keyed slot whose shape has a type reads as its one-member IN"
+   T-LABEL
+   al TYPED-IN-STORE {: ts:str :}
+   qeq ts keys al PAIR-KEYED-SQL  qin ts keys al PAIR-KEYED-SQL T$=
+   qqe ts keys al PAIR-KEYED-SQL  qin ts keys al PAIR-KEYED-SQL T$=
    s" an IN list with a language-tagged string still reads F where c is true"
    T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:word> ?o FILTER (?o IN (\"x\", \"y\"@en)) }"

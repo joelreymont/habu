@@ -695,6 +695,7 @@ STRUCTURE plan DERIVE addr
    \ +JOINED-VALUES finds apart; NULL-PTR outside a group's fold.
    FIELD collected ^VEC:vector<n>
    FIELD data-sets ^VEC:vector<^data-set>
+   FIELD eq-lists ^VEC:vector<n>
    FIELD optional n  \ the OPTIONAL's group being compiled, else 0
    \ The node whose compile runs.
    FIELD node n

@@ -633,6 +633,7 @@ private
    al 0 [type] node-set VEC:NEW plan PLAN-SETS !
    al 0 [type] node-test VEC:NEW plan PLAN-TESTS !
    al 0 [type] ^data-set VEC:NEW plan PLAN-DATA-SETS !
+   al 0 [type] n VEC:NEW plan PLAN-EQ-LISTS !
    al 0 [type] ^walk VEC:NEW plan PLAN-WALKS !
    al 0 [type] ^spread VEC:NEW plan PLAN-SPREADS !
    al 0 [type] ^item VEC:NEW plan PLAN-AFTER-SLICE !
