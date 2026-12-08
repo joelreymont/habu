@@ -120,10 +120,16 @@ public
 constant BLOCK-BYTES
 private
 create MAIN-BLOCK BLOCK-BYTES SCRATCH-ALLOT
-\ The running task's block, at the start of its user area.
+\ A DATA cell the engine layout reserves that holds an address or none.
+CAST: >OPTION-CELL ( ^u8 -- ^nullable<u8> )
+: OPTION-AT ( n -- ^nullable<u8> ) data-base swap + >OPTION-CELL ;
+\ The running task's block, at the start of its user area, none on the main
+\ thread.
 : BLOCK ( -- ^u8 )
-   USER-BAND:AREA-OFF DATA-CELL @
-   dup NULL-PTR = IF drop MAIN-BLOCK THEN ;
+   USER-BAND:AREA-OFF OPTION-AT @ MATCH nullable
+      none OF MAIN-BLOCK ENDOF
+      some OF ENDOF
+   ;MATCH ;
 : CELL-AT ( n -- ^n ) BLOCK + cell-view ;
 : PTR-AT ( n -- ^^u8 ) BLOCK + 0 ptr-field ;
 
@@ -236,6 +242,11 @@ private
    {: u:n :}
    SAVED-P @ SAVED-BASE SAVED-CAP @ 0 u FIT  SAVED-CAP !  SAVED-P ! ;
 
+\ Unmaps the pending room, if one is mapped.
+: PENDING-UNMAP ( -- )
+   PENDING-CAP @ {: c:n :}
+   c 0 > IF PENDING-P @ c ARENA-UNMAP THEN ;
+
 \ Doubles the pending room until n fit, keeping none of its bytes; false when the
 \ system gives none. Only a build pends, in hb, which maps: no room is the block's.
 : PENDING-ROOM ( n -- bool ) {: u:n :}
@@ -244,7 +255,7 @@ private
    c 0= IF TEXT-FIRST ELSE c THEN
    BEGIN dup u < WHILE 2 * REPEAT {: nc:n :}
    nc map-anon 0 <> IF drop 0 0= 0= EXIT THEN {: q:^ :}
-   c 0 > IF PENDING-P @ c ARENA-UNMAP THEN
+   PENDING-UNMAP
    q PENDING-P !  nc PENDING-CAP !  0 0= ;
 
 
@@ -448,12 +459,18 @@ private
 
 \ Where a top step's token sits: the active file's path, which an inner
 \ `evaluate` never changes. FILE-PATH is private so no program writes it.
-SRCLOC:PATH-CELL RESERVED-PTR-U8-CELL FILE-PATH
+: FILE-PATH ( -- ^nullable<u8> ) SRCLOC:PATH-CELL OPTION-AT ;
+\ The n bytes at a, empty for none.
+: SPAN$ ( nullable<u8> n -- str )
+   swap MATCH nullable
+      none OF drop s" " ENDOF
+      some OF swap >str ENDOF
+   ;MATCH ;
 public
 
 \ The active file's path; empty when no file is being read.
 : PATH$ ( -- str )
-   FILE-PATH @ data-base SRCLOC:PATHLEN-CELL + @ >str ;
+   FILE-PATH @ data-base SRCLOC:PATHLEN-CELL + @ SPAN$ ;
 
 \ The file a rejection names when no file holds its source.
 : NO-FILE$ ( -- str ) s" <input>" ;
@@ -520,26 +537,30 @@ private
 : RUN-BIAS ( -- ^n ) RUN-BIAS-OFF CELL-AT ;
 : CLOSER-A ( -- ^^u8 ) CLOSER-A-OFF PTR-AT ;
 : CLOSER-U ( -- ^n ) CLOSER-U-OFF CELL-AT ;
-: CLOSER-BASE ( -- ^^u8 ) CLOSER-BASE-OFF PTR-AT ;
+: CLOSER-BASE ( -- ^nullable<u8> ) BLOCK CLOSER-BASE-OFF + >OPTION-CELL ;
+: SOURCE-TEXT! ( str -- ) str> SOURCE-U !  SOURCE-A ! ;
+: MAP-TEXT! ( str -- ) str> MAP-U !  MAP-A ! ;
+: CLOSER-TEXT! ( str -- ) str> CLOSER-U !  CLOSER-A ! ;
 public
 : CLOSER-OFF ( -- )
-   NULL-PTR CLOSER-A !  0 CLOSER-U !  NULL-PTR CLOSER-BASE ! ;
+   s" " CLOSER-TEXT!  NULLABLE:NONE CLOSER-BASE ! ;
 private
+\ RUN-A is read only below RUN-N.
 : MAP-OFF ( -- )
-   NULL-PTR MAP-A !  0 MAP-U !  NULL-PTR RUN-A !  0 RUN-N !  0 RUN-BIAS !
+   s" " MAP-TEXT!  0 RUN-N !  0 RUN-BIAS !
    CLOSER-OFF ;
 public
 : SOURCE-OFF ( -- )
-   NULL-PTR SOURCE-A !  0 SOURCE-U !
+   s" " SOURCE-TEXT!
    MAP-OFF ;
 : SOURCE! ( str n n n -- )
    {: s:str line:n col:n byte:n :}
-   s STR:DATA SOURCE-A !  s STR:LEN SOURCE-U !
+   s SOURCE-TEXT!
    line SOURCE-LINE !  col SOURCE-COLUMN !  byte SOURCE-BYTE !
    MAP-OFF ;
 : MAP! ( str ^n n -- )
    {: s:str runs:^ count:n :}
-   s STR:DATA MAP-A !  s STR:LEN MAP-U !  runs RUN-A !  count RUN-N !  0 RUN-BIAS !
+   s MAP-TEXT!  runs RUN-A !  count RUN-N !  0 RUN-BIAS !
    CLOSER-OFF ;
 \ Set after MAP!, which clears it.
 : MAP-BIAS! ( n -- )
@@ -549,10 +570,14 @@ public
 \ rejects it.
 : CLOSER! ( str ^u8 -- )
    {: s:str base:^ :}
-   s STR:DATA CLOSER-A !  s STR:LEN CLOSER-U !  base CLOSER-BASE ! ;
+   s CLOSER-TEXT!  base NULLABLE:SOME CLOSER-BASE ! ;
 : SOURCE$ ( -- str ) SOURCE-A @ SOURCE-U @ >str ;
 \ Whether a closer was given for the text whose first byte is base.
-: CLOSES? ( ^u8 -- bool ) CLOSER-BASE @ - 0= CLOSER-U @ 0 > and ;
+: CLOSES? ( ^u8 -- bool ) {: p:^ :}
+   CLOSER-BASE @ MATCH nullable
+      none OF 0 0= 0= ENDOF
+      some OF p swap - 0=  CLOSER-U @ 0 > and ENDOF
+   ;MATCH ;
 : CLOSER$ ( -- str ) CLOSER-A @ CLOSER-U @ >str ;
 private
 : RUN@ ( n -- n )
@@ -584,7 +609,7 @@ private
 \ empty when no definer built the run.
 : MAP-BUILDER ( n -- str )
    MAP-RUN {: src:n :}
-   src BODY-SOURCE:BUILT? 0= IF NULL-PTR 0 >str EXIT THEN
+   src BODY-SOURCE:BUILT? 0= IF s" " EXIT THEN
    SOURCE-A @ src BODY-SOURCE:BUILT + RUN-BIAS @ - {: s:^ :}
    s  s SOURCE-A @ SOURCE-U @ + TOKEN-LEN >str ;
 \ The separator after a run maps to the byte after the run, where its last
@@ -627,10 +652,10 @@ private
 
 : NOTES ( -- ^n ) NOTES-OFF CELL-AT ;              \ the JSON notes object is open
 : GUTTER ( -- ^n ) GUTTER-OFF CELL-AT ;            \ digits of AT's line, 1 unplaced
-SRCLOC:OWNED-CELL RESERVED-PTR-U8-CELL OWNED
+: OWNED ( -- ^nullable<u8> ) SRCLOC:OWNED-CELL OPTION-AT ;
 SRCLOC:INB-CELL RESERVED-PTR-U8-CELL INPUT-START
 INE-CELL RESERVED-PTR-U8-CELL INPUT-END
-BODY-TEXT:BASE-CELL RESERVED-PTR-U8-CELL BODY-BASE
+: BODY-BASE ( -- ^nullable<u8> ) BODY-TEXT:BASE-CELL OPTION-AT ;
 PENDTKA-CELL RESERVED-PTR-U8-CELL PEND-NAME
 \ AT's place: whether a buffer holds the token, its file, line, column and
 \ byte, the byte after it, and the source line with the bytes before the token.
@@ -657,7 +682,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL PEND-NAME
 : EVAL-TOKEN-A ( -- ^^u8 ) EVAL-TOKEN-A-OFF PTR-AT ;
 : EVAL-TOKEN-U ( -- ^n ) EVAL-TOKEN-U-OFF CELL-AT ;
 : EVAL-LEAD-U ( -- ^n ) EVAL-LEAD-U-OFF CELL-AT ;
-EVAL-TOP-CELL RESERVED-PTR-U8-CELL EVAL-TOP
+: EVAL-TOP ( -- ^nullable<u8> ) EVAL-TOP-CELL OPTION-AT ;
 \ A token no source holds is placed at the token READER-A READER-U the reader
 \ walking the subject is on, an empty one for none, else at RUNNING, the token
 \ the engine read last; the label is followed by a `word` note naming the token
@@ -729,7 +754,7 @@ private
 : ROOT-U ( -- ^n ) ROOT-U-OFF CELL-AT ;
 public
 \ The bytes the loader owns for the active file.
-: OWNED$ ( -- str )   OWNED @ data-base SRCLOC:OWNEDLEN-CELL + @ >str ;
+: OWNED$ ( -- str )   OWNED @ data-base SRCLOC:OWNEDLEN-CELL + @ SPAN$ ;
 \ The root stream's text, set while the loader runs it; empty outside it.
 : ROOT-TEXT! ( str -- ) {: s:str :}   s STR:DATA ROOT-A !  s STR:LEN ROOT-U ! ;
 : ROOT-TEXT$ ( -- str )   ROOT-A @ ROOT-U @ >str ;
@@ -739,12 +764,14 @@ public
    b  INPUT-END @ b - >str ;
 private
 \ REPL lines, never moved, so a token kept past its line names its bytes; a
-\ block cell holds the newest chunk, so no task reads one the REPL unmaps.
-: LINES-NEWEST ( -- ^^u8 ) LINES-OFF PTR-AT ;
-\ A chunk's older chunk, size and free end; then each line, its length first.
+\ block cell holds the newest chunk, none before the first, so no task reads
+\ one the REPL unmaps.
+: LINES-NEWEST ( -- ^nullable<u8> ) BLOCK LINES-OFF + >OPTION-CELL ;
+\ A chunk's older chunk, none for the first, size and free end; then each line,
+\ its length first.
 3 cells constant LINES-HEAD
 
-: CHUNK-OLDER ( ^u8 -- ^u8 ) 0 ptr-field @ ;
+: CHUNK-OLDER ( ^u8 -- nullable<u8> ) >OPTION-CELL @ ;
 : CHUNK-SIZE ( ^u8 -- n ) CELL + cell-view @ ;
 : CHUNK-USED ( ^u8 -- n ) 2 cells + cell-view @ ;
 
@@ -762,30 +789,32 @@ private
       dup p c RECORD-HAS? IF c RECORD$ EXIT THEN
       c over + cell-view @ CELL + +
    REPEAT
-   drop NULL-PTR 0 >str ;
+   drop s" " ;
 
 \ The kept line holding p, looked for from chunk c on; else a zero-length string.
-: CHAIN-LINE ( ^u8 ^u8 -- str ) {: p:^ c:^ :}
-   c NULL-PTR = IF NULL-PTR 0 >str EXIT THEN
-   p c CHUNK-LINE {: s:str :}
-   s STR:LEN 0 <> IF s EXIT THEN
-   p c CHUNK-OLDER RECURSE ;
+: CHAIN-LINE ( ^u8 nullable<u8> -- str ) {: p:^ c :}
+   c MATCH nullable
+      none OF s" " ENDOF
+      some OF {: k:^ :}
+         p k CHUNK-LINE {: s:str :}
+         s STR:LEN 0 <> IF s ELSE p k CHUNK-OLDER RECURSE THEN ENDOF
+   ;MATCH ;
 
 public
 : KEPT-LINE ( ^u8 -- str )
    LINES-NEWEST @ CHAIN-LINE ;
 private
-\ Whether buffer b holds the token t whole; an empty t at its end is held. A
-\ null b, as on a task, which reads no source, holds nothing, a null t included.
+\ Whether buffer b holds the token t whole; an empty t at its end is held. An
+\ empty b, as on a task, which reads no source, holds nothing, an empty t included.
 : HOLDS? ( str str -- bool ) {: b:str t:str :}
-   b STR:DATA NULL-PTR = IF 0 0= 0= EXIT THEN
+   b STR:LEN 0= IF 0 0= 0= EXIT THEN
    t STR:DATA b STR:DATA - {: at:n :}
    at 0 >=  at t STR:LEN + b STR:LEN <= and ;
 \ The kept line holding the token t tu whole, else a zero-length string.
 : KEPT-HOLDING ( str -- str ) {: t:str :}
    t STR:DATA KEPT-LINE {: l:str :}
    l STR:LEN 0 >  l t HOLDS?  and IF l EXIT THEN
-   NULL-PTR 0 >str ;
+   s" " ;
 public
 \ Whether the engine reads file text: an `evaluate` of a slice of the open file
 \ does, of any other string does not.
@@ -825,14 +854,8 @@ private
    b STR:DATA t STR:DATA 1 1 0 POSITION POSITION!
    AT-BYTE @ t STR:LEN + AT-END !
    b t STR:DATA LINE! ;
-\ The run of the pending definition's body text that t lies in, by the runs
-\ the copy records (layout.f BODY-SOURCE): its first byte and its source;
-\ false when t is in no recorded run.
-\ Runs count from the buffer's first byte, and they name this buffer only
-\ while the definition's name lies in it: each REPL line is a copy of its own.
-: INPUT-RUN ( ^u8 -- ^u8 n bool ) {: t:^ :}
-   BODY-BASE @ {: base:^ :}
-   data-base PEND-CELL + @ 0=  base NULL-PTR = or IF t 0 0 0= 0= EXIT THEN
+\ INPUT-RUN in the body text whose first byte is base.
+: BODY-RUN ( ^u8 ^u8 -- ^u8 n bool ) {: t:^ base:^ :}
    t base - {: x:n :}
    x 0 <  x data-base BODYLEN-CELL + @ >= or IF t 0 0 0= 0= EXIT THEN
    data-base BODY-TEXT:COUNT-CELL + @ {: count:n :}
@@ -840,6 +863,17 @@ private
    base data-base BODY-TEXT:CAP-CELL + @ + cell-view {: runs:^ :}
    runs count x RUN-AT {: r:n :}
    base r cells runs + @ +  r 1 + cells runs + @  0 0= ;
+\ The run of the pending definition's body text that t lies in, by the runs
+\ the copy records (layout.f BODY-SOURCE): its first byte and its source;
+\ false when t is in no recorded run.
+\ Runs count from the buffer's first byte, and they name this buffer only
+\ while the definition's name lies in it: each REPL line is a copy of its own.
+: INPUT-RUN ( ^u8 -- ^u8 n bool ) {: t:^ :}
+   data-base PEND-CELL + @ 0= IF t 0 0 0= 0= EXIT THEN
+   BODY-BASE @ MATCH nullable
+      none OF t 0 0 0= 0= ENDOF
+      some OF t swap BODY-RUN ENDOF
+   ;MATCH ;
 \ The bytes of the buffer read that the pending definition's body text
 \ copied the token t tu from; else t.
 : BODY>INPUT ( str -- ^u8 ) {: t:str :}
@@ -860,61 +894,94 @@ private
    SOURCE-U @ 0 >  RUN-N @ 0 > and  t MAP-A @ - MAP-U @ IN-SPAN? and IF
       t MAP-A @ - MAP-BUILDER EXIT
    THEN
-   t INPUT-RUN 0= IF 2drop NULL-PTR 0 >str EXIT THEN nip {: src:n :}
-   src BODY-SOURCE:BUILT? 0= IF NULL-PTR 0 >str EXIT THEN
+   t INPUT-RUN 0= IF 2drop s" " EXIT THEN nip {: src:n :}
+   src BODY-SOURCE:BUILT? 0= IF s" " EXIT THEN
    INPUT-START @ src BODY-SOURCE:BUILT + {: s:^ :}
    s  s INPUT-END @ TOKEN-LEN >str ;
 \ Each evaluate frame saved the input it interrupted, its start, end and read
 \ position (layout.f EVAL-INB), and links to the frame it runs in (EVAL-PREV).
 \ A loaded file and a REPL line run in frames of their own.
 : FRAME@ ( ^u8 n -- ^u8 ) + 0 ptr-field @ ;
-: OUTER ( ^u8 -- ^u8 )   EVAL-PREV FRAME@ ;
+\ The frame or copy a frame's cell at offset n links to, none for none.
+: LINK@ ( ^u8 n -- nullable<u8> ) + >OPTION-CELL @ ;
+: OUTER ( ^u8 -- nullable<u8> )   EVAL-PREV LINK@ ;
 : SAVED$ ( ^u8 -- str ) {: f:^ :}
    f EVAL-INB FRAME@ {: b:^ :}
    b  f EVAL-INE FRAME@ b - >str ;
 \ The loader's frames, innermost first, one per open file: each links to the
 \ frame of the file it interrupted.
-SRCLOC:SOURCE-CELL RESERVED-PTR-U8-CELL LOADER
+: LOADER ( -- ^nullable<u8> ) SRCLOC:SOURCE-CELL OPTION-AT ;
 \ The bytes the open file of frame fr runs; empty until they are read.
 : FRAME-BYTES$ ( ^u8 -- str ) {: fr:^ :}
    fr SRCLOC:FR-SIZE + cell-view @ {: u:n :}
-   u 0 < IF NULL-PTR 0 >str EXIT THEN
-   fr SRCLOC:FR-EXEC-COPY FRAME@ {: c:^ :}
-   c NULL-PTR = IF fr dup SRCLOC:FR-BYTES + cell-view @ + u >str EXIT THEN
-   c u >str ;
+   u 0 < IF s" " EXIT THEN
+   fr SRCLOC:FR-EXEC-COPY LINK@ MATCH nullable
+      none OF fr dup SRCLOC:FR-BYTES + cell-view @ + u >str ENDOF
+      some OF u >str ENDOF
+   ;MATCH ;
 \ The name a record gives the file of frame fr.
 : FRAME-FILE$ ( ^u8 -- str ) {: fr:^ :}
    fr SRCLOC:FR-PATH +  fr SRCLOC:FR-PATHLEN + cell-view @ >str FILE-NAME$ ;
+\ The frame from fr outward whose bytes hold the n bytes at t; none when none
+\ does.
+: HOLDER-FROM ( str nullable<u8> -- nullable<u8> ) {: t:str fr :}
+   fr MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: f:^ :}
+         f FRAME-BYTES$ t HOLDS? IF fr ELSE t f SRCLOC:FR-PREV LINK@ RECURSE THEN
+      ENDOF
+   ;MATCH ;
 \ The frame of the innermost open file whose bytes hold the n bytes at t;
-\ NULL-PTR when none does.
-: HOLDER ( str -- ^u8 ) {: t:str :}
-   LOADER @ dup NULL-PTR = IF EXIT THEN
-   SRCLOC:REC-TOP FRAME@
-   BEGIN dup NULL-PTR = 0= WHILE
-      dup FRAME-BYTES$ t HOLDS? IF EXIT THEN
-      SRCLOC:FR-PREV FRAME@
-   REPEAT ;
+\ none when none does.
+: HOLDER ( str -- nullable<u8> ) {: t:str :}
+   LOADER @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF t swap SRCLOC:REC-TOP LINK@ HOLDER-FROM ENDOF
+   ;MATCH ;
 \ Places the token t tu in the open file holding it; answers whether one does.
 : FILE-PLACE ( str -- bool ) {: t:str :}
-   t HOLDER {: fr:^ :}
-   fr NULL-PTR = IF 0 0= 0= EXIT THEN
-   fr FRAME-BYTES$ t BUFFER-PLACE  fr FRAME-FILE$ PLACE-FILE!  0 0= ;
-\ Whether frame f is the first evaluation its input ran: f interrupted an open
-\ file's bytes, or the frame it runs in is the outermost, a REPL line's.
-: INVOKED? ( ^u8 -- bool ) {: f:^ :}
-   f EVAL-INB FRAME@ 0 >str HOLDER NULL-PTR = 0=
-   f OUTER OUTER NULL-PTR =  or ;
-\ The frame of the first evaluation, outward from the innermost; NULL-PTR when
-\ the input read is no evaluated text.
-: INVOKER ( -- ^u8 )
-   EVAL-TOP @
-   dup NULL-PTR = IF EXIT THEN
-   dup OUTER NULL-PTR = IF drop NULL-PTR EXIT THEN
-   BEGIN dup INVOKED? 0= WHILE OUTER REPEAT ;
+   t HOLDER MATCH nullable
+      none OF 0 0= 0= ENDOF
+      some OF {: fr:^ :}
+         fr FRAME-BYTES$ t BUFFER-PLACE  fr FRAME-FILE$ PLACE-FILE!  0 0= ENDOF
+   ;MATCH ;
+\ Whether frame f, which runs in frame o, is the first evaluation its input
+\ ran: f interrupted an open file's bytes, or o is the outermost, a REPL line's.
+: INVOKED? ( ^u8 ^u8 -- bool ) {: f:^ o:^ :}
+   f EVAL-INB FRAME@ 0 >str HOLDER NULLABLE:SOME?
+   o OUTER NULLABLE:SOME? 0=  or ;
+\ The first evaluation from frame f outward; none when f runs in no frame.
+: INVOKER-FROM ( ^u8 -- nullable<u8> ) {: f:^ :}
+   f OUTER MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: o:^ :}
+         f o INVOKED? IF f NULLABLE:SOME ELSE o RECURSE THEN ENDOF
+   ;MATCH ;
+\ The frame of the first evaluation, outward from the innermost; none when the
+\ input read is no evaluated text.
+: INVOKER ( -- nullable<u8> )
+   EVAL-TOP @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF INVOKER-FROM ENDOF
+   ;MATCH ;
 \ Records the line LINE! found as the evaluated place of the token t tu.
 : EVALUATED! ( str -- ) {: t:str :}
    LINE-A @ EVALUATED-A !  LINE-U @ EVALUATED-U !  LEAD-U @ EVAL-LEAD-U !
    t STR:DATA EVAL-TOKEN-A !  t STR:LEN EVAL-TOKEN-U ! ;
+\ Whether the input a frame from f out to the invoker inv interrupted holds the
+\ token t; records the token's evaluated place.
+: SAVED-HOLDS? ( str nullable<u8> ^u8 -- bool ) {: t:str f inv:^ :}
+   f MATCH nullable
+      none OF
+         s" rejection: the invoker is not on the evaluation chain"
+         EXIT-STATUS:INTERNAL die ENDOF
+      some OF {: g:^ :}
+         g inv = IF 0 0= 0= ELSE
+            g SAVED$ t HOLDS? IF
+               g SAVED$ t STR:DATA LINE!  t EVALUATED!  0 0=
+            ELSE t g OUTER inv RECURSE THEN
+         THEN ENDOF
+   ;MATCH ;
 \ Whether an evaluated text inside the invoker inv holds the token t tu: the
 \ buffer read, or one an inner frame interrupted. Records the token's evaluated
 \ place, and answers the token in that text.
@@ -924,14 +991,7 @@ SRCLOC:SOURCE-CELL RESERVED-PTR-U8-CELL LOADER
       INPUT$ s STR:DATA LINE!  s EVALUATED!
       s STR:DATA 0 0= EXIT
    THEN
-   EVAL-TOP @ BEGIN dup inv = 0= WHILE
-      dup SAVED$ t HOLDS? IF
-         SAVED$ t STR:DATA LINE!  t EVALUATED!
-         t STR:DATA 0 0= EXIT
-      THEN
-      OUTER
-   REPEAT drop
-   t STR:DATA 0 0= 0= ;
+   t STR:DATA  t EVAL-TOP @ inv SAVED-HOLDS? ;
 \ The token in b that ends at or before p: back over blanks, then over the
 \ token's bytes, never before b; empty when only blanks stand between them.
 : TOKEN-BEFORE ( ^u8 ^u8 -- str ) {: b:^ p:^ :}
@@ -951,6 +1011,25 @@ SRCLOC:SOURCE-CELL RESERVED-PTR-U8-CELL LOADER
    -1 EVALUATED !
    k FILE-PLACE IF EXIT THEN
    b k BUFFER-PLACE NO-FILE$ PLACE-FILE! ;
+\ IN-EVALUATED? of t at the invoker; false when there is none.
+: INVOKED-HOLDS? ( str -- bool ) {: t:str :}
+   INVOKER MATCH nullable
+      none OF 0 0= 0= ENDOF
+      some OF t swap IN-EVALUATED? nip ENDOF
+   ;MATCH ;
+\ FILE-TOKEN$ of a, which an evaluated text inside the invoker inv may hold:
+\ the token inv's input read as the evaluation began, in an open file.
+: INVOKED-TOKEN$ ( str ^u8 -- str ) {: a:str inv:^ :}
+   a inv IN-EVALUATED? nip 0= IF s" " EXIT THEN
+   inv INVOKE-TOKEN {: k:str :}
+   k STR:LEN 0 >  k HOLDER NULLABLE:SOME?  and IF k EXIT THEN
+   s" " ;
+\ Places t where the invoker inv ran it, when an evaluated text inside inv
+\ holds t; answers whether that placed it.
+: EVALUATED-PLACE ( str ^u8 -- bool ) {: t:str inv:^ :}
+   t inv IN-EVALUATED? nip 0= IF 0 0= 0= EXIT THEN
+   inv INVOKE-PLACE  PLACED @ 0= 0= IF 0 0= EXIT THEN
+   0 EVALUATED !  0 0= 0= ;
 public
 \ Whether one source a rejection places from holds the token p n whole while
 \ the rejection is written: the armed source, the given closer's bytes, an open
@@ -960,25 +1039,21 @@ public
 : HELD? ( str -- bool ) {: s:str :}
    s ARMED? IF 0 0= EXIT THEN
    CLOSER$ s HOLDS? IF 0 0= EXIT THEN
-   s HOLDER NULL-PTR = 0= IF 0 0= EXIT THEN
+   s HOLDER NULLABLE:SOME? IF 0 0= EXIT THEN
    ROOT-TEXT$ s HOLDS? IF 0 0= EXIT THEN
    s KEPT-HOLDING STR:LEN 0 > IF 0 0= EXIT THEN
-   INVOKER {: inv:^ :}
-   inv NULL-PTR = IF 0 0= 0= EXIT THEN
-   s inv IN-EVALUATED? nip ;
+   s INVOKED-HOLDS? ;
 \ The open file's token a record at t tu would place at now, by PLACE's file
 \ branches; empty for none. It places there while that file stays open.
 : FILE-TOKEN$ ( str -- str ) {: t:str :}
    t STR:DATA BUILDER {: b:str :}
    b STR:LEN 0 > IF b ELSE t THEN {: a:str :}
    a BODY>INPUT a STR:LEN >str {: s:str :}
-   s HOLDER NULL-PTR = 0= IF s EXIT THEN
-   INVOKER {: inv:^ :}
-   inv NULL-PTR = IF NULL-PTR 0 >str EXIT THEN
-   a inv IN-EVALUATED? nip 0= IF NULL-PTR 0 >str EXIT THEN
-   inv INVOKE-TOKEN {: k:str :}
-   k STR:LEN 0 >  k HOLDER NULL-PTR = 0=  and IF k EXIT THEN
-   NULL-PTR 0 >str ;
+   s HOLDER NULLABLE:SOME? IF s EXIT THEN
+   INVOKER MATCH nullable
+      none OF s" " ENDOF
+      some OF a swap INVOKED-TOKEN$ ENDOF
+   ;MATCH ;
 private
 \ Places the token t tu in the armed source holding its first byte, else an
 \ open file's bytes, else an evaluated text, which places it where the
@@ -990,13 +1065,10 @@ private
    t STR:DATA BUILDER STR:LEN 0 > IF 0 0= 0= EXIT THEN
    t BODY>INPUT t STR:LEN >str {: s:str :}
    s FILE-PLACE IF 0 0= EXIT THEN
-   INVOKER {: inv:^ :}
-   inv NULL-PTR = 0= IF
-      t inv IN-EVALUATED? nip IF
-         inv INVOKE-PLACE  PLACED @ 0= 0= IF 0 0= EXIT THEN
-         0 EVALUATED !
-      THEN
-   THEN
+   INVOKER MATCH nullable
+      none OF 0 0= 0= ENDOF
+      some OF t swap EVALUATED-PLACE ENDOF
+   ;MATCH IF 0 0= EXIT THEN
    INPUT$ s HOLDS? IF INPUT$ s BUFFER-PLACE NO-FILE$ PLACE-FILE!  0 0= EXIT THEN
    s KEPT-HOLDING {: l:str :}
    l STR:LEN 0 > IF l s BUFFER-PLACE NO-FILE$ PLACE-FILE!  0 0= EXIT THEN
@@ -1009,12 +1081,10 @@ public
    p BUILDER STR:LEN 0 > IF 0 0= 0= EXIT THEN
    p 1 >str {: t:str :}
    t BODY>INPUT 1 >str {: s:str :}
-   s HOLDER NULL-PTR = 0= IF 0 0= EXIT THEN
+   s HOLDER NULLABLE:SOME? IF 0 0= EXIT THEN
    INPUT$ s HOLDS? IF 0 0= EXIT THEN
    t KEPT-HOLDING STR:LEN 0 > IF 0 0= EXIT THEN
-   INVOKER {: inv:^ :}
-   inv NULL-PTR = IF 0 0= 0= EXIT THEN
-   t inv IN-EVALUATED? nip ;
+   t INVOKED-HOLDS? ;
 private
 \ Whether a tool named a file while the file being read is not labelled: that
 \ file is then the tool's own.
@@ -1510,21 +1580,23 @@ private
 : CHUNK-USED! ( n ^u8 -- ) 2 cells + cell-view ! ;
 
 \ A chunk after older, with room for a line of u bytes.
-: CHUNK-NEW ( ^u8 n -- ^u8 ) {: older:^ u:n :}
+: CHUNK-NEW ( nullable<u8> n -- ^u8 ) {: older u:n :}
    LINES-HEAD CELL + u + LINES-CHUNK max {: size:n :}
    size map-anon 0 <> IF drop size s" a REPL line" MAP-PASS THEN {: c:^ :}
-   older c 0 ptr-field !
+   older c >OPTION-CELL !
    size c CELL + cell-view !
    LINES-HEAD c CHUNK-USED!
-   c LINES-NEWEST !
+   c NULLABLE:SOME LINES-NEWEST !
    c ;
 
 \ The newest chunk if a line of u bytes fits at its free end, else a new one.
 : CHUNK-ROOM ( n -- ^u8 ) {: u:n :}
-   LINES-NEWEST @ {: c:^ :}
-   c NULL-PTR = IF c u CHUNK-NEW EXIT THEN
-   c CHUNK-USED CELL + u + c CHUNK-SIZE > IF c u CHUNK-NEW EXIT THEN
-   c ;
+   LINES-NEWEST @ {: newest :}
+   newest MATCH nullable
+      none OF newest u CHUNK-NEW ENDOF
+      some OF {: c:^ :}
+         c CHUNK-USED CELL + u + c CHUNK-SIZE > IF newest u CHUNK-NEW ELSE c THEN ENDOF
+   ;MATCH ;
 
 public
 \ The kept copy of line a u.
@@ -1538,13 +1610,16 @@ public
 
 \ Unmaps every chunk but the first and empties the first.
 : DROP-LINES ( -- )
-   LINES-NEWEST @ {: c:^ :}
-   c NULL-PTR = IF EXIT THEN
-   c CHUNK-OLDER {: o:^ :}
-   o NULL-PTR = IF LINES-HEAD c CHUNK-USED! EXIT THEN
-   o LINES-NEWEST !
-   c c CHUNK-SIZE ARENA-UNMAP
-   RECURSE ;
+   LINES-NEWEST @ MATCH nullable
+      none OF ENDOF
+      some OF {: c:^ :}
+         c CHUNK-OLDER {: o :}
+         o NULLABLE:SOME? IF
+            o LINES-NEWEST !
+            c c CHUNK-SIZE ARENA-UNMAP
+            RECURSE
+         ELSE LINES-HEAD c CHUNK-USED! THEN ENDOF
+   ;MATCH ;
 
 private
 : DUPLICATE-OPEN ( str str -- ) {: s:str t:str :}
@@ -1738,7 +1813,7 @@ public
    TEXT-P @ TEXT-BASE TEXT-CAP @ ROOM-FREE
    HELD-P @ HELD-BASE HELD-CAP @ ROOM-FREE
    SAVED-P @ SAVED-BASE SAVED-CAP @ ROOM-FREE
-   PENDING-P @ NULL-PTR PENDING-CAP @ ROOM-FREE
+   PENDING-UNMAP
    LABELS-P @ LABELS-BASE LABELS-CAP @ ROOM-FREE
    BLOCK CELLS-BYTES >span ARENA-ZERO ;
 ;package

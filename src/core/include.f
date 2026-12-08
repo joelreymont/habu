@@ -23,16 +23,21 @@ create INCLUDE-PATH PATH-CAP 1 + allot
 
 package REQUIRE-REG
 private
+EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
+EXPORT POINTER-STORAGE:PTR-TABLE-BASE
+EXPORT POINTER-STORAGE:TABLE-BASE
 
-\ A DATA block of (offset, length, file id) triples followed by path bytes.
-PERSISTED-PTR-VARIABLE FROZEN
+\ A DATA block of (offset, length, file id) triples followed by path bytes,
+\ read only below PREFIX-N.
+PERSISTED-TABLE-BASE FROZEN
 \ One movable mapping: entry i's path pointer, ENTRY-CAP cells on (ENTRY-LENS) its
 \ length, ENTRY-CAP further (ENTRY-IDS) its file id; path chunks never move.
-PERSISTED-PTR-U8-TABLE-VARIABLE ENTRIES
-PERSISTED-PTR-VARIABLE ENTRY-LENS
-PERSISTED-PTR-VARIABLE ENTRY-IDS
+PTR-TABLE-BASE ENTRIES
+TABLE-BASE ENTRY-LENS
+TABLE-BASE ENTRY-IDS
 variable ENTRY-CAP
-PERSISTED-PTR-VARIABLE CHUNK
+\ The newest path chunk, none before the first.
+TYPED-VARIABLE CHUNK nullable<n>
 variable PREFIX-N
 
 ;package
@@ -1139,17 +1144,14 @@ CAST: >COLS ( ^u8 -- ^^u8 )
 : ENTRIES-RELEASE ( -- )
    ENTRY-CAP @ 0= if exit then
    ENTRIES @ ENTRY-CAP @ COLS-UNMAP
-   NULL-PTR ENTRIES !
-   NULL-PTR ENTRY-LENS !
-   NULL-PTR ENTRY-IDS !
    0 ENTRY-CAP ! ;
 
-CAST: CHUNK-LINK ( ^n -- ^^n )
+CAST: CHUNK-LINK ( ^n -- ^nullable<n> )
 
-: CHUNK-PREV@ ( ^n -- ^n )
+: CHUNK-PREV@ ( ^n -- nullable<n> )
    CHUNK-LINK @ ;
 
-: CHUNK-PREV! ( ^n ^n -- )
+: CHUNK-PREV! ( nullable<n> ^n -- )
    CHUNK-LINK ! ;
 
 : CHUNK-ROOM@ ( ^n -- n )
@@ -1168,40 +1170,53 @@ CAST: CHUNK-LINK ( ^n -- ^^n )
    CHUNK-ROOM@ CHUNK-HEAD + ;
 
 : CHUNK-NEW-ROOM ( n -- n ) {: u:n :}
-   CHUNK @ NULL-PTR = if u $1000 max exit then
-   CHUNK @ CHUNK-ROOM@ {: old:n :}
-   old CHUNK-LIMIT 2 / <= if old 2 * u max else u then ;
+   CHUNK @ MATCH nullable
+      none OF u $1000 max ENDOF
+      some OF CHUNK-ROOM@ {: old:n :}
+         old CHUNK-LIMIT 2 / <= if old 2 * u max else u then ENDOF
+   ;MATCH ;
 
-: CHUNK-NEW ( n -- )
+: CHUNK-NEW ( n -- ^n )
    CHUNK-NEW-ROOM {: room:n :}
-   CHUNK @ {: prev:^ :}
    room CHUNK-HEAD + map-anon 0 <> if
       drop room CHUNK-HEAD + s" a path chunk" s" " REJECTION:MAP-PASS-FILE
    then
-   {: fresh:^ :}
-   fresh CHUNK !
-   prev CHUNK @ CHUNK-PREV!
-   room CHUNK @ CELL + !
-   0 CHUNK @ CHUNK-USED! ;
+   CELL-VIEW {: fresh:^ :}
+   CHUNK @ fresh CHUNK-PREV!
+   room fresh CELL + !
+   0 fresh CHUNK-USED!
+   fresh NULLABLE:SOME CHUNK !
+   fresh ;
+
+\ The chunk u more bytes go in: the newest if they fit, else a new one.
+: CHUNK-FOR ( n -- ^n ) {: u:n :}
+   CHUNK @ MATCH nullable
+      none OF u CHUNK-NEW ENDOF
+      some OF {: c:^ :}
+         u c CHUNK-ROOM@ c CHUNK-USED@ - > if u CHUNK-NEW else c then ENDOF
+   ;MATCH ;
 
 : CHUNK-SPACE ( n -- ^u8 ) {: u:n :}
-   CHUNK @ NULL-PTR = if
-      u CHUNK-NEW
-   else
-      u CHUNK @ CHUNK-ROOM@ CHUNK @ CHUNK-USED@ - > if u CHUNK-NEW then
-   then
-   CHUNK @ {: chunk:^ :}
+   u CHUNK-FOR {: chunk:^ :}
    chunk CHUNK-USED@ {: used:n :}
    used u + chunk CHUNK-USED!
    chunk CHUNK-DATA used + ;
 
+: CHUNK-UNMAP ( ^n -- )
+   dup CHUNK-BYTES munmap 0 < if
+      s" require: cannot release a path chunk" INCLUDE-DIE
+   then ;
+
+\ Unmaps chunk c and every chunk before it.
+: CHUNKS-UNMAP ( nullable<n> -- )
+   MATCH nullable
+      none OF ENDOF
+      some OF dup CHUNK-PREV@ swap CHUNK-UNMAP RECURSE ENDOF
+   ;MATCH ;
+
 : CHUNKS-RELEASE ( -- )
-   CHUNK @ begin dup NULL-PTR <> while
-      dup CHUNK-PREV@ swap dup CHUNK-BYTES munmap 0 < if
-         s" require: cannot release a path chunk" INCLUDE-DIE
-      then
-   repeat drop
-   NULL-PTR CHUNK ! ;
+   CHUNK @ CHUNKS-UNMAP
+   NULLABLE:NONE CHUNK ! ;
 
 : CHUNK-CONTAINS? ( ^n ^u8 -- bool ) {: chunk:^ path:^ :}
    path chunk CHUNK-DATA - {: off:n :}
@@ -1209,15 +1224,21 @@ CAST: CHUNK-LINK ( ^n -- ^^n )
 
 : CHUNK-TRIM-TO ( ^n str -- ) {: chunk:^ path:str :}
    path STR:DATA chunk CHUNK-DATA - path STR:LEN + chunk CHUNK-USED!
-   chunk CHUNK ! ;
+   chunk NULLABLE:SOME CHUNK ! ;
 
-: CHUNKS-TRIM ( str -- ) {: path:str :}
-   CHUNK @ begin dup NULL-PTR <> while
-      dup path STR:DATA CHUNK-CONTAINS? if path CHUNK-TRIM-TO exit then
-      dup CHUNK-PREV@ swap dup CHUNK-BYTES munmap 0 < if
-         s" require: cannot release a path chunk" INCLUDE-DIE
-      then
-   repeat drop ;
+\ Trims to the chunk from c back that holds path, unmapping the newer ones.
+: CHUNKS-TRIM-FROM ( nullable<n> str -- ) {: c path:str :}
+   c MATCH nullable
+      none OF ENDOF
+      some OF {: k:^ :}
+         k path STR:DATA CHUNK-CONTAINS? if
+            k path CHUNK-TRIM-TO
+         else
+            k CHUNK-PREV@  k CHUNK-UNMAP  path RECURSE
+         then ENDOF
+   ;MATCH ;
+
+: CHUNKS-TRIM ( str -- ) CHUNK @ swap CHUNKS-TRIM-FROM ;
 
 : ROUND-CELL ( n -- n ) {: bytes:n :}
    bytes CELL mod {: rem:n :}
@@ -1317,7 +1338,6 @@ public
       CHUNKS-RELEASE
       ENTRIES-RELEASE
       CLAMP
-      REQUIRE-N @ 0= if NULL-PTR FROZEN ! then
       exit
    then
    LIVE-BYTES PACK-BYTES {: bytes:n :}
@@ -1592,10 +1612,7 @@ SELECTED-INSTALL
 \ request token, empty for one no frame holds; RUN-PROGRAM, WITH-BYTES and
 \ WITH-SUPPLIED bind it empty. Each binds it for its load and puts the
 \ previous one back when the load ends.
-PTR-VARIABLE REQUEST-AT-A
-variable REQUEST-AT-U
-: REQUEST-AT! ( str -- ) dup STR:LEN REQUEST-AT-U !  STR:DATA REQUEST-AT-A ! ;
-: REQUEST-AT$ ( -- str ) REQUEST-AT-A @ REQUEST-AT-U @ >str ;
+TYPED-VARIABLE REQUEST-AT str SCRATCH-ONLY
 
 public
 
@@ -1964,6 +1981,7 @@ EXPORT BOOT:xt!
 package SOURCE-EVENT
 EXPORT LOADER:INCLUDE-DIE
 EXPORT LOADER:LOADER-TOKEN-SPAN
+EXPORT POINTER-STORAGE:TABLE-BASE
 
 13 constant EVENT-FIELDS
 EVENT-FIELDS cells constant EVENT-BYTES
@@ -1982,8 +2000,8 @@ private
 
 \ Mappings that grow as events arrive; the pool holds each event's paths and
 \ roots, a root stored once. Each CAP counts its mapping's bytes, 0 unmapped.
-PTR-VARIABLE EVENT-RECS
-PTR-VARIABLE EVENT-POOL
+TABLE-BASE EVENT-RECS
+TABLE-BASE EVENT-POOL
 variable EVENT-RECS-CAP
 variable EVENT-POOL-CAP
 variable EVENT-N
@@ -2026,9 +2044,9 @@ public
 \ no path of the machine that recorded them and no address of a mapping.
 : RESET ( -- )
    EVENT-RECS@ EVENT-RECS-CAP @ EVENT-UNMAP
-   NULL-PTR EVENT-RECS !  0 EVENT-RECS-CAP !  0 EVENT-N !
+   0 EVENT-RECS-CAP !  0 EVENT-N !
    EVENT-POOL@ EVENT-POOL-CAP @ EVENT-UNMAP
-   NULL-PTR EVENT-POOL !  0 EVENT-POOL-CAP !  0 EVENT-POOL-N ! ;
+   0 EVENT-POOL-CAP !  0 EVENT-POOL-N ! ;
 
 private
 
@@ -2199,9 +2217,11 @@ $1000 constant ROOM-MIN
 \ A frame's FR-PREV, FR-EXEC-COPY and FR-EVAL-PTR cells hold addresses; its
 \ other header cells hold counts, flags and stamps, and its bytes follow them.
 CAST: FRAME-CELLS ( ^u8 -- ^^u8 )
+\ FR-EXEC-COPY: the copy of the file a shebang line made, none for no copy.
+CAST: >COPY-CELL ( ^u8 -- ^nullable<u8> )
 : FRAME-PREV ( ^u8 -- ^^u8 ) FRAME-CELLS FR-PREV CELL / ptr-field ;
-: FRAME-EXEC-COPY ( ^u8 -- ^^u8 )
-   FRAME-CELLS FR-EXEC-COPY CELL / ptr-field ;
+: FRAME-EXEC-COPY ( ^u8 -- ^nullable<u8> )
+   FR-EXEC-COPY + >COPY-CELL ;
 : FRAME-EVAL-PTR ( ^u8 -- ^^u8 )
    FRAME-CELLS FR-EVAL-PTR CELL / ptr-field ;
 
@@ -2225,32 +2245,36 @@ CAST: FRAME-CELLS ( ^u8 -- ^^u8 )
 
 : FRAME-EXEC-SOURCE ( ^u8 -- ^u8 )
    {: frame:^ :}
-   frame FRAME-EXEC-COPY @ dup 0= if
-      drop frame dup HEADER +
-   then ;
+   frame FRAME-EXEC-COPY @ MATCH nullable
+      none OF frame dup HEADER + ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ Rejections are placed by these four cells alone: PUBLISH-LOCATION sets them to
-\ the top frame's file, or 0 for none (the REPL, stdin, boot prefix, root runs).
+\ the top frame's file, or none and 0 for none (the REPL, stdin, boot prefix,
+\ root runs).
+CAST: >LOCATION ( ^u8 -- ^nullable<u8> )
+: LOCATION ( n -- ^nullable<u8> ) data-base swap + >LOCATION ;
+
 : PUBLISH-NONE ( -- )
-   0 data-base SRCLOC:PATH-CELL + !
+   NULLABLE:NONE SRCLOC:PATH-CELL LOCATION !
    0 data-base SRCLOC:PATHLEN-CELL + !
-   0 data-base SRCLOC:OWNED-CELL + !
+   NULLABLE:NONE SRCLOC:OWNED-CELL LOCATION !
    0 data-base SRCLOC:OWNEDLEN-CELL + ! ;
 
 : PUBLISH-FRAME ( ^u8 -- ) {: frame:^ :}
    FILE-POS-CLEAR
    frame 0= if PUBLISH-NONE exit then
    frame FR-ROOT-RUNS + CELL-VIEW @ 0 > if PUBLISH-NONE exit then
-   frame FR-PATH + NULL-PTR - data-base SRCLOC:PATH-CELL + !
+   frame FR-PATH + NULLABLE:SOME SRCLOC:PATH-CELL LOCATION !
    frame FR-PATHLEN + CELL-VIEW @ data-base SRCLOC:PATHLEN-CELL + !
    frame FR-SIZE + CELL-VIEW @ dup 0 < if
-      drop 0 data-base SRCLOC:OWNED-CELL + !
+      drop NULLABLE:NONE SRCLOC:OWNED-CELL LOCATION !
       0 data-base SRCLOC:OWNEDLEN-CELL + !
       exit
    then
    data-base SRCLOC:OWNEDLEN-CELL + !
-   frame FRAME-EXEC-SOURCE NULL-PTR -
-      data-base SRCLOC:OWNED-CELL + ! ;
+   frame FRAME-EXEC-SOURCE NULLABLE:SOME SRCLOC:OWNED-CELL LOCATION ! ;
 
 : PUBLISH-LOCATION ( -- ) TOP@ PUBLISH-FRAME ;
 
@@ -2290,7 +2314,7 @@ private
    ROOM-MIN frame FR-ROOM + CELL-VIEW !
    -1 frame FR-SIZE + CELL-VIEW !
    head frame FR-BYTES + CELL-VIEW !
-   NULL-PTR frame FRAME-EXEC-COPY !
+   NULLABLE:NONE frame FRAME-EXEC-COPY !
    0 frame FR-EVAL-OK + CELL-VIEW !
    0 frame FR-ROOT-RUNS + CELL-VIEW !
    0 frame FR-CTIME-SEC + CELL-VIEW !
@@ -2312,12 +2336,15 @@ private
 : POP ( -- )
    s" SOURCE-ROOT:POP" CHECK-ACTIVE
    TOP@ {: frame:^ :}
-   frame FRAME-EXEC-COPY @ {: copy:^ :}
+   frame FRAME-EXEC-COPY @ {: copy :}
    frame FR-SIZE + CELL-VIEW @ 1 max {: copyu:n :}
    frame FRAME-PREV @ TOP!
    frame FR-WAS + CELL-VIEW @ REQUIRES:CURRENT!
    PUBLISH-LOCATION
-   copy 0= if 0 else copy copyu munmap then {: copyrc:n :}
+   copy MATCH nullable
+      none OF 0 ENDOF
+      some OF copyu munmap ENDOF
+   ;MATCH {: copyrc:n :}
    frame dup MAPPED munmap 0 < copyrc 0 < or if
       s" include: cannot release a source frame" INCLUDE-DIE then ;
 
@@ -2361,7 +2388,7 @@ private
 \ that asked for it, whose frame it publishes; an entry's has no place.
 : ASKED-AT$ ( -- str )
    TOP@ FRAME-PREV @ {: prev:^ :}
-   prev 0= if s" " else prev PUBLISH-FRAME REQUEST-AT$ then ;
+   prev 0= if s" " else prev PUBLISH-FRAME REQUEST-AT @ then ;
 
 \ GROW publishes the top frame, so the read takes ASKED-AT$ after it; the top is
 \ published again once the bytes are in.
@@ -2508,7 +2535,7 @@ private
          {: copy:^ :}
          a copy u BYTE-COPY
          copy u SHEBANG-COMMENT
-         copy TOP@ FRAME-EXEC-COPY !
+         copy NULLABLE:SOME TOP@ FRAME-EXEC-COPY !
          PUBLISH-LOCATION
       then
    then ;
@@ -2565,18 +2592,18 @@ private
 
 \ The declaration open in the running source, as its declarer records it: the
 \ source token that opened it, its closer's spelling and the action that
-\ abandons it. CLOSER-U is 0 while none is open.
-PTR-VARIABLE OPENER-A
-variable OPENER-U
-PTR-VARIABLE CLOSER-A
-variable CLOSER-U
+\ abandons it. CLOSER is empty while none is open.
+TYPED-VARIABLE OPENER str SCRATCH-ONLY
+TYPED-VARIABLE CLOSER str SCRATCH-ONLY
 TYPED-VARIABLE ABANDON-XT [ -- ]
 \ Counts the declarations OPENED records: the open one is always the newest.
 variable DECL-SERIAL
 
+: DECL-OPEN? ( -- bool ) CLOSER @ STR:LEN 0 <> ;
+
 \ A declaration is open that the text whose mark is n opened.
 : OPEN-SINCE? ( n -- bool )
-   DECL-SERIAL @ <  CLOSER-U @ 0 <> and ;
+   DECL-SERIAL @ <  DECL-OPEN? and ;
 
 : TICKED ( str -- )
    96 REJECTION:EMIT1  REJECTION:EMIT-STR  96 REJECTION:EMIT1 ;
@@ -2623,13 +2650,13 @@ public
 private
 
 : CLOSED ( -- )
-   0 CLOSER-U ! ;
+   s" " CLOSER ! ;
 
 \ A declaration opening while another is open rejects the open one and
 \ abandons both.
 : NESTED-REJECT ( str [ -- ] -- ) {: t:str q :}
-   CLOSER-U @ 0 <> if
-      OPENER-A @ OPENER-U @ >str CLOSER-A @ CLOSER-U @ >str t UNCLOSED
+   DECL-OPEN? if
+      OPENER @ CLOSER @ t UNCLOSED
       ABANDON-XT @ execute  q execute  CLOSED
       EXIT-STATUS:REJECTED REJECTION:STOP
    then ;
@@ -2637,16 +2664,15 @@ private
 \ Registers the declaration t tu opens, which c cu closes and q abandons.
 : OPENED ( str str [ -- ] -- ) {: t:str c:str q :}
    t q NESTED-REJECT
-   t STR:DATA OPENER-A !  t STR:LEN OPENER-U !
-   c STR:DATA CLOSER-A !  c STR:LEN CLOSER-U !  q ABANDON-XT !
+   t OPENER !  c CLOSER !  q ABANDON-XT !
    1 DECL-SERIAL +! ;
 
 public
 
 \ The open declaration's opener token; empty when none is open.
 : OPENER$ ( -- str )
-   CLOSER-U @ 0= if NULL-PTR 0 >str exit then
-   OPENER-A @ OPENER-U @ >str ;
+   DECL-OPEN? 0= if s" " exit then
+   OPENER @ ;
 
 private
 
@@ -2657,15 +2683,15 @@ private
 \ A text ending with a declaration it opened still open rejects it.
 : TEXT-END ( n -- )
    OPEN-SINCE? 0= if exit then
-   OPENER-A @ OPENER-U @ >str CLOSER-A @ CLOSER-U @ >str NULL-PTR 0 >str UNCLOSED
+   OPENER @ CLOSER @ s" " UNCLOSED
    ABANDON-XT @ execute  CLOSED
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 \ Load word w wu begins a load: a declaration still open is rejected at its
 \ opener, so none spans a load.
 : LOAD-BEGINS ( str -- ) {: w:str :}
-   CLOSER-U @ 0= if exit then
-   OPENER-A @ OPENER-U @ >str CLOSER-A @ CLOSER-U @ >str
+   DECL-OPEN? 0= if exit then
+   OPENER @ CLOSER @
    w STR:DATA w STR:LEN SRCLOC:SPELLED drop >str
    UNCLOSED-LOAD
    ABANDON-XT @ execute  CLOSED
@@ -2781,9 +2807,9 @@ public
    path CURRENT$ FILE-ID {: id:n :}
    path PROGRAM? if id PROGRAM-ID ! then
    id PUSH
-   REQUEST-AT$ {: ra:str :}  s" " REQUEST-AT!
+   REQUEST-AT @ {: ra:str :}  s" " REQUEST-AT !
    [: LOAD-UNIT ;] catch {: rc:n :}
-   ra REQUEST-AT!
+   ra REQUEST-AT !
    POP
    was 0 <> if was PROGRAM-ID ! then  \ an outermost run's id stays, for an exit hook
    rc 0= 0= if rc throw then ;
@@ -2795,9 +2821,9 @@ private
 \ is the one a load that throws before it commits removes, or NO-ENTRY.
 : LOAD-RUN ( str str str n n -- )
    {: t:str w:str s:str id:n entry:n :}
-   REQUEST-AT$ {: ra:str :}  t REQUEST-AT!
+   REQUEST-AT @ {: ra:str :}  t REQUEST-AT !
    [: w s id entry LOAD-RAW ;] catch {: rc:n :}
-   ra REQUEST-AT!
+   ra REQUEST-AT !
    rc 0 <> if rc throw then ;
 
 public
@@ -2811,12 +2837,12 @@ public
    s" SOURCE-ROOT:WITH-BYTES" path BUILD-REJECT
    path CONFINE INCLUDE-PATH0 drop
    s" SOURCE-ROOT:WITH-BYTES" root ROOT-ENTER {: old:str base:n :}
-   REQUEST-AT$ {: ra:str :}  s" " REQUEST-AT!
+   REQUEST-AT @ {: ra:str :}  s" " REQUEST-AT !
    TOKEN-CLEAR {: t:str :}
    id q [: WITH-BYTES-CURRENT ;] catch {: rc:n :}
    2drop
    t STR:DATA t STR:LEN SRCLOC:TOKEN!
-   ra REQUEST-AT!
+   ra REQUEST-AT !
    old base ROOT-LEAVE
    rc 0= 0= if rc throw then ;
 
@@ -2828,12 +2854,12 @@ public
    s" SOURCE-ROOT:WITH-SUPPLIED" path BUILD-REJECT
    path CONFINE INCLUDE-PATH0 drop
    s" SOURCE-ROOT:WITH-SUPPLIED" root ROOT-ENTER {: old:str base:n :}
-   REQUEST-AT$ {: ra:str :}  s" " REQUEST-AT!
+   REQUEST-AT @ {: ra:str :}  s" " REQUEST-AT !
    TOKEN-CLEAR {: t:str :}
    src id q [: WITH-SUPPLIED-CURRENT ;] catch {: rc:n :}
    2drop drop
    t STR:DATA t STR:LEN SRCLOC:TOKEN!
-   ra REQUEST-AT!
+   ra REQUEST-AT !
    old base ROOT-LEAVE
    rc 0= 0= if rc throw then ;
 
@@ -2934,7 +2960,7 @@ public
    {: s:str :}
    s" script-required" LOAD-BEGINS
    s" script-required" s
-   NULL-PTR 0 >str s [: drop ENTRY-RESOLVE ;] LOADER:RESOLVE  REQUIRE-BODY ;
+   s" " s [: drop ENTRY-RESOLVE ;] LOADER:RESOLVE  REQUIRE-BODY ;
 
 ;package
 
