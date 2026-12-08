@@ -187,9 +187,8 @@ private
    v 0< if false exit then
    cols v FIND-VAR -1 > ;
 
-\ Whether the fixes give variable v a constant PostgreSQL pushes into each
-\ branch: a BIND's or an equality's term, or a column of a one-row VALUES,
-\ whose constants it pulls up; not a conjunct's verdict.
+\ Whether the fixes give v a constant PostgreSQL pushes into each branch: a
+\ BIND's or equality's term, or a one-row VALUES column; not a verdict.
 : FIXED-TERM? ( ^plan ^fixes n -- bool )
    {: plan fx:^ v:n :}
    plan TREE {: state :}
@@ -203,9 +202,8 @@ private
       x FIX-NEXT @
    repeat drop false ;
 
-\ Whether a BIND or a one-row VALUES of the group's items, or a group
-\ FILTER equality, fixes a variable of cols to a constant, as NARROW's
-\ fixes do.
+\ Whether a BIND, a one-row VALUES of the group's items or a group FILTER
+\ equality fixes a variable of cols to a constant, as NARROW's fixes do.
 : FIXED-COLUMN? ( ^plan ^VEC:vector<binding> -- bool )
    {: plan cols:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -216,9 +214,8 @@ private
       if drop true leave then
    loop work mark ARENA:CUT ;
 
-\ Whether the union of columns cols has a given end: a column's variable r
-\ binds always to a known term, the group fixes it to a constant, or a
-\ group FILTER sets it `=` to one or IN constants.
+\ Whether union columns cols have a given end: r binds a column's variable
+\ always to a known term, or the group or a group FILTER fixes it to constants.
 : GIVEN-COLUMN? ( ^plan ^VEC:vector<binding> ^relation -- bool )
    {: plan cols:^ r:^ :}
    plan cols FIXED-COLUMN? if true exit then
