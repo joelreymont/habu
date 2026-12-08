@@ -67,7 +67,7 @@ variable UNSAFE-COUNT
 
 \ The run words: a definer's call of one runs hb's word in a build and the
 \ tree's in the image. Per run word, hb's entry and record, 0 and -1 when hb lacks it.
-9 constant PROVIDED-N
+10 constant PROVIDED-N
 PROVIDED-N TYPED-BUFFER PROVIDED-ENTRY n
 PROVIDED-N TYPED-BUFFER PROVIDED-REC n
 \ Per run word, the engine link's shadow record of the tree's word, else -1:
@@ -228,7 +228,8 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    k 5 = if s" DEF-TARGET" exit then
    k 6 = if s" TYPE-OP" exit then
    k 7 = if s" STORAGE-LINE" exit then
-   s" CELL-LINE" ;
+   k 8 = if s" CELL-LINE" exit then
+   s" ACTS-OFF" ;
 
 \ The run word whose hb entry is a, or -1.
 : PROVIDED-OF ( n -- n )

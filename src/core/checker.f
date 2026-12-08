@@ -1780,16 +1780,21 @@ private
 CHECKER-OWNER-ABI:BINDING-ROOTS constant CTL-ROOTS
 \ CTL-READS-MORE means a call may read more than one name.
 $80000 constant CTL-READS-MORE
+\ CTL-ACTS means a call may change a file, a process or a signal, or call foreign
+\ code. A body that names such a word has it too, so no quotation carries it.
+1 59 lshift constant CTL-ACTS
 \ A call with either fact may read the source after it.
 CTL-PARSES CTL-CREATES or constant CTL-READS
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or CTL-OPAQUE or
-CTL-ENTRY or CTL-READS-MORE or constant CTL-INHERITED
+CTL-ENTRY or CTL-READS-MORE or CTL-ACTS or constant CTL-INHERITED
 \ The facts a quotation type may state after its outputs.
 CTL-RENDERS CTL-PARSES or CTL-CREATES or CTL-NOMINAL or CTL-ROOTS or constant CTL-STATABLE
 \ CTL-RECURSES means a body runs the definition being checked, whose facts its end tells.
 \ No type states it and no record keeps it: in a control word the bit is an intact mask's.
 1 20 lshift constant CTL-RECURSES
 CTL-INHERITED CTL-RECURSES or constant CTL-CHARGED
+\ The charged facts a quotation's term carries to whatever runs it.
+CTL-CHARGED CTL-ACTS invert and constant CTL-CARRIED
 
 \ A term and its block variable are made together: a trial's rollback restores
 \ FV and QEN together (TRIAL-REST).
@@ -7991,23 +7996,24 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
 
 variable QTT
 
-\ A word with more than 20 declared inputs keeps no evidence for the deeper
-\ ones, the conservative answer.
+\ A word with more than 20 declared inputs, or 19 return inputs, keeps no evidence
+\ for the deeper ones, the conservative answer.
 $FFFFF constant XFER-MASK-ALL
+$7FFFF constant XFER-RMASK-ALL
 20 constant XFER-DMASK-SHIFT
 40 constant XFER-RMASK-SHIFT
-\ the control flags, the defer bit, CTL-NAMES, CTL-GENERATES, CTL-READS-MORE, CTL-ROOTS,
-\ CTL-OPAQUE, CTL-MAYDEAD and CTL-ENTRY
-$FFFFF 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER-FLAG-MASK
+\ the control flags, the defer bit, CTL-NAMES, CTL-GENERATES, CTL-READS-MORE, CTL-ACTS,
+\ CTL-ROOTS, CTL-OPAQUE, CTL-MAYDEAD and CTL-ENTRY
+$FFFFF CTL-ACTS or 1 60 lshift or 1 61 lshift or 1 62 lshift or 1 63 lshift or constant XFER-FLAG-MASK
 
 : XFER-PACK ( n n n -- n ) {: flags:n dmask:n rmask:n :}
    flags XFER-FLAG-MASK and
    dmask XFER-MASK-ALL and XFER-DMASK-SHIFT lshift or
-   rmask XFER-MASK-ALL and XFER-RMASK-SHIFT lshift or ;
+   rmask XFER-RMASK-ALL and XFER-RMASK-SHIFT lshift or ;
 
 : XFER-FLAGS ( n -- n ) XFER-FLAG-MASK and ;
 : XFER-DMASK ( n -- n ) XFER-DMASK-SHIFT rshift XFER-MASK-ALL and ;
-: XFER-RMASK ( n -- n ) XFER-RMASK-SHIFT rshift XFER-MASK-ALL and ;
+: XFER-RMASK ( n -- n ) XFER-RMASK-SHIFT rshift XFER-RMASK-ALL and ;
 
 20 constant NONZERO-INPUTS
 : NONZERO-PACK ( n n n -- n ) {: div:n throw:n unset:n :}
@@ -8038,8 +8044,8 @@ $20 constant CTL-ZERO-TRUE
 $40 constant CTL-ZERO-FALSE
 
 \ Control word bits: 0-7 and 13-18 flags with 16 the defer bit, 8-12 the INTRINSIC id, 19
-\ CTL-READS-MORE, 20-39 and 40-59 the intact masks, 60 CTL-ROOTS, 61 CTL-OPAQUE,
-\ 62 CTL-MAYDEAD, 63 CTL-ENTRY.
+\ CTL-READS-MORE, 20-39 and 40-58 the intact masks, 59 CTL-ACTS, 60 CTL-ROOTS,
+\ 61 CTL-OPAQUE, 62 CTL-MAYDEAD, 63 CTL-ENTRY.
 CHECKER-OWNER-ABI:BINDING-ID-SHIFT constant CTL-INTRINSIC-SHIFT
 CHECKER-OWNER-ABI:BINDING-ID-MASK constant CTL-INTRINSIC-MASK
 CTL-CORE-OP CTL-INTRINSIC-MASK or constant CTL-IDENTITY
@@ -8127,6 +8133,7 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
    f CTL-NAMES = IF s" names" EXIT THEN
    f CTL-GENERATES = IF s" generates" EXIT THEN
    f CTL-READS-MORE = IF s" reads-more" EXIT THEN
+   f CTL-ACTS = IF s" acts" EXIT THEN
    f CTL-ROOTS = IF s" roots" EXIT THEN
    f CTL-OPAQUE = IF s" opaque" EXIT THEN
    f CTL-MAYDEAD = IF s" may-noret" EXIT THEN
@@ -21152,7 +21159,43 @@ package CHECK
    s" BOOT" s" ptr-cell!" INTRINSIC-ONE-CELL-STORE INTRINSIC>CTL NORET-PRIVATE-AXIOM
    s" depth" INTRINSIC-HIDE-ROW INTRINSIC>CTL NORET-AXIOM
    s" .s" CTL-THROW INTRINSIC-HIDE-ROW INTRINSIC>CTL or NORET-AXIOM
-   s" ptr-field" INTRINSIC-RAW-FIELD INTRINSIC>CTL NORET-AXIOM ;
+   s" ptr-field" INTRINSIC-RAW-FIELD INTRINSIC>CTL NORET-AXIOM
+   s" open" CTL-ACTS NORET-AXIOM
+   s" unlink" CTL-ACTS NORET-AXIOM
+   s" rename" CTL-ACTS NORET-AXIOM
+   s" chmod" CTL-ACTS NORET-AXIOM
+   s" symlink" CTL-ACTS NORET-AXIOM
+   s" mkdir" CTL-ACTS NORET-AXIOM
+   s" rmdir" CTL-ACTS NORET-AXIOM
+   s" kill" CTL-ACTS NORET-AXIOM
+   s" kill-errno" CTL-ACTS NORET-AXIOM
+   s" setpgid" CTL-ACTS NORET-AXIOM
+   s" close-range" CTL-ACTS NORET-AXIOM
+   s" fork" CTL-ACTS NORET-AXIOM
+   s" execve" CTL-ACTS NORET-AXIOM
+   s" spawn-io" CTL-ACTS NORET-AXIOM
+   s" spawn-argv-io" CTL-ACTS NORET-AXIOM
+   s" spawn-argv-env-io" CTL-ACTS NORET-AXIOM
+   s" spawn-argv-env-cwd-io" CTL-ACTS NORET-AXIOM
+   s" spawn-fds" CTL-ACTS NORET-AXIOM
+   s" ffi-call" CTL-ACTS NORET-AXIOM
+   s" PROFILER" s" thread-signal" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" PROFILER" s" timer-aim" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" PROFILER" s" timer-set" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" PROFILER" s" timer-drop" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-n" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-0" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-1" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-2" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-3" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-4" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-5" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-6" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-7" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-8" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-abi" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-abi-r" CTL-ACTS NORET-PRIVATE-AXIOM
+   s" FFI" s" ffi-call-struct" CTL-ACTS NORET-PRIVATE-AXIOM ;
 
 KEYWORD-AXIOMS
 \ Every entry so far names a prefix symbol (NORET-AXIOM), so a
@@ -21413,13 +21456,22 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
    THEN
    id INTRINSIC-NAMES = IF CTL-PARSES or THEN ;
 
-: INTRINSIC ( n -- ) {: id:n :}
+: CLOSED-FLAGS ( -- n ) CK-CLOSED-SYM @ CTL-FLAGS-SYM ;
+: CLOSED-FLAGS! ( n -- ) {: flags:n :}
    CK-CLOSED-SYM @ {: sym:n :}
-   sym CTL-FLAGS-SYM CTL-INTRINSIC-MASK invert and  id INTRINSIC-CTL or {: flags:n :}
    sym flags sym CTL-MASKS-SYM NORET-ADD-SYM
    CK-CLOSED-IX @ ndict@ < IF
       CK-CLOSED-IX @ REC-AT NULLABLE:SOME sym RECORD-CONTROL-AT!
    THEN ;
+
+: INTRINSIC ( n -- ) {: id:n :}
+   CLOSED-FLAGS CTL-INTRINSIC-MASK invert and  id INTRINSIC-CTL or CLOSED-FLAGS! ;
+
+\ Takes CTL-ACTS off the definition recorded last: its body's foreign call was
+\ declared to only read, which no walk can tell.
+: ACTS-OFF ( -- )
+   CK-CLOSED-SYM @ 0= IF EXIT THEN
+   CLOSED-FLAGS CTL-ACTS invert and CLOSED-FLAGS! ;
 
 : EFFECT-EXTERNAL-SYM? ( n -- bool )
    CTL-FLAGS-SYM EFFECT-EXTERNAL and 0 <> ;
@@ -26253,12 +26305,13 @@ variable QTMP
      BROW @ RBROW @ CF-TOP CF.TM @ MD-INPUT-NARROWED RUNS-CHECK
      BROW @ RBROW @ CF-TOP CF.TM @ RUNS-PROMOTE
      QTMP @ THDEDGES @ XEDGES THREDGES @ XEDGES QX!
-     INHSET @ CTL-CHARGED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
+     INHSET @ {: own:n :}
+     own CTL-CARRIED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
      CF-TOP CF.XRO @ XROW !  CF-TOP CF.XRR @ XRROW !
      CF-TOP CF.XFA @ XFACT !
      CF-TOP CF.XST @ XSET !  CF-TOP CF.XDP @ PATH!
      CF-TOP CF.TXD @ THDEDGES !  CF-TOP CF.TXR @ THREDGES !
-     CF-TOP CF.TXS @ THSET !  CF-TOP CF.TXI @ INHSET !
+     CF-TOP CF.TXS @ THSET !  CF-TOP CF.TXI @ INHSET !  own CTL-ACTS and INH-ADD
      CF-TOP CF.LED @ LOOP-EDGES !
      CF@LA CF-LOOPS !
      QDEPTH @ 1 - QDEPTH !
@@ -27051,14 +27104,14 @@ public
 private
 
 \ The tokens immediate S (SYM) reads: its kept `parses:` count, else 0 when the walk saw no fact
-\ but CTL-OPAQUE; else why a body rejects it, a negative IMM- answer.
+\ but CTL-OPAQUE or CTL-ACTS; else why a body rejects it, a negative IMM- answer.
 : IMM-READS ( str n -- n ) {: s:str sym:n :}
    s sym TOK-SYM-IMM? 0= IF IMM-NONE EXIT THEN
    s EFFECT-QUERY 0= IF IMM-EFFECT EXIT THEN
    EFFECT-DIN-N 0 <>  EFFECT-DOUT-N 0 <>  or IF IMM-EFFECT EXIT THEN
    sym CTL-INHERITED-SYM {: all:n :}
    CK-ENTRY-U @ 0 <>  all CTL-ENTRY and 0 <>  and IF IMM-ENTRY EXIT THEN
-   all CTL-ENTRY invert and {: facts:n :}
+   all CTL-ENTRY CTL-ACTS or invert and {: facts:n :}
    facts CTL-PARSES CTL-READS-MORE or CTL-OPAQUE or CTL-ROOTS or invert and 0 <> IF
       IMM-WRITES EXIT
    THEN
@@ -27735,13 +27788,13 @@ EXPORT CHECKER-TAPE:K-IS
    ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
    XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
 
-\ `['] W` pushes a term with W's facts and W's throw edge. A W that never
+\ `['] W` pushes a term with W's carried facts and W's throw edge. A W that never
 \ returns pushes it as a `[: … ;]` literal that never returns does.
 : BTICK-EDGE ( n n -- ) {: q:n sym:n :}
    sym CTL-WORD-SYM {: ctl:n :}
    ctl XFER-FLAGS CTL-DEAD and 0 <> {: dead:bool :}
    dead IF XMASK-ALL ELSE sym NORET-PASS@ q PASS-KEPT THEN q Q-KEPT!
-   sym CTL-INHERITED-SYM
+   sym CTL-INHERITED-SYM CTL-CARRIED and
    ctl XFER-FLAGS CTL-THROW and or  q Q-FACTS!
    ctl XFER-FLAGS CTL-THROW and 0 <> IF
       \ a mask bit counts from the top of W's declared input row, the term's din
@@ -27813,8 +27866,8 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
    K-TICK  BIND-REC @ FOUND>INDEX  0 EVENT!
    TKF TKFU @ >str BODY-KEYWORD? IF TKF TKFU @ >str REJECT-UNDEFINED EXIT THEN
    sym TICK-REJECTED? IF EXIT THEN
-   \ A mover's token may be executed, so the body may move the root as a call does.
-   sym CTL-FLAGS-SYM CTL-ROOTS and INH-ADD
+   \ A token may be executed, so the body may move the root or act as a call does.
+   sym CTL-FLAGS-SYM CTL-ROOTS CTL-ACTS or and INH-ADD
    FEP-HIT? IF
       FEP@ ER.ACTIVE @ EFF-RECOVERY = IF
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN

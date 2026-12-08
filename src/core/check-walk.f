@@ -1796,6 +1796,11 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       THEN
       sym CK-CLOSE!
    THEN
+   \ The engine compiles a TRUSTED: body this walk rejects: the word acts as its body does.
+   walked 0=  BWIN-UNJUDGED @ 0 <> and  NMU @ 0 > and  INHSET @ CTL-ACTS and 0 <> and IF
+      NMA @ NMU @ >str CHECKER-RECORD-SYM {: usym:n :}
+      usym  usym CTL-FLAGS-SYM CTL-ACTS or  usym CTL-MASKS-SYM NORET-ADD-SYM
+   THEN
    \ A body left at a token is recorded for callers and duplicates, with the
    \ may-claims seen, CTL-OPAQUE and CTL-MAYDEAD for the rest, and unsettled inputs.
    dup VERDICT-DEFERRED =  UNSEEN @ 0 <>  and  NMU @ 0 >  and  CHECK-SIG? and
