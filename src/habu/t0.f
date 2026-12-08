@@ -1215,8 +1215,11 @@ variable PENDING
    PENDING @ 1- >CC
    0 PENDING ! ;
 
-\ A spilling landing: the emptied virtual stack agrees with every arrival.
-: LAND ( -- ) SPILL-ALL 0 DEAD ! ;
+\ A spilling landing: the emptied virtual stack agrees with every arrival. A
+\ dead fallthrough stores nothing.
+: LAND ( -- )
+   DEAD @ if 0 VS-N !  ALL-FREE FREE ! else SPILL-ALL then
+   0 DEAD ! ;
 
 \ ---- joins -------------------------------------------------------------------
 \ A layout is the virtual stack as registers alone: count n and n distinct
@@ -1355,8 +1358,8 @@ variable PENDING
    f EMIT-IF,
    f RELEASE ;
 
-\ The first arm's end is the layout `then` reconciles to; the second arm
-\ starts in the one `if` recorded, with its facts. A dead first arm records none.
+\ `then` reconciles to the first arm's end; the second starts in the `if`'s
+\ layout and facts. A dead first arm records no layout and jumps nowhere.
 : DO-ELSE ( -- )
    CS-IF CS-POP
    SCOPE-END
@@ -1364,7 +1367,7 @@ variable PENDING
    k 1+ LAY-ROOM
    DEAD @ 0= {: live:bool :}
    live if k 1+ SNAPSHOT then
-   EMIT-ELSE,
+   live EMIT-ELSE,
    k ADOPT  k CACHE-TAKE
    CS-ELSE L-N @ CS-PUSH
    live if k 1+ k LAY-COPY then ;
@@ -1572,19 +1575,20 @@ variable DO-N                       \ the open levels
    k CACHE-MEET  k CACHE-KEEP ;
 
 \ The next arm starts with the facts of this arm's mismatch; a MATCH's last arm has
-\ no mismatch.
+\ no mismatch. A dead arm's end jumps nowhere.
 : DO-ENDOF ( -- )
    CS-TOP-KIND {: kind:n :}
    CS-OF CS-LAST CS-POP2
    SCOPE-END
    ARM-END
+   DEAD @ 0= {: live:bool :}
    LAND
-   kind CS-OF = if EMIT-ENDOF,  CS-N @ CACHE-TAKE then
+   kind CS-OF = if live EMIT-ENDOF,  CS-N @ CACHE-TAKE then
    CS-ENDOF L-N @ CS-PUSH ;
 
 \ The default arm drops the selector, and every `endof` lands after the drop.
 : DO-ENDCASE ( -- )
-   DROP1
+   DEAD @ 0= if DROP1 then
    DEAD @ 0<>
    LAND
    begin CS-TOP-KIND CS-ENDOF = while CS-ENDOF CS-POP repeat
@@ -3005,7 +3009,7 @@ EXPORT TFAM:TFAM-NAME$
 
 : FINISH ( str -- ) {: s:str :}
    CS-N @ 0<> if s UNCLOSED then
-   TAILED @ 0= if SPILL-ALL EMIT-RETURN then
+   TAILED @ 0=  DEAD @ 0=  and if SPILL-ALL EMIT-RETURN then
    EMIT-CLOSE ;
 
 : QUOT ( n -- ) {: k:n :}

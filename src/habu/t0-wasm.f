@@ -555,7 +555,8 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 : IF, ( vreg -- ) GET-REG  OP-I64-EQZ B,  OP-I32-EQZ B,  ARM, ;
 : IF-CC, ( cc -- ) TEST,  ARM, ;
-: ELSE, ( -- ) OP-ELSE B, ;
+\ Structured control needs the `else` even after a dead first arm.
+: ELSE, ( bool -- ) drop  OP-ELSE B, ;
 : THEN, ( -- ) END,  CF-POP  CLOSE-DONE ;
 : BEGIN, ( -- ) OP-LOOP OPENER,  CF-LOOP CF-PUSH ;
 
@@ -577,7 +578,9 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : OF-LIT ( vreg n -- ) {: s:vreg v:n :}
    s GET-REG  v I64,  OP-I64-EQ B,  ARM, ;
 
-: ENDOF, ( -- ) CF-CASE DEPTH-OF BR,  END,  CF-POP  CLOSE-DONE ;
+: ENDOF, ( bool -- )
+   if CF-CASE DEPTH-OF BR, then
+   END,  CF-POP  CLOSE-DONE ;
 : ENDCASE, ( -- ) END,  CF-POP  CLOSE-DONE ;
 
 \ ---- the return stack ----------------------------------------------------------

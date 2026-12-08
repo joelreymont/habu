@@ -72,12 +72,11 @@ variable LV-N
 DYNAMIC-BUFFER LEAVES branch          \ the open levels' `leave` branches, innermost last
 variable LEAVE-N
 
-\ An open structure is a POSITION, a forward branch waiting for its target or
-\ a loop head, or the start of a case beneath its `endof` exits. Which of the
-\ two a position is follows from the word that pops it, which converts it back
-\ to its type, so only the case start is marked.
+\ An open structure's kind: a POSITION, a branch or head its popper converts
+\ back; a CASE-START; or NO-BRANCH, the `else` of a dead first arm.
 0 constant POSITION
 1 constant CASE-START
+2 constant NO-BRANCH
 
 : CF-PUSH ( n n -- ) {: kind:n at:n :}
    CF-N @ {: k:n :}
@@ -107,9 +106,13 @@ public
 
 : IF-CC, ( cc -- ) CC-NOT FWD-CC BRANCH>N AT+ ;
 
-: ELSE, ( -- ) FWD-JUMP CF-POP >BRANCH RESOLVE BRANCH>N AT+ ;
+: ELSE, ( bool -- )
+   if FWD-JUMP CF-POP >BRANCH RESOLVE BRANCH>N AT+ exit then
+   CF-POP >BRANCH RESOLVE  NO-BRANCH 0 CF-PUSH ;
 
-: THEN, ( -- ) CF-POP >BRANCH RESOLVE ;
+: THEN, ( -- )
+   CF-TOP-KIND NO-BRANCH = if CF-POP drop exit then
+   CF-POP >BRANCH RESOLVE ;
 
 : BEGIN, ( -- ) MARK HEAD>N AT+ ;
 
@@ -139,7 +142,9 @@ public
 
 : OF-LIT ( vreg n -- ) FWD-NE-LIT BRANCH>N AT+ ;
 
-: ENDOF, ( -- ) ELSE, ;
+: ENDOF, ( bool -- )
+   if true ELSE, exit then
+   CF-POP >BRANCH RESOLVE ;
 
 : ENDCASE, ( -- )
    begin CF-TOP-KIND CASE-START <> while CF-POP >BRANCH RESOLVE repeat

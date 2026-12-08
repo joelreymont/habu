@@ -591,7 +591,7 @@ ARCHES TYPED-BUFFER EMIT-CALL-SELF-XT [ -- ]
 \ src/habu/t0-label.f. The words a source keyword names end in a comma, since
 \ a keyword cannot be a definition name.
 ARCHES TYPED-BUFFER EMIT-IF,-XT [ vreg -- ]
-ARCHES TYPED-BUFFER EMIT-ELSE,-XT [ -- ]
+ARCHES TYPED-BUFFER EMIT-ELSE,-XT [ bool -- ]
 ARCHES TYPED-BUFFER EMIT-THEN,-XT [ -- ]
 ARCHES TYPED-BUFFER EMIT-BEGIN,-XT [ -- ]
 ARCHES TYPED-BUFFER EMIT-WHILE,-XT [ vreg -- ]
@@ -604,7 +604,7 @@ ARCHES TYPED-BUFFER EMIT-AGAIN,-XT [ -- ]
 ARCHES TYPED-BUFFER EMIT-CASE,-XT [ -- ]
 ARCHES TYPED-BUFFER EMIT-OF,-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-OF-LIT-XT [ vreg n -- ]
-ARCHES TYPED-BUFFER EMIT-ENDOF,-XT [ -- ]
+ARCHES TYPED-BUFFER EMIT-ENDOF,-XT [ bool -- ]
 ARCHES TYPED-BUFFER EMIT-ENDCASE,-XT [ -- ]
 
 \ `if`: past the arm when the vreg is zero.
@@ -613,8 +613,9 @@ ARCHES TYPED-BUFFER EMIT-ENDCASE,-XT [ -- ]
 \ `if` on condition c of the last compare: past the arm when c fails.
 : EMIT-IF-CC, ( cc -- ) CUR @ EMIT-IF-CC,-XT @ execute ;
 
-\ `else`: past the second arm, then the open `if` lands here.
-: EMIT-ELSE, ( -- ) CUR @ EMIT-ELSE,-XT @ execute ;
+\ `else`: past the second arm, then the open `if` lands here; the jump only
+\ when the flag says the first arm's end is live.
+: EMIT-ELSE, ( bool -- ) CUR @ EMIT-ELSE,-XT @ execute ;
 
 \ `then`: the innermost open forward branch lands here.
 : EMIT-THEN, ( -- ) CUR @ EMIT-THEN,-XT @ execute ;
@@ -640,14 +641,14 @@ ARCHES TYPED-BUFFER EMIT-ENDCASE,-XT [ -- ]
 
 : EMIT-AGAIN, ( -- ) CUR @ EMIT-AGAIN,-XT @ execute ;
 
-\ `case` opens; EMIT-OF, and EMIT-OF-LIT branch past the arm when the selector
-\ differs from the vreg or from n, which must answer EMIT-IMM? true; EMIT-ENDOF,
-\ branches to the end and lands the open `of` here; EMIT-ENDCASE, lands every
-\ `endof` exit here.
 : EMIT-CASE, ( -- ) CUR @ EMIT-CASE,-XT @ execute ;
+\ Past the arm when the selector differs from the vreg, or from n, which must
+\ answer EMIT-IMM? true.
 : EMIT-OF, ( vreg vreg -- ) CUR @ EMIT-OF,-XT @ execute ;
 : EMIT-OF-LIT ( vreg n -- ) CUR @ EMIT-OF-LIT-XT @ execute ;
-: EMIT-ENDOF, ( -- ) CUR @ EMIT-ENDOF,-XT @ execute ;
+\ To the end when the flag says the arm's end is live; the open `of` lands here.
+: EMIT-ENDOF, ( bool -- ) CUR @ EMIT-ENDOF,-XT @ execute ;
+\ Every `endof` exit lands here.
 : EMIT-ENDCASE, ( -- ) CUR @ EMIT-ENDCASE,-XT @ execute ;
 
 \ ---- the return stack --------------------------------------------------------
