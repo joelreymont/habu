@@ -4,32 +4,9 @@
 require src/lib/test/assert.f
 require src/lib/test/subject.f
 require src/lib/adt/option.f
+require test/c2-mut-records-types.f
 
 package MREC
-public
-
-DEFLINEAR MREC:tok
-
-STRUCTURE one<a,b,c,d>
-   FIELD view mut-view<a,b,c,d>
-;STRUCTURE
-
-STRUCTURE mixed<a,b,c,d,e>
-   FIELD view mut-view<a,b,c,d>
-   FIELD owned e
-;STRUCTURE
-
-STRUCTURE two<a,b,c,d,e,g>
-   FIELD left mut-view<a,b,c,d>
-   FIELD right mut-view<a,b,e,g>
-;STRUCTURE
-
-STRUCTURE borrowed<a,b,c,d>
-   FIELD view read-view<a,b,d>
-;STRUCTURE
-
-
-private
 
 : ONE-MAKE ( mut-view<p,q,a,u8> -- one<p,q,a,u8> ) MREC-ONE:MAKE ;
 : ONE-UNMAKE ( one<p,q,a,u8> -- mut-view<p,q,a,u8> ) MREC-ONE:UNMAKE ;
@@ -54,33 +31,48 @@ private
 
 : NEST-MOVE ( option<one<p,q,a,u8>> n -- n option<one<p,q,a,u8>> ) swap ;
 
+: SRC$ ( str -- str )
+   SB-RESET s\" require test/c2-mut-records-types.f\n" SB-APPEND SB-APPEND SB$ ;
+
 public
 
 : CHECK ( -- )
    s" one view in a record cannot be copied" T-LABEL
-   s" : MREC-ONE-DUP ( MREC:one<p,q,a,u8> -- MREC:one<p,q,a,u8> MREC:one<p,q,a,u8> ) dup ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-ONE-DUP ( MREC:one<p,q,a,u8> -- MREC:one<p,q,a,u8> MREC:one<p,q,a,u8> ) dup ;" SRC$
+   70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" one view in a record cannot be dropped" T-LABEL
-   s" : MREC-ONE-DROP ( MREC:one<p,q,a,u8> -- ) drop ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-ONE-DROP ( MREC:one<p,q,a,u8> -- ) drop ;" SRC$
+   70 s" error[E-C2-DROP]" SUBJECT:REJECTED? TTRUE
    s" phantom linear element does not permit record copying" T-LABEL
-   s" : MREC-PHANTOM-DUP ( MREC:one<p,q,a,tok> -- MREC:one<p,q,a,tok> MREC:one<p,q,a,tok> ) dup ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-PHANTOM-DUP ( MREC:one<p,q,a,MREC:tok> -- MREC:one<p,q,a,MREC:tok> MREC:one<p,q,a,MREC:tok> ) dup ;" SRC$
+   70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" view and owned field remain separate obligations" T-LABEL
-   s" : MREC-MIXED-DUP ( MREC:mixed<p,q,a,tok,tok> -- MREC:mixed<p,q,a,tok,tok> MREC:mixed<p,q,a,tok,tok> ) dup ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-MIXED-DUP ( MREC:mixed<p,q,a,MREC:tok,MREC:tok> -- MREC:mixed<p,q,a,MREC:tok,MREC:tok> MREC:mixed<p,q,a,MREC:tok,MREC:tok> ) dup ;" SRC$
+   70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" both independent views remain owned" T-LABEL
-   s" : MREC-TWO-DROP ( MREC:two<p,q,a,u8,b,u8> -- ) drop ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-TWO-DROP ( MREC:two<p,q,a,u8,b,u8> -- ) drop ;" SRC$
+   70 s" error[E-C2-DROP]" SUBJECT:REJECTED? TTRUE
    s" independent views cannot be copied together" T-LABEL
-   s" : MREC-TWO-DUP ( MREC:two<p,q,a,u8,b,u8> -- MREC:two<p,q,a,u8,b,u8> MREC:two<p,q,a,u8,b,u8> ) dup ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-TWO-DUP ( MREC:two<p,q,a,u8,b,u8> -- MREC:two<p,q,a,u8,b,u8> MREC:two<p,q,a,u8,b,u8> ) dup ;" SRC$
+   70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" two views remain separate after UNMAKE" T-LABEL
-   s" : MREC-TWO-LOSE ( MREC:two<p,q,a,u8,b,u8> -- mut-view<p,q,a,u8> ) MREC-TWO:UNMAKE drop ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-TWO-LOSE ( MREC:two<p,q,a,u8,b,u8> -- mut-view<p,q,a,u8> ) MREC-TWO:UNMAKE drop ;" SRC$
+   70 s" error[E-C2-DROP]" SUBJECT:REJECTED? TTRUE
    s" two views cannot be duplicated after UNMAKE" T-LABEL
-   s" : MREC-TWO-COPY ( MREC:two<p,q,a,u8,b,u8> -- mut-view<p,q,a,u8> mut-view<p,q,b,u8> mut-view<p,q,b,u8> ) MREC-TWO:UNMAKE dup ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-TWO-COPY ( MREC:two<p,q,a,u8,b,u8> -- mut-view<p,q,a,u8> mut-view<p,q,b,u8> mut-view<p,q,b,u8> ) MREC-TWO:UNMAKE dup ;" SRC$
+   70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" nested record cannot be copied" T-LABEL
-   s" : MREC-NEST-DUP ( option<MREC:one<p,q,a,u8>> -- option<MREC:one<p,q,a,u8>> option<MREC:one<p,q,a,u8>> ) dup ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-NEST-DUP ( option<MREC:one<p,q,a,u8>> -- option<MREC:one<p,q,a,u8>> option<MREC:one<p,q,a,u8>> ) dup ;" SRC$
+   70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" nested record cannot be dropped" T-LABEL
-   s" : MREC-NEST-DROP ( option<MREC:one<p,q,a,u8>> -- ) drop ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-NEST-DROP ( option<MREC:one<p,q,a,u8>> -- ) drop ;" SRC$
+   70 s" error[E-C2-DROP]" SUBJECT:REJECTED? TTRUE
    s" an empty sum branch cannot absorb an owned record" T-LABEL
-   s" : MREC-NEST-LOSE ( MREC:one<p,q,a,u8> -- option<MREC:one<p,q,a,u8>> ) OPTION:NONE ;" 70 SUBJECT:EXITED? TTRUE
+   s" : MREC-NEST-LOSE ( MREC:one<p,q,a,u8> -- option<MREC:one<p,q,a,u8>> ) OPTION:NONE ;" SRC$
+   70 s" error[E-MISMATCH]" SUBJECT:REJECTED? TTRUE
    s" matching cannot discard a view held by a sum" T-LABEL
-   s" : MREC-NEST-ARM-DROP ( option<MREC:one<p,q,a,u8>> -- n ) MATCH option none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH ;" 70 SUBJECT:EXITED? TTRUE ;
+   s" : MREC-NEST-ARM-DROP ( option<MREC:one<p,q,a,u8>> -- n ) MATCH option none OF 0 ENDOF some OF drop 1 ENDOF ;MATCH ;" SRC$
+   70 s" error[E-C2-DROP]" SUBJECT:REJECTED? TTRUE ;
 
 ;package
 

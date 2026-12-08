@@ -4,71 +4,56 @@ require src/lib/test/subject.f
 require src/lib/c2-memory.f
 
 package C2-OWNER-PRODUCER-REJECTIONS
-private
 
-: FAIL-APPEND ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> )
-   1 48 lshift MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC
-   C2-MEM:PUBLISH drop ;
-
-: FAIL-WRAPPER ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> )
-   FAIL-APPEND ;
-
-: EARLY-THROW ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> )
-   -9363 throw ;
-
-TRUSTED: TRUSTED-THROW-OWNER ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> )
-   -9363 throw ;
-
-TRUSTED: TRUSTED-THROW-VIEW ( read-view<p,q,u8> -- read-view<p,q,u8> )
-   -9363 throw ;
-
-: REPLACE-R-CALLBACK ( [ read-view<p,q,u8> -- read-view<p,q,u8> ] -- [ read-view<p,q,u8> -- read-view<p,q,u8> ] )
-   >r r> drop 0 >r -9363 throw ;
+: SRC$ ( str -- str )
+   SB-RESET s\" require test/c2-owner-producer-throws.f\n" SB-APPEND SB-APPEND SB$ ;
 
 public
-EXPORT FAIL-APPEND
-EXPORT FAIL-WRAPPER
-EXPORT EARLY-THROW
-EXPORT TRUSTED-THROW-OWNER
-EXPORT TRUSTED-THROW-VIEW
-EXPORT REPLACE-R-CALLBACK
 
 : RUN ( -- )
    T-RESET
    s" a failed append caught directly cannot restore its consumed owner" T-LABEL
-   s" true REJECTION:JSON! : C2OP-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) [: C2-OWNER-PRODUCER-REJECTIONS:FAIL-APPEND ;] catch drop 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;"
+   s" true REJECTION:JSON! : C2OP-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) [: C2-OWNER-PRODUCER-REJECTIONS:FAIL-APPEND ;] catch drop 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;" SRC$
    70 s\" \"code\":\"E-STALE-READ\"" SUBJECT:REJECTED? TTRUE
    s" a wrapper cannot hide the failed append's consumed owner" T-LABEL
-   s" true REJECTION:JSON! : C2OP-WRAP-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) [: C2-OWNER-PRODUCER-REJECTIONS:FAIL-WRAPPER ;] catch drop 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;"
+   s" true REJECTION:JSON! : C2OP-WRAP-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) [: C2-OWNER-PRODUCER-REJECTIONS:FAIL-WRAPPER ;] catch drop 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;" SRC$
    70 s\" \"code\":\"E-STALE-READ\"" SUBJECT:REJECTED? TTRUE
    s" a throw before consuming an owner leaves the owner usable" T-LABEL
-   s" : C2OP-EARLY-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) [: C2-OWNER-PRODUCER-REJECTIONS:EARLY-THROW ;] catch drop 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;" 0 SUBJECT:EXITED? TTRUE
+   s" : C2OP-EARLY-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) [: C2-OWNER-PRODUCER-REJECTIONS:EARLY-THROW ;] catch drop 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;" SRC$ 0 SUBJECT:EXITED? TTRUE
    s" a trusted callee that throws leaves its owner stale" T-LABEL
-   s" true REJECTION:JSON! : C2OP-TRUSTED-OWNER-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) [: C2-OWNER-PRODUCER-REJECTIONS:TRUSTED-THROW-OWNER ;] catch drop 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;"
+   s" true REJECTION:JSON! : C2OP-TRUSTED-OWNER-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) [: C2-OWNER-PRODUCER-REJECTIONS:TRUSTED-THROW-OWNER ;] catch drop 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;" SRC$
    70 s\" \"code\":\"E-STALE-READ\"" SUBJECT:REJECTED? TTRUE
    s" an early throw keeps an owner parked on the return stack usable" T-LABEL
    s" : C2OP-EARLY-R-OWNER-CATCH ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) >r [: -9363 throw ;] catch drop r> 17 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC C2-MEM:PUBLISH drop ;" 0 SUBJECT:EXITED? TTRUE
    s" a trusted callee that throws leaves its read view stale" T-LABEL
-   s" true REJECTION:JSON! : C2OP-TRUSTED-VIEW-CATCH ( read-view<p,q,u8> -- u8 read-view<p,q,u8> ) [: C2-OWNER-PRODUCER-REJECTIONS:TRUSTED-THROW-VIEW ;] catch drop 0 C2-MEM:BYTE@ ;"
+   s" true REJECTION:JSON! : C2OP-TRUSTED-VIEW-CATCH ( read-view<p,q,u8> -- u8 read-view<p,q,u8> ) [: C2-OWNER-PRODUCER-REJECTIONS:TRUSTED-THROW-VIEW ;] catch drop 0 C2-MEM:BYTE@ ;" SRC$
    70 s\" \"code\":\"E-STALE-READ\"" SUBJECT:REJECTED? TTRUE
    s" a throw cannot restore a scoped callback it replaced on its return stack" T-LABEL
-   s" : C2OP-R-CALLBACK-CATCH ( read-view<p,q,u8> [ read-view<p,q,u8> -- read-view<p,q,u8> ] -- read-view<p,q,u8> ) [: C2-OWNER-PRODUCER-REJECTIONS:REPLACE-R-CALLBACK ;] catch drop execute ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-R-CALLBACK-CATCH ( read-view<p,q,u8> [ read-view<p,q,u8> -- read-view<p,q,u8> ] -- read-view<p,q,u8> ) [: C2-OWNER-PRODUCER-REJECTIONS:REPLACE-R-CALLBACK ;] catch drop execute ;" SRC$
+   70 s" error[E-STALE-READ]" SUBJECT:REJECTED? TTRUE
    s" an early throw keeps a callback parked on the return stack usable" T-LABEL
    s" : C2OP-EARLY-R-CALLBACK-CATCH ( read-view<p,q,u8> [ read-view<p,q,u8> -- read-view<p,q,u8> ] -- read-view<p,q,u8> ) >r [: -9363 throw ;] catch drop r> execute ;" 0 SUBJECT:EXITED? TTRUE
    s" an owner cannot be duplicated" T-LABEL
-   s" : C2OP-DUP ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) dup drop ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-DUP ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> ) dup drop ;"
+   70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" a published mutable view cannot be reused" T-LABEL
-   s" : C2OP-REUSE ( mut-view<p,l,a,u8> -- read-view<p,l,u8> ) dup C2-MEM:PUBLISH swap 0 C2-MEM:MUT-BYTE! ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-REUSE ( mut-view<p,l,a,u8> -- read-view<p,l,u8> ) dup C2-MEM:PUBLISH swap 0 C2-MEM:MUT-BYTE! ;"
+   70 s" error[E-C2-COPY]" SUBJECT:REJECTED? TTRUE
    s" an input region cannot claim a new allocation" T-LABEL
-   s" : C2OP-FORGE ( C2-MEM:owner<p,i,a> NUM:alloc-byte-len -- C2-MEM:owner<p,i,a> mut-view<p,p,a,u8> ) C2-MEM:ALLOC ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-FORGE ( C2-MEM:owner<p,i,a> NUM:alloc-byte-len -- C2-MEM:owner<p,i,a> mut-view<p,p,a,u8> ) C2-MEM:ALLOC ;"
+   70 s" error[E-NONPARAMETRIC-EFFECT]: declared type variable `a` is specialized to a concrete type" SUBJECT:REJECTED? TTRUE
    s" two allocations cannot claim the same fresh region" T-LABEL
-   s" : C2OP-COLLAPSE ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC swap 16 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC rot swap ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-COLLAPSE ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC swap 16 MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC rot swap ;"
+   70 s" error[E-RIGID-REGION-MISMATCH]" SUBJECT:REJECTED? TTRUE
    s" a raw-pointer disposer cannot receive an owned view" T-LABEL
-   s" : C2OP-RAW-DISPOSE ( ^u8 NUM:alloc-byte-len -- ) 2drop ; : C2OP-RAW ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN [: C2OP-RAW-DISPOSE ;] C2-MEM:ALLOC-DISPOSE ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-RAW-DISPOSE ( ^u8 NUM:alloc-byte-len -- ) 2drop ; : C2OP-RAW ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN [: C2OP-RAW-DISPOSE ;] C2-MEM:ALLOC-DISPOSE ;"
+   70 s" error[E-MISMATCH]: `C2-MEM:ALLOC-DISPOSE` takes" SUBJECT:REJECTED? TTRUE
    s" a disposer tied to an existing region cannot claim a fresh one" T-LABEL
-   s" : C2OP-RIGID ( C2-MEM:owner<p,i,a> NUM:alloc-byte-len [ mut-view<p,p,a,u8> -- ] -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> ) C2-MEM:ALLOC-DISPOSE ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-RIGID ( C2-MEM:owner<p,i,a> NUM:alloc-byte-len [ mut-view<p,p,a,u8> -- ] -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> ) C2-MEM:ALLOC-DISPOSE ;"
+   70 s" error[E-NONPARAMETRIC-EFFECT]: declared type variable `a` is specialized to a concrete type" SUBJECT:REJECTED? TTRUE
    s" two disposer allocations cannot claim one fresh region" T-LABEL
-   s" : C2OP-DROP-VIEW ( mut-view<p,p,a,u8> -- ) C2-MEM:PUBLISH drop ; : C2OP-TWO-DISPOSE ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN [: C2OP-DROP-VIEW ;] C2-MEM:ALLOC-DISPOSE swap 16 MEM:BYTES-ALLOC-LEN [: C2OP-DROP-VIEW ;] C2-MEM:ALLOC-DISPOSE rot swap ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-DROP-VIEW ( mut-view<p,p,a,u8> -- ) C2-MEM:PUBLISH drop ; : C2OP-TWO-DISPOSE ( C2-MEM:owner<p,i,a> -- C2-MEM:owner<p,i,a> mut-view<p,p,fresh-region-b,u8> mut-view<p,p,fresh-region-b,u8> ) 16 MEM:BYTES-ALLOC-LEN [: C2OP-DROP-VIEW ;] C2-MEM:ALLOC-DISPOSE swap 16 MEM:BYTES-ALLOC-LEN [: C2OP-DROP-VIEW ;] C2-MEM:ALLOC-DISPOSE rot swap ;"
+   70 s" error[E-RIGID-REGION-MISMATCH]" SUBJECT:REJECTED? TTRUE
    s" a nested owner cannot bind a view ALLOC returned" T-LABEL
    s" : C2OP-NEST-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> ) C2-MEM:BIND C2-MEM:UNBIND ; : C2OP-ODD-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> ) C2-MEM:BIND C2-MEM:OWNER-SIZE C2-MEM:ALLOC C2-MEM:SEED-OWNER [: C2OP-NEST-INIT ;] C2-MEM:WITH-INIT C2-MEM:PUBLISH drop C2-MEM:UNBIND ; : C2OP-ODD-ROOT ( mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> ) C2-MEM:SEED-OWNER [: C2OP-ODD-INIT ;] C2-MEM:WITH-INIT ; C2-MEM:OWNER-SIZE [: C2OP-ODD-ROOT ;] C2-MEM:WITH-MUT"
    70 s" error[E-MISMATCH]: the callback takes a `C2-MEM:root<a>` view, and the view given has another region" SUBJECT:REJECTED? TTRUE
@@ -114,11 +99,14 @@ EXPORT REPLACE-R-CALLBACK
    s" : C2OP-PLAIN-NEST ( mut-view<p,i,a,init<i,C2-MEM:owner-state>> -- mut-view<p,i,a,init<i,C2-MEM:owner-state>> ) C2-MEM:BIND C2-MEM:UNBIND ; : C2OP-PLAIN-INIT ( mut-view<p,i,a,init<i,C2-MEM:owner-state>> -- mut-view<p,i,a,init<i,C2-MEM:owner-state>> ) C2-MEM:BIND C2-MEM:OWNER-SIZE C2-MEM:ALLOC C2-MEM:SEED-OWNER [: C2OP-PLAIN-NEST ;] C2-MEM:WITH-INIT C2-MEM:PUBLISH drop C2-MEM:UNBIND ; : C2OP-PLAIN-ROOT ( mut-view<p,p,a,u8> -- mut-view<p,p,a,u8> ) C2-MEM:SEED-OWNER [: C2OP-PLAIN-INIT ;] C2-MEM:WITH-INIT ; C2-MEM:OWNER-SIZE [: C2OP-PLAIN-ROOT ;] C2-MEM:WITH-MUT"
    70 s" declared type variable `a` is specialized to family `c2-mem:root`" SUBJECT:REJECTED? TTRUE
    s" the raw owner constructor cannot be called" T-LABEL
-   s" : C2OP-CTOR ( ^u8 n -- C2-MEM:owner<p,i,a> ) C2-MEM:OWNER-MAKE ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-CTOR ( ^u8 n -- C2-MEM:owner<p,i,a> ) C2-MEM:OWNER-MAKE ;"
+   70 s" error[E-UNDEFINED]: cannot find word `C2-MEM:OWNER-MAKE`" SUBJECT:REJECTED? TTRUE
    s" a mutable view cannot be unpacked outside the owner package" T-LABEL
-   s" : C2OP-UNPACK ( mut-view<p,l,a,u8> -- ^u8 n ) C2-MEM:MUT-UNPACK ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-UNPACK ( mut-view<p,l,a,u8> -- ^u8 n ) C2-MEM:MUT-UNPACK ;"
+   70 s" error[E-UNDEFINED]: cannot find word `C2-MEM:MUT-UNPACK`" SUBJECT:REJECTED? TTRUE
    s" ticking the unpacker does not cross its internal boundary" T-LABEL
-   s" : C2OP-TICK ( mut-view<p,l,a,u8> -- ^u8 n ) ['] C2-MEM:MUT-UNPACK execute ;" 70 SUBJECT:EXITED? TTRUE
+   s" : C2OP-TICK ( mut-view<p,l,a,u8> -- ^u8 n ) ['] C2-MEM:MUT-UNPACK execute ;"
+   70 s" error[E-UNDEFINED]: cannot find word `C2-MEM:MUT-UNPACK`" SUBJECT:REJECTED? TTRUE
    \ The engine rejects `package C2-MEM` by name, exit 70, before the checker
    \ sees a body.
    s" the product rejects a reopen of C2-MEM by name" T-LABEL
