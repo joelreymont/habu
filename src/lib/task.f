@@ -479,7 +479,7 @@ create TASK-EXIT-LINK TASK-EXIT-TABLE-N TASK-ZERO-CELLS,
 create TASK-EXIT-OWED TASK-EXIT-TABLE-N cells SCRATCH-ALLOT
 \ The table entries handed out.
 variable TASK-EXIT-N
-SCRATCH-VARIABLE TASK-EXIT-LOCK
+create TASK-EXIT-LOCK OS-TASK:LOCK-BYTES SCRATCH-ALLOT
 \ A run entry's address once one serves a declared registration, else 0: an
 \ address cell, so the linker rejects a file whose top level left one here.
 variable EXIT-SPILL   EXIT-SPILL ptr-cell-mark
@@ -568,10 +568,10 @@ TYPED-VARIABLE TASK-EXIT-SCRATCH [ -- ] SCRATCH-ONLY
 \ Registration, giving entries back, the owed marks and the scratch cell above:
 \ TASK-RUN-EXIT reads its chains under it and runs a cleanup outside it.
 : TASK-EXIT-LOCK-GET ( -- )
-   begin 0 1 TASK-EXIT-LOCK atomic-cas 0= until ;
+   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK TASK-RC0 ;
 
 : TASK-EXIT-UNLOCK ( -- )
-   0 TASK-EXIT-LOCK atomic! ;
+   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:UNLOCK TASK-RC0 ;
 
 \ Never under the lock: a claim may map a chunk, which may block or throw.
 : EXIT-RUN-CLAIM ( -- n )
@@ -1921,8 +1921,9 @@ HB-TARGET-LINUX? HB-TARGET-WINDOWS? or [if]
 \ fork copies only the thread that called it: the exit-chain lock another task
 \ held stays held in the child with nobody to free it, the main thread's
 \ park is the parent's, and so is every task's queue.
+\ The child makes the lock anew: unlocking a mutex it does not hold is undefined.
 : CHILD-RESET ( -- )
-   TASK-EXIT-UNLOCK
+   TASK-EXIT-LOCK BYTE-VIEW OS-TASK:LOCK-INIT
    MAIN-PARK-FORGET
    QUEUES-FORGET ;
 
