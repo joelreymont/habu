@@ -1,9 +1,11 @@
 ---
 title: Build Wasm modules through the one linker
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-10-28T14:52:51.664135+02:00"
+closed-at: "2026-12-08T10:09:51.544337+01:00"
+close-reason: no one shown to meet it
 ---
 
 Campaign. Design settled 2026-11-09. Joel, 2026-11-09: arm-to-arm first (pg included), then Wasm, then x86-64; so this comes after arm64, before x86-64.
