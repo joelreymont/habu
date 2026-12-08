@@ -1,9 +1,11 @@
 ---
-title: "Place T0 code so a word's address does not cost cycles"
+title: "Keep a compile's cycles from moving with unrelated code"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-08T03:23:07.780426+01:00"
 ---
 
-Problem: on neubau (Apple cores, Linux) the same compile runs 1-2.5% slower when the code before it moves: a SPARQL lane whose instructions per compile equal base within 5k of 55M took +158k cycles, all in SPARQL:ROOT-HOLDS? (src/lib/sparql/emit-expression.f) and the quotation ROOT-OF runs, code the lane never touched; inert padding before the lane's first new word moves the gap between -71k and +207k cycles, and a shift of exactly 128 bytes still changes it, so the cause aliases at a stride above 128 bytes. Indirect and return mispredicts rose 550 to 971 and 558 to 941 per compile. Reproducer: /tmp/carl-gur on spark (sweep.sh, evab.sh, prof1.f). Acceptance: the structure that aliases is named with evidence, and T0 places code so that moving unrelated code changes a compile's cycles by no more than run-to-run noise; the sweep shows it. Depends: none.
+Problem: on neubau's Apple cores the same compile runs 0.7-2.5% slower or faster when unrelated code before it moves, with instructions equal within 5k of 55M (reproducer: /tmp/carl-gur on spark, sweep.sh, evab.sh, prof1.f). The structure is the core's memory dependence predictor: indexed by code address, its collisions change as code moves; a load that follows a store to the same data-stack cell is mispredicted and the core rewinds. Rewinds and memory-order violations track the cycles (5.7-11 cycles per rewind); return, indirect, instruction-cache and fetch-redirect counts do not. A shift by any multiple of 128 bytes up to 4 KiB (+12288 bytes included) still moves the cycles, so no placement or alignment rule removes it: the cause is the store-then-reload of data-stack cells on hot paths, which passing top cells in registers across calls removes.
+
+Acceptance: moving unrelated code changes a compile's cycles on neubau by no more than run-to-run noise; carl's sweep shows it. Depends: habu-make-a-tier-155a1275.
