@@ -103,11 +103,11 @@
 \ recorded din and dout rows (PTX-BARRIER-ROWS?) and flags CTL-BARRIER; the
 \ call-site check rejects such a call inside an open control frame.
 \
-\ Term-walk depth: the recursive term walkers bracket each RECURSE with
-\ TWALK-DEEPER and TWALK-SHALLOWER, and each public wrapper resets the depth
-\ first. The bound counts depth, not steps, since the native stack is what
-\ overflows; a cyclic or mis-indexed term dies with a named diagnostic instead
-\ of a SIGSEGV.
+\ Term-walk depth: a recursive term walker that brackets each RECURSE with
+\ TWALK-DEEPER and TWALK-SHALLOWER, under a public wrapper that resets the
+\ depth first, dies on a cyclic or mis-indexed term with a named diagnostic
+\ instead of a SIGSEGV. The bound counts depth, not steps, since the native
+\ stack is what overflows.
 \
 \ Per-execution identities: `;]`, `[']` (MARK) and a direct call (CALLED) list
 \ each rigid identity a quotation mints; each execution pairs those with new
