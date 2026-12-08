@@ -6,6 +6,7 @@ require src/lib/fs-list.f
 require src/lib/fd.f
 require src/lib/fmt.f
 require src/lib/task.f
+require src/lib/test/wait.f
 require src/lib/fs.f
 require src/lib/ffi-abi.f
 require src/lib/heap.f
@@ -280,7 +281,7 @@ TASK:MIN-STACK TASK:TASK PAR-B
    1 PAR-BAD atomic-add drop ;
 : PAR-WORK ( str ^VEC:vector<u8> str -- ) {: p:str buf:^ want:str :}
    1 PAR-READY atomic-add drop
-   begin PAR-READY atomic@ 2 < while TASK:PAUSE repeat
+   [: PAR-READY atomic@ 1 > ;] TEST-WAIT:POLL
    PAR-ITERS 0 do p buf want PAR-ROUND loop
    0 TASK:RETURN ;
 : PAR-WORK-A ( -- ) s" child/file" OUT-A @ s" original" PAR-WORK ;

@@ -15,6 +15,7 @@ require src/lib/memory.f                \ MEM-MAX-N for the join overflow tests
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/task.f                  \ two tasks through FS:READ-ALL / FS:FILE-SIZE at once
+require src/lib/test/wait.f
 require src/lib/adt/result.f            \ the join's answer is MATCHed here
 require src/lib/fmt.f                   \ FMT:.INT - report numbers inline
 require src/lib/process.f               \ the FIFO tests' reader child and its pipe
@@ -666,7 +667,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-WALK-B-TASK
 \ counter that never arrives.
 : FS-TEST-WALK-WORK-A ( -- )
    1 FS-TEST-WALK-READY atomic-add drop
-   begin FS-TEST-WALK-READY atomic@ 2 < while TASK:PAUSE repeat
+   [: FS-TEST-WALK-READY atomic@ 1 > ;] TEST-WAIT:POLL
    FS-TEST-WALK-ROUNDS 0 do
       FS-TEST-WA [: FS-TEST-WA-CB ;] FS:WALK-FILES
    loop
@@ -674,7 +675,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-WALK-B-TASK
 
 : FS-TEST-WALK-WORK-B ( -- )
    1 FS-TEST-WALK-READY atomic-add drop
-   begin FS-TEST-WALK-READY atomic@ 2 < while TASK:PAUSE repeat
+   [: FS-TEST-WALK-READY atomic@ 1 > ;] TEST-WAIT:POLL
    FS-TEST-WALK-ROUNDS 0 do
       FS-TEST-WB [: FS-TEST-WB-CB ;] FS:WALK-FILES
    loop
@@ -815,7 +816,7 @@ TASK:MIN-STACK TASK:TASK FS-TEST-PAR-B-TASK
 
 : FS-TEST-PAR-WORK ( str ^u8 n n -- ) {: ps:str buf:^ want:n c :}
    1 FS-TEST-PAR-READY atomic-add drop
-   begin FS-TEST-PAR-READY atomic@ 2 < while TASK:PAUSE repeat
+   [: FS-TEST-PAR-READY atomic@ 1 > ;] TEST-WAIT:POLL
    FS-TEST-PAR-ITERS 0 do ps buf want c FS-TEST-PAR-ROUND loop
    0 TASK:RETURN ;
 

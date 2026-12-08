@@ -29,6 +29,7 @@ require src/lib/json/equal.f
 require src/lib/property.f
 require src/lib/adt/result.f
 require src/lib/task.f
+require src/lib/test/wait.f
 
 package JSON-TEST
 private
@@ -2380,7 +2381,7 @@ TASK:MIN-STACK TASK:TASK JRT-HALT-TASK
    1 JRT-HALT-PARSED atomic! ;
 
 : JRT-HALT-WORK ( -- )
-   begin TASK:HALTED? until
+   begin TASK:HALTED? 0= while TASK:WAIT repeat
    [: JRT-HALT-PARSE ;] [: 1 JRT-HALT-UNWOUND atomic! ;] finally ;
 
 : JRT-TEST-HALT-PARSE ( -- )
@@ -2389,7 +2390,7 @@ TASK:MIN-STACK TASK:TASK JRT-HALT-TASK
    100 JRT-HALT-FILL
    ['] JRT-HALT-WORK JRT-HALT-TASK TASK:ACTIVATE
    JRT-HALT-TASK TASK:HALT
-   begin JRT-HALT-TASK TASK:DONE? 0= while TASK:PAUSE repeat
+   [: JRT-HALT-TASK TASK:DONE? ;] TEST-WAIT:POLL
    s" a halted task's PARSE unwinds before the parse ends" T-LABEL
    JRT-HALT-PARSED atomic@ 0 T=
    JRT-HALT-UNWOUND atomic@ 1 T=

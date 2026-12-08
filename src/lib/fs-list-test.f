@@ -286,7 +286,7 @@ TASK:MIN-STACK TASK:TASK FLT-LISTER
    FLT-COUNT
    FLT-SEEN @ 1 = if
       1 FLT-HANDED atomic!
-      begin FLT-RESUMED atomic@ 1 < while TASK:PAUSE repeat
+      [: FLT-RESUMED atomic@ 0 > ;] TEST-WAIT:POLL
    then ;
 
 \ Runs INSIDE the lister, so it asserts nothing: the join answers its throw.

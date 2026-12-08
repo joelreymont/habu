@@ -10,6 +10,7 @@ require src/lib/fs-mutate.f
 require src/lib/process-argv.f
 require src/lib/test/runner.f
 require src/lib/task.f
+require src/lib/test/wait.f
 require src/core/exit-status.f
 require src/lib/adt/result.f
 require src/lib/engine-candidate.f
@@ -23,7 +24,7 @@ variable TAT-COUNT-READY
 \ directly while passing assertions exercise the public assertion path.
 : TAT-COUNT-WORK ( -- )
    1 TAT-COUNT-READY atomic-add drop
-   begin TAT-COUNT-READY atomic@ 2 < while TASK:PAUSE repeat
+   [: TAT-COUNT-READY atomic@ 1 > ;] TEST-WAIT:POLL
    TAT-COUNT-EACH 0 ?do
       true T-ASSERT
       T-FAIL+

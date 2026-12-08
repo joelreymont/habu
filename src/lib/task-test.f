@@ -222,7 +222,7 @@ FUNCTION: TASK-STRLEN strlen ( ^u8 -- n ) ;FUNCTION
    JOIN-UNWRAP 1 T= want T= ;
 
 : APP-WAIT-DONE ( ^n -- ) {: tcb:^ :}
-   begin tcb TASK:DONE? 0= while TASK:PAUSE repeat ;
+   [: tcb TASK:DONE? ;] TEST-WAIT:POLL ;
 
 : APP-SHARED+ ( n -- ) {: v:n :}
    APP-LOCK TASK:GET
@@ -699,7 +699,7 @@ TASK:MIN-STACK TASK:TASK TYPES-WL-WORKER
 
 : BUILD-WORK ( n n ^n -- ) {: c v peer:^ :}
    1 BUILD-READY atomic-add drop
-   begin BUILD-READY atomic@ 2 < while TASK:PAUSE repeat
+   [: BUILD-READY atomic@ 1 > ;] TEST-WAIT:POLL
    BUILD-ITERS 0 do c BUILD-SB-ROUND loop
    1 BUILD-FMT-READY atomic-add drop
    BUILD-FMT-READY 2 peer TEST-WAIT:FOR-CELL
@@ -1484,9 +1484,9 @@ variable CLAIM-WRONG
 : CLAIM-TAKEN? ( -- bool )
    CLAIM-TASK TASK-ABI:TCB.RELEASER atomic@ 0<> ;
 
-\ A halt ends it at a PAUSE with no answer.
+\ A halt ends it in its wait with no answer.
 : CLAIM-WORK ( -- )
-   begin CLAIM-GO atomic@ 0= while TASK:PAUSE repeat
+   [: CLAIM-GO atomic@ 0<> ;] TEST-WAIT:POLL
    JOIN-VALUE-N TASK:RETURN ;
 
 : CLAIM-JOIN-WORK ( -- )
@@ -1511,7 +1511,7 @@ variable CLAIM-WRONG
 
 : CLAIM-KILL-WORK ( -- )
    1 CLAIM-UP atomic-add drop
-   begin CLAIM-UP atomic@ 2 < while TASK:PAUSE repeat
+   [: CLAIM-UP atomic@ 1 > ;] TEST-WAIT:POLL
    [: CLAIM-TASK TASK:KILL ;] catch TASK:RETURN ;
 
 : CLAIM-KILL-CODE ( ^n -- n )
@@ -2185,7 +2185,7 @@ CB-POOL 2 - constant BIND-SLOT-B
 
 : CTX-BUSY-BODY ( -- )
    TASK:SELF-CONTEXT CTX-BUSY-CTX atomic!
-   begin CTX-GATE atomic@ 0= while TASK:PAUSE repeat ;
+   [: CTX-GATE atomic@ 0<> ;] TEST-WAIT:POLL ;
 
 CAST: >CELL ( n -- ^n )
 
@@ -2224,7 +2224,7 @@ CAST: >CELL ( n -- ^n )
    0 CTX-GATE atomic!
    0 CTX-BUSY-CTX atomic!
    ['] CTX-BUSY-BODY CTX-BUSY TASK:ACTIVATE
-   begin CTX-BUSY-CTX atomic@ 0= while TASK:PAUSE repeat
+   [: CTX-BUSY-CTX atomic@ 0<> ;] TEST-WAIT:POLL
    TASK-TEST-CONTEXT-BINDS
    1 CTX-GATE atomic!
    CTX-BUSY TASK:KILL ;
@@ -2877,7 +2877,7 @@ TASK:MIN-STACK TASK:TASK FORK-Q-TASK
 : FORK-Q-WORK ( -- )
    TASK:QUEUE {: q:n :}
    1 FORK-Q-READY atomic!
-   begin FORK-Q-GO atomic@ 0= while TASK:PAUSE repeat
+   [: FORK-Q-GO atomic@ 0<> ;] TEST-WAIT:POLL
    q FORK-Q-EVENT 1 0 EPOLL-WAIT-CALL FORK-Q-RC ! ;
 
 : FORK-Q-CHILD ( -- )

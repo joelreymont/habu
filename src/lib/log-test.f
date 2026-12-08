@@ -17,6 +17,7 @@ require src/lib/memory.f
 require src/lib/date.f
 require src/lib/fmt.f
 require src/lib/task.f
+require src/lib/test/wait.f
 require src/lib/fd.f
 require src/lib/os-file.f
 require src/lib/adt/option.f
@@ -533,7 +534,7 @@ HB-TARGET-WINDOWS? [if]
 : WRITE-LINES ( str -- )
    {: tag:str :}
    1 READY atomic-add drop
-   begin READY atomic@ 2 < while TASK:PAUSE repeat
+   [: READY atomic@ 1 > ;] TEST-WAIT:POLL
    TASK-LINES 0 ?do
       LOG:WARN tag LOG:LINE s" line " LOG:TEXT+ i LOG:INT+
       s"  " LOG:TEXT+ PAD$ LOG:TEXT+ LOG:;LINE
