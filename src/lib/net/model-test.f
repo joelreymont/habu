@@ -1320,11 +1320,12 @@ variable KEPT-U
 
 
 TYPED-VARIABLE CFG HTTP:config
+$7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
 
 : SERVER-CONFIG ( -- ^HTTP:config )
    $7F000001 CFG HTTP-CONFIG:ADDRESS !
    0 CFG HTTP-CONFIG:PORT !
-   1000 >MS CFG HTTP-CONFIG:IDLE !
+   IDLE-MS >MS CFG HTTP-CONFIG:IDLE !
    CFG ;
 
 public

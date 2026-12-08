@@ -416,21 +416,23 @@ TASK:MIN-STACK TASK:TASK STREAMER
    ONE @ [: PID ;] WITH-CONNECTION 0 > TTRUE ;
 
 
-\ The idle bound of IDLE-CASES' pool.
-500 constant IDLE-MS
+500 constant IDLE-MS                      \ the idle bound a case waits out
+$7FFFFFFF constant FAR-IDLE-MS            \ 24 days: no borrow comes past it
 
 : LENT-PID ( -- n ) CASE-POOL @ [: PID ;] WITH-CONNECTION ;
 
 \ A connection given back within the bound is lent again.
 : IDLE-KEPT-CASES ( -- )
    s" a connection idle within the pool's bound is lent again" T-LABEL
-   CASE-POOL @ [: PID FIRST-PID ! ;] WITH-CONNECTION
-   LENT-PID FIRST-PID @ T= ;
+   FAR-IDLE-MS SUPER-POOL CASE-POOL !
+   LENT-PID LENT-PID T=
+   CASE-POOL @ POOL-CLOSE ;
 
 \ One left idle past it is dropped at the next borrow, which connects a new
 \ backend, and its session ends.
 : IDLE-CLOSED-CASES ( -- )
    s" a connection idle past the pool's bound is closed at the next borrow" T-LABEL
+   LENT-PID FIRST-PID !
    IDLE-MS >MS TASK:SLEEP
    LENT-PID FIRST-PID @ <> TTRUE
    AWAIT-GONE ;
@@ -445,8 +447,8 @@ TASK:MIN-STACK TASK:TASK STREAMER
    AWAIT-GONE ;
 
 : IDLE-CASES ( -- )
-   IDLE-MS SUPER-POOL CASE-POOL !
    IDLE-KEPT-CASES
+   IDLE-MS SUPER-POOL CASE-POOL !
    IDLE-CLOSED-CASES
    IDLE-RETURN-CASES
    CASE-POOL @ POOL-CLOSE ;

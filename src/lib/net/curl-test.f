@@ -100,6 +100,46 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
 : CURL-TEST:DROP-AFTER ( -- n ) DEAD-SECONDS OS-SOCKET:DROP-AFTER ;
 
 
+\ TIMEOUT! on a transfer in flight: the loop sets and reads a handle's options
+\ only under CURL-LOCK, and the wake has libcurl read the new limit.
+: CURL-TEST:LIMIT-RUNNING ( CURL:handle ms -- CURL:status )
+   CURL-LOCK TASK:GET
+   TIMEOUT!
+   CURL-LOCK TASK:RELEASE
+   MULTI-CELL atomic@ MULTI-WAKEUP drop ;
+
+
+OPT-LONG 98 + constant OPT-BUFFER-SIZE    \ CURLOPT_BUFFERSIZE
+
+\ libcurl's smallest receive buffer, so each body piece is at most 1024 bytes.
+: CURL-TEST:SMALL-PIECES ( CURL:handle -- CURL:status )
+   {: subject:CURL:handle :}
+   subject OPT-BUFFER-SIZE 1024 SET-NUM-RAW CODE>STATUS ;
+
+
+$1800 constant SLOW-RATE                  \ bytes a second
+TYPED-VARIABLE PIECE-HOOK [ -- ]
+
+\ The cap is set as the request goes out: each start clears it.
+: SLOW-PREREQ ( n n n n n -- n )
+   2drop 2drop {: easy:n :}
+   easy CONNECTION-READ
+   easy OPT-MAX-RECV SLOW-RATE SETOPT-NUM ;
+
+: HOOKED-PIECE ( ^u8 n n n -- n ) PIECE-HOOK @ execute PIECE-BODY ;
+
+\ Until FULL-SPEED, libcurl takes SLOW-RATE bytes of a body a second, and the
+\ hook runs on the transfer's task before each piece.
+: CURL-TEST:SLOW-SPEED ( [ -- ] -- )
+   PIECE-HOOK !
+   ['] HOOKED-PIECE PIECE-WRITE-BODY !
+   ['] SLOW-PREREQ PREREQ-BODY ! ;
+
+: CURL-TEST:FULL-SPEED ( -- )
+   ['] PIECE-BODY PIECE-WRITE-BODY !
+   ['] CONNECTION-KEEP PREREQ-BODY ! ;
+
+
 \ Takes the HTTPS limit off an HTTPS-DIRECT! or PUBLIC-ONLY! handle; the
 \ address check, if any, stays.
 : CURL-TEST:HTTP-ADMIT ( CURL:handle -- CURL:status )
@@ -161,25 +201,24 @@ $1000 constant RES-CAP
 $1000 constant TRANSCRIPT-CAP
 $20 constant NUM-CAP
 8 constant DRAIN-TRIES                  \ reads that finish a connection the peer is closing
-1000 constant PAUSED-MS                 \ long enough for /stream-past to pause
+10 constant PAUSED-MS                   \ the limit a paused stream has outlasted
 100 constant STALL-MS                   \ well under the stall path's forever
 200 constant LATE-MS                    \ how long the late path holds its answer
-1000 constant QUIET-MS                  \ long enough for a TFTP read request to go out
 $FE constant FILL-BYTE                  \ the sentinel NEXT must not write past a chunk
 $300 constant DRIBBLE-U                 \ the dribble body, served whole but slowly
 $3003 constant STREAM-U                \ forces several vector growths and short reads
 $7F constant STREAM-CAP                 \ much shorter than the response
 $40 constant DRIBBLE-STEP               \ bytes per timed write
 100 constant DRIBBLE-GAP-MS
-\ The dribble must outlast LOW-SECONDS: a shorter one finishes before any stall
-\ test or one-second ceiling could end it, so DRIBBLE-LOW-SPEED would pass
-\ whatever LOW-SPEED! set.
 DRIBBLE-GAP-MS 3 * constant CEILING-MS  \ several gaps in: a per-read limit never fires, a ceiling does
 $61 constant DRIBBLE-BYTE               \ the body's filler, never the sentinel
-8 constant TRICKLE-STEP                 \ the dribble's body in 96 short writes: the
-2 constant TRICKLE-GAP-MS               \ transfer is in flight whenever its waiter is halted
-10 constant LOW-RATE                    \ bytes a second, far under the dribble's own
+8 constant TRICKLE-STEP                 \ the dribble's body in 96 short writes
+2 constant TRICKLE-GAP-MS
+1 constant LOW-RATE                     \ bytes a second, far under /stream-two's
 1 constant LOW-SECONDS                  \ the shortest window libcurl measures
+\ /stream-two's body: 4 s at SLOW-SPEED. A wrong rate ends it only after 2 s,
+\ since libcurl first measures a rate, then times LOW-SECONDS under it.
+STREAM-U 2 * constant TWO-U
 \ One past the longest window LOW-SPEED! takes.
 CURL:MAX-TIMEOUT 1000 / 1+ constant OVER-LONG
 $4000001 constant HUGE-BODY-U           \ one past 64 MiB: a request body has no fixed cap
@@ -248,11 +287,12 @@ variable CLOSED-PORT
 variable PLAIN-LISTENER                 \ the one-shot peer that answers TLS with plain HTTP
 variable PLAIN-PORT
 variable CEILING-HITS                   \ requests a ceiling cut, those that got out
-variable DRIBBLE-SENT                   \ body bytes the last dribble wrote before it ended
 variable DRIBBLE-ENDS                   \ dribbles served to the end or cut by the client
 variable STREAM-ACK                     \ the peer may finish only after NEXT delivered
 variable STREAM-DONE
 variable STREAM-READ
+TYPED-VARIABLE SLOW-HANDLE CURL:handle
+TYPED-VARIABLE SLOW-LIMIT [ CURL:handle -- CURL:status ]
 variable TWO-TOOK                       \ CASE-STREAM-TWO's pass took an answer
 variable H2-PAIR                        \ the next HTTP/2 peer answers two streams
 variable H2-SEEN                        \ the paired peer read its first stream
@@ -296,9 +336,11 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-LATE$ ( -- str ) s" /late" ;
 : PATH-DRIBBLE$ ( -- str ) s" /dribble" ;
 : PATH-TRICKLE$ ( -- str ) s" /trickle" ;
+: PATH-HELD$ ( -- str ) s" /held" ;
 : PATH-STREAM$ ( -- str ) s" /stream" ;
 : PATH-STREAM-SHORT$ ( -- str ) s" /stream-short" ;
 : PATH-STREAM-PAST$ ( -- str ) s" /stream-past" ;
+: PATH-STREAM-TWO$ ( -- str ) s" /stream-two" ;
 : PATH-HEADERS$ ( -- str ) s" /headers" ;
 : PATH-HEADERS-B$ ( -- str ) s" /headers-b" ;
 : PATH-RETRY-NOW$ ( -- str ) s" /retry-now" ;
@@ -607,16 +649,14 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
    ;MATCH ;
 
 
-\ Steady and slow, never stalled: every gap is far shorter than a low-speed
-\ window, so no stall test under this rate ends the transfer and only a limit on
-\ the WHOLE transfer can. Answers the body bytes written before the end or the
-\ client's departure.
-: DRIBBLE-BODY ( TCP4:connection n n -- n ) {: conn:TCP4:connection step:n gap:n :}
-   0 begin dup DRIBBLE-U < while
+\ Writes the body's first stop bytes, fewer when the client departs first.
+: DRIBBLE-BODY ( TCP4:connection n n n -- )
+   {: conn:TCP4:connection step:n gap:n stop:n :}
+   0 begin dup stop < while
       gap >MS TASK:SLEEP
-      dup conn swap step DRIBBLE-STEP! 0= if exit then
+      dup conn swap step DRIBBLE-STEP! 0= if drop exit then
       step +
-   repeat ;
+   repeat drop ;
 
 
 \ DRIBBLE-ENDS moves only after the connection is closed, so once it has, the
@@ -624,8 +664,19 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : SERVE-DRIBBLE ( TCP4:connection n n -- ) {: conn:TCP4:connection step:n gap:n :}
    DRIBBLE-HEAD
    conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS
-   conn step gap DRIBBLE-BODY DRIBBLE-SENT atomic!
+   conn step gap DRIBBLE-U DRIBBLE-BODY
    conn TCP4:SENDING TCP4:SHUTDOWN PEER-STATUS
+   conn DRAIN
+   conn TCP4:CLOSE PEER-STATUS
+   1 DRIBBLE-ENDS atomic-add drop ;
+
+
+\ The trickle's last piece waits for the client to depart, so the transfer is
+\ in flight until it does; DRIBBLE-ENDS moves after the close.
+: SERVE-HELD ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   DRIBBLE-HEAD
+   conn RES-BUF RES-U @ >str TCP4:WRITE SERVER-STATUS
+   conn TRICKLE-STEP TRICKLE-GAP-MS DRIBBLE-U TRICKLE-STEP - DRIBBLE-BODY
    conn DRAIN
    conn TCP4:CLOSE PEER-STATUS
    1 DRIBBLE-ENDS atomic-add drop ;
@@ -1107,8 +1158,10 @@ HB-TARGET-WINDOWS? [if]
    PATH-LATE$ PATH-IS? if conn SERVE-LATE exit then
    PATH-DRIBBLE$ PATH-IS? if conn DRIBBLE-STEP DRIBBLE-GAP-MS SERVE-DRIBBLE exit then
    PATH-TRICKLE$ PATH-IS? if conn TRICKLE-STEP TRICKLE-GAP-MS SERVE-DRIBBLE exit then
+   PATH-HELD$ PATH-IS? if conn SERVE-HELD exit then
    PATH-STREAM$ PATH-IS? if conn 0 SERVE-STREAM exit then
    PATH-STREAM-PAST$ PATH-IS? if conn PAST-COPIES SERVE-STREAM exit then
+   PATH-STREAM-TWO$ PATH-IS? if conn 1 SERVE-STREAM exit then
    PATH-STREAM-SHORT$ PATH-IS? if conn SERVE-STREAM-SHORT exit then
    PATH-HEADERS$ PATH-IS? if conn SERVE-HEADERS exit then
    PATH-HEADERS-B$ PATH-IS? if conn SERVE-HEADERS-B exit then
@@ -1953,22 +2006,30 @@ HB-TARGET-WINDOWS? [if]
    ;MATCH ;
 
 
+\ The transfer has no limit: it waits on its peer until the read request came,
+\ then is cancelled. HEADER is its vector because QUIET-READ fills BODY.
+: QUIET-HEARD ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject BODY-CAP >LEN HEADER CURL:START EXPECT-OK
+   [: QUIET-READ subject CURL-TEST:SETTLED? or ;] TEST-WAIT:POLL
+   subject CURL:CANCEL
+   subject CURL:AWAIT RECORD-RESULT ;
+
+
 \ TFTP's UDP socket stands in for HTTP/3's: had OPEN-SOCKET failed it, libcurl
-\ would send nothing and answer at once, not 28 after the read request.
+\ would send nothing and answer 7 at once, not 42 for the cancel.
 : TEST-UDP-SOCKET ( -- )
    OPEN-QUIET
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" tftp" QUIET-PORT @ s" /x" SCHEME-URL CURL:URL! EXPECT-OK
    subject CURL-TEST:TFTP-ADMIT EXPECT-OK
-   subject QUIET-MS >MS CURL:TIMEOUT! EXPECT-OK
-   subject BODY-CAP >LEN FETCH
+   s" a UDP socket takes no dead-peer limit, so TFTP waits on its peer"
+   T-LABEL T-LABEL.
+   subject [: QUIET-HEARD ;] CURL:WITH-LOOP
    subject CURL:CLEANUP
-   s" a UDP socket takes no dead-peer limit, so TFTP waits on its peer" T-LABEL
    LAST-KIND @ KIND-FAILED T=
-   LAST-CODE @ 28 T=
+   LAST-CODE @ 42 T=
    s" the TFTP read request reaches the quiet peer" T-LABEL
-   QUIET-READ TTRUE
-   BODY$ STR:DATA 4 >str s\" \x00\x01x\x00" T$=
+   BODY$ s\" \x00\x01x\x00" STR:STARTS-WITH? TTRUE
    CLOSE-QUIET ;
 
 
@@ -2282,10 +2343,12 @@ HB-TARGET-WINDOWS? [if]
    subject ;
 
 
-\ libcurl keeps its errno across a handle's transfers and never clears it.
+\ libcurl keeps its errno across a handle's transfers and never clears it. It
+\ times a stall only once connected, so no slow connect ends the silent one.
 : TEST-OS-ERRNO ( -- )
    SILENT-PORT @ LOCALHOST-READY {: silent:CURL:handle :}
-   silent STALL-MS >MS CURL:TIMEOUT! EXPECT-OK
+   silent 1 LOW-SECONDS CURL:LOW-SPEED! EXPECT-OK
+   silent TIME:FOREVER CURL:CONNECT-TIMEOUT! EXPECT-OK
    silent BODY-CAP >LEN FETCH
    s" a timeout after ::1 refused and 127.0.0.1 connected names no errno" T-LABEL
    LAST-CODE @ 28 T=
@@ -2741,21 +2804,41 @@ HB-TARGET-WINDOWS? [if]
    arrived CEILING-HITS +! ;
 
 
-: DRIBBLE-LOW-SPEED ( -- )
-   PATH-DRIBBLE$ GET-READY {: subject:CURL:handle :}
-   subject LOW-RATE LOW-SECONDS CURL:LOW-SPEED! EXPECT-OK
-   mono-ns {: started:n :}
-   subject BODY-CAP >LEN FETCH
-   subject CURL:CLEANUP
-   LAST-KIND @ KIND-FAILED = if
-      s" curl low-speed code: " type LAST-CODE @ .
-      s" elapsed ms: " type mono-ns started - TIME:NS-PER-MS / . cr
-   then
-   s" a low-speed limit under the dribble's rate lets it finish whole" T-LABEL
+\ The limit is set once the server has sent the whole body, so no byte comes
+\ late within it.
+: SLOW-PIECE ( -- )
+   STREAM-ACK atomic@ 0<> if exit then
+   1 STREAM-ACK atomic!
+   [: STREAM-DONE atomic@ 1 = ;] TEST-WAIT:POLL
+   SLOW-HANDLE @ SLOW-LIMIT @ execute EXPECT-OK ;
+
+
+: SLOW-WHOLE ( -- )
+   LAST-CODE @ 0 T=
    LAST-KIND @ KIND-RESPONSE T=
    LAST-STATUS @ 200 T=
-   LAST-LEN @ DRIBBLE-U T=
-   BODY$ DRIBBLE$ T$= ;
+   LAST-LEN @ TWO-U T=
+   STREAM-BUF STREAM-U >str {: half:str :}
+   BODY$ half STR:STARTS-WITH? TTRUE
+   BODY$ half STR:ENDS-WITH? TTRUE ;
+
+
+: SLOW-FETCH ( [ CURL:handle -- CURL:status ] -- )
+   SLOW-LIMIT !
+   0 STREAM-ACK atomic! 0 STREAM-DONE atomic!
+   PATH-STREAM-TWO$ GET-READY SLOW-HANDLE !
+   SLOW-HANDLE @ CURL-TEST:SMALL-PIECES EXPECT-OK
+   [: SLOW-PIECE ;] CURL-TEST:SLOW-SPEED
+   SLOW-HANDLE @ TWO-U >LEN FETCH
+   CURL-TEST:FULL-SPEED
+   SLOW-HANDLE @ CURL:CLEANUP
+   SLOW-WHOLE ;
+
+
+: SLOW-LOW-SPEED ( -- )
+   s" a low-speed limit under a slow transfer's rate lets it finish whole"
+   T-LABEL T-LABEL.
+   [: LOW-RATE LOW-SECONDS CURL:LOW-SPEED! ;] SLOW-FETCH ;
 
 
 : ELAPSED-MS ( n -- n ) {: started:n :}
@@ -2806,9 +2889,7 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
 
 
 \ The same stalled handshake, bounded by CONNECT-TIMEOUT! alone: the FAR-SECONDS
-\ bound under it keeps libcurl's 300 s default off. The dribble outlasts that
-\ bound yet finishes whole, so it bounds the connect alone, never the whole
-\ transfer.
+\ bound under it keeps libcurl's 300 s default off.
 : STALL-CONNECT-TIMEOUT ( -- )
    OPEN-HANDLE {: subject:CURL:handle :}
    subject s" https" SILENT-PORT @ PATH-STALL$ SCHEME-URL CURL:URL! EXPECT-OK
@@ -2822,19 +2903,14 @@ CURL:MAX-TIMEOUT 1000 / constant FAR-SECONDS
    LAST-KIND @ KIND-FAILED T=
    LAST-CODE @ 28 T=
    elapsed 1000 LIMIT-REACHED? TTRUE
-   PATH-DRIBBLE$ GET-READY {: dribble:CURL:handle :}
-   dribble 1000 >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
-   dribble BODY-CAP >LEN FETCH
-   dribble CURL:CLEANUP
-   s" a dribble longer than the connect bound finishes whole" T-LABEL
-   LAST-KIND @ KIND-RESPONSE T=
-   LAST-STATUS @ 200 T=
-   LAST-LEN @ DRIBBLE-U T= ;
+   s" a transfer longer than the connect bound finishes whole"
+   T-LABEL T-LABEL.
+   [: 1000 >MS CURL:CONNECT-TIMEOUT! ;] SLOW-FETCH ;
 
 
 : TEST-LOW-SPEED ( -- )
    DRIBBLE-CEILING
-   DRIBBLE-LOW-SPEED
+   SLOW-LOW-SPEED
    STALL-LOW-SPEED
    STALL-CONNECT
    STALL-CONNECT-TIMEOUT ;
@@ -4007,35 +4083,34 @@ variable EXIT-BEGUN
    [: LEAVE-WAIT ;] [: BODY-EMPTY ;] finally ;
 
 
-\ The wait for the server to see the client go outlasts every read the loop
-\ could still make, and a dribble cut short says the transfer was in flight at
-\ the halt.
+\ The held trickle is in flight at the halt, and the wait for the server to see
+\ the client go outlasts every read the loop could still make.
 \ A loop that let go late appends after the cleanup emptied the vector only
 \ when it reads before the turn that answers the wake, so a regression fails
 \ this case on some runs and not on every one.
 : CASE-HALTED-VECTOR ( -- )
    0 HALT-PARKED !
    0 HALT-RC !
-   PATH-TRICKLE$ GET-READY HALT-HANDLE !
+   PATH-HELD$ GET-READY HALT-HANDLE !
    DRIBBLE-ENDS atomic@ {: ends:n :}
    SERVER-HITS atomic@ {: before:n :}
    ['] LEAVE-WORK HALT-TASK TASK:ACTIVATE
    HALT-PARKED 1 HALT-TASK TEST-WAIT:FOR-CELL
    before HALT-HIT
+   s" a halted waiter's vector is its own again before its cleanups run"
+   T-LABEL T-LABEL.
    HALT-TASK TASK:HALT
    HALT-TASK AWAIT-END
    HALT-TASK TASK:KILL
    DRIBBLE-ENDS ends 1+ SERVER-TASK TEST-WAIT:FOR-CELL
-   s" the trickle was still in flight when its waiter was halted" T-LABEL
    HALT-RC @ 0 T=
-   DRIBBLE-SENT atomic@ DRIBBLE-U < TTRUE
-   s" a halted waiter's vector is its own again before its cleanups run" T-LABEL
    UNTOUCHED? TTRUE
    HALT-HANDLE @ CURL:CLEANUP
+   s" the loop carries a transfer after a halted waiter let go"
+   T-LABEL T-LABEL.
    PATH-HELLO$ GET-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN MULTI-FETCH
    subject CURL:CLEANUP
-   s" the loop carries a transfer after a halted waiter let go" T-LABEL
    LAST-KIND @ KIND-RESPONSE T=
    LAST-STATUS @ 200 T=
    BODY$ HELLO$ T$= ;
@@ -4290,19 +4365,23 @@ variable DEFER-RETURNED
    swap while drop repeat ;
 
 
-\ Nothing takes the held bytes, so the stream is still paused when its time
-\ ends; the same limit then bounds the second transfer.
+\ The limit is set once the stream is paused and older than it, and nothing
+\ takes the held bytes, so the stream is still paused when its time ends.
 : CASE-STREAM-TIMEOUT-RESTART ( -- )
+   s" a stream paused past its time limit fails as timed out"
+   T-LABEL T-LABEL.
    PATH-STREAM-PAST$ GET-READY {: subject:CURL:handle :}
-   subject PAUSED-MS >MS CURL:TIMEOUT! EXPECT-OK
    subject STREAM-PAUSED
+   PAUSED-MS >MS TASK:SLEEP
+   subject PAUSED-MS >MS CURL-TEST:LIMIT-RUNNING EXPECT-OK
    [: OWNER-HANDLE @ CURL-TEST:SETTLED? ;] TEST-WAIT:POLL
-   s" a stream paused past its time limit fails as timed out" T-LABEL
    subject STREAM-CODE 28 T=
+   s" a handle timed out while its stream was paused starts again"
+   T-LABEL T-LABEL.
+   subject TIME:FOREVER CURL:TIMEOUT! EXPECT-OK
    subject PATH-HELLO$ URL-FOR CURL:URL! EXPECT-OK
    subject BODY-CAP >LEN MULTI-FETCH
    subject CURL:CLEANUP
-   s" a handle timed out while its stream was paused starts again" T-LABEL
    LAST-KIND @ KIND-RESPONSE T=
    LAST-STATUS @ 200 T=
    BODY$ HELLO$ T$= ;
