@@ -288,12 +288,12 @@ private
       some OF TERM-PART? ENDOF
    ;MATCH ;
 
-\ Folds branch b, the first where first holds, into the union's columns; a
-\ new column's rel, of ts, is never written: it holds the column's copies.
-: +BRANCH-COLUMNS ( ^plan ^VEC:vector<binding> bool bool ^relation ^texts
-      -- )
-   {: plan cols:^ first:bool meet:bool b:^ ts:^ :}
-   b RELATION-BINDINGS @ {: bs:^ :}
+\ Folds branch bindings bs, the first where first holds, into the union's
+\ columns; a new column's rel, of ts, is never written: it holds the
+\ column's copies.
+: +BRANCH-COLUMNS ( ^plan ^VEC:vector<binding> bool bool ^VEC:vector<binding>
+      ^texts -- )
+   {: plan cols:^ first:bool meet:bool bs:^ ts:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       bs c BINDING-VAR @ FIND-VAR {: k:n :}
@@ -417,9 +417,8 @@ private
    xs VEC:PUSH {: x:^ :} var x PROBE-VAR !
    plan plan AL NEW-BITS x PROBE-ROOTS ! x ;
 
-: +PROBES ( ^plan ^item ^relation -- )
-   {: plan it:^ b:^ :}
-   b RELATION-BINDINGS @ {: bs:^ :}
+: +PROBES ( ^plan ^item ^VEC:vector<binding> -- )
+   {: plan it:^ bs:^ :}
    it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}
    it ITEM-PROBES @ MATCH nullable none OF exit ENDOF some OF ENDOF
@@ -441,16 +440,17 @@ private
    {: plan al:^ ts:^ branches:^ :}
    al 0 BINDINGS-IN {: cols:^ :} plan IN-STEPS? 0= {: meet:bool :}
    branches VEC:COUNT 0 ?do
-      plan cols i 0= meet branches i VEC:AT ts +BRANCH-COLUMNS
+      plan cols i 0= meet branches i VEC:AT RELATION-BINDINGS @ ts
+      +BRANCH-COLUMNS
    loop plan branches cols KEEP-CONSTANTS plan cols END-COLUMNS cols ;
 
 : COLUMNS ( ^plan ^VEC:vector<relation> -- ^VEC:vector<binding> )
    {: plan branches:^ :} plan plan AL plan TEXTS branches COLUMNS-IN ;
 
-\ Leaves r the bindings of the listed variables it binds always.
-: KEEP-READ ( ^plan ^VEC:vector<n> ^relation -- )
-   {: plan vars:^ r:^ :}
-   r RELATION-BINDINGS @ {: bs:^ :}
+\ The bindings of bs of the listed variables it binds always.
+: KEEP-READ ( ^plan ^VEC:vector<n> ^VEC:vector<binding>
+      -- ^VEC:vector<binding> )
+   {: plan vars:^ bs:^ :}
    plan 0 NEW-BINDINGS {: cols:^ :}
    vars VEC:COUNT 0 ?do
       bs vars i VEC:AT @ FIND-VAR {: k:n :}
@@ -458,7 +458,7 @@ private
          bs k VEC:AT {: b:^ :}
          b BINDING-ALWAYS? if b cols COPY-BINDING then
       then
-   loop cols r RELATION-BINDINGS ! ;
+   loop cols ;
 
 \ s takes every field of o.
 : MOVE-BINDING ( ^binding ^binding -- )
@@ -581,17 +581,21 @@ private
       v prefix +SQL v var i +PART-NAME
    loop ;
 
-\ Appends `SELECT columns`, the relation's bindings. PostgreSQL names a
-\ union's columns by its first branch, so only that one's are named.
-: +SELECT-AS ( ^plan ^rel ^relation bool -- )
-   {: plan out:^ r:^ named:bool :}
-   r RELATION-BINDINGS @ {: bs:^ :}
+\ Appends `SELECT columns`, the bindings bs. PostgreSQL names a union's
+\ columns by its first branch, so only that one's are named.
+: +SELECT-COLUMNS ( ^plan ^rel ^VEC:vector<binding> bool -- )
+   {: plan out:^ bs:^ named:bool :}
    out s" SELECT" +SQL
    bs VEC:COUNT 0 ?do
       i 0<> if out s" ," +SQL then
       bs i VEC:AT {: b:^ :}
       plan out b b BINDING-SHAPE @ named +COLUMN-AS
    loop ;
+
+\ +SELECT-COLUMNS of the relation's bindings.
+: +SELECT-AS ( ^plan ^rel ^relation bool -- )
+   {: plan out:^ r:^ named:bool :}
+   plan out r RELATION-BINDINGS @ named +SELECT-COLUMNS ;
 
 : +SELECT-LIST ( ^plan ^rel ^relation -- ) true +SELECT-AS ;
 
@@ -962,12 +966,24 @@ STRUCTURE chain DERIVE addr
    {: plan out:^ branches:^ cols:^ ok:bool :}
    out s" (" +TEXT plan out branches cols ok +UNION-ALL out s" )" +TEXT ;
 
+\ The solutions of columns bs over from under where, none for no
+\ conditions, as a derived table, and its columns.
+: DERIVED-TABLE ( ^plan ^rel nullable<clause> ^VEC:vector<binding>
+      -- ^rel ^VEC:vector<binding> )
+   {: plan from:^ where:nullable<clause> bs:^ :}
+   plan NEW-SQL {: out:^ :}
+   out s" (" +TEXT plan out bs true +SELECT-COLUMNS out from +FROM-OF
+   where MATCH nullable
+      none OF ENDOF
+      some OF {: w:^ :} plan out w +WHERE ENDOF
+   ;MATCH
+   out s" )" +TEXT out bs ;
+
 \ The relation as a derived table, and its columns.
 : SUBSELECT ( ^plan ^relation -- ^rel ^VEC:vector<binding> )
    {: plan r:^ :}
-   plan NEW-SQL {: out:^ :}
-   out s" (" +TEXT plan out r +SELECT out s" )" +TEXT
-   out r RELATION-BINDINGS @ ;
+   plan r RELATION-FROM @ r RELATION-WHERE @ NULLABLE:SOME
+   r RELATION-BINDINGS @ DERIVED-TABLE ;
 
 \ Appends derived table t under the alias to from.
 : +AS-OF ( ^rel ^rel str -- )
@@ -1206,12 +1222,12 @@ STRUCTURE chain DERIVE addr
    {: plan r:^ list:^ where:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    list VEC:COUNT scope VEC:COUNT <= if
-      plan scope list where true MEET-ALL exit
+      plan scope list where NULLABLE:SOME true MEET-ALL exit
    then
    list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
       scope o BINDING-VAR @ FIND-VAR -1 > if
-         plan scope o where true MEET
+         plan scope o where NULLABLE:SOME true MEET
       else o MAY-MISS then
    loop
    scope list DROP-MET scope list SCOPE-FIRST
@@ -1274,7 +1290,7 @@ STRUCTURE chain DERIVE addr
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do
       plan b alias cols i VEC:AT SET-COLUMN
-      plan scope b r RELATION-WHERE @ false MEET
+      plan scope b r RELATION-WHERE @ NULLABLE:SOME false MEET
    loop r done FORGET-ALL alias ;
 
 \ Whether the bindings hold the variable of one of cols.

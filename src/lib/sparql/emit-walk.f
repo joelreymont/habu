@@ -258,12 +258,11 @@ private
 
 \ Folds relation r of the steps, number k, into the walk's roots, guards and
 \ helds; the helds stay clear where the seed's term t is empty.
-: +WALK-ROOTS ( n ^relation ^plan ^walk str -- )
-   {: k:n r:^ plan w:^ t:str :}
+: +WALK-ROOTS ( n ^VEC:vector<binding> ^plan ^walk str -- )
+   {: k:n bs:^ plan w:^ t:str :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan plan WORK-AL NEW-BITS {: rs:^ :}
    plan plan WORK-AL NEW-BITS {: hs:^ :}
-   r RELATION-BINDINGS @ {: bs:^ :}
    bs w WALK-A @ FIND-VAR {: x:n :}
    x -1 > if
       bs x VEC:AT {: b:^ :}
@@ -303,16 +302,19 @@ private
    {: plan w:^ r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan w HELD-SEED {: t:str :}
-   r RELATION-BRANCHES @ {: b:^ :}
-   b NULL-PTR = if 0 r plan w t +WALK-ROOTS
-   else
-      b BRANCHES-SOURCE @ MATCH branch-source
-         kept OF {: bs:^ :}
-            bs VEC:COUNT 0 ?do i bs i VEC:AT plan w t +WALK-ROOTS loop
-         ENDOF
-         item OF drop ENDOF
-      ;MATCH
-   then
+   r RELATION-BRANCHES @ MATCH nullable
+      none OF 0 r RELATION-BINDINGS @ plan w t +WALK-ROOTS ENDOF
+      some OF
+         BRANCHES-SOURCE @ MATCH branch-source
+            kept OF {: bs:^ :}
+               bs VEC:COUNT 0 ?do
+                  i bs i VEC:AT RELATION-BINDINGS @ plan w t +WALK-ROOTS
+               loop
+            ENDOF
+            item OF drop ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH
    work mark ARENA:CUT ;
 
 \ Sets whether the steps hold an and ag and whether the seed is a given term
@@ -322,13 +324,15 @@ private
    false w WALK-ROOTED ! false w WALK-HELD ! false w WALK-GUARDED !
    w WALK-END @ {: end:n :}
    end 0< w WALK-START @ GENERIC <> or if exit then
-   r RELATION-BRANCHES @ {: b:^ :}
-   b NULL-PTR = if true else
-      b BRANCHES-SOURCE @ MATCH branch-source
-         kept OF drop true ENDOF
-         item OF drop false ENDOF
-      ;MATCH
-   then
+   r RELATION-BRANCHES @ MATCH nullable
+      none OF true ENDOF
+      some OF
+         BRANCHES-SOURCE @ MATCH branch-source
+            kept OF drop true ENDOF
+            item OF drop false ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH
    if plan w r FOLD-ROOTS then
    plan end ROOT {: root:n :}
    w WALK-ROOTS @ root BIT-SET? w WALK-ROOTED !
@@ -710,7 +714,7 @@ STRUCTURE term-list DERIVE addr
    l TERM-LIST-END @ 0= if down else up then {: triple:n :}
    plan
    [: >r plan triple NULL-PTR plan l TERM-LIST-REC @ RECORD r> false
-      NULL-PTR 0 false SOURCE-BRANCH ;]
+      NULL-PTR 0 SOURCE-BRANCH ;]
    [: out s" EXISTS (SELECT 1" +TEXT plan out rot +FROM-WHERE
       out s" )" +TEXT false ;] ONCE drop ;
 
@@ -732,11 +736,17 @@ STRUCTURE term-list DERIVE addr
    from where bs r INIT-RELATION ;
 
 \ r becomes the triple's branch over the records, binding only the
-\ listed variables it binds always; bindings alone if bare.
-: NODE-BRANCH ( ^relation ^plan n ^VEC:vector<n> ^VEC:vector<n> bool -- )
-   {: r:^ plan triple:n recs:^ kept:^ bare:bool :}
-   plan triple NULL-PTR recs r false NULL-PTR 0 bare SOURCE-BRANCH
-   plan kept r KEEP-READ ;
+\ listed variables it binds always.
+: NODE-BRANCH ( ^relation ^plan n ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: r:^ plan triple:n recs:^ kept:^ :}
+   plan triple NULL-PTR recs r false NULL-PTR 0 SOURCE-BRANCH
+   plan kept r RELATION-BINDINGS @ KEEP-READ r RELATION-BINDINGS ! ;
+
+\ NODE-BRANCH's bindings alone.
+: NODE-BINDINGS ( ^plan n ^VEC:vector<n> ^VEC:vector<n>
+      -- ^VEC:vector<binding> )
+   {: plan triple:n recs:^ kept:^ :}
+   plan kept plan triple NULL-PTR recs 0 SOURCE-BINDINGS KEEP-READ ;
 
 : NODE-ONCE ( n ^plan [ ^relation -- ] [ n ^relation -- ] -- n )
    {: n:n plan build q :}
@@ -744,21 +754,31 @@ STRUCTURE term-list DERIVE addr
 
 \ NODE-ONCE of the triple's branch over read (s, e)'s NODE-RECS where s
 \ leads them.
-: NODE-RECS-ONCE ( n ^plan ^VEC:vector<u8> n n n ^VEC:vector<n> bool
+: NODE-RECS-ONCE ( n ^plan ^VEC:vector<u8> n n n ^VEC:vector<n>
       [ n ^relation -- ] -- n )
-   {: n:n plan reds:^ s:n e:n triple:n kept:^ bare:bool q :}
+   {: n:n plan reds:^ s:n e:n triple:n kept:^ q :}
    plan reds s e GENERIC NODE-LEAD? 0= if n exit then
-   n plan [: plan triple plan reds s e GENERIC NODE-RECS kept bare
+   n plan [: plan triple plan reds s e GENERIC NODE-RECS kept
       NODE-BRANCH ;] q NODE-ONCE ;
 
-\ Runs q on each node branch of the active graph and its index, one alive
-\ at a time: per NODE-RECS, per term list; answers their count.
+\ NODE-RECS-ONCE of the branch's bindings alone.
+: NODE-RECS-BINDINGS ( n ^plan ^VEC:vector<u8> n n n ^VEC:vector<n>
+      [ n ^VEC:vector<binding> -- ] -- n )
+   {: n:n plan reds:^ s:n e:n triple:n kept:^ q :}
+   plan reds s e GENERIC NODE-LEAD? 0= if n exit then
+   plan [: plan triple plan reds s e GENERIC NODE-RECS kept NODE-BINDINGS ;]
+   [: n swap q execute false ;] ONCE-BINDINGS drop n 1+ ;
+
+\ Runs recs on each read of the active graph's sources and q on each term
+\ list's node branch and its index, one alive at a time; answers their
+\ count.
 : EACH-NODE ( ^plan n n n ^VEC:vector<n> ^VEC:vector<term-list>
-      ^VEC:vector<u8> bool [ n ^relation -- ] -- n )
-   {: plan down:n up:n var:n kept:^ lists:^ reds:^ bare:bool q :}
+      ^VEC:vector<u8> [ n ^plan ^VEC:vector<u8> n n n ^VEC:vector<n> -- n ]
+      [ n ^relation -- ] -- n )
+   {: plan down:n up:n var:n kept:^ lists:^ reds:^ recs q :}
    0 plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
-      plan reds i 0 down kept bare q NODE-RECS-ONCE
-      plan reds i 2 up kept bare q NODE-RECS-ONCE
+      plan reds i 0 down kept recs execute
+      plan reds i 2 up kept recs execute
    loop
    lists VEC:COUNT 0 ?do
       lists i VEC:AT {: l:^ :}
@@ -771,17 +791,18 @@ STRUCTURE term-list DERIVE addr
       ^VEC:vector<u8> -- ^rel ^VEC:vector<binding> n )
    {: plan down:n up:n var:n kept:^ lists:^ reds:^ :}
    plan AL 0 BINDINGS-IN {: cols:^ :}
-   plan down up var kept lists reds true
-   [: >r 0= >r plan cols r> false r> plan TEXTS +BRANCH-COLUMNS ;] EACH-NODE
-   {: count:n :}
+   [: >r 0= >r plan cols r> false r> plan TEXTS +BRANCH-COLUMNS ;] {: fold :}
+   plan down up var kept lists reds [: fold NODE-RECS-BINDINGS ;]
+   [: RELATION-BINDINGS @ fold execute ;] EACH-NODE {: count:n :}
    plan cols END-COLUMNS
    plan NEW-SQL {: out:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !
    out s" (" +TEXT
-   plan down up var kept lists reds false
-   [: plan out cols false ch +UNION-BRANCH ;] EACH-NODE drop
+   [: plan out cols false ch +UNION-BRANCH ;] {: branch :}
+   plan down up var kept lists reds [: branch NODE-RECS-ONCE ;] branch
+   EACH-NODE drop
    out s" )" +TEXT
    work mark ARENA:CUT
    out cols count ;
@@ -827,7 +848,7 @@ STRUCTURE term-list DERIVE addr
 \ inside it for the column's index; that `=` drops its NULL.
 : EXISTS-BRANCH ( ^relation ^plan n ^VEC:vector<n> n ^binding -- )
    {: r:^ plan triple:n recs:^ var:n k:^ :}
-   plan triple NULL-PTR recs r false NULL-PTR 0 false SOURCE-BRANCH
+   plan triple NULL-PTR recs r false NULL-PTR 0 SOURCE-BRANCH
    r RELATION-BINDINGS @ {: bs:^ :}
    bs bs var FIND-VAR VEC:AT {: b:^ :}
    plan b k SAME-SQL {: same:^ :}
@@ -1088,14 +1109,15 @@ STRUCTURE term-list DERIVE addr
    w WALK-STEPS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
    {: rp:^ :}
    w WALK-BODY @ {: v:^ :}
-   rp RELATION-BRANCHES @ {: b:^ :}
    v s" (" +SQL
-   w WALK-ROOTED @ 0= b NULL-PTR = or if
-      plan rp WRITE-WHOLE 0 rp plan w v +PAIRS
-   else
-      plan b WRITE-KEPT
-      plan b [: plan w v +PAIRS false ;] ANY-OF drop
-   then v s" )" +TEXT ;
+   w WALK-ROOTED @ if rp RELATION-BRANCHES @ else NULLABLE:NONE then
+   MATCH nullable
+      none OF plan rp WRITE-WHOLE 0 rp plan w v +PAIRS ENDOF
+      some OF {: b:^ :}
+         plan b WRITE-KEPT
+         plan b [: plan w v +PAIRS false ;] ANY-OF drop
+      ENDOF
+   ;MATCH v s" )" +TEXT ;
 
 \ Whether nameW carries the seed k, which a part reads: it is not given.
 : SEED-READ? ( ^plan ^walk -- bool )
@@ -1123,22 +1145,24 @@ STRUCTURE term-list DERIVE addr
       none OF ENDOF
       some OF {: r:^ :}
          w WALK-ONCE @ 0= if
-            r RELATION-BRANCHES @ {: b:^ :}
-            b NULL-PTR <> if
-               \ A union written whole joins its fused sources once; one left
-               \ unjoined, a rooted walk's, splits like its steps.
-               b BRANCHES-SOURCE @ MATCH branch-source
-                  kept OF drop false ENDOF
-                  item OF
-                     b BRANCHES-COLUMNS @ NULLABLE:SOME? if drop false
-                     else plan swap FUSES? then
-                  ENDOF
-               ;MATCH 0= if
-                  plan b [: swap 0<> written or >r >r
-                     plan w v r> NULLABLE:SOME c r> RECURSE false ;]
-                  ANY-OF drop exit
-               then
-            then
+            r RELATION-BRANCHES @ MATCH nullable
+               none OF ENDOF
+               some OF {: b:^ :}
+                  \ A union written whole joins its fused sources once; one
+                  \ left unjoined, a rooted walk's, splits like its steps.
+                  b BRANCHES-SOURCE @ MATCH branch-source
+                     kept OF drop false ENDOF
+                     item OF
+                        b BRANCHES-COLUMNS @ NULLABLE:SOME? if drop false
+                        else plan swap FUSES? then
+                     ENDOF
+                  ;MATCH 0= if
+                     plan b [: swap 0<> written or >r >r
+                        plan w v r> NULLABLE:SOME c r> RECURSE false ;]
+                     ANY-OF drop exit
+                  then
+               ENDOF
+            ;MATCH
          then
       ENDOF
    ;MATCH

@@ -154,13 +154,13 @@ STRUCTURE condition DERIVE addr
 ;STRUCTURE
 
 \ A WHERE or ON. An index holds entry numbers, from 1, by digest, and is
-\ NULL-PTR to SCAN-MOST entries.
+\ none to SCAN-MOST entries.
 STRUCTURE clause DERIVE addr
    FIELD conditions ^VEC:vector<condition>  \ oldest first
-   FIELD index ^VEC:vector<u32>  \ its conditions'
+   FIELD index nullable<VEC:vector<u32>>  \ its conditions'
    \ The columns it reads or tests, oldest first, each once.
    FIELD cols ^VEC:vector<col>
-   FIELD col-index ^VEC:vector<u32>
+   FIELD col-index nullable<VEC:vector<u32>>
    FIELD needs n  \ its cols with need
    FIELD al ^ALLOC:allocator  \ of it, its conditions and its columns
 ;STRUCTURE
@@ -227,6 +227,15 @@ ENUM branch-source<a,b>
    VARIANT item FIELD union ^b ;VARIANT
 ;ENUM
 
+\ A relation's triple item of one description source whose solutions, each
+\ with the other bindings, all KNOWN, are the relation's: lone, its group's
+\ one triple; unfolded, an OPTIONAL's group's one triple not yet folded in.
+ENUM held-triple<a>
+   VARIANT none ;VARIANT
+   VARIANT lone FIELD item ^a ;VARIANT
+   VARIANT unfolded FIELD item ^a ;VARIANT
+;ENUM
+
 \ The branches whose union some solutions are.
 MUTUAL relation item branches
 STRUCTURE branches DERIVE addr
@@ -245,7 +254,7 @@ STRUCTURE branches DERIVE addr
    FIELD once bool
 ;STRUCTURE
 
-\ rows are none until the first is kept; branches are NULL-PTR unless its
+\ rows are none until the first is kept; branches are none unless its
 \ solutions are a union's.
 STRUCTURE relation DERIVE addr
    FIELD from ^rel
@@ -256,18 +265,14 @@ STRUCTURE relation DERIVE addr
    \ Subject variables a read of a source with `scope` binds; none until the
    \ first.
    FIELD subjects nullable<VEC:vector<n>>
-   FIELD branches ^branches
-   \ Bit 0: empty; bit 1: joined, from holds more than one FROM item;
-   \ bit 2: unfolded, an OPTIONAL's group whose one triple is not yet
-   \ folded into it.
-   FIELD flags n
-   \ The triple item of one description source whose solutions, each with
-   \ the other bindings, all KNOWN, are these, or that an unfolded group
-   \ folds; else NULL-PTR.
-   FIELD triple ^item
+   FIELD branches nullable<branches>
+   \ Bit 0: empty; bit 1: joined, from holds more than one FROM item.
+   \ flags and grouped share a cell.
+   FIELD flags u8
    \ How many leading bindings, in order, the GROUP BY from reads directly
    \ groups by; 0 where a term leads them or from reads none directly.
-   FIELD grouped n
+   FIELD grouped u32
+   FIELD triple held-triple<item>
    \ The rows read of an origin with a `scan` that began from; else NULL-PTR.
    FIELD read ^rows-read
 ;STRUCTURE
@@ -277,24 +282,23 @@ STRUCTURE relation DERIVE addr
 STRUCTURE item DERIVE addr
    FIELD node n  \ the node of the construct it stands for
    FIELD kind kind
-   FIELD table ^rel  \ NULL-PTR for a narrowing item
+   FIELD table ^rel  \ a narrowing item's is never set or read
    FIELD columns nullable<VEC:vector<binding>>
    FIELD filters nullable<VEC:vector<n>>  \ an OPTIONAL's
    FIELD choices ^VEC:vector<choice>  \ in record order
    FIELD graph str  \ the active graph's term
    \ A UNION/GRAPH chain's, a source union's read by branch, an OPTIONAL's
-   \ when its group's solutions are a union's; else NULL-PTR.
-   FIELD branches ^branches
+   \ when its group's solutions are a union's.
+   FIELD branches nullable<branches>
    \ A union's: the FILTERs pending in its group when it started, which
    \ its branches build under.
    FIELD collected nullable<VEC:vector<n>>
-   \ An OPTIONAL's or MINUS's group's WHERE when the group joins as it is,
-   \ else NULL-PTR.
-   FIELD where ^clause
+   \ An OPTIONAL's or MINUS's group's WHERE when the group joins as it is.
+   FIELD where nullable<clause>
    FIELD folded bool  \ its step has joined it to the group's relation
-   \ The next rows union folded into this item's chain, else NULL-PTR; the
-   \ chain's first item binds their columns after its own.
-   FIELD joined ^item
+   \ The next rows union folded into this item's chain; the chain's first
+   \ item binds their columns after its own.
+   FIELD joined nullable<item>
    FIELD union-columns nullable<VEC:vector<binding>>  \ a union's
    FIELD probes nullable<VEC:vector<probe>>  \ a union's
    \ A union's read by branch as its query's WHERE: the GROUP BY variables
@@ -306,8 +310,8 @@ STRUCTURE item DERIVE addr
    \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
    \ An OPTIONAL's group of one triple, not folded so that a row may give
-   \ its object; else NULL-PTR.
-   FIELD unfolded ^relation
+   \ its object.
+   FIELD unfolded nullable<relation>
    \ A triple's: the part holding column k's variable, in bits 2k and 2k+1;
    \ part k's class in bits 2k+6 and 2k+7.
    FIELD parts n
@@ -341,12 +345,31 @@ STRUCTURE joined DERIVE addr
    {: on:bool flags:^ bit:n :}
    flags @ bit invert and on if bit or then flags ! ;
 
-: RELATION-EMPTY? ( ^relation -- bool ) RELATION-FLAGS 1 FLAG? ;
-: RELATION-EMPTY! ( bool ^relation -- ) RELATION-FLAGS 1 FLAG! ;
-: RELATION-JOINED? ( ^relation -- bool ) RELATION-FLAGS 2 FLAG? ;
-: RELATION-JOINED! ( bool ^relation -- ) RELATION-FLAGS 2 FLAG! ;
-: RELATION-UNFOLDED? ( ^relation -- bool ) RELATION-FLAGS 4 FLAG? ;
-: RELATION-UNFOLDED! ( bool ^relation -- ) RELATION-FLAGS 4 FLAG! ;
+: BYTE-FLAG? ( ^u8 n -- bool ) swap c@ and 0<> ;
+
+: BYTE-FLAG! ( bool ^u8 n -- )
+   {: on:bool flags:^ bit:n :}
+   flags c@ bit invert and on if bit or then flags c! ;
+
+: RELATION-EMPTY? ( ^relation -- bool ) RELATION-FLAGS 1 BYTE-FLAG? ;
+: RELATION-EMPTY! ( bool ^relation -- ) RELATION-FLAGS 1 BYTE-FLAG! ;
+: RELATION-JOINED? ( ^relation -- bool ) RELATION-FLAGS 2 BYTE-FLAG? ;
+: RELATION-JOINED! ( bool ^relation -- ) RELATION-FLAGS 2 BYTE-FLAG! ;
+
+\ The relation's triple item, lone or unfolded.
+: HELD-ITEM ( ^relation -- nullable<item> )
+   RELATION-TRIPLE @ MATCH held-triple
+      none OF NULLABLE:NONE ENDOF
+      lone OF NULLABLE:SOME ENDOF
+      unfolded OF NULLABLE:SOME ENDOF
+   ;MATCH ;
+
+\ The relation's triple item as lone: a copy's, or a group's once folded.
+: FOLDED-TRIPLE ( ^relation -- held-triple<item> )
+   HELD-ITEM MATCH nullable
+      none OF HELD-TRIPLE-NONE ENDOF
+      some OF HELD-TRIPLE-LONE ENDOF
+   ;MATCH ;
 
 : BINDING-ALWAYS? ( ^binding -- bool ) BINDING-FLAGS 1 FLAG? ;
 : BINDING-ALWAYS! ( bool ^binding -- ) BINDING-FLAGS 1 FLAG! ;
@@ -919,6 +942,14 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS !
    q execute al plan PLAN-AL ! was plan PLAN-TEXTS ! ;
 
+\ Runs q as IN-TEXTS does and answers the bindings q makes, of ts.
+: IN-TEXTS-BINDINGS
+   ( ^plan ^texts [ -- ^VEC:vector<binding> ] -- ^VEC:vector<binding> )
+   {: plan ts:^ q :}
+   plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS !
+   q execute al plan PLAN-AL ! was plan PLAN-TEXTS ! ;
+
 \ Runs q with AL and TEXTS the statement's, for what the plan reads after
 \ the region q may run in ends.
 : IN-STATEMENT ( ^plan [ -- ] -- )
@@ -943,10 +974,14 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    al k w VEC:NEW {: c:^ :} k 0= if c exit then
    v 0 VEC:AT BYTE-VIEW c 0 VEC:AT BYTE-VIEW k w width>n * BYTE-COPY c ;
 
-\ A copy of the index in the allocator, NULL-PTR of none.
-: COPY-INDEX ( ^ALLOC:allocator ^VEC:vector<u32> -- ^VEC:vector<u32> )
-   {: al:^ x:^ :}
-   x NULL-PTR = if x exit then al x [type] u32 COPY-VEC ;
+\ A copy of the index in the allocator.
+: COPY-INDEX ( ^ALLOC:allocator nullable<VEC:vector<u32>>
+      -- nullable<VEC:vector<u32>> )
+   {: al:^ x:nullable<VEC:vector<u32>> :}
+   x MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF al swap [type] u32 COPY-VEC NULLABLE:SOME ENDOF
+   ;MATCH ;
 
 \ A copy of the clause in the allocator.
 : COPY-CLAUSE ( ^ALLOC:allocator ^clause -- ^clause )
@@ -992,29 +1027,35 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 
 \ Replaces the cell's index by one of al that holds entries 1 to k; digest
 \ answers entry j's digest, a SipHash or a mixed address.
-: REINDEX ( ^^VEC:vector<u32> ^ALLOC:allocator n [ n -- n ] -- )
+: REINDEX ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n [ n -- n ] -- )
    {: cell:^ al:^ k:n digest :}
-   cell @ VEC:DELETE
+   cell @ MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH
    1 begin dup k 2 * <= while 2 * repeat {: size:n :}
-   al size [type] u32 VEC:NEW {: x:^ :} x cell !
+   al size [type] u32 VEC:NEW {: x:^ :} x NULLABLE:SOME cell !
    k 1+ 1 ?do x i i digest execute INDEX-ENTRY loop ;
 
 \ Indexes entry k, the newest, whose digest is h, in the cell's index, of al.
-: +INDEXED ( ^^VEC:vector<u32> ^ALLOC:allocator n n [ n -- n ] -- )
+: +INDEXED ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n n [ n -- n ] -- )
    {: cell:^ al:^ k:n h:n digest :}
    k SCAN-MOST <= if exit then
-   cell @ {: x:^ :}
-   x NULL-PTR = if true else k 2 * x VEC:COUNT > then
-   if cell al k digest REINDEX exit then
-   x k h INDEX-ENTRY ;
+   cell @ MATCH nullable
+      none OF cell al k digest REINDEX ENDOF
+      some OF {: x:^ :}
+         k 2 * x VEC:COUNT > if cell al k digest REINDEX exit then
+         x k h INDEX-ENTRY
+      ENDOF
+   ;MATCH ;
 
 \ An entry of 1 to k with digest h that same answers true for, else 0;
 \ the index, where there is one, holds them.
-: FIND-ENTRY ( ^VEC:vector<u32> n n [ n -- bool ] -- n )
-   {: x:^ k:n h:n same :}
-   x NULL-PTR = if
-      k 1+ 1 ?do i same execute if i unloop exit then loop 0 exit
-   then
+: FIND-ENTRY ( nullable<VEC:vector<u32>> n n [ n -- bool ] -- n )
+   {: index:nullable<VEC:vector<u32>> k:n h:n same :}
+   index MATCH nullable
+      none OF
+         k 1+ 1 ?do i same execute if i unloop exit then loop 0 exit
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: x:^ :}
    x h FIRST-SLOT begin x over VEC:AT @ dup 0<> while
       {: e:n :} e same execute if drop e exit then
       x swap NEXT-SLOT
@@ -1085,20 +1126,21 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    col COL-DIGEST @ h <> if false exit then
    plan PLAN-CURSORS @ col COL-SQL @ sql REL= ;
 
-\ The clause's col that writes sql's text, whose digest is h, else
-\ NULL-PTR.
-: FIND-COL ( ^plan ^clause ^rel n -- ^col )
+\ The clause's col that writes sql's text, whose digest is h.
+: FIND-COL ( ^plan ^clause ^rel n -- nullable<col> )
    {: plan c:^ sql:^ h:n :}
    c CLAUSE-COL-INDEX @ c CLAUSE-COLS @ VEC:COUNT h
    [: plan c rot COL-OF sql h COL-WRITES? ;] FIND-ENTRY {: k:n :}
-   k 0= if NULL-PTR exit then c k COL-OF ;
+   k 0= if NULLABLE:NONE exit then c k COL-OF NULLABLE:SOME ;
 
 \ The clause's col that writes sql's text, whose digest is h, appended
 \ with neither need nor read where it has none.
 : CLAUSE-COL ( ^plan ^clause ^rel n -- ^col )
    {: plan c:^ sql:^ h:n :}
-   plan c sql h FIND-COL {: f:^ :}
-   f NULL-PTR <> if f exit then
+   plan c sql h FIND-COL MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
    c CLAUSE-COLS @ {: v:^ :} v VEC:PUSH {: e:^ :} e sql h SET-COL
    c CLAUSE-COL-INDEX c CLAUSE-AL @ v VEC:COUNT h
    [: c swap COL-OF COL-DIGEST @ ;] +INDEXED e ;
@@ -1133,14 +1175,15 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 
 \ Whether the clause tests the column sql, whose digest is h.
 : NEEDS? ( ^plan ^clause ^rel n -- bool )
-   FIND-COL {: f:^ :}
-   f NULL-PTR = if false exit then f COL-NEED @ ;
+   FIND-COL MATCH nullable
+      none OF false ENDOF
+      some OF COL-NEED @ ENDOF
+   ;MATCH ;
 
 \ Marks the column sql, whose digest is h, to test: by its `present`
 \ column pres, else NULL-PTR and IS NOT NULL.
 : +NEED ( ^plan ^clause ^rel n ^rel -- )
    {: plan c:^ sql:^ h:n pres:^ :}
-   c NULL-PTR = if exit then
    plan c sql h CLAUSE-COL {: e:^ :}
    e COL-NEED @ if exit then
    pres e COL-PRESENT !

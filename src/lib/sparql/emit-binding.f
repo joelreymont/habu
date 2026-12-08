@@ -250,14 +250,14 @@ private
    {: plan k:n :} plan AL k BINDINGS-IN ;
 
 \ r becomes the FROM and the WHERE, every other field but its bindings
-\ cleared; its emptiness and its unfolded flag stay.
+\ cleared; its emptiness stays.
 : RESET-RELATION ( ^rel ^clause ^relation -- )
    {: from:^ where:^ r:^ :}
    from r RELATION-FROM ! s" " r RELATION-TABLE ! where r RELATION-WHERE !
    NULLABLE:NONE r RELATION-ROWS ! NULLABLE:NONE r RELATION-SUBJECTS !
-   NULL-PTR r RELATION-BRANCHES !
+   NULLABLE:NONE r RELATION-BRANCHES !
    false r RELATION-JOINED!
-   NULL-PTR r RELATION-TRIPLE ! 0 r RELATION-GROUPED !
+   HELD-TRIPLE-NONE r RELATION-TRIPLE ! 0 r RELATION-GROUPED !
    NULL-PTR r RELATION-READ ! ;
 
 \ r becomes the FROM, the WHERE and the bindings, as RESET-RELATION leaves
@@ -1496,31 +1496,34 @@ private
       some OF BINDING-ALWAYS? ENDOF
    ;MATCH ;
 
-\ Joins o into the scope, its condition to where unless that is NULL-PTR;
-\ an OPTIONAL's ON drops no row of the scope.
-: MEET ( ^plan ^VEC:vector<binding> ^binding ^clause bool -- )
-   {: plan scope:^ o:^ where:^ optional:bool :}
+\ Joins o into the scope, its condition to where unless that is none; an
+\ OPTIONAL's ON drops no row of the scope.
+: MEET ( ^plan ^VEC:vector<binding> ^binding nullable<clause> bool -- )
+   {: plan scope:^ o:^ where:nullable<clause> optional:bool :}
    scope o BINDING-VAR @ FIND-VAR {: k:n :}
    k 0< if
       o scope COPY-BINDING
       optional if false scope LAST BINDING-ALWAYS! then exit
    then
    scope k VEC:AT {: s:^ :}
-   where NULL-PTR <> if plan s o where +MEETS drop then
+   where MATCH nullable
+      none OF ENDOF
+      some OF {: w:^ :} plan s o w +MEETS drop ENDOF
+   ;MATCH
    plan s o optional MERGE ;
 
 : MEET-ALL ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
-      ^clause bool -- )
-   {: plan scope:^ list:^ where:^ optional:bool :}
+      nullable<clause> bool -- )
+   {: plan scope:^ list:^ where:nullable<clause> optional:bool :}
    list VEC:COUNT 0 ?do
       plan scope list i VEC:AT where optional MEET
    loop ;
 
 \ The occurrences joined into one binding per variable, their conditions
 \ to where, with room for n more.
-: JOINS ( ^plan ^VEC:vector<binding> ^clause n
+: JOINS ( ^plan ^VEC:vector<binding> nullable<clause> n
       -- ^VEC:vector<binding> )
-   {: plan list:^ where:^ more:n :}
+   {: plan list:^ where:nullable<clause> more:n :}
    plan list VEC:COUNT more + NEW-BINDINGS {: scope:^ :}
    plan scope list where false MEET-ALL scope ;
 

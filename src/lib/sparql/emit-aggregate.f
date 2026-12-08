@@ -693,11 +693,10 @@ STRUCTURE order-key DERIVE addr
    concat 0= if plan r x EXPRESSION-SQL exit then
    plan NEW-SQL {: v:^ :} v s" k" x +NODE-COLUMN v ;
 
-: GROUP-KEY ( ^plan ^relation ^relation ^VEC:vector<hashed> n ^rel
-      bool -- )
-   {: plan r:^ g:^ seen:^ e:n keys:^ concat:bool :}
+: GROUP-KEY ( ^plan ^relation ^VEC:vector<binding> ^VEC:vector<hashed> n
+      ^rel bool -- )
+   {: plan r:^ gs:^ seen:^ e:n keys:^ concat:bool :}
    plan TREE {: state :}
-   g RELATION-BINDINGS @ {: gs:^ :}
    plan seen e KEY-NODE {: x:n :}
    state e NODE-K N-ALIAS = if
       plan state e NODE-B@ VAR {: var:n :}
@@ -720,14 +719,14 @@ STRUCTURE order-key DERIVE addr
    k 0< gs plan e VAR FIND-VAR -1 > or if exit then
    bs k VEC:AT gs COPY-BINDING gs LAST true UNKEYED ;
 
-: GROUP-KEYS ( ^plan n ^relation ^relation ^rel bool -- )
-   {: plan exprs:n r:^ g:^ keys:^ concat:bool :}
+: GROUP-KEYS ( ^plan n ^relation ^VEC:vector<binding> ^rel bool -- )
+   {: plan exprs:n r:^ gs:^ keys:^ concat:bool :}
    plan TREE {: state :}
    plan exprs NEW-SEEN {: seen:^ :}
    plan PLAN-NODE @ {: was:n :}
    exprs begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
-      e plan PLAN-NODE !  plan r g seen e keys concat GROUP-KEY
+      e plan PLAN-NODE !  plan r gs seen e keys concat GROUP-KEY
       state list NODE-B@
    repeat drop  was plan PLAN-NODE ! ;
 
@@ -790,9 +789,8 @@ STRUCTURE order-key DERIVE addr
    plan keys b +PART-VALUES
    plan b BINDING-SQL @ BOOLEAN-LITERAL? if keys s" ::boolean" +SQL then ;
 
-: +KEY-COLUMNS ( ^plan ^rel ^relation -- )
-   {: plan keys:^ g:^ :}
-   g RELATION-BINDINGS @ {: gs:^ :}
+: +KEY-COLUMNS ( ^plan ^rel ^VEC:vector<binding> -- )
+   {: plan keys:^ gs:^ :}
    gs VEC:COUNT 0 ?do
       keys s" ," +SEP plan keys gs i VEC:AT +KEY-VALUES
    loop ;
@@ -806,15 +804,15 @@ STRUCTURE order-key DERIVE addr
       state each NODE-B@
    repeat drop false ;
 
-\ GROUP BY's keys over r: g's bindings, the other keys' terms to keys;
-\ each term KEY-TERM's, concat where the query has a GROUP_CONCAT.
-: KEYS-OF ( ^plan n ^relation ^relation ^rel -- )
-   {: plan query:n r:^ g:^ keys:^ :}
+\ GROUP BY's keys over r: the group's bindings gs, the other keys' terms to
+\ keys; each term KEY-TERM's, concat where the query has a GROUP_CONCAT.
+: KEYS-OF ( ^plan n ^relation ^VEC:vector<binding> ^rel -- )
+   {: plan query:n r:^ gs:^ keys:^ :}
    plan TREE {: state :}
    state query GROUP-BY-NODE {: grouping:n :}
    grouping 0= if exit then
    state state query QUERY-AGGREGATES CONCATS-IN? {: concat:bool :}
-   plan state grouping NODE-A@ r g keys concat GROUP-KEYS ;
+   plan state grouping NODE-A@ r gs keys concat GROUP-KEYS ;
 
 \ Appends `,` x `AS` the column of prefix and node k to terms, and `,`
 \ that column to names.
@@ -904,9 +902,9 @@ STRUCTURE order-key DERIVE addr
    {: plan query:n s:^ v:^ :}
    plan TREE {: state :}
    state query QUERY-AGGREGATES {: calls:n :}
-   plan AL NULL-PTR NULL-PTR plan 0 NEW-BINDINGS RELATION-IN {: g:^ :}
+   plan 0 NEW-BINDINGS {: gs:^ :}
    plan NEW-SQL {: parts:^ :}
-   plan query s g parts KEYS-OF plan parts g +KEY-COLUMNS
+   plan query s gs parts KEYS-OF plan parts gs +KEY-COLUMNS
    plan calls NEW-SEEN {: seen:^ :}
    calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
@@ -949,7 +947,7 @@ STRUCTURE order-key DERIVE addr
    {: plan query:n r:^ g:^ keys:^ :}
    keys EMPTY? if g RELATION-BINDINGS @ VEC:COUNT else 0 then
    g RELATION-GROUPED !
-   plan keys g +KEY-COLUMNS
+   plan keys g RELATION-BINDINGS @ +KEY-COLUMNS
    g RELATION-FROM @ {: from:^ :}
    from s" (" +TEXT
    plan from r g keys plan TREE query GROUP-BY-NODE 0<> true false

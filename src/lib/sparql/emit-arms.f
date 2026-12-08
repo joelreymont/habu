@@ -85,7 +85,10 @@ private
 : BY-BRANCH? ( ^plan ^item ^VEC:vector<binding> -- bool )
    {: plan it:^ scope:^ :}
    plan it TESTS-PAIRS? if true exit then
-   it ITEM-BRANCHES @ {: b:^ :}
+   it ITEM-BRANCHES @ MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    plan b BRANCH-COUNT 2 < if false exit then
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF drop ENDOF
@@ -107,7 +110,7 @@ private
    then
    r RELATION-WHERE @ {: where:^ :} r RELATION-BINDINGS @ {: scope:^ :}
    plan where b RELATION-WHERE @ ABSORB
-   plan scope b RELATION-BINDINGS @ where false MEET-ALL
+   plan scope b RELATION-BINDINGS @ where NULLABLE:SOME false MEET-ALL
    plan scope filters where +IMPLIED-FILTERS ;
 
 \ Branch b joined to CTE name of columns cols, under alias c, under what
@@ -130,9 +133,9 @@ private
 
 \ b's bindings met with a work-arena copy of head, the CTE's shared columns
 \ under b's alias; ok takes b's WHERE and constant meets, where the rest.
-: MET ( ^plan ^relation ^VEC:vector<binding> ^clause ^clause
+: MET ( ^plan ^relation ^VEC:vector<binding> ^clause nullable<clause>
       -- ^VEC:vector<binding> )
-   {: plan b:^ head:^ ok:^ where:^ :}
+   {: plan b:^ head:^ ok:^ where:nullable<clause> :}
    plan WORK-AL head VEC:COUNT b RELATION-BINDINGS @ VEC:COUNT +
    BINDINGS-IN {: scope:^ :}
    head VEC:COUNT 0 ?do head i VEC:AT scope COPY-BINDING loop
@@ -140,7 +143,8 @@ private
    b RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :}
-      head o CONSTANT-SHARED? if ok else where then {: w:^ :}
+      head o CONSTANT-SHARED? if ok NULLABLE:SOME else where then
+      {: w:nullable<clause> :}
       plan scope o w false MEET
    loop scope ;
 
@@ -154,7 +158,7 @@ private
    from s"  CROSS JOIN " +TEXT from b RELATION-FROM @ +VIEW
    plan plan WORK-AL CLAUSE-IN {: where:^ :}
    plan plan WORK-AL c shared 0 ALIASED-IN {: head:^ :}
-   plan b head ok where MET {: scope:^ :}
+   plan b head ok where NULLABLE:SOME MET {: scope:^ :}
    plan ok where +READS
    plan WORK-AL from where scope RELATION-IN {: r:^ :}
    true r RELATION-JOINED! r head ;
@@ -165,7 +169,7 @@ private
       -- ^relation )
    {: plan b:^ m:^ head:^ ok:^ :}
    m RELATION-WHERE @ {: meet:^ :}
-   plan b head ok NULL-PTR MET {: scope:^ :}
+   plan b head ok NULLABLE:NONE MET {: scope:^ :}
    plan ok meet +READS
    plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN {: r:^ :}
    m RELATION-JOINED? r RELATION-JOINED! r ;
@@ -228,17 +232,21 @@ private
    bs var FIND-VAR {: k:n :}
    k 0< if false exit then bs k VEC:AT BINDING-ALWAYS? ;
 
-\ Whether the node is a variable r binds always.
-: BOUND? ( ^plan ^relation n -- bool )
-   {: plan r:^ node:n :}
+\ Whether the node is a variable bs binds always.
+: BINDS-NODE? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan bs:^ node:n :}
    plan node FOUND-VAR {: var:n :}
    var 0< if false exit then
-   r RELATION-BINDINGS @ var BINDS-ALWAYS? ;
+   bs var BINDS-ALWAYS? ;
 
-\ Whether each variable at or below node n is one r binds always or, names
+\ Whether the node is a variable r binds always.
+: BOUND? ( ^plan ^relation n -- bool )
+   {: plan r:^ node:n :} plan r RELATION-BINDINGS @ node BINDS-NODE? ;
+
+\ Whether each variable at or below node n is one bs binds always or, names
 \ given, one whose byte is 0 or a blank node, its EXISTS group's own.
-: ALL-BOUND? ( ^plan ^relation ^u8 n -- bool )
-   {: plan r:^ names:^ top:n :}
+: ALL-BOUND? ( ^plan ^VEC:vector<binding> ^u8 n -- bool )
+   {: plan bs:^ names:^ top:n :}
    plan TREE {: state :}
    top begin dup 0<> while
       {: node:n :}
@@ -246,12 +254,12 @@ private
          names NULL-PTR = if false
          else state node NODE-K N-BNODE = if true
          else names state node NODE-VALUE@ + c@ 0= then then
-         0= if plan r node BOUND? 0= if false exit then then
+         0= if plan bs node BINDS-NODE? 0= if false exit then then
       then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan r names one RECURSE 0= if false exit then
-      plan r names two RECURSE 0= if false exit then
-      plan r names three RECURSE 0= if false exit then
+      plan bs names one RECURSE 0= if false exit then
+      plan bs names two RECURSE 0= if false exit then
+      plan bs names three RECURSE 0= if false exit then
       next
    repeat drop true ;
 
@@ -273,7 +281,7 @@ private
    {: plan r:^ names:^ f:n :}
    plan TREE {: state :}
    state f NODE-A@ {: x:n :}
-   state x VOLATILE? 0= plan r names x ALL-BOUND? and ;
+   state x VOLATILE? 0= plan r RELATION-BINDINGS @ names x ALL-BOUND? and ;
 
 \ Applies to r's WHERE each of the filters EARLY? holds for; keeps the
 \ others. Decides all first, so a nested EXISTS compiles without this
@@ -421,10 +429,18 @@ private
    plan TREE node VARIABLE? 0= if true exit then
    plan node OUTER-ALWAYS NULLABLE:SOME? ;
 
+\ The branches of the item where it is a group union that may join by arms,
+\ else none.
+: GROUP-BRANCHES ( ^item -- nullable<branches> )
+   {: it:^ :}
+   it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-PROBES @ NULLABLE:SOME? 0= or
+   if NULLABLE:NONE exit then
+   it ITEM-BRANCHES @ ;
+
 \ Whether the item is a source union, or a group union that may join by arms.
 : LATE-UNION? ( ^item -- bool )
    {: it:^ :}
-   it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-PROBES @ NULLABLE:SOME? or ;
+   it ITEM-KIND @ KIND-UNION KIND-EQ it GROUP-BRANCHES NULLABLE:SOME? or ;
 
 : DRIVER? ( ^item -- bool )
    {: it:^ :}
@@ -651,19 +667,24 @@ private
    plan TREE a s" .rn" JOIN$ nums VEC:PUSH ! ;
 
 \ The OPTIONAL's group, of columns cols and no union's, becomes a union of it
-\ alone; answers the item's columns.
-: ONE-BRANCH ( ^plan ^item ^VEC:vector<binding> -- ^VEC:vector<binding> )
+\ alone; answers its branches and the item's columns.
+: ONE-BRANCH
+   ( ^plan ^item ^VEC:vector<binding> -- ^branches ^VEC:vector<binding> )
    {: plan it:^ cols:^ :}
-   it ITEM-WHERE @ NULL-PTR = if
-      plan NEW-SQL {: from:^ :}
-      plan it ITEM-TABLE @ cols from +TABLE {: made:^ :}
-      made NULLABLE:SOME it ITEM-COLUMNS !
-      from it ITEM-TABLE ! plan NEW-CLAUSE it ITEM-WHERE !
-      made
-   else cols then {: now:^ :}
+   it ITEM-WHERE @ MATCH nullable
+      none OF
+         plan NEW-SQL {: from:^ :}
+         plan it ITEM-TABLE @ cols from +TABLE {: made:^ :}
+         made NULLABLE:SOME it ITEM-COLUMNS !
+         from it ITEM-TABLE ! plan NEW-CLAUSE dup NULLABLE:SOME it ITEM-WHERE !
+         made
+      ENDOF
+      some OF cols ENDOF
+   ;MATCH {: where:^ now:^ :}
    plan AL 0 [type] relation VEC:NEW {: bs:^ :}
-   plan bs plan it ITEM-TABLE @ it ITEM-WHERE @ now RELATION-OF +RELATION
-   plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES it ITEM-BRANCHES ! now ;
+   plan bs plan it ITEM-TABLE @ where now RELATION-OF +RELATION
+   plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES dup NULLABLE:SOME it ITEM-BRANCHES !
+   now ;
 
 \ LeftJoin of a union, its arms grouped as a joined union's, else one per
 \ branch; each joins CTE name of r, whose join a branch's own CTE would lose.
@@ -677,9 +698,11 @@ private
    plan NEXT-ALIAS {: name:str :} plan NAMING-ALIAS {: met:str :}
    plan AL 0 [type] relation VEC:NEW {: arms:^ :}
    plan AL 0 [type] str VEC:NEW {: nums:^ :}
-   it ITEM-BRANCHES @ NULL-PTR = if plan it own ONE-BRANCH else own then
-   {: ics:^ :}
-   it ITEM-BRANCHES @ {: b:^ :} plan b WRITE-KEPT
+   it ITEM-BRANCHES @ MATCH nullable
+      none OF plan it own ONE-BRANCH ENDOF
+      some OF own ENDOF
+   ;MATCH {: b:^ ics:^ :}
+   plan b WRITE-KEPT
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF drop NULL-PTR ENDOF
       item OF drop plan OWN-REGION ENDOF

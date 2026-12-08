@@ -198,11 +198,10 @@ private
       state list NODE-B@
    repeat drop true ;
 
-\ How many branches b has, 0 for NULL-PTR: its source union item's sources
-\ where it has one, else its kept branches.
+\ How many branches b has: its source union item's sources where it has one,
+\ else its kept branches.
 : BRANCH-COUNT ( ^plan ^branches -- n )
    {: plan b:^ :}
-   b NULL-PTR = if 0 exit then
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF VEC:COUNT ENDOF
       item OF {: u:^ :} plan u ORIGIN-COUNT ENDOF
@@ -225,19 +224,22 @@ private
       item OF ITEM-UNION-COLUMNS @ var FIND-COLUMN -1 > ENDOF
    ;MATCH ;
 
-\ Whether r is its union's two or more branches with constants added: no
-\ condition, and each binding no branch makes is known.
-: CARRIES? ( ^plan ^relation -- bool )
+\ The branches of its union r is, two or more with constants added: no
+\ condition, and each binding no branch makes is known; else none.
+: CARRIES? ( ^plan ^relation -- nullable<branches> )
    {: plan r:^ :}
-   r RELATION-BRANCHES @ {: b:^ :}
-   plan b BRANCH-COUNT 2 < if false exit then
-   r RELATION-WHERE @ CLAUSE-EMPTY? 0= if false exit then
+   r RELATION-BRANCHES @ MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
+   plan b BRANCH-COUNT 2 < if NULLABLE:NONE exit then
+   r RELATION-WHERE @ CLAUSE-EMPTY? 0= if NULLABLE:NONE exit then
    r RELATION-BINDINGS @ {: own:^ :}
    own VEC:COUNT 0 ?do
       own i VEC:AT {: c:^ :}
       b c BINDING-VAR @ MADE? 0= c BINDING-SHAPE @ KNOWN <> and
-      if false unloop exit then
-   loop true ;
+      if NULLABLE:NONE unloop exit then
+   loop b NULLABLE:SOME ;
 
 \ How many leaves FLAT lists for b's kept branches, or BRANCH-COUNT's for a
 \ source union's, whose branches carry none.
@@ -248,15 +250,22 @@ private
       item OF {: u:^ :} plan u ORIGIN-COUNT exit ENDOF
    ;MATCH {: given:^ :}
    0 given VEC:COUNT 0 ?do
-      given i VEC:AT {: r:^ :}
-      plan r CARRIES? if plan r RELATION-BRANCHES @ BRANCH-COUNT else 1 then +
+      plan given i VEC:AT CARRIES? MATCH nullable
+         none OF 1 ENDOF
+         some OF plan swap BRANCH-COUNT ENDOF
+      ;MATCH +
    loop ;
 
-\ How many branches a union of b groups per branch; a lone branch, with
-\ none to group apart from, counts the branches it carries.
-: UNION-COUNT ( ^plan ^branches -- n )
-   {: plan b:^ :}
-   plan b BRANCH-COUNT dup 1 = if drop plan b FLAT-COUNT then ;
+\ How many branches a union of b groups per branch, 0 for none; a lone
+\ branch, with none to group apart from, counts the branches it carries.
+: UNION-COUNT ( ^plan nullable<branches> -- n )
+   {: plan nb:nullable<branches> :}
+   nb MATCH nullable
+      none OF 0 ENDOF
+      some OF {: b:^ :}
+         plan b BRANCH-COUNT dup 1 = if drop plan b FLAT-COUNT then
+      ENDOF
+   ;MATCH ;
 
 \ UNION-COUNT of the union item's branches, a source union's sources.
 : ITEM-COUNT ( ^plan ^item -- n )
@@ -302,11 +311,12 @@ private
       ENDOF
    ;MATCH ;
 
-\ Branch b also reads triple item x over the records from its row u: `rows` c
-\ and IN lists matched, then their slots after the subject, met in b's bindings.
-: +ROW-SLOTS ( ^plan ^item ^VEC:vector<n> ^relation -- )
-   {: plan x:^ recs:^ b:^ :}
-   b RELATION-WHERE @ {: where:^ :}
+\ A branch of bindings bs and where also reads triple item x over the
+\ records from its row u: `rows` c and IN lists matched, then their slots
+\ after the subject, met in bs.
+: +ROW-SLOTS ( ^plan ^item ^VEC:vector<n> ^VEC:vector<binding>
+      nullable<clause> -- )
+   {: plan x:^ recs:^ bs:^ where:nullable<clause> :}
    plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
    plan src plan src SOURCE-ORIGIN @ ROWS-TEST where +ROWS-OK
    plan x recs READER-OF {: rd:^ :}
@@ -314,7 +324,7 @@ private
    plan WORK-AL 2 BINDINGS-IN {: occs:^ :}
    plan rd s" u" NULL-PTR occs where 1 SLOTS-SQL
    plan rd s" u" NULL-PTR where 1 +LIMITS
-   plan b RELATION-BINDINGS @ occs where false MEET-ALL ;
+   plan bs occs where false MEET-ALL ;
 
 \ The records of the item's live choices, in the work arena; a description
 \ source's records are contiguous, so each is one run.
@@ -376,46 +386,68 @@ private
 
 \ Branch b, whose first record is src, reads each rows union folded into the
 \ item from its one run of src's F, which pruning leaves, in its rs entry.
-: +JOINED ( ^plan ^item ^VEC:vector<^VEC:vector<n>> ^source ^relation -- )
-   {: plan it:^ rs:^ src:^ b:^ :}
+: +JOINED ( ^plan ^item ^VEC:vector<^VEC:vector<n>> ^source
+      ^VEC:vector<binding> nullable<clause> -- )
+   {: plan it:^ rs:^ src:^ bs:^ where:nullable<clause> :}
    src SOURCE-ORIGIN @ ORIGIN-ROWS @ {: f:str :}
-   0 it ITEM-JOINED @ begin dup NULL-PTR <> while
-      {: j:n x:^ :}
-      rs j VEC:AT @ {: recs:^ :}
-      0 recs VEC:COUNT
-      [: plan recs rot VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
-         f STR:< ;]
-      SORT:PARTITION-POINT {: k:n :}
-      plan x plan recs k plan recs k RUN-STOP RUN-COPY b +ROW-SLOTS
-      j 1+ x ITEM-JOINED @
-   repeat 2drop ;
+   0 it ITEM-JOINED @ begin dup MATCH nullable
+      none OF false ENDOF
+      some OF nip {: j:n x:^ :}
+         rs j VEC:AT @ {: recs:^ :}
+         0 recs VEC:COUNT
+         [: plan recs rot VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
+            f STR:< ;]
+         SORT:PARTITION-POINT {: k:n :}
+         plan x plan recs k plan recs k RUN-STOP RUN-COPY bs where +ROW-SLOTS
+         j 1+ x ITEM-JOINED @ true
+      ENDOF
+   ;MATCH while repeat 2drop ;
 
 \ Branch b over recs k..stop, of a rows union with `rows` c where rows
 \ holds, under the FILTERs of its item's group, room for `more` and rs's.
 : RUN-BRANCH
    ( n n ^plan ^item ^VEC:vector<n> ^VEC:vector<^VEC:vector<n>> ^relation bool
-     ^rel n bool -- )
-   {: k:n stop:n plan it:^ recs:^ rs:^ b:^ rows:bool c:^ more:n bare:bool :}
+     ^rel n -- )
+   {: k:n stop:n plan it:^ recs:^ rs:^ b:^ rows:bool c:^ more:n :}
    plan PLAN-COLLECTED @ {: outer :}
    it ITEM-COLLECTED @ plan PLAN-COLLECTED !
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan recs k stop RUN-COPY {: run:^ :}
-   plan it ITEM-NODE @ it run b rows c more bare SOURCE-BRANCH
-   plan it rs plan run 0 VEC:AT @ SOURCE@ b +JOINED
+   plan it ITEM-NODE @ it run b rows c more SOURCE-BRANCH
+   plan it rs plan run 0 VEC:AT @ SOURCE@
+   b RELATION-BINDINGS @ b RELATION-WHERE @ NULLABLE:SOME +JOINED
    work mark ARENA:CUT
    outer plan PLAN-COLLECTED ! ;
+
+\ The bindings alone of the branch over recs k..stop of a rows union, under
+\ the FILTERs of its item's group, room for `more` and rs's.
+: RUN-BINDINGS ( n n ^plan ^item ^VEC:vector<n> ^VEC:vector<^VEC:vector<n>> n
+      -- ^VEC:vector<binding> )
+   {: k:n stop:n plan it:^ recs:^ rs:^ more:n :}
+   plan PLAN-COLLECTED @ {: outer :}
+   it ITEM-COLLECTED @ plan PLAN-COLLECTED !
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan recs k stop RUN-COPY {: run:^ :}
+   plan it ITEM-NODE @ it run more SOURCE-BINDINGS {: bs:^ :}
+   plan it rs plan run 0 VEC:AT @ SOURCE@ bs NULLABLE:NONE +JOINED
+   work mark ARENA:CUT
+   outer plan PLAN-COLLECTED ! bs ;
 
 \ The row records of each rows union folded into the item, in the work
 \ arena, and the bindings a branch has room for beyond its own.
 : JOINED-RECORDS ( ^plan ^item -- ^VEC:vector<^VEC:vector<n>> n )
    {: plan it:^ :}
    plan WORK-AL 0 [type] ^VEC:vector<n> VEC:NEW {: rs:^ :}
-   0 it ITEM-JOINED @ begin dup NULL-PTR <> while
-      {: x:^ :} 3 1 do x i PART-CLASS PART-VAR = if 1+ then loop
-      plan x ROW-RECORDS rs VEC:PUSH !
-      x ITEM-JOINED @
-   repeat drop {: more:n :} rs more ;
+   0 it ITEM-JOINED @ begin dup MATCH nullable
+      none OF false ENDOF
+      some OF nip {: x:^ :}
+         3 1 do x i PART-CLASS PART-VAR = if 1+ then loop
+         plan x ROW-RECORDS rs VEC:PUSH !
+         x ITEM-JOINED @ true
+      ENDOF
+   ;MATCH while repeat drop {: more:n :} rs more ;
 
 \ The origin of record k of recs.
 : RECORD-ORIGIN ( ^plan ^VEC:vector<n> n -- ^origin )
@@ -459,7 +491,7 @@ private
       plan recs k rows ROWS-SHARED? {: on:bool :}
       on if plan recs k w c RUN-TEST else w c then {: v:str d:^ :}
       k stop plan it recs rs bs VEC:PUSH on
-      on if d else NULL-PTR then more false RUN-BRANCH
+      on if d else NULL-PTR then more RUN-BRANCH
       v d stop
    repeat 2drop drop ;
 
@@ -487,10 +519,19 @@ private
    b q execute
    rg END-REGION ;
 
-\ Runs q on each branch, bindings alone if bare, of a rows union where rows
-\ holds, and its first record's index, one alive at a time, till q answers true.
-: ANY-BRANCH ( ^plan ^item bool bool [ n ^relation -- bool ] -- bool )
-   {: plan it:^ rows:bool bare:bool q :}
+\ ONCE of the bindings build answers.
+: ONCE-BINDINGS ( ^plan [ -- ^VEC:vector<binding> ]
+      [ ^VEC:vector<binding> -- bool ] -- bool )
+   {: plan build q :}
+   plan OWN-REGION {: rg:^ :}
+   rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
+   plan ts build IN-TEXTS-BINDINGS q execute
+   rg END-REGION ;
+
+\ Runs q on each branch of a rows union where rows holds, and its first
+\ record's index, one alive at a time, till q answers true.
+: ANY-BRANCH ( ^plan ^item bool [ n ^relation -- bool ] -- bool )
+   {: plan it:^ rows:bool q :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it JOINED-RECORDS {: rs:^ more:n :}
@@ -498,9 +539,24 @@ private
    false 0 begin over 0= over recs VEC:COUNT < and while
       nip {: k:n :} plan recs k RUN-STOP {: stop:n :}
       plan [: >r k stop plan it recs rs r> rows
-         rows bare 0= and if plan plan recs k RECORD-ORIGIN ROWS-TEST
-         else NULL-PTR then more bare RUN-BRANCH ;]
+         rows if plan plan recs k RECORD-ORIGIN ROWS-TEST
+         else NULL-PTR then more RUN-BRANCH ;]
       [: k swap q execute ;] ONCE stop
+   repeat drop
+   work mark ARENA:CUT ;
+
+\ Runs q on the bindings alone of each branch of a rows union, and its
+\ first record's index, one alive at a time, till q answers true.
+: ANY-BINDINGS ( ^plan ^item [ n ^VEC:vector<binding> -- bool ] -- bool )
+   {: plan it:^ q :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan it JOINED-RECORDS {: rs:^ more:n :}
+   plan it LIVE-RECORDS {: recs:^ :}
+   false 0 begin over 0= over recs VEC:COUNT < and while
+      nip {: k:n :} plan recs k RUN-STOP {: stop:n :}
+      plan [: k stop plan it recs rs more RUN-BINDINGS ;]
+      [: k swap q execute ;] ONCE-BINDINGS stop
    repeat drop
    work mark ARENA:CUT ;
 
@@ -819,9 +875,10 @@ STRUCTURE from-run DERIVE addr
    {: plan ns:^ w:^ :}
    0 ns VEC:COUNT 0 ?do
       ns i VEC:AT @ {: n:^ :}
-      plan w n COL-SQL @ n COL-DIGEST @ FIND-COL {: f:^ :}
-      f NULL-PTR <> if f WRITES-NEED? else false then
-      if n over ns swap VEC:AT ! 1+ then
+      plan w n COL-SQL @ n COL-DIGEST @ FIND-COL MATCH nullable
+         none OF false ENDOF
+         some OF WRITES-NEED? ENDOF
+      ;MATCH if n over ns swap VEC:AT ! 1+ then
    loop ns swap VEC:RESIZE ;
 
 \ Keeps of p's common conditions those branch b's WHERE writes, and of its
@@ -985,8 +1042,10 @@ STRUCTURE from-run DERIVE addr
 : +FUSED-UNION ( ^plan ^rel ^item ^VEC:vector<binding> -- )
    {: plan out:^ it:^ cols:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   it ITEM-BRANCHES @ {: b:^ :}
-   b NULL-PTR <> if b BRANCHES-JOINED @ else NULLABLE:NONE then
+   it ITEM-BRANCHES @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF BRANCHES-JOINED @ ENDOF
+   ;MATCH
    MATCH nullable none OF plan it JOINED-VARS ENDOF some OF ENDOF ;MATCH
    {: shared:^ :}
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
@@ -996,7 +1055,7 @@ STRUCTURE from-run DERIVE addr
    plan OWN-REGION {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: tx:^ :}
    out s" (" +TEXT
    plan tx [:
-      plan out recs [: >r plan it recs rs r> false NULL-PTR more false
+      plan out recs [: >r plan it recs rs r> false NULL-PTR more
          RUN-BRANCH ;]
       cols shared ch +BY-RUNS ;] IN-TEXTS
    out s" )" +TEXT
@@ -1012,7 +1071,7 @@ STRUCTURE from-run DERIVE addr
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !
    out s" (" +TEXT
-   plan it ok false [: plan out cols ok ch +UNION-BRANCH false ;]
+   plan it ok [: plan out cols ok ch +UNION-BRANCH false ;]
    ANY-BRANCH drop
    out s" )" +TEXT
    work mark ARENA:CUT ;
@@ -1040,36 +1099,44 @@ STRUCTURE from-run DERIVE addr
    ;MATCH if false exit then
    b BRANCHES-ONCE @ ;
 
-\ The union of groups t, of branches b and columns cols, read whole in r:
-\ a CTE where ONCE? holds and r binds none of cols always to a known term.
-: WHOLE-FROM ( ^plan ^rel ^branches ^VEC:vector<binding> ^relation
+\ The union of groups t, of branches b and columns cols, read whole in
+\ scope: a CTE where ONCE? holds and scope binds none of cols always to a
+\ known term.
+: WHOLE-FROM ( ^plan ^rel ^branches ^VEC:vector<binding> ^VEC:vector<binding>
       -- ^rel )
-   {: plan t:^ b:^ cols:^ r:^ :}
+   {: plan t:^ b:^ cols:^ scope:^ :}
    b ONCE? 0= if t exit then
-   cols r RELATION-BINDINGS @ KNOWN-END? if t exit then
+   cols scope KNOWN-END? if t exit then
    plan t ONCE-TABLE ;
 
-\ Joins the union r's fold left unjoined, its kept branches' first, under a
-\ new alias; r's bindings of its columns become its table's and meet its meets.
-: WRITE-WHOLE ( ^plan ^relation -- )
-   {: plan r:^ :}
-   r RELATION-BRANCHES @ {: b:^ :}
-   b NULL-PTR = if exit then
+\ Joins the union of branches b a fold left unjoined, its kept branches'
+\ first, into from under a new alias; scope's bindings of its columns become
+\ its table's and meet its meets in where, none for no conditions.
+: WHOLE-OF ( ^plan ^branches ^rel ^VEC:vector<binding> nullable<clause> -- )
+   {: plan b:^ from:^ scope:^ where:nullable<clause> :}
    b BRANCHES-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}
    NULLABLE:NONE b BRANCHES-COLUMNS !
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF {: bs:^ :}
-         bs VEC:COUNT 0 ?do plan bs i VEC:AT RECURSE loop
+         bs VEC:COUNT 0 ?do
+            bs i VEC:AT {: kr:^ :}
+            kr RELATION-BRANCHES @ MATCH nullable
+               none OF ENDOF
+               some OF {: kb:^ :}
+                  plan kb kr RELATION-FROM @ kr RELATION-BINDINGS @
+                  kr RELATION-WHERE @ NULLABLE:SOME RECURSE
+               ENDOF
+            ;MATCH
+         loop
          plan NEW-SQL {: t:^ :}
-         plan t bs cols false +UNION-TEXT plan t b cols r WHOLE-FROM
+         plan t bs cols false +UNION-TEXT plan t b cols scope WHOLE-FROM
       ENDOF
       item OF {: u:^ :} plan NEW-SQL {: t:^ :} plan t u cols false +UNION-OF t
       ENDOF
-   ;MATCH {: from:^ :}
-   plan from r RELATION-FROM @ +AS {: alias:str :}
-   \ r may have dropped a column's variable, and may bind others.
-   r RELATION-BINDINGS @ {: scope:^ :}
+   ;MATCH {: whole:^ :}
+   plan whole from +AS {: alias:str :}
+   \ scope may have dropped a column's variable, and may bind others.
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       scope c BINDING-VAR @ FIND-VAR {: k:n :}
@@ -1078,12 +1145,22 @@ STRUCTURE from-run DERIVE addr
    b BRANCHES-MEETS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: ms:^ :}
    NULLABLE:NONE b BRANCHES-MEETS !
-   plan scope ms r RELATION-WHERE @ false MEET-ALL ;
+   plan scope ms where false MEET-ALL ;
+
+\ WHOLE-OF r's union.
+: WRITE-WHOLE ( ^plan ^relation -- )
+   {: plan r:^ :}
+   r RELATION-BRANCHES @ MATCH nullable
+      none OF ENDOF
+      some OF {: b:^ :}
+         plan b r RELATION-FROM @ r RELATION-BINDINGS @
+         r RELATION-WHERE @ NULLABLE:SOME WHOLE-OF
+      ENDOF
+   ;MATCH ;
 
 \ Joins the unions b's kept branches left unjoined.
 : WRITE-KEPT ( ^plan ^branches -- )
    {: plan b:^ :}
-   b NULL-PTR = if exit then
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF {: bs:^ :} bs VEC:COUNT 0 ?do plan bs i VEC:AT WRITE-WHOLE loop
       ENDOF
@@ -1110,7 +1187,7 @@ STRUCTURE from-run DERIVE addr
    {: plan b:^ q :}
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF ENDOF
-      item OF {: u:^ :} plan u false false q ANY-BRANCH exit ENDOF
+      item OF {: u:^ :} plan u false q ANY-BRANCH exit ENDOF
    ;MATCH {: bs:^ :}
    bs VEC:COUNT 0 ?do
       i bs i VEC:AT q execute if true unloop exit then
@@ -1124,18 +1201,21 @@ STRUCTURE from-run DERIVE addr
    r RELATION-BINDINGS @ {: scope:^ :}
    cols VEC:COUNT 0 ?do cols i VEC:AT scope COPY-BINDING loop ;
 
-\ Joins a union item of union columns cols: unjoined where BRANCHES-READ?,
-\ its branches keeping its JOINED-VARS, else their union; the group tests a
-\ rows union's ok column.
+\ Joins a union item of union columns cols: unjoined where UNION-START gave
+\ it branches, as BRANCHES-READ? held, its branches keeping its JOINED-VARS,
+\ else their union; the group tests a rows union's ok column.
 : UNION-SQL ( ^plan ^item ^VEC:vector<binding> bool ^relation -- )
    {: plan it:^ cols:^ rows:bool group:^ :}
-   plan it BRANCHES-READ? if
-      it ITEM-BRANCHES @ {: b:^ :}
-      plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-      plan AL plan it JOINED-VARS COPY-SCOPE NULLABLE:SOME b BRANCHES-JOINED !
-      work mark ARENA:CUT
-      b cols group UNJOINED exit
-   then
+   it ITEM-BRANCHES @ MATCH nullable
+      none OF ENDOF
+      some OF {: b:^ :}
+         plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+         plan AL plan it JOINED-VARS COPY-SCOPE NULLABLE:SOME
+         b BRANCHES-JOINED !
+         work mark ARENA:CUT
+         b cols group UNJOINED exit
+      ENDOF
+   ;MATCH
    plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF
    plan t cols group JOIN-TABLE {: alias:str :}
    rows 0= if exit then

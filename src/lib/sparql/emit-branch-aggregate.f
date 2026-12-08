@@ -108,7 +108,7 @@ STRUCTURE keyed DERIVE addr
 \ Branch b's binding of g's variable where b binds it native, else g.
 : BRANCH-KEY ( ^relation ^binding -- ^binding )
    {: b:^ g:^ :}
-   b g BINDING-VAR @ NATIVE-OF {: n:^ :}
+   b RELATION-BINDINGS @ g BINDING-VAR @ NATIVE-OF {: n:^ :}
    n NULL-PTR = if g else n then ;
 
 \ g, of spread sp, reads p in each of its parts as a native branch's
@@ -182,9 +182,9 @@ STRUCTURE keyed DERIVE addr
    plan WORK-AL {: al:^ :} al [type] relation ALLOC:NEW {: gb:^ :}
    u RELATION-FROM @ u RELATION-WHERE @ al 0 BINDINGS-IN gb INIT-RELATION
    u RELATION-JOINED? gb RELATION-JOINED!
-   plan query u gb keys KEYS-OF
+   plan query u gb RELATION-BINDINGS @ keys KEYS-OF
    state state query QUERY-AGGREGATES CONCATS-IN? if
-      plan keys gb +KEY-COLUMNS false
+      plan keys gb RELATION-BINDINGS @ +KEY-COLUMNS false
    else plan keys b gb by-key +BRANCH-KEYS then {: semi:bool :} u gb semi ;
 
 \ Whether branch b binds g's variable to a constant.
@@ -1101,7 +1101,7 @@ STRUCTURE grouping DERIVE addr
 : SPLIT ( ^plan n ^relation ^branches -- ^relation )
    {: plan query:n r:^ b:^ :}
    plan NEW-RELATION {: g:^ :}
-   plan query r g plan NEW-SQL KEYS-OF
+   plan query r g RELATION-BINDINGS @ plan NEW-SQL KEYS-OF
    plan query r AGGREGATES
    g RELATION-FROM @ {: from:^ :}
    plan query from r b false NULL-PTR +BRANCHES
@@ -1112,7 +1112,7 @@ STRUCTURE grouping DERIVE addr
 : COMBINED ( ^plan n ^relation ^branches ^keyed -- ^relation )
    {: plan query:n r:^ b:^ ks:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}
-   plan query r g keys KEYS-OF
+   plan query r g RELATION-BINDINGS @ keys KEYS-OF
    plan query r AGGREGATES
    plan NEW-RELATION {: p:^ :}
    p RELATION-FROM @ {: from:^ :}
@@ -1121,10 +1121,12 @@ STRUCTURE grouping DERIVE addr
    plan COMBINE
    plan query p g keys GROUPS-OF g ;
 
-\ Whether r's union may group per branch.
-: BRANCHED? ( ^plan n ^relation -- bool )
+\ r's branches where its union may group per branch, else none.
+: BRANCHED ( ^plan n ^relation -- nullable<branches> )
    {: plan query:n r:^ :}
-   plan query plan r RELATION-BRANCHES @ UNION-COUNT BY-BRANCHES? ;
+   r RELATION-BRANCHES @ dup {: b:nullable<branches> :}
+   plan swap UNION-COUNT plan query rot BY-BRANCHES?
+   if b else NULLABLE:NONE then ;
 
 \ Whether each kept branch of b binds var always to a term no other binds
 \ it to.
@@ -1138,7 +1140,7 @@ STRUCTURE grouping DERIVE addr
       item OF drop 0 ENDOF
    ;MATCH 2 * >COUNT
    plan PLAN-STRINGS INTERNS-KEY MAP:IN-KEYED {: terms:^ :}
-   plan b [: nip var terms UNSHARED? 0= ;] ANY-OF 0=
+   plan b [: nip RELATION-BINDINGS @ var terms UNSHARED? 0= ;] ANY-OF 0=
    work mark ARENA:CUT ;
 
 \ Whether source union item u records var among its apart variables.
@@ -1176,7 +1178,7 @@ STRUCTURE grouping DERIVE addr
 \ a `lookup`.
 : LOOKUP-GROUP? ( ^plan n ^relation -- bool )
    {: plan query:n r:^ :}
-   plan query [: r swap LOOKUP-VAR? ;] GROUP-VAR? ;
+   plan query [: r RELATION-BINDINGS @ swap LOOKUP-VAR? ;] GROUP-VAR? ;
 
 \ Whether a branch of b is LOOKUP-GROUP?: as its source union item records,
 \ else of the built branches.
@@ -1267,10 +1269,13 @@ STRUCTURE grouping DERIVE addr
 \ else COMBINED over r alone where LOOKUP-WHOLE?, else r's grouped whole.
 : GROUPED ( ^plan n ^relation -- ^relation )
    {: plan query:n r:^ :}
-   plan query r BRANCHED? if
-      plan query r r RELATION-BRANCHES @ BRANCH-GROUPED {: g:^ :}
-      g NULL-PTR <> if g exit then
-   then
+   plan query r BRANCHED MATCH nullable
+      none OF ENDOF
+      some OF {: b:^ :}
+         plan query r b BRANCH-GROUPED {: g:^ :}
+         g NULL-PTR <> if g exit then
+      ENDOF
+   ;MATCH
    plan query r LOOKUP-WHOLE? if
       plan AL 0 [type] relation VEC:NEW {: bs:^ :}
       plan bs r +RELATION
@@ -1279,7 +1284,7 @@ STRUCTURE grouping DERIVE addr
    then
    plan r WRITE-WHOLE plan query r CONCAT-ROWS {: s:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}
-   plan query s g keys KEYS-OF
+   plan query s g RELATION-BINDINGS @ keys KEYS-OF
    plan query s AGGREGATES
    plan query s g keys GROUPS-OF g ;
 
