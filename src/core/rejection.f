@@ -742,7 +742,7 @@ private
    10 EMIT1 ;
 : BLANKS ( n -- ) {: k:n :}
    0 BEGIN dup k < WHILE 32 EMIT1 1 + REPEAT drop ;
-: DIGITS ( n -- n ) {: v:n :}
+: DIGIT-COUNT ( n -- n ) {: v:n :}
    1 v BEGIN dup 9 > WHILE 10 / swap 1 + swap REPEAT drop ;
 : FIELD ( str -- )   44 EMIT1 JSON-KEY ;
 : MARGIN ( -- )   GUTTER @ 1 + BLANKS ;
@@ -1250,7 +1250,7 @@ public
    PLACE-FILE$ {: f:str :}
    f STR:DATA LAST-BUF f STR:LEN COPY  f STR:LEN LAST-U !
    AT-BYTE @ 1 + LAST-AT !
-   AT-LINE @ DIGITS GUTTER !
+   AT-LINE @ DIGIT-COUNT GUTTER !
    \ The placed bytes as the file holds them: a checked copy stands its tokens
    \ one blank apart, so a span across blanks is not the copy's length.
    LINE-A @ LEAD-U @ +  AT-END @ AT-BYTE @ - >str {: p:str :}
