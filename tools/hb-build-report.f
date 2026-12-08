@@ -117,7 +117,6 @@ public
    REPORT-OPEN
    JSON:WRITE-OBJECT-START
    s" schema" s" hb-build-report" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" version" 1 JSON:WRITE-FIELD-U JSON:WRITE-COMMA
    s" files_reused" FILES-REUSED JSON:WRITE-FIELD-U JSON:WRITE-COMMA
    s" files_compiled" FILES-COMPILED JSON:WRITE-FIELD-U JSON:WRITE-COMMA
    s" elapsed_ns" ELAPSED-NS JSON:WRITE-FIELD-U JSON:WRITE-COMMA
@@ -138,12 +137,11 @@ public
    REPORT-OPEN
    JSON:WRITE-OBJECT-START
    s" schema" s" hb-build-error" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" version" 1 JSON:WRITE-FIELD-U JSON:WRITE-COMMA
    s" code" s" E-BUILD-PATH" JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END
    JSON:WRITTEN$ ;
 
 : PATH-ERROR-TEXT$ ( -- str )
-   s" hb-build: schema=hb-build-error version=1 code=E-BUILD-PATH" ;
+   s" hb-build: schema=hb-build-error code=E-BUILD-PATH" ;
 
 ;package
