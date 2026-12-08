@@ -5,7 +5,8 @@
 \ next request itself, up to IDLE-MS. A handler runs once the head is read;
 \ the body is read when the handler asks for it (BODY$), and one it leaves
 \ unread closes the connection after the answer. After LOG, every request
-\ read writes one LOG INFO access line.
+\ read writes one LOG INFO access line, and a connection that ends before its
+\ first request writes one line saying why.
 \ A connection's task ends with its connection. HTTP's cleanup, the last the
 \ task runs, pushes its record on ENDED and wakes the listener, which joins
 \ the task and frees it and the record. spec/HttpServe.tla is the machine of
@@ -184,20 +185,23 @@ private
    true ;
 
 
-\ True once a byte of the next request is read; false when none will come (the
-\ peer left, the deadline passed, the connection failed, a stop was raised).
-: REQUEST-BEGUN? ( TCP4:connection ^conn n -- bool )
+\ Filled once a byte of the next request is read; else why none will come:
+\ the peer left (ended), the deadline passed (late), the connection failed
+\ (broken) or a stop was raised (stopped).
+: REQUEST-OPENING ( TCP4:connection ^conn n -- fill-outcome )
    {: conn:TCP4:connection rec:^conn deadline:n :}
-   rec AVAIL 0 > if true exit then
+   rec AVAIL 0 > if construct fill-outcome filled exit then
    conn rec deadline READ-FIRST
    MATCH first-read
-      taken OF true ENDOF
+      taken OF construct fill-outcome filled ENDOF
       empty OF
-         conn deadline AWAIT-REQUEST 0= if false exit then
-         conn rec deadline FILL FILLED?
+         conn deadline AWAIT-REQUEST 0= if
+            construct fill-outcome stopped exit
+         then
+         conn rec deadline FILL
       ENDOF
-      closed OF false ENDOF
-      failed OF false ENDOF
+      closed OF construct fill-outcome ended ENDOF
+      failed OF construct fill-outcome broken ENDOF
    ;MATCH ;
 
 
@@ -335,6 +339,29 @@ private
    LOG:;LINE ;
 
 
+\ began is the mono-ns the connection's task started at.
+: UNOPENED-LINE ( ^conn str n -- ) {: rec:^conn why:str began:n :}
+   LOG:INFO s" http" LOG:LINE
+   s" connection " LOG:TEXT+  rec CONN-NUMBER @ LOG:INT+
+   s"  ended before a request, " LOG:TEXT+  why LOG:TEXT+
+   s"  in " LOG:TEXT+  began TIME:ELAPSED-MS LOG:INT+  s"  ms" LOG:TEXT+
+   LOG:;LINE ;
+
+
+\ The line owed to a connection that ended before its first request: none
+\ after a request was read, and none for a stop.
+: UNOPENED ( ^conn fill-outcome n -- ) {: rec:^conn how:fill-outcome began:n :}
+   LOGGING @ 0= if exit then
+   rec CONN-SEQ @ 0<> if exit then
+   how MATCH fill-outcome
+      filled OF ENDOF
+      ended OF rec s" the peer closed" began UNOPENED-LINE ENDOF
+      late OF rec s" the deadline passed" began UNOPENED-LINE ENDOF
+      broken OF rec s" the read failed" began UNOPENED-LINE ENDOF
+      stopped OF ENDOF
+   ;MATCH ;
+
+
 \ Writes the line owed to a request given an id and makes the record unrequested;
 \ SENT moves it to undelivered, then delivered, and TAKE-OVER to handed-off.
 : ACCESS-LOG ( ^conn -- ) {: rec:^conn :}
@@ -430,11 +457,16 @@ private
 \ A throw before a request's first byte has no request to answer, so it ends the
 \ connection; one while its head is read is answered here, and one while a
 \ handler reads its body is that handler's fault.
-: SERVE-ONE-RUN ( TCP4:connection ^conn -- served ) {: conn:TCP4:connection rec:^conn :}
+: SERVE-ONE-RUN ( TCP4:connection ^conn n -- served )
+   {: conn:TCP4:connection rec:^conn began:n :}
    rec IDLE-MS @ READ-DEADLINE {: deadline:n :}
    rec SLOT-RESET
    rec FRONT
-   conn rec deadline REQUEST-BEGUN? 0= if construct served silent exit then
+   conn rec deadline REQUEST-OPENING {: how:fill-outcome :}
+   how FILLED? 0= if
+      rec how began UNOPENED
+      construct served silent exit
+   then
    [: conn rec deadline READ-REQUEST rec CONN-READ-RESULT ! ;] catch {: code:n :}
    code 0 <> if conn rec code READ-FAULT exit then
    rec CONN-READ-RESULT @ {: result:parse-result :}
@@ -447,7 +479,7 @@ private
 
 \ The record is the task's own, whose access line is written and which is
 \ finished on every way out, a throw or a halt included.
-: SERVE-ONE ( TCP4:connection ^conn -- served )
+: SERVE-ONE ( TCP4:connection ^conn n -- served )
    [: SERVE-ONE-RUN ;] [: SELF-CONN ACCESS-LOG  SELF-CONN SLOT-FINISH ;] finally ;
 
 
@@ -473,12 +505,12 @@ private
 \ One connection until a request says otherwise; its next request is awaited
 \ up to IDLE-MS. A peer that has been answered and not kept is lingered on
 \ before SERVE-CONNECTION's close; one that is gone or silent is not.
-: SERVE-UNTIL-CLOSED ( ^conn -- ) {: rec:^conn :}
+: SERVE-UNTIL-CLOSED ( ^conn n -- ) {: rec:^conn began:n :}
    rec CONN-SERVING @ {: conn:TCP4:connection :}
    begin
       STOPPING? if exit then
       rec NO-AFTER
-      conn rec SERVE-ONE
+      conn rec began SERVE-ONE
       MATCH served
          keep-open OF ENDOF
          answered OF conn rec IN-BUF LINGER exit ENDOF
@@ -505,13 +537,14 @@ private
 \ A connection task's body. A throw ends only the connection; a halt goes on
 \ past the catch, through the finally.
 : SERVE-CONNECTION ( ^conn -- ) {: rec:^conn :}
+   mono-ns {: began:n :}
    rec MY-CONN !
    \ The queue is made and fenced before the first STOPPING? read, so STOP's
    \ wake, posted after the run moves to stopping, ends the next wait.
    [:
       [:
          TASK:QUEUE drop fence
-         rec SERVE-UNTIL-CLOSED
+         rec began SERVE-UNTIL-CLOSED
       ;] catch REPORT-FAILED
    ;]
    [: rec DROP-SERVING ;] finally ;

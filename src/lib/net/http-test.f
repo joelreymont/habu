@@ -3618,6 +3618,41 @@ $20 constant ID-CAP               \ room for one request id
    ERR$ s" secret" STR:CONTAINS? TFALSE ;
 
 
+\ Connection 0 sends nothing and is closed at IDLE-MS, 1 closes at once, 2 is
+\ kept after its ping and closed at IDLE-MS. Every task has left before STOP,
+\ so no line is a stop's.
+: UNOPENED-SERVER ( -- )
+   LOOPBACK 0 IDLE-MS SERVE-ON
+   RAW-OPEN {: quiet:TCP4:connection :}
+   quiet CLOSED-WITHIN? TTRUE
+   quiet TCP4:CLOSE DROP-TCP-STATUS
+   RAW-OPEN TCP4:CLOSE DROP-TCP-STATUS
+   RAW-OPEN {: kept:TCP4:connection :}
+   kept PING-KEPT
+   kept CLOSED-WITHIN? TTRUE
+   kept TCP4:CLOSE DROP-TCP-STATUS
+   [: HTTP-TEST:LEFT HTTP-TEST:TAKEN >= ;] TEST-WAIT:POLL
+   HTTP:STOP
+   HTTP:KILLED-TASKS 0 T= ;
+
+
+: UNOPENED-CASE ( -- )
+   HTTP:LOG
+   ERR-PATH-MAKE
+   ERR-PATH$ STDERR:CAPTURE
+   [: UNOPENED-SERVER ;] [: STDERR:;CAPTURE HTTP-TEST:UNLOG ;] finally
+   READ-STDERR
+   s" a connection that ends before its first request writes why" T-LABEL
+   ACCESS-LINES 3 T=
+   s"  info http: connection 0 ended before a request, the deadline passed "
+   ACCESS? TTRUE
+   s"  info http: connection 1 ended before a request, the peer closed "
+   ACCESS? TTRUE
+   ERR$ s" req r2-1 GET /api/ping 200 " STR:CONTAINS? TTRUE
+   s" a kept connection idle after a request writes no such line" T-LABEL
+   ERR$ s"  info http: connection 2 " STR:CONTAINS? TFALSE ;
+
+
 $C0000201 constant TEST-NET-1     \ 192.0.2.1, reserved for documentation: no host holds it
 
 variable HELD
@@ -4570,6 +4605,7 @@ HB-TARGET-LINUX? 0= [if]
    SENDING-PEER-CASE
    FLOOD-CASE
    ACCESS-LOG-CASE
+   UNOPENED-CASE
    REPLY-LOG-CASE
    ERROR-HOOK-CASE
    STARVED-CONNECTION-CASE
