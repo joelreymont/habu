@@ -304,16 +304,18 @@ ENUM first-read taken empty closed failed ;ENUM
    c $5E = c $5F = or c $60 = or c $7C = or c $7E = or ;
 
 
-: NON-TOKEN-AT ( str -- n ) {: s:str :}
+\ The offset of the first byte the test rejects, or -1.
+: REJECTED-AT ( str [ n -- bool ] -- n )
+   {: s:str test :}
    s STR:LEN 0 ?do
-      s STR:DATA i + c@ TOKEN-BYTE? 0= if i unloop exit then
+      s STR:DATA i + c@ test execute 0= if i unloop exit then
    loop
    -1 ;
 
 
 \ RFC 9110 5.6.2: a token is one byte or more.
 : TOKEN? ( str -- bool ) {: s:str :}
-   s STR:LEN 0 > s NON-TOKEN-AT 0 < and ;
+   s STR:LEN 0 > s [: TOKEN-BYTE? ;] REJECTED-AT 0 < and ;
 
 
 \ Percent escapes are validated once, here, so a route that decodes a bound
@@ -391,17 +393,10 @@ ENUM first-read taken empty closed failed ;ENUM
    c $21 >= c $7E <= and ;
 
 
-: NON-URI-AT ( str -- n ) {: s:str :}
-   s STR:LEN 0 ?do
-      s STR:DATA i + c@ URI-BYTE? 0= if i unloop exit then
-   loop
-   -1 ;
-
-
 : TARGET-OK? ( ^conn n n -- bool ) {: rec:^conn at:n len:n :}
    len 0 <= if false exit then
    rec at AT-BYTE SLASH <> if false exit then
-   rec at len SPAN$ NON-URI-AT 0 >= if false exit then
+   rec at len SPAN$ [: URI-BYTE? ;] REJECTED-AT 0 >= if false exit then
    rec at len ESCAPES-OK? ;
 
 
@@ -429,15 +424,8 @@ ENUM first-read taken empty closed failed ;ENUM
    c CR <> c LF <> and c 0<> and ;
 
 
-: NON-VALUE-AT ( str -- n ) {: s:str :}
-   s STR:LEN 0 ?do
-      s STR:DATA i + c@ VALUE-BYTE? 0= if i unloop exit then
-   loop
-   -1 ;
-
-
 : FIELD-VALUE? ( str -- bool )
-   NON-VALUE-AT 0 < ;
+   [: VALUE-BYTE? ;] REJECTED-AT 0 < ;
 
 
 \ name ":" OWS value OWS, with no space before the colon, no obsolete fold, and
@@ -512,11 +500,7 @@ $5D constant CLOSE-BRACKET
 
 \ True when every byte passes the test; an empty run passes.
 : EVERY? ( str [ n -- bool ] -- bool )
-   {: s:str test :}
-   s STR:LEN 0 ?do
-      s STR:DATA i + c@ test execute 0= if false unloop exit then
-   loop
-   true ;
+   REJECTED-AT 0 < ;
 
 
 \ unreserved and sub-delims (RFC 3986 2.2, 2.3): what a host name holds as is.
