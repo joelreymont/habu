@@ -225,7 +225,7 @@ public
    idx NSHADOW:PUBLISH
    fn off + size off - does-record
    idx APPEND-PENDING
-   idx XREF-REC XREF-NAME$ true DOES-PUBLISHED
+   idx true DOES-PUBLISHED
    REC-WIDE-PUBLISH
    idx 1+ APPEND-PENDING
    CHECKER-NATIVE-DOES-COMMIT ;

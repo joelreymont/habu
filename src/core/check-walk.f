@@ -2811,12 +2811,11 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
 : CHECKER-NATIVE-DOES-BEGIN ( -- )
    RBF-PUSH  1 DOES-SPLIT ! ;
 
-: CHECKER-NATIVE-DOES-PUBLISH ( str -- ) {: s:str :}
+: CHECKER-NATIVE-DOES-PUBLISH ( n -- ) {: sym:n :}
    DOESPEND @ 1 <> IF DOES-EFF-CLEAR EXIT THEN
    DOESEFF @ {: creates:n :}
    DOES-EFF-CLEAR
    creates 0= IF EXIT THEN
-   s CHECKER-RECORD-SYM? {: sym:n :}
    sym CHECKER-FIND-USIG-SYM 0= IF EXIT THEN
    sym EFFECT-EXTERNAL-SYM? 0= IF EXIT THEN
    creates sym NORET-CREATES@ = IF EXIT THEN
@@ -2824,13 +2823,14 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    NORET-ADD-CREATES
    sym VIS-SYM-REC sym RECORD-CONTROL-AT! ;
 
-: CHECKER-NATIVE-DOES-FINISH ( str bool -- )
-   {: s:str committed:bool :}
+\ sym is the definer's own symbol, 0 for none.
+: CHECKER-NATIVE-DOES-FINISH ( n bool -- )
+   {: sym:n committed:bool :}
    0 DOES-SPLIT !
    committed 0= IF
       DOES-EFF-CLEAR WRAP-CLEAR RBF-POP EXIT
    THEN
-   s CHECKER-NATIVE-DOES-PUBLISH ;
+   sym CHECKER-NATIVE-DOES-PUBLISH ;
 
 : CHECKER-NATIVE-DOES-COMMIT ( -- )
    RBF-FINALIZE ;

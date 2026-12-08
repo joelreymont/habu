@@ -56,13 +56,17 @@ public
 : CDD-GD4 ( n -- ) CDD-GD4 ;
 ;package
 
-\ Section 16's definer, defined from outside its package: its publication gets
-\ the tail bool>n, which names hb's sealed global word, not this definer.
+\ Section 16's definer, defined from outside its package with the tail of hb's
+\ sealed global word bool>n.
 package CDD-QQ
 public
 ;package
 : CDD-QQ:bool>n ( n -- ) create , does> ( -- n n ) @ dup ;
 7 CDD-QQ:bool>n CDD-QF
+
+\ Section 17's pair: a global word and a definer of its tail in CDD-QQ.
+: CDD-DX ( -- ) ;
+: CDD-QQ:CDD-DX ( -- ) create 0 , does> ( -- n n ) @ dup ;
 
 package CERTIFY-DOES-DEFINER
 
@@ -80,6 +84,9 @@ package CERTIFY-DOES-DEFINER
 \ The native compiler needs a typed consumer for a quotation it never calls.
 : CDD-DROP-Q ( [ -- ] -- ) drop ;
 : CDD-RES-QW ( n -- ) drop [: 5 CDD-RES-D ;] CDD-DROP-Q ;
+
+\ A wrapper of section 17's global word, which creates nothing.
+: CDD-DXW ( -- ) CDD-DX ;
 
 \ A resident definer whose clause calls a definer: its own clause is what it
 \ creates, and the clause walk leaves nothing for the next record.
@@ -475,12 +482,31 @@ defer CDD-VSAME ( mut-view<p,q,a,u8> mut-view<p,q,a,u8> -- )
    s" a definer named like an hb word from outside its package runs" T-LABEL
    CDD-QF + 14 T= ;
 
+\ Section 17: a definer marks its own record, never the global word its tail
+\ names, so a does> word calling that word still creates none.
+: CDD-SECTION-OWN-TAIL-LIVE ( -- )
+   s" a does> word calling a word that shares a definer's tail is rejected" T-LABEL
+   s" : CDD-PATCH ( -- ) CDD-DX does> ( -- n ) drop 9 ;"
+      s" `does>` needs a word this definition creates" CDD-NOT-CERTIFIED ;
+
+: CDD-SECTION-OWN-TAIL ( -- )
+   s\" package CERTIFY-DOES-DEFINER\npublic\nCDD-DXW CDD-DXW-MADE\n;package\n" VERIFY:SOURCE-BUF-IN-SCOPE
+   s" a wrapper of that global word creates nothing" T-LABEL
+   s" C57 ( -- n n ) CERTIFY-DOES-DEFINER:CDD-DXW-MADE" CDD-VERDICT UNRESOLVED T=
+   s\" package CERTIFY-DOES-DEFINER\npublic\nCDD-QQ:CDD-DX CDD-QX-MADE\n;package\n" VERIFY:SOURCE-BUF-IN-SCOPE
+   s" the qualified definer keeps its own effect" T-LABEL
+   s" C58 ( -- ) CDD-QQ:CDD-DX" CDD-LIVE-VERDICT ACCEPTED T=
+   s" and its created word certifies as its clause effect" T-LABEL
+   s" C59 ( -- n n ) CERTIFY-DOES-DEFINER:CDD-QX-MADE" CDD-VERDICT ACCEPTED T=
+   s" C60 ( -- n ) CERTIFY-DOES-DEFINER:CDD-QX-MADE" CDD-VERDICT REJECTED T= ;
+
 \ Each scan runs with its probes in one scope that opens no package: a source
 \ naming this file's private fixtures opens the package and is probed qualified.
 T-RESET
 ' CDD-SECTION-DEFINER CHECK:SCOPED
 CDD-SECTION-WRAPPER
 ' CDD-SECTION-LATCH CHECK:SCOPED
+' CDD-SECTION-OWN-TAIL CHECK:SCOPED
 \ A section that defines live words runs outside a scope, which rejects a
 \ definition (E-OVERLAY-OPEN).
 CDD-SECTION-LATCH-LIVE
@@ -500,6 +526,7 @@ CDD-SECTION-CLAUSE-TAIL
 CDD-SECTION-QUIET-CLAUSE
 CDD-SECTION-PATCH
 CDD-SECTION-QUALIFIED
+CDD-SECTION-OWN-TAIL-LIVE
 T-REPORT
 
 ;package

@@ -323,7 +323,7 @@ private
 : RETRACT ( -- )
    M-DOES @ 0<> if
       M-DOES-FRAME @ 0<> if
-         NULL-PTR 0 >str false DOES-PUBLISHED
+         -1 false DOES-PUBLISHED
          0 M-DOES-FRAME !
       then
       exit
@@ -373,7 +373,7 @@ public
       \ A HEAD-MARKED? definer keeps its checker records, as a withheld colon
       \ word does; every other withheld definer is rolled back.
       M-DOES-FRAME @ 0<> if
-         NULL-PTR 0 >str HEAD-MARKED? DOES-PUBLISHED
+         -1 HEAD-MARKED? DOES-PUBLISHED
          HEAD-MARKED? if CHECKER-NATIVE-DOES-COMMIT then
          0 M-DOES-FRAME !
       then
