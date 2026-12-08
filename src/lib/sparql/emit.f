@@ -30,6 +30,7 @@ require src/lib/sparql/expression.f
 require src/lib/sparql/validate.f
 require src/lib/sparql/store.f
 require src/lib/json/write.f
+require src/lib/map.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/segs.f
 require src/lib/vector.f
@@ -604,7 +605,7 @@ private
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !
    plan PLAN-STRINGS {: strings:^ :}
-   strings state SYNTAX-ARENA @ 16 INTERNS-INIT
+   strings state SYNTAX-ARENA @ 16 MAP:HASH-KEY INTERNS-INIT
    NULL-PTR plan PLAN-ROWS-READS !
    al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
    al [type] condition ALLOC:NEW {: no:^ :}

@@ -4,6 +4,7 @@
 require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/segs.f
 require src/lib/vector.f
 require src/lib/siphash.f
 require src/lib/reason.f
@@ -529,10 +530,67 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
       state text 1+ size 2 - >str RESOLVE-IRI exit
    then state text size >str EXPAND-NAME ;
 
-\ The current token, an IRI or a prefixed name, as an IRI node.
+: SPELLING$ ( ^syntax ^spelling -- str )
+   {: state e:^ :}
+   state SYNTAX-SOURCE @ str> drop e SPELLING-OFFSET @ +
+   e SPELLING-LENGTH @ >str ;
+
+\ The table's slot holding the text, else the empty slot it would take.
+: SPELLING-SLOT ( ^syntax ^VEC:vector<spelling> str -- ^spelling )
+   {: state all:^ text:str :}
+   all VEC:COUNT 1- {: mask:n :}
+   state text NAME-HASH mask and begin
+      all over VEC:AT {: e:^ :}
+      e SPELLING-NODE @ 0<> if
+         state e SPELLING$ text STR:= 0=
+      else false then
+   while 1+ mask and repeat all swap VEC:AT ;
+
+\ The node a kept spelling reads as, 0 for none; no hash is computed
+\ while none is kept.
+: SPELLED ( ^syntax str -- n )
+   {: state text:str :}
+   state SYNTAX-SPELLINGS @ {: all:^ :}
+   all VEC:COUNT 0= if 0 exit then
+   state all text SPELLING-SLOT SPELLING-NODE @ ;
+
+\ The spellings in a table of twice the slots, 16 at first; made empty,
+\ so the slots take a block apart from the vector's header.
+: GROW-SPELLINGS ( ^syntax -- )
+   {: state :}
+   state SYNTAX-SPELLINGS @ {: old:^ :}
+   old VEC:ALLOCATOR 0 [type] spelling VEC:NEW
+   dup old VEC:COUNT 2 * 16 max VEC:RESIZE {: new:^ :}
+   old VEC:COUNT 0 ?do
+      old i VEC:AT {: e:^ :}
+      e SPELLING-NODE @ 0<> if
+         e @ state new state e SPELLING$ SPELLING-SLOT !
+      then
+   loop
+   old VEC:DELETE  new state SYNTAX-SPELLINGS ! ;
+
+\ Keeps the current token's text as reading as node n.
+: +SPELLED ( ^syntax str n -- )
+   {: state text:str node:n :}
+   state SYNTAX-SPELLED @ 1+ 2 *
+   state SYNTAX-SPELLINGS @ VEC:COUNT > if state GROW-SPELLINGS then
+   1 state SYNTAX-SPELLED +!
+   state state SYNTAX-SPELLINGS @ text SPELLING-SLOT {: e:^ :}
+   state SYNTAX-CURSOR @ >U16 e SPELLING-OFFSET !
+   text STR:LEN >U16 e SPELLING-LENGTH !  node >U32 e SPELLING-NODE ! ;
+
+\ The current token, an IRI or a prefixed name, as an IRI node. Prefixes and
+\ base are fixed before the first, so a text always reads as one node; it is
+\ kept once a read finds its node made, so a text read once is kept only
+\ when KNOWN-IRI or another spelling made its node.
 : IRI-TERM ( ^syntax -- n )
    {: state :}
-   state state IRI-PARTS HEADED-IRI state NEXT-TOKEN ;
+   state TOKEN$ {: text:str :}
+   state text SPELLED dup 0<> if state NEXT-TOKEN exit then drop
+   state SYNTAX-NODES @ SEG-COUNT {: made:n :}
+   state state IRI-PARTS HEADED-IRI {: term:n :}
+   term made < if state text term +SPELLED then
+   term state NEXT-TOKEN ;
 
 \ An IRI or prefixed name; the quotation tests whether the current token
 \ may follow one.

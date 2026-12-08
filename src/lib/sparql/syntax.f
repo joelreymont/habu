@@ -239,6 +239,14 @@ STRUCTURE interns DERIVE addr
    FIELD sip SIPHASH:state
 ;STRUCTURE
 
+\ An IRI token's text by decoded offset and length, and its node; a kept
+\ token is never the whole decoded source, so both fit 16 bits.
+STRUCTURE spelling DERIVE addr
+   FIELD offset u16
+   FIELD length u16
+   FIELD node u32
+;STRUCTURE
+
 \ The fixed IRIs a parse makes one node each of, by number.
 0 constant KNOWN-TYPE
 1 constant KNOWN-FIRST
@@ -288,6 +296,10 @@ STRUCTURE syntax DERIVE addr
    FIELD patterns n  \ the triple patterns read; MOST bounds them
    FIELD interns interns  \ the IRI and literal nodes by key
    FIELD names interns
+   FIELD spelled n  \ how many spellings are kept
+   \ The kept IRI texts by NAME-HASH, linearly probed: no slots until the
+   \ first, then a power of two, at most half full, node 0 in an empty one.
+   FIELD spellings ^VEC:vector<spelling>
    FIELD flag-calls bool  \ whether a call read is volatile or builds
    FIELD filtered ^VEC:vector<n>  \ the groups holding a FILTER, as closed
    FIELD known ^VEC:vector<n>  \ the fixed IRIs' nodes, 0 until made
@@ -786,13 +798,13 @@ STRUCTURE syntax DERIVE addr
    sip table INTERNS-KEY SIPHASH:INIT sip ;
 
 \ Empty interns whose table the arena holds, made with the slot count, a
-\ power of two, at its first entry.
-: INTERNS-INIT ( ^interns ^ARENA:arena n -- )
-   {: interns:^ arena slots:n :}
+\ power of two, at its first entry, and keyed k0 k1.
+: INTERNS-INIT ( ^interns ^ARENA:arena n n n -- )
+   {: interns:^ arena slots:n k0:n k1:n :}
    NULL-PTR interns INTERNS-TABLE !
    slots interns INTERNS-SLOTS !
    arena interns INTERNS-ARENA !
-   MAP:HASH-KEY interns INTERNS-K1 !  interns INTERNS-K0 ! ;
+   k0 interns INTERNS-K0 !  k1 interns INTERNS-K1 ! ;
 
 : COPY$ ( ^syntax str -- str )
    {: state source:str :}
@@ -850,14 +862,17 @@ STRUCTURE syntax DERIVE addr
 : SYNTAX-NEW ( str ^ARENA:arena -- ^syntax )
    {: text:str arena :}
    text STR:LEN FIRST-SLOTS {: slots:n :}
+   MAP:HASH-KEY {: k0:n k1:n :}
    arena ARENA:ALLOCATOR [type] syntax ALLOC:NEW
       {: state :}
    arena state SYNTAX-ARENA !
-   arena ARENA:NEW-IN state SYNTAX-WORK !
-   state SYNTAX-INTERNS state SYNTAX-WORK @ slots INTERNS-INIT
-   state SYNTAX-WORK @ ARENA:ALLOCATOR 0 [type] n VEC:NEW
-      state SYNTAX-FILTERED !
-   state SYNTAX-NAMES arena slots INTERNS-INIT
+   arena ARENA:NEW-IN {: work:^ :}
+   work state SYNTAX-WORK !
+   state SYNTAX-INTERNS work slots k0 k1 INTERNS-INIT
+   work ARENA:ALLOCATOR 0 [type] spelling VEC:NEW
+      state SYNTAX-SPELLINGS !
+   work ARENA:ALLOCATOR 0 [type] n VEC:NEW state SYNTAX-FILTERED !
+   state SYNTAX-NAMES arena slots k0 k1 INTERNS-INIT
    arena ARENA:ALLOCATOR KNOWN-IRIS [type] n VEC:NEW state SYNTAX-KNOWN !
    text state SYNTAX-SOURCE !
    text state SYNTAX-ORIGINAL !

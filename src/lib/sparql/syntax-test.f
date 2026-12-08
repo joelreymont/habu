@@ -18,6 +18,7 @@ require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/utf8-scalar.f
 require src/lib/fmt.f
+require src/lib/map.f
 
 package SPARQL
 package SYNTAX-TEST
@@ -2708,7 +2709,7 @@ PROGRESS
 : INTERNS-FILL ( ^ARENA:arena -- bool )
    {: arena :}
    arena ARENA:ALLOCATOR [type] interns ALLOC:NEW {: table:^ :}
-   table arena 16 INTERNS-INIT
+   table arena 16 MAP:HASH-KEY INTERNS-INIT
    true 301 1 ?do
       table i KEY-HASH i +INTERN
       i 1+ 1 ?do table i FOUND? and loop
@@ -2721,7 +2722,30 @@ PROGRESS
    s" a table doubled six times in place holds each of its 300 keys once and finds it" T-LABEL
    [: INTERNS-FILL ;] ARENA:WITH TTRUE ;
 
+\ A comment of n bytes, a line break, then the query.
+: COMMENTED ( n str ^ARENA:arena -- str )
+   {: n:n query:str arena :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: q:^ :}
+   n 0 ?do s" #" q VEC:APPEND loop
+   s\" \n" q VEC:APPEND  query q VEC:APPEND  q VEC:BYTES ;
+
+\ ex:a read three times, the third by its kept text, then ex:ab, which the
+\ length cuts to ex:a.
+: SPELLING-CUT ( ^ARENA:arena -- )
+   {: arena :}
+   16332 s" PREFIX ex: <urn:> ASK { ex:a ex:a ex:a . ?s ?p ex:ab }"
+   arena COMMENTED {: q:str :}
+   [: q arena PARSE-IN drop ;] E-QUERY TTHROWSQ
+   E-QUERY REASON:TEXT$
+   s\" 2:52: expected at most 16,384 characters, found `b`; shorten the query\n2 | PREFIX ex: <urn:> ASK { ex:a ex:a ex:a . ?s ?p ex:ab }\n                                                       ^"
+   T$= ;
+
+: SPELLING-KEPT ( -- )
+   s" a name read again by its kept text and then cut short to it is rejected for length" T-LABEL
+   [: SPELLING-CUT ;] ARENA:WITH ;
+
 INTERN-GROWTH
+SPELLING-KEPT
 LIMITS
 T-REPORT
 
