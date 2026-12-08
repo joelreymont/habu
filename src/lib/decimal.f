@@ -782,6 +782,14 @@ public
    scale x NUMBER-SCALE !
    s 0 AT MINUS =  sig 0<>  and  x NUMBER-NEGATIVE ! ;
 
+\ A rejected text throws and takes nothing.
+: FROM ( str ^ALLOC:allocator -- ^number )
+   {: s:str al:^ :}
+   al NEW {: x:^ :}
+   [: s x SET ;] catch {: code:n :}
+   code 0<> if x DELETE code throw then
+   x ;
+
 private
 
 : SUM ( ^number ^number -- )

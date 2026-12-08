@@ -13,6 +13,7 @@ require src/lib/allocator.f
 require src/lib/error.f
 require src/lib/fmt.f
 require src/lib/property.f
+require src/lib/test/counting-allocator.f
 
 package DECIMAL-TEST
 private
@@ -121,6 +122,19 @@ create LONG-SRC 1048600 allot
 : SET= ( str str -- )
    {: s:str want:str :}
    s X @ DECIMAL:SET  want X= ;
+
+: MADE ( -- )
+   s" -12.340" HEAP:ALLOCATOR DECIMAL:FROM {: z:^ :}
+   DECODED @ 0 VEC:RESIZE
+   z DECODED @ DECIMAL:TEXT+
+   DECODED @ VEC:BYTES s" -12.340" T$=
+   z DECIMAL:DELETE ;
+
+: MADE-REJECTED ( -- )
+   0 ALLOC-TEST:TAKEN !  0 ALLOC-TEST:FREED !
+   [: s" 1,5" ALLOC-TEST:COUNTING DECIMAL:FROM drop ;] DECIMAL:E-TEXT TTHROWSQ
+   ALLOC-TEST:TAKEN @ 0 > TTRUE
+   ALLOC-TEST:TAKEN @ ALLOC-TEST:FREED @ T= ;
 
 : SUM= ( str str str -- )
    {: a:str b:str want:str :}
@@ -944,6 +958,7 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    REASON=  CAPPED-REASON
    REJECTED-GROWTH
    s" -12.340" s" -12.340" SET=
+   MADE  MADE-REJECTED
    s" 0" s" -12.5" s" 0.0" PRODUCT=
    s" -1.5" s" 0.25" s" -0.375" PRODUCT=
    s" -2" s" -3.5" s" 7.0" PRODUCT=
