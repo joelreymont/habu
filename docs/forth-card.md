@@ -160,12 +160,13 @@ and a field typed with `q` takes only pointers made there.
   a `defer`, `RECURSE` or any primitive but a distance, a pointer comparison,
   `PTR>N`, `byte-view`, `>span` and `span>`, makes it one cell: a record is
   `E-MISMATCH` at the call.
-- A type var named only on the stack, alone or as an argument a family's width
-  reads (`( box<a> a -- a )`), whose body only moves it (stack words,
-  locals, calls of words that only move theirs), also takes a
-  one-cell enum, sum or structure; passing it to a primitive, a `defer` or
-  `RECURSE` makes it one plain cell, and a wider or possibly linear value is
-  rejected at the call. An unsigned definition's or a quotation literal's
+- A type var named on the stack, alone or as an argument a family's width
+  reads (`( box<a> a -- a )`), and elsewhere only behind `^` or in a family
+  argument the width does not read, whose body only moves it (stack words,
+  locals, calls of words that only move theirs), also takes a one-cell enum,
+  sum or structure; passing it, or a pointer to it, to a primitive, a `defer`
+  or `RECURSE` makes it one plain cell, and a wider or possibly linear value
+  is rejected at the call. An unsigned definition's or a quotation literal's
   input is moved whole by the stack words that take it once the body, or
   the word the literal is passed to, names its type: `[: dup USE ;]` moves
   a `str` when `USE` takes one, and `@` and `!` through a pointer it holds,

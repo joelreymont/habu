@@ -27541,7 +27541,7 @@ variable SD-MOVES   \ a checked `:` signature's rows: its body proves MOVED
       THEN EXIT
    THEN
    at 1 <> id TVK@ TVK-STORED = and IF TVK-ANY id TVK! THEN
-   at 0 <> id TVK@ TVK-MOVED = and IF TVK-CELL id TVK! THEN ;
+   at 2 = id TVK@ TVK-MOVED = and IF TVK-CELL id TVK! THEN ;
 
 \ Under a pointer every family argument is stored. By value an argument the
 \ family's width reads is on the stack; one it does not read is stored.
@@ -27588,7 +27588,8 @@ variable SD-MOVES   \ a checked `:` signature's rows: its body proves MOVED
 
 \ A declared ANY variable whose every occurrence in the rows is a stored
 \ position is STORED. Declared means lettered in NMAP. With moves, a declared
-\ CELL variable whose every occurrence is a stack position is MOVED.
+\ CELL variable met on the stack, and elsewhere only in stored positions, is
+\ MOVED.
 : STORED-DERIVE-ROWS ( n n n n bool bool -- )
    {: din:n dout:n rin:n rout:n hasr:bool moves:bool :}
    moves SD-MOVES !

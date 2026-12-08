@@ -1368,11 +1368,13 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   `byte-view`, `>span` or `span>`, a `defer`, the word's own `RECURSE`),
   makes it one cell again, and a record
   is rejected at the call (`E-MISMATCH`). A var a
-  checked `:` definition's effect names only on the stack, alone or as an argument
-  a family's width reads (`( box<a> a -- a )`), and whose body only
+  checked `:` definition's effect names on the stack, alone or as an argument
+  a family's width reads (`( box<a> a -- a )`), and elsewhere only in stored
+  positions (`( a nullable<a> -- a )`), and whose body only
   moves it (stack words, locals, calls of words that only move
-  theirs), takes a one-cell enum, sum or structure too; handing it to any other
-  word (a primitive, a `defer`, the word's own `RECURSE`) makes it one plain
+  theirs), takes a one-cell enum, sum or structure too; handing it, or a
+  pointer to it, to any other word (a primitive, a `defer`, the word's own
+  `RECURSE`) makes it one plain
   cell, and a value wider than one cell or one that may be linear is rejected
   at the call. An unsigned definition's or a quotation literal's input is
   moved whole by the stack words that take it once the body, or the word the

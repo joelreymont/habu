@@ -33,6 +33,11 @@ public
 : >TAGGED ( ^a -- tagged<a> ) MINT ;
 : TAGGED> ( tagged<a> -- ^a ) BARE ;
 : TAKE-TAGGED ( tagged<n> -- n ) TAGGED> @ ;
+: TAG-FIRST ( a tagged<a> -- a ) drop ;
+: TAG-LAST ( tagged<a> a -- a ) nip ;
+: PTR-FIRST ( a ^a -- a ) drop ;
+: PTR-LAST ( ^a a -- a ) nip ;
+: PTR-FETCH ( a ^a -- a ) nip @ ;
 
 STRUCTURE by-value<a> FIELD x a ;STRUCTURE
 STRUCTURE two FIELD x n FIELD y n ;STRUCTURE
@@ -218,6 +223,16 @@ private
    REJECTION:BUFFER$ s" `a` in `UNPACK`'s effect is one cell; `by-value<u8>` is a declared type" STR:CONTAINS? TTRUE
    s" PE-SLOT-FIRST-U8 ( u8 by-value<u8> -- u8 ) BY-FIRST" CERTIFIES
    s" PE-SLOT-LAST-U8 ( by-value<u8> u8 -- u8 ) BY-LAST" CERTIFIES
+   \ A word that only moves `a` takes one whichever comes first, though a
+   \ phantom slot names `a` too.
+   s" PE-PHANTOM-FIRST ( by-value<u8> tagged<by-value<u8>> -- by-value<u8> ) TAG-FIRST" CERTIFIES
+   s" PE-PHANTOM-LAST ( tagged<by-value<u8>> by-value<u8> -- by-value<u8> ) TAG-LAST" CERTIFIES
+   s" PE-PTR-FIRST ( by-value<u8> ^by-value<u8> -- by-value<u8> ) PTR-FIRST" CERTIFIES
+   s" PE-PTR-LAST ( ^by-value<u8> by-value<u8> -- by-value<u8> ) PTR-LAST" CERTIFIES
+   \ A fetch through `^a` makes `a` one cell.
+   REJECTION:CAPTURE
+   s" PE-PTR-FETCH ( by-value<u8> ^by-value<u8> -- by-value<u8> ) PTR-FETCH" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `a` in `PTR-FETCH`'s effect is one cell; `by-value<u8>` is a declared type" STR:CONTAINS? TTRUE
    REJECTION:CAPTURE
    s" PE-FAM-FOUND ( by-value<two> by-value<u8> -- by-value<u8> ) FAM-FIRST" CHECK-CANDIDATE! REJECTED T=
    REJECTION:BUFFER$ s" `FAM-FIRST` takes by-value<by-value<u8>> by-value<u8>" STR:CONTAINS? TTRUE
