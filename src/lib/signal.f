@@ -366,12 +366,14 @@ public
 
 \ The last caught signal not yet taken, or 0. A failure before DISARM leaves it ON;
 \ after it, RELEASE ends OFF, then throws a drain read's failure, else a close's.
+\ A halt waits from DISARM to OFF: served at AWAIT-STUBS' PAUSE it would leave ON
+\ disarmed with the pipe open, a state the machine does not list.
 : RELEASE ( -- n )
    NEED-READY
    NEED-OWNER
    RESTORE-ALL
-   DISARM
-   AWAIT-STUBS CLOSE-DRAINED ;
+   TASK:DEFER-ENTER
+   [: DISARM AWAIT-STUBS CLOSE-DRAINED ;] [: TASK:DEFER-LEAVE ;] finally ;
 
 \ SIGTERM, SIGINT and SIGHUP ask a process to stop. Under the default action a
 \ program that runs children or makes scratch ends where it stands, and what it
