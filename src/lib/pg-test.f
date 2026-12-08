@@ -2817,20 +2817,19 @@ variable HEARD-U
    b PG:CLOSE ;
 
 
-TYPED-VARIABLE FILE-B ^VEC:vector<u8>   \ the capture file's bytes, read back
 variable ALL-LINES
 variable BARE-LINES
 variable WARN-LINES
 
 
-\ The whole file, valid until the next read.
-: FILE$ ( -- str )
+\ The whole file read into v, valid until v's next read.
+: FILE$ ( ^VEC:vector<u8> -- str ) {: v:^ :}
    PATH$ FS:FILE-SIZE {: size:n :}
-   FILE-B @ 0 VEC:RESIZE
-   FILE-B @ size VEC:ENSURE
-   FILE-B @ VEC:BYTES {: buf:str :}
+   v 0 VEC:RESIZE
+   v size VEC:ENSURE
+   v VEC:BYTES {: buf:str :}
    PATH$ buf STR:DATA buf STR:LEN FS:READ-ALL size T=
-   FILE-B @ VEC:BYTES ;
+   v VEC:BYTES ;
 
 
 \ libpq's default notice processor writes the message as is.
@@ -2879,8 +2878,8 @@ variable WARN-LINES
    [: a [: NOTIFY-LONG ;] E-LOST REJECTS  b RAISES ;]
    [: STDERR:;CAPTURE ;] finally
    a PG:LIVE? TFALSE
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW FILE-B !
-   [: FILE$ LINES-COUNT ;] [: FILE-B @ VEC:DELETE  NULL-PTR FILE-B ! ;] finally
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: v FILE$ LINES-COUNT ;] [: v VEC:DELETE ;] finally
    BARE-LINES @ 0 T=
    s" a WARNING is one warn line; NOTICE and INFO add none" T-LABEL
    WARN-LINES @ 1 T=

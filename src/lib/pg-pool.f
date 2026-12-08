@@ -128,16 +128,16 @@ STRUCTURE pool-rec DERIVE addr
    FIELD idle-ms n                \ its idle bound, 0 for none
    FIELD idles ^VEC:vector<idler> \ newest last
    FIELD closings ^VEC:vector<^closing>
-   FIELD last ^party-rec          \ last waiting party, NULL-PTR for none
+   FIELD last nullable<party-rec> \ last waiting party
    FIELD live n                   \ idle, lent or closing
    FIELD freed n                  \ times live fell
    FIELD dialing bool             \ a connect in flight
 ;STRUCTURE
-\ A party. last: its last waiter, NULL-PTR when none; next: the party after
-\ it in the queue, read only while it has waiters.
+\ A party. last: its last waiter; next: the party after it in the queue,
+\ read only while it has waiters.
 STRUCTURE party-rec DERIVE addr
    FIELD pool ^pool-rec
-   FIELD last ^borrow
+   FIELD last nullable<borrow>
    FIELD next ^party-rec
 ;STRUCTURE
 STRUCTURE borrow DERIVE addr
@@ -181,80 +181,114 @@ CAST: >PARTY ( n -- party )
 : LOCK ( ^pool-rec -- ) TASK:DEFER-ENTER FACILITY TASK:GET ;
 : UNLOCK ( ^pool-rec -- ) FACILITY TASK:RELEASE TASK:DEFER-LEAVE ;
 
-: WAITING? ( ^pool-rec -- bool ) POOL-REC-LAST @ NULL-PTR <> ;
+: WAITING? ( ^pool-rec -- bool )
+   POOL-REC-LAST @ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
 
-: HEAD-PARTY ( ^pool-rec -- ^party-rec ) POOL-REC-LAST @ PARTY-REC-NEXT @ ;
+\ Called only while some party waits.
+: HEAD-PARTY ( ^pool-rec -- ^party-rec )
+   POOL-REC-LAST @ MATCH nullable
+      none OF
+         s" pg-pool.f: no party waits" EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF PARTY-REC-NEXT @ ENDOF
+   ;MATCH ;
 
 \ The party joins the queue's ring, as its last party unless first.
 : LINE-ADD ( ^party-rec ^pool-rec bool -- ) {: y:^ p:^ first:bool :}
-   p WAITING? 0= if
-      y y PARTY-REC-NEXT !  y p POOL-REC-LAST !  exit
-   then
-   p HEAD-PARTY y PARTY-REC-NEXT !
-   y p POOL-REC-LAST @ PARTY-REC-NEXT !
-   first 0= if y p POOL-REC-LAST ! then ;
+   p POOL-REC-LAST @ MATCH nullable
+      none OF y y PARTY-REC-NEXT ! ENDOF
+      some OF {: last:^ :}
+         last PARTY-REC-NEXT @ y PARTY-REC-NEXT !
+         y last PARTY-REC-NEXT !
+         first if exit then
+      ENDOF
+   ;MATCH
+   y NULLABLE:SOME p POOL-REC-LAST ! ;
 
 \ The party before it in the queue's ring.
-: LINE-BEFORE ( ^party-rec ^pool-rec -- ^party-rec ) {: y:^ p:^ :}
-   p POOL-REC-LAST @
-   begin dup PARTY-REC-NEXT @ y <> while PARTY-REC-NEXT @ repeat ;
+: LINE-BEFORE ( ^party-rec -- ^party-rec ) {: y:^ :}
+   y begin dup PARTY-REC-NEXT @ y <> while PARTY-REC-NEXT @ repeat ;
 
 : LINE-CUT ( ^party-rec ^pool-rec -- ) {: y:^ p:^ :}
-   y PARTY-REC-NEXT @ y = if NULL-PTR p POOL-REC-LAST ! exit then
-   y p LINE-BEFORE {: prev:^ :}
+   y PARTY-REC-NEXT @ y = if NULLABLE:NONE p POOL-REC-LAST ! exit then
+   y LINE-BEFORE {: prev:^ :}
    y PARTY-REC-NEXT @ prev PARTY-REC-NEXT !
-   p POOL-REC-LAST @ y = if prev p POOL-REC-LAST ! then ;
+   p POOL-REC-LAST @ y NULLABLE:SOME = if
+      prev NULLABLE:SOME p POOL-REC-LAST !
+   then ;
 
-: FIRST-WAITER ( ^party-rec -- ^borrow ) PARTY-REC-LAST @ BORROW-NEXT @ ;
+\ Called only on a party in the queue, which has a waiter.
+: LAST-WAITER ( ^party-rec -- ^borrow )
+   PARTY-REC-LAST @ MATCH nullable
+      none OF
+         s" pg-pool.f: a queued party has no waiter"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The waiter joins its party's ring, as its last waiter unless first.
 : RING-ADD ( ^borrow ^party-rec bool -- ) {: b:^ y:^ first:bool :}
-   y PARTY-REC-LAST @ NULL-PTR = if
-      b b BORROW-NEXT !  b y PARTY-REC-LAST !  exit
-   then
-   y FIRST-WAITER b BORROW-NEXT !
-   b y PARTY-REC-LAST @ BORROW-NEXT !
-   first 0= if b y PARTY-REC-LAST ! then ;
+   y PARTY-REC-LAST @ MATCH nullable
+      none OF b b BORROW-NEXT ! ENDOF
+      some OF {: last:^ :}
+         last BORROW-NEXT @ b BORROW-NEXT !
+         b last BORROW-NEXT !
+         first if exit then
+      ENDOF
+   ;MATCH
+   b NULLABLE:SOME y PARTY-REC-LAST ! ;
 
 \ A party's first waiter joins the queue's end with it.
 : JOIN-END ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
    b BORROW-PARTY @ {: y:^ :}
-   y PARTY-REC-LAST @ NULL-PTR = if y p false LINE-ADD then
+   y PARTY-REC-LAST @ MATCH nullable
+      none OF y p false LINE-ADD ENDOF
+      some OF drop ENDOF
+   ;MATCH
    b y false RING-ADD ;
 
 \ The connecting borrower asked before every waiter, so it waits at its
 \ party's head and its party at the queue's.
 : JOIN-HEAD ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
    b BORROW-PARTY @ {: y:^ :}
-   y PARTY-REC-LAST @ NULL-PTR <> if y p LINE-CUT then
+   y PARTY-REC-LAST @ MATCH nullable
+      none OF ENDOF
+      some OF drop y p LINE-CUT ENDOF
+   ;MATCH
    y p true LINE-ADD
    b y true RING-ADD ;
 
 : DEQUEUE ( ^pool-rec -- ^borrow ) {: p:^ :}
    p HEAD-PARTY {: y:^ :}
-   y FIRST-WAITER {: b:^ :}
-   b y PARTY-REC-LAST @ = if
-      NULL-PTR y PARTY-REC-LAST !  y p LINE-CUT  b exit
+   y LAST-WAITER {: last:^ :}
+   last BORROW-NEXT @ {: b:^ :}
+   b last = if
+      NULLABLE:NONE y PARTY-REC-LAST !  y p LINE-CUT  b exit
    then
-   b BORROW-NEXT @ y PARTY-REC-LAST @ BORROW-NEXT !
-   y p POOL-REC-LAST !
+   b BORROW-NEXT @ last BORROW-NEXT !
+   y NULLABLE:SOME p POOL-REC-LAST !
    b ;
 
 \ The waiter before it in its party's ring.
-: BEFORE ( ^borrow ^party-rec -- ^borrow ) {: b:^ y:^ :}
-   y PARTY-REC-LAST @
-   begin dup BORROW-NEXT @ b <> while BORROW-NEXT @ repeat ;
+: BEFORE ( ^borrow -- ^borrow ) {: b:^ :}
+   b begin dup BORROW-NEXT @ b <> while BORROW-NEXT @ repeat ;
 
 \ The waiter leaves its party's line; a party it leaves empty leaves the
 \ queue.
 : UNLINK ( ^borrow ^pool-rec -- ) {: b:^ p:^ :}
    b BORROW-PARTY @ {: y:^ :}
    b BORROW-NEXT @ b = if
-      NULL-PTR y PARTY-REC-LAST !  y p LINE-CUT  exit
+      NULLABLE:NONE y PARTY-REC-LAST !  y p LINE-CUT  exit
    then
-   b y BEFORE {: prev:^ :}
+   b BEFORE {: prev:^ :}
    b BORROW-NEXT @ prev BORROW-NEXT !
-   y PARTY-REC-LAST @ b = if prev y PARTY-REC-LAST ! then ;
+   y PARTY-REC-LAST @ b NULLABLE:SOME = if
+      prev NULLABLE:SOME y PARTY-REC-LAST !
+   then ;
 
 : WAKE-WITH ( n ^borrow -- ) {: g:n b:^ :}
    g b BORROW-GIVEN atomic!
@@ -764,14 +798,14 @@ public
    bound p POOL-REC-IDLE-MS !
    HEAP:ALLOCATOR 0 [type] idler VEC:NEW p POOL-REC-IDLES !
    HEAP:ALLOCATOR 0 [type] ^closing VEC:NEW p POOL-REC-CLOSINGS !
-   NULL-PTR p POOL-REC-LAST !
+   NULLABLE:NONE p POOL-REC-LAST !
    p FFI:>CELL >POOL ;
 
 \ A new party of the pool's borrows, with none yet.
 : PARTY-OPEN ( pool -- party ) {: pl:pool :}
    HEAP:ALLOCATOR [type] party-rec ALLOC:NEW {: y:^ :}
    pl REC y PARTY-REC-POOL !
-   NULL-PTR y PARTY-REC-LAST !
+   NULLABLE:NONE y PARTY-REC-LAST !
    y FFI:>CELL >PARTY ;
 
 \ Called once none of its borrows runs.

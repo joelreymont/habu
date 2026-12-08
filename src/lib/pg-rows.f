@@ -80,8 +80,10 @@ public
 \ until the task's next operation or failure; CLOSE, ABANDON and a column reader
 \ leave it.
 : REJECTED$ ( -- str )
-   REJECTED-TEXT @ NULL-PTR = if s" " exit then
-   REJECTED-TEXT @ VEC:BYTES ;
+   REJECTED-TEXT @ MATCH nullable
+      none OF s" " ENDOF
+      some OF VEC:BYTES ENDOF
+   ;MATCH ;
 
 private
 

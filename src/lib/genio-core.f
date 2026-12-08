@@ -477,29 +477,36 @@ public
 
 private
 
-\ A vector that grows to the longest line its task has read, NULL-PTR until
+\ A vector that grows to the longest line its task has read, none until
 \ made; the main task has no exit chain, so its line lasts the process.
 $100 constant CHUNK-CAP
 CHUNK-CAP TASK:+USERS IO-CHUNK u8
-TASK:+USER IO-LINE ^VEC:vector<u8>
+TASK:+USER IO-LINE nullable<VEC:vector<u8>>
 
 : CHUNK ( -- ^u8 )
    0 IO-CHUNK ;
 
 : LINE-DISPOSE ( -- )
-   IO-LINE @ NULL-PTR IO-LINE ! VEC:DELETE ;
+   IO-LINE @  NULLABLE:NONE IO-LINE !
+   MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH ;
 
 : LINE-REGISTER ( -- )
    TASK:SELF-N 0= if exit then
    [: LINE-DISPOSE ;] TASK:SELF TASK:AT-EXIT ;
 
-\ A rejected registration releases the line it would have released, so a task's
-\ live line always has its release armed.
-: LINE-OPEN ( -- )
-   IO-LINE @ NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW IO-LINE !
+\ The task's line, made at its first read. A rejected registration releases
+\ the line it would have released, so a task's live line always has its
+\ release armed.
+: LINE ( -- ^VEC:vector<u8> )
+   IO-LINE @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   v NULLABLE:SOME IO-LINE !
    [: LINE-REGISTER ;] catch {: code:n :}
-   code 0<> if LINE-DISPOSE code throw then ;
+   code 0<> if LINE-DISPOSE code throw then
+   v ;
 
 : ACCEPT-ON ( ^u8 n n ^entry -- n )
    {: bytes:^ cap:n h:n r:^entry :}
@@ -520,10 +527,10 @@ TASK:+USER IO-LINE ^VEC:vector<u8>
 \ True when the line goes on past this chunk.
 : APPEND-CHUNK ( n -- bool ) {: got:n :}
    got 0 < if false exit then
-   CHUNK got >str IO-LINE @ VEC:APPEND
+   CHUNK got >str LINE VEC:APPEND
    got CHUNK-CAP = ;
 
-\ False at the end of input; else IO-LINE holds the whole line.
+\ False at the end of input; else LINE holds the whole line.
 : LINE-FILL ( -- bool )
    CHUNK CHUNK-CAP ACCEPT {: first:n :}
    first 0 < if false exit then
@@ -537,9 +544,8 @@ public
 \ empty line.
 : READ-LINE ( -- str bool )
    INPUT@ DEVICE>N TERMINAL-HANDLE = if LINE-EDITOR:READ-LINE exit then
-   LINE-OPEN
-   IO-LINE @ 0 VEC:RESIZE
+   LINE 0 VEC:RESIZE
    LINE-FILL 0= if s" " false exit then
-   IO-LINE @ VEC:BYTES true ;
+   LINE VEC:BYTES true ;
 
 ;package

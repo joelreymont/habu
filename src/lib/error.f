@@ -416,9 +416,9 @@ require src/os/env-base.f
 -9600 constant E-T0-FIRST
 -9609 constant E-T0-LAST
 
-\ HEAD and each entry's first cell are declared address cells holding the
-\ newest entry and the entry before, NULL-PTR for none, and an entry's sixth
-\ cell one holding its text's bytes, so the linker relocates them.
+\ HEAD holds the newest entry and each entry's first cell the entry before,
+\ none past the oldest; an entry's first and sixth cells, the sixth holding its
+\ text's bytes, are declared address cells, so the linker relocates them.
 package ERROR
 
 private
@@ -428,9 +428,11 @@ EXPORT XREF:XREF-ADDR>REC
 
 255 constant NAME-CAP
 
-PERSISTED-PTR-VARIABLE HEAD
+TYPED-VARIABLE HEAD nullable<n>
 
-: ENTRY-PREV ( ^n -- ^n )  0 ptr-field @ ;
+CAST: >LINK ( ^n -- ^nullable<n> )
+
+: ENTRY-PREV ( ^n -- nullable<n> )  >LINK @ ;
 : ENTRY-CODE ( ^n -- n )  cell+ @ ;
 
 
@@ -445,12 +447,24 @@ PERSISTED-PTR-VARIABLE HEAD
    r 5 ptr-field @ r 3 cells + @ >str ;
 
 
-: FIND ( n -- ^n ) {: code:n :}
-   HEAD @
-   begin dup NULL-PTR <> while
-      dup ENTRY-CODE code = if exit then
-      ENTRY-PREV
-   repeat ;
+\ The walk from e: e and true at the end or where q holds, else the entry
+\ before and false.
+: STEP ( nullable<n> [ ^n -- bool ] -- nullable<n> bool ) {: e q :}
+   e MATCH nullable
+      none OF e true ENDOF
+      some OF
+         dup q execute if drop e true else ENTRY-PREV false then
+      ENDOF
+   ;MATCH ;
+
+
+\ The newest entry q holds for, none when no entry does.
+: SEEK ( [ ^n -- bool ] -- nullable<n> ) {: q :}
+   HEAD @ begin q STEP until ;
+
+
+: FIND ( n -- nullable<n> ) {: code:n :}
+   [: ENTRY-CODE code = ;] SEEK ;
 
 
 \ The open package's own spelling, empty outside a package.
@@ -496,8 +510,8 @@ PERSISTED-PTR-VARIABLE HEAD
       REJECTION:HELP  s" give the code a text that says what failed" REJECTION:EMIT-STR
       EXIT-STATUS:REJECTED REJECTION:STOP
    then
-   code FIND {: at:^ :}
-   at NULL-PTR = if exit then
+   code FIND MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: at:^ :}
    at p name SAME-NAME? if exit then
    s" E-DUPLICATE-DEFINITION" REJECTION:OPEN
    s" code " REJECTION:EMIT-STR  code REJECTION:EMIT-N
@@ -515,7 +529,7 @@ EXPORT PROVIDED-XT:CHILD-RUN
 \ The name becomes a folded constant in the current wordlist, made with no
 \ text: a value child, whose type is empty.
 : DEFINE ( n str -- ) {: code:n name:str :}
-   name CHILD-ABI:VALUE code NULL-PTR 0 >str
+   name CHILD-ABI:VALUE code s" "
    CHILD-RUN drop ;
 
 
@@ -525,7 +539,7 @@ EXPORT PROVIDED-XT:CHILD-RUN
 
 
 : PAD, ( -- )
-   begin here NULL-PTR - 1 cells 1- and 0<> while 0 c, repeat ;
+   begin here PTR>N 1 cells 1- and 0<> while 0 c, repeat ;
 
 
 \ An entry is six cells, the previous entry, the code, the qualified name's
@@ -536,7 +550,7 @@ EXPORT PROVIDED-XT:CHILD-RUN
    datum
    here CELL-VIEW {: at:^ :}
    here 0 , ptr-cell-mark
-   HEAD @ at 0 ptr-field !
+   HEAD @ at >LINK !
    code ,
    p STR:LEN name STR:LEN + p STR:LEN 0<> if 1+ then ,
    text STR:LEN ,
@@ -547,7 +561,7 @@ EXPORT PROVIDED-XT:CHILD-RUN
    p STR:LEN 0<> if s" :" BYTES, then
    name BYTES,
    PAD,
-   at HEAD ! ;
+   at NULLABLE:SOME HEAD ! ;
 
 
 \ CODE's and FAULT's declaration of the name after them, the flag saying FAULT.
@@ -593,29 +607,33 @@ generates: FAULT ( -- n )
 \ True when a code's declaration was by FAULT; false when it was by CODE or
 \ when there is none.
 : FAULT? ( n -- bool )
-   FIND dup NULL-PTR = if drop false exit then
-   ENTRY-FAULT? ;
+   FIND MATCH nullable
+      none OF false ENDOF
+      some OF ENTRY-FAULT? ENDOF
+   ;MATCH ;
 
 \ The name or text a code's declaration gave it, empty when none.
 : NAME$ ( n -- str )
-   FIND dup NULL-PTR = if drop s" " exit then
-   ENTRY-NAME$ ;
+   FIND MATCH nullable
+      none OF s" " ENDOF
+      some OF ENTRY-NAME$ ENDOF
+   ;MATCH ;
 
 
 : TEXT$ ( n -- str )
-   FIND dup NULL-PTR = if drop s" " exit then
-   ENTRY-TEXT$ ;
+   FIND MATCH nullable
+      none OF s" " ENDOF
+      some OF ENTRY-TEXT$ ENDOF
+   ;MATCH ;
 
 \ The code whose declaration's qualified name is str, case ignored as a
 \ name's is, 0 when none.
 : NAMED ( str -- n )
    {: name:str :}
-   HEAD @
-   begin dup NULL-PTR <> while
-      dup ENTRY-NAME$ name STR:=CI if ENTRY-CODE exit then
-      ENTRY-PREV
-   repeat
-   drop 0 ;
+   [: ENTRY-NAME$ name STR:=CI ;] SEEK MATCH nullable
+      none OF 0 ENDOF
+      some OF ENTRY-CODE ENDOF
+   ;MATCH ;
 
 \ Opens the rejection record of a throw of code c: its declaration's name and
 \ text, or E-THROW and the code when it has none.

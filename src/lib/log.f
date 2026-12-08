@@ -73,8 +73,8 @@ $20 constant SPACE-B
 $7F constant DEL-B
 $5C constant BACKSLASH
 
-\ Null until a line makes the buffer, and again once it is released.
-TASK:+USER BUF ^VEC:vector<u8>
+\ None until a line makes the buffer, and again once it is released.
+TASK:+USER BUF nullable<VEC:vector<u8>>
 TASK:+USER ARMED n
 TASK:+USER PHASE n
 TASK:FACILITY LOCK
@@ -119,7 +119,9 @@ NOTICE-TEXT$ STR:DATA NOTICE DATE:TIME-LEN +
 NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 
-: BUF-FREE ( -- )  BUF @  NULL-PTR BUF !  VEC:DELETE ;
+: BUF-FREE ( -- )
+   BUF @  NULLABLE:NONE BUF !
+   MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH ;
 
 
 : BUF-RELEASE ( -- )
@@ -149,14 +151,23 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    code throw ;
 
 
-: BUF-READY ( -- )
-   BUF @ NULL-PTR <> if BUF @ 0 VEC:RESIZE exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BUF !
-   BUF @ START-CAP VEC:RESERVE ;
+\ The task's buffer, made at its first read.
+: BUF-VEC ( -- ^VEC:vector<u8> )
+   BUF @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   v NULLABLE:SOME BUF !
+   v START-CAP VEC:RESERVE
+   v ;
+
+
+: BUF-READY ( -- )  BUF-VEC 0 VEC:RESIZE ;
 
 
 : STAMP ( -- )
-   BUF @ {: v:^ :}
+   BUF-VEC {: v:^ :}
    v VEC:COUNT {: old:n :}
    v old DATE:TIME-LEN + VEC:ENSURE
    v VEC:SPAN old SPAN:SKIP SPAN:$ {: s:str :}
@@ -194,7 +205,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    b TAB-B = b LF = or b CR-B = or ;
 
 
-: BYTE+ ( u8 -- )  BUF @ VEC:PUSH c! ;
+: BYTE+ ( u8 -- )  BUF-VEC VEC:PUSH c! ;
 
 
 : HEX+ ( n -- )  s" 0123456789abcdef" STR:DATA + c@ BYTE+ ;
@@ -207,21 +218,21 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 
 : ESCAPE+ ( n -- )
-   S\" \\x" BUF @ VEC:APPEND
+   S\" \\x" BUF-VEC VEC:APPEND
    HEXES+ ;
 
 
 : JSON-ESCAPE+ ( n -- )
    {: b:n :}
    b WHITESPACE? if SPACE-B BYTE+ exit then
-   S\" \\u00" BUF @ VEC:APPEND
+   S\" \\u00" BUF-VEC VEC:APPEND
    b HEXES+ ;
 
 
 \ Appends at[from, to).
 : RUN+ ( ^u8 n n -- )
    {: at:^ from:n to:n :}
-   at from + to from - >str BUF @ VEC:APPEND ;
+   at from + to from - >str BUF-VEC VEC:APPEND ;
 
 
 \ Appends the text, writing each byte the test answers true for by the escape.
@@ -230,7 +241,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 \ growth and each escape's can move the block before the text is read.
 : ESCAPED+ ( str [ n -- bool ] [ n -- ] -- )
    {: at:str test escape :}
-   BUF @ dup VEC:COUNT at STR:LEN + VEC:RESERVE
+   BUF-VEC dup VEC:COUNT at STR:LEN + VEC:RESERVE
    0 at STR:LEN 0 ?do
       at STR:DATA i + c@ test execute if
          at STR:DATA over i RUN+
@@ -270,7 +281,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 : BUF-OUT ( -- )
    FD:STDERR
-   [: MENDED? if FD:STDERR BUF @ VEC:BYTES FD:TRY-WRITE-FULL WROTE then ;]
+   [: MENDED? if FD:STDERR BUF-VEC VEC:BYTES FD:TRY-WRITE-FULL WROTE then ;]
    FD:WITH-NOSIGPIPE ;
 
 
@@ -300,7 +311,7 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 \ The line, or NOTICE for a lost one; the caller holds LOCK.
 : SENT ( -- )
-   PHASE @ OPENED = if [: LF BUF @ VEC:PUSH c! ;] catch MAP-REJECTED then
+   PHASE @ OPENED = if [: LF BUF-VEC VEC:PUSH c! ;] catch MAP-REJECTED then
    PHASE @ LOST = if [: NOTICE-OUT ;] OUT exit then
    [: BUF-OUT ;] OUT ;
 
@@ -311,9 +322,10 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 
 : SHED ( -- )
-   BUF @ NULL-PTR = if exit then
-   BUF @ VEC:CAP START-CAP <= if exit then
-   BUF-FREE ;
+   BUF @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:CAP START-CAP > if BUF-FREE then ENDOF
+   ;MATCH ;
 
 public
 

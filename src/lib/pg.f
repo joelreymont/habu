@@ -218,8 +218,6 @@ MEM-MAX-N constant NO-DEADLINE            \ an operation with no bound: no clock
 \ its pg_type OID or NO-TYPE.
 STRUCTURE param DERIVE addr FIELD off n FIELD len n FIELD type n ;STRUCTURE
 
-CAST: >PARAM ( ^u8 -- ^param )
-
 \ A connection's record. `pending` is the result slot of the statement in
 \ flight; `armed` counts the statements the connection has armed, which tells
 \ CANCEL its statement from the owner's next. `exchange` is the exchange's tag:
@@ -241,8 +239,7 @@ STRUCTURE conn-entry DERIVE addr
    FIELD pending n
    FIELD armed n
    FIELD exchange n
-   FIELD params ^param
-   FIELD param-cap n
+   FIELD params nullable<VEC:vector<param>>
    FIELD bound n
    FIELD copy-row ^u8
    FIELD cancel n
@@ -282,8 +279,8 @@ TYPED-VARIABLE RESULTS POOL:pool<res-entry> SCRATCH-ONLY
 : CONN-PENDING ( n -- ^n ) CONN-ENTRY CONN-ENTRY-PENDING ;
 : CONN-ARMED ( n -- ^n ) CONN-ENTRY CONN-ENTRY-ARMED ;
 : CONN-EXCHANGE ( n -- ^n ) CONN-ENTRY CONN-ENTRY-EXCHANGE ;
-: CONN-PARAMS ( n -- ^^param ) CONN-ENTRY CONN-ENTRY-PARAMS ;
-: CONN-PARAM-CAP ( n -- ^n ) CONN-ENTRY CONN-ENTRY-PARAM-CAP ;
+: CONN-PARAMS ( n -- ^nullable<VEC:vector<param>> )
+   CONN-ENTRY CONN-ENTRY-PARAMS ;
 : CONN-BOUND ( n -- ^n ) CONN-ENTRY CONN-ENTRY-BOUND ;
 : CONN-COPY-ROW ( n -- ^^u8 ) CONN-ENTRY CONN-ENTRY-COPY-ROW ;
 : CONN-CANCEL ( n -- ^n ) CONN-ENTRY CONN-ENTRY-CANCEL ;
@@ -305,8 +302,8 @@ TASK:+USER SCOPE-HEAD n
 \ is a quotation, which cannot read CONNECT's locals.
 TASK:+USER CONNECT-HEAD n
 \ The task's record: its last operation's failure text, no bytes when that
-\ operation has none, null until the task's first.
-TASK:+USER REJECTED-TEXT ^VEC:vector<u8>
+\ operation has none, none until the task's first.
+TASK:+USER REJECTED-TEXT nullable<VEC:vector<u8>>
 \ Nonzero while ROLLBACK's statement runs: nothing then changes REJECTED-TEXT,
 \ so it stays as the failure being rolled back left it.
 TASK:+USER REJECTED-HOLD n
@@ -511,8 +508,6 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 
 : ARENA-BASE ( n -- ^u8 )   CONN-ARENA @ ;
 : ARENA-BASE! ( ^u8 n -- ) {: p slot:n :}   p slot CONN-ARENA ! ;
-: PARAMS@ ( n -- ^param )   CONN-PARAMS @ ;
-: PARAMS! ( ^param n -- ) {: p slot:n :}   p slot CONN-PARAMS ! ;
 
 : CONN-OWNER@ ( n -- n ) {: slot:n :}   slot CONN-OWNER @ ;
 : CONN-OWNER! ( n n -- ) {: v:n slot:n :}   v slot CONN-OWNER ! ;
@@ -524,8 +519,6 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 : ARENA-CAP! ( n n -- ) {: v:n slot:n :}   v slot CONN-ARENA-CAP ! ;
 : ARENA-U@ ( n -- n ) {: slot:n :}   slot CONN-ARENA-U @ ;
 : ARENA-U! ( n n -- ) {: v:n slot:n :}   v slot CONN-ARENA-U ! ;
-: PARAM-CAP@ ( n -- n ) {: slot:n :}   slot CONN-PARAM-CAP @ ;
-: PARAM-CAP! ( n n -- ) {: v:n slot:n :}   v slot CONN-PARAM-CAP ! ;
 : BOUND@ ( n -- n ) {: slot:n :}   slot CONN-BOUND @ ;
 : DIRTY@ ( n -- n ) {: slot:n :}   slot CONN-DIRTY @ ;
 : DIRTY! ( n n -- ) {: v:n slot:n :}   v slot CONN-DIRTY ! ;
@@ -536,14 +529,24 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 : VERB-BUF ( n -- ^u8 ) {: slot:n :}
    slot CONN-ENTRY CONN-ENTRY-VERB SPAN:$ STR:DATA ;
 
+\ The slot's parameter records, made at the first read; the entry's next
+\ connection reuses them.
+: PARAM-VEC ( n -- ^VEC:vector<param> ) {: slot:n :}
+   slot CONN-PARAMS @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] param VEC:NEW
+   dup NULLABLE:SOME slot CONN-PARAMS ! ;
+
 : PARAM-CHECK ( n n -- ) {: slot:n idx:n :}
    idx 0 < if E-CAPACITY throw then
-   idx slot PARAM-CAP@ >= if E-CAPACITY throw then ;
+   idx slot PARAM-VEC VEC:COUNT >= if E-CAPACITY throw then ;
 
 
 : PARAM-REC ( n n -- ^param ) {: slot:n idx:n :}
    slot idx PARAM-CHECK
-   slot PARAMS@ idx PARAM-AT ;
+   slot PARAM-VEC idx VEC:AT ;
 
 
 : RES-PG-CELL ( n -- ^^u8 ) {: slot:n :}
@@ -707,37 +710,10 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    slot ARENA-RELEASE ;
 
 
-: RECS-LEN ( n -- NUM:alloc-byte-len )
-   PARAM-BYTES * MEM:BYTES-ALLOC-LEN ;
-
-
-\ The record mapping outlives CLOSE: the entry's next connection reuses it.
-: PARAMS-RELEASE ( n -- )
-   {: slot:n :}
-   slot PARAM-CAP@ {: cap:n :}
-   cap 0<> if slot PARAMS@ BYTE-VIEW cap RECS-LEN MEM:RELEASE-BYTES then
-   NULL-PTR slot PARAMS!
-   0 slot PARAM-CAP! ;
-
-
-: PARAM-GROW ( n n -- )
-   {: slot:n cap:n :}
-   cap RECS-LEN MEM:ALLOC-BYTES drop >PARAM {: recs:^param :}
-   slot PARAM-N@ {: used:n :}
-   used 0 > if
-      slot PARAMS@ BYTE-VIEW recs BYTE-VIEW used PARAM-BYTES * BYTE-COPY
-   then
-   slot PARAMS-RELEASE
-   recs slot PARAMS!
-   cap slot PARAM-CAP! ;
-
-
 : PARAM-ROOM ( n -- ) {: slot:n :}
    slot PARAM-N@ {: used:n :}
    used PARAM-MAX >= if E-CAPACITY throw then
-   used slot PARAM-CAP@ < if exit then
-   slot slot PARAM-CAP@ PARAM-BYTES * used 1 + PARAM-BYTES * ARENA-FIT
-   PARAM-BYTES / PARAM-GROW ;
+   slot PARAM-VEC used 1 + VEC:ENSURE ;
 
 
 : PARAM-OFF+ ( n n n n -- )
@@ -1100,34 +1076,45 @@ $7FFFFFFF constant NOTICE-MAX
 : OP-START ( -- )
    0 REJECTED-STATE !
    REJECTED-HOLD @ 0<> if exit then
-   REJECTED-TEXT @ NULL-PTR = if exit then
-   REJECTED-TEXT @ 0 VEC:RESIZE ;
+   REJECTED-TEXT @ MATCH nullable
+      none OF ENDOF
+      some OF 0 VEC:RESIZE ENDOF
+   ;MATCH ;
 
 : OP-SLOT ( connection -- n )   OP-START CONN-SLOT ;
 
 
 : REJECTED-DISPOSE ( -- )
-   REJECTED-TEXT @ VEC:DELETE  NULL-PTR REJECTED-TEXT ! ;
+   REJECTED-TEXT @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE REJECTED-TEXT ! ;
 
 : REJECTED-REGISTER ( -- )
    TASK:SELF-N 0= if exit then
    [: REJECTED-DISPOSE ;] TASK:SELF TASK:AT-EXIT ;
 
-\ The main task has no exit chain: its vector lasts the process, held in user
-\ cells no build carries. Elsewhere a rejected registration releases the vector,
-\ so a live vector always has its release armed.
-: REJECTED-OPEN ( -- )
-   REJECTED-TEXT @ NULL-PTR <> if exit then
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW REJECTED-TEXT !
+\ The record's vector, made at its first read. The main task has no exit
+\ chain: its vector lasts the process, held in user cells no build carries.
+\ Elsewhere a rejected registration releases the vector, so a live vector
+\ always has its release armed.
+: REJECTED-VEC ( -- ^VEC:vector<u8> )
+   REJECTED-TEXT @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   v NULLABLE:SOME REJECTED-TEXT !
    [: REJECTED-REGISTER ;] catch {: code:n :}
-   code 0<> if REJECTED-TEXT @ VEC:DELETE  NULL-PTR REJECTED-TEXT !  code throw then ;
+   code 0<> if REJECTED-DISPOSE code throw then
+   v ;
 
 \ Appends a line to the record.
 : REJECTED+ ( str -- ) {: s:str :}
    REJECTED-HOLD @ 0<> if exit then
    s STR:LEN 0= if exit then
-   REJECTED-OPEN
-   REJECTED-TEXT @ {: v:^ :}
+   REJECTED-VEC {: v:^ :}
    v  v VEC:COUNT s STR:LEN + 1+  VEC:RESERVE
    v VEC:COUNT 0<> if STR:LF v VEC:PUSH c! then
    s v VEC:APPEND ;
@@ -1185,9 +1172,7 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 \ The record's vector, opened and emptied for the text a failure keeps.
 : REJECTED-NEW ( -- ^VEC:vector<u8> )
-   REJECTED-OPEN
-   REJECTED-TEXT @ 0 VEC:RESIZE
-   REJECTED-TEXT @ ;
+   REJECTED-VEC dup 0 VEC:RESIZE ;
 
 
 \ A failure's SQLSTATE, empty when libpq made the failure, and message. Room
@@ -1239,8 +1224,8 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot ['] KEEP-REJECTION catch nip {: code:n :}
    slot CLOSE-SLOT drop
    code 0<> if code throw then
-   REJECTED-TEXT @ VEC:BYTES SQLSTATE-IN REJECTED-STATE !
-   REJECTED-TEXT @ VEC:BYTES PG-PROGRESS:REJECTED ;
+   REJECTED-VEC VEC:BYTES SQLSTATE-IN REJECTED-STATE !
+   REJECTED-VEC VEC:BYTES PG-PROGRESS:REJECTED ;
 
 
 : KEEP-LOSS ( n -- n )
@@ -1265,8 +1250,10 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 
 : RECORDED? ( -- bool )
-   REJECTED-TEXT @ NULL-PTR = if false exit then
-   REJECTED-TEXT @ VEC:COUNT 0<> ;
+   REJECTED-TEXT @ MATCH nullable
+      none OF false ENDOF
+      some OF VEC:COUNT 0<> ENDOF
+   ;MATCH ;
 
 
 \ True when a read with nothing in flight ends the connection, which it closes.
@@ -2313,7 +2300,7 @@ STRUCTURE pipe DERIVE addr
    FIELD slot n
    FIELD deadline n
    FIELD waited bool
-   FIELD staged ^VEC:vector<staged>
+   FIELD staged nullable<VEC:vector<staged>>
    FIELD offsets ^VEC:vector<n>
    FIELD head n
    FIELD failed n
@@ -2323,15 +2310,25 @@ STRUCTURE pipe DERIVE addr
 -1 constant NO-FAILURE
 
 
-: PIPE-ENTRY ( ^pipe n -- ^staged ) {: p idx:n :}
-   p PIPE-STAGED @ idx VEC:AT ;
+\ The pipe's statements as PIPE-RESERVE made them; a read before it makes
+\ an empty vector.
+: STAGED-VEC ( ^pipe -- ^VEC:vector<staged> ) {: p :}
+   p PIPE-STAGED @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] staged VEC:NEW
+   dup NULLABLE:SOME p PIPE-STAGED ! ;
 
-: PIPE-COUNT ( ^pipe -- n )   PIPE-STAGED @ VEC:COUNT ;
+: PIPE-ENTRY ( ^pipe n -- ^staged ) {: p idx:n :}
+   p STAGED-VEC idx VEC:AT ;
+
+: PIPE-COUNT ( ^pipe -- n )   STAGED-VEC VEC:COUNT ;
 
 
 \ Every slot is claimed before any statement is staged or sent.
 : PIPE-RESERVE ( ^pipe n -- ) {: p k:n :}
-   HEAP:ALLOCATOR k [type] staged VEC:NEW p PIPE-STAGED !
+   HEAP:ALLOCATOR k [type] staged VEC:NEW NULLABLE:SOME p PIPE-STAGED !
    k 0 ?do NO-RES p i PIPE-ENTRY STAGED-RES ! loop
    k 0 ?do CLAIM-RES-SLOT p i PIPE-ENTRY STAGED-RES ! loop ;
 
@@ -2603,7 +2600,10 @@ FSM:DEFINE DRAIN-PIPE ( ^pipe ) drain drain-event
 
 
 : RETIRE-RESERVED ( ^pipe -- ) {: p :}
-   p PIPE-STAGED @ NULL-PTR = if exit then
+   p PIPE-STAGED @ MATCH nullable
+      none OF exit ENDOF
+      some OF drop ENDOF
+   ;MATCH
    p PIPE-COUNT 0 ?do
       p i PIPE-ENTRY STAGED-RES @ {: res:n :}
       res NO-RES <> if res RES-PG@ LIB-CLEAR res RELEASE-RES-SLOT then
@@ -2621,7 +2621,10 @@ FSM:DEFINE DRAIN-PIPE ( ^pipe ) drain drain-event
       ;MATCH
    then
    p RETIRE-RESERVED
-   p PIPE-STAGED @ VEC:DELETE
+   p PIPE-STAGED @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
    p PIPE-OFFSETS @ VEC:DELETE ;
 
 

@@ -207,7 +207,7 @@ private
 
 CAST: >STRINGS ( n -- ^^u8 )
 
-: STRINGS ( ^a -- ^^u8 ) NULL-PTR - >STRINGS ;
+: STRINGS ( ^a -- ^^u8 ) PTR>N >STRINGS ;
 
 : FD ( PROCESS:request n fd -- PROCESS:request ) {: child parent :}
    parent FD>N 0 >= if child >FD parent PROCESS:FD then ;
@@ -752,15 +752,15 @@ private
 \ failed growth fails the capture as a read failure does.
 $10000 constant GROW-CHUNK
 
-\ SINK's first byte replaces the null one READ-GROWING hands in, since
-\ catch keeps the shape of the stack.
-: SINK-ROOM ( ^u8 [ n -- ^u8 ] ^n -- ^u8 [ n -- ^u8 ] ^n )
-   {: old:^ sink lenp:^ :}
+\ SINK's first byte replaces the none READ-GROWING hands in, since catch
+\ keeps the shape of the stack.
+: SINK-ROOM ( nullable<u8> [ n -- ^u8 ] ^n -- ^u8 [ n -- ^u8 ] ^n )
+   {: old sink lenp:^ :}
    lenp @ GROW-CHUNK + sink execute sink lenp ;
 
 : READ-GROWING ( ^n ^n [ n -- ^u8 ] n -- )
    {: fdp:^ lenp:^ sink limit:n :}
-   NULL-PTR sink lenp [: SINK-ROOM ;] catch {: buf s lp code:n :}
+   NULLABLE:NONE sink lenp [: SINK-ROOM ;] catch {: buf s lp code:n :}
    code 0= if fdp buf GROW-CHUNK limit min lp READ-UPTO exit then
    code THROW-CAPTURE ;
 

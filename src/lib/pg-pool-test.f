@@ -20,14 +20,16 @@ require src/lib/pg-pool.f
 package PG
 
 : WAITERS ( ^party-rec -- n )
-   PARTY-REC-LAST @ {: last:^ :}
+   LAST-WAITER {: last:^ :}
    0 last begin
       BORROW-NEXT @ swap 1 + swap
    dup last = until drop ;
 
 : ALL-WAITERS ( ^pool-rec -- n )
-   dup WAITING? 0= if drop 0 exit then
-   POOL-REC-LAST @ {: last:^ :}
+   POOL-REC-LAST @ MATCH nullable
+      none OF 0 exit ENDOF
+      some OF ENDOF
+   ;MATCH {: last:^ :}
    0 last begin
       PARTY-REC-NEXT @ dup WAITERS {: y:^ n:n :} n + y
    dup last = until drop ;

@@ -32,9 +32,12 @@ require src/lib/engine-candidate.f
 require src/lib/num-types.f
 require src/lib/time.f
 
-\ LOG's line buffer, read to show a task's release disposed it.
+\ LOG's line buffer, made if it is not, and whether it is made, read to show a
+\ task's release disposed it.
 package LOG
-: LOG-TEST:BUF ( -- ^VEC:vector<u8> ) BUF @ ;
+: LOG-TEST:BUF ( -- ^VEC:vector<u8> ) BUF-VEC ;
+: LOG-TEST:BUF? ( -- bool )
+   BUF @ MATCH nullable none OF false ENDOF some OF drop true ENDOF ;MATCH ;
 ;package
 
 package LOG-TEST
@@ -221,7 +224,7 @@ TASK:MIN-STACK TASK:TASK RELEASER
 : SHED-CASE ( -- )
    s" a line past START-CAP leaves its buffer released" T-LABEL
    [: BIG-LINE ;] CAPTURED
-   LOG-TEST:BUF NULL-PTR = TTRUE ;
+   LOG-TEST:BUF? TFALSE ;
 
 
 \ The stray words find no line open: the big line's ;LINE closed it.
@@ -371,10 +374,10 @@ TASK:MIN-STACK TASK:TASK RELEASER
 
 
 \ Runs after LOG's release, which the task registers later: the exit chain runs
-\ newest first. The released buffer's cell is null, and the rest of the line the
+\ newest first. The released buffer's cell is none, and the rest of the line the
 \ release closed writes nothing.
 : BUF-PROBE ( -- )
-   LOG-TEST:BUF NULL-PTR <> bool>n BUF-LIVE !
+   LOG-TEST:BUF? bool>n BUF-LIVE !
    [: s" late" LOG:TEXT+ LOG:;LINE ;] catch CODE-A ! ;
 
 

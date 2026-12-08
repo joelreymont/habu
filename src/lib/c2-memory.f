@@ -29,7 +29,7 @@ CAST: INIT-LEN>N ( NUM:alloc-byte-len -- n )
 \ Each append allocation, and each chunk that holds them, starts with
 \ this header; its bytes follow it.
 STRUCTURE append DERIVE addr
-   FIELD next ^append
+   FIELD next nullable<append>
    FIELD length n
    FIELD disposer [ ^u8 NUM:alloc-byte-len -- ]
 ;STRUCTURE
@@ -42,14 +42,14 @@ MEM-MAX-N APPEND-HEADER-BYTES 2 * - CELL 1- - constant MAX-APPEND
 STRUCTURE frame DERIVE addr
    FIELD state n
    FIELD prev n
-   FIELD resource ^u8
+   FIELD resource nullable<u8>
    FIELD length n
    FIELD disposer [ ^u8 NUM:alloc-byte-len -- ]
    FIELD original-bound n
    FIELD kind n
-   FIELD append-head ^append
-   FIELD append-pending ^append
-   FIELD append-cursor ^u8
+   FIELD append-head nullable<append>
+   FIELD append-pending nullable<append>
+   FIELD append-cursor nullable<u8>
    FIELD append-remain n
 ;STRUCTURE
 
@@ -80,22 +80,40 @@ CAST: >APPEND ( ^u8 -- ^append )
 \ CLOSING state while the adapter runs is a halted task's one cleanup record.
 : DISPOSE-HEAD ( -- )
    HEAD-FRAME {: frame:^ :}
-   frame FRAME-RESOURCE @
-   frame FRAME-LENGTH @ MEM:BYTES-ALLOC-LEN
-   frame FRAME-DISPOSER @ execute ;
+   frame FRAME-RESOURCE @ MATCH nullable
+      none OF
+         s" c2-memory.f: a live frame holds no resource"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF
+         frame FRAME-LENGTH @ MEM:BYTES-ALLOC-LEN
+         frame FRAME-DISPOSER @ execute
+      ENDOF
+   ;MATCH ;
 
 \ c2-init-stow or c2-records-stow stores an INIT head's extent, 0 for an empty
 \ table. The enclosing BYTES frame owns the mapping and its release.
 : INIT-CLEAR ( -- )
    HEAD-FRAME {: frame:^ :}
-   frame FRAME-RESOURCE @ {: resource:^ :}
-   frame FRAME-LENGTH @ 0 ?do 0 resource i + c! loop ;
+   frame FRAME-RESOURCE @ MATCH nullable
+      none OF ENDOF
+      some OF {: resource:^ :}
+         frame FRAME-LENGTH @ 0 ?do 0 resource i + c! loop
+      ENDOF
+   ;MATCH ;
 
 : DISPOSE-APPEND ( -- )
-   HEAD-FRAME FRAME-APPEND-PENDING @ {: header:^ :}
-   header BYTE-VIEW APPEND-HEADER-BYTES +
-   header APPEND-LENGTH @ MEM:BYTES-ALLOC-LEN
-   header APPEND-DISPOSER @ execute ;
+   HEAD-FRAME FRAME-APPEND-PENDING @ MATCH nullable
+      none OF
+         s" c2-memory.f: no append is pending"
+         EXIT-STATUS:INTERNAL die
+      ENDOF
+      some OF {: header:^ :}
+         header BYTE-VIEW APPEND-HEADER-BYTES +
+         header APPEND-LENGTH @ MEM:BYTES-ALLOC-LEN
+         header APPEND-DISPOSER @ execute
+      ENDOF
+   ;MATCH ;
 
 : RELEASE-APPEND-CHUNK ( ^u8 NUM:alloc-byte-len -- )
    swap APPEND-HEADER-BYTES - swap MEM:RELEASE-BYTES ;
@@ -105,30 +123,33 @@ CAST: >APPEND ( ^u8 -- ^append )
 
 \ Moves the next append to pending: false when none is left.
 : PEND-APPEND ( -- bool )
-   HEAD-FRAME FRAME-APPEND-HEAD @ {: header:^ :}
-   header NULL-PTR = if false exit then
-   header APPEND-NEXT @ HEAD-FRAME FRAME-APPEND-HEAD !
-   header HEAD-FRAME FRAME-APPEND-PENDING !
-   true ;
+   HEAD-FRAME FRAME-APPEND-HEAD @ MATCH nullable
+      none OF false ENDOF
+      some OF {: header:^ :}
+         header APPEND-NEXT @ HEAD-FRAME FRAME-APPEND-HEAD !
+         header NULLABLE:SOME HEAD-FRAME FRAME-APPEND-PENDING !
+         true
+      ENDOF
+   ;MATCH ;
 
 \ CLOSE-APPENDS after a disposer threw rc: the rest run whatever they throw,
 \ then rc is thrown.
 : APPENDS-AFTER ( n -- )
    begin PEND-APPEND while
       [: DISPOSE-APPEND ;] catch FIRST-ERROR
-      NULL-PTR HEAD-FRAME FRAME-APPEND-PENDING !
+      NULLABLE:NONE HEAD-FRAME FRAME-APPEND-PENDING !
    repeat throw ;
 
 \ The first code a disposer threw is thrown once all have run.
 : CLOSE-APPENDS ( -- )
    begin PEND-APPEND while
       [: DISPOSE-APPEND ;] catch
-      NULL-PTR HEAD-FRAME FRAME-APPEND-PENDING !
+      NULLABLE:NONE HEAD-FRAME FRAME-APPEND-PENDING !
       dup 0<> if APPENDS-AFTER then drop
    repeat ;
 
 : CLOSE-BYTES ( -- )
-   NULL-PTR HEAD-FRAME FRAME-APPEND-CURSOR !
+   NULLABLE:NONE HEAD-FRAME FRAME-APPEND-CURSOR !
    0 HEAD-FRAME FRAME-APPEND-REMAIN !
    [: CLOSE-APPENDS ;] [: DISPOSE-HEAD ;] finally ;
 
@@ -141,7 +162,7 @@ CAST: >APPEND ( ^u8 -- ^append )
    [: state LIVE = if
       frame FRAME-KIND @ BYTES-FRAME = if CLOSE-BYTES else INIT-CLEAR then
    then ;] catch {: rc:n :}
-   NULL-PTR frame FRAME-RESOURCE !
+   NULLABLE:NONE frame FRAME-RESOURCE !
    CLOSED frame FRAME-STATE !
    frame FRAME-PREV @ HEAD-CELL !
    -1 DEPTH-CELL +!
@@ -183,9 +204,9 @@ CAST: >APPEND ( ^u8 -- ^append )
    DEPTH-CELL @ FRAMES {: frame:^ :}
    HEAD-CELL @ frame FRAME-PREV !
    BYTES-FRAME frame FRAME-KIND !
-   NULL-PTR frame FRAME-APPEND-HEAD !
-   NULL-PTR frame FRAME-APPEND-PENDING !
-   NULL-PTR frame FRAME-APPEND-CURSOR !
+   NULLABLE:NONE frame FRAME-APPEND-HEAD !
+   NULLABLE:NONE frame FRAME-APPEND-PENDING !
+   NULLABLE:NONE frame FRAME-APPEND-CURSOR !
    0 frame FRAME-APPEND-REMAIN !
    PENDING frame FRAME-STATE !
    DEPTH-CELL @ 1+ dup DEPTH-CELL ! HEAD-CELL ! ;
@@ -194,7 +215,7 @@ CAST: >APPEND ( ^u8 -- ^append )
 : RECORD ( ^u8 NUM:alloc-byte-len [ ^u8 NUM:alloc-byte-len -- ] -- )
    {: resource:^ size dispose :}
    HEAD-FRAME {: frame:^ :}
-   resource frame FRAME-RESOURCE !
+   resource NULLABLE:SOME frame FRAME-RESOURCE !
    size INIT-LEN>N frame FRAME-LENGTH !
    dispose frame FRAME-DISPOSER !
    LIVE frame FRAME-STATE !
@@ -210,7 +231,7 @@ CAST: >APPEND ( ^u8 -- ^append )
    id 1- FRAMES {: frame:^ :}
    frame FRAME-STATE @ LIVE =
    frame FRAME-KIND @ BYTES-FRAME = and
-   frame FRAME-RESOURCE @ base = and if frame exit then
+   frame FRAME-RESOURCE @ base NULLABLE:SOME = and if frame exit then
    base frame FRAME-PREV @ recurse ;
 
 : ROOT-FRAME ( ^u8 -- ^frame ) HEAD-CELL @ ROOT-FROM ;
@@ -230,7 +251,8 @@ CAST: >NODE-CELL ( ^u8 -- ^^frame )
 
 \ A chunk begins with a release node in the same LIFO chain as its payloads.
 \ The next chunk leaves any unused tail of the old one until owner close.
-: APPEND-CHUNK ( ^frame n -- ) {: frame:^ record-bytes:n :}
+\ Answers the new chunk's first free byte.
+: APPEND-CHUNK ( ^frame n -- ^u8 ) {: frame:^ record-bytes:n :}
    record-bytes APPEND-HEADER-BYTES + MEM-64K max
    MEM:BYTES-ALLOC-LEN MEM:ALLOC-BYTES {: bytes:^ length:NUM:alloc-byte-len :}
    bytes >APPEND {: chunk:^ :}
@@ -238,25 +260,35 @@ CAST: >NODE-CELL ( ^u8 -- ^^frame )
    frame FRAME-APPEND-HEAD @ chunk APPEND-NEXT !
    length INIT-LEN>N chunk APPEND-LENGTH !
    [: RELEASE-APPEND-CHUNK ;] chunk APPEND-DISPOSER !
-   chunk frame FRAME-APPEND-HEAD !
-   bytes APPEND-HEADER-BYTES + frame FRAME-APPEND-CURSOR !
-   length INIT-LEN>N APPEND-HEADER-BYTES - frame FRAME-APPEND-REMAIN ! ;
+   chunk NULLABLE:SOME frame FRAME-APPEND-HEAD !
+   bytes APPEND-HEADER-BYTES + {: at:^ :}
+   at NULLABLE:SOME frame FRAME-APPEND-CURSOR !
+   length INIT-LEN>N APPEND-HEADER-BYTES - frame FRAME-APPEND-REMAIN !
+   at ;
+
+\ The first free byte of a chunk with room for record-bytes, a new chunk's
+\ when the frame has none or too little room.
+: APPEND-ROOM ( ^frame n -- ^u8 ) {: frame:^ record-bytes:n :}
+   frame FRAME-APPEND-REMAIN @ record-bytes >= if
+      frame FRAME-APPEND-CURSOR @ MATCH nullable
+         none OF ENDOF
+         some OF exit ENDOF
+      ;MATCH
+   then
+   frame record-bytes APPEND-CHUNK ;
 
 : APPEND-BODY ( ^frame NUM:alloc-byte-len [ ^u8 NUM:alloc-byte-len -- ] -- str )
    {: frame:^ size:NUM:alloc-byte-len dispose :}
    size INIT-LEN>N {: bytes:n :}
    bytes MAX-APPEND > if E-MEM-SIZE throw then
    bytes APPEND-RECORD-BYTES {: record-bytes:n :}
-   frame FRAME-APPEND-REMAIN @ record-bytes < if
-      frame record-bytes APPEND-CHUNK
-   then
-   frame FRAME-APPEND-CURSOR @ {: at:^ :}
+   frame record-bytes APPEND-ROOM {: at:^ :}
    at >APPEND {: header:^ :}
    frame FRAME-APPEND-HEAD @ header APPEND-NEXT !
    bytes header APPEND-LENGTH !
    dispose header APPEND-DISPOSER !
-   header frame FRAME-APPEND-HEAD !
-   at record-bytes + frame FRAME-APPEND-CURSOR !
+   header NULLABLE:SOME frame FRAME-APPEND-HEAD !
+   at record-bytes + NULLABLE:SOME frame FRAME-APPEND-CURSOR !
    frame FRAME-APPEND-REMAIN @ record-bytes - frame FRAME-APPEND-REMAIN !
    at APPEND-HEADER-BYTES + bytes ;
 
@@ -428,7 +460,7 @@ public
    MUT-UNPACK {: base:^ bound:n :}
    bound base bound MUT-PACK ;
 
-STRUCTURE owner-state OPAQUE FIELD node ^frame ;STRUCTURE
+STRUCTURE owner-state OPAQUE FIELD node nullable<frame> ;STRUCTURE
 STRUCTURE owner<a,b,c> OPAQUE FIELD state mut-view<a,b,c,init<b,owner-state>> ;STRUCTURE
 
 private
@@ -443,7 +475,7 @@ CAST: >ALLOC-DISPOSER ( [ ^u8 n -- ] -- [ ^u8 NUM:alloc-byte-len -- ] )
 public
 
 : OWNER-SIZE ( -- NUM:alloc-byte-len ) 8 MEM:BYTES-ALLOC-LEN ;
-: SEED-OWNER ( -- owner-state ) NULL-PTR OWNER-STATE-MAKE ;
+: SEED-OWNER ( -- owner-state ) NULLABLE:NONE OWNER-STATE-MAKE ;
 : BIND ( mut-view<p,i,root<a>,init<i,owner-state>> -- owner<p,i,root<a>> ) OWNER-VIEW-UNPACK BIND-STATE OWNER-VIEW-PACK OWNER-MAKE ;
 : UNBIND ( owner<p,i,a> -- mut-view<p,i,a,init<i,owner-state>> ) OWNER-UNMAKE ;
 
