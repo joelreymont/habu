@@ -39,6 +39,10 @@ Application-specific policy and model workflows stay out of the language core.
   Zen refuses a record member it does not read, so a Habu installed ahead of
   its reader fails every model call Zen records.
 - No language feature is removed without Joel's consent.
+- Breaking changes are kept to a minimum: a change to a word, construct or
+  effect a consumer uses is made only when nothing that keeps it will do
+  (Joel, 2026-12-08: "we need to start minimizing breaking changes going
+  forward").
 - There are no runtime checks: check things statically as much as possible.
   Code instrumented with bounds and other checks may be generated on demand,
   never by default.
