@@ -221,6 +221,8 @@ public
 \ Canonical source paths and a dynamically scoped owner root. This bootstrap
 \ layer uses only core bytes, mappings and the bounded realpath OS primitive.
 package SOURCE-ROOT
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW
+EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell!
 EXPORT BOOT:scratch-cell-mark
@@ -918,10 +920,12 @@ private
    then
    NULL$ CURRENT! ;
 
+CAST: >SLOTS ( ^u8 -- ^^u8 )
+
 : SLOT-GROW ( -- )
    SLOT-CAP @ {: oc:n :}
    oc 0= if
-      SLOT-FIRST cells ARENA-ALLOC SLOT-A !
+      SLOT-FIRST cells ARENA-ALLOC-BYTES >SLOTS SLOT-A !
       SLOT-FIRST cells ARENA-ALLOC SLOT-U !
       SLOT-FIRST SLOT-CAP ! exit
    then
@@ -1096,11 +1100,13 @@ MAX-BYTES CHUNK-HEAD - constant CHUNK-LIMIT
    need $40 max
    ENTRY-CAP @ ENTRY-LIMIT 2 / <= if ENTRY-CAP @ 2 * max then ;
 
+CAST: >COLS ( ^u8 -- ^^u8 )
+
 : COLS-MAP ( n -- ^^u8 )
    3 * cells {: bytes:n :}
    bytes map-anon 0 <> if
       drop bytes s" the loader's entry table" s" " REJECTION:MAP-PASS-FILE
-   then ;
+   then >COLS ;
 
 : COLS-UNMAP ( ^^u8 n -- ) {: t:^ cap:n :}
    t cap 3 * cells munmap 0 < if

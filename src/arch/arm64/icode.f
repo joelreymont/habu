@@ -51,7 +51,8 @@ variable I-W
 
 : ICODE-TAB-ALLOC ( -- ^n )
    ICODE-TAB-BYTES map-anon 0 <> if
-      drop ICODE-TAB-BYTES s" the image writer's instruction table" REJECTION:MAP-PASS then ;
+      drop ICODE-TAB-BYTES s" the image writer's instruction table" REJECTION:MAP-PASS then
+   CELL-VIEW ;
 
 : ICODE-TABS ( -- ^n )
    ICODE-TAB-A @ NULL-PTR = IF ICODE-TAB-ALLOC ICODE-TAB-A ! THEN

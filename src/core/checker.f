@@ -889,6 +889,7 @@ global
 4 constant TAG-SHIFT
 private
 $F constant TAG-MASK
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 \ Trusted checker internals below are confined to typed views and nulls over
 \ checker arenas and one raw effect query.
 : REG-GROW1 ( ^^a n n -- ) {: pv:^ ob:n nb:n :}
@@ -986,11 +987,9 @@ SCRATCH{
 PTR-VARIABLE SR-CHUNK   variable SR-USED   variable SR-SIZE
 }SCRATCH
 
-\ SR-CHUNK holds the chunk through a cell view, so the payload's element type
-\ stays the caller's.
-: SR-CHUNK-NEW ( n n -- ^a ) {: need:n bytes:n :}
+: SR-CHUNK-NEW ( n n -- ^n ) {: need:n bytes:n :}
    bytes ARENA-ALLOC {: c:^ :}
-   c BYTE-VIEW CELL-VIEW SR-CHUNK !  bytes SR-SIZE !  need SR-USED !
+   c SR-CHUNK !  bytes SR-SIZE !  need SR-USED !
    c ;
 
 : SR-TAKE ( n -- ^n ) {: need:n :}
@@ -12786,7 +12785,7 @@ HIDX-MEM-CLEAR
 : HIDX-ALLOC ( -- )
    SYM-CAP HIDX-TABLES * cells {: u:n :}
    u map-anon 0 <> IF drop u s" the checker's symbol index" REJECTION:MAP-PASS THEN
-   HIDX-MEM!  u HIDX-MEM-U ! ;
+   CELL-VIEW HIDX-MEM!  u HIDX-MEM-U ! ;
 
 \ Every invalidation drops the mapping, so a build maps fresh zeroed entries.
 : HIDX-BUILD ( -- )
@@ -12901,7 +12900,7 @@ EXPORT POINTER-STORAGE:DATA-CELL
 : FRESH-ARENA ( n -- ^u8 )
    {: bytes:n :}
    bytes 0= IF NULL-PTR EXIT THEN
-   bytes ARENA-ALLOC ;
+   bytes ARENA-ALLOC-BYTES ;
 
 
 : SAVE-STORE ( n -- )

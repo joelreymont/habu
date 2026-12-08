@@ -40,16 +40,14 @@ $1012 constant MEM-MAP-PRIVATE-ANON-FIXED   \ the engine's mmap treats $10 as MA
 : MEM-64K-SPAN-BYTES ( n -- n )
    MEM-64K-COUNT-FOR MEM-64K-BYTES ;
 
-\ Fresh storage gets its element type from the caller. The engine owns only
-\ the OS mapping and its pointer/error result.
-: MEM-ALLOC-PTR ( n -- ^a ) {: bytes:n :}
+: MEM-ALLOC-PTR ( n -- ^u8 ) {: bytes:n :}
    bytes map-anon 0<> if drop bytes s" " REJECTION:MAP-PASS then ;
 
 : MEM-ALLOC-BYTES ( n -- ^u8 n ) {: bytes :}
    bytes MEM-ALLOC-PTR bytes ;
 
-: MEM-ALLOC-CELLS ( count -- ^a )
-   MEM-CELLS>BYTES MEM-ALLOC-PTR ;
+: MEM-ALLOC-CELLS ( count -- ^n )
+   MEM-CELLS>BYTES MEM-ALLOC-PTR CELL-VIEW ;
 
 : MEM-ALLOC-64K-BUFFERS ( n -- str )
    MEM-64K-BYTES MEM-ALLOC-BYTES >str ;
@@ -83,8 +81,8 @@ public
 : ALLOC-BYTES ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len )
    dup ALLOC-BYTES>N MEM-ALLOC-PTR
    swap ;
-: ALLOC-CELLS ( NUM:alloc-cell-count -- ^a )
-   ALLOC-CELLS>N cells MEM-ALLOC-PTR ;
+: ALLOC-CELLS ( NUM:alloc-cell-count -- ^n )
+   ALLOC-CELLS>N cells MEM-ALLOC-PTR CELL-VIEW ;
 \ Takes the count ALLOC-CELLS took.
 : RELEASE-CELLS ( ^a NUM:alloc-cell-count -- )
    ALLOC-CELLS>N cells RELEASE-RANGE ;

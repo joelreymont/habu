@@ -1071,7 +1071,7 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    TASK-USER-NEXT @ STACK-ABI:PAGE-BYTES 1 - + STACK-ABI:PAGE-BYTES negate and
    TASK-REGION-BYTES + ;
 
-: TASK-REGION-MAP ( n -- ^a )
+: TASK-REGION-MAP ( n -- ^n )
    8 / >COUNT MEM-ALLOC-CELLS ;
 
 : STACK-FIT ( ^n -- ) {: tcb:^ :}

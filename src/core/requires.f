@@ -49,6 +49,7 @@
 package REQUIRES
 private
 
+EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
 PTR-VARIABLE FILE-IDS                \ one id per dictionary slot
 SCRATCH-VARIABLE STAMPED             \ slots FILE-IDS holds stamped

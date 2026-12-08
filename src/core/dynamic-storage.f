@@ -54,7 +54,7 @@ CAST: >STORAGE ( ^u8 -- ^a )
    cap SMALL? if cap BLOCK-HEAP:TAKE >STORAGE exit then
    cap map-anon 0< if
       drop cap s" a dynamic buffer" REJECTION:MAP-PASS
-   then ;
+   then >STORAGE ;
 
 : GIVE ( ^a n -- ) {: p:^ cap:n :}
    cap SMALL? if p byte-view BLOCK-HEAP:FREE exit then

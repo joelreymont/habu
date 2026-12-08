@@ -15,6 +15,7 @@ require src/lib/test/subject.f
 require src/lib/task.f
 require src/lib/test/wait.f
 require src/lib/adt/result.f                 \ a halted task's join answer is MATCHed
+require src/lib/type/deftype.f
 
 64 constant MEMT-BUFS
 16 constant MEMT-SPAN-BUFS
@@ -882,8 +883,10 @@ GUARDED-SIZE
    T-RESET
    s" G-ALLOC ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len ) MEM:ALLOC-BYTES"
       CHECK-QUIET-CANDIDATE! -1 T=
-   s" G-ALLOC-CELLS ( NUM:alloc-cell-count -- ^a ) MEM:ALLOC-CELLS"
+   s" G-ALLOC-CELLS ( NUM:alloc-cell-count -- ^n ) MEM:ALLOC-CELLS"
       CHECK-QUIET-CANDIDATE! -1 T=
+   s" B-ALLOC-CELLS-ANY ( NUM:alloc-cell-count -- ^a ) MEM:ALLOC-CELLS"
+      CHECK-QUIET-CANDIDATE! 0 T=
    s" G-BYTES-ALLOC-LEN ( n -- NUM:alloc-byte-len ) MEM:BYTES-ALLOC-LEN"
       CHECK-QUIET-CANDIDATE! -1 T=
    s" G-CELLS-ALLOC-COUNT ( n -- NUM:alloc-cell-count ) MEM:CELLS-ALLOC-COUNT"
@@ -916,8 +919,27 @@ GUARDED-SIZE
       CHECK-QUIET-CANDIDATE! 0 T=
    T-REPORT ;
 
+DEFTYPE hnd
+: GETP ( ^a -- a ) @ ;
+
+: REJECTS ( str -- ) CHECK-QUIET-CANDIDATE! 0 T= ;
+
+: FRESH ( -- )
+   T-RESET
+   s" fresh memory is bytes or numbers, never a caller's type" T-LABEL
+   s" G1 ( -- hnd ) 1 MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS GETP" REJECTS
+   s" G2 ( -- ^n ) 1 MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS GETP" REJECTS
+   s" G3 ( -- [ -- ] ) 1 MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS GETP" REJECTS
+   s" E1 ( ^hnd -- hnd ) 1 MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS tuck = drop @" REJECTS
+   s" D1 ( -- hnd ) 1 MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS @" REJECTS
+   s" T8 ( -- ^[ -- ] ) 8 MEM-ALLOC-PTR" REJECTS
+   s" T9 ( -- ^^n ) 8 MEM-ALLOC-PTR" REJECTS
+   s" M1 ( n -- ^a ) map-anon drop" REJECTS
+   T-REPORT ;
+
 GUARDED
 STAT
+FRESH
 
 ;package
 

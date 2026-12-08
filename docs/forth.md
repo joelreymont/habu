@@ -1651,8 +1651,8 @@ Records that mix a pointer field with scalars use `STRUCTURE … DERIVE addr`
 `ptr-field`'s free result pointee where the base's pointee is not a pointer at
 the token: a scalar (`TYPED-VARIABLE T n` then `( -- ^u8 ) T 0 ptr-field @`), a
 parameter (`: F ( ^a -- ^^u8 ) 0 ptr-field ;` over a `create`d cell,
-or `NULL-PTR swap ptr-field @ @`), a quotation literal's input
-(`X [: 0 ptr-field @ ;] execute`), or a mapping the body types later; and a
+or `NULL-PTR swap ptr-field @ @`), or a quotation literal's input
+(`X [: 0 ptr-field @ ;] execute`); and a
 scalar store through a view of a declared pointer cell
 (`V BYTE-VIEW CELL-VIEW !`). The reach is not closed either: `^a n + -- ^a`
 admits any offset; a span carries the reach for its caller to keep within
@@ -2966,6 +2966,13 @@ sections above.
   owner or scope is respectively `E-LINEAR-PAYLOAD`, `E-LINEAR-OWNER` or
   `E-LINEAR-SCOPE`. A checked body cannot declare one; outside callers use the
   owner's public words.
+
+- **Fresh memory is bytes or numbers.** `map-anon`, `calloc` and `realloc`
+  answer `^u8`; `MEM:ALLOC-BYTES` answers `^u8` and `MEM:ALLOC-CELLS` `^n`.
+  `: NEWC ( -- ^a ) 1 MEM:CELLS-ALLOC-COUNT MEM:ALLOC-CELLS ;` is
+  `E-NONPARAMETRIC-EFFECT`, and `: T8 ( -- ^[ -- ] ) 8 MEM-ALLOC-PTR ;` is
+  `E-MISMATCH`. A typed record comes from `ALLOC:NEW`, `VEC:NEW` or
+  `MEM:WITH-RECORD`.
 - **Nominal declaration placement and inference matter.** A `DEFTYPE` handed
   out by a definer's `does>` body must be public, so a reader can resolve the
   stored signature; a private one is `E-BAD-STORED-SIGNATURE`. A generated
