@@ -648,6 +648,25 @@ create XE-EMPTY 1 allot
    SB$ s" `;` takes [ n -- renders parses creates ]; the stack holds [ n -- parses creates ]" XE-FACT-REJECTED
    XE-ERR$ s" :3:136" STR:CONTAINS? TTRUE ;
 
+\ The child states MAIN as the entry, as an app build does, and clears it after the case.
+: XE-ENTRY-PROG ( str -- ) {: line:str :}
+   SB-RESET  S\" : XE-ENTRY ( -- ) s\" MAIN\" CHECK:ENTRY! ;" XE-LINE  s" XE-ENTRY" XE-LINE
+   s" defer NP ( a -- ^a )  : MAIN ( -- ) ;" XE-LINE  line XE-LINE
+   S\" s\" \" CHECK:ENTRY!" XE-LINE ;
+
+\ No type states that a quotation runs the entry, and no type prints it.
+: XE-ENTRY-FACTS ( -- )
+   s" a pointer to a quotation that runs the entry fits no type" T-LABEL
+   s" : WP ( ^[ n -- ] -- ) drop ;  : W ( n -- ) drop [: 0 > drop MAIN ;] NP WP ;" XE-ENTRY-PROG
+   SB$ s" this quotation may run the entry `MAIN`, which the type it must match cannot state"
+      XE-FACT-REJECTED
+   XE-ERR$ s" help: keep only quotations that do not run `MAIN` here, or call `MAIN` outside them"
+      STR:CONTAINS? TTRUE
+   s" pointers to quotations that meet at a join agree on running the entry" T-LABEL
+   s" : W ( bool -- ) if [: ;] NP else [: MAIN ;] NP then drop ;" XE-ENTRY-PROG
+   SB$ s" the quotation this one must match may run the entry `MAIN`, which this one does not"
+      XE-FACT-REJECTED ;
+
 : XE-PREPARE ( -- )
    FS:CLEANUP-RESET
    s" habu-xe" FS:MKTEMP-DIR XE-ROOT-BUF XE-ROOT-U XE-COPY!
@@ -671,6 +690,7 @@ create XE-EMPTY 1 allot
    XE-LOOP-FACTS
    XE-RUN-FACTS
    XE-RECURSE-FACTS
+   XE-ENTRY-FACTS
    XE-CLEANUP
    T-REPORT
    s" xt-effect: ok" type cr ;

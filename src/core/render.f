@@ -1330,6 +1330,7 @@ variable MDV-I   variable MDV-F
       MD-FACT-INPUT of s" E-MISMATCH" endof
       MD-FACT-PASSED of s" E-MISMATCH" endof
       MD-FACT-EXTRA of s" E-MISMATCH" endof
+      MD-FACT-ENTRY of s" E-MISMATCH" endof
       MD-CONSTRUCT-WIDE of s" E-CONSTRUCT-WIDE" endof
       MD-C2-BINDER    of s" E-C2-BINDER" endof
       MD-C2-RECORDS-BINDER of s" E-C2-BINDER" endof
@@ -1696,6 +1697,7 @@ variable MDV-I   variable MDV-F
       MD-FACT-INPUT of s" kept here" endof
       MD-FACT-PASSED of s" passed here" endof
       MD-FACT-EXTRA of s" the type must match here" endof
+      MD-FACT-ENTRY of s" the type must match here" endof
       MD-CONSTRUCT-WIDE of s" variant wider than declared" endof
       MD-LINEAR-DROP  of s" linear value dropped" endof
       MD-LINEAR-COPY  of s" linear value copied" endof
@@ -2356,8 +2358,16 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       s" , but not " EMIT-STR  MDIAG-CELL-VAR @ FACTS-SPAN  s" , which it has" EMIT-STR
    THEN ;
 
+: FACT-ENTRY-MESSAGE ( -- )
+   MDIAG-CELL-VAR @ 0 <> {: own:bool :}
+   own IF s" this quotation" ELSE s" the quotation this one must match" THEN EMIT-STR
+   s"  may run the entry `" EMIT-STR  CK-ENTRY-A @ CK-ENTRY-U @ >str EMIT-STR
+   s" `, which " EMIT-STR
+   own IF s" the type it must match cannot state" ELSE s" this one does not" THEN EMIT-STR ;
+
 : REASON-MESSAGE ( -- )
    MDIAG @ MD-FACT-EXTRA = IF FACT-EXTRA-MESSAGE EXIT THEN
+   MDIAG @ MD-FACT-ENTRY = IF FACT-ENTRY-MESSAGE EXIT THEN
    STALE-ROW-READ? IF
       s" stale row: " EMIT-STR
       DEND @ 0 <> IF END-SUBJECT  s"  returns" ELSE TOK-SPAN  s"  takes" THEN EMIT-STR
@@ -3076,6 +3086,11 @@ PTR-VARIABLE HOLDER-FIRST
       s"  a word with " EMIT-STR  extra FACTS-SPAN  s"  in place of " EMIT-STR  lack FACTS-SPAN
    ELSE s"  a word that also has " EMIT-STR  extra FACTS-SPAN THEN ;
 
+: FACT-ENTRY-HELP ( -- )
+   CK-ENTRY-A @ CK-ENTRY-U @ >str {: e:str :}
+   s" keep only quotations that do not run `" EMIT-STR  e EMIT-STR
+   s" ` here, or call `" EMIT-STR  e EMIT-STR  s" ` outside them" EMIT-STR ;
+
 : LINLOCAL-HELP ( -- )
    s" keep the linear value on the stack and pass it on with stack words, in place of binding it to a local"
    EMIT-STR ;
@@ -3177,6 +3192,7 @@ PTR-VARIABLE HOLDER-FIRST
          s" ` call the words it creates" EMIT-STR EXIT
       THEN
       MDIAG @ MD-FACT-EXTRA = IF FACT-EXTRA-HELP EXIT THEN
+      MDIAG @ MD-FACT-ENTRY = IF FACT-ENTRY-HELP EXIT THEN
       MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or
       MDIAG @ MD-LOOP-FACTS = or IF
          FACT-HELP EXIT

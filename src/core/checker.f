@@ -5188,6 +5188,7 @@ variable FACT-TERM
 106 constant MD-FACT-PASSED  \ a quotation is passed a quotation its input type does not state, with no type that keeps it (FACT-HIT, FACT-TERM)
 127 constant MD-FACT-EXTRA   \ a type that must match a quotation states facts it does not have (FACT-HIT, FACT-TERM)
 128 constant MD-LOOP-FACTS   \ a loop's back edge carries a quotation with facts its start's lacks (FACT-HIT)
+129 constant MD-FACT-ENTRY   \ a type that must match a quotation differs on running the stated entry (FACT-HIT; FACT-TERM nonzero when the quotation runs it)
 \ The fact record's kind, set with FACT-HIT.
 variable FACT-KIND
 \ Which base address rejected a nominal or a pointer in this token's unify:
@@ -6084,7 +6085,13 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
       inv IF
          \ A definition that runs the entry is charged with it, so only a side's own CTL-ENTRY counts.
          lack  want Q>FACTS has FACTS-LACKED  or
-         later IF CTL-ENTRY and THEN  0 <> IF got want U-FAIL THEN
+         later IF CTL-ENTRY and THEN {: diff:n :}
+         \ No type prints CTL-ENTRY, so the record names it.
+         diff CTL-ENTRY and 0 <> IF
+            CTL-ENTRY FACT-HIT !  MD-FACT-ENTRY FACT-KIND !
+            lack CTL-ENTRY and FACT-TERM !
+         THEN
+         diff 0 <> IF got want U-FAIL THEN
       THEN
       back  stated 0 <> and IF
          stated FACT-HIT !  MD-LOOP-FACTS FACT-KIND !  0 FACT-TERM !  got want U-FAIL
