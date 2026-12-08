@@ -658,45 +658,41 @@ variable LABEL-U
    s" 0" GE-OUT-LINE
    SB$ s" hb resident evaluate float literal-first output" GE-EXPECT-OUT ;
 
-: LITERAL-FLOAT-LAST-SAFE ( -- )
+\ One literal read interpreted and in a checked definition, each printing its
+\ bits.
+: LITERAL-FLOAT-READ ( str str -- ) {: lit:str name:str :}
+   lit GE-SRC+ s"  IEEE754:F64>BITS ." GE-SRC-LINE
+   s" : " GE-SRC+ name GE-SRC+ s"  ( -- r ) " GE-SRC+ lit GE-SRC+ s"  ;" GE-SRC-LINE
+   name GE-SRC+ s"  IEEE754:F64>BITS ." GE-SRC-LINE ;
+
+: LITERAL-FLOAT-READ-OUT ( str -- ) {: bits:str :}
+   bits GE-OUT-LINE bits GE-OUT-LINE ;
+
+\ Decimal literals at a cell's bounds and at 2^64, and fractions of 18 and 19
+\ digits, read as the double nearest their value, interpreted and checked.
+: LITERAL-FLOAT-EXACT ( -- )
    GE-HB-RESET
    GE-SRC-RESET
    s" require src/lib/ieee754.f" GE-SRC-LINE
-   s" -0.008503115738340623 IEEE754:F64>BITS ." GE-SRC-LINE
-   s" : GD-FLOAT-LAST-SAFE ( -- r ) -0.008503115738340623 ;" GE-SRC-LINE
-   s" GD-FLOAT-LAST-SAFE IEEE754:F64>BITS ." GE-SRC-LINE
-   s" 9223372036854775807.0 IEEE754:F64>BITS ." GE-SRC-LINE
-   s" -9223372036854775807.0 IEEE754:F64>BITS ." GE-SRC-LINE
-   s" : GD-FLOAT-CELL-POS ( -- r ) 9223372036854775807.0 ;" GE-SRC-LINE
-   s" : GD-FLOAT-CELL-NEG ( -- r ) -9223372036854775807.0 ;" GE-SRC-LINE
-   s" GD-FLOAT-CELL-POS IEEE754:F64>BITS ." GE-SRC-LINE
-   s" GD-FLOAT-CELL-NEG IEEE754:F64>BITS ." GE-SRC-LINE
-   s" hb accepts the last signed-cell decimal accumulators" GE-EVAL-RUN-STDIN
+   s" -0.008503115738340623" s" GD-FLOAT-FRAC" LITERAL-FLOAT-READ
+   s" -0.0085031157383406233" s" GD-FLOAT-FRAC-LONG" LITERAL-FLOAT-READ
+   s" 9223372036854775807.0" s" GD-FLOAT-CELL-POS" LITERAL-FLOAT-READ
+   s" 9223372036854775808.0" s" GD-FLOAT-PAST-POS" LITERAL-FLOAT-READ
+   s" -9223372036854775807.0" s" GD-FLOAT-CELL-NEG" LITERAL-FLOAT-READ
+   s" -9223372036854775808.0" s" GD-FLOAT-PAST-NEG" LITERAL-FLOAT-READ
+   s" 18446744073709551616.0" s" GD-FLOAT-WRAP-POS" LITERAL-FLOAT-READ
+   s" -18446744073709551616.0" s" GD-FLOAT-WRAP-NEG" LITERAL-FLOAT-READ
+   s" hb reads decimal literals past a cell exactly" GE-EVAL-RUN-STDIN
    SB-RESET
-   s" -4647316702578275452" GE-OUT-LINE
-   s" -4647316702578275452" GE-OUT-LINE
-   s" 4890909195324358656" GE-OUT-LINE
-   s" -4332462841530417152" GE-OUT-LINE
-   s" 4890909195324358656" GE-OUT-LINE
-   s" -4332462841530417152" GE-OUT-LINE
-   SB$ s" hb last safe decimal value" GE-EXPECT-OUT ;
-
-: LITERAL-FLOAT-BAD-INTERPRETED ( str str -- )
-   {: lit:str label:str :}
-   GE-HB-RESET
-   GE-SRC-RESET
-   lit GE-SRC+
-   s"  ." GE-SRC-LINE
-   70 lit label GE-EVAL-FORK-BAD ;
-
-: LITERAL-FLOAT-BAD-CHECKED ( str str -- )
-   {: lit:str label:str :}
-   GE-HB-RESET
-   GE-SRC-RESET
-   s" : GD-FLOAT-OVERFLOW ( -- r ) " GE-SRC+
-   lit GE-SRC+
-   s"  ;" GE-SRC-LINE
-   70 lit label GE-EVAL-FORK-BAD ;
+   s" -4647316702578275452" LITERAL-FLOAT-READ-OUT
+   s" -4647316702578275452" LITERAL-FLOAT-READ-OUT
+   s" 4890909195324358656" LITERAL-FLOAT-READ-OUT
+   s" 4890909195324358656" LITERAL-FLOAT-READ-OUT
+   s" -4332462841530417152" LITERAL-FLOAT-READ-OUT
+   s" -4332462841530417152" LITERAL-FLOAT-READ-OUT
+   s" 4895412794951729152" LITERAL-FLOAT-READ-OUT
+   s" -4327959241903046656" LITERAL-FLOAT-READ-OUT
+   SB$ s" hb exact decimal literal values" GE-EXPECT-OUT ;
 
 : LITERAL-FLOAT-HOSTILE ( str -- ) {: lit:str :}
    GE-HB-RESET
@@ -705,7 +701,7 @@ variable LABEL-U
    s"  ( -- n ) 42 ;" GE-SRC-LINE
    lit GE-SRC+ s"  ." GE-SRC-LINE
    70 lit
-   s" hb rejects an overflowing decimal before hostile dictionary lookup" GE-EVAL-FORK-BAD ;
+   s" hb rejects a decimal name before hostile dictionary lookup" GE-EVAL-FORK-BAD ;
 
 : LITERAL-FLOAT-HOSTILE-NAME ( -- )
    s" 0.0000000000000000000" LITERAL-FLOAT-HOSTILE
@@ -736,15 +732,7 @@ variable LABEL-U
    SB$ s" hb malformed decimal name values" GE-EXPECT-OUT ;
 
 : LITERAL-FLOAT-BOUNDARY ( -- )
-   LITERAL-FLOAT-LAST-SAFE
-   s" -0.0085031157383406233" s" hb rejects an interpreted overflowing fraction" LITERAL-FLOAT-BAD-INTERPRETED
-   s" -0.0085031157383406233" s" hb rejects an overflowing fraction in a checked definition" LITERAL-FLOAT-BAD-CHECKED
-   s" 9223372036854775808.0" s" hb rejects an interpreted positive cell overflow" LITERAL-FLOAT-BAD-INTERPRETED
-   s" -9223372036854775808.0" s" hb rejects an interpreted negative cell overflow" LITERAL-FLOAT-BAD-INTERPRETED
-   s" 9223372036854775808.0" s" hb rejects a positive cell overflow in a checked definition" LITERAL-FLOAT-BAD-CHECKED
-   s" -9223372036854775808.0" s" hb rejects a negative cell overflow in a checked definition" LITERAL-FLOAT-BAD-CHECKED
-   s" 18446744073709551616.0" s" hb rejects a wrapped integer magnitude in a float definition" LITERAL-FLOAT-BAD-CHECKED
-   s" -18446744073709551616.0" s" hb rejects a negative wrapped integer magnitude in a float definition" LITERAL-FLOAT-BAD-CHECKED
+   LITERAL-FLOAT-EXACT
    LITERAL-FLOAT-HOSTILE-NAME
    LITERAL-FLOAT-NONSHAPE ;
 
