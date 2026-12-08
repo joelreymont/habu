@@ -291,7 +291,7 @@ HB-TARGET-MACOS? [if]
 \ A gate test's TMPDIR leaves sun_path no room; HB_SOCK_TMP is short.
 : SETUP ( -- )
    FS:CLEANUP-RESET
-   s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if DIR! exit then
+   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if DIR! exit then
    drop s" habu-udp" FS:MKTEMP-DIR DIR!
    DIR$ FS:CLEANUP-TREE+ ;
 

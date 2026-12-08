@@ -178,7 +178,7 @@ TASK:SEMAPHORE PET-ENV-START
    lineu 1+ MEM:BYTES-ALLOC-LEN [: PET-HAS-ENV-LINE-BODY ;] MEM:WITH-BYTES ;
 
 : PET-EXPECT-INHERITED ( n str -- ) {: outu:n name:str :}
-   name GETENV {: val:str :}
+   name GETENV drop {: val:str :}
    val STR:LEN 0= if exit then
    PET-OUT outu >str name val PET-HAS-ENV-LINE? TTRUE ;
 
@@ -192,7 +192,7 @@ TASK:SEMAPHORE PET-ENV-START
 : PET-GETENV-CHECK ( str str -- n )
    {: name:str expected:str :}
    PET-ENV-ROUNDS 0 ?do
-      name GETENV expected STR:= 0= if unloop 0 exit then
+      name GETENV drop expected STR:= 0= if unloop 0 exit then
    loop
    1 ;
 
@@ -211,9 +211,9 @@ TASK:SEMAPHORE PET-ENV-START
    ;MATCH ;
 
 : PET-GETENV-CONCURRENT ( -- )
-   s" HOME" GETENV {: home:str :}
+   s" HOME" GETENV drop {: home:str :}
    home STR:LEN PET-HOME-U !  home STR:DATA PET-HOME !
-   s" PATH" GETENV {: path:str :}
+   s" PATH" GETENV drop {: path:str :}
    path STR:LEN PET-GETENV-PATH-U !  path STR:DATA PET-GETENV-PATH-PTR !
    PET-HOME-U @ 0 > TTRUE
    PET-GETENV-PATH-U @ 0 > TTRUE
@@ -633,7 +633,7 @@ public
    S\" : ENTRIES ( -- ) PROC-ENV-N @ COUNT>N 0 ?do\n" SB-APPEND
    S\"    i >IDX PROC-ENV-SLOT @ ENTRY loop ;\n" SB-APPEND
    S\" : MAIN ( -- ) PROC-ENV-RESET PROC-ENV-INHERIT-MISSING ENTRIES\n" SB-APPEND
-   S\"    [char] [ emit s\" \" GETENV type [char] ] emit cr ;\n" SB-APPEND
+   S\"    [char] [ emit s\" \" GETENV drop type [char] ] emit cr ;\n" SB-APPEND
    S\" MAIN\n" SB-APPEND
    SB$ ;
 

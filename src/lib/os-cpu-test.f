@@ -54,8 +54,8 @@ HB-TARGET-WINDOWS? 0= [if]
 [then]
 
 HB-TARGET-WINDOWS? [if]
-: ONLINE$ ( -- str ) s" NUMBER_OF_PROCESSORS" GETENV ;
-: ALLOWED$ ( -- str ) s" NUMBER_OF_PROCESSORS" GETENV ;
+: ONLINE$ ( -- str ) s" NUMBER_OF_PROCESSORS" GETENV drop ;
+: ALLOWED$ ( -- str ) s" NUMBER_OF_PROCESSORS" GETENV drop ;
 [then]
 
 \ macOS prints `{ 1.23 1.10 0.98 }`, Linux `1.23 1.10 0.98 2/345 6789`.

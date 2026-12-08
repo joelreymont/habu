@@ -412,7 +412,7 @@ TYPED-VARIABLE GT-POOL-TABLE ^VEC:vector<^child>
    s" /tmp" SOURCE-ROOT:CANONICAL drop s" hb-sock" FS:MKTEMP-DIR-IN ;
 
 : GT-POOL-SOCK-ROOT-MAKE ( -- str )
-   s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if exit then drop
+   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if exit then drop
    GT-POOL-SOCK-ROOT-U @ 0 > if
       GT-POOL-SOCK-ROOT$ FS:EXISTS? if GT-POOL-SOCK-ROOT$ exit then
    then
@@ -1204,7 +1204,7 @@ false GT-POOL-CATCHING !
    i 0 < if false exit then
    i >IDX PROC-ENV-SLOT @ {: z:^ :}
    z k STR:LEN BYTE+ z ZLEN k STR:LEN - >str
-   s" TMPDIR" GETENV STR:= 0= ;
+   s" TMPDIR" GETENV drop STR:= 0= ;
 
 : GT-POOL-STAGE-RESET ( -- )
    GT-POOL-STAGED @ NULL-PTR = if

@@ -269,7 +269,7 @@ create FMT-STREAM-DST-DATA FMT-STREAM-LEN allot
    s STR:LEN FMT-ROOT-U ! ;
 
 : FMT-ROOT! ( -- )
-   s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if FMT-ROOT-COPY! exit then
+   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if FMT-ROOT-COPY! exit then
    drop
    s" habu-fs-mutate" FS:MKTEMP-DIR FMT-ROOT-COPY! ;
 
@@ -1586,7 +1586,7 @@ public
    s" habu-fs-mkf" FS:MKTEMP {: path:str file:fd :}
    path FMT-COLLIDE-BUF FMT-COLLIDE-U FMT-COPY!
    FMT-COLLIDE FS:CLEANUP+
-   s" TMPDIR" GETENV dup STR:LEN 0= if drop s" /tmp" then FMT-REAL
+   s" TMPDIR" GETENV drop dup STR:LEN 0= if drop s" /tmp" then FMT-REAL
    s" habu-fs-mkf-" FMT-UNIQUE-BUF FS:JOIN-PATH {: wantu:n :}
    FMT-COLLIDE FMT-UNIQUE-BUF wantu >str STR:STARTS-WITH? TTRUE
    FMT-COLLIDE FS:STAT-MODE FMT-MODE-PERM and FMT-MODE-0600 T=

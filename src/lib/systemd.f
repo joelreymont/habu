@@ -53,7 +53,7 @@ private
 \ Off Linux no service manager speaks this protocol.
 : SOCKET$ ( -- str )
    HB-TARGET-LINUX? 0= if s" " exit then
-   s" NOTIFY_SOCKET" GETENV ;
+   s" NOTIFY_SOCKET" GETENV drop ;
 
 : NOTIFY ( str -- status )
    {: msg:str :}

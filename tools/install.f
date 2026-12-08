@@ -82,7 +82,7 @@ create MSG 64 allot
 
 
 : PATHS! ( -- )
-   s" HOME" GETENV {: h:str :}
+   s" HOME" GETENV drop {: h:str :}
    h STR:LEN 0= if s" install: HOME is not set" EXIT-STATUS:SYSTEM die then
    h s" .local/lib" LIB FS:JOIN-PATH LIB-U !
    LIB$ s" habu-trees" LIB-TREES FS:JOIN-PATH LIB-TREES-U !

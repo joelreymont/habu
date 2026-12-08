@@ -487,7 +487,7 @@ public
    drop drop OPTION:NONE ;
 
 : FIND-EXECUTABLE ( str ^u8 -- option<n> ) {: cmd:str dst:^ :}
-   s" PATH" GETENV {: path:str :}
+   s" PATH" GETENV drop {: path:str :}
    path STR:LEN 0= cmd PROC-PATH-NAME? 0= and if OPTION:NONE exit then
    cmd path dst FIND-EXECUTABLE-IN-PATH ;
 
@@ -496,7 +496,7 @@ public
      none OF ENDOF
      some OF exit ENDOF
    ;MATCH
-   s" PATH" GETENV STR:LEN 0= {: unset:bool :}
+   s" PATH" GETENV drop STR:LEN 0= {: unset:bool :}
    REASON:OPEN
    cmd PROC-PATH-NAME? if
       cmd false REASON:QUOTE  s"  names no executable" REASON:APPEND

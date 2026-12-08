@@ -97,7 +97,7 @@ variable SYS-LEN
 : SYS$ ( str -- str )
    {: name:str :}
    0 SYS-LEN !
-   s" SystemRoot" GETENV SYS+  s" \System32\" SYS+  name SYS+
+   s" SystemRoot" GETENV drop SYS+  s" \System32\" SYS+  name SYS+
    SYS-BYTES SYS-LEN @ >str ;
 
 : SHELL$ ( -- str ) s" cmd.exe" SYS$ ;
@@ -108,7 +108,7 @@ variable SYS-LEN
 : OS$ ( str str -- str ) {: posix:str win:str :} win ;
 : ECHO ( -- PROCESS:request ) s" echo" SHELL ;
 : ENV-LIST ( -- PROCESS:request ) s" set" SHELL ;
-: ROOT$ ( -- str ) s" SystemRoot" GETENV ;
+: ROOT$ ( -- str ) s" SystemRoot" GETENV drop ;
 [then]
 
 

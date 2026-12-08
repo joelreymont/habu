@@ -387,7 +387,7 @@ private
 \ THRESHOLD's UNREAD input, under LOCK: another task may have read it first.
 : READ-SETTING ( -- )
    THRESHOLD atomic@ UNREAD <> if exit then
-   s" HABU_LOG_LEVEL" ENV-INPUT:CURRENT$ {: v:str :}
+   s" HABU_LOG_LEVEL" ENV-INPUT:CURRENT$ drop {: v:str :}
    v SETTING>COUNT {: count:n :}
    count UNREAD <> if count THRESHOLD atomic! exit then
    INFO-N 1+ THRESHOLD atomic!

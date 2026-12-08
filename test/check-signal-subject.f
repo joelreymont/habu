@@ -26,7 +26,7 @@ create REPORT 1 cells allot
    then ;
 
 : CLOSED? ( -- bool )
-   s" CHECK_SIGNAL_CLOSED" GETENV STR:LEN 0<> ;
+   s" CHECK_SIGNAL_CLOSED" GETENV drop STR:LEN 0<> ;
 
 \ It opens that FIFO's write end first (src/lib/test/fifo.f) and maps it into
 \ the sleeper, so end of file means nothing the subject ran is left.

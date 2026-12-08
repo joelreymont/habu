@@ -1577,7 +1577,7 @@ HB-TARGET-WINDOWS? [if]
 \ does not fit sun_path, and a pool test's root leaves it no room: the socket
 \ goes under the short HB_SOCK_TMP the pool gives, else under the root.
 : ABSENT-DIR$ ( -- str )
-   s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if exit then
+   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if exit then
    drop ROOT$ ;
 
 
@@ -2647,7 +2647,7 @@ HB-TARGET-WINDOWS? [if]
 
 
 : NET-TESTS? ( -- bool )
-   s" HABU_NET_TESTS" GETENV s" 1" STR:= ;
+   s" HABU_NET_TESTS" GETENV drop s" 1" STR:= ;
 
 
 HB-TARGET-WINDOWS? 0= [if]

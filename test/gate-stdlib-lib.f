@@ -32,7 +32,7 @@ package STDLIB-GATE
 \ test's scratch file for one of the tree's, and the tests of files outside the
 \ tree fail.
 : SUITE-CHECK-TMPDIR ( -- )
-   s" TMPDIR" GETENV {: t:str :}
+   s" TMPDIR" GETENV drop {: t:str :}
    t STR:LEN 0= if exit then
    SOURCE-ROOT:ENGINE$ {: e:str :}
    t SOURCE-ROOT:CANONICAL drop {: c:str :}

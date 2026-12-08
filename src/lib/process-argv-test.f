@@ -122,7 +122,7 @@ variable PAT-CMD-U
 \ The path of the named program in System32.
 : PAT-SYS$ ( str -- str ) {: name:str :}
    0 PAT-CMD-U !
-   s" SystemRoot" GETENV PAT-CMD+  s" \System32\" PAT-CMD+  name PAT-CMD+
+   s" SystemRoot" GETENV drop PAT-CMD+  s" \System32\" PAT-CMD+  name PAT-CMD+
    PAT-CMD PAT-CMD-U @ >str ;
 
 \ cmd.exe's path, `/c` and the builtin staged.

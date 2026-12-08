@@ -47,30 +47,29 @@ $2D constant ENV-DASH
 : NULL$ ( -- str )
    NULL-PTR 0 >str ;
 
-\ CURRENT$ reads a variable unrecorded; GETENV records the read in the
-\ active compile-reads recording. Both answer no address for an unset
-\ variable and an address with length 0 for an empty one.
+\ CURRENT$ reads a variable unrecorded; GETENV records the read. Both answer
+\ the value and whether the variable is set, an unset one's value empty.
 package ENV-INPUT
 public
 
-: CURRENT$ ( str -- str )
+: CURRENT$ ( str -- str bool )
    {: query:str :}
-   ENVP-BASE 0= if NULL$ exit then
+   ENVP-BASE 0= if s" " false exit then
    0 begin dup ENVP 0= 0= while
       dup ENVP query env-match dup 0< 0= if
-         swap ENVP swap ENV-STR exit
+         swap ENVP swap ENV-STR true exit
       then
       drop 1 +
    repeat
-   drop NULL$ ;
+   drop s" " false ;
 
 ;package
 
-: GETENV ( str -- str )
+: GETENV ( str -- str bool )
    {: query:str :}
    query query ENV-INPUT:CURRENT$ COMPILE-READS:ENV+
-   {: name:str value:str :}
-   value ;
+   {: name:str value:str set:bool :}
+   value set ;
 
 \ TMP-PATH's answer is a path of at most PATH-CAP bytes with no NUL: a
 \ caller that opens it hands it to PATH0 or PATHZ, which add one in a buffer
@@ -103,7 +102,7 @@ SCRATCH-VARIABLE TPU
 
 : TMP-PATH ( str -- str )
    dup STR:LEN TPU ! STR:DATA TPS!
-   s" TMPDIR" GETENV dup STR:LEN 0 = if drop s" /tmp" then
+   s" TMPDIR" GETENV drop dup STR:LEN 0 = if drop s" /tmp" then
    dup STR:LEN TPQ ! STR:DATA TPP !
    TPU @ TMP-PATH-CHECK
    TPQ @ 0 ?do TPP@ i ZBYTE@ TPB i ZBYTE! loop

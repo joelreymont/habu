@@ -62,7 +62,7 @@ variable PCT-CMD-U
 \ The path of the named program in System32.
 : PCT-SYS$ ( str -- str ) {: name:str :}
    0 PCT-CMD-U !
-   s" SystemRoot" GETENV PCT-CMD+  s" \System32\" PCT-CMD+  name PCT-CMD+
+   s" SystemRoot" GETENV drop PCT-CMD+  s" \System32\" PCT-CMD+  name PCT-CMD+
    PCT-CMD PCT-CMD-U @ >str ;
 
 \ cmd.exe's path, `/c`, the builtin and its argument, if any, staged.

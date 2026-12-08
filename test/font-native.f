@@ -18,10 +18,10 @@ TYPED-VARIABLE IMAGE FONT:image
 PATH-CAP BUFFER: USER-ROOT
 
 : USER-ROOT$ ( -- str )
-   s" XDG_DATA_HOME" GETENV dup STR:LEN 0 > if
+   s" XDG_DATA_HOME" GETENV drop dup STR:LEN 0 > if
       s" fonts"
    else
-      drop s" HOME" GETENV s" .local/share/fonts"
+      drop s" HOME" GETENV drop s" .local/share/fonts"
    then
    USER-ROOT FS:JOIN-PATH USER-ROOT swap >str ;
 

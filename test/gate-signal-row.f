@@ -52,7 +52,7 @@ variable LIFE                        \ the read end of GATE_SIGNAL_LIFE, the lea
 \ A blocking open would wait forever once the test is gone, so the open is
 \ nonblocking and the reads are not: each waits until the test's end closes.
 : OPEN-LIFE ( -- )
-   s" GATE_SIGNAL_LIFE" GETENV FS:>PATHZ FS:O-NONBLOCK 0 open {: rd:n :}
+   s" GATE_SIGNAL_LIFE" GETENV drop FS:>PATHZ FS:O-NONBLOCK 0 open {: rd:n :}
    rd 0 < if E-FS-OPEN throw then
    rd >FD FD:FD-CLOEXEC!
    rd false OS-FILE:NONBLOCK! 0 < if E-FS-IO throw then

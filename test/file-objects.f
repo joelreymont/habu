@@ -2508,13 +2508,13 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s\" \" FS:FILE-SIZE drop  s\" x\" TMP-PATH drop  getpid >PID PROC-TREE:CPU-NS drop ;\n" SRC+
    s\" PTY:SLAVE-PATH-CAP SCRATCH-BUFFER: SLAVE\n" SRC+
    s\" : TYPED ( PTY:master n -- ) {: m f:n :}\n   f 0 dup2 drop  f close\n" SRC+
-   s\"    m s\" TMPDIR\" GETENV PTY:WRITE  m s\\\" \\n\" PTY:WRITE\n" SRC+
+   s\"    m s\" TMPDIR\" GETENV drop PTY:WRITE  m s\\\" \\n\" PTY:WRITE\n" SRC+
    s\"    LINE-EDITOR:READ-LINE drop  m PTY:CLOSE ;\n" SRC+
    s\" : TYPE-LINE ( -- ) SLAVE PTY:SLAVE-PATH-CAP PTY:OPEN drop\n" SRC+
    s\"    SLAVE PTY:PTY-OPEN-FLAGS 0 open TYPED ;\n" SRC+
-   s\" : FN ( -- n ) s\" TMPDIR\" GETENV 0 0 1 WLINK-ORIGIN:KERNEL WLINK:FUNCTION+ ;\n" SRC+
+   s\" : FN ( -- n ) s\" TMPDIR\" GETENV drop 0 0 1 WLINK-ORIGIN:KERNEL WLINK:FUNCTION+ ;\n" SRC+
    s\" : CHILD ( -- ) s\" /usr/bin/true\" PTY-HARNESS:SPAWN-ON-PTY PTY-HARNESS:REAP drop ;\n" SRC+
-   s\" : HOLD ( -- ) s\" TMPDIR\" GETENV {: t:str :} t STR:DATA t STR:LEN 1- + c@ [char] 0 -\n" SRC+
+   s\" : HOLD ( -- ) s\" TMPDIR\" GETENV drop {: t:str :} t STR:DATA t STR:LEN 1- + c@ [char] 0 -\n" SRC+
    s\"    0 ?do s\" /dev/null\" FS:>PATHZ 0 0 open drop loop ;\n" SRC+
    s\" TASK:MIN-STACK TASK:TASK WAITER\n: REST ( -- ) 1 >MS AIO:TIMEOUT AIO:AWAIT drop  0 TASK:RETURN ;\n" SRC+
    s\" : WAIT ( -- ) ['] REST WAITER TASK:ACTIVATE  WAITER TASK:JOIN\n" SRC+

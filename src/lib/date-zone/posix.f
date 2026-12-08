@@ -104,7 +104,7 @@ ARENA SHIFTS shift
 : SYSTEM-DIR$ ( -- str ) s" /usr/share/zoneinfo" ;
 
 : DIR$ ( -- str )
-   s" TZDIR" GETENV dup STR:LEN 0= if drop SYSTEM-DIR$ then ;
+   s" TZDIR" GETENV drop dup STR:LEN 0= if drop SYSTEM-DIR$ then ;
 
 : REJECT-LONG ( str -- )
    NAME-FOUND s" , whose path is longer than the host allows" REASON:APPEND
@@ -645,8 +645,8 @@ HEAP READERS reader
    arena tz from RULED ;
 
 : HOST-LOOKUP ( ^ARENA:arena -- ^zone ) {: arena:^ :}
-   s" TZ" GETENV {: tz:str :}
-   tz STR:DATA NULL-PTR = if
+   s" TZ" GETENV {: tz:str set:bool :}
+   set 0= if
       s" /etc/localtime" FS:EXISTS? 0= if arena BARE exit then
       arena s" /etc/localtime" ['] FILE-FOUND TZ-FIX$ READ exit
    then

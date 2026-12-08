@@ -62,7 +62,7 @@ SCRATCH-VARIABLE TREE-HELD
 \ The out root in OUT-BUF. HABU_OUT is read through ENV-INPUT:CURRENT$, so its
 \ value is no build input.
 : OUT-ROOT ( -- n )
-   s" HABU_OUT" ENV-INPUT:CURRENT$ {: v:str :}
+   s" HABU_OUT" ENV-INPUT:CURRENT$ drop {: v:str :}
    v STR:LEN 0= if SOURCE-ROOT:CWD$ s" .out" OUT-BUF FS:JOIN-PATH exit then
    v PATH-ABSOLUTE? 0= v PATH-ROOT-END 0<> and if
       s" E-BUILD-PATH" REJECTION:OPEN
@@ -92,7 +92,7 @@ SCRATCH-VARIABLE TREE-HELD
 
 : OUT-FAIL ( n -- ) {: rc:n :}
    rc OUT-WHY$ {: why:str :}
-   s" HABU_OUT" ENV-INPUT:CURRENT$ {: v:str :}
+   s" HABU_OUT" ENV-INPUT:CURRENT$ drop {: v:str :}
    s" E-BUILD-PATH" REJECTION:OPEN
    s" cannot make the out root " REJECTION:EMIT-STR
    v STR:LEN 0= if

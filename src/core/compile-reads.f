@@ -248,13 +248,14 @@ public
 : ROOT+ ( str str -- ) {: as:str bs:str :}
    s" COMPILE-READS:ROOT+" ROOT-READ as bs APPEND ;
 
-\ An environment variable's name and value; a NULL-PTR value is an absent one.
-: ENV+ ( str str -- str str ) {: as:str bs:str :}
-   bs STR:DATA NULL-PTR = if
-      s" COMPILE-READS:ENV+" ENV-ABSENT as NULL-PTR 0 >str APPEND
-   else
+\ An environment variable's name, value and whether it is set.
+: ENV+ ( str str bool -- str str bool )
+   {: as:str bs:str set:bool :}
+   set if
       s" COMPILE-READS:ENV+" ENV-READ as bs APPEND
-   then  as bs ;
+   else
+      s" COMPILE-READS:ENV+" ENV-ABSENT as s" " APPEND
+   then  as bs set ;
 
 \ A text whose names the part depends on as if its source spelled them. One of
 \ length 0 or less records nothing.

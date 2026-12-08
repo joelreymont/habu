@@ -95,7 +95,7 @@ variable CST-EXE-U
 create CST-EXE-BUF PATH-CAP allot
 
 : CST-EXE ( -- str )
-   s" SystemRoot" GETENV s" System32\cmd.exe" CST-EXE-BUF CST-EXE-U CST-PATH!
+   s" SystemRoot" GETENV drop s" System32\cmd.exe" CST-EXE-BUF CST-EXE-U CST-PATH!
    CST-EXE-BUF CST-EXE-U @ >str ;
 
 : CST-CP ( str str -- ) FS:COPY-FILE-STREAM ;

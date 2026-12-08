@@ -68,7 +68,7 @@ public
 \ blocking and inheritable. A variable unset or empty, a path that is no FIFO,
 \ and a FIFO no reader has open throw E-FS-OPEN.
 : WRITER ( str -- fd ) {: name:str :}
-   name GETENV {: a:str :}
+   name GETENV drop {: a:str :}
    a STR:LEN 0= if E-FS-OPEN throw then
    a FD:TRY-FIFO-WRITER MATCH option
       none OF E-FS-OPEN throw ENDOF

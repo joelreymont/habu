@@ -69,7 +69,7 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
 \ A folder made under TMPDIR, renamed through the Name put.
 : TEST-RENAME ( ^ARENA:arena file-system3 -- )
    {: a:^ fs:file-system3 :}
-   s" TMPDIR" GETENV {: tmp:str :}
+   s" TMPDIR" GETENV drop {: tmp:str :}
    a fs FILE-SYSTEM3-GET-TEMP-NAME {: old:str :}
    a fs FILE-SYSTEM3-GET-TEMP-NAME {: new:str :}
    a fs tmp old FILE-SYSTEM3-BUILD-PATH {: from:str :}
@@ -109,7 +109,7 @@ GUID: UNKNOWN-IID {00000000-0000-0000-C000-000000000046}
 : TMP-PATH ( ^ARENA:arena str -- str )
    {: a:^ name:str :}
    a PATH-CAP ARENA:ALLOC drop {: buf:^ :}
-   s" TMPDIR" GETENV name buf FS:JOIN-PATH {: n:n :}
+   s" TMPDIR" GETENV drop name buf FS:JOIN-PATH {: n:n :}
    buf n >str ;
 
 \ Runs the tool from the tree's root on the manifest, the library and the

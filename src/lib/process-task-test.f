@@ -69,7 +69,7 @@ variable PTT-MORE-U
 
 : PTT-SYS! ( str ^u8 ^n -- ) {: name:str at:^ u:^ :}
    0 u !
-   s" SystemRoot" GETENV at u PTT-SYS+
+   s" SystemRoot" GETENV drop at u PTT-SYS+
    s" \System32\" at u PTT-SYS+  name at u PTT-SYS+ ;
 
 s" cmd.exe" PTT-CMD-PATH PTT-CMD-U PTT-SYS!

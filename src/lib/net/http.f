@@ -933,8 +933,8 @@ ENUM opening opened ended late broken stopped ;ENUM
 \ sd_listen_fds(3): systemd passes the process LISTEN_PID names its sockets
 \ from descriptor 3 on, LISTEN_FDS of them. -1 when it passed none.
 : PASSED-FD ( -- n )
-   s" LISTEN_PID" GETENV getpid FMT:INT$ STR:= 0= if -1 exit then
-   s" LISTEN_FDS" GETENV {: count:str :}
+   s" LISTEN_PID" GETENV drop getpid FMT:INT$ STR:= 0= if -1 exit then
+   s" LISTEN_FDS" GETENV drop {: count:str :}
    count s" 1" STR:= if 3 exit then
    count STR:LEN 0= count s" 0" STR:= or if -1 exit then
    REASON:OPEN REASON:EXPECTED s" one socket from systemd" REASON:APPEND

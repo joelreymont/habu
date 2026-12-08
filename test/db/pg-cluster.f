@@ -106,7 +106,7 @@ false STOPPED !
    s" habu-pg" FS:MKTEMP-DIR {: dir:str :}
    dir STR:DATA ROOT dir STR:LEN BYTE-COPY  dir STR:LEN ROOT-U !
    ROOT$ FS:CLEANUP-TREE+
-   s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if
+   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if
       SOCKETS!
    else
       drop s" habu-pg" FS:MKTEMP-DIR SOCKETS!
@@ -450,7 +450,7 @@ false STOPPED !
 \ FIFO's write end (src/lib/test/fifo.f) goes into initdb and the postmaster,
 \ whose forks inherit it; the case engine opens it by path.
 : OPEN-HOLD ( -- )
-   s" PG_HOLD_FIFO" GETENV STR:LEN 0= if exit then
+   s" PG_HOLD_FIFO" GETENV drop STR:LEN 0= if exit then
    s" PG_HOLD_FIFO" TEST-FIFO:WRITER FD>N HOLD ! ;
 
 \ The log is shown for a server that never came up, once STOP has ended it:

@@ -24,7 +24,7 @@ PATH-CAP BUFFER: JOINED
 : RESOLVE$ ( -- str )
    NAME$ PROC-ENV-DEFAULT$? if exit then
    drop
-   NAME$ GETENV dup STR:LEN 0 > if exit then
+   NAME$ GETENV drop dup STR:LEN 0 > if exit then
    drop ENGINE-ID:OWN-PATH ;
 
 \ Only a path with no root is joined: an absolute one, and one whose root hangs

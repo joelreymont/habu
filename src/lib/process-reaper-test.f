@@ -163,7 +163,7 @@ variable PING-U
 \ ping.exe waits a second between its 31 echoes.
 : SLEEPER ( -- PROCESS:request )
    0 PING-U !
-   s" SystemRoot" GETENV PING+  s" \System32\ping.exe" PING+
+   s" SystemRoot" GETENV drop PING+  s" \System32\ping.exe" PING+
    PING-BUF PING-U @ >str PROCESS:NEW
    s" -n" PROCESS:ARG s" 31" PROCESS:ARG s" 127.0.0.1" PROCESS:ARG ;
 [then]

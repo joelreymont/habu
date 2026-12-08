@@ -106,7 +106,7 @@ NO-PID KEY-PID !
 \ The bus and keyring sockets go under HB_SOCK_TMP, the short directory a gate
 \ pool gives each test: sun_path holds 108 bytes and TMPDIR there about 100.
 : SOCKETS-MAKE ( -- )
-   s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if
+   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if
       s" kr" FS:MKTEMP-DIR-IN
    else
       drop s" habu-kr" FS:MKTEMP-DIR
@@ -145,7 +145,7 @@ NO-PID KEY-PID !
 
 \ Every child gets these environment variables and no other.
 : CHILD-ENV ( PROCESS:request -- PROCESS:request )
-   s" PATH" s" PATH" GETENV PROCESS:ENV
+   s" PATH" s" PATH" GETENV drop PROCESS:ENV
    s" HOME" s" home" ROOT/ PROCESS:ENV
    s" XDG_DATA_HOME" s" data" ROOT/ PROCESS:ENV
    s" XDG_CONFIG_HOME" s" config" ROOT/ PROCESS:ENV
@@ -155,7 +155,7 @@ NO-PID KEY-PID !
 
 : CMD-ENV ( CMD:command -- CMD:command )
    CMD:ENV-HERMETIC
-   s" PATH" s" PATH" GETENV CMD:ENV+
+   s" PATH" s" PATH" GETENV drop CMD:ENV+
    s" HOME" s" home" ROOT/ CMD:ENV+
    s" XDG_DATA_HOME" s" data" ROOT/ CMD:ENV+
    s" XDG_CONFIG_HOME" s" config" ROOT/ CMD:ENV+

@@ -159,26 +159,26 @@ variable STAGES
    s"    code FMT:INT$ type cr" P+
    s"    e FMT:INT$ type cr ;" P+
    s" : GO ( -- )" P+
-   S\"    s\" ATOMIC_TARGET\" GETENV {: p :}" P+
+   S\"    s\" ATOMIC_TARGET\" GETENV drop {: p :}" P+
    S\"    [: p s\" new bytes\" FS:ATOMIC-WRITE-FILE ;]" P+
    s"    catch SHOW" P+
-   S\"    s\" ATOMIC_FREE\" GETENV {: f :}" P+
+   S\"    s\" ATOMIC_FREE\" GETENV drop {: f :}" P+
    S\"    [: f s\" new bytes\"" P+
    s"       FS:ATOMIC-CREATE-PRIVATE drop ;]" P+
    s"    catch SHOW" P+
-   S\"    s\" ATOMIC_STAGED\" GETENV {: sp :}" P+
+   S\"    s\" ATOMIC_STAGED\" GETENV drop {: sp :}" P+
    S\"    [: sp [: s\" staged bytes\" FS:WRITE-ALL ;]" P+
    s"    FS:REPLACE-STAGED ;] catch SHOW" P+
-   S\"    s\" ATOMIC_CACHED\" GETENV {: cp :}" P+
+   S\"    s\" ATOMIC_CACHED\" GETENV drop {: cp :}" P+
    S\"    [: cp [: s\" cached bytes\" FS:WRITE-ALL ;]" P+
    s"    FS:REPLACE-CACHED ;] catch SHOW" P+
-   S\"    s\" ATOMIC_MANY\" GETENV {: m :}" P+
+   S\"    s\" ATOMIC_MANY\" GETENV drop {: m :}" P+
    S\"    [: m 3 [: FMT:INT$ s\" many bytes\" ;]" P+
    s"    FS:ATOMIC-CREATE-FILES 2drop ;] catch SHOW" P+
    s"    HEAP:ALLOCATOR VEC:NEW-BYTES {: g :}" P+
-   S\"    s\" ATOMIC_PUB_A\" GETENV {: pa :}" P+
-   S\"    s\" ATOMIC_PUB_B\" GETENV {: pb :}" P+
-   S\"    s\" ATOMIC_DIR\" GETENV {: pd :}" P+
+   S\"    s\" ATOMIC_PUB_A\" GETENV drop {: pa :}" P+
+   S\"    s\" ATOMIC_PUB_B\" GETENV drop {: pb :}" P+
+   S\"    s\" ATOMIC_DIR\" GETENV drop {: pd :}" P+
    S\"    [: pa s\" group bytes\" pd g FS:STAGE-CACHED" P+
    S\"       pb s\" group bytes\" pd g FS:STAGE-CACHED" P+
    s"       g FS:PUBLISH-CACHED ;] catch SHOW" P+
@@ -195,7 +195,7 @@ variable STAGES
    s" FUNCTION: FAULT stage_fault ( n -- ) ;FUNCTION" S+
    s" create PATH PATH-CAP allot" S+
    s" : IN ( str -- str ) {: name:str :}" S+
-   S\"    s\" ATOMIC_DIR\" GETENV name PATH FS:JOIN-PATH" S+
+   S\"    s\" ATOMIC_DIR\" GETENV drop name PATH FS:JOIN-PATH" S+
    s"    PATH swap >str ;" S+
    s" : SHOW ( n -- )" S+
    s"    FS:ERRNO {: code:n e:n :}" S+

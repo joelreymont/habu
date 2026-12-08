@@ -1138,7 +1138,7 @@ private
 : TMPDIR-OPEN ( str str str -- )
    {: s:str c:str why:str :}
    c REJECTION:OPEN  why REJECTION:EMIT-STR
-   s" TMPDIR" GETENV STR:LEN 0<> if s" TMPDIR" else s" host" then
+   s" TMPDIR" GETENV drop STR:LEN 0<> if s" TMPDIR" else s" host" then
    REJECTION:NOTE  s REJECTION:EMIT-STR ;
 
 \ Throws the code carrying the record, which prints only if nothing catches it:
@@ -1194,7 +1194,7 @@ public
 \ which lives in this task's TMP-PATH-BUF until its next temp is made, or its
 \ next FS:TEMP-DIR or FS:CURRENT-DIR.
 : TEMP-DIR ( -- str )
-   s" TMPDIR" GETENV dup STR:LEN 0<> if exit then drop
+   s" TMPDIR" GETENV drop dup STR:LEN 0<> if exit then drop
    TMP-PATH-BUF OS-FILE:TEMP-DIR {: n :}
    n 0 < if n HOST-TEMP-REJECT then
    TMP-PATH-BUF SPAN:$ STR:DATA n >str ;

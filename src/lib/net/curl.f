@@ -432,7 +432,7 @@ CAST: >BYTES ( n -- ^u8 )
 
 
 : ENV-NOPROXY ( -- str )
-   s" no_proxy" GETENV dup STR:LEN 0= if drop s" NO_PROXY" GETENV then ;
+   s" no_proxy" GETENV drop dup STR:LEN 0= if drop s" NO_PROXY" GETENV drop then ;
 
 
 : NOPROXY-JOIN ( handle str SPAN:span<u8> -- n ) {: subject:handle env:str buf :}

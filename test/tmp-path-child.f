@@ -19,7 +19,7 @@ create NAME PATH-CAP allot
    PATH-CAP 0 ?do LOWER-A NAME i + c! loop ;
 
 : ROOM ( -- n )
-   PATH-CAP s" TMPDIR" GETENV STR:LEN - 1 - ;
+   PATH-CAP s" TMPDIR" GETENV drop STR:LEN - 1 - ;
 
 : NAME-U ( str -- n ) {: s:str :}
    s s" exact" STR:= if ROOM exit then

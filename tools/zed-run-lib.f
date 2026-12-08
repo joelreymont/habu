@@ -42,7 +42,7 @@ DEFAULT-TIMEOUT-MS TIMEOUT-MS !
 \ ---- env-driven configuration ------------------------------------------------
 
 : ENV-OR ( str str -- str ) {: ds:str name:str :}
-   name GETENV dup STR:LEN 0= if drop ds then ;
+   name GETENV drop dup STR:LEN 0= if drop ds then ;
 
 : HOST$ ( -- str )
    s" zed" s" ZED_HOST" ENV-OR ;
@@ -164,7 +164,7 @@ public
    YES ;
 
 : AVAILABLE? ( -- bool )
-   s" HABU_ZED" GETENV ENV-AVAILABLE? ;
+   s" HABU_ZED" GETENV drop ENV-AVAILABLE? ;
 
 : SKIP ( str -- )
    s" SKIP (HABU_ZED unset/0): " type

@@ -26,7 +26,7 @@ create ERR CAP allot
    s" tools/launch-context.f" ;
 
 : HB$ ( -- str )
-   s" HABU_UNDER_TEST" GETENV
+   s" HABU_UNDER_TEST" GETENV drop
    dup STR:LEN 0= if drop s" bin/hb" then ;
 
 : CHILD-ENV ( -- )

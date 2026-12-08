@@ -37,13 +37,13 @@ CAST: BLEN>N ( NUM:byte-len -- n )
    ANSWERED TASK:SIGNAL-SEM ;
 
 : PORT ( -- n )
-   s" HTTP_PASSED_PORT" GETENV STR:>NUMBER? MATCH option
+   s" HTTP_PASSED_PORT" GETENV drop STR:>NUMBER? MATCH option
       none OF s" HTTP_PASSED_PORT is not a number" 1 die ENDOF
       some OF ENDOF
    ;MATCH ;
 
 : QUEUED? ( -- bool )
-   s" HTTP_PASSED_QUEUED" GETENV STR:LEN 0<> ;
+   s" HTTP_PASSED_QUEUED" GETENV drop STR:LEN 0<> ;
 
 : SERVE ( -- )
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !

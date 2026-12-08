@@ -89,7 +89,7 @@ variable SEED-LAST
    then ;
 
 : SEED-VERIFY-OPTIONAL-SHA256 ( str -- ) {: path:str :}
-   s" HABU_SEED_SHA256" GETENV {: expect:str :}
+   s" HABU_SEED_SHA256" GETENV drop {: expect:str :}
    expect STR:LEN 0= if exit then
    path expect SEED-VERIFY-SHA256 ;
 

@@ -138,7 +138,7 @@ variable WANT-U
    S\" : RESOLVES-DIR ( -- ) s\q resolves.f\q SOURCE-ROOT:RESOLVE drop SOURCE-ROOT:DIRNAME s\q resolves dir \q type type cr ;\nRESOLVES-DIR\n: MAIN ( -- ) ;\n" ;
 
 : ENVTOP-SOURCE$ ( -- str )
-   S\" s\q envtop top level\q type cr\ns\q HABU_TEST_SIDE\q GETENV str> nip constant SIDE\n: MAIN ( -- ) SIDE . ;\n" ;
+   S\" s\q envtop top level\q type cr\ns\q HABU_TEST_SIDE\q GETENV drop str> nip constant SIDE\n: MAIN ( -- ) SIDE . ;\n" ;
 
 : ROOTED-SOURCE$ ( -- str )
    S\" s\q rooted top level\q type cr\ns\q beside\q SOURCE-ROOT:ROOT!\nrequire helper.f\nrequire shared.f\n: MAIN ( -- ) s\q rooted main \q type BESIDE-WORD type s\q  and \q type SHARED-WORD type cr ;\n" ;
@@ -252,13 +252,13 @@ variable WANT-U
    s" stripped build of a file whose word resolves its own path" GE-EXPECT-OK
    WANT$ s" the directory the word resolves in the build, as under hb --load" GE-EXPECT-OUT-HAS ;
 
-\ A build into ENVTOP-OUT with HABU_TEST_SIDE the value, unset for NULL-PTR,
+\ A build into ENVTOP-OUT with HABU_TEST_SIDE set to the value when set is true,
 \ that compiles the top level when fresh is true, then a run printing want.
-: ENVTOP-BUILD ( str bool str -- )
-   {: val:str fresh:bool want:str :}
+: ENVTOP-BUILD ( str bool bool str -- )
+   {: val:str set:bool fresh:bool want:str :}
    GE-HB-RESET
    s" HABU_OUT" ENVTOP-OUT$ PROC-ENV-SET
-   val STR:DATA NULL-PTR <> if s" HABU_TEST_SIDE" val PROC-ENV-SET then
+   set if s" HABU_TEST_SIDE" val PROC-ENV-SET then
    ENVTOP$ ENVTOP-IMAGE$ BUILD-ARGV BUILD-RUN
    s" build of a file whose top level reads HABU_TEST_SIDE" GE-EXPECT-OK
    GT-OUT$ s" envtop top level" STR:CONTAINS? {: seen:bool :}
@@ -273,10 +273,14 @@ variable WANT-U
 
 : ENVTOP-BUILDS ( -- )
    ENVTOP$ ENVTOP-SOURCE$ FS:WRITE-ALL
-   s" ab" true S\" 2\n" ENVTOP-BUILD
-   s" abcd" true S\" 4\n" ENVTOP-BUILD
-   s" abcd" false S\" 4\n" ENVTOP-BUILD
-   NULL-PTR 0 >str true S\" 0\n" ENVTOP-BUILD ;
+   s" ab" true true S\" 2\n" ENVTOP-BUILD
+   s" abcd" true true S\" 4\n" ENVTOP-BUILD
+   s" abcd" true false S\" 4\n" ENVTOP-BUILD
+   s" " false true S\" 0\n" ENVTOP-BUILD
+   s" " false false S\" 0\n" ENVTOP-BUILD
+   s" " true true S\" 0\n" ENVTOP-BUILD
+   s" " true false S\" 0\n" ENVTOP-BUILD
+   s" " false true S\" 0\n" ENVTOP-BUILD ;
 
 : EXPECT-OUT-LACKS ( str str -- ) {: want:str label:str :}
    GT-OUT$ want STR:CONTAINS? if label GE-FAIL then ;

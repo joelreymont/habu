@@ -105,7 +105,7 @@ variable MARK-U
    MARK-BUF MARK-U @ >str ;
 
 : PWD-MARKER ( -- )
-   s" PWD" GETENV dup STR:LEN 0= if
+   s" PWD" GETENV drop dup STR:LEN 0= if
       drop s" pwd-has bin/hb" s" (PWD unset)" LINE$ exit
    then
    ENGINE-REL$ MARK$ FS:FILE? {: found:bool :}

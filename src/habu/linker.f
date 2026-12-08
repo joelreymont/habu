@@ -3484,13 +3484,14 @@ variable RD-AT
 \ Whether a part's entry root is the current one, as its link needs.
 : ENTRY-HOLDS? ( str -- bool ) SOURCE-ROOT:CURRENT$ STR:= ;
 
-\ Whether the environment variable holds the value it held, or is absent when value is NULL-PTR.
 : ENV-HOLDS? ( str str -- bool )
    {: a:str b:str :}
-   a ENV-INPUT:CURRENT$ {: e:str :}
-   b STR:DATA NULL-PTR = if e STR:DATA NULL-PTR = exit then
-   e STR:DATA NULL-PTR = if false exit then
-   e b STR:= ;
+   a ENV-INPUT:CURRENT$ {: e:str set:bool :}
+   set if e b STR:= else false then ;
+
+: ENV-ABSENT? ( str -- bool )
+   ENV-INPUT:CURRENT$ {: e:str set:bool :}
+   set 0= ;
 
 : NUL-FREE? ( str -- bool )
    {: s:str :}
@@ -3523,7 +3524,7 @@ variable RD-AT
    a NUL-FREE? 0= if false exit then
    kind COMPILE-READS:ROOT-READ = if a b ROOT-HOLDS? exit then
    kind COMPILE-READS:ENV-READ = if a b ENV-HOLDS? exit then
-   kind COMPILE-READS:ENV-ABSENT = if a NULL-PTR 0 >str ENV-HOLDS? exit then
+   kind COMPILE-READS:ENV-ABSENT = if a ENV-ABSENT? exit then
    kind COMPILE-READS:FILE-READ = if a b STR:DATA false FILE-HOLDS? exit then
    a b STR:DATA true FILE-HOLDS? ;
 

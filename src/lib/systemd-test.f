@@ -89,7 +89,7 @@ variable ABSTRACT-FD
 
 : SETUP ( -- )
    FS:CLEANUP-RESET
-   s" HB_SOCK_TMP" GETENV dup STR:LEN 0 > if
+   s" HB_SOCK_TMP" GETENV drop dup STR:LEN 0 > if
       SOCKETS!
    else
       drop s" habu-sd" FS:MKTEMP-DIR SOCKETS!

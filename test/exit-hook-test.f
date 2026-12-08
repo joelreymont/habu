@@ -542,7 +542,7 @@ variable RUN-FILE-U
    S\" -100001 s\q the program's own failure\q\n" TEXT+
    S\" ERROR:CODE E-BUILT-CASE\n" TEXT+
    S\" : MAIN ( -- ) s\q built\q FS:MKTEMP-DIR drop\n" TEXT+
-   S\"    s\q BUILT_PLAIN\q GETENV STR:LEN 0<> if\n" TEXT+
+   S\"    s\q BUILT_PLAIN\q GETENV drop STR:LEN 0<> if\n" TEXT+
    S\"       [: s\q a caught reason\q E-BUILT-CASE REASON:THROW ;] catch drop\n" TEXT+
    S\"       E-BUILT-CASE throw then\n" TEXT+
    S\"    s\q the stated reason\q E-BUILT-CASE REASON:THROW ;\n" TEXT+ ;

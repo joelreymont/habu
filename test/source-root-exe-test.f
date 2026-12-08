@@ -268,7 +268,7 @@ variable DEEP-U
 \ to a root.
 : CHILD-ENV ( -- )
    PROC-ENV-RESET
-   s" TMPDIR" GETENV {: tmp:str :}
+   s" TMPDIR" GETENV drop {: tmp:str :}
    tmp STR:LEN 0= if exit then
    s" TMPDIR" tmp PROC-ENV-SET ;
 

@@ -1312,7 +1312,7 @@ variable HEAVY-NEXT
    if HEAVY-SLICE-USAGE then ;
 
 : HEAVY-SLICE-READ ( -- )
-   s" HABU_SPARQL_SIZES" GETENV {: text:str :}
+   s" HABU_SPARQL_SIZES" GETENV drop {: text:str :}
    text STR:LEN 0= if exit then
    text [char] / STR:INDEX-OF MATCH option
      none OF HEAVY-SLICE-USAGE ENDOF
