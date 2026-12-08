@@ -187,9 +187,6 @@ ARENA ENTRIES entry
 ARENA BUILDS build
 ARENA LEVELS level
 
-: SOME? ( nullable<a> -- bool )
-   MATCH nullable none OF false ENDOF some OF drop true ENDOF ;MATCH ;
-
 \ ---- rejections ------------------------------------------------------------
 
 \ Rejects the value at its first byte: JSON:REJECT's E-MEMBER text leaves as
@@ -580,7 +577,7 @@ CAST: >PROPERTY ( n -- ^property )
 
 \ At the choice array's `]`, the whole array.
 : CLOSE-CHOICE ( JSON:value ^level -- ) {: v lv:^ :}
-   lv CHOICE-LIST @ SOME? 0= if
+   lv CHOICE-LIST @ NULLABLE:SOME? 0= if
       v lv LEVEL-KEYWORD @ CHOICE-EXPECTED$ CHOICE-FIX$ REJECT
    then
    READING-KEYWORDS lv LEVEL-PHASE ! ;
@@ -758,7 +755,7 @@ CAST: >PROPERTY ( n -- ^property )
       none OF b ROOT-KEYWORDS$ 0 OPEN b BUILD-ROOT ! ENDOF
       some OF {: lv:^ :} e lv EVENT ENDOF
    ;MATCH
-   b BUILD-TOP @ SOME? ;
+   b BUILD-TOP @ NULLABLE:SOME? ;
 
 \ s is the scratch arena.
 : READ-ROOT ( JSON:value bool ^ARENA:arena ^ARENA:arena -- schema )
@@ -945,7 +942,7 @@ ARENA PLACES place
       none OF up w WALK-LAST ! ENDOF
       some OF up swap LANE-PREV ! ENDOF
    ;MATCH
-   ln LANE-FIRST @ PIECE-PREV @ SOME? if exit then
+   ln LANE-FIRST @ PIECE-PREV @ NULLABLE:SOME? if exit then
    ln IDLE ;
 
 : UNLINK-NEXT ( nullable<lane> -- nullable<lane> bool )
@@ -1115,7 +1112,7 @@ $40 constant INTEGER-BIT
 
 \ The text before a listed name, given the name after it: `, ` when there
 \ is one, else ` and `.
-: JOINER ( nullable<a> -- str ) SOME? if s" , " else s"  and " then ;
+: JOINER ( nullable<a> -- str ) NULLABLE:SOME? if s" , " else s"  and " then ;
 
 \ The entry's name quoted, and the joiner when another follows; the next.
 : SAY-ENTRY ( nullable<entry> ^place -- nullable<entry> bool )
@@ -1141,7 +1138,7 @@ $40 constant INTEGER-BIT
    s" ; send an object with member" pl ADD
    nd NODE-REQUIRED @ MATCH nullable
       none OF ENDOF
-      some OF ENTRY-NEXT @ SOME? if s" s" pl ADD then ENDOF
+      some OF ENTRY-NEXT @ NULLABLE:SOME? if s" s" pl ADD then ENDOF
    ;MATCH
    s"  " pl ADD  nd pl SAY-REQUIRED ;
 
@@ -1152,7 +1149,7 @@ $40 constant INTEGER-BIT
    pl PLACE-KIND @ NUMBER-BIT and 0<> t INTEGER-BIT and 0<> and if
       pl WHOLE-FIX$ pl FIX exit
    then
-   t OBJECT-BIT = nd NODE-REQUIRED @ SOME? and if
+   t OBJECT-BIT = nd NODE-REQUIRED @ NULLABLE:SOME? and if
       nd pl SEND-MEMBERS exit
    then
    t dup 1- and 0= if s" send a value of that type" pl FIX exit then
@@ -1297,7 +1294,7 @@ $40 constant INTEGER-BIT
 
 \ The member named ns where only the properties from p on are taken.
 : NOT-NAMED ( ^property str ^place -- ) {: p:^ ns:str pl:^ :}
-   p PROPERTY-NEXT @ SOME? {: many:bool :}
+   p PROPERTY-NEXT @ NULLABLE:SOME? {: many:bool :}
    s" only the member" pl ADD  many if s" s" pl ADD then
    s"  " pl ADD  p pl SAY-NAMES  ns pl FOUND-NAME
    many if s" rename it to one of those or remove it" pl FIX exit then

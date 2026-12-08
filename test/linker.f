@@ -59,13 +59,6 @@ TYPED-VARIABLE BYTES-OK bool
 variable REJECTED
 variable REWOUND
 
-\ Whether a lookup found nothing.
-: ABSENT? ( nullable<n> -- bool )
-   MATCH nullable
-      none OF true ENDOF
-      some OF drop false ENDOF
-   ;MATCH ;
-
 \ The address a string word of the space answers, read with its length cell
 \ and bytes while the space is mapped.
 : CALL$ ( str -- str )
@@ -98,7 +91,7 @@ variable REWOUND
    s" a: MAIN is defined in the space's wordlist under the native shadow" SAY ;
 
 : CASE-B ( -- )
-   MAIN$ XREF-FIND ABSENT? TTRUE
+   MAIN$ XREF-FIND NULLABLE:SOME? TFALSE
    HOST-CHECK
    s" b: after the close hb's dictionary, code and data are as before" SAY ;
 
@@ -184,7 +177,7 @@ variable REWOUND
    -1 FOUND !
    [: BODY-G ;] BUILD
    FOUND @ ND0 @ >= TTRUE
-   G1$ XREF-FIND ABSENT? TTRUE
+   G1$ XREF-FIND NULLABLE:SOME? TFALSE
    HOST-CHECK
    s" g: a build inside a build is rejected and the outer one goes on" SAY ;
 
@@ -357,7 +350,7 @@ variable RAN-L
 
 : CASE-L ( -- )
    [: [: s" : LK-L1 ( -- ) ;" evaluate-closed ;] INTERPRETER:WITHOUT-PACKAGE ;] catch 0 T=
-   s" LK-L1" XREF-FIND ABSENT? TFALSE
+   s" LK-L1" XREF-FIND NULLABLE:SOME? TTRUE
    s" package LK-PB ;package" TEST-EVAL:RC 70 T=
    0 RAN-L !
    s" OPEN-L -1 RAN-L ! package LK-PB ;package" TEST-EVAL:RC 70 T=
@@ -405,7 +398,7 @@ TYPED-VARIABLE SEALED-S bool
    false SEALED-S !
    [: BODY-S ;] BUILD
    SEALED-S @ TTRUE
-   S-ENTRY ABSENT? TTRUE
+   S-ENTRY NULLABLE:SOME? TFALSE
    HOST-CHECK
    s" s: seal-package in a build marks its package's record sealed" SAY ;
 
