@@ -691,7 +691,7 @@ ENUM row-test scoped unscoped untested ;ENUM
       plan from o +ROWS-F from s"  AS " +SQL from alias +TEXT exit
    then
    from s" (SELECT " +SQL
-   rd NULL-PTR = if from s" * " +SQL else from rd ROWS-READ-LIST @ END-OPEN then
+   rd NULL-PTR = if from s" * " +SQL else from rd ROWS-READ-LIST @ NULLABLE:SOME END-OPEN then
    from s" FROM " +SQL plan from o +ROWS-F from s"  AS u" +SQL
    c-test if from s"  WHERE u." +SQL from o ORIGIN-WHERE @ +TEXT then
    o ORIGIN-SCOPE @ {: d:str :}

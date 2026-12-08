@@ -192,7 +192,7 @@ private
       then
       plan PLAN-STATEMENT @ NEW-REL {: w:^ :}
       plan w c +ROWS-CALL  w r CALL-READ-REL !
-   then v r CALL-READ-REL @ END-OPEN ;
+   then v r CALL-READ-REL @ NULLABLE:SOME END-OPEN ;
 
 \ The next alias, for a read of the source, and its rows read where the
 \ source has `rows`, in the statement's allocator: no region's end frees it.

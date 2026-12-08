@@ -1,7 +1,7 @@
 \ write.f - a statement's text, written from its rel into a sink, and a
 \ rel's digest. A sink counts the bytes it is given and appends them to its
-\ vector, unless that is NULL-PTR, so one writing sizes the text and the
-\ next writes it. The writer takes no plan and cannot reject.
+\ vector, if it has one, so one writing sizes the text and the next writes
+\ it. The writer takes no plan and cannot reject.
 \ A rel's digest is SipHash over the bytes the writer writes of it, each
 \ child rel taken as that rel's own digest, one word, in place of its
 \ bytes, so each byte is hashed once however deeply rels nest. Rels
@@ -26,45 +26,66 @@ private
 
 STRUCTURE sink DERIVE addr
    FIELD count n
-   FIELD out ^VEC:vector<u8>
+   FIELD out nullable<VEC:vector<u8>>
 ;STRUCTURE
 
-: NEW-SINK ( ^ALLOC:allocator ^VEC:vector<u8> -- ^sink )
-   {: al:^ out:^ :}
+: NEW-SINK ( ^ALLOC:allocator nullable<VEC:vector<u8>> -- ^sink )
+   {: al:^ out :}
    al [type] sink ALLOC:NEW {: k:^ :}
    0 k SINK-COUNT ! out k SINK-OUT ! k ;
 
 : SINK+ ( ^sink str -- )
    {: k:^ s:str :}
    s STR:LEN k SINK-COUNT +!
-   k SINK-OUT @ NULL-PTR <> if s k SINK-OUT @ VEC:APPEND then ;
+   k SINK-OUT @ MATCH nullable
+      none OF ENDOF
+      some OF s swap VEC:APPEND ENDOF
+   ;MATCH ;
 
 \ The rel's pieces, each its text then its child, and its open text;
 \ children nest.
 : WRITE-REL ( ^sink ^rel -- )
    {: k:^ r:^ :}
-   r REL-FIRST@ begin dup NULL-PTR <> while
-      {: p:^ :} k p PIECE-TEXT @ SINK+ p PIECE-REL @ {: ch:^ :}
-      ch NULL-PTR <> if k ch RECURSE then
-      r p NEXT-PIECE
-   repeat drop
+   r REL-FIRST@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :} k p PIECE-TEXT @ SINK+
+            p PIECE-REL @ MATCH nullable
+               none OF ENDOF
+               some OF {: ch:^ :} k ch RECURSE ENDOF
+            ;MATCH
+            r p NEXT-PIECE true
+         ENDOF
+      ;MATCH
+   while repeat drop
    r OPEN? if k r OPEN$ SINK+ then ;
 
 \ The rel's digest, keyed by k0 k1, kept in its tail; a rel with no tail is
 \ hashed at each call. The arena holds at most one state per nesting level.
 : DIGEST ( ^ARENA:arena n n ^rel -- n )
    {: work:^ k0:n k1:n r:^ :}
-   r REL-TAIL @ {: tl:^ :}
-   tl NULL-PTR = if k0 k1 r OPEN$ SIPHASH:BYTES exit then
+   r REL-TAIL @ MATCH nullable
+      none OF k0 k1 r OPEN$ SIPHASH:BYTES exit ENDOF
+      some OF ENDOF
+   ;MATCH {: tl:^ :}
    tl TAIL-DIGEST @ 0<> if tl TAIL-DIGEST @ exit then
    work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR [type] SIPHASH:state ALLOC:NEW {: sip:^ :}
    sip k0 k1 SIPHASH:INIT
-   r REL-FIRST@ begin dup NULL-PTR <> while
-      {: p:^ :} sip p PIECE-TEXT @ SIPHASH:ABSORB$ p PIECE-REL @ {: ch:^ :}
-      ch NULL-PTR <> if sip work k0 k1 ch RECURSE SIPHASH:ABSORB-WORD then
-      r p NEXT-PIECE
-   repeat drop
+   r REL-FIRST@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :} sip p PIECE-TEXT @ SIPHASH:ABSORB$
+            p PIECE-REL @ MATCH nullable
+               none OF ENDOF
+               some OF {: ch:^ :}
+                  sip work k0 k1 ch RECURSE SIPHASH:ABSORB-WORD
+               ENDOF
+            ;MATCH
+            r p NEXT-PIECE true
+         ENDOF
+      ;MATCH
+   while repeat drop
    r OPEN? if sip r OPEN$ SIPHASH:ABSORB$ then
    sip SIPHASH:FINISH {: h:n :} work mark ARENA:CUT
    h tl TAIL-DIGEST ! h ;
@@ -73,22 +94,36 @@ STRUCTURE sink DERIVE addr
 \ allocating.
 : SQL-LEN ( ^rel -- n )
    {: r:^ :}
-   0 r REL-FIRST@ begin dup NULL-PTR <> while
-      {: p:^ :} p PIECE-TEXT @ STR:LEN + p PIECE-REL @ {: ch:^ :}
-      ch NULL-PTR <> if ch RECURSE + then
-      r p NEXT-PIECE
-   repeat drop
+   0 r REL-FIRST@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :} p PIECE-TEXT @ STR:LEN +
+            p PIECE-REL @ MATCH nullable
+               none OF ENDOF
+               some OF RECURSE + ENDOF
+            ;MATCH
+            r p NEXT-PIECE true
+         ENDOF
+      ;MATCH
+   while repeat drop
    r OPEN$ STR:LEN + ;
 
 \ The rel's copies and those of each child rel it holds, as SQL-LEN walks
 \ them, counted without writing or allocating.
 : COPIES ( ^rel -- n )
    {: r:^ :}
-   r REL-COPIES@ r REL-FIRST@ begin dup NULL-PTR <> while
-      {: p:^ :} p PIECE-REL @ {: ch:^ :}
-      ch NULL-PTR <> if ch RECURSE + then
-      r p NEXT-PIECE
-   repeat drop ;
+   r REL-COPIES@ r REL-FIRST@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :}
+            p PIECE-REL @ MATCH nullable
+               none OF ENDOF
+               some OF RECURSE + ENDOF
+            ;MATCH
+            r p NEXT-PIECE true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
 
 \ The string's bytes from n on.
 : STR-SKIP ( str n -- str )
@@ -127,16 +162,17 @@ STRUCTURE cursors DERIVE addr
    {: v:^ :} v v VEC:COUNT 1- VEC:AT ;
 
 \ The frame stands at the piece's text, or past the last piece at the
-\ open text.
-: AT-PIECE ( ^frame ^piece -- )
-   {: f:^ p:^ :}
-   p f FRAME-PIECE !
-   p NULL-PTR = if PART-OPEN else PART-TEXT then f FRAME-PART ! ;
+\ open text, where it keeps no piece.
+: AT-PIECE ( ^frame nullable<piece> -- )
+   {: f:^ p :}
+   p MATCH nullable
+      none OF PART-OPEN f FRAME-PART ! ENDOF
+      some OF f FRAME-PIECE ! PART-TEXT f FRAME-PART ! ENDOF
+   ;MATCH ;
 
-\ Moves the cursor into the rel, to its first byte; NULL-PTR leaves it.
+\ Moves the cursor into the rel, to its first byte.
 : ENTER-REL ( ^VEC:vector<frame> ^rel -- )
    {: v:^ r:^ :}
-   r NULL-PTR = if exit then
    v VEC:PUSH {: f:^ :} r f FRAME-REL ! 0 f FRAME-OFF !
    f r REL-FIRST@ AT-PIECE ;
 
@@ -145,11 +181,15 @@ STRUCTURE cursors DERIVE addr
 : NEXT-PART ( ^VEC:vector<frame> -- )
    {: v:^ :}
    v INNER {: f:^ :} 0 f FRAME-OFF !
-   f FRAME-REL @ {: r:^ :} f FRAME-PIECE @ {: p:^ :}
+   f FRAME-REL @ {: r:^ :}
    f FRAME-PART @ MATCH part
       text OF PART-CHILD f FRAME-PART ! ENDOF
       child OF
-         f r p NEXT-PIECE AT-PIECE v p PIECE-REL @ ENTER-REL
+         f FRAME-PIECE @ {: p:^ :} f r p NEXT-PIECE AT-PIECE
+         p PIECE-REL @ MATCH nullable
+            none OF ENDOF
+            some OF v swap ENTER-REL ENDOF
+         ;MATCH
       ENDOF
       open OF v v VEC:COUNT 1- VEC:RESIZE ENDOF
    ;MATCH ;

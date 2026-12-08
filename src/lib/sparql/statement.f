@@ -42,8 +42,8 @@ ENUM lifetime lasting framed scratch ;ENUM
 MUTUAL piece cte rel tail texts
 STRUCTURE piece DERIVE addr
    FIELD text str
-   FIELD rel ^rel  \ NULL-PTR for none
-   FIELD next ^piece  \ NULL-PTR at the end of its list
+   FIELD rel nullable<rel>
+   FIELD next nullable<piece>
 ;STRUCTURE
 STRUCTURE cte DERIVE addr
    FIELD name str
@@ -51,20 +51,20 @@ STRUCTURE cte DERIVE addr
    FIELD recursive bool
    FIELD read bool  \ whether a WITH writes it
    FIELD body ^rel
-   FIELD next ^cte
+   FIELD next nullable<cte>
 ;STRUCTURE
-\ A rel's open text lies in a chunk of its texts, none when empty. Its
-\ tail is NULL-PTR until TAIL makes it for a piece, copies or a view, so
-\ a leaf, open text alone, has none.
+\ A rel's open text lies in a chunk of its texts, none when empty. TAIL
+\ makes its tail for a piece, copies or a view, so a leaf, open text
+\ alone, has none.
 STRUCTURE rel DERIVE addr
    FIELD open str
    FIELD texts ^texts
-   FIELD tail ^tail
+   FIELD tail nullable<tail>
 ;STRUCTURE
 \ A rel's pieces, its copies and its digest, which is 0 until taken.
 STRUCTURE tail DERIVE addr
-   FIELD first ^piece  \ NULL-PTR for no piece, as last is
-   FIELD last ^piece
+   FIELD first nullable<piece>
+   FIELD last nullable<piece>
    FIELD copies n
    FIELD digest n
 ;STRUCTURE
@@ -74,17 +74,16 @@ STRUCTURE texts DERIVE addr
    FIELD base ^u8
    FIELD used n
    FIELD size n
-   \ The rel whose open text ends at the used end, NULL-PTR for none.
-   FIELD last ^rel
+   \ The rel whose open text ends at the used end.
+   FIELD last nullable<rel>
    FIELD lifetime lifetime
    FIELD least n  \ the least bytes of its next chunk
 ;STRUCTURE
 ;MUTUAL
 
-\ first and last are NULL-PTR when the list is empty.
 STRUCTURE ctes DERIVE addr
-   FIELD first ^cte
-   FIELD last ^cte
+   FIELD first nullable<cte>
+   FIELD last nullable<cte>
 ;STRUCTURE
 
 \ The bytes of a chunk, unless one text needs more; framed and scratch
@@ -96,7 +95,7 @@ STRUCTURE ctes DERIVE addr
    {: al:^ :}
    al [type] texts ALLOC:NEW {: ts:^ :}
    al ts TEXTS-AL ! NULL-PTR ts TEXTS-BASE ! 0 ts TEXTS-USED !
-   0 ts TEXTS-SIZE ! NULL-PTR ts TEXTS-LAST !
+   0 ts TEXTS-SIZE ! NULLABLE:NONE ts TEXTS-LAST !
    LIFETIME-LASTING ts TEXTS-LIFETIME ! CHUNK-BYTES ts TEXTS-LEAST ! ts ;
 
 \ Scratch texts with no chunk yet, whose first chunk is at least 256
@@ -117,60 +116,77 @@ STRUCTURE ctes DERIVE addr
    {: al:^ name:str as:cte-as rec:bool body:^ :}
    al [type] cte ALLOC:NEW {: c:^ :}
    name c CTE-NAME ! as c CTE-AS ! rec c CTE-RECURSIVE ! true c CTE-READ !
-   body c CTE-BODY ! NULL-PTR c CTE-NEXT ! c ;
+   body c CTE-BODY ! NULLABLE:NONE c CTE-NEXT ! c ;
 
 : NEW-CTES ( ^ALLOC:allocator -- ^ctes )
    {: al:^ :}
    al [type] ctes ALLOC:NEW {: list:^ :}
-   NULL-PTR list CTES-FIRST ! NULL-PTR list CTES-LAST ! list ;
+   NULLABLE:NONE list CTES-FIRST ! NULLABLE:NONE list CTES-LAST ! list ;
 
 \ Appends a CTE of the name, how its body is written, the recursive flag
 \ and the body to the list.
 : +CTE ( ^ALLOC:allocator ^ctes str cte-as bool ^rel -- )
    {: al:^ list:^ name:str as:cte-as rec:bool body:^ :}
-   al name as rec body NEW-CTE {: c:^ :}
-   list CTES-LAST @ {: last:^ :}
-   last NULL-PTR = if c list CTES-FIRST ! else c last CTE-NEXT ! then
+   al name as rec body NEW-CTE NULLABLE:SOME {: c :}
+   list CTES-LAST @ MATCH nullable
+      none OF c list CTES-FIRST ! ENDOF
+      some OF c swap CTE-NEXT ! ENDOF
+   ;MATCH
    c list CTES-LAST ! ;
 
 \ +CTE, the CTE put first in the list: a CTE later entries read goes first.
 : +CTE-FIRST ( ^ALLOC:allocator ^ctes str cte-as bool ^rel -- )
    {: al:^ list:^ name:str as:cte-as rec:bool body:^ :}
    al name as rec body NEW-CTE {: c:^ :}
-   list CTES-FIRST @ {: first:^ :}
-   first c CTE-NEXT !  c list CTES-FIRST !
-   first NULL-PTR = if c list CTES-LAST ! then ;
+   list CTES-FIRST @ {: first :}
+   first c CTE-NEXT !  c NULLABLE:SOME list CTES-FIRST !
+   first MATCH nullable
+      none OF c NULLABLE:SOME list CTES-LAST ! ENDOF
+      some OF drop ENDOF
+   ;MATCH ;
 
 \ A rel of the texts with no text and no tail.
 : NEW-REL ( ^texts -- ^rel )
    {: ts:^ :}
    ts TEXTS-AL @ [type] rel ALLOC:NEW {: r:^ :}
-   NULL-PTR 0 SPAN:MAKE SPAN:$ r REL-OPEN ! ts r REL-TEXTS !
-   NULL-PTR r REL-TAIL ! r ;
+   s" " r REL-OPEN ! ts r REL-TEXTS !
+   NULLABLE:NONE r REL-TAIL ! r ;
 
 \ The rel's tail, made with no piece, copies or digest when it has none.
 : TAIL ( ^rel -- ^tail )
    {: r:^ :}
-   r REL-TAIL @ NULL-PTR = if
-      r REL-TEXTS @ TEXTS-AL @ [type] tail ALLOC:NEW r REL-TAIL !
-   then r REL-TAIL @ ;
+   r REL-TAIL @ MATCH nullable
+      none OF
+         r REL-TEXTS @ TEXTS-AL @ [type] tail ALLOC:NEW
+         dup NULLABLE:SOME r REL-TAIL !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-: REL-FIRST@ ( ^rel -- ^piece )
-   REL-TAIL @ {: t:^ :}
-   t NULL-PTR = if NULL-PTR exit then t TAIL-FIRST @ ;
+: REL-FIRST@ ( ^rel -- nullable<piece> )
+   REL-TAIL @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF TAIL-FIRST @ ENDOF
+   ;MATCH ;
 
-: REL-LAST@ ( ^rel -- ^piece )
-   REL-TAIL @ {: t:^ :}
-   t NULL-PTR = if NULL-PTR exit then t TAIL-LAST @ ;
+: REL-LAST@ ( ^rel -- nullable<piece> )
+   REL-TAIL @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF TAIL-LAST @ ENDOF
+   ;MATCH ;
 
 : REL-COPIES@ ( ^rel -- n )
-   REL-TAIL @ {: t:^ :}
-   t NULL-PTR = if 0 exit then t TAIL-COPIES @ ;
+   REL-TAIL @ MATCH nullable
+      none OF 0 ENDOF
+      some OF TAIL-COPIES @ ENDOF
+   ;MATCH ;
 
 : REL-COPIES! ( n ^rel -- )
    {: k:n r:^ :}
-   k 0= r REL-TAIL @ NULL-PTR = and if exit then
-   k r TAIL TAIL-COPIES ! ;
+   r REL-TAIL @ MATCH nullable
+      none OF k 0<> if k r TAIL TAIL-COPIES ! then ENDOF
+      some OF k swap TAIL-COPIES ! ENDOF
+   ;MATCH ;
 
 : +COPIES ( n ^rel -- )
    {: k:n r:^ :}
@@ -181,27 +197,33 @@ STRUCTURE ctes DERIVE addr
 
 : OPEN? ( ^rel -- bool ) OPEN$ STR:LEN 0<> ;
 
-: LINK-PIECE ( ^rel str ^rel -- )
-   {: r:^ t:str c:^ :}
+: LINK-PIECE ( ^rel str nullable<rel> -- )
+   {: r:^ t:str c :}
    r REL-TEXTS @ TEXTS-AL @ [type] piece ALLOC:NEW {: p:^ :}
-   t p PIECE-TEXT ! c p PIECE-REL ! NULL-PTR p PIECE-NEXT !
-   r TAIL {: tl:^ :} tl TAIL-LAST @ {: last:^ :}
-   last NULL-PTR = if p tl TAIL-FIRST ! else p last PIECE-NEXT ! then
-   p tl TAIL-LAST ! ;
+   t p PIECE-TEXT ! c p PIECE-REL ! NULLABLE:NONE p PIECE-NEXT !
+   p NULLABLE:SOME {: it :} r TAIL {: tl:^ :}
+   tl TAIL-LAST @ MATCH nullable
+      none OF it tl TAIL-FIRST ! ENDOF
+      some OF it swap PIECE-NEXT ! ENDOF
+   ;MATCH
+   it tl TAIL-LAST ! ;
 
 \ Leaves the rel with no open text, so its next byte starts a new range.
 : CLEAR-OPEN ( ^rel -- )
    {: r:^ :}
    r OPEN$ STR:DATA 0 SPAN:MAKE SPAN:$ r REL-OPEN !
    r REL-TEXTS @ {: ts:^ :}
-   ts TEXTS-LAST @ r = if NULL-PTR ts TEXTS-LAST ! then ;
+   ts TEXTS-LAST @ r NULLABLE:SOME = if NULLABLE:NONE ts TEXTS-LAST ! then ;
 
-\ Links one piece of the rel's open text and the child, NULL-PTR for
-\ none, and leaves no open text; no piece when both are empty.
-: END-OPEN ( ^rel ^rel -- )
-   {: r:^ c:^ :}
+\ Links one piece of the rel's open text and the child, if any, and
+\ leaves no open text; no piece when both are empty.
+: END-OPEN ( ^rel nullable<rel> -- )
+   {: r:^ c :}
    r OPEN? if r r OPEN$ c LINK-PIECE r CLEAR-OPEN exit then
-   c NULL-PTR <> if r s" " c LINK-PIECE then ;
+   c MATCH nullable
+      none OF ENDOF
+      some OF drop r s" " c LINK-PIECE ENDOF
+   ;MATCH ;
 
 : USED-END ( ^texts -- ^u8 )
    {: ts:^ :} ts TEXTS-BASE @ ts TEXTS-USED @ + ;
@@ -229,18 +251,18 @@ STRUCTURE ctes DERIVE addr
    ts m k + ROOM? 0= if ts m k + NEW-CHUNK then
    t STR:DATA ts USED-END m BYTE-COPY
    ts USED-END m SPAN:MAKE SPAN:$ r REL-OPEN !
-   m ts TEXTS-USED +! r ts TEXTS-LAST ! ;
+   m ts TEXTS-USED +! r NULLABLE:SOME ts TEXTS-LAST ! ;
 
 \ Goes on with the rel's open text at the used end, room for n more bytes.
 : MOVE-OPEN ( ^rel n -- )
    {: r:^ k:n :}
-   r SHORT? 0= if r NULL-PTR END-OPEN then r k COPY-OPEN ;
+   r SHORT? 0= if r NULLABLE:NONE END-OPEN then r k COPY-OPEN ;
 
 \ Answers n new bytes, zero, at the end of the rel's open text.
 : OPEN-BYTES ( ^rel n -- ^u8 )
    {: r:^ k:n :}
    r REL-TEXTS @ {: ts:^ :}
-   ts TEXTS-LAST @ r = ts k ROOM? and 0= if r k MOVE-OPEN then
+   ts TEXTS-LAST @ r NULLABLE:SOME = ts k ROOM? and 0= if r k MOVE-OPEN then
    r OPEN$ {: t:str :} t STR:DATA t STR:LEN k + SPAN:MAKE SPAN:$ r REL-OPEN !
    ts USED-END k ts TEXTS-USED +! ;
 
@@ -259,13 +281,17 @@ STRUCTURE ctes DERIVE addr
 : +TEXT ( ^rel str -- )
    {: r:^ t:str :}
    t STR:LEN [type] piece width>n <= if r t +SQL exit then
-   r NULL-PTR END-OPEN r t NULL-PTR LINK-PIECE ;
+   r NULLABLE:NONE END-OPEN r t NULLABLE:NONE LINK-PIECE ;
 
-\ The piece after p in the rel's text, NULL-PTR after its last, which a
-\ view's next may pass.
-: NEXT-PIECE ( ^rel ^piece -- ^piece )
+\ The piece after p in the rel's text, none after its last, which a view's
+\ next may pass.
+: NEXT-PIECE ( ^rel ^piece -- nullable<piece> )
    {: r:^ p:^ :}
-   p r REL-LAST@ = if NULL-PTR else p PIECE-NEXT @ then ;
+   p NULLABLE:SOME r REL-LAST@ = if NULLABLE:NONE else p PIECE-NEXT @ then ;
+
+\ Whether the rel's text has a piece.
+: PIECES? ( ^rel -- bool )
+   REL-FIRST@ MATCH nullable none OF false ENDOF some OF drop true ENDOF ;MATCH ;
 
 \ Whether the rel lasts the compile: its texts are lasting.
 : LASTING? ( ^rel -- bool )
@@ -289,12 +315,18 @@ STRUCTURE ctes DERIVE addr
    {: r:^ c:^ :}
    c REL-TEXTS @ r REL-TEXTS @ = c LASTING? or ;
 
-\ Whether a read CTE from c on is recursive.
+\ Whether a read CTE from c on is recursive: the walk stops at the first
+\ one, else past the last.
 : RECURSIVE? ( ^cte -- bool )
-   begin dup NULL-PTR <> while
-      dup CTE-RECURSIVE @ over CTE-READ @ and if drop true exit then
-      CTE-NEXT @
-   repeat drop false ;
+   NULLABLE:SOME begin
+      MATCH nullable
+         none OF NULLABLE:NONE true ENDOF
+         some OF {: c:^ :}
+            c CTE-RECURSIVE @ c CTE-READ @ and
+            if c NULLABLE:SOME true else c CTE-NEXT @ false then
+         ENDOF
+      ;MATCH
+   until MATCH nullable none OF false ENDOF some OF drop true ENDOF ;MATCH ;
 
 \ `WITH ` or `WITH RECURSIVE ` before the first CTE written, true when
 \ none is yet, a comma before any other.
@@ -316,13 +348,20 @@ STRUCTURE ctes DERIVE addr
 : COPY-IN ( ^rel ^rel -- )
    {: r:^ c:^ :}
    c REL-COPIES@ r +COPIES
-   c REL-FIRST@ begin dup NULL-PTR <> while
-      {: p:^ :} r p PIECE-TEXT @ +SQL
-      p PIECE-REL @ {: ch:^ :} ch NULL-PTR <> if
-         r ch LASTS? if r ch END-OPEN else r ch RECURSE then
-      then
-      c p NEXT-PIECE
-   repeat drop
+   c REL-FIRST@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :} r p PIECE-TEXT @ +SQL
+            p PIECE-REL @ MATCH nullable
+               none OF ENDOF
+               some OF {: ch:^ :}
+                  r ch LASTS? if r ch NULLABLE:SOME END-OPEN else r ch RECURSE then
+               ENDOF
+            ;MATCH
+            c p NEXT-PIECE true
+         ENDOF
+      ;MATCH
+   while repeat drop
    c OPEN? if r c OPEN$ +SQL then ;
 
 \ Appends the child's text: copied in when it does not last or is SHORT?
@@ -330,26 +369,30 @@ STRUCTURE ctes DERIVE addr
 : +REL ( ^rel ^rel -- )
    {: r:^ c:^ :}
    r c LASTS? 0= if r c COPY-IN exit then
-   c REL-FIRST@ NULL-PTR = c SHORT? and
-   r OPEN? 0= r REL-TEXTS @ TEXTS-LAST @ r = or and
-   if r c COPY-IN else r c END-OPEN then ;
+   c PIECES? 0= c SHORT? and
+   r OPEN? 0= r REL-TEXTS @ TEXTS-LAST @ r NULLABLE:SOME = or and
+   if r c COPY-IN else r c NULLABLE:SOME END-OPEN then ;
 
 \ Appends to the empty rel the WITH of the read CTEs from first on, if any;
 \ a CTE added or a body replaced after the call is not written.
-: +WITH ( ^rel ^cte -- )
-   {: r:^ first:^ :}
-   true first begin dup NULL-PTR <> while
-      {: none:bool c:^ :}
-      c CTE-READ @ if
-         r none c CTE-SEP$ +SQL r c CTE-NAME @ +SQL
-         r c CTE-AS$ +SQL r c CTE-BODY @ +REL false
-      else none then
-      c CTE-NEXT @
-   repeat drop
+: +WITH ( ^rel nullable<cte> -- )
+   {: r:^ first :}
+   true first begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: lead:bool c:^ :}
+            c CTE-READ @ if
+               r lead c CTE-SEP$ +SQL r c CTE-NAME @ +SQL
+               r c CTE-AS$ +SQL r c CTE-BODY @ +REL false
+            else lead then
+            c CTE-NEXT @ true
+         ENDOF
+      ;MATCH
+   while repeat drop
    0= if r s"  " +SQL then ;
 
 : EMPTY? ( ^rel -- bool )
-   {: r:^ :} r REL-FIRST@ NULL-PTR = r OPEN? 0= and ;
+   {: r:^ :} r PIECES? 0= r OPEN? 0= and ;
 
 \ Appends the text unless the rel is empty.
 : +SEP ( ^rel str -- )
@@ -362,18 +405,18 @@ STRUCTURE ctes DERIVE addr
 
 \ Appends, linked, a view of the child's pieces first through last,
 \ carrying n copies; the child LASTS?. A piece changes only in its next.
-: +SPAN ( ^rel ^rel ^piece ^piece n -- )
-   {: r:^ c:^ p:^ q:^ k:n :}
+: +SPAN ( ^rel ^rel nullable<piece> nullable<piece> n -- )
+   {: r:^ c:^ p q k:n :}
    c REL-TEXTS @ NEW-REL {: v:^ :} v TAIL {: tl:^ :}
    p tl TAIL-FIRST ! q tl TAIL-LAST ! k tl TAIL-COPIES !
-   r v END-OPEN ;
+   r v NULLABLE:SOME END-OPEN ;
 
 \ Appends the child's text so far: a +SPAN of all its pieces when it
 \ LASTS?, else copied in.
 : +VIEW ( ^rel ^rel -- )
    {: r:^ c:^ :}
    r c LASTS? 0= if r c COPY-IN exit then
-   c NULL-PTR END-OPEN
+   c NULLABLE:NONE END-OPEN
    r c c REL-FIRST@ c REL-LAST@ c REL-COPIES@ +SPAN ;
 
 ;package

@@ -631,7 +631,7 @@ private
 \ pieces, and the last piece of each.
 STRUCTURE chain DERIVE addr
    FIELD rel ^rel
-   FIELD ends ^VEC:vector<^piece>
+   FIELD ends ^VEC:vector<nullable<piece>>
 ;STRUCTURE
 
 \ The NULL chain of presented columns cs, of out's texts: column k as a
@@ -640,11 +640,11 @@ STRUCTURE chain DERIVE addr
    {: plan out:^ cs:^ :}
    out REL-TEXTS @ {: ts:^ :} ts TEXTS-AL @ {: al:^ :}
    ts NEW-REL {: ch:^ :}
-   al cs VEC:COUNT [type] ^piece VEC:NEW {: ends:^ :}
+   al cs VEC:COUNT [type] nullable<piece> VEC:NEW {: ends:^ :}
    cs VEC:COUNT 0 ?do
       i 0<> if ch s" ," +SQL then
       cs i VEC:AT {: c:^ :}
-      ch s"  " +SQL plan ch c BINDING-SHAPE @ +NULL ch NULL-PTR END-OPEN
+      ch s"  " +SQL plan ch c BINDING-SHAPE @ +NULL ch NULLABLE:NONE END-OPEN
       ch REL-LAST@ ends i VEC:AT !
    loop
    al [type] chain ALLOC:NEW {: chain:^ :}
@@ -656,21 +656,30 @@ STRUCTURE chain DERIVE addr
    k 0<> if out s" ," +SQL then
    cs k VEC:AT {: c:^ :} plan out c c BINDING-SHAPE @ named +COLUMN-AS ;
 
-: COLUMN-LAST ( ^chain n -- ^piece )
+: COLUMN-LAST ( ^chain n -- nullable<piece> )
    {: c:^ k:n :} c CHAIN-ENDS @ k VEC:AT @ ;
 
-: COLUMN-FIRST ( ^chain n -- ^piece )
+: COLUMN-FIRST ( ^chain n -- nullable<piece> )
    {: c:^ k:n :}
    k 0= if c CHAIN-REL @ REL-FIRST@ exit then
-   c k 1- COLUMN-LAST PIECE-NEXT @ ;
+   c k 1- COLUMN-LAST MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF PIECE-NEXT @ ENDOF
+   ;MATCH ;
 
 \ The bytes of the chain's columns k up to j.
 : RUN-BYTES ( ^chain n n -- n )
    {: c:^ k:n j:n :}
-   c j 1- COLUMN-LAST {: last:^ :}
-   0 c k COLUMN-FIRST begin dup last <> while
-      {: m:n p:^ :} m p PIECE-TEXT @ STR:LEN + p PIECE-NEXT @
-   repeat PIECE-TEXT @ STR:LEN + ;
+   c j 1- COLUMN-LAST {: last :}
+   0 c k COLUMN-FIRST begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :} p PIECE-TEXT @ STR:LEN +
+            p NULLABLE:SOME last = if NULLABLE:NONE false
+            else p PIECE-NEXT @ true then
+         ENDOF
+      ;MATCH
+   while repeat drop ;
 
 \ The first of the columns cs from k on that bindings bs bind, else
 \ their count.

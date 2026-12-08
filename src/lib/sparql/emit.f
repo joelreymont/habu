@@ -525,18 +525,26 @@ private
    ^VEC:vector<u16> -- n n )
    {: plan out:^ sql:^ at:n t:^ list:^ map:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   0 0 list CTES-FIRST @ begin dup NULL-PTR <> while
-      {: k:n h:n c:^ :} false c CTE-READ !
-      k 1+  h c CTE-NAME @ ALIAS-HEAD max  c CTE-NEXT @
-   repeat drop {: n:n top:n :}
+   0 0 list CTES-FIRST @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: k:n h:n c:^ :} false c CTE-READ !
+            k 1+  h c CTE-NAME @ ALIAS-HEAD max  c CTE-NEXT @ true
+         ENDOF
+      ;MATCH
+   while repeat drop {: n:n top:n :}
    plan WORK-AL n [type] ^cte VEC:NEW {: cs:^ :}
    plan WORK-AL top 1+ [type] u32 VEC:NEW {: heads:^ :}
    plan WORK-AL n [type] u32 VEC:NEW {: older:^ :}
-   list CTES-FIRST @ n 0 ?do
-      {: c:^ :} c cs i VEC:AT !
-      heads c CTE-NAME @ ALIAS-HEAD VEC:AT {: head:^ :}
-      head @ older i VEC:AT !  i 1+ >U32 head !  c CTE-NEXT @
-   loop drop
+   0 list CTES-FIRST @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: k:n c:^ :} c cs k VEC:AT !
+            heads c CTE-NAME @ ALIAS-HEAD VEC:AT {: head:^ :}
+            head @ older k VEC:AT !  k 1+ >U32 head !  k 1+ c CTE-NEXT @ true
+         ENDOF
+      ;MATCH
+   while repeat 2drop
    out t WRITE-REL  sql VEC:COUNT {: end:n :}
    sql VEC:BYTES at STR-SKIP heads older cs n 1- map MARK-READS
    n begin dup 0 > while
@@ -551,12 +559,13 @@ private
    0 n 0 ?do cs i VEC:AT @ CTE-READ @ if 1+ then loop  n
    work mark ARENA:CUT ;
 
-\ The statement: the WITH of the read CTEs from first on, NULL-PTR for
-\ none, then t.
-: WITH-REL ( ^plan ^cte ^rel -- ^rel )
-   {: plan first:^ t:^ :}
-   first NULL-PTR = if t exit then
-   plan PLAN-STATEMENT @ NEW-REL dup first +WITH dup t +REL ;
+\ The statement: the WITH of the read CTEs from first on, if any, then t.
+: WITH-REL ( ^plan nullable<cte> ^rel -- ^rel )
+   {: plan first t:^ :}
+   first MATCH nullable
+      none OF t ENDOF
+      some OF drop plan PLAN-STATEMENT @ NEW-REL dup first +WITH dup t +REL ENDOF
+   ;MATCH ;
 
 \ Copies the text: the query's arenas end before the records do.
 : PARAMETER+ ( str u32 ^VEC:vector<PG:parameter> -- )
@@ -647,13 +656,13 @@ private
    NULL-PTR plan PLAN-GRAPHS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
-   plan PLAN-CTES @ {: ctes:^ :}  ctes CTES-FIRST @ {: first:^ :}
+   plan PLAN-CTES @ {: ctes:^ :}  ctes CTES-FIRST @ {: first :}
    plan first t WITH-REL {: r:^ :}
-   al NULL-PTR NEW-SINK {: count:^ :}
+   al NULLABLE:NONE NEW-SINK {: count:^ :}
    count r WRITE-REL
    sql VEC:COUNT {: at:n :}
    sql  at count SINK-COUNT @ +  VEC:RESERVE
-   al sql NEW-SINK {: out:^ :}
+   al sql NULLABLE:SOME NEW-SINK {: out:^ :}
    \ With no CTE read, t is the statement; with all, r; else r less the unread.
    al plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
    plan out sql at t ctes map READ-STATEMENT {: read:n all:n :}
