@@ -419,7 +419,11 @@ out while a call rests or is held. Time is not modelled: a
 resting call may be found due, and a held one its window clear, at any SERVE or
 AWAIT. MODEL puts no cap on resends, so an AWAIT on a call whose
 provider stays away never returns; the spec bounds a start's rests, past which
-every send lands outside the class. Whether the owner follows the caller rule
+every send lands outside the class. MODEL puts no cap on holds either: the
+spec bounds how often a start's sends are held again (MaxReholds), past which
+the send SEND-HELD builds again finds its window with room. Each SERVE that
+holds a send again posts the owner's park, so without the bound the owner's
+counted hints grow with no end. Whether the owner follows the caller rule
 is fixed for a run: one that does unwinds through a finally that CANCELs, then
 AWAITs, each call still started, catching each AWAIT's fault, and may AWAIT
 or CLOSE each landed one; one that does
@@ -433,34 +437,42 @@ With PACE!, a send of a paced call (Paced) whose journal lookup missed may be
 held (PACE-SENSE short): it stays started with no transfer, record or read, its
 due published under the gate, and SENT-SENSE moves the resend machine to held.
 At any SERVE or AWAIT a held call's window may be found short, when it stays
-held, or clear, when SEND-HELD dispatches it from the send machine's sending
-step, which neither looks it up nor holds it again. A stop or CANCEL lands a
+held, or clear, when SEND-HELD builds and paces it again from the send
+machine's building step, which does not look it up and, with `held` in
+HoldKinds, may hold it again. A stop or CANCEL lands a
 held call E-CANCELLED through LAND-CANCELLED; a halt due when its window clears
 is served first, the call still held. HoldKinds bounds which sends may be held,
-by who began them (new, tier or rest). A paced send that claims a transfer has
+by who began them (new, tier, rest or held). A paced send that claims a transfer has
 its charge out on its window (charged) until UNCHARGE gives it back: at its
 reply's head (READ-HEAD), at the end of its transfer (SETTLE-SENSE), at a
-dispatch fault, or on SEND-HELD's pending halt. ChargeDispatched shows that a
+dispatch fault, or as SEND-HELD ends a hold. ChargeDispatched shows that a
 charge is out only while its send is started and dispatched, its record live,
 IdleUncharged that an idle or closed call holds none, and OwnerEndUncharged
 that none is out once the owner has ended: MODEL's OWNER-END, one of the
 owner's AT-EXIT cleanups, gives back the charges of the calls it left started.
+With TIER-RESEND!, ROUTE routes a send whose tier machine is preferred through
+the model's flex state as BUILD builds it, and again as SEND-HELD builds it
+again after feeding the hold's route its end: the state, which FlexState.tla
+models, answers named, probe or unnamed, chosen freely here; unnamed makes the
+tier machine standard. The send feeds its end as it lands (FLEX-LANDED), and
+RouteInFlight shows that only a send in flight feeds it.
 With EndWaits, the owner may wait in the place endwait for a started call's
 transfer to end, its record running, no read of it waiting and the body left
 fitting the hold, so the end comes with no read: src/lib/net/model-test.f's
 DURATION-AT-END waits so before it lands the call. Each turn of that loop
 takes a hint (TASK:WAIT) and then reads CURL:ENDED?, so the owner has SERVEd
 no call since. EndWaitEnds shows that the wait ends: SETTLE wakes the owner at
-the transfer's end. The bounds are each call started once and resting at most once a start, the
-first paced, and a reply of at most two chunks; with two calls, no chunk, rest
-or hold, only the first call's send ending E-TIER (Tiered) and neither's
-ending silent (Silent). The actions
+the transfer's end. The bounds are each call started once, resting at most
+once a start and its sends held again at most once a start, the first paced,
+and a reply of at most two chunks; with two calls, no chunk, rest or hold,
+only the first call's send ending E-TIER (Tiered) and neither's ending silent
+(Silent). The actions
 stand for these words: Start,
 Serve and Await for MODEL's START, SERVE and AWAIT, Close for CLOSE, Cancel
 and Stop for CANCEL and REQUEST-STOP; EndWait and EndWaitStep for the loop
 of TASK:WAIT and CURL:ENDED?; Dispatch for SEND-BEGUN's SEND-MACHINE
 (LOOK-UP, BUILD, PACE-SENSE, DISPATCH, START-LOCKED), or SEND-HELD's from
-DISPATCH, up to END-RUN, after START's BEGIN-CALL,
+BUILD, up to END-RUN, after START's BEGIN-CALL,
 TIER-STANDARD's RESEND-LOCKED or RESEND's RESUME-LOCKED, and, for a cut send
 START or SEND-STANDARD began, on through LAND-CUT and SENT-SENSE's settle;
 LandCut for a cut send SEND-AGAIN or SEND-HELD began: LAND-CUT, its return,
@@ -492,10 +504,13 @@ finish of a transfer; Halt, the halt handling, the unwind and FinallyStep for
 TASK's HALT, DEFER-ENTER, DEFER-LEAVE, HALT-UNWIND and PAUSE and the caller's
 finally; and the owner's park and its counted hints for TASK's WAIT and WAKE.
 
-Check it from the repository root with its three configurations:
+Check it from the repository root with its three configurations. The counts
+below are of the spec before ROUTE's answer was left free and SEND-HELD built
+a held send again: none of the three is checked since.
 
 - `ModelCall.cfg` checks one call whole, its new and tier sends free to be held
-  and resting once, its owner free to wait for its transfer's end, with every
+  and resting once, the send SEND-HELD builds again free to be held again
+  once, its owner free to wait for its transfer's end, with every
   invariant and property: 2,148,951 distinct states.
 - `ModelCall-two.cfg` checks what needs two calls: two calls whose replies have
   no chunk and which neither rest nor are held, the first's send free to end
@@ -526,6 +541,40 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/ModelCall-rests.cfg spec/Mode
 ```
 
 A pass ends "Model checking completed. No error has been found."
+
+
+## FlexState
+
+`FlexState.tla` models one model's flex state (`src/lib/net/model.f`
+FLEX-MACHINE), which the chat and compaction sends that name the model's tier
+with TIER-RESEND! share, whichever call and task send them. Route is ROUTE's
+step under WINDOW-LOCK: open, the send names the tier; out, it names it as the
+probe, numbered, its task the probe's owner, and the state probes; probing, it
+names none. Feed is FLEX-LANDED's step as a routed send ends, served, refused
+(E-TIER) or otherwise, with its ticket, the probe's number for the probe and 0
+for any other: served opens the state, a refusal of an open one makes it out,
+and the probe's end makes a probing one out, while another send's leaves it
+probing. OwnerEnd is a task's OWNER-END, which ends the probe it owns; an
+ended task's sends may still feed their ends, as a later task on its TCB
+AWAITs or SERVEs them (REQUIRE-STARTER), or never (Abandon). It proves that the state probes on one send at
+a time, in flight, of a task that has not ended (ProbeOut), that a send goes
+at the standard tier only while another send is the probe
+(UnnamedWhileProbing) and, with each send's end weakly fair, that a probing
+state leaves probing (ProbeEnds). The bounds are K = 3 sends, alternating
+between two tasks.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/FlexState.cfg spec/FlexState.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/FlexState-other.cfg spec/FlexState.tla
+```
+
+The first must end "Model checking completed. No error has been found."
+`FlexState-other.cfg` must fail: NoOtherEnd is violated by a run in which a
+send that is not the probe ends while the state probes, which leaves it
+probing. Neither is checked yet.
+
 
 ## ProfClock
 
