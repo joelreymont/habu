@@ -22,16 +22,23 @@
 \ as one table `(SELECT ... OFFSET 0)`, unless r has no condition and its
 \ FROM is a stand or nothing, then laterals; the CTE below is a stand too.
 \
+\ A copied value that calls EXISTS outside an aggregate becomes a stand's
+\ column before the first value that reads it, so a row evaluates that EXISTS
+\ once, hashed where PostgreSQL can hash it. A FILTER applied before that
+\ value, or where no value reads it, reads a copy: a whole conjunct stays a
+\ semi or anti join, and any other read evaluates the EXISTS again.
+\
 \ Values that call RAND, UUID or STRUUID are columns of a derived table of
 \ the bindings so far, one table for a run of them, read through a
 \ materialized CTE: PostgreSQL may run a lateral once or serve it from a
 \ Memoize cache, which would give rows one value. The run ends before a
-\ value that builds, reads one of its values or would be a lateral's column,
-\ before a FILTER that may apply early reads one, and at a variable the
-\ substitution binds; a value copied in the run is a column of the table
-\ too. Each of the group's FILTERs that may apply early holds in that table,
-\ or in a stand, which no condition outside it reaches. A volatile value that
-\ calls EXISTS reads a stand, whose row that EXISTS's own draws read.
+\ value that builds, reads one of its values or a copied EXISTS value, or
+\ would be a lateral's column, before a FILTER that may apply early reads
+\ one, and at a variable the substitution binds; a value copied in the run
+\ is a column of the table too. Each of the group's FILTERs that may apply
+\ early holds in that table, or in a stand, which no condition outside it
+\ reaches. A volatile value that calls EXISTS reads a stand, whose row that
+\ EXISTS's own draws read.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -66,11 +73,12 @@ private
 ENUM run-state idle lateral open open-lateral volatile both ;ENUM
 
 \ A run's state, set only by NEW-EXTENSION and the words below; its open
-\ lateral's text, alias and the variables reading it; its volatile variables.
+\ lateral's text, alias and the variables reading it; its volatile variables;
+\ its copied variables that call EXISTS and are no stand's columns yet.
 STRUCTURE extension DERIVE addr
    FIELD state run-state
    FIELD lateral ^rel FIELD alias str FIELD inside ^VEC:vector<n>
-   FIELD volatile ^VEC:vector<n>
+   FIELD volatile ^VEC:vector<n> FIELD asked ^VEC:vector<n>
 ;STRUCTURE
 
 : LATERAL-OPEN? ( ^extension -- bool )
@@ -121,7 +129,7 @@ STRUCTURE extension DERIVE addr
       idle OF RUN-STATE-IDLE ENDOF  lateral OF RUN-STATE-LATERAL ENDOF
       open OF RUN-STATE-IDLE ENDOF  open-lateral OF RUN-STATE-LATERAL ENDOF
       volatile OF RUN-STATE-IDLE ENDOF  both OF RUN-STATE-LATERAL ENDOF
-   ;MATCH ext EXTENSION-STATE ! ;
+   ;MATCH ext EXTENSION-STATE !  INDEXES ext EXTENSION-ASKED ! ;
 
 : JOIN-MADE ( ^extension -- )
    {: ext:^ :} ext EXTENSION-STATE @ MATCH run-state
@@ -324,6 +332,7 @@ STRUCTURE extension DERIVE addr
    ext EXTENSION-STATE !
    NULL-PTR ext EXTENSION-LATERAL !  s" " ext EXTENSION-ALIAS !
    INDEXES ext EXTENSION-INSIDE !  INDEXES ext EXTENSION-VOLATILE !
+   INDEXES ext EXTENSION-ASKED !
    ext ;
 
 \ Whether a variable at or below node n is one of the list.
@@ -399,6 +408,13 @@ STRUCTURE extension DERIVE addr
    work mark ARENA:CUT
    plan b r RELATION-WHERE @ +OUTER true ;
 
+\ An EXISTS call ends the walk found; the walk skips an aggregate call, which
+\ a copy reads as a column of the grouped SELECT.
+: COPIED-EXISTS ( bool ^syntax n -- bool n )
+   {: found:bool state leaf:n :}
+   state leaf AGGREGATE-CALL? if found 0 exit then
+   found state leaf EXISTS-LEAF ;
+
 \ Binds ?x of `(e AS ?x)` or BIND(e AS ?x), item it, in r if read after it; one
 \ lateral's columns cannot read each other, so e reading the open one closes it.
 : +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^extension -- )
@@ -412,26 +428,33 @@ STRUCTURE extension DERIVE addr
    plan it var READ-AFTER? 0= if exit then
    volatile if false state value [: EXISTS-LEAF ;] WALK else false then
    {: asks:bool :}
+   plan ext EXTENSION-ASKED @ value READS-OF? {: rereads:bool :}
    plan PLAN-ROW @ {: enclosing:str :}
    plan ext EXTENSION-VOLATILE @ value READS-OF? if
       plan r ext grouped CLOSE-VOLATILE
    then
-   plan r ext var value +VARIABLE if exit then
-   builds asks or volatile if plan r filters ext EARLY-READS-VOLATILE? or then if
+   \ A settled IF that builds is a copy, bound here with no stand; one that
+   \ reads a copied EXISTS value copies the stand's column, bound below.
+   rereads 0= if plan r ext var value +VARIABLE if exit then then
+   builds asks or rereads or
+   volatile if plan r filters ext EARLY-READS-VOLATILE? or then if
       plan r ext grouped CLOSE-VOLATILE
    then
-   volatile builds or if
+   volatile builds or rereads or if
       filters VEC:COUNT {: pending:n :}
       plan r filters +EARLY-FILTERS
       builds if
          ext SETTLED? 0= r RELATION-WHERE @ CLAUSE-EMPTY? 0= or
          filters VEC:COUNT pending <> or
-      else asks then if
+      else asks then rereads ext EXTENSION-ASKED @ LEN 0<> and or if
          plan r ext CLOSE-LATERAL
          plan it r value +STAND asks if plan PLAN-ROW ! else drop then
          ext STAND-MADE
       then
    then
+   rereads if plan r ext var value +VARIABLE if
+      enclosing plan PLAN-ROW ! exit
+   then then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r value VALUE-OVER
    volatile builds or 0= ext VOLATILE-PENDING? and if
@@ -458,6 +481,9 @@ STRUCTURE extension DERIVE addr
    else
       plan r var o +COPIED
       inside if plan ext var +INSIDE then
+      false state value [: COPIED-EXISTS ;] WALK if
+         plan ext EXTENSION-ASKED @ var +INDEX ext EXTENSION-ASKED !
+      then
    then then
    work mark ARENA:CUT
    r RELATION-BINDINGS @ LAST {: b:^ :}
