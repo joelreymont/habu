@@ -5245,6 +5245,12 @@ HEAVY-SLICE-READ
    CHOICE-STORE al PAIR-SQL {: rand:str :}
    rand s" t2.v1 = ((sparql.lcase(1048576," STR:CONTAINS? TTRUE
    rand s" OFFSET 0) AS a)" STR:COUNT-SUB 0 T=
+   s" a text of a volatile EXISTS holds it once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(STR(EXISTS { <urn:x:1> <urn:un> ?m FILTER(RAND() < 0.5) }))) }"
+   CHOICE-STORE al PAIR-SQL s" EXISTS" STR:COUNT-SUB 1 T=
+   s" a text of STR of a volatile test draws once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(STR(RAND() < 0.5))) }"
+   CHOICE-STORE al PAIR-SQL s" sparql.rand(" STR:COUNT-SUB 1 T=
    s" a settled IF nests only through the arm it takes" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:un> ?o FILTER(?o = LCASE(IF(isIRI(?s), ?o, SUBSTR(LCASE(?o), 1)))) }"
    CHOICE-STORE al PAIR-SQL s" OFFSET 0) AS a)" STR:COUNT-SUB 0 T=

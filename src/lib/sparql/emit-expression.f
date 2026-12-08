@@ -20,7 +20,8 @@
 \ NULL where an argument is. An argument holding them is built so only
 \ where its size is within the share of the byte limit, so no text its build
 \ or its generic call makes passes it; else it is the generic call's, which
-\ fails with SQLSTATE 54000 where one does. The size is a column's or
+\ fails with SQLSTATE 54000 where one does. One holding a volatile call is
+\ the generic call's alone, drawn once for each row. The size is a column's or
 \ STR's bytes, a literal's, three times an LCASE's or UCASE's argument's,
 \ the sum of CONCAT's arguments'. A NULL text's is NULL, which takes the
 \ generic call, and 0 in an IF's, COALESCE's or STR's size, as is an
@@ -791,13 +792,19 @@ defer +IS-BOUND ( ^plan ^binding -- )
       next
    repeat drop false ;
 
-\ Native text e, not LEAF?, its size, build and generic call each written.
+\ Native text e, not LEAF? and not VOLATILE?, its size, build and generic
+\ call each written.
 : BOUNDED+ ( ^plan n ^form -- )
    {: plan e:n f:^ :}
    plan s" CASE WHEN " SQL+ plan e f [: LEAF-BYTES+ ;] MAX-BYTES+
    plan s" <=" SQL+ plan 0 SHARE+ plan s"  THEN " SQL+ plan e f PLAIN+
    plan s"  ELSE (" SQL+ plan e f GENERIC-TEXT+
    plan s" )->>'value' END" SQL+ ;
+
+\ Native text e, VOLATILE?, as its generic call's value.
+: CALL-VALUE+ ( ^plan n ^form -- )
+   {: plan e:n f:^ :}
+   plan s" ((" SQL+ plan e f GENERIC-TEXT+ plan s" )->>'value')" SQL+ ;
 
 \ Leaf e as column vK of the sub-SELECT, K its place, written as itself: its
 \ mark is cleared first.
@@ -811,9 +818,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ :}
    plan e f MOST-BYTES plan PLAN-SHARE @ <= if plan e f PLAIN+ exit then
    plan TREE {: state :}
-   state e VOLATILE? if
-      plan s" ((" SQL+ plan e f GENERIC-TEXT+ plan s" )->>'value')" SQL+ exit
-   then
+   state e VOLATILE? if plan e f CALL-VALUE+ exit then
    state e HOLDS-EXISTS? state state e NODE-A@ NESTS? 0= and if
       plan s" (" SQL+ plan e f BOUNDED+ plan s" )" SQL+ exit
    then
@@ -827,6 +832,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ :}
    f LEAF? if plan e f LEAF+ exit then
    plan e f NESTED? if plan e f NESTED+ exit then
+   plan TREE e VOLATILE? if plan e f CALL-VALUE+ exit then
    plan s" (" SQL+ plan e f BOUNDED+ plan s" )" SQL+ ;
 
 \ text as a LIKE pattern, `\`, `%` and `_` escaped, `%` before unless it
