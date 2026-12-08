@@ -21,8 +21,7 @@
 \ 65,535 one PostgreSQL call takes. A `rows` call's strings are parameters
 \ while the statement has room for them, so a call read many times writes
 \ them once; PostgreSQL inlines the function and plans on their values. The
-\ store does not say their types, so they are untyped. A compile for a sets
-\ statement, which takes the same parameters, writes each call's literals.
+\ store does not say their types, so they are untyped.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f
@@ -482,7 +481,7 @@ private
 : +ROWS-F ( ^plan ^rel ^origin -- )
    {: plan v:^ o:^ :}
    o ORIGIN-CALL @ {: k:n :}
-   k 0< plan PLAN-SPLIT @ or if v o ORIGIN-ROWS @ +TEXT exit then
+   k 0< if v o ORIGIN-ROWS @ +TEXT exit then
    plan PLAN-CALLS @ k VEC:AT {: r:^ :}
    r CALL-READ-REL @ NULL-PTR = if
       plan PLAN-STORE @ STORE-CALLS @ k VEC:AT {: c:^ :}
@@ -500,19 +499,15 @@ private
    v VEC:BYTES at STR-SKIP map kept RENUMBER {: len:n :}
    v at len + VEC:RESIZE ;
 
-\ Keeps the parameters the statement from sql's offset reads or, unless
-\ sets is NULL-PTR, the sets statement from its offset does, and rewrites
-\ both by one map; answers it, each parameter's new number, 0 for unread.
-: READ-PARAMETERS ( ^plan ^VEC:vector<u8> n ^VEC:vector<u8> n
-      -- ^VEC:vector<u16> )
-   {: plan sets:^ from:n sql:^ at:n :}
+\ Keeps the parameters the statement from sql's offset reads and rewrites
+\ it by a map; answers it, each parameter's new number, 0 for unread.
+: READ-PARAMETERS ( ^plan ^VEC:vector<u8> n -- ^VEC:vector<u16> )
+   {: plan sql:^ at:n :}
    plan AL plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
    sql VEC:BYTES at STR-SKIP map MARK-READ
-   sets NULL-PTR <> if sets VEC:BYTES from STR-SKIP map MARK-READ then
    map NUMBER-MARKED {: kept:n :}
    kept map VEC:COUNT = if map exit then
    sql at map kept RENUMBER-IN
-   sets NULL-PTR <> if sets from map kept RENUMBER-IN then
    map ;
 
 ;package

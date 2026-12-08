@@ -931,8 +931,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan NEXT-ALIAS {: name:str :} name d DATA-SET-NAME !
    plan PLAN-CTES @ {: cs:^ :}
    plan [: plan AL cs name CTE-AS-MATERIALIZED false
-      plan d DATA-SET-TERMS @ TERMS-TABLE +CTE ;] IN-STATEMENT
-   true cs CTES-LAST @ CTE-DATA ! name ;
+      plan d DATA-SET-TERMS @ TERMS-TABLE +CTE ;] IN-STATEMENT name ;
 
 \ Appends that the value before it, the column slot's or its digest f's
 \ unless f is empty, is one of the list's: IN it, or = ANY of set d's CTE.

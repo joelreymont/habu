@@ -23,25 +23,6 @@
 \ found Y; FIX`, the query's line L and a caret under column C, and no
 \ quotation is run or record pushed. A description or keys text not in its
 \ format throws JSON:E-MEMBER.
-\ SPARQL:COMPILE-SETS takes what COMPILE takes and a second vector before
-\ it, and answers as COMPILE does, a rejection's text in the second
-\ vector. True: the first vector gets the sets statement and the second
-\ the main statement. A set is a CTE the compile hoists AS MATERIALIZED,
-\ its columns typed by the description, whose body reads no other CTE but
-\ one of a VALUES column's terms, which each statement that reads it holds
-\ (src/lib/sparql/emit-sets.f); nothing is appended to the first vector
-\ where the query has none, and the main statement is then COMPILE's but
-\ that it writes each `rows` call's strings as literals.
-\ The sets statement holds the sets as CTEs and answers one row: for each
-\ set in order, one array per column, of the column's type, `{}` for no
-\ row, a set's arrays aligned by one scan of it. The main statement reads
-\ each set as `unnest($k::type[], ...)` of its arrays: its parameters are
-\ the ones the records hold, $1 to $n, which the sets statement
-\ also takes, then each answered array in the row's order from $n+1, as
-\ text, its type given by the statement. The host runs both in one
-\ transaction that sees one state, REPEATABLE READ, sets statement first,
-\ so PostgreSQL plans the main statement's joins on each set's actual
-\ count of rows, which it cannot estimate for a materialized CTE.
 \ SPARQL:LITERAL+ appends UTF-8 text as a string literal that reads back
 \ as exactly that text, and SPARQL:TYPED-LITERAL+ as a literal of the
 \ datatype whose IRI it is given. Each throws SPARQL:E-LITERAL, appending
@@ -125,29 +106,15 @@ public
 : PARSE ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] -- bool )
    [: PARSE-WITH ;] ARENA:WITH ;
 
-private
-
-\ COMPILE-SETS, one statement where sets is NULL-PTR.
-: COMPILE-WITH ( ^query ^store str ^VEC:vector<u8> ^VEC:vector<u8>
-      ^VEC:vector<PG:parameter> -- bool )
-   {: q:^ store:^ keys:str sets:^ sql:^ params :}
+: COMPILE ( ^query ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
+      -- bool )
+   {: q:^ store:^ keys:str sql:^ params :}
    q @ QUERY-UNMAKE {: state:^ :}
-   [: state store keys sets sql params COMPILE-SETS-IN ;] catch
+   [: state store keys sql params COMPILE-IN ;] catch
    {: rc:n :}
    rc 0= if true exit then
    rc E-QUERY <> if rc throw then
    E-QUERY REASON:TEXT$ sql VEC:APPEND false ;
-
-public
-
-: COMPILE ( ^query ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
-      -- bool )
-   {: q:^ store:^ keys:str sql:^ params :}
-   q store keys NULL-PTR sql params COMPILE-WITH ;
-
-: COMPILE-SETS ( ^query ^store str ^VEC:vector<u8> ^VEC:vector<u8>
-      ^VEC:vector<PG:parameter> -- bool )
-   COMPILE-WITH ;
 
 private
 

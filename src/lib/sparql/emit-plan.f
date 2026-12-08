@@ -347,7 +347,6 @@ STRUCTURE walk DERIVE addr
    FIELD b n  \ the variable of the steps' second end
    FIELD body ^rel  \ the steps' query, which pairs reads or names
    FIELD once bool  \ pairs is a CTE
-   FIELD pairs-cte ^cte  \ that CTE where once
    FIELD start n  \ the form of the steps' first end
    FIELD end n  \ the form of the steps' second end
    FIELD rooted bool  \ the steps hold an, the start's columns of the end's root
@@ -621,7 +620,6 @@ STRUCTURE plan DERIVE addr
    \ The branches unions outside any region keep, NULL-PTR until the first.
    FIELD unions ^region
    FIELD ctes ^ctes  \ the statement's
-   FIELD split bool  \ a sets statement is asked for: only it reads set columns
    FIELD aggregates ^VEC:vector<aggregate>
    FIELD constant known-term  \ a node's term, refilled by each call
    FIELD key-name ^VEC:vector<u8>  \ a constant's key name, refilled per call

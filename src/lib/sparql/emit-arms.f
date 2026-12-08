@@ -53,7 +53,6 @@ require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-item.f
 require src/lib/sparql/emit-reads.f
-require src/lib/sparql/emit-sets.f
 
 package SPARQL
 private
@@ -272,8 +271,8 @@ private
 : HOIST ( ^plan ^relation cte-as -- str )
    {: plan r:^ as:cte-as :}
    plan NEXT-ALIAS {: name:str :}
-   plan [: plan AL plan PLAN-CTES @ name as false plan r SUBSELECT drop +CTE
-      plan r RELATION-SET ;] IN-STATEMENT name ;
+   plan [: plan AL plan PLAN-CTES @ name as false plan r SUBSELECT drop +CTE ;]
+      IN-STATEMENT name ;
 
 \ Appends to the plan's ctes r's distinct solutions as a materialized CTE;
 \ answers its name.
@@ -284,7 +283,6 @@ private
       plan NEW-SQL dup s" (SELECT DISTINCT * FROM " +TEXT
       dup plan r SUBSELECT drop +REL dup s"  AS p)" +TEXT >r
       plan AL plan PLAN-CTES @ name CTE-AS-MATERIALIZED false r> +CTE
-      plan r RELATION-SET
    ;] IN-STATEMENT name ;
 
 \ r's bindings of the item's variables, in the work arena.

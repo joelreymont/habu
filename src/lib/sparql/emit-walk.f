@@ -62,7 +62,6 @@ require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-item.f
 require src/lib/sparql/emit-reads.f
 require src/lib/sparql/emit-arms.f
-require src/lib/sparql/emit-sets.f
 
 package SPARQL
 private
@@ -144,7 +143,7 @@ private
    w WALK-ONCE @ 0= if exit then
    plan w s" p" WALK-CTE-NAME {: n:str :}
    plan [: plan AL plan PLAN-CTES @ n CTE-AS-MATERIALIZED false w WALK-PAIRS @
-      +CTE plan PLAN-CTES @ CTES-LAST @ w WALK-PAIRS-CTE ! ;] IN-STATEMENT
+      +CTE ;] IN-STATEMENT
    plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
 
 \ The part of b, a binding of the steps' start, of shape x's root, where it is
@@ -1045,28 +1044,10 @@ STRUCTURE term-list DERIVE addr
       then
    then plan v r +FROM-WHERE ;
 
-\ Where the plan splits, the walk's pairs CTE is a set of the columns +PAIRS
-\ writes, the forms' types, or of the empty steps' terms a and b.
-: PAIRS-SET ( ^plan ^walk -- )
-   {: plan w:^ :}
-   plan PLAN-SPLIT @ 0= if exit then
-   w WALK-PAIRS-CTE @ {: c:^ :}
-   plan c START-SET
-   w WALK-STEPS @ NULL-PTR = if
-      c s" a" s" jsonb" +SET-COL c s" b" s" jsonb" +SET-COL exit
-   then
-   plan w A-READ? if c s" a" plan w WALK-START @ FORM-TYPE +SET-COL then
-   plan w WALK-END @ FORM-TYPE {: end:str :}
-   c s" b" end +SET-COL
-   plan w AN-READ? 0= if exit then
-   c s" an" end +SET-COL
-   w WALK-GUARDED @ if c s" ag" s" boolean" +SET-COL then ;
-
 \ Writes the steps into the walk's body after SEEDS, whose form SEED-SHAPE
 \ reads: holding an, one pass's branch each.
 : WRITE-STEPS ( ^plan ^walk -- )
    {: plan w:^ :}
-   w WALK-ONCE @ if plan w PAIRS-SET then
    w WALK-STEPS @ {: rp:^ :}
    rp NULL-PTR = if exit then
    w WALK-BODY @ {: v:^ :}

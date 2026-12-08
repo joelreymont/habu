@@ -45,7 +45,6 @@ require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-item.f
 require src/lib/sparql/emit-reads.f
 require src/lib/sparql/emit-alias.f
-require src/lib/sparql/emit-sets.f
 require src/lib/sparql/emit-fold.f
 require src/lib/sparql/emit-aggregate.f
 require src/lib/sparql/emit-branch-aggregate.f
@@ -481,11 +480,11 @@ private
    then
    params PARAMETER+ ;
 
-\ Appends the statement, counted first so the arena holds no copy, and the
-\ sets statement unless sets is NULL-PTR; pushes params' records, $1 first.
+\ Appends the statement, counted first so the arena holds no copy, and
+\ pushes to params a record of each parameter it reads, $1 first.
 : EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
-   ^VEC:vector<u8> ^VEC:vector<PG:parameter> -- )
-   {: state store:^ members:^ sets:^ sql:^ params :}
+   ^VEC:vector<PG:parameter> -- )
+   {: state store:^ members:^ sql:^ params :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] plan ALLOC:NEW {: plan:^ :}
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
@@ -501,7 +500,6 @@ private
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
    al plan PLAN-SPARE REUSING-ALLOCATOR {: lasting:^ :}
-   sets NULL-PTR <> plan PLAN-SPLIT !
    lasting NEW-CTES plan PLAN-CTES ! lasting NEW-TEXTS plan PLAN-TEXTS !
    plan TEXTS plan PLAN-STATEMENT ! plan TEXTS plan PLAN-LEAVES !
    plan NEW-SQL plan PLAN-EMPTY !
@@ -540,9 +538,6 @@ private
    NULL-PTR plan PLAN-GRAPHS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
-   sets NULL-PTR <> if sets VEC:COUNT else 0 then {: from:n :}
-   sets NULL-PTR <> if plan sets SPLIT-SETS then
-   \ SPLIT-SETS rewrites the set CTEs, so the WITH is written after it.
    plan PLAN-CTES @ CTES-FIRST @ {: first:^ :}
    first NULL-PTR <> if
       plan PLAN-STATEMENT @ NEW-REL dup first +WITH dup t +REL
@@ -552,7 +547,7 @@ private
    sql VEC:COUNT {: at:n :}
    sql  at count SINK-COUNT @ +  VEC:RESERVE
    al sql NEW-SINK r WRITE-REL
-   plan sets from sql at READ-PARAMETERS {: map:^ :}
+   plan sql at READ-PARAMETERS {: map:^ :}
    map VEC:COUNT 0 ?do
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
    loop ;
@@ -564,32 +559,25 @@ INSTALL-EMIT
 
 \ Emits a fork of the query on the store and the members the keys text
 \ lists, read with the scratch cut back to its mark before the emit.
-: COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<u8>
+: COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8>
       ^VEC:vector<PG:parameter> n -- )
-   {: state:^ store:^ keys:str sets:^ sql:^ params scratch:n :}
+   {: state:^ store:^ keys:str sql:^ params scratch:n :}
    state SYNTAX-WORK @ {: work:^ :}
    state SYNTAX-FORK {: fork:^ :}
    keys store state SYNTAX-ARENA @ work READ-MEMBERS {: members:^ :}
    work scratch ARENA:CUT
-   fork store members sets sql params EMIT ;
+   fork store members sql params EMIT ;
 
 \ Compiles in frames of the query's arena and of its scratch, both cut on
-\ return, so the parse's bytes and position stay as they were; the sets
-\ statement goes to sets unless it is NULL-PTR.
-: COMPILE-SETS-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<u8>
-      ^VEC:vector<PG:parameter> -- )
-   {: state:^ store:^ keys:str sets:^ sql:^ params :}
+\ return, so the parse's bytes and position stay as they were.
+: COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
+      -- )
+   {: state:^ store:^ keys:str sql:^ params :}
    state SYNTAX-ARENA @ {: arena:^ :}
    state SYNTAX-WORK @ {: work:^ :}
    arena ARENA:MARK {: at:n :}
    work ARENA:MARK {: scratch:n :}
-   [: state store keys sets sql params scratch COMPILE-FORK ;]
+   [: state store keys sql params scratch COMPILE-FORK ;]
    [: work scratch ARENA:CUT  arena at ARENA:CUT ;] finally ;
-
-\ COMPILE-SETS-IN with no sets statement: one statement.
-: COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
-      -- )
-   {: state:^ store:^ keys:str sql:^ params :}
-   state store keys NULL-PTR sql params COMPILE-SETS-IN ;
 
 ;package

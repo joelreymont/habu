@@ -1,13 +1,10 @@
 # SPARQL
 
 `src/lib/sparql.f` compiles a read-only SPARQL query to one parameterized
-PostgreSQL statement over the store a host describes, or with COMPILE-SETS to
-two: a sets statement that reads first the sets of rows the statement would
-hold as materialized CTEs, and the main statement, which takes their rows as
-array parameters, so PostgreSQL plans its joins on their actual row counts.
-Habu parses the query and builds the SQL; PostgreSQL evaluates it. The
-library owns no connection and no copy of the data: the host runs the
-statements in its own transaction over its own tables and views.
+PostgreSQL statement over the store a host describes. Habu parses the query
+and builds the SQL; PostgreSQL evaluates it. The library owns no connection
+and no copy of the data: the host runs the statement in its own transaction
+over its own tables and views.
 
 ## Entry
 

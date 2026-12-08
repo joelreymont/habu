@@ -4,9 +4,8 @@
 \ has one, whose text it stands for; the open text is the bytes copied in
 \ since the last piece, which the next piece takes as its string; a cte is
 \ one WITH entry, its name and body, a rel that reads only the CTEs before
-\ it in the list, and, for one a hoist wrote as a set of rows, its
-\ columns; a ctes is a list of CTEs in written order, which a rel holds as
-\ the text of its WITH. A WITH is WITH RECURSIVE when one of its CTEs is
+\ it in the list; a ctes is a list of CTEs in written order, which a rel
+\ holds as the text of its WITH. A WITH is WITH RECURSIVE when one of its CTEs is
 \ recursive. A rel's copies are the hidden bytes behind the text copied
 \ into it, open or since turned into pieces: those of the expressions
 \ PostgreSQL copies in for the derived tables' columns that text reads, and
@@ -28,7 +27,6 @@
 \ caller passes.
 
 require src/lib/allocator.f
-require src/lib/vector.f
 
 package SPARQL
 private
@@ -39,9 +37,6 @@ ENUM cte-as plain materialized inlined ;ENUM
 \ How long a texts' rels last: the compile, while the innermost frame is
 \ open, or less.
 ENUM lifetime lasting framed scratch ;ENUM
-
-\ A column of a set: its name and SQL type, empty where not known.
-STRUCTURE set-col DERIVE addr FIELD name str FIELD type str ;STRUCTURE
 
 MUTUAL piece cte rel tail texts
 STRUCTURE piece DERIVE addr
@@ -55,10 +50,6 @@ STRUCTURE cte DERIVE addr
    FIELD recursive bool
    FIELD body ^rel
    FIELD next ^cte
-   \ The body's columns in order where a hoist wrote it as a set of rows,
-   \ else NULL-PTR.
-   FIELD set ^VEC:vector<set-col>
-   FIELD data bool  \ the body is a VALUES column's terms, reading no table
 ;STRUCTURE
 \ A rel's open text lies in a chunk of its texts, none when empty. Its
 \ tail is NULL-PTR until TAIL makes it for a piece, copies or a view, so
@@ -124,8 +115,7 @@ STRUCTURE ctes DERIVE addr
    {: al:^ name:str as:cte-as rec:bool body:^ :}
    al [type] cte ALLOC:NEW {: c:^ :}
    name c CTE-NAME ! as c CTE-AS ! rec c CTE-RECURSIVE !
-   body c CTE-BODY ! NULL-PTR c CTE-NEXT ! NULL-PTR c CTE-SET !
-   false c CTE-DATA ! c ;
+   body c CTE-BODY ! NULL-PTR c CTE-NEXT ! c ;
 
 : NEW-CTES ( ^ALLOC:allocator -- ^ctes )
    {: al:^ :}
