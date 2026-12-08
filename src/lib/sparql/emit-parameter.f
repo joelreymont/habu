@@ -3,9 +3,9 @@
 \ The text PostgreSQL reads decides the parameters: while compiling, a
 \ parameter's number is provisional; EMIT keeps those the written statement
 \ reads, numbered in ascending provisional order, so each keeps or lowers
-\ its number and a rewrite is never longer. One pass over the text marks
-\ the parameters it reads; where one is unread, a second rewrites each
-\ reference in place.
+\ its number and a rewrite is never longer. The pass that finds the CTEs
+\ the statement reads marks the parameters it reads; where one is unread, a
+\ second rewrites each reference in place.
 \
 \ The description's texts, a slot's `term`, a source's `graph` and a key
 \ set's keys, are string literals: the host wrote them, store.f checked
@@ -166,9 +166,9 @@ private
    args plan PLAN-ARGUMENTS !  texted plan PLAN-TEXTED !
    table strings INTERNS-TABLE !  arena strings INTERNS-ARENA ! ;
 
-\ The offset of the first unquoted identifier from the offset, where a
-\ token starts in plain state, on; else the text's length.
-: NEXT-IDENTIFIER ( str n -- n )
+\ The offset, from the offset on where a plain-state token starts, of the
+\ first unquoted identifier or `$` and digit; else the text's length.
+: NEXT-READ ( str n -- n )
    {: t:str at:n :}
    t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
    SQL-CLASSES BYTE-VIEW {: cls:^ :}
@@ -178,19 +178,10 @@ private
       else c SQL-LETTER >= if
          c SQL-E = t p 1+ BYTE-AT [char] ' = and 0= if p exit then
          t p PAST-SQL-TOKEN
+      else c SQL-DOLLAR = t p 1+ BYTE-AT DIGIT? and if p exit
       else t p PAST-SQL-TOKEN
-      then then
+      then then then
    repeat len min ;
-
-\ Marks in map each parameter the text reads, $k at place k-1; each $k is
-\ NEW-PARAMETER's, k at most map's count.
-: MARK-READ ( str ^VEC:vector<u16> -- )
-   {: t:str map:^ :}
-   t 0 NEXT-REFERENCE begin dup t STR:LEN < while
-      {: p:n :} t p REFERENCE {: k:n e:n :}
-      1 map k 1- VEC:AT !
-      t e NEXT-REFERENCE
-   repeat drop ;
 
 \ Numbers map's marked parameters from 1 in order; answers how many.
 : NUMBER-MARKED ( ^VEC:vector<u16> -- n )
@@ -400,21 +391,12 @@ private
       plan w c +ROWS-CALL  w r CALL-READ-REL !
    then v r CALL-READ-REL @ END-OPEN ;
 
-\ Rewrites the vector's text from the offset by map and cuts it there.
-: RENUMBER-IN ( ^VEC:vector<u8> n ^VEC:vector<u16> -- )
-   {: v:^ at:n map:^ :}
-   v VEC:BYTES at STR-SKIP map RENUMBER {: len:n :}
-   v at len + VEC:RESIZE ;
-
-\ Keeps the parameters the statement from sql's offset reads and rewrites
-\ it by a map; answers it, each parameter's new number, 0 for unread.
-: READ-PARAMETERS ( ^plan ^VEC:vector<u8> n -- ^VEC:vector<u16> )
-   {: plan sql:^ at:n :}
-   plan AL plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
-   sql VEC:BYTES at STR-SKIP map MARK-READ
-   map NUMBER-MARKED {: kept:n :}
-   kept map VEC:COUNT = if map exit then
-   sql at map RENUMBER-IN
-   map ;
+\ Numbers map's marked parameters, each mark becoming its new number, and
+\ rewrites the statement from sql's offset by map where one is unread.
+: NUMBER-READ ( ^VEC:vector<u8> n ^VEC:vector<u16> -- )
+   {: sql:^ at:n map:^ :}
+   map NUMBER-MARKED map VEC:COUNT = if exit then
+   sql VEC:BYTES at STR-SKIP map RENUMBER {: len:n :}
+   sql at len + VEC:RESIZE ;
 
 ;package

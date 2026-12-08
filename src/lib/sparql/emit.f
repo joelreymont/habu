@@ -483,33 +483,33 @@ private
       older at VEC:AT @
    repeat drop -1 ;
 
-\ Marks read each CTE whose place in cs is at most last that an identifier
-\ of the text names.
-: MARK-NAMES ( str ^VEC:vector<u32> ^VEC:vector<u32> ^VEC:vector<^cte> n
-   -- )
-   {: text:str heads:^ older:^ cs:^ last:n :}
-   text 0 NEXT-IDENTIFIER begin dup text STR:LEN < while
-      {: p:n :} text p TOKEN-LEN {: k:n :}
-      text p k STR:SLICE heads older cs NAMED-PLACE {: place:n :}
-      place 0 >= place last <= and if
-         true cs place VEC:AT @ CTE-READ !
+\ Marks read each CTE through place last in cs an identifier of the text
+\ names, and in map each `$k` the text reads at place k-1, k at most its count.
+: MARK-READS ( str ^VEC:vector<u32> ^VEC:vector<u32> ^VEC:vector<^cte> n
+   ^VEC:vector<u16> -- )
+   {: text:str heads:^ older:^ cs:^ last:n map:^ :}
+   0 begin
+      text swap last 0< if NEXT-REFERENCE else NEXT-READ then
+      dup text STR:LEN < while
+      {: p:n :}
+      text p BYTE-AT [char] $ = if
+         text p REFERENCE {: k:n e:n :}
+         1 map k 1- VEC:AT !  e
+      else
+         text p TOKEN-LEN {: len:n :}
+         text p len STR:SLICE heads older cs NAMED-PLACE {: place:n :}
+         place 0 >= place last <= and if
+            true cs place VEC:AT @ CTE-READ !
+         then
+         p len +
       then
-      text p k + NEXT-IDENTIFIER
    repeat drop ;
 
-\ Marks read each CTE through place last that the rel's text names, writing
-\ the text through the sink to sql at the offset and cutting it off after.
-: MARK-READ-BY ( ^sink ^VEC:vector<u8> n ^rel ^VEC:vector<u32>
-   ^VEC:vector<u32> ^VEC:vector<^cte> n -- )
-   {: out:^ sql:^ at:n r:^ heads:^ older:^ cs:^ last:n :}
-   out r WRITE-REL
-   sql VEC:BYTES at STR-SKIP heads older cs last MARK-NAMES
-   sql at VEC:RESIZE ;
-
-\ Marks read the list's CTEs t reads and, last to first, those a read CTE's
-\ body reads, each scanned in sql's room at the offset; true when all are.
-: READ-CTES ( ^plan ^sink ^VEC:vector<u8> n ^rel ^ctes -- bool )
-   {: plan out:^ sql:^ at:n t:^ list:^ :}
+\ Writes t to sql at the offset and keeps it, then each read CTE's body after
+\ it, last to first, cut off once marked: answers the CTEs read and listed.
+: READ-STATEMENT ( ^plan ^sink ^VEC:vector<u8> n ^rel ^ctes
+   ^VEC:vector<u16> -- n n )
+   {: plan out:^ sql:^ at:n t:^ list:^ map:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    0 0 list CTES-FIRST @ begin dup NULL-PTR <> while
       {: k:n h:n c:^ :} false c CTE-READ !
@@ -523,15 +523,18 @@ private
       heads c CTE-NAME @ ALIAS-HEAD VEC:AT {: head:^ :}
       head @ older i VEC:AT !  i 1+ >U32 head !  c CTE-NEXT @
    loop drop
-   out sql at t heads older cs n 1- MARK-READ-BY
+   out t WRITE-REL  sql VEC:COUNT {: end:n :}
+   sql VEC:BYTES at STR-SKIP heads older cs n 1- map MARK-READS
    n begin dup 0 > while
       1- {: place:n :} cs place VEC:AT @ {: c:^ :}
       c CTE-READ @ if
-         out sql at c CTE-BODY @ heads older cs place MARK-READ-BY
+         out c CTE-BODY @ WRITE-REL
+         sql VEC:BYTES end STR-SKIP heads older cs place map MARK-READS
+         sql end VEC:RESIZE
       then
       place
    repeat drop
-   true n 0 ?do cs i VEC:AT @ CTE-READ @ and loop
+   0 n 0 ?do cs i VEC:AT @ CTE-READ @ if 1+ then loop  n
    work mark ARENA:CUT ;
 
 \ The statement: the WITH of the read CTEs from first on, NULL-PTR for
@@ -635,10 +638,14 @@ private
    sql VEC:COUNT {: at:n :}
    sql  at count SINK-COUNT @ +  VEC:RESERVE
    al sql NEW-SINK {: out:^ :}
-   \ With every CTE read, r is the statement; else one without the unread.
-   first NULL-PTR = if true else plan out sql at t ctes READ-CTES then
-   if r else plan first t WITH-REL then  out swap WRITE-REL
-   plan sql at READ-PARAMETERS {: map:^ :}
+   \ With no CTE read, t is the statement; with all, r; else r less the unread.
+   al plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
+   plan out sql at t ctes map READ-STATEMENT {: read:n all:n :}
+   read 0<> if
+      sql at VEC:RESIZE
+      read all = if r else plan first t WITH-REL then  out swap WRITE-REL
+   then
+   sql at map NUMBER-READ
    map VEC:COUNT 0 ?do
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
    loop ;
