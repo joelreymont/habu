@@ -128,9 +128,9 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    path GE-EXPECT-OK
    GT-OUT$ S\" 1\n0\n0\n1\n0\n0\n1\n5\n1\n1\n1\n0\n0\n1\nok\n" STR:= 0= if s" definer counts" GE-FAIL then
    RECORDS 4 <> if s" definer reports" GE-FAIL then
-   s" program-diagnostic-definer.f:14:22" path GE-EXPECT-ERR-HAS
+   s" program-diagnostic-definer.f:11:22" path GE-EXPECT-ERR-HAS
    s" error[E-MISMATCH]: the `does>` clause of DQ4" path GE-EXPECT-ERR-HAS
-   s" program-diagnostic-definer.f:32:23" path GE-EXPECT-ERR-HAS
+   s" program-diagnostic-definer.f:29:23" path GE-EXPECT-ERR-HAS
    s" error[E-MISMATCH]: the `does>` clause of TD" path GE-EXPECT-ERR-HAS ;
 
 \ A computed 0 that a top-level call throws stops its text with one record at
