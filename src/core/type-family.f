@@ -3910,7 +3910,7 @@ TFAM-MAY-ARRIVE-INSTALL
    READ-PENDING
    ns TF-HIDDEN? IF RES-FALSE EXIT THEN
    ns TFQ-SPLIT? IF TFQ-TA @ TFQ-TU @ >str TFQ-BUF TFQ-U @ >str
-   ELSE ns NULL-PTR 0 >str THEN {: ts:str qs:str :}
+   ELSE ns s" " THEN {: ts:str qs:str :}
    TFX-ENSURE
    ts TFX-HASH TFX-BKT @ TFX-CUR !
    BEGIN TFX-CUR @ 0 <> WHILE

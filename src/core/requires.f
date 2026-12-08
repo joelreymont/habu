@@ -53,7 +53,9 @@ EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
 EXPORT POINTER-STORAGE:TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
-PTR-VARIABLE FILE-IDS                \ one id per dictionary slot
+EXPORT POINTER-STORAGE:OPTION-CELL
+EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
+OPTION-CELL FILE-IDS                 \ one id per dictionary slot (IDS)
 SCRATCH-VARIABLE STAMPED             \ slots FILE-IDS holds stamped
 SCRATCH-VARIABLE READING             \ the reader: CURRENT@
 SCRATCH-VARIABLE MINTED              \ the newest id
@@ -65,7 +67,7 @@ SCRATCH-VARIABLE EDGE-KEYS-CAP       \ in cells
 TABLE-BASE EDGE-TEXTS                \ per edge, its spelling's, as PATHS
 SCRATCH-VARIABLE EDGE-TEXTS-CAP      \ in cells
 SCRATCH-VARIABLE ASKED               \ the requires files made so far (EDGE)
-PTR-VARIABLE PATHS                   \ per id, its path's offset and length
+TABLE-BASE PATHS                     \ per id, its path's offset and length
 SCRATCH-VARIABLE PATHS-CAP           \ in cells
 TABLE-BASE ROOTS                     \ per id, its root's, as PATHS
 SCRATCH-VARIABLE ROOTS-CAP           \ in cells
@@ -74,12 +76,12 @@ SCRATCH-VARIABLE HOMES-CAP           \ in cells
 TABLE-BASE PATH-TEXT                 \ the paths', roots' and spellings' bytes
 SCRATCH-VARIABLE PATH-TEXT-CAP       \ in cells
 SCRATCH-VARIABLE PATH-TEXT-U         \ in bytes
-PERSISTED-PTR-VARIABLE CWD-BYTES     \ the working directory (CWD!)
-PERSISTED-PTR-VARIABLE CWD-LEN
-PERSISTED-PTR-VARIABLE ENGINE-BYTES  \ the engine root (ENGINE!)
-PERSISTED-PTR-VARIABLE ENGINE-LEN
-PERSISTED-PTR-VARIABLE POLICY-BYTES  \ the policy's root (POLICY-ROOT!)
-PERSISTED-PTR-VARIABLE POLICY-LEN
+PERSISTED-OPTION-CELL CWD-BYTES      \ the working directory (CWD!)
+PERSISTED-OPTION-CELL CWD-LEN
+PERSISTED-OPTION-CELL ENGINE-BYTES   \ the engine root (ENGINE!)
+PERSISTED-OPTION-CELL ENGINE-LEN
+PERSISTED-OPTION-CELL POLICY-BYTES   \ the policy's root (POLICY-ROOT!)
+PERSISTED-OPTION-CELL POLICY-LEN
 TABLE-BASE JOINED                    \ the bytes of UNDER
 SCRATCH-VARIABLE JOINED-CAP          \ in bytes
 TABLE-BASE NAMED-D                   \ the bytes of UNREQUIRED's d
@@ -92,9 +94,9 @@ SCRATCH-VARIABLE KEPT-CAP            \ in bytes
 \ spans of records, each its first, its end and their file's id.
 PERSISTED-TABLE-BASE IMAGE-PATHS
 variable IMAGE-N
-PERSISTED-PTR-VARIABLE IMAGE-SPANS
+PERSISTED-TABLE-BASE IMAGE-SPANS
 variable SPAN-N
-PTR-VARIABLE SPANS                   \ the spans an end file states
+TABLE-BASE SPANS                     \ the spans an end file states
 SCRATCH-VARIABLE SPANS-CAP           \ in cells
 
 : UNMAP-CELLS ( ^n n -- ) {: t:^ n:n :}
@@ -116,19 +118,31 @@ SCRATCH-VARIABLE SPANS-CAP           \ in cells
 : SPAN-AT ( n -- ^n ) {: k:n :}
    IMAGE-SPANS @ k 3 * cells + ;
 
-\ Gives span k's records its id; answers its end.
-: SPAN-FILL ( n -- n )
-   SPAN-AT {: s:^ :}
+\ Gives span k's records their id in table t; answers its end.
+: SPAN-FILL ( ^n n -- n ) {: t:^ k:n :}
+   k SPAN-AT {: s:^ :}
    s @ {: first:n :}
    s CELL + @ {: end:n :}
    s 2 cells + @ {: id:n :}
-   end first ?do id FILE-IDS @ i cells + ! loop
+   end first ?do id t i cells + ! loop
    end ;
 
-\ A fresh table holds the image's spans; the stamped count starts past them.
-: IMAGE-STAMP ( -- )
-   0 SPAN-N @ 0 ?do i SPAN-FILL max loop
+\ Fresh table t holds the image's spans; the stamped count starts past them.
+: IMAGE-STAMP ( ^n -- ) {: t:^ :}
+   0 SPAN-N @ 0 ?do t i SPAN-FILL max loop
    ndict@ min STAMPED ! ;
+
+\ The ids, made by the first read: DICT-CAP cells, filled from the image's spans.
+: IDS ( -- ^n )
+   FILE-IDS @ MATCH nullable
+      none OF
+         DICT-CAP cells ARENA-ALLOC {: t:^ :}
+         t NULLABLE:SOME FILE-IDS !
+         t IMAGE-STAMP
+         t
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 public
 
@@ -139,19 +153,16 @@ private
 
 : STAMP ( -- )
    STAMP-SYNC
-   FILE-IDS @ NULL-PTR = if
-      DICT-CAP cells ARENA-ALLOC FILE-IDS !
-      IMAGE-STAMP
-   then
+   IDS {: t:^ :}
    ndict@ {: n:n :}
    FILE@ {: id:n :}
-   n STAMPED @ ?do id FILE-IDS @ i cells + ! loop
+   n STAMPED @ ?do id t i cells + ! loop
    n STAMPED ! ;
 
 \ The id of the file record idx came from.
 : FILE-OF ( n -- n ) {: idx:n :}
    idx STAMPED @ >= if FILE@ exit then
-   FILE-IDS @ idx cells + @ ;
+   IDS idx cells + @ ;
 
 : EDGE-KEY ( n n -- n ) {: from:n to:n :}
    from 32 lshift to or ;
@@ -248,7 +259,15 @@ private
 : PAST ( str n -- str ) {: s:str k:n :}
    s STR:DATA k +  s STR:LEN k - >str ;
 
-: CWD$ ( -- str ) CWD-BYTES @ BYTE-VIEW  CWD-LEN @ @ >str ;
+\ A root's cell, which include.f sets as it loads, in the boot prefix: only a
+\ file it reads has an id, and only text of such a file reads a root.
+: ROOT@ ( ^nullable<a> -- ^a )
+   @ MATCH nullable
+      none OF s" requires.f: a root is read before the loader set it" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+: CWD$ ( -- str ) CWD-BYTES ROOT@ BYTE-VIEW  CWD-LEN ROOT@ @ >str ;
 
 \ Path t past directory d, or nothing where t is not below d.
 : BELOW$ ( str str -- str ) {: t:str d:str :}
@@ -258,9 +277,9 @@ private
    t k PAST ;
 
 : ENGINE$ ( -- str )
-   ENGINE-LEN @ @ {: u:n :}
+   ENGINE-LEN ROOT@ @ {: u:n :}
    u 0= if CWD$ exit then
-   ENGINE-BYTES @ BYTE-VIEW u >str ;
+   ENGINE-BYTES ROOT@ BYTE-VIEW u >str ;
 
 \ The root file id's relative path is below: the engine root's own for a
 \ built-in file, else the root it was minted under.
@@ -300,7 +319,7 @@ private
    b STR:LEN 0= if q exit then
    b ;
 
-: POLICY$ ( -- str ) POLICY-BYTES @ BYTE-VIEW  POLICY-LEN @ @ >str ;
+: POLICY$ ( -- str ) POLICY-BYTES ROOT@ BYTE-VIEW  POLICY-LEN ROOT@ @ >str ;
 
 create REAL-BUF PATH-CAP 1 + SCRATCH-ALLOT
 
@@ -533,15 +552,15 @@ public
 
 \ The working directory is the u@ bytes at a, none until the loader asks for it.
 : CWD! ( ^u8 ^n -- ) {: a:^ u:^ :}
-   a CELL-VIEW CWD-BYTES !  u CWD-LEN ! ;
+   a CELL-VIEW NULLABLE:SOME CWD-BYTES !  u NULLABLE:SOME CWD-LEN ! ;
 
 \ The engine root is the u@ bytes at a, or the working directory while u@ is 0.
 : ENGINE! ( ^u8 ^n -- ) {: a:^ u:^ :}
-   a CELL-VIEW ENGINE-BYTES !  u ENGINE-LEN ! ;
+   a CELL-VIEW NULLABLE:SOME ENGINE-BYTES !  u NULLABLE:SOME ENGINE-LEN ! ;
 
 \ The policy's root, while one is open, is the u@ bytes at a.
 : POLICY-ROOT! ( ^u8 ^n -- ) {: a:^ u:^ :}
-   a CELL-VIEW POLICY-BYTES !  u POLICY-LEN ! ;
+   a CELL-VIEW NULLABLE:SOME POLICY-BYTES !  u NULLABLE:SOME POLICY-LEN ! ;
 
 \ The reader: the id of the file whose text is read, negated while the text is
 \ what a word of it evaluates; 0 for no file.

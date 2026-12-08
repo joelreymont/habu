@@ -359,7 +359,7 @@ public
 
 \ Leaves a token parse-name read to the next statement.
 : STORAGE-UNREAD ( ^u8 -- )
-   NULL-PTR - data-base INP-CELL + ! ;
+   PTR>N data-base INP-CELL + ! ;
 
 \ The next token, as parse-name reads one, when it stands on the cursor's line:
 \ the bytes the read skips hold no line feed (CHECKER-TYPE-SPAN-BREAK?). For a
@@ -367,7 +367,7 @@ public
 : STORAGE-LINE-TOKEN ( -- str )
    data-base INP-CELL + @ {: at:n :}
    parse-name {: s:str :}
-   s STR:DATA NULL-PTR - at - {: gap:n :}
+   s STR:DATA PTR>N at - {: gap:n :}
    s STR:DATA gap - gap >str CHECKER-TYPE-SPAN-BREAK? if
       at data-base INP-CELL + !  s STR:DATA 0 >str exit
    then

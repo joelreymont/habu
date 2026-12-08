@@ -27,12 +27,12 @@ public
 \ The built-in type the spelling names (`n`, `u8`), else the family it names as
 \ source where the definer runs would, over fresh parameters; else rejected.
 : NAMED ( str -- type ) {: s:str :}
-   TYPE-OP-ABI:NAMED s STR:DATA NULL-PTR - s STR:LEN OP ;
+   TYPE-OP-ABI:NAMED s STR:DATA PTR>N s STR:LEN OP ;
 
 \ The one type the text spells (`^u8`, `nullable<u8>`), read as a declaration
 \ where the definer runs reads it; a letter is rejected.
 : READ-TYPE ( str -- type ) {: s:str :}
-   TYPE-OP-ABI:READ s STR:DATA NULL-PTR - s STR:LEN OP ;
+   TYPE-OP-ABI:READ s STR:DATA PTR>N s STR:LEN OP ;
 
 : PTR ( type -- type ) {: t:type :}
    TYPE-OP-ABI:PTR t TYPE>N 0 OP ;

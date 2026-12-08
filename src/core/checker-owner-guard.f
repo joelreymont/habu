@@ -32,7 +32,7 @@ private
 EXPORT BOOT:data-base
 
 : BAD ( -- ) MALFORMED ;
-: ADDRESS ( ^u8 -- n ) NULL-PTR BYTE-VIEW - ;
+: ADDRESS ( ^u8 -- n ) PTR>N ;
 : DATA-SPAN ( -- n n ) data-base BYTE-VIEW ADDRESS here BYTE-VIEW ADDRESS ;
 
 public

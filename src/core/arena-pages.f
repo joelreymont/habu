@@ -8,7 +8,7 @@
 package ARENA-PAGES
 private EXPORT BOOT:data-base
 \ An address's DATA offset, measured from the null so neither pointer is viewed.
-: DATA-OFF ( ^a -- n ) NULL-PTR - data-base NULL-PTR - - ;
+: DATA-OFF ( ^a -- n ) PTR>N data-base PTR>N - ;
 global
 
 : ARENA-COPY ( ^u8 SPAN:span<u8> -- )

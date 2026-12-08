@@ -69,9 +69,9 @@ CAST: REC-CELLS ( ^u8 -- ^^u8 )
    u 0= if exit then
    a u munmap 0 < if s" compile reads: cannot release a recording" EXIT-STATUS:IOERR die then ;
 
+\ MAP and IDX are read only below CAP and SLOTS, so their bases stay unread.
 : EMPTY ( -- )
-   NULL-PTR MAP !  0 CAP !  0 USED !
-   NULL-PTR IDX !  0 SLOTS !  0 FILLED ! ;
+   0 CAP !  0 USED !  0 SLOTS !  0 FILLED ! ;
 
 : RELEASE ( -- )
    MAP @ CAP @ UNMAP  IDX @ SLOTS @ cells UNMAP  EMPTY ;
@@ -241,7 +241,7 @@ public
 
 \ The active recording's bytes, valid until its next append or its end.
 : READS$ ( -- str )
-   STATUS @ ST-OFF = if NULL-PTR 0 >str exit then
+   STATUS @ ST-OFF = if s" " exit then
    MAP @ USED @ >str ;
 
 \ A root's absolute spelling and its canonical directory.

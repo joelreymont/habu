@@ -48,7 +48,7 @@ variable RFACTS   0 RFACTS !   \ set while REND-EFFECT writes facts text
 
 
 : EMIT-UNSAID ( -- ) UNSAID-GAP UNSAID  63 EMIT1 ;
-PERSISTED-PTR-VARIABLE SEEN-P   NULL-PTR SEEN-P !
+PERSISTED-TABLE-BASE SEEN-P
 variable SEEN-CAP   0 SEEN-CAP !
 \ Only the assigned prefix needs clearing; allocation initializes every cell
 \ above SEEN-HW to UNBOUND, including a grown tail.
@@ -573,7 +573,7 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
 
 \ RPOS holds a (tail, owner) pair per row a first pass (RNAMES 1) visits: owner
 \ 0 is the effect's data rows, 1 its return rows, 2v and 2v+1 a quotation's.
-PERSISTED-PTR-VARIABLE RPOS-P   NULL-PTR RPOS-P !
+PERSISTED-TABLE-BASE RPOS-P
 variable RPOS-CAP   0 RPOS-CAP !          \ pairs mapped at RPOS-P, 0 for none
 variable RPOS-N   variable RVISIT
 : RPOS ( -- ^n ) RPOS-P @ ;
@@ -1165,7 +1165,7 @@ variable DSUGE  variable DSUGA
 \ TCAP is mapped by the first capture. Its lengths are 0 until a capture, so a
 \ reader reads nothing.
 4096 constant TCAP-FIRST                  \ bytes of the first mapping
-PERSISTED-PTR-VARIABLE TCAP-P   NULL-PTR TCAP-P !
+PERSISTED-TABLE-BASE TCAP-P
 variable TCAP-CAP   0 TCAP-CAP !          \ bytes mapped at TCAP-P, 0 for none
 variable TCAP-INF   variable TCAP-EXP   variable TCAP-ACT   variable TCAP-HELD
 : TCAP ( -- ^u8 ) TCAP-P @ ;
@@ -2805,11 +2805,17 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       some OF drop rec NULLABLE:SOME ENDOF
    ;MATCH ;
 variable HOLDER-N
-PTR-VARIABLE HOLDER-FIRST
+OPTION-CELL HOLDER-FIRST
+\ The first holder HOLDER-SCAN counted, read only once HOLDER-N is past 0.
+: HOLDER ( -- ^n )
+   HOLDER-FIRST @ MATCH nullable
+      none OF s" render: a holder is read before a scan counted one" EXIT-STATUS:INTERNAL die ENDOF
+      some OF ENDOF
+   ;MATCH ;
 : HOLDER-NAME ( ^n -- ) CK-REC-NAME$ CODE-SPAN ;
 \ Counts holder rec, and writes its name when list is set.
 : HOLDER-HIT ( bool ^n -- ) {: list:bool rec:^ :}
-   HOLDER-N @ 0= IF rec HOLDER-FIRST ! THEN
+   HOLDER-N @ 0= IF rec NULLABLE:SOME HOLDER-FIRST ! THEN
    list IF HOLDER-N @ 0 > IF s" , " EMIT-STR THEN  rec HOLDER-NAME THEN
    HOLDER-N @ 1 + HOLDER-N ! ;
 \ Counts the packages whose public wordlist holds t, writes their names when
@@ -2823,7 +2829,7 @@ PTR-VARIABLE HOLDER-FIRST
       ;MATCH
    loop ;
 : QUALIFIED ( str -- ) {: t:str :}
-   96 EMIT1  HOLDER-FIRST @ CK-REC-NAME$ EMIT-STR
+   96 EMIT1  HOLDER CK-REC-NAME$ EMIT-STR
    58 EMIT1  t EMIT-STR  96 EMIT1 ;
 \ The top-level package H of t, written `H:T`, and whether H holds T publicly
 \ while a part of the open package named H hides it.
@@ -2878,9 +2884,9 @@ PTR-VARIABLE HOLDER-FIRST
    THEN
    t CODE-SPAN  s"  is public in " EMIT-STR
    HOLDER-N @ 1 = IF
-      HOLDER-FIRST @ HOLDER-NAME  s" : write " EMIT-STR  t QUALIFIED
+      HOLDER HOLDER-NAME  s" : write " EMIT-STR  t QUALIFIED
       s" , or call it inside `using " EMIT-STR
-      HOLDER-FIRST @ CK-REC-NAME$ EMIT-STR  s" ` … `;using`" EMIT-STR EXIT
+      HOLDER CK-REC-NAME$ EMIT-STR  s" ` … `;using`" EMIT-STR EXIT
    THEN
    t RES-TRUE HOLDER-SCAN  s" : write it qualified, as " EMIT-STR  t QUALIFIED ;
 

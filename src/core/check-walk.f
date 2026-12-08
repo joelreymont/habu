@@ -537,10 +537,13 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
 
 EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 
-\ Whether the call is of an immediate the body rejects, by REC, or by the spelling
-\ for a text token (REC NULL-PTR); never for an item of a `define-word` body.
-: CALL-IMM? ( ^n -- bool ) {: rec:^ :}
-   rec NULL-PTR = IF TKF TKFU @ >str BODY-TOK? EXIT THEN
+\ Whether the call is of an immediate the body rejects, by its record, or by the
+\ spelling for a text token (none); never for an item of a `define-word` body.
+: CALL-IMM? ( nullable<n> -- bool )
+   MATCH nullable
+      none OF TKF TKFU @ >str BODY-TOK? EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: rec:^ :}
    data-base EFFECT-CELL + @ 0 <> IF RES-FALSE EXIT THEN
    rec POSTPONE-IMM? 0= IF RES-FALSE EXIT THEN
    rec CK-REC-NAME$ rec REC-HOME-SYM IMM-READS 0 < ;
@@ -560,7 +563,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
 
 \ The steps of a token no keyword, mode or literal form took, a call's or a
 \ number's; a call's binding is made on the first ask.
-: CALL-STEP ( str ^n -- ) {: s:str rec:^ :}
+: CALL-STEP ( str nullable<n> -- ) {: s:str rec :}
    TKF TKFU @ >str SPELLED-STEP? IF EXIT THEN
    rec CALL-IMM? IF REJECT-IMMEDIATE THEN
    s IMM-SKIP? IF EXIT THEN
@@ -677,7 +680,7 @@ EXPORT CHECKER-TAPE:K-UNREACHED
    OK @ IF cf 22 = IF s DEAD-OWNER! THEN THEN   \ leave
    OK @ IF cf 12 = IF s DEAD-OWNER! THEN THEN   \ again
    cf 0 >= IF cf CF-STEP THEN
-   cf 0 < IF s NULL-PTR CALL-STEP THEN
+   cf 0 < IF s NULLABLE:NONE CALL-STEP THEN
    THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN
    s unj ok-in unck-in pin-in DO-TOK-TAIL ;
 
@@ -898,7 +901,7 @@ EXPORT CHECKER-ITEMS:ITEM-CELL@
 : ITEM-CALL ( str n -- ) {: s:str ix:n :}
    ix REC-AT {: rec:^ :}
    rec TKF TKFU @ >str BIND-RECORD
-   s rec CALL-STEP ;
+   s rec NULLABLE:SOME CALL-STEP ;
 
 : ITEM-INT ( n -- ) {: v:n :}
    BIND-CLEAR
@@ -1199,7 +1202,7 @@ EXPORT CHECKER-TAPE:SCAN-TOKEN
    call IF LEFT-NAME-U @ ELSE 0 THEN {: nu:n :}
    REJECTION:SOURCE$ STR:DATA start +  end start -
    call IF LEFT-WHY @ ELSE 0 THEN
-   nu 0= IF NULL-PTR 0 >str EXIT THEN
+   nu 0= IF s" " EXIT THEN
    LEFT-NAME-A @ REJECTION:>SOURCE drop {: at:n :}
    REJECTION:SOURCE$ STR:DATA at +  nu >str ;
 
@@ -2712,7 +2715,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    ELSE
       s BODY-KEYWORD? IF
          runs IF s BODY-ONLY-RECORD ELSE s KEYWORD-RECORD THEN
-      ELSE s NULL-PTR 0 >str UNDEFINED-RECORD THEN
+      ELSE s s" " UNDEFINED-RECORD THEN
    THEN
    TOP-END ;
 
@@ -2967,7 +2970,7 @@ PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
    {: open:n close:n :}
    open left = IF ns at left >str GENR-NO-EFFECT THEN
    close 0= IF ns at open + GENR-UNCLOSED THEN
-   at close + NULL-PTR - data-base INP-CELL + !
+   at close + PTR>N data-base INP-CELL + !
    at open + 1 +  close open - 2 - >str ;
 
 global
@@ -3152,9 +3155,9 @@ private
 \ The terminators as the input holds them, from the first one's start to the
 \ last one's end, and true when the list is malformed.
 : PARSES-LIST-LOAD ( -- str bool )
-   parse-name s" (" STR:= 0= IF NULL-PTR 0 >str RES-TRUE EXIT THEN
+   parse-name s" (" STR:= 0= IF s" " RES-TRUE EXIT THEN
    parse-name {: s:str :}
-   s PARSES-ITEM 0 <> IF NULL-PTR 0 >str RES-TRUE EXIT THEN
+   s PARSES-ITEM 0 <> IF s" " RES-TRUE EXIT THEN
    s STR:DATA s STR:LEN + PARSES-LIST-REST {: end:^ kind:n :}
    s STR:DATA  end s STR:DATA - >str  kind 2 = ;
 
@@ -3257,9 +3260,9 @@ NAMED-OPERAND-INSTALL
 12 constant TS.ROFF
 13 constant TS.LEFT-A  14 constant TS.LEFT-U
 15 constant TS-REC
-PTR-VARIABLE TOP-SEG-P   variable TOP-SEG-CAP   variable TOP-SEG-N
+TABLE-BASE TOP-SEG-P   variable TOP-SEG-CAP   variable TOP-SEG-N
 variable TOP-BASE   variable TOP-ENTRY   variable TOP-EVAL-LEVEL   variable TOP-LIVE
-NULL-PTR TOP-SEG-P !  0 TOP-SEG-CAP !  0 TOP-SEG-N !  0 TOP-BASE !  0 TOP-LIVE !
+0 TOP-SEG-CAP !  0 TOP-SEG-N !  0 TOP-BASE !  0 TOP-LIVE !
 0 TOP-ENTRY !  0 TOP-EVAL-LEVEL !
 \ The token of the segment's last event on an empty stack, 0 0 for none: a
 \ stack left non-empty holds that event's cells at its bottom.
@@ -3889,7 +3892,7 @@ variable TOP-MOVE-PLACES
 \ The token whose cells lie at the bottom of what the running file left, 0 0
 \ when its row saw none.
 : RESIDUE-AT ( -- str )
-   FILE-SEG? 0= IF NULL-PTR 0 >str EXIT THEN
+   FILE-SEG? 0= IF s" " EXIT THEN
    TOP-LEFT-A @ TOP-LEFT-U @ >str ;
 
 \ Note `left`, the row's types bottom first, when the row holds the n cells
@@ -4168,7 +4171,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    SIG-PE @  SGHASR @  SIG-OVERLOAD-A @  SIG-OVERLOAD-U @ {: pe:n hasr:bool ra:^ ru:n :}
    ok 0=  SIG-TAGS-ONLY @ or  SIG-CTL @ 0 <> or
    SIG-PARSES @ 0 >= or  SIG-CREATES-U @ 0 <> or IF
-      NULL-PTR 0 >str RES-FALSE EXIT
+      s" " RES-FALSE EXIT
    THEN
    din dout rin rout hasr sym pe READ-PRIM
    ra ru >str RES-TRUE ;
@@ -4307,7 +4310,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 : READ-BOUND ( ^n -- ) {: rec:^ :}
    rec CK-REC-FACTS-SLOT cells + @ {: off:n :}
    off 0= IF EXIT THEN
-   rec NULL-PTR - dbase@ - DREC / {: ix:n :}
+   rec PTR>N dbase@ - DREC / {: ix:n :}
    BUILDING? ix BUILD-FIRST @ < and IF
       rec CK-REC-WID WL:PRIMITIVES = IF EXIT THEN
       rec REC-SYM PREFIX-SYM? IF EXIT THEN

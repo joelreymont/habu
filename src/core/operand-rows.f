@@ -13,7 +13,7 @@ global
 \ recorded by the build's checker, which may know no such word.
 TRUSTED: parses: ( -- )
    data-base TKA-CELL + @  data-base TKL-CELL + @
-   parse-name parse-name NULL-PTR 0 RES-FALSE PARSES-KEEP ;
+   parse-name parse-name s" " RES-FALSE PARSES-KEEP ;
 INTRINSIC-PARSES INTRINSIC
 
 TRUSTED: parses-through: ( -- )

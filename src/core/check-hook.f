@@ -227,7 +227,7 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
    ix 0 < if exit then
    LASTC-LINK-SYM FACTS-TEXT? if
       TEXT TEXT-LEN @ >str
-   else NULL-PTR 0 >str then
+   else s" " then
    ix FIND-FACTS! ;
 
 \ The raw registrar's field entry.
@@ -248,7 +248,7 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
    sym 0= if exit then
    s CHECKER-RECORD-SYM? sym <> if exit then
    sym FACTS-TEXT? if TEXT TEXT-LEN @ >str CK-CLOSED-IX @ FACTS!
-   else NULL-PTR 0 >str CK-CLOSED-IX @ FIND-FACTS! then ;
+   else s" " CK-CLOSED-IX @ FIND-FACTS! then ;
 
 \ Declares a TRUSTED: definition's NAME SIG as DECLARED does and answers
 \ whether the checker rejected it.
@@ -628,7 +628,7 @@ private
       i HELD-FACT@ drop HELD-AMENDED = if
          i HELD-AMENDED@ {: ix:n sym:n :}
          sym VIS-SYM-REC FOUND>INDEX {: now:n :}
-         now ix <> if NULL-PTR 0 >str ix FACTS! then
+         now ix <> if s" " ix FACTS! then
          now 0 >=  sym FACTS-TEXT?  and 0= if sym SYM-NAME$ AMENDED-DIE then
          TEXT TEXT-LEN @ >str now FACTS!
       then
@@ -699,8 +699,8 @@ private
 \ reuses.
 : EFFECTS-FACTS ( n -- str )
    {: sym:n :}
-   sym 0= if NULL-PTR 0 >str exit then
-   sym EFFECTS-TEXT? if TEXT TEXT-LEN @ >str else NULL-PTR 0 >str then ;
+   sym 0= if s" " exit then
+   sym EFFECTS-TEXT? if TEXT TEXT-LEN @ >str else s" " then ;
 
 \ A linked engine's facts text for primitive na nu: what the open build's
 \ effects say of its global symbol, empty when no text can.
