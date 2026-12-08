@@ -823,9 +823,12 @@ STRUCTURE leaf DERIVE addr
          plan PLAN-SCOPE @ {: outer:^ :}
          plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
          plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
-         plan e plan e FORM-OF RESOLVED nip {: v:n o:^ :}
+         plan e plan e FORM-OF RESOLVED nip {: v:n o :}
          outer plan PLAN-SCOPE ! work mark ARENA:CUT
-         o NULL-PTR = if true unloop exit then
+         o MATCH nullable
+            none OF true unloop exit ENDOF
+            some OF drop ENDOF
+         ;MATCH
          r RELATION-BINDINGS @ plan v VAR FIND-VAR {: j:n :}
          j -1 > j k < and if plan binds r j RECURSE else false then
          unloop exit

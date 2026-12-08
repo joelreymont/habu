@@ -138,14 +138,14 @@ private
 
 \ Operand e of form f followed through the arms settled IFs choose: the
 \ operand reached, its form, and its binding where the scope binds it.
-: RESOLVED ( ^plan n ^form -- n ^form ^binding )
+: RESOLVED ( ^plan n ^form -- n ^form nullable<binding> )
    {: plan e:n f:^ :} plan TREE {: state :}
    state e VARIABLE? if
       plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
-      b NULL-PTR <> if e f b exit then
+      b NULL-PTR <> if e f b NULLABLE:SOME exit then
    then
    f FORM-CHOSEN @ {: k:n :}
-   k 0= if e f NULL-PTR exit then
+   k 0= if e f NULLABLE:NONE exit then
    plan state e k ARGUMENT@ f k ARG-FORM RECURSE ;
 
 \ The native binding of a variable, or of the one a settled IF chooses, else
@@ -235,8 +235,10 @@ private
 
 \ The digest operand e's value of form f has, without writing it.
 : VALUE-DIGEST ( ^plan n ^form -- str )
-   RESOLVED nip nip {: b:^ :}
-   b NULL-PTR = if s" " else b BINDING-DIGEST @ then ;
+   RESOLVED nip nip MATCH nullable
+      none OF s" " ENDOF
+      some OF BINDING-DIGEST @ ENDOF
+   ;MATCH ;
 
 \ Operand i, 0 or 1, of binary node e.
 : PAIR-OPERAND ( ^syntax n n -- n )
@@ -367,14 +369,19 @@ private
    v f +SQL v s" (" +SQL plan v e +TERM-ARG v s" ->>'value'," +SQL
    plan v e +TERM-ARG v s" ->>'datatype')" +SQL ;
 
-\ Appends operand e of class c, native value b or NULL-PTR, beside shape y;
-\ a number reads through sparql.numeric: y's `in` is NULL for a term y lacks.
-: +NATIVE ( ^plan ^rel n n n ^binding -- )
-   {: plan v:^ c:n y:n e:n b:^ :}
-   b NULL-PTR <> c DAY = and if
-      v plan b BINDING-SHAPE @ SHAPE@ SHAPE-DAY @ b +CALL-OF exit
-   then
-   b NULL-PTR <> if v b +BINDING exit then
+\ Appends operand e of class c, native value b, beside shape y; a number
+\ reads through sparql.numeric: y's `in` is NULL for a term y lacks.
+: +NATIVE ( ^plan ^rel n n n nullable<binding> -- )
+   {: plan v:^ c:n y:n e:n b :}
+   b MATCH nullable
+      none OF ENDOF
+      some OF {: k:^ :}
+         c DAY = if
+            v plan k BINDING-SHAPE @ SHAPE@ SHAPE-DAY @ k +CALL-OF exit
+         then
+         v k +BINDING exit
+      ENDOF
+   ;MATCH
    c NUMERIC = if plan v s" sparql.numeric" e +CALL-TERM exit then
    c INSTANT = if plan v s" sparql.instant" e +READ-LITERAL exit then
    c TIME = if plan v s" sparql.time_of_day" e +READ-LITERAL exit then
@@ -435,7 +442,7 @@ private
 : +DIGEST-NATIVE ( ^plan ^rel str n ^binding n -- )
    {: plan v:^ d:str c:n k:^ x:n :}
    v d +OPEN-CALL
-   plan v c k BINDING-SHAPE @ x NULL-PTR +NATIVE
+   plan v c k BINDING-SHAPE @ x NULLABLE:NONE +NATIVE
    v s" )" +SQL ;
 
 \ Whether digest d meets constant x of class c: a float or double x can
@@ -532,7 +539,7 @@ private
    v s" (" +SQL plan v k +BARE v s" , " +SQL plan v d k +APPLY-BARE
    v s" ) = (SELECT " +SQL v alias 1 +NAME-OF v s" , " +SQL
    v d +OPEN-CALL v alias 1 +NAME-OF v s" ) FROM (SELECT " +SQL
-   plan v c k BINDING-SHAPE @ e x +NATIVE
+   plan v c k BINDING-SHAPE @ e x NULLABLE:SOME +NATIVE
    v s"  AS " +SQL v 1 +NAME v s"  OFFSET 0) AS " +SQL v alias +SQL
    v s" )" +SQL v k +CLOSE-GUARD plan where v k +STRICT-ON ;
 

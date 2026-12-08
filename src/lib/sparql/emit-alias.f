@@ -253,19 +253,23 @@ STRUCTURE extension DERIVE addr
    b -1 GENERIC plan r e EXPRESSION-SQL term SET-BINDING b ;
 
 \ A copy, in the work arena, of the binding e reads where it is a variable
-\ or an IF settled to one, over r's bindings; else NULL-PTR.
-: VARIABLE-OVER ( ^plan ^relation n -- ^binding )
+\ or an IF settled to one, over r's bindings.
+: VARIABLE-OVER ( ^plan ^relation n -- nullable<binding> )
    {: plan r:^ e:n :} plan TREE {: state :}
    state e VARIABLE? 0= if
-      state e NODE-K N-CALL <> if NULL-PTR exit then
-      state e OP-IF OP? 0= if NULL-PTR exit then
+      state e NODE-K N-CALL <> if NULLABLE:NONE exit then
+      state e OP-IF OP? 0= if NULLABLE:NONE exit then
    then
    plan PLAN-SCOPE @ {: outer:^ :}
    plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
-   plan e plan e FORM-OF RESOLVED nip nip {: o:^ :}
+   plan e plan e FORM-OF RESOLVED nip nip {: o :}
    outer plan PLAN-SCOPE !
-   o NULL-PTR = if o exit then
-   plan WORK-AL [type] binding ALLOC:NEW {: b:^ :} o @ b ! b ;
+   o MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF
+         plan WORK-AL [type] binding ALLOC:NEW {: b:^ :} @ b ! b NULLABLE:SOME
+      ENDOF
+   ;MATCH ;
 
 : BIND-SPREAD ( ^VEC:vector<binding> n n ^spread ^rel -- )
    {: list:^ var:n shape:n sp:^ x:^ :}
@@ -394,8 +398,10 @@ STRUCTURE extension DERIVE addr
 : +VARIABLE ( ^plan ^relation ^extension n n -- bool )
    {: plan r:^ ext:^ var:n e:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan r e VARIABLE-OVER {: o:^ :}
-   o NULL-PTR = if work mark ARENA:CUT false exit then
+   plan r e VARIABLE-OVER MATCH nullable
+      none OF work mark ARENA:CUT false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: o:^ :}
    r RELATION-BINDINGS @ {: cols:^ :}
    o cols COPY-BINDING  cols LAST {: b:^ :}  var b BINDING-VAR !
    ext EXTENSION-INSIDE @ o BINDING-VAR @ INDEXED? if

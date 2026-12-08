@@ -387,13 +387,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan s" )" SQL+ ;
 
 \ The binding of the call's one argument where it is native, followed
-\ through the arms settled IFs choose by f, the call's form; else NULL-PTR.
-: NATIVE-ARGUMENT ( ^plan n ^form -- ^binding )
+\ through the arms settled IFs choose by f, the call's form.
+: NATIVE-ARGUMENT ( ^plan n ^form -- nullable<binding> )
    {: plan call:n f:^ :} plan TREE {: state :}
-   state call CALL-COUNT 1 <> if NULL-PTR exit then
-   plan state call 0 ARGUMENT@ f 0 ARG-FORM RESOLVED nip nip {: b:^ :}
-   b NULL-PTR = if b exit then
-   b BINDING-SHAPE @ 0< if NULL-PTR else b then ;
+   state call CALL-COUNT 1 <> if NULLABLE:NONE exit then
+   plan state call 0 ARGUMENT@ f 0 ARG-FORM RESOLVED nip nip MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
+   b BINDING-SHAPE @ 0< if NULLABLE:NONE else b NULLABLE:SOME then ;
 
 : HOLDS@ ( ^plan ^binding -- holds )
    BINDING-SHAPE @ SHAPE@ SHAPE-HOLDS @ ;
@@ -425,8 +427,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan call:n f:^ :}
    plan TREE call NODE-OP@ {: op:n :}
    op OP-ISIRI OP-ISNUMERIC BETWEEN? 0= if false exit then
-   plan call f NATIVE-ARGUMENT {: b:^ :}
-   b NULL-PTR = if false exit then
+   plan call f NATIVE-ARGUMENT MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    plan b plan call b BINDING-SHAPE @ KIND-ANSWER$ ANSWERED+ ;
 
 \ The JSON term of IRI text iri, which holds no `"` or `\`.
@@ -469,8 +473,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan call:n f:^ :}
    plan TREE call NODE-OP@ {: op:n :}
    op OP-DATATYPE <> op OP-LANG <> and if false exit then
-   plan call f NATIVE-ARGUMENT {: b:^ :}
-   b NULL-PTR = if false exit then
+   plan call f NATIVE-ARGUMENT MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    plan b HOLDS@ MATCH holds
       any OF false ENDOF
       uris OF plan s" NULL::jsonb" SQL+ true ENDOF
@@ -488,8 +494,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan node DATATYPE-PAIR {: call:n c:n :}
    call 0= if false exit then
    plan TREE node NODE-A@ call = if 0 else 1 then {: i:n :}
-   plan call f i ARG-FORM NATIVE-ARGUMENT {: b:^ :}
-   b NULL-PTR = if false exit then
+   plan call f i ARG-FORM NATIVE-ARGUMENT MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
    plan TREE c WHOLE-IRI$ {: iri:str :}
    plan TREE node OP-NE OP? {: negated:bool :}
    plan b HOLDS@ MATCH holds
@@ -500,11 +508,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
       ENDOF
    ;MATCH ;
 
-: SURE-ARGUMENT ( ^plan n ^form -- ^binding )
+: SURE-ARGUMENT ( ^plan n ^form -- nullable<binding> )
    {: plan call:n f:^ :}
-   plan call f NATIVE-ARGUMENT {: b:^ :}
-   b NULL-PTR = if b exit then
-   b BINDING-ALWAYS? if b else NULL-PTR then ;
+   plan call f NATIVE-ARGUMENT MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: b:^ :}
+   b BINDING-ALWAYS? if b NULLABLE:SOME else NULLABLE:NONE then ;
 
 : STATIC-TEST$ ( ^plan n ^form -- str )
    {: plan t:n ft:^ :}
@@ -512,9 +522,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    call 0= if s" " exit then
    ft call t <> if plan TREE t NODE-A@ call = if 0 else 1 then ARG-FORM then
    {: fc:^ :}
-   plan call fc SURE-ARGUMENT {: b:^ :}
-   b NULL-PTR = if s" " exit then
-   plan t b BINDING-SHAPE @ SHAPE-TEST$ ;
+   plan call fc SURE-ARGUMENT MATCH nullable
+      none OF s" " ENDOF
+      some OF {: b:^ :} plan t b BINDING-SHAPE @ SHAPE-TEST$ ENDOF
+   ;MATCH ;
 
 : STATIC-CHOICE ( ^plan n ^form -- n )
    {: plan e:n f:^ :} plan TREE {: state :}
@@ -1039,13 +1050,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
    negated 0= plan e CONDITION? and if
       plan PLAN-OUT @ {: out:^ :}
       plan s" (" SQL+ plan out k +OPEN-GUARD plan out k +BARE
-      plan s"  = " SQL+ plan out 0 k BINDING-SHAPE @ c NULL-PTR +NATIVE
+      plan s"  = " SQL+ plan out 0 k BINDING-SHAPE @ c NULLABLE:NONE +NATIVE
       out k +CLOSE-GUARD plan s" )" SQL+ true exit
    then
    negated if s"  <> " else s"  = " then {: op:str :}
    plan k [:
       plan s" coalesce(" SQL+ plan PLAN-OUT @ k +BINDING plan op SQL+
-      plan plan PLAN-OUT @ 0 k BINDING-SHAPE @ c NULL-PTR +NATIVE
+      plan plan PLAN-OUT @ 0 k BINDING-SHAPE @ c NULLABLE:NONE +NATIVE
       plan negated MISSED+
    ;] ANSWER+ true ;
 
@@ -1122,9 +1133,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ shape y, a native e written from fe.
 : NATIVE+ ( ^plan n n n ^form -- )
    {: plan c:n y:n e:n fe:^ :}
-   fe FORM-SHAPE @ 0< if plan plan PLAN-OUT @ c y e NULL-PTR +NATIVE exit then
+   fe FORM-SHAPE @ 0< if plan plan PLAN-OUT @ c y e NULLABLE:NONE +NATIVE exit then
    plan e fe WORK-VALUE {: b:^ m0:n m1:n :}
-   plan plan PLAN-OUT @ c y e b +NATIVE plan m0 m1 DROP-FORMS ;
+   plan plan PLAN-OUT @ c y e b NULLABLE:SOME +NATIVE plan m0 m1 DROP-FORMS ;
 
 \ Appends `x <= e AND x <> o`, `>=` for op `>` or `>=`, of the edges of
 \ `x op d`, x a number of form fx and d a float or double literal, y the
@@ -2259,8 +2270,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ Operand e0 of form f0 RESOLVED, and whether b became its value: a variable's,
 \ a constant's or a choice's is a binding before its SQL is written.
 : MADE-VALUE ( ^plan n ^form ^binding -- n ^form bool )
-   {: plan e0:n f0:^ b:^ :} plan e0 f0 RESOLVED {: e:n f:^ o:^ :}
-   o NULL-PTR <> if o @ b ! e f true exit then
+   {: plan e0:n f0:^ b:^ :} plan e0 f0 RESOLVED {: e:n f:^ o :}
+   o MATCH nullable
+      none OF ENDOF
+      some OF @ b ! e f true exit ENDOF
+   ;MATCH
    plan TREE {: state :}
    state e CONSTANT? if plan e b SET-CONSTANT e f true exit then
    plan e f SELECTED? if plan e f b SELECT-VALUE e f true exit then
