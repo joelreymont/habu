@@ -1,20 +1,21 @@
 \ dynamic-storage.f - checked transient allocation behind DYNAMIC-BUFFER
 \ and HEAP. A buffer's storage is a BLOCK-HEAP block below 64 KiB of capacity
 \ and its own mapping from 64 KiB; a HEAP record is a block. A buffer record
-\ is a head cell holding the storage (`^^a`) and the control cell right behind
-\ it, the capacity (`^n`); a DYNAMIC-BUFFER's element width in bytes follows
-\ them. No word stores through a view of a pointer cell; COPY alone reads one
-\ as a number, to skip a zero. Release zeroes the record, so no process
-\ address survives capture; the head and the control cell are scratch, so a
-\ save or a file's object holds every record released even while this
-\ process keeps them. It loads below the core-prefix mark: rewound generated
-\ declarations call it.
+\ is a head cell holding the storage (`^nullable<a>`, none until the first
+\ take and after a release) and the control cell right behind it, the
+\ capacity (`^n`); a DYNAMIC-BUFFER's element width in bytes follows them.
+\ RESERVE and RELEASE are private: a buffer's element width comes from its
+\ declaration. No word stores through a view of a pointer cell; COPY alone
+\ reads one as a number, to skip a zero. A release empties the record, so no
+\ process address survives capture; the head and the control cell are
+\ scratch, so a save or a file's object holds every record released even
+\ while this process keeps them. It loads below the core-prefix mark: rewound
+\ generated declarations call it.
 package DYNAMIC-STORAGE
-public
+private
 
 1 constant CONTROL-CELLS
 
-private
 EXPORT BOOT:MAIN-REGION
 
 $7FFFFFFFFFFFFFFF constant MAX-BYTES
@@ -79,31 +80,40 @@ public
 
 private
 
+\ The capacity decides: a fork child may hold a head stored before its
+\ capacity, or a capacity zeroed before its head.
+: HELD ( ^nullable<a> n -- nullable<a> )
+   0= if drop NULLABLE:NONE exit then @ ;
+
 \ Pointer before capacity: a fork child holds no capacity its storage lacks;
 \ fresh before the old's return and a remap in the remap lock: no freed storage.
-: GROW ( n ^^a ^n n -- )
-   {: need:n cb:^ ctl:^ old:n :}
-   need old CAPACITY {: cap:n :}
+: ENLARGE ( ^a n n ^nullable<a> ^n -- )
+   {: was:^ old:n cap:n cb:^ ctl:^ :}
    \ cap exceeds old, so a small cap makes both blocks.
-   old 0 <> cap SMALL? and if
-      cb @ byte-view old cap BLOCK-HEAP:REFIT if cap ctl ! exit then
+   cap SMALL? if
+      was byte-view old cap BLOCK-HEAP:REFIT if cap ctl ! exit then
    then
    old SMALL? 0= if
-      [: cb @ old cap mremap dup 0< if nip else drop cb ! cap ctl ! 0 then ;]
+      [: was old cap mremap dup 0< if nip else
+         drop NULLABLE:SOME cb ! cap ctl ! 0 then ;]
       ACROSS-FORK 0< if cap s" a dynamic buffer" REJECTION:MAP-PASS then
       exit
    then
    cap TAKE {: fresh:^ :}
-   old 0= if fresh cb ! cap ctl ! exit then
-   cb @ {: was:^ :}
    was fresh old COPY
-   fresh cb !
+   fresh NULLABLE:SOME cb !
    cap ctl !
    was old GIVE ;
 
-public
+: GROW ( n ^nullable<a> ^n n -- )
+   {: need:n cb:^ ctl:^ old:n :}
+   need old CAPACITY {: cap:n :}
+   cb old HELD MATCH nullable
+      none OF cap TAKE NULLABLE:SOME cb !  cap ctl ! ENDOF
+      some OF old cap cb ctl ENLARGE ENDOF
+   ;MATCH ;
 
-: RESERVE ( n ^^a ^n n -- ) {: count:n cb:^ ctl:^ width:n :}
+: RESERVE ( n ^nullable<a> ^n n -- ) {: count:n cb:^ ctl:^ width:n :}
    width 0 > if count MAX-BYTES width / > if
       count width s" a dynamic buffer" REJECTION:MAP-PASS-ELEMENTS
    then then
@@ -112,40 +122,35 @@ public
    need old <= if exit then
    need cb ctl old GROW ;
 
-: RELEASE ( ^^a ^n -- ) {: cb:^ ctl:^ :}
+: RELEASE ( ^nullable<a> ^n -- ) {: cb:^ ctl:^ :}
    ctl @ {: cap:n :}
-   cap 0= if exit then
-   cb @ {: was:^ :}
-   0 ctl !
-   NULL-PTR cb !
-   was cap GIVE ;
-
-private
+   cb cap HELD MATCH nullable
+      none OF ENDOF
+      some OF 0 ctl !  NULLABLE:NONE cb !  cap GIVE ENDOF
+   ;MATCH ;
 
 \ Each routine takes a DYNAMIC-BUFFER's record by its head, or by the cell
 \ holding the head, last.
 1 cells constant CTL-OFF
 CONTROL-CELLS 1+ cells constant WIDTH-OFF
 
-: HEAD-CTL ( ^^a -- ^n ) CTL-OFF + byte-view cell-view ;
-: HEAD-WIDTH ( ^^a -- n ) WIDTH-OFF + byte-view cell-view @ ;
+: HEAD-CTL ( ^nullable<a> -- ^n ) byte-view CTL-OFF + cell-view ;
+: HEAD-WIDTH ( ^nullable<a> -- n ) byte-view WIDTH-OFF + cell-view @ ;
 
 \ Reserves count elements in the record the cell holds.
-: ENSURE ( n ^^^a -- )
+: ENSURE ( n ^^nullable<a> -- )
    {: count:n b:^ :}
    b @ {: cb:^ :}
    count cb  cb HEAD-CTL  cb HEAD-WIDTH  RESERVE ;
 
 \ Releases the record the cell holds.
-: EMPTY ( ^^^a -- ) @ dup HEAD-CTL RELEASE ;
+: EMPTY ( ^^nullable<a> -- ) @ dup HEAD-CTL RELEASE ;
 
 \ A HEAP child's routines, each taking the cell holding its record's width in
 \ bytes last: a zero-filled record, a block, and its return.
 : TAKE-RECORD ( ^n -- ^a ) @ BLOCK-HEAP:TAKE >STORAGE ;
 
 : FREE-RECORD ( ^a ^n -- ) drop byte-view BLOCK-HEAP:FREE ;
-
-private
 
 \ The routine children are made over their routines' entries.
 CAST: AS-ENTRY ( [ R -- S ] -- n )

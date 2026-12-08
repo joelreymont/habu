@@ -310,8 +310,7 @@ private
 
 \ ---- the controls: every honest use of a base address -------------------------
 
-\ A null through an input-only position needs no spelled restriction:
-\ src/core/dynamic-storage.f RELEASE is this shape.
+\ A null through an input-only position needs no spelled restriction.
 : CASE-INPUT-ONLY ( -- )
    s" a null stored through a declared parameter's own pointee certifies" T-LABEL
    s" BPA-IN ( ^^a -- ) NULL-PTR swap !" CERTIFIES ;

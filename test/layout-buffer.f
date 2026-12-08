@@ -249,14 +249,6 @@ public
 variable HITS
 private
 : HIT ( -- ) 1 HITS +! ;
-: DS-RESERVE ( n ^^a ^n n -- ) HIT DYNAMIC-STORAGE:RESERVE ;
-: DS-RELEASE ( ^^a ^n -- ) HIT DYNAMIC-STORAGE:RELEASE ;
-package DYNAMIC-STORAGE
-public
-: BOUNDS ( n n -- n ) HIT 2drop 0 ;
-: RESERVE ( n ^^a ^n n -- ) DS-RESERVE ;
-: RELEASE ( ^^a ^n -- ) DS-RELEASE ;
-;package
 package LBUF
 public
 : LDEFER-BIND ( n ^n n -- ) HIT 2drop drop ;

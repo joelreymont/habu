@@ -5,6 +5,7 @@
 \ release empties it. Counts reach DB-MOST cells, past where
 \ storage leaves the heap for a mapping.
 require src/lib/test/assert.f
+require src/lib/test/eval.f
 require src/lib/adt/option.f
 require src/lib/memory.f
 require src/lib/property.f
@@ -34,23 +35,8 @@ DYNAMIC-BUFFER LETTERS char
 DYNAMIC-BUFFER CELL-BUF n
 STRUCTURE triple DERIVE addr FIELD a n FIELD b n FIELD c n ;STRUCTURE
 DYNAMIC-BUFFER WIDE triple
-\ A control record no definer made, as a downstream table's: a declared head
-\ and DYNAMIC-STORAGE:CONTROL-CELLS (one) cell; a shorter block would overlap
-\ its neighbour's cells.
-PTR-VARIABLE RAW-CTRL
-create RAW-CTL DYNAMIC-STORAGE:CONTROL-CELLS cells allot
 create MARK 8 allot
 variable RAW
-
-\ Declaration rejections are measured by evaluating the line and catching its
-\ code.
-TYPED-VARIABLE DB-EVAL-A ^u8
-variable DB-EVAL-U
-: DB-EVAL-RUN ( -- ) DB-EVAL-A @ DB-EVAL-U @ >str evaluate-closed ;
-: DB-EVAL ( str -- n )
-   {: src:str :}
-   src STR:LEN DB-EVAL-U ! src STR:DATA DB-EVAL-A !
-   [: DB-EVAL-RUN ;] catch ;
 
 : OPTION-N ( option<n> -- n )
    MATCH option
@@ -184,7 +170,6 @@ BYTE-SRC c@ 2 BYTES >ANY !
 2 BYTES c@ $41 T=  1 BYTES c@ $EE T=  3 BYTES c@ $EE T=
 BYTES-RELEASE
 
-: RAW-RESERVE ( -- ) 3 RAW-CTRL RAW-CTL 24 DYNAMIC-STORAGE:RESERVE ;
 : WIDE-MAP-FAIL ( -- ) $7FFFFFFFFFFFFFFF 24 / WIDE-RESERVE ;
 
 : WIDE-BUFFER ( -- )
@@ -197,13 +182,7 @@ BYTES-RELEASE
    3 WIDE-RESERVE                         \ capacity doubles to 128
    0 WIDE TRIPLE-A byte-view 63 + c@ 7 T=
    4 WIDE drop
-   WIDE-RELEASE
-   \ The downstream contract: a hand-made record reserves 72 bytes and releases
-   \ to empty, its capacity read from the control block.
-   RAW-RESERVE
-   RAW-CTL @ 72 T=
-   RAW-CTRL RAW-CTL DYNAMIC-STORAGE:RELEASE
-   RAW-CTL @ 0 T= ;
+   WIDE-RELEASE ;
 
 32768 constant DB-MOST
 300 constant DB-CASES
@@ -329,6 +308,8 @@ TYPED-VARIABLE DB-RUN PROP:config
    s" BAD-TOKEN-STORE ( n -- ) 0 TOKENS !" CHECK! 0 T=
    s" BAD-TOKEN-POINTER ( -- ^token ) RAW" CHECK! 0 T=
    s" BAD-DYNAMIC-DEF ( -- ) DYNAMIC-BUFFER X n" CHECK! 0 T=
+   s" ' DYNAMIC-STORAGE:RESERVE drop" TEST-EVAL:RC 70 T=
+   s" ' DYNAMIC-STORAGE:RELEASE drop" TEST-EVAL:RC 70 T=
    TOKENS-RELEASE
    OPTIONS-RELEASE
    ADDRS-RELEASE
