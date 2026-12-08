@@ -1570,6 +1570,13 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
         sparql.regex_operand(sparql.simple(pattern),sparql.simple(flags))
 $$;
 
+-- What sparql.replaced reads that depends only on the pattern, flags and
+-- replacement: the operand, PostgreSQL's replacement, its literal bytes, its
+-- count of references, and each distinct reference as a replacement with its
+-- count. PL/pgSQL takes a composite for less per call than a text[] or jsonb.
+CREATE TYPE sparql.replacement AS (regex text, replacement text, literal bigint, refs bigint,
+                                   groups text[], times bigint[]);
+
 -- SQLSTATE 54000 before the replacement once its value's bytes pass its share
 -- of the byte limit. A pattern that matches empty anywhere matches '' and has no
 -- operand, so every match is a character at least: the value is at most the
@@ -1578,43 +1585,39 @@ $$;
 -- string's bytes without its matches, the literal bytes per match and, for each
 -- distinct reference, its group's bytes in every match times its occurrences. Each
 -- count replaces every match by '', 'x' or one group, none longer than the string.
-CREATE FUNCTION sparql.replaced(bytes bigint,term jsonb,operand text[]) RETURNS jsonb
+CREATE FUNCTION sparql.replaced(bytes bigint,term jsonb,operand sparql.replacement) RETURNS jsonb
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE value text := sparql.string(term); regex text := operand[1]; replacement text := operand[2];
-        result text; size bigint; rest bigint; total bigint;
-        literal bigint; refs bigint; ref text; times bigint;
+DECLARE value text := sparql.string(term); result text; size bigint; rest bigint; total bigint;
 BEGIN
     IF value IS NULL THEN RETURN NULL; END IF;
     size := octet_length(value);
-    literal := octet_length(regexp_replace(replacement,'\\([&1-9])|\\(\\)','\2','g'));
-    SELECT count(*) INTO refs FROM regexp_matches(replacement,'\\([&1-9\\])','g') m WHERE m[1]<>E'\\';
-    IF size+literal*char_length(value)+refs*size>bytes THEN
-        rest := octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",'','g'));
+    IF size+operand.literal*char_length(value)+operand.refs*size>bytes THEN
+        rest := octet_length(regexp_replace(value,operand.regex COLLATE "pg_unicode_fast",'','g'));
         total := rest;
-        IF literal>0 THEN
-            total := total+literal*(octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",'x','g'))-rest);
+        IF operand.literal>0 THEN
+            total := total+operand.literal*(octet_length(regexp_replace(value,operand.regex COLLATE "pg_unicode_fast",'x','g'))-rest);
         END IF;
-        FOR ref,times IN SELECT m[1],count(*) FROM regexp_matches(replacement,'\\([&1-9\\])','g') m
-                          WHERE m[1]<>E'\\' GROUP BY m[1] LOOP
-            total := total+times*(octet_length(regexp_replace(value,regex COLLATE "pg_unicode_fast",E'\\' || ref,'g'))-rest);
+        FOR pos IN 1..cardinality(operand.groups) LOOP
+            total := total+operand.times[pos]*(octet_length(regexp_replace(value,operand.regex COLLATE "pg_unicode_fast",operand.groups[pos],'g'))-rest);
         END LOOP;
         PERFORM sparql.built(total,bytes);
     END IF;
-    result := regexp_replace(value,regex COLLATE "pg_unicode_fast",replacement,'g');
+    result := regexp_replace(value,operand.regex COLLATE "pg_unicode_fast",operand.replacement,'g');
     RETURN sparql.tagged(result,term);
 EXCEPTION WHEN invalid_regular_expression THEN
-    PERFORM sparql.regex_limit(substr(regex,strpos(regex,')')+1),SQLERRM);
+    PERFORM sparql.regex_limit(substr(operand.regex,strpos(operand.regex,')')+1),SQLERRM);
     RETURN NULL;
 END $$;
 
--- The operand and replacement sparql.replaced takes. Where the replacement names
--- a group, regexp_replace compiles the operand with its captures (varlena.c:4491),
--- which can pass PostgreSQL's limits where regex_operand's compile did not; for a
--- constant pattern, flags and replacement that compile runs while planning, and
--- PostgreSQL's cache serves sparql.replaced's.
-CREATE FUNCTION sparql.replace_operand(regex text,replacement text) RETURNS text[]
+-- Where the replacement names a group, regexp_replace compiles the operand with
+-- its captures (varlena.c:4491), which can pass PostgreSQL's limits where
+-- regex_operand's compile did not; for a constant pattern, flags and
+-- replacement that compile runs while planning, and PostgreSQL's cache serves
+-- sparql.replaced's.
+CREATE FUNCTION sparql.replace_operand(regex text,replacement text) RETURNS sparql.replacement
 LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE items text[]; item text; translated text;
+DECLARE items text[]; item text; translated text; literal bigint; refs bigint := 0; groups text[] := '{}';
+        times bigint[] := '{}'; counts bigint[] := '[0:9]={0,0,0,0,0,0,0,0,0,0}'; ref integer;
 BEGIN
     IF starts_with(regex,'(?q') THEN
         translated:=replace(replacement,E'\\',E'\\\\');
@@ -1624,14 +1627,24 @@ BEGIN
             item:=items[pos];
             IF item IN ('$',E'\\') THEN RETURN NULL;
             ELSIF item=E'\\$' THEN items[pos]:='$';
-            ELSIF item='$0' THEN items[pos]:=E'\\&';
+            ELSIF item='$0' THEN items[pos]:=E'\\&'; counts[0]:=counts[0]+1; refs:=refs+1;
             ELSIF item ~ '^\$..' THEN
                 RAISE EXCEPTION 'expected $0 to $9, found `%`; write one digit after $, and no digit of the text after it',
                     item USING ERRCODE='0A000';
-            ELSIF item LIKE '$_' THEN items[pos]:=E'\\' || right(item,1);
+            ELSIF item LIKE '$_' THEN
+                ref:=right(item,1)::integer;
+                items[pos]:=E'\\' || ref; counts[ref]:=counts[ref]+1; refs:=refs+1;
             END IF;
         END LOOP;
         translated:=array_to_string(items,'');
+        IF refs>0 THEN
+            FOR ref IN 0..9 LOOP
+                IF counts[ref]>0 THEN
+                    groups:=groups || CASE ref WHEN 0 THEN E'\\&' ELSE E'\\' || ref END;
+                    times:=times || counts[ref];
+                END IF;
+            END LOOP;
+        END IF;
     END IF;
     IF translated ~ '^(?:[^\\]|\\.)*\\[1-9]' THEN
         BEGIN
@@ -1641,7 +1654,8 @@ BEGIN
             RETURN NULL;
         END;
     END IF;
-    RETURN ARRAY[regex,translated];
+    literal := octet_length(regexp_replace(translated,'\\([&1-9])|\\(\\)','\2','g'));
+    RETURN ROW(regex,translated,literal,refs,groups,times);
 END $$;
 
 -- Inlined, as sparql.regex is.
