@@ -989,6 +989,35 @@ STRUCTURE from-run DERIVE addr
    out s" )" +TEXT
    work mark ARENA:CUT ;
 
+\ Whether scope binds a variable of cols always to a known term, an end
+\ PostgreSQL pushes into each branch.
+: KNOWN-END? ( ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
+   {: cols:^ scope:^ :}
+   cols VEC:COUNT 0 ?do
+      scope cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         scope k VEC:AT {: x:^ :}
+         x BINDING-SHAPE @ KNOWN = x BINDING-ALWAYS? and
+         if true unloop exit then
+      then
+   loop false ;
+
+\ Whether the union of groups of branches b is a CTE where its fold joins
+\ it; WHOLE-FROM asks more of a whole read.
+: ONCE? ( ^branches -- bool )
+   {: b:^ :}
+   b BRANCHES-KEPT @ LEN 2 < if false exit then
+   b BRANCHES-ONCE @ ;
+
+\ The union of groups t, of branches b and columns cols, read whole in r:
+\ a CTE where ONCE? holds and r binds none of cols always to a known term.
+: WHOLE-FROM ( ^plan ^rel ^branches ^VEC:vector<binding> ^relation
+      -- ^rel )
+   {: plan t:^ b:^ cols:^ r:^ :}
+   b ONCE? 0= if t exit then
+   cols r RELATION-BINDINGS @ KNOWN-END? if t exit then
+   plan t ONCE-TABLE ;
+
 \ Joins the union r's fold left unjoined, its kept branches' first, under a
 \ new alias; r's bindings of its columns become its table's and meet its meets.
 : WRITE-WHOLE ( ^plan ^relation -- )
@@ -1002,9 +1031,11 @@ STRUCTURE from-run DERIVE addr
    bs LEN 0 ?do plan bs i VEC:AT RECURSE loop
    plan NEW-SQL {: t:^ :}
    b BRANCHES-ITEM @ {: u:^ :}
-   u NULL-PTR <> if plan t u cols false +UNION-OF
-   else plan t bs cols false +UNION-TEXT then
-   plan t r RELATION-FROM @ +AS {: alias:str :}
+   u NULL-PTR <> if plan t u cols false +UNION-OF t
+   else
+      plan t bs cols false +UNION-TEXT plan t b cols r WHOLE-FROM
+   then {: from:^ :}
+   plan from r RELATION-FROM @ +AS {: alias:str :}
    \ r may have dropped a column's variable, and may bind others.
    r RELATION-BINDINGS @ {: scope:^ :}
    cols VEC:COUNT 0 ?do

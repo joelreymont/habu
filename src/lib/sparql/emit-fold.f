@@ -70,7 +70,19 @@
 \ does, given end or not: its arms read each group, or the branches of a
 \ group whose solutions are a union's. Join distributes over Union (SPARQL
 \ 1.1 section 18.5). It folds where a union of sources does, by arms or as
-\ one derived table. Any other UNION of groups is one derived table.
+\ one derived table. Any other UNION of groups is a materialized CTE at the
+\ WITH, joined by name, where it has two or more kept branches, reads no
+\ enclosing row (no EXISTS around it substitutes a binding or is volatile),
+\ is in no walk's steps and has no given end; else it is one derived table.
+\ PostgreSQL cannot pull such a union up into the query, so where it
+\ estimates one outer row it may put the derived table inside a Nested Loop
+\ with no Material node and evaluate the whole union again for each outer
+\ row; a CTE is evaluated once. A CTE hides from PostgreSQL what it would
+\ push into each branch: a walk's steps meet each walked row's start there,
+\ and a given end is a column the bindings so far bind always to a known
+\ term, a BIND or a one-row VALUES of the group fixes, or a group FILTER sets
+\ `=` to a constant or IN constants, as a one-variable VALUES becomes. A
+\ union of one kept branch is no UNION ALL and stays a derived table.
 \
 \ A group of two or more items, compiled with the enclosing items so far
 \ and holding a union that is no rows union or an OPTIONAL that joins by
@@ -123,15 +135,119 @@ private
    {: plan it:^ r:^ :}
    plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
 
+\ Whether the union's text reads no enclosing row: no EXISTS around it
+\ substitutes a binding or is volatile.
+: ROW-FREE? ( ^plan -- bool )
+   {: plan :}
+   plan PLAN-OUTER @ BINDS-ANY? 0= plan PLAN-ROW @ STR:LEN 0= and ;
+
+\ Whether a walk's steps enclose the compile: the steps' table meets each
+\ walked row's start, a given end PostgreSQL pushes into each branch.
+: IN-STEPS? ( ^plan -- bool )
+   PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT LEVEL-KIND @ MATCH edge
+         group OF false ENDOF
+         minus OF false ENDOF
+         exists OF false ENDOF
+         steps OF true ENDOF
+         select OF false ENDOF
+      ;MATCH if true unloop exit then
+   loop false ;
+
+\ Whether each member of the list is a constant.
+: ALL-CONSTANT? ( ^syntax n -- bool )
+   {: state list:n :}
+   list begin dup 0<> while
+      {: at:n :}
+      state state at NODE-A@ CONSTANT? 0= if false exit then
+      state at NODE-B@
+   repeat drop true ;
+
+\ Whether conjunct e, through `&&`, is `=` of a variable of cols and a
+\ constant, or IN of one and constants, which a VALUES of it becomes.
+: EQUALS-CONSTANT? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan cols:^ e:n :}
+   plan TREE {: state :}
+   state e OP-AND OP? if
+      plan cols state e NODE-A@ RECURSE if true exit then
+      plan cols state e NODE-B@ RECURSE exit
+   then
+   state e OP-IN OP? if
+      state state e NODE-B@ ALL-CONSTANT? 0= if false exit then
+      plan state e NODE-A@ FOUND-VAR {: w:n :}
+      w 0< if false exit then
+      cols w FIND-VAR -1 > exit
+   then
+   state e OP-EQ OP? 0= if false exit then
+   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   state b CONSTANT? if plan a FOUND-VAR else
+      state a CONSTANT? if plan b FOUND-VAR else -1 then
+   then {: v:n :}
+   v 0< if false exit then
+   cols v FIND-VAR -1 > ;
+
+\ Whether the fixes give variable v a constant PostgreSQL pushes into each
+\ branch: a BIND's or an equality's term, or a column of a one-row VALUES,
+\ whose constants it pulls up; not a conjunct's verdict.
+: FIXED-TERM? ( ^plan ^fixes n -- bool )
+   {: plan fx:^ v:n :}
+   plan TREE {: state :}
+   fx FIXES-HEADS @ v VEC:AT @ begin dup 0 >= while
+      fx FIXES-LIST @ swap VEC:AT {: x:^ :}
+      x FIX-KIND @ BY-TERM = if true exit then
+      x FIX-KIND @ BY-COLUMN = if
+         x FIX-ITEM @ ITEM-NODE @ {: node:n :}
+         state state node NODE-B@ LIST-LENGTH 1 = if true exit then
+      then
+      x FIX-NEXT @
+   repeat drop false ;
+
+\ Whether a BIND or a one-row VALUES of the group's items, or a group
+\ FILTER equality, fixes a variable of cols to a constant, as NARROW's
+\ fixes do.
+: FIXED-COLUMN? ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan cols:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan plan TOP-LEVEL LEVEL-ITEMS @ NULL-PTR plan GROUP-FILTERS FIXES
+   {: fx:^ :}
+   false cols VEC:COUNT 0 ?do
+      plan fx cols i VEC:AT BINDING-VAR @ FIXED-TERM?
+      if drop true leave then
+   loop work mark ARENA:CUT ;
+
+\ Whether the union of columns cols has a given end: a column's variable r
+\ binds always to a known term, the group fixes it to a constant, or a
+\ group FILTER sets it `=` to one or IN constants.
+: GIVEN-COLUMN? ( ^plan ^VEC:vector<binding> ^relation -- bool )
+   {: plan cols:^ r:^ :}
+   plan cols FIXED-COLUMN? if true exit then
+   cols r RELATION-BINDINGS @ KNOWN-END? if true exit then
+   plan GROUP-FILTERS {: fs:^ :}
+   fs VEC:COUNT 0 ?do
+      plan cols plan TREE fs i VEC:AT @ NODE-A@ EQUALS-CONSTANT?
+      if true unloop exit then
+   loop false ;
+
+\ Whether the group union of columns cols, folded into r, is row-free, in
+\ no walk's steps and has no given end, as the header's rule asks.
+: FOLD-ONCE? ( ^plan ^VEC:vector<binding> ^relation -- bool )
+   {: plan cols:^ r:^ :}
+   plan ROW-FREE? 0= if false exit then
+   plan IN-STEPS? if false exit then
+   plan cols r GIVEN-COLUMN? 0= ;
+
 \ Joins the group union item into r: unjoined where BRANCHES-READ?, else as
-\ the UNION ALL of its kept branches, each joining what it left unjoined.
+\ the UNION ALL of its kept branches, a CTE where ONCE? holds.
 : GROUP-UNION-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    it ITEM-BRANCHES @ {: b:^ :} it ITEM-COLUMNS @ {: cols:^ :}
+   plan cols r FOLD-ONCE? b BRANCHES-ONCE !
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
    plan b WRITE-KEPT
    plan NEW-SQL {: t:^ :} plan t b BRANCHES-KEPT @ cols false +UNION-TEXT
-   plan t cols r JOIN-TABLE drop ;
+   b ONCE? if plan t ONCE-TABLE else t then
+   {: from:^ :} plan from cols r JOIN-TABLE drop ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy
 \ in AL: the work arena's next cut ends the occurrences' spreads.
@@ -719,8 +835,7 @@ private
 : DISTRIBUTABLE? ( ^plan ^item -- bool )
    {: plan it:^ :}
    it ITEM-PROBES @ NULL-PTR = if false exit then
-   plan PLAN-OUTER @ BINDS-ANY? plan PLAN-ROW @ STR:LEN 0<> or
-   if false exit then
+   plan ROW-FREE? 0= if false exit then
    it ITEM-KIND @ KIND-UNION KIND-EQ 0= if true exit then
    plan it ROWS-UNION? if false exit then
    plan TREE {: state :}

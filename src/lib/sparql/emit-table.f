@@ -847,6 +847,16 @@ STRUCTURE chain DERIVE addr
    out s" (WITH c AS MATERIALIZED " +TEXT out t +REL
    out s"  SELECT * FROM c)" +TEXT out ;
 
+\ A rel of the name of a materialized CTE of the statement's WITH whose
+\ body is the derived table t.
+: ONCE-TABLE ( ^plan ^rel -- ^rel )
+   {: plan t:^ :}
+   plan NEXT-ALIAS {: name:str :}
+   plan [: plan NEW-SQL dup t +REL >r
+      plan AL plan PLAN-CTES @ name CTE-AS-MATERIALIZED false r> +CTE ;]
+   IN-STATEMENT
+   plan TEXTS name TEXT-REL ;
+
 \ Appends `SELECT` r's bindings, with grouped the plan's aggregates, then
 \ r's FROM and WHERE.
 : +ROWS ( ^plan ^rel ^relation bool -- )

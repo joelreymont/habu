@@ -7,9 +7,10 @@
 \ and typed as its form: a term's jsonb, else its shape's `type`, empty
 \ where the description gives none.
 \ The hoists are HOIST-DISTINCT's reach, HOIST's union arms written AS
-\ MATERIALIZED, both in emit-arms.f, and PAIRS-CTE's walk steps in
-\ emit-walk.f; a WITH inside a derived table (JOIN-MET's, THROUGH-CTE's, a
-\ walk's own) is no hoist, since its body may read the rows around it.
+\ MATERIALIZED, both in emit-arms.f, PAIRS-CTE's walk steps in emit-walk.f
+\ and ONCE-TABLE's union of groups in emit-table.f, which records no columns
+\ and so is no set; a WITH inside a derived table (JOIN-MET's, THROUGH-CTE's,
+\ a walk's own) is no hoist, since its body may read the rows around it.
 \ A set is such a CTE of the statement's WITH written AS MATERIALIZED, of
 \ one column at least, each typed, whose body names no other CTE of the
 \ WITH but a VALUES column's terms, which each statement writes: no

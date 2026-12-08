@@ -197,6 +197,9 @@ STRUCTURE branches DERIVE addr
    \ While columns is set, the constants a whole read meets once it joins
    \ the table, kept out of the WHERE until then; else NULL-PTR.
    FIELD meets ^VEC:vector<binding>
+   \ Whether the fold found the union of groups row-free, in no walk's
+   \ steps and with no given end: ONCE? reads it where it is written.
+   FIELD once bool
 ;STRUCTURE
 
 \ rows are NULL-PTR until the first is kept; branches are NULL-PTR unless

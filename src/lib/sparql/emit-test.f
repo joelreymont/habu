@@ -3410,6 +3410,58 @@ HEAVY-SLICE-READ
    s" SELECT ?s ?a WHERE { ?s <urn:t> ?k { SELECT ?s ?a WHERE { ?s <urn:a> ?a } LIMIT 2 } }"
    LATE-STORE al PAIR-SQL s" WITH c AS MATERIALIZED (SELECT " STR:COUNT-SUB 1 T= ;
 
+\ The statement after its WITH: from its first `) SELECT $`, else sql.
+: AFTER-WITH ( str -- str )
+   {: sql:str :}
+   0 begin dup sql STR:LEN < while
+      dup sql TEXT-FROM s" ) SELECT $" STR:STARTS-WITH?
+      if sql TEXT-FROM exit then 1+
+   repeat drop sql ;
+
+\ sql reads the union as one table, the one materialized SELECT of its
+\ WITH, which holds every branch; a VALUES may be another CTE.
+: ONE-CTE ( str -- )
+   {: sql:str :}
+   sql s" AS MATERIALIZED (SELECT " STR:COUNT-SUB 1 T=
+   sql s"  UNION ALL " STR:COUNT-SUB 0 <> TTRUE
+   sql AFTER-WITH s"  UNION ALL " STR:COUNT-SUB 0 T= ;
+
+\ sql reads the union as one derived table, no materialized SELECT; a
+\ VALUES may be a CTE.
+: ONE-TABLE ( str -- )
+   {: sql:str :}
+   sql s" AS MATERIALIZED (SELECT " STR:COUNT-SUB 0 T=
+   sql s"  UNION ALL " STR:COUNT-SUB 0 <> TTRUE ;
+
+\ Which unions of groups read as one table, joined or read whole, are a
+\ materialized CTE and which stay a derived table; each label says why.
+: TEST-UNION-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union of groups with FILTER NOT EXISTS is one CTE" T-LABEL
+   s" SELECT ?p ?o WHERE { ?p <urn:t> ?k . { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } }"
+   LATE-STORE al PAIR-SQL ONE-CTE
+   s" one whose column a BIND gives stays a derived table" T-LABEL
+   s" SELECT ?p ?o WHERE { BIND(<urn:x> AS ?p) { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } }"
+   LATE-STORE al PAIR-SQL ONE-TABLE
+   s" one whose column a VALUES gives stays a derived table" T-LABEL
+   s" SELECT ?p ?o WHERE { VALUES ?p { <urn:x> } ?p <urn:t> ?k . { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } }"
+   LATE-STORE al PAIR-SQL ONE-TABLE
+   s" one whose column a FILTER sets equal to a constant stays a derived table" T-LABEL
+   s" SELECT ?p ?o WHERE { ?p <urn:t> ?k . { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } FILTER(?o = <urn:y>) }"
+   LATE-STORE al PAIR-SQL ONE-TABLE
+   s" one reading the row an EXISTS substitutes stays a derived table" T-LABEL
+   s" SELECT ?p WHERE { ?p <urn:t> ?k FILTER EXISTS { { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } } }"
+   LATE-STORE al PAIR-SQL ONE-TABLE
+   s" one an OPTIONAL's group reads whole is one CTE" T-LABEL
+   s" SELECT ?p ?o WHERE { ?p <urn:t> <urn:k> OPTIONAL { { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?q <urn:b> ?o FILTER NOT EXISTS { ?q <urn:c> ?z } } } }"
+   LATE-STORE al PAIR-SQL ONE-CTE
+   s" one whose column a VALUES of two rows gives is one CTE" T-LABEL
+   s" SELECT ?p ?o WHERE { VALUES (?p ?k) { (<urn:x> <urn:y>) (<urn:z> <urn:w>) } { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } }"
+   LATE-STORE al PAIR-SQL ONE-CTE
+   s" one in a walk's steps stays a derived table" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s ((<urn:c>/<urn:c>)|<urn:c>)+ ?o }"
+   LATE-STORE al PAIR-SQL ONE-TABLE ;
+
 \ A union of groups joins by arms, an arm per FROM item, only where the
 \ bindings so far bind its shared variable always and its FILTERs read its own;
 \ it never folds between triples that share a row, so they read the row once.
@@ -3427,7 +3479,7 @@ HEAVY-SLICE-READ
    LATE-STORE al PAIR-SQL s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
    s" a FILTER of a variable its group leaves unbound keeps one table" T-LABEL
    s" SELECT ?q ?o WHERE { ?p <urn:t> <urn:k> . ?p <urn:a> ?k { ?p ?q ?o } UNION { ?o ?q ?p FILTER(?o != ?k) } }"
-   LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   LATE-STORE al PAIR-SQL ONE-CTE
    s" a BIND in each group keeps the arms" T-LABEL
    s" SELECT ?q ?b WHERE { ?p <urn:t> <urn:k> . { ?p ?q ?o BIND(1 AS ?b) } UNION { ?o ?q ?p BIND(STR(?o) AS ?b) } }"
    LATE-STORE al PAIR-SQL {: u:str :}
@@ -3438,7 +3490,7 @@ HEAVY-SLICE-READ
    LATE-STORE al PAIR-SQL s" AS MATERIALIZED" STR:COUNT-SUB 1 T=
    s" a shared variable bound maybe keeps one table" T-LABEL
    s" SELECT ?q ?o WHERE { ?x <urn:t> <urn:k> OPTIONAL { ?x <urn:c> ?p } { ?p ?q ?o } UNION { ?o ?q ?p } }"
-   LATE-STORE al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   LATE-STORE al PAIR-SQL ONE-CTE
    s" a row a triple after the union keys is read once, keyed" T-LABEL
    s" SELECT * WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> <urn:s1> . { ?f <urn:e> ?o } UNION { ?o <urn:e> ?f } . ?f <urn:a> ?v }"
    IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: row:str :}
@@ -3552,7 +3604,7 @@ HEAVY-SLICE-READ
    arms s" CROSS JOIN k.d2 AS t" STR:COUNT-SUB 1 T=
    s" a FILTER of a variable its group leaves unbound keeps one table" T-LABEL
    s" SELECT ?g ?q ?o WHERE { ?p <urn:t> <urn:k> ; <urn:a> ?k GRAPH ?g { ?p ?q ?o FILTER(!BOUND(?k)) } }"
-   src al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   src al PAIR-SQL ONE-CTE
    s" a GRAPH whose group binds its graph meets it in each arm" T-LABEL
    s" SELECT ?g ?q WHERE { ?p <urn:t> <urn:k> . GRAPH ?g { ?p ?q ?g } }"
    src al PAIR-SQL {: met:str :}
@@ -3605,7 +3657,7 @@ HEAVY-SLICE-READ
    s" a FILTER of a variable its GRAPH's group leaves unbound keeps one table"
    T-LABEL
    s" SELECT * WHERE { ?p <urn:t> <urn:k> ; <urn:b> ?k { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { ?p <urn:d> ?o FILTER(?o != ?k) } } }"
-   src al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
+   src al PAIR-SQL ONE-CTE ;
 
 \ A GRAPH in a union that joins adds the branches of its group in each graph it
 \ reads, so a union under GRAPHs writes what it writes spelled out.
@@ -3643,7 +3695,7 @@ HEAVY-SLICE-READ
    s" a FILTER in GRAPHs of a variable its group leaves unbound keeps one table"
    T-LABEL
    s" SELECT * WHERE { ?p <urn:t> <urn:k> ; <urn:b> ?k { ?p <urn:a> ?o } UNION { GRAPH <urn:g1> { GRAPH <urn:g2> { ?p <urn:d> ?o FILTER(?o != ?k) } } } }"
-   src al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T=
+   src al PAIR-SQL ONE-CTE
    s" each arm meets the variables of both GRAPHs around it" T-LABEL
    s" SELECT * WHERE { ?g <urn:t> <urn:k> . GRAPH ?g { GRAPH ?h { ?g ?q ?h } } }"
    al SHARED-GRAPH-STORE al PAIR-SQL {: two:str :}
@@ -6646,7 +6698,7 @@ HEAVY-SLICE-READ
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-DOCUMENT-ORDER ;] ARENA:WITH [: TEST-SLICED-ORDER ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
-   [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH
+   [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
    [: TEST-GRAPH-CHAIN ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
