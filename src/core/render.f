@@ -586,8 +586,8 @@ variable RPOS-N   variable RVISIT
    RPOS-N @ 1 + RPOS-N ! ;
 
 
-\ RQUOT holds, per RVISIT (from 1, as its `[` is written), the quotation, which
-\ RQUOT-OWNER matches, and its resolved block part, which REND-FACTS tags.
+\ RQUOT holds, per RVISIT (from 1, as its `[` is written), the quotation
+\ and its resolved block part.
 SCRATCH{
 TABLE-BASE RQUOT-P   variable RQUOT-CAP
 }SCRATCH
@@ -908,8 +908,14 @@ LOCSHOW-INSTALL
    q RQUOT@ PAY NSCOPE@ 0= IF EXIT THEN
    s" noblock " EMIT-STR  q RNUM  32 EMIT1 ;
 
-\ Facts text, `( E ) offset a mem-cell b noscope A nolinear a block 1 2 noblock 1 `, written
-\ from the TEXT-LEN it is called with: set `0 TEXT-LEN !` first for a fresh one.
+\ `runs-entry q` when quotation q may run the stated entry. A tag: in the effect,
+\ `entry` is a program's own type.
+: QUOT-ENTRY-TAG ( n -- ) {: q:n :}
+   q RQUOT @ Q>FACTS CTL-ENTRY and 0= IF EXIT THEN
+   s" runs-entry " EMIT-STR  q RNUM  32 EMIT1 ;
+
+\ Facts text, `( E ) offset a mem-cell b noscope A nolinear a block 1 2 noblock 1 runs-entry 1 `,
+\ written from the TEXT-LEN it is called with: set `0 TEXT-LEN !` first for a fresh one.
 : REND-FACTS ( n n n n bool -- str )
    {: din:n dout:n rin:n rout:n hasr:bool :}
    1 DEST !  s" ( " EMIT-STR
@@ -922,6 +928,7 @@ LOCSHOW-INSTALL
    RVISIT @ 1 + {: nq:n :}
    2 BEGIN dup nq < WHILE dup QUOT-BLOCK-TAG 1 + REPEAT drop
    1 BEGIN dup nq < WHILE dup QUOT-NOBLOCK-TAG 1 + REPEAT drop
+   1 BEGIN dup nq < WHILE dup QUOT-ENTRY-TAG 1 + REPEAT drop
    0 DEST !  TEXT TEXT-LEN @ >str ;
 
 

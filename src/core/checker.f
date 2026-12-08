@@ -11393,6 +11393,13 @@ variable ROOT-SET-W
    b ISVAR 0= IF ts SGBAD-SYNTAX! EXIT THEN
    b PAY NSCOPE! ;
 
+\ `runs-entry N`: quotation N may run the stated entry.
+: SIG-ENTRY-TAG ( str -- )
+   {: ts:str :}
+   ts SIG-QUOT-NUM {: num:n :}  num 0 = IF EXIT THEN
+   num SQUOT@ {: q:n :}
+   q Q>FACTS CTL-ENTRY or q Q-FACTS! ;
+
 : SIG-NOLINEAR-WHY ( str -- n ) {: ts:str :}
    ts s" nolinear" STR:= IF MD-STORED-LINEAR EXIT THEN
    ts s" nolinear-copy" STR:= IF MD-LINEAR-TAINT EXIT THEN
@@ -11410,6 +11417,7 @@ variable ROOT-SET-W
    THEN
    ts s" block" STR:= IF ts SIG-BLOCK-TAG EXIT THEN
    ts s" noblock" STR:= IF ts SIG-NOBLOCK-TAG EXIT THEN
+   ts s" runs-entry" STR:= IF ts SIG-ENTRY-TAG EXIT THEN
    ts TAG>KIND {: kind:n :}
    ts s" noscope" STR:= {: ns:bool :}
    ts s" mem-cell" STR:= IF CELL ELSE

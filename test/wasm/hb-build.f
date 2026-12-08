@@ -523,6 +523,14 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" keep-main.wasm" BUILD 0 T=
    RAN 0 T=
    WASM-HARNESS:OUT$ s" x" T$=
+   S\" : MAIN ( -- ) .\" x\" ;\n: Q [: MAIN ;] ;\n" s" quote-main.f" SOURCE!
+   s" a body with no signature that returns a quotation of MAIN builds and prints x" T-LABEL
+   s" quote-main.wasm" BUILD 0 T=
+   RAN 0 T=
+   WASM-HARNESS:OUT$ s" x" T$=
+   S\" : MAIN ( -- ) .\" x\" ;\n: Q [: MAIN ;] ;\nQ execute\n" s" quote-exec.f" SOURCE!
+   s" a top-level execute of the quotation of MAIN a body returns is rejected at the execute" T-LABEL
+   s" quote-exec.wasm" s" quote-exec.f:3:3" s" `execute` may run the entry at build time" ENTRY-AT-LOAD
    S\" : MAIN ( -- ) .\" x\" ;\nTYPED-VARIABLE H [ -- ]\n: INIT ( -- ) ['] MAIN H ! ;\nINIT\n"
    s" init-main.f" SOURCE!
    s" a top-level call of a word that keeps MAIN in a cell is rejected at the call" T-LABEL
