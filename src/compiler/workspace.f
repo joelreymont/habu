@@ -1,19 +1,17 @@
-\ workspace.f - fixed compiler working storage in one transient mapping. Capture
-\ releases it; the next access maps a fresh one and stores the defaults (OPEN).
-\ The mapping's record is laid by hand, head then control cells, both scratch.
+\ workspace.f - fixed compiler working storage in one transient mapping, made
+\ with its defaults stored on first read; scratch, so a save holds none.
 \ Each declaration makes its accessor as a typed child whose body holds its
 \ offset in the mapping, then its element's bytes.
 require src/core/exit-status.f
+require src/core/rejection.f
 require src/core/layout-buffer.f
-require src/core/dynamic-storage.f
+require src/lib/adt/nullable.f
 
 package CWORK
 EXPORT CHECK:INTRINSIC
 EXPORT CHECK:INTRINSIC-TOP-ONLY
 $100000 constant LIMIT
-PTR-VARIABLE MEM#base
-create MEM#ctl DYNAMIC-STORAGE:CONTROL-CELLS cells SCRATCH-ALLOT
-: MEM-RESERVE ( n -- ) MEM#base MEM#ctl 1 DYNAMIC-STORAGE:RESERVE ;
+TYPED-VARIABLE AREA-A nullable<u8> SCRATCH-ONLY
 variable USED
 $100 constant DEFAULT-CAP
 create DEFAULT-OFF DEFAULT-CAP cells allot
@@ -35,20 +33,30 @@ variable DEFAULT-N
    off DEFAULT-OFF DEFAULT-N @ cells + !
    value DEFAULT-VALUE DEFAULT-N @ cells + !
    DEFAULT-N @ 1+ DEFAULT-N !
-   MEM#base @ NULL-PTR <> if value MEM#base @ off + ! then ;
+   AREA-A @ MATCH nullable
+      none OF ENDOF
+      some OF {: base:^u8 :} value base off + CELL-VIEW ! ENDOF
+   ;MATCH ;
 
-: OPEN ( -- )
-   MEM#base @ NULL-PTR <> if exit then
-   LIMIT MEM-RESERVE
-   MEM#base @ {: base:^ :}
+: AREA-NEW ( -- ^u8 )
+   LIMIT map-anon 0 <> if
+      drop LIMIT s" the compiler workspace" REJECTION:MAP-PASS then
+   {: base:^u8 :}
    DEFAULT-N @ 0 ?do
-      i cells DEFAULT-OFF + @ base +
-      i cells DEFAULT-VALUE + @ swap !
-   loop ;
+      i cells DEFAULT-VALUE + @
+      base i cells DEFAULT-OFF + @ + CELL-VIEW !
+   loop
+   base ;
+
+: AREA ( -- ^u8 )
+   AREA-A @ MATCH nullable
+      none OF AREA-NEW dup NULLABLE:SOME AREA-A ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ The routines a child's body calls with its body.
 : WORK ( ^n -- ^u8 ) {: body:^ :}
-   OPEN  MEM#base @ body @ + ;
+   AREA body @ + ;
 
 : WORK-AT ( n ^n -- ^u8 ) {: i:n body:^ :}
    body WORK  i body CELL + @ * + ;
@@ -79,7 +87,7 @@ CAST: AS-WORKS-ENTRY ( [ n ^n -- ^u8 ] -- n )
    then
    operand w * ;
 
-\ The product's USED and MEM#base place the storage; the building hb makes the
+\ The target's USED and AREA-A place the storage; the building hb makes the
 \ child.
 : ACCESSOR ( str str n -- ) {: ns:str ts:str kind:n :}
    kind BUFFER-KIND = if
