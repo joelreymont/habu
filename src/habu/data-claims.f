@@ -75,7 +75,6 @@ create TAB
    NCOMP-DISPATCH:DECL-CELL           1 cells                 CLAIM NCOMP-DECL-CELL
    NCOMP-DISPATCH:TARGET-DECL-CELL    1 cells                 CLAIM NCOMP-TARGET-DECL-CELL
    NCOMP-DISPATCH:COMP-LATCH-CELL     1 cells                 CLAIM NCOMP-COMP-LATCH-CELL
-   NCOMP-DISPATCH:RECOVER-CELL        1 cells                 CLAIM NCOMP-RECOVER-CELL
    LASTC-CELL                         1 cells                 CLAIM LASTC-CELL
    RSP-CELL                           1 cells                 CLAIM RSP-CELL
    EXITH-CELL                         1 cells                 CLAIM EXITH-CELL

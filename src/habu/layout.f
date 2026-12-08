@@ -570,13 +570,6 @@ $6C0 constant FIXED-COMP-CELL
 \ Latched at the colon (0 no compiler, 1 COMP-CELL); an
 \ immediate may only select the NEXT definition.
 $388 constant COMP-LATCH-CELL
-\ RECOVER-CELL ( 0 | -1 ) -- whether the reader whose `;` called the compiler
-\ recovers from a rejected definition: DEF-SEMI? sets it around its compile,
-\ catches E-COMP-RECOVERY and reads on. In a multi-error run the compiler then
-\ abandons a rejected definition unpublished without a second report; under any
-\ other reader it rejects with E-COMP-VERDICT. Zero outside that compile, so no
-\ image carries it set.
-$690 constant RECOVER-CELL
 \ The owner record each cell points at is DATA; its fields are execution tokens
 \ of private checker operations.
 $360 constant DECL-CELL

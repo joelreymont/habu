@@ -133,8 +133,7 @@ private
 EXPORT CHECK:MULTI-ERR?
 \ A multi-error run, whose reader catches E-COMP-RECOVERY and reads on.
 : RECOVERING? ( -- bool )
-   MULTI-ERR?
-   data-base NCOMP-DISPATCH:RECOVER-CELL + @ 0<> and ;
+   MULTI-ERR? ;
 
 \ A rejected clause is reported as CHECK:DEFINITION reports a rejected body: the
 \ checker's reason, then its reject status, which the run names the

@@ -2188,20 +2188,16 @@ TRUSTED: DEF-PREFIX-BIND ( -- )
    then ;
 
 \ The latch is checked again here since a body immediate can have cleared it.
-\ The end recovers: it declares so in RECOVER-CELL for the compile, and
-\ abandons the definition the compiler rejected with E-COMP-RECOVERY, which
-\ only a multi-error run throws, and reads on.
 : DEF-COMPILE ( str -- )
    DEF-DISPATCH DEF-COMPILER AS-COMPILE execute ;
 
+\ The end abandons the definition the compiler rejected with E-COMP-RECOVERY,
+\ which only a multi-error run throws, and reads on.
 : DEF-END ( -- )
    DEF-SOURCE-CLOSE
-   NCOMP-DISPATCH:RECOVER-CELL CELL@ {: prior:n :}
-   -1 NCOMP-DISPATCH:RECOVER-CELL CELL!
    [: BODY-TEXT:BASE-CELL ADDR@ BODYLEN-CELL CELL@ >str DEF-COMPILE ;]
    catch
    {: rc:n :}
-   prior NCOMP-DISPATCH:RECOVER-CELL CELL!
    rc E-COMP-RECOVERY = if DEF-ABORT exit then
    rc 0<> if rc throw then
    DEF-CLOSE ;
