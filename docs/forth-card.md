@@ -184,14 +184,16 @@ and a field typed with `q` takes only pointers made there.
   comparison, never a raw `0`/`-1`; a `bool` never passes as `n`, so convert
   it with `bool>n` (-1 or 0).
 - `=` and `<>` compare two values of one family one cell wide, opaque or of
-  one field (`NEWTYPE meters n`), by their cell: `( ticket ticket -- bool ) =`
-  certifies; two families, a family and its base, `bool bool`, ENUM, SUMTYPE
-  and `BUFFER` records and wider values are `E-MISMATCH`.
+  one field (`NEWTYPE meters n`), or two `nullable<a>` of one `a`, by their
+  cell: `( ticket ticket -- bool ) =` certifies; two families, a family and its
+  base, `bool bool`, ENUM, SUMTYPE and `BUFFER` records and wider values are
+  `E-MISMATCH`.
 - `nullable<a>` is built in, one cell, an address or zero:
   `NULLABLE:SOME ( ^a -- nullable<a> )` and `NULLABLE:NONE`
   (`src/lib/adt/nullable.f`), and `MATCH nullable` with `none` and `some` arms
   reaches the address. Zero-filled
-  storage and a null `some` read as `none`.
+  storage and a null `some` read as `none`. `=`, `<>`, `atomic@`, `atomic!` and
+  `atomic-cas` take it.
 - A `FUNCTION:` result or input declared `nullable<u8>` carries NULL as `none`.
 - A `FUNCTION:` input declared `str` passes its base and its byte length as
   two C arguments.

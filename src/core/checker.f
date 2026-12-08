@@ -5351,15 +5351,16 @@ variable XT-DECL
    t LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN
    t T-WIDTH 1 = ;
 
-\ A NOMINAL var takes a TK-CELL family's value or a one-field product's, one cell
-\ wide and never linear; such a product's value is its one hidden cell.
+\ A NOMINAL var takes a one-cell, never linear TK-CELL family's, nullable's or
+\ one-field product's value; such a product's value is its one hidden cell.
 : NOMINAL-TAKES? ( n n -- bool ) {: v:n t:n :}
    v ISVAR 0= IF RES-FALSE EXIT THEN
    v PAY TVK@ TVK-NOMINAL <> IF RES-FALSE EXIT THEN
    t TAG T-PARAM <> IF RES-FALSE EXIT THEN
    t PARAM>FAM {: fam:n :}
    fam 0 < IF RES-FALSE EXIT THEN
-   fam TFAM-CELL?*  fam TFAM-WRAP?-XT or 0= IF RES-FALSE EXIT THEN
+   fam TFAM-CELL?*  fam TFAM-WRAP?-XT or
+   fam NULLABLE-FAM @ = or 0= IF RES-FALSE EXIT THEN
    t LAYOUT-PARAM? IF
       t LAYOUT-WIDTH-OPEN? IF RES-FALSE EXIT THEN
       t LAYOUT-MAYBE-LINEAR? IF RES-FALSE EXIT THEN
@@ -22002,6 +22003,12 @@ EXPORT CHECKER-TAPE:K-REAL
    ptr 0= IF RES-FALSE EXIT THEN
    pt ISVAR IF pt PAY TVK-RAW? ELSE RES-FALSE THEN ;
 
+\ Whether pointee pt is a `nullable<t>`: the atomics move it as `@` and `!` do.
+: NULLABLE-POINTEE? ( n bool -- bool ) {: pt:n ptr:bool :}
+   ptr 0= IF RES-FALSE EXIT THEN
+   pt TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   pt PARAM>FAM NULLABLE-FAM @ = ;
+
 : ROW-TOP-BYTE-PTR? ( n -- bool )
    ROW-TOP-POINTEE IF BYTE-CON? EXIT THEN drop RES-FALSE ;
 
@@ -22176,24 +22183,27 @@ PTR-VARIABLE WFPS-P   variable WFP-CAP   variable WFP-N   \ the places
    THEN
    0 OK !  -1 FAILSET ! ;
 
-: LAYOUT-FETCH-STEP ( n -- )   \ ( ^fam -- fam ) from the pointee term
-   {: t:n :}
-   FRESH MK-ROW {: rest:n :}
-   t MK-PTR rest MK-PUSH  t rest PUSH-LOGICAL {: din:n dout:n :}
+: LAYOUT-MEM-STEP ( n n n -- )   \ pointee t's step over rows din dout
+   {: t:n din:n dout:n :}
    t LAYOUT-MEM-OK? 0= IF t LAYOUT-MEM-REJECT  din dout SKIPPED-STEP EXIT THEN
    t LAYOUT-PARAM? IF t WF-MEM-RECORD THEN
    din dout RECORDED-STEP ;
+
+: LAYOUT-FETCH-STEP ( n -- )   \ ( ^fam -- fam ) from the pointee term
+   {: t:n :}
+   FRESH MK-ROW {: rest:n :}
+   t  t MK-PTR rest MK-PUSH  t rest PUSH-LOGICAL  LAYOUT-MEM-STEP ;
 
 : LAYOUT-STORE-ROWS ( n -- n n ) {: t:n :}
    FRESH MK-ROW {: rest:n :}
    t MK-PTR  t rest PUSH-LOGICAL  MK-PUSH  rest ;
 
 : LAYOUT-STORE-STEP ( n -- )   \ ( fam ^fam -- ) from the pointee term
-   {: t:n :}
-   t LAYOUT-STORE-ROWS {: din:n dout:n :}
-   t LAYOUT-MEM-OK? 0= IF t LAYOUT-MEM-REJECT  din dout SKIPPED-STEP EXIT THEN
-   t LAYOUT-PARAM? IF t WF-MEM-RECORD THEN
-   din dout RECORDED-STEP ;
+   dup LAYOUT-STORE-ROWS LAYOUT-MEM-STEP ;
+
+: LAYOUT-CAS-ROWS ( n -- n n ) {: t:n :}   \ t t ^t -- t
+   FRESH MK-ROW {: rest:n :}
+   t MK-PTR  t  t rest PUSH-LOGICAL  PUSH-LOGICAL  MK-PUSH  t rest PUSH-LOGICAL ;
 
 \ STEP-STORE/STEP-FETCH unify a fresh-var pointee, so a byte pointer clears
 \ their unify and only the width rule rejects, with no captured pair.
@@ -22396,8 +22406,12 @@ $10 constant WFN-INIT
 
 : ATOMIC-CAS-TOK ( -- )
    DCUR @ ROW-TOP-POINTEE {: pt:n ptr:bool :}
+   pt ptr NULLABLE-POINTEE? {: null:bool :}
    pt ptr MEM-POINTEE {: cell:n :}
-   2 STORE-STALE-REJECT? IF cell CAS-ROWS SKIPPED-STEP EXIT THEN
+   2 STORE-STALE-REJECT? IF
+      null IF cell LAYOUT-CAS-ROWS ELSE cell CAS-ROWS THEN SKIPPED-STEP EXIT
+   THEN
+   null IF cell dup LAYOUT-CAS-ROWS LAYOUT-MEM-STEP EXIT THEN
    ptr IF pt BYTE-CON? ELSE RES-FALSE THEN {: bad :}
    pt ptr RAW-POINTEE? {: raw:bool :}
    FETCHED-LINEAR? STORED-LINEAR? or IF

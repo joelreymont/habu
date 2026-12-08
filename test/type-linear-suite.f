@@ -229,11 +229,8 @@ cr
    s\" TYPED-VARIABLE TLIN-QI [ n -- n ] : TLIN-INC ( n -- n ) 1 + ; : TLIN-SET ( -- ) [: TLIN-INC ;] TLIN-QI ! ; : TLIN-RUN ( -- n ) 2 TLIN-QI @ execute ; : TLIN-CHECK ( -- ) TLIN-RUN 3 <> IF s\" the cell ran another word\" 1 die THEN ; TLIN-SET TLIN-CHECK" 0
       SUBJECT:EXITED? TTRUE ;
 
-\ Atomic memory operations: a closed-surface tripwire, not a linearity proof.
-\ The layout-aware transport step is selected by token name and only `@` and `!`
-\ have it, so every layout value is rejected here, the non-linear control too;
-\ the `^n` tests prove the four words work. Opening layouts to the atomics
-\ turns the controls red; that change must add linearity tests.
+\ Atomic memory operations take no layout value but a `nullable<t>` (the TN
+\ tests), so these, the non-linear controls too, are rejected.
 s" TA1=" type s" TA1 ( ^opt<lone> -- opt<lone> ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=
 s" TA2=" type s" TA2 ( ^opt<plain> -- opt<plain> ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=   \ control also rejected: surface closed
 s" TA3=" type s" TA3 ( opt<lone> ^opt<lone> -- ) atomic!" CHECK-QUIET-CANDIDATE! 0 T=
@@ -253,6 +250,23 @@ s" TA13=" type s" TA13 ( ^n -- n ) atomic@" CHECK-QUIET-CANDIDATE! -1 T=
 s" TA14=" type s" TA14 ( n ^n -- ) atomic!" CHECK-QUIET-CANDIDATE! -1 T=
 s" TA15=" type s" TA15 ( n ^n -- n ) atomic-add" CHECK-QUIET-CANDIDATE! -1 T=
 s" TA16=" type s" TA16 ( n n ^n -- n ) atomic-cas" CHECK-QUIET-CANDIDATE! -1 T=
+cr
+
+\ A `nullable<t>` cell takes atomic@, atomic! and atomic-cas, and `=` and `<>`
+\ compare two of one `t`; atomic-add stays on plain cells.
+STRUCTURE rec FIELD a n ;STRUCTURE
+STRUCTURE other FIELD b n ;STRUCTURE
+s" TN1=" type s" TN1 ( ^nullable<rec> -- nullable<rec> ) atomic@" CHECK-QUIET-CANDIDATE! -1 T=
+s" TN2=" type s" TN2 ( nullable<rec> ^nullable<rec> -- ) atomic!" CHECK-QUIET-CANDIDATE! -1 T=
+s" TN3=" type s" TN3 ( nullable<rec> nullable<rec> ^nullable<rec> -- nullable<rec> ) atomic-cas" CHECK-QUIET-CANDIDATE! -1 T=
+s" TN4=" type s" TN4 ( nullable<rec> nullable<rec> -- bool ) =" CHECK-QUIET-CANDIDATE! -1 T=
+s" TN5=" type s" TN5 ( nullable<rec> nullable<rec> -- bool ) <>" CHECK-QUIET-CANDIDATE! -1 T=
+s" TN6=" type s" TN6 ( nullable<rec> nullable<other> -- bool ) =" CHECK-QUIET-CANDIDATE! 0 T=
+s" TN7=" type s" TN7 ( n ^nullable<rec> -- n ) atomic-add" CHECK-QUIET-CANDIDATE! 0 T=
+s" TN8=" type s" TN8 ( nullable<lone> nullable<lone> ^nullable<lone> -- nullable<lone> ) atomic-cas" CHECK-QUIET-CANDIDATE! 0 T=
+s" a nullable cell takes SOME r once by atomic-cas against NONE" T-LABEL
+s\" require src/lib/adt/nullable.f\nTYPED-VARIABLE R rec  TYPED-VARIABLE C nullable<rec>\n: SWAP-IN ( -- nullable<rec> ) NULLABLE:NONE  R NULLABLE:SOME  C atomic-cas ;\n: CHECK ( -- ) NULLABLE:NONE C atomic!\n SWAP-IN NULLABLE:NONE = 0= IF s\" the first swap failed\" 1 die THEN\n SWAP-IN dup R NULLABLE:SOME = 0= IF s\" the second swap answered another value\" 1 die THEN\n MATCH nullable none OF s\" the cell held none\" 1 die ENDOF some OF R <> IF s\" the cell held another address\" 1 die THEN ENDOF ;MATCH ;\nCHECK\n" 0
+   SUBJECT:EXITED? TTRUE
 cr
 
 \ Both unified declarers also reject `FIELD p ^<linear>`
