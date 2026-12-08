@@ -311,7 +311,7 @@ variable BIG-U
    S\" = declared: a --\n   = inferred: a -- a\n   = help: give `PDC-UNDER` b n:" path GE-EXPECT-ERR-HAS
    S\" = declared: a ^a [ a n -- a ] -- a\n   = inferred: a ^a [ a n -- a ] -- a\n" path GE-EXPECT-ERR-HAS
    S\" = inferred: -- a pdc-own\n   = help: give `PDC-TWICE`" path GE-EXPECT-ERR-HAS
-   S\" = inferred: -- c b ^str\n   = help: give `PDC-TURN`" path GE-EXPECT-ERR-HAS
+   S\" = inferred: d -- pdc-two ^str d\n   = help: give `PDC-TURN`" path GE-EXPECT-ERR-HAS
    S\" = declared: --\n   = inferred: --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
    S\" = declared: n --\n   = inferred: n -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS
    S\" = declared: bool --\n   = inferred: bool -- bool\n   = help: give `+`" path GE-EXPECT-ERR-HAS
@@ -322,7 +322,12 @@ variable BIG-U
    S\" = declared: --\n   = inferred: --\n   = help: state `renders` in the type that keeps it" path GE-EXPECT-ERR-HAS
    S\" = declared: --\n   = inferred: -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS
    S\" = declared: n --\n   = inferred: n --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
-   S\" = declared: n -- n\n   = inferred: n -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS ;
+   S\" = declared: n -- n\n   = inferred: n -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: pdc-two --\n   = inferred: pdc-two --\n   = help: give `!`" path GE-EXPECT-ERR-HAS
+   S\" = declared: n pdc-two --\n   = inferred: n pdc-two --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
+   S\" = declared: --\n   = inferred: -- pdc-two\n   = help: call it with a plain one-cell type" path GE-EXPECT-ERR-HAS
+   S\" = declared: n pdc-two --\n   = inferred: n pdc-two -- n\n   = help: give `!`" path GE-EXPECT-ERR-HAS
+   S\" = declared: pdc-two --\n   = inferred: pdc-two --\n   = help: give `PDC-F2`" path GE-EXPECT-ERR-HAS ;
 
 \ A failed reserve of the engine's own, the stdin stream's text, is one
 \ E-MEM-MAP record whose help holds though the program reserved nothing, and

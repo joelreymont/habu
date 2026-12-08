@@ -7734,8 +7734,8 @@ $10 constant LOST-INIT
 : ROW-TAIL-UNSTALE ( n -- n )
    BEGIN R-UNSTALE dup TAG S-PUSH = WHILE P>REST REPEAT ;
 
-\ Cells to pop and terms to push, read before the unify binds din's tail;
-\ -1 cells when the effect cannot be spliced over `pre`.
+\ Inputs to pop and terms to push, din's and dout's own: read before the unify
+\ binds din's tail. -1 inputs when the effect cannot be spliced over `pre`.
 : SPLICE-SHAPE ( n n n -- n n ) {: din:n dout:n pre:n :}
    STEP-R @ 0 <> IF -1 0 EXIT THEN
    din ROW-TAIL {: tail:n :}
@@ -7744,7 +7744,7 @@ $10 constant LOST-INIT
    tail pre ROW-TAIL-UNSTALE = IF -1 0 EXIT THEN   \ din already lies over the live row
    din SPLICE-ROW-OPEN? IF -1 0 EXIT THEN
    dout SPLICE-ROW-OPEN? IF -1 0 EXIT THEN
-   din ROW-CELLS dout ROW-TERMS ;
+   din ROW-TERMS dout ROW-TERMS ;
 
 : SPLICE-CUT? ( n -- bool ) {: row:n :}   \ the cut splits no bundle: its top cell is a group top
    row R-RES {: node:n :}
@@ -7756,8 +7756,8 @@ $10 constant LOST-INIT
    FRESH MK-ROW {: rest:n :}
    rest  need 0 ?do FRESH MK-VAR swap MK-PUSH loop  {: cells:n :}
    node cells UNIFY-EXACT IF rest RES-TRUE ELSE node RES-FALSE THEN ;
-: SPLICE-POP ( n n -- n bool ) {: row:n need:n :}   \ row less its top `need` cells
-   need 0= IF row  row SPLICE-CUT? EXIT THEN
+: SPLICE-CELLS ( n n -- n bool ) {: row:n need:n :}   \ row less its top `need` cells, a cut or not
+   need 0= IF row RES-TRUE EXIT THEN
    row R-RES {: node:n :}
    node TAG S-ROW = IF node need SPLICE-FRAME EXIT THEN
    node TAG S-PUSH <> IF row RES-FALSE EXIT THEN
@@ -7766,6 +7766,24 @@ $10 constant LOST-INIT
    t ROW-TERM-CELLS {: w:n :}
    w need > IF row RES-FALSE EXIT THEN
    node P>REST need w - RECURSE ;
+: SPLICE-POP ( n n -- n bool )   \ row less its top `need` cells, ending on a cut
+   SPLICE-CELLS 0= IF RES-FALSE EXIT THEN  dup SPLICE-CUT? ;
+: SPLICE-VALUE ( n -- n bool ) {: row:n :}   \ row less its top value: one term, or a bundle down to a cut
+   row R-RES {: node:n :}
+   node TAG S-ROW = IF node 1 SPLICE-FRAME EXIT THEN
+   node TAG S-PUSH <> IF row RES-FALSE EXIT THEN
+   node P>TYPE SPLICE-OPEN? IF row RES-FALSE EXIT THEN
+   node P>REST BEGIN dup SPLICE-CUT? 0= WHILE R-RES P>REST REPEAT RES-TRUE ;
+\ Row less need cells, then what in's top cnt inputs take: a fixed type its
+\ cells; a variable one value, or the rest of one they split, down to a cut.
+: SPLICE-TAKE ( n n n n -- n bool ) {: row:n need:n in:n cnt:n :}
+   cnt 0= IF row need SPLICE-POP EXIT THEN
+   in R-RES {: node:n :}
+   node P>TYPE {: t:n :}
+   t T-RES ISVAR 0= IF row  need t ROW-TERM-CELLS +  node P>REST  cnt 1 - RECURSE EXIT THEN
+   row need SPLICE-CELLS 0= IF RES-FALSE EXIT THEN
+   SPLICE-VALUE 0= IF RES-FALSE EXIT THEN
+   0 node P>REST  cnt 1 - RECURSE ;
 : SPLICE-PUSH ( n n n -- n ) {: out:n cnt:n base:n :}   \ out's top cnt terms over base
    cnt 0= IF base EXIT THEN
    out R-RES {: node:n :}
@@ -7776,24 +7794,32 @@ $10 constant LOST-INIT
    pre cells SPLICE-POP 0= IF drop 0 RES-FALSE EXIT THEN
    {: rest:n :}
    dout terms rest SPLICE-PUSH RES-TRUE ;
+: SPLICE-INPUTS ( n n n n n -- n bool ) {: pre:n in:n cnt:n dout:n terms:n :}   \ pre less in's top cnt inputs, dout's terms on top
+   cnt 0 < IF 0 RES-FALSE EXIT THEN
+   pre 0 in cnt SPLICE-TAKE 0= IF drop 0 RES-FALSE EXIT THEN
+   {: rest:n :}
+   dout terms rest SPLICE-PUSH RES-TRUE ;
 
-: UNJ-SPLICE ( n n n n n -- ) {: pre:n rpre:n cells:n dout:n terms:n :}
+: UNJ-SPLICE-ROW ( n bool n -- ) {: row:n whole:bool rpre:n :}   \ settles a failed token's rows: row where whole, else a lost width
    -1 UNJ-SPLICED !
-   pre cells dout terms SPLICE-ROW 0= IF drop UNJ-LOST EXIT THEN
-   DCUR !
+   whole 0= IF UNJ-LOST EXIT THEN
+   row DCUR !
    rpre RCUR !
    CALL-ARMED @ IF 0 CALL-ARMED !  CALL-FREEZE-XT THEN ;
+: UNJ-SPLICE ( n n n n n -- ) {: pre:n rpre:n cells:n dout:n terms:n :}
+   pre cells dout terms SPLICE-ROW rpre UNJ-SPLICE-ROW ;
 
-\ The live type at the nth input from the top that is variable v alone, v when
-\ there is none. Inputs that share a live value do not count: skip is their cells.
+\ The live type at the nth input from the top that is variable v alone, a
+\ bundle's logical type, v for none. Inputs sharing a value: skip is their cells.
 : INPUT-LIVE ( n n n n n -- n ) {: in:n live:n skip:n v:n nth:n :}
    in R-RES {: d:n :}
    d TAG S-PUSH <> IF v EXIT THEN
-   d P>TYPE ROW-TERM-CELLS skip + {: need:n :}
-   live need SPLICE-POP {: stop:n whole:bool :}
-   whole 0= IF d P>REST live need v nth RECURSE EXIT THEN
+   live skip d 1 SPLICE-TAKE {: stop:n whole:bool :}
+   whole 0= IF d P>REST live  d P>TYPE ROW-TERM-CELLS skip +  v nth RECURSE EXIT THEN
    skip 0=  d P>TYPE T-RES v T-RES =  and {: hit:bool :}
-   hit nth 0= and IF live R-RES P>TYPE EXIT THEN
+   hit nth 0= and IF
+      live VALUE-REST  swap stop =  and 0= IF v EXIT THEN
+      live R-RES P>TYPE  dup HIDDEN-PARAM? IF MK-LOGICAL THEN  EXIT THEN
    d P>REST stop 0 v  hit IF nth 1 - ELSE nth THEN  RECURSE ;
 
 \ The live type an output v takes, nth outputs above it being v too. No linear
@@ -7814,11 +7840,11 @@ $10 constant LOST-INIT
    SGSEEN @ IF v T-RES PAY SGIN @ TY-OCC? IF EXIT THEN THEN   \ the definition's own, no callee's
    din pre v  dout k v TOP-VARS  PASSED-TYPE  node P-TYPE! ;
 
-\ A failed judged call keeps the cells below its inputs; its failed unify took
-\ back its binds, so the rows still give the shape SPLICE-SHAPE reads.
-: JUDGED-ROW ( n n n -- n bool ) {: din:n dout:n pre:n :}   \ 0 where the cells cannot be counted
-   din dout pre SPLICE-SHAPE {: cells:n terms:n :}
-   pre cells dout terms SPLICE-ROW {: row:n whole:bool :}
+\ A failed judged call keeps the values below its inputs; its failed unify took
+\ back its binds, so din's own terms still give the shape SPLICE-SHAPE reads.
+: JUDGED-ROW ( n n n -- n bool ) {: din:n dout:n pre:n :}   \ 0 where the inputs cannot be taken
+   din dout pre SPLICE-SHAPE {: cnt:n terms:n :}
+   pre din cnt dout terms SPLICE-INPUTS {: row:n whole:bool :}
    whole IF row  terms 0 ?do dup din dout pre i PASS-TYPE! P>REST loop  drop THEN
    row whole ;
 : JUDGED-SPLICE ( n n n -- )
@@ -7839,14 +7865,14 @@ $10 constant LOST-INIT
    {: din dout armed:bool :}
    DCUR @ {: pre:n :}  RCUR @ {: rpre:n :}
    armed UNJ-ARMED? and {: unj:bool :}
-   unj IF din dout pre SPLICE-SHAPE ELSE -1 0 THEN {: cells:n terms:n :}
+   unj IF din dout pre SPLICE-SHAPE ELSE -1 0 THEN {: cnt:n terms:n :}
    din dout LIN-EXPLICIT? {: exp:bool :}
    din dout RES-FALSE STEP-CALL drop {: fit:bool :}
    pre dout STEP-LINEAGE DCUR !
    OK @ exp 0= and IF pre rpre LIN-CHECK THEN
    armed 0= IF EXIT THEN
    unj 0= IF fit 0= IF din dout pre JUDGED-SPLICE THEN EXIT THEN
-   fit 0= IF pre rpre cells dout terms UNJ-SPLICE EXIT THEN
+   fit 0= IF pre din cnt dout terms SPLICE-INPUTS rpre UNJ-SPLICE-ROW EXIT THEN
    STEP-R @ 0= IF -1 UNJ-SPLICED ! THEN ;
 : CHECKER-STEP {: din dout :}
    din dout  TRIAL-DEPTH @ 0=  CHECKER-STEP-UNJ ;
@@ -26895,7 +26921,8 @@ variable XPORT-TAIL
    h E-HASR@ 0 <> IF UNJ-LOST EXIT THEN
    h EFF-DATA-ROWS {: din:n dout:n :}
    UNJ-WF0 @ WF-TOKEN-CUT
-   UNJ-PD @ UNJ-PR @  din dout UNJ-PD @ SPLICE-SHAPE  dout swap  UNJ-SPLICE ;
+   din dout UNJ-PD @ SPLICE-SHAPE {: cnt:n terms:n :}
+   UNJ-PD @ din cnt dout terms SPLICE-INPUTS  UNJ-PR @ UNJ-SPLICE-ROW ;
 
 \ A call rejected before its step ran, rows untouched, takes and leaves what its
 \ declared effect does; a token CURSYM does not name keeps its rows as they are.

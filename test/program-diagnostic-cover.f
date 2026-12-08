@@ -70,5 +70,15 @@ defer PDC-DX ( [ -- ] -- )
 : PDC-RUN ( [ -- ] -- ) execute ;
 defer PDC-DR ( [ -- renders ] -- )
 : PDC-INST ( -- ) ['] PDC-RUN is PDC-DR ;
+\ A store over a non-pointer top takes a record's two cells for its value, and
+\ a variable input above a fixed one takes the whole record.
+: PDC-STORE2 ( pdc-two -- ) 5 ! ;
+: PDC-STALE3 ( n pdc-two -- ) [: drop 3 7 throw ;] catch {: code:n :} true 1 + drop 5 ! drop ;
+: PDC-KEEP2 ( -- ) true PDC-2 PDC-KEEP ;
+\ A variable input below a fixed one that takes a record's top cell takes the
+\ rest of the record.
+defer PDC-F2 ( a n -- )
+: PDC-PUT2 ( n pdc-two -- ) ! ;
+: PDC-Y2 ( pdc-two -- ) PDC-F2 ;
 CHECK:MULTI-ERR-END . cr
 s" ok" type cr

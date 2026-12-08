@@ -1733,8 +1733,8 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    SIG-EFF-DROP
    0 BIND-HORIZON !                                   \ the record step asks the store, not the walk
    CK-CLOSE-CLEAR
-   \ An unjudged scan's call rows are the width authority whatever its verdict
-   \ (UNJ-SPLICE), so a rejected TRUSTED: body still states its call rows.
+   \ An unjudged scan's call rows are the width authority whatever its verdict,
+   \ so a rejected TRUSTED: body still states its call rows.
    dup VERDICT-CHECKED =  LEFT-AT-CALL? or  NMU @ 0 >  and {: walked:bool :}
    walked  BWIN-UNJUDGED @ 0 <> or IF
       CALL-FINALIZE WF-NOTE-SCAN LOC-CLASS-SCAN
