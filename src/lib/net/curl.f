@@ -34,8 +34,8 @@
 \ transfer whose reply was cut inside its header block is 18.
 \
 \ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, UPLOADED, RESPONSE-STATUS,
-\ HEADERS-ENDED?, HTTP-VERSION, RECEIVED and FIRST-BYTE-US read an idle handle's
-\ last transfer, a failed one included.
+\ HEADERS-ENDED?, HTTP-VERSION, RECEIVED, FIRST-BYTE-US and EFFECTIVE-URL$ read
+\ an idle handle's last transfer, a failed one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -214,6 +214,7 @@ OPT-OBJECT 313 + constant OPT-PREREQ-DATA \ CURLOPT_PREREQDATA
 OPT-BLOB 309 + constant OPT-CA-BLOB       \ CURLOPT_CAINFO_BLOB, libcurl 7.77.0
 OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
 INFO-LONG 2 + constant INFO-STATUS        \ CURLINFO_RESPONSE_CODE
+INFO-STRING 1 + constant INFO-URL         \ CURLINFO_EFFECTIVE_URL
 INFO-STRING 21 + constant INFO-PRIVATE    \ CURLINFO_PRIVATE
 INFO-STRING 61 + constant INFO-CA-FILE    \ CURLINFO_CAINFO, libcurl 7.84.0
 INFO-OFF 57 + constant INFO-RETRY         \ CURLINFO_RETRY_AFTER
@@ -2388,6 +2389,19 @@ public
 \ The microseconds from an idle handle's last transfer's start to its first
 \ byte received, 0 when a sent request got none; meaningless when SENT is 0.
 : FIRST-BYTE-US ( handle -- n ) INFO-FIRST-BYTE IDLE-INFO ;
+
+\ The address an idle handle's last transfer ended at, after every redirect
+\ libcurl followed; with no transfer yet, the URL! address, empty with none.
+\ The text is libcurl's, valid until the handle's next URL!, request, RESET
+\ or CLEANUP.
+: EFFECTIVE-URL$ ( handle -- str )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   INFO-CELL CELL-CLEAR
+   easy INFO-URL INFO-CELL GETINFO-CELL CURLE-OK <> if E-RESULT throw then
+   INFO-CELL LE:U64@ dup 0= if drop s" " exit then
+   >BYTES dup ZLEN >str ;
 
 
 private

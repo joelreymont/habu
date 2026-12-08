@@ -320,6 +320,8 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-CODED$ ( -- str ) s" /coded" ;
 : PATH-EMPTY$ ( -- str ) s" /empty" ;
 : PATH-MOVED-EMPTY$ ( -- str ) s" /moved-empty" ;
+: PATH-CHAIN-A$ ( -- str ) s" /chain-a" ;
+: PATH-CHAIN-B$ ( -- str ) s" /chain-b" ;
 : SENT-BYTES ( -- ^u8 ) HUGE-SENT @ ;
 : FORM$ ( -- str ) s" a=1" ;
 : JSON$ ( -- str ) s" {}" ;
@@ -1097,6 +1099,8 @@ HB-TARGET-WINDOWS? [if]
    PATH-SEE-OTHER$ PATH-IS? if conn s" 303 See Other" SERVE-MOVED exit then
    PATH-TEMPORARY$ PATH-IS? if conn s" 307 Temporary Redirect" SERVE-MOVED exit then
    PATH-MOVED-EMPTY$ PATH-IS? if conn s" 302 Found" PATH-EMPTY$ SERVE-MOVED-TO exit then
+   PATH-CHAIN-A$ PATH-IS? if conn s" 302 Found" PATH-CHAIN-B$ SERVE-MOVED-TO exit then
+   PATH-CHAIN-B$ PATH-IS? if conn s" 302 Found" PATH-HELLO$ SERVE-MOVED-TO exit then
    s" POST" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    s" DELETE" METHOD-IS? if conn SERVE-UNIMPLEMENTED exit then
    PATH-STALL$ PATH-IS? if conn SERVE-STALL exit then
@@ -2206,6 +2210,32 @@ HB-TARGET-WINDOWS? [if]
    s" a proxy's answer to CONNECT is not the reply's block" T-LABEL
    TUNNEL-ENDED TFALSE
    LAST-KIND @ KIND-FAILED T= ;
+
+
+
+\ /chain-a moves to /chain-b, which moves to /hello.txt.
+: TEST-EFFECTIVE-URL ( -- )
+   PATH-CHAIN-A$ GET-READY {: chain:CURL:handle :}
+   s" EFFECTIVE-URL$ answers the URL! address before a transfer" T-LABEL
+   chain CURL:EFFECTIVE-URL$ PATH-CHAIN-A$ URL-FOR T$=
+   chain true CURL:FOLLOW! EXPECT-OK
+   chain BODY-CAP >LEN FETCH
+   s" EFFECTIVE-URL$ answers where a followed redirect chain ended" T-LABEL
+   LAST-STATUS @ 200 T=
+   chain CURL:EFFECTIVE-URL$ PATH-HELLO$ URL-FOR T$=
+   chain CURL:CLEANUP
+   PATH-HELLO$ GET-READY {: plain:CURL:handle :}
+   plain BODY-CAP >LEN FETCH
+   s" EFFECTIVE-URL$ answers a plain reply's own address" T-LABEL
+   LAST-STATUS @ 200 T=
+   plain CURL:EFFECTIVE-URL$ PATH-HELLO$ URL-FOR T$=
+   plain CURL:CLEANUP
+   PATH-CHAIN-A$ GET-READY {: direct:CURL:handle :}
+   direct BODY-CAP >LEN FETCH
+   s" EFFECTIVE-URL$ answers an unfollowed redirect's own address" T-LABEL
+   LAST-STATUS @ 302 T=
+   direct CURL:EFFECTIVE-URL$ PATH-CHAIN-A$ URL-FOR T$=
+   direct CURL:CLEANUP ;
 
 
 : TEST-CR-END ( -- )
@@ -4531,7 +4561,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   156 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   161 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : TEST-HTTPS ( -- )
@@ -4724,6 +4754,7 @@ public
    TEST-TIMEOUT
    TEST-CUT-HEAD
    TEST-HEADERS-ENDED
+   TEST-EFFECTIVE-URL
    TEST-CR-END
    TEST-REJECTED
    TEST-OS-ERRNO
