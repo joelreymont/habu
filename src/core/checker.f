@@ -14299,8 +14299,8 @@ SCRATCH{
 variable CUR-GAP                        \ where the gap before the token now read starts
 }SCRATCH
 variable VIS-OPEN                       \ an enumeration or a visitor runs
-PTR-VARIABLE CUR-RP   variable CUR-RCAP   variable CUR-RN    \ pending candidates, CUR-CELLS cells each
-PTR-VARIABLE CB-P   variable CB-CAP   variable CB-N    \ their spellings: cells, bytes
+TABLE-BASE CUR-RP   variable CUR-RCAP   variable CUR-RN    \ pending candidates, CUR-CELLS cells each
+TABLE-BASE CB-P   variable CB-CAP   variable CB-N    \ their spellings: cells, bytes
 5 constant CUR-CELLS                       \ spelling offset, length, visit, start, end
 \ WORD did WHAT while a cursor or an enumeration runs; FIX says what to write.
 : CURSOR-NESTED ( str str str -- )
@@ -14628,7 +14628,7 @@ package CHECKER-RESOLVE
 : TOP-NAME$ ( -- str )
    data-base ENCLOSING:REC + @ {: outer:n :}
    outer 0 <> IF outer ELSE data-base PKG-REC-CELL + @ THEN {: top:n :}
-   top 0= IF NULL-PTR 0 >str EXIT THEN
+   top 0= IF s" " EXIT THEN
    top dbase@ - DREC / REC-AT CK-REC-NAME$ ;
 
 EXPORT CHECKER-REG:SCRATCH{
@@ -16307,11 +16307,11 @@ package CHECK
 \ A build's facts writes and retirements, in order: per entry its kind or record
 \ index, the text's offset in HELD-TEXT and its length. Only a build appends.
 3 cells constant HELD-STRIDE
-PERSISTED-PTR-VARIABLE HELD-P   variable HELD-CAP   variable HELD-N
-NULL-PTR HELD-P !   $1000 HELD-CAP !   0 HELD-N !
-PERSISTED-PTR-VARIABLE HELD-TEXT-P
+PERSISTED-TABLE-BASE HELD-P   variable HELD-CAP   variable HELD-N
+$1000 HELD-CAP !   0 HELD-N !
+PERSISTED-TABLE-BASE HELD-TEXT-P
 variable HELD-TEXT-CAP   variable HELD-TEXT-N
-NULL-PTR HELD-TEXT-P !   $10000 HELD-TEXT-CAP !   0 HELD-TEXT-N !
+$10000 HELD-TEXT-CAP !   0 HELD-TEXT-N !
 HELD-P HELD-CAP HELD-STRIDE HELD-N STORE+
 HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
 
@@ -16377,7 +16377,7 @@ HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
 : FACTS! ( str n -- )
    {: s:str ix:n :}
    BUILDING? IF s ix HOLD-FACTS EXIT THEN
-   s INTERN:TEXT  data-base NULL-PTR - -  ix record-facts! ;
+   s INTERN:TEXT  data-base PTR>N -  ix record-facts! ;
 \ Interns a text no record holds: a definer's created effect its words look up.
 : LAY-FACTS ( str -- )
    BUILDING? IF -1 HOLD-FACTS EXIT THEN
@@ -16389,7 +16389,7 @@ HELD-TEXT-P HELD-TEXT-CAP 1 HELD-TEXT-N STORE+
    BUILDING? IF s ix HOLD-FACTS EXIT THEN
    s STR:LEN 0= IF 0 ix record-facts! EXIT THEN
    s INTERN:FIND {: body:n :}
-   body 0= IF 0 ELSE body data-base NULL-PTR - - THEN
+   body 0= IF 0 ELSE body data-base PTR>N - THEN
    ix record-facts! ;
 
 \ The linker's view of the held writes. HELD-FACT@ answers entry k's kind or
@@ -17064,7 +17064,7 @@ EXPORT CHECKER-RESOLVE:REC-AT
 
 \ LASTC-CELL names the record a does> patches; one the cut retires is cleared.
 : LASTC-CUT ( n -- )
-   REC-AT NULL-PTR - {: cut:n :}
+   REC-AT PTR>N {: cut:n :}
    data-base LASTC-CELL + @ cut < if exit then
    0 data-base LASTC-CELL + ! ;
 
@@ -17089,6 +17089,7 @@ private
 package CHECKER-OVERLAY
 EXPORT BOOT:data-base
 EXPORT XREF:RETIRE-IF-TASKS
+EXPORT POINTER-STORAGE:TABLE-BASE
 
 variable ON
 variable MARK                              \ NDICT when it opened: later records are the replay's
@@ -17101,7 +17102,7 @@ variable OUTSIDE0
 
 \ The undo log, at most one pair per record: a replayed `undefine`'s index and
 \ wid, or a GRANT record's with BOOT:NAMESPACE-WL, a wid record-wid! rejects.
-PTR-VARIABLE LOG-P
+TABLE-BASE LOG-P
 variable LOG-CAP
 variable LOG-N
 : LOG ( -- ^u8 ) LOG-P @ BYTE-VIEW ;
@@ -17110,21 +17111,21 @@ variable LOG-N
 \ clause index. The engine pairs a live definer with its clause by code
 \ containment (DOES-COMPANION?-XT), which a codeless replay record cannot meet,
 \ so the pair is kept here. Only the dictionary bounds it; given back by CLOSE.
-PTR-VARIABLE PAIRS-P
+TABLE-BASE PAIRS-P
 variable PAIRS-CAP
 variable PAIRS-N
 : PAIRS ( -- ^u8 ) PAIRS-P @ BYTE-VIEW ;
 
 \ The known values of the replay's `constant` records and exports of one, which
 \ have no code to run (VALUE!): record index, then value. Cut back with PAIRS.
-PTR-VARIABLE VALUES-P
+TABLE-BASE VALUES-P
 variable VALUES-CAP
 variable VALUES-N
 : VALUES ( -- ^u8 ) VALUES-P @ BYTE-VIEW ;
 
 \ The replay's `constant` records whose source states no value, and exports of
 \ one (UNSTATED!): record index. Cut back with PAIRS.
-PTR-VARIABLE UNSTATED-P
+TABLE-BASE UNSTATED-P
 variable UNSTATED-CAP
 variable UNSTATED-N
 : UNSTATED ( -- ^u8 ) UNSTATED-P @ BYTE-VIEW ;
@@ -17157,7 +17158,7 @@ variable HIDDEN-N
 S-WIDS USE-MAX + constant SNAP-CELLS
 \ The snapshots, newest last (SNAP-PUSH). Scopes nest as deep as memory
 \ holds (RBF-GROW), so they are a growing mapping, given back by CLOSE.
-PTR-VARIABLE SNAPS-P
+TABLE-BASE SNAPS-P
 variable SNAPS-CAP
 variable SNAP-N
 
@@ -17196,7 +17197,7 @@ EXPORT CHECKER-RESOLVE:REC-AT
    x y pv @ BYTE-VIEW nv @ PAIR!
    nv @ 1 + nv ! ;
 
-: REC>IX ( ^n -- n ) {: rec:^ :} rec NULL-PTR - dbase@ - DREC / ;
+: REC>IX ( ^n -- n ) {: rec:^ :} rec PTR>N dbase@ - DREC / ;
 : SCOPE-IX ( n -- n )
    DATA@ {: r:n :}
    r 0= IF -1 EXIT THEN
@@ -18970,7 +18971,7 @@ variable TOK-SEEDED
 variable BWIN-HIT
 SCRATCH{
 OPTION-CELL TOK-REC
-PTR-VARIABLE TOK-ABI-EFF
+OPTION-CELL TOK-ABI-EFF
 variable TOK-ABI-DONE
 }SCRATCH
 variable BWIN-UNJUDGED
@@ -19037,12 +19038,29 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
    0 i CHECKER-OWNER-ABI:BOUND-ENTRY BWIN-AT !
    0 i CHECKER-OWNER-ABI:BOUND-FLAGS BWIN-AT ! ;
 
+\ Row i's effect cells for the token's declared effect: its offset plus one
+\ and its widths, 0 and -1 for none.
+: BWIN-EFFECT! ( nullable<u8> n -- ) {: eff i:n :}
+   eff MATCH nullable
+      none OF
+         0 i CHECKER-OWNER-ABI:BOUND-EFFECT BWIN-AT !
+         -1 i CHECKER-OWNER-ABI:BOUND-IN BWIN-AT !
+         -1 i CHECKER-OWNER-ABI:BOUND-OUT BWIN-AT !
+         -1 i CHECKER-OWNER-ABI:BOUND-GLUE BWIN-AT !
+      ENDOF
+      some OF {: e:^ :}
+         e E-OFF 1+ i CHECKER-OWNER-ABI:BOUND-EFFECT BWIN-AT !
+         e E-DIN@ EFF-ROW-CELLS i CHECKER-OWNER-ABI:BOUND-IN BWIN-AT !
+         e E-DOUT@ EFF-ROW-CELLS i CHECKER-OWNER-ABI:BOUND-OUT BWIN-AT !
+         e BIND-EFF-GLUE i CHECKER-OWNER-ABI:BOUND-GLUE BWIN-AT !
+      ENDOF
+   ;MATCH ;
+
 \ Only an unjudged scan's rows are ever read, so a judged scan records none.
 : BWIN-COMMIT ( -- )
    REC-ON @ 0= BWIN-HIT @ 0= or IF EXIT THEN
    0 BWIN-HIT !
    BWIN-UNJUDGED @ 0= IF EXIT THEN
-   TOK-ABI-EFF @ {: eff:^ :}
    BWIN-ENSURE
    BWIN-N @ {: i:n :}
    REC-IX @ i CHECKER-OWNER-ABI:BOUND-ORD BWIN-AT !
@@ -19069,8 +19087,6 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
       some OF drop CHECKER-OWNER-ABI:BOUND-DICT ENDOF
    ;MATCH i CHECKER-OWNER-ABI:BOUND-KIND BWIN-AT !
    TOK-SYM @ i CHECKER-OWNER-ABI:BOUND-SYM BWIN-AT !
-   eff NULL-PTR = IF 0 ELSE eff E-OFF 1+ THEN
-      i CHECKER-OWNER-ABI:BOUND-EFFECT BWIN-AT !
    TOK-REC @ MATCH nullable
       none OF i BWIN-NO-RECORD! ENDOF
       some OF i BWIN-RECORD! ENDOF
@@ -19080,18 +19096,10 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
    TOK-CTL @ TOK-SEEDED @ IF CHECKER-OWNER-ABI:BOUND-SEEDED or THEN
       i CHECKER-OWNER-ABI:BOUND-CTL BWIN-AT !
    TOK-DEAD @ i CHECKER-OWNER-ABI:BOUND-DEAD BWIN-AT !
-   eff NULL-PTR = IF
-      -1 i CHECKER-OWNER-ABI:BOUND-IN BWIN-AT !
-      -1 i CHECKER-OWNER-ABI:BOUND-OUT BWIN-AT !
-      -1 i CHECKER-OWNER-ABI:BOUND-GLUE BWIN-AT !
-   ELSE
-      eff E-DIN@ EFF-ROW-CELLS i CHECKER-OWNER-ABI:BOUND-IN BWIN-AT !
-      eff E-DOUT@ EFF-ROW-CELLS i CHECKER-OWNER-ABI:BOUND-OUT BWIN-AT !
-      eff BIND-EFF-GLUE i CHECKER-OWNER-ABI:BOUND-GLUE BWIN-AT !
-   THEN
+   TOK-ABI-EFF @ i BWIN-EFFECT!
    i 1+ BWIN-N ! ;
 
-: REC-BINDING-CELLS ( n -- ^u8 n ) {: ord:n :}
+: REC-BINDING-CELLS ( n -- nullable<u8> ) {: ord:n :}
    ord 0< ord REC-IX @ >= or IF
       CHECKER-OWNER-ABI:E-COMP-BINDING throw THEN
    0 BWIN-N @
@@ -19099,12 +19107,12 @@ variable BWIN-N   variable BWIN-CAP   variable UWIN-VALID
    KERNEL-SEARCH:PARTITION-POINT {: i:n :}
    i BWIN-N @ < IF
       i CHECKER-OWNER-ABI:BOUND-ORD BWIN-AT @ ord = IF
-         i 0 BWIN-AT BYTE-VIEW CHECKER-OWNER-ABI:BOUND-CELLS cells EXIT
+         i 0 BWIN-AT BYTE-VIEW NULLABLE:SOME EXIT
       THEN
    THEN
-   NULL-PTR 0 ;
+   NULLABLE:NONE ;
 
-: REC-UNJUDGED-BINDING ( n -- ^u8 n )
+: REC-UNJUDGED-BINDING ( n -- nullable<u8> )
    UWIN-VALID @ 0= IF CHECKER-OWNER-ABI:E-COMP-BINDING throw THEN
    REC-BINDING-CELLS ;
 
@@ -19218,9 +19226,10 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
 \ naked variables and unexpanded layouts still need a judged call's width facts.
 : SELECTED-CALL-ABI ( n -- n n n n )
    {: ord:n :}
-   ord REC-UNJUDGED-BINDING {: binding:^ size:n :}
-   size 0= if -1 -1 -1 -1 exit then
-   size CHECKER-OWNER-ABI:BOUND-CELLS cells <> if CHECKER-OWNER-ABI:E-COMP-BINDING throw then
+   ord REC-UNJUDGED-BINDING MATCH nullable
+      none OF -1 -1 -1 -1 EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: binding:^ :}
    binding CHECKER-OWNER-ABI:BOUND-KIND cells + CELL-VIEW @
       CHECKER-OWNER-ABI:BOUND-DICT <> if -1 -1 -1 -1 exit then
    binding CHECKER-OWNER-ABI:BOUND-ENTRY cells + CELL-VIEW @
@@ -20394,8 +20403,7 @@ RLINK-CELLS cells constant RECORD-LINK-STRIDE
 1 constant RLINK.EFFECT
 2 constant RLINK.CONTROL
 3 constant RLINK.READ
-PERSISTED-PTR-VARIABLE RECORD-LINK-P
-NULL-PTR RECORD-LINK-P !
+PERSISTED-TABLE-BASE RECORD-LINK-P
 variable RECORD-LINK-CAP   0 RECORD-LINK-CAP !
 \ Upper bounds on handles held by links, in each store's own offset units.
 \ Clears outside a rewind may leave them high; a cut below one rebuilds it.
@@ -20583,7 +20591,7 @@ RECORD-LINK-HOOKS
 \ A data-base offset; texts above it go.
 : DP-CUT ( n -- )
    {: cut:n :}
-   cut data-base NULL-PTR - + INTERN:KEEP-BELOW ;
+   cut data-base PTR>N + INTERN:KEEP-BELOW ;
 
 \ The registrar records the next ordinal while the engine still holds its
 \ dictionary word unpublished. Publication joins that ordinal with the exact
@@ -23144,20 +23152,19 @@ BODY-ITEMS:BASE-CELL RESERVED-PTR-U8-CELL ITEM-BLOCK
 EXPORT CHECK:BODY-TEXT?
 EXPORT CHECKER-RESOLVE:REC-AT
 
-\ The record of the CALL item spanning the u-byte token at offset off,
-\ NULL-PTR for none: items apply only to a walk of the pending definition's
-\ body text.
-: POSTPONED-REC ( n n -- ^n ) {: off:n u:n :}
-   ITEM-COUNT 0= IF NULL-PTR EXIT THEN
-   BODY-TEXT? 0= IF NULL-PTR EXIT THEN
+\ The record of the CALL item spanning the u-byte token at offset off, or
+\ none: items apply only to a walk of the pending definition's body text.
+: POSTPONED-REC ( n n -- nullable<n> ) {: off:n u:n :}
+   ITEM-COUNT 0= IF NULLABLE:NONE EXIT THEN
+   BODY-TEXT? 0= IF NULLABLE:NONE EXIT THEN
    ITEM-COUNT off ITEM-FIRST ?DO
-      i BODY-ITEMS:OFF ITEM-CELL@ off <> IF NULL-PTR UNLOOP EXIT THEN
+      i BODY-ITEMS:OFF ITEM-CELL@ off <> IF NULLABLE:NONE UNLOOP EXIT THEN
       i BODY-ITEMS:KIND ITEM-CELL@ BODY-ITEM-KIND:CALL =
       i BODY-ITEMS:LEN ITEM-CELL@ u =  and IF
-         i BODY-ITEMS:A ITEM-CELL@ REC-AT UNLOOP EXIT
+         i BODY-ITEMS:A ITEM-CELL@ REC-AT NULLABLE:SOME UNLOOP EXIT
       THEN
    LOOP
-   NULL-PTR ;
+   NULLABLE:NONE ;
 ;package
 package CHECK
 
@@ -23269,10 +23276,10 @@ EXPORT CHECKER-ITEMS:POSTPONED-REC
    BIND-CLEAR
    s ALLDIG?  s FLODIG?  or IF EXIT THEN
    BIND-START
-   TSTART @ s STR:LEN POSTPONED-REC {: prec:^ :}
-   prec NULL-PTR <> IF prec BIND-PREC 0
-   ELSE s TOK-SPELL-A @ TOK-SPELL-U @ >str CHECKER-BIND-WHY THEN
-   s BIND-FILL ;
+   TSTART @ s STR:LEN POSTPONED-REC MATCH nullable
+      none OF s TOK-SPELL-A @ TOK-SPELL-U @ >str CHECKER-BIND-WHY ENDOF
+      some OF BIND-PREC 0 ENDOF
+   ;MATCH s BIND-FILL ;
 
 \ A CALL item's token, spelled s, binds the record rec.
 : BIND-RECORD ( ^n str -- ) {: rec:^ s:str :}
@@ -23307,7 +23314,7 @@ EXPORT CHECKER-TAPE:K-NAME
    TOK-SYM @ 0= IF EXIT THEN
    BWIN-UNJUDGED @ 0= TOK-ABI-DONE @ 0= 0= or IF EXIT THEN
    -1 TOK-ABI-DONE !
-   TOK-SYM @ FIND-SIG-SYM IF FEP @ TOK-ABI-EFF ! THEN ;
+   TOK-SYM @ FIND-SIG-SYM IF FEP @ NULLABLE:SOME TOK-ABI-EFF ! THEN ;
 
 : TOK-INTRINSIC ( str -- n )
    BIND-TOK  TOK-CTL @ CTL>INTRINSIC ;
@@ -26683,10 +26690,10 @@ package CHECK
    -1 IMMERR !  RF-IMM CREJECT!  0 OK !  -1 FAILSET ! ;
 
 \ ---- completion: the spellings that bind at a position -------------------------
-PTR-VARIABLE VS-P   variable VS-CAP   variable VS-N   variable VS-I   \ slots: entry+1
-PTR-VARIABLE VE-P   variable VE-CAP                   \ entries: byte offset, length
-PTR-VARIABLE VB-P   variable VB-CAP   variable VB-N   \ their bytes: cells, bytes
-PTR-VARIABLE VQ-P   variable VQ-CAP                   \ a qualified spelling: cells
+TABLE-BASE VS-P   variable VS-CAP   variable VS-N   variable VS-I   \ slots: entry+1
+TABLE-BASE VE-P   variable VE-CAP                   \ entries: byte offset, length
+TABLE-BASE VB-P   variable VB-CAP   variable VB-N   \ their bytes: cells, bytes
+TABLE-BASE VQ-P   variable VQ-CAP                   \ a qualified spelling: cells
 2 constant VE-CELLS
 64 constant VS-CAP0
 variable VIS-KIND
@@ -26722,7 +26729,7 @@ defer VIS-VISIT ( str n n n -- )
 \ N is a power of two.
 : VS-MAP ( n -- )
    {: n:n :}
-   NULL-PTR VS-P !  0 VS-CAP !
+   0 VS-CAP !
    VS-P VS-CAP n 1 ARENA-ENTRIES-ENSURE
    VS-CAP @ 0 ?do 0 i VS-CELL ! loop ;
 
@@ -26972,7 +26979,7 @@ defer VIS-VISIT ( str n n n -- )
 : VIS-WORD ( str -- )
    {: s:str :}
    VIS-QUAL @ IF VIS-PA @ VIS-PU @ >str s VIS-QWORD EXIT THEN
-   s VIS-PREFIX? IF NULL-PTR 0 >str s VIS-OFFER THEN
+   s VIS-PREFIX? IF s" " s VIS-OFFER THEN
    VIS-OA @ VIS-OU @ >str s VIS-QWORD ;
 
 : VIS-SYMS ( -- )
@@ -27223,11 +27230,14 @@ variable IS-PEND-U                   \ and its length
 \ The symbol the swallowed target names: its fold resolves, and the token as
 \ written names a rejection, so a raised shadow locates in the file.
 : IS-TARGET-SYM ( -- n )
-   IS-TOFF @ IS-TU @ POSTPONED-REC {: prec:^ :}
-   prec NULL-PTR <> IF
-      prec FACTS-READ-XT  prec NULLABLE:SOME BIND-REC !  0 BIND-PEND-IX !  -1 WALK-REC !
-      prec REC-HOME-SYM EXIT
-   THEN
+   IS-TOFF @ IS-TU @ POSTPONED-REC MATCH nullable
+      none OF ENDOF
+      some OF {: prec:^ :}
+         prec FACTS-READ-XT  prec NULLABLE:SOME BIND-REC !
+         0 BIND-PEND-IX !  -1 WALK-REC !
+         prec REC-HOME-SYM EXIT
+      ENDOF
+   ;MATCH
    TKF TKFU @ >str IS-TA@ IS-TU @ >str CHECKER-BIND-WHY {: sym:n why:n :}
    why 0= IF
       sym IS-TA@ IS-TU @ >str NAV-USE  sym IS-TA@ IS-TU @ >str BIND-REC @ USE-CHECK
@@ -27591,8 +27601,10 @@ variable XPORT-TAIL
 : UNJ-SETTLE ( bool -- ) {: unsafe:bool :}
    UNJ-SPLICED @ 0 <> IF EXIT THEN
    unsafe IF UNJ-LOST EXIT THEN
-   TOK-ABI-EFF @ {: h:^ :}
-   h NULL-PTR = IF UNJ-LOST EXIT THEN
+   TOK-ABI-EFF @ MATCH nullable
+      none OF UNJ-LOST EXIT ENDOF
+      some OF ENDOF
+   ;MATCH {: h:^ :}
    h E-HASR@ 0 <> IF UNJ-LOST EXIT THEN
    h EFF-DATA-ROWS {: din:n dout:n :}
    UNJ-WF0 @ WF-TOKEN-CUT
@@ -27895,7 +27907,7 @@ variable POST-A0
 \ A postponed token names its record even where a local of its spelling is
 \ in scope.
 : BODY-LOC-REF? ( str -- bool ) {: s:str :}
-   TSTART @ s STR:LEN POSTPONED-REC NULL-PTR <> IF RES-FALSE EXIT THEN
+   TSTART @ s STR:LEN POSTPONED-REC NULLABLE:SOME? IF RES-FALSE EXIT THEN
    s LOC-REF? ;
 
 \ A transport token only moves what it takes from an unsigned definition's or a
@@ -27914,7 +27926,7 @@ variable POST-A0
 : DO-TOK-HEAD ( str -- bool n n n )
    {: s:str :}
    0 CALL-HIT !  0 TOK-DONE !  0 BWIN-HIT !
-   NULL-PTR TOK-ABI-EFF !  0 TOK-ABI-DONE !
+   NULLABLE:NONE TOK-ABI-EFF !  0 TOK-ABI-DONE !
    s STR:DATA TOK-SPELL-A !  s STR:LEN TOK-SPELL-U !  0 CREJECT !  0 CRTGT !
    0 CUSING !  -1 USING-HOLD !
    s TOKFOLD drop

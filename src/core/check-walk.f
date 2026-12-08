@@ -269,7 +269,7 @@ EXPORT TFAM:TFL-VPADS
    TOP-STEP @ 0= IF TOK-SYM @ DECLARATION-SYM? IF REJECT-UNSAFE EXIT THEN THEN
    \ Read before an identity arm takes the token (`create` keeps its axiom). Only
    \ a call that runs when the word runs gives facts: an admitted immediate does not.
-   TSTART @ s STR:LEN POSTPONED-REC NULL-PTR <>
+   TSTART @ s STR:LEN POSTPONED-REC NULLABLE:SOME?
    data-base EFFECT-CELL + @ 0 <>  and {: built:bool :}
    s TOK-SYM @ IMM-READS 0 <  POST-ON @ 0 <>  or  built or IF
       TOK-SYM @ CTL-INHERITED-SYM INH-ADD
@@ -3349,7 +3349,7 @@ EXPORT CHECKER-REG:TS-PTR
    BROW @ SGDBASE !
    u TOKBUF-ENSURE  a TBASE !  u TBLEN !  0 TOK0 !  u TI !  0 TSTART !
    0 CALL-HIT !  0 TOK-DONE !  0 BWIN-HIT !  0 STALE-HIT !
-   NULL-PTR TOK-ABI-EFF !  0 TOK-ABI-DONE !
+   NULLABLE:NONE TOK-ABI-EFF !  0 TOK-ABI-DONE !
    a TOK-SPELL-A !  u TOK-SPELL-U !  -1 USING-HOLD !
    a u >str TOKFOLD drop
    a u >str CAP-FAIL
