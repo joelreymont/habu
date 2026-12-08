@@ -139,6 +139,7 @@ require src/lib/sparql/store.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-expression.f
 require src/lib/sparql/region.f
+require src/lib/sparql/statement.f
 require src/lib/pg-parameter.f
 
 package SPARQL
@@ -6435,6 +6436,19 @@ HEAVY-SLICE-READ
    121 40 ?do al spare i 104 * ASK-AND-END loop
    arena ARENA:PEAK 65536 <= TTRUE ;
 
+\ The arena's position: a 4,096-byte request moves it inside a mapped chunk.
+\ No lasting record carved from a spare, nor a region in its rest, moves it.
+: TEST-REGION-SPLIT ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a lasting record is carved from a spare more than twice it" T-LABEL
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al [type] ^block ALLOC:NEW {: spare:^ :}
+   al spare REUSING-ALLOCATOR {: lasting:^ :}
+   al spare CHUNK-BYTES 4 * ASK-AND-END
+   arena ARENA:MARK {: mark:n :}
+   lasting CHUNK-BYTES ALLOC:BYTES 2drop
+   al spare CHUNK-BYTES 2 * ASK-AND-END
+   arena ARENA:MARK mark T= ;
+
 \ Objects of t.f: urn:state's a column of the part state of str, which
 \ lists "known", "unknown" and `a"b`; urn:text's a column of str;
 \ urn:link's a column of the part link of id, which lists urn:y.
@@ -7557,6 +7571,7 @@ HEAVY-SLICE-READ
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
    [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
+   [: TEST-REGION-SPLIT ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH

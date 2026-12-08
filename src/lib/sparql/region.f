@@ -18,21 +18,22 @@
 \ takes two blocks, and the blocks it spares fit the statement's lasting
 \ texts.
 \ A block is the least spare whose payload holds the size asked for and
-\ is at most twice it, else one the backing allocator makes with that
+\ is at most twice it, taken whole, so a later region finds its
+\ CHUNK-BYTES block whole; else one the backing allocator makes with that
 \ payload or, above CHUNK-BYTES and once a spare of that class is too
-\ small, the least power of two holding it and its record, so growing
-\ requests reuse one block per class. A resize stays in place when it
-\ shrinks, or when the record is the newest in the block being filled and
-\ the new size, below CHUNK-BYTES, fits there; else it allocates and
-\ copies, and a record of CHUNK-BYTES or more puts its block, zeroed, on
-\ the spare list. Free does nothing.
+\ small, the least power of two holding it and its record. A resize stays
+\ in place when it shrinks, or when the record is the newest in the block
+\ being filled and the new size, below CHUNK-BYTES, fits there; else it
+\ allocates and copies, and a record of CHUNK-BYTES or more puts its block,
+\ zeroed, on the spare list. Free does nothing.
 \ END-REGION zeroes what the stack took since the region began, puts the
 \ blocks it added on the spare list and leaves the stack where it stood:
 \ nothing the region held is read again.
 \ REUSING-ALLOCATOR is a stack without regions, its record from the
 \ backing allocator, for records that last as long as that allocator. It
-\ takes blocks only from the spare list and has none being filled until it
-\ takes one; a request neither the block being filled nor a spare holds
+\ takes blocks only from the spare list, carving what it takes from the end
+\ of a spare of more than twice that size, and has none being filled until
+\ it takes one; a request neither the block being filled nor a spare holds
 \ goes to the backing allocator. No block it takes goes back to the spare
 \ list: the backing allocator's release gives them back.
 \ STORAGE CLASS. CALLER-OWNED: blocks are the backing allocator's; the
@@ -105,15 +106,20 @@ CAST: >STACK ( ^u8 -- ^stack )
    if cell else best then {: next:^ :}
    b BLOCK-NEXT n next RECURSE ;
 
-\ The least spare block of at least n and at most twice n payload bytes,
-\ unlinked, else NULL-PTR.
-: TAKE-FIT ( ^^block n -- ^block )
-   {: cell:^ n:n :}
+\ A zeroed block of at least n payload bytes, else NULL-PTR: the least spare
+\ holding n, whole where it holds at most 2n, else n from its end if carve.
+: TAKE-FIT ( ^^block n bool -- ^block )
+   {: cell:^ n:n carve:bool :}
    cell n NULL-PTR LEAST-FIT {: at:^ :}
    at NULL-PTR = if NULL-PTR exit then
    at @ {: b:^ :}
-   b BLOCK-SIZE @ n 2 * > if NULL-PTR exit then
-   b BLOCK-NEXT @ at ! b ;
+   b BLOCK-SIZE @ {: size:n :}
+   size n 2 * <= if b BLOCK-NEXT @ at ! b exit then
+   carve 0= if NULL-PTR exit then
+   size n - [type] block width>n - {: rest:n :}
+   rest b BLOCK-SIZE !
+   b PAYLOAD rest + >BLOCK {: nb:^ :}
+   n nb BLOCK-SIZE ! nb ;
 
 \ Whether a spare from b on is of class c.
 : CLASS-SPARE? ( ^block n -- bool )
@@ -126,7 +132,7 @@ CAST: >STACK ( ^u8 -- ^stack )
 : TAKE-BLOCK ( ^ALLOC:allocator ^^block n -- ^block )
    {: al:^ cell:^ n:n :}
    [type] block width>n {: record:n :}
-   cell n TAKE-FIT {: b:^ :}
+   cell n false TAKE-FIT {: b:^ :}
    b NULL-PTR <> if b exit then
    n record + POWER-OF-TWO {: c:n :}
    n CHUNK-BYTES > if cell @ c CLASS-SPARE? else false then
@@ -164,11 +170,11 @@ CAST: >STACK ( ^u8 -- ^stack )
    {: sk:^ n:n bytes:n :}
    n CHUNK-BYTES < sk ROOM bytes >= and if sk bytes BUMP-FILL exit then
    n CHUNK-BYTES >= if
-      sk STACK-SPARE @ bytes TAKE-FIT {: b:^ :}
+      sk STACK-SPARE @ bytes true TAKE-FIT {: b:^ :}
       b NULL-PTR = if sk STACK-BACKING @ n ALLOC:BYTES drop exit then
       b PAYLOAD exit
    then
-   sk STACK-SPARE @ CHUNK-BYTES TAKE-FIT {: b:^ :}
+   sk STACK-SPARE @ CHUNK-BYTES true TAKE-FIT {: b:^ :}
    b NULL-PTR = if sk STACK-BACKING @ n ALLOC:BYTES drop exit then
    sk b FILL-BLOCK sk bytes BUMP-FILL ;
 
