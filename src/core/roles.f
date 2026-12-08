@@ -9,6 +9,7 @@ package ROLES
 
 EXPORT CHECKER-REG:SCRATCH{
 EXPORT CHECKER-REG:}SCRATCH
+EXPORT POINTER-STORAGE:TABLE-BASE
 
 \ The DTC-* words give the name and effect text of a nominal cell type's
 \ converter pair, >NAME ( n -- NAME ) and NAME>N ( NAME -- n ), for
@@ -21,7 +22,7 @@ EXPORT CHECKER-REG:}SCRATCH
 \ source can call DTC+. Its cells are scratch, so an image holds none.
 $200 constant DTC-INIT
 SCRATCH{
-PTR-VARIABLE DTC-P   variable DTC-U   variable DTC-CAP
+TABLE-BASE DTC-P   variable DTC-U   variable DTC-CAP
 }SCRATCH
 variable DTC-NAME-OFF
 variable DTC-NAME-U

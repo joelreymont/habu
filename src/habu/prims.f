@@ -65,6 +65,7 @@ public
 
 private
 EXPORT BOOT:ptr-cell-mark
+EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 
 \ Each entry is a datum laid where it is declared: an aligned header of ENTRY-CELLS
 \ cells, its first an address cell holding the entry declared before it, NULL-PTR
@@ -92,7 +93,7 @@ EXPORT BOOT:ptr-cell-mark
 
 variable ENTRY-N
 PERSISTED-PTR-VARIABLE LAST-ENTRY
-PERSISTED-PTR-VARIABLE INDEX
+PERSISTED-TABLE-BASE INDEX
 
 : HEADER-FIELD ( ^n n -- ^n )
    cells + ;

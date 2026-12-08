@@ -60,7 +60,7 @@ variable RNAMED                                    \ how many names were given
 variable RRESV                                     \ the letters REND-EFFECT's first pass met stored
 variable RFRESH                                    \ nonzero while PE-INPUTS writes a row
 SCRATCH{
-PTR-VARIABLE RATOM-P   variable RATOM-CAP
+TABLE-BASE RATOM-P   variable RATOM-CAP
 }SCRATCH
 variable RATOM-N
 variable RATOM-I
@@ -312,7 +312,7 @@ create RBIND EFFECT-DEPTH-MAX cells allot    \ the name index of each binder in 
 \ A row renders from RBUF without recursion: a nested quotation's row pushes
 \ above the rows that hold it, so QREND recurses once per level, never per value.
 SCRATCH{
-PTR-VARIABLE RBUF-P   variable RBUF-CAP
+TABLE-BASE RBUF-P   variable RBUF-CAP
 }SCRATCH
 variable RBN
 
@@ -351,7 +351,7 @@ variable RBUF-TAIL   \ the tail of the row pushed last
 \ Rows are named in their own namespace by a name index: A to Z, then `$26` on.
 \ RROW holds, below RROW-N, two cells per named row: its id and its name index.
 SCRATCH{
-PTR-VARIABLE RROW-P   variable RROW-CAP
+TABLE-BASE RROW-P   variable RROW-CAP
 }SCRATCH
 variable RROW-N   0 RROW-N !
 
@@ -427,7 +427,7 @@ variable RROW-N   0 RROW-N !
 \ RSEEN holds, below RSEEN-N, the names each open NAMES-MARK saved, the newest
 \ last: a counted line's pass and INFERRED-FROM's first pass give more.
 SCRATCH{
-PTR-VARIABLE RSEEN-P   variable RSEEN-CAP
+TABLE-BASE RSEEN-P   variable RSEEN-CAP
 }SCRATCH
 variable RSEEN-N   0 RSEEN-N !
 
@@ -472,8 +472,8 @@ variable RLINE-MUTE   0 RLINE-MUTE !
 \ RHIT holds, from RHIT-BASE, a (row, hits, effect hits) entry per row tail the
 \ open line counts; RLQ, from RLQ-BASE, each quotation it counts.
 SCRATCH{
-PTR-VARIABLE RHIT-P   variable RHIT-CAP
-PTR-VARIABLE RLQ-P   variable RLQ-CAP
+TABLE-BASE RHIT-P   variable RHIT-CAP
+TABLE-BASE RLQ-P   variable RLQ-CAP
 }SCRATCH
 variable RHIT-N   0 RHIT-N !   variable RHIT-BASE   0 RHIT-BASE !
 variable RLQ-N   0 RLQ-N !   variable RLQ-BASE   0 RLQ-BASE !
@@ -589,7 +589,7 @@ variable RPOS-N   variable RVISIT
 \ RQUOT holds, per RVISIT (from 1, as its `[` is written), the quotation, which
 \ RQUOT-OWNER matches, and its resolved block part, which REND-FACTS tags.
 SCRATCH{
-PTR-VARIABLE RQUOT-P   variable RQUOT-CAP
+TABLE-BASE RQUOT-P   variable RQUOT-CAP
 }SCRATCH
 
 : RQUOT ( n -- ^n ) 1 - 2 * cells RQUOT-P @ + ;
@@ -2132,7 +2132,7 @@ s" immediate" TOP-KEYWORD-ID constant KW-IMMEDIATE
 
 \ The start and length in TEXT of each input text TAKES-EFFECT kept.
 SCRATCH{
-PTR-VARIABLE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
+TABLE-BASE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
 }SCRATCH
 : TAKEN-AT ( n -- ^n ) 2 * cells TAKEN-P @ + ;
 : TAKEN$ ( n -- str ) TAKEN-AT {: ent:^ :}  TEXT ent @ +  ent cell+ @ >str ;

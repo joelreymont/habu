@@ -58,6 +58,8 @@ EXPORT SCHEMA-REG:SCHEMA-ROW-START@
 EXPORT SCHEMA-REG:SCHEMA-ROW?
 EXPORT SCHEMA-REG:SCHEMA-TAG@
 EXPORT SCHEMA-REG:SCHEMA-XT?
+EXPORT POINTER-STORAGE:TABLE-BASE
+EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 
 \ --- kind of a family (what its values are).
 
@@ -139,7 +141,7 @@ create TFAM-DECL-PARAM-ALPHABET
 variable TF-STR-CAP-V   TF-STR-INIT TF-STR-CAP-V !
 : TF-STR-CAP ( -- n ) TF-STR-CAP-V @ ;
 create TF-STR-BOOT   TF-STR-INIT allot
-PERSISTED-PTR-VARIABLE TF-STR-P   TF-STR-BOOT TF-STR-P !
+PERSISTED-TABLE-BASE TF-STR-P   TF-STR-BOOT TF-STR-P !
 : TF-STR ( -- ^u8 ) TF-STR-P @ ;
 
 variable TF-STR-U   0 TF-STR-U !
@@ -371,7 +373,7 @@ EXPORT CHECK:WRITE-WINDOW-CK
 variable TF-PK-CAP-V   TF-PK-INIT TF-PK-CAP-V !
 : TF-PK-CAP ( -- n ) TF-PK-CAP-V @ ;
 create TF-PK-BOOT   TF-PK-INIT cells allot
-PERSISTED-PTR-VARIABLE TF-PK-P   TF-PK-BOOT TF-PK-P !
+PERSISTED-TABLE-BASE TF-PK-P   TF-PK-BOOT TF-PK-P !
 : TF-PK-BASE ( -- ^n ) TF-PK-P @ ;
 
 variable TF-PK-N   0 TF-PK-N !
@@ -463,7 +465,7 @@ variable TF-PK-N   0 TF-PK-N !
 variable TF-CAP-V   TF-CAP-INIT TF-CAP-V !
 : TF-CAP ( -- n ) TF-CAP-V @ ;
 create TF-A-BOOT   TF-CAP-INIT TF-REC * allot
-PERSISTED-PTR-VARIABLE TF-A-P   TF-A-BOOT TF-A-P !
+PERSISTED-TABLE-BASE TF-A-P   TF-A-BOOT TF-A-P !
 : TF-BASE ( -- ^n ) TF-A-P @ ;
 
 variable TFAM-N   0 TFAM-N !
@@ -650,7 +652,7 @@ variable TFX-SLOTS-V   TFX-SLOTS-INIT TFX-SLOTS-V !
 : TFX-SLOTS ( -- n ) TFX-SLOTS-V @ ;
 
 create TFX-A-BOOT   TFX-SLOTS-INIT cells allot
-PERSISTED-PTR-VARIABLE TFX-A-P   TFX-A-BOOT TFX-A-P !
+PERSISTED-TABLE-BASE TFX-A-P   TFX-A-BOOT TFX-A-P !
 : TFX-BASE ( -- ^n ) TFX-A-P @ ;
 variable TFX-READY   0 TFX-READY !
 
@@ -826,7 +828,7 @@ NOMINAL-PROVIDER
 variable SUMV-CAP-V   SUMV-CAP-INIT SUMV-CAP-V !
 : SUMV-CAP ( -- n ) SUMV-CAP-V @ ;
 create SUMV-A-BOOT   SUMV-CAP-INIT SUMV-REC * allot
-PERSISTED-PTR-VARIABLE SUMV-A-P   SUMV-A-BOOT SUMV-A-P !
+PERSISTED-TABLE-BASE SUMV-A-P   SUMV-A-BOOT SUMV-A-P !
 : SUMV-BASE ( -- ^n ) SUMV-A-P @ ;
 
 variable SUMV-N   0 SUMV-N !
@@ -946,13 +948,13 @@ variable SVX-HI
 variable VNX-SLOTS-V   VNX-SLOTS-INIT VNX-SLOTS-V !
 : VNX-SLOTS ( -- n ) VNX-SLOTS-V @ ;
 create VNX-B-BOOT   VNX-SLOTS-INIT cells allot
-PERSISTED-PTR-VARIABLE VNX-B-P   VNX-B-BOOT VNX-B-P !
+PERSISTED-TABLE-BASE VNX-B-P   VNX-B-BOOT VNX-B-P !
 create VNX-L-BOOT   SUMV-CAP-INIT cells allot
-PERSISTED-PTR-VARIABLE VNX-L-P   VNX-L-BOOT VNX-L-P !
+PERSISTED-TABLE-BASE VNX-L-P   VNX-L-BOOT VNX-L-P !
 create CPX-B-BOOT   VNX-SLOTS-INIT cells allot
-PERSISTED-PTR-VARIABLE CPX-B-P   CPX-B-BOOT CPX-B-P !
+PERSISTED-TABLE-BASE CPX-B-P   CPX-B-BOOT CPX-B-P !
 create CPX-L-BOOT   SUMV-CAP-INIT cells allot
-PERSISTED-PTR-VARIABLE CPX-L-P   CPX-L-BOOT CPX-L-P !
+PERSISTED-TABLE-BASE CPX-L-P   CPX-L-BOOT CPX-L-P !
 variable VNX-LCAP   SUMV-CAP-INIT VNX-LCAP !   \ records each link array holds
 variable VNX-READY   0 VNX-READY !
 
@@ -1199,7 +1201,7 @@ private
    TFM-EPOCH+
    id ;
 
-PTR-VARIABLE TF-CTOR-P           \ the derived name, grown on demand
+TABLE-BASE TF-CTOR-P             \ the derived name, grown on demand
 SCRATCH-VARIABLE TF-CTOR-CAP     \ TF-CTOR-P's room, in cells
 variable TF-CTOR-U               \ derived-name length
 : TF-CTOR-BUF ( -- ^u8 ) TF-CTOR-P @ ;
@@ -1359,7 +1361,7 @@ variable PF-CAP-V   PF-CAP-INIT PF-CAP-V !
 : PF-CAP ( -- n ) PF-CAP-V @ ;
 
 create PF-A-BOOT   PF-CAP-INIT PF-REC * allot
-PERSISTED-PTR-VARIABLE PF-A-P   PF-A-BOOT PF-A-P !
+PERSISTED-TABLE-BASE PF-A-P   PF-A-BOOT PF-A-P !
 
 : PF-BASE ( -- ^n ) PF-A-P @ ;
 
@@ -1417,9 +1419,9 @@ PF-REC CELL / constant PF-REC-CELLS   \ product-field record stride, in cells
 variable FVX-SLOTS-V   FVX-SLOTS-INIT FVX-SLOTS-V !
 : FVX-SLOTS ( -- n ) FVX-SLOTS-V @ ;
 create FVX-B-BOOT   FVX-SLOTS-INIT cells allot
-PERSISTED-PTR-VARIABLE FVX-B-P   FVX-B-BOOT FVX-B-P !
+PERSISTED-TABLE-BASE FVX-B-P   FVX-B-BOOT FVX-B-P !
 create FVX-L-BOOT   PF-CAP-INIT cells allot
-PERSISTED-PTR-VARIABLE FVX-L-P   FVX-L-BOOT FVX-L-P !
+PERSISTED-TABLE-BASE FVX-L-P   FVX-L-BOOT FVX-L-P !
 variable FVX-LCAP   PF-CAP-INIT FVX-LCAP !   \ records the link array holds
 variable FVX-READY   0 FVX-READY !
 variable FVX-HI      0 FVX-HI !      \ PF-N the chains cover
@@ -1528,7 +1530,7 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
 3 constant TFM-POS     \ the slots reached through an even number, exact only outside TFM-STORE
 8 cells constant TFM-REC                    \ (stamp, answer) per fact
 create TFM-BOOT   TF-CAP-INIT TFM-REC * allot
-PERSISTED-PTR-VARIABLE TFM-P   TFM-BOOT TFM-P !
+PERSISTED-TABLE-BASE TFM-P   TFM-BOOT TFM-P !
 variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
 
 \ Grown with the family store. The new records are zeroed, and zero is never a
@@ -1646,7 +1648,7 @@ variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
 
 16 constant TFW-INIT
 create TFW-BOOT   TFW-INIT cells allot
-PERSISTED-PTR-VARIABLE TFW-P   TFW-BOOT TFW-P !
+PERSISTED-TABLE-BASE TFW-P   TFW-BOOT TFW-P !
 variable TFW-CAP   TFW-INIT TFW-CAP !   \ cells TFW-P holds
 
 \ Grown, never zeroed: every frame cell is written before it is read.
@@ -2130,7 +2132,7 @@ defer PF-QUOT-ROW-OK? ( n n -- bool )   \ ( owner rownode -- bool )
 \ PF-NODE-KIND?'s answer per node id: it reads only the node, which never
 \ changes, the owner and the registry, so it holds while PF-GEN is current.
 SCRATCH{
-PTR-VARIABLE PF-MEMO-P   variable PF-MEMO-CAP
+TABLE-BASE PF-MEMO-P   variable PF-MEMO-CAP
 }SCRATCH
 4 constant PF-MEMO-CELLS
 : PF-MEMO-SLOT ( n -- ^n ) PF-MEMO-CELLS * cells PF-MEMO-P @ + ;
@@ -2497,7 +2499,7 @@ private
 \ A FIELD name is canonical, while the two public initialized members add a
 \ final @ or !. Keep the suffix in its own buffer: TF-CTOR-PRIV$ builds into
 \ TF-CTOR-BUF and must not overwrite its member argument.
-PTR-VARIABLE TF-INIT-P
+TABLE-BASE TF-INIT-P
 SCRATCH-VARIABLE TF-INIT-CAP     \ TF-INIT-P's room, in cells
 : TF-INIT-TAIL ( -- ^u8 ) TF-INIT-P @ ;
 
@@ -2646,7 +2648,7 @@ TFCL-NODE-INSTALL
 variable LAY-CAP-V   LAY-CAP-INIT LAY-CAP-V !
 : LAY-CAP ( -- n ) LAY-CAP-V @ ;
 create LAY-A-BOOT   LAY-CAP-INIT LAY-REC * allot
-PERSISTED-PTR-VARIABLE LAY-A-P   LAY-A-BOOT LAY-A-P !
+PERSISTED-TABLE-BASE LAY-A-P   LAY-A-BOOT LAY-A-P !
 : LAY-BASE ( -- ^n ) LAY-A-P @ ;
 
 variable LAY-N   0 LAY-N !
@@ -2745,7 +2747,7 @@ variable LAY-N   0 LAY-N !
 \ --- storage size
 
 create TFS-BOOT   TFW-INIT 2 * cells allot
-PERSISTED-PTR-VARIABLE TFS-P   TFS-BOOT TFS-P !
+PERSISTED-TABLE-BASE TFS-P   TFS-BOOT TFS-P !
 variable TFS-CAP   TFW-INIT TFS-CAP !   \ frame entries TFS-P holds
 
 \ Grown, never zeroed: every frame entry is written before it is read.
@@ -3269,10 +3271,10 @@ REGISTER-NULLABLE
 \ The linker made a type entry the registry lacks.
 : ENTRY-LINKED ( -- ) -1 ENTRIES-PENDING ! ;
 
-PTR-VARIABLE ET-BUF   SCRATCH-VARIABLE ET-CAP   variable ET-N    \ the text being written
-PTR-VARIABLE EN-BUF   SCRATCH-VARIABLE EN-CAP   variable EN-N    \ an entry's name
-PTR-VARIABLE ED-BUF   SCRATCH-VARIABLE ED-CAP   variable ED-N    \ a family's dependencies
-PTR-VARIABLE ES-BUF   SCRATCH-VARIABLE ES-CAP   variable ES-N    \ schema nodes read, not yet rooted
+TABLE-BASE ET-BUF   SCRATCH-VARIABLE ET-CAP   variable ET-N    \ the text being written
+TABLE-BASE EN-BUF   SCRATCH-VARIABLE EN-CAP   variable EN-N    \ an entry's name
+TABLE-BASE ED-BUF   SCRATCH-VARIABLE ED-CAP   variable ED-N    \ a family's dependencies
+TABLE-BASE ES-BUF   SCRATCH-VARIABLE ES-CAP   variable ES-N    \ schema nodes read, not yet rooted
 create ET-CH 8 allot
 
 \ Appends s to the byte store pv, whose length cell is nv.
@@ -3763,7 +3765,7 @@ EXPORT BOOT:TYPES-WL
    THEN
    ns TFAM-FIND-USED ;
 
-PTR-VARIABLE TFQ-P
+TABLE-BASE TFQ-P
 SCRATCH-VARIABLE TFQ-CAP          \ TFQ-P's room, in cells
 
 : TFQ-BUF ( -- ^u8 ) TFQ-P @ ;

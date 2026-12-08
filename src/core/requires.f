@@ -51,25 +51,27 @@ private
 
 EXPORT ARENA-PAGES:ARENA-ROOM
 EXPORT BOOT:data-base
+EXPORT POINTER-STORAGE:TABLE-BASE
+EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 PTR-VARIABLE FILE-IDS                \ one id per dictionary slot
 SCRATCH-VARIABLE STAMPED             \ slots FILE-IDS holds stamped
 SCRATCH-VARIABLE READING             \ the reader: CURRENT@
 SCRATCH-VARIABLE MINTED              \ the newest id
-PTR-VARIABLE EDGE-SET                \ 0 for an empty cell
+TABLE-BASE EDGE-SET                  \ 0 for an empty cell
 SCRATCH-VARIABLE EDGE-CAP            \ in cells, a power of 2
 SCRATCH-VARIABLE EDGE-N
-PTR-VARIABLE EDGE-KEYS               \ per edge, its key
+TABLE-BASE EDGE-KEYS                 \ per edge, its key
 SCRATCH-VARIABLE EDGE-KEYS-CAP       \ in cells
-PTR-VARIABLE EDGE-TEXTS              \ per edge, its spelling's, as PATHS
+TABLE-BASE EDGE-TEXTS                \ per edge, its spelling's, as PATHS
 SCRATCH-VARIABLE EDGE-TEXTS-CAP      \ in cells
 SCRATCH-VARIABLE ASKED               \ the requires files made so far (EDGE)
 PTR-VARIABLE PATHS                   \ per id, its path's offset and length
 SCRATCH-VARIABLE PATHS-CAP           \ in cells
-PTR-VARIABLE ROOTS                   \ per id, its root's, as PATHS
+TABLE-BASE ROOTS                     \ per id, its root's, as PATHS
 SCRATCH-VARIABLE ROOTS-CAP           \ in cells
-PTR-VARIABLE HOMES                   \ per id, its home root's, as PATHS
+TABLE-BASE HOMES                     \ per id, its home root's, as PATHS
 SCRATCH-VARIABLE HOMES-CAP           \ in cells
-PTR-VARIABLE PATH-TEXT               \ the paths', roots' and spellings' bytes
+TABLE-BASE PATH-TEXT                 \ the paths', roots' and spellings' bytes
 SCRATCH-VARIABLE PATH-TEXT-CAP       \ in cells
 SCRATCH-VARIABLE PATH-TEXT-U         \ in bytes
 PERSISTED-PTR-VARIABLE CWD-BYTES     \ the working directory (CWD!)
@@ -78,17 +80,17 @@ PERSISTED-PTR-VARIABLE ENGINE-BYTES  \ the engine root (ENGINE!)
 PERSISTED-PTR-VARIABLE ENGINE-LEN
 PERSISTED-PTR-VARIABLE POLICY-BYTES  \ the policy's root (POLICY-ROOT!)
 PERSISTED-PTR-VARIABLE POLICY-LEN
-PTR-VARIABLE JOINED                  \ the bytes of UNDER
+TABLE-BASE JOINED                    \ the bytes of UNDER
 SCRATCH-VARIABLE JOINED-CAP          \ in bytes
-PTR-VARIABLE NAMED-D                 \ the bytes of UNREQUIRED's d
+TABLE-BASE NAMED-D                   \ the bytes of UNREQUIRED's d
 SCRATCH-VARIABLE NAMED-D-CAP         \ in bytes
-PTR-VARIABLE NAMED-F                 \ the bytes of UNREQUIRED's f
+TABLE-BASE NAMED-F                   \ the bytes of UNREQUIRED's f
 SCRATCH-VARIABLE NAMED-F-CAP         \ in bytes
-PTR-VARIABLE KEPT                    \ the bytes of KEPT$
+TABLE-BASE KEPT                      \ the bytes of KEPT$
 SCRATCH-VARIABLE KEPT-CAP            \ in bytes
 \ The image's: PATHS for ids to IMAGE-N, then their path bytes; and SPAN-N
 \ spans of records, each its first, its end and their file's id.
-PERSISTED-PTR-VARIABLE IMAGE-PATHS
+PERSISTED-TABLE-BASE IMAGE-PATHS
 variable IMAGE-N
 PERSISTED-PTR-VARIABLE IMAGE-SPANS
 variable SPAN-N
