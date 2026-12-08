@@ -112,13 +112,9 @@ private
       0= if false unloop exit then
    loop true ;
 
-\ Whether shape k holds xsd:dateTime alone, its values instants.
-: INSTANTS? ( ^plan n -- bool )
-   s" timestamptz" XSD-DATETIME$ XSD-DATETIME$ CLASS? ;
+: INSTANTS? ( ^plan n -- bool ) CLASS-INSTANTS HAS-CLASS? ;
 
-\ Whether shape k holds xsd:time alone, its values times of day.
-: TIMES? ( ^plan n -- bool )
-   s" time" XSD-TIME$ XSD-TIME$ CLASS? ;
+: TIMES? ( ^plan n -- bool ) CLASS-TIMES HAS-CLASS? ;
 
 \ Whether shape k has a `day` and holds the datatypes DATES$? admits,
 \ its values dates.

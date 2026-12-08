@@ -333,35 +333,11 @@ private
    {: plan x:n y:n :}
    x y = if x else plan x ROOT then ;
 
-: LISTED$? ( ^VEC:vector<datatype> str -- bool )
-   {: list:^ w:str :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT DATATYPE-IRI @ w STR:= if true unloop exit then
-   loop false ;
+: HAS-CLASS? ( ^plan n class -- bool )
+   {: plan k:n c:class :}
+   plan k SHAPE@ SHAPE-CLASS @ c CLASS-EQ ;
 
-\ Whether the datatypes are iri and other alone.
-: ONLY$? ( ^VEC:vector<datatype> str str -- bool )
-   {: list:^ iri:str other:str :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT DATATYPE-IRI @ {: d:str :}
-      d iri STR:= d other STR:= or 0= if false unloop exit then
-   loop list iri LISTED$? list other LISTED$? and ;
-
-\ Whether shape k has type t and holds iri and other literals alone.
-: CLASS? ( ^plan n str str str -- bool )
-   {: plan k:n t:str iri:str other:str :}
-   plan k SHAPE@ {: y:^ :}
-   y SHAPE-TYPE @ t STR:=CI 0= if false exit then
-   y SHAPE-HOLDS @ MATCH holds
-      any OF false ENDOF
-      uris OF false ENDOF
-      literals OF iri other ONLY$? ENDOF
-   ;MATCH ;
-
-\ Whether shape k holds xsd:integer and xsd:decimal; a float or double stays
-\ generic: its sum raises on overflow, and its min and max tie -0 with 0.
-: NUMBERS? ( ^plan n -- bool )
-   s" numeric" XSD-INTEGER$ XSD-DECIMAL$ CLASS? ;
+: NUMBERS? ( ^plan n -- bool ) CLASS-NUMBERS HAS-CLASS? ;
 
 \ Whether d is xsd:decimal or a type derived from it.
 : DECIMAL-TYPE? ( str -- bool )
@@ -540,13 +516,9 @@ private
       ENDOF
    ;MATCH ;
 
-\ Whether shape k holds strings, its values text.
-: STRINGS? ( ^plan n -- bool )
-   s" text" XSD-STRING$ XSD-STRING$ CLASS? ;
+: STRINGS? ( ^plan n -- bool ) CLASS-STRINGS HAS-CLASS? ;
 
-\ Whether shape k holds xsd:boolean alone, its values booleans.
-: BOOLEANS? ( ^plan n -- bool )
-   s" boolean" XSD-BOOLEAN$ XSD-BOOLEAN$ CLASS? ;
+: BOOLEANS? ( ^plan n -- bool ) CLASS-BOOLEANS HAS-CLASS? ;
 
 \ Whether the text is `true` or `false`, the form a boolean shape's terms
 \ take: its `in` of `1` or `0` is NULL, which the generic call finds equal.

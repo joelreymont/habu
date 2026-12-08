@@ -177,6 +177,9 @@ ENUM holds
    VARIANT literals FIELD datatypes ^VEC:vector<datatype> ;VARIANT
 ;ENUM
 
+\ What a shape's values are, fixed by its type and the literals it holds.
+ENUM class DERIVE eq none numbers strings booleans instants times ;ENUM
+
 \ A key set member's name and the SQL array literal of its keys.
 STRUCTURE member DERIVE addr FIELD name str FIELD keys str ;STRUCTURE
 
@@ -187,6 +190,7 @@ STRUCTURE shape DERIVE addr
    FIELD out str
    FIELD holds holds
    FIELD type str
+   FIELD class class
    FIELD day str
    FIELD root n
    FIELD parent n
@@ -952,6 +956,46 @@ create SQL-CLASSES
    s" make the shape a part with `within`, or remove `values`"
    JSON:REJECT-PLACE ;
 
+: LISTED$? ( ^VEC:vector<datatype> str -- bool )
+   {: list:^ w:str :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ w STR:= if true unloop exit then
+   loop false ;
+
+\ Whether the datatypes are iri and other alone.
+: ONLY$? ( ^VEC:vector<datatype> str str -- bool )
+   {: list:^ iri:str other:str :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT DATATYPE-IRI @ {: d:str :}
+      d iri STR:= d other STR:= or 0= if false unloop exit then
+   loop list iri LISTED$? list other LISTED$? and ;
+
+\ Whether the shape has type t and holds iri and other literals alone.
+: CLASS? ( ^shape str str str -- bool )
+   {: y:^ t:str iri:str other:str :}
+   y SHAPE-TYPE @ t STR:=CI 0= if false exit then
+   y SHAPE-HOLDS @ MATCH holds
+      any OF false ENDOF
+      uris OF false ENDOF
+      literals OF iri other ONLY$? ENDOF
+   ;MATCH ;
+
+\ A float or double is no number here: its sum raises on overflow, and
+\ its min and max tie -0 with 0.
+: CLASS-OF ( ^shape -- class )
+   {: y:^ :}
+   y s" numeric" XSD-INTEGER$ XSD-DECIMAL$ CLASS?
+   if CLASS-NUMBERS exit then
+   y s" text" XSD-STRING$ XSD-STRING$ CLASS?
+   if CLASS-STRINGS exit then
+   y s" boolean" XSD-BOOLEAN$ XSD-BOOLEAN$ CLASS?
+   if CLASS-BOOLEANS exit then
+   y s" timestamptz" XSD-DATETIME$ XSD-DATETIME$ CLASS?
+   if CLASS-INSTANTS exit then
+   y s" time" XSD-TIME$ XSD-TIME$ CLASS?
+   if CLASS-TIMES exit then
+   CLASS-NONE ;
+
 \ A part's root stays -1 until RESOLVE-PART follows its parents, its
 \ parent until LINK-PART reads its `within`.
 : SHAPE-END ( JSON:reader ^shape-item ^shape n -- JSON:reader )
@@ -966,7 +1010,8 @@ create SQL-CLASSES
    k shape SHAPE-ROOT !
    seen 2 BIT? 0= if HOLDS-ANY shape SHAPE-HOLDS ! then
    seen 3 BIT? 0= if s" " shape SHAPE-TYPE ! then
-   seen 4 BIT? 0= if s" " shape SHAPE-DAY ! then ;
+   seen 4 BIT? 0= if s" " shape SHAPE-DAY ! then
+   shape CLASS-OF shape SHAPE-CLASS ! ;
 
 : READ-SHAPE ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd READING-ITEMS @ VEC:PUSH {: item:^ :}
@@ -1050,8 +1095,8 @@ create SQL-CLASSES
       then
    loop ;
 
-\ A part takes its root's in, out, holds, type, day and index: every shape
-\ on its chain of parents shares them.
+\ A part takes its root's in, out, holds, type, class, day and index:
+\ every shape on its chain of parents shares them.
 : RESOLVE-PART ( ^reading n -- ) {: rd:^ k:n :}
    rd READING-ITEMS @ k VEC:AT {: item:^ :}
    item PART? 0= if exit then
@@ -1064,6 +1109,7 @@ create SQL-CLASSES
    root SHAPE-OUT @ shape SHAPE-OUT !
    root SHAPE-HOLDS @ shape SHAPE-HOLDS !
    root SHAPE-TYPE @ shape SHAPE-TYPE !
+   root SHAPE-CLASS @ shape SHAPE-CLASS !
    root SHAPE-DAY @ shape SHAPE-DAY !
    r shape SHAPE-ROOT !
    shapes k CHAIN-VALUES shape SHAPE-VALUES ! ;
