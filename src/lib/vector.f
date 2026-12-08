@@ -43,20 +43,22 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
 \ alignment of a heap block.
 : HEAD ( -- n ) [type] vector<u8> width>n 15 + -16 and ;
 
-\ The most elements of n bytes that VEC-MAX-CELLS cells hold. COUNT and the
-\ room passed CHECK-COUNT when they were set, so RESERVE and ENSURE skip its
-\ division for an n within them.
+\ The most elements of n bytes the ceiling holds.
 : MOST ( n -- n ) VEC-MAX-CELLS CELL * swap 1 max / ;
 
+\ A count and width both below 2^31 make under 2^62 bytes, within the ceiling.
 : CHECK-COUNT ( n n -- )
    {: k:n w:n :}
-   k 0 <  k w MOST >  or if E-VEC-CAPACITY throw then ;
+   k 0 < if E-VEC-CAPACITY throw then
+   k w or 31 rshift 0= if exit then
+   k w MOST > if E-VEC-CAPACITY throw then ;
 
 \ Twice the room, or k when that is more or twice the room passes the ceiling.
+\ The room passed CHECK-COUNT, so its bytes fit a cell; the ceiling is even.
 : ROOM-FOR ( ^vector<t> n -- n )
    {: v:^ k:n :}
    v VECTOR-ROOM @ {: r:n :}
-   r  v VECTOR-WIDTH @ MOST 2 /  > if k exit then
+   r  v VECTOR-WIDTH @ 1 max *  VEC-MAX-CELLS CELL * 1 rshift  > if k exit then
    k  r 2 *  max ;
 
 \ The block holds r elements, at least COUNT. Elements in the header's block

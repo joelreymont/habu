@@ -216,6 +216,24 @@ TYPED-VARIABLE AL ALLOC:allocator
    3 0 ?do v i VEC:AT @ i 1 + T= loop
    v VEC:DELETE ;
 
+\ The ceiling is $7FFFFFFFFFFFFFF8 bytes. A count within it reaches POOL, which
+\ rejects it as E-MEM-SIZE; one past it never does.
+: EDGE ( ^VEC:vector<t> n -- )
+   {: v:^ k:n :}
+   [: v k VEC:RESERVE ;] E-MEM-SIZE TTHROWSQ
+   [: v k 1 + VEC:RESERVE ;] E-VEC-CAPACITY TTHROWSQ ;
+
+: CEILING ( -- )
+   s" VEC:RESERVE rejects a count exactly past the ceiling, for widths 1, 8 and 16" T-LABEL
+   [type] turn width>n 16 T=
+   AL 0 [type] u8 VEC:NEW {: b:^ :}
+   AL 0 [type] n VEC:NEW {: c:^ :}
+   AL 0 [type] turn VEC:NEW {: t:^ :}
+   b $7FFFFFFFFFFFFFF8 EDGE
+   c $0FFFFFFFFFFFFFFF EDGE
+   t $07FFFFFFFFFFFFFF EDGE
+   t VEC:DELETE  c VEC:DELETE  b VEC:DELETE ;
+
 \ Last on POOL: growth that does not double fills it.
 : AMORTIZED ( -- )
    s" sixty-four pushes double the room in at most eight resize calls" T-LABEL
@@ -486,7 +504,7 @@ public
    a ARENA:ALLOCATOR {: al:^ :}
    al CELLS-N  al CELLS-R  al RECORDS  al PLACES  al EMPTY  al NEW-BYTES
    al EMPTY-DATA  al PUSH-TURNS  al SPANS  al BAD-COUNTS  DELETE-NULL
-   DELETES  REJECTED  REJECTED-GROWTH  AMORTIZED
+   DELETES  REJECTED  REJECTED-GROWTH  CEILING  AMORTIZED
    MODELED
    a ARENA:RELEASE ;
 
