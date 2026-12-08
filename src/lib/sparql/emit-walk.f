@@ -151,10 +151,9 @@ private
 : PAIRS-CTE ( ^plan ^walk -- )
    {: plan w:^ :}
    w WALK-ONCE @ 0= if exit then
-   plan w s" p" WALK-CTE-NAME {: n:str :}
-   plan [: plan AL plan PLAN-CTES @ n CTE-AS-MATERIALIZED false w WALK-PAIRS @
-      +CTE ;] IN-STATEMENT
-   plan TEXTS n TEXT-REL w WALK-PAIRS ! ;
+   plan plan w s" p" WALK-CTE-NAME CTE-AS-MATERIALIZED w WALK-PAIRS @
+   +STATEMENT-CTE {: p:^ :}
+   plan TEXTS p NAME-REL w WALK-PAIRS ! ;
 
 \ The guarded slot of the part of b, a binding of the steps' start, of
 \ spread sp, of shape x's root, where it is sp's one such part.
@@ -393,12 +392,13 @@ private
    plan it r DROP-BEFORE
    plan r SUBSELECT {: t:^ cols:^ :}
    plan w s" r" WALK-CTE-NAME {: n:str :}
-   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false t +CTE
+   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN t +CTE {: c:^ :}
+   c w WALK-R !
    plan OWN-REGION {: next:^ :}
    \ r's new WHERE and relabelled bindings outlive the walk's region.
    plan AL {: al:^ :} r RELATION-WHERE @ CLAUSE-AL @ plan PLAN-AL !
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan plan TEXTS n TEXT-REL from +AS {: alias:str :}
+   plan plan TEXTS c NAME-REL from +AS {: alias:str :}
    plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
    \ nameR's text and the relabel read r's column rels out of held.
    held NULL-PTR <> if held END-REGION then
@@ -817,8 +817,8 @@ STRUCTURE term-list DERIVE addr
    out cols count ;
 
 \ Appends to the statement's WITH the active graph's node CTE, k its column;
-\ answers its name and k's form, empty when no source is in the graph.
-: NODE-CTE ( ^plan ^walk -- str n )
+\ answers it, none when no source is in the graph, and k's form.
+: NODE-CTE ( ^plan ^walk -- nullable<cte> n )
    {: plan w:^ :}
    plan w NODE-TRIPLES {: down:n up:n var:n :}
    plan AL 0 [type] n VEC:NEW {: kept:^ :} var kept VEC:PUSH !
@@ -827,31 +827,31 @@ STRUCTURE term-list DERIVE addr
    plan REDUNDANT-READS {: reds:^ :}
    plan down up var kept lists reds NODE-TABLE
    {: t:^ cols:^ count:n :}
-   count 0= if work mark ARENA:CUT s" " GENERIC exit then
+   count 0= if work mark ARENA:CUT NULLABLE:NONE GENERIC exit then
    work mark ARENA:CUT
    plan NEXT-ALIAS {: name:str :}
    plan TEXTS s" (SELECT " TEXT-REL {: body:^ :}
    plan body s" n" cols var +VAR-COLUMN body s"  AS k FROM " +TEXT
    body t +REL body s"  AS n)" +TEXT
-   plan AL plan PLAN-CTES @ name CTE-AS-PLAIN false body +CTE
-   name cols var SHAPE-OF ;
+   plan name CTE-AS-PLAIN body +STATEMENT-CTE NULLABLE:SOME
+   cols var SHAPE-OF ;
 
 \ The active graph's node CTE and k's form, written by the first walk
 \ that seeds from every node there and read by the later ones.
-: NODES ( ^plan ^walk -- str n )
+: NODES ( ^plan ^walk -- nullable<cte> n )
    {: plan w:^ :}
    plan PLAN-SETS @ {: sets:^ :}
    sets VEC:COUNT 0 ?do
       sets i VEC:AT {: set:^ :}
       set NODE-SET-GRAPH @ plan PLAN-GRAPH @ STR:= if
-         set NODE-SET-NAME @ set NODE-SET-KIND @ unloop exit
+         set NODE-SET-CTE @ set NODE-SET-KIND @ unloop exit
       then
    loop
    sets VEC:PUSH {: set:^ :}
    plan PLAN-GRAPH @ set NODE-SET-GRAPH !
-   plan [: plan w NODE-CTE set NODE-SET-KIND ! set NODE-SET-NAME ! ;]
+   plan [: plan w NODE-CTE set NODE-SET-KIND ! set NODE-SET-CTE ! ;]
       IN-STATEMENT
-   set NODE-SET-NAME @ set NODE-SET-KIND @ ;
+   set NODE-SET-CTE @ set NODE-SET-KIND @ ;
 
 \ r becomes the triple's branch over the records, var's slot meeting k
 \ inside it for the column's index; that `=` drops its NULL.
@@ -962,24 +962,24 @@ STRUCTURE term-list DERIVE addr
    {: plan items:^ at:n to:n w:^ r:^ out:^ :}
    plan w WALK-SEED @ VAR {: var:n :}
    r RELATION-BINDINGS @ var SHAPE-OF w WALK-KIND !
-   plan w s" r" WALK-CTE-NAME {: n:str :}
+   w WALK-R @ {: c:^ :} c CTE-NAME @ {: n:str :}
    w PLUS? plan items var at to NODE? or if
       plan out n r RELATION-BINDINGS @ var +VAR-COLUMN
-      out s"  AS k FROM " +TEXT out n +TEXT exit
+      out s"  AS k FROM " +TEXT out c +CTE-NAME exit
    then
    out s" k FROM (SELECT " +TEXT
    plan out n r RELATION-BINDINGS @ var +VAR-COLUMN
-   out s"  AS k FROM " +TEXT out n +TEXT out s" ) AS x" +TEXT
+   out s"  AS k FROM " +TEXT out c +CTE-NAME out s" ) AS x" +TEXT
    out s"  WHERE (" +TEXT out plan w NODE-SQL +REL out s" )" +TEXT ;
 
 \ Appends to the rel the active graph's nodes as k, none when no source
 \ is in the graph.
 : NODE-SEEDS ( ^plan ^walk ^rel -- )
    {: plan w:^ v:^ :}
-   plan w NODES {: t:str kind:n :}
-   kind w WALK-KIND !
-   t STR:LEN 0= if v s" NULL::jsonb AS k WHERE false" +SQL exit then
-   v s" k FROM " +SQL v t +SQL ;
+   plan w NODES w WALK-KIND ! MATCH nullable
+      none OF v s" NULL::jsonb AS k WHERE false" +SQL ENDOF
+      some OF {: c:^ :} v s" k FROM " +SQL v c +CTE-NAME ENDOF
+   ;MATCH ;
 
 \ Adds to the walk's CTEs nameS, the distinct seeds k of the walk at index at
 \ in items, of a run ending before index to; for `+`, only where nameW joins it.
@@ -993,7 +993,8 @@ STRUCTURE term-list DERIVE addr
    else plan w body NODE-SEEDS then then
    body s" )" +TEXT
    plan w s" s" WALK-CTE-NAME {: n:str :}
-   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN false body +CTE ;
+   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN body +CTE
+   w WALK-S ! ;
 
 \ Appends the join to pairs p on c: plainly where plain, else a LATERAL
 \ subquery ending OFFSET 0.
@@ -1143,7 +1144,7 @@ STRUCTURE term-list DERIVE addr
    v s" p.b AS e" +SQL w KEY? if plan v w +KEY v s"  AS n" +SQL then
    v s"  FROM " +SQL
    all if v w WALK-PAIRS @ +REL v s"  AS p" +TEXT exit then
-   v plan w s" s" WALK-CTE-NAME +SQL v s"  AS s" +SQL ;
+   v w WALK-S @ +CTE-NAME v s"  AS s" +SQL ;
 
 \ Appends, after UNION ALL where written, the seeds joined by c to the steps'
 \ pairs: each branch's where they keep a union not written whole over fused
@@ -1232,16 +1233,17 @@ STRUCTURE term-list DERIVE addr
 : WALK-CTE ( ^plan ^walk -- )
    {: plan w:^ :}
    plan w SEED-READ? {: k:bool :}
-   plan w s" w" WALK-CTE-NAME {: n:str :}
    plan NEW-SQL {: v:^ :}
+   plan SQL-AL plan w s" w" WALK-CTE-NAME CTE-AS-PLAIN true v NEW-CTE {: c:^ :}
+   c w WALK-W !
    v s" (" +SQL plan w v +FIRST-STEPS
    w MORE? if
       v s"  UNION SELECT " +SQL k if v s" w.k," +SQL then
       v s" p.b" +SQL w KEY? if plan v w +KEY then
-      v s"  FROM " +SQL v n +SQL v s"  AS w" +SQL
+      v s"  FROM " +SQL v c +CTE-NAME v s"  AS w" +SQL
       v w WALK-PAIRS @ w WALK-ONCE @ plan w plan w NEXT-AT STEP-FROM +STEP
    then v s" )" +TEXT
-   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN true v +CTE ;
+   w WALK-CTES @ c LIST-CTE ;
 
 \ An end of the walk whose value in a part is b: a constant meets b; a
 \ variable's first end is a column of the form, a later one meets it.
@@ -1266,9 +1268,9 @@ STRUCTURE term-list DERIVE addr
 
 \ Appends `SELECT ... FROM t WHERE ...`, a part of the walk's answer from k to
 \ e, the end in the form, its WHERE also holding c; answers its columns.
-: +PART ( ^plan ^walk str ^binding ^binding n ^rel ^rel bool
+: +PART ( ^plan ^walk ^cte ^binding ^binding n ^rel ^rel bool
       -- ^VEC:vector<binding> )
-   {: plan w:^ t:str k:^ e:^ form:n c:^ v:^ first:bool :}
+   {: plan w:^ t:^ k:^ e:^ form:n c:^ v:^ first:bool :}
    \ The seed and the far end bind at most one variable each.
    plan 2 NEW-BINDINGS {: seen:^ :} plan 2 NEW-BINDINGS {: cols:^ :}
    plan NEW-SQL {: list:^ :} plan NEW-CLAUSE {: cond:^ :}
@@ -1277,7 +1279,7 @@ STRUCTURE term-list DERIVE addr
    then
    plan w WALK-FAR @ e form seen cols list cond first +END
    plan cond c +CONDITION
-   v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +SQL
+   v s" SELECT " +SQL v list +REL v s"  FROM " +SQL v t +CTE-NAME
    plan v cond +WHERE cols ;
 
 : PARENS ( ^plan ^rel -- ^rel )
@@ -1297,11 +1299,11 @@ STRUCTURE term-list DERIVE addr
    w PLUS? 0= w MORE? and plan w SEED-READ? and {: apart:bool :}
    apart if plan NEW-SQL else plan PLAN-EMPTY @ then {: c:^ :}
    apart if plan c k form +VALUE c s"  <> " +SQL plan c e form +VALUE then
-   plan w plan w s" w" WALK-CTE-NAME k e form c v true +PART
+   plan w w WALK-W @ k e form c v true +PART
       {: cols:^ :}
    w PLUS? 0= if
       apart if v s"  UNION ALL " +SQL else v s"  UNION " +SQL then
-      plan w plan w s" s" WALK-CTE-NAME plan kind s" k" VALUE
+      plan w w WALK-S @ plan kind s" k" VALUE
          plan kind s" k" VALUE form plan PLAN-EMPTY @ v false +PART drop
    then
    plan v PARENS cols ;
@@ -1340,7 +1342,7 @@ STRUCTURE term-list DERIVE addr
    state a WALK-OPERAND @ b WALK-OPERAND @ SAME-PATH? ;
 
 \ Whether the shared walk is equal to one written before; if so, it takes
-\ that one's CTE names and the forms its answer reads.
+\ that one's CTEs and the forms its answer reads.
 : SHARE ( ^plan ^walk -- bool )
    {: plan w:^ :}
    plan PLAN-GRAPH @ w WALK-GRAPH !
@@ -1348,7 +1350,8 @@ STRUCTURE term-list DERIVE addr
    ws VEC:COUNT 0 ?do
       ws i VEC:AT @ {: e:^ :}
       plan e w SAME-WALK? if
-         e WALK-NAME @ w WALK-NAME ! e WALK-KIND @ w WALK-KIND !
+         w PLUS? 0= if e WALK-S @ w WALK-S ! then
+         e WALK-W @ w WALK-W ! e WALK-KIND @ w WALK-KIND !
          e WALK-START @ w WALK-START ! e WALK-END @ w WALK-END !
          true unloop exit
       then

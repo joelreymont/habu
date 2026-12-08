@@ -145,21 +145,16 @@ private
 : ALIAS-AT ( ^plan n -- str )
    {: plan k:n :} plan TREE s" t" k FMT:INT$ JOIN$ ;
 
-\ K of the `tK` a text starts with, and the offset past it; -1 and any
-\ offset for none or over 18 digits, which no alias has and which may wrap.
-: ALIAS-PREFIX ( str -- n n )
-   {: s:str :}
-   s STR:LEN 2 < if -1 0 exit then
-   s STR:DATA c@ [char] t <> if -1 0 exit then
-   0 1 begin s over BYTE-AT [char] 0 - dup 10 u< while
-      rot 10 * + swap 1+
-   repeat drop {: k:n e:n :}
-   e 2 < e 19 > or if -1 else k then e ;
-
-\ K of an alias `tK`, -1 for any other.
+\ K of an alias `tK`, -1 for any other text and for over 18 digits, which no
+\ alias has and which may wrap.
 : ALIAS-NUMBER ( str -- n )
    {: alias:str :}
-   alias ALIAS-PREFIX alias STR:LEN <> if drop -1 then ;
+   alias STR:LEN 2 < alias STR:LEN 19 > or if -1 exit then
+   alias STR:DATA c@ [char] t <> if -1 exit then
+   0 alias STR:LEN 1 ?do
+      alias i BYTE-AT [char] 0 - dup 10 u< 0= if 2drop -1 unloop exit then
+      swap 10 * +
+   loop ;
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
@@ -168,26 +163,26 @@ private
 : NAMING-ALIAS ( ^plan -- str )
    {: plan :} 1 plan PLAN-SERIAL +! plan plan PLAN-SERIAL @ ALIAS-AT ;
 
-\ Head n's WITH name; its first ask puts the head first in the statement's
+\ Head n's CTE; its first ask puts the head first in the statement's
 \ WITH, where no column or qualifier the statement writes is in scope.
-: HEAD-NAME ( ^plan n -- str )
+: HEAD-CTE ( ^plan n -- ^cte )
    {: plan k:n :}
-   plan PLAN-HEAD-NAMES @ k VEC:AT {: at:^ :}
-   at @ STR:LEN 0<> if at @ exit then
-   plan NAMING-ALIAS {: name:str :}  name at !
+   plan PLAN-HEAD-CTES @ k VEC:AT {: at:^ :}
+   at @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
+   plan NAMING-ALIAS {: name:str :}
    plan PLAN-STORE @ STORE-HEADS @ k VEC:AT @ {: f:str :}
-   plan [:
-      plan NEW-SQL dup s" (SELECT * FROM " +SQL dup f +TEXT dup s" )" +SQL >r
-      plan AL plan PLAN-CTES @ name CTE-AS-INLINED false r> +CTE-FIRST
-   ;] IN-STATEMENT name ;
+   plan PLAN-STATEMENT @ {: ts:^ :} ts NEW-REL {: body:^ :}
+   body s" (SELECT * FROM " +SQL body f +TEXT body s" )" +SQL
+   ts TEXTS-AL @ plan PLAN-CTES @ name CTE-AS-INLINED body +CTE-FIRST
+   dup NULLABLE:SOME at ! ;
 
 \ Appends head n's WITH name, its copies F's bytes less the name's, as F
 \ written in place would make them.
 : +HEAD ( ^plan ^rel n -- )
    {: plan v:^ k:n :}
-   plan k HEAD-NAME {: name:str :}
-   v name +SQL
-   plan PLAN-STORE @ STORE-HEADS @ k VEC:AT @ STR:LEN name STR:LEN -
+   plan k HEAD-CTE {: c:^ :}
+   v c +CTE-NAME
+   plan PLAN-STORE @ STORE-HEADS @ k VEC:AT @ STR:LEN c CTE-NAME @ STR:LEN -
    v +COPIES ;
 
 \ Appends the origin's `rows` F: its head's name where it has one, which

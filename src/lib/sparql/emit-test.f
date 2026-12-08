@@ -7730,21 +7730,16 @@ HEAVY-SLICE-READ
    got s" $3" STR:COUNT-SUB 0 T= ;
 
 \ An OPTIONAL group no source matches makes two reaches, t2 and one reading
-\ <urn:gone>, written under neither `k.n` nor `x.t2`; only $1 to $3 are sent.
+\ <urn:gone>; only $1 to $3 are sent.
 : TEST-READ-CTES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a dropped group's CTEs are not written nor their parameters sent"
    T-LABEL
    s" SELECT * WHERE { ?s <urn:t> <urn:k> OPTIONAL { ?s <urn:a> <urn:gone> OPTIONAL { ?s <urn:b> ?b OPTIONAL { ?s <urn:d> ?d } } ?s <urn:none> ?n } }"
-   {: q:str :}
-   q LATE-STORE al PAIR-SQL {: got:str :}
+   LATE-STORE al PAIR-SQL {: got:str :}
    got s" SELECT $2||" STR:STARTS-WITH? TTRUE
    got s" k.name($1)" STR:CONTAINS? TTRUE  got s" $4" STR:COUNT-SUB 0 T=
-   got s" MATERIALIZED" STR:COUNT-SUB 0 T=
-   s" a qualified host name reads no CTE of its name" T-LABEL
-   al VEC:NEW-BYTES {: out:^ :}
-   LATE-STORE s\" \"k.n\"" s\" \"x.t2\"" out PAIR-REPLACE
-   q out VEC:BYTES al PAIR-SQL s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
+   got s" MATERIALIZED" STR:COUNT-SUB 0 T= ;
 
 \ KIND-STORE whose t.facts is a FROM item holding `$1`, `$2` and `$3` where
 \ PostgreSQL's lexer reads no reference.

@@ -465,6 +465,9 @@ STRUCTURE walk DERIVE addr
    FIELD guards ^n
    FIELD kind n  \ the seeds' form
    FIELD ctes ^ctes
+   FIELD r ^cte  \ nameR, of a rest walk
+   FIELD s ^cte  \ nameS, where SEEDS writes it
+   FIELD w ^cte  \ nameW
    FIELD shared bool  \ its CTEs are the statement's
    FIELD graph str  \ a shared walk's active graph
 ;STRUCTURE
@@ -501,7 +504,7 @@ STRUCTURE level DERIVE addr
    FIELD given nullable<VEC:vector<item>>
    \ Its reach's columns: none until asked, empty for no reach.
    FIELD reach nullable<VEC:vector<binding>>
-   FIELD reach-name str  \ its reach's CTE
+   FIELD reach-cte nullable<cte>  \ none for no reach
 ;STRUCTURE
 
 \ What a CTE point reads after it: by syntax number the depth of the
@@ -607,11 +610,11 @@ STRUCTURE known-term DERIVE addr
    FIELD json str
 ;STRUCTURE
 
-\ An active graph's every subject and object: the statement's CTE name
-\ of them, empty when no source is in the graph, and the form of its k.
+\ An active graph's every subject and object: the statement's CTE of
+\ them, none when no source is in the graph, and the form of its k.
 STRUCTURE node-set DERIVE addr
    FIELD graph str
-   FIELD name str
+   FIELD cte nullable<cte>
    FIELD kind n
 ;STRUCTURE
 
@@ -651,7 +654,7 @@ STRUCTURE data-set DERIVE addr
    FIELD values n
    FIELD column n
    FIELD terms n  \ a list, each row's
-   FIELD name str  \ the CTE of its terms, empty until a test reads it
+   FIELD cte nullable<cte>  \ of its terms, none until a test reads it
 ;STRUCTURE
 
 \ What a query reads of its WHERE's solutions, in the work arena, made before
@@ -679,8 +682,8 @@ STRUCTURE plan DERIVE addr
    FIELD strings interns  \ the string parameters' numbers by text
    FIELD rows-reads nullable<rows-read>  \ the newest rows read
    FIELD calls ^VEC:vector<call-read>  \ by the place in the store's calls
-   \ By the place in the store's heads: its WITH name, empty until first read.
-   FIELD head-names ^VEC:vector<str>
+   \ By the place in the store's heads: its CTE, none until first read.
+   FIELD head-ctes ^VEC:vector<nullable<cte>>
    \ By node PARSE made, each below 65,536 in 16,384 characters.
    FIELD numbers ^VEC:vector<u16>  \ its term's parameter number, 0 for none
    FIELD kept-places ^VEC:vector<u16>  \ its kept place plus 1, 0 for none
@@ -907,7 +910,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
-   NULLABLE:NONE l LEVEL-REACH ! s" " l LEVEL-REACH-NAME ! ;
+   NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE ! ;
 
 : POP-LEVEL ( ^plan -- )
    {: plan :}
@@ -974,6 +977,12 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : IN-STATEMENT ( ^plan [ -- ] -- )
    {: plan q :}
    plan plan PLAN-STATEMENT @ q IN-TEXTS ;
+
+\ Lists last in the statement's WITH a CTE of the name, how its body is
+\ written and the body, a rel of the statement's texts; answers it.
+: +STATEMENT-CTE ( ^plan str cte-as ^rel -- ^cte )
+   {: plan name:str as:cte-as body:^ :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ plan PLAN-CTES @ name as body +CTE ;
 
 : NEW-SQL ( ^plan -- ^rel ) TEXTS NEW-REL ;
 

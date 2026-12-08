@@ -842,7 +842,8 @@ STRUCTURE chain DERIVE addr
    {: plan out:^ cs:^ ch:^ k:n j:n :}
    ch k j RUN-BYTES
    [type] rel width>n [type] tail width>n + [type] piece width>n + > if
-      out ch CHAIN-REL @ ch k COLUMN-FIRST ch j 1- COLUMN-LAST 0 +SPAN exit
+      out ch CHAIN-REL @ ch k COLUMN-FIRST ch j 1- COLUMN-LAST 0
+      NULLABLE:NONE +SPAN exit
    then
    j k ?do plan out cs i false +COLUMN-AT loop ;
 
@@ -1101,10 +1102,8 @@ STRUCTURE chain DERIVE addr
 : ONCE-TABLE ( ^plan ^rel -- ^rel )
    {: plan t:^ :}
    plan NAMING-ALIAS {: name:str :}
-   plan [: plan NEW-SQL dup t +REL >r
-      plan AL plan PLAN-CTES @ name CTE-AS-MATERIALIZED false r> +CTE ;]
-   IN-STATEMENT
-   plan TEXTS name TEXT-REL ;
+   plan PLAN-STATEMENT @ NEW-REL {: body:^ :} body t +REL
+   plan TEXTS plan name CTE-AS-MATERIALIZED body +STATEMENT-CTE NAME-REL ;
 
 \ Appends `SELECT` r's bindings, each column once, with grouped the plan's
 \ aggregates, then r's FROM and WHERE.

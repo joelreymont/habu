@@ -125,6 +125,33 @@ STRUCTURE sink DERIVE addr
       ;MATCH
    while repeat drop ;
 
+\ Marks read each CTE a write of the rel needs: those it and its children
+\ name, then those their bodies need.
+: MARK-NEEDS ( ^rel -- )
+   {: r:^ :}
+   r REL-NEEDS@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: d:^ :} d NEED-CTE @ {: c:^ :}
+            \ Marked first: a recursive CTE's body names it.
+            c CTE-READ @ 0= if true c CTE-READ ! c CTE-BODY @ RECURSE then
+            d NEED-NEXT @ true
+         ENDOF
+      ;MATCH
+   while repeat drop
+   r REL-FIRST@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :}
+            p PIECE-REL @ MATCH nullable
+               none OF ENDOF
+               some OF RECURSE ENDOF
+            ;MATCH
+            r p NEXT-PIECE true
+         ENDOF
+      ;MATCH
+   while repeat drop ;
+
 \ The string's bytes from n on.
 : STR-SKIP ( str n -- str )
    {: s:str k:n :} s STR:DATA k + s STR:LEN k - SPAN:MAKE SPAN:$ ;

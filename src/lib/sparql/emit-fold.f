@@ -1917,8 +1917,10 @@ INSTALL-FOLD
    {: plan owner:n above given:^ items:^ :}
    above MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: cols:^ :}
    plan PLAN-LEVELS @ owner VEC:AT {: l:^ :}
+   l LEVEL-REACH-CTE @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: c:^ :}
    plan given cols GIVEN-SHARES? 0= if exit then
-   plan items l LEVEL-NODE @ plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols
+   plan items l LEVEL-NODE @ plan TEXTS c NAME-REL cols
    false CHILD-ITEM ;
 
 \ Adds to the items a read of sub-SELECT g of columns cols by the name of a
@@ -1953,13 +1955,11 @@ INSTALL-FOLD
       ;MATCH
    loop outer plan PLAN-GRAPH ! ;
 
-\ Level k's reach CTE of vs: the owner level's reach, its columns above,
-\ the replayed items of given, its given items, and a read of each given
-\ sub-SELECT that SELECTS-ANY? of vs, folded as a group; its columns (none
-\ if statically empty) and name.
+\ Level k's reach of vs: the owner's reach and the given items folded as a
+\ group; its columns, and its CTE, none where statically empty.
 : REACH-FOLD ( ^plan n n nullable<VEC:vector<binding>> ^VEC:vector<item>
       ^VEC:vector<binding>
-      -- ^VEC:vector<binding> str )
+      -- ^VEC:vector<binding> nullable<cte> )
    {: plan k:n owner:n above given:^ vs:^ :}
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    l LEVEL-NODE @ {: node:n :}
@@ -1975,7 +1975,7 @@ INSTALL-FOLD
    items DROP-NARROWING
    plan PLAN-STATEMENT @ {: st:^ :}
    items DEAD? if
-      plan POP-LEVEL st TEXTS-AL @ 0 BINDINGS-IN s" " exit
+      plan POP-LEVEL st TEXTS-AL @ 0 BINDINGS-IN NULLABLE:NONE exit
    then
    plan NEW-RELATION {: r:^ :}
    plan PLAN-COLLECTED @ {: outer :}
@@ -1983,9 +1983,9 @@ INSTALL-FOLD
    plan items r filters FOLD-ALL
    outer plan PLAN-COLLECTED !
    vs r RELATION-BINDINGS @ KEEP-MET
-   plan r HOIST-DISTINCT {: name:str :}
+   plan r HOIST-DISTINCT {: c:^ :}
    r RELATION-BINDINGS @ st TEXTS-AL @ st COPY-COLUMNS
-   plan POP-LEVEL name ;
+   plan POP-LEVEL c NULLABLE:SOME ;
 
 \ Sets level k's reach of vs as REACH-FOLD makes it of given, folding in a
 \ region of its own, and answers its columns; its CTE and columns go to the
@@ -1998,12 +1998,12 @@ INSTALL-FOLD
    rg plan PLAN-REGION !
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-   plan k owner above given vs REACH-FOLD {: cols:^ name:str :}
+   plan k owner above given vs REACH-FOLD {: cols:^ c :}
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
    rg END-REGION
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
-   cols NULLABLE:SOME l LEVEL-REACH ! name l LEVEL-REACH-NAME ! cols ;
+   cols NULLABLE:SOME l LEVEL-REACH ! c l LEVEL-REACH-CTE ! cols ;
 
 \ Level k's reach is empty; answers its columns.
 : NO-REACH ( ^plan n -- ^VEC:vector<binding> )
@@ -2041,7 +2041,9 @@ INSTALL-FOLD
    plan k REACH {: cols:^ :}
    cols VEC:COUNT 0= if exit then
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
-   plan items l LEVEL-NODE @ plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols
+   l LEVEL-REACH-CTE @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: c:^ :}
+   plan items l LEVEL-NODE @ plan TEXTS c NAME-REL cols
    false CHILD-ITEM
    items LAST-FIRST ;
 

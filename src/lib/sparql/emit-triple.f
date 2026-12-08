@@ -927,7 +927,7 @@ STRUCTURE reader DERIVE addr
    plan PLAN-STATEMENT @ TEXTS-AL @ [type] data-set ALLOC:NEW {: d:^ :}
    node d DATA-SET-VALUES ! k d DATA-SET-COLUMN !
    plan TREE node k COLUMN-TERMS d DATA-SET-TERMS !
-   s" " d DATA-SET-NAME ! d ds VEC:PUSH ! d ;
+   NULLABLE:NONE d DATA-SET-CTE ! d ds VEC:PUSH ! d ;
 
 \ The data-set of the VALUES' column of variable v; NULL-PTR where it has no
 \ such column, no row or an UNDEF there.
@@ -1063,14 +1063,15 @@ STRUCTURE reader DERIVE addr
       plan TREE list NODE-B@
    repeat drop v s" )" +SQL v ;
 
-\ The name of the CTE of the data-set's terms, written at the first ask.
-: SET-CTE ( ^plan ^data-set -- str )
+\ The CTE of the data-set's terms, written at the first ask.
+: SET-CTE ( ^plan ^data-set -- ^cte )
    {: plan d:^ :}
-   d DATA-SET-NAME @ STR:LEN 0<> if d DATA-SET-NAME @ exit then
-   plan NEXT-ALIAS {: name:str :} name d DATA-SET-NAME !
-   plan PLAN-CTES @ {: cs:^ :}
-   plan [: plan AL cs name CTE-AS-MATERIALIZED false
-      plan d DATA-SET-TERMS @ TERMS-TABLE +CTE ;] IN-STATEMENT name ;
+   d DATA-SET-CTE @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
+   plan NEXT-ALIAS {: name:str :}
+   plan plan PLAN-STATEMENT @ [: plan d DATA-SET-TERMS @ TERMS-TABLE ;]
+      IN-TEXTS-REL {: body:^ :}
+   plan name CTE-AS-MATERIALIZED body +STATEMENT-CTE
+   dup NULLABLE:SOME d DATA-SET-CTE ! ;
 
 \ Appends that the value before it, the column slot's or its digest f's
 \ unless f is empty, is one of the list's: IN it, or = ANY of set d's CTE.
@@ -1079,13 +1080,13 @@ STRUCTURE reader DERIVE addr
    d NULL-PTR = if
       v s"  IN (" +SQL v plan sl list f TAKEN-SQL +REL v s" )" +SQL exit
    then
-   plan d SET-CTE {: name:str :}
+   plan d SET-CTE {: c:^ :}
    v s"  = ANY(ARRAY(SELECT " +SQL
    f STR:LEN 0<> if v f +OPEN-CALL then
    v plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ +OPEN-CALL
-   v name +SQL v s" .column1)" +SQL
+   v c CTE-NAME @ +SQL v s" .column1)" +SQL
    f STR:LEN 0<> if v s" )" +SQL then
-   v s"  FROM " +SQL v name +SQL v s" ))" +SQL ;
+   v s"  FROM " +SQL v c +CTE-NAME v s" ))" +SQL ;
 
 \ Appends that column slot sl under the alias, its guard aside, holds a
 \ member of the list, d's unless NULL-PTR: by its key, else it and its digest.

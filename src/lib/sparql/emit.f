@@ -576,95 +576,6 @@ private
       ENDOF
    ;MATCH again ;
 
-\ 1 + K of the alias `tK` a text starts with, 0 where none starts it.
-: ALIAS-HEAD ( str -- n ) ALIAS-PREFIX drop 1+ ;
-
-\ The place in cs of the latest CTE named id, else -1. heads holds 1 + the
-\ latest place per ALIAS-HEAD, older 1 + the prior place of its head, or 0.
-: NAMED-PLACE ( str ^VEC:vector<u32> ^VEC:vector<u32> ^VEC:vector<^cte>
-   -- n )
-   {: id:str heads:^ older:^ cs:^ :}
-   id ALIAS-HEAD {: h:n :}
-   h heads VEC:COUNT < 0= if -1 exit then
-   heads h VEC:AT @
-   begin dup 0<> while
-      1- {: at:n :}
-      cs at VEC:AT @ CTE-NAME @ id STR:= if at exit then
-      older at VEC:AT @
-   repeat drop -1 ;
-
-\ Whether the text's plain-state tokens from the first offset to the second end
-\ in a `.` then any spaces or comments.
-: AFTER-DOT? ( str n n -- bool )
-   {: t:str from:n at:n :}
-   false from begin dup at < while
-      {: dot:bool p:n :} t p PAST-SQL-TOKEN {: e:n :}
-      t p e dot DOT-PAST e
-   repeat drop ;
-
-\ Marks read each CTE through place last in cs the text names by an unqualified
-\ identifier, and in map each `$k` it reads at place k-1, k at most its count.
-: MARK-READS ( str ^VEC:vector<u32> ^VEC:vector<u32> ^VEC:vector<^cte> n
-   ^VEC:vector<u16> -- )
-   {: text:str heads:^ older:^ cs:^ last:n map:^ :}
-   0 begin
-      dup {: from:n :}
-      text swap last 0< if NEXT-REFERENCE else NEXT-READ then
-      dup text STR:LEN < while
-      {: p:n :}
-      text p BYTE-AT [char] $ = if
-         text p REFERENCE {: k:n e:n :}
-         1 map k 1- VEC:AT !  e
-      else
-         text p TOKEN-LEN {: len:n :}
-         text p len STR:SLICE heads older cs NAMED-PLACE {: place:n :}
-         place 0 >= place last <= and if
-            text from p AFTER-DOT? 0= if true cs place VEC:AT @ CTE-READ ! then
-         then
-         p len +
-      then
-   repeat drop ;
-
-\ Writes t to sql at the offset and keeps it, then each read CTE's body after
-\ it, last to first, cut off once marked: answers the CTEs read and listed.
-: READ-STATEMENT ( ^plan ^sink ^VEC:vector<u8> n ^rel ^ctes
-   ^VEC:vector<u16> -- n n )
-   {: plan out:^ sql:^ at:n t:^ list:^ map:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   0 0 list CTES-FIRST @ begin
-      MATCH nullable
-         none OF NULLABLE:NONE false ENDOF
-         some OF {: k:n h:n c:^ :} false c CTE-READ !
-            k 1+  h c CTE-NAME @ ALIAS-HEAD max  c CTE-NEXT @ true
-         ENDOF
-      ;MATCH
-   while repeat drop {: n:n top:n :}
-   plan WORK-AL n [type] ^cte VEC:NEW {: cs:^ :}
-   plan WORK-AL top 1+ [type] u32 VEC:NEW {: heads:^ :}
-   plan WORK-AL n [type] u32 VEC:NEW {: older:^ :}
-   0 list CTES-FIRST @ begin
-      MATCH nullable
-         none OF NULLABLE:NONE false ENDOF
-         some OF {: k:n c:^ :} c cs k VEC:AT !
-            heads c CTE-NAME @ ALIAS-HEAD VEC:AT {: head:^ :}
-            head @ older k VEC:AT !  k 1+ >U32 head !  k 1+ c CTE-NEXT @ true
-         ENDOF
-      ;MATCH
-   while repeat 2drop
-   out t WRITE-REL  sql VEC:COUNT {: end:n :}
-   sql VEC:BYTES at STR-SKIP heads older cs n 1- map MARK-READS
-   n begin dup 0 > while
-      1- {: place:n :} cs place VEC:AT @ {: c:^ :}
-      c CTE-READ @ if
-         out c CTE-BODY @ WRITE-REL
-         sql VEC:BYTES end STR-SKIP heads older cs place map MARK-READS
-         sql end VEC:RESIZE
-      then
-      place
-   repeat drop
-   0 n 0 ?do cs i VEC:AT @ CTE-READ @ if 1+ then loop  n
-   work mark ARENA:CUT ;
-
 \ The statement: the WITH of the read CTEs from first on, if any, then t.
 : WITH-REL ( ^plan nullable<cte> ^rel -- ^rel )
    {: plan first t:^ :}
@@ -741,7 +652,8 @@ private
    strings state SYNTAX-ARENA @ 16 MAP:HASH-KEY INTERNS-INIT
    NULLABLE:NONE plan PLAN-ROWS-READS !
    al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
-   al store STORE-HEADS @ VEC:COUNT [type] str VEC:NEW plan PLAN-HEAD-NAMES !
+   al store STORE-HEADS @ VEC:COUNT [type] nullable<cte> VEC:NEW
+   plan PLAN-HEAD-CTES !
    al [type] condition ALLOC:NEW {: no:^ :}
    plan TEXTS s" false" TEXT-REL {: f:^ :}
    f no CONDITION-SQL !  plan f REL-HASH no CONDITION-DIGEST !
@@ -763,20 +675,15 @@ private
    NULLABLE:NONE plan PLAN-GRAPHS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
-   plan PLAN-CTES @ {: ctes:^ :}  ctes CTES-FIRST @ {: first :}
-   plan first t WITH-REL {: r:^ :}
+   plan PLAN-CTES @ {: ctes:^ :}  ctes UNREAD-CTES  t MARK-NEEDS
+   plan ctes CTES-FIRST @ t WITH-REL {: r:^ :}
    al NULLABLE:NONE NEW-SINK {: count:^ :}
    count r WRITE-REL
    sql VEC:COUNT {: at:n :}
    sql  at count SINK-COUNT @ +  VEC:RESERVE
-   al sql NULLABLE:SOME NEW-SINK {: out:^ :}
-   \ With no CTE read, t is the statement; with all, r; else r less the unread.
+   al sql NULLABLE:SOME NEW-SINK r WRITE-REL
    al plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
-   plan out sql at t ctes map READ-STATEMENT {: read:n all:n :}
-   read 0<> if
-      sql at VEC:RESIZE
-      read all = if r else plan first t WITH-REL then  out swap WRITE-REL
-   then
+   sql VEC:BYTES at STR-SKIP map MARK-PARAMETERS
    sql at map NUMBER-READ
    map VEC:COUNT 0 ?do
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
