@@ -6149,10 +6149,47 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    to Q>DIN from Q>DIN td fd 0 0 MASK-MEET
    to Q>RIN from Q>RIN tr fr 0 0 MASK-MEET ;
 
+\ Whether a variable moved in this pass over a call's rows.
+variable MOVED
+\ While U-TYPE pairs a type a variable this call bound, that type; else 0.
+variable CALL-TYPE
+
+\ Whether term q is t or lies within it, bindings followed. A copy of q is
+\ another term; scope and block parts hold no quotation.
+: HOLDS-TERM?* ( n n -- bool ) {: q:n t:n :}
+   t E-RES {: x:n :}
+   x q = IF RES-TRUE EXIT THEN
+   x TAG S-PUSH = IF
+      x BEGIN dup TAG S-PUSH = WHILE
+         q over P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+         P>REST R-RES
+      REPEAT drop RES-FALSE EXIT
+   THEN
+   x TAG T-STALE = IF q x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF q x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF q x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      q x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      q x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      q x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      q x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG q swap TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+         1 +
+      REPEAT drop
+   THEN
+   RES-FALSE ;
+: CALL-HOLDS? ( n -- bool ) TWALK-RESET CALL-TYPE @ HOLDS-TERM?* ;
+
 \ TO takes FROM's facts, and keeps intact and in place only what both do.
+\ Facts a variable this call bound gains move it, as a rebind does.
 : WIDEN ( n n -- ) {: from:n to:n :}
    from to MASKS-MEET {: d:n r:n :}
-   from Q>FACTS to Q>FACTS or to TRAIL-FACTS!
+   from Q>FACTS to Q>FACTS or {: f:n :}
+   f to Q>FACTS <>  CALL-TYPE @ 0 <> and IF to CALL-HOLDS? IF -1 MOVED ! THEN THEN
+   f to TRAIL-FACTS!
    from Q>KEPT to Q>KEPT and to TRAIL-MASK!
    to d XMASK r XMASK QX! ;
 
@@ -6293,9 +6330,9 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    ctx pid cells PARAMUC + !  CUR-LIT @ pid cells PARAMUL + ARENA-CELL!
    RES-FALSE ;
 
-\ The trail height where the latest call's input unify began, its expected row,
-\ its callee's output row, and whether a variable moved in this pass over the rows.
-variable CALL-MARK   variable CALL-WANT   variable CALL-RET   variable MOVED
+\ The trail height where the latest call's input unify began, its expected row
+\ and its callee's output row.
+variable CALL-MARK   variable CALL-WANT   variable CALL-RET
 
 \ Whether this call's inputs bound variable v's chain to a type.
 : CALL-VAR? ( n -- bool ) {: v:n :}
@@ -6522,9 +6559,8 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    dup t = IF drop 0 EXIT THEN
    dup 0 <> IF MK-CON THEN ;
 
-: U-TYPE ( n n -- ) {: a:n b:n :}
-   MOVE-TRY @ IF a b U-TERMS EXIT THEN
-   b CALL-VAR? IF b T-BIND-END {: v:n :}
+: U-VAR-TYPE ( n n bool -- ) {: a:n b:n bound:bool :}
+   bound IF b T-BIND-END {: v:n :}
       b a RES-TRUE U-TAKES dup 0 <> IF v v U-REBIND EXIT THEN drop
       b 0 MOVES? IF a b v U-MOVE EXIT THEN
    THEN
@@ -6533,6 +6569,13 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
       a TVP-DOWN MOVES? IF a b w U-MOVE EXIT THEN
    THEN
    a b U-TERMS ;
+
+: U-TYPE ( n n -- ) {: a:n b:n :}
+   MOVE-TRY @ IF a b U-TERMS EXIT THEN
+   b CALL-VAR? {: bound:bool :}
+   CALL-TYPE @ {: outer:n :}
+   bound IF b T-RES CALL-TYPE ! THEN
+   a b bound U-VAR-TYPE  outer CALL-TYPE ! ;
 
 
 : LOGHID-FAMILY? ( n n -- bool ) {: th:n tl:n :}
@@ -6827,7 +6870,7 @@ U-DRAIN-INSTALL
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
    \ A throw out of a comparison skips its pop and the load may go on at the
    \ next definition, so each UNIFY starts with no frame and an empty HOLD-I.
-   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  -1 UF-POSN !
+   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  0 CALL-TYPE !  -1 UF-POSN !
    ROOT-PAIR  0 U-DRAIN
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK ! THEN
    UOK @ ;

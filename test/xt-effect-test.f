@@ -429,6 +429,17 @@ create XE-EMPTY 1 allot
    s" : L ( n -- ) [: drop ;] swap 0 ?do i 3 = if drop [: create , ;] leave then loop drop ;" XE-LINE
    SB$ XE-FACT-ACCEPTED ;
 
+\ T in line calls F at pos with one `a` that parses or holds a quotation that
+\ does; kv declares KV. `a` widens to it, so `[: KV ! ;]` no longer fits.
+: XE-WIDEN-CALL ( str str str -- ) {: line:str kv:str pos:str :}
+   SB-RESET
+   kv XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : F ( a [ a -- ] a -- ) {: x f y :} FL @ if x else y then f execute ;" XE-LINE
+   line XE-LINE
+   SB$ s" E-MISMATCH" XE-FACT-REJECTED
+   XE-ERR$ pos STR:CONTAINS? TTRUE ;
+
 \ Where two paths or two arguments of one type meet, the value has the facts of
 \ both; each quotation met, and whatever else holds it, keeps its own.
 : XE-JOIN-FACTS ( -- )
@@ -643,6 +654,24 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE FL bool" XE-LINE
    s" : F ( [ a -- ] a a -- ) {: f x y :} FL @ if x else y then f execute ;" XE-LINE
    s" : T ( -- ) [: KV ! ;] [: ;] [: ;] F ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a call judges a callback again once a later input widens its variable" T-LABEL
+   s" : T ( -- ) [: parse-name drop ;] [: KV ! ;] [: ;] F ;"
+   s" TYPED-VARIABLE KV [ -- ]" s" cand.f:4:51" XE-WIDEN-CALL
+   s" a call judges a callback again once a quotation its variable holds widens" T-LABEL
+   s" : T ( -- ) [: [: parse-name drop ;] ;] [: KV ! ;] [: [: ;] ;] F ;"
+   s" TYPED-VARIABLE KV [ -- [ -- ] ]" s" cand.f:4:63" XE-WIDEN-CALL
+   s" a callback whose variable a literal binds takes a ticked word that runs it" T-LABEL
+   SB-RESET
+   s" : R ( [ -- ] -- ) execute ;" XE-LINE
+   s" : G ( a [ a -- ] -- ) execute ;" XE-LINE
+   s" : T ( -- ) [: parse-name drop ;] ['] R G ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a call that binds no variable is judged once" T-LABEL
+   SB-RESET
+   s" : R ( [ -- ] -- ) execute ;" XE-LINE
+   s" : H ( [ [ -- parses ] -- ] -- ) [: parse-name drop ;] swap execute ;" XE-LINE
+   s" : T ( -- ) ['] R H ;" XE-LINE
    SB$ XE-FACT-ACCEPTED ;
 
 : XE-RUN-LINE ( -- ) s" : RUN ( [ -- ] -- ) execute ;" XE-LINE ;
