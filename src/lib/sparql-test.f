@@ -1068,9 +1068,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : SAP-BASED ( -- str )
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'}},{'s':{'type':'uri','value':'urn:test:46'}}]}}" ;
 
-\ A listed plain string matches its key column, as written or by a base-only
-\ FILTER on either side of its `=`, which drops the rows an OPTIONAL leaves ?b
-\ unbound in; unlisted or tagged reads no branch, a HAVING on grouped ?b no key.
+\ A listed plain string matches its key column as written, by IN or by `=` on
+\ the base store; unlisted or tagged reads no branch, HAVING on ?b no key.
 : STRING-KEYS ( -- )
    s" SELECT ?s WHERE { ?s t:85 'sap' }" SAP-BASED KEYED
    s" SELECT ?s WHERE { ?s t:85 'sap'^^<http://www.w3.org/2001/XMLSchema#string> }"
@@ -1081,7 +1080,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:44'}}]}}"
    BASE-KEYED
    s" SELECT ?s WHERE { ?s t:85 ?b FILTER(?b IN ('sap', 'mrp')) }" SAP-BASED
-   BASE-KEYED
+   KEYED
    s" SELECT ?l WHERE { ?l t:85 'mrp' }" s" sparql_test.base" DEAD
    s" SELECT ?l WHERE { ?l t:85 'sap'@en }" s" sparql_test.base" DEAD
    s" SELECT ?b (COUNT(*) AS ?n) WHERE { ?s t:85 ?b } GROUP BY ?b HAVING(?b = 'sap')"
@@ -1451,7 +1450,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    WITHOUT
    \ The CTE's rows carry the FILTER on the ?l they bind.
    s" SELECT ?p ?o WHERE { ?s rdfs:label ?l . ?s ?p ?o FILTER(?l IN ('Spindle', 'Bolt')) }"
-   s" WITH " s" sparql.in(" s" ) SELECT "
+   s" WITH " s" t1.label IN (sparql_test.string(" s" ) SELECT "
    s" {'head':{'vars':['p','o']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Spindle'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}},{'p':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:1'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Bolt'}},{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'},'o':{'type':'uri','value':'urn:test:11'}},{'p':{'type':'uri','value':'urn:test:20'},'o':{'type':'uri','value':'urn:test:2'}},{'p':{'type':'uri','value':'urn:test:22'},'o':{'type':'uri','value':'urn:test:4'}},{'p':{'type':'uri','value':'urn:test:30'},'o':{'type':'literal','value':'0.25','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
    BETWEEN
    \ The CTE's rows carry no FILTER that calls RAND.
@@ -5625,7 +5624,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ALONE
    \ c's rows carry the FILTER on the ?c they bind.
    s" SELECT ?s ?w ?m WHERE { ?s t:20 ?c OPTIONAL { { ?s t:30 ?w } UNION { ?c rdfs:label ?m } } FILTER(?c IN (t:1, t:10)) }"
-   s" row_number() OVER ()" s"  IN ($2,$3))" s"  AS MATERIALIZED ("
+   s" row_number() OVER ()" s" t1.o IN (sparql_test.id(" s"  AS MATERIALIZED ("
    s" {'head':{'vars':['s','w','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'w':{'type':'literal','value':'12','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:3'},'m':{'type':'literal','value':'Lathe'}},{'s':{'type':'uri','value':'urn:test:5'},'m':{'type':'literal','value':'Lathe'}}]}}"
    BETWEEN
    \ An evaluated BIND's CTE drops ?o, which nothing after it reads.

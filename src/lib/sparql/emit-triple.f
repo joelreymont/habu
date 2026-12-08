@@ -895,7 +895,7 @@ ENUM row-test scoped unscoped untested ;ENUM
    plan key sl SLOT-KIND drop alias list v +KEYED-IN
    plan where v plan sl alias j SLOT-SQL NULL-PTR +STRICT ;
 
-\ Whether the column slot takes a member of the list.
+\ Whether the slot takes a member of the list.
 : TAKES-ANY? ( ^plan ^slot n -- bool )
    {: plan sl:^ list:n :}
    list begin dup 0<> while

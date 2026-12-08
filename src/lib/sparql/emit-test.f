@@ -2318,6 +2318,53 @@ HEAVY-SLICE-READ
    ts IN-KEYS al PAIR-KEYED-SQL
    s" (t1.c2 = t2.c2)" STR:COUNT-SUB 1 T= ;
 
+\ The tables sql reads: each `FROM ` not opening a subquery.
+: TABLE-READS ( str -- n ) {: sql:str :}
+   sql s" FROM " STR:COUNT-SUB sql s" FROM (" STR:COUNT-SUB - ;
+
+\ The `FROM name ` that opens text, empty for a subquery's `FROM (`.
+: TABLE-READ ( str -- str ) {: text:str :}
+   text 5 text STR:LEN 5 - STR:SLICE {: rest:str :}
+   rest s" (" STR:STARTS-WITH? if s" " exit then
+   rest 32 STR:CUT 2drop STR:LEN 6 + text STR:LEN min {: n:n :}
+   text 0 n STR:SLICE ;
+
+\ Whether other reads each table sql reads as often, and no other.
+: SAME-TABLES? ( str str -- bool ) {: sql:str other:str :}
+   sql TABLE-READS other TABLE-READS <> if false exit then
+   sql STR:LEN 4 - 0 max 0 ?do
+      sql i 5 STR:SLICE s" FROM " STR:= if
+         sql i sql STR:LEN i - STR:SLICE TABLE-READ {: t:str :}
+         t STR:LEN 0<> if
+            sql t STR:COUNT-SUB other t STR:COUNT-SUB <>
+            if false unloop exit then
+         then
+      then
+   loop true ;
+
+\ On wide-store.json an IN of plain strings reads the tables its first
+\ member's = reads; a NOT IN or a computed member also reads IRI objects.
+: TEST-IN-NARROWS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES kf VEC:BYTES {: store:str keys:str :}
+   s\" SELECT ?s WHERE { ?s ?p ?o FILTER(?o = \"x\") }"
+   store keys al PAIR-KEYED-SQL {: eq:str :}
+   s" an IN of plain strings reads the tables its = reads" T-LABEL
+   s\" SELECT ?s WHERE { ?s ?p ?o FILTER(?o IN (\"x\", \"y\")) }"
+   store keys al PAIR-KEYED-SQL eq swap SAME-TABLES? TTRUE
+   s" FROM knowledge.sparql_evidence " {: iris:str :}
+   eq iris STR:COUNT-SUB 0 T=
+   s" a NOT IN of plain strings reads every source" T-LABEL
+   s\" SELECT ?s WHERE { ?s ?p ?o FILTER(?o NOT IN (\"x\", \"y\")) }"
+   store keys al PAIR-KEYED-SQL iris STR:COUNT-SUB 1 T=
+   s" so does an IN with a computed member" T-LABEL
+   s\" SELECT ?s WHERE { ?s ?p ?o FILTER(?o IN (\"x\", STR(?s))) }"
+   store keys al PAIR-KEYED-SQL iris STR:COUNT-SUB 1 T= ;
+
 \ Two Fs by `rows`, each read by a keyed rdf:predicate and by rdf:subject.
 : IN-JOIN-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"f1\": {\"within\": \"id\"}, \"f2\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
@@ -6599,8 +6646,8 @@ HEAVY-SLICE-READ
    f s" t.f" STR:COUNT-SUB 0 T=
    f s" (SELECT WHERE false)" STR:COUNT-SUB 1 T=
    s" an undecided FILTER IN of unlisted texts writes false alone" T-LABEL
-   \ The language tag leaves the IN undecided while compiling.
-   s\" SELECT ?s ?o WHERE { ?s <urn:state> ?o FILTER(?o IN (\"C-100\", \"zz\"@en)) }"
+   \ The `=` fixes ?o first, and the language tag leaves the IN undecided.
+   s\" SELECT ?s ?o WHERE { ?s <urn:state> ?o FILTER(?o = \"known\" && ?o IN (\"C-100\", \"zz\"@en)) }"
    VALUES-STORE al PAIR-SQL {: g:str :}
    g s" t.f AS t1 WHERE false)" STR:COUNT-SUB 1 T=
    g s" sparql.in" STR:COUNT-SUB 0 T=
@@ -6948,12 +6995,17 @@ HEAVY-SLICE-READ
    both s" ((t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
    both s" OR (t1.measure_ok AND t1.o_key = (E'{7}'::bigint[])[1]))"
    STR:CONTAINS? TTRUE
-   s" an IN list over a spread has no arm for an entry taking no member"
-   T-LABEL
+   s" an IN list narrows a spread to the entries taking a member" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o IN (<urn:a>, <urn:b>)) }"
    false true arena GUARD-KEYED-SQL {: one:str :}
-   one s" ((t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
-   one s" o_key" STR:COUNT-SUB 0 T=
+   one s" t1.object_ok AND t1.o_ref IN (t.id(" STR:CONTAINS? TTRUE
+   one s" measure_ok" STR:COUNT-SUB 0 T=
+   s" an IN list over a spread has no arm for an entry taking no member"
+   T-LABEL
+   \ isIRI fixes ?o first, so narrowing keeps the o_measure entry.
+   s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(isIRI(?o) && ?o IN (<urn:a>, <urn:b>)) }"
+   false true arena GUARD-KEYED-SQL {: arm:str :}
+   arm s" ((t1.object_ok AND t1.o_ref IN (t.id($1),t.id($2))))" STR:CONTAINS? TTRUE
    s" an IN list over a spread no entry takes is false" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:p> ?o FILTER(?o IN (<urn:b>)) }"
    true true arena GUARD-KEYED-SQL s" WHERE false" STR:CONTAINS? TTRUE ;
@@ -7326,6 +7378,7 @@ HEAVY-SLICE-READ
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-MOST ;] ARENA:WITH
    [: TEST-PAIR ;] ARENA:WITH [: TEST-KEYED-FILTER ;] ARENA:WITH
+   [: TEST-IN-NARROWS ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
