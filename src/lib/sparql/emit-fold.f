@@ -1717,9 +1717,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan AL filters [type] n COPY-VEC {: es:^ :}
    plan es true +JOINED-VALUES es ;
 
-\ The group's items folded in order, and its FILTERs the fold has not
-\ applied; a group of one triple under no FILTER records that triple, and
-\ an OPTIONAL's group ROW-TRIPLE answers stays unfolded.
+\ The group's items folded in order and its FILTERs the fold has not applied;
+\ an empty group's are those met before it was known empty.
 : GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    {: plan group:n given:^ :}
    plan PLAN-COLLECTED @ {: outer:^ :}
@@ -1731,11 +1730,10 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    plan EDGE-GROUP group items filters PUSH-LEVEL
    given plan TOP-LEVEL LEVEL-GIVEN !
-   plan group group items filters ITEMS
-   plan items given filters NARROW
-   items DROP-NARROWING
+   plan group group items filters ITEMS {: dead:bool :}
+   dead 0= if plan items given filters NARROW items DROP-NARROWING then
    plan NEW-RELATION {: r:^ :}
-   items DEAD? r RELATION-EMPTY!
+   dead if true else items DEAD? then r RELATION-EMPTY!
    r RELATION-EMPTY? 0= if
       plan group items ROW-TRIPLE {: x:^ :}
       x NULL-PTR <> if

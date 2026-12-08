@@ -1769,8 +1769,17 @@ STRUCTURE leaf DERIVE addr
 : WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
    KIND-PATH NEW-ITEM drop ;
 
-\ s path o expanded into items; the plan records each `/`'s fresh variable.
-: EXPAND ( ^plan ^VEC:vector<item> n n n n -- )
+\ The flag and the first item not yet tested, after testing the items from
+\ there: a joined item with no live choice leaves the group empty.
+: EMPTIED ( bool n ^VEC:vector<item> -- bool n )
+   {: dead:bool from:n items:^ :}
+   dead items VEC:COUNT from ?do
+      items i VEC:AT {: it:^ :} it JOINED-ITEM? it LIVE-COUNT 0= and or
+   loop items VEC:COUNT ;
+
+\ s path o expanded into items, none after one empties the group; the plan
+\ records each `/`'s fresh variable.
+: EXPAND ( bool n ^plan ^VEC:vector<item> n n n n -- bool n )
    {: plan items:^ at:n s:n path:n o:n :}
    plan TREE {: state :}
    state path NODE-K N-PATH <> if
@@ -1786,7 +1795,7 @@ STRUCTURE leaf DERIVE addr
    state path OP-SEQUENCE OP? if
       state ANONYMOUS {: f:n :}
       plan items at s x f RECURSE
-      plan items at f y o RECURSE
+      items EMPTIED over 0= if plan items at f y o RECURSE then
       plan [: plan plan PLAN-FRESH @ plan f VAR +INDEX plan PLAN-FRESH ! ;]
          IN-STATEMENT exit
    then
@@ -1796,7 +1805,7 @@ STRUCTURE leaf DERIVE addr
    then
    plan items plan at s path o TRIPLE-NODE WALK-ITEM ;
 
-: PATTERN-ITEM ( ^plan ^VEC:vector<item> n -- )
+: PATTERN-ITEM ( bool n ^plan ^VEC:vector<item> n -- bool n )
    {: plan items:^ triple:n :}
    plan TREE {: state :}
    state triple NODE-B@ {: verb:n :}
@@ -1804,8 +1813,9 @@ STRUCTURE leaf DERIVE addr
    plan items triple state triple NODE-A@ verb state triple NODE-C@
    EXPAND ;
 
-\ The triple of s p and each object, a further one at its list cell.
-: OBJECTS-ITEMS ( ^plan ^VEC:vector<item> n -- )
+\ The triple of s p and each object, a further one at its list cell, up to
+\ one that empties the group.
+: OBJECTS-ITEMS ( bool n ^plan ^VEC:vector<item> n -- bool n )
    {: plan items:^ run:n :}
    plan TREE {: state :}
    state run NODE-A@ state run NODE-B@ {: s:n p:n :}
@@ -1813,10 +1823,12 @@ STRUCTURE leaf DERIVE addr
    first plan TOP-LEVEL LEVEL-OBJECT !
    plan items plan run s p first TRIPLE-NODE PATTERN-ITEM
    state run NODE-D@ begin dup 0<> while
-      {: cell:n :} state cell NODE-A@ {: o:n :}
-      o plan TOP-LEVEL LEVEL-OBJECT !
-      plan items plan cell s p o TRIPLE-NODE PATTERN-ITEM
-      state cell NODE-B@
+      {: cell:n :} items EMPTIED over if 0 else
+         state cell NODE-A@ {: o:n :}
+         o plan TOP-LEVEL LEVEL-OBJECT !
+         plan items plan cell s p o TRIPLE-NODE PATTERN-ITEM
+         state cell NODE-B@
+      then
    repeat drop ;
 
 \ The object of the member's rdf:rest triple: the next member's blank
@@ -1827,39 +1839,45 @@ STRUCTURE leaf DERIVE addr
    next 0<> if next exit then
    state run NODE-D@ ;
 
-\ Each member's rdf:first and rdf:rest triples, at its list cell.
-: COLLECTION-ITEMS ( ^plan ^VEC:vector<item> n -- )
+\ Each member's rdf:first and rdf:rest triples, at its list cell, up to one
+\ that empties the group.
+: COLLECTION-ITEMS ( bool n ^plan ^VEC:vector<item> n -- bool n )
    {: plan items:^ run:n :}
    plan TREE {: state :}
    state run NODE-B@ state run NODE-C@ {: first:n rest:n :}
    state run NODE-A@ {: head:n :}
    state state head NODE-VALUE@ CELL head
    begin dup 0<> while
-      {: b:n cell:n :} state cell NODE-A@ {: m:n :}
-      plan items plan cell b first m TRIPLE-NODE PATTERN-ITEM
-      state run cell REST-OBJECT {: next:n :}
-      plan items plan cell b rest next TRIPLE-NODE PATTERN-ITEM
-      next state cell NODE-B@
+      {: b:n cell:n :} items EMPTIED over if 0 0 else
+         state cell NODE-A@ {: m:n :}
+         plan items plan cell b first m TRIPLE-NODE PATTERN-ITEM
+         items EMPTIED over if 0 0 else
+            state run cell REST-OBJECT {: next:n :}
+            plan items plan cell b rest next TRIPLE-NODE PATTERN-ITEM
+            next state cell NODE-B@
+         then
+      then
    repeat 2drop ;
 
-\ The group's items and FILTERs; top is the group GROUP folds, to whose
-\ items a joined group or GRAPH group in it adds its own.
-: ITEMS ( ^plan n n ^VEC:vector<item> ^VEC:vector<n> -- )
+\ The group's items and FILTERs up to an item that leaves it empty, and
+\ whether one did; a joined group or GRAPH group in it adds its own to top's.
+: ITEMS ( ^plan n n ^VEC:vector<item> ^VEC:vector<n> -- bool )
    {: plan top:n group:n items:^ filters:^ :}
    plan TREE {: state :}
    plan PLAN-GRAPH @ {: outer:str :}
    plan PLAN-NODE @ {: was:n :}
-   state group NODE-A@ begin dup 0<> while
-      {: list:n :} state list NODE-A@ {: node:n :}
+   false state group NODE-A@ begin over 0= over 0<> and while
+      nip {: list:n :} state list NODE-A@ {: node:n :}
       list plan TOP-CELL!  node plan PLAN-NODE !
-      state node NODE-K case
+      false items VEC:COUNT  state node NODE-K case
          N-TRIPLE of plan items node PATTERN-ITEM endof
          N-OBJECTS of plan items node OBJECTS-ITEMS endof
          N-COLLECTION of plan items node COLLECTION-ITEMS endof
          N-GROUP of
             plan top node MERGED? if
+               2drop
                plan EDGE-GROUP node items filters PUSH-LEVEL
-               plan top node items filters RECURSE
+               plan top node items filters RECURSE items VEC:COUNT
                plan POP-LEVEL
             else plan items node plan node items GROUP-FRAME CHILD-ITEM then
          endof
@@ -1877,8 +1895,9 @@ STRUCTURE leaf DERIVE addr
                plan k SOURCE@ SOURCE-ORIGIN @ ORIGIN-GRAPH @
                plan PLAN-GRAPH !
                state node NODE-B@ {: inner:n :}
+               2drop
                plan EDGE-GROUP inner items filters PUSH-LEVEL
-               plan top inner items filters RECURSE
+               plan top inner items filters RECURSE items VEC:COUNT
                plan POP-LEVEL
                outer plan PLAN-GRAPH !
             then
@@ -1889,6 +1908,7 @@ STRUCTURE leaf DERIVE addr
          \ N-FILTER: a group holds no other pattern.
          node filters VEC:PUSH !
       endcase
+      items EMPTIED drop
       state list NODE-B@
    repeat drop  was plan PLAN-NODE ! ;
 

@@ -1950,13 +1950,13 @@ HEAVY-SLICE-READ
    n 1 ?do s\" \n /<urn:p:1>" q VEC:APPEND loop
    s\"  ?o .\n}" q VEC:APPEND  q VEC:BYTES ;
 
-\ SELECT * of `?s <urn:p:1>` and a collection of n members `?mK`, one a
+\ SELECT * of `?s <urn:dead>` and an object list of n objects `?mK`, one a
 \ line.
-: MEMBER-LINES ( n ^VEC:vector<u8> -- str )
+: OBJECT-LINES ( n ^VEC:vector<u8> -- str )
    {: n:n q:^ :}
-   q 0 VEC:RESIZE  s\" SELECT * WHERE {\n ?s <urn:p:1> (" q VEC:APPEND
-   n 0 ?do s\" \n ?m" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
-   s\" \n ) .\n}" q VEC:APPEND  q VEC:BYTES ;
+   q 0 VEC:RESIZE  s\" SELECT * WHERE {\n ?s <urn:dead> ?m0" q VEC:APPEND
+   n 1 ?do s\"  ,\n ?m" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
+   s\"  .\n}" q VEC:APPEND  q VEC:BYTES ;
 
 \ SELECT of n lines ` (e AS ?xK)`, x the prefix, over `?s <urn:p:1> ?v`.
 : EXPRESSION-LINES ( n str str ^VEC:vector<u8> -- str )
@@ -2034,9 +2034,11 @@ HEAVY-SLICE-READ
    s\" 2:2: expected at most 512 patterns, sources they match and variables, found `?s`; split the query, or state predicates so that fewer sources match\n2 |  ?s <urn:p:1>\n     ^"
    T$=
    s" past MOST at the name `*` projects, not the query" T-LABEL
-   250 q MEMBER-LINES many out [: REJECTION-IN ;] ARENA:WITH
+   \ No source holds <urn:dead>: the group empties at ?m0, so its one read
+   \ and a read for each name `*` makes cross MOST at the 512th, ?m510.
+   511 q OBJECT-LINES many out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES
-   s\" 12:2: expected at most 512 patterns, sources they match and variables, found `?m9`; split the query, or state predicates so that fewer sources match\n12 |  ?m9\n      ^"
+   s\" 512:2: expected at most 512 patterns, sources they match and variables, found `?m510`; split the query, or state predicates so that fewer sources match\n512 |  ?m510 .\n       ^"
    T$=
    s" past MOST at the expression SELECT names, not the query" T-LABEL
    600 s" ?v" s" x" q EXPRESSION-LINES many out [: REJECTION-IN ;] ARENA:WITH
