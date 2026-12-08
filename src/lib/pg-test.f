@@ -1825,12 +1825,18 @@ TASK:MIN-STACK TASK:TASK CROSS-WORKER
    c ;
 
 
+\ Marks the worker started and parks until its halt is asked; the PAUSE serves
+\ it, so the halt unwinds from here.
+: AWAIT-HALT ( -- )
+   1 EXIT-STARTED atomic!
+   begin TASK:HALTED? 0= while TASK:WAIT repeat
+   TASK:PAUSE ;
+
 : TX-PAUSE ( -- )
    0 EXIT-CONN @
    s" insert into pqt (id, label, note) values (972, 'halted', null)"
    EXEC-OK
-   1 EXIT-STARTED atomic!
-   begin TASK:PAUSE again ;
+   AWAIT-HALT ;
 
 
 : TX-PAUSED ( -- )
@@ -1869,10 +1875,6 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    WORKER-PIPE @ PIPE-RUN
    0 TASK:RETURN ;
 
-: PAUSE-FOREVER ( -- )
-   1 EXIT-STARTED atomic!
-   begin TASK:PAUSE again ;
-
 : SECOND? ( PG:origin -- bool )
    MATCH PG:origin
       statement OF 1 = ENDOF
@@ -1880,7 +1882,7 @@ TYPED-VARIABLE WORKER-PIPE ^VEC:vector<PG:statement>
    ;MATCH ;
 
 : PAUSE-AT-SECOND ( PG:origin PG:result -- PG:result )
-   swap SECOND? if PAUSE-FOREVER then ;
+   swap SECOND? if AWAIT-HALT then ;
 
 : BODY-PAUSE-PIPE ( -- )
    WORKER-OPEN WORKER-PIPE @ [: PAUSE-AT-SECOND ;] WITH-PIPELINE
