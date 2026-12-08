@@ -474,6 +474,7 @@ STRUCTURE extension DERIVE addr
       then
    then {: o:^ :}
    plan ext EXTENSION-INSIDE @ value READS-OF? {: inside:bool :}
+   plan r value SURE? {: sure:bool :}
    volatile if
       plan it r 0 DROP-BEFORE-NODE
       r RELATION-BINDINGS @ var o o BINDING-SQL @ BIND-VALUE
@@ -491,7 +492,7 @@ STRUCTURE extension DERIVE addr
    then then
    work mark ARENA:CUT
    r RELATION-BINDINGS @ LAST {: b:^ :}
-   plan r value SURE? b BINDING-ALWAYS!
+   sure b BINDING-ALWAYS!
    plan b r RELATION-WHERE @ +OUTER ;
 
 ;package

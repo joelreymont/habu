@@ -2407,6 +2407,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?z WHERE { ?s t:30 ?w FILTER(?w IN (1200, 12)) BIND(IF(?w = 12, 1/0, ?w) AS ?z) }"
    s" {'head':{'vars':['s','z']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'z':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:3'}}]}}"
    EXPECT
+   \ BIND(?x AS ?x) reads the ?x before it, which its group leaves unbound.
+   s" SELECT ?s ?x WHERE { ?s t:20 ?o BIND(?x AS ?x) }"
+   s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   EXPECT
+   s" SELECT ?s ?x ?o WHERE { ?s t:22 ?x . { ?s t:20 ?o BIND(?x AS ?x) } }"
+   s" {'head':{'vars':['s','x','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'},'x':{'type':'uri','value':'urn:test:4'},'o':{'type':'uri','value':'urn:test:2'}}]}}"
+   EXPECT
    s" SELECT ?s WHERE { ?s ?p ?w BIND(1 AS ?w) }"
    s\" 1:38: expected a variable not already in scope, found `?w`; use a new variable instead of ?w\n"
    REJECTS ;
@@ -2776,6 +2783,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : PROJECTIONS ( -- )
    s" SELECT ?s (?w * 2 AS ?d) (?d + 1 AS ?e) WHERE { ?s t:30 ?w FILTER(?w < 100) }"
    s" {'head':{'vars':['s','d','e']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'d':{'type':'literal','value':'24','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'e':{'type':'literal','value':'25','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:4'},'d':{'type':'literal','value':'0.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'},'e':{'type':'literal','value':'1.5','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
+   EXPECT
+   s" SELECT ?s (?x AS ?x) WHERE { ?s t:20 ?o }"
+   s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
    EXPECT ;
 
 : GROUPING ( -- )
