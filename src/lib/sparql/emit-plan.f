@@ -185,6 +185,13 @@ ENUM kind DERIVE eq
    path  \ a walk
 ;ENUM
 
+\ A triple part's class: a variable or blank node, an IRI, a literal with a
+\ key name, or any other node (another literal, a `!(...)` predicate).
+0 constant PART-VAR
+1 constant PART-IRI
+2 constant PART-NAMED
+3 constant PART-OTHER
+
 \ The branches whose union some solutions are: kept, a UNION/GRAPH chain's
 \ or ones built already, else those a source union item builds.
 MUTUAL relation item branches
@@ -266,8 +273,13 @@ STRUCTURE item DERIVE addr
    \ An OPTIONAL's group of one triple, not folded so that a row may give
    \ its object; else NULL-PTR.
    FIELD unfolded ^relation
-   \ A triple's: the part holding column k's variable, in bits 2k and 2k+1.
+   \ A triple's: the part holding column k's variable, in bits 2k and 2k+1;
+   \ part k's class in bits 2k+6 and 2k+7.
    FIELD parts n
+   \ A triple's subject, predicate and object nodes, set with its columns.
+   FIELD s u32
+   FIELD p u32
+   FIELD o u32
 ;STRUCTURE
 ;MUTUAL
 

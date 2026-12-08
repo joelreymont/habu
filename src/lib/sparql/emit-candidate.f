@@ -32,11 +32,6 @@ private
    state t o NODE-C!
    state t state at NODE-TOKEN@ NODE-TOKEN! t ;
 
-\ How many of the triple's parts are variables.
-: TRIPLE-VARS ( ^syntax n -- n )
-   {: state triple:n :}
-   0 3 0 do state state triple i PART VARIABLE? if 1+ then loop ;
-
 \ A leaf of the slot under the alias, its `guard` aside, its `lookup` read
 \ through j.
 : SLOT-SQL ( ^plan slot str ^joins -- ^rel )
@@ -186,6 +181,24 @@ private
 : COLUMN-PART ( ^item n -- n )
    {: it:^ k:n :} it ITEM-PARTS @ k 2 * rshift 3 and ;
 
+\ The node of the triple item's part k.
+: ITEM-PART ( ^item n -- n )
+   {: it:^ k:n :}
+   k 0= if it ITEM-S @ exit then
+   k 1 = if it ITEM-P @ exit then
+   it ITEM-O @ ;
+
+: PART-CLASS ( ^item n -- n )
+   {: it:^ k:n :} it ITEM-PARTS @ k 2 * 6 + rshift 3 and ;
+
+\ The triple item's subject: its column's variable, else minus its node;
+\ items of one frame share it where theirs are one variable or one node.
+: SUBJECT-OF ( ^item -- n )
+   {: it:^ :}
+   it 0 PART-CLASS PART-VAR = if
+      it ITEM-COLUMNS @ 0 VEC:AT BINDING-VAR @ exit
+   then it ITEM-S @ negate ;
+
 \ The shape and term choice c gives the item's kind'th column: a derived
 \ table's own, else its source's slot at the triple's part.
 : KIND@ ( ^plan ^item ^choice n -- n str )
@@ -242,18 +255,27 @@ private
    it ITEM-CHOICES @ VEC:PUSH {: c:^ :}
    k c CHOICE-SOURCE ! true c CHOICE-ALIVE ! c ;
 
-\ The triple item's variables by part, each bound always, and the part of
-\ each.
+\ The triple item's parts and their classes, then its variables by part,
+\ each bound always, and the part of each.
 : TRIPLE-COLUMNS ( ^plan ^item -- )
    {: plan it:^ :}
    plan TREE {: state :}
    it ITEM-NODE @ {: triple:n :}
-   plan state triple TRIPLE-VARS NEW-BINDINGS {: cols:^ :}
+   state triple 0 PART >U32 it ITEM-S !
+   state triple 1 PART >U32 it ITEM-P !
+   state triple 2 PART >U32 it ITEM-O !
+   0 3 0 do
+      it i ITEM-PART {: node:n :}
+      state node VARIABLE? if 1+ PART-VAR
+      else state node NODE-K N-IRI = if PART-IRI
+      else state node NAMED? if PART-NAMED else PART-OTHER then then then
+      i 2 * 6 + lshift it ITEM-PARTS @ or it ITEM-PARTS !
+   loop {: vars:n :}
+   plan vars NEW-BINDINGS {: cols:^ :}
    3 0 do
-      state triple i PART {: node:n :}
-      state node VARIABLE? if
+      it i PART-CLASS PART-VAR = if
          i cols VEC:COUNT 2 * lshift it ITEM-PARTS @ or it ITEM-PARTS !
-         cols plan node VAR GENERIC plan PLAN-EMPTY @ s" " BIND
+         cols plan it i ITEM-PART VAR GENERIC plan PLAN-EMPTY @ s" " BIND
       then
    loop cols it ITEM-COLUMNS ! ;
 

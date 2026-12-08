@@ -64,7 +64,7 @@ STRUCTURE pin DERIVE addr
    FIELD iri n
 ;STRUCTURE
 
-\ A subject node's pins; the CACHED? verdict at k*3+j says whether they
+\ A subject's pins; the CACHED? verdict at k*3+j says whether they
 \ leave record k's slot j's `only` entry empty.
 STRUCTURE pinned DERIVE addr
    FIELD subject n
@@ -155,26 +155,26 @@ STRUCTURE pinned DERIVE addr
 
 \ Whether a pin has the IRI and reads ra's row by a slot keyed on
 \ column k.
-: SAME-PIN? ( ^plan ^VEC:vector<pin> ^source str n -- bool )
-   {: plan pins:^ ra:^ k:str iri:n :}
+: SAME-PIN? ( ^VEC:vector<pin> ^source str n -- bool )
+   {: pins:^ ra:^ k:str iri:n :}
    pins VEC:COUNT 0 ?do
       pins i VEC:AT {: p:^ :}
-      plan TREE p PIN-IRI @ iri SAME-NODE?
+      p PIN-IRI @ iri =
       p PIN-ROW @ ra p PIN-SLOT @ k ROW-SLOT? and
       if true unloop exit then
    loop false ;
 
-\ The subject node's `pinned`, none when it has no pins.
-: FIND-PINNED ( ^plan ^VEC:vector<pinned> n -- nullable<pinned> )
-   {: plan pinned:^ subj:n :}
+\ The subject's `pinned`, none when it has no pins.
+: FIND-PINNED ( ^VEC:vector<pinned> n -- nullable<pinned> )
+   {: pinned:^ subj:n :}
    pinned VEC:COUNT 0 ?do
       pinned i VEC:AT {: g:^ :}
-      plan TREE g PINNED-SUBJECT @ subj SAME-NODE? if
+      g PINNED-SUBJECT @ subj = if
          g NULLABLE:SOME unloop exit
       then
    loop NULLABLE:NONE ;
 
-\ A new `pinned` of the subject node, no pins and every verdict 0.
+\ A new `pinned` of the subject, no pins and every verdict 0.
 : NEW-PINNED ( ^plan ^VEC:vector<pinned> n -- ^pinned )
    {: plan pinned:^ subj:n :}
    pinned VEC:PUSH {: g:^ :}
@@ -184,10 +184,10 @@ STRUCTURE pinned DERIVE addr
    plan WORK-AL n [type] u8 VEC:NEW g PINNED-VERDICTS !
    g ;
 
-\ The subject node's `pinned`, made when none.
+\ The subject's `pinned`, made when none.
 : PINNED-FOR ( ^plan ^VEC:vector<pinned> n -- ^pinned )
    {: plan pinned:^ subj:n :}
-   plan pinned subj FIND-PINNED MATCH nullable
+   pinned subj FIND-PINNED MATCH nullable
       none OF plan pinned subj NEW-PINNED ENDOF
       some OF ENDOF
    ;MATCH ;
@@ -197,16 +197,15 @@ STRUCTURE pinned DERIVE addr
 : ADD-PIN ( ^plan ^VEC:vector<pinned> n ^source n str n -- )
    {: plan pinned:^ subj:n ra:^ m:n k:str iri:n :}
    plan pinned subj PINNED-FOR PINNED-PINS @ {: pins:^ :}
-   plan pins ra k iri SAME-PIN? 0= if pins ra m iri PUSH-PIN then ;
+   pins ra k iri SAME-PIN? 0= if pins ra m iri PUSH-PIN then ;
 
 \ Pins the IRI at slot m of triple a among its subject's pins when every
 \ live choice of a reads ra's row, slot m keyed on its column there.
 : +PIN ( ^plan ^VEC:vector<pinned> ^item ^source n -- )
    {: plan pinned:^ a:^ ra:^ m:n :}
-   plan TREE {: state :}
-   state a ITEM-NODE @ m PART {: iri:n :}
-   state iri NODE-K N-IRI <> if exit then
-   state a ITEM-NODE @ 0 PART {: subj:n :}
+   a m PART-CLASS PART-IRI <> if exit then
+   a m ITEM-PART {: iri:n :}
+   a SUBJECT-OF {: subj:n :}
    ra m SLOT@ SLOT-KEY MATCH nullable
       none OF ENDOF
       some OF {: key:^ :}
@@ -295,8 +294,7 @@ STRUCTURE pinned DERIVE addr
 : DROP-CHOICES ( ^plan ^VEC:vector<pinned> ^item -- )
    {: plan pinned:^ b:^ :}
    b FIRST-LIVE 0< if exit then
-   plan TREE b ITEM-NODE @ 0 PART {: subj:n :}
-   plan pinned subj FIND-PINNED {: g :}
+   pinned b SUBJECT-OF FIND-PINNED {: g :}
    b ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
@@ -845,11 +843,9 @@ INSTALL-NARROW
    {: plan a:^ :}
    a ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
    a FIRST-LIVE 0< if false exit then
-   plan TREE {: state :}
-   a ITEM-NODE @ {: t:n :}
-   state state t 0 PART VARIABLE? 0= if false exit then
-   state state t 1 PART NODE-K N-IRI <> if false exit then
-   state state t 2 PART CONSTANT? 0= if false exit then
+   a 0 PART-CLASS PART-VAR <> if false exit then
+   a 1 PART-CLASS PART-IRI <> if false exit then
+   plan TREE a 2 ITEM-PART CONSTANT? 0= if false exit then
    a ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
