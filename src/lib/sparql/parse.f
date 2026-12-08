@@ -13,13 +13,18 @@ require src/lib/vector.f
 package SPARQL
 private
 
+: FILL-PROJECTION-FOLLOWS ( -- )
+   S-PROJECTION-FOLLOWS {: s:n :}
+   s T-VAR +KIND-SET  s [char] ( +ID-SET  s K-FROM +ID-SET
+   s K-WHERE +ID-SET  s [char] { +ID-SET ;
+FILL-PROJECTION-FOLLOWS
+
 \ Whether the current token may follow a projected item: another item,
 \ FROM, WHERE or the pattern's {.
 : PROJECTION-FOLLOWS? ( ^syntax -- bool )
    {: state :}
-   state TOKEN-K T-VAR = state [char] ( IS? or
-   state K-FROM IS? or state K-WHERE IS? or
-   state [char] { IS? or ;
+   state S-PROJECTION-FOLLOWS KIND-ANY?
+   state S-PROJECTION-FOLLOWS IS-ANY? or ;
 
 : PROJECTION ( ^syntax n -- )
    {: state query:n :}
@@ -46,19 +51,25 @@ private
 
 \ Whether the token text starts a solution modifier.
 : MODIFIER? ( str -- bool )
-   {: t:str :}
-   t s" GROUP" STR:=CI  t s" HAVING" STR:=CI or
-   t s" ORDER" STR:=CI or  t s" LIMIT" STR:=CI or
-   t s" OFFSET" STR:=CI or ;
+   TEXT-ID ID-SETS @ S-MODIFIER and 0<> ;
 
 \ Whether the token text may follow a modifier's list: a modifier, VALUES
 \ or the end of the query, which is empty.
 : LIST-END? ( str -- bool )
    {: t:str :}
-   t STR:LEN 0=  t s" VALUES" STR:=CI or  t MODIFIER? or ;
+   t STR:LEN 0=  t TEXT-ID ID-SETS @ S-LIST-END and 0<> or ;
 
+: FILL-LIST-END ( -- )
+   S-MODIFIER S-LIST-END or {: s:n :}
+   S-LIST-END K-VALUES +ID-SET  s K-GROUP +ID-SET  s K-HAVING +ID-SET
+   s K-ORDER +ID-SET  s K-LIMIT +ID-SET  s K-OFFSET +ID-SET ;
+FILL-LIST-END
+
+\ Whether the token may follow a modifier's list: LIST-END? of its text,
+\ or }.
 : MODIFIER-END? ( ^syntax -- bool )
-   {: state :} state TOKEN$ LIST-END? state [char] } IS? or ;
+   {: state :}
+   state TOKEN$ STR:LEN 0= state S-LIST-END S-GROUP-END or IS-ANY? or ;
 
 : GROUP-EXPRESSION ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}

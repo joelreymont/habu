@@ -239,38 +239,71 @@ FILL-ID-OPS
       [: dup [char] ; IS? swap [char] ) IS? or ;] REQUIRE-KIND
    state STRING-TOKEN state call rot NODE-B! ;
 
+: FILL-TERM ( -- )
+   S-TERM {: s:n :}
+   s T-VAR +KIND-SET  s T-IRI +KIND-SET  s T-NAME +KIND-SET
+   s T-STRING +KIND-SET  s T-INTEGER +KIND-SET
+   s T-DECIMAL +KIND-SET  s T-DOUBLE +KIND-SET  s K-TRUE +ID-SET
+   s K-FALSE +ID-SET ;
+FILL-TERM
+
 \ Whether a term other than a blank node starts at the current token.
 : TERM? ( ^syntax -- bool )
-   {: state :} state TOKEN-K {: kind:n :}
-   kind T-VAR = kind T-IRI = or kind T-NAME = or kind T-STRING = or
-   kind T-INTEGER T-DOUBLE BETWEEN? or
-   state K-TRUE IS? or state K-FALSE IS? or ;
+   {: state :} state S-TERM KIND-ANY? state S-TERM IS-ANY? or ;
+
+: FILL-EXPRESSION-START ( -- )
+   S-EXPRESSION-START {: s:n :}
+   128 SPELLINGS + 0 do
+      i ID-OPS @ 0<> if s i +ID-SET then
+   loop
+   s T-BNODE +KIND-SET  s K-NOT +ID-SET  s K-EXISTS +ID-SET
+   s K-BNODE +ID-SET  s K-SHA1 +ID-SET  s [char] ( +ID-SET
+   s [char] ! +ID-SET  s [char] + +ID-SET  s [char] - +ID-SET ;
+FILL-EXPRESSION-START
+
+S-TERM S-EXPRESSION-START or constant EXPRESSION-START-SETS
 
 \ Whether an expression, a blank node, BNODE or SHA1 starts at the current
 \ token: PRIMARY names a fix of its own for the three.
 : EXPRESSION-START? ( ^syntax -- bool )
    {: state :}
-   state TERM? state TOKEN-K T-BNODE = or
-   state BUILTIN? or state K-NOT IS? or
-   state K-EXISTS IS? or state K-BNODE IS? or
-   state K-SHA1 IS? or state [char] ( IS? or state [char] ! IS? or
-   state [char] + IS? or state [char] - IS? or ;
+   state EXPRESSION-START-SETS KIND-ANY?
+   state EXPRESSION-START-SETS IS-ANY? or ;
+
+: FILL-ORDER-START ( -- )
+   S-ORDER-START {: s:n :}
+   s K-ASC +ID-SET  s K-DESC +ID-SET ;
+FILL-ORDER-START
+
+EXPRESSION-START-SETS S-ORDER-START or constant ORDER-START-SETS
 
 \ Whether an ORDER BY condition starts at the current token.
 : ORDER-START? ( ^syntax -- bool )
-   {: state :} state EXPRESSION-START?
-   state K-ASC IS? or state K-DESC IS? or ;
+   {: state :}
+   state EXPRESSION-START-SETS KIND-ANY?
+   state ORDER-START-SETS IS-ANY? or ;
+
+: FILL-CLAUSE-WORD ( -- )
+   S-CLAUSE-WORD {: s:n :}
+   s K-SEPARATOR +ID-SET  s K-ORDER +ID-SET ;
+FILL-CLAUSE-WORD
 
 \ Whether the current token is SEPARATOR or ORDER, which begin a clause.
 : CLAUSE-WORD? ( ^syntax -- bool )
-   {: state :} state K-SEPARATOR IS? state K-ORDER IS? or ;
+   S-CLAUSE-WORD IS-ANY? ;
+
+: FILL-CONDITION-FOLLOWS ( -- )
+   S-CONDITION-FOLLOWS {: s:n :}
+   s [char] ; +ID-SET  s [char] ) +ID-SET ;
+FILL-CONDITION-FOLLOWS
 
 \ Whether the current token may follow a condition of a call's ORDER BY:
 \ another condition, a clause, ; or ).
 : CONDITION-FOLLOWS? ( ^syntax -- bool )
    {: state :}
-   state ORDER-START? state CLAUSE-WORD? or
-   state [char] ; IS? or state [char] ) IS? or ;
+   state EXPRESSION-START-SETS KIND-ANY?
+   state ORDER-START-SETS S-CLAUSE-WORD or S-CONDITION-FOLLOWS or
+   IS-ANY? or ;
 
 128 SPELLINGS + TYPED-BUFFER RANKS n  \ the precedence of each id, 0 for none
 
@@ -287,6 +320,15 @@ FILL-RANKS
 
 : PRECEDENCE ( ^syntax -- n )
    CURRENT-ID RANKS @ ;
+
+: FILL-TERM-FOLLOWS ( -- )
+   S-TERM-FOLLOWS {: s:n :}
+   128 SPELLINGS + 0 do
+      i RANKS @ 0<> if s i +ID-SET then
+   loop
+   s [char] ) +ID-SET  s [char] , +ID-SET  s [char] ; +ID-SET
+   s K-AS +ID-SET ;
+FILL-TERM-FOLLOWS
 
 \ The text of the token at decoded offset n, empty at the end or for a
 \ rejected token; a scan.
@@ -327,9 +369,7 @@ FILL-RANKS
 
 \ Whether the current token may follow a term in an expression.
 : TERM-FOLLOWS? ( ^syntax -- bool )
-   {: state :}
-   state PRECEDENCE 0<> state [char] ) IS? or state [char] , IS? or
-   state [char] ; IS? or state K-AS IS? or ;
+   S-TERM-FOLLOWS IS-ANY? ;
 
 \ The ) of a call, a list or a parenthesized expression inside an
 \ expression; w is what else the construct takes there, empty for

@@ -60,32 +60,50 @@ defer SUBQUERY ( ^syntax -- n )
    state state run NODE-VALUE@ list NODE-B!
    state run list NODE-VALUE! ;
 
+: FILL-GRAPH-NODE ( -- )
+   S-GRAPH-NODE {: s:n :}
+   s T-VAR +KIND-SET  s T-IRI +KIND-SET  s T-NAME +KIND-SET
+   s T-BNODE +KIND-SET  s T-STRING +KIND-SET
+   s T-INTEGER +KIND-SET  s T-DECIMAL +KIND-SET
+   s T-DOUBLE +KIND-SET  s K-TRUE +ID-SET  s K-FALSE +ID-SET
+   s [char] + +ID-SET  s [char] - +ID-SET  s [char] [ +ID-SET
+   s [char] ( +ID-SET ;
+FILL-GRAPH-NODE
+
 : GRAPH-NODE? ( ^syntax -- bool )
-   {: state :} state TOKEN-K {: kind:n :}
-   kind T-VAR = kind T-IRI = or kind T-NAME = or
-   kind T-BNODE = or kind T-STRING = or kind T-INTEGER = or
-   kind T-DECIMAL = or kind T-DOUBLE = or
-   state K-TRUE IS? or state K-FALSE IS? or
-   state [char] + IS? or state [char] - IS? or
-   state [char] [ IS? or state [char] ( IS? or ;
+   {: state :}
+   state S-GRAPH-NODE KIND-ANY? state S-GRAPH-NODE IS-ANY? or ;
+
+: FILL-PATH-OPERATOR ( -- )
+   S-PATH-OPERATOR {: s:n :}
+   s [char] * +ID-SET  s [char] ? +ID-SET  s [char] + +ID-SET
+   s [char] / +ID-SET  s [char] | +ID-SET ;
+FILL-PATH-OPERATOR
+
+: FILL-MEMBER-FOLLOWS ( -- )
+   S-MEMBER-FOLLOWS {: s:n :}
+   s [char] | +ID-SET  s [char] ) +ID-SET ;
+FILL-MEMBER-FOLLOWS
 
 \ Whether the current token may follow an IRI in a path: a modifier, / or |,
 \ and ) when the flag says the path is in ( ), else an object.
 : PATH-FOLLOWS? ( ^syntax bool -- bool )
    {: state nested:bool :}
-   state [char] * IS? state [char] ? IS? or state [char] + IS? or
-   state [char] / IS? or state [char] | IS? or
-   nested if state [char] ) IS? else state GRAPH-NODE? then or ;
+   nested if
+      state S-PATH-OPERATOR S-MEMBER-FOLLOWS or IS-ANY? exit
+   then
+   state S-GRAPH-NODE KIND-ANY?
+   state S-PATH-OPERATOR S-GRAPH-NODE or IS-ANY? or ;
 
 \ Whether the current token may follow a member of !(...).
 : MEMBER-FOLLOWS? ( ^syntax -- bool )
-   {: state :} state [char] | IS? state [char] ) IS? or ;
+   S-MEMBER-FOLLOWS IS-ANY? ;
 
 \ An IRI or a; the quotation tests whether the current token may follow
 \ one.
 : PATH-IRI ( ^syntax [ ^syntax -- bool ] -- n )
    {: state follows :}
-   state TOKEN$ s" a" STR:= if
+   state [char] a IS? if
       state NEXT-TOKEN
       state KNOWN-TYPE KNOWN-IRI
    else state follows READ-IRI then ;
@@ -99,22 +117,31 @@ defer SUBQUERY ( ^syntax -- n )
    inverse if state N-PATH s" ^" iri 0 OPERATOR-NODE
    else iri then ;
 
+: FILL-MEMBER-START ( -- )
+   S-MEMBER-START {: s:n :}
+   s T-IRI +KIND-SET  s T-NAME +KIND-SET  s [char] a +ID-SET
+   s [char] ^ +ID-SET ;
+FILL-MEMBER-START
+
 \ Whether a member of !(...) starts at the current token.
 : MEMBER-START? ( ^syntax -- bool )
    {: state :}
-   state TOKEN-K dup T-IRI = swap T-NAME = or
-   state TOKEN$ s" a" STR:= or state [char] ^ IS? or ;
+   state S-MEMBER-START KIND-ANY? state S-MEMBER-START IS-ANY? or ;
 
 \ Whether the current token may follow a path's ( ) or !( ) or end what
 \ holds it.
 : GROUP-FOLLOWS? ( ^syntax -- bool )
    {: state :}
-   state false PATH-FOLLOWS? state AFTER-OBJECT? or ;
+   state S-GRAPH-NODE KIND-ANY? state END? or
+   state AFTER-OBJECT-SETS S-PATH-OPERATOR or S-GRAPH-NODE or
+   IS-ANY? or ;
 
 \ Whether the current token may follow a pattern in a group: it ends a
 \ triple or the group, or starts a pattern or a triple.
 : PATTERN-FOLLOWS? ( ^syntax -- bool )
-   {: state :} state AFTER-OBJECT? state GRAPH-NODE? or ;
+   {: state :}
+   state END? state S-GRAPH-NODE KIND-ANY? or
+   state AFTER-OBJECT-SETS S-GRAPH-NODE or IS-ANY? or ;
 
 \ The members of !(...) as one list, 0 for !(); a member after a member
 \ asks for | there, and a token that ends what holds the set asks for )
@@ -137,11 +164,15 @@ defer SUBQUERY ( ^syntax -- n )
    then state swap REVERSE
    state s" |" [: GROUP-FOLLOWS? ;] CLOSE-PAREN ;
 
+: FILL-VERB ( -- )
+   S-VERB {: s:n :}
+   s T-IRI +KIND-SET  s T-NAME +KIND-SET  s T-VAR +KIND-SET
+   s [char] a +ID-SET  s [char] ( +ID-SET  s [char] ^ +ID-SET
+   s [char] ! +ID-SET ;
+FILL-VERB
+
 : VERB? ( ^syntax -- bool )
-   {: state :}
-   state TOKEN-K dup T-IRI = over T-NAME = or swap T-VAR = or
-   state TOKEN$ s" a" STR:= or
-   state [char] ( IS? or state [char] ^ IS? or state [char] ! IS? or ;
+   {: state :} state S-VERB KIND-ANY? state S-VERB IS-ANY? or ;
 
 \ An IRI, a negated set or a path in ( ); a path element after the path
 \ asks for / or | there. The flag holds inside ( ).
@@ -491,12 +522,17 @@ defer SUBQUERY ( ^syntax -- n )
    state state SYNTAX-GROUP @ NODE-A@ before = {: required:bool :}
    state subject start required PROPERTY-LIST ;
 
+: FILL-VALUE-START ( -- )
+   S-VALUE-START {: s:n :}
+   s T-IRI +KIND-SET  s T-NAME +KIND-SET  s T-STRING +KIND-SET
+   s T-INTEGER +KIND-SET  s T-DECIMAL +KIND-SET
+   s T-DOUBLE +KIND-SET  s K-TRUE +ID-SET  s K-FALSE +ID-SET
+   s K-UNDEF +ID-SET  s [char] + +ID-SET  s [char] - +ID-SET ;
+FILL-VALUE-START
+
 : VALUE-START? ( ^syntax -- bool )
-   {: state :} state TOKEN-K {: kind:n :}
-   kind T-IRI = kind T-NAME = or kind T-STRING = or
-   kind T-INTEGER = or kind T-DECIMAL = or kind T-DOUBLE = or
-   state K-TRUE IS? or state K-FALSE IS? or state K-UNDEF IS? or
-   state [char] + IS? or state [char] - IS? or ;
+   {: state :}
+   state S-VALUE-START KIND-ANY? state S-VALUE-START IS-ANY? or ;
 
 \ The value at the current token, which VALUE-START? admits; the quotation
 \ tests whether the current token may follow it.
@@ -507,10 +543,15 @@ defer SUBQUERY ( ^syntax -- n )
       state SIGNED-NUMBER exit
    then state follows READ-TERM ;
 
+: FILL-ROW-BREAK ( -- )
+   S-ROW-BREAK {: s:n :}
+   s [char] ( +ID-SET  s [char] } +ID-SET ;
+FILL-ROW-BREAK
+
 \ Whether a row ends before the current token: a ( or } or the end of
 \ the query.
 : ROW-BREAK? ( ^syntax -- bool )
-   {: state :} state [char] ( IS? state [char] } IS? or state END? or ;
+   {: state :} state S-ROW-BREAK IS-ANY? state END? or ;
 
 : ROW-VALUE ( ^syntax -- n )
    {: state :}
@@ -676,6 +717,11 @@ defer SUBQUERY ( ^syntax -- n )
    state [: state  state state SYNTAX-CURSOR @ PAST-NODE  ENDS-AT? ;]
    SCANNING ;
 
+: FILL-GROUP-END ( -- )
+   S-GROUP-END {: s:n :}
+   s [char] } +ID-SET ;
+FILL-GROUP-END
+
 \ Past the . after a triple, else rejects a token that may not follow one:
 \ a UNION asks for braces around the triples before it; a graph node for ,
 \ before itself, as another object, when the token after the node, its
@@ -685,7 +731,8 @@ defer SUBQUERY ( ^syntax -- n )
 : AFTER-TRIPLE ( ^syntax -- )
    {: state :}
    state [char] . TAKE? if exit then
-   state [char] } IS? state END? or state NONTRIPLE? or if exit then
+   state END? state S-GROUP-END S-NONTRIPLE or IS-ANY? or
+   if exit then
    s" . or } after a triple" {: x:str :}
    state K-UNION IS? if
       state x s" put the triples before it in braces" REJECT

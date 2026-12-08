@@ -87,23 +87,72 @@ s" UNION" ID-OF constant K-UNION
 s" VALUES" ID-OF constant K-VALUES
 s" WHERE" ID-OF constant K-WHERE
 
-\ The token ends the query, a triple, a list or a [ ] property list.
-: CLOSES? ( ^syntax -- bool )
-   {: state :}
-   state END? state [char] . IS? or state [char] ; IS? or
-   state [char] , IS? or state [char] } IS? or state [char] ] IS? or ;
+\ The sets each id and each token kind is in, one bit per set; a
+\ predicate tests its own bit ORed with the bits of the sets it
+\ extends, and each set is filled beside the predicate that tests it.
+128 SPELLINGS + TYPED-BUFFER ID-SETS n
+T-REJECTED TYPED-BUFFER KIND-SETS n  \ TOKEN-K throws on T-REJECTED
+
+1 constant S-CLOSES
+2 constant S-NONTRIPLE
+4 constant S-PROLOGUE-NEXT
+8 constant S-GRAPH-NODE
+16 constant S-PATH-OPERATOR
+32 constant S-MEMBER-FOLLOWS
+64 constant S-MEMBER-START
+128 constant S-VERB
+256 constant S-VALUE-START
+512 constant S-ROW-BREAK
+1024 constant S-GROUP-END
+2048 constant S-TERM
+4096 constant S-EXPRESSION-START
+8192 constant S-ORDER-START
+16384 constant S-CLAUSE-WORD
+32768 constant S-CONDITION-FOLLOWS
+65536 constant S-TERM-FOLLOWS
+131072 constant S-PROJECTION-FOLLOWS
+262144 constant S-LIST-END
+524288 constant S-MODIFIER
+
+\ Puts id or kind n in set s.
+: +ID-SET ( n n -- )
+   ID-SETS {: s:n entry:^n :} entry @ s or entry ! ;
+
+: +KIND-SET ( n n -- )
+   KIND-SETS {: s:n entry:^n :} entry @ s or entry ! ;
+
+\ Whether the current token's id, or its kind, is in one of the sets
+\ the mask n holds.
+: IS-ANY? ( ^syntax n -- bool )
+   swap CURRENT-ID ID-SETS @ and 0<> ;
+
+: KIND-ANY? ( ^syntax n -- bool )
+   swap TOKEN-K KIND-SETS @ and 0<> ;
+
+: FILL-CLOSES ( -- )
+   S-CLOSES {: s:n :}
+   s [char] . +ID-SET  s [char] ; +ID-SET  s [char] , +ID-SET
+   s [char] } +ID-SET  s [char] ] +ID-SET ;
+FILL-CLOSES
+
+: FILL-NONTRIPLE ( -- )
+   S-NONTRIPLE {: s:n :}
+   s [char] { +ID-SET  s K-OPTIONAL +ID-SET  s K-MINUS +ID-SET
+   s K-GRAPH +ID-SET  s K-SERVICE +ID-SET  s K-FILTER +ID-SET
+   s K-BIND +ID-SET  s K-VALUES +ID-SET ;
+FILL-NONTRIPLE
 
 \ The token starts a pattern other than triples.
 : NONTRIPLE? ( ^syntax -- bool )
-   {: state :}
-   state [char] { IS? state K-OPTIONAL IS? or state K-MINUS IS? or
-   state K-GRAPH IS? or state K-SERVICE IS? or
-   state K-FILTER IS? or state K-BIND IS? or state K-VALUES IS? or ;
+   S-NONTRIPLE IS-ANY? ;
+
+S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
 
 \ Whether the token may follow an object: it ends a triple, a list or the
 \ group, or starts a pattern other than triples.
 : AFTER-OBJECT? ( ^syntax -- bool )
-   {: state :} state CLOSES? state NONTRIPLE? or ;
+   {: state :}
+   state END? state AFTER-OBJECT-SETS IS-ANY? or ;
 
 \ Rejects the token expecting the first text; the fix replaces the token
 \ with the second text, or at the end of the query writes it there.
@@ -618,12 +667,15 @@ s" WHERE" ID-OF constant K-WHERE
       state BOOLEAN-TERM swap
    endcase ;
 
+: FILL-PROLOGUE-NEXT ( -- )
+   S-PROLOGUE-NEXT {: s:n :}
+   s K-PREFIX +ID-SET  s K-BASE +ID-SET  s K-SELECT +ID-SET
+   s K-ASK +ID-SET  s K-CONSTRUCT +ID-SET  s K-DESCRIBE +ID-SET ;
+FILL-PROLOGUE-NEXT
+
 \ Whether the current token may follow a PREFIX or BASE declaration.
 : PROLOGUE-NEXT? ( ^syntax -- bool )
-   {: state :}
-   state K-PREFIX IS? state K-BASE IS? or
-   state K-SELECT IS? or state K-ASK IS? or
-   state K-CONSTRUCT IS? or state K-DESCRIBE IS? or ;
+   S-PROLOGUE-NEXT IS-ANY? ;
 
 \ The IRI a PREFIX or BASE declares is the current token.
 : DECLARED-IRI ( ^syntax -- )
