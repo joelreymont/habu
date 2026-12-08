@@ -3968,7 +3968,10 @@ HEAVY-SLICE-READ
    al DIGEST-STORE al PAIR-SQL {: sql:str :}
    sql s" AS t1 CROSS JOIN LATERAL (SELECT (sparql.str(t.txt_term(t1.v3))) AS v4) AS t2) ON true WHERE sparql.equal(t2.v4,$2)"
    STR:COUNT-SUB 1 T=
-   sql s" CASE WHEN" STR:COUNT-SUB 0 T= ;
+   sql s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL's evaluated BIND is read where it is" T-LABEL
+   s\" SELECT ?t ?r WHERE { ?t <urn:a> ?u OPTIONAL { ?s <urn:a> ?o BIND(REPLACE(?o, \"a\", \"b\") AS ?r) } }"
+   al DIGEST-STORE al PAIR-SQL s" CROSS JOIN LATERAL" STR:COUNT-SUB 1 T= ;
 
 \ A constant met through a column's digest, of each lowered and unlowered
 \ form, IN and `=`.
@@ -5112,12 +5115,12 @@ HEAVY-SLICE-READ
    s" an OPTIONAL's EXISTS of unbound variables goes into the stand" T-LABEL
    s" SELECT ?s ?u WHERE { ?s <urn:i> ?x OPTIONAL { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } BIND(UCASE(?o) AS ?u) } }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t7.v0),$3,t.txt_term(t7.v3)))::text AS b FROM (SELECT t6.s AS v0, t5.v3 AS v3 FROM t.i AS t6 LEFT JOIN ((SELECT t1.s AS v0, t1.o AS v2 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v2),1048577)<=1048576 THEN sparql.ucase(t3.v2) ELSE (sparql.ucase(1048576,t.txt_term(t3.v2)))->>'value' END) AS v3 OFFSET 0) AS t4 CROSS JOIN LATERAL (SELECT t4.v3 AS v3) AS t5) ON t6.s = t3.v0 WHERE t6.s IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t6.v0),$3,t.txt_term(t6.v3)))::text AS b FROM (SELECT t5.s AS v0, t4.v3 AS v3 FROM t.i AS t5 LEFT JOIN ((SELECT t1.s AS v0, t1.o AS v2 FROM t.n AS t1 WHERE EXISTS (SELECT 1 FROM t.w AS t2 WHERE t2.s = t1.s) AND t1.s IS NOT NULL OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t3.v2),1048577)<=1048576 THEN sparql.ucase(t3.v2) ELSE (sparql.ucase(1048576,t.txt_term(t3.v2)))->>'value' END) AS v3 OFFSET 0) AS t4) ON t5.s = t3.v0 WHERE t5.s IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an OPTIONAL's EXISTS reading an outer variable stays in the ON" T-LABEL
    s" SELECT ?s ?u WHERE { ?s <urn:w> ?t2 OPTIONAL { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t2 } BIND(UCASE(?o) AS ?u) } }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t7.v0),$3,t.txt_term(t7.v3)))::text AS b FROM (SELECT t5.s AS v0, t4.v3 AS v3 FROM t.w AS t5 LEFT JOIN ((SELECT t1.s AS v0, t1.o AS v2 FROM t.n AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t2 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t2.v2),1048577)<=1048576 THEN sparql.ucase(t2.v2) ELSE (sparql.ucase(1048576,t.txt_term(t2.v2)))->>'value' END) AS v3 OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT t3.v3 AS v3) AS t4) ON t5.s = t2.v0 AND EXISTS (SELECT 1 FROM t.w AS t6 WHERE t6.s = t5.s AND t6.o = t5.o) WHERE t5.s IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t6.v0),$3,t.txt_term(t6.v3)))::text AS b FROM (SELECT t4.s AS v0, t3.v3 AS v3 FROM t.w AS t4 LEFT JOIN ((SELECT t1.s AS v0, t1.o AS v2 FROM t.n AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t2 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t2.v2),1048577)<=1048576 THEN sparql.ucase(t2.v2) ELSE (sparql.ucase(1048576,t.txt_term(t2.v2)))->>'value' END) AS v3 OFFSET 0) AS t3) ON t4.s = t2.v0 AND EXISTS (SELECT 1 FROM t.w AS t5 WHERE t5.s = t4.s AND t5.o = t4.o) WHERE t4.s IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an EXISTS reading a substituted variable its group binds goes into the stand" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:i> ?t FILTER EXISTS { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } BIND(UCASE(?o) AS ?u) FILTER(?u != \"\") } }"
@@ -6182,6 +6185,38 @@ HEAVY-SLICE-READ
    s" SELECT ?f WHERE { ?f <urn:pred> ?o BIND(?o AS ?y) FILTER(?o IN (<urn:cites>, <urn:names>)) }"
    arena GUARD-ROW-SQL T$= ;
 
+\ t.f's unique s, keyed urn:pred on p, urn:n's title and urn:g's `cols`, its
+\ text entry under a guard, both names longer than a text piece; t.n's urn:m.
+: LONG-GUARD-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"title\", \"shape\": \"str\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:g\"}}, \"o\": {\"cols\": [{\"col\": \"the_name_of_the_object_this_row_states\", \"shape\": \"str\", \"guard\": \"whether_the_object_of_this_row_is_a_name\", \"only\": {\"col\": \"p\", \"set\": \"names\"}}, {\"col\": \"o_iri\", \"shape\": \"id\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}}]}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:m\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\"}}]}" ;
+
+\ ?s whose urn:n ?t upper-cased, else its OPTIONAL urn:g ?g, upper-cased is
+\ longer than 2, after k triples ?s <urn:m> ?xK.
+: LONG-GUARD-QUERY ( n ^ARENA:arena -- str )
+   {: k:n arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT ?s WHERE { ?s <urn:pred> <urn:names> ; <urn:n> ?t ." q VEC:APPEND
+   k 0 ?do
+      s"  ?s <urn:m> ?x" q VEC:APPEND i FMT:INT$ q VEC:APPEND s"  ." q VEC:APPEND
+   loop
+   s"  OPTIONAL { ?s <urn:g> ?g } FILTER(STRLEN(UCASE(COALESCE(UCASE(?t), ?g))) > 2) }"
+   q VEC:APPEND q VEC:BYTES ;
+
+\ A guarded value is a column wherever its text falls: at 140 sizes, across
+\ two text chunks, STRLEN of UCASE of its COALESCE is sized as at size 0.
+: TEST-GUARD-CHUNK ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a guarded value across a text chunk is sized as a short one" T-LABEL
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   LONG-GUARD-STORE
+   s\" {\"P\": {\"urn:names\": \"{8}\"}, \"refs\": {\"urn:cites\": \"{7}\"}, \"names\": {\"urn:names\": \"{8}\"}}"
+   arena SCOPED-READ {: sc:^ :}
+   0 arena LONG-GUARD-QUERY sc sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" octet_length" STR:COUNT-SUB {: short:n :}
+   0 140 1 ?do
+      i arena LONG-GUARD-QUERY sc sql HEAVY-COMPILE drop 0=
+      sql VEC:BYTES s" octet_length" STR:COUNT-SUB short <> or if 1+ then
+   loop 0 T= ;
+
 \ urn:p's object in t.f's rows where c, scope d: a `cols` of a, a part
 \ holding urn:a and urn:b, under ga, and m under g keyed on mk in set M;
 \ and t.h's o keyed on ok in M.
@@ -6543,6 +6578,7 @@ HEAVY-SLICE-READ
    [: TEST-PRESENT ;] ARENA:WITH [: TEST-UNREAD-BIND ;] ARENA:WITH
    [: TEST-GUARDED ;] ARENA:WITH [: TEST-GUARD-KEYED ;] ARENA:WITH
    [: TEST-GUARD-BARE ;] ARENA:WITH [: TEST-COPIED ;] ARENA:WITH
+   [: TEST-GUARD-CHUNK ;] ARENA:WITH
    [: TEST-GUARD-IN ;] ARENA:WITH [: TEST-SPREAD-IN ;] ARENA:WITH
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-GRAPH-CARRIES ;] ARENA:WITH
    [: TEST-TYPE-IMPLIES ;] ARENA:WITH

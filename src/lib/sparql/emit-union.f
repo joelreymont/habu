@@ -767,7 +767,8 @@ STRUCTURE from-run DERIVE addr
 : +MEET-COPY ( ^texts ^VEC:vector<binding> ^binding -- )
    {: ts:^ list:^ o:^ :}
    list o BINDING-VAR @ o BINDING-SHAPE @ ts o BINDING-SQL @ COPY-REL
-   s" " BIND o BINDING-ALWAYS? list LAST BINDING-ALWAYS! ;
+   s" " BIND list LAST {: c:^ :}
+   o BINDING-ALWAYS? c BINDING-ALWAYS! o BINDING-COLUMN? c BINDING-COLUMN! ;
 
 \ Branch b's bindings of the variables of shared with no spread, copied
 \ into the texts: a spread is its branch's own, so no other branch's

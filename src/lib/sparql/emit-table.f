@@ -539,10 +539,25 @@ private
    al [type] spread ALLOC:NEW {: c:^ :}
    s" " c SPREAD-ALIAS ! ps c SPREAD-PARTS ! NULL-PTR c SPREAD-CHOSEN ! c ;
 
-\ Binds c's variable to what the union's column c holds in branch b: b's
-\ value in c's form, NULL where b binds none, a rel of ts; a spread
-\ column, which every branch binds, to b's value in each of its parts,
-\ its term their COALESCE.
+\ Whether y's value, or each part of it, is in column c's form computed
+\ from nothing: y's column, the constant it is, or NULL.
+: KEPT-COLUMN? ( ^plan ^binding ^binding -- bool )
+   {: plan y:^ c:^ :}
+   c BINDING-SPREAD @ {: sp:^ :} y BINDING-SPREAD @ {: ys:^ :}
+   y UNION-FORM KNOWN = {: constant:bool :}
+   sp NULL-PTR <> constant and if
+      plan sp 0 PART-AT SPREAD-PART-SHAPE @ y BINDING-TERM @ HOLDS-KNOWN? 0=
+      exit
+   then
+   constant y BINDING-COLUMN? or 0= if false exit then
+   ys NULL-PTR <> if
+      sp NULL-PTR = if false else sp PART-COUNT ys PART-COUNT = then exit
+   then
+   sp NULL-PTR <> if true exit then
+   y BINDING-SHAPE @ 0< if c BINDING-SHAPE @ 0< else c BINDING-SHAPE @ -1 > then ;
+
+\ Binds c's variable to branch b's value in c's form, NULL where b binds none,
+\ in ts; a spread column, which every branch binds, to it in each part.
 : +PRESENTED ( ^plan ^texts ^VEC:vector<binding> ^relation ^binding -- )
    {: plan ts:^ list:^ b:^ c:^ :}
    c BINDING-VAR @ {: var:n :} c BINDING-SHAPE @ {: shape:n :}
@@ -552,7 +567,7 @@ private
    k 0< if
       ts NEW-REL {: v:^ :}
       plan v shape +NULL list var shape v s" " BIND
-      false list LAST BINDING-ALWAYS! exit
+      false list LAST BINDING-ALWAYS! true list LAST BINDING-COLUMN! exit
    then
    bs k VEC:AT {: y:^ :}
    sp NULL-PTR = if NULL-PTR else plan ts y sp PRESENTED-SPREAD then {: p:^ :}
@@ -561,9 +576,9 @@ private
    else
       plan ts [: plan p [: drop true ;] TERM-COLUMNS ;] IN-TEXTS-REL
    then {: v:^ :}
-   list var shape v s" " BIND
-   y BINDING-ALWAYS? list LAST BINDING-ALWAYS!
-   p list LAST BINDING-SPREAD ! ;
+   list var shape v s" " BIND list LAST {: o:^ :}
+   y BINDING-ALWAYS? o BINDING-ALWAYS! p o BINDING-SPREAD !
+   plan y c KEPT-COLUMN? o BINDING-COLUMN! ;
 
 \ Branch b as the union of columns cols presents it, u and its values
 \ in the work arena: the values are of transient texts.

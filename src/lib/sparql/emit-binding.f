@@ -235,8 +235,8 @@ private
    NULL-PTR b BINDING-DATA !
    kept 0= if s" " b BINDING-DIGEST ! then ;
 
-\ b binds var in the shape to sql and the term, always, unmerged, through no
-\ key.
+\ b binds var in the shape to sql and the term, always, unmerged, no column,
+\ through no key.
 : SET-BINDING ( ^binding n n ^rel str -- )
    {: b:^ var:n shape:n sql:^ term:str :}
    var b BINDING-VAR ! shape b BINDING-SHAPE !
@@ -1069,18 +1069,18 @@ private
    {: s:^ o:^ :}
    o BINDING-SHAPE @ s BINDING-SHAPE !
    o BINDING-SQL @ s BINDING-SQL ! o BINDING-MERGED? s BINDING-MERGED!
-   o BINDING-PAIR? s BINDING-PAIR!
+   o BINDING-PAIR? s BINDING-PAIR! o BINDING-COLUMN? s BINDING-COLUMN!
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !
    o BINDING-DIGEST @ s BINDING-DIGEST ! o BINDING-DATA @ s BINDING-DATA ! ;
 
-\ b reads sql, which its spread and slot do not describe; kept: sql reads
-\ b's column through a derived table, so its digest still holds.
+\ b reads sql, no column, which its spread and slot do not describe; kept:
+\ sql reads b's column through a derived table, so its digest still holds.
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
-   NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
+   false b BINDING-COLUMN! NULL-PTR b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ Appends part i of variable K's column of a derived table under alias, as a
 \ term: `alias.vK_i`, through the output function of its shape x.
@@ -1116,7 +1116,7 @@ private
 : COLUMN-READ ( ^plan ^binding str -- )
    {: plan b:^ alias:str :}
    b BINDING-SPREAD @ {: sp:^ :}
-   plan b alias VALUE-READ
+   plan b alias VALUE-READ true b BINDING-COLUMN!
    sp NULL-PTR = if exit then
    GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
    plan alias b BINDING-VAR @ sp COLUMN-SPREAD b BINDING-SPREAD ! ;

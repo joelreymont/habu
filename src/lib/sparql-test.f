@@ -2186,6 +2186,15 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s WHERE { ?s a t:11 OPTIONAL { ?s t:20 ?v } FILTER EXISTS { ?s a ?c OPTIONAL { ?s a ?c BIND(?v AS ?k) ?v t:21 ?x } FILTER(!BOUND(?k)) } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'}}]}}"
    EXPECT
+   \ And a copy of that copy: ?k is the outer ?v as well.
+   s" SELECT ?s WHERE { ?s a t:11 OPTIONAL { ?s t:20 ?v } FILTER EXISTS { ?s a ?c OPTIONAL { ?s a ?c BIND(?v AS ?j) BIND(?j AS ?k) ?v t:21 ?x } FILTER(!BOUND(?k)) } }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'}}]}}"
+   EXPECT
+   \ And an outer ?v of two columns: no ?x is a subject of t:94, so each row
+   \ leaves ?k unbound.
+   s" SELECT ?s ?v WHERE { ?s t:90 ?v FILTER EXISTS { ?s t:90 ?x OPTIONAL { ?x t:94 ?y BIND(?v AS ?k) } FILTER(!BOUND(?k)) } }"
+   s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'v':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:1'},'v':{'type':'literal','value':'5','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:10'},'v':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:10'},'v':{'type':'literal','value':'5','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   SPELLED
    \ A union each of whose branches binds always a variable the left side
    \ binds always: 1 and 3 meet both branches, 4 the first alone, 5 the
    \ second alone, 2 neither.

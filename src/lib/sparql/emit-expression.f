@@ -1298,53 +1298,60 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! NULL-PTR l LAYER-UNDER ! l ;
 
-\ l's last binding, always bound, becomes shape and sql.
-: SET-ARM ( ^layer n ^rel -- )
-   {: l:^ shape:n sql:^ :} l LAYER-BINDINGS @ LAST {: c:^ :}
-   c c BINDING-VAR @ shape sql s" " SET-BINDING ;
+\ An arm's value in the work arena: sql of the shape, a column or not.
+: ARM-VALUE ( ^plan n ^rel bool -- ^binding )
+   {: plan shape:n sql:^ column:bool :}
+   plan WORK-AL [type] binding ALLOC:NEW {: x:^ :}
+   x -1 shape sql s" " SET-BINDING column x BINDING-COLUMN! x ;
 
-\ Whether the value is a column PostgreSQL reads without computing an
-\ expression: no copied BIND and no column of a subquery it may pull up.
-: STORED? ( ^rel -- bool )
-   {: x:^ :}
-   x REL-FIRST@ NULL-PTR = x REL-COPIES@ 0= and
-   x OPEN$ s" (" STR:CONTAINS? 0= and ;
+\ l's last binding becomes arm value x.
+: SET-ARM ( ^layer ^binding -- )
+   {: l:^ x:^ :} l LAYER-BINDINGS @ LAST {: c:^ :}
+   c BINDING-VAR @ x @ c ! c BINDING-VAR ! ;
+
+\ Whether b is a column PostgreSQL reads without computing: no spread's term
+\ and no column of a subquery it may pull up, which copies its expression.
+: STORED? ( ^binding -- bool )
+   {: b:^ :}
+   b BINDING-COLUMN? b BINDING-SPREAD @ NULL-PTR = and
+   b BINDING-SQL @ COPIES 0= and ;
 
 \ e's form in scope l after SET-ARM. Of that binding a form reads only the
-\ shape and whether the sql is STORED?, so it serves any arm alike in both.
-: ARM-FORM ( ^plan n ^layer n ^rel -- ^form )
-   {: plan e:n l:^ shape:n sql:^ :} l shape sql SET-ARM
+\ shape and whether it is STORED?, so it serves any arm alike in both.
+: ARM-FORM ( ^plan n ^layer ^binding -- ^form )
+   {: plan e:n l:^ x:^ :} l x SET-ARM
    plan PLAN-SCOPE @ {: scope:^ :}
    l plan PLAN-SCOPE ! plan e FORM-OF scope plan PLAN-SCOPE ! ;
 
 \ e written by q with form f in scope l after SET-ARM.
-: ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer n ^rel -- )
-   {: plan e:n f:^ q l:^ shape:n sql:^ :} l shape sql SET-ARM
+: ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding -- )
+   {: plan e:n f:^ q l:^ x:^ :} l x SET-ARM
    plan PLAN-SCOPE @ {: scope:^ :}
    l plan PLAN-SCOPE ! plan e f q execute scope plan PLAN-SCOPE ! ;
 
 \ ARM+'s text, in a new rel.
-: ARM-SQL ( ^plan n ^form [ ^plan n ^form -- ] ^layer n ^rel -- ^rel )
-   {: plan e:n f:^ q l:^ shape:n sql:^ :}
+: ARM-SQL ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding -- ^rel )
+   {: plan e:n f:^ q l:^ x:^ :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
-   v plan PLAN-OUT ! plan e f q l shape sql ARM+ out plan PLAN-OUT ! v ;
+   v plan PLAN-OUT ! plan e f q l x ARM+ out plan PLAN-OUT ! v ;
 
-\ Whether e, written by q, reads column v of the shape natively: f is e's
-\ form over v, g over a term.
-: NATIVE? ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer n ^rel -- bool )
-   {: plan e:n f:^ g:^ q l:^ shape:n v:^ :}
-   plan e f q l shape v ARM-SQL {: a:^ :}
-   plan NEW-SQL {: t:^ :} t plan shape SHAPE@ SHAPE-OUT @ v +APPLY
-   plan PLAN-CURSORS @ a plan e g q l GENERIC t ARM-SQL REL= 0= ;
+\ Whether e, written by q, reads x, of a shape, natively: f is e's form over
+\ x, g over a term.
+: NATIVE? ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer ^binding -- bool )
+   {: plan e:n f:^ g:^ q l:^ x:^ :}
+   plan e f q l x ARM-SQL {: a:^ :}
+   plan NEW-SQL {: t:^ :} plan t x +TERM
+   plan PLAN-CURSORS @ a
+   plan e g q l plan GENERIC t false ARM-VALUE ARM-SQL REL= 0= ;
 
 \ Stores NATIVE? at flag; the work arena drops the trial texts, not the
 \ parameters they add.
-: MARK-NATIVE ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer n ^rel
+: MARK-NATIVE ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer ^binding
       ^bool -- )
-   {: plan e:n f:^ g:^ q l:^ shape:n v:^ flag:^ :}
+   {: plan e:n f:^ g:^ q l:^ x:^ flag:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan plan WORK-AL NEW-TRANSIENT
-   [: plan e f g q l shape v NATIVE? flag ! ;] IN-TEXTS work mark ARENA:CUT ;
+   [: plan e f g q l x NATIVE? flag ! ;] IN-TEXTS work mark ARENA:CUT ;
 
 : ANY-SET? ( ^VEC:vector<bool> -- bool )
    {: flags:^ :}
@@ -1371,40 +1378,51 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan plan PLAN-OUT @ sp k PART-AT sp SPREAD-ALIAS @ +PART-GUARD exit
    then plan later if s"  WHEN " else s" (CASE WHEN " then SQL+ ;
 
-\ Where e reads column k natively, sets its flag and appends its arm, its
-\ test and e over it, held, on its bare column. A term part is never native.
-: COLUMN-ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^spread n
+\ Where e reads part k of b's spread natively, sets its flag and appends its
+\ arm, its test and e over it, held, on its bare column; never a term part.
+: COLUMN-ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding n
       ^VEC:vector<bool> bool -- )
-   {: plan e:n g:^ q l:^ sp:^ k:n natives:^ held:bool :}
-   sp k PART-AT SPREAD-PART-SHAPE @ {: shape:n :}
+   {: plan e:n g:^ q l:^ b:^ k:n natives:^ held:bool :}
+   b BINDING-SPREAD @ {: sp:^ :} sp k PART-AT SPREAD-PART-SHAPE @ {: shape:n :}
    shape 0< if exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan plan WORK-AL NEW-TRANSIENT
    [: plan sp k held if BARE-SPREAD-PART else SPREAD-PART then nip ;]
    IN-TEXTS-REL {: v:^ :}
-   plan e l shape v ARM-FORM {: f:^ :}
+   plan shape v b BINDING-COLUMN? ARM-VALUE {: x:^ :}
+   plan e l x ARM-FORM {: f:^ :}
    natives ANY-SET? {: later:bool :} natives k VEC:AT {: flag:^ :}
-   plan e f g q l shape v flag MARK-NATIVE
+   plan e f g q l x flag MARK-NATIVE
    flag @ if
       plan sp k later held ARM-OPEN+
       plan PLAN-OUT @ v +REL plan s"  IS NOT NULL" SQL+
       plan held if s"  AND " else s"  THEN " then SQL+
-      plan e f q l shape v ARM+ held if plan s" )" SQL+ then
+      plan e f q l x ARM+ held if plan s" )" SQL+ then
    then work mark ARENA:CUT ;
 
-\ The arm of e over the unflagged columns' terms, none where every column
-\ is flagged; g is its form but over a lone term part that is STORED?.
-: REST-ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^spread
+\ Whether the spread ends in a term part, the only one not flagged.
+: TERM-ALONE? ( ^spread ^VEC:vector<bool> -- bool )
+   {: sp:^ natives:^ :}
+   sp PART-COUNT 1- 0 ?do
+      natives i VEC:AT @ 0= if false unloop exit then
+   loop sp TERM-PART? ;
+
+\ The arm of e over the terms of b's spread's unflagged parts, none where all
+\ are flagged; g is its form but over a lone term part that is STORED?.
+: REST-ARM+ ( ^plan n ^form [ ^plan n ^form -- ] ^layer ^binding
       ^VEC:vector<bool> bool -- )
-   {: plan e:n g:^ q l:^ sp:^ natives:^ held:bool :}
+   {: plan e:n g:^ q l:^ b:^ natives:^ held:bool :}
+   b BINDING-SPREAD @ {: sp:^ :}
    plan plan WORK-AL NEW-TRANSIENT
    [: plan sp [: natives swap VEC:AT @ 0= ;] TERM-COLUMNS ;]
    IN-TEXTS-REL {: rest:^ :}
    rest EMPTY? if exit then
    held if plan s"  OR (" SQL+ plan sp natives +NONE-SET
    else plan s"  ELSE " SQL+ then
-   rest STORED? if plan e l GENERIC rest ARM-FORM else g then {: f:^ :}
-   plan e f q l GENERIC rest ARM+
+   plan GENERIC rest b BINDING-COLUMN? sp natives TERM-ALONE? and ARM-VALUE
+   {: x:^ :}
+   x STORED? if plan e l x ARM-FORM else g then {: f:^ :}
+   plan e f q l x ARM+
    held if plan s" )" SQL+ then ;
 
 \ e, of form f, written by q with an arm per column of b's spread it reads
@@ -1417,11 +1435,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e b ARM-LAYER {: l:^ :}
    plan WORK-AL sp PART-COUNT [type] bool VEC:NEW {: natives:^ :}
-   \ b's sql is, as a native column's term is, a call, so not STORED?.
-   plan e l GENERIC b BINDING-SQL @ ARM-FORM {: g:^ :}
-   sp PART-COUNT 0 ?do plan e g q l sp i natives held COLUMN-ARM+ loop
+   plan e l plan GENERIC b BINDING-SQL @ false ARM-VALUE ARM-FORM {: g:^ :}
+   sp PART-COUNT 0 ?do plan e g q l b i natives held COLUMN-ARM+ loop
    natives ANY-SET? if
-      plan e g q l sp natives held REST-ARM+
+      plan e g q l b natives held REST-ARM+
       plan held if s" )" else s"  END)" then SQL+
    else plan e f q execute then
    work mark ARENA:CUT ;
@@ -1709,7 +1726,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
       {: e:n :}
       state e VARIABLE? if
          plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b:^ :}
-         b NULL-PTR = if true else b BINDING-SQL @ STORED? then exit
+         b NULL-PTR = if true exit then
+         b BINDING-SHAPE @ KNOWN = b STORED? or exit
       then
       state e CONSTANT? if true exit then
       state e BUILT? state e OP-REGEX OP? or if false exit then

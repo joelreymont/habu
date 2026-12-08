@@ -96,8 +96,8 @@ STRUCTURE binding DERIVE addr
    FIELD shape n  \ a native column's shape, else GENERIC or KNOWN
    FIELD sql ^rel
    FIELD term str  \ a KNOWN or a GENERIC constant's text, else empty
-   \ Bit 0: always, every row binds it; bit 1: merged, sql a COALESCE a
-   \ meeting names; bit 2: a pair, a native COALESCE of two unmerged values.
+   \ Bits 1 always, every row binds it; 2 merged, sql a COALESCE a meeting
+   \ names; 4 a pair, a native COALESCE of two unmerged values; 8 column.
    FIELD flags n
    FIELD spread ^spread  \ a GENERIC binding's columns, else NULL-PTR
    FIELD slot ^slot  \ the store's, its guard tested in sql; else NULL-PTR
@@ -298,6 +298,10 @@ STRUCTURE joined DERIVE addr
 : BINDING-MERGED! ( bool ^binding -- ) BINDING-FLAGS 2 FLAG! ;
 : BINDING-PAIR? ( ^binding -- bool ) BINDING-FLAGS 4 FLAG? ;
 : BINDING-PAIR! ( bool ^binding -- ) BINDING-FLAGS 4 FLAG! ;
+\ Whether sql reads a column under a FROM item's alias, guarded or not, or a
+\ union branch's constant or NULL; with a spread, each of its parts is one.
+: BINDING-COLUMN? ( ^binding -- bool ) BINDING-FLAGS 8 FLAG? ;
+: BINDING-COLUMN! ( bool ^binding -- ) BINDING-FLAGS 8 FLAG! ;
 
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )

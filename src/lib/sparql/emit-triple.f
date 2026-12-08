@@ -361,6 +361,17 @@ private
       term OF drop s" " ENDOF
    ;MATCH ;
 
+\ Whether the slot, read through j, is a column under an alias: a term, or a
+\ `lookup` read by a subquery where j is NULL-PTR, is none.
+: COLUMN-SLOT? ( slot ^joins -- bool )
+   {: j:^ :}
+   MATCH slot
+      column OF {: c:str shape:n k o r u:bool nn:bool d:str pc:str ca g:str :}
+         k LOOKUP-OF NULL-PTR = j NULL-PTR <> or
+      ENDOF
+      term OF drop false ENDOF
+   ;MATCH ;
+
 \ A variable's occurrence of the slot under alias to occs, by its key when
 \ it has one, a `lookup` read through j; a constant a column holds, to where.
 \ With no clause (where NULL-PTR) nothing can test a guard, so the value does;
@@ -377,7 +388,8 @@ private
       then {: held:^ :}
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
       plan occs plan node VAR shape sql t NULL-PTR held alias
-      sl SLOT-DIGEST where OCCUR null and if
+      sl SLOT-DIGEST where OCCUR sl j COLUMN-SLOT? occs LAST BINDING-COLUMN!
+      null and if
          plan where sl alias sql +SLOT-NEED
       then exit
    then
@@ -528,7 +540,7 @@ STRUCTURE reader DERIVE addr
       form 0< if plan recs k alias NEW-SPREAD else NULL-PTR then
       {: sp:^ :}
       plan occs plan node VAR form sql s" " sp NULL-PTR s" " s" "
-      where OCCUR drop
+      where OCCUR drop sp NULL-PTR <> occs LAST BINDING-COLUMN!
    then
    plan node recs k alias where +ANY-COLUMN ;
 

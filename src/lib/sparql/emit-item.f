@@ -41,7 +41,8 @@
 \ other is a derived table, unless its union's branches join branch by
 \ branch. Each constant it binds always, and each of its BINDs' values but a
 \ copy of a column it binds always, is a column of a lateral table on that
-\ FROM, so NULL on the rows the LEFT JOIN extends.
+\ FROM, unless it is already a column of it, so NULL on the rows the LEFT
+\ JOIN extends.
 \
 \ A triple whose verb is a path expands before shape inference: `^p`
 \ swaps subject and object, `p/q` is two triples joined on a fresh
@@ -825,8 +826,35 @@ STRUCTURE leaf DERIVE addr
 : KNOWN-ALWAYS? ( ^binding -- bool )
    {: b:^ :} b BINDING-SHAPE @ KNOWN = b BINDING-ALWAYS? and ;
 
-\ r's bindings not NULL on rows a LEFT JOIN extends: each KNOWN-ALWAYS? and
-\ the group's other BINDs' but a NULL-COPY?.
+\ Whether r's binding k is BINDING-COLUMN? and no BIND of binds copies into it
+\ what is not a FROM-COLUMN? of r before k, r's bindings in the order bound.
+: FROM-COLUMN? ( ^plan ^VEC:vector<n> ^relation n -- bool )
+   {: plan binds:^ r:^ k:n :}
+   r RELATION-BINDINGS @ k VEC:AT {: b:^ :}
+   b BINDING-COLUMN? 0= if false exit then
+   plan TREE {: state :}
+   binds VEC:COUNT 0 ?do
+      binds i VEC:AT @ {: bind:n :}
+      plan state bind NODE-B@ VAR b BINDING-VAR @ = if
+         state bind NODE-A@ {: e:n :}
+         state e VARIABLE? 0= if
+            state e NODE-K N-CALL <> if true unloop exit then
+            state e OP-IF OP? 0= if true unloop exit then
+         then
+         plan PLAN-SCOPE @ {: outer:^ :}
+         plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+         plan WORK-AL plan r RELATION-BINDINGS @ SEEN plan PLAN-SCOPE !
+         plan e plan e FORM-OF RESOLVED nip {: v:n o:^ :}
+         outer plan PLAN-SCOPE ! work mark ARENA:CUT
+         o NULL-PTR = if true unloop exit then
+         r RELATION-BINDINGS @ plan v VAR FIND-VAR {: j:n :}
+         j -1 > j k < and if plan binds r j RECURSE else false then
+         unloop exit
+      then
+   loop true ;
+
+\ r's KNOWN-ALWAYS? bindings and its BINDs' but a NULL-COPY?, less each
+\ FROM-COLUMN?.
 : LATERAL-PICKS ( ^plan n ^relation -- ^VEC:vector<^binding> )
    {: plan group:n r:^ :}
    plan TREE {: state :}
@@ -835,14 +863,17 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BINDINGS @ {: bs:^ :}
    plan WORK-AL 0 [type] ^binding VEC:NEW {: picks:^ :}
    bs VEC:COUNT 0 ?do
-      bs i VEC:AT {: b:^ :} b KNOWN-ALWAYS? if b picks VEC:PUSH ! then
+      bs i VEC:AT {: b:^ :}
+      b KNOWN-ALWAYS? plan binds r i FROM-COLUMN? 0= and
+      if b picks VEC:PUSH ! then
    loop
    binds VEC:COUNT 0 ?do
       binds i VEC:AT @ {: bind:n :}
       bs plan state bind NODE-B@ VAR FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT {: b:^ :}
-         b KNOWN-ALWAYS? plan binds r bind b NULL-COPY? or 0=
+         b KNOWN-ALWAYS? plan binds r k FROM-COLUMN? or
+         plan binds r bind b NULL-COPY? or 0=
          if b picks VEC:PUSH ! then
       then
    loop picks ;
