@@ -19,12 +19,15 @@
 //   view   view.js exports start(host), host {meta, files, request,
 //          restart, carried, initialized}: meta is the view_code result's
 //          whole _meta, files its files, request(method, params) resolves
-//          with the response message as request below does, restart(result,
-//          carried) starts the view again from another view_code result,
-//          handing the new view carried, carried is what restart was handed,
-//          null at the first start, and initialized is ui/initialize's result
-//          as the host answered it, its hostContext among it; start resolves
-//          with {notify(method, paramsJSON), dispose()}
+//          with the response message as request below does, or rejects when
+//          none arrives in REQUEST_MS (view.js's rpc then rejects, which
+//          turn.js answers its module as a transport failure, status 0 with
+//          String(error)), restart(result, carried) starts the view again
+//          from another view_code result, handing the new view carried,
+//          carried is what restart was handed, null at the first start, and
+//          initialized is ui/initialize's result as the host answered it, its
+//          hostContext among it; start resolves with {notify(method,
+//          paramsJSON), dispose()}
 //   failure
 //          a failure of loading or mounting (the call's error, a missing
 //          file, an import's or view.js's start's failure, the older page)
@@ -62,20 +65,27 @@ const PROTOCOL = "2026-01-26";
 const VERSION = "1";
 const NOT_FOUND = -32601;
 const CODE_TOOL = "view_code";
+const REQUEST_MS = 60000; // a request's deadline, the MCP TypeScript SDK's default request timeout
 
 let lastId = 0;
-const pending = new Map(); // a request's id -> the resolve and reject of its response
+const pending = new Map(); // a request's id -> its response's resolve and reject, and its deadline's timer
 
 function post(message) {
   window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
 }
 
 // Resolves with the response message, whether it holds a result or an error;
-// rejects a response that holds neither or both.
+// rejects a response that holds neither or both, and rejects "<method>: no
+// response in 60 s" when none arrives in REQUEST_MS, after which its entry is
+// gone and received drops a late response.
 function request(method, params) {
   const id = ++lastId;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`${method}: no response in ${REQUEST_MS / 1000} s`));
+    }, REQUEST_MS);
+    pending.set(id, { resolve, reject, timer });
     post({ id, method, params });
   });
 }
@@ -130,7 +140,8 @@ function received({ source, data: m }) {
     if (phase === "running") deliver(m);
     else if (phase !== "failed" && phase !== "torn") held.push(m);
   } else if (pending.has(m.id)) {
-    const { resolve, reject } = pending.get(m.id);
+    const { resolve, reject, timer } = pending.get(m.id);
+    clearTimeout(timer);
     pending.delete(m.id);
     if (("result" in m) === ("error" in m)) reject(new Error(`${m.id}: the message is not a JSON-RPC response`));
     else resolve(m);

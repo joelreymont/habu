@@ -57,7 +57,9 @@
 // call. A tenth frame's host context lists only the inline display mode and
 // its view_socket is answered with a tool error: its view asks for no display
 // mode, its module's tools/call is answered -32000 with that error's text,
-// and it makes no socket. DIR holds
+// and it makes no socket. In a tab of its own, under virtual time, a frame
+// whose parent answers nothing shows its ui/initialize's rejection once the
+// request's 60 s deadline has passed. DIR holds
 // data.bin, the file dropped, and receives chrome.log;
 // TITLE is the page's unescaped title.
 import assert from "node:assert/strict";
@@ -325,29 +327,21 @@ const websocket = {
   },
 };
 
-const server = Bun.serve({ hostname: "127.0.0.1", port: 0, websocket, fetch(request, server) {
-  const url = new URL(request.url);
-  const path = url.pathname;
-  const html = (body) => new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8",
-    "Content-Security-Policy": csp(url.host) } });
-  if (path === "/") return new Response(parent, { headers: { "Content-Type": "text/html; charset=utf-8" } });
-  if (path === "/app.html") return html(page);
-  if (path === "/view") {
-    view.requests++;
-    const session = url.searchParams.get("session");
-    if (!Object.hasOwn(view.codes, session)) return new Response("unknown session", { status: 403 });
-    if (server.upgrade(request, { data: { session, ask: url.searchParams.get("ask") } })) return undefined;
-    return new Response("not a WebSocket request", { status: 400 });
-  }
-  return new Response("not found", { status: 404 });
-} });
-const chromeLog = join(output, "chrome.log");
-const headless = launch(chrome, chromeLog);
-let socket, failure;
-try {
-  const port = await devtoolsPort(headless.child, join(headless.dir, "DevToolsActivePort"), chromeLog);
-  const target = await (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
-  socket = new WebSocket(target.webSocketDebuggerUrl);
+// The silent parent: the messages its page frame posts land in window.log,
+// and none of its requests is answered.
+const silent = `<!doctype html><meta charset="utf-8"><iframe></iframe>
+<script>
+const frame = document.querySelector("iframe");
+window.log = [];
+window.addEventListener("message", ({ source, data }) => { if (source === frame.contentWindow) log.push(data); });
+frame.src = "/app.html";
+</script>`;
+
+// A DevTools session on the page target whose socket is at url: the socket,
+// call(method, params), answering the command's result, and
+// evaluate(expression), answering the expression's value.
+async function devtools(url) {
+  const socket = new WebSocket(url);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
   let id = 0;
   const pending = new Map();
@@ -364,6 +358,35 @@ try {
     if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
     return result.result.value;
   };
+  return { socket, call, evaluate };
+}
+
+const server = Bun.serve({ hostname: "127.0.0.1", port: 0, websocket, fetch(request, server) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const html = (body) => new Response(body, { headers: { "Content-Type": "text/html; charset=utf-8",
+    "Content-Security-Policy": csp(url.host) } });
+  if (path === "/") return new Response(parent, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  if (path === "/silent") return new Response(silent, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  if (path === "/app.html") return html(page);
+  if (path === "/view") {
+    view.requests++;
+    const session = url.searchParams.get("session");
+    if (!Object.hasOwn(view.codes, session)) return new Response("unknown session", { status: 403 });
+    if (server.upgrade(request, { data: { session, ask: url.searchParams.get("ask") } })) return undefined;
+    return new Response("not a WebSocket request", { status: 400 });
+  }
+  return new Response("not found", { status: 404 });
+} });
+const chromeLog = join(output, "chrome.log");
+const headless = launch(chrome, chromeLog);
+let socket, quiet, failure;
+try {
+  const port = await devtoolsPort(headless.child, join(headless.dir, "DevToolsActivePort"), chromeLog);
+  const tab = async () => (await fetch(`http://127.0.0.1:${port}/json/new?about:blank`, { method: "PUT" })).json();
+  const main = await devtools((await tab()).webSocketDebuggerUrl);
+  socket = main.socket;
+  const { call, evaluate } = main;
   const text = () => evaluate("frames[0]?.document.querySelector('#text')?.textContent ?? null");
   const shows = (want) => until(async () => await text() === want)
     .catch(async (error) => { throw new Error(`#text is ${JSON.stringify(await text())}, not ${JSON.stringify(want)}`, { cause: error }); });
@@ -769,13 +792,29 @@ try {
     "a view whose host lists its modes without fullscreen asks for no display mode");
   console.log("Headless Chrome: a host whose context lists only the inline display mode is asked for none");
   console.log(`Headless Chrome: socket: view_socket answered with a tool error answers the module's tools/call ${JSON.stringify(failed)}, and the view makes no socket`);
-  console.log("Headless Chrome: MCP App held notifications in order, a stranger ignored, tools/call over the socket, model context, after, a malformed response, file reads, teardown, an early teardown, a teardown during view_code, an older page, a restart, a restart onto an older page and the view's socket passed, its backoff, a view_code tool error and a restart's listeners among them");
+
+  // Virtual time runs the silent tab's timers as soon as it is idle, so its
+  // frame's 60 s deadline passes without a 60 s wait.
+  const hush = await devtools((await tab()).webSocketDebuggerUrl);
+  quiet = hush.socket;
+  await hush.call("Page.enable");
+  await hush.call("Page.navigate", { url: `http://127.0.0.1:${server.port}/silent` });
+  await until(() => hush.evaluate("typeof log === 'object' && log.some((m) => m.method === 'ui/initialize')"));
+  await hush.call("Emulation.setVirtualTimePolicy", { policy: "advance", budget: 61000 });
+  const unanswered = "Error: ui/initialize: no response in 60 s";
+  const silentText = () => hush.evaluate("frames[0].document.querySelector('#text').textContent");
+  await until(async () => await silentText() === unanswered).catch(async (error) => {
+    throw new Error(`the silent frame shows ${JSON.stringify(await silentText())}, not ${JSON.stringify(unanswered)}`, { cause: error });
+  });
+  console.log(`Headless Chrome: a request the host never answers rejects after its deadline: ${unanswered}`);
+  console.log("Headless Chrome: MCP App held notifications in order, a stranger ignored, tools/call over the socket, model context, after, a malformed response, file reads, teardown, an early teardown, a teardown during view_code, an older page, a restart, a restart onto an older page and the view's socket passed, its backoff, a view_code tool error, a restart's listeners and an unanswered request among them");
 } catch (error) {
   failure = error; throw error;
 } finally {
   try {
     try { await stopGroup(headless, socket); await headless.child.exited; } finally {
       socket?.close();
+      quiet?.close();
       server.stop(true);
     }
   } catch (error) {
