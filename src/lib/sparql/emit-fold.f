@@ -993,18 +993,125 @@ ENUM fold-on unlinked end ;ENUM
       then
    loop false ;
 
-\ The first item of the highest rank, -1 in ends out of the running.
-: NEXT-ITEM
-      ( ^VEC:vector<item> ^VEC:vector<n> ^VEC:vector<bool> -- n )
-   {: items:^ ends:^ bound:^ :}
-   -1 -1 items VEC:COUNT 0 ?do
-      ends i VEC:AT @ {: end:n :}
+\ A copy holding a variable: its index, and the variable's next holding,
+\ 1-based, 0 for none.
+STRUCTURE holding DERIVE addr FIELD item n FIELD next n ;STRUCTURE
+
+\ CONNECT's copies by rank: each one's rank, -1 out of the running, and
+\ its bit in its rank's cells, `span` cells per rank; each variable's first
+\ holding not yet raised, 0 for none.
+STRUCTURE ranking DERIVE addr
+   FIELD ranks ^VEC:vector<n>
+   FIELD bits ^VEC:vector<n>
+   FIELD span n
+   FIELD heads ^VEC:vector<n>
+   FIELD holdings ^VEC:vector<holding>
+;STRUCTURE
+
+: RANK-CELLS ( ^ranking n -- ^n )
+   {: rk:^ r:n :} rk RANKING-BITS @ r rk RANKING-SPAN @ * VEC:AT ;
+
+: +RANK ( ^ranking n n -- )
+   {: rk:^ k:n r:n :}
+   r rk RANKING-RANKS @ k VEC:AT !  rk r RANK-CELLS k +BIT ;
+
+\ Clears copy k's bit in its rank's cells.
+: -RANK ( ^ranking n -- )
+   {: rk:^ k:n :}
+   rk RANKING-RANKS @ k VEC:AT @ {: r:n :}
+   rk r RANK-CELLS k BIT-OF invert over @ and swap ! ;
+
+\ The first set bit of the n cells, -1 where none is.
+: FIRST-BIT ( ^n n -- n )
+   {: bits:^ w:n :}
+   w 0 ?do
+      bits i cells + @ {: x:n :}
+      x 0<> if i 64 * x trailing-zeros + unloop exit then
+   loop -1 ;
+
+\ The first copy, in run order, of the highest rank.
+: NEXT-ITEM ( ^ranking -- n )
+   {: rk:^ :}
+   4 0 do
+      rk 3 i - RANK-CELLS rk RANKING-SPAN @ FIRST-BIT {: k:n :}
+      k -1 > if k unloop exit then
+   loop -1 ;
+
+\ Ranks each copy in the running at its end, + 2 where it shares a
+\ variable bound marks.
+: +RANKS ( ^ranking ^VEC:vector<item> ^VEC:vector<bool> -- )
+   {: rk:^ run:^ bound:^ :}
+   run VEC:COUNT 0 ?do
+      rk RANKING-RANKS @ i VEC:AT @ {: end:n :}
       end -1 > if
-         items i VEC:AT bound SHARES? if end 2 + else end then
-         {: best:n at:n rank:n :}
-         rank best > if rank i else best at then
+         run i VEC:AT bound SHARES? if 2 else 0 then {: up:n :}
+         rk i end up + +RANK
       then
-   loop nip ;
+   loop ;
+
+\ Copy k holds each variable of its columns.
+: +HOLDS ( ^ranking ^item n -- )
+   {: rk:^ it:^ k:n :}
+   rk RANKING-HEADS @ {: heads:^ :} rk RANKING-HOLDINGS @ {: hs:^ :}
+   it ITEM-COLUMNS @ {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      heads cols i VEC:AT BINDING-VAR @ VEC:AT {: head:^ :}
+      hs VEC:PUSH {: h:^ :}
+      k h HOLDING-ITEM !  head @ h HOLDING-NEXT !  hs VEC:COUNT head !
+   loop ;
+
+\ The columns of the copies in the running.
+: HELD-COUNT ( ^ranking ^VEC:vector<item> -- n )
+   {: rk:^ run:^ :}
+   0 run VEC:COUNT 0 ?do
+      rk RANKING-RANKS @ i VEC:AT @ -1 > if
+         run i VEC:AT ITEM-COLUMNS @ VEC:COUNT +
+      then
+   loop ;
+
+: HOLDINGS ( ^ALLOC:allocator ^ranking ^VEC:vector<item> -- )
+   {: al:^ rk:^ run:^ :}
+   al 0 [type] holding VEC:NEW {: hs:^ :}
+   hs rk run HELD-COUNT VEC:RESERVE  hs rk RANKING-HOLDINGS !
+   run VEC:COUNT 0 ?do
+      rk RANKING-RANKS @ i VEC:AT @ -1 > if rk run i VEC:AT i +HOLDS then
+   loop ;
+
+\ The ranking of the run's copies, in the work arena; a walk is out of
+\ the running.
+: NEW-RANKING ( ^plan ^VEC:vector<item> ^VEC:vector<bool> -- ^ranking )
+   {: plan run:^ bound:^ :}
+   plan WORK-AL {: al:^ :}
+   al [type] ranking ALLOC:NEW {: rk:^ :}
+   plan run ENDS rk RANKING-RANKS !
+   run VEC:COUNT 64 / 1+ {: w:n :}  w rk RANKING-SPAN !
+   al w 4 * [type] n VEC:NEW rk RANKING-BITS !
+   al plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW rk RANKING-HEADS !
+   rk run bound +RANKS  al rk run HOLDINGS  rk ;
+
+\ Binds var: each copy in the running that holds it and shares no bound
+\ variable yet ranks 2 higher.
+: RAISE ( ^ranking n -- )
+   {: rk:^ var:n :}
+   rk RANKING-HEADS @ var VEC:AT {: head:^ :}
+   head @ begin dup 0 > while
+      rk RANKING-HOLDINGS @ swap 1- VEC:AT {: h:^ :}
+      h HOLDING-ITEM @ {: k:n :}
+      rk RANKING-RANKS @ k VEC:AT @ {: r:n :}
+      r -1 > r 2 < and if rk k -RANK rk k r 2 + +RANK then
+      h HOLDING-NEXT @
+   repeat drop 0 head ! ;
+
+\ Takes the picked copy out of the running and binds its columns bound
+\ always, as its join will.
+: PICKED ( ^ranking ^VEC:vector<item> n -- )
+   {: rk:^ run:^ k:n :}
+   rk k -RANK  -1 rk RANKING-RANKS @ k VEC:AT !
+   run k VEC:AT ITEM-COLUMNS @ {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: b:^ :}
+      b BINDING-ALWAYS? if rk b BINDING-VAR @ RAISE then
+   loop ;
 
 : COPY-ITEM ( ^item ^item -- )
    {: from:^ to:^ :} from @ to ! ;
@@ -1016,36 +1123,37 @@ ENUM fold-on unlinked end ;ENUM
    run to from - VEC:RESERVE
    to from ?do items i VEC:AT run VEC:PUSH COPY-ITEM loop run ;
 
+\ The joined items among from..to.
+: JOINED-COUNT ( ^VEC:vector<item> n n -- n )
+   {: items:^ from:n to:n :}
+   0 to from ?do items i VEC:AT JOINED-ITEM? if 1+ then loop ;
+
 \ Puts the joined items among from..to, r's next items, in connected order
 \ from a work-arena run of their copies; a walk keeps its place.
 : CONNECT ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
+   items from to JOINED-COUNT 2 < if exit then
+   plan r BOUND-NOW {: bound:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan items from to COPY-RUN {: run:^ :}
-   plan run ENDS {: ends:^ :}
-   plan r BOUND-NOW {: bound:^ :}
+   plan run bound NEW-RANKING {: rk:^ :}
    to from ?do
       items i VEC:AT {: place:^ :}
       place JOINED-ITEM? if
-         run ends bound NEXT-ITEM {: k:n :}
-         run k VEC:AT {: it:^ :}
-         it place COPY-ITEM
-         it ITEM-COLUMNS @ bound +ALWAYS
-         -1 ends k VEC:AT !
+         rk NEXT-ITEM {: k:n :}
+         run k VEC:AT place COPY-ITEM
+         rk run k PICKED
       then
    loop work mark ARENA:CUT ;
 
-\ Whether the item shares no variable with r's bindings so far.
-: UNLINKED? ( ^plan ^item ^relation -- bool )
-   {: plan it:^ r:^ :}
-   it plan r BOUND-NOW SHARES? 0= ;
+\ Whether the item shares no variable bound marks.
+: UNLINKED? ( ^item ^VEC:vector<bool> -- bool ) SHARES? 0= ;
 
-\ The first driver after item at, of a run ending before to, that
-\ UNLINKED? will hold of, before which LATE may rebuild r; else to.
-: LINKED-END ( ^plan ^VEC:vector<item> n n ^relation -- n )
-   {: plan items:^ at:n to:n r:^ :}
-   plan r BOUND-NOW {: bound:^ :}
+\ The first driver after item at, before to, that shares no variable with
+\ bound or the drivers from at before it, whose columns it marks; else to.
+: LINKED-END ( ^VEC:vector<item> n n ^VEC:vector<bool> -- n )
+   {: items:^ at:n to:n bound:^ :}
    items at VEC:AT ITEM-COLUMNS @ bound +ALWAYS
    to at 1+ ?do
       items i VEC:AT {: x:^ :}
@@ -1054,6 +1162,17 @@ ENUM fold-on unlinked end ;ENUM
          x ITEM-COLUMNS @ bound +ALWAYS
       then
    loop to ;
+
+\ The end LINKED-END finds of the stretch of drivers from at, none of which
+\ but at is UNLINKED?; LATE folds first where at is.
+: STRETCH ( ^plan ^VEC:vector<item> n n n ^relation -- n )
+   {: plan items:^ from:n at:n to:n r:^ :}
+   plan r BOUND-NOW {: bound:^ :}
+   items at VEC:AT bound UNLINKED? if
+      plan items from to FOLD-ON-UNLINKED r LATE
+      \ LATE binds more, and a walk's steps fold runs that build bound anew.
+      items at to plan r BOUND-NOW LINKED-END exit
+   then items at to bound LINKED-END ;
 
 \ Counts the union item's reads, one per source after the first for it and
 \ each rows union joined into its chain; rejects past a statement's bound.
@@ -1216,18 +1335,17 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          plan it AT-ITEM  plan it UNION-START
       then
    loop
-   to from ?do
+   \ The loop carries the end of the stretch the drivers are in.
+   from to from ?do
       items i VEC:AT {: it:^ :}
       it DRIVER? if
          plan it AT-ITEM
-         plan it r UNLINKED? if
-            plan items from to FOLD-ON-UNLINKED r LATE
-         then
-         plan items i to r LINKED-END {: end:n :}
+         dup i > 0= if drop plan items from i to r STRETCH then
+         dup {: end:n :}
          plan items i end r JOIN-STEP
          true it ITEM-FOLDED !
       then
-   loop
+   loop drop
    was plan PLAN-NODE !
    plan items from to FOLD-ON-END r LATE
    plan r UNSUBSTITUTE ;
