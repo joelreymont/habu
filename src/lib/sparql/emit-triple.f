@@ -793,8 +793,8 @@ ENUM row-test scoped unscoped untested ;ENUM
    then
    state e OP-EQ OP? 0= if 0 exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
-   plan a v k SETTLES-TO? plan b UNTYPED? and if plan b EQ-LIST exit then
-   plan b v k SETTLES-TO? plan a UNTYPED? and if plan a EQ-LIST exit then
+   plan a v k SETTLES-TO? if plan b UNTYPED? if plan b EQ-LIST exit then then
+   plan b v k SETTLES-TO? if plan a UNTYPED? if plan a EQ-LIST exit then then
    0 ;
 
 \ The list of CONJUNCT-IN in a FILTER of the folding group, 0 for none.
@@ -1005,30 +1005,46 @@ ENUM row-test scoped unscoped untested ;ENUM
    v s" (" +SQL plan v sl alias +GUARD-AND
    plan sl alias list d v +MEMBER-HELD v s" )" +SQL ;
 
-\ The list limiting variable v at the column slot: d's terms unless
-\ NULL-PTR, else GROUP-IN's for the slot's shape.
-: LIST-AT ( ^plan n ^data-set ^slot -- n )
-   {: plan v:n d:^ sl:^ :}
+\ The list limiting variable v at a column of the shape: d's terms unless
+\ NULL-PTR, else GROUP-IN's.
+: LIST-AT ( ^plan n ^data-set n -- n )
+   {: plan v:n d:^ shape:n :}
    d NULL-PTR <> if d DATA-SET-TERMS @ exit then
-   plan v sl SLOT-KIND drop GROUP-IN ;
+   plan v shape GROUP-IN ;
+
+\ The member of lists at the shape's place in shapes, 0 where shapes lacks
+\ it.
+: SHAPE-LIST ( ^VEC:vector<n> ^VEC:vector<n> n -- n )
+   {: shapes:^ lists:^ shape:n :}
+   shapes VEC:COUNT 0 ?do
+      shapes i VEC:AT @ shape = if lists i VEC:AT @ unloop exit then
+   loop 0 ;
 
 \ `(arm OR ...)` of variable v read from the records' columns at slot k
 \ under the alias: +ENTRY-IN of each column taking a member of its LIST-AT,
 \ `false` for none; NULL-PTR where a column has no list.
 : SPREAD-IN-SQL ( ^plan n ^data-set ^VEC:vector<n> n str -- ^rel )
    {: plan v:n d:^ recs:^ k:n alias:str :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] n VEC:NEW {: shapes:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: lists:^ :}
    recs LEN 0 ?do
-      plan v d plan recs i VEC:AT @ k RECORD-SLOT LIST-AT
-      0= if NULL-PTR unloop exit then
+      plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
+      sl SLOT-KIND drop {: shape:n :}
+      shapes lists shape SHAPE-LIST 0= if
+         plan v d shape LIST-AT
+         dup 0= if drop work mark ARENA:CUT NULL-PTR unloop exit then
+         lists VEC:PUSH !  shape shapes VEC:PUSH !
+      then
    loop
    plan NEW-SQL {: arms:^ :}
    recs LEN 0 ?do
       plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
-      plan v d sl LIST-AT {: list:n :}
+      shapes lists sl SLOT-KIND drop SHAPE-LIST {: list:n :}
       plan sl list TAKES-ANY? if
          arms s"  OR " +SEP plan sl alias list d arms +ENTRY-IN
       then
-   loop
+   loop work mark ARENA:CUT
    plan NEW-SQL {: w:^ :}
    arms EMPTY? if w s" false" +SQL w exit then
    w s" (" +SQL w arms +REL w s" )" +SQL w ;

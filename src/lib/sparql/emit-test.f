@@ -4840,6 +4840,17 @@ HEAVY-SLICE-READ
    s" ((t1.o_ref = ANY(ARRAY(SELECT t.id(t2.column1) FROM t2))) OR (t1.o_text = ANY(ARRAY(SELECT t.txt(t2.column1) FROM t2))))"
    STR:COUNT-SUB 1 T= ;
 
+\ A group's IN list limits a variable of several columns only where it
+\ limits the variable at each column's shape.
+: TEST-SHAPE-LISTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an IN that settles at one column's shape alone limits no column"
+   T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:q> ?o FILTER(IF(ISIRI(?o), ?o, <urn:z>) IN (<urn:i>, <urn:z>)) }"
+   ROOTED-STORE al PAIR-SQL
+   s" FROM t.other AS t1 WHERE (t1.o_ref IS NOT NULL OR t1.o_text IS NOT NULL) AND ((CASE "
+   STR:COUNT-SUB 1 T= ;
+
 \ The nested path, labelled by its rule, compiles to its folded form's
 \ statement.
 : FOLDS-TO ( str str str ^ALLOC:allocator -- )
@@ -7502,7 +7513,7 @@ HEAVY-SLICE-READ
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
-   [: TEST-VALUES-BRANCHES ;] ARENA:WITH
+   [: TEST-VALUES-BRANCHES ;] ARENA:WITH [: TEST-SHAPE-LISTS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-STAR-WALK ;] ARENA:WITH
    [: TEST-BRANCH-WALK ;] ARENA:WITH
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
