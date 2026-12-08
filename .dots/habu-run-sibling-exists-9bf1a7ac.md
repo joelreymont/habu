@@ -1,0 +1,9 @@
+---
+title: Run sibling EXISTS past the level bound apart
+status: open
+priority: 2
+issue-type: task
+created-at: "2026-12-08T15:01:08.589542+01:00"
+---
+
+Problem: with the planner stack, exists-siblings on 400 sources (master accepts 251, m.peaks base41 line 46) is rejected past 113 tables a level (LEVEL-BOUND, TOO-WIDE) though at 113 it plans in 17,004 KB, a quarter of a star's 61,603; minus-filters, exists-filters and shared-optionals likewise lose sizes master accepts (117, 169, 168 to 113, 114, 58). Acceptance: past LEVEL-BOUND the compiler runs the surplus siblings as a level of their own, as TOO-WIDE's text advises the user to, so these families compile at master's sizes and plan within 64 MB, measured with KB-ON. Depends: habu-keep-a-store-917cd7ef.
