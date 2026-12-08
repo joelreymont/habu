@@ -304,6 +304,7 @@ private
       else
          bs k VEC:AT {: y:^ :}
          y BINDING-ALWAYS? 0= if false c BINDING-ALWAYS! then
+         y BINDING-RAISES? if true c BINDING-RAISES! then
          plan c y meet +BRANCH-FORM
          c BINDING-SHAPE @ GENERIC =
          c BINDING-DIGEST @ y BINDING-DIGEST @ STR:= 0= or
@@ -318,7 +319,7 @@ private
          cols y BINDING-VAR @ y UNION-FORM ts NEW-REL s" " BIND
          cols LAST {: c:^ :}
          first y BINDING-ALWAYS? and c BINDING-ALWAYS!
-         first 0= c BINDING-SKIPPED!
+         first 0= c BINDING-SKIPPED!  y BINDING-RAISES? c BINDING-RAISES!
          y BINDING-DIGEST @ c BINDING-DIGEST !
          y COPIED c BINDING-SQL @ REL-COPIES!
          plan c y first FIRST-FORM
@@ -757,6 +758,7 @@ private
    ;MATCH {: v:^ p :}
    list var shape v s" " BIND list LAST {: o:^ :}
    y BINDING-ALWAYS? o BINDING-ALWAYS! p o BINDING-SPREAD !
+   y BINDING-RAISES? o BINDING-RAISES!
    plan y c KEPT-COLUMN? o BINDING-COLUMN! ;
 
 \ Branch b as the union of columns cols presents it, u and its values
@@ -1003,9 +1005,10 @@ STRUCTURE chain DERIVE addr
    {: plan b:^ alias:str c:^ :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS? {: always:bool :} c COPIED {: copied:n :}
+   c BINDING-RAISES? {: raises:bool :}
    c BINDING-DATA @ {: data :} c BINDING-ALIAS @ {: was:str :}
    var b BINDING-VAR ! always b BINDING-ALWAYS! b c TAKE
-   plan b alias COLUMN-READ
+   plan b alias COLUMN-READ  raises b BINDING-RAISES!
    \ Only the first table c is read under selects c's key columns.
    data NULLABLE:SOME? was STR:LEN 0= and if
       data b BINDING-DATA ! alias b BINDING-ALIAS !
@@ -1126,6 +1129,7 @@ STRUCTURE chain DERIVE addr
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :}
       0 b BINDING-SQL @ REL-COPIES! 0 b BINDING-SPREAD @ SET-PART-COPIES
+      false b BINDING-RAISES!
    loop
    grouped if plan alias RENAME-AGGREGATES then
    from plan NEW-CLAUSE cols r INIT-RELATION alias ;
@@ -1251,7 +1255,10 @@ STRUCTURE chain DERIVE addr
    {: plan r:^ list:^ :}
    list VEC:COUNT 0= if exit then
    plan r list s"  OFFSET 0)" plan NAMING-ALIAS +LATERAL-COLUMNS
-   list VEC:COUNT 0 ?do 0 list i VEC:AT @ BINDING-SQL @ REL-COPIES! loop ;
+   list VEC:COUNT 0 ?do
+      list i VEC:AT @ {: b:^ :}
+      0 b BINDING-SQL @ REL-COPIES!  false b BINDING-RAISES!
+   loop ;
 
 \ The merged bindings of bs that a meeting with cols merges again, in the
 \ work arena; optional: cols may be missing.

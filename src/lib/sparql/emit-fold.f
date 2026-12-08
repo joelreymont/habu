@@ -364,23 +364,37 @@ private
    ;MATCH {: side:^ :}
    plan side list NAME-MERGES side NULLABLE:SOME ;
 
-\ The merged values of scope that the OPTIONAL's FILTERs read more than once,
-\ of its variables bs binds, or with own does not; in the work arena.
+\ In the work arena, scope's merged values, of variables bs binds or with own
+\ does not, read twice; without own, only the ON's reads count.
 : SEEN-MERGES ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
       ^VEC:vector<binding> bool -- ^VEC:vector<^binding> )
    {: plan it:^ cols:^ bs:^ scope:^ own:bool :}
-   plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
-   it ITEM-FILTERS @ MATCH nullable none OF ms exit ENDOF some OF ENDOF ;MATCH
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: out:^ :}
+   it ITEM-FILTERS @ MATCH nullable none OF out exit ENDOF some OF ENDOF ;MATCH
    {: fs:^ :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :}
    scope VEC:COUNT 0 ?do
       scope i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
-      b BINDING-MERGED? if
+      b NAMEABLE? if
          scope var FIND-VAR i =  bs var FIND-VAR -1 > own xor and
          cols var FIND-VAR -1 > and if
-            plan fs var FILTER-READ-COUNT 1 > if b ms VEC:PUSH ! then
+            plan fs var FILTER-READ-COUNT {: c:n :}
+            own if 0 else 1 then c <
+            if b ms VEC:PUSH !  c ns VEC:PUSH ! then
          then
       then
-   loop ms ;
+   loop
+   out ms VEC:COUNT VEC:RESERVE
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   false ns VEC:COUNT 0 ?do ns i VEC:AT @ 1 = or loop
+   if plan it NEEDED then
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT @ {: b:^ :} ns i VEC:AT @ {: c:n :}
+      c 1 > if true else plan b BINDING-VAR @ READS-AFTER 0<> then
+      if b out VEC:PUSH ! then
+   loop
+   work mark ARENA:CUT out ;
 
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
 \ in on: a group's FROM as it is, its WHERE in on, else a derived table.
@@ -433,7 +447,7 @@ private
    plan r cols true NAME-MET
    it ITEM-FILTERS @ MATCH nullable
       none OF ENDOF
-      some OF {: fs:^ :} plan r fs fs NAME-REREAD ENDOF
+      some OF {: fs:^ :} plan it r fs NAME-REREAD ENDOF
    ;MATCH
    r s"  LEFT JOIN " +JOIN
    \ on is read only until the ON is written: outside any region it goes in
@@ -1731,7 +1745,7 @@ INSTALL-FOLD
       \ Path and bind items have no columns.
       none OF
          k KIND-BIND KIND-EQ if
-            plan it r it ITEM-NODE @ filters INDEXES INDEXES 0 ext +ALIAS
+            plan it r it ITEM-NODE @ filters ext +ALIAS
          then
       ENDOF
       some OF {: cols:^ :}

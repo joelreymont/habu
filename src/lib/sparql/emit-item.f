@@ -177,7 +177,11 @@ STRUCTURE leaf DERIVE addr
 \ HAVING conditions, the volatile ones tested as the file header says.
 : TESTED ( ^plan ^relation ^VEC:vector<n> bool -- )
    {: plan r:^ filters:^ grouped:bool :}
-   plan r filters filters NAME-REREAD
+   \ Under an empty marker level the scan counts only what reads r after the
+   \ FILTERs.
+   plan EDGE-GROUP 0 plan AL 0 [type] item VEC:NEW NULLABLE:SOME
+   NULLABLE:NONE PUSH-LEVEL
+   plan NULL-PTR r filters NAME-REREAD  plan POP-LEVEL
    filters NULLABLE:SOME {: fs :}
    plan r RELATION-BINDINGS @ fs s" " r RELATION-WHERE @ +FILTERS
    plan TREE fs ANY-VOLATILE? 0= if exit then

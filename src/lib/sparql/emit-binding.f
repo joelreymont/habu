@@ -1372,6 +1372,7 @@ private
    o BINDING-PAIR? s BINDING-PAIR! o BINDING-COLUMN? s BINDING-COLUMN!
    o BINDING-LITERAL? s BINDING-LITERAL! o BINDING-TYPED? s BINDING-TYPED!
    o BINDING-WITNESSED? s BINDING-WITNESSED!
+   o BINDING-RAISES? s BINDING-RAISES!
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !
@@ -1383,6 +1384,7 @@ private
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
    false b BINDING-COLUMN! false b BINDING-LITERAL! false b BINDING-WITNESSED!
+   false b BINDING-RAISES!
    NULLABLE:NONE b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ Appends part i of variable K's column of a derived table under alias, as a
@@ -1455,7 +1457,9 @@ private
    then
    s BINDING-MERGED? s BINDING-PAIR? or o BINDING-MERGED? or
    o BINDING-PAIR? or 0= s BINDING-SHAPE @ -1 > and {: pair:bool :}
+   s BINDING-RAISES? o BINDING-RAISES? or {: raises:bool :}
    s" " s BINDING-TERM ! v s" )" +SQL v s false SET-SQL
+   raises s BINDING-RAISES!
    pair s BINDING-PAIR! pair 0= s BINDING-MERGED! ;
 
 \ s becomes its variable's value once o joins it; under an OPTIONAL o's

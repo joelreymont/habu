@@ -414,6 +414,14 @@ STRUCTURE joined DERIVE addr
 \ branches bind it through different roots or a branch's parts are cast.
 : BINDING-TYPED? ( ^binding -- bool ) BINDING-FLAGS 128 FLAG? ;
 : BINDING-TYPED! ( bool ^binding -- ) BINDING-FLAGS 128 FLAG! ;
+\ Whether evaluating sql can raise: a copied value, or a column PostgreSQL
+\ may pull up to one.
+: BINDING-RAISES? ( ^binding -- bool ) BINDING-FLAGS 256 FLAG? ;
+: BINDING-RAISES! ( bool ^binding -- ) BINDING-FLAGS 256 FLAG! ;
+\ Whether b's value may be named where read twice: a lateral evaluates it on
+\ every row, so one that can raise is not.
+: NAMEABLE? ( ^binding -- bool )
+   {: b:^ :} b BINDING-MERGED? b BINDING-RAISES? 0= and ;
 
 \ Whether the item joins its group's relation.
 : JOINED-ITEM? ( ^item -- bool )
@@ -507,11 +515,13 @@ STRUCTURE level DERIVE addr
    FIELD reach-cte nullable<cte>  \ none for no reach
 ;STRUCTURE
 
-\ What a CTE point reads after it: by syntax number the depth of the
-\ frame reading a name, 0 for none; by variable whether a `_:` name is.
+\ What a CTE point reads after it: by syntax number the depth of the frame
+\ reading a name, 0 if none, and its count; by variable whether a blank is read.
 STRUCTURE marks DERIVE addr
    FIELD names ^u8
+   FIELD counts ^u8  \ the frame at depth's reads of a name
    FIELD blanks ^u8
+   FIELD adds n  \ what a read adds to its count: 1, or 0
    FIELD depth n  \ the frame a read marks; at the end, the CTE point's
    FIELD all bool  \ that frame reads every variable
 ;STRUCTURE
@@ -657,17 +667,6 @@ STRUCTURE data-set DERIVE addr
    FIELD cte nullable<cte>  \ of its terms, none until a test reads it
 ;STRUCTURE
 
-\ What a query reads of its WHERE's solutions, in the work arena, made before
-\ the WHERE folds.
-STRUCTURE solution-reads DERIVE addr
-   FIELD conditions ^VEC:vector<n>  \ ORDER BY's
-   FIELD names ^VEC:vector<n>
-   FIELD projection ^VEC:vector<n>
-   FIELD copies ^VEC:vector<n>
-   \ What a BIND of the WHERE's top level counts as read after the WHERE.
-   FIELD after ^VEC:vector<n>
-;STRUCTURE
-
 \ An expression is written to out and reads the bindings in scope and the
 \ aggregates.
 STRUCTURE plan DERIVE addr
@@ -788,7 +787,6 @@ STRUCTURE plan DERIVE addr
    \ The OPTIONALs set aside to join after the slice, in fold order but for
    \ those that share a row, which follow the first of them.
    FIELD after-slice ^VEC:vector<^item>
-   FIELD solution-reads ^solution-reads  \ the query compiling's
    \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
    \ reads a kept row.
    FIELD joined ^VEC:vector<joined>

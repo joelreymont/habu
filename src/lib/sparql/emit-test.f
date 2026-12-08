@@ -6821,6 +6821,34 @@ HEAVY-SLICE-READ
    s\" PREFIX zen: <zen:>\nSELECT ?s ?y WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } BIND(?x + ?x AS ?y) }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" but not one, its REGEX able to raise, only IF branches read" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?y ?z WHERE { ?s zen:has ?o0 BIND(REGEX(\qa\q, STR(?o0)) AS ?x) OPTIONAL { ?s zen:of ?x } BIND(IF(?s = ?o0, ?x, 2) AS ?y) BIND(IF(?s = ?o0, ?x, 3) AS ?z) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" THEN COALESCE((sparql.boolean(sparql.regex(" STR:COUNT-SUB 2 T=
+   s" nor one, able to raise, a FILTER's IF branch and the projection read" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?x WHERE { ?s zen:has ?o0 BIND(REGEX(\qa\q, STR(?o0)) AS ?x) OPTIONAL { ?s zen:of ?x } FILTER(IF(?s = ?o0, ?x, false)) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT COALESCE(" STR:COUNT-SUB 0 T=
+   s" a merged value a FILTER and the projection read is written once" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?x WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } FILTER(?x > 1) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" and one an OPTIONAL's FILTER and the projection read" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?x WHERE { ?s zen:has ?o0 OPTIONAL { ?s zen:has ?o1 OPTIONAL { ?o1 zen:of ?x } OPTIONAL { ?s zen:of ?x } FILTER(?x != 1) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" and one a settled IF's branch reads twice" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } FILTER(IF(isIRI(?s), ?x > 1 && ?x < 5, false)) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" and one a sub-SELECT's expression and its projection, unread outside, read" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?w WHERE { ?r zen:has ?s { SELECT ?s ?x (?x + 1 AS ?w) WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   s" but one HAVING alone reads, once, is no lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } } HAVING(?x > 1)"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT COALESCE(" STR:COUNT-SUB 0 T=
    s" a merged value a SELECT expression reads twice is a lateral column" T-LABEL
    s\" PREFIX zen: <zen:>\nSELECT ?s (?x + ?x AS ?y) WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } OPTIONAL { ?s zen:of ?x } }"
    store sql HEAVY-COMPILE drop TTRUE

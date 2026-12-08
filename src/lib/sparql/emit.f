@@ -78,77 +78,6 @@ private
       state list NODE-B@
    repeat drop ;
 
-\ Whether ORDER BY's keys read the solutions SELECT's expressions extend,
-\ as the projection does, not DISTINCT's groups.
-: KEYS-OVER-SOLUTIONS? ( ^plan n -- bool )
-   {: plan query:n :}
-   plan TREE {: state :}
-   state query NODE-FLAGS@ F-DISTINCT and 0=  state query ORDER-NAMED? 0= or ;
-
-\ In the work arena, the nodes that read SELECT's solutions once its expressions
-\ are written: its names, then ORDER BY's conditions ms.
-: NAME-READS ( ^plan n ^VEC:vector<n> -- ^VEC:vector<n> )
-   {: plan query:n ms:^ :}
-   plan TREE {: state :}
-   plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :}
-   state query QUERY-NAMES begin dup 0<> while
-      {: list:n :} state list NODE-A@ ns VEC:PUSH !  state list NODE-B@
-   repeat drop
-   plan query KEYS-OVER-SOLUTIONS? if
-      ms VEC:COUNT 0 ?do ms i VEC:AT @ ns VEC:PUSH ! loop
-   then ns ;
-
-\ In the work arena, SELECT's expressions read after, but bare variables, then
-\ the nodes ns; and in order the variable each bare one read after copies.
-\ The query's level keeps its cell, which the WHERE's fold reads after this.
-: PROJECTION-READS ( ^plan n ^VEC:vector<n> -- ^VEC:vector<n> ^VEC:vector<n> )
-   {: plan query:n ns:^ :}
-   plan TREE {: state :}
-   plan WORK-AL 0 [type] n VEC:NEW {: es:^ :}
-   plan WORK-AL 0 [type] n VEC:NEW {: copies:^ :}
-   plan PLAN-NODE @ {: was:n :}
-   plan TOP-LEVEL {: l:^ :} l LEVEL-CELL @ {: cell:n :}
-   l LEVEL-ARMS @ {: arms:bool :}
-   state query NODE-A@ begin dup 0<> while
-      {: list:n :} state list NODE-A@ {: e:n :}
-      state e NODE-K N-ALIAS = if
-         e plan PLAN-NODE !  list plan TOP-CELL!
-         plan NULL-PTR state e NODE-B@ NAME-READ-AFTER? if
-            state e NODE-A@ {: v:n :}
-            state v VARIABLE? if v copies else e es then VEC:PUSH !
-         then
-      then
-      state list NODE-B@
-   repeat drop  was plan PLAN-NODE !  cell l LEVEL-CELL !  arms l LEVEL-ARMS !
-   ns VEC:COUNT 0 ?do ns i VEC:AT @ es VEC:PUSH ! loop  es copies ;
-
-\ A grouping reads the WHERE's solutions by its keys and aggregates' arguments,
-\ else the projection does, a copy read after as the variable it copies.
-: NEW-SOLUTION-READS ( ^plan n -- ^solution-reads )
-   {: plan query:n :}
-   plan TREE {: state :}
-   plan WORK-AL [type] solution-reads ALLOC:NEW {: sr:^ :}
-   plan WORK-AL 0 [type] n VEC:NEW {: none:^ :}
-   none sr SOLUTION-READS-CONDITIONS !  none sr SOLUTION-READS-NAMES !
-   none sr SOLUTION-READS-PROJECTION !  none sr SOLUTION-READS-COPIES !
-   state query NODE-K N-SELECT = if
-      plan state query NODE-D@ ORDER-CONDITIONS {: ms:^ :}
-      plan query ms NAME-READS {: names:^ :}
-      plan query names PROJECTION-READS {: reads:^ copies:^ :}
-      ms sr SOLUTION-READS-CONDITIONS !  names sr SOLUTION-READS-NAMES !
-      reads sr SOLUTION-READS-PROJECTION !  copies sr SOLUTION-READS-COPIES !
-   then
-   plan query GROUPS? if
-      plan WORK-AL 0 [type] n VEC:NEW {: gs:^ :}
-      state query GROUP-BY-NODE {: by:n :}
-      by 0<> if by gs VEC:PUSH ! then
-      state query QUERY-AGGREGATES begin dup 0<> while
-         {: list:n :} state list NODE-A@ gs VEC:PUSH !  state list NODE-B@
-      repeat drop gs
-   else
-      plan sr SOLUTION-READS-PROJECTION @ sr SOLUTION-READS-COPIES @ 0 AND-LATER
-   then sr SOLUTION-READS-AFTER ! sr ;
-
 \ SELECT's expressions in order, one extension, so a later one reads an
 \ earlier one's variable; r's bindings get room first, so no BIND moves them.
 : EXTEND ( ^plan n ^relation -- )
@@ -157,30 +86,17 @@ private
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  MOST min  VEC:RESERVE
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan PLAN-SOLUTION-READS @ {: sr:^ :}
-   sr SOLUTION-READS-NAMES @ {: names:^ :}
-   sr SOLUTION-READS-PROJECTION @ {: reads:^ :}
-   sr SOLUTION-READS-COPIES @ {: copies:^ :}
    plan PLAN-NODE @ {: was:n :}
    plan r NEW-EXTENSION {: ext:^ :}
-   0 state query NODE-A@ begin dup 0<> while
-      {: bound:n list:n :} state list NODE-A@ {: e:n :}
+   state query NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: e:n :}
       list plan TOP-CELL!
       state e NODE-K N-ALIAS = if
-         e plan PLAN-NODE !
-         plan NULL-PTR r e filters reads NULLABLE:SOME copies NULLABLE:SOME
-         bound ext +ALIAS
-         bound copies VEC:COUNT < if
-            copies bound VEC:AT @ state e NODE-A@ =
-         else false then
-         if bound 1+ else bound then
-      else bound then
+         e plan PLAN-NODE !  plan NULL-PTR r e filters ext +ALIAS
+      then
       state list NODE-B@
-   repeat 2drop  plan r ext true CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
-   \ The expressions wrote what they read, so only the names' and ORDER BY's
-   \ reads count here.
-   plan r names names NAME-REREAD  work mark ARENA:CUT
+   repeat drop  plan r ext true CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
+   plan query r NAME-PROJECTED
    was plan PLAN-NODE ! ;
 
 \ The keys of ORDER BY's conditions ms over the scope; none without ORDER BY.
@@ -384,7 +300,7 @@ private
    {: plan query:n r:^ into:n late names:^ read:bool :}
    plan query r +CELL-BINDINGS
    plan query r GROUPS {: s:^ :}
-   plan PLAN-SOLUTION-READS @ SOLUTION-READS-CONDITIONS @ {: ms:^ :}
+   plan plan TREE query NODE-D@ ORDER-CONDITIONS {: ms:^ :}
    plan query s EXTEND
    plan TREE query NODE-FLAGS@ F-DISTINCT and 0<> {: distinct:bool :}
    distinct if
@@ -505,18 +421,15 @@ private
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-AGGREGATES @ {: as:^ :}
    plan PLAN-WHOLE @ {: whole:n :}
-   plan PLAN-SOLUTION-READS @ {: reads:^ :}
    plan AL 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
-   plan query NEW-SOLUTION-READS plan PLAN-SOLUTION-READS !
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
       SELECTED drop {: t:^ cols:^ :}
    plan query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    plan POP-LEVEL  whole plan PLAN-WHOLE !
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
-   reads plan PLAN-SOLUTION-READS !
    plan items query plan table cols SUBSTITUTED cols false CHILD-ITEM ;
 
 \ The query's text, which the statement writes after the plan's CTEs.
@@ -529,7 +442,6 @@ private
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    \ A fixed read, counted first: a rejection points at what to cut.
    kind N-SELECT = if plan +READ then
-   plan query NEW-SOLUTION-READS plan PLAN-SOLUTION-READS !
    plan query SOLUTIONS {: r:^ :}
    kind N-SELECT = if plan query r SELECT-SQL
    else plan query r ASK-SQL then {: t:^ :}

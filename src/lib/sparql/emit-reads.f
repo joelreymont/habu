@@ -32,8 +32,9 @@ private
    plan WORK-AL {: al:^ :}
    al [type] marks ALLOC:NEW {: m:^ :}
    al plan TREE VAR-COUNT 1+ ALLOC:BYTES drop m MARKS-NAMES !
+   al plan TREE VAR-COUNT 1+ ALLOC:BYTES drop m MARKS-COUNTS !
    al plan PLAN-VARIABLES @ VEC:COUNT ALLOC:BYTES drop m MARKS-BLANKS !
-   1 m MARKS-DEPTH ! false m MARKS-ALL !
+   1 m MARKS-DEPTH ! false m MARKS-ALL ! 1 m MARKS-ADDS !
    m plan PLAN-MARKS ! ;
 
 \ Makes the lower marks in the syntax's arena, which no region's end or CTE
@@ -44,7 +45,8 @@ private
    al [type] lower-marks ALLOC:NEW {: lm:^ :}
    al [type] marks ALLOC:NEW {: m:^ :}
    al plan TREE VAR-COUNT 1+ ALLOC:BYTES drop m MARKS-NAMES !
-   m lm LOWER-MARKS-MARKS !
+   al plan TREE VAR-COUNT 1+ ALLOC:BYTES drop m MARKS-COUNTS !
+   1 m MARKS-ADDS !  m lm LOWER-MARKS-MARKS !
    al VEC:NEW-BYTES {: bs:^ :}
    bs plan PLAN-VARIABLES @ VEC:CAP VEC:RESERVE  bs lm LOWER-MARKS-BLANKS !
    lm plan PLAN-LOWER ! ;
@@ -53,12 +55,16 @@ private
 : COPY-MARKS ( ^plan ^marks ^marks n -- )
    {: plan a:^ b:^ blanks:n :}
    a MARKS-NAMES @ b MARKS-NAMES @ plan TREE VAR-COUNT 1+ BYTE-COPY
+   a MARKS-COUNTS @ b MARKS-COUNTS @ plan TREE VAR-COUNT 1+ BYTE-COPY
    a MARKS-BLANKS @ b MARKS-BLANKS @ blanks BYTE-COPY
    a MARKS-DEPTH @ b MARKS-DEPTH !  a MARKS-ALL @ b MARKS-ALL ! ;
 
+\ Marks the name numbered k read, its count saturating at 2.
 : +NUMBER-READ ( ^plan n -- )
    {: plan k:n :}
    plan PLAN-MARKS @ {: m:^ :}
+   m MARKS-COUNTS @ k + {: c:^ :}
+   c c@ m MARKS-ADDS @ + 2 min >U8 c c!
    m MARKS-DEPTH @ >U8 m MARKS-NAMES @ k + c! ;
 
 : +BLANK-READ ( ^plan n -- )
@@ -103,14 +109,17 @@ private
    repeat drop ;
 
 \ Marks each variable at or below node n read, an EXISTS's group's too,
-\ but of a subquery only its names and of an alias only its expression.
+\ but of a subquery only its names and of an alias only its expression;
+\ a read in a repeated FILTER or conjunct is not counted.
 : +NODE-READS ( ^plan n -- )
    {: plan top:n :}
    plan TREE {: state :}
+   plan PLAN-MARKS @ {: m:^ :} m MARKS-ADDS @ {: adds:n :}
    top begin dup 0<> while
       {: node:n :}
+      state node REPEATED? if 0 m MARKS-ADDS ! then
       plan node +TERM-READ
-      state node ALL-COUNTED? if true plan PLAN-MARKS @ MARKS-ALL ! then
+      state node ALL-COUNTED? if true m MARKS-ALL ! then
       state node NODE-K {: kind:n :}
       kind N-SELECT = if plan node +NAMES-READ then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
@@ -118,7 +127,54 @@ private
          kind N-ALIAS <> if plan one RECURSE then
          plan two RECURSE plan three RECURSE next
       then
-   repeat drop ;
+   repeat drop adds m MARKS-ADDS ! ;
+
+\ +NODE-READS, its reads counted where counted holds.
+: +READS-WHERE ( ^plan n bool -- )
+   {: plan node:n counted:bool :}
+   plan PLAN-MARKS @ {: m:^ :} m MARKS-ADDS @ {: adds:n :}
+   counted 0= if 0 m MARKS-ADDS ! then
+   plan node +NODE-READS  adds m MARKS-ADDS ! ;
+
+\ Whether marks m hold every name read, or the name numbered k read at their
+\ depth.
+: NAME-MARKED? ( ^marks n -- bool )
+   {: m:^ k:n :}
+   m MARKS-ALL @ if true exit then
+   m MARKS-NAMES @ k + c@ m MARKS-DEPTH @ = ;
+
+\ Whether the substitution binds a variable of name k.
+: OUTER-NAMED? ( ^plan n -- bool )
+   {: plan k:n :}
+   plan PLAN-OUTER @ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
+            bs VEC:COUNT 0 ?do
+               plan bs i VEC:AT BINDING-VAR @ NAME-NUMBER k = if
+                  true unloop exit
+               then
+            loop l LAYER-UNDER @ true
+         ENDOF
+      ;MATCH
+   while repeat drop false ;
+
+\ Marks what e, bound to node v's variable, reads; counted only where v is
+\ read, its readers marked first, or the substitution binds it.
+: +BOUND-READS ( ^plan n n -- )
+   {: plan e:n v:n :}
+   plan TREE v NODE-VALUE@ {: k:n :}
+   plan PLAN-MARKS @ k NAME-MARKED? if true else plan k OUTER-NAMED? then
+   {: counted:bool :} plan e counted +READS-WHERE ;
+
+\ The cells of list, in order, in the work arena.
+: LIST-CELLS ( ^plan n -- ^VEC:vector<n> )
+   {: plan list:n :}
+   plan TREE {: state :}
+   plan WORK-AL 0 [type] n VEC:NEW {: cells:^ :}
+   cells state list LIST-LENGTH VEC:RESERVE
+   list begin dup 0<> while dup cells VEC:PUSH ! state swap NODE-B@ repeat
+   drop cells ;
 
 \ Marks the variables pattern n binds that the bindings around it meet;
 \ MINUS and FILTER bind none.
@@ -167,7 +223,7 @@ private
          plan state part NODE-A@ +GROUP-FILTER-READS
       endof
       N-MINUS of plan state part NODE-A@ +SCOPE-READS endof
-      N-BIND of plan state part NODE-A@ +NODE-READS endof
+      N-BIND of plan state part NODE-A@ state part NODE-B@ +BOUND-READS endof
       N-FILTER of plan part +NODE-READS endof
       plan part +SCOPE-READS
    endcase ;
@@ -217,74 +273,6 @@ private
    {: plan fs:^ var:n :}
    0 fs VEC:COUNT 0 ?do plan fs i VEC:AT @ var NODE-READ-COUNT + loop ;
 
-\ How many times the nodes fs read the value of ms k, through it or a copy
-\ of it at or after k, which reads the same SQL.
-: VALUE-READ-COUNT ( ^plan ^VEC:vector<n> ^VEC:vector<^binding> n -- n )
-   {: plan fs:^ ms:^ k:n :}
-   ms k VEC:AT @ BINDING-SQL @ {: sql:^ :}
-   0 ms VEC:COUNT k ?do
-      ms i VEC:AT @ {: m:^ :}
-      m BINDING-SQL @ sql = if plan fs m BINDING-VAR @ FILTER-READ-COUNT + then
-   loop ;
-
-\ In the work arena, r's merged values that nodes own read and nodes fs read
-\ more than once, a copy's reads counted as its value's; no copy listed.
-: REREAD-MERGES ( ^plan ^relation ^VEC:vector<n> ^VEC:vector<n>
-      -- ^VEC:vector<^binding> )
-   {: plan r:^ own:^ fs:^ :}
-   r RELATION-BINDINGS @ {: bs:^ :}
-   plan WORK-AL plan bs SEEN {: seen:^ :}
-   plan WORK-AL 0 [type] ^binding VEC:NEW {: all:^ :}
-   bs VEC:COUNT 0 ?do
-      bs i VEC:AT BINDING-VAR @ {: var:n :}
-      bs var FIND-VAR i = if
-         plan seen NULLABLE:SOME var LOOKUP MATCH nullable
-            none OF ENDOF
-            some OF {: m:^ :} m BINDING-MERGED? if m all VEC:PUSH ! then ENDOF
-         ;MATCH
-      then
-   loop
-   plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
-   all VEC:COUNT 0 ?do
-      all i VEC:AT @ {: m:^ :} m BINDING-SQL @ {: sql:^ :}
-      true i 0 ?do all i VEC:AT @ BINDING-SQL @ sql <> and loop if
-         plan fs all i VALUE-READ-COUNT 1 > if
-            own fs = if true else plan own all i VALUE-READ-COUNT 0<> then
-            if m ms VEC:PUSH ! then
-         then
-      then
-   loop ms ;
-
-\ In the work arena, the nodes reads then the copies from the kth on, those
-\ not yet bound, each a read of the variable it copies; reads if none is left.
-: AND-LATER ( ^plan ^VEC:vector<n> ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: plan reads:^ copies:^ k:n :}
-   copies VEC:COUNT k = if reads exit then
-   plan WORK-AL 0 [type] n VEC:NEW {: fs:^ :}
-   reads VEC:COUNT 0 ?do reads i VEC:AT @ fs VEC:PUSH ! loop
-   copies VEC:COUNT k ?do copies i VEC:AT @ fs VEC:PUSH ! loop fs ;
-
-\ Names each of r's REREAD-MERGES; r's copies of one then read its column.
-: NAME-REREAD ( ^plan ^relation ^VEC:vector<n> ^VEC:vector<n> -- )
-   {: plan r:^ own:^ fs:^ :}
-   r RELATION-BINDINGS @ {: bs:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan r own fs REREAD-MERGES {: ms:^ :}
-   plan WORK-AL 0 [type] ^binding VEC:NEW {: copies:^ :}
-   plan WORK-AL 0 [type] ^binding VEC:NEW {: of:^ :}
-   ms VEC:COUNT 0 ?do
-      ms i VEC:AT @ {: m:^ :} m BINDING-SQL @ {: sql:^ :}
-      bs VEC:COUNT 0 ?do
-         bs i VEC:AT {: b:^ :}
-         b m <> b BINDING-SQL @ sql = and if
-            b copies VEC:PUSH ! m of VEC:PUSH !
-         then
-      loop
-   loop
-   plan r ms NAME-MERGES
-   copies VEC:COUNT 0 ?do copies i VEC:AT @ of i VEC:AT @ TAKE loop
-   work mark ARENA:CUT ;
-
 : +COLUMN-READS ( ^plan nullable<VEC:vector<binding>> -- )
    {: plan list :}
    list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: cols:^ :}
@@ -303,7 +291,8 @@ private
    it ITEM-KIND @ {: k:kind :}
    k KIND-PATH KIND-EQ if plan it ITEM-NODE @ +ENDS-READ exit then
    k KIND-BIND KIND-EQ if
-      plan plan TREE it ITEM-NODE @ NODE-A@ +NODE-READS exit
+      plan TREE it ITEM-NODE @ {: state e:n :}
+      plan state e NODE-A@ state e NODE-B@ +BOUND-READS exit
    then
    plan it ITEM-COLUMNS @ +COLUMN-READS
    k KIND-OPTIONAL KIND-EQ if plan it ITEM-FILTERS @ +FILTER-READS then ;
@@ -358,13 +347,15 @@ private
    l LEVEL-OBJECT @ {: o:n :}
    plan part o +OBJECTS-AHEAD plan part o +PATH-AHEAD ;
 
+\ Marks what the parts after the one compiling read, the last first.
 : +PARTS-AFTER ( ^plan ^level -- )
    {: plan l:^ :}
    plan TREE {: state :}
-   state l LEVEL-CELL @ NODE-B@ begin dup 0<> while
-      {: list:n :} plan state list NODE-A@ +PART-READS
-      state list NODE-B@
-   repeat drop ;
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan state l LEVEL-CELL @ NODE-B@ LIST-CELLS {: cells:^ :}
+   cells VEC:COUNT 0 ?do
+      plan state cells cells VEC:COUNT 1- i - VEC:AT @ NODE-A@ +PART-READS
+   loop work mark ARENA:CUT ;
 
 \ Marks what a group around the pattern compiling reads of it.
 : +AROUND-READS ( ^plan ^level -- )
@@ -373,43 +364,49 @@ private
    plan l LEVEL-FILTERS @ +FILTER-READS
    plan l +PARTS-AFTER plan l +PART-AHEAD ;
 
-\ Marks what the folding group reads after item it: its items neither
-\ folded nor it, and its pending FILTERs.
+\ Marks what the folding group reads after item it: its pending FILTERs,
+\ and its items neither folded nor it, the last first.
 : +FOLD-READS ( ^plan ^level ^item -- )
    {: plan l:^ it:^ :}
+   plan l LEVEL-FILTERS @ +FILTER-READS
    l LEVEL-ITEMS @ MATCH nullable
       none OF ENDOF
       some OF {: items:^ :}
          items VEC:COUNT 0 ?do
-            items i VEC:AT {: x:^ :}
+            items items VEC:COUNT 1- i - VEC:AT {: x:^ :}
             x ITEM-FOLDED @ 0= x it <> and if plan x +ITEM-READS then
          loop
       ENDOF
-   ;MATCH
-   plan l LEVEL-FILTERS @ +FILTER-READS ;
+   ;MATCH ;
 
+\ Marks what the SELECT expressions from cell list on read, the last first.
 : +PROJECTION-READS ( ^plan n -- )
    {: plan list:n :}
    plan TREE {: state :}
-   list begin dup 0<> while
-      {: cell:n :} state cell NODE-A@ {: e:n :}
-      state e NODE-K N-ALIAS = if plan e +NODE-READS then
-      state cell NODE-B@
-   repeat drop ;
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan list LIST-CELLS {: cells:^ :}
+   cells VEC:COUNT 0 ?do
+      state cells cells VEC:COUNT 1- i - VEC:AT @ NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if plan e state e NODE-B@ +BOUND-READS then
+   loop work mark ARENA:CUT ;
 
-\ Marks what the query's modifiers read: ORDER BY's, and unless only
-\ that, GROUP BY's and HAVING's.
+\ Marks what the modifiers read: ORDER BY's, uncounted over DISTINCT's
+\ groups, and with every GROUP BY's and HAVING's, uncounted in its own test.
 : +MODIFIER-READS ( ^plan n bool -- )
    {: plan query:n every:bool :}
    plan TREE {: state :}
+   state query NODE-FLAGS@ F-DISTINCT and 0= state query ORDER-NAMED? 0= or
+   {: solutions:bool :}
    state query NODE-D@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: m:n :}
-      state m NODE-K {: k:n :}
-      k N-GROUPBY = k N-HAVING = or {: grouping:bool :}
-      k N-LIMIT = k N-OFFSET = or {: slice:bool :}
-      grouping every and grouping slice or 0= or if
-         plan m +NODE-READS
-      then state list NODE-B@
+      state m NODE-K case
+         N-GROUPBY of every if plan m +NODE-READS then endof
+         N-HAVING of
+            every if plan m m plan PLAN-NODE @ <> +READS-WHERE then
+         endof
+         N-ORDER of plan m solutions +READS-WHERE endof
+      endcase
+      state list NODE-B@
    repeat drop ;
 
 \ Marks what a query reads after the pattern compiling: its expressions,
@@ -420,48 +417,34 @@ private
    l LEVEL-NODE @ {: query:n :}
    l LEVEL-CELL @ {: cell:n :}
    cell 0= if
-      plan state query NODE-A@ +PROJECTION-READS
       plan query true +MODIFIER-READS
-      plan state query QUERY-VALUES@ +NODE-READS exit
+      plan state query QUERY-VALUES@ +NODE-READS
+      \ Grouping evaluates an aggregate whose alias nothing reads.
+      plan state query QUERY-AGGREGATES +NODE-READS
+      plan state query NODE-A@ +PROJECTION-READS exit
    then
-   plan state cell NODE-B@ +PROJECTION-READS
-   plan query false +MODIFIER-READS ;
+   plan query false +MODIFIER-READS
+   plan state cell NODE-B@ +PROJECTION-READS ;
 
-\ Whether the substitution binds a variable of name k.
-: OUTER-NAMED? ( ^plan n -- bool )
-   {: plan k:n :}
-   plan PLAN-OUTER @ begin
-      MATCH nullable
-         none OF NULLABLE:NONE false ENDOF
-         some OF {: l:^ :} l LAYER-BINDINGS @ {: bs:^ :}
-            bs VEC:COUNT 0 ?do
-               plan bs i VEC:AT BINDING-VAR @ NAME-NUMBER k = if
-                  true unloop exit
-               then
-            loop l LAYER-UNDER @ true
-         ENDOF
-      ;MATCH
-   while repeat drop false ;
-
-\ Enters a subquery's frame: a projected name read or substituted outside is
-\ read inside, every one with DISTINCT; then the query's own reads.
+\ Enters a subquery's frame: its projection reads each name once, live where
+\ read or substituted outside or with DISTINCT; then the query's own reads.
 : +SUBQUERY-READS ( ^plan ^level -- )
    {: plan l:^ :}
    plan TREE {: state :}
    plan PLAN-MARKS @ {: m:^ :}
    l LEVEL-NODE @ {: query:n :}
-   m MARKS-DEPTH @ {: d:n :} m MARKS-ALL @ {: all:bool :}
+   m MARKS-DEPTH @ {: d:n :}
+   m MARKS-ALL @ state query NODE-FLAGS@ F-DISTINCT and 0<> or {: every:bool :}
    d 1+ m MARKS-DEPTH ! false m MARKS-ALL !
+   state VAR-COUNT 1+ 0 ?do 0 m MARKS-COUNTS @ i + c! loop
    state query QUERY-NAMES begin dup 0<> while
       {: list:n :} state state list NODE-A@ NODE-VALUE@ {: k:n :}
-      m MARKS-NAMES @ k + c@ d = all or
+      m MARKS-NAMES @ k + c@ d = every or
       d 1 = if plan k OUTER-NAMED? or then
-      if plan k +NUMBER-READ then
+      if d 1+ >U8 m MARKS-NAMES @ k + c! then
+      1 m MARKS-COUNTS @ k + c!
       state list NODE-B@
-   repeat drop
-   state query NODE-FLAGS@ F-DISTINCT and 0<> if
-      plan query +NAMES-READ
-   then plan l +QUERY-READS ;
+   repeat drop  plan l +QUERY-READS ;
 
 \ Whether the reads of a level of the kind stop the scan for those
 \ around it: a marker of what a CTE point there has already met.
@@ -599,13 +582,6 @@ private
    low plan PLAN-LEVELS @ VEC:COUNT 1- = if plan it NEEDED exit then
    plan low LOWER-NEEDED plan low it +TOP-READS ;
 
-\ Whether marks m hold every name read, or the name numbered k read at their
-\ depth.
-: NAME-MARKED? ( ^marks n -- bool )
-   {: m:^ k:n :}
-   m MARKS-ALL @ if true exit then
-   m MARKS-NAMES @ k + c@ m MARKS-DEPTH @ = ;
-
 \ Whether the variable is read after the CTE point NEEDED marked; a
 \ fresh one is until it is settled.
 : LIVE? ( ^plan n -- bool )
@@ -615,14 +591,91 @@ private
    plan var BLANK-VAR? if m MARKS-BLANKS @ var + c@ 0<> exit then
    m plan var NAME-NUMBER NAME-MARKED? ;
 
-\ Whether the levels below the top one read the variable.
-: READ-BELOW? ( ^plan n -- bool )
+\ How often the marks' frame reads the variable, no blank node; a frame
+\ reading every name reads each once more.
+: READS-AFTER ( ^plan n -- n )
    {: plan var:n :}
-   plan STOP-LEVEL {: low:n :}
-   low plan PLAN-LEVELS @ VEC:COUNT 1- = if false exit then
+   plan PLAN-MARKS @ {: m:^ :}
+   m MARKS-COUNTS @ plan var NAME-NUMBER + c@ m MARKS-ALL @ if 1+ then ;
+
+\ In the work arena, the merged values r's bindings hold as r sees them,
+\ each variable's once, but those that can raise.
+: MERGED-VALUES ( ^plan ^relation -- ^VEC:vector<^binding> )
+   {: plan r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-AL plan bs SEEN {: seen:^ :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: all:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT BINDING-VAR @ {: var:n :}
+      bs var FIND-VAR i = if
+         plan seen NULLABLE:SOME var LOOKUP MATCH nullable
+            none OF ENDOF
+            some OF {: m:^ :} m NAMEABLE? if m all VEC:PUSH ! then ENDOF
+         ;MATCH
+      then
+   loop all ;
+
+\ How often the marks' frame reads the kth of values all, a copy's reads
+\ counted as its value's; 0 for a copy of an earlier one.
+: VALUE-READS ( ^plan ^VEC:vector<^binding> n -- n )
+   {: plan all:^ k:n :}
+   all k VEC:AT @ BINDING-SQL @ {: sql:^ :}
+   0 all VEC:COUNT 0 ?do
+      all i VEC:AT @ {: m:^ :}
+      m BINDING-SQL @ sql = if
+         i k < if drop 0 unloop exit then
+         plan m BINDING-VAR @ READS-AFTER +
+      then
+   loop ;
+
+\ Names r's merged values ms; r's copies of one then read its column.
+: NAME-VALUES ( ^plan ^relation ^VEC:vector<^binding> -- )
+   {: plan r:^ ms:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: copies:^ :}
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: of:^ :}
+   ms VEC:COUNT 0 ?do
+      ms i VEC:AT @ {: m:^ :} m BINDING-SQL @ {: sql:^ :}
+      bs VEC:COUNT 0 ?do
+         bs i VEC:AT {: b:^ :}
+         b m <> b BINDING-SQL @ sql = and if
+            b copies VEC:PUSH ! m of VEC:PUSH !
+         then
+      loop
+   loop
+   plan r ms NAME-MERGES
+   copies VEC:COUNT 0 ?do copies i VEC:AT @ of i VEC:AT @ TAKE loop ;
+
+\ Names each of r's MERGED-VALUES the nodes own read twice, or once and
+\ again once item it, NULL-PTR an Extend step, has folded.
+: NAME-REREAD ( ^plan ^item ^relation ^VEC:vector<n> -- )
+   {: plan it:^ r:^ own:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan low LOWER-NEEDED plan var LIVE?
-   work mark ARENA:CUT ;
+   plan r MERGED-VALUES {: all:^ :}
+   all VEC:COUNT 0= if work mark ARENA:CUT exit then
+   plan NEW-MARKS plan own NULLABLE:SOME +FILTER-READS
+   plan WORK-AL all VEC:COUNT [type] n VEC:NEW {: ns:^ :}
+   false ns VEC:COUNT 0 ?do
+      plan all i VALUE-READS {: c:n :} c ns i VEC:AT !  c 1 = or
+   loop if plan it NEEDED then
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
+   all VEC:COUNT 0 ?do
+      ns i VEC:AT @ {: c:n :}
+      c 1 = if plan all i VALUE-READS 0<> else c 1 > then
+      if all i VEC:AT @ ms VEC:PUSH ! then
+   loop plan r ms NAME-VALUES work mark ARENA:CUT ;
+
+\ Names each of r's MERGED-VALUES the query's names and ORDER BY read twice.
+: NAME-PROJECTED ( ^plan n ^relation -- )
+   {: plan query:n r:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan r MERGED-VALUES {: all:^ :}
+   all VEC:COUNT 0= if work mark ARENA:CUT exit then
+   plan NEW-MARKS plan query +NAMES-READ plan query false +MODIFIER-READS
+   plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
+   all VEC:COUNT 0 ?do
+      plan all i VALUE-READS 1 > if all i VEC:AT @ ms VEC:PUSH ! then
+   loop plan r ms NAME-VALUES work mark ARENA:CUT ;
 
 : DROP-DEAD ( ^plan ^relation -- )
    {: plan r:^ :}
