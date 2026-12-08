@@ -139,6 +139,33 @@ private
    plan PLAN-ARGUMENTS @ {: args:^ :}
    v args [type] n SEG-PUSH ! args SEG-COUNT >U16 ;
 
+\ Runs trial q on its own parameters and strings in the work arena, which the
+\ caller cuts after; shared older slots TERM-TEXT writes in q are put back.
+: IN-TRIAL ( ^plan [ -- ] -- )
+   {: plan q :}
+   plan PLAN-ARGUMENTS @ {: args:^ :}  plan PLAN-TEXTED @ {: texted:^ :}
+   plan PLAN-NUMBERS @ {: numbers:^ :}  plan PLAN-STRINGS {: strings:^ :}
+   strings INTERNS-TABLE @ {: table:^ :}  strings INTERNS-ARENA @ {: arena:^ :}
+   args SEG-COUNT {: n0:n :}  texted SEG-COUNT {: t0:n :}
+   args plan WORK-AL [type] n SEG-FORK plan PLAN-ARGUMENTS !
+   texted plan WORK-AL [type] argument SEG-FORK {: forked:^ :}
+   forked plan PLAN-TEXTED !
+   NULL-PTR strings INTERNS-TABLE !  plan WORK-ARENA strings INTERNS-ARENA !
+   q execute
+   plan PLAN-ARGUMENTS @ SEG-COUNT 1+ n0 1+ ?do
+      plan i PARAMETER-NODE {: node:n :}
+      node 0 > if 0 >U16 numbers node VEC:AT ! then
+   loop
+   forked SEG-COUNT t0 ?do
+      forked i [type] argument SEG-AT ARGUMENT-NODE @ {: node:n :}
+      node 0 > if
+         numbers node VEC:AT @ {: k:n :}
+         k 0<> if node args k 1- [type] n SEG-AT ! then
+      then
+   loop
+   args plan PLAN-ARGUMENTS !  texted plan PLAN-TEXTED !
+   table strings INTERNS-TABLE !  arena strings INTERNS-ARENA ! ;
+
 \ The offset of the first unquoted identifier from the offset, where a
 \ token starts in plain state, on; else the text's length.
 : NEXT-IDENTIFIER ( str n -- n )
@@ -251,8 +278,8 @@ private
    plan k KEPT-TEXT {: s:str has:bool :}
    has if s t STR:= else false then ;
 
-\ The IRI or literal node's JSON text, copied once into its parameter's
-\ argument: it lives as long as the plan.
+\ The IRI or literal node's JSON text, copied into its parameter's argument
+\ where that has none: it lives as long as the plan.
 : TERM-TEXT ( ^plan n -- str )
    {: plan node:n :}
    plan node TERM-PARAMETER {: k:n :}

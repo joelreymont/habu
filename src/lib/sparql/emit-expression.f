@@ -1460,8 +1460,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
       ^bool -- )
    {: plan e:n f:^ g:^ q l:^ x:^ flag:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan plan WORK-AL NEW-TRANSIENT
-   [: plan e f g q l x NATIVE? flag ! ;] IN-TEXTS work mark ARENA:CUT ;
+   plan [: plan plan WORK-AL NEW-TRANSIENT
+      [: plan e f g q l x NATIVE? flag ! ;] IN-TEXTS ;] IN-TRIAL
+   work mark ARENA:CUT ;
 
 : ANY-SET? ( ^VEC:vector<bool> -- bool )
    {: flags:^ :}
