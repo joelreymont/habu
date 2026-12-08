@@ -1121,6 +1121,24 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    FACT-WITHOUT ;
 
+\ A one-row VALUES of the WHERE writes no column for a variable only the
+\ projection names, which writes its cell, UNDEF unbound; a two-row one
+\ writes every column.
+: ONE-ROW-VALUES-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?s ?p ?x ?y WHERE { VALUES (?p ?x ?y) { (t:70 1 UNDEF) } ?s ?p ?o }"
+   a FACT-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   sql $ s" AS d(v0,v0k2))" STR:CONTAINS? TTRUE
+   doc $ s" {'head':{'vars':['s','p','x','y']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then
+   s" SELECT ?s ?p ?x ?y WHERE { VALUES (?p ?x ?y) { (t:70 1 UNDEF) (t:71 2 'b') } ?s ?p ?o }"
+   a FACT-STORE a ANSWER-ON {: sql2:^ doc2:^ :}
+   sql2 $ s" AS d(v0,v1,v2,v0k2))" STR:CONTAINS? TTRUE
+   doc2 $ s" {'head':{'vars':['s','p','x','y']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'x':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'s':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'x':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'},'y':{'type':'literal','value':'b'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc2 $ type cr then ;
+
+: ONE-ROW-VALUES ( -- ) [: ONE-ROW-VALUES-IN ;] ARENA:WITH ;
+
 \ ?o's ?p, unbound for ?o 41, NOT IN (t:70, t:99), t:99 keyed by no row,
 \ and != t:71.
 : NEGATED-70 ( -- str )
@@ -6427,7 +6445,7 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
-   MISSING-ROWS
+   MISSING-ROWS ONE-ROW-VALUES
    SCOPE-READS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
    NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN COPIED-ONCE SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS

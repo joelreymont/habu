@@ -40,6 +40,13 @@
 \ empty table. Else one with rows that a triple reading the variable through
 \ records of one source meets is `?v IN (terms)`.
 \
+\ A one-row VALUES in a SELECT's WHERE, not nested in it, writes no column
+\ for a variable that no node but the SELECT's projection names: the
+\ projection writes the cell, its parameter, in its place, and UNDEF leaves
+\ the variable unbound. PostgreSQL plans each column at every step it
+\ passes; a constant read once is not copied. With no column left, the
+\ VALUES joins as one with no variables.
+\
 \ An OPTIONAL's group with a FROM item and no union's branches joins as its
 \ FROM, in parentheses when it holds several items, its WHERE in the ON; any
 \ other is a derived table, unless its union's branches join branch by
@@ -1186,19 +1193,102 @@ STRUCTURE leaf DERIVE addr
    plan AL [type] data-keys ALLOC:NEW {: d:^ :}
    ks d DATA-KEYS-KEYS ! rows d DATA-KEYS-ROWS ! k d DATA-KEYS-COLUMN ! d ;
 
-\ The data block's columns: each variable a term, always bound unless an
-\ UNDEF is in its column, with its COLUMN-KEYS.
-: DATA-COLUMNS ( ^plan n -- ^VEC:vector<binding> )
-   {: plan node:n :}
+\ The query whose WHERE compiles, the nearest SELECT level's; 0 for none.
+: COMPILING-QUERY ( ^plan -- n )
+   {: plan :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   0 ls VEC:COUNT begin over 0= over 0 > and while
+      nip 1- {: k:n :} ls k VEC:AT LEVEL-QUERY k
+   repeat drop ;
+
+\ By name number, how many variable nodes the syntax holds, at most 255, in
+\ the work arena.
+: NAME-COUNTS ( ^plan -- ^VEC:vector<u8> )
+   {: plan :}
+   plan TREE {: state :}
+   state VAR-COUNT 1+ {: names:n :}
+   plan WORK-AL names [type] u8 VEC:NEW {: counts:^ :}
+   state SYNTAX-NODES @ SEG-COUNT 0 ?do
+      state i NODE-K N-VAR = if
+         state i NODE-VALUE@ {: k:n :}
+         k names < if
+            counts k VEC:AT {: c:^ :}
+            c c@ 255 < if c c@ 1+ >U8 c c! then
+         then
+      then
+   loop counts ;
+
+\ The node of list n's member numbered k, else 0.
+: NAMED-NODE ( ^syntax n n -- n )
+   {: state list:n k:n :}
+   list begin dup 0<> while
+      {: cell:n :} state cell NODE-A@ {: m:n :}
+      state m k NUMBER-NAMED? if m exit then
+      state cell NODE-B@
+   repeat ;
+
+\ Whether node is a member of list n.
+: MEMBER-NODE? ( ^syntax n n -- bool )
+   {: state list:n node:n :}
+   list begin dup 0<> while
+      {: cell:n :} state cell NODE-A@ node = if true exit then
+      state cell NODE-B@
+   repeat drop false ;
+
+\ Per column of VALUES node, 1 where the file header writes its cell in
+\ query's projection, else 0; none where none is, or for query 0.
+: PROJECTED-CELLS ( ^plan n n -- nullable<VEC:vector<u8>> )
+   {: plan query:n node:n :}
+   plan TREE {: state :}
+   query 0= if NULLABLE:NONE exit then
+   state query NODE-K N-SELECT <> if NULLABLE:NONE exit then
+   state node NODE-B@ {: rows:n :}
+   rows 0= if NULLABLE:NONE exit then
+   state rows NODE-B@ 0<> if NULLABLE:NONE exit then
+   state  state state query NODE-B@ NODE-A@  node MEMBER-NODE?
+   0= if NULLABLE:NONE exit then
+   state query QUERY-NAMES {: names:n :}
+   state node NODE-A@ {: header:n :}
+   plan AL state header LIST-LENGTH [type] u8 VEC:NEW {: cells:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan NAME-COUNTS {: counts:^ :}
+   false 0 header begin dup 0<> while
+      {: any:bool k:n list:n :} state list NODE-A@ {: h:n :}
+      state h NODE-VALUE@ {: m:n :}
+      state names m NAMED-NODE {: p:n :}
+      \ `*` projects a variable's first node, which may be the header's.
+      p 0<> if 1 p h <> if 1+ then else 0 then {: once:n :}
+      once 0<> counts m VEC:AT c@ once = and {: cell:bool :}
+      cell if 1 else 0 then >U8 cells k VEC:AT c!
+      any cell or  k 1+  state list NODE-B@
+   repeat 2drop work mark ARENA:CUT
+   0= if NULLABLE:NONE else cells NULLABLE:SOME then ;
+
+\ Whether PROJECTED-CELLS cells marks column k.
+: PROJECTED-CELL? ( nullable<VEC:vector<u8>> n -- bool )
+   {: cells:nullable<VEC:vector<u8>> k:n :}
+   cells MATCH nullable
+      none OF false ENDOF
+      some OF k VEC:AT c@ 0<> ENDOF
+   ;MATCH ;
+
+\ The data block's columns but those cells marks: each variable a term,
+\ always bound unless an UNDEF is in its column, with its COLUMN-KEYS. A
+\ marked one's variable still counts its read here, where a rejection points.
+: DATA-COLUMNS ( ^plan n nullable<VEC:vector<u8>> -- ^VEC:vector<binding> )
+   {: plan node:n cells:nullable<VEC:vector<u8>> :}
    plan TREE {: state :}
    state node NODE-B@ {: rows:n :}
    plan 0 NEW-BINDINGS {: cols:^ :}
    0 state node NODE-A@ begin dup 0<> while
       {: k:n list:n :}
-      cols plan state list NODE-A@ VAR GENERIC plan PLAN-EMPTY @ s" " BIND
-      cols LAST {: b:^ :}
-      state rows k UNDEF-AT? 0= b BINDING-ALWAYS!
-      plan rows k b BINDING-VAR @ COLUMN-KEYS b BINDING-DATA !
+      plan state list NODE-A@ VAR {: var:n :}
+      cells k PROJECTED-CELL? 0= if
+         cols var GENERIC plan PLAN-EMPTY @ s" " BIND
+         cols LAST {: b:^ :}
+         state rows k UNDEF-AT? 0= b BINDING-ALWAYS!
+         plan rows k b BINDING-VAR @ COLUMN-KEYS b BINDING-DATA !
+      then
       k 1+ state list NODE-B@
    repeat 2drop cols ;
 
@@ -1230,19 +1320,22 @@ STRUCTURE leaf DERIVE addr
       then
    loop ;
 
-\ Appends the row `(t,...)`, row idx, each term a parameter, UNDEF NULL,
-\ then its key cells.
-: +DATA-ROW ( ^plan ^rel n n ^VEC:vector<binding> -- )
-   {: plan v:^ row:n idx:n cols:^ :}
+\ Appends the row `(t,...)`, row idx, each term but those cells marks a
+\ parameter, UNDEF NULL, then its key cells.
+: +DATA-ROW ( ^plan ^rel n n ^VEC:vector<binding> nullable<VEC:vector<u8>>
+      -- )
+   {: plan v:^ row:n idx:n cols:^ cells:nullable<VEC:vector<u8>> :}
    plan TREE {: state :}
    v s" (" +SQL
-   row begin dup 0<> while
-      {: list:n :} state list NODE-A@ {: term:n :}
-      list row <> if v s" ," +SQL then
-      state term NODE-K N-UNDEF = if v s" NULL::jsonb" +SQL
-      else plan v term +TERM-ARG then
-      state list NODE-B@
-   repeat drop plan v row idx cols +KEY-CELLS v s" )" +SQL ;
+   false 0 row begin dup 0<> while
+      {: more:bool k:n list:n :} state list NODE-A@ {: term:n :}
+      cells k PROJECTED-CELL? if more else
+         more if v s" ," +SQL then
+         state term NODE-K N-UNDEF = if v s" NULL::jsonb" +SQL
+         else plan v term +TERM-ARG then true
+      then
+      k 1+ state list NODE-B@
+   repeat 2drop drop plan v row idx cols +KEY-CELLS v s" )" +SQL ;
 
 \ Appends `,` and the name of each key column of cols.
 : +KEY-NAMES ( ^rel ^VEC:vector<binding> -- )
@@ -1257,10 +1350,11 @@ STRUCTURE leaf DERIVE addr
       then
    loop ;
 
-\ The data block as a derived table, `(SELECT * FROM (VALUES ...) AS
-\ d(vK,...,vKkS,...))`; with no variables, one empty solution per row.
-: DATA-TABLE ( ^plan n ^VEC:vector<binding> -- ^rel )
-   {: plan node:n cols:^ :}
+\ The data block as a derived table of cols, `(SELECT * FROM (VALUES ...)
+\ AS d(vK,...,vKkS,...))`, without the cells cells marks; with no columns,
+\ one empty solution per row.
+: DATA-TABLE ( ^plan n ^VEC:vector<binding> nullable<VEC:vector<u8>> -- ^rel )
+   {: plan node:n cols:^ cells:nullable<VEC:vector<u8>> :}
    plan TREE {: state :}
    state node NODE-B@ {: rows:n :}
    plan NEW-SQL {: v:^ :}
@@ -1273,7 +1367,7 @@ STRUCTURE leaf DERIVE addr
    0 rows begin dup 0<> while
       {: idx:n list:n :}
       list rows <> if v s" ," +SQL then
-      plan v state list NODE-A@ idx cols +DATA-ROW
+      plan v state list NODE-A@ idx cols cells +DATA-ROW
       idx 1+ state list NODE-B@
    repeat 2drop
    v s" ) AS d(" +SQL
@@ -1282,18 +1376,48 @@ STRUCTURE leaf DERIVE addr
       v cols i VEC:AT BINDING-VAR @ +NAME
    loop v cols +KEY-NAMES v s" ))" +SQL v ;
 
-\ VALUES: its data block as a joined derived table; one with no rows is
-\ statically empty.
+\ VALUES: its data block as a joined derived table, without the columns
+\ the projection writes; one with no rows is statically empty.
 : VALUES-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
-   plan node DATA-COLUMNS {: cols:^ :}
+   plan plan COMPILING-QUERY node PROJECTED-CELLS
+   {: cells:nullable<VEC:vector<u8>> :}
+   plan node cells DATA-COLUMNS {: cols:^ :}
    plan TREE node NODE-B@ 0= if
       plan items node plan NEW-SQL cols true CHILD-ITEM
    else
-      plan plan node cols DATA-TABLE cols SUBSTITUTED {: t:^ :}
+      plan plan node cols cells DATA-TABLE cols SUBSTITUTED {: t:^ :}
       plan items node t cols false CHILD-ITEM
    then items dup VEC:COUNT 1- VEC:AT {: it:^ :}
    KIND-VALUES it ITEM-KIND ! ;
+
+\ r binds each variable whose cell PROJECTED-CELLS marks in a VALUES of
+\ query's WHERE, and that r lacks, to the cell; UNDEF leaves it unbound.
+: +CELL-BINDINGS ( ^plan n ^relation -- )
+   {: plan query:n r:^ :}
+   plan TREE {: state :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   state state query NODE-B@ NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K N-VALUES = if
+         plan query node PROJECTED-CELLS MATCH nullable
+            none OF ENDOF
+            some OF {: cells:^ :}
+               0 state node NODE-A@ state state node NODE-B@ NODE-A@
+               begin over 0<> while
+                  {: k:n h:n c:n :} state c NODE-A@ {: t:n :}
+                  cells k VEC:AT c@ 0<> state t NODE-K N-UNDEF <> and if
+                     plan state h NODE-A@ VAR {: var:n :}
+                     bs var FIND-VAR 0< if
+                        bs var GENERIC plan t TERM-ARG s" " BIND
+                     then
+                  then
+                  k 1+ state h NODE-B@ state c NODE-B@
+               repeat 2drop drop
+            ENDOF
+         ;MATCH
+      then state list NODE-B@
+   repeat drop ;
 
 \ A VALUES its IN filter lowers, as an item that only narrows: columns would
 \ number its variable before later triples' and rename the SQL's columns.

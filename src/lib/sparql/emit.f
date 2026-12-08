@@ -295,6 +295,7 @@ private
 : SELECTED ( ^plan n ^relation n ^VEC:vector<^item> ^VEC:vector<n> bool
       -- ^rel ^VEC:vector<binding> ^VEC:vector<order-key> )
    {: plan query:n r:^ into:n late:^ names:^ read:bool :}
+   plan query r +CELL-BINDINGS
    plan query r GROUPS {: s:^ :}
    plan query s EXTEND
    plan TREE query NODE-FLAGS@ F-DISTINCT and 0<> {: distinct:bool :}
