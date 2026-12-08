@@ -84,8 +84,10 @@ rules. Build and test procedures live in [bootstrap.md](bootstrap.md) and
   remain legal. Interpretation, compilation, `evaluate` and the checker use
   one literal grammar: integer `-?d+ | -?$h+`; float `-?d*.d+`, exactly one
   dot with a digit after it. Thus `.5`, `-.5` and `.0` are floats; `5.` and
-  `..5` are words. A decimal literal too large for a cell is still a number
-  and is rejected before dictionary lookup: `99999999999999999999` is
+  `..5` are words. A decimal float literal of any length reads as the double
+  nearest its value, ties to even. A decimal literal too large for a cell, or
+  a float one that rounds past the largest double, is still a number and is
+  rejected before dictionary lookup: `99999999999999999999` is
   `E-LITERAL-RANGE` at top level. There is no `BASE`, `HEX` or
   `DECIMAL`: write `$ff` for hex, and `.` prints decimal.
 - **Engine sources are exempt from the reserved-word rule**: they implement the

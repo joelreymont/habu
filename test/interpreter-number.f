@@ -1,12 +1,10 @@
-\ NUMERAL:READ against num-parse's value, float flag and ok; the name
-\ wall, which rejects a name the reader reads or rejects for range, checks its
-\ range flag.
+\ NUMERAL:READ on fixed float vectors; the name wall, which rejects a name the
+\ reader reads or rejects for range, checks its range flag.
 require src/lib/test/assert.f
 require src/lib/test/runner.f
 require src/lib/fmt.f
 require src/lib/f64-text.f
 require test/gate-common.f
-require src/habu/interpreter.f
 require src/lib/ieee754.f
 require src/lib/adt/result.f
 
@@ -17,11 +15,8 @@ variable REJECTIONS
 create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
 
 \ Fixed IEEE-754 vectors, independently rounded by C strtod in FE_TONEAREST.
-\ Reader parity alone cannot detect a double rounding both readers share.
 : FLOAT-BITS ( str n -- )
    {: s:str bits:n :}
-   s num-parse {: got:n flt:bool ok:bool :}
-   s T-LABEL got bits T= flt TTRUE ok TTRUE
    s NUMERAL:READ {: outer:n outer-flt:bool outer-ok:bool range:bool :}
    s T-LABEL outer bits T= outer-flt TTRUE outer-ok TTRUE range TFALSE ;
 
@@ -63,14 +58,6 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
    want if got TTRUE else got TFALSE then ;
 
 
-: SAME-PARSE ( str -- ) {: s:str :}
-   s num-parse {: want:n want-flt:bool want-ok:bool :}
-   s NUMERAL:READ drop {: got:n flt:bool ok:bool :}
-   s T-LABEL got want T=
-   s T-LABEL flt want-flt FLAG=
-   s T-LABEL ok want-ok FLAG= ;
-
-
 : HOSTILE-EVAL ( str -- n ) {: s:str :}
    GE-SRC-RESET
    s" : " GE-SRC+ s GE-SRC+ s"  ( -- n ) 42 ;" GE-SRC-LINE
@@ -80,23 +67,16 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
 
 
 : SAME-WALL ( str -- ) {: s:str :}
-   s num-parse nip nip  s RANGE?  or {: number:bool :}
+   s NUMERAL:READ drop nip nip  s RANGE?  or {: number:bool :}
    number if 1 REJECTIONS +! 70 else 0 then {: want:n :}
    s HOSTILE-EVAL {: rc:n :}
    s T-LABEL rc want T=
    s T-LABEL GT-ERR$ s" error[E-NUMERIC-DEFINITION]" STR:CONTAINS? number FLAG= ;
 
 
-\ A spelling a definition may try to take: both oracles.
+\ A spelling a definition may try to take.
 : SPELLING ( str -- ) {: s:str :}
-   s SAME-PARSE
    s SAME-WALL
-   1 COMPARED +! ;
-
-
-\ Text that cannot name a word (empty, or two tokens): num-parse only.
-: TEXT ( str -- )
-   SAME-PARSE
    1 COMPARED +! ;
 
 
@@ -124,23 +104,20 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
 
 : DECLINES ( -- )
    s" 5." SPELLING  s" 1.2.3" SPELLING  s" 1.5e3" SPELLING  s" 12a" SPELLING
-   s" $" SPELLING  s" -" SPELLING  s" " TEXT
-   s" 0.0000000000000000000" SPELLING
-   s" -0.0085031157383406233" SPELLING
-   s" 9223372036854775808.0" SPELLING  s" -9223372036854775808.0" SPELLING ;
+   s" $" SPELLING  s" -" SPELLING ;
 
 
 : SHAPES ( -- )
    s" -$" SPELLING  s" ." SPELLING  s" -." SPELLING  s" -$0" SPELLING
    s" +1" SPELLING  s" --1" SPELLING  s" 0x10" SPELLING
-   s" $aBcDeF" SPELLING  s" $ABCDEF" SPELLING  s" 1 2" TEXT
+   s" $aBcDeF" SPELLING  s" $ABCDEF" SPELLING
    s" $12g" SPELLING  s" -$-1" SPELLING  s" $-1" SPELLING  s" $G" SPELLING
    s" $1.5" SPELLING  s" $.5" SPELLING  s" 1e5" SPELLING  s" ..5" SPELLING
    s" 1..5" SPELLING  s" 1.5." SPELLING  s" 1." SPELLING ;
 
 
-\ Floats: the sign of zero, the fraction and integer-part
-\ bounds, and a wrapped integer part that ends in a bare point.
+\ Floats: the sign of zero, fractions of any length, integer parts past a
+\ cell, and an integer part past a cell that ends in a bare point.
 : FLOATS ( -- )
    s" .5" SPELLING  s" -.5" SPELLING  s" 1.5" SPELLING  s" -1.5" SPELLING
    s" 0.1" SPELLING  s" 123.456" SPELLING  s" -123.456" SPELLING
@@ -149,12 +126,15 @@ create DECIMAL-TEXT F64-TEXT:MAX-BYTES allot
    s" 1.000000000000000000" SPELLING  s" 1.0000000000000000000" SPELLING
    s" 9223372036854775807.5" SPELLING  s" 9223372036854775808.5" SPELLING
    s" -9223372036854775808.5" SPELLING  s" 18446744073709551615.5" SPELLING
-   s" 18446744073709551616.5" SPELLING  s" 99999999999999999999." SPELLING ;
+   s" 18446744073709551616.5" SPELLING  s" 99999999999999999999." SPELLING
+   s" 0.0000000000000000000" SPELLING
+   s" -0.0085031157383406233" SPELLING
+   s" 9223372036854775808.0" SPELLING  s" -9223372036854775808.0" SPELLING ;
 
 
 : SUMMARY ( -- )
    s" interpreter-number: " type COMPARED @ FMT:.INT
-   s"  spellings compared with num-parse, " type REJECTIONS @ FMT:.INT
+   s"  spellings, " type REJECTIONS @ FMT:.INT
    s"  rejected as definition names" type cr ;
 
 

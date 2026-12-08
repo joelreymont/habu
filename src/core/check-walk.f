@@ -3121,7 +3121,7 @@ private
 : PARSES-DECL-CHECK ( str str str bool -- n n n ^n )
    {: ks:str ts:str cs:str bad:bool :}
    ts STR:LEN 0= IF ks ts PARSES-NO-TARGET PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
-   cs num-parse {: v:n flt:bool ok:bool :}
+   cs NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok 0=  flt or  v 0 <  or IF ks ts PARSES-COUNT PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
    bad IF ks ts PARSES-LIST PARSES-REJECT 0 0 0 NULL-PTR EXIT THEN
    ks ts PARSES-TARGET {: sym:n eff1:n rec:^ :}

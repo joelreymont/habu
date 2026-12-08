@@ -1,21 +1,18 @@
 \ numeral.f - READ reads a token: an optional `-`, an optional `$` for radix 16
 \ with digits a-f and A-F, then digits. A radix-10 token may end in one `.` and
 \ one or more digits, which makes it a float; its value is then the double's
-\ bits. A token of that shape can still be out of range, and the interpreter
-\ then reports it undefined without looking it up as a name. Its digits may not
-\ carry past 2^64 - 1. A decimal integer's magnitude is at most MAX-N, or 2^63
-\ when negative; a hex integer keeps all 64 bits and negates modulo 2^64. A
-\ float's integer part is at most MAX-N and its fraction at most 18 digits.
-\
-\ A float's exact value, the integer plus the fraction's remainder, is
-\ normalized to 53 retained bits and rounded once to nearest, ties to even; the
-\ sign applies even to zero.
+\ bits. An integer's digits may not carry past 2^64 - 1. A decimal integer's
+\ magnitude is at most MAX-N, or 2^63 when negative; a hex integer keeps all 64
+\ bits and negates modulo 2^64. A float of any length is the double nearest its
+\ decimal value, ties to even, the sign applying even to zero; one that rounds
+\ past the largest double is out of range.
 
 package NUMERAL
 private
 
 $7FFFFFFFFFFFFFFF constant MAX-N
 $8000000000000000 constant MIN-N
+$7FF0000000000000 constant INFINITE
 
 
 : DIGIT ( n n -- n bool ) {: c:n radix:n :}
@@ -58,19 +55,6 @@ $8000000000000000 constant MIN-N
    hi lo ?do a i + c@ radix DIGIT drop radix INT-STEP loop ;
 
 
-\ The fraction stays below the scale, so bounding the scale by MAX-N / 10 (18
-\ digits) keeps both in a signed cell; past it the latch rejects the token.
-: FRAC-STEP ( n n bool n -- n n bool ) {: frac:n scale:n wrapped:bool d:n :}
-   frac 10 * d +
-   scale 10 *
-   scale MAX-N 10 / > wrapped or ;
-
-
-: FRACTION ( ^u8 n n bool -- n n bool ) {: a:^ lo:n hi:n wrapped:bool :}
-   0 1 wrapped
-   hi lo ?do a i + c@ 10 DIGIT drop FRAC-STEP loop ;
-
-
 : FRACTION? ( str n n -- bool ) {: s:str dot:n radix:n :}
    radix 10 <> if false exit then
    s dot [char] . AT? 0= if false exit then
@@ -96,47 +80,6 @@ $8000000000000000 constant MIN-N
    int neg if negate then false true false ;
 
 
-\ With frac < scale <= 10^18, doubling the remainder always fits a cell. Every
-\ admitted nonzero value is at least 10^-18: none is subnormal.
-: FLOAT-LEFT-STEP ( n n n n -- n n n n )
-   {: sig:n rem:n scale:n exp:n :}
-   rem 2 * {: twice:n :}
-   twice scale >= if
-      sig 2 * 1+ twice scale - scale exp 1-
-   else
-      sig 2 * twice scale exp 1-
-   then ;
-
-: FLOAT-RIGHT-STEP ( n n n bool -- n n n bool )
-   {: sig:n exp:n guard:n sticky:bool :}
-   sig 1 rshift exp 1+ sig 1 and sticky guard 0<> or ;
-
-: FLOAT-ROUND ( n n n bool -- n )
-   {: sig:n exp:n guard:n sticky:bool :}
-   sig guard 0<> sticky sig 1 and 0<> or and if 1+ then
-   dup $20000000000000 = if 1 rshift exp 1+ else exp then
-   1023 + 52 lshift swap $FFFFFFFFFFFFF and or ;
-
-: FLOAT-BITS ( n n n -- n )
-   {: int:n frac:n scale:n :}
-   int frac or 0= if 0 exit then
-   int $20000000000000 >= if
-      int 52 0 frac 0<>
-      begin 2over drop $20000000000000 >= while FLOAT-RIGHT-STEP repeat
-      FLOAT-ROUND exit
-   then
-   int frac scale 52
-   begin 2over drop $10000000000000 < while FLOAT-LEFT-STEP repeat
-   {: sig:n rem:n denom:n exp:n :}
-   rem 2 * {: twice:n :}
-   twice denom >= if sig exp 1 twice denom <> else sig exp 0 twice 0<> then
-   FLOAT-ROUND ;
-
-: FLOAT-FINISH ( n n n bool bool -- n bool bool bool )
-   {: int:n frac:n scale:n wrapped:bool neg:bool :}
-   wrapped MAX-N int U< or if OUT-OF-RANGE exit then
-   int frac scale FLOAT-BITS
-   neg if MIN-N or then true true false ;
 
 
 \ An optional `-`, then an optional `$` for radix 16: the index after them,
@@ -145,6 +88,29 @@ $8000000000000000 constant MIN-N
    s 0 [char] - AT? {: neg:bool :}
    neg if 1 else 0 then {: idx:n :}
    s idx [char] $ AT? if idx 1+ neg 16 else idx neg 10 then ;
+
+
+\ A work area of its own for each read: a static one would be shared by every
+\ task.
+: WORK-AREA ( -- ^u8 )
+   F64-DECIMAL:WORK-BYTES dup map-anon 0 <> if
+      drop s" a float literal" REJECTION:MAP-PASS
+   then nip ;
+
+
+: DECIMAL-BITS ( str -- n ) {: text:str :}
+   WORK-AREA {: area:^ :}
+   text 0 area CELL-VIEW F64-DECIMAL:BITS
+   area F64-DECIMAL:WORK-BYTES munmap 0< if
+      s" numeral: unmapping this read's own work area failed"
+      EXIT-STATUS:SYSTEM die
+   then ;
+
+
+: FLOAT ( str bool -- n bool bool bool ) {: text:str neg:bool :}
+   text DECIMAL-BITS {: bits:n :}
+   bits INFINITE = if OUT-OF-RANGE exit then
+   bits neg if MIN-N or then true true false ;
 
 public
 
@@ -155,9 +121,10 @@ public
    s PREFIX {: lo:n neg:bool radix:n :}
    lo s STR:LEN >= if NOT-NUMBER exit then
    s lo radix RUN-END {: dot:n :}
-   s STR:DATA lo dot radix INTEGER {: int:n wrapped:bool :}
-   dot s STR:LEN = if int wrapped neg radix INT-FINISH exit then
+   dot s STR:LEN = if
+      s STR:DATA lo dot radix INTEGER neg radix INT-FINISH exit
+   then
    s dot radix FRACTION? 0= if NOT-NUMBER exit then
-   int  s STR:DATA dot 1+ s STR:LEN wrapped FRACTION  neg FLOAT-FINISH ;
+   s lo s STR:LEN lo - STR:SLICE neg FLOAT ;
 
 ;package

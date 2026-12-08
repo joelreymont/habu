@@ -964,7 +964,7 @@ EXPORT CHECKER-OVERLAY:VALUE
 \ A count token's value and true: an integer literal or the value of the
 \ constant it binds; false for anything else.
 : COUNT-VALUE ( str -- n bool ) {: s:str :}
-   s num-parse {: v:n flt:bool ok:bool :}
+   s NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok IF v flt 0= EXIT THEN
    s COUNT-REC VALUE ;
 EXPORT CHECKER-OVERLAY:UNSTATED?
@@ -973,7 +973,7 @@ EXPORT CHECK:UNSEEN-COVERS?
 \ `constant` whose source states none, or nothing yet under an unseen mark.
 : COUNT-LATER? ( str -- bool ) {: s:str :}
    OUTCOME-NAMES @ 0= IF NO EXIT THEN
-   s num-parse nip nip IF NO EXIT THEN
+   s NUMERAL:READ drop nip nip IF NO EXIT THEN
    s COUNT-REC {: rec:^ :}
    rec UNSTATED? IF YES EXIT THEN
    rec NULL-PTR =  s UNSEEN-COVERS?  and ;

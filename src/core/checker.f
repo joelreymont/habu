@@ -7298,7 +7298,7 @@ private
 96 constant MD-LOCAL-ENDED   \ a built definition read a local whose block ended (LOCAL-ENDED)
 97 constant MD-LOCAL-STRAY   \ a built definition appended a local outside a `{:` group (LOCAL-STRAY)
 98 constant MD-LOCAL-UNBOUND \ a built definition read a local no group bound before it (ITEM-LOCAL-REF)
-99 constant MD-LITERAL-RANGE \ a number token does not fit in a cell (LITERAL-TOK?); REJECTION:LITERAL-RANGE writes its record
+99 constant MD-LITERAL-RANGE \ a number token is out of range (LITERAL-TOK?); REJECTION:LITERAL-RANGE writes its record
 100 constant MD-FAM-AMBIG    \ match family token is a bare tail two used packages make public
 101 constant MD-MEMBER-TOP   \ a generic member's word at top level runs with its declared number, which the receiver's instance moves (TFAM-MEMBER-STEP?)
 112 constant MD-CATCH-TOP    \ a top-level `catch` of a body that changes the stack (CATCH-RESHAPE-REJECT)
@@ -9794,8 +9794,8 @@ variable NPBAD-TERM          \ resolved sealed-family term (kind 0), for family 
        1 + REPEAT drop THEN
    NRES @ ;
 
-\ Float literal shape -?d*.d+, the engine's; num-parse admits, so overflowed
-\ decimals stay claimed.
+\ Float literal shape -?d*.d+ alone: a decimal out of range keeps the shape,
+\ so it stays claimed.
 : FLODIG-CHAR ( n bool u8 -- n bool )
    {: dots:n valid:bool c:u8 :}
    c 46 = IF dots 1 + valid dots 0= and EXIT THEN
@@ -11247,7 +11247,7 @@ variable ROOT-SET-W
    {: ts:str :}
    NEXT-SIG-TOK {: t:str :}
    t STR:LEN 0 = IF ts SGBAD-SYNTAX! 0 EXIT THEN
-   t num-parse {: v:n flt:bool ok:bool :}
+   t NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok  flt 0=  and  v 0 >=  and  v XFER-MASK-ALL <=  and IF v EXIT THEN
    t SGBAD-SYNTAX!  0 ;
 
@@ -11275,7 +11275,7 @@ variable ROOT-SET-W
    {: ts:str :}
    SIG-PASS @ 0 <> IF ts SGBAD-SYNTAX! THEN
    NEXT-SIG-TOK {: t:str :}
-   t num-parse {: v:n flt:bool ok:bool :}
+   t NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok  flt 0=  and  v 0 >  and  v 1 PASS-OUTS PASS-BITS * lshift <  and
    IF v SIG-PASS ! ELSE t SGBAD-SYNTAX! THEN ;
 
@@ -11351,7 +11351,7 @@ variable ROOT-SET-W
    {: ts:str cs:str through:bool :}
    SIG-PARSES @ 0 < 0= IF ts SGBAD-SYNTAX! EXIT THEN
    cs STR:LEN 0 = IF ts SGBAD-SYNTAX! EXIT THEN
-   cs num-parse {: v:n flt:bool ok:bool :}
+   cs NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok 0=  flt or  v 0 <  or IF cs SGBAD-SYNTAX! EXIT THEN
    through IF
       SIG-TERMS {: l:str :}
@@ -11365,7 +11365,7 @@ variable ROOT-SET-W
 : SIG-PARSES-ROW? ( str -- bool )
    {: ts:str :}
    NEXT-SIG-TOK {: c:str :}
-   c num-parse {: v:n flt:bool ok:bool :}
+   c NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok 0= IF c PK! RES-FALSE EXIT THEN
    ts c RES-FALSE SIG-PARSES-TAG RES-TRUE ;
 
@@ -11383,7 +11383,7 @@ variable ROOT-SET-W
    {: ts:str :}
    NEXT-SIG-TOK {: c:str :}
    c STR:LEN 0 = IF ts SGBAD-SYNTAX! 0 EXIT THEN
-   c num-parse {: v:n flt:bool ok:bool :}
+   c NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok 0=  flt or  v 1 < or  v SQUOT-N @ > or IF c SGBAD-SYNTAX! 0 EXIT THEN
    v ;
 
@@ -19804,7 +19804,7 @@ EXPORT CHECKER-OVERLAY:VALUE
 : COUNT-OK? ( str str n -- bool )
    {: ns:str s:str width:n :}
    s STR:LEN 0= IF ns ns STG-NO-COUNT CHECKER-STORAGE-REJECT RES-FALSE EXIT THEN
-   s num-parse {: v:n flt:bool ok:bool :}
+   s NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    flt 0= ok and IF v RES-TRUE ELSE s scope-find drop drop drop VALUE THEN
    {: c:n known:bool :}
    known IF
@@ -21905,12 +21905,12 @@ variable TCLOSE  variable TBEST  variable TREACH
 \ A literal's value as the engine parses it (a real's bits).
 : FLOAT-LITERAL-ADMITTED? ( str -- n bool )
    {: s:str :}
-   s num-parse {: v:n flt:bool ok:bool :}
+   s NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    v  flt ok and ;
 
 : INTEGER-LITERAL-ADMITTED? ( str -- n bool )
    {: s:str :}
-   s num-parse {: v:n flt:bool ok:bool :}
+   s NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    v  flt 0= ok and ;
 
 \ Whether the walk reads the engine's body text, whole or a prefix of it.
@@ -21962,12 +21962,12 @@ EXPORT CHECKER-TAPE:K-INT
 
 EXPORT CHECKER-TAPE:K-REAL
 
-\ A token with a number's shape whose value does not fit in a cell, which the
-\ load cannot compile either.
+\ A token with a number's shape whose value is out of range, which the load
+\ cannot compile either.
 : LITERAL-RANGE? ( str -- bool )
    {: s:str :}
    s ALLDIG?  s FLODIG?  or 0= IF RES-FALSE EXIT THEN
-   s num-parse nip nip 0= ;
+   s NUMERAL:READ drop nip nip 0= ;
 
 : LITERAL-TOK? ( str -- bool )
    {: s:str :}

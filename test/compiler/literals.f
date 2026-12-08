@@ -22,12 +22,12 @@ package LITERALS-TEST
 
 
 : PARSED= ( str n -- ) {: src:str want:n :}
-   src num-parse {: got:n flt:bool ok:bool :}
+   src NUMERAL:READ drop {: got:n flt:bool ok:bool :}
    ok TTRUE flt TFALSE got want T= ;
 
 
 : REJECTED ( str -- )
-   num-parse {: got:n flt:bool ok:bool :}
+   NUMERAL:READ drop {: got:n flt:bool ok:bool :}
    ok TFALSE flt TFALSE got 0 T= ;
 
 
@@ -102,9 +102,9 @@ package LITERALS-TEST
 500 constant LITERAL-CASES
 $FFFFFFFFFFFFF constant FRACTION
 $8000000000000000 constant MINUS-ZERO
-\ 2^-6, the least power of two over 0.01
-1017 constant LOW-EXP
-69 constant EXPS        \ to 2^62, the greatest under 2^63
+\ Biased exponents 0, zero and subnormals, to 2046, the largest finite's
+0 constant LOW-EXP
+2047 constant EXPS
 17 constant SCI-DIGITS
 TYPED-VARIABLE LITERAL-RUN PROP:config
 variable NAMES
@@ -137,9 +137,8 @@ variable EXP
    2049 PROP:RND%  2 PROP:RND% 0<> if negate then
    s>f IEEE754:F64>BITS ;
 
-\ A double a float literal can name: the reader takes a
-\ whole part below 2^63 and at most 18 digits after the
-\ point, so magnitude 0 or 0.01 to 2^63.
+\ A double a float literal can name: the reader takes any
+\ finite double.
 : FLOAT-BITS ( -- n )
    8 PROP:RND% {: k:n :}
    k 0 = if SMALL-REAL exit then

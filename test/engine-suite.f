@@ -26,14 +26,14 @@ package ENGINE-SUITE
 1 constant OWNER-PUBLIC-WID
 2 constant OWNER-PRIVATE-WID
 
-: NUM-WID-HIDDEN? ( n -- bool )
-   s" (NUM)" swap search-wl 0= ;
+: HELPER-WID-HIDDEN? ( n -- bool )
+   s" (FLUSHTO)" swap search-wl 0= ;
 
 public
 
-: NUM-HIDDEN? ( -- bool )
-   OWNER-PUBLIC-WID NUM-WID-HIDDEN?
-   OWNER-PRIVATE-WID NUM-WID-HIDDEN? and ;
+: HELPER-HIDDEN? ( -- bool )
+   OWNER-PUBLIC-WID HELPER-WID-HIDDEN?
+   OWNER-PRIVATE-WID HELPER-WID-HIDDEN? and ;
 
 ;package
 
@@ -43,8 +43,8 @@ s" E-SEAL-WORDLIST" 0 search-wl 0 T=
 s" E-BAD-TAG" 0 search-wl 0 T=
 s" E-CODE-CERT" 0 search-wl 0 T=
 s" private engine helpers absent from the public wordlist" T-LABEL
-s" (NUM)" 0 search-wl 0 T=
-ENGINE-SUITE:NUM-HIDDEN? TTRUE
+s" (FLUSHTO)" 0 search-wl 0 T=
+ENGINE-SUITE:HELPER-HIDDEN? TTRUE
 
 5 dup * 25 T=
 1 2 3 rot + + 6 T=

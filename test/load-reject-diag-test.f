@@ -622,6 +622,19 @@ undefine include
       BODY-REJECT-AT
    ERR$ s" = range: a cell holds `-9223372036854775808` to `9223372036854775807`" STR:CONTAINS? TTRUE ;
 
+\ A float literal that rounds past the largest double is rejected as a literal
+\ with a double's range.
+: TEST-BIG-FLOAT ( -- )
+   s" a float literal past the largest double is rejected as a literal" T-LABEL
+   SB-RESET  s" : LRD-HUGE ( -- r ) 1" SB-APPEND
+   309 0 ?do [char] 0 SB-APPEND-C loop  s" .0 ;" SB-APPEND
+   BODY$ SB$ FS:WRITE-ALL
+   BODY$ RUN
+   s" error[E-LITERAL-RANGE]: the number `10" s" :1:21" BODY-REJECT-AT
+   ERR$ s" 0.0` is out of range" STR:CONTAINS? TTRUE
+   ERR$ s" ^ rounds past the largest double" STR:CONTAINS? TTRUE
+   ERR$ s" = range: a number with a `.` holds a magnitude up to the largest double, about 1.7976931348623157 * 10^308" STR:CONTAINS? TTRUE ;
+
 \ A rejected generic word keeps `t` under `^` storing any type, so a caller
 \ binding it to a two-cell record is not rejected too. Only
 \ `tools/check.f --all-errors` goes on to check the caller.
@@ -1935,6 +1948,7 @@ variable LONG-U
    TEST-IMM-TRUSTED
    TEST-UNSOURCED-RECORD
    TEST-BIG-LITERAL
+   TEST-BIG-FLOAT
    TEST-REJECTED-STORED
    TEST-SECTION-CLASH
    TEST-CONSTRUCT-WIDE-AT

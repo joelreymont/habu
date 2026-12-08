@@ -1405,25 +1405,30 @@ public
    S\" `s\"`" EMIT-STR  s" , which has no count byte" EMIT-STR ;
 
 private
-\ The range the form of the number token t tu reads: a `$` one's, one with a
-\ `.`, or a decimal integer's.
+\ The range the form of the number token t tu reads: a `$` one's, a double's
+\ for one with a `.`, or a decimal integer's.
 : RANGE-NOTE ( str -- ) {: t:str :}
    s" range" NOTE
    t 36 BYTE-AT t STR:LEN < IF
       s" a cell holds `$0` to `$FFFFFFFFFFFFFFFF`" EMIT-STR EXIT
    THEN
    t 46 BYTE-AT t STR:LEN < IF
-      s" a number with a `.` holds a whole part up to `9223372036854775807` and at most 18 digits after the `.`" EMIT-STR EXIT
+      s" a number with a `.` holds a magnitude up to the largest double, about 1.7976931348623157 * 10^308" EMIT-STR EXIT
    THEN
    s" a cell holds `-9223372036854775808` to `9223372036854775807`" EMIT-STR ;
 public
 
-\ The number token t tu does not fit in a cell. It is written through its
-\ help, and the caller stops or keeps it.
+\ The number token t tu does not fit in a cell, or with a `.` rounds past the
+\ largest double. It is written through its help; the caller stops or keeps it.
 : LITERAL-RANGE ( str -- ) {: t:str :}
    s" E-LITERAL-RANGE" OPEN
    s" the number `" EMIT-STR  t EMIT-STR  s" ` is out of range" EMIT-STR
-   t AT  s" does not fit in a cell" EMIT-STR
+   t AT
+   t 46 BYTE-AT t STR:LEN < IF
+      s" rounds past the largest double" EMIT-STR
+   ELSE
+      s" does not fit in a cell" EMIT-STR
+   THEN
    t RANGE-NOTE
    HELP  s" write a number in that range" EMIT-STR ;
 

@@ -114,7 +114,7 @@ public
    FPL A64ICODE:LABEL@ A64ICODE:LBL,  FP-EMIT  A64ICODE:RET,  FP-END ;
 
 \ label ids (forward refs)
-variable LFIND  variable LNUM  variable LDICT
+variable LFIND  variable LDICT
 variable LTOK  variable LFLUSH variable LFLUSHTO variable LNCOUNT
 \ The process-exit trampoline, declared here because BDIE below calls it.
 variable LEXITHOOK
@@ -312,18 +312,6 @@ variable FIND-MATCH
 variable FIND-INL
 variable FIND-MISS
 variable FIND-FOUND
-variable NUM-DONE
-variable NUM-NDOLL
-variable NUM-NOHEX
-variable NUM-LOOP
-variable NUM-OK
-variable NUM-GOTD
-variable NUM-ND
-variable NUM-NUC
-variable NUM-NDOT
-variable NUM-ISFRAC
-variable NUM-FRAC-NEXT
-variable NUM-LINT
 
 : LINUX-SPAWN-FAIL-N ( n -- )
    0 swap 0 ADDI,
@@ -3864,26 +3852,6 @@ package ENGINE-EMIT
    PARSE-DONE LABEL@ LBL, ;
 ;package
 
-\ num-parse ( ^u8 n -- n bool bool ): the engine's own number reader, the
-\ LNUM routine. x11 is the value (a double's bits for a float), x2 whether it
-\ read a float, x12 whether it read a number. A rejected spelling answers zero
-\ (the two ANDs): a syntax miss stops at the first unreadable byte (`12a`
-\ leaves 12) and an over-bound literal ends with x12 false.
-package ENGINE-EMIT
-public
-
-: BNUMPARSE ( -- )
-   B G-POP  A G-POP
-   2 0 MOVZ,
-   LNUM LABEL@ BL,
-   12 0 CMPI,  12 C-NE CSET,  12 SP 12 SUB,
-   2 0 CMPI,   2 C-NE CSET,   2 SP 2 SUB,
-   2 2 12 AND,
-   C C 12 AND,
-   C G-PUSH  2 G-PUSH  12 G-PUSH ;
-
-;package
-
 package ENGINE-EMIT
 : EMIT-ARITH-PRIMS ( -- )
    s" +"    ['] B+    FPRIM-L   s" -"    ['] B-    FPRIM-L   s" *"    ['] B*    FPRIM-L
@@ -3942,7 +3910,6 @@ package ENGINE-EMIT
    s" execute-floor" ['] BEXECFLOOR FPRIM
    s" create" ['] BCREATE FPRIM
    s" parse-name" ['] BPARSE-NAME FPRIM
-   s" num-parse" ['] ENGINE-EMIT:BNUMPARSE FPRIM
    s" evaluate" ['] B-EVAL FPRIM-L
    s" evaluate-range" ['] B-EVAL-RANGE FPRIM-L
    s" literal" ['] B-LITERAL FPRIM-L
@@ -4888,149 +4855,6 @@ private
       \ match returns from FIND-HMATCH - so the parked pointer is this call's.
       FIND-FOUND LABEL@ LBL,  5 17 0 ADDI,  RET,
       FIND-MISS LABEL@ LBL,   5 0 MOVZ,  RET, ;
-
-: C-NUM-INIT-REGS ( -- )
-   11 0 MOVZ,  13 1 MOVZ,  14 0 MOVZ,  12 0 MOVZ,  6 10 MOVZ,
-   16 0 MOVZ,  17 0 MOVZ, ;                                  \ overflow latch, final literal rejection
-
-: C-NUM-SIGN ( -- )
-   10 NUM-DONE LABEL@ CBZ,
-   15 9 0 LDRB,  15 45 CMPI,  C-NE NUM-NDOLL LABEL@ BCOND,
-      13 0 MOVN,  14 1 MOVZ,
-   NUM-NDOLL LABEL@ LBL,
-   14 10 CMP,  C-GE NUM-DONE LABEL@ BCOND, ;
-
-: C-NUM-BASE ( -- )
-   5 9 14 ADD,  15 5 0 LDRB,  15 36 CMPI,  C-NE NUM-NOHEX LABEL@ BCOND,
-      6 16 MOVZ,  14 14 1 ADDI,
-   NUM-NOHEX LABEL@ LBL,
-   2 0 MOVZ,
-   14 10 CMP,  C-GE NUM-DONE LABEL@ BCOND, ;
-
-: C-NUM-DOT ( -- )
-   15 46 CMPI,  C-NE NUM-NDOT LABEL@ BCOND,                      \ '.' -> frac mode
-      6 10 CMPI,  C-NE NUM-DONE LABEL@ BCOND,                    \ only base 10
-      2 NUM-DONE LABEL@ CBNZ,                                    \ second dot -> fail
-      2 1 MOVZ,  4 0 MOVZ,  3 1 MOVZ,                           \ frac=0 scale=1
-      14 14 1 ADDI,  NUM-LOOP LABEL@ B,
-   NUM-NDOT LABEL@ LBL, ;
-
-: C-NUM-DIGIT ( -- )
-   15 48 CMPI,  C-LT NUM-DONE LABEL@ BCOND,
-   15 57 CMPI,  C-GT NUM-ND LABEL@ BCOND,
-      7 15 48 SUBI,  NUM-GOTD LABEL@ B,
-   NUM-ND LABEL@ LBL,
-   6 16 CMPI,  C-NE NUM-DONE LABEL@ BCOND,
-   15 97 CMPI,  C-LT NUM-NUC LABEL@ BCOND,  15 102 CMPI,  C-GT NUM-DONE LABEL@ BCOND,
-      7 15 87 SUBI,  NUM-GOTD LABEL@ B,
-   NUM-NUC LABEL@ LBL,
-   15 65 CMPI,  C-LT NUM-DONE LABEL@ BCOND,  15 70 CMPI,  C-GT NUM-DONE LABEL@ BCOND,
-      7 15 55 SUBI, ;
-
-: C-NUM-INT-STEP ( -- )
-   5 0 MOVN,  5 5 7 SUB,                                    \ unsigned cell limit minus this digit
-   8 5 6 UDIV,  11 8 CMP,  5 C-HI CSET,  16 16 5 ORR,
-   11 11 6 MUL,  11 11 7 ADD,
-   14 14 1 ADDI,  NUM-LOOP LABEL@ B, ;
-
-: C-NUM-FRAC-STEP ( -- )
-   5 $7FFFFFFFFFFFFFFF LIT64,  5 5 7 SUB,
-   8 10 MOVZ,  5 5 8 UDIV,  4 5 CMP,  5 C-GT CSET,  16 16 5 ORR,
-   5 $0CCCCCCCCCCCCCCC LIT64,  3 5 CMP,  5 C-GT CSET,  16 16 5 ORR,
-   16 NUM-FRAC-NEXT LABEL@ CBNZ,
-   5 10 MOVZ,  4 4 5 MUL,  4 4 7 ADD,  3 3 5 MUL,
-   NUM-FRAC-NEXT LABEL@ LBL,
-   14 14 1 ADDI,  NUM-LOOP LABEL@ B, ;
-
-: C-NUM-FLOAT-FINISH ( -- )
-   \ x15 is the last consumed character; overflow can leave the scale at one.
-   15 46 CMPI,  C-EQ NUM-DONE LABEL@ BCOND,                     \ "1." (no frac digits) -> ordinary word
-   5 $7FFFFFFFFFFFFFFF LIT64,  11 5 CMP,  5 C-HI CSET,
-   17 16 5 ORR,  17 NUM-DONE LABEL@ CBNZ,                      \ a complete decimal owns its range rejection
-   LBL LBL LBL LBL LBL LBL LBL
-   {: left:label right:label shift:label ready:label round:label pack:label sign:label :}
-   \ x11 significand, x4 exact remainder, x3 scale; x6 exponent,
-   \ x7 guard and x8 sticky. The remainder is below 10^18 throughout.
-   5 11 4 ORR,  5 sign CBZ,                                    \ preserve signed zero
-   6 52 MOVZ,
-   5 $20000000000000 LIT64,  11 5 CMP,  C-LT left BCOND,
-   4 0 CMPI,  8 C-NE CSET,  7 0 MOVZ,
-   right LBL,
-      8 8 7 ORR,  7 11 1 ANDI,  11 11 1 LSRI,  6 6 1 ADDI,
-      11 5 CMP,  C-GE right BCOND,
-   round B,
-   left LBL,
-   5 $10000000000000 LIT64,
-   shift LBL,
-      11 5 CMP,  C-GE ready BCOND,
-      11 11 1 LSLI,  4 4 1 LSLI,
-      4 3 CMP,  14 C-GE CSET,
-      11 11 14 ADD,  15 14 3 MUL,  4 4 15 SUB,
-      6 6 1 SUBI,  shift B,
-   ready LBL,
-   4 4 1 LSLI,  4 3 CMP,  7 C-GE CSET,
-   14 7 3 MUL,  4 4 14 SUB,  4 0 CMPI,  8 C-NE CSET,
-   round LBL,
-   7 pack CBZ,
-   14 11 1 ANDI,  14 14 8 ORR,  14 pack CBZ,                  \ ties retain an even low bit
-   11 11 1 ADDI,
-   5 $20000000000000 LIT64,  11 5 CMP,  C-NE pack BCOND,
-      11 11 1 LSRI,  6 6 1 ADDI,                              \ rounding carried out of 53 bits
-   pack LBL,
-   6 6 1023 ADDI,  6 6 52 LSLI,
-   11 11 $FFFFFFFFFFFFF ANDI,  11 11 6 ORR,
-   sign LBL,
-   13 13 63 LSRI,  13 13 63 LSLI,  11 11 13 ORR,
-   12 1 MOVZ,  RET, ;
-
-: C-NUM-INT-FINISH ( -- )
-   LBL {: bounded:label :}
-   17 16 0 ADDI,
-   6 10 CMPI,  C-NE bounded BCOND,                             \ hex preserves all 64 bits, with modular negation
-   5 $7FFFFFFFFFFFFFFF LIT64,  8 13 63 LSRI,  5 5 8 ADD,       \ decimal magnitude: INT64_MAX, or 2^63 when negative
-   11 5 CMP,  5 C-HI CSET,  17 17 5 ORR,
-   bounded LBL,
-   17 NUM-DONE LABEL@ CBNZ,                                   \ a complete overflowed integer never becomes a name
-   11 11 13 MUL,  12 1 MOVZ, ;
-
-\ The engine's number reader ( x9=address, x10=length -> x11 value, x2 float?,
-\ x12 read a number? ). It is registered as the sealed (NUM) helper because
-\ `num-parse` (BNUMPARSE) reaches it by a direct BL.
-: EMIT-NUM ( -- )
-   LBL {: end:label :}
-   s" (NUM)" LNUM LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   LNUM LABEL@ LBL,
-   LBL NUM-DONE !
-   LBL NUM-NDOLL !
-   LBL NUM-NOHEX !
-   LBL NUM-LOOP !
-   LBL NUM-OK !
-   LBL NUM-GOTD !
-   LBL NUM-ND !
-   LBL NUM-NUC !
-   LBL NUM-NDOT !
-   LBL NUM-ISFRAC !
-   LBL NUM-FRAC-NEXT !
-   LBL NUM-LINT !
-   C-NUM-INIT-REGS
-   C-NUM-SIGN
-   C-NUM-BASE
-   NUM-LOOP LABEL@ LBL,
-   14 10 CMP,  C-GE NUM-OK LABEL@ BCOND,
-   5 9 14 ADD,  15 5 0 LDRB,
-   C-NUM-DOT
-   C-NUM-DIGIT
-   NUM-GOTD LABEL@ LBL,
-   2 NUM-ISFRAC LABEL@ CBNZ,
-   C-NUM-INT-STEP
-   NUM-ISFRAC LABEL@ LBL,
-   C-NUM-FRAC-STEP
-   NUM-OK LABEL@ LBL,
-   2 NUM-LINT LABEL@ CBZ,
-   C-NUM-FLOAT-FINISH
-   NUM-LINT LABEL@ LBL,  C-NUM-INT-FINISH
-   NUM-DONE LABEL@ LBL,  RET,
-   end LBL, ;
 ;package
 
 package ENGINE-EMIT

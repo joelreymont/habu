@@ -229,7 +229,7 @@ create NL NEWLINE c,
       TOKEN$ UNDEFINED-NAME
    then ;
 
-\ The token reads as a number that does not fit in a cell.
+\ The token reads as a number out of range.
 : NUMBER-RANGE ( -- )
    TOKEN$ REJECTION:LITERAL-RANGE  EXIT-STATUS:REJECTED REJECTION:STOP ;
 

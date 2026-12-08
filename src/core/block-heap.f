@@ -115,8 +115,6 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 
 : TABLE ( -- ^^^heap ) MAIN-REGION BLOCK-HEAP-ABI:TABLE-CELL + >TABLE ;
 
-: YES ( -- bool ) 0 0= ;
-: NO ( -- bool ) 0 0= 0= ;
 
 \ The highest set bit of a nonzero n.
 : LOG2 ( n -- n ) leading-zeros 63 swap - ;
@@ -307,7 +305,7 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 \ read: a failing atomic-cas would take its line exclusive from the holder.
 : CLAIM? ( ^heap -- bool )
    HEAP-CLAIM {: cell:^ :}
-   cell atomic@ UNHELD <> if NO exit then
+   cell atomic@ UNHELD <> if false exit then
    UNHELD HELD cell atomic-cas UNHELD = ;
 
 \ A record the scan claimed, else NULL and the first empty slot: records are
@@ -328,9 +326,9 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
    {: t:^ h:^ from:n :}
    SLOTS from ?do
       i h HEAP-INDEX !
-      NULL-PTR h t i SLOT atomic-cas NULL-PTR = if YES unloop exit then
+      NULL-PTR h t i SLOT atomic-cas NULL-PTR = if true unloop exit then
    loop
-   NO ;
+   false ;
 
 \ A held record.
 : NEW-RECORD ( -- ^heap )
@@ -370,7 +368,7 @@ CAST: >TABLE ( ^u8 -- ^^^heap )
 \ Whether a block is of the heap, the running region's or NULL.
 : MINE? ( ^heap ^block -- bool )
    {: h:^ b:^ :}
-   h NULL-PTR = if NO exit then
+   h NULL-PTR = if false exit then
    h HEAP-INDEX @  b INDEX-OF = ;
 
 : UNCLAIM ( ^heap -- ) UNHELD swap HEAP-CLAIM atomic! ;
@@ -469,16 +467,16 @@ public
 \ bytes zeroed; false leaves it as it was. Another heap's block is not resized.
 : REFIT ( ^u8 n n -- bool )
    {: p:^ old:n new:n :}
-   new MOST > if NO exit then
+   new MOST > if false exit then
    p OWNER {: b:^ :}
    new ROUND {: want:n :}
    OWN@ {: h:^ :}
    h b MINE? {: mine:bool :}
    mine if h b want ABSORB then
-   want b SIZE-OF > if NO exit then
+   want b SIZE-OF > if false exit then
    mine if h b want TRIM then
    new old > if p old + new old - >span ARENA-ZERO then
-   YES ;
+   true ;
 
 
 \ A block of the running region's heap is put; another heap's is pushed on

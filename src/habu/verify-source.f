@@ -1474,7 +1474,7 @@ CTL-RENDERS CTL-NOMINAL or constant MARK-NOMINAL
 \ complete type before it publishes anything.
 : NOMINAL-MARK ( str -- )
    {: s:str :}
-   s num-parse nip nip IF EXIT THEN
+   s NUMERAL:READ drop nip nip IF EXIT THEN
    s STRING-OPENER? IF EXIT THEN
    s MARK-NOMINAL RENDERS-MARK? drop ;
 
@@ -2325,7 +2325,7 @@ EXPORT CHECKER-OVERLAY:UNSTATED?
 \ The value a token gives and true: an integer literal or the value of the
 \ constant it names; false for anything else.
 : STATED-VALUE ( str -- n bool ) {: s:str :}
-   s num-parse {: v:n flt:bool ok:bool :}
+   s NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok IF v flt 0= EXIT THEN
    s scope-find drop drop drop VALUE ;
 
@@ -2337,7 +2337,7 @@ EXPORT CHECKER-OVERLAY:UNSTATED?
 \ A `constant`'s effect from the token before it: a literal's type, the named
 \ constant's (built in or raw, so its text reads back in any scope), else `-- a`.
 : VALUE-EFFECT ( str -- str ) {: s:str :}
-   s num-parse {: v:n flt:bool ok:bool :}
+   s NUMERAL:READ drop {: v:n flt:bool ok:bool :}
    ok IF flt IF s" -- r" ELSE s" -- n" THEN EXIT THEN
    s CONSTANT? IF s TOP-BINDING drop nip RECORD-EFFECT ELSE s" " THEN
    dup STR:LEN 0= IF drop s" -- a" THEN ;
@@ -2397,7 +2397,7 @@ variable TRUSTED-DOES
    TRUSTED-DOES @ LOCAL-TOKEN? or IF EXIT THEN
    TOKEN-A @ TOKEN-U @ >str {: s:str :}
    s s" {:" STR:=  s BODY-PARSER? or  s STRING-OPENER? or IF EXIT THEN
-   s num-parse nip nip IF EXIT THEN
+   s NUMERAL:READ drop nip nip IF EXIT THEN
    s WRAP-CTL-TOK? IF EXIT THEN
    s s" i" STR:=CI  s s" j" STR:=CI or  s s" unloop" STR:=CI or IF EXIT THEN
    s s" is" STR:=CI IF OPERAND drop EXIT THEN
@@ -4029,7 +4029,7 @@ variable FFI-LIT-B                          \ and the newer
 
 : FFI-LITERAL ( str -- )
    {: s:str :}
-   s num-parse {: v:n flt:bool num:bool :}
+   s NUMERAL:READ drop {: v:n flt:bool num:bool :}
    num flt 0= and 0= IF 0 FFI-LIT-N ! EXIT THEN
    FFI-LIT-B @ FFI-LIT-A !  v FFI-LIT-B !
    FFI-LIT-N @ 1+ 2 min FFI-LIT-N ! ;
@@ -4500,7 +4500,7 @@ ENUM definer-arm DERIVE eq
 \ even when no later name uses it, inside an open stretch too.
 : TOP-TOKEN ( str -- )
    {: s:str :}
-   s num-parse nip nip IF EXIT THEN
+   s NUMERAL:READ drop nip nip IF EXIT THEN
    s s" [package]" STR:=CI IF EXIT THEN   \ pushes a name, calls nothing
    s STRING-OPENER? 0= IF TICK-CONTEXT-UNKNOWN THEN
    s NOMINAL-MARK

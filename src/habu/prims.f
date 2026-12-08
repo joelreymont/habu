@@ -782,14 +782,6 @@ EPPRIM: CHECKER-RESOLVE xref-search-wl PE-STR PE-IN PE-N PE-IN  PE-PTR-N PE-OUT 
 EPPRIM: CHECKER-RESOLVE bare-scope-find PE-STR PE-IN
    PE-PTR-N PE-OUT PE-PTR-N PE-OUT PE-PTR-N PE-OUT PE-N PE-OUT ECLOSE-PRIVATE
 EPRIM: parse-name     PE-STR PE-OUT EPRIM;
-\ num-parse ( ^u8 n -- n bool bool ) : the engine's own number reader, over
-\ bytes the caller already holds - the routine the interpret and compile
-\ dispatches call for every literal token. It
-\ answers the value, whether that value is a double's bits, and whether the
-\ bytes were a number at all. A checked stage that has to know what cell a
-\ literal spelling stands for asks this rather than reading the spelling back
-\ with a second decoder.
-EPRIM: num-parse      PE-STR PE-IN  PE-N PE-OUT PE-F PE-OUT PE-F PE-OUT EPRIM;
 \ record-facts! ( n n -- ) offset, index: stores where a record's facts text
 \ lies.
 EPPRIM: CHECK record-facts! PE-N PE-IN PE-N PE-IN ECLOSE-PRIVATE

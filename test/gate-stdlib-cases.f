@@ -323,6 +323,10 @@ SUITE interpreter-number
    test/interpreter-number.f
 ;SUITE
 
+SUITE decimal-literals
+   test/decimal-literals.f
+;SUITE
+
 SUITE compiler-native-eval
    test/compiler/native-eval.f
 ;SUITE

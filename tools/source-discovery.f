@@ -750,7 +750,7 @@ variable SD-TERM-END
    SD-RAW {: coff:n cu:n :}
    kind SD-R-THROUGH = if SD-R-LIST 0= if exit then then
    nu 0= cu 0= or if exit then
-   coff cu SD-TOK$ num-parse {: count:n flt:bool ok:bool :}
+   coff cu SD-TOK$ NUMERAL:READ drop {: count:n flt:bool ok:bool :}
    ok 0= flt or count 0 < or if exit then
    noff noff nu kind SD-R-RECORD {: rec:n :}
    rec 0 < if exit then
