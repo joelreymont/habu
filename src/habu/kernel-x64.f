@@ -4468,6 +4468,7 @@ $8000000000000000 constant SIGN-BIT     \ a double's sign
    s" >=" [: C-GE COMPARE, ;] PRIM
    s" 0=" [: C-E ZERO-COMPARE, ;] PRIM
    s" 0<" [: C-L ZERO-COMPARE, ;] PRIM
+   s" 0<>" [: C-NE ZERO-COMPARE, ;] PRIM
    s" 1+" [: RAX 0 PEEK,  RAX ASM-SINK ENC-INC  RAX TOP!, ;] PRIM
    s" 1-" [: RAX 0 PEEK,  RAX ASM-SINK ENC-DEC  RAX TOP!, ;] PRIM
    s" and" [: PAIR,  RAX RCX ASM-SINK ENC-AND-RR  RAX TOP!, ;] PRIM

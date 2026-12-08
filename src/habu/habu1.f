@@ -1588,6 +1588,9 @@ private
 : B0< ( -- )
    A G-POP  A 0 CMPI,  A C-LT CSET,  A SP A SUB,  A G-PUSH ;
 
+: B0<> ( -- )
+   A G-POP  A 0 CMPI,  A C-NE CSET,  A SP A SUB,  A G-PUSH ;
+
 : B1+ ( -- )
    A G-POP  A A 1 ADDI,  A G-PUSH ;
 
@@ -3888,7 +3891,7 @@ package ENGINE-EMIT
 : EMIT-COMPARE-PRIMS ( -- )
    s" ="    ['] B=    FPRIM-L   s" <>"   ['] B<>   FPRIM-L   s" <"    ['] B<    FPRIM-L
    s" >"    ['] B>    FPRIM-L   s" <="   ['] B<=   FPRIM-L   s" >="   ['] B>=   FPRIM-L
-   s" 0="   ['] B0=   FPRIM-L   s" 0<"   ['] B0<   FPRIM-L
+   s" 0="   ['] B0=   FPRIM-L   s" 0<"   ['] B0<   FPRIM-L   s" 0<>"  ['] B0<>  FPRIM-L
    s" 1+"   ['] B1+   FPRIM-L   s" 1-"   ['] B1-   FPRIM-L
    s" and"  ['] BAND  FPRIM-L   s" or"   ['] BOR   FPRIM-L   s" xor"  ['] BXOR  FPRIM-L
    s" invert" ['] BINV FPRIM-L  s" negate" ['] BNEG FPRIM-L

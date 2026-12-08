@@ -249,12 +249,14 @@ $3A constant COLON-B
 : N-F-PRIM ( n str -- n ) {: a:n ns:str :}
    ns s" 0="  STR:= IF a 0= B>N EXIT THEN
    ns s" 0<"  STR:= IF a 0< B>N EXIT THEN
+   ns s" 0<>" STR:= IF a 0<> B>N EXIT THEN
    ns s" f0=" STR:= IF a s>f f0= B>N EXIT THEN
    ns s" f0<" STR:= IF a s>f f0< B>N EXIT THEN
    s" predicate" ns NO-ARM ;
 
 : N-F-REF ( n str -- n ) {: a:n ns:str :}
    ns s" 0<" STR:= IF a PRIM-REF:ZERO-NEG? B>N EXIT THEN
+   ns s" 0<>" STR:= IF a PRIM-REF:NONZERO? B>N EXIT THEN
    s" predicate reference" ns NO-ARM ;
 
 \ The boolean entries of `and`, `or` and `xor` are separate entries from their

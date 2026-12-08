@@ -219,6 +219,9 @@ public
 : ZERO-NEG? ( n -- bool )               \ 0<
    SIGN-BIT and 0= 0= ;
 
+: NONZERO? ( n -- bool )                \ 0<>
+   0= 0= ;
+
 : EQ ( n n -- bool ) {: a:n b:n :}      \ = ; the difference is zero only for equals
    a b - 0= ;
 

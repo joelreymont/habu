@@ -360,6 +360,14 @@ $4000000000000000                         62  N-N
        MAX-N                               0  N-F
 ;CASES
 
+0 CASES 0<>
+          -1                               1  N-F
+           0                               0  N-F
+           1                               1  N-F
+       MIN-N                               1  N-F
+       MAX-N                               1  N-F
+;CASES
+
 0 CASES =
            3           3                   1  NN-F
            3           4                   0  NN-F
