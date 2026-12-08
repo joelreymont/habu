@@ -1,7 +1,8 @@
 \ json-schema-test.f - schemas through JSON-SCHEMA:COMPILE: the shapes the
 \ consumers register and each rejected schema's text; through
 \ JSON-SCHEMA:COMPILE-ASSERTING: format date, and other formats read past;
-\ values through JSON-SCHEMA:VALID?, each violation's text.
+\ values through JSON-SCHEMA:VALID?, each violation's text, definitions by
+\ $ref among them.
 \ Run: bin/hb --load src/lib/json-schema-test.f
 
 require src/lib/error.f
@@ -35,6 +36,12 @@ package JSON-SCHEMA-TEST
    JSON-SCHEMA:E-SCHEMA REASON:TEXT$ w T$=
    REASON:RELEASE ;
 
+\ The schema is rejected, format asserted, with exactly the text given.
+: ASSERTED-REJECTS ( str str -- ) {: t:str w:str :}
+   [: t [: ASSERTED drop ;] ARENA:WITH ;] JSON-SCHEMA:E-SCHEMA TTHROWSQ
+   JSON-SCHEMA:E-SCHEMA REASON:TEXT$ w T$=
+   REASON:RELEASE ;
+
 : TAKEN ( -- )
    s" COMPILE takes the sapd shape" T-LABEL
    s\" {\"type\":\"object\",\"properties\":{\"filter\":{\"type\":\"string\"},\"top\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":500},\"key\":{\"type\":\"object\",\"additionalProperties\":{\"type\":\"string\"}}},\"required\":[\"filter\"],\"additionalProperties\":false}" ACCEPTS
@@ -48,11 +55,11 @@ package JSON-SCHEMA-TEST
 : REJECTED ( -- )
    s" COMPILE rejects an unknown keyword, listing the keywords" T-LABEL
    s\" {\"type\":\"integer\",\"multipleOf\":2}"
-   s\" 1:19: expected one of `$schema`, `type`, `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `properties`, `required`, `additionalProperties`, `maxProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `anyOf`, `oneOf`, `description`, `title`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `format`, found `\"multipleOf\"`; rename the member to one of those, or remove it"
+   s\" 1:19: expected one of `$schema`, `type`, `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `properties`, `required`, `additionalProperties`, `maxProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `anyOf`, `oneOf`, `description`, `title`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `format`, `$ref`, `$defs`, found `\"multipleOf\"`; rename the member to one of those, or remove it"
    REJECTS
    s" COMPILE rejects `$schema` in a sub-schema" T-LABEL
    s\" {\"items\":{\"$schema\":\"https://json-schema.org/draft/2020-12/schema\"}}"
-   s\" 1:11: expected one of `type`, `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `properties`, `required`, `additionalProperties`, `maxProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `anyOf`, `oneOf`, `description`, `title`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `format`, found `\"$schema\"`; rename the member to one of those, or remove it"
+   s\" 1:11: expected one of `type`, `enum`, `minimum`, `maximum`, `minLength`, `maxLength`, `pattern`, `properties`, `required`, `additionalProperties`, `maxProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `anyOf`, `oneOf`, `description`, `title`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, `$comment`, `format`, `$ref`, found `\"$schema\"`; rename the member to one of those, or remove it"
    REJECTS
    s" COMPILE rejects `$schema` naming another dialect" T-LABEL
    s\" {\"$schema\":\"http://json-schema.org/draft-07/schema#\"}"
@@ -129,6 +136,22 @@ package JSON-SCHEMA-TEST
    s" COMPILE rejects an enum number nested in a value, at the number" T-LABEL
    s\" {\"enum\":[{\"a\":[1,1e99999999999999999999]}]}"
    s\" 1:18: expected `enum` values whose exponents a signed 64-bit cell holds, found `1e99999999999999999999`; write each number with a smaller exponent"
+   REJECTS
+   s" COMPILE rejects a $ref naming no definition" T-LABEL
+   s\" {\"properties\":{\"a\":{\"$ref\":\"#/$defs/b\"}},\"$defs\":{\"c\":{}}}"
+   s\" 1:28: expected `$ref` naming a definition in the root's `$defs`, found `\"#/$defs/b\"`; add the definition it names to `$defs`, or name one `$defs` holds"
+   REJECTS
+   s" COMPILE rejects a $ref of another form" T-LABEL
+   s\" {\"$ref\":\"#/definitions/a\"}"
+   s\" 1:9: expected `$ref` as `#/$defs/` and a definition's name holding no `/`, `~` or `%`, found `\"#/definitions/a\"`; refer to a definition in the root's `$defs` by its name"
+   REJECTS
+   s" COMPILE rejects a $ref beside a keyword that states a rule" T-LABEL
+   s\" {\"type\":\"string\",\"$ref\":\"#/$defs/a\",\"$defs\":{\"a\":{}}}"
+   s\" 1:25: expected `$ref` beside no keyword that states a rule, found `\"#/$defs/a\"`; move the keywords beside it into the definition it names, or remove `$ref`"
+   REJECTS
+   s" COMPILE rejects a definition that judges its own value by itself" T-LABEL
+   s\" {\"$defs\":{\"a\":{\"anyOf\":[{\"type\":\"null\"},{\"$ref\":\"#/$defs/a\"}]}}}"
+   s\" 1:49: expected `$ref` leading to no definition that comes back to itself through `$ref`, `anyOf` and `oneOf` alone, found `\"#/$defs/a\"`; move that definition's `$ref` below `properties`, `additionalProperties` or `items`, or name another definition"
    REJECTS ;
 
 \ Each cell holds a vector, NULL-PTR while it is not made.
@@ -451,6 +474,45 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
    s" : expected a value exactly one schema of `oneOf` takes, found `0`, which schemas [0], [2] and [3] take; send a value only one of them takes"
    FAILS ;
 
+\ Zen's drawing reply schema, its src/document/distill-pdf.f DS-SCHEMA$.
+: DRAWING$ ( -- str )
+   S\" {\qtype\q:\qobject\q,\qadditionalProperties\q:false,\qrequired\q:[\qreadings\q],\qproperties\q:{\qreadings\q:{\qtype\q:\qarray\q,\qitems\q:{\qtype\q:\qobject\q,\qadditionalProperties\q:false,\qrequired\q:[\qn\q,\qmeasure\q,\qrange\q,\qof\q,\qat\q],\qproperties\q:{\qn\q:{\qtype\q:\qinteger\q},\qmeasure\q:{\qenum\q:[\qlength\q,\qwidth\q,\qheight\q,\qdepth\q,\qthickness\q,\qdistance\q,\qangle\q,\qdiameter\q,\qradius\q,\qtolerance\q,\qnumber\q]},\qrange\q:{\qanyOf\q:[{\qtype\q:\qnull\q},{\qtype\q:\qobject\q,\qadditionalProperties\q:false,\qrequired\q:[\qleast\q,\qgreatest\q],\qproperties\q:{\qleast\q:{\qtype\q:\qstring\q},\qgreatest\q:{\qtype\q:\qstring\q}}}]},\qof\q:{\qanyOf\q:[{\qtype\q:\qnull\q},{\q$ref\q:\q#/$defs/one_line\q}]},\qat\q:{\qanyOf\q:[{\qtype\q:\qnull\q},{\q$ref\q:\q#/$defs/one_line\q}]}}}}},\q$defs\q:{\qone_line\q:{\qtype\q:\qstring\q,\qpattern\q:\q^[^\\\\r\\\\n]*\\\\S[^\\\\r\\\\n]*$\q}}}" ;
+
+: TREE$ ( -- str )
+   s\" {\"$ref\":\"#/$defs/tree\",\"$defs\":{\"tree\":{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"name\"],\"properties\":{\"name\":{\"type\":\"string\"},\"kids\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/tree\"}}}}}}" ;
+
+\ The shape of the part of Zen's page reply schema: a definition that
+\ refers to itself through anyOf and items.
+: PARTS$ ( -- str )
+   s\" {\"type\":\"object\",\"required\":[\"parts\"],\"properties\":{\"parts\":{\"type\":\"array\",\"items\":{\"$ref\":\"#/$defs/part\"}}},\"$defs\":{\"part\":{\"anyOf\":[{\"type\":\"integer\",\"minimum\":1},{\"type\":\"object\",\"additionalProperties\":false,\"required\":[\"over\",\"under\"],\"properties\":{\"over\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"$ref\":\"#/$defs/part\"}},\"under\":{\"type\":\"array\",\"minItems\":1,\"items\":{\"$ref\":\"#/$defs/part\"}}}}]}}}" ;
+
+: REFS ( -- )
+   s" VALID? takes Zen's drawing reply, its $defs after its $refs" T-LABEL
+   DRAWING$
+   s\" {\"readings\":[{\"n\":1,\"measure\":\"length\",\"range\":null,\"of\":\"wall\",\"at\":null}]}"
+   PASSES
+   s" VALID? judges a member at a $ref by its definition" T-LABEL
+   DRAWING$
+   s\" {\"readings\":[{\"n\":1,\"measure\":\"length\",\"range\":null,\"of\":5,\"at\":null}]}"
+   s\" .readings[0].of: expected a value one schema of `anyOf` takes, found `5`; meet one of them:\n  [0]: expected a value of type `null`, found `5`; send a value of that type\n  [1]: expected a value of type `string`, found `5`; send a value of that type"
+   FAILS
+   s" VALID? takes a tree a definition states of itself" T-LABEL
+   TREE$ s\" {\"name\":\"a\",\"kids\":[{\"name\":\"b\",\"kids\":[{\"name\":\"c\"}]}]}"
+   PASSES
+   s" VALID? places a violation deep in a recursive definition" T-LABEL
+   TREE$ s\" {\"name\":\"a\",\"kids\":[{\"name\":\"b\",\"kids\":[{\"name\":1}]}]}"
+   s" .kids[0].kids[0].name: expected a value of type `string`, found `1`; send a value of that type"
+   FAILS
+   s" VALID? takes parts a definition nests through anyOf" T-LABEL
+   PARTS$ s\" {\"parts\":[1,{\"over\":[2],\"under\":[{\"over\":[3],\"under\":[4]}]}]}"
+   PASSES
+   s" COMPILE takes a definition that refers to itself below properties alone" T-LABEL
+   s\" {\"$defs\":{\"thing\":{\"anyOf\":[{\"type\":\"string\"},{\"type\":\"object\",\"properties\":{\"in\":{\"$ref\":\"#/$defs/thing\"}}}]}}}" ACCEPTS
+   s" COMPILE-ASSERTING rejects a date format beside a $ref" T-LABEL
+   s\" {\"format\":\"date\",\"$ref\":\"#/$defs/s\",\"$defs\":{\"s\":{\"type\":\"string\"}}}"
+   s\" 1:25: expected `$ref` beside no keyword that states a rule, found `\"#/$defs/s\"`; move the keywords beside it into the definition it names, or remove `$ref`"
+   ASSERTED-REJECTS ;
+
 : DATE$ ( -- str ) s\" {\"type\":\"string\",\"format\":\"date\"}" ;
 
 : DATES ( -- )
@@ -479,7 +541,7 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
    T-RESET
    TAKEN REJECTED
    VIOLATION MAKE
-   SAPD VALUES ARRAYS DEEP DEEP-CHOICES CHOICES DATES
+   SAPD VALUES ARRAYS DEEP DEEP-CHOICES CHOICES REFS DATES
    VIOLATION UNMAKE
    T-REPORT ;
 

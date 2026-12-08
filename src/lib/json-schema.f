@@ -5,18 +5,29 @@
 \ CONTRACT. COMPILE takes one schema object of the 2020-12 dialect. Its
 \ keywords with a rule are type, enum, minimum, maximum, minLength,
 \ maxLength, pattern, properties, required, additionalProperties,
-\ maxProperties, items, minItems, maxItems, uniqueItems, anyOf and oneOf;
-\ description, title, default, examples, deprecated, readOnly, writeOnly,
-\ $comment and format are read past, format as 2020-12's format-annotation
-\ vocabulary reads it by default. COMPILE-ASSERTING reads the same keywords
-\ and asserts format: date, RFC 3339's full-date, is the one format it
-\ judges, a string holding only when it is exactly YYYY-MM-DD naming a day
-\ that exists; it reads any other format past, as 2020-12 lets a checker
-\ that asserts format do, and a `format` that is no string as COMPILE does.
-\ `$schema` stands only at the root and
-\ names https://json-schema.org/draft/2020-12/schema. A sub-schema is an
-\ object; additionalProperties may also be true or false. uniqueItems is
-\ true only beside an `items` whose `type` names scalar types only. Another
+\ maxProperties, items, minItems, maxItems, uniqueItems, anyOf, oneOf, $ref
+\ and $defs; description, title, default, examples, deprecated, readOnly,
+\ writeOnly, $comment and format are read past, format as 2020-12's
+\ format-annotation vocabulary reads it by default. COMPILE-ASSERTING reads
+\ the same keywords and asserts format: date, RFC 3339's full-date, is the
+\ one format it judges, a string holding only when it is exactly YYYY-MM-DD
+\ naming a day that exists; it reads any other format past, as 2020-12 lets
+\ a checker that asserts format do, and a `format` that is no string as
+\ COMPILE does. `$schema` stands only at the root and names
+\ https://json-schema.org/draft/2020-12/schema. `$defs` stands only at the
+\ root, an object mapping each definition's name to its schema. `$ref` may
+\ stand in any schema, beside no keyword that states a rule, as `#/$defs/`
+\ and the name of a definition, the name holding no `/`, `~` or `%`; a value
+\ at it is judged against that definition, which may refer to itself or
+\ another below `properties`, `additionalProperties` or `items`. A `$ref`
+\ leading to a definition that comes back to itself through `$ref`, `anyOf`
+\ and `oneOf` alone is rejected, since a value would be judged against it
+\ without end: COMPILE drops, until none drops, each definition whose own
+\ value no `$ref` judges by a live one, and rejects a `$ref` between two
+\ left live.
+\ A sub-schema is an object; additionalProperties may also be true or
+\ false. uniqueItems is true only beside an `items` whose `type` names
+\ scalar types only. Another
 \ keyword, a value its keyword does not take, or a bound or enum number whose
 \ exponent a signed cell does not hold throws E-SCHEMA through REASON:THROW
 \ with the text `L:C: expected X, found Y; fix`, line and byte column in the
@@ -46,8 +57,9 @@
 \ the lanes take the value's events beside it and end at its last, before
 \ the place reads their verdicts. A failed anyOf or oneOf takes each
 \ failed lane's text into its own, the lane's pieces linked, not copied.
-\ Without $ref each schema node is live at most once per value, so memory
-\ bounds the live lanes.
+\ A schema node is live once per value for each way `$ref`, `anyOf` and
+\ `oneOf` lead to it from the value's node, which COMPILE keeps finite, so
+\ memory bounds the live lanes.
 \ STORAGE CLASS. CALLER-OWNED: the nodes, their name maps, the decoded names
 \ and each pattern's decoded text and program lie in the arena COMPILE or
 \ COMPILE-ASSERTING was given, read-only after it; they borrow the schema
@@ -128,6 +140,7 @@ STRUCTURE node DERIVE addr
    FIELD unique bool
    FIELD any-of nullable<branch>
    FIELD one-of nullable<branch>
+   FIELD ref nullable<node>         \ the definition its `$ref` names
 ;STRUCTURE
 STRUCTURE property DERIVE addr
    FIELD next nullable<property>
@@ -148,14 +161,38 @@ STRUCTURE schema OPAQUE
 
 private
 
-\ What a level reads next: a keyword's name or value, a `properties` member's
-\ name or schema, or an element of its anyOf or oneOf array.
+\ What a level reads next: a keyword's name or value, a `properties` or
+\ `$defs` member's name or schema, or an element of its anyOf or oneOf array.
 ENUM reading keywords value properties member choice ;ENUM
+
+\ definition: one member of the root's `$defs`. live and held serve PRUNE.
+STRUCTURE definition DERIVE addr
+   FIELD next nullable<definition>
+   FIELD node ^node
+   FIELD live bool
+   FIELD held bool
+;STRUCTURE
+
+\ reference: one `$ref`, its value, name and node; from is the definition
+\ whose own value the node judges, if any, and to the one it names.
+STRUCTURE reference DERIVE addr
+   FIELD next nullable<reference>
+   FIELD value JSON:value
+   FIELD name str
+   FIELD node ^node
+   FIELD from nullable<definition>
+   FIELD to nullable<definition>
+;STRUCTURE
 
 \ build: one compile. top is the innermost open level, null outside the
 \ root; skip counts the containers open in a value judged whole at its close.
+\ definitions and references are listed, the references in the text's
+\ order; definition-map maps each definition's name to its address.
 \ level: one open schema object. Root indexes: base of names' first name,
 \ keyword of the keyword or choice being read. name's schema is read next.
+\ definition: the definition whose own value the object judges, below no
+\ `properties`, `additionalProperties` or `items`. ruled: a keyword that
+\ states a rule was read; referred: a `$ref`.
 MUTUAL build level
 STRUCTURE build DERIVE addr
    FIELD arena ^ARENA:arena
@@ -164,6 +201,10 @@ STRUCTURE build DERIVE addr
    FIELD top nullable<level>
    FIELD skip n
    FIELD asserts bool               \ whether format is asserted
+   FIELD definitions nullable<definition>
+   FIELD definition-map ^n
+   FIELD references nullable<reference>
+   FIELD reference-tail ^nullable<reference>
 ;STRUCTURE
 STRUCTURE level DERIVE addr
    FIELD build ^build
@@ -177,6 +218,9 @@ STRUCTURE level DERIVE addr
    FIELD base n
    FIELD keyword n
    FIELD name str
+   FIELD definition nullable<definition>
+   FIELD ruled bool
+   FIELD referred bool
 ;STRUCTURE
 ;MUTUAL
 
@@ -186,6 +230,8 @@ ARENA BRANCHES branch
 ARENA ENTRIES entry
 ARENA BUILDS build
 ARENA LEVELS level
+ARENA DEFINITIONS definition
+ARENA REFERENCES reference
 
 \ ---- rejections ------------------------------------------------------------
 
@@ -405,13 +451,13 @@ $73 constant SCALARS
 \ ---- objects ---------------------------------------------------------------
 
 \ The keywords a root schema takes; KEYWORD reads by the index in this list.
-\ A sub-schema takes the list past `$schema `.
+\ A sub-schema takes the list past `$schema ` and before ` $defs`.
 : ROOT-KEYWORDS$ ( -- str )
-   s" $schema type enum minimum maximum minLength maxLength pattern properties required additionalProperties maxProperties items minItems maxItems uniqueItems anyOf oneOf description title default examples deprecated readOnly writeOnly $comment format" ;
+   s" $schema type enum minimum maximum minLength maxLength pattern properties required additionalProperties maxProperties items minItems maxItems uniqueItems anyOf oneOf description title default examples deprecated readOnly writeOnly $comment format $ref $defs" ;
 
 : KEYWORDS$ ( -- str )
    ROOT-KEYWORDS$ {: all:str :}  s" $schema " STR:LEN {: k:n :}
-   all STR:DATA k +  all STR:LEN k - >str ;
+   all STR:DATA k +  all STR:LEN k - s"  $defs" STR:LEN - >str ;
 
 : NEW-NODE ( ^build -- ^node )
    BUILD-ARENA @ NODES-NEW {: nd:^ :}
@@ -420,19 +466,28 @@ $73 constant SCALARS
    -1 nd NODE-MIN-ITEMS !  -1 nd NODE-MAX-ITEMS !
    nd ;
 
-\ The node of the schema object the walk just opened, its level pushed to
-\ read it over the list, whose first name has root index base.
-: OPEN ( ^build str n -- ^node ) {: b:^ list:str base:n :}
+\ The schema object the walk just opened: its level, in its outer's
+\ definition, read over the list whose first name has root index base.
+: OPEN-LEVEL ( ^build str n -- ^level ) {: b:^ list:str base:n :}
    b BUILD-SCRATCH @ LEVELS-NEW {: lv:^ :}
    b lv LEVEL-BUILD !  b BUILD-TOP @ lv LEVEL-OUTER !
    b NEW-NODE {: nd:^ :}  nd lv LEVEL-NODE !
    nd NODE-PROPERTIES lv LEVEL-PROPERTY-TAIL !
    nd NODE-REQUIRED lv LEVEL-ENTRY-TAIL !  READING-KEYWORDS lv LEVEL-PHASE !
    list lv LEVEL-NAMES !  base lv LEVEL-BASE !
+   false lv LEVEL-RULED !  false lv LEVEL-REFERRED !
+   b BUILD-TOP @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF LEVEL-DEFINITION @ ENDOF
+   ;MATCH lv LEVEL-DEFINITION !
    lv NULLABLE:SOME b BUILD-TOP !
-   nd ;
+   lv ;
 
-: SUB ( ^build -- ^node ) KEYWORDS$ 1 OPEN ;
+: SUB-LEVEL ( ^build -- ^level ) KEYWORDS$ 1 OPEN-LEVEL ;
+
+\ A sub-schema that judges a value inside its outer level's.
+: DEEPER ( ^build -- ^node )
+   SUB-LEVEL {: lv:^ :}  NULLABLE:NONE lv LEVEL-DEFINITION !  lv LEVEL-NODE @ ;
 
 : SUB-FIX$ ( -- str ) s" write a schema object, `{}` for any value" ;
 
@@ -457,11 +512,28 @@ CAST: >PROPERTY ( n -- ^property )
    p NULLABLE:SOME lv LEVEL-PROPERTY-TAIL @ !
    p PROPERTY-NEXT lv LEVEL-PROPERTY-TAIL ! ;
 
+\ A definition's address the map holds.
+CAST: >DEFINITION ( n -- ^definition )
+
+\ The `{` of the schema of the `$defs` member named last; its level, which
+\ judges the definition's own value, is pushed.
+: OPEN-DEFINITION ( ^level -- ) {: lv:^ :}
+   lv LEVEL-BUILD @ {: b:^ :}  b BUILD-SCRATCH @ {: s:^ :}
+   b SUB-LEVEL {: in:^ :}
+   s DEFINITIONS-NEW {: d:^ :}
+   in LEVEL-NODE @ d DEFINITION-NODE !
+   true d DEFINITION-LIVE !  false d DEFINITION-HELD !
+   b BUILD-DEFINITIONS @ d DEFINITION-NEXT !
+   d NULLABLE:SOME b BUILD-DEFINITIONS !
+   d NULLABLE:SOME in LEVEL-DEFINITION !
+   d PTR>N  lv LEVEL-NAME @  b BUILD-DEFINITION-MAP  s NAME-PUT ;
+
 \ The `{` of the schema of the member named last; its level is pushed.
 : OPEN-MEMBER ( ^level -- ) {: lv:^ :}
    lv LEVEL-BUILD @ {: b:^ :}
    READING-PROPERTIES lv LEVEL-PHASE !
-   b SUB {: child:^ :}
+   lv LEVEL-KEYWORD @ 28 = if lv OPEN-DEFINITION exit then
+   b DEEPER {: child:^ :}
    b BUILD-ARENA @ PROPERTIES-NEW {: p:^ :}
    lv LEVEL-NAME @ p PROPERTY-NAME !  child p PROPERTY-NODE !
    p lv APPEND-PROPERTY
@@ -549,7 +621,7 @@ CAST: >PROPERTY ( n -- ^property )
 \ The `{` of an alternative; its level is pushed and its branch appended.
 : OPEN-BRANCH ( ^level -- ) {: lv:^ :}
    lv LEVEL-BUILD @ {: b:^ :}
-   b SUB {: child:^ :}
+   b SUB-LEVEL LEVEL-NODE @ {: child:^ :}
    b BUILD-ARENA @ BRANCHES-NEW {: br:^ :}
    child br BRANCH-NODE !
    br lv APPEND-BRANCH ;
@@ -582,24 +654,175 @@ CAST: >PROPERTY ( n -- ^property )
    then
    READING-KEYWORDS lv LEVEL-PHASE ! ;
 
+\ ---- references ------------------------------------------------------------
+
+: REF-PREFIX$ ( -- str ) s" #/$defs/" ;
+
+: REF-EXPECTED$ ( -- str )
+   s" `$ref` as `#/$defs/` and a definition's name holding no `/`, `~` or `%`" ;
+
+: REF-FIX$ ( -- str )
+   s" refer to a definition in the root's `$defs` by its name" ;
+
+\ The name of the definition the reference text names, empty when the text
+\ is of another form.
+: REF-NAME ( str -- str ) {: t:str :}
+   t REF-PREFIX$ STR:STARTS-WITH? 0= if s" " exit then
+   REF-PREFIX$ STR:LEN {: k:n :}
+   t k  t STR:LEN k -  STR:SLICE {: ns:str :}
+   ns [char] / STR:COUNT-CHAR  ns [char] ~ STR:COUNT-CHAR +
+   ns [char] % STR:COUNT-CHAR +  0<> if s" " exit then
+   ns ;
+
+\ The level's `$ref`, listed to bind once the walk has read every
+\ definition; from is the level's definition.
+: REF-RULE ( JSON:value ^level -- ) {: v lv:^ :}
+   v JSON:STRING? 0= if v REF-EXPECTED$ REF-FIX$ REJECT then
+   lv LEVEL-BUILD @ {: b:^ :}  b BUILD-SCRATCH @ {: s:^ :}
+   s v [: COPIED ;] JSON:WITH-STRING REF-NAME {: ns:str :}
+   ns STR:LEN 0= if v REF-EXPECTED$ REF-FIX$ REJECT then
+   s REFERENCES-NEW {: r:^ :}
+   v r REFERENCE-VALUE !  ns r REFERENCE-NAME !
+   lv LEVEL-NODE @ r REFERENCE-NODE !
+   lv LEVEL-DEFINITION @ r REFERENCE-FROM !  NULLABLE:NONE r REFERENCE-TO !
+   NULLABLE:NONE r REFERENCE-NEXT !
+   r NULLABLE:SOME b BUILD-REFERENCE-TAIL @ !
+   r REFERENCE-NEXT b BUILD-REFERENCE-TAIL !
+   true lv LEVEL-REFERRED ! ;
+
+: FIND-DEFINITION ( str ^build -- nullable<definition> ) {: ns:str b:^ :}
+   ns b BUILD-DEFINITION-MAP @ NAME-GET MATCH option
+      none OF NULLABLE:NONE ENDOF
+      some OF >DEFINITION NULLABLE:SOME ENDOF
+   ;MATCH ;
+
+\ The reference's node judges by the definition it names.
+: BIND ( ^reference ^build -- ) {: r:^ b:^ :}
+   r REFERENCE-NAME @ b FIND-DEFINITION {: d :}
+   d MATCH nullable
+      none OF
+         r REFERENCE-VALUE @
+         s" `$ref` naming a definition in the root's `$defs`"
+         s" add the definition it names to `$defs`, or name one `$defs` holds"
+         REJECT
+      ENDOF
+      some OF
+         DEFINITION-NODE @ NULLABLE:SOME r REFERENCE-NODE @ NODE-REF !
+      ENDOF
+   ;MATCH
+   d r REFERENCE-TO ! ;
+
+\ Reference nx bound; the next and true, or false after the last.
+: BIND-NEXT ( nullable<reference> ^build -- nullable<reference> bool )
+   {: nx b:^ :}
+   nx MATCH nullable
+      none OF nx false ENDOF
+      some OF {: r:^ :} r b BIND  r REFERENCE-NEXT @ true ENDOF
+   ;MATCH ;
+
+: LIVE? ( nullable<definition> -- bool )
+   MATCH nullable
+      none OF false ENDOF
+      some OF DEFINITION-LIVE @ ENDOF
+   ;MATCH ;
+
+\ Whether the reference judges a live definition's own value by a live one.
+: LOOPED? ( ^reference -- bool ) {: r:^ :}
+   r REFERENCE-FROM @ LIVE?  r REFERENCE-TO @ LIVE?  and ;
+
+: UNHOLD-NEXT ( nullable<definition> -- nullable<definition> bool )
+   dup MATCH nullable
+      none OF false ENDOF
+      some OF nip {: d:^ :}
+         false d DEFINITION-HELD !  d DEFINITION-NEXT @ true
+      ENDOF
+   ;MATCH ;
+
+\ Reference nx's definition held when the reference is looped; the next
+\ and true, or false after the last.
+: HOLD-NEXT ( nullable<reference> -- nullable<reference> bool )
+   dup MATCH nullable
+      none OF false ENDOF
+      some OF nip {: r:^ :}
+         r LOOPED? if
+            r REFERENCE-FROM @ MATCH nullable
+               none OF ENDOF
+               some OF true swap DEFINITION-HELD ! ENDOF
+            ;MATCH
+         then
+         r REFERENCE-NEXT @ true
+      ENDOF
+   ;MATCH ;
+
+\ Definition nx, when live and unheld, no longer live, counted on k; the
+\ next and true, or false after the last.
+: DROP-NEXT ( n nullable<definition> -- n nullable<definition> bool )
+   {: k:n nx :}
+   nx MATCH nullable
+      none OF k nx false ENDOF
+      some OF {: d:^ :}
+         d DEFINITION-LIVE @  d DEFINITION-HELD @ 0=  and if
+            false d DEFINITION-LIVE !  k 1+
+         else k then
+         d DEFINITION-NEXT @ true
+      ENDOF
+   ;MATCH ;
+
+\ The live definitions no looped reference holds, no longer live; answers
+\ how many.
+: PRUNE ( ^build -- n ) {: b:^ :}
+   b BUILD-DEFINITIONS @ begin UNHOLD-NEXT 0= until drop
+   b BUILD-REFERENCES @ begin HOLD-NEXT 0= until drop
+   0 b BUILD-DEFINITIONS @ begin DROP-NEXT 0= until drop ;
+
+\ Rejects reference nx when it is looped; the next and true, or false
+\ after the last.
+: LOOP-NEXT ( nullable<reference> -- nullable<reference> bool )
+   dup MATCH nullable
+      none OF false ENDOF
+      some OF nip {: r:^ :}
+         r LOOPED? if
+            r REFERENCE-VALUE @
+            s" `$ref` leading to no definition that comes back to itself through `$ref`, `anyOf` and `oneOf` alone"
+            s" move that definition's `$ref` below `properties`, `additionalProperties` or `items`, or name another definition"
+            REJECT
+         then
+         r REFERENCE-NEXT @ true
+      ENDOF
+   ;MATCH ;
+
+\ Each reference bound, in the text's order, then PRUNE run until it
+\ drops none and each looped reference left rejected.
+: RESOLVE ( ^build -- ) {: b:^ :}
+   b BUILD-REFERENCES @ begin b BIND-NEXT 0= until drop
+   begin b PRUNE 0= until
+   b BUILD-REFERENCES @ begin LOOP-NEXT 0= until drop ;
+
 \ ---- schemas ---------------------------------------------------------------
 
-\ `format`'s value. It refuses none, so COMPILE-ASSERTING takes every
-\ schema COMPILE takes.
+\ `format`'s value. A date it asserts states a rule, which CHECK-REF
+\ refuses beside `$ref`; any other format it reads past.
 : FORMAT-RULE ( JSON:value ^level -- ) {: v lv:^ :}
    lv LEVEL-BUILD @ BUILD-ASSERTS @ 0= if exit then
    v s" date" JSON:STRING= if
-      true lv LEVEL-NODE @ NODE-DATED !
+      true lv LEVEL-NODE @ NODE-DATED !  true lv LEVEL-RULED !
    then ;
 
-\ Keyword idx's value when it opens no level, `properties` object or
-\ choice array; of the keywords from 18 on only format, 26, states a rule.
+\ Keyword idx's value when it opens no level, `properties` or `$defs`
+\ object or choice array; of the keywords from 18 on only format, 26, and
+\ $ref, 27, state a rule, and $defs, 28, takes only an object.
 : KEYWORD ( JSON:value n ^level -- ) {: v idx:n lv:^ :}
    idx 8 < if v idx lv VALUE-KEYWORD exit then
    idx 12 < if v idx lv OBJECT-KEYWORD exit then
    idx 16 < if v idx lv ARRAY-KEYWORD exit then
    idx 18 < if v idx CHOICE-EXPECTED$ CHOICE-FIX$ REJECT then
-   idx 26 = if v lv FORMAT-RULE then ;
+   idx 26 = if v lv FORMAT-RULE then
+   idx 27 = if v lv REF-RULE then
+   idx 28 = if
+      v s" `$defs` as an object of schema objects"
+      s" write an object mapping each definition's name to its schema"
+      REJECT
+   then ;
 
 \ Whether the type bits name scalar types only.
 : SCALARS? ( n -- bool ) {: t:n :}
@@ -630,10 +853,10 @@ CAST: >PROPERTY ( n -- ^property )
 : OPEN-VALUE-OBJECT ( ^level -- ) {: lv:^ :}
    lv LEVEL-BUILD @ {: b:^ :}  lv LEVEL-NODE @ {: nd:^ :}
    lv LEVEL-KEYWORD @ {: idx:n :}
-   idx 8 = if READING-PROPERTIES lv LEVEL-PHASE ! exit then
+   idx 8 = idx 28 = or if READING-PROPERTIES lv LEVEL-PHASE ! exit then
    idx 10 <> idx 12 <> and if b SKIP exit then
    READING-KEYWORDS lv LEVEL-PHASE !
-   b SUB {: child:^ :}
+   b DEEPER {: child:^ :}
    idx 10 = if
       child nd NODE-ADDITIONAL !  EXTRAS-RULED nd NODE-EXTRAS ! exit
    then
@@ -675,7 +898,9 @@ CAST: >PROPERTY ( n -- ^property )
       v lv LEVEL-NAMES @ lv LEVEL-BUILD @ BUILD-SCRATCH @ ONE-OF
       s" rename the member to one of those, or remove it" REJECT
    then
-   idx lv LEVEL-BASE @ + lv LEVEL-KEYWORD !
+   idx lv LEVEL-BASE @ + {: k:n :}
+   k lv LEVEL-KEYWORD !
+   k 1 >= k 18 < and if true lv LEVEL-RULED ! then
    READING-VALUE lv LEVEL-PHASE ! ;
 
 : MEMBER-NAME ( JSON:value ^level -- ) {: v lv:^ :}
@@ -692,6 +917,11 @@ CAST: >PROPERTY ( n -- ^property )
       choice OF ENDOF
    ;MATCH ;
 
+\ The expected text for a `properties` or `$defs` member that is no object.
+: MEMBER-EXPECTED$ ( ^level -- str )
+   LEVEL-KEYWORD @ 28 = if s" a definition as a schema object" exit then
+   s" a property's schema as an object" ;
+
 \ A scalar, or a container closed while skipped, in the phase that reads a
 \ value; names come in the others.
 : WHOLE ( JSON:value ^level -- ) {: v lv:^ :}
@@ -702,14 +932,23 @@ CAST: >PROPERTY ( n -- ^property )
          READING-KEYWORDS lv LEVEL-PHASE !
       ENDOF
       properties OF ENDOF
-      member OF v s" a property's schema as an object" SUB-FIX$ REJECT ENDOF
+      member OF v lv MEMBER-EXPECTED$ SUB-FIX$ REJECT ENDOF
       choice OF
          v lv LEVEL-KEYWORD @ ELEMENT-EXPECTED$ SUB-FIX$ REJECT
       ENDOF
    ;MATCH ;
 
+\ At the schema's `}`: a `$ref` stands beside no keyword that states a
+\ rule, since a value at it is judged by its definition alone.
+: CHECK-REF ( JSON:value ^level -- ) {: v lv:^ :}
+   lv LEVEL-REFERRED @ 0= if exit then
+   lv LEVEL-RULED @ 0= if exit then
+   v s" $ref" JSON:GET s" `$ref` beside no keyword that states a rule"
+   s" move the keywords beside it into the definition it names, or remove `$ref`"
+   REJECT ;
+
 : POP ( JSON:value ^level -- ) {: v lv:^ :}
-   v lv CHECK-UNIQUE
+   v lv CHECK-UNIQUE  v lv CHECK-REF
    lv LEVEL-OUTER @ lv LEVEL-BUILD @ BUILD-TOP ! ;
 
 \ A close never ends a value or a member's schema before it began.
@@ -752,7 +991,7 @@ CAST: >PROPERTY ( n -- ^property )
 \ is an object, so the first event opens it.
 : STEP ( JSON:event ^build -- bool ) {: e b:^ :}
    b BUILD-TOP @ MATCH nullable
-      none OF b ROOT-KEYWORDS$ 0 OPEN b BUILD-ROOT ! ENDOF
+      none OF b ROOT-KEYWORDS$ 0 OPEN-LEVEL LEVEL-NODE @ b BUILD-ROOT ! ENDOF
       some OF {: lv:^ :} e lv EVENT ENDOF
    ;MATCH
    b BUILD-TOP @ NULLABLE:SOME? ;
@@ -765,7 +1004,11 @@ CAST: >PROPERTY ( n -- ^property )
    then
    s BUILDS-NEW {: b:^ :}
    a b BUILD-ARENA !  s b BUILD-SCRATCH !  asserts b BUILD-ASSERTS !
+   NULLABLE:NONE b BUILD-DEFINITIONS !  NULL-PTR b BUILD-DEFINITION-MAP !
+   NULLABLE:NONE b BUILD-REFERENCES !
+   b BUILD-REFERENCES b BUILD-REFERENCE-TAIL !
    root [: b STEP ;] JSON:WALK
+   b RESOLVE
    b BUILD-ROOT @ SCHEMA-MAKE ;
 
 \ ---- checking values -------------------------------------------------------
@@ -960,8 +1203,18 @@ ARENA PLACES place
       some OF dup PLACE-OUTER @ w WALK-SPARE ! ENDOF
    ;MATCH ;
 
-\ A place for the value whose first event comes next, judged against nd,
-\ pushed on the lane.
+\ The node a value at nd is judged against: nd, or the definition at the
+\ end of its `$ref`s, which COMPILE keeps from coming back to nd.
+: TARGET ( ^node -- ^node )
+   begin
+      dup NODE-REF @ MATCH nullable
+         none OF true ENDOF
+         some OF nip false ENDOF
+      ;MATCH
+   until ;
+
+\ A place for the value whose first event comes next, judged against nd's
+\ TARGET, pushed on the lane.
 : OPEN-PLACE ( ^node ^lane -- ^place ) {: nd:^ ln:^ :}
    ln LANE-WALK @ {: w:^ :}
    w SPARE-PLACE {: pl:^ :}
@@ -969,7 +1222,7 @@ ARENA PLACES place
    w pl PLACE-WALK !  ln pl PLACE-LANE !
    up pl PLACE-OUTER !  NULLABLE:NONE pl PLACE-INNER !
    s" " pl PLACE-NAME !  -1 pl PLACE-INDEX !
-   nd pl PLACE-NODE !  JUDGING-VALUE pl PLACE-PHASE !
+   nd TARGET pl PLACE-NODE !  JUDGING-VALUE pl PLACE-PHASE !
    pl MARK pl PLACE-MARK !  0 pl PLACE-COUNT !  0 pl PLACE-DEPTH !
    NULLABLE:NONE pl PLACE-ANY-OF !  NULLABLE:NONE pl PLACE-ONE-OF !
    pl NULLABLE:SOME {: it :}
