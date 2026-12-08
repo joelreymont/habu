@@ -2600,7 +2600,7 @@ HB-TARGET-WINDOWS? [if]
    s" `minLength`, `maxLength`, `pattern`, `properties`, `required`, `additionalProperties`, " SB-APPEND
    s" `maxProperties`, `items`, `minItems`, `maxItems`, `uniqueItems`, `anyOf`, `oneOf`, " SB-APPEND
    s" `description`, `title`, `default`, `examples`, `deprecated`, `readOnly`, `writeOnly`, " SB-APPEND
-   S\" `$comment`, `format`, found `\"multipleOf\"`; rename the member to one of those, or remove it" SB-APPEND
+   S\" `$comment`, `format`, `$ref`, `$defs`, found `\"multipleOf\"`; rename the member to one of those, or remove it" SB-APPEND
    SB$ SAID
    s" ADD-TOOL rejects an inputSchema that repeats a key" T-LABEL
    [: S\" {\"name\":\"t\",\"inputSchema\":{\"type\":\"object\",\"type\":\"string\"},\"outputSchema\":{}}" ADD-DESCRIBED ;] MCP:E-SCHEMA TTHROWSQ
