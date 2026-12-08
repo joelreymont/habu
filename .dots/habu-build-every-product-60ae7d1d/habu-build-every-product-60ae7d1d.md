@@ -21,7 +21,7 @@ Order (each step lands as small green commits; a later step starts when the one 
 5. Deletions: tier 1 (habu-delete-tier-1-f5c44fb4) and the JIT (habu-delete-the-jit-d9fdaf67), held until T0 is as fast.
 Beside steps 1-4: one T0 front end (habu-copy-every-tier-86155a25, habu-make-a-cb-6de47af1, habu-read-each-def-f7ce769a, habu-compile-field-loan-5b06237b) under habu-run-one-tier-705c2c00.
 
-Other replacements, not ordered against this one: TRUSTED: and privacy (habu-delete-the-trusted-42b30edd, habu-move-engine-internal-fc2ba551, habu-delete-the-internal-3a818b8a); the hard cutover (habu-drop-schema-and-12ddb887, habu-retire-the-engine-b5850c5c); hooks to plain calls (habu-remove-the-checker-4425bcef, habu-make-the-src-f0bdcbe1, habu-move-type-family-c1875868, habu-simplify-the-lower-2f175f5c); fork only to exec (habu-fork-only-to-59d3557e).
+Other replacements, not ordered against this one: privacy (habu-move-engine-internal-fc2ba551, habu-delete-the-internal-3a818b8a); the hard cutover (habu-drop-schema-and-12ddb887, habu-retire-the-engine-b5850c5c); hooks to plain calls (habu-remove-the-checker-4425bcef, habu-make-the-src-f0bdcbe1, habu-move-type-family-c1875868, habu-simplify-the-lower-2f175f5c); fork only to exec (habu-fork-only-to-59d3557e).
 
 Acceptance cases (defects the replaced machinery shows):
 - A stripped or cross-built program names a baked error code and its own (ERROR:NAME$, ERROR:TEXT$). A stripped hb-build of a program that declares a code with ERROR:CODE and logs it and -9690 with LOG:CODE+ exits 0 and names its own code but prints -9690 (LINKER:E-FAILED, a row in hb's data) as the number alone; the same source under hb --load names both.
