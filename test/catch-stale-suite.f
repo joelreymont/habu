@@ -553,6 +553,7 @@ STRUCTURE cspt
 \ leaves reads only where its catch's code is 0, and it may not take a cell
 \ that may be linear, which a throw would lose.
 : CS-SPEND ( CATCH-STALE-TEST:cslease -- n ) CS-UNLEASE WMAYBEN ;
+TYPED-VARIABLE CS-KEEP [ -- ]
 
 : CS-SECTION-RESHAPE ( -- )
    s" a catch that changes the stack" T-LABEL
@@ -571,6 +572,9 @@ STRUCTURE cspt
    s" S7 ( CATCH-STALE-TEST:cslease -- n n ) [: CS-SPEND ;] catch" CS-CODE<
    s\" \"code\":\"E-LINEAR-DROP\"" CS-CODE?
    s" open the handle inside the caught body" CS-CODE?  CS-CODE-END
+   \ a misfit body's trial gives back what it charged the quotation below it
+   s" S8 ( -- ) [: [: parse-name drop ;] 5 [: drop [: ;] 0 ;] catch drop drop drop drop ;] CS-KEEP !"
+      CHECK-QUIET-CANDIDATE! -1 T=
    \ at top level the engine's catch gives back the depth the body took
    REJECTION:CAPTURE  true REJECTION:JSON!
    s" ' CATCH-STALE-TEST:WNUMBER-NEW catch 2drop" TEST-EVAL:RC 70 T=

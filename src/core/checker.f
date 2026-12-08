@@ -6286,8 +6286,8 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET   variable MOVED
 \ The trail height where the root-spine step being drained began.
 variable STEP-MARK
 
-\ A unify's failure record, UREC-COPY's cells: the UF capture and every hit
-\ flag with its data.
+\ A unify's failure record: the UF capture and every hit flag with its data.
+\ UREC-CELLS counts the cells UREC-COPY copies.
 23 constant UREC-CELLS
 : UREC-CELL ( ^n bool ^n -- ^n bool ) {: p:^ back:bool v:^ :}
    back IF p @ v ! ELSE v @ p ! THEN  p cell+ back ;
@@ -6302,7 +6302,7 @@ variable STEP-MARK
    FACT-TERM UREC-CELL  FACT-KIND UREC-CELL  BASE-PTR-HIT UREC-CELL
    2drop ;
 
-\ A unify's open trials, innermost last: each saves the trail height, the failure record
+\ Open trials, innermost last: each saves the trail height, the failure record
 \ and what a drain changes off the trail; QUOT-PAIR restores its frame, UNPAIR CUR- cells.
 9 UREC-CELLS + constant UTRY-WIDTH
 SCRATCH{
@@ -6845,7 +6845,7 @@ PTR-VARIABLE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
    0 CALL-ARMED !  0 CALL-HIT !
    -1 OK ! 0 UNCK ! 0 CATCH-PF-N ! 0 CATCH-N ! 0 FACTS ! 0 XFACT ! 0 USP !
    0 LAYOUT-XPORT !
-   TRAIL-RESET   0 TRIAL-DEPTH !   LIN-TAINT-RESET
+   TRAIL-RESET   0 UTRY-N !   0 TRIAL-DEPTH !   LIN-TAINT-RESET
    FRESH MK-ROW dup BROW ! DCUR !
    FRESH MK-ROW dup RBROW ! RCUR ! ;
 
@@ -8629,25 +8629,13 @@ variable QUOT-LOSS
    own 0= IF RES-TRUE EXIT THEN
    t q Q>DIN CWIN-DTERMS @ TERMS-OCC?  t q Q>RIN CWIN-RTERMS @ TERMS-OCC?  or ;
 
-\ The cell latches a unify sets; a trial that takes its binds back restores them.
-: LATCHES@ ( -- n n n n n n n n n n n n )
-   STALE-HIT @  STALE-SELF @  SCOPE-HIT @  RAW-FENCE @
-   CELL-HIT @  CELL-HIT-TYPE @  ONE-CELL-VAR @  CELL-HIT-MEM @
-   FACT-HIT @  FACT-TERM @  FACT-KIND @  BASE-PTR-HIT @ ;
-
-: LATCHES! ( n n n n n n n n n n n n -- )
-   BASE-PTR-HIT !  FACT-KIND !  FACT-TERM !  FACT-HIT !
-   CELL-HIT-MEM !  ONE-CELL-VAR !  CELL-HIT-TYPE !  CELL-HIT !
-   RAW-FENCE !  SCOPE-HIT !  STALE-SELF !  STALE-HIT ! ;
-
-\ The fit as a trial: a unify that fails is taken back with the cell latches it
-\ set, so a body that changes the stack is judged on rows the trial left alone.
+\ The fit as a trial: a unify that fails is taken back with its failure record,
+\ so a body that changes the stack is judged on rows the trial left alone.
 : CATCH-FITS? ( -- bool )
-   LATCHES@
-   {: sh:n ss:n sc:n rf:n ch:n ct:n cv:n cm:n fh:n ft:n fk:n bh:n :}
-   DCUR @ QTT @ Q>DOUT UNIFY-IN IF RES-TRUE EXIT THEN
-   sh ss sc rf ch ct cv cm fh ft fk bh LATCHES!
-   RES-FALSE ;
+   U-TRIAL
+   DCUR @ QTT @ Q>DOUT UNIFY-IN {: fit:bool :}
+   fit 0= IF U-UNFAIL THEN  fit ;U-TRIAL
+   fit ;
 
 : CATCH-ONE-TAIL? ( -- bool )
    QTT @ Q>DIN ROW-TAIL  QTT @ Q>DOUT ROW-TAIL = ;
@@ -21575,9 +21563,8 @@ EXPORT CHECK:CHECKER-EXPORT-DECL
 ;package
 package CHECK
 
-\ Trial save/restore: a prim-overload trial saves the scalar cursors below and
-\ the trail height (SV-TRAIL); var bindings are undone via the unification
-\ trail.
+\ TRIAL? saves the SV- cursors below; the trial frame it opens takes back its
+\ binds and failure record.
 SCRATCH{
 variable SV-FV    variable SV-SPN   variable SV-PFN   variable SV-FACTS
 variable SV-QEN   variable SV-PTRN  variable SV-STLN
@@ -21593,17 +21580,14 @@ variable SV-SGSEEN  variable SV-SGHASR  variable SV-SGIN  variable SV-SGOUT
 variable SV-SGRIN   variable SV-SGROUT
 variable SV-SGWIN  variable SV-SGWOUT  variable SV-SGWRIN  variable SV-SGWROUT
 variable SV-THDMASK  variable SV-THRMASK  variable SV-THSET
-variable SV-TRAIL   variable SV-PIN   variable SV-PIN-FAIL   variable SV-PIN-FROM
-variable SV-RAWFENCE  variable SV-CELLHIT  variable SV-CELLTYPE  variable SV-CELLVAR  variable SV-CELLMEM
-variable SV-FACT  variable SV-FTERM  variable SV-FKIND
-variable SV-BASEPTR  variable SV-STALE  variable SV-STALE-SELF  variable SV-SCOPE
+variable SV-PIN   variable SV-PIN-FAIL   variable SV-PIN-FROM
 variable TSEEN  variable TSOK
 \ The closest failed row's effect, how far it got, and the last trial's reach.
 variable TCLOSE  variable TBEST  variable TREACH
 }SCRATCH
 
 : TRIAL-SAVE
-   FV @ SV-FV !  TRAIL-N @ SV-TRAIL !  TRAIL-PIN @ SV-PIN !  PIN-FAIL-N @ SV-PIN-FAIL !
+   FV @ SV-FV !  TRAIL-PIN @ SV-PIN !  PIN-FAIL-N @ SV-PIN-FAIL !
    PIN-FAIL-FROM @ SV-PIN-FROM !
    SPN @ SV-SPN !  CATCH-PF-N @ SV-PFN !  FACTS @ SV-FACTS !
    QEN @ SV-QEN !  PTRN @ SV-PTRN !  STLN @ SV-STLN !
@@ -21621,10 +21605,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SGSEEN @ SV-SGSEEN !  SGHASR @ SV-SGHASR !
    SGIN @ SV-SGIN !  SGOUT @ SV-SGOUT !  SGRIN @ SV-SGRIN !  SGROUT @ SV-SGROUT !
    SGWIN @ SV-SGWIN !  SGWOUT @ SV-SGWOUT !  SGWRIN @ SV-SGWRIN !  SGWROUT @ SV-SGWROUT !
-   THDMASK @ SV-THDMASK !  THRMASK @ SV-THRMASK !  THSET @ SV-THSET !
-   LATCHES@  SV-BASEPTR !  SV-FKIND !  SV-FTERM !  SV-FACT !
-   SV-CELLMEM !  SV-CELLVAR !  SV-CELLTYPE !  SV-CELLHIT !
-   SV-RAWFENCE !  SV-SCOPE !  SV-STALE-SELF !  SV-STALE ! ;
+   THDMASK @ SV-THDMASK !  THRMASK @ SV-THRMASK !  THSET @ SV-THSET ! ;
 
 : TRIAL-REST-SG
    SV-SGBAD @ SGBAD !  SV-SGBAD-A @ SGBAD-A !
@@ -21637,7 +21618,6 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-SGWIN @ SGWIN !  SV-SGWOUT @ SGWOUT !  SV-SGWRIN @ SGWRIN !  SV-SGWROUT @ SGWROUT ! ;
 
 : TRIAL-REST
-   SV-TRAIL @ TRAIL-UNWIND       \ undo speculative binds in both pools
    \ a pin the trial made goes with its rows
    SV-PIN @ 0= IF UNPIN ELSE SV-PIN @ 1 - PIN-AT THEN  SV-PIN-FAIL @ PIN-FAIL-N !
    SV-PIN-FROM @ PIN-FAIL-FROM !
@@ -21651,9 +21631,6 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-DF-ACT @ DF-ACT !  SV-DF-EXP @ DF-EXP !  SV-DVAR @ DVAR !  SV-DPOS @ DPOS !
    SV-MDIAG @ MDIAG !  SV-MCELL @ MDIAG-CELL !  SV-MCELL-VAR @ MDIAG-CELL-VAR !  SV-MMEM @ MDIAG-MEM !
    SV-THDMASK @ THDMASK !  SV-THRMASK @ THRMASK !  SV-THSET @ THSET !
-   SV-STALE @  SV-STALE-SELF @  SV-SCOPE @  SV-RAWFENCE @
-   SV-CELLHIT @  SV-CELLTYPE @  SV-CELLVAR @  SV-CELLMEM @
-   SV-FACT @  SV-FTERM @  SV-FKIND @  SV-BASEPTR @  LATCHES!
    TRIAL-REST-SG ;
 
 \ Is a var still an open distance-entry base operand? Its pointee never met a
@@ -21674,9 +21651,10 @@ variable TCLOSE  variable TBEST  variable TREACH
 \ keeps its state when KEEP asks.
 : TRIAL? ( [ -- bool ] bool -- bool ) {: body keep:bool :}
    TRIAL-DEPTH @ 1 + TRIAL-DEPTH !
-   TRIAL-SAVE
+   TRIAL-SAVE  U-TRIAL
    body execute {: fit:bool :}
-   fit keep and IF TRIAL-REST-SG ELSE TRIAL-REST THEN
+   fit keep and IF RES-TRUE ;U-TRIAL  TRIAL-REST-SG
+   ELSE U-UNFAIL RES-FALSE ;U-TRIAL  TRIAL-REST THEN
    TRIAL-DEPTH @ 1 - TRIAL-DEPTH !
    fit ;
 
@@ -24610,15 +24588,13 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CFM-EDGE? ( n n n -- bool ) {: edge:n entry:n kind:n :}
    edge entry  kind CFM-LOOP = IF UNIFY-LOOP ELSE UNIFY-JOIN THEN ;
 
-\ Runs CHECK over the rows JOIN joins, then takes back the join's binds and cell
-\ latches; a join that fails leaves CHECK the rows as they were.
+\ Runs CHECK over the rows JOIN joins, then takes back the join's binds and
+\ failure record; a join that fails leaves CHECK the rows as they were.
 : JOINED ( [ -- bool ] [ -- n ] -- n ) {: join check :}
-   TRAIL-N @  LATCHES@
-   {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n cm:n fh:n ft:n fk:n bh:n :}
-   join execute 0= IF mark TRAIL-UNWIND THEN
+   U-TRIAL
+   join execute 0= IF U-UNDO THEN
    check execute
-   mark TRAIL-UNWIND
-   sh ss sc rf ch ct cv cm fh ft fk bh LATCHES! ;
+   U-UNFAIL RES-FALSE ;U-TRIAL ;
 
 \ Whether a site of kind passes its own depth checks and joins; arms count
 \ their cells from the joined terms.
@@ -24640,14 +24616,13 @@ PTR-VARIABLE OWNB-P   variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 \ and none if they would not.
 : CF-MEET ( n n n n n -- )
    {: a:n b:n ra:n rb:n kind:n :}
-   TRAIL-N @  LATCHES@
-   {: mark:n sh:n ss:n sc:n rf:n ch:n ct:n cv:n cm:n fh:n ft:n fk:n bh:n :}
+   U-TRIAL
    a b MOVE-VAR-MEET  ra rb MOVE-VAR-MEET
-   TRAIL-N @ {: bound:n :}
-   bound mark <> IF
-      a b ra rb kind CFM-PASS? IF bound ELSE mark THEN TRAIL-UNWIND
-   THEN
-   sh ss sc rf ch ct cv cm fh ft fk bh LATCHES! ;
+   \ the trial's first cell holds the trail height it opened at
+   TRAIL-N @ UTRY-TOP @ <> IF
+      U-TRIAL  a b ra rb kind CFM-PASS?  RES-FALSE ;U-TRIAL
+   ELSE RES-FALSE THEN
+   U-UNFAIL ;U-TRIAL ;
 
 \ CF-MEET under the facts the join will use, which its prep reads.
 : CF-MEET-FACTS ( n n n n n n n -- )
