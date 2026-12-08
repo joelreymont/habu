@@ -1369,9 +1369,7 @@ variable XPK-WIDE-EXITED   variable XPK-WIDE-RC
    SB-RESET XPK-PT-LINES  a XPK-LINE  SB$ XPK-RUN-STDIN
    0 XPK-ASSERT-RC  s" 100" XPK-OUT? ;
 
-: XPK-LT-DROP ( -- )
-   s" top-level drop of a linear token" T-LABEL
-   SB-RESET
+: XPK-LT-LINES ( -- )
    s" package LT" XPK-LINE
    s" public" XPK-LINE
    s" DEFLINEAR LT:tok" XPK-LINE
@@ -1379,12 +1377,26 @@ variable XPK-WIDE-EXITED   variable XPK-WIDE-RC
    s" LINEAR: MINT ( n -- LT:tok )" XPK-LINE
    s" public" XPK-LINE
    s" : NEW ( n -- LT:tok ) MINT ;" XPK-LINE
-   s" ;package" XPK-LINE
+   s" ;package" XPK-LINE ;
+
+: XPK-LT-DROP ( -- )
+   s" top-level drop of a linear token" T-LABEL
+   SB-RESET XPK-LT-LINES
    s" 5 LT:NEW drop" XPK-LINE
    SB$ XPK-RUN-STDIN
    70 XPK-ASSERT-RC
    s" error[E-LINEAR-DROP]: a linear value is discarded here" XPK-ERR?
    s" ^^^^ linear value dropped" XPK-ERR? ;
+
+\ A constant would hand its linear token to every use.
+: XPK-LT-CONSTANT ( -- )
+   s" top-level constant of a linear token" T-LABEL
+   SB-RESET XPK-LT-LINES
+   s" 5 LT:NEW constant K K ." XPK-LINE
+   SB$ XPK-RUN-STDIN
+   70 XPK-ASSERT-RC
+   s" error[E-MISMATCH]: `constant` takes a; the stack holds LT:tok" XPK-ERR?
+   s" ^^^^^^^^ takes a" XPK-ERR? ;
 
 \ An item of open width has no cell count to drop.
 : XPK-OPEN-DROP ( -- )
@@ -1410,7 +1422,7 @@ variable XPK-WIDE-EXITED   variable XPK-WIDE-RC
    s" top-level drop of a point" s" drop depth 100 + . cr" XPK-PT-DROP
    s" top-level drop of a stale point"
    s" ' PT:SMASH catch drop drop depth 100 + . cr" XPK-PT-DROP
-   XPK-LT-DROP  XPK-OPEN-DROP ;
+   XPK-LT-DROP  XPK-LT-CONSTANT  XPK-OPEN-DROP ;
 
 \ A user's global `drop`, defined after `undefine drop`, runs once, as any word.
 : XPK-USER-DROP ( -- )
