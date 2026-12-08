@@ -389,8 +389,7 @@ private
 
 : UNFOLDED-OBJECT ( ^plan ^item -- n )
    {: plan it:^ :}
-   it ITEM-UNFOLDED @ RELATION-TRIPLE @ ITEM-NODE @ {: triple:n :}
-   plan plan TREE triple 2 PART VAR ;
+   plan it ITEM-UNFOLDED @ RELATION-TRIPLE @ 2 ITEM-PART VAR ;
 
 \ Whether r binds the unfolded OPTIONAL's object, which no row then gives.
 : OBJECT-BOUND? ( ^plan ^item ^relation -- bool )
@@ -730,9 +729,7 @@ private
 : FOLD-HEADS ( ^plan ^item -- ^VEC:vector<n> )
    {: plan it:^ :}
    it ITEM-KIND @ KIND-UNION KIND-EQ 0= if NULL-PTR exit then
-   plan TREE {: state :}
-   state it ITEM-NODE @ 0 PART {: subject:n :}
-   state subject VARIABLE? 0= if NULL-PTR exit then
+   it 0 PART-CLASS PART-VAR <> if NULL-PTR exit then
    plan it ROWS-UNION? 0= if NULL-PTR exit then
    plan it ROW-HEADS ;
 
@@ -740,9 +737,7 @@ private
 \ one subject: any subject shapes one or within the other have one F and slot.
 : SAME-ROW? ( ^plan ^item ^item ^VEC:vector<n> ^VEC:vector<n> -- bool )
    {: plan a:^ b:^ ha:^ hb:^ :}
-   plan TREE {: state :}
-   state state a ITEM-NODE @ 0 PART state b ITEM-NODE @ 0 PART SAME-NODE?
-   0= if false exit then
+   plan TREE a 0 ITEM-PART b 0 ITEM-PART SAME-NODE? 0= if false exit then
    ha VEC:COUNT 0 ?do
       ha i VEC:AT @ {: x:n :}
       plan hb x plan x SUBJECT-SHAPE ROWS-ABOVE? 0= if false unloop exit then
@@ -832,10 +827,8 @@ private
    plan ROW-FREE? 0= if false exit then
    it ITEM-KIND @ KIND-UNION KIND-EQ 0= if true exit then
    plan it ROWS-UNION? if false exit then
-   plan TREE {: state :}
-   it ITEM-NODE @ {: triple:n :}
-   plan state triple NODE-A@ GIVEN?
-   plan state triple NODE-C@ GIVEN? or 0= ;
+   plan it 0 ITEM-PART GIVEN?
+   plan it 2 ITEM-PART GIVEN? or 0= ;
 
 \ Whether the item joins r by arms.
 : DISTRIBUTED? ( ^plan ^item ^relation -- bool )
@@ -978,10 +971,8 @@ ENUM fold-on unlinked end ;ENUM
 : GIVEN-END? ( ^plan ^item -- bool )
    {: plan it:^ :}
    it JOINED-TRIPLE? 0= if true exit then
-   it ITEM-NODE @ {: triple:n :}
-   plan TREE {: state :}
-   plan state triple NODE-A@ GIVEN? if true exit then
-   plan state triple NODE-C@ GIVEN? ;
+   plan it 0 ITEM-PART GIVEN? if true exit then
+   plan it 2 ITEM-PART GIVEN? ;
 
 \ For each item: 1 when it has a given end, 0 when not, -1 for a walk.
 : ENDS ( ^plan ^VEC:vector<item> -- ^VEC:vector<n> )
@@ -1596,7 +1587,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    items LONE-TRIPLE {: x:^ :}
    x NULL-PTR = if NULL-PTR exit then
    plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
-   state state x ITEM-NODE @ 0 PART NODE-K N-VAR <> if NULL-PTR exit then
+   state x 0 ITEM-PART NODE-K N-VAR <> if NULL-PTR exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan x plan x LIVE-RECS READER-OF {: rd:^ :}
    plan rd UNIQUE-SUBJECT? if plan rd OBJECT-COLUMN? else false then

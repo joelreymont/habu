@@ -276,7 +276,8 @@ STRUCTURE item DERIVE addr
    \ A triple's: the part holding column k's variable, in bits 2k and 2k+1;
    \ part k's class in bits 2k+6 and 2k+7.
    FIELD parts n
-   \ A triple's subject, predicate and object nodes, set with its columns.
+   \ A triple's subject, predicate and object nodes, set with their classes
+   \ when the item is made.
    FIELD s u32
    FIELD p u32
    FIELD o u32

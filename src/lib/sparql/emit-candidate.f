@@ -253,9 +253,8 @@ private
    state node NODE-K N-IRI = if PART-IRI exit then
    state node NAMED? if PART-NAMED else PART-OTHER then ;
 
-\ The triple item's parts and their classes, then its variables by part,
-\ each bound always, and the part of each.
-: TRIPLE-COLUMNS ( ^plan ^item -- )
+\ The number of the triple item's parts that are variables.
+: TRIPLE-PARTS ( ^plan ^item -- n )
    {: plan it:^ :}
    plan TREE {: state :}
    it ITEM-NODE @ {: triple:n :}
@@ -266,7 +265,12 @@ private
       state it i ITEM-PART NODE-CLASS {: c:n :}
       c PART-VAR = if 1+ then
       c i 2 * 6 + lshift it ITEM-PARTS @ or it ITEM-PARTS !
-   loop {: vars:n :}
+   loop ;
+
+\ The triple item's variables by part, each bound always, and the part of
+\ each.
+: TRIPLE-COLUMNS ( ^plan ^item n -- )
+   {: plan it:^ vars:n :}
    plan vars NEW-BINDINGS {: cols:^ :}
    3 0 do
       it i PART-CLASS PART-VAR = if
@@ -369,7 +373,6 @@ STRUCTURE part-test DERIVE addr
 \ Adds source k, which fits the triple, as the item's choice.
 : TRIPLE-CHOICE ( ^plan ^item n -- )
    {: plan it:^ k:n :}
-   it ITEM-COLUMNS @ NULL-PTR = if plan it TRIPLE-COLUMNS then
    it k NEW-CHOICE {: c:^ :}
    plan it c CONSISTENT? plan it c SUBSTITUTABLE? and c CHOICE-ALIVE ! ;
 
@@ -533,6 +536,7 @@ STRUCTURE part-test DERIVE addr
    {: plan items:^ triple:n :}
    plan PLAN-NODE @ {: was:n :}  triple plan PLAN-NODE !
    plan items triple KIND-TRIPLE NEW-ITEM {: it:^ :}
+   plan it TRIPLE-PARTS {: vars:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan triple PART-TESTS {: parts:^ :}
    plan TREE {: state :}
@@ -540,6 +544,7 @@ STRUCTURE part-test DERIVE addr
       plan parts KEPT-FITTING
    else plan parts ALL-FITTING then {: recs:^ :}
    it ITEM-CHOICES @ recs LEN VEC:RESERVE
+   recs LEN 0<> if plan it vars TRIPLE-COLUMNS then
    recs LEN 0 ?do plan it recs i VEC:AT @ TRIPLE-CHOICE loop
    work mark ARENA:CUT  was plan PLAN-NODE ! ;
 

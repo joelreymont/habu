@@ -864,9 +864,9 @@ INSTALL-NARROW
 : CARRIES-AT? ( ^plan ^item ^item n -- bool )
    {: plan a:^ b:^ j:n :}
    plan TREE {: state :}
-   state b ITEM-NODE @ j PART {: w:n :}
-   state w VARIABLE? 0= if false exit then
-   state state a ITEM-NODE @ 0 PART w ONE-NAME? 0= if false exit then
+   b j PART-CLASS PART-VAR <> if false exit then
+   b j ITEM-PART {: w:n :}
+   state a 0 ITEM-PART w ONE-NAME? 0= if false exit then
    b ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
@@ -895,14 +895,13 @@ INSTALL-NARROW
 : MATCHES-CONSTANT? ( ^plan ^item -- bool )
    {: plan it:^ :}
    plan TREE {: state :}
-   it ITEM-NODE @ {: t:n :}
    it ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if
          plan c CHOICE-SOURCE @ SOURCE@ {: r:^ :}
          false 3 0 do
-            state state t i PART CONSTANT? if r i SOURCE-SLOT SLOT-TERM? 0= or then
+            state it i ITEM-PART CONSTANT? if r i SOURCE-SLOT SLOT-TERM? 0= or then
          loop if true unloop exit then
       then
    loop false ;
@@ -912,12 +911,12 @@ INSTALL-NARROW
 : ROW-MATCHED? ( ^plan ^VEC:vector<item> n -- bool )
    {: plan items:^ k:n :}
    plan TREE {: state :}
-   state items k VEC:AT ITEM-NODE @ 0 PART {: subj:n :}
+   items k VEC:AT 0 ITEM-PART {: subj:n :}
    items VEC:COUNT items k RUN-FIRST ?do
       items i VEC:AT {: x:^ :}
       x RUN-ITEM? 0= if false unloop exit then
       x JOINED-TRIPLE? if
-         state state x ITEM-NODE @ 0 PART subj SAME-NODE? if
+         state x 0 ITEM-PART subj SAME-NODE? if
             plan x MATCHES-CONSTANT? if true unloop exit then
          then
       then
@@ -945,12 +944,12 @@ INSTALL-NARROW
    {: plan items:^ k:n :}
    plan TREE {: state :}
    items k VEC:AT {: a:^ :}
-   state a ITEM-NODE @ 0 PART {: subj:n :}
+   a 0 ITEM-PART {: subj:n :}
    items VEC:COUNT items k RUN-FIRST ?do
       items i VEC:AT {: x:^ :}
       x RUN-ITEM? 0= if false unloop exit then
       x JOINED-TRIPLE? if
-         state state x ITEM-NODE @ 0 PART subj SAME-NODE? if
+         state x 0 ITEM-PART subj SAME-NODE? if
             plan a x ROW-PROVEN? if true unloop exit then
          then
       then
@@ -1011,9 +1010,8 @@ INSTALL-NARROW
 \ Gives the triple item a node of its own, equal to the one it has.
 : OWN-NODE ( ^plan ^item -- )
    {: plan b:^ :}
-   plan TREE {: state :}
-   b ITEM-NODE @ {: t:n :}
-   plan t state t 0 PART state t 1 PART state t 2 PART TRIPLE-NODE
+   plan b ITEM-NODE @
+   b 0 ITEM-PART b 1 ITEM-PART b 2 ITEM-PART TRIPLE-NODE
    b ITEM-NODE ! ;
 
 \ Notes that item b's row matches constant c, a type triple's object, by
@@ -1045,7 +1043,7 @@ INSTALL-NARROW
       flags i VEC:AT c@ 0= if
          plan items asks k i CARRIER-PART {: j:n :}
          j 0 >= if
-            plan b j  plan TREE a ITEM-NODE @ 2 PART +CARRY
+            plan b j  a 2 ITEM-PART +CARRY
             true unloop exit
          then
       then
