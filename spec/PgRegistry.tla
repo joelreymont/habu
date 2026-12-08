@@ -305,7 +305,7 @@ RetireConn(t) ==
 \* ---- A statement
 
 \* CLAIM-RES-SLOT's POOL:CLAIM, from CLAIM-STATEMENT and the sends
-\* PREPARE-SEND, DESCRIBE-START, SCRIPT-START and SEND-VERB.
+\* SCRIPT-START and SEND-VERB.
 ClaimRes(t) ==
     /\ pc[t] = "idle" /\ conn[t] # NoHandle /\ pend[t] = 0
     /\ \E i \in Claimable(rst, runused, Results) :
@@ -318,10 +318,9 @@ ClaimRes(t) ==
     /\ UNCHANGED <<cpool, rgen, cfld, rowner, rconn, rscoped, rhandle, conn,
                    cur, opn, scp, arg, idx, bnd>>
 
-\* ARM-QUERY's RES-CONN!, from every send (EXEC-START, PREPARED-START,
-\* PREPARE-SEND, DESCRIBE-START, SCRIPT-START, SEND-VERB); the send then
-\* goes out or fails. A failed send's CONN-LOST (SEND-FAILED) is Close with
-\* this result pending.
+\* ARM-QUERY's RES-CONN!, from every send (EXEC-START, SCRIPT-START,
+\* SEND-VERB); the send then goes out or fails. A failed send's CONN-LOST
+\* (SEND-FAILED) is Close with this result pending.
 Arm(t) ==
     /\ pc[t] = "arm"
     /\ rconn' = [rconn EXCEPT ![pend[t]] = conn[t]]

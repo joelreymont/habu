@@ -411,12 +411,9 @@ false STOPPED !
    CASE-REAP
    file EXITED-0? ;
 
-\ The case files are the script arguments, or src/lib/pg-test.f,
-\ src/lib/pg-pool-test.f, src/lib/pg-rows-test.f, src/lib/pg-identity-test.f,
-\ src/lib/sparql/runtime-test.f, src/lib/sparql-test.f and
-\ test/sparql/w3c-test.f when there are none.
+\ The case files are the script arguments, or CASE$'s when there are none.
 : CASE-N ( -- n )
-   SCRIPT-ARGC 0= if 7 exit then
+   SCRIPT-ARGC 0= if 6 exit then
    SCRIPT-ARGC ;
 
 : CASE$ ( n -- str ) {: i:n :}
@@ -424,9 +421,8 @@ false STOPPED !
    i 0= if s" src/lib/pg-test.f" exit then
    i 1 = if s" src/lib/pg-pool-test.f" exit then
    i 2 = if s" src/lib/pg-rows-test.f" exit then
-   i 3 = if s" src/lib/pg-identity-test.f" exit then
-   i 4 = if s" src/lib/sparql/runtime-test.f" exit then
-   i 5 = if s" src/lib/sparql-test.f" exit then
+   i 3 = if s" src/lib/sparql/runtime-test.f" exit then
+   i 4 = if s" src/lib/sparql-test.f" exit then
    s" test/sparql/w3c-test.f" ;
 
 \ The first file to fail ends the run; the answer is the last file run and

@@ -63,13 +63,27 @@ package PG
    handle CONN-SLOT {: slot:n :}
    slot slot OP-DEADLINE WAIT-QUERY body RESULT-SCOPE ;
 
+\ AWAIT's step, which never waits: the attempt's or the pending operation's
+\ progress, or `waiting` with the descriptor and event mask it needs.
+: PG-TEST:POLL-ONCE ( connection -- progress )
+   CONN-SLOT POLL-SLOT ;
+
+\ WITH-SCRIPT's send without its wait, so the owner holds a pending script.
+: PG-TEST:SEND-SCRIPT ( connection str -- ) {: handle:connection s:str :}
+   handle OP-SLOT s SCRIPT-START ;
+
 ;package
 
 package PG-TEST
 
+EXPORT PG:E-COLUMN
+EXPORT PG:E-TYPE
+EXPORT PG:E-CLEARED
+EXPORT PG:E-CAPACITY
+EXPORT PG:E-STATEMENT
+
 TYPED-VARIABLE POLL-FD n
 
-\ Resolve the OS primitive before importing PG's POLL.
 : READY? ( fd n -- bool ) {: socket:fd events:n :}
    events 32 lshift socket FD>N $FFFFFFFF and or POLL-FD !
    POLL-FD 1 0 poll {: count:n :}
@@ -237,7 +251,7 @@ TASK:MIN-STACK TASK:TASK LONG-REJECTED-WORKER
 
 
 \ A socket directory that does not exist makes libpq reject the attempt inside
-\ PQconnectStartParams, before any POLL.
+\ PQconnectStartParams, before any AWAIT.
 : SOCKET-CONNINFO$ ( -- str )
    s" host=/nonexistent-habu-pgtest port=5432 dbname=none user=none" ;
 
@@ -325,7 +339,7 @@ TYPED-VARIABLE HELD-ID n
 
 : POLL-CONNECTED ( PG:connection -- PG:connection ) {: c :}
    begin
-      c PG:POLL MATCH PG:progress
+      c POLL-ONCE MATCH PG:progress
          waiting OF AWAIT-READY ENDOF
          connected OF exit ENDOF
          rejected OF drop E-CONNECT throw ENDOF
@@ -339,7 +353,7 @@ TYPED-VARIABLE HELD-ID n
 
 : RESULT-POLL ( PG:connection -- PG:result ) {: c :}
    begin
-      c PG:POLL MATCH PG:progress
+      c POLL-ONCE MATCH PG:progress
          waiting OF AWAIT-READY ENDOF
          completed OF exit ENDOF
          connected OF drop E-EXEC throw ENDOF
@@ -360,7 +374,7 @@ TYPED-VARIABLE HELD-ID n
    OPEN-POLL {: waiter :}
    holder s" select pg_advisory_lock(987654)" POLL-EXEC CLEAR
    waiter s" select pg_advisory_lock(987654)" SEND
-   waiter PG:POLL MATCH PG:progress
+   waiter POLL-ONCE MATCH PG:progress
       waiting OF 2drop true ENDOF
       completed OF CLEAR false ENDOF
       connected OF drop false ENDOF
@@ -478,8 +492,6 @@ variable SEEN-U
    OUTCOME-TAG TAG-ROWS T=
    ROWS COUNT>N 1 T=
    COLS COUNT>N 3 T=
-   0 >COL NAME$ s" id" T$=
-   1 >COL NAME$ s" label" T$=
    0 >ROW 0 >COL INT 1 T=
    0 >ROW 1 >COL TEXT$ s" one" T$=
    0 >ROW 1 >COL NULL? TFALSE
@@ -599,12 +611,6 @@ variable SEEN-U
    c HEX-BYTES 0 >str BINARY+
    c s" select length($1::bytea)"
    [: 0 >ROW 0 >COL TEXT$ s" 0" T$= ;] WITH-RESULT
-   s" a prepared statement takes a binary parameter" T-LABEL
-   c s" pqt_hex" s" select encode($1::bytea, 'hex')"
-   [: OUTCOME-TAG TAG-OK T= ;] WITH-PREPARE
-   c PARAMS
-   c HEX-BYTES 3 >str BINARY+
-   c s" pqt_hex" [: HEX-ANSWER ;] WITH-PREPARED
    s" BINARY+ rejects a length past a C int and keeps what is staged" T-LABEL
    c PARAMS
    c s" kept" TEXT+
@@ -805,116 +811,8 @@ variable SEEN-U
    c c s" do $$ begin raise exception 'short'; end $$" [: HELD-SPAN-BODY ;] WITH-RESULT ;
 
 
-: PREPARED-INSERT ( PG:connection n str -- ) {: c id:n ls:str :}
-   c PARAMS
-   c id INT+
-   c ls TEXT+
-   c s" pqt-note" TEXT+
-   c s" pqt_ins" [: OUTCOME-TAG TAG-OK T= ;] WITH-PREPARED ;
-
-
-: PREPARED-CASES ( PG:connection -- PG:connection ) {: c :}
-   c s" pqt_ins" s" insert into pqt (id, label, note) values ($1, $2, $3)"
-   [: OUTCOME-TAG TAG-OK T= ;] WITH-PREPARE
-   c 10 s" ten" PREPARED-INSERT
-   c 11 s" eleven" PREPARED-INSERT
-   c PARAMS
-   c s" select count(*) from pqt where note = 'pqt-note'"
-   [: 0 >ROW 0 >COL INT 2 T= ;] WITH-RESULT
-   c ;
-
-
 : SCALAR ( PG:connection str -- n )
    [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
-
-
-\ Type OIDs from pg_type.dat; they are fixed for the built-in types.
-20 constant INT8-OID
-1016 constant INT8-ARRAY-OID
-25 constant TEXT-OID
-
-
-\ Executing it advances the sequence, which is_called then shows.
-: DESCRIBED$ ( -- str )
-   s" select nextval('pqtdescribe') as id, array[1::int8] as ids, 'x'::text as label" ;
-
-
-: DESCRIBED ( PG:result -- PG:result )
-   OUTCOME-TAG TAG-OK T=
-   ROWS COUNT>N 0 T=
-   COLS COUNT>N 3 T=
-   0 >COL NAME$ s" id" T$=
-   1 >COL NAME$ s" ids" T$=
-   2 >COL NAME$ s" label" T$=
-   0 >COL PG:OID INT8-OID T=
-   1 >COL PG:OID INT8-ARRAY-OID T=
-   2 >COL PG:OID TEXT-OID T= ;
-
-
-: OID-PAST ( PG:connection -- PG:connection )
-   dup DESCRIBED$ [: 3 >COL PG:OID drop ;] WITH-DESCRIPTION ;
-
-: OID-BEFORE ( PG:connection -- PG:connection )
-   dup DESCRIBED$ [: -1 >COL PG:OID drop ;] WITH-DESCRIPTION ;
-
-: DESCRIBE-STAGED ( PG:connection -- )
-   s" select $1::int8"
-   [: OUTCOME-TAG TAG-OK T= COLS COUNT>N 1 T= ;] WITH-DESCRIPTION ;
-
-
-: DESCRIBE-CASES ( PG:connection -- PG:connection )
-   {: c :}
-   s" describe answers ordered names and type OIDs without executing" T-LABEL
-   c s" create temp sequence pqtdescribe" EXEC-OK
-   c PARAMS
-   c DESCRIBED$ [: DESCRIBED ;] WITH-DESCRIPTION
-   c s" select is_called::int from pqtdescribe" SCALAR 0 T=
-   c [: OID-PAST ;] catch {: stale-past past-code:n :}
-   past-code E-COLUMN T=
-   c [: OID-BEFORE ;] catch {: stale-before before-code:n :}
-   before-code E-COLUMN T=
-   s" describe of invalid SQL is a failed outcome on a usable connection" T-LABEL
-   c s" selec 1"
-   [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ s" 42601" T$= ;] WITH-DESCRIPTION
-   c s" select 1" EXEC-TAG TAG-ROWS T=
-   s" describe drops a parameter list staged and never sent" T-LABEL
-   c 1 INT+
-   c DESCRIBE-STAGED
-   c ;
-
-
-: ORIGIN-SQL$ ( -- str )
-   s" select id as key, label, length(label) as len from pqt" ;
-
-
-: ATTNUM ( PG:connection str -- n ) {: c name:str :}
-   c PARAMS
-   c name TEXT+
-   c s" select attnum from pg_attribute where attrelid = 'pqt'::regclass and attname = $1"
-   SCALAR ;
-
-: ORIGIN= ( PG:result n n n -- PG:result ) {: c:n tab:n num:n :}
-   c >COL TABLE tab T=
-   c >COL TABLE-COL num T= ;
-
-
-: ORIGIN-CHECK ( n n n PG:result -- PG:result )
-   -rot {: id-num:n label-num:n :}
-   swap {: tab:n :}
-   0 tab id-num ORIGIN=
-   1 tab label-num ORIGIN=
-   2 0 0 ORIGIN= ;
-
-
-: ORIGIN-CASES ( PG:connection -- PG:connection ) {: c :}
-   c s" select 'pqt'::regclass::oid::int8" SCALAR {: tab:n :}
-   c s" id" ATTNUM {: id-num:n :}
-   c s" label" ATTNUM {: label-num:n :}
-   s" a result column names its source table and attnum, 0 for an expression" T-LABEL
-   tab id-num label-num c ORIGIN-SQL$ [: ORIGIN-CHECK ;] WITH-RESULT
-   s" a described statement names the same column origins" T-LABEL
-   tab id-num label-num c ORIGIN-SQL$ [: ORIGIN-CHECK ;] WITH-DESCRIPTION
-   c ;
 
 
 : BACKEND-COUNT ( PG:connection n str -- n )
@@ -1038,13 +936,6 @@ variable SEEN-U
    u s" select 1" EXEC-TAG TAG-ROWS T=
    u IDLE? TTRUE
    u PG:CLOSE
-   s" describe under a deadline does not run the statement" T-LABEL
-   OPEN {: v :}
-   v ROOMY-MS >MS DEADLINE!
-   v s" insert into pqtdeadline values (2)" [: OUTCOME-TAG TAG-OK T= ;] WITH-DESCRIPTION
-   w s" select count(*) from pqtdeadline where id = 2" SCALAR 0 T=
-   v PG:LIVE? TTRUE
-   v PG:CLOSE
    s" a bound reads back as last set, TIME:FOREVER when none" T-LABEL
    OPEN {: d :}
    d DEADLINE@ MS>N TIME:FOREVER MS>N T=
@@ -1273,50 +1164,23 @@ variable SEEN-U
    s" " [: OUTCOME-TAG TAG-OK T= ;] WITH-RESULT ;
 
 
-: DESCRIBE-EMPTY ( PG:connection -- )
-   s" " [: OUTCOME-TAG TAG-OK T= COLS COUNT>N 0 T= ;] WITH-DESCRIPTION ;
-
-
-: PREPARE-UNNAMED ( PG:connection -- PG:connection )
-   dup s" " s" select 1" [: ;] WITH-PREPARE ;
-
-
-: EXEC-PREPARED-UNNAMED ( PG:connection -- PG:connection )
-   dup s" " [: ;] WITH-PREPARED ;
-
-
 : EXEC-NUL ( PG:connection -- PG:connection )
    dup S\" select $1::text\x00; select 2" [: ;] WITH-RESULT ;
-
-: PREPARE-NUL-NAME ( PG:connection -- PG:connection )
-   dup S\" p\x00q" s" select 1" [: ;] WITH-PREPARE ;
-
-: EXEC-NUL-NAME ( PG:connection -- PG:connection )
-   dup S\" p\x00q" [: ;] WITH-PREPARED ;
 
 
 : STATEMENT-BOUNDARY-CASES ( PG:connection -- PG:connection )
    {: c :}
-   s" statements and prepared names reject NUL before libpq" T-LABEL
+   s" statements reject NUL before libpq" T-LABEL
    c PARAMS
    c s" kept" TEXT+
    c [: EXEC-NUL ;] catch {: stale-sql sql-code:n :}
    sql-code E-FFI-NUL T=
-   c [: PREPARE-NUL-NAME ;] catch {: stale-prepare prepare-code:n :}
-   prepare-code E-FFI-NUL T=
-   c [: EXEC-NUL-NAME ;] catch {: stale-name name-code:n :}
-   name-code E-FFI-NUL T=
    c s" select $1::text" [: 0 >ROW 0 >COL TEXT$ s" kept" T$= ;] WITH-RESULT
    c ;
 
 
 : EMPTY-STATEMENT-CASES ( PG:connection -- PG:connection ) {: c :}
    c EXEC-EMPTY
-   c DESCRIBE-EMPTY
-   c [: PREPARE-UNNAMED ;] catch {: stale-prepare prepare-code:n :}
-   prepare-code E-STATEMENT T=
-   c [: EXEC-PREPARED-UNNAMED ;] catch {: stale-name name-code:n :}
-   name-code E-STATEMENT T=
    c ;
 
 
@@ -1530,7 +1394,7 @@ variable STMT-U
 
 
 \ WITH-SCRIPT is the only path that takes more than one statement; WITH-RESULT
-\ and WITH-PREPARED ride the extended protocol, where a second command is 42601.
+\ rides the extended protocol, where a second command is 42601.
 : MULTI-VIA-EXEC-CASES ( PG:connection -- PG:connection ) {: c :}
    c PARAMS
    c s" select 1; select 2"
@@ -2262,7 +2126,7 @@ KEYED-LEN BUFFER: KEYED-BYTES
    $49 KEYED-BYTES 27 + c! ;
 
 : STILL-WAITING? ( PG:connection -- bool )
-   PG:POLL MATCH PG:progress
+   POLL-ONCE MATCH PG:progress
       waiting OF 2drop true ENDOF
       completed OF CLEAR false ENDOF
       connected OF drop false ENDOF
@@ -2425,7 +2289,7 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
 
 \ A pending statement's socket, which stays the connection's for its life.
 : PENDING-SOCKET ( PG:connection -- fd )
-   PG:POLL MATCH PG:progress
+   POLL-ONCE MATCH PG:progress
       waiting OF drop ENDOF
       completed OF CLEAR E-EXEC throw ENDOF
       connected OF drop E-EXEC throw ENDOF
@@ -3123,9 +2987,6 @@ PW-RIGHT!
    LONG-MESSAGE-CASES
    NESTED-SPAN-CASES
    REPORT-CASES
-   PREPARED-CASES
-   DESCRIBE-CASES
-   ORIGIN-CASES
    ROLLBACK-CASES
    COMMIT-CASES
    ANSWER-CASES

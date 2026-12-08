@@ -13,7 +13,7 @@
 \* Open follows Claim, which takes a free slot, so closed; Unsent and
 \* CopyBegins follow Send.
 \*
-\* A wait is AWAIT, a run of POLLs or a WITH- scope's wait (WAIT-PROGRESS,
+\* A wait is AWAIT or a WITH- scope's wait (WAIT-PROGRESS,
 \* or a copy's FIRST-RESULT and the wait after it when the statement starts
 \* no copy, or COPY-WAIT for a row or a flush). The server answers each wait,
 \* or the link fails, so every wait ends: AWAIT, and a scope's wait on a

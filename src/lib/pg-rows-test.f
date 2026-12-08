@@ -49,6 +49,13 @@ package PG
 
 package PG-TEST
 
+EXPORT PG:E-ROW
+EXPORT PG:E-TYPE
+EXPORT PG:E-INT4
+EXPORT PG:E-FIELD
+EXPORT PG:ROWS-OR-THROW
+EXPORT PG:FIRST-ROW
+
 TYPED-VARIABLE CONN PG:connection
 
 
@@ -62,10 +69,6 @@ TYPED-VARIABLE CONN PG:connection
       rejected OF drop PG:E-CONNECT throw ENDOF
    ;MATCH ;
 
-: PERSON-SQL$ ( -- str )
-   s" select id, name, nick, score, boss, active from person where id = $1" ;
-
-
 : RUN ( str -- ) {: s:str :}
    CONN @ PG:PARAMS
    CONN @ s [: ;] PG:WITH-RESULT ;
@@ -77,51 +80,14 @@ TYPED-VARIABLE CONN PG:connection
 
 
 \ Answers the id of the person row n names.
-: ID-OF ( PG:connection n -- n )
-   PERSON-SQL$ [: 0 PG:COL-INT swap ;] PG:BY-ID ;
-
-
-: ON-PERSON ( n [ PG:result -- PG:result ] -- ) {: id:n body :}
-   CONN @ id PERSON-SQL$ body PG:BY-ID ;
-
-
-: ADA-ROW ( PG:result -- PG:result )
-   0 PG:COL-INT 1 T=
-   3 PG:COL-REAL 0.5 f= TTRUE
-   s" a NULL reference reads as zero" T-LABEL
-   4 PG:COL-ID 0 T=
-   5 PG:COL-BOOL TTRUE ;
-
-
-: ADA-CASES ( -- )
-   1 [: ADA-ROW ;] ON-PERSON ;
-
-
-: GRACE-ROW ( PG:result -- PG:result )
-   s" a NULL real is zero" T-LABEL
-   3 PG:COL-REAL 0.0 f= TTRUE
-   4 PG:COL-ID 1 T=
-   5 PG:COL-BOOL TFALSE ;
-
-
-\ Each rejection throws out of its own scope, which clears the result.
-: NULL-BOOL ( -- )
-   2 [: 2 PG:COL-BOOL drop ;] ON-PERSON ;
-
-: NULL-INT ( -- )
-   2 [: 3 PG:COL-INT drop ;] ON-PERSON ;
-
-
-: GRACE-CASES ( -- )
-   2 [: GRACE-ROW ;] ON-PERSON
-   s" COL-BOOL rejects NULL" T-LABEL
-   [: NULL-BOOL ;] PG:E-ROW TTHROWSQ
-   s" COL-INT of NULL is PG's rejection" T-LABEL
-   [: NULL-INT ;] PG:E-TYPE TTHROWSQ ;
+: ID-OF ( PG:connection n -- n ) {: c id:n :}
+   c PG:PARAMS
+   c id PG:INT+
+   c s" select id from person where id = $1" PG:ONE-INT ;
 
 
 : PAGE-ROWS ( PG:result -- PG:result )
-   PG:ROWS-OR-THROW
+   ROWS-OR-THROW
    2 0 PG:AT-INT 3 T=
    0 1 PG:AT-BOOL TFALSE
    1 1 PG:AT-BOOL TTRUE
@@ -145,18 +111,14 @@ TYPED-VARIABLE CONN PG:connection
    RESULTS-IN-USE before T= ;
 
 
-: NO-SUCH ( -- )
-   CONN @ 99 ID-OF drop ;
-
-
 : REJECTED-QUERY ( -- )
    CONN @ PG:PARAMS
-   CONN @ s" select nothing from nowhere" [: PG:ROWS-OR-THROW ;] PG:WITH-RESULT ;
+   CONN @ s" select nothing from nowhere" [: ROWS-OR-THROW ;] PG:WITH-RESULT ;
 
 
 : NO-ROWS-COMMAND ( -- )
    CONN @ PG:PARAMS
-   CONN @ s" update person set nick = nick where id = 99" [: PG:ROWS-OR-THROW ;] PG:WITH-RESULT ;
+   CONN @ s" update person set nick = nick where id = 99" [: ROWS-OR-THROW ;] PG:WITH-RESULT ;
 
 
 : NULL-COUNT ( -- )
@@ -169,34 +131,38 @@ TYPED-VARIABLE CONN PG:connection
    CONN @ s" select 1 where false" PG:ONE-INT drop ;
 
 
+: NULL-INT ( -- )
+   CONN @ PG:PARAMS
+   CONN @ s" select null::int" [: 0 0 PG:AT-INT drop ;] PG:WITH-RESULT ;
+
+
+: NULL-BOOL ( -- )
+   CONN @ PG:PARAMS
+   CONN @ s" select null::boolean" [: 0 0 PG:AT-BOOL drop ;] PG:WITH-RESULT ;
+
+
 \ A binary bool is the one byte 01, which a text read would take for false.
 : BINARY-BOOL ( -- )
    CONN @ PG:PARAMS
    CONN @ PG:BINARY-RESULT
-   CONN @ s" select true" [: 0 PG:COL-BOOL drop ;] PG:WITH-RESULT ;
-
-
-\ The decoder throws inside BY-ID's scope, which still clears the result.
-: BAD-DECODE ( -- )
-   CONN @ 1 PERSON-SQL$
-   [: 1 PG:COL-BOOL swap ;] PG:BY-ID drop ;
+   CONN @ s" select true" [: 0 0 PG:AT-BOOL drop ;] PG:WITH-RESULT ;
 
 
 : REJECTION-CASES ( -- )
-   s" E-ROW on no row" T-LABEL
-   [: NO-SUCH ;] PG:E-ROW EACH-REJECTS
    s" E-QUERY on a rejected query" T-LABEL
    [: REJECTED-QUERY ;] PG:E-QUERY EACH-REJECTS
    s" E-QUERY on a command with no rows" T-LABEL
    [: NO-ROWS-COMMAND ;] PG:E-QUERY EACH-REJECTS
    s" ONE-INT rejects a NULL" T-LABEL
-   [: NULL-COUNT ;] PG:E-ROW EACH-REJECTS
+   [: NULL-COUNT ;] E-ROW EACH-REJECTS
    s" ONE-INT rejects an empty result" T-LABEL
-   [: EMPTY-COUNT ;] PG:E-ROW EACH-REJECTS
-   s" a decoder's rejection inside BY-ID" T-LABEL
-   [: BAD-DECODE ;] PG:E-ROW EACH-REJECTS
-   s" COL-BOOL of a binary column is PG's E-TYPE" T-LABEL
-   [: BINARY-BOOL ;] PG:E-TYPE EACH-REJECTS ;
+   [: EMPTY-COUNT ;] E-ROW EACH-REJECTS
+   s" AT-INT of NULL is PG's E-TYPE" T-LABEL
+   [: NULL-INT ;] E-TYPE EACH-REJECTS
+   s" AT-BOOL of NULL is E-ROW" T-LABEL
+   [: NULL-BOOL ;] E-ROW EACH-REJECTS
+   s" AT-BOOL of a binary column is PG's E-TYPE" T-LABEL
+   [: BINARY-BOOL ;] E-TYPE EACH-REJECTS ;
 
 
 : REJECTION-NAMES ( str -- ) {: s:str :}
@@ -228,10 +194,6 @@ TYPED-VARIABLE CONN PG:connection
 : GENERATED-ROWS ( PG:result -- n n PG:result )
    PG:ROWS COUNT>N {: rows:n :}
    2 0 PG:AT-INT rows swap rot ;
-
-
-: BY-ID-MISSING ( -- )
-   CONN @ 1 s" select name from by_id_missing_q where id = $1" [: ;] PG:BY-ID ;
 
 
 : ONE-INT-MISSING ( -- )
@@ -268,9 +230,6 @@ TYPED-VARIABLE CONN PG:connection
    NO-REJECTION
    s" QUERY of a command answering no rows" T-LABEL
    [: s" update person set nick = nick where id = 99" QUERY-ON ;] PG:E-QUERY TTHROWSQ
-   s" BY-ID's rejection text" T-LABEL
-   [: BY-ID-MISSING ;] PG:E-QUERY TTHROWSQ
-   s" by_id_missing_q" REJECTION-NAMES
    s" ONE-INT's rejection text" T-LABEL
    [: ONE-INT-MISSING ;] PG:E-QUERY TTHROWSQ
    s" one_int_missing_q" REJECTION-NAMES
@@ -533,20 +492,16 @@ TYPED-VARIABLE LOST-C PG:connection
    REJECT-B PG:E-QUERY T=
    [: A-UNSTAGED ;] PG:E-HANDLE TTHROWSQ
    NO-REJECTION
-   s" BY-ID on a closed connection empties the rejection text" T-LABEL
-   REJECT-B PG:E-QUERY T=
-   [: LOST-A @ 1 PERSON-SQL$ [: ;] PG:BY-ID ;] PG:E-HANDLE TTHROWSQ
-   NO-REJECTION
    CLOSE-LOST ;
 
 
 : ROWS-AFTER ( PG:result -- PG:result )
    REJECT-B PG:E-QUERY T=
-   PG:ROWS-OR-THROW ;
+   ROWS-OR-THROW ;
 
 : FIRST-AFTER ( PG:result -- PG:result )
    REJECT-B PG:E-QUERY T=
-   PG:FIRST-ROW ;
+   FIRST-ROW ;
 
 : ROWS-OF-OK ( -- )
    LOST-A @ PG:PARAMS
@@ -563,7 +518,7 @@ TYPED-VARIABLE LOST-C PG:connection
    [: ROWS-OF-OK ;] PG:E-QUERY TTHROWSQ
    NO-REJECTION
    s" FIRST-ROW of no row empties a nested rejection's text" T-LABEL
-   [: FIRST-OF-NONE ;] PG:E-ROW TTHROWSQ
+   [: FIRST-OF-NONE ;] E-ROW TTHROWSQ
    NO-REJECTION
    CLOSE-LOST ;
 
@@ -1079,8 +1034,8 @@ $110000 constant JSON-LONG        \ the long jsonb's x's: over 1 MB, so pieces s
 : BIN-REJECTS ( ^VEC:vector<u8> -- ) {: v :}
    s" an int4 outside int4's range is E-INT4 and appends nothing" T-LABEL
    v VEC:COUNT {: held:n :}
-   [: v 2147483648 PG:COPY-INT4+ ;] PG:E-INT4 TTHROWSQ
-   [: v -2147483649 PG:COPY-INT4+ ;] PG:E-INT4 TTHROWSQ
+   [: v 2147483648 PG:COPY-INT4+ ;] E-INT4 TTHROWSQ
+   [: v -2147483649 PG:COPY-INT4+ ;] E-INT4 TTHROWSQ
    v VEC:COUNT held T= ;
 
 
@@ -1209,7 +1164,7 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
 : LEN-REJECTS ( ^VEC:vector<u8> -- ) {: v :}
    s" a field's length over 1073741823 bytes is E-FIELD and appends nothing" T-LABEL
    v VEC:COUNT {: held:n :}
-   [: v OVER-FIELD PG:COPY-LEN+ ;] PG:E-FIELD TTHROWSQ
+   [: v OVER-FIELD PG:COPY-LEN+ ;] E-FIELD TTHROWSQ
    v VEC:COUNT held T= ;
 
 
@@ -1249,8 +1204,6 @@ variable LEN-STEP                 \ the pieces LEN-PIECE has answered
 : SESSION ( -- )
    CONNINFO$ OPEN CONN !
    SEED
-   ADA-CASES
-   GRACE-CASES
    PAGE-CASES
    REJECTION-CASES
    STATEMENT-CASES

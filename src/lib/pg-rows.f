@@ -4,7 +4,6 @@ require src/lib/error.f
 require src/lib/string.f
 require src/lib/memory.f
 require src/lib/span.f
-require src/lib/f64-text.f
 require src/lib/task.f
 require src/lib/aio.f
 require src/lib/fsm.f
@@ -13,7 +12,6 @@ require src/lib/vector.f
 require src/lib/reason.f
 require src/lib/adt/nullable.f
 require src/lib/be.f
-require src/lib/adt/result.f
 
 \ PG's row readers: -9320..-9329. Minted
 \ here, beside the words that throw them (docs/forth-card.md § 6).
@@ -26,13 +24,14 @@ public
 
 -9321 s" the server rejected a query, a statement answered no rows where rows were read, rows where EXEC expects none, or no copy where a copy word expects one"
    ERROR:CODE E-QUERY
+
+private
+
 -9322 s" the query answered no row, or a column its reader cannot read" ERROR:CODE E-ROW
 -9324 s" an int4 COPY field outside -2147483648..2147483647: give a value in that range, or an int8 column and COPY-INT8+"
    ERROR:CODE E-INT4
 -9325 s" a COPY field over PostgreSQL's 1073741823-byte limit: give a shorter value, or split it across rows"
    ERROR:CODE E-FIELD
-
-private
 
 $74 constant TRUE-BYTE            \ PostgreSQL renders a boolean as 't' or 'f'
 
@@ -49,16 +48,10 @@ $74 constant TRUE-BYTE            \ PostgreSQL renders a boolean as 't' or 'f'
    e ci BINARY-COLUMN? if E-TYPE throw then ;
 
 
-: CELL$ ( PG:result n -- PG:result str ) {: c:n :}
-   0 >ROW c >COL NULL? if E-ROW throw then
-   0 >ROW c >COL TEXT$ ;
-
-
 : BOOL$ ( str -- bool ) {: s:str :}
    s STR:LEN 1 <> if E-ROW throw then
    s STR:DATA c@ TRUE-BYTE = ;
 
-public
 
 \ A result that answered rows, or E-QUERY. It runs inside the caller's result
 \ scope.
@@ -70,12 +63,11 @@ public
    ;MATCH ;
 
 
-\ A reader answers the row it was asked for or a named failure; it never
-\ invents fields for an id that names nothing.
 : FIRST-ROW ( PG:result -- PG:result )
    ROWS-OR-THROW
    ROWS COUNT>N 0= if OP-START E-ROW throw then ;
 
+public
 
 \ The text of the task's last operation's failure, empty when it left none, valid
 \ until the task's next operation or failure; CLOSE, ABANDON and a column reader
@@ -87,9 +79,6 @@ public
    ;MATCH ;
 
 private
-
-: RUN-FIRST ( R [ R PG:result -- S PG:result ] PG:result -- S PG:result )
-   FIRST-ROW swap execute ;
 
 : RUN-ROWS ( R [ R PG:result -- S PG:result ] PG:result -- S PG:result )
    ROWS-OR-THROW swap execute ;
@@ -118,49 +107,6 @@ public
    {: c s:str body :}
    OP-START
    body c s [: RUN-ROWS ;] WITH-RESULT ;
-
-
-\ One parameter, one row: the read of a row by its identity. The body runs on
-\ the result once its first row is there; the scope clears the result when
-\ the body returns or throws.
-: BY-ID ( R PG:connection n str [ R PG:result -- S PG:result ] -- S )
-   {: c id:n s:str body :}
-   OP-START
-   c PARAMS
-   c id INT+
-   body c s [: RUN-FIRST ;] WITH-RESULT ;
-
-
-\ The first row's columns.
-
-\ SQL NULL is E-TYPE; COL-ID is the nullable reader.
-: COL-INT ( PG:result n -- PG:result n ) {: c:n :}
-   0 >ROW c >COL INT ;
-
-
-\ A number with a fraction. The server renders it as text, so this is where it
-\ becomes one again; SQL NULL is zero, a binary column E-TYPE.
-: COL-REAL ( PG:result n -- PG:result r ) {: c:n :}
-   0 >ROW c >COL NOT-BINARY
-   0 >ROW c >COL NULL? if 0.0 exit then
-   c CELL$ F64-TEXT:PARSE MATCH result
-      ok OF ENDOF
-      err OF drop E-ROW throw ENDOF
-   ;MATCH ;
-
-
-\ A nullable reference: SQL NULL is zero, which an identity column
-\ never holds; a binary column is E-TYPE.
-: COL-ID ( PG:result n -- PG:result n ) {: c:n :}
-   0 >ROW c >COL NOT-BINARY
-   0 >ROW c >COL NULL? if 0 exit then
-   c COL-INT ;
-
-
-\ SQL NULL is E-ROW, a binary column E-TYPE.
-: COL-BOOL ( PG:result n -- PG:result bool ) {: c:n :}
-   0 >ROW c >COL NOT-BINARY
-   c CELL$ BOOL$ ;
 
 
 \ These answer libpq's own bytes, valid until the result's scope ends: a page

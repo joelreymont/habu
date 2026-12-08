@@ -1,7 +1,7 @@
 \ pg.f - PostgreSQL over libpq, bound through the FFI FUNCTION: declarer;
-\ src/lib/pg-rows.f reopens PG with OPEN, EXEC, QUERY and the row readers, and
-\ with WITH-COPY-OUT and WITH-COPY-IN, which stream a COPY's data out of and into
-\ the server.
+\ src/lib/pg-rows.f reopens PG with EXEC, QUERY and the row readers, and with
+\ WITH-COPY-OUT and WITH-COPY-IN, which stream a COPY's data out of and into the
+\ server.
 \ A connection handle and a linear PG:result token are handles of entries in
 \ two POOL pools, CONNS and RESULTS, each entry holding the libpq pointer and
 \ the owning task. A stale token is E-CLEARED; a stale connection handle, and
@@ -24,28 +24,26 @@
 \ Parameters are recorded as offsets, never pointers, so growing the arena may
 \ move it without invalidating anything staged.
 \
-\ CONNECT-START, SEND and POLL let one task drive many connections: the caller
-\ owns readiness and deadlines (libpq ignores connect_timeout while polling),
-\ registers the descriptor each POLL answers afresh, and uses a Unix socket or
-\ a numeric hostaddr so DNS cannot block startup. POLL advances an attempt to
-\ connected or rejected; CLOSE abandons it at any earlier point. CONNECT and the
-\ WITH- scopes wait through AIO:AWAIT. One operation may be pending per
-\ connection, as the EXCHANGE table keeps; a send copies its statement and
-\ parameters. A SQL
-\ rejection is the result's `failed` outcome with SQLSTATE and message, and
-\ DETAIL$ and CONSTRAINT$ read its DETAIL and its constraint name. A
-\ TASK:HALT ends a wait and leaves the connection to the task's own cleanup:
-\ CLOSE, or ABANDON under a halt. A failed wait outside a COPY, on a connection
-\ libpq still holds, and a halt in WITH-TRANSACTION's body leave it open,
-\ marked for a reset (LEAVE-OPEN), its statement running on until its owner's
-\ CLOSE cancels it. Each WITH- word runs one operation and the body over its
-\ result, WITH-PIPELINE over each result it hands over, then clears it whether
-\ the body returns or throws; the body hands the token back. The token does not
-\ survive a throw out of the body, so the scope keeps its handle in the running
-\ task's SCOPE-HEAD cell, where the cleanup reads it. A nested scope saves the
-\ cell in RES-OUTER under its own entry and its cleanup puts it back, so each
-\ cleanup retires its own result. Zero is no scope: a POOL handle's generation
-\ is odd, so the handle is at least 2^32.
+\ CONNECT-START and SEND return at once and AWAIT waits for what they started:
+\ the caller owns deadlines (libpq ignores connect_timeout while polling) and
+\ uses a Unix socket or a numeric hostaddr so DNS cannot block startup. AWAIT
+\ answers an attempt connected or rejected; CLOSE abandons it at any earlier
+\ point. AWAIT, CONNECT and the WITH- scopes wait through AIO:AWAIT. One
+\ operation may be pending per connection, as the EXCHANGE table keeps; a send
+\ copies its statement and parameters. A SQL rejection is the result's `failed`
+\ outcome with SQLSTATE and message, and DETAIL$ and CONSTRAINT$ read its DETAIL
+\ and its constraint name. A TASK:HALT ends a wait and leaves the connection to
+\ the task's own cleanup: CLOSE, or ABANDON under a halt. A failed wait outside
+\ a COPY, on a connection libpq still holds, and a halt in WITH-TRANSACTION's
+\ body leave it open, marked for a reset (LEAVE-OPEN), its statement running on
+\ until its owner's CLOSE cancels it. Each WITH- word runs one operation and the
+\ body over its result, WITH-PIPELINE over each result it hands over, then
+\ clears it whether the body returns or throws; the body hands the token back.
+\ The token does not survive a throw out of the body, so the scope keeps its
+\ handle in the running task's SCOPE-HEAD cell, where the cleanup reads it. A
+\ nested scope saves the cell in RES-OUTER under its own entry and its cleanup
+\ puts it back, so each cleanup retires its own result. Zero is no scope: a POOL
+\ handle's generation is odd, so the handle is at least 2^32.
 \ A close under the body leaves the token E-CLEARED; a halted task unwinds its
 \ open result scopes through their `finally` at TASK:PAUSE, as a throw does.
 
@@ -60,7 +58,6 @@ require src/lib/memory.f
 require src/lib/type/deftype.f
 require src/lib/task.f
 require src/lib/aio.f
-require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/pool.f
@@ -81,22 +78,14 @@ package PG
 
 public
 
--9250 s" the server rejected the conninfo, libpq could not build a connection, or the metadata service gave no token for it"
+-9250 s" the server rejected the conninfo or libpq could not build a connection"
    ERROR:CODE E-CONNECT
 -9251 s" readiness failure, no result, a COPY in a pipeline, rejected transaction verb or failed cancel"
    ERROR:CODE E-EXEC
--9252 s" a row or column index outside the result" ERROR:CODE E-COLUMN
--9253 s" a column read as a type its bytes are not, including an integer read of NULL, or an integer, real or bool read of a binary column"
-   ERROR:CODE E-TYPE
--9254 s" a result used after CLEAR or its connection's close" ERROR:CODE E-CLEARED
 -9255 s" a WITH-TRANSACTION, NOTIFIED? or NOTIFIED inside a transaction on the same connection"
    ERROR:CODE E-TRANSACTION
 -9256 s" a handle another task owns or an image restore invalidated, a scope's token cleared or not handed back"
    ERROR:CODE E-HANDLE
--9257 s" a parameter past PostgreSQL's 65535, a value or copy piece longer than a C int, or a declaration out of range or changed after use"
-   ERROR:CODE E-CAPACITY
--9259 s" an empty statement name, a poll with nothing pending, or an operation while the connection connects or another is pending"
-   ERROR:CODE E-STATEMENT
 -9560 s" a wait past its bound: the connection's DEADLINE! bound, which closed it only in a COPY or a pipeline, or CANCEL's, which left it open with the request perhaps sent"
    ERROR:CODE E-DEADLINE
 -9562 s" the connection closed under the operation: libpq reported it lost or answered out of a pipeline's order, or the server ended the session"
@@ -124,8 +113,8 @@ SUMTYPE outcome
    VARIANT failed str str ;VARIANT
 ;SUMTYPE
 
-\ A dispatcher registers the waiting descriptor and event mask with its own
-\ loop, then calls POLL again. No progress step waits for socket readiness.
+\ No progress step waits for socket readiness: it answers `waiting` with the
+\ descriptor and event mask, which AWAIT waits on and never answers.
 SUMTYPE progress
    VARIANT waiting fd n ;VARIANT
    VARIANT connected connection ;VARIANT
@@ -147,6 +136,15 @@ STRUCTURE statement
 ;STRUCTURE
 
 private
+
+-9252 s" a row or column index outside the result" ERROR:CODE E-COLUMN
+-9253 s" a column read as a type its bytes are not, including an integer read of NULL, or an integer or bool read of a binary column"
+   ERROR:CODE E-TYPE
+-9254 s" a result used after CLEAR or its connection's close" ERROR:CODE E-CLEARED
+-9257 s" a parameter past PostgreSQL's 65535, a value or copy piece longer than a C int, or a declaration out of range or changed after use"
+   ERROR:CODE E-CAPACITY
+-9259 s" an AWAIT with nothing pending, or an operation while the connection connects or another is pending"
+   ERROR:CODE E-STATEMENT
 
 CAST: >CONNECTION ( n -- connection )
 CAST: CONNECTION>N ( connection -- n )
@@ -179,9 +177,6 @@ $44 constant PG-DIAG-MESSAGE-DETAIL       \ 'D'
 $6E constant PG-DIAG-CONSTRAINT-NAME      \ 'n'
 0 constant NOTIFY-RELNAME                 \ PGnotify.relname's cell, libpq-fe.h
 2 constant NOTIFY-EXTRA                   \ PGnotify.extra's cell, libpq-fe.h: past the C int be_pid, padded to a cell
-0 constant OPTION-KEYWORD                 \ PQconninfoOption.keyword's cell, libpq-fe.h
-3 constant OPTION-VAL                     \ PQconninfoOption.val's cell, libpq-fe.h
-7 constant OPTION-CELLS                   \ a PQconninfoOption: six pointers and a C int, padded to a cell
 0 constant TEXT-RESULT                    \ PQexecParams resultFormat
 1 constant BINARY-FORMAT                  \ resultFormat and PQfformat: binary
 
@@ -344,12 +339,6 @@ FUNCTION: LIB-SEND-QUERY-PARAMS PQsendQueryParams
 FUNCTION: LIB-ENTER-PIPELINE PQenterPipelineMode ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-EXIT-PIPELINE PQexitPipelineMode ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-PIPELINE-SYNC PQpipelineSync ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: LIB-SEND-PREPARE PQsendPrepare
-   ( ^u8 ^u8 ^u8 n ^u8 -- i32 ) ;FUNCTION
-FUNCTION: LIB-SEND-QUERY-PREPARED PQsendQueryPrepared
-   ( ^u8 ^u8 n ^u8 ^u8 ^u8 n -- i32 ) ;FUNCTION
-FUNCTION: LIB-SEND-DESCRIBE-PREPARED PQsendDescribePrepared
-   ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-FLUSH PQflush ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-CONSUME-INPUT PQconsumeInput ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-IS-BUSY PQisBusy ( ^u8 -- i32 ) ;FUNCTION
@@ -359,10 +348,6 @@ FUNCTION: LIB-RESULT-ERROR-FIELD PQresultErrorField ( ^u8 n -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-RESULT-ERROR-MESSAGE PQresultErrorMessage ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-NTUPLES PQntuples ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-NFIELDS PQnfields ( ^u8 -- i32 ) ;FUNCTION
-FUNCTION: LIB-FNAME PQfname ( ^u8 n -- ^u8 ) ;FUNCTION
-FUNCTION: LIB-FTYPE PQftype ( ^u8 n -- u32 ) ;FUNCTION
-FUNCTION: LIB-FTABLE PQftable ( ^u8 n -- u32 ) ;FUNCTION
-FUNCTION: LIB-FTABLECOL PQftablecol ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: LIB-FFORMAT PQfformat ( ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: LIB-GETVALUE PQgetvalue ( ^u8 n n -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-GETISNULL PQgetisnull ( ^u8 n n -- i32 ) ;FUNCTION
@@ -1589,52 +1574,6 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    slot RESET-STAGED ;
 
 
-: PREPARED-START ( n str -- )
-   {: slot:n s:str :}
-   slot IDLE-CHECK
-   s STR:LEN 0 <= if E-STATEMENT throw then
-   s slot ARENA-CSTR {: name-off:n :}
-   slot CLAIM-STATEMENT nip {: arr-off:n lens-off:n fmts-off:n res:n :}
-   slot ARENA-BASE {: base :}
-   slot res ARM-QUERY
-   slot CONN-PG@ base name-off + slot PARAM-N@ base arr-off +
-   slot lens-off ARENA-ARG slot fmts-off ARENA-ARG
-   slot FORMAT@ LIB-SEND-QUERY-PREPARED {: sent:n :}
-   sent 0= if slot SEND-FAILED then
-   slot RESET-STAGED ;
-
-
-\ The empty name is the unnamed statement, which only DESCRIBE sends.
-: PREPARE-SEND ( n str str -- )
-   {: slot:n ns:str ss:str :}
-   slot IDLE-CHECK
-   ns slot ARENA-CSTR {: name-off:n :}
-   ss slot ARENA-CSTR {: sql-off:n :}
-   CLAIM-RES-SLOT {: res:n :}
-   slot ARENA-BASE {: base :}
-   slot res ARM-QUERY
-   slot CONN-PG@ base name-off + base sql-off + 0 NULL-ARG LIB-SEND-PREPARE {: sent:n :}
-   sent 0= if slot SEND-FAILED then
-   slot RESET-STAGED ;
-
-
-: PREPARE-START ( n str str -- )
-   {: slot:n ns:str ss:str :}
-   ns STR:LEN 0 <= if E-STATEMENT throw then
-   slot ns ss PREPARE-SEND ;
-
-
-: DESCRIBE-START ( n -- )
-   {: slot:n :}
-   slot IDLE-CHECK
-   s" " slot ARENA-CSTR {: name-off:n :}
-   CLAIM-RES-SLOT {: res:n :}
-   slot res ARM-QUERY
-   slot CONN-PG@ slot ARENA-BASE name-off + LIB-SEND-DESCRIBE-PREPARED {: sent:n :}
-   sent 0= if slot SEND-FAILED then
-   slot RESET-STAGED ;
-
-
 : SCRIPT-START ( n str -- ) {: slot:n s:str :}
    slot IDLE-CHECK
    slot RESET-STAGED
@@ -1739,15 +1678,6 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 
 : BINARY-COLUMN? ( ^res-entry n -- bool ) {: e ci:n :}
    e RES-ENTRY-PG @ ci LIB-FFORMAT BINARY-FORMAT = ;
-
-
-: COLUMN-AT ( ^res-entry col -- ^u8 n )
-   {: e c:col :}
-   e RES-ENTRY-PG @ {: res :}
-   c COL>N {: ci:n :}
-   ci 0 < if E-COLUMN throw then
-   ci e RES-ENTRY-COLS @ >= if E-COLUMN throw then
-   res ci ;
 
 
 : CMD-COUNT ( n -- n ) {: slot:n :}
@@ -1880,49 +1810,12 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
    code 0<> if slot RELEASE-CONN-SLOT code throw then ;
 
 
-: OPTION-FIELD ( ^u8 n n -- ^u8 ) {: opts idx:n cell:n :}
-   opts idx OPTION-CELLS * cell + ptr-field @ ;
-
-
-\ libpq ends the option array with a null keyword.
-: OPTION-COUNT ( ^u8 -- n ) {: opts :}
-   0 begin
-      opts over OPTION-KEYWORD OPTION-FIELD NULL-ADDR? 0=
-   while 1+ repeat ;
-
-
-\ An option libpq gave no value is skipped.
-: OPTION-PAIR ( R ^u8 n [ R str str -- R ] -- R )
-   {: opts idx:n act :}
-   opts idx OPTION-VAL OPTION-FIELD {: val :}
-   val NULL-ADDR? if exit then
-   opts idx OPTION-KEYWORD OPTION-FIELD CSTR$
-   val CSTR$ act execute ;
-
-
-: EACH-OPTION ( R ^u8 [ R str str -- R ] -- R ) {: opts act :}
-   opts OPTION-COUNT 0 ?do opts i act OPTION-PAIR loop ;
-
-
-: PARSE-EACH ( R ^u8 [ R str str -- R ] -- R ) {: cs act :}
-   cs PARSE-CONNINFO {: opts :}
-   [: opts act EACH-OPTION ;] [: opts LIB-CONNINFO-FREE ;] finally ;
-
-
 public
 
-\ act gets each keyword libpq's parse of s gives a value, in libpq's
-\ order, with the value libpq keeps; both live only during the call.
-\ A conninfo libpq cannot parse throws E-CONNECT and keeps no text.
-: CONNINFO-EACH ( R str [ R str str -- R ] -- R ) {: s:str act :}
-   s s STR:LEN FFI:CSTR-ROOM MEM:BYTES-ALLOC-LEN
-   [: MEM:ALLOCATION>SPAN FFI:CSTR act PARSE-EACH ;] MEM:WITH-BYTES ;
-
-
 \ CONNECT-START hands back an attempt owned by the calling task. An attempt
-\ libpq rejects at once is rejected at the first POLL or AWAIT. A rejection's
-\ text, like a result's report, has no final newline; it is PG:REJECTED$'s, so
-\ it stays readable until the same task's next operation or failure.
+\ libpq rejects at once is rejected at AWAIT. A rejection's text, like a
+\ result's report, has no final newline; it is PG:REJECTED$'s, so it stays
+\ readable until the same task's next operation or failure.
 \ A conninfo libpq cannot parse throws E-CONNECT and keeps no text.
 \ The password never goes through that parse. An empty one is ignored,
 \ leaving the conninfo's or libpq's default; any other overrides both.
@@ -1955,17 +1848,13 @@ public
    slot >CONNECTION ;
 
 
-: POLL ( connection -- progress )
-   CONN-SLOT POLL-SLOT ;
-
-
 : AWAIT ( connection -- progress )
    CONN-SLOT {: slot:n :}
    false slot NO-DEADLINE WAIT-PROGRESS nip ;
 
 
 \ A task retaining a CONNECT-START handle may need to clean it up after AWAIT
-\ or POLL retired it internally.
+\ retired it internally.
 : LIVE? ( connection -- bool ) {: handle:connection :}
    handle CONNECTION>N {: raw:n :}
    raw CONN-FOUND? 0= if false exit then
@@ -2187,12 +2076,11 @@ public
 
 
 \ BINARY-RESULT, staged after PARAMS as TEXT+ is, makes the connection's next
-\ SEND, SEND-PREPARED, WITH-RESULT or WITH-PREPARED ask for its result in
-\ binary form. PARAMS, every send that goes out and every word that drops a
-\ staged list set the form back to text; a transaction's verbs leave it
-\ staged. TEXT$ then gives each value's binary form: a bytea's bytes and a
-\ text's bytes as they are, an integer's big-endian bytes. INT and
-\ pg-rows.f's typed readers of it are E-TYPE.
+\ SEND or WITH-RESULT ask for its result in binary form. PARAMS, every send that
+\ goes out and every word that drops a staged list set the form back to text; a
+\ transaction's verbs leave it staged. TEXT$ then gives each value's binary
+\ form: a bytea's bytes and a text's bytes as they are, an integer's big-endian
+\ bytes. INT and pg-rows.f's typed readers of it are E-TYPE.
 : BINARY-RESULT ( connection -- )
    CONN-SLOT {: slot:n :}
    slot IDLE-CHECK
@@ -2200,7 +2088,7 @@ public
 
 
 \ Stages the text as a parameter of pg_type OID n (25 text, 3802 jsonb): a
-\ sent statement need not cast or use it; a prepared one keeps its types.
+\ sent statement need not cast or use it.
 : TYPED+ ( connection str n -- )
    {: handle:connection s:str oid:n :}
    handle CONN-SLOT {: slot:n :}
@@ -2248,19 +2136,6 @@ public
 
 : SEND ( connection str -- ) {: handle:connection s:str :}
    handle OP-SLOT s EXEC-START ;
-
-
-: SEND-SCRIPT ( connection str -- ) {: handle:connection s:str :}
-   handle OP-SLOT s SCRIPT-START ;
-
-
-: SEND-PREPARE ( connection str str -- )
-   {: handle:connection ns:str ss:str :}
-   handle OP-SLOT ns ss PREPARE-START ;
-
-
-: SEND-PREPARED ( connection str -- ) {: handle:connection s:str :}
-   handle OP-SLOT s PREPARED-START ;
 
 
 \ A COPY sent here fails: FROM STDIN with the server's 57014; TO STDOUT with 0A000
@@ -2684,43 +2559,6 @@ public
    slot deadline WAIT-QUERY body RESULT-SCOPE ;
 
 
-: WITH-PREPARE ( R connection str str [ R PG:result -- S PG:result ] -- S )
-   {: handle:connection ns:str ss:str body :}
-   handle OP-SLOT {: slot:n :}
-   slot OP-DEADLINE {: deadline:n :}
-   slot ns ss PREPARE-START
-   slot deadline WAIT-QUERY body RESULT-SCOPE ;
-
-
-: WITH-PREPARED ( R connection str [ R PG:result -- S PG:result ] -- S )
-   {: handle:connection s:str body :}
-   handle OP-SLOT {: slot:n :}
-   slot OP-DEADLINE {: deadline:n :}
-   slot s PREPARED-START
-   slot deadline WAIT-QUERY body RESULT-SCOPE ;
-
-
-\ WITH-DESCRIPTION prepares a text as the unnamed statement and describes it
-\ without running it: the result answers COLS, NAME$ and OID and has no rows. A
-\ rejected prepare is the body's result, with its `failed` outcome. A list
-\ staged and never sent is dropped.
-: WITH-DESCRIPTION ( R connection str [ R PG:result -- S PG:result ] -- S )
-   {: handle:connection s:str body :}
-   handle OP-SLOT {: slot:n :}
-   slot OP-DEADLINE {: deadline:n :}
-   slot RESET-STAGED
-   slot s" " s PREPARE-SEND
-   false slot deadline WAIT-RESULT {: waited:bool prepared:n :}
-   prepared RESULT-SLOT {: res:n :}
-   res RESULT-STATUS PGRES-COMMAND-OK <> if
-      prepared body RESULT-SCOPE
-   else
-      res CLEAR-SLOT
-      slot DESCRIBE-START
-      waited slot deadline WAIT-RESULT nip body RESULT-SCOPE
-   then ;
-
-
 \ Bounds the whole wait of each later operation from its start, but not CONNECT,
 \ AWAIT or the NOTIFIED words. An expiry sends the server no cancel.
 : DEADLINE! ( connection ms -- )
@@ -2864,29 +2702,8 @@ public
    PEEK CMD-COUNT >COUNT ;
 
 
-: NAME$ ( PG:result col -- PG:result str ) {: c:col :}
-   PEEK-ENTRY c COLUMN-AT LIB-FNAME {: p :}
-   p NULL-ADDR? if E-COLUMN throw then
-   p CSTR$ ;
-
-
-\ The column's type OID, as pg_type numbers it.
-: OID ( PG:result col -- PG:result u32 ) {: c:col :}
-   PEEK-ENTRY c COLUMN-AT LIB-FTYPE ;
-
-
-\ The OID of the column's source table; 0 unless it is a plain table column.
-: TABLE ( PG:result col -- PG:result u32 ) {: c:col :}
-   PEEK-ENTRY c COLUMN-AT LIB-FTABLE ;
-
-
-\ The column's attnum in its TABLE; 0 unless it is a plain table column.
-: TABLE-COL ( PG:result col -- PG:result n ) {: c:col :}
-   PEEK-ENTRY c COLUMN-AT LIB-FTABLECOL ;
-
-
-\ The span, like NAME$, is libpq's bytes in the result, valid until the scope
-\ ends (CLEAR for a progress token) or the connection closes; a body copies it.
+\ The span is libpq's bytes in the result, valid until the scope ends (CLEAR
+\ for a progress token) or the connection closes; a body copies it.
 : TEXT$ ( PG:result row col -- PG:result str ) {: r:row c:col :}
    PEEK-ENTRY r c CELL-AT VALUE$ ;
 
@@ -2907,7 +2724,7 @@ public
    ;MATCH ;
 
 
-\ CLEAR consumes the `completed` token POLL or AWAIT answered. A scope's token
+\ CLEAR consumes the `completed` token AWAIT answered. A scope's token
 \ goes back to its scope, which clears it; CLEAR of one is E-HANDLE.
 : CLEAR ( PG:result -- )
    RESULT>N RESULT-SLOT {: slot:n :}
