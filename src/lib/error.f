@@ -662,7 +662,7 @@ generates: FAULT ( -- n )
 -2106 s" a path or a file's bytes do not fit the room given for them" ERROR:CODE E-FS-CAPACITY
 -2107 s" a path holds a byte its quoted spelling cannot carry" ERROR:CODE E-FS-PATH-UNSAFE
 -2108 s" the layout's FS-ABI band widths disagree with the file-system caps" ERROR:CODE E-FS-BAND
--2109 s" the target holds the new bytes; its directory sync failed" ERROR:CODE E-FS-SYNC
+-2109 s" a directory's sync failed, so a power loss may undo its files' last renames and removals" ERROR:CODE E-FS-SYNC
 -2110 s" a descriptor transfer reached its deadline" ERROR:CODE E-FS-TIMEOUT
 -2111 s" a file read whole yielded more bytes than its size sampled before the read" ERROR:CODE E-FS-CHANGED
 -2000 s" an array word that needs an element was given an empty array" ERROR:CODE E-A-EMPTY

@@ -8,20 +8,34 @@
 \ config: authorize, the issuer's authorization endpoint URL; redirect, the
 \ URI the issuer sends the browser back to, an origin and a path, which this
 \ server routes; scope, the scope of access asked for beside `openid
-\ offline_access`, empty for none; idle, how long a session may go unused.
-\ START ( ^config -- ) checks the texts as BEARER checks its own, adds the
-\ GET route of the redirect URI's path, the callback, then drops every
-\ session. The config's texts are borrowed and outlive the server, as
-\ literals do. E-HTTP-STATE while HTTP serves or before BEARER:ISSUER! and
-\ CLIENT!; BEARER:E-OPERAND, or URI:ORIGIN's rejection, for an authorize URL
-\ or a redirect URI neither https nor http to a loopback IP literal or
-\ holding a byte outside $21..$7E, a redirect URI holding a query, fragment
-\ or brace, an authorize URL holding a fragment, a scope that is not RFC 6749
-\ 3.3 scope tokens one space apart, or an idle under 1 ms; each rejection's
-\ REASON:TEXT$ names the setting, the value and the fix; HTTP:E-ROUTE for a
-\ path a GET route already covers, a second START's on the same path included.
-\ Each rejection leaves the previous config and its sessions in force; after
-\ HTTP:ROUTES-RESET a START adds the callback again.
+\ offline_access`, empty for none; idle, how long a session may go unused;
+\ store, the directory that keeps the sessions across a restart; key, the 32
+\ bytes their files are sealed under, the same at every start.
+\ START ( ^config -- ) checks the texts as BEARER checks its own, makes the
+\ store, its owner's alone, when it is absent and its parent stands, adds the
+\ GET route of the redirect URI's path, the callback, then holds the sessions
+\ the store's files hold in place of those it held. The config's texts are
+\ borrowed and outlive the server, as literals do. E-HTTP-STATE while HTTP
+\ serves or before BEARER:ISSUER! and CLIENT!; BEARER:E-OPERAND, or
+\ URI:ORIGIN's rejection, for an authorize URL or a redirect URI neither https
+\ nor http to a loopback IP literal or holding a byte outside $21..$7E, a
+\ redirect URI holding a query, fragment or brace, an authorize URL holding a
+\ fragment, a scope that is not RFC 6749 3.3 scope tokens one space apart, an
+\ idle under 1 ms, a key not 32 bytes, or a store that is no directory and
+\ cannot be made, one another user owns or others may reach (Windows tells
+\ neither) or one whose files' paths could pass PATH-CAP; each rejection's
+\ REASON:TEXT$ names the setting, its value, of the key its length alone, and
+\ the fix; HTTP:E-ROUTE for a path a GET route already covers, a second START's
+\ on the same path included. Each rejection leaves the previous config and its
+\ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
+\ A file of the store named as a session's that does not open under the key
+\ (another key, a changed byte, a moved name) or does not parse is removed,
+\ then logged in one line naming it and why, its person signs in again, and
+\ START goes on; a `.tmp-` file, left by a save the process died in, is removed;
+\ a file of another name is left alone; a failure to list, read or remove a
+\ file, or to sync the store after them, throws FS's code, the route added and
+\ the sessions read so far held: a host must not serve after START throws, and a
+\ new process is the retry.
 \ ADMIT? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool ): true leaves
 \ the person's current access token as the vector's whole content and, when
 \ BEARER would admit that token, admits the request as BEARER:ADMIT? does, so
@@ -31,13 +45,18 @@
 \ for a request whose Origin is not the redirect URI's origin, 401 signed_out
 \ for one with no session, or 503 when a stale session's renewal could not reach
 \ the issuer or read its answer, or is another guard's and its token expired,
-\ and leaves the vector empty.
+\ and leaves the vector empty; it throws FS's code, after one log line, for a
+\ renewed session's file it could not save, the session held renewed, or for a
+\ dropped one's it could not remove.
 \ ADMIT-PAGE? ( same -- bool ) guards a page alike, answering in place of
 \ the 401 the 302 that sends the browser to the issuer to sign in.
-\ END ( HTTP:request HTTP:response -- bool ): true has dropped the cookie's
-\ session and added the Set-Cookie that clears the cookie, status and body
-\ left to the route; false has answered 403 origin_rejected, as ADMIT? does,
-\ and kept both.
+\ END ( HTTP:request HTTP:response -- bool ): true has removed the session's
+\ file, synced, dropped the cookie's session and added the Set-Cookie that
+\ clears the cookie, status and body left to the route; false has answered 403
+\ origin_rejected, as ADMIT? does, and kept both; for a file it could not
+\ remove, or a removal, this or an earlier one, it could not sync, it throws
+\ FS's code, which HTTP answers 500, after one log line, the session dropped and
+\ the cookie kept, so END asked again removes and syncs it again.
 \ All three run on an HTTP connection's task.
 \ A sign-in: the 302 names a fresh verifier's S256 challenge as nonce and
 \ code_challenge, and as state the challenge, `.` and the page's path and query
@@ -46,14 +65,16 @@
 \ holding the cookie of its challenge whose verifier hashes to it, else 400
 \ no_sign_in. With the issuer's error it clears the cookie and answers 403
 \ sign_in_rejected after one log line; with a code it redeems it
-\ (BEARER:REDEEM), and makes a session, sets `__Host-session=<id>` and sends the
-\ browser back to the page on success, answers 400 sign_in_failed for E-REJECTED
-\ and 502 for E-RESPONSE or a token already stale with no refresh token, each
-\ clearing the cookie, and 503 for E-TRANSFER and E-UNAVAILABLE, keeping it. A
-\ target that does not start with `/` or holds a byte outside $21..$7E, or whose
-\ state would pass STATE-MOST bytes, is `/`. A new attempt clears all but the
-\ newest three it was sent, so a browser that waits for each page holds at most
-\ four; pages loaded at once each add one of 101 bytes.
+\ (BEARER:REDEEM), and makes and saves a session, sets `__Host-session=<id>`
+\ and sends the browser back to the page on success; a save that fails is
+\ logged and throws FS's code, keeping no session; it answers 400
+\ sign_in_failed for E-REJECTED and 502 for E-RESPONSE or a token already
+\ stale with no refresh token, each clearing the cookie, and 503 for
+\ E-TRANSFER and E-UNAVAILABLE, keeping it. A target that does not start
+\ with `/` or holds a byte outside $21..$7E, or whose state would pass
+\ STATE-MOST bytes, is `/`. A new attempt clears all but the newest three it
+\ was sent, so a browser that waits for each page holds at most four; pages
+\ loaded at once each add one of 101 bytes.
 \ A session holds the SHA-256 of its id, never the id, the access and refresh
 \ tokens, since, the epoch second before the ask, life, expires_in less
 \ BEARER's LEEWAY-S, used, a mono-ns, and renewal, settled or asking. Stale
@@ -68,16 +89,43 @@
 \ dropped. A session unused longer than idle is dropped by the guard that
 \ finds it, and every such session at each callback that makes one; an
 \ asking session is dropped alike.
+\ A session's file, in the store, is named by its digest in lowercase hex and
+\ holds, sealed by CRYPTO:SEAL under the key with that name as additional
+\ data, its since, life and the epoch second of the save, eight bytes each,
+\ low first, the access token's length alike, the access token and the refresh
+\ token. It is written whole to a new file, synced and renamed over the old,
+\ its owner's alone, when the session is made and when its renewal replaces
+\ its tokens, and removed when the session is dropped or ended. A save takes
+\ STORE-LOCK, then reads the session under TABLE-LOCK and writes only while it
+\ is held; a drop takes the session out under TABLE-LOCK, then removes its
+\ file under STORE-LOCK, which a callback's sweep holds from before; END and
+\ E-REJECTED hold STORE-LOCK, remove the file, then take the session out under
+\ TABLE-LOCK: so a file holds its session's last change, or is gone once the
+\ session is dropped. No request writes the disk otherwise. A session START
+\ reads was last used at its save: its idle time counts from that epoch
+\ second; a running one keeps its used. A removal syncs the store before it
+\ ends, a sweep once for all its files, an absent file's only while the last
+\ such sync failed, so a cookie nobody was given costs no disk flush; START
+\ syncs it once its files are read, for the process before. One whose unlink or
+\ sync fails is logged and, but for a sweep's or a failed sign-in's, thrown, its
+\ session dropped all the same; START holds the session of a file left, a
+\ sweep's idle.
 \ Every header value written is base64url, a checked setting, a target the
 \ rule above admits or a query value URI:QUERY-ENCODE wrote.
 \ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts and SCOPE-ASKED,
 \ the scope composed from them in a vector the first START makes and the
 \ process keeps, written before HTTP serves; the sessions, a heap list read
 \ and changed under TABLE-LOCK, each session's renewal included, no pointer to
-\ one kept across its release. TASK-LOCAL: a scratch region, and three vectors
-\ a task's first use makes and its end releases, the main thread's kept by the
-\ process: a text composed or read, an ask's answer and the refresh token
-\ presented, the last two cut to 0 however the ask ends.
+\ one kept across its release; the store, a directory of one file per
+\ session, written and removed under STORE-LOCK; under STORE-LOCK, whether its
+\ last sync failed, the sessions a sweep took out, until their files are
+\ removed, and a file's path and name in buffers and its text and sealed bytes
+\ in vectors the first save or START makes and the process keeps, the text cut
+\ to 0 however a save or read ends.
+\ TASK-LOCAL: a scratch region; and three vectors a task's first use makes and
+\ its end releases, the main thread's kept by the process: a text composed or
+\ read, an ask's answer and the refresh token presented, the last two cut to 0
+\ however the ask ends.
 
 require src/lib/string.f
 require src/lib/span.f
@@ -99,6 +147,11 @@ require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/net/bearer.f
 require src/lib/time.f
+require src/lib/le.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/fs-list.f
+require src/lib/crypto/evp.f
 
 package WEB-SESSION
 private
@@ -124,6 +177,8 @@ STRUCTURE config DERIVE addr
    FIELD redirect str
    FIELD scope str
    FIELD idle ms
+   FIELD store str
+   FIELD key str
 ;STRUCTURE
 
 private
@@ -132,6 +187,8 @@ TYPED-VARIABLE SETTINGS config SCRATCH-ONLY
 
 : AUTHORIZE$ ( -- str ) SETTINGS WEB--SESSION-CONFIG:AUTHORIZE @ ;
 : BACK$ ( -- str ) SETTINGS WEB--SESSION-CONFIG:REDIRECT @ ;
+: STORE$ ( -- str ) SETTINGS WEB--SESSION-CONFIG:STORE @ ;
+: KEY$ ( -- str ) SETTINGS WEB--SESSION-CONFIG:KEY @ ;
 
 \ The scope a sign-in and a refresh ask for.
 TYPED-VARIABLE SCOPE-ASKED nullable<VEC:vector<u8>> SCRATCH-ONLY
@@ -158,9 +215,9 @@ STRUCTURE session DERIVE addr
 
 TYPED-VARIABLE NEWEST nullable<session> SCRATCH-ONLY
 
-\ A look at the table for a session: its token given, none, held stale and now
-\ this guard's to renew, or held stale, another guard's to renew, expired.
-ENUM found fresh absent stale renewing ;ENUM
+\ A look at the table: its token given; none held; one dropped, idle or stale
+\ with no refresh token; stale, this guard's to renew; or another's, expired.
+ENUM found fresh absent dropped stale renewing ;ENUM
 
 \ A guard's answer: the session's token given; none held; the request's
 \ Origin rejected; or a stale session's renewal not done.
@@ -172,6 +229,13 @@ TABLE-LOCK TASK:FACILITY-INIT
 
 : TABLED ( R [ R -- S ] -- S )
    TABLE-LOCK TASK:GET [: TABLE-LOCK TASK:RELEASE ;] finally ;
+
+\ Held to write or remove a session's file, never taken under TABLE-LOCK.
+TASK:FACILITY STORE-LOCK
+STORE-LOCK TASK:FACILITY-INIT
+
+: STORED ( R [ R -- S ] -- S )
+   STORE-LOCK TASK:GET [: STORE-LOCK TASK:RELEASE ;] finally ;
 
 \ A task's scratch: SHA-256's context, a digest, random bytes, a secret
 \ (a verifier or a session id), the state's challenge and one worked out.
@@ -365,6 +429,146 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
 : DROP-ALL ( -- )
    [: begin DROP-NEWEST 0= until ;] TABLED ;
 
+\ A session file's name, its digest in hex.
+RAW-BYTES 2 * constant NAME-LEN
+$20 constant HEAD-BYTES             \ SINCE-AT to ACCESS-AT, a cell each
+$20 constant KEY-BYTES              \ CRYPTO:SEAL's AES-256 key
+255 constant NAME-MOST              \ NAME_MAX, the longest name in a directory
+
+\ Under STORE-LOCK: a file's name and path, its text and its sealed bytes.
+NAME-LEN SCRATCH-BUFFER: NAME-BUF
+PATH-CAP SCRATCH-BUFFER: PATH-BUF
+TYPED-VARIABLE PLAIN-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
+TYPED-VARIABLE SEALED-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
+
+: PLAIN ( -- ^VEC:vector<u8> ) PLAIN-CELL MINE ;
+: SEALED ( -- ^VEC:vector<u8> ) SEALED-CELL MINE ;
+: NAME$ ( -- str ) NAME-BUF NAME-LEN >str ;
+
+\ The store's file of the name, in PATH-BUF.
+: PATH-OF ( str -- str )
+   {: name:str :}
+   STORE$ name PATH-BUF FS:JOIN-PATH {: u:n :}
+   PATH-BUF u >str ;
+
+: HEX-DIGIT ( n -- n )
+   {: v:n :}
+   v 10 < if v [char] 0 + exit then
+   v 10 - [char] a + ;
+
+\ The digest's session's file, its name in NAME-BUF.
+: FILE-OF ( SPAN:span<u8> -- str )
+   SPAN:$ {: d:str :}
+   d STR:LEN 0 ?do
+      d STR:DATA i + c@ {: b:n :}
+      b 4 rshift HEX-DIGIT >U8 NAME-BUF i 2 * + c!
+      b 15 and HEX-DIGIT >U8 NAME-BUF i 2 * 1+ + c!
+   loop
+   NAME$ PATH-OF ;
+
+\ The number's eight bytes, low first, appended.
+: NUMBER+ ( n ^VEC:vector<u8> -- )
+   {: v:n buf:^ :}
+   v buf 8 VEC:EXTEND SPAN:$ STR:DATA CELL-BYTES! ;
+
+\ The session's text in PLAIN, now its save; under TABLE-LOCK unless the
+\ session is this task's alone.
+: TEXT-OF ( ^session -- )
+   {: session:^ :}
+   PLAIN {: buf:^ :}
+   buf 0 VEC:RESIZE
+   session SESSION-SINCE @ buf NUMBER+
+   session SESSION-LIFE @ buf NUMBER+
+   epoch-seconds buf NUMBER+
+   session SESSION-ACCESS MINE VEC:BYTES {: a:str :}
+   a STR:LEN buf NUMBER+
+   a buf VEC:APPEND
+   session SESSION-REFRESH MINE VEC:BYTES buf VEC:APPEND ;
+
+: UNSAVED-LINE ( str n -- )
+   {: name:str code:n :}
+   LOG:ERROR s" web-session" LOG:LINE
+   s" could not save the session file " LOG:TEXT+ name LOG:TEXT+
+   s" , so the request fails: " LOG:TEXT+ code LOG:CODE+ LOG:;LINE ;
+
+\ PLAIN sealed under the key, the name as additional data, over the file.
+: SEALED-OVER ( str -- )
+   {: path:str :}
+   SEALED 0 VEC:RESIZE
+   KEY$ NAME$ PLAIN VEC:BYTES SEALED CRYPTO:SEAL
+   path SEALED VEC:BYTES FS:ATOMIC-WRITE-PRIVATE ;
+
+\ Under STORE-LOCK: PLAIN written as the digest's session's file, PLAIN cut
+\ to 0 however it ends; a failure logged and thrown on.
+: WRITTEN ( SPAN:span<u8> -- )
+   FILE-OF {: path:str :}
+   [: path SEALED-OVER ;] catch {: code:n :}
+   PLAIN 0 VEC:RESIZE
+   code 0= if exit then
+   NAME$ code UNSAVED-LINE
+   code throw ;
+
+\ Under TABLE-LOCK: the digest's session's text in PLAIN, true; false when
+\ none is held.
+: HELD-TEXT? ( SPAN:span<u8> -- bool )
+   LINK-OF @ MATCH nullable
+      none OF false ENDOF
+      some OF TEXT-OF true ENDOF
+   ;MATCH ;
+
+\ Under STORE-LOCK.
+: SAVE-HELD ( SPAN:span<u8> -- )
+   {: d :}
+   d [: HELD-TEXT? ;] TABLED if d WRITTEN then ;
+
+\ The digest's session's file holding its last change, when it is held.
+: SAVED ( SPAN:span<u8> -- ) [: SAVE-HELD ;] STORED ;
+
+: UNREMOVED-LINE ( str n -- )
+   {: name:str errno:n :}
+   LOG:ERROR s" web-session" LOG:LINE
+   s" could not remove the dropped session's file " LOG:TEXT+ name LOG:TEXT+
+   s" , which a restart may read again: " LOG:TEXT+
+   errno FS:ERRNO$ LOG:TEXT+ LOG:;LINE ;
+
+\ Under STORE-LOCK: whether the store's last sync failed or a file was removed
+\ since it: a power loss may then bring back a file that is absent.
+TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
+
+\ Under STORE-LOCK.
+\ A directory sync that passes is taken to make every earlier change to that
+\ directory durable, even after an earlier sync of it failed: journaling
+\ filesystems such as ext4 and XFS abort their journal on a failed commit, so
+\ later syncs fail too; POSIX does not promise it.
+: STORE-SYNCED ( -- )
+   true UNSYNCED !  STORE$ FS:SYNC-DIR  false UNSYNCED ! ;
+
+\ Under STORE-LOCK: the file removed, its sync still to make, or absent.
+: DELETED ( str -- )
+   {: path:str :}
+   [: path FS:REMOVE-FILE ;] catch {: code:n :}
+   code 0= if true UNSYNCED ! exit then
+   code E-FS-IO = FS:ERRNO FS:ENOENT = and 0= if code throw then ;
+
+\ Under STORE-LOCK: every file DELETED or absent is so for good.
+: DELETIONS-SYNCED ( -- ) UNSYNCED @ if STORE-SYNCED then ;
+
+\ Under STORE-LOCK: the file removed, or absent, for good.
+: REMOVED ( str -- ) DELETED DELETIONS-SYNCED ;
+
+\ Under STORE-LOCK: the digest's session's file REMOVED; a failure, a read-only
+\ store's included, is logged and thrown on.
+: UNFILED ( SPAN:span<u8> -- )
+   FILE-OF {: path:str :}
+   [: path REMOVED ;] catch {: code:n :}
+   code 0= if exit then
+   NAME$ FS:ERRNO UNREMOVED-LINE
+   code throw ;
+
+\ The file of the digest's session, dropped idle or stale, removed: one a
+\ crash or a failure leaves, START reads back idle or stale.
+: FORGOTTEN ( SPAN:span<u8> -- ) [: UNFILED ;] STORED ;
+
 : STALE? ( ^session -- bool )
    {: session:^ :}
    epoch-seconds session SESSION-SINCE @ - session SESSION-LIFE @ >= ;
@@ -389,11 +593,11 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
    epoch-seconds session SESSION-SINCE @ - session SESSION-LIFE @ LEEWAY-S + < ;
 
 \ Under TABLE-LOCK, a stale settled session the cell links: stale, its refresh
-\ token copied into RENEWAL, then asking; absent, dropped, with none.
+\ token copied into RENEWAL, then asking; dropped, with none.
 : CLAIMED ( ^nullable<session> ^session -- found )
    {: link:^ session:^ :}
    session SESSION-REFRESH MINE VEC:COUNT 0= if
-      link session UNLINKED construct found absent exit
+      link session UNLINKED construct found dropped exit
    then
    session SESSION-REFRESH MINE VEC:BYTES RENEWAL VEC:APPEND
    construct renewal asking session SESSION-RENEWAL !
@@ -408,7 +612,7 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
    construct found fresh ;
 
 \ Under TABLE-LOCK, the session of the digest: fresh, used now; absent when
-\ none is held or an idle one was dropped; a stale one as CLAIMED or WAITED.
+\ none is held, dropped when an idle one was; a stale one as CLAIMED or WAITED.
 : HELD ( SPAN:span<u8> ^VEC:vector<u8> -- found )
    {: d dest:^ :}
    d LINK-OF {: link:^ :}
@@ -417,7 +621,7 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
       some OF ENDOF
    ;MATCH {: session:^ :}
    session IDLE? if
-      link session UNLINKED construct found absent exit
+      link session UNLINKED construct found dropped exit
    then
    session STALE? 0= if session dest USED construct found fresh exit then
    session SESSION-RENEWAL @ MATCH renewal
@@ -454,20 +658,27 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
       some OF link swap UNLINKED ENDOF
    ;MATCH ;
 
+\ The digest's session ended, its file removed first: a process that ends
+\ between the two leaves START nothing. A failed removal drops it, then throws.
+: REVOKED ( SPAN:span<u8> -- )
+   {: d :}
+   [: [: d UNFILED ;] [: d [: DROPPED ;] TABLED ;] finally ;] STORED ;
+
 \ The scope asked for, raw.
 : SCOPE$ ( -- str ) SCOPE-ASKED MINE VEC:BYTES ;
 
-\ RENEWAL presented for the digest's session: RENEWED's answer; absent,
-\ the session dropped, or unavailable, the session kept, by REFRESH's code.
+\ RENEWAL presented for the digest's session: RENEWED's answer, the session
+\ saved when held; absent, the session dropped, or unavailable, the session
+\ kept, by REFRESH's code.
 : REFRESHED ( SPAN:span<u8> ^VEC:vector<u8> -- guard )
    {: d dest:^ :}
    epoch-seconds {: since:n :}
    [: SCOPE$ RENEWAL VEC:BYTES ANSWER BEARER:REFRESH
       since d dest [: RENEWED ;] TABLED ;] catch {: code:n :}
-   code 0= if exit then
+   code 0= if d SAVED exit then
    drop
    code BEARER:E-REJECTED = if
-      d [: DROPPED ;] TABLED construct guard absent exit
+      d REVOKED construct guard absent exit
    then
    code BEARER:E-TRANSFER = code BEARER:E-UNAVAILABLE = or
    code BEARER:E-RESPONSE = or if construct guard unavailable exit then
@@ -502,33 +713,80 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
    MATCH found
       fresh OF construct guard admitted ENDOF
       absent OF construct guard absent ENDOF
+      dropped OF d FORGOTTEN construct guard absent ENDOF
       stale OF d dest RENEWAL-OF ENDOF
       renewing OF construct guard unavailable ENDOF
    ;MATCH ;
 
-\ Under TABLE-LOCK: the link's session dropped when idle, the link kept,
-\ else the cell after it; false at the list's end.
+\ Under STORE-LOCK: the sessions a sweep took out of the table, their files
+\ still to remove.
+TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
+
+\ Under both locks: the session the cell links moved to OUT.
+: TAKEN-OUT ( ^nullable<session> ^session -- )
+   {: link:^ session:^ :}
+   session SESSION-NEXT @ link !
+   OUT @ session SESSION-NEXT !
+   session NULLABLE:SOME OUT ! ;
+
+\ Under both locks: the link's session, when idle, taken out and the link
+\ kept, else the cell after it; false at the list's end.
 : SWEEP-STEP ( ^nullable<session> -- ^nullable<session> bool )
    {: link:^ :}
    link @ MATCH nullable
       none OF link false ENDOF
       some OF {: session:^ :}
-         session IDLE? if link session UNLINKED link
+         session IDLE? if link session TAKEN-OUT link
          else session SESSION-NEXT then true
       ENDOF
    ;MATCH ;
 
-\ Under TABLE-LOCK: every idle session dropped.
+\ Under both locks: every idle session moved to OUT.
 : SWEPT ( -- ) NEWEST begin SWEEP-STEP 0= until drop ;
 
-\ The session the request's cookie names dropped, if one is held.
+\ Under STORE-LOCK: the digest's session's file DELETED; one that stays is
+\ logged: START holds it idle, a guard or sweep drops it.
+: SWEPT-FILE ( SPAN:span<u8> -- )
+   FILE-OF {: path:str :}
+   [: path DELETED ;] catch 0= if exit then
+   NAME$ FS:ERRNO UNREMOVED-LINE ;
+
+\ Under STORE-LOCK: OUT's first session freed, its file DELETED; false for none.
+: CLEAR-STEP ( -- bool )
+   OUT @ MATCH nullable
+      none OF false ENDOF
+      some OF {: session:^ :}
+         session SESSION-NEXT @ OUT !
+         session SESSION-DIGEST SWEPT-FILE
+         session FREED true
+      ENDOF
+   ;MATCH ;
+
+: UNSYNCED-LINE ( n -- )
+   {: errno:n :}
+   LOG:ERROR s" web-session" LOG:LINE
+   s" could not sync the store " LOG:TEXT+ STORE$ LOG:TEXT+
+   s"  after removing idle sessions' files, which a power loss may bring back: "
+   LOG:TEXT+ errno FS:ERRNO$ LOG:TEXT+ LOG:;LINE ;
+
+\ Under STORE-LOCK alone, so that no guard waits on the disk: every session of
+\ OUT cleared, then one sync for all their files, none when OUT was empty. A
+\ failed sync is logged: the next removal makes it again, and START holds idle
+\ the session of a file a power loss brings back.
+: CLEARED-OUT ( -- )
+   CLEAR-STEP 0= if exit then
+   begin CLEAR-STEP 0= until
+   [: DELETIONS-SYNCED ;] catch 0= if exit then
+   FS:ERRNO UNSYNCED-LINE ;
+
+\ The session the request's cookie names ended, its file removed held or not:
+\ one just dropped idle may still have it.
 : ENDED ( HTTP:request -- )
    {: asked:HTTP:request :}
    asked SESSION-NAME HTTP:COOKIE-OF$ 0= if drop exit then
    {: id:str :}
    id SECRET? 0= if exit then
-   id HASHED {: d :}
-   [: d DROPPED ;] TABLED ;
+   id HASHED REVOKED ;
 
 \ Whether the request's page, if it names one, is of the redirect URI's
 \ origin. A browser sends one Origin; several name no one page.
@@ -777,8 +1035,22 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
    code 0<> if session FREED code throw then
    session ;
 
-\ REDEEM's answer kept as a session, linked under TABLE-LOCK after the idle
-\ ones are dropped; E-RESPONSE for a token stale at once with none to renew it.
+\ Under STORE-LOCK. A write that throws may have put the file in place, so the
+\ file is removed before the write's throw goes on; nobody has its cookie.
+: FILED ( ^session -- )
+   {: session:^ :}
+   session TEXT-OF
+   [: session SESSION-DIGEST WRITTEN ;] catch {: code:n :}
+   code 0<> if
+      [: session SESSION-DIGEST UNFILED ;] catch drop
+      code throw
+   then
+   [: SWEPT session LINKED ;] TABLED
+   CLEARED-OUT ;
+
+\ REDEEM's answer kept as a session, saved, then linked as the idle ones are
+\ dropped; E-RESPONSE for a token stale at once with none to renew it; a
+\ save's throw frees the session.
 : KEPT ( str str n n -- )
    {: a:str r:str secs:n since:n :}
    secs LEEWAY-S - {: life:n :}
@@ -786,7 +1058,110 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
       STALE-LINE BEARER:E-RESPONSE throw
    then
    a r since life MADE {: session:^ :}
-   [: SWEPT session LINKED ;] TABLED ;
+   [: session [: FILED ;] STORED ;] catch {: code:n :}
+   code 0<> if session FREED code throw then ;
+
+0 constant SINCE-AT
+8 constant LIFE-AT
+16 constant SAVE-AT
+24 constant ACCESS-AT
+
+\ A lowercase hex digit's value, -1 for any other byte.
+: NIBBLE ( n -- n )
+   {: c:n :}
+   c [char] 0 >= c [char] 9 <= and if c [char] 0 - exit then
+   c [char] a >= c [char] f <= and if c [char] a - 10 + exit then
+   -1 ;
+
+\ Whether the text is a session file's name.
+: NAME? ( str -- bool )
+   {: s:str :}
+   s STR:LEN NAME-LEN <> if false exit then
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ NIBBLE 0< if false unloop exit then
+   loop true ;
+
+\ The name's digest in the digest's room.
+: UNHEXED ( str -- )
+   {: s:str :}
+   DIGEST SPAN:$ STR:DATA {: at :}
+   RAW-BYTES 0 ?do
+      s STR:DATA i 2 * + c@ NIBBLE 4 lshift
+      s STR:DATA i 2 * 1+ + c@ NIBBLE or >U8 at i + c!
+   loop ;
+
+: HEAD@ ( n -- n ) PLAIN VEC:BYTES STR:DATA + LE:U64@ ;
+
+\ Whether PLAIN holds a session's text: the head, then an access token
+\ inside it.
+: PARSED? ( -- bool )
+   PLAIN VEC:COUNT HEAD-BYTES - {: rest:n :}
+   rest 0< if false exit then
+   ACCESS-AT HEAD@ {: k:n :}
+   k 0 >= k rest <= and ;
+
+\ PLAIN's session, its digest the room's, last used at its save.
+: RESTORED ( -- ^session )
+   PLAIN VEC:BYTES {: t:str :}
+   ACCESS-AT HEAD@ {: k:n :}
+   t STR:DATA HEAD-BYTES + {: at :}
+   at k >str  at k +  t STR:LEN HEAD-BYTES - k - >str
+   SINCE-AT HEAD@ LIFE-AT HEAD@ MADE {: session:^ :}
+   epoch-seconds SAVE-AT HEAD@ - 0 max TIME:NS-PER-S * {: ago:n :}
+   mono-ns ago - session SESSION-USED !
+   session ;
+
+\ Whether SEALED's bytes open into PLAIN under the key and the name.
+: OPENED? ( str -- bool )
+   {: name:str :}
+   [: KEY$ name SEALED VEC:BYTES PLAIN CRYPTO:OPEN ;] catch {: code:n :}
+   code 0= if true exit then
+   code CRYPTO:E-OPEN <> if code throw then
+   false ;
+
+\ The file removed, then its log line naming it.
+: DISCARDED ( str str str -- )
+   {: path:str name:str why:str :}
+   path FS:REMOVE-FILE
+   LOG:WARN s" web-session" LOG:LINE
+   s" removed the session file " LOG:TEXT+ name LOG:TEXT+
+   s" : " LOG:TEXT+ why LOG:TEXT+
+   s" ; its person signs in again" LOG:TEXT+ LOG:;LINE ;
+
+\ Under STORE-LOCK: the file of the name read into a held session, removed
+\ when it does not open or parse; nothing for one gone since its listing.
+: READ-IN ( str str -- )
+   {: path:str name:str :}
+   SEALED 0 VEC:RESIZE
+   path SEALED FS:READ-FILE+ 0= if exit then
+   name OPENED? 0= if
+      path name s" it does not open under the key" DISCARDED exit
+   then
+   PARSED? 0= if
+      path name s" it does not parse" DISCARDED exit
+   then
+   name UNHEXED
+   RESTORED {: session:^ :}
+   [: session LINKED ;] TABLED ;
+
+\ Whether the name is one FS:ATOMIC-WRITE-PRIVATE gives a file it has yet to
+\ rename, which holds a session's tokens.
+: UNRENAMED? ( str -- bool ) s" .tmp-" STR:STARTS-WITH? ;
+
+\ Under STORE-LOCK: the store's regular file of the name, a session's read, one
+\ a save left unrenamed removed; PLAIN cut to 0 however it ends.
+: LOADED ( str -- )
+   {: name:str :}
+   name NAME? name UNRENAMED? or 0= if exit then
+   name PATH-OF {: path:str :}
+   path FS:FILE? 0= if exit then
+   name UNRENAMED? if path FS:REMOVE-FILE exit then
+   [: path name READ-IN ;] [: PLAIN 0 VEC:RESIZE ;] finally ;
+
+\ Each session the store's files hold, linked, then the store synced: a removal
+\ by this LOAD or an earlier process lasts.
+: LOAD ( -- )
+   [: STORE$ [: LOADED ;] FS-LIST:EACH  STORE-SYNCED ;] STORED ;
 
 \ The code redeemed with the verifier for the challenge as nonce, holding no
 \ lock, ANSWER cut to 0 however it ends.
@@ -915,6 +1290,61 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
    REASON:APPEND
    BEARER:E-OPERAND REASON:STOP ;
 
+\ E-OPERAND for a key not KEY-BYTES long, naming its length alone.
+: KEY-CHECKED ( str -- )
+   STR:LEN {: k:n :}
+   k KEY-BYTES = if exit then
+   REASON:OPEN s" WEB-SESSION:START's key of " REASON:APPEND
+   k FMT:INT$ REASON:APPEND s"  bytes: " REASON:APPEND
+   REASON:EXPECTED s" 32 bytes" REASON:APPEND
+   REASON:FIX s" give 32 random bytes, the same at every start"
+   REASON:APPEND
+   BEARER:E-OPERAND REASON:STOP ;
+
+\ E-OPERAND naming the store, what was found and the fix.
+: STORE-WRONG ( str str str -- )
+   {: store:str found:str fix:str :}
+   store s" WEB-SESSION:START's store" SETTING REASON:EXPECTED
+   s" a directory this process's user owns and alone may reach, or a name "
+   REASON:APPEND s" to make one by in a directory that stands" REASON:APPEND
+   REASON:FOUND found REASON:APPEND
+   REASON:FIX fix REASON:APPEND
+   BEARER:E-OPERAND REASON:STOP ;
+
+\ Whether the effective user owns the directory, `/.` following a link to it.
+: OWN? ( str -- bool )
+   {: store:str :}
+   NOTE {: buf:^ :}
+   store buf VEC:APPEND  s" /." buf VEC:APPEND
+   buf VEC:BYTES FS:OWN-DIR? ;
+
+\ E-OPERAND for a directory another user owns or others may reach. Windows
+\ keeps no owner and no mode: a directory's answers every bit set.
+: STORE-CHECKED ( str -- )
+   {: store:str :}
+   HB-TARGET-WINDOWS? if exit then
+   store OWN? 0= if
+      store s" a directory another user owns"
+      s" name one of this process's user, or one to make" STORE-WRONG
+   then
+   store FS:STAT-MODE $3F and 0= if exit then
+   store s" a directory others may reach" s" chmod 700 it" STORE-WRONG ;
+
+\ The store, made its owner's alone when absent; E-OPERAND when it cannot
+\ be made, fails STORE-CHECKED or a file's path in it could pass PATH-CAP.
+: STORE-MADE ( str -- )
+   {: store:str :}
+   store STR:LEN 1+ NAME-MOST + PATH-CAP > if
+      store s" a path too long for the names of its files"
+      s" name a shorter path" STORE-WRONG
+   then
+   store FS:DIR? if store STORE-CHECKED exit then
+   [: store FS:MODE-PRIVATE-DIR FS:MKDIR-MODE ;] catch {: code:n :}
+   code 0= if exit then
+   store FS:ERRNO FS:ERRNO$
+   s" name a directory this process may write, or make its parent"
+   STORE-WRONG ;
+
 : SCOPE-COMPOSED ( str -- )
    {: s:str :}
    SCOPE-ASKED MINE {: buf:^ :}
@@ -933,12 +1363,18 @@ public
    cfg WEB--SESSION-CONFIG:SCOPE @ {: scope:str :}
    url back scope CHECKED
    cfg WEB--SESSION-CONFIG:IDLE @ MS>N IDLE-CHECKED
+   cfg WEB--SESSION-CONFIG:KEY @ {: key:str :}
+   key KEY-CHECKED
+   cfg WEB--SESSION-CONFIG:STORE @ {: store:str :}
+   store STORE-MADE
    s" GET" back CALLBACK-PATH [: CALLBACK ;] HTTP:ROUTE
    url SETTINGS WEB--SESSION-CONFIG:AUTHORIZE !
    back SETTINGS WEB--SESSION-CONFIG:REDIRECT !
    scope SCOPE-COMPOSED
    cfg WEB--SESSION-CONFIG:IDLE @ SETTINGS WEB--SESSION-CONFIG:IDLE !
-   DROP-ALL ;
+   store SETTINGS WEB--SESSION-CONFIG:STORE !
+   key SETTINGS WEB--SESSION-CONFIG:KEY !
+   DROP-ALL LOAD ;
 
 : ADMIT? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )
    {: asked:HTTP:request answer:HTTP:response dest:^ :}

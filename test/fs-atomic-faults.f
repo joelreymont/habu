@@ -1,15 +1,22 @@
 \ fs-atomic-faults.f - atomic writes under host failures a preloaded shim makes.
 \ A directory fsync the host accepted fails with EIO: the file's sync passes,
 \ the rename lands and the reopened directory's sync fails, so the write is
-\ E-FS-SYNC, the target holding the new bytes. renameat2 fails with EINVAL, as
+\ E-FS-SYNC, the target holding the new bytes; FS:SYNC-DIR is E-FS-SYNC too.
+\ renameat2 fails with EINVAL, as
 \ on NFS: a claim of a free name is E-FS-IO, the name free and no sibling left,
 \ and FS:ATOMIC-CREATE-FILES publishes none of its group's names.
 \ With ATOMIC_FAIL_FILE set a regular file's fsync fails with EIO too, so each
-\ call is E-FS-IO before its rename and every file keeps its old bytes,
+\ write is E-FS-IO before its rename and every file keeps its old bytes,
 \ FS:ATOMIC-CREATE-FILES publishes none of its group's names and
 \ FS:PUBLISH-CACHED changes neither target of its group of two.
 \ A second child turns one fault at a time on for a staged write or a reclaim:
 \ a stage directory or the effective user is another's, or the disk is full.
+\ A third asks WEB-SESSION:END again after a removal whose directory fsync
+\ failed: 500 while no file stands and that fsync, or the directory's open,
+\ still fails, and success once it passes. A fourth ENDs a session nobody holds
+\ while that fsync would fail: success, since END makes none. A fifth signs in
+\ against TEST-ISSUER and counts directory fsyncs: a sign-in that sweeps two idle
+\ sessions makes one more than a sign-in that sweeps none.
 HB-TARGET-LINUX? ?TARGET
 
 require src/lib/string.f
@@ -36,6 +43,7 @@ $1000 constant IO-CAP
 CODEGEN:BUFFER SHIM
 CODEGEN:BUFFER PROG
 CODEGEN:BUFFER STAGE-PROG
+CODEGEN:BUFFER END-PROG
 create ROOT PATH-CAP allot   variable ROOT-U
 create SHIM-C PATH-CAP allot   variable SHIM-C-U
 create SHIM-SO PATH-CAP allot   variable SHIM-SO-U
@@ -83,13 +91,20 @@ variable STAGES
    STAGE-PROG CODEGEN:APPEND-STRING
    10 STAGE-PROG CODEGEN:APPEND-BYTE ;
 
+: E+ ( str -- )
+   END-PROG CODEGEN:APPEND-STRING
+   10 END-PROG CODEGEN:APPEND-BYTE ;
+
 \ stage_fault turns one fault on: 1 gives the first directory fstat meets
 \ another owner; 2 makes every geteuid another user, 3 only the second; 4
-\ fails the create of a file named f, by path or descriptor, with ENOSPC.
+\ fails the create of a file named f, by path or descriptor, with ENOSPC; 5
+\ lets a directory's fsync pass; 6 fails a directory's open with EMFILE.
+\ stage_syncs is how many directory fsyncs were asked since stage_fault.
 : STAGE-SHIM ( -- )
-   s" static int fault, calls;" C+
+   s" static int calls;" C+
    s" static ino_t first;" C+
-   s" void stage_fault(int kind) { fault = kind; calls = 0; }" C+
+   s" void stage_fault(int kind) { fault = kind; calls = 0; syncs = 0; }" C+
+   s" int stage_syncs(void) { return syncs; }" C+
    s" int fstat(int fd, struct stat *st) {" C+
    s"    int (*real)(int, struct stat *) =" C+
    S\"       (int (*)(int, struct stat *))dlsym(RTLD_NEXT, \"fstat\");" C+
@@ -110,6 +125,8 @@ variable STAGES
    s"    if (fault == 4 && (flags & O_CREAT) &&" C+
    S\"        strcmp(slash ? slash + 1 : path, \"f\") == 0) {" C+
    s"       errno = ENOSPC; return -1; }" C+
+   s"    if (fault == 6 && (flags & O_DIRECTORY)) {" C+
+   s"       errno = EMFILE; return -1; }" C+
    s"    return real(dir, path, flags, mode); }" C+
    s" int openat(int dir, const char *path, int flags, ...) {" C+
    s"    va_list ap; va_start(ap, flags);" C+
@@ -131,13 +148,16 @@ variable STAGES
    s" #include <string.h>" C+
    s" #include <sys/stat.h>" C+
    s" #include <unistd.h>" C+
+   s" static int fault;" C+
+   s" static int syncs;" C+
    s" int fsync(int fd) {" C+
    s"    int (*real)(int) =" C+
    S\"       (int (*)(int))dlsym(RTLD_NEXT, \"fsync\");" C+
    s"    int rc = real(fd);" C+
    s"    struct stat st;" C+
    s"    if (rc != 0 || fstat(fd, &st) != 0) return rc;" C+
-   s"    if (S_ISDIR(st.st_mode) ||" C+
+   s"    if (S_ISDIR(st.st_mode)) syncs++;" C+
+   s"    if ((S_ISDIR(st.st_mode) && fault != 5) ||" C+
    S\"        (S_ISREG(st.st_mode) && getenv(\"ATOMIC_FAIL_FILE\"))) {" C+
    s"       errno = EIO; return -1; }" C+
    s"    return rc; }" C+
@@ -147,7 +167,7 @@ variable STAGES
    STAGE-SHIM ;
 
 \ The child prints a pair of lines per call (write, claim, staged, cached, create,
-\ publish): the code it threw, then FS:ERRNO.
+\ publish, sync): the code it threw, then FS:ERRNO.
 : CHILD-SOURCE ( -- )
    PROG CODEGEN:RESET
    s" require src/lib/fs-mutate.f" P+
@@ -182,7 +202,9 @@ variable STAGES
    S\"    [: pa s\" group bytes\" pd g FS:STAGE-CACHED" P+
    S\"       pb s\" group bytes\" pd g FS:STAGE-CACHED" P+
    s"       g FS:PUBLISH-CACHED ;] catch SHOW" P+
-   s"    g VEC:DELETE ;" P+
+   s"    g VEC:DELETE" P+
+   S\"    s\" ATOMIC_DIR\" GETENV drop {: r :}" P+
+   s"    [: r FS:SYNC-DIR ;] catch SHOW ;" P+
    s" GO" P+ ;
 
 \ The child prints each call's code, and FS:ERRNO after one that is not 0.
@@ -216,6 +238,183 @@ variable STAGES
    S\" s\" other\" 2 RECLAIM" S+
    S\" s\" late\" 3 RECLAIM" S+
    S\" s\" full/out\" 4 REPLACE" S+ ;
+
+: END-SERVER ( -- )
+   s" require src/lib/string.f" E+
+   s" require src/lib/fmt.f" E+
+   s" require src/lib/fs.f" E+
+   s" require src/lib/fs-mutate.f" E+
+   s" require src/lib/vector.f" E+
+   s" require src/lib/heap.f" E+
+   s" require src/lib/ffi-abi.f" E+
+   s" require src/lib/net/curl.f" E+
+   s" require src/lib/net/http.f" E+
+   s" require src/lib/net/http-request.f" E+
+   s" require src/lib/net/http-response.f" E+
+   s" require src/lib/net/http-router.f" E+
+   s" require src/lib/net/bearer.f" E+
+   s" require src/lib/net/web-session.f" E+
+   s" PROCESS-SYMBOLS" E+
+   s" FUNCTION: FAULT stage_fault ( n -- ) ;FUNCTION" E+
+   s" TYPED-VARIABLE CFG HTTP:config" E+
+   s" TYPED-VARIABLE SIGN-IN WEB-SESSION:config" E+
+   s" create STORE PATH-CAP allot   variable STORE-U" E+
+   s" create FILE PATH-CAP allot" E+
+   s" : STORE$ ( -- str ) STORE STORE-U @ >str ;" E+
+   s" : STORE-FILE ( -- )" E+
+   S\"    STORE$ s\" 0f007385b6f9d4b7eeb2748605afe1a984a0a3bfa3f014d09e2a784ce9e5cd1a\"" E+
+   S\"    FILE FS:JOIN-PATH FILE swap >str s\" sealed\" FS:WRITE-ALL ;" E+
+   s" : END-ROUTE ( HTTP:request HTTP:response -- )" E+
+   s"    {: asked:HTTP:request answer:HTTP:response :}" E+
+   s"    asked answer WEB-SESSION:END 0= if exit then" E+
+   s"    answer 204 HTTP:STATUS! ;" E+
+   s" : SERVE ( -- )" E+
+   S\"    s\" ATOMIC_DIR\" GETENV drop s\" sessions\" STORE FS:JOIN-PATH STORE-U !" E+
+   S\"    s\" GET\" s\" /end\" [: END-ROUTE ;] HTTP:ROUTE" E+
+   S\"    s\" http://127.0.0.1:1\" s\" api\" s\" http://127.0.0.1:1/keys\" BEARER:ISSUER!" E+
+   S\"    s\" http://127.0.0.1:1/token\" s\" app\" s\" secret\" BEARER:CLIENT!" E+
+   S\"    s\" http://127.0.0.1:1/authorize\" SIGN-IN WEB--SESSION-CONFIG:AUTHORIZE !" E+
+   S\"    s\" http://127.0.0.1:1/callback\" SIGN-IN WEB--SESSION-CONFIG:REDIRECT !" E+
+   S\"    s\" \" SIGN-IN WEB--SESSION-CONFIG:SCOPE !" E+
+   s"    $7FFFFFFF >MS SIGN-IN WEB--SESSION-CONFIG:IDLE !" E+
+   s"    STORE$ SIGN-IN WEB--SESSION-CONFIG:STORE !" E+
+   S\"    s\" fs-atomic-faults-key-0123456789!\" SIGN-IN WEB--SESSION-CONFIG:KEY !" E+
+   s"    5 FAULT SIGN-IN WEB-SESSION:START" E+
+   s"    $7F000001 CFG HTTP-CONFIG:ADDRESS !" E+
+   s"    0 CFG HTTP-CONFIG:PORT !" E+
+   s"    $7FFFFFFF >MS CFG HTTP-CONFIG:IDLE !" E+
+   s"    CFG HTTP:START ;" E+ ;
+
+\ ASKED gets the URL with the Cookie line: the status, or a negative number, the
+\ reply's body, then its head, in the vector.
+: END-CLIENT ( -- )
+   s" : OK ( CURL:status -- )" E+
+   s"    MATCH CURL:status" E+
+   s"       ok OF ENDOF" E+
+   s"       failed OF drop E-FS-IO throw ENDOF" E+
+   s"    ;MATCH ;" E+
+   s" : HANDLE ( -- CURL:handle )" E+
+   s"    CURL:INIT MATCH CURL:init-result" E+
+   s"       ready OF ENDOF" E+
+   s"       failed OF drop CURL:EMPTY-HANDLE ENDOF" E+
+   s"    ;MATCH ;" E+
+   s" : URL$ ( -- str )" E+
+   S\"    SB-RESET s\" http://127.0.0.1:\" SB-APPEND HTTP:PORT FMT:SB-U" E+
+   S\"    s\" /end\" SB-APPEND SB$ ;" E+
+   s" : ASKED ( str str ^VEC:vector<u8> -- n )" E+
+   s"    {: url:str cookie:str reply:^ :}" E+
+   s"    HANDLE {: h:CURL:handle :}" E+
+   s"    h url CURL:URL! OK" E+
+   s"    h cookie CURL:HEADER+ OK" E+
+   s"    h $1000 >LEN reply CURL:PERFORM MATCH CURL:fetch-result" E+
+   s"       response OF drop CURL:HTTP-STATUS>N h reply CURL:HEADERS ENDOF" E+
+   s"       truncated OF drop drop -1 ENDOF" E+
+   s"       failed OF drop -2 ENDOF" E+
+   s"    ;MATCH" E+
+   s"    h CURL:CLEANUP ;" E+ ;
+
+\ The child serves, then runs the steps: STORE-FILE writes the file named by the
+\ SHA-256 of the cookie's 43 `A`s; `n END-UNDER` asks WEB-SESSION:END for that
+\ cookie under fault n and prints the status.
+: END-SOURCE ( str -- )
+   {: steps:str :}
+   END-PROG CODEGEN:RESET
+   END-SERVER
+   END-CLIENT
+   s" : END-UNDER ( n -- )" E+
+   s"    FAULT HEAP:ALLOCATOR VEC:NEW-BYTES {: reply:^ :}" E+
+   S\"    URL$ s\" Cookie: __Host-session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"" E+
+   s"    reply ASKED FMT:INT$ type cr" E+
+   s"    reply VEC:DELETE ;" E+
+   s" : GO ( -- )" E+
+   s"    SERVE" E+
+   steps E+
+   s"    HTTP:STOP ;" E+
+   s" GO" E+ ;
+
+\ ISSUER! names this server's URL and is rejected while HTTP serves, so SERVE
+\ takes the port and SERVE-AGAIN serves on it, TEST-ISSUER's routes beside the
+\ callback.
+: SWEEP-SERVER ( -- )
+   s" require src/lib/fs-list.f" E+
+   s" require src/lib/net/test-issuer.f" E+
+   s" require src/lib/net/test-bearer.f" E+
+   s" FUNCTION: SYNCS stage_syncs ( -- n ) ;FUNCTION" E+
+   s" variable PORT" E+
+   s" : TEXT ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR VEC:NEW-BYTES ;" E+
+   s" : AT ( str -- str )" E+
+   s"    {: path:str :}" E+
+   s"    TEXT {: url:^ :}" E+
+   S\"    s\" http://127.0.0.1:\" url VEC:APPEND" E+
+   s"    PORT @ FMT:INT$ url VEC:APPEND  path url VEC:APPEND" E+
+   s"    url VEC:BYTES ;" E+
+   s" : SERVE-AGAIN ( ms -- )" E+
+   s"    SIGN-IN WEB--SESSION-CONFIG:IDLE !" E+
+   s"    HTTP:ROUTES-RESET TEST-ISSUER:ROUTES" E+
+   s"    SIGN-IN WEB-SESSION:START" E+
+   s"    PORT @ CFG HTTP-CONFIG:PORT !" E+
+   s"    CFG HTTP:START ;" E+
+   s" : ISSUING ( -- )" E+
+   s"    SERVE HTTP:PORT PORT ! HTTP:STOP" E+
+   s"    TEST-BEARER:NO-BOUNDS" E+
+   S\"    s\" app\" s\" secret\" s\" \" TEST-ISSUER:CLIENT+" E+
+   S\"    s\" \" AT s\" api\" s\" /keys\" AT BEARER:ISSUER!" E+
+   S\"    s\" /token\" AT s\" app\" s\" secret\" BEARER:CLIENT!" E+
+   S\"    s\" /callback\" AT SIGN-IN WEB--SESSION-CONFIG:REDIRECT !" E+
+   s"    $7FFFFFFF >MS SERVE-AGAIN ;" E+ ;
+
+\ The attempt's verifier is 43 `A`s and its challenge, also its nonce, their
+\ SHA-256 in base64url. CALLBACK is the URL TEST-ISSUER sends that attempt back
+\ to, whose code redeems more than once; SIGNED asks it and prints the status and
+\ the directory fsyncs it made.
+: SWEEP-CLIENT ( -- )
+   s" : LOCATION+ ( str ^VEC:vector<u8> -- )" E+
+   s"    {: line:str url:^ :}" E+
+   S\"    line s\" Location: \" STR:STARTS-WITH? 0= if exit then" E+
+   s"    line 10 line STR:LEN 11 - STR:SLICE url VEC:APPEND ;" E+
+   s" : AUTHORIZE$ ( -- str )" E+
+   s"    TEXT {: url:^ :}" E+
+   S\"    s\" /authorize?response_type=code&client_id=app&scope=openid%20offline_access\"" E+
+   s"    AT url VEC:APPEND" E+
+   S\"    s\" &code_challenge_method=S256&code_challenge=\" url VEC:APPEND" E+
+   S\"    s\" DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo\" url VEC:APPEND" E+
+   S\"    s\" &nonce=DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo\" url VEC:APPEND" E+
+   S\"    s\" &state=DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo.Lw\" url VEC:APPEND" E+
+   S\"    s\" &redirect_uri=\" url VEC:APPEND  s\" /callback\" AT url VEC:APPEND" E+
+   s"    url VEC:BYTES ;" E+
+   s" : COOKIE$ ( -- str )" E+
+   s"    TEXT {: line:^ :}" E+
+   S\"    s\" Cookie: __Host-signin-DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo\"" E+
+   s"    line VEC:APPEND" E+
+   S\"    s\" =AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\" line VEC:APPEND" E+
+   s"    line VEC:BYTES ;" E+
+   s" : CALLBACK ( -- str )" E+
+   s"    TEXT TEXT {: url:^ reply:^ :}" E+
+   s"    AUTHORIZE$ COOKIE$ reply ASKED drop" E+
+   s"    reply VEC:BYTES 10 [: url LOCATION+ ;] STR:EACH-SPLIT" E+
+   s"    url VEC:BYTES ;" E+
+   s" : SIGNED ( str -- )" E+
+   s"    5 FAULT COOKIE$ TEXT ASKED FMT:INT$ type cr" E+
+   s"    SYNCS FMT:INT$ type cr ;" E+ ;
+
+\ Two sessions signed in, then read by a START whose idle is 1 ms and idle
+\ before a third sign-in; the length of the store's names last.
+: SWEEP-SOURCE ( -- )
+   END-PROG CODEGEN:RESET
+   END-SERVER
+   END-CLIENT
+   SWEEP-SERVER
+   SWEEP-CLIENT
+   s" create NAMES $1000 allot" E+
+   s" : GO ( -- )" E+
+   s"    ISSUING CALLBACK {: url:str :}" E+
+   s"    url SIGNED url SIGNED" E+
+   s"    HTTP:STOP 1 >MS SERVE-AGAIN" E+
+   s"    mono-ns 1000000 + {: past:n :} begin mono-ns past > until" E+
+   s"    url SIGNED" E+
+   s"    HTTP:STOP" E+
+   s"    STORE$ NAMES $1000 FS-LIST:NAMES FMT:INT$ type cr ;" E+
+   s" GO" E+ ;
 
 : OLD-BYTES ( -- )
    TARGET$ s" old bytes" FS:WRITE-ALL
@@ -270,6 +469,10 @@ variable STAGES
    {: outu:len erru:len rc:n :}
    outu LEN>N erru LEN>N rc ;
 
+: SYNC-WANT+ ( -- )
+   E-FS-SYNC FMT:SB-INT 10 SB-APPEND-C
+   EIO FMT:SB-INT 10 SB-APPEND-C ;
+
 : WANT$ ( -- str )
    SB-RESET
    E-FS-SYNC FMT:SB-INT 10 SB-APPEND-C
@@ -284,6 +487,7 @@ variable STAGES
    EINVAL FMT:SB-INT 10 SB-APPEND-C
    0 FMT:SB-INT 10 SB-APPEND-C
    0 FMT:SB-INT 10 SB-APPEND-C
+   SYNC-WANT+
    SB$ ;
 
 : FILE-WANT$ ( -- str )
@@ -292,6 +496,7 @@ variable STAGES
       E-FS-IO FMT:SB-INT 10 SB-APPEND-C
       EIO FMT:SB-INT 10 SB-APPEND-C
    loop
+   SYNC-WANT+
    SB$ ;
 
 : COUNT-SIBLING ( str -- )
@@ -320,7 +525,7 @@ variable STAGES
    PROG CODEGEN:CONTENTS false RUN {: outu:n erru:n rc:n :}
    OUT outu >str {: out:str :}
    out WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
-   s" write E-FS-SYNC, EIO; claim E-FS-IO, EINVAL; staged E-FS-SYNC, EIO; cached 0, 0; create E-FS-IO, EINVAL; publish 0, 0"
+   s" write E-FS-SYNC, EIO; claim E-FS-IO, EINVAL; staged E-FS-SYNC, EIO; cached 0, 0; create E-FS-IO, EINVAL; publish 0, 0; sync E-FS-SYNC, EIO"
    T-LABEL
    out WANT$ T$=
    s" the child engine exits cleanly" T-LABEL
@@ -351,7 +556,7 @@ variable STAGES
    PROG CODEGEN:CONTENTS true RUN {: outu:n erru:n rc:n :}
    OUT outu >str {: out:str :}
    out FILE-WANT$ STR:= 0= rc 0 <> or if ERR erru >str type cr then
-   s" a file fsync's EIO: write, claim, staged, cached, create, publish E-FS-IO, EIO"
+   s" a file fsync's EIO: write, claim, staged, cached, create, publish E-FS-IO, EIO; sync E-FS-SYNC, EIO"
    T-LABEL
    out FILE-WANT$ T$=
    s" the child engine exits cleanly" T-LABEL
@@ -422,6 +627,40 @@ variable STAGES
    s" full/out" IN-ROOT$ HOLDS-OLD
    s" other/.habu-stage-0000000a" IN-ROOT$ FS:MODE-PRIVATE-DIR FS:CHMOD-MODE ;
 
+\ END-PROG's output is the text.
+: PRINTS ( str str -- )
+   {: want:str label:str :}
+   END-PROG CODEGEN:CONTENTS false RUN {: outu:n erru:n rc:n :}
+   OUT outu >str {: out:str :}
+   out want STR:= 0= rc 0 <> or if ERR erru >str type cr then
+   label T-LABEL
+   out want T$=
+   s" the child engine exits cleanly" T-LABEL
+   rc 0 T= ;
+
+: END-CASE ( str str str -- )
+   {: steps:str want:str label:str :}
+   steps END-SOURCE
+   want label PRINTS ;
+
+: END-FAULTS-CASE ( -- )
+   s" STORE-FILE 0 END-UNDER 0 END-UNDER 6 END-UNDER 5 END-UNDER"
+   S\" 500\n500\n500\n204\n"
+   s" END is 500 until the removal, the file absent or not, is synced, then 204"
+   END-CASE ;
+
+: END-UNKNOWN-CASE ( -- )
+   s" 0 END-UNDER"
+   S\" 204\n"
+   s" END of a session nobody holds syncs no directory"
+   END-CASE ;
+
+: SWEEP-CASE ( -- )
+   SWEEP-SOURCE
+   S\" 302\n1\n302\n1\n302\n2\n64\n"
+   s" a sign-in syncs the store once for its file and once for two swept ones"
+   PRINTS ;
+
 public
 
 : ATOMIC-FAULTS-TEST-MAIN ( -- )
@@ -430,6 +669,9 @@ public
    FAULTS-CASE
    FILE-FAULTS-CASE
    STAGE-FAULTS-CASE
+   END-FAULTS-CASE
+   END-UNKNOWN-CASE
+   SWEEP-CASE
    FS:CLEANUP-RUN
    T-REPORT
    s" fs-atomic-faults: ok" type cr ;

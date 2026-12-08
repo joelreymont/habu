@@ -413,6 +413,14 @@ create FMT-STREAM-DST-DATA FMT-STREAM-LEN allot
 : FMT-REMOVE-MISSING ( -- )
    s" no-such-habu-fs-remove-file" FS:REMOVE-FILE ;
 
+: FMT-TEST-SYNC-DIR ( -- )
+   FMT-ROOT$ FS:SYNC-DIR
+   s" syncing a missing directory is E-FS-OPEN with ENOENT" T-LABEL
+   [: s" no-such-habu-fs-sync-dir" FS:SYNC-DIR ;] catch FS:ERRNO
+   {: code:n cause:n :}
+   code E-FS-OPEN T=
+   cause FS:ENOENT T= ;
+
 : FMT-RENAME-MISSING ( -- )
    s" no-such-habu-fs-rename-file" FMT-RENAME-DST FS:RENAME-FILE ;
 
@@ -2772,6 +2780,7 @@ public
    FMT-TEST-READ-LINK
    s" removing a missing file is E-FS-IO" T-LABEL
    [: FMT-REMOVE-MISSING ;] E-FS-IO TTHROWSQ
+   FMT-TEST-SYNC-DIR
    s" renaming a missing file is E-FS-IO" T-LABEL
    [: FMT-RENAME-MISSING ;] E-FS-IO TTHROWSQ
    s" making a missing file executable is E-FS-STAT" T-LABEL

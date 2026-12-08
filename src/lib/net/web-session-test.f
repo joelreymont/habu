@@ -25,7 +25,18 @@
 \ fragment, a redirect URI with a query or a brace, a scope with two spaces and
 \ an idle of 0 are E-OPERAND naming the setting; a second START on the redirect
 \ path is E-ROUTE and leaves the first in force, and after HTTP:ROUTES-RESET a
-\ START routes the callback again.
+\ START routes the callback again; a key of 31 bytes is E-OPERAND naming its
+\ length alone, and a store whose parent is absent, that another user owns or
+\ that others may reach, E-OPERAND naming it. START again, as a restart does,
+\ admits a session's cookie with its token, a renewed session's new token
+\ included with no issuer to renew it again; an ended session stays signed out;
+\ an END that cannot remove the session's file is 500 after a log line, its
+\ cookie kept, and asked again once it can ends the session; a file sealed under
+\ another key or renamed is removed at START with one log line and its cookie
+\ answered 401 signed_out; a session saved longer ago than idle is 401
+\ signed_out at once; a sign-in removes an idle session's file; a file a save
+\ left unrenamed is removed and one of another name left alone; and the store
+\ START makes and the files in it are their owner's alone.
 \ Run: bin/hb --load src/lib/net/web-session-test.f
 
 require src/lib/net/http-request.f
@@ -43,6 +54,7 @@ require src/lib/vector.f
 require src/lib/date.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
+require src/lib/fs-list.f
 require src/lib/json.f
 require src/lib/json/read.f
 require src/lib/reason.f
@@ -105,6 +117,12 @@ SECRET-LEN BUFFER: ENDING           \ the session ENDED ends, SESSION-ID's kept
 CAP BUFFER: CALLBACK-URL
 variable CALLBACK-U
 variable PORT-KEPT                  \ the server's port, across its restart
+create STORE-PATH PATH-CAP allot    \ the sessions' store, in the temp dir
+variable STORE-PATH-U
+create ORPHAN PATH-CAP allot        \ a store whose parent is absent
+variable ORPHAN-U
+create SHARED PATH-CAP allot        \ a store others may reach
+variable SHARED-U
 
 : NEW-VEC ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 : BODY$ ( -- str ) BODY @ VEC:BYTES ;
@@ -387,7 +405,16 @@ $A constant LF
    s" web-session-test" FS:MKTEMP-DIR {: dir:str :}
    dir FS:CLEANUP-TREE+
    dir s" stderr.txt" LOG-PATH FS:JOIN-PATH LOG-PATH-U !
+   dir s" sessions" STORE-PATH FS:JOIN-PATH STORE-PATH-U !
+   dir s" absent/sessions" ORPHAN FS:JOIN-PATH ORPHAN-U !
+   dir s" shared" SHARED FS:JOIN-PATH SHARED-U !
    NEW-VEC LOG-B ! ;
+
+: STORE$ ( -- str ) STORE-PATH STORE-PATH-U @ >str ;
+: ORPHAN$ ( -- str ) ORPHAN ORPHAN-U @ >str ;
+: SHARED$ ( -- str ) SHARED SHARED-U @ >str ;
+: KEY$ ( -- str ) s" web-session-test-key-0123456789!" ;
+: OTHER-KEY$ ( -- str ) s" another-key-of-thirty-two-bytes!" ;
 
 : LOG$ ( -- str )
    LOG-PATH$ FS:FILE-SIZE {: size:n :}
@@ -408,12 +435,20 @@ $A constant LF
 
 : WRONG-START ( -- ) WRONG WEB-SESSION:START ;
 
+\ The path's permission bits are the mode; Windows keeps none.
+: MODE-IS ( str n -- )
+   {: path:str mode:n :}
+   HB-TARGET-WINDOWS? if exit then
+   path FS:STAT-MODE $1FF and mode T= ;
+
 \ WRONG as SIGN-IN, its field then changed by the caller.
 : WRONG-RESET ( -- )
    AUTHORIZE$ WRONG WEB--SESSION-CONFIG:AUTHORIZE !
    BACK$ WRONG WEB--SESSION-CONFIG:REDIRECT !
    s" api://up/read" WRONG WEB--SESSION-CONFIG:SCOPE !
-   600000 >MS WRONG WEB--SESSION-CONFIG:IDLE ! ;
+   600000 >MS WRONG WEB--SESSION-CONFIG:IDLE !
+   STORE$ WRONG WEB--SESSION-CONFIG:STORE !
+   KEY$ WRONG WEB--SESSION-CONFIG:KEY ! ;
 
 : UNSTATED ( -- )
    s" START before ISSUER! and CLIENT! is E-HTTP-STATE" T-LABEL
@@ -442,7 +477,20 @@ $A constant LF
    WRONG-RESET
    0 >MS WRONG WEB--SESSION-CONFIG:IDLE !
    [: WRONG-START ;] BEARER:E-OPERAND TTHROWSQ
-   s" WEB-SESSION:START's idle 0 ms: expected at least 1 ms" SAID ;
+   s" WEB-SESSION:START's idle 0 ms: expected at least 1 ms" SAID
+   s" a key of 31 bytes is E-OPERAND naming its length alone" T-LABEL
+   WRONG-RESET
+   KEY$ STR:DATA 31 >str WRONG WEB--SESSION-CONFIG:KEY !
+   [: WRONG-START ;] BEARER:E-OPERAND TTHROWSQ
+   s" WEB-SESSION:START's key of 31 bytes: expected 32 bytes" SAID
+   s" a store whose parent is absent is E-OPERAND naming it" T-LABEL
+   WRONG-RESET
+   ORPHAN$ WRONG WEB--SESSION-CONFIG:STORE !
+   [: WRONG-START ;] BEARER:E-OPERAND TTHROWSQ
+   s" WEB-SESSION:START's store `" SAID
+   BEARER:E-OPERAND REASON:TEXT$
+   s" `: expected a directory this process's user owns and alone may reach"
+   STR:CONTAINS? TTRUE ;
 
 : FOUND ( str -- ) BEARER:E-OPERAND REASON:TEXT$ swap STR:CONTAINS? TTRUE ;
 
@@ -461,11 +509,38 @@ $A constant LF
    SAID
    s" found byte $23" FOUND  s" drop the fragment" FOUND ;
 
+\ Windows keeps no owner and no mode, and root owns `/` and passes every mode.
+: UNGUARDED? ( -- bool )
+   HB-TARGET-WINDOWS? if true exit then
+   s" /" FS:OWN-DIR? ;
+
+: OTHERS ( -- )
+   UNGUARDED? if exit then
+   s" a store another user owns is E-OPERAND naming it and the fix" T-LABEL
+   WRONG-RESET
+   s" /" WRONG WEB--SESSION-CONFIG:STORE !
+   [: WRONG-START ;] BEARER:E-OPERAND TTHROWSQ
+   s" WEB-SESSION:START's store `/`" SAID
+   s" , found a directory another user owns; name one of this process's user"
+   FOUND ;
+
+\ Mode 0750: the group alone may reach it. Windows keeps no mode.
+: EXPOSED ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   s" a store others may reach is E-OPERAND naming it and the fix" T-LABEL
+   SHARED$ FS:MAKE-DIR  SHARED$ $1E8 FS:CHMOD-MODE
+   WRONG-RESET
+   SHARED$ WRONG WEB--SESSION-CONFIG:STORE !
+   [: WRONG-START ;] BEARER:E-OPERAND TTHROWSQ
+   s" WEB-SESSION:START's store `" SAID
+   s" , found a directory others may reach; chmod 700 it" FOUND ;
+
 : STARTED-IDLE ( ms -- )
    SIGN-IN WEB--SESSION-CONFIG:IDLE !
    AUTHORIZE$ SIGN-IN WEB--SESSION-CONFIG:AUTHORIZE !
    BACK$ SIGN-IN WEB--SESSION-CONFIG:REDIRECT !
    s" api://up/read" SIGN-IN WEB--SESSION-CONFIG:SCOPE !
+   STORE$ SIGN-IN WEB--SESSION-CONFIG:STORE !
    SIGN-IN WEB-SESSION:START ;
 
 : STARTED ( -- ) $7FFFFFFFFFFFFFFF >MS STARTED-IDLE ;
@@ -773,12 +848,164 @@ OVERLONG-LEN BUFFER: OVERLONG
    s" /api" ASKED 401 s" signed_out" ANSWERED-AS
    HTTP:STOP ;
 
+\ The stopped server started again with the idle, as a restart starts it, the
+\ routes made again.
+: AGAIN-IDLE ( ms -- )
+   HTTP:ROUTES-RESET  ROUTES  STARTED-IDLE  PORT-KEPT @ SERVE-ON ;
+
+: FOREVER ( -- ms ) $7FFFFFFFFFFFFFFF >MS ;
+
+\ The serving server stopped and started again.
+: RESTART ( -- ) HTTP:STOP FOREVER AGAIN-IDLE ;
+
+\ The body kept in KEPT.
+: BODY-KEPT ( -- ) KEPT @ 0 VEC:RESIZE  BODY$ KEPT @ VEC:APPEND ;
+
+: READ-AGAIN ( -- )
+   s" START again admits a session's cookie with the same token" T-LABEL
+   FOREVER AGAIN-IDLE
+   STORE$ FS:MODE-PRIVATE-DIR MODE-IS
+   SESSION-ID SESSION-KEPT
+   s" /api" ASKED 200 T=  BODY-KEPT
+   RESTART
+   s" /api" ASKED 200 T=
+   BODY$ KEPT @ VEC:BYTES T$= ;
+
+: RENEWED-AGAIN ( -- )
+   s" a renewed session's new token survives START" T-LABEL
+   STALE-SIGNED 3600 TEST-ISSUER:LIFE!
+   s" /api" ASKED 200 T=  BODY-KEPT
+   RESTART
+   s" http://127.0.0.1:1/token" ENDPOINT-AT
+   s" /api" ASKED 200 T=
+   BODY$ KEPT @ VEC:BYTES T$=
+   ENDPOINT$ ENDPOINT-AT ;
+
+: ENDED-AGAIN ( -- )
+   s" an ended session stays signed out after START" T-LABEL
+   ENDING SESSION-KEPT
+   s" /signout" ENDING-ASKED 204 T=
+   RESTART
+   s" /api" ENDING-ASKED 401 s" signed_out" ANSWERED-AS
+   HTTP:STOP ;
+
+CAP BUFFER: NAMES-BUF
+$40 constant NAME-LEN                \ a session file's name, a SHA-256 in hex
+create FROM-PATH PATH-CAP allot
+create TO-PATH PATH-CAP allot
+NAME-LEN BUFFER: MOVED-NAME
+
+\ The store's names, newline-separated; their length.
+: STORE-NAMES ( -- n ) STORE$ NAMES-BUF CAP FS-LIST:NAMES ;
+
+\ Mode 0500 lets nothing be removed from the store.
+: UNREMOVED ( -- )
+   UNGUARDED? if exit then
+   s" an END that cannot remove the file is 500, its cookie kept" T-LABEL
+   FOREVER AGAIN-IDLE
+   ENDING SESSION-KEPT
+   STORE$ $140 FS:CHMOD-MODE
+   [: s" /signout" ENDING-ASKED 500 T= ;] CAPTURED
+   s" __Host-session" SET$ STR:LEN 0 T=
+   LOG$ s" could not remove the dropped session's file " STR:CONTAINS? TTRUE
+   LOG$ s" , which a restart may read again: Permission denied"
+   STR:CONTAINS? TTRUE
+   s" its session is dropped" T-LABEL
+   s" /api" ENDING-ASKED 401 s" signed_out" ANSWERED-AS
+   s" END asked again once it can ends it, across START" T-LABEL
+   STORE$ FS:MODE-PRIVATE-DIR FS:CHMOD-MODE
+   s" /signout" ENDING-ASKED 204 T=
+   s" __Host-session" SET$ CLEARED$ T$=
+   STORE-NAMES 0 T=
+   RESTART
+   s" /api" ENDING-ASKED 401 s" signed_out" ANSWERED-AS
+   HTTP:STOP ;
+
+: SWEPT ( -- )
+   s" a sign-in removes an idle session's file" T-LABEL
+   1 >MS AGAIN-IDLE
+   ENDING SESSION-KEPT
+   STORE-NAMES NAME-LEN T=
+   NAMES-BUF MOVED-NAME NAME-LEN BYTE-COPY
+   mono-ns 1000000 + {: past:n :} begin mono-ns past > until
+   SESSION-ID SESSION-KEPT
+   STORE-NAMES NAME-LEN T=
+   NAMES-BUF NAME-LEN >str MOVED-NAME NAME-LEN >str STR:= TFALSE
+   s" /api" ENDING-ASKED 401 s" signed_out" ANSWERED-AS
+   s" /signout" ASKED 204 T=
+   HTTP:STOP ;
+
+: OPENS-NOT ( -- )
+   LOG$ s" it does not open under the key; its person signs in again"
+   STR:CONTAINS? TTRUE ;
+
+: OTHER-KEY ( -- )
+   s" a file sealed under another key is removed at START, logged" T-LABEL
+   FOREVER AGAIN-IDLE
+   SESSION-ID SESSION-KEPT
+   HTTP:STOP
+   OTHER-KEY$ SIGN-IN WEB--SESSION-CONFIG:KEY !
+   [: FOREVER AGAIN-IDLE ;] CAPTURED
+   OPENS-NOT  STORE-NAMES 0 T=
+   s" its cookie is 401 signed_out" T-LABEL
+   s" /api" ASKED 401 s" signed_out" ANSWERED-AS
+   HTTP:STOP
+   KEY$ SIGN-IN WEB--SESSION-CONFIG:KEY ! ;
+
+\ The store's one file renamed, its first digit changed.
+: MOVED ( -- )
+   NAMES-BUF NAME-LEN >str {: name:str :}
+   STORE$ name FROM-PATH FS:JOIN-PATH {: from:n :}
+   name MOVED-NAME COPY drop
+   name STR:DATA c@ [char] 0 = if [char] 1 else [char] 0 then
+   MOVED-NAME c!
+   STORE$ MOVED-NAME NAME-LEN >str TO-PATH FS:JOIN-PATH {: to:n :}
+   FROM-PATH from >str TO-PATH to >str FS:RENAME-FILE ;
+
+: RENAMED ( -- )
+   s" a renamed file is removed at START, logged" T-LABEL
+   FOREVER AGAIN-IDLE
+   SESSION-ID SESSION-KEPT
+   HTTP:STOP
+   STORE-NAMES NAME-LEN T=
+   STORE$ NAMES-BUF NAME-LEN >str FROM-PATH FS:JOIN-PATH {: u:n :}
+   FROM-PATH u >str FS:MODE-PRIVATE-FILE MODE-IS
+   MOVED
+   [: FOREVER AGAIN-IDLE ;] CAPTURED
+   LINES 1 T=  OPENS-NOT  STORE-NAMES 0 T=
+   s" its cookie is 401 signed_out" T-LABEL
+   s" /api" ASKED 401 s" signed_out" ANSWERED-AS
+   HTTP:STOP ;
+
+: IDLE-AGAIN ( -- )
+   s" a session saved longer ago than idle is dropped after START" T-LABEL
+   FOREVER AGAIN-IDLE
+   SESSION-ID SESSION-KEPT
+   HTTP:STOP
+   epoch-seconds {: saved:n :}
+   begin epoch-seconds saved > 0= while 50 >MS TASK:SLEEP repeat
+   500 >MS AGAIN-IDLE
+   s" /api" ASKED 401 s" signed_out" ANSWERED-AS
+   HTTP:STOP ;
+
+: FOREIGN ( -- )
+   s" START removes a file a save left and leaves another name alone" T-LABEL
+   STORE$ s" notes.txt" FROM-PATH FS:JOIN-PATH {: u:n :}
+   FROM-PATH u >str s" kept" FS:ATOMIC-WRITE-FILE
+   FROM-PATH u >str FS:RESERVE-SIBLING FS:CLOSE-FD 0 T= {: left:str :}
+   left FS:FILE? TTRUE
+   FOREVER AGAIN-IDLE  HTTP:STOP
+   STORE-NAMES {: names:n :}
+   NAMES-BUF names >str s" notes.txt" T$=
+   FROM-PATH u >str FS:REMOVE-FILE ;
+
 \ ISSUER! names this server's URL and is rejected while HTTP serves, so the
 \ server starts once to take a port and serves again on it. SECOND-START
 \ asks with the session SESSION-ID keeps, which UNRENEWED leaves held.
 : SERVE-CASES ( -- )
    TEST-BEARER:NO-BOUNDS
    LOG-INIT
+   KEY$ SIGN-IN WEB--SESSION-CONFIG:KEY !
    NEW-VEC BODY !  NEW-VEC HEADS !  NEW-VEC KEPT !  NEW-VEC TEXT !
    s" app" s" s3cr&t+1" s" " TEST-ISSUER:CLIENT+
    HTTP:ROUTES-RESET  ROUTES
@@ -788,7 +1015,7 @@ OVERLONG-LEN BUFFER: OVERLONG
    UNSTATED
    ISSUER$ s" api://up" KEYS-URL$ BEARER:ISSUER!
    ENDPOINT$ s" app" s" s3cr&t+1" BEARER:CLIENT!
-   SETTINGS MARKED
+   SETTINGS MARKED OTHERS EXPOSED
    STARTED
    PORT-KEPT @ SERVE-ON
    s" START while serving is E-HTTP-STATE" T-LABEL
@@ -796,7 +1023,10 @@ OVERLONG-LEN BUFFER: OVERLONG
    ATTEMPTS CROWDED SIGN-INS SIGNED-OUT ORIGINS UNPROVEN DECLINED TARGETS
    RETARGETS UNREDEEMED UNREACHED RENEWED REVOKED UNRENEWED ENDED
    HTTP:STOP
-   MISSTATED SECOND-START RESTARTED IDLED ;
+   MISSTATED SECOND-START RESTARTED IDLED
+   READ-AGAIN RENEWED-AGAIN ENDED-AGAIN OTHER-KEY RENAMED IDLE-AGAIN
+   UNREMOVED SWEPT
+   FOREIGN ;
 
 T-RESET
 SERVE-CASES

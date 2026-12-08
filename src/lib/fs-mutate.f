@@ -705,7 +705,7 @@ private
    fd ATOMIC-SYNC drop
    fd src mode ;
 
-\ Runs after the publish, hence E-FS-SYNC.
+\ Runs after the directory's names change, hence E-FS-SYNC.
 : ATOMIC-SYNC-DIR ( n -- n )
    dup OS-FILE:DIR-SYNC 0<> if E-FS-SYNC ERRNO-FAIL then ;
 
@@ -740,6 +740,11 @@ public
 \ name in its parent are on disk. A throw sets FS:ERRNO.
 : SYNC-TREE ( str -- )
    OS-FILE:SYNCFS? if SYNC-FS else SYNC-EACH then ;
+
+\ On return the names in directory path, and their absence, are on disk. A
+\ throw sets FS:ERRNO; E-FS-SYNC is the sync's, any other the open's.
+: SYNC-DIR ( str -- ) {: path:str :}
+   path path OPEN-DIR-SEARCH [: ATOMIC-SYNC-DIR ;] SYNC-FD ;
 
 \ Renames from over to and syncs to's directory, opened first: a throw before
 \ the rename leaves both names; E-FS-SYNC is the sync's, after the rename.

@@ -1094,7 +1094,8 @@ writing to the descriptor after the close.
 
 `WebSession.tla` models the renewal of one session of
 `src/lib/net/web-session.f` across three connection tasks whose requests carry
-its cookie. A guard looks the session up under TABLE-LOCK: a fresh one admits,
+its cookie, and the session's file in the store. A guard looks the session up
+under TABLE-LOCK: a fresh one admits,
 a stale one another guard renews admits or answers 503 and moves nothing, and a
 stale settled one is
 dropped when it has no refresh token, else made asking with that guard its
@@ -1103,12 +1104,54 @@ which RENEWED puts in the session found by its digest, when one is held, with
 E-REJECTED, which drops the session, or with any other end, a halt included;
 however it ends, the finally settles the session when it is still held. Any
 guard may drop the session at any time (END, an idle session, a callback's
-sweep). A dropped session is never held again, since a new one has a new id.
+sweep). A dropped session is held again only by a restart that reads its file,
+since a new one has a new id.
 Time is not modelled: a fresh session may go stale at any step. It proves that
 at most one ask is in flight for the session, that a held session is asking
 exactly while one is, that a result is written only into a session still held,
 and that every ask ends with the session settled or dropped. That an ask ends
 rests on BEARER bounding the token endpoint's answer (TOKEN-TIMEOUT-MS).
+
+The store: a sign-in writes the session's file under STORE-LOCK, then links the
+session under TABLE-LOCK, or fails and keeps no session. A renewal's save takes
+STORE-LOCK, reads the session under TABLE-LOCK and writes only while it is held.
+END and a rejected refresh take STORE-LOCK, remove the file, then take the
+session out under TABLE-LOCK. An idle session, or a stale one with no refresh
+token, is taken out under TABLE-LOCK, then its file is removed under STORE-LOCK;
+a sweep holds STORE-LOCK across both and TABLE-LOCK for the first alone, and
+syncs once after its last unlink. Any removal may fail and leave the file, or
+its unlink unsynced: END then answers 500, its session out of the table and its
+cookie kept, and may be asked again. A flag STORE-LOCK guards says that the
+store's last sync failed. An absent file counts as removed with no sync unless
+the flag is set, so END of a session nobody holds flushes no disk, and END asked
+again after a failed sync answers success only when its own sync passes. The
+directory is modelled as the process sees it and as the disk holds it: an unlink
+changes the first, a sync makes the second equal, and a power loss makes the
+first equal the second. A restart, at any step, with or without a power loss,
+loses the tasks, the memory and the locks, keeps the files, reads each back, one
+a failed removal left included, and syncs the directory. Only a session whose
+sign-in linked it has its cookie in a browser: a guard and END need the cookie,
+a sweep does not.
+
+It proves that a held session has its file but between the two steps of END or a
+rejected refresh; that with no save under way the file holds the session's last
+tokens, and with no drop under way a dropped session has none unless its removal
+failed, a save that raced the drop included; that a dropped session's file goes,
+unless its removal fails or a restart holds the session again; that STORE-LOCK
+is held exactly in the phases whose code holds it; and that a session whose END
+answered success, or that a rejected refresh ended with its file, is never held
+again, across restarts and power losses. A session dropped idle or stale whose
+file still stands when the process ends is read back, idle or stale again.
+
+That a dropped session's file goes and that every ask ends (FileGoes and Ends)
+rest on an assumption: a task waiting for STORE-LOCK, an OS mutex with no
+promise of fairness, gets it in the end. A renewal's failed write, which may
+leave the file one change behind, is not modelled.
+
+A directory sync that passes is taken to make every earlier change to that
+directory durable, even after an earlier sync of it failed: journaling
+filesystems such as ext4 and XFS abort their journal on a failed commit, so
+later syncs fail too; POSIX does not promise it.
 
 Check it from the repository root:
 
@@ -1117,8 +1160,27 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession.cfg spec/WebSessio
 ```
 
 A pass ends "Model checking completed. No error has been found." A copy whose
-RENEWED writes the tokens without finding the session held violates ApplyHeld
-in 6 states.
+RENEWED writes the tokens without finding the session held violates ApplyHeld. A
+copy whose save runs without STORE-LOCK (SaveLock does not wait for it,
+SaveLock, SaveRead and SaveWrite leave store unchanged, and Storing loses
+reading and writing) violates FileFollows: a save reads the session held, a drop
+takes it and removes the file, and the save writes the file back. A copy whose
+END drops before it removes (Unfile sets sess to ended and leaves file, disk,
+left and unsynced unchanged, and Leave runs Remove and leaves sess unchanged)
+violates EndedStays: a restart between the two reads the ended session back.
+
+A copy whose END answers success after a failed removal (Leave sets sess to
+ended whatever left says) violates EndedStays: a restart reads the file left. A
+copy whose END answers success on an absent file without the sync the flag asks
+for (Remove's branch for an absent file does not ask that unsynced be FALSE)
+violates EndedStays: a removal's unlink passes and its sync fails, END then
+finds no file and answers success, and a power loss brings the session back. A
+copy whose sign-in links before it writes its file (SignIn goes to linking, Link
+keeps STORE-LOCK and goes to filing, and File's success releases it and goes to
+idle) violates Filed. A copy whose Clear leaves store unchanged violates
+StoreHeld: the sweep ends still holding STORE-LOCK. A copy whose Forget stands
+in Next beside End and not in Run, so that nothing makes it run, violates
+FileGoes: a guard takes the session out and its file stays.
 
 ## McpClient
 
