@@ -312,14 +312,10 @@ s" WHERE" ID-OF constant K-WHERE
       then
    repeat drop out VEC:BYTES ;
 
-\ A name's key: its node's kind and its text.
-: NAME-HASH ( ^syntax n str -- n )
-   {: state kind:n text:str :}
-   state SYNTAX-NAMES INTERNS-HASH {: sip :}
-   sip kind SIPHASH:ABSORB-WORD
-   sip text str> nip SIPHASH:ABSORB-WORD
-   sip text SIPHASH:ABSORB$
-   sip SIPHASH:FINISH ;
+\ A name's key is its node's kind and its text; it hashes by the text alone.
+: NAME-HASH ( ^syntax str -- n )
+   {: state text:str :}
+   state SYNTAX-NAMES INTERNS-KEY text SIPHASH:BYTES ;
 
 : SAME-NAME? ( n ^syntax n str -- bool )
    {: index state kind:n text:str :}
@@ -335,9 +331,9 @@ s" WHERE" ID-OF constant K-WHERE
 \ The first node of the kind and text, 0 for none.
 : FIRST-NAME ( ^syntax n str -- n )
    {: state kind:n text:str :}
-   state kind text state kind text NAME-HASH HASHED-NAME ;
+   state kind text state text NAME-HASH HASHED-NAME ;
 
-\ Adds a node, under its kind and text's NAME-HASH, as the first of them.
+\ Adds a node, under its text's NAME-HASH, as the first of its kind and text.
 : +FIRST-NAME ( ^syntax n n -- )
    {: state hash:n index:n :}
    state SYNTAX-NAMES hash index +INTERN ;
@@ -347,9 +343,8 @@ s" WHERE" ID-OF constant K-WHERE
 : TERM-HASH ( ^syntax n str str n str -- n )
    {: state kind:n head:str text:str datatype:n language:str :}
    state SYNTAX-INTERNS INTERNS-HASH {: sip :}
-   sip kind SIPHASH:ABSORB-WORD
-   sip datatype SIPHASH:ABSORB-WORD
-   sip head str> nip text str> nip + SIPHASH:ABSORB-WORD
+   sip kind language str> nip 8 lshift or datatype 32 lshift or
+      SIPHASH:ABSORB-WORD
    sip head SIPHASH:ABSORB$
    sip text SIPHASH:ABSORB$
    language str> {: tag size:n :}
@@ -430,6 +425,30 @@ s" WHERE" ID-OF constant K-WHERE
    {: state text:str :}
    state 0 0 text HEADED-IRI ;
 
+: KNOWN$ ( n -- str )
+   case
+      KNOWN-TYPE of s" http://www.w3.org/1999/02/22-rdf-syntax-ns#type" endof
+      KNOWN-FIRST of s" http://www.w3.org/1999/02/22-rdf-syntax-ns#first" endof
+      KNOWN-REST of s" http://www.w3.org/1999/02/22-rdf-syntax-ns#rest" endof
+      KNOWN-NIL of s" http://www.w3.org/1999/02/22-rdf-syntax-ns#nil" endof
+      KNOWN-LANG-STRING of
+         s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString"
+      endof
+      KNOWN-STRING of XSD-STRING$ endof
+      KNOWN-INTEGER of XSD-INTEGER$ endof
+      KNOWN-DECIMAL of XSD-DECIMAL$ endof
+      KNOWN-DOUBLE of XSD-DOUBLE$ endof
+      XSD-BOOLEAN$ swap  \ KNOWN-BOOLEAN
+   endcase ;
+
+\ The node of IRI KNOWN$ n, made by IRI-NODE at its first use, so it takes
+\ its place in node order as any IRI does.
+: KNOWN-IRI ( ^syntax n -- n )
+   {: state known:n :}
+   state SYNTAX-KNOWN @ known VEC:AT {: cell:^ :}
+   cell @ 0<> if cell @ exit then
+   state known KNOWN$ IRI-NODE dup cell ! ;
+
 \ The IRI node the prefix is declared as, 0 for none.
 : PREFIX-NODE ( ^syntax str -- n )
    {: state prefix:str :}
@@ -496,7 +515,7 @@ s" WHERE" ID-OF constant K-WHERE
    state TOKEN$ str> {: token length:n :}
    token 1+ length 1- >str {: tag:str :}
    state NEXT-TOKEN
-   state s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" IRI-NODE
+   state KNOWN-LANG-STRING KNOWN-IRI
       {: datatype:n :}
    state N-LITERAL 0 0 value datatype tag SHARED-TERM ;
 
@@ -512,7 +531,7 @@ s" WHERE" ID-OF constant K-WHERE
    state NEXT-TOKEN ;
 
 : XSD-STRING ( ^syntax -- n )
-   XSD-STRING$ IRI-NODE ;
+   KNOWN-STRING KNOWN-IRI ;
 
 : STRING-TOKEN ( ^syntax -- n )
    {: state :}
@@ -534,12 +553,12 @@ s" WHERE" ID-OF constant K-WHERE
 : NUMERIC-TYPE ( ^syntax n -- n )
    {: state kind:n :}
    kind T-INTEGER = if
-      state XSD-INTEGER$ IRI-NODE exit
+      state KNOWN-INTEGER KNOWN-IRI exit
    then
    kind T-DECIMAL = if
-      state XSD-DECIMAL$ IRI-NODE exit
+      state KNOWN-DECIMAL KNOWN-IRI exit
    then
-   state XSD-DOUBLE$ IRI-NODE ;
+   state KNOWN-DOUBLE KNOWN-IRI ;
 
 : NUMBER-TERM ( ^syntax -- n )
    {: state :}
@@ -571,7 +590,7 @@ s" WHERE" ID-OF constant K-WHERE
    {: state :}
    state K-TRUE IS? if s" true" else s" false" then
       {: text:str :}
-   state text state XSD-BOOLEAN$ IRI-NODE
+   state text state KNOWN-BOOLEAN KNOWN-IRI
       LITERAL-NODE
    state NEXT-TOKEN ;
 
@@ -579,7 +598,7 @@ s" WHERE" ID-OF constant K-WHERE
 : VAR-NUMBER ( ^syntax n -- n )
    {: state node:n :}
    state node TEXT$ {: name:str :}
-   state N-VAR name NAME-HASH {: hash:n :}
+   state name NAME-HASH {: hash:n :}
    state N-VAR name hash HASHED-NAME {: first:n :}
    first 0<> if state first NODE-VALUE@ exit then
    state hash node +FIRST-NAME
@@ -635,7 +654,7 @@ s" WHERE" ID-OF constant K-WHERE
          s" end the prefix name at its colon" REJECT
    then
    text size 1- >str {: name:str :}
-   state N-PREFIX name NAME-HASH {: hash:n :}
+   state name NAME-HASH {: hash:n :}
    state N-PREFIX name hash HASHED-NAME 0<> if
       state s" a prefix not declared before"
          s" remove this declaration" REJECT

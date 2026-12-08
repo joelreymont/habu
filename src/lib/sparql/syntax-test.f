@@ -4,7 +4,7 @@
 \ takes one per mistake it holds. Flat chains of 700 parse, variables
 \ under nested groups make at most 10 nodes per token, relative IRIs take
 \ little more arena than their text, and only nesting and length are
-\ bounded.
+\ bounded. An intern table doubled in place finds every key it holds.
 
 require src/lib/test/assert.f
 require src/lib/sparql/parse.f
@@ -2689,6 +2689,37 @@ PROGRESS
    [: RESOLVED-BYTES ;] ARENA:WITH
       dup 0 > swap RESOLVED-MOST-BYTES < and TTRUE ;
 
+\ Key k's hash: three keys in four go to slot 0, the last slot or, at 1,024
+\ slots, the old last one, so clusters wrap past the old end and the new.
+: KEY-HASH ( n -- n )
+   {: k:n :}
+   k 3 and 0= if k 16 lshift 1023 or exit then
+   k 3 and 1 = if k 16 lshift 511 or exit then
+   k 3 and 2 = if k 16 lshift exit then
+   k 2654435761 * ;
+
+: FOUND? ( ^interns n -- bool )
+   {: table:^ k:n :} table k KEY-HASH [: k = ;] INTERNED k = ;
+
+\ Adds keys 1 to 300, checking each added so far after each add, then that
+\ 300 slots are full.
+: INTERNS-FILL ( ^ARENA:arena -- bool )
+   {: arena :}
+   arena ARENA:ALLOCATOR [type] interns ALLOC:NEW {: table:^ :}
+   table arena INTERNS-INIT
+   true 301 1 ?do
+      table i KEY-HASH i +INTERN
+      i 1+ 1 ?do table i FOUND? and loop
+   loop
+   table INTERNS-TABLE @ INTERN-TABLE-INDEXES @ {: slots:^ :}
+   slots VEC:COUNT 1024 = and
+   0 slots VEC:COUNT 0 ?do slots i VEC:AT @ 0<> if 1+ then loop 300 = and ;
+
+: INTERN-GROWTH ( -- )
+   s" a table doubled six times in place holds each of its 300 keys once and finds it" T-LABEL
+   [: INTERNS-FILL ;] ARENA:WITH TTRUE ;
+
+INTERN-GROWTH
 LIMITS
 T-REPORT
 

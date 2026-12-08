@@ -87,7 +87,7 @@ defer SUBQUERY ( ^syntax -- n )
    {: state follows :}
    state TOKEN$ s" a" STR:= if
       state NEXT-TOKEN
-      state s" http://www.w3.org/1999/02/22-rdf-syntax-ns#type" IRI-NODE
+      state KNOWN-TYPE KNOWN-IRI
    else state follows READ-IRI then ;
 
 \ A member of a negated set; the quotation tests whether the current token
@@ -266,13 +266,13 @@ defer SUBQUERY ( ^syntax -- n )
    state state SYNTAX-SERIAL @ CELL ;
 
 : RDF-FIRST ( ^syntax -- n )
-   s" http://www.w3.org/1999/02/22-rdf-syntax-ns#first" IRI-NODE ;
+   KNOWN-FIRST KNOWN-IRI ;
 
 : RDF-REST ( ^syntax -- n )
-   s" http://www.w3.org/1999/02/22-rdf-syntax-ns#rest" IRI-NODE ;
+   KNOWN-REST KNOWN-IRI ;
 
 : RDF-NIL ( ^syntax -- n )
-   s" http://www.w3.org/1999/02/22-rdf-syntax-ns#nil" IRI-NODE ;
+   KNOWN-NIL KNOWN-IRI ;
 
 \ Adds the member, at token at, to the run while that is the group's last
 \ pattern, else to a new run at token open; answers the run and its list node.
