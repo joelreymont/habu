@@ -493,12 +493,16 @@ variable RUN-FILE-U
 \ build's part ends, the built program starts with none of them, and
 \ registering at run time works from empty; it inits a semaphore its build
 \ defined, whose record address the build must carry; it reads SRCLOC:TOKEN$,
-\ data of src/core/checker.f, which the program reaches without the checker.
+\ data of src/core/checker.f, which the program reaches without the checker;
+\ a task it starts reads its argument, which a task finds through the
+\ application entry only in a built program.
 : CASE-BUILT ( -- )
    s" built.f" s" built-out" CASE-PATHS
    ROOT$ s" built-run" RUN-FILE-BUF FS:JOIN-PATH RUN-FILE-U !
    0 TEXT-U !
    S\" require src/lib/fs-mutate.f\nrequire src/lib/task.f\nrequire src/lib/at-exit.f\nrequire src/lib/fs.f\n" TEXT+
+   S\" require src/lib/adt/result.f\n$10000 TASK:TASK ARG-TASK\n" TEXT+
+   S\" : ARG-WORK ( -- ) s\q task arg: \q type 0 SCRIPT-ARGV$ type cr 0 TASK:RETURN ;\n" TEXT+
    S\" TASK:SEMAPHORE JOBS\n" TEXT+
    S\" : BUILD-ACTION ( -- ) s\q build-time exit action ran\q type cr ;\n" TEXT+
    S\" : RUN-ACTION ( -- ) s\q run-time exit action ran\q type cr ;\n" TEXT+
@@ -508,6 +512,8 @@ variable RUN-FILE-U
    S\" BUILT-FILE s\q b\q FS:WRITE-ALL BUILT-FILE FS:CLEANUP+\n" TEXT+
    S\" : MAIN ( -- ) SRCLOC:TOKEN$ 2drop ['] RUN-ACTION AT-EXIT:ADD\n" TEXT+
    S\"    RUN-FILE s\q r\q FS:WRITE-ALL RUN-FILE FS:CLEANUP+ 0 JOBS TASK:SEMAPHORE-INIT\n" TEXT+
+   S\"    [: ARG-WORK ;] ARG-TASK TASK:ACTIVATE\n" TEXT+
+   S\"    ARG-TASK TASK:JOIN MATCH result ok OF drop ENDOF err OF . ENDOF ;MATCH\n" TEXT+
    S\"    s\q main done\q type cr ;\n" TEXT+
    RUN-BUILD {: outu:n erru:n rc:n :}
    s" a program that reaches the checker's data builds" T-LABEL
@@ -517,12 +523,14 @@ variable RUN-FILE-U
    outu s" build-time exit action ran" OUT-HAS? TTRUE
    0 TEXT-U !  TREE$ TEXT+  s" .built" TEXT+
    TEXT$ FS:EXISTS? TFALSE
-   RUN-TARGET {: pu:n pe:n prc:n :}
+   PROC-ARGV-ENV-RESET s" arg-zero" PROC-ARGV+ TREE$ RUN-PATH {: pu:n pe:n prc:n :}
    pu pe prc 0 EXPECT-RC
    pu s" main done" OUT-HAS? TTRUE
    pu s" run-time exit action ran" OUT-HAS? TTRUE
    pu s" build-time exit action ran" OUT-HAS? TFALSE
-   RUN-FILE$ FS:EXISTS? TFALSE ;
+   RUN-FILE$ FS:EXISTS? TFALSE
+   s" a built program's task reads its arguments" T-LABEL
+   pu s" task arg: arg-zero" OUT-HAS? TTRUE ;
 
 \ A MAIN that throws the record its TMPDIR gives, else its own code with a
 \ stated reason; with BUILT_PLAIN set, it catches a REASON:THROW of its own
