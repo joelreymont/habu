@@ -662,10 +662,17 @@ undefine include
    BODY$ RUN
    s" error[E-DEAD-CODE]: `[char]` never runs" s" :1:40" BODY-REJECT-AT ;
 
+\ Loads definition DEF where two used packages both publish FOO.
+: LRD-AMBIG-RUN ( str -- ) {: def:str :}
+   SB-RESET
+   S\" package LRD-PA public : FOO ( n -- n ) ; ;package\npackage LRD-PB public : FOO ( n -- n ) ; ;package\nusing LRD-PA using LRD-PB\n" SB-APPEND
+   def SB-APPEND  S\" \n;using ;using\n" SB-APPEND
+   BODY$ SB$ FS:WRITE-ALL  BODY$ RUN ;
+
 \ A dead form reads its operands as live code does: a closer there ends nothing.
 : TEST-DEAD-FORM ( -- )
    s" a dead match reading then as its variant is rejected at its opener" T-LABEL
-   BODY$ s" : LRD-DEADM7 ( n -- n ) dup 0= if exit match fam then of then ;" FS:WRITE-ALL
+   BODY$ s" : LRD-DEADM7 ( n -- n ) dup 0= if exit match fam then of endof ;match then ;" FS:WRITE-ALL
    BODY$ RUN
    s" error[E-DEAD-CODE]: `match` never runs" s" :1:40" BODY-REJECT-AT
    s" a dead construct reading then as its variant is rejected at its opener" T-LABEL
@@ -688,7 +695,22 @@ undefine include
    BODY$ S\" package LRD-PA public : FOO ( n -- n ) ; ;package\npackage LRD-PB public : FOO ( n -- n ) ; ;package\nusing LRD-PA using LRD-PB\n: LRD-GO ( n -- n ) exit {: foo:n :} foo ;\n;using ;using\n" FS:WRITE-ALL
    BODY$ RUN
    s" error[E-DEAD-CODE]: `{:` never runs" s" :4:26" BODY-REJECT-AT
-   ERR$ s" E-USING-AMBIGUOUS" STR:CONTAINS? TFALSE ;
+   ERR$ s" E-USING-AMBIGUOUS" STR:CONTAINS? TFALSE
+   s" a dead match reads every variant as a name, not a call" T-LABEL
+   s" : LRD-GM ( n -- n ) exit match unv bar of 1 endof foo of 2 endof ;match ;" LRD-AMBIG-RUN
+   s" error[E-DEAD-CODE]: `match` never runs" s" :4:26" BODY-REJECT-AT
+   ERR$ s" E-USING-AMBIGUOUS" STR:CONTAINS? TFALSE
+   s" a dead match's arm closes a match it opens before its own endof" T-LABEL
+   s" : LRD-GN ( n -- n ) exit match unv bar of match unv bar of 1 endof foo of 2 endof ;match endof foo of 3 endof ;match ;" LRD-AMBIG-RUN
+   s" error[E-DEAD-CODE]: `match` never runs" s" :4:26" BODY-REJECT-AT
+   ERR$ s" E-USING-AMBIGUOUS" STR:CONTAINS? TFALSE
+   s" a case in a dead match's arm owns its endof" T-LABEL
+   s" : LRD-GC ( n -- n ) exit match unv bar of 1 case 1 of 2 endof 3 swap endcase endof foo of 4 endof ;match ;" LRD-AMBIG-RUN
+   s" error[E-DEAD-CODE]: `match` never runs" s" :4:26" BODY-REJECT-AT
+   ERR$ s" E-USING-AMBIGUOUS" STR:CONTAINS? TFALSE
+   s" a live match on an unknown family is rejected at the family" T-LABEL
+   s" : LRD-GM ( n -- n ) match unv bar of 1 endof foo of 2 endof ;match ;" LRD-AMBIG-RUN
+   s" error[E-MATCH-UNKNOWN-FAMILY]: bad match: unknown type family" s" :4:27" BODY-REJECT-AT ;
 
 \ T0, arm64's tier 0, rejects a body no scan certified at its first token the
 \ scan could not bind or no path reaches.

@@ -562,21 +562,33 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    OK @ #CFC @ 0 > and IF BARRIER-CUR? IF ALL-CF-UNIFORM? 0= IF REJECT-DIVBAR THEN THEN THEN
    LITERAL-PAYLOAD-STEP ;
 
+: DEAD-PUSH ( n -- ) {: f:n :}
+   DEAD-STK DEAD-STK-CAP DEAD-STK-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   f DEAD-STK @ DEAD-STK-N @ cells + !  DEAD-STK-N @ 1 + DEAD-STK-N ! ;
+
+: DEAD-POP ( -- )
+   DEAD-STK-N @ 0= IF DEAD-NONE DEAD-FORM ! EXIT THEN
+   DEAD-STK-N @ 1 - DEAD-STK-N !  DEAD-STK @ DEAD-STK-N @ cells + @ DEAD-FORM ! ;
+
 \ Takes a token an open dead form reads as its live twin does, binding no
 \ cells; true when it took one. A is its unfolded spelling.
 : DEAD-FORM-TOK? ( ^u8 -- bool ) {: a:^ :}
    DEAD-FORM @ {: f:n :}
-   f DEAD-NONE = IF RES-FALSE EXIT THEN
    TKF TKFU @ >str {: t:str :}
+   f DEAD-NONE =
+   f DEAD-MATCH-ARM =  t s" endof" STR:= 0= and  or
+   f DEAD-CASE =  t s" endcase" STR:= 0= and  or IF RES-FALSE EXIT THEN
    f DEAD-GROUP = IF
-      t s" :}" STR:= IF DEAD-NONE DEAD-FORM ! ELSE a t LOC-NAME-TOK THEN
+      t s" :}" STR:= IF DEAD-POP ELSE a t LOC-NAME-TOK THEN
       RES-TRUE EXIT
    THEN
    f DEAD-MATCH-VAR = IF
-      t s" ;match" STR:= IF DEAD-NONE ELSE DEAD-MATCH-OF THEN DEAD-FORM !  RES-TRUE EXIT
+      t s" ;match" STR:= IF DEAD-POP ELSE DEAD-MATCH-OF DEAD-FORM ! THEN  RES-TRUE EXIT
    THEN
+   f DEAD-CON-VAR =  f DEAD-CASE = or IF DEAD-POP  RES-TRUE EXIT THEN
    f DEAD-CON-FAM = IF DEAD-CON-VAR ELSE
-   f DEAD-MATCH-FAM = IF DEAD-MATCH-VAR ELSE DEAD-NONE THEN THEN
+   f DEAD-MATCH-FAM = IF DEAD-MATCH-VAR ELSE
+   f DEAD-MATCH-OF = IF DEAD-MATCH-ARM ELSE DEAD-MATCH-VAR THEN THEN THEN
    DEAD-FORM !  RES-TRUE ;
 
 \ A dead parsing word's text, read by the live readers and judged by none; the
@@ -599,8 +611,13 @@ EXPORT CHECKER-TAPE:K-UNREACHED
 \ language server. A is its unfolded spelling.
 : DEAD-TOK ( ^u8 -- ) {: a:^ :}
    a DEAD-FORM-TOK? 0= IF
+      DEAD-FORM @ {: f:n :}
       a TKFU @ >str LOC-NAME? 0= IF TKF TKFU @ >str BIND-SOURCE-CALL THEN
-      DEAD-OPEN
+      f DEAD-NONE <>  TKF TKFU @ >str s" case" STR:= and IF
+         f DEAD-PUSH  DEAD-CASE DEAD-FORM !
+      ELSE
+         DEAD-OPEN  f DEAD-NONE <>  DEAD-FORM @ f <> and IF f DEAD-PUSH THEN
+      THEN
    THEN
    -1 UNJ-SPLICED !
    K-UNREACHED 0 0 EVENT! ;

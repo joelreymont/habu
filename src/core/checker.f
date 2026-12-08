@@ -6556,15 +6556,22 @@ PTR-VARIABLE DEADTA  variable DEADTU
 0 constant PATH-LIVE
 1 constant PATH-MAY
 2 constant PATH-DEAD
-\ What an open dead form reads next (DEAD-FORM): a group's name or `:}`; a
-\ construct's family, its variant; a match's family, a variant or `;match`, `of`.
+\ What an open dead form reads next (DEAD-FORM). A form opened in an arm or a
+\ case pushes that state on DEAD-STK; closing a form pops it, or DEAD-NONE.
 0 constant DEAD-NONE
-1 constant DEAD-GROUP
-2 constant DEAD-CON-FAM
-3 constant DEAD-CON-VAR
-4 constant DEAD-MATCH-FAM
-5 constant DEAD-MATCH-VAR
-6 constant DEAD-MATCH-OF
+1 constant DEAD-GROUP       \ a name; `:}` closes
+2 constant DEAD-CON-FAM     \ a family, then DEAD-CON-VAR
+3 constant DEAD-CON-VAR     \ a variant, which closes
+4 constant DEAD-MATCH-FAM   \ a family, then DEAD-MATCH-VAR
+5 constant DEAD-MATCH-VAR   \ a variant, then DEAD-MATCH-OF; `;match` closes
+6 constant DEAD-MATCH-OF    \ `of` or its stand-in, then DEAD-MATCH-ARM
+7 constant DEAD-MATCH-ARM   \ dead code; `endof` to DEAD-MATCH-VAR, `case` to DEAD-CASE
+8 constant DEAD-CASE        \ dead code, its `endof`s its own; `endcase` closes
+PTR-VARIABLE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
+\ True while a dead form reads its next token as a name, `:}`, `;match` or `of`.
+: DEAD-NAME? ( -- bool ) DEAD-FORM @ DEAD-NONE <>  DEAD-FORM @ DEAD-MATCH-ARM < and ;
+\ True while a dead match is open: the match states, and any form an arm holds.
+: DEAD-MATCH-OPEN? ( -- bool ) DEAD-FORM @ DEAD-MATCH-FAM >=  DEAD-STK-N @ 0 <> or ;
 : PATH! ( n -- ) PATH ! ;
 : PATH-LIVE? ( -- bool ) PATH @ PATH-LIVE = ;
 : PATH-MAY? ( -- bool ) PATH @ PATH-MAY = ;
@@ -26859,8 +26866,7 @@ variable XPORT-TAIL
    TBASE @ REJECTION:CLOSES? IF REJECTION:CLOSER$ STR:LEN ELSE cs STR:LEN THEN 0= IF EXIT THEN
    DEAD-FORM @ {: dead:n :}
    CONM @ 0 <>  dead DEAD-CON-FAM =  or  dead DEAD-CON-VAR =  or IF MD-CON-TRUNC ELSE
-      CHECKER-MATCH-MODE @ 0 <>  MF-DEPTH @ 0 <>  or  dead DEAD-MATCH-FAM =  or  dead DEAD-MATCH-VAR =  or
-      dead DEAD-MATCH-OF =  or IF MD-TRUNC ELSE MD-CF-OPEN THEN
+      CHECKER-MATCH-MODE @ 0 <>  MF-DEPTH @ 0 <>  or  DEAD-MATCH-OPEN? or IF MD-TRUNC ELSE MD-CF-OPEN THEN
    THEN {: why:n :}
    why MDIAG !  RF-REASON REJECTION-TAKE  -1 RCOMPILE !
    cs CLOSER-PIN!
@@ -27849,7 +27855,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    RBROW @ SGRBASE !   \ a definition with no signature reads only what it pushed too
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
-   0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  NULL-PTR DEADTA !  0 DEADTU !
+   0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  0 DEAD-STK-N !  NULL-PTR DEADTA !  0 DEADTU !
    0 THDMASK !  0 THRMASK !  0 THSET !  -1 LOOP-EDGES !  0 XIN !  0 INHSET !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
@@ -27994,7 +28000,7 @@ EXPORT CHECKER-TAPE:ARMED
    CUR-AT @ CUR-GAP @ < IF -1 CUR-DONE ! EXIT THEN
    CUR-AT @ TI @ > IF EXIT THEN
    TOK0 @ 0 <>  LMODE @ 0 <> or  FIELD-LOAN-PENDING @ 0 <> or  CONM @ 0 <> or  CHECKER-MATCH-MODE @ 0 <> or
-   DEAD-FORM @ DEAD-NONE <> or IF
+   DEAD-NAME? or IF
       -1 CUR-DONE ! EXIT
    THEN
    TSTART @ TADDR  CUR-AT @ TSTART @ - 0 max >str  CHECKER-OWNER-ABI:VISIBLE-BODY CUR-FIRE ;
