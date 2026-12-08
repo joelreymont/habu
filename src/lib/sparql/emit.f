@@ -346,6 +346,8 @@ private
       late i VEC:AT @ {: it:^ :} plan it AT-ITEM  plan it p OPTIONAL-JOIN
    loop  was plan PLAN-NODE !
    plan NEW-SQL {: row:^ :} plan p names row +OBJECT row s"  AS b" +SQL
+   \ The keys themselves, not a row number of the slice: PostgreSQL 18 sorts
+   \ such a number again where the join kept its order.
    keys VEC:COUNT 0 ?do
       row s" ," +SQL row alias +SQL row s" ." +SQL
       row keys i VEC:AT ORDER-KEY-SQL @ +REL
