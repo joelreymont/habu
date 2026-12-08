@@ -172,9 +172,10 @@ private
       plan part +SCOPE-READS
    endcase ;
 
-: +FILTER-READS ( ^plan ^VEC:vector<n> -- )
-   {: plan fs:^ :}
-   fs LEN 0 ?do plan fs i VEC:AT @ +NODE-READS loop ;
+: +FILTER-READS ( ^plan nullable<VEC:vector<n>> -- )
+   {: plan list :}
+   list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: fs:^ :}
+   fs VEC:COUNT 0 ?do plan fs i VEC:AT @ +NODE-READS loop ;
 
 \ Whether term node n reads the variable, as +TERM-READ marks it.
 : READS-VAR? ( ^plan n n -- bool )
@@ -214,7 +215,7 @@ private
 
 : FILTER-READ-COUNT ( ^plan ^VEC:vector<n> n -- n )
    {: plan fs:^ var:n :}
-   0 fs LEN 0 ?do plan fs i VEC:AT @ var NODE-READ-COUNT + loop ;
+   0 fs VEC:COUNT 0 ?do plan fs i VEC:AT @ var NODE-READ-COUNT + loop ;
 
 \ How many times the nodes fs read the value of ms k, through it or a copy
 \ of it at or after k, which reads the same SQL.
@@ -284,9 +285,10 @@ private
    copies VEC:COUNT 0 ?do copies i VEC:AT @ of i VEC:AT @ TAKE loop
    work mark ARENA:CUT ;
 
-: +COLUMN-READS ( ^plan ^VEC:vector<binding> -- )
-   {: plan cols:^ :}
-   cols LEN 0 ?do plan cols i VEC:AT BINDING-VAR @ +VAR-READ loop ;
+: +COLUMN-READS ( ^plan nullable<VEC:vector<binding>> -- )
+   {: plan list :}
+   list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: cols:^ :}
+   cols VEC:COUNT 0 ?do plan cols i VEC:AT BINDING-VAR @ +VAR-READ loop ;
 
 : +ENDS-READ ( ^plan n -- )
    {: plan triple:n :}
@@ -320,8 +322,9 @@ private
 
 : +ITEMS-BUILT ( ^plan ^level -- )
    {: plan l:^ :}
-   l LEVEL-ITEMS @ {: items:^ :}
-   items LEN 0 ?do plan items i VEC:AT +BUILT-READS loop ;
+   l LEVEL-ITEMS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: items:^ :}
+   items VEC:COUNT 0 ?do plan items i VEC:AT +BUILT-READS loop ;
 
 \ Marks object o of a path triple or object list when it is the subject.
 : +PATH-AHEAD ( ^plan n n -- )
@@ -374,11 +377,15 @@ private
 \ folded nor it, and its pending FILTERs.
 : +FOLD-READS ( ^plan ^level ^item -- )
    {: plan l:^ it:^ :}
-   l LEVEL-ITEMS @ {: items:^ :}
-   items VEC:COUNT 0 ?do
-      items i VEC:AT {: x:^ :}
-      x ITEM-FOLDED @ 0= x it <> and if plan x +ITEM-READS then
-   loop
+   l LEVEL-ITEMS @ MATCH nullable
+      none OF ENDOF
+      some OF {: items:^ :}
+         items VEC:COUNT 0 ?do
+            items i VEC:AT {: x:^ :}
+            x ITEM-FOLDED @ 0= x it <> and if plan x +ITEM-READS then
+         loop
+      ENDOF
+   ;MATCH
    plan l LEVEL-FILTERS @ +FILTER-READS ;
 
 : +PROJECTION-READS ( ^plan n -- )
@@ -645,7 +652,8 @@ private
 \ r, folded, drops the bindings that neither the filters nor a level read.
 : DROP-OUTSIDE ( ^plan ^relation ^VEC:vector<n> -- )
    {: plan r:^ filters:^ :}
-   plan EDGE-GROUP 0 plan AL 0 [type] item VEC:NEW filters PUSH-LEVEL
+   plan EDGE-GROUP 0 plan AL 0 [type] item VEC:NEW NULLABLE:SOME
+   filters NULLABLE:SOME PUSH-LEVEL
    plan NULL-PTR r 0 DROP-BEFORE-NODE  plan POP-LEVEL ;
 
 \ Each relation drops the bindings unread once item it has folded, keeping

@@ -73,8 +73,8 @@ ENUM run-state idle lateral open open-lateral volatile both ;ENUM
 \ its copied variables that call EXISTS and are no stand's columns yet.
 STRUCTURE extension DERIVE addr
    FIELD state run-state
-   FIELD lateral ^rel FIELD alias str FIELD inside ^VEC:vector<n>
-   FIELD volatile ^VEC:vector<n> FIELD asked ^VEC:vector<n>
+   FIELD lateral ^rel FIELD alias str FIELD inside nullable<VEC:vector<n>>
+   FIELD volatile nullable<VEC:vector<n>> FIELD asked nullable<VEC:vector<n>>
 ;STRUCTURE
 
 : LATERAL-OPEN? ( ^extension -- bool )
@@ -348,8 +348,8 @@ STRUCTURE extension DERIVE addr
    ext ;
 
 \ Whether a variable at or below node n is one of the list.
-: READS-OF? ( ^plan ^VEC:vector<n> n -- bool )
-   {: plan list:^ top:n :}
+: READS-OF? ( ^plan nullable<VEC:vector<n>> n -- bool )
+   {: plan list top:n :}
    list LEN 0= if false exit then
    plan top [: list swap INDEXED? ;] READS-ANY? ;
 
@@ -358,7 +358,7 @@ STRUCTURE extension DERIVE addr
 : EARLY-READS-VOLATILE? ( ^plan ^relation ^VEC:vector<n> ^extension -- bool )
    {: plan r:^ filters:^ ext:^ :}
    ext VOLATILE-PENDING? 0= filters VEC:COUNT 0= or if false exit then
-   ext EXTENSION-VOLATILE @ {: vs:^ :}
+   ext EXTENSION-VOLATILE @ {: vs :}
    plan TREE {: state :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan SCOPE-NAMES {: names:^ :}
@@ -429,11 +429,11 @@ STRUCTURE extension DERIVE addr
    state leaf AGGREGATE-CALL? if found 0 exit then
    found state leaf EXISTS-LEAF ;
 
-\ Whether the variable of BIND item x, after it, is read after x as of x's
-\ fold: the items from it up to x count folded, an OPTIONAL set aside not.
-: READ-AFTER-FOLD? ( ^plan ^item ^item -- bool )
-   {: plan it:^ x:^ :}
-   plan TOP-LEVEL LEVEL-ITEMS @ {: items:^ :}
+\ Whether the variable of BIND item x, after it in items, is read after x as
+\ of x's fold: the items from it up to x count folded, an OPTIONAL set aside
+\ not.
+: READ-AFTER-FOLD? ( ^plan ^VEC:vector<item> ^item ^item -- bool )
+   {: plan items:^ it:^ x:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 0 [type] ^item VEC:NEW {: flips:^ :}
    false items VEC:COUNT 0 ?do
@@ -461,39 +461,52 @@ STRUCTURE extension DERIVE addr
       next
    repeat ;
 
+\ Appends to out the nodes of list.
+: +NODES ( nullable<VEC:vector<n>> ^VEC:vector<n> -- )
+   {: list out:^ :}
+   list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: ns:^ :}
+   ns VEC:COUNT 0 ?do ns i VEC:AT @ out VEC:PUSH ! loop ;
+
+\ Appends to out, for each column of item x, the node at or below value that
+\ reads it, where one does.
+: +COLUMN-NODES ( ^plan ^item n ^VEC:vector<n> -- )
+   {: plan x:^ value:n out:^ :}
+   x ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      plan value cols i VEC:AT BINDING-VAR @ READING-NODE {: at:n :}
+      at 0<> if at out VEC:PUSH ! then
+   loop ;
+
 \ In the work arena, node value and what the folding level reads after BIND item
 \ it; the solution reads at the WHERE's top, else value's reads also read below.
 : BIND-READS ( ^plan ^item ^relation n -- ^VEC:vector<n> )
    {: plan it:^ r:^ value:n :}
    plan TREE {: state :}
-   plan TOP-LEVEL LEVEL-ITEMS @ {: items:^ :}
    plan WORK-AL 1 [type] n VEC:NEW {: out:^ :} value out 0 VEC:AT !
-   items VEC:COUNT 0 ?do
-      items i VEC:AT {: x:^ :}
-      x ITEM-KIND @ {: k:kind :} x ITEM-NODE @ {: node:n :}
-      x it = x ITEM-FOLDED @ or 0= if
-         k KIND-BIND KIND-EQ if
-            plan it x READ-AFTER-FOLD? if
-               state node NODE-A@ out VEC:PUSH !
+   plan TOP-LEVEL LEVEL-ITEMS @ MATCH nullable
+      none OF ENDOF
+      some OF {: items:^ :}
+         items VEC:COUNT 0 ?do
+            items i VEC:AT {: x:^ :}
+            x ITEM-KIND @ {: k:kind :} x ITEM-NODE @ {: node:n :}
+            x it = x ITEM-FOLDED @ or 0= if
+               k KIND-BIND KIND-EQ if
+                  plan items it x READ-AFTER-FOLD? if
+                     state node NODE-A@ out VEC:PUSH !
+                  then
+               else k KIND-PATH KIND-EQ if
+                  state node NODE-A@ out VEC:PUSH !
+                  state node NODE-C@ out VEC:PUSH !
+               else
+                  plan x value out +COLUMN-NODES
+                  k KIND-OPTIONAL KIND-EQ if x ITEM-FILTERS @ out +NODES then
+               then then
             then
-         else k KIND-PATH KIND-EQ if
-            state node NODE-A@ out VEC:PUSH !
-            state node NODE-C@ out VEC:PUSH !
-         else
-            x ITEM-COLUMNS @ {: cols:^ :}
-            cols LEN 0 ?do
-               plan value cols i VEC:AT BINDING-VAR @ READING-NODE {: at:n :}
-               at 0<> if at out VEC:PUSH ! then
-            loop
-            k KIND-OPTIONAL KIND-EQ if
-               x ITEM-FILTERS @ {: fs:^ :}
-               fs VEC:COUNT 0 ?do fs i VEC:AT @ out VEC:PUSH ! loop
-            then
-         then then
-      then
-   loop
-   plan GROUP-FILTERS {: fs:^ :}
-   fs VEC:COUNT 0 ?do fs i VEC:AT @ out VEC:PUSH ! loop
+         loop
+      ENDOF
+   ;MATCH
+   plan GROUP-FILTERS out +NODES
    plan PLAN-LEVELS @ {: ls:^ :}
    ls ls VEC:COUNT 2 - VEC:AT LEVEL-KIND @ EDGE-SELECT EDGE-EQ if
       plan PLAN-SOLUTION-READS @ SOLUTION-READS-AFTER @ {: as:^ :}
@@ -508,11 +521,12 @@ STRUCTURE extension DERIVE addr
    then out ;
 
 \ Binds ?x of `(e AS ?x)`, read after by reads and the copies from the kth on,
-\ or BIND(e AS ?x), item it, in r if read after it; one lateral's columns
-\ cannot read each other, so e reading the open one closes it.
-: +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> ^VEC:vector<n>
-      ^VEC:vector<n> n ^extension -- )
-   {: plan it:^ r:^ e:n filters:^ reads:^ copies:^ k:n ext:^ :}
+\ or with reads none BIND(e AS ?x), item it, in r if read after it; one
+\ lateral's columns cannot read each other, so e reading the open one closes
+\ it.
+: +ALIAS ( ^plan ^item ^relation n ^VEC:vector<n> nullable<VEC:vector<n>>
+      nullable<VEC:vector<n>> n ^extension -- )
+   {: plan it:^ r:^ e:n filters:^ reads copies k:n ext:^ :}
    plan TREE {: state :}
    plan state e NODE-B@ VAR {: var:n :}
    state e NODE-A@ {: value:n :}
@@ -536,7 +550,7 @@ STRUCTURE extension DERIVE addr
    then
    volatile builds or rereads or if
       filters VEC:COUNT {: pending:n :}
-      plan r filters +EARLY-FILTERS
+      plan r filters NULLABLE:SOME +EARLY-FILTERS
       builds if
          ext SETTLED? 0= r RELATION-WHERE @ CLAUSE-EMPTY? 0= or
          filters VEC:COUNT pending <> or
@@ -553,8 +567,15 @@ STRUCTURE extension DERIVE addr
    \ named before it would be a lateral the stand alone reads.
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 1 [type] n VEC:NEW {: own:^ :} value own 0 VEC:AT !
-   grouped if plan reads copies k AND-LATER else plan it r value BIND-READS then
-   {: fs:^ :}
+   reads MATCH nullable
+      none OF plan it r value BIND-READS ENDOF
+      some OF {: rs:^ :}
+         copies MATCH nullable
+            none OF rs ENDOF
+            some OF {: cs:^ :} plan rs cs k AND-LATER ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH {: fs:^ :}
    plan r own fs NAME-REREAD
    plan r value VALUE-OVER
    volatile builds or 0= ext VOLATILE-PENDING? and if

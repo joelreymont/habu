@@ -1101,31 +1101,40 @@ private
 
 \ Adds to where the FILTERs' conjuncts on the scope that call nothing volatile;
 \ given row, the alias of the one table binding the scope, the volatile ones.
-: +FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> str ^clause -- )
-   {: plan scope:^ filters:^ row:str where:^ :}
+: +FILTERS ( ^plan ^VEC:vector<binding> nullable<VEC:vector<n>> str ^clause
+      -- )
+   {: plan scope:^ filters row:str where:^ :}
    row STR:LEN 0<> {: volatile:bool :}
    plan PLAN-ROW @ {: enclosing:str :}
    volatile if plan where +ENCLOSING row plan PLAN-ROW ! then
-   filters LEN 0 ?do
-      plan scope filters i VEC:AT @ volatile where +FILTER
-   loop enclosing plan PLAN-ROW ! ;
+   filters MATCH nullable
+      none OF ENDOF
+      some OF {: fs:^ :}
+         fs VEC:COUNT 0 ?do plan scope fs i VEC:AT @ volatile where +FILTER loop
+      ENDOF
+   ;MATCH enclosing plan PLAN-ROW ! ;
 
 \ Adds to where what the FILTERs' conjuncts that call nothing volatile imply
 \ on the scope, but not the conjuncts nor their reads: a branch an
 \ OPTIONAL's FILTERs test once keeps each, which cuts its rows before its
 \ join even on an earlier pattern's column, and its null tests.
-: +IMPLIED-FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^clause -- )
-   {: plan scope:^ filters:^ where:^ :}
+: +IMPLIED-FILTERS ( ^plan ^VEC:vector<binding> nullable<VEC:vector<n>>
+      ^clause -- )
+   {: plan scope:^ filters where:^ :}
+   filters MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: fs:^ :}
    plan PLAN-SCOPE @ {: outer :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL plan scope SEEN NULLABLE:SOME plan PLAN-SCOPE !
-   filters LEN 0 ?do
-      plan plan TREE filters i VEC:AT @ NODE-A@ false false where +IMPLIED
+   fs VEC:COUNT 0 ?do
+      plan plan TREE fs i VEC:AT @ NODE-A@ false false where +IMPLIED
    loop outer plan PLAN-SCOPE ! work mark ARENA:CUT ;
 
-: ANY-VOLATILE? ( ^syntax ^VEC:vector<n> -- bool )
-   {: state filters:^ :}
-   filters LEN 0 ?do
+: ANY-VOLATILE? ( ^syntax nullable<VEC:vector<n>> -- bool )
+   {: state list :}
+   list MATCH nullable none OF false exit ENDOF some OF ENDOF ;MATCH
+   {: filters:^ :}
+   filters VEC:COUNT 0 ?do
       state state filters i VEC:AT @ NODE-A@ VOLATILE?
       if true unloop exit then
    loop false ;

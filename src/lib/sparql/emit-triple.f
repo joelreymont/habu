@@ -94,7 +94,7 @@ private
 
 \ The records of the item's live choices read from description source
 \ origin, in the work arena.
-: LIVE-OF ( ^plan ^item ^origin -- ^VEC:vector<n> )
+: LIVE-OF ( ^plan ^item ^origin -- nullable<VEC:vector<n>> )
    {: plan it:^ origin:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
    INDEXES cs VEC:COUNT 0 ?do
@@ -415,23 +415,22 @@ private
 : SLOT-LISTED? ( ^plan ^VEC:vector<n> n n -- bool )
    {: plan list:^ r:n k:n :}
    plan r k RECORD-SLOT {: sl:^ :}
-   list LEN 0 ?do
+   list VEC:COUNT 0 ?do
       plan list i VEC:AT @ k RECORD-SLOT sl SAME-SLOT? if
          true unloop exit
       then
    loop false ;
 
-\ Of the records, the first of each different slot k: one record is its
-\ own, else a list in the work arena.
+\ Of the records, at least one, the first of each different slot k: one
+\ record is its own, else a list in the work arena.
 : DISTINCT-AT ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
    {: plan recs:^ k:n :}
-   recs LEN 1 = if recs exit then
-   INDEXES recs LEN 0 ?do
+   recs VEC:COUNT 1 = if recs exit then
+   plan WORK-AL 0 [type] n VEC:NEW {: out:^ :}
+   recs VEC:COUNT 0 ?do
       recs i VEC:AT @ {: r:n :}
-      {: out:^ :}
-      plan out r k SLOT-LISTED? if out
-      else plan out r +WORK-INDEX then
-   loop ;
+      plan out r k SLOT-LISTED? 0= if r out VEC:PUSH ! then
+   loop out ;
 
 \ A triple that reads a FROM item under one alias, its records, and their
 \ DISTINCT-AT at the subject, predicate and object, NULL-PTR until asked.
@@ -497,7 +496,7 @@ STRUCTURE reader DERIVE addr
 : COLUMNS-FORM ( ^plan ^VEC:vector<n> n -- n )
    {: plan recs:^ k:n :}
    plan recs 0 k RECORD-SHAPE
-   recs LEN 1 ?do
+   recs VEC:COUNT 1 ?do
       {: form:n :} plan recs i k RECORD-SHAPE {: y:n :}
       plan form y ONE-ROOT? 0= if GENERIC unloop exit then
       plan form y UNITED
@@ -510,7 +509,7 @@ STRUCTURE reader DERIVE addr
    plan recs k COLUMNS-FORM {: form:n :}
    plan NEW-SQL {: v:^ :}
    v s" COALESCE(" +SQL
-   recs LEN 0 ?do
+   recs VEC:COUNT 0 ?do
       i 0<> if v s" ," +SQL then
       plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       form 0< if
@@ -547,7 +546,7 @@ STRUCTURE reader DERIVE addr
    var plan recs k COLS-NOTNULL? and if exit then
    plan NEW-SQL {: v:^ :}
    v s" (" +SQL
-   recs LEN 0 ?do
+   recs VEC:COUNT 0 ?do
       i 0<> if v s"  OR " +SQL then
       plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       plan node sl alias v +COLUMN-COND
@@ -565,8 +564,8 @@ STRUCTURE reader DERIVE addr
 \ order, in AL, which may be the work arena's.
 : NEW-SPREAD ( ^plan ^VEC:vector<n> n str -- ^spread )
    {: plan recs:^ k:n alias:str :}
-   plan AL recs LEN [type] spread-part VEC:NEW {: ps:^ :}
-   recs LEN 0 ?do
+   plan AL recs VEC:COUNT [type] spread-part VEC:NEW {: ps:^ :}
+   recs VEC:COUNT 0 ?do
       plan recs i VEC:AT @ SOURCE@ k SOURCE-SLOT ps i VEC:AT SLOT-PART
    loop
    plan AL [type] spread ALLOC:NEW {: sp:^ :}
@@ -599,8 +598,8 @@ STRUCTURE reader DERIVE addr
    {: plan rd:^ :}
    rd 1 READER-CLASS PART-IRI <> if false exit then
    rd 2 READER-CLASS PART-VAR = if false exit then
-   plan rd 1 SLOTS-AT LEN 1 <> if false exit then
-   plan rd 2 SLOTS-AT LEN 1 <> if false exit then
+   plan rd 1 SLOTS-AT VEC:COUNT 1 <> if false exit then
+   plan rd 2 SLOTS-AT VEC:COUNT 1 <> if false exit then
    rd READER-RECS @ 0 VEC:AT @ {: r:n :}
    plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT PAIRED-ON? ;
 
@@ -610,7 +609,7 @@ STRUCTURE reader DERIVE addr
    {: plan rd:^ k:n alias:str j:^ occs:^ where:^ :}
    rd k READER-PART {: node:n :}
    plan rd k SLOTS-AT {: cols:^ :}
-   cols LEN 1 = if
+   cols VEC:COUNT 1 = if
       plan node plan cols 0 VEC:AT @ SOURCE@ k SOURCE-SLOT alias j occs where
       +SLOT exit
    then plan node cols k alias occs where +COLUMNS ;
@@ -767,7 +766,7 @@ STRUCTURE reader DERIVE addr
    plan r o t alias false true +ROWS-READ r RELATION-FROM @ ;
 
 \ Whether the reader's records read part k from one slot.
-: ONE-SLOT? ( ^plan ^reader n -- bool ) SLOTS-AT LEN 1 = ;
+: ONE-SLOT? ( ^plan ^reader n -- bool ) SLOTS-AT VEC:COUNT 1 = ;
 
 \ Whether the reader's records read one subject slot, a unique column.
 : UNIQUE-SUBJECT? ( ^plan ^reader -- bool )
@@ -869,8 +868,9 @@ STRUCTURE reader DERIVE addr
 : GROUP-IN ( ^plan n n -- n )
    {: plan v:n k:n :}
    plan TREE {: state :}
-   plan PLAN-COLLECTED @ {: fs:^ :}
-   fs LEN 0 ?do
+   plan PLAN-COLLECTED @ MATCH nullable none OF 0 exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   fs VEC:COUNT 0 ?do
       fs i VEC:AT @ {: f:n :}
       state f NODE-K N-FILTER = if
          plan state f NODE-A@ v k CONJUNCT-IN
@@ -920,8 +920,9 @@ STRUCTURE reader DERIVE addr
 \ 0 for none.
 : JOINED-IN ( ^plan n -- n )
    {: plan v:n :}
-   plan PLAN-COLLECTED @ {: es:^ :}
-   es LEN 0 ?do
+   plan PLAN-COLLECTED @ MATCH nullable none OF 0 exit ENDOF some OF ENDOF
+   ;MATCH {: es:^ :}
+   es VEC:COUNT 0 ?do
       es i VEC:AT @ {: e:n :}
       plan TREE e NODE-K N-VALUES = if
          plan e v VARIABLE-SET {: d:^ :}
@@ -1103,7 +1104,7 @@ STRUCTURE reader DERIVE addr
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 0 [type] n VEC:NEW {: shapes:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: lists:^ :}
-   recs LEN 0 ?do
+   recs VEC:COUNT 0 ?do
       plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       sl SLOT-KIND drop {: shape:n :}
       shapes lists shape SHAPE-LIST 0= if
@@ -1113,7 +1114,7 @@ STRUCTURE reader DERIVE addr
       then
    loop
    plan NEW-SQL {: arms:^ :}
-   recs LEN 0 ?do
+   recs VEC:COUNT 0 ?do
       plan recs i VEC:AT @ k RECORD-SLOT {: sl:^ :}
       shapes lists sl SLOT-KIND drop SHAPE-LIST {: list:n :}
       plan sl list TAKES-ANY? if
@@ -1132,7 +1133,7 @@ STRUCTURE reader DERIVE addr
       rd i READER-PART {: v:n :}
       rd i READER-CLASS PART-VAR = if
          plan rd i SLOTS-AT {: cols:^ :}
-         cols LEN 1 > if
+         cols VEC:COUNT 1 > if
             plan v NULL-PTR cols i alias SPREAD-IN-SQL {: sql:^ :}
             sql NULL-PTR <> if plan where sql +CONDITION then
          then
@@ -1147,7 +1148,7 @@ STRUCTURE reader DERIVE addr
    plan node v VARIABLE-SET {: d:^ :}
    d NULL-PTR = if exit then
    plan rd k SLOTS-AT {: cols:^ :}
-   cols LEN 1 > if
+   cols VEC:COUNT 1 > if
       plan where plan v d cols k alias SPREAD-IN-SQL +CONDITION exit
    then
    plan cols 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
@@ -1164,8 +1165,9 @@ STRUCTURE reader DERIVE addr
    {: plan rd:^ alias:str j:^ where:^ first:n :}
    where NULL-PTR = if exit then
    plan rd alias where first +SPREAD-IN
-   plan PLAN-COLLECTED @ {: es:^ :}
-   es LEN 0 ?do
+   plan PLAN-COLLECTED @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: es:^ :}
+   es VEC:COUNT 0 ?do
       es i VEC:AT @ {: e:n :}
       plan TREE e NODE-K N-VALUES = if
          3 first ?do plan rd e i alias j where +PART-SET loop
@@ -1251,8 +1253,9 @@ STRUCTURE reader DERIVE addr
    plan rd UNIQUE-SUBJECT? 0= if -1 exit then
    rd 0 READER-PART {: node:n :}
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
-   group RELATION-ROWS @ {: rows:^ :}
-   rows LEN 0 ?do
+   group RELATION-ROWS @ MATCH nullable none OF -1 exit ENDOF some OF ENDOF
+   ;MATCH {: rows:^ :}
+   rows VEC:COUNT 0 ?do
       rows i VEC:AT {: row:^ :}
       row SUBJECT-ROW-MAYBE @ 0= maybe or if
          plan row node src ROW-OF? if i unloop exit then
@@ -1262,10 +1265,13 @@ STRUCTURE reader DERIVE addr
 \ The group's rows, made at the first kept.
 : ROWS ( ^plan ^relation -- ^VEC:vector<subject-row> )
    {: plan group:^ :}
-   group RELATION-ROWS @ dup NULL-PTR = if
-      drop plan AL 0 [type] subject-row VEC:NEW
-      dup group RELATION-ROWS !
-   then ;
+   group RELATION-ROWS @ MATCH nullable
+      none OF
+         plan AL 0 [type] subject-row VEC:NEW
+         dup NULLABLE:SOME group RELATION-ROWS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ Whether record r reads a `lookup` at part k.
 : LOOKUP-AT? ( ^plan n n -- bool )
@@ -1275,7 +1281,7 @@ STRUCTURE reader DERIVE addr
 : LOOKUP-READER? ( ^plan ^reader -- bool )
    {: plan rd:^ :}
    rd READER-RECS @ {: recs:^ :}
-   recs LEN 0 ?do
+   recs VEC:COUNT 0 ?do
       recs i VEC:AT @ {: r:n :}
       plan r 1 LOOKUP-AT? plan r 2 LOOKUP-AT? or if
          true unloop exit
@@ -1349,7 +1355,7 @@ STRUCTURE reader DERIVE addr
 
 \ The records of the item's live choices of its first description
 \ source, in the work arena.
-: LIVE-RECS ( ^plan ^item -- ^VEC:vector<n> )
+: LIVE-RECS ( ^plan ^item -- nullable<VEC:vector<n>> )
    {: plan x:^ :}
    x ITEM-CHOICES @ {: cs:^ :}
    NULL-PTR cs VEC:COUNT 0 ?do
@@ -1359,21 +1365,21 @@ STRUCTURE reader DERIVE addr
    plan x origin LIVE-OF ;
 
 \ The records a join step reads the item by when it is a triple not folded
-\ of one description source, else NULL-PTR.
-: JOINED-RECS ( ^plan ^item -- ^VEC:vector<n> )
+\ of one description source.
+: JOINED-RECS ( ^plan ^item -- nullable<VEC:vector<n>> )
    {: plan x:^ :}
    x ITEM-FOLDED @ x JOINED-TRIPLE? 0= or if
-      NULL-PTR exit
+      NULLABLE:NONE exit
    then
-   plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
+   plan x ORIGIN-COUNT 1 <> if NULLABLE:NONE exit then
    plan x LIVE-RECS ;
 
 \ Adds the item to the readers when FIND-ROW finds the group's row k for
 \ its records.
 : +ROW-READER ( ^plan ^item n ^relation ^VEC:vector<^reader> -- )
    {: plan x:^ k:n group:^ rs:^ :}
-   plan x JOINED-RECS {: recs:^ :}
-   recs NULL-PTR = if exit then
+   plan x JOINED-RECS MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: recs:^ :}
    plan x recs READER-OF {: rd:^ :}
    plan rd group false FIND-ROW k <> if exit then
    rd rs VEC:PUSH ! ;
@@ -1398,8 +1404,9 @@ STRUCTURE reader DERIVE addr
 \ Whether r's subjects hold the node.
 : HELD-SUBJECT? ( ^plan n ^relation -- bool )
    {: plan node:n r:^ :}
-   r RELATION-SUBJECTS @ {: vs:^ :}
-   vs LEN 0 ?do
+   r RELATION-SUBJECTS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: vs:^ :}
+   vs VEC:COUNT 0 ?do
       plan TREE vs i VEC:AT @ node SAME-NODE? if true unloop exit then
    loop false ;
 
@@ -1408,8 +1415,8 @@ STRUCTURE reader DERIVE addr
 \ KEYED-IN-SLOT finds.
 : KEYED-SUBJECT? ( ^plan ^item n -- bool )
    {: plan x:^ node:n :}
-   plan x JOINED-RECS {: recs:^ :}
-   recs NULL-PTR = if false exit then
+   plan x JOINED-RECS MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: recs:^ :}
    plan recs SCOPED? 0= if false exit then
    plan TREE x 0 ITEM-PART node SAME-NODE? 0= if false exit then
    plan x recs READER-OF {: rd:^ :}
@@ -1508,10 +1515,12 @@ STRUCTURE reader DERIVE addr
 \ r's subjects, made at the first.
 : SUBJECTS ( ^plan ^relation -- ^VEC:vector<n> )
    {: plan r:^ :}
-   r RELATION-SUBJECTS @ dup NULL-PTR = if
-      drop plan AL 0 [type] n VEC:NEW
-      dup r RELATION-SUBJECTS !
-   then ;
+   r RELATION-SUBJECTS @ MATCH nullable
+      none OF
+         plan AL 0 [type] n VEC:NEW dup NULLABLE:SOME r RELATION-SUBJECTS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 \ Adds rd's variable subject to r's subjects, once, where its records read
 \ it at a subject column of a source with `scope`.
@@ -1541,13 +1550,19 @@ STRUCTURE reader DERIVE addr
    {: plan items:^ at:n to:n rd:^ group:^ :}
    group RELATION-WHERE @ {: where:^ :}
    plan rd group false FIND-ROW {: k:n :}
-   k -1 > if
-      plan WORK-AL rd 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
-      group RELATION-ROWS @ k VEC:AT {: row:^ :}
-      plan rd LOOKUP-READER? {: lookup:bool :}
-      plan group row SUBJECT-ROW-ALIAS @ lookup JOINS-THROUGH {: j:^ :}
-      plan rd row SUBJECT-ROW-ALIAS @ j occs where 1 SCRATCH-SLOTS occs exit
-   then
+   group RELATION-ROWS @ MATCH nullable
+      none OF ENDOF
+      some OF {: rows:^ :}
+         k -1 > if
+            plan WORK-AL rd 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
+            rows k VEC:AT {: row:^ :}
+            plan rd LOOKUP-READER? {: lookup:bool :}
+            plan group row SUBJECT-ROW-ALIAS @ lookup JOINS-THROUGH {: j:^ :}
+            plan rd row SUBJECT-ROW-ALIAS @ j occs where 1 SCRATCH-SLOTS
+            occs exit
+         then
+      ENDOF
+   ;MATCH
    plan WORK-AL rd 0 OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ NEXT-READ-ALIAS
    {: alias:str :}
@@ -1597,7 +1612,7 @@ STRUCTURE reader DERIVE addr
    else plan triple recs NEW-READER then {: rd:^ :}
    bare if NULL-PTR NULL-PTR
    else plan NEW-SQL plan NEW-CLAUSE then {: from:^ where:^ :}
-   from where NULL-PTR r INIT-RELATION
+   from where r RESET-RELATION
    bare rows or if NULL-PTR
    else plan r plan rd LOOKUP-READER? NEW-JOINS then {: j:^ :}
    bare 0= if
@@ -1616,6 +1631,6 @@ STRUCTURE reader DERIVE addr
 \ Record k alone.
 : RECORD ( ^plan n -- ^VEC:vector<n> )
    {: plan k:n :}
-   plan INDEXES k +INDEX ;
+   plan AL 0 [type] n VEC:NEW {: recs:^ :} k recs VEC:PUSH ! recs ;
 
 ;package

@@ -201,23 +201,32 @@ private
 : SUBJECT-OF ( ^item -- n )
    {: it:^ :}
    it 0 PART-CLASS PART-VAR = if
-      it ITEM-COLUMNS @ 0 VEC:AT BINDING-VAR @ exit
+      it ITEM-COLUMNS @ MATCH nullable
+         none OF ENDOF
+         some OF 0 VEC:AT BINDING-VAR @ exit ENDOF
+      ;MATCH
    then it ITEM-S @ negate ;
 
 \ The shape and term choice c gives the item's kind'th column: a derived
-\ table's own, else its source's slot at the triple's part.
+\ table's own, else its source's slot at the triple's part. An item of no
+\ columns has choices only as a triple before its first.
 : KIND@ ( ^plan ^item ^choice n -- n str )
    {: plan it:^ c:^ kind:n :}
-   it JOINED-TRIPLE? 0= if
-      it ITEM-COLUMNS @ kind VEC:AT {: b:^ :}
-      b BINDING-SHAPE @ b BINDING-TERM @ exit
-   then
+   it ITEM-COLUMNS @ MATCH nullable
+      none OF ENDOF
+      some OF {: cols:^ :}
+         it JOINED-TRIPLE? 0= if
+            cols kind VEC:AT {: b:^ :}
+            b BINDING-SHAPE @ b BINDING-TERM @ exit
+         then
+      ENDOF
+   ;MATCH
    plan c CHOICE-SOURCE @ SOURCE@ it kind COLUMN-PART SOURCE-SLOT SLOT-KIND ;
 
-\ Whether every column of column k's variable can meet it under choice c.
-: MEETS? ( ^plan ^item ^choice n -- bool )
-   {: plan it:^ c:^ k:n :}
-   it ITEM-COLUMNS @ {: cols:^ :}
+\ Whether every column of cols, the item's, of column k's variable can meet
+\ it under choice c.
+: MEETS? ( ^plan ^item ^VEC:vector<binding> ^choice n -- bool )
+   {: plan it:^ cols:^ c:^ k:n :}
    cols k VEC:AT BINDING-VAR @ {: var:n :}
    plan it c k KIND@ {: y:n t:str :}
    cols VEC:COUNT 0 ?do
@@ -232,8 +241,10 @@ private
 \ choice c.
 : CONSISTENT? ( ^plan ^item ^choice -- bool )
    {: plan it:^ c:^ :}
-   it ITEM-COLUMNS @ VEC:COUNT 0 ?do
-      plan it c i MEETS? 0= if false unloop exit then
+   it ITEM-COLUMNS @ MATCH nullable none OF true exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      plan it cols c i MEETS? 0= if false unloop exit then
    loop true ;
 
 \ Whether the substitution binds the variable always to a term shape y and
@@ -249,7 +260,8 @@ private
 
 : SUBSTITUTABLE? ( ^plan ^item ^choice -- bool )
    {: plan it:^ c:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :}
+   it ITEM-COLUMNS @ MATCH nullable none OF true exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
    cols VEC:COUNT 0 ?do
       plan cols i VEC:AT BINDING-VAR @ plan it c i KIND@ CLASHES? if
          false unloop exit
@@ -292,7 +304,7 @@ private
          i cols VEC:COUNT 2 * lshift it ITEM-PARTS @ or it ITEM-PARTS !
          cols plan it i ITEM-PART VAR GENERIC plan PLAN-EMPTY @ s" " BIND
       then
-   loop cols it ITEM-COLUMNS ! ;
+   loop cols NULLABLE:SOME it ITEM-COLUMNS ! ;
 
 \ A term as each record's slot is tested against it; a constant's
 \ datatype, or !(...)'s member texts, are work-arena copies.
@@ -393,30 +405,34 @@ STRUCTURE part-test DERIVE addr
    it k NEW-CHOICE {: c:^ :}
    plan it c CONSISTENT? plan it c SUBSTITUTABLE? and c CHOICE-ALIVE ! ;
 
-\ An index list is NULL-PTR until its first push, which makes it.
-: INDEXES ( -- ^VEC:vector<n> ) NULL-PTR ;
+\ An index list is none until its first push, which makes it.
+: INDEXES ( -- nullable<VEC:vector<n>> ) NULLABLE:NONE ;
 
-: +INDEX-IN ( ^ALLOC:allocator ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: al:^ list:^ k:n :}
-   list NULL-PTR = if al 0 [type] n VEC:NEW else list then
-   {: out:^ :} k out VEC:PUSH ! out ;
+: +INDEX-IN ( ^ALLOC:allocator nullable<VEC:vector<n>> n
+      -- nullable<VEC:vector<n>> )
+   {: al:^ list k:n :}
+   list MATCH nullable
+      none OF al 0 [type] n VEC:NEW ENDOF
+      some OF ENDOF
+   ;MATCH {: out:^ :} k out VEC:PUSH ! out NULLABLE:SOME ;
 
-: +INDEX ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: plan list:^ k:n :} plan AL list k +INDEX-IN ;
+: +INDEX ( ^plan nullable<VEC:vector<n>> n -- nullable<VEC:vector<n>> )
+   {: plan list k:n :} plan AL list k +INDEX-IN ;
 
-: +WORK-INDEX ( ^plan ^VEC:vector<n> n -- ^VEC:vector<n> )
-   {: plan list:^ k:n :} plan WORK-AL list k +INDEX-IN ;
+: +WORK-INDEX ( ^plan nullable<VEC:vector<n>> n
+      -- nullable<VEC:vector<n>> )
+   {: plan list k:n :} plan WORK-AL list k +INDEX-IN ;
 
 \ The list with record k pushed, counted as a candidate, when it holds the
 \ parts but part skip.
-: +FIT ( ^plan ^VEC:vector<n> ^VEC:vector<part-test> n n
-      -- ^VEC:vector<n> )
-   {: plan list:^ parts:^ k:n skip:n :}
+: +FIT ( ^plan nullable<VEC:vector<n>> ^VEC:vector<part-test> n n
+      -- nullable<VEC:vector<n>> )
+   {: plan list parts:^ k:n skip:n :}
    plan parts k skip HOLDS-PARTS? 0= if list exit then
    plan 1 +CANDIDATES plan list k +WORK-INDEX ;
 
 \ The records that fit the parts, in record order.
-: ALL-FITTING ( ^plan ^VEC:vector<part-test> -- ^VEC:vector<n> )
+: ALL-FITTING ( ^plan ^VEC:vector<part-test> -- nullable<VEC:vector<n>> )
    {: plan parts:^ :}
    INDEXES
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
@@ -428,12 +444,12 @@ STRUCTURE part-test DERIVE addr
    {: plan items:^ node:n k:kind :}
    items VEC:PUSH {: it:^ :}
    node it ITEM-NODE ! k it ITEM-KIND !
-   NULL-PTR it ITEM-COLUMNS !
+   NULLABLE:NONE it ITEM-COLUMNS !
    plan PLAN-GRAPH @ it ITEM-GRAPH !
-   NULL-PTR it ITEM-BRANCHES ! NULL-PTR it ITEM-COLLECTED !
+   NULL-PTR it ITEM-BRANCHES ! NULLABLE:NONE it ITEM-COLLECTED !
    NULL-PTR it ITEM-WHERE !
-   NULL-PTR it ITEM-JOINED ! NULL-PTR it ITEM-UNION-COLUMNS !
-   NULL-PTR it ITEM-PROBES ! NULL-PTR it ITEM-APART !
+   NULL-PTR it ITEM-JOINED ! NULLABLE:NONE it ITEM-UNION-COLUMNS !
+   NULLABLE:NONE it ITEM-PROBES ! NULLABLE:NONE it ITEM-APART !
    false it ITEM-LOOKUP ! 0 it ITEM-PARTS ! false it ITEM-HOISTED !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
@@ -453,10 +469,10 @@ STRUCTURE part-test DERIVE addr
 \ the triple's, and of b's from bf to before bt: two runs in record order,
 \ merged.
 : MERGED-FITTING ( ^plan ^VEC:vector<part-test> ^VEC:vector<n> n n
-      ^VEC:vector<n> n n -- ^VEC:vector<n> )
+      ^VEC:vector<n> n n -- nullable<VEC:vector<n>> )
    {: plan parts:^ a:^ af:n at:n b:^ bf:n bt:n :}
    INDEXES af  at af - bt bf - + 0 ?do
-      {: list:^ k:n :}
+      {: list k:n :}
       bf af + i + k - {: m:n :}
       a k at b m bt FIRST? if
          plan list parts a k VEC:AT @ 1 +FIT k 1+
@@ -468,7 +484,7 @@ STRUCTURE part-test DERIVE addr
 \ The records that fit the parts among those whose `p` can be the IRI: its
 \ term's run of the store's terms, empty for a text the store lacks, and
 \ the graph's run of the columns.
-: IRI-FITTING ( ^plan ^VEC:vector<part-test> -- ^VEC:vector<n> )
+: IRI-FITTING ( ^plan ^VEC:vector<part-test> -- nullable<VEC:vector<n>> )
    {: plan parts:^ :}
    plan PLAN-STORE @ {: st:^ :}
    st STORE-TERMS @ {: terms:^ :}
@@ -535,8 +551,8 @@ STRUCTURE part-test DERIVE addr
    repeat drop -1 ;
 
 \ Keeps recs as the fit of predicate p, subject s, object o and graph g.
-: KEEP-FIT ( ^plan n n n n ^VEC:vector<n> -- )
-   {: plan p:n s:n o:n g:n recs:^ :}
+: KEEP-FIT ( ^plan n n n n nullable<VEC:vector<n>> -- )
+   {: plan p:n s:n o:n g:n recs :}
    plan PLAN-HEADS-OF-FITS @ {: heads:^ :}
    plan PLAN-FITS @ {: fits:^ :}
    plan PLAN-FIT-RECORDS @ {: records:^ :}
@@ -545,11 +561,16 @@ STRUCTURE part-test DERIVE addr
    fits VEC:PUSH {: f:^ :}
    p >U16 f FIT-P !  s >U16 f FIT-S !  o >U16 f FIT-O !
    g >U32 f FIT-GRAPH !  records VEC:COUNT >U32 f FIT-FIRST !
-   recs LEN 0 ?do recs i VEC:AT @ >U32 records VEC:PUSH ! loop
+   recs MATCH nullable
+      none OF ENDOF
+      some OF {: rs:^ :}
+         rs VEC:COUNT 0 ?do rs i VEC:AT @ >U32 records VEC:PUSH ! loop
+      ENDOF
+   ;MATCH
    heads fits at CHAIN-FIT ;
 
 \ The records of the fit at, in the work arena, counted as candidates.
-: FIT-RECORDS ( ^plan n -- ^VEC:vector<n> )
+: FIT-RECORDS ( ^plan n -- nullable<VEC:vector<n>> )
    {: plan at:n :}
    plan PLAN-FITS @ {: fits:^ :}
    plan PLAN-FIT-RECORDS @ {: records:^ :}
@@ -561,14 +582,14 @@ STRUCTURE part-test DERIVE addr
 
 \ IRI-FITTING's records, which depend only on the parts' kept places and
 \ the graph, tested once per compile.
-: KEPT-FITTING ( ^plan ^VEC:vector<part-test> -- ^VEC:vector<n> )
+: KEPT-FITTING ( ^plan ^VEC:vector<part-test> -- nullable<VEC:vector<n>> )
    {: plan parts:^ :}
    parts 1 VEC:AT PART-TEST-KEPT @
    parts 0 VEC:AT PART-TEST-KEPT @ 1+  parts 2 VEC:AT PART-TEST-KEPT @ 1+
    plan GRAPH-PLACE {: p:n s:n o:n g:n :}
    plan p s o g FIND-FIT {: at:n :}
    at 0< 0= if plan at FIT-RECORDS exit then
-   plan parts IRI-FITTING {: recs:^ :}
+   plan parts IRI-FITTING {: recs :}
    plan p s o g recs KEEP-FIT recs ;
 
 \ Each record is tested once, its index kept in the work arena until the
@@ -583,10 +604,14 @@ STRUCTURE part-test DERIVE addr
    plan TREE {: state :}
    state state triple NODE-B@ NODE-K N-IRI = if
       plan parts KEPT-FITTING
-   else plan parts ALL-FITTING then {: recs:^ :}
-   it ITEM-CHOICES @ recs LEN VEC:RESERVE
-   recs LEN 0<> if plan it vars TRIPLE-COLUMNS then
-   recs LEN 0 ?do plan it recs i VEC:AT @ TRIPLE-CHOICE loop
+   else plan parts ALL-FITTING then MATCH nullable
+      none OF ENDOF
+      some OF {: recs:^ :}
+         it ITEM-CHOICES @ recs VEC:COUNT VEC:RESERVE
+         plan it vars TRIPLE-COLUMNS
+         recs VEC:COUNT 0 ?do plan it recs i VEC:AT @ TRIPLE-CHOICE loop
+      ENDOF
+   ;MATCH
    work mark ARENA:CUT  was plan PLAN-NODE ! ;
 
 \ A joined derived table of the node with its columns, the item's one
@@ -595,7 +620,7 @@ STRUCTURE part-test DERIVE addr
       -- )
    {: plan items:^ node:n t:^ cols:^ empty:bool :}
    plan items node KIND-TABLE NEW-ITEM {: it:^ :}
-   t it ITEM-TABLE ! cols it ITEM-COLUMNS !
+   t it ITEM-TABLE ! cols NULLABLE:SOME it ITEM-COLUMNS !
    empty 0= it -1 NEW-CHOICE CHOICE-ALIVE ! ;
 
 : LIVE-COUNT ( ^item -- n )
@@ -604,9 +629,10 @@ STRUCTURE part-test DERIVE addr
       cs i VEC:AT CHOICE-ALIVE @ if 1+ then
    loop ;
 
-: INDEXED? ( ^VEC:vector<n> n -- bool )
-   {: list:^ k:n :}
-   list LEN 0 ?do
+: INDEXED? ( nullable<VEC:vector<n>> n -- bool )
+   {: k:n :}
+   MATCH nullable none OF false exit ENDOF some OF ENDOF ;MATCH {: list:^ :}
+   list VEC:COUNT 0 ?do
       list i VEC:AT @ k = if true unloop exit then
    loop false ;
 

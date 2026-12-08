@@ -227,8 +227,18 @@ private
       ENDOF
    ;MATCH again ;
 
-: LEN ( ^VEC:vector<t> -- n )
-   dup NULL-PTR = if drop 0 exit then VEC:COUNT ;
+: LEN ( nullable<VEC:vector<t>> -- n )
+   MATCH nullable none OF 0 ENDOF some OF VEC:COUNT ENDOF ;MATCH ;
+
+\ Whether a and b are one list, or both none.
+: SAME-LIST? ( nullable<VEC:vector<t>> nullable<VEC:vector<t>> -- bool )
+   {: a b :}
+   a MATCH nullable
+      none OF b NULLABLE:SOME? 0= ENDOF
+      some OF {: x:^ :}
+         b MATCH nullable none OF false ENDOF some OF x = ENDOF ;MATCH
+      ENDOF
+   ;MATCH ;
 
 \ No bindings, with room for n.
 : BINDINGS-IN ( ^ALLOC:allocator n -- ^VEC:vector<binding> )
@@ -239,17 +249,22 @@ private
 : NEW-BINDINGS ( ^plan n -- ^VEC:vector<binding> )
    {: plan k:n :} plan AL k BINDINGS-IN ;
 
-\ r becomes the FROM, the WHERE and the bindings, every other field cleared;
-\ its emptiness and its unfolded flag stay.
-: INIT-RELATION ( ^rel ^clause ^VEC:vector<binding> ^relation -- )
-   {: from:^ where:^ bs:^ r:^ :}
+\ r becomes the FROM and the WHERE, every other field but its bindings
+\ cleared; its emptiness and its unfolded flag stay.
+: RESET-RELATION ( ^rel ^clause ^relation -- )
+   {: from:^ where:^ r:^ :}
    from r RELATION-FROM ! s" " r RELATION-TABLE ! where r RELATION-WHERE !
-   bs r RELATION-BINDINGS !
-   NULL-PTR r RELATION-ROWS ! NULL-PTR r RELATION-SUBJECTS !
+   NULLABLE:NONE r RELATION-ROWS ! NULLABLE:NONE r RELATION-SUBJECTS !
    NULL-PTR r RELATION-BRANCHES !
    false r RELATION-JOINED!
    NULL-PTR r RELATION-TRIPLE ! 0 r RELATION-GROUPED !
    NULL-PTR r RELATION-READ ! ;
+
+\ r becomes the FROM, the WHERE and the bindings, as RESET-RELATION leaves
+\ the rest.
+: INIT-RELATION ( ^rel ^clause ^VEC:vector<binding> ^relation -- )
+   {: from:^ where:^ bs:^ r:^ :}
+   bs r RELATION-BINDINGS ! from where r RESET-RELATION ;
 
 \ Appends the join to r's FROM before its next item, which an empty FROM
 \ starts with no join.
@@ -265,12 +280,12 @@ private
    al [type] relation ALLOC:NEW {: r:^ :}
    from where bs r INIT-RELATION r ;
 
-\ Branches in al: kept, or none and those source union item u builds.
-: NEW-BRANCHES ( ^ALLOC:allocator ^VEC:vector<relation> ^item -- ^branches )
-   {: al:^ kept:^ u:^ :}
+\ Branches in al of the source.
+: NEW-BRANCHES ( ^ALLOC:allocator branch-source<relation,item> -- ^branches )
+   {: al:^ src :}
    al [type] branches ALLOC:NEW {: b:^ :}
-   kept b BRANCHES-KEPT ! u b BRANCHES-ITEM ! NULL-PTR b BRANCHES-COLUMNS !
-   NULL-PTR b BRANCHES-JOINED ! NULL-PTR b BRANCHES-MEETS !
+   src b BRANCHES-SOURCE ! NULLABLE:NONE b BRANCHES-COLUMNS !
+   NULLABLE:NONE b BRANCHES-JOINED ! NULLABLE:NONE b BRANCHES-MEETS !
    false b BRANCHES-ONCE ! b ;
 
 : RELATION-OF ( ^plan ^rel ^clause ^VEC:vector<binding>
@@ -309,6 +324,11 @@ private
    list VEC:COUNT 0 ?do
       list i VEC:AT BINDING-VAR @ var = if i unloop exit then
    loop -1 ;
+
+\ FIND-VAR in a list that may be none, which binds nothing.
+: FIND-COLUMN ( nullable<VEC:vector<binding>> n -- n )
+   {: list var:n :}
+   list MATCH nullable none OF -1 ENDOF some OF var FIND-VAR ENDOF ;MATCH ;
 
 \ Whether any layer of the scope binds a variable.
 : BINDS-ANY? ( nullable<layer> -- bool )
@@ -847,7 +867,7 @@ private
    {: plan recs:^ j:n k:n :}
    plan recs j VEC:AT @ k RECORD-SLOT SLOT-KIND drop ;
 
-: PART-COUNT ( ^spread -- n ) SPREAD-PARTS @ LEN ;
+: PART-COUNT ( ^spread -- n ) SPREAD-PARTS @ VEC:COUNT ;
 
 \ Whether a and b are one spread, or both none.
 : SAME-SPREAD? ( nullable<spread> nullable<spread> -- bool )

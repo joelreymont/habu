@@ -306,8 +306,12 @@ private
    r RELATION-BRANCHES @ {: b:^ :}
    b NULL-PTR = if 0 r plan w t +WALK-ROOTS
    else
-      b BRANCHES-KEPT @ {: bs:^ :}
-      bs LEN 0 ?do i bs i VEC:AT plan w t +WALK-ROOTS loop
+      b BRANCHES-SOURCE @ MATCH branch-source
+         kept OF {: bs:^ :}
+            bs VEC:COUNT 0 ?do i bs i VEC:AT plan w t +WALK-ROOTS loop
+         ENDOF
+         item OF drop ENDOF
+      ;MATCH
    then
    work mark ARENA:CUT ;
 
@@ -319,7 +323,12 @@ private
    w WALK-END @ {: end:n :}
    end 0< w WALK-START @ GENERIC <> or if exit then
    r RELATION-BRANCHES @ {: b:^ :}
-   b NULL-PTR = if true else b BRANCHES-ITEM @ NULL-PTR = then
+   b NULL-PTR = if true else
+      b BRANCHES-SOURCE @ MATCH branch-source
+         kept OF drop true ENDOF
+         item OF drop false ENDOF
+      ;MATCH
+   then
    if plan w r FOLD-ROOTS then
    plan end ROOT {: root:n :}
    w WALK-ROOTS @ root BIT-SET? w WALK-ROOTED !
@@ -334,10 +343,10 @@ private
    w WALK-INVERSE @ if b n else n b then {: x:n y:n :}
    plan w WALK-NODE @ x w WALK-OPERAND @ y TRIPLE-NODE {: t:n :}
    plan t GROUP-NODE {: g:n :}
-   plan EDGE-STEPS t NULL-PTR NULL-PTR PUSH-LEVEL
+   plan EDGE-STEPS t NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    \ Steps from the seed are written whole: only the pairs' branches are read.
    n w WALK-SEED @ <> if w NULLABLE:SOME plan TOP-LEVEL LEVEL-WALK ! then
-   plan g NULL-PTR CLOSED {: r:^ :}
+   plan g NULLABLE:NONE CLOSED {: r:^ :}
    plan POP-LEVEL
    r RELATION-EMPTY? 0= if plan b VAR w WALK-B ! then r ;
 
@@ -637,13 +646,13 @@ STRUCTURE run-key DERIVE addr
    loop true ;
 
 \ The records of s's origin from s on with a SAME-READ? at e, in the
-\ plan's allocator: one read of them all.
+\ plan's allocator: one read of them all, s first where it leads them.
 : NODE-RECS ( ^plan ^VEC:vector<u8> n n n -- ^VEC:vector<n> )
    {: plan reds:^ s:n e:n kind:n :}
-   INDEXES plan s SOURCE@ SOURCE-ORIGIN @ ORIGIN-END @ s ?do
-      {: out:^ :}
-      plan reds s i e kind SAME-READ? if plan out i +INDEX else out then
-   loop ;
+   plan AL 0 [type] n VEC:NEW {: out:^ :} s out VEC:PUSH !
+   plan s SOURCE@ SOURCE-ORIGIN @ ORIGIN-END @ s 1+ ?do
+      plan reds s i e kind SAME-READ? if i out VEC:PUSH ! then
+   loop out ;
 
 \ Term reads of one FROM item whose row tests match: read (rec, end) the
 \ first, terms their terms, each once.
@@ -782,7 +791,7 @@ STRUCTURE term-list DERIVE addr
 : NODE-CTE ( ^plan ^walk -- str n )
    {: plan w:^ :}
    plan w NODE-TRIPLES {: down:n up:n var:n :}
-   plan INDEXES var +INDEX {: kept:^ :}
+   plan AL 0 [type] n VEC:NEW {: kept:^ :} var kept VEC:PUSH !
    plan GENERIC TERM-LISTS {: lists:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan REDUNDANT-READS {: reds:^ :}
@@ -1116,11 +1125,15 @@ STRUCTURE term-list DERIVE addr
          w WALK-ONCE @ 0= if
             r RELATION-BRANCHES @ {: b:^ :}
             b NULL-PTR <> if
-               b BRANCHES-ITEM @ {: u:^ :}
                \ A union written whole joins its fused sources once; one left
                \ unjoined, a rooted walk's, splits like its steps.
-               u NULL-PTR <> b BRANCHES-COLUMNS @ NULL-PTR = and
-               if plan u FUSES? else false then 0= if
+               b BRANCHES-SOURCE @ MATCH branch-source
+                  kept OF drop false ENDOF
+                  item OF
+                     b BRANCHES-COLUMNS @ NULLABLE:SOME? if drop false
+                     else plan swap FUSES? then
+                  ENDOF
+               ;MATCH 0= if
                   plan b [: swap 0<> written or >r >r
                      plan w v r> NULLABLE:SOME c r> RECURSE false ;]
                   ANY-OF drop exit

@@ -420,8 +420,10 @@ private
 : +PROBES ( ^plan ^item ^relation -- )
    {: plan it:^ b:^ :}
    b RELATION-BINDINGS @ {: bs:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :}
-   it ITEM-PROBES @ {: xs:^ :}
+   it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   it ITEM-PROBES @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: xs:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT BINDING-VAR @ {: var:n :}
       bs var FIND-VAR {: k:n :}
@@ -450,7 +452,7 @@ private
    {: plan vars:^ r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    plan 0 NEW-BINDINGS {: cols:^ :}
-   vars LEN 0 ?do
+   vars VEC:COUNT 0 ?do
       bs vars i VEC:AT @ FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT {: b:^ :}
@@ -475,9 +477,9 @@ private
 \ The fresh variables a path made that the scope and occs bind: occs is the
 \ second of the two items that mention each, so nothing reads them later.
 : SETTLED ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
-      -- ^VEC:vector<n> )
+      -- nullable<VEC:vector<n>> )
    {: plan scope:^ occs:^ :}
-   plan PLAN-FRESH @ {: fresh:^ :}
+   plan PLAN-FRESH @ {: fresh :}
    INDEXES occs VEC:COUNT 0 ?do
       occs i VEC:AT BINDING-VAR @ {: var:n :}
       fresh var INDEXED? if
@@ -485,9 +487,10 @@ private
       then
    loop ;
 
-: FORGET-ALL ( ^relation ^VEC:vector<n> -- )
-   {: r:^ vars:^ :}
-   vars LEN 0 ?do r vars i VEC:AT @ FORGET loop ;
+: FORGET-ALL ( ^relation nullable<VEC:vector<n>> -- )
+   {: r:^ list :}
+   list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: vars:^ :}
+   vars VEC:COUNT 0 ?do r vars i VEC:AT @ FORGET loop ;
 
 \ Forgets r's bindings of variables SUBSTITUTED?, once their slots have met.
 : UNSUBSTITUTE ( ^plan ^relation -- )
@@ -495,10 +498,10 @@ private
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   INDEXES bs LEN 0 ?do
+   INDEXES bs VEC:COUNT 0 ?do
       bs i VEC:AT BINDING-VAR @ {: var:n :}
       plan var SUBSTITUTED? if plan swap var +WORK-INDEX then
-   loop {: vars:^ :}
+   loop {: vars :}
    r vars FORGET-ALL
    work mark ARENA:CUT ;
 
@@ -511,17 +514,16 @@ private
       plan b BINDING-VAR @ SUBSTITUTED? 0= if b kept COPY-BINDING then
    loop kept ;
 
-\ Appends ` FROM ` with r's FROM as it is now, since it may grow.
-: +FROM-OF ( ^rel ^relation -- )
-   {: out:^ r:^ :}
-   r RELATION-FROM @ {: from:^ :}
+\ Appends ` FROM ` with from as it is now, since it may grow.
+: +FROM-OF ( ^rel ^rel -- )
+   {: out:^ from:^ :}
    from EMPTY? 0= if out s"  FROM " +TEXT out from +VIEW then ;
 
 \ Appends ` FROM ` and ` WHERE ` with r's FROM and WHERE as they are
 \ now, since either may grow.
 : +FROM-WHERE ( ^plan ^rel ^relation -- )
    {: plan out:^ r:^ :}
-   out r +FROM-OF plan out r RELATION-WHERE @ +WHERE ;
+   out r RELATION-FROM @ +FROM-OF plan out r RELATION-WHERE @ +WHERE ;
 
 \ Appends the binding's value in form shape: a term, else native as it is,
 \ a description constant the shape keeps in its type, else through `in`.
@@ -868,7 +870,8 @@ STRUCTURE chain DERIVE addr
    ok if
       cols 0<> x STR:LEN 0<> or if out s" ," +SQL then
       out s"  (" +SQL plan out u RELATION-WHERE @ +CLAUSE
-      out s" )" +SQL first if out s"  AS ok" +SQL then out u +FROM-OF
+      out s" )" +SQL first if out s"  AS ok" +SQL then
+      out u RELATION-FROM @ +FROM-OF
    else plan out u +FROM-WHERE then ;
 
 \ Appends branch k of a union: `SELECT <cols> FROM ... WHERE ...` of r as
@@ -1264,7 +1267,7 @@ STRUCTURE chain DERIVE addr
 : JOIN-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation -- str )
    {: plan t:^ cols:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
-   plan scope cols SETTLED {: done:^ :}
+   plan scope cols SETTLED {: done :}
    plan r cols false NAME-MET
    r s"  CROSS JOIN " +JOIN
    plan t r RELATION-FROM @ +AS {: alias:str :}

@@ -87,16 +87,20 @@ private
    plan it TESTS-PAIRS? if true exit then
    it ITEM-BRANCHES @ {: b:^ :}
    plan b BRANCH-COUNT 2 < if false exit then
-   b BRANCHES-ITEM @ {: u:^ :}
-   u NULL-PTR <> if
-      scope u ITEM-UNION-COLUMNS @ ANCHORED? if true exit then
-   then
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF drop ENDOF
+      item OF ITEM-UNION-COLUMNS @ MATCH nullable
+            none OF ENDOF
+            some OF scope swap ANCHORED? if true exit then ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH
    plan b [: nip RELATION-BINDINGS @ scope swap ANCHORED? 0= ;] ANY-OF 0= ;
 
 \ Appends branch b's FROM to r's, and to r's WHERE b's WHERE, its meeting
 \ with r's bindings and what the FILTERs imply; r's bindings take b's.
-: +MET-BRANCH ( ^plan ^VEC:vector<n> ^relation ^relation -- )
-   {: plan filters:^ b:^ r:^ :}
+: +MET-BRANCH ( ^plan nullable<VEC:vector<n>> ^relation ^relation -- )
+   {: plan filters b:^ r:^ :}
    b RELATION-FROM @ {: bf:^ :}
    bf EMPTY? 0= if
       r s"  CROSS JOIN " +JOIN r RELATION-FROM @ bf +VIEW
@@ -108,9 +112,9 @@ private
 
 \ Branch b joined to CTE name of columns cols, under alias c, under what
 \ the FILTERs imply; the relation, WHERE and bindings of the allocator.
-: JOINED-BRANCH ( ^plan ^ALLOC:allocator ^VEC:vector<n> ^relation str str
-      ^VEC:vector<binding> -- ^relation )
-   {: plan al:^ filters:^ b:^ name:str c:str cols:^ :}
+: JOINED-BRANCH ( ^plan ^ALLOC:allocator nullable<VEC:vector<n>> ^relation
+      str str ^VEC:vector<binding> -- ^relation )
+   {: plan al:^ filters b:^ name:str c:str cols:^ :}
    plan NEW-SQL {: from:^ :} plan al CLAUSE-IN {: where:^ :}
    plan TEXTS name TEXT-REL from c +AS-OF
    plan al c cols b RELATION-BINDINGS @ VEC:COUNT ALIASED-IN {: scope:^ :}
@@ -174,7 +178,7 @@ private
    plan WORK-ARENA {: work:^ :}
    plan WORK-AL [type] fusing ALLOC:NEW {: p:^ :} shared p FUSING-SHARED !
    plan p bs k VEC:AT OPEN-RUN
-   lead LEN k 1+ ?do
+   lead VEC:COUNT k 1+ ?do
       lead i VEC:AT @ k = if plan p bs i VEC:AT NARROW-COMMON then
    loop
    plan WORK-AL 1 [type] ^clause VEC:NEW 0 VEC:AT {: cell:^ :}
@@ -186,11 +190,11 @@ private
    \ Rows carry ok where one writes more than all; by ONE-MEET? each row meets
    \ constants where the leader's does. A VALUES row needs a column.
    p FUSING-MOST @ all CLAUSE-WRITES <> own CLAUSE-WRITES 0<> or
-   cols LEN 0= or {: kept:bool :}
+   cols VEC:COUNT 0= or {: kept:bool :}
    m RELATION-FROM @ {: from:^ :}
    m s"  CROSS JOIN LATERAL (VALUES " +JOIN
    plan from kept if own else NULL-PTR then m cols +VALUES-ROW
-   lead LEN k 1+ ?do
+   lead VEC:COUNT k 1+ ?do
       lead i VEC:AT @ k = if
          from s" , " +SQL
          work ARENA:MARK {: mark:n :}
@@ -274,8 +278,9 @@ private
 \ Applies to r's WHERE each of the filters EARLY? holds for; keeps the
 \ others. Decides all first, so a nested EXISTS compiles without this
 \ level's names in the work arena.
-: +EARLY-FILTERS ( ^plan ^relation ^VEC:vector<n> -- )
-   {: plan r:^ filters:^ :}
+: +EARLY-FILTERS ( ^plan ^relation nullable<VEC:vector<n>> -- )
+   {: plan r:^ list :}
+   list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: filters:^ :}
    filters VEC:COUNT {: pending:n :}
    pending 0= if exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -312,11 +317,10 @@ private
       plan AL plan PLAN-CTES @ name CTE-AS-MATERIALIZED false r> +CTE
    ;] IN-STATEMENT name ;
 
-\ r's bindings of the item's variables, in the work arena.
-: SHARED ( ^plan ^item ^relation -- ^VEC:vector<binding> )
-   {: plan it:^ r:^ :}
+\ r's bindings of the variables of columns cols, in the work arena.
+: SHARED ( ^plan ^VEC:vector<binding> ^relation -- ^VEC:vector<binding> )
+   {: plan cols:^ r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :}
    plan WORK-AL 0 BINDINGS-IN {: list:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :}
@@ -362,12 +366,12 @@ private
 \ How many branches the group branch k leads holds.
 : GROUP-SIZE ( ^VEC:vector<n> n -- n )
    {: lead:^ k:n :}
-   0 lead LEN 0 ?do lead i VEC:AT @ k = if 1+ then loop ;
+   0 lead VEC:COUNT 0 ?do lead i VEC:AT @ k = if 1+ then loop ;
 
 \ How many branches lead their group.
 : GROUP-COUNT ( ^VEC:vector<n> -- n )
    {: lead:^ :}
-   0 lead LEN 0 ?do lead i VEC:AT @ i = if 1+ then loop ;
+   0 lead VEC:COUNT 0 ?do lead i VEC:AT @ i = if 1+ then loop ;
 
 \ The arm of the group branch k leads, under alias c of CTE name: a branch
 \ alone joined to it, several a GROUP-ARM. Work arena.
@@ -387,7 +391,7 @@ private
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
    out s" (" +TEXT
-   NULL-PTR first lead LEN 0 ?do
+   NULL-PTR first lead VEC:COUNT 0 ?do
       lead i VEC:AT @ i = if
          {: ch:^ g:n :}
          g first <> if out s"  UNION ALL " +TEXT then
@@ -420,7 +424,7 @@ private
 \ Whether the item is a source union, or a group union that may join by arms.
 : LATE-UNION? ( ^item -- bool )
    {: it:^ :}
-   it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-PROBES @ NULL-PTR <> or ;
+   it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-PROBES @ NULLABLE:SOME? or ;
 
 : DRIVER? ( ^item -- bool )
    {: it:^ :}
@@ -428,7 +432,8 @@ private
 
 \ The level's one folded item, else NULL-PTR.
 : LONE-FOLDED ( ^level -- ^item )
-   LEVEL-ITEMS @ {: items:^ :}
+   LEVEL-ITEMS @ MATCH nullable none OF NULL-PTR exit ENDOF some OF ENDOF
+   ;MATCH {: items:^ :}
    NULL-PTR items VEC:COUNT 0 ?do
       items i VEC:AT {: x:^ :}
       x ITEM-FOLDED @ if
@@ -446,25 +451,26 @@ private
 
 \ Joins the union item into r by arms, with the union's columns read off the
 \ branches: r reads the arms' UNION ALL, own columns first, less settled ones.
-: DISTRIBUTE ( ^plan ^item ^VEC:vector<relation> ^relation ^region bool
-      -- ^region )
-   {: plan it:^ bs:^ r:^ held:^ hold:bool :}
+: DISTRIBUTE ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<relation>
+      ^relation ^region bool -- ^region )
+   {: plan it:^ cols:^ bs:^ r:^ held:^ hold:bool :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan it r DROP-BEFORE
    plan LONE-SCAN? if CTE-AS-INLINED else CTE-AS-MATERIALIZED then
    {: as:cte-as :}
    plan r as HOIST {: name:str :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it r SHARED {: shared:^ :}
+   plan cols r SHARED {: shared:^ :}
    plan bs shared LEADERS {: lead:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    \ A column a branch leaves unbound is NULL in its arm; one the CTE binds
    \ is the CTE's, which a branch binding it meets.
-   plan plan WORK-AL plan WORK-AL NEW-TRANSIENT bs COLUMNS-IN {: cols:^ :}
-   plan it cols DROP-UNREAD
-   plan scope cols SETTLED {: done:^ :}
-   scope cols DROP-MET
-   plan bs lead name shared cols ARMS-TABLE {: t:^ :}
+   plan plan WORK-AL plan WORK-AL NEW-TRANSIENT bs COLUMNS-IN
+   {: added:^ :}
+   plan it added DROP-UNREAD
+   plan scope added SETTLED {: done :}
+   scope added DROP-MET
+   plan bs lead name shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: alias:str :}
    \ r's new column rels go in a region answered where hold, else in the
@@ -473,8 +479,8 @@ private
    hold if plan OWN-REGION else NULL-PTR then {: next:^ :}
    hold if next REGION-ALLOCATOR NEW-TRANSIENT plan PLAN-LEAVES ! then
    plan alias scope RELABEL
-   cols VEC:COUNT 0 ?do
-      plan scope VEC:PUSH alias cols i VEC:AT SET-COLUMN
+   added VEC:COUNT 0 ?do
+      plan scope VEC:PUSH alias added i VEC:AT SET-COLUMN
    loop
    leaves plan PLAN-LEAVES !
    \ held ends unread: appends copied its rels, and r's WHERE and the work
@@ -483,11 +489,10 @@ private
    from plan NEW-CLAUSE scope r INIT-RELATION
    r done FORGET-ALL work mark ARENA:CUT next ;
 
-\ Whether r binds always each variable it shares with the item.
-: SHARES-ALWAYS? ( ^plan ^item ^relation -- bool )
-   {: plan it:^ r:^ :}
+\ Whether r binds always each variable it shares with columns cols.
+: SHARES-ALWAYS? ( ^plan ^VEC:vector<binding> ^relation -- bool )
+   {: plan cols:^ r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :}
    cols VEC:COUNT 0 ?do
       bs cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
@@ -549,9 +554,11 @@ private
    c V-FALSE = c V-ERROR = or ;
 
 \ Whether the FILTERs are false or an error on each pair of the scope.
-: FAILS-IN? ( ^plan ^VEC:vector<binding> ^VEC:vector<n> -- bool )
-   {: plan scope:^ filters:^ :}
-   filters LEN 0 ?do
+: FAILS-IN? ( ^plan ^VEC:vector<binding> nullable<VEC:vector<n>> -- bool )
+   {: plan scope:^ list :}
+   list MATCH nullable none OF false exit ENDOF some OF ENDOF ;MATCH
+   {: filters:^ :}
+   filters VEC:COUNT 0 ?do
       plan scope plan TREE filters i VEC:AT @ NODE-A@ CONJUNCT-FAILS?
       if true unloop exit then
    loop false ;
@@ -620,12 +627,12 @@ private
 
 \ Adds to arms the ARMS-TABLE of the union's branches bs over CTE name
 \ under an alias, its WHERE the OPTIONAL's FILTERs, and to nums its rn.
-: +GROUPED-ARMS ( ^plan ^item ^relation ^VEC:vector<relation> str
-      ^VEC:vector<relation> ^VEC:vector<str> -- )
-   {: plan it:^ r:^ bs:^ name:str arms:^ nums:^ :}
+: +GROUPED-ARMS ( ^plan ^item ^VEC:vector<binding> ^relation
+      ^VEC:vector<relation> str ^VEC:vector<relation> ^VEC:vector<str> -- )
+   {: plan it:^ cols:^ r:^ bs:^ name:str arms:^ nums:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it r SHARED {: shared:^ :}
+   plan cols r SHARED {: shared:^ :}
    plan bs shared LEADERS {: lead:^ :}
    plan plan WORK-AL plan WORK-AL NEW-TRANSIENT bs COLUMNS-IN
    {: added:^ :}
@@ -643,23 +650,25 @@ private
    plan arms plan from where occs RELATION-OF +RELATION
    plan TREE a s" .rn" JOIN$ nums VEC:PUSH ! ;
 
-\ The OPTIONAL's group, which is no union's, becomes a union of it alone.
-: ONE-BRANCH ( ^plan ^item -- )
-   {: plan it:^ :}
+\ The OPTIONAL's group, of columns cols and no union's, becomes a union of it
+\ alone; answers the item's columns.
+: ONE-BRANCH ( ^plan ^item ^VEC:vector<binding> -- ^VEC:vector<binding> )
+   {: plan it:^ cols:^ :}
    it ITEM-WHERE @ NULL-PTR = if
       plan NEW-SQL {: from:^ :}
-      plan it ITEM-TABLE @ it ITEM-COLUMNS @ from +TABLE it ITEM-COLUMNS !
+      plan it ITEM-TABLE @ cols from +TABLE {: made:^ :}
+      made NULLABLE:SOME it ITEM-COLUMNS !
       from it ITEM-TABLE ! plan NEW-CLAUSE it ITEM-WHERE !
-   then
+      made
+   else cols then {: now:^ :}
    plan AL 0 [type] relation VEC:NEW {: bs:^ :}
-   plan bs
-   plan it ITEM-TABLE @ it ITEM-WHERE @ it ITEM-COLUMNS @ RELATION-OF +RELATION
-   plan AL bs NULL-PTR NEW-BRANCHES it ITEM-BRANCHES ! ;
+   plan bs plan it ITEM-TABLE @ it ITEM-WHERE @ now RELATION-OF +RELATION
+   plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES it ITEM-BRANCHES ! now ;
 
 \ LeftJoin of a union, its arms grouped as a joined union's, else one per
 \ branch; each joins CTE name of r, whose join a branch's own CTE would lose.
-: BY-BRANCH ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
+: BY-BRANCH ( ^plan ^item ^VEC:vector<binding> ^relation -- )
+   {: plan it:^ own:^ r:^ :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan it r DROP-BEFORE
    plan NEW-SQL {: t:^ :}
@@ -668,18 +677,20 @@ private
    plan NEXT-ALIAS {: name:str :} plan NAMING-ALIAS {: met:str :}
    plan AL 0 [type] relation VEC:NEW {: arms:^ :}
    plan AL 0 [type] str VEC:NEW {: nums:^ :}
-   it ITEM-BRANCHES @ NULL-PTR = if plan it ONE-BRANCH then
+   it ITEM-BRANCHES @ NULL-PTR = if plan it own ONE-BRANCH else own then
+   {: ics:^ :}
    it ITEM-BRANCHES @ {: b:^ :} plan b WRITE-KEPT
-   b BRANCHES-ITEM @ NULL-PTR <> if
-      plan OWN-REGION
-   else NULL-PTR then {: rg:^ :}
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF drop NULL-PTR ENDOF
+      item OF drop plan OWN-REGION ENDOF
+   ;MATCH {: rg:^ :}
    rg NULL-PTR <> if rg REGION-ALLOCATOR NEW-TRANSIENT else NULL-PTR then
    {: ts:^ :}
    plan b ts false BRANCHES-OF {: bs:^ :}
    bs VEC:COUNT 0 ?do plan bs i VEC:AT UNSUBSTITUTE loop
-   plan it r SHARES-ALWAYS? {: grouped:bool :}
+   plan ics r SHARES-ALWAYS? {: grouped:bool :}
    grouped if
-      plan it r bs name arms nums +GROUPED-ARMS
+      plan it ics r bs name arms nums +GROUPED-ARMS
    else
       bs VEC:COUNT 0 ?do
          plan NEXT-ALIAS {: c:str :}

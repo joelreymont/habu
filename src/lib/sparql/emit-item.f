@@ -105,11 +105,17 @@ STRUCTURE runs DERIVE addr
    FIELD rows ^VEC:vector<n>
 ;STRUCTURE
 
+\ What a leaf's scan reads: a FROM, its first FROM item's table, empty where
+\ unknown, and whether it joins more than one.
+STRUCTURE scan DERIVE addr
+   FIELD rel ^rel  FIELD table str  FIELD joined bool
+;STRUCTURE
+
 \ A branch of a union, as FLAT lists it; the constants the branch carrying it
-\ adds, NULL-PTR for none; the FROM and table its scan reads.
+\ adds, NULL-PTR for none; its scan.
 STRUCTURE leaf DERIVE addr
    FIELD branch ^relation  FIELD constants ^VEC:vector<binding>
-   FIELD scan ^relation
+   FIELD scan ^scan
    \ Where the leaf reads a `rows` F: its triple and the records BRANCHES
    \ reads F by, its F branch built anew by FORM; else NULL-PTR.
    FIELD triple ^item  FIELD pool ^VEC:vector<n>
@@ -121,9 +127,9 @@ STRUCTURE leaf DERIVE addr
 
 \ The group before its FILTERs, and the FILTERs; with any, the union tables
 \ it reads whole are written, since a FILTER leaves its solutions no union's.
-: FILTERED-GROUP ( ^plan n ^VEC:vector<item>
+: FILTERED-GROUP ( ^plan n nullable<VEC:vector<item>>
       -- ^relation ^VEC:vector<n> )
-   {: plan group:n given:^ :}
+   {: plan group:n given :}
    plan group given GROUP-SQL {: r:^ filters:^ :}
    filters VEC:COUNT 0<> if
       plan r WRITE-WHOLE NULL-PTR r RELATION-BRANCHES !
@@ -172,16 +178,17 @@ STRUCTURE leaf DERIVE addr
 : TESTED ( ^plan ^relation ^VEC:vector<n> bool -- )
    {: plan r:^ filters:^ grouped:bool :}
    plan r filters filters NAME-REREAD
-   plan r RELATION-BINDINGS @ filters s" " r RELATION-WHERE @ +FILTERS
-   plan TREE filters ANY-VOLATILE? 0= if exit then
+   filters NULLABLE:SOME {: fs :}
+   plan r RELATION-BINDINGS @ fs s" " r RELATION-WHERE @ +FILTERS
+   plan TREE fs ANY-VOLATILE? 0= if exit then
    plan r filters DROP-OUTSIDE  plan r grouped AS-STAND {: row:str :}
-   plan r RELATION-BINDINGS @ filters row r RELATION-WHERE @ +FILTERS
+   plan r RELATION-BINDINGS @ fs row r RELATION-WHERE @ +FILTERS
    plan JOINS-MORE? if plan r grouped MATERIALIZED then ;
 
 \ The group with its FILTERs on all its bindings. An empty group compiles no
 \ FILTER: its SQL holds none.
-: CLOSED ( ^plan n ^VEC:vector<item> -- ^relation )
-   {: plan group:n given:^ :}
+: CLOSED ( ^plan n nullable<VEC:vector<item>> -- ^relation )
+   {: plan group:n given :}
    plan group given FILTERED-GROUP {: r:^ filters:^ :}
    r RELATION-EMPTY? if r exit then
    plan r filters false TESTED r ;
@@ -241,9 +248,16 @@ STRUCTURE leaf DERIVE addr
    from ITEM-WHERE @ {: where:^ :}
    where NULL-PTR = if NULL-PTR else al where COPY-CLAUSE then
    to ITEM-WHERE !
-   from ITEM-COLUMNS @ {: cols:^ :}
-   cols al cols VEC:CAP COPY-BINDINGS to ITEM-COLUMNS !
-   al from ITEM-FILTERS @ [type] n COPY-VEC to ITEM-FILTERS !
+   from ITEM-COLUMNS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: cols:^ :}
+         cols al cols VEC:CAP COPY-BINDINGS NULLABLE:SOME
+      ENDOF
+   ;MATCH to ITEM-COLUMNS !
+   from ITEM-FILTERS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF al swap [type] n COPY-VEC NULLABLE:SOME ENDOF
+   ;MATCH to ITEM-FILTERS !
    from ITEM-TABLE @ to ITEM-TABLE ! from ITEM-SUBJECT @ to ITEM-SUBJECT ! ;
 
 \ A nested group as a derived table, its columns and whether it is empty,
@@ -259,7 +273,7 @@ STRUCTURE leaf DERIVE addr
    rg REGION-ALLOCATOR plan PLAN-AL !
    lr REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
    rg plan PLAN-REGION ! lr plan PLAN-LEAF-REGION !
-   plan group given CLOSED {: r:^ :}
+   plan group given NULLABLE:SOME CLOSED {: r:^ :}
    r RELATION-EMPTY? {: empty:bool :}
    empty if plan NEW-SQL r RELATION-BINDINGS @
    else plan r WRITE-WHOLE plan r SUBSELECT then {: t:^ cols:^ :}
@@ -293,7 +307,7 @@ STRUCTURE leaf DERIVE addr
    {: al:^ x:^ :}
    al [type] item ALLOC:NEW {: c:^ :} x @ c !
    al x ITEM-CHOICES @ [type] choice COPY-VEC c ITEM-CHOICES !
-   NULL-PTR c ITEM-COLUMNS ! c ;
+   NULLABLE:NONE c ITEM-COLUMNS ! c ;
 
 : COPY-PROBES ( ^plan ^ALLOC:allocator ^VEC:vector<probe>
       -- ^VEC:vector<probe> )
@@ -305,27 +319,42 @@ STRUCTURE leaf DERIVE addr
       to c PROBE-ROOTS !
    loop cs ;
 
-\ A copy of b and its source union item: alone in a union's group, the item
-\ is joined to no rows union and is not apart.
-: COPY-SOURCE-UNION ( ^plan ^ALLOC:allocator ^branches -- ^branches )
-   {: plan al:^ b:^ :}
-   b BRANCHES-ITEM @ {: u:^ :} al u COPY-SOURCES {: c:^ :}
-   al u ITEM-COLLECTED @ [type] n COPY-VEC c ITEM-COLLECTED !
-   plan al u ITEM-PROBES @ COPY-PROBES c ITEM-PROBES !
-   u ITEM-UNION-COLUMNS @ {: ucols:^ :}
-   ucols al ucols VEC:COUNT COPY-BINDINGS {: cols:^ :}
-   cols c ITEM-UNION-COLUMNS !
-   al NULL-PTR c NEW-BRANCHES {: d:^ :}
-   d c ITEM-BRANCHES ! cols d BRANCHES-COLUMNS !
-   b BRANCHES-JOINED @ {: js:^ :}
-   js al js VEC:COUNT COPY-BINDINGS d BRANCHES-JOINED !
-   b BRANCHES-MEETS @ {: ms:^ :}
-   ms NULL-PTR <> if
-      ms al ms VEC:COUNT COPY-BINDINGS d BRANCHES-MEETS !
-   then d ;
+\ A copy in the allocator of a list of bindings, none for none.
+: COPY-LIST ( ^ALLOC:allocator nullable<VEC:vector<binding>>
+      -- nullable<VEC:vector<binding>> )
+   {: al:^ list :}
+   list MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: bs:^ :} bs al bs VEC:COUNT COPY-BINDINGS NULLABLE:SOME ENDOF
+   ;MATCH ;
 
-\ The WHERE, bindings, triple and source union of r, which keeps no branches
-\ built already, become copies in the allocator.
+\ d takes copies of b's joined columns and meets.
+: COPY-MET ( ^ALLOC:allocator ^branches ^branches -- )
+   {: al:^ b:^ d:^ :}
+   al b BRANCHES-JOINED @ COPY-LIST d BRANCHES-JOINED !
+   al b BRANCHES-MEETS @ COPY-LIST d BRANCHES-MEETS ! ;
+
+\ A copy of b and its source union item u: alone in a union's group, the
+\ item is joined to no rows union and is not apart.
+: COPY-SOURCE-UNION ( ^plan ^ALLOC:allocator ^branches ^item -- ^branches )
+   {: plan al:^ b:^ u:^ :}
+   al u COPY-SOURCES {: c:^ :}
+   u ITEM-COLLECTED @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF al swap [type] n COPY-VEC NULLABLE:SOME ENDOF
+   ;MATCH c ITEM-COLLECTED !
+   u ITEM-PROBES @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF plan al rot COPY-PROBES NULLABLE:SOME ENDOF
+   ;MATCH c ITEM-PROBES !
+   al u ITEM-UNION-COLUMNS @ COPY-LIST {: cols :}
+   cols c ITEM-UNION-COLUMNS !
+   al c BRANCH-SOURCE-ITEM NEW-BRANCHES {: d:^ :}
+   d c ITEM-BRANCHES ! cols d BRANCHES-COLUMNS !
+   al b d COPY-MET d ;
+
+\ The WHERE, bindings, triple and branches of r, a source union or kept
+\ relations whose parts are copied in turn, become copies in the allocator.
 : COPY-PARTS ( ^plan ^ALLOC:allocator ^relation -- )
    {: plan al:^ r:^ :}
    al r RELATION-WHERE @ COPY-CLAUSE r RELATION-WHERE !
@@ -334,7 +363,19 @@ STRUCTURE leaf DERIVE addr
    r RELATION-TRIPLE @ {: x:^ :}
    x NULL-PTR <> if al x COPY-SOURCES r RELATION-TRIPLE ! then
    r RELATION-BRANCHES @ {: b:^ :}
-   b NULL-PTR <> if plan al b COPY-SOURCE-UNION r RELATION-BRANCHES ! then ;
+   b NULL-PTR = if exit then
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF {: ks:^ :}
+         al ks VEC:COUNT [type] relation VEC:NEW {: cs:^ :}
+         ks VEC:COUNT 0 ?do
+            cs VEC:PUSH {: c:^ :} ks i VEC:AT @ c ! plan al c RECURSE
+         loop
+         al cs BRANCH-SOURCE-KEPT NEW-BRANCHES {: d:^ :}
+         al b BRANCHES-COLUMNS @ COPY-LIST d BRANCHES-COLUMNS !
+         al b d COPY-MET d
+      ENDOF
+      item OF {: u:^ :} plan al b u COPY-SOURCE-UNION ENDOF
+   ;MATCH r RELATION-BRANCHES ! ;
 
 \ The group's only part, else 0.
 : SOLE-PART ( ^syntax n -- n )
@@ -353,7 +394,11 @@ STRUCTURE leaf DERIVE addr
 
 : KEEPS-BUILT? ( ^relation -- bool )
    RELATION-BRANCHES @ {: b:^ :}
-   b NULL-PTR = if false else b BRANCHES-KEPT @ NULL-PTR <> then ;
+   b NULL-PTR = if false exit then
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF drop true ENDOF
+      item OF drop false ENDOF
+   ;MATCH ;
 
 \ Joins r, not statically empty, with x's variable bound to its graph.
 : +GRAPH-VAR ( ^plan ^relation ^graph-var -- )
@@ -368,19 +413,21 @@ STRUCTURE leaf DERIVE addr
    plan own LAST r RELATION-WHERE @ +OUTER
    r RELATION-BRANCHES @ {: b:^ :}
    binds b NULL-PTR <> and
-   if b BRANCHES-COLUMNS @ NULL-PTR <> else false then
+   if b BRANCHES-COLUMNS @ NULLABLE:SOME? else false then
    {: pending:bool :}
    pending if
-      b BRANCHES-MEETS @ {: ms:^ :}
-      ms NULL-PTR = if own b BRANCHES-MEETS ! else own LAST ms COPY-BINDING then
+      b BRANCHES-MEETS @ MATCH nullable
+         none OF own NULLABLE:SOME b BRANCHES-MEETS ! ENDOF
+         some OF own LAST swap COPY-BINDING ENDOF
+      ;MATCH
    then
    plan r RELATION-BINDINGS @ own
    pending if NULL-PTR else r RELATION-WHERE @ then false MEET-ALL ;
 
 \ The group as a branch: CLOSED and, unless statically empty, joined with the
 \ variables of the GRAPHs around it at the top level.
-: BRANCH ( ^plan n ^VEC:vector<item> -- ^relation )
-   {: plan group:n given:^ :}
+: BRANCH ( ^plan n nullable<VEC:vector<item>> -- ^relation )
+   {: plan group:n given :}
    plan group given CLOSED {: r:^ :}
    r RELATION-EMPTY? if r exit then
    plan PLAN-LEVELS @ VEC:COUNT 1- {: top:n :}
@@ -394,8 +441,8 @@ STRUCTURE leaf DERIVE addr
 
 \ Adds the group's BRANCH unless it is empty: own never ends where r keeps the
 \ branches it built, else r's parts go out via the work arena before it ends.
-: +GROUP ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> -- )
-   {: plan branches:^ group:n given:^ :}
+: +GROUP ( ^plan ^VEC:vector<relation> n nullable<VEC:vector<item>> -- )
+   {: plan branches:^ group:n given :}
    plan TREE group SOLE-UNION? if
       plan group given BRANCH {: r:^ :}
       r RELATION-EMPTY? 0= if plan branches r +RELATION then exit
@@ -441,8 +488,8 @@ STRUCTURE leaf DERIVE addr
    loop
    r RELATION-BRANCHES @ {: b:^ :}
    b NULL-PTR = if exit then
-   b BRANCHES-MEETS @ {: ms:^ :}
-   ms NULL-PTR = if exit then
+   b BRANCHES-MEETS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: ms:^ :}
    dup NULL-PTR = if drop plan WORK-AL 0 BINDINGS-IN then
    ms VEC:COUNT 0 ?do ms i VEC:AT over COPY-BINDING loop ;
 
@@ -480,17 +527,28 @@ STRUCTURE leaf DERIVE addr
    b RELATION-JOINED? c RELATION-JOINED!
    b RELATION-READ @ c RELATION-READ ! c ;
 
-: +LEAF ( ^VEC:vector<leaf> ^relation ^VEC:vector<binding> -- )
-   {: flat:^ b:^ cs:^ :}
+\ A scan in al of r's FROM, table and whether it joins.
+: NEW-SCAN ( ^ALLOC:allocator ^relation -- ^scan )
+   {: al:^ r:^ :}
+   al [type] scan ALLOC:NEW {: s:^ :}
+   r RELATION-FROM @ s SCAN-REL !  r RELATION-TABLE @ s SCAN-TABLE !
+   r RELATION-JOINED? s SCAN-JOINED ! s ;
+
+\ Adds to flat the leaf of branch b, which may be NULL-PTR, with constants
+\ cs and scan s; answers it.
+: +LEAF ( ^VEC:vector<leaf> ^relation ^VEC:vector<binding> ^scan -- ^leaf )
+   {: flat:^ b:^ cs:^ s:^ :}
    flat VEC:PUSH {: f:^ :} b f LEAF-BRANCH ! cs f LEAF-CONSTANTS !
-   b f LEAF-SCAN ! NULL-PTR f LEAF-TRIPLE ! NULL-PTR f LEAF-POOL !
-   NULL-PTR f LEAF-RUNS ! ;
+   s f LEAF-SCAN ! NULL-PTR f LEAF-TRIPLE ! NULL-PTR f LEAF-POOL !
+   NULL-PTR f LEAF-RUNS ! f ;
 
 \ Adds r's branches bs to flat, each with r's constants.
 : +CARRIED ( ^plan ^VEC:vector<leaf> ^relation ^VEC:vector<relation> -- )
    {: plan flat:^ r:^ bs:^ :}
    plan r bs UNBOUND {: cs:^ :}
-   bs VEC:COUNT 0 ?do flat bs i VEC:AT cs +LEAF loop ;
+   bs VEC:COUNT 0 ?do
+      flat bs i VEC:AT cs plan WORK-AL bs i VEC:AT NEW-SCAN +LEAF drop
+   loop ;
 
 \ Appends to recs the item's live records whose origin gives a `rows` F.
 : +LIVE ( ^plan ^item ^VEC:vector<n> -- )
@@ -514,8 +572,10 @@ STRUCTURE leaf DERIVE addr
    given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
       plan r CARRIES? if
-         r RELATION-BRANCHES @ BRANCHES-ITEM @ {: u:^ :}
-         u NULL-PTR <> if plan u pool +LIVE then
+         r RELATION-BRANCHES @ BRANCHES-SOURCE @ MATCH branch-source
+            kept OF drop ENDOF
+            item OF plan swap pool +LIVE ENDOF
+         ;MATCH
       then
       r RELATION-TRIPLE @ {: t:^ :}
       t NULL-PTR <> if plan t pool +LIVE then
@@ -579,44 +639,46 @@ STRUCTURE leaf DERIVE addr
 
 : END-FORM ( ^region -- ) dup NULL-PTR = if drop exit then END-REGION ;
 
-\ A relation in tx of b's FROM, table and whether it joins, for a scan.
-: KEPT-SCAN ( ^texts ^relation -- ^relation )
+\ A scan in tx of a copy of b's FROM, b's table and whether it joins.
+: KEPT-SCAN ( ^texts ^relation -- ^scan )
    {: tx:^ b:^ :}
-   tx TEXTS-AL @ [type] relation ALLOC:NEW {: c:^ :}
+   tx TEXTS-AL @ [type] scan ALLOC:NEW {: s:^ :}
    tx NEW-REL {: from:^ :} from b RELATION-FROM @ +VIEW
-   from NULL-PTR NULL-PTR c INIT-RELATION
-   b RELATION-TABLE @ c RELATION-TABLE !
-   b RELATION-JOINED? c RELATION-JOINED! c ;
+   from s SCAN-REL !  b RELATION-TABLE @ s SCAN-TABLE !
+   b RELATION-JOINED? s SCAN-JOINED ! s ;
 
-\ last where it reads b's FROM and table, else KEPT-SCAN's of b; last may be
-\ NULL-PTR.
-: SCAN-FOR ( ^plan ^relation ^relation ^texts -- ^relation )
-   {: plan last:^ b:^ tx:^ :}
-   last NULL-PTR <> if
-      plan PLAN-CURSORS @ last RELATION-FROM @ b RELATION-FROM @ REL=
-      last RELATION-TABLE @ b RELATION-TABLE @ STR:= and
-      if last exit then
-   then tx b KEPT-SCAN ;
+\ last where it reads b's FROM and table, else KEPT-SCAN's of b.
+: SCAN-FOR ( ^plan nullable<scan> ^relation ^texts -- ^scan )
+   {: plan last b:^ tx:^ :}
+   last MATCH nullable
+      none OF ENDOF
+      some OF {: s:^ :}
+         plan PLAN-CURSORS @ s SCAN-REL @ b RELATION-FROM @ REL=
+         s SCAN-TABLE @ b RELATION-TABLE @ STR:= and
+         if s exit then
+      ENDOF
+   ;MATCH tx b KEPT-SCAN ;
 
-\ The scan of the leaf before the last of flat, NULL-PTR where it has none.
-: SCAN-BEFORE ( ^VEC:vector<leaf> -- ^relation )
+\ The scan of the last leaf of flat, none where it has none.
+: SCAN-LAST ( ^VEC:vector<leaf> -- nullable<scan> )
    {: flat:^ :}
    flat VEC:COUNT {: n:n :}
-   n 1 > if flat n 2 - VEC:AT LEAF-SCAN @ else NULL-PTR then ;
+   n 0 > if flat n 1- VEC:AT LEAF-SCAN @ NULLABLE:SOME else NULLABLE:NONE then ;
 
 \ Adds r to flat; where READS-ROWS? and r's triple has one branch, which
 \ reads F, the leaf scans that branch's FROM, shared with the leaf before.
 : +KEPT ( ^plan ^VEC:vector<leaf> ^relation ^VEC:vector<n> ^texts -- )
    {: plan flat:^ r:^ pool:^ tx:^ :}
-   flat r NULL-PTR +LEAF
-   plan r pool READS-ROWS? 0= if exit then
-   r RELATION-TRIPLE @ {: t:^ :}
-   plan t pool F-BRANCHES {: bs:^ rg:^ :}
-   bs VEC:COUNT 1 = if
-      flat VEC:COUNT 1- flat swap VEC:AT {: f:^ :}
-      plan flat SCAN-BEFORE bs 0 VEC:AT tx SCAN-FOR f LEAF-SCAN !
-      t f LEAF-TRIPLE ! pool f LEAF-POOL !
-   then rg END-REGION ;
+   plan r pool READS-ROWS? if
+      r RELATION-TRIPLE @ {: t:^ :}
+      plan t pool F-BRANCHES {: bs:^ rg:^ :}
+      bs VEC:COUNT 1 = if
+         plan flat SCAN-LAST bs 0 VEC:AT tx SCAN-FOR {: s:^ :}
+         flat r NULL-PTR s +LEAF {: f:^ :}
+         t f LEAF-TRIPLE ! pool f LEAF-POOL !
+         rg END-REGION exit
+      then rg END-REGION
+   then flat r NULL-PTR plan WORK-AL r NEW-SCAN +LEAF drop ;
 
 \ The runs of source union item u, in the work arena, reading `rows` F as
 \ BRANCHES-OF's share does.
@@ -639,9 +701,8 @@ STRUCTURE leaf DERIVE addr
    0 begin dup recs VEC:COUNT < while
       {: k:n :}
       plan rs k RUN-FORM {: b:^ rg:^ :}
-      flat NULL-PTR NULL-PTR +LEAF flat VEC:COUNT 1- flat swap VEC:AT
-      {: f:^ :}
-      plan flat SCAN-BEFORE b tx SCAN-FOR f LEAF-SCAN !
+      plan flat SCAN-LAST b tx SCAN-FOR {: s:^ :}
+      flat NULL-PTR NULL-PTR s +LEAF {: f:^ :}
       rs f LEAF-RUNS ! k f LEAF-FIRST !
       bound NULL-PTR <> if r b bound MARK-BOUND then
       rg END-REGION
@@ -660,16 +721,19 @@ STRUCTURE leaf DERIVE addr
    {: plan b:^ tx:^ shared:bool :}
    plan WORK-AL 0 [type] leaf VEC:NEW {: flat:^ :}
    flat plan b FLAT-COUNT VEC:RESERVE
-   b BRANCHES-ITEM @ {: u:^ :}
-   u NULL-PTR <> if plan flat u NULL-PTR tx +RUN-LEAVES flat exit then
-   b BRANCHES-KEPT @ {: given:^ :}
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF ENDOF
+      item OF {: u:^ :} plan flat u NULL-PTR tx +RUN-LEAVES flat exit ENDOF
+   ;MATCH {: given:^ :}
    shared if plan given LEAF-RECORDS else NULL-PTR then {: pool:^ :}
    given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
       plan r CARRIES? if
-         r RELATION-BRANCHES @ {: rb:^ :} rb BRANCHES-ITEM @ {: ru:^ :}
-         ru NULL-PTR <> if plan flat ru r tx +RUN-LEAVES
-         else plan rb WRITE-KEPT plan flat r rb BRANCHES-KEPT @ +CARRIED then
+         r RELATION-BRANCHES @ {: rb:^ :}
+         rb BRANCHES-SOURCE @ MATCH branch-source
+            kept OF {: ks:^ :} plan rb WRITE-KEPT plan flat r ks +CARRIED ENDOF
+            item OF {: ru:^ :} plan flat ru r tx +RUN-LEAVES ENDOF
+         ;MATCH
       else plan r WRITE-WHOLE plan flat r pool tx +KEPT then
    loop flat ;
 
@@ -678,7 +742,11 @@ STRUCTURE leaf DERIVE addr
 \ into tx. Writes the union tables the leaves read whole.
 : LEAVES ( ^plan ^item ^texts -- ^VEC:vector<relation> )
    {: plan it:^ tx:^ :}
-   it ITEM-BRANCHES @ {: b:^ :} b BRANCHES-KEPT @ {: given:^ :}
+   it ITEM-BRANCHES @ {: b:^ :}
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF ENDOF
+      item OF {: u:^ :} plan u tx NULL-PTR BRANCHES exit ENDOF
+   ;MATCH {: given:^ :}
    plan WORK-AL 0 [type] relation VEC:NEW {: bs:^ :}
    bs plan b FLAT-COUNT VEC:RESERVE
    given VEC:COUNT 0 ?do
@@ -694,8 +762,10 @@ STRUCTURE leaf DERIVE addr
 \ Adds source union u's probes to the item's.
 : +UNION-PROBES ( ^plan ^item ^item -- )
    {: plan it:^ u:^ :}
-   it ITEM-PROBES @ {: xs:^ :}
-   u ITEM-PROBES @ {: us:^ :}
+   it ITEM-PROBES @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: xs:^ :}
+   u ITEM-PROBES @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: us:^ :}
    us VEC:COUNT 0 ?do
       us i VEC:AT {: x:^ :}
       plan xs x PROBE-VAR @ PROBE-OF PROBE-ROOTS @ {: to:^ :}
@@ -705,22 +775,20 @@ STRUCTURE leaf DERIVE addr
       loop
    loop ;
 
-\ Gives the item the probes of its FLAT leaves: of a branch that carries a
-\ source union, that union's.
-: LEAF-PROBES ( ^plan ^item -- )
-   {: plan it:^ :}
-   plan AL 0 [type] probe VEC:NEW it ITEM-PROBES !
-   it ITEM-BRANCHES @ BRANCHES-KEPT @ {: given:^ :}
+\ Gives the item the probes of its FLAT leaves, those of its kept branches
+\ given: of a branch that carries a source union, that union's.
+: LEAF-PROBES ( ^plan ^item ^VEC:vector<relation> -- )
+   {: plan it:^ given:^ :}
+   plan AL 0 [type] probe VEC:NEW NULLABLE:SOME it ITEM-PROBES !
    given VEC:COUNT 0 ?do
       given i VEC:AT {: r:^ :}
       plan r CARRIES? if
-         r RELATION-BRANCHES @ {: b:^ :}
-         b BRANCHES-ITEM @ {: u:^ :}
-         u NULL-PTR <> if plan it u +UNION-PROBES
-         else
-            b BRANCHES-KEPT @ {: bs:^ :}
-            bs VEC:COUNT 0 ?do plan it bs i VEC:AT +PROBES loop
-         then
+         r RELATION-BRANCHES @ BRANCHES-SOURCE @ MATCH branch-source
+            kept OF {: bs:^ :}
+               bs VEC:COUNT 0 ?do plan it bs i VEC:AT +PROBES loop
+            ENDOF
+            item OF {: u:^ :} plan it u +UNION-PROBES ENDOF
+         ;MATCH
       else plan it r +PROBES then
    loop ;
 
@@ -731,9 +799,9 @@ STRUCTURE leaf DERIVE addr
    branches VEC:COUNT 0= if
       plan items node plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
    then plan items node NULL-PTR plan branches COLUMNS false CHILD-ITEM
-   plan AL branches NULL-PTR NEW-BRANCHES
+   plan AL branches BRANCH-SOURCE-KEPT NEW-BRANCHES
    items dup VEC:COUNT 1- VEC:AT {: it:^ :} it ITEM-BRANCHES !
-   exact if plan it LEAF-PROBES then ;
+   exact if plan it branches LEAF-PROBES then ;
 
 \ Whether a row of the one-variable VALUES holds the term.
 : HOLDS-TERM? ( ^plan n str -- bool )
@@ -934,16 +1002,17 @@ STRUCTURE leaf DERIVE addr
       plan r rest s" )" plan NEXT-ALIAS +LATERAL-COLUMNS
    then work mark ARENA:CUT ;
 
-\ The item becomes r as it is: its FROM, its bindings and its WHERE.
-: AS-IS! ( ^relation ^item -- )
+\ The item becomes r as it is: its FROM, its bindings and its WHERE; answers
+\ its columns, r's bindings.
+: AS-IS! ( ^relation ^item -- ^VEC:vector<binding> )
    {: r:^ it:^ :}
    r RELATION-FROM @ it ITEM-TABLE ! r RELATION-WHERE @ it ITEM-WHERE !
-   r RELATION-BINDINGS @ it ITEM-COLUMNS ! ;
+   r RELATION-BINDINGS @ dup NULLABLE:SOME it ITEM-COLUMNS ! ;
 
 \ The MINUS's group as it is.
 : AS-IS-ITEM ( ^plan ^VEC:vector<item> n ^relation kind -- ^item )
    {: plan items:^ node:n r:^ k:kind :}
-   plan items node k NEW-ITEM {: it:^ :} r it AS-IS! it ;
+   plan items node k NEW-ITEM {: it:^ :} r it AS-IS! drop it ;
 
 \ The OPTIONAL of the unfolded group r, its columns the variables r keeps
 \ once folded.
@@ -951,8 +1020,11 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n r:^ filters:^ :}
    r RELATION-TRIPLE @ {: x:^ :}
    plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
-   plan x ITEM-COLUMNS @ UNSUBSTITUTED it ITEM-COLUMNS !
-   filters it ITEM-FILTERS !
+   x ITEM-COLUMNS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF plan swap UNSUBSTITUTED NULLABLE:SOME ENDOF
+   ;MATCH it ITEM-COLUMNS !
+   filters NULLABLE:SOME it ITEM-FILTERS !
    x 0 ITEM-PART it ITEM-SUBJECT !
    r it ITEM-UNFOLDED ! ;
 
@@ -996,9 +1068,11 @@ STRUCTURE leaf DERIVE addr
 : ROW-SUBJECT ( ^plan n ^relation -- n )
    {: plan group:n r:^ :}
    plan TREE {: state :}
-   r RELATION-ROWS @ LEN 1 <> if 0 exit then
+   r RELATION-ROWS @ MATCH nullable none OF 0 exit ENDOF some OF ENDOF ;MATCH
+   {: rows:^ :}
+   rows VEC:COUNT 1 <> if 0 exit then
    state group ONE-TRIPLE? 0= if 0 exit then
-   r RELATION-ROWS @ 0 VEC:AT SUBJECT-ROW-NODE @ {: s:n :}
+   rows 0 VEC:AT SUBJECT-ROW-NODE @ {: s:n :}
    state s NODE-K N-VAR = if s else 0 then ;
 
 \ The OPTIONAL's item fields of its group r and the FILTERs r has not
@@ -1006,12 +1080,14 @@ STRUCTURE leaf DERIVE addr
 \ else a derived table.
 : OPTIONAL-FIELDS ( ^plan n ^relation ^VEC:vector<n> bool ^item -- )
    {: plan group:n r:^ filters:^ as-is:bool it:^ :}
-   r RELATION-BRANCHES @ NULL-PTR <> if r it AS-IS!
+   r RELATION-BRANCHES @ NULL-PTR <> if r it AS-IS! drop
    else as-is if
-      plan group r LATERAL-VALUES r it AS-IS!
+      plan group r LATERAL-VALUES r it AS-IS! drop
       r RELATION-JOINED? if plan r JOINED-TABLE it ITEM-TABLE ! then
-   else plan r SUBSELECT it ITEM-COLUMNS ! it ITEM-TABLE ! then then
-   filters it ITEM-FILTERS !
+   else
+      plan r SUBSELECT NULLABLE:SOME it ITEM-COLUMNS ! it ITEM-TABLE !
+   then then
+   filters NULLABLE:SOME it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
 
@@ -1030,7 +1106,7 @@ STRUCTURE leaf DERIVE addr
    framed if plan NESTED-REGION else NULL-PTR then {: rg:^ :}
    framed if rg REGION-ALLOCATOR plan PLAN-AL ! rg plan PLAN-REGION ! then
    group plan PLAN-OPTIONAL !
-   plan group items GROUP-SQL {: r:^ filters:^ :}
+   plan group items NULLABLE:SOME GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY? 0= if r AS-IS? else false then {: as-is:bool :}
    framed 0= if
@@ -1107,8 +1183,8 @@ STRUCTURE leaf DERIVE addr
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan node MINUS-SHARES? 0= if exit then
-   plan EDGE-MINUS node NULL-PTR NULL-PTR PUSH-LEVEL
-   plan plan TREE node NODE-A@ items CLOSED {: r:^ :}
+   plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
+   plan plan TREE node NODE-A@ items NULLABLE:SOME CLOSED {: r:^ :}
    plan POP-LEVEL
    r RELATION-EMPTY? if exit then
    plan items node r KIND-MINUS AS-IS-ITEM drop ;
@@ -1479,7 +1555,7 @@ STRUCTURE leaf DERIVE addr
 : NARROWING-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan items node KIND-NARROWING PUSH-ITEM {: it:^ :}
-   NULL-PTR it ITEM-TABLE ! plan 0 NEW-BINDINGS it ITEM-COLUMNS !
+   NULL-PTR it ITEM-TABLE ! plan 0 NEW-BINDINGS NULLABLE:SOME it ITEM-COLUMNS !
    true it -1 NEW-CHOICE CHOICE-ALIVE ! ;
 
 \ Drops the narrowing items, the others kept in order.
@@ -1692,8 +1768,10 @@ STRUCTURE leaf DERIVE addr
    INDEXES
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
       plan parts i -1 HOLDS-PARTS? if plan swap i +WORK-INDEX then
-   loop {: recs:^ :}
-   recs LEN 0<> if plan recs 0 RUN-STOP recs LEN = else false then
+   loop MATCH nullable
+      none OF false ENDOF
+      some OF {: recs:^ :} plan recs 0 RUN-STOP recs VEC:COUNT = ENDOF
+   ;MATCH
    work mark ARENA:CUT ;
 
 \ Whether item n is a GRAPH of the variable.
@@ -1947,7 +2025,7 @@ STRUCTURE leaf DERIVE addr
    leaf spine begin
       {: group:n next :}
       state group tables WHOLE-UNION {: part:n :}
-      part 0= if plan branches group given +GROUP else
+      part 0= if plan branches group given NULLABLE:SOME +GROUP else
          part plan PLAN-NODE !
          state part NODE-K case
             N-UNION of plan branches part given tables RECURSE endof
@@ -1985,7 +2063,7 @@ STRUCTURE leaf DERIVE addr
    state state node NODE-A@ VARIABLE?
    if plan picks WHOLE-WHERE? else false then {: tables:bool :}
    plan node picks
-   [: tables if plan branches group items +GROUP
+   [: tables if plan branches group items NULLABLE:SOME +GROUP
       else plan branches group items false +CHAIN then ;] EACH-GRAPH
    plan items node branches exact UNION-CHILD ;
 
@@ -2100,7 +2178,8 @@ STRUCTURE leaf DERIVE addr
          N-GROUP of
             plan top node MERGED? if
                2drop
-               plan EDGE-GROUP node items filters PUSH-LEVEL
+               plan EDGE-GROUP node items NULLABLE:SOME
+               filters NULLABLE:SOME PUSH-LEVEL
                plan top node items filters RECURSE items VEC:COUNT
                plan POP-LEVEL
             else plan items node plan node items GROUP-FRAME CHILD-ITEM then
@@ -2120,7 +2199,8 @@ STRUCTURE leaf DERIVE addr
                plan PLAN-GRAPH !
                state node NODE-B@ {: inner:n :}
                2drop
-               plan EDGE-GROUP inner items filters PUSH-LEVEL
+               plan EDGE-GROUP inner items NULLABLE:SOME
+               filters NULLABLE:SOME PUSH-LEVEL
                plan top inner items filters RECURSE items VEC:COUNT
                plan POP-LEVEL
                outer plan PLAN-GRAPH !

@@ -140,9 +140,9 @@ require src/lib/sparql/emit-walk.f
 package SPARQL
 private
 
-: TABLE-STEP ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
-   plan it ITEM-TABLE @ it ITEM-COLUMNS @ r JOIN-TABLE drop ;
+: TABLE-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
+   {: plan it:^ cols:^ r:^ :}
+   plan it ITEM-TABLE @ cols r JOIN-TABLE drop ;
 
 \ Whether each member of the list is a constant.
 : ALL-CONSTANT? ( ^syntax n -- bool )
@@ -199,7 +199,7 @@ private
 : FIXED-COLUMN? ( ^plan ^VEC:vector<binding> -- bool )
    {: plan cols:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan plan TOP-LEVEL LEVEL-ITEMS @ NULL-PTR plan GROUP-FILTERS FIXES
+   plan plan TOP-LEVEL LEVEL-ITEMS @ NULLABLE:NONE plan GROUP-FILTERS FIXES
    {: fx:^ :}
    false cols VEC:COUNT 0 ?do
       plan fx cols i VEC:AT BINDING-VAR @ FIXED-TERM?
@@ -212,7 +212,8 @@ private
    {: plan cols:^ r:^ :}
    plan cols FIXED-COLUMN? if true exit then
    cols r RELATION-BINDINGS @ KNOWN-END? if true exit then
-   plan GROUP-FILTERS {: fs:^ :}
+   plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
    fs VEC:COUNT 0 ?do
       plan cols plan TREE fs i VEC:AT @ NODE-A@ EQUALS-CONSTANT?
       if true unloop exit then
@@ -228,13 +229,17 @@ private
 
 \ Joins the group union item into r: unjoined where BRANCHES-READ?, else as
 \ the UNION ALL of its kept branches, a CTE where ONCE? holds.
-: GROUP-UNION-STEP ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
-   it ITEM-BRANCHES @ {: b:^ :} it ITEM-COLUMNS @ {: cols:^ :}
+: GROUP-UNION-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
+   {: plan it:^ cols:^ r:^ :}
+   it ITEM-BRANCHES @ {: b:^ :}
    plan cols r FOLD-ONCE? b BRANCHES-ONCE !
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
    plan b WRITE-KEPT
-   plan NEW-SQL {: t:^ :} plan t b BRANCHES-KEPT @ cols false +UNION-TEXT
+   plan NEW-SQL {: t:^ :}
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF {: bs:^ :} plan t bs cols false +UNION-TEXT ENDOF
+      item OF {: u:^ :} plan t u cols false +UNION-OF ENDOF
+   ;MATCH
    b ONCE? if plan t ONCE-TABLE else t then
    {: from:^ :} plan from cols r JOIN-TABLE drop ;
 
@@ -268,48 +273,63 @@ private
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ if
       plan WORK-ARENA {: work:^ :}
       work ARENA:MARK {: mark:n :}
-      plan it plan it LIVE-RECS READER-OF {: rd:^ :}
-      plan items at to rd r SINGLE-SQL {: occs:^ :}
-      plan scope occs SETTLED {: done:^ :}
-      plan scope occs r RELATION-WHERE @ false MEET-ALL
-      r done FORGET-ALL
-      plan scope occs KEEP-SPREADS
+      plan it LIVE-RECS MATCH nullable
+         \ No record: no solution, as JOIN-VALUES writes for no row.
+         none OF
+            plan r RELATION-WHERE @ plan TEXTS s" false" TEXT-REL +CONDITION
+         ENDOF
+         some OF {: recs:^ :}
+            plan it recs READER-OF {: rd:^ :}
+            plan items at to rd r SINGLE-SQL {: occs:^ :}
+            plan scope occs SETTLED {: done :}
+            plan scope occs r RELATION-WHERE @ false MEET-ALL
+            r done FORGET-ALL
+            plan scope occs KEEP-SPREADS
+         ENDOF
+      ;MATCH
       work mark ARENA:CUT exit
    then
-   it ITEM-BRANCHES @ NULL-PTR <> if plan it r GROUP-UNION-STEP exit then
-   plan it r TABLE-STEP ;
+   \ Path and bind items, which have no columns, join elsewhere.
+   it ITEM-COLUMNS @ MATCH nullable
+      none OF ENDOF
+      some OF {: cols:^ :}
+         it ITEM-BRANCHES @ NULL-PTR <> if plan it cols r GROUP-UNION-STEP
+         else plan it cols r TABLE-STEP then
+      ENDOF
+   ;MATCH ;
 
 \ The scope the OPTIONAL's FILTERs read: LeftJoin tests them on the rows the
 \ group matched, so its columns are bound as the group binds them.
-: FILTER-SCOPE ( ^plan ^item ^VEC:vector<binding> -- ^VEC:vector<binding> )
-   {: plan it:^ scope:^ :}
+: FILTER-SCOPE ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
+      -- ^VEC:vector<binding> )
+   {: plan it:^ cols:^ scope:^ :}
    it ITEM-FILTERS @ LEN 0= if scope exit then
    plan WORK-AL scope COPY-SCOPE {: seen:^ :}
-   plan seen it ITEM-COLUMNS @ NULL-PTR false MEET-ALL seen ;
+   plan seen cols NULL-PTR false MEET-ALL seen ;
 
 \ The OPTIONAL's derived table; of a group of a union's branches, its SELECT,
 \ which joins the union's table where the group left it unjoined.
-: SIDE-TABLE ( ^plan ^item -- ^rel )
-   {: plan it:^ :}
+: SIDE-TABLE ( ^plan ^item ^VEC:vector<binding> -- ^rel )
+   {: plan it:^ cols:^ :}
    it ITEM-BRANCHES @ NULL-PTR = if it ITEM-TABLE @ exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL [type] relation ALLOC:NEW {: u:^ :}
-   it ITEM-TABLE @ it ITEM-WHERE @ it ITEM-COLUMNS @ u INIT-RELATION
+   it ITEM-TABLE @ it ITEM-WHERE @ cols u INIT-RELATION
    it ITEM-BRANCHES @ u RELATION-BRANCHES !
    plan u WRITE-WHOLE plan u SUBSELECT drop
    work mark ARENA:CUT ;
 
 \ Names list's merged values on u, the OPTIONAL's side of the LEFT JOIN,
 \ which is made of t in the work arena when none and list holds any.
-: MET-FROM ( ^plan ^item ^rel str nullable<relation> ^VEC:vector<^binding>
-      -- nullable<relation> )
-   {: plan it:^ t:^ alias:str u list:^ :}
+: MET-FROM ( ^plan ^item ^VEC:vector<binding> ^rel str nullable<relation>
+      ^VEC:vector<^binding> -- nullable<relation> )
+   {: plan it:^ cols:^ t:^ alias:str u list:^ :}
    list VEC:COUNT 0= if u exit then
    u MATCH nullable
       none OF
          plan NEW-SQL {: from:^ :}
          alias STR:LEN 0= if from t +REL else t from alias +AS-OF then
-         plan WORK-AL from it ITEM-WHERE @ it ITEM-COLUMNS @ RELATION-IN
+         plan WORK-AL from it ITEM-WHERE @ cols RELATION-IN
       ENDOF
       some OF ENDOF
    ;MATCH {: side:^ :}
@@ -317,38 +337,41 @@ private
 
 \ The merged values of scope that the OPTIONAL's FILTERs read more than once,
 \ of its variables bs binds, or with own does not; in the work arena.
-: SEEN-MERGES ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding> bool
-      -- ^VEC:vector<^binding> )
-   {: plan it:^ bs:^ scope:^ own:bool :}
-   it ITEM-COLUMNS @ {: cols:^ :}
+: SEEN-MERGES ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
+      ^VEC:vector<binding> bool -- ^VEC:vector<^binding> )
+   {: plan it:^ cols:^ bs:^ scope:^ own:bool :}
    plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
+   it ITEM-FILTERS @ MATCH nullable none OF ms exit ENDOF some OF ENDOF ;MATCH
+   {: fs:^ :}
    scope VEC:COUNT 0 ?do
       scope i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
       b BINDING-MERGED? if
          scope var FIND-VAR i =  bs var FIND-VAR -1 > own xor and
          cols var FIND-VAR -1 > and if
-            plan it ITEM-FILTERS @ var FILTER-READ-COUNT 1 >
-            if b ms VEC:PUSH ! then
+            plan fs var FILTER-READ-COUNT 1 > if b ms VEC:PUSH ! then
          then
       then
    loop ms ;
 
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
 \ in on: a group's FROM as it is, its WHERE in on, else a derived table.
-: +OPTIONAL-TABLE ( ^plan ^item ^relation ^clause -- ^VEC:vector<binding> )
-   {: plan it:^ r:^ on:^ :}
-   it ITEM-WHERE @ {: where:^ :} it ITEM-COLUMNS @ {: cols:^ :}
+: +OPTIONAL-TABLE ( ^plan ^item ^VEC:vector<binding> ^relation ^clause
+      -- ^VEC:vector<binding> )
+   {: plan it:^ cols:^ r:^ on:^ :}
+   it ITEM-WHERE @ {: where:^ :}
    r RELATION-FROM @ {: from:^ :} r RELATION-BINDINGS @ {: bs:^ :}
    it ITEM-BRANCHES @ NULL-PTR = where NULL-PTR <> and {: view:bool :}
-   view if it ITEM-TABLE @ s" " else plan it SIDE-TABLE plan NEXT-ALIAS then
-   {: t:^ alias:str :}
+   view if it ITEM-TABLE @ s" "
+   else plan it cols SIDE-TABLE plan NEXT-ALIAS then {: t:^ alias:str :}
    view 0= if plan alias cols RELABEL then
-   plan it t alias NULLABLE:NONE plan cols bs false MERGED-AGAIN MET-FROM
+   plan it cols t alias NULLABLE:NONE plan cols bs false MERGED-AGAIN MET-FROM
    {: met :}
-   plan it t alias met plan it bs cols true SEEN-MERGES MET-FROM {: own :}
+   plan it cols t alias met plan it cols bs cols true SEEN-MERGES MET-FROM
+   {: own :}
    \ Before ADOPT-ALL, which consumes a list longer than the scope.
-   plan it bs FILTER-SCOPE {: seen:^ :}
-   plan it t alias own plan it bs seen false SEEN-MERGES MET-FROM {: u :}
+   plan it cols bs FILTER-SCOPE {: seen:^ :}
+   plan it cols t alias own plan it cols bs seen false SEEN-MERGES MET-FROM
+   {: u :}
    u MATCH nullable
       none OF view if from t +REL else t from alias +AS-OF then ENDOF
       some OF {: side:^ :} from plan side JOINED-TABLE +REL ENDOF
@@ -358,15 +381,19 @@ private
 
 \ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
 \ unless it joins branch by branch. An empty FROM is one empty row.
-: OPTIONAL-STEP ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
-   plan it r RELATION-BINDINGS @ BY-BRANCH? if plan it r BY-BRANCH exit then
+: OPTIONAL-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
+   {: plan it:^ cols:^ r:^ :}
+   plan it r RELATION-BINDINGS @ BY-BRANCH?
+   if plan it cols r BY-BRANCH exit then
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop
    then
-   plan r it ITEM-COLUMNS @ true NAME-MET
-   plan r it ITEM-FILTERS @ dup NAME-REREAD
+   plan r cols true NAME-MET
+   it ITEM-FILTERS @ MATCH nullable
+      none OF ENDOF
+      some OF {: fs:^ :} plan r fs fs NAME-REREAD ENDOF
+   ;MATCH
    r s"  LEFT JOIN " +JOIN
    \ on is read only until the ON is written: outside any region it goes in
    \ one of its own, inside one in AL, as r's bindings grow while on is live.
@@ -375,7 +402,7 @@ private
    plan rg NULL-PTR = if plan AL else rg REGION-ALLOCATOR then CLAUSE-IN
    {: on:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it r on +OPTIONAL-TABLE {: seen:^ :}
+   plan it cols r on +OPTIONAL-TABLE {: seen:^ :}
    plan seen it ITEM-FILTERS @ s" " on +FILTERS
    work mark ARENA:CUT
    from s"  ON " +TEXT
@@ -399,7 +426,7 @@ private
    rd 2 READER-CLASS PART-VAR <> if false exit then
    rd 1 READER-CLASS PART-VAR = if false exit then
    rd READER-RECS @ {: recs:^ :}
-   recs LEN 1 <> if false exit then
+   recs VEC:COUNT 1 <> if false exit then
    plan recs 0 VEC:AT @ OBJECT-SLOT? 0= if false exit then
    plan plan PLAN-OUTER @ plan rd 2 READER-PART VAR BOUND-IN NULLABLE:SOME? 0= ;
 
@@ -410,11 +437,15 @@ private
    plan rd alias NULL-PTR occs NULL-PTR 1 SLOTS-SQL
    plan r RELATION-BINDINGS @ occs NULL-PTR true MEET-ALL ;
 
-\ The unfolded OPTIONAL's triple as a reader, in the work arena.
-: UNFOLDED-READER ( ^plan ^item -- ^reader )
+\ The unfolded OPTIONAL's triple as a reader, in the work arena; none where
+\ it reads no record.
+: UNFOLDED-READER ( ^plan ^item -- nullable<reader> )
    {: plan it:^ :}
    it ITEM-UNFOLDED @ RELATION-TRIPLE @ {: x:^ :}
-   plan x plan x LIVE-RECS READER-OF ;
+   plan x LIVE-RECS MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: recs:^ :} plan x recs READER-OF NULLABLE:SOME ENDOF
+   ;MATCH ;
 
 : UNFOLDED-OBJECT ( ^plan ^item -- n )
    {: plan it:^ :}
@@ -431,35 +462,50 @@ private
    {: plan it:^ r:^ :}
    plan it r OBJECT-BOUND? if false exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it UNFOLDED-READER {: rd:^ :}
-   plan rd r true FIND-ROW {: k:n :}
-   k -1 > if
-      plan rd r  r RELATION-ROWS @ k VEC:AT SUBJECT-ROW-ALIAS @  +ROW-OBJECT
-   then
+   plan it UNFOLDED-READER MATCH nullable
+      none OF -1 ENDOF
+      some OF {: rd:^ :}
+         plan rd r true FIND-ROW {: at:n :}
+         \ FIND-ROW finds none in no rows.
+         r RELATION-ROWS @ MATCH nullable
+            none OF ENDOF
+            some OF {: rows:^ :}
+               at -1 > if
+                  plan rd r  rows at VEC:AT SUBJECT-ROW-ALIAS @  +ROW-OBJECT
+               then
+            ENDOF
+         ;MATCH at
+      ENDOF
+   ;MATCH {: k:n :}
    work mark ARENA:CUT k -1 > ;
 
 \ LEFT JOINs the row the unfolded OPTIONAL reads into r, by its subject
-\ alone, keeps it as a maybe row and binds the object to its column.
+\ alone, keeps it as a maybe row and binds the object to its column; one
+\ that reads no record has no solution to join, and r stays as it is.
 : ROW-STEP ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it UNFOLDED-READER {: rd:^ :}
-   plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
-   plan src NEXT-READ-ALIAS {: alias:str :}
-   it ITEM-UNFOLDED @ {: g:^ :}
-   plan g src ROW-TEST-SCOPED alias false +READ-FROM
-   plan rd 0 alias NULL-PTR g RELATION-BINDINGS @ g RELATION-WHERE @ +PART-SQL
-   plan g UNSUBSTITUTE
-   g it AS-IS!  plan it r OPTIONAL-STEP
-   true plan rd alias r KEEP-ROW SUBJECT-ROW-MAYBE !
-   plan rd r alias +ROW-OBJECT
-   work mark ARENA:CUT ;
+   plan it UNFOLDED-READER MATCH nullable
+      none OF ENDOF
+      some OF {: rd:^ :}
+         plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
+         plan src NEXT-READ-ALIAS {: alias:str :}
+         it ITEM-UNFOLDED @ {: g:^ :}
+         plan g src ROW-TEST-SCOPED alias false +READ-FROM
+         plan rd 0 alias NULL-PTR g RELATION-BINDINGS @ g RELATION-WHERE @
+         +PART-SQL
+         plan g UNSUBSTITUTE
+         g it AS-IS! {: cols:^ :}  plan it cols r OPTIONAL-STEP
+         true plan rd alias r KEEP-ROW SUBJECT-ROW-MAYBE !
+         plan rd r alias +ROW-OBJECT
+      ENDOF
+   ;MATCH work mark ARENA:CUT ;
 
 \ LeftJoin of the OPTIONAL: one still unfolded reads its row, joined first
 \ where r keeps none.
-: OPTIONAL-JOIN ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
-   it ITEM-UNFOLDED @ NULL-PTR = if plan it r OPTIONAL-STEP exit then
+: OPTIONAL-JOIN ( ^plan ^item ^VEC:vector<binding> ^relation -- )
+   {: plan it:^ cols:^ r:^ :}
+   it ITEM-UNFOLDED @ NULL-PTR = if plan it cols r OPTIONAL-STEP exit then
    plan it r ROW-OPTIONAL if exit then
    plan it r ROW-STEP ;
 
@@ -508,10 +554,9 @@ private
 
 \ Minus: NOT EXISTS a row of P that meets the scope with a shared
 \ variable bound on both sides; nothing when no variable can be.
-: MINUS-STEP ( ^plan ^item ^relation -- )
-   {: plan it:^ r:^ :}
+: MINUS-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
+   {: plan it:^ cols:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :}
    plan scope cols SHARING {: sharing:n :}
    sharing 0= if exit then
    \ Cuts the item's own column list: nothing reads it after.
@@ -548,12 +593,17 @@ private
 \ in the work arena.
 : HELD-RELATION ( ^plan ^item ^relation -- ^relation )
    {: plan it:^ r:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :} r RELATION-BINDINGS @ {: bs:^ :}
+   it ITEM-COLUMNS @ {: cols :} r RELATION-BINDINGS @ {: bs:^ :}
    plan WORK-AL {: al:^ :}
-   al cols VEC:COUNT bs VEC:COUNT + BINDINGS-IN {: held:^ :}
-   cols VEC:COUNT 0 ?do
-      cols i VEC:AT held COPY-BINDING true held LAST BINDING-ALWAYS!
-   loop
+   al cols LEN bs VEC:COUNT + BINDINGS-IN {: held:^ :}
+   cols MATCH nullable
+      none OF ENDOF
+      some OF {: cs:^ :}
+         cs VEC:COUNT 0 ?do
+            cs i VEC:AT held COPY-BINDING true held LAST BINDING-ALWAYS!
+         loop
+      ENDOF
+   ;MATCH
    bs VEC:COUNT 0 ?do bs i VEC:AT held COPY-BINDING loop
    al NULL-PTR NULL-PTR held RELATION-IN ;
 
@@ -561,12 +611,13 @@ private
 \ volatile, and each reads only its columns and those r binds always.
 : FILTERS-HELD? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
-   it ITEM-FILTERS @ {: fs:^ :}
+   it ITEM-FILTERS @ {: fs :}
    fs LEN 0= if true exit then
    plan TREE fs ANY-VOLATILE? if false exit then
    plan it r HELD-RELATION {: h:^ :}
-   fs LEN 0 ?do
-      plan h NULL-PTR plan TREE fs i VEC:AT @ NODE-A@ ALL-BOUND? 0=
+   fs MATCH nullable none OF true exit ENDOF some OF ENDOF ;MATCH {: es:^ :}
+   es VEC:COUNT 0 ?do
+      plan h NULL-PTR plan TREE es i VEC:AT @ NODE-A@ ALL-BOUND? 0=
       if false unloop exit then
    loop true ;
 
@@ -577,7 +628,8 @@ private
    plan PLAN-LEVELS @ {: ls:^ :}
    plan NEW-MARKS
    plan ls 0 VEC:AT +QUERY-READS plan ls 1 VEC:AT it +FOLD-READS
-   it ITEM-COLUMNS @ {: cols:^ :} r RELATION-BINDINGS @ {: bs:^ :}
+   it ITEM-COLUMNS @ MATCH nullable none OF true exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :} r RELATION-BINDINGS @ {: bs:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT BINDING-VAR @ {: var:n :}
       bs var BINDS-ALWAYS? 0= plan var LIVE? and
@@ -605,9 +657,13 @@ private
    0= if false exit then
    plan x r OBJECT-BOUND? if false exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan x UNFOLDED-READER {: rd:^ :}
-   plan row x ITEM-SUBJECT @ plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ ROW-OF?
-   work mark ARENA:CUT ;
+   plan x UNFOLDED-READER MATCH nullable
+      none OF false ENDOF
+      some OF {: rd:^ :}
+         plan row x ITEM-SUBJECT @ plan rd READER-RECS @ 0 VEC:AT @ SOURCE@
+         ROW-OF?
+      ENDOF
+   ;MATCH work mark ARENA:CUT ;
 
 \ Whether the item is an OPTIONAL whose join keeps the rows before it: one
 \ joined by branch reads them in a CTE.
@@ -624,11 +680,15 @@ private
       plan items i VEC:AT KEEPS-ROWS? 0= if i unloop exit then
    loop items VEC:COUNT ;
 
-\ The row the unfolded OPTIONAL reads, under no alias, in the work arena.
-: UNFOLDED-ROW ( ^plan ^item -- ^subject-row )
+\ The row the unfolded OPTIONAL reads, under no alias, in the work arena;
+\ none where it reads no record.
+: UNFOLDED-ROW ( ^plan ^item -- nullable<subject-row> )
    {: plan it:^ :}
    plan WORK-AL [type] subject-row ALLOC:NEW {: row:^ :}
-   plan plan it UNFOLDED-READER s" " row ROW! row ;
+   plan it UNFOLDED-READER MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: rd:^ :} plan rd s" " row ROW! row NULLABLE:SOME ENDOF
+   ;MATCH ;
 
 \ The OPTIONAL at, and where it is unfolded those after it that share with
 \ it a row r does not keep, in the work arena.
@@ -641,7 +701,8 @@ private
    plan it r OBJECT-BOUND? if ss exit then
    it ITEM-SUBJECT @ {: s:n :}
    plan r s BOUND? plan plan s VAR SUBSTITUTED? or 0= if ss exit then
-   plan it UNFOLDED-ROW {: row:^ :}
+   plan it UNFOLDED-ROW MATCH nullable none OF ss exit ENDOF some OF ENDOF
+   ;MATCH {: row:^ :}
    plan NEW-MARKS plan it ITEM-COLUMNS @ +COLUMN-READS
    plan items at OPTIONALS-END at 1+ ?do
       items i VEC:AT {: x:^ :}
@@ -805,15 +866,18 @@ private
    {: plan it:^ :}
    it ITEM-JOINED @ NULL-PTR = it ITEM-FOLDED @ or if exit then
    0 it begin dup NULL-PTR <> while
-      {: x:^ :} x ITEM-COLUMNS @ VEC:COUNT + x ITEM-JOINED @
+      {: x:^ :} x ITEM-COLUMNS @ LEN + x ITEM-JOINED @
    repeat drop {: k:n :}
    plan k NEW-BINDINGS {: cols:^ :}
    it begin dup NULL-PTR <> while
-      {: x:^ :} x ITEM-COLUMNS @ {: xc:^ :}
-      xc VEC:COUNT 0 ?do xc i VEC:AT cols COPY-BINDING loop
-      x ITEM-JOINED @
+      {: x:^ :} x ITEM-COLUMNS @ MATCH nullable
+         none OF ENDOF
+         some OF {: xc:^ :}
+            xc VEC:COUNT 0 ?do xc i VEC:AT cols COPY-BINDING loop
+         ENDOF
+      ;MATCH x ITEM-JOINED @
    repeat drop
-   cols it ITEM-COLUMNS ! ;
+   cols NULLABLE:SOME it ITEM-COLUMNS ! ;
 
 \ Folds each later rows union of items from..to into the first SAME-ROW?
 \ holds with: that one's branches read the two from one row of each F.
@@ -831,12 +895,18 @@ private
    to from ?do plan items i VEC:AT JOIN-COLUMNS loop ;
 
 \ Whether r shares the item's variables always and a branch reads one of r's
-\ keys; a generic key is a term, which a native binding reads by `in`.
+\ keys; a generic key is a term, which a native binding reads by `in`. An
+\ item of no columns shares none.
 : PROBED-ALWAYS? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
-   plan it r SHARES-ALWAYS? 0= if false exit then
+   it ITEM-COLUMNS @ MATCH nullable
+      none OF ENDOF
+      some OF {: cols:^ :} plan cols r SHARES-ALWAYS? 0= if false exit then
+      ENDOF
+   ;MATCH
    r RELATION-BINDINGS @ {: bs:^ :}
-   it ITEM-PROBES @ {: xs:^ :}
+   it ITEM-PROBES @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: xs:^ :}
    xs VEC:COUNT 0 ?do
       xs i VEC:AT {: x:^ :}
       bs x PROBE-VAR @ FIND-VAR {: k:n :}
@@ -853,7 +923,7 @@ private
 \ Whether the item may join by arms whatever it is joined to.
 : DISTRIBUTABLE? ( ^plan ^item -- bool )
    {: plan it:^ :}
-   it ITEM-PROBES @ NULL-PTR = if false exit then
+   it ITEM-PROBES @ NULLABLE:SOME? 0= if false exit then
    plan ROW-FREE? 0= if false exit then
    it ITEM-KIND @ KIND-UNION KIND-EQ 0= if true exit then
    plan it ROWS-UNION? if false exit then
@@ -869,14 +939,15 @@ private
 \ Joins the union item into r by arms over a source union's branches or a
 \ group union's leaves; r then drops the variables it settles. The arms
 \ read none of the item's union tables, so it keeps no branches to write.
-: ARMS-STEP ( ^plan ^item ^relation ^region bool -- ^region )
-   {: plan it:^ r:^ held:^ hold:bool :}
+: ARMS-STEP ( ^plan ^item ^VEC:vector<binding> ^relation ^region bool
+      -- ^region )
+   {: plan it:^ cols:^ r:^ held:^ hold:bool :}
    plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    it ITEM-KIND @ KIND-UNION KIND-EQ if plan it ts NULL-PTR BRANCHES
    else plan it ts LEAVES then {: bs:^ :}
-   plan it bs r held hold DISTRIBUTE
+   plan it cols bs r held hold DISTRIBUTE
    work mark ARENA:CUT rg END-REGION
    NULL-PTR it ITEM-BRANCHES ! ;
 
@@ -884,25 +955,36 @@ private
 \ table and each that +JOINED-VALUES finds not apart.
 : +BESIDE ( ^plan ^item -- )
    {: plan it:^ :}
-   plan AL it ITEM-COLLECTED @ [type] n COPY-VEC {: es:^ :}
-   plan TOP-LEVEL LEVEL-ITEMS @ {: items:^ :}
-   items VEC:COUNT 0 ?do
-      items i VEC:AT {: x:^ :}
-      x ITEM-KIND @ KIND-VALUES KIND-EQ if
-         x ITEM-NODE @ es VEC:PUSH !
-      then
-   loop plan es false +JOINED-VALUES es it ITEM-COLLECTED ! ;
+   it ITEM-COLLECTED @ MATCH nullable
+      none OF plan AL 0 [type] n VEC:NEW ENDOF
+      some OF plan AL swap [type] n COPY-VEC ENDOF
+   ;MATCH {: es:^ :}
+   plan TOP-LEVEL LEVEL-ITEMS @ MATCH nullable
+      none OF ENDOF
+      some OF {: items:^ :}
+         items VEC:COUNT 0 ?do
+            items i VEC:AT {: x:^ :}
+            x ITEM-KIND @ KIND-VALUES KIND-EQ if
+               x ITEM-NODE @ es VEC:PUSH !
+            then
+         loop
+      ENDOF
+   ;MATCH plan es false +JOINED-VALUES es NULLABLE:SOME it ITEM-COLLECTED ! ;
 
 \ Joins the union item into r, by arms where DISTRIBUTED? holds, else as one
 \ table, whose branches the join probes where it is a rows union.
-: UNION-STEP ( ^plan ^item ^relation ^region bool -- ^region )
-   {: plan it:^ r:^ held:^ hold:bool :}
-   plan it r DISTRIBUTED? if plan it r held hold ARMS-STEP exit then
+: UNION-STEP ( ^plan ^item ^VEC:vector<binding> ^relation ^region bool
+      -- ^region )
+   {: plan it:^ cols:^ r:^ held:^ hold:bool :}
+   plan it r DISTRIBUTED? if plan it cols r held hold ARMS-STEP exit then
    plan r held KEEP-COLUMNS
-   it ITEM-KIND @ KIND-UNION KIND-EQ if
-      plan it ROWS-UNION? {: rows:bool :}
-      rows 0= if plan it +BESIDE then plan it rows r UNION-SQL
-   else plan it r GROUP-UNION-STEP then NULL-PTR ;
+   it ITEM-UNION-COLUMNS @ MATCH nullable
+      none OF plan it cols r GROUP-UNION-STEP ENDOF
+      some OF {: ucols:^ :}
+         plan it ROWS-UNION? {: rows:bool :}
+         rows 0= if plan it +BESIDE then plan it ucols rows r UNION-SQL
+      ENDOF
+   ;MATCH NULL-PTR ;
 
 \ The inputs a run's waiting unions and walks fold on: before a driver
 \ UNLINKED? holds of, and at the run's end.
@@ -964,14 +1046,20 @@ ENUM fold-on unlinked end ;ENUM
    plan PLAN-NODE @ {: was:n :}
    NULL-PTR to from ?do
       items i VEC:AT {: it:^ :}
-      it LATE-UNION? if
-         plan it input r READY? if
-            {: held:^ :}
-            plan it AT-ITEM
-            plan it r held items i to UNION-AFTER? UNION-STEP
-            true it ITEM-FOLDED !
-         then
-      then
+      \ Path and bind items, which have no columns, are no unions.
+      it ITEM-COLUMNS @ MATCH nullable
+         none OF ENDOF
+         some OF {: cols:^ :}
+            it LATE-UNION? if
+               plan it input r READY? if
+                  {: held:^ :}
+                  plan it AT-ITEM
+                  plan it cols r held items i to UNION-AFTER? UNION-STEP
+                  true it ITEM-FOLDED !
+               then
+            then
+         ENDOF
+      ;MATCH
    loop {: last:^ :} plan r last KEEP-COLUMNS
    was plan PLAN-NODE !
    plan items from to input r WALKS ;
@@ -1010,16 +1098,18 @@ ENUM fold-on unlinked end ;ENUM
 \ For each item: 1 when it has a given end, 0 when not, -1 for a walk.
 : ENDS ( ^plan ^VEC:vector<item> -- ^VEC:vector<n> )
    {: plan items:^ :}
-   INDEXES items VEC:COUNT 0 ?do
+   plan WORK-AL 0 [type] n VEC:NEW {: es:^ :}
+   items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
       it ITEM-KIND @ KIND-PATH KIND-EQ if -1
       else plan it GIVEN-END? if 1 else 0 then then
-      {: end:n :} plan swap end +WORK-INDEX
-   loop ;
+      es VEC:PUSH !
+   loop es ;
 
 : SHARES? ( ^item ^VEC:vector<bool> -- bool )
    {: it:^ bound:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :}
+   it ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
    cols VEC:COUNT 0 ?do
       bound cols i VEC:AT BINDING-VAR @ VEC:AT @ if
          true unloop exit
@@ -1086,7 +1176,8 @@ STRUCTURE ranking DERIVE addr
 : +HOLDS ( ^ranking ^item n -- )
    {: rk:^ it:^ k:n :}
    rk RANKING-HEADS @ {: heads:^ :} rk RANKING-HOLDINGS @ {: hs:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :}
+   it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
    cols VEC:COUNT 0 ?do
       heads cols i VEC:AT BINDING-VAR @ VEC:AT {: head:^ :}
       hs VEC:PUSH {: h:^ :}
@@ -1098,7 +1189,7 @@ STRUCTURE ranking DERIVE addr
    {: rk:^ run:^ :}
    0 run VEC:COUNT 0 ?do
       rk RANKING-RANKS @ i VEC:AT @ -1 > if
-         run i VEC:AT ITEM-COLUMNS @ VEC:COUNT +
+         run i VEC:AT ITEM-COLUMNS @ LEN +
       then
    loop ;
 
@@ -1140,7 +1231,8 @@ STRUCTURE ranking DERIVE addr
 : PICKED ( ^ranking ^VEC:vector<item> n -- )
    {: rk:^ run:^ k:n :}
    rk k -RANK  -1 rk RANKING-RANKS @ k VEC:AT !
-   run k VEC:AT ITEM-COLUMNS @ {: cols:^ :}
+   run k VEC:AT ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :}
       b BINDING-ALWAYS? if rk b BINDING-VAR @ RAISE then
@@ -1187,12 +1279,18 @@ STRUCTURE ranking DERIVE addr
 \ bound or the drivers from at before it, whose columns it marks; else to.
 : LINKED-END ( ^VEC:vector<item> n n ^VEC:vector<bool> -- n )
    {: items:^ at:n to:n bound:^ :}
-   items at VEC:AT ITEM-COLUMNS @ bound +ALWAYS
+   items at VEC:AT ITEM-COLUMNS @ MATCH nullable
+      none OF ENDOF
+      some OF bound +ALWAYS ENDOF
+   ;MATCH
    to at 1+ ?do
       items i VEC:AT {: x:^ :}
       x DRIVER? if
          x bound SHARES? 0= if i unloop exit then
-         x ITEM-COLUMNS @ bound +ALWAYS
+         x ITEM-COLUMNS @ MATCH nullable
+            none OF ENDOF
+            some OF bound +ALWAYS ENDOF
+         ;MATCH
       then
    loop to ;
 
@@ -1336,7 +1434,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       plan it cols xs +BRANCH-OF false ;] ANY-BRANCH drop
    plan cols END-COLUMNS
    xs NULL-PTR <> if
-      plan AL 0 [type] n VEC:NEW {: ap:^ :} ap it ITEM-APART !
+      plan AL 0 [type] n VEC:NEW {: ap:^ :} ap NULLABLE:SOME it ITEM-APART !
       xs VEC:COUNT 0 ?do
          xs i VEC:AT {: x:^ :}
          x UNSHARED-TERMS @ NULL-PTR <> if x UNSHARED-VAR @ ap VEC:PUSH ! then
@@ -1350,12 +1448,12 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    {: plan it:^ :}
    plan PLAN-COLLECTED @ it ITEM-COLLECTED !
    plan it +UNION-READS
-   plan AL 0 [type] probe VEC:NEW it ITEM-PROBES !
+   plan AL 0 [type] probe VEC:NEW NULLABLE:SOME it ITEM-PROBES !
    plan it ROWS-UNION? {: rows:bool :}
    plan it BRANCHES-READ? if
-      plan AL NULL-PTR it NEW-BRANCHES it ITEM-BRANCHES !
+      plan AL it BRANCH-SOURCE-ITEM NEW-BRANCHES it ITEM-BRANCHES !
    then
-   plan AL 0 BINDINGS-IN {: cols:^ :} cols it ITEM-UNION-COLUMNS !
+   plan AL 0 BINDINGS-IN {: cols:^ :} cols NULLABLE:SOME it ITEM-UNION-COLUMNS !
    plan it rows cols UNION-COLUMNS ;
 
 \ Folds the run from..to in connected order once its rows unions are joined and
@@ -1387,21 +1485,21 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan r UNSUBSTITUTE ;
 
 \ Folds the OPTIONAL's unfolded group under none of the enclosing group's
-\ FILTERs and makes the item that group as it is.
-: FOLD-UNFOLDED ( ^plan ^item -- )
+\ FILTERs and makes the item that group as it is; answers its columns.
+: FOLD-UNFOLDED ( ^plan ^item -- ^VEC:vector<binding> )
    {: plan it:^ :}
    it ITEM-UNFOLDED @ {: g:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 1 [type] item VEC:NEW {: one:^ :}
    g RELATION-TRIPLE @ one 0 VEC:AT COPY-ITEM
-   plan PLAN-COLLECTED @ {: outer:^ :}
+   plan PLAN-COLLECTED @ {: outer :}
    it ITEM-FILTERS @ plan PLAN-COLLECTED !
    plan one 0 1 g RUN
    outer plan PLAN-COLLECTED !
    work mark ARENA:CUT
-   g it AS-IS!
+   g it AS-IS! {: cols:^ :}
    g RELATION-JOINED? if plan g JOINED-TABLE it ITEM-TABLE ! then
-   false g RELATION-UNFOLDED!  NULL-PTR it ITEM-UNFOLDED ! ;
+   false g RELATION-UNFOLDED!  NULL-PTR it ITEM-UNFOLDED ! cols ;
 
 : SET-ASIDE ( ^plan ^VEC:vector<^item> -- )
    {: plan ss:^ :}
@@ -1410,20 +1508,22 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 
 \ Whether r joined the OPTIONAL at; one set aside joins after the slice, with
 \ all that share its row.
-: FOLD-OPTIONAL ( ^plan ^VEC:vector<item> n ^relation -- bool )
-   {: plan items:^ at:n r:^ :}
+: FOLD-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding> ^relation
+      -- bool )
+   {: plan items:^ at:n cols:^ r:^ :}
    items at VEC:AT {: it:^ :}
    plan it SET-ASIDE? if false exit then
    it ITEM-UNFOLDED @ NULL-PTR <> {: unfolded:bool :}
    unfolded if plan it r ROW-OPTIONAL if true exit then then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan items at r SHARERS {: ss:^ :}
-   unfolded ss VEC:COUNT 1 = and if plan it FOLD-UNFOLDED then
+   unfolded ss VEC:COUNT 1 = and if plan it FOLD-UNFOLDED else cols then
+   {: joined:^ :}
    plan ss r ALL-AFTER-SLICE? {: late:bool :}
    late if plan ss SET-ASIDE then
    work mark ARENA:CUT
    late if false exit then
-   plan it r OPTIONAL-JOIN true ;
+   plan it joined r OPTIONAL-JOIN true ;
 
 \ Whether r joined item at.
 : FOLD ( ^plan ^VEC:vector<item> n ^relation ^VEC:vector<n> ^extension
@@ -1431,11 +1531,20 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    {: plan items:^ at:n r:^ filters:^ ext:^ :}
    items at VEC:AT {: it:^ :}
    it ITEM-KIND @ {: k:kind :}
-   k KIND-OPTIONAL KIND-EQ if plan items at r FOLD-OPTIONAL exit then
-   k KIND-MINUS KIND-EQ if plan it r MINUS-STEP true exit then
-   k KIND-BIND KIND-EQ if
-      plan it r it ITEM-NODE @ filters INDEXES INDEXES 0 ext +ALIAS
-   then true ;
+   it ITEM-COLUMNS @ MATCH nullable
+      \ Path and bind items have no columns.
+      none OF
+         k KIND-BIND KIND-EQ if
+            plan it r it ITEM-NODE @ filters INDEXES INDEXES 0 ext +ALIAS
+         then
+      ENDOF
+      some OF {: cols:^ :}
+         k KIND-OPTIONAL KIND-EQ if
+            plan items at cols r FOLD-OPTIONAL exit
+         then
+         k KIND-MINUS KIND-EQ if plan it cols r MINUS-STEP then
+      ENDOF
+   ;MATCH true ;
 
 \ Folds the items run by run: joins commute, but a left join, a minus or an
 \ Extend reads the solutions so far; a lateral closes before r joins more.
@@ -1520,14 +1629,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    given VEC:COUNT 0 ?do
       given i VEC:AT {: g:^ :}
       plan g REPLAYED? if
-         g ITEM-COLUMNS @ var FIND-VAR -1 > if true unloop exit then
+         g ITEM-COLUMNS @ var FIND-COLUMN -1 > if true unloop exit then
       then
    loop false ;
 
 \ Whether a replayed item of given binds a variable of the list.
 : GIVEN-SHARES? ( ^plan ^VEC:vector<item> ^VEC:vector<binding> -- bool )
    {: plan given:^ list:^ :}
-   list LEN 0 ?do
+   list VEC:COUNT 0 ?do
       plan given list i VEC:AT BINDING-VAR @ GIVEN-HOLDS?
       if true unloop exit then
    loop false ;
@@ -1545,7 +1654,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : SELECT-HOLDS? ( ^plan ^item n -- bool )
    {: plan it:^ var:n :}
    plan it READ-SELECT? 0= if false exit then
-   it ITEM-COLUMNS @ {: cols:^ :}
+   it ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
    cols var FIND-VAR {: k:n :}
    k 0< if false exit then
    cols k VEC:AT BINDING-ALWAYS? ;
@@ -1560,7 +1670,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 \ Whether the item SELECT-HOLDS? a variable of the list.
 : SELECTS-ANY? ( ^plan ^item ^VEC:vector<binding> -- bool )
    {: plan it:^ list:^ :}
-   list LEN 0 ?do
+   list VEC:COUNT 0 ?do
       plan it list i VEC:AT BINDING-VAR @ SELECT-HOLDS?
       if true unloop exit then
    loop false ;
@@ -1569,8 +1679,9 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 \ or an item of given SELECT-HOLDS?, each variable once.
 : +REACH-VARS ( ^plan ^VEC:vector<item> ^item ^VEC:vector<binding> -- )
    {: plan given:^ it:^ vs:^ :}
-   it ITEM-COLUMNS @ {: cols:^ :}
-   cols LEN 0 ?do
+   it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       c BINDING-VAR @ {: var:n :}
       vs var FIND-VAR 0< if
@@ -1595,10 +1706,10 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : OWNER ( ^plan n -- n )
    {: plan k:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
-   ls k VEC:AT LEVEL-GIVEN @ {: given:^ :}
+   ls k VEC:AT LEVEL-GIVEN @ {: given :}
    k 0 ?do
       k 1- i - {: j:n :}
-      ls j VEC:AT LEVEL-ITEMS @ given =
+      ls j VEC:AT LEVEL-ITEMS @ given SAME-LIST?
       if plan j ITEMS-LEVEL unloop exit then
    loop -1 ;
 
@@ -1613,15 +1724,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan items l LEVEL-NODE @ plan TEXTS l LEVEL-REACH-NAME @ TEXT-REL cols
    false CHILD-ITEM ;
 
-\ Adds to the items a read of sub-SELECT g by the name of a materialized
-\ CTE at the WITH holding its table, made on g's first read, which g then
-\ reads in place of its table.
-: +SELECT-READ ( ^plan ^VEC:vector<item> ^item -- )
-   {: plan items:^ g:^ :}
+\ Adds to the items a read of sub-SELECT g of columns cols by the name of a
+\ materialized CTE at the WITH holding its table, made on g's first read,
+\ which g then reads in place of its table.
+: +SELECT-READ ( ^plan ^VEC:vector<item> ^item ^VEC:vector<binding> -- )
+   {: plan items:^ g:^ cols:^ :}
    g ITEM-HOISTED @ 0= if
       plan g ITEM-TABLE @ ONCE-TABLE g ITEM-TABLE !  true g ITEM-HOISTED !
    then
-   g ITEM-COLUMNS @ {: cols:^ :}
    plan items g ITEM-NODE @ g ITEM-TABLE @
    cols plan AL cols VEC:COUNT COPY-BINDINGS false CHILD-ITEM ;
 
@@ -1637,34 +1747,42 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          g ITEM-GRAPH @ plan PLAN-GRAPH !
          plan items g ITEM-NODE @ TRIPLE-ITEM
       then
-      plan g vs SELECTS-ANY? if plan items g +SELECT-READ then
+      \ SELECTS-ANY? holds of no item of no columns.
+      g ITEM-COLUMNS @ MATCH nullable
+         none OF ENDOF
+         some OF {: cols:^ :}
+            plan g vs SELECTS-ANY? if plan items g cols +SELECT-READ then
+         ENDOF
+      ;MATCH
    loop outer plan PLAN-GRAPH ! ;
 
 \ Level k's reach CTE of vs: the owner level's reach, its columns above,
-\ the replayed given items and a read of each given sub-SELECT that
-\ SELECTS-ANY? of vs, folded as a group; its columns (none if statically
-\ empty) and name.
-: REACH-FOLD ( ^plan n n nullable<VEC:vector<binding>> ^VEC:vector<binding>
+\ the replayed items of given, its given items, and a read of each given
+\ sub-SELECT that SELECTS-ANY? of vs, folded as a group; its columns (none
+\ if statically empty) and name.
+: REACH-FOLD ( ^plan n n nullable<VEC:vector<binding>> ^VEC:vector<item>
+      ^VEC:vector<binding>
       -- ^VEC:vector<binding> str )
-   {: plan k:n owner:n above vs:^ :}
+   {: plan k:n owner:n above given:^ vs:^ :}
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
-   l LEVEL-GIVEN @ {: given:^ :} l LEVEL-NODE @ {: node:n :}
+   l LEVEL-NODE @ {: node:n :}
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    \ At most the owner's reach and one item per given item.
    items  given VEC:COUNT 1+  VEC:RESERVE
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
-   plan EDGE-GROUP node items filters PUSH-LEVEL
+   plan EDGE-GROUP node items NULLABLE:SOME
+   filters NULLABLE:SOME PUSH-LEVEL
    plan owner above given items +OWNER-REACH
    plan given vs items +REPLAYS
-   plan items NULL-PTR filters NARROW
+   plan items NULLABLE:NONE filters NARROW
    items DROP-NARROWING
    plan PLAN-STATEMENT @ {: st:^ :}
    items DEAD? if
       plan POP-LEVEL st TEXTS-AL @ 0 BINDINGS-IN s" " exit
    then
    plan NEW-RELATION {: r:^ :}
-   plan PLAN-COLLECTED @ {: outer:^ :}
-   filters plan PLAN-COLLECTED !
+   plan PLAN-COLLECTED @ {: outer :}
+   filters NULLABLE:SOME plan PLAN-COLLECTED !
    plan items r filters FOLD-ALL
    outer plan PLAN-COLLECTED !
    vs r RELATION-BINDINGS @ KEEP-MET
@@ -1672,18 +1790,18 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    r RELATION-BINDINGS @ st TEXTS-AL @ st COPY-COLUMNS
    plan POP-LEVEL name ;
 
-\ Sets level k's reach of vs as REACH-FOLD makes it, folding in a region of
-\ its own, and answers its columns; its CTE and columns go to the
+\ Sets level k's reach of vs as REACH-FOLD makes it of given, folding in a
+\ region of its own, and answers its columns; its CTE and columns go to the
 \ statement's texts, which outlive it.
-: REACH-BODY ( ^plan n n nullable<VEC:vector<binding>> ^VEC:vector<binding>
-      -- ^VEC:vector<binding> )
-   {: plan k:n owner:n above vs:^ :}
+: REACH-BODY ( ^plan n n nullable<VEC:vector<binding>> ^VEC:vector<item>
+      ^VEC:vector<binding> -- ^VEC:vector<binding> )
+   {: plan k:n owner:n above given:^ vs:^ :}
    plan PLAN-REGION @ {: enclosing:^ :}
    plan NESTED-REGION {: rg:^ :}
    rg plan PLAN-REGION !
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-   plan k owner above vs REACH-FOLD {: cols:^ name:str :}
+   plan k owner above given vs REACH-FOLD {: cols:^ name:str :}
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
    rg END-REGION
@@ -1703,16 +1821,19 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    {: plan k:n :}
    plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    l LEVEL-REACH @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
-   l LEVEL-GIVEN @ {: given:^ :} l LEVEL-ITEMS @ {: items:^ :}
-   given NULL-PTR = plan PLAN-OUTER @ BINDS-ANY? or
-   if plan k NO-REACH exit then
+   l LEVEL-GIVEN @ MATCH nullable none OF plan k NO-REACH exit ENDOF some OF
+   ENDOF ;MATCH {: given:^ :}
+   plan PLAN-OUTER @ BINDS-ANY? if plan k NO-REACH exit then
    plan k OWNER {: owner:n :}
    owner -1 > if plan owner RECURSE NULLABLE:SOME else NULLABLE:NONE then
    {: above :}
+   \ No items bind no variable.
+   l LEVEL-ITEMS @ MATCH nullable none OF plan k NO-REACH exit ENDOF some OF
+   ENDOF ;MATCH {: items:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan given items REACH-VARS {: vs:^ :}
    vs VEC:COUNT 0= if plan k NO-REACH
-   else plan k owner above vs REACH-BODY then
+   else plan k owner above given vs REACH-BODY then
    work mark ARENA:CUT ;
 
 : +REACH ( ^plan ^VEC:vector<item> -- )
@@ -1741,9 +1862,14 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan x ORIGIN-COUNT 1 <> if NULL-PTR exit then
    state x 0 ITEM-PART NODE-K N-VAR <> if NULL-PTR exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan x plan x LIVE-RECS READER-OF {: rd:^ :}
-   plan rd UNIQUE-SUBJECT? if plan rd OBJECT-COLUMN? else false then
-   work mark ARENA:CUT if x else NULL-PTR then ;
+   \ A triple of no record reads no row.
+   plan x LIVE-RECS MATCH nullable
+      none OF false ENDOF
+      some OF {: recs:^ :}
+         plan x recs READER-OF {: rd:^ :}
+         plan rd UNIQUE-SUBJECT? if plan rd OBJECT-COLUMN? else false then
+      ENDOF
+   ;MATCH work mark ARENA:CUT if x else NULL-PTR then ;
 
 \ PLAN-COLLECTED of the top level's group, whose FILTERs the fold drops.
 : COLLECTED ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
@@ -1753,16 +1879,17 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 
 \ The group's items folded in order and its FILTERs the fold has not applied;
 \ an empty group's are those met before it was known empty.
-: GROUP ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
-   {: plan group:n given:^ :}
-   plan PLAN-COLLECTED @ {: outer:^ :}
+: GROUP ( ^plan n nullable<VEC:vector<item>> -- ^relation ^VEC:vector<n> )
+   {: plan group:n given :}
+   plan PLAN-COLLECTED @ {: outer :}
    plan PLAN-NODE @ {: was:n :}
-   NULL-PTR plan PLAN-COLLECTED !  group plan PLAN-NODE !
+   NULLABLE:NONE plan PLAN-COLLECTED !  group plan PLAN-NODE !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    \ Exact when each pattern makes one item; else the vector grows on.
    items  plan TREE dup group NODE-A@ PATTERNS-LENGTH  VEC:RESERVE
    plan AL 0 [type] n VEC:NEW {: filters:^ :}
-   plan EDGE-GROUP group items filters PUSH-LEVEL
+   plan EDGE-GROUP group items NULLABLE:SOME
+   filters NULLABLE:SOME PUSH-LEVEL
    given plan TOP-LEVEL LEVEL-GIVEN !
    plan group group items filters ITEMS {: dead:bool :}
    dead 0= if plan items given filters NARROW items DROP-NARROWING then
@@ -1775,7 +1902,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       else
          plan items +REACH
          filters VEC:COUNT 0= {: bare:bool :}
-         plan filters COLLECTED plan PLAN-COLLECTED !
+         plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
          plan items r filters FOLD-ALL items r KEEP-BRANCHES
          bare if items LONE-TRIPLE r RELATION-TRIPLE ! then
       then
@@ -1821,7 +1948,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    r RELATION-BINDINGS @ {: bs:^ :}
    plan AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan NEW-MARKS plan fs +FILTER-READS
+   plan NEW-MARKS plan fs NULLABLE:SOME +FILTER-READS
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: var:n :}
       bs var FIND-VAR i = o BINDING-ALWAYS? 0= and plan var LIVE? and if
@@ -1847,12 +1974,12 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-   plan EDGE-EXISTS call NULL-PTR NULL-PTR PUSH-LEVEL
+   plan EDGE-EXISTS call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    copy if
-      plan plan group NULL-PTR FILTERED-GROUP
+      plan plan group NULLABLE:NONE FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a
       else 2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY then
-   else plan group NULL-PTR CLOSED a then
+   else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
    plan POP-LEVEL
    outer plan PLAN-OUTER !

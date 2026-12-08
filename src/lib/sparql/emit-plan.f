@@ -220,37 +220,42 @@ STRUCTURE rows-read DERIVE addr
    FIELD test row-test
 ;STRUCTURE
 
-\ The branches whose union some solutions are: kept, a UNION/GRAPH chain's
-\ or ones built already, else those a source union item builds.
+\ Branches kept, a UNION/GRAPH chain's or ones built already, or the source
+\ union item that builds them; a and b are relation and item.
+ENUM branch-source<a,b>
+   VARIANT kept FIELD list ^VEC:vector<a> ;VARIANT
+   VARIANT item FIELD union ^b ;VARIANT
+;ENUM
+
+\ The branches whose union some solutions are.
 MUTUAL relation item branches
 STRUCTURE branches DERIVE addr
-   FIELD kept ^VEC:vector<relation>  \ NULL-PTR where item builds them
-   FIELD item ^item  \ the source union item, else NULL-PTR
+   FIELD source branch-source<relation,item>
    \ The union's columns while the fold leaves its table unjoined, until a
-   \ whole read joins it; else NULL-PTR.
-   FIELD columns ^VEC:vector<binding>
+   \ whole read joins it.
+   FIELD columns nullable<VEC:vector<binding>>
    \ Where the fold left a source union unjoined, the item's columns a join
-   \ meets; else NULL-PTR.
-   FIELD joined ^VEC:vector<binding>
+   \ meets.
+   FIELD joined nullable<VEC:vector<binding>>
    \ While columns is set, the constants a whole read meets once it joins
-   \ the table, kept out of the WHERE until then; else NULL-PTR.
-   FIELD meets ^VEC:vector<binding>
+   \ the table, kept out of the WHERE until then.
+   FIELD meets nullable<VEC:vector<binding>>
    \ Whether the fold found the union of groups row-free, in no walk's
    \ steps and with no given end: ONCE? reads it where it is written.
    FIELD once bool
 ;STRUCTURE
 
-\ rows are NULL-PTR until the first is kept; branches are NULL-PTR unless
-\ its solutions are a union's.
+\ rows are none until the first is kept; branches are NULL-PTR unless its
+\ solutions are a union's.
 STRUCTURE relation DERIVE addr
    FIELD from ^rel
    FIELD table str  \ from's first FROM item, empty where unknown
    FIELD where ^clause
    FIELD bindings ^VEC:vector<binding>
-   FIELD rows ^VEC:vector<subject-row>
-   \ Subject variables a read of a source with `scope` binds; NULL-PTR
-   \ until the first.
-   FIELD subjects ^VEC:vector<n>
+   FIELD rows nullable<VEC:vector<subject-row>>
+   \ Subject variables a read of a source with `scope` binds; none until the
+   \ first.
+   FIELD subjects nullable<VEC:vector<n>>
    FIELD branches ^branches
    \ Bit 0: empty; bit 1: joined, from holds more than one FROM item;
    \ bit 2: unfolded, an OPTIONAL's group whose one triple is not yet
@@ -273,16 +278,16 @@ STRUCTURE item DERIVE addr
    FIELD node n  \ the node of the construct it stands for
    FIELD kind kind
    FIELD table ^rel  \ NULL-PTR for a narrowing item
-   FIELD columns ^VEC:vector<binding>
-   FIELD filters ^VEC:vector<n>  \ an OPTIONAL's
+   FIELD columns nullable<VEC:vector<binding>>
+   FIELD filters nullable<VEC:vector<n>>  \ an OPTIONAL's
    FIELD choices ^VEC:vector<choice>  \ in record order
    FIELD graph str  \ the active graph's term
    \ A UNION/GRAPH chain's, a source union's read by branch, an OPTIONAL's
    \ when its group's solutions are a union's; else NULL-PTR.
    FIELD branches ^branches
    \ A union's: the FILTERs pending in its group when it started, which
-   \ its branches build under; else NULL-PTR.
-   FIELD collected ^VEC:vector<n>
+   \ its branches build under.
+   FIELD collected nullable<VEC:vector<n>>
    \ An OPTIONAL's or MINUS's group's WHERE when the group joins as it is,
    \ else NULL-PTR.
    FIELD where ^clause
@@ -290,11 +295,11 @@ STRUCTURE item DERIVE addr
    \ The next rows union folded into this item's chain, else NULL-PTR; the
    \ chain's first item binds their columns after its own.
    FIELD joined ^item
-   FIELD union-columns ^VEC:vector<binding>  \ a union's, else NULL-PTR
-   FIELD probes ^VEC:vector<probe>  \ a union's, else NULL-PTR
+   FIELD union-columns nullable<VEC:vector<binding>>  \ a union's
+   FIELD probes nullable<VEC:vector<probe>>  \ a union's
    \ A union's read by branch as its query's WHERE: the GROUP BY variables
-   \ each branch binds always to a KNOWN term no other binds; else NULL-PTR.
-   FIELD apart ^VEC:vector<n>
+   \ each branch binds always to a KNOWN term no other binds.
+   FIELD apart nullable<VEC:vector<n>>
    \ A union's read by branch as its query's WHERE: whether a branch binds a
    \ GROUP BY variable natively by a key with a `lookup`.
    FIELD lookup bool
@@ -438,7 +443,7 @@ STRUCTURE graph-var DERIVE addr
 ;STRUCTURE
 
 \ A pattern enclosing the one compiling. A marker's items and filters
-\ are NULL-PTR.
+\ are none.
 STRUCTURE level DERIVE addr
    FIELD kind edge
    \ The group; a marker's MINUS, EXISTS call, steps' triple or query.
@@ -450,12 +455,11 @@ STRUCTURE level DERIVE addr
    FIELD arms bool
    FIELD object n  \ the object of a triple's object list compiled, else 0
    \ A joined nested group's are its enclosing group's.
-   FIELD items ^VEC:vector<item>
-   FIELD filters ^VEC:vector<n>
+   FIELD items nullable<VEC:vector<item>>
+   FIELD filters nullable<VEC:vector<n>>
    FIELD walk nullable<walk>  \ the walk whose pairs it compiles
-   \ A group's: the enclosing items so far it was compiled with, else
-   \ NULL-PTR.
-   FIELD given ^VEC:vector<item>
+   \ A group's: the enclosing items so far it was compiled with.
+   FIELD given nullable<VEC:vector<item>>
    \ Its reach's columns: none until asked, empty for no reach.
    FIELD reach nullable<VEC:vector<binding>>
    FIELD reach-name str  \ its reach's CTE
@@ -718,7 +722,7 @@ STRUCTURE plan DERIVE addr
    \ Refilled for each derived table column met into a scope; a meet keeps
    \ no pointer to it.
    FIELD column ^binding
-   FIELD fresh ^VEC:vector<n>  \ the variables a path's `x/y` joins on
+   FIELD fresh nullable<VEC:vector<n>>  \ the variables a path's `x/y` joins on
    FIELD cursors ^cursors
    \ The patterns enclosing the one compiling, outermost first.
    FIELD levels ^VEC:vector<level>
@@ -729,8 +733,8 @@ STRUCTURE plan DERIVE addr
    \ at the cell of a whole group whose list holds that cell alone.
    FIELD whole n
    \ The folding group's FILTERs as GROUP collected them, then the VALUES
-   \ +JOINED-VALUES finds apart; NULL-PTR outside a group's fold.
-   FIELD collected ^VEC:vector<n>
+   \ +JOINED-VALUES finds apart; none outside a group's fold.
+   FIELD collected nullable<VEC:vector<n>>
    FIELD data-sets ^VEC:vector<^data-set>
    FIELD eq-lists ^VEC:vector<n>
    FIELD optional n  \ the OPTIONAL's group being compiled, else 0
@@ -761,8 +765,9 @@ defer VALUE-AT ( ^plan n ^form ^binding -- )
 \ A group's `{ SELECT ... }`, the node, as a joined item.
 defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
 \ A group's relation before its FILTERs, and the FILTER nodes; the
-\ given items, which may be NULL-PTR, narrow it.
-defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
+\ given items narrow it.
+defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
+      -- ^relation ^VEC:vector<n> )
 
 : TREE ( ^plan -- ^syntax ) PLAN-SYNTAX @ ;
 
@@ -843,22 +848,23 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    ls VEC:COUNT {: k:n :}
    k 0= if false exit then
    ls k 1- VEC:AT {: l:^ :}
-   l LEVEL-ITEMS @ NULL-PTR = if l LEVEL-QUERY 0<> exit then
+   l LEVEL-ITEMS @ NULLABLE:SOME? 0= if l LEVEL-QUERY 0<> exit then
    plan PLAN-WHOLE @ k 1- = if plan l picks CELL-ALONE? else false then ;
 
 \ A level stays until the word that pushed it pops it; a pop caps the whole
 \ level at the new top, so the pusher of a sub-SELECT's marker restores it.
-: PUSH-LEVEL ( ^plan edge n ^VEC:vector<item> ^VEC:vector<n> -- )
-   {: plan kind:edge node:n items:^ filters:^ :}
+: PUSH-LEVEL ( ^plan edge n nullable<VEC:vector<item>>
+      nullable<VEC:vector<n>> -- )
+   {: plan kind:edge node:n items filters :}
    plan PLAN-LEVELS @ {: ls:^ :}
-   items NULL-PTR <> if
+   items NULLABLE:SOME? if
       plan 0 WHOLE-WHERE? if ls VEC:COUNT plan PLAN-WHOLE ! then
    then
    ls VEC:PUSH {: l:^ :}
    1 plan PLAN-PUSHES +!
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
-   NULLABLE:NONE l LEVEL-WALK ! NULL-PTR l LEVEL-GIVEN !
+   NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
    NULLABLE:NONE l LEVEL-REACH ! s" " l LEVEL-REACH-NAME ! ;
 
 : POP-LEVEL ( ^plan -- )
@@ -872,7 +878,7 @@ defer GROUP-SQL ( ^plan n ^VEC:vector<item> -- ^relation ^VEC:vector<n> )
    PLAN-LEVELS @ dup VEC:COUNT 1- VEC:AT ;
 
 \ The folding group's pending FILTERs.
-: GROUP-FILTERS ( ^plan -- ^VEC:vector<n> ) TOP-LEVEL LEVEL-FILTERS @ ;
+: GROUP-FILTERS ( ^plan -- nullable<VEC:vector<n>> ) TOP-LEVEL LEVEL-FILTERS @ ;
 
 : SET-ASIDE? ( ^plan ^item -- bool )
    {: plan it:^ :}

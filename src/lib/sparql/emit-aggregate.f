@@ -667,7 +667,7 @@ STRUCTURE order-key DERIVE addr
 
 \ The list cells of HAVING's conditions, each, as a FILTER node does, holding
 \ its expression at A.
-: HAVINGS ( ^plan n -- ^VEC:vector<n> )
+: HAVINGS ( ^plan n -- nullable<VEC:vector<n>> )
    {: plan query:n :}
    plan TREE {: state :}
    INDEXES state query NODE-D@ begin dup 0<> while
@@ -752,7 +752,8 @@ STRUCTURE order-key DERIVE addr
    plan out g named +SELECT-AS
    plan out g RELATION-BINDINGS @ VEC:COUNT 0<> named +AGGREGATE-COLUMNS
    semi if
-      out g +FROM-OF out s"  WHERE EXISTS (SELECT" +TEXT out r +FROM-OF
+      out g RELATION-FROM @ +FROM-OF
+      out s"  WHERE EXISTS (SELECT" +TEXT out r RELATION-FROM @ +FROM-OF
       out s"  WHERE " +TEXT plan out g RELATION-WHERE @ +CLAUSE
       r RELATION-WHERE @ {: c:^ :}
       c CLAUSE-EMPTY? 0= if out s"  AND " +SQL plan out c +CLAUSE then

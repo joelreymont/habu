@@ -219,8 +219,9 @@ STRUCTURE pinned DERIVE addr
 
 \ The pins of the joined triples, given ones included, one `pinned`
 \ per subject.
-: PINS ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- ^VEC:vector<pinned> )
-   {: plan items:^ given:^ :}
+: PINS ( ^plan ^VEC:vector<item> nullable<VEC:vector<item>>
+      -- ^VEC:vector<pinned> )
+   {: plan items:^ given :}
    plan WORK-AL 0 [type] pinned VEC:NEW {: pinned:^ :}
    items given [:
       dup JOINED-TRIPLE? if plan pinned rot +PINS else drop then
@@ -300,8 +301,8 @@ STRUCTURE pinned DERIVE addr
 
 \ Kills the choices of the items and given items an `only` leaves empty, by
 \ pins taken before any kill, which live in the work arena until it returns.
-: DROP-UNFILLED ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
-   {: plan items:^ given:^ :}
+: DROP-UNFILLED ( ^plan ^VEC:vector<item> nullable<VEC:vector<item>> -- )
+   {: plan items:^ given :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan items given PINS {: pinned:^ :}
@@ -652,11 +653,21 @@ INSTALL-NARROW
    then
    k KIND-BIND KIND-EQ if plan fx it +BIND-FIX then ;
 
+\ The fixes of the VALUES and BINDs of the list's items.
+: +LIST-FIXES ( ^plan ^fixes nullable<VEC:vector<item>> -- )
+   {: plan fx:^ list :}
+   list MATCH nullable
+      none OF ENDOF
+      some OF {: xs:^ :}
+         xs VEC:COUNT 0 ?do plan fx xs i VEC:AT +FIXES loop
+      ENDOF
+   ;MATCH ;
+
 \ The fixes of the VALUES and BINDs of the items and the given items, then
 \ of the group's FILTER nodes, in the work arena.
-: FIXES ( ^plan ^VEC:vector<item> ^VEC:vector<item> ^VEC:vector<n>
-      -- ^fixes )
-   {: plan items:^ given:^ filters:^ :}
+: FIXES ( ^plan nullable<VEC:vector<item>> nullable<VEC:vector<item>>
+      nullable<VEC:vector<n>> -- ^fixes )
+   {: plan items given filters :}
    plan WORK-AL {: al:^ :}
    al [type] fixes ALLOC:NEW {: fx:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: n:n :}
@@ -664,10 +675,15 @@ INSTALL-NARROW
    n 0 ?do -1 heads i VEC:AT ! loop
    heads fx FIXES-HEADS !
    al 0 [type] fix VEC:NEW fx FIXES-LIST !
-   items given [: >r plan fx r> +FIXES ;] EACH-ITEM
-   filters VEC:COUNT 0 ?do
-      plan fx plan TREE filters i VEC:AT @ NODE-A@ +FILTER-FIXES
-   loop fx ;
+   plan fx items +LIST-FIXES  plan fx given +LIST-FIXES
+   filters MATCH nullable
+      none OF ENDOF
+      some OF {: fs:^ :}
+         fs VEC:COUNT 0 ?do
+            plan fx plan TREE fs i VEC:AT @ NODE-A@ +FILTER-FIXES
+         loop
+      ENDOF
+   ;MATCH fx ;
 
 \ Whether a term in column k of the data block's rows fits the slot.
 : COLUMN-FITS? ( ^plan n n ^slot -- bool )
@@ -786,7 +802,8 @@ INSTALL-NARROW
    {: plan fx:^ b:^ c:^ :}
    c CHOICE-SOURCE @ {: k:n :}
    plan k SOURCE@ {: r:^ :}
-   b ITEM-COLUMNS @ {: cols:^ :}
+   b ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
    cols VEC:COUNT 0 ?do
       b i COLUMN-PART {: part:n :}
       plan fx cols i VEC:AT BINDING-VAR @ k 3 * part + r part SOURCE-SLOT
@@ -806,12 +823,12 @@ INSTALL-NARROW
 
 \ Kills each choice of the items and the given items UNFIXED? holds of,
 \ by the fixes of them and the FILTERs, in the work arena until it returns.
-: DROP-UNFIXED ( ^plan ^VEC:vector<item> ^VEC:vector<item>
+: DROP-UNFIXED ( ^plan ^VEC:vector<item> nullable<VEC:vector<item>>
       ^VEC:vector<n> -- )
-   {: plan items:^ given:^ filters:^ :}
+   {: plan items:^ given filters:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan items given filters FIXES {: fx:^ :}
+   plan items NULLABLE:SOME given filters NULLABLE:SOME FIXES {: fx:^ :}
    fx FIXES-LIST @ VEC:COUNT 0<> if
       items given [:
          dup JOINED-TRIPLE? if
@@ -828,10 +845,14 @@ INSTALL-NARROW
    loop ;
 
 \ One byte per choice of the items, in order, 1 where it is alive.
-: ALIVE-FLAGS ( ^plan ^VEC:vector<item> -- ^VEC:vector<u8> )
-   {: plan items:^ :}
+: ALIVE-FLAGS ( ^plan nullable<VEC:vector<item>> -- ^VEC:vector<u8> )
+   {: plan items :}
    plan WORK-AL 0 [type] u8 VEC:NEW {: flags:^ :}
-   items LEN 0 ?do flags items i VEC:AT +ALIVE loop flags ;
+   items MATCH nullable
+      none OF ENDOF
+      some OF {: its:^ :} its VEC:COUNT 0 ?do flags its i VEC:AT +ALIVE loop
+      ENDOF
+   ;MATCH flags ;
 
 \ Sets the item's choices alive by the flags from k on; the index after.
 : RESTORE-CHOICES ( ^VEC:vector<u8> n ^item -- n )
@@ -842,10 +863,11 @@ INSTALL-NARROW
    loop k cs VEC:COUNT + ;
 
 \ Sets the items' choices alive by the flags ALIVE-FLAGS gave.
-: RESTORE-ALIVE ( ^VEC:vector<item> ^VEC:vector<u8> -- )
-   {: items:^ flags:^ :}
-   0 items LEN 0 ?do
-      flags swap items i VEC:AT RESTORE-CHOICES
+: RESTORE-ALIVE ( nullable<VEC:vector<item>> ^VEC:vector<u8> -- )
+   {: items flags:^ :}
+   items MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: its:^ :}
+   0 its VEC:COUNT 0 ?do
+      flags swap its i VEC:AT RESTORE-CHOICES
    loop drop ;
 
 \ Whether the item is a triple of a variable subject, a constant predicate
@@ -1094,12 +1116,11 @@ INSTALL-NARROW
       then
    loop items swap VEC:RESIZE ;
 
-\ Narrows the items as one group with the given items, which may be
-\ NULL-PTR, under the group's FILTER nodes; the given items keep their
-\ choices.
-: NARROW ( ^plan ^VEC:vector<item> ^VEC:vector<item> ^VEC:vector<n>
+\ Narrows the items as one group with the given items under the group's
+\ FILTER nodes; the given items keep their choices.
+: NARROW ( ^plan ^VEC:vector<item> nullable<VEC:vector<item>> ^VEC:vector<n>
       -- )
-   {: plan items:^ given:^ filters:^ :}
+   {: plan items:^ given filters:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan given ALIVE-FLAGS {: flags:^ :}

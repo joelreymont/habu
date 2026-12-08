@@ -54,7 +54,7 @@ STRUCTURE pruning DERIVE addr
    FIELD plan ^plan
    FIELD sites ^VEC:vector<site>
    FIELD domains ^VEC:vector<domain>
-   FIELD queue ^VEC:vector<n>
+   FIELD queue nullable<VEC:vector<n>>
    FIELD head n
    FIELD keys ^VEC:vector<kind-key>
 ;STRUCTURE
@@ -73,24 +73,25 @@ STRUCTURE pruning DERIVE addr
    al 0 [type] site VEC:NEW dup most VEC:RESERVE w PRUNING-SITES !
    al 0 [type] domain VEC:NEW dup most VEC:RESERVE w PRUNING-DOMAINS ! w ;
 
-\ The index of the variable's domain, new on its first use.
-: DOMAIN-OF ( ^pruning n -- n )
-   {: w:^ var:n :}
+\ The index of the variable's domain, with site k added to its sites; new
+\ on its first use.
+: DOMAIN-OF ( ^pruning n n -- n )
+   {: w:^ var:n k:n :}
    w PRUNING-DOMAINS @ {: ds:^ :}
-   ds VEC:COUNT {: k:n :}
-   k 0 ?do
-      ds i VEC:AT DOMAIN-VAR @ var = if i unloop exit then
+   ds VEC:COUNT 0 ?do
+      ds i VEC:AT DOMAIN-VAR @ var = if
+         k ds i VEC:AT DOMAIN-SITES @ VEC:PUSH ! i unloop exit
+      then
    loop
-   ds VEC:PUSH {: d:^ :}
-   var d DOMAIN-VAR ! k ;
+   ds VEC:COUNT ds VEC:PUSH {: at:n d:^ :}
+   var d DOMAIN-VAR !
+   w PRUNING-PLAN @ WORK-AL 0 [type] n VEC:NEW {: list:^ :}
+   k list VEC:PUSH !  list d DOMAIN-SITES ! at ;
 
 : +SITE ( ^pruning ^item n n n -- )
    {: w:^ it:^ kind:n var:n first:n :}
    w PRUNING-SITES @ {: sites:^ :}
-   w var DOMAIN-OF {: d:n :}
-   w d DOMAIN@ {: dom:^ :}
-   w PRUNING-PLAN @ dom DOMAIN-SITES @ sites VEC:COUNT +WORK-INDEX
-   dom DOMAIN-SITES !
+   w var sites VEC:COUNT DOMAIN-OF {: d:n :}
    sites VEC:PUSH {: s:^ :}
    it s SITE-ITEM ! kind s SITE-KIND ! first s SITE-FIRST !
    d s SITE-DOMAIN ! ;
@@ -100,7 +101,8 @@ STRUCTURE pruning DERIVE addr
    it ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0= if exit then
    w PRUNING-SITES @ VEC:COUNT {: first:n :}
-   it ITEM-COLUMNS @ {: cols:^ :}
+   it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :}
       b BINDING-ALWAYS? if w it i b BINDING-VAR @ first +SITE then
@@ -110,11 +112,11 @@ STRUCTURE pruning DERIVE addr
 : SITE-ROOM ( ^item -- n )
    {: it:^ :}
    it ITEM-CHOICES @ VEC:COUNT 0= if 0 exit then
-   it ITEM-COLUMNS @ VEC:COUNT ;
+   it ITEM-COLUMNS @ LEN ;
 
 : SHARED? ( ^pruning ^site -- bool )
    {: w:^ s:^ :}
-   w s SITE-DOMAIN @ DOMAIN@ DOMAIN-SITES @ LEN 1 > ;
+   w s SITE-DOMAIN @ DOMAIN@ DOMAIN-SITES @ VEC:COUNT 1 > ;
 
 \ The most choices a shared site's item has.
 : MOST-SHARED ( ^pruning -- n )
@@ -282,7 +284,7 @@ STRUCTURE pruning DERIVE addr
 \ starts and then hs's count.
 : +RUNS ( ^pruning ^domain ^VEC:vector<^tally> ^VEC:vector<n> -- )
    {: w:^ d:^ hs:^ b:^ :}
-   d DOMAIN-SITES @ LEN {: len:n :}
+   d DOMAIN-SITES @ VEC:COUNT {: len:n :}
    0 len 0 ?do
       dup b i VEC:AT ! {: j:n :}
       w d i NTH-SITE i hs j +SITE-TALLIES
@@ -337,7 +339,7 @@ STRUCTURE pruning DERIVE addr
 \ never changes after CLASSIFY.
 : +HOLDINGS ( ^pruning ^domain -- )
    {: w:^ d:^ :}
-   d DOMAIN-SITES @ LEN {: len:n :}
+   d DOMAIN-SITES @ VEC:COUNT {: len:n :}
    0 len 0 ?do w d i NTH-SITE SITE-HELD @ VEC:COUNT + loop {: all:n :}
    w PRUNING-PLAN @ {: plan :}
    plan WORK-AL all [type] ^tally VEC:NEW {: hs:^ :}
@@ -356,7 +358,7 @@ STRUCTURE pruning DERIVE addr
    w PRUNING-DOMAINS @ {: ds:^ :}
    ds VEC:COUNT 0 ?do
       ds i VEC:AT {: d:^ :}
-      d DOMAIN-SITES @ LEN 1 > if w d +HOLDINGS then
+      d DOMAIN-SITES @ VEC:COUNT 1 > if w d +HOLDINGS then
    loop ;
 
 \ The end of the run of equal keys in hs that starts at lo.
@@ -392,7 +394,7 @@ STRUCTURE pruning DERIVE addr
    {: w:^ d:^ lo:n hi:n :}
    d DOMAIN-HOLDINGS @ {: hs:^ :}
    hs lo VEC:AT @ TALLY-KIND KEY@ {: y:n t:str :}
-   lo d DOMAIN-SITES @ LEN 0 ?do
+   lo d DOMAIN-SITES @ VEC:COUNT 0 ?do
       {: j:n :} hs j hi i RUN-TALLY {: u :}
       w d u i y t LACKS? if true unloop exit then
       u MATCH nullable
@@ -412,7 +414,7 @@ STRUCTURE pruning DERIVE addr
 : SWEEP-RUN ( ^pruning ^domain n n -- )
    {: w:^ d:^ lo:n hi:n :}
    d DOMAIN-HOLDINGS @ lo hi RUN-LIVE {: live:n :}
-   live 0= live d DOMAIN-SITES @ LEN = or if exit then
+   live 0= live d DOMAIN-SITES @ VEC:COUNT = or if exit then
    w d lo hi UNSUPPORTED? if w d lo hi KILL-RUN then ;
 
 \ Kills the choices giving the variable an unsupported kind, judging each
@@ -428,26 +430,34 @@ STRUCTURE pruning DERIVE addr
 : DRAIN ( ^pruning -- )
    {: w:^ :}
    begin w PRUNING-HEAD @ w PRUNING-QUEUE @ LEN < while
-      w PRUNING-QUEUE @ w PRUNING-HEAD @ VEC:AT @ {: k:n :}
-      w w k DOMAIN@ SWEEP
+      w PRUNING-QUEUE @ MATCH nullable
+         none OF ENDOF
+         some OF w PRUNING-HEAD @ VEC:AT @ w swap DOMAIN@ w swap SWEEP ENDOF
+      ;MATCH
       1 w PRUNING-HEAD +!
    repeat ;
 
-\ Runs q on each item, then on each given item; given may be NULL-PTR.
-: EACH-ITEM ( ^VEC:vector<item> ^VEC:vector<item> [ ^item -- ] -- )
-   {: items:^ given:^ q :}
+\ Runs q on each item, then on each given item.
+: EACH-ITEM ( ^VEC:vector<item> nullable<VEC:vector<item>> [ ^item -- ] -- )
+   {: items:^ given q :}
    items VEC:COUNT 0 ?do items i VEC:AT q execute loop
-   given LEN 0 ?do given i VEC:AT q execute loop ;
+   given MATCH nullable
+      none OF ENDOF
+      some OF {: gs:^ :} gs VEC:COUNT 0 ?do gs i VEC:AT q execute loop ENDOF
+   ;MATCH ;
 
 \ Kills each choice another item, given ones included, cannot support, until
 \ none changes; its scratch lives in the work arena until it returns.
-: PRUNE ( ^plan ^VEC:vector<item> ^VEC:vector<item> -- )
-   {: plan items:^ given:^ :}
+: PRUNE ( ^plan ^VEC:vector<item> nullable<VEC:vector<item>> -- )
+   {: plan items:^ given :}
    items VEC:COUNT given LEN + 2 < if exit then
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    0 items VEC:COUNT 0 ?do items i VEC:AT SITE-ROOM + loop
-   given LEN 0 ?do given i VEC:AT SITE-ROOM + loop {: most:n :}
+   given MATCH nullable
+      none OF ENDOF
+      some OF {: gs:^ :} gs VEC:COUNT 0 ?do gs i VEC:AT SITE-ROOM + loop ENDOF
+   ;MATCH {: most:n :}
    plan most NEW-PRUNING {: w:^ :}
    items given [: w swap +SITES ;] EACH-ITEM
    w +SCRATCH

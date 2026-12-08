@@ -278,13 +278,13 @@ STRUCTURE keyed DERIVE addr
    {: plan ls:^ i:n j:n :}
    ls i VEC:AT LEAF-SCAN @ {: a:^ :}
    ls j VEC:AT LEAF-SCAN @ {: b:^ :}
-   plan PLAN-CURSORS @ a RELATION-FROM @ b RELATION-FROM @ REL=
-   a RELATION-TABLE @ b RELATION-TABLE @ STR:= and ;
+   plan PLAN-CURSORS @ a SCAN-REL @ b SCAN-REL @ REL=
+   a SCAN-TABLE @ b SCAN-TABLE @ STR:= and ;
 
 : SHARE-FROM? ( ^plan ^VEC:vector<leaf> -- bool )
    {: plan ls:^ :}
-   ls LEN 0 ?do
-      ls LEN i 1+ ?do
+   ls VEC:COUNT 0 ?do
+      ls VEC:COUNT i 1+ ?do
          plan ls j i ONE-FROM? if true unloop unloop exit then
       loop
    loop false ;
@@ -306,16 +306,16 @@ STRUCTURE keyed DERIVE addr
 \ Whether table t, one entry of ts, is ONE-TABLE? with no other entry.
 : ALONE? ( ^VEC:vector<str> str -- bool )
    {: ts:^ t:str :}
-   0 ts LEN 0 ?do ts i VEC:AT @ t ONE-TABLE? if 1+ then loop 1 = ;
+   0 ts VEC:COUNT 0 ?do ts i VEC:AT @ t ONE-TABLE? if 1+ then loop 1 = ;
 
 \ Whether no leaf of ks but leaf k may read leaf k's table.
 : ALONE-LEAF? ( ^keyed n -- bool )
    {: ks:^ k:n :}
    ks KEYED-LEAVES @ {: ls:^ :}
-   ls k VEC:AT LEAF-SCAN @ RELATION-TABLE @ {: t:str :}
-   ls LEN 0 ?do
+   ls k VEC:AT LEAF-SCAN @ SCAN-TABLE @ {: t:str :}
+   ls VEC:COUNT 0 ?do
       i k <> if
-         ls i VEC:AT LEAF-SCAN @ RELATION-TABLE @ t ONE-TABLE?
+         ls i VEC:AT LEAF-SCAN @ SCAN-TABLE @ t ONE-TABLE?
          if false unloop exit then
       then
    loop true ;
@@ -423,7 +423,7 @@ STRUCTURE keyed DERIVE addr
 : +KEYS ( ^plan ^keyed -- )
    {: plan ks:^ :}
    plan ks GROUPS-KEYED? 0= if exit then
-   plan WORK-AL {: al:^ :} ks KEYED-LEAVES @ LEN {: n:n :}
+   plan WORK-AL {: al:^ :} ks KEYED-LEAVES @ VEC:COUNT {: n:n :}
    al n [type] leaf-keys VEC:NEW ks KEYED-KEYS !
    al n plan ks KEYED-QUERY @ KEY-COUNT * [type] n VEC:NEW ks KEYED-ROOTS !
    n 0 ?do plan ks i +LEAF-ENTRY loop ;
@@ -446,13 +446,13 @@ STRUCTURE keyed DERIVE addr
    plan WORK-AL {: al:^ :} al [type] keyed ALLOC:NEW {: ks:^ :}
    plan query r READ-COLUMNS ks KEYED-COLS !
    ls ks KEYED-LEAVES !  query ks KEYED-QUERY !  tx ks KEYED-TEXTS !
-   al ls LEN [type] u8 VEC:NEW ks KEYED-DONE ! ks ;
+   al ls VEC:COUNT [type] u8 VEC:NEW ks KEYED-DONE ! ks ;
 
 \ The indices in ks of leaf k and each leaf after it ONE-SCAN? finds alike,
 \ in ks's order, in the work arena; those leaves marked done.
 : ALIKE ( ^plan ^keyed n -- ^VEC:vector<n> )
    {: plan ks:^ k:n :}
-   ks KEYED-LEAVES @ LEN {: n:n :}
+   ks KEYED-LEAVES @ VEC:COUNT {: n:n :}
    plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :} ns n k - VEC:RESERVE
    n k ?do
       plan ks k i ONE-SCAN? if
@@ -476,7 +476,7 @@ STRUCTURE keyed DERIVE addr
 \ ks's order, in the work arena; those leaves marked done.
 : UNPIVOTED ( ^plan ^keyed n -- ^VEC:vector<n> )
    {: plan ks:^ k:n :}
-   ks KEYED-LEAVES @ LEN {: n:n :}
+   ks KEYED-LEAVES @ VEC:COUNT {: n:n :}
    plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :}
    plan ks k CONSTANT-KEYS? 0= if ns exit then
    ns n k - VEC:RESERVE
@@ -666,9 +666,9 @@ STRUCTURE grouping DERIVE addr
 : LEAF-GROUPS ( ^plan ^VEC:vector<binding> ^keyed ^VEC:vector<n>
       ^aggregate -- ^grouping )
    {: plan cols:^ ks:^ ns:^ a:^ :}
-   plan cols a ns LEN ks KEYED-TEXTS @ NEW-GROUPING {: g:^ :}
+   plan cols a ns VEC:COUNT ks KEYED-TEXTS @ NEW-GROUPING {: g:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
-   ns LEN 0 ?do plan g ls ns i VEC:AT @ VEC:AT +GROUPED loop g ;
+   ns VEC:COUNT 0 ?do plan g ls ns i VEC:AT @ VEC:AT +GROUPED loop g ;
 
 : LEAVES? ( ^group -- bool )
    {: y:^ :} y GROUP-PLAIN @ 0<> y GROUP-TERMS @ NULL-PTR <> or ;
@@ -787,7 +787,7 @@ STRUCTURE grouping DERIVE addr
 : SCAN-OF ( ^plan n ^VEC:vector<binding> ^keyed n ^rel
       -- ^relation ^relation ^region bool )
    {: plan query:n cols:^ ks:^ k:n keys:^ :}
-   plan ks k ALIKE {: ns:^ :} ns LEN 1 > {: many:bool :}
+   plan ks k ALIKE {: ns:^ :} ns VEC:COUNT 1 > {: many:bool :}
    many if plan cols ks ns SCAN-WHERE else NULL-PTR then
    {: cond:^ :}
    plan ks KEYED-LEAVES @ k VEC:AT FORM {: b:^ rg:^ :}
@@ -855,9 +855,9 @@ STRUCTURE grouping DERIVE addr
 \ A fence computes an inlined source's columns once a row; only the tests
 \ every leaf writes go inside it. With no term of the query in a condition,
 \ it reads any LEAVES-SCAN S.
-: FENCE? ( ^relation ^grouping -- bool )
+: FENCE? ( ^scan ^grouping -- bool )
    {: s:^ g:^ :}
-   s RELATION-JOINED? s RELATION-FROM @ EMPTY? or if false exit then
+   s SCAN-JOINED @ s SCAN-REL @ EMPTY? or if false exit then
    g GROUPING-OWN @ ;
 
 \ The rows read of an origin with a `scan` that leaf f's branch, as FORM
@@ -876,7 +876,7 @@ STRUCTURE grouping DERIVE addr
 : LEAVES-SCAN ( ^plan ^keyed ^VEC:vector<n> -- ^rel )
    {: plan ks:^ ns:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
-   ns LEN 1 ?do
+   ns VEC:COUNT 1 ?do
       plan ls ns i VEC:AT @ VEC:AT LEAF-READ drop drop
       NULL-PTR = if NULL-PTR unloop exit then
    loop
@@ -890,7 +890,7 @@ STRUCTURE grouping DERIVE addr
    {: plan v:^ ks:^ ns:^ :}
    ks KEYED-LEAVES @ {: ls:^ :} plan WORK-ARENA {: work:^ :}
    plan OWN-REGION {: own:^ :} own REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
-   NULLABLE:NONE ns LEN 0 ?do {: acc:nullable<VEC:vector<^condition>> :}
+   NULLABLE:NONE ns VEC:COUNT 0 ?do {: acc:nullable<VEC:vector<^condition>> :}
       work ARENA:MARK {: mark:n :}
       plan ls ns i VEC:AT @ VEC:AT FORM {: b:^ rg:^ :}
       b RELATION-WHERE @ {: w:^ :}
@@ -928,10 +928,10 @@ STRUCTURE grouping DERIVE addr
    plan g OR-OF {: w:^ :} work mark ARENA:CUT
    fence if
       plan ks ns LEAVES-SCAN {: scan:^ :}
-      scan NULL-PTR = if s RELATION-FROM @ else scan then {: item:^ :}
+      scan NULL-PTR = if s SCAN-REL @ else scan then {: item:^ :}
       v s"  FROM (SELECT * FROM " +TEXT v item +VIEW
       plan v ks ns +SHARED-TESTS v s"  OFFSET 0) AS u" +SQL
-   else v s +FROM-OF then
+   else v s SCAN-REL @ +FROM-OF then
    w EMPTY? if exit then
    v s"  WHERE " +TEXT v w +REL ;
 
@@ -941,7 +941,7 @@ STRUCTURE grouping DERIVE addr
    {: plan v:^ cols:^ ks:^ ns:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
    v s" SELECT " +SQL
-   ns LEN 0 ?do
+   ns VEC:COUNT 0 ?do
       i 0<> if v s" , " +SQL then
       plan v cols ls ns i VEC:AT @ VEC:AT i plan COUNT-WIDTH * +LEAF-COUNTS
    loop plan v ks ns +UNPIVOT-FROM ;
@@ -989,7 +989,7 @@ STRUCTURE grouping DERIVE addr
    rg END-FORM
    from s"  FROM (" +TEXT plan from cols ks ns +UNPIVOT-COUNTS
    from s" ) AS s CROSS JOIN LATERAL (VALUES " +TEXT
-   ns LEN 0 ?do
+   ns VEC:COUNT 0 ?do
       i 0<> if from s" , " +SQL then
       ls ns i VEC:AT @ VEC:AT {: f:^ :}
       plan from ps cols f i plan COUNT-WIDTH * +UNPIVOT-ROW
@@ -1004,13 +1004,13 @@ STRUCTURE grouping DERIVE addr
    {: plan query:n from:^ ks:^ :}
    plan WORK-ARENA {: work:^ :}
    ks KEYED-COLS @ {: cols:^ :} ks KEYED-DONE @ {: done:^ :}
-   true done LEN 0 ?do
+   true done VEC:COUNT 0 ?do
       done i VEC:AT c@ 0= if
          {: first:bool :}
          first 0= if from s"  UNION ALL " +TEXT then
          work ARENA:MARK {: m:n :}
          plan ks i UNPIVOTED {: ns:^ :}
-         ns LEN 1 > if plan query from cols ks ns +UNPIVOT
+         ns VEC:COUNT 1 > if plan query from cols ks ns +UNPIVOT
          else plan query from cols ks i first +SCAN then
          work m ARENA:CUT false
       then
@@ -1019,7 +1019,7 @@ STRUCTURE grouping DERIVE addr
 \ Whether leaf k of ks is ONE-SCAN? or UNPIVOTS? with another leaf.
 : SHARES-SCAN? ( ^plan ^keyed n -- bool )
    {: plan ks:^ k:n :}
-   ks KEYED-LEAVES @ LEN 0 ?do
+   ks KEYED-LEAVES @ VEC:COUNT 0 ?do
       i k <> if
          plan ks k i ONE-SCAN? plan ks k i UNPIVOTS? or
          if true unloop exit then
@@ -1032,18 +1032,19 @@ STRUCTURE grouping DERIVE addr
    {: plan ks:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: back:^ :}
-   ls LEN 0 ?do
+   ls VEC:COUNT 0 ?do
       ls i VEC:AT LEAF-TRIPLE @ NULL-PTR <> if
          plan ks i SHARES-SCAN? 0= if i back VEC:PUSH ! then
       then
    loop
-   back LEN 0 ?do
+   back VEC:COUNT 0 ?do
       back i VEC:AT @ {: k:n :} ls k VEC:AT {: f:^ :}
-      f LEAF-BRANCH @ f LEAF-SCAN ! NULL-PTR f LEAF-TRIPLE !
+      plan WORK-AL f LEAF-BRANCH @ NEW-SCAN f LEAF-SCAN !
+      NULL-PTR f LEAF-TRIPLE !
       NULL-PTR f LEAF-POOL !
       plan ks GROUPS-KEYED? if
          \ It shares no scan, so it takes a same no other leaf holds.
-         ls LEN k + ks KEYED-KEYS @ k VEC:AT LEAF-KEYS-SAME !
+         ls VEC:COUNT k + ks KEYED-KEYS @ k VEC:AT LEAF-KEYS-SAME !
       then
    loop ;
 
@@ -1056,7 +1057,7 @@ STRUCTURE grouping DERIVE addr
    plan query r ls tx KEYED-BRANCHES {: ks:^ :} plan ks +KEYS
    \ A leaf put back shared no scan, so no other leaf loses one.
    plan ks UNSHARED
-   ks KEYED-LEAVES @ LEN 0 ?do
+   ks KEYED-LEAVES @ VEC:COUNT 0 ?do
       plan ks i SHARES-SCAN? if ks unloop exit then
    loop NULL-PTR ;
 
@@ -1131,7 +1132,11 @@ STRUCTURE grouping DERIVE addr
    {: plan b:^ var:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ One entry per branch fills it half at most.
-   work ARENA:ALLOCATOR b BRANCHES-KEPT @ LEN 2 * >COUNT
+   work ARENA:ALLOCATOR
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF VEC:COUNT ENDOF
+      item OF drop 0 ENDOF
+   ;MATCH 2 * >COUNT
    plan PLAN-STRINGS INTERNS-KEY MAP:IN-KEYED {: terms:^ :}
    plan b [: nip var terms UNSHARED? 0= ;] ANY-OF 0=
    work mark ARENA:CUT ;
@@ -1139,8 +1144,9 @@ STRUCTURE grouping DERIVE addr
 \ Whether source union item u records var among its apart variables.
 : APART-IN? ( ^item n -- bool )
    {: u:^ var:n :}
-   u ITEM-APART @ {: ap:^ :}
-   ap LEN 0 ?do
+   u ITEM-APART @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: ap:^ :}
+   ap VEC:COUNT 0 ?do
       ap i VEC:AT @ var = if true unloop exit then
    loop false ;
 
@@ -1161,9 +1167,10 @@ STRUCTURE grouping DERIVE addr
 \ source union item records, else APART?.
 : SPLIT? ( ^plan n ^branches -- bool )
    {: plan query:n b:^ :}
-   b BRANCHES-ITEM @ {: u:^ :}
-   plan query [: u NULL-PTR <> if u swap APART-IN?
-      else plan b rot APART? then ;] GROUP-VAR? ;
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF drop plan query [: plan b rot APART? ;] GROUP-VAR? ENDOF
+      item OF {: u:^ :} plan query [: u swap APART-IN? ;] GROUP-VAR? ENDOF
+   ;MATCH ;
 
 \ Whether r binds a GROUP BY variable of the query natively by a key with
 \ a `lookup`.
@@ -1175,8 +1182,10 @@ STRUCTURE grouping DERIVE addr
 \ else of the built branches.
 : LOOKUP-BRANCH? ( ^plan n ^branches -- bool )
    {: plan query:n b:^ :}
-   b BRANCHES-ITEM @ {: u:^ :}
-   u NULL-PTR <> if u ITEM-LOOKUP @ exit then
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF drop ENDOF
+      item OF ITEM-LOOKUP @ exit ENDOF
+   ;MATCH
    plan b [: nip plan query rot LOOKUP-GROUP? ;] ANY-OF ;
 
 \ Whether partial groups regroup to the same answer: a GROUP BY key must
@@ -1225,8 +1234,13 @@ STRUCTURE grouping DERIVE addr
    then
    work mark ARENA:CUT
    plan b BRANCH-COUNT 2 < if rg END-REGION NULL-PTR exit then
-   b BRANCHES-ITEM @ NULL-PTR = if b
-   else ts TEXTS-AL @ plan b ts true BRANCHES-OF NULL-PTR NEW-BRANCHES then
+   b BRANCHES-SOURCE @ MATCH branch-source
+      kept OF drop b ENDOF
+      item OF
+         drop ts TEXTS-AL @ plan b ts true BRANCHES-OF BRANCH-SOURCE-KEPT
+         NEW-BRANCHES
+      ENDOF
+   ;MATCH
    {: given:^ :}
    plan query r given plan query b SPLIT? EACH-GROUPED
    work mark ARENA:CUT rg END-REGION ;
@@ -1260,7 +1274,8 @@ STRUCTURE grouping DERIVE addr
    plan query r LOOKUP-WHOLE? if
       plan AL 0 [type] relation VEC:NEW {: bs:^ :}
       plan bs r +RELATION
-      plan query r plan AL bs NULL-PTR NEW-BRANCHES NULL-PTR COMBINED exit
+      plan query r plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES NULL-PTR COMBINED
+      exit
    then
    plan r WRITE-WHOLE plan query r CONCAT-ROWS {: s:^ :}
    plan NEW-RELATION {: g:^ :} plan NEW-SQL {: keys:^ :}
@@ -1305,7 +1320,10 @@ STRUCTURE grouping DERIVE addr
    else r then {: s:^ :}
    state state query NODE-D@ N-HAVING KIND-NODE {: having:n :}
    having 0<> if having plan PLAN-NODE ! then
-   plan s plan query HAVINGS true TESTED  was plan PLAN-NODE !
+   plan query HAVINGS MATCH nullable
+      none OF ENDOF
+      some OF {: hs:^ :} plan s hs true TESTED ENDOF
+   ;MATCH was plan PLAN-NODE !
    state query QUERY-VALUES@ {: data:n :}
    data 0<> if
       data plan PLAN-NODE !  plan s data JOIN-VALUES  was plan PLAN-NODE !

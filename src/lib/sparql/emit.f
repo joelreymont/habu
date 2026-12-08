@@ -169,7 +169,8 @@ private
       list plan TOP-CELL!
       state e NODE-K N-ALIAS = if
          e plan PLAN-NODE !
-         plan NULL-PTR r e filters reads copies bound ext +ALIAS
+         plan NULL-PTR r e filters reads NULLABLE:SOME copies NULLABLE:SOME
+         bound ext +ALIAS
          bound copies VEC:COUNT < if
             copies bound VEC:AT @ state e NODE-A@ =
          else false then
@@ -340,10 +341,11 @@ private
 
 \ Appends ` x AS vK` for each binding of r the items read that cols
 \ lacks, and adds it to cols: the items join after the slice.
-: +CARRIED-COLUMNS ( ^plan ^relation ^VEC:vector<^item>
+: +CARRIED-COLUMNS ( ^plan ^relation nullable<VEC:vector<^item>>
       ^VEC:vector<binding> ^rel -- )
-   {: plan r:^ late:^ cols:^ v:^ :}
-   late LEN 0= if exit then
+   {: plan r:^ given cols:^ v:^ :}
+   given MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: late:^ :}
+   late VEC:COUNT 0= if exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan NEW-MARKS
    plan late +AFTER-SLICE-READS
@@ -377,9 +379,9 @@ private
 
 \ r's solutions projected to names, a derived table in frame into, native
 \ where native, sorted and sliced, and the keys, its columns where read.
-: SELECTED ( ^plan n ^relation n ^VEC:vector<^item> ^VEC:vector<n> bool
-      -- ^rel ^VEC:vector<binding> ^VEC:vector<order-key> )
-   {: plan query:n r:^ into:n late:^ names:^ read:bool :}
+: SELECTED ( ^plan n ^relation n nullable<VEC:vector<^item>> ^VEC:vector<n>
+      bool -- ^rel ^VEC:vector<binding> ^VEC:vector<order-key> )
+   {: plan query:n r:^ into:n late names:^ read:bool :}
    plan query r +CELL-BINDINGS
    plan query r GROUPS {: s:^ :}
    plan PLAN-SOLUTION-READS @ SOLUTION-READS-CONDITIONS @ {: ms:^ :}
@@ -427,7 +429,7 @@ private
    plan NEW-SQL {: v:^ :}
    fixed bytes > if v ha bytes OVERSIZE v exit then
    plan PLAN-AFTER-SLICE @ {: late:^ :}
-   plan query r plan PLAN-FRAME @ late names true SELECTED
+   plan query r plan PLAN-FRAME @ late NULLABLE:SOME names true SELECTED
       {: t:^ cols:^ keys:^ :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan NAMING-ALIAS {: alias:str :}  t from alias +AS-OF
@@ -435,7 +437,12 @@ private
    plan from where cols RELATION-OF {: p:^ :}
    plan PLAN-NODE @ {: was:n :}
    late VEC:COUNT 0 ?do
-      late i VEC:AT @ {: it:^ :} plan it AT-ITEM  plan it p OPTIONAL-JOIN
+      late i VEC:AT @ {: it:^ :} plan it AT-ITEM
+      \ Only OPTIONALs are set aside; path and bind items have no columns.
+      it ITEM-COLUMNS @ MATCH nullable
+         none OF ENDOF
+         some OF {: cols:^ :} plan it cols p OPTIONAL-JOIN ENDOF
+      ;MATCH
    loop  was plan PLAN-NODE !
    plan NEW-SQL {: row:^ :} plan p names row +OBJECT row s"  AS b" +SQL
    \ The keys themselves, not a row number of the slice: PostgreSQL 18 sorts
@@ -475,7 +482,7 @@ private
 : SOLUTIONS ( ^plan n -- ^relation )
    {: plan query:n :}
    plan TREE {: state :}
-   plan state query NODE-B@ NULL-PTR CLOSED {: r:^ :}
+   plan state query NODE-B@ NULLABLE:NONE CLOSED {: r:^ :}
    r RELATION-EMPTY? if
       plan r RELATION-WHERE @ plan TEXTS s" false" TEXT-REL +CONDITION
    then r ;
@@ -501,9 +508,9 @@ private
    plan PLAN-SOLUTION-READS @ {: reads:^ :}
    plan AL 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
-   plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
+   plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan query NEW-SOLUTION-READS plan PLAN-SOLUTION-READS !
-   plan query plan query SOLUTIONS outer NULL-PTR plan query NAMES false
+   plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
       SELECTED drop {: t:^ cols:^ :}
    plan query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    plan POP-LEVEL  whole plan PLAN-WHOLE !
@@ -519,7 +526,7 @@ private
    state SYNTAX-ROOT @ {: query:n :}
    state query NODE-K {: kind:n :}
    query plan PLAN-NODE !
-   plan EDGE-SELECT query NULL-PTR NULL-PTR PUSH-LEVEL
+   plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    \ A fixed read, counted first: a rejection points at what to cut.
    kind N-SELECT = if plan +READ then
    plan query NEW-SOLUTION-READS plan PLAN-SOLUTION-READS !
@@ -751,7 +758,7 @@ private
    al NEW-CURSORS plan PLAN-CURSORS !
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !  -1 plan PLAN-WHOLE !
    NULL-PTR plan PLAN-LOWER !
-   NULL-PTR plan PLAN-COLLECTED !
+   NULLABLE:NONE plan PLAN-COLLECTED !
    NULLABLE:NONE plan PLAN-GRAPHS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
