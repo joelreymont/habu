@@ -1611,6 +1611,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'},'v':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
    HOLDS ;
 
+: ON-SIBLINGS-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a SIBLING-STORE a TIMES-ON ;
+
+\ A copy of a merged value reads the stand's column of it: the stand writes
+\ the merge's two COALESCEs once, beside the two the last join tests.
+: COPIED-ONCE ( -- )
+   s" SELECT ?s ?y ?a WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?x } OPTIONAL { ?s t:90 ?x } OPTIONAL { ?s t:91 ?x } BIND(?x AS ?a) BIND(CONCAT(STR(?x),STR(?a)) AS ?y) }"
+   s" COALESCE(" 4
+   s" {'head':{'vars':['s','y','a']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'y':{'type':'literal','value':'urn:test:7urn:test:7'},'a':{'type':'uri','value':'urn:test:7'}},{'s':{'type':'uri','value':'urn:test:3'},'y':{'type':'literal','value':'urn:test:11urn:test:11'},'a':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'y':{'type':'literal','value':'urn:test:10urn:test:10'},'a':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
+   [: ON-SIBLINGS-IN ;] ARENA:WITH ;
+
 \ Patterns of one subject read its row once where the source's subject
 \ column is unique, while the FROM holds that row.
 : SUBJECT-ROWS ( -- )
@@ -6400,7 +6411,7 @@ TYPED-VARIABLE DRAWS PROP:config
    MISSING-ROWS
    SCOPE-READS SCOPE-JOINS SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
-   NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
+   NULL-TESTS PRESENT-TESTS SHARED-ROWS MET-AGAIN COPIED-ONCE SUBJECT-ROWS FILTERS FILTER-EQUALITIES DECIDED-EQUALS DECIDED-INS
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS

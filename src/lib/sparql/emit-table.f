@@ -851,6 +851,52 @@ STRUCTURE chain DERIVE addr
       cols i VEC:AT {: c:^ :} plan c alias c SET-COLUMN
    loop ;
 
+\ Whether b holds sql, spread sp and shape x, which decide the column
+\ +COLUMN writes; a copy holds those of the binding it copies.
+: COLUMN-OF? ( ^binding ^rel ^spread n -- bool )
+   {: b:^ sql:^ sp:^ x:n :}
+   b BINDING-SQL @ sql = b BINDING-SPREAD @ sp = and
+   b BINDING-SHAPE @ x = and ;
+
+\ Whether binding k of bs holds an earlier binding's column.
+: REPEATS? ( ^VEC:vector<binding> n -- bool )
+   {: bs:^ k:n :}
+   bs k VEC:AT {: b:^ :}
+   k 0 ?do
+      bs i VEC:AT {: c:^ :}
+      b c BINDING-SQL @ c BINDING-SPREAD @ c BINDING-SHAPE @ COLUMN-OF?
+      if true unloop exit then
+   loop false ;
+
+\ +SELECT-LIST less the columns of the bindings REPEATS? finds.
+: +SELECT-ONCE ( ^plan ^rel ^relation -- )
+   {: plan out:^ r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   out s" SELECT" +SQL
+   bs VEC:COUNT 0 ?do
+      bs i REPEATS? 0= if
+         i 0<> if out s" ," +SQL then
+         bs i VEC:AT {: b:^ :} plan out b b BINDING-SHAPE @ +COLUMN
+      then
+   loop ;
+
+\ RELABEL for a table +SELECT-ONCE wrote: a binding REPEATS? finds takes
+\ the column of the earlier binding it repeats.
+: RELABEL-ONCE ( ^plan str ^VEC:vector<binding> -- )
+   {: plan alias:str cols:^ :}
+   cols VEC:COUNT {: n:n :}
+   n 0 ?do
+      cols i REPEATS? 0= if
+         cols i VEC:AT {: c:^ :}
+         c BINDING-SQL @ {: sql:^ :} c BINDING-SPREAD @ {: sp:^ :}
+         c BINDING-SHAPE @ {: x:n :}
+         plan c alias c SET-COLUMN
+         n i 1+ ?do
+            cols i VEC:AT {: k:^ :} k sql sp x COLUMN-OF? if k c TAKE then
+         loop
+      then
+   loop ;
+
 \ Appends ` x`, where named ` x AS aK`, for each of the plan's aggregates,
 \ after a comma where a column precedes it.
 : +AGGREGATE-COLUMNS ( ^plan ^rel bool bool -- )
@@ -891,24 +937,24 @@ STRUCTURE chain DERIVE addr
    IN-STATEMENT
    plan TEXTS name TEXT-REL ;
 
-\ Appends `SELECT` r's bindings, with grouped the plan's aggregates, then
-\ r's FROM and WHERE.
+\ Appends `SELECT` r's bindings, each column once, with grouped the plan's
+\ aggregates, then r's FROM and WHERE.
 : +ROWS ( ^plan ^rel ^relation bool -- )
    {: plan out:^ r:^ grouped:bool :}
-   plan out r +SELECT-LIST
+   plan out r +SELECT-ONCE
    grouped if
       plan out r RELATION-BINDINGS @ VEC:COUNT 0<> true +AGGREGATE-COLUMNS
    then
    plan out r +FROM-WHERE ;
 
-\ r becomes derived table t under a new alias, its bindings t's columns,
-\ which copy nothing; with grouped, the plan's aggregates too. The alias.
+\ r becomes derived table t, as +ROWS writes it, under a new alias, its
+\ bindings t's columns copying nothing, with grouped the aggregates; the alias.
 : +TABLED ( ^plan ^relation ^rel bool -- str )
    {: plan r:^ t:^ grouped:bool :}
    r RELATION-BINDINGS @ {: cols:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: alias:str :}
-   plan alias cols RELABEL
+   plan alias cols RELABEL-ONCE
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: b:^ :}
       0 b BINDING-SQL @ REL-COPIES! 0 b BINDING-SPREAD @ SET-PART-COPIES
