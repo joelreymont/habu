@@ -14,10 +14,9 @@ require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/span.f
 require src/lib/memory.f
-require src/lib/process.f
-HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
 require src/lib/task.f
-require src/lib/test/ending.f
+require src/lib/time.f
+require src/lib/adt/result.f
 require src/lib/fd.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
@@ -46,8 +45,8 @@ TYPED-VARIABLE BIG-BODY SPAN:span<u8>
 variable FEED-FD                  \ the descriptor the reader is bound to
 create FEED-BUF PATH-CAP allot
 variable FEED-U                   \ the path in FEED-BUF, the file FEED-WITH writes
-variable CHILD-FD                 \ the pipe end a forked writer writes
-variable CHILD-CODE
+TASK:MIN-STACK TASK:TASK WRITER   \ the task at the reader's pipe's other end
+variable WRITE-FD                 \ the pipe end a writer writes
 
 
 : BIND-ON ( fd n -- )
@@ -107,32 +106,28 @@ variable CHILD-CODE
    loop
    true ;
 
-\ Windows has no fork: the cases that fork a writer are off there.
-HB-TARGET-WINDOWS? 0= [if]
-: CHILD-EXIT ( n -- )
-   s" " swap die ;
+\ WRITER's body: the part, then the pipe's end closed however the part ends.
+: WRITE-PART ( [ -- ] -- )
+   [: WRITE-FD @ close ;] finally
+   0 TASK:RETURN ;
 
-\ The rest of a forked child's life: its part runs under catch, and the exit
-\ code is 1 for a throw, else the code the part chose.
-: IN-CHILD ( [ -- ] -- )
-   catch {: code:n :}
-   code 0<> if 1 CHILD-EXIT then
-   CHILD-CODE @ CHILD-EXIT ;
-
-\ Runs a writer part in a forked child on a fresh pipe and opens the reader on
-\ the read end; the child's pid comes back for the case to reap.
-: FORKED ( [ -- ] -- pid )
-   {: part :}
+\ Runs a writer's body in WRITER on a fresh pipe and opens the reader on the
+\ read end.
+: WRITER-START ( [ -- ] -- )
+   {: body :}
    FD:PIPE-PAIR {: r:fd w:fd :}
-   w FD>N CHILD-FD !
-   0 CHILD-CODE !
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if r FD>N close part IN-CHILD then
-   w FD>N close
+   w FD:FD-NOSIGPIPE!
+   w FD>N WRITE-FD !
    r FD>N FEED-FD !
    r MAX-BODY BIND-ON
-   pid ;
-[then]
+   body WRITER TASK:ACTIVATE ;
+
+\ 0 once WRITER wrote its whole part, else what it threw.
+: WRITER-JOIN ( -- n )
+   WRITER TASK:JOIN MATCH result
+      ok OF ENDOF
+      err OF ENDOF
+   ;MATCH ;
 
 
 9 constant TAB-BYTE
@@ -530,32 +525,32 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 
 
 
-\ Off on Windows: each forks its writer, and Windows has no fork.
-HB-TARGET-WINDOWS? 0= [if]
+TYPED-VARIABLE BIG-SENT SPAN:span<u8>       \ BIG-WRITER's body, while TEST-BIG runs
+
 : BIG-WRITER ( -- )
-   CHILD-FD @ >FD s\" Content-Length: 1048576\r\n\r\n" WRITE-FULL
-   CHILD-FD @ >FD BIG-BODY @ $ WRITE-FULL
-   CHILD-FD @ >FD s\" Content-Length: 2\r\n\r\n{}" WRITE-FULL ;
+   WRITE-FD @ >FD s\" Content-Length: 1048576\r\n\r\n" WRITE-FULL
+   WRITE-FD @ >FD BIG-SENT @ $ WRITE-FULL
+   WRITE-FD @ >FD s\" Content-Length: 2\r\n\r\n{}" WRITE-FULL ;
 
 \ A body far longer than the pipe and the reader's buffer, from a writer that
 \ blocks, then a message after it.
 : TEST-BIG ( -- )
-   BIG-BODY @ PATTERN!
-   [: BIG-WRITER ;] FORKED {: pid:pid :}
-   0 BIG-BODY @ FILL
+   BIG BYTES-ALLOC-LEN ALLOC-SPAN BIG-SENT !
+   BIG-SENT @ PATTERN!
+   [: [: BIG-WRITER ;] WRITE-PART ;] WRITER-START
    NEXT-LEN BIG T=
    R BIG-BODY @ BODY
    BIG-BODY @ PATTERN? TTRUE
    NEXT-LEN 2 T=  2 BODY$ s" {}" T$=
    NEXT-LEN -1 T=
    DONE
-   s" big writer" s" " s" "
-   pid PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED= ;
+   WRITER-JOIN 0 T=
+   BIG-SENT @ FREE-SPAN ;
 
 
 : PIECE ( str -- )
    {: s:str :}
-   CHILD-FD @ >FD s WRITE-FULL
+   WRITE-FD @ >FD s WRITE-FULL
    PIECE-MS >MS TASK:SLEEP ;
 
 : PIECE-WRITER ( -- )
@@ -567,18 +562,12 @@ HB-TARGET-WINDOWS? 0= [if]
 
 \ A header and body arriving in pieces, each its own read.
 : TEST-PIECES ( -- )
-   [: PIECE-WRITER ;] FORKED {: pid:pid :}
+   [: [: PIECE-WRITER ;] WRITE-PART ;] WRITER-START
    NEXT-LEN 3 T=
    3 BODY$ s" abc" T$=
    NEXT-LEN -1 T=
    DONE
-   s" piece writer" s" " s" "
-   pid PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED= ;
-[then]
-HB-TARGET-WINDOWS? [if]
-: TEST-BIG ( -- ) ;
-: TEST-PIECES ( -- ) ;
-[then]
+   WRITER-JOIN 0 T= ;
 
 
 : FRESH-NEXT ( -- )
@@ -644,7 +633,7 @@ TYPED-VARIABLE PAD-LEN len
    SMALL $ STR:DATA u >str ;
 
 : NO-READER ( -- )
-   CHILD-FD @ >FD s" lost" SEND ;
+   WRITE-FD @ >FD s" lost" SEND ;
 
 \ The exact header and body, an empty body, a body built in SB, read back by a
 \ reader. A pipe with no reader, SIGPIPE disarmed: E-FS-IO.
@@ -669,7 +658,7 @@ TYPED-VARIABLE PAD-LEN len
    FD:PIPE-PAIR {: r2:fd w2:fd :}
    w2 FD:FD-NOSIGPIPE!
    r2 FD>N close
-   w2 FD>N CHILD-FD !
+   w2 FD>N WRITE-FD !
    [: NO-READER ;] E-FS-IO TTHROWSQ
    w2 FD>N close ;
 

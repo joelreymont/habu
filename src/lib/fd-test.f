@@ -16,9 +16,8 @@ require src/lib/span.f
 require src/lib/memory.f
 require src/lib/process.f
 require src/lib/time.f
-\ Windows has no fork.
-HB-TARGET-WINDOWS? 0= [if] require src/lib/process-fork.f [then]
-require src/lib/process-argv.f
+require src/lib/spawn.f
+require src/lib/fmt.f
 require src/lib/test/ending.f
 require src/lib/fd.f
 require src/lib/fs-mutate.f
@@ -28,6 +27,7 @@ require src/lib/ffi-abi.f
 require src/lib/test/fd-limit.f
 require src/lib/os-file.f
 require src/lib/adt/result.f
+require src/lib/fd-fixture.f
 \ Windows' engine builds in no profiler.
 HB-TARGET-WINDOWS? 0= [if] require src/habu/profiler.f [then]
 
@@ -35,6 +35,7 @@ package FD-TEST
 using FD
 using SPAN
 using MEM
+using FD-FIXTURE
 
 \ Windows has no process-wide symbols.
 HB-TARGET-WINDOWS? 0= [if]
@@ -42,26 +43,23 @@ PROCESS-SYMBOLS
 FUNCTION: KQUEUE-CALL kqueue ( -- i32 ) ;FUNCTION
 [then]
 
-$400000 constant PAYLOAD          \ 4 MiB: past any default pipe and Linux's pipe-max-size
-251 constant PATTERN-MOD          \ prime, so no power-of-two chunk realigns the pattern
-200 constant READER-DELAY-MS      \ then how long it holds back, the writer blocked and the storm on
+$10000 constant PIECE             \ WRITER's writes
 1000000 constant STORM-LIMIT      \ profiler samples allowed; no case comes near it
 -1 constant FULL-MARK             \ OUTCOME's answer for `full`
-2 constant CHILD-MISMATCH         \ a forked reader's exit code when the bytes are wrong
 29 constant ESPIPE                \ the same number on Linux and macOS
 
 TYPED-VARIABLE SRC SPAN:span<u8>
 TYPED-VARIABLE DST SPAN:span<u8>
 16 SPAN-BUFFER: SMALL
-variable CHILD-FD                 \ the pipe end a forked child works on
-variable CHILD-CODE               \ the exit code a child's part chose
+TASK:MIN-STACK TASK:TASK PEER     \ the task at a pipe's other end
+variable PEER-FD                  \ the end PEER works on and closes
 variable ERR-FD                   \ the descriptor a word run under catch uses
 variable UNTIL-AT                 \ deadline used by caught bounded-write cases
 variable FLAG-IN                  \ the SIGPIPE flag WITH-NOSIGPIPE's quotation read
 variable WROTE-IN                 \ WROTE>N of a write WITH-NOSIGPIPE's quotation tried
-1 TYPED-BUFFER NO-ENV ^u8      \ a NULL slot: the exec'd child's empty environment
 $40 constant SOFT-LIMIT           \ the descriptor limit the exhaustion case sets
 0 constant F-DUPFD                \ the same number on Linux and macOS
+1 constant F-GETFD                \ the same number on Linux and macOS
 SOFT-LIMIT TYPED-BUFFER FILLER n
 variable FILLED                   \ FILLER's descriptors still open
 
@@ -71,48 +69,51 @@ variable FILLED                   \ FILLER's descriptors still open
       eof OF ENDOF
    ;MATCH ;
 
-: PATTERN! ( SPAN:span<u8> -- )
-   $ {: s:str :}
-   s STR:LEN 0 ?do i PATTERN-MOD mod >U8 s STR:DATA i + c! loop ;
+\ Starts PEER on a pipe end it closes when it ends, however it does.
+: PEER-START ( fd [ -- ] -- )
+   {: f:fd body :}
+   f FD>N PEER-FD !
+   body PEER TASK:ACTIVATE ;
 
-: PATTERN? ( SPAN:span<u8> -- bool )
-   $ {: s:str :}
-   s STR:LEN 0 ?do s STR:DATA i + c@ i PATTERN-MOD mod <> if false unloop exit then loop
-   true ;
+: PEER-CLOSE ( -- )
+   PEER-FD @ close ;
 
-: CHILD-EXIT ( n -- )
-   s" " swap die ;
+\ 0 once PEER's part went as it should, else its answer or what it threw.
+: PEER-JOIN ( -- n )
+   PEER TASK:JOIN MATCH result
+      ok OF ENDOF
+      err OF ENDOF
+   ;MATCH ;
 
-\ The rest of a forked child's life: its part runs under catch, and the exit
-\ code is PROCESS:EXIT-RC's for a throw, else the code the part chose.
-: IN-CHILD ( [ -- ] -- )
-   catch {: code:n :}
-   code 0<> if code 1 PROCESS:EXIT-RC CHILD-EXIT then
-   CHILD-CODE @ CHILD-EXIT ;
+\ One write of PAYLOAD would leave a host free to hand a single read all of it.
+: WRITE-PIECES ( -- )
+   SRC @ $ STR:DATA {: data:^ :}
+   PAYLOAD 0 ?do
+      PEER-FD @ >FD data i + PIECE >str WRITE-FULL
+   PIECE +loop ;
 
 : WRITER ( -- )
-   CHILD-FD @ >FD SRC @ $ WRITE-FULL
-   0 CHILD-CODE ! ;
-
-\ Waits for the writer's first bytes, so the writer is about to block on a full
-\ pipe, then leaves it blocked for READER-DELAY-MS while the storm lands.
-: HOLD-BACK ( -- )
-   CHILD-FD @ >FD TIME:FOREVER PROCESS:POLL-IN-OR-TIMEOUT drop
-   READER-DELAY-MS >MS TASK:SLEEP ;
-
-: DRAIN ( -- )
-   HOLD-BACK
-   CHILD-FD @ >FD DST @ READ-EXACT OUTCOME drop
-   0 CHILD-CODE ! ;
-
-: DELIVERED? ( -- bool )           \ the whole pattern, then end of file
-   CHILD-FD @ >FD DST @ READ-EXACT OUTCOME FULL-MARK <> if false exit then
-   DST @ PATTERN? 0= if false exit then
-   CHILD-FD @ >FD SMALL READ-EXACT OUTCOME 0= ;
+   [: WRITE-PIECES ;] [: PEER-CLOSE ;] finally
+   0 TASK:RETURN ;
 
 : SLOW-READER ( -- )
-   HOLD-BACK
-   DELIVERED? if 0 else CHILD-MISMATCH then CHILD-CODE ! ;
+   [: PEER-FD @ >FD DST @ DELIVERED? ;] [: PEER-CLOSE ;] finally
+   if 0 else 1 then TASK:RETURN ;
+
+\ This engine running a case of fd-fixture.f.
+: FIXTURE ( str -- PROCESS:request )
+   {: name:str :}
+   PROCESS:OWN-PATH PROCESS:NEW
+   s" --load" PROCESS:ARG
+   s" src/lib/fd-fixture.f" PROCESS:ARG
+   s" --" PROCESS:ARG
+   name PROCESS:ARG ;
+
+\ The request spawned with the pipe's read end as its stdin, closed here.
+: SPAWN-READER ( PROCESS:request fd -- pid )
+   {: r:fd :}
+   FD:STDIN r PROCESS:FD PROCESS:SPAWN
+   r FD>N close ;
 
 \ Reaps a held-back reader and answers its outcome. Its writer holds off
 \ SIGPIPE, closes its end and reaps the reader before it acts on its write, so
@@ -190,43 +191,36 @@ HB-TARGET-WINDOWS? [if]
    [: NONBLOCK-NEGATIVE ;] E-SPAN-LENGTH TTHROWSQ
    w FD>N close ;
 
-\ Windows has no fork, and no fcntl to read a descriptor's status flags.
+\ Windows has no fcntl to read a descriptor's status flags.
 HB-TARGET-WINDOWS? 0= [if]
 \ A bounded write empties its whole payload into a slow reader in order. The
 \ pipe is made nonblocking inside WRITE-FULL-UNTIL and returns to its original
 \ status flags afterwards, including after the short writes in this case. Once
-\ the reader is reaped, a throw from the write is rethrown.
+\ the reader is joined, a throw from the write is rethrown.
 : BOUNDED-SUCCESS ( -- )
    0 DST @ FILL
    FD:PIPE-PAIR {: r:fd w:fd :}
-   r FD>N CHILD-FD !
    w FD-FLAGS {: flags:n :}
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if w FD>N close [: SLOW-READER ;] IN-CHILD then
-   r FD>N close
    w FD:FD-NOSIGPIPE!
+   r [: SLOW-READER ;] PEER-START
    w FD>N ERR-FD !
    MEM-MAX-N UNTIL-AT !    \ the largest deadline: the reader sets the pace
    [: UNTIL-WRITE ;] catch {: code:n :}
    w FD-FLAGS {: after:n :}
    w FD>N close
-   pid REAP-READER {: oc :}
+   PEER-JOIN {: read:n :}
    code 0<> if code throw then
    after FD:O-NONBLOCK and flags FD:O-NONBLOCK and T=
-   s" bounded reader" s" " s" " oc 0 T-ENDING-EXITED= ;
+   read 0 T= ;
 
 \ The child keeps the read end open and never reads, until it is killed. The
 \ deadline must stop a large write after filling the pipe, with the original
 \ descriptor flags put back even as the operation throws.
-: NEVER-READ ( -- ) begin 10000 >MS TASK:SLEEP again ;
-
 : BOUNDED-TIMEOUT ( -- )
    FD:PIPE-PAIR {: r:fd w:fd :}
-   r FD>N CHILD-FD !
    w FD-FLAGS {: flags:n :}
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if w FD>N close [: NEVER-READ ;] IN-CHILD then
-   r FD>N close
+   s" /bin/sleep" PROCESS:NEW s" 60" PROCESS:ARG
+   r SPAWN-READER {: pid:pid :}
    w FD>N ERR-FD !
    mono-ns 30 1000000 * + UNTIL-AT !
    [: UNTIL-WRITE ;] E-FS-TIMEOUT TTHROWSQ
@@ -268,28 +262,14 @@ variable EVENT-ADD                \ the 8 bytes an eventfd write adds to its cou
    E-FS-TIMEOUT TTHROWSQ
    e close ;
 
-FUNCTION: PTRACE-CALL ptrace ( n n n n -- n )
-   1 VARIADIC
-;FUNCTION
-0 constant TRACE-ME               \ PTRACE_TRACEME
 17 constant TRACE-DETACH          \ PTRACE_DETACH
 24 constant TRACE-SYSCALL         \ PTRACE_SYSCALL
 $4200 constant TRACE-OPTIONS      \ PTRACE_SETOPTIONS
 1 constant MARK-SYSCALLS          \ PTRACE_O_TRACESYSGOOD, without which TRACE-INFO names no call
 $420E constant TRACE-INFO         \ PTRACE_GET_SYSCALL_INFO
-19 constant SIGSTOP
 -11 constant REJECTED-FULL        \ the kernel's answer for EAGAIN
 88 constant CALL-INFO-BYTES       \ a struct ptrace_syscall_info
 CALL-INFO-BYTES BUFFER: CALL-INFO
-
-: TRACE ( n pid n n -- )
-   {: request:n p:pid addr:n data:n :}
-   request p PID>N addr data PTRACE-CALL 0 < if E-PROC-WAIT throw then ;
-
-\ Stops the child here, traced by its parent.
-: TRACED ( -- )
-   TRACE-ME 0 >PID 0 0 TRACE
-   getpid >PID SIGSTOP PROCESS:KILL-RAW drop ;
 
 \ Runs the stopped child to its next system call's entry or exit: whether that
 \ is the exit of one that answered EAGAIN. An entry has the call's number there.
@@ -305,12 +285,9 @@ CALL-INFO-BYTES BUFFER: CALL-INFO
    FD:PIPE-PAIR {: r:fd w:fd :}
    w FD>N 4 w FD-FLAGS FD:O-NONBLOCK or fcntl 0 T=
    w SRC @ $ FD:TRY-WRITE {: filled:n :}
-   PROC-FORK:CHECKED {: p:pid :}
-   p PID>N 0= if
-      [: TRACED
-         w s" late" ms >MS TIME:DEADLINE WRITE-FULL-UNTIL
-         0 CHILD-CODE ! ;] IN-CHILD
-   then
+   s" late-writer" FIXTURE
+   ms FMT:INT$ PROCESS:ARG
+   FD:STDOUT w PROCESS:FD PROCESS:SPAWN {: p:pid :}
    w FD>N close
    p PROCESS:WAIT drop
    TRACE-OPTIONS p 0 MARK-SYSCALLS TRACE
@@ -438,69 +415,65 @@ TYPED-VARIABLE PFD pollfd
 
 : STDERR-MOVED ( -- ) FD:STDERR [: FD:STDERR! ;] REDIRECTED ;
 
-\ Windows has no fork, and its engine builds in no profiler.
-HB-TARGET-WINDOWS? 0= [if]
-\ A child writes PAYLOAD bytes and exits. One raw read comes back short - the
-\ premise - and READ-EXACT fills the rest across many more short reads; the end
-\ of file then lands on the boundary.
+\ PEER writes PAYLOAD bytes and closes its end. One raw read comes back short -
+\ the premise - and READ-EXACT fills the rest across many more short reads; the
+\ end of file then lands on the boundary.
 : EXACT-OVER-SHORT-READS ( -- )
    0 DST @ FILL
    FD:PIPE-PAIR {: r:fd w:fd :}
-   w FD>N CHILD-FD !
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if r FD>N close [: WRITER ;] IN-CHILD then
-   w FD>N close
-   r FD>N DST @ read {: got:n :}
+   w FD:FD-NOSIGPIPE!
+   w [: WRITER ;] PEER-START
+   r FD>N DST @ OS-FILE:READ {: got:n :}
    got 0 > TTRUE
    got PAYLOAD < TTRUE
    r DST @ got SKIP READ-EXACT OUTCOME FULL-MARK T=
    DST @ PATTERN? TTRUE
    r SMALL READ-EXACT OUTCOME 0 T=
    r FD>N close
-   s" forked writer" s" " s" "
-   pid PROCESS:WAIT PROCESS:STATUS>ENDING 0 T-ENDING-EXITED= ;
+   PEER-JOIN 0 T= ;
+
+\ Windows' engine builds in no profiler.
+HB-TARGET-WINDOWS? 0= [if]
+\ A reader that takes one byte, which the writer's first bytes bring, leaves the
+\ writer blocked for 200 ms, then drains the pipe.
+: DRAINER ( -- PROCESS:request )
+   s" /bin/sh" PROCESS:NEW
+   s" -c" PROCESS:ARG
+   s" exec >/dev/null; dd bs=1 count=1 2>/dev/null; sleep 0.2; exec cat"
+   PROCESS:ARG ;
 
 \ The premise of WRITE-FULL's case: with the storm landing on a write blocked by
 \ a full pipe, one raw write of PAYLOAD comes back short.
 : SHORT-WRITE-PREMISE ( -- )
-   0 DST @ FILL
    FD:PIPE-PAIR {: r:fd w:fd :}
-   r FD>N CHILD-FD !
-   STORM-LIMIT prof-on
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if w FD>N close [: DRAIN ;] IN-CHILD then
-   r FD>N close
+   DRAINER r SPAWN-READER {: pid:pid :}
    w FD:FD-NOSIGPIPE!
+   STORM-LIMIT prof-on
    w FD>N SRC @ $ write {: wrote:n :}
    prof-off
    w FD>N close
    pid REAP-READER {: oc :}
    wrote 0 > TTRUE
    wrote PAYLOAD < TTRUE
-   s" forked reader" s" " s" " oc 0 T-ENDING-EXITED= ;
+   s" storm reader" s" " s" " oc 0 T-ENDING-EXITED= ;
 
-\ The same storm and the same held-back reader: WRITE-FULL meets the short
+\ The same storm and a reader that holds back as long: WRITE-FULL meets the short
 \ writes the premise proved, and the reader gets every byte in order, then the
 \ end of file.
 : FULL-WRITE-UNDER-STORM ( -- )
-   0 DST @ FILL
    FD:PIPE-PAIR {: r:fd w:fd :}
-   r FD>N CHILD-FD !
-   STORM-LIMIT prof-on
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if w FD>N close [: SLOW-READER ;] IN-CHILD then
-   r FD>N close
+   s" slow-reader" FIXTURE r SPAWN-READER {: pid:pid :}
    w FD:FD-NOSIGPIPE!
    w FD>N ERR-FD !
+   STORM-LIMIT prof-on
    [: FULL-WRITE ;] catch {: code:n :}
    prof-off
    w FD>N close
    pid REAP-READER {: oc :}
    code 0<> if code throw then
-   s" forked reader" s" " s" " oc 0 T-ENDING-EXITED= ;
+   s" storm reader" s" " s" " oc 0 T-ENDING-EXITED= ;
 [then]
 HB-TARGET-WINDOWS? [if]
-: EXACT-OVER-SHORT-READS ( -- ) ;
 : SHORT-WRITE-PREMISE ( -- ) ;
 : FULL-WRITE-UNDER-STORM ( -- ) ;
 [then]
@@ -579,32 +552,22 @@ HB-TARGET-WINDOWS? [if]
 : RESIZE-NEGATIVE ( -- )
    ERR-FD @ >FD -1 RESIZE ;
 
-\ Windows has no fork or execve.
+\ Windows has no fcntl to read a descriptor's flags.
 HB-TARGET-WINDOWS? 0= [if]
-\ The rest of a forked child's life: a minute's sleep, outliving the case.
-: SLEEPER ( -- )
-   PROC-ARGV-RESET
-   s" 60" PROC-ARGV+
-   s" /bin/sleep" PROC-ARGV-PREPARE 0 NO-ENV execve drop
-   E-PROC-SPAWN throw ;
+: CLOSES-ON-EXEC ( fd -- )
+   FD>N F-GETFD 0 fcntl FD-CLOEXEC and FD-CLOEXEC T= ;
 
-\ Exec closes the child's write ends, w and its copy: a kept one holds the poll
-\ until the sleep exits a minute later, so the ending is an exit, not the kill.
+\ The marks are read, not a child's descriptors: a spawned child closes every
+\ one its request does not place, marked or not.
 : PIPE-CLOSES-ON-EXEC ( -- )
-   NULL-PTR 0 NO-ENV !
    FD:PIPE {: r:fd w:fd :}
    w FD:DUPLICATE {: copy:fd :}
-   PROC-FORK:CHECKED {: pid:pid :}
-   pid PID>N 0= if [: SLEEPER ;] IN-CHILD then
-   w FD>N close
-   copy FD>N close
-   r TIME:FOREVER PROCESS:POLL-IN COUNT>N {: ready:n :}
-   ready 1 T=
-   ready 1 = if r SMALL READ-EXACT OUTCOME 0 T= then
+   r CLOSES-ON-EXEC
+   w CLOSES-ON-EXEC
+   copy CLOSES-ON-EXEC
    r FD>N close
-   pid PROCESS:SIGKILL PROCESS:KILL-RAW RC>N 0 T=
-   s" exec'd sleeper" s" " s" "
-   pid PROCESS:WAIT PROCESS:STATUS>ENDING PROCESS:SIGKILL T-ENDING-SIGNALED= ;
+   w FD>N close
+   copy FD>N close ;
 [then]
 HB-TARGET-WINDOWS? [if]
 : PIPE-CLOSES-ON-EXEC ( -- ) ;
@@ -860,6 +823,7 @@ HB-TARGET-WINDOWS? [if]
 
 MAIN
 
+;using
 ;using
 ;using
 ;using
