@@ -791,10 +791,14 @@ RECORD-CAP BUFFER: WARM-RECORD   variable WARM-RECORD-U
    [: s" : FOB-DEAD ( -- ) FILE-OBJECTS-FACTS:FAIL 2 drop ;" evaluate-closed ;]
    catch s" dead: " CODE. ;
 
-\ An import of ptr-cell! keeps its cell-width rule; its effect alone, ( a ^a -- ), admits a ^u8.
+\ An import of ptr-cell! keeps its cell-width rule, called bare or qualified; its effect alone, ( a ^a -- ), admits a ^u8.
 : FACTS-IMPORT ( -- )
-   [: s" package FILE-OBJECTS-IMPORT private EXPORT BOOT:ptr-cell! : PUT ( u8 ^u8 -- ) ptr-cell! ; ;package" evaluate-closed ;]
-   catch s" import: " CODE. ;
+   [: s" package FILE-OBJECTS-IMPORT public EXPORT BOOT:ptr-cell! ;package : FOB-CELL ( n ^n -- ) FILE-OBJECTS-IMPORT:ptr-cell! ;" evaluate-closed ;]
+   catch s" import: " CODE.
+   [: s" package FILE-OBJECTS-IMPORT private : PUT ( u8 ^u8 -- ) ptr-cell! ; ;package" evaluate-closed ;]
+   catch s" bare: " CODE.
+   [: s" : FOB-QUALIFIED ( u8 ^u8 -- ) FILE-OBJECTS-IMPORT:ptr-cell! ;" evaluate-closed ;]
+   catch s" qualified: " CODE. ;
 
 \ FOB-AFTER, once it compiles, is the program's entry.
 \ The rejections come after the write: a rejected definition fails the build (STOP-BODY).

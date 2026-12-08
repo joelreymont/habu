@@ -22055,12 +22055,11 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
 defer NAMED-OPERAND-XT ( -- )
 
 
-\ A qualified token keeps its symbol but no identity: both compilers match an
+\ A qualified token keeps the identity an alias does: both compilers match an
 \ operator row on the bare spelling alone.
 : TOK-IDENTITY ( n str -- n )
    {: sym:n s:str :}
-   s CHECKER-QUALIFIED? IF 0 EXIT THEN
-   sym CTL-FLAGS-SYM CTL-IDENTITY and ;
+   sym CTL-FLAGS-SYM  s CHECKER-QUALIFIED? IF ALIAS-CTL THEN  CTL-IDENTITY and ;
 
 
 \ ---- the items of a built definition -----------------------------------------

@@ -449,7 +449,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 : CHECK-E ( -- )
    s" E" WHICH!
    s\" after: 0\n" E-LINE  s\" wrap: 0\n" E-LINE  s\" Hi\n" E-LINE  s\" after ran\n" E-LINE
-   s\" misuse: 70\n" E-LINE  s\" dead: 70\n" E-LINE  s\" import: 70\n" E-LINE
+   s\" misuse: 70\n" E-LINE  s\" dead: 70\n" E-LINE  s\" import: 0\n" E-LINE  s\" bare: 70\n" E-LINE  s\" qualified: 70\n" E-LINE
    s" the misuse rejection names TAKE" LABEL
    ERR-E ERR-E-U @ >str s" error[E-MISMATCH]" STR:CONTAINS? TTRUE
    ERR-E ERR-E-U @ >str s" `FILE-OBJECTS-FACTS:TAKE`" STR:CONTAINS? TTRUE
