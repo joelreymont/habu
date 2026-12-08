@@ -6054,18 +6054,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s"  GROUP BY " 6
    s" {'head':{'vars':['o']},'results':{'bindings':[{},{'o':{'type':'uri','value':'urn:test:1'}},{'o':{'type':'uri','value':'urn:test:2'}},{'o':{'type':'literal','value':'Lathe'}}]}}"
    TIMES
-   \ A branch binding ?p to a constant alone on its table probes for one
-   \ row of it; one with none at run time, as t:80 of t:5, answers none.
+   \ A source binding ?p to a constant probes for one row of it, the two
+   \ of table node each; one with none at run time, as t:80 of t:5,
+   \ answers none.
    s" SELECT DISTINCT ?p WHERE { ?s ?p ?o } ORDER BY ?p"
-   s" EXISTS (" 2
+   s" EXISTS (" 4
    s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'}},{'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'}},{'p':{'type':'uri','value':'urn:test:20'}},{'p':{'type':'uri','value':'urn:test:21'}},{'p':{'type':'uri','value':'urn:test:22'}},{'p':{'type':'uri','value':'urn:test:25'}},{'p':{'type':'uri','value':'urn:test:26'}},{'p':{'type':'uri','value':'urn:test:30'}},{'p':{'type':'uri','value':'urn:test:31'}},{'p':{'type':'uri','value':'urn:test:70'}},{'p':{'type':'uri','value':'urn:test:71'}},{'p':{'type':'uri','value':'urn:test:80'}},{'p':{'type':'uri','value':'urn:test:85'}}]}}"
    TIMES
    s" SELECT DISTINCT ?p WHERE { t:5 ?p ?o }"
-   s" EXISTS (" 2
+   s" EXISTS (" 4
    s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#type'}},{'p':{'type':'uri','value':'urn:test:20'}}]}}"
    TIMES
    s" SELECT DISTINCT ?p WHERE { ?s ?p ?o } ORDER BY ?p LIMIT 3 OFFSET 10"
-   s" EXISTS (" 2
+   s" EXISTS (" 4
    s" {'head':{'vars':['p']},'results':{'bindings':[{'p':{'type':'uri','value':'urn:test:71'}},{'p':{'type':'uri','value':'urn:test:80'}},{'p':{'type':'uri','value':'urn:test:85'}}]}}"
    TIMES ;
 
