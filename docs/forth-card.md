@@ -134,7 +134,8 @@ and a field typed with `q` takes only pointers made there.
   line is `split-str` reads it as `^u8 n`. Unmarked, `s" a" STR:LTRIM` passes
   (forth.md **Types**).
 - A word reads bytes as `str` and writes them into a `^VEC:vector<u8>`; a
-  row never says `^u8 n`.
+  row never says `^u8 n`. A pointer with an offset or an index is not a
+  span; a block of cells or points is one, and passes as `str`.
 - A cell address is `^a`, `n` only a genuine scalar.
   `^a` needs a body that keeps the pointee parametric — a `^` local admits
   `@` and `!`, but reading the cell specialises `a`; read it as a number and
