@@ -310,12 +310,19 @@ process exits, so what ran leaves nothing behind, and its verdict is the load's.
   whether a quotation acts. The engine's image keeps one that acts only where no
   check runs it: the program's entry, the profiler and the linker's exit.
 - **A top-level word runs only when it does not act, takes no unknown value and
-  was not rejected.** Otherwise the checker applies its type and its outputs are
-  unknown; a tick of a word that acts is unknown too. When a word that does not
-  run may define a name, load a file, move the source root or read text of a
-  length only a run can tell, the check stops there and says why.
-- **An immediate word that acts is not run in a body**: it adds nothing to the
-  body, so the definition is checked whole.
+  was not rejected.** Before any definition was rejected the check stops at a
+  word that does not run, unless it reads no text after it and nothing but
+  blanks, comments and `;package` is left after it: a word that ran after it
+  could read what it did not write.
+  After a rejected definition the load has ended with 70, and the check reads
+  on to list later rejections: the checker applies the word's type and its
+  outputs are unknown; a tick of a word that acts is unknown too. When a word
+  that does not run may define a name, load a file, move the source root or
+  read text of a length only a run can tell, the check stops there and says
+  why.
+- **An immediate word that acts is not run in a body**: before any rejection
+  the check stops at it; after one it adds nothing to the body, so the
+  definition is checked whole.
 - **After a word was not run, memory may differ from the load's**, so a throw
   from a later top-level word is no verdict: that word counts as not run.
 

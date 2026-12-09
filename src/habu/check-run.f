@@ -5,7 +5,8 @@
 \
 \   OFF       every load and build: the interpreter reads STATE and nothing else
 \   EXACT     everything so far ran as the load runs it
-\   LOOSE     some word did not run, so memory may differ from the load's
+\   LOOSE     some word did not run after a rejected definition, or as the
+\             program's last step, so memory may differ from the load's
 \   ENDED     the program's end was reached, or a stop was recorded
 \
 \   READ      the interpreter reads source
@@ -39,6 +40,9 @@
 \                   returns
 \   EXACT, LOOSE    a step that may not run, and LOOSE
 \                   its type tells what it does
+\   EXACT           as above, with no definition ENDED           as a step only
+\                   rejected and a step left                     whose run tells
+\                   after its token
 \   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
 \                   only its run tells                           70 if REJECTED,
 \                                                                else 1
@@ -74,6 +78,18 @@
 \                   RUN or OWN                                   whose run tells
 \   LOOSE           a rejection's end elsewhere  -               the load's
 \   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED
+\
+\ The check reads on past a step that does not run only after a rejected
+\ definition, where the load has ended with 70 and what follows only adds
+\ rejections, or when its word reads no text after it and no step is left after
+\ it, the rest of every input being blanks, comments and `;package`: any word
+\ that runs after it may read what the skipped word did not write, and a word
+\ that reads text may take a comment's first token, so the load reads the rest
+\ as code. A program that writes memory it does not own, the reader's included,
+\ may change what the check relies on, so the check claims nothing for it. No run of a word the program loaded is left
+\ to go on after such a step either: a skip inside one stops the check first,
+\ as the text it reads is not the program's own, or its run loads source, so
+\ its type does not tell what it does, or a loader hook holds it.
 \
 \ A step may run when its word does not act, was not rejected in this load and
 \ takes no unknown cell, and, in LOOSE, when its run reaches no word the program
@@ -136,6 +152,10 @@ EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:SYM.VIS
 EXPORT REJECTION:LOADER
 EXPORT REJECTION:LINK@
+EXPORT REJECTION:FRAME@
+EXPORT REJECTION:OUTER
+EXPORT REJECTION:EVAL-TOP
+EXPORT REJECTION:INPUT-END
 EXPORT REJECTION:FRAME-BYTES$
 EXPORT REJECTION:FRAME-FILE$
 EXPORT CHECK:REC-HOME-SYM
@@ -249,6 +269,12 @@ variable MARKS-CAP
    0  facts CTL-PARSES CTL-READS-MORE or and 0= ;
 
 : READS ( -- n bool ) STEP-SYM @ STEP-FACTS @ READS-OF ;
+
+\ Whether word sym with facts may read text after its token: a `parses:` or
+\ `parses-through:` declaration, or a read its facts carry.
+: PARSES? ( n n -- bool ) {: sym:n facts:n :}
+   sym PDECL-FIND {: cnt:n ends:str kept:bool :}
+   kept  facts CTL-PARSES CTL-CREATES or CTL-READS-MORE or and 0<>  or ;
 
 \ What only the run of word sym, with facts and leaving left cells (-1: its
 \ effect does not count them), tells; empty when its type tells all a skip needs.
@@ -450,10 +476,56 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    s" reads source a word that did not run may have written"
    after file bytes 0 STOPPED ;
 
-\ Leaves EXACT at the skip of sym; inside a run whose type does not tell what it
-\ does, or any run while a loader hook holds a word HOOKED answers, that run may
-\ decide by memory, so the check stops at that run's step.
-: LOOSEN ( n -- ) {: sym:n :}
+\ The first byte from p that is not blank, or e.
+: PAST-BLANKS ( ^u8 ^u8 -- ^u8 ) {: p:^ e:^ :}
+   p begin dup e < if dup c@ 33 < else false then while 1 + repeat ;
+
+\ The first blank byte from p, or e.
+: TOKEN-END ( ^u8 ^u8 -- ^u8 ) {: p:^ e:^ :}
+   p begin dup e < if dup c@ 32 > else false then while 1 + repeat ;
+
+\ The byte after the first c from p, or e.
+: PAST-BYTE ( ^u8 ^u8 n -- ^u8 ) {: p:^ e:^ c:n :}
+   p begin dup e < if dup c@ c <> else false then while 1 + repeat
+   dup e < if 1 + then ;
+
+\ Whether the text from p up to e holds no step of the program: blanks, `\`
+\ and `( … )` comments and `;package`, which only closes a package.
+: STEPLESS-TO? ( ^u8 ^u8 -- bool ) {: p:^ e:^ :}
+   p begin
+      e PAST-BLANKS {: q:^ :}
+      q e >= if true exit then
+      q e TOKEN-END {: z:^ :}
+      q  z q -  >str {: w:str :}
+      w s" \" STR:= if z e 10 PAST-BYTE else
+      w s" (" STR:= if z e 41 PAST-BYTE else
+      w s" ;package" STR:=CI 0= if false exit then  z
+      then then
+   again ;
+
+\ Whether the input each evaluate frame from fr outward interrupted holds no
+\ step from where it was read to.
+: SAVED-OUT? ( nullable<u8> -- bool ) {: fr :}
+   fr MATCH nullable
+      none OF true ENDOF
+      some OF {: f:^ :}
+         f EVAL-INP FRAME@  f EVAL-INE FRAME@  STEPLESS-TO? if f OUTER RECURSE else false then
+      ENDOF
+   ;MATCH ;
+
+\ Whether nothing of the program is left after the token t: the rest of the
+\ input and of every input below it holds no step.
+: READ-OUT? ( str -- bool ) {: t:str :}
+   t STR:DATA t STR:LEN +  INPUT-END @  STEPLESS-TO? 0= if false exit then
+   EVAL-TOP @ SAVED-OUT? ;
+
+\ Leaves EXACT at the skip of the step whose token is t, which sym causes for
+\ why. Inside a run whose type does not tell what it does, or any run while a
+\ loader hook holds a word HOOKED answers, that run may decide by memory, so the
+\ check stops at that run's step. With no definition rejected it stops at t
+\ unless t's word reads no text (parses is false: a word's declared reads are
+\ not its run's) and no step of the program is left after it.
+: LOOSEN ( str n n bool -- ) {: t:str sym:n why:n parses:bool :}
    STATE @ EXACT <> if exit then
    sym LOOSE-SYM !  LOOSE WHERE @ GO
    OWN-TEXT @ 0= if RUN-TOKEN @ s" " s" " UNREAD then
@@ -461,12 +533,14 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    what STR:LEN 0<> if
       UNTOLD-TOKEN @ sym EARLIER what UNTOLD-TOKEN @ s" " s" " 0 STOPPED
    then
-   RUN-TOKEN @ STR:LEN 0= if exit then
-   HOOKED {: hook:n :}
+   RUN-TOKEN @ STR:LEN 0<> if HOOKED else 0 then {: hook:n :}
    hook 0<> if
       RUN-TOKEN @ sym EARLIER hook HOOK-WHAT$ RUN-TOKEN @ s" " s" "
       hook STOPPED
-   then ;
+   then
+   REJECTED 0<> if exit then
+   parses 0=  t READ-OUT?  and if exit then
+   t sym why s" a check does not run" t s" " s" " 0 STOPPED ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
 \ Runs q, the step's word: its throw, and MAY-RUN, ITSELF, or REJECTS for a run

@@ -779,7 +779,9 @@ forth.md: **Errors**, **Integer arithmetic**.
   `SCRIPT-ARGV$` starts after `--`; a listed file still requires what it calls.
   `bin/hb --check` before those arguments loads the program without running
   what acts outside the process: status 0, or 70 for a rejected definition;
-  the load's ending for a throw or `die` before a word was skipped; or
+  the load's ending for a throw or `die` before a word was skipped;
+  `E-CHECK-STOPPED`, status 1, at a skipped word with no rejection before it
+  that reads text or has more than blanks, comments and `;package` after it; or
   `E-CHECK-STOPPED` where only a skipped word's run tells what follows, status
   70 after a rejected definition, else 1.
 

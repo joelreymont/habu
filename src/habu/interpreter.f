@@ -110,6 +110,7 @@ EXPORT CHECK:STEP-LEFT
 EXPORT CHECK:STEP-LOST
 EXPORT CHECK:STEP-RUNS
 EXPORT CHECK:CTL-ACTS
+EXPORT CHECK:CTL-FLAGS-SYM
 EXPORT CHECK-RUN:ON?
 EXPORT CHECK-RUN:LOOSE?
 EXPORT CHECK-RUN:LOOSEN
@@ -122,7 +123,9 @@ EXPORT CHECK-RUN:RAN
 EXPORT CHECK-RUN:LEFT-UNKNOWN
 EXPORT CHECK-RUN:VERDICT
 EXPORT CHECK-RUN:MAY-RUN
+EXPORT CHECK-RUN:ITSELF
 EXPORT CHECK-RUN:READS
+EXPORT CHECK-RUN:PARSES?
 EXPORT CHECK-RUN:STOP-UNTOLD
 EXPORT CHECK-RUN:RUN-STEP
 EXPORT CHECK-RUN:READING
@@ -647,7 +650,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    depth STEP-LEFT @ - {: p:n :}
    p 0 p RAN
    p STEP-LEFT @ cause MARK
-   cause LOOSEN ;
+   t cause why  STEP-SYM @ STEP-FACTS @ PARSES?  LOOSEN ;
 
 \ Runs q, the step's word, and answers why it counts as not run, MAY-RUN when it
 \ does not: it threw or was rejected in LOOSE.
@@ -2075,7 +2078,10 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    INE-CELL ADDR@ {: ine:^ :}
    INP-CELL ADDR@  cnt 0 ?do ine BLANKS-END ine WORD-END loop {: end:^ :}
    ON? if TOKEN$ NAME-ACTS {: sym:n :}
-      sym 0<> if  end INP-CELL ADDR!  sym CAUSE-OF LOOSEN  exit then
+      sym 0<> if
+         end INP-CELL ADDR!
+         TOKEN$ sym CAUSE-OF ITSELF  sym sym CTL-FLAGS-SYM PARSES?  LOOSEN  exit
+      then
    then
    cnt 0 > if end INE-CELL ADDR! then
    rec PTR>N XREF-ADDR>INDEX RUN+
