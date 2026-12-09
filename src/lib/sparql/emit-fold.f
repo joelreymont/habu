@@ -341,7 +341,7 @@ private
    plan NEW-SQL {: t:^ :}
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF {: bs:^ :} plan t bs cols false +UNION-TEXT ENDOF
-      item OF {: u:^ :} plan t u cols false +UNION-OF ENDOF
+      item OF {: u:^ :} plan t u cols false +UNION-OF drop ENDOF
    ;MATCH
    \ A CTE the branches made is no index: no gate copies them.
    plan ADDED-CTES added = if it ITEM-READS @ else 0 then {: reads:n :}
@@ -665,7 +665,8 @@ private
    plan  plan cols it ITEM-FILTERS @ own +OWN-FILTERS
    0= if t else plan x own COPY-BODY then  alias GATE-COPY {: last:^ :}
    plan NEW-SQL {: out:^ :}
-   out s" LATERAL " +SQL plan out x last alias strict gates +GATED out ;
+   out s" LATERAL " +SQL
+   plan out x last alias strict gates false +GATED out ;
 
 \ Appends the OPTIONAL's table to r's FROM, its meetings in on: a lateral where
 \ GATED-OPTIONAL?, else the group's FROM, its WHERE in on, or a derived table.

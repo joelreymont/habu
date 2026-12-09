@@ -1973,7 +1973,7 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
    x RELATION-FROM @ {: item:^ :}
    plan item alias rs ROW-LAST {: last:^ :}
    r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
-   plan from item last alias strict gates +GATED
+   plan from item last alias strict gates false +GATED
    plan where strict +READS ;
 
 \ Item at, rd's pattern over one description source's live records, and its

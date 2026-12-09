@@ -170,8 +170,8 @@ private
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
-\ The next alias, of a FROM item's values, a CTE or a fence, uncounted by
-\ MOST: each FROM item that reads a CTE or that a fence holds counts its own.
+\ The next alias, uncounted by MOST, of a FROM item's values or of a CTE, a
+\ level's fence or a fenced item, whose readers, items or fence count their own.
 : NAMING-ALIAS ( ^plan -- str )
    {: plan :} 1 plan PLAN-SERIAL +! plan plan PLAN-SERIAL @ ALIAS-AT ;
 
@@ -1608,14 +1608,16 @@ private
 
 \ Appends under the alias item's rows that strict holds of and that meet the
 \ gates; the last branch reads last: item's rows the enclosing query keeps.
-: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> -- )
-   {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ :}
+: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> bool -- )
+   {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ fence:bool :}
    out s" (" +SQL
    gates VEC:COUNT 1+ 0 ?do
       i 0<> if out s"  UNION ALL " +SQL then
       plan out i gates VEC:COUNT < if item else last then
       strict gates i +GATE-BRANCH
-   loop out s" ) AS " +SQL out alias +SQL ;
+   loop
+   fence if out s"  OFFSET 0" +SQL then
+   out s" ) AS " +SQL out alias +SQL ;
 
 \ s takes o's sql and what describes it.
 : TAKE ( ^binding ^binding -- )

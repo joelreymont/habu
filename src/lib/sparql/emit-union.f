@@ -1059,11 +1059,10 @@ STRUCTURE from-run DERIVE addr
    meet VEC:COUNT 0 ?do meet i VEC:AT bs COPY-BINDING loop
    k u plan out cols false ch +UNION-BRANCH work mark ARENA:CUT ;
 
-\ Appends recs' branches, each built by build, as the union of columns
-\ cols: pass 1 finds their runs, each meeting shared alike, pass 2 builds
-\ them again to write each run, one of two branches or more by +FUSED-RUN.
+\ Appends recs' branches, each built by build twice, as the union of columns
+\ cols, one arm a run of those meeting shared alike; answers the arm count.
 : +BY-RUNS ( ^plan ^rel ^VEC:vector<n> [ n n ^relation -- ]
-      ^VEC:vector<binding> ^VEC:vector<binding> ^^chain -- )
+      ^VEC:vector<binding> ^VEC:vector<binding> ^^chain -- n )
    {: plan out:^ recs:^ build cols:^ shared:^ ch:^ :}
    plan recs build shared FROM-RUNS {: runs:^ :}
    0 runs VEC:COUNT 0 ?do
@@ -1073,11 +1072,11 @@ STRUCTURE from-run DERIVE addr
          [: plan out cols false ch +UNION-BRANCH ;] EACH-BRANCH
       else plan out recs k r build cols ch +FUSED-RUN then
       r FROM-RUN-STOP @
-   loop drop ;
+   loop drop runs VEC:COUNT ;
 
-\ Appends `(`, the item's branches by +BY-RUNS as the union of columns cols,
-\ and `)`; runs meet alike its branches' joined columns, else JOINED-VARS.
-: +FUSED-UNION ( ^plan ^rel ^item ^VEC:vector<binding> -- )
+\ Appends the item's union of columns cols, its runs meeting alike its joined
+\ columns, else JOINED-VARS; answers whether it wrote two arms or more.
+: +FUSED-UNION ( ^plan ^rel ^item ^VEC:vector<binding> -- bool )
    {: plan out:^ it:^ cols:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    it ITEM-BRANCHES @ MATCH nullable
@@ -1088,6 +1087,7 @@ STRUCTURE from-run DERIVE addr
    {: shared:^ :}
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !
+   plan WORK-AL 1 [type] n VEC:NEW 0 VEC:AT {: arms:^ :}
    plan it JOINED-RECORDS {: rs:^ more:n :}
    plan it LIVE-RECORDS {: recs:^ :}
    plan OWN-REGION {: rg:^ :} rg REGION-ALLOCATOR NEW-TRANSIENT {: tx:^ :}
@@ -1095,24 +1095,26 @@ STRUCTURE from-run DERIVE addr
    plan tx [:
       plan out recs [: >r plan it recs rs r> false NULL-PTR more
          RUN-BRANCH ;]
-      cols shared ch +BY-RUNS ;] IN-TEXTS
+      cols shared ch +BY-RUNS arms ! ;] IN-TEXTS
    out s" )" +TEXT
-   rg END-REGION work mark ARENA:CUT ;
+   arms @ 1 > rg END-REGION work mark ARENA:CUT ;
 
-\ Appends `(`, the item's branches by +FUSED-UNION where FUSES? holds of
-\ no rows union, else by one ANY-BRANCH pass as the union of columns cols,
-\ and `)`; where ok holds, of a rows union, WHERE column ok.
-: +UNION-OF ( ^plan ^rel ^item ^VEC:vector<binding> bool -- )
+\ Appends the item's union of columns cols, fused where FUSES? holds and ok
+\ not; ok: each arm's WHERE is its column ok. Answers whether two arms or more.
+: +UNION-OF ( ^plan ^rel ^item ^VEC:vector<binding> bool -- bool )
    {: plan out:^ it:^ cols:^ ok:bool :}
    ok 0= if plan it FUSES? if plan out it cols +FUSED-UNION exit then then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
    NULL-PTR ch !
+   plan WORK-AL 1 [type] bool VEC:NEW 0 VEC:AT {: many:^ :}
+   false many !
    out s" (" +TEXT
-   plan it ok [: plan out cols ok ch +UNION-BRANCH false ;]
+   plan it ok [: over 0<> many @ or many !
+      plan out cols ok ch +UNION-BRANCH false ;]
    ANY-BRANCH drop
    out s" )" +TEXT
-   work mark ARENA:CUT ;
+   many @ work mark ARENA:CUT ;
 
 \ Whether scope binds a variable of cols always to a known term, an end
 \ PostgreSQL pushes into each branch.
@@ -1170,7 +1172,8 @@ STRUCTURE from-run DERIVE addr
          plan NEW-SQL {: t:^ :}
          plan t bs cols false +UNION-TEXT plan t b cols scope WHOLE-FROM
       ENDOF
-      item OF {: u:^ :} plan NEW-SQL {: t:^ :} plan t u cols false +UNION-OF t
+      item OF {: u:^ :}
+         plan NEW-SQL {: t:^ :} plan t u cols false +UNION-OF drop t
       ENDOF
    ;MATCH {: whole:^ :}
    plan whole from +AS {: alias:str :}
@@ -1263,11 +1266,10 @@ STRUCTURE from-run DERIVE addr
    semi k 1+ ls VEC:COUNT < and
    if ls k 1+ VEC:AT ONE-SOURCE? else false then joined xor 0= ;
 
-\ In an EXISTS EXISTS-LEVEL? finds not joined, a layer over the substitution
-\ of the group's always, unmerged, non-constant bindings of cols' variables.
+\ A layer over the substitution of the group's always bindings of cols'
+\ variables, which a kept level's union meets in its arms, inside any fence.
 : MET-LAYER ( ^plan ^VEC:vector<binding> ^relation -- nullable<layer> )
    {: plan cols:^ group:^ :}
-   plan false EXISTS-LEVEL? 0= if NULLABLE:NONE exit then
    cols VEC:COUNT 0= if NULLABLE:NONE exit then
    group RELATION-BINDINGS @ {: scope:^ :}
    plan scope FINDER {: f :}
@@ -1277,17 +1279,15 @@ STRUCTURE from-run DERIVE addr
       plan f scope var FIND-BY {: k:n :}
       k -1 > plan var SUBSTITUTED? 0= and if
          scope k VEC:AT {: x:^ :}
-         x BINDING-ALWAYS? x BINDING-SHAPE @ KNOWN <> and
-         x BINDING-MERGED? 0= and if x bs COPY-BINDING then
+         x BINDING-ALWAYS? if x bs COPY-BINDING then
       then
    loop
    bs VEC:COUNT 0= if NULLABLE:NONE exit then
    plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l NULLABLE:SOME ;
 
-\ Joins a union item of union columns cols: unjoined where UNION-START gave
-\ it branches, as BRANCHES-READ? held, its branches keeping its JOINED-VARS,
-\ else their union; the group tests a rows union's ok column.
+\ Joins a union item of union columns cols, or leaves it unjoined where
+\ UNION-START gave it branches, which keep its JOINED-VARS.
 : UNION-SQL ( ^plan ^item ^VEC:vector<binding> bool ^relation -- )
    {: plan it:^ cols:^ rows:bool group:^ :}
    it ITEM-BRANCHES @ MATCH nullable
@@ -1303,17 +1303,18 @@ STRUCTURE from-run DERIVE addr
    \ PostgreSQL joins an EXISTS only where no FROM item refers to the enclosing
    \ row: in one EXISTS-LEVEL? finds joined, t's branches meet no substitution.
    plan true EXISTS-LEVEL? {: joined:bool :}
-   plan cols group MET-LAYER {: met :}
+   \ PostgreSQL copies a kept EXISTS's qual into each arm of a union it pulls
+   \ up, doubling the plan per nested level: a fence keeps the union whole.
+   plan false EXISTS-LEVEL? {: kept:bool :}
+   kept if plan cols group MET-LAYER else NULLABLE:NONE then {: met :}
    plan PLAN-OUTER @ {: outer :}
    met NULLABLE:SOME? if met plan PLAN-OUTER ! then
    joined if NULLABLE:NONE plan PLAN-OUTER ! then
-   plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF
+   plan NEW-SQL {: t:^ :}
+   plan t it cols rows +UNION-OF {: many:bool :}
    it ITEM-READS @ {: reads:n :}
    outer plan PLAN-OUTER !
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met joined
-   JOIN-LATERAL {: alias:str :}
-   rows 0= if exit then
-   plan NEW-SQL {: ok:^ :}
-   ok alias +SQL ok s" .ok" +SQL plan group RELATION-WHERE @ ok +NAMED ;
+   kept many rows JOIN-LATERAL drop ;
 
 ;package

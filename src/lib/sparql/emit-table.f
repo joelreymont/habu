@@ -1370,11 +1370,25 @@ STRUCTURE chain DERIVE addr
    plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW {: ix:^ :}
    cols VEC:COUNT 0 ?do true ix i VEC:AT ! loop ix ;
 
-\ Joins t, whose branches met layer met, into r under the alias it answers,
-\ as JOIN-TABLE does; where outer holds, r's WHERE meets the substitution.
+: OK-TEST ( ^plan str -- ^rel )
+   {: plan alias:str :}
+   plan NEW-SQL {: ok:^ :} ok alias +SQL ok s" .ok" +SQL ok ;
+
+\ t under a new alias, its ok tested inside where ok holds: PostgreSQL plans it
+\ alone and pushes no condition into it.
+: FENCED ( ^plan ^rel bool -- ^rel )
+   {: plan t:^ ok:bool :}
+   plan NAMING-ALIAS {: a:str :}
+   plan NEW-SQL {: out:^ :} out s" (SELECT * FROM " +SQL t out a +AS-OF
+   ok if out s"  WHERE " +SQL out plan a OK-TEST +REL then
+   out s"  OFFSET 0)" +SQL out ;
+
+\ Joins t, its branches met by layer met, into r as JOIN-TABLE does; outer: r's
+\ WHERE meets the substitution; kept: fenced where gated or many, ok inside it.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
-      ^VEC:vector<bool> nullable<layer> bool -- str )
-   {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met outer:bool :}
+      ^VEC:vector<bool> nullable<layer> bool bool bool bool -- str )
+   {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met outer:bool kept:bool
+      many:bool ok:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
@@ -1386,8 +1400,10 @@ STRUCTURE chain DERIVE addr
    plan plan WORK-AL CLAUSE-IN {: strict:^ :}
    plan WORK-AL 0 [type] bool VEC:NEW {: gated:^ :}
    plan alias cols r reads ix strict gated TABLE-GATES {: gates:^ :}
+   kept gates VEC:COUNT 0<> many or and {: fence:bool :}
    gates VEC:COUNT 0= if
-      once if plan t name ONCE-NAMED else t then {: from:^ :}
+      fence if plan t ok FENCED else t then {: f:^ :}
+      once if plan f name ONCE-NAMED else f then {: from:^ :}
       r met NULLABLE:SOME? if s"  CROSS JOIN LATERAL " else s"  CROSS JOIN " then
       +JOIN n r +TABLES  from r RELATION-FROM @ alias +AS-OF
    else
@@ -1396,7 +1412,8 @@ STRUCTURE chain DERIVE addr
       r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
       plan NEW-SQL {: x:^ :}  t x alias +AS-OF
       plan t alias GATE-COPY {: last:^ :}
-      plan r RELATION-FROM @ x last alias strict gates +GATED
+      fence ok and if plan strict plan alias OK-TEST +NAMED then
+      plan r RELATION-FROM @ x last alias strict gates fence +GATED
       plan where strict +READS
    then
    plan PLAN-COLUMN @ {: b:^ :}
@@ -1413,14 +1430,16 @@ STRUCTURE chain DERIVE addr
          some OF LAYER-BINDINGS @ var FIND-VAR -1 > ENDOF
       ;MATCH or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
       plan scope b k w false MEET-AT
-   loop plan r done FORGET-ALL work mark ARENA:CUT alias ;
+   loop plan r done FORGET-ALL
+   ok fence 0= and if plan where plan alias OK-TEST +NAMED then
+   work mark ARENA:CUT alias ;
 
 \ Joins t, which brings n tables ungated, into r under the alias it answers,
 \ less what it SETTLED, through TABLE-GATES of ix, else a CTE where once; the
 \ item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> -- str )
-   NULLABLE:NONE false JOIN-LATERAL ;
+   NULLABLE:NONE false false false false JOIN-LATERAL ;
 
 \ Whether the bindings hold the variable of one of cols.
 : HOLDS-ANY? ( ^VEC:vector<binding> ^VEC:vector<binding> -- bool )

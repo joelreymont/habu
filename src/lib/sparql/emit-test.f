@@ -1389,7 +1389,7 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 . ?o1 <urn:a> ?o2 } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" CROSS JOIN LATERAL (SELECT u.s AS v2, u.o AS v3 FROM f.a AS u WHERE u.s = t2.v2 AND " STR:COUNT-SUB 1 T=
+   text s" CROSS JOIN LATERAL (SELECT * FROM (SELECT u.s AS v2, u.o AS v3 FROM f.a AS u WHERE u.s = t2.v2 AND " STR:COUNT-SUB 1 T=
    text s" FROM f.q AS u WHERE u.s = t2.v2 AND " STR:COUNT-SUB 1 T=
    text s" t2.v2 = t3.v2" STR:COUNT-SUB 0 T=
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 . ?o0 <urn:a> ?o1 . ?o1 <urn:a> ?o2 }"
@@ -1410,7 +1410,41 @@ private
    text s" WHERE u.s = t" STR:COUNT-SUB 0 T=
    text s" LATERAL" STR:COUNT-SUB 0 T=
    text s" AS t2 WHERE t2.v1 = t1.v1 AND EXISTS" STR:COUNT-SUB 1 T=
-   text s" AS t4 WHERE t4.v3 = t3.v3)" STR:COUNT-SUB 1 T= ;
+   text s" AS t4 WHERE t4.v3 = t3.v3)" STR:COUNT-SUB 1 T=
+   text s"  OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
+
+\ A nest of EXISTS PostgreSQL keeps as SubPlans, each under OR, writes each
+\ level's union with OFFSET 0.
+: TEST-EXISTS-KEPT-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists kept nest" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?o1 FILTER (EXISTS { ?o1 <urn:a> ?o2 FILTER (EXISTS { ?o2 <urn:a> ?o3 } || ?o2 = <urn:n:1>) } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"  OFFSET 0) AS t" STR:COUNT-SUB 3 T= ;
+
+\ A gated maybe binding under a kept EXISTS: each gate's equality stays in
+\ its branch, below the OFFSET 0 that ends the gates' union.
+: TEST-EXISTS-KEPT-GATED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists kept gated" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { OPTIONAL { ?o0 <urn:b> ?m } ?m <urn:a> ?o1 } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" IS NOT NULL) AS t5 WHERE t4.v2 = t5.v2 UNION ALL " STR:COUNT-SUB 1 T=
+   text s" (t4.v2 IS NULL OR t4.v2 = t5.v2) OFFSET 0) AS t5)" STR:COUNT-SUB 1 T= ;
+
+\ A union under a kept EXISTS of a fused VALUES arm and others is fenced.
+: TEST-EXISTS-KEPT-FUSED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists kept fused" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 ?p ?x } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
+   text s" u.v IS NOT NULL) AS t6 OFFSET 0) AS t5)" STR:COUNT-SUB 1 T= ;
 
 \ A MINUS group is never planned for its first row: its union meets an earlier
 \ table's binding in WHERE, by no LATERAL.
@@ -1815,6 +1849,9 @@ private
    arena sql TEST-SHARED-ROWS
    arena sql TEST-EXISTS-LATERAL
    arena sql TEST-EXISTS-NEST
+   arena sql TEST-EXISTS-KEPT-NEST
+   arena sql TEST-EXISTS-KEPT-GATED
+   arena sql TEST-EXISTS-KEPT-FUSED
    arena sql TEST-MINUS-MEET
    arena sql TEST-ONE-WHERE
    arena sql TEST-OPERAND-SCAN
@@ -4086,6 +4123,41 @@ private
    al 0 [type] u8 VEC:NEW {: ok:^ :}
    got s" k.e2_rows AS u) AS " WORD-AFTER ok VEC:APPEND  s" .ok" ok VEC:APPEND
    got ok VEC:BYTES STR:COUNT-SUB 1 T= ;
+
+\ A rows union under a kept EXISTS tests ok inside its OFFSET 0, where
+\ PostgreSQL pushes it into each arm.
+: TEST-ROWS-KEPT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a rows union under a kept EXISTS tests ok inside its fence" T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> ?s FILTER (EXISTS { ?s <urn:e> ?o } || ?x = <urn:n:1>) }"
+   al ROWS-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: got:str :}
+   got s" FROM k.e2_rows AS u) AS t3 WHERE t3.ok OFFSET 0) AS t2)"
+   STR:COUNT-SUB 1 T=
+   got s" AS t2 WHERE t2.ok" STR:COUNT-SUB 0 T= ;
+
+\ A rows union under a kept EXISTS whose column meets a maybe binding tests ok
+\ in each gate's branch, below the OFFSET 0 that ends the gates' union.
+: TEST-ROWS-KEPT-GATED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a gated rows union under a kept EXISTS tests ok in each gate" T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> ?s FILTER (EXISTS { OPTIONAL { ?s <urn:t> ?m } ?m <urn:e> ?o } || ?x = <urn:n:1>) }"
+   al ROWS-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: got:str :}
+   got s" WHERE t4.ok AND t2.o " STR:COUNT-SUB 2 T=
+   got s"  OFFSET 0) AS t4)" STR:COUNT-SUB 1 T=
+   got s" t4.ok" STR:COUNT-SUB 2 T= ;
+
+\ A gated union of one fused arm under a kept EXISTS: OFFSET 0 still ends the
+\ gates' union, of two branches.
+: TEST-FUSED-KEPT-GATED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a gated union of one arm under a kept EXISTS is fenced" T-LABEL
+   al 0 [type] u8 VEC:NEW {: store:^ :}
+   ONE-FROM-ROWS-STORE s\" \"rows\": {\"from\": \"t.r\", \"where\": \"c1\"},"
+   s\" \"from\": \"t.r\"," store PAIR-REPLACE
+   s" SELECT * WHERE { ?x <urn:a> ?s FILTER (EXISTS { OPTIONAL { ?s <urn:a> ?m } ?m ?p ?o } || ?x = <urn:n:1>) }"
+   store VEC:BYTES al PAIR-SQL {: got:str :}
+   got s"  UNION ALL " STR:COUNT-SUB 1 T=
+   got s"  OFFSET 0) AS t5)" STR:COUNT-SUB 1 T= ;
 
 \ A union joined as one table, met by the solutions so far, is in the seeds of
 \ a walk that folds before an item sharing no variable with them.
@@ -9128,6 +9200,8 @@ private
    [: TEST-UNSHARED ;] ARENA:WITH [: TEST-ROWS-FUSED ;] ARENA:WITH
    [: TEST-WHERES-FUSED ;] ARENA:WITH
    [: TEST-MERGED ;] ARENA:WITH [: TEST-ROWS ;] ARENA:WITH
+   [: TEST-ROWS-KEPT ;] ARENA:WITH [: TEST-ROWS-KEPT-GATED ;] ARENA:WITH
+   [: TEST-FUSED-KEPT-GATED ;] ARENA:WITH
    [: TEST-UNION-SEEDS ;] ARENA:WITH
    [: TEST-ROW-JOIN ;] ARENA:WITH [: TEST-HELD-KNOWN ;] ARENA:WITH
    [: TEST-ROOTED ;] ARENA:WITH [: TEST-WALK-FOLD ;] ARENA:WITH
