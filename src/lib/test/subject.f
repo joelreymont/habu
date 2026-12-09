@@ -6,7 +6,6 @@
 \ stdout and stderr, enforces a deadline and answers the outcome.
 \ STORAGE CLASS. PROCESS-WIDE: growing buffers; one task runs a subject at a time.
 
-HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/process.f
