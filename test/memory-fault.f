@@ -83,10 +83,12 @@ private
    SB$ s" faults caught and a faulting task" GE-EXPECT-OUT
    s" PASS: a caught fault and a faulting task run on" type cr ;
 
-\ strlen reads address 0, in the unmapped first page: the fault's pc is in libc.
+\ strlen reads address 0, in the unmapped first page: the fault's pc is in the
+\ C library, ucrtbase.dll on Windows and the process's libc elsewhere.
 : FOREIGN ( -- )
    GE-SRC-RESET
-   s" PROCESS-SYMBOLS" GE-SRC-LINE
+   HB-TARGET-WINDOWS? if s" LIBRARY ucrtbase.dll" else s" PROCESS-SYMBOLS" then
+   GE-SRC-LINE
    s" FUNCTION: STRLEN$ strlen ( ^u8 -- n ) ;FUNCTION" GE-SRC-LINE
    s" NULL-PTR BYTE-VIEW STRLEN$ ." GE-SRC-LINE
    RUN-BUF
@@ -95,13 +97,19 @@ private
    s" error[E-MEMORY-FAULT]" s" a fault in foreign code" GE-EXPECT-ERR-LACKS
    s" PASS: a fault in foreign code dies by the signal" type cr ;
 
-\ optind is data in libc: calling it jumps inside the foreign call, which dumps
-\ as a fault in C code does, under a catch too.
+\ NlsMbCodePageTag in ntdll.dll on Windows and optind in libc elsewhere are data:
+\ calling one jumps inside the foreign call, which dumps as a fault in C code
+\ does, under a catch too.
 : FOREIGN-JUMP ( -- )
    GE-SRC-RESET
    s" require src/lib/ffi-abi.f" GE-SRC-LINE
-   s" PROCESS-SYMBOLS" GE-SRC-LINE
-   s" FUNCTION: NOTCODE optind ( n -- n ) ;FUNCTION" GE-SRC-LINE
+   HB-TARGET-WINDOWS? if
+     s" LIBRARY ntdll.dll" GE-SRC-LINE
+     s" FUNCTION: NOTCODE NlsMbCodePageTag ( n -- n ) ;FUNCTION" GE-SRC-LINE
+   else
+     s" PROCESS-SYMBOLS" GE-SRC-LINE
+     s" FUNCTION: NOTCODE optind ( n -- n ) ;FUNCTION" GE-SRC-LINE
+   then
    S\" : RUN ( -- ) [: 5 NOTCODE drop ;] catch s\" caught \" type . cr ;" GE-SRC-LINE
    s" RUN" GE-SRC-LINE
    RUN-BUF
@@ -191,6 +199,7 @@ WILD-JUMP
 CATCH-JUMP
 STACK-JUMP
 FAR-JUMP
-TRAP-FAULT
+\ Windows has no debug breakpoints yet.
+HB-TARGET-WINDOWS? 0= [if] TRAP-FAULT [then]
 
 ;package
