@@ -1160,12 +1160,21 @@ STRUCTURE record DERIVE addr
    FIELD throw n                    \ what the callback's append threw
    FIELD text n                     \ the text it stated, a vector or none
    FIELD private n                  \ the handle's state record
+   FIELD next n                     \ the owner's next record's number plus one, or 0
+   FIELD prev n                     \ the owner's record before it, likewise
+   FIELD list n                     \ the owner's OWN-FIRST while listed, else none
 ;STRUCTURE
 
 \ One record per transfer, in cells the loop reads with atomic@ and atomic!: an
 \ entry of CURL-RECS, whose number stays its while it is held. A fresh entry
 \ is zero, which is STATE-FREE.
 TYPED-VARIABLE CURL-RECS POOL:pool<record> SCRATCH-ONLY
+
+\ The records this task owns, from CLAIMED until released or abandoned, are a
+\ list through RECORD-NEXT and RECORD-PREV, kept under CURL-LOCK; this is its
+\ first record's number plus one, or 0. OWNER-END walks it, so a task's end
+\ costs its own records, never the table's.
+TASK:+USER OWN-FIRST n
 
 \ Each held record's number by its handle, under CURL-LOCK. Made at the first
 \ claim, it lasts the process, as CURL-RECS does.
@@ -1189,6 +1198,7 @@ CAST: N>RECORD ( n -- ^record )
 
 CAST: OWNER-SLOT ( ^n -- ^^n )
 CAST: TARGET-SLOT ( ^n -- ^^u8 )
+CAST: LIST-SLOT ( ^n -- ^nullable<n> )
 
 : REC ( n -- ^record )
    CURL-RECS swap POOL:AT ;
@@ -1356,8 +1366,39 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    0 idx ;
 
 
+\ Under CURL-LOCK, on the owner's task, as the record turns CLAIMED: it joins
+\ the front of the task's list.
+: LIST-ADD ( n -- ) {: idx:n :}
+   OWN-FIRST {: head:^ :}
+   head @ {: first:n :}
+   first idx REC RECORD-NEXT !
+   0 idx REC RECORD-PREV !
+   first 0<> if idx 1+ first 1- REC RECORD-PREV ! then
+   idx 1+ head !
+   head NULLABLE:SOME idx REC RECORD-LIST LIST-SLOT ! ;
+
+
+\ Under CURL-LOCK: idx leaves the list whose first cell is head.
+: LIST-CUT ( ^n n -- ) {: head:^ idx:n :}
+   idx REC RECORD-NEXT @ {: next:n :}
+   idx REC RECORD-PREV @ {: prev:n :}
+   prev 0= if next head ! else next prev 1- REC RECORD-NEXT ! then
+   next 0<> if prev next 1- REC RECORD-PREV ! then ;
+
+
+\ Under CURL-LOCK, on whichever task frees the record: a listed record leaves
+\ its owner's list.
+: LIST-DROP ( n -- ) {: idx:n :}
+   idx REC RECORD-LIST LIST-SLOT @ MATCH nullable
+      none OF ENDOF
+      some OF idx LIST-CUT ENDOF
+   ;MATCH
+   NULLABLE:NONE idx REC RECORD-LIST LIST-SLOT ! ;
+
+
 \ Under CURL-LOCK. A released record reads FREE, which every walk of CURL-RECS skips.
 : REC-RELEASE ( n -- ) {: idx:n :}
+   idx LIST-DROP
    INDEX idx REC-KEY MAP:REMOVE drop
    0 idx REC RECORD-EASY !
    0 idx REC RECORD-BODY !
@@ -1900,12 +1941,23 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    STATE-ABANDONED idx REC-STATE!
    true ;
 
+\ One record of the ending task's list marked and unlisted, and the link after
+\ it: an abandoned record is no task's, and the loop frees it.
+: OWNED-END ( bool ^n n -- bool n ) {: marked:bool owner:^ idx:n :}
+   idx REC RECORD-NEXT @ {: next:n :}
+   marked owner idx OWNER-MARK or
+   NULLABLE:NONE idx REC RECORD-LIST LIST-SLOT !
+   next ;
+
 \ Runs after the task's cleanups and frees no vector or span: each must outlive
-\ its record. The wake is under the lock, so no stop frees the multi first.
+\ its record. It visits only the task's own records, which leave its list. The
+\ wake is under the lock, so no stop frees the multi first.
 : OWNER-END ( -- )
    TASK:SELF {: owner:^ :}
    CURL-LOCK TASK:GET
-   false CURL-RECS POOL:BOUNDS ?do owner i OWNER-MARK or loop
+   false OWN-FIRST @
+   begin dup 0<> while owner swap 1- OWNED-END repeat drop
+   0 OWN-FIRST !
    if MULTI-CELL atomic@ MULTI-WAKEUP drop then
    CURL-LOCK TASK:RELEASE ;
 
@@ -2037,7 +2089,7 @@ private
    then drop
    CURL-LOCK TASK:GET
    STOP-FLAG atomic@ 0= {: live:bool :}
-   live if STATE-CLAIMED idx REC-STATE! then
+   live if STATE-CLAIMED idx REC-STATE! idx LIST-ADD then
    CURL-LOCK TASK:RELEASE
    live 0= if
       idx STREAM-DROP drop idx REC-RELEASE-LOCKED E-STATE throw

@@ -73,6 +73,45 @@ package CURL
    subject HANDLE-CELL OWNED-INDEX REC-STATE@ STATE-DONE = ;
 
 
+\ The handle's record, read on its owner's task.
+: CURL-TEST:INDEX ( CURL:handle -- n )
+   HANDLE-CELL OWNED-INDEX ;
+
+
+\ Whether the record is abandoned, or the loop has already freed it.
+: CURL-TEST:GONE? ( n -- bool )
+   REC-STATE@ dup STATE-ABANDONED = swap STATE-FREE = or ;
+
+
+: CURL-TEST:FREE? ( n -- bool )
+   REC-STATE@ STATE-FREE = ;
+
+
+: LISTED-HERE? ( n -- bool )
+   REC RECORD-LIST LIST-SLOT @ MATCH nullable
+      none OF false ENDOF
+      some OF FFI:>CELL OWN-FIRST FFI:>CELL = ENDOF
+   ;MATCH ;
+
+
+\ One step down the calling task's list: the count one more, this link and the
+\ next, or -1 and two zeros when the record's back link or list is not this.
+: OWNED-STEP ( n n n -- n n n ) {: count:n prev:n link:n :}
+   link 1- {: idx:n :}
+   idx REC RECORD-PREV @ prev =  idx LISTED-HERE?  and 0= if -1 0 0 exit then
+   count 1+ link idx REC RECORD-NEXT @ ;
+
+
+\ The records the calling task's list holds, read under CURL-LOCK, or -1 when
+\ a link does not lead back.
+: CURL-TEST:OWNED ( -- n )
+   CURL-LOCK TASK:GET
+   0 0 OWN-FIRST @
+   begin dup 0<> while OWNED-STEP repeat
+   2drop
+   CURL-LOCK TASK:RELEASE ;
+
+
 OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
 5 constant HTTP-2-PRIOR                   \ CURL_HTTP_VERSION_2_PRIOR_KNOWLEDGE
 
@@ -4363,6 +4402,137 @@ variable DEFER-RETURNED
    DONE-HANDLE @ CURL:CLEANUP ;
 
 
+TEST-ALIGN8
+\ 1: the ending task left a record, 2: the other holds two, 3: it collects them.
+variable END-PHASE
+variable END-RC           \ a START the two tasks made that failed
+variable END-LEFT         \ the record the ending task left
+variable END-OWNED        \ the ending task's listed records just before it ends
+variable OTHER-FIRST      \ the record of the other task's first transfer
+variable OTHER-OWNED      \ the other task's listed records after that end
+variable OTHER-AFTER      \ and once it collected both
+
+3 constant END-KEPT                       \ held, completed and cancelled
+2 constant OTHER-KEPT                     \ held and completed
+600000 constant KEEP-MS                   \ past the case: a cancel or abandon ends it
+
+END-KEPT TYPED-BUFFER END-RECS n
+END-KEPT TYPED-BUFFER END-HANDLES CURL:handle
+OTHER-KEPT TYPED-BUFFER OTHER-HANDLES CURL:handle
+OTHER-KEPT TYPED-BUFFER OTHER-CODES n
+
+TASK:MIN-STACK TASK:TASK END-TASK
+TASK:MIN-STACK TASK:TASK OTHER-TASK
+
+
+\ The silent peer sends no byte, so these transfers share BODY.
+: END-START ( CURL:handle -- )
+   BODY-CAP >LEN BODY CURL:START
+   MATCH CURL:status
+      ok OF ENDOF
+      failed OF CURL:CODE>N END-RC ! ENDOF
+   ;MATCH ;
+
+
+\ A stalled transfer held until its owner cancels or leaves it.
+: HELD-READY ( -- CURL:handle )
+   STALL-READY {: subject:CURL:handle :}
+   subject KEEP-MS >MS CURL:TIMEOUT! EXPECT-OK
+   subject ;
+
+
+\ Waits on its owner's task until the transfer ended and waits to be collected.
+: SETTLE-WAIT ( ^CURL:handle -- )
+   [: dup @ CURL-TEST:SETTLED? ;] TEST-WAIT:POLL drop ;
+
+
+: FAILED-CODE ( CURL:fetch-result -- n )
+   MATCH CURL:fetch-result
+      response OF 2drop -1 ENDOF
+      truncated OF 2drop -1 ENDOF
+      failed OF CURL:CODE>N ENDOF
+   ;MATCH ;
+
+
+\ Leaves one transfer, then ends holding one in flight, one completed and one
+\ cancelled, each still uncollected.
+: END-WORK ( -- )
+   HELD-READY {: left:CURL:handle :}
+   left END-START
+   left CURL-TEST:INDEX END-LEFT !
+   left CURL:CLEANUP
+   1 END-PHASE atomic!
+   [: END-PHASE atomic@ 2 >= ;] TEST-WAIT:POLL
+   HELD-READY 0 END-HANDLES !
+   0 END-HANDLES @ END-START
+   STALL-READY 1 END-HANDLES !
+   1 END-HANDLES @ END-START
+   1 END-HANDLES SETTLE-WAIT
+   HELD-READY 2 END-HANDLES !
+   2 END-HANDLES @ END-START
+   2 END-HANDLES @ CURL:CANCEL
+   END-KEPT 0 ?do i END-HANDLES @ CURL-TEST:INDEX i END-RECS ! loop
+   CURL-TEST:OWNED END-OWNED ! ;
+
+
+\ Holds one transfer in flight and one completed across the other's end, then
+\ collects both.
+: OTHER-WORK ( -- )
+   HELD-READY 0 OTHER-HANDLES !
+   0 OTHER-HANDLES @ END-START
+   0 OTHER-HANDLES @ CURL-TEST:INDEX OTHER-FIRST !
+   STALL-READY 1 OTHER-HANDLES !
+   1 OTHER-HANDLES @ END-START
+   1 OTHER-HANDLES SETTLE-WAIT
+   2 END-PHASE atomic!
+   [: END-PHASE atomic@ 3 >= ;] TEST-WAIT:POLL
+   CURL-TEST:OWNED OTHER-OWNED !
+   0 OTHER-HANDLES @ CURL:CANCEL
+   OTHER-KEPT 0 ?do
+      i OTHER-HANDLES @ CURL:AWAIT FAILED-CODE i OTHER-CODES !
+   loop
+   CURL-TEST:OWNED OTHER-AFTER ! ;
+
+
+: END-FREED? ( -- bool )
+   END-KEPT 0 ?do i END-RECS @ CURL-TEST:FREE? 0= if false unloop exit then loop
+   true ;
+
+
+\ A task's end abandons the records it holds and no other: the record it left
+\ before, now the other task's, and the other's second, live across the end.
+: CASE-OWNER-END ( -- )
+   0 END-PHASE ! 0 END-RC ! -1 END-OWNED ! -1 OTHER-OWNED ! -1 OTHER-AFTER !
+   CURL:LOOP-START
+   ['] END-WORK END-TASK TASK:ACTIVATE
+   END-PHASE 1 END-TASK TEST-WAIT:FOR-CELL
+   ['] OTHER-WORK OTHER-TASK TASK:ACTIVATE
+   END-PHASE 2 OTHER-TASK TEST-WAIT:FOR-CELL
+   END-TASK AWAIT-END
+   END-TASK TASK:KILL
+   s" a task lists the records it holds and not the one it left" T-LABEL
+   END-RC @ 0 T=
+   END-OWNED @ END-KEPT T=
+   s" the record the task left carries the other task's transfer" T-LABEL
+   OTHER-FIRST @ END-LEFT @ T=
+   s" a task's end abandons each record it holds, which the loop frees" T-LABEL
+   END-KEPT 0 ?do i END-RECS @ CURL-TEST:GONE? TTRUE loop
+   [: END-FREED? ;] TEST-WAIT:POLL
+   3 END-PHASE atomic!
+   OTHER-TASK AWAIT-END
+   OTHER-TASK TASK:KILL
+   s" another task's records outlive that end and their owner collects them"
+   T-LABEL
+   END-RC @ 0 T=
+   OTHER-OWNED @ OTHER-KEPT T=
+   0 OTHER-CODES @ 42 T=
+   1 OTHER-CODES @ 28 T=
+   OTHER-AFTER @ 0 T=
+   STOP-LOOP
+   END-KEPT 0 ?do i END-HANDLES @ CURL:CLEANUP loop
+   OTHER-KEPT 0 ?do i OTHER-HANDLES @ CURL:CLEANUP loop ;
+
+
 : CASE-RESTART ( -- )
    CURL:LOOP-START
    PATH-HELLO$ GET-READY {: subject:CURL:handle :}
@@ -4683,6 +4853,7 @@ TIGHT-FILL
    1 CASE-CLEANUP-OWNED
    CURL:LOOP-START
    CASE-HALTED-DONE
+   CASE-OWNER-END
    CASE-RESTART ;
 
 
