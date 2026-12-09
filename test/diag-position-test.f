@@ -5358,9 +5358,10 @@ HB-TARGET-LINUX? 0= [if]
 
 \ A structure still open where its definition ends is one the load cannot
 \ compile: it rejects the definition at the `;`, or at the `does>` ending a
-\ definer's body. A definer whose head calls a word the run decides is rejected
-\ as the load rejects it, never as a duplicate of itself, and --verify-only
-\ defers that head.
+\ definer's body, unless code after a word that never returns is rejected
+\ first. A definer whose head calls a word the run decides is rejected as the
+\ load rejects it, never as a duplicate of itself, and --verify-only defers
+\ that head.
 : TEST-CONTROL-OPEN ( -- )
    s" a signature that does not parse and an if open at ;" T-LABEL
    s" : X ( n -- zz ) dup if ;" s" badsig-open.f" LINE-FIXTURE
@@ -5372,9 +5373,9 @@ HB-TARGET-LINUX? 0= [if]
    s" a trust-boundary word and an if open at ;" T-LABEL
    s" : X ( n -- n ) evaluate if ;" s" unsafe-open.f" LINE-FIXTURE
    s" E-CONTROL-OPEN" s" ;" 1 28 27 28 REJECTED-AT
-   s" dead code and an if open at ;" T-LABEL
-   s" : X ( n -- n ) dup if exit 1 ;" s" dead-open.f" LINE-FIXTURE
-   s" E-CONTROL-OPEN" s" ;" 1 30 29 30 REJECTED-AT
+   s" dead code stands before an if left open at ;" T-LABEL
+   s" : X ( bool -- ) if exit 1 ;" s" dead-open.f" LINE-FIXTURE
+   s" E-DEAD-CODE" s" 1" 1 25 24 25 REJECTED-AT
    s" an if open at the does> ending a definer's body" T-LABEL
    s" : CONST ( n -- ) create dup , 0= if does> ( -- n ) @ ;" s" does-open.f" LINE-FIXTURE
    s" E-CONTROL-OPEN" s" does>" 1 37 36 41 REJECTED-AT

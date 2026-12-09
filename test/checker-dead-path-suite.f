@@ -11,6 +11,7 @@
 require src/lib/prelude.f
 require src/lib/memory.f
 require src/lib/test/assert.f
+require src/lib/test/rejection-text.f
 require src/lib/adt/option.f
 
 \ ---- fixtures ----------------------------------------------------------------
@@ -281,5 +282,31 @@ s" DN-X ( -- n ) [: ;] [: [: 5 throw ;] true DEADPATH-FIX:CHOOSE DEADPATH-FIX:AP
    s" error[E-DEAD-CODE]: `7` never runs: `execute` before it never returns"
    STR:STARTS-WITH? TTRUE  REJECTION:BUFFER-OFF ;
 DP-NAMES-EXECUTE
+
+\ ---- 8. a dead loop closer leaves no structure open ---------------------------
+\ A dead `until` is skipped, so its `begin` frame stays open at `;` though the
+\ source closed it: the definition's first rejection still reports.
+: DP-DEAD-LOOP ( str str str -- ) {: src:str head:str note:str :}
+   REJECTION:CAPTURE
+   [: src evaluate-closed ;] 70 TTHROWSQ
+   REJECTION:BUFFER$ head STR:STARTS-WITH? TTRUE
+   REJECTION:BUFFER$ note REJECTION-TEXT:HAS? TTRUE
+   REJECTION:BUFFER$ s" E-CONTROL-OPEN" STR:CONTAINS? TFALSE
+   REJECTION:BUFFER-OFF ;
+
+s" code after die in a loop names its first token, not an open begin" T-LABEL
+s\" : DP-AA ( -- ) begin s\q x\q 1 die true until ;"
+s" error[E-DEAD-CODE]: `true` never runs: `die` before it never returns"
+s\" = evaluated: : DP-AA ( -- ) begin s\q x\q 1 die true until ;\n                                              ^^^^ never runs\n" DP-DEAD-LOOP
+
+s" a dead until is the code that never runs" T-LABEL
+s\" : DP-AB ( -- ) begin s\q x\q 1 die until ;"
+s" error[E-DEAD-CODE]: `until` never runs: `die` before it never returns"
+s\" = evaluated: : DP-AB ( -- ) begin s\q x\q 1 die until ;\n                                              ^^^^^ never runs\n" DP-DEAD-LOOP
+
+s" a mismatch before a dead until stays the definition's rejection" T-LABEL
+s\" : DP-AC ( -- ) begin [: 1 die ;] [: drop [: ;] ;] DEADPATH-FIX:APPR execute true until ;"
+s" error[E-MISMATCH]: `DEADPATH-FIX:APPR` takes [ -- ] [ [ -- ] -- [ -- ] ]; the stack holds [ str -- ] [ [ -- ] -- [ -- ] ]"
+s\" = evaluated: : DP-AC ( -- ) begin [: 1 die ;] [: drop [: ;] ;] DEADPATH-FIX:APPR execute true until ;\n                                                               ^^^^^^^^^^^^^^^^^ takes" DP-DEAD-LOOP
 
 T-REPORT

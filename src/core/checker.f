@@ -27871,8 +27871,11 @@ variable XPORT-TAIL
    \ Past a token left to the run a failed check names no rejection; the checks at ; do.
    FAILSET @ 0 <>  REJECTION @ 0=  and  UNSEEN @ 0=  and IF REJECTION-OF REJECTION ! THEN ;
 
+: FORM-OPEN? ( -- bool )
+   LMODE @ 0 <>  CONM @ 0 <>  or  CHECKER-MATCH-MODE @ 0 <>  or  DEAD-FORM @ DEAD-NONE <>  or ;
+
 : CF-OPEN? ( -- bool )
-   LMODE @ 0 <>  #CFC @ 0 <>  or  CONM @ 0 <>  or  CHECKER-MATCH-MODE @ 0 <>  or  DEAD-FORM @ DEAD-NONE <>  or ;
+   #CFC @ 0 <>  FORM-OPEN? or ;
 
 \ The span of closer CS: one past the body's end, or the given closer's own bytes.
 : CLOSER-SPAN ( str -- n n )
@@ -27977,7 +27980,9 @@ variable XPORT-TAIL
 \ compiler does, unless a compile rejection or a token left to the run holds the pin.
 : CLOSER-REJECT ( str -- )
    {: cs:str :}
-   CF-OPEN? 0=  RCOMPILE @ 0 <>  or  LEFT-OFF? or IF EXIT THEN
+   \ Past a skipped dead token the frames are not the compiler's: a skipped `until`
+   \ leaves its `begin` frame open. The forms FORM-OPEN? counts are walked dead too.
+   DEADERR @ IF FORM-OPEN? ELSE CF-OPEN? THEN 0=  RCOMPILE @ 0 <>  or  LEFT-OFF? or IF EXIT THEN
    TBASE @ REJECTION:CLOSES? IF REJECTION:CLOSER$ STR:LEN ELSE cs STR:LEN THEN 0= IF EXIT THEN
    DEAD-FORM @ {: dead:n :}
    CONM @ 0 <>  dead DEAD-CON-FAM =  or  dead DEAD-CON-VAR =  or IF MD-CON-TRUNC ELSE
