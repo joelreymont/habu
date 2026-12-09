@@ -14,8 +14,9 @@
 \ an unreachable token endpoint is 503, keeping the attempt, which signs in once
 \ the endpoint is back; a stale session is renewed by its refresh token, 503 and
 \ kept while the token endpoint is unreachable, and dropped, 401 signed_out,
-\ when the issuer rejects the refresh; a session asked while the key set
-\ cannot be fetched is 503; END from another Origin is 403
+\ when the issuer rejects the refresh; a sign-in or a session whose token's kid
+\ the key set lacks is 503 after a failed fetch, the sign-in logged once; END
+\ from another Origin is 403
 \ origin_rejected and keeps the session; END clears the session cookie, with or
 \ without one, and the ended session is 401 signed_out, as is a session unused
 \ longer than idle, and the most milliseconds an idle holds admit a session; a
@@ -815,12 +816,19 @@ OVERLONG-LEN BUFFER: OVERLONG
    HTTP:STOP
    ISSUER$ ISS-AS ;
 
-\ No key set was fetched since ISSUER!, so the held session's token cannot be
-\ checked.
+\ ISSUER! empties the key set and no fetch from its URL succeeds, so the set
+\ lacks the kid of each token checked and the last fetch failed.
 : KEYLESS ( -- )
-   s" a session asked while the key set cannot be fetched is 503" T-LABEL
    ISSUER$ s" api://up" s" http://127.0.0.1:1/keys" BEARER:ISSUER!
    PORT-KEPT @ SERVE-ON
+   s" a sign-in after a failed key set fetch is 503, the attempt kept, logged once"
+   T-LABEL
+   [: s" /page" s" user-9" SIGNED 503 T= ;] CAPTURED
+   SIGNIN-NAME SET$ STR:LEN 0 T=
+   LINES 1 T=
+   LOG$ s" error bearer: key set fetch from " STR:CONTAINS? TTRUE
+   s" a session whose token's kid the key set lacks is 503 after a failed fetch"
+   T-LABEL
    s" /api" ASKED 503 T=
    s" /page" ASKED 503 T=
    HTTP:STOP

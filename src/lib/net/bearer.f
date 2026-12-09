@@ -46,10 +46,11 @@
 \ KEYS-LOCK. When the set is empty or lacks the kid, no task is fetching and
 \ no fetch returned within the last REFETCH-MS, that task becomes the one
 \ fetcher: it fetches outside the lock, an accepted set replaces the cached one,
-\ and it looks again. A task that finds the kid missing while a fetch is in
-\ flight waits for that fetch, then looks again; the others answer from the set
-\ as it stands. A WAKE count may be an earlier fetch's: a waiter whose fetch
-\ has not returned counts itself again and waits.
+\ and it looks again; a kid the set lacks is invalid while the last fetch
+\ accepted a set, else unavailable. A task that finds the kid missing while a
+\ fetch is in flight waits for that fetch, then looks again; the others answer
+\ from the set as it stands. A WAKE count may be an earlier fetch's: a waiter
+\ whose fetch has not returned counts itself again and waits.
 \
 \ A kept entry's life, each step under ENTRIES-LOCK. An entry is in use while
 \ it has users, the tasks between ENTRY-FOR and HELD's end, which hold or wait
@@ -114,7 +115,7 @@ variable KEYS-TIMEOUT-MS            \ protective: the bound on the key set's who
 0 constant ADMITTED
 1 constant NO-TOKEN                 \ 401 challenging Bearer
 2 constant INVALID                  \ 401 challenging Bearer error="invalid_token"
-3 constant UNAVAILABLE              \ 503: no key set, and none could be fetched
+3 constant UNAVAILABLE              \ 503: no key set holding the kid, and none could be fetched
 
 TYPED-VARIABLE ISSUER str SCRATCH-ONLY
 TYPED-VARIABLE AUDIENCE str SCRATCH-ONLY
@@ -165,14 +166,15 @@ TYPED-VARIABLE APPS nullable<VEC:vector<u8>> SCRATCH-ONLY
       some OF ENDOF
    ;MATCH ;
 
-\ The key set's text, under KEYS-LOCK with KEYS-AT, FETCHING, WAITERS, ROUND
-\ and the JWKS words below; FETCHED and ACCEPTED are the fetcher's alone.
+\ The key set's text, under KEYS-LOCK with KEYS-AT, FETCHING, WAITERS, ROUND,
+\ MISSED and the JWKS words below; FETCHED and ACCEPTED are the fetcher's alone.
 KEYS-CAP SCRATCH-BUFFER: KEYS
 SCRATCH-VARIABLE KEYS-U
 SCRATCH-VARIABLE KEYS-AT            \ when the last fetch returned, a mono-ns; 0 before any
 TYPED-VARIABLE FETCHING bool SCRATCH-ONLY
 SCRATCH-VARIABLE WAITERS            \ WAKE posts RETURNED owes, one per wait
 SCRATCH-VARIABLE ROUND              \ fetches returned
+TYPED-VARIABLE MISSED bool SCRATCH-ONLY \ the last fetch accepted no key set
 TASK:SEMAPHORE WAKE
 TYPED-VARIABLE FETCHED nullable<VEC:vector<u8>> SCRATCH-ONLY
 TYPED-VARIABLE ACCEPTED bool SCRATCH-ONLY \ FETCHED holds a key set
@@ -454,18 +456,47 @@ TASK:+USER FROM n
    loop false ;
 
 
+: OPEN-LINE ( -- )  LOG:ERROR s" bearer" LOG:LINE ;
+
+\ Opens a failed key set fetch's line; LOOKUP starts at most one fetch per
+\ REFETCH-MS, which bounds these lines.
+: FETCH-LINE ( -- )
+   OPEN-LINE s" key set fetch from " LOG:TEXT+  KEYS-URL$ LOG:TEXT+ ;
+
+: FETCH-;LINE ( -- )
+   s" ; tokens signed by a key not held are not admitted until a fetch"
+   LOG:TEXT+  s"  succeeds; the first such token after " LOG:TEXT+
+   REFETCH-MS LOG:INT+  s"  ms fetches again" LOG:TEXT+  LOG:;LINE ;
+
+: CURL+ ( CURL:code -- )
+   {: rc:CURL:code :}
+   s"  failed: curl " LOG:TEXT+  rc CURL:CODE>N LOG:INT+
+   s" : " LOG:TEXT+  rc CURL:ERROR$ LOG:TEXT+ ;
+: FETCH-FAULT ( CURL:code -- )  FETCH-LINE CURL+ FETCH-;LINE ;
+
+: FETCH-STATUS ( n -- )
+   FETCH-LINE s"  answered " LOG:TEXT+  LOG:INT+  FETCH-;LINE ;
+
+: FETCH-PAST ( -- )
+   FETCH-LINE s" : answer past " LOG:TEXT+  KEYS-CAP LOG:INT+
+   s"  bytes" LOG:TEXT+  FETCH-;LINE ;
+
+: FETCH-NO-SET ( -- )
+   FETCH-LINE S\" : answer holds no \"keys\" array" LOG:TEXT+  FETCH-;LINE ;
+
 : OK? ( CURL:status -- bool )
    MATCH CURL:status
       ok OF true ENDOF
-      failed OF drop false ENDOF
+      failed OF FETCH-FAULT false ENDOF
    ;MATCH ;
 
 : FETCHED-LEN ( CURL:fetch-result -- n )
    MATCH CURL:fetch-result
       response OF {: status:CURL:http-status got:len :}
-         status CURL:HTTP-STATUS>N 200 = if got LEN>N else -1 then ENDOF
-      truncated OF drop drop -1 ENDOF
-      failed OF drop -1 ENDOF
+         status CURL:HTTP-STATUS>N {: code:n :}
+         code 200 = if got LEN>N else code FETCH-STATUS -1 then ENDOF
+      truncated OF drop drop FETCH-PAST -1 ENDOF
+      failed OF FETCH-FAULT -1 ENDOF
    ;MATCH ;
 
 : TRANSFER ( CURL:handle -- n )
@@ -484,6 +515,17 @@ TASK:+USER FROM n
       some OF JSON:ARRAY? ENDOF
    ;MATCH ;
 
+: FETCH-UNREAD ( n -- )
+   FETCH-LINE s" : answer not read as JSON: " LOG:TEXT+  LOG:CODE+
+   FETCH-;LINE ;
+
+\ Whether FETCHED is a key set, else one line logged saying why not.
+: SET-READ? ( -- bool )
+   false [: drop KEY-SET? ;] catch {: set code:n :}
+   code 0= if set 0= if FETCH-NO-SET then set exit then
+   code MALFORMED? 0= if code throw then
+   code FETCH-UNREAD false ;
+
 \ TRANSFER's answer in place of the second cell, the handle kept for catch.
 : TRANSFERRED ( CURL:handle n -- CURL:handle n ) drop dup TRANSFER ;
 
@@ -492,9 +534,8 @@ TASK:+USER FROM n
 : FETCHED-READY ( -- )
    FETCHED MADE-VEC 0 VEC:RESIZE ;
 
-\ The issuer's key set appended to the empty FETCHED, at most KEYS-CAP bytes,
-\ outside KEYS-LOCK: ACCEPTED when it was answered whole with 200 and is a
-\ key set.
+\ Outside KEYS-LOCK: the issuer's key set into the empty FETCHED, ACCEPTED
+\ when answered whole with 200 as a key set, else one line logged saying why.
 : FETCH ( -- )
    false ACCEPTED !
    FETCHED-READY
@@ -505,9 +546,9 @@ TASK:+USER FROM n
          h CURL:CLEANUP
          code 0<> if 2drop code throw then
          nip ENDOF
-      failed OF drop -1 ENDOF
+      failed OF FETCH-FAULT -1 ENDOF
    ;MATCH 0< if exit then
-   [: drop KEY-SET? ;] STEP ACCEPTED ! ;
+   SET-READ? ACCEPTED ! ;
 
 : LOCKED ( R [ R -- S ] -- S )
    KEYS-LOCK TASK:GET [: KEYS-LOCK TASK:RELEASE ;] finally ;
@@ -518,10 +559,11 @@ TASK:+USER FROM n
    mono-ns KEYS-AT @ - REFETCH-MS TIME:NS-PER-MS * >= ;
 
 \ Under KEYS-LOCK: the token's key from the set as it stands, into the task's
-\ scratch: ADMITTED, INVALID for a kid the set lacks, UNAVAILABLE for no set.
+\ scratch; after a failed fetch a kid the set lacks may be one rotated in.
 : CACHED ( -- n )
    KEYS-U @ 0= if UNAVAILABLE exit then
-   SELECT? if ADMITTED else INVALID then ;
+   SELECT? if ADMITTED exit then
+   MISSED @ if UNAVAILABLE else INVALID then ;
 
 ENUM lookup-step
    VARIANT answer FIELD outcome n ;VARIANT
@@ -547,6 +589,7 @@ ENUM lookup-step
 \ Under KEYS-LOCK: the fetch has returned, by a throw too.
 : RETURNED ( -- )
    ACCEPTED @ if KEEP-SET then
+   ACCEPTED @ 0= MISSED !
    mono-ns KEYS-AT !
    1 ROUND +!
    false FETCHING !
@@ -1028,9 +1071,9 @@ public
 \ server. A rejection answers the response itself, with an empty body: 401
 \ challenging Bearer for no, several or a non-Bearer Authorization or a token
 \ longer than TOKEN-MOST, or Bearer error="invalid_token" for one that fails,
-\ either one naming METADATA!'s URL and scope once stated; 503 when there is no
-\ key set and none could be fetched. A broken key of the issuer's passes its
-\ throw. E-HTTP-STATE before ISSUER!.
+\ either one naming METADATA!'s URL and scope once stated; 503 when the key
+\ set lacks the token's kid and the last fetch failed. A broken key of the
+\ issuer's passes its throw. E-HTTP-STATE before ISSUER!.
 : ADMIT? ( HTTP:request HTTP:response -- bool )
    {: asked:HTTP:request answer:HTTP:response :}
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
@@ -1380,14 +1423,8 @@ private
    0 [: PAIR-LEN ;] code back verifier CODE-PAIRS  buf EMPTIED
    0 [: buf PAIR+ ;] code back verifier CODE-PAIRS drop ;
 
-: OPEN-LINE ( -- )  LOG:ERROR s" bearer" LOG:LINE ;
-
 : CURL-FAULT ( CURL:code -- )
-   {: rc:CURL:code :}
-   OPEN-LINE
-   s" token request failed: curl " LOG:TEXT+  rc CURL:CODE>N LOG:INT+
-   s" : " LOG:TEXT+  rc CURL:ERROR$ LOG:TEXT+
-   LOG:;LINE ;
+   OPEN-LINE s" token request" LOG:TEXT+ CURL+ LOG:;LINE ;
 
 : SET? ( CURL:status -- bool )
    MATCH CURL:status
@@ -1714,17 +1751,15 @@ public
 
 private
 
-\ The failed check's words and E-RESPONSE, else 0: the opened ID token names a
-\ kid of the key set, which signed it RS256; E-UNAVAILABLE with no key set.
+\ The failed check's words and E-RESPONSE, no words and E-UNAVAILABLE, else 0:
+\ the opened ID token names a kid of the key set, which signed it RS256.
 : SIGNATURE-FAULT ( SPAN:span<u8> SPAN:span<u8> -- str n )
    {: segs note :}
    [: drop segs note OPEN ;] STEP 0= if
       s" that is no JWS naming a kid" E-RESPONSE exit
    then
    KEY {: found:n :}
-   found UNAVAILABLE = if
-      s" no key set could be fetched to check" E-UNAVAILABLE exit
-   then
+   found UNAVAILABLE = if s" " E-UNAVAILABLE exit then
    found ADMITTED <> if s" whose kid the key set lacks" E-RESPONSE exit then
    RS256? 0= if s" without a valid RS256 signature" E-RESPONSE exit then
    s" " 0 ;
@@ -1787,15 +1822,19 @@ TASK:+USER ID-CELL nullable<VEC:vector<u8>>
    code 0<> if what code exit then
    nonce CLAIMS-FAULT ;
 
-\ The ID token trusted for the nonce, else a line naming the failed check,
-\ never the token, and its code thrown; ID-ROOM cut to 0 however it ends.
+: CHECK-LINE ( n str -- )
+   {: status:n what:str :}
+   status ANSWER-LINE  s" has an id_token " LOG:TEXT+  what LOG:TEXT+
+   LOG:;LINE ;
+
+\ The ID token trusted for the nonce, else its code thrown after a line naming
+\ the check, FETCH's own for E-UNAVAILABLE; ID-ROOM cut to 0 however it ends.
 : TRUSTED ( n str str -- )
    {: status:n id:str nonce:str :}
    [: id nonce ID-TOKEN-FAULT ;] [: ID-ROOM 0 VEC:RESIZE ;] finally
    {: what:str code:n :}
    code 0= if exit then
-   status ANSWER-LINE  s" has an id_token " LOG:TEXT+  what LOG:TEXT+
-   LOG:;LINE
+   code E-UNAVAILABLE <> if status what CHECK-LINE then
    code throw ;
 
 public

@@ -45,7 +45,7 @@
 \ for a request whose Origin is not the redirect URI's origin, 401 signed_out
 \ for one with no session, or 503 when a stale session's renewal could not reach
 \ the issuer or read its answer, or is another guard's and its token expired,
-\ or when BEARER holds no key set to check the token and could fetch none, and
+\ or when BEARER's key set lacks the token's kid and its last fetch failed, and
 \ leaves the vector empty; it throws FS's code, after one log line, for a
 \ renewed session's file it could not save, the session held renewed, or for a
 \ dropped one's it could not remove.
@@ -1354,8 +1354,8 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    s STR:LEN 0 > if s buf VEC:APPEND s"  " buf VEC:APPEND then
    s" openid offline_access" buf VEC:APPEND ;
 
-\ True unless BEARER, given the vector's token, holds no key set and could
-\ fetch none: false has then answered 503 and emptied the vector.
+\ True unless BEARER's key set lacks the kid of the vector's token and its last
+\ fetch failed: false has then answered 503 and emptied the vector.
 : TOKEN-CHECKED? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
    asked dest VEC:BYTES SESSION-OUTCOME

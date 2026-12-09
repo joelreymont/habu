@@ -1,6 +1,6 @@
 \ bearer-test.f - BEARER:ADMIT? over a real loopback port: ADMIT? before
 \ ISSUER! and ISSUER! or METADATA! while serving, the 503 of a key set that
-\ cannot be fetched, key selection among an EC key, an encryption key and the
+\ cannot be fetched and its logged line, key selection among an EC key, an encryption key and the
 \ token's, the 401 challenges, plain and naming METADATA!'s URL, its scope or
 \ both, a METADATA! URL holding a quote or CR LF or lacking the well-known
 \ segment and a scope holding a quote or two spaces rejected, ISSUER!, CLIENT!
@@ -14,9 +14,12 @@
 \ SESSION-OUTCOME answering INVALID and TOKEN$ false for a token past
 \ TOKEN-MOST, a header token past it challenged,
 \ EXPIRES in an admitted request, CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES
-\ after CALLER?'s 403, the refetch window, a cached kid answered while a fetch is in
-\ flight, an unknown kid and an empty set waiting for that fetch, a fetched
-\ key set repeating a member rejected while the cached one stays, a key whose
+\ after CALLER?'s 403, a kid the cached set lacks answered 503 after a failed
+\ refetch and invalid after one that succeeded without it, the refetch
+\ window, a cached kid answered while a fetch is in flight, an unknown kid and an empty set waiting for that fetch, a fetched
+\ key set repeating a member rejected, logged and answered 503, while the
+\ cached one stays, a fetched answer holding no keys array logged and
+\ answered 503, a key whose
 \ n is malformed and one that fails the key check each failing only a token
 \ naming it, APP!'s
 \ rejections, CALLER-KEY outside a request, and CALLER?, PERSON? and
@@ -47,6 +50,10 @@ require src/lib/reason.f
 require src/lib/json/write.f
 require src/lib/adt/result.f
 require src/lib/time.f
+require src/lib/arena.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/test/stderr.f
 
 \ White-box words no public word provides, defined into BEARER-TEST so BEARER's
 \ public surface gains nothing.
@@ -117,7 +124,7 @@ variable KEYS-URL-U
 variable PORT
 
 \ /keys answers 500 (0), SET-ONE (1), SET-TWO (2), SET-TWO once stalled (3),
-\ or SET-THREE (4).
+\ SET-THREE (4) or an object without a keys member (5).
 variable MODE
 variable HITS                       \ /keys requests served
 variable CLAIMED                    \ a claim or token was answered after CALLER?'s 403
@@ -317,6 +324,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    MODE atomic@ 0= if answer 500 HTTP:STATUS! exit then
    MODE atomic@ 1 = if answer SET-ONE$ HTTP:BODY! exit then
    MODE atomic@ 4 = if answer SET-THREE$ HTTP:BODY! exit then
+   MODE atomic@ 5 = if answer s" {}" HTTP:BODY! exit then
    MODE atomic@ 3 = if STALL then
    answer SET-TWO$ HTTP:BODY! ;
 
@@ -476,18 +484,81 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 : KID-Y ( -- str ) S\" {\"alg\":\"RS256\",\"kid\":\"y\"}" ;
 : FETCHED ( -- ) mono-ns FETCHED-BY ! ;
 
+create LOG-PATH PATH-CAP allot      \ a case's stderr capture file
+variable LOG-PATH-U
+$A constant LF
+
+: LOG-PATH$ ( -- str ) LOG-PATH LOG-PATH-U @ >str ;
+
+: LOG-INIT ( -- )
+   s" bearer-test" FS:MKTEMP-DIR {: dir:str :}
+   dir FS:CLEANUP-TREE+
+   dir s" stderr.txt" LOG-PATH FS:JOIN-PATH LOG-PATH-U ! ;
+
+: LINES ( str -- n )
+   {: s:str :}
+   0 s STR:LEN 0 ?do s STR:DATA i + c@ LF = if 1+ then loop ;
+
+\ The line BEARER logs for a failed key set fetch, after its stamp, into SB:
+\ HEAD+ starts it through the arm's text and TAIL+ ends it.
+: FETCH-HEAD+ ( str -- )
+   {: arm:str :}
+   SB-RESET s"  error bearer: key set fetch from " SB-APPEND
+   KEYS-URL KEYS-URL-U @ >str SB-APPEND  arm SB-APPEND ;
+
+: FETCH-TAIL+ ( -- )
+   s" ; tokens signed by a key not held are not admitted until a fetch"
+   SB-APPEND  s"  succeeds; the first such token after " SB-APPEND
+   REFETCH-MS FMT:SB-INT  s"  ms fetches again" SB-APPEND ;
+
+: FETCH-LINE$ ( str -- str ) FETCH-HEAD+ FETCH-TAIL+ SB$ ;
+
+\ The quotation run with fd 2 captured, which then holds one line, given to
+\ the check.
+: ONE-LOGGED ( [ -- ] [ str -- ] -- )
+   {: run check :}
+   ARENA:NEW {: a:^ :}
+   run LOG-PATH$ a STDERR:CAPTURING {: code:n text:str :}
+   code 0 T=
+   text LINES 1 T=
+   text check execute
+   a ARENA:RELEASE ;
+
+\ The quotation logs one line, a failed key set fetch's, the arm's text
+\ directly before its tail.
+: FETCH-LOGGED ( [ -- ] str -- )
+   {: run arm:str :}
+   run [: arm FETCH-LINE$ STR:CONTAINS? TTRUE ;] ONE-LOGGED ;
+
+\ The text holds a failed key set fetch's head through the arm's text and the
+\ name, and ends with its tail.
+: CODED ( str str str -- )
+   {: text:str arm:str name:str :}
+   text arm FETCH-HEAD+ SB$ STR:CONTAINS? TTRUE
+   text name STR:CONTAINS? TTRUE
+   SB-RESET FETCH-TAIL+ LF SB-APPEND-C
+   text SB$ STR:ENDS-WITH? TTRUE ;
+
+\ The quotation logs one line, CODED for the arm and the name.
+: FETCH-CODED ( [ -- ] str str -- )
+   {: run arm:str name:str :}
+   run [: arm name CODED ;] ONE-LOGGED ;
+
 
 : WAIT-WINDOW ( -- )
    FETCHED-BY @ REFETCH-MS TIME:NS-PER-MS * + DUE !
    [: DUE @ mono-ns <= ;] TEST-WAIT:POLL ;
 
-: UNAVAILABLE ( -- )
-   s" a key set that cannot be fetched answers an empty 503" T-LABEL
-   0 MODE atomic!
-   KID-A CURRENT MINT SEND {: status:n :}
-   FETCHED
+: EMPTY-503 ( n -- )
+   {: status:n :}
    BODY @ VEC:COUNT 0 T=
-   status 503 T=
+   status 503 T= ;
+
+: UNAVAILABLE ( -- )
+   s" a key set that cannot be fetched answers an empty 503 and logs the fetch's status" T-LABEL
+   0 MODE atomic!
+   [: KID-A CURRENT MINT SEND EMPTY-503 ;] s"  answered 500" FETCH-LOGGED
+   FETCHED
    HITS atomic@ 1 T=
    s" an empty set inside the failed fetch's window answers 503 and fetches nothing" T-LABEL
    [: SEND 503 T= ;] BEARER-TEST:IN-WINDOW
@@ -512,6 +583,24 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    2 MODE atomic!
    KID-B CURRENT MINT [: SEND INVALID ;] BEARER-TEST:IN-WINDOW
    HITS atomic@ 2 T= ;
+
+\ ADMITTED's set, cached, lacks b: a token naming b, as one signed by a key the
+\ issuer has rotated in, refetches the set past the window.
+: ROTATED ( -- )
+   s" a kid the cached set lacks answers 503 once its refetch fails" T-LABEL
+   0 MODE atomic!
+   WAIT-WINDOW
+   [: KID-B CURRENT MINT SEND 503 T= ;] s"  answered 500" FETCH-LOGGED
+   FETCHED
+   HITS atomic@ 3 T=
+   s" that kid inside the failed fetch's window answers 503 and fetches nothing" T-LABEL
+   [: SEND 503 T= ;] BEARER-TEST:IN-WINDOW
+   HITS atomic@ 3 T=
+   s" a kid the cached set lacks is invalid once a refetch succeeds without it" T-LABEL
+   1 MODE atomic!
+   WAIT-WINDOW
+   SEND INVALID FETCHED
+   HITS atomic@ 4 T= ;
 
 : NO-TOKEN ( -- )
    s" no Authorization challenges Bearer" T-LABEL
@@ -701,7 +790,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    3 MODE atomic!
    KID-B CURRENT MINT s" /claims" OPEN BEARING PENDING !
    ['] ASK ASKER TASK:ACTIVATE
-   [: HITS atomic@ 3 = ;] TEST-WAIT:POLL
+   [: HITS atomic@ 5 = ;] TEST-WAIT:POLL
    KID-A CURRENT MINT SEND WANT-WHO ANSWERED
    2 MODE atomic!                      \ a second fetch would answer set two at once
    KID-B CURRENT MINT HOLD
@@ -709,7 +798,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    ASKED
    s" an unknown kid sent while a fetch is in flight waits for it and is admitted" T-LABEL
    WAITED
-   HITS atomic@ 3 T= ;
+   HITS atomic@ 5 T= ;
 
 \ ISSUER! has emptied the key set, as a new server process holds it.
 : FRESH ( -- )
@@ -717,25 +806,36 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    3 MODE atomic!
    KID-A CURRENT MINT s" /claims" OPEN BEARING PENDING !
    ['] ASK ASKER TASK:ACTIVATE
-   [: HITS atomic@ 4 = ;] TEST-WAIT:POLL
+   [: HITS atomic@ 6 = ;] TEST-WAIT:POLL
    KID-A CURRENT MINT HOLD
    s" with an empty set the first token's fetch admits it" T-LABEL
    ASKED
    s" with an empty set a token sent while that fetch is in flight waits and is admitted" T-LABEL
    WAITED
-   HITS atomic@ 4 T= ;
+   HITS atomic@ 6 T= ;
 
 \ FRESH's fetch has returned, so the window runs from now at the latest.
 \ SERVE-CASES states MCP$ and SCOPE$ for this run: challenges name both.
 : REPEATED-SET ( -- )
-   s" a fetched key set naming a member twice is not accepted" T-LABEL
+   s" a fetched key set naming a member twice is not accepted, logged, and its kid answers 503" T-LABEL
    FETCHED WAIT-WINDOW
    4 MODE atomic!
-   KID-C CURRENT MINT SEND BOTH-INVALID
-   HITS atomic@ 5 T=
+   [: KID-C CURRENT MINT SEND 503 T= ;]
+   s" : answer not read as JSON: " s" JSON:E-MEMBER" FETCH-CODED
+   HITS atomic@ 7 T=
    s" the cached key set stays after a fetched one is rejected" T-LABEL
    KID-A CURRENT MINT SEND WANT-WHO ANSWERED
-   HITS atomic@ 5 T= ;
+   HITS atomic@ 7 T= ;
+
+\ REPEATED-SET's set was rejected, so the cached set still lacks c.
+: KEYS-ABSENT ( -- )
+   s" a fetched answer holding no keys array is logged, and its kid answers 503"
+   T-LABEL
+   FETCHED WAIT-WINDOW
+   5 MODE atomic!
+   [: KID-C CURRENT MINT SEND 503 T= ;]
+   S\" : answer holds no \"keys\" array" FETCH-LOGGED
+   HITS atomic@ 8 T= ;
 
 : METADATA$ ( -- str ) s" https://bearer-test.example/.well-known/oauth-protected-resource" ;
 : MCP$ ( -- str ) s" https://bearer-test.example/.well-known/oauth-protected-resource/mcp" ;
@@ -946,6 +1046,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 : SERVE-CASES ( -- )
    TEST-BEARER:NO-BOUNDS
    VECTORS
+   LOG-INIT
    SET-ONE-FILL SET-TWO-FILL SET-THREE-FILL LONG-FILL
    ROUTES
    EARLY
@@ -956,7 +1057,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    s" " s" " BEARER:METADATA!
    APP-CASES
    PORT @ SERVE-ON
-   UNAVAILABLE ADMITTED UNKNOWN-KID NO-TOKEN MALFORMED SIGNATURES AUDIENCES
+   UNAVAILABLE ADMITTED UNKNOWN-KID ROTATED NO-TOKEN MALFORMED SIGNATURES AUDIENCES
    TIMES STRINGS HOLDINGS STALE-CLAIM SPAWNED-CLAIM PRESENTED-TOKEN
    OVERLONG-SESSION
    EXPIRY
@@ -970,7 +1071,7 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    \ configuration for a server's run: each statement gets a start of its own.
    MCP$ SCOPE$ BEARER:METADATA!
    PORT @ SERVE-ON
-   FRESH REPEATED-SET METADATA-SCOPE TWO-SCOPES
+   FRESH REPEATED-SET KEYS-ABSENT METADATA-SCOPE TWO-SCOPES
    HTTP:STOP
    s" " OFFLINE$ BEARER:METADATA!
    PORT @ SERVE-ON
