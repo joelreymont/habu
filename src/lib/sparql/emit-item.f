@@ -1457,8 +1457,8 @@ STRUCTURE leaf DERIVE addr
       state cell NODE-B@
    repeat drop false ;
 
-\ Per column of VALUES node, 1 where the file header writes its cell in
-\ query's projection, else 0; none where none is, or for query 0.
+\ In the work arena, per column of VALUES node: 1 where the file header writes
+\ its cell in query's projection, else 0; none where none is, or for query 0.
 : PROJECTED-CELLS ( ^plan n n -- nullable<VEC:vector<u8>> )
    {: plan query:n node:n :}
    plan TREE {: state :}
@@ -1472,7 +1472,7 @@ STRUCTURE leaf DERIVE addr
    state query QUERY-NAMES {: names:n :}
    state query NODE-FLAGS@ F-STAR and 0= {: named:bool :}
    state node NODE-A@ {: header:n :}
-   plan AL state header LIST-LENGTH [type] u8 VEC:NEW {: cells:^ :}
+   plan WORK-AL state header LIST-LENGTH [type] u8 VEC:NEW {: cells:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan NAME-COUNTS {: counts:^ :}
    false 0 header begin dup 0<> while
@@ -1623,6 +1623,7 @@ STRUCTURE leaf DERIVE addr
 \ with no column left, one empty solution, adds no item.
 : VALUES-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan plan COMPILING-QUERY node PROJECTED-CELLS
    {: cells:nullable<VEC:vector<u8>> :}
    plan node cells DATA-COLUMNS {: cols:^ places:^ :}
@@ -1630,18 +1631,20 @@ STRUCTURE leaf DERIVE addr
    rows 0= if
       plan items node plan NEW-SQL cols true CHILD-ITEM
    else
-      cols VEC:COUNT 0=  plan TREE rows NODE-B@ 0=  and if exit then
+      cols VEC:COUNT 0=  plan TREE rows NODE-B@ 0=  and if
+         work mark ARENA:CUT exit
+      then
       plan plan node cols cells places DATA-TABLE cols SUBSTITUTED {: t:^ :}
       plan items node t cols false CHILD-ITEM
-   then items dup VEC:COUNT 1- VEC:AT {: it:^ :}
+   then work mark ARENA:CUT
+   items dup VEC:COUNT 1- VEC:AT {: it:^ :}
    KIND-VALUES it ITEM-KIND ! ;
 
-\ r binds each variable whose cell PROJECTED-CELLS marks in a VALUES of
-\ query's WHERE, and that r lacks, to the cell; UNDEF leaves it unbound.
-: +CELL-BINDINGS ( ^plan n ^relation -- )
-   {: plan query:n r:^ :}
+\ Runs q on x, a variable and its term for each cell of a VALUES in query's
+\ WHERE that PROJECTED-CELLS marks, no UNDEF, whose variable bs lacks.
+: EACH-CELL ( n ^plan n ^VEC:vector<binding> [ n n n -- n ] -- n )
+   {: plan query:n bs:^ q :}
    plan TREE {: state :}
-   r RELATION-BINDINGS @ {: bs:^ :}
    state state query NODE-B@ NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
       state node NODE-K N-VALUES = if
@@ -1653,9 +1656,7 @@ STRUCTURE leaf DERIVE addr
                   {: k:n h:n c:n :} state c NODE-A@ {: t:n :}
                   cells k VEC:AT c@ 0<> state t NODE-K N-UNDEF <> and if
                      plan state h NODE-A@ VAR {: var:n :}
-                     bs var FIND-VAR 0< if
-                        bs var GENERIC plan t TERM-ARG s" " BIND
-                     then
+                     bs var FIND-VAR 0< if var t q execute then
                   then
                   k 1+ state h NODE-B@ state c NODE-B@
                repeat 2drop drop
@@ -1663,6 +1664,18 @@ STRUCTURE leaf DERIVE addr
          ;MATCH
       then state list NODE-B@
    repeat drop ;
+
+\ r binds each variable EACH-CELL finds to the cell, in room reserved first
+\ so that no push moves the bindings.
+: +CELL-BINDINGS ( ^plan n ^relation -- )
+   {: plan query:n r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   0 plan query bs [: 2drop 1+ ;] EACH-CELL  work mark ARENA:CUT
+   bs swap bs VEC:COUNT + VEC:RESERVE
+   0 plan query bs
+   [: plan swap TERM-ARG bs -rot GENERIC swap s" " BIND ;] EACH-CELL drop
+   work mark ARENA:CUT ;
 
 \ A VALUES its IN filter lowers, as an item that only narrows: columns would
 \ number its variable before later triples' and rename the SQL's columns.
@@ -2207,6 +2220,7 @@ STRUCTURE leaf DERIVE addr
    {: plan branches:^ node:n given:^ tables:bool :}
    plan TREE {: state :}
    plan PLAN-NODE @ {: was:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    state node N-UNION N-UNION SPINE {: spine leaf:n :}
    1 spine begin NEXT-LINK while drop swap 1+ swap repeat 2drop
    branches swap branches VEC:COUNT + VEC:RESERVE
@@ -2230,7 +2244,8 @@ STRUCTURE leaf DERIVE addr
       then
       next NEXT-LINK while
       {: rest node:n :} state node NODE-B@ rest
-   repeat 2drop ;
+   repeat 2drop
+   work mark ARENA:CUT ;
 
 \ A chain of UNIONs as one UNION ALL table at node at, its groups compiled with
 \ exact as the level's arms, since a path's chain is no cell's node.
