@@ -322,9 +322,9 @@ private
          first y BINDING-ALWAYS? and c BINDING-ALWAYS!
          first 0= c BINDING-SKIPPED!  y BINDING-RAISES? c BINDING-RAISES!
          y BINDING-DIGEST @ c BINDING-DIGEST !
-         y COPIED c BINDING-SQL @ REL-COPIES!
+         y COPIED {: copied:n :} copied c BINDING-SQL @ REL-COPIES!
          plan c y first FIRST-FORM
-         y COPIED c BINDING-SPREAD @ SET-PART-COPIES
+         copied c BINDING-SPREAD @ SET-PART-COPIES
       then
    loop ;
 
@@ -1002,14 +1002,14 @@ STRUCTURE chain DERIVE addr
 
 \ b binds column c of the derived table under alias, or its parts; its
 \ term and each part copy what c copies, set after the term is made from
-\ the parts so it counts them once; b may be c.
+\ the parts so it counts them once; b may be c, which takes nothing.
 : SET-COLUMN ( ^plan ^binding str ^binding -- )
    {: plan b:^ alias:str c:^ :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS? {: always:bool :} c COPIED {: copied:n :}
    c BINDING-RAISES? {: raises:bool :}
    c BINDING-DATA @ {: data :} c BINDING-ALIAS @ {: was:str :}
-   var b BINDING-VAR ! always b BINDING-ALWAYS! b c TAKE
+   var b BINDING-VAR ! always b BINDING-ALWAYS! b c <> if b c TAKE then
    plan b alias COLUMN-READ  raises b BINDING-RAISES!
    \ Only the first table c is read under selects c's key columns.
    data NULLABLE:SOME? was STR:LEN 0= and if
