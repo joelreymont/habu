@@ -72,6 +72,9 @@ package PG
 : PG-TEST:SEND-SCRIPT ( connection str -- ) {: handle:connection s:str :}
    handle OP-SLOT s SCRIPT-START ;
 
+\ The reset a pool gives a connection a failure left mid-session.
+: PG-TEST:RESET ( connection -- )   RESET-SESSION ;
+
 ;package
 
 package PG-TEST
@@ -332,6 +335,61 @@ TYPED-VARIABLE HELD-ID n
    c PG:BACKEND-PID
    c s" select pg_backend_pid()" [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT T=
    c PG:CLOSE ;
+
+
+\ pg_prepared_statements lists a session's named statements, never the unnamed
+\ one WITH-RESULT sends.
+: PREPARED-COUNT ( PG:connection -- n )
+   s" select count(*) from pg_prepared_statements"
+   [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
+
+: PREPARED-42 ( PG:connection -- )
+   s" select 42" [: 0 >ROW 0 >COL INT 42 T= ;] WITH-PREPARED ;
+
+\ The text's one parameter, staged with type OID oid, read back as its type.
+: PREPARED-TYPE ( PG:connection n str -- ) {: c oid:n want:str :}
+   c s" 7" oid TYPED+
+   c s" select pg_typeof($1)::text"
+   [: 0 >ROW 0 >COL TEXT$ want T$= ;] WITH-PREPARED ;
+
+: PREPARED-FAILS ( PG:connection str str -- ) {: c sql:str state:str :}
+   c sql
+   [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ state T$= ;] WITH-PREPARED ;
+
+: PREPARED-USE-CASES ( -- )
+   s" a text used twice on a connection is prepared once" T-LABEL
+   OPEN {: c :}
+   c PREPARED-42  c PREPARED-42
+   c PREPARED-COUNT 1 T=
+   c PG:CLOSE
+   s" one text staged with two parameter types is two statements" T-LABEL
+   OPEN {: t :}
+   t 25 s" text" PREPARED-TYPE  t 23 s" integer" PREPARED-TYPE
+   t 25 s" text" PREPARED-TYPE
+   t PREPARED-COUNT 2 T=
+   s" after RESET-SESSION a text is prepared again" T-LABEL
+   t RESET
+   t 25 s" text" PREPARED-TYPE
+   t PREPARED-COUNT 1 T=
+   t PG:CLOSE ;
+
+: PREPARED-REJECT-CASES ( -- )
+   s" a Parse the server rejects is the failed result and keeps nothing" T-LABEL
+   OPEN {: c :}
+   c s" select * from pqtnosuch" s" 42P01" PREPARED-FAILS
+   c s" select * from pqtnosuch" s" 42P01" PREPARED-FAILS
+   c PREPARED-42
+   c PREPARED-COUNT 1 T=
+   c PG:CLOSE
+   s" a first use in a failed transaction is 25P02 and keeps nothing" T-LABEL
+   OPEN {: f :}
+   f s" begin" EXEC-OK
+   f s" select 1/0" EXEC-TAG TAG-FAILED T=
+   f s" select 42" s" 25P02" PREPARED-FAILS
+   f s" rollback" EXEC-OK
+   f PREPARED-42
+   f PREPARED-COUNT 1 T=
+   f PG:CLOSE ;
 
 
 \ PROGRESS-CASES's one task advances both connections, so no progress call
@@ -3064,6 +3122,7 @@ PW-RIGHT!
    RESULT-CAPACITY-CASES
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
+   PREPARED-USE-CASES PREPARED-REJECT-CASES
    HALT-CONNECT-CASES BROKEN-REPLY-CASES SILENT-CANCEL-CASES
    READY-PAST-CASES
    DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES FAILED-SEND-CASES

@@ -59,6 +59,9 @@ require src/lib/type/deftype.f
 require src/lib/task.f
 require src/lib/aio.f
 require src/lib/heap.f
+require src/lib/allocator.f
+require src/lib/map-core.f
+require src/lib/map.f
 require src/lib/vector.f
 require src/lib/pool.f
 require src/lib/ffi-callback.f
@@ -222,6 +225,9 @@ STRUCTURE param DERIVE addr FIELD off n FIELD len n FIELD type n ;STRUCTURE
 \ PGconn, 0 when there is none; CANCEL-BUSY marks a dispatch, which libpq's
 \ aligned allocations never set. `dirty` is nonzero while the connection must
 \ be reset before its next use (DIRTY!), until RESET-SESSION or its close.
+\ `prepared` is the MAP from each statement WITH-PREPARED holds in the session
+\ to its number, null until the session's first Parse and after PREPARED-FREE;
+\ a rejected Parse can leave it empty.
 STRUCTURE conn-entry DERIVE addr
    FIELD pg ^u8
    FIELD owner n
@@ -240,6 +246,7 @@ STRUCTURE conn-entry DERIVE addr
    FIELD cancel n
    FIELD result-format n
    FIELD dirty n
+   FIELD prepared ^n
    BUFFER verb VERB-CAP
 ;STRUCTURE
 
@@ -281,6 +288,7 @@ TYPED-VARIABLE RESULTS POOL:pool<res-entry> SCRATCH-ONLY
 : CONN-CANCEL ( n -- ^n ) CONN-ENTRY CONN-ENTRY-CANCEL ;
 : CONN-RESULT-FORMAT ( n -- ^n ) CONN-ENTRY CONN-ENTRY-RESULT-FORMAT ;
 : CONN-DIRTY ( n -- ^n ) CONN-ENTRY CONN-ENTRY-DIRTY ;
+: CONN-PREPARED ( n -- ^^n ) CONN-ENTRY CONN-ENTRY-PREPARED ;
 
 : RES-PG ( n -- ^^u8 ) RES-ENTRY RES-ENTRY-PG ;
 : RES-OWNER ( n -- ^n ) RES-ENTRY RES-ENTRY-OWNER ;
@@ -337,6 +345,10 @@ FUNCTION: LIB-CANCEL-ERROR-MESSAGE PQcancelErrorMessage ( ^u8 -- ^u8 ) ;FUNCTION
 FUNCTION: LIB-SEND-QUERY PQsendQuery ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-SEND-QUERY-PARAMS PQsendQueryParams
    ( ^u8 ^u8 n ^u8 ^u8 ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: LIB-SEND-PREPARE PQsendPrepare
+   ( ^u8 ^u8 ^u8 n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: LIB-SEND-QUERY-PREPARED PQsendQueryPrepared
+   ( ^u8 ^u8 n ^u8 ^u8 ^u8 n -- i32 ) ;FUNCTION
 FUNCTION: LIB-ENTER-PIPELINE PQenterPipelineMode ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-EXIT-PIPELINE PQexitPipelineMode ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-PIPELINE-SYNC PQpipelineSync ( ^u8 -- i32 ) ;FUNCTION
@@ -933,6 +945,20 @@ CAST: N>CANCEL ( n -- ^u8 )
    slot ;
 
 
+\ A key WITH-PREPARED's map owns: heap bytes of its own.
+: FREE-KEY ( str -- )   STR:DATA HEAP:ALLOCATOR swap ALLOC:FREE ;
+
+
+\ The session holds no prepared statement: its map and keys are freed.
+: PREPARED-FREE ( n -- ) {: slot:n :}
+   slot CONN-PREPARED {: mp:^ :}
+   mp @ {: m:^ :}
+   m NULL-PTR = if exit then
+   m [: drop FREE-KEY ;] MAP:EACH
+   HEAP:ALLOCATOR m BYTE-VIEW ALLOC:FREE
+   NULL-PTR mp ! ;
+
+
 \ CONNECT-START opens the entry once its PGconn is stored.
 : FILL-CONN-SLOT ( n -- ) {: slot:n :}
    TASK:SELF-N slot CONN-OWNER!
@@ -943,9 +969,12 @@ CAST: N>CANCEL ( n -- ^u8 )
    slot RESET-STAGED ;
 
 
-\ A released entry's exchange reads `closed`, as a fresh entry's zero does.
+\ A released entry's exchange reads `closed`, as a fresh entry's zero does,
+\ and it holds no statement map, so the next connection's session starts with
+\ none.
 : VACATE-CONN ( n -- ) {: slot:n :}
    slot ARENA-RELEASE
+   slot PREPARED-FREE
    NULL-ARG slot CONN-PG!
    NULL-ARG slot DRAIN-LAST!
    construct exchange-event close slot MOVE-EXCHANGE
@@ -2088,11 +2117,12 @@ public
 
 
 \ BINARY-RESULT, staged after PARAMS as TEXT+ is, makes the connection's next
-\ SEND or WITH-RESULT ask for its result in binary form. PARAMS, every send that
-\ goes out and every word that drops a staged list set the form back to text; a
-\ transaction's verbs leave it staged. TEXT$ then gives each value's binary
-\ form: a bytea's bytes and a text's bytes as they are, an integer's big-endian
-\ bytes. INT and pg-rows.f's typed readers of it are E-TYPE.
+\ SEND, WITH-RESULT or WITH-PREPARED ask for its result in binary form. PARAMS,
+\ every statement that goes out and every word that drops a staged list set the
+\ form back to text; a transaction's verbs and WITH-PREPARED's Parse leave it
+\ staged. TEXT$ then gives each value's binary form: a bytea's bytes and a
+\ text's bytes as they are, an integer's big-endian bytes. INT and pg-rows.f's
+\ typed readers of it are E-TYPE.
 : BINARY-RESULT ( connection -- )
    CONN-SLOT {: slot:n :}
    slot IDLE-CHECK
@@ -2160,6 +2190,156 @@ public
    slot OP-DEADLINE {: deadline:n :}
    slot s EXEC-START
    slot deadline WAIT-QUERY body RESULT-SCOPE ;
+
+
+private
+
+\ WITH-PREPARED's statement in a session: `held` under its number, or
+\ `rejected`, its Parse's failed result, which the body gets.
+ENUM preparation
+   VARIANT held FIELD num n ;VARIANT
+   VARIANT rejected FIELD res n ;VARIANT
+;ENUM
+
+: PREPARED-PREFIX ( -- str )   s" hb" ;
+
+
+\ A statement's identity, staged as one key: its parameter count and each
+\ parameter's type OID, u32s whose OIDs are the Parse's paramTypes, then its
+\ text. The count fixes where the text starts, so two statements share no key.
+: STAGE-KEY ( str n -- n n ) {: s:str slot:n :}
+   slot PARAM-N@ 1 + INT-BYTES * {: head:n :}
+   head s STR:LEN + {: len:n :}
+   len slot ARENA-ALIGNED {: off:n :}
+   slot PARAM-N@ slot ARENA-BASE off + LE:U32!
+   slot off INT-BYTES + FILL-TYPES
+   s STR:DATA slot ARENA-BASE off + head + s STR:LEN BYTE-COPY
+   off len ;
+
+
+: KEY$ ( n n n -- str ) {: slot:n off:n len:n :}
+   slot ARENA-BASE off + len >str ;
+
+
+: HELD-NUMBER ( n str -- option<n> ) {: slot:n key:str :}
+   slot CONN-PREPARED @ {: m:^ :}
+   m NULL-PTR = if OPTION:NONE exit then
+   m key MAP:GET ;
+
+
+\ Room for one more statement, and the key copied for the map to own, made
+\ before the Parse: its COMMAND_OK then records with no allocation.
+: OWN-KEY ( n str -- str ) {: slot:n key:str :}
+   slot CONN-PREPARED HEAP:ALLOCATOR MAP:ROOM
+   HEAP:ALLOCATOR key STR:LEN ALLOC:BYTES {: p len:n :}
+   key STR:DATA p len BYTE-COPY
+   p len >str ;
+
+
+\ Entries leave only with the whole map, so one past the count is unused.
+: NEXT-NUMBER ( n -- n )
+   CONN-PREPARED @ MAP:COUNT@ COUNT>N 1 + ;
+
+
+\ The statement's name, PREPARED-PREFIX then its number, as a C string; its
+\ offset.
+: STAGE-NAME ( n n -- n ) {: num:n slot:n :}
+   PREPARED-PREFIX slot ARENA-BYTES
+   num slot ARENA-INT drop ;
+
+
+: SEND-PARSE ( n str n n -- ) {: slot:n s:str num:n key:n :}
+   num slot STAGE-NAME {: name:n :}
+   s slot ARENA-CSTR {: sql:n :}
+   CLAIM-RES-SLOT {: res:n :}
+   slot res ARM-QUERY
+   slot ARENA-BASE {: base :}
+   base key + INT-BYTES + {: types :}
+   slot CONN-PG@ base name + base sql + slot PARAM-N@ types
+   LIB-SEND-PREPARE 0= if slot SEND-FAILED then ;
+
+
+\ COMMAND_OK records the statement under num, the key now the map's; any
+\ other result is the statement's failure: it records nothing and drops what
+\ was staged.
+: PARSED ( n str n n -- preparation ) {: slot:n owned:str num:n res:n :}
+   res RESULT-STATUS PGRES-COMMAND-OK <> if
+      slot RESET-STAGED res PREPARATION-REJECTED exit
+   then
+   res CLEAR-SLOT
+   num slot CONN-PREPARED @ owned MAP:SET
+   num PREPARATION-HELD ;
+
+
+\ The Parse is its own exchange, as a transaction verb's is; the staged
+\ parameters stay for the Bind.
+: PARSE-STEPS ( n str str n n -- preparation )
+   {: slot:n s:str owned:str key:n deadline:n :}
+   slot NEXT-NUMBER {: num:n :}
+   slot s num key SEND-PARSE
+   slot owned num  slot deadline WAIT-QUERY RESULT-SLOT  PARSED ;
+
+
+\ The owned key is freed unless the map holds it.
+: KEEP-KEY ( preparation str -- ) {: p:preparation owned:str :}
+   p MATCH preparation
+      held OF drop ENDOF
+      rejected OF drop owned FREE-KEY ENDOF
+   ;MATCH ;
+
+\ A throw before the map holds the owned key frees it.
+: PARSE ( n str n n n -- preparation )
+   {: slot:n s:str key:n len:n deadline:n :}
+   slot  slot key len KEY$  OWN-KEY {: owned:str :}
+   [: slot s owned key deadline PARSE-STEPS ;] catch {: code:n :}
+   code 0<> if owned FREE-KEY code throw then
+   dup owned KEEP-KEY ;
+
+
+: STATEMENT ( n str n n n -- preparation )
+   {: slot:n s:str key:n len:n deadline:n :}
+   slot  slot key len KEY$  HELD-NUMBER MATCH option
+      some OF PREPARATION-HELD exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   slot s key len deadline PARSE ;
+
+
+\ Bind and Execute of statement num on the staged parameters.
+: SEND-BIND ( n n -- ) {: slot:n num:n :}
+   num slot STAGE-NAME {: name:n :}
+   slot CLAIM-STATEMENT {: arr:n lens:n fmts:n types:n res:n :}
+   slot res ARM-QUERY
+   slot ARENA-BASE {: base :}
+   slot CONN-PG@ base name + slot PARAM-N@ base arr +
+   slot lens ARENA-ARG slot fmts ARENA-ARG slot FORMAT@
+   LIB-SEND-QUERY-PREPARED 0= if slot SEND-FAILED then
+   slot RESET-STAGED ;
+
+
+: PREPARED-QUERY ( n str n -- n ) {: slot:n s:str deadline:n :}
+   slot IDLE-CHECK
+   s slot STAGE-KEY {: key:n len:n :}
+   slot s key len deadline STATEMENT MATCH preparation
+      held OF slot swap SEND-BIND slot deadline WAIT-QUERY ENDOF
+      rejected OF ENDOF
+   ;MATCH ;
+
+
+public
+
+\ WITH-PREPARED runs one statement as WITH-RESULT does, kept prepared in the
+\ connection's session: its first use there sends a Parse under a name and
+\ waits for it, and each use sends Bind and Execute. A statement is its text
+\ and its staged parameters' types. A rejected Parse is the statement's failed
+\ result and keeps nothing; the session's reset (RESET-SESSION) and the
+\ connection's close forget every one. For fixed text only: each distinct text
+\ stays in the session, so text built at run time goes through WITH-RESULT.
+: WITH-PREPARED ( R connection str [ R PG:result -- S PG:result ] -- S )
+   {: handle:connection s:str body :}
+   handle OP-SLOT {: slot:n :}
+   slot OP-DEADLINE {: deadline:n :}
+   slot s deadline PREPARED-QUERY body RESULT-SCOPE ;
 
 
 private
@@ -2679,6 +2859,7 @@ private
    handle LIVE? 0= if E-EXEC throw then
    handle IDLE? 0= if E-EXEC throw then
    slot s" DISCARD ALL" VERB
+   slot PREPARED-FREE
    0 slot CONN-TX!
    slot RESET-STAGED ;
 
