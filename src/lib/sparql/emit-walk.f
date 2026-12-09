@@ -112,7 +112,7 @@ private
 \ `name.vK` where bs does not bind var.
 : +VAR-COLUMN ( ^plan ^rel str ^VEC:vector<binding> n -- )
    {: plan v:^ name:str bs:^ var:n :}
-   bs var FIND-VAR {: k:n :}
+   plan bs var FIND-PLACE {: k:n :}
    k 0< if v name var +NAME-OF exit then
    plan v name bs k VEC:AT +COLUMN-READ ;
 

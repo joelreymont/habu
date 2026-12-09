@@ -411,10 +411,14 @@ private
    x FINDER-LIST @ bs <> if bs x FINDER-LIST ! 0 x FINDER-UPTO ! then
    x NULLABLE:SOME ;
 
-\ FIND-VAR of the variable in bs, through the finder FINDER gave for bs.
-: FIND-BY ( nullable<finder> ^VEC:vector<binding> n -- n )
-   {: f bs:^ var:n :}
+\ FIND-VAR of the variable in bs through f, else through the finder FINDER
+\ gives now, which a loop appending to bs meets once bs passes WALK-MOST.
+: FIND-BY ( ^plan nullable<finder> ^VEC:vector<binding> n -- n )
+   {: plan f bs:^ var:n :}
    f MATCH nullable
+      none OF plan bs FINDER ENDOF
+      some OF drop f ENDOF
+   ;MATCH MATCH nullable
       none OF bs var FIND-VAR exit ENDOF
       some OF ENDOF
    ;MATCH {: x:^ :}
@@ -434,7 +438,7 @@ private
 
 \ FIND-VAR of the variable in bs, through the fold's finder where it has one.
 : FIND-PLACE ( ^plan ^VEC:vector<binding> n -- n )
-   {: plan bs:^ var:n :} plan bs FINDER bs var FIND-BY ;
+   {: plan bs:^ var:n :} plan NULLABLE:NONE bs var FIND-BY ;
 
 \ bs's bindings from k on moved: the fold's finder of bs reads them again.
 : LOWERED ( ^plan ^VEC:vector<binding> n -- )
@@ -1555,7 +1559,7 @@ private
    plan scope FINDER {: f :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      f scope o BINDING-VAR @ FIND-BY {: k:n :}
+      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > o BINDING-ALWAYS? and if
          scope k VEC:AT BINDING-ALWAYS? 0= if true unloop exit then
       then
@@ -1789,7 +1793,7 @@ private
          none OF NULLABLE:NONE false ENDOF
          some OF {: l:^ :}
             l LAYER-BINDINGS @ {: bs:^ :}
-            bs var FIND-VAR {: k:n :}
+            plan bs var FIND-PLACE {: k:n :}
             k -1 > if
                plan plan l LAYER-UNDER @ var merges RECURSE bs k var merges
                LAYER-BINDING NULLABLE:SOME exit
@@ -1832,7 +1836,7 @@ private
 
 : MEET ( ^plan ^VEC:vector<binding> ^binding nullable<clause> bool -- )
    {: plan scope:^ o:^ where:nullable<clause> optional:bool :}
-   plan scope o scope o BINDING-VAR @ FIND-VAR where optional MEET-AT ;
+   plan scope o plan scope o BINDING-VAR @ FIND-PLACE where optional MEET-AT ;
 
 : MEET-ALL ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
       nullable<clause> bool -- )

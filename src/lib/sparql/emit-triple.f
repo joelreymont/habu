@@ -1882,7 +1882,7 @@ STRUCTURE reader DERIVE addr
    plan scope FINDER {: f :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
-      f scope o BINDING-VAR @ FIND-BY {: k:n :}
+      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          scope k VEC:AT {: s:^ :}
          plan s o strict gates INSIDE if

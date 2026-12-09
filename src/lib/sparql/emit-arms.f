@@ -84,7 +84,7 @@ private
    plan scope FINDER {: f :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :}
-      f scope o BINDING-VAR @ FIND-BY {: k:n :}
+      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       o BINDING-ALWAYS? k -1 > and if
          scope k VEC:AT BINDING-ALWAYS? if true unloop exit then
       then
@@ -385,7 +385,7 @@ ENUM last-union
    plan bs FINDER {: f :}
    plan WORK-AL cols VEC:COUNT [type] n VEC:NEW {: at:^ :}
    cols VEC:COUNT 0 ?do
-      f bs cols i VEC:AT BINDING-VAR @ FIND-BY at i VEC:AT !
+      plan f bs cols i VEC:AT BINDING-VAR @ FIND-BY at i VEC:AT !
    loop
    at 0 VEC:AT at VEC:COUNT [: < ;] SORT:SORT!
    -1 at VEC:COUNT 0 ?do
@@ -668,7 +668,7 @@ ENUM last-union
    cols VEC:COUNT 0= if true exit then
    plan bs FINDER {: f :}
    cols VEC:COUNT 0 ?do
-      f bs cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
+      plan f bs cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          bs k VEC:AT BINDING-ALWAYS? 0= if false unloop exit then
       then
@@ -690,7 +690,7 @@ ENUM last-union
    plan bs FINDER {: f :}
    xs VEC:COUNT 0 ?do
       xs i VEC:AT {: x:^ :}
-      f bs x PROBE-VAR @ FIND-BY {: k:n :}
+      plan f bs x PROBE-VAR @ FIND-BY {: k:n :}
       k -1 > if
          bs k VEC:AT BINDING-SHAPE @ {: form:n :}
          form GENERIC = if true unloop exit then

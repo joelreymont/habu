@@ -361,7 +361,7 @@ private
       o BINDING-SPREAD @ MATCH nullable
          none OF ENDOF
          some OF {: sp:^ :}
-            f scope o BINDING-VAR @ FIND-BY {: k:n :}
+            plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
             k -1 > if
                scope k VEC:AT {: b:^ :}
                b BINDING-SPREAD @ sp NULLABLE:SOME SAME-SPREAD? if
@@ -382,7 +382,7 @@ private
    plan scope FINDER {: f :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
-      f scope o BINDING-VAR @ FIND-BY {: k:n :}
+      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k 0< if false else r rd i scope k VEC:AT BINDING-SQL @ MET-INSIDE? then
       {: met:bool :}
       plan scope o k met if NULLABLE:NONE else where then false MEET-AT
@@ -486,7 +486,7 @@ private
    scope VEC:COUNT 0 ?do
       scope i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
       b NAMEABLE? if
-         scope var FIND-VAR i =  bs var FIND-VAR -1 > own xor and
+         scope var FIND-VAR i =  plan bs var FIND-PLACE -1 > own xor and
          cols var FIND-VAR -1 > and if
             plan fs var FILTER-READ-COUNT {: c:n :}
             own if 0 else 1 then c <
@@ -545,7 +545,7 @@ private
 \ its group is REACHED? by.
 : GATE-COLUMN? ( ^plan ^item ^VEC:vector<binding> ^binding -- bool )
    {: plan it:^ scope:^ o:^ :}
-   scope o BINDING-VAR @ FIND-VAR {: k:n :}
+   plan scope o BINDING-VAR @ FIND-PLACE {: k:n :}
    k 0< o BINDING-ALWAYS? 0= or if false exit then
    scope k VEC:AT BINDING-ALWAYS? if false exit then
    plan plan scope k VEC:AT o SAME-SQL TESTABLE? 0= if false exit then
@@ -650,7 +650,7 @@ private
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      plan scope o BINDING-VAR @ FIND-PLACE {: k:n :}
       k -1 > if
          scope k VEC:AT {: s:^ :}
          s BINDING-ALWAYS? if true else plan it scope o GATE-COLUMN? then
@@ -842,7 +842,7 @@ private
 : OBJECT-BOUND? ( ^plan ^item ^item ^relation -- bool )
    {: plan it:^ x:^ r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   bs plan x UNFOLDED-OBJECT FIND-VAR -1 > if true exit then
+   plan bs plan x UNFOLDED-OBJECT FIND-PLACE -1 > if true exit then
    it UNFOLDED-TRAIL MATCH nullable
       none OF false exit ENDOF
       some OF ENDOF
@@ -958,7 +958,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan scope FINDER {: f :}
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      f scope o BINDING-VAR @ FIND-BY {: k:n :}
+      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          scope k VEC:AT BINDING-ALWAYS? o BINDING-ALWAYS? and
          plan plan PLAN-OUTER @ o BINDING-VAR @ BOUND-IN NULLABLE:SOME? 0= and
@@ -981,7 +981,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
       plan plan PLAN-OUTER @ o BINDING-VAR @ LOOKUP {: u :}
-      f scope o BINDING-VAR @ FIND-BY {: k:n :}
+      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          plan NEW-SQL {: both:^ :}
          u MATCH nullable

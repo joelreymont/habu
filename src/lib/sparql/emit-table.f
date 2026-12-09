@@ -1211,7 +1211,7 @@ STRUCTURE chain DERIVE addr
    plan scope FINDER {: f :}
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      f scope o BINDING-VAR @ FIND-BY 0< if
+      plan f scope o BINDING-VAR @ FIND-BY 0< if
          list over VEC:AT o MOVE-BINDING 1+
       then
    loop list swap VEC:RESIZE ;
@@ -1224,7 +1224,7 @@ STRUCTURE chain DERIVE addr
    plan scope FINDER {: f :}
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      f scope o BINDING-VAR @ FIND-BY -1 > if
+      plan f scope o BINDING-VAR @ FIND-BY -1 > if
          list over VEC:AT o MOVE-BINDING 1+
       then
    loop list swap VEC:RESIZE ;
@@ -1251,7 +1251,7 @@ STRUCTURE chain DERIVE addr
    plan scope FINDER {: f :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      f scope o BINDING-VAR @ FIND-BY {: k:n :}
+      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          plan scope o k where NULLABLE:SOME true MEET-AT
       else o MAY-MISS then
@@ -1327,13 +1327,13 @@ STRUCTURE chain DERIVE addr
 
 \ How many BARE-COLUMN?s of cols that ix marks and the table binds always the
 \ scope (f its FINDER) binds maybe: the most gates the table can have.
-: MAYBE-INDEXED ( ^VEC:vector<binding> nullable<finder> ^VEC:vector<binding>
-      ^VEC:vector<bool> -- n )
-   {: scope:^ f cols:^ ix:^ :}
+: MAYBE-INDEXED ( ^plan ^VEC:vector<binding> nullable<finder>
+      ^VEC:vector<binding> ^VEC:vector<bool> -- n )
+   {: plan scope:^ f cols:^ ix:^ :}
    0 cols VEC:COUNT 0 ?do
       ix i VEC:AT @ cols i VEC:AT BARE-COLUMN? and if
          cols i VEC:AT {: o:^ :}
-         f scope o BINDING-VAR @ FIND-BY {: k:n :}
+         plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
          k -1 > o BINDING-ALWAYS? and if
             scope k VEC:AT BINDING-ALWAYS? 0= if 1+ then
          then
@@ -1351,11 +1351,11 @@ STRUCTURE chain DERIVE addr
    plan PLAN-GATING @ GATING-UNGATED GATING-EQ if gates exit then
    cols VEC:COUNT 0= if gates exit then
    plan scope FINDER {: f :}
-   scope f cols ix MAYBE-INDEXED {: most:n :}
+   plan scope f cols ix MAYBE-INDEXED {: most:n :}
    most 0= plan PLAN-READS @ reads most * + MOST > or if gates exit then
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do
-      f scope cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
+      plan f scope cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
       ix i VEC:AT @ k -1 > and cols i VEC:AT BARE-COLUMN? and if
          plan b alias cols i VEC:AT SET-COLUMN
          plan scope k VEC:AT b strict gates INSIDE
@@ -1405,7 +1405,7 @@ STRUCTURE chain DERIVE addr
       cols i VEC:AT {: c:^ :}
       plan b alias c SET-COLUMN
       c BINDING-VAR @ {: var:n :}
-      f scope var FIND-BY {: k:n :}
+      plan f scope var FIND-BY {: k:n :}
       outer k 0< and if plan b where +OUTER then
       i gated VEC:COUNT < if gated i VEC:AT @ else false then
       met MATCH nullable
