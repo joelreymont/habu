@@ -1355,6 +1355,7 @@ STRUCTURE chain DERIVE addr
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> ^relation n
       ^VEC:vector<bool> nullable<layer> bool -- str )
    {: plan t:^ once:bool cols:^ r:^ reads:n ix:^ met outer:bool :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
    r RELATION-BINDINGS @ {: scope:^ :}
@@ -1390,7 +1391,7 @@ STRUCTURE chain DERIVE addr
          some OF LAYER-BINDINGS @ var FIND-VAR -1 > ENDOF
       ;MATCH or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
       plan scope b w false MEET
-   loop r done FORGET-ALL alias ;
+   loop r done FORGET-ALL work mark ARENA:CUT alias ;
 
 \ Joins t into r under the alias it answers, less what it SETTLED, through
 \ TABLE-GATES of ix, else a CTE where once; the item's stay for late folds.
