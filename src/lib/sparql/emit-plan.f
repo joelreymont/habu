@@ -731,6 +731,14 @@ ENUM folding
 \ finder, which takes a region and a slot per variable.
 16 constant WALK-MOST
 
+\ How a value's later reads count, in the work arena meanwhile: conjuncts not
+\ counted, the item they count once from or -1, FILTERs counted in full there.
+STRUCTURE later DERIVE addr
+   FIELD uncounted nullable<VEC:vector<n>>
+   FIELD fence n
+   FIELD early nullable<VEC:vector<n>>
+;STRUCTURE
+
 \ An expression is written to out and reads the bindings in scope and the
 \ aggregates.
 STRUCTURE plan DERIVE addr
@@ -838,6 +846,7 @@ STRUCTURE plan DERIVE addr
    \ no pointer to it.
    FIELD column ^binding
    FIELD fresh nullable<VEC:vector<n>>  \ the variables a path's `x/y` joins on
+   FIELD later nullable<later>  \ none outside LATER-READS's count
    FIELD cursors ^cursors
    \ The patterns enclosing the one compiling, outermost first.
    FIELD levels ^VEC:vector<level>

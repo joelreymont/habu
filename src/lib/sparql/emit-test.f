@@ -6499,7 +6499,7 @@ private
    s" a run of BINDs reads a stand through one lateral, and one reading it opens the next" T-LABEL
    s" SELECT * WHERE { ?s <urn:n> ?o BIND(REPLACE(?o,'a','b') AS ?r1) BIND(UCASE(?o) AS ?u) BIND(STR(?r1) AS ?c) BIND(REPLACE(?c,'a','c') AS ?r2) }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $4||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(70+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($5,t.term(t5.v0),$6,t.txt_term(t5.v1),$7,t5.v2,$8,t.txt_term(t5.v3),$9,t5.v4,$10,t5.v5))::text AS b FROM (SELECT t2.v0 AS v0, t2.v1 AS v1, t3.v2 AS v2, t3.v3 AS v3, (sparql.str(t3.v2)) AS v4, t4.v5 AS v5 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t2 CROSS JOIN LATERAL (SELECT sparql.replace(1048576,t.txt_term(t2.v1),$1,$2) AS v2, (CASE WHEN least(3::bigint*octet_length(t2.v1),1048577)<=1048576 THEN sparql.ucase(t2.v1) ELSE (sparql.ucase(1048576,t.txt_term(t2.v1)))->>'value' END) AS v3 OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT sparql.replace(1048576,(sparql.str(t3.v2)),$1,$3) AS v5 OFFSET 0) AS t4) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $4||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(70+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($5,t.term(t6.v0),$6,t.txt_term(t6.v1),$7,t6.v2,$8,t.txt_term(t6.v3),$9,t6.v4,$10,t6.v5))::text AS b FROM (SELECT t2.v0 AS v0, t2.v1 AS v1, t3.v2 AS v2, t3.v3 AS v3, t4.v4 AS v4, t5.v5 AS v5 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.n AS t1 WHERE t1.s IS NOT NULL OFFSET 0) AS t2 CROSS JOIN LATERAL (SELECT sparql.replace(1048576,t.txt_term(t2.v1),$1,$2) AS v2, (CASE WHEN least(3::bigint*octet_length(t2.v1),1048577)<=1048576 THEN sparql.ucase(t2.v1) ELSE (sparql.ucase(1048576,t.txt_term(t2.v1)))->>'value' END) AS v3 OFFSET 0) AS t3 CROSS JOIN LATERAL (SELECT sparql.str(t3.v2) AS v4 OFFSET 0) AS t4 CROSS JOIN LATERAL (SELECT sparql.replace(1048576,t4.v4,$1,$3) AS v5 OFFSET 0) AS t5) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a run of three volatile SELECT expressions is read through one CTE" T-LABEL
    s" SELECT (RAND() AS ?a) (RAND() AS ?b) (RAND() AS ?c) WHERE { ?s <urn:n> ?o }"
@@ -6598,7 +6598,7 @@ private
    s" a reader of copied EXISTS values reads them from one stand" T-LABEL
    s\" SELECT ?piece WHERE { ?c <urn:line> ?g . ?g <urn:p> ?t . ?t <urn:un> ?o BIND(NOT EXISTS { ?c <urn:line> ?g1 FILTER(STR(?g1) < STR(?g)) } AS ?fg) BIND(NOT EXISTS { ?g <urn:p> ?t3 FILTER(STR(?t3) < STR(?t)) } AS ?ft) BIND(NOT EXISTS { ?g <urn:p> ?t4 FILTER(STR(?t4) > STR(?t)) } AS ?lt) BIND(!(?ft && ?lt) AS ?many) BIND(CONCAT(IF(?ft, CONCAT(IF(?fg, \"\", \" and \"), IF(?many, \"(\", \"\")), \" or \"), ?o, IF(?lt && ?many, \")\", \"\")) AS ?piece) }"
    CHOICE-STORE al PAIR-SQL
-   s\" SELECT $7||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($8,t.txt_term(t9.v11)))::text AS b FROM (SELECT t8.v11 AS v11 FROM (SELECT t3.o AS v3, (NOT EXISTS (SELECT 1 FROM t.l AS t4 WHERE t4.s = t1.s AND (((t.term(t4.o))->>'value') COLLATE \"C\" < ((t.term(t1.o))->>'value')))) AS v4, (NOT EXISTS (SELECT 1 FROM t.p AS t5 WHERE t5.s = t1.o AND (((t.term(t5.o))->>'value') COLLATE \"C\" < ((t.term(t2.o))->>'value')))) AS v6, (NOT EXISTS (SELECT 1 FROM t.p AS t6 WHERE t6.s = t1.o AND (((t.term(t6.o))->>'value') COLLATE \"C\" > ((t.term(t2.o))->>'value')))) AS v8 FROM t.l AS t1 CROSS JOIN t.p AS t2 CROSS JOIN t.u AS t3 WHERE t1.o = t2.s AND t2.o = t3.s AND t1.s IS NOT NULL OFFSET 0) AS t7 CROSS JOIN LATERAL (SELECT (CASE WHEN (0::bigint+6+octet_length(t7.v3)+1)<=1048576 THEN (''||(CASE t7.v6 WHEN true THEN (''||(CASE t7.v4 WHEN true THEN t.txt($1) WHEN false THEN t.txt($2) END)||(CASE ((NOT (t7.v6 AND t7.v8))) WHEN true THEN t.txt($3) WHEN false THEN t.txt($1) END)) WHEN false THEN $4 END)||t7.v3||(CASE (t7.v8 AND ((NOT (t7.v6 AND t7.v8)))) WHEN true THEN t.txt($5) WHEN false THEN t.txt($1) END)) ELSE (sparql.concat(1048576,ARRAY[(CASE t7.v6 WHEN true THEN sparql.concat(1048576,ARRAY[t.txt_term((CASE t7.v4 WHEN true THEN t.txt($1) WHEN false THEN t.txt($2) END)),t.txt_term((CASE ((NOT (t7.v6 AND t7.v8))) WHEN true THEN t.txt($3) WHEN false THEN t.txt($1) END))]::jsonb[],ARRAY[1,2]::int[]) WHEN false THEN $6 END),t.txt_term(t7.v3),t.txt_term((CASE (t7.v8 AND ((NOT (t7.v6 AND t7.v8)))) WHEN true THEN t.txt($5) WHEN false THEN t.txt($1) END))]::jsonb[],ARRAY[1,2,3]::int[]))->>'value' END) AS v11 OFFSET 0) AS t8) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $7||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($8,t.txt_term(t10.v11)))::text AS b FROM (SELECT t9.v11 AS v11 FROM (SELECT t3.o AS v3, (NOT EXISTS (SELECT 1 FROM t.l AS t4 WHERE t4.s = t1.s AND (((t.term(t4.o))->>'value') COLLATE \"C\" < ((t.term(t1.o))->>'value')))) AS v4, (NOT EXISTS (SELECT 1 FROM t.p AS t5 WHERE t5.s = t1.o AND (((t.term(t5.o))->>'value') COLLATE \"C\" < ((t.term(t2.o))->>'value')))) AS v6, (NOT EXISTS (SELECT 1 FROM t.p AS t6 WHERE t6.s = t1.o AND (((t.term(t6.o))->>'value') COLLATE \"C\" > ((t.term(t2.o))->>'value')))) AS v8 FROM t.l AS t1 CROSS JOIN t.p AS t2 CROSS JOIN t.u AS t3 WHERE t1.o = t2.s AND t2.o = t3.s AND t1.s IS NOT NULL OFFSET 0) AS t7 CROSS JOIN LATERAL (SELECT (NOT (t7.v6 AND t7.v8)) AS v10 OFFSET 0) AS t8 CROSS JOIN LATERAL (SELECT (CASE WHEN (0::bigint+6+octet_length(t7.v3)+1)<=1048576 THEN (''||(CASE t7.v6 WHEN true THEN (''||(CASE t7.v4 WHEN true THEN t.txt($1) WHEN false THEN t.txt($2) END)||(CASE t8.v10 WHEN true THEN t.txt($3) WHEN false THEN t.txt($1) END)) WHEN false THEN $4 END)||t7.v3||(CASE (t7.v8 AND t8.v10) WHEN true THEN t.txt($5) WHEN false THEN t.txt($1) END)) ELSE (sparql.concat(1048576,ARRAY[(CASE t7.v6 WHEN true THEN sparql.concat(1048576,ARRAY[t.txt_term((CASE t7.v4 WHEN true THEN t.txt($1) WHEN false THEN t.txt($2) END)),t.txt_term((CASE t8.v10 WHEN true THEN t.txt($3) WHEN false THEN t.txt($1) END))]::jsonb[],ARRAY[1,2]::int[]) WHEN false THEN $6 END),t.txt_term(t7.v3),t.txt_term((CASE (t7.v8 AND t8.v10) WHEN true THEN t.txt($5) WHEN false THEN t.txt($1) END))]::jsonb[],ARRAY[1,2,3]::int[]))->>'value' END) AS v11 OFFSET 0) AS t9) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an IF of a copied EXISTS value reads it from a stand" T-LABEL
    s\" SELECT ?u ?x WHERE { ?s <urn:un> ?n . ?s <urn:line> ?k . ?k <urn:un> ?l BIND(UCASE(?n) AS ?u) BIND(EXISTS { ?s <urn:p> ?q } AS ?b) BIND(CONCAT(?n, IF(?b, ?l, \"\")) AS ?x) }"
@@ -7371,6 +7371,225 @@ private
    8 s" nested OPTIONALs grow linearly" store q sql [: HEAVY-MET-NEST ;]
    HEAVY-LINEAR ;
 
+\ A BIND read twice or more after it that can raise no error is written once.
+: TEST-BIND-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES kf VEC:BYTES arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" NOT EXISTS values a FILTER, ORDER BY and the projection read are written once" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?a ?b ?c ?d WHERE { ?s zen:has ?o BIND(NOT EXISTS { ?s zen:of ?x1 } AS ?a) BIND(NOT EXISTS { ?o zen:of ?x2 } AS ?b) BIND(NOT EXISTS { ?s zen:cites ?x3 } AS ?c) BIND(NOT EXISTS { ?o zen:about ?x4 } AS ?d) FILTER(?a || ?c) } ORDER BY ?b ?d"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" NOT EXISTS (" STR:COUNT-SUB 4 T=
+   s" a quiet value two FILTERs read is written once" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s WHERE { ?s zen:has ?o0 BIND(?o0 + 1 AS ?y) FILTER(?y > 1) FILTER(?y < 5) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" but one settled to a constant, a test's answer, or that no solution binds, is no lateral" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?k (COUNT(*) AS ?n) WHERE { { ?s zen:has ?l BIND(isIRI(?s) AS ?k) } UNION { ?s zen:has ?l BIND(isLiteral(?s) AS ?k) } UNION { ?s zen:has ?l } } GROUP BY ?k"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T=
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?b WHERE { ?s zen:has ?o BIND(IF(isIRI(?s), true, false) AS ?b) FILTER(?b || ?s = ?o) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T=
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?b WHERE { ?s zen:has ?o BIND(?zz AS ?b) FILTER(!BOUND(?b) || ?b = 1) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T=
+   s" nor one whose REGEX can raise, written at each read" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?x WHERE { ?s zen:has ?o0 BIND(REGEX(\qa\q, STR(?o0)) AS ?x) FILTER(?x || ?s = ?o0) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.regex(" STR:COUNT-SUB 2 T=
+   s" an EXISTS value read once makes no stand" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?b WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?x } AS ?b) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" OFFSET 0) AS t" STR:COUNT-SUB 0 T=
+   s" nor one a FILTER's whole conjunct reads too, which stays a semi join" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?b WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?x } AS ?b) FILTER(?b) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: semi:str :}
+   semi s" OFFSET 0) AS t" STR:COUNT-SUB 0 T=
+   semi s" EXISTS (" STR:COUNT-SUB 2 T=
+   s" one such a conjunct and two more read is a stand's column, the conjunct a semi join before it" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?b WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?x } AS ?b) FILTER(?b) } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: before:str :}
+   before s" EXISTS (" STR:COUNT-SUB 2 T=
+   before s" AND sparql.ebv((sparql.boolean(EXISTS (" STR:COUNT-SUB 1 T=
+   before s" sparql.ebv(t" STR:COUNT-SUB 0 T=
+   s" but no stand at the run's end evaluates a copy that can raise" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?b WHERE { ?s zen:has ?o0 BIND(REGEX(\qa\q, STR(?o0)) AS ?x) BIND(EXISTS { ?s zen:of ?y } AS ?b) FILTER(?x || ?b) } ORDER BY ?b ?x"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: raising:str :}
+   raising s" OFFSET 0) AS t" STR:COUNT-SUB 0 T=
+   raising s" sparql.regex(" STR:COUNT-SUB 2 T=
+   s" a copy's reads are its value's" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?y WHERE { ?s zen:has ?o0 BIND(?o0 + 1 AS ?x) BIND(?x AS ?y) FILTER(?y > 1) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" a nested group's value read twice outside it is its derived table's column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?y WHERE { ?s zen:has ?o0 { ?s zen:of ?o1 BIND(?o1 + 1 AS ?y) } FILTER(?y > 1) FILTER(?y < 5) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: nested:str :}
+   nested s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T=
+   nested s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" so is a value a walk's rest reads" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?y ?z WHERE { ?s zen:has ?o0 BIND(?o0 + 1 AS ?y) ?s zen:of+ ?z FILTER(?y > 1) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: rest:str :}
+   rest s" CROSS JOIN LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 0 T=
+   rest s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and a sure value a triple meets is read through its column after" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT DISTINCT ?s ?k WHERE { ?s zen:has ?o0 OPTIONAL { ?s zen:of ?d } BIND(COALESCE(?d, ?s) AS ?k) ?k zen:cites ?m }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: met:str :}
+   met s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T=
+   met s" coalesce(" STR:COUNT-SUB 1 T=
+   s" a value a later building value's stand writes once is no lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?y ?z ?c WHERE { ?s zen:has ?o BIND(?o + 1 AS ?y) BIND(CONCAT(STR(?s), \qx\q) AS ?c) BIND(?y * 2 AS ?z) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 0 T=
+   s" nor one a walk's rest reads, its end bound by a triple before it" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?y ?t WHERE { ?s zen:has ?o BIND(?o + 1 AS ?y) ?s zen:typed ?k . ?k zen:of+ ?t } ORDER BY ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 0 T=
+   s" a run's stand of an EXISTS value read twice joins the run's triples first" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?b WHERE { ?s zen:has ?o BIND(EXISTS { ?s zen:of ?x } AS ?b) ?s zen:text \qk1\q } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" t3.o_text = $1::text AND t1.s = t3.s OFFSET 0) AS t" STR:COUNT-SUB 1 T=
+   s" a value read after that stand is its column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?y ?b WHERE { ?s zen:has ?o BIND(EXISTS { ?s zen:of ?x } AS ?b) BIND(?o + 1 AS ?y) ?s zen:text \qk1\q } ORDER BY ?b ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT sparql.arithmetic" STR:COUNT-SUB 0 T=
+   s" and so is one read after that stand at the group's end" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?y ?b WHERE { ?s zen:has ?o BIND(EXISTS { ?s zen:of ?x } AS ?b) BIND(?o + 1 AS ?y) } ORDER BY ?b ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT sparql.arithmetic" STR:COUNT-SUB 0 T=
+   s" as is a SELECT value after the SELECT's stand" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s (EXISTS { ?s zen:of ?x } AS ?b) ((?o + 1) AS ?y) WHERE { ?s zen:has ?o } ORDER BY ?b ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: projected:str :}
+   projected s" LATERAL (SELECT sparql.arithmetic" STR:COUNT-SUB 0 T=
+   projected s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" a value an OPTIONAL joined branch by branch reads is the column of its CTE" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?y ?z WHERE { ?s zen:has ?o BIND(?o + 1 AS ?y) OPTIONAL { { ?s zen:of ?z } UNION { ?s zen:cites ?z } } } ORDER BY ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT sparql.arithmetic" STR:COUNT-SUB 0 T=
+   s" a value a union's arms read is the column of their CTE" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?y ?z WHERE { ?s zen:has ?o BIND(?o + 1 AS ?y) { ?s zen:of ?z } UNION { ?s zen:cites ?z } } ORDER BY ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT sparql.arithmetic" STR:COUNT-SUB 0 T=
+   s" an EXISTS value read twice after that CTE makes no stand" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ?b ?z WHERE { ?s zen:has ?o BIND(EXISTS { ?s zen:of ?x } AS ?b) { ?s zen:of ?z } UNION { ?s zen:cites ?z } } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" OFFSET 0)" STR:COUNT-SUB 1 T=
+   s" so is one a source union met after it reads" T-LABEL
+   s" SELECT ?y ?o WHERE { ?x <urn:t> ?s BIND(?s + 1 AS ?y) ?s <urn:e> ?o } ORDER BY ?y"
+   IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL {: late:str :}
+   late s" LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 0 T=
+   s" and one a union probing what a later triple binds reads" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?y ?z WHERE { ?s zen:has ?o BIND(?o + 1 AS ?y) ?s zen:cites ?t { ?t zen:of ?z } UNION { ?t zen:about ?z } } ORDER BY ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 0 T=
+   s" a SELECT value before an EXISTS value read twice is a lateral column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ((?o + 1) AS ?y) (EXISTS { ?s zen:of ?x } AS ?b) WHERE { ?s zen:has ?o } ORDER BY ?b ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: ahead:str :}
+   ahead s" LATERAL (SELECT sparql.arithmetic" STR:COUNT-SUB 1 T=
+   ahead s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and a BIND before one read once is written once" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?z ?b WHERE { ?s zen:has ?o0 BIND(?o0 + 1 AS ?z) BIND(EXISTS { ?s zen:of ?y } AS ?b) } ORDER BY ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and a SELECT value ordered alone before one" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ((?o + 1) AS ?y) (EXISTS { ?s zen:of ?x } AS ?b) WHERE { ?s zen:has ?o } ORDER BY ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" but a value after an EXISTS value read twice is one where a copy can raise, so no stand comes" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?x ?b ?z WHERE { ?s zen:has ?o0 BIND(REGEX(\qa\q, STR(?o0)) AS ?x) BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(?o0 + 1 AS ?z) } ORDER BY ?b ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: unstood:str :}
+   unstood s" LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   unstood s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" as is one before a later value that can raise" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?w ?b ?z WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(?o0 + 1 AS ?z) BIND(REGEX(\qa\q, STR(?o0)) AS ?w) } ORDER BY ?b ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: later:str :}
+   later s" CROSS JOIN LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   later s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and a SELECT value before a later one that can raise" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s ((?o + 1) AS ?y) (EXISTS { ?s zen:of ?x } AS ?b) (REGEX(\qa\q, STR(?o)) AS ?w) WHERE { ?s zen:has ?o } ORDER BY ?b ?y"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: selected:str :}
+   selected s" CROSS JOIN LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   selected s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and a value before a union joined at the run's end whose column can raise" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z ?w WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(?o0 + 1 AS ?z) { ?a zen:of ?v BIND(REGEX(\qa\q, STR(?v)) AS ?w) } UNION { ?a zen:cites ?w } } ORDER BY ?b ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one a join after the run meets where it may be unbound" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z ?t WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(?o0 + 1 AS ?z) ?z zen:cites ?t } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one a FILTER applied before the stand reads" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(COALESCE(?o0 + 1, 0) AS ?z) FILTER(?z > 3) } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one that FILTER reads beside a later BIND bound always" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z ?w WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(COALESCE(?o0 + 1, 0) AS ?z) BIND(COALESCE(?o0, 0) AS ?w) FILTER(?z > ?w) } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and beside a later BIND bound always by the one before it" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?x ?w WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(COALESCE(?o0 + 1, 0) AS ?x) BIND(COALESCE(?o0, 0) AS ?z) BIND(?z AS ?w) FILTER(?x > ?w) } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one a FILTER applied before the stand reads through a copy" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?w WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(COALESCE(?o0 + 1, 0) AS ?z) BIND(?z AS ?w) FILTER(?w > 3) } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one that FILTER reads beside a walk's end" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z ?t WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(COALESCE(?o0 + 1, 0) AS ?z) ?u zen:of+ ?t FILTER(?z > 3 && ?t != zen:x) } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and beside a BIND whose IF tests a variable bound always" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(COALESCE(?o0 + 1, 0) AS ?z) BIND(IF(BOUND(?o0), ?o0, ?o0 + 1) AS ?w) FILTER(?z > ?w) } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL (SELECT coalesce(sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one a FILTER applied before a later building value's stand reads" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?z ?n WHERE { ?s zen:has ?o0 BIND(COALESCE(?o0 + 1, 0) AS ?z) FILTER(?z > 3) BIND(CONCAT(STR(?s), \qx\q) AS ?n) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one a FILTER applied before a walk's rest reads" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?z ?t WHERE { ?s zen:has ?o BIND(COALESCE(?o + 1, 0) AS ?z) FILTER(?z > 3) ?s zen:of+ ?t } ORDER BY ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one beside a triple its run joins before that walk" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?z ?t ?c WHERE { ?s zen:has ?o BIND(COALESCE(?o + 1, 0) AS ?z) ?s zen:of+ ?t . ?s zen:cites ?c FILTER(?z > ?c) } ORDER BY ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one beside a BIND of a variable a later triple binds" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?z ?n WHERE { ?s zen:has ?o0 BIND(COALESCE(?o0 + 1, 0) AS ?z) ?s zen:cites ?c BIND(?c AS ?w) FILTER(?z > ?w) BIND(CONCAT(STR(?s), \qx\q) AS ?n) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one beside a BIND of a walk's end" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?z ?n WHERE { ?s zen:has ?o0 BIND(COALESCE(?o0 + 1, 0) AS ?z) ?u zen:of+ ?t BIND(?t AS ?w) FILTER(?z > 3 && ?w != zen:x) BIND(CONCAT(STR(?s), \qx\q) AS ?n) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one beside a BIND of an IF the store settles" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?z ?n WHERE { ?s zen:has ?o0 BIND(COALESCE(?o0 + 1, 0) AS ?z) ?s zen:cites ?c BIND(IF(isIRI(?s), ?c, 0) AS ?w) FILTER(?z > ?w) BIND(CONCAT(STR(?s), \qx\q) AS ?n) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one beside a BIND of a variable the substitution binds" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?s WHERE { ?s zen:of ?t FILTER EXISTS { ?u zen:has ?o0 BIND(COALESCE(?o0 + 1, 0) AS ?z) BIND(?s AS ?w) FILTER(?z > 3 && ?w != zen:x) BIND(CONCAT(STR(?u), \qx\q) AS ?n) FILTER(?n != \qy\q || ?z < 2) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" but one a FILTER applied after the stand reads is the stand's column" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(?o0 + 1 AS ?z) FILTER(?z > 3) } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T= ;
+
 \ SLOTS-STORE's sources beside `rows` facts, one row of which, by its unique
 \ subject, urn:live, urn:of, urn:kind and urn:value read.
 : GATE-STORE ( -- str )
@@ -7393,17 +7612,17 @@ private
    {: pattern:str al:^ :}
    al 0 [type] u8 VEC:NEW {: one:^ :}  al 0 [type] u8 VEC:NEW {: two:^ :}
    pattern al GATE-QUERY GATE-STORE al PAIR-SQL s"  AS t4" TEXT-AFTER
-   s" ((CASE sparql.equal(t4.v5,$1) WHEN true THEN t4.v6 WHEN false THEN t4.v4 END))"
+   s" (CASE sparql.equal(t4.v5,$1) WHEN true THEN t4.v6 WHEN false THEN t4.v4 END)"
    s" K1" one PAIR-REPLACE
    one VEC:BYTES
-   s" ((CASE sparql.equal(t4.v5,$2) WHEN true THEN t4.v6 WHEN false THEN t4.v4 END))"
+   s" (CASE sparql.equal(t4.v5,$2) WHEN true THEN t4.v6 WHEN false THEN t4.v4 END)"
    s" K2" two PAIR-REPLACE
    two VEC:BYTES ;
 
-\ GATE-TEXT up to its outer table, t6: the pattern's own text.
+\ GATE-TEXT up to its outer table, t7: the pattern's own text.
 : GATE-SQL ( str ^ALLOC:allocator -- str )
    GATE-TEXT {: text:str :}
-   s" ) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" {: end:str :}
+   s" ) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" {: end:str :}
    text end STR:ENDS-WITH? TTRUE
    text 0 text STR:LEN end STR:LEN - STR:SLICE ;
 
@@ -7430,24 +7649,24 @@ private
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a triple's maybe subject meets in its FROM item" T-LABEL
    s" ?shown <urn:q> ?z" al GATE-SQL
-   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id UNION ALL SELECT * FROM t.prod AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.id)) AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL"
+   s"  CROSS JOIN LATERAL (SELECT K1 AS v7 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM t.prod AS t6 WHERE t5.v7 = t6.id UNION ALL SELECT * FROM t.prod AS t6 WHERE t5.v7 IS NULL AND (t5.v7 IS NULL OR t5.v7 = t6.id)) AS t6 WHERE t6.id IS NOT NULL AND t6.z IS NOT NULL"
    T$=
    s" a maybe variable a later triple of the row meets is tested at its open" T-LABEL
    s" ?st <urn:live> <urn:yes> ; <urn:of> ?shown ; <urn:kind> <urn:k> ; <urn:value> ?v"
    al GATE-SQL
-   s"  CROSS JOIN LATERAL (SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.o AS c3, u.live AS c4, u.p AS c5 FROM t.fact_rows AS u WHERE u.ok) AS t5 WHERE K1 = t5.c2 UNION ALL SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.o AS c3, u.live AS c4, u.p AS c5 FROM t.fact_rows AS u WHERE u.ok) AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.c2)) AS t5 WHERE t5.c4 = t.id($3) AND t5.c5 = t.id($4) AND t5.c1 IS NOT NULL AND t5.c2 IS NOT NULL AND t5.c3 IS NOT NULL"
+   s"  CROSS JOIN LATERAL (SELECT K1 AS v8 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.o AS c3, u.live AS c4, u.p AS c5 FROM t.fact_rows AS u WHERE u.ok) AS t6 WHERE t5.v8 = t6.c2 UNION ALL SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.o AS c3, u.live AS c4, u.p AS c5 FROM t.fact_rows AS u WHERE u.ok) AS t6 WHERE t5.v8 IS NULL AND (t5.v8 IS NULL OR t5.v8 = t6.c2)) AS t6 WHERE t6.c4 = t.id($3) AND t6.c5 = t.id($4) AND t6.c1 IS NOT NULL AND t6.c2 IS NOT NULL AND t6.c3 IS NOT NULL"
    T$=
    s" each of two maybe variables of a triple meets in its own branch" T-LABEL
    s" ?shown <urn:q> ?other" al GATE-SQL
-   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id AND (K2 IS NULL OR K2 = t5.z) UNION ALL SELECT * FROM t.prod AS t5 WHERE K1 IS NULL AND K2 = t5.z UNION ALL SELECT * FROM t.prod AS t5 WHERE K1 IS NULL AND K2 IS NULL AND (K1 IS NULL OR K1 = t5.id) AND (K2 IS NULL OR K2 = t5.z)) AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL"
+   s"  CROSS JOIN LATERAL (SELECT K1 AS v7, K2 AS v8 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM t.prod AS t6 WHERE t5.v7 = t6.id AND (t5.v8 IS NULL OR t5.v8 = t6.z) UNION ALL SELECT * FROM t.prod AS t6 WHERE t5.v7 IS NULL AND t5.v8 = t6.z UNION ALL SELECT * FROM t.prod AS t6 WHERE t5.v7 IS NULL AND t5.v8 IS NULL AND (t5.v7 IS NULL OR t5.v7 = t6.id) AND (t5.v8 IS NULL OR t5.v8 = t6.z)) AS t6 WHERE t6.id IS NOT NULL AND t6.z IS NOT NULL"
    T$=
    s" a meeting with a variable bound always joins the maybe one's branches" T-LABEL
    s" ?x <urn:q> ?shown" al GATE-SQL
-   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE t4.v4 = t5.id AND K1 = t5.z UNION ALL SELECT * FROM t.prod AS t5 WHERE t4.v4 = t5.id AND K1 IS NULL AND (K1 IS NULL OR K1 = t5.z)) AS t5 WHERE t5.z IS NOT NULL"
+   s"  CROSS JOIN LATERAL (SELECT K1 AS v7 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM t.prod AS t6 WHERE t4.v4 = t6.id AND t5.v7 = t6.z UNION ALL SELECT * FROM t.prod AS t6 WHERE t4.v4 = t6.id AND t5.v7 IS NULL AND (t5.v7 IS NULL OR t5.v7 = t6.z)) AS t6 WHERE t6.z IS NOT NULL"
    T$=
    s" a group FILTER on what it binds always cuts the last branch's copy" T-LABEL
    s" ?shown <urn:q> ?z FILTER(?z != <urn:a>)" al GATE-TEXT
-   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id UNION ALL SELECT * FROM (WITH t6 AS MATERIALIZED (SELECT * FROM t.prod AS t5 WHERE coalesce(t5.z <> t.id($3),true) AND t5.id IS NOT NULL AND t5.z IS NOT NULL) SELECT * FROM t6) AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.id)) AS t5 WHERE coalesce(t5.z <> t.id($3),true) AND t5.id IS NOT NULL AND t5.z IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s"  CROSS JOIN LATERAL (SELECT K1 AS v7 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM t.prod AS t6 WHERE t5.v7 = t6.id UNION ALL SELECT * FROM (WITH t7 AS MATERIALIZED (SELECT * FROM t.prod AS t6 WHERE coalesce(t6.z <> t.id($3),true) AND t6.id IS NOT NULL AND t6.z IS NOT NULL) SELECT * FROM t7) AS t6 WHERE t5.v7 IS NULL AND (t5.v7 IS NULL OR t5.v7 = t6.id)) AS t6 WHERE coalesce(t6.z <> t.id($3),true) AND t6.id IS NOT NULL AND t6.z IS NOT NULL) AS t8 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a kind test the shape settles makes no copy" T-LABEL
    s" ?shown <urn:q> ?z FILTER(isIRI(?z))" al GATE-COPIES 0 T=
@@ -7462,11 +7681,11 @@ private
    s" a FILTER its own tests already hold makes no copy" T-LABEL
    s" ?st <urn:live> <urn:yes> ; <urn:of> ?shown ; <urn:live> ?l FILTER(?l = <urn:yes>)"
    al GATE-SQL
-   s"  CROSS JOIN LATERAL (SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.live AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t5 WHERE K1 = t5.c2 UNION ALL SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.live AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.c2)) AS t5 WHERE t5.c3 = t.id($3) AND t5.c1 IS NOT NULL AND t5.c2 IS NOT NULL"
+   s"  CROSS JOIN LATERAL (SELECT K1 AS v8 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.live AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t6 WHERE t5.v8 = t6.c2 UNION ALL SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.live AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t6 WHERE t5.v8 IS NULL AND (t5.v8 IS NULL OR t5.v8 = t6.c2)) AS t6 WHERE t6.c3 = t.id($3) AND t6.c1 IS NOT NULL AND t6.c2 IS NOT NULL"
    T$=
    s" nor does a FILTER that calls EXISTS" T-LABEL
    s" ?shown <urn:q> ?z FILTER EXISTS { ?z <urn:q> ?shown }" al GATE-TEXT
-   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id UNION ALL SELECT * FROM t.prod AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.id)) AS t5 WHERE EXISTS (SELECT 1 FROM t.prod AS t6 WHERE t6.id = t5.z AND t6.z = t5.id) AND t5.id IS NOT NULL AND t5.z IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s"  CROSS JOIN LATERAL (SELECT K1 AS v7 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT * FROM t.prod AS t6 WHERE t5.v7 = t6.id UNION ALL SELECT * FROM t.prod AS t6 WHERE t5.v7 IS NULL AND (t5.v7 IS NULL OR t5.v7 = t6.id)) AS t6 WHERE EXISTS (SELECT 1 FROM t.prod AS t7 WHERE t7.id = t6.z AND t7.z = t6.id) AND t6.id IS NOT NULL AND t6.z IS NOT NULL) AS t8 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a gated read counts once for each branch: past MOST at the line" T-LABEL
    al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
@@ -7476,38 +7695,27 @@ private
    s\" 147:2: expected at most 512 patterns, sources they match and variables, found `?a71`; split the query, or state predicates so that fewer sources match\n147 |  ?a71 <urn:q> ?m .\n       ^"
    T$= ;
 
-\ The value GATE-QUERY's BIND gives the maybe variable of parameter $n,
-\ read from table a.
-: GATE-KEY ( str str ^ALLOC:allocator -- str )
-   {: a:str n:str al:^ :}
-   al 0 [type] u8 VEC:NEW {: k:^ :}
-   s" ((CASE sparql.equal(" k VEC:APPEND  a k VEC:APPEND
-   s" .v5,$" k VEC:APPEND  n k VEC:APPEND
-   s" ) WHEN true THEN " k VEC:APPEND  a k VEC:APPEND
-   s" .v6 WHEN false THEN " k VEC:APPEND  a k VEC:APPEND
-   s" .v4 END))" k VEC:APPEND  k VEC:BYTES ;
-
-\ What GATE-QUERY on the store writes after the grouped table that binds ?x,
-\ joined as a, the values of ?shown and ?other as K1 and K2.
-: STORE-GATE-SQL ( str str str ^ALLOC:allocator -- str )
-   {: store:str pattern:str a:str al:^ :}
+\ What GATE-QUERY on the store writes past the grouped table binding ?x, the
+\ reads k1, k2 of ?shown's and ?other's lateral as K1, K2; k2 empty if unread.
+: STORE-GATE-SQL ( str str str str ^ALLOC:allocator -- str )
+   {: store:str pattern:str k1:str k2:str al:^ :}
    al 0 [type] u8 VEC:NEW {: one:^ :}  al 0 [type] u8 VEC:NEW {: two:^ :}
    pattern al GATE-QUERY store al PAIR-SQL s" ) AS t3)" TEXT-AFTER
-   a s" 1" al GATE-KEY s" K1" one PAIR-REPLACE  one VEC:BYTES
-   a s" 2" al GATE-KEY s" K2" two PAIR-REPLACE  two VEC:BYTES {: text:str :}
+   k1 s" K1" one PAIR-REPLACE  one VEC:BYTES
+   k2 STR:LEN 0<> if k2 s" K2" two PAIR-REPLACE  two VEC:BYTES then {: text:str :}
    s"  OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" {: end:str :}
    text end STR:ENDS-WITH? TTRUE
    text 0 text STR:LEN end STR:LEN - STR:SLICE ;
 
-: TABLE-GATE-SQL ( str str ^ALLOC:allocator -- str )
-   {: pattern:str a:str al:^ :} GATE-STORE pattern a al STORE-GATE-SQL ;
+: TABLE-GATE-SQL ( str str str ^ALLOC:allocator -- str )
+   {: pattern:str k1:str k2:str al:^ :} GATE-STORE pattern k1 k2 al STORE-GATE-SQL ;
 
 \ GATE-QUERY of the pattern joins its table after the grouped one by a plain
-\ CROSS JOIN, with no lateral.
+\ CROSS JOIN, its one lateral the BIND's.
 : UNGATED ( str ^ALLOC:allocator -- )
    {: pattern:str al:^ :}
    pattern al GATE-QUERY GATE-STORE al PAIR-SQL s" ) AS t3)" TEXT-AFTER
-   s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T= ;
+   s" CROSS JOIN LATERAL" STR:COUNT-SUB 1 T= ;
 
 \ n lines ` ?x <urn:q> ?mK .`, then a union meeting ?shown.
 : GATE-UNION-LINES ( n ^VEC:vector<u8> -- str )
@@ -7525,25 +7733,28 @@ private
 : TEST-TABLE-GATED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a union's maybe variable meets in its FROM item" T-LABEL
-   s" { ?shown <urn:q> ?z } UNION { ?shown <urn:p> ?z }" s" t6" al TABLE-GATE-SQL
-   s"  AS t6 CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t8 WHERE K1 = t8.v7 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t8.v7)) AS t8) AS t10"
+   s" { ?shown <urn:q> ?z } UNION { ?shown <urn:p> ?z }" s" t7.v7" s" " al TABLE-GATE-SQL
+   s"  AS t6 CROSS JOIN LATERAL (SELECT (CASE sparql.equal(t6.v5,$1) WHEN true THEN t6.v6 WHEN false THEN t6.v4 END) AS v7 OFFSET 0) AS t7 CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t9 WHERE K1 = t9.v7 UNION ALL SELECT * FROM (WITH t10 AS MATERIALIZED (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) SELECT * FROM t10) AS t9 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t9.v7)) AS t9) AS t11"
    T$=
    s" so does a grouped sub-SELECT's key" T-LABEL
-   s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }" s" t7" al TABLE-GATE-SQL
-   s"  AS t7 CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.v7 AS v10, (t6.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t6) AS t8 WHERE K1 = t8.v10 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t6.v7 AS v10, (t6.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t6) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t8.v10)) AS t8) AS t10"
+   s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
+   s" t8.v10" s" " al TABLE-GATE-SQL
+   s"  AS t7 CROSS JOIN LATERAL (SELECT (CASE sparql.equal(t7.v5,$1) WHEN true THEN t7.v6 WHEN false THEN t7.v4 END) AS v10 OFFSET 0) AS t8 CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.v7 AS v10, (t6.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t6) AS t9 WHERE K1 = t9.v10 UNION ALL SELECT * FROM (WITH t10 AS MATERIALIZED (SELECT t6.v7 AS v10, (t6.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t6) SELECT * FROM t10) AS t9 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t9.v10)) AS t9) AS t11"
    T$=
    s" and one whose fold makes the statement's first head request" T-LABEL
    GATE-HEAD-STORE
-   s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }" s" t8" al STORE-GATE-SQL
-   s"  AS t8 CROSS JOIN LATERAL (SELECT * FROM (SELECT t7.v7 AS v10, (t7.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t6 AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t7) AS t9 WHERE K1 = t9.v10 UNION ALL SELECT * FROM (WITH t10 AS MATERIALIZED (SELECT t7.v7 AS v10, (t7.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t6 AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t7) SELECT * FROM t10) AS t9 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t9.v10)) AS t9) AS t11"
+   s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }" s" t9.v10" s" " al STORE-GATE-SQL
+   s"  AS t8 CROSS JOIN LATERAL (SELECT (CASE sparql.equal(t8.v5,$1) WHEN true THEN t8.v6 WHEN false THEN t8.v4 END) AS v10 OFFSET 0) AS t9 CROSS JOIN LATERAL (SELECT * FROM (SELECT t7.v7 AS v10, (t7.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t6 AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t7) AS t10 WHERE K1 = t10.v10 UNION ALL SELECT * FROM (WITH t11 AS MATERIALIZED (SELECT t7.v7 AS v10, (t7.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t6 AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t7) SELECT * FROM t11) AS t10 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t10.v10)) AS t10) AS t12"
    T$=
    s" and a DISTINCT sub-SELECT's column" T-LABEL
-   s" { SELECT DISTINCT ?shown ?z WHERE { ?shown <urn:q> ?z } }" s" t7" al TABLE-GATE-SQL
-   s"  AS t7 CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.v7 AS v9, t6.v8 AS v10 FROM (SELECT t5.id AS v7, t5.z AS v8 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id,t5.z) AS t6) AS t8 WHERE K1 = t8.v9 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t6.v7 AS v9, t6.v8 AS v10 FROM (SELECT t5.id AS v7, t5.z AS v8 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id,t5.z) AS t6) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t8.v9)) AS t8) AS t10"
+   s" { SELECT DISTINCT ?shown ?z WHERE { ?shown <urn:q> ?z } }" s" t8.v9" s" "
+   al TABLE-GATE-SQL
+   s"  AS t7 CROSS JOIN LATERAL (SELECT (CASE sparql.equal(t7.v5,$1) WHEN true THEN t7.v6 WHEN false THEN t7.v4 END) AS v9 OFFSET 0) AS t8 CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.v7 AS v9, t6.v8 AS v10 FROM (SELECT t5.id AS v7, t5.z AS v8 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id,t5.z) AS t6) AS t9 WHERE K1 = t9.v9 UNION ALL SELECT * FROM (WITH t10 AS MATERIALIZED (SELECT t6.v7 AS v9, t6.v8 AS v10 FROM (SELECT t5.id AS v7, t5.z AS v8 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id,t5.z) AS t6) SELECT * FROM t10) AS t9 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t9.v9)) AS t9) AS t11"
    T$=
    s" each of two maybe variables of a union meets in its own branch" T-LABEL
-   s" { ?shown <urn:q> ?other } UNION { ?shown <urn:p> ?other }" s" t6" al TABLE-GATE-SQL
-   s"  AS t6 CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t8 WHERE K1 = t8.v7 AND (K2 IS NULL OR K2 = t8.v8) UNION ALL SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t8 WHERE K1 IS NULL AND K2 = t8.v8 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND K2 IS NULL AND (K1 IS NULL OR K1 = t8.v7) AND (K2 IS NULL OR K2 = t8.v8)) AS t8) AS t10"
+   s" { ?shown <urn:q> ?other } UNION { ?shown <urn:p> ?other }" s" t7.v7" s" t7.v8"
+   al TABLE-GATE-SQL
+   s"  AS t6 CROSS JOIN LATERAL (SELECT (CASE sparql.equal(t6.v5,$1) WHEN true THEN t6.v6 WHEN false THEN t6.v4 END) AS v7, (CASE sparql.equal(t6.v5,$2) WHEN true THEN t6.v6 WHEN false THEN t6.v4 END) AS v8 OFFSET 0) AS t7 CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t9 WHERE K1 = t9.v7 AND (K2 IS NULL OR K2 = t9.v8) UNION ALL SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t9 WHERE K1 IS NULL AND K2 = t9.v8 UNION ALL SELECT * FROM (WITH t10 AS MATERIALIZED (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) SELECT * FROM t10) AS t9 WHERE K1 IS NULL AND K2 IS NULL AND (K1 IS NULL OR K1 = t9.v7) AND (K2 IS NULL OR K2 = t9.v8)) AS t9) AS t11"
    T$=
    s" a sliced, a concatenating or a sampled table joins as it did" T-LABEL
    s" { SELECT ?shown ?z WHERE { ?shown <urn:q> ?z } LIMIT 5 }" al UNGATED
@@ -7566,9 +7777,9 @@ private
    \ At 161 lines the union's reads fit MOST and one copy of them would not.
    161 q GATE-UNION-LINES al GATE-QUERY sc out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES {: text:str :}
-   text s" WITH t168 AS MATERIALIZED (SELECT t4.id AS v168, t4.z AS v169 FROM t.prod AS t4 " STR:STARTS-WITH? TTRUE
-   text s"  CROSS JOIN t168 AS t169" STR:CONTAINS? TTRUE
-   text s" LATERAL" STR:COUNT-SUB 0 T= ;
+   text s" WITH t169 AS MATERIALIZED (SELECT t4.id AS v168, t4.z AS v169 FROM t.prod AS t4 " STR:STARTS-WITH? TTRUE
+   text s"  CROSS JOIN t169 AS t170" STR:CONTAINS? TTRUE
+   text s" LATERAL" STR:COUNT-SUB 1 T= ;
 
 \ The statement of a query of SLOTS-STORE, the pattern following an OPTIONAL
 \ that binds ?shown maybe.
@@ -8682,7 +8893,7 @@ private
    [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
-   [: TEST-MET-AGAIN ;] ARENA:WITH
+   [: TEST-MET-AGAIN ;] ARENA:WITH [: TEST-BIND-ONCE ;] ARENA:WITH
    [: TEST-GATED ;] ARENA:WITH [: TEST-TABLE-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH

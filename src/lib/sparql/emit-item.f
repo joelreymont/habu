@@ -1262,11 +1262,10 @@ STRUCTURE leaf DERIVE addr
       a i + c@ 0<> b i + c@ 0<> and if true unloop exit then
    loop false ;
 
-\ Unmarks each name whose variable of this frame the substitution binds
-\ on every row: no fold's bindings hold it.
-: -SUBSTITUTED ( ^plan -- )
-   {: plan :}
-   plan PLAN-MARKS @ MARKS-NAMES @ {: names:^ :}
+\ Writes byte c in names, a byte per syntax name, at each name whose variable
+\ of this frame the substitution binds on every row.
+: SUBSTITUTED-NAMES! ( ^plan ^u8 n -- )
+   {: plan names:^ c:n :}
    plan PLAN-OUTER @ begin
       MATCH nullable
          none OF NULLABLE:NONE false ENDOF
@@ -1275,11 +1274,15 @@ STRUCTURE leaf DERIVE addr
                bs i VEC:AT BINDING-VAR @ {: var:n :}
                plan var SUBSTITUTED? plan var BLANK-VAR? 0= and
                plan PLAN-VARIABLES @ var VEC:AT NAME-FRAME @ plan PLAN-FRAME @ =
-               and if 0 names plan var NAME-NUMBER + c! then
+               and if c names plan var NAME-NUMBER + c! then
             loop l LAYER-UNDER @ true
          ENDOF
       ;MATCH
    while repeat drop ;
+
+\ Unmarks those names in the plan's marks: no fold's bindings hold them.
+: -SUBSTITUTED ( ^plan -- )
+   {: plan :} plan plan PLAN-MARKS @ MARKS-NAMES @ 0 SUBSTITUTED-NAMES! ;
 
 \ Whether the MINUS's group binds a name the items before it bind and the
 \ substitution does not; a MINUS that shares none removes nothing.

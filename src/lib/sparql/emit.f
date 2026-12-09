@@ -89,6 +89,7 @@ private
    r RELATION-BINDINGS @ {: bs:^ :}
    bs  bs VEC:COUNT plan query EXPRESSION-COUNT +  MOST min  VEC:RESERVE
    plan PLAN-NODE @ {: was:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r NEW-EXTENSION {: ext:^ :}
    state query NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
@@ -97,7 +98,9 @@ private
          e plan PLAN-NODE !  plan NULL-PTR r e filters ext +ALIAS
       then
       state list NODE-B@
-   repeat drop  plan r ext true CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
+   repeat drop  plan r ext true CLOSE-VOLATILE
+   plan NULL-PTR r filters ext CLOSE-ASKED  plan r ext CLOSE-LATERAL
+   work mark ARENA:CUT
    plan query r NAME-PROJECTED
    was plan PLAN-NODE ! ;
 
@@ -622,7 +625,7 @@ private
    al 0 [type] ^item VEC:NEW plan PLAN-AFTER-SLICE !
    al 0 [type] merged VEC:NEW plan PLAN-MERGES !
    al 0 [type] bool VEC:NEW plan PLAN-BOUND !
-   INDEXES plan PLAN-FRESH !
+   INDEXES plan PLAN-FRESH !  NULLABLE:NONE plan PLAN-LATER !
    al NEW-CURSORS plan PLAN-CURSORS !
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !  -1 plan PLAN-WHOLE !
    NULL-PTR plan PLAN-LOWER !

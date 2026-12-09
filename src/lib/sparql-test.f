@@ -3163,6 +3163,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s WHERE { ?s t:20 ?o BIND(?o AS ?y) FILTER EXISTS { ?y t:21 ?z } }"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
    EXPECT
+   \ Each NOT EXISTS a FILTER, ORDER BY and the projection read is written once.
+   s" SELECT ?s ?a ?b ?c ?d WHERE { ?s t:20 ?o BIND(NOT EXISTS { ?s t:30 ?w } AS ?a) BIND(NOT EXISTS { ?o t:21 ?y } AS ?b) BIND(NOT EXISTS { ?s t:22 ?n } AS ?c) BIND(NOT EXISTS { ?o t:20 ?z } AS ?d) FILTER(?a || ?c) } ORDER BY ?b ?d"
+   s" NOT EXISTS (" 4
+   s" {'head':{'vars':['s','a','b','c','d']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'a':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'b':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'c':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'d':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}},{'s':{'type':'uri','value':'urn:test:5'},'a':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'b':{'type':'literal','value':'false','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'c':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'},'d':{'type':'literal','value':'true','datatype':'http://www.w3.org/2001/XMLSchema#boolean'}}]}}"
+   TIMES
    s" SELECT ?s WHERE { ?s ?p ?w BIND(1 AS ?w) }"
    s\" 1:38: expected a variable not already in scope, found `?w`; use a new variable instead of ?w\n"
    REJECTS ;

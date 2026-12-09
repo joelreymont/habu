@@ -1131,34 +1131,6 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       plan ss i VEC:AT @ r AFTER-SLICE? 0= if false unloop exit then
    loop true ;
 
-\ Whether the item is a triple whose live choices come from
-\ several description sources.
-: UNION? ( ^plan ^item -- bool )
-   {: plan it:^ :}
-   it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
-   plan it ORIGIN-COUNT 1 > ;
-
-\ Whether every description source of the item's live choices gives `rows`.
-: ROWS-SOURCES? ( ^plan ^item -- bool )
-   {: plan it:^ :}
-   it ITEM-CHOICES @ {: cs:^ :}
-   cs VEC:COUNT 0 ?do
-      cs i VEC:AT {: c:^ :}
-      c CHOICE-ALIVE @ if
-         plan c CHOICE-SOURCE @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
-         STR:LEN 0=
-         if false unloop exit then
-      then
-   loop true ;
-
-\ Whether the union item is a rows union: ROWS-SOURCES?, and no step after
-\ its fold reads its branches.
-: ROWS-UNION? ( ^plan ^item -- bool )
-   {: plan it:^ :}
-   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if false exit then
-   plan it ROWS-SOURCES? 0= if false exit then
-   plan it BRANCHES-READ? 0= ;
-
 \ A column's shape index: ROW-HEADS admits only unique column subjects.
 : SUBJECT-SHAPE ( ^plan n -- n ) SOURCE@ SOURCE-S @ SLOT-KIND drop ;
 
@@ -1308,48 +1280,6 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    work mark ARENA:CUT
    to from ?do plan items i VEC:AT JOIN-COLUMNS loop ;
 
-\ Whether r shares the item's variables always and a branch reads one of r's
-\ keys; a generic key is a term, which a native binding reads by `in`. An
-\ item of no columns shares none.
-: PROBED-ALWAYS? ( ^plan ^item ^relation -- bool )
-   {: plan it:^ r:^ :}
-   it ITEM-COLUMNS @ MATCH nullable
-      none OF ENDOF
-      some OF {: cols:^ :} plan cols r SHARES-ALWAYS? 0= if false exit then
-      ENDOF
-   ;MATCH
-   r RELATION-BINDINGS @ {: bs:^ :}
-   it ITEM-PROBES @ MATCH nullable none OF false exit ENDOF some OF ENDOF
-   ;MATCH {: xs:^ :}
-   xs VEC:COUNT 0 ?do
-      xs i VEC:AT {: x:^ :}
-      bs x PROBE-VAR @ FIND-VAR {: k:n :}
-      k -1 > if
-         bs k VEC:AT BINDING-SHAPE @ {: form:n :}
-         form GENERIC = if true unloop exit then
-         form 0< 0= if
-            x PROBE-ROOTS @ plan form ROOT BIT-SET?
-            if true unloop exit then
-         then
-      then
-   loop false ;
-
-\ Whether the item may join by arms whatever it is joined to.
-: DISTRIBUTABLE? ( ^plan ^item -- bool )
-   {: plan it:^ :}
-   it ITEM-PROBES @ NULLABLE:SOME? 0= if false exit then
-   plan ROW-FREE? 0= if false exit then
-   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if true exit then
-   plan it ROWS-UNION? if false exit then
-   plan it 0 ITEM-PART GIVEN?
-   plan it 2 ITEM-PART GIVEN? or 0= ;
-
-\ Whether the item joins r by arms.
-: DISTRIBUTED? ( ^plan ^item ^relation -- bool )
-   {: plan it:^ r:^ :}
-   plan it DISTRIBUTABLE? 0= if false exit then
-   plan it r PROBED-ALWAYS? ;
-
 \ Joins the union item into r by arms over a source union's branches or a
 \ group union's leaves, of its branches b, none for a source union; r then
 \ drops the variables it settles. The arms read none of the item's union
@@ -1427,7 +1357,7 @@ ENUM fold-on unlinked end ;ENUM
 : UNION-EARLY? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan PLAN-OUTER @ BINDS-ANY? if false exit then
-   plan it r PROBED-ALWAYS? ;
+   plan it r RELATION-BINDINGS @ PROBED-ALWAYS? ;
 
 \ The one place a waiting union's fold is decided: at end every one; at
 \ unlinked one UNION-EARLY? of r.
@@ -2097,24 +2027,34 @@ INSTALL-FOLD
       ENDOF
    ;MATCH true ;
 
-\ Folds the items run by run: joins commute, but a left join, a minus or an
-\ Extend reads the solutions so far; a lateral closes before r joins more.
+\ CLOSE-ASKED for the run whose item end - 1 folded last, if any did.
+: CLOSE-RUN-ASKED ( ^plan ^VEC:vector<item> n ^relation ^VEC:vector<n>
+      ^extension -- )
+   {: plan items:^ end:n r:^ filters:^ ext:^ :}
+   end 0= if exit then
+   plan items end 1- VEC:AT r filters ext CLOSE-ASKED ;
+
+\ Folds the items run by run: joins commute, but a left join, minus or Extend
+\ reads the solutions so far; a lateral closes before more joins, a stand after.
 : FOLD-ALL ( ^plan ^VEC:vector<item> ^relation ^VEC:vector<n>
       -- )
    {: plan items:^ r:^ filters:^ :}
    plan PLAN-FOLDING @ {: saved:folding :}
    r FOLDING-JOINING plan PLAN-FOLDING !
    plan PLAN-NODE @ {: was:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan r NEW-EXTENSION {: ext:^ :}
    0 items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
       plan it UNION? if KIND-UNION it ITEM-KIND ! then
       it JOINED-ITEM? 0= it WALK-ITEM? 0= and if
-         it ITEM-KIND @ KIND-BIND KIND-EQ 0= over i <> or if
+         it ITEM-KIND @ KIND-BIND KIND-EQ 0= over i <> or {: ends:bool :}
+         ends if
             plan r ext false CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
             ext JOIN-MADE
          then
          plan items rot i r RUN
+         ends if plan items i r filters ext CLOSE-RUN-ASKED then
          plan it AT-ITEM
          plan items i r filters ext FOLD it ITEM-FOLDED !
          was plan PLAN-NODE !  i 1+
@@ -2122,11 +2062,13 @@ INSTALL-FOLD
    loop
    plan r ext false CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
    plan items rot items VEC:COUNT r RUN
+   plan items items VEC:COUNT r filters ext CLOSE-RUN-ASKED
    plan PLAN-FOLDING @ MATCH folding
       outside OF ENDOF
       joining OF drop ENDOF
       indexed OF FINDER-REGION @ END-REGION ENDOF
-   ;MATCH saved plan PLAN-FOLDING ! ;
+   ;MATCH saved plan PLAN-FOLDING !
+   work mark ARENA:CUT ;
 
 \ r's solutions are a union's when r folded that one joined item alone.
 : KEEP-BRANCHES ( ^VEC:vector<item> ^relation -- )

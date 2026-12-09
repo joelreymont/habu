@@ -53,6 +53,7 @@
 \ CTE reads `alias.*` where r still binds each column, so a star's text and
 \ compile grow with its unions, never as their square.
 
+require src/lib/sparql/store.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/expression.f
@@ -65,6 +66,7 @@ require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-narrow.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-union.f
@@ -106,6 +108,15 @@ private
       ENDOF
    ;MATCH
    plan b [: nip RELATION-BINDINGS @ scope swap ANCHORED? 0= ;] ANY-OF 0= ;
+
+\ Whether BY-BRANCH? may hold of the OPTIONAL whatever the scope binds.
+: MAY-BY-BRANCH? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan it TESTS-PAIRS? if true exit then
+   it ITEM-BRANCHES @ MATCH nullable
+      none OF false ENDOF
+      some OF plan swap BRANCH-COUNT 1 > ENDOF
+   ;MATCH ;
 
 \ Appends branch b's FROM to r's, and to r's WHERE b's WHERE, its meeting
 \ with r's bindings and what the FILTERs imply; r's bindings take b's.
@@ -284,13 +295,16 @@ private
    plan NEW-MARKS plan root +SCOPE-READS plan -SUBSTITUTED
    plan PLAN-MARKS @ MARKS-NAMES @ ;
 
-\ Whether filter f applied to r now keeps the rows it keeps at the end: each
-\ variable keeps its value, or stays unbound, through the items after.
-: EARLY? ( ^plan ^relation ^u8 n -- bool )
-   {: plan r:^ names:^ f:n :}
+\ Whether filter f applied now, over bs, keeps the rows it keeps at the end:
+\ each variable keeps its value, or stays unbound, through the items after.
+: EARLY-OVER? ( ^plan ^VEC:vector<binding> ^u8 n -- bool )
+   {: plan bs:^ names:^ f:n :}
    plan TREE {: state :}
    state f NODE-A@ {: x:n :}
-   state x VOLATILE? 0= plan r RELATION-BINDINGS @ names x ALL-BOUND? and ;
+   state x VOLATILE? 0= plan bs names x ALL-BOUND? and ;
+
+: EARLY? ( ^plan ^relation ^u8 n -- bool )
+   {: plan r:^ names:^ f:n :} plan r RELATION-BINDINGS @ names f EARLY-OVER? ;
 
 \ Applies to r's WHERE each of the filters EARLY? holds for; keeps the
 \ others. Decides all first, so a nested EXISTS compiles without this
@@ -530,6 +544,58 @@ ENUM last-union
    {: it:^ :}
    it ITEM-KIND @ KIND-UNION KIND-EQ it GROUP-BRANCHES NULLABLE:SOME? or ;
 
+\ Whether the item is a triple whose live choices come from
+\ several description sources.
+: UNION? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
+   plan it ORIGIN-COUNT 1 > ;
+
+\ Whether every description source of the item's live choices gives `rows`.
+: ROWS-SOURCES? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-ROWS @
+         STR:LEN 0=
+         if false unloop exit then
+      then
+   loop true ;
+
+\ Whether the union item is a rows union: ROWS-SOURCES?, and no step after
+\ its fold reads its branches.
+: ROWS-UNION? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if false exit then
+   plan it ROWS-SOURCES? 0= if false exit then
+   plan it BRANCHES-READ? 0= ;
+
+\ Whether the item, as a union of its sources, may join by arms: the text
+\ reads no row, it is no rows union and neither end is given.
+: UNION-BY-ARMS? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan ROW-FREE? 0= if false exit then
+   plan it ROWS-SOURCES? plan it BRANCHES-READ? 0= and if false exit then
+   plan it 0 ITEM-PART GIVEN?
+   plan it 2 ITEM-PART GIVEN? or 0= ;
+
+\ Whether the item with probes may join by arms whatever it is joined to;
+\ an item other than a union needs only a text that reads no row.
+: DISTRIBUTABLE? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-PROBES @ NULLABLE:SOME? 0= if false exit then
+   it ITEM-KIND @ KIND-UNION KIND-EQ 0= if plan ROW-FREE? exit then
+   plan it UNION-BY-ARMS? ;
+
+\ Whether the triple of several sources may join by arms once it is a union:
+\ an end a variable bs binds always.
+: MAY-BY-ARMS? ( ^plan ^item ^VEC:vector<binding> -- bool )
+   {: plan it:^ bs:^ :}
+   plan it UNION-BY-ARMS? 0= if false exit then
+   plan bs it 0 ITEM-PART BINDS-NODE? plan bs it 2 ITEM-PART BINDS-NODE? or ;
+
 \ Whether the item joins as a driver: joined, not folded yet, and no union
 \ that joins by arms.
 : DRIVER? ( ^item -- bool )
@@ -590,10 +656,9 @@ ENUM last-union
    alias scope VEC:COUNT LAST-UNION-ARMS
    plan r done FORGET-ALL work mark ARENA:CUT ;
 
-\ Whether r binds always each variable it shares with columns cols.
-: SHARES-ALWAYS? ( ^plan ^VEC:vector<binding> ^relation -- bool )
-   {: plan cols:^ r:^ :}
-   r RELATION-BINDINGS @ {: bs:^ :}
+\ Whether bs binds always each variable it shares with columns cols.
+: SHARES-ALWAYS? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
+   {: plan cols:^ bs:^ :}
    cols VEC:COUNT 0= if true exit then
    plan bs FINDER {: f :}
    cols VEC:COUNT 0 ?do
@@ -602,6 +667,37 @@ ENUM last-union
          bs k VEC:AT BINDING-ALWAYS? 0= if false unloop exit then
       then
    loop true ;
+
+\ Whether bs shares the item's variables always and a branch reads one of
+\ bs's keys; a generic key is a term, which a native binding reads by `in`.
+\ An item of no columns shares none.
+: PROBED-ALWAYS? ( ^plan ^item ^VEC:vector<binding> -- bool )
+   {: plan it:^ bs:^ :}
+   it ITEM-COLUMNS @ MATCH nullable
+      none OF ENDOF
+      some OF {: cols:^ :} plan cols bs SHARES-ALWAYS? 0= if false exit then
+      ENDOF
+   ;MATCH
+   it ITEM-PROBES @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: xs:^ :}
+   xs VEC:COUNT 0 ?do
+      xs i VEC:AT {: x:^ :}
+      bs x PROBE-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         bs k VEC:AT BINDING-SHAPE @ {: form:n :}
+         form GENERIC = if true unloop exit then
+         form 0< 0= if
+            x PROBE-ROOTS @ plan form ROOT BIT-SET?
+            if true unloop exit then
+         then
+      then
+   loop false ;
+
+\ Whether the item joins r by arms.
+: DISTRIBUTED? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan it DISTRIBUTABLE? 0= if false exit then
+   plan it r RELATION-BINDINGS @ PROBED-ALWAYS? ;
 
 \ The value code of test e on every pair of the scope, the outer rows
 \ binding what the scope does not: V-UNSURE where no binding settles it.
@@ -798,7 +894,7 @@ ENUM last-union
    {: ts:^ :}
    plan b ts false BRANCHES-OF {: bs:^ :}
    bs VEC:COUNT 0 ?do plan bs i VEC:AT UNSUBSTITUTE loop
-   plan ics r SHARES-ALWAYS? {: grouped:bool :}
+   plan ics r RELATION-BINDINGS @ SHARES-ALWAYS? {: grouped:bool :}
    grouped if
       plan it ics r bs all arms nums +GROUPED-ARMS
    else

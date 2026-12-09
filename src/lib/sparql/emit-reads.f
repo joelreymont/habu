@@ -112,14 +112,20 @@ private
 
 \ Marks each variable at or below node n read, an EXISTS's group's too,
 \ but of a subquery only its names and of an alias only its expression;
-\ a read in a repeated FILTER or conjunct is not counted.
+\ a read in a repeated FILTER or conjunct, or in an uncounted one, is not
+\ counted.
 : +NODE-READS ( ^plan n -- )
    {: plan top:n :}
    plan TREE {: state :}
    plan PLAN-MARKS @ {: m:^ :} m MARKS-ADDS @ {: adds:n :}
+   plan PLAN-LATER @ MATCH nullable
+      none OF INDEXES ENDOF
+      some OF LATER-UNCOUNTED @ ENDOF
+   ;MATCH {: uncounted :}
    top begin dup 0<> while
       {: node:n :}
-      state node REPEATED? if 0 m MARKS-ADDS ! then
+      state node REPEATED? uncounted node NUMBER-LISTED? or
+      if 0 m MARKS-ADDS ! then
       plan node +TERM-READ
       state node ALL-COUNTED? if true m MARKS-ALL ! then
       state node NODE-K {: kind:n :}
@@ -162,12 +168,19 @@ private
    while repeat drop false ;
 
 \ Marks what e, bound to node v's variable, reads; counted only where v is
-\ read, its readers marked first, or the substitution binds it.
+\ read, its readers marked first, or the substitution binds it. A variable e
+\ is read as often as v, a copy's reads being its value's.
 : +BOUND-READS ( ^plan n n -- )
    {: plan e:n v:n :}
    plan TREE v NODE-VALUE@ {: k:n :}
-   plan PLAN-MARKS @ k NAME-MARKED? if true else plan k OUTER-NAMED? then
-   {: counted:bool :} plan e counted +READS-WHERE ;
+   plan PLAN-MARKS @ {: m:^ :}
+   m k NAME-MARKED? if true else plan k OUTER-NAMED? then {: counted:bool :}
+   counted plan TREE e NODE-K N-VAR = and if
+      m MARKS-ADDS @ {: adds:n :}
+      m MARKS-COUNTS @ k + c@ m MARKS-ALL @ if 1+ then 1 max adds *
+      m MARKS-ADDS !  plan e +NODE-READS  adds m MARKS-ADDS ! exit
+   then
+   plan e counted +READS-WHERE ;
 
 \ The cells of list, in order, in the work arena.
 : LIST-CELLS ( ^plan n -- ^VEC:vector<n> )
@@ -366,17 +379,41 @@ private
    plan l LEVEL-FILTERS @ +FILTER-READS
    plan l +PARTS-AFTER plan l +PART-AHEAD ;
 
-\ Marks what the folding group reads after item it: its pending FILTERs,
-\ and its items neither folded nor it, the last first.
+\ The reads marked so far read a table's column, which it writes once: they
+\ count once together.
+: ONCE-READS ( ^plan -- )
+   {: plan :}
+   plan PLAN-MARKS @ {: m:^ :}
+   m MARKS-ALL @ if 0 else 1 then {: most:n :}
+   plan TREE VAR-COUNT 1+ 0 ?do
+      m MARKS-COUNTS @ i + {: c:^ :} c c@ most min >U8 c c!
+   loop ;
+
+\ Marks the folding group's reads after item it, last first: FILTERs but early
+\ ones, then items; from the fence they count once, the early FILTERs in full.
 : +FOLD-READS ( ^plan ^level ^item -- )
    {: plan l:^ it:^ :}
-   plan l LEVEL-FILTERS @ +FILTER-READS
+   plan PLAN-LATER @ MATCH nullable
+      none OF -1 INDEXES ENDOF
+      some OF dup LATER-FENCE @ swap LATER-EARLY @ ENDOF
+   ;MATCH {: fence:n early :}
+   l LEVEL-FILTERS @ MATCH nullable
+      none OF ENDOF
+      some OF {: fs:^ :}
+         fs VEC:COUNT 0 ?do
+            fs i VEC:AT @ {: f:n :}
+            early f NUMBER-LISTED? 0= if plan f +NODE-READS then
+         loop
+      ENDOF
+   ;MATCH
    l LEVEL-ITEMS @ MATCH nullable
       none OF ENDOF
       some OF {: items:^ :}
+         items VEC:COUNT fence = if plan ONCE-READS plan early +FILTER-READS then
          items VEC:COUNT 0 ?do
-            items items VEC:COUNT 1- i - VEC:AT {: x:^ :}
+            items VEC:COUNT 1- i - {: k:n :} items k VEC:AT {: x:^ :}
             x ITEM-FOLDED @ 0= x it <> and if plan x +ITEM-READS then
+            k fence = if plan ONCE-READS plan early +FILTER-READS then
          loop
       ENDOF
    ;MATCH ;
@@ -412,7 +449,9 @@ private
    repeat drop ;
 
 \ Marks what a query reads after the pattern compiling: its expressions,
-\ modifiers and trailing VALUES, or at a projection the later ones and ORDER BY.
+\ modifiers and trailing VALUES, or at a projection ORDER BY, then the later
+\ ones; at the top level, a fence of 0, the SELECT's stand, between them makes
+\ the reads before it count once.
 : +QUERY-READS ( ^plan ^level -- )
    {: plan l:^ :}
    plan TREE {: state :}
@@ -426,6 +465,10 @@ private
       plan state query NODE-A@ +PROJECTION-READS exit
    then
    plan query false +MODIFIER-READS
+   plan PLAN-LATER @ MATCH nullable
+      none OF false ENDOF
+      some OF LATER-FENCE @ 0= ENDOF
+   ;MATCH l plan TOP-LEVEL = and if plan ONCE-READS then
    plan state cell NODE-B@ +PROJECTION-READS ;
 
 \ Enters a subquery's frame: its projection reads each name once, live where
@@ -474,7 +517,7 @@ private
    late VEC:COUNT 0 ?do plan late i VEC:AT @ +ITEM-READS loop ;
 
 \ Marks what the scan's last level reads: a walk's steps their ends, a MINUS
-\ the items before it, the statement its reads and what joins after the slice.
+\ the items before it, the statement what joins after the slice, then its reads.
 : +LOW-READS ( ^plan n -- )
    {: plan low:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
@@ -486,8 +529,8 @@ private
       semi OF ENDOF
       steps OF plan l LEVEL-NODE @ +ENDS-READ ENDOF
       select OF
-         plan l LEVEL-NODE @ +NAMES-READ plan l +QUERY-READS
-         plan plan PLAN-AFTER-SLICE @ +AFTER-SLICE-READS
+         plan l LEVEL-NODE @ +NAMES-READ
+         plan plan PLAN-AFTER-SLICE @ +AFTER-SLICE-READS plan l +QUERY-READS
       ENDOF
    ;MATCH ;
 
@@ -537,13 +580,23 @@ private
    low top = if plan low +LOW-READS exit then
    plan ls top VEC:AT true it +LEVEL-READS ;
 
+\ The levels below a group that is a table of the group under it read its
+\ columns.
+: +FENCE ( ^plan -- )
+   {: plan :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 2 < if exit then
+   ls ls VEC:COUNT 1- VEC:AT {: top:^ :} ls ls VEC:COUNT 2 - VEC:AT {: under:^ :}
+   top LEVEL-KIND @ EDGE-GROUP EDGE-EQ top LEVEL-NODE @ 0<> and
+   under LEVEL-KIND @ EDGE-GROUP EDGE-EQ and if plan ONCE-READS then ;
+
 \ Marks what is read once the item, NULL-PTR for an Extend step, has
 \ folded: the levels down to the scan's last, outermost first.
 : NEEDED ( ^plan ^item -- )
    {: plan it:^ :}
    plan NEW-MARKS
    plan STOP-LEVEL {: low:n :}
-   plan low +LOWER-READS plan low it +TOP-READS ;
+   plan low +LOWER-READS plan +FENCE plan low it +TOP-READS ;
 
 \ Whether the lower marks are those of the levels as they stand: none was
 \ pushed since, none popped, and no item set aside.
@@ -585,7 +638,7 @@ private
    {: plan it:^ :}
    plan STOP-LEVEL {: low:n :}
    low plan PLAN-LEVELS @ VEC:COUNT 1- = if plan it NEEDED exit then
-   plan low LOWER-NEEDED plan low it +TOP-READS ;
+   plan low LOWER-NEEDED plan +FENCE plan low it +TOP-READS ;
 
 \ Whether the variable is read after the CTE point NEEDED marked; a
 \ fresh one is until it is settled.
