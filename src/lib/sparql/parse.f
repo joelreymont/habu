@@ -432,15 +432,29 @@ FILL-LIST-END
 
 \ The term interns' slots live in the syntax's work arena: the constants
 \ are named from them before it is reset.
-: PARSE-IN ( str ^ARENA:arena -- ^syntax )
-   SYNTAX-NEW {: state :}
+: PARSE-SYNTAX ( ^syntax -- )
+   {: state :}
    state READ-QUERY
    state SYNTAX-ROOT @ {: root:n :}
    state root QUERY-SCOPE drop
    \ The nodes a compile adds call nothing.
    state SYNTAX-FLAG-CALLS @ if state root FLAG-CALLS drop then
-   state FLAG-REPEATS
-   state ;
+   state FLAG-REPEATS ;
+
+: PARSE-IN ( str ^ARENA:arena -- ^syntax )
+   SYNTAX-NEW dup PARSE-SYNTAX ;
+
+\ PARSE-IN with the arena's limit MOST-MAPPED, then 0; a parse past it is
+\ rejected at the token the parser stands on.
+: PARSE-MAPPED ( str ^ARENA:arena -- ^syntax )
+   {: text:str arena:^ :}
+   text arena SYNTAX-NEW {: state:^ :}
+   arena MOST-MAPPED ARENA:LIMIT!
+   [: [: state PARSE-SYNTAX -1 ;] [: state SYNTAX-CURSOR @ ;] UNDER-LIMIT ;]
+   [: arena 0 ARENA:LIMIT! ;] finally {: at:n :}
+   at 0< if state exit then
+   state at MAPPED-TEXT s" split the query, or shorten its BASE and prefixes"
+   REJECT-TOKEN ;
 
 : INSTALL-PARSER ( -- )
    ['] SELECT-QUERY is SUBQUERY ;

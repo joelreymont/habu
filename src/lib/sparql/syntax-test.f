@@ -2663,6 +2663,32 @@ PROGRESS
    out VEC:BYTES arena PARSE-IN drop
    arena ARENA:MARK from - ;
 
+\ BASE of n segments, then references <../x1>, <../x2>... and spaces to
+\ 16,379 characters: each a text of its own, resolved to one of the base's
+\ length.
+: DEEP-BASE ( ^VEC:vector<u8> n -- str )
+   {: out segments:n :}
+   s" BASE <http://h" out VEC:APPEND
+   out s" /a" segments TIMES
+   s" /> ASK { VALUES ?x {" out VEC:APPEND
+   1 begin out VEC:COUNT 16364 < while
+      s"  <../x" out VEC:APPEND  dup FMT:INT$ out VEC:APPEND
+      s" >" out VEC:APPEND  1+
+   repeat drop
+   begin out VEC:COUNT 16375 < while s"  " out VEC:APPEND repeat
+   s"  } }" out VEC:APPEND  out VEC:BYTES ;
+
+\ What the bounded parse of the query throws, and its arena's peak.
+: PARSE-PEAK ( str ^ARENA:arena -- n n )
+   {: q:str arena:^ :}
+   [: q arena PARSE-MAPPED drop ;] catch arena ARENA:PEAK ;
+
+\ PARSE-PEAK of the query on a base of n segments.
+: MAPPED-PARSE ( n ^ARENA:arena -- n n )
+   {: segments:n arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW segments DEEP-BASE
+   dup STR:LEN 16379 T=  [: PARSE-PEAK ;] ARENA:WITH ;
+
 : LIMITS ( -- )
    s" flat chains of 700 alternatives and terms parse" T-LABEL
    [: CHAINS ;] ARENA:WITH
@@ -2691,6 +2717,18 @@ PROGRESS
    s" 2,080 references on an 8 KB base take under 25 MB" T-LABEL
    [: RESOLVED-BYTES ;] ARENA:WITH
       dup 0 > swap RESOLVED-MOST-BYTES < and TTRUE ;
+
+\ A parse past MOST-MAPPED is rejected, one under it is not.
+: MAPPED ( -- )
+   s" a parse past 1 MiB is rejected at the term it stands on, under 1 MiB and a chunk" T-LABEL
+   [: 2000 swap MAPPED-PARSE ;] ARENA:WITH {: rc:n peak:n :}
+   rc E-QUERY T=
+   E-QUERY REASON:TEXT$
+   s\" 1:6268: expected a query that compiles in at most 1 MiB, found `<../x235>`; split the query, or shorten its BASE and prefixes\n1 | ...<../x231> <../x232> <../x233> <../x234> <../x235> <../x236> <../x237> <../x238> ...\n                                               ^"
+      T$=
+   peak MOST-MAPPED 65536 + <= TTRUE
+   s" and one of the same length on a short base parses" T-LABEL
+   [: 1 swap MAPPED-PARSE ;] ARENA:WITH drop 0 T= ;
 
 \ Key k's hash: one key in two goes to slot 0 or a table's last slot, so
 \ clusters wrap past its end.
@@ -2780,6 +2818,7 @@ PROGRESS
 INTERN-GROWTH
 SPELLING-KEPT
 LIMITS
+MAPPED
 T-REPORT
 
 ;package

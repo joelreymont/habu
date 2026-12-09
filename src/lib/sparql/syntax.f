@@ -63,9 +63,21 @@ private
 \ The characters, Unicode scalar values, a query may have.
 16384 constant MOST-CHARS
 
-\ The bytes a query's arena may map while the query compiles, its parse's
-\ included.
+\ The bytes a query's arena may map while the query parses, and while it
+\ compiles, its parse's included.
 1048576 constant MOST-MAPPED
+
+\ What a rejection past MOST-MAPPED expects.
+: MAPPED-TEXT ( -- str ) s" a query that compiles in at most 1 MiB" ;
+
+\ Answers the first quotation's n, or the second's where an arena's limit
+\ stops the first.
+: UNDER-LIMIT ( [ -- n ] [ -- n ] -- n )
+   {: body token :}
+   body catch {: rc:n :}
+   rc 0= if exit then
+   drop rc ARENA:E-LIMIT <> if rc throw then
+   token execute ;
 
 1 constant N-IRI
 2 constant N-LITERAL

@@ -8,7 +8,8 @@
 \ SPARQL:PARSE parses a read-only SPARQL query; SPARQL:COMPILE compiles
 \ the parsed query to one PostgreSQL statement on a store. PARSE takes
 \ the query text, a vector and two quotations, and rejects a query past
-\ 16,384 characters. True: the first quotation is run on each constant's
+\ 16,384 characters, or whose parse would map more than 1 MiB, at the
+\ term being parsed. True: the first quotation is run on each constant's
 \ name, an IRI's whole text or a plain xsd:string literal's lexical
 \ form, a text perhaps twice, then the second on the parsed query, which
 \ lasts until it returns. COMPILE takes the parsed query, a store, the
@@ -94,7 +95,7 @@ private
 : PARSE-WITH ( str ^VEC:vector<u8> [ str -- ] [ ^query -- ] ^ARENA:arena -- bool )
    {: text:str sql:^ named body arena:^ :}
    arena ARENA:ALLOCATOR [type] query ALLOC:NEW {: q:^ :}
-   [: text arena PARSE-IN QUERY-MAKE q ! ;] catch
+   [: text arena PARSE-MAPPED QUERY-MAKE q ! ;] catch
    {: rc:n :}
    rc 0<> if
       rc E-QUERY <> if rc throw then

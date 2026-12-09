@@ -602,15 +602,6 @@ private
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
    loop ;
 
-\ Answers the first quotation's n, or the second's where an arena's limit
-\ stops the first.
-: UNDER-LIMIT ( [ -- n ] [ -- n ] -- n )
-   {: body token :}
-   body catch {: rc:n :}
-   rc 0= if exit then
-   drop rc ARENA:E-LIMIT <> if rc throw then
-   token execute ;
-
 \ Answers -1, or past the arena's limit the token of the node whose compile
 \ ran.
 : EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
@@ -646,7 +637,7 @@ INSTALL-EMIT
 
 \ Rejects the query, its compile past MOST-MAPPED, at decoded offset n's token.
 : TOO-LARGE ( ^syntax n -- )
-   s" a query that compiles in at most 1 MiB"
+   MAPPED-TEXT
    s" split the query, or state predicates so that fewer sources match"
    REJECT-TOKEN ;
 
