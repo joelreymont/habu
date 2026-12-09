@@ -380,18 +380,19 @@ private
 \ Every definer reads its type here, so pointer chains, family applications and
 \ spaced quotations reach the checker whole; it rejects one empty or unclosed.
 
+EXPORT SRCLOC:CURSOR
 EXPORT SRCLOC:INPUT-END
 
 \ Leaves a token parse-name read to the next statement.
 : STORAGE-UNREAD ( ^u8 -- )
-   SRCLOC:CURSOR ! ;
+   CURSOR ! ;
 
 public
 
 \ The next token, as parse-name reads one, unless a line feed comes before it: then none.
 \ It looks before it reads: a `parses:` count takes each parse-name a body calls as a read.
 : STORAGE-LINE-TOKEN ( -- str )
-   SRCLOC:CURSOR @ INPUT-END @ {: at:^ e:^ :}
+   CURSOR @ INPUT-END @ {: at:^ e:^ :}
    at begin dup e < if dup c@ 32 <= else LBUF-FALSE then while 1 + repeat
    {: p:^ :}
    at p at - >str CHECKER-TYPE-SPAN-BREAK? if p 0 >str exit then

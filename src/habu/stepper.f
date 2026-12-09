@@ -8,9 +8,8 @@ require src/habu/debug-watch.f
 require src/lib/genio-core.f
 
 package DEBUG
-EXPORT SRCLOC:INPUT-END
 
-DYNAMIC-BUFFER SBUF u8          \ the rest of the line STEP took, sized to it
+DYNAMIC-BUFFER SBUF u8          \ the stepped line's text, as STEP read it
 variable SLEN  variable SPOS  variable STEPPING
 
 : S-FALSE ( -- bool )
@@ -84,12 +83,16 @@ public
 \ next line.
 : REPL-READ ( -- str bool )  STEPPING @ IF S-NEXT-TOK ELSE S-LINE THEN ;
 
+\ Reads the rest of the input through parse-name, so a check sees each read,
+\ and keeps its text from the first token to the end of the last.
 : STEP ( -- )
-   SRCLOC:CURSOR @ INPUT-END @ {: p:^ e:^ :}
+   parse-name dup
+   BEGIN parse-name dup STR:LEN 0 > WHILE nip REPEAT drop
+   {: first:str last:str :}
+   first STR:DATA  last STR:DATA last STR:LEN +  {: p:^ e:^ :}
    e p - SLEN !
    SLEN @ SBUF-RESERVE
    SLEN @ 0 ?do p i + c@ i SBUF c! loop
-   0 SPOS !  -1 STEPPING !
-   e SRCLOC:CURSOR ! ;
+   0 SPOS !  -1 STEPPING ! ;
 
 ;package

@@ -148,6 +148,7 @@ EXPORT XREF:XREF-REC-ADDR
 EXPORT XREF:XREF-PKG-PRIVATE
 EXPORT XREF:SEAL-NDICT@
 EXPORT CHECK:BUILDING?
+EXPORT SRCLOC:CURSOR
 EXPORT SRCLOC:INPUT-END
 
 32 constant BLANK                \ every byte at or below it separates tokens
@@ -210,10 +211,10 @@ create NL NEWLINE c,
 
 \ With no token left INP is the end and the token cells keep the last token.
 : TOKEN ( -- bool )
-   SRCLOC:CURSOR @ INPUT-END @ {: p:^ e:^ :}
+   CURSOR @ INPUT-END @ {: p:^ e:^ :}
    p e BLANKS-END {: s:^ :}
    s e WORD-END {: t:^ :}
-   t SRCLOC:CURSOR !
+   t CURSOR !
    s t = if false exit then
    s TKA-CELL ADDR!
    t s - TKL-CELL CELL!
@@ -331,13 +332,13 @@ variable ANSWERED
 
 \ Whether c was found: INP stops past it, else at the end of the input.
 : SKIP-PAST ( n -- bool ) {: c:n :}
-   SRCLOC:CURSOR @ INPUT-END @ c BYTE-PAST {: at:^ found:bool :}
-   at SRCLOC:CURSOR !
+   CURSOR @ INPUT-END @ c BYTE-PAST {: at:^ found:bool :}
+   at CURSOR !
    found ;
 
 \ The cursor goes back to the `(`, so the input's line is the comment's.
 : UNCLOSED ( -- )
-   TKA-CELL ADDR@ SRCLOC:CURSOR !
+   TKA-CELL ADDR@ CURSOR !
    TOKEN$ REJECTION:UNCLOSED-COMMENT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : COMMENT? ( -- bool )
@@ -672,7 +673,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 \ the input resumes at from, past t.
 : SKIP-STEP ( ^u8 str n n -- ) {: from:^ t:str cause:n why:n :}
    t cause why STOP-UNTOLD
-   from SRCLOC:CURSOR !
+   from CURSOR !
    STAND-IN
    depth STEP-LEFT @ - {: p:n :}
    p 0 p RAN
@@ -711,7 +712,7 @@ variable MOVE-PLACES
 
 \ `drop` of an unknown cell runs.
 : CHECK-MOVE ( n -- ) {: xt:n :}
-   SRCLOC:CURSOR @ {: from:^ :}
+   CURSOR @ {: from:^ :}
    depth {: had:n :}
    TOP-MOVE {: w:n places:n :}
    xt ['] drop COMP:XT>N = if
@@ -723,7 +724,7 @@ variable MOVE-PLACES
    [: STEP-XT @ MOVE-W @ MOVE-PLACES @ MOVE-CELLS ;] from had false JUDGED ;
 
 : CHECK-WORD ( n bool -- ) {: xt:n own:bool :}
-   SRCLOC:CURSOR @ {: from:^ :}
+   CURSOR @ {: from:^ :}
    depth {: had:n :}
    TOP-EV-WORD HOOK
    xt STEP-XT !
@@ -809,13 +810,13 @@ private
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
 : PAST ( ^u8 -- )
-   1 + SRCLOC:CURSOR ! ;
+   1 + CURSOR ! ;
 
 : ROOM ( n -- ^u8 )
    here swap allot ;
 
 : TEXT ( -- str )
-   SRCLOC:CURSOR @ 1 + INPUT-END @ {: s:^ e:^ :}
+   CURSOR @ 1 + INPUT-END @ {: s:^ e:^ :}
    s begin dup e < if dup c@ QUOTE <> else false then while 1 + repeat
    {: q:^ :}
    q e >= if BAD-LITERAL then
@@ -845,7 +846,7 @@ private
 \ An escaped literal's start, its closing quote and the count of bytes it
 \ decodes to. A bad escape rejects as a missing quote does, INP unmoved.
 : ESC-SCAN ( -- ^u8 ^u8 n )
-   SRCLOC:CURSOR @ 1 + {: s:^ :}
+   CURSOR @ 1 + {: s:^ :}
    s INPUT-END @ ESCAPE:SPAN {: q:^ u:n ok:bool :}
    ok 0= if BAD-LITERAL then
    s q u ;
@@ -1601,8 +1602,8 @@ private
 \ The rejection marks the opener's token in the source, the name a colon
 \ definition captures.
 : DEF-ENDED ( -- )
-   PENDTKA-CELL ADDR@ SRCLOC:CURSOR !
-   SRCLOC:CURSOR @ {: p:^ :}
+   PENDTKA-CELL ADDR@ CURSOR !
+   CURSOR @ {: p:^ :}
    p INPUT-END @ WORD-END p - {: pu:n :}
    DEF-CAPTURED-NAME p pu >str UNCLOSED-REJECT
    EXIT-STATUS:REJECTED REJECTION:STOP ;
@@ -1820,7 +1821,7 @@ private
 \ A signature starts at the first byte past the blanks when that byte is `(`,
 \ whole token or not: where it starts, and whether one does.
 : DEF-SIG-START ( -- ^u8 bool )
-   SRCLOC:CURSOR @ INPUT-END @ {: p:^ e:^ :}
+   CURSOR @ INPUT-END @ {: p:^ e:^ :}
    p e BLANKS-END {: s:^ :}
    s e < if s c@ OPEN-COMMENT = else false then {: open:bool :}
    s open ;
@@ -1833,7 +1834,7 @@ private
    e false ;
 
 : DEF-SIG-PASS ( ^u8 ^u8 -- ) {: s:^ end:^ :}
-   end SRCLOC:CURSOR !
+   end CURSOR !
    s end s - >str DEF-CAPTURE ;
 
 \ trust-sig! takes the text inside the parentheses. The inner length is the
@@ -1943,7 +1944,7 @@ private
    xt 0= if false exit then
    xt AS-BODY-HOOK execute {: resume:^ installed:bool :}
    installed 0= if false exit then
-   resume SRCLOC:CURSOR !
+   resume CURSOR !
    DEF-CLOSE
    true ;
 
@@ -2103,10 +2104,10 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    DEF-PREFLIGHT
    slot occurrence DEF-OCC:RESOLVE {: rec:^ :}
    INPUT-END @ {: ine:^ :}
-   SRCLOC:CURSOR @  cnt 0 ?do ine BLANKS-END ine WORD-END loop {: end:^ :}
+   CURSOR @  cnt 0 ?do ine BLANKS-END ine WORD-END loop {: end:^ :}
    ON? if TOKEN$ NAME-ACTS {: sym:n :}
       sym 0<> if
-         end SRCLOC:CURSOR !
+         end CURSOR !
          TOKEN$ sym CAUSE-OF ITSELF  sym sym CTL-FLAGS-SYM PARSES?  TOKEN$ NOTHING-LEFT?
          LOOSEN  exit
       then
@@ -2115,7 +2116,7 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    rec PTR>N XREF-ADDR>INDEX RUN+
    rec XREF-START
    execute-floor FLOORED
-   cnt 0 > if ine INPUT-END !  end SRCLOC:CURSOR ! then ;
+   cnt 0 > if ine INPUT-END !  end CURSOR ! then ;
 
 : DEF-IMMEDIATE? ( -- bool )
    DEF-IMMEDIATE swap MATCH nullable
@@ -2131,7 +2132,7 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
 \ comment.
 : DEF-CREATED ( -- )
    false DEF-SIG-SPAN {: s:^ end:^ :}
-   end SRCLOC:CURSOR !
+   end CURSOR !
    end s - 2 - {: len:n :}
    BODYLEN-CELL CELL@ 2 + {: at:n :}
    s 1 >str DEF-CAPTURE
@@ -3292,7 +3293,7 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
 \ The frame of a buffer. Its using depth is also the buffer's using floor.
 : FRAME-OPEN ( -- ^u8 )
    EVAL-FRAME-SIZE MEM-ALLOC-PTR {: f:^ :}
-   SRCLOC:CURSOR @ f EVAL-INP FR-ADDR!
+   CURSOR @ f EVAL-INP FR-ADDR!
    INPUT-END @ f EVAL-INE FR-ADDR!
    SRCLOC:INB-CELL CELL@ f EVAL-INB FR!
    TKA-CELL CELL@ f EVAL-TKA FR!
@@ -3327,7 +3328,7 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
 : FRAME-UNLINK ( ^u8 -- ) {: f:^ :}
    f EVAL-PREV FR@ EVAL-TOP-CELL CELL!
    EVALD-CELL CELL@ 1- EVALD-CELL CELL!
-   f EVAL-INP FR-ADDR@ SRCLOC:CURSOR !
+   f EVAL-INP FR-ADDR@ CURSOR !
    f EVAL-INE FR-ADDR@ INPUT-END !
    f EVAL-INB FR@ SRCLOC:INB-CELL CELL!
    f EVAL-TKA FR@ TKA-CELL CELL!
@@ -3397,7 +3398,7 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
 
 : FRAME-RECOVER ( n ^u8 -- ) {: c:n f:^ :}
    f EVAL-FRAME:PEND FR@ 0= if c f FRAME-ROLLBACK-CODE else FRAME-ROLLBACK-TOKEN then
-   f EVAL-INP FR-ADDR@ SRCLOC:CURSOR !
+   f EVAL-INP FR-ADDR@ CURSOR !
    f EVAL-INE FR-ADDR@ INPUT-END !
    f EVAL-INB FR@ SRCLOC:INB-CELL CELL!
    f EVAL-TKA FR@ TKA-CELL CELL!
@@ -3432,7 +3433,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
 
 : REPL-RECOVER ( n ^u8 n nullable<n> -- ) {: c:n f:^ prior:n found:nullable<n> :}
    c f FRAME-ROLLBACK-CODE
-   f EVAL-INP FR-ADDR@ SRCLOC:CURSOR !
+   f EVAL-INP FR-ADDR@ CURSOR !
    f EVAL-INE FR-ADDR@ INPUT-END !
    f EVAL-INB FR@ SRCLOC:INB-CELL CELL!
    f EVAL-TKA FR@ TKA-CELL CELL!
@@ -3472,7 +3473,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    USE-FLOOR @ {: prior:n :}
    USE-MAX 0 ?do  i cells USE-WIDS-OFF + CELL@  i REPL-WIDS !  loop
    REC @ {: found:nullable<n> :}
-   s STR:DATA SRCLOC:CURSOR !  s STR:DATA SRCLOC:INB-CELL ADDR!
+   s STR:DATA CURSOR !  s STR:DATA SRCLOC:INB-CELL ADDR!
    s STR:DATA s STR:LEN + INPUT-END !
    TOKENS-CELL CELL@ 1 + TOKENS-CELL CELL!
    f NULLABLE:SOME FRAME-ARG !
@@ -3541,7 +3542,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    TEXT-MARK DECL-MARK !
    USE-DEPTH-CELL CELL@ USE-FLOOR !
    first 0= if 1 PKG-OUTSIDE-CELL CELL! then
-   s STR:DATA first + SRCLOC:CURSOR !  s STR:DATA SRCLOC:INB-CELL ADDR!
+   s STR:DATA first + CURSOR !  s STR:DATA SRCLOC:INB-CELL ADDR!
    s STR:DATA end + INPUT-END !
    f NULLABLE:SOME FRAME-ARG !
    [: FRAME-HELD FRAME-LINK own [: [: RUN ;] catch LEFT ;] READING ;]

@@ -3019,6 +3019,7 @@ variable SRC-DOES-MADE
    s" write the definer's name and the effect of the words it creates after "
    REJECTION:EMIT-STR  ks CODE-SPAN  s" D" GENR-SHAPE-STOP ;
 
+EXPORT SRCLOC:CURSOR
 EXPORT SRCLOC:INPUT-END
 
 \ The effect after D's name NA NU, read as a definition head reads a signature.
@@ -3030,7 +3031,7 @@ EXPORT SRCLOC:INPUT-END
    {: open:n close:n :}
    open left = IF ns at left >str GENR-NO-EFFECT THEN
    close 0= IF ns at open + GENR-UNCLOSED THEN
-   at close + SRCLOC:CURSOR !
+   at close + CURSOR !
    at open + 1 +  close open - 2 - >str ;
 
 global
@@ -3620,7 +3621,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
 \ cursor; any other name is a u as DEFINITION read it.
 : SOURCE-NAME$ ( str -- str )
    {: s:str :}
-   REJECTION:OWNED$ STR:DATA SRC-NAME @ SRCLOC:CURSOR @ {: o:^ nm:^ p:^ :}
+   REJECTION:OWNED$ STR:DATA SRC-NAME @ CURSOR @ {: o:^ nm:^ p:^ :}
    data-base PEND-CELL + @ 0 <>  nm o - 0 >= and  p nm - 0 >= and
    if nm s STR:LEN >str else s then ;
 

@@ -265,6 +265,8 @@ private
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 \ INPUT-END: the byte address after the input the scanner reads.
 INE-CELL RESERVED-PTR-U8-CELL INPUT-END
+\ CURSOR: the byte address the scanner reads next.
+INP-CELL RESERVED-PTR-U8-CELL CURSOR
 public
 $2800 constant PATH-CELL
 $2808 constant PATHLEN-CELL
@@ -273,8 +275,6 @@ $2810 constant INB-CELL
 \ An inner evaluate changes INB, but never changes this file span.
 $2D68 constant OWNED-CELL
 $2D70 constant OWNEDLEN-CELL
-\ CURSOR: the byte address the scanner reads next.
-INP-CELL RESERVED-PTR-U8-CELL CURSOR
 \ SOURCE-CELL: the address of the process's loader record, its top frame and
 \ current root. include.f stores it with `ptr-cell!` as it loads, so a
 \ cross-build's copy of include.f routes the store to the image it writes while

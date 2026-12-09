@@ -29625,6 +29625,8 @@ variable UNREC-DOUT  CELLS-NONE UNREC-DOUT !
 : NOMINAL-PROVIDER ( -- )
    ndict@ 1- REC-AT NOMINAL-ADD-REC ;
 \ The same annotation after a word that may move the source root (CTL-ROOTS).
+\ Both take effect only in a boot file: after LINKER:STARTED they run on the
+\ checker being built, not the one the linker reads.
 : ROOT-MOVER ( -- )
    ndict@ 1- REC-AT CTL-ROOTS CTL-ADD-REC ;
 \ The registrars above are found by name: a record's index holds only in the

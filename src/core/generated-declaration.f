@@ -544,6 +544,7 @@ variable SEEN-I
 
 : MISS-CLEAR ( -- ) s" " MISS-SPAN ! 0 MISS-WHY ! ;
 
+EXPORT SRCLOC:CURSOR
 EXPORT SRCLOC:INPUT-END
 
 \ The byte that ends the comment a token opens: the line's end after `\`, `)`
@@ -557,10 +558,10 @@ EXPORT SRCLOC:INPUT-END
 \ Skips the live input past the comment token s opens, as code skips one; after
 \ an unclosed `(` the cursor stays at the input's end: no body is left to resync.
 : SKIP-COMMENT ( str n -- ) {: s:str c:n :}
-   SRCLOC:CURSOR @ INPUT-END @ {: p:^ e:^ :}
+   CURSOR @ INPUT-END @ {: p:^ e:^ :}
    p BEGIN dup e < IF dup c@ c <> ELSE NO THEN WHILE 1 + REPEAT
-   dup e < IF 1 + SRCLOC:CURSOR ! EXIT THEN
-   SRCLOC:CURSOR !
+   dup e < IF 1 + CURSOR ! EXIT THEN
+   CURSOR !
    c 41 = IF
       s REJECTION:UNCLOSED-COMMENT  EXIT-STATUS:REJECTED REJECTION:STOP
    THEN ;
