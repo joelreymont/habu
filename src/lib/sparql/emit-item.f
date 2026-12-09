@@ -2289,7 +2289,12 @@ STRUCTURE leaf DERIVE addr
 : UNIONS-REGION ( ^plan -- ^region )
    {: plan :}
    plan PLAN-UNIONS @ MATCH nullable
-      none OF plan OWN-REGION dup NULLABLE:SOME plan PLAN-UNIONS ! ENDOF
+      none OF
+         plan PLAN-REGION @ MATCH nullable
+            none OF plan OWN-REGION ENDOF
+            some OF LENT-REGION ENDOF
+         ;MATCH dup NULLABLE:SOME plan PLAN-UNIONS !
+      ENDOF
       some OF ENDOF
    ;MATCH ;
 

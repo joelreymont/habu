@@ -9,8 +9,13 @@
 \ stack share its allocator, so bytes end with the newest region open when
 \ taken: while a nested region that ends is open, no vector or texts made in
 \ an outer one takes bytes or grows. A nested region never ended lasts as
-\ long as the one it is in. ADOPT-REGION hands a stack's first region to
-\ another region, whose stack then holds its blocks as if taken there.
+\ long as the one it is in. LENT-REGION makes a first region in the rest
+\ of the block a region's stack fills, a rest that stack leaves alone until
+\ it goes back to that block, once the lent region ends or is adopted.
+\ ADOPT-REGION hands a stack's first region to another region, whose stack
+\ then holds its blocks as if taken there and goes on filling where the
+\ adopted stack stopped; the adopted region's allocator passes every
+\ request to the adopter's.
 \ The allocator bumps in the block being filled. A region's first block
 \ has a payload of FIRST-PAYLOAD, so a region holding a few hundred bytes,
 \ as each of a nest of regions open together does, takes no CHUNK-BYTES
@@ -43,7 +48,8 @@
 \ list: the backing allocator's release gives them back.
 \ STORAGE CLASS. CALLER-OWNED: blocks are the backing allocator's; the
 \ spare list is the caller's cell. An adopted stack's backing allocator is
-\ the adopting region's, and its spare cell is taken there.
+\ the adopting region's, and its spare cell is taken there. A lent
+\ stack's first block is the rest of its lender's fill block.
 
 require src/lib/allocator.f
 require src/lib/memory.f
@@ -64,9 +70,10 @@ STRUCTURE stack DERIVE addr
    FIELD blocks nullable<block>  \ newest first
    FIELD fill nullable<block>  \ the block being filled
    FIELD top n  \ the bytes of fill's payload in use
-   FIELD reuses bool  \ a REUSING-ALLOCATOR's
+   FIELD reuses bool  \ a REUSING-ALLOCATOR's or an adopted one's
    FIELD backing ^ALLOC:allocator
    FIELD allocator ALLOC:allocator
+   FIELD lender nullable<block>  \ the block its first block was cut from
 ;STRUCTURE
 
 \ A region's stack, and where the stack stood before it.
@@ -311,15 +318,42 @@ ENUM large DERIVE eq
 : REGION-ALLOCATOR ( ^region -- ^ALLOC:allocator )
    REGION-STACK @ STACK-ALLOCATOR ;
 
-: NEW-REGION ( ^ALLOC:allocator ^nullable<block> -- ^region )
-   {: al:^ cell:^ :}
-   al cell FIRST-PAYLOAD LARGE-PASS TAKE-BLOCK {: b:^ :}
+: FIRST-REGION ( ^ALLOC:allocator ^nullable<block> ^block nullable<block>
+                 -- ^region )
+   {: al:^ cell:^ b:^ lender :}
    b PAYLOAD >STACK {: sk:^ :}
    sk al cell INIT-STACK NULLABLE:NONE b BLOCK-NEXT !
    b NULLABLE:SOME sk STACK-BLOCKS ! b NULLABLE:SOME sk STACK-FILL !
    [type] stack width>n CELL-EXTENT sk STACK-TOP !
+   lender sk STACK-LENDER !
    sk STACK-ALLOCATOR [type] region ALLOC:NEW {: rg:^ :}
    sk rg REGION-STACK ! rg ;
+
+: NEW-REGION ( ^ALLOC:allocator ^nullable<block> -- ^region )
+   {: al:^ cell:^ :}
+   al cell al cell FIRST-PAYLOAD LARGE-PASS TAKE-BLOCK NULLABLE:NONE
+   FIRST-REGION ;
+
+\ f takes back c, cut from its end.
+: JOIN-BLOCK ( ^block ^block -- )
+   {: f:^ c:^ :} c BLOCK-SIZE @ [type] block width>n + f BLOCK-SIZE +! ;
+
+\ The region it makes ends, or is adopted into one on the given region's
+\ stack, before any region open on that stack now ends.
+: LENT-REGION ( ^region -- ^region )
+   REGION-STACK @ {: sk:^ :}
+   sk STACK-BACKING @ {: al:^ :} sk STACK-SPARE @ {: cell:^ :}
+   [type] block width>n {: record:n :}
+   sk STACK-FILL @ MATCH nullable
+      none OF al cell NEW-REGION exit ENDOF
+      some OF ENDOF
+   ;MATCH {: f:^ :}
+   sk STACK-TOP @ {: t0:n :} f BLOCK-SIZE @ t0 - {: rest:n :}
+   rest FIRST-PAYLOAD record + < if al cell NEW-REGION exit then
+   f PAYLOAD t0 + >BLOCK {: c:^ :}
+   rest record - c BLOCK-SIZE ! t0 f BLOCK-SIZE !
+   al cell c f NULLABLE:SOME FIRST-REGION {: rg:^ :}
+   c NULLABLE:SOME rg REGION-BLOCKS ! rg ;
 
 : SUB-REGION ( ^region -- ^region )
    REGION-STACK @ {: sk:^ :}
@@ -335,10 +369,22 @@ ENUM large DERIVE eq
    rg REGION-STACK @ {: sk:^ :} rg REGION-BLOCKS @ {: blocks :}
    rg REGION-FILL @ {: fill :} rg REGION-TOP @ {: top:n :}
    sk STACK-FILL @ {: last :} sk STACK-TOP @ {: end:n :}
+   sk STACK-LENDER @ {: lender :}
    sk STACK-BACKING @ sk STACK-SPARE @ sk STACK-BLOCKS @ blocks last end
    SPARE-BLOCKS
    fill MATCH nullable
-      none OF exit ENDOF
+      none OF
+         lender MATCH nullable
+            none OF ENDOF
+            some OF {: f:^ :}
+               sk BYTE-VIEW [type] block width>n - >BLOCK {: c:^ :}
+               last c NULLABLE:SOME = if end else c BLOCK-SIZE @ then
+               {: used:n :}
+               f c JOIN-BLOCK
+               c BYTE-VIEW [type] block width>n used + ZERO-BYTES
+            ENDOF
+         ;MATCH exit
+      ENDOF
       some OF ENDOF
    ;MATCH {: fb:^ :}
    last fill = if end else fb BLOCK-SIZE @ then {: upto:n :}
@@ -350,10 +396,26 @@ ENUM large DERIVE eq
    b BLOCK-NEXT @ MATCH nullable none OF b ENDOF some OF RECURSE ENDOF ;MATCH ;
 
 \ into's stack takes the blocks of u, its stack's first region, to end with
-\ the region open there now; u's allocator takes from into's after.
+\ the region open there now.
 : ADOPT-REGION ( ^region ^region -- )
    {: u:^ into:^ :}
    u REGION-STACK @ {: us:^ :} into REGION-STACK @ {: is:^ :}
+   us STACK-FILL @ is STACK-FILL ! us STACK-TOP @ is STACK-TOP !
+   us STACK-LENDER @ MATCH nullable
+      none OF ENDOF
+      some OF {: f:^ :}
+         us BYTE-VIEW [type] block width>n - >BLOCK {: c:^ :}
+         us STACK-BLOCKS c LINK-OF MATCH nullable
+            none OF ENDOF
+            some OF c BLOCK-NEXT @ swap ! ENDOF
+         ;MATCH
+         is STACK-FILL @ c NULLABLE:SOME = if
+            f BLOCK-SIZE @ [type] block width>n + is STACK-TOP +!
+            f NULLABLE:SOME is STACK-FILL !
+         then
+         f c JOIN-BLOCK
+      ENDOF
+   ;MATCH
    us STACK-BLOCKS @ MATCH nullable
       none OF ENDOF
       some OF {: b:^ :}
@@ -361,7 +423,8 @@ ENUM large DERIVE eq
          b NULLABLE:SOME is STACK-BLOCKS !
       ENDOF
    ;MATCH
-   NULLABLE:NONE us STACK-BLOCKS !
+   NULLABLE:NONE us STACK-BLOCKS ! NULLABLE:NONE us STACK-FILL !
+   true us STACK-REUSES !
    into REGION-ALLOCATOR {: al:^ :} al us STACK-BACKING !
    al [type] nullable<block> ALLOC:NEW us STACK-SPARE ! ;
 

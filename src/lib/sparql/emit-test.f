@@ -7574,6 +7574,64 @@ private
    s" what an adopted region takes after ends with the adopter" T-LABEL
    q MAPPED:LIVE? TFALSE ;
 
+\ A region and a record of 600 bytes in its fill block, one of CHUNK-BYTES
+\ since its first block holds less.
+: LENDER-REGION ( ^ARENA:arena -- ^region ^u8 )
+   ARENA:ALLOCATOR {: al:^ :}
+   al [type] nullable<block> ALLOC:NEW {: spare:^ :}
+   al spare NEW-REGION {: lender:^ :}
+   lender lender REGION-ALLOCATOR 600 ALLOC:BYTES drop ;
+
+\ The lender's request of the rest fits where the lent block was, zeroed.
+: TAKES-REST ( ^region ^u8 -- ) {: lender:^ p:^ :}
+   lender REGION-ALLOCATOR CHUNK-BYTES 600 - ALLOC:BYTES drop
+   p 600 + = TTRUE
+   s" the block a lent region gives back is zeroed" T-LABEL
+   true CHUNK-BYTES 600 - 0 ?do p 600 + i + c@ 0= and loop TTRUE ;
+
+: TEST-REGION-LENT-ENDS ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a lent region ended gives its block back whole to the lender" T-LABEL
+   arena LENDER-REGION {: lender:^ p:^ :}
+   lender LENT-REGION {: lent:^ :}
+   lent REGION-ALLOCATOR 64 ALLOC:BYTES 2drop lent END-REGION
+   lender p TAKES-REST ;
+
+\ The lent block holds the 3,000 bytes, not the 1,024 after them.
+: TEST-REGION-OUTGROWN-ENDS ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a lent region that outgrew its block gives it back whole" T-LABEL
+   arena LENDER-REGION {: lender:^ p:^ :}
+   lender LENT-REGION {: lent:^ :}
+   lent REGION-ALLOCATOR 3000 ALLOC:BYTES drop {: a:^ :}
+   $FF a 3000 SPAN:MAKE SPAN:FILL
+   lent REGION-ALLOCATOR 1024 ALLOC:BYTES 2drop lent END-REGION
+   lender p TAKES-REST ;
+
+\ The adopter's request past u's takes no block from the arena.
+: TEST-REGION-LENT-ADOPTS ( ^ARENA:arena -- ) {: arena:^ :}
+   s" an adopter of a lent region goes on filling where it stopped" T-LABEL
+   arena LENDER-REGION drop {: lender:^ :}
+   lender LENT-REGION {: u:^ :}
+   u REGION-ALLOCATOR 64 ALLOC:BYTES drop {: a:^ :}
+   arena ARENA:MARK {: mark:n :}
+   u lender ADOPT-REGION
+   lender REGION-ALLOCATOR 64 ALLOC:BYTES drop {: q:^ :}
+   q a > TTRUE arena ARENA:MARK mark T=
+   s" a lent region adopted takes from its adopter after" T-LABEL
+   u REGION-ALLOCATOR 64 ALLOC:BYTES drop q 64 + = TTRUE ;
+
+\ The lent block holds u's 3,000 bytes, not the 1,024 after them.
+: TEST-REGION-OUTGROWN-ADOPTS ( ^ARENA:arena -- ) {: arena:^ :}
+   s" an adopter of a lent region that outgrew its block fills after it"
+   T-LABEL
+   arena LENDER-REGION drop {: lender:^ :}
+   lender LENT-REGION {: u:^ :}
+   u REGION-ALLOCATOR 3000 ALLOC:BYTES 2drop
+   u REGION-ALLOCATOR 1024 ALLOC:BYTES drop {: r:^ :}
+   arena ARENA:MARK {: mark:n :}
+   u lender ADOPT-REGION
+   lender REGION-ALLOCATOR 64 ALLOC:BYTES drop {: q:^ :}
+   q r 1024 + >= q r CHUNK-BYTES + < and TTRUE arena ARENA:MARK mark T= ;
+
 \ Objects of t.f: urn:state's a column of the part state of str, which
 \ lists "known", "unknown" and `a"b`; urn:text's a column of str;
 \ urn:link's a column of the part link of id, which lists urn:y.
@@ -9465,7 +9523,10 @@ private
    [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
    [: TEST-REGION-SPLIT ;] ARENA:WITH [: TEST-REGION-UNMAPS ;] ARENA:WITH
-   [: TEST-REGION-ADOPTS ;] ARENA:WITH
+   [: TEST-REGION-ADOPTS ;] ARENA:WITH [: TEST-REGION-LENT-ENDS ;] ARENA:WITH
+   [: TEST-REGION-LENT-ADOPTS ;] ARENA:WITH
+   [: TEST-REGION-OUTGROWN-ENDS ;] ARENA:WITH
+   [: TEST-REGION-OUTGROWN-ADOPTS ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-ONE-ROW-VALUES ;] ARENA:WITH
    [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
