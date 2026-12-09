@@ -15,8 +15,10 @@
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
+require src/lib/hashmap.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/validate.f
+require src/lib/sparql/statement.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
@@ -602,49 +604,68 @@ private
    m MARKS-COUNTS @ plan var NAME-NUMBER + c@ m MARKS-ALL @ if 1+ then ;
 
 \ In the work arena, the merged values r's bindings hold as r sees them,
-\ each variable's once, but those that can raise.
+\ each variable's once, but those that can raise; a variable the
+\ substitution binds is its first binding merged as LOOKUP merges it.
 : MERGED-VALUES ( ^plan ^relation -- ^VEC:vector<^binding> )
    {: plan r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   plan WORK-AL plan bs SEEN {: seen:^ :}
+   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] bool VEC:NEW {: met:^ :}
    plan WORK-AL 0 [type] ^binding VEC:NEW {: all:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT BINDING-VAR @ {: var:n :}
-      bs var FIND-VAR i = if
-         plan seen NULLABLE:SOME var LOOKUP MATCH nullable
-            none OF ENDOF
-            some OF {: m:^ :} m NAMEABLE? if m all VEC:PUSH ! then ENDOF
-         ;MATCH
+      met var VEC:AT {: seen:^ :}
+      seen @ 0= if
+         true seen !
+         plan plan plan PLAN-OUTER @ var LOOKUP bs i var true LAYER-BINDING
+         {: m:^ :} m NAMEABLE? if m all VEC:PUSH ! then
       then
    loop all ;
 
-\ How often the marks' frame reads the kth of values all, a copy's reads
-\ counted as its value's; 0 for a copy of an earlier one.
-: VALUE-READS ( ^plan ^VEC:vector<^binding> n -- n )
-   {: plan all:^ k:n :}
-   all k VEC:AT @ BINDING-SQL @ {: sql:^ :}
-   0 all VEC:COUNT 0 ?do
+\ A table of n values' sql in the work arena, at most half full: its keys,
+\ its used cells, each 0 or one more than its key's value's index, and cap.
+: SQL-TABLE ( ^plan n -- ^n ^n n )
+   {: plan n:n :}
+   n 2 * 1 begin 2dup > while 2 * repeat nip {: cap:n :}
+   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT
+   plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT cap ;
+
+\ The used cell of sql's slot, its key set to sql: 0 until the caller sets it.
+: SQL-SLOT ( ^n ^n n ^rel -- ^n )
+   {: keys:^ used:^ cap:n sql:^ :}
+   keys used cap sql PTR>N HM:PROBE cells {: at:n :}
+   sql PTR>N keys at + !  used at + ;
+
+\ In the work arena, how often the marks' frame reads each of values all:
+\ the first value with a sql has the reads of every value with it, the
+\ others 0.
+: VALUE-READS ( ^plan ^VEC:vector<^binding> -- ^VEC:vector<n> )
+   {: plan all:^ :}
+   plan all VEC:COUNT SQL-TABLE {: keys:^ used:^ cap:n :}
+   plan WORK-AL all VEC:COUNT [type] n VEC:NEW {: ns:^ :}
+   all VEC:COUNT 0 ?do
       all i VEC:AT @ {: m:^ :}
-      m BINDING-SQL @ sql = if
-         i k < if drop 0 unloop exit then
-         plan m BINDING-VAR @ READS-AFTER +
-      then
-   loop ;
+      keys used cap m BINDING-SQL @ SQL-SLOT {: u:^ :}
+      u @ 0= if i 1+ u ! then
+      plan m BINDING-VAR @ READS-AFTER ns u @ 1- VEC:AT +!
+   loop ns ;
 
 \ Names r's merged values ms; r's copies of one then read its column.
 : NAME-VALUES ( ^plan ^relation ^VEC:vector<^binding> -- )
    {: plan r:^ ms:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
+   plan ms VEC:COUNT SQL-TABLE {: keys:^ used:^ cap:n :}
+   ms VEC:COUNT 0 ?do
+      i 1+ keys used cap ms i VEC:AT @ BINDING-SQL @ SQL-SLOT !
+   loop
    plan WORK-AL 0 [type] ^binding VEC:NEW {: copies:^ :}
    plan WORK-AL 0 [type] ^binding VEC:NEW {: of:^ :}
-   ms VEC:COUNT 0 ?do
-      ms i VEC:AT @ {: m:^ :} m BINDING-SQL @ {: sql:^ :}
-      bs VEC:COUNT 0 ?do
-         bs i VEC:AT {: b:^ :}
-         b m <> b BINDING-SQL @ sql = and if
-            b copies VEC:PUSH ! m of VEC:PUSH !
-         then
-      loop
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :}
+      keys used cap b BINDING-SQL @ SQL-SLOT @ {: k:n :}
+      k 0<> if
+         ms k 1- VEC:AT @ {: m:^ :}
+         b m <> if b copies VEC:PUSH ! m of VEC:PUSH ! then
+      then
    loop
    plan r ms NAME-MERGES
    copies VEC:COUNT 0 ?do copies i VEC:AT @ of i VEC:AT @ TAKE loop ;
@@ -657,14 +678,13 @@ private
    plan r MERGED-VALUES {: all:^ :}
    all VEC:COUNT 0= if work mark ARENA:CUT exit then
    plan NEW-MARKS plan own NULLABLE:SOME +FILTER-READS
-   plan WORK-AL all VEC:COUNT [type] n VEC:NEW {: ns:^ :}
-   false ns VEC:COUNT 0 ?do
-      plan all i VALUE-READS {: c:n :} c ns i VEC:AT !  c 1 = or
-   loop if plan it NEEDED then
+   plan all VALUE-READS {: ns:^ :}
+   false ns VEC:COUNT 0 ?do ns i VEC:AT @ 1 = or loop
+   if plan it NEEDED plan all VALUE-READS else ns then {: now:^ :}
    plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    all VEC:COUNT 0 ?do
       ns i VEC:AT @ {: c:n :}
-      c 1 = if plan all i VALUE-READS 0<> else c 1 > then
+      c 1 = if now i VEC:AT @ 0<> else c 1 > then
       if all i VEC:AT @ ms VEC:PUSH ! then
    loop plan r ms NAME-VALUES work mark ARENA:CUT ;
 
@@ -675,9 +695,10 @@ private
    plan r MERGED-VALUES {: all:^ :}
    all VEC:COUNT 0= if work mark ARENA:CUT exit then
    plan NEW-MARKS plan query +NAMES-READ plan query false +MODIFIER-READS
+   plan all VALUE-READS {: ns:^ :}
    plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    all VEC:COUNT 0 ?do
-      plan all i VALUE-READS 1 > if all i VEC:AT @ ms VEC:PUSH ! then
+      ns i VEC:AT @ 1 > if all i VEC:AT @ ms VEC:PUSH ! then
    loop plan r ms NAME-VALUES work mark ARENA:CUT ;
 
 : DROP-DEAD ( ^plan ^relation -- )
