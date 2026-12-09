@@ -17,10 +17,12 @@
 \ REFRESH renews one with a refresh grant (RFC 6749 6), and REDEEM redeems a
 \ sign-in's code (RFC 6749 4.1.3), trusting the person's tokens only once the
 \ ID token passes OpenID Connect Core 3.1.3.7's checks; CURRENT keeps TOKEN's
-\ token per grant and scope. IDENTITY-TOKEN appends a managed identity's
-\ token for a resource from Azure's metadata service at an origin (IMDS$),
-\ and USER-IDENTITY-TOKEN the token of the user-assigned managed identity a
-\ client id names, each kept per origin, client id and resource. Every other
+\ token per grant and scope. REDEEM-AT and REFRESH-AT redeem a code and renew
+\ a token for a client the caller states, whose server issues no ID token.
+\ IDENTITY-TOKEN appends a managed identity's token for a resource from
+\ Azure's metadata service at an origin (IMDS$), and USER-IDENTITY-TOKEN the
+\ token of the user-assigned managed identity a client id names, each kept
+\ per origin, client id and resource. Every other
 \ URL BEARER fetches or advertises is https, or http to a loopback IP literal
 \ for tests.
 \ STORAGE CLASS. PROCESS-WIDE: the issuer, the apps APP! lists, the challenges,
@@ -38,6 +40,7 @@
 \ USER-IDENTITY-TOKEN keep, one per origin, client id and resource, their
 \ keys, links and users under ENTRIES-LOCK and their tokens each under its own
 \ lock; CLIENT! empties CURRENT's.
+\ CALLER-OWNED: the client REDEEM-AT and REFRESH-AT are given, and its texts.
 \ TASK-LOCAL: TASK:+USER slots holding the admitted request, each request's
 \ token and scratch, and the vector a task's first REDEEM makes for the ID
 \ token it decodes and its end frees, the main thread's kept by the process.
@@ -1286,9 +1289,18 @@ variable TOKEN-TIMEOUT-MS           \ protective: the bound on a token endpoint'
 10000 TOKEN-TIMEOUT-MS !
 $10000 constant TOKEN-CAP           \ protective: the largest token answer read
 
-TYPED-VARIABLE ENDPOINT SPAN:span<u8> SCRATCH-ONLY
-TYPED-VARIABLE CLIENT-ID SPAN:span<u8> SCRATCH-ONLY
-TYPED-VARIABLE SECRET SPAN:span<u8> SCRATCH-ONLY
+\ A token endpoint's URL and the client id and secret presented there; an
+\ empty secret states a public client, which presents none (RFC 6749 2.3.1).
+STRUCTURE client DERIVE addr
+   FIELD url SPAN:span<u8>
+   FIELD id SPAN:span<u8>
+   FIELD secret SPAN:span<u8>
+;STRUCTURE
+
+1 TYPED-BUFFER PROCESS-CLIENTS client SCRATCH-ONLY
+
+\ The client CLIENT! states.
+: PROCESS-CLIENT ( -- ^client ) 0 PROCESS-CLIENTS ;
 
 private
 
@@ -1369,9 +1381,10 @@ ENUM grant
    url s" CLIENT!'s token endpoint URL" SECURE
    id s" CLIENT!'s client id" VSCHARS
    secret s" CLIENT!'s client secret" [: VSCHARS ;] REASON:HIDDEN
-   url STR:DATA url STR:LEN SPAN:MAKE ENDPOINT !
-   id STR:DATA id STR:LEN SPAN:MAKE CLIENT-ID !
-   secret STR:DATA secret STR:LEN SPAN:MAKE SECRET !
+   PROCESS-CLIENT {: c:^client :}
+   url STR:DATA url STR:LEN SPAN:MAKE c CLIENT-URL !
+   id STR:DATA id STR:LEN SPAN:MAKE c CLIENT-ID !
+   secret STR:DATA secret STR:LEN SPAN:MAKE c CLIENT-SECRET !
    DROP-KEPT ;
 
 private
@@ -1391,11 +1404,11 @@ private
    v URI:FORM-LEN {: n:n :}
    v buf n VEC:EXTEND URI:FORM-ENCODE drop ;
 
-: CREDENTIAL-PAIRS ( n [ n str str -- n ] -- n )
-   {: each :}
-   s" client_id" CLIENT-ID @ SPAN:$ each execute
-   SECRET @ SPAN:LEN 0= if exit then
-   s" client_secret" SECRET @ SPAN:$ each execute ;
+: CREDENTIAL-PAIRS ( n [ n str str -- n ] ^client -- n )
+   {: each c:^client :}
+   s" client_id" c CLIENT-ID @ SPAN:$ each execute
+   c CLIENT-SECRET @ SPAN:LEN 0= if exit then
+   s" client_secret" c CLIENT-SECRET @ SPAN:$ each execute ;
 
 \ What the vector held is wiped; its room holds the n-byte form, then an answer
 \ and ISSUED's decode room: no secret or answer sits in storage a grow releases.
@@ -1403,51 +1416,53 @@ private
    {: n:n buf:^ :}
    buf 0 VEC:RESIZE  buf n TOKEN-CAP 2 * max VEC:RESERVE ;
 
-: GRANT-PAIRS ( n [ n str str -- n ] str grant -- n )
-   {: each scope:str g :}
+: GRANT-PAIRS ( n [ n str str -- n ] ^client str grant -- n )
+   {: each c:^client scope:str g :}
    g MATCH grant
       own OF
          s" grant_type" s" client_credentials" each execute
-         each CREDENTIAL-PAIRS
+         each c CREDENTIAL-PAIRS
          s" scope" scope each execute ENDOF
       for-person OF {: a:str :}
          s" grant_type"
          s" urn:ietf:params:oauth:grant-type:jwt-bearer" each execute
-         each CREDENTIAL-PAIRS
+         each c CREDENTIAL-PAIRS
          s" assertion" a each execute
          s" scope" scope each execute
          s" requested_token_use" s" on_behalf_of" each execute ENDOF
    ;MATCH ;
 
-: FORM ( str grant ^VEC:vector<u8> -- )
-   {: scope:str g buf:^ :}
-   0 [: PAIR-LEN ;] scope g GRANT-PAIRS  buf EMPTIED
-   0 [: buf PAIR+ ;] scope g GRANT-PAIRS drop ;
+: FORM ( ^client str grant ^VEC:vector<u8> -- )
+   {: c:^client scope:str g buf:^ :}
+   0 [: PAIR-LEN ;] c scope g GRANT-PAIRS  buf EMPTIED
+   0 [: buf PAIR+ ;] c scope g GRANT-PAIRS drop ;
 
-: REFRESH-PAIRS ( n [ n str str -- n ] str str -- n )
-   {: each scope:str r:str :}
+\ The scope is optional (RFC 6749 6): an empty one is not sent.
+: REFRESH-PAIRS ( n [ n str str -- n ] ^client str str -- n )
+   {: each c:^client scope:str r:str :}
    s" grant_type" s" refresh_token" each execute
-   each CREDENTIAL-PAIRS
+   each c CREDENTIAL-PAIRS
    s" refresh_token" r each execute
+   scope STR:LEN 0= if exit then
    s" scope" scope each execute ;
 
-: REFRESH-FORM ( str str ^VEC:vector<u8> -- )
-   {: scope:str r:str buf:^ :}
-   0 [: PAIR-LEN ;] scope r REFRESH-PAIRS  buf EMPTIED
-   0 [: buf PAIR+ ;] scope r REFRESH-PAIRS drop ;
+: REFRESH-FORM ( ^client str str ^VEC:vector<u8> -- )
+   {: c:^client scope:str r:str buf:^ :}
+   0 [: PAIR-LEN ;] c scope r REFRESH-PAIRS  buf EMPTIED
+   0 [: buf PAIR+ ;] c scope r REFRESH-PAIRS drop ;
 
-: CODE-PAIRS ( n [ n str str -- n ] str str str -- n )
-   {: each code:str back:str verifier:str :}
+: CODE-PAIRS ( n [ n str str -- n ] ^client str str str -- n )
+   {: each c:^client code:str back:str verifier:str :}
    s" grant_type" s" authorization_code" each execute
-   each CREDENTIAL-PAIRS
+   each c CREDENTIAL-PAIRS
    s" code" code each execute
    s" redirect_uri" back each execute
    s" code_verifier" verifier each execute ;
 
-: CODE-FORM ( str str str ^VEC:vector<u8> -- )
-   {: code:str back:str verifier:str buf:^ :}
-   0 [: PAIR-LEN ;] code back verifier CODE-PAIRS  buf EMPTIED
-   0 [: buf PAIR+ ;] code back verifier CODE-PAIRS drop ;
+: CODE-FORM ( ^client str str str ^VEC:vector<u8> -- )
+   {: c:^client code:str back:str verifier:str buf:^ :}
+   0 [: PAIR-LEN ;] c code back verifier CODE-PAIRS  buf EMPTIED
+   0 [: buf PAIR+ ;] c code back verifier CODE-PAIRS drop ;
 
 : CURL-FAULT ( CURL:code -- )
    OPEN-LINE s" token request" LOG:TEXT+ CURL+ LOG:;LINE ;
@@ -1458,15 +1473,15 @@ private
       failed OF CURL-FAULT false ENDOF
    ;MATCH ;
 
-\ The vector's form set as the request's body, then wiped from the vector
-\ since the secret is in it; whether every setting took, logging the first
-\ that did not.
-: REQUESTED? ( CURL:handle ^VEC:vector<u8> -- bool )
-   {: h:CURL:handle buf:^ :}
+\ The vector's form set as the request's body to the client's endpoint, then
+\ wiped from the vector since the secret is in it; whether every setting
+\ took, logging the first that did not.
+: REQUESTED? ( CURL:handle ^client ^VEC:vector<u8> -- bool )
+   {: h:CURL:handle c:^client buf:^ :}
    h buf VEC:BYTES CURL:BODY!
    buf 0 VEC:RESIZE
    SET? 0= if false exit then
-   h ENDPOINT @ SPAN:$ CURL:URL! SET? 0= if false exit then
+   h c CLIENT-URL @ SPAN:$ CURL:URL! SET? 0= if false exit then
    h s" Content-Type: application/x-www-form-urlencoded" CURL:HEADER+ SET?
    0= if false exit then
    h s" Accept: application/json" CURL:HEADER+ SET? 0= if false exit then
@@ -1681,28 +1696,55 @@ POOL-LOCK TASK:FACILITY-INIT
    room SPAN:$ STR:DATA {: at:^ :}
    at got >str  at got + kept >str  at got + kept + id >str  secs ;
 
-: ANSWERED ( n ^VEC:vector<u8> -- )
-   {: status:n buf:^ :}
+\ The answer's string error member (RFC 6749 5.2), when it has one, added
+\ to the open line.
+: ERROR-MEMBER+ ( JSON:value -- )
+   {: answer :}
+   answer JSON:OBJECT? 0= if exit then
+   answer s" error" JSON:FIND MATCH option
+      none OF ENDOF
+      some OF {: v :}
+         v JSON:STRING? if
+            v [: s" : " LOG:TEXT+  LOG:TEXT+ ;] JSON:WITH-STRING
+         then
+      ENDOF
+   ;MATCH ;
+
+\ The open line closed after ERROR-MEMBER+ of the answer; an answer that is
+\ not JSON adds nothing.
+: ERROR-LINE ( ^VEC:vector<u8> -- )
+   {: buf:^ :}
+   [: buf VEC:BYTES JSON:PARSE ERROR-MEMBER+ ;] catch {: code:n :}
+   LOG:;LINE
+   code 0= code MALFORMED? or if exit then
+   code throw ;
+
+\ A non-2xx answer logged after its status: CLIENT!'s whole, another
+\ client's error member alone, since an unknown server's answer may echo the
+\ request.
+: ANSWERED ( ^client n ^VEC:vector<u8> -- )
+   {: c:^client status:n buf:^ :}
    OPEN-LINE s" token request answered " LOG:TEXT+  status LOG:INT+
+   c PROCESS-CLIENT <> if buf ERROR-LINE exit then
    s" : " LOG:TEXT+  buf VEC:BYTES LOG:TEXT+  LOG:;LINE ;
 
-: STATED ( -- ) ENDPOINT @ SPAN:LEN 0= if E-HTTP-STATE throw then ;
+: STATED ( ^client -- ) CLIENT-URL @ SPAN:LEN 0= if E-HTTP-STATE throw then ;
 
 \ E-HTTP-STATE before CLIENT! or ISSUER!, which REDEEM needs.
 : REDEEMABLE ( -- )
-   STATED
+   PROCESS-CLIENT STATED
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then ;
 
-: ASKED ( ^VEC:vector<u8> [ CURL:handle -- bool ]
+: ASKED ( ^client ^VEC:vector<u8> [ CURL:handle -- bool ]
    [ CURL:http-status -- n ] -- n )
-   {: buf:^ set map :}
+   {: c:^client buf:^ set map :}
    buf set map EXCHANGE MATCH option
       none OF E-TRANSFER throw ENDOF
       some OF ENDOF
    ;MATCH {: status:CURL:http-status :}
    status CURL:HTTP-STATUS>N {: code:n :}
    code 200 >= code 300 < and if code exit then
-   code buf ANSWERED
+   c code buf ANSWERED
    status map execute throw ;
 
 \ The IMDS request set on the handle, the vector left empty with EMPTIED's
@@ -1732,10 +1774,19 @@ POOL-LOCK TASK:FACILITY-INIT
 \ identity, if any, borrowed from the vector as TOKEN's, then its expires_in.
 : IMDS-TOKEN ( str str str ^VEC:vector<u8> -- str n )
    {: o:str cid:str res:str buf:^ :}
-   buf [: o cid res buf IMDS-SET? ;] [: IMDS-ERROR ;] ASKED
+   PROCESS-CLIENT buf [: o cid res buf IMDS-SET? ;] [: IMDS-ERROR ;] ASKED
    buf false false ISSUED
    {: a:str r:str id:str secs:n :}
    a secs ;
+
+\ REFRESH at the client's token endpoint.
+: REFRESH-AT ( ^client str str ^VEC:vector<u8> -- str str n )
+   {: c:^client scope:str r:str buf:^ :}
+   c STATED
+   c scope r buf REFRESH-FORM
+   c buf [: c buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED
+   buf true false ISSUED {: a:str r:str id:str secs:n :}
+   a r secs ;
 
 public
 
@@ -1753,9 +1804,10 @@ public
 \ E-HTTP-STATE before CLIENT!.
 : TOKEN ( str grant ^VEC:vector<u8> -- str n )
    {: scope:str g buf:^ :}
-   STATED
-   scope g buf FORM
-   buf [: buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED
+   PROCESS-CLIENT {: c:^client :}
+   c STATED
+   c scope g buf FORM
+   c buf [: c buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED
    buf false false ISSUED {: a:str r:str id:str secs:n :}
    a secs ;
 
@@ -1769,11 +1821,7 @@ public
 \ vector.
 : REFRESH ( str str ^VEC:vector<u8> -- str str n )
    {: scope:str r:str buf:^ :}
-   STATED
-   scope r buf REFRESH-FORM
-   buf [: buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED
-   buf true false ISSUED {: a:str r:str id:str secs:n :}
-   a r secs ;
+   PROCESS-CLIENT scope r buf REFRESH-AT ;
 
 private
 
@@ -1795,7 +1843,7 @@ private
 \ when present, is that id and its nonce is the expected one.
 : CLAIMS-FAULT ( str -- str n )
    {: nonce:str :}
-   CLIENT-ID @ SPAN:$ {: id:str :}
+   PROCESS-CLIENT CLIENT-ID @ SPAN:$ {: id:str :}
    [: drop id epoch-seconds VALID? ;] STEP 0= if
       s" whose iss, aud, exp or nbf fails" E-RESPONSE exit
    then
@@ -1883,13 +1931,24 @@ public
    {: code:str back:str verifier:str nonce:str buf:^ :}
    0 PASSED !
    REDEEMABLE
-   code back verifier buf CODE-FORM
-   buf [: buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED {: status:n :}
+   PROCESS-CLIENT {: c:^client :}
+   c code back verifier buf CODE-FORM
+   c buf [: c buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED {: status:n :}
    status buf true true ISSUED {: a:str r:str id:str secs:n :}
    status id nonce TRUSTED
    a r secs ;
 
 private
+
+\ Redeems a sign-in's code as REDEEM does at the client's token endpoint, for
+\ a server that issues no ID token: none is read. It fails as REFRESH does.
+: REDEEM-AT ( ^client str str str ^VEC:vector<u8> -- str str n )
+   {: c:^client code:str back:str verifier:str buf:^ :}
+   c STATED
+   c code back verifier buf CODE-FORM
+   c buf [: c buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED {: status:n :}
+   status buf true false ISSUED {: a:str r:str id:str secs:n :}
+   a r secs ;
 
 : ENTRY-ORIGIN$ ( ^entry -- str ) ENTRY-ORIGIN @ VEC:BYTES ;
 : ENTRY-CLIENT$ ( ^entry -- str ) ENTRY-CLIENT @ VEC:BYTES ;
@@ -2178,7 +2237,7 @@ public
 \ and assertion are borrowed for the call. E-HTTP-STATE before CLIENT!.
 : CURRENT ( str grant [ str -- ] -- )
    {: scope:str g q :}
-   STATED
+   PROCESS-CLIENT STATED
    scope g GRANT-ENTRY g q HELD ;
 
 \ Azure's metadata service (IMDS); production passes it to IDENTITY-TOKEN
