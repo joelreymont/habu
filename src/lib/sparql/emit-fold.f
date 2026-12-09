@@ -2453,7 +2453,9 @@ INSTALL-FOLD
    repeat drop false ;
 
 \ The FILTERs compiled over r's copy in b, made in a's place once a ends,
-\ so r and the filters reach b through the work arena.
+\ so r and the filters reach b through the work arena. No rel of wr is in a:
+\ each is lasting, in leaves opened before a, or copied out of a's texts by
+\ COPY-CLAUSE.
 : FILTER-COPY ( ^plan ^relation ^VEC:vector<n> ^region ^region
       -- ^relation ^region )
    {: plan r:^ filters:^ a:^ enclosing:^ :}
