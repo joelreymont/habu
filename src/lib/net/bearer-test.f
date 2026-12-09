@@ -11,8 +11,8 @@
 \ number and absent claims and an array holding nested values and an escape,
 \ CLAIM$ after the admitted request, CLAIM$ and CLAIM-HOLDS? in a task it
 \ spawns, TOKEN$ in an admitted and a rejected request and outside one,
-\ ADMIT-SESSION? and TOKEN$ answering false for a token past TOKEN-MOST, a
-\ header token past it challenged,
+\ SESSION-OUTCOME answering INVALID and TOKEN$ false for a token past
+\ TOKEN-MOST, a header token past it challenged,
 \ EXPIRES in an admitted request, CLAIM$, CLAIM-HOLDS?, TOKEN$ and EXPIRES
 \ after CALLER?'s 403, the refetch window, a cached kid answered while a fetch is in
 \ flight, an unknown kid and an empty set waiting for that fetch, a fetched
@@ -58,11 +58,12 @@ package BEARER
    {: was:n :}
    [: was [: KEYS-AT ! ;] LOCKED ;] finally ;
 : BEARER-TEST:TOKEN-MOST ( -- n ) TOKEN-MOST ;
+: BEARER-TEST:INVALID-OUTCOME ( -- n ) INVALID ;
 ;package
 
 package BEARER-TEST
 private
-EXPORT BEARER:ADMIT-SESSION?
+EXPORT BEARER:SESSION-OUTCOME
 
 $7F000001 constant LOOPBACK
 $7FFFFFFF constant IDLE-MS          \ 24 days: no request comes late
@@ -121,8 +122,9 @@ variable MODE
 variable HITS                       \ /keys requests served
 variable CLAIMED                    \ a claim or token was answered after CALLER?'s 403
 variable TOKEN-HELD                 \ TOKEN$ answered true in a request ADMIT? rejected
-variable SESSION-CODE               \ what ADMIT-SESSION? threw for LONG$
-variable SESSION-HELD               \ ADMIT-SESSION? or TOKEN$ answered true for LONG$
+variable SESSION-CODE               \ what SESSION-OUTCOME threw for LONG$
+variable SESSION-ANSWER             \ what SESSION-OUTCOME answered for LONG$
+variable SESSION-HELD               \ TOKEN$ answered true after it
 variable EARLY-CODE                 \ what ADMIT? threw before ISSUER!
 variable FETCHED-BY                 \ a mono-ns after the last fetch returned
 variable DUE                        \ when that fetch's window has passed, a mono-ns
@@ -229,9 +231,12 @@ TASK:MIN-STACK TASK:TASK CLAIMER
 
 : SESSION-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   false [: drop asked LONG$ ADMIT-SESSION? ;] catch {: held code:n :}
+   -1 [: drop asked LONG$ SESSION-OUTCOME ;] catch {: outcome code:n :}
    code SESSION-CODE atomic!
-   code 0= if held BEARER:TOKEN$ nip or bool>n SESSION-HELD atomic! then
+   code 0= if
+      outcome SESSION-ANSWER atomic!
+      BEARER:TOKEN$ nip bool>n SESSION-HELD atomic!
+   then
    answer s" checked" HTTP:BODY! ;
 
 : EXPIRY-BODY ( ^JSON:writer -- ^JSON:writer )
@@ -633,10 +638,11 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    BEARER:TOKEN$ TFALSE STR:LEN 0 T= ;
 
 : OVERLONG-SESSION ( -- )
-   s" ADMIT-SESSION? with a token past TOKEN-MOST answers false, throws nothing and leaves TOKEN$ false" T-LABEL
-   -1 SESSION-CODE atomic!  1 SESSION-HELD atomic!
+   s" SESSION-OUTCOME with a token past TOKEN-MOST answers INVALID, throws nothing and leaves TOKEN$ false" T-LABEL
+   -1 SESSION-CODE atomic!  -1 SESSION-ANSWER atomic!  1 SESSION-HELD atomic!
    s" /session" OPEN FINISH s" checked" ANSWERED
    SESSION-CODE atomic@ 0 T=
+   SESSION-ANSWER atomic@ BEARER-TEST:INVALID-OUTCOME T=
    SESSION-HELD atomic@ 0 T= ;
 
 \ The default head limit answers 431 before ADMIT? could read this header, so

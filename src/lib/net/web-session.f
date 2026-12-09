@@ -45,7 +45,8 @@
 \ for a request whose Origin is not the redirect URI's origin, 401 signed_out
 \ for one with no session, or 503 when a stale session's renewal could not reach
 \ the issuer or read its answer, or is another guard's and its token expired,
-\ and leaves the vector empty; it throws FS's code, after one log line, for a
+\ or when BEARER holds no key set to check the token and could fetch none, and
+\ leaves the vector empty; it throws FS's code, after one log line, for a
 \ renewed session's file it could not save, the session held renewed, or for a
 \ dropped one's it could not remove.
 \ ADMIT-PAGE? ( same -- bool ) guards a page alike, answering in place of
@@ -161,7 +162,8 @@ EXPORT BEARER:REDEEMABLE
 EXPORT BEARER:LEEWAY-S
 EXPORT BEARER:CLIENT-ID
 EXPORT BEARER:SETTING
-EXPORT BEARER:ADMIT-SESSION?
+EXPORT BEARER:SESSION-OUTCOME
+EXPORT BEARER:UNAVAILABLE
 EXPORT HTTP:COOKIE-NEXT
 
 $20 constant RAW-BYTES              \ a secret's random bytes; a SHA-256 digest
@@ -1352,6 +1354,15 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    s STR:LEN 0 > if s buf VEC:APPEND s"  " buf VEC:APPEND then
    s" openid offline_access" buf VEC:APPEND ;
 
+\ True unless BEARER, given the vector's token, holds no key set and could
+\ fetch none: false has then answered 503 and emptied the vector.
+: TOKEN-CHECKED? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )
+   {: asked:HTTP:request answer:HTTP:response dest:^ :}
+   asked dest VEC:BYTES SESSION-OUTCOME
+   UNAVAILABLE <> if true exit then
+   dest 0 VEC:RESIZE
+   answer 503 HTTP:STATUS! false ;
+
 public
 
 : START ( ^config -- )
@@ -1380,7 +1391,7 @@ public
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
    asked answer dest GUARDED
    MATCH guard
-      admitted OF asked dest VEC:BYTES ADMIT-SESSION? drop true ENDOF
+      admitted OF asked answer dest TOKEN-CHECKED? ENDOF
       rejected OF false ENDOF
       absent OF
          answer 401 s" signed_out" s" no session is signed in" HTTP:ERROR!
@@ -1393,7 +1404,7 @@ public
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
    asked answer dest GUARDED
    MATCH guard
-      admitted OF asked dest VEC:BYTES ADMIT-SESSION? drop true ENDOF
+      admitted OF asked answer dest TOKEN-CHECKED? ENDOF
       rejected OF false ENDOF
       absent OF asked answer ATTEMPT false ENDOF
       unavailable OF answer 503 HTTP:STATUS! false ENDOF

@@ -14,7 +14,8 @@
 \ an unreachable token endpoint is 503, keeping the attempt, which signs in once
 \ the endpoint is back; a stale session is renewed by its refresh token, 503 and
 \ kept while the token endpoint is unreachable, and dropped, 401 signed_out,
-\ when the issuer rejects the refresh; END from another Origin is 403
+\ when the issuer rejects the refresh; a session asked while the key set
+\ cannot be fetched is 503; END from another Origin is 403
 \ origin_rejected and keeps the session; END clears the session cookie, with or
 \ without one, and the ended session is 401 signed_out, as is a session unused
 \ longer than idle, and the most milliseconds an idle holds admit a session; a
@@ -814,6 +815,17 @@ OVERLONG-LEN BUFFER: OVERLONG
    HTTP:STOP
    ISSUER$ ISS-AS ;
 
+\ No key set was fetched since ISSUER!, so the held session's token cannot be
+\ checked.
+: KEYLESS ( -- )
+   s" a session asked while the key set cannot be fetched is 503" T-LABEL
+   ISSUER$ s" api://up" s" http://127.0.0.1:1/keys" BEARER:ISSUER!
+   PORT-KEPT @ SERVE-ON
+   s" /api" ASKED 503 T=
+   s" /page" ASKED 503 T=
+   HTTP:STOP
+   ISSUER$ ISS-AS ;
+
 : ROUTES ( -- )
    TEST-ISSUER:ROUTES
    s" GET" s" /api" [: API-ROUTE ;] HTTP:ROUTE
@@ -1023,7 +1035,7 @@ NAME-LEN BUFFER: MOVED-NAME
    ATTEMPTS CROWDED SIGN-INS SIGNED-OUT ORIGINS UNPROVEN DECLINED TARGETS
    RETARGETS UNREDEEMED UNREACHED RENEWED REVOKED UNRENEWED ENDED
    HTTP:STOP
-   MISSTATED SECOND-START RESTARTED IDLED
+   MISSTATED KEYLESS SECOND-START RESTARTED IDLED
    READ-AGAIN RENEWED-AGAIN ENDED-AGAIN OTHER-KEY RENAMED IDLE-AGAIN
    UNREMOVED SWEPT
    FOREIGN ;

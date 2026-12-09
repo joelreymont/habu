@@ -224,7 +224,7 @@ TASK:+USER MODULUS SPAN:span<u8>
 TASK:+USER EXPONENT SPAN:span<u8>
 
 \ The running task's: PASSED is nonzero while FROM, a request's number, stands
-\ admitted by ADMIT? or ADMIT-SESSION?, neither rejected by CALLER? nor ended
+\ admitted by ADMIT? or SESSION-OUTCOME, neither rejected by CALLER? nor ended
 \ by REDEEM.
 TASK:+USER PASSED n
 TASK:+USER FROM n
@@ -663,20 +663,19 @@ ENUM lookup-step
    TOKEN? 0= if NO-TOKEN exit then
    VERDICT ;
 
-\ Admits the request as ADMIT? does, with the token in place of an
-\ Authorization header: a browser session's access token. It writes no
-\ response; false leaves the request unadmitted, as it does for a token longer
-\ than TOKEN-MOST. The token is borrowed while the request is answered.
-: ADMIT-SESSION? ( HTTP:request str -- bool )
+\ Admits the request as ADMIT? does by a session's token, borrowed while it
+\ is answered, writing no response: VERDICT's outcome; INVALID past TOKEN-MOST.
+: SESSION-OUTCOME ( HTTP:request str -- n )
    {: asked:HTTP:request token:str :}
    ISSUER$ STR:LEN 0= if E-HTTP-STATE throw then
    0 PASSED !
-   token STR:LEN TOKEN-MOST > if false exit then
+   token STR:LEN TOKEN-MOST > if INVALID exit then
    token STR:DATA token STR:LEN SPAN:MAKE PRESENTED !
-   VERDICT ADMITTED <> if false exit then
+   VERDICT {: outcome:n :}
+   outcome ADMITTED <> if outcome exit then
    asked HTTP:REQUEST>N FROM !
    true bool>n PASSED !
-   true ;
+   ADMITTED ;
 
 : CHALLENGE ( HTTP:response str -- )
    {: answer:HTTP:response value:str :}
@@ -1045,7 +1044,7 @@ public
 
 \ A string claim of the admitted request this task answers, decoded; false
 \ outside one, or for a claim that is absent or not a string. The answer is
-\ borrowed until the task's next CLAIM$, ADMIT?, ADMIT-SESSION? or
+\ borrowed until the task's next CLAIM$, ADMIT?, SESSION-OUTCOME or
 \ CALLER-KEY.
 : CLAIM$ ( str -- str bool )
    {: name:str :}
@@ -1059,7 +1058,7 @@ public
    CLAIMS@ s" exp" MEMBER-INT ;
 
 \ The bearer token of the admitted request this task answers, as presented
-\ or as ADMIT-SESSION? was given it; false outside one. The answer is borrowed
+\ or as SESSION-OUTCOME was given it; false outside one. The answer is borrowed
 \ while the request is answered.
 : TOKEN$ ( -- str bool )
    ANSWERING? 0= if s" " false exit then
