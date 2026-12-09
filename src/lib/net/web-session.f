@@ -28,6 +28,9 @@
 \ the fix; HTTP:E-ROUTE for a path a GET route already covers, a second START's
 \ on the same path included. Each rejection leaves the previous config and its
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
+\ It drops every held session and remakes what its waiters wait on, so no task
+\ may be inside ADMIT?, ADMIT-PAGE? or OAUTH-LINK:TOKEN during START: HTTP:STOP
+\ halts the connection tasks, and a host stops its other callers first.
 \ A sign-in's file that does not open under the key (another key, a changed
 \ byte, a moved name), or a file of either kind that does not parse, is
 \ removed, then logged in one line naming it and why, and START goes on; a
@@ -748,18 +751,16 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    ;MATCH
    dup 0= if 1 WAITERS +! then ;
 
-\ Under TABLE-LOCK, after the renewal of the serial a guard waited for:
-\ fresh, used now, while the session's token is unexpired; renewing, a waiter
-\ again, when a later session of the digest is being renewed; else expired.
-\ It never claims.
-: AWAITED ( n ^session ^VEC:vector<u8> -- found )
-   {: serial:n session:^ dest:^ :}
-   session UNEXPIRED? if session dest USED construct found fresh exit then
-   session SESSION-SERIAL @ serial = if construct found expired exit then
-   session SESSION-RENEWAL @ MATCH renewal
-      settled OF construct found expired ENDOF
-      asking OF session dest WAITED ENDOF
-   ;MATCH ;
+\ Under TABLE-LOCK, after the renewal of the serial a guard waited for: a
+\ later session of the digest as a new request's look finds it; else fresh,
+\ used now, while the session's token is unexpired, else expired. It never
+\ claims the session of the serial.
+: AWAITED ( n ^nullable<session> ^session ^VEC:vector<u8> -- found )
+   {: serial:n link:^ session:^ dest:^ :}
+   session SESSION-SERIAL @ serial <> if link session dest LOOKED-AT exit then
+   session UNEXPIRED? 0= if construct found expired exit then
+   session dest USED
+   construct found fresh ;
 
 \ Woken from WAKE until the renewal of the round the digest's session of the
 \ serial was found in has ended, then the digest's session as LOOKED and
@@ -767,7 +768,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 : AWAIT ( kind SPAN:span<u8> n n ^VEC:vector<u8> -- found )
    {: k:kind d serial:n round:n dest:^ :}
    begin WAKE TASK:WAIT-SEM k d serial round [: ROUND-OVER? ;] TABLED until
-   k d [: [: nip serial swap dest AWAITED ;] LOOKED ;] TABLED ;
+   k d [: [: serial -rot dest AWAITED ;] LOOKED ;] TABLED ;
 
 \ The vector's content replaced by the text, the old bytes wiped.
 : REPLACED ( str ^VEC:vector<u8> -- )

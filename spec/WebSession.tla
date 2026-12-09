@@ -96,23 +96,24 @@
 (* since a file is at most one change behind; each make's record starts    *)
 (* with the same tokens, its file told apart by its make.                  *)
 (*                                                                         *)
-(* Seven constants, each TRUE in the model, are made FALSE one at a time  *)
+(* Eight constants, each TRUE in the model, are made FALSE one at a time  *)
 (* by the mutants' configs: RenewCompare, RENEWED's serial compare;        *)
 (* RejectCompare, SERIAL-HELD?'s serial compare, which leaves HELD?;       *)
 (* ForgetCheck, FORGOTTEN's HELD?; WakeAlways, SETTLED's WOKEN whatever it *)
 (* found, which leaves a wake only when it settled its record;             *)
 (* WaitCompare, ROUND-OVER?'s serial compare; SettleCompare, SETTLED's     *)
-(* serial compare; and FailedDrop, FILED's drop of a held record of the    *)
-(* name after its write threw.                                             *)
+(* serial compare; FailedDrop, FILED's drop of a held record of the name   *)
+(* after its write threw; and Relooks, AWAITED's look at a later record.   *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Links, Makes, RenewCompare, RejectCompare, ForgetCheck,
-          WakeAlways, WaitCompare, SettleCompare, FailedDrop
+          WakeAlways, WaitCompare, SettleCompare, FailedDrop, Relooks
 
 ASSUME /\ Links \in BOOLEAN
        /\ Makes \in Nat \ {0}
        /\ \A c \in {RenewCompare, RejectCompare, ForgetCheck, WakeAlways,
-                    WaitCompare, SettleCompare, FailedDrop} : c \in BOOLEAN
+                    WaitCompare, SettleCompare, FailedDrop, Relooks}
+                   : c \in BOOLEAN
 
 Tasks == {"t1", "t2", "t3"}
 
@@ -202,7 +203,7 @@ Dropping == {"burying", "sweeping", "ending", "rejecting"} \cup Between
 Making == {"linking", "unmaking"}
 
 (* The phases of a waiter, from WAITED to AWAIT's last look.               *)
-Waiting == {"waiting", "checking", "woken"}
+Waiting == {"waiting", "checking", "woken", "relooking"}
 
 (* The phases that hold STORE-LOCK across steps.                           *)
 Storing == {"reading", "writing", "filing", "linking", "unmaking",
@@ -220,7 +221,7 @@ Init ==
     /\ renewal = "settled"
     /\ age = "fresh"
     /\ refresh = FALSE
-    /\ cookie = FALSE
+    /\ cookie = Links
     /\ pc = [t \in Tasks |-> "idle"]
     /\ claimed = [t \in Tasks |-> 0]
     /\ tokens = "a"
@@ -309,13 +310,18 @@ Link(t) ==
 (* expired counts the guard in WAITERS, a waiter of the record's serial    *)
 (* and of the round it is in; CLAIMED drops a record with no refresh       *)
 (* token, ADMISSION's FORGOTTEN to follow, else makes it asking and this   *)
-(* guard the renewer of its serial.                                        *)
-Look(t) ==
-    /\ pc[t] = "idle"
-    /\ cookie
+(* guard the renewer of its serial. From a waiter's last look on a later  *)
+(* record (relooking), the same look, inside the request the cookie came   *)
+(* with; its serial waited on forgotten.                                   *)
+LookFrom(t, from) ==
+    /\ pc[t] = from
+    /\ from = "relooking" \/ cookie
     /\ IF sess # "held" \/ age = "fresh"
           \/ (renewal = "asking" /\ age = "stale")
-          THEN UNCHANGED vars
+          THEN /\ pc' = [pc EXCEPT ![t] = "idle"]
+               /\ waited' = [waited EXCEPT ![t] = 0]
+               /\ UNCHANGED <<sess, rec, claimed, file, disk, left,
+                              unsynced, store, snap, waiters, posts, over>>
        ELSE IF renewal = "asking"
           THEN /\ waiters' = waiters + 1
                /\ over' = [over EXCEPT ![t] = FALSE]
@@ -326,15 +332,20 @@ Look(t) ==
        ELSE IF ~refresh
           THEN /\ sess' = "gone"
                /\ pc' = [pc EXCEPT ![t] = "burying"]
+               /\ waited' = [waited EXCEPT ![t] = 0]
                /\ UNCHANGED <<rec, claimed, file, disk, left, unsynced,
-                              store, snap>>
-               /\ UNCHANGED wait
+                              store, snap, waiters, posts, over>>
        ELSE /\ renewal' = "asking"
             /\ claimed' = [claimed EXCEPT ![t] = serial]
             /\ pc' = [pc EXCEPT ![t] = "asking"]
+            /\ waited' = [waited EXCEPT ![t] = 0]
             /\ UNCHANGED <<sess, serial, made, age, refresh, cookie, tokens,
-                           file, disk, left, unsynced, store, snap>>
-            /\ UNCHANGED wait
+                           file, disk, left, unsynced, store, snap,
+                           waiters, posts, over>>
+
+Look(t) == LookFrom(t, "idle")
+
+Relook(t) == LookFrom(t, "relooking")
 
 (* HELD's drop of an idle sign-in, ADMISSION's FORGOTTEN to follow.        *)
 Drop(t) ==
@@ -447,21 +458,16 @@ Check(t) ==
     /\ UNCHANGED <<sess, rec, claimed, file, disk, left, unsynced, store,
                    snap, posts, over, waited>>
 
-(* AWAIT's last look finds a later record of the name, expired, whose      *)
-(* renewal asks.                                                           *)
-Rewait(t) ==
-    /\ sess = "held"
-    /\ serial # waited[t]
-    /\ renewal = "asking"
-    /\ age = "expired"
+(* AWAIT's last look finds a later record of the name.                     *)
+Later(t) == sess = "held" /\ serial # waited[t]
 
-(* AWAIT's last look, one hold, which never claims: LOOKED's drop of an    *)
-(* idle sign-in, ADMISSION's FORGOTTEN to follow; a later record being     *)
-(* renewed, WAITED counts the task a waiter of its serial and GUARD-OF     *)
-(* waits again; else the request is answered by the name's record: absent *)
-(* when none is held, admitted by an unexpired token (AWAITED), 503 by an  *)
-(* expired one. WaiterOutcome reads which. Either way the round this wait  *)
-(* was for is over for the task.                                          *)
+(* AWAIT's last look, one hold: LOOKED's drop of an idle sign-in,          *)
+(* ADMISSION's FORGOTTEN to follow; a later record, the look a new request *)
+(* makes (AWAITED's LOOKED-AT), which Relook takes; else the request is    *)
+(* answered by the record of the serial waited on, never claimed: absent   *)
+(* when none is held, admitted by an unexpired token, 503 by an expired    *)
+(* one. WaiterOutcome reads which. Relook is the mutant NoRelook's answer  *)
+(* by a later record without the look.                                    *)
 Woken(t) ==
     /\ pc[t] = "woken"
     /\ \/ /\ ~Links
@@ -469,19 +475,16 @@ Woken(t) ==
           /\ sess' = "gone"
           /\ pc' = [pc EXCEPT ![t] = "burying"]
           /\ waited' = [waited EXCEPT ![t] = 0]
-          /\ UNCHANGED waiters
-       \/ /\ Rewait(t)
-          /\ waiters' = waiters + 1
-          /\ waited' = [waited EXCEPT ![t] = serial]
-          /\ pc' = [pc EXCEPT ![t] = "waiting"]
-          /\ UNCHANGED sess
-       \/ /\ ~Rewait(t)
+       \/ /\ Later(t) /\ Relooks
+          /\ pc' = [pc EXCEPT ![t] = "relooking"]
+          /\ UNCHANGED <<sess, waited>>
+       \/ /\ ~(Later(t) /\ Relooks)
           /\ pc' = [pc EXCEPT ![t] = "idle"]
           /\ waited' = [waited EXCEPT ![t] = 0]
-          /\ UNCHANGED <<sess, waiters>>
+          /\ UNCHANGED sess
     /\ over' = [over EXCEPT ![t] = FALSE]
     /\ UNCHANGED <<rec, claimed, file, disk, left, unsynced, store, snap,
-                   posts>>
+                   waiters, posts>>
 
 (* ---- A renewal's save: SAVED STORED takes STORE-LOCK, under no          *)
 (* TABLE-LOCK.                                                             *)
@@ -673,7 +676,7 @@ Run(t) ==
     \/ SaveLock(t) \/ SaveRead(t) \/ SaveWrite(t)
     \/ Forget(t) \/ Reject(t) \/ SerialHeld(t) \/ Unfile(t) \/ Leave(t)
     \/ File(t) \/ Link(t) \/ Clear(t)
-    \/ Take(t) \/ Check(t) \/ Woken(t)
+    \/ Take(t) \/ Check(t) \/ Woken(t) \/ Relook(t)
 
 Next ==
     \/ Stale
@@ -774,19 +777,21 @@ WaitHasAsk ==
         (pc[t] \in {"waiting", "checking"} /\ ~over[t] /\ sess = "held"
          /\ serial = waited[t]) => Asks(serial) # {}
 
-(* A waiter never renews: only an idle guard's look makes a renewer.       *)
+(* A waiter never renews the serial it waited on: only a look makes a      *)
+(* renewer, and a waiter's look claims only a later record.                *)
 WaiterNeverRenews ==
-    [][\A t \in Tasks : pc[t] \in Waiting => pc'[t] \notin Renewing]_vars
+    [][\A t \in Tasks :
+          (pc[t] \in Waiting /\ pc'[t] \in Renewing)
+          => claimed'[t] # waited[t]]_vars
 
-(* A waiter answers 503 by the record of the serial it waited on only once *)
-(* the round it was counted in has passed, so it ends with that renewal's  *)
-(* outcome or a later one's; by a later record only while that record's    *)
-(* renewal is settled, since one in flight it waits for.                   *)
+(* A waiter's last look answers 503 only by the record of the serial it    *)
+(* waited on, once the round it was counted in has passed, so it ends with *)
+(* that renewal's outcome or a later one's; a later record it looks at as  *)
+(* a new request does.                                                     *)
 WaiterOutcome ==
     [][\A t \in Tasks :
           (Woken(t) /\ pc'[t] = "idle" /\ sess = "held" /\ age = "expired")
-          => IF serial = waited[t] THEN over[t]
-             ELSE renewal = "settled"]_vars
+          => serial = waited[t] /\ over[t]]_vars
 
 (* Every waiter ends: its renewal settles and a post reaches it.           *)
 WaitEnds == \A t \in Tasks : pc[t] \in Waiting ~> pc[t] \notin Waiting
