@@ -311,6 +311,14 @@ create SPOT-BUF PATH-CAP allot
    s" E-CHECK-STOPPED" s" mem1.f:7:13" 1 CHECKS
    s" mem2.f" S\" require src/lib/fs.f\ncreate BUF 64 allot\n: PUT ( str -- ) {: t:str :} t STR:DATA BUF t STR:LEN BYTE-COPY ;\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  32 BUF 19 + c! ;\ns\" FIX : Q ( -- n ) 1 2 ;\" PUT\nBUF 22 >str evaluate\n" PROGRAM
    s" E-CHECK-STOPPED" s" mem2.f:6:13" 1 CHECKS
+   \ A file's return into text a skipped word may have written stops the
+   \ check: FIX in g4.f blanks the `2` the text reads after `included`.
+   s" g4.f" S\" FIX\n" WRITE
+   s" ret1.f" S\" require src/lib/fs.f\ncreate BUF 64 allot\n: PUT ( str -- ) {: t:str :} t STR:DATA BUF t STR:LEN BYTE-COPY ;\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  32 BUF 26 + c! ;\n: P ( -- str ) s\" %/g4.f\" ;\ns\" P included : Q ( -- n ) 1 2 ;\" PUT\nBUF 29 >str evaluate\n" PROGRAM
+   s" E-CHECK-STOPPED" s" ret1.f:7:13" 1 CHECKS
+   \ The root runner is the command line's own: a program cannot hand it text.
+   s" rr1.f" S\" require src/lib/fs.f\ncreate BUF 64 allot\n: PUT ( str -- ) {: t:str :} t STR:DATA BUF t STR:LEN BYTE-COPY ;\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  32 BUF 19 + c! ;\ns\" FIX : Q ( -- n ) 1 2 ;\" PUT\nBUF 22 >str SOURCE-ROOT:RUN-ROOT\n" PROGRAM
+   s" E-UNDEFINED" s" rr1.f:6:13" 70 AGREES
    \ FIX blanks the `2` of line 5, which the evaluated slice reads.
    s" self2.f" S\" require src/lib/fs.f\n: FIX ( ^u8 -- ) {: p:^ :} s\" %/x\" s\" a\" FS:WRITE-ALL  32 p c! ;\nparse-name M STR:DATA 81 + FIX\nparse-name M STR:DATA 35 + 18 >str evaluate\n\\ : Q ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" self2.f:4:36" 1 CHECKS

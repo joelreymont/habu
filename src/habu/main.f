@@ -31,6 +31,7 @@ EXPORT BOOT:data-base
 EXPORT BOOT:xt!
 EXPORT INTERPRETER:REPL
 EXPORT FD:STD!
+EXPORT SOURCE-ROOT:RUN-ROOT
 EXPORT CHECK-RUN:START
 EXPORT CHECK-RUN:FINISH
 EXPORT CHECK-RUN:EXITING
@@ -181,10 +182,6 @@ $10000 constant READ-SIZE
    0 TEXT USED @ SPAN:MAKE SHEBANG
    0 TEXT USED @ >str ;
 
-\ The root stream runs open, as the engine's loop runs it: a stream that
-\ leaves cells still exits 0 (src/core/include.f SOURCE-ROOT:RUN-ROOT).
-: RUN-TEXT ( str -- ) SOURCE-ROOT:RUN-ROOT ;
-
 \ APP-ENTRY holds an executable token supplied by the image writer. Keep the
 \ cell intact: SCRIPT-ARGC uses its nonzero value to choose the app convention.
 CAST: APP-ACTION ( n -- [ -- ] )
@@ -209,7 +206,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
 
 : LOAD-FILES ( ^^u8 route n n -- ) {: argv:^ r:route first:n end:n :}
    r MATCH route
-      load OF argv first end STREAM RUN-TEXT ENDOF
+      load OF argv first end STREAM RUN-ROOT ENDOF
       plain OF argv first ARG RUN-FILE ENDOF
    ;MATCH ;
 
@@ -261,7 +258,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
       [: ARGV-BASE r first end LOAD-FILES ;] CHECKED exit
    then
    LINE-EDITOR:TTY? if NO-PROGRAM then
-   STDIN drop  [: 0 TEXT USED @ >str RUN-TEXT ;] CHECKED ;
+   STDIN drop  [: 0 TEXT USED @ >str RUN-ROOT ;] CHECKED ;
 
 \ An application's MAIN takes the arguments, then stdin is the source. Off
 \ one, an argument names what runs and stdin is its data; else stdin is source.
@@ -275,7 +272,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
       TAKE-CHECK if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
-   [: LINE-EDITOR:TTY? if REPL else STDIN RUN-TEXT then ;] ERROR:TOP-LEVEL ;
+   [: LINE-EDITOR:TTY? if REPL else STDIN RUN-ROOT then ;] ERROR:TOP-LEVEL ;
 
 \ Normal completion follows die's deliberate exit path, which runs the hook.
 : MAIN ( -- )
