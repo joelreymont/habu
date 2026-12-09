@@ -1097,44 +1097,45 @@ digest, of `src/lib/net/web-session.f` across three connection tasks that look
 the name up, and the name's file in the store. A sign-in's name is never
 reused; a link's is, when its key is linked again, so a make may link a new
 record of the name while an older one is held, asking or waited for. Every
-record linked takes the next serial, and an ask's end and a wait act only on
-the record of the serial they found. A guard looks the name up under
-TABLE-LOCK: a fresh record admits, a stale one another guard renews admits
-while its access token is unexpired and otherwise makes the guard a waiter of
-that renewal, by the record's serial and round, and a stale settled one is
-dropped when it has no refresh token, else made asking with that guard the
-renewer of its serial. The renewer asks the issuer holding no lock; the ask
-ends with tokens, which RENEWED puts in the name's record when it is held with
-that serial, and only then saved; with E-REJECTED, which ends the record when
-it is still held with that serial, checked under STORE-LOCK; or with any other
-end, a halt included. However it ends, the finally settles the record when it
-is held with that serial, in its next round, and, whatever it found, posts a
-semaphore once for each waiter counted. A waiter takes a post, waits again
-while the record of its serial is held in the round it was found in, and then,
-never claiming, admits by an unexpired token of the name's record, answers 503
-by an expired one, or answers none when no record is held. The semaphore and
-its count of waiters are shared by every name, so a settle of another name
-posts for this one's waiters too, which sends them back to wait. Any guard may
-drop a sign-in's record at any time (END, an idle record, a callback's sweep);
-a link is never idle, so only END and a stale one's missing refresh token drop
-it. A dropped sign-in is held again only by a restart that reads its file,
-since a new one has a new id. A link's make and its look, OAUTH-LINK's callback
-and TOKEN, call FILED and HELD as a sign-in's do, and its DROP is END's removal.
-Time is not modelled: a
-fresh record may go stale, and a stale one's token expire, at any step.
+record linked takes the next serial; an ask's end acts only on the record of
+the serial it found, and a wait on that record or, by a new look, a later one.
+A guard looks the name up under TABLE-LOCK: a fresh record admits, a stale one
+another guard renews admits while its access token is unexpired and otherwise
+makes the guard a waiter of that renewal, by the record's serial and round, and
+a stale settled one is dropped when it has no refresh token, else made asking
+with that guard the renewer of its serial. The renewer asks the issuer holding
+no lock; the ask ends with tokens, which RENEWED puts in the name's record when
+it is held with that serial, and only then saved; with E-REJECTED, which ends
+the record when it is still held with that serial, checked under STORE-LOCK; or
+with any other end, a halt included. However it ends, the finally settles the
+record when it is held with that serial, in its next round, and, whatever it
+found, posts a semaphore once for each waiter counted. A waiter takes a post,
+waits again while the record of its serial is held in the round it was found
+in, and then looks at a later record of the name as a new request does; else,
+never claiming the record of its serial, it admits by that record's unexpired
+token, answers 503 by an expired one, or answers none when no record is held.
+The semaphore and its count of waiters are shared by every name, so a settle of
+another name posts for this one's waiters too, which sends them back to wait.
+Any guard may drop a sign-in's record at any time (END, an idle record, a
+callback's sweep); a link is never idle, so only END and a stale one's missing
+refresh token drop it. A dropped sign-in is held again only by a restart that
+reads its file, since a new one has a new id. A link's make and its look,
+OAUTH-LINK's callback and TOKEN, call FILED and HELD as a sign-in's do, and its
+DROP is END's removal. Time is not modelled: a fresh record may go stale, and a
+stale one's token expire, at any step.
 
 It proves that at most one ask is in flight for each record and that a held
 record is asking exactly while a renewer of its serial is in flight; that a
 renewal's tokens are written only into the held record of the serial it
 claimed; that a rejected ask removes a file and drops a record only of its own
 serial; and that every ask ends with the record it claimed settled, dropped or
-replaced; that the semaphore owes exactly one post to each waiting task, that
-a waiter whose record is held in a round that has not passed has the renewal
-of its serial in flight, that a waiter never renews, that it answers 503 by
-its record only once the round it was counted in has passed, so never while
-the renewal it waited for is still in flight, and that every waiter ends. That
-an ask, and so a wait, ends rests on BEARER bounding the token endpoint's
-answer (TOKEN-TIMEOUT-MS).
+replaced; that the semaphore owes exactly one post to each waiting task, that a
+waiter whose record is held in a round that has not passed has the renewal of
+its serial in flight, that a waiter never renews the serial it waited on, that
+it answers 503 by its record only once the round it was counted in has passed,
+so never while the renewal it waited for is still in flight, and that every
+waiter ends. That an ask, and so a wait, ends rests on BEARER bounding the
+token endpoint's answer (TOKEN-TIMEOUT-MS).
 
 A look that only answers is a step that changes nothing in the model, so TLC
 checks nothing of what a guard answers without waiting: a copy whose guard
@@ -1206,7 +1207,7 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-links.cfg spec/Web
 
 A pass ends "Model checking completed. No error has been found."
 
-Five mutants, each a cfg with one constant made FALSE and the constants of the
+Eight mutants, each a cfg with one constant made FALSE and the constants of the
 smaller config that lets it fail, must fail. `WebSession-renew.cfg`
 (RenewCompare), RENEWED without its serial compare, violates ApplyHeld: an old
 link's renewal answers after the key is linked again and its tokens go into
@@ -1220,7 +1221,14 @@ own record, violates WaitEnds with the sign-in's constants: a guard drops an
 idle record while its renewal is in flight, and the renewal's settle leaves its
 waiter unwoken. `WebSession-wait.cfg` (WaitCompare), ROUND-OVER? without its
 serial compare, violates WaitEnds: a waiter of an old link waits on the new
-one, whose round nobody moves.
+one, whose round nobody moves. `WebSession-settle.cfg` (SettleCompare), SETTLED
+without its serial compare, violates Agrees: an old link's renewer settles the
+new link's record while the new link's renewal is in flight.
+`WebSession-faildrop.cfg` (FailedDrop), FILED without DROPPED after a write
+that threw, violates Filed: the name's held record stays while its file may be
+gone. `WebSession-norelook.cfg` (Relooks), AWAIT's last look answering by a
+later link without the look a new request makes, violates WaiterOutcome: the
+waiter answers 503 by a later link, settled or asking.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-renew.cfg spec/WebSession.tla
@@ -1228,6 +1236,9 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-reject.cfg spec/We
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-forget.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-wake.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-wait.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-settle.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-faildrop.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-norelook.cfg spec/WebSession.tla
 ```
 
 Copies of `WebSession.tla` with one change each must fail too. A copy whose

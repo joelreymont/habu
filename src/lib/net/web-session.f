@@ -29,10 +29,10 @@
 \ the fix; HTTP:E-ROUTE for a path a GET route already covers, a second START's
 \ on the same path included. Each rejection leaves the previous config and its
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
-\ It drops every held session and remakes what its waiters wait on, so no task
-\ may be inside ADMIT?, ADMIT-PAGE? or OAUTH-LINK:TOKEN during START: HTTP:STOP
-\ ends the connection tasks' renewals and waits, and a host stops its other
-\ callers first.
+\ It drops every held session, remakes what its waiters wait on and rewrites
+\ the settings, so no task may be inside ADMIT?, ADMIT-PAGE?, OAUTH-LINK:TOKEN
+\ or OAUTH-LINK:DROP during START: HTTP:STOP ends the connection tasks'
+\ renewals and waits, and a host stops its other callers first.
 \ A sign-in's file that does not open under the key (another key, a changed
 \ byte, a moved name), or a file of either kind that does not parse, is
 \ removed, then logged in one line naming it and why, and START goes on; a
@@ -97,11 +97,13 @@
 \ token when one is answered, and admits; E-REJECTED removes its file and
 \ drops it, answered as none; E-TRANSFER, E-UNAVAILABLE and E-RESPONSE answer
 \ 503 and keep it; however the ask ends, that record is settled again, and
-\ every waiter woken. A guard that finds a stale session asking admits by its access token
-\ until since + expires_in; after, it waits for that renewal and renews nothing
-\ itself: once the session is settled or dropped it is admitted while the token
-\ the session holds is unexpired,
-\ answered as none when it was dropped, and 503 when it holds an expired token.
+\ every waiter woken. A renewer that finds its record dropped or replaced
+\ looks at the name again as a new request does. A guard that finds a stale
+\ session asking admits by its access token until since + expires_in; after,
+\ it waits for that renewal and never renews that record: once its round is
+\ over, a later record of the name is looked at as a new request does; else
+\ the record is admitted while its token is unexpired, answered as none when
+\ it was dropped, and 503 when it holds an expired token.
 \ A settle wakes the waiters of every session, and any waiter may take a WAKE
 \ count: one whose record, by its serial, and round of settles are unchanged
 \ counts itself again and waits,
@@ -143,7 +145,7 @@
 \ rule above admits or a query value URI:QUERY-ENCODE wrote.
 \ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts and a link's
 \ scope, LINK-SCOPE, borrowed too, and SCOPE-ASKED, the scope composed from
-\ them, in a vector its first write makes and the process keeps, written
+\ the config's scope, in a vector its first write makes and the process keeps, written
 \ before HTTP serves; the sessions, a heap list read and changed under
 \ TABLE-LOCK, each session's renewal and round included, no pointer to one
 \ kept across its release; WAITERS and NEXT-SERIAL, under TABLE-LOCK, and WAKE,

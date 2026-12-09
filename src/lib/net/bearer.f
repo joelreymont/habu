@@ -1798,10 +1798,8 @@ POOL-LOCK TASK:FACILITY-INIT
    answer s" error" s" invalid_grant" false MEMBER-IS? if true exit then
    answer s" error" s" interaction_required" false MEMBER-IS? ;
 
-\ STATUS-ERROR, but E-RESPONSE for a 4xx whose answer in the vector is not
-\ GRANT-INVALID?, so a stated client's link outlives a fault a fixed setting
-\ clears; the process's client keeps STATUS-ERROR, since a sign-in costs only
-\ a sign-in.
+\ STATUS-ERROR, but E-RESPONSE in place of its E-REJECTED when the answer is
+\ not GRANT-INVALID?.
 : GRANT-ERROR ( CURL:http-status ^VEC:vector<u8> -- n )
    {: status:CURL:http-status buf:^ :}
    status STATUS-ERROR {: code:n :}
@@ -1809,7 +1807,8 @@ POOL-LOCK TASK:FACILITY-INIT
    [: drop buf VEC:BYTES JSON:PARSE GRANT-INVALID? ;] STEP
    if E-REJECTED else E-RESPONSE then ;
 
-\ REFRESH at the client's token endpoint.
+\ REFRESH at the client's token endpoint. A stated client's link outlives a
+\ fault that fixing a setting clears; a lost sign-in costs only a sign-in.
 : REFRESH-AT ( ^client str str ^VEC:vector<u8> -- str str n )
    {: c:^client scope:str r:str buf:^ :}
    c STATED

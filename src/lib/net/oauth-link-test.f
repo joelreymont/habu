@@ -15,18 +15,20 @@
 \ its new token answered again without a refresh; two tasks asking an expired
 \ link while the refresh is held share one refresh and its token; a link made
 \ again while its old renewal is held keeps the new account's token after the
-\ release. A refresh the server rejects is absent and removes the file; one
-\ answered 503 is unavailable to the asker and to a task waiting on it, the
-\ link kept and renewed once the server answers; DROP makes the key absent and
-\ removes its file. At the callback a missing attempt cookie, a wrong
-\ verifier, a changed sealed part and another session are 400 no_link, no
-\ session 401 signed_out, the server's error 403 link_rejected after one log
-\ line, a code the server never made 400 link_failed and a token answer that
-\ is no JSON 502, each clearing the cookie, and a 503 keeps it and links once
-\ the server answers. A refresh answered 401 with no invalid_grant is
-\ unavailable and keeps the link. The captured log of a link, its renewal, a
-\ code the server rejects, and a redeem and a refresh rejected with answers
-\ that echo the request holds no access or refresh token, code or verifier.
+\ release, and a task waiting on that renewal, answered 503, renews the new
+\ link. A refresh the server answers invalid_grant or interaction_required is
+\ absent and removes the file; one answered 503 is unavailable to the asker and
+\ to a task waiting on it, the link kept and renewed once the server answers;
+\ DROP makes the key absent and removes its file. At the callback a missing
+\ attempt cookie, a wrong verifier, a changed sealed part and another session
+\ are 400 no_link, no session 401 signed_out, the server's error 403
+\ link_rejected after one log line, a code the server never made 400
+\ link_failed and a token answer that is no JSON 502, each clearing the cookie,
+\ and a 503 keeps it and links once the server answers. A refresh answered 401
+\ invalid_client is unavailable and keeps the link. The captured log of a link,
+\ its renewal, a code the server rejects, and a redeem and two refreshes
+\ answered with errors that echo the request holds no access or refresh token,
+\ code or verifier.
 \ START before WEB-SESSION:START
 \ and while serving is E-HTTP-STATE, and a redirect URI of another origin, an
 \ empty client and an http token URL to a named host are E-OPERAND naming the
@@ -362,13 +364,13 @@ variable AUTHORIZE-CODE
    code AUTHORIZE-CODE atomic!
    code 0<> if answer 500 HTTP:STATUS! then ;
 
-\ LINK-TOKEN keeps each form's refresh token in PRESENTED. While FAILING is
-\ 0 it answers as the plain token path; else it counts the request in SEEN,
-\ holds it until RELEASED, then answers FAILING's status: 400 with an error
-\ whose description echoes the form, as a server may, 200 with no body.
+\ LINK-TOKEN: the plain token path while FAILING is 0; else, once RELEASED,
+\ FAILING's status and ERRED's error, echoing the form as a server may.
 variable SEEN
 variable RELEASED
 variable FAILING
+CAP BUFFER: ERRED
+variable ERRED-U
 CAP BUFFER: PRESENTED
 variable PRESENTED-U
 CAP BUFFER: ECHO
@@ -378,7 +380,7 @@ variable ECHO-U
 
 : ECHO-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START
-   s" error" s" invalid_grant" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" error" ERRED ERRED-U @ >str JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" error_description" ECHO ECHO-U @ >str JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END ;
 
@@ -393,12 +395,15 @@ variable ECHO-U
    1 SEEN atomic-add drop
    [: RELEASED atomic@ 0<> ;] TEST-WAIT:POLL
    answer status HTTP:STATUS!
-   status 400 <> if exit then
+   ERRED-U @ 0= if exit then
    form ECHO COPY ECHO-U !
    answer [: ECHO-BODY ;] HTTP:JSON! ;
 
-\ The token endpoint answers the status at once.
-: FAIL-WITH ( n -- ) FAILING atomic!  0 SEEN atomic!  1 RELEASED atomic! ;
+\ The token endpoint answers the status and the error named at once.
+: FAIL-WITH ( str n -- )
+   {: error:str status:n :}
+   error ERRED COPY ERRED-U !
+   status FAILING atomic!  0 SEEN atomic!  1 RELEASED atomic! ;
 : ANSWERING ( -- ) 0 FAILING atomic! ;
 
 : ROUTES ( -- )
@@ -681,7 +686,7 @@ variable REKEY
 
 : MALFORMED ( -- )
    s" a token answer that is no JSON is 502, the cookie cleared" T-LABEL
-   200 FAIL-WITH
+   s" " 200 FAIL-WITH
    s" user:eve" s" sap-1" LINKED-AS 502 T=
    ANSWERING
    LINK-CLEARED
@@ -689,7 +694,7 @@ variable REKEY
 
 : UNREACHED ( -- )
    s" a token endpoint answering 503 is 503, the attempt kept" T-LABEL
-   503 FAIL-WITH
+   s" " 503 FAIL-WITH
    s" user:fay" s" sap-1" LINKED-AS 503 T=
    ANSWERING
    LINK-NAME$ SET$ STR:LEN 0 T=
@@ -790,11 +795,35 @@ variable BEFORE                     \ the server's refresh count before a case
    s" user:ivy" TOKEN-OF LINKED T=
    GOT$ KEPT @ VEC:BYTES T$= ;
 
+\ The key linked again, expired, while WAITER's renewal is held, which then
+\ answers 503: its asker is unavailable and WAITER alone renews the new link.
+: RELOOKED ( -- )
+   s" a waiter whose renewal's link was made again renews the new link"
+   T-LABEL
+   s" user:joy" s" sap-1" EXPIRED-LINKED
+   TEST-ISSUER:REFRESHES BEFORE !
+   0 ERRED-U !  503 FAILING atomic!  0 SEEN atomic!  0 RELEASED atomic!
+   ['] ASK ASKER TASK:ACTIVATE
+   [: SEEN atomic@ 0 > ;] TEST-WAIT:POLL
+   WAITER-COUNTED
+   ANSWERING
+   s" user:joy" s" sap-2" LINKED-AS 302 T=
+   s" user:joy" 3600 OAUTH-LINK-TEST:AGED
+   1 RELEASED atomic!
+   ASKER JOINED UNAVAILABLE T=
+   WAITER JOINED LINKED T=
+   WAITED-B @ VEC:BYTES OID$ s" sap-2" T$=
+   s" user:joy" TOKEN-OF LINKED T=
+   GOT$ WAITED-B @ VEC:BYTES T$=
+   s" the new link was renewed once" T-LABEL
+   SEEN atomic@ 1 T=
+   TEST-ISSUER:REFRESHES BEFORE @ 1+ T= ;
+
 : UNAVAILED ( -- )
    s" a refresh answered 503 is unavailable to the asker and its waiter"
    T-LABEL
    s" user:jon" s" sap-1" EXPIRED-LINKED
-   503 FAILING atomic!  0 SEEN atomic!  0 RELEASED atomic!
+   0 ERRED-U !  503 FAILING atomic!  0 SEEN atomic!  0 RELEASED atomic!
    ['] ASK ASKER TASK:ACTIVATE
    [: SEEN atomic@ 0 > ;] TEST-WAIT:POLL
    WAITER-COUNTED
@@ -815,6 +844,15 @@ variable BEFORE                     \ the server's refresh count before a case
    s" user:kim" TOKEN-OF ABSENT T=
    s" user:kim" LINK-FILE FS:FILE? TFALSE ;
 
+: INTERACTED ( -- )
+   s" a refresh answered interaction_required is absent and removes the file"
+   T-LABEL
+   s" user:ola" s" sap-1" EXPIRED-LINKED
+   s" interaction_required" 400 FAIL-WITH
+   s" user:ola" TOKEN-OF ABSENT T=
+   ANSWERING
+   s" user:ola" LINK-FILE FS:FILE? TFALSE ;
+
 CAP BUFFER: CODE-KEPT
 variable CODE-KEPT-U
 CAP BUFFER: RENEWED-FROM            \ the refresh token the log case renewed by
@@ -823,9 +861,8 @@ variable RENEWED-FROM-U
 : CODE-KEPT$ ( -- str ) CODE-KEPT CODE-KEPT-U @ >str ;
 : RENEWED-FROM$ ( -- str ) RENEWED-FROM RENEWED-FROM-U @ >str ;
 
-\ A stale link made, its code and verifier kept, then renewed, its token kept
-\ in KEPT; a forged code; then the renewed link aged and its refresh rejected
-\ with an answer that echoes the form.
+\ A link renewed, its token in KEPT; a forged code; a redeem, its code and
+\ verifier kept, and two refreshes, each answered with an echo of the form.
 : LOG-FLOW ( -- )
    30 TEST-ISSUER:LIFE!
    s" user:lee" s" sap-1" LINKED-AS 302 T=
@@ -840,19 +877,19 @@ variable RENEWED-FROM-U
    LINK-VALUE VERIFIER SECRET-LEN BYTE-COPY
    s" sap-3" AUTHORIZED
    CALLBACK$ s" code=" [char] & VALUE-AFTER CODE-KEPT COPY CODE-KEPT-U !
-   400 FAIL-WITH
+   s" invalid_grant" 400 FAIL-WITH
    SESSION-ID$ LINK-VALUE$ CALLED 400 s" link_failed" ANSWERED-AS
    ANSWERING
-   s" a refresh answered 401 with no invalid_grant is unavailable, link kept"
+   s" a refresh answered 401 invalid_client is unavailable, link kept"
    T-LABEL
    s" user:lee" 3600 OAUTH-LINK-TEST:AGED
-   401 FAIL-WITH
+   s" invalid_client" 401 FAIL-WITH
    s" user:lee" TOKEN-OF UNAVAILABLE T=
    ANSWERING
    s" user:lee" LINK-FILE FS:FILE? TTRUE
    s" a refresh the server rejects is absent and removes the file" T-LABEL
    s" user:lee" 3600 OAUTH-LINK-TEST:AGED
-   400 FAIL-WITH
+   s" invalid_grant" 400 FAIL-WITH
    s" user:lee" TOKEN-OF ABSENT T=
    ANSWERING
    SEEN atomic@ 1 T=
@@ -922,7 +959,7 @@ variable RENEWED-FROM-U
    [: LINK-START ;] E-HTTP-STATE TTHROWSQ
    SESSION-ID SIGNED-IN  OTHER-ID SIGNED-IN
    AUTHORIZES LINKS UNPROVEN DECLINED UNREDEEMED MALFORMED UNREACHED RENEWS
-   SHARED RELINKED UNAVAILED DROPS LOGGED
+   SHARED RELINKED RELOOKED UNAVAILED DROPS INTERACTED LOGGED
    RESTARTED ;
 
 T-RESET
