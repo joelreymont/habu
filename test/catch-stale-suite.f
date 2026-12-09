@@ -880,6 +880,61 @@ defer CS-NP ( a -- ^a )
       CS-CODE<
    s\" \"code\":\"E-MISMATCH\"" CS-CODE?  s" [ stale<R> stale<[ R -- R ]> --" CS-CODE?  CS-CODE-END ;
 
+SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
+: CS-SAME ( a a -- a ) drop ;
+: CS-SAMEO ( csopt<a> a -- csopt<a> ) drop ;
+: CS-SAMEOPT ( option<a> a -- option<a> ) drop ;
+: CS-IF-RUN if drop [: ;] then execute ;
+: CS-SAME-RUN [: ;] CS-SAME execute ;
+: CS-LOOP-RUN 0 ?do drop [: ;] loop execute ;
+: CS-EDGE-RUN 0 ?do i 0= if drop [: ;] then dup execute drop [: E-CS-BOOM throw ;] loop drop ;
+\ An input's quotation, and one a loop's back edge brings, may throw and leaves
+\ no cell intact whatever literal it is bound to; a literal the body pushes
+\ keeps what is known of it wherever the cell is proven to hold that value.
+: CS-SECTION-INPUTS ( -- )
+   s" quotation inputs bound to a literal" T-LABEL
+   s" I1 ( ^n -- n ) [: drop [: E-CS-BOOM throw ;] false CS-IF-RUN CS-TICK ;] catch drop @" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I2 ( ^n -- n ) [: drop [: E-CS-BOOM throw ;] CS-SAME-RUN CS-TICK ;] catch drop @" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I3 ( ^n -- n ) [: drop [: E-CS-BOOM throw ;] false [: if drop [: ;] then execute ;] execute CS-TICK ;] catch drop @" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I4 ( ^n -- n ) [: drop [: E-CS-BOOM throw ;] 0 CS-LOOP-RUN CS-TICK ;] catch drop @" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I5 ( ^n -- n ) [: drop [: ;] 2 CS-EDGE-RUN CS-TICK ;] catch drop @" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I6 ( -- n ) CATCH--STALE--TEST-CSOPT:NONE 2 0 do i 0= if drop [: ;] CATCH--STALE--TEST-CSOPT:SOME then MATCH csopt none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH drop [: E-CS-BOOM throw ;] CATCH--STALE--TEST-CSOPT:SOME loop drop 0" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I7 {: u :} CATCH--STALE--TEST-CSOPT:NONE 0 begin {: i:n :} [: ;] CS-SAMEO MATCH csopt none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH drop u CATCH--STALE--TEST-CSOPT:SOME i 1 + dup 2 >= until 2drop 0" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I8 ( -- n ) CATCH--STALE--TEST-CSOPT:NONE 0 begin {: i:n :} [: ;] CS-SAMEO MATCH csopt none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH drop [: E-CS-BOOM throw ;] CATCH--STALE--TEST-CSOPT:SOME i 1 + dup 2 >= until 2drop 0" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I9 {: u :} CATCH--STALE--TEST-CSOPT:NONE [: ;] CS-SAMEO drop u CATCH--STALE--TEST-CSOPT:SOME [: ;] CS-SAMEO MATCH csopt none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I10 {: u :} CATCH--STALE--TEST-CSOPT:NONE 2 0 do [: ;] CS-SAMEO MATCH csopt none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH drop u CATCH--STALE--TEST-CSOPT:SOME loop drop 0" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I11 {: u :} OPTION:NONE 2 0 do [: ;] CS-SAMEOPT MATCH option none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH drop u OPTION:SOME loop drop 0" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I12 {: u :} CATCH--STALE--TEST-CSOPT:NONE 2 0 do i 0= if drop [: ;] CATCH--STALE--TEST-CSOPT:SOME then MATCH csopt none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH drop u CATCH--STALE--TEST-CSOPT:SOME loop drop 0" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I13 ( [ -- ] -- n ) {: u :} CATCH--STALE--TEST-CSOPT:NONE 2 0 do [: ;] CS-SAMEO MATCH csopt none OF 0 ENDOF some OF {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @ ENDOF ;MATCH drop u CATCH--STALE--TEST-CSOPT:SOME loop drop 0" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ the literal's own cell, moved by stack words, a local or the return stack
+   s" I14 ( -- n ) 7 [: ;] swap drop dup drop {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" I15 ( -- n ) [: ;] >r 7 r> swap drop {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" I16 ( -- n ) [: drop CS-TICK ;] {: q :} CS-TICK2 q catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ two literals joined: what both guarantee
+   s" I17 ( bool -- n ) if [: ;] else [: CS-TICK drop ;] then {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a call's output that passes its first input through, pushed in either order
+   s" I18 ( -- n ) [: ;] [: E-CS-BOOM throw ;] CS-SAME {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" I19 ( -- n ) [: E-CS-BOOM throw ;] [: ;] swap CS-SAME {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T= ;
+
 : RUN ( -- )
    T-RESET
    CS-SECTION-REPRODUCERS
@@ -898,6 +953,7 @@ defer CS-NP ( a -- ^a )
    CS-SECTION-LEFT
    CS-SECTION-CELLS
    CS-SECTION-OPEN
+   CS-SECTION-INPUTS
    CS-SECTION-IMAGE
    T-REPORT ;
 
