@@ -1774,8 +1774,9 @@ STRUCTURE reader DERIVE addr
 : ROWS-TEST ( ^plan ^origin -- ^rel ) ORIGIN-WHERE @ U-COLUMN ;
 
 \ Adds c, the source's `rows` c by ROWS-TEST, and d where the source has
-\ `scope` and held is false, under u to where: held, the row's subject is
-\ one an in-scope read holds, which makes d true.
+\ `scope` and held is false, under u to where: held, the row's subject, or
+\ its value at a column its `follows` lists, is one an in-scope read holds,
+\ which makes d true.
 : +ROWS-OK ( ^plan ^source ^rel nullable<clause> bool -- )
    {: plan src:^ c:^ w:nullable<clause> held:bool :}
    w MATCH nullable
@@ -1800,18 +1801,22 @@ STRUCTURE reader DERIVE addr
    it NULL-PTR <> if plan it recs READER-OF
    else plan triple recs NEW-READER then ;
 
-\ Whether rd, the branch reader of union item it, NULL-PTR for none, is
-\ HELD-READ? of the relation its item's step joins it to.
+\ Whether rd, the branch reader of union item it, NULL-PTR for none, reads
+\ rows in scope by the relation its item's step joins it to: HELD-READ? of
+\ it, or a read of a source with `scope` that is HELD-FOLLOWS? of it, as
+\ SCOPED-SUBJECT? rules on the triple path.
 : BRANCH-HELD? ( ^plan ^item ^reader -- bool )
    {: plan it:^ rd:^ :}
    it NULL-PTR = if false exit then
    it ITEM-GROUP @ MATCH nullable none OF false exit ENDOF some OF ENDOF
    ;MATCH {: g:^ :}
-   plan rd g HELD-READ? ;
+   plan rd g HELD-READ? if true exit then
+   plan rd READER-RECS @ SCOPED? 0= if false exit then
+   plan rd g HELD-FOLLOWS? ;
 
 \ Branch r, its own relation, of the triple over one source's records, room
 \ for n more bindings; rows: `rows` F, keyed IN matched. A branch whose
-\ subject BRANCH-HELD? holds of reads its rows without testing d.
+\ reader BRANCH-HELD? holds of reads its rows without testing d.
 : SOURCE-BRANCH
    ( ^plan n ^item ^VEC:vector<n> ^relation bool ^rel n -- )
    {: plan triple:n it:^ recs:^ r:^ rows:bool c:^ more:n :}

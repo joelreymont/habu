@@ -3036,6 +3036,34 @@ private
    s" (SELECT u.id AS c1, u.b AS c2, u.a AS c3 FROM k.pair_rows AS u WHERE u.ok AND u.scope) AS t2 "
    STR:COUNT-SUB 1 T= ;
 
+\ Sources with `scope`, each its subject the unique column id: rdf:type
+\ urn:T of k.node_rows; rdf:subject of k.fact_rows, its object column s,
+\ which its `follows` lists; and urn:link of k.link_rows, its object column
+\ t, which no `follows` lists.
+: FOLLOWS-UNION-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.link_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"t\", \"shape\": \"id\"}}]}" ;
+
+\ A union branch whose variable at a column its `follows` lists an
+\ in-scope read of the union's group holds as a subject reads F where c is
+\ true; a branch reading it at a column no `follows` lists, and an
+\ OPTIONAL's branch, test d.
+: TEST-SCOPE-FOLLOWS-UNION ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union branch of a held variable at a follows column tests no scope"
+   T-LABEL
+   s" SELECT ?st WHERE { ?m a <urn:T> . ?st ?p ?m }"
+   FOLLOWS-UNION-STORE al PAIR-SQL {: a:str :}
+   a s" (u.ok AND u.id IS NOT NULL AND u.s IS NOT NULL) FROM k.fact_rows AS u "
+   STR:COUNT-SUB 1 T=
+   s" a union branch at a column no follows lists tests its scope" T-LABEL
+   a s" (u.ok AND u.scope AND u.id IS NOT NULL AND u.t IS NOT NULL) FROM k.link_rows AS u)"
+   STR:COUNT-SUB 1 T=
+   s" an OPTIONAL's union branch at a follows column tests its scope" T-LABEL
+   s" SELECT ?st WHERE { ?m a <urn:T> OPTIONAL { ?st ?p ?m } }"
+   FOLLOWS-UNION-STORE al PAIR-SQL
+   s" CROSS JOIN k.fact_rows AS u WHERE u.ok AND u.scope AND "
+   STR:COUNT-SUB 1 T= ;
+
 
 \ urn:a of k.t, `rows`, its subject column id and its object column ID.
 : TWO-SPELLINGS-STORE ( -- str )
@@ -8024,6 +8052,7 @@ private
    [: TEST-SCOPE-UNION ;] ARENA:WITH
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS ;] ARENA:WITH
+   [: TEST-SCOPE-FOLLOWS-UNION ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
    [: TEST-REST-MET ;] ARENA:WITH
