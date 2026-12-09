@@ -2906,7 +2906,7 @@ INSTALL-FOLD
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
-   plan plan PLAN-SCOPE @ SET-OUTER
+   plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
    plan PLAN-HOME @ {: was-home:^ :}
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.
    plan ROW-FREE? if plan PLAN-CTES @
@@ -2924,7 +2924,7 @@ INSTALL-FOLD
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
    plan POP-LEVEL
-   plan outer SET-OUTER was-home plan PLAN-HOME !
+   plan outer binders base POP-OUTER was-home plan PLAN-HOME !
    plan PLAN-UNJOINED @ {: holds:bool :}
    \ PostgreSQL plans nothing of an EXISTS written as true or false.
    r RELATION-EMPTY? if

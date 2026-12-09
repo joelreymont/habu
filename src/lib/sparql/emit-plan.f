@@ -776,6 +776,23 @@ ENUM folding
 \ takes a region and a slot per variable.
 16 constant WALK-MOST
 
+\ A binding of the substitution: below is its variable's next binder down,
+\ 0 for none; always where it or one below binds on every row.
+STRUCTURE binder DERIVE addr
+   FIELD bound ^binding
+   FIELD below u32
+   FIELD always bool
+;STRUCTURE
+
+\ The substitution's bindings by variable, newest on top, in a region of its
+\ own that ends with the last binder.
+STRUCTURE substitution DERIVE addr
+   FIELD region ^region
+   FIELD binders ^VEC:vector<binder>  \ numbered from 1
+   FIELD tops ^VEC:vector<u32>  \ by variable: its newest binder, 0 for none
+   FIELD base n  \ binders numbered up to it lie under another's: hidden
+;STRUCTURE
+
 \ How a value's later reads count, in the work arena meanwhile: conjuncts not
 \ counted, the item they count once from or -1, FILTERs counted in full there.
 STRUCTURE later DERIVE addr
@@ -840,8 +857,7 @@ STRUCTURE plan DERIVE addr
    FIELD unjoined bool
    FIELD scope nullable<layer>
    FIELD outer nullable<layer>  \ the substitution, none outside EXISTS
-   \ By variable, whether the substitution binds it always; set with outer.
-   FIELD substituted ^VEC:vector<bool>
+   FIELD substitution nullable<substitution>  \ outer's, none with no binder
    FIELD folding folding
    FIELD finders nullable<finder>  \ those given back, newest first
    \ An alias of the solution a volatile EXISTS is tested over, set while its

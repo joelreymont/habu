@@ -1844,14 +1844,41 @@ private
       ENDOF
    ;MATCH ;
 
-\ Variable n's binding in the scope, none where no layer binds it; the
-\ first layer binding it gives LAYER-BINDING's.
+\ Binder n's binding JOINED onto those of the visible binders under it,
+\ lowest first, as LAYER-BINDING joins a layer's onto its under's.
+: BINDER-BINDING ( ^plan ^substitution n bool -- ^binding )
+   {: plan s:^ t:n merges:bool :}
+   s SUBSTITUTION-BINDERS @ t 1- VEC:AT {: x:^ :}
+   x BINDER-BELOW @ {: d:n :}
+   d s SUBSTITUTION-BASE @ > if
+      plan plan s d merges RECURSE x BINDER-BOUND @ merges JOINED
+   else x BINDER-BOUND @ then ;
+
+\ SCOPE-BINDING of variable n in the substitution, through its binders.
+: OUTER-BINDING ( ^plan n bool -- nullable<binding> )
+   {: plan var:n merges:bool :}
+   plan PLAN-SUBSTITUTION @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: s:^ :}
+         s SUBSTITUTION-TOPS @ {: tops:^ :}
+         var tops VEC:COUNT < if tops var VEC:AT @ else 0 then {: t:n :}
+         t s SUBSTITUTION-BASE @ > if
+            plan s t merges BINDER-BINDING NULLABLE:SOME
+         else NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
+
+\ Variable n's binding in the scope, none where no layer binds it: the first
+\ layer binding it gives LAYER-BINDING's, the substitution OUTER-BINDING's.
 : SCOPE-BINDING ( ^plan nullable<layer> n bool -- nullable<binding> )
    {: plan scope var:n merges:bool :}
    scope begin
       MATCH nullable
          none OF NULLABLE:NONE false ENDOF
          some OF {: l:^ :}
+            l NULLABLE:SOME plan PLAN-OUTER @ = if
+               plan var merges OUTER-BINDING exit
+            then
             l LAYER-BINDINGS @ {: bs:^ :}
             plan bs var FIND-PLACE {: k:n :}
             k -1 > if
@@ -1870,38 +1897,109 @@ private
 : BOUND-IN ( ^plan nullable<layer> n -- nullable<binding> )
    false SCOPE-BINDING ;
 
-\ Marks each variable the list binds always.
-: +ALWAYS ( ^VEC:vector<binding> ^VEC:vector<bool> -- )
-   {: list:^ bound:^ :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT {: b:^ :}
-      b BINDING-ALWAYS? if
-         true bound b BINDING-VAR @ VEC:AT !
-      then
-   loop ;
+\ Pushes scope's layers down to stop, lowest first; a variable's lowest
+\ layer gives only its first binding there, a later one only its always.
+: +LAYERS ( ^plan nullable<layer> nullable<layer> -- )
+   {: plan scope stop :}
+   scope stop = if exit then
+   scope MATCH nullable
+      none OF ENDOF
+      some OF {: l:^ :}
+         plan l LAYER-UNDER @ stop RECURSE
+         l LAYER-BINDINGS @ {: bs:^ :}
+         bs VEC:COUNT 0= if exit then
+         plan PLAN-SUBSTITUTION @ MATCH nullable
+            none OF
+               plan OWN-REGION {: rg:^ :} rg REGION-ALLOCATOR {: al:^ :}
+               al [type] substitution ALLOC:NEW {: s:^ :}
+               rg s SUBSTITUTION-REGION !
+               al 0 [type] binder VEC:NEW s SUBSTITUTION-BINDERS !
+               al plan PLAN-VARIABLES @ VEC:COUNT [type] u32 VEC:NEW
+               s SUBSTITUTION-TOPS !  0 s SUBSTITUTION-BASE !
+               s NULLABLE:SOME plan PLAN-SUBSTITUTION ! s
+            ENDOF
+            some OF ENDOF
+         ;MATCH {: s:^ :}
+         s SUBSTITUTION-BINDERS @ {: xs:^ :} s SUBSTITUTION-TOPS @ {: tops:^ :}
+         s SUBSTITUTION-BASE @ {: base:n :} xs VEC:COUNT {: start:n :}
+         bs VEC:COUNT 0 ?do
+            bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: v:n :}
+            v tops VEC:COUNT >= if tops v 1+ VEC:RESIZE then
+            tops v VEC:AT {: top:^ :} top @ {: t:n :}
+            t base > {: seen:bool :}
+            seen if xs t 1- VEC:AT BINDER-ALWAYS @ else false then
+            o BINDING-ALWAYS? or {: always:bool :}
+            seen t start > and if xs t 1- VEC:AT BINDER-BELOW @ base <=
+            else false then
+            if always xs t 1- VEC:AT BINDER-ALWAYS !
+            else
+               xs VEC:PUSH {: x:^ :}
+               o x BINDER-BOUND ! t >U32 x BINDER-BELOW !
+               always x BINDER-ALWAYS !
+               xs VEC:COUNT >U32 top !
+            then
+         loop
+      ENDOF
+   ;MATCH ;
 
-\ Makes outer the substitution, marking each variable a layer of it binds
-\ always; an inner layer's binding is always where an outer one is.
-: SET-OUTER ( ^plan nullable<layer> -- )
-   {: plan outer :}
-   plan PLAN-SUBSTITUTED @ {: subst:^ :}
-   subst 0 VEC:RESIZE
-   subst plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
-   outer begin
-      MATCH nullable
-         none OF NULLABLE:NONE false ENDOF
-         some OF dup LAYER-BINDINGS @ subst +ALWAYS LAYER-UNDER @ true ENDOF
+\ Makes scope the substitution, answering POP-OUTER's mark and base: a
+\ scope over it adds its layer; another hides every binder, adds its chain.
+: PUSH-OUTER ( ^plan nullable<layer> -- n n )
+   {: plan scope :}
+   plan PLAN-OUTER @ {: outer :}
+   plan PLAN-SUBSTITUTION @ MATCH nullable
+      none OF 0 0 ENDOF
+      some OF {: s:^ :}
+         s SUBSTITUTION-BINDERS @ VEC:COUNT s SUBSTITUTION-BASE @
+      ENDOF
+   ;MATCH {: mark:n base:n :}
+   scope MATCH nullable
+      none OF false ENDOF
+      some OF LAYER-UNDER @ outer = ENDOF
+   ;MATCH {: stacked:bool :}
+   stacked 0= if
+      plan PLAN-SUBSTITUTION @ MATCH nullable
+         none OF ENDOF
+         some OF mark swap SUBSTITUTION-BASE ! ENDOF
       ;MATCH
-   while repeat drop
-   outer plan PLAN-OUTER ! ;
+   then
+   plan scope stacked if outer else NULLABLE:NONE then +LAYERS
+   scope plan PLAN-OUTER !  mark base ;
 
-\ Whether the substitution binds variable n on every row: SPARQL 18.6 makes
-\ it a constant of the group, not one of its variables. False for a variable
-\ made since the substitution was set.
+\ Makes outer the substitution again, mark and base PUSH-OUTER's answer.
+: POP-OUTER ( ^plan nullable<layer> n n -- )
+   {: plan outer mark:n base:n :}
+   outer plan PLAN-OUTER !
+   plan PLAN-SUBSTITUTION @ MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: s:^ :}
+   mark 0= if
+      s SUBSTITUTION-REGION @ END-REGION
+      NULLABLE:NONE plan PLAN-SUBSTITUTION ! exit
+   then
+   s SUBSTITUTION-BINDERS @ {: xs:^ :} s SUBSTITUTION-TOPS @ {: tops:^ :}
+   xs VEC:COUNT {: count:n :}
+   count mark - 0 ?do
+      xs count 1- i - VEC:AT {: x:^ :}
+      x BINDER-BELOW @ tops x BINDER-BOUND @ BINDING-VAR @ VEC:AT !
+   loop
+   xs mark VEC:RESIZE  base s SUBSTITUTION-BASE ! ;
+
+\ Whether the substitution binds variable n on every row, as when pushed:
+\ SPARQL 18.6 makes it a constant of the group, not one of its variables.
 : SUBSTITUTED? ( ^plan n -- bool )
    {: plan var:n :}
-   plan PLAN-SUBSTITUTED @ {: subst:^ :}
-   var subst VEC:COUNT < if subst var VEC:AT @ else false then ;
+   plan PLAN-SUBSTITUTION @ MATCH nullable
+      none OF false ENDOF
+      some OF {: s:^ :}
+         s SUBSTITUTION-TOPS @ {: tops:^ :}
+         var tops VEC:COUNT < if tops var VEC:AT @ else 0 then {: t:n :}
+         t s SUBSTITUTION-BASE @ > if
+            s SUBSTITUTION-BINDERS @ t 1- VEC:AT BINDER-ALWAYS @
+         else false then
+      ENDOF
+   ;MATCH ;
 
 \ Joins o into the scope, its condition to where unless that is none; an
 \ OPTIONAL's ON drops no row of the scope. k is o's variable's FIND-VAR there.

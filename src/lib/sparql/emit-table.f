@@ -1441,25 +1441,13 @@ STRUCTURE chain DERIVE addr
       ^VEC:vector<bool> -- str )
    NULLABLE:NONE false false false false JOIN-LATERAL ;
 
-\ Whether the bindings hold the variable of one of cols.
-: HOLDS-ANY? ( ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
-   {: bs:^ cols:^ :}
-   cols VEC:COUNT 0 ?do
-      bs cols i VEC:AT BINDING-VAR @ FIND-VAR -1 > if true unloop exit then
-   loop false ;
-
-\ Whether a layer of the substitution binds the variable of one of cols.
+\ Whether the substitution binds the variable of one of cols.
 : OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
    {: plan cols:^ :}
-   plan PLAN-OUTER @ begin
-      MATCH nullable
-         none OF NULLABLE:NONE false ENDOF
-         some OF {: l:^ :}
-            l LAYER-BINDINGS @ cols HOLDS-ANY? if true exit then
-            l LAYER-UNDER @ true
-         ENDOF
-      ;MATCH
-   while repeat drop false ;
+   cols VEC:COUNT 0 ?do
+      plan plan PLAN-OUTER @ cols i VEC:AT BINDING-VAR @ BOUND-IN
+      NULLABLE:SOME? if true unloop exit then
+   loop false ;
 
 \ The derived table's rows whose columns meet the substitution; t itself
 \ where the substitution binds no column's variable, so +OUTER meets none.

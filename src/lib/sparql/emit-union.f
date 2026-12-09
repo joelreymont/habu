@@ -1297,11 +1297,12 @@ STRUCTURE from-run DERIVE addr
    kept if plan cols group MET-LAYER else NULLABLE:NONE then {: met :}
    plan PLAN-OUTER @ {: outer :}
    joined met NULLABLE:SOME? or {: moved:bool :}
-   moved if plan joined if NULLABLE:NONE else met then SET-OUTER then
+   moved if plan joined if NULLABLE:NONE else met then PUSH-OUTER else 0 0 then
+   {: binders:n base:n :}
    plan NEW-SQL {: t:^ :}
    plan t it cols rows +UNION-OF {: many:bool :}
    it ITEM-READS @ {: reads:n :}
-   moved if plan outer SET-OUTER then
+   moved if plan outer binders base POP-OUTER then
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met joined
    kept many rows JOIN-LATERAL drop ;
 

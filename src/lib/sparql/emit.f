@@ -654,7 +654,7 @@ private
    al 0 [type] ^item VEC:NEW plan PLAN-AFTER-SLICE !
    al 0 [type] merged VEC:NEW plan PLAN-MERGES !
    al 0 [type] n VEC:NEW plan PLAN-LINKS !  0 plan PLAN-STAMP !
-   al 0 [type] bool VEC:NEW plan PLAN-SUBSTITUTED !
+   NULLABLE:NONE plan PLAN-SUBSTITUTION !
    INDEXES plan PLAN-FRESH !  NULLABLE:NONE plan PLAN-LATER !
    al NEW-CURSORS plan PLAN-CURSORS !
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !  -1 plan PLAN-WHOLE !
