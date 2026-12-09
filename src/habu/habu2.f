@@ -81,6 +81,7 @@ public
 variable LMARK      \ declare one DATA cell as holding a region address
 variable LPTRMARK   \ declare one DATA cell as holding a DATA pointer
 variable LSCRATCHMARK \ declare one DATA cell as a scratch pointer, saved as null
+variable LROOM      \ make room for more declarations in one cell's table
 
 ;package
 
@@ -1493,14 +1494,17 @@ package RELOC-EMIT
 public
 
 \ Saves x0-x17, all MARK writes: its callers are mid-handler or mid-word.
+\ SP+192 holds the entries the table must hold on return; SP+200 is zero for a
+\ declaration and nonzero for a request for room, whose count is the saved x10.
 : MARK-SAVE ( -- )
-   SP SP 192 SUBI,
+   SP SP 208 SUBI,
    18 0 ?do i SP i cells STR, loop
+   31 SP 200 STR,
    16 DATA-VA LIT64,  16 SP 184 STR, ;
 
 : MARK-RESTORE ( -- )
    18 0 ?do i SP i cells LDR, loop
-   SP SP 192 ADDI, RET, ;
+   SP SP 208 ADDI, RET, ;
 
 \ x16 = the table's base from SP+184: DATA-VA, never a task's x20, or the open
 \ image's base for a cell inside it. SYS, clobbers x16: reload after each.
@@ -1568,16 +1572,18 @@ public
 
 \ Build a replacement solely from the ordered entries. It is complete before the
 \ old index is unmapped; failure leaves authoritative entries/header untouched.
-\ Existing duplicate keys retain their first ordinal.
+\ Existing duplicate keys retain their first ordinal. Its slots hold the SP+192
+\ entries at half load.
 \ Stack scratch: 144 new slots, 152 new map, 160 incoming key, 168 old map.
-: INDEX-BUILD ( label label label -- ) {: lookup:label full:label bad:label :}
+: INDEX-BUILD ( label label label -- ) {: resume:label full:label bad:label :}
    LBL LBL LBL LBL LBL LBL LBL LBL LBL
    {: size:label sized:label mapped:label entries:label hole:label next:label
       built:label publish:label released:label :}
    8 SP 168 STR, 12 SP 160 STR,
-   7 ADDRESS-CELLS:INDEX-MAX-SLOTS 2 / 1- LIT64,
-   13 7 CMP, C-HI full BCOND,
-   7 13 1 ADDI, 7 7 1 LSLI, 10 2 MOVZ,
+   6 SP 192 LDR,
+   7 ADDRESS-CELLS:INDEX-MAX-SLOTS 2 / LIT64,
+   6 7 CMP, C-HI full BCOND,
+   7 6 1 LSLI, 10 2 MOVZ,
    size LBL, 10 7 CMP, C-CS sized BCOND,
       6 ADDRESS-CELLS:INDEX-MAX-SLOTS 2 / LIT64,
       10 6 CMP, C-HI full BCOND,
@@ -1617,7 +1623,7 @@ public
    8 SP 152 LDR, 8 16 ADDRESS-CELLS:INDEX-CELL STR,
    12 SP 160 LDR,
    MARK-ENTRIES
-   lookup B, ;
+   resume B, ;
 
 \ The entry was written and every fallible allocation/release is over. Publish
 \ its derived entry and finally the live count while still holding the mutex.
@@ -1635,13 +1641,19 @@ public
    {: common:label lookup:label full:label band:label kind:label
       ret:label shape:label mapped:label ready:label grow:label copy:label
       copied:label publish:label rebuild:label hit:label missing:label :}
-   LBL {: end:label :}
+   LBL LBL LBL LBL LBL LBL LBL
+   LBL LBL
+   {: end:label one:label inband:label store:label room:label resume:label
+      double:label held:label done:label :}
    s" (MARK)" LMARK LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LMARK LABEL@ LBL, MARK-SAVE
    15 0 MOVZ, common B,
    LSCRATCHMARK LABEL@ LBL, MARK-SAVE
    15 RELOC:XTCELL-DATA-TAG RELOC:XTCELL-SCRATCH-TAG or LIT64,
    common B,
+   \ x9 = a cell of the table, x10 = the entries to make room for.
+   LROOM LABEL@ LBL, MARK-SAVE
+   14 1 MOVZ, 14 SP 200 STR, common B,
    LPTRMARK LABEL@ LBL, MARK-SAVE
    15 RELOC:XTCELL-DATA-TAG LIT64,
    \ x9 = the cell, unchanged on return; x15 = its kind.
@@ -1655,8 +1667,16 @@ public
    MARK-HEADER
    \ A cell outside DATA and the open image stops the process: a dropped entry
    \ would leave a stale address in a saved image.
+   \ A request makes no room for a count, read unsigned, of more cells than the data space holds from its cell on: no allot of that many cells succeeds, so no mark could use the room.
    12 9 16 SUB,
+   6 SP 200 LDR, 6 held CBZ,
+      6 DATA-SIZE LIT64, 12 6 CMP, C-HI done BCOND,
+      6 6 12 SUB, 6 6 3 LSRI,
+      7 SP 80 LDR, 7 6 CMP, C-HI done BCOND,
+      inband B,
+   held LBL,
    6 RELOC:XTCELL-OFF-MAX LIT64, 12 6 CMP, C-HI band BCOND,
+   inband LBL,
    MARK-LOCK
    6 4 ADDRESS-CELLS:MAGIC-FIELD LDR,
    7 ADDRESS-CELLS:MAGIC LIT64, 6 7 CMP, C-NE shape BCOND,
@@ -1676,6 +1696,15 @@ public
    6 $7FFFFFFFFFFFFFFF LIT64, 6 6 5 SUB, 6 6 3 LSRI,
    10 6 CMP, C-HI shape BCOND,
    ready LBL,
+   \ A declaration wants one more entry than the table holds, a request its count more.
+   6 1 MOVZ,
+   7 SP 200 LDR, 7 one CBZ,
+      6 SP 80 LDR,
+      7 ADDRESS-CELLS:MAX-ENTRIES LIT64, 7 7 13 SUB,
+      6 7 CMP, C-HI full BCOND,
+   one LBL,
+   6 13 6 ADD, 6 SP 192 STR,
+   7 SP 200 LDR, 7 room CBNZ,
    8 16 ADDRESS-CELLS:INDEX-CELL LDR, 8 rebuild CBZ,
    shape INDEX-SHAPE
    7 8 ADDRESS-CELLS:INDEX-COUNT LDR,
@@ -1694,16 +1723,34 @@ public
       11 SP 176 STR,
       10 4 ADDRESS-CELLS:CAP-FIELD LDR,
       13 10 CMP, C-EQ grow BCOND,
+   store LBL,
       6 13 3 LSLI, 6 5 6 ADD, 7 12 15 ORR, 7 6 0 STR,
       MARK-COMMIT-INDEX ret B,
+   \ Returns once the entries and the index both hold the SP+192 entries; a
+   \ growth or a rebuild comes back here, and neither is asked for twice.
+   room LBL,
+      10 4 ADDRESS-CELLS:CAP-FIELD LDR,
+      6 SP 192 LDR, 6 10 CMP, C-HI grow BCOND,
+      8 16 ADDRESS-CELLS:INDEX-CELL LDR, 8 rebuild CBZ,
+      shape INDEX-SHAPE
+      7 8 ADDRESS-CELLS:INDEX-COUNT LDR,
+      7 13 CMP, C-NE rebuild BCOND,
+      6 SP 192 LDR, 7 10 1 LSRI, 6 7 CMP, C-HI rebuild BCOND,
+      ret B,
    rebuild LBL,
-      lookup full shape INDEX-BUILD
+      resume full shape INDEX-BUILD
+   resume LBL,
+      6 SP 200 LDR, 6 room CBNZ, lookup B,
    grow LBL,
-      \ Overflow checks precede doubling and the byte product. mmap and copying
-      \ complete before publication; failure preserves the old header and entries.
+      \ Doubles x10, the capacity, until it holds the SP+192 entries. Overflow
+      \ checks precede doubling and the byte product. mmap and copying complete
+      \ before publication; failure preserves the old header and entries.
+      6 SP 192 LDR,
+   double LBL,
       7 ADDRESS-CELLS:MAX-ENTRIES 2 / LIT64,
       10 7 CMP, C-HI full BCOND,
-      10 10 1 LSLI, 10 SP 144 STR,
+      10 10 1 LSLI, 10 6 CMP, C-CC double BCOND,
+      10 SP 144 STR,
       0 0 MOVZ, 1 10 3 LSLI, 2 3 MOVZ,
       3 MAP-ANON-PRIVATE LIT64, 4 0 MOVN, 5 0 MOVZ,
       NR-MMAP SYS, C-CS full BCOND,
@@ -1733,11 +1780,10 @@ public
       MARK-HEADER
    commit LBL,
       5 SP 152 LDR, 10 SP 144 LDR,
-      6 13 3 LSLI, 6 5 6 ADD, 7 12 15 ORR, 7 6 0 STR,
       5 4 ADDRESS-CELLS:BASE-FIELD STR,
       10 4 ADDRESS-CELLS:CAP-FIELD STR,
       11 1 MOVZ, 11 4 ADDRESS-CELLS:MODE-FIELD STR,
-      MARK-COMMIT-INDEX ret B,
+      6 SP 200 LDR, 6 room CBNZ, store B,
    full LBL,
       \ Every branch here leaves the header, entries and index whole, so the throw is
       \ safe to catch.
@@ -1749,7 +1795,8 @@ public
       s" E-XTBAND habu: address cell out of range" EXIT-STATUS:ADDRESS-CELL CRASH:DIE-LINE,
    kind A64ICODE:LBL,
       s" E-XTKIND habu: address cell kind mismatch" EXIT-STATUS:ADDRESS-CELL CRASH:DIE-LINE,
-   ret A64ICODE:LBL, MARK-UNLOCK MARK-RESTORE
+   ret A64ICODE:LBL, MARK-UNLOCK
+   done A64ICODE:LBL, MARK-RESTORE
    end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 
 : BPTRCELLMARK ( -- )
@@ -1759,6 +1806,15 @@ public
 : BSCRATCHCELLMARK ( -- )
    A G-POP
    LSCRATCHMARK LABEL@ BL, ;
+
+\ cell-mark-room ( ^a n -- ): the table that holds the cell ^a takes n more
+\ declarations without growing, or throws E-XTCELL-GROW with its entries as
+\ they were. Nothing holds the room: a declaration made since uses it. A
+\ count the data space cannot hold from ^a on, a negative one too, asks for
+\ none.
+: BCELLMARKROOM ( -- )
+   B G-POP  A G-POP
+   LROOM LABEL@ BL, ;
 
 \ While a build writes an image, a store into this engine's header goes to the
 \ same offset in the image, and marks the cell: its address goes to the cell
@@ -2124,7 +2180,8 @@ package LABELS
    LBL EM-DEF-OCC:LBEFORE !  LBL EM-DEF-OCC:LAFTER !  LBL EM-DEF-OCC:LMATCH !
    LBL EM-DEF-OCC:LRECLAIM !
    LBL EM-DEF-OCC:LREWIND-CP !  LBL EM-DEF-OCC:LREWIND-NDICT !
-   LBL RELOC-EMIT:LMARK !  LBL RELOC-EMIT:LPTRMARK !  LBL RELOC-EMIT:LSCRATCHMARK ! ;
+   LBL RELOC-EMIT:LMARK !  LBL RELOC-EMIT:LPTRMARK !  LBL RELOC-EMIT:LSCRATCHMARK !
+   LBL RELOC-EMIT:LROOM ! ;
 
 : CONTROL ( -- )
    LBL KWDATA:LKWTRUSTDECL !  LBL KWDATA:LKWTRUSTRAW !
@@ -2259,6 +2316,7 @@ package ENGINE-EMIT
    s" xt!" ['] RELOC-EMIT:BXTSTORE FPRIM
    s" ptr-cell-mark" ['] RELOC-EMIT:BPTRCELLMARK FPRIM
    s" scratch-cell-mark" ['] RELOC-EMIT:BSCRATCHCELLMARK FPRIM
+   s" cell-mark-room" ['] RELOC-EMIT:BCELLMARKROOM FPRIM
    s" ptr-cell!" ['] RELOC-EMIT:BPTRCELLSTORE FPRIM
    s" sample-signal" ['] BSAMPLE-SIGNAL FPRIM-L
    EMIT-FP-PRIMS

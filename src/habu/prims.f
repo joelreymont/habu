@@ -465,6 +465,9 @@ EPRIM: !          PE-A PE-IN PE-PTR-A PE-IN EPRIM;
 EPPRIM: BOOT xt!        PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI ECLOSE-PRIVATE
 EPPRIM: BOOT ptr-cell-mark PE-PTR-A PE-IN ECLOSE-PRIVATE
 EPPRIM: BOOT scratch-cell-mark PE-PTR-A PE-IN ECLOSE-PRIVATE
+\ cell-mark-room makes room in the table that holds the cell for n more
+\ declarations, or throws E-XTCELL-GROW.
+EPPRIM: BOOT cell-mark-room PE-PTR-A PE-IN PE-N PE-IN ECLOSE-PRIVATE
 \ ptr-cell! is xt!'s store for a cell that holds a DATA pointer: it writes the
 \ value and declares the cell as ptr-cell-mark declares it.
 EPPRIM: BOOT ptr-cell!  PE-A PE-IN PE-PTR-A PE-IN EFIXED-ABI ECLOSE-PRIVATE

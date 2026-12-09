@@ -2611,9 +2611,14 @@ private
 \ by its DATA offset: a slot holds the row's ordinal + 1, 0 when empty.
 variable MARK-CELL
 : MARK-LBL ( -- label ) MARK-CELL @ >LABEL ;
+\ (MARK)'s entry for a request for room.
+variable ROOM-CELL
+: ROOM-LBL ( -- label ) ROOM-CELL @ >LABEL ;
 
 \ (MARK)'s frame: the key (the cell's offset), its kind, a new mapping, its cells
-\ and bytes, the index replaced, the rows indexed, the bucket, the table's base.
+\ and bytes, the index replaced, the rows indexed, the bucket, the table's base,
+\ the rows the table must hold on return (a request's count until the rows are
+\ read), and nonzero for a request for room.
 0 constant MARK-KEY
 8 constant MARK-KIND
 16 constant MARK-NEW
@@ -2623,7 +2628,9 @@ variable MARK-CELL
 48 constant MARK-ROW
 56 constant MARK-BUCKET
 64 constant MARK-BASE
-72 constant MARK-FRAME
+72 constant MARK-NEED
+80 constant MARK-ROOM
+88 constant MARK-FRAME
 
 \ r11 = the table's header; a syscall clobbers r11.
 : MARK-HEADER, ( -- )
@@ -2710,15 +2717,14 @@ variable MARK-CELL
       RCX ASM-SINK ENC-INC  RCX R11 ASM-SINK ENC-AND-RR
       R10 ASM-SINK ENC-DEC  probe JMP, ;
 
-\ MARK-CAP = the least power of two over 1 that holds r8 rows and one more at
-\ half load.
+\ MARK-CAP = the least power of two over 1 that holds MARK-NEED rows at half
+\ load.
 : INDEX-SIZE, ( label -- ) {: full:label :}
    X64CODE:LBL X64CODE:LBL {: size:label sized:label :}
-   RAX ADDRESS-CELLS:INDEX-MAX-SLOTS 2 / 1- IMM64,
-   R8 RAX ASM-SINK ENC-CMP-RR  C-A full JCC,
-   RAX R8 1 MEM-OFF ASM-SINK ENC-LEA
-   RAX 1 >IMM8 ASM-SINK ENC-SHL-RI8
+   RAX RSP MARK-NEED MOV-LOAD,
    RCX ADDRESS-CELLS:INDEX-MAX-SLOTS 2 / IMM64,
+   RAX RCX ASM-SINK ENC-CMP-RR  C-A full JCC,
+   RAX 1 >IMM8 ASM-SINK ENC-SHL-RI8
    R9 2 IMM32,
    size X64CODE:LBL,
       R9 RAX ASM-SINK ENC-CMP-RR  C-AE sized JCC,
@@ -2749,7 +2755,7 @@ variable MARK-CELL
 \ Replaces the index rsi, 0 for none. The new one is complete before the old is
 \ unmapped; a failure leaves the rows, the header and the old index whole.
 : INDEX-BUILD, ( label label label label -- )
-   {: lookup:label full:label bad:label discard:label :}
+   {: resume:label full:label bad:label discard:label :}
    X64CODE:LBL {: publish:label :}
    RSI RSP MARK-OLD MOV-STORE,
    full INDEX-SIZE,
@@ -2768,7 +2774,7 @@ variable MARK-CELL
    RSI RSP MARK-NEW MOV-LOAD,
    R11 RSP MARK-BASE MOV-LOAD,
    RSI R11 ADDRESS-CELLS:INDEX-CELL MOV-STORE,
-   lookup JMP, ;
+   resume JMP, ;
 
 \ r11 = the header of the table whose row r8 is stored: publishes the row's slot,
 \ then the index's count, then the table's.
@@ -2802,30 +2808,38 @@ variable MARK-CELL
    MARK-HEADER,
    moved X64CODE:LBL, ;
 
-\ Doubles the rows' r9 cells and stores the new row in them.
+\ Doubles the rows' r9 cells until they hold MARK-NEED rows and moves the rows
+\ there: rdx = the rows, r8 = their count, r11 = the header at `grown`.
 : MARK-GROW, ( label label label -- )
-   {: full:label discard:label release:label :}
+   {: full:label discard:label grown:label :}
+   X64CODE:LBL {: double:label :}
+   RCX RSP MARK-NEED MOV-LOAD,
+   double X64CODE:LBL,
    RAX ADDRESS-CELLS:MAX-ENTRIES 2 / IMM64,
    R9 RAX ASM-SINK ENC-CMP-RR  C-A full JCC,
    R9 1 >IMM8 ASM-SINK ENC-SHL-RI8
+   R9 RCX ASM-SINK ENC-CMP-RR  C-B double JCC,
    R9 RSP MARK-CAP MOV-STORE,
    0 full MARK-MAP,
    MARK-HEADER,  MARK-ROWS,
    discard MARK-MOVE,
-   RDI RSP MARK-NEW MOV-LOAD,
-   RAX RSP MARK-KEY MOV-LOAD,
-   RAX RSP MARK-KIND MEM-OFF ASM-SINK ENC-OR-RM
-   RAX RDI R8 CELL 0 MEM-IDX ASM-SINK ENC-MOV-MR
-   RDI R11 ADDRESS-CELLS:BASE-FIELD MOV-STORE,
+   RDX RSP MARK-NEW MOV-LOAD,
+   RDX R11 ADDRESS-CELLS:BASE-FIELD MOV-STORE,
    RAX RSP MARK-CAP MOV-LOAD,
    RAX R11 ADDRESS-CELLS:CAP-FIELD MOV-STORE,
    RAX 1 IMM32,  RAX R11 ADDRESS-CELLS:MODE-FIELD MOV-STORE,
-   MARK-COMMIT,  release JMP, ;
+   grown JMP, ;
 
 \ rdi = the cell, rsi = its kind. A rejected cell is never written: xt! and
-\ ptr-cell! store after it returns.
+\ ptr-cell! store after it returns. At ROOM-LBL rdi = a cell of the table and
+\ rsi = the rows to make room for.
 : MARK-BODY, ( -- )
    X64CODE:LBL {: start:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   X64CODE:LBL X64CODE:LBL
+   X64CODE:LBL X64CODE:LBL
+   {: request:label enter:label inband:label one:label store:label
+      room:label rebuilt:label grown:label held:label none:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    X64CODE:LBL X64CODE:LBL
@@ -2834,8 +2848,16 @@ variable MARK-CELL
       discard:label full:label band:label kind:label :}
    start LABEL>N MARK-CELL !
    s" (MARK)" start LABEL>N finish LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   request LABEL>N ROOM-CELL !
    start X64CODE:LBL,
    RSP MARK-FRAME >IMM8 ASM-SINK ENC-SUB-RI8
+   RAX ZERO-REG,  RAX RSP MARK-ROOM MOV-STORE,
+   enter JMP,
+   request X64CODE:LBL,
+   RSP MARK-FRAME >IMM8 ASM-SINK ENC-SUB-RI8
+   RSI RSP MARK-NEED MOV-STORE,
+   RAX 1 IMM32,  RAX RSP MARK-ROOM MOV-STORE,
+   enter X64CODE:LBL,
    X64CODE:LBL {: selected:label :}
    RAX SHARED-DATA,
    RCX BOOT:IMAGE-BASE-CELL CELL@,
@@ -2847,8 +2869,19 @@ variable MARK-CELL
    selected X64CODE:LBL,
    RAX RSP MARK-BASE MOV-STORE,
    RDI RAX ASM-SINK ENC-SUB-RR
+   \ A request makes no room for a count, read unsigned, of more cells than the data space holds from its cell on: no allot of that many cells succeeds, so no mark could use the room.
+   RCX RSP MARK-ROOM MOV-LOAD,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-E held JCC,
+   RAX FIXED-LAYOUT:DATA-SIZE IMM64,
+   RDI RAX ASM-SINK ENC-CMP-RR  C-A none JCC,
+   RAX RDI ASM-SINK ENC-SUB-RR
+   RAX 3 >IMM8 ASM-SINK ENC-SHR-RI8
+   RAX RSP MARK-NEED MEM-OFF ASM-SINK ENC-CMP-RM  C-B none JCC,
+   inband JMP,
+   held X64CODE:LBL,
    RAX FIXED-LAYOUT:DATA-SIZE CELL - IMM64,
    RDI RAX ASM-SINK ENC-CMP-RR  C-A band JCC,
+   inband X64CODE:LBL,
    RDI RSP MARK-KEY MOV-STORE,
    RSI RSP MARK-KIND MOV-STORE,
    MARK-LOCK,
@@ -2882,6 +2915,19 @@ variable MARK-CELL
    RAX 3 >IMM8 ASM-SINK ENC-SHR-RI8
    R9 RAX ASM-SINK ENC-CMP-RR  C-A shape JCC,
    ready X64CODE:LBL,
+   \ A declaration wants one more row than the table holds, a request its count more.
+   RCX 1 IMM32,
+   RAX RSP MARK-ROOM MOV-LOAD,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E one JCC,
+   RCX RSP MARK-NEED MOV-LOAD,
+   RAX ADDRESS-CELLS:MAX-ENTRIES IMM64,
+   RAX R8 ASM-SINK ENC-SUB-RR
+   RCX RAX ASM-SINK ENC-CMP-RR  C-A full JCC,
+   one X64CODE:LBL,
+   RCX R8 ASM-SINK ENC-ADD-RR
+   RCX RSP MARK-NEED MOV-STORE,
+   RAX RSP MARK-ROOM MOV-LOAD,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE room JCC,
    RAX RSP MARK-BASE MOV-LOAD,
    RSI RAX ADDRESS-CELLS:INDEX-CELL MOV-LOAD,
    RSI RSI ASM-SINK ENC-TEST-RR  C-E rebuild JCC,
@@ -2907,15 +2953,44 @@ variable MARK-CELL
    MARK-HEADER,
    R9 R11 ADDRESS-CELLS:CAP-FIELD MOV-LOAD,
    R8 R9 ASM-SINK ENC-CMP-RR  C-E grow JCC,
+   store X64CODE:LBL,
+   RDI RSP MARK-KEY MOV-LOAD,
    RDI RSP MARK-KIND MEM-OFF ASM-SINK ENC-OR-RM
    RDI RDX R8 CELL 0 MEM-IDX ASM-SINK ENC-MOV-MR
    MARK-COMMIT,  release JMP,
+   \ Returns once the rows and the index both hold MARK-NEED rows; a growth or
+   \ a rebuild comes back here, and neither is asked for twice. r8 = the rows' count.
+   room X64CODE:LBL,
+   MARK-HEADER,
+   R9 R11 ADDRESS-CELLS:CAP-FIELD MOV-LOAD,
+   RCX RSP MARK-NEED MOV-LOAD,
+   RCX R9 ASM-SINK ENC-CMP-RR  C-A grow JCC,
+   RAX RSP MARK-BASE MOV-LOAD,
+   RSI RAX ADDRESS-CELLS:INDEX-CELL MOV-LOAD,
+   RSI RSI ASM-SINK ENC-TEST-RR  C-E rebuild JCC,
+   shape INDEX-SHAPE,
+   RAX RSI ADDRESS-CELLS:INDEX-COUNT MOV-LOAD,
+   RAX R8 ASM-SINK ENC-CMP-RR  C-NE rebuild JCC,
+   RAX RSI ADDRESS-CELLS:INDEX-SLOTS MOV-LOAD,
+   RAX 1 >IMM8 ASM-SINK ENC-SHR-RI8
+   RCX RSP MARK-NEED MOV-LOAD,
+   RCX RAX ASM-SINK ENC-CMP-RR  C-A rebuild JCC,
+   release JMP,
    rebuild X64CODE:LBL,
-   lookup full shape discard INDEX-BUILD,
+   rebuilt full shape discard INDEX-BUILD,
+   rebuilt X64CODE:LBL,
+   RAX RSP MARK-ROOM MOV-LOAD,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E lookup JCC,
+   room JMP,
    grow X64CODE:LBL,
-   full discard release MARK-GROW,
+   full discard grown MARK-GROW,
+   grown X64CODE:LBL,
+   RAX RSP MARK-ROOM MOV-LOAD,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E store JCC,
+   room JMP,
    release X64CODE:LBL,
    MARK-UNLOCK,
+   none X64CODE:LBL,
    RSP MARK-FRAME >IMM8 ASM-SINK ENC-ADD-RI8
    RET,
    discard X64CODE:LBL,
@@ -3122,6 +3197,8 @@ SHA256-TABLE-FILL
       RDI POP,
       RSI RELOC:XTCELL-DATA-TAG RELOC:XTCELL-SCRATCH-TAG or IMM64,
       MARK-LBL CALL, ;] PRIM
+   s" cell-mark-room" [:
+      RSI POP,  RDI POP,  ROOM-LBL CALL, ;] PRIM
    s" ptr-cell!" [:
       ROUTE-HEADER, RCX POP, RAX POP,
       RAX ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
