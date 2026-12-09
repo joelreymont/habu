@@ -58,7 +58,7 @@ STRUCTURE gathered DERIVE addr
 \ own, a subquery's serial for its own.
 STRUCTURE name DERIVE addr
    FIELD key n FIELD label str FIELD frame n
-   FIELD prev n  \ the variable with its key made before it, else -1
+   FIELD prev n  \ the variable of its heads' chain made before it, else -1
 ;STRUCTURE
 
 \ What a spread's part reads: a column or a guarded slot under the spread's
@@ -840,8 +840,9 @@ STRUCTURE plan DERIVE addr
    FIELD fits ^VEC:vector<fit>
    FIELD fit-records ^VEC:vector<u32>
    FIELD variables ^VEC:vector<name>
-   \ At the variable count less a key, the newest one with that key, else -1.
-   FIELD heads ^VEC:vector<n>
+   \ By a variable's frame and key mixed and masked to the count, a power of
+   \ two no less than the variables': its chain's newest one plus 1, else 0.
+   FIELD heads ^VEC:vector<u32>
    FIELD reads n
    FIELD gating gating  \ set before the compile, never changed
    FIELD serial n

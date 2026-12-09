@@ -92,12 +92,13 @@ private
 
 : +READ ( ^plan -- ) 1 COUNT-READS ;
 
-\ Heads with room for each key the syntax holds so far, all -1.
-: NEW-HEADS ( ^ALLOC:allocator ^syntax -- ^VEC:vector<n> )
+\ Empty heads, the least power of two no fewer than the keys the syntax holds
+\ so far.
+: NEW-HEADS ( ^ALLOC:allocator ^syntax -- ^VEC:vector<u32> )
    {: al:^ state :}
-   state VAR-COUNT state SYNTAX-SERIAL @ + 1+ {: room:n :}
-   al room [type] n VEC:NEW {: heads:^ :}
-   room 0 ?do -1 heads i VEC:AT ! loop heads ;
+   state VAR-COUNT state SYNTAX-SERIAL @ + 1+ {: keys:n :}
+   1 begin dup keys < while 2 * repeat {: room:n :}
+   al room [type] u32 VEC:NEW ;
 
 \ No variables, with room for one of each key the syntax holds so far, at most
 \ MOST: each variable is a read.
@@ -106,12 +107,10 @@ private
    al 0 [type] name VEC:NEW {: vars:^ :}
    vars state VAR-COUNT state SYNTAX-SERIAL @ + MOST min VEC:RESERVE vars ;
 
-\ The newest variable with the key, or -1.
-: KEY-HEAD ( ^plan n -- n )
-   {: plan key:n :}
-   plan TREE VAR-COUNT key - {: at:n :}
-   plan PLAN-HEADS @ {: heads:^ :}
-   at heads VEC:COUNT < if heads at VEC:AT @ else -1 then ;
+\ The head of the chain that holds the variables of the frame and key: a
+\ frame's keys share one only where their range is wider than the heads.
+: VAR-HEAD ( ^VEC:vector<u32> n n -- ^u32 )
+   swap $9E3779B97F4A7C15 * +  over VEC:COUNT 1- and  VEC:AT ;
 
 \ Whether the node keeps its variable: a variable or blank node PARSE made.
 : KEEPS-VAR? ( ^plan n -- bool )
@@ -125,7 +124,7 @@ private
    k 1+ >U16 plan PLAN-NUMBERS @ node VEC:AT ! ;
 
 \ The variable of the node in the frame, or -1: the one kept for the node if
-\ it is the frame's, as a name has one per frame; else along its key's chain.
+\ it is the frame's, as a name has one per frame; else along its chain.
 : FIND-IN ( ^plan n n -- n )
    {: plan node:n frame:n :}
    plan PLAN-NUMBERS @ {: numbers:^ :}
@@ -137,23 +136,30 @@ private
       then
    then
    plan TREE node NODE-NAME {: key:n label:str :}
-   plan key KEY-HEAD
+   plan PLAN-HEADS @ frame key VAR-HEAD @ 1-
    begin dup 0 >= while
       vars over VEC:AT {: v:^ :}
-      v NAME-FRAME @ frame =
-      v NAME-LABEL @ label STR:= and if dup plan node rot NODE-VAR! exit then
+      \ Only blank nodes PARSE labelled share a key, 0.
+      v NAME-KEY @ key = if v NAME-FRAME @ frame = if
+         key 0<> if true else v NAME-LABEL @ label STR:= then
+         if dup plan node rot NODE-VAR! exit then
+      then then
       drop v NAME-PREV @
    repeat ;
 
-\ Makes variable k, the newest, the head of its key's chain.
+\ Makes variable k, the newest, the head of its chain; where there would be
+\ more variables than heads, first doubles the heads and links every older
+\ one again, oldest first.
 : LINK-VAR ( ^plan n -- )
    {: plan k:n :}
-   plan PLAN-VARIABLES @ k VEC:AT {: v:^ :}
-   plan TREE VAR-COUNT v NAME-KEY @ - {: at:n :}
    plan PLAN-HEADS @ {: heads:^ :}
-   begin heads VEC:COUNT at <= while -1 heads VEC:PUSH ! repeat
-   heads at VEC:AT {: head:^ :}
-   head @ v NAME-PREV !  k head ! ;
+   k heads VEC:COUNT = if
+      heads 0 VEC:RESIZE  heads k 2 * VEC:RESIZE
+      k 0 ?do plan i recurse loop
+   then
+   plan PLAN-VARIABLES @ k VEC:AT {: v:^ :}
+   heads v NAME-FRAME @ v NAME-KEY @ VAR-HEAD
+   dup @ 1- v NAME-PREV !  k 1+ >U32 swap ! ;
 
 \ The variable of the node in the frame, added if new.
 : VAR-IN ( ^plan n n -- n )
