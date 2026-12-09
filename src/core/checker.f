@@ -16237,8 +16237,9 @@ variable CALL-DEAD
    h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
    mark din dout rin rout E-AK-LIST
    h pd din dout DEAD-CALL? {: noret:bool :}
-   dout ROW-TAIL {: tail:n :}
-   tail TAG S-ROW =  IF tail din 0 RUN-INPUTS ELSE 0 THEN {: ins:n :}
+   dout ROW-TAIL {: tail:n :}  din ROW-TAIL {: base:n :}
+   tail TAG S-ROW =  IF tail din 0 RUN-INPUTS ELSE 0 THEN
+   base TAG S-ROW =  IF base din 0 RUN-INPUTS or THEN {: ins:n :}
    -1 SCOPE-INTRO-ON !
    STEP-R @ {: outer-r:n :}
    h E-HASR@ STEP-R !
@@ -16252,8 +16253,8 @@ variable CALL-DEAD
    E-AK-CLAIM
    pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
    od DCUR !  orow RCUR !
-   \ A callee runs its quotation inputs over the row its output names: a cell there
-   \ keeps its fact only where each such input's own term leaves it in place.
+   \ A callee runs its quotation inputs over the row its input or output names: a
+   \ cell there keeps its fact only where each such input's own term leaves it in place.
    pd DCUR @ ROW-COMMON R-RES {: cut:n :}
    0 XE-XPD !  0 XE-XPOST !
    ins 0 <>  cut TAG S-PUSH =  and IF

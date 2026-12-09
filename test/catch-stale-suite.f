@@ -899,6 +899,7 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
 : CS-APPLY-THROW ( R [ R -- R ] -- R ) execute CS-TICK @ if E-CS-BOOM throw then ;
 : CS-KEEPRUN ( n -- n ) {: x:n :} x [: ;] CS-APPLY-THROW ;
 : CS-HOLDRUN ( n -- n ) {: x:n :} x [: >r 7 CS-TICK @ if E-CS-BOOM throw then drop r> ;] CS-APPLY ;
+: CS-RUN-PASS ( R [ R -- R ] [ R -- S ] -- S ) >r execute r> execute ;
 \ An input's quotation, and one a loop's back edge brings, may throw and leaves
 \ no cell intact whatever literal it is bound to; a literal the body pushes
 \ keeps what is known of it wherever the cell is proven to hold that value.
@@ -956,7 +957,12 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
    s" I22 ( -- n ) 9 [: ;] [: >r drop 8 r> ;] execute swap drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    s" I23 ( [ -- ] -- n ) {: u :} 9 [: ;] [: >r drop 8 r> drop u ;] execute swap drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @" CS-CODE<
-   CS-STALE?  CS-CODE-END ;
+   CS-STALE?  CS-CODE-END
+   \ a callee's quotation over its input row reaches the cells it passes on
+   s" I24 {: g :} [: ;] g [: ;] CS-RUN-PASS {: q :} 5 [: drop q execute CS-TICK ;] catch drop @" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   s" I25 ( -- n ) [: ;] [: ;] [: ;] CS-RUN-PASS {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T= ;
 
 : RUN ( -- )
    T-RESET
