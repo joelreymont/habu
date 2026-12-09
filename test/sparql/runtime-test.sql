@@ -117,6 +117,9 @@ BEGIN
        -- Under i, a lone ſ's cases ſ and S take one color: 25,431 arcs, as PostgreSQL's
        -- compile has; a color each would pass 4 MiB.
        OR sparql.regex_operand('ſ(?:ſ?){224}','i') IS DISTINCT FROM '(?si)ſ(?:ſ?){224}'
+       -- So in a literal: 3,360 states of 6 colors, as PostgreSQL's compile has, fit
+       -- 4 MiB; a color each for ſ and S would not.
+       OR sparql.regex_operand(repeat('ſ',3357),'qi') IS DISTINCT FROM '(?qi)' || repeat('ſ',3357)
        THEN RAISE EXCEPTION 'regex operand'; END IF;
     BEGIN
         PERFORM sparql.regex_operand('\p{L}','');

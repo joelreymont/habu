@@ -895,19 +895,19 @@ BEGIN
     -- regc_color.c:1041), and fixempties copies pre's three into each state
     -- the start reaches by no character (regc_nfa.c:2220-2242).
     IF quoted THEN
-        -- A literal of L characters has L+3 states, and its colors are those its
-        -- characters leave live.
+        -- A literal of L characters has L+3 states. Each character's set, its
+        -- cases under i, splits the blocks it touches, so a character the sets
+        -- hold takes the color of those holding the same sets: ſ's {ſ,S} and s's
+        -- {s,S} leave s, S and ſ a color each, ſ alone one. WHITE and the four
+        -- pseudocolors add 5.
         s:=length(pattern)+3; need:=112*s+4*(2*s+1)*ceil(s/32);
         IF need<=4194304 THEN
-            WITH cased AS (SELECT v,lo,up,lo<>up AND NOT (v IN (lo,up) AND upper(lo COLLATE "pg_c_utf8")=up
-                                  AND lower(up COLLATE "pg_c_utf8")=lo) apart
-                             FROM (SELECT v,CASE WHEN icase THEN lower(v COLLATE "pg_c_utf8") ELSE v END lo,
-                                          CASE WHEN icase THEN upper(v COLLATE "pg_c_utf8") ELSE v END up
-                                     FROM (SELECT DISTINCT v FROM regexp_split_to_table(pattern,'') v) d) a),
-                 colored AS (SELECT DISTINCT CASE WHEN apart THEN v ELSE lo END id,lo,up,apart FROM cased)
-            SELECT 5+(SELECT coalesce(sum(CASE WHEN apart THEN 2 ELSE 0 END
-                                          +CASE WHEN ascii(lo)<2048 OR ascii(up)<2048 THEN 1 ELSE 0 END),0) FROM colored)
-                    +(SELECT count(DISTINCT y) FROM colored,LATERAL (VALUES (lo),(up)) u(y) WHERE ascii(y)>=2048) INTO c;
+            SELECT 5+count(DISTINCT sets) INTO c FROM
+                (SELECT array_agg(DISTINCT ascii(v)) sets
+                   FROM (SELECT DISTINCT v FROM regexp_split_to_table(pattern,'') v) d,
+                        LATERAL (VALUES (CASE WHEN icase THEN lower(v COLLATE "pg_c_utf8") ELSE v END),
+                                        (CASE WHEN icase THEN upper(v COLLATE "pg_c_utf8") ELSE v END)) u(y)
+                  GROUP BY y) h;
             need:=need+48*s*c;
         END IF;
     ELSE
