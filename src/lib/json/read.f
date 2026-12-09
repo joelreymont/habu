@@ -86,7 +86,7 @@ STRUCTURE cursor OPAQUE DERIVE addr
    FIELD kinds n
    FIELD more nullable<u8>
    FIELD more-cells n
-   FIELD escaped bool  \ the last string scanned held a backslash
+   FIELD escaped bool  \ the current string or key token holds a backslash
    FIELD steps n       \ advances taken, wrapping (NEXT-INNER's halt)
 ;STRUCTURE
 
@@ -782,21 +782,22 @@ create UNESC-MAP
    state CURSOR-SRC @ state CURSOR-SRC-LEN @ >str state CURSOR-POS @ PLAIN-END
    swap state CURSOR-POS ! ;
 
-: SCAN-STRING ( ^cursor -- n n ) {: state:^ :}
+\ The string's span and whether it holds a backslash.
+: SCAN-STRING ( ^cursor -- n n bool ) {: state:^ :}
    state ADVANCE
-   false state CURSOR-ESCAPED !
    state CURSOR-POS @ {: at:n :}
+   false
    begin
-      state SKIP-PLAIN if true state CURSOR-ESCAPED ! then
+      state SKIP-PLAIN or
       state EOF? if E-JSON-READ-STRING throw then
       state PEEK
       dup DQ = if
          drop
-         at state CURSOR-POS @ at -
+         at state CURSOR-POS @ at - rot
          state ADVANCE exit
       then
       dup BACKSLASH = if
-         drop state SCAN-ESC  true state CURSOR-ESCAPED !
+         drop state SCAN-ESC  drop true
       else
          \ A control byte is no UTF-8 lead, so SCAN-UTF8 rejects it.
          state swap SCAN-UTF8
@@ -873,6 +874,10 @@ create UNESC-MAP
    len state CURSOR-TOK-LEN !
    kind state CURSOR-KIND ! ;
 
+: PUBLISH-STRING ( ^cursor n n bool n -- ) {: state:^ at:n len:n esc:bool kind:n :}
+   state at len kind PUBLISH
+   esc state CURSOR-ESCAPED ! ;
+
 : READ-LIT ( ^cursor str n -- n ) {: state:^ lit:str kind:n :}
    state lit MATCH-LIT? 0= if E-JSON-READ-MALFORMED throw then
    state state CURSOR-POS @ lit STR:LEN kind PUBLISH
@@ -920,19 +925,19 @@ create UNESC-MAP
    T-ARR-END ;
 
 : READ-STRING ( ^cursor -- n ) {: state:^ :}
-   state state SCAN-STRING T-STR PUBLISH
+   state state SCAN-STRING T-STR PUBLISH-STRING
    state AFTER-VALUE
    T-STR ;
 
 : READ-KEY ( ^cursor -- n ) {: state:^ :}
-   state SCAN-STRING {: at:n len:n :}
+   state SCAN-STRING {: at:n len:n esc:bool :}
    state SKIP-WS
    state CURSOR-POS @ state CURSOR-SRC-LEN @ >= if E-JSON-READ-COLON throw then
    state CURSOR-SRC @ state CURSOR-POS @ + c@ COLON <> if
       E-JSON-READ-COLON throw
    then
    state CURSOR-POS dup @ 1+ swap !
-   state at len T-KEY PUBLISH
+   state at len esc T-KEY PUBLISH-STRING
    ST-VALUE state CURSOR-STATE !
    T-KEY ;
 
@@ -1245,6 +1250,7 @@ private
 : MATCH-INNER ( ^cursor str -- bool )
    {: state:^ key:str :}
    state REQUIRE-STRING
+   state CURSOR-ESCAPED @ 0= if state RAW-SPAN$ key STR:= exit then
    state key str> UMODE-MATCH UNESC-RESET
    state UNESC-ALL
    state CURSOR-MATCHED @ 0= 0=
@@ -1260,6 +1266,9 @@ private
    raw 0= if 0 exit then
    v at raw +  state CURSOR-SRC @  VEC:MAKE-ROOM  state CURSOR-SRC !
    v at raw + VEC:ENSURE
+   state CURSOR-ESCAPED @ 0= if
+      state RAW-SPAN$ STR:DATA  v at VEC:AT  raw BYTE-COPY  raw exit
+   then
    state  v at VEC:AT  raw  UMODE-WRITE UNESC-RESET
    state UNESC-ALL
    state CURSOR-OUT @ ;
