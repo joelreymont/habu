@@ -209,15 +209,17 @@ private
    names VEC:COUNT 0<> if names 0 VEC:AT @ plan PLAN-NODE ! then
    plan NEXT-ALIAS {: alias:str :}  was plan PLAN-NODE !
    plan NEW-SQL {: inner:^ :} plan NEW-SQL {: cols:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan bs VAR-PLACES {: at:^ :}
    names VEC:COUNT 0 ?do
-      bs plan names i VEC:AT @ VAR FIND-VAR {: k:n :}
+      at plan names i VEC:AT @ VAR VAR-PLACE {: k:n :}
       k -1 > if
          bs k VEC:AT {: b:^ :}
          inner s" ," +SEP plan inner b b BINDING-SHAPE @ +COLUMN
          cols s" ," +SEP cols s" p." b +COLUMN-NAMES
          b ds COPY-BINDING plan ds LAST alias COLUMN-READ
       then
-   loop
+   loop work mark ARENA:CUT
    ds VEC:COUNT d RELATION-GROUPED !
    d RELATION-FROM @ {: from:^ :}
    from s" (SELECT " +TEXT from cols +REL

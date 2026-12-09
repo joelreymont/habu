@@ -325,12 +325,16 @@ private
 \ in AL: the work arena's next cut ends the occurrences' spreads.
 : KEEP-SPREADS ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- )
    {: plan scope:^ occs:^ :}
+   false occs VEC:COUNT 0 ?do
+      occs i VEC:AT BINDING-SPREAD @ NULLABLE:SOME? or
+   loop 0= if exit then
+   plan scope VAR-PLACES {: at:^ :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
       o BINDING-SPREAD @ MATCH nullable
          none OF ENDOF
          some OF {: sp:^ :}
-            scope o BINDING-VAR @ FIND-VAR {: k:n :}
+            at o BINDING-VAR @ VAR-PLACE {: k:n :}
             k -1 > if
                scope k VEC:AT {: b:^ :}
                b BINDING-SPREAD @ sp NULLABLE:SOME SAME-SPREAD? if
@@ -2533,9 +2537,10 @@ INSTALL-FOLD
    plan AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan NEW-MARKS plan fs NULLABLE:SOME +FILTER-READS
+   plan bs VAR-PLACES {: at:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: var:n :}
-      bs var FIND-VAR i = o BINDING-ALWAYS? 0= and plan var LIVE? and if
+      at var VAR-PLACE i = o BINDING-ALWAYS? 0= and plan var LIVE? and if
          plan plan plan PLAN-OUTER @ var LOOKUP bs i var true LAYER-BINDING
          {: m:^ :}
          m o <> m BINDING-MERGED? and if m ms VEC:PUSH ! then

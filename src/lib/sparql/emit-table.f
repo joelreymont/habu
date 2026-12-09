@@ -1307,15 +1307,15 @@ STRUCTURE chain DERIVE addr
 : BARE-COLUMN? ( ^binding -- bool )
    {: o:^ :} o BINDING-SHAPE @ -1 > o GUARDED? 0= and ;
 
-\ How many BARE-COLUMN?s of cols that ix marks and the table binds always
-\ the scope binds maybe: the most gates the table can have.
-: MAYBE-INDEXED ( ^VEC:vector<binding> ^VEC:vector<binding> ^VEC:vector<bool>
-      -- n )
-   {: scope:^ cols:^ ix:^ :}
+\ How many BARE-COLUMN?s of cols that ix marks and the table binds always the
+\ scope (at is its VAR-PLACES) binds maybe: the most gates the table can have.
+: MAYBE-INDEXED ( ^VEC:vector<binding> ^VEC:vector<n> ^VEC:vector<binding>
+      ^VEC:vector<bool> -- n )
+   {: scope:^ at:^ cols:^ ix:^ :}
    0 cols VEC:COUNT 0 ?do
       ix i VEC:AT @ cols i VEC:AT BARE-COLUMN? and if
          cols i VEC:AT {: o:^ :}
-         scope o BINDING-VAR @ FIND-VAR {: k:n :}
+         at o BINDING-VAR @ VAR-PLACE {: k:n :}
          k -1 > o BINDING-ALWAYS? and if
             scope k VEC:AT BINDING-ALWAYS? 0= if 1+ then
          then
@@ -1331,11 +1331,12 @@ STRUCTURE chain DERIVE addr
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
    reads 0= if gates exit then
    plan PLAN-GATING @ GATING-UNGATED GATING-EQ if gates exit then
-   scope cols ix MAYBE-INDEXED {: most:n :}
+   plan scope VAR-PLACES {: at:^ :}
+   scope at cols ix MAYBE-INDEXED {: most:n :}
    most 0= plan PLAN-READS @ reads most * + MOST > or if gates exit then
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do
-      scope cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
+      at cols i VEC:AT BINDING-VAR @ VAR-PLACE {: k:n :}
       ix i VEC:AT @ k -1 > and cols i VEC:AT BARE-COLUMN? and if
          plan b alias cols i VEC:AT SET-COLUMN
          plan scope k VEC:AT b strict gates INSIDE
