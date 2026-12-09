@@ -683,6 +683,7 @@ public
    s" close-rc" [: RDI POP,  NR-CLOSE SYS-PUSH, ;] PRIM
    s" ioctl" [: RDX POP, RSI POP, RDI POP,  NR-IOCTL SYS-PUSH, ;] PRIM
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
+   s" map-align" [: RAX 4096 IMM32,  RAX PUSH, ;] PRIM
    s" mmap" [: MMAP-ROW ;] PRIM
    s" munmap" [: MUNMAP-ROW ;] PRIM
    s" mremap" [: MREMAP-ROW ;] PRIM

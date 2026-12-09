@@ -3994,6 +3994,7 @@ package ENGINE-EMIT
    s" copy-forward" ['] BCOPYFORWARD FPRIM-L
    s" fill-bytes" ['] BFILLBYTES FPRIM-L
    s" page-bytes" ['] BPAGEBYTES FPRIM-L
+   s" map-align" ['] BPAGEBYTES FPRIM-L
    s" epoch-seconds" ['] BEPOCHSECONDS FPRIM-L
    s" epoch-ns" ['] BEPOCHNS FPRIM-L
    s" mono-ns" ['] BMONONS FPRIM

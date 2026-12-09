@@ -30,6 +30,7 @@ public
    s s" NULL-PTR" STR:=CI if s" WKWORDS:NIL" exit then
    s s" data-base" STR:=CI if s" WKWORDS:DATA-START" exit then
    s s" page-bytes" STR:=CI if s" WKWORDS:PAGE" exit then
+   s s" map-align" STR:=CI if s" WKWORDS:PAGE" exit then
    s s" +!" STR:=CI if s" WKWORDS:ADD-STORE" exit then
    s s" sha256-blocks" STR:=CI if s" WKWORDS:SHA-BLOCKS" exit then
    s s" fma" STR:=CI if s" WKWORDS:FMA" exit then

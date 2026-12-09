@@ -859,6 +859,8 @@ public
    s" read" [: READ-ROW ;] PRIM
    s" write" [: RDX POP, RSI POP, RDI POP,  OS-WRITE, FS-SYS-PUSH ;] PRIM
    s" map-anon" [: MAP-ANON-ROW ;] PRIM
+   \ VirtualAlloc places a reservation at its 64 KiB allocation granularity.
+   s" map-align" [: RAX 65536 IMM32,  RAX PUSH, ;] PRIM
    s" munmap" [: MUNMAP-ROW ;] PRIM
    s" mremap" [: MREMAP-ROW ;] PRIM
    s" env-match" [: ENV-MATCH-ROW ;] PRIM

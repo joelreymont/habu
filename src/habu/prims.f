@@ -784,6 +784,9 @@ EPPRIM: BOOT data-base PE-PTR-A-DBASE PE-OUT ECLOSE-PRIVATE
 \ page-bytes answers the bytes of the running process's page, which only a
 \ primitive answers for the host while a cross-build runs.
 EPPRIM: BOOT page-bytes PE-N PE-OUT ECLOSE-PRIVATE
+\ map-align answers the bytes every map-anon answer of the running OS is a
+\ multiple of.
+EPPRIM: BOOT map-align PE-N PE-OUT ECLOSE-PRIVATE
 \ NULL-PTR is the language's null: a pointer of any pointee, and the address OF
 \ nothing. Its value is zero, so the body pushes zero and reads no memory.
 \ TVK-NULL keeps every honest use: storing a null into a declared pointer cell,
