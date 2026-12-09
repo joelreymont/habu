@@ -128,7 +128,7 @@
 \ entry exactly where its `guard`, if it has one, is true and column k is one
 \ of c's keys in the set, and a constant the set does not list is in no row of
 \ the entry: a statement matches such a constant as `g AND k = <keys>`, or by
-\ a `pair` where one pairs it.
+\ `g` and a `pair` where one pairs it.
 \ An entry's optional `"only": {"col": k, "set": name}` names a key set in
 \ `keys`, whose keys go unread: in a row of `from` that holds an IRI i in
 \ a slot or `cols` entry keyed on column k, where its `guard`, if it has one,
@@ -139,12 +139,14 @@
 \ name: in a row of `from`, f(k, c), c the entry's column, is an element
 \ of f(K, v) exactly where column k is one of K and c holds v, K an array
 \ of the type of a key set on k and v a native value of the entry's
-\ shape. Optionally `ordered`, an array of SQL function names: each f
-\ holds where f(x) <= f(v) is true wherever x <= v is, and f(x) >= f(v)
-\ wherever x >= v is, x a value of a column whose `digest` is f and v a
-\ value a statement compares with it in SQL; a name no slot's `digest`
-\ gives says nothing. `keys` and `shapes` come before `sources`, and no
-\ object holds a member the format does not name.
+\ shape; any read of the row may give the IRI whose keys are K. A host
+\ declares `pair` only where an index and statistics on f(k, c) exist.
+\ Optionally `ordered`, an array of SQL function names: each f holds where
+\ f(x) <= f(v) is true wherever x <= v is, and f(x) >= f(v) wherever x >= v
+\ is, x a value of a column whose `digest` is f and v a value a statement
+\ compares with it in SQL; a name no slot's `digest` gives says nothing.
+\ `keys` and `shapes` come before `sources`, and no object holds a member the
+\ format does not name.
 \ A column name is one part, a function name parts joined by `.`, and a
 \ type name parts joined by `.`, then optionally `(n)` or `(n,m)`, n and m
 \ digits, then any number of `[]`, nothing between; a part is an identifier

@@ -49,6 +49,15 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE WHEN id IS NOT NULL THEN jsonb_object(ARRAY['type','uri','value','urn:test:' || id::text]) END
 $$;
 
+-- The pair of key k and text c, and the pairs of each key of K and c.
+CREATE FUNCTION sparql_test.pair_text(k bigint, c text) RETURNS text
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$ SELECT k::text || '/' || c $$;
+
+CREATE FUNCTION sparql_test.pair_text(k bigint[], c text) RETURNS text[]
+LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT ARRAY(SELECT x::text || '/' || c FROM unnest(k) x)
+$$;
+
 CREATE FUNCTION sparql_test.string(term jsonb) RETURNS text
 LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
     SELECT CASE WHEN term->>'type'='literal' AND NOT term ? 'datatype' AND NOT term ? 'xml:lang'

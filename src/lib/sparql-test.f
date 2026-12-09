@@ -5165,6 +5165,36 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : FACT-TYPED-ALONE ( str str str str -- )
    [: FACT-TYPED-ALONE-IN ;] ARENA:WITH ;
 
+\ HELD-STORE without `only` or +HELD-SUBJECT, its text entries paired on pid.
+: PAIR-HELD-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   a TEXT-VEC {: out:^ :}  a TEXT-VEC {: keys:^ :}  a TEXT-VEC {: dsql:^ :}
+   HELD-SQL {: held:str ksql:str :}
+   s\" select jsonb_set(jsonb_set(d::jsonb,'{sources,1,o,cols,1,pair}',p),'{sources,3,o,cols,1,pair}',p)::text from (" dsql VEC:APPEND
+   held dsql VEC:APPEND
+   s\" ) x(d), (select '{\"col\":\"pid\",\"call\":\"sparql_test.pair_text\"}'::jsonb) y(p)" dsql VEC:APPEND
+   dsql $ false false a HELD-SOURCES $ out RUN-TEXT TTRUE
+   CONN @ PG:PARAMS ksql keys RUN TTRUE
+   out keys a STORE-TEXTS ;
+
+: ROW-PAIR-IN ( str ^ARENA:arena -- )
+   {: q:str a:^ :}
+   q a PAIR-HELD-STORE a ANSWER-ON {: psql:^ pdoc:^ :}
+   q false false a HELD-STORE a ANSWER-ON {: usql:^ udoc:^ :}
+   psql $ s" sparql_test.pair_text(" STR:COUNT-SUB 2 T=
+   psql $ s" .pid = " STR:COUNT-SUB 0 T=
+   psql $ s" .o_text = " STR:COUNT-SUB 0 T=
+   udoc $ s" urn:test:804" STR:COUNT-SUB 1 T=
+   pdoc $ udoc $ a false SAME? TTRUE ;
+
+\ On held with a `pair` on its text, a reified constant's rdf:predicate and
+\ rdf:object, in either order, are one pair match and answer as without it.
+: ROW-PAIRS ( -- )
+   s" PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> SELECT ?f WHERE { ?f rdf:predicate t:82 ; rdf:object 'a' }"
+   [: ROW-PAIR-IN ;] ARENA:WITH
+   s" PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> SELECT ?f WHERE { ?f rdf:object 'a' ; rdf:predicate t:82 }"
+   [: ROW-PAIR-IN ;] ARENA:WITH ;
+
 \ A value's `only` binds it to the one listing set's column, else to all;
 \ without `only`, a native binding meets the value by its root's column.
 : ONLY-COLUMNS ( -- )
@@ -7127,7 +7157,7 @@ TYPED-VARIABLE DRAWS PROP:config
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS
    KEPT-CONSTANTS
-   ONLY-COLUMNS NESTED-ONLY SPREAD-USES CARRIED CARRIED-CONSTANTS
+   ONLY-COLUMNS NESTED-ONLY ROW-PAIRS SPREAD-USES CARRIED CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-COLLATIONS COLLATED-INDEX
    TYPED-GROWTHS TYPED-HOLDERS TYPED-NESTS TYPED-INSTANTS

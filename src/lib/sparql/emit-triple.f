@@ -28,10 +28,13 @@
 \ earlier pattern of its subject reads from that source's FROM item by
 \ that column.
 \
-\ A constant IRI predicate at a slot keyed on column k and a constant object at
-\ a column whose `pair` is on k are one pair match, `call(k, col) =
-\ ANY(call(keys, in(term)))`, so PostgreSQL estimates them from the pair's
-\ statistics, not as two independent clauses. A subject's row of a source
+\ A constant object at a column whose `pair` is on column k and a constant IRI
+\ at a slot keyed on k are one pair match, `call(k, col) = ANY(call(keys,
+\ in(term)))`, in place of the key match and the object's test, so PostgreSQL
+\ estimates them from the pair's statistics, not as independent clauses. The
+\ IRI is the object's triple's predicate, else the first such part of any
+\ reader of the row: a reified fact's rdf:predicate pairs its rdf:object.
+\ A subject's row of a source
 \ with `scope` reads F's rows where c is true, d untested, when the triple
 \ that opens it, or a later driver of its run before the first sharing no
 \ variable with the bindings so far, of a source with that F, c and d,
@@ -339,8 +342,8 @@ private
    plan sl alias where +GUARD
    plan node sl alias v +CONSTANT {: col:^ :} plan where v col +HELD ;
 
-\ Appends the pair match of the predicate IRI's keys under key k and the
-\ object constant at slot sl, its guard aside.
+\ Appends the pair match of the IRI pred's keys under key k and the object
+\ constant at slot sl, its guard aside.
 : +PAIR-MATCH ( ^plan n n ^key ^slot ^pair str ^rel -- )
    {: plan pred:n obj:n k:^ sl:^ r:^ alias:str v:^ :}
    sl SLOT-KIND drop {: shape:n :}
@@ -353,39 +356,18 @@ private
       plan v plan shape SHAPE@ SHAPE-IN @ obj +CALL-TERM
    then v s" ))" +SQL ;
 
-\ Adds to where the pair match of the triple's predicate, keyed by k,
-\ and its object at slot sl, which drops a NULL of both columns.
-: +PAIR-AT ( ^plan n ^key ^slot str ^clause -- )
-   {: plan triple:n k:^ sl:^ alias:str where:^ :}
-   plan TREE {: state :}
+\ Adds to where the pair match of IRI pred, keyed by k, and object obj at
+\ slot sl, which drops a NULL of both columns.
+: +PAIR-AT ( ^plan n n ^key ^slot str ^clause -- )
+   {: plan pred:n obj:n k:^ sl:^ alias:str where:^ :}
    plan NEW-SQL {: v:^ :} plan NEW-SQL {: x:^ :}
    plan x k alias +KEY-COL
    sl SLOT-PAIR @ MATCH nullable
       none OF ENDOF
-      some OF {: r:^ :}
-         plan state triple 1 PART state triple 2 PART k sl r alias v
-         +PAIR-MATCH
-      ENDOF
+      some OF {: r:^ :} plan pred obj k sl r alias v +PAIR-MATCH ENDOF
    ;MATCH
-   plan sl alias where +GUARD
    plan where v x NULLABLE:SOME plan sl alias NULL-PTR SLOT-SQL NULLABLE:SOME
    +STRICT ;
-
-\ Adds to where the triple's constant predicate and object, at the
-\ records' slots that PAIRED? pairs, as one condition.
-: +PAIRED ( ^plan n ^VEC:vector<n> str nullable<clause> -- )
-   {: plan triple:n recs:^ alias:str w:nullable<clause> :}
-   w MATCH nullable
-      none OF exit ENDOF
-      some OF ENDOF
-   ;MATCH {: where:^ :}
-   recs 0 VEC:AT @ {: r:n :}
-   plan r 1 RECORD-SLOT SLOT-KEY @ MATCH nullable
-      none OF ENDOF
-      some OF {: k:^ :}
-         plan triple k plan r 2 RECORD-SLOT alias where +PAIR-AT
-      ENDOF
-   ;MATCH ;
 
 \ Whether the slot, read through j, is a column under an alias: a term, or a
 \ `lookup` read by a subquery where j is NULL-PTR, is none.
@@ -469,6 +451,7 @@ STRUCTURE reader DERIVE addr
    FIELD predicate u32
    FIELD object u32
    FIELD classes n
+   FIELD row nullable<subject-row>  \ the kept row whose pairs it reads
 ;STRUCTURE
 
 \ The node of the reader's part k.
@@ -489,7 +472,8 @@ STRUCTURE reader DERIVE addr
    triple rd READER-TRIPLE ! recs rd READER-RECS !
    NULL-PTR rd READER-S ! NULL-PTR rd READER-P ! NULL-PTR rd READER-O !
    s >U32 rd READER-SUBJECT ! p >U32 rd READER-PREDICATE !
-   o >U32 rd READER-OBJECT ! classes rd READER-CLASSES ! rd ;
+   o >U32 rd READER-OBJECT ! classes rd READER-CLASSES !
+   NULLABLE:NONE rd READER-ROW ! rd ;
 
 \ The triple over the records as a reader, in the work arena.
 : NEW-READER ( ^plan n ^VEC:vector<n> -- ^reader )
@@ -619,16 +603,100 @@ STRUCTURE reader DERIVE addr
    {: rd:^ first:n :}
    0 3 first do rd i READER-CLASS PART-VAR = if 1+ then loop ;
 
-\ Whether the records read the triple's constant IRI predicate and constant
-\ object at one slot each, the object's paired on the predicate's key column.
-: PAIRED? ( ^plan ^reader -- bool )
+\ The key of the reader's part k where it is a constant IRI at one slot
+\ keyed on the column slot sl has its `pair` on, else none.
+: PAIR-KEY ( ^plan ^reader n ^slot -- nullable<key> )
+   {: plan rd:^ k:n sl:^ :}
+   rd k READER-CLASS PART-IRI <> if NULLABLE:NONE exit then
+   plan rd k SLOTS-AT VEC:COUNT 1 <> if NULLABLE:NONE exit then
+   plan rd READER-RECS @ 0 VEC:AT @ k RECORD-SLOT {: ks:^ :}
+   ks sl PAIRED-ON? 0= if NULLABLE:NONE exit then
+   ks SLOT-KEY @ ;
+
+\ The slot of the reader's constant object where it is one slot with a
+\ `pair`, else none.
+: PAIR-VALUE ( ^plan ^reader -- nullable<slot> )
    {: plan rd:^ :}
-   rd 1 READER-CLASS PART-IRI <> if false exit then
-   rd 2 READER-CLASS PART-VAR = if false exit then
-   plan rd 1 SLOTS-AT VEC:COUNT 1 <> if false exit then
-   plan rd 2 SLOTS-AT VEC:COUNT 1 <> if false exit then
-   rd READER-RECS @ 0 VEC:AT @ {: r:n :}
-   plan r 1 RECORD-SLOT plan r 2 RECORD-SLOT PAIRED-ON? ;
+   rd 2 READER-CLASS PART-VAR = if NULLABLE:NONE exit then
+   plan rd 2 SLOTS-AT VEC:COUNT 1 <> if NULLABLE:NONE exit then
+   plan rd READER-RECS @ 0 VEC:AT @ 2 RECORD-SLOT {: sl:^ :}
+   sl SLOT-PAIR @ NULLABLE:SOME? if sl NULLABLE:SOME else NULLABLE:NONE then ;
+
+\ The key of the reader's predicate where it pairs the reader's object,
+\ else none.
+: SELF-KEY ( ^plan ^reader -- nullable<key> )
+   {: plan rd:^ :}
+   plan rd PAIR-VALUE MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: sl:^ :} plan rd 1 sl PAIR-KEY ENDOF
+   ;MATCH ;
+
+\ The pairs the reader's row records; none for no row.
+: ROW-PAIRS ( ^reader -- nullable<VEC:vector<row-pair>> )
+   READER-ROW @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF SUBJECT-ROW-PAIRS @ ENDOF
+   ;MATCH ;
+
+\ Fills pr with part k of reader kr, keyed by key, paired with reader v's
+\ object.
+: PAIR! ( ^reader n ^key ^reader ^row-pair -- )
+   {: kr:^ k:n key:^ v:^ pr:^ :}
+   kr READER-TRIPLE @ pr ROW-PAIR-KEY-TRIPLE !  k pr ROW-PAIR-KEY-PART !
+   kr k READER-PART pr ROW-PAIR-IRI !  key pr ROW-PAIR-KEY !
+   v READER-TRIPLE @ pr ROW-PAIR-VALUE-TRIPLE ! ;
+
+\ The pair that holds the reader's object: its row's record, else, where
+\ the row records none for it, its own predicate's, in the work arena.
+: PAIR-OF ( ^plan ^reader -- nullable<row-pair> )
+   {: plan rd:^ :}
+   rd ROW-PAIRS MATCH nullable
+      none OF ENDOF
+      some OF {: ps:^ :}
+         ps VEC:COUNT 0 ?do
+            ps i VEC:AT {: pr:^ :}
+            pr ROW-PAIR-VALUE-TRIPLE @ rd READER-TRIPLE @ = if
+               pr NULLABLE:SOME unloop exit
+            then
+         loop
+      ENDOF
+   ;MATCH
+   plan rd SELF-KEY MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: k:^ :}
+         plan WORK-AL [type] row-pair ALLOC:NEW {: pr:^ :}
+         rd 1 k rd pr PAIR! pr NULLABLE:SOME
+      ENDOF
+   ;MATCH ;
+
+\ Whether the reader's part k is a side of a pair PAIR-OF finds for a reader
+\ of its row, whose value side writes it.
+: PAIRED-PART? ( ^plan ^reader n -- bool )
+   {: plan rd:^ k:n :}
+   rd READER-TRIPLE @ {: t:n :}
+   rd ROW-PAIRS MATCH nullable
+      none OF ENDOF
+      some OF {: ps:^ :}
+         ps VEC:COUNT 0 ?do
+            ps i VEC:AT {: pr:^ :}
+            pr ROW-PAIR-KEY-TRIPLE @ t =  pr ROW-PAIR-KEY-PART @ k =  and
+            pr ROW-PAIR-VALUE-TRIPLE @ t =  k 2 =  and  or
+            if true unloop exit then
+         loop
+      ENDOF
+   ;MATCH
+   k 0= if false exit then
+   plan rd SELF-KEY NULLABLE:SOME? ;
+
+\ Adds to where the pair pr of the reader's object, as one condition.
+: +PAIRED ( ^plan ^row-pair ^reader str nullable<clause> -- )
+   {: plan pr:^ rd:^ alias:str w:nullable<clause> :}
+   w MATCH nullable
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH {: where:^ :}
+   plan pr ROW-PAIR-IRI @ rd 2 READER-PART pr ROW-PAIR-KEY @
+   plan rd READER-RECS @ 0 VEC:AT @ 2 RECORD-SLOT alias where +PAIR-AT ;
 
 \ The triple's part k for the records under the alias: one slot where
 \ they read one column or term there, else their several columns.
@@ -675,18 +743,23 @@ STRUCTURE reader DERIVE addr
    loop ;
 
 \ The slots from part first on of the records, of one description source,
-\ under the alias through j. A paired predicate's condition is its object's.
+\ under the alias through j. A paired part writes its guard, its pair the match.
 : SLOTS-SQL ( ^plan ^reader str ^joins ^VEC:vector<binding> nullable<clause>
       n -- )
    {: plan rd:^ alias:str j:^ occs:^ where:nullable<clause> first:n :}
-   plan rd PAIRED? {: paired:bool :}
    3 first do
-      paired i 0<> and if
-         i 2 = if
-            plan rd READER-TRIPLE @ rd READER-RECS @ alias where +PAIRED
-         then
+      plan rd i PAIRED-PART? if
+         plan rd READER-RECS @ 0 VEC:AT @ i RECORD-SLOT {: sl:^ :}
+         where MATCH nullable
+            none OF ENDOF
+            some OF {: w:^ :} plan sl alias w +GUARD ENDOF
+         ;MATCH
       else plan rd i alias j occs where +PART-SQL then
-   loop plan rd alias where +TYPE-MATCHES ;
+   loop
+   plan rd PAIR-OF MATCH nullable
+      none OF ENDOF
+      some OF {: pr:^ :} plan pr rd alias where +PAIRED ENDOF
+   ;MATCH plan rd alias where +TYPE-MATCHES ;
 
 \ r's FROM, joined for one more item; the item is r's table where it is the
 \ first.
@@ -838,7 +911,7 @@ STRUCTURE reader DERIVE addr
    ;MATCH ;
 
 \ Whether a constant of the triple with a key name is read from one slot
-\ with a key, so +CONSTANT matches it through the key or PAIRED? pairs it.
+\ with a key, so +CONSTANT matches it through the key or a pair holds it.
 : PINS-KEY? ( ^plan ^reader -- bool )
    {: plan rd:^ :}
    3 0 do
@@ -1316,7 +1389,8 @@ STRUCTURE reader DERIVE addr
    src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
    src SOURCE-S @ row SUBJECT-ROW-SLOT !
    alias row SUBJECT-ROW-ALIAS !  false row SUBJECT-ROW-MAYBE !
-   NULLABLE:NONE row SUBJECT-ROW-KEYS ! ;
+   NULLABLE:NONE row SUBJECT-ROW-KEYS !
+   NULLABLE:NONE row SUBJECT-ROW-PAIRS ! ;
 
 \ Whether the row is the source's by its subject slot for the node.
 : ROW-OF? ( ^plan ^subject-row n ^source -- bool )
@@ -1455,16 +1529,65 @@ STRUCTURE reader DERIVE addr
    plan rd group false FIND-ROW k <> if exit then
    rd rs VEC:PUSH ! ;
 
-\ The readers of the group's last kept row: rd, then each later driver of
-\ its run whose subject is its variable, which the group keeps the row for.
+\ The readers of the group's last kept row, each tied to it: rd, then each
+\ later driver of its run whose subject is its variable; else rd alone.
 : READERS ( ^plan ^VEC:vector<item> n n ^reader ^relation
       -- ^VEC:vector<^reader> )
    {: plan items:^ at:n to:n rd:^ group:^ :}
    plan rd NEW-READERS {: rs:^ :}
    plan rd UNIQUE-SUBJECT? 0= if rs exit then
    rd 0 READER-CLASS PART-VAR <> if rs exit then
-   group RELATION-ROWS @ LEN 1- {: k:n :}
-   to at 1+ ?do plan items i VEC:AT k group rs +ROW-READER loop rs ;
+   group RELATION-ROWS @ MATCH nullable none OF rs exit ENDOF some OF ENDOF
+   ;MATCH {: rows:^ :}
+   rows VEC:COUNT 1- {: k:n :}
+   to at 1+ ?do plan items i VEC:AT k group rs +ROW-READER loop
+   rows k VEC:AT NULLABLE:SOME {: tie:nullable<subject-row> :}
+   rs VEC:COUNT 0 ?do tie rs i VEC:AT @ READER-ROW ! loop rs ;
+
+\ A new pair of the row, its list made at the first.
+: NEW-PAIR ( ^plan ^subject-row -- ^row-pair )
+   {: plan row:^ :}
+   row SUBJECT-ROW-PAIRS @ MATCH nullable
+      none OF
+         plan AL 0 [type] row-pair VEC:NEW
+         dup NULLABLE:SOME row SUBJECT-ROW-PAIRS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH VEC:PUSH ;
+
+\ Records in the row v's object at slot sl paired with the first key side on
+\ its `pair`'s column: v's predicate, else a part of another of the readers.
+: +VALUE-PAIR ( ^plan ^VEC:vector<^reader> ^reader ^slot ^subject-row -- )
+   {: plan rs:^ v:^ sl:^ row:^ :}
+   plan v 1 sl PAIR-KEY MATCH nullable
+      none OF ENDOF
+      some OF {: k:^ :} v 1 k v plan row NEW-PAIR PAIR! exit ENDOF
+   ;MATCH
+   rs VEC:COUNT 0 ?do
+      rs i VEC:AT @ {: kr:^ :}
+      kr v <> if
+         3 0 do
+            plan kr i sl PAIR-KEY MATCH nullable
+               none OF ENDOF
+               some OF {: k:^ :}
+                  kr i k v plan row NEW-PAIR PAIR! unloop unloop exit
+               ENDOF
+            ;MATCH
+         loop
+      then
+   loop ;
+
+\ Records in the row, for each of its readers whose object a `pair` holds,
+\ the pair +VALUE-PAIR finds.
+: PAIR-ROW ( ^plan ^VEC:vector<^reader> ^subject-row -- )
+   {: plan rs:^ row:^ :}
+   rs VEC:COUNT 0 ?do
+      rs i VEC:AT @ {: v:^ :}
+      plan v PAIR-VALUE MATCH nullable
+         none OF ENDOF
+         some OF {: sl:^ :} plan rs v sl row +VALUE-PAIR ENDOF
+      ;MATCH
+   loop ;
 
 \ Whether the records read a source with `scope`.
 : SCOPED? ( ^plan ^VEC:vector<n> -- bool )
@@ -1849,6 +1972,7 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
          k -1 > if
             plan WORK-AL rd 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
             rows k VEC:AT {: row:^ :}
+            row NULLABLE:SOME rd READER-ROW !
             plan rd LOOKUP-READER? {: lookup:bool :}
             plan group row lookup JOINS-THROUGH {: j:^ :}
             plan rd row SUBJECT-ROW-ALIAS @ j occs where NULLABLE:SOME 1
@@ -1863,6 +1987,10 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
    plan items at to rd group SCOPED-SUBJECT? {: held:bool :}
    plan items rd TYPED-SUBJECT? {: typed:bool :}
    plan items at to rd group READERS {: rs:^ :}
+   rd READER-ROW @ MATCH nullable
+      none OF ENDOF
+      some OF {: tied:^ :} plan rs tied PAIR-ROW ENDOF
+   ;MATCH
    plan group row rs ROW-JOINS {: j:^ :}
    plan rs alias j group held typed +ROW-FROM
    plan rd group +SUBJECT

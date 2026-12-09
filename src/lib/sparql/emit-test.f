@@ -23,7 +23,8 @@
 \ Each family accepts at least the size stated with it; the peak of its
 \ parse is checked at the largest size it parses and the largest that fits.
 \ On that store with `pair` on its object columns, a constant predicate
-\ and object compile to one pair match.
+\ and object compile to one pair match, as do a fact row's rdf:predicate
+\ and rdf:object in either order.
 \ On a store whose keyed sources have `scope`, a triple whose variable its
 \ group's keyed IN list limits reads F where c is true with that list's key
 \ match, once on the row of its subject it shares with other triples; each
@@ -2397,6 +2398,64 @@ private
    s" a negated predicate keeps its clauses" T-LABEL
    s" SELECT ?m WHERE { ?m !<sized:weight> 100 }" {: qn:str :}
    qn paired keys al PAIR-KEYED-SQL qn store keys al PAIR-KEYED-SQL T$= ;
+
+\ The paired fact row's statement has the pair match alone, no key match
+\ and no `=` of the object.
+: ONE-PAIR ( str -- )
+   {: got:str :}
+   got s" knowledge.pair_number(t1.p, t1.o_number) = ANY(knowledge.pair_number(E'{412,415}'::bigint[], $1::numeric))"
+   STR:COUNT-SUB 1 T=
+   got s" .p = ANY(" STR:COUNT-SUB 0 T=
+   got s" o_number =" STR:COUNT-SUB 0 T= ;
+
+: TEST-ROW-PAIR ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES al PAIR-STORE {: paired:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   kf VEC:BYTES {: keys:str :}
+   s" a fact row's rdf:predicate and rdf:object are one pair match" T-LABEL
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <sized:weight> ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#object> 100 }"
+   {: q:str :}
+   q paired keys al PAIR-KEYED-SQL ONE-PAIR
+   s" with rdf:object first they are one pair match" T-LABEL
+   s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#object> 100 ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <sized:weight> }"
+   paired keys al PAIR-KEYED-SQL ONE-PAIR
+   s" keyed on another column they are a key match and an =" T-LABEL
+   al 0 [type] u8 VEC:NEW {: apart:^ :}
+   paired s\" {\"col\": \"predicate\", \"key\": {\"col\": \"p\","
+   s\" {\"col\": \"predicate\", \"key\": {\"col\": \"q\","
+   apart PAIR-REPLACE
+   q apart VEC:BYTES keys al PAIR-KEYED-SQL {: other:str :}
+   other s" pair_number" STR:COUNT-SUB 0 T=
+   other s" t1.q = ANY(E'{412,415}'::bigint[])" STR:COUNT-SUB 1 T=
+   other s" t1.o_number = $1::numeric" STR:COUNT-SUB 1 T=
+   s" a union branch's lone triple pairs within itself" T-LABEL
+   s" SELECT ?m WHERE { { ?m <sized:weight> 100 } UNION { ?m <sized:weight> 200 } }"
+   paired keys al PAIR-KEYED-SQL {: union:str :}
+   union s" .o_number) = ANY(knowledge.pair_number(E'{412,415}'::bigint[], $"
+   STR:COUNT-SUB 2 T=
+   union s" .p = ANY(" STR:COUNT-SUB 0 T=
+   union s" o_number =" STR:COUNT-SUB 0 T= ;
+
+\ t.f's unique s: urn:a's `cols` o_name under object_ok and o_measure under
+\ measure_ok keyed on k in measures; urn:b's o_text paired on k, and o_ref.
+: PAIR-GUARD-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"measures\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"cols\": [{\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"object_ok\"}, {\"col\": \"o_measure\", \"shape\": \"id\", \"guard\": \"measure_ok\", \"key\": {\"col\": \"k\", \"set\": \"measures\"}}]}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\", \"pair\": {\"col\": \"k\", \"call\": \"t.pair_txt\"}}, {\"col\": \"o_ref\", \"shape\": \"id\"}]}}]}" ;
+
+: TEST-PAIR-GUARD ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" a guarded keyed entry paired with another reader's object keeps its guard"
+   T-LABEL
+   s\" SELECT ?s WHERE { ?s <urn:a> <urn:m> ; <urn:b> \"v\" }"
+   PAIR-GUARD-STORE s\" {\"measures\": {\"urn:m\": \"{7}\"}}" arena SCOPED-READ
+   sql HEAVY-COMPILE drop TTRUE sql VEC:BYTES {: got:str :}
+   got s" t.pair_txt(t1.k, t1.o_text) = ANY(t.pair_txt(E'{7}'::bigint[], "
+   STR:COUNT-SUB 1 T=
+   got s" t1.measure_ok" STR:COUNT-SUB 1 T=
+   got s" t1.k = " STR:COUNT-SUB 0 T= ;
 
 \ The statement the query compiles to on sc's store with the keys text,
 \ in an arena of its own.
@@ -8969,7 +9028,9 @@ private
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-MAPPED ;] ARENA:WITH
    [: TEST-MOST ;] ARENA:WITH
-   [: TEST-PAIR ;] ARENA:WITH [: TEST-KEYED-FILTER ;] ARENA:WITH
+   [: TEST-PAIR ;] ARENA:WITH [: TEST-ROW-PAIR ;] ARENA:WITH
+   [: TEST-PAIR-GUARD ;] ARENA:WITH
+   [: TEST-KEYED-FILTER ;] ARENA:WITH
    [: TEST-IN-NARROWS ;] ARENA:WITH [: TEST-EVERY-FIX ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH

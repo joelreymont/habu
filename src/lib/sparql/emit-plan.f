@@ -141,6 +141,16 @@ STRUCTURE key-join DERIVE addr
    FIELD late ^late-join
 ;STRUCTURE
 
+\ One pair match of a row, written by value-triple for its object value;
+\ key-triple's part key-part, IRI iri keyed by key, writes no key match.
+STRUCTURE row-pair DERIVE addr
+   FIELD key-triple n
+   FIELD key-part n
+   FIELD iri n
+   FIELD key ^key
+   FIELD value-triple n
+;STRUCTURE
+
 \ A row the FROM reads once under the alias: of the FROM item `from`, by
 \ a unique column slot, for the subject node.
 STRUCTURE subject-row DERIVE addr
@@ -152,6 +162,7 @@ STRUCTURE subject-row DERIVE addr
    \ The `lookup` joins linked into the FROM item it is read under, none
    \ until a reader of a `lookup` reads it.
    FIELD keys nullable<VEC:vector<key-join>>
+   FIELD pairs nullable<VEC:vector<row-pair>>
 ;STRUCTURE
 
 STRUCTURE col DERIVE addr
