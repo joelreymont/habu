@@ -79,7 +79,14 @@ libwebp.7.dylib) on the loader path.
 On Linux the TLS and HTTPC tests need mbedTLS 4 on the loader path
 (libmbedtls.so.23, libmbedx509.so.9 and libtfpsacrypto.so.2) and openssl
 on PATH for their loopback server; where the distribution ships an older
-mbedTLS, build 4.x from source. The curl test needs the same openssl.
+mbedTLS, build 4.x from source. The curl test needs the same openssl, and
+on Linux libcurl-impersonate 2.4.2 (libcurl-impersonate.so.4, from
+lexiforest/curl-impersonate's release
+`libcurl-impersonate-v2.4.2.<arch>-linux-gnu.tar.gz`, whose sha256 is
+41ef1eabf946270ba55056f5e1505ce28728fc736371a6d1c8810ad6ad2c8dba on x86_64
+and d89411f9dded53b817e6bd2d6e0b5b570487f2be418ecc9d97088404baebc9ae on
+aarch64) on the loader path for
+CURL:IMPERSONATE-INIT. A program that never calls that word never loads it.
 On Linux the secret-linux test needs dbus-daemon, gnome-keyring-daemon,
 gdbus and secret-tool on PATH.
 On macOS the library tests use Homebrew openssl@3, libpq and

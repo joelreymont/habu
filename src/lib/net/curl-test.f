@@ -155,7 +155,7 @@ TYPED-VARIABLE PAUSE-HOOK [ -- ]
    ['] HOOKED-STREAM STREAM-WRITE-BODY ! ;
 
 : CURL-TEST:WAKE ( -- )
-   MULTI-CELL atomic@ MULTI-WAKEUP drop ;
+   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop ;
 
 
 OPT-LONG 98 + constant OPT-BUFFER-SIZE    \ CURLOPT_BUFFERSIZE
@@ -1410,6 +1410,17 @@ HB-TARGET-WINDOWS? [if]
    ;MATCH ;
 
 
+\ The browser target the impersonating cases name.
+: CHROME$ ( -- str ) s" chrome154" ;
+
+
+: OPEN-IMPERSONATING ( -- CURL:handle )
+   CHROME$ CURL:IMPERSONATE-INIT MATCH CURL:init-result
+      ready OF ENDOF
+      failed OF CURL:CODE>N drop CURL:E-STATE throw ENDOF
+   ;MATCH ;
+
+
 : EXPECT-OK ( CURL:status -- )
    MATCH CURL:status
       ok OF ENDOF
@@ -1776,7 +1787,16 @@ HB-TARGET-WINDOWS? [if]
    plain CURL:CLEANUP
    s" a handle without COMPRESSED! offers no coding" T-LABEL
    LAST-KIND @ KIND-RESPONSE T=
-   BODY$ UNCODED$ T$= ;
+   BODY$ UNCODED$ T$=
+   HB-TARGET-LINUX? if
+      OPEN-IMPERSONATING {: chrome:CURL:handle :}
+      chrome PATH-CODED$ URL-FOR CURL:URL! EXPECT-OK
+      chrome BODY-CAP >LEN FETCH
+      chrome CURL:CLEANUP
+      s" an impersonating handle decodes the coding its browser asks for" T-LABEL
+      LAST-KIND @ KIND-RESPONSE T=
+      BODY$ DECODED$ T$=
+   then ;
 
 
 : TEST-POST ( -- )
@@ -2836,10 +2856,91 @@ HB-TARGET-WINDOWS? 0= [if]
    LAST-STATUS @ 200 T= ;
 
 
+: IMPERSONATING-READY ( -- CURL:handle )
+   OPEN-IMPERSONATING {: subject:CURL:handle :}
+   subject s" localhost" PEER-URL!
+   subject s" ca.pem" PEER-CA!
+   subject ;
+
+
+\ s_server's status page names the groups the ClientHello offered: OpenSSL
+\ offers the ffdhe ones, a Chrome never does.
+: FFDHE? ( str -- bool ) s" ffdhe" STR:CONTAINS? ;
+
+
+\ s_server's status page lists the ClientHello's groups in order: BoringSSL's
+\ own list and OpenSSL's start with x25519, a Chrome's with a GREASE value.
+: X25519-FIRST? ( str -- bool ) s" Supported groups: x25519" STR:CONTAINS? ;
+
+
+: PEER-200 ( CURL:fetch-result -- )
+   RECORD-RESULT
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T= ;
+
+
+\ An impersonating and a plain transfer in flight at once, on the loop. The
+\ peer answers one connection at a time, so v has room for the whole answer:
+\ a transfer whose block is full waits for its owner, here awaiting the other.
+: PEER-PAIR ( CURL:handle CURL:handle ^VEC:vector<u8> -- )
+   {: chrome:CURL:handle plain:CURL:handle v:^ :}
+   RESULT-RESET
+   chrome BODY-CAP >LEN BODY CURL:START EXPECT-OK
+   plain BODY-CAP >LEN v CURL:START EXPECT-OK
+   s" an impersonating transfer beside a plain one answers" T-LABEL
+   chrome CURL:AWAIT PEER-200
+   s" its ClientHello's groups start as a Chrome's" T-LABEL
+   BODY$ X25519-FIRST? TFALSE
+   s" the plain transfer beside it offers OpenSSL's groups" T-LABEL
+   plain CURL:AWAIT PEER-200
+   v VEC:BYTES FFDHE? TTRUE ;
+
+
+\ Impersonating transfers in flight at once, past the descriptors the loop's
+\ first ask has room for; each v has room for the whole answer, as in
+\ PEER-PAIR. The last started is awaited first, the rest on the way back.
+: PEER-MANY ( n -- ) {: left:n :}
+   left 0= if exit then
+   IMPERSONATING-READY {: subject:CURL:handle :}
+   NEW-VEC {: v:^ :}
+   v BODY-CAP VEC:RESERVE
+   subject BODY-CAP >LEN v CURL:START EXPECT-OK
+   left 1- RECURSE
+   subject CURL:AWAIT PEER-200
+   v VEC:DELETE
+   subject CURL:CLEANUP ;
+
+
+: PEER-IMPERSONATE ( -- )
+   s" an unknown browser target is libcurl's 43" T-LABEL
+   s" no-such-browser" CURL:IMPERSONATE-INIT MATCH CURL:init-result
+      ready OF CURL:CLEANUP 0 ENDOF
+      failed OF CURL:CODE>N ENDOF
+   ;MATCH 43 T=
+   IMPERSONATING-READY {: chrome:CURL:handle :}
+   PEER-READY {: plain:CURL:handle :}
+   NEW-VEC {: v:^ :}
+   v BODY-CAP VEC:RESERVE
+   [: chrome plain v PEER-PAIR ;] CURL:WITH-LOOP
+   v VEC:DELETE
+   plain CURL:CLEANUP
+   s" twelve impersonating transfers at once all answer" T-LABEL
+   [: 12 PEER-MANY ;] CURL:WITH-LOOP
+   s" after RESET the handle impersonates on this task too" T-LABEL
+   chrome CURL:RESET EXPECT-OK
+   chrome s" localhost" PEER-URL!
+   chrome s" ca.pem" PEER-CA!
+   RESULT-RESET
+   chrome BODY-CAP >LEN BODY CURL:PERFORM PEER-200
+   BODY$ X25519-FIRST? TFALSE
+   chrome CURL:CLEANUP ;
+
+
 : TEST-PEER ( -- )
    s" habu-curl-tls" TEST-TLS-PEER:SCRATCH
    [: TEST-TLS-PEER:CERTS  false TEST-TLS-PEER:WWW-SERVE
       PEER-PUBLIC PEER-DIRECT PEER-CA
+      HB-TARGET-LINUX? if PEER-IMPERSONATE then
       NET-TESTS? if CA-KEEPS-STORE then ;]
    [: TEST-TLS-PEER:CLEAN ;] finally ;
 [then]
@@ -4890,13 +4991,15 @@ TIGHT-FILL
 
 
 \ Every request whose arrival the test guarantees arrived exactly once, and the
-\ transfers their ceilings ended arrived as their cases found.
+\ transfers their ceilings ended arrived as their cases found; on Linux
+\ TEST-CODED's impersonating handle makes one more.
 : TEST-SERVER ( -- )
    s" the server task served every request and reported no fault" T-LABEL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   165 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   165 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   HB-TARGET-LINUX? if 1+ then T= ;
 
 
 : TEST-HTTPS ( -- )

@@ -25,6 +25,14 @@
 \ A COMPRESSED! handle's body arrives decoded, and the limit and a stream count
 \ decoded bytes.
 \
+\ A handle IMPERSONATE-INIT makes is libcurl-impersonate's, a second libcurl
+\ on BoringSSL whose curl_easy_impersonate presents a browser's TLS ClientHello,
+\ HTTP/2 settings and header lines, loaded at the first such handle; every
+\ other handle is the system libcurl's. A CURL* reaches only the library that
+\ made it, so the loop drives a multi handle of each and polls the system one
+\ with the other's descriptors joined. Such a handle decodes the body the
+\ browser's Accept-Encoding line asks for, as a COMPRESSED! one does.
+\
 \ A whole body lands in the caller's vector through a write callback, at most
 \ the limit START or PERFORM was given. An HTTP error status is a `response`,
 \ not `failed`. A body longer than the limit is `truncated` with exactly the
@@ -52,8 +60,8 @@
 \ holds CURL-LOCK to serve the table and to collect ended transfers, and parks
 \ in curl_multi_poll and drives transfers in curl_multi_perform outside it: a
 \ callback there takes it only for what another task also reads or writes.
-\ curl_multi_poll returns once a socket libcurl waits on is ready, one of its
-\ timers is due or curl_multi_wakeup was called.
+\ curl_multi_poll returns once a socket either library waits on is ready, one
+\ of its timers is due or curl_multi_wakeup was called.
 \
 \ A stream's pace is a machine whose state, RECORD-PAUSED, is flowing or held. A
 \ piece arriving while flowing is appended whole if the vector holds fewer than
@@ -86,6 +94,7 @@ require src/lib/log.f
 require src/lib/adt/result.f
 require src/lib/vector.f
 require src/lib/adt/nullable.f
+require src/lib/adt/option.f
 require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/pool.f
@@ -264,6 +273,9 @@ $48 TASK:+USERS IO-STORAGE u8
 
 \ CURL* and curl_slist* are opaque and declared `n`, which every host ABI passes
 \ as it passes a pointer. The two fixed arguments precede a variadic value.
+\ CURLM* is opaque like CURL*; every multi answer is a CURLMcode.
+package LIBCURL
+public
 VERSIONED-LIBRARY curl 4
 
 FUNCTION: GLOBAL-INIT curl_global_init ( n -- i32 ) ;FUNCTION
@@ -282,8 +294,6 @@ FUNCTION: GETINFO-CELL curl_easy_getinfo ( n n ^u8 -- i32 )
    2 VARIADIC
 ;FUNCTION
 
-
-\ CURLM* is opaque like CURL*; every answer is a CURLMcode.
 FUNCTION: MULTI-INIT curl_multi_init ( -- n ) ;FUNCTION
 FUNCTION: MULTI-CLEANUP curl_multi_cleanup ( n -- i32 ) ;FUNCTION
 FUNCTION: MULTI-ADD curl_multi_add_handle ( n n -- i32 ) ;FUNCTION
@@ -292,6 +302,89 @@ FUNCTION: MULTI-PERFORM curl_multi_perform ( n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-INFO-READ curl_multi_info_read ( n ^u8 -- n ) ;FUNCTION
 FUNCTION: MULTI-POLL curl_multi_poll ( n n n n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: MULTI-WAKEUP curl_multi_wakeup ( n -- i32 ) ;FUNCTION
+;package
+
+
+\ libcurl-impersonate, libcurl built on BoringSSL whose curl_easy_impersonate
+\ sets the options that make a handle's TLS ClientHello, HTTP/2 settings and
+\ headers a named browser's. It is opened at the first IMPERSONATE-INIT, so a
+\ program that never calls it never loads it. Its CURL* and CURLM* reach only
+\ its own functions.
+package IMPERSONATE
+public
+VERSIONED-LIBRARY curl-impersonate 4
+
+FUNCTION: GLOBAL-INIT curl_global_init ( n -- i32 ) ;FUNCTION
+FUNCTION: EASY-INIT curl_easy_init ( -- n ) ;FUNCTION
+FUNCTION: EASY-IMPERSONATE curl_easy_impersonate ( n ^u8 i32 -- i32 ) ;FUNCTION
+FUNCTION: EASY-CLEANUP curl_easy_cleanup ( n -- ) ;FUNCTION
+FUNCTION: EASY-RESET curl_easy_reset ( n -- ) ;FUNCTION
+FUNCTION: EASY-PERFORM curl_easy_perform ( n -- i32 ) ;FUNCTION
+FUNCTION: SETOPT-NUM curl_easy_setopt ( n n n -- i32 ) 2 VARIADIC ;FUNCTION
+FUNCTION: SETOPT-SPAN curl_easy_setopt ( n n ^u8 -- i32 ) 2 VARIADIC ;FUNCTION
+FUNCTION: SLIST-FREE curl_slist_free_all ( n -- ) ;FUNCTION
+FUNCTION: EASY-PAUSE curl_easy_pause ( n n -- i32 ) ;FUNCTION
+
+FUNCTION: GETINFO-CELL curl_easy_getinfo ( n n ^u8 -- i32 )
+   2 VARIADIC
+;FUNCTION
+
+FUNCTION: MULTI-INIT curl_multi_init ( -- n ) ;FUNCTION
+FUNCTION: MULTI-CLEANUP curl_multi_cleanup ( n -- i32 ) ;FUNCTION
+FUNCTION: MULTI-ADD curl_multi_add_handle ( n n -- i32 ) ;FUNCTION
+FUNCTION: MULTI-REMOVE curl_multi_remove_handle ( n n -- i32 ) ;FUNCTION
+FUNCTION: MULTI-PERFORM curl_multi_perform ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: MULTI-INFO-READ curl_multi_info_read ( n ^u8 -- n ) ;FUNCTION
+FUNCTION: MULTI-TIMEOUT curl_multi_timeout ( n ^u8 -- i32 ) ;FUNCTION
+FUNCTION: MULTI-WAITFDS curl_multi_waitfds ( n n n ^u8 -- i32 ) ;FUNCTION
+;package
+
+
+\ An impersonating handle's cell is its CURL* with bit 0 set, so each call
+\ below reaches the library that made it: libcurl allocates a CURL* with
+\ calloc, whose addresses are aligned for any object, so bit 0 of one is 0.
+: IMPERSONATING? ( n -- bool ) 1 and 0<> ;
+: >EASY ( n -- n ) -2 and ;
+: >IMPERSONATING ( n -- n ) 1 or ;
+
+: EASY-CLEANUP ( n -- )
+   dup IMPERSONATING? if >EASY IMPERSONATE:EASY-CLEANUP exit then
+   LIBCURL:EASY-CLEANUP ;
+
+: EASY-RESET ( n -- )
+   dup IMPERSONATING? if >EASY IMPERSONATE:EASY-RESET exit then
+   LIBCURL:EASY-RESET ;
+
+: EASY-PERFORM ( n -- n )
+   dup IMPERSONATING? if >EASY IMPERSONATE:EASY-PERFORM exit then
+   LIBCURL:EASY-PERFORM ;
+
+: SETOPT-NUM ( n n n -- n ) {: easy:n option:n value:n :}
+   easy IMPERSONATING? if
+      easy >EASY option value IMPERSONATE:SETOPT-NUM exit
+   then
+   easy option value LIBCURL:SETOPT-NUM ;
+
+: SETOPT-SPAN ( n n ^u8 -- n ) {: easy:n option:n value :}
+   easy IMPERSONATING? if
+      easy >EASY option value IMPERSONATE:SETOPT-SPAN exit
+   then
+   easy option value LIBCURL:SETOPT-SPAN ;
+
+: EASY-PAUSE ( n n -- n ) {: easy:n how:n :}
+   easy IMPERSONATING? if easy >EASY how IMPERSONATE:EASY-PAUSE exit then
+   easy how LIBCURL:EASY-PAUSE ;
+
+: GETINFO-CELL ( n n ^u8 -- n ) {: easy:n info:n cell :}
+   easy IMPERSONATING? if
+      easy >EASY info cell IMPERSONATE:GETINFO-CELL exit
+   then
+   easy info cell LIBCURL:GETINFO-CELL ;
+
+\ A list libcurl answered for the handle goes back to the library that made it.
+: SLIST-FREE-OF ( n n -- ) {: easy:n list:n :}
+   easy IMPERSONATING? if list IMPERSONATE:SLIST-FREE exit then
+   list LIBCURL:SLIST-FREE ;
 
 
 : WITHIN-RANGE ( n n n -- ) {: value:n minimum:n maximum:n :}
@@ -352,13 +445,18 @@ CAST: >BYTES ( n -- ^u8 )
 
 
 \ A request list is curl_slist { char *data; struct curl_slist *next; }.
-: SLIST-RELEASE ( n -- )
-   {: list:n :}
-   list begin dup 0 <> while
+: SLIST-WIPE ( n -- )
+   begin dup 0 <> while
       dup >BYTES LE:U64@ WIPE
       >BYTES CELL-BYTES + LE:U64@
-   repeat drop
-   list SLIST-FREE ;
+   repeat drop ;
+
+: SLIST-RELEASE ( n -- )
+   dup SLIST-WIPE LIBCURL:SLIST-FREE ;
+
+\ The cookie list the handle's library answered.
+: COOKIE-LIST-RELEASE ( n n -- ) {: easy:n list:n :}
+   list SLIST-WIPE easy list SLIST-FREE-OF ;
 
 
 \ Appends each node's text, LF-ended.
@@ -473,7 +571,8 @@ CAST: >BYTES ( n -- ^u8 )
 \ send its request
 56 constant S.ERRNO-MARK
 64 constant S.PUBLIC        \ 1 while the handle is under PUBLIC-ONLY!
-9 constant STATE-CELLS
+72 constant S.TARGET        \ an impersonating handle's browser target
+10 constant STATE-CELLS
 1 constant VALID-WHOLE
 2 constant VALID-EARLY
 
@@ -509,6 +608,8 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 : STATE-REJECTED! ( n n -- ) S.REJECTED STATE-FIELD LE:U64! ;
 : STATE-PUBLIC@ ( n -- n ) S.PUBLIC STATE-FIELD LE:U64@ ;
 : STATE-PUBLIC! ( n n -- ) S.PUBLIC STATE-FIELD LE:U64! ;
+: STATE-TARGET ( n -- ^nullable<VEC:vector<u8>> )
+   S.TARGET STATE-FIELD CELL-VIEW TEXT-SLOT ;
 : STATE-CONNECTION@ ( n -- n ) S.CONNECTION STATE-FIELD LE:U64@ ;
 : STATE-CONNECTION! ( n n -- ) S.CONNECTION STATE-FIELD LE:U64! ;
 
@@ -558,7 +659,19 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
    {: state:n :}
    state STATE-CLEAR-LIST
    state STATE-HEADERS@ VEC:DELETE
+   state STATE-TARGET @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
    HEAP:ALLOCATOR state >BYTES ALLOC:FREE ;
+
+
+\ The browser target an impersonating handle keeps for RESET.
+: TARGET-KEEP ( n str -- ) {: state:n target:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: target v VEC:APPEND ;] catch {: code:n :}
+   code 0<> if v VEC:DELETE code throw then
+   v NULLABLE:SOME state STATE-TARGET ! ;
 
 
 \ A zeroed record whose capture lives over HEAP:WIPING, since a header can
@@ -588,7 +701,7 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 \ curl_slist_append duplicates the line into the node it adds.
 : TEXT-APPEND ( n str SPAN:span<u8> -- n )
    {: old:n text:str copy :}
-   old text copy FFI:CSTR FFI:>CELL SLIST-APPEND
+   old text copy FFI:CSTR FFI:>CELL LIBCURL:SLIST-APPEND
    copy TEXT-WIPE ;
 
 
@@ -683,23 +796,31 @@ variable LOOP-LOCKED
    LOCK-NEEDED? 0= if execute exit then
    LOOP-LOCK [: LOOP-UNLOCK ;] finally ;
 
-\ Process-wide, as curl_global_init requires, and read atomically. A build
-\ leaves the flag out, so a program initialises libcurl on its first use.
+\ Process-wide, as curl_global_init requires, and read atomically, one per
+\ library. A build leaves the flags out, so a program initialises each library
+\ on its first use.
 SCRATCH-VARIABLE GLOBAL-DONE
+SCRATCH-VARIABLE IMPERSONATE-DONE
 
 
 \ Two curl_global_init calls may not overlap, and no task goes on before the
-\ first has ended: the flag is stored after it, under CURL-LOCK.
-: GLOBAL-INIT-LOCKED ( -- n )
+\ first has ended: the flag is stored after it, under CURL-LOCK. A library
+\ that does not open throws out of the call.
+: GLOBAL-INIT-LOCKED ( ^n [ n -- n ] -- n ) {: done:^ init :}
    CURL-LOCK TASK:GET
-   GLOBAL-DONE atomic@ 0= if
-      GLOBAL-DEFAULT GLOBAL-INIT dup CURLE-OK = if 1 GLOBAL-DONE atomic! then
-   else CURLE-OK then
-   CURL-LOCK TASK:RELEASE ;
+   [: done atomic@ 0= if
+         GLOBAL-DEFAULT init execute
+         dup CURLE-OK = if 1 done atomic! then
+      else CURLE-OK then ;]
+   [: CURL-LOCK TASK:RELEASE ;] finally ;
 
 : GLOBAL-READY ( -- n )
    GLOBAL-DONE atomic@ 0<> if CURLE-OK exit then
-   GLOBAL-INIT-LOCKED ;
+   GLOBAL-DONE [: LIBCURL:GLOBAL-INIT ;] GLOBAL-INIT-LOCKED ;
+
+: IMPERSONATE-READY ( -- n )
+   IMPERSONATE-DONE atomic@ 0<> if CURLE-OK exit then
+   IMPERSONATE-DONE [: IMPERSONATE:GLOBAL-INIT ;] GLOBAL-INIT-LOCKED ;
 
 
 \ Only HTTP and HTTPS, for the first URL and for whatever a redirect names, so a
@@ -823,27 +944,88 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
    dup CURLE-OK <> if exit then drop
    easy SCHEMES ;
 
+
+\ default_headers 1: the browser's own header lines go out, and a caller's line
+\ (HEADER+, AGENT!) goes in place of the one of its name.
+: IMPERSONATE-CALL ( n str SPAN:span<u8> -- n ) {: easy:n target:str copy :}
+   easy >EASY target copy FFI:CSTR 1 IMPERSONATE:EASY-IMPERSONATE ;
+
+: TARGET-APPLY ( n ^VEC:vector<u8> -- n ) {: easy:n v:^ :}
+   v VEC:BYTES {: target:str :}
+   easy target target STR:LEN TEXT-ROOM
+   [: MEM:ALLOCATION>SPAN IMPERSONATE-CALL ;] MEM:WITH-BYTES ;
+
+\ The browser's Accept-Encoding line goes out, so the handle decodes what it
+\ asked for: "" turns libcurl's decoding on, and beside the browser's line
+\ libcurl sends none of its own.
+: DECODING ( n -- n ) {: easy:n :}
+   easy OPT-ACCEPT-ENCODING s" " 0 TEXT-ROOM
+   [: MEM:ALLOCATION>SPAN TEXT-SETOPT ;] MEM:WITH-BYTES ;
+
+\ An impersonating handle's browser options, set after DEFAULTS so that each
+\ option both set is the browser's.
+: IMPERSONATE-APPLY ( n -- n ) {: easy:n :}
+   easy IMPERSONATING? 0= if CURLE-OK exit then
+   easy STATE-GET STATE-TARGET @ MATCH nullable
+      none OF E-STATE throw ENDOF
+      some OF easy swap TARGET-APPLY ENDOF
+   ;MATCH dup CURLE-OK <> if exit then drop
+   easy DECODING ;
+
+
+: STATE-BIND ( n n option<str> -- n ) {: easy:n state:n target:option<str> :}
+   easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if exit then drop
+   target MATCH option
+      none OF CURLE-OK exit ENDOF
+      some OF state swap TARGET-KEEP ENDOF
+   ;MATCH
+   easy IMPERSONATE-APPLY ;
+
+
+: INIT-FAILED ( n n -- init-result ) {: easy:n rc:n :}
+   easy EASY-CLEANUP rc >CODE CURL-INIT--RESULT:FAILED ;
+
+
+\ A new CURL* made a handle, or cleaned up when that fails; an impersonating
+\ one's browser target is some.
+: HANDLE-OPEN ( n option<str> -- init-result ) {: easy:n target:option<str> :}
+   [: easy DEFAULTS ;] catch dup 0<> if nip easy EASY-CLEANUP throw then drop
+   dup CURLE-OK <> if easy swap INIT-FAILED exit then drop
+   [: STATE-NEW ;] catch 0<> if
+      drop easy CURLE-OUT-OF-MEMORY INIT-FAILED exit
+   then
+   {: state:n :}
+   -1 state STATE-CONNECTION!
+   [: easy state target STATE-BIND ;] catch dup 0<> if
+      nip state STATE-DESTROY easy EASY-CLEANUP throw
+   then drop
+   dup CURLE-OK <> if state STATE-DESTROY easy swap INIT-FAILED exit then drop
+   easy >BYTES NULLABLE:SOME >HANDLE CURL-INIT--RESULT:READY ;
+
 public
 
 : INIT ( -- init-result )
    GLOBAL-READY dup CURLE-OK <> if >CODE CURL-INIT--RESULT:FAILED exit then drop
-   EASY-INIT dup 0= if
+   LIBCURL:EASY-INIT dup 0= if
       drop CURLE-FAILED-INIT >CODE CURL-INIT--RESULT:FAILED exit
    then
-   {: easy:n :}
-   [: easy DEFAULTS ;] catch dup 0<> if nip easy EASY-CLEANUP throw then drop
-   dup CURLE-OK <> if
-      easy EASY-CLEANUP >CODE CURL-INIT--RESULT:FAILED exit
+   OPTION:NONE HANDLE-OPEN ;
+
+
+\ A handle as INIT makes, from libcurl-impersonate, whose every request,
+\ after RESET too, presents the TLS ClientHello, HTTP/2 settings and header
+\ lines of the browser the target names, as curl_easy_impersonate spells it
+\ ("chrome154"). An unknown target fails as libcurl's 43; a host without the
+\ library throws E-FFI-DLOPEN, the loader's report on stderr at the first call.
+: IMPERSONATE-INIT ( str -- init-result ) {: target:str :}
+   target STR:LEN 1 AT-LEAST
+   IMPERSONATE-READY dup CURLE-OK <> if
+      >CODE CURL-INIT--RESULT:FAILED exit
    then drop
-   [: STATE-NEW ;] catch 0<> if
-      drop easy EASY-CLEANUP CURLE-OUT-OF-MEMORY >CODE CURL-INIT--RESULT:FAILED exit
+   IMPERSONATE:EASY-INIT dup 0= if
+      drop CURLE-FAILED-INIT >CODE CURL-INIT--RESULT:FAILED exit
    then
-   {: state:n :}
-   -1 state STATE-CONNECTION!
-   easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if
-      state STATE-DESTROY easy EASY-CLEANUP >CODE CURL-INIT--RESULT:FAILED exit
-   then drop
-   easy >BYTES NULLABLE:SOME >HANDLE CURL-INIT--RESULT:READY ;
+   >IMPERSONATING target OPTION:SOME HANDLE-OPEN ;
 
 
 : URL! ( handle str -- status ) {: subject:handle text:str :}
@@ -1117,7 +1299,7 @@ public
 \ "Unknown error" for a code libcurl does not know. NOT-PUBLIC's is this file's.
 : ERROR$ ( code -- str )
    CODE>N dup NOT-PUBLIC-RC = if drop s" Address not public" exit then
-   EASY-STRERROR dup ZLEN >str ;
+   LIBCURL:EASY-STRERROR dup ZLEN >str ;
 
 
 private
@@ -1224,6 +1406,19 @@ variable LOOP-LIVE                        \ atomic: a loop is running
 variable STOP-FLAG                        \ atomic: the loop takes no new record and ends
 variable LOOP-THROW                       \ what ended the loop, reported by LOOP-STOP
 variable LOOP-MRC                         \ the CURLMcode the loop's own body ended on
+
+\ libcurl-impersonate's CURLM* and the curl_waitfd array its descriptors are
+\ read into, none until the loop adds an impersonating transfer; only the
+\ loop task touches them, and LOOP-RELEASE once it ended.
+variable IMPERSONATE-MULTI
+TYPED-VARIABLE WAIT-FDS nullable<VEC:vector<u8>>
+CELL BUFFER: TIMER-CELL
+
+\ struct curl_waitfd {curl_socket_t fd; short events; short revents;}, its
+\ socket a SOCKET on Windows.
+HB-TARGET-WINDOWS? [if] 16 constant WAITFD-BYTES [then]
+HB-TARGET-WINDOWS? 0= [if] 8 constant WAITFD-BYTES [then]
+3 constant CURLM-OUT-OF-MEMORY            \ CURLM_OUT_OF_MEMORY
 
 
 
@@ -1554,8 +1749,56 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    idx SETTLE ;
 
 
+: MULTI-ADD ( n -- n ) {: easy:n :}
+   easy IMPERSONATING? if
+      IMPERSONATE-MULTI @ easy >EASY IMPERSONATE:MULTI-ADD exit
+   then
+   MULTI-CELL atomic@ easy LIBCURL:MULTI-ADD ;
+
+: MULTI-REMOVE ( n -- n ) {: easy:n :}
+   easy IMPERSONATING? if
+      IMPERSONATE-MULTI @ easy >EASY IMPERSONATE:MULTI-REMOVE exit
+   then
+   MULTI-CELL atomic@ easy LIBCURL:MULTI-REMOVE ;
+
+
+\ Room for a few transfers' descriptors, so a turn asks once; WAITFDS grows it.
+8 constant WAITFDS-FIRST
+
+: WAITFDS-NEW ( -- ^VEC:vector<u8> )
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   [: v WAITFDS-FIRST WAITFD-BYTES * VEC:RESIZE ;] catch {: code:n :}
+   code 0<> if v VEC:DELETE code throw then
+   v ;
+
+\ libcurl-impersonate's multi handle, made at its first transfer: false when
+\ memory or a descriptor for it is short.
+: IMPERSONATE-OPEN ( -- bool )
+   IMPERSONATE-MULTI @ 0<> if true exit then
+   [: WAITFDS-NEW ;] catch 0<> if drop false exit then
+   {: v:^ :}
+   IMPERSONATE:MULTI-INIT dup 0= if drop v VEC:DELETE false exit then
+   IMPERSONATE-MULTI !
+   v NULLABLE:SOME WAIT-FDS !
+   true ;
+
+
+\ A transfer no multi handle can take ends failed, as one added that failed
+\ at once would; the loop goes on.
+: ADD-FAILED ( n -- n ) {: idx:n :}
+   idx REC RECORD-PRIVATE @ ENDED-NOW
+   idx STREAM-DROP drop
+   idx CURLE-OUT-OF-MEMORY FAILED-STORE
+   idx SETTLE-FAILED
+   CURLM-OK ;
+
+
 : ADD-ONE ( n -- n ) {: idx:n :}
-   MULTI-CELL atomic@ idx REC-EASY@ MULTI-ADD dup CURLM-OK <> if exit then drop
+   idx REC-EASY@ {: easy:n :}
+   easy IMPERSONATING? if
+      IMPERSONATE-OPEN 0= if idx ADD-FAILED exit then
+   then
+   easy MULTI-ADD dup CURLM-OK <> if exit then drop
    1 idx REC RECORD-ADDED !
    STATE-RUNNING idx REC-STATE!
    CURLM-OK ;
@@ -1564,7 +1807,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : REMOVE-ONE ( n -- n ) {: idx:n :}
    idx REC RECORD-PRIVATE @ ENDED-NOW
    idx REC RECORD-ADDED @ 0= if CURLM-OK exit then
-   MULTI-CELL atomic@ idx REC-EASY@ MULTI-REMOVE dup CURLM-OK <> if exit then drop
+   idx REC-EASY@ MULTI-REMOVE dup CURLM-OK <> if exit then drop
    0 idx REC RECORD-ADDED !
    CURLM-OK ;
 
@@ -1799,22 +2042,32 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 \ CURLMsg is libcurl's memory, so the struct is copied into this loop's own
-\ bytes and read from the copy.
-: MSG-TAKE ( n -- n ) {: msg:n :}
+\ bytes and read from the copy. Its CURL* is libcurl-impersonate's when imp.
+: MSG-TAKE ( n bool -- n ) {: msg:n imp:bool :}
    msg >BYTES MSG-BUF MSG-BYTES BYTE-COPY
    MSG-BUF MSG.KIND + LE:U32@ MSG-DONE <> if CURLM-OK exit then
-   MSG-BUF MSG.EASY + LE:U64@ {: easy:n :}
+   MSG-BUF MSG.EASY + LE:U64@
+   imp if >IMPERSONATING then {: easy:n :}
    MSG-BUF MSG.RESULT + LE:U32@ {: rc:n :}
    easy REC-FIND dup 0 < if drop CURLM-OK exit then
    rc easy ERRNO-SETTLE
    dup REC RECORD-PRIVATE @ rc REJECTED-RC FINISH ;
 
 
-: REAP ( -- n )
+: MSG-READ ( bool -- n )
+   if IMPERSONATE-MULTI @ COUNT-CELL IMPERSONATE:MULTI-INFO-READ exit then
+   MULTI-CELL atomic@ COUNT-CELL LIBCURL:MULTI-INFO-READ ;
+
+: REAP-OF ( bool -- n ) {: imp:bool :}
    begin
-      MULTI-CELL atomic@ COUNT-CELL MULTI-INFO-READ dup 0= if drop CURLM-OK exit then
-      MSG-TAKE dup CURLM-OK <> if exit then drop
+      imp MSG-READ dup 0= if drop CURLM-OK exit then
+      imp MSG-TAKE dup CURLM-OK <> if exit then drop
    again ;
+
+: REAP ( -- n )
+   false REAP-OF dup CURLM-OK <> if exit then drop
+   IMPERSONATE-MULTI @ 0= if CURLM-OK exit then
+   true REAP-OF ;
 
 
 \ A turn holds CURL-LOCK for each SERVICE-RECORDS and for REAP, never for
@@ -1830,13 +2083,64 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 : TRANSFERS-RUN ( -- n )
-   MULTI-CELL atomic@ COUNT-CELL MULTI-PERFORM dup CURLM-OK <> if exit then drop
+   MULTI-CELL atomic@ COUNT-CELL LIBCURL:MULTI-PERFORM
+   dup CURLM-OK <> if exit then drop
+   IMPERSONATE-MULTI @ dup 0<> if
+      COUNT-CELL IMPERSONATE:MULTI-PERFORM dup CURLM-OK <> if exit then
+   then drop
    REAP-LOCKED ;
 
 
+: WAITFDS-ASK ( n ^VEC:vector<u8> -- n ) {: multi:n v:^ :}
+   v VEC:BYTES {: room:str :}
+   COUNT-CELL CELL-CLEAR
+   multi room STR:DATA FFI:>CELL room STR:LEN WAITFD-BYTES /
+   COUNT-CELL IMPERSONATE:MULTI-WAITFDS ;
+
+\ Room for twice the descriptors, and at least the count the ask answered.
+: WAITFDS-GROW ( ^VEC:vector<u8> -- ) {: v:^ :}
+   v VEC:COUNT WAITFD-BYTES / 2 *  COUNT-CELL LE:U32@ max
+   WAITFD-BYTES * {: bytes:n :}
+   v bytes VEC:RESIZE ;
+
+\ The descriptors' count and the CURLMcode. A short array answers
+\ CURLM_OUT_OF_MEMORY and grows until the ask fits.
+: WAITFDS ( n ^VEC:vector<u8> -- n n ) {: multi:n v:^ :}
+   begin
+      multi v WAITFDS-ASK dup CURLM-OUT-OF-MEMORY =
+   while
+      drop v WAITFDS-GROW
+   repeat
+   COUNT-CELL LE:U32@ swap ;
+
+\ libcurl-impersonate's next timer in ms; -1, none, reads on Windows, whose
+\ long is 32 bits, as 2^32 - 1, past POLL-MS either way.
+: TIMER ( n -- n n ) {: multi:n :}
+   TIMER-CELL CELL-CLEAR
+   multi TIMER-CELL IMPERSONATE:MULTI-TIMEOUT
+   TIMER-CELL LE:U64@ swap ;
+
+: POLL-ALONE ( -- n )
+   MULTI-CELL atomic@ 0 0 POLL-MS COUNT-CELL LIBCURL:MULTI-POLL ;
+
+\ The poll of the loop's own multi handle also waits on libcurl-impersonate's
+\ descriptors, at most until its next timer.
+: POLL-JOINED ( n ^VEC:vector<u8> -- n ) {: multi:n v:^ :}
+   multi v WAITFDS dup CURLM-OK <> if nip exit then drop {: count:n :}
+   multi TIMER dup CURLM-OK <> if nip exit then drop {: due:n :}
+   due 0 < if POLL-MS else due POLL-MS min then {: wait:n :}
+   MULTI-CELL atomic@ v VEC:BYTES STR:DATA FFI:>CELL count wait
+   COUNT-CELL LIBCURL:MULTI-POLL ;
+
+: POLL ( -- n )
+   WAIT-FDS @ MATCH nullable
+      none OF POLL-ALONE ENDOF
+      some OF IMPERSONATE-MULTI @ swap POLL-JOINED ENDOF
+   ;MATCH ;
+
+
 : TURN ( -- n )
-   MULTI-CELL atomic@ 0 0 POLL-MS COUNT-CELL MULTI-POLL
-   dup CURLM-OK <> if exit then drop
+   POLL dup CURLM-OK <> if exit then drop
    SERVICE-LOCKED dup CURLM-OK <> if exit then drop
    TRANSFERS-RUN ;
 
@@ -1966,7 +2270,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    then
    STATE-LEAVING idx REC-STATE!
    CURL-LOCK TASK:RELEASE
-   MULTI-CELL atomic@ MULTI-WAKEUP drop
+   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop
    begin idx REC-STATE@ STATE-LEFT <> while TASK:WAIT repeat
    CURL-LOCK TASK:GET
    idx REC-RELEASE
@@ -2004,7 +2308,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    false OWN-FIRST @
    begin dup 0<> while owner swap 1- OWNED-END repeat drop
    0 OWN-FIRST !
-   if MULTI-CELL atomic@ MULTI-WAKEUP drop then
+   if MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop then
    CURL-LOCK TASK:RELEASE ;
 
 
@@ -2041,9 +2345,21 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    code LOG:CODE+ e CAUSE+ LOOP-FAILED ;
 
 
-\ Gives the multi handle back, answering curl_multi_cleanup's code.
+\ Gives the multi handles back, answering curl_multi_cleanup's first failure.
+: IMPERSONATE-RELEASE ( -- n )
+   WAIT-FDS @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE WAIT-FDS !
+   IMPERSONATE-MULTI @ {: multi:n :}
+   0 IMPERSONATE-MULTI !
+   multi 0= if CURLM-OK exit then
+   multi IMPERSONATE:MULTI-CLEANUP ;
+
 : LOOP-RELEASE ( -- n )
-   MULTI-CELL atomic@ MULTI-CLEANUP
+   IMPERSONATE-RELEASE
+   MULTI-CELL atomic@ LIBCURL:MULTI-CLEANUP FIRST-ERROR
    0 MULTI-CELL atomic! ;
 
 
@@ -2058,9 +2374,9 @@ public
 : LOOP-START ( -- )
    LOOP-LIVE atomic@ 0 <> if E-STATE throw then
    GLOBAL-READY dup CURLE-OK <> if GLOBAL-FAILED then drop
-   MULTI-INIT dup 0= if drop MULTI-FAILED then
+   LIBCURL:MULTI-INIT dup 0= if drop MULTI-FAILED then
    MULTI-CELL atomic!
-   MULTI-CELL atomic@ MULTI-WAKEUP {: wrc:n :}
+   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP {: wrc:n :}
    wrc CURLM-OK <> if LOOP-RELEASE drop wrc WAKE-FAILED then
    0 LOOP-THROW !
    0 STOP-FLAG atomic!
@@ -2078,7 +2394,7 @@ public
    CURL-LOCK TASK:RELEASE
    if E-STATE throw then
    0 LOOP-LIVE atomic!
-   MULTI-CELL atomic@ MULTI-WAKEUP drop
+   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop
    LOOP-TASK TASK:JOIN MATCH result
       ok OF drop ENDOF
       err OF LOOP-THROW ! ENDOF
@@ -2140,7 +2456,7 @@ private
    live 0= if
       idx STREAM-DROP drop idx REC-RELEASE-LOCKED E-STATE throw
    then
-   MULTI-CELL atomic@ MULTI-WAKEUP drop
+   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop
    CURL-STATUS:OK ;
 
 
@@ -2183,7 +2499,7 @@ private
    CURL-LOCK TASK:GET
    WINDOW-READY r WINDOW!
    CURL-LOCK TASK:RELEASE
-   MULTI-CELL atomic@ MULTI-WAKEUP drop ;
+   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop ;
 
 public
 
@@ -2231,7 +2547,7 @@ public
    request idx REC RECORD-REQUEST atomic!
    CURL-LOCK TASK:RELEASE
    ready if exit then
-   MULTI-CELL atomic@ MULTI-WAKEUP drop ;
+   MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop ;
 
 
 \ Answers whether the armed read holds a chunk or the end; it never waits.
@@ -2296,7 +2612,7 @@ public
    subject HANDLE-CELL {: easy:n :}
    CURL-LOCK TASK:GET
    easy REC-FIND dup 0 >= if
-      dup CANCEL-MARK if MULTI-CELL atomic@ MULTI-WAKEUP drop then
+      dup CANCEL-MARK if MULTI-CELL atomic@ LIBCURL:MULTI-WAKEUP drop then
    then
    CURL-LOCK TASK:RELEASE
    0 < if E-STATE throw then ;
@@ -2323,7 +2639,8 @@ public
 
 
 \ Drops every option set since INIT, header list included, and the captured
-\ response; libcurl keeps its connections, DNS and TLS caches and cookies.
+\ response, and sets an impersonating handle's browser options again; libcurl
+\ keeps its connections, DNS and TLS caches and cookies.
 : RESET ( handle -- status ) {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
@@ -2335,7 +2652,7 @@ public
    easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if
       CODE>STATUS exit
    then drop
-   easy DEFAULTS CODE>STATUS ;
+   easy DEFAULTS [: easy IMPERSONATE-APPLY ;] OK-THEN CODE>STATUS ;
 
 
 \ Appends every cookie the handle's engine holds, one Netscape cookie-file
@@ -2349,7 +2666,7 @@ public
    easy INFO-COOKIE-LIST INFO-CELL GETINFO-CELL
    dup CURLE-OK <> if CODE>STATUS exit then drop
    INFO-CELL LE:U64@ {: list:n :}
-   [: list v SLIST-LINES+ ;] [: list SLIST-RELEASE ;] finally
+   [: list v SLIST-LINES+ ;] [: easy list COOKIE-LIST-RELEASE ;] finally
    CURL-STATUS:OK ;
 
 private
