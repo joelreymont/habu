@@ -345,7 +345,15 @@ public
    s" error[E-BAD-STORAGE]: the type of `CS-QP` is one its definer cannot store" SUBJECT:REJECTED? TTRUE
    s" a cell over a callable with implicit rows still loads" T-LABEL
    s" NEWTYPE cs-coll n NEWTYPE cs-item n TYPED-VARIABLE CS-QC [ cs-coll [ cs-item -- ] -- ]" 0
-      SUBJECT:EXITED? TTRUE ;
+      SUBJECT:EXITED? TTRUE
+   s" a pair that only compares a literal's tail leaves it to the pair that binds it" T-LABEL
+   \ The join of the four literals splits [: ;]'s tail onto both sides of a term;
+   \ the pair of that term with itself binds nothing, whichever literal comes first.
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-KR [ -- renders ] : CS-T2 ( [ -- renders ] -- ) drop ; : CS-P4 ( a a a a -- a ) 2drop drop ; : CS-DAI ( -- ) [: dup CS-T2 ;] [: CS-KR ! [: ;] ;] [: ;] [: drop [: ;] ;] CS-P4 [: CS-RW ;] swap execute CS-KR ! ;" 0
+      SUBJECT:EXITED? TTRUE
+   \ Stored in a cell typed [ -- ], the rendering callable is still rejected.
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-KR [ -- renders ] TYPED-VARIABLE CS-K0 [ -- ] : CS-T2 ( [ -- renders ] -- ) drop ; : CS-P3 ( a a a -- a ) 2drop ; : CS-U1 ( -- ) [: dup CS-T2 ;] [: CS-K0 ! [: ;] ;] [: ;] CS-P3 [: CS-RW ;] swap execute CS-KR ! ;" 70
+      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE ;
 
 
 : CALLABLE-SOUND ( -- )

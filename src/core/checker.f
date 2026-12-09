@@ -194,7 +194,9 @@
 \ pushes a hold frame (HOLD-PUSH): its trail mark, its var floor (a var at or
 \ above it was made by the comparison) and K, the unbound implicit tails of
 \ the data input and output it holds rigid. Instantiable tails are kept on
-\ the shared list HOLD-I, not in a frame. By side role, a
+\ the shared list HOLD-I, not in a frame; a closing frame passes on only the
+\ ones its pairs bound, so a frame that merely compared a tail never owns it
+\ and the order frames meet a tail in does not decide its owner. By side role, a
 \ demanded side's declared tails are rigid; a value's own tails (a literal's
 \ or a tick's) are instantiable on either side, since the value runs on any
 \ stack; a provided side's tails, declared or inferred, are instantiated on a
@@ -5850,8 +5852,8 @@ TABLE-BASE HOLD-I-P   variable HOLD-I-CAP   variable HOLD-I-N
 TABLE-BASE HOLD-IX-P   variable HOLD-IX-CAP
 TABLE-BASE HOLD-KF-P   variable HOLD-KF-CAP
 }SCRATCH
-\ HOLD-I lives as long as the outermost comparison: a nested frame's entries
-\ stay its parent's while the parent is open.
+\ HOLD-I lives as long as the outermost comparison: the entries a nested frame's
+\ pairs bound stay its parent's while the parent is open (HOLD-CLOSE).
 : HOLD-I ( -- ^n ) HOLD-I-P @ ;
 \ HOLD-IX: per var id, the HOLD-I index HOLD-PUT put it at. HOLD-I-N falls, so
 \ a stale or unwritten cell fails a bound or the match.
@@ -6105,6 +6107,40 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
       THEN
    loop
    RES-FALSE ;
+
+
+\ Marks row's tail bound if it is instantiable at list index from or later: its
+\ cell holds -1-id, which HOLD-I-FROM? no longer matches.
+: HOLD-I-MARK ( n n -- ) {: from:n row:n :}
+   row ISROW 0= IF EXIT THEN
+   row PAY {: id:n :}
+   from id HOLD-I-FROM? 0= IF EXIT THEN
+   -1 id -  id cells HOLD-IX + @ cells HOLD-I + ! ;
+
+
+\ Pops the top frame. Its instantiable tails pass to an open parent only where
+\ its pairs bound them: a row the trail since its mark binds. A tail a row was
+\ bound to was only compared; a later frame that meets it holds it anew.
+: HOLD-CLOSE ( -- )
+   HOLD-N @ 1 - {: f:n :}
+   f HF-IS HF @ {: from:n :}
+   -1 HOLD-N +!
+   f 0= IF from HOLD-I-N ! EXIT THEN
+   TRAIL-N @  f 0 HF @ ?do
+      i cells TRAIL + @ {: e:n :}
+      e 15 and 1 = IF
+         e 4 rshift MK-ROW {: r:n :}
+         from r HOLD-I-MARK
+      THEN
+   loop
+   from  HOLD-I-N @ from ?do
+      i cells HOLD-I + @ {: w:n v:n :}
+      v 0< IF
+         -1 v - {: id:n :}
+         id w cells HOLD-I + !  w id cells HOLD-IX + !  w 1 +
+      ELSE w THEN
+   loop
+   HOLD-I-N ! ;
 
 
 defer U-DRAIN-XT ( n -- )
@@ -6523,8 +6559,7 @@ variable SGIN   variable SGOUT
          got Q>FACTS FACTS-AGAIN INH-ADD
       THEN
    THEN
-   HOLD-N @ 1 = IF 0 HF-IS HF @ HOLD-I-N ! THEN
-   -1 HOLD-N +!
+   HOLD-CLOSE
    1 UNIFY-GEN +!
    judged IF
       stated 0 <> IF KT-REJECT ELSE 0 THEN
