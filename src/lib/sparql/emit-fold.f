@@ -181,12 +181,34 @@
 \ joins r as `CROSS JOIN LATERAL (SELECT … OFFSET 0) AS tK` of the columns
 \ read after it, and the rows it keeps are read past it through tK. A fence
 \ closes at each stretch's end; walks, arms unions, BINDs and OPTIONALs join r.
+\
+\ An EXISTS that is a whole WHERE conjunct, not negated, is a semi join, one
+\ PostgreSQL pulls up, where it is tested under a semi join, an EXISTS or a
+\ query's solutions (not in the FILTER of an OPTIONAL, unmerged group, UNION
+\ branch, MINUS or walk), its group calls nothing volatile, and its facts
+\ hold: shaped, own, and where it is tested under a semi join, not far. Else
+\ it is kept. EXISTS-FACTS finds them in one walk of the statement that binds
+\ each variable by SPARQL's scope at the depth of the context that binds it
+\ first: the root, a sub-SELECT body, which hides those around it, or an
+\ EXISTS group; past grouping, a query's keys alone are bound, but its
+\ aggregates read its body; a BIND copying a variable binds at the copied
+\ one's depth, so reading the copy reads it. Own: a variable read below the
+\ call is first bound by its parent context; far: one is first bound further
+\ out. Shaped: the level's group, with the groups merged into it and its
+\ joined GRAPHs' groups, has exactly one triple pattern, of no path, and no
+\ walk is below the level outside nested EXISTS; no item before that triple
+\ binds a variable bound outside; no OPTIONAL, building BIND or BIND reading
+\ EXISTS follows an item that does; no OPTIONAL, UNION, unmerged group,
+\ unjoined GRAPH or sub-SELECT's projection reads one or holds an EXISTS; and
+\ no BIND whose value is no variable, builds nothing and is not volatile reads
+\ one, directly, through a BIND of the level copying one, or below an EXISTS.
 
 require src/lib/sparql/store.f
 require src/lib/map.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
 require src/lib/map-core.f
+require src/lib/hashmap.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/validate.f
@@ -3360,6 +3382,351 @@ INSTALL-FOLD
    loop drop work mark ARENA:CUT
    plan r ms NAME-MERGES ;
 
+\ EXISTS-FACTS' bits of a call.
+1 constant FACT-SHAPED
+2 constant FACT-OWN
+4 constant FACT-FAR
+
+\ EXISTS-FACTS' walk. By variable number, depths holds 0 where unbound, else
+\ the depth it is bound at, from 1.
+STRUCTURE scope-walk DERIVE addr
+   FIELD depths ^VEC:vector<n>
+   FIELD log ^VEC:vector<n>  \ number and former depths pairs, to restore
+   FIELD hits ^VEC:vector<n>  \ by depth, the tick of the newest read there
+   FIELD found ^VEC:vector<n>  \ shaped and own EXISTS call and bits pairs
+   FIELD tick n
+   FIELD low n  \ the least depth read since the innermost reset
+   FIELD walks n  FIELD calls n
+   FIELD base n  \ the innermost sub-SELECT body's depth; those below are hidden
+   FIELD depth n
+   FIELD top n  \ the EXISTS group whose level is walked, 0 outside any
+   FIELD triples n  FIELD bound bool  FIELD bad bool
+;STRUCTURE
+
+\ The context depth of variable node's visible binding, 0 for none.
+: BOUND-DEPTH ( ^plan ^scope-walk n -- n )
+   {: plan w:^ node:n :}
+   w SCOPE-WALK-DEPTHS @ plan TREE node NODE-VALUE@ VEC:AT @ {: d:n :}
+   d w SCOPE-WALK-BASE @ < if 0 else d then ;
+
+: FACT-READ ( ^plan ^scope-walk n -- )
+   {: plan w:^ node:n :}
+   plan w node BOUND-DEPTH {: d:n :}
+   d 0= if exit then
+   1 w SCOPE-WALK-TICK +!  w SCOPE-WALK-TICK @ w SCOPE-WALK-HITS @ d VEC:AT !
+   w SCOPE-WALK-LOW @ d min w SCOPE-WALK-LOW ! ;
+
+\ Reads variable node where a visible binding has it, else binds it at
+\ context depth d, the walk's where d is 0; any other node is left.
+: FACT-BIND ( ^plan ^scope-walk n n -- )
+   {: plan w:^ node:n d:n :}
+   plan TREE node NODE-K N-VAR <> if exit then
+   plan w node BOUND-DEPTH 0<> if plan w node FACT-READ exit then
+   plan TREE node NODE-VALUE@ {: k:n :}
+   w SCOPE-WALK-DEPTHS @ k VEC:AT {: at:^ :}
+   w SCOPE-WALK-LOG @ {: log:^ :}
+   k log VEC:PUSH !  at @ log VEC:PUSH !
+   d 0= if w SCOPE-WALK-DEPTH @ else d then at ! ;
+
+\ Restores the depths of the bindings logged since entry at.
+: FACT-UNDO ( ^scope-walk n -- )
+   {: w:^ at:n :}
+   w SCOPE-WALK-LOG @ {: log:^ :}
+   begin log VEC:COUNT at > while
+      log VEC:COUNT 2 - {: k:n :}
+      log k 1+ VEC:AT @  w SCOPE-WALK-DEPTHS @ log k VEC:AT @ VEC:AT !
+      log k VEC:RESIZE
+   repeat ;
+
+\ Enters context depth d, the least depth read reset to d.
+: FACT-DEPTH ( ^scope-walk n -- )
+   {: w:^ d:n :}
+   d w SCOPE-WALK-DEPTH !  d w SCOPE-WALK-LOW !
+   w SCOPE-WALK-HITS @ {: hits:^ :}
+   begin hits VEC:COUNT d > 0= while 0 hits VEC:PUSH ! repeat ;
+
+\ Binds node's variables and counts a walk; of the level where level says,
+\ counts its triples and notes it where it binds a variable bound outside.
+: FACT-ITEM ( ^plan ^scope-walk n bool -- )
+   {: plan w:^ node:n level:bool :}
+   plan TREE {: state :}
+   state node NODE-K {: kind:n :}
+   kind N-VALUES = {: values:bool :}  kind N-COLLECTION = {: run:bool :}
+   level values 0= and if
+      w SCOPE-WALK-BOUND @ state state node NODE-B@ NODE-K N-PATH = or
+      kind N-OBJECTS = or if true w SCOPE-WALK-BAD ! then
+      run 0= if 1 w SCOPE-WALK-TRIPLES +! then
+   then
+   w SCOPE-WALK-LOW @ {: low:n :}
+   w SCOPE-WALK-DEPTH @ w SCOPE-WALK-LOW !
+   values run or if
+      \ A collection member is two triples, its rdf:first and rdf:rest.
+      state node NODE-A@ begin dup 0<> while
+         {: list:n :} plan w state list NODE-A@ 0 FACT-BIND
+         level run and if 2 w SCOPE-WALK-TRIPLES +! then
+         state list NODE-B@
+      repeat drop
+   else
+      plan w state node NODE-A@ 0 FACT-BIND
+      state node NODE-B@ {: p:n :}
+      plan w p 0 FACT-BIND
+      state p WALKED? if 1 w SCOPE-WALK-WALKS +! then
+      plan w state node NODE-C@ 0 FACT-BIND
+      state node NODE-K N-OBJECTS = if
+         state node NODE-D@ begin dup 0<> while
+            {: list:n :} plan w state list NODE-A@ 0 FACT-BIND
+            state list NODE-B@
+         repeat drop
+      then
+   then
+   level w SCOPE-WALK-LOW @ w SCOPE-WALK-DEPTH @ < and
+   if true w SCOPE-WALK-BOUND ! then
+   w SCOPE-WALK-LOW @ low min w SCOPE-WALK-LOW ! ;
+
+\ Walks node, an item of the level where mode is 1, its group where 2.
+: FACT-WALK ( ^plan ^scope-walk n n -- )
+   {: plan w:^ node:n mode:n :}
+   node 0= if exit then
+   plan TREE {: state :} state node NODE-K {: kind:n :}
+   w SCOPE-WALK-DEPTH @ {: e:n :}
+   w SCOPE-WALK-LOW @ {: low:n :} w SCOPE-WALK-CALLS @ {: calls:n :}
+   \ A FROM part of the level, which may read no variable bound outside.
+   mode 1 = if
+      kind N-OPTIONAL = kind N-UNION = or kind N-SELECT = or
+      kind N-GROUP = if plan w SCOPE-WALK-TOP @ node MERGED? 0= or then
+      kind N-GRAPH = if plan node JOINED-GRAPH 0< or then
+   else false then {: part:bool :}
+   part if e w SCOPE-WALK-LOW ! 0 else mode then {: inner:n :}
+   kind N-OPTIONAL = mode 1 = and w SCOPE-WALK-BOUND @ and
+   if true w SCOPE-WALK-BAD ! then
+   kind N-ASK = if N-SELECT else kind then case
+      N-VAR of plan w node FACT-READ true endof
+      N-CALL of
+         state node AGGREGATE? state node EXISTS-CALL? dup if
+            w SCOPE-WALK-TOP @ w SCOPE-WALK-TRIPLES @ w SCOPE-WALK-BOUND @
+            w SCOPE-WALK-BAD @ w SCOPE-WALK-WALKS @
+            {: top:n triples:n bound:bool bad:bool walks:n :}
+            w SCOPE-WALK-LOG @ VEC:COUNT w SCOPE-WALK-TICK @ {: at:n tick:n :}
+            1 w SCOPE-WALK-CALLS +!  w e 1+ FACT-DEPTH
+            state node NODE-A@ {: g:n :}
+            g w SCOPE-WALK-TOP !  0 w SCOPE-WALK-TRIPLES !
+            false w SCOPE-WALK-BOUND !  false w SCOPE-WALK-BAD !
+            plan w g 2 RECURSE
+            w SCOPE-WALK-BAD @ 0= w SCOPE-WALK-TRIPLES @ 1 = and
+            w SCOPE-WALK-WALKS @ walks = and
+            w SCOPE-WALK-HITS @ e VEC:AT @ tick > and if
+               FACT-SHAPED FACT-OWN or
+               w SCOPE-WALK-LOW @ e < if FACT-FAR or then {: bits:n :}
+               w SCOPE-WALK-FOUND @ {: found:^ :}
+               node found VEC:PUSH !  bits found VEC:PUSH !
+            then
+            top w SCOPE-WALK-TOP !  triples w SCOPE-WALK-TRIPLES !
+            bound w SCOPE-WALK-BOUND !  bad w SCOPE-WALK-BAD !
+            walks w SCOPE-WALK-WALKS !  e w SCOPE-WALK-DEPTH !  w at FACT-UNDO
+         then or
+      endof
+      N-GROUP of
+         inner 0<> if 1 else 0 then {: m:n :}
+         \ A FILTER reads what its whole group binds.
+         state node NODE-A@ begin dup 0<> while
+            {: list:n :} state list NODE-A@ {: p:n :}
+            state p NODE-K N-FILTER <> if plan w p m RECURSE then
+            state list NODE-B@
+         repeat drop
+         state node NODE-A@ begin dup 0<> while
+            {: list:n :} state list NODE-A@ {: p:n :}
+            state p NODE-K N-FILTER = if plan w state p NODE-A@ 0 RECURSE then
+            state list NODE-B@
+         repeat drop true
+      endof
+      N-OPTIONAL of plan w state node NODE-A@ 0 RECURSE true endof
+      N-ALIAS of
+         plan w state node NODE-A@ 0 RECURSE
+         plan w state node NODE-B@ 0 FACT-BIND true
+      endof
+      N-UNION of
+         plan w state node NODE-A@ 0 RECURSE
+         plan w state node NODE-B@ 0 RECURSE true
+      endof
+      N-MINUS of
+         w SCOPE-WALK-LOG @ VEC:COUNT {: at:n :}
+         plan w state node NODE-A@ 0 RECURSE  w at FACT-UNDO true
+      endof
+      N-GRAPH of
+         plan w state node NODE-A@ 0 FACT-BIND
+         plan w state node NODE-B@ inner 0<> if 2 else 0 then RECURSE true
+      endof
+      N-TRIPLE of plan w node inner 0<> FACT-ITEM true endof
+      N-OBJECTS of plan w node inner 0<> FACT-ITEM true endof
+      N-COLLECTION of plan w node inner 0<> FACT-ITEM true endof
+      N-VALUES of plan w node inner 0<> FACT-ITEM true endof
+      N-BIND of
+         state node NODE-A@ {: value:n :}
+         e w SCOPE-WALK-LOW !  plan w value 0 RECURSE
+         w SCOPE-WALK-LOW @ e < {: reads:bool :}
+         state value NODE-K N-VAR = {: copy:bool :}
+         state value BUILT? {: builds:bool :}
+         inner 0<> if
+            w SCOPE-WALK-BOUND @ builds w SCOPE-WALK-CALLS @ calls <> or and
+            copy builds or state value VOLATILE? or 0= reads and or
+            if true w SCOPE-WALK-BAD ! then
+         then
+         plan w state node NODE-B@ copy if plan w value BOUND-DEPTH else 0 then
+         FACT-BIND true
+      endof
+      N-SELECT of
+         w SCOPE-WALK-BASE @ w SCOPE-WALK-LOG @ VEC:COUNT {: base:n at:n :}
+         w e 1+ FACT-DEPTH  e 1+ w SCOPE-WALK-BASE !
+         plan w state node NODE-B@ 0 RECURSE
+         plan node GROUPS? if
+            state node QUERY-AGGREGATES begin dup 0<> while
+               {: list:n :} state state list NODE-A@ NODE-PARTS
+               {: one:n two:n three:n next:n :}
+               plan w one 0 RECURSE  plan w two 0 RECURSE
+               plan w three 0 RECURSE  plan w next 0 RECURSE
+               state list NODE-B@
+            repeat drop
+            state node GROUP-BY-NODE {: by:n :}
+            plan w by 0 RECURSE
+            plan WORK-AL 0 [type] n VEC:NEW {: keys:^ :}
+            by 0<> if
+               state by NODE-A@ begin dup 0<> while
+                  {: list:n :} state list NODE-A@ {: key:n :}
+                  state key NODE-K N-ALIAS = if state key NODE-B@ else key then
+                  {: var:n :}
+                  state var NODE-K N-VAR = if
+                     plan w var BOUND-DEPTH 0<> if var keys VEC:PUSH ! then
+                  then
+                  state list NODE-B@
+               repeat drop
+            then
+            w at FACT-UNDO
+            keys VEC:COUNT 0 ?do plan w keys i VEC:AT @ 0 FACT-BIND loop
+         then
+         \ GROUP BY and HAVING lead the modifiers, then the trailing VALUES
+         \ joins; the projection's aliases bind after it and before ORDER BY.
+         state node NODE-D@ begin
+            dup 0<> if
+               state over NODE-A@ state swap NODE-K
+               dup N-GROUPBY = swap N-HAVING = or
+            else false then
+         while
+            {: list:n :} state list NODE-A@ {: m:n :}
+            state m NODE-K N-HAVING = if plan w m 0 RECURSE then
+            state list NODE-B@
+         repeat {: rest:n :}
+         plan w state node QUERY-VALUES@ 0 RECURSE
+         plan w state node NODE-A@ 0 RECURSE
+         plan w rest 0 RECURSE
+         w at FACT-UNDO  base w SCOPE-WALK-BASE !  e w SCOPE-WALK-DEPTH !
+         state node QUERY-NAMES begin dup 0<> while
+            {: list:n :} plan w state list NODE-A@ 0 FACT-BIND
+            state list NODE-B@
+         repeat drop true
+      endof
+      false swap
+   endcase
+   0= if
+      node begin dup 0<> while
+         {: x:n :} state x NODE-PARTS {: one:n two:n three:n next:n :}
+         plan w one 0 RECURSE  plan w two 0 RECURSE  plan w three 0 RECURSE
+         next 0<> if state next NODE-K kind = else false then
+         if next else plan w next 0 RECURSE 0 then
+      repeat drop
+   then
+   part if
+      w SCOPE-WALK-LOW @ e < w SCOPE-WALK-CALLS @ calls <> or
+      if true w SCOPE-WALK-BAD ! then
+   then
+   w SCOPE-WALK-LOW @ low min w SCOPE-WALK-LOW ! ;
+
+\ The facts of each EXISTS call both shaped and own, found in one walk of the
+\ statement, as PLAN-FACTS; a call it lacks is not both.
+: EXISTS-FACTS ( ^plan -- )
+   {: plan :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL {: al:^ :}
+   al [type] scope-walk ALLOC:NEW {: w:^ :}
+   al state VAR-COUNT 1+ [type] n VEC:NEW w SCOPE-WALK-DEPTHS !
+   al 0 [type] n VEC:NEW w SCOPE-WALK-LOG !
+   al 1 [type] n VEC:NEW w SCOPE-WALK-HITS !
+   al 0 [type] n VEC:NEW w SCOPE-WALK-FOUND !
+   0 w SCOPE-WALK-TICK !  0 w SCOPE-WALK-LOW !  0 w SCOPE-WALK-WALKS !
+   0 w SCOPE-WALK-CALLS !  0 w SCOPE-WALK-BASE !
+   0 w SCOPE-WALK-DEPTH !  0 w SCOPE-WALK-TOP !  0 w SCOPE-WALK-TRIPLES !
+   false w SCOPE-WALK-BOUND !  false w SCOPE-WALK-BAD !
+   plan w state SYNTAX-ROOT @ 0 FACT-WALK
+   w SCOPE-WALK-FOUND @ {: found:^ :}
+   \ At most half full.
+   found VEC:COUNT 1 begin 2dup > while 2 * repeat nip {: cap:n :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ {: lasting:^ :}
+   lasting [type] map ALLOC:NEW {: m:^ :}
+   lasting cap [type] n VEC:NEW 0 VEC:AT m MAP-KEYS !
+   lasting cap [type] n VEC:NEW 0 VEC:AT m MAP-VALUES !
+   cap m MAP-CAP !
+   found VEC:COUNT 0 ?do
+      found i VEC:AT @ {: call:n :}
+      m MAP-KEYS @ m MAP-VALUES @ cap call HM:PROBE cells {: at:n :}
+      call m MAP-KEYS @ at + !  found i 1+ VEC:AT @ m MAP-VALUES @ at + !
+   2 +loop
+   m NULLABLE:SOME plan PLAN-FACTS !
+   work mark ARENA:CUT ;
+
+\ Whether e is x or a conjunct of x's `&&` chain.
+: CONJUNCT-OF? ( ^syntax n n -- bool )
+   {: state x:n e:n :}
+   x e = if true exit then
+   state x OP-AND OP? 0= if false exit then
+   state state x NODE-A@ e RECURSE if true exit then
+   state state x NODE-B@ e RECURSE ;
+
+\ Whether the conjunct tested is of a FILTER the top level's group has yet
+\ to apply: one applied early, during the group's fold.
+: EARLY-FILTER? ( ^plan -- bool )
+   {: plan :}
+   plan PLAN-LEVELS @ VEC:COUNT 0= if false exit then
+   plan TREE {: state :} plan PLAN-CONJUNCT @ {: c:n :}
+   plan GROUP-FILTERS MATCH nullable
+      none OF false ENDOF
+      some OF {: fs:^ :}
+         false fs VEC:COUNT 0 ?do
+            state state fs i VEC:AT @ NODE-A@ c CONJUNCT-OF? or
+         loop
+      ENDOF
+   ;MATCH ;
+
+\ EDGE-SEMI where PostgreSQL surely pulls up the call's EXISTS written whole,
+\ conjunct if it is a whole WHERE conjunct, not negated; else EDGE-EXISTS.
+: JOINED-EXISTS? ( ^plan n bool -- edge )
+   {: plan call:n conjunct:bool :}
+   plan TREE {: state :}
+   conjunct 0= state state call NODE-A@ VOLATILE? or if EDGE-EXISTS exit then
+   plan PLAN-LEVELS @ {: ls:^ :}
+   \ An early FILTER is placed where its group tests its late ones.
+   ls VEC:COUNT  plan EARLY-FILTER? if 1- then {: k:n :}
+   k 0= if true false else
+      ls k 1- VEC:AT LEVEL-KIND @ MATCH edge
+         group OF false false ENDOF
+         minus OF false false ENDOF
+         exists OF true false ENDOF
+         semi OF true true ENDOF
+         steps OF false false ENDOF
+         select OF true false ENDOF
+      ;MATCH
+   then {: placed:bool semi:bool :}
+   placed 0= if EDGE-EXISTS exit then
+   plan PLAN-FACTS @ MATCH nullable
+      none OF plan EXISTS-FACTS plan call conjunct RECURSE ENDOF
+      some OF {: m:^ :}
+         m MAP-KEYS @ m MAP-VALUES @ m MAP-CAP @ call HM:PROBE cells
+         m MAP-VALUES @ + @ {: bits:n :}
+         bits FACT-SHAPED and 0<> bits FACT-OWN and 0<> and
+         semi 0= bits FACT-FAR and 0= or and
+         if EDGE-SEMI else EDGE-EXISTS then
+      ENDOF
+   ;MATCH ;
+
 \ Appends [NOT] EXISTS ([WITH] SELECT 1 ...) of the call's group to out, the
 \ scope its substitution; the group's rels but the leaves are the statement's.
 : EXISTS+ ( ^plan n -- )
@@ -3374,10 +3741,11 @@ INSTALL-FOLD
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    c 0<> if plan TREE c WHOLE-EXISTS else 0 false then
    {: whole:n empty:bool :}
-   \ PostgreSQL semi-joins a whole conjunct's EXISTS; a negated one is kept
-   \ apart: an anti join may rescan its inner rows per row, unparameterized.
+   \ A negated whole conjunct is kept apart: an anti join may rescan its
+   \ inner rows per row, unparameterized.
    whole call = empty and {: anti:bool :}
-   whole call = anti 0= and {: joined:bool :}
+   whole call = anti 0= and {: conjunct:bool :}
+   plan call conjunct JOINED-EXISTS? {: edge :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
@@ -3397,8 +3765,7 @@ INSTALL-FOLD
    else NULLABLE:NONE then plan PLAN-OUTER-GATES !
    plan PLAN-READS @ {: reads:n :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-   plan joined if EDGE-SEMI else EDGE-EXISTS then
-   call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
+   plan edge call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    copy if
       plan plan group NULLABLE:NONE FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a
@@ -3449,7 +3816,7 @@ INSTALL-FOLD
          out s" SELECT 1" +SQL
          from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
          plan out where +WHERE
-         joined first NULLABLE:SOME? or 0= {: apart:bool :}
+         conjunct first NULLABLE:SOME? or 0= {: apart:bool :}
          \ PostgreSQL plans an EXISTS not pulled up twice, plain and hashed, so
          \ all it holds; OFFSET 0 rules out a pull-up and the hashed plan.
          apart holds anti or and if out s"  OFFSET 0" +SQL then

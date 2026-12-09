@@ -574,8 +574,8 @@ STRUCTURE walk DERIVE addr
    FIELD graph str  \ a shared walk's active graph
 ;STRUCTURE
 
-\ A level is a group or marks a MINUS's group, an EXISTS's (semi if a whole
-\ WHERE conjunct, not negated), a walk's steps or a query's solutions.
+\ A level is a group or marks a MINUS's group, an EXISTS's (semi where written
+\ whole and PostgreSQL pulls it up), a walk's steps or a query's solutions.
 ENUM edge DERIVE eq group minus exists semi steps select ;ENUM
 
 \ A compile's state. Gated, FROM items may meet maybe bindings in copies and a
@@ -876,6 +876,12 @@ STRUCTURE substitution DERIVE addr
    FIELD base n  \ binders numbered up to it lie under another's: hidden
 ;STRUCTURE
 
+\ Values by node, open-addressed by HM:PROBE over cap cells each: a key's
+\ value is never 0, which marks an empty cell.
+STRUCTURE map DERIVE addr
+   FIELD keys ^n  FIELD values ^n  FIELD cap n
+;STRUCTURE
+
 \ How a value's later reads count, in the work arena meanwhile: conjuncts not
 \ counted, the item they count once from or -1, FILTERs counted in full there.
 STRUCTURE later DERIVE addr
@@ -1049,6 +1055,9 @@ STRUCTURE plan DERIVE addr
    \ The OPTIONALs' own `lookup` joins, none until the first; by the
    \ statement's allocator, as they outlive a region.
    FIELD own-joins nullable<VEC:vector<own-join>>
+   \ By EXISTS call, the bits EXISTS-FACTS found; none before the first
+   \ EXISTS+, by the statement's allocator.
+   FIELD facts nullable<map>
    \ The type constants narrowing moved into triples' rows, none until the
    \ first.
    FIELD type-matches nullable<VEC:vector<type-match>>

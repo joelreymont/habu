@@ -1220,29 +1220,14 @@ STRUCTURE from-run DERIVE addr
    r RELATION-BINDINGS @ {: scope:^ :}
    cols VEC:COUNT 0 ?do cols i VEC:AT scope COPY-BINDING loop ;
 
-\ Whether the level's items join one triple or source union.
-: ONE-SOURCE? ( ^level -- bool )
-   LEVEL-ITEMS @ MATCH nullable
-      none OF false ENDOF
-      some OF {: items:^ :}
-         0 items VEC:COUNT 0 ?do
-            items i VEC:AT JOINED-TRIPLE? if 1+ then
-         loop 1 =
-      ENDOF
-   ;MATCH ;
-
 \ Whether the marker below the groups compiling is an EXISTS's that, as
-\ joined says, is or is not a semi join over a ONE-SOURCE? group.
+\ joined says, is a semi join or is kept.
 : EXISTS-LEVEL? ( ^plan bool -- bool )
    {: plan joined:bool :}
-   plan PLAN-LEVELS @ {: ls:^ :}
    plan MARKER {: k:n :}
    k 0< if false exit then
-   ls k VEC:AT {: l:^ :}
-   l LEVEL-KIND @ EDGE-SEMI EDGE-EQ {: semi:bool :}
-   semi l LEVEL-KIND @ EDGE-EXISTS EDGE-EQ or 0= if false exit then
-   semi k 1+ ls VEC:COUNT < and
-   if ls k 1+ VEC:AT ONE-SOURCE? else false then joined xor 0= ;
+   plan PLAN-LEVELS @ k VEC:AT LEVEL-KIND @
+   joined if EDGE-SEMI else EDGE-EXISTS then EDGE-EQ ;
 
 \ A layer over the substitution of the group's always bindings of cols'
 \ variables, which a kept level's union meets in its arms, inside any fence.

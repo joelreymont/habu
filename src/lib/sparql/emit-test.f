@@ -1401,6 +1401,87 @@ private
    flat s" LATERAL" STR:COUNT-SUB 0 T=
    flat s" CROSS JOIN f.a AS u WHERE t3.v1 = u.s AND " STR:COUNT-SUB 1 T= ;
 
+\ Query q compiles to SQL holding kept once: the text of a kept EXISTS, its
+\ union meeting the enclosing row in its arms or fenced.
+: KEPT-EXISTS ( ^scoped ^VEC:vector<u8> str str -- )
+   {: store:^ sql:^ q:str kept:str :}
+   q store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES kept STR:COUNT-SUB 1 T= ;
+
+\ A whole-conjunct EXISTS of one union is kept wherever its level breaks one
+\ condition of a pull-up, as each query does.
+: TEST-EXISTS-KEPT ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists kept" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" FROM f.a AS u WHERE u.s = t1.v1 AND u.o IS NOT NULL" {: met:str :}
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 OPTIONAL { ?o1 <urn:b> ?o2 } } }"
+   met KEPT-EXISTS
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 BIND (?o0 = ?o1 AS ?o2) } }"
+   met KEPT-EXISTS
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 { SELECT ?o0 ?o2 WHERE { ?o0 <urn:b> ?o2 } } } }"
+   met KEPT-EXISTS
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 FILTER (RAND() < 0.5) } }"
+   s" FROM f.a AS u WHERE u.s = t2.v1 AND u.o IS NOT NULL" KEPT-EXISTS
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:b> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o0 } } }"
+   s" FROM f.a AS u WHERE u.s = t2.v2 AND u.o = t1.v1" KEPT-EXISTS
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?x <urn:a> ?y } }"
+   s" ) AS t3 OFFSET 0) AS t2)" KEPT-EXISTS
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 OPTIONAL { ?o0 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 } } }"
+   s" FROM f.a AS u WHERE u.s = t6.v2 AND u.o IS NOT NULL" KEPT-EXISTS
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { BIND (?o0 AS ?x) ?x <urn:a> ?y OPTIONAL { ?y <urn:b> ?z } } }"
+   met KEPT-EXISTS
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ( ?x ) } }"
+   s" FROM f.a AS u WHERE u.s = t1.v1 AND u.o = t2.s" KEPT-EXISTS
+   store sql
+   s" SELECT ?s ?b WHERE { { SELECT ?s (EXISTS { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 { SELECT ?v WHERE { ?v <urn:b> ?z } } } } AS ?b) WHERE { ?s <urn:a> ?o0 } VALUES ?v { <urn:n:5> } } }"
+   s" FROM f.a AS u WHERE u.s = t4.v4 AND u.o IS NOT NULL" KEPT-EXISTS ;
+
+\ A HAVING EXISTS reading a GROUP BY alias meets the groups in its WHERE.
+: TEST-EXISTS-HAVING ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists having" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?k (COUNT(DISTINCT ?s) AS ?n) WHERE { ?s <urn:a> ?l } GROUP BY (SUBSTR(STR(?l), 1, 1) AS ?k) HAVING (EXISTS { ?z <urn:a> ?k })"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" AS t3 WHERE t3.v2 = f.id(t2.v2)) ELSE EXISTS (" STR:COUNT-SUB 1 T=
+   text s"  OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
+
+\ A HAVING EXISTS reading a variable grouping hides, or a GROUP BY variable
+\ WHERE leaves unbound, binds it itself and is kept.
+: TEST-EXISTS-HAVING-HIDDEN ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists having hidden" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:a> ?l } GROUP BY ?s HAVING (EXISTS { ?l <urn:a> ?z })"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" ) AS t4 OFFSET 0) AS t3)" STR:COUNT-SUB 1 T=
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:a> ?l } GROUP BY ?s ?u HAVING (EXISTS { ?u <urn:a> ?z })"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" ) AS t4 OFFSET 0) AS t3)" STR:COUNT-SUB 1 T= ;
+
+\ A whole-conjunct EXISTS a building BIND applies early, during the fold, is
+\ joined: its union meets the enclosing row in its WHERE, never in its arms.
+: TEST-EXISTS-EARLY ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists early" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { ?s <urn:a> ?o BIND(UCASE(STR(?o)) AS ?u) FILTER EXISTS { ?o <urn:a> ?w } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" AS t2 WHERE t2.v1 = t1.v1)" STR:COUNT-SUB 1 T=
+   text s" u.s = t1.v1" STR:COUNT-SUB 0 T= ;
+
 \ A nest of EXISTS each of one union meets the enclosing level in its WHERE,
 \ never inside a branch, so PostgreSQL joins each.
 : TEST-EXISTS-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -1898,6 +1979,10 @@ private
    store sql TEST-ONE-SCAN
    arena sql TEST-SHARED-ROWS
    arena sql TEST-EXISTS-LATERAL
+   arena sql TEST-EXISTS-KEPT
+   arena sql TEST-EXISTS-HAVING
+   arena sql TEST-EXISTS-HAVING-HIDDEN
+   arena sql TEST-EXISTS-EARLY
    arena sql TEST-EXISTS-NEST
    arena sql TEST-EXISTS-KEPT-NEST
    arena sql TEST-EXISTS-KEPT-GATED
@@ -3094,50 +3179,55 @@ private
    s" SELECT * WHERE { ?s <urn:anchor> ?o FILTER EXISTS { ?o " q VEC:APPEND
    s" <urn:maybe> ?w OPTIONAL { ?w <urn:maybe> ?v OPTIONAL { { " q VEC:APPEND
    s" ?v <urn:a> ?x } UNION { ?v <urn:b> ?x } } } } }" q VEC:APPEND
-   s" SELECT $1||coalesce(string_agg(r.b,','" e VEC:APPEND
-   s" ),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(" e VEC:APPEND
-   s" octet_length(q.b)+1) OVER (ROWS UNBOUNDED " e VEC:APPEND
-   s" PRECEDING),1000000) AS n FROM (SELECT " e VEC:APPEND
-   s" (jsonb_build_object($2,k.id_term(t15.v0),$3,k.id_term(" e VEC:APPEND
-   s" t15.v1)))::text AS b FROM (SELECT t1.v0 AS v0, t1.v1 AS v1 " e VEC:APPEND
-   s" FROM (SELECT u.s AS v0, u.o AS v1 FROM " e VEC:APPEND
-   s" k.d1_rows AS u WHERE u.ok AND u.p = " e VEC:APPEND
-   s" (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS NOT " e VEC:APPEND
-   s" NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u " e VEC:APPEND
-   s" WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
-   s" u.o IS NOT NULL) AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT " e VEC:APPEND
-   s" u.s AS v1, u.o AS v2 FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
-   s" u.p = (E'{5}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
-   s" u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u " e VEC:APPEND
-   s" WHERE u.p = (E'{5}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
-   s" u.o IS NOT NULL) AS t14 " e VEC:APPEND
-   s" LEFT JOIN (WITH t3 AS MATERIALIZED (SELECT t2.v2 AS v2, " e VEC:APPEND
-   s" t2.v3 AS v3, row_number() OVER () AS rn FROM (SELECT u.s " e VEC:APPEND
-   s" AS v2, u.o AS v3 FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
-   s" u.p = (E'{5}'::bigint[])[1] AND u.s IS " e VEC:APPEND
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' " e VEC:APPEND
+   s" FROM (SELECT " e VEC:APPEND
+   s" q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER " e VEC:APPEND
+   s" (ROWS UNBOUNDED PRECEDING),1000000) AS n FROM " e VEC:APPEND
+   s" (SELECT " e VEC:APPEND
+   s" (jsonb_build_object($2,k.id_term(t17.v0),$3,k.id_term(t17.v1)))::text " e VEC:APPEND
+   s" AS b FROM (SELECT t1.v0 AS v0, t1.v1 AS v1 FROM " e VEC:APPEND
+   s" (SELECT u.s AS v0, u.o AS v1 FROM k.d1_rows AS u " e VEC:APPEND
+   s" WHERE u.ok AND u.p = (E'{4}'::bigint[])[1] AND u.s " e VEC:APPEND
+   s" IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
+   s" u.s, u.o FROM k.d2 AS u WHERE u.p = " e VEC:APPEND
+   s" (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND u.o " e VEC:APPEND
+   s" IS NOT NULL) AS t1 WHERE EXISTS (SELECT 1 FROM " e VEC:APPEND
+   s" (SELECT * FROM (SELECT u.s AS v1, u.o AS v2 FROM " e VEC:APPEND
+   s" k.d1_rows AS u WHERE u.ok AND u.s = t1.v1 AND u.p " e VEC:APPEND
+   s" = (E'{5}'::bigint[])[1] AND u.o IS NOT NULL UNION " e VEC:APPEND
+   s" ALL SELECT u.s, u.o FROM k.d2 AS u WHERE u.s = " e VEC:APPEND
+   s" t1.v1 AND u.p = (E'{5}'::bigint[])[1] AND u.o IS " e VEC:APPEND
+   s" NOT NULL) AS t16 OFFSET 0) AS t15 LEFT JOIN (WITH " e VEC:APPEND
+   s" t4 AS MATERIALIZED (SELECT t2.v2 AS v2, t2.v3 AS " e VEC:APPEND
+   s" v3, row_number() OVER () AS rn FROM (SELECT * FROM " e VEC:APPEND
+   s" (SELECT u.s AS v2, u.o AS v3 FROM k.d1_rows AS u " e VEC:APPEND
+   s" WHERE u.ok AND u.p = (E'{5}'::bigint[])[1] AND u.s " e VEC:APPEND
+   s" IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
+   s" u.s, u.o FROM k.d2 AS u WHERE u.p = " e VEC:APPEND
+   s" (E'{5}'::bigint[])[1] AND u.s IS NOT NULL AND u.o " e VEC:APPEND
+   s" IS NOT NULL) AS t3 OFFSET 0) AS t2),t5 AS " e VEC:APPEND
+   s" MATERIALIZED (SELECT t10.v2 AS v2, t10.rn AS rn " e VEC:APPEND
+   s" FROM (SELECT t8.* FROM t4 AS t8 CROSS JOIN (SELECT " e VEC:APPEND
+   s" u.s AS v3, u.o AS v4 FROM k.d1_rows AS u WHERE " e VEC:APPEND
+   s" u.ok AND u.p = (E'{1}'::bigint[])[1] AND u.s IS " e VEC:APPEND
    s" NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, " e VEC:APPEND
-   s" u.o FROM k.d2 AS u WHERE u.p = (E'{5}'::bigint[])[1] " e VEC:APPEND
-   s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t2),t4 AS " e VEC:APPEND
-   s" MATERIALIZED (SELECT t9.v2 AS v2, t9.rn AS rn FROM (SELECT " e VEC:APPEND
-   s" t7.* FROM t3 AS t7 CROSS JOIN (SELECT u.s AS v3, u.o AS v4 " e VEC:APPEND
-   s" FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
-   s" u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o IS " e VEC:APPEND
-   s" NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 " e VEC:APPEND
-   s" AS u WHERE u.p = (E'{1}'::bigint[])[1] AND u.s IS NOT NULL " e VEC:APPEND
-   s" AND u.o IS NOT NULL) AS t5 WHERE t7.v3 = t5.v3 UNION ALL " e VEC:APPEND
-   s" SELECT t8.* FROM t3 AS t8 CROSS JOIN (SELECT u.s AS v3, " e VEC:APPEND
-   s" u.o AS v4 FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
-   s" u.p = ANY(E'{2,3}'::bigint[]) AND u.s IS NOT " e VEC:APPEND
+   s" u.o FROM k.d2 AS u WHERE u.p = " e VEC:APPEND
+   s" (E'{1}'::bigint[])[1] AND u.s IS NOT NULL AND u.o " e VEC:APPEND
+   s" IS NOT NULL) AS t6 WHERE t8.v3 = t6.v3 UNION ALL " e VEC:APPEND
+   s" SELECT t9.* FROM t4 AS t9 CROSS JOIN (SELECT u.s " e VEC:APPEND
+   s" AS v3, u.o AS v4 FROM k.d1_rows AS u WHERE u.ok " e VEC:APPEND
+   s" AND u.p = ANY(E'{2,3}'::bigint[]) AND u.s IS NOT " e VEC:APPEND
    s" NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o " e VEC:APPEND
    s" FROM k.d2 AS u WHERE u.p = ANY(E'{2,3}'::bigint[]) " e VEC:APPEND
-   s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t6 WHERE t8.v3 " e VEC:APPEND
-   s" = t6.v3) AS t9) SELECT t12.v2 AS v2 FROM t4 AS t12 UNION " e VEC:APPEND
-   s" ALL SELECT t10.v2 FROM (SELECT (w.r).* FROM (SELECT " e VEC:APPEND
-   s" u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT " e VEC:APPEND
-   s" n.*::record AS r, n.rn FROM t3 AS n UNION ALL SELECT NULL, " e VEC:APPEND
-   s" t11.rn FROM t4 AS t11) AS u) AS w WHERE w.k = 1) AS t10) " e VEC:APPEND
-   s" AS t13 ON t14.v2 = t13.v2 WHERE t14.v1 = t1.v1)) AS t15 OFFSET 0) AS q)" e VEC:APPEND
-   s"  AS r WHERE r.n IS NOT NULL" e VEC:APPEND
+   s" AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t7 " e VEC:APPEND
+   s" WHERE t9.v3 = t7.v3) AS t10) SELECT t13.v2 AS v2 " e VEC:APPEND
+   s" FROM t5 AS t13 UNION ALL SELECT t11.v2 FROM " e VEC:APPEND
+   s" (SELECT (w.r).* FROM (SELECT u.r, count(*) OVER " e VEC:APPEND
+   s" (PARTITION BY u.rn) AS k FROM (SELECT n.*::record " e VEC:APPEND
+   s" AS r, n.rn FROM t4 AS n UNION ALL SELECT NULL, " e VEC:APPEND
+   s" t12.rn FROM t5 AS t12) AS u) AS w WHERE w.k = 1) " e VEC:APPEND
+   s" AS t11) AS t14 ON t15.v2 = t14.v2)) AS t17 OFFSET " e VEC:APPEND
+   s" 0) AS q) AS r WHERE r.n IS NOT NULL" e VEC:APPEND
    q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
    e VEC:BYTES T$= ;
 

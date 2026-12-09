@@ -27,12 +27,12 @@
 \ not counted, at the run's end too, unless a copy the stand would evaluate can
 \ raise. So a row evaluates that EXISTS once, hashed where PostgreSQL can hash
 \ it. A FILTER applied before the stand, or where none is made, reads a copy: a
-\ whole conjunct stays a semi join, or a subplan when negated, and any other
-\ read evaluates the EXISTS again. The run's stand comes after the FILTERs that
-\ may apply early and the conjuncts that are such a value's variable, less the
-\ FILTERs these make whole. After a value r is quiet, settled with no condition
-\ and no FILTER pending, where it makes a stand reading a copied EXISTS value or
-\ r already is one: a building value after it then makes no stand.
+\ whole conjunct stays a semi join or a subplan, and any other read evaluates
+\ the EXISTS again. The run's stand comes after the FILTERs that may apply early
+\ and the conjuncts that are such a value's variable, less the FILTERs these
+\ make whole. After a value r is quiet, settled with no condition and no FILTER
+\ pending, where it makes a stand reading a copied EXISTS value or r already is
+\ one: a building value after it then makes no stand.
 \
 \ A value's reads count up to the first fence after it, past which they read
 \ one column of a table and count once together: a later BIND that is volatile,

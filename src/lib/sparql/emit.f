@@ -670,6 +670,7 @@ private
    plan PLAN-LATE-JOINS !
    NULLABLE:NONE plan PLAN-LATE-INDEX !
    NULLABLE:NONE plan PLAN-OWN-JOINS !
+   NULLABLE:NONE plan PLAN-FACTS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
    plan PLAN-CTES @ {: ctes:^ :}  ctes UNREAD-CTES
