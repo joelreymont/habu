@@ -340,7 +340,7 @@ STRUCTURE extension DERIVE addr
 : READS-OF? ( ^plan nullable<VEC:vector<n>> n -- bool )
    {: plan list top:n :}
    list LEN 0= if false exit then
-   plan top [: list swap INDEXED? ;] READS-ANY? ;
+   plan top [: list swap NUMBER-LISTED? ;] READS-ANY? ;
 
 \ Whether a filter that may apply to r now reads one of the run's volatile
 \ values.
@@ -405,7 +405,7 @@ STRUCTURE extension DERIVE addr
    ;MATCH {: o:^ :}
    r RELATION-BINDINGS @ {: cols:^ :}
    o cols COPY-BINDING  cols LAST {: b:^ :}  var b BINDING-VAR !
-   ext EXTENSION-INSIDE @ o BINDING-VAR @ INDEXED? if
+   ext EXTENSION-INSIDE @ o BINDING-VAR @ NUMBER-LISTED? if
       plan ext var +INSIDE
    then
    work mark ARENA:CUT

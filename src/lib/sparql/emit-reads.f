@@ -586,7 +586,7 @@ private
 \ fresh one is until it is settled.
 : LIVE? ( ^plan n -- bool )
    {: plan var:n :}
-   plan PLAN-FRESH @ var INDEXED? if true exit then
+   plan PLAN-FRESH @ var NUMBER-LISTED? if true exit then
    plan PLAN-MARKS @ {: m:^ :}
    plan var BLANK-VAR? if m MARKS-BLANKS @ var + c@ 0<> exit then
    m plan var NAME-NUMBER NAME-MARKED? ;

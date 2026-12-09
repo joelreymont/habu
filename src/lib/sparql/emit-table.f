@@ -484,7 +484,7 @@ private
    plan PLAN-FRESH @ {: fresh :}
    INDEXES occs VEC:COUNT 0 ?do
       occs i VEC:AT BINDING-VAR @ {: var:n :}
-      fresh var INDEXED? if
+      fresh var NUMBER-LISTED? if
          scope var FIND-VAR -1 > if plan swap var +INDEX then
       then
    loop ;

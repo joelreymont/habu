@@ -644,7 +644,8 @@ STRUCTURE part-test DERIVE addr
       cs i VEC:AT CHOICE-ALIVE @ if 1+ then
    loop ;
 
-: INDEXED? ( nullable<VEC:vector<n>> n -- bool )
+\ Whether the list, where there is one, holds k.
+: NUMBER-LISTED? ( nullable<VEC:vector<n>> n -- bool )
    {: k:n :}
    MATCH nullable none OF false exit ENDOF some OF ENDOF ;MATCH {: list:^ :}
    list VEC:COUNT 0 ?do

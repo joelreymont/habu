@@ -1390,7 +1390,7 @@ STRUCTURE term-list DERIVE addr
       {: list:n :} state list NODE-A@ {: node:n :}
       state node NODE-K {: k:n :}
       k N-FILTER = if
-         plan GROUP-FILTERS node INDEXED? 0= plan node MENTIONS-OUTER? and
+         plan GROUP-FILTERS node NUMBER-LISTED? 0= plan node MENTIONS-OUTER? and
       else k N-GROUP = if plan node RECURSE
       else k N-GRAPH = if plan state node NODE-B@ RECURSE
       else false then then then
