@@ -698,17 +698,16 @@ INSTALL-EMIT
       ;MATCH
    loop  params had VEC:RESIZE ;
 
-\ COMPILE-FORK gated; where its reads pass MOST, the compile cut back to the
-\ marks, sql and params to what they had, COMPILE-FORK ungated, its result
-\ final: a gate only optimizes a query that fits without it.
+\ COMPILE-FORK gated; past MOST's reads or MOST-MAPPED, everything cut back to
+\ the marks and COMPILE-FORK ungated: a gate never rejects what fits without it.
 : GATED-FORK ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
       n n n n -- n )
    {: state:^ store:^ keys:str sql:^ params scratch:n at:n sql-had:n
       params-had:n :}
    [: state store keys sql params scratch GATING-GATED COMPILE-FORK ;] catch
    {: rc:n :}
-   rc 0= if exit then
-   drop rc E-READS <> if rc throw then
+   rc 0= if dup 0< if exit then then
+   drop rc 0<> rc E-READS <> and if rc throw then
    state SYNTAX-WORK @ scratch ARENA:CUT  state SYNTAX-ARENA @ at ARENA:CUT
    sql sql-had VEC:RESIZE  params params-had CUT-PARAMETERS
    state store keys sql params scratch GATING-UNGATED COMPILE-FORK ;

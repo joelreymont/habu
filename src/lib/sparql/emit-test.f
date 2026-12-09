@@ -894,13 +894,25 @@ private
    s" ){(" q VEC:APPEND  q s" 1 " 200 HEAVY-REPEAT  s" )}" q VEC:APPEND
    q s" }" k HEAVY-REPEAT  s" }" q VEC:APPEND ;
 
-\ A VALUES of 480 variables beside a UNION of k empty branches.
-: HEAVY-EMPTY-BRANCHES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
-   s" SELECT * WHERE{VALUES(" q VEC:APPEND
-   480 0 ?do s" ?v" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
-   s" ){(" q VEC:APPEND  q s" 1 " 480 HEAVY-REPEAT  s" )}" q VEC:APPEND
+\ The query head, then a VALUES of v variables beside a UNION of k empty
+\ branches.
+: HEAVY-BRANCHES-AFTER ( ^VEC:vector<u8> n str n -- )
+   {: q:^ k:n head:str v:n :}
+   head q VEC:APPEND  s" VALUES(" q VEC:APPEND
+   v 0 ?do s" ?v" q VEC:APPEND  i FMT:INT$ q VEC:APPEND loop
+   s" ){(" q VEC:APPEND  q s" 1 " v HEAVY-REPEAT  s" )}" q VEC:APPEND
    k 0 ?do i 0<> if s" UNION" q VEC:APPEND then s" {}" q VEC:APPEND loop
    s" }" q VEC:APPEND ;
+
+\ A VALUES of 480 variables beside a UNION of k empty branches.
+: HEAVY-EMPTY-BRANCHES ( ^VEC:vector<u8> n -- )
+   s" SELECT * WHERE{" 480 HEAVY-BRANCHES-AFTER ;
+
+\ HEAVY-BRANCHES-AFTER of 460 variables, after an OPTIONAL that binds ?shown
+\ maybe and a gated OPTIONAL that meets it.
+: HEAVY-GATED-BRANCHES ( ^VEC:vector<u8> n -- )
+   s" SELECT * WHERE{?x <urn:p> ?m OPTIONAL{?x <urn:q> ?shown}OPTIONAL{?shown <urn:q> ?z}"
+   460 HEAVY-BRANCHES-AFTER ;
 
 \ A VALUES of 1,000 IRIs, then k UNIONs of two branches that each bind its
 \ variable.
@@ -1301,6 +1313,14 @@ private
    {: ok:bool peak:n :}
    name k ok peak q HEAVY-LABEL T-LABEL
    ok peak HEAVY-MAP <= and TTRUE ;
+
+: HEAVY-REJECTED
+   ( n str ^scoped ^VEC:vector<u8> ^VEC:vector<u8> [ ^VEC:vector<u8> n -- ] -- )
+   {: k:n name:str store:^ q:^ sql:^ make :}
+   k q make HEAVY-TEXT store sql HEAVY-COMPILE
+   {: ok:bool peak:n :}
+   name k ok peak q HEAVY-LABEL T-LABEL
+   ok TFALSE ;
 
 \ Runs check once on each distinct size among k, k+1, p and top.
 : HEAVY-SIZES ( n n n [ n -- ] -- )
@@ -1763,6 +1783,11 @@ private
 : EQUAL-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"k.num\", \"out\": \"k.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"k.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"text\"}, {\"col\": \"o_num\", \"shape\": \"num\"}]}}]}" ;
 
+\ Sources: urn:p from t.held's s to its o_ref, urn:q from t.prod's id to
+\ its z.
+: SLOTS-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}]}" ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -1861,9 +1886,14 @@ private
    23 s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
    HEAVY-FAMILY
    16 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
-   \ The most empty branches under MOST-MAPPED: 1569 map past 1 MiB by the
-   \ plan's gating cell, 8 bytes per compile, and compile without it.
+   \ MOST-MAPPED bounds the empty branches: 1569 of them map past 1 MiB.
    1568 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
+   \ 1610 branches map past 1 MiB gated and fit ungated, 1620 fit neither.
+   SLOTS-STORE s" {}" arena SCOPED-READ {: slots:^ :}
+   1610 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
+   HEAVY-ACCEPTED
+   1620 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
+   HEAVY-REJECTED
    46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    151 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
@@ -7007,11 +7037,6 @@ private
    s" SELECT ?s ?p WHERE { ?s ?p ?o FILTER(isIRI(?o)) }"
    VALUES-STORE al PAIR-SQL {: h:str :}
    h s" urn:state" STR:COUNT-SUB 0 T=  h s" urn:link" STR:COUNT-SUB 1 T= ;
-
-\ Sources: urn:p from t.held's s to its o_ref, urn:q from t.prod's id to
-\ its z.
-: SLOTS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}]}" ;
 
 : TEST-EXISTS-SLOTS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}

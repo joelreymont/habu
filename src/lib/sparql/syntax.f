@@ -42,8 +42,8 @@ private
 -10000 constant E-FIRST
 -10099 constant E-LAST
 -10001 s" rejected SPARQL query" ERROR:CODE E-QUERY
-\ A gated compile's reads passed MOST; COMPILE-IN compiles the query again
-\ ungated, so the code never leaves it.
+\ A gated compile's reads passed MOST. Caught where the compile forks, which
+\ compiles ungated; no caller sees the code.
 -10003 s" a gated SPARQL compile past its reads" ERROR:CODE E-READS
 
 public
