@@ -942,6 +942,12 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
    s" I20 ( n -- n ) ['] CS-KEEPRUN catch drop 1+"
       CHECK-QUIET-CANDIDATE! -1 T=
    s" I21 ( n -- n ) ['] CS-HOLDRUN catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ what a literal keeps is measured when read: its input's type, open at `;]`,
+   \ is known by the run that passes the other literal through
+   s" I22 ( -- n ) 9 [: ;] [: >r drop 8 r> ;] execute swap drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" I23 ( [ -- ] -- n ) {: u :} 9 [: ;] [: >r drop 8 r> drop u ;] execute swap drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @" CS-CODE<
    CS-STALE?  CS-CODE-END ;
 
 : RUN ( -- )

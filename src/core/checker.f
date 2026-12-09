@@ -270,8 +270,8 @@
 \ word leaves in place (Q>KEPT); a called word gives it to each output its
 \ NORET.PASS names (CALL-PASS) and to each cell below a quotation input it runs
 \ that the input's own term leaves in place (CUT-KEPT), and a cast to its
-\ output. Any other call's output has none. A local's read in the body carries its bound cell's fact,
-\ and one inside a quotation gives it lost.
+\ output. Any other call's output has none. A local's read in the body carries
+\ its bound cell's fact, and one inside a quotation gives it lost.
 \
 \ Inputs in a loop: an edge early in a loop's body also meets what a later pass
 \ carries round, which the walk has not reached yet. So a loop's entry puts
@@ -1837,8 +1837,6 @@ $10000 constant BVAR-REGION-BIT
 : Q>FACTS ( n -- n ) PAY cells QXFA + @ ;
 : Q-FACTS! ( n n -- ) PAY cells QXFA + ! ;
 : TRAIL-FACTS! ( n n -- ) {: f:n q:n :}   q Q>FACTS q PAY 10 TRAIL-LINK  f q Q-FACTS! ;
-: Q>KEPT ( n -- n ) PAY cells QXKA + @ ;
-: Q-KEPT! ( n n -- ) PAY cells QXKA + ! ;
 SCRATCH{
 \ The CTL-CHARGED facts of what the body calls or runs, sticky per body; an open
 \ literal's body has its own.
@@ -1884,6 +1882,9 @@ defer XEDGES-MASK-XT ( n -- n )
 : Q>XRFIELD ( n -- n ) PAY cells QXRA + @ ;
 : Q>XDMASK ( n -- n ) Q>XDFIELD XFIELD>MASK ;      \ window cells every throw path left intact
 : Q>XRMASK ( n -- n ) Q>XRFIELD XFIELD>MASK ;
+: Q>KFIELD ( n -- n ) PAY cells QXKA + @ ;
+: Q>KEPT ( n -- n ) Q>KFIELD XFIELD>MASK ;
+: Q-KEPT! ( n n -- ) PAY cells QXKA + ! ;
 : Q-FLAG>N ( bool -- n ) IF -1 ELSE 0 THEN ;
 : XFIELD-ZERO? ( n -- bool ) dup TAG XMASK-MARK =  swap PAY 0=  and ;
 : QX! ( n n n -- ) {: q:n xd:n xr:n :}
@@ -2520,9 +2521,6 @@ variable CATCH-N  variable FACTS
 8 constant ARG-LEFT     \ a `leave` held another value there: its loop closes without keeping it
 \ The cell holds the quotation compiled from one literal or ticked word, whose
 \ own term is CP-TYPE; QUOT-NORET in CP-OTHER says that quotation never returns.
-\ Only an own term records whether it throws, its intact masks and the cells it
-\ leaves in place; a type records none, so a quotation without this fact may
-\ throw and keeps no cell intact.
 8 constant CP-QUOT
 1 constant QUOT-NORET
 : CP-BASE ( -- ^n ) CP-P @ ;
@@ -2789,9 +2787,8 @@ PTX-BARRIER-DEFAULT
 : ROW-NORET? ( n -- bool )
    R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN
    P>PROOF CP-NORET? ;
-\ The quotation term whose throw bit, intact masks and left-in-place mask hold
-\ for row n's top cell: its CP-QUOT fact's own term, else its type, which may
-\ throw and keeps nothing; 0 when the row has no top cell.
+\ Row n's top cell's CP-QUOT own term, the only term whose throw bit and masks
+\ hold; else its type, which may throw and keeps nothing; 0 with no top cell.
 : ROW-QUOT ( n -- n )
    R-RES dup TAG S-PUSH <> IF drop 0 EXIT THEN
    dup P>PROOF dup CP-QUOT? IF nip CP-TYPE EXIT THEN drop
@@ -6913,9 +6910,8 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    a T-RES b T-RES = IF a b EXIT THEN
    a QUOTS-OWN  b QUOTS-OWN ;
 
-\ The fact of a cell one path holds under quotation fact pa and the other under
-\ pb: an own term on pa's rows that throws where either does and keeps intact
-\ and in place what both do; it may return. None unless both are CP-QUOT.
+\ The fact quotation facts pa and pb join to: an own term on pa's rows that throws
+\ if either does, keeps what both keep and may return; 0 unless both are CP-QUOT.
 : QUOT-JOIN ( n n -- n ) {: pa:n pb:n :}
    pa CP-QUOT?  pb CP-QUOT? and 0= IF 0 EXIT THEN
    pa CP-TYPE {: qa:n :}  pb CP-TYPE {: qb:n :}
@@ -6924,7 +6920,8 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    qa Q>DIN qb Q>DIN  qa qa Q>XDFIELD  qb qb Q>XDFIELD  XMEET {: d:n :}
    qa Q>RIN qb Q>RIN  qa qa Q>XRFIELD  qb qb Q>XRFIELD  XMEET {: r:n :}
    q d r QX!
-   qa Q>KEPT qb Q>KEPT and q Q-KEPT!
+   XEDGE-MEET  qa Q>DIN qb Q>DIN  qa Q>KFIELD qb Q>KFIELD  0 XMASK-BITS 0 XEDGE-NEW XEDGES
+   q Q-KEPT!
    qa Q>FACTS  qb Q>FACTS CTL-THROW and  or q Q-FACTS!
    CP-QUOT 0 q 0 CP-NEW ;
 
@@ -9074,8 +9071,6 @@ variable RK-ACC
 : XEDGES-MASK-INSTALL ( -- ) [: XEDGES-MASK ;] is XEDGES-MASK-XT ;
 XEDGES-MASK-INSTALL
 
-\ What the run throws, keeps intact and leaves in place is read from the cell
-\ it pops (ROW-QUOT), never from that cell's type.
 : RSEXEC
    DCUR @ ROW-NORET? {: noret:bool :}
    DCUR @ {: pre:n :}
@@ -9226,8 +9221,6 @@ XEDGES-MASK-INSTALL
    MDIAG @ 0=  FAILSET @ 0= and IF t MDIAG-CELL ! THEN
    MD-CATCH-LINEAR CATCH-SHAPE-REJECT ;
 
-\ What the body throws, keeps intact and leaves in place is read from the cell
-\ it pops (ROW-QUOT), never from that cell's type.
 : RSCATCH
    \ Catchable `throw` is not process no-return. `die` remains separate
    \ no-return metadata because it cannot be recovered by a quotation catch.
@@ -9331,8 +9324,6 @@ XEDGES-MASK-INSTALL
    q Q>DIN R-RES q Q>DOUT R-RES =
    q Q>RIN R-RES q Q>ROUT R-RES = and ;
 
-\ Whether the body and the cleanup may throw is read from each one's own cell
-\ (ROW-QUOT), never from its type.
 : RSFINALLY ( -- )
    STEP-AT-BASE? IF 2 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body and the cleanup
    DCUR @ ROW-NORET? {: cdead:bool :}
@@ -9365,8 +9356,6 @@ XEDGES-MASK-INSTALL
    q Q>DIN R-RES P>REST R-RES q Q>DOUT R-RES =
    q Q>RIN R-RES q Q>ROUT R-RES = and ;
 
-\ Whether the body and the cleanup may throw is read from each one's own cell
-\ (ROW-QUOT), never from its type.
 : RS-C2-INVOKE ( -- )
    STEP-AT-BASE? IF 3 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body, the cleanup and the finish
    DCUR @ ROW-NORET? {: fdead:bool :}
@@ -16263,9 +16252,8 @@ variable CALL-DEAD
    E-AK-CLAIM
    pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
    od DCUR !  orow RCUR !
-   \ A callee runs its quotation over the row its output names, so a matching row
-   \ variable does not show the same values: a shared cell keeps its fact only
-   \ where each such quotation's own term leaves it in place.
+   \ A callee runs its quotation inputs over the row its output names: a cell there
+   \ keeps its fact only where each such input's own term leaves it in place.
    pd DCUR @ ROW-COMMON R-RES {: cut:n :}
    0 XE-XPD !  0 XE-XPOST !
    ins 0 <>  cut TAG S-PUSH =  and IF
@@ -26371,7 +26359,8 @@ variable QTMP
      FOLD-EXITS
      QUOT-RSEAL
      PATH-DEAD? XSET @ 0= and {: noret:bool :}
-     noret IF XMASK-ALL ELSE DCUR @ BROW @ XMASK-OF THEN {: kept:n :}
+     noret IF XMASK-ALL XMASK
+     ELSE XEDGE-ROWS DCUR @ BROW @ 0 0 0  BROW @ ROW-TERMS  0 XEDGE-NEW XEDGES THEN {: kept:n :}
      DCUR @ ROW-NO-PROOF DCUR !  RCUR @ ROW-NO-PROOF RCUR !
      BROW @  DCUR @  RBROW @  RCUR @  MK-QUOT QTMP !
      kept QTMP @ Q-KEPT!
@@ -27870,13 +27859,12 @@ EXPORT CHECKER-TAPE:K-IS
    ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
    XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
 
-\ `['] W` writes W's carried facts and throw edge on q, which its cell's fact
-\ names as a `[: … ;]` literal's does; the cell's type is a copy of q that may
-\ throw and keeps nothing intact or in place.
+\ ['] W writes W's carried facts and throw edge on q, which the cell's fact
+\ names; the cell's type is a copy of q, as at ;].
 : BTICK-EDGE ( n n -- ) {: q:n sym:n :}
    sym CTL-WORD-SYM {: ctl:n :}
    ctl XFER-FLAGS CTL-DEAD and 0 <> {: dead:bool :}
-   dead IF XMASK-ALL ELSE sym NORET-PASS@ q PASS-KEPT THEN q Q-KEPT!
+   dead IF XMASK-ALL ELSE sym NORET-PASS@ q PASS-KEPT THEN XMASK q Q-KEPT!
    sym CTL-INHERITED-SYM CTL-CARRIED and
    ctl XFER-FLAGS CTL-THROW and or  q Q-FACTS!
    ctl XFER-FLAGS CTL-THROW and 0 <> IF
