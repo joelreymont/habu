@@ -52,10 +52,7 @@
 \ answer. No list a fold relation held is freed during the fold, so a list
 \ at another address is read from 0. A place counts only where the binding
 \ there has the variable, so a place a shift, another list or the finder's
-\ earlier use left behind reads as none. Repeats is never wrongly false: it
-\ is cleared only where a read starts at 0, which sets each variable's place
-\ at its first binding, a place below LOWERED's start stays valid, and a
-\ wrong true only lengthens a walk.
+\ earlier use left behind reads as none.
 
 require src/lib/sparql/store.f
 require src/lib/fmt.f
@@ -468,7 +465,6 @@ private
 : FIND-THROUGH ( ^finder ^VEC:vector<binding> n -- n )
    {: x:^ bs:^ var:n :}
    x FINDER-LIST @ bs <> if bs x FINDER-LIST ! 0 x FINDER-UPTO ! then
-   x FINDER-UPTO @ 0= if false x FINDER-REPEATS ! then
    x FINDER-PLACES @ {: at:^ :}
    bs VEC:COUNT {: count:n :}
    count x FINDER-UPTO @ ?do
@@ -477,7 +473,7 @@ private
       at v VEC:AT {: p:^ :} p @ {: q:n :}
       q 0<> if q 1- i < else false then
       if bs q 1- VEC:AT BINDING-VAR @ v = else false then
-      if true x FINDER-REPEATS ! else i 1+ >U16 p ! then
+      0= if i 1+ >U16 p ! then
    loop count x FINDER-UPTO !
    var at VEC:COUNT < if at var VEC:AT @ else 0 then {: p:n :}
    p 0<> if p count <= else false then
@@ -501,16 +497,13 @@ private
    {: plan bs:^ var:n :} plan NULLABLE:NONE bs var FIND-BY ;
 
 \ FIND-PLACE's place of the variable in bs and an end bs binds it not from:
-\ the place's next where FINDER's finder saw no variable twice, else the count.
+\ the place's next where FINDER gives a finder, whose list binds each
+\ variable once, else the count.
 : FIND-SPAN ( ^plan ^VEC:vector<binding> n -- n n )
    {: plan bs:^ var:n :}
    plan bs FINDER MATCH nullable
       none OF bs var FIND-VAR bs VEC:COUNT ENDOF
-      some OF {: x:^ :}
-         x bs var FIND-THROUGH {: k:n :}
-         k 0< if k bs VEC:COUNT exit then
-         k  x FINDER-REPEATS @ if bs VEC:COUNT else k 1+ then
-      ENDOF
+      some OF {: x:^ :} x bs var FIND-THROUGH {: k:n :} k k 1+ ENDOF
    ;MATCH ;
 
 \ bs's bindings from k on moved: the fold's finder of bs reads them again.
