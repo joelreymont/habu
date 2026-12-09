@@ -1725,7 +1725,7 @@ STRUCTURE reader DERIVE addr
    \ A join through j would stand before the item it reads.
    plan rs alias NULL-PTR x held typed false +TRIPLE-FROM
    r s"  CROSS JOIN LATERAL " +JOIN
-   plan from x RELATION-FROM @ alias strict gates +GATED
+   plan from x RELATION-FROM @ dup alias strict gates +GATED
    plan where strict +READS ;
 
 \ Item at, rd's pattern over one description source's live records, and its

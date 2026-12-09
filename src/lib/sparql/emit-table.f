@@ -66,6 +66,7 @@
 \ nested EXISTS substitutes that scope, the innermost solution first.
 
 require src/lib/sparql/store.f
+require src/lib/sparql/syntax.f
 require src/lib/vector.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
@@ -1101,13 +1102,21 @@ STRUCTURE chain DERIVE addr
    out s" (WITH " +SQL out name +SQL out s"  AS MATERIALIZED " +SQL out t +REL
    out s"  SELECT * FROM " +SQL out name +SQL out s" )" +SQL out ;
 
+\ The derived table t under the alias, read through one materialized copy.
+: GATE-COPY ( ^plan ^rel str -- ^rel )
+   {: plan t:^ alias:str :}
+   plan t THROUGH-CTE {: out:^ :}
+   out s"  AS " +SQL out alias +SQL out ;
+
 \ A rel of the name of a materialized CTE of the statement's WITH whose
 \ body is the derived table t.
-: ONCE-TABLE ( ^plan ^rel -- ^rel )
-   {: plan t:^ :}
-   plan NAMING-ALIAS {: name:str :}
+: ONCE-NAMED ( ^plan ^rel str -- ^rel )
+   {: plan t:^ name:str :}
    plan PLAN-STATEMENT @ NEW-REL {: body:^ :} body t +REL
    plan TEXTS plan name CTE-AS-MATERIALIZED body +STATEMENT-CTE NAME-REL ;
+
+\ ONCE-NAMED under a new name.
+: ONCE-TABLE ( ^plan ^rel -- ^rel ) over NAMING-ALIAS ONCE-NAMED ;
 
 \ Appends `SELECT` r's bindings, each column once, with grouped the plan's
 \ aggregates, then r's FROM and WHERE.
@@ -1285,19 +1294,85 @@ STRUCTURE chain DERIVE addr
    plan r  plan r RELATION-BINDINGS @ cols optional MERGED-AGAIN  NAME-MERGES
    work mark ARENA:CUT ;
 
-\ Joins the derived table into r under the alias it answers, less what it
-\ SETTLED, meeting by the plan's column binding; the item's stay for late folds.
-: JOIN-TABLE ( ^plan ^rel ^VEC:vector<binding> ^relation -- str )
-   {: plan t:^ cols:^ r:^ :}
+\ Whether `=` on column o reads it bare, as an index holds it: native and
+\ unguarded, not through a generic shape's input function.
+: BARE-COLUMN? ( ^binding -- bool )
+   {: o:^ :} o BINDING-SHAPE @ -1 > o GUARDED? 0= and ;
+
+\ How many BARE-COLUMN?s of cols that ix marks and the table binds always
+\ the scope binds maybe: the most gates the table can have.
+: MAYBE-INDEXED ( ^VEC:vector<binding> ^VEC:vector<binding> ^VEC:vector<bool>
+      -- n )
+   {: scope:^ cols:^ ix:^ :}
+   0 cols VEC:COUNT 0 ?do
+      ix i VEC:AT @ cols i VEC:AT BARE-COLUMN? and if
+         cols i VEC:AT {: o:^ :}
+         scope o BINDING-VAR @ FIND-VAR {: k:n :}
+         k -1 > o BINDING-ALWAYS? and if
+            scope k VEC:AT BINDING-ALWAYS? 0= if 1+ then
+         then
+      then
+   loop ;
+
+\ The gates of cols under the alias, strict and met taking the meetings
+\ inside; none where none is maybe or copies of reads pass MOST so far.
+: TABLE-GATES ( ^plan str ^VEC:vector<binding> ^relation n ^VEC:vector<bool>
+      ^clause ^VEC:vector<bool> -- ^VEC:vector<gate> )
+   {: plan alias:str cols:^ r:^ reads:n ix:^ strict:^ met:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
+   plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
+   reads 0= if gates exit then
+   scope cols ix MAYBE-INDEXED {: most:n :}
+   most 0= plan PLAN-READS @ reads most * + MOST > or if gates exit then
+   plan PLAN-COLUMN @ {: b:^ :}
+   cols VEC:COUNT 0 ?do
+      scope cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
+      ix i VEC:AT @ k -1 > and cols i VEC:AT BARE-COLUMN? and if
+         plan b alias cols i VEC:AT SET-COLUMN
+         plan scope k VEC:AT b strict gates INSIDE
+      else false then met VEC:PUSH !
+   loop
+   gates VEC:COUNT 0= if met 0 VEC:RESIZE then gates ;
+
+\ Marks each of cols, in the work arena; NULL-PTR where reads is 0.
+: ALL-INDEXED ( ^plan ^VEC:vector<binding> n -- ^VEC:vector<bool> )
+   {: plan cols:^ reads:n :}
+   reads 0= if NULL-PTR exit then
+   plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW {: ix:^ :}
+   cols VEC:COUNT 0 ?do true ix i VEC:AT ! loop ix ;
+
+\ Joins t into r under the alias it answers, less what it SETTLED, through
+\ TABLE-GATES of ix, else a CTE where once; the item's stay for late folds.
+: JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> ^relation n
+      ^VEC:vector<bool> -- str )
+   {: plan t:^ once:bool cols:^ r:^ reads:n ix:^ :}
+   \ A CTE's name comes before every alias its join takes.
+   once if plan NAMING-ALIAS else s" " then {: name:str :}
+   r RELATION-BINDINGS @ {: scope:^ :}
+   r RELATION-WHERE @ {: where:^ :}
    plan scope cols SETTLED {: done :}
    plan r cols false NAME-MET
-   r s"  CROSS JOIN " +JOIN
-   plan t r RELATION-FROM @ +AS {: alias:str :}
+   plan NEXT-ALIAS {: alias:str :}
+   plan plan WORK-AL CLAUSE-IN {: strict:^ :}
+   plan WORK-AL 0 [type] bool VEC:NEW {: met:^ :}
+   plan alias cols r reads ix strict met TABLE-GATES {: gates:^ :}
+   gates VEC:COUNT 0= if
+      once if plan t name ONCE-NAMED else t then {: from:^ :}
+      r s"  CROSS JOIN " +JOIN  from r RELATION-FROM @ alias +AS-OF
+   else
+      \ +GATED writes the table once more for each gate.
+      plan reads gates VEC:COUNT * COUNT-READS
+      r s"  CROSS JOIN LATERAL " +JOIN
+      plan NEW-SQL {: x:^ :}  t x alias +AS-OF
+      plan t alias GATE-COPY {: last:^ :}
+      plan r RELATION-FROM @ x last alias strict gates +GATED
+      plan where strict +READS
+   then
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do
       plan b alias cols i VEC:AT SET-COLUMN
-      plan scope b r RELATION-WHERE @ NULLABLE:SOME false MEET
+      i met VEC:COUNT < if met i VEC:AT @ else false then {: in:bool :}
+      plan scope b in if NULLABLE:NONE else where NULLABLE:SOME then false MEET
    loop r done FORGET-ALL alias ;
 
 \ Whether the bindings hold the variable of one of cols.

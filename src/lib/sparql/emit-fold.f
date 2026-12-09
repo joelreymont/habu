@@ -14,7 +14,8 @@
 \
 \ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
 \ FROM of CROSS JOINs: a joined item meets the bindings so far in the
-\ WHERE, or a triple in its own FROM item, an OPTIONAL is a LEFT JOIN whose
+\ WHERE, or a triple or a derived table whose `=` reaches an index of it in
+\ its own FROM item, an OPTIONAL is a LEFT JOIN whose
 \ ON holds the meeting and the
 \ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. A merged value of
 \ the bindings so far that the item binds maybe, or that an OPTIONAL binds,
@@ -90,8 +91,9 @@
 \ by arms or as one derived table. Any other UNION of groups is a
 \ materialized CTE at the WITH, joined by name, where it has two or more
 \ kept branches, reads no enclosing row (no EXISTS around it substitutes a
-\ binding or is volatile), is in no walk's steps and has no given end; else
-\ it is one derived table.
+\ binding or is volatile), is in no walk's steps, has no given end and
+\ meets no maybe binding in its own FROM item, which a CTE, being no index,
+\ would read whole for each row; else it is one derived table.
 \ PostgreSQL cannot pull such a union up into the query, so where it
 \ estimates one outer row it may put the derived table inside a Nested Loop
 \ with no Material node and evaluate the whole union again for each outer
@@ -153,9 +155,46 @@ require src/lib/sparql/emit-walk.f
 package SPARQL
 private
 
+\ Whether the query projects var as itself, as a key of its GROUP BY where
+\ it groups.
+: PROJECTS-PLAIN? ( ^plan n n -- bool )
+   {: plan query:n var:n :}
+   plan TREE {: state :} plan var NAME-NUMBER {: k:n :}
+   state query NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if
+         state state e NODE-B@ k NUMBER-NAMED? if false exit then
+      then state list NODE-B@
+   repeat drop
+   plan query GROUPS? if state state query KEY-LIST k LIST-NAMED? exit then
+   plan query var PROJECTS? ;
+
+\ Whether `=` on the table item's column of var reaches an index of its
+\ text: it has reads, is no hoisted read, and NAMES? var projected plain.
+: INDEXED-COLUMN? ( ^plan ^item n -- bool )
+   {: plan it:^ var:n :}
+   it ITEM-READS @ 0= it ITEM-HOISTED @ or if false exit then
+   plan TREE {: state :} it ITEM-NODE @ {: node:n :}
+   state node NODE-K N-SELECT = if
+      plan node var PROJECTS-PLAIN? 0= if false exit then
+      plan state node NODE-B@ var NAMES? exit
+   then plan node var NAMES? ;
+
+\ INDEXED-COLUMN? of each of the table item's columns cols, in the work
+\ arena; NULL-PTR where reads is 0, for which TABLE-GATES makes no gate.
+: INDEXED ( ^plan ^item ^VEC:vector<binding> n -- ^VEC:vector<bool> )
+   {: plan it:^ cols:^ reads:n :}
+   reads 0= if NULL-PTR exit then
+   plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW {: ix:^ :}
+   cols VEC:COUNT 0 ?do
+      plan it cols i VEC:AT BINDING-VAR @ INDEXED-COLUMN? ix i VEC:AT !
+   loop ix ;
+
 : TABLE-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
    {: plan it:^ cols:^ r:^ :}
-   plan it ITEM-TABLE @ cols r JOIN-TABLE drop ;
+   it ITEM-READS @ {: reads:n :}
+   plan it ITEM-TABLE @ false cols r reads plan it cols reads INDEXED
+   JOIN-TABLE drop ;
 
 \ Whether each member of the list is a constant.
 : ALL-CONSTANT? ( ^syntax n -- bool )
@@ -241,20 +280,22 @@ private
    plan cols r GIVEN-COLUMN? 0= ;
 
 \ Joins the group union item, of branches b and columns cols, into r:
-\ unjoined where BRANCHES-READ?, else as the UNION ALL of its kept
-\ branches, a CTE where ONCE? holds.
+\ unjoined where BRANCHES-READ?, else a CTE where ONCE? holds and no gate fits.
 : GROUP-UNION-STEP ( ^plan ^item ^branches ^VEC:vector<binding> ^relation -- )
    {: plan it:^ b:^ cols:^ r:^ :}
    plan cols r FOLD-ONCE? b BRANCHES-ONCE !
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
+   plan NEWEST-CTE {: c:^ :}
    plan b WRITE-KEPT
    plan NEW-SQL {: t:^ :}
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF {: bs:^ :} plan t bs cols false +UNION-TEXT ENDOF
       item OF {: u:^ :} plan t u cols false +UNION-OF ENDOF
    ;MATCH
-   b ONCE? if plan t ONCE-TABLE else t then
-   {: from:^ :} plan from cols r JOIN-TABLE drop ;
+   \ A CTE the branches made is no index: no gate copies them.
+   plan NEWEST-CTE c = if it ITEM-READS @ else 0 then {: reads:n :}
+   plan t b ONCE? cols r reads plan it cols reads INDEXED JOIN-TABLE
+   drop ;
 
 \ Gives each binding of the scope that took an occurrence's spread a copy
 \ in AL: the work arena's next cut ends the occurrences' spreads.
@@ -1557,15 +1598,17 @@ STRUCTURE ranking DERIVE addr
       items at to plan r BOUND-NOW LINKED-END exit
    then items at to bound LINKED-END ;
 
-\ Counts the union item's reads, one per source after the first for it and
-\ each rows union joined into its chain; rejects past a statement's bound.
+\ Sets the union item's ITEM-READS, one per source for it and each rows union
+\ joined into its chain, and counts those past its first source's.
 : +UNION-READS ( ^plan ^item -- )
    {: plan it:^ :}
    1 it ITEM-JOINED @ begin dup MATCH nullable
       none OF false ENDOF
       some OF nip swap 1+ swap ITEM-JOINED @ true ENDOF
    ;MATCH while repeat drop {: per:n :}
-   plan plan it ORIGIN-COUNT 1- per * COUNT-READS ;
+   plan it ORIGIN-COUNT {: n:n :}
+   n per * it ITEM-READS !
+   plan n 1- per * COUNT-READS ;
 
 \ Valid until the next push.
 : UNDER-LEVEL ( ^plan -- ^level ) PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT ;

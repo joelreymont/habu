@@ -451,6 +451,7 @@ STRUCTURE part-test DERIVE addr
    NULLABLE:NONE it ITEM-PROBES ! NULLABLE:NONE it ITEM-APART !
    NULLABLE:NONE it ITEM-GROUP !
    false it ITEM-LOOKUP ! 0 it ITEM-PARTS ! false it ITEM-HOISTED !
+   0 it ITEM-READS !
    plan AL 0 [type] choice VEC:NEW it ITEM-CHOICES ! it ;
 
 : NEW-ITEM ( ^plan ^VEC:vector<item> n kind -- ^item )
@@ -612,6 +613,21 @@ STRUCTURE part-test DERIVE addr
       ENDOF
    ;MATCH
    work mark ARENA:CUT  was plan PLAN-NODE ! ;
+
+\ The last CTE of the statement's WITH, NULL-PTR for none.
+: NEWEST-CTE ( ^plan -- ^cte )
+   PLAN-CTES @ CTES-LAST @ MATCH nullable none OF NULL-PTR ENDOF some OF ENDOF
+   ;MATCH ;
+
+\ The reads so far and the newest CTE, marking where a table's text starts.
+: TABLE-MARK ( ^plan -- n ^cte ) dup PLAN-READS @ swap NEWEST-CTE ;
+
+\ The last item, a derived table begun at TABLE-MARK's reads and c, holds the
+\ reads since; 0 unless plain and no CTE was appended since (heads are inlined).
+: +TABLE-READS ( ^plan ^VEC:vector<item> n ^cte bool -- )
+   {: plan items:^ reads:n c:^ plain:bool :}
+   plain plan NEWEST-CTE c = and if plan PLAN-READS @ reads - else 0 then
+   items dup VEC:COUNT 1- VEC:AT ITEM-READS ! ;
 
 \ A joined derived table of the node with its columns, the item's one
 \ choice.

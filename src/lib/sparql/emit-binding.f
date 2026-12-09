@@ -12,7 +12,16 @@
 \ k1..kn of the items on its left by e1..en tests those meetings itself, as
 \ `LATERAL (SELECT * FROM X WHERE M AND e1 UNION ALL SELECT * FROM X WHERE M
 \ AND k1 IS NULL AND (k1 IS NULL OR e1))`, M its meetings with always ones: a
-\ row that binds k1 finds X's rows by index. Of n, branch i holds
+\ row that binds k1 finds X's rows by index. So does a derived table X on
+\ each native unguarded column that a triple of each branch names, where X
+\ is triples without walks, FILTERs, BINDs, groups, UNIONs and GRAPHs, or a
+\ sub-SELECT of such projecting the column plain or grouping by it, with no
+\ ORDER BY, slice, GROUP_CONCAT or SAMPLE, no volatile or built value and no
+\ EXISTS in a value or CTE of its own, so each read gives the same rows; X
+\ is read once per branch, the last through one materialized copy of it, so
+\ rows that leave every k unbound read X's rows once per statement. Where
+\ those reads would take the reads counted so far past MOST, X joins as it
+\ would ungated. Of n, branch i holds
 \ k1..k(i-1) IS NULL, ei and `(kj IS NULL OR ej)` for each later j, and the
 \ last each k IS NULL, so a pair of rows is in one branch. The last repeats
 \ the meetings, true there, since PostgreSQL estimates that a test of no
@@ -1375,13 +1384,15 @@ private
    gates VEC:COUNT 0 ?do out s"  AND " +SQL out gates i VEC:AT 1 +GATE loop ;
 
 \ Appends under the alias the rows of item, a FROM item of that alias, that
-\ strict holds of and that meet the gates, at least one.
-: +GATED ( ^plan ^rel ^rel str ^clause ^VEC:vector<gate> -- )
-   {: plan out:^ item:^ alias:str strict:^ gates:^ :}
+\ strict holds of and that meet the gates, at least one; the last branch
+\ reads last, a FROM item of the same rows under that alias.
+: +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> -- )
+   {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ :}
    out s" (" +SQL
    gates VEC:COUNT 1+ 0 ?do
       i 0<> if out s"  UNION ALL " +SQL then
-      plan out item strict gates i +GATE-BRANCH
+      plan out i gates VEC:COUNT < if item else last then
+      strict gates i +GATE-BRANCH
    loop out s" ) AS " +SQL out alias +SQL ;
 
 \ s takes o's sql and what describes it.

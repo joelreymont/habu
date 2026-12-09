@@ -343,6 +343,9 @@ STRUCTURE item DERIVE addr
    FIELD o u32
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
+   \ A derived table's: the reads its text holds, which a gate copies; 0 where
+   \ no `=` reaches an index of its text.
+   FIELD reads n
 ;STRUCTURE
 ;MUTUAL
 

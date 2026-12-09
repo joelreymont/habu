@@ -1253,7 +1253,9 @@ STRUCTURE from-run DERIVE addr
       ENDOF
    ;MATCH
    plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF
-   plan t cols group JOIN-TABLE {: alias:str :}
+   it ITEM-READS @ {: reads:n :}
+   plan t false cols group reads plan cols reads ALL-INDEXED JOIN-TABLE
+   {: alias:str :}
    rows 0= if exit then
    plan NEW-SQL {: ok:^ :}
    ok alias +SQL ok s" .ok" +SQL plan group RELATION-WHERE @ ok +NAMED ;

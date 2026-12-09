@@ -2685,6 +2685,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { { t:1 rdfs:label ?x } UNION { t:1 t:30 ?x } }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'literal','value':'Lathe'}},{'x':{'type':'literal','value':'1200','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    EXPECT
+   \ 3 and 5 leave ?o unbound, so each joins every row of the union, which
+   \ 4's ?o meets by `=` in the union's own FROM item.
+   s" SELECT ?s ?o ?l WHERE { ?s a t:11 OPTIONAL { ?s t:22 ?o } { ?o t:20 ?l } UNION { ?o t:21 ?l } }"
+   s"  IS NULL AND ("
+   s" {'head':{'vars':['s','o','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:4'},'o':{'type':'uri','value':'urn:test:4'},'l':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'},'o':{'type':'uri','value':'urn:test:3'},'l':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:3'},'o':{'type':'uri','value':'urn:test:4'},'l':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'},'o':{'type':'uri','value':'urn:test:5'},'l':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:3'},'o':{'type':'uri','value':'urn:test:1'},'l':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:5'},'o':{'type':'uri','value':'urn:test:3'},'l':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:5'},'o':{'type':'uri','value':'urn:test:4'},'l':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:5'},'o':{'type':'uri','value':'urn:test:5'},'l':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:5'},'o':{'type':'uri','value':'urn:test:1'},'l':{'type':'uri','value':'urn:test:2'}}]}}"
+   HOLDS
    \ Each NULL column's text takes two pieces of the statement; the last
    \ branch writes all three columns as NULLs, the one before it two.
    s" SELECT ?a ?b ?c WHERE { { t:1 rdfs:label ?a, ?b, ?c } UNION { t:2 rdfs:label ?b } UNION { t:5 a t:11 } }"

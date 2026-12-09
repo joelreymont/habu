@@ -1726,6 +1726,49 @@ STRUCTURE leaf DERIVE addr
    state t name BINDS? 0= if false exit then
    state state t NODE-B@ WALKED? ;
 
+\ Whether expression e is the same at each read and is no fence: it calls no
+\ RAND, UUID, STRUUID or EXISTS and builds no value.
+: PLAIN-VALUE? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e VOLATILE? state e BUILT? or if false exit then
+   false state e [: EXISTS-LEAF ;] WALK 0= ;
+
+\ Whether `=` on a column of pattern node's table may reach an index, each
+\ read giving the same rows: a triple, FILTER, BIND, group, UNION or GRAPH.
+: PLAIN-PATTERN? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan TREE {: state :}
+   state node NODE-K {: k:n :}
+   k N-TRIPLE = k N-OBJECTS = or if state state node NODE-B@ WALKED? 0= exit then
+   k N-FILTER = if state state node NODE-A@ VOLATILE? 0= exit then
+   k N-BIND = if state state node NODE-A@ PLAIN-VALUE? exit then
+   k N-GRAPH = if plan state node NODE-B@ RECURSE exit then
+   k N-UNION = if
+      plan state node NODE-A@ RECURSE plan state node NODE-B@ RECURSE and exit
+   then
+   k N-GROUP <> if false exit then
+   state node NODE-A@ begin dup 0<> while
+      {: list:n :} plan state list NODE-A@ RECURSE 0= if false exit then
+      state list NODE-B@
+   repeat drop true ;
+
+\ Whether a triple of each branch of pattern node names var.
+: NAMES? ( ^plan n n -- bool )
+   {: plan node:n var:n :}
+   plan TREE {: state :}
+   state node NODE-K {: k:n :}
+   k N-TRIPLE = k N-OBJECTS = or if plan node var PATTERN-BINDS? exit then
+   k N-GRAPH = if plan state node NODE-B@ var RECURSE exit then
+   k N-UNION = if
+      plan state node NODE-A@ var RECURSE
+      plan state node NODE-B@ var RECURSE and exit
+   then
+   k N-GROUP <> if false exit then
+   state node NODE-A@ begin dup 0<> while
+      {: list:n :} plan state list NODE-A@ var RECURSE if true exit then
+      state list NODE-B@
+   repeat drop false ;
+
 \ Whether the group's patterns are all joined.
 : JOINED? ( ^syntax n -- bool )
    {: state group:n :}
@@ -2142,9 +2185,11 @@ STRUCTURE leaf DERIVE addr
    plan TOP-LEVEL LEVEL-ARMS @ {: arms:bool :}
    exact plan TOP-LEVEL LEVEL-ARMS !
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
+   plan TABLE-MARK {: reads:n c:^ :}
    plan branches node items plan 0 WHOLE-WHERE? +CHAIN
    arms plan TOP-LEVEL LEVEL-ARMS !
-   plan items at branches exact UNION-CHILD ;
+   plan items at branches exact UNION-CHILD
+   plan items reads c plan node PLAIN-PATTERN? +TABLE-READS ;
 
 \ GRAPH g { P } (SPARQL 1.1 section 18.5), each branch keeping its columns'
 \ forms; picks, unless 0, is the VALUES whose graphs alone g can be.
@@ -2155,10 +2200,12 @@ STRUCTURE leaf DERIVE addr
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    state state node NODE-A@ VARIABLE?
    if plan picks WHOLE-WHERE? else false then {: tables:bool :}
+   plan TABLE-MARK {: reads:n c:^ :}
    plan node picks
    [: tables if plan branches group items NULLABLE:SOME +GROUP
       else plan branches group items false +CHAIN then ;] EACH-GRAPH
-   plan items node branches exact UNION-CHILD ;
+   plan items node branches exact UNION-CHILD
+   plan items reads c plan node PLAIN-PATTERN? +TABLE-READS ;
 
 \ A `+`, `*` or `?` triple, a walk the group joins after its joined items.
 : WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -2275,7 +2322,11 @@ STRUCTURE leaf DERIVE addr
                filters NULLABLE:SOME PUSH-LEVEL
                plan top node items filters RECURSE items VEC:COUNT
                plan POP-LEVEL
-            else plan items node plan node items GROUP-FRAME CHILD-ITEM then
+            else
+               plan TABLE-MARK {: reads:n c:^ :}
+               plan items node plan node items GROUP-FRAME CHILD-ITEM
+               plan items reads c plan node PLAIN-PATTERN? +TABLE-READS
+            then
          endof
          N-UNION of
             plan items node node plan TOP-LEVEL LEVEL-ARMS @ UNION-ITEM

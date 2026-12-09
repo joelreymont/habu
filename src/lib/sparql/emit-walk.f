@@ -1444,7 +1444,7 @@ STRUCTURE term-list DERIVE addr
    outer plan PLAN-GRAPH !
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
-   plan a cols r JOIN-TABLE drop next ;
+   plan a false cols r 0 NULL-PTR JOIN-TABLE drop next ;
 
 \ Joins the walk at index at in items to r, planned in a region of its own;
 \ takes and answers the region holding r's columns, NULL-PTR for none.

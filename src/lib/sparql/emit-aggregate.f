@@ -795,14 +795,16 @@ STRUCTURE order-key DERIVE addr
       keys s" ," +SEP plan keys gs i VEC:AT +KEY-VALUES
    loop ;
 
-\ Whether a call of the list is a GROUP_CONCAT.
-: CONCATS-IN? ( ^syntax n -- bool )
-   {: state list:n :}
+\ Whether a call of the list is of op.
+: CALLED-IN? ( ^syntax n n -- bool )
+   {: state list:n op:n :}
    list begin dup 0<> while
-      {: each:n :} state each NODE-A@ {: call:n :}
-      state call OP-GROUP-CONCAT OP? if true exit then
+      {: each:n :} state state each NODE-A@ op OP? if true exit then
       state each NODE-B@
    repeat drop false ;
+
+\ Whether a call of the list is a GROUP_CONCAT.
+: CONCATS-IN? ( ^syntax n -- bool ) OP-GROUP-CONCAT CALLED-IN? ;
 
 \ GROUP BY's keys over r: the group's bindings gs, the other keys' terms to
 \ keys; each term KEY-TERM's, concat where the query has a GROUP_CONCAT.

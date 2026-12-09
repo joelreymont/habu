@@ -414,10 +414,46 @@ private
    loop
    plan t THROUGH-CTE ;
 
+\ Whether each expression of the list, an alias's own, is a PLAIN-VALUE?.
+: PLAIN-VALUES? ( ^syntax n -- bool )
+   {: state list:n :}
+   list begin dup 0<> while
+      {: at:n :} state at NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if state e NODE-A@ else e then
+      state swap PLAIN-VALUE? 0= if false exit then
+      state at NODE-B@
+   repeat drop true ;
+
+\ Whether `=` on a column the query projects may reach an index, each read
+\ giving the same rows: no ORDER BY, slice, GROUP_CONCAT or SAMPLE.
+: PLAIN-SELECT? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state query NODE-D@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: m:n :} state m NODE-K {: k:n :}
+      k N-HAVING = if
+         state state m NODE-A@ PLAIN-VALUES? 0= if false exit then
+      else k N-GROUPBY <> if false exit then then
+      state list NODE-B@
+   repeat drop
+   state query QUERY-AGGREGATES {: calls:n :}
+   state calls CONCATS-IN? state calls OP-SAMPLE CALLED-IN? or
+   if false exit then
+   state calls PLAIN-VALUES? 0= if false exit then
+   state state query KEY-LIST PLAIN-VALUES? 0= if false exit then
+   state query NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if
+         state state e NODE-A@ PLAIN-VALUE? 0= if false exit then
+      then state list NODE-B@
+   repeat drop
+   plan state query NODE-B@ PLAIN-PATTERN? ;
+
 \ { SELECT ... }: its projection, a derived table, joins the group. It reads
 \ no outer aggregate, and its variables are a frame of their own.
 : SELECT-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ query:n :}
+   plan TABLE-MARK {: was:n c:^ :}
    plan PLAN-FRAME @ {: outer:n :}
    plan PLAN-SCOPE @ {: scope :}
    plan PLAN-OUT @ {: out:^ :}
@@ -432,7 +468,8 @@ private
    plan POP-LEVEL  whole plan PLAN-WHOLE !
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
-   plan items query plan table cols SUBSTITUTED cols false CHILD-ITEM ;
+   plan items query plan table cols SUBSTITUTED cols false CHILD-ITEM
+   plan items was c plan query PLAIN-SELECT? +TABLE-READS ;
 
 \ The query's text, which the statement writes after the plan's CTEs.
 : STATEMENT ( ^plan -- ^rel )

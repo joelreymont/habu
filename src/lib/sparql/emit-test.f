@@ -7190,15 +7190,19 @@ private
 : GATE-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:live\"}}, \"o\": {\"col\": \"live\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:of\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:kind\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:value\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
-\ What a query of GATE-STORE joining the pattern to ?x and the maybe ?shown and
-\ ?other writes after the table that binds ?x, their values as K1 and K2.
-: GATE-SQL ( str ^ALLOC:allocator -- str )
+\ A query joining the pattern to ?x and the maybe ?shown and ?other.
+: GATE-QUERY ( str ^ALLOC:allocator -- str )
    {: pattern:str al:^ :}
    al 0 [type] u8 VEC:NEW {: q:^ :}
    s" SELECT * WHERE { { SELECT ?x (COUNT(?n) AS ?nn) (SAMPLE(?n) AS ?n1) WHERE { ?x <urn:p> ?n } GROUP BY ?x } BIND(IF(?nn = 1, ?n1, ?x) AS ?shown) BIND(IF(?nn = 2, ?n1, ?x) AS ?other) "
-   q VEC:APPEND  pattern q VEC:APPEND  s"  }" q VEC:APPEND
+   q VEC:APPEND  pattern q VEC:APPEND  s"  }" q VEC:APPEND  q VEC:BYTES ;
+
+\ What GATE-QUERY of GATE-STORE writes after the table that binds ?x, the
+\ values of ?shown and ?other as K1 and K2.
+: GATE-SQL ( str ^ALLOC:allocator -- str )
+   {: pattern:str al:^ :}
    al 0 [type] u8 VEC:NEW {: one:^ :}  al 0 [type] u8 VEC:NEW {: two:^ :}
-   q VEC:BYTES GATE-STORE al PAIR-SQL s"  AS t4" TEXT-AFTER
+   pattern al GATE-QUERY GATE-STORE al PAIR-SQL s"  AS t4" TEXT-AFTER
    s" ((CASE sparql.equal(t4.v5,$1) WHEN true THEN t4.v6 WHEN false THEN t4.v4 END))"
    s" K1" one PAIR-REPLACE
    one VEC:BYTES
@@ -7250,6 +7254,86 @@ private
    out VEC:BYTES
    s\" 147:2: expected at most 512 patterns, sources they match and variables, found `?a71`; split the query, or state predicates so that fewer sources match\n147 |  ?a71 <urn:q> ?m .\n       ^"
    T$= ;
+
+\ The value GATE-QUERY's BIND gives the maybe variable of parameter $n,
+\ read from table a.
+: GATE-KEY ( str str ^ALLOC:allocator -- str )
+   {: a:str n:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: k:^ :}
+   s" ((CASE sparql.equal(" k VEC:APPEND  a k VEC:APPEND
+   s" .v5,$" k VEC:APPEND  n k VEC:APPEND
+   s" ) WHEN true THEN " k VEC:APPEND  a k VEC:APPEND
+   s" .v6 WHEN false THEN " k VEC:APPEND  a k VEC:APPEND
+   s" .v4 END))" k VEC:APPEND  k VEC:BYTES ;
+
+\ What GATE-QUERY of GATE-STORE writes after the grouped table that binds ?x,
+\ joined as a, the values of ?shown and ?other as K1 and K2.
+: TABLE-GATE-SQL ( str str ^ALLOC:allocator -- str )
+   {: pattern:str a:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: one:^ :}  al 0 [type] u8 VEC:NEW {: two:^ :}
+   pattern al GATE-QUERY GATE-STORE al PAIR-SQL s" ) AS t3)" TEXT-AFTER
+   a s" 1" al GATE-KEY s" K1" one PAIR-REPLACE  one VEC:BYTES
+   a s" 2" al GATE-KEY s" K2" two PAIR-REPLACE  two VEC:BYTES {: text:str :}
+   s"  OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" {: end:str :}
+   text end STR:ENDS-WITH? TTRUE
+   text 0 text STR:LEN end STR:LEN - STR:SLICE ;
+
+\ GATE-QUERY of the pattern joins its table after the grouped one by a plain
+\ CROSS JOIN, with no lateral.
+: UNGATED ( str ^ALLOC:allocator -- )
+   {: pattern:str al:^ :}
+   pattern al GATE-QUERY GATE-STORE al PAIR-SQL s" ) AS t3)" TEXT-AFTER
+   s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T= ;
+
+\ n lines ` ?x <urn:q> ?mK .`, then a union meeting ?shown.
+: GATE-UNION-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE
+   n 0 ?do
+      s\" \n ?x <urn:q> ?m" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ." q VEC:APPEND
+   loop
+   s\" \n { ?shown <urn:q> ?z } UNION { ?shown <urn:p> ?z }" q VEC:APPEND
+   q VEC:BYTES ;
+
+\ A union's or a grouped or DISTINCT sub-SELECT's maybe variable meets in its
+\ FROM item; a sliced, concatenating or sampled table joins as it did.
+: TEST-TABLE-GATED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union's maybe variable meets in its FROM item" T-LABEL
+   s" { ?shown <urn:q> ?z } UNION { ?shown <urn:p> ?z }" s" t6" al TABLE-GATE-SQL
+   s"  AS t6 CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t8 WHERE K1 = t8.v7 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t8.v7)) AS t8) AS t10"
+   T$=
+   s" so does a grouped sub-SELECT's key" T-LABEL
+   s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }" s" t7" al TABLE-GATE-SQL
+   s"  AS t7 CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.v7 AS v10, (t6.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t6) AS t8 WHERE K1 = t8.v10 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t6.v7 AS v10, (t6.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t6) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t8.v10)) AS t8) AS t10"
+   T$=
+   s" and a DISTINCT sub-SELECT's column" T-LABEL
+   s" { SELECT DISTINCT ?shown ?z WHERE { ?shown <urn:q> ?z } }" s" t7" al TABLE-GATE-SQL
+   s"  AS t7 CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.v7 AS v9, t6.v8 AS v10 FROM (SELECT t5.id AS v7, t5.z AS v8 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id,t5.z) AS t6) AS t8 WHERE K1 = t8.v9 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t6.v7 AS v9, t6.v8 AS v10 FROM (SELECT t5.id AS v7, t5.z AS v8 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id,t5.z) AS t6) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t8.v9)) AS t8) AS t10"
+   T$=
+   s" each of two maybe variables of a union meets in its own branch" T-LABEL
+   s" { ?shown <urn:q> ?other } UNION { ?shown <urn:p> ?other }" s" t6" al TABLE-GATE-SQL
+   s"  AS t6 CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t8 WHERE K1 = t8.v7 AND (K2 IS NULL OR K2 = t8.v8) UNION ALL SELECT * FROM (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) AS t8 WHERE K1 IS NULL AND K2 = t8.v8 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t4.id AS v7, t4.z AS v8 FROM t.prod AS t4 WHERE t4.id IS NOT NULL AND t4.z IS NOT NULL UNION ALL SELECT t5.s, t5.o_ref FROM t.held AS t5 WHERE t5.s IS NOT NULL AND t5.o_ref IS NOT NULL) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND K2 IS NULL AND (K1 IS NULL OR K1 = t8.v7) AND (K2 IS NULL OR K2 = t8.v8)) AS t8) AS t10"
+   T$=
+   s" a sliced, a concatenating or a sampled table joins as it did" T-LABEL
+   s" { SELECT ?shown ?z WHERE { ?shown <urn:q> ?z } LIMIT 5 }" al UNGATED
+   s" { SELECT ?shown (GROUP_CONCAT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
+   al UNGATED
+   s" { SELECT ?shown (SAMPLE(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
+   al UNGATED
+   s" and so does one grouped by a volatile key" T-LABEL
+   s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown (RAND() AS ?r) }"
+   al UNGATED
+   s" a union whose copies would pass MOST keeps its CTE" T-LABEL
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
+   GATE-STORE s" {}" arena SCOPED-READ {: sc:^ :}
+   \ At 161 lines the union's reads fit MOST and one copy of them would not.
+   161 q GATE-UNION-LINES al GATE-QUERY sc out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES {: text:str :}
+   text s" WITH t168 AS MATERIALIZED (SELECT t4.id AS v168, t4.z AS v169 FROM t.prod AS t4 " STR:STARTS-WITH? TTRUE
+   text s"  CROSS JOIN t168 AS t169" STR:CONTAINS? TTRUE
+   text s" LATERAL" STR:COUNT-SUB 0 T= ;
 
 : TEST-OPTIONAL-OWN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -8222,7 +8306,7 @@ private
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
    [: TEST-MET-AGAIN ;] ARENA:WITH
-   [: TEST-GATED ;] ARENA:WITH
+   [: TEST-GATED ;] ARENA:WITH [: TEST-TABLE-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
    [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH
