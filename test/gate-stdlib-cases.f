@@ -434,6 +434,10 @@ SUITE base32
    src/lib/base32-test.f
 ;SUITE
 
+SUITE hex
+   src/lib/hex-test.f
+;SUITE
+
 SUITE base85
    src/lib/base85-test.f
 ;SUITE
