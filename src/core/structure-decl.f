@@ -23,6 +23,7 @@ EXPORT TFAM:TFAM-FLD-RANGE!
 EXPORT TFAM:TFAM-PK!
 EXPORT TFAM:TFAM-SCH-STORE
 EXPORT SCHEMA-REG:SCHEMA-PARAM?
+EXPORT DECL-FRONT:COMMENT-END
 
 \ Transient parse state, not declaration state: STRUCTURE is top-level
 \ interpret-only, so one declaration runs at a time.
@@ -420,7 +421,7 @@ EXPORT CHECK:WIDTH-IN-FAM
    DECL-REPLAY:RP-ACTIVE? IF s EXIT THEN
    s 0 > IF a s + 1 - c@ SD-BLANK? 0= IF s EXIT THEN THEN
    s 1 + u < IF a s + 1 + c@ SD-BLANK? 0= IF s EXIT THEN THEN
-   a s + 1 >str DECL-FRONT:COMMENT-END {: e:n :}
+   a s + 1 >str COMMENT-END {: e:n :}
    e 0= IF s EXIT THEN
    s 1 + BEGIN
       dup u < IF a over + c@ e <> ELSE NO THEN

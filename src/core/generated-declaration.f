@@ -548,8 +548,6 @@ EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
 INP-CELL RESERVED-PTR-U8-CELL INPUT-AT     \ the live input's cursor
 INE-CELL RESERVED-PTR-U8-CELL INPUT-END
 
-public
-
 \ The byte that ends the comment a token opens: the line's end after `\`, `)`
 \ after `(`; 0 for any other token.
 : COMMENT-END ( str -- n ) {: s:str :}
@@ -557,8 +555,6 @@ public
    s STR:DATA c@ 92 = IF 10 EXIT THEN
    s STR:DATA c@ 40 = IF 41 EXIT THEN
    0 ;
-
-private
 
 \ Skips the live input past the comment token s opens, as code skips one; after
 \ an unclosed `(` the cursor stays at the input's end: no body is left to resync.
@@ -771,6 +767,9 @@ private
 RESET MISS-CLEAR
 
 ;package
+
+EXPORT DECL-FRONT:COMMENT-END
+
 ;package
 
 ;using

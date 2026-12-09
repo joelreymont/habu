@@ -84,6 +84,7 @@ package INTERPRETER
 
 private
 
+EXPORT TYPE-DECL:COMMENT-END
 EXPORT CHECK:BODY-KEYWORD?
 EXPORT CHECK:NAME-KEYWORD?
 EXPORT CHECK:DEF-NAME-REJECT?
@@ -150,7 +151,6 @@ EXPORT CHECK:BUILDING?
 
 32 constant BLANK                \ every byte at or below it separates tokens
 $0A constant NEWLINE
-$5C constant LINE-COMMENT        \ a backslash
 $28 constant OPEN-COMMENT        \ (
 $29 constant CLOSE-COMMENT       \ )
 $22 constant QUOTE               \ a double quote closes a string literal
@@ -335,15 +335,6 @@ variable ANSWERED
 : UNCLOSED ( -- )
    TKA-CELL CELL@ INP-CELL CELL!
    TOKEN$ REJECTION:UNCLOSED-COMMENT  EXIT-STATUS:REJECTED REJECTION:STOP ;
-
-\ The byte that ends the comment the token t opens: the line's end after `\`,
-\ `)` after `(`; 0 for any other token.
-: COMMENT-END ( str -- n ) {: t:str :}
-   t STR:LEN 1 <> if 0 exit then
-   t STR:DATA c@ {: b:n :}
-   b LINE-COMMENT = if NEWLINE exit then
-   b OPEN-COMMENT = if CLOSE-COMMENT exit then
-   0 ;
 
 : COMMENT? ( -- bool )
    TOKEN$ COMMENT-END {: c:n :}

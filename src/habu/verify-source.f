@@ -185,6 +185,7 @@ EXPORT ROLES:DTC-BUILD-OUT
 EXPORT ROLES:VRDEF-UNCLOSED
 EXPORT TYPE-DECL:CHECKER-DEFFAMILY
 EXPORT TYPE-DECL:CHECKER-NOMINAL-REPLAY
+EXPORT TYPE-DECL:COMMENT-END
 EXPORT TYPE-DECL:DECL-FAMILY-NAME
 EXPORT TYPE-DECL:REPLAY-ENUM
 EXPORT TYPE-DECL:REPLAY-MUTUAL
@@ -689,15 +690,6 @@ variable LOCAL-DEPTH                          \ blocks open, counted while a loc
    {: s:str :}
    s STR:DATA SOURCE@ <>  s STR:LEN 2 <  or IF 0 0= 0= EXIT THEN
    s STR:DATA c@ $23 =  s STR:DATA 1 + c@ $21 =  and ;
-
-\ The byte that ends the comment a token opens, as the loader reads it: the
-\ line's end after `\`, `)` after `(`; 0 for any other token.
-: COMMENT-END ( str -- n )
-   {: s:str :}
-   s STR:LEN 1 <> IF 0 EXIT THEN
-   s STR:DATA c@ 92 = IF 10 EXIT THEN
-   s STR:DATA c@ 40 = IF 41 EXIT THEN
-   0 ;
 
 \ Skips the comment the token t opens, which byte ch ends; a `\` comment also
 \ ends at the source's end.
