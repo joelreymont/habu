@@ -639,9 +639,11 @@ Stale ==
 (* again. A file a failed removal left, or whose unlink a power loss       *)
 (* undid, is read like any other: a swept record is held idle, and one     *)
 (* whose END answered 500 is still signed in. A make that had not yet      *)
-(* written its file is lost. A file that does not open or parse is removed *)
-(* (DISCARDED), as is one a save left unrenamed; the model has one name    *)
-(* and whole files, so none.                                               *)
+(* written its file is lost. A sign-in's file that does not open, or any  *)
+(* file that does not parse, is removed (DISCARDED); a link's file that    *)
+(* does not open under START's key is logged and kept (UNOPENED); one a    *)
+(* save left unrenamed is removed. The model has one name, one key and     *)
+(* whole files, so none of these.                                          *)
 Restart ==
     \E f \in {file, disk}, r \in BOOLEAN :
         /\ file' = f

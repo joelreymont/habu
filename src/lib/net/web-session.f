@@ -16,7 +16,8 @@
 \ GET route of the redirect URI's path, the callback, then holds the sessions
 \ the store's files hold in place of those it held. The config's texts are
 \ borrowed and outlive the server, as literals do. E-HTTP-STATE while HTTP
-\ serves or before BEARER:ISSUER! and CLIENT!; BEARER:E-OPERAND, or
+\ serves, while a renewal asks or a request waits on one, or before
+\ BEARER:ISSUER! and CLIENT!; BEARER:E-OPERAND, or
 \ URI:ORIGIN's rejection, for an authorize URL or a redirect URI neither https
 \ nor http to a loopback IP literal or holding a byte outside $21..$7E, a
 \ redirect URI holding a query, fragment or brace, an authorize URL holding a
@@ -30,7 +31,8 @@
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
 \ It drops every held session and remakes what its waiters wait on, so no task
 \ may be inside ADMIT?, ADMIT-PAGE? or OAUTH-LINK:TOKEN during START: HTTP:STOP
-\ halts the connection tasks, and a host stops its other callers first.
+\ ends the connection tasks' renewals and waits, and a host stops its other
+\ callers first.
 \ A sign-in's file that does not open under the key (another key, a changed
 \ byte, a moved name), or a file of either kind that does not parse, is
 \ removed, then logged in one line naming it and why, and START goes on; a
@@ -1655,11 +1657,41 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    url id s" " LINK-CLIENT CLIENT-SET
    scope LINK-SCOPE ! ;
 
+\ Under TABLE-LOCK: the cell after the link's session and true while that
+\ session's renewal is settled; else the link and false.
+: SETTLED-STEP ( ^nullable<session> -- ^nullable<session> bool )
+   {: link:^ :}
+   link @ MATCH nullable
+      none OF link false ENDOF
+      some OF {: session:^ :}
+         session SESSION-RENEWAL @ MATCH renewal
+            settled OF session SESSION-NEXT true ENDOF
+            asking OF link false ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+\ Under TABLE-LOCK: whether a held record's renewal asks or a task waits on one.
+: ASKING? ( -- bool )
+   WAITERS @ 0<> if true exit then
+   NEWEST begin SETTLED-STEP 0= until @ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
 public
 
 : START ( ^config -- )
    {: cfg:^config :}
    HTTP:RUNNING? if E-HTTP-STATE throw then
+   [: ASKING? ;] TABLED if
+      REASON:OPEN
+      s" WEB-SESSION:START while a renewal asks or a request waits on one; "
+      REASON:APPEND
+      s" stop every task inside ADMIT?, ADMIT-PAGE? or OAUTH-LINK:TOKEN first"
+      REASON:APPEND
+      E-HTTP-STATE REASON:STOP
+   then
    REDEEMABLE
    cfg WEB--SESSION-CONFIG:AUTHORIZE @ {: url:str :}
    cfg WEB--SESSION-CONFIG:REDIRECT @ {: back:str :}
