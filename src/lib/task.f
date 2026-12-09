@@ -112,7 +112,9 @@ private
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell!
 EXPORT BOOT:ptr-cell-mark
+EXPORT BOOT:cell-mark-room
 EXPORT CHECK:INTRINSIC
+EXPORT POINTER-STORAGE:SCRATCH-CELLS
 EXPORT CHECK:INTRINSIC-TOP-ONLY
 
 using TASK-ABI
@@ -1539,6 +1541,12 @@ private
    CLAIM-FREE tcb TCB-CLAIM atomic!
    TCBS n POOL:RELEASE ;
 
+\ The cells TASK declares: its scratch on each side of the exit slot, and its
+\ link.
+: TASK-MARKS ( -- n )
+   TASK-ABI:EXIT-SLOT-OFF CELL - SCRATCH-CELLS
+   TASK-TCB-BYTES TASK-ABI:EXIT-SLOT-OFF - CELL - SCRATCH-CELLS + 1+ ;
+
 \ ---- the three storage definers -----------------------------------------------
 \ A `create ... does> ( -- ^n ) ;` word, as TASK and FACILITY make, answers
 \ the absolute address of its storage, the same in every thread.
@@ -1549,6 +1557,7 @@ public
 \ process's, so a program starts with each defined task EMPTY.
 : TASK ( n -- )
    dup TASK-CHECK-SIZE
+   here TASK-MARKS cell-mark-room
    create
       here CELL-VIEW >r
       ,  TASK-ABI:EXIT-SLOT-OFF CELL - SCRATCH-ALLOT
@@ -1631,6 +1640,7 @@ CAST: AS-SLOTS-ENTRY ( [ n ^n -- ^n ] -- n )
    then
    count bytes * {: size:n :}
    size USER-NEXT {: next:n :}
+   here size SCRATCH-CELLS 1+ cell-mark-room
    ns shape entry ts CHILD-RUN drop
    next size - size bytes SLOT-LAY
    next TASK-USER-NEXT ! ;
@@ -1686,6 +1696,7 @@ public
 \ across tasks are 8-byte aligned. The record is this process's lock and its
 \ holder, so every cell is a scratch cell, which a link writes zero.
 : FACILITY ( -- )
+   here TASK-FACILITY-BYTES SCRATCH-CELLS cell-mark-room
    create  TASK-FACILITY-BYTES SCRATCH-ALLOT  does> ( -- ^n ) ;
 
 private
@@ -1728,6 +1739,7 @@ public
 \    0 ITEMS TASK:SEMAPHORE-INIT
 \ Its record is scratch, so a program starts with it uninitialized.
 : SEMAPHORE ( -- )
+   here SEMAPHORE-BYTES SCRATCH-CELLS cell-mark-room
    create SEMAPHORE-BYTES SCRATCH-ALLOT
    does> ( -- TASK:sem ) CELL-VIEW >SEM ;
 

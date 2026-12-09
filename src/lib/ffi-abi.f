@@ -57,6 +57,7 @@ package FFI
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell-mark
 EXPORT BOOT:scratch-cell-mark
+EXPORT BOOT:cell-mark-room
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 EXPORT CHECK:DEFINER-PLACE
 EXPORT CHECK:INTRINSIC
@@ -233,6 +234,7 @@ variable LIB-N
 : FN-GROW ( -- )
    FN-CAP @ {: oldcap:n :}
    oldcap 0= if 1 else oldcap 2 * then {: next:n :}
+   here next 2 * cell-mark-room
    next FN-ENTRY-BYTES * ALIGNED-TABLE {: grown:^ :}
    next 0 ?do
       grown i FN-ENTRY-BYTES * + {: entry:^ :}
@@ -250,6 +252,7 @@ variable LIB-N
 : LIB-GROW ( -- )
    LIB-CAP @ {: oldcap:n :}
    oldcap 0= if 1 else oldcap 2 * then {: next:n :}
+   here next 3 * cell-mark-room
    next LIB-ENTRY-BYTES * ALIGNED-TABLE {: grown:^ :}
    next 0 ?do
       grown i LIB-ENTRY-BYTES * + {: entry:^ :}

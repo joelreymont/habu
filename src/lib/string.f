@@ -168,6 +168,8 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
    s STR:DATA s STR:LEN t STR:LEN - + t STR:LEN >str t = ;
 
 private
+EXPORT BOOT:cell-mark-room
+EXPORT POINTER-STORAGE:SCRATCH-CELLS
 
 \ TWO-WAY is Crochemore-Perrin Two-Way, as glibc's memmem: time linear in
 \ both texts, no storage. The needle t, m bytes, splits after offset ell
@@ -302,10 +304,13 @@ public
       2drop 1+
    repeat drop s STR:LEN t STR:LEN < ;
 
+global
+
+: SCRATCH-BUFFER: ( n -- )
+   here over SCRATCH-CELLS cell-mark-room
+   create SCRATCH-ALLOT does> ( -- ^u8 ) ;
+
 ;package
 
 : BUFFER: ( n -- )
    create allot does> ( -- ^u8 ) ;
-
-: SCRATCH-BUFFER: ( n -- )
-   create SCRATCH-ALLOT does> ( -- ^u8 ) ;

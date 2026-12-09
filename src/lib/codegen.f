@@ -11,6 +11,7 @@ require src/lib/adt/nullable.f
 package CODEGEN
 
 private
+EXPORT BOOT:cell-mark-room
 
 CAST: >CELL ( ^n -- ^nullable<VEC:vector<u8>> )
 
@@ -27,6 +28,7 @@ public
 \ trailing colon: a package word ending in `:` cannot be resolved through a
 \ `CODEGEN:` qualifier.
 : BUFFER ( -- )
+   here 1 cell-mark-room
    create 1 cells SCRATCH-ALLOT  does> ( -- ^n ) ;
 
 : RESET ( ^n -- )  VECTOR 0 VEC:RESIZE ;

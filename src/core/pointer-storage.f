@@ -9,6 +9,13 @@ private
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell-mark
 EXPORT BOOT:scratch-cell-mark
+EXPORT BOOT:cell-mark-room
+\ A definer takes the table's room for the n cells it will declare before its
+\ `create`: a table that cannot grow then throws while no word is made.
+: ROOM ( n -- ) here swap cell-mark-room ;
+\ The cells n bytes of scratch take: SCRATCH-ALLOT declares each, and a definer
+\ that lays scratch asks the table's room for as many.
+: SCRATCH-CELLS ( n -- n ) 7 + 3 rshift ;
 : DATA-CELL ( n -- ^^u8 ) data-base swap + 0 ptr-field ;
 \ `off RESERVED-PTR-U8-CELL NAME`: NAME gives the DATA cell the engine layout
 \ reserves at `off`, found from data-base on each read, never baked absolute.
@@ -21,21 +28,21 @@ CAST: >OPTION-CELL ( ^u8 -- ^nullable<a> )
 
 \ A TABLE-BASE that keeps its base across a save.
 : PERSISTED-TABLE-BASE ( -- )
-   create here 0 , ptr-cell-mark does> ( -- ^^a ) >ADDRESS-CELL ;
+   1 ROOM create here 0 , ptr-cell-mark does> ( -- ^^a ) >ADDRESS-CELL ;
 
 \ An OPTION-CELL that keeps its address across a save.
 : PERSISTED-OPTION-CELL ( -- )
-   create here 0 , ptr-cell-mark does> ( -- ^nullable<a> ) >OPTION-CELL ;
+   1 ROOM create here 0 , ptr-cell-mark does> ( -- ^nullable<a> ) >OPTION-CELL ;
 
 \ n address slots, each read only below a count that its writer raises.
 : PERSISTED-ADDRESS-SLOTS ( n -- )
-   create here over cells allot
+   dup ROOM create here over cells allot
    swap 0 ?do dup i cells + ptr-cell-mark loop drop
    does> ( -- ^^u8 ) >ADDRESS-CELL ;
 
 \ n slots, each none until stored.
 : PERSISTED-OPTION-SLOTS ( n -- )
-   create here over cells allot
+   dup ROOM create here over cells allot
    swap 0 ?do dup i cells + ptr-cell-mark loop drop
    does> ( n -- ^nullable<u8> ) swap cells + >OPTION-CELL ;
 public
@@ -49,7 +56,7 @@ global
 \ allot runs before any mark, so an unfit size marks nothing; a negative size asks allot for the largest.
 : SCRATCH-ALLOT ( n -- )
    dup 0 < if drop -1 1 rshift then
-   7 + 3 rshift  align here over cells allot
+   SCRATCH-CELLS  align here over cells allot
    swap 0 ?do dup i cells + scratch-cell-mark loop drop ;
 
 \ Starts a nameless datum at top level, an extent of its own up to the next
@@ -64,44 +71,44 @@ global
 \ A scratch slot (SCRATCH-ALLOT) is saved as null; a slot whose value must survive an image or
 \ capture uses a PERSISTED- definer.
 TRUSTED: PERSISTED-PTR-VARIABLE ( -- )
-   create here 0 , ptr-cell-mark does> ( -- ^^a ) ;
+   1 ROOM create here 0 , ptr-cell-mark does> ( -- ^^a ) ;
 
 \ A PTR-U8-TABLE whose cells keep their addresses across a save.
 TRUSTED: PERSISTED-PTR-U8-TABLE ( n -- )
-   create here over cells allot
+   dup ROOM create here over cells allot
    swap 0 ?do dup i cells + ptr-cell-mark loop drop does> ( -- ^^u8 ) ;
 
 \ A persisted cell holding a PTR-U8-TABLE's base: the head of an arena that
 \ starts in a boot table and is repointed at a grown allocation.
 TRUSTED: PERSISTED-PTR-U8-TABLE-VARIABLE ( -- )
-   create here 0 , ptr-cell-mark does> ( -- ^^^u8 ) ;
+   1 ROOM create here 0 , ptr-cell-mark does> ( -- ^^^u8 ) ;
 
 private
 \ A growable table's base, paired with a scratch capacity; read only below the
 \ capacity, so a zero base is never reached.
 : TABLE-BASE ( -- )
-   create 1 cells SCRATCH-ALLOT does> ( -- ^^a ) >ADDRESS-CELL ;
+   1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^^a ) >ADDRESS-CELL ;
 
 \ A cell that is none until stored, read through MATCH.
 : OPTION-CELL ( -- )
-   create 1 cells SCRATCH-ALLOT does> ( -- ^nullable<a> ) >OPTION-CELL ;
+   1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^nullable<a> ) >OPTION-CELL ;
 
 \ A TABLE-BASE whose entries are byte pointers.
 : PTR-TABLE-BASE ( -- )
-   create 1 cells SCRATCH-ALLOT does> ( -- ^^^u8 ) >ADDRESS-CELL ;
+   1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^^^u8 ) >ADDRESS-CELL ;
 
 \ n slots, each a copy of an address cell, written before it is read.
 : ADDRESS-SLOTS ( n -- )
-   create cells SCRATCH-ALLOT does> ( -- ^^u8 ) >ADDRESS-CELL ;
-;package
+   dup ROOM create cells SCRATCH-ALLOT does> ( -- ^^u8 ) >ADDRESS-CELL ;
+global
 
 \ An empty clause declares the effect only, so a read costs one load. A public
 \ definer whose cell holds an address is TRUSTED: and lays marked storage.
 : SCRATCH-VARIABLE ( -- )
-   create 1 cells SCRATCH-ALLOT does> ( -- ^a ) ;
+   1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^a ) ;
 
 TRUSTED: PTR-VARIABLE ( -- )
-   create 1 cells SCRATCH-ALLOT does> ( -- ^^a ) ;
+   1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^^a ) ;
 
 \ ---- a cell whose pointee the declaration chooses -----------------------------
 \ `create` mints the clause's type variables raw, and a raw pointee rejects a pointer, so
@@ -114,7 +121,8 @@ TRUSTED: PTR-VARIABLE ( -- )
 \ NAME` publishes NAME as the table's BASE, so `i cells NAME + 0 ptr-field` takes
 \ the field of a declared pointer cell rather than of raw dictionary storage.
 TRUSTED: PTR-U8-TABLE ( n -- )
-   create cells SCRATCH-ALLOT does> ( -- ^^u8 ) ;
+   dup ROOM create cells SCRATCH-ALLOT does> ( -- ^^u8 ) ;
 
 TRUSTED: PTR-U8-TABLE-VARIABLE ( -- )
-   create 1 cells SCRATCH-ALLOT does> ( -- ^^^u8 ) ;
+   1 ROOM create 1 cells SCRATCH-ALLOT does> ( -- ^^^u8 ) ;
+;package

@@ -27,9 +27,9 @@ create ERR 4096 allot
             0 85 T=
          ENDOF
          err OF PCAP-FAILED:UNMAKE {: outu:len erru:len rc:rc :}
-            s" a duplicate allocates nothing; a caught grow leaves the table usable" T-LABEL
+            s" a definer throws before its name; a duplicate allocates nothing; a caught grow leaves the table usable" T-LABEL
             OUT outu LEN>N >str
-            S\" address-cell-oom: ready\naddress-cell-oom: duplicate-ok\naddress-cell-oom: caught -9855\naddress-cell-oom: after-catch-ok\n" T$=
+            S\" address-cell-oom: definer -9855\naddress-cell-oom: unread OOM-NAME\naddress-cell-oom: name-free 7\naddress-cell-oom: ready\naddress-cell-oom: duplicate-ok\naddress-cell-oom: caught -9855\naddress-cell-oom: after-catch-ok\n" T$=
             s" the uncaught throw prints the E-XTCELL-GROW record" T-LABEL
             ERR erru LEN>N >str s" error[E-XTCELL-GROW]" STR:STARTS-WITH? TTRUE
             s" the uncaught throw ends the child" T-LABEL

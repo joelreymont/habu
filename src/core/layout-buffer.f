@@ -72,7 +72,9 @@ variable LBUF-BYTES
 
 EXPORT BOOT:data-base
 EXPORT BOOT:ptr-cell-mark
+EXPORT BOOT:cell-mark-room
 EXPORT BOOT:xt!
+EXPORT POINTER-STORAGE:SCRATCH-CELLS
 EXPORT CHECK:CHECKER-DEFINED-HERE?
 EXPORT CHECK:CHECKER-LAYOUT-INFO
 EXPORT CHECK:CHECKER-LAYOUT-TYPE-REJECT
@@ -297,13 +299,31 @@ SCRATCH-VARIABLE CLS-CAP
    at 0< if LBUF-FALSE exit then
    name type at MIXED-REJECT LBUF-TRUE ;
 
+\ Whether the address table declares a cell of class n. MARKS-ROOM's room must
+\ cover MARK-CELLS's marks, so both ask this.
+: MARKED? ( n -- bool ) dup CELL-PTR = swap CELL-CODE = or ;
+
 : MARK-CELLS ( ^n str -- ) {: base:^ kinds:str :}
    kinds STR:LEN 0 ?do
       kinds STR:DATA i + c@ {: class:n :}
       base i cells + {: cell:^ :}
-      class CELL-PTR = if cell ptr-cell-mark then
-      class CELL-CODE = if cell @ cell xt! then
+      class MARKED? if
+         class CELL-PTR = if cell ptr-cell-mark else cell @ cell xt! then
+      then
    loop ;
+
+\ Takes the table's room for the cells STORAGE-MARK-FIXED declares of a block of
+\ term's elements, before the block's child exists.
+: MARKS-ROOM ( n -- ) {: term:n :}
+   term CLASSIFY-ELEMENT {: width:n :}
+   0 width 0 ?do
+      i CLS c@ MARKED? if 1+ then
+   loop
+   LBUF-N @ * here swap cell-mark-room ;
+
+\ The same for a scratch block, whose every cell is declared.
+: SCRATCH-ROOM ( -- )
+   here LBUF-BYTES @ SCRATCH-CELLS cell-mark-room ;
 
 : STORAGE-MARK-FIXED ( ^n n -- ) {: base:^ term:n :}
    term CLASSIFY-ELEMENT {: width:n :}
@@ -534,6 +554,8 @@ EXPORT PROVIDED-XT:CHILD-RUN
 \ cells and no header, which the checker binds from the child's own address.
 : LBUF-CHILD ( str str bool bool -- )
    {: name:str type:str hasaddr:bool scratch:bool :}
+   scratch if SCRATCH-ROOM then
+   hasaddr if type TYPE-TERM MARKS-ROOM then
    name type BUFFER-CHILD
    here {: v:^ :}
    scratch if LBUF-BYTES @ SCRATCH-ALLOT else LBUF-BYTES @ allot then
@@ -575,6 +597,8 @@ INTRINSIC-DECLARATION INTRINSIC
    LBUF-W !  drop
    name type MIXED-SAVED? if exit then
    type STORAGE-HAS-ADDRESS? {: hasaddr:bool :}
+   \ The block's cell and each companion's.
+   here 3 cell-mark-room
    name CHILD-ABI:DEFERRED LBUF-W @ cells type CHILD-RUN drop
    here {: v:^ :}
    here 0 , ptr-cell-mark  0 ,  0 ,  LBUF-W @ ,
@@ -649,6 +673,8 @@ INTRINSIC-DECLARATION INTRINSIC
       name type MIXED-SAVED? if exit then
    then
    scratch if LBUF-FALSE else type STORAGE-HAS-ADDRESS? then {: hasaddr:bool :}
+   scratch if SCRATCH-ROOM then
+   hasaddr if type TYPE-TERM MARKS-ROOM then
    name type TDECL-STORED-CHILD
    here {: v:^ :}
    scratch if LBUF-BYTES @ SCRATCH-ALLOT else LBUF-BYTES @ allot then
@@ -669,6 +695,7 @@ public
       LBUF-CLEAR  LBI-T @ TYPE-TEXT LBUF-APP
       name LBUF-GEN LBUF-GEN-U @ >str term MIXED-HELD? if exit then
    then
+   hasaddr if node NODE-TERM MARKS-ROOM then
    name node TDECL-NODE-CHILD
    here {: v:^ :}
    LBUF-BYTES @ allot
