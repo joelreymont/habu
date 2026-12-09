@@ -75,41 +75,85 @@ A pass ends "Model checking completed. No error has been found."
 
 ## PgPipe
 
-`PgPipe.tla` models one WITH-PIPELINE (`src/lib/pg.f`) as RUN-PIPE runs it
-and its DRAIN-PIPE table moves it, with its owner task and the server. The
-owner reserves a result for each of its statements, enters pipeline mode,
-sends them behind one Sync and drains libpq's answers; the server answers each
-statement in order, kept or failed, skips every statement after a failure up
-to the Sync, and may fail the Sync's implicit commit when none failed. The
-owner may exit, by a halt, a throw, the deadline or a lost connection, at any
-point, the body's throw included. It proves that the body is handed results
-only after the Sync's result; that it sees each statement's result in order,
-or only the first failure, a statement's or the Sync's, and all of them when
-the run returns; that after a failure no later statement's result is kept;
-that an exit in pipeline mode closes the connection and one before or after it
-leaves the connection idle; that every reserved result, and the result libpq
-last handed over, is cleared at the end, delivered or not; that every run ends,
-synced or closed; and that libpq's answers never go against the drain's order,
-so no OUT-OF-STEP line runs. Transaction status is left out: rollback is the
-caller's. So are another task's CANCEL and what the server does after the
-close. The bound is three statements, each run choosing one to three.
+`PgPipe.tla` models the flights of one session's WITH-PIPELINE or
+WITH-KEPT-PIPELINE (`src/lib/pg.f`) as RUN-PIPE runs each and its DRAIN-PIPE
+table moves it, with the owner task, the session's statements and the server.
+The owner reserves a result for each of a flight's statements, enters pipeline
+mode, sends them behind one Sync and drains libpq's answers; at rest the next
+flight starts. A WITH-PIPELINE statement is one unnamed send; a kept flight
+sends an unheld text as Parse then Bind+Execute and a text held, or Parsed
+earlier in the flight, as Bind+Execute alone, and a flight that Parses may
+Close held texts it does not bind. Every kept flight also Closes each name of
+the session's to-close set; all Closes go ahead of every other send. The
+session holds each text in the client's map, unheld, parsing, held or closing
+under a name, and the to-close set; the server holds its set of names. A held
+name whose Bind+Execute reads an error leaves the map for the to-close set; a
+Close that reads COMMAND_OK takes its name from the set, a failed or skipped
+one keeps it; the pool's reset and a closed connection empty the map, the set
+and the server's. The server answers each send in order, kept or failed, fails
+a Bind+Execute of a name it lacks or invalidated, skips every send after a
+failure up to the Sync, and may fail the Sync's implicit commit when none
+failed. At any step the environment may remove a server statement (DEALLOCATE,
+DISCARD) or invalidate one (a result type change). The owner may exit, by a
+halt, a throw, the deadline or a lost connection, at any point, the body's
+throw included. It proves that the body is handed results only after the
+Sync's result; that it sees each statement's result in order, or only the
+first failure, a statement's, a Parse's, or the Sync's or a Close's as the
+Sync's, and all of them when the flight returns; that after a failure no later
+statement's result is kept; that an exit in pipeline mode closes the
+connection and one before or after it leaves the connection idle; that every
+reserved result, and the result libpq last handed over, is cleared at the end,
+delivered or not; that every flight ends, synced or closed; that libpq's
+answers never go against the drain's order, so no OUT-OF-STEP line runs; that
+at rest the held names and the to-close names are apart and together equal
+the server's set, but for names the environment removed, no entry parsing or
+closing; that a Bind names a name held as the flight started and not Closed in
+it, or Parsed earlier in it, so never a to-close one; that a Bind+Execute that
+reads an error, a removed or invalidated name's included, leaves the map and
+puts its name in the to-close set; that a Parse names nothing the server holds
+or the session has to close; that a failed or skipped Parse holds nothing;
+that a text held under a removed or invalidated name is bound again under a
+new name by a flight that returns with no failure, after the one flight whose
+Bind of it fails, unless the connection closes; and that every to-close name
+is Closed in the end. The last two rest on fairness: a flight binding any one
+text keeps coming, and the bounds below make the server's made-up failures, the
+exits and the environment's acts finite. Transaction status is left out:
+rollback is the caller's. So are another task's CANCEL, what the server does
+after the close and when an entry was last used. The bounds are two texts and
+two statements, each flight choosing one or two, a text each, held or not; one
+made-up server failure, one exit and one removal or invalidation in a
+behaviour.
 
 `PgPipeFollows.tla` ties the model to the code's table as `PgFollows.tla`
-does for EXCHANGE: every step that moves the drain or reads an answer is one
-line of `PgPipeTable.tla`, and every line's step moves as the line says; a
-NEXT-HEAD line's step moves to `reading` while a statement is unanswered and
-to `syncing` after the last. `src/lib/pg-test.f` keeps `PgPipeTable.tla`
+does for EXCHANGE: every step that moves the drain or reads an answer, but
+the one that starts the next flight's drain, is one line of
+`PgPipeTable.tla`, and every line's step moves as the line says; a NEXT-HEAD
+line's step moves to `reading` while a statement is unanswered and to
+`syncing` after the last. `src/lib/pg-test.f` keeps `PgPipeTable.tla`
 equal to the DRAIN-PIPE table as TEST-FSM:TABLE-MODULE renders it, on every
-run of the test. `PgPipeFollows.cfg` checks PgPipe's properties and Follows
-in one run.
+run of the test. `PgPipeFollows.cfg` checks PgPipe's invariants, its safety
+properties and Follows; `PgPipeLive.cfg` checks Ends, Heals and Released.
 
 Check it from the repository root:
 
 ```sh
 tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPipeFollows.cfg spec/PgPipeFollows.tla
+tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPipeLive.cfg -lncheck final spec/PgPipeFollows.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
+
+Five mutants, each a copy of `PgPipe.tla` with one change, must fail: Store
+dropping the Bind-error transition, its `s.kind = "bind" /\ ~ok` cases in `map'`
+and `toclose'` deleted, violates StruckLeaves; Store
+keeping a failed Bind's entry while the server lacks or invalidated its name,
+its map case `s.kind = "bind" /\ ~ok` made
+`s.kind = "bind" /\ ~ok /\ s.name \in srv \ stale`, violates Heals in a
+`PgPipeLive.cfg` run; NewGen ignoring the to-close set, `NewGen(t) == 0`,
+violates ParseFresh; Store holding a failed Parse's text, its map case
+`s.kind = "parse" /\ ok` made `s.kind = "parse"`, violates
+FailedParseHoldsNothing; Reset keeping the to-close set, `toclose' = {}` made
+`UNCHANGED toclose`, violates HeldAtRest.
 
 ## PgCancel
 

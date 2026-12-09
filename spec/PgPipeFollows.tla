@@ -2,9 +2,10 @@
 (* Follows: every step of PgPipe that moves the drain, or reads an answer, *)
 (* is one line of DRAIN-PIPE (PgPipeTable, which a test keeps equal to the *)
 (* code's table) and every line's step moves as the line says. A NEXT-HEAD *)
-(* line's step moves to reading while a statement is unanswered and to     *)
+(* line's step moves to reading while a send is unanswered and to          *)
 (* syncing after the last. An OUT-OF-STEP line is named here by no step,   *)
-(* so a read that runs one breaks Follows.                                 *)
+(* so a read that runs one breaks Follows. Flight, which starts the next   *)
+(* flight's drain at reading, is no line.                                  *)
 EXTENDS PgPipe
 T == INSTANCE PgPipeTable
 Walks(l) ==
@@ -25,6 +26,7 @@ Line(l) ==
     /\ wire # <<>>
     /\ drain = l[1] /\ Ev(Head(wire)) = l[2] /\ Moves(l[3])
 Follows ==
-    [][ /\ (drain' # drain \/ Read) => \E l \in T!Lines : Line(l) /\ Walks(l)
+    [][ /\ ((drain' # drain /\ ~Flight) \/ Read) =>
+               \E l \in T!Lines : Line(l) /\ Walks(l)
         /\ \A l \in T!Lines : Walks(l) => Line(l) ]_vars
 ====
