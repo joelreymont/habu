@@ -53,6 +53,7 @@ variable REPORT-U                    \ bytes of REPORT read so far
 variable FIFO-U
 variable FIFO-RD
 variable HOLD-U
+variable LATE-MS                     \ the deadline the case gives check.f
 variable HOLD-WR                     \ the write end of the FIFO the sleeper reads
 variable CHECK-PID
 variable CHECK-WATCH
@@ -241,12 +242,12 @@ PROCESS:NO-FD FEED-WR !
    s" --" PROC-ARGV+
    SUBJECT-START ;
 
-\ check.f with a deadline of DEADLINE-MS, in --json-errors mode or its default.
+\ check.f with a deadline of LATE-MS, in --json-errors mode or its default.
 : LATE-START ( bool -- ) {: json:bool :}
    CHECK-BEGIN
    s" --" PROC-ARGV+
    s" --deadline-ms" PROC-ARGV+
-   DEADLINE-MS FD-TEXT$ PROC-ARGV+
+   LATE-MS @ FD-TEXT$ PROC-ARGV+
    json if s" --json-errors" PROC-ARGV+ then
    SUBJECT-START ;
 
@@ -401,11 +402,11 @@ PROCESS:NO-FD FEED-WR !
    s" : the run passed its deadline" SB-APPEND
    json if
       s\" \",\"notes\":{\"deadline\":\"" SB-APPEND
-      DEADLINE-MS FMT:SB-INT
+      LATE-MS @ FMT:SB-INT
       s\"  ms\"},\"help\":\"check it with a longer `--deadline-ms`, up to 2147483647\"}\n" SB-APPEND
    else
       s\" \n  = deadline: " SB-APPEND
-      DEADLINE-MS FMT:SB-INT
+      LATE-MS @ FMT:SB-INT
       s\"  ms\n  = help: check it with a longer `--deadline-ms`, up to 2147483647\n\n" SB-APPEND
    then
    SB$ ;
@@ -416,13 +417,15 @@ PROCESS:NO-FD FEED-WR !
 \ rejection, with one record on stderr naming the subject and the deadline and
 \ nothing on stdout, and leak nothing:
 \ in its default mode with the run's output open and in --json-errors with it
-\ closed, so the deadline passes in each wait. The sleeper had ended when
-\ check.f ended, and a check.f that kept no deadline waits on it and never ends.
+\ closed, so a deadline that passes after the subject's report passes in each
+\ wait. The sleeper had ended when check.f ended, and a check.f that kept no
+\ deadline waits on it and never ends. A host that keeps the subject off a CPU
+\ can let the deadline, counted from the run's start, pass before the report:
+\ the case still passes, the read then finding no writer, though there may have
+\ been no sleeper to kill and, with the output closed, no reap's wait to cut.
 : LATE-BODY ( bool -- )
    {: json:bool :}
    json LATE-START
-   s" deadline: the subject came up under check.f" T-LABEL
-   REPORT-READ? TTRUE
    CHECK-ENDED-SLEEPER
    s" deadline: check.f exits its rejection status" T-LABEL
    CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=
@@ -433,6 +436,18 @@ PROCESS:NO-FD FEED-WR !
    s" deadline: the scratch is gone when check.f has ended" T-LABEL
    TMP-ENTRIES 0 T=
    CHECK-END ;
+
+\ A deadline the pre-pass verifier cannot meet bounds the run alone: check.f
+\ exits 70 with the run's record, never the verifier's (exit 69).
+: SHORT-BODY ( -- )
+   false CASE-CLOSED !
+   1 LATE-MS !
+   false LATE-START
+   CHECK-ENDED-SLEEPER
+   s" short: the deadline bounds the run, not the pre-pass verifier" T-LABEL
+   CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=
+   s" short: one record on stderr names the run's deadline" T-LABEL
+   LOG-TEXT LOG$ LOG-TEXT LOG-CAP FS:READ-ALL >str false LATE-RECORD$ T$= ;
 
 \ A stand-in engine that, given the verifier child's file, writes more stderr
 \ than the verifier's capture holds, with no newline, then runs as hb.
@@ -580,6 +595,7 @@ PROCESS:NO-FD FEED-WR !
 \ output.
 : LATE-CASE ( bool bool -- ) {: json:bool closed:bool :}
    closed CASE-CLOSED !
+   DEADLINE-MS LATE-MS !
    json [: LATE-BODY ;] [: CASE-END ;] finally ;
 
 public
@@ -599,6 +615,8 @@ public
    false false LATE-CASE
    s" check-signal: a run past its deadline, --json-errors, the child's output closed" type cr
    true true LATE-CASE
+   s" check-signal: a deadline no verifier meets bounds the run alone" type cr
+   [: SHORT-BODY ;] [: CASE-END ;] finally
    s" check-signal: a verifier that writes past its capture" type cr
    [: TRUNCATED-BODY ;] [: CASE-END ;] finally
    s" check-signal: a run that writes past its stdout capture" type cr

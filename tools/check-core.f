@@ -34,8 +34,9 @@ using SOURCE-ROOT
 
 $8000 constant CHK-OUT-CAP
 $20000 constant CHK-ERR-CAP
-\ The run stage's child, and the verifier child of the pre-pass and of
-\ --verify-only, has CHK-DEADLINE-MS unless --deadline-ms gives another. A
+\ --deadline-ms bounds the stage the call asks for: the run stage's child in
+\ a check, the verifier child under --verify-only; without it that child has
+\ CHK-DEADLINE-MS. A check's pre-pass verifier always has CHK-DEADLINE-MS. A
 \ capture waits in poll(2), whose wait is an int of milliseconds, so no
 \ deadline is longer than CHK-DEADLINE-MAX.
 120000 constant CHK-DEADLINE-MS
@@ -208,7 +209,7 @@ variable CHK-EXP-OUT-U
 
 : CHK-USAGE ( -- )
    REJECTION:HELP
-   s" usage: tools/check.f [--json-errors] [--all-errors] [--deadline-ms ms] [--verify-only [--stdin-path path]] [--source-list file ... | prog.f]" REJECTION:EMIT-STR
+   s" usage: tools/check.f [--json-errors] [--all-errors] [--deadline-ms ms] [--verify-only [--stdin-path path]] [--source-list file ... | prog.f]; --deadline-ms bounds the run, or the verifier under --verify-only" REJECTION:EMIT-STR
    EXIT-STATUS:USAGE REJECTION:STOP ;
 
 : CHK-REJECT-ARG ( str str str -- )
@@ -351,8 +352,8 @@ private
    ms 1 < ms CHK-DEADLINE-MAX > or if s CHK-BAD-DEADLINE then
    ms CHK-DEADLINE ! ;
 
-\ The child's deadline in milliseconds, given once: a whole number from 1 to
-\ CHK-DEADLINE-MAX.
+\ The deadline of the stage asked for, in milliseconds, given once: a whole
+\ number from 1 to CHK-DEADLINE-MAX.
 : CHK-PARSE-DEADLINE ( -- )
    CHK-ARG-I @ 1+ CHK-ARG-I !
    CHK-ARG-I @ SCRIPT-ARGC >= if s" --deadline-ms" CHK-NO-VALUE then
@@ -801,8 +802,14 @@ private
    PROC-ARGV-ENV-RESET
    s" --load" CHK-ARG+ ;
 
+\ The deadline of the stage the call asks for.
 : CHK-DEADLINE@ ( -- ms )
    CHK-DEADLINE @ dup 0= if drop CHK-DEADLINE-MS then >MS ;
+
+\ The verifier child's deadline: under --verify-only it is the stage asked for.
+: CHK-VERIFIER-DEADLINE@ ( -- ms )
+   CHK-VERIFY @ if CHK-DEADLINE@ exit then
+   CHK-DEADLINE-MS >MS ;
 
 \ The checked program runs with check.f's own environment: PATH for a TOOL
 \ lookup, HOME and TMPDIR for a scratch tree. An env-less spawn hands it a
@@ -843,20 +850,32 @@ private
    REJECTION:KEEP
    EXIT-STATUS:REJECTED CHK-THROW ;
 
+\ The help says how to give this child a longer deadline: --deadline-ms
+\ where it sets it; a check's pre-pass verifier, which keeps CHK-DEADLINE-MS,
+\ gets one only under --verify-only.
+: CHK-LATE-HELP ( bool -- ) {: set:bool :}
+   REJECTION:HELP
+   set 0= if
+      s" verify it with `--verify-only` and a longer `--deadline-ms`, up to "
+      REJECTION:EMIT-STR
+   else
+      s" check it with a longer `--deadline-ms`, up to " REJECTION:EMIT-STR
+   then
+   CHK-DEADLINE-MAX REJECTION:EMIT-U ;
+
 \ A child still going at its deadline: what s names, the run or the verifier.
-: CHK-LATE ( str -- ) {: s:str :}
+\ set is whether --deadline-ms sets that deadline.
+: CHK-LATE ( str ms bool -- ) {: s:str deadline set:bool :}
    s" E-PROC-TIMEOUT" CHK-OPEN
    s CHK-SUBJECT  s"  passed its deadline" REJECTION:EMIT-STR
    s" deadline" REJECTION:NOTE
-   CHK-DEADLINE@ MS>N REJECTION:EMIT-U  s"  ms" REJECTION:EMIT-STR
-   REJECTION:HELP
-   s" check it with a longer `--deadline-ms`, up to " REJECTION:EMIT-STR
-   CHK-DEADLINE-MAX REJECTION:EMIT-U
+   deadline MS>N REJECTION:EMIT-U  s"  ms" REJECTION:EMIT-STR
+   set CHK-LATE-HELP
    REJECTION:KEEP ;
 
 \ What a run still going at its deadline wrote is not replayed.
 : CHK-RUN-LATE ( -- )
-   s" the run" CHK-LATE
+   s" the run" CHK-DEADLINE@ true CHK-LATE
    EXIT-STATUS:REJECTED CHK-THROW ;
 
 : CHK-RUN-CAPPED ( -- )
@@ -912,7 +931,9 @@ private
    MATCH PROCESS:ending
       exited OF {: v:n :} s" exit " v CHK-VERIFIER-ENDED ENDOF
       signaled OF {: v:n :} s" signal " v CHK-VERIFIER-ENDED ENDOF
-      timeout OF s" the verifier" CHK-LATE ENDOF
+      timeout OF
+         s" the verifier" CHK-VERIFIER-DEADLINE@ CHK-VERIFY @ 0<> CHK-LATE
+      ENDOF
    ;MATCH ;
 
 \ check.f's verifier child runs alone, never in a batch, so its stderr cap is
@@ -952,10 +973,11 @@ private
 
 : CHK-PREVERIFY-ACT ( -- )
    CHK-ENTRY-TEXT? if
-      CHK-SOURCE-BYTES CHK-SRC-PATH CHK-DEADLINE@ CHK-JSON @ PREVERIFY-ENTRY
+      CHK-SOURCE-BYTES CHK-SRC-PATH CHK-VERIFIER-DEADLINE@ CHK-JSON @
+      PREVERIFY-ENTRY
       CHK-PREVERIFY-REPORT exit
    then
-   CHK-SOURCE-BYTES CHK-SRC-PATH CHK-LABEL CHK-DEADLINE@
+   CHK-SOURCE-BYTES CHK-SRC-PATH CHK-LABEL CHK-VERIFIER-DEADLINE@
    CHK-JSON @ PREVERIFY-BYTES
    CHK-PREVERIFY-REPORT ;
 
@@ -1092,7 +1114,8 @@ private
 : CHK-VERIFY-ACT ( -- )
    CHK-VERIFY-SELECT {: path:str :}
    path CHK-LABEL!
-   CHK-SRC-BUF CHK-SRC-U @ >str path [: drop ;] CHK-DEADLINE@ CHK-JSON @ VERIFY-BYTES
+   CHK-SRC-BUF CHK-SRC-U @ >str path [: drop ;] CHK-VERIFIER-DEADLINE@
+   CHK-JSON @ VERIFY-BYTES
    path CHK-VERIFY-REPORT ;
 
 
