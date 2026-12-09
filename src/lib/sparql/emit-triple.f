@@ -179,12 +179,15 @@ private
       some OF {: r:^ :} p r PAIR-COL @ KEYED-ON? ENDOF
    ;MATCH ;
 
-\ Appends the keys, an SQL array literal, as `E'<keys>'::<type>` of the
-\ key's set.
+\ Appends the keys, an array literal that lasts the plan, cast to its set's
+\ type: a parameter where the store sends the set, else `E'<keys>'`.
 : +KEYS-ARRAY ( ^plan str ^key ^rel -- )
    {: plan keys:str k:^ where:^ :}
-   where s" E'" +SQL where keys +ESCAPED
-   where s" '::" +SQL where plan k KEY-SET@ KEY-SET-TYPE @ +SQL ;
+   plan k KEY-SET@ {: set:^ :}
+   set KEY-SET-SENT @ if
+      where plan k KEY-SET @ KEYS-NODE keys TEXT-PARAMETER +PARAMETER
+   else where s" E'" +SQL where keys +ESCAPED where s" '" +SQL then
+   where s" ::" +SQL where set KEY-SET-TYPE @ +SQL ;
 
 \ Appends the constant's keys in the key's set.
 : +KEY-ARRAY ( ^plan n ^key ^rel -- )
@@ -213,32 +216,47 @@ private
    k BINDING-KEY@ NULLABLE:SOME? 0= if false exit then
    plan k BINDING-SHAPE @ c KEY-HOLDS? ;
 
-\ Appends c's keys in key's set, their array's elements, after `,` unless the
-\ rel is empty, none where KEY-HOLDS? fails; answers how many, 2 for more.
-: +KEYS-OF ( ^plan ^key n n ^rel -- n )
-   {: plan key:^ shape:n c:n v:^ :}
-   plan shape c KEY-HOLDS? 0= if 0 exit then
-   plan key KEY-SET @ c KEYS-AMONG {: t:str :}
-   t STR:LEN 2 - {: len:n :}
-   len 0= if 0 exit then
-   v s" ," +SEP v t 1 len STR:SLICE +ESCAPED
-   t ONE-ELEMENT? if 1 else 2 then ;
+\ Constant c's keys in key's set, `{}` where KEY-HOLDS? fails.
+: CONSTANT-KEYS ( ^plan ^key n n -- str )
+   {: plan key:^ shape:n c:n :}
+   plan shape c KEY-HOLDS? 0= if s" {}" exit then
+   plan key KEY-SET @ c KEYS-AMONG ;
+
+\ The keys of the list's constants, CONSTANT-KEYS each, as one array
+\ literal in the syntax arena, and how many: 2 for more than one.
+: LIST-KEYS ( ^plan ^key n n -- str n )
+   {: plan key:^ shape:n list:n :}
+   plan TREE {: state :}
+   0 0 list begin dup 0<> while
+      {: count:n len:n each:n :}
+      plan key shape state each NODE-A@ CONSTANT-KEYS {: t:str :}
+      t STR:LEN 1- {: m:n :}  \ its elements and a `,` or `}` after them
+      m 1 = if count else count t ONE-ELEMENT? if 1 else 2 then + then
+      m 1 = if len else len m + then
+      state each NODE-B@
+   repeat drop {: count:n len:n :}
+   count 0= if s" " 0 exit then
+   plan SYNTAX-AL len 1+ ALLOC:BYTES {: out:^ size:n :}
+   [char] { out c!
+   1 list begin dup 0<> while
+      {: at:n each:n :}
+      plan key shape state each NODE-A@ CONSTANT-KEYS {: t:str :}
+      t STR:LEN 2 - {: m:n :}
+      m 0<> at 1 > and if [char] , out at + c! at 1+ else at then {: to:n :}
+      t STR:DATA 1+ out to + m BYTE-COPY to m +
+      state each NODE-B@
+   repeat drop {: at:n :}
+   [char] } out at + c!  out size >str count ;
 
 \ Appends that the slot keyed by key in the shape, under alias, is in the
 \ list, in +KEY-MATCH's form for the listed keys; `false` for none.
 : +KEYED-IN ( ^plan ^key n str n ^rel -- )
    {: plan key:^ shape:n alias:str list:n v:^ :}
-   plan NEW-SQL {: keys:^ :}
-   0 list begin dup 0<> while
-      {: each:n :}
-      plan key shape plan TREE each NODE-A@ keys +KEYS-OF +
-      plan TREE each NODE-B@
-   repeat drop {: count:n :}
+   plan key shape list LIST-KEYS {: keys:str count:n :}
    count 0= if v s" false" +SQL exit then
    plan v key alias +KEY-COL
-   v count 1 = if s"  = (E'{" else s"  = ANY(E'{" then +SQL
-   v keys +REL v s" }'::" +SQL
-   v plan key KEY-SET@ KEY-SET-TYPE @ +SQL
+   v count 1 = if s"  = (" else s"  = ANY(" then +SQL
+   plan keys key v +KEYS-ARRAY
    v count 1 = if s" )[1]" else s" )" then +SQL ;
 
 \ Appends to where that column slot holds none of !(...)'s IRIs, nothing for

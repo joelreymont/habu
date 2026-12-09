@@ -34,6 +34,9 @@
 \ unless one is within the other, directly or through parts; parts of one parent
 \ are disjoint. Optionally `keys`, an object naming each key set t, a
 \ SQL array type whose elements `,` delimits (every built-in type but box).
+\ Optionally `sent`, an array naming key sets of `keys`: a statement takes
+\ such a set's keys as a parameter, so statements differing only in them
+\ share one text; it writes the others' keys as literals for the planner.
 \ `sources`, an array of triple sources `{"from", "graph", "s", "p", "o"}`:
 \ `from` a SQL FROM item the statement aliases, `graph` null for the default
 \ graph or a uri term, and each slot `{"col": c, "shape": name}`, c a SQL
@@ -232,7 +235,11 @@ STRUCTURE shape DERIVE addr
    FIELD values nullable<VEC:vector<member>>
 ;STRUCTURE
 
-STRUCTURE key-set DERIVE addr FIELD name str FIELD type str ;STRUCTURE
+STRUCTURE key-set DERIVE addr
+   FIELD name str
+   FIELD type str
+   FIELD sent bool  \ whether `sent` names the set
+;STRUCTURE
 
 \ set indexes the store's key sets.
 STRUCTURE key DERIVE addr
@@ -464,6 +471,8 @@ STRUCTURE reading DERIVE addr
    FIELD types ^VEC:vector<datatype>  \ a shape's `holds`, until its `]`
    FIELD sets ^VEC:vector<key-set>
    FIELD ordered ^VEC:vector<str>
+   FIELD sent ^VEC:vector<str>  \ the names `sent` lists
+   FIELD sent-at ^VEC:vector<JSON:place>  \ each one's place
    FIELD implies ^VEC:vector<str>  \ the source's `rows`' `implies`, until its block
    FIELD follows ^VEC:vector<str>  \ the source's `rows`' `follows`, until its block
    FIELD follows-at ^VEC:vector<JSON:place>  \ each `follows` column's place
@@ -1437,10 +1446,12 @@ ENUM host-text column function type item ;ENUM
       sets i VEC:AT KEY-SET-NAME @ name STR:= if i unloop exit then
    loop -1 ;
 
-: LISTED-REJECT ( JSON:reader -- )
+: LISTED-AT ( JSON:place -- )
    s" the name of a key set in `keys`"
    s" declare the key set in `keys` or name a declared one"
-   JSON:READ-REJECT ;
+   JSON:REJECT-PLACE ;
+
+: LISTED-REJECT ( JSON:reader -- ) JSON:READ-PLACE LISTED-AT ;
 
 \ The index of the key set the current string names.
 : SET-AT ( JSON:reader ^reading -- JSON:reader n ) {: rd:^ :}
@@ -1570,7 +1581,7 @@ ENUM host-text column function type item ;ENUM
    s" name the set's SQL array type in `keys`"
    HOST-TEXT-TYPE NAME$ {: type:str :}
    rd READING-SETS @ VEC:PUSH {: set:^ :}
-   name set KEY-SET-NAME !  type set KEY-SET-TYPE ! ;
+   name set KEY-SET-NAME !  type set KEY-SET-TYPE !  false set KEY-SET-SENT ! ;
 
 : READ-KEYS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
@@ -2996,6 +3007,29 @@ ENUM host-text column function type item ;ENUM
       rd READING-ORDERED @ VEC:PUSH !
    repeat ;
 
+\ `sent` names a key set it may precede, so its names are kept with their
+\ places until every set is read.
+: READ-SENT ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-ARR <> if
+      s" an array of key set names"
+      s" list the key sets sent as parameters in an array" JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT JSON:T-ARR-END <> while
+      REQUIRE-STRING
+      JSON:READ-PLACE rd READING-SENT-AT @ VEC:PUSH !
+      rd WORK$ rd READING-SENT @ VEC:PUSH !
+   repeat ;
+
+\ Marks each key set `sent` names, rejecting a name at its place where
+\ `keys` declares no such set.
+: MARK-SENT ( ^reading -- ) {: rd:^ :}
+   rd READING-SETS @ {: sets:^ :}  rd READING-SENT @ {: names:^ :}
+   names VEC:COUNT 0 ?do
+      sets names i VEC:AT @ SET-INDEX {: k:n :}
+      k 0< if rd READING-SENT-AT @ i VEC:AT @ LISTED-AT
+      else true sets k VEC:AT KEY-SET-SENT ! then
+   loop ;
+
 \ Copies the names `ordered` lists into the store's, exact.
 : KEEP-ORDERED ( ^reading -- ) {: rd:^ :}
    rd READING-ORDERED @ {: from:^ :}
@@ -3010,6 +3044,7 @@ ENUM host-text column function type item ;ENUM
    name s" keys" STR:= if 2 exit then
    name s" sources" STR:= if 3 exit then
    name s" ordered" STR:= if 4 exit then
+   name s" sent" STR:= if 5 exit then
    -1 ;
 
 \ Rejects top-level member k at its key unless `shapes`, and `keys` where
@@ -3029,7 +3064,7 @@ ENUM host-text column function type item ;ENUM
 : TOP-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd SCRATCH$ TOP-INDEX {: k:n :}
    k 0< if
-      s" `bytes`, `shapes`, `keys`, `ordered` or `sources`"
+      s" `bytes`, `shapes`, `keys`, `ordered`, `sent` or `sources`"
       s" remove the member: a description has no other" JSON:READ-REJECT
    then
    rd READING-SEEN @ k CHECK-ORDER
@@ -3038,6 +3073,7 @@ ENUM host-text column function type item ;ENUM
    k 1 = if rd READ-SHAPES exit then
    k 2 = if rd READ-KEYS exit then
    k 4 = if rd READ-ORDERED exit then
+   k 5 = if rd READ-SENT exit then
    rd READ-SOURCES ;
 
 \ Copies the key sets read into the store's, exact.
@@ -3049,6 +3085,7 @@ ENUM host-text column function type item ;ENUM
       from i VEC:AT {: a:^ :}  to i VEC:AT {: b:^ :}
       a KEY-SET-NAME @ b KEY-SET-NAME !
       a KEY-SET-TYPE @ b KEY-SET-TYPE !
+      a KEY-SET-SENT @ b KEY-SET-SENT !
    loop
    to rd READING-STORE @ STORE-KEYS ! ;
 
@@ -3063,7 +3100,7 @@ ENUM host-text column function type item ;ENUM
    seen 1 s" a member `shapes`" NEED
    seen 3 s" a member `sources`" NEED
    JSON:READ-FINISH
-   rd KEEP-KEYS rd KEEP-ORDERED ;
+   rd MARK-SENT rd KEEP-KEYS rd KEEP-ORDERED ;
 
 \ Its vectors are made, exact, once their counts are known.
 : NEW-STORE ( ^ARENA:arena -- ^store )
@@ -3083,6 +3120,8 @@ ENUM host-text column function type item ;ENUM
    al 0 [type] u8 VEC:NEW rd READING-TEXT !
    al 0 [type] key-set VEC:NEW rd READING-SETS !
    al 0 [type] str VEC:NEW rd READING-ORDERED !
+   al 0 [type] str VEC:NEW rd READING-SENT !
+   al 0 [type] JSON:place VEC:NEW rd READING-SENT-AT !
    al 0 [type] str VEC:NEW rd READING-IMPLIES !
    al 0 [type] str VEC:NEW rd READING-FOLLOWS !
    al 0 [type] JSON:place VEC:NEW rd READING-FOLLOWS-AT !

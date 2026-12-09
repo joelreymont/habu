@@ -16,7 +16,9 @@
 \ 65,535 one PostgreSQL call takes. A `rows` call's strings are parameters
 \ while the statement has room for them, so a call read many times writes
 \ them once; PostgreSQL inlines the function and plans on their values. The
-\ store does not say their types, so they are untyped.
+\ store does not say their types, so they are untyped. So are the keys of a
+\ set the store sends, one parameter per set and array text, cast to the
+\ set's type: statements differing only in those keys are one text.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f
@@ -157,15 +159,15 @@ private
    v 0< 0= if s" " exit then
    plan PLAN-TEXTED @ v invert [type] argument SEG-AT ARGUMENT-TEXT @ ;
 
-\ Parameter k's term node, 0 for a string, CALL-NODE for a call's.
+\ Parameter k's term node, else its string's: 0, CALL-NODE or a KEYS-NODE.
 : PARAMETER-NODE ( ^plan n -- n )
    {: plan k:n :}
    plan k PARAMETER@ @ {: v:n :}
    v 0< 0= if v exit then
    plan PLAN-TEXTED @ v invert [type] argument SEG-AT ARGUMENT-NODE @ ;
 
-\ Appends the node, 0 or CALL-NODE for a string, and the text to texted; the
-\ value of their parameter.
+\ Appends the node, below 1 for a string, and the text to texted; the value
+\ of their parameter.
 : +TEXTED ( ^plan n str -- n )
    {: plan node:n text:str :}
    plan PLAN-TEXTED @ {: all:^ :}
@@ -173,8 +175,10 @@ private
    node a ARGUMENT-NODE ! text a ARGUMENT-TEXT !
    all SEG-COUNT 1- invert ;
 
-\ A new parameter of the value; its number. But for calls' strings, a query
-\ makes under 16,400: each is a term or text it writes, or one of a dozen.
+\ A new parameter of the value; its number. Each holds 24 bytes or more of
+\ the query's arena, which MOST-MAPPED bounds: its entry here and its own
+\ node or texted argument. So a statement has at most 43,690, under
+\ PostgreSQL's 65,535.
 : NEW-PARAMETER ( ^plan n -- u16 )
    {: plan v:n :}
    plan PLAN-ARGUMENTS @ {: args:^ :}
@@ -324,17 +328,21 @@ $FF constant PARAMETER-BYTE
    plan PLAN-STRINGS INTERNS-HASH {: sip :}
    sip text ABSORB-TEXT sip SIPHASH:FINISH ;
 
-\ The string's parameter number, added on its first use. The text must
-\ live as long as the plan.
-: STRING-PARAMETER ( ^plan str -- n )
-   {: plan text:str :}
+\ The parameter number of the string under the node, 0 or a KEYS-NODE,
+\ added on its first use. The text must live as long as the plan.
+: TEXT-PARAMETER ( ^plan n str -- n )
+   {: plan node:n text:str :}
    plan PLAN-STRINGS {: table:^ :}
    plan text STRING-HASH {: hash:n :}
-   table hash [: plan swap PARAMETER-TEXT text STR:= ;]
+   table hash
+   [: plan over PARAMETER-NODE node = swap plan swap PARAMETER-TEXT text STR:=
+      and ;]
       INTERNED {: found:n :}
    found 0<> if found exit then
-   plan plan 0 text +TEXTED NEW-PARAMETER {: k:n :}
+   plan plan node text +TEXTED NEW-PARAMETER {: k:n :}
    table hash k +INTERN k ;
+
+: STRING-PARAMETER ( ^plan str -- n ) 0 swap TEXT-PARAMETER ;
 
 \ PostgreSQL's pg_type OID of text.
 25 >U32 constant TEXT-OID
@@ -395,8 +403,8 @@ $FF constant PARAMETER-BYTE
 \ parameter's use decides.
 705 >U32 constant UNKNOWN-OID
 
-\ The parameters a statement's calls may take: PostgreSQL's 65,535 less the
-\ 16,400 NEW-PARAMETER leaves the query.
+\ The parameters a statement's calls may take: PostgreSQL's 65,535 less
+\ 16,400 kept for the query's own.
 49135 constant CALLS-MOST
 
 \ Appends the call to the empty rel, each string a new parameter; its copies,

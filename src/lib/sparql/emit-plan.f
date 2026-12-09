@@ -36,8 +36,11 @@ private
 \ The node of a parameter that is a `rows` call's string.
 -1 constant CALL-NODE
 
-\ A parameter with a text: 0 or CALL-NODE and a string, or a term node and its
-\ JSON text.
+\ The node of a parameter holding keys of key set n, below CALL-NODE.
+: KEYS-NODE ( n -- n ) 2 + negate ;
+
+\ A parameter with a text: 0, CALL-NODE or a KEYS-NODE and a string, or a
+\ term node and its JSON text; one below 0 is untyped.
 STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
 
 \ A datatype node, its IRI, and the `datatype` member its literals' JSON
@@ -782,7 +785,7 @@ STRUCTURE plan DERIVE addr
    \ Parameter k's value: a term node, or the invert of its place in texted.
    FIELD arguments ^segs<n>
    FIELD texted ^segs<argument>  \ the parameters with a text
-   FIELD strings interns  \ the string parameters' numbers by text
+   FIELD strings interns  \ string and keys parameters' numbers by node and text
    FIELD rows-reads nullable<rows-read>  \ the newest rows read
    FIELD fences nullable<kept-fence>  \ the newest closed fence that kept rows
    FIELD calls ^VEC:vector<call-read>  \ by the place in the store's calls

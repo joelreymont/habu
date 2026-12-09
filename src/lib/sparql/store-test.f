@@ -383,6 +383,28 @@ package SPARQL
    s\" 1:25: expected an array of SQL function names, found `\"f\"`; list the digests that keep order in an array"
    arena ST-READ-REJECTS ;
 
+\ The key sets `sent` names, before or after `keys`; none where it has none.
+: TEST-READ-SENT ( ^ARENA:arena -- ) {: arena :}
+   s" sent's key sets are marked" T-LABEL
+   s\" {\"bytes\": 1, \"sent\": [\"b\"], \"keys\": {\"a\": \"t\", \"b\": \"t\"}, \"shapes\": {}, \"sources\": []}"
+   arena READ-STORE STORE-KEYS @ {: sets:^ :}
+   sets 0 VEC:AT KEY-SET-SENT @ TFALSE
+   sets 1 VEC:AT KEY-SET-SENT @ TTRUE
+   s\" {\"bytes\": 1, \"keys\": {\"a\": \"t\"}, \"shapes\": {}, \"sources\": []}"
+   arena READ-STORE STORE-KEYS @ 0 VEC:AT KEY-SET-SENT @ TFALSE
+   s" sent names a declared key set" T-LABEL
+   s\" {\"bytes\": 1, \"keys\": {\"a\": \"t\"}, \"sent\": [\"no\"], \"shapes\": {}, \"sources\": []}"
+   s\" 1:43: expected the name of a key set in `keys`, found `\"no\"`; declare the key set in `keys` or name a declared one"
+   arena ST-READ-REJECTS
+   s" sent is an array" T-LABEL
+   s\" {\"bytes\": 1, \"keys\": {\"a\": \"t\"}, \"sent\": \"a\", \"shapes\": {}, \"sources\": []}"
+   s\" 1:42: expected an array of key set names, found `\"a\"`; list the key sets sent as parameters in an array"
+   arena ST-READ-REJECTS
+   s" sent's names are strings" T-LABEL
+   s\" {\"bytes\": 1, \"keys\": {\"a\": \"t\"}, \"sent\": [1], \"shapes\": {}, \"sources\": []}"
+   s" 1:43: expected a string, found `1`; write the value as a JSON string"
+   arena ST-READ-REJECTS ;
+
 \ The `from` and `on` of the column slot's key's lookup, empty for none.
 : ST-LOOKUP ( ^slot -- str str )
    SLOT-KEY @ MATCH nullable
@@ -996,7 +1018,7 @@ package SPARQL
 : TEST-MEMBER-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" an unknown top-level member is rejected" T-LABEL
    s\" {\"bytes\": 1, \"shape\": {}, \"sources\": []}"
-   s\" 1:14: expected `bytes`, `shapes`, `keys`, `ordered` or `sources`, found `\"shape\"`; remove the member: a description has no other"
+   s\" 1:14: expected `bytes`, `shapes`, `keys`, `ordered`, `sent` or `sources`, found `\"shape\"`; remove the member: a description has no other"
    arena ST-READ-REJECTS
    s" an unknown source member is rejected" T-LABEL
    s\" {\"form\": \"f\"}"
@@ -1146,6 +1168,7 @@ package SPARQL
    [: TEST-READ-DIGEST ;] ARENA:WITH
    [: TEST-READ-PRESENT ;] ARENA:WITH
    [: TEST-READ-ORDERED ;] ARENA:WITH
+   [: TEST-READ-SENT ;] ARENA:WITH
    [: TEST-READ-LOOKUP ;] ARENA:WITH
    [: TEST-LOOKUP-APART ;] ARENA:WITH
    [: TEST-SCOPE ;] ARENA:WITH

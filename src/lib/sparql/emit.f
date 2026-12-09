@@ -591,7 +591,7 @@ private
    plan k PARAMETER-NODE {: node:n :}
    node 0 > if plan k CONSTANT-JSON JSONB-OID
    else plan k PARAMETER-TEXT
-      node CALL-NODE = if UNKNOWN-OID else TEXT-OID then
+      node 0< if UNKNOWN-OID else TEXT-OID then
    then
    params PARAMETER+ ;
 
