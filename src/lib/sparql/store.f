@@ -170,12 +170,12 @@
 \ c a constant's text: an IRI, or the lexical form of a plain xsd:string
 \ literal (written `"x"` or `"x"^^xsd:string`), and a, a string, c's keys
 \ as PostgreSQL writes a one-dimensional array with lower bound 1, no
-\ element NULL, or in its place `{"keys": a, "ends": [r, s, o]}`, which
-\ adds c's fan: its rows r, distinct subjects s and distinct objects o,
-\ whole numbers from 0; a language-tagged or otherwise typed literal is
-\ never listed, and a set the text leaves out lists no constant. A keys
-\ text not in this form, or naming a set `keys` does not declare, a set
-\ twice or a constant twice in one set, is rejected the same way.
+\ element NULL, or in its place `{"keys": a, "ends": [r, s]}`, which adds
+\ c's fan: its rows r and distinct subjects s, whole numbers from 0; a
+\ language-tagged or otherwise typed literal is never listed, and a set the
+\ text leaves out lists no constant. A keys text not in this form, or
+\ naming a set `keys` does not declare, a set twice or a constant twice in
+\ one set, is rejected the same way.
 \ A SQL text is read for parameter references forward from its start in
 \ the states of PostgreSQL's lexer, scan.l, with standard_conforming_strings
 \ on, its default: an identifier, a letter, `_` or a byte past 127 then
@@ -222,7 +222,6 @@ ENUM class DERIVE eq none numbers strings booleans instants times ;ENUM
 STRUCTURE fan DERIVE addr
    FIELD rows n
    FIELD subjects n
-   FIELD objects n
 ;STRUCTURE
 
 \ A key set member's name and the SQL array literal of its keys.
@@ -1542,8 +1541,8 @@ ENUM host-text column function type item ;ENUM
    keys ;
 
 : FAN-REJECT ( JSON:reader -- )
-   s" an array of three whole numbers from 0"
-   s" write the constant's rows, distinct subjects and distinct objects as [r, s, o]"
+   s" an array of two whole numbers from 0"
+   s" write the constant's rows and distinct subjects as [r, s]"
    JSON:READ-REJECT ;
 
 : READ-FAN-COUNT ( JSON:reader -- JSON:reader n )
@@ -1555,7 +1554,6 @@ ENUM host-text column function type item ;ENUM
 : READ-FAN ( JSON:reader ^fan -- JSON:reader ) {: e:^ :}
    JSON:READ-TOKEN JSON:T-ARR <> if FAN-REJECT then
    READ-FAN-COUNT e FAN-ROWS !  READ-FAN-COUNT e FAN-SUBJECTS !
-   READ-FAN-COUNT e FAN-OBJECTS !
    JSON:READ-NEXT JSON:T-ARR-END <> if FAN-REJECT then ;
 
 : COUNTED-MEMBER ( JSON:reader ^reading ^member ^fan -- JSON:reader )
@@ -1568,8 +1566,7 @@ ENUM host-text column function type item ;ENUM
    s" `keys` or `ends`"
    s" remove the member: a constant's entry has no other" JSON:READ-REJECT ;
 
-\ A constant's `{"keys": a, "ends": [r, s, o]}`, read to its `}`, its fan
-\ in arena.
+\ A constant's object, read to its `}`, its fan in arena.
 : READ-COUNTED ( JSON:reader ^reading ^member -- JSON:reader ^fan )
    {: rd:^ m:^ :}
    rd READING-ARENA @ ARENA:ALLOCATOR [type] fan ALLOC:NEW {: e:^ :}
