@@ -1341,11 +1341,11 @@ STRUCTURE chain DERIVE addr
    plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW {: ix:^ :}
    cols VEC:COUNT 0 ?do true ix i VEC:AT ! loop ix ;
 
-\ Joins t into r under the alias it answers, less what it SETTLED, through
-\ TABLE-GATES of ix, else a CTE where once; the item's stay for late folds.
-: JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> ^relation n
-      ^VEC:vector<bool> -- str )
-   {: plan t:^ once:bool cols:^ r:^ reads:n ix:^ :}
+\ Joins t, whose branches met layer met, into r under the alias it answers,
+\ as JOIN-TABLE does; where outer holds, r's WHERE meets the substitution.
+: JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> ^relation n
+      ^VEC:vector<bool> nullable<layer> bool -- str )
+   {: plan t:^ once:bool cols:^ r:^ reads:n ix:^ met outer:bool :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
    r RELATION-BINDINGS @ {: scope:^ :}
@@ -1354,11 +1354,12 @@ STRUCTURE chain DERIVE addr
    plan r cols false NAME-MET
    plan NEXT-ALIAS {: alias:str :}
    plan plan WORK-AL CLAUSE-IN {: strict:^ :}
-   plan WORK-AL 0 [type] bool VEC:NEW {: met:^ :}
-   plan alias cols r reads ix strict met TABLE-GATES {: gates:^ :}
+   plan WORK-AL 0 [type] bool VEC:NEW {: gated:^ :}
+   plan alias cols r reads ix strict gated TABLE-GATES {: gates:^ :}
    gates VEC:COUNT 0= if
       once if plan t name ONCE-NAMED else t then {: from:^ :}
-      r s"  CROSS JOIN " +JOIN  from r RELATION-FROM @ alias +AS-OF
+      r met NULLABLE:SOME? if s"  CROSS JOIN LATERAL " else s"  CROSS JOIN " then
+      +JOIN  from r RELATION-FROM @ alias +AS-OF
    else
       \ +GATED writes the table once more for each gate.
       plan reads gates VEC:COUNT * COUNT-READS
@@ -1370,10 +1371,23 @@ STRUCTURE chain DERIVE addr
    then
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do
-      plan b alias cols i VEC:AT SET-COLUMN
-      i met VEC:COUNT < if met i VEC:AT @ else false then {: in:bool :}
-      plan scope b in if NULLABLE:NONE else where NULLABLE:SOME then false MEET
+      cols i VEC:AT {: c:^ :}
+      plan b alias c SET-COLUMN
+      c BINDING-VAR @ {: var:n :}
+      outer scope var FIND-VAR 0< and if plan b where +OUTER then
+      i gated VEC:COUNT < if gated i VEC:AT @ else false then
+      met MATCH nullable
+         none OF false ENDOF
+         some OF LAYER-BINDINGS @ var FIND-VAR -1 > ENDOF
+      ;MATCH or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
+      plan scope b w false MEET
    loop r done FORGET-ALL alias ;
+
+\ Joins t into r under the alias it answers, less what it SETTLED, through
+\ TABLE-GATES of ix, else a CTE where once; the item's stay for late folds.
+: JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> ^relation n
+      ^VEC:vector<bool> -- str )
+   NULLABLE:NONE false JOIN-LATERAL ;
 
 \ Whether the bindings hold the variable of one of cols.
 : HOLDS-ANY? ( ^VEC:vector<binding> ^VEC:vector<binding> -- bool )

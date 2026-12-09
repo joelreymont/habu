@@ -1347,6 +1347,55 @@ private
    text s" t.r AS u WHERE (u.c1) OR (u.c2) HAVING" STR:COUNT-SUB 1 T=
    text s" t.r AS u" STR:COUNT-SUB 1 T= ;
 
+\ Sources of urn:a f.a and f.q, whose p column holds any predicate, among
+\ others.
+: REVIEW-STORE ( -- str )
+   s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"},\"num\":{\"in\":\"f.number\",\"out\":\"f.number_term\",\"holds\":[\"http://www.w3.org/2001/XMLSchema#integer\",\"http://www.w3.org/2001/XMLSchema#decimal\"],\"type\":\"numeric\"}},\"keys\":{\"ks\":\"bigint[]\"},\"sources\":[{\"from\":\"f.a\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:v\"}},\"o\":{\"col\":\"n\",\"shape\":\"num\"}},{\"from\":\"f.e\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:e\"}},\"o\":{\"cols\":[{\"col\":\"oi\",\"shape\":\"id\"},{\"col\":\"onum\",\"shape\":\"num\"}]}},{\"from\":\"f.q\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"col\":\"p\",\"shape\":\"id\"},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.ga\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:1\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.gb\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:1\"},\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.ha\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:2\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"},\"from\":\"(SELECT * FROM f.c WHERE ok AND sc)\"},{\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:2\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"},\"from\":\"(SELECT * FROM f.hc WHERE ok AND sc)\"},{\"from\":\"(SELECT d.s, l.v FROM f.d d JOIN f.lk l USING (k))\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:d\"}},\"o\":{\"col\":\"v\",\"shape\":\"id\"}}]}" ;
+
+\ Inside an EXISTS of two source unions, the second meets the variable the first
+\ binds in each branch, joined LATERAL; outside an EXISTS, by no LATERAL.
+: TEST-EXISTS-LATERAL ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists lateral" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 . ?o1 <urn:a> ?o2 } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" CROSS JOIN LATERAL (SELECT u.s AS v2, u.o AS v3 FROM f.a AS u WHERE u.s = t2.v2 AND " STR:COUNT-SUB 1 T=
+   text s" FROM f.q AS u WHERE u.s = t2.v2 AND " STR:COUNT-SUB 1 T=
+   text s" t2.v2 = t3.v2" STR:COUNT-SUB 0 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 . ?o0 <urn:a> ?o1 . ?o1 <urn:a> ?o2 }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: flat:str :}
+   flat s" LATERAL" STR:COUNT-SUB 0 T=
+   flat s" CROSS JOIN f.a AS u WHERE t3.v1 = u.s AND " STR:COUNT-SUB 1 T= ;
+
+\ A nest of EXISTS each of one union meets the enclosing level in its WHERE,
+\ never inside a branch, so PostgreSQL joins each.
+: TEST-EXISTS-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists nest" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 FILTER EXISTS { ?o2 <urn:a> ?o3 } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" WHERE u.s = t" STR:COUNT-SUB 0 T=
+   text s" LATERAL" STR:COUNT-SUB 0 T=
+   text s" AS t2 WHERE t2.v1 = t1.v1 AND EXISTS" STR:COUNT-SUB 1 T=
+   text s" AS t4 WHERE t4.v3 = t3.v3)" STR:COUNT-SUB 1 T= ;
+
+\ A MINUS group is never planned for its first row: its union meets an earlier
+\ table's binding in WHERE, by no LATERAL.
+: TEST-MINUS-MEET ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" minus meet" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 MINUS { GRAPH <urn:n:1> { ?o0 <urn:a> ?o1 } ?o1 <urn:a> <urn:n:5> } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" LATERAL" STR:COUNT-SUB 0 T=
+   text s"  AS t2 WHERE t1.o = t2.v2 AND " STR:COUNT-SUB 1 T= ;
+
 \ Sources of predicates urn:a, urn:b and urn:c, each with `rows` F t.r and
 \ c c1, d d1 for urn:a and urn:b, d2 for urn:c; urn:c's o may be NULL.
 : ONE-WHERE-STORE ( -- str )
@@ -1731,6 +1780,9 @@ private
    [: TEST-NAME-ORDER ;] ARENA:WITH
    store sql TEST-ONE-SCAN
    arena sql TEST-SHARED-ROWS
+   arena sql TEST-EXISTS-LATERAL
+   arena sql TEST-EXISTS-NEST
+   arena sql TEST-MINUS-MEET
    arena sql TEST-ONE-WHERE
    arena sql TEST-OPERAND-SCAN
    arena sql TEST-ONE-FROM-ROWS
@@ -2726,10 +2778,10 @@ private
    s" WHERE u.p = (E'{4}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
    s" u.o IS NOT NULL) AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT " e VEC:APPEND
    s" u.s AS v1, u.o AS v2 FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
-   s" u.s = t1.v1 AND u.p = " e VEC:APPEND
-   s" (E'{5}'::bigint[])[1] AND u.o IS NOT NULL UNION ALL SELECT " e VEC:APPEND
-   s" u.s, u.o FROM k.d2 AS u WHERE u.s = t1.v1 AND " e VEC:APPEND
-   s" u.p = (E'{5}'::bigint[])[1] AND u.o IS NOT NULL) AS t14 " e VEC:APPEND
+   s" u.p = (E'{5}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
+   s" u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM k.d2 AS u " e VEC:APPEND
+   s" WHERE u.p = (E'{5}'::bigint[])[1] AND u.s IS NOT NULL AND " e VEC:APPEND
+   s" u.o IS NOT NULL) AS t14 " e VEC:APPEND
    s" LEFT JOIN (WITH t3 AS MATERIALIZED (SELECT t2.v2 AS v2, " e VEC:APPEND
    s" t2.v3 AS v3, row_number() OVER () AS rn FROM (SELECT u.s " e VEC:APPEND
    s" AS v2, u.o AS v3 FROM k.d1_rows AS u WHERE u.ok AND " e VEC:APPEND
@@ -2755,7 +2807,8 @@ private
    s" u.r, count(*) OVER (PARTITION BY u.rn) AS k FROM (SELECT " e VEC:APPEND
    s" n.*::record AS r, n.rn FROM t3 AS n UNION ALL SELECT NULL, " e VEC:APPEND
    s" t11.rn FROM t4 AS t11) AS u) AS w WHERE w.k = 1) AS t10) " e VEC:APPEND
-   s" AS t13 ON t14.v2 = t13.v2)) AS t15 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" e VEC:APPEND
+   s" AS t13 ON t14.v2 = t13.v2 WHERE t14.v1 = t1.v1)) AS t15 OFFSET 0) AS q)" e VEC:APPEND
+   s"  AS r WHERE r.n IS NOT NULL" e VEC:APPEND
    q VEC:BYTES IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
    e VEC:BYTES T$= ;
 

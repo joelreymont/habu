@@ -1123,6 +1123,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" t3.id = t1.id" 1
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:601'}},{'s':{'type':'uri','value':'urn:test:602'}}]}}"
    SPELLED-TIMES
+   \ An EXISTS chain's later level over a predicate of several sources meets
+   \ the earlier level's variable in each branch.
+   s" SELECT ?s WHERE { ?s t:70 ?a FILTER EXISTS { ?a t:71 ?b . ?b t:70 ?c } }"
+   s" CROSS JOIN LATERAL (SELECT" 1
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:42'}}]}}"
+   TIMES
    \ A FILTER written twice is one condition.
    s" SELECT ?s ?w WHERE { ?s t:30 ?w FILTER(?w > 100) FILTER(?w > 100) }"
    s" sparql.relation('>'," 1
@@ -6295,7 +6301,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ Inside an EXISTS, the outer ?w meets the BIND's: its CTE keeps ?w
    \ alone.
    s" SELECT ?s WHERE { ?s t:30 ?w FILTER EXISTS { ?s a ?k BIND(IF(RAND() < 2, 12, 0) AS ?w) } }"
-   s" WITH t4 AS MATERIALIZED (SELECT (CASE" s" t3.v"
+   s" WITH t4 AS MATERIALIZED (SELECT (CASE" s" END) AS v1, "
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}}]}}"
    ALONE
    \ A union's first branch drops ?z, which nothing after it reads; the

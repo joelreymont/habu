@@ -308,6 +308,7 @@ private
       group OF plan t 1- it bare PART-READ? ENDOF
       minus OF false ENDOF
       exists OF false ENDOF
+      semi OF false ENDOF
       steps OF bare b LEVEL-WALK @ NULLABLE:SOME? and ENDOF
       select OF
          plan b LEVEL-NODE @ plan it ITEM-COUNT GROUPS-BRANCHES?
@@ -686,6 +687,7 @@ private
       group OF true ENDOF
       minus OF false ENDOF
       exists OF false ENDOF
+      semi OF false ENDOF
       steps OF
          plan l STEPS-START var <> if false exit then
          it ITEM-UNION-COLUMNS @ MATCH nullable
@@ -1237,6 +1239,51 @@ STRUCTURE from-run DERIVE addr
    r RELATION-BINDINGS @ {: scope:^ :}
    cols VEC:COUNT 0 ?do cols i VEC:AT scope COPY-BINDING loop ;
 
+\ Whether the level's items join one triple or source union.
+: ONE-SOURCE? ( ^level -- bool )
+   LEVEL-ITEMS @ MATCH nullable
+      none OF false ENDOF
+      some OF {: items:^ :}
+         0 items VEC:COUNT 0 ?do
+            items i VEC:AT JOINED-TRIPLE? if 1+ then
+         loop 1 =
+      ENDOF
+   ;MATCH ;
+
+\ Whether the marker below the groups compiling is an EXISTS's that is, as
+\ joined says, or is not a whole conjunct or its NOT over a ONE-SOURCE? group.
+: EXISTS-LEVEL? ( ^plan bool -- bool )
+   {: plan joined:bool :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT begin 1- dup 0< if drop false exit then
+      ls over VEC:AT LEVEL-KIND @ EDGE-GROUP EDGE-EQ
+   while repeat {: k:n :}
+   ls k VEC:AT {: l:^ :}
+   l LEVEL-KIND @ EDGE-SEMI EDGE-EQ {: semi:bool :}
+   semi l LEVEL-KIND @ EDGE-EXISTS EDGE-EQ or 0= if false exit then
+   semi k 1+ ls VEC:COUNT < and
+   if ls k 1+ VEC:AT ONE-SOURCE? else false then joined xor 0= ;
+
+\ In an EXISTS EXISTS-LEVEL? finds not joined, a layer over the substitution
+\ of the group's always, unmerged, non-constant bindings of cols' variables.
+: MET-LAYER ( ^plan ^VEC:vector<binding> ^relation -- nullable<layer> )
+   {: plan cols:^ group:^ :}
+   plan false EXISTS-LEVEL? 0= if NULLABLE:NONE exit then
+   group RELATION-BINDINGS @ {: scope:^ :}
+   plan WORK-AL 0 BINDINGS-IN {: bs:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      scope var FIND-VAR {: k:n :}
+      k -1 > plan var SUBSTITUTED? 0= and if
+         scope k VEC:AT {: x:^ :}
+         x BINDING-ALWAYS? x BINDING-SHAPE @ KNOWN <> and
+         x BINDING-MERGED? 0= and if x bs COPY-BINDING then
+      then
+   loop
+   bs VEC:COUNT 0= if NULLABLE:NONE exit then
+   plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
+   bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l NULLABLE:SOME ;
+
 \ Joins a union item of union columns cols: unjoined where UNION-START gave
 \ it branches, as BRANCHES-READ? held, its branches keeping its JOINED-VARS,
 \ else their union; the group tests a rows union's ok column.
@@ -1252,10 +1299,18 @@ STRUCTURE from-run DERIVE addr
          b cols group UNJOINED exit
       ENDOF
    ;MATCH
+   \ PostgreSQL joins an EXISTS only where no FROM item refers to the enclosing
+   \ row: in one EXISTS-LEVEL? finds joined, t's branches meet no substitution.
+   plan true EXISTS-LEVEL? {: joined:bool :}
+   plan cols group MET-LAYER {: met :}
+   plan PLAN-OUTER @ {: outer :}
+   met NULLABLE:SOME? if met plan PLAN-OUTER ! then
+   joined if NULLABLE:NONE plan PLAN-OUTER ! then
    plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF
    it ITEM-READS @ {: reads:n :}
-   plan t false cols group reads plan cols reads ALL-INDEXED JOIN-TABLE
-   {: alias:str :}
+   outer plan PLAN-OUTER !
+   plan t false cols group reads plan cols reads ALL-INDEXED met joined
+   JOIN-LATERAL {: alias:str :}
    rows 0= if exit then
    plan NEW-SQL {: ok:^ :}
    ok alias +SQL ok s" .ok" +SQL plan group RELATION-WHERE @ ok +NAMED ;

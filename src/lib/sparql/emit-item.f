@@ -167,6 +167,7 @@ STRUCTURE leaf DERIVE addr
          group OF state l ROWS-BESIDE? or ENDOF
          minus OF ENDOF
          exists OF drop false ENDOF
+         semi OF drop false ENDOF
          steps OF ENDOF
          select OF
             plan node SLICED? 0= and  state node QUERY-VALUES@ 0<> or

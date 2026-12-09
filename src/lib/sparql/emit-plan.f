@@ -499,9 +499,9 @@ STRUCTURE walk DERIVE addr
    FIELD graph str  \ a shared walk's active graph
 ;STRUCTURE
 
-\ What a level stands for: a group, or a marker around the compile of a
-\ MINUS's group, an EXISTS's, a walk's steps or a query's solutions.
-ENUM edge DERIVE eq group minus exists steps select ;ENUM
+\ A level is a group or marks a MINUS's group, an EXISTS's (semi if a whole
+\ WHERE conjunct or its NOT), a walk's steps or a query's solutions.
+ENUM edge DERIVE eq group minus exists semi steps select ;ENUM
 
 \ A GRAPH of a variable around the group compiling.
 STRUCTURE graph-var DERIVE addr
@@ -894,6 +894,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       group OF 0 ENDOF
       minus OF 0 ENDOF
       exists OF 0 ENDOF
+      semi OF 0 ENDOF
       steps OF 0 ENDOF
       select OF l LEVEL-NODE @ ENDOF
    ;MATCH ;
@@ -907,6 +908,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
          group OF false ENDOF
          minus OF false ENDOF
          exists OF false ENDOF
+         semi OF false ENDOF
          steps OF true ENDOF
          select OF false ENDOF
       ;MATCH if true unloop exit then

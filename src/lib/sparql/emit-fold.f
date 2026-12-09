@@ -2474,7 +2474,8 @@ INSTALL-FOLD
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-   plan EDGE-EXISTS call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
+   plan joined if EDGE-SEMI else EDGE-EXISTS then
+   call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    copy if
       plan plan group NULLABLE:NONE FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a

@@ -453,6 +453,7 @@ private
       group OF false ENDOF
       minus OF true ENDOF
       exists OF true ENDOF
+      semi OF true ENDOF
       steps OF true ENDOF
       select OF false ENDOF
    ;MATCH ;
@@ -480,6 +481,7 @@ private
       group OF ENDOF
       minus OF plan ls low 1- VEC:AT +ITEMS-BUILT ENDOF
       exists OF ENDOF
+      semi OF ENDOF
       steps OF plan l LEVEL-NODE @ +ENDS-READ ENDOF
       select OF
          plan l LEVEL-NODE @ +NAMES-READ plan l +QUERY-READS
@@ -496,6 +498,7 @@ private
       ENDOF
       minus OF ENDOF
       exists OF ENDOF
+      semi OF ENDOF
       steps OF ENDOF
       select OF plan l +SUBQUERY-READS ENDOF
    ;MATCH ;
