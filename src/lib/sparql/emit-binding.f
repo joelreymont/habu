@@ -813,6 +813,8 @@ private
 
 \ Appends the query's constant term as `$j::type`, $j its text, where shape
 \ k keeps it, so the type's input reads it, not k's `in`; answers whether.
+\ No keeping shape holds an IRI, so the text is a literal's in the syntax
+\ tree, which outlives the plan.
 : +TYPED? ( ^plan ^rel n ^known-term -- bool )
    {: plan v:^ k:n term:^ :}
    plan k term KEEPS? 0= if false exit then
