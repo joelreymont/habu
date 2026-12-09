@@ -43,7 +43,10 @@
 \ reads its subject, a variable, at a column that a read of a source with
 \ `scope` binds at its subject column in the relation, before it or in a
 \ later driver of its run that holds such a key, so the relation tests one
-\ scope per subject; a constant subject slot is no subject column.
+\ scope per subject; a constant subject slot is no subject column. It does so
+\ too where one of those triples, or that later driver, matches a type
+\ constant by the `carries` key of a slot that reads its own F's subject
+\ column or a column its `follows` lists.
 \ A subject's row of a source with `rows` reads F untested when it reads its
 \ subject, a variable, at a `unique` column and a triple of its group reads
 \ that subject's type, each source of that triple on that F and subject column,
@@ -1236,6 +1239,45 @@ STRUCTURE reader DERIVE addr
       ORIGIN-UNSCOPED @ wide ONE-SQL? if rd kept VEC:PUSH ! then
    loop kept ;
 
+: LISTS-NAME? ( ^VEC:vector<str> str -- bool )
+   {: list:^ name:str :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT @ name STR:= if true unloop exit then
+   loop false ;
+
+\ Whether the reader's records read part k from one column of F that each
+\ record's origin lists in `follows`.
+: FOLLOWS? ( ^plan ^reader n -- bool )
+   {: plan rd:^ k:n :}
+   plan rd k ONE-SLOT? 0= if false exit then
+   rd READER-RECS @ {: recs:^ :}
+   plan recs 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
+   sl SLOT-TERM? sl SLOT-LOOKUP? or if false exit then
+   recs VEC:COUNT 0 ?do
+      plan recs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-FOLLOWS @
+      sl SLOT-COL @ LISTS-NAME? 0= if false unloop exit then
+   loop true ;
+
+\ Whether a type match of the reader's triple is the `carries` key of a slot
+\ that reads F's subject column or a column its `follows` lists, giving d.
+: CARRIES-SCOPE? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
+   plan PLAN-TYPE-MATCHES @ MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: list:^ :}
+   rd READER-RECS @ 0 VEC:AT @ {: r:n :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: e:^ :}
+      e TYPE-MATCH-TRIPLE @ rd READER-TRIPLE @ = if
+         e TYPE-MATCH-PART @ {: k:n :}
+         plan r k RECORD-SLOT SLOT-CARRIES @ NULLABLE:SOME? if
+            k 0= if plan rd COLUMN-SUBJECT? else plan rd k FOLLOWS? then
+            if true unloop exit then
+         then
+      then
+   loop false ;
+
 \ Writes into r the FROM item a row's readers read through. typed: a type read
 \ of its subject tests the row; held: a read with `scope` in r binds its
 \ subject, or a column its `follows` lists; own as +READ-FROM.
@@ -1248,7 +1290,8 @@ STRUCTURE reader DERIVE addr
    src SOURCE-ORIGIN @ ORIGIN-UNSCOPED @ {: wide:str :}
    wide STR:LEN 0= if plan r src ROW-TEST-SCOPED alias own +READ-FROM exit then
    plan rs wide SCOPE-READERS {: ss:^ :}
-   plan ss [: PINS-KEY? ;] FIRST-READER NULL-PTR <> if
+   plan ss [: 2dup PINS-KEY? if 2drop true else CARRIES-SCOPE? then ;]
+   FIRST-READER NULL-PTR <> if
       plan r src ROW-TEST-UNSCOPED alias own +READ-FROM exit
    then
    plan ss [: KEYED-IN-SLOT nip nip NULLABLE:SOME? ;] FIRST-READER {: kr:^ :}
@@ -1455,7 +1498,7 @@ STRUCTURE reader DERIVE addr
 
 \ Whether a join step reads item x, a triple of a source with `scope`
 \ whose subject is the node at a subject column, by a key PINS-KEY? or
-\ KEYED-IN-SLOT finds.
+\ KEYED-IN-SLOT finds, or where CARRIES-SCOPE? matches a type by its key.
 : KEYED-SUBJECT? ( ^plan ^item n -- bool )
    {: plan x:^ node:n :}
    plan x JOINED-RECS MATCH nullable none OF false exit ENDOF some OF ENDOF
@@ -1465,27 +1508,8 @@ STRUCTURE reader DERIVE addr
    plan x recs READER-OF {: rd:^ :}
    plan rd COLUMN-SUBJECT? 0= if false exit then
    plan rd PINS-KEY? if true exit then
+   plan rd CARRIES-SCOPE? if true exit then
    plan rd KEYED-IN-SLOT nip nip NULLABLE:SOME? ;
-
-\ Whether the list holds the name.
-: LISTS-NAME? ( ^VEC:vector<str> str -- bool )
-   {: list:^ name:str :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT @ name STR:= if true unloop exit then
-   loop false ;
-
-\ Whether the reader's records read part k from one column of F that each
-\ record's origin lists in `follows`.
-: FOLLOWS? ( ^plan ^reader n -- bool )
-   {: plan rd:^ k:n :}
-   plan rd k ONE-SLOT? 0= if false exit then
-   rd READER-RECS @ {: recs:^ :}
-   plan recs 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
-   sl SLOT-TERM? sl SLOT-LOOKUP? or if false exit then
-   recs VEC:COUNT 0 ?do
-      plan recs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-FOLLOWS @
-      sl SLOT-COL @ LISTS-NAME? 0= if false unloop exit then
-   loop true ;
 
 \ Whether the reader's predicate or object is a variable r's subjects hold
 \ at a column its records' origins list in `follows`.

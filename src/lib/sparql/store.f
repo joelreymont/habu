@@ -48,14 +48,16 @@
 \ rows where c and d are true. PostgreSQL can probe a union of such sources by
 \ index only where it plans each F as one table with no row test, and columns
 \ of shapes of one root have one SQL type in every F. Of F's rows
-\ where c is true, d is true in each whose column k, of a slot keyed on k or
-\ of a `cols` entry keyed on k whose `guard`, if it has one, is true there,
-\ holds one of the key set's keys, and in each whose subject column holds a
-\ value that the subject column of a row of a source with `scope`, its c and
-\ d true, holds; a statement reads such rows without testing d. `rows`'
-\ optional `"implies": [c1, ...]` lists boolean columns of F, each true in
-\ every row of F where c, and d where given, are true; a statement may read a
-\ row so tested as another source's without testing the listed columns.
+\ where c is true, d is true in each whose column k, of a slot keyed on k, of
+\ a `cols` entry keyed on k whose `guard`, if it has one, is true there, or of
+\ the `carries` of a slot whose value the row holds in F's subject column or in
+\ a column its `follows` lists, holds one of the key set's keys, and in each
+\ whose subject column holds a value that the subject column of a row of a
+\ source with `scope`, its c and d true, holds; a statement reads such rows
+\ without testing d. `rows`' optional `"implies": [c1, ...]` lists boolean
+\ columns of F, each true in every row of F where c, and d where given, are
+\ true; a statement may read a row so tested as another source's without
+\ testing the listed columns.
 \ `rows`' optional `"follows": [k1, ...]`, given with `scope`, lists columns
 \ of F other than its subject column, each read by a slot or `cols` entry of
 \ the source's `p` or `o`, for which the subject column's rule holds: of F's

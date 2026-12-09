@@ -72,9 +72,13 @@
 \ object reads it, and so does one in another graph than the `carries` is for,
 \ in each graph of a GRAPH ?g apart, and one whose subject's own row, which the
 \ type proves, the group reads, where no constant matches the fact row.
-\ A subject's own row tests its c and d beside a carried
-\ type, whatever `implies` lists, and is untested beside a type triple of its
-\ group whose reads of that F each prove c and d.
+\ A subject's own row tests its c and d beside a type a source without `scope`
+\ carries, whatever `implies` lists, and is untested beside a type triple of
+\ its group whose reads of that F each prove c and d. A fact row of a source
+\ with `scope` that carries a matched type at its subject column or a
+\ `follows` column reads F where c is true, and so does a row of a source with
+\ `scope` that an earlier triple of its run reads by the same subject; one
+\ carrying it at another column tests d.
 \ Inside a NOT EXISTS, two columns of different FROM items that read a
 \ variable bound outside it, with no OPTIONAL, MINUS or BIND between them,
 \ are equated with each other.
@@ -8413,6 +8417,46 @@ private
    MUTUAL-STORE s" {}" al PAIR-KEYED-SQL {: both:str :}
    both s" u.m1" STR:COUNT-SUB 1 T=  both s" u.m2" STR:COUNT-SUB 1 T= ;
 
+\ t.node's kinds by rdf:type through kinds, and `rows` with `scope` d: t.d of
+\ urn:p, its s carrying rdf:type by s_kind; on t.f, whose `follows` lists s
+\ for urn:subject, urn:subject's o carrying it by s_kind and urn:object's by
+\ o_kind.
+: CARRY-SCOPE-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"rows\": {\"from\": \"t.d\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:object\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+
+\ The query's statement on CARRY-SCOPE-STORE, urn:k's kinds {10}.
+: CARRY-SCOPE-SQL ( str ^ALLOC:allocator -- str )
+   {: q:str al:^ :}
+   q CARRY-SCOPE-STORE s\" {\"kinds\": {\"urn:k\": \"{10}\"}}" al PAIR-KEYED-SQL ;
+
+: TEST-TYPE-SCOPE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a type carried at the subject column reads F where c is true" T-LABEL
+   s" SELECT ?s ?o WHERE { ?s a <urn:k> . ?s <urn:p> ?o }" al CARRY-SCOPE-SQL
+   {: a:str :}
+   a s" FROM t.d AS u WHERE u.ok) AS t1 " STR:COUNT-SUB 1 T=
+   a s" u.d" STR:COUNT-SUB 0 T=
+   a s" .c3 = (E'{10}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   s" a type carried at a follows column reads F where c is true" T-LABEL
+   s" SELECT ?f WHERE { ?s a <urn:k> . ?f <urn:subject> ?s }" al CARRY-SCOPE-SQL
+   {: b:str :}
+   b s" (SELECT u.id AS c1, u.s AS c2, u.s_kind AS c3 FROM t.f AS u WHERE u.ok) AS t1 "
+   STR:COUNT-SUB 1 T=
+   b s" u.d" STR:COUNT-SUB 0 T=
+   s" a type carried at a column follows does not list tests d" T-LABEL
+   s" SELECT ?f WHERE { ?o a <urn:k> . ?f <urn:object> ?o }" al CARRY-SCOPE-SQL
+   {: c:str :}
+   c s" (SELECT u.id AS c1, u.o AS c2, u.o_kind AS c3 FROM t.f AS u WHERE u.ok AND u.d) AS t1 "
+   STR:COUNT-SUB 1 T=
+   c s" .c3 = (E'{10}'::bigint[])[1]" STR:COUNT-SUB 1 T=
+   s" a subject read before a later read carrying its type reads F where c is true"
+   T-LABEL
+   s" SELECT ?o ?x WHERE { ?s a <urn:k> . ?s <urn:object> ?x . ?s <urn:p> ?o }"
+   al CARRY-SCOPE-SQL {: d:str :}
+   d s" (SELECT u.id AS c1, u.o AS c2 FROM t.f AS u WHERE u.ok) AS t1 "
+   STR:COUNT-SUB 1 T=
+   d s" u.d" STR:COUNT-SUB 0 T= ;
+
 \ Compiles the query on the store into sql, each parameter's text and `|`
 \ onto sent.
 : SENT-COMPILE ( str str ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena -- )
@@ -8568,6 +8612,7 @@ private
    [: TEST-TYPE-CARRIES ;] ARENA:WITH [: TEST-GRAPH-CARRIES ;] ARENA:WITH
    [: TEST-TYPE-IMPLIES ;] ARENA:WITH
    [: TEST-TYPE-STAYS ;] ARENA:WITH [: TEST-TYPE-UNPROVEN ;] ARENA:WITH
+   [: TEST-TYPE-SCOPE ;] ARENA:WITH
    [: TEST-ORDERED-BOUND ;] ARENA:WITH
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-DOCUMENT-ORDER ;] ARENA:WITH [: TEST-SLICED-ORDER ;] ARENA:WITH
