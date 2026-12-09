@@ -405,6 +405,8 @@ STRUCTURE item DERIVE addr
    FIELD o u32
    \ The FROM items its table brings to the level it joins, at most 65535.
    FIELD tables u16
+   \ A fetch's run items, itself and those it carries, at most MOST; else 0.
+   FIELD fetch u16
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
    \ The reads a gate would copy: a derived table's text's, an OPTIONAL's

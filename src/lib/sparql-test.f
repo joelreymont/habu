@@ -7153,6 +7153,34 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
    s" {'head':{'vars':['x','shown','w']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'shown':{'type':'uri','value':'urn:test:60'},'w':{'type':'uri','value':'urn:test:80'}},{'x':{'type':'uri','value':'urn:test:41'},'shown':{'type':'uri','value':'urn:test:61'},'w':{'type':'uri','value':'urn:test:80'}},{'x':{'type':'uri','value':'urn:test:42'},'shown':{'type':'uri','value':'urn:test:62'},'w':{'type':'uri','value':'urn:test:81'}},{'x':{'type':'uri','value':'urn:test:43'},'shown':{'type':'uri','value':'urn:test:61'},'w':{'type':'uri','value':'urn:test:84'}}]}}"
    MAYBE-MET ;
 
+\ One source of rows (s, p, pid, o), p keyed on pid, and the keys text:
+\ t:72 joins 1-3 to 9, t:73 1 to 11 and 12, 2 to 13 and 3 to 14, t:74 11 to
+\ 21 and 22, 13 to NULL and 14 to 23.
+: FETCH-ROW-STORE ( str ^ARENA:arena -- ^texts )
+   {: keys:str a:^ :}
+   s\" select jsonb_set(s,'{sources}','[{\"from\": \"(SELECT * FROM (VALUES (1::bigint,72::bigint,720::bigint,9::bigint),(2,72,720,9),(3,72,720,9),(1,73,730,11),(1,73,730,12),(2,73,730,13),(3,73,730,14),(11,74,740,21),(11,74,740,22),(13,74,740,NULL),(14,74,740,23)) v(s,p,pid,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a DESCRIBED
+   a TEXT-VEC {: k:^ :}  keys k VEC:APPEND  k a STORE-TEXTS ;
+
+: FETCHED-ROWS-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?x ?y ?f WHERE { ?x t:72 t:9 . ?x t:73 ?y . ?y t:74 ?f }"
+   {: q:str :}
+   q s\" {\"predicates\": {\"urn:test:72\": {\"keys\": \"{720}\", \"ends\": [50, 50]}, \"urn:test:73\": {\"keys\": \"{730}\", \"ends\": [1000, 10]}, \"urn:test:74\": {\"keys\": \"{740}\", \"ends\": [100, 100]}}}"
+   a FETCH-ROW-STORE a ANSWER-ON {: fsql:^ fdoc:^ :}
+   fsql $ s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 1 T=
+   q s\" {\"predicates\": {\"urn:test:72\": \"{720}\", \"urn:test:73\": \"{730}\", \"urn:test:74\": \"{740}\"}}"
+   a FETCH-ROW-STORE a ANSWER-ON {: ssql:^ sdoc:^ :}
+   sdoc $
+   s" {'head':{'vars':['x','y','f']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:11'},'f':{'type':'uri','value':'urn:test:21'}},{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:11'},'f':{'type':'uri','value':'urn:test:22'}},{'x':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:14'},'f':{'type':'uri','value':'urn:test:23'}}]}}"
+   a UNQUOTE $ a false SAME? TTRUE
+   fdoc $ sdoc $ a false SAME? TTRUE ;
+
+\ A read compiled with fans, fenced as a fetch, answers as compiled with
+\ strings alone: a subject with two fetched rows keeps both, one with none
+\ and one whose object is NULL drop out.
+: FETCHED-ROWS ( -- ) [: FETCHED-ROWS-IN ;] ARENA:WITH ;
+
 \ A drawn query compiles, and less one of its brackets or quotes is
 \ rejected.
 : UNBALANCED? ( ^ARENA:arena -- bool )
@@ -7213,7 +7241,8 @@ TYPED-VARIABLE DRAWS PROP:config
    VOLATILE-VALUES VOLATILE-CHOICE FENCES FENCE-MAYBE FENCE-MERGED FENCE-UNION
    FENCE-STAR EARLY-EXISTS
    DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS
-   CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS MAYBE-MET-ROWS HOST-NAMES
+   CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS MAYBE-MET-ROWS FETCHED-ROWS
+   HOST-NAMES
    REWRITES UNBALANCED ;
 
 T-RESET

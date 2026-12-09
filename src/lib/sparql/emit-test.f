@@ -3332,6 +3332,93 @@ private
    s" SELECT ?f WHERE { ?f <urn:plain> <urn:x> . ?f a <urn:T> }"
    al FACT-SCOPED ;
 
+\ One source k.quad, its predicate keyed on set predicates.
+: FETCH-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.quad\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ urn:a multi-valued, urn:f and urn:g single-valued, urn:o with no fan.
+: FETCH-KEYS ( -- str )
+   s\" {\"predicates\": {\"urn:k\": {\"keys\": \"{1}\", \"ends\": [50, 50]}, \"urn:a\": {\"keys\": \"{2}\", \"ends\": [1000, 10]}, \"urn:f\": {\"keys\": \"{3}\", \"ends\": [100, 100]}, \"urn:g\": {\"keys\": \"{4}\", \"ends\": [100, 100]}, \"urn:o\": \"{5}\"}}" ;
+
+\ FETCH-KEYS with urn:f's rows twice its subjects and urn:g's one more.
+: TWICE-KEYS ( -- str )
+   s\" {\"predicates\": {\"urn:k\": {\"keys\": \"{1}\", \"ends\": [50, 50]}, \"urn:a\": {\"keys\": \"{2}\", \"ends\": [1000, 10]}, \"urn:f\": {\"keys\": \"{3}\", \"ends\": [200, 100]}, \"urn:g\": {\"keys\": \"{4}\", \"ends\": [201, 100]}, \"urn:o\": \"{5}\"}}" ;
+
+: STRING-KEYS ( -- str )
+   s\" {\"predicates\": {\"urn:k\": \"{1}\", \"urn:a\": \"{2}\", \"urn:f\": \"{3}\", \"urn:g\": \"{4}\", \"urn:o\": \"{5}\"}}" ;
+
+\ The query compiled on FETCH-STORE with fans and with only strings.
+: FETCH-SQL ( str ^ALLOC:allocator -- str str )
+   {: q:str al:^ :}
+   q FETCH-STORE FETCH-KEYS al PAIR-KEYED-SQL
+   q FETCH-STORE STRING-KEYS al PAIR-KEYED-SQL ;
+
+\ A single-valued read of a subject a fanned read binds, in a run with a
+\ given end or under a LIMIT with no ORDER BY, follows the run in a fence of
+\ its own, with the reads that hang only on its object; without either,
+\ with a FILTER on its object alone or with no fans, it joins as before.
+: TEST-FETCH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" two fetches each take a fence, the FILTER on both after them" T-LABEL
+   s" SELECT ?f1 ?f2 WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?f1 . ?y <urn:g> ?f2 FILTER(?f1 != ?f2) }"
+   al FETCH-SQL {: fans:str strings:str :}
+   fans s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 2 T=
+   strings s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 0 T=
+   fans s" OFFSET 0) AS t6 WHERE t1.p = " STR:COUNT-SUB 1 T=
+   fans s" AND (t4.v2 <> t6.v3) AND " STR:COUNT-SUB 1 T=
+   s" a fetch's fence carries the read that hangs on its object" T-LABEL
+   s" SELECT ?d WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?st . ?st <urn:o> ?d }"
+   al FETCH-SQL {: cf:str cs:str :}
+   cf s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 1 T=
+   cs s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 0 T=
+   cf s" (SELECT t4.o AS v3 FROM k.quad AS t3 CROSS JOIN k.quad AS t4 WHERE " STR:COUNT-SUB 1 T=
+   s" a run with no restricted item has no fetch" T-LABEL
+   s" SELECT ?f WHERE { ?x <urn:a> ?y . ?y <urn:f> ?f }" al FETCH-SQL T$=
+   s" a LIMIT with no ORDER BY makes a fetch without a restricted item" T-LABEL
+   s" SELECT ?f WHERE { ?x <urn:a> ?y . ?y <urn:f> ?f } LIMIT 10"
+   al FETCH-SQL {: lf:str ls:str :}
+   lf s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 1 T=
+   ls s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 0 T=
+   s" SELECT ?f WHERE { ?x <urn:a> ?y . ?y <urn:f> ?f } ORDER BY ?f LIMIT 10"
+   al FETCH-SQL T$=
+   s" a FILTER on the object alone makes no fetch" T-LABEL
+   s" SELECT ?f WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?f FILTER(?f != <urn:z>) }"
+   al FETCH-SQL T$=
+   s" an object a later run joins on makes no fetch" T-LABEL
+   s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?f BIND(1 AS ?one) ?f <urn:o> ?w . ?w <urn:o> <urn:C> }"
+   al FETCH-SQL T$=
+   s" an object read by an item holding another shared variable makes no fetch" T-LABEL
+   s" SELECT ?st WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?st . ?st <urn:o> ?x }"
+   al FETCH-SQL T$=
+   s" a subject bound only after the read makes no fetch" T-LABEL
+   s" SELECT ?f WHERE { ?x <urn:k> <urn:K> . ?y <urn:f> ?f . ?x <urn:a> ?y }"
+   al FETCH-SQL T$=
+   s" an object an OPTIONAL may bind makes no fetch" T-LABEL
+   s" SELECT ?f WHERE { ?x <urn:k> <urn:K> OPTIONAL { ?x <urn:o> ?f } ?x <urn:a> ?y . ?y <urn:f> ?f } LIMIT 10"
+   al FETCH-SQL T$=
+   s" an object a BIND after the run reads makes no fetch" T-LABEL
+   s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?f BIND(?f AS ?g) ?g <urn:o> ?w . ?w <urn:o> <urn:C> }"
+   al FETCH-SQL T$=
+   s" an object a pattern after its group joins on makes no fetch" T-LABEL
+   s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . { ?x <urn:a> ?y . ?y <urn:f> ?f FILTER(?y != <urn:z>) } ?f <urn:o> ?w . ?w <urn:o> <urn:C> }"
+   al FETCH-SQL T$=
+   s" an object a pattern before its group joins on makes no fetch" T-LABEL
+   s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . ?f <urn:o> ?w . { ?x <urn:a> ?y . ?y <urn:f> ?f FILTER(?y != <urn:z>) } }"
+   al FETCH-SQL T$=
+   s" a carried variable a later run joins on makes no fetch" T-LABEL
+   s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?f . ?f <urn:o> ?w BIND(1 AS ?one) ?w <urn:o> <urn:C> }"
+   al FETCH-SQL T$=
+   s" a carried variable an OPTIONAL may bind makes no fetch" T-LABEL
+   s" SELECT ?f WHERE { ?x <urn:k> <urn:K> OPTIONAL { ?x <urn:o> ?w } ?x <urn:a> ?y . ?y <urn:f> ?f . ?f <urn:o> ?w } LIMIT 10"
+   al FETCH-SQL T$=
+   s" a fan of twice its subjects makes a fetch, one more row none" T-LABEL
+   s" SELECT ?f WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?f }"
+   FETCH-STORE TWICE-KEYS al PAIR-KEYED-SQL
+   s" CROSS JOIN LATERAL (SELECT" STR:COUNT-SUB 1 T=
+   s" SELECT ?f WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:g> ?f }"
+   {: q:str :}  q FETCH-STORE TWICE-KEYS al PAIR-KEYED-SQL
+   q FETCH-STORE STRING-KEYS al PAIR-KEYED-SQL T$= ;
+
 \ Sources with `scope`: urn:label of the unique k.node_rows id, and two of
 \ one `rows` F, k.fact_rows: rdf:subject where ok, of the unique id, and
 \ the direct triples where direct_ok, keyed on their predicate.
@@ -9572,6 +9659,7 @@ private
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
    [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
+   [: TEST-FETCH ;] ARENA:WITH
    [: TEST-SCOPE-UNION ;] ARENA:WITH
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS ;] ARENA:WITH

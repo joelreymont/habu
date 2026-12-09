@@ -91,6 +91,24 @@
 \ variables the items bind always do not lead to from its seed, whose rows
 \ would multiply them, unless that item's own walk folds first.
 \
+\ Fetches come last in their run, in written order, each followed by the
+\ items it carries. A fetch is a triple of one source whose constant
+\ predicate's key set member has a fan of rows at most twice its subjects,
+\ with no given end, its subject a variable that a triple with a fan written
+\ before it binds always, and its object a variable no FILTER of the group
+\ tests alone and nothing outside its fence reads: the bindings so far, an
+\ item of the group after the run or a BIND there, or every other item of
+\ each enclosing level; each other item of the run holding that object,
+\ which it carries, is no walk and holds no variable another item of the
+\ run holds or that is read outside; and another item of the run not
+\ holding that object has a given end, a type its row matches or a FILTER
+\ on its variables alone, or the run is of the statement's WHERE, a SELECT
+\ with a LIMIT and no ORDER BY, GROUP BY or DISTINCT. It opens a fence of
+\ its own, which the items it carries join after it, a fetch among them
+\ too. Inside it PostgreSQL estimates one row per outer row, which the fan
+\ holds within twice; a join of both sides it would estimate from
+\ table-wide counts. A FILTER reading its object is written after the fence.
+\
 \ A union that is no rows union joins by arms where the bindings so far
 \ bind always every variable it shares with them (an arm shows the CTE's
 \ value, where a maybe binding needs the first bound of the two), a branch
@@ -1658,6 +1676,12 @@ STRUCTURE lookups DERIVE addr
       some OF {: sl:^ :} plan it 2 sl r g LOOKUP-READ? if 1+ then ENDOF
    ;MATCH ;
 
+\ A new fence of r's that item it opens in f, its lookup joins l counted there.
+: OPEN-FOR ( ^plan ^item ^fence ^relation nullable<lookups> -- ^relation )
+   {: plan it:^ f:^ r:^ l:nullable<lookups> :}
+   it  plan f r OPEN-FENCE  r FENCE-SHARE {: n:^ :}
+   plan it l r n NULLABLE:SOME ITEM-LOOKUPS n +TABLES n ;
+
 \ The relation inner item it joins, r or f's fence by the header's Fences,
 \ closing and opening fences; it counts the item's lookup joins.
 : FENCE-JOIN ( ^plan ^item ^fence ^relation nullable<lookups> -- ^relation )
@@ -1691,8 +1715,7 @@ STRUCTURE lookups DERIVE addr
          plan f r CLOSE-FENCE
       ENDOF
    ;MATCH
-   it  plan f r OPEN-FENCE  r FENCE-SHARE {: n:^ :}
-   plan it l r n NULLABLE:SOME ITEM-LOOKUPS n +TABLES n ;
+   plan it f r l OPEN-FOR ;
 
 \ FENCE-JOIN, item it's lookups read once in the work arena, cut after.
 : FENCE-FOR ( ^plan ^item ^fence ^relation -- ^relation )
@@ -2080,8 +2103,299 @@ STRUCTURE ranking DERIVE addr
       then
    loop ;
 
+\ The key set every live choice of the item keys its predicate slot on, -1
+\ where one is unkeyed or two differ.
+: PREDICATE-SET ( ^plan ^item -- n )
+   {: plan it:^ :}
+   -1 it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: c:^ :}
+      c CHOICE-ALIVE @ if
+         plan c CHOICE-SOURCE @ SOURCE@ SOURCE-P @ SLOT-KEY @ MATCH nullable
+            none OF -1 ENDOF
+            some OF KEY-SET @ ENDOF
+         ;MATCH {: s:n :}
+         s 0< if drop -1 unloop exit then
+         dup -1 > over s <> and if drop -1 unloop exit then
+         drop s
+      then
+   loop ;
+
+\ The triple item's fan: its constant predicate's member's in PREDICATE-SET,
+\ none where the keys text gives none.
+: ITEM-FAN ( ^plan ^item -- nullable<fan> )
+   {: plan it:^ :}
+   plan PLAN-FANS @ MATCH nullable none OF NULLABLE:NONE exit ENDOF some OF ENDOF
+   ;MATCH {: sets:^ :}
+   it 1 ITEM-PART {: p:n :}
+   plan TREE p CONSTANT? 0= if NULLABLE:NONE exit then
+   plan p KEY-NAME nip 0= if NULLABLE:NONE exit then
+   plan it PREDICATE-SET {: s:n :}
+   s 0< if NULLABLE:NONE exit then
+   sets s VEC:AT @ MATCH nullable none OF NULLABLE:NONE exit ENDOF some OF ENDOF
+   ;MATCH {: fans:^ :}
+   plan s p MEMBER-PLACE {: m:n :}
+   m fans VEC:COUNT < if fans m VEC:AT @ else NULLABLE:NONE then ;
+
+\ Whether the item holds the variable: at a walk's end, else as a column.
+: ITEMS-HOLD? ( ^plan ^item n -- bool )
+   {: plan it:^ var:n :}
+   it WALK-ITEM? if
+      plan TREE it ITEM-NODE @ {: state triple:n :}
+      plan state triple NODE-A@ FOUND-VAR var =
+      plan state triple NODE-C@ FOUND-VAR var = or exit
+   then
+   it ITEM-COLUMNS @ MATCH nullable
+      none OF false ENDOF
+      some OF var FIND-VAR -1 > ENDOF
+   ;MATCH ;
+
+\ How many of the run's items hold each variable, in the work arena.
+: HOLDERS ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
+   {: plan run:^ :}
+   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW {: hs:^ :}
+   run VEC:COUNT 0 ?do
+      plan run i VEC:AT PLACE-ITEM @ [: drop hs swap VEC:AT 1 swap +! ;] EACH-VAR
+   loop hs ;
+
+\ Whether var is read outside a fence of a run ending before item to of
+\ items: r or the substitution binds it, an item from to holds it or a BIND
+\ there reads it, or so does every other item of each enclosing level, out
+\ to a sub-SELECT that does not project it.
+: READ-OUTSIDE? ( ^plan ^relation ^VEC:vector<item> n n -- bool )
+   {: plan r:^ items:^ to:n var:n :}
+   r RELATION-BINDINGS @ var FIND-VAR -1 > if true exit then
+   plan var SUBSTITUTED? if true exit then
+   plan TREE {: state :}
+   items VEC:COUNT to ?do
+      items i VEC:AT {: x:^ :}
+      x ITEM-KIND @ KIND-BIND KIND-EQ if
+         plan state x ITEM-NODE @ NODE-A@ [: var = ;] READS-ANY?
+      else plan x var ITEMS-HOLD? then
+      if true unloop exit then
+   loop
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 2 - begin dup 0< 0= while
+      {: k:n :} ls k VEC:AT {: l:^ :}
+      l LEVEL-QUERY {: query:n :}
+      query 0<> k 0 > and if
+         plan query var PROJECTS? 0= if false exit then
+      then
+      l LEVEL-CELL @ {: cell:n :}
+      l LEVEL-KIND @ EDGE-GROUP EDGE-EQ cell 0<> and l LEVEL-NODE @ 0<> and if
+         state l LEVEL-NODE @ NODE-A@ begin dup 0<> while
+            {: list:n :} state list NODE-A@ {: part:n :}
+            list cell = if false else
+               state part NODE-K N-BIND = if
+                  plan state part NODE-A@ [: var = ;] READS-ANY?
+               else plan part var PATTERN-BINDS? then
+            then
+            if true exit then
+            state list NODE-B@
+         repeat drop
+      then
+      k 1-
+   repeat drop false ;
+
+\ Whether item c, holding obj, is no walk and holds no other variable
+\ another item holds (hs counts holders) or that is READ-OUTSIDE?.
+: CARRIABLE? ( ^plan ^item ^relation ^VEC:vector<n> ^VEC:vector<item> n n
+      -- bool )
+   {: plan c:^ r:^ hs:^ items:^ to:n obj:n :}
+   c WALK-ITEM? if false exit then
+   c ITEM-COLUMNS @ MATCH nullable none OF true exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: v:n :}
+      v obj <> if
+         hs v VEC:AT @ 1 > plan r items to v READ-OUTSIDE? or
+         if false unloop exit then
+      then
+   loop true ;
+
+\ Whether a triple item before item b, with a fan, binds variable s always.
+: BOUND-BEFORE? ( ^plan ^VEC:vector<place> n n -- bool )
+   {: plan run:^ b:n s:n :}
+   b 0 ?do
+      run i VEC:AT PLACE-ITEM @ {: a:^ :}
+      a JOINED-TRIPLE? if
+         a ITEM-COLUMNS @ MATCH nullable
+            none OF false ENDOF
+            some OF plan swap s BINDS-ALWAYS? ENDOF
+         ;MATCH
+         if plan a ITEM-FAN NULLABLE:SOME? if true unloop exit then then
+      then
+   loop false ;
+
+\ Whether a FILTER of the group reads a variable and none that out holds of.
+: FILTERS-ONLY? ( ^plan [ n -- bool ] -- bool )
+   {: plan out :}
+   plan GROUP-FILTERS MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan TREE {: state :}
+   fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      state f NODE-K N-FILTER = if
+         state f NODE-A@ {: e:n :}
+         plan e [: drop true ;] READS-ANY? plan e out READS-ANY? 0= and
+         if true unloop exit then
+      then
+   loop false ;
+
+\ Whether a type match moved into the item's row.
+: TYPE-MATCHED? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan PLAN-TYPE-MATCHES @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: list:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT TYPE-MATCH-TRIPLE @ it ITEM-NODE @ = if true unloop exit then
+   loop false ;
+
+\ Whether the item is restricted: a given end, a type its row matches, or a
+\ FILTER of the group on its variables alone.
+: RESTRICTED? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it WALK-ITEM? if
+      plan TREE it ITEM-NODE @ {: state triple:n :}
+      plan state triple NODE-A@ GIVEN? plan state triple NODE-C@ GIVEN? or exit
+   then
+   plan it GIVEN-END? if true exit then
+   plan it TYPE-MATCHED? if true exit then
+   it ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   plan [: cols swap FIND-VAR 0< ;] FILTERS-ONLY? ;
+
+\ Whether the folding group is the statement's WHERE, of a SELECT with a
+\ LIMIT and no ORDER BY, GROUP BY or DISTINCT.
+: BARE-LIMIT? ( ^plan -- bool )
+   {: plan :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 2 <> if false exit then
+   ls 0 VEC:AT LEVEL-NODE @ {: query:n :}
+   plan TREE {: state :}
+   state query NODE-K N-SELECT <> if false exit then
+   state query NODE-D@ {: list:n :}
+   state list N-LIMIT HOLDS-KIND? 0= if false exit then
+   state list N-ORDER HOLDS-KIND? if false exit then
+   state query NODE-FLAGS@ F-DISTINCT and 0<> if false exit then
+   plan query GROUPS? 0= ;
+
+\ Whether place k's item is RESTRICTED?, asked once and kept in rs: 0 until
+\ asked, else 1 for false and 2 for true.
+: RUN-RESTRICTED? ( ^plan ^VEC:vector<place> ^VEC:vector<n> n -- bool )
+   {: plan run:^ rs:^ k:n :}
+   rs k VEC:AT {: at:^ :}
+   at @ 0= if plan run k VEC:AT PLACE-ITEM @ RESTRICTED? if 2 else 1 then at ! then
+   at @ 2 = ;
+
+\ Whether item b of the run is a fetch by the header's rule, the items it
+\ would carry and what reads its object outside aside: FETCHES tests those.
+: FETCH? ( ^plan ^VEC:vector<place> n ^VEC:vector<n> -- bool )
+   {: plan run:^ b:n rs:^ :}
+   run b VEC:AT PLACE-ITEM @ {: it:^ :}
+   it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if false exit then
+   plan it 0 ITEM-PART GIVEN? plan it 2 ITEM-PART GIVEN? or if false exit then
+   plan it 0 ITEM-PART FOUND-VAR  plan it 2 ITEM-PART FOUND-VAR {: s:n o:n :}
+   s o = if false exit then
+   plan it ITEM-FAN MATCH nullable none OF false exit ENDOF some OF ENDOF ;MATCH
+   {: e:^ :}
+   e FAN-ROWS @ e FAN-SUBJECTS @ 2 * > if false exit then
+   plan run b s BOUND-BEFORE? 0= if false exit then
+   plan [: o <> ;] FILTERS-ONLY? if false exit then
+   plan BARE-LIMIT? if true exit then
+   run VEC:COUNT 0 ?do
+      i b <> if
+         plan run i VEC:AT PLACE-ITEM @ o ITEMS-HOLD? 0= if
+            plan run rs i RUN-RESTRICTED? if true unloop exit then
+         then
+      then
+   loop false ;
+
+\ Whether every item but b holding variable obj is CARRIABLE?.
+: ALL-CARRIABLE? ( ^plan ^VEC:vector<place> n ^relation ^VEC:vector<n>
+      ^VEC:vector<item> n n -- bool )
+   {: plan run:^ b:n r:^ hs:^ items:^ to:n obj:n :}
+   run VEC:COUNT 0 ?do
+      i b <> if
+         run i VEC:AT PLACE-ITEM @ {: c:^ :}
+         plan c obj ITEMS-HOLD? if
+            plan c r hs items to obj CARRIABLE? 0= if false unloop exit then
+         then
+      then
+   loop true ;
+
+\ os, made in the work arena where none, each item -1, with item k's k.
+: +FETCH ( ^plan ^VEC:vector<place> n nullable<VEC:vector<n>>
+      -- nullable<VEC:vector<n>> )
+   {: plan run:^ k:n os :}
+   os MATCH nullable
+      none OF
+         plan WORK-AL run VEC:COUNT [type] n VEC:NEW
+         dup VEC:COUNT 0 ?do -1 over i VEC:AT ! loop
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: v:^ :}
+   k v k VEC:AT !  v NULLABLE:SOME ;
+
+\ Each item's carrier, the place of the fetch that carries it, else -1, a
+\ fetch its own; none where the run has no fetch or the keys text no fan.
+\ A fetch another carries is none. The first item is never one: no item
+\ before it binds its subject.
+: FETCHES ( ^plan ^VEC:vector<place> ^relation ^VEC:vector<item> n
+      -- nullable<VEC:vector<n>> )
+   {: plan run:^ r:^ items:^ to:n :}
+   plan WORK-AL run VEC:COUNT [type] n VEC:NEW {: rs:^ :}
+   NULLABLE:NONE run VEC:COUNT 1 ?do
+      plan run i rs FETCH? if
+         plan r items to plan run i VEC:AT PLACE-ITEM @ 2 ITEM-PART FOUND-VAR
+         READ-OUTSIDE? 0= if {: os :} plan run i os +FETCH then
+      then
+   loop
+   MATCH nullable none OF NULLABLE:NONE exit ENDOF some OF ENDOF ;MATCH
+   {: os:^ :}
+   plan run HOLDERS {: hs:^ :}
+   false run VEC:COUNT 0 ?do
+      os i VEC:AT @ i = if
+         i {: k:n :}
+         plan run k VEC:AT PLACE-ITEM @ 2 ITEM-PART FOUND-VAR {: o:n :}
+         plan run k r hs items to o ALL-CARRIABLE? if
+            run VEC:COUNT 0 ?do
+               i k <> plan run i VEC:AT PLACE-ITEM @ o ITEMS-HOLD? and if k os i VEC:AT ! then
+            loop
+            drop true
+         else -1 os k VEC:AT ! then
+      then
+   loop
+   if os NULLABLE:SOME else NULLABLE:NONE then ;
+
+\ Takes each fetch and each item it carries, those os places, out of the
+\ ranking; answers how many.
+: UNRANK ( ^ranking ^VEC:vector<n> -- n )
+   {: rk:^ os:^ :}
+   0 os VEC:COUNT 0 ?do
+      os i VEC:AT @ -1 > if rk i -RANK  -1 rk RANKING-RANKS @ i VEC:AT !  1+ then
+   loop ;
+
+\ Gives the places from at on each fetch of the run, in run order, followed
+\ by the items it carries, and sets each fetch's ITEM-FETCH.
+: PLACE-FETCHES ( ^VEC:vector<place> ^VEC:vector<n> n -- )
+   {: run:^ os:^ at:n :}
+   at run VEC:COUNT 0 ?do
+      os i VEC:AT @ i = if
+         {: here:n :}  i {: k:n :}
+         k run here VEC:AT PLACE-SOURCE !
+         here 1+ run VEC:COUNT 0 ?do
+            os i VEC:AT @ k = i k <> and if
+               {: next:n :} i run next VEC:AT PLACE-SOURCE ! next 1+
+            then
+         loop
+         dup here - run k VEC:AT PLACE-ITEM @ ITEM-FETCH !
+      then
+   loop drop ;
+
 \ Puts items from..to, the run r joins next, walks included, in the header's
-\ connected order: the one word that decides a run's order.
+\ connected order: the one word that decides a run's order. Fetches and the
+\ items they carry take no rank.
 : CONNECT ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    to from - 2 < if exit then
@@ -2093,12 +2407,21 @@ STRUCTURE ranking DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan items from to PLACES {: run:^ :}
+   plan PLAN-FANS @ NULLABLE:SOME? if plan run r items to FETCHES
+   else NULLABLE:NONE then
+   {: owners :}
    plan run r NEW-RANKING {: rk:^ :}
-   run VEC:COUNT 0 ?do
+   owners MATCH nullable none OF 0 ENDOF some OF rk swap UNRANK ENDOF ;MATCH
+   {: held:n :}
+   run VEC:COUNT held - 0 ?do
       rk NEXT-ITEM {: k:n :}
       k run i VEC:AT PLACE-SOURCE !
       plan rk run k PICKED
    loop
+   owners MATCH nullable
+      none OF ENDOF
+      some OF run swap run VEC:COUNT held - PLACE-FETCHES ENDOF
+   ;MATCH
    run rk RANKING-SPARE REORDER  work mark ARENA:CUT ;
 
 \ Whether no column of the item LINKS? at s.
@@ -2287,6 +2610,34 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan AL 0 BINDINGS-IN {: cols:^ :} cols NULLABLE:SOME it ITEM-UNION-COLUMNS !
    plan it cols UNION-COLUMNS ;
 
+\ Joins fetch item at, the drivers before index end joining this r, into a
+\ fence of f's of its own, then the items it carries not yet folded.
+: FETCH-STEP ( ^plan ^VEC:vector<item> n n ^fence ^relation -- )
+   {: plan items:^ at:n end:n f:^ r:^ :}
+   items at VEC:AT {: it:^ :}
+   plan f r CLOSE-FENCE
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it f r plan it LOOKUPS-OF OPEN-FOR {: g:^ :}
+   work mark ARENA:CUT
+   plan items at end g JOIN-STEP
+   it NULLABLE:SOME f FENCE-LAST !  true it ITEM-FOLDED !
+   at it ITEM-FETCH @ + at 1+ ?do
+      items i VEC:AT {: c:^ :}
+      c ITEM-FOLDED @ 0= if
+         plan c AT-ITEM
+         c ITEM-COLUMNS @ MATCH nullable
+            none OF ENDOF
+            some OF {: cols:^ :}
+               c LATE-UNION? if
+                  plan c c GROUP-BRANCHES cols f r LAST-UNION-OTHER JOIN-UNION drop
+               else plan items i end plan c f r FENCE-FOR JOIN-STEP then
+            ENDOF
+         ;MATCH
+         c NULLABLE:SOME f FENCE-LAST !  true c ITEM-FOLDED !
+      then
+   loop
+   plan f r CLOSE-FENCE ;
+
 \ Folds the joined items from..to: LATE before each driver UNLINKED? holds of,
 \ and at end; a fence closes before either.
 : FOLD-JOINED ( ^plan ^VEC:vector<item> n n ^relation -- )
@@ -2302,8 +2653,10 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
             drop plan f r CLOSE-FENCE plan items from i to f r STRETCH
          then
          dup {: end:n :}
-         plan items i end plan it f r FENCE-FOR JOIN-STEP
-         it NULLABLE:SOME f FENCE-LAST !  true it ITEM-FOLDED !
+         it ITEM-FETCH @ 0<> if plan items i end f r FETCH-STEP else
+            plan items i end plan it f r FENCE-FOR JOIN-STEP
+            it NULLABLE:SOME f FENCE-LAST !  true it ITEM-FOLDED !
+         then
       then
    loop drop
    was plan PLAN-NODE !
