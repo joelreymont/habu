@@ -14,7 +14,7 @@ package SPARQL
 : ST-READ-KEYS ( str str ^ARENA:arena -- )
    {: text:str keys:str arena :}
    text arena READ-STORE {: st:^ :}
-   [: >r keys st arena r> READ-MEMBERS drop ;] ARENA:WITH ;
+   [: >r keys st arena r> READ-MEMBERS drop drop ;] ARENA:WITH ;
 
 : ST-PART ( ^VEC:vector<u8> str -- ) {: out:^ text:str :}
    text out VEC:APPEND ;
@@ -993,7 +993,7 @@ package SPARQL
    s" a set's members hold one-dimensional array literals" T-LABEL
    ST-KEYED arena READ-STORE {: st:^ :}
    s\" {\"j\": {\"urn:a\": \"{\\\"a,\\\\\\\"}\\\",c}\"}}" {: keys:str :}
-   [: >r keys st arena r> READ-MEMBERS ;] ARENA:WITH {: lists:^ :}
+   [: >r keys st arena r> READ-MEMBERS drop ;] ARENA:WITH {: lists:^ :}
    lists 1 VEC:AT @ 0 VEC:AT MEMBER-KEYS @ s\" {\"a,\\\"}\",c}" T$=
    s" a set the keys text leaves out lists none" T-LABEL
    lists 0 VEC:AT @ VEC:COUNT 0 T=
@@ -1016,6 +1016,107 @@ package SPARQL
    s" a keyed part listing values holds only strings of a mixed root" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"text\": {\"in\": \"i\", \"out\": \"o\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}, \"word\": {\"within\": \"text\", \"values\": [\"x\", \"y\"]}, \"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"t\"}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"c\", \"shape\": \"word\", \"key\": {\"col\": \"k\", \"set\": \"k\"}}}]}"
    arena READ-STORE STORE-SOURCES @ VEC:COUNT 1 T= ;
+
+\ Set s's fans in a keys text's, none where the text gives none.
+: ST-SET-FANS ( nullable<VEC:vector<nullable<VEC:vector<nullable<fan>>>>> n
+      -- nullable<VEC:vector<nullable<fan>>> )
+   {: all s:n :}
+   all MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF s VEC:AT @ ENDOF
+   ;MATCH ;
+
+\ Member k's fan in a set's fans, -1 each where it has none, which no count
+\ is.
+: ST-FAN ( nullable<VEC:vector<nullable<fan>>> n -- n n n ) {: es k:n :}
+   es MATCH nullable
+      none OF -1 -1 -1 ENDOF
+      some OF k VEC:AT @ MATCH nullable
+            none OF -1 -1 -1 ENDOF
+            some OF {: e:^ :}
+               e FAN-ROWS @ e FAN-SUBJECTS @ e FAN-OBJECTS @
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+: TEST-KEY-FANS ( ^ARENA:arena -- ) {: arena :}
+   ST-KEYED arena READ-STORE {: st:^ :}
+   s\" {\"j\": {\"urn:b\": \"{1,2}\", \"urn:c\": {\"ends\": [7, 0, 2], \"keys\": \"{1,2}\"}, \"urn:a\": {\"keys\": \"{1,2}\", \"ends\": [6, 3, 2]}}}"
+   {: keys:str :}
+   [: >r keys st arena r> READ-MEMBERS ;] ARENA:WITH {: lists:^ all :}
+   lists 1 VEC:AT @ {: ms:^ :}
+   all 1 ST-SET-FANS {: es :}
+   s" a constant's object reads the keys its string would" T-LABEL
+   ms 0 VEC:AT MEMBER-KEYS @ ms 1 VEC:AT MEMBER-KEYS @ T$=
+   ms 2 VEC:AT MEMBER-KEYS @ ms 1 VEC:AT MEMBER-KEYS @ T$=
+   s" a constant's object keeps its fan, its members in any order" T-LABEL
+   es 0 ST-FAN {: r:n s:n o:n :}  r 6 T=  s 3 T=  o 2 T=
+   es 2 ST-FAN {: r2:n s2:n o2:n :}  r2 7 T=  s2 0 T=  o2 2 T=
+   s" a constant's string keeps no fan" T-LABEL
+   es 1 ST-FAN {: r3:n s3:n o3:n :}  r3 -1 T=  s3 -1 T=  o3 -1 T=
+   s" a set the keys text gives no fan has none" T-LABEL
+   all 0 ST-SET-FANS NULLABLE:SOME? TFALSE
+   s" a keys text that gives no fan has none" T-LABEL
+   s\" {\"j\": {\"urn:b\": \"{1,2}\"}}" {: plain:str :}
+   [: >r plain st arena r> READ-MEMBERS nip ;] ARENA:WITH
+   NULLABLE:SOME? TFALSE
+   s" a set after one with a fan has none where the text gives none" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"ends\": [1, 2, 3]}}, \"j\": {\"urn:b\": \"{2}\"}}"
+   {: after:str :}
+   [: >r after st arena r> READ-MEMBERS nip ;] ARENA:WITH {: one :}
+   one 0 ST-SET-FANS 0 ST-FAN {: r4:n s4:n o4:n :}  r4 1 T=  s4 2 T=  o4 3 T=
+   one 1 ST-SET-FANS NULLABLE:SOME? TFALSE
+   s" each set keeps its own fans" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"ends\": [1, 2, 3]}}, \"j\": {\"urn:b\": {\"keys\": \"{2}\", \"ends\": [4, 5, 6]}}}"
+   {: each:str :}
+   [: >r each st arena r> READ-MEMBERS nip ;] ARENA:WITH {: two :}
+   two 0 ST-SET-FANS 0 ST-FAN {: r5:n s5:n o5:n :}  r5 1 T=  s5 2 T=  o5 3 T=
+   two 1 ST-SET-FANS 0 ST-FAN {: r6:n s6:n o6:n :}  r6 4 T=  s6 5 T=  o6 6 T=
+   s" a constant's object lacking `keys` is rejected at its end" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"ends\": [1, 1, 1]}}}"
+   s" 1:35: expected a member `keys`, found `}`; add the member to the object"
+   arena ST-KEYS-REJECT
+   s" a constant's object lacking `ends` is rejected at its end" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\"}}}"
+   s" 1:31: expected a member `ends`, found `}`; add the member to the object"
+   arena ST-KEYS-REJECT
+   s" a constant's object member repeated is rejected" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"keys\": \"{2}\", \"ends\": [1, 1, 1]}}}"
+   s\" 1:33: expected each member once, found `\"keys\"`; remove the repeated member, keeping one"
+   arena ST-KEYS-REJECT
+   s" a constant's object has no other member" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"rows\": 1}}}"
+   s\" 1:33: expected `keys` or `ends`, found `\"rows\"`; remove the member: a constant's entry has no other"
+   arena ST-KEYS-REJECT
+   s" a constant's object's keys are checked as its string's" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{NULL}\", \"ends\": [1, 1, 1]}}}"
+   s\" 1:26: expected keys without NULL, found `\"{NULL}\"`; remove the NULL: a key set holds no NULL"
+   arena ST-KEYS-REJECT
+   s" a constant's `ends` are an array" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"ends\": 3}}}"
+   s" 1:41: expected an array of three whole numbers from 0, found `3`; write the constant's rows, distinct subjects and distinct objects as [r, s, o]"
+   arena ST-KEYS-REJECT
+   s" a constant's `ends` are whole numbers" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"ends\": [1, 1.5, 1]}}}"
+   s" 1:45: expected an array of three whole numbers from 0, found `1.5`; write the constant's rows, distinct subjects and distinct objects as [r, s, o]"
+   arena ST-KEYS-REJECT
+   s" a constant's `ends` are from 0" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"ends\": [1, -1, 1]}}}"
+   s" 1:45: expected an array of three whole numbers from 0, found `-1`; write the constant's rows, distinct subjects and distinct objects as [r, s, o]"
+   arena ST-KEYS-REJECT
+   s" a constant's `ends` fit a cell" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"ends\": [1, 9223372036854775808, 1]}}}"
+   s" 1:45: expected an array of three whole numbers from 0, found `9223372036854775808`; write the constant's rows, distinct subjects and distinct objects as [r, s, o]"
+   arena ST-KEYS-REJECT
+   s" a constant's `ends` are no fewer than three" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"ends\": [1, 1]}}}"
+   s" 1:46: expected an array of three whole numbers from 0, found `]`; write the constant's rows, distinct subjects and distinct objects as [r, s, o]"
+   arena ST-KEYS-REJECT
+   s" a constant's `ends` are no more than three" T-LABEL
+   s\" {\"k\": {\"urn:a\": {\"keys\": \"{1}\", \"ends\": [1, 1, 1, 1]}}}"
+   s" 1:51: expected an array of three whole numbers from 0, found `1`; write the constant's rows, distinct subjects and distinct objects as [r, s, o]"
+   arena ST-KEYS-REJECT ;
 
 \ Members the format does not name, out of order or repeated, each
 \ rejected at its key.
@@ -1190,6 +1291,7 @@ package SPARQL
    [: TEST-TERM-REJECTS ;] ARENA:WITH
    [: TEST-ESCAPED-TERMS ;] ARENA:WITH
    [: TEST-KEY-REJECTS ;] ARENA:WITH
+   [: TEST-KEY-FANS ;] ARENA:WITH
    [: TEST-MEMBER-REJECTS ;] ARENA:WITH
    [: TEST-CARRIES-REJECTS ;] ARENA:WITH ;
 

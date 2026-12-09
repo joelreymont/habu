@@ -597,9 +597,10 @@ private
 
 \ Pushes to params each parameter the statement reads, $1 first, then appends
 \ it with the CTEs and `lookup` joins it reads; no arena is taken from after.
-: EMIT-PLAN ( ^plan ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
+: EMIT-PLAN ( ^plan ^store ^VEC:vector<^VEC:vector<member>>
+   nullable<VEC:vector<nullable<VEC:vector<nullable<fan>>>>> ^VEC:vector<u8>
    ^VEC:vector<PG:parameter> -- )
-   {: plan:^ store:^ members:^ sql:^ params :}
+   {: plan:^ store:^ members:^ fans sql:^ params :}
    plan TREE {: state :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    state SYNTAX-NODES @ SEG-COUNT {: nodes:n :}
@@ -611,7 +612,7 @@ private
    al 0 [type] fit VEC:NEW plan PLAN-FITS !
    al 0 [type] u32 VEC:NEW plan PLAN-FIT-RECORDS !
    store plan PLAN-STORE ! al plan PLAN-AL !
-   members plan PLAN-MEMBERS !
+   members plan PLAN-MEMBERS !  fans plan PLAN-FANS !
    store STORE-LIMIT @ state BUILDING-CALLS CALL-SHARE
       plan PLAN-SHARE !
    al plan PLAN-SPARE REUSING-ALLOCATOR {: lasting:^ :}
@@ -684,13 +685,14 @@ private
 
 \ Answers -1, or past the arena's limit the token of the node whose compile
 \ ran.
-: EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
+: EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>>
+   nullable<VEC:vector<nullable<VEC:vector<nullable<fan>>>>> ^VEC:vector<u8>
    ^VEC:vector<PG:parameter> gating -- n )
-   {: state store:^ members:^ sql:^ params g:gating :}
+   {: state store:^ members:^ fans sql:^ params g:gating :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR [type] plan ALLOC:NEW {: plan:^ :}
    state plan PLAN-SYNTAX !  state SYNTAX-ROOT @ plan PLAN-NODE !
    g plan PLAN-GATING !
-   [: plan store members sql params EMIT-PLAN -1 ;]
+   [: plan store members fans sql params EMIT-PLAN -1 ;]
    [: state plan PLAN-NODE @ NODE-TOKEN@ ;] UNDER-LIMIT ;
 
 : INSTALL-EMIT ( -- )
@@ -705,9 +707,9 @@ INSTALL-EMIT
    {: state:^ store:^ keys:str sql:^ params scratch:n g:gating :}
    state SYNTAX-WORK @ {: work:^ :}
    state SYNTAX-FORK {: fork:^ :}
-   keys store state SYNTAX-ARENA @ work READ-MEMBERS {: members:^ :}
+   keys store state SYNTAX-ARENA @ work READ-MEMBERS {: members:^ fans :}
    work scratch ARENA:CUT
-   fork store members sql params g EMIT ;
+   fork store members fans sql params g EMIT ;
 
 \ EMIT-FORK; past the limit before there is a plan, the query's token.
 : COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8>

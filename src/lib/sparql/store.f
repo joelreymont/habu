@@ -170,10 +170,12 @@
 \ c a constant's text: an IRI, or the lexical form of a plain xsd:string
 \ literal (written `"x"` or `"x"^^xsd:string`), and a, a string, c's keys
 \ as PostgreSQL writes a one-dimensional array with lower bound 1, no
-\ element NULL; a language-tagged or otherwise typed literal is never
-\ listed, and a set the text leaves out lists no constant. A keys text not
-\ in this form, or naming a set `keys` does not declare, a set twice or a
-\ constant twice in one set, is rejected the same way.
+\ element NULL, or in its place `{"keys": a, "ends": [r, s, o]}`, which
+\ adds c's fan: its rows r, distinct subjects s and distinct objects o,
+\ whole numbers from 0; a language-tagged or otherwise typed literal is
+\ never listed, and a set the text leaves out lists no constant. A keys
+\ text not in this form, or naming a set `keys` does not declare, a set
+\ twice or a constant twice in one set, is rejected the same way.
 \ A SQL text is read for parameter references forward from its start in
 \ the states of PostgreSQL's lexer, scan.l, with standard_conforming_strings
 \ on, its default: an identifier, a letter, `_` or a byte past 127 then
@@ -185,8 +187,8 @@
 \ digits is one. A SQL text ends outside any quote or comment, since the
 \ statement goes on after it.
 \ STORAGE CLASS. CALLER-OWNED: the store lives in the arena READ-STORE is
-\ given, a keys text's members in the compile's; their spans lie there or
-\ borrow the text read, which outlives them.
+\ given, a keys text's members and their fans in the compile's; their spans
+\ lie there or borrow the text read, which outlives them.
 
 require src/lib/arena.f
 require src/lib/vector.f
@@ -216,6 +218,12 @@ ENUM holds
 
 \ What a shape's values are, fixed by its type and the literals it holds.
 ENUM class DERIVE eq none numbers strings booleans instants times ;ENUM
+
+STRUCTURE fan DERIVE addr
+   FIELD rows n
+   FIELD subjects n
+   FIELD objects n
+;STRUCTURE
 
 \ A key set member's name and the SQL array literal of its keys.
 STRUCTURE member DERIVE addr FIELD name str FIELD keys str ;STRUCTURE
@@ -471,6 +479,11 @@ STRUCTURE reading DERIVE addr
    FIELD items ^VEC:vector<shape-item>  \ until the shapes' `}`
    FIELD types ^VEC:vector<datatype>  \ a shape's `holds`, until its `]`
    FIELD sets ^VEC:vector<key-set>
+   \ A keys text set's members' fans in read order, in work, none until one
+   \ gives them; until the set's `}`.
+   FIELD fans nullable<VEC:vector<nullable<fan>>>
+   \ Each key set's fans by its index, none until a set gives them.
+   FIELD set-fans nullable<VEC:vector<nullable<VEC:vector<nullable<fan>>>>>
    FIELD ordered ^VEC:vector<str>
    FIELD parameterized ^VEC:vector<str>  \ the names `parameterized` lists
    FIELD parameterized-at ^VEC:vector<JSON:place>  \ each one's place
@@ -1521,24 +1534,82 @@ ENUM host-text column function type item ;ENUM
    s" remove the NULL: a key set holds no NULL"
    JSON:REJECT-PLACE ;
 
-: READ-CONSTANT ( JSON:reader ^reading ^VEC:vector<member> -- JSON:reader )
-   {: rd:^ read:^ :}
-   read VEC:PUSH {: m:^ :}
-   rd SAVED$ m MEMBER-NAME !
-   JSON:READ-NEXT drop
+: READ-ARRAY ( JSON:reader ^reading -- JSON:reader str ) {: rd:^ :}
    rd dup READING-ARENA @ TERM-STRING$ {: keys:str :}
    keys ARRAY? {: array:bool null:bool :}
    array 0= if JSON:READ-PLACE ARRAY-REJECT then
    null if JSON:READ-PLACE NULL-REJECT then
-   keys m MEMBER-KEYS ! ;
+   keys ;
 
-\ The members of the object the reader is on, in read order, exact, in work.
+: FAN-REJECT ( JSON:reader -- )
+   s" an array of three whole numbers from 0"
+   s" write the constant's rows, distinct subjects and distinct objects as [r, s, o]"
+   JSON:READ-REJECT ;
+
+: READ-FAN-COUNT ( JSON:reader -- JSON:reader n )
+   JSON:READ-NEXT drop READ-COUNT MATCH option
+     some OF dup 0< 0= if exit then drop ENDOF
+     none OF ENDOF
+   ;MATCH FAN-REJECT ;
+
+: READ-FAN ( JSON:reader ^fan -- JSON:reader ) {: e:^ :}
+   JSON:READ-TOKEN JSON:T-ARR <> if FAN-REJECT then
+   READ-FAN-COUNT e FAN-ROWS !  READ-FAN-COUNT e FAN-SUBJECTS !
+   READ-FAN-COUNT e FAN-OBJECTS !
+   JSON:READ-NEXT JSON:T-ARR-END <> if FAN-REJECT then ;
+
+: COUNTED-MEMBER ( JSON:reader ^reading ^member ^fan -- JSON:reader )
+   {: rd:^ m:^ e:^ :}
+   rd SCRATCH$ {: name:str :}
+   name s" keys" STR:= if
+      rd READING-SEEN 0 MARK  rd READ-ARRAY m MEMBER-KEYS ! exit
+   then
+   name s" ends" STR:= if rd READING-SEEN 1 MARK  e READ-FAN exit then
+   s" `keys` or `ends`"
+   s" remove the member: a constant's entry has no other" JSON:READ-REJECT ;
+
+\ A constant's `{"keys": a, "ends": [r, s, o]}`, read to its `}`, its fan
+\ in arena.
+: READ-COUNTED ( JSON:reader ^reading ^member -- JSON:reader ^fan )
+   {: rd:^ m:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR [type] fan ALLOC:NEW {: e:^ :}
+   0 rd READING-SEEN !
+   begin JSON:READ-NEXT JSON:T-KEY = while rd m e COUNTED-MEMBER repeat
+   rd READING-SEEN @ 0 s" a member `keys`" NEED
+   rd READING-SEEN @ 1 s" a member `ends`" NEED
+   e ;
+
+\ Puts e at place k of the reading's fans, made at the first with n places
+\ of none.
+: +FAN ( ^fan ^reading n n -- ) {: e:^ rd:^ k:n n:n :}
+   rd READING-FANS @ MATCH nullable
+      none OF
+         rd READING-WORK @ ARENA:ALLOCATOR n [type] nullable<fan> VEC:NEW
+         dup NULLABLE:SOME rd READING-FANS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH
+   k VEC:AT  e NULLABLE:SOME swap ! ;
+
+\ Reads a member of a set of n into read.
+: READ-CONSTANT ( JSON:reader ^reading ^VEC:vector<member> n -- JSON:reader )
+   {: rd:^ read:^ n:n :}
+   read VEC:PUSH {: m:^ :}
+   rd SAVED$ m MEMBER-NAME !
+   JSON:READ-NEXT JSON:T-OBJ = if
+      rd m READ-COUNTED  rd read VEC:COUNT 1- n +FAN exit
+   then
+   rd READ-ARRAY m MEMBER-KEYS ! ;
+
+\ The members of the object the reader is on, in read order, exact, in
+\ work, and their fans in the reading's.
 : READ-CONSTANTS ( JSON:reader ^reading -- JSON:reader ^VEC:vector<member> )
    {: rd:^ :}
    COUNT-MEMBERS {: n:n :}
    rd READING-WORK @ ARENA:ALLOCATOR 0 [type] member VEC:NEW {: read:^ :}
    read n VEC:RESERVE
-   begin JSON:READ-NEXT JSON:T-KEY = while rd read READ-CONSTANT repeat
+   NULLABLE:NONE rd READING-FANS !
+   begin JSON:READ-NEXT JSON:T-KEY = while rd read n READ-CONSTANT repeat
    read ;
 
 \ Rejects member k of the object the reader just read, text its span, at
@@ -1549,19 +1620,33 @@ ENUM host-text column function type item ;ENUM
    k 0 ?do JSON:READ-NEXT drop JSON:READ-NEXT drop JSON:READ-SKIP-VALUE loop
    JSON:READ-NEXT drop JSON:READ-PLACE REPEAT-REJECT ;
 
-\ Reads a set's members, rejecting the second of two equal names.
-: KEEP-VALUES
-   ( JSON:reader ^reading ^u8 -- JSON:reader ^VEC:vector<member> )
+\ The reading's fans in the places of the order, in arena.
+: KEEP-FANS ( ^reading ^VEC:vector<n> -- nullable<VEC:vector<nullable<fan>>> )
+   {: rd:^ order:^ :}
+   rd READING-FANS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: from:^ :}
+         rd READING-ARENA @ ARENA:ALLOCATOR order VEC:COUNT
+         [type] nullable<fan> VEC:NEW {: to:^ :}
+         order VEC:COUNT 0 ?do from order i VEC:AT @ VEC:AT @ to i VEC:AT ! loop
+         to NULLABLE:SOME
+      ENDOF
+   ;MATCH ;
+
+\ Reads a set's members and their fans, rejecting the second of two equal
+\ names.
+: KEEP-VALUES ( JSON:reader ^reading ^u8
+      -- JSON:reader ^VEC:vector<member> nullable<VEC:vector<nullable<fan>>> )
    {: rd:^ at:^u8 :}
    rd READ-CONSTANTS {: read:^ :}
    rd read ORDER-OF {: order:^ :}
    read order REPEAT-AT {: k:n :}
    k read VEC:COUNT < if at SPAN-FROM$ k REJECT-MEMBER then
-   rd read order KEEP-SORTED ;
+   rd read order KEEP-SORTED  rd order KEEP-FANS ;
 
 \ The text vector is made after the mark: an escaped member grows it.
-: READ-VALUES
-   ( JSON:reader ^reading -- JSON:reader ^VEC:vector<member> )
+: READ-VALUES ( JSON:reader ^reading
+      -- JSON:reader ^VEC:vector<member> nullable<VEC:vector<nullable<fan>>> )
    {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
       s" an object of constants and their keys"
@@ -1573,10 +1658,10 @@ ENUM host-text column function type item ;ENUM
    rd READING-WORK @ {: work :}
    work ARENA:MARK {: mark:n :}
    work ARENA:ALLOCATOR 0 [type] u8 VEC:NEW rd READING-TEXT !
-   rd at KEEP-VALUES {: kept:^ :}
+   rd at KEEP-VALUES {: kept:^ kept-fans :}
    work mark ARENA:CUT
    text rd READING-TEXT !
-   kept ;
+   kept kept-fans ;
 
 : READ-KEY-SET ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    rd SAVED$ {: name:str :}
@@ -3189,8 +3274,22 @@ private
    n 0 ?do none lists i VEC:AT ! loop
    lists none ;
 
+\ Puts set k's fans at its place in the reading's, made at the first with
+\ a place of none for each set.
+: +SET-FANS ( ^VEC:vector<nullable<fan>> ^reading n -- ) {: e:^ rd:^ k:n :}
+   rd READING-SET-FANS @ MATCH nullable
+      none OF
+         rd READING-ARENA @ ARENA:ALLOCATOR
+         rd READING-STORE @ STORE-KEYS @ VEC:COUNT
+         [type] nullable<VEC:vector<nullable<fan>>> VEC:NEW
+         dup NULLABLE:SOME rd READING-SET-FANS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH
+   k VEC:AT  e NULLABLE:SOME swap ! ;
+
 \ Reads the members of the set the current key names into its place, which
-\ holds none until a key names the set.
+\ holds none until a key names the set, and their fans into the reading's.
 : READ-LISTED ( JSON:reader ^reading ^VEC:vector<^VEC:vector<member>>
       ^VEC:vector<member> -- JSON:reader )
    {: rd:^ lists:^ none:^ :}
@@ -3199,7 +3298,11 @@ private
    k 0< if LISTED-REJECT then
    lists k VEC:AT @ none <> if JSON:READ-PLACE REPEAT-REJECT then
    JSON:READ-NEXT drop
-   rd READ-VALUES lists k VEC:AT ! ;
+   rd READ-VALUES {: got :} lists k VEC:AT !
+   got MATCH nullable
+      none OF ENDOF
+      some OF rd k +SET-FANS ENDOF
+   ;MATCH ;
 
 : READ-LISTS ( JSON:reader ^reading ^VEC:vector<^VEC:vector<member>>
       ^VEC:vector<member> -- )
@@ -3224,16 +3327,18 @@ private
    al [type] reading ALLOC:NEW {: rd:^ :}
    st rd READING-STORE !  arena rd READING-ARENA !  work rd READING-WORK !
    al 0 [type] u8 VEC:NEW rd READING-TEXT !
+   NULLABLE:NONE rd READING-SET-FANS !
    rd ;
 
-\ Each of the store's key sets' members, by its index, sorted by name:
-\ read from the keys text into arena, its scratch in work.
+\ Each key set's members by its index, sorted by name, then each set's fans
+\ by member place, none where the text gives none: in arena, scratch in work.
 : READ-MEMBERS ( str ^store ^ARENA:arena ^ARENA:arena
-   -- ^VEC:vector<^VEC:vector<member>> )
+   -- ^VEC:vector<^VEC:vector<member>>
+      nullable<VEC:vector<nullable<VEC:vector<nullable<fan>>>>> )
    {: text:str st:^ arena work :}
    st arena work NEW-LISTING {: rd:^ :}
    rd NEW-LISTS {: lists:^ none:^ :}
    [type] JSON:cursor [: text rd lists none LISTS-CURSOR ;] MEM:WITH-RECORD
-   lists ;
+   lists rd READING-SET-FANS @ ;
 
 ;package

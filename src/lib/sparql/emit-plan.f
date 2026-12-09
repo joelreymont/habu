@@ -808,6 +808,9 @@ STRUCTURE plan DERIVE addr
    FIELD store ^store
    \ Each key set's members, by its index in the store's.
    FIELD members ^VEC:vector<^VEC:vector<member>>
+   \ Their fans, by the set's index and the member's place, none where the
+   \ keys text gives none.
+   FIELD fans nullable<VEC:vector<nullable<VEC:vector<nullable<fan>>>>>
    FIELD share n  \ the bytes each value-building call's value may hold
    \ Parameter k's value: a term node, or the invert of its place in texted.
    FIELD arguments ^segs<n>
