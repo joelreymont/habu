@@ -9126,6 +9126,10 @@ XEDGES-MASK-INSTALL
    loop
    drop RES-FALSE ;
 
+\ Whether row var t occurs within one of the terms of row din or row rin.
+: TAIL-NAMED? ( n n n -- bool ) {: t:n din:n rin:n :}
+   t din dup ROW-TERMS TERMS-OCC?  t rin dup ROW-TERMS TERMS-OCC?  or ;
+
 \ Runs before CWIN-LIVE, while CWIN-DTERMS and CWIN-RTERMS count the window's
 \ terms: past them the unified rows hold the caller's cells.
 : QUOT-TAIL-REACH? ( n n bool -- bool ) {: q:n row:n own:bool :}
@@ -26439,9 +26443,12 @@ variable QTMP
      QUOT-RSEAL
      PATH-DEAD? XSET @ 0= and {: noret:bool :}
      BROW @ ROW-TERMS {: k:n :}
-     \ A literal whose base row's tail is not its own may replace the cells the
-     \ tail binds: it keeps none at or past its base's terms, however it grows.
-     noret  BROW @ BROW @ PAY CF-TOP CF.TM @ QUOT-TAIL-FREE?  or IF 0
+     BROW @ ROW-TAIL {: t:n :}
+     \ A literal whose base tail is not its own or is named by an input may replace the
+     \ cells the tail binds: it keeps none at or past its base's terms, however it grows.
+     BROW @ BROW @ PAY CF-TOP CF.TM @ QUOT-TAIL-FREE?
+     t ISROW IF  t BROW @ RBROW @ TAIL-NAMED? 0= and  THEN
+     noret or IF 0
      ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0  XMASK-BITS 0 XEDGE-NEW THEN {: below:n :}
      noret IF XMASK-ALL XMASK
      ELSE XEDGE-ROWS DCUR @ BROW @ 0 0 0  k  below XEDGE-NEW XEDGES THEN {: kept:n :}
@@ -27938,9 +27945,7 @@ EXPORT CHECKER-TAPE:K-IS
 \ its quotation q names the row's tail.
 : TICK-MASK ( n n n -- n ) {: row:n mask:n q:n :}
    row ROW-TAIL {: t:n :}
-   t ISROW IF
-      t q Q>DIN dup ROW-TERMS TERMS-OCC?  t q Q>RIN dup ROW-TERMS TERMS-OCC?  or
-   ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
+   t ISROW IF t q Q>DIN q Q>RIN TAIL-NAMED? ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
    XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
 
 \ What W's term q keeps on return: the inputs NORET.PASS returns in place, and

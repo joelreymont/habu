@@ -761,6 +761,12 @@ defer CS-RSD ( R n -- S n )
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    s" T28 CS-SOME-ROW {: g :} [: ;] [: g execute ;] CS-APPLY {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ A literal that runs an input naming its tail keeps nothing below, whatever it is handed:
+   \ its edge is fixed where it closes, as a ticked word's is.
+   s" T36 [: ;] swap [: CS-APPLY ;] execute {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T39 ( -- n ) [: ;] [: ;] swap [: CS-APPLY ;] execute {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ typed storage cannot hold a quotation that names a row, so one read from it
    \ leaves the cells under its window to the caller
    s" T24 ( -- n ) [: ;] CS-KEEP-RUN {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
