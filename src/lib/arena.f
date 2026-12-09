@@ -20,34 +20,34 @@
 \ chunk record start at 0, each later chunk's where the chunk before it ends,
 \ so a CUT below a span zeroes or unmaps what it handed out.
 \ Every byte above the top in the newest chunk is zero. The list holds spans:
-\ free bytes below the top and at or above the floor, in any chunk of the chain,
-\ two cells or more and zero but for the first two, which hold the next span and
-\ the span's size. A chunk's tail and a moved block's old bytes go on it. The
-\ list is one list per size class, each newest first: class k holds the spans of
-\ 2^k bytes up to 2^(k+1). A request of n bytes the newest chunk has no room for
-\ takes the first span of n's class when that holds n, else the first of the
-\ lowest class above n's that has one, which holds n whatever its size. No list
-\ is walked: equal blocks leave a tail a chunk, all of their class and too small,
-\ so a walk would cost each growth every chunk before it. It is taken from the
-\ span's start, and the rest goes on its own class when it is two cells or more;
-\ MARK, CUT, RESET and RELEASE empty every class. A child is an arena with a
-\ chain of its own, linked to its parent only to end with it and to count in its
-\ PEAK: PEAK is the most bytes the arena, its blocks alone and its children have
-\ mapped at once. LIMIT! sets the most those may map at once: a mapping that
-\ would pass the limit of the arena or of one above it is not made, and the
-\ request throws E-LIMIT. CUT leaves children; it unmaps each block alone born
-\ at or above its mark and each chunk whose positions start at or above it, and
-\ zeroes the bytes above the mark in the chunk left newest. RESET is a CUT to
-\ the start that ends every child too. RELEASE ends every child and gives back
-\ every mapping. No lock: one task uses an arena at a time. A handle used after
-\ RELEASE is undefined.
+\ free bytes below the top, in any chunk of the chain, two cells or more and zero
+\ but for the first two, which hold the next span and the span's size. A chunk's
+\ tail and a moved block's old bytes go on it. The list is one list per size
+\ class, each newest first: class k holds the spans of 2^k bytes up to 2^(k+1).
+\ A request of n bytes, but an action's, takes before the top the first span of
+\ n's class when that holds n, else the first of the lowest class above n's that
+\ has one, which holds n whatever its size. No list is walked: equal blocks
+\ leave a tail a chunk, all of their class and too small, so a walk would cost
+\ each growth every chunk before it. It is taken from the span's start, and the
+\ rest goes on its own class when it is two cells or more. CUT, RESET and
+\ RELEASE empty every class; a block a span below a CUT's mark held stays,
+\ unlisted, until a CUT below it. A child is an arena with a chain of its own,
+\ linked to its parent only to end with it and to count in its PEAK: PEAK is the
+\ most bytes the arena, its blocks alone and its children have mapped at once.
+\ LIMIT! sets the most those may map at once: a mapping that would pass the
+\ limit of the arena or of one above it is not made, and the request throws
+\ E-LIMIT. CUT leaves children; it unmaps each block alone born at or above its
+\ mark and each chunk whose positions start at or above it, and zeroes the bytes
+\ above the mark in the chunk left newest. RESET is a CUT to the start that ends
+\ every child too. RELEASE ends every child and gives back every mapping. No
+\ lock: one task uses an arena at a time. A handle used after RELEASE is
+\ undefined.
 \ The arena's allocator frees without a size: its free unmaps a block alone and
 \ leaves any other. Its resize grows a block alone within its mapping while
 \ that has room, else maps the new size, copies and unmaps the old mapping; the
 \ block keeps its record, so it keeps its birth: a CUT to a mark taken after it
 \ was made keeps it however it moved since. It zeroes and lists a moved block's
-\ old bytes when they lie at or above the floor, else leaves them until a CUT,
-\ RESET or RELEASE.
+\ old bytes.
 \ STORAGE CLASS. CALLER-OWNED: the caller releases each arena NEW makes.
 
 require src/lib/error.f
@@ -69,7 +69,7 @@ public
 private
 
 \ A release action and the allocation it receives, newest first; `born` is the
-\ floor at its bump, below every later MARK even when a span held its bytes.
+\ floor at its bump, which moves the top, so every later MARK is above it.
 STRUCTURE action DERIVE addr
    FIELD next nullable<action>
    FIELD born n
@@ -167,10 +167,6 @@ CAST: >HEAD ( ^u8 -- ^nullable<free-span> )
 
 
 : ALONE? ( ^u8 -- bool ) PTR>N LARGEST 1- and 0= ;
-
-
-: CHUNK-OF ( ^u8 -- ^chunk )
-   dup PTR>N LARGEST 1- and - >CHUNK ;
 
 
 \ The address of position `n` in the newest chunk.
@@ -280,8 +276,8 @@ CAST: >HEAD ( ^u8 -- ^nullable<free-span> )
    loop NULLABLE:NONE ;
 
 
-\ Empties every class. After a MARK its spans' bytes lie below the floor until
-\ a CUT below them zeroes or unmaps them; a CUT zeroes or unmaps them itself.
+\ Empties every class at a CUT, which zeroes or unmaps the spans above its mark
+\ and leaves those below it to a CUT below them.
 : CLEAR-SPANS ( ^arena -- )
    {: a:^ :}
    a ARENA-LISTED @ 0= if exit then
@@ -294,7 +290,6 @@ public
 \ leaves the top at or above it.
 : MARK ( ^arena -- n )
    {: a:^ :}
-   a CLEAR-SPANS
    a ARENA-TOP @ dup a ARENA-FLOOR ! ;
 
 
@@ -343,20 +338,25 @@ private
    p ;
 
 
-\ `bytes`, a positive cell multiple, at the top, from a span or alone.
-: BUMP ( ^arena n -- ^u8 )
+\ `bytes`, a positive cell multiple, at the top or alone.
+: TOP-BUMP ( ^arena n -- ^u8 )
    {: a:^ bytes:n :}
    a ROOM bytes < if
-      a bytes FROM-SPANS MATCH nullable
-         none OF ENDOF
-         some OF exit ENDOF
-      ;MATCH
       bytes ALONE-FROM <  a ROOM LONE-BYTES <  or if a GROW then
       bytes ALONE-FROM >=  a ROOM bytes <  or if a bytes ALONE exit then
    then
    a ARENA-TOP @ {: at:n :}
    at bytes + a ARENA-TOP !
    a at ADDRESS ;
+
+
+\ `bytes`, a positive cell multiple, from a span, else at the top or alone.
+: BUMP ( ^arena n -- ^u8 )
+   {: a:^ bytes:n :}
+   a bytes FROM-SPANS MATCH nullable
+      none OF a bytes TOP-BUMP ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
 
 : ACT ( ^action -- )
@@ -641,15 +641,6 @@ private
    a ARENA-TOP ! ;
 
 
-\ True when chain block `block`'s position is at or above the floor, where a
-\ span may hold its bytes.
-: SINCE-FLOOR? ( ^arena ^u8 -- bool )
-   {: a:^ block:^ :}
-   block CHUNK-OF {: c:^chunk :}
-   block c BYTE-VIEW CHUNK-BYTES + - c CHUNK-BASE @ +
-   a ARENA-FLOOR @ >= ;
-
-
 \ Zeroes the `n` bytes at `p` and lists them.
 : RECLAIM ( ^arena ^u8 n -- )
    {: a:^ p:^ n:n :}
@@ -668,10 +659,9 @@ private
    then
    more 0 <= if block exit then
    block ALONE? if a a block RECORD-OF old oe more + REGROW-LONE exit then
-   a block SINCE-FLOOR? {: freed:bool :}
    a oe more + BUMP {: moved:^ :}
    block moved old BYTE-COPY
-   freed if a block oe RECLAIM then
+   a block oe RECLAIM
    moved ;
 
 : SELF-FREE ( ^u8 ^u8 -- )
@@ -742,7 +732,7 @@ public
 : ALLOC-DISPOSE ( ^arena n [ ^u8 -- ] -- ^u8 n )
    {: a:^ len:n run :}
    len EXTENT {: bytes:n :}
-   a bytes ACTION-BYTES + BUMP {: p:^ :}
+   a bytes ACTION-BYTES + TOP-BUMP {: p:^ :}
    p bytes + >ACTION {: act:^ :}
    p act ACTION-ALLOC !
    a ARENA-FLOOR @ act ACTION-BORN !

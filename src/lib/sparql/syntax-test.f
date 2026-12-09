@@ -2724,7 +2724,7 @@ PROGRESS
    [: 2000 swap MAPPED-PARSE ;] ARENA:WITH {: rc:n peak:n :}
    rc E-QUERY T=
    E-QUERY REASON:TEXT$
-   s\" 1:6268: expected a query that compiles in at most 1 MiB, found `<../x235>`; split the query, or shorten its BASE and prefixes\n1 | ...<../x231> <../x232> <../x233> <../x234> <../x235> <../x236> <../x237> <../x238> ...\n                                               ^"
+   s\" 1:6388: expected a query that compiles in at most 1 MiB, found `<../x247>`; split the query, or shorten its BASE and prefixes\n1 | ...<../x243> <../x244> <../x245> <../x246> <../x247> <../x248> <../x249> <../x250> ...\n                                               ^"
       T$=
    peak MOST-MAPPED 65536 + <= TTRUE
    s" and one of the same length on a short base parses" T-LABEL

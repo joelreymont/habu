@@ -28,30 +28,35 @@
 \ or that leaves mapped a chunk or block alone its RELEASE, a parent's RELEASE
 \ or a CUT gives back, or unmaps a block alone born below a CUT's mark, moved
 \ since or not; or that moves a block alone its mapping has room to grow in,
-\ leaves mapped one it moved or freed, or unmaps a freed one again; or that maps
-\ more while a chunk's tail or a moved block's old bytes, in any chunk at or
-\ above the floor and first in their class, hold a request, serves only one of
-\ two spans, serves from a span a CUT ended, lists a rest under two cells or
-\ anywhere but past the bytes taken, maps more while only a class above a
-\ request's holds it, serves a rest other than first in its class, walks a
-\ class past a first span too small, lists the old bytes of a block that moved
-\ after a MARK above it, hands a span's bytes out not zeroed, leaves them
-\ written past a CUT to a mark taken before them or runs an action they hold at
-\ a CUT to a MARK taken after it; or whose child takes bytes of its parent or
-\ maps more than its first chunk while its blocks fit in it; or that maps past
-\ its limit or its parent's, or is unusable after; or whose parent
-\ maps more for children it opens and releases one at a time than one first
-\ chunk; or that maps a chunk or a block alone off a multiple of LARGEST; or
-\ that, in random op lists checked against MODEL, changes a live block's bytes,
-\ a child's included across its parent's CUT, hands out or grows one with bytes
-\ not zeroed, not cell-aligned or shared with another live block, runs an action
-\ twice, before the CUT, RESET or RELEASE that ends it or out of order, lets
-\ NEW-IN move its parent's position, or whose PEAK falls, stays below the bytes
-\ its blocks hold or passes the most the chunk rule lets its pieces and open
-\ arenas map.
+\ leaves mapped one it moved or freed, or unmaps a freed one again; or that
+\ bumps the top while a chunk's tail or a moved block's old bytes, in any chunk,
+\ a MARK above them or not, and first in their class, hold a request, serves
+\ only one of two spans, serves from a span a CUT ended, lists a rest under two
+\ cells or anywhere but past the bytes taken, maps more while only a class above
+\ a request's holds it, serves a rest other than first in its class, walks a
+\ class past a first span too small, hands a span's bytes out not zeroed, leaves
+\ them written past a CUT to a mark taken before them or runs an action
+\ registered while one is listed at a CUT to a MARK taken after it; or whose
+\ child takes bytes of its parent or maps more than its first chunk while its
+\ blocks fit in it; or that maps past its limit or its parent's, or is unusable
+\ after; or whose parent maps more for children it opens and releases one at a
+\ time than one first chunk; or that maps a chunk or a block alone off a
+\ multiple of LARGEST; or that, in random op lists checked against MODEL,
+\ changes a live block's bytes, a child's included across its parent's CUT,
+\ hands out or grows one with bytes not zeroed, not cell-aligned or shared with
+\ another live block, leaves a moved block's old bytes unlisted, takes top bytes
+\ while those of a move are listed in a class above the request's, runs an
+\ action twice, before the CUT, RESET or RELEASE that ends it or out of order,
+\ lets NEW-IN move its parent's position, or whose PEAK falls, stays below the
+\ bytes its blocks hold or passes the most the chunk rule lets its pieces and
+\ open arenas map.
 \ MODEL stamps each block, old copy, action, child and mark it makes with a
 \ clock, so a CUT to a mark drops from the model what the mark's arena gained
 \ after the mark's stamp; a RESET or RELEASE drops all of it and its children.
+\ It knows a chain block's old bytes listed from its move until a request takes
+\ any of them or a CUT, RESET or RELEASE empties the classes; the first span of
+\ a class above a request's holds it whatever its size, so while it knows one
+\ there, a span serves the request and the position does not move.
 \ An arena maps at most twice its pieces' stuck bytes + pieces × (RECORD + 2 ×
 \ ALONE-RECORD) + LARGEST + RECORD + HEAD: a block alone of b bytes maps at
 \ most 2b, a granule being at most twice ALONE-FROM, and bumps an
@@ -789,24 +794,16 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 22c. An action whose bytes a span held outlives a CUT to a MARK taken after
-\ it and runs at RELEASE; a MARK empties the list.
-: SPAN-ACTION ( -- )
-   s" span action" T-LABEL
-   0 ORDER !
+\ 22c. A growth's tail listed before a MARK serves a request after it, though
+\ the newest chunk has room.
+: MARK-KEEPS ( -- )
+   s" mark keeps" T-LABEL
    ARENA:NEW {: a:^ :}
-   a a FIRST-ROOM 1000 - ARENA:ALLOC 2drop
-   SECOND-CHUNK RECORD - 2008 - 2 / {: half:n :}
-   a 2000 ARENA:ALLOC 2drop  a half ARENA:ALLOC 2drop  a half ARENA:ALLOC 2drop
-   a 1 TAGGED
-   a ARENA:PEAK FIRST SECOND-CHUNK + T=
-   a ARENA:MARK {: mark:n :}
-   a 16 ARENA:ALLOC drop {: s:^ :}
-   a mark ARENA:CUT
-   s MAPPED:LIVE? TFALSE
-   ORDER @ 0 T=
-   a ARENA:RELEASE
-   ORDER @ 1 T= ;
+   a a FIRST-ROOM 1000 - ARENA:ALLOC + {: tail:^ :}
+   a 2000 ARENA:ALLOC 2drop
+   a ARENA:MARK drop
+   a 1000 ARENA:ALLOC drop tail = TTRUE
+   a ARENA:RELEASE ;
 
 
 \ 22d. Two moved blocks' old bytes both serve requests, zeroed, before the
@@ -857,21 +854,20 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 22f. A block made below a MARK that moves after it lists nothing: its old
-\ bytes stay as they were and a request past the newest chunk maps more.
-: FLOOR-KEEPS ( -- )
-   s" floor keeps" T-LABEL
+\ 22f. A block made below a MARK that moves after it lists its old bytes: a
+\ request of their size takes them, zeroed.
+: FLOOR-LISTS ( -- )
+   s" floor lists" T-LABEL
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
    al 1000 ALLOC:BYTES drop {: block:^ :}
    block 1000 >str FILL-FF
    a 8 ARENA:ALLOC 2drop
-   a ARENA:MARK {: mark:n :}
+   a ARENA:MARK drop
    al block 1000 2000 ALLOC:RESIZE 2drop
-   a FIRST RECORD - mark - 2000 - ARENA:ALLOC 2drop
-   a 1000 ARENA:ALLOC drop block <> TTRUE
-   block 1000 >str ALL-FF? TTRUE
-   a ARENA:PEAK FIRST SECOND-CHUNK + T=
+   a 1000 ARENA:ALLOC {: q:^ qn:n :}
+   q block = TTRUE
+   q qn >str ZEROED? TTRUE
    a ARENA:RELEASE ;
 
 
@@ -961,15 +957,32 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a 8 ARENA:ALLOC 2drop
    al 600 ALLOC:BYTES drop {: head:^ :}
    a 8 ARENA:ALLOC 2drop
-   al large 3000 4000 ALLOC:RESIZE 2drop
    al held 1000 2000 ALLOC:RESIZE 2drop
    al head 600 1200 ALLOC:RESIZE 2drop
+   al large 3000 4000 ALLOC:RESIZE 2drop
    a fill ARENA:ALLOC 2drop
    a 800 ARENA:ALLOC drop large = TTRUE
    a 600 ARENA:ALLOC drop head = TTRUE
    a 1000 ARENA:ALLOC drop held = TTRUE
    a ARENA:PEAK FIRST T=
    a ARENA:RELEASE ;
+
+
+\ 22k. An action registered between two MARKs, nothing else allocated between
+\ them and a growth's tail listed, runs at no CUT to the second.
+: ACTION-BIRTH ( -- )
+   s" action birth" T-LABEL
+   0 ORDER !
+   ARENA:NEW {: a:^ :}
+   a a FIRST-ROOM 1000 - ARENA:ALLOC 2drop
+   a 2000 ARENA:ALLOC 2drop
+   a ARENA:MARK drop
+   a 1 TAGGED
+   a ARENA:MARK {: mark:n :}
+   a mark ARENA:CUT
+   ORDER @ 0 T=
+   a ARENA:RELEASE
+   ORDER @ 1 T= ;
 
 
 \ The bytes `a` maps: the rise of PEAK as a held block alone of PEAK bytes
@@ -1109,6 +1122,13 @@ STRUCTURE saved DERIVE addr
    FIELD born n
 ;STRUCTURE
 
+\ A chain block's old bytes its move listed in arena `owner`.
+STRUCTURE freed DERIVE addr
+   FIELD base ^u8
+   FIELD len n
+   FIELD owner n
+;STRUCTURE
+
 0 constant K-BLOCK
 1 constant K-COPY
 2 constant K-ACTION
@@ -1117,6 +1137,7 @@ STRUCTURE saved DERIVE addr
 8 constant NODE-CAP
 256 constant PIECE-CAP
 64 constant SAVE-CAP
+64 constant FREED-CAP              \ old bytes of moves past it go unknown
 100 constant GO-ON                 \ a case's op list goes on with odds 99 in 100
 500 constant PROPERTY-CASES
 TYPED-VARIABLE PROPERTY-RUN PROP:config
@@ -1124,11 +1145,13 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
 NODE-CAP TYPED-BUFFER NODES node
 PIECE-CAP TYPED-BUFFER PIECES piece
 SAVE-CAP TYPED-BUFFER SAVES saved
+FREED-CAP TYPED-BUFFER FREED freed
 PIECE-CAP TYPED-BUFFER RAN-IDS n   \ the ids the actions saw, in run order
 PIECE-CAP TYPED-BUFFER WANT-IDS n  \ the ids the model expects, in order
 
 variable PIECE-N
 variable SAVE-N
+variable FREED-N
 variable RAN-N
 variable WANT-N
 variable CLOCK
@@ -1284,6 +1307,23 @@ variable HEAD                      \ an empty arena's position: its record's byt
    repeat drop ;
 
 
+: DROP-FREED ( n -- )
+   {: j:n :}
+   -1 FREED-N +!
+   FREED-N @ FREED BYTE-VIEW j FREED BYTE-VIEW
+   FREED-BYTES BYTE-COPY ;
+
+: DROP-FREED-IF ( [ ^freed -- bool ] -- )
+   {: test :}
+   0 begin dup FREED-N @ < while
+      dup FREED test execute if dup DROP-FREED else 1+ then
+   repeat drop ;
+
+: FREED-OF? ( ^freed n -- bool )
+   {: r:^ k:n :}
+   r FREED-OWNER @ k = ;
+
+
 : WANT ( n -- )
    WANT-N @ dup PIECE-CAP < if WANT-IDS ! else 2drop then
    1 WANT-N +! ;
@@ -1310,7 +1350,8 @@ variable HEAD                      \ an empty arena's position: its record's byt
       dup PIECES PIECE-FILL @ WANT DROP-PIECE
    repeat drop
    [: k c AFTER? ;] DROP-IF
-   k c DROP-SAVES ;
+   k c DROP-SAVES
+   [: k FREED-OF? ;] DROP-FREED-IF ;
 
 
 : OPEN-NODE ( ^ARENA:arena n n -- )
@@ -1344,11 +1385,14 @@ variable HEAD                      \ an empty arena's position: its record's byt
    low low PROP:RND% + MOST-SIZE min ;
 
 
-\ True when the `len` bytes at `p` and piece `r`'s share a byte.
+\ True when the `len` bytes at `p` and the `blen` at `b` share a byte.
+: SHARE? ( ^u8 n ^u8 n -- bool )
+   {: p:^ len:n b:^ blen:n :}
+   p b blen + <  b p len + < and ;
+
 : OVERLAPS? ( ^u8 n ^piece -- bool )
    {: p:^ len:n r:^ :}
-   r PIECE-BASE @ {: b:^ :}
-   p b r PIECE-LEN @ + <  b p len + < and ;
+   p len r PIECE-BASE @ r PIECE-LEN @ SHARE? ;
 
 \ A block or an action's block, which the arena must keep apart.
 : LIVE? ( ^piece -- bool )
@@ -1371,6 +1415,57 @@ variable HEAD                      \ an empty arena's position: its record's byt
    loop ;
 
 
+: CLASS ( n -- n ) leading-zeros 63 swap - ;
+: CHAINED? ( ^u8 -- bool ) PTR>N LARGEST mod 0<> ;
+
+: SHARES? ( ^freed ^u8 n -- bool )
+   {: r:^ p:^ len:n :}
+   p len r FREED-BASE @ r FREED-LEN @ SHARE? ;
+
+\ Forgets the known spans the `len` bytes handed out at `p` take from.
+: TAKEN ( ^u8 n -- )
+   {: p:^ len:n :}
+   [: p len SHARES? ;] DROP-FREED-IF ;
+
+\ Knows the `len` bytes chain block `p` left in arena k listed when they are
+\ two cells or more.
+: FREE-OLD ( ^u8 n n -- )
+   {: p:^ len:n k:n :}
+   len LISTED <  FREED-N @ FREED-CAP = or if exit then
+   FREED-N @ FREED {: r:^freed :}
+   p r FREED-BASE !  len r FREED-LEN !  k r FREED-OWNER !
+   1 FREED-N +! ;
+
+: ABOVE? ( ^freed n n -- bool )
+   {: r:^ k:n bytes:n :}
+   r FREED-OWNER @ k =  r FREED-LEN @ CLASS bytes CLASS > and ;
+
+\ True when arena k lists a known span in a class above `bytes`'s.
+: SERVED? ( n n -- bool )
+   {: k:n bytes:n :}
+   FREED-N @ 0 ?do
+      i FREED k bytes ABOVE? if true unloop exit then
+   loop false ;
+
+\ Arena k's position when SERVED?, else -1: a MARK sets the floor a shrink at
+\ the top stops at, so it is taken only then.
+: TOP-IF ( n n -- n )
+   {: k:n bytes:n :}
+   k bytes SERVED? if k HANDLE ARENA:MARK else -1 then ;
+
+: TOP-STILL ( n n -- )
+   {: k:n at:n :}
+   at 0< if exit then
+   k HANDLE ARENA:MARK at s" top moved while a known span held the request"
+   PROP:AGREE ;
+
+\ True when the `len` bytes a move left at `p` are zero past the cells that
+\ list them.
+: LEFT-LISTED? ( ^u8 n -- bool )
+   {: p:^ len:n :}
+   p LISTED + len LISTED - 0 max 0 HOLDS? ;
+
+
 : ADD-BLOCK ( ^u8 n n -- )
    {: p:^ len:n k:n :}
    NEW-TAG {: tag:u8 :}
@@ -1382,10 +1477,13 @@ variable HEAD                      \ an empty arena's position: its record's byt
    IN-USE {: k:n :}
    DRAW-SIZE {: want:n :}
    s" alloc" SAY k SAY-N want SAY-N SAID
+   k want EXTENT TOP-IF {: at:n :}
    k HANDLE want ARENA:ALLOC {: p:^ len:n :}
+   k at TOP-STILL
    len want s" ALLOC length" PROP:AGREE
    p len 0 HOLDS? 0= if s" ALLOC bytes not zero" PROP:FAIL then
    p len -1 CHECK-PLACED
+   p want EXTENT TAKEN
    p len k ADD-BLOCK ;
 
 
@@ -1420,10 +1518,21 @@ variable HEAD                      \ an empty arena's position: its record's byt
    r PIECE-BASE @ r PIECE-LEN @ {: p:^ old:n :}
    DRAW-SIZE {: new:n :}
    s" resize" SAY k SAY-N old SAY-N new SAY-N SAID
+   p CHAINED?  new EXTENT old EXTENT > and if k new EXTENT TOP-IF else -1 then
+   {: at:n :}
    k HANDLE ARENA:ALLOCATOR p old new ALLOC:RESIZE {: q:^ len:n :}
    len new s" resize length" PROP:AGREE
    q old new r PIECE-FILL @ RESIZED? 0= if s" resize bytes" PROP:FAIL then
    q len j CHECK-PLACED
+   \ A chain block moves by a request; one grown in place moves the position.
+   q p <>  p CHAINED? and if
+      k at TOP-STILL
+      p old EXTENT LEFT-LISTED? 0= if
+         s" moved block's old bytes not listed" PROP:FAIL
+      then
+      q new EXTENT TAKEN
+      p old EXTENT k FREE-OLD
+   then
    \ Old bytes count until a CUT below the old stamp, moved or grown in place,
    \ though a span may hand them out again or a block alone's be unmapped.
    new old > if p r PIECE-MOST @ 0 K-COPY k r PIECE-BORN @ ADD-PIECE then
@@ -1600,7 +1709,7 @@ variable HEAD                      \ an empty arena's position: its record's byt
    CHECK-PEAK ;
 
 : START-WALK ( -- )
-   0 PIECE-N !  0 SAVE-N !  0 RAN-N !  0 WANT-N !  0 CLOCK !
+   0 PIECE-N !  0 SAVE-N !  0 FREED-N !  0 RAN-N !  0 WANT-N !  0 CLOCK !
    0 LAST-PEAK !  0 BOUND !  0 NEXT-ID !  0 NEXT-TAG !
    NODE-CAP 0 ?do i CLOSE-NODE loop
    ARENA:NEW 0 -1 OPEN-NODE ;
@@ -1640,8 +1749,9 @@ public
    EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
    PEAKS FILLS LIMITS KID-LIMIT GROWTH ALONE GROWN-HOLDS CUT-CHUNKS
    RESIZE-CHUNK GIVEN-BACK
-   KID-INSIDE KID-TURNS CUT-UNMAPS SPAN-REUSE SPAN-ACTION SPANS-LISTED SPAN-OLDER
-   FLOOR-KEEPS CUT-CLEARS SPAN-CARVES SPAN-CLASSES SPAN-FITS LONE-GROWS
+   KID-INSIDE KID-TURNS CUT-UNMAPS SPAN-REUSE MARK-KEEPS SPANS-LISTED
+   SPAN-OLDER FLOOR-LISTS CUT-CLEARS SPAN-CARVES SPAN-CLASSES SPAN-FITS
+   ACTION-BIRTH LONE-GROWS
    LONE-MOVES LONE-FREES LONE-CROSSES ALIGNED-MAPS MODEL T-REPORT ;
 
 RUN
