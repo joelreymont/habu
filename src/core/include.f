@@ -2446,10 +2446,11 @@ private
    $20 a 1 + c! ;
 
 \ The loop LOAD-UNIT runs a loaded file's bytes through; USE-INTERPRETER swaps it.
-defer INCLUDE-INTERPRET ( str n n -- nominal )
+TYPED-VARIABLE INTERPRET-XT [ str n n -- nominal ]
+: INCLUDE-INTERPRET ( str n n -- ) INTERPRET-XT @ execute ;
 
 \ Once the seal is set a file is read by `evaluate-range`, which reads the seal,
-\ whatever INCLUDE-INTERPRET holds.
+\ whatever INTERPRET-XT holds.
 : POLICY-SEALED? ( -- bool )
    data-base POLICY-NDICT-CELL + @ 0<> ;
 
@@ -2497,12 +2498,12 @@ EXPORT CHECK:SPLIT-STR-FILE?
    split CHECKER-SPLIT-STR !
    rc 0 <> if rc throw then ;
 
-: INTERPRET-INSTALL ( -- ) [: evaluate-range ;] is INCLUDE-INTERPRET ;
+: INTERPRET-INSTALL ( -- ) [: evaluate-range ;] INTERPRET-XT ! ;
 INTERPRET-INSTALL
 
 public
 
-: USE-INTERPRETER ( [ str n n -- nominal ] -- ) is INCLUDE-INTERPRET ;
+: USE-INTERPRETER ( [ str n n -- nominal ] -- ) INTERPRET-XT ! ;
 
 private
 
