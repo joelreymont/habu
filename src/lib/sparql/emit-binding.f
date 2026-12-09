@@ -59,10 +59,12 @@ private
 
 : NEGATED? ( ^syntax n -- bool ) OP-NEGATED-SET OP? ;
 
-\ Rejects the query when n more reads pass a statement's bound on reads.
+\ Where n more reads pass a statement's bound on reads, throws E-READS in a
+\ gated compile and rejects the query in an ungated one.
 : CHECK-READS ( ^plan n -- )
    {: plan more:n :}
    plan PLAN-READS @ more + MOST > if
+      plan PLAN-GATING @ GATING-GATED GATING-EQ if E-READS throw then
       plan MOST-TEXT TOO-MANY
    then ;
 

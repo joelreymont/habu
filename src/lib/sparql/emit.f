@@ -650,10 +650,11 @@ private
 \ Answers -1, or past the arena's limit the token of the node whose compile
 \ ran.
 : EMIT ( ^syntax ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
-   ^VEC:vector<PG:parameter> -- n )
-   {: state store:^ members:^ sql:^ params :}
+   ^VEC:vector<PG:parameter> gating -- n )
+   {: state store:^ members:^ sql:^ params g:gating :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR [type] plan ALLOC:NEW {: plan:^ :}
    state plan PLAN-SYNTAX !  state SYNTAX-ROOT @ plan PLAN-NODE !
+   g plan PLAN-GATING !
    [: plan store members sql params EMIT-PLAN -1 ;]
    [: state plan PLAN-NODE @ NODE-TOKEN@ ;] UNDER-LIMIT ;
 
@@ -662,22 +663,23 @@ private
 
 INSTALL-EMIT
 
-\ Emits a fork of the query on the store and the members the keys text
-\ lists, read with the scratch cut back to its mark before the emit.
+\ Emits a fork of the query in the compile state on the store and the
+\ members the keys text lists, read with the scratch cut back to its mark
+\ before the emit.
 : EMIT-FORK ( ^syntax ^store str ^VEC:vector<u8>
-      ^VEC:vector<PG:parameter> n -- n )
-   {: state:^ store:^ keys:str sql:^ params scratch:n :}
+      ^VEC:vector<PG:parameter> n gating -- n )
+   {: state:^ store:^ keys:str sql:^ params scratch:n g:gating :}
    state SYNTAX-WORK @ {: work:^ :}
    state SYNTAX-FORK {: fork:^ :}
    keys store state SYNTAX-ARENA @ work READ-MEMBERS {: members:^ :}
    work scratch ARENA:CUT
-   fork store members sql params EMIT ;
+   fork store members sql params g EMIT ;
 
 \ EMIT-FORK; past the limit before there is a plan, the query's token.
 : COMPILE-FORK ( ^syntax ^store str ^VEC:vector<u8>
-      ^VEC:vector<PG:parameter> n -- n )
-   {: state:^ store:^ keys:str sql:^ params scratch:n :}
-   [: state store keys sql params scratch EMIT-FORK ;]
+      ^VEC:vector<PG:parameter> n gating -- n )
+   {: state:^ store:^ keys:str sql:^ params scratch:n g:gating :}
+   [: state store keys sql params scratch g EMIT-FORK ;]
    [: state state SYNTAX-ROOT @ NODE-TOKEN@ ;] UNDER-LIMIT ;
 
 \ Rejects the query, its compile past MOST-MAPPED, at decoded offset n's token.
@@ -697,6 +699,21 @@ INSTALL-EMIT
       ;MATCH
    loop  params had VEC:RESIZE ;
 
+\ COMPILE-FORK gated; where its reads pass MOST, the compile cut back to the
+\ marks, sql and params to what they had, COMPILE-FORK ungated, its result
+\ final: a gate only optimizes a query that fits without it.
+: GATED-FORK ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
+      n n n n -- n )
+   {: state:^ store:^ keys:str sql:^ params scratch:n at:n sql-had:n
+      params-had:n :}
+   [: state store keys sql params scratch GATING-GATED COMPILE-FORK ;] catch
+   {: rc:n :}
+   rc 0= if exit then
+   drop rc E-READS <> if rc throw then
+   state SYNTAX-WORK @ scratch ARENA:CUT  state SYNTAX-ARENA @ at ARENA:CUT
+   sql sql-had VEC:RESIZE  params params-had CUT-PARAMETERS
+   state store keys sql params scratch GATING-UNGATED COMPILE-FORK ;
+
 \ Compiles in frames of the query's arena and its scratch, both cut on return;
 \ a compile past MOST-MAPPED leaves sql and params as they were.
 : COMPILE-IN ( ^syntax ^store str ^VEC:vector<u8> ^VEC:vector<PG:parameter>
@@ -708,7 +725,7 @@ INSTALL-EMIT
    work ARENA:MARK {: scratch:n :}
    sql VEC:COUNT {: sql-had:n :}  params VEC:COUNT {: params-had:n :}
    arena MOST-MAPPED ARENA:LIMIT!
-   [: state store keys sql params scratch COMPILE-FORK ;]
+   [: state store keys sql params scratch at sql-had params-had GATED-FORK ;]
    [: arena 0 ARENA:LIMIT!  work scratch ARENA:CUT  arena at ARENA:CUT ;]
    finally {: token:n :}
    token 0< if exit then

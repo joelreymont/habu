@@ -32,9 +32,10 @@
 \ FILTERs, an EXISTS in a BIND or a projection, and a nested OPTIONAL where
 \ an EXISTS around the OPTIONAL substitutes a binding or is volatile stop
 \ it, and such an OPTIONAL's text is the LEFT JOIN's alone. The lateral
-\ writes the group once more for each meeting, so a query's OPTIONALs take
-\ one only while the writings they add stay within MOST; any further
-\ OPTIONAL is a plain LEFT JOIN. A merged value of
+\ writes the group once more for each meeting, and its derived table takes
+\ an alias where the group would join as it is, so an OPTIONAL takes one
+\ only where these reads keep the reads so far within MOST; else it is a
+\ plain LEFT JOIN. A merged value of
 \ the bindings so far that the item binds maybe, or that an OPTIONAL binds,
 \ is named before the item joins; so is one an EXISTS's substitution merges
 \ that the group's FILTERs read, which each of its lookups merges again, and
@@ -515,17 +516,22 @@ private
    plan plan scope k VEC:AT o SAME-SQL TESTABLE? 0= if false exit then
    plan plan TREE it ITEM-NODE @ NODE-A@ o BINDING-VAR @ true REACHED? ;
 
-\ Whether the OPTIONAL's table is to test its meetings itself: its group's
-\ fold made no CTE, it has a GATE-COLUMN?, and its writings for each keep
-\ PLAN-AGAIN within MOST.
+\ Whether the OPTIONAL's table is to test its meetings itself: the compile
+\ is gated, its group's fold made no CTE, it has a GATE-COLUMN?, and the
+\ reads so far, its group's text written again for each and its derived
+\ table's alias where the group would join as it is stay within MOST.
 : GATED-OPTIONAL? ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
       -- bool )
    {: plan it:^ cols:^ scope:^ :}
-   it ITEM-AGAIN @ 0= if false exit then
+   plan PLAN-GATING @ GATING-UNGATED GATING-EQ if false exit then
+   it ITEM-READS @ {: reads:n :}
+   reads 0= if false exit then
    0 cols VEC:COUNT 0 ?do
       plan it scope cols i VEC:AT GATE-COLUMN? if 1+ then
    loop {: n:n :}
-   n 0<> n it ITEM-AGAIN @ * plan PLAN-AGAIN @ + MOST <= and ;
+   n 0= if false exit then
+   it ITEM-BRANCHES @ NULLABLE:SOME? 0= it ITEM-WHERE @ NULLABLE:SOME? and
+   if 1 else 0 then plan PLAN-READS @ + reads n * + MOST <= ;
 
 \ The FROM item of the OPTIONAL's derived table t under the alias, a lateral
 \ that tests what its columns cols can meet of the scope; the rows that leave
@@ -547,7 +553,7 @@ private
    plan NEW-SQL {: x:^ :} t x alias +AS-OF
    gates VEC:COUNT 0= if x exit then
    \ +GATED writes the group once more for each gate.
-   gates VEC:COUNT it ITEM-AGAIN @ * plan PLAN-AGAIN +!
+   plan it ITEM-READS @ gates VEC:COUNT * COUNT-READS
    plan t alias GATE-COPY {: last:^ :}
    plan NEW-SQL {: out:^ :}
    out s" LATERAL " +SQL plan out x last alias strict gates +GATED out ;

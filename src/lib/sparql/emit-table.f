@@ -1315,13 +1315,15 @@ STRUCTURE chain DERIVE addr
    loop ;
 
 \ The gates of cols under the alias, strict and met taking the meetings
-\ inside; none where none is maybe or copies of reads pass MOST so far.
+\ inside; none in an ungated compile, where none is maybe or copies of reads
+\ pass MOST so far.
 : TABLE-GATES ( ^plan str ^VEC:vector<binding> ^relation n ^VEC:vector<bool>
       ^clause ^VEC:vector<bool> -- ^VEC:vector<gate> )
    {: plan alias:str cols:^ r:^ reads:n ix:^ strict:^ met:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
    reads 0= if gates exit then
+   plan PLAN-GATING @ GATING-UNGATED GATING-EQ if gates exit then
    scope cols ix MAYBE-INDEXED {: most:n :}
    most 0= plan PLAN-READS @ reads most * + MOST > or if gates exit then
    plan PLAN-COLUMN @ {: b:^ :}

@@ -1861,6 +1861,8 @@ private
    23 s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
    HEAVY-FAMILY
    16 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
+   \ The most empty branches under MOST-MAPPED: 1569 map past 1 MiB by the
+   \ plan's gating cell, 8 bytes per compile, and compile without it.
    1568 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
    46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
@@ -1896,7 +1898,7 @@ private
    128 s" values-optionals" store q sql [: HEAVY-VALUES-OPTIONALS ;]
    HEAVY-FAMILY
    126 s" own-optionals" store q sql [: HEAVY-OWN-OPTIONALS ;] HEAVY-FAMILY
-   126 s" shared-optionals" store q sql [: HEAVY-SHARED-OPTIONALS ;]
+   168 s" shared-optionals" store q sql [: HEAVY-SHARED-OPTIONALS ;]
    HEAVY-FAMILY
    480 s" counts" store q sql [: HEAVY-COUNTS ;] HEAVY-FAMILY
    480 s" samples" store q sql [: HEAVY-SAMPLES ;] HEAVY-FAMILY
@@ -1917,7 +1919,7 @@ private
    HEAVY-FAMILY
    10 s" opt-nested-constant grows linearly" equal q sql
    [: HEAVY-OPT-CONSTANTS ;] HEAVY-LINEAR
-   47 s" opt-nested-spread" store q sql
+   48 s" opt-nested-spread" store q sql
    [: s" <zen:of>" s" <zen:has>" HEAVY-OPT-SPREADS ;] HEAVY-FAMILY
    10 s" opt-nested-spread grows linearly" equal q sql
    [: s" <urn:p>" s" <urn:p>" HEAVY-OPT-SPREADS ;] HEAVY-LINEAR
@@ -7229,7 +7231,7 @@ private
    sql VEC:BYTES {: selected:str :}
    selected s" CROSS JOIN LATERAL (SELECT COALESCE(" STR:COUNT-SUB 0 T=
    selected s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
-   126 s" met again guarded" guarded q sql [: HEAVY-MET ;] HEAVY-FAMILY
+   168 s" met again guarded" guarded q sql [: HEAVY-MET ;] HEAVY-FAMILY
    8 s" siblings grow linearly" store q sql [: HEAVY-MET ;] HEAVY-LINEAR
    8 s" guarded siblings grow linearly" guarded q sql [: HEAVY-MET ;]
    HEAVY-LINEAR

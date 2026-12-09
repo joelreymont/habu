@@ -327,8 +327,6 @@ STRUCTURE item DERIVE addr
    FIELD lookup bool
    \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
-   \ An OPTIONAL's: the reads writing its group once more adds.
-   FIELD again n
    \ An OPTIONAL's group of one triple, not folded so that a row may give
    \ its object.
    FIELD unfolded nullable<relation>
@@ -346,7 +344,8 @@ STRUCTURE item DERIVE addr
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
    \ A derived table's: the reads its text holds, which a gate copies; 0 where
-   \ no `=` reaches an index of its text.
+   \ no `=` reaches an index of its text. An OPTIONAL's: those of its group's
+   \ text but the item's own, 0 where its group's fold made a CTE.
    FIELD reads n
 ;STRUCTURE
 ;MUTUAL
@@ -502,6 +501,11 @@ STRUCTURE walk DERIVE addr
 \ A level is a group or marks a MINUS's group, an EXISTS's (semi if a whole
 \ WHERE conjunct or its NOT), a walk's steps or a query's solutions.
 ENUM edge DERIVE eq group minus exists semi steps select ;ENUM
+
+\ A compile's state: gated, it may meet a maybe binding in a FROM item's own
+\ copies (TABLE-GATES, GATED-OPTIONAL?), and a read past MOST throws E-READS;
+\ ungated, it makes no such copy, and a read past MOST rejects the query.
+ENUM gating DERIVE eq gated ungated ;ENUM
 
 \ A GRAPH of a variable around the group compiling.
 STRUCTURE graph-var DERIVE addr
@@ -722,7 +726,7 @@ STRUCTURE plan DERIVE addr
    \ At the variable count less a key, the newest one with that key, else -1.
    FIELD heads ^VEC:vector<n>
    FIELD reads n
-   FIELD again n  \ the reads OPTIONALs' groups written again add
+   FIELD gating gating  \ set before the compile, never changed
    FIELD serial n
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph
