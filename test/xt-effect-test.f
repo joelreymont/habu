@@ -591,7 +591,7 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE FL bool" XE-LINE
    s" : T ( -- ) [: dup drop ;] {: f :} [: ;] f execute begin dup KV ! drop" XE-LINE
    s"    [: parse-name drop ;] f execute drop [: parse-name drop ;] FL @ until drop ;" XE-LINE
-   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
    s" `leave` gives the code after the loop what it took out" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
@@ -632,7 +632,7 @@ create XE-EMPTY 1 allot
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
    s" : T ( -- ) [: swap ! ;] {: s :}  KV [: ;] s execute  KV [: parse-name drop ;] s execute ;" XE-LINE
-   SB$ s" `execute` takes ^[ A -- A parses ]" XE-FACT-REJECTED
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
    s" a loop in one arm leaves the facts of a quotation both arms hold" T-LABEL
    SB-RESET
    s" variable BUF" XE-LINE
