@@ -497,6 +497,7 @@ private
 public
 \ Never throws. A kill that fails has still ended the child, so the caller
 \ reaps it all the same.
+\ A kill that succeeds returns once what it killed has ended (PROC-TREE:KILL-TREE).
 : KILL-TREE ( pid -- )
    PID>N OS-PROCESS:KILL-TREE WALK-REPORT ;
 

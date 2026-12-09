@@ -33,12 +33,15 @@ create OUT-BUF CAP allot
 create ERR-BUF CAP allot
 create FIFO PATH-CAP allot
 create IN PATH-CAP allot
+create HOLD PATH-CAP allot
 
 variable REPORT-U                    \ bytes of REPORT read so far
 variable FIFO-U
 variable FIFO-RD
 variable IN-U
 variable IN-RD
+variable HOLD-U
+variable HOLD-WR                     \ the write end of the FIFO the sleeper reads
 
 TYPED-VARIABLE REPORTED bool         \ the subject's pid arrived
 TYPED-VARIABLE FIFO-DONE bool        \ the read end has reported end of file
@@ -46,6 +49,7 @@ false REPORTED !
 true FIFO-DONE !
 PROCESS:NO-FD FIFO-RD !
 PROCESS:NO-FD IN-RD !
+PROCESS:NO-FD HOLD-WR !
 
 \ ---- the report FIFO --------------------------------------------------------
 \ The subject first opens the write end, by the path CHECK_SIGNAL_FIFO names,
@@ -58,6 +62,9 @@ PROCESS:NO-FD IN-RD !
 
 : IN$ ( -- str )
    IN IN-U @ >str ;
+
+: HOLD$ ( -- str )
+   HOLD HOLD-U @ >str ;
 
 \ A new FIFO for the case, its read end open before the capture starts, so the
 \ subject's open of the write end does not wait.
@@ -75,6 +82,24 @@ PROCESS:NO-FD IN-RD !
    GT-ROOT IN TEST-FIFO:MAKE {: u:n r:fd :}
    u IN-U !
    r FD>N IN-RD ! ;
+
+\ A new FIFO for the subject's sleeper to read (test/check-signal-subject.f),
+\ its write end this test's alone: the sleeper ends when the capture kills it,
+\ when HOLD-RELEASE closes the write end, or with this process.
+: OPEN-HOLD ( -- )
+   GT-ROOT HOLD TEST-FIFO:MAKE {: u:n r:fd :}
+   u HOLD-U !
+   HOLD$ FD:TRY-FIFO-WRITER MATCH option
+      none OF E-FS-OPEN throw ENDOF
+      some OF ENDOF
+   ;MATCH {: w:fd :}
+   w FD:FD-CLOEXEC!
+   w FD>N HOLD-WR !
+   r FD>N close ;
+
+\ Ends a sleeper the capture left; safe to repeat.
+: HOLD-RELEASE ( -- )
+   HOLD-WR PROCESS:CLOSE-CELL ;
 
 \ The read end within ms: a positive count once it has bytes or has reached end
 \ of file, 0 when ms ran out first, a negative errno when the poll failed.
@@ -104,6 +129,15 @@ PROCESS:NO-FD IN-RD !
    true FIFO-DONE !
    true ;
 
+\ One read of the report FIFO finds no writer: the sleeper is held, so only
+\ the capture's kill ends it, and the capture returns once what it killed has
+\ ended. The release ends a sleeper that was left, for LEFT-ENDED to wait out.
+: SLEEPER-ENDED ( -- )
+   FIFO-RD @ >FD 0 TEST-FIFO:EOF-WITHIN {: eof:n :}
+   eof 1 T=
+   eof 1 = FIFO-DONE !
+   HOLD-RELEASE ;
+
 \ ---- the capture ------------------------------------------------------------
 
 : SUBJECT-ARGS ( -- )
@@ -111,6 +145,7 @@ PROCESS:NO-FD IN-RD !
    s" --load" PROC-ARGV+
    s" test/check-signal-subject.f" PROC-ARGV+
    s" CHECK_SIGNAL_FIFO" FIFO$ PROC-ENV+
+   s" CHECK_SIGNAL_HOLD" HOLD$ PROC-ENV+
    PROC-ENV-INHERIT-MISSING ;
 
 \ No case expects the capture to return its result.
@@ -163,6 +198,7 @@ DYNAMIC-BUFFER HELD-ERR u8
 
 : OVERFLOW-BODY ( -- )
    OPEN-FIFO
+   OPEN-HOLD
    s" a line past the stdout capture throws E-PROC-STDOUT-CAPACITY" T-LABEL
    [: OVERFLOW-CAPTURE ;] E-PROC-STDOUT-CAPACITY TTHROWSQ
    REPORT-READ? REPORTED !
@@ -170,7 +206,7 @@ DYNAMIC-BUFFER HELD-ERR u8
    REPORTED @ TTRUE
    ASSERT-KILLED
    s" nothing the subject started is left" T-LABEL
-   GONE? TTRUE ;
+   SLEEPER-ENDED ;
 
 \ The child writes its line and exits; the holder only reads the FIFO.
 : IDLE-BODY ( -- )
@@ -266,7 +302,7 @@ DYNAMIC-BUFFER HELD-ERR u8
 \ Whatever the body asserted or threw. Every step is a no-op for a case that
 \ passed.
 : CASE-END ( -- )
-   [: LEFT-ENDED ;] [: CLOSE-ENDS ;] finally ;
+   [: HOLD-RELEASE LEFT-ENDED ;] [: CLOSE-ENDS ;] finally ;
 
 public
 

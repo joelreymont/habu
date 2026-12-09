@@ -4,7 +4,9 @@
 \ Runs tools/check.f on test/check-signal-subject.f as a child with a private
 \ TMPDIR; check.f's run stage runs the subject in a child of its own, which
 \ starts a sleeper and reports. Each case signals check.f once the report is in,
-\ or gives it a deadline the subject's wait on its sleeper outlasts.
+\ or gives it a deadline the subject's wait on its sleeper outlasts. The
+\ sleeper is held: it reads a FIFO whose write end this test alone holds, so
+\ under a live test only a kill ends it.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -26,7 +28,6 @@ require src/lib/time.f
 
 package CHECK-SIGNAL-TEST
 
-10000 constant EXIT-MS               \ half the sleeper's 20 s: a check.f that waited it out is late
 5000 constant DEADLINE-MS            \ the subject reported 0.6 s after check.f began, at load 15; the sleeper outlasts it
 1 cells constant REPORT-BYTES        \ the subject's pid
 512 constant FEED-CHUNK              \ PIPE_BUF on macOS: a write poll admitted cannot block
@@ -45,11 +46,14 @@ create QUOTED PATH-CAP allot
 create LOUD PATH-CAP allot
 create BAD-TMP PATH-CAP allot
 create FIFO PATH-CAP allot
+create HOLD PATH-CAP allot
 create FEED FEED-CHUNK allot         \ newlines: blank lines to check.f
 
 variable REPORT-U                    \ bytes of REPORT read so far
 variable FIFO-U
 variable FIFO-RD
+variable HOLD-U
+variable HOLD-WR                     \ the write end of the FIFO the sleeper reads
 variable CHECK-PID
 variable CHECK-WATCH
 variable FEED-WR                     \ the write end of check.f's stdin
@@ -69,6 +73,7 @@ false CHECK-LIVE !
 true FIFO-DONE !
 false CASE-CLOSED !
 PROCESS:NO-FD FIFO-RD !
+PROCESS:NO-FD HOLD-WR !
 PROCESS:NO-FD CHECK-WATCH !
 PROCESS:NO-FD FEED-WR !
 
@@ -80,6 +85,7 @@ PROCESS:NO-FD FEED-WR !
 : LOUD$ ( -- str )   LOUD LOUD-U @ >str ;
 : BAD-TMP$ ( -- str )   BAD-TMP BAD-TMP-U @ >str ;
 : FIFO$ ( -- str )   FIFO FIFO-U @ >str ;
+: HOLD$ ( -- str )   HOLD HOLD-U @ >str ;
 
 \ A process is started with its caller's ignored signals still ignored, and a
 \ check.f that inherited one would never see it. RELEASE restores the default
@@ -124,6 +130,24 @@ PROCESS:NO-FD FEED-WR !
    r FD>N FIFO-RD !
    0 REPORT-U !
    false FIFO-DONE ! ;
+
+\ A new FIFO for the case's sleeper to read (test/check-signal-subject.f),
+\ its write end this test's alone: the sleeper ends when check.f kills it,
+\ when HOLD-RELEASE closes the write end, or with this process.
+: OPEN-HOLD ( -- )
+   GT-ROOT HOLD TEST-FIFO:MAKE {: u:n r:fd :}
+   u HOLD-U !
+   HOLD$ FD:TRY-FIFO-WRITER MATCH option
+      none OF E-FS-OPEN throw ENDOF
+      some OF ENDOF
+   ;MATCH {: w:fd :}
+   w FD:FD-CLOEXEC!
+   w FD>N HOLD-WR !
+   r FD>N close ;
+
+\ Ends a sleeper check.f left; safe to repeat.
+: HOLD-RELEASE ( -- )
+   HOLD-WR PROCESS:CLOSE-CELL ;
 
 : FD-TEXT$ ( n -- str )
    SB-RESET FMT:SB-INT SB$ ;
@@ -205,8 +229,10 @@ PROCESS:NO-FD FEED-WR !
 \ ahead of it.
 : SUBJECT-START ( -- )
    OPEN-FIFO
+   OPEN-HOLD
    SUBJECT$ PROC-ARGV+
    s" CHECK_SIGNAL_FIFO" FIFO$ PROC-ENV+
+   s" CHECK_SIGNAL_HOLD" HOLD$ PROC-ENV+
    CASE-CLOSED @ if s" CHECK_SIGNAL_CLOSED" s" 1" PROC-ENV+ then
    OPEN-NULL CHECK-SPAWN ;
 
@@ -264,19 +290,26 @@ PROCESS:NO-FD FEED-WR !
 : CHECK-SIGNAL ( n -- ) {: sig:n :}
    CHECK-PID @ >PID sig PROCESS:KILL-RAW drop ;
 
-\ Returns once check.f has ended, asserting it ended within ms; a failed poll
-\ of the watch, or one that reports it broken, throws E-PROC-OUTPUT.
-: CHECK-ENDED-WITHIN ( n -- )
-   {: ms:n :}
-   mono-ns {: began:n :}
-   CHECK-WATCH @ TIME:FOREVER MS>N READY-WITHIN {: ready:n :}
-   ready 0 < if E-PROC-OUTPUT throw then
-   s" check.f ended within its bound" T-LABEL
-   mono-ns began - ms TIME:NS-PER-MS * < TTRUE ;
-
-\ Returns once check.f has ended, inside the EXIT-MS a signal's answer gets.
+\ Returns once check.f has ended; a failed poll of the watch, or one that
+\ reports it broken, throws E-PROC-OUTPUT.
 : CHECK-ENDED ( -- )
-   EXIT-MS CHECK-ENDED-WITHIN ;
+   CHECK-WATCH @ TIME:FOREVER MS>N READY-WITHIN {: ready:n :}
+   ready 0 < if E-PROC-OUTPUT throw then ;
+
+\ Returns once check.f has ended, asserting the subject's sleeper had ended
+\ by then: one read of the report FIFO, whose write end the subject and its
+\ sleeper hold, finds no writer. The sleeper is held, so only check.f's kill
+\ ends it, and that kill returns once what it killed has ended. A check.f that
+\ ended and left the sleeper fails here; one that waits the sleeper out never
+\ ends, and the pool's WAIT line names it. The release ends a sleeper that was
+\ left, so no later wait of the case hangs on it.
+: CHECK-ENDED-SLEEPER ( -- )
+   CHECK-ENDED
+   FIFO-RD @ >FD 0 TEST-FIFO:EOF-WITHIN {: eof:n :}
+   s" check.f ended with the sleeper ended" T-LABEL
+   eof 1 T=
+   eof 1 = FIFO-DONE !
+   HOLD-RELEASE ;
 
 : CHECK-REAP ( -- PROCESS:status )
    CHECK-PID @ >PID PROCESS:WAIT
@@ -317,23 +350,22 @@ PROCESS:NO-FD FEED-WR !
 \   caller the check finished; its wait status must be killed by the signal;
 \ - a wait that does not hear it: check.f waits in a capture of its child's
 \   output, and for a child that closed its output in the reap after it; each
-\   wait has a case (CASE-CLOSED), and each asserts check.f ends within EXIT-MS.
+\   wait has a case (CASE-CLOSED), and a check.f deaf in it waits on the held
+\   sleeper and never ends (CHECK-ENDED-SLEEPER).
 : CASE-BODY ( n -- )
    {: sig:n :}
    CHECK-START
    s" signal: the subject came up under check.f" T-LABEL
    REPORT-READ? TTRUE
    sig CHECK-SIGNAL
-   CHECK-ENDED
+   CHECK-ENDED-SLEEPER
    s" signal: check.f's status names the signal" T-LABEL
    CHECK-REAP sig KILLED-BY? TTRUE
    s" signal: no step of the answer threw" T-LABEL
    LOG-THREW? TFALSE
    s" signal: the scratch is gone when check.f has ended" T-LABEL
    TMP-ENTRIES 0 T=
-   CHECK-END
-   s" signal: no process under check.f is left" T-LABEL
-   GONE? TTRUE ;
+   CHECK-END ;
 
 \ check.f answers a stop after its run however the run ended, and a rejected
 \ program ends before any child is started: its capture record names pid 0, and a
@@ -384,15 +416,14 @@ PROCESS:NO-FD FEED-WR !
 \ rejection, with one record on stderr naming the subject and the deadline and
 \ nothing on stdout, and leak nothing:
 \ in its default mode with the run's output open and in --json-errors with it
-\ closed, so the deadline passes in each wait. check.f counts the deadline from
-\ the run's start, before the report, so after the report it ends inside the
-\ deadline and the EXIT-MS a signal's answer gets.
+\ closed, so the deadline passes in each wait. The sleeper had ended when
+\ check.f ended, and a check.f that kept no deadline waits on it and never ends.
 : LATE-BODY ( bool -- )
    {: json:bool :}
    json LATE-START
    s" deadline: the subject came up under check.f" T-LABEL
    REPORT-READ? TTRUE
-   DEADLINE-MS EXIT-MS + CHECK-ENDED-WITHIN
+   CHECK-ENDED-SLEEPER
    s" deadline: check.f exits its rejection status" T-LABEL
    CHECK-REAP PROCESS:STATUS>RC RC>N 70 T=
    s" deadline: one record on stderr names the subject and the deadline" T-LABEL
@@ -401,9 +432,7 @@ PROCESS:NO-FD FEED-WR !
    OUT$ FS:FILE-SIZE 0 T=
    s" deadline: the scratch is gone when check.f has ended" T-LABEL
    TMP-ENTRIES 0 T=
-   CHECK-END
-   s" deadline: no process under check.f is left" T-LABEL
-   GONE? TTRUE ;
+   CHECK-END ;
 
 \ A stand-in engine that, given the verifier child's file, writes more stderr
 \ than the verifier's capture holds, with no newline, then runs as hb.
@@ -526,15 +555,16 @@ PROCESS:NO-FD FEED-WR !
    then ;
 
 \ Runs after every body, whatever it asserted or threw; each step is a no-op for
-\ a case that passed. A check.f still running is killed and reaped, and the wait
-\ for what it left (bounded by the sleeper's 20 s) runs even when that throws;
+\ a case that passed. A check.f still running is killed and reaped, and the
+\ release of the held sleeper and the wait for what check.f left run even when
+\ that throws;
 \ every descriptor closes and the scratch clears even when the wait throws. With
 \ its read end closed the FIFO is done, so a case that makes none waits on no
 \ earlier case's. The scratch is under this process's runner root, which its
 \ registered cleanup removes.
 : CASE-END ( -- )
    [: [: CHECK-END ;]
-      [: LEFT-ENDED ;] finally ;]
+      [: HOLD-RELEASE LEFT-ENDED ;] finally ;]
    [: CHECK-WATCH PROCESS:CLOSE-CELL
       FEED-WR PROCESS:CLOSE-CELL
       FIFO-RD PROCESS:CLOSE-CELL
