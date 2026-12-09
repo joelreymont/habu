@@ -98,7 +98,7 @@ private
          e plan PLAN-NODE !  plan NULL-PTR r e filters ext +ALIAS
       then
       state list NODE-B@
-   repeat drop  plan r ext true CLOSE-VOLATILE
+   repeat drop  plan NULL-PTR r 0 ext true CLOSE-VOLATILE
    plan NULL-PTR r filters ext CLOSE-ASKED  plan r ext CLOSE-LATERAL
    work mark ARENA:CUT
    plan query r NAME-PROJECTED

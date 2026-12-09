@@ -40,10 +40,12 @@
 \ between; a walk neither end of which is given, from an end bound there, whose
 \ rest is a CTE; a union that may join by arms or an OPTIONAL that may join
 \ branch by branch, each through a CTE of the solutions so far; with the value
-\ bound always, a joined item meeting it; and the run's stand, where an EXISTS
-\ value read twice waits and no binding before it, value of the run from it on
-\ or column of the joined items and walks after the run can raise, at the
-\ first item past those joined items and walks, else at the group's end. A
+\ bound always, a joined item meeting it; and the run's table: its volatile
+\ one, pending past the value, at the first item past the run's BINDs; else
+\ its stand, where an EXISTS value read twice waits and no binding before it,
+\ value of the run from it on or column of the joined items and walks after
+\ the run can raise, at the first item past those joined items and walks;
+\ either at the group's end where no item follows. A
 \ FILTER the fence's site applies before its table reads a copy and counts in
 \ full; at a walk or union, which its run's order may move, it is one that
 \ may apply over the bindings of the whole run.
@@ -585,25 +587,30 @@ STRUCTURE extension DERIVE addr
 \ The first unfolded item but it past which var is a table's column, the count
 \ for the group's end, 0 for the SELECT's stand, else -1; and EARLY-AT's list.
 : FENCE-ITEM ( ^plan ^item ^relation n bool nullable<VEC:vector<n>> bool bool
-      ^VEC:vector<n> -- n nullable<VEC:vector<n>> )
-   {: plan it:^ r:^ var:n sure:bool asked quiet:bool twice:bool filters:^ :}
+      bool ^VEC:vector<n> -- n nullable<VEC:vector<n>> )
+   {: plan it:^ r:^ var:n sure:bool asked quiet:bool twice:bool table:bool
+      filters:^ :}
    plan TREE {: state :}
    plan TOP-LEVEL LEVEL-ITEMS @ MATCH nullable
       none OF
-         r twice STAND-AHEAD?
-         plan r SELECT-RAISES? 0= and if 0 else -1 then INDEXES exit
+         table r twice STAND-AHEAD? plan r SELECT-RAISES? 0= and or
+         if 0 else -1 then INDEXES exit
       ENDOF
       some OF ENDOF
    ;MATCH {: items:^ :}
    items it PAST-BINDS {: joins:n :}
    items joins JOINS-END {: made:n :}
-   plan items r joins twice STAND-AT-END? {: stand:bool :}
+   \ The index from which var is a table's column, -1 for none: with table, the
+   \ run's joins, by which its volatile table is made; else made, for a stand.
+   table if joins else
+      plan items r joins twice STAND-AT-END? if made else -1 then
+   then {: once:n :}
    items VEC:COUNT 0 ?do
       items i VEC:AT {: x:^ :}
       x ITEM-FOLDED @ 0= x it <> and if
          \ The end of the items whose bindings x's site applies FILTERs over,
          \ -1 for a site that applies none, -2 for no fence.
-         i made < 0= stand and if made else
+         once -1 > i once < 0= and if once else
          x ITEM-KIND @ KIND-BIND KIND-EQ if
             state x ITEM-NODE @ NODE-A@ {: value:n :}
             state value BUILT? i joins > quiet 0= or and
@@ -640,8 +647,8 @@ STRUCTURE extension DERIVE addr
          hi -1 = if i INDEXES unloop exit then
       then
    loop
-   stand 0= if -1 INDEXES exit then
-   items VEC:COUNT plan items it r var sure filters items VEC:COUNT made EARLY-AT ;
+   once 0< if -1 INDEXES exit then
+   items VEC:COUNT plan items it r var sure filters items VEC:COUNT once EARLY-AT ;
 
 \ Whether var is read after the marked point or bound in an outer layer.
 : READ-LATER? ( ^plan n -- bool )
@@ -651,9 +658,9 @@ STRUCTURE extension DERIVE addr
 \ Whether var is read after item it, NULL-PTR an Extend step, or by the
 \ substitution, and its reads as copies of r's value, bare's conjuncts not.
 : LATER-READS ( ^plan ^item ^relation n ^VEC:vector<n> nullable<VEC:vector<n>>
-      bool bool bool bool -- bool n )
+      bool bool bool bool bool -- bool n )
    {: plan it:^ r:^ var:n filters:^ asked bare:bool sure:bool quiet:bool
-      twice:bool :}
+      twice:bool table:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan WORK-AL [type] later ALLOC:NEW {: l:^ :}
@@ -663,8 +670,8 @@ STRUCTURE extension DERIVE addr
          plan l plan TREE filters i VEC:AT @ NODE-A@ var +BARE-CONJUNCTS
       loop
    then
-   plan it r var sure plan asked var bare REREADABLE quiet twice filters
-   FENCE-ITEM
+   plan it r var sure plan asked var bare REREADABLE quiet twice table
+   filters FENCE-ITEM
    l LATER-EARLY !  l LATER-FENCE !
    l NULLABLE:SOME plan PLAN-LATER !
    plan it NEEDED  NULLABLE:NONE plan PLAN-LATER !
@@ -736,12 +743,13 @@ STRUCTURE extension DERIVE addr
    t r RELATION-FROM @ ext EXTENSION-ALIAS @ +AS-OF
    INDEXES ext EXTENSION-INSIDE !  ext LATERAL-CLOSED ;
 
-\ r reads its solutions through one CTE, the open lateral joined first,
-\ where the run holds volatile values; with grouped the plan's aggregates.
-: CLOSE-VOLATILE ( ^plan ^relation ^extension bool -- )
-   {: plan r:^ ext:^ grouped:bool :}
+\ Where the run holds volatile values, r keeps the bindings read after item
+\ it or by node n as one CTE's columns, with grouped the plan's aggregates.
+: CLOSE-VOLATILE ( ^plan ^item ^relation n ^extension bool -- )
+   {: plan it:^ r:^ node:n ext:^ grouped:bool :}
    ext VOLATILE-PENDING? 0= if exit then
    plan r ext CLOSE-LATERAL
+   plan it r node DROP-BEFORE-NODE
    plan r grouped MATERIALIZED
    INDEXES ext EXTENSION-VOLATILE !  ext STAND-MADE ;
 
@@ -776,6 +784,14 @@ STRUCTURE extension DERIVE addr
    then
    work mark ARENA:CUT
    plan b r RELATION-WHERE @ +OUTER true ;
+
+\ Whether a read of e over r's bindings, settled to no variable, would copy
+\ more than MOST-COPIED bytes.
+: WIDE-COPY? ( ^plan ^relation n -- bool )
+   {: plan r:^ e:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan r e VARIABLE-OVER NULLABLE:SOME? if work mark ARENA:CUT false exit then
+   plan plan r e VALUE-OVER WIDE?  work mark ARENA:CUT ;
 
 \ Whether e over r's bindings evaluates something: it settles to no variable,
 \ constant, test answer or aggregate's column, and some solution binds it.
@@ -835,28 +851,33 @@ STRUCTURE extension DERIVE addr
    it NULL-PTR = {: grouped:bool :}
    false state value [: COPIED-EXISTS ;] WALK {: exists:bool :}
    plan ext EXTENSION-ASKED @ value READS-OF? {: rereads:bool :}
+   \ Whether a table is made before this value, emptying twice: the pending
+   \ volatile one, which it reads or is too wide to copy, or a reread's stand.
+   ext VOLATILE-PENDING? {: held:bool :}
+   held if
+      plan ext EXTENSION-VOLATILE @ value READS-OF? rereads or
+      dup 0= volatile builds or 0= and if plan r value WIDE-COPY? or then
+   else rereads then {: closes:bool :}
    \ Whether r is quiet after this value.
    filters VEC:COUNT 0= volatile 0= and
    rereads ext SETTLED? r RELATION-WHERE @ CLAUSE-EMPTY? and or and
    {: quiet:bool :}
    rereads if INDEXES else ext EXTENSION-ASKED @ then {: asked :}
-   rereads 0= ext EXTENSION-TWICE @ LEN 0<> and {: twice:bool :}
+   closes 0= ext EXTENSION-TWICE @ LEN 0<> and {: twice:bool :}
    plan it r var filters asked exists plan r value SURE? quiet twice
-   LATER-READS
+   held closes 0= and LATER-READS
    {: kept:bool reads:n :}
    kept 0= if exit then
    volatile if false state value [: EXISTS-LEAF ;] WALK else false then
    {: asks:bool :}
    plan PLAN-ROW @ {: enclosing:str :}
-   plan ext EXTENSION-VOLATILE @ value READS-OF? if
-      plan r ext grouped CLOSE-VOLATILE
-   then
+   closes if plan it r value ext grouped CLOSE-VOLATILE then
    \ A settled IF that builds is a copy, bound here with no stand; one that
    \ reads a copied EXISTS value copies the stand's column, bound below.
    rereads 0= if plan r ext var value +VARIABLE if exit then then
-   builds asks or rereads or
+   builds asks or
    volatile if plan r filters ext EARLY-READS-VOLATILE? or then if
-      plan r ext grouped CLOSE-VOLATILE
+      plan it r value ext grouped CLOSE-VOLATILE
    then
    volatile builds or rereads or if
       filters VEC:COUNT {: pending:n :}
@@ -880,10 +901,8 @@ STRUCTURE extension DERIVE addr
       plan r value RAISES-OVER? 0=
       dup if drop plan r value COMPUTED? then
    then {: named:bool :}
-   volatile builds or 0= ext VOLATILE-PENDING? and if
-      named if true else
-         plan plan r value VALUE-OVER WIDE?  work mark ARENA:CUT
-      then if plan r ext grouped CLOSE-VOLATILE then
+   volatile builds or 0= ext VOLATILE-PENDING? and named and if
+      plan it r value ext grouped CLOSE-VOLATILE
    then
    plan WORK-AL 1 [type] n VEC:NEW {: own:^ :} value own 0 VEC:AT !
    plan it r own NAME-REREAD
@@ -898,7 +917,8 @@ STRUCTURE extension DERIVE addr
       plan ext EXTENSION-VOLATILE @ var +INDEX ext EXTENSION-VOLATILE !
       ext VOLATILE-BOUND
       plan plan PLAN-OUTER @ var LOOKUP NULLABLE:SOME? if
-         plan r ext grouped CLOSE-VOLATILE
+         \ Past the table the substitution reads var, which no mark counts.
+         plan it r state e NODE-B@ ext grouped CLOSE-VOLATILE
       then
    else builds named or plan o WIDE? or if
       inside if plan r ext CLOSE-LATERAL then

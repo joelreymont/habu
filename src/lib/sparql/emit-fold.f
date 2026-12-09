@@ -2436,7 +2436,11 @@ INSTALL-FOLD
       it JOINED-ITEM? 0= it WALK-ITEM? 0= and if
          it ITEM-KIND @ KIND-BIND KIND-EQ 0= over i <> or {: ends:bool :}
          ends if
-            plan r ext false CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
+            \ A pending volatile table follows the BIND folded last.
+            ext VOLATILE-PENDING? if
+               dup 1- items swap VEC:AT plan swap r 0 ext false CLOSE-VOLATILE
+            then
+            plan r ext CLOSE-LATERAL
             ext JOIN-MADE
          then
          plan items rot i r RUN
@@ -2446,7 +2450,10 @@ INSTALL-FOLD
          was plan PLAN-NODE !  i 1+
       then
    loop
-   plan r ext false CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
+   ext VOLATILE-PENDING? if
+      dup 1- items swap VEC:AT plan swap r 0 ext false CLOSE-VOLATILE
+   then
+   plan r ext CLOSE-LATERAL
    plan items rot items VEC:COUNT r RUN
    plan items items VEC:COUNT r filters ext CLOSE-RUN-ASKED
    plan PLAN-FOLDING @ MATCH folding

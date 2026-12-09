@@ -7949,6 +7949,12 @@ private
    8 s" nested OPTIONALs grow linearly" store q sql [: HEAVY-MET-NEST ;]
    HEAVY-LINEAR ;
 
+\ ?o0 + 1000000 + ... + 1000069: a value copied into each read, but two
+\ summed are too wide to copy.
+: BIND-ONCE-SUM ( ^VEC:vector<u8> -- ) {: q:^ :}
+   s" ?o0" q VEC:APPEND
+   70 0 ?do s"  + " q VEC:APPEND  1000000 i + FMT:INT$ q VEC:APPEND loop ;
+
 \ A BIND read twice or more after it that can raise no error is written once.
 : TEST-BIND-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -8111,6 +8117,28 @@ private
    s\" PREFIX zen: <zen:>\nSELECT ?b ?z ?t WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(?o0 + 1 AS ?z) ?z zen:cites ?t } ORDER BY ?b"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and one the run's volatile table at its joins holds, with no lateral" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z ?t ?r WHERE { ?s zen:has ?o0 BIND(RAND() AS ?r) BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(?o0 + 1 AS ?z) ?z zen:cites ?t } ORDER BY ?b"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: tabled:str :}
+   tabled s" LATERAL (SELECT sparql.arithmetic(" STR:COUNT-SUB 0 T=
+   tabled s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" but not one reading a volatile value, which closes that table first" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?b ?z WHERE { ?s zen:has ?o0 BIND(RAND() AS ?r) BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(?r + 1 AS ?z) } ORDER BY ?b ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 1 T=
+   s" and a copy only a later copy reads, which the volatile table drops" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT ?r ?z ?t WHERE { ?s zen:has ?o0 BIND(RAND() AS ?r) BIND(?o0 + 1 AS ?a) BIND(?a * 2 AS ?z) ?z zen:cites ?t } ORDER BY ?z"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 2 T=
+   s" and one too wide to copy over a pending volatile table, which closes it first" T-LABEL
+   al 0 [type] u8 VEC:NEW {: wide:^ :}
+   s\" PREFIX zen: <zen:>\nSELECT ?r ?z ?t WHERE { ?s zen:has ?o0 BIND(RAND() AS ?r) BIND(" wide VEC:APPEND
+   wide BIND-ONCE-SUM  s"  AS ?a) BIND(" wide VEC:APPEND
+   wide BIND-ONCE-SUM
+   s"  AS ?c) BIND(?a + ?c AS ?z) ?z zen:cites ?t } ORDER BY ?z" wide VEC:APPEND
+   wide VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" sparql.arithmetic(" STR:COUNT-SUB 141 T=
    s" and one a FILTER applied before the stand reads" T-LABEL
    s\" PREFIX zen: <zen:>\nSELECT ?b ?z WHERE { ?s zen:has ?o0 BIND(EXISTS { ?s zen:of ?y } AS ?b) BIND(COALESCE(?o0 + 1, 0) AS ?z) FILTER(?z > 3) } ORDER BY ?b"
    store sql HEAVY-COMPILE drop TTRUE
