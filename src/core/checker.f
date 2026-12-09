@@ -21940,15 +21940,19 @@ variable CURSYM
 : THROW-CUR? ( -- bool )
    CTL-FLAGS-CUR CTL-THROW and 0 <> ;
 
-\ A symbol with no entry answers 0 0: every input overwritten. The return row
-\ pairs nothing: a signature declares no return input (`| U -- U` only).
-: CALL-THROW-EDGE ( -- )
+\ The throw edge of a call of input row DIN that keeps the inputs the data mask
+\ DK and the return mask RK name. The return row pairs nothing: a signature
+\ declares no return input (`| U -- U` only).
+: CALL-THROW-KEPT ( n n n -- ) {: din:n dk:n rk:n :}
    WIN-STEP
-   CURSYM @ CTL-MASKS-SYM {: dk:n rk:n :}
    XE-XPD @ 0 <> IF XE-XPD @ XE-XPOST @ ELSE XE-PD @ DCUR @ THEN {: pre:n post:n :}
-   XEDGE-CALL pre post dk XBASE-D CALL-DIN @ THDEDGES XEDGE-PUSH
+   XEDGE-CALL pre post dk XBASE-D din THDEDGES XEDGE-PUSH
    XEDGE-CALL XE-PR @ RCUR @ rk XBASE-R 0 THREDGES XEDGE-PUSH
    THROW-EDGE ;
+
+\ A symbol with no entry answers 0 0: every input overwritten.
+: CALL-THROW-EDGE ( -- )
+   CALL-DIN @  CURSYM @ CTL-MASKS-SYM  CALL-THROW-KEPT ;
 
 \ ---- the inputs a word returns -------------------------------------------
 \ Node AT from the top of ROW, where DECL, the declared row the step applied,
@@ -25492,6 +25496,12 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    E-AK-CLAIM
    pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
    od DCUR !  orow RCUR !
+   \ In a quotation the call may throw: the definition's throws are known only
+   \ once it closes, so the edge keeps no input.
+   QDEPTH @ 0 >  OK @ 0 <>  and IF
+      pd XE-PD !  pr XE-PR !  0 XE-XPD !  0 XE-XPOST !
+      din 0 0 CALL-THROW-KEPT
+   THEN
    h LIN-EFF-PASS ;
 
 : CF-RECURSE
