@@ -93,6 +93,9 @@ STRUCTURE fed<a> FIELD f [ a -- ] ;STRUCTURE
 STRUCTURE ph<a> FIELD x n ;STRUCTURE
 STRUCTURE op<b> FIELD q [ ph<b> -- ] ;STRUCTURE
 
+: KEEP-PTR ( ^a a -- ^a ) drop ;
+variable RAW-CELL
+
 private
 
 \ Verdicts CHECK-QUIET-CANDIDATE! answers.
@@ -300,6 +303,14 @@ private
    REJECTION:BUFFER$ s" `FEED-BOTH` takes [ -- n ]" STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF ;
 
+\ ---- a strict pointee pair moving the variable onto an unbound one --------
+\ `a` takes the pointee's unbound variable, so each check ends.
+: REBIND ( -- )
+   s" PE-REBIND-CELL ( -- ) RAW-CELL RAW-CELL KEEP-PTR drop" REJECTS
+   s" PE-REBIND-CELL-OK ( -- ) RAW-CELL 0 KEEP-PTR drop" CERTIFIES
+   s" PE-REBIND-PARAM ( ^b -- ) dup KEEP-PTR drop" REJECTS
+   s" PE-REBIND-PARAM-OK ( ^b b -- ) KEEP-PTR drop" CERTIFIES ;
+
 \ ---- unchanged behaviour ---------------------------------------------------
 : UNCHANGED ( -- )
    s" PE-PP-SAME ( ^^u8 -- ^u8 ) TAKE-PP" CERTIFIES
@@ -324,6 +335,7 @@ public
    FAMILY-ARGUMENT
    FAMILY-VARIABLE
    SHARED-VARIABLE
+   REBIND
    UNCHANGED
    T-REPORT ;
 

@@ -6639,11 +6639,11 @@ variable CALL-WANT   variable CALL-RET
    id TVS@  e TVS@ = IF EXIT THEN
    e TVS@ e 15 TRAIL-LINK  id TVS@ e TVS! ;
 
-\ The unbound variable takes the other term, or the chain end e this call bound,
-\ to follow its later moves; unbound meanwhile, e takes the variable's limits.
-: U-BIND ( n n -- ) {: a:n b:n :}
+\ a's variable when first, else b's, takes the other term, or the chain end e this
+\ call bound, to follow its later moves; unbound meanwhile, e takes its limits.
+: U-BIND ( n n bool -- ) {: a:n b:n first:bool :}
    a T-RES b T-RES {: x:n y:n :}
-   x ISVAR IF x PAY b ROLE-D2 ELSE y PAY a ROLE-D1 THEN {: id:n t:n mask:n :}
+   first IF x PAY b ROLE-D2 ELSE y PAY a ROLE-D1 THEN {: id:n t:n mask:n :}
    t CALL-VAR? {: end:bool :}
    end IF t T-BIND-END ELSE t T-RES THEN {: u:n :}
    t T-RES  end IF u PAY TV-HOW  u PAY TV-UNLINK ELSE 0 THEN {: ty:n how:n :}
@@ -6686,7 +6686,7 @@ variable CALL-WANT   variable CALL-RET
    \ only a whole-bundle transport op may bind a layout cell; a stale layout
    \ cell reaches here: a typed use of the bundle, named E-STALE-READ
    2dup LAYOUT-BLOCK? IF STALE-NOTE U-FAIL ELSE
-   over ISVAR over ISVAR or IF 2drop a b U-BIND ELSE
+   over ISVAR over ISVAR or IF drop ISVAR a b rot U-BIND ELSE
    over TAG T-CON =  over TAG T-CON =  and IF
      2dup CON-OK? IF 2drop ELSE U-FAIL THEN
    ELSE STALE-NOTE U-FAIL THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN ;
@@ -6719,11 +6719,12 @@ variable CALL-WANT   variable CALL-RET
    id e !  id TV-LINK e cell+ !  id TV-HOW e 2 cells + !
    REBIND-N @ 1 9 TRAIL-LINK  1 REBIND-N +! ;
 
-\ v takes the pair's other term, keeping its turns but not TVP-LIT; a rejected
-\ bind starts the failing step after the unlink, so the view shows v unbound.
-: U-REBIND ( n n n -- ) PAY {: id:n :}
+\ v takes the pair's other term, even a variable, keeping its turns but not TVP-LIT;
+\ a rejected bind starts the failing step past the unlink: the view shows v unbound.
+: U-REBIND ( n n n -- ) PAY {: a:n b:n id:n :}
    id TV-HOW {: how:n :}
-   id TV-UNLINK  TRAIL-N @ {: moved:n :}  0 CUR-LIT !  U-BIND
+   id TV-UNLINK  TRAIL-N @ {: moved:n :}  0 CUR-LIT !
+   a b  a T-RES id MK-VAR =  U-BIND
    UOK @ 0= IF moved STEP-MARK ! EXIT THEN
    how TVP-TURN-UP TVP-TURN-DOWN or and  id TV-HOW or  id cells TVP + ARENA-CELL!
    id REBIND-NOTE ;
