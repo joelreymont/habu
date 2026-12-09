@@ -1248,9 +1248,10 @@ STRUCTURE chain DERIVE addr
    list VEC:COUNT scope VEC:COUNT <= if
       plan scope list where NULLABLE:SOME true MEET-ALL exit
    then
+   plan scope FINDER {: f :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          plan scope o k where NULLABLE:SOME true MEET-AT
       else o MAY-MISS then

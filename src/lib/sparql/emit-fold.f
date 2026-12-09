@@ -919,9 +919,11 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
 \ on every row; 1 for one the outer layers bind, which bind it maybe.
 : SHARING ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- n )
    {: plan scope:^ list:^ :}
+   list VEC:COUNT 0= if 0 exit then
+   plan scope FINDER {: f :}
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          scope k VEC:AT BINDING-ALWAYS? o BINDING-ALWAYS? and
          plan plan PLAN-OUTER @ o BINDING-VAR @ BOUND-IN NULLABLE:SOME? 0= and
@@ -940,10 +942,11 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       ^clause -- )
    {: plan scope:^ occs:^ where:^ :}
    plan NEW-SQL {: any:^ :}
+   occs VEC:COUNT 0<> if plan scope FINDER else NULLABLE:NONE then {: f :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
       plan plan PLAN-OUTER @ o BINDING-VAR @ LOOKUP {: u :}
-      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          plan NEW-SQL {: both:^ :}
          u MATCH nullable

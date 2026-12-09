@@ -78,11 +78,13 @@ package SPARQL
 private
 
 \ Whether the scope binds always a variable bs binds always.
-: ANCHORED? ( ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
-   {: scope:^ bs:^ :}
+: ANCHORED? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
+   {: plan scope:^ bs:^ :}
+   bs VEC:COUNT 0= if false exit then
+   plan scope FINDER {: f :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      f scope o BINDING-VAR @ FIND-BY {: k:n :}
       o BINDING-ALWAYS? k -1 > and if
          scope k VEC:AT BINDING-ALWAYS? if true unloop exit then
       then
@@ -103,11 +105,11 @@ private
       kept OF drop ENDOF
       item OF ITEM-UNION-COLUMNS @ MATCH nullable
             none OF ENDOF
-            some OF scope swap ANCHORED? if true exit then ENDOF
+            some OF plan scope rot ANCHORED? if true exit then ENDOF
          ;MATCH
       ENDOF
    ;MATCH
-   plan b [: nip RELATION-BINDINGS @ scope swap ANCHORED? 0= ;] ANY-OF 0= ;
+   plan b [: nip RELATION-BINDINGS @ plan scope rot ANCHORED? 0= ;] ANY-OF 0= ;
 
 \ Whether BY-BRANCH? may hold of the OPTIONAL whatever the scope binds.
 : MAY-BY-BRANCH? ( ^plan ^item -- bool )
@@ -680,9 +682,11 @@ ENUM last-union
    ;MATCH
    it ITEM-PROBES @ MATCH nullable none OF false exit ENDOF some OF ENDOF
    ;MATCH {: xs:^ :}
+   xs VEC:COUNT 0= if false exit then
+   plan bs FINDER {: f :}
    xs VEC:COUNT 0 ?do
       xs i VEC:AT {: x:^ :}
-      bs x PROBE-VAR @ FIND-VAR {: k:n :}
+      f bs x PROBE-VAR @ FIND-BY {: k:n :}
       k -1 > if
          bs k VEC:AT BINDING-SHAPE @ {: form:n :}
          form GENERIC = if true unloop exit then
