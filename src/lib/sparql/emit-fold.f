@@ -285,7 +285,7 @@ private
 : FIXED-TERM? ( ^plan ^fixes n -- bool )
    {: plan fx:^ v:n :}
    plan TREE {: state :}
-   fx FIXES-HEADS @ v VEC:AT @ begin dup 0 >= while
+   fx v FIRST-FIX begin dup 0 >= while
       fx FIXES-LIST @ swap VEC:AT {: x:^ :}
       x FIX-KIND @ BY-TERM = if true exit then
       x FIX-ITEM @ MATCH nullable

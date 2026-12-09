@@ -44,6 +44,7 @@ require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/statement.f
 require src/lib/vector.f
+require src/lib/hashmap.f
 require src/lib/string-option.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/emit-plan.f
@@ -331,7 +332,10 @@ STRUCTURE pinned DERIVE addr
 \ A fix of a variable; next indexes the variable's next fix, else -1. A
 \ BY-COLUMN fix's item is its VALUES item, another's none.
 STRUCTURE fix DERIVE addr
-   FIELD kind n
+   \ var and kind share a cell: a FILTER of thousands of conjuncts makes as
+   \ many fixes.
+   FIELD var u32  \ below 65,536, as PLAN-NUMBERS holds it
+   FIELD kind u32
    FIELD item nullable<item>
    FIELD column n
    FIELD term n
@@ -341,22 +345,41 @@ STRUCTURE fix DERIVE addr
    FIELD verdicts nullable<VEC:vector<u8>>
 ;STRUCTURE
 
-\ The fixes NARROW reads: heads holds each variable's first fix, else -1.
+\ The fixes NARROW reads; table holds each variable's first fix plus 1, else
+\ 0, none below two fixes: a lone fix is read cheaper than a table is made.
 STRUCTURE fixes DERIVE addr
-   FIELD heads ^VEC:vector<n>
    FIELD list ^VEC:vector<fix>
+   FIELD table nullable<VEC:vector<n>>
+   \ Where the variables pass twice the fixes: HM:PROBE places each variable
+   \ plus 1 in table's first half, its fix in the second; else one per variable.
+   FIELD keyed bool
 ;STRUCTURE
 
-\ Adds a fix of variable v, of the kind, as its first.
+\ Adds a fix of variable v, of the kind.
 : +FIX ( ^fixes n n nullable<item> n n -- )
    {: fx:^ v:n kind:n f k:n term:n :}
-   fx FIXES-LIST @ {: list:^ :}
-   fx FIXES-HEADS @ v VEC:AT {: head:^ :}
-   list VEC:PUSH {: x:^ :}
-   kind x FIX-KIND ! f x FIX-ITEM ! k x FIX-COLUMN !
-   term x FIX-TERM ! head @ x FIX-NEXT !
-   NULLABLE:NONE x FIX-VERDICTS !
-   list VEC:COUNT 1- head ! ;
+   fx FIXES-LIST @ VEC:PUSH {: x:^ :}
+   v >U32 x FIX-VAR ! kind >U32 x FIX-KIND ! f x FIX-ITEM ! k x FIX-COLUMN !
+   term x FIX-TERM ! NULLABLE:NONE x FIX-VERDICTS ! ;
+
+\ The place of variable v in the fixes' keyed table t.
+: FIX-PLACE ( ^VEC:vector<n> n -- n )
+   {: t:^ v:n :}
+   t 0 VEC:AT dup t VEC:COUNT 2 / v 1+ HM:PROBE ;
+
+\ The first fix of variable v, else -1.
+: FIRST-FIX ( ^fixes n -- n )
+   {: fx:^ v:n :}
+   fx FIXES-TABLE @ MATCH nullable
+      none OF
+         fx FIXES-LIST @ {: list:^ :}
+         list VEC:COUNT 0= if -1 exit then
+         list 0 VEC:AT FIX-VAR @ v = if 0 else -1 then exit
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: t:^ :}
+   fx FIXES-KEYED @ if t v FIX-PLACE t VEC:COUNT 2 / + else v then
+   t swap VEC:AT @ 1- ;
 
 \ The variable node n is, -1 for another node or a name no pattern has.
 : FOUND-VAR ( ^plan n -- n )
@@ -658,6 +681,32 @@ INSTALL-NARROW
       ENDOF
    ;MATCH ;
 
+\ Chains each variable's fixes, the newest first, through the fixes' table,
+\ made in the work arena.
+: LINK-FIXES ( ^plan ^fixes -- )
+   {: plan fx:^ :}
+   fx FIXES-LIST @ {: list:^ :}
+   list VEC:COUNT {: n:n :}
+   NULLABLE:NONE fx FIXES-TABLE !
+   n 1 = if -1 list 0 VEC:AT FIX-NEXT ! then
+   n 2 < if exit then
+   n 2 * {: most:n :}
+   plan PLAN-VARIABLES @ VEC:COUNT {: vars:n :}
+   vars most > {: keyed:bool :}
+   keyed fx FIXES-KEYED !
+   keyed if 1 begin dup most < while 2 * repeat else 0 then {: cap:n :}
+   plan WORK-AL keyed if cap 2 * else vars then [type] n VEC:NEW {: t:^ :}
+   t NULLABLE:SOME fx FIXES-TABLE !
+   n 0 ?do
+      list i VEC:AT {: x:^ :}
+      x FIX-VAR @ {: v:n :}
+      keyed if
+         t v FIX-PLACE dup t swap VEC:AT v 1+ swap ! cap +
+      else v then
+      t swap VEC:AT {: head:^ :}
+      head @ 1- x FIX-NEXT !  i 1+ head !
+   loop ;
+
 \ The fixes of the VALUES and BINDs of the items and the given items, then
 \ of the group's FILTER nodes, in the work arena.
 : FIXES ( ^plan nullable<VEC:vector<item>> nullable<VEC:vector<item>>
@@ -665,10 +714,6 @@ INSTALL-NARROW
    {: plan items given filters :}
    plan WORK-AL {: al:^ :}
    al [type] fixes ALLOC:NEW {: fx:^ :}
-   plan PLAN-VARIABLES @ VEC:COUNT {: n:n :}
-   al n [type] n VEC:NEW {: heads:^ :}
-   n 0 ?do -1 heads i VEC:AT ! loop
-   heads fx FIXES-HEADS !
    al 0 [type] fix VEC:NEW fx FIXES-LIST !
    plan fx items +LIST-FIXES  plan fx given +LIST-FIXES
    filters MATCH nullable
@@ -678,7 +723,7 @@ INSTALL-NARROW
             plan fx plan TREE fs i VEC:AT @ NODE-A@ +FILTER-FIXES
          loop
       ENDOF
-   ;MATCH fx ;
+   ;MATCH plan fx LINK-FIXES fx ;
 
 \ Whether a term in column k of the data block's rows fits the slot.
 : COLUMN-FITS? ( ^plan n n ^slot -- bool )
@@ -785,7 +830,7 @@ INSTALL-NARROW
 \ of its terms.
 : VAR-OUT? ( ^plan ^fixes n n ^slot -- bool )
    {: plan fx:^ v:n at:n sl:^ :}
-   fx FIXES-HEADS @ v VEC:AT @ begin dup 0 >= while
+   fx v FIRST-FIX begin dup 0 >= while
       fx FIXES-LIST @ swap VEC:AT {: x:^ :}
       plan x at sl FIX-OUT? if true exit then
       x FIX-NEXT @
