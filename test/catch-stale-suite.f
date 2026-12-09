@@ -79,6 +79,12 @@ variable CS-TICK2
 : WCATCHFLIP ( n n -- n n ) ['] WMAYFLIP catch drop E-CS-BOOM throw ;
 : WBIND ( ^u8 -- ^u8 ) {: p :} p drop E-CS-BOOM throw ;
 : WRECUR ( n -- n ) dup 0 > if 1- [: RECURSE ;] execute 1+ then ;
+: WRECUR-BOTH ( n -- n )
+   dup 0 > if 1- dup 1 > if [: RECURSE ;] else [: RECURSE 0 * ;] then execute 1+ then ;
+: WRECUR-NONE ( n -- n )
+   dup 0 > if 1- dup 1 > if [: RECURSE ;] else [: ;] then execute 1+ then ;
+: WRECUR-THROW ( n -- n )
+   dup 0 > if 1- dup 1 > if [: RECURSE ;] else [: 5 throw ;] then execute 1+ then ;
 : WKEEPACT ( n n [ n n -- ] -- n n [ n n -- ] )
    {: c s action :}
    c s action c s action execute ;
@@ -781,7 +787,16 @@ defer CS-RSD ( R n -- S n )
    \ reads the byte and throws, and the catch hands back the address pushed here
    CS-BUF CS-TRT {: r code3:n :}
    code3 E-CS-BOOM T=
-   r CS-BUF = TTRUE ;
+   r CS-BUF = TTRUE
+   \ literals joined by an IF throw only by the word's own recursive calls, where
+   \ one side throws nothing too, so the word never throws ...
+   s" T34 ( -- n ) 3 ['] WRECUR-BOTH catch drop" CHECK-QUIET-CANDIDATE! -1 T=
+   3 ['] WRECUR-BOTH catch drop 2 T=
+   s" T35 ( -- n ) 3 ['] WRECUR-NONE catch drop" CHECK-QUIET-CANDIDATE! -1 T=
+   3 ['] WRECUR-NONE catch drop 3 T=
+   \ ... but one side's own throw is the word's
+   s" T35B ( -- n ) 3 ['] WRECUR-THROW catch drop" CS-CODE<
+   CS-STALE?  CS-CODE-END ;
 
 : CS-PICK ( a a -- a ) drop ;
 : CS-EMPTY ( -- ) CS-TICK @ 99 = IF E-CS-BOOM throw THEN ;

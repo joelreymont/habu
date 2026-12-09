@@ -6243,10 +6243,10 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    gm need and need = IF wm ELSE 1 ws lshift 1 - k lshift invert wm and THEN {: m:n :}
    wn ws ROW-BELOW  gn gs ROW-BELOW  m gm  k ws +  j gs +  RECURSE ;
 
-\ Field F of q's input cells every throw path leaves intact: all of them where
-\ none throws.
+\ Field F of q's input cells every throw path leaves intact. Where none throws,
+\ an empty edge list: it reads as every cell, yet holds no throw, unlike a mask.
 : Q-XFIELD ( n n -- n ) {: q:n f:n :}
-   q Q>FACTS CTL-THROW and 0= IF XMASK-ALL XMASK ELSE f THEN ;
+   q Q>FACTS CTL-THROW and 0= IF XEDGES-MARK ELSE f THEN ;
 
 \ A field whose mask is TO's mask on rows W and G met with FROM's, read when
 \ the mask is.
@@ -9094,13 +9094,19 @@ variable RK-ACC
 XEDGES-MASK-INSTALL
 
 \ Whether edge list E holds a throw other than the definition's recursive calls,
-\ made or run in a literal: those throw only what the rest of the body throws.
+\ made or run in a literal, joined ones too: those throw only what the rest of
+\ the body throws.
 : XEDGES-OTHER? ( n -- bool ) {: e:n :}
    e BEGIN dup 0 <> WHILE
       dup 0 XEDGE@ XEDGE-RUN-D = IF
          dup 5 XEDGE@ Q>XDFIELD  dup TAG XEDGES-MARK <> IF 2drop RES-TRUE EXIT THEN
          PAY RECURSE IF drop RES-TRUE EXIT THEN
-      ELSE dup 0 XEDGE@ XEDGE-RECUR <> IF drop RES-TRUE EXIT THEN THEN
+      ELSE dup 0 XEDGE@ XEDGE-MEET = IF
+         5 3 ?do
+            dup i XEDGE@  dup TAG XEDGES-MARK <> IF 2drop RES-TRUE unloop EXIT THEN
+            PAY RECURSE IF drop RES-TRUE unloop EXIT THEN
+         loop
+      ELSE dup 0 XEDGE@ XEDGE-RECUR <> IF drop RES-TRUE EXIT THEN THEN THEN
       XEDGE-NEXT
    REPEAT drop RES-FALSE ;
 
