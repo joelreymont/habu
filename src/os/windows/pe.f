@@ -25,12 +25,20 @@
 \ its kernel object carries those names in slot order, and BUILD is given them.
 \
 \ .idata holds, in order: KERNEL32.dll's descriptor and the null one, the
-\ lookup table, the IAT, the hint/name entries and the DLL's name. Both
-\ tables hold each hint/name entry's RVA, in the names' order, and end in a
-\ zero cell.
+\ lookup table, the IAT, the hint/name entries, the DLL's name, then the
+\ exception table and its unwind info, 4-byte aligned. Both tables hold each
+\ hint/name entry's RVA, in the names' order, and end in a zero cell.
+\
+\ ONE FRAME HANDLER FOR ALL OF .text. The exception table (data directory 3)
+\ holds one RUNTIME_FUNCTION spanning .text, whose UNWIND_INFO, version 1 with
+\ UNW_FLAG_EHANDLER, no prologue and no unwind codes, names the frame handler
+\ BUILD is given. Windows' frame-by-frame search for an exception's handler
+\ passes only frames a table covers: the table lets an exception a DLL called
+\ from Habu code leaves unhandled reach a handler.
 \
 \ DETERMINISTIC. TimeDateStamp and CheckSum are 0, and every byte comes from
-\ the code, its address, the import names and the carrier.
+\ the code, its address, its frame handler's RVA, the import names and the
+\ carrier.
 \
 \ OPEN reads the extents of such an executable from its own headers: the DOS,
 \ PE and optional headers, the section table, and .text, .idata and .data.
@@ -54,7 +62,6 @@ $60000020 constant TEXT-FLAGS
 $C0000040 constant DATA-FLAGS
 $800000 constant STACK-RESERVE
 $1000 constant SECTION-ALIGN
-$1000 constant TEXT-RVA
 $40 constant PE-OFF
 20 constant COFF-SZ
 240 constant OPT-SZ
@@ -62,12 +69,19 @@ $40 constant PE-OFF
 3 constant SECTIONS
 16 constant DIRECTORIES
 1 constant IMPORT-DIR
+3 constant EXCEPTION-DIR
 12 constant IAT-DIR
 20 constant DESCRIPTOR-SZ
 \ Where the file's first byte maps.
 variable VMBASE
+\ A RUNTIME_FUNCTION: the begin, end and unwind info RVAs.
+12 constant FUNCTION-SZ
+\ UNWIND_INFO's first byte: version 1 in bits 0-2, UNW_FLAG_EHANDLER (1) in
+\ bits 3-7.
+$09 constant UNWIND-HEAD
 
 public
+$1000 constant TEXT-RVA
 \ The KERNEL32.dll functions the kernel calls, in IAT slot order.
 : IMPORT$ ( n -- str )
    case
@@ -104,9 +118,10 @@ public
       30 of s" GetFullPathNameW" endof
       31 of s" SetThreadStackGuarantee" endof
       32 of s" SetUnhandledExceptionFilter" endof
+      33 of s" TerminateProcess" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-33 constant IMPORTS
+34 constant IMPORTS
 
 \ The slot whose name this is; the build dies on a name the table lacks.
 : IMPORT-SLOT ( str -- n )
@@ -127,6 +142,7 @@ private
 
 variable CODELEN
 PTR-VARIABLE TEXT
+variable HANDLER-RVA
 variable CARRIER-N
 PTR-VARIABLE CARRIER-A
 
@@ -156,7 +172,10 @@ PTR-VARIABLE CARRIER-A
    0 0 begin dup IMPORT-NAMES:END? 0= while HINT-STEP repeat drop ;
 
 : DLL-OFF ( -- n ) HINTS-OFF HINTS-SZ + ;
-: IDATA-SZ ( -- n ) DLL-OFF DLL$ STR:LEN + 1 + ;
+: FUNCTION-OFF ( -- n ) DLL-OFF DLL$ STR:LEN + 1 + 3 + -4 and ;
+: UNWIND-OFF ( -- n ) FUNCTION-OFF FUNCTION-SZ + ;
+\ The unwind info is its four header bytes and the handler's RVA.
+: IDATA-SZ ( -- n ) UNWIND-OFF 8 + ;
 : CARRIER-RVA ( -- n ) IDATA-RVA IDATA-SZ PAGE-UP + ;
 : IMAGE-SIZE ( -- n ) CARRIER-RVA CARRIER-N @ PAGE-UP + ;
 
@@ -175,6 +194,7 @@ PTR-VARIABLE CARRIER-A
 : DIRECTORY, ( n -- )
    case
       IMPORT-DIR of 0 IDATA-AT IMG-M32  DESCRIPTORS-SZ IMG-M32 endof
+      EXCEPTION-DIR of FUNCTION-OFF IDATA-AT IMG-M32  FUNCTION-SZ IMG-M32 endof
       IAT-DIR of IAT-OFF IDATA-AT IMG-M32  THUNKS-SZ IMG-M32 endof
       0 IMG-M64
    endcase ;
@@ -236,12 +256,19 @@ private
       dup IMPORT-NAMES:NAME-AT HINT,  IMPORT-NAMES:NEXT-AT
    repeat drop ;
 
+: EXCEPTIONS, ( -- )
+   FUNCTION-OFF IDATA-AT M-OFF M-PAD-OFF
+   TEXT-RVA IMG-M32  TEXT-RVA CODELEN @ + IMG-M32  UNWIND-OFF IDATA-AT IMG-M32
+   UNWIND-HEAD IMG-M8  0 IMG-M8  0 IMG-M8  0 IMG-M8
+   HANDLER-RVA @ IMG-M32 ;
+
 : IDATA, ( -- )
    DESCRIPTORS,
    THUNKS,
    THUNKS,
    HINTS,
-   DLL$ M-BYTES  0 IMG-M8 ;
+   DLL$ M-BYTES  0 IMG-M8
+   EXCEPTIONS, ;
 
 : BUILD-PE ( -- )
    IMAGE-SIZE MSIZE!  M-RESET
@@ -257,11 +284,12 @@ private
 
 public
 \ The program as a PE32+ file whose code maps at the address given, the
-\ image base past one page, importing the names given, its .data holding
-\ the carrier given last.
-: BUILD ( str n str str -- img )
+\ image base past one page, whose frame handler is at the RVA given next,
+\ importing the names given, its .data holding the carrier given last.
+: BUILD ( str n n str str -- img )
    dup STR:LEN CARRIER-N ! STR:DATA CARRIER-A !
    IMPORT-NAMES:SPAN!
+   HANDLER-RVA !
    TEXT-RVA - VMBASE !
    dup STR:LEN CODELEN ! STR:DATA TEXT !
    BUILD-PE

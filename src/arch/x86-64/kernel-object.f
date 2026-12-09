@@ -14,6 +14,7 @@ HB-TARGET-LINUX? [if]
 [then]
 HB-TARGET-WINDOWS? [if]
    require src/os/windows-x86-64/rows.f
+   require src/os/windows-x86-64/boot.f
    require src/os/windows/pe.f
 [then]
 
@@ -117,6 +118,13 @@ DYNAMIC-BUFFER NAME-OFF n
 
 : LSYM+ ( str label -- ) X64CODE:LABEL-INDEX SYM+ ;
 
+HB-TARGET-WINDOWS? [if]
+   : PE-SYMBOLS ( -- ) s" FRAME-HANDLER" X64BOOT:FRAME-HANDLER LABEL@ LSYM+ ;
+[then]
+HB-TARGET-WINDOWS? 0= [if]
+   : PE-SYMBOLS ( -- ) ;
+[then]
+
 : COMMON-SYMBOLS ( -- )
    s" K0" K0 LABEL@ X64CODE:LABEL-AT SYM+
    s" IMAGE" 0 TAIL@ LSYM+
@@ -142,7 +150,8 @@ DYNAMIC-BUFFER NAME-OFF n
    s" RBASE-CELL" RBASE-CELL SYM+
    s" UNCGH-CELL" UNCGH-CELL SYM+
    s" STUB-CELL" SIGNAL-ABI:STUB-CELL SYM+
-   s" CODE-END-CELL" CODE-END-CELL SYM+ ;
+   s" CODE-END-CELL" CODE-END-CELL SYM+
+   PE-SYMBOLS ;
 
 : ENGINE-SYMBOLS ( -- )
    s" RECS" 4 TAIL@ LSYM+

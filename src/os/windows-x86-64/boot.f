@@ -56,6 +56,12 @@ variable DATA-FAULT
 \ registers and FAULT-STUBS, binds.
 variable CRASH-FILTER
 
+public
+\ The frame handler's label, which FAULT-STUBS, makes and binds and the PE
+\ exception table names.
+variable FRAME-HANDLER
+private
+
 \ The label of the line an out-of-memory start dies with, which ARGS, makes
 \ and FAULT-STUBS, binds.
 variable ARGS-BAD
@@ -213,7 +219,7 @@ variable COMMIT-BAD
 \ and resumes; any other exception goes to crash.f's rows, with rcx still the
 \ EXCEPTION_POINTERS. A failed commit dies.
 : FAULT-STUBS, ( label label label label -- ) {: crash:label rest:label stub:label last:label :}
-   LBL {: failed:label :}
+   LBL LBL LBL {: failed:label dump:label end:label :}
    DATA-FAULT @ >LABEL LBL,
    RAX RCX MEM-AT ASM-SINK ENC-MOV-RM                  \ the EXCEPTION_RECORD
    8 >R32 RAX MEM-AT ASM-SINK ENC-MOV32-RM             \ its code
@@ -241,6 +247,24 @@ variable COMMIT-BAD
    CRASH-FILTER @ >LABEL LBL,
    CRASH-ENTRY,
    DUMP-AT @ >LABEL JMP,
+   \ The frame handler: Windows calls it with rcx = the EXCEPTION_RECORD and
+   \ r8 = the CONTEXT when an exception reaches a frame in the image's text
+   \ that no frame below handled. A fault in [crash, rest) ends at once; any
+   \ other is dumped by the filter first. It ends the process with the code.
+   LBL FRAME-HANDLER !
+   FRAME-HANDLER @ >LABEL LBL,
+   RAX R8 UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RDX crash MOVABS,  RAX RDX ASM-SINK ENC-CMP-RR  C-B dump JCC,
+   RDX rest MOVABS,  RAX RDX ASM-SINK ENC-CMP-RR  C-B end JCC,
+   dump LBL,
+   R8 ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH       \ the EXCEPTION_POINTERS
+   RCX RSP ASM-SINK ENC-MOV-RR
+   CRASH-FILTER @ >LABEL CALL,
+   RCX RSP MEM-AT ASM-SINK ENC-MOV-RM
+   end LBL,
+   8 >R32 RCX MEM-AT ASM-SINK ENC-MOV32-RM             \ the code
+   R8 ASM-SINK ENC-PUSH  -1 PUSH-IMM,                  \ the current process
+   s" TerminateProcess" 2 WIN-CALL,
    rest LBL,
    failed LBL,
    s" hb: committing data memory failed; the faulting address:"

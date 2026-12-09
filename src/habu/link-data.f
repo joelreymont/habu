@@ -80,6 +80,8 @@ variable LSIGH
 variable LNCOUNT
 variable LDICT
 variable LFLOORREC
+\ A PE image's frame handler, which its exception table names.
+variable LFRAME-HANDLER
 \ The kernel's code end, in bytes from the text's start: the target's words follow.
 variable KERNEL-END
 \ A stripped ELF program's carrier's first byte's offset in its file page, at
@@ -615,6 +617,8 @@ variable COPY-RUN-AT
    RECORD-LIST-KIND LRLIST LRLIST-END LABEL-REGION+ ;
 
 
+: PE? ( -- bool ) TARGET @ RTARGET:IMAGE@ RTARGET-IMAGE:PE RTARGET-IMAGE:EQ ;
+
 : ADOPT-LABELS ( -- )
    NATIVE:ADOPT
    s" IMAGE" NATIVE:SYM-LABEL LIMAGE NATIVE:LABEL!
@@ -625,6 +629,7 @@ variable COPY-RUN-AT
    s" SIGH" NATIVE:SYM-LABEL LSIGH NATIVE:LABEL!
    s" NCOUNT" NATIVE:SYM-LABEL LNCOUNT NATIVE:LABEL!
    s" DICT" NATIVE:SYM-LABEL LDICT NATIVE:LABEL!
+   PE? if s" FRAME-HANDLER" NATIVE:SYM-LABEL LFRAME-HANDLER NATIVE:LABEL! then
    ENGINE? @ 0= if exit then
    s" RECS" NATIVE:SYM-LABEL LRECS NATIVE:LABEL!
    s" RECS-END" NATIVE:SYM-LABEL LRECS-END NATIVE:LABEL!
@@ -644,7 +649,8 @@ variable COPY-RUN-AT
 
 \ A stripped program's code: the start-up, the kernel code the program reaches,
 \ the routines and the data it reaches, for the image.
-\ HEADER-CELLS reads LUNCAUGHT and LSIGH after the cut.
+\ HEADER-CELLS reads LUNCAUGHT and LSIGH after the cut, EMIT-IMAGE a PE image's
+\ LFRAME-HANDLER, which no code names.
 : LINK-STRIPPED ( RTARGET:image -- )
    {: image:RTARGET:image :}
    ADOPT-LABELS
@@ -652,6 +658,7 @@ variable COPY-RUN-AT
    REACH-DATA
    LUNCAUGHT NATIVE:LABEL@ NATIVE:ROOT-LABEL
    LSIGH NATIVE:LABEL@ NATIVE:ROOT-LABEL
+   PE? if LFRAME-HANDLER NATIVE:LABEL@ NATIVE:ROOT-LABEL then
    NATIVE:CUT
    NATIVE:SIZE KERNEL-END !
    false LAYOUT
@@ -737,6 +744,7 @@ variable COPY-RUN-AT
       pe OF
          NATIVE:TEXT-VA X64CODE:FIXUPS!
          NATIVE:CODE NATIVE:SIZE >str NATIVE:TEXT-VA
+         LFRAME-HANDLER LABEL-OFFSET PE:TEXT-RVA +
          NATIVE:PE-IMPORTS$ CARRIER$ PE:BUILD
       ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF

@@ -21,8 +21,9 @@
 \    or outside the image's text and the code region's code, or a fetch from
 \    a call to foreign code, whose return point holds its FOREIGN-MARK: where
 \    NOT-OURS sends it, the dump on Linux, passed on on Windows so a DLL's own
-\    handler gets its own faults and, when none takes it, the
-\    unhandled-exception filter writes the dump. It reads no saved register
+\    handler gets its own faults; when none takes it, the dump comes from
+\    boot.f's frame handler when the fault's thread runs Habu code, from the
+\    unhandled-exception filter when it does not. It reads no saved register
 \    but [saved rsp] and the mark, which MARK, bounds. The code pc is the
 \    saved rip, or for a fetch the call that jumped, at the return point less
 \    1 it left at [saved rsp], read with no bound: a fetch leaves rsp where
