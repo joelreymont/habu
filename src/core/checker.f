@@ -1915,7 +1915,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 80 constant XEDGE-REC        \ bytes: kind, five inputs, base terms, the next edge, memo, its stamp
 1 constant XEDGE-ROWS        \ exceptional row, base: XMASK-OF
 2 constant XEDGE-CALL        \ pre row, post row, keep, base, callee input: CALL-EDGE-MASK
-3 constant XEDGE-RUN-D       \ row, window terms, base, quotation run: its data mask kept
+3 constant XEDGE-RUN-D       \ row, window terms, base, quotation run, its ROW-QUOT: that one's data mask kept
 4 constant XEDGE-RUN-R       \ the same on the return row
 5 constant XEDGE-FIXED       \ a mask
 6 constant XEDGE-MEET        \ join's row, other's row, their fields: MASK-MEET
@@ -2796,6 +2796,13 @@ PTX-BARRIER-DEFAULT
 : ROW-NORET? ( n -- bool )
    R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN
    P>PROOF CP-NORET? ;
+\ The quotation term whose throw bit, intact masks and left-in-place mask hold
+\ for row n's top cell: its CP-QUOT fact's own term, else its type, which may
+\ throw and keeps nothing; 0 when the row has no top cell.
+: ROW-QUOT ( n -- n )
+   R-RES dup TAG S-PUSH <> IF drop 0 EXIT THEN
+   dup P>PROOF dup CP-QUOT? IF nip CP-TYPE EXIT THEN drop
+   P>TYPE T-RES ;
 : ROW-NO-PROOF ( n -- n )
    R-RES {: node:n :}
    node TAG S-PUSH <> IF node EXIT THEN
@@ -8927,7 +8934,7 @@ variable CATCH-OPAQUE  \ RSCATCH rejected a catch of an opaque (untyped-memory) 
 variable CWIN-DTERMS  variable CWIN-RTERMS   \ the window in row terms (mask positions)
 variable CWIN-DOUT-TERMS  variable CWIN-ROUT-TERMS
 variable CWIN-DMASK                 \ the callee's intact bits over the live window's cells
-variable CWIN-KEPT                  \ its Q>KEPT bits, none when a cell wider than its term moves the places
+variable CWIN-KEPT                  \ the run cell's Q>KEPT bits, none when a cell wider than its term moves the places
 
 : QUOT-WINDOW ( -- )
    \ Counted before UNIFY-CALL: after it the quotation's own tail IS the live row
@@ -8961,11 +8968,12 @@ variable CWIN-KEPT                  \ its Q>KEPT bits, none when a cell wider th
    cells swap ;
 
 
-: CWIN-LIVE ( -- )
-   QTT @ Q>DIN CWIN-DTERMS @ QTT @ Q>XDMASK 0 0 CWIN-SPREAD CWIN-DMASK ! {: live:n :}
+\ The masks are own's, the run cell's ROW-QUOT; their places are QTT's terms.
+: CWIN-LIVE ( n -- ) {: own:n :}
+   QTT @ Q>DIN CWIN-DTERMS @ own Q>XDMASK 0 0 CWIN-SPREAD CWIN-DMASK ! {: live:n :}
    DCUR @ live ROW-EXPAND-TERMS DCUR !
    QTT @ Q>DOUT CWIN-DOUT-TERMS @ 0 0 0 CWIN-SPREAD drop CWIN-DOUT-TERMS @ =
-   live CWIN-DTERMS @ =  and IF QTT @ Q>KEPT ELSE 0 THEN CWIN-KEPT !
+   live CWIN-DTERMS @ =  and IF own Q>KEPT ELSE 0 THEN CWIN-KEPT !
    live CWIN-DTERMS !
    WIN-SEED ;
 
@@ -9039,7 +9047,7 @@ variable QUOT-LOSS
    loop
    XM-ACC @ ;
 
-\ Q's data mask over ROW's top CNT terms: a term takes the bit of the input of
+\ OWN's data mask over ROW's top CNT terms: a term takes the bit of the input of
 \ Q's whose cells hold it, none when it lies across two.
 SCRATCH{
 variable RK-NODE  variable RK-K  variable RK-LEFT   \ Q's next input; the one taken, its cells left
@@ -9053,8 +9061,8 @@ variable RK-ACC
       RK-LEFT @ 0= IF RK-NEXT THEN
       dup RK-LEFT @ min  dup negate RK-LEFT +!  -
    REPEAT drop ;
-: RUN-KEEP ( n n n -- n ) {: row:n cnt:n q:n :}
-   q Q>XDMASK {: qm:n :}
+: RUN-KEEP ( n n n n -- n ) {: row:n cnt:n q:n own:n :}
+   own Q>XDMASK {: qm:n :}
    q Q>DIN RK-NODE !  -1 RK-K !  0 RK-LEFT !  0 RK-ACC !
    row R-RES
    cnt XMASK-BITS min 0 ?do
@@ -9073,11 +9081,11 @@ variable RK-ACC
       e 1 XEDGE@ e 2 XEDGE@ e 3 XEDGE@ e 4 XEDGE@ e 5 XEDGE@ CALL-EDGE-MASK EXIT
    THEN
    kind XEDGE-RUN-D = IF
-      e 1 XEDGE@ e 2 XEDGE@  e 1 XEDGE@ e 2 XEDGE@ e 4 XEDGE@ RUN-KEEP
+      e 1 XEDGE@ e 2 XEDGE@  e 1 XEDGE@ e 2 XEDGE@ e 4 XEDGE@ e 5 XEDGE@ RUN-KEEP
       e 3 XEDGE@ WINDOW-EDGE-MASK EXIT
    THEN
    kind XEDGE-RUN-R = IF
-      e 1 XEDGE@ e 2 XEDGE@  e 4 XEDGE@ Q>XRMASK  e 3 XEDGE@ WINDOW-EDGE-MASK EXIT
+      e 1 XEDGE@ e 2 XEDGE@  e 5 XEDGE@ Q>XRMASK  e 3 XEDGE@ WINDOW-EDGE-MASK EXIT
    THEN
    kind XEDGE-MEET = IF
       e 1 XEDGE@ e 2 XEDGE@  e 3 XEDGE@ XFIELD>MASK  e 4 XEDGE@ XFIELD>MASK  0 0 MASK-MEET EXIT
@@ -9100,8 +9108,11 @@ variable RK-ACC
 : XEDGES-MASK-INSTALL ( -- ) [: XEDGES-MASK ;] is XEDGES-MASK-XT ;
 XEDGES-MASK-INSTALL
 
+\ What the run throws, keeps intact and leaves in place is read from the cell
+\ it pops (ROW-QUOT), never from that cell's type.
 : RSEXEC
    DCUR @ ROW-NORET? {: noret:bool :}
+   DCUR @ {: pre:n :}
    FRESH MK-VAR FRESH MK-ROW {: tv rest :}
    tv rest MK-PUSH {: din:n :}
    din STEP-BORROWS? {: borrows:bool :}
@@ -9111,6 +9122,7 @@ XEDGES-MASK-INSTALL
    LIN-SNAPSHOT {: bef:n rbef:n :}       \ the post-pop rows (pre-apply)
    tv T-RES QTT !
    QTT @ TAG T-QUOT = IF
+     pre ROW-QUOT {: own:n :}   \ the unify held: pre's top is the cell popped
      QTT @ QUOT-APPLY-INST QTT !
      QTT @ INH-CHARGE
      QUOT-WINDOW
@@ -9118,13 +9130,13 @@ XEDGES-MASK-INSTALL
      \ with the stack they resolve to linears and would look falsely explicit.
      QTT @ RSEXEC-LIN-EXPLICIT? RSEXEC-EXP !
      QTT @ QUOT-STEP-IN {: miss:bool :}
-     CWIN-LIVE
+     own CWIN-LIVE
      DCUR @ {: window:n :}
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
-     QTT @ Q>XHAS IF
-        XEDGE-RUN-D DCUR @ CWIN-DTERMS @ XBASE-D QTT @ 0 THDEDGES XEDGE-PUSH
-        XEDGE-RUN-R RCUR @ CWIN-RTERMS @ XBASE-R QTT @ 0 THREDGES XEDGE-PUSH  THROW-EDGE
+     own Q>XHAS IF
+        XEDGE-RUN-D DCUR @ CWIN-DTERMS @ XBASE-D QTT @ own THDEDGES XEDGE-PUSH
+        XEDGE-RUN-R RCUR @ CWIN-RTERMS @ XBASE-R QTT @ own THREDGES XEDGE-PUSH  THROW-EDGE
      THEN
      noret IF
         TOKEN-DEAD!
@@ -9248,10 +9260,13 @@ XEDGES-MASK-INSTALL
    MDIAG @ 0=  FAILSET @ 0= and IF t MDIAG-CELL ! THEN
    MD-CATCH-LINEAR CATCH-SHAPE-REJECT ;
 
+\ What the body throws, keeps intact and leaves in place is read from the cell
+\ it pops (ROW-QUOT), never from that cell's type.
 : RSCATCH
    \ Catchable `throw` is not process no-return. `die` remains separate
    \ no-return metadata because it cannot be recovered by a quotation catch.
    DCUR @ ROW-NORET? {: noret:bool :}
+   DCUR @ {: pre:n :}
    FRESH MK-VAR FRESH MK-ROW {: tv rest :}
    tv rest MK-PUSH {: din:n :}
    din STEP-BORROWS? {: borrows:bool :}
@@ -9259,10 +9274,11 @@ XEDGES-MASK-INSTALL
    rest DCUR !
    OK @ borrows and IF STEP-UNDERFLOW! THEN
    tv T-RES QTT !
+   QTT @ TAG T-QUOT = IF pre ROW-QUOT ELSE 0 THEN {: own:n :}   \ the unify held: pre's top is the cell popped
    QTT @ TAG T-QUOT = IF
      QTT @ QUOT-APPLY-INST QTT !
      QTT @ Q>DIN QUOT-TAIL-OWN?  QTT @ Q>RIN QUOT-TAIL-OWN?
-     noret  QTT @ Q>XHAS 0=  and {: dead:bool :}
+     noret  own Q>XHAS 0=  and {: dead:bool :}
      QTT @ Q>FACTS CTL-OPAQUE and 0 <> IF DW-CATCH LEFT-CALL! THEN
      dead 0=
    ELSE RES-FALSE RES-FALSE RES-TRUE THEN {: dmine:bool rmine:bool returns:bool :}
@@ -9299,7 +9315,7 @@ XEDGES-MASK-INSTALL
      THEN THEN THEN
      \ the body's return output, no call's input: its view keeps no failed binds
      noret 0= IF RCUR @ QTT @ Q>ROUT CATCH-MEET nip  QTT @ Q>ROUT 5 RSUNI-END THEN
-     CWIN-LIVE
+     own CWIN-LIVE
      DCUR @ {: window:n :}
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
@@ -9313,14 +9329,14 @@ XEDGES-MASK-INSTALL
         noret IF 0 ELSE QTT @ Q>ROUT THEN {: nr:n :}
         reshape IF
            QTT @ Q>DOUT CWIN-DOUT-TERMS @ 0 0 0 CWIN-SPREAD drop {: outs:n :}
-           DCUR @ DCUR @ outs 0 QTT @ Q>XHAS dopen ROW-STALE-TOP DCUR !
+           DCUR @ DCUR @ outs 0 own Q>XHAS dopen ROW-STALE-TOP DCUR !
         ELSE
            \ the normal row walks beside the live one, so it is expanded alike
            noret IF 0 ELSE QTT @ Q>DOUT CWIN-DTERMS @ ROW-EXPAND-TERMS THEN {: nd:n :}
-           DCUR @ nd CWIN-DTERMS @ CWIN-DMASK @ QTT @ Q>XHAS dopen ROW-STALE-TOP DCUR !
-           window CWIN-DTERMS @  CWIN-KEPT @ QTT @ Q>XHAS IF CWIN-DMASK @ and THEN  ARGS-RETURN
+           DCUR @ nd CWIN-DTERMS @ CWIN-DMASK @ own Q>XHAS dopen ROW-STALE-TOP DCUR !
+           window CWIN-DTERMS @  CWIN-KEPT @ own Q>XHAS IF CWIN-DMASK @ and THEN  ARGS-RETURN
         THEN
-        RCUR @ nr CWIN-RTERMS @ QTT @ Q>XRMASK QTT @ Q>XHAS ropen ROW-STALE-TOP RCUR !
+        RCUR @ nr CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ROW-STALE-TOP RCUR !
      THEN
      \ Only a throw the walk did not see gets past this catch; the catch's own
      \ failure decides the body first.
@@ -9349,9 +9365,12 @@ XEDGES-MASK-INSTALL
    q Q>DIN R-RES q Q>DOUT R-RES =
    q Q>RIN R-RES q Q>ROUT R-RES = and ;
 
+\ Whether the body and the cleanup may throw is read from each one's own cell
+\ (ROW-QUOT), never from its type.
 : RSFINALLY ( -- )
    STEP-AT-BASE? IF 2 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body and the cleanup
    DCUR @ ROW-NORET? {: cdead:bool :}
+   DCUR @ {: cpre:n :}
    FRESH MK-VAR FRESH MK-ROW {: tv rest :}
    FRESH MK-VAR tv rest MK-PUSH MK-PUSH STEP-BORROWS? {: borrows:bool :}
    DCUR @ tv rest MK-PUSH UNIFY OK @ and OK !
@@ -9359,12 +9378,14 @@ XEDGES-MASK-INSTALL
    OK @ borrows and IF STEP-UNDERFLOW! THEN
    tv T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: cleanup:n :}
    cleanup cdead CLEANUP-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
+   cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
    cleanup INH-CHARGE
    DCUR @ ROW-NORET? {: bdead:bool :}
+   DCUR @ {: bpre:n :}
    RSEXEC
    OK @ 0= IF EXIT THEN
-   bdead QTT @ Q>XHAS 0= and IF EXIT THEN
-   cleanup Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN   \ a cleanup borrows nothing: its own entry row
+   bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
+   cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN   \ a cleanup borrows nothing: its own entry row
    cdead IF TOKEN-DEAD! THEN ;
 
 : C2-FINISH-QUOT? ( n bool -- bool ) {: q:n noret:bool :}
@@ -9378,6 +9399,8 @@ XEDGES-MASK-INSTALL
    q Q>DIN R-RES P>REST R-RES q Q>DOUT R-RES =
    q Q>RIN R-RES q Q>ROUT R-RES = and ;
 
+\ Whether the body and the cleanup may throw is read from each one's own cell
+\ (ROW-QUOT), never from its type.
 : RS-C2-INVOKE ( -- )
    STEP-AT-BASE? IF 3 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body, the cleanup and the finish
    DCUR @ ROW-NORET? {: fdead:bool :}
@@ -9387,17 +9410,20 @@ XEDGES-MASK-INSTALL
    finish-term T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: finish:n :}
    finish fdead C2-FINISH-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
    DCUR @ ROW-NORET? {: cdead:bool :}
+   DCUR @ {: cpre:n :}
    FRESH MK-VAR FRESH MK-ROW {: clean-term body-row :}
    DCUR @ clean-term body-row MK-PUSH UNIFY OK @ and OK !
    body-row DCUR !
    clean-term T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: cleanup:n :}
    cleanup cdead CLEANUP-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
+   cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
    finish INH-CHARGE  cleanup INH-CHARGE
    DCUR @ ROW-NORET? {: bdead:bool :}
+   DCUR @ {: bpre:n :}
    RSEXEC
    OK @ 0= IF EXIT THEN
-   bdead QTT @ Q>XHAS 0= and IF EXIT THEN
-   cleanup Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN
+   bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
+   cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN
    cdead IF TOKEN-DEAD! THEN ;
 
 variable RSH
@@ -23461,9 +23487,9 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
    DCUR @ XE-PD !  RCUR @ XE-PR !
    DCUR @ R-RES dup TAG S-PUSH <> IF drop 3 C2-UNDERFLOW EXIT THEN
    dup P>TYPE T-RES {: supplied:n :}
-   \ A direct quotation has its measured edge; a quantified callback parameter
-   \ has no body that could prove it cannot throw.
-   supplied TAG T-QUOT = IF supplied Q>XHAS ELSE RES-TRUE THEN
+   \ A literal's cell has its measured edge (ROW-QUOT); a quantified callback
+   \ parameter has no body that could prove it cannot throw.
+   supplied TAG T-QUOT = IF DCUR @ ROW-QUOT Q>XHAS ELSE RES-TRUE THEN
    {: callback-throws:bool :}
    supplied TAG T-QUOT = IF supplied INH-CHARGE THEN
    P>REST R-RES dup TAG S-PUSH <> IF drop 3 C2-UNDERFLOW EXIT THEN
@@ -23650,8 +23676,9 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
    supplied F>PARENT ceiling UNIFY-EXACT and
    supplied F>SECOND 0= and ;
 
+\ Whether the callback on row n's top cell may throw, read from the cell (ROW-QUOT).
 : SCOPE-FIELD-MAY-THROW? ( n -- bool )
-   dup TAG T-QUOT = IF Q>XHAS ELSE drop RES-TRUE THEN ;
+   ROW-QUOT dup TAG T-QUOT = IF Q>XHAS ELSE drop RES-TRUE THEN ;
 
 \ A bound call of a word a `names:` declaration marks (CTL-NAMES) publishes
 \ the string literal just before it as a use of the word it names.
@@ -26106,6 +26133,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    CF-FRAME CF.LA @ CF-LOOPS ! ;
 
 EXPORT CHECKER-QUOT-FRESH:UNKNOWN-THROWS
+EXPORT CHECKER-QUOT-FRESH:UNKNOWN-COPY
 
 \ Opens the loop frame of kind K. On the second pass a carried cell need not
 \ hold the literal, input or quotation it held on the first: a quotation there may throw.
@@ -26333,6 +26361,9 @@ variable QTMP
      QTMP @ THDEDGES @ XEDGES THREDGES @ XEDGES QX!
      INHSET @ {: own:n :}
      own CTL-CARRIED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
+     \ The cell's fact names QTMP, which keeps what the body was measured to
+     \ do; the cell's type is a copy that may throw and keeps nothing.
+     QTMP @  QTMP @ Q>DIN QTMP @ Q>DOUT QTMP @ Q>RIN QTMP @ Q>ROUT  UNKNOWN-COPY {: ty:n :}
      CF-TOP CF.XRO @ XROW !  CF-TOP CF.XRR @ XRROW !
      CF-TOP CF.XFA @ XFACT !
      CF-TOP CF.XST @ XSET !  CF-TOP CF.XDP @ PATH!
@@ -26344,7 +26375,7 @@ variable QTMP
      CF@B BROW !  CF@RB RBROW !  WIN-RESUME
      CF@RA RCUR !
      CF-TOP CF.FA @ FACTS !
-     QTMP @  CF@A  MK-PUSH {: lit:n :}
+     ty  CF@A  MK-PUSH {: lit:n :}
      CP-QUOT 0 QTMP @ noret IF QUOT-NORET ELSE 0 THEN CP-NEW lit P-PROOF!
      lit DCUR !
      CF-LOC-REST
@@ -27814,8 +27845,9 @@ EXPORT CHECKER-TAPE:K-IS
    ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
    XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
 
-\ `['] W` pushes a term with W's carried facts and W's throw edge, its cell's fact
-\ as a `[: … ;]` literal's.
+\ `['] W` writes W's carried facts and throw edge on q, which its cell's fact
+\ names as a `[: … ;]` literal's does; the cell's type is a copy of q that may
+\ throw and keeps nothing intact or in place.
 : BTICK-EDGE ( n n -- ) {: q:n sym:n :}
    sym CTL-WORD-SYM {: ctl:n :}
    ctl XFER-FLAGS CTL-DEAD and 0 <> {: dead:bool :}
@@ -27826,7 +27858,7 @@ EXPORT CHECKER-TAPE:K-IS
       \ a mask bit counts from the top of W's declared input row, the term's din
       q  q Q>DIN ctl XFER-DMASK q TICK-MASK  q Q>RIN ctl XFER-RMASK q TICK-MASK  QX!
    THEN
-   q BTICK-PUSH
+   q  q Q>DIN q Q>DOUT q Q>RIN q Q>ROUT  UNKNOWN-COPY BTICK-PUSH
    CP-QUOT 0 q dead IF QUOT-NORET ELSE 0 THEN CP-NEW DCUR @ P-PROOF! ;
 
 \ The walk bound a primitive's record (WL:PRIMITIVES) to no symbol: no entry
