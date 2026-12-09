@@ -1789,12 +1789,33 @@ POOL-LOCK TASK:FACILITY-INIT
    {: a:str r:str id:str secs:n :}
    a secs ;
 
+\ Whether the answer is an object whose error member says the person must act
+\ again: invalid_grant (RFC 6749 5.2) or interaction_required (OpenID Connect
+\ Core 3.1.2.6).
+: GRANT-INVALID? ( JSON:value -- bool )
+   {: answer :}
+   answer JSON:OBJECT? 0= if false exit then
+   answer s" error" s" invalid_grant" false MEMBER-IS? if true exit then
+   answer s" error" s" interaction_required" false MEMBER-IS? ;
+
+\ STATUS-ERROR, but E-RESPONSE for a 4xx whose answer in the vector is not
+\ GRANT-INVALID?, so a stated client's link outlives a fault a fixed setting
+\ clears; the process's client keeps STATUS-ERROR, since a sign-in costs only
+\ a sign-in.
+: GRANT-ERROR ( CURL:http-status ^VEC:vector<u8> -- n )
+   {: status:CURL:http-status buf:^ :}
+   status STATUS-ERROR {: code:n :}
+   code E-REJECTED <> if code exit then
+   [: drop buf VEC:BYTES JSON:PARSE GRANT-INVALID? ;] STEP
+   if E-REJECTED else E-RESPONSE then ;
+
 \ REFRESH at the client's token endpoint.
 : REFRESH-AT ( ^client str str ^VEC:vector<u8> -- str str n )
    {: c:^client scope:str r:str buf:^ :}
    c STATED
    c scope r buf REFRESH-FORM
-   c buf [: c buf REQUESTED? ;] [: STATUS-ERROR ;] ASKED
+   c buf [: c buf REQUESTED? ;]
+   [: c PROCESS-CLIENT = if STATUS-ERROR else buf GRANT-ERROR then ;] ASKED
    buf true false ISSUED {: a:str r:str id:str secs:n :}
    a r secs ;
 

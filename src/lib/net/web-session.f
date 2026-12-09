@@ -28,10 +28,12 @@
 \ the fix; HTTP:E-ROUTE for a path a GET route already covers, a second START's
 \ on the same path included. Each rejection leaves the previous config and its
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
-\ A file of the store named as a session's or a link's that does not open
-\ under the key (another key, a changed byte, a moved name) or does not parse
-\ is removed, then logged in one line naming it and why, its person signs in
-\ again, and START goes on; a `.tmp-` file, left by a save the process died
+\ A sign-in's file that does not open under the key (another key, a changed
+\ byte, a moved name), or a file of either kind that does not parse, is
+\ removed, then logged in one line naming it and why, and START goes on; a
+\ link's file that does not open is logged and kept, so a START under its own
+\ key holds it again, a link of its key writes over it and its DROP removes
+\ it; a `.tmp-` file, left by a save the process died
 \ in, is removed; a file of another name is left alone; a failure to list,
 \ read or remove a file, or to sync the store after them, throws FS's code,
 \ the route added and the sessions read so far held: a host must not serve
@@ -134,12 +136,12 @@
 \ sweep's idle.
 \ Every header value written is base64url, a checked setting, a target the
 \ rule above admits or a query value URI:QUERY-ENCODE wrote.
-\ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts and SCOPE-ASKED,
-\ the scope composed from them, and LINK-SCOPE, a link's scope, each in a
-\ vector its first write makes and the process keeps, written before HTTP
-\ serves; the sessions, a heap list read and changed under TABLE-LOCK, each
-\ session's renewal and round included, no pointer to one kept across its
-\ release; WAITERS and NEXT-SERIAL, under TABLE-LOCK, and WAKE,
+\ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts and a link's
+\ scope, LINK-SCOPE, borrowed too, and SCOPE-ASKED, the scope composed from
+\ them, in a vector its first write makes and the process keeps, written
+\ before HTTP serves; the sessions, a heap list read and changed under
+\ TABLE-LOCK, each session's renewal and round included, no pointer to one
+\ kept across its release; WAITERS and NEXT-SERIAL, under TABLE-LOCK, and WAKE,
 \ made again by each START; the store, a directory of one file per session or
 \ link, written and removed under STORE-LOCK; under STORE-LOCK, whether its
 \ last sync failed, the sessions a sweep took out, until their files are
@@ -223,7 +225,7 @@ TYPED-VARIABLE SETTINGS config SCRATCH-ONLY
 TYPED-VARIABLE SCOPE-ASKED nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 \ The scope a link's refresh asks for.
-TYPED-VARIABLE LINK-SCOPE nullable<VEC:vector<u8>> SCRATCH-ONLY
+TYPED-VARIABLE LINK-SCOPE str SCRATCH-ONLY
 
 : SIGNIN-PREFIX ( -- str ) s" __Host-signin-" ;
 : LINK-ATTEMPT-PREFIX ( -- str ) s" __Host-link-" ;
@@ -827,7 +829,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 : SCOPE$ ( -- str ) SCOPE-ASKED MINE VEC:BYTES ;
 
 \ The scope a link's refresh asks for, raw.
-: LINK-SCOPE$ ( -- str ) LINK-SCOPE MINE VEC:BYTES ;
+: LINK-SCOPE$ ( -- str ) LINK-SCOPE @ ;
 
 \ RENEWAL presented at the kind's client for its scope: REFRESH's answer.
 : RENEWAL-ASKED ( kind -- str str n )
@@ -1349,27 +1351,39 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    code CRYPTO:E-OPEN <> if code throw then
    false ;
 
-\ The file removed, then its log line naming it.
-: DISCARDED ( str str str -- )
-   {: path:str name:str why:str :}
+\ The file of the kind removed, then its log line naming it.
+: DISCARDED ( kind str str str -- )
+   {: k:kind path:str name:str why:str :}
    path FS:REMOVE-FILE
    LOG:WARN s" web-session" LOG:LINE
    s" removed the session file " LOG:TEXT+ name LOG:TEXT+
    s" : " LOG:TEXT+ why LOG:TEXT+
-   s" ; its person signs in again" LOG:TEXT+ LOG:;LINE ;
+   k construct kind link KIND-EQ if
+      s" ; its key is linked again"
+   else
+      s" ; its person signs in again"
+   then LOG:TEXT+ LOG:;LINE ;
+
+\ A link's file that does not open under the key, kept, then its log line.
+: UNOPENED ( str -- )
+   {: name:str :}
+   LOG:WARN s" web-session" LOG:LINE
+   s" kept the link file " LOG:TEXT+ name LOG:TEXT+
+   s" : it does not open under the key" LOG:TEXT+ LOG:;LINE ;
 
 \ Under STORE-LOCK: the file of the name read into a held record of the kind,
-\ removed when it does not open or parse; nothing for one gone since its
-\ listing.
+\ removed when it does not parse or a sign-in's does not open; nothing for one
+\ gone since its listing.
 : READ-IN ( kind str str -- )
    {: k:kind path:str name:str :}
    SEALED 0 VEC:RESIZE
    path SEALED FS:READ-FILE+ 0= if exit then
    name OPENED? 0= if
-      path name s" it does not open under the key" DISCARDED exit
+      k construct kind link KIND-EQ if name UNOPENED exit then
+      k path name s" it does not open under the key" DISCARDED exit
    then
    PARSED? 0= if
-      path name s" it does not parse" DISCARDED exit
+      k path name s" it does not parse" DISCARDED exit
    then
    name UNHEXED
    k RESTORED {: session:^ :}
@@ -1634,14 +1648,11 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
 
 \ The token endpoint URL, client id and scope a link record renews at, all
 \ checked: a public client, which presents no secret (RFC 6749 2.3.1). The
-\ texts are borrowed but the scope's, copied; written before HTTP serves, by
-\ OAUTH-LINK:START.
+\ texts are borrowed; written before HTTP serves, by OAUTH-LINK:START.
 : LINK-SETTINGS! ( str str str -- )
    {: url:str id:str scope:str :}
    url id s" " LINK-CLIENT CLIENT-SET
-   LINK-SCOPE MINE {: buf:^ :}
-   buf 0 VEC:RESIZE
-   scope buf VEC:APPEND ;
+   scope LINK-SCOPE ! ;
 
 public
 

@@ -23,13 +23,17 @@
 \ session 401 signed_out, the server's error 403 link_rejected after one log
 \ line, a code the server never made 400 link_failed and a token answer that
 \ is no JSON 502, each clearing the cookie, and a 503 keeps it and links once
-\ the server answers. The captured log of a link, its renewal, a code the
-\ server rejects and a rejected refresh whose answer echoes the request holds
-\ no access or refresh token, code or verifier. START before WEB-SESSION:START
+\ the server answers. A refresh answered 401 with no invalid_grant is
+\ unavailable and keeps the link. The captured log of a link, its renewal, a
+\ code the server rejects, and a redeem and a refresh rejected with answers
+\ that echo the request holds no access or refresh token, code or verifier.
+\ START before WEB-SESSION:START
 \ and while serving is E-HTTP-STATE, and a redirect URI of another origin, an
 \ empty client and an http token URL to a named host are E-OPERAND naming the
 \ value. START again, as a restart does, answers a link's token, and a renewed
 \ link is renewed after it by the refresh token its renewal was answered.
+\ START under another key keeps a link's file and holds no link; START under
+\ its own key holds it again.
 \ Run: bin/hb --load src/lib/net/oauth-link-test.f
 
 require src/lib/net/http-request.f
@@ -471,7 +475,11 @@ $A constant LF
    dir s" stderr.txt" LOG-PATH FS:JOIN-PATH LOG-PATH-U !
    dir s" sessions" STORE-PATH FS:JOIN-PATH STORE-PATH-U ! ;
 
-: KEY$ ( -- str ) s" oauth-link-test-key-0123456789!!" ;
+\ Whether START is given another key than the one the links were saved under.
+variable REKEY
+: KEY$ ( -- str )
+   REKEY @ if s" oauth-link-test-key-9876543210!!" exit then
+   s" oauth-link-test-key-0123456789!!" ;
 
 : LOG$ ( -- str ) LOG-PATH$ READ-BACK ;
 
@@ -776,7 +784,9 @@ variable BEFORE                     \ the server's refresh count before a case
    KEPT @ 0 VEC:RESIZE  GOT$ KEPT @ VEC:APPEND
    s" the old renewal's end leaves the new link's token" T-LABEL
    TEST-ISSUER:RELEASE-REFRESHES
-   ASKER JOINED drop
+   s" the old renewal's asker answers by the new link" T-LABEL
+   ASKER JOINED LINKED T=
+   ASKED-B @ VEC:BYTES KEPT @ VEC:BYTES T$=
    s" user:ivy" TOKEN-OF LINKED T=
    GOT$ KEPT @ VEC:BYTES T$= ;
 
@@ -818,11 +828,7 @@ variable RENEWED-FROM-U
 \ with an answer that echoes the form.
 : LOG-FLOW ( -- )
    30 TEST-ISSUER:LIFE!
-   s" user:lee" BEGUN 302 T=  ATTEMPT-KEPT
-   LINK-VALUE VERIFIER SECRET-LEN BYTE-COPY
-   s" sap-1" AUTHORIZED
-   CALLBACK$ s" code=" [char] & VALUE-AFTER CODE-KEPT COPY CODE-KEPT-U !
-   SESSION-ID$ LINK-VALUE$ CALLED 302 T=
+   s" user:lee" s" sap-1" LINKED-AS 302 T=
    3600 TEST-ISSUER:LIFE!
    s" user:lee" TOKEN-OF LINKED T=
    KEPT @ 0 VEC:RESIZE  GOT$ KEPT @ VEC:APPEND
@@ -830,6 +836,20 @@ variable RENEWED-FROM-U
    s" user:moe" BEGUN 302 T=  ATTEMPT-KEPT
    FORGED
    SESSION-ID$ LINK-VALUE$ CALLED 400 s" link_failed" ANSWERED-AS
+   s" user:nan" BEGUN 302 T=  ATTEMPT-KEPT
+   LINK-VALUE VERIFIER SECRET-LEN BYTE-COPY
+   s" sap-3" AUTHORIZED
+   CALLBACK$ s" code=" [char] & VALUE-AFTER CODE-KEPT COPY CODE-KEPT-U !
+   400 FAIL-WITH
+   SESSION-ID$ LINK-VALUE$ CALLED 400 s" link_failed" ANSWERED-AS
+   ANSWERING
+   s" a refresh answered 401 with no invalid_grant is unavailable, link kept"
+   T-LABEL
+   s" user:lee" 3600 OAUTH-LINK-TEST:AGED
+   401 FAIL-WITH
+   s" user:lee" TOKEN-OF UNAVAILABLE T=
+   ANSWERING
+   s" user:lee" LINK-FILE FS:FILE? TTRUE
    s" a refresh the server rejects is absent and removes the file" T-LABEL
    s" user:lee" 3600 OAUTH-LINK-TEST:AGED
    400 FAIL-WITH
@@ -867,6 +887,13 @@ variable RENEWED-FROM-U
    s" user:gus" TOKEN-OF LINKED T=
    PRESENTED$ STR:LEN 0 > TTRUE
    PRESENTED$ ROTATED-FROM$ STR:= TFALSE
+   s" START under another key keeps a link's file and holds no link" T-LABEL
+   true REKEY !  RESTART
+   s" user:ana" TOKEN-OF ABSENT T=
+   s" user:ana" LINK-FILE FS:FILE? TTRUE
+   s" START under the link's own key holds it again" T-LABEL
+   false REKEY !  RESTART
+   s" user:ana" TOKEN-OF LINKED T=
    HTTP:STOP ;
 
 \ ISSUER! names this server's URL and is rejected while HTTP serves, so the

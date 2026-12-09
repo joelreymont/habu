@@ -5,7 +5,7 @@
 \ a person's or a pre-defined user's. The host calls WEB-SESSION:START, fills a
 \ config and calls START before HTTP:START, sends a browser to link a key with
 \ AUTHORIZE from a route it guards, and asks the key's current access token
-\ with TOKEN from any task.
+\ with TOKEN from any task, never during WEB-SESSION:START.
 \ config: authorize, the server's authorization endpoint URL; token, its token
 \ endpoint URL; client, the client id, a public client, which presents no
 \ secret (RFC 6749 2.3.1); redirect, the URI the server sends the browser back
@@ -52,12 +52,19 @@
 \ E-UNAVAILABLE, keeping it.
 \ TOKEN ( str ^VEC:vector<u8> -- link ): linked has appended the key's current
 \ access token, renewed at the token URL when stale; absent: no link, or the
-\ server rejected its renewal, the link and its file then removed; unavailable:
-\ the server gave no usable answer, the link kept; both leave the vector as it
-\ was. Parallel calls for one key share one renewal. It throws FS's code,
-\ after one log line, for a renewed link's file it could not save.
+\ server answered the renewal invalid_grant or interaction_required, the link
+\ and its file then removed; unavailable: the server gave no usable answer or
+\ another error, the link kept; both leave the vector as it was. Parallel
+\ calls for one key share one renewal. It throws FS's code, after one log
+\ line, for a renewed link's file it could not save, the vector then holding
+\ the token and the link the renewed tokens, its file the old ones until a
+\ later renewal saves it: a restart before then, with a server that rotates
+\ refresh tokens, loses the link. It throws FS's code too for a dropped
+\ link's file it could not remove: one whose renewal was so answered, or a
+\ stale one with no refresh token.
 \ DROP ( str -- ) removes the key's link file, syncs the store and drops the
-\ link; it throws FS's code as WEB-SESSION:END does.
+\ link; it throws FS's code as WEB-SESSION:END does. Neither runs during
+\ WEB-SESSION:START.
 \ AUTHORIZE and the callback run on an HTTP connection's task.
 \ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts, written before
 \ HTTP serves. TASK-LOCAL: four vectors a task's first use makes and its end
@@ -402,7 +409,6 @@ public
    s" GET" back CALLBACK-PATH [: CALLBACK ;] HTTP:ROUTE
    token client scope LINK-SETTINGS!
    url SETTINGS OAUTH--LINK-CONFIG:AUTHORIZE !
-   token SETTINGS OAUTH--LINK-CONFIG:TOKEN !
    client SETTINGS OAUTH--LINK-CONFIG:CLIENT !
    back SETTINGS OAUTH--LINK-CONFIG:REDIRECT !
    scope SETTINGS OAUTH--LINK-CONFIG:SCOPE ! ;
