@@ -48,6 +48,10 @@
 \ workers too; any others, several items' included, are materialized, computed
 \ once, since inlined into each arm their joins are planned again there and
 \ lose their index probes, though PostgreSQL then runs the arms in one process.
+\ Within one LATE loop an arms table straight after another keeps that one's
+\ alias, whose columns r's bindings already read, so none is relabelled; its
+\ CTE reads `alias.*` where r still binds each column, so a star's text and
+\ compile grow with its unions, never as their square.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
@@ -311,12 +315,33 @@ private
    loop filters swap VEC:RESIZE
    work mark ARENA:CUT ;
 
+\ What the last union of a LATE loop left r's FROM as: arms, its arms table
+\ alone under alias, whose columns were r's count bindings.
+ENUM last-union
+   VARIANT other ;VARIANT
+   VARIANT arms FIELD alias str FIELD count n ;VARIANT
+;ENUM
+
+\ r's solutions as a derived table: `alias.*` where r reads the last union's
+\ arms table alone and binds each of its columns still, else SUBSELECT's.
+: HOISTED ( ^plan ^relation last-union -- ^rel )
+   {: plan r:^ last:last-union :}
+   last MATCH last-union
+      other OF ENDOF
+      arms OF {: alias:str count:n :}
+         r RELATION-BINDINGS @ VEC:COUNT count = if
+            plan NEW-SQL dup s" (SELECT " +TEXT dup alias +SQL dup s" .*" +SQL
+            dup plan swap r +FROM-WHERE dup s" )" +TEXT exit
+         then
+      ENDOF
+   ;MATCH plan r SUBSELECT drop ;
+
 \ Appends to the plan's ctes r's solutions as a CTE written as given;
 \ answers it.
-: HOIST ( ^plan ^relation cte-as -- ^cte )
-   {: plan r:^ as:cte-as :}
+: HOIST ( ^plan ^relation cte-as last-union -- ^cte )
+   {: plan r:^ as:cte-as last:last-union :}
    plan NEXT-ALIAS {: name:str :}
-   plan plan PLAN-STATEMENT @ [: plan r SUBSELECT drop ;] IN-TEXTS-REL
+   plan plan PLAN-STATEMENT @ [: plan r last HOISTED ;] IN-TEXTS-REL
    {: body:^ :} plan name as body +STATEMENT-CTE ;
 
 \ Appends to the plan's ctes r's distinct solutions as a materialized CTE;
@@ -531,15 +556,16 @@ private
    d ITEM-KIND @ KIND-TRIPLE KIND-EQ ;
 
 \ Joins the union item into r by arms, with the union's columns read off the
-\ branches: r reads the arms' UNION ALL, own columns first, less settled ones.
+\ branches: r reads the arms' UNION ALL, under the last union's arms alias
+\ where it has one, own columns first, less settled ones.
 : DISTRIBUTE ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<relation>
-      ^relation ^region bool -- ^region )
-   {: plan it:^ cols:^ bs:^ r:^ held:^ hold:bool :}
+      ^relation last-union -- last-union )
+   {: plan it:^ cols:^ bs:^ r:^ last:last-union :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan it r DROP-BEFORE
    plan LONE-SCAN? if CTE-AS-INLINED else CTE-AS-MATERIALIZED then
    {: as:cte-as :}
-   plan r as HOIST {: cte:^ :}
+   plan r as last HOIST {: cte:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan cols r SHARED {: shared:^ :}
    plan bs shared LEADERS {: lead:^ :}
@@ -553,22 +579,16 @@ private
    plan scope added DROP-MET
    plan bs lead cte shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
-   plan t from +AS {: alias:str :}
-   \ r's new column rels go in a region answered where hold, else in the
-   \ leaves, NULL-PTR answered; held holds the rels they replace.
-   plan PLAN-LEAVES @ {: leaves:^ :}
-   hold if plan OWN-REGION else NULL-PTR then {: next:^ :}
-   hold if next REGION-ALLOCATOR NEW-TRANSIENT plan PLAN-LEAVES ! then
-   plan alias scope RELABEL
+   last MATCH last-union
+      other OF plan t from +AS dup plan swap scope RELABEL ENDOF
+      arms OF drop {: was:str :} plan +READ t from was +AS-OF was ENDOF
+   ;MATCH {: alias:str :}
    added VEC:COUNT 0 ?do
       plan scope VEC:PUSH alias added i VEC:AT SET-COLUMN
    loop
-   leaves plan PLAN-LEAVES !
-   \ held ends unread: appends copied its rels, and r's WHERE and the work
-   \ arena, which still point at them, are dropped below.
-   held NULL-PTR <> if held END-REGION then
    from plan NEW-CLAUSE scope r INIT-RELATION
-   plan r done FORGET-ALL work mark ARENA:CUT next ;
+   alias scope VEC:COUNT LAST-UNION-ARMS
+   plan r done FORGET-ALL work mark ARENA:CUT ;
 
 \ Whether r binds always each variable it shares with columns cols.
 : SHARES-ALWAYS? ( ^plan ^VEC:vector<binding> ^relation -- bool )

@@ -4264,6 +4264,16 @@ private
    LATE-STORE al PAIR-SQL
    s" t2.id = t3.id AND coalesce(t3.c <> k.id($2),true)" STR:COUNT-SUB 1 T= ;
 
+\ In a star of source unions each later CTE reads `alias.*` of the arms
+\ table before it, every arms table under the first's alias.
+: TEST-STAR-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a star of source unions writes each later CTE as alias.*" T-LABEL
+   s" SELECT * WHERE { ?s <urn:t> ?k . ?s <urn:d> ?a . ?s <urn:d> ?b . ?s <urn:d> ?c }"
+   LATE-STORE al PAIR-SQL {: star:str :}
+   star s" AS MATERIALIZED (SELECT t5.* FROM (SELECT " STR:COUNT-SUB 2 T=
+   star s" ) AS t5" STR:COUNT-SUB 3 T= ;
+
 \ A path alternative joins by arms as the written union of its triples does.
 : TEST-PATH-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -8621,6 +8631,7 @@ private
    [: TEST-GRAPH-ARMED-EARLY ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
    [: TEST-GRAPH-CHAIN ;] ARENA:WITH [: TEST-GRAPH-NEST-ARMS ;] ARENA:WITH
+   [: TEST-STAR-ARMS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
    [: TEST-FORGOTTEN-FOUND ;] ARENA:WITH
    [: TEST-WALK-FUSED ;] ARENA:WITH [: TEST-STEP-SHAPES ;] ARENA:WITH

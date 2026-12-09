@@ -1355,8 +1355,8 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
 \ drops the variables it settles. The arms read none of the item's union
 \ tables, so it keeps no branches to write.
 : ARMS-STEP ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^relation
-      ^region bool -- ^region )
-   {: plan it:^ b:nullable<branches> cols:^ r:^ held:^ hold:bool :}
+      last-union -- last-union )
+   {: plan it:^ b:nullable<branches> cols:^ r:^ last:last-union :}
    plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR NEW-TRANSIENT {: ts:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -1364,7 +1364,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       none OF plan it ts NULL-PTR BRANCHES ENDOF
       some OF plan swap ts LEAVES ENDOF
    ;MATCH {: bs:^ :}
-   plan it cols bs r held hold DISTRIBUTE
+   plan it cols bs r last DISTRIBUTE
    work mark ARENA:CUT rg END-REGION
    NULLABLE:NONE it ITEM-BRANCHES ! ;
 
@@ -1392,10 +1392,9 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
 \ union, into r, by arms where DISTRIBUTED? holds, else as one table, whose
 \ branches the join probes where it is a rows union.
 : JOIN-UNION ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^relation
-      ^region bool -- ^region )
-   {: plan it:^ b:nullable<branches> cols:^ r:^ held:^ hold:bool :}
-   plan it r DISTRIBUTED? if plan it b cols r held hold ARMS-STEP exit then
-   plan r held KEEP-COLUMNS
+      last-union -- last-union )
+   {: plan it:^ b:nullable<branches> cols:^ r:^ last:last-union :}
+   plan it r DISTRIBUTED? if plan it b cols r last ARMS-STEP exit then
    b MATCH nullable
       none OF
          \ A source union's table is of the columns UNION-START gave it.
@@ -1408,15 +1407,15 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
          ;MATCH
       ENDOF
       some OF plan it rot cols r GROUP-UNION-STEP ENDOF
-   ;MATCH NULL-PTR ;
+   ;MATCH LAST-UNION-OTHER ;
 
 \ JOIN-UNION with r the item's group while the step builds its branches: r
 \ joins them by an inner join, so a subject r's reads hold is in scope.
 : UNION-STEP ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^relation
-      ^region bool -- ^region )
-   {: plan it:^ b:nullable<branches> cols:^ r:^ held:^ hold:bool :}
+      last-union -- last-union )
+   {: plan it:^ b:nullable<branches> cols:^ r:^ last:last-union :}
    r NULLABLE:SOME it ITEM-GROUP !
-   plan it b cols r held hold JOIN-UNION
+   plan it b cols r last JOIN-UNION
    NULLABLE:NONE it ITEM-GROUP ! ;
 
 \ The inputs a stretch's waiting unions fold on: before a driver UNLINKED?
@@ -1456,21 +1455,12 @@ ENUM fold-on unlinked end ;ENUM
    loop {: last:^ :} was plan PLAN-NODE !
    plan r last KEEP-COLUMNS ;
 
-\ Whether a union after index at, before index to, is not folded yet: one
-\ READY? then turns down costs only a region and a copy of r's columns.
-: UNION-AFTER? ( ^VEC:vector<item> n n -- bool )
-   {: items:^ at:n to:n :}
-   to at 1+ ?do
-      items i VEC:AT {: it:^ :}
-      it LATE-UNION? it ITEM-FOLDED @ 0= and if true unloop exit then
-   loop false ;
-
 \ Folds each union among items from..to that READY? takes on the input;
-\ nothing else changes r's columns between two unions.
+\ nothing else changes r between two, so each starts where the last left r.
 : LATE ( ^plan ^VEC:vector<item> n n fold-on ^relation -- )
    {: plan items:^ from:n to:n input:fold-on r:^ :}
    plan PLAN-NODE @ {: was:n :}
-   NULL-PTR to from ?do
+   LAST-UNION-OTHER to from ?do
       items i VEC:AT {: it:^ :}
       \ Path and bind items, which have no columns, are no unions.
       it ITEM-COLUMNS @ MATCH nullable
@@ -1478,17 +1468,15 @@ ENUM fold-on unlinked end ;ENUM
          some OF {: cols:^ :}
             it LATE-UNION? if
                plan it input r READY? if
-                  {: held:^ :}
+                  {: last:last-union :}
                   plan it AT-ITEM
-                  plan it it GROUP-BRANCHES cols r held items i to UNION-AFTER?
-                  UNION-STEP
+                  plan it it GROUP-BRANCHES cols r last UNION-STEP
                   true it ITEM-FOLDED !
                then
             then
          ENDOF
       ;MATCH
-   loop {: last:^ :} plan r last KEEP-COLUMNS
-   was plan PLAN-NODE ! ;
+   loop drop was plan PLAN-NODE ! ;
 
 \ Marks each variable the list binds always.
 : +ALWAYS ( ^VEC:vector<binding> ^VEC:vector<bool> -- )
