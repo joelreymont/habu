@@ -1696,7 +1696,9 @@ STRUCTURE leaf DERIVE addr
    {: plan rows:n :}
    plan TREE {: state :}
    0 rows begin dup 0<> while
-      {: k:n list:n :} k 1+  state list NODE-B@
+      {: k:n list:n :}
+      plan state state list NODE-A@ NODE-A@ UNTYPED? 0= if false exit then
+      k 1+  state list NODE-B@
    repeat drop {: n:n :}
    n 2 * 1 begin 2dup > while 2 * repeat nip {: cap:n :}
    plan WORK-ARENA {: work:^ :}
@@ -1705,7 +1707,6 @@ STRUCTURE leaf DERIVE addr
    plan WORK-AL cap [type] n VEC:NEW 0 VEC:AT {: used:^ :}
    rows begin dup 0<> while
       {: list:n :} state state list NODE-A@ NODE-A@ {: t:n :}
-      plan t UNTYPED? 0= if work mark ARENA:CUT false exit then
       keys used cap t HM:PROBE cells {: at:n :}
       used at + @ 0<> if work mark ARENA:CUT false exit then
       1 used at + !  t keys at + !
