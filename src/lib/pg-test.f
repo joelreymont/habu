@@ -75,6 +75,13 @@ package PG
 \ The reset a pool gives a connection a failure left mid-session.
 : PG-TEST:RESET ( connection -- )   RESET-SESSION ;
 
+\ The names the session's map let go whose Close has not yet read COMMAND_OK.
+: PG-TEST:STALE-COUNT ( connection -- n )
+   CONN-SLOT CONN-STALE @ MATCH nullable
+      none OF 0 ENDOF
+      some OF VEC:COUNT ENDOF
+   ;MATCH ;
+
 ;package
 
 package PG-TEST
@@ -342,54 +349,6 @@ TYPED-VARIABLE HELD-ID n
 : PREPARED-COUNT ( PG:connection -- n )
    s" select count(*) from pg_prepared_statements"
    [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
-
-: PREPARED-42 ( PG:connection -- )
-   s" select 42" [: 0 >ROW 0 >COL INT 42 T= ;] WITH-PREPARED ;
-
-\ The text's one parameter, staged with type OID oid, read back as its type.
-: PREPARED-TYPE ( PG:connection n str -- ) {: c oid:n want:str :}
-   c s" 7" oid TYPED+
-   c s" select pg_typeof($1)::text"
-   [: 0 >ROW 0 >COL TEXT$ want T$= ;] WITH-PREPARED ;
-
-: PREPARED-FAILS ( PG:connection str str -- ) {: c sql:str state:str :}
-   c sql
-   [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ state T$= ;] WITH-PREPARED ;
-
-: PREPARED-USE-CASES ( -- )
-   s" a text used twice on a connection is prepared once" T-LABEL
-   OPEN {: c :}
-   c PREPARED-42  c PREPARED-42
-   c PREPARED-COUNT 1 T=
-   c PG:CLOSE
-   s" one text staged with two parameter types is two statements" T-LABEL
-   OPEN {: t :}
-   t 25 s" text" PREPARED-TYPE  t 23 s" integer" PREPARED-TYPE
-   t 25 s" text" PREPARED-TYPE
-   t PREPARED-COUNT 2 T=
-   s" after RESET-SESSION a text is prepared again" T-LABEL
-   t RESET
-   t 25 s" text" PREPARED-TYPE
-   t PREPARED-COUNT 1 T=
-   t PG:CLOSE ;
-
-: PREPARED-REJECT-CASES ( -- )
-   s" a Parse the server rejects is the failed result and keeps nothing" T-LABEL
-   OPEN {: c :}
-   c s" select * from pqtnosuch" s" 42P01" PREPARED-FAILS
-   c s" select * from pqtnosuch" s" 42P01" PREPARED-FAILS
-   c PREPARED-42
-   c PREPARED-COUNT 1 T=
-   c PG:CLOSE
-   s" a first use in a failed transaction is 25P02 and keeps nothing" T-LABEL
-   OPEN {: f :}
-   f s" begin" EXEC-OK
-   f s" select 1/0" EXEC-TAG TAG-FAILED T=
-   f s" select 42" s" 25P02" PREPARED-FAILS
-   f s" rollback" EXEC-OK
-   f PREPARED-42
-   f PREPARED-COUNT 1 T=
-   f PG:CLOSE ;
 
 
 \ PROGRESS-CASES's one task advances both connections, so no progress call
@@ -2913,6 +2872,240 @@ PW-RIGHT!
    c ;
 
 
+\ Runs v held in c's session, statements unused for over ms closed.
+: KEPT-RUN ( PG:connection ^VEC:vector<PG:statement> n -- ) {: c v ms:n :}
+   SEEN-RESET c v ms >MS [: SEEN ;] WITH-KEPT-PIPELINE ;
+
+: HELD-TEXT ( PG:connection str -- n ) {: c sql:str :}
+   c PARAMS
+   c sql TEXT+
+   c s" select count(*)::int from pg_prepared_statements where statement = $1"
+   SCALAR ;
+
+\ pg_sleep outlasts a sweep's 0 ms by the clock's millisecond.
+: IDLE-MS ( PG:connection -- )
+   s" do $$ begin perform pg_sleep(0.01); end $$" EXEC-OK ;
+
+: KEPT-USE-CASES ( -- )
+   s" a kept pipeline holds each text once and plans it on every run" T-LABEL
+   OPEN {: c :}
+   STATEMENTS {: v :}
+   v s" select $1::int + 1" 0 s" 4" TEXT-VALUE SQL1+
+   v s" select 2" SQL+
+   3 0 ?do c v TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r1r" T$= loop
+   v FREE-STATEMENTS
+   c PREPARED-COUNT 2 T=
+   c s" select count(*)::int from pg_prepared_statements where generic_plans + custom_plans = 3"
+   SCALAR 2 T=
+   s" none is held after the session's reset, and a kept pipeline holds it again" T-LABEL
+   c RESET
+   c PREPARED-COUNT 0 T=
+   STATEMENTS {: w :}
+   w s" select 2" SQL+
+   c w 0 KEPT-RUN SEEN$ s" 0r" T$=
+   w FREE-STATEMENTS
+   c PREPARED-COUNT 1 T=
+   c PG:CLOSE
+   s" two equal new texts in one flight share a name" T-LABEL
+   OPEN {: d :}
+   STATEMENTS {: u :}
+   u s" select 7" SQL+
+   u s" select 7" SQL+
+   d u 0 KEPT-RUN SEEN$ s" 0r1r" T$=
+   u FREE-STATEMENTS
+   d PREPARED-COUNT 1 T=
+   d PG:CLOSE ;
+
+\ The flight of the rejected text answers as WITH-PIPELINE's: the first two
+\ statements run, the third is skipped and its Parse with it.
+: REJECT-THREE ( -- ^VEC:vector<PG:statement> )
+   STATEMENTS {: v :}
+   v s" select 1" SQL+
+   v s" select * from pqtnosuch" SQL+
+   v s" select 3" SQL+
+   v ;
+
+: KEPT-REJECT-CASES ( -- )
+   s" a rejected Parse fails its statement as WITH-PIPELINE does and holds nothing" T-LABEL
+   OPEN {: c :}
+   REJECT-THREE {: v :}
+   c v PIPE-RUN SEEN$ s" 1f" T$=
+   c v 0 KEPT-RUN SEEN$ s" 1f" T$=
+   v FREE-STATEMENTS
+   c PREPARED-COUNT 1 T=
+   c s" select 1" HELD-TEXT 1 T=
+   s" a statement whose Parse was skipped is parsed in a later flight" T-LABEL
+   STATEMENTS {: w :}
+   w s" select 3" SQL+
+   c w 0 KEPT-RUN SEEN$ s" 0r" T$=
+   w FREE-STATEMENTS
+   c PG:CLOSE ;
+
+: KEPT-SWEEP-CASES ( -- )
+   s" a flight closes no text it binds" T-LABEL
+   OPEN {: c :}
+   STATEMENTS {: a :}
+   a s" select 11" SQL+
+   c a 0 KEPT-RUN
+   c IDLE-MS
+   STATEMENTS {: b :}
+   b s" select 11" SQL+
+   b s" select 12" SQL+
+   c b 0 KEPT-RUN SEEN$ s" 0r1r" T$=
+   c PREPARED-COUNT 2 T=
+   s" a flight with a new Parse closes the statements unused for over ms" T-LABEL
+   c IDLE-MS
+   STATEMENTS {: d :}
+   d s" select 13" SQL+
+   c d 0 KEPT-RUN SEEN$ s" 0r" T$=
+   c PREPARED-COUNT 1 T=
+   c s" select 13" HELD-TEXT 1 T=
+   s" a closed text is parsed again" T-LABEL
+   c b 0 KEPT-RUN SEEN$ s" 0r1r" T$=
+   c s" select 11" HELD-TEXT 1 T=
+   s" a flight with no new Parse closes nothing" T-LABEL
+   c PREPARED-COUNT {: held:n :}
+   c IDLE-MS
+   c a 0 KEPT-RUN
+   c PREPARED-COUNT held T=
+   a FREE-STATEMENTS  b FREE-STATEMENTS  d FREE-STATEMENTS
+   c PG:CLOSE ;
+
+: KEPT-HAND-CASES ( -- )
+   s" each Parse a flight stages sweeps two held statements" T-LABEL
+   OPEN {: c :}
+   STATEMENTS {: a :}
+   a s" select 41" SQL+  a s" select 42" SQL+  a s" select 43" SQL+
+   a s" select 44" SQL+  a s" select 45" SQL+
+   c a 0 KEPT-RUN SEEN$ s" 0r1r2r3r4r" T$=
+   c IDLE-MS
+   STATEMENTS {: b :}
+   b s" select 46" SQL+  b s" select 47" SQL+
+   c b 0 KEPT-RUN SEEN$ s" 0r1r" T$=
+   c PREPARED-COUNT 3 T=
+   a FREE-STATEMENTS  b FREE-STATEMENTS
+   c PG:CLOSE ;
+
+
+\ The name numbers the session gave, counted by the greatest one the server
+\ holds.
+: NAMES-GIVEN ( PG:connection -- n )
+   s" select coalesce(max(substr(name, 3)::int), 0) from pg_prepared_statements"
+   SCALAR ;
+
+: KEPT-SHARE-CASES ( -- )
+   s" a flight of many statements sharing new texts parses each text once" T-LABEL
+   OPEN {: c :}
+   STATEMENTS {: v :}
+   v s" select 21" SQL+
+   v s" select 22" SQL+
+   v s" select $1::int + 1" 0 s" 4" TEXT-VALUE SQL1+
+   v s" select 21" SQL+
+   v s" select 22" SQL+
+   v s" select $1::int + 1" 0 s" 4" TEXT-VALUE SQL1+
+   v s" select 21" SQL+
+   v s" select 22" SQL+
+   c v TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r1r2r3r4r5r6r7r" T$=
+   v FREE-STATEMENTS
+   c PREPARED-COUNT 3 T=
+   c NAMES-GIVEN 3 T=
+   c PG:CLOSE ;
+
+: KEPT-STALE-CASES ( -- )
+   s" a held statement DEALLOCATE removed fails one flight, then parses again" T-LABEL
+   OPEN {: c :}
+   STATEMENTS {: v :}
+   v s" select 31" SQL+
+   c v TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r" T$=
+   c s" deallocate all" EXEC-OK
+   c v TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0f" T$=
+   c PG-TEST:STALE-COUNT 1 T=
+   c v TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r" T$=
+   s" the name DEALLOCATE removed gets its Close" T-LABEL
+   c PG-TEST:STALE-COUNT 0 T=
+   c s" select 31" HELD-TEXT 1 T=
+   v FREE-STATEMENTS
+   s" a held statement whose Execute fails is parsed again on next use" T-LABEL
+   STATEMENTS {: d :}
+   d s" select 10 / $1::int" 0 s" 2" TEXT-VALUE SQL1+
+   c d TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r" T$=
+   STATEMENTS {: z :}
+   z s" select 10 / $1::int" 0 s" 0" TEXT-VALUE SQL1+
+   c z TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0f" T$=
+   c PG-TEST:STALE-COUNT 1 T=
+   c d TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r" T$=
+   c PG-TEST:STALE-COUNT 0 T=
+   c PREPARED-COUNT 2 T=
+   c s" select 10 / $1::int" HELD-TEXT 1 T=
+   s" a stale name outlasts a flight that leaves before its Close is read" T-LABEL
+   c z TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0f" T$=
+   STATEMENTS {: h :}
+   h s" select $1::text" 0 BIG$ STR:DATA MEM-MAX-N 1- >str TEXT-VALUE SQL1+
+   [: c h TIME:FOREVER MS>N KEPT-RUN ;] E-CAPACITY TTHROWSQ
+   c PG-TEST:STALE-COUNT 1 T=
+   c d TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r" T$=
+   c PG-TEST:STALE-COUNT 0 T=
+   d FREE-STATEMENTS  z FREE-STATEMENTS  h FREE-STATEMENTS
+   c PG:CLOSE ;
+
+\ SEEN, then the first letter of the type the row names.
+: TYPE-SEEN ( PG:origin PG:result -- PG:result )
+   SEEN  0 >ROW 0 >COL TEXT$ STR:DATA c@ SEEN-C+ ;
+
+: KEPT-TYPE-CASES ( -- )
+   s" one text with two parameter types is two held statements, each of its type" T-LABEL
+   OPEN {: c :}
+   STATEMENTS {: v :}
+   v s" select pg_typeof($1)::text" 23 s" 4" TEXT-VALUE SQL1+
+   v s" select pg_typeof($1)::text" 25 s" 4" TEXT-VALUE SQL1+
+   2 0 ?do
+      SEEN-RESET c v TIME:FOREVER [: TYPE-SEEN ;] WITH-KEPT-PIPELINE
+      SEEN$ s" 0ri1rt" T$=
+   loop
+   v FREE-STATEMENTS
+   c PREPARED-COUNT 2 T=
+   c s" select pg_typeof($1)::text" HELD-TEXT 2 T=
+   c PG:CLOSE
+   s" a kept flight with no statements sends nothing, not even a stale Close" T-LABEL
+   OPEN {: d :}
+   d s" create temp table kt (a int)" EXEC-OK
+   STATEMENTS {: w :}
+   w s" select * from kt" SQL+
+   d w TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r" T$=
+   d s" alter table kt add column b int" EXEC-OK
+   d w TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0f" T$=
+   STATEMENTS {: e :}
+   d e TIME:FOREVER MS>N KEPT-RUN SEEN$ s" " T$=
+   d PREPARED-COUNT 1 T=
+   s" the next kept flight with statements closes the stale name" T-LABEL
+   d w TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r" T$=
+   d PREPARED-COUNT 1 T=
+   w FREE-STATEMENTS  e FREE-STATEMENTS
+   d PG:CLOSE ;
+
+: SEEN-ABORTED ( PG:origin PG:result -- PG:result )
+   SEEN  FAILED-SQLSTATE$ s" 25P02" T$= ;
+
+: KEPT-ABORT-CASES ( -- )
+   s" a Parse in a failed transaction holds nothing; after ROLLBACK it parses again" T-LABEL
+   OPEN {: c :}
+   STATEMENTS {: a :}
+   a s" begin" SQL+
+   a s" select 1 / 0" SQL+
+   c a PIPE-RUN SEEN$ s" 1f" T$=
+   a FREE-STATEMENTS
+   STATEMENTS {: v :}
+   v s" select 51" SQL+
+   SEEN-RESET c v TIME:FOREVER [: SEEN-ABORTED ;] WITH-KEPT-PIPELINE
+   SEEN$ s" 0f" T$=
+   c s" rollback" EXEC-OK
+   c PREPARED-COUNT 0 T=
+   c v TIME:FOREVER MS>N KEPT-RUN SEEN$ s" 0r" T$=
+   c s" select 51" HELD-TEXT 1 T=
+   v FREE-STATEMENTS
+   c PG:CLOSE ;
+
+
 \ The skipped COMMIT leaves the transaction open and aborted.
 : PIPE-ABORT-CASES ( PG:connection -- PG:connection ) {: c :}
    s" a pipeline hands over only its first failure, at its statement" T-LABEL
@@ -3122,7 +3315,8 @@ PW-RIGHT!
    RESULT-CAPACITY-CASES
    CONNECT-CASES REJECTION-TEXT-CASES SOCKET-REJECTION-CASES MALFORMED-CASES
    CONNECT-TEXT-CASES CAPACITY-CASES GROWTH-CASES IDENTITY-CASES
-   PREPARED-USE-CASES PREPARED-REJECT-CASES
+   KEPT-USE-CASES KEPT-REJECT-CASES KEPT-SWEEP-CASES KEPT-HAND-CASES
+   KEPT-SHARE-CASES KEPT-STALE-CASES KEPT-TYPE-CASES KEPT-ABORT-CASES
    HALT-CONNECT-CASES BROKEN-REPLY-CASES SILENT-CANCEL-CASES
    READY-PAST-CASES
    DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES FAILED-SEND-CASES

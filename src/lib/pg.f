@@ -46,6 +46,36 @@
 \ handle's generation is odd, so the handle is at least 2^32.
 \ A close under the body leaves the token E-CLEARED; a halted task unwinds its
 \ open result scopes through their `finally` at TASK:PAUSE, as a throw does.
+\
+\ WITH-KEPT-PIPELINE runs a pipeline as WITH-PIPELINE does and shows its body
+\ what WITH-PIPELINE would, but for the one failure of a held statement gone
+\ stale (below). It holds each statement, its text and its parameters' types,
+\ in the session under a name of its own: a text the session does not hold
+\ goes out as Parse, then Bind and Execute, a held one as Bind and Execute
+\ only, all behind the one Sync. A rejected Parse is its statement's failure,
+\ at the caller's index, and holds nothing; a later statement of the flight
+\ with the same new text binds the first one's name. A flight examines two
+\ held statements at a hand for each Parse it stages and sends, at its front,
+\ a Close of each unused for over ms.
+\ A session's statement is unheld, parsing, held, closing or stale. Unheld
+\ becomes parsing as its Parse is sent; parsing becomes held when the Parse
+\ reads COMMAND_OK and unheld when it fails or is skipped. Held becomes
+\ closing as a sweep's Close is sent and unheld once the Close reads
+\ COMMAND_OK. Held becomes stale when its Bind or Execute reads an error in
+\ any flight, whatever removed or changed it on the server (DEALLOCATE,
+\ DISCARD, a result type changed under its plan): it leaves the map, so its
+\ text parses again under a new name, and its name joins the session's stale
+\ names. Every later kept flight with statements sends a Close of each stale
+\ name at its front, and the name leaves once its Close reads COMMAND_OK;
+\ PostgreSQL's Close of a name it does not hold is no error. An entry moves to
+\ parsing or closing only once the pipe is piped, so a flight that leaves while
+\ preparing leaves the map as it was; the flight stamps its uses before it
+\ sweeps, so it never closes a text it binds. A flight that leaves while piped
+\ closes the connection, and a synced one settles every Parse, Bind and Close
+\ before its body runs, so at rest the map holds only statements the server
+\ holds or has dropped behind the session (DEALLOCATE, DISCARD), and the map
+\ with the stale names every one it holds. The session's
+\ reset and its close make every statement unheld and drop the stale names.
 
 require src/lib/error.f
 require src/lib/ffi-abi.f
@@ -216,6 +246,10 @@ MEM-MAX-N constant NO-DEADLINE            \ an operation with no bound: no clock
 \ its pg_type OID or NO-TYPE.
 STRUCTURE param DERIVE addr FIELD off n FIELD len n FIELD type n ;STRUCTURE
 
+\ A statement the session holds: its key, whose bytes the map's key shares, its
+\ number, and its last use, a MONO-NS reading.
+STRUCTURE held-entry DERIVE addr FIELD key str FIELD num n FIELD used n ;STRUCTURE
+
 \ A connection's record. `pending` is the result slot of the statement in
 \ flight; `armed` counts the statements the connection has armed, which tells
 \ CANCEL its statement from the owner's next. `exchange` is the exchange's tag:
@@ -225,9 +259,13 @@ STRUCTURE param DERIVE addr FIELD off n FIELD len n FIELD type n ;STRUCTURE
 \ PGconn, 0 when there is none; CANCEL-BUSY marks a dispatch, which libpq's
 \ aligned allocations never set. `dirty` is nonzero while the connection must
 \ be reset before its next use (DIRTY!), until RESET-SESSION or its close.
-\ `prepared` is the MAP from each statement WITH-PREPARED holds in the session
-\ to its number, null until the session's first Parse and after PREPARED-FREE;
-\ a rejected Parse can leave it empty.
+\ `prepared` is the MAP from each statement the session holds to its place in
+\ `held`, null until the session's first Parse and after PREPARED-FREE; a
+\ rejected Parse can leave it empty. `named` counts the names the session has
+\ given, so none is given twice, and `hand` is the place in `held` a kept
+\ pipeline's sweep examines next. `stale` holds the numbers of the names the
+\ server may hold that the map no longer does, each closed by a later kept
+\ pipeline.
 STRUCTURE conn-entry DERIVE addr
    FIELD pg ^u8
    FIELD owner n
@@ -247,6 +285,10 @@ STRUCTURE conn-entry DERIVE addr
    FIELD result-format n
    FIELD dirty n
    FIELD prepared ^n
+   FIELD held nullable<VEC:vector<held-entry>>
+   FIELD named n
+   FIELD hand n
+   FIELD stale nullable<VEC:vector<n>>
    BUFFER verb VERB-CAP
 ;STRUCTURE
 
@@ -289,6 +331,10 @@ TYPED-VARIABLE RESULTS POOL:pool<res-entry> SCRATCH-ONLY
 : CONN-RESULT-FORMAT ( n -- ^n ) CONN-ENTRY CONN-ENTRY-RESULT-FORMAT ;
 : CONN-DIRTY ( n -- ^n ) CONN-ENTRY CONN-ENTRY-DIRTY ;
 : CONN-PREPARED ( n -- ^^n ) CONN-ENTRY CONN-ENTRY-PREPARED ;
+: CONN-HELD ( n -- ^nullable<VEC:vector<held-entry>> ) CONN-ENTRY CONN-ENTRY-HELD ;
+: CONN-NAMED ( n -- ^n ) CONN-ENTRY CONN-ENTRY-NAMED ;
+: CONN-HAND ( n -- ^n ) CONN-ENTRY CONN-ENTRY-HAND ;
+: CONN-STALE ( n -- ^nullable<VEC:vector<n>> ) CONN-ENTRY CONN-ENTRY-STALE ;
 
 : RES-PG ( n -- ^^u8 ) RES-ENTRY RES-ENTRY-PG ;
 : RES-OWNER ( n -- ^n ) RES-ENTRY RES-ENTRY-OWNER ;
@@ -349,6 +395,7 @@ FUNCTION: LIB-SEND-PREPARE PQsendPrepare
    ( ^u8 ^u8 ^u8 n ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-SEND-QUERY-PREPARED PQsendQueryPrepared
    ( ^u8 ^u8 n ^u8 ^u8 ^u8 n -- i32 ) ;FUNCTION
+FUNCTION: LIB-SEND-CLOSE-PREPARED PQsendClosePrepared ( ^u8 ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-ENTER-PIPELINE PQenterPipelineMode ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-EXIT-PIPELINE PQexitPipelineMode ( ^u8 -- i32 ) ;FUNCTION
 FUNCTION: LIB-PIPELINE-SYNC PQpipelineSync ( ^u8 -- i32 ) ;FUNCTION
@@ -945,16 +992,33 @@ CAST: N>CANCEL ( n -- ^u8 )
    slot ;
 
 
-\ A key WITH-PREPARED's map owns: heap bytes of its own.
+\ A key the session's map owns: heap bytes of its own.
 : FREE-KEY ( str -- )   STR:DATA HEAP:ALLOCATOR swap ALLOC:FREE ;
 
 
-\ The session holds no prepared statement: its map and keys are freed.
+: FREE-TABLE ( ^VEC:vector<held-entry> -- ) {: t :}
+   t VEC:COUNT 0 ?do t i VEC:AT HELD-ENTRY-KEY @ FREE-KEY loop
+   t VEC:DELETE ;
+
+
+\ The session holds no prepared statement: its map, table, keys and stale
+\ names are freed.
 : PREPARED-FREE ( n -- ) {: slot:n :}
+   0 slot CONN-NAMED !
+   0 slot CONN-HAND !
+   slot CONN-STALE @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
+   NULLABLE:NONE slot CONN-STALE !
+   slot CONN-HELD @ MATCH nullable
+      none OF ENDOF
+      some OF FREE-TABLE ENDOF
+   ;MATCH
+   NULLABLE:NONE slot CONN-HELD !
    slot CONN-PREPARED {: mp:^ :}
    mp @ {: m:^ :}
    m NULL-PTR = if exit then
-   m [: drop FREE-KEY ;] MAP:EACH
    HEAP:ALLOCATOR m BYTE-VIEW ALLOC:FREE
    NULL-PTR mp ! ;
 
@@ -2117,12 +2181,12 @@ public
 
 
 \ BINARY-RESULT, staged after PARAMS as TEXT+ is, makes the connection's next
-\ SEND, WITH-RESULT or WITH-PREPARED ask for its result in binary form. PARAMS,
-\ every statement that goes out and every word that drops a staged list set the
-\ form back to text; a transaction's verbs and WITH-PREPARED's Parse leave it
-\ staged. TEXT$ then gives each value's binary form: a bytea's bytes and a
-\ text's bytes as they are, an integer's big-endian bytes. INT and pg-rows.f's
-\ typed readers of it are E-TYPE.
+\ SEND or WITH-RESULT ask for its result in binary form. PARAMS, every
+\ statement that goes out and every word that drops a staged list set the form
+\ back to text; a transaction's verbs leave it staged. TEXT$ then gives each
+\ value's binary form: a bytea's bytes and a text's bytes as they are, an
+\ integer's big-endian bytes. INT and pg-rows.f's typed readers of it are
+\ E-TYPE.
 : BINARY-RESULT ( connection -- )
    CONN-SLOT {: slot:n :}
    slot IDLE-CHECK
@@ -2194,25 +2258,18 @@ public
 
 private
 
-\ WITH-PREPARED's statement in a session: `held` under its number, or
-\ `rejected`, its Parse's failed result, which the body gets.
-ENUM preparation
-   VARIANT held FIELD num n ;VARIANT
-   VARIANT rejected FIELD res n ;VARIANT
-;ENUM
-
 : PREPARED-PREFIX ( -- str )   s" hb" ;
 
 
-\ A statement's identity, staged as one key: its parameter count and each
+\ A statement's identity, staged as one key: its parameter count k and each
 \ parameter's type OID, u32s whose OIDs are the Parse's paramTypes, then its
 \ text. The count fixes where the text starts, so two statements share no key.
-: STAGE-KEY ( str n -- n n ) {: s:str slot:n :}
-   slot PARAM-N@ 1 + INT-BYTES * {: head:n :}
+\ The caller writes the k OIDs from the offset answered plus INT-BYTES.
+: KEY-ROOM ( str n n -- n n ) {: s:str k:n slot:n :}
+   k 1 + INT-BYTES * {: head:n :}
    head s STR:LEN + {: len:n :}
    len slot ARENA-ALIGNED {: off:n :}
-   slot PARAM-N@ slot ARENA-BASE off + LE:U32!
-   slot off INT-BYTES + FILL-TYPES
+   k slot ARENA-BASE off + LE:U32!
    s STR:DATA slot ARENA-BASE off + head + s STR:LEN BYTE-COPY
    off len ;
 
@@ -2221,24 +2278,112 @@ ENUM preparation
    slot ARENA-BASE off + len >str ;
 
 
-: HELD-NUMBER ( n str -- option<n> ) {: slot:n key:str :}
+\ The session's table of held statements, made at its first.
+: TABLE ( n -- ^VEC:vector<held-entry> ) {: slot:n :}
+   slot CONN-HELD @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] held-entry VEC:NEW
+   dup NULLABLE:SOME slot CONN-HELD ! ;
+
+
+\ The place in the table of the statement under key, if the session holds it.
+: HELD-AT ( n str -- option<n> ) {: slot:n key:str :}
    slot CONN-PREPARED @ {: m:^ :}
    m NULL-PTR = if OPTION:NONE exit then
    m key MAP:GET ;
 
 
-\ Room for one more statement, and the key copied for the map to own, made
-\ before the Parse: its COMMAND_OK then records with no allocation.
-: OWN-KEY ( n str -- str ) {: slot:n key:str :}
+: TABLE-AT ( n n -- ^held-entry ) {: slot:n at:n :}   slot TABLE at VEC:AT ;
+
+
+\ Room for one more statement in the map and the table.
+: HELD-ROOM ( n -- ) {: slot:n :}
    slot CONN-PREPARED HEAP:ALLOCATOR MAP:ROOM
+   slot TABLE dup VEC:COUNT 1 + VEC:RESERVE ;
+
+
+\ The key's bytes on the heap, for the map to own.
+: COPY-KEY ( str -- str ) {: key:str :}
    HEAP:ALLOCATOR key STR:LEN ALLOC:BYTES {: p len:n :}
    key STR:DATA p len BYTE-COPY
    p len >str ;
 
 
-\ Entries leave only with the whole map, so one past the count is unused.
-: NEXT-NUMBER ( n -- n )
-   CONN-PREPARED @ MAP:COUNT@ COUNT>N 1 + ;
+\ Records the statement under its owned key, in the room HELD-ROOM made.
+: ADD-HELD ( n str n n -- ) {: slot:n owned:str num:n used:n :}
+   slot TABLE {: t :}
+   t VEC:COUNT {: at:n :}
+   t VEC:PUSH {: k :}
+   owned k HELD-ENTRY-KEY !
+   num k HELD-ENTRY-NUM !
+   used k HELD-ENTRY-USED !
+   at slot CONN-PREPARED @ owned MAP:SET ;
+
+
+\ The statement under key leaves the map and the table, the table's last
+\ moving into its place, and its key is freed.
+: FORGET-HELD ( n str -- ) {: slot:n key:str :}
+   slot key HELD-AT MATCH option
+      none OF exit ENDOF
+      some OF ENDOF
+   ;MATCH
+   {: at:n :}
+   slot TABLE {: t :}
+   t at VEC:AT HELD-ENTRY-KEY @ {: owned:str :}
+   slot CONN-PREPARED @ owned MAP:REMOVE drop
+   t VEC:COUNT 1 - {: last:n :}
+   at last < if
+      t last VEC:AT @ t at VEC:AT !
+      at slot CONN-PREPARED @ t at VEC:AT HELD-ENTRY-KEY @ MAP:SET
+   then
+   t last VEC:RESIZE
+   owned FREE-KEY ;
+
+
+\ The session's stale names with room for one more: a flight reads one
+\ failure at most, so turning its statement stale allocates nothing.
+: STALE-LIST ( n -- ^VEC:vector<n> ) {: slot:n :}
+   slot CONN-STALE @ MATCH nullable
+      none OF
+         HEAP:ALLOCATOR 0 [type] n VEC:NEW
+         dup NULLABLE:SOME slot CONN-STALE !
+      ENDOF
+      some OF ENDOF
+   ;MATCH
+   dup dup VEC:COUNT 1 + VEC:RESERVE ;
+
+
+\ The held statement numbered num leaves the map, its name stale.
+: STALE-HELD ( n n -- ) {: slot:n num:n :}
+   slot TABLE {: t :}
+   t VEC:COUNT 0 ?do
+      t i VEC:AT {: k :}
+      k HELD-ENTRY-NUM @ num = if
+         num  slot STALE-LIST VEC:PUSH !
+         slot k HELD-ENTRY-KEY @ FORGET-HELD
+         unloop exit
+      then
+   loop ;
+
+
+\ The stale name numbered num leaves the list, its last moving into its place.
+: UNSTALE ( n n -- ) {: slot:n num:n :}
+   slot STALE-LIST {: z :}
+   z VEC:COUNT 1 - {: last:n :}
+   z VEC:COUNT 0 ?do
+      z i VEC:AT @ num = if
+         z last VEC:AT @ z i VEC:AT !
+         z last VEC:RESIZE
+         unloop exit
+      then
+   loop ;
+
+
+\ The next name's number: a name the session gave is never given again.
+: NEW-NUMBER ( n -- n ) {: slot:n :}
+   slot CONN-NAMED @ 1 + dup slot CONN-NAMED ! ;
 
 
 \ The statement's name, PREPARED-PREFIX then its number, as a C string; its
@@ -2248,105 +2393,20 @@ ENUM preparation
    num slot ARENA-INT drop ;
 
 
-: SEND-PARSE ( n str n n -- ) {: slot:n s:str num:n key:n :}
-   num slot STAGE-NAME {: name:n :}
-   s slot ARENA-CSTR {: sql:n :}
-   CLAIM-RES-SLOT {: res:n :}
-   slot res ARM-QUERY
-   slot ARENA-BASE {: base :}
-   base key + INT-BYTES + {: types :}
-   slot CONN-PG@ base name + base sql + slot PARAM-N@ types
-   LIB-SEND-PREPARE 0= if slot SEND-FAILED then ;
+\ What an entry sends; `name` is its statement name's arena offset. A Parse
+\ is `fresh` while the flight owns its key, `parse` once the session does.
+ENUM request
+   VARIANT query FIELD idx n ;VARIANT
+   VARIANT fresh FIELD idx n FIELD key str FIELD num n FIELD name n ;VARIANT
+   VARIANT parse FIELD idx n FIELD key str FIELD name n ;VARIANT
+   VARIANT bind FIELD idx n FIELD num n FIELD name n ;VARIANT
+   VARIANT close FIELD key str FIELD name n ;VARIANT
+   VARIANT stale FIELD num n FIELD name n ;VARIANT
+;ENUM
 
-
-\ COMMAND_OK records the statement under num, the key now the map's; any
-\ other result is the statement's failure: it records nothing and drops what
-\ was staged.
-: PARSED ( n str n n -- preparation ) {: slot:n owned:str num:n res:n :}
-   res RESULT-STATUS PGRES-COMMAND-OK <> if
-      slot RESET-STAGED res PREPARATION-REJECTED exit
-   then
-   res CLEAR-SLOT
-   num slot CONN-PREPARED @ owned MAP:SET
-   num PREPARATION-HELD ;
-
-
-\ The Parse is its own exchange, as a transaction verb's is; the staged
-\ parameters stay for the Bind.
-: PARSE-STEPS ( n str str n n -- preparation )
-   {: slot:n s:str owned:str key:n deadline:n :}
-   slot NEXT-NUMBER {: num:n :}
-   slot s num key SEND-PARSE
-   slot owned num  slot deadline WAIT-QUERY RESULT-SLOT  PARSED ;
-
-
-\ The owned key is freed unless the map holds it.
-: KEEP-KEY ( preparation str -- ) {: p:preparation owned:str :}
-   p MATCH preparation
-      held OF drop ENDOF
-      rejected OF drop owned FREE-KEY ENDOF
-   ;MATCH ;
-
-\ A throw before the map holds the owned key frees it.
-: PARSE ( n str n n n -- preparation )
-   {: slot:n s:str key:n len:n deadline:n :}
-   slot  slot key len KEY$  OWN-KEY {: owned:str :}
-   [: slot s owned key deadline PARSE-STEPS ;] catch {: code:n :}
-   code 0<> if owned FREE-KEY code throw then
-   dup owned KEEP-KEY ;
-
-
-: STATEMENT ( n str n n n -- preparation )
-   {: slot:n s:str key:n len:n deadline:n :}
-   slot  slot key len KEY$  HELD-NUMBER MATCH option
-      some OF PREPARATION-HELD exit ENDOF
-      none OF ENDOF
-   ;MATCH
-   slot s key len deadline PARSE ;
-
-
-\ Bind and Execute of statement num on the staged parameters.
-: SEND-BIND ( n n -- ) {: slot:n num:n :}
-   num slot STAGE-NAME {: name:n :}
-   slot CLAIM-STATEMENT {: arr:n lens:n fmts:n types:n res:n :}
-   slot res ARM-QUERY
-   slot ARENA-BASE {: base :}
-   slot CONN-PG@ base name + slot PARAM-N@ base arr +
-   slot lens ARENA-ARG slot fmts ARENA-ARG slot FORMAT@
-   LIB-SEND-QUERY-PREPARED 0= if slot SEND-FAILED then
-   slot RESET-STAGED ;
-
-
-: PREPARED-QUERY ( n str n -- n ) {: slot:n s:str deadline:n :}
-   slot IDLE-CHECK
-   s slot STAGE-KEY {: key:n len:n :}
-   slot s key len deadline STATEMENT MATCH preparation
-      held OF slot swap SEND-BIND slot deadline WAIT-QUERY ENDOF
-      rejected OF ENDOF
-   ;MATCH ;
-
-
-public
-
-\ WITH-PREPARED runs one statement as WITH-RESULT does, kept prepared in the
-\ connection's session: its first use there sends a Parse under a name and
-\ waits for it, and each use sends Bind and Execute. A statement is its text
-\ and its staged parameters' types. A rejected Parse is the statement's failed
-\ result and keeps nothing; the session's reset (RESET-SESSION) and the
-\ connection's close forget every one. For fixed text only: each distinct text
-\ stays in the session, so text built at run time goes through WITH-RESULT.
-: WITH-PREPARED ( R connection str [ R PG:result -- S PG:result ] -- S )
-   {: handle:connection s:str body :}
-   handle OP-SLOT {: slot:n :}
-   slot OP-DEADLINE {: deadline:n :}
-   slot s deadline PREPARED-QUERY body RESULT-SCOPE ;
-
-
-private
-
-\ A pipeline statement staged in the arena, by offsets: its text, the first
-\ of its parameters in the pipe's offsets, its pointer and type arrays, and
-\ the result slot reserved for it, NO-RES once handed to the body.
+\ A pipeline entry staged in the arena, by offsets: its text, the first of its
+\ parameters in the pipe's offsets, its pointer and type arrays, and the
+\ result slot reserved for it, NO-RES once handed to the body.
 STRUCTURE staged DERIVE addr
    FIELD sql n
    FIELD count n
@@ -2354,20 +2414,25 @@ STRUCTURE staged DERIVE addr
    FIELD ptrs n
    FIELD oids n
    FIELD res n
+   FIELD request request
 ;STRUCTURE
 
 \ `preparing` until pipeline mode is asked for, `piped` until the Sync's result
 \ has come and pipeline mode is left, `synced` while results are handed over.
 ENUM pipe-phase preparing piped synced ;ENUM
 
-\ One pipeline. `head` is the statement whose results are read next; `failed`
-\ the first failure's statement, the count for the Sync's, or NO-FAILURE.
+\ One pipeline: its entries are `front`'s, then `staged`'s. `parses` maps
+\ the key of each Parse a kept pipeline stages to its number, read only while
+\ staging. `head` is the entry whose results are read next; `failed` the
+\ first failure's entry, the count for the Sync's, or NO-FAILURE.
 STRUCTURE pipe DERIVE addr
    FIELD handle connection
    FIELD slot n
    FIELD deadline n
    FIELD waited bool
+   FIELD front nullable<VEC:vector<staged>>
    FIELD staged nullable<VEC:vector<staged>>
+   FIELD parses nullable<n>
    FIELD offsets ^VEC:vector<n>
    FIELD head n
    FIELD failed n
@@ -2387,16 +2452,34 @@ STRUCTURE pipe DERIVE addr
    HEAP:ALLOCATOR 0 [type] staged VEC:NEW
    dup NULLABLE:SOME p PIPE-STAGED ! ;
 
-: PIPE-ENTRY ( ^pipe n -- ^staged ) {: p idx:n :}
-   p STAGED-VEC idx VEC:AT ;
+\ The Closes a kept pipeline sends first.
+: FRONT-VEC ( ^pipe -- ^VEC:vector<staged> ) {: p :}
+   p PIPE-FRONT @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] staged VEC:NEW
+   dup NULLABLE:SOME p PIPE-FRONT ! ;
 
-: PIPE-COUNT ( ^pipe -- n )   STAGED-VEC VEC:COUNT ;
+: FRONT-COUNT ( ^pipe -- n )
+   PIPE-FRONT @ MATCH nullable
+      none OF 0 ENDOF
+      some OF VEC:COUNT ENDOF
+   ;MATCH ;
+
+: PIPE-ENTRY ( ^pipe n -- ^staged ) {: p idx:n :}
+   p FRONT-COUNT {: k:n :}
+   idx k < if p FRONT-VEC idx VEC:AT exit then
+   p STAGED-VEC idx k - VEC:AT ;
+
+: PIPE-COUNT ( ^pipe -- n ) {: p :}   p STAGED-VEC VEC:COUNT p FRONT-COUNT + ;
 
 
 \ Every slot is claimed before any statement is staged or sent.
 : PIPE-RESERVE ( ^pipe n -- ) {: p k:n :}
    HEAP:ALLOCATOR k [type] staged VEC:NEW NULLABLE:SOME p PIPE-STAGED !
    k 0 ?do NO-RES p i PIPE-ENTRY STAGED-RES ! loop
+   k 0 ?do i REQUEST-QUERY p i PIPE-ENTRY STAGED-REQUEST ! loop
    k 0 ?do CLAIM-RES-SLOT p i PIPE-ENTRY STAGED-RES ! loop ;
 
 
@@ -2450,14 +2533,18 @@ STRUCTURE pipe DERIVE addr
 
 
 \ The record names the connection only once its arena is the pipe's.
-: PIPE-OPEN ( ^pipe connection ^VEC:vector<statement> -- )
-   {: p handle:connection v :}
+: PIPE-BEGIN ( ^pipe connection -- ) {: p handle:connection :}
    handle OP-SLOT {: slot:n :}
    slot IDLE-CHECK
    slot RESET-STAGED
    slot OP-DEADLINE p PIPE-DEADLINE !
    slot p PIPE-SLOT !
-   handle p PIPE-HANDLE !
+   handle p PIPE-HANDLE ! ;
+
+
+: PIPE-OPEN ( ^pipe connection ^VEC:vector<statement> -- )
+   {: p handle:connection v :}
+   p handle PIPE-BEGIN
    p v VEC:COUNT PIPE-RESERVE
    p v PIPE-STAGE ;
 
@@ -2483,7 +2570,7 @@ STRUCTURE pipe DERIVE addr
    slot ARENA-BASE off + ;
 
 
-: SEND-ONE ( ^pipe ^staged -- ) {: p st :}
+: SEND-UNNAMED ( n ^pipe ^staged -- ) {: idx:n p st :}
    p PIPE-SLOT @ {: slot:n :}
    st STAGED-COUNT @ {: k:n :}
    slot CONN-PG@ slot ARENA-BASE st STAGED-SQL @ + k
@@ -2491,6 +2578,48 @@ STRUCTURE pipe DERIVE addr
    slot st STAGED-PTRS @ k ARRAY-ARG
    NULL-ARG NULL-ARG TEXT-RESULT LIB-SEND-QUERY-PARAMS
    0= if slot PIPE-LOST then ;
+
+
+\ The statement goes into the session's map and table as its Parse goes out,
+\ its key now the session's; the entry is a `parse` from then on.
+: SEND-PREPARE ( n str n n ^pipe ^staged -- )
+   {: idx:n owned:str num:n name:n p st :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot HELD-ROOM
+   slot owned num TIME:MONO-NS ADD-HELD
+   idx owned name REQUEST-PARSE st STAGED-REQUEST !
+   st STAGED-COUNT @ {: k:n :}
+   slot ARENA-BASE {: base :}
+   slot CONN-PG@ base name + base st STAGED-SQL @ + k
+   slot st STAGED-OIDS @ k ARRAY-ARG
+   LIB-SEND-PREPARE 0= if slot PIPE-LOST then ;
+
+
+: SEND-EXECUTE ( n n n ^pipe ^staged -- ) {: idx:n num:n name:n p st :}
+   p PIPE-SLOT @ {: slot:n :}
+   st STAGED-COUNT @ {: k:n :}
+   slot CONN-PG@ slot ARENA-BASE name + k
+   slot st STAGED-PTRS @ k ARRAY-ARG
+   NULL-ARG NULL-ARG TEXT-RESULT LIB-SEND-QUERY-PREPARED
+   0= if slot PIPE-LOST then ;
+
+
+: SEND-CLOSE ( n ^pipe -- ) {: name:n p :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot CONN-PG@ slot ARENA-BASE name + LIB-SEND-CLOSE-PREPARED
+   0= if slot PIPE-LOST then ;
+
+
+\ A `parse` entry is sent once, as the `fresh` one it was staged as.
+: SEND-ONE ( ^pipe ^staged -- ) {: p st :}
+   st STAGED-REQUEST @ MATCH request
+      query OF p st SEND-UNNAMED ENDOF
+      fresh OF p st SEND-PREPARE ENDOF
+      parse OF {: idx:n key:str name:n :} ENDOF
+      bind OF p st SEND-EXECUTE ENDOF
+      close OF {: key:str name:n :} name p SEND-CLOSE ENDOF
+      stale OF {: num:n name:n :} name p SEND-CLOSE ENDOF
+   ;MATCH ;
 
 
 \ Arms as ARM-QUERY does, so a CANCEL finds the pipeline while it is sent;
@@ -2655,15 +2784,83 @@ FSM:DEFINE DRAIN-PIPE ( ^pipe ) drain drain-event
    raw [: o swap body execute ;] RESULT-SCOPE ;
 
 
+\ Where entry idx's failure comes from for the caller: its statement, or the
+\ Sync for a Close's, which no statement reports.
+: FAILED-ORIGIN ( ^pipe n -- origin )
+   PIPE-ENTRY STAGED-REQUEST @ MATCH request
+      query OF PG-ORIGIN:STATEMENT ENDOF
+      fresh OF {: idx:n key:str num:n name:n :} idx PG-ORIGIN:STATEMENT ENDOF
+      parse OF {: idx:n key:str name:n :} idx PG-ORIGIN:STATEMENT ENDOF
+      bind OF {: idx:n num:n name:n :} idx PG-ORIGIN:STATEMENT ENDOF
+      close OF {: key:str name:n :} PG-ORIGIN:SYNC ENDOF
+      stale OF {: num:n name:n :} PG-ORIGIN:SYNC ENDOF
+   ;MATCH ;
+
+
+\ Hands entry idx's result when it answers a statement: a Parse's or a
+\ Close's result reaches the body only as a failure.
+: HAND-ANSWER ( R ^pipe n [ R origin PG:result -- R PG:result ] -- R )
+   {: p idx:n body :}
+   p idx PIPE-ENTRY STAGED-REQUEST @ MATCH request
+      query OF {: at:n :} p idx at PG-ORIGIN:STATEMENT body HAND ENDOF
+      fresh OF {: at:n key:str num:n name:n :} ENDOF
+      parse OF {: at:n key:str name:n :} ENDOF
+      bind OF {: at:n num:n name:n :} p idx at PG-ORIGIN:STATEMENT body HAND ENDOF
+      close OF {: key:str name:n :} ENDOF
+      stale OF {: num:n name:n :} ENDOF
+   ;MATCH ;
+
+
 : DELIVER ( R ^pipe [ R origin PG:result -- R PG:result ] -- R )
    {: p body :}
    p PIPE-COUNT {: k:n :}
    p PIPE-FAILED @ {: failed:n :}
    failed k = if p k 1- PG-ORIGIN:SYNC body HAND exit then
    failed NO-FAILURE <> if
-      p failed failed PG-ORIGIN:STATEMENT body HAND exit
+      p failed  p failed FAILED-ORIGIN  body HAND exit
    then
-   k 0 ?do p i i PG-ORIGIN:STATEMENT body HAND loop ;
+   k 0 ?do p i body HAND-ANSWER loop ;
+
+
+\ Entry idx's transition, as the header states it; only the first failure
+\ turns a Bind stale, so a skipped one stays held.
+: SETTLE-ONE ( ^pipe n -- ) {: p idx:n :}
+   p PIPE-SLOT @ {: slot:n :}
+   p idx PIPE-ENTRY {: st :}
+   st STAGED-RES @ RESULT-STATUS PGRES-COMMAND-OK = {: ok:bool :}
+   idx p PIPE-FAILED @ = {: failed:bool :}
+   st STAGED-REQUEST @ MATCH request
+      query OF {: at:n :} ENDOF
+      fresh OF {: at:n key:str num:n name:n :} ENDOF
+      parse OF {: at:n key:str name:n :} ok 0= if slot key FORGET-HELD then ENDOF
+      bind OF {: at:n num:n name:n :} failed if slot num STALE-HELD then ENDOF
+      close OF {: key:str name:n :} ok if slot key FORGET-HELD then ENDOF
+      stale OF {: num:n name:n :} ok if slot num UNSTALE then ENDOF
+   ;MATCH ;
+
+
+\ Runs before the body, so a body that throws or runs a flight of its own
+\ finds the map and the stale names settled.
+: SETTLE ( ^pipe -- ) {: p :}
+   p PIPE-COUNT 0 ?do p i SETTLE-ONE loop ;
+
+
+\ The keys of the Parses never sent, which the flight still owns.
+: FREE-FRESH ( ^pipe -- ) {: p :}
+   p PIPE-STAGED @ MATCH nullable
+      none OF exit ENDOF
+      some OF drop ENDOF
+   ;MATCH
+   p PIPE-COUNT 0 ?do
+      p i PIPE-ENTRY STAGED-REQUEST @ MATCH request
+         query OF {: at:n :} ENDOF
+         fresh OF {: at:n key:str num:n name:n :} key FREE-KEY ENDOF
+         parse OF {: at:n key:str name:n :} ENDOF
+         bind OF {: at:n num:n name:n :} ENDOF
+         close OF {: key:str name:n :} ENDOF
+         stale OF {: num:n name:n :} ENDOF
+      ;MATCH
+   loop ;
 
 
 : RETIRE-RESERVED ( ^pipe -- ) {: p :}
@@ -2688,6 +2885,15 @@ FSM:DEFINE DRAIN-PIPE ( ^pipe ) drain drain-event
       ;MATCH
    then
    p RETIRE-RESERVED
+   p FREE-FRESH
+   p PIPE-PARSES @ MATCH nullable
+      none OF ENDOF
+      some OF HEAP:ALLOCATOR swap BYTE-VIEW ALLOC:FREE ENDOF
+   ;MATCH
+   p PIPE-FRONT @ MATCH nullable
+      none OF ENDOF
+      some OF VEC:DELETE ENDOF
+   ;MATCH
    p PIPE-STAGED @ MATCH nullable
       none OF ENDOF
       some OF VEC:DELETE ENDOF
@@ -2695,16 +2901,17 @@ FSM:DEFINE DRAIN-PIPE ( ^pipe ) drain drain-event
    p PIPE-OFFSETS @ VEC:DELETE ;
 
 
+\ open stages the pipe's entries.
 : RUN-PIPE
-   ( R ^pipe connection ^VEC:vector<statement>
-     [ R origin PG:result -- R PG:result ] -- R )
-   {: p handle:connection v body :}
+   ( R ^pipe [ ^pipe -- ] [ R origin PG:result -- R PG:result ] -- R )
+   {: p open body :}
    NO-FAILURE p PIPE-FAILED !
    false p PIPE-WAITED !
-   [: p handle v PIPE-OPEN
+   [: p open execute
       p PIPE-COUNT 0<> if
          p PIPE-SEND
          p p NEXT-HEAD DRAIN-PIPE
+         p SETTLE
          p body DELIVER
       then ;]
    [: p PIPE-END ;] finally ;
@@ -2735,7 +2942,152 @@ public
    ( R connection ^VEC:vector<statement>
      [ R origin PG:result -- R PG:result ] -- R )
    {: handle:connection v body :}
-   [type] pipe [: handle v body RUN-PIPE ;] MEM:WITH-RECORD ;
+   [type] pipe [: [: handle v PIPE-OPEN ;] body RUN-PIPE ;] MEM:WITH-RECORD ;
+
+
+private
+
+: KEY-OID ( parameter ^u8 -- ) {: prm:parameter dst :}
+   prm PG-PARAMETER:UNMAKE {: oid:u32 value:option<str> :}
+   oid dst LE:U32! ;
+
+
+\ Statement s's key, as KEY-ROOM lays one out: its offset and length.
+: STATEMENT-KEY ( n statement -- n n ) {: slot:n s:statement :}
+   s PG-STATEMENT:UNMAKE {: sql:str params :}
+   sql params VEC:COUNT slot KEY-ROOM {: off:n len:n :}
+   params VEC:COUNT 0 ?do
+      params i VEC:AT @  slot ARENA-BASE off + i 1 + INT-BYTES * +  KEY-OID
+   loop
+   off len ;
+
+
+\ A new entry sending r, its result slot claimed once v holds it.
+: PUSH-ENTRY ( ^VEC:vector<staged> request -- ) {: v r:request :}
+   v VEC:PUSH {: st :}
+   NO-RES st STAGED-RES !
+   r st STAGED-REQUEST !
+   CLAIM-RES-SLOT st STAGED-RES ! ;
+
+
+\ A new entry sending r, in the room KEPT-OPEN made: its index.
+: PIPE-PUSH ( ^pipe request -- n ) {: p r:request :}
+   p PIPE-COUNT  p STAGED-VEC r PUSH-ENTRY ;
+
+
+: FRONT-PUSH ( ^pipe request -- ) {: p r:request :}
+   p FRONT-VEC r PUSH-ENTRY ;
+
+
+\ The held statement at its place, its last use now: its number.
+: STAMP ( n n n -- n ) {: slot:n at:n now:n :}
+   slot at TABLE-AT {: k :}
+   now k HELD-ENTRY-USED !
+   k HELD-ENTRY-NUM @ ;
+
+
+: BIND-STAGE ( n n ^pipe n n statement -- n )
+   {: num:n name:n p first:n idx:n s:statement :}
+   p  idx num name REQUEST-BIND  PIPE-PUSH {: at:n :}
+   p first at s STAGE-ONE ;
+
+
+\ A Bind of statement num, which the session holds or the flight parses.
+: HELD-STAGE ( n ^pipe n n statement -- n )
+   {: num:n p first:n idx:n s:statement :}
+   num  num p PIPE-SLOT @ STAGE-NAME  p first idx s BIND-STAGE ;
+
+
+\ The Parse's entry, before the Bind's, sends the Bind's text and types; the
+\ flight's parses map records its key, owned by the entry until it is sent.
+: FRESH-STAGE ( ^n n n ^pipe n n statement -- n )
+   {: m:^ off:n len:n p first:n idx:n s:statement :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot NEW-NUMBER {: num:n :}
+   num slot STAGE-NAME {: name:n :}
+   slot off len KEY$ COPY-KEY {: owned:str :}
+   p  idx owned num name REQUEST-FRESH  PIPE-PUSH {: at:n :}
+   num m owned MAP:SET
+   num name p first idx s BIND-STAGE {: next:n :}
+   p at PIPE-ENTRY {: pe :}
+   pe STAGED-RES @ {: res:n :}
+   p at 1 + PIPE-ENTRY @ pe !
+   res pe STAGED-RES !
+   idx owned num name REQUEST-FRESH pe STAGED-REQUEST !
+   next ;
+
+
+\ Stages statement idx as STAGE-ONE does; a text the session does not hold
+\ is found among the flight's Parses by one lookup in m.
+: KEPT-STAGE ( ^n ^pipe n n statement n -- n )
+   {: m:^ p first:n idx:n s:statement now:n :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot s STATEMENT-KEY {: off:n len:n :}
+   slot  slot off len KEY$  HELD-AT MATCH option
+      some OF slot swap now STAMP p first idx s HELD-STAGE exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   m  slot off len KEY$  MAP:GET MATCH option
+      some OF p first idx s HELD-STAGE exit ENDOF
+      none OF ENDOF
+   ;MATCH
+   m off len p first idx s FRESH-STAGE ;
+
+
+\ The held statement at the hand, unused for over bound before now, gets a
+\ Close at the flight's front; the hand moves on.
+: SWEPT ( ^pipe ms n -- ) {: p bound:ms now:n :}
+   p PIPE-SLOT @ {: slot:n :}
+   slot TABLE {: t :}
+   slot CONN-HAND @ t VEC:COUNT >= if 0 slot CONN-HAND ! then
+   slot CONN-HAND @ {: at:n :}
+   at 1 + slot CONN-HAND !
+   t at VEC:AT {: k :}
+   now k HELD-ENTRY-USED @ - TIME:NS-PER-MS /  bound MS>N 0 max  <= if exit then
+   k HELD-ENTRY-NUM @ slot STAGE-NAME {: name:n :}
+   p  k HELD-ENTRY-KEY @ name REQUEST-CLOSE  FRONT-PUSH ;
+
+
+\ Examines two held statements per Parse, none of them twice.
+: SWEEP ( ^pipe ms n n -- ) {: p bound:ms now:n parses:n :}
+   p PIPE-SLOT @ TABLE VEC:COUNT parses 2 * min 0 ?do p bound now SWEPT loop ;
+
+
+\ A Close at the flight's front of each of the session's stale names.
+: STALE-CLOSES ( ^pipe ^VEC:vector<n> -- ) {: p z :}
+   p PIPE-SLOT @ {: slot:n :}
+   z VEC:COUNT 0 ?do
+      z i VEC:AT @ {: num:n :}
+      p  num  num slot STAGE-NAME  REQUEST-STALE  FRONT-PUSH
+   loop ;
+
+
+\ A flight with statements sends the stale names' Closes before the staging
+\ and the sweep's after it, so the indices staging reads stay put.
+: KEPT-OPEN ( ^pipe connection ^VEC:vector<statement> ms -- )
+   {: p handle:connection v bound:ms :}
+   p handle PIPE-BEGIN
+   p PIPE-SLOT @ STALE-LIST {: z :}
+   v VEC:COUNT {: k:n :}
+   HEAP:ALLOCATOR 0 [type] staged VEC:NEW
+   dup NULLABLE:SOME p PIPE-STAGED !
+   k 2 * VEC:RESERVE
+   HEAP:ALLOCATOR v PARAM-TOTAL [type] n VEC:NEW p PIPE-OFFSETS !
+   HEAP:ALLOCATOR k 1 max 2 * >COUNT MAP:IN {: m:^ :}
+   m NULLABLE:SOME p PIPE-PARSES !
+   k 0<> if p z STALE-CLOSES then
+   TIME:MONO-NS {: now:n :}
+   0 k 0 ?do m p rot i v i VEC:AT @ now KEPT-STAGE loop drop
+   p bound now p STAGED-VEC VEC:COUNT k - SWEEP ;
+
+public
+
+: WITH-KEPT-PIPELINE
+   ( R connection ^VEC:vector<statement> ms
+     [ R origin PG:result -- R PG:result ] -- R )
+   {: handle:connection v bound:ms body :}
+   [type] pipe [: [: handle v bound KEPT-OPEN ;] body RUN-PIPE ;]
+   MEM:WITH-RECORD ;
 
 
 \ WITH-SCRIPT runs several statements on the simple-query protocol, the only one
