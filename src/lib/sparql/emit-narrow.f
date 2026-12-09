@@ -515,11 +515,6 @@ STRUCTURE fixes DERIVE addr
    a s b t EQUAL-TEST
    state e OP-NE OP? if NOT-TEST then s" " ;
 
-\ Whether the literal node is a plain string: no language tag and no
-\ datatype but xsd:string.
-: PLAIN? ( ^syntax n -- bool )
-   NODE-DATATYPE$ XSD-STRING$ STR:= ;
-
 \ Whether DECIDE evaluates the operator or call node from its operands.
 : DECIDED? ( ^syntax n -- bool )
    {: state e:n :}

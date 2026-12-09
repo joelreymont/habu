@@ -81,8 +81,7 @@ private
    {: state node:n :}
    state node NODE-K N-IRI = if true exit then
    state node NODE-K N-LITERAL <> if false exit then
-   state node NODE-DATATYPE$
-   XSD-STRING$ STR:= ;
+   state node PLAIN? ;
 
 \ The buffer holds a headed IRI's name.
 : TERM-NAME ( ^syntax n ^VEC:vector<u8> -- str bool )
@@ -330,7 +329,7 @@ STRUCTURE part-test DERIVE addr
    repeat drop ts ;
 
 \ Fills the test of the term at the node; NODE-KNOWN reuses its buffer,
-\ so its datatype is copied.
+\ so its fields are copied.
 : PART-TEST! ( ^plan ^part-test n -- )
    {: plan pt:^ node:n :}
    plan TREE {: state :}
@@ -341,12 +340,11 @@ STRUCTURE part-test DERIVE addr
       plan state node NODE-A@ MEMBER-TEXTS NULLABLE:SOME pt PART-TEST-MEMBERS !
       exit
    then
-   plan WORK-ARENA {: work:^ :}
    plan node KEEP-TERM pt PART-TEST-KEPT !
    plan node NODE-KNOWN {: kt:^ :}
    pt PART-TEST-KNOWN {: own:^ :}
    kt KNOWN-TERM-URI @ own KNOWN-TERM-URI !
-   kt KNOWN-TERM-DATATYPE @ work ARENA:COPY own KNOWN-TERM-DATATYPE !
+   kt KNOWN-TERM-DATATYPE @ own KNOWN-TERM-DATATYPE !
    node own KNOWN-TERM-NODE ! ;
 
 : PART-TESTS ( ^plan n -- ^VEC:vector<part-test> )

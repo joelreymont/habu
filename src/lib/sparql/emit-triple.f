@@ -814,7 +814,7 @@ STRUCTURE reader DERIVE addr
    state node CONSTANT? 0= if false exit then
    state node NODE-K N-IRI = if true exit then
    state node NODE-B@ 0<> if true exit then
-   state node NODE-DATATYPE$ XSD-STRING$ STR:= ;
+   state node PLAIN? ;
 
 \ Whether the list of expressions is not empty and each is UNTYPED?.
 : ALL-UNTYPED? ( ^plan n -- bool )

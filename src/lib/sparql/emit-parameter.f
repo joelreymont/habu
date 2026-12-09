@@ -42,28 +42,33 @@ private
 : TYPE$ ( ^syntax n -- str )
    NODE-K N-IRI = if s" uri" else s" literal" then ;
 
+\ The datatype node's record, made with its IRI at the plan's first use of
+\ the node.
+: DATATYPE@ ( ^plan n -- ^datatype-member )
+   {: plan dtype:n :}
+   plan PLAN-DATATYPE-MEMBERS @ {: all:^ :}
+   all VEC:COUNT 0 ?do
+      all i VEC:AT {: m:^ :}
+      m DATATYPE-MEMBER-NODE @ dtype = if m unloop exit then
+   loop
+   all VEC:PUSH {: m:^ :}
+   dtype m DATATYPE-MEMBER-NODE !
+   plan TREE dtype WHOLE-IRI$ m DATATYPE-MEMBER-IRI !
+   s" " m DATATYPE-MEMBER-TEXT ! m ;
+
 \ Writes the datatype node's member: the writer escapes it at the plan's
 \ first literal of the datatype, and later ones copy the bytes kept.
 : +DATATYPE ( ^JSON:writer ^plan n -- ^JSON:writer )
    {: writer plan dtype:n :}
-   plan PLAN-DATATYPE-MEMBERS @ {: all:^ :}
-   all VEC:COUNT 0 ?do
-      all i VEC:AT {: m:^ :}
-      m DATATYPE-MEMBER-NODE @ dtype = if
-         m DATATYPE-MEMBER-TEXT @ {: kept:str :}
-         kept STR:LEN 0<> if writer kept JSON:WRITE-RAW drop then
-         writer unloop exit
-      then
-   loop
+   plan dtype DATATYPE@ {: m:^ :}
+   m DATATYPE-MEMBER-TEXT @ {: kept:str :}
+   kept STR:LEN 0<> if writer kept JSON:WRITE-RAW exit then
+   m DATATYPE-MEMBER-IRI @ {: iri:str :}
+   iri XSD-STRING$ STR:= if writer exit then
    writer JSON:WRITTEN$ STR:LEN {: from:n :}
-   plan TREE dtype WHOLE-IRI$ {: iri:str :}
-   iri XSD-STRING$ STR:= if s" " else
-      writer s" datatype" iri +TERM-MEMBER drop
-      plan TREE writer JSON:WRITTEN$ from STR-SKIP COPY$
-   then {: text:str :}
-   all VEC:PUSH {: m:^ :}
-   dtype m DATATYPE-MEMBER-NODE !  text m DATATYPE-MEMBER-TEXT !
-   writer ;
+   writer s" datatype" iri +TERM-MEMBER drop
+   plan TREE writer JSON:WRITTEN$ from STR-SKIP COPY$
+   m DATATYPE-MEMBER-TEXT !  writer ;
 
 \ A headed IRI's term, its value written as the head's bytes then the text.
 : HEADED-TERM ( ^JSON:writer ^syntax n -- ^JSON:writer )
@@ -87,15 +92,27 @@ private
       {: dtype:n :} plan dtype +DATATYPE
    else drop then then JSON:WRITE-OBJECT-END ;
 
-\ The literal node's datatype IRI.
-: NODE-DATATYPE$ ( ^syntax n -- str )
-   {: state term:n :}
+\ The literal node's datatype IRI, kept for the plan.
+: NODE-DATATYPE$ ( ^plan n -- str )
+   {: plan term:n :}
+   plan TREE {: state :}
    state term NODE-B@ 0<> if
       s" http://www.w3.org/1999/02/22-rdf-syntax-ns#langString" exit
    then
    state term NODE-A@ {: datatype:n :}
    datatype 0= if XSD-STRING$ exit then
-   state datatype WHOLE-IRI$ ;
+   plan datatype DATATYPE@ DATATYPE-MEMBER-IRI @ ;
+
+\ Whether the literal node is a plain string: no language tag and no
+\ datatype but xsd:string, the datatype's head and text compared in place.
+: PLAIN? ( ^syntax n -- bool )
+   {: state term:n :}
+   state term NODE-B@ 0<> if false exit then
+   state term NODE-A@ {: datatype:n :}
+   datatype 0= if true exit then
+   state datatype HEAD$ {: head:str :}
+   XSD-STRING$ head STR:STARTS-WITH? 0= if false exit then
+   state datatype TEXT$ XSD-STRING$ head STR:LEN STR-SKIP STR:= ;
 
 \ The IRI or literal node's JSON text, valid until the plan's writer is
 \ next used.
@@ -118,7 +135,7 @@ private
    plan PLAN-CONSTANT {: term:^ :}
    state node NODE-K N-IRI = {: uri:bool :}
    uri term KNOWN-TERM-URI !
-   uri if s" " else state node NODE-DATATYPE$ then
+   uri if s" " else plan node NODE-DATATYPE$ then
    term KNOWN-TERM-DATATYPE ! node term KNOWN-TERM-NODE ! term ;
 
 \ Rejects the query at the node whose compile runs: what it may have at

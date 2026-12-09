@@ -40,9 +40,11 @@ private
 \ JSON text.
 STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
 
-\ A datatype node and the `datatype` member its literals' JSON texts end
-\ with, its comma first; empty for xsd:string.
-STRUCTURE datatype-member DERIVE addr FIELD node n FIELD text str ;STRUCTURE
+\ A datatype node, its IRI, and the `datatype` member its literals' JSON
+\ texts end with, its comma first; the member is empty for xsd:string and
+\ until a literal of the datatype is written.
+STRUCTURE datatype-member DERIVE addr
+   FIELD node n FIELD iri str FIELD text str ;STRUCTURE
 
 \ A variable: its node's key and label, and its frame: 0 for the query's
 \ own, a subquery's serial for its own.
@@ -804,7 +806,7 @@ STRUCTURE plan DERIVE addr
    \ The spreads folds gave back, handed out again before a new one is made.
    FIELD spreads ^VEC:vector<^spread>
    FIELD writer ^JSON:writer
-   FIELD datatype-members ^VEC:vector<datatype-member>  \ one per datatype written
+   FIELD datatype-members ^VEC:vector<datatype-member>  \ one per datatype met
    \ While a run is put in connected order, the variables each solution has.
    FIELD bound ^VEC:vector<bool>
    FIELD empty ^rel  \ shared by every placeholder binding
