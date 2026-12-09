@@ -736,6 +736,8 @@ $2818 constant EXIT-HOOK-CELL
 \ EXIT-OWNER-CELL: the DATA base of the thread that owns the process exit, 0
 \ while none does; below DATA-START so no allot reaches it.
 $2840 constant EXIT-OWNER-CELL
+\ EXIT-CODE-CELL: the code the process exits with, stored each time the trampoline runs the vector.
+$2858 constant EXIT-CODE-CELL
 package BOOT
 private
 CAST: >REGION ( n -- ^u8 )

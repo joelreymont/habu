@@ -111,6 +111,7 @@ create TAB
    TEXT-STAMP-CELL                    1 cells                 CLAIM TEXT-STAMP-CELL
    EXIT-HOOK-CELL                     1 cells                 CLAIM EXIT-HOOK-CELL
    EXIT-OWNER-CELL                    1 cells                 CLAIM EXIT-OWNER-CELL
+   EXIT-CODE-CELL                     1 cells                 CLAIM EXIT-CODE-CELL
    FLOORREC-CELL                      1 cells                 CLAIM FLOORREC-CELL
    FAULT-MARK-CELL                    1 cells                 CLAIM FAULT-MARK-CELL
    DBASE-CELL                         1 cells                 CLAIM DBASE-CELL

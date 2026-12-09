@@ -16,6 +16,7 @@ require src/lib/arena.f
 package AT-EXIT
 private
 EXPORT BOOT:EXIT-VECTOR
+EXPORT BOOT:MAIN-REGION
 EXPORT BOOT:xt!
 
 \ An action's entry: the address of the entry added before it, 0 for none, and
@@ -138,6 +139,9 @@ private
 \ work.
 : RUN-BY ( [ -- ] -- ) {: q :}
    q RUNNER !  q VECTOR xt! ;
+
+\ The code the process is exiting with, read while the vector runs.
+: EXIT-CODE ( -- n ) MAIN-REGION EXIT-CODE-CELL + cell-view @ ;
 
 : REPORT ( n -- )
    {: code:n :}
