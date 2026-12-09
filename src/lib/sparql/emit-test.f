@@ -7301,6 +7301,10 @@ private
    text end STR:ENDS-WITH? TTRUE
    text 0 text STR:LEN end STR:LEN - STR:SLICE ;
 
+\ How many materialized copies GATE-TEXT of the pattern reads.
+: GATE-COPIES ( str ^ALLOC:allocator -- n )
+   GATE-TEXT s" AS MATERIALIZED" STR:COUNT-SUB ;
+
 \ n OPTIONALs binding ?aK and n lines ` ?aK <urn:q> ?m .`, each a gated read.
 : GATE-LINES ( n ^VEC:vector<u8> -- str )
    {: n:n q:^ :}
@@ -7339,6 +7343,16 @@ private
    s" ?shown <urn:q> ?z FILTER(?z != <urn:a>)" al GATE-TEXT
    s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id UNION ALL SELECT * FROM (WITH t6 AS MATERIALIZED (SELECT * FROM t.prod AS t5 WHERE coalesce(t5.z <> t.id($3),true) AND t5.id IS NOT NULL AND t5.z IS NOT NULL) SELECT * FROM t6) AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.id)) AS t5 WHERE coalesce(t5.z <> t.id($3),true) AND t5.id IS NOT NULL AND t5.z IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
+   s" a kind test the shape settles makes no copy" T-LABEL
+   s" ?shown <urn:q> ?z FILTER(isIRI(?z))" al GATE-COPIES 0 T=
+   s" nor does BOUND of what the group binds always" T-LABEL
+   s" ?shown <urn:q> ?z FILTER(BOUND(?z))" al GATE-COPIES 0 T=
+   s" nor a variable equal to itself" T-LABEL
+   s" ?shown <urn:q> ?z FILTER(?z = ?z)" al GATE-COPIES 0 T=
+   s" nor a test that reads no variable" T-LABEL
+   s" ?shown <urn:q> ?z FILTER(true)" al GATE-COPIES 0 T=
+   s" nor a conjunction of such tests" T-LABEL
+   s" ?shown <urn:q> ?z FILTER(isIRI(?z) && BOUND(?z))" al GATE-COPIES 0 T=
    s" a FILTER its own tests already hold makes no copy" T-LABEL
    s" ?st <urn:live> <urn:yes> ; <urn:of> ?shown ; <urn:live> ?l FILTER(?l = <urn:yes>)"
    al GATE-SQL

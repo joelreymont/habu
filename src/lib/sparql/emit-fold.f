@@ -530,30 +530,72 @@ private
    it ITEM-BRANCHES @ NULLABLE:SOME? 0= it ITEM-WHERE @ NULLABLE:SOME? and
    if 1 else 0 then plan PLAN-READS @ + reads n * + MOST <= ;
 
-\ Adds to own the conjuncts that call nothing volatile of each FILTER of the
-\ list that calls no EXISTS, which would compile its group again, and reads
-\ only variables bs binds always; answers how many conditions own gained.
-\ The list is left as it is: each FILTER is still written where it is.
+\ Whether `=` or sameTerm e compares a variable with itself.
+: SELF-EQUAL? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e OP-EQ OP? if
+      state state e NODE-A@ state e NODE-B@ ONE-NAME? exit
+   then
+   state e OP-SAMETERM OP? 0= if false exit then
+   state state e 0 ARGUMENT@ state e 1 ARGUMENT@ ONE-NAME? ;
+
+\ Whether kind or DATATYPE test e holds of every value its argument's
+\ binding in bs can take, by that binding's shape.
+: SHAPE-SETTLED? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan bs:^ e:n :}
+   plan e TEST-CALL {: call:n :}
+   call 0= if false exit then
+   plan plan TREE call 0 ARGUMENT@ FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   bs var FIND-VAR {: k:n :}
+   k 0< if false exit then
+   bs k VEC:AT BINDING-SHAPE @ {: shape:n :}
+   shape 0< if false exit then
+   plan e shape SHAPE-TEST$ s" true" STR:= ;
+
+\ Whether a conjunct of test e on variables bound always keeps some rows and
+\ drops others; SELF-EQUAL? drops only NaNs, too few to be worth a copy.
+: CUTS? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan bs:^ e:n :} plan TREE {: state :}
+   state e REPEATED? if false exit then
+   state e OP-AND OP? if
+      plan bs state e NODE-A@ RECURSE if true exit then
+      plan bs state e NODE-B@ RECURSE exit
+   then
+   state e VOLATILE? if false exit then
+   plan e [: drop true ;] READS-ANY? 0= if false exit then
+   state e OP-BOUND OP? if false exit then
+   plan bs e SHAPE-SETTLED? if false exit then
+   state e SELF-EQUAL? 0= ;
+
+\ Adds to own FILTER f's conjuncts that call nothing volatile; answers the
+\ conditions own gained, none unless f's test CUTS?.
+: +OWN-FILTER ( ^plan ^VEC:vector<binding> n ^clause -- n )
+   {: plan bs:^ f:n own:^ :}
+   own CLAUSE-CONDITIONS @ VEC:COUNT {: was:n :}
+   plan bs f false own +FILTER
+   plan bs plan TREE f NODE-A@ CUTS? 0= if 0 exit then
+   own CLAUSE-CONDITIONS @ VEC:COUNT was - ;
+
+\ Sums +OWN-FILTER over the FILTERs on what bs binds always, but one with
+\ EXISTS, which compiles a group; each FILTER is still written where it is.
 : +OWN-FILTERS ( ^plan ^VEC:vector<binding> nullable<VEC:vector<n>> ^clause
       -- n )
    {: plan bs:^ list own:^ :}
    plan TREE {: state :}
-   own CLAUSE-CONDITIONS @ VEC:COUNT {: was:n :}
    list MATCH nullable
-      none OF ENDOF
-      some OF {: fs:^ :}
-         fs VEC:COUNT 0 ?do
-            fs i VEC:AT @ {: f:n :} state f NODE-A@ {: e:n :}
-            false state e [: EXISTS-LEAF ;] WALK 0=
-            if plan bs NULL-PTR e ALL-BOUND? else false then
-            if plan bs f false own +FILTER then
-         loop
-      ENDOF
-   ;MATCH own CLAUSE-CONDITIONS @ VEC:COUNT was - ;
+      none OF 0 exit ENDOF
+      some OF ENDOF
+   ;MATCH {: fs:^ :}
+   0 fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :} state f NODE-A@ {: e:n :}
+      false state e [: EXISTS-LEAF ;] WALK 0=
+      if plan bs NULL-PTR e ALL-BOUND? else false then
+      if plan bs f own +OWN-FILTER + then
+   loop ;
 
-\ ROW-LAST: item, or, where +OWN-FILTERS adds a condition to own from the
-\ group's FILTERs on occs, one copy under the alias of item's rows own holds
-\ of, so a row that leaves every gate unbound reads back only those rows.
+\ ROW-LAST: item, or where +OWN-FILTERS answers a condition, one materialized
+\ copy under the alias of item's rows the readers' own tests hold of.
 : FILTERED-COPY ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
    {: plan item:^ alias:str rs:^ :}
    plan GROUP-FILTERS LEN 0= if item exit then
