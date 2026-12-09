@@ -2080,6 +2080,7 @@ defer TFAM-TYPE-SLOT-XT ( n n -- bool )                 \ family id + arg slot -
 \ Family id + arg slot -> 0 for a slot held beneath storage or whose family hides its
 \ members, else the PAIRS- bits its argument pairs by; one no member holds pairs forward.
 defer TFAM-PAIR-SLOT-XT ( n n -- n )
+defer TFAM-SLOT-QUOTED-XT ( n n -- bool )               \ family id + arg slot -> a field or payload puts the slot inside a quotation type
 defer TFAM-CON-LIN-XT ( n -- bool )                     \ family schemas contain a concrete linear value
 defer TFAM-MEMBERS-XT ( n -- n )                        \ layout term -> row of its field and variant payload types, instantiated over its args
 defer TFAM-LIN-N-XT ( n -- n )                         \ instantiated owning schema's linear capability count
@@ -2599,6 +2600,7 @@ variable EXT-REDX-FAM   0 EXT-REDX-FAM !
    [: 2drop RES-FALSE ;] is TFAM-REGION-SLOT-XT
    [: 2drop RES-FALSE ;] is TFAM-TYPE-SLOT-XT
    [: 2drop 0 ;] is TFAM-PAIR-SLOT-XT
+   [: 2drop RES-FALSE ;] is TFAM-SLOT-QUOTED-XT
    [: drop RES-FALSE ;] is CTOR-SYM?-XT ;
 TFAM-QUERY-DEFAULTS
 
@@ -3992,10 +3994,11 @@ variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
    x TAG T-PARAM = IF
       \ Context 1: KEEP-QUOTS* stamps 0 under this walk's TWALK-RESET.
       x 1 TWALK-PASSED? IF EXIT THEN
-      0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
-         1 +
-      REPEAT drop
+      x PARAM>ARGC 0 ?do
+         x i PARAM>ARG TWALK-DEEPER
+         x PARAM>FAM i TFAM-SLOT-QUOTED-XT IF KEEP-QUOTS* ELSE RECURSE THEN
+         TWALK-SHALLOWER
+      loop
       x 1 TWALK-PASS
    THEN ;
 : KEEP-INNER ( n -- )

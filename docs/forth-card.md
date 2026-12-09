@@ -228,9 +228,12 @@ and a field typed with `q` takes only pointers made there.
   only runs takes any quotation and charges the caller with its facts. Inside a
   quotation type, a quotation type always counts as kept: in
   `: W ( [ [ -- ] -- ] -- )` the inner `[ -- ]` takes only a quotation with no
-  facts. Running one (`execute`, `catch`, `finally`) charges the runner with
-  what its type states. A quotation from a type may throw; `throw` is never
-  written.
+  facts. A family argument a field puts inside a quotation type counts as kept
+  wherever it appears: with `STRUCTURE two<a> FIELD x a FIELD y [ a -- ]
+  ;STRUCTURE`, a `two<[ -- ]>`'s `x` too takes only a quotation with no facts
+  that reads no local. Running one (`execute`, `catch`, `finally`) charges the
+  runner with what its type states. A quotation from a type may throw; `throw`
+  is never written.
 
 forth.md: **Stack comments**, **Stack effects**, **Words & factoring**,
 **Structures And Enums**.

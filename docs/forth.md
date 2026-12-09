@@ -3183,6 +3183,19 @@ sections above.
   drop ;] execute KV !` and `q [: dup drop ;] execute execute`, not one local
   run on both), and recurse through a word that takes only the stored one. A
   store of the joined value itself, `FL @ if k else q then KV !`, keeps both.
+- **A quotation type inside a quotation type counts as kept.** In
+  `: W ( [ [ -- ] -- ] -- )` the inner `[ -- ]` takes only a quotation with no
+  facts, though W only runs the outer one: `: W ( [ [ -- ] -- ] -- ) [:
+  parse-name type ;] swap execute ;` is `E-MISMATCH` at `execute`, `this
+  quotation does more than the type that keeps it states`.
+- **A family argument a field puts inside a quotation type counts as kept
+  wherever it appears.** With `STRUCTURE two<a> FIELD x a FIELD y [ a -- ]
+  ;STRUCTURE`, OPAQUE or not, the `[ -- ]` a `two<[ -- ]>`'s `y` takes accepts
+  only a quotation with no facts: `: K ( two<[ -- ]> -- ) TWO:UNMAKE nip [:
+  parse-name type ;] swap execute ;` is `E-MISMATCH` at `execute`, `this
+  quotation does more than the type that keeps it states`. So is `[:
+  parse-name type ;] [: drop ;] TWO:MAKE` in a word that returns a
+  `two<[ -- ]>`, at `TWO:MAKE`, since `x` is kept the same.
 - **Return-stack cells never cross a signature or quotation boundary.** The
   only admitted `|` notation is the same single row variable on both sides;
   cell entries, a bar on only one side, and such entries in quotation types

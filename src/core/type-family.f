@@ -324,6 +324,7 @@ EXPORT CHECK:TFAM-PKG-XT
 EXPORT CHECK:TFAM-REGION-SLOT-XT
 EXPORT CHECK:TFAM-RESOLVE-XT
 EXPORT CHECK:TFAM-SCOPE-SLOT-XT
+EXPORT CHECK:TFAM-SLOT-QUOTED-XT
 EXPORT CHECK:TFAM-TYPE-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-XT
@@ -1893,15 +1894,20 @@ defer TFAM-HOLD-MASK-FWD ( n n -- n )   \ ( fam hold -- mask ) forward ref for a
 
 
 \ q of each schema root a family's fields or variant payloads hold, ORed;
-\ all for an opaque family or one not a structure, enum or sum.
-: TFAM-ROOTS-OR ( n n [ n -- n ] -- n ) {: fam:n all:n q :}
-   fam TFAM-OPAQUE? IF all EXIT THEN
+\ all for a family not a structure, enum or sum.
+: DECL-ROOTS-OR ( n n [ n -- n ] -- n ) {: fam:n all:n q :}
    fam TFAM-PRODUCT?  fam SUM-NAMED-PAYLOAD?  or IF
       fam q FIELDS-ROOTS-OR EXIT THEN
    fam TFAM-SUM? fam TFAM-ENUM? or 0= IF all EXIT THEN
    0  fam TFAM-VAR-COUNT@ 0 ?do
       fam TFAM-VAR-START@ i + q SUMV-ROOTS-OR or
    loop ;
+
+
+\ DECL-ROOTS-OR, or all for an opaque family.
+: TFAM-ROOTS-OR ( n n [ n -- n ] -- n ) {: fam:n all:n q :}
+   fam TFAM-OPAQUE? IF all EXIT THEN
+   fam all q DECL-ROOTS-OR ;
 
 
 : TFAM-HOLD-WALK ( n n -- n )
@@ -1931,6 +1937,57 @@ defer TFAM-HOLD-MASK-FWD ( n n -- n )   \ ( fam hold -- mask ) forward ref for a
 
 : TFAM-HOLD-MASK-INSTALL ( -- ) [: TFAM-HOLD-MASK ;] is TFAM-HOLD-MASK-FWD ;
 TFAM-HOLD-MASK-INSTALL
+
+
+\ --- argument slots a family's members put inside a quotation type, directly or
+\ through a nested family; a pair asked again within one question answers no.
+SCRATCH{
+TABLE-BASE QSEEN-P   variable QSEEN-CAP   variable QSEEN-N
+}SCRATCH
+: QSEEN-SLOT ( n -- ^n ) 2 * cells QSEEN-P @ + ;
+: QSEEN+? ( n n -- bool ) {: fam:n slot:n :}   \ adds the pair; true when it was there
+   QSEEN-N @ 0 ?do
+      i QSEEN-SLOT {: s:^ :}
+      s @ fam =  s CELL + @ slot =  and IF unloop RES-TRUE EXIT THEN
+   loop
+   QSEEN-P QSEEN-CAP QSEEN-N @ 1 + 2 ARENA-ENTRIES-ENSURE
+   QSEEN-N @ QSEEN-SLOT {: s:^ :}
+   fam s !  slot s CELL + !
+   QSEEN-N @ 1 + QSEEN-N !  RES-FALSE ;
+defer FAM-SLOT-QUOTED-FWD ( n n -- bool )
+\ in: node lies inside a quotation type. A repeat ask may answer no: each pair asked
+\ implies the question, and its first ask walks the pair's own routes.
+: SCH-SLOT-QUOTED? ( n n bool -- bool ) {: node:n slot:n in:bool :}
+   node SCHEMA-PARAM? IF in node SCHEMA-A@ slot = and EXIT THEN
+   node SCHEMA-PTR? IF node SCHEMA-A@ slot in RECURSE EXIT THEN
+   node SCHEMA-APP? IF
+      node SCHEMA-A@ {: g:n :}   node SCHEMA-B@ {: start:n :}
+      node SCHEMA-C@ 0 ?do
+         start i + SCHEMA-ROOT@ {: arg:n :}
+         arg slot RES-TRUE RECURSE IF
+            in IF unloop RES-TRUE EXIT THEN
+            g i FAM-SLOT-QUOTED-FWD IF unloop RES-TRUE EXIT THEN
+            arg slot RES-FALSE RECURSE IF unloop RES-TRUE EXIT THEN
+         THEN
+      loop RES-FALSE EXIT
+   THEN
+   node SCHEMA-QUOT? IF
+      RES-FALSE  SCH-QUOT-ROWS 0 ?do
+         node i SCHEMA-QUOT-ROW@ {: row:n :}
+         row SCHEMA-ROW-OK? IF
+            row SCHEMA-ROW-COUNT@ 0 ?do row i SCHEMA-ROW-ELEM@ slot RES-TRUE RECURSE or loop
+         THEN
+      loop EXIT
+   THEN
+   RES-FALSE ;
+: FAM-SLOT-QUOTED* ( n n -- bool ) {: fam:n slot:n :}
+   fam slot QSEEN+? IF RES-FALSE EXIT THEN
+   fam 0 [: slot RES-FALSE SCH-SLOT-QUOTED? IF 1 ELSE 0 THEN ;] DECL-ROOTS-OR 0 <> ;
+: FAM-SLOT-QUOTED-INSTALL ( -- ) [: FAM-SLOT-QUOTED* ;] is FAM-SLOT-QUOTED-FWD ;
+FAM-SLOT-QUOTED-INSTALL
+: TFAM-SLOT-QUOTED? ( n n -- bool ) {: fam:n slot:n :}
+   fam 0 < IF RES-FALSE EXIT THEN
+   0 QSEEN-N !  fam slot FAM-SLOT-QUOTED* ;
 
 
 : PF-MATCH? ( n n str n -- bool ) {: fam:n var:n ns:str id:n :}
@@ -5211,6 +5268,7 @@ TFAM-BARE-MASK-INSTALL
    [: TFAM-PK@ PK-REGION = ;] is TFAM-REGION-SLOT-XT
    [: TFAM-TYPE-SLOT? ;] is TFAM-TYPE-SLOT-XT
    [: TFAM-PAIR-SLOT ;] is TFAM-PAIR-SLOT-XT
+   [: TFAM-SLOT-QUOTED? ;] is TFAM-SLOT-QUOTED-XT
    [: SUMV-FROM-CTOR-SYM nip ;] is CTOR-SYM?-XT ;   \ a generated constructor moves exactly its payload (checker.f LIN-EFF-PASS)
 TFAM-HOOK-INSTALL
 

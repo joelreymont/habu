@@ -2975,6 +2975,32 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" payload-local.f" FIXTURE!
    0 s" E-LOCAL-ESCAPE" s" execute" s" :3:77" 3 77 189 196 REJECTED-BOTH ;
 
+\ A quotation type that fills a field's type parameter sits where the field puts
+\ it: here inside the field's quotation type, so it counts as kept.
+: TEST-FIELD-PARAM-QUOT ( -- )
+   s" a quotation that parses, taken by a field quotation through its family's parameter" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" STRUCTURE eat<a> FIELD f [ a -- ] ;STRUCTURE" SB-APPEND LF+
+   s" : K ( eat<[ -- ]> -- ) EAT:UNMAKE [: parse-name type ;] swap execute ;" SB-APPEND LF+
+   s" : G ( -- ) [: KV ! ;] EAT:MAKE K ;" SB-APPEND LF+
+   s" field-param-parses.f" FIXTURE!
+   0 s" E-MISMATCH" s" execute" s" :3:62" 3 62 131 138 REJECTED-BOTH
+   s" the same through an OPAQUE family's field" T-LABEL
+   SB-RESET
+   s" package OP" SB-APPEND LF+
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" public" SB-APPEND LF+
+   s" STRUCTURE eat<a> OPAQUE FIELD f [ a -- ] ;STRUCTURE" SB-APPEND LF+
+   s" private" SB-APPEND LF+
+   s" : K ( eat<[ -- ]> -- ) EAT-UNMAKE [: parse-name type ;] swap execute ;" SB-APPEND LF+
+   s" public" SB-APPEND LF+
+   s" : G ( -- ) [: KV ! ;] EAT-MAKE K ;" SB-APPEND LF+
+   s" : USE ( -- ) KV @ execute ;" SB-APPEND LF+
+   s" ;package" SB-APPEND LF+
+   s" field-param-opaque.f" FIXTURE!
+   0 s" E-MISMATCH" s" execute" s" :6:62" 6 62 164 171 REJECTED-BOTH ;
+
 : PASS-LINES ( -- )
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
@@ -6056,6 +6082,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-QUOT-LEFT-RECORD
    TEST-QUOT-LEFT-FACT
    TEST-PAYLOAD-QUOT
+   TEST-FIELD-PARAM-QUOT
    TEST-RETURNED-QUOT
    TEST-RECURSE-KEPT
    TEST-JOINED-QUOT
