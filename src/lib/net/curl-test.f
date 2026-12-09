@@ -378,7 +378,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : FORM$ ( -- str ) s" a=1" ;
 : JSON$ ( -- str ) s" {}" ;
 : HEADERS$ ( -- str )
-   S\" HTTP/1.0 200 OK\r\nCache-Control: max-age=60\r\nExpires: Wed, 21 Oct 2030 07:28:00 GMT\r\nAge: 7\r\nRetry-After: 9\r\nX-Duplicate: first\r\nX-Duplicate: second\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
+   S\" HTTP/1.0 200 OK\r\nCache-Control: max-age=60\r\nExpires: Wed, 21 Oct 2030 07:28:00 GMT\r\nAge: 7\r\nRetry-After: 9\r\nX-Duplicate: first\r\nX-Duplicate: second\r\nX-Fold: a\r\n b\r\n\tc\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
 : HEADERS-B$ ( -- str )
    S\" HTTP/1.0 200 OK\r\nX-Generation: two\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
 : RETRY-NOW$ ( -- str )
@@ -1449,6 +1449,7 @@ HB-TARGET-WINDOWS? [if]
    HEADER VEC:COUNT {: before:n :}
    s" unavailable response headers leave the vector untouched" T-LABEL
    [: HEADER-HANDLE @ HEADER CURL:HEADERS ;] CURL:E-STATE TTHROWSQ
+   [: HEADER-HANDLE @ s" x-absent" HEADER CURL:HEADER drop ;] CURL:E-STATE TTHROWSQ
    HEADER VEC:COUNT before T= ;
 
 
@@ -2211,6 +2212,38 @@ HB-TARGET-WINDOWS? [if]
    HEADER VEC:COUNT 600 > TTRUE
    HEADER$ S\" HTTP/1.0 302 Found\r\nLocation: /headers\r\nCache-Control: no-store\r\n" 0 TEXT-AT? TTRUE
    direct CURL:CLEANUP ;
+
+
+: FIELD-READ ( CURL:handle str -- bool ) {: subject:CURL:handle name:str :}
+   HEADER 0 VEC:RESIZE
+   subject name HEADER CURL:HEADER ;
+
+
+: TEST-HEADER-FIELD ( -- )
+   PATH-HEADERS$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" HEADER reads a field in any case and joins repeated ones" T-LABEL
+   subject s" cache-CONTROL" FIELD-READ TTRUE
+   HEADER$ s" max-age=60" T$=
+   subject s" x-duplicate" FIELD-READ TTRUE
+   HEADER$ s" first, second" T$=
+   s" HEADER joins an obs-fold's lines by one space" T-LABEL
+   subject s" x-fold" FIELD-READ TTRUE
+   HEADER$ s" a b c" T$=
+   s" HEADER answers false for an absent field and leaves the vector untouched" T-LABEL
+   subject s" x-duplicate" FIELD-READ drop
+   subject s" x-absent" HEADER CURL:HEADER TFALSE
+   HEADER$ s" first, second" T$=
+   subject s" retry" HEADER CURL:HEADER TFALSE
+   HEADER$ s" first, second" T$=
+   subject CURL:CLEANUP
+   PATH-REDIRECT$ GET-READY {: moved:CURL:handle :}
+   moved true CURL:FOLLOW! EXPECT-OK
+   moved BODY-CAP >LEN FETCH
+   s" HEADER reads only the final block past a followed redirect" T-LABEL
+   moved s" Cache-Control" FIELD-READ TTRUE
+   HEADER$ s" max-age=60" T$=
+   moved CURL:CLEANUP ;
 
 
 : TEST-HEADER-INTERIM ( -- )
@@ -4658,7 +4691,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   161 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   164 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : TEST-HTTPS ( -- )
@@ -4847,6 +4880,7 @@ public
    TEST-RESPONSE-HEADERS
    TEST-CUT-BODY-HEADERS
    TEST-HEADER-REDIRECT
+   TEST-HEADER-FIELD
    TEST-HEADER-INTERIM
    TEST-TIMEOUT
    TEST-CUT-HEAD

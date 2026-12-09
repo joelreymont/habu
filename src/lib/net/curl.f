@@ -2253,11 +2253,15 @@ private
 
 \ A handle with no transfer in flight answers only a finished
 \ transfer's capture.
-: IDLE-HEADERS ( n ^VEC:vector<u8> -- )
-   {: easy:n v:^ :}
+: IDLE-STATE ( n -- n ) {: easy:n :}
    easy STATE-GET {: state:n :}
    state STATE-VALID@ VALID-WHOLE <> if E-STATE throw then
-   state v HEADER-BLOCK ;
+   state ;
+
+
+: IDLE-HEADERS ( n ^VEC:vector<u8> -- )
+   {: easy:n v:^ :}
+   easy IDLE-STATE v HEADER-BLOCK ;
 
 
 \ Runs under CURL-LOCK, which the loop holds while it appends to and publishes
@@ -2271,6 +2275,63 @@ private
    state STATE-VALID@ 0= if E-STATE throw then
    state v HEADER-BLOCK ;
 
+
+\ Whether the line at `at` is the named field: the name in any case, a colon.
+: FIELD-AT? ( str n str -- bool ) {: block:str at:n name:str :}
+   block STR:LEN at - name STR:LEN > 0= if false exit then
+   block STR:DATA at + name STR:LEN + c@ [char] : <> if false exit then
+   block STR:DATA at + name STR:LEN >str name STR:=CI ;
+
+
+\ The start of the first line at or after `at` that is the field, or -1.
+: FIELD-NEXT ( str n str -- n ) {: block:str at:n name:str :}
+   at begin dup 0 >= while
+      block over name FIELD-AT? if exit then
+      block swap HEADER-LF dup 0 >= if 1+ then
+   repeat ;
+
+
+\ The text from `from` to its line's end, trimmed, and the next line's start
+\ or -1.
+: LINE-TEXT ( str n -- str n ) {: block:str from:n :}
+   block from HEADER-LF {: lf:n :}
+   lf 0 < if block STR:LEN else lf then {: to:n :}
+   block STR:DATA from + to from - >str STR:TRIM
+   lf 0 < if -1 else lf 1+ then ;
+
+
+\ An obs-fold: a line led by SP or HT continues the field line before it.
+: FOLD-AT? ( str n -- bool ) {: block:str at:n :}
+   at 0 < if false exit then
+   at block STR:LEN < 0= if false exit then
+   block STR:DATA at + c@ dup $20 = swap $09 = or ;
+
+
+\ Appends the value of the field line at `at` and answers the next line's
+\ start or -1. RFC 9112 5.2 has a user agent replace each obs-fold with SP.
+: FIELD-VALUE+ ( str n str ^VEC:vector<u8> -- n )
+   {: block:str at:n name:str v:^ :}
+   v VEC:COUNT {: start:n :}
+   block at name STR:LEN + 1+ LINE-TEXT {: text:str next:n :}
+   text v VEC:APPEND
+   next begin block over FOLD-AT? while
+      block swap LINE-TEXT {: more:str after:n :}
+      more STR:LEN 0<> if
+         v VEC:COUNT start > if s"  " v VEC:APPEND then
+         more v VEC:APPEND
+      then
+      after
+   repeat ;
+
+
+: FIELD-VALUES+ ( str str ^VEC:vector<u8> -- bool )
+   {: block:str name:str v:^ :}
+   false 0 begin block swap name FIELD-NEXT dup 0 >= while
+      swap if s" , " v VEC:APPEND then
+      block swap name v FIELD-VALUE+
+      true swap
+   repeat drop ;
+
 public
 
 \ Appends an idle handle's final header block, or this task's stream's once its
@@ -2282,6 +2343,14 @@ public
    CURL-LOCK TASK:GET
    [: easy v LOCKED-HEADERS ;]
    [: CURL-LOCK TASK:RELEASE ;] finally ;
+
+\ Appends an idle handle's final-block values of the field, any case, joined
+\ by ", " as RFC 9110 5.3 combines all but Set-Cookie; none: false, untouched.
+: HEADER ( handle str ^VEC:vector<u8> -- bool )
+   {: subject:handle name:str v:^ :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy IDLE-STATE STATE-BLOCK name v FIELD-VALUES+ ;
 
 
 private
@@ -2297,20 +2366,8 @@ private
    INFO-CELL LE:U64@ ;
 
 
-: RETRY-NAME$ ( -- str ) s" retry-after:" ;
-
-
-: FIELD-AT? ( str n -- bool ) {: block:str at:n :}
-   block STR:LEN at - RETRY-NAME$ STR:LEN < if false exit then
-   block STR:DATA at + RETRY-NAME$ STR:LEN >str
-   RETRY-NAME$ STR:=CI ;
-
-
 : RETRY-FIELD? ( str -- bool ) {: block:str :}
-   0 begin dup 0 >= while
-      block over FIELD-AT? if drop true exit then
-      block swap HEADER-LF dup 0 >= if 1+ then
-   repeat drop false ;
+   block 0 s" retry-after" FIELD-NEXT 0 >= ;
 
 
 : IDLE-RETRY? ( n -- bool ) {: state:n :}
