@@ -15,6 +15,10 @@
 \ redirect_uri, invalid_grant for a wrong verifier, another redirect URI and the
 \ code as a refresh token, a declined sign-in sent back as access_denied, /mint
 \ against MINT, and tools/test-issuer.f as a child process.
+\ The plain server: a public client's sign-in at /oauth2/authorize redeemed at
+\ /oauth2/token without an ID token, a refresh there answering a new refresh
+\ token REFRESHES counts, one held by HOLD-REFRESHES answering only after
+\ RELEASE-REFRESHES, and /authorize still sending back one without openid.
 \ BEARER's client against it: TOKEN before CLIENT!, a second ask on one task
 \ opening no connection, for each grant admitted by ADMIT? with the caller's
 \ claims, a 400 and a 401 rejection, the 400 leaving no byte of the longer
@@ -1443,6 +1447,76 @@ variable PARKED                     \ PARKER is inside it
    out-r FD>N close ;
 
 
+\ A sign-in for the public client cli at /oauth2/authorize, without openid or
+\ a nonce, with RFC 7636 Appendix B's challenge.
+: PLAIN-SIGN-IN ( -- n )
+   FORM-RESET s" " URL FORM+
+   s" /oauth2/authorize?response_type=code&client_id=cli&redirect_uri=" FORM+ BACK FORM+
+   s" &scope=api%3A%2F%2Fup%2Fread&state=st-2" FORM+
+   s" &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM" FORM+
+   s" &code_challenge_method=S256" FORM+
+   FORM$ GET-HEADED ;
+
+: PLAIN-ASK ( -- n ) s" /oauth2/token" FORM-TYPE FORM$ POST ;
+
+\ cli's refresh at /oauth2/token of the refresh token in ASSERTION.
+: PLAIN-REFRESH ( -- n )
+   FORM-RESET s" client_id=cli&grant_type=refresh_token&refresh_token=" FORM+
+   ASSERTION$ FORM+ PLAIN-ASK ;
+
+variable PLAIN-STATUS               \ the held refresh's status, 0 until it answers
+
+: PLAIN-REFRESHER ( -- ) PLAIN-REFRESH PLAIN-STATUS atomic! 0 TASK:RETURN ;
+
+\ The answer's refresh token is new: not the one in ASSERTION, which it
+\ replaces there.
+: NEW-RENEWAL ( -- )
+   BODY$ s" id_token" MEMBER$ s" " T$=
+   BODY$ s" refresh_token" MEMBER$ {: r:str :}
+   r STR:LEN 0 > TTRUE
+   r ASSERTION$ STR:= TFALSE
+   r ASSERTION @ COPY ;
+
+: PLAIN-CODES ( -- )
+   s" a public client's code at /oauth2/token answers tokens and no id_token" T-LABEL
+   PLAIN-SIGN-IN 302 T=
+   LOCATION$ s" http://127.0.0.1:9/back?code=" STR:STARTS-WITH? TTRUE
+   LOCATION$ s" &state=st-2" STR:ENDS-WITH? TTRUE
+   s" ?code=" SENT$ CODE-BUF @ COPY
+   FORM-RESET s" client_id=cli&grant_type=authorization_code&code=" FORM+ CODE$ FORM+
+   s" &redirect_uri=" FORM+ BACK FORM+ s" &code_verifier=" FORM+ VERIFIER FORM+
+   PLAIN-ASK 200 T=
+   BODY$ s" expires_in" MEMBER-INT ISSUED-S T=
+   s" " ASSERTION @ COPY NEW-RENEWAL
+   ISSUED VERIFIES
+   CLAIMS$ s" oid" MEMBER$ s" test-person" T$=
+   CLAIMS$ s" azp" MEMBER$ s" cli" T$=
+   s" a refresh at /oauth2/token answers a new refresh token REFRESHES counts" T-LABEL
+   TEST-ISSUER:REFRESHES {: before:n :}
+   PLAIN-REFRESH 200 T=
+   NEW-RENEWAL
+   TEST-ISSUER:REFRESHES before 1+ T=
+   s" a refresh held by HOLD-REFRESHES answers only after RELEASE-REFRESHES" T-LABEL
+   TEST-ISSUER:HOLD-REFRESHES
+   0 PLAIN-STATUS atomic!
+   [: PLAIN-REFRESHER ;] ASKER-0 TASK:ACTIVATE
+   [: TEST-ISSUER:REFRESHES before 2 + = ;] TEST-WAIT:POLL
+   PLAIN-STATUS atomic@ 0 T=
+   TEST-ISSUER:RELEASE-REFRESHES
+   1 ALL-JOINED
+   PLAIN-STATUS atomic@ 200 T=
+   NEW-RENEWAL
+   TEST-ISSUER:REFRESHES before 2 + T=
+   s" a sign-in at /authorize without openid is still sent back invalid_request" T-LABEL
+   FORM-RESET s" " URL FORM+
+   s" /authorize?response_type=code&client_id=app&redirect_uri=" FORM+ BACK FORM+
+   s" &scope=api%3A%2F%2Fup%2Fread&state=st-1&nonce=n-1" FORM+
+   s" &code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM" FORM+
+   s" &code_challenge_method=S256" FORM+
+   FORM$ GET-HEADED 302 T=
+   LOCATION$ s" http://127.0.0.1:9/back?error=invalid_request&state=st-1" T$= ;
+
+
 \ BEARER:ISSUER! names this server's URL and is rejected while HTTP serves, so
 \ the server starts once to take a port and serves again on it.
 : SERVE-CASES ( -- )
@@ -1467,7 +1541,7 @@ variable PARKED                     \ PARKER is inside it
    HTTP:STOP
    ISSUER$ s" app" KEYS-URL$ BEARER:ISSUER!
    PORT-KEPT @ SERVE-ON
-   DISCOVERY KEYS CLIENT-CREDENTIALS CLIENTS REQUESTS OBO CONSENT CODES MINTS
+   DISCOVERY KEYS CLIENT-CREDENTIALS CLIENTS REQUESTS OBO CONSENT CODES MINTS PLAIN-CODES
    BEARER-GRANTS REDEEMS FORGED-REDEEM LONG-REDEEM ADMITTED-REDEEM BEARER-CURRENT BEARER-PERSON BEARER-IDENTITY BEARER-USER-IDENTITY BEARER-FAULTS
    HTTP:STOP
    BEARER-UNREACHED BEARER-LONG

@@ -18,12 +18,13 @@
 \ hashes to the challenge, answering an access token, a refresh token and an
 \ ID token carrying the nonce; a code may be redeemed again until it expires.
 \ The code's access and refresh tokens name the person "Test Person".
-\ A refresh token is a JWS the issuer signed whose aud is the client id; a
-\ refresh answers a new one for the same client, oid, tid and name, its access
-\ token naming the person too, and rejects a code. An On-Behalf-Of
-\ assertion's aud is the client id or the App ID URI the client is stated with.
-\ A client stated with an empty secret is public: it presents none, may only
-\ refresh and has no codes.
+\ A refresh token is a JWS the issuer signed whose aud is the client id and
+\ jti random, so each is new; a refresh answers a new one for the same client,
+\ oid, tid and name, its access token naming the person too, and rejects a
+\ code. An On-Behalf-Of assertion's aud is the client id or the App ID URI
+\ the client is stated with.
+\ A client stated with an empty secret is public: it presents none, and at
+\ /authorize and /token it may only refresh and has no codes.
 \ An error /token or /authorize answers in its body carries Entra v2's
 \ members: error, error_description (an AADSTS code and text from Entra's
 \ published list, then the trace id, correlation id and timestamp),
@@ -32,6 +33,15 @@
 \ second. A client's On-Behalf-Of request for a resource
 \ WITHHOLD-CONSENT names is rejected invalid_grant, AADSTS65001, suberror
 \ consent_required, as Entra does when no one has consented.
+\ /oauth2/authorize and /oauth2/token are a plain RFC 6749 server for the code
+\ grant with PKCE, no OpenID Connect: /oauth2/authorize takes /authorize's
+\ request without openid or a nonce from any stated client, public ones
+\ included, and /oauth2/token takes the code and refresh grants from any
+\ stated client, redeeming a code as /token does but answering no ID token.
+\ Their errors carry RFC 6749 5.2's error and error_description only.
+\ REFRESHES counts the refresh grants received at either token path.
+\ HOLD-REFRESHES makes each refresh grant from then on wait before it
+\ answers; RELEASE-REFRESHES lets every waiting one answer and stops holding.
 \ The host states its clients with CLIENT+ and the consents withheld with
 \ WITHHOLD-CONSENT, and calls ROUTES before HTTP:START; MINT signs any
 \ claims text, a refresh token's included. LIFE! sets the seconds each token minted from then on
@@ -41,9 +51,13 @@
 \ STORAGE CLASS. PROCESS-WIDE: the clients, set up by the first CLIENT+, and
 \ the withheld consents, by the first WITHHOLD-CONSENT, written before HTTP
 \ serves; the lifetime LIFE! writes; the flag FORGED!
-\ writes; the fixture key's n and e, written at load. TASK-LOCAL: a request's
-\ fields, writer, claims and buffers, which a task's first request makes and
-\ its end releases, the main thread's kept by the process.
+\ writes; the fixture key's n and e, written at load; the refresh count, the
+\ hold and the counts of held refreshes and of released ones not yet past it,
+\ under REFRESH-LOCK, HOLD-REFRESHES and RELEASE-REFRESHES one at a time
+\ under RELEASE-LOCK, and the semaphores GO and PASSED, which ROUTES makes
+\ ready. TASK-LOCAL: a request's fields, whether it came to a plain path,
+\ writer, claims and buffers, which a task's first request makes and its end
+\ releases, the main thread's kept by the process.
 \ https://learn.microsoft.com/entra/identity-platform/v2-oauth2-on-behalf-of-flow
 \ https://learn.microsoft.com/entra/identity-platform/v2-oauth2-auth-code-flow
 
@@ -197,6 +211,7 @@ TASK:+USER WRITER JSON:writer
 TASK:+USER PRESENTED JSON:value   \ the assertion's or refresh token's claims, parsed, in SCRATCH
 FIELDS TASK:+USERS FIELD-AT n    \ a value's offset in FORM, -1 absent
 FIELDS TASK:+USERS FIELD-LEN n
+TASK:+USER PLAIN bool               \ the request came to /oauth2/authorize or /oauth2/token
 
 : GIVE-BACK ( ^nullable<VEC:vector<u8>> -- )
    {: cell:^ :}
@@ -510,8 +525,9 @@ private
    s" nbf" now JSON:WRITE-FIELD-INT JSON:WRITE-COMMA
    s" exp" now LIFE-S @ + JSON:WRITE-FIELD-INT ;
 
-\ AUD-OPEN for the audience the scope names.
-: CLAIMS-OPEN ( -- ^JSON:writer ) AUDIENCE$ AUD-OPEN ;
+\ AUD-OPEN for the audience the scope names, else the client id.
+: CLAIMS-OPEN ( -- ^JSON:writer )
+   AUDIENCE$ dup STR:LEN 0= if drop CLIENT-ID FIELD$ drop then AUD-OPEN ;
 
 : CLAIMS-CLOSE ( ^JSON:writer -- )
    JSON:WRITE-OBJECT-END JSON:CLOSE ;
@@ -557,13 +573,21 @@ private
 
 : ON-BEHALF ( -- ) FOR-USER CLAIMS-CLOSE ;
 
+UUID:TEXT-BYTES TASK:+USERS JTI u8
+
+\ A new random UUID, borrowed from the task's JTI.
+: JTI$ ( -- str )
+   0 JTI UUID:TEXT-BYTES SPAN:MAKE UUID:RANDOM drop
+   0 JTI UUID:TEXT-BYTES >str ;
+
 \ The refresh token's claims: the client's, for the presented one's oid, tid
-\ and name.
+\ and name, and a jti.
 : RENEWAL-CLAIMS ( -- )
    WRITER CLAIMS JSON:OPEN
    JSON:WRITE-OBJECT-START
    s" aud" CLIENT-ID FIELD$ drop JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    s" exp" epoch-seconds LIFE-S @ + JSON:WRITE-FIELD-INT
+   JSON:WRITE-COMMA s" jti" JTI$ JSON:WRITE-FIELD-S
    s" oid" COPIED s" tid" COPIED s" name" COPIED CLAIMS-CLOSE ;
 
 : TOKEN-FIELDS ( ^JSON:writer -- ^JSON:writer )
@@ -649,11 +673,21 @@ STAMP-BYTES TASK:+USERS STAMPS u8
    then
    JSON:WRITE-OBJECT-END ;
 
-\ The status, error code, AADSTS code, its text and the suberror.
+\ RFC 6749 5.2's members.
+: PLAIN-ERROR-BODY ( ^JSON:writer str str -- ^JSON:writer )
+   {: why:str text:str :}
+   JSON:WRITE-OBJECT-START
+   s" error" why JSON:WRITE-FIELD-S JSON:WRITE-COMMA
+   s" error_description" text JSON:WRITE-FIELD-S
+   JSON:WRITE-OBJECT-END ;
+
+\ The status, error code, AADSTS code, its text and the suberror; a plain
+\ path's answer carries the error code and the text alone.
 : REJECT-SUBERROR ( HTTP:response n str n str str -- )
    {: answer:HTTP:response status:n why:str sts:n text:str sub:str :}
-   STAMP
    answer status HTTP:STATUS!
+   PLAIN @ if answer [: why text PLAIN-ERROR-BODY ;] HTTP:JSON! exit then
+   STAMP
    answer [: why sts text sub ERROR-BODY ;] HTTP:JSON! ;
 
 : REJECT ( HTTP:response n str n str -- ) s" " REJECT-SUBERROR ;
@@ -742,13 +776,21 @@ STAMP-BYTES TASK:+USERS STAMPS u8
    s" sub" s" oid" COPIED-AS s" oid" COPIED s" tid" COPIED s" nonce" COPIED
    CLAIMS-CLOSE ;
 
-\ GRANTED$ leaves the code's scope in NOTE for SCP.
-: SIGNED-IN ( HTTP:response -- )
+\ The code's access and refresh tokens; GRANTED$ leaves the code's scope in
+\ NOTE for SCP.
+: PERSON-TOKENS ( -- )
    GRANTED$ AUD-OPEN NOTE VEC-OF VEC$ SCP
    s" oid" COPIED s" tid" COPIED s" name" COPIED CLAIMS-CLOSE TOKEN MINTED
-   RENEWAL-CLAIMS RENEWAL MINTED
+   RENEWAL-CLAIMS RENEWAL MINTED ;
+
+: SIGNED-IN ( HTTP:response -- )
+   PERSON-TOKENS
    IDENTITY-CLAIMS CLAIMS$ IDENTITY VEC-OF FORGING @ JWS drop
    [: SIGNED-IN-BODY ;] HTTP:JSON! ;
+
+\ A plain path's answer to a code (RFC 6749 4.1.4): no ID token.
+: CODE-ISSUED ( HTTP:response -- )
+   PERSON-TOKENS [: RENEWED-BODY ;] HTTP:JSON! ;
 
 \ The code's code_challenge is the verifier's SHA-256 in unpadded base64url
 \ (RFC 7636 4.6), worked out in NOTE.
@@ -763,16 +805,81 @@ STAMP-BYTES TASK:+USERS STAMPS u8
    v VEC:SPAN SHA256-CTX-BYTES DIGEST-BYTES + SPAN:SKIP BASE64:ENCODE-URL {: n:n :}
    PRESENTED @ s" code_challenge" digest DIGEST-BYTES + n >str MEMBER-IS? ;
 
-\ The form's code redeemed (RFC 6749 4.1.3): the issuer's own code for the
-\ client, unexpired, for the same redirect URI and proven by the verifier.
+\ The form's code may be redeemed (RFC 6749 4.1.3): the issuer's own code for
+\ the client, unexpired, for the same redirect URI and proven by the verifier;
+\ else the answer says which failed.
+: REDEEMABLE? ( HTTP:response -- bool )
+   {: answer:HTTP:response :}
+   [: drop AUTH-CODE VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-CODE REJECT false exit then
+   CODE? 0= if answer 400 s" invalid_grant" BAD-CODE REJECT false exit then
+   REDIRECT-URI FIELD$ 0= if drop answer 400 s" invalid_request" NO-REDIRECT REJECT false exit then {: r:str :}
+   PRESENTED @ s" redirect_uri" r MEMBER-IS? 0= if answer 400 s" invalid_grant" WRONG-REPLY REJECT false exit then
+   PROVEN? 0= if answer 400 s" invalid_grant" UNPROVEN REJECT false exit then
+   true ;
+
 : REDEEM ( HTTP:response -- )
    {: answer:HTTP:response :}
-   [: drop AUTH-CODE VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-CODE REJECT exit then
-   CODE? 0= if answer 400 s" invalid_grant" BAD-CODE REJECT exit then
-   REDIRECT-URI FIELD$ 0= if drop answer 400 s" invalid_request" NO-REDIRECT REJECT exit then {: r:str :}
-   PRESENTED @ s" redirect_uri" r MEMBER-IS? 0= if answer 400 s" invalid_grant" WRONG-REPLY REJECT exit then
-   PROVEN? 0= if answer 400 s" invalid_grant" UNPROVEN REJECT exit then
-   answer SIGNED-IN ;
+   answer REDEEMABLE? if answer SIGNED-IN then ;
+
+\ The form's refresh token renewed (RFC 6749 6) when it is the issuer's own
+\ for the client, unexpired and no code.
+: REFRESH ( HTTP:response -- )
+   {: answer:HTTP:response :}
+   [: drop REFRESH-TOKEN VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-REFRESH REJECT exit then
+   CODE? if answer 400 s" invalid_grant" BAD-REFRESH REJECT exit then
+   answer RENEW ;
+
+\ Refreshes: REFRESH-COUNT, HOLDING, WAITING and OWED under REFRESH-LOCK.
+\ RELEASE-LOCK makes HOLD-REFRESHES and RELEASE-REFRESHES one at a time and
+\ RELEASE-REFRESHES returns once every refresh it released is past, so a
+\ refresh held later never takes a GO post owed to an earlier one.
+variable REFRESH-COUNT              \ refresh grants received
+TYPED-VARIABLE HOLDING bool
+variable WAITING                    \ held refreshes, each owed a GO post
+variable OWED                       \ released refreshes not yet past
+TASK:FACILITY REFRESH-LOCK
+REFRESH-LOCK TASK:FACILITY-INIT
+TASK:FACILITY RELEASE-LOCK
+RELEASE-LOCK TASK:FACILITY-INIT
+TASK:SEMAPHORE GO
+TASK:SEMAPHORE PASSED               \ the last released refresh posts it
+
+: REFRESH-LOCKED ( R [ R -- S ] -- S )
+   REFRESH-LOCK TASK:GET [: REFRESH-LOCK TASK:RELEASE ;] finally ;
+
+: RELEASE-LOCKED ( R [ R -- S ] -- S )
+   RELEASE-LOCK TASK:GET [: RELEASE-LOCK TASK:RELEASE ;] finally ;
+
+\ Under REFRESH-LOCK: the refresh grant received, counted; true for one that
+\ must wait for a GO post.
+: MUST-WAIT? ( -- bool )
+   1 REFRESH-COUNT +!
+   HOLDING @ dup if 1 WAITING +! then ;
+
+\ Under REFRESH-LOCK: the refresh is past the hold, released by GO or not
+\ held; the last one released posts PASSED.
+: PAST ( bool -- )
+   {: released:bool :}
+   released 0= if exit then
+   -1 OWED +!  OWED @ 0= if PASSED TASK:SIGNAL-SEM then ;
+
+\ A refresh grant is counted, then waits here while refreshes are held.
+: REFRESH-TURN ( -- )
+   [: MUST-WAIT? ;] REFRESH-LOCKED {: held:bool :}
+   held if GO TASK:WAIT-SEM then
+   held [: PAST ;] REFRESH-LOCKED ;
+
+\ Under REFRESH-LOCK: the hold ended, and the held refreshes, now owed a GO
+\ post each.
+: LET-GO ( -- n )
+   false HOLDING !
+   WAITING @ {: n:n :}
+   n OWED !  0 WAITING !  n ;
+
+: RELEASED ( -- )
+   [: LET-GO ;] REFRESH-LOCKED {: n:n :}
+   n 0 ?do GO TASK:SIGNAL-SEM loop
+   n 0<> if PASSED TASK:WAIT-SEM then ;
 
 \ The grant the form asks for, issued or rejected as Entra v2 answers; no
 \ audience, or a scope that is not UTF-8 (claims are JSON text), no token
@@ -789,15 +896,22 @@ STAMP-BYTES TASK:+USERS STAMPS u8
    AUDIENCE$ {: aud:str :}
    aud STR:LEN 0= SCOPE FIELD$ drop UTF8:VALID? 0= or if answer 400 s" invalid_scope" BAD-SCOPE REJECT exit then
    credentials if CREDENTIALS answer ISSUE exit then
-   refreshing if
-      [: drop REFRESH-TOKEN VERIFIED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-REFRESH REJECT exit then
-      CODE? if answer 400 s" invalid_grant" BAD-REFRESH REJECT exit then
-      answer RENEW exit
-   then
+   refreshing if answer REFRESH exit then
    [: drop ASSERTION SIGNED? ;] STEP 0= if answer 400 s" invalid_grant" BAD-ASSERTION REJECT exit then
    CURRENT? 0= if answer 400 s" invalid_grant" EXPIRED REJECT exit then
    WITHHELD? if answer UNCONSENTED exit then
    ON-BEHALF answer ISSUE ;
+
+\ The grant a plain path's client asks for: the code or refresh grant, for any
+\ stated client; a scope must be UTF-8, as claims are JSON text.
+: PLAIN-GRANT ( HTTP:response -- )
+   {: answer:HTTP:response :}
+   GRANT-TYPE s" authorization_code" FIELD= if
+      answer REDEEMABLE? if answer CODE-ISSUED then exit
+   then
+   GRANT-TYPE s" refresh_token" FIELD= 0= if answer 400 s" unsupported_grant_type" UNSUPPORTED REJECT exit then
+   SCOPE FIELD$ drop UTF8:VALID? 0= if answer 400 s" invalid_scope" BAD-SCOPE REJECT exit then
+   answer REFRESH ;
 
 \ The form's client is stated with the secret it sent, a public client's
 \ empty when it sent none; else the answer says which cause failed.
@@ -811,12 +925,25 @@ STAMP-BYTES TASK:+USERS STAMPS u8
    id CONFIDENTIAL? 0= if answer 401 s" invalid_client" PUBLIC-SECRET REJECT false exit then
    answer 401 s" invalid_client" WRONG-SECRET REJECT false ;
 
+\ The request is a form from a stated client, a refresh grant's turn taken;
+\ else the answer says which failed.
+: ASKED? ( HTTP:request HTTP:response -- bool )
+   {: asked:HTTP:request answer:HTTP:response :}
+   asked FORM-TYPE? 0= if answer 400 s" invalid_request" UNFORMATTED REJECT false exit then
+   asked HTTP:BODY$ FORM! 0= if answer 400 s" invalid_request" REPEATED REJECT false exit then
+   answer CLIENT? 0= if false exit then
+   GRANT-TYPE s" refresh_token" FIELD= if REFRESH-TURN then
+   true ;
+
 : TOKEN-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
-   asked FORM-TYPE? 0= if answer 400 s" invalid_request" UNFORMATTED REJECT exit then
-   asked HTTP:BODY$ FORM! 0= if answer 400 s" invalid_request" REPEATED REJECT exit then
-   answer CLIENT? 0= if exit then
-   answer GRANT ;
+   false PLAIN !
+   asked answer ASKED? if answer GRANT then ;
+
+: PLAIN-TOKEN-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   true PLAIN !
+   asked answer ASKED? if answer PLAIN-GRANT then ;
 
 : MINT-ROUTE ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
@@ -856,20 +983,25 @@ STAMP-BYTES TASK:+USERS STAMPS u8
    FIELD$ 0= if drop false exit then {: s:str :}
    s STR:LEN 0<> s UTF8:VALID? and ;
 
+\ The field is absent or UTF-8.
+: TEXT-OR-NONE? ( n -- bool ) FIELD$ 0= if drop true exit then UTF8:VALID? ;
+
 \ The error a query with a good client and redirect URI is sent back with,
-\ else false (RFC 6749 4.1.2.1).
+\ else false (RFC 6749 4.1.2.1); a plain path asks for no openid scope or
+\ nonce, and one sent goes into the code's claims, so must be UTF-8.
 : FAULT ( -- str bool )
    RESPONSE-TYPE FIELD$ 0= if drop s" invalid_request" true exit then
    s" code" STR:= 0= if s" unsupported_response_type" true exit then
    SCOPE TEXT? 0= if s" invalid_request" true exit then
-   SCOPE FIELD$ drop s" openid" LISTS? 0= if s" invalid_request" true exit then
+   PLAIN @ 0= if
+      SCOPE FIELD$ drop s" openid" LISTS? 0= if s" invalid_request" true exit then
+      NONCE TEXT? 0= if s" invalid_request" true exit then
+   then
    CLIENT-STATE FIELD$ drop STR:LEN 0= if s" invalid_request" true exit then
-   NONCE TEXT? 0= if s" invalid_request" true exit then
+   NONCE TEXT-OR-NONE? 0= if s" invalid_request" true exit then
    CHALLENGE FIELD$ drop CHALLENGE? 0= if s" invalid_request" true exit then
    CHALLENGE-METHOD s" S256" FIELD= 0= if s" invalid_request" true exit then
-   LOGIN-HINT FIELD$ if
-      UTF8:VALID? 0= if s" invalid_request" true exit then
-   else drop then
+   LOGIN-HINT TEXT-OR-NONE? 0= if s" invalid_request" true exit then
    s" " false ;
 
 \ The person signed in: the login hint, else a fixed oid.
@@ -931,20 +1063,24 @@ STAMP-BYTES TASK:+USERS STAMPS u8
    CODE-CLAIMS TOKEN MINTED
    LOCATION s" code" TOKEN VEC-OF VEC$ PARAM+ STATE+ answer REDIRECT ;
 
-\ A sign-in request (RFC 6749 4.1.1, OpenID Connect Core 3.1.2.1): an
-\ unknown or public client, a bad or missing redirect URI, or a field given
-\ twice is answered here; any other fault is sent back to the redirect URI.
-: AUTHORIZE-ROUTE ( HTTP:request HTTP:response -- )
+\ A sign-in request (RFC 6749 4.1.1; at /authorize, OpenID Connect Core
+\ 3.1.2.1 too): an unknown client, a public one at /authorize, a bad or
+\ missing redirect URI, or a field given twice is answered here; any other
+\ fault is sent back to the redirect URI.
+: SIGN-IN-ASKED ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    asked HTTP:QUERY$ FORM! 0= if answer 400 s" invalid_request" REPEATED REJECT exit then
    CLIENT-ID FIELD$ 0= if drop answer 400 s" invalid_request" NO-CLIENT REJECT exit then
-   CONFIDENTIAL? 0= if answer 400 s" unauthorized_client" UNKNOWN-APP REJECT exit then
+   PLAIN @ if KNOWN? else CONFIDENTIAL? then 0= if answer 400 s" unauthorized_client" UNKNOWN-APP REJECT exit then
    REDIRECT-URI FIELD$ 0= if drop answer 400 s" invalid_request" NO-REPLY REJECT exit then
    REDIRECT? 0= if answer 400 s" invalid_request" WRONG-REPLY REJECT exit then
    FAULT {: why:str bad:bool :}
    bad if answer why SENT-BACK exit then
    LOGIN-HINT s" denied" FIELD= if answer s" access_denied" SENT-BACK exit then
    answer AUTHORIZED ;
+
+: AUTHORIZE-ROUTE ( HTTP:request HTTP:response -- ) false PLAIN ! SIGN-IN-ASKED ;
+: PLAIN-AUTHORIZE-ROUTE ( HTTP:request HTTP:response -- ) true PLAIN ! SIGN-IN-ASKED ;
 
 : DISCOVERY-BODY ( ^JSON:writer -- ^JSON:writer )
    JSON:WRITE-OBJECT-START
@@ -961,10 +1097,14 @@ public
 
 \ Registers the issuer's routes on the HTTP server being set up.
 : ROUTES ( -- )
+   GO TASK:SEMAPHORE-DESTROY 0 GO TASK:SEMAPHORE-INIT
+   PASSED TASK:SEMAPHORE-DESTROY 0 PASSED TASK:SEMAPHORE-INIT
    s" GET" s" /.well-known/openid-configuration" [: nip [: DISCOVERY-BODY ;] HTTP:JSON! ;] HTTP:ROUTE
    s" GET" s" /keys" [: nip [: KEYS-BODY ;] HTTP:JSON! ;] HTTP:ROUTE
    s" GET" s" /authorize" [: AUTHORIZE-ROUTE ;] HTTP:ROUTE
    s" POST" s" /token" [: TOKEN-ROUTE ;] HTTP:ROUTE
+   s" GET" s" /oauth2/authorize" [: PLAIN-AUTHORIZE-ROUTE ;] HTTP:ROUTE
+   s" POST" s" /oauth2/token" [: PLAIN-TOKEN-ROUTE ;] HTTP:ROUTE
    s" POST" s" /mint" [: MINT-ROUTE ;] HTTP:ROUTE ;
 
 \ The seconds each token minted from then on lives, its exp and expires_in.
@@ -974,9 +1114,21 @@ public
 \ key did not make; false signs them again.
 : FORGED! ( bool -- ) FORGING ! ;
 
-\ A client id, secret and App ID URI /token accepts, copied; an empty secret
-\ states a public client, which presents none and may only refresh, and an
-\ empty URI states none. E-HTTP-STATE while HTTP serves.
+\ The refresh grants from stated clients received at /token and
+\ /oauth2/token since load; a held one counts when it arrives.
+: REFRESHES ( -- n ) [: REFRESH-COUNT @ ;] REFRESH-LOCKED ;
+
+\ From then on each refresh grant waits before it answers, until
+\ RELEASE-REFRESHES; ROUTES first.
+: HOLD-REFRESHES ( -- ) [: [: true HOLDING ! ;] REFRESH-LOCKED ;] RELEASE-LOCKED ;
+
+\ Lets every held refresh grant answer and stops holding; returns once each
+\ is past the hold.
+: RELEASE-REFRESHES ( -- ) [: RELEASED ;] RELEASE-LOCKED ;
+
+\ A client id, secret and App ID URI the token paths accept, copied; an empty
+\ secret states a public client, which presents none and at /token may only
+\ refresh, and an empty URI states none. E-HTTP-STATE while HTTP serves.
 : CLIENT+ ( str str str -- )
    {: id:str secret:str uri:str :}
    HTTP:RUNNING? if E-HTTP-STATE throw then
