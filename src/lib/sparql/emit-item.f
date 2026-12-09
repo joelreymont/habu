@@ -2192,7 +2192,7 @@ STRUCTURE leaf DERIVE addr
    plan TREE {: state :}
    state list NODE-A@ {: node:n :}
    plan TOP-LEVEL {: l:^ :}
-   list l LEVEL-CELL ! OPTION:NONE l LEVEL-OTHERS !
+   list l LEVEL-CELL ! OTHERS-UNASKED l LEVEL-OTHERS !
    state node NODE-K case
       N-UNION of plan node plan 0 WHOLE-WHERE? EXACT-ARMS? endof
       N-GRAPH of plan node GRAPH-ARMS? endof
