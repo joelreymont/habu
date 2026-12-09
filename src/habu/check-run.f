@@ -27,10 +27,9 @@
 \ top of the stack between steps.
 \
 \ A word the program loaded runs with the multi-error flag off: a rejection it
-\ catches is its own, as in the load. A run in LOOSE writes standard error to the
-\ null device and its rejections count for nothing: no record of it is the
-\ check's. The checker's rejections at `;` and the interpreter's outside a run
-\ stay the load's.
+\ catches is its own, as in the load. From where a run is in LOOSE, its standard
+\ error is the null device and no rejection it records is the check's. The
+\ checker's rejections at `;` and the interpreter's outside a run stay the load's.
 
 require src/core/exit-status.f
 require src/lib/prelude.f
@@ -83,12 +82,6 @@ OFF STATE !
 
 : ON? ( -- bool ) STATE @ OFF <> ;
 : LOOSE? ( -- bool ) STATE @ LOOSE = ;
-
-variable LOOSE-SYM       \ the word whose skip left EXACT
-
-: LOOSEN ( n -- ) {: sym:n :}
-   STATE @ EXACT <> if exit then
-   sym LOOSE-SYM !  LOOSE STATE ! ;
 
 \ ---- why a word acts -----------------------------------------------------------
 \ Per definition of this load that acts, its symbol and the first word it names
@@ -251,26 +244,41 @@ variable MUTED           \ nonzero while standard error is NULL-ERR's
    what STR:LEN 0<> if sym why what STOPPED then ;
 
 \ ---- a step's run --------------------------------------------------------------
-variable ALONE-TALLY     \ REJECTION:TALLY where the flag went off
+variable LOOSE-SYM       \ the word whose skip left EXACT
+variable LOOSE-AT        \ the COUNTED a run that went LOOSE drops back to
+variable IN-RUN          \ nonzero while a step runs
+variable ALONE-AT        \ COUNTED where the flag went off
+
+\ The rejections that are the check's so far, while the multi-error flag is on.
+: COUNTED ( -- n ) REJECTION:TALLY MULTI-ERR-BASE @ - ;
+
+: LOOSEN ( n -- ) {: sym:n :}
+   STATE @ EXACT <> if exit then
+   sym LOOSE-SYM !  LOOSE STATE !
+   IN-RUN @ 0<> if  MUTE  COUNTED LOOSE-AT !  then ;
 
 \ Runs q, the step's word, and answers its throw; own tells a word the program
-\ loaded. What it recorded is no rejection of the check's unless it threw in EXACT.
+\ loaded. Not the check's: what it recorded from where it is in LOOSE, and all
+\ it recorded if it is own and returned or went LOOSE. Only the outermost run
+\ unmutes, and a run inside a run puts back the flag it found.
 : RUN-STEP ( [ -- ] bool -- n ) {: q own:bool :}
-   REJECTION:TALLY {: tally:n :}
-   LOOSE?  MUTED @ 0=  and {: mute:bool :}
-   mute if MUTE then
-   own if  tally ALONE-TALLY !  0 MULTI-ERR !  then
+   COUNTED  IN-RUN @ 0<>  MULTI-ERR?  LOOSE?  {: start:n outer:bool multi:bool loose:bool :}
+   loose  MUTED @ 0=  and if MUTE then
+   -1 IN-RUN !
+   own multi and if  start ALONE-AT !  0 MULTI-ERR !  then
    q catch {: rc:n :}
-   own if -1 MULTI-ERR ! then
-   mute if UNMUTE then
-   LOOSE?  rc 0=  own and  or if
-      REJECTION:TALLY tally - MULTI-ERR-BASE @ + MULTI-ERR-BASE !
+   own multi and if -1 MULTI-ERR ! then
+   outer 0= if  0 IN-RUN !  UNMUTE  then
+   own rc 0= and  LOOSE?  or if
+      own loose or if start else LOOSE-AT @ then {: from:n :}
+      REJECTION:TALLY from - MULTI-ERR-BASE !
+      loose 0=  LOOSE?  and if from LOOSE-AT ! then
    then
    rc ;
 
 \ The definitions the load rejected.
 : REJECTED ( -- n )
-   MULTI-ERR? if REJECTION:TALLY else ALONE-TALLY @ then  MULTI-ERR-BASE @ - ;
+   MULTI-ERR? if COUNTED else ALONE-AT @ then ;
 
 \ ---- the check's start and ends ------------------------------------------------
 : START ( -- )
