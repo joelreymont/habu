@@ -460,14 +460,11 @@ STRUCTURE leaf DERIVE addr
       ENDOF
    ;MATCH again ;
 
-\ Adds the group's BRANCH unless it is empty: own never ends where r keeps the
-\ branches it built, else r's parts go out via the work arena before it ends.
-: +GROUP ( ^plan ^VEC:vector<relation> n nullable<VEC:vector<item>> -- )
+\ Adds the group's BRANCH, built in a region of its own, unless it is empty:
+\ own never ends where r keeps the branches it built, else r's parts go out
+\ via the work arena before it ends.
+: +REGION-GROUP ( ^plan ^VEC:vector<relation> n nullable<VEC:vector<item>> -- )
    {: plan branches:^ group:n given :}
-   plan TREE group SOLE-UNION? if
-      plan group given BRANCH {: r:^ :}
-      r RELATION-EMPTY? 0= if plan branches r +RELATION then exit
-   then
    plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing:^ :}
    enclosing NULL-PTR = if plan PLAN-UNIONS @ else enclosing then {: into:^ :}
    plan into REGION-IN {: own:^ :}
@@ -485,6 +482,15 @@ STRUCTURE leaf DERIVE addr
    plan branches w +RELATION
    plan al branches dup VEC:COUNT 1- VEC:AT COPY-PARTS
    work mark ARENA:CUT ;
+
+\ Adds the group's BRANCH unless it is empty.
+: +GROUP ( ^plan ^VEC:vector<relation> n nullable<VEC:vector<item>> -- )
+   {: plan branches:^ group:n given :}
+   plan TREE group SOLE-UNION? 0= if
+      plan branches group given +REGION-GROUP exit
+   then
+   plan group given BRANCH {: r:^ :}
+   r RELATION-EMPTY? 0= if plan branches r +RELATION then ;
 
 \ Marks in bound, a byte per binding of r, each binding of r that b binds
 \ too.
@@ -2204,7 +2210,9 @@ STRUCTURE leaf DERIVE addr
    leaf spine begin
       {: group:n next :}
       state group tables WHOLE-UNION {: part:n :}
-      part 0= if plan branches group given NULLABLE:SOME +GROUP else
+      \ WHOLE-UNION answers a SOLE-UNION?'s UNION, so a group it answers 0
+      \ for takes a region of its own.
+      part 0= if plan branches group given NULLABLE:SOME +REGION-GROUP else
          part plan PLAN-NODE !
          state part NODE-K case
             N-UNION of plan branches part given tables RECURSE endof
