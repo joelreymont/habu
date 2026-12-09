@@ -42,6 +42,29 @@ private
 : TYPE$ ( ^syntax n -- str )
    NODE-K N-IRI = if s" uri" else s" literal" then ;
 
+\ Writes the datatype node's member: the writer escapes it at the plan's
+\ first literal of the datatype, and later ones copy the bytes kept.
+: +DATATYPE ( ^JSON:writer ^plan n -- ^JSON:writer )
+   {: writer plan dtype:n :}
+   plan PLAN-DATATYPE-MEMBERS @ {: all:^ :}
+   all VEC:COUNT 0 ?do
+      all i VEC:AT {: m:^ :}
+      m DATATYPE-MEMBER-NODE @ dtype = if
+         m DATATYPE-MEMBER-TEXT @ {: kept:str :}
+         kept STR:LEN 0<> if writer kept JSON:WRITE-RAW drop then
+         writer unloop exit
+      then
+   loop
+   writer JSON:WRITTEN$ STR:LEN {: from:n :}
+   plan TREE dtype WHOLE-IRI$ {: iri:str :}
+   iri XSD-STRING$ STR:= if s" " else
+      writer s" datatype" iri +TERM-MEMBER drop
+      plan TREE writer JSON:WRITTEN$ from STR-SKIP COPY$
+   then {: text:str :}
+   all VEC:PUSH {: m:^ :}
+   dtype m DATATYPE-MEMBER-NODE !  text m DATATYPE-MEMBER-TEXT !
+   writer ;
+
 \ A headed IRI's term, its value written as the head's bytes then the text.
 : HEADED-TERM ( ^JSON:writer ^syntax n -- ^JSON:writer )
    {: writer state term:n :}
@@ -52,18 +75,16 @@ private
    state term TEXT$ JSON:WRITE-STRING-PART
    JSON:WRITE-STRING-END JSON:WRITE-OBJECT-END ;
 
-: WRITE-TERM ( ^JSON:writer ^syntax n -- ^JSON:writer )
-   {: writer state term:n :}
+: WRITE-TERM ( ^JSON:writer ^plan n -- ^JSON:writer )
+   {: writer plan term:n :}
+   plan TREE {: state :}
    state term NODE-C@ 0<> if writer state term HEADED-TERM exit then
    writer state term TYPE$ state term TEXT$ TERM-START
    state term NODE-B@ dup 0<> if
       {: language:n :}
       s" xml:lang" state language TEXT$ +TERM-MEMBER
    else drop state term NODE-A@ dup 0<> if
-      state swap WHOLE-IRI$ {: dtype:str :}
-      dtype XSD-STRING$ STR:= 0= if
-         s" datatype" dtype +TERM-MEMBER
-      then
+      {: dtype:n :} plan dtype +DATATYPE
    else drop then then JSON:WRITE-OBJECT-END ;
 
 \ The literal node's datatype IRI.
@@ -80,7 +101,7 @@ private
 \ next used.
 : TERM-JSON ( ^plan n -- str )
    {: plan node:n :}
-   plan WRITER plan TREE node WRITE-TERM JSON:WRITTEN$ ;
+   plan WRITER plan node WRITE-TERM JSON:WRITTEN$ ;
 
 \ The IRI node's whole text, made in the buffer where it is headed.
 : IRI-NAME ( ^syntax n ^VEC:vector<u8> -- str )

@@ -601,6 +601,7 @@ private
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ 16 MAP:HASH-KEY INTERNS-INIT
+   al 0 [type] datatype-member VEC:NEW plan PLAN-DATATYPE-MEMBERS !
    NULLABLE:NONE plan PLAN-ROWS-READS !
    al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
    al store STORE-HEADS @ VEC:COUNT [type] nullable<cte> VEC:NEW
