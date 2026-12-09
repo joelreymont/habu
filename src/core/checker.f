@@ -274,8 +274,9 @@
 \ variable may replace the cells that variable binds: the run keeps there only
 \ the facts the literal or ticked word it runs leaves in place (Q>KEPT), or an
 \ input's where it runs an input, which each caller cuts by the quotation it
-\ passes. A local's read in the body carries its bound cell's fact, and one
-\ inside a quotation gives it lost.
+\ passes; its throw over its own tail also keeps those each quotation input
+\ naming the tail leaves in place (CUT-KEPT). A local's read in the body carries
+\ its bound cell's fact, and one inside a quotation gives it lost.
 \
 \ Inputs in a loop: an edge early in a loop's body also meets what a later pass
 \ carries round, which the walk has not reached yet. So a loop's entry puts
@@ -9101,9 +9102,8 @@ variable RK-ACC
 : XEDGES-MASK-INSTALL ( -- ) [: XEDGES-MASK ;] is XEDGES-MASK-XT ;
 XEDGES-MASK-INSTALL
 
-\ Whether edge list E holds a throw other than the definition's recursive calls,
-\ made directly or run in a literal, joined ones too: those throw only what the
-\ rest of the body throws.
+\ Whether edge list E holds a throw: a fixed mask is none, nor is the word's recursive
+\ call, direct, run in a literal or joined, which throws only what the rest of the body throws.
 : XEDGES-OTHER? ( n -- bool ) {: e:n :}
    e BEGIN dup 0 <> WHILE
       dup 0 XEDGE@ XEDGE-RUN-D = IF
@@ -9114,7 +9114,7 @@ XEDGES-MASK-INSTALL
             dup i XEDGE@  dup TAG XEDGES-MARK <> IF 2drop RES-TRUE unloop EXIT THEN
             PAY RECURSE IF drop RES-TRUE unloop EXIT THEN
          loop
-      ELSE dup 0 XEDGE@ XEDGE-RECUR <> IF drop RES-TRUE EXIT THEN THEN THEN
+      ELSE dup 0 XEDGE@ dup XEDGE-RECUR <> swap XEDGE-FIXED <> and IF drop RES-TRUE EXIT THEN THEN THEN
       XEDGE-NEXT
    REPEAT drop RES-FALSE ;
 
@@ -9176,6 +9176,49 @@ XEDGES-MASK-INSTALL
    pf CP-TYPE q cut KEPT-SHIFT {: a:n :}
    post cut  a 0 < IF 0 ELSE pf CP-TYPE Q>KEPT a rshift THEN  ROW-CUT-KEEP ;
 
+\ The cells of row X from its K-th, bit k from the top, whose types name row S;
+\ -1 when such a cell is not a quotation or lies past bit 62.
+: RUN-INPUTS ( n n n -- n ) {: s:n x:n k:n :}
+   x R-UNSTALE {: node:n :}
+   node TAG S-PUSH <> IF 0 EXIT THEN
+   s node P>REST k 1 + RECURSE {: m:n :}
+   m 0 <  s node P>TYPE RES-FALSE OCC-WALK 0= or IF m EXIT THEN
+   node P>TYPE T-RES TAG T-QUOT <>  k 62 > or IF -1 EXIT THEN
+   m 1 k lshift or ;
+
+\ The cells from node CUT down, bit j from CUT, that input K of a call from row PD over
+\ declared row DIN leaves in place when it returns, and those it leaves in place on every path.
+: INPUT-KEPT ( n n n n -- n n ) {: pd:n din:n k:n cut:n :}
+   din k 1 + ROW-NARROW?  pd ROW-TERMS k > and 0= IF 0 0 EXIT THEN
+   pd k ROW-SKIP R-RES P>PROOF {: pf:n :}
+   pf CP-QUOT? 0= IF 0 0 EXIT THEN
+   pf CP-TYPE {: own:n :}
+   din k ROW-SKIP R-RES P>TYPE T-RES {: q:n :}
+   q TAG T-QUOT <> IF 0 0 EXIT THEN
+   own q cut KEPT-SHIFT {: a:n :}
+   a 0 <  q Q>DOUT cut CELLS-ABOVE 0 < or IF 0 0 EXIT THEN
+   own Q>KEPT a rshift  own Q>KEPT  own Q>XHAS IF own Q>XDMASK and THEN  a rshift ;
+
+\ The cells from node CUT down that every quotation input INS names keeps, and
+\ those it keeps on every path.
+: CUT-KEPT ( n n n n -- n n ) {: pd:n din:n ins:n cut:n :}
+   ins 0 <= IF 0 0 EXIT THEN
+   XMASK-ALL XMASK-ALL
+   63 0 ?do
+      ins i rshift 1 and 0 <> IF
+         pd din i cut INPUT-KEPT  rot and -rot and swap
+      THEN
+   loop ;
+
+\ Window row ROW of Q's run, its row open, as the run's throw leaves it: from the node
+\ under the window down, only the facts OWN, or every input in INS, keeps on every path.
+: ROW-THROW-CUT ( n n n n -- n ) {: row:n own:n q:n ins:n :}
+   row CWIN-DTERMS @ ROW-SKIP R-RES {: cut:n :}
+   own q cut KEPT-SHIFT {: a:n :}
+   a 0 < IF 0 ELSE own Q>KEPT own Q>XDMASK and a rshift THEN
+   row q Q>DIN ins cut CUT-KEPT nip  or {: keep:n :}
+   row cut keep ROW-CUT-KEEP ;
+
 : RSEXEC
    DCUR @ ROW-NORET? {: noret:bool :}
    DCUR @ ROW-TOP-PROOF {: runpf:n :}
@@ -9192,6 +9235,9 @@ XEDGES-MASK-INSTALL
      pre ROW-QUOT {: own:n :}   \ the unify held: pre's top is the cell popped
      QTT @ QUOT-APPLY-INST QTT !
      QTT @ Q>DIN QUOT-TAIL-OWN? {: dmine:bool :}
+     \ Below its window a run with its own tail reaches only through the quotation inputs
+     \ that tail names; one whose tail is not its own keeps only what its own term keeps.
+     dmine IF QTT @ Q>DIN ROW-TAIL  QTT @ Q>DIN 0 RUN-INPUTS ELSE 0 THEN {: ins:n :}
      QTT @ INH-CHARGE
      QUOT-WINDOW
      \ Capture explicitness BEFORE UNIFY-CALL: once the quot's fresh vars unify
@@ -9204,7 +9250,8 @@ XEDGES-MASK-INSTALL
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
      RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
      own Q>XHAS IF
-        XEDGE-RUN-D DCUR @ CWIN-DTERMS @ XBASE-D QTT @ own THDEDGES XEDGE-PUSH
+        dopen IF DCUR @ own QTT @ ins ROW-THROW-CUT ELSE DCUR @ THEN {: xrow:n :}
+        XEDGE-RUN-D xrow CWIN-DTERMS @ XBASE-D QTT @ own THDEDGES XEDGE-PUSH
         XEDGE-RUN-R RCUR @ CWIN-RTERMS @ XBASE-R QTT @ own THREDGES XEDGE-PUSH  THROW-EDGE
      THEN
      noret IF
@@ -16268,41 +16315,6 @@ variable CALL-DEAD
    dout ROW-TAIL {: s:n :}
    s TAG S-ROW <> IF RES-FALSE EXIT THEN
    s din pd DEAD-ARGS 0 > ;
-
-\ The cells of row X from its K-th, bit k from the top, whose types name row S;
-\ -1 when such a cell is not a quotation or lies past bit 62.
-: RUN-INPUTS ( n n n -- n ) {: s:n x:n k:n :}
-   x R-UNSTALE {: node:n :}
-   node TAG S-PUSH <> IF 0 EXIT THEN
-   s node P>REST k 1 + RECURSE {: m:n :}
-   m 0 <  s node P>TYPE RES-FALSE OCC-WALK 0= or IF m EXIT THEN
-   node P>TYPE T-RES TAG T-QUOT <>  k 62 > or IF -1 EXIT THEN
-   m 1 k lshift or ;
-
-\ The cells from node CUT down, bit j from CUT, that input K of a call from row
-\ PD over declared row DIN leaves in place, and on every path: its CP-QUOT own
-\ term keeps term a+j (Q>KEPT), and holds it intact when it throws (Q>XDMASK).
-: INPUT-KEPT ( n n n n -- n n ) {: pd:n din:n k:n cut:n :}
-   din k 1 + ROW-NARROW?  pd ROW-TERMS k > and 0= IF 0 0 EXIT THEN
-   pd k ROW-SKIP R-RES P>PROOF {: pf:n :}
-   pf CP-QUOT? 0= IF 0 0 EXIT THEN
-   pf CP-TYPE {: own:n :}
-   din k ROW-SKIP R-RES P>TYPE T-RES {: q:n :}
-   q TAG T-QUOT <> IF 0 0 EXIT THEN
-   own q cut KEPT-SHIFT {: a:n :}
-   a 0 <  q Q>DOUT cut CELLS-ABOVE 0 < or IF 0 0 EXIT THEN
-   own Q>KEPT a rshift  own Q>KEPT  own Q>XHAS IF own Q>XDMASK and THEN  a rshift ;
-
-\ The cells from node CUT down that every quotation input INS names keeps, and
-\ those it keeps on every path.
-: CUT-KEPT ( n n n n -- n n ) {: pd:n din:n ins:n cut:n :}
-   ins 0 <= IF 0 0 EXIT THEN
-   XMASK-ALL XMASK-ALL
-   63 0 ?do
-      ins i rshift 1 and 0 <> IF
-         pd din i cut INPUT-KEPT  rot and -rot and swap
-      THEN
-   loop ;
 
 : EFF-APPLY ( ^u8 -- ) {: h:^ :}
    0 CALL-HIT !
@@ -26451,14 +26463,16 @@ variable QTMP
      PATH-DEAD? XSET @ 0= and {: noret:bool :}
      BROW @ ROW-TERMS {: k:n :}
      BROW @ ROW-TAIL {: t:n :}
-     \ A literal whose base tail is not its own or is named by an input may replace the
-     \ cells the tail binds: it keeps none at or past its base's terms, however it grows.
+     \ A literal whose base tail is not its own or is named by an input may replace what the tail
+     \ binds: returned or thrown, it keeps no cell at or past its base's terms, however it grows.
      BROW @ BROW @ PAY CF-TOP CF.TM @ QUOT-TAIL-FREE?
-     t ISROW IF  t BROW @ RBROW @ TAIL-NAMED? 0= and  THEN
-     noret or IF 0
+     t ISROW IF  t BROW @ RBROW @ TAIL-NAMED? 0= and  THEN {: sealed:bool :}
+     sealed noret or IF 0
      ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0  XMASK-BITS 0 XEDGE-NEW THEN {: below:n :}
      noret IF XMASK-ALL XMASK
      ELSE XEDGE-ROWS DCUR @ BROW @ 0 0 0  k  below XEDGE-NEW XEDGES THEN {: kept:n :}
+     sealed  THDEDGES @ 0=  or IF THDEDGES @
+     ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0  XMASK-BITS THDEDGES @ XEDGE-NEW THEN {: thrown:n :}
      DCUR @ ROW-NO-PROOF DCUR !  RCUR @ ROW-NO-PROOF RCUR !
      BROW @  DCUR @  RBROW @  RCUR @  MK-QUOT QTMP !
      kept QTMP @ Q-KEPT!
@@ -26469,7 +26483,7 @@ variable QTMP
      QTMP @ MARK
      BROW @ RBROW @ CF-TOP CF.TM @ MD-INPUT-NARROWED RUNS-CHECK
      BROW @ RBROW @ CF-TOP CF.TM @ RUNS-PROMOTE
-     QTMP @ THDEDGES @ XEDGES THREDGES @ XEDGES QX!
+     QTMP @ thrown XEDGES THREDGES @ XEDGES QX!
      INHSET @ {: own:n :}
      own CTL-CARRIED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
      \ The cell's fact names QTMP, which keeps what the body was measured to

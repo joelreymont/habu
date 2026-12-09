@@ -125,6 +125,13 @@ variable CS-TICK2
 : CS-APPLY ( R [ R -- R ] -- R ) execute ;
 : CS-SAME-ROW ( [ R -- R ] -- [ R -- R ] ) ;
 : CS-SOME-ROW ( [ R -- S ] -- [ R -- S ] ) ;
+: WRUN-OPEN ( ^n -- ^n )
+   [: drop 5 CS-TICK @ 0= if E-CS-BOOM throw then drop CS-TICK ;] [: CS-APPLY ;] execute ;
+: WRUN-TICKED ( ^n -- ^n )
+   [: drop 5 CS-TICK @ 0= if E-CS-BOOM throw then drop CS-TICK ;] ['] CS-APPLY execute ;
+: WRUN-KEEP ( ^n -- ^n ) [: CS-TICK @ 0= if E-CS-BOOM throw then ;] [: CS-APPLY ;] execute ;
+: WRUN-KEEP-TICKED ( ^n -- ^n ) [: CS-TICK @ 0= if E-CS-BOOM throw then ;] ['] CS-APPLY execute ;
+: WRUN-SAME ( ^n -- ^n ) [: CS-TICK @ 0= if E-CS-BOOM throw then ;] CS-SAME-ROW execute ;
 
 : CS-CODE< ( str -- )
    REJECTION:CAPTURE  true REJECTION:JSON!
@@ -828,6 +835,9 @@ defer CS-RSD ( R n -- S n )
       TEST-EVAL:RC 0 T=
    s" : T38 ( n -- ) dup 10 < if drop exit then dup 10 / [: RECURSE ;] execute drop ;"
       TEST-EVAL:RC 0 T=
+   \ ... also when the literal it recurses in has an open row
+   s" : T47W ( R [ R -- R ] n -- R ) dup 0= if 2drop exit then 1- [: RECURSE ;] execute ; : T47 ( -- n ) 7 [: ;] 3 ['] T47W catch drop ; T47"
+      TEST-EVAL:N 7 T=
    \ literals joined by an IF throw only by the word's own recursive calls, where
    \ one side throws nothing too, so the word never throws ...
    s" T34 ( -- n ) 3 ['] WRECUR-BOTH catch drop" CHECK-QUIET-CANDIDATE! -1 T=
@@ -836,7 +846,25 @@ defer CS-RSD ( R n -- S n )
    3 ['] WRECUR-NONE catch drop 3 T=
    \ ... but one side's own throw is the word's
    s" T35B ( -- n ) 3 ['] WRECUR-THROW catch drop" CS-CODE<
-   CS-STALE?  CS-CODE-END ;
+   CS-STALE?  CS-CODE-END
+   \ a run whose row reaches the caller's cells may overwrite them on its throw
+   \ path, run by a literal, a ticked word or a caught literal
+   s" T43 ( -- n ) CS-TICK ['] WRUN-OPEN catch {: p code :} p @" CS-CODE<
+   CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T44 ( -- n ) CS-TICK ['] WRUN-TICKED catch {: p code :} p @" CS-CODE<
+   CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T45 ( -- n ) CS-TICK [: [: drop 5 CS-TICK @ 0= if E-CS-BOOM throw then drop CS-TICK ;] [: CS-APPLY ;] execute ;] catch {: p code :} p @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ a run's throw keeps the cells the quotation it runs leaves in place
+   s" T48 ( -- n ) CS-TICK ['] WRUN-KEEP catch {: p code :} p @" CHECK-QUIET-CANDIDATE! -1 T=
+   s" T49 ( -- n ) CS-TICK ['] WRUN-KEEP-TICKED catch {: p code :} p @" CHECK-QUIET-CANDIDATE! -1 T=
+   s" T50 ( -- n ) CS-TICK ['] WRUN-SAME catch {: p code :} p @" CHECK-QUIET-CANDIDATE! -1 T=
+   CS-TICK @ {: tick:n :}  0 CS-TICK !
+   CS-TICK ['] WRUN-KEEP catch {: p6 code6:n :}
+   code6 E-CS-BOOM T=  p6 CS-TICK = TTRUE
+   CS-TICK ['] WRUN-KEEP-TICKED catch {: p7 code7:n :}
+   code7 E-CS-BOOM T=  p7 CS-TICK = TTRUE
+   tick CS-TICK ! ;
 
 : CS-PICK ( a a -- a ) drop ;
 : CS-EMPTY ( -- ) CS-TICK @ 99 = IF E-CS-BOOM throw THEN ;
