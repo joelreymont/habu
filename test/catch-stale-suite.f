@@ -701,6 +701,13 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    s" T7 ( ^u8 -- ^u8 n ) ['] WREPL {: x :} x catch" CS-CODE<
    CS-STALE?  CS-CODE-END
    s" T8 ( ^u8 -- ^u8 n ) ['] WMAYBE {: x :} x catch" CHECK-QUIET-CANDIDATE! -1 T=
+   \ a callee that runs its quotation over the row may replace the literal
+   \ there; with no declared effect that row is the caller's own
+   s" T17 [: ;] swap CS-APPLY {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ a stack word keeps the literal, and the edge with it
+   s" T18 ( -- n ) [: ;] dup drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
    \ the cell read and the parameter are terms of the declared xt type, which
    \ may throw, so the cell each catch keeps is stale
    s" T9 ( ^u8 -- n ) ['] WREPL CS-XT ! CS-XT @ catch {: v code:n :} v c@"

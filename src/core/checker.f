@@ -2627,9 +2627,6 @@ private
    pf CP-QUOT? 0= IF RES-FALSE EXIT THEN
    pf CP-OTHER QUOT-NORET and 0 <> ;
 
-\ PF, or none for a quotation's fact that does not say it never returns.
-: PF-NO-QUOT ( n -- n ) dup CP-QUOT?  over CP-NORET? 0=  and IF drop 0 THEN ;
-
 \ The facts a loop's carried cell need not hold again: a number's, an input's
 \ and a quotation's.
 : CP-VALUE? ( n -- bool ) {: pf:n :}
@@ -16232,6 +16229,8 @@ variable CALL-DEAD
    h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
    mark din dout rin rout E-AK-LIST
    h pd din dout DEAD-CALL? {: noret:bool :}
+   dout ROW-TAIL {: tail:n :}
+   tail TAG S-ROW =  IF tail din 0 CELL-OCC? ELSE RES-FALSE THEN {: runs:bool :}
    -1 SCOPE-INTRO-ON !
    STEP-R @ {: outer-r:n :}
    h E-HASR@ STEP-R !
@@ -16245,6 +16244,10 @@ variable CALL-DEAD
    E-AK-CLAIM
    pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
    od DCUR !  orow RCUR !
+   \ A callee runs its quotation over the row its output names, so a matching
+   \ row variable does not show the same values: the shared cells lose their facts.
+   pd DCUR @ ROW-COMMON R-RES {: cut:n :}
+   runs  cut TAG S-PUSH =  and IF DCUR @ cut ROW-CUT-PROOF DCUR ! THEN
    scope-start bind-region din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS
    noret Q-FLAG>N CALL-DEAD ! ;
@@ -24350,7 +24353,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
       over R-RES TAG S-PUSH <> IF
          drop R-RES  WIN-TAIL @ R-RES =  QDEPTH @ 0 >  and EXIT
       THEN
-      over R-RES dup P>PROOF PF-NO-QUOT swap P>LOST or 0 <> IF 2drop RES-TRUE EXIT THEN
+      over R-RES dup P>PROOF swap P>LOST or 0 <> IF 2drop RES-TRUE EXIT THEN
       swap R-RES P>REST swap
       1 +
    REPEAT 2drop RES-FALSE ;
