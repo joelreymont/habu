@@ -2998,6 +2998,45 @@ private
    got s" (SELECT u.id AS c1, u.o AS c2, u.kv AS c3 FROM k.t AS u WHERE u.ok AND u.d) AS " STR:COUNT-SUB 1 T=
    got s" WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
 
+\ Sources with `scope`: rdf:type urn:T of the unique k.node_rows id;
+\ rdf:subject of the unique k.fact_rows id, its object column s, which its
+\ `follows` lists; and in graph urn:g, urn:pair_rows' predicate column b and
+\ object column a, which its `follows` lists.
+: FOLLOWS-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.pair_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"a\"]}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"b\", \"shape\": \"id\"}, \"o\": {\"col\": \"a\", \"shape\": \"id\"}}]}" ;
+
+\ The query's statement on FOLLOWS-STORE.
+: FOLLOWS-SQL ( str ^ALLOC:allocator -- str ) FOLLOWS-STORE swap PAIR-SQL ;
+
+\ A read whose variable at a column its `follows` lists a read with `scope`
+\ holds as a subject reads F where c is true; one of a variable no read
+\ holds yet, or at a column `follows` does not list, tests d.
+: TEST-SCOPE-FOLLOWS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a held variable at a follows column is read without its scope" T-LABEL
+   s" SELECT ?st WHERE { ?m a <urn:T> . ?st <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?m }"
+   al FOLLOWS-SQL {: a:str :}
+   a s" (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows AS u WHERE u.ok) AS t2 "
+   STR:COUNT-SUB 1 T=
+   a s" FROM k.node_rows AS u WHERE u.ok AND u.scope) AS t1 " STR:COUNT-SUB 1 T=
+   s" a follows column no read holds tests its scope" T-LABEL
+   s" SELECT ?st ?m WHERE { ?st <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?m }"
+   al FOLLOWS-SQL
+   s" (SELECT u.id AS c1, u.s AS c2 FROM k.fact_rows AS u WHERE u.ok AND u.scope) AS t1 "
+   STR:COUNT-SUB 1 T=
+   s" a held object at a listed column is read without its scope" T-LABEL
+   s" SELECT ?st WHERE { ?m a <urn:T> . GRAPH <urn:g> { ?st ?q ?m } }"
+   al FOLLOWS-SQL
+   s" (SELECT u.id AS c1, u.b AS c2, u.a AS c3 FROM k.pair_rows AS u WHERE u.ok) AS t2 "
+   STR:COUNT-SUB 1 T=
+   s" a held predicate at a column follows does not list tests its scope"
+   T-LABEL
+   s" SELECT ?st WHERE { ?m a <urn:T> . GRAPH <urn:g> { ?st ?m ?x } }"
+   al FOLLOWS-SQL
+   s" (SELECT u.id AS c1, u.b AS c2, u.a AS c3 FROM k.pair_rows AS u WHERE u.ok AND u.scope) AS t2 "
+   STR:COUNT-SUB 1 T= ;
+
+
 \ urn:a of k.t, `rows`, its subject column id and its object column ID.
 : TWO-SPELLINGS-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.t\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"ID\", \"shape\": \"id\"}}]}" ;
@@ -7968,6 +8007,7 @@ private
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
    [: TEST-SCOPE-UNION ;] ARENA:WITH
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
+   [: TEST-SCOPE-FOLLOWS ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
    [: TEST-REST-MET ;] ARENA:WITH

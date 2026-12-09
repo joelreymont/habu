@@ -56,6 +56,12 @@
 \ optional `"implies": [c1, ...]` lists boolean columns of F, each true in
 \ every row of F where c, and d where given, are true; a statement may read a
 \ row so tested as another source's without testing the listed columns.
+\ `rows`' optional `"follows": [k1, ...]` lists columns of F other than its
+\ subject column, each read by a slot or `cols` entry of the source's `p` or
+\ `o`, for which the subject column's rule holds: of F's rows where c is
+\ true, d is true in each whose column ki holds a value that the subject
+\ column of a row of a source with `scope`, its c and d true, holds; a
+\ statement reads such rows without testing d.
 \ `rows`' optional `"scan": S` is a SQL FROM item with F's columns whose rows
 \ where c is true are F's, each column F's value; a count no term of the query
 \ narrows reads S in place of F. Every source reading F, by `from` or `rows`,
@@ -296,6 +302,7 @@ STRUCTURE origin DERIVE addr
    FIELD where str  \ its `rows` c, empty for a source without `rows`
    FIELD scope str  \ its `rows` d, else empty
    FIELD implies ^VEC:vector<str>  \ its `rows`' `implies`, else empty
+   FIELD follows ^VEC:vector<str>  \ its `rows`' `follows`, else empty
    FIELD scan str  \ its `rows` S, else empty
    FIELD graph str  \ empty for the default graph
    FIELD notnull n  \ bit k where slot k, 0 s to 2 o, is a `notnull` `cols`
@@ -454,6 +461,8 @@ STRUCTURE reading DERIVE addr
    FIELD sets ^VEC:vector<key-set>
    FIELD ordered ^VEC:vector<str>
    FIELD implies ^VEC:vector<str>  \ the source's `rows`' `implies`, until its block
+   FIELD follows ^VEC:vector<str>  \ the source's `rows`' `follows`, until its block
+   FIELD follows-at ^VEC:vector<JSON:place>  \ each `follows` column's place
    FIELD places ^n  \ a MAP of each shape's name to its index in shapes
    FIELD named ^n  \ a MAP of each named graph's text to its first record
    FIELD graphs ^VEC:vector<n>  \ each named graph's first record, in order
@@ -2091,12 +2100,16 @@ ENUM host-text column function type item ;ENUM
    s" give the slot a shape holding only IRIs or only xsd:string literals, or remove `key`: a key set lists only IRIs and strings"
    JSON:REJECT-PLACE ;
 
-\ Whether the slot's key has a `lookup`.
-: LOOKUP? ( ^slot-read -- bool )
-   SLOT-READ-KEY @ MATCH nullable
+\ Whether the key has a `lookup`.
+: KEY-LOOKUP? ( nullable<key> -- bool )
+   MATCH nullable
       none OF false ENDOF
       some OF KEY-FROM @ STR:LEN 0<> ENDOF
    ;MATCH ;
+
+: LOOKUP? ( ^slot-read -- bool ) SLOT-READ-KEY @ KEY-LOOKUP? ;
+
+: SLOT-LOOKUP? ( ^slot -- bool ) SLOT-KEY @ KEY-LOOKUP? ;
 
 \ At a column of `cols`'s `}`; iri: the column holds an s or p.
 : ENTRY-END ( JSON:reader ^reading ^slot-read ^VEC:vector<slot> bool
@@ -2382,6 +2395,13 @@ ENUM host-text column function type item ;ENUM
    rd READING-SQL-PLACES rd READING-WORK @ ARENA:ALLOCATOR MAP:ROOM
    k rd READING-SQL-PLACES @ t MAP:SET  t ;
 
+\ A copy of names in the store's arena.
+: KEEP-NAMES ( ^reading ^VEC:vector<str> -- ^VEC:vector<str> )
+   {: rd:^ from:^ :}
+   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW
+   {: to:^ :}
+   from VEC:COUNT 0 ?do from i VEC:AT @ to i VEC:AT ! loop to ;
+
 \ Adds the source's block, its count records in work with their slots
 \ unset.
 : ADD-BLOCK ( ^reading n -- ^VEC:vector<source> ) {: rd:^ count:n :}
@@ -2405,11 +2425,8 @@ ENUM host-text column function type item ;ENUM
    src SOURCE-READ-WHERE @ org ORIGIN-WHERE !
    src SOURCE-READ-SCOPE @ org ORIGIN-SCOPE !
    src SOURCE-READ-SCAN @ org ORIGIN-SCAN !
-   rd READING-IMPLIES @ {: from:^ :}
-   rd READING-ARENA @ ARENA:ALLOCATOR from VEC:COUNT [type] str VEC:NEW
-   {: to:^ :}
-   from VEC:COUNT 0 ?do from i VEC:AT @ to i VEC:AT ! loop
-   to org ORIGIN-IMPLIES !
+   rd rd READING-IMPLIES @ KEEP-NAMES org ORIGIN-IMPLIES !
+   rd rd READING-FOLLOWS @ KEEP-NAMES org ORIGIN-FOLLOWS !
    src SOURCE-READ-GRAPH @ org ORIGIN-GRAPH !
    src SOURCE-READ-NOTNULL @ org ORIGIN-NOTNULL !
    list ;
@@ -2529,8 +2546,8 @@ ENUM host-text column function type item ;ENUM
    count swap +! ;
 
 : ROWS-REJECT ( JSON:reader -- )
-   s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"scan\": S} of strings that are not empty, `scope`, `implies` and `scan` optional"
-   s" give `rows` a FROM item in `from`, its boolean column in `where` and, optionally, its scope column in `scope`, the columns its rows make true in `implies` and the FROM item of its rows where c is true in `scan`"
+   s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"follows\": [k1, ...], \"scan\": S} of strings that are not empty, `scope`, `implies`, `follows` and `scan` optional"
+   s" give `rows` a FROM item in `from`, its boolean column in `where` and, optionally, its scope column in `scope`, the columns its rows make true in `implies`, the columns that place a row in scope as its subject column does in `follows` and the FROM item of its rows where c is true in `scan`"
    JSON:READ-REJECT ;
 
 : READ-IMPLIES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -2543,6 +2560,19 @@ ENUM host-text column function type item ;ENUM
       rd s" a SQL column name"
       s" name a boolean column of `rows` that its `where` and `scope` make true"
       HOST-TEXT-COLUMN NAME$ rd READING-IMPLIES @ VEC:PUSH !
+   repeat ;
+
+: READ-FOLLOWS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
+   JSON:READ-TOKEN JSON:T-ARR <> if
+      s" an array of SQL column names"
+      s" list in an array the columns of `rows` that place a row in scope as its subject column does"
+      JSON:READ-REJECT
+   then
+   begin JSON:READ-NEXT JSON:T-ARR-END <> while
+      JSON:READ-PLACE rd READING-FOLLOWS-AT @ VEC:PUSH !
+      rd s" a SQL column name"
+      s" name a column of `rows` that places a row in scope as its subject column does"
+      HOST-TEXT-COLUMN NAME$ rd READING-FOLLOWS @ VEC:PUSH !
    repeat ;
 
 : ROWS-MEMBER ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
@@ -2567,18 +2597,21 @@ ENUM host-text column function type item ;ENUM
    name s" implies" STR:= if
       rd READING-LEAF 3 MARK rd READ-IMPLIES exit
    then
+   name s" follows" STR:= if
+      rd READING-LEAF 5 MARK rd READ-FOLLOWS exit
+   then
    name s" scan" STR:= if
       rd READING-LEAF 4 MARK
       rd s" a SQL FROM item"
       s" name the FROM item of the rows of `from` where `where` is true in `scan`, or remove `scan`"
       HOST-TEXT-ITEM NAME$ src SOURCE-READ-SCAN ! exit
    then
-   s" `from`, `where`, `scope`, `implies` or `scan`"
+   s" `from`, `where`, `scope`, `implies`, `follows` or `scan`"
    s" remove the member: `rows` has no other" JSON:READ-REJECT ;
 
 : READ-ROWS ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
    JSON:READ-TOKEN JSON:T-OBJ <> if
-      s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"scan\": S}"
+      s\" an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"follows\": [k1, ...], \"scan\": S}"
       s" write `rows` as a JSON object" JSON:READ-REJECT
    then
    0 rd READING-LEAF !
@@ -2656,6 +2689,8 @@ ENUM host-text column function type item ;ENUM
    s" " src SOURCE-READ-SCOPE !
    s" " src SOURCE-READ-SCAN !
    rd READING-IMPLIES @ 0 VEC:RESIZE
+   rd READING-FOLLOWS @ 0 VEC:RESIZE
+   rd READING-FOLLOWS-AT @ 0 VEC:RESIZE
    rd READING-S @ 0 VEC:RESIZE
    rd READING-P @ 0 VEC:RESIZE
    rd READING-O @ 0 VEC:RESIZE ;
@@ -2709,6 +2744,39 @@ ENUM host-text column function type item ;ENUM
    rd READING-SCANS rd READING-WORK @ ARENA:ALLOCATOR MAP:ROOM
    rd READING-BLOCKS @ VEC:COUNT rd READING-SCANS @ f MAP:SET ;
 
+\ Whether a column slot of alts without a `lookup` reads column col of
+\ `from`: a `lookup`'s col is its FROM item's.
+: ALTS-READ? ( ^VEC:vector<slot> str -- bool )
+   {: alts:^ col:str :}
+   alts VEC:COUNT 0 ?do
+      alts i VEC:AT {: sl:^ :}
+      sl SLOT-COL @ col STR:= sl SLOT-LOOKUP? 0= and if
+         true unloop exit
+      then
+   loop false ;
+
+: SUBJECT-FOLLOWS ( JSON:place -- )
+   s" a `follows` column other than the subject slot's"
+   s" remove the column from `follows`: the subject column places its rows in scope already"
+   JSON:REJECT-PLACE ;
+
+: UNREAD-FOLLOWS ( JSON:place -- )
+   s" a `follows` column that the source's `p` or `o` reads"
+   s" remove the column from `follows`, or read it in the source's `p` or `o`"
+   JSON:REJECT-PLACE ;
+
+\ At a source's `}`: rejects a `follows` column its subject slot reads, or
+\ one no slot or `cols` entry of its `p` or `o` reads.
+: CHECK-FOLLOWS ( ^reading -- ) {: rd:^ :}
+   rd READING-FOLLOWS @ {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT @ {: col:str :}
+      rd READING-FOLLOWS-AT @ i VEC:AT @ {: at :}
+      rd READING-S @ col ALTS-READ? if at SUBJECT-FOLLOWS then
+      rd READING-P @ col ALTS-READ? rd READING-O @ col ALTS-READ? or
+      0= if at UNREAD-FOLLOWS then
+   loop ;
+
 \ Gives each `carries` read from the first on that names no graph the
 \ source's, before ADD-RECORDS compares its slots with the last source's.
 : OWN-CARRIES ( ^reading n -- ) {: rd:^ first:n :}
@@ -2733,6 +2801,7 @@ ENUM host-text column function type item ;ENUM
    seen 3 s" a member `s`" NEED
    seen 4 s" a member `p`" NEED
    seen 5 s" a member `o`" NEED
+   rd CHECK-FOLLOWS
    rd first OWN-CARRIES
    rd ADD-RECORDS ;
 
@@ -3005,6 +3074,8 @@ ENUM host-text column function type item ;ENUM
    al 0 [type] key-set VEC:NEW rd READING-SETS !
    al 0 [type] str VEC:NEW rd READING-ORDERED !
    al 0 [type] str VEC:NEW rd READING-IMPLIES !
+   al 0 [type] str VEC:NEW rd READING-FOLLOWS !
+   al 0 [type] JSON:place VEC:NEW rd READING-FOLLOWS-AT !
    al 0 [type] n VEC:NEW rd READING-GRAPHS !
    al 0 [type] rows-call VEC:NEW rd READING-CALLS !
    al 0 [type] str VEC:NEW rd READING-HEADS !

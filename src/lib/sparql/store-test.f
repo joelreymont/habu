@@ -518,6 +518,30 @@ package SPARQL
    s\" 1:122: expected a SQL column name, found `\"\"`; name a boolean column of `rows` that its `where` and `scope` make true"
    arena ST-SOURCE-REJECTS ;
 
+\ A source of rows F t, where c, whose `follows` lists o and then k, and
+\ ST-SLOTS.
+: ST-FOLLOWS ( str ^ARENA:arena -- str ) {: k:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"follows\": [\"o\", \"" ST-PART
+   out k ST-PART  out s\" \"]}" ST-PART  out ST-SLOTS ST-PART  out ST-TEXT ;
+
+: TEST-FOLLOWS ( ^ARENA:arena -- ) {: arena :}
+   s" a rows source's follows lists its columns" T-LABEL
+   s\" {\"from\": \"f\", \"where\": \"c\", \"scope\": \"d\", \"follows\": [\"p\", \"o\"]}"
+   arena ST-ROWS-ORIGIN ORIGIN-FOLLOWS @ {: names:^ :}
+   names VEC:COUNT 2 T=
+   names 0 VEC:AT @ s" p" T$=  names 1 VEC:AT @ s" o" T$=
+   s\" {\"from\": \"f\", \"where\": \"c\"}"
+   arena ST-ROWS-ORIGIN ORIGIN-FOLLOWS @ VEC:COUNT 0 T=
+   s" a follows column is not the subject slot's" T-LABEL
+   s" s" arena ST-FOLLOWS
+   s\" 1:122: expected a `follows` column other than the subject slot's, found `\"s\"`; remove the column from `follows`: the subject column places its rows in scope already"
+   arena ST-SOURCE-REJECTS
+   s" a follows column is one the source's p or o reads" T-LABEL
+   s" x" arena ST-FOLLOWS
+   s\" 1:122: expected a `follows` column that the source's `p` or `o` reads, found `\"x\"`; remove the column from `follows`, or read it in the source's `p` or `o`"
+   arena ST-SOURCE-REJECTS ;
+
 \ Sources a and b, in order, each closed by ST-SLOTS.
 : ST-SCANS ( str str ^ARENA:arena -- str ) {: a:str b:str arena :}
    arena ST-NEW {: out:^ :}
@@ -569,7 +593,7 @@ package SPARQL
 : TEST-ROWS-REJECTS ( ^ARENA:arena -- ) {: arena :}
    s" a source's rows is an object" T-LABEL
    s\" {\"rows\": 1}"
-   s\" 1:77: expected an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"scan\": S}, found `1`; write `rows` as a JSON object"
+   s\" 1:77: expected an object {\"from\": F, \"where\": c, \"scope\": d, \"implies\": [c1, ...], \"follows\": [k1, ...], \"scan\": S}, found `1`; write `rows` as a JSON object"
    arena ST-SOURCE-REJECTS
    s" a rows member is a string that is not empty" T-LABEL
    s\" {\"rows\": {\"from\": \"\", \"where\": \"ok\"}}"
@@ -1122,6 +1146,7 @@ package SPARQL
    [: TEST-LOOKUP-APART ;] ARENA:WITH
    [: TEST-SCOPE ;] ARENA:WITH
    [: TEST-IMPLIES ;] ARENA:WITH
+   [: TEST-FOLLOWS ;] ARENA:WITH
    [: TEST-SCAN ;] ARENA:WITH
    [: TEST-TABLE ;] ARENA:WITH
    [: TEST-ROWS-REJECTS ;] ARENA:WITH

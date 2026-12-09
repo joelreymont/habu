@@ -1235,8 +1235,8 @@ STRUCTURE reader DERIVE addr
    loop kept ;
 
 \ Writes into r the FROM item a row's readers read through. typed: a type read
-\ of its subject tests the row; held: a read with `scope` in r binds it; own
-\ as +READ-FROM.
+\ of its subject tests the row; held: a read with `scope` in r binds its
+\ subject, or a column its `follows` lists; own as +READ-FROM.
 : +TRIPLE-FROM
    ( ^plan ^VEC:vector<^reader> str ^joins ^relation bool bool bool -- )
    {: plan rs:^ alias:str j:^ r:^ held:bool typed:bool own:bool :}
@@ -1471,11 +1471,44 @@ STRUCTURE reader DERIVE addr
    plan rd PINS-KEY? if true exit then
    plan rd KEYED-IN-SLOT nip nip NULLABLE:SOME? ;
 
+\ Whether the list holds the name.
+: LISTS-NAME? ( ^VEC:vector<str> str -- bool )
+   {: list:^ name:str :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT @ name STR:= if true unloop exit then
+   loop false ;
+
+\ Whether the reader's records read part k from one column of F that each
+\ record's origin lists in `follows`.
+: FOLLOWS? ( ^plan ^reader n -- bool )
+   {: plan rd:^ k:n :}
+   plan rd k ONE-SLOT? 0= if false exit then
+   rd READER-RECS @ {: recs:^ :}
+   plan recs 0 VEC:AT @ k RECORD-SLOT {: sl:^ :}
+   sl SLOT-TERM? sl SLOT-LOOKUP? or if false exit then
+   recs VEC:COUNT 0 ?do
+      plan recs i VEC:AT @ SOURCE@ SOURCE-ORIGIN @ ORIGIN-FOLLOWS @
+      sl SLOT-COL @ LISTS-NAME? 0= if false unloop exit then
+   loop true ;
+
+\ Whether the reader's predicate or object is a variable r's subjects hold
+\ at a column its records' origins list in `follows`.
+: HELD-FOLLOWS? ( ^plan ^reader ^relation -- bool )
+   {: plan rd:^ r:^ :}
+   3 1 ?do
+      rd i READER-CLASS PART-VAR = plan rd i FOLLOWS? and if
+         plan rd i READER-PART r HELD-SUBJECT? if true unloop exit then
+      then
+   loop false ;
+
 \ Whether item at, rd's pattern, reads a source with `scope` at a subject
 \ column, its variable one that r's subjects hold or that a later driver of
-\ its run before to reads by key: READERS walks the same items.
+\ its run before to reads by key: READERS walks the same items; or at a
+\ column its `follows` lists, its variable one r's subjects hold.
 : SCOPED-SUBJECT? ( ^plan ^VEC:vector<item> n n ^reader ^relation -- bool )
    {: plan items:^ at:n to:n rd:^ r:^ :}
+   plan rd READER-RECS @ SCOPED? 0= if false exit then
+   plan rd r HELD-FOLLOWS? if true exit then
    plan rd SCOPED-COLUMN? 0= if false exit then
    rd 0 READER-PART {: node:n :}
    plan node r HELD-SUBJECT? if true exit then
@@ -1487,10 +1520,7 @@ STRUCTURE reader DERIVE addr
 : IMPLIED? ( ^origin str -- bool )
    {: o:^ col:str :}
    o ORIGIN-WHERE @ col STR:= if true exit then
-   o ORIGIN-IMPLIES @ {: list:^ :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT @ col STR:= if true unloop exit then
-   loop false ;
+   o ORIGIN-IMPLIES @ col LISTS-NAME? ;
 
 \ Whether a read of type source ty tests what a read of src would. One with
 \ `scope` may leave d to the read it would prove.
