@@ -1490,6 +1490,16 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    1 s" code" s" E-INPUT-UNDERFLOW" FIELD=
    1 s" drop" 2 18 68 72 AT ;
 
+\ A made word may not bind a callback scope: no check verifies its effect.
+: TEST-GENERATES-BINDER ( -- )
+   s" a generates: declaration whose effect binds a callback scope" T-LABEL
+   SB-RESET
+   s" : MK ( -- ) create ;" SB-APPEND LF+
+   s" generates: MK ( forall<p,[ a -- ]> -- )" SB-APPEND LF+
+   s" MK X" SB-APPEND LF+
+   s" generates-binder.f" FIXTURE!
+   s" E-BAD-SIGNATURE" s" forall<" 2 17 37 44 REJECTED-AT ;
+
 : RECORD-AT ( str str str n n n n n n -- )
    {: code:str tok:str sp:str line:n col:n bs:n be:n count:n lead:n :}
    s" " CHECK
@@ -5974,6 +5984,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-GENERATES
    TEST-GENERATES-READS-NONE
    TEST-GENERATES-SHADOW
+   TEST-GENERATES-BINDER
    TEST-COMPOSE-DEP
    TEST-COMPOSE-ALL
    TEST-COMPOSE-VERIFY

@@ -2890,6 +2890,9 @@ variable SRC-DOES-MADE
    flags CTL-OPAQUE and 0= IF
       flags CTL-READS and 0= deferred or IF ns ss GENR-READS-NONE GENERATES-REJECT sym 0 EXIT THEN
    THEN
+   \ No check verifies the made words' effect, so it may bring no callback binder.
+   WRITE-WINDOW-CK  NEW  SGBAD-CLEAR
+   ss PARSE-SIG-RAW ROWS-SCHEME?  SGBAD @ 0= and IF ss ns USIG-SCHEME-REJECT THEN
    ss CREATED-RECORD-BUILD
    {: rec:n :}
    rec 0= IF ns ss GENR-BADSIG GENERATES-REJECT sym 0 EXIT THEN
