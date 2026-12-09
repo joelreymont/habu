@@ -272,7 +272,7 @@ EXPORT TFAM:TFL-VPADS
    TSTART @ s STR:LEN POSTPONED-REC NULLABLE:SOME?
    data-base EFFECT-CELL + @ 0 <>  and {: built:bool :}
    s TOK-SYM @ IMM-READS 0 <  POST-ON @ 0 <>  or  built or IF
-      TOK-SYM @ CTL-INHERITED-SYM INH-ADD
+      TOK-SYM @ CTL-INHERITED-SYM INH-ADD  TOK-SYM @ ACTS-NOTE
    THEN
    id DEFINER-TOK IF EXIT THEN
    id INTRINSIC-CELL-FETCH = IF CELL-FETCH-TOK EXIT THEN
@@ -3459,6 +3459,45 @@ EXPORT CHECKER-REG:TS-PTR
    TOP-WIDE-IN-K? 0= IF EXIT THEN
    TOK-SPELL-A @ TOK-SPELL-U @ >str TOP-LAYOUT-REJECT ;
 
+\ ---- what a check asks of a step, under TOP-ASKED ------------------------------
+\ STEP-FACTS are the word's facts with those of the quotations it runs.
+\ STEP-LEFT is -1 when the row does not tell the cells the step leaves.
+\ STEP-LOST is nonzero when the word is a definition the load rejected.
+SCRATCH{
+variable STEP-ROW     \ the row before the step
+variable STEP-SYM     \ the word
+variable STEP-FACTS
+variable STEP-TAKEN   \ cells
+variable STEP-LEFT    \ cells
+variable STEP-LOST
+}SCRATCH
+
+: STEP-ASK ( -- ) DCUR @ STEP-ROW !  0 STEP-SYM !  0 TOK-SYM ! ;
+
+\ The cells row holds above rest, -1 when rest is not part of it or an entry's
+\ cell count is not known here.
+: CELLS-OVER ( n n -- n ) {: row:n rest:n :}
+   row 0 BEGIN over R-RES rest R-RES <> WHILE
+      over R-RES TAG S-PUSH <> IF 2drop -1 EXIT THEN
+      over R-RES P>TYPE TOP-OPEN-TYPE? IF 2drop -1 EXIT THEN
+      over R-RES P>TYPE ROW-TERM-CELLS +  swap R-RES P>REST swap
+   REPEAT nip ;
+
+\ The cells below what a step takes are the same entries after it. A stack
+\ word's row keeps entries it copies, so it takes every one it moves.
+: STEP-TELL ( -- )
+   STEP-SYM @ 0= IF TOK-SYM @ STEP-SYM ! THEN
+   STEP-SYM @ 0= IF TKF TKFU @ >str CHECKER-TOP-SYM drop STEP-SYM ! THEN
+   STEP-SYM @ {: sym:n :}
+   sym CTL-FLAGS-SYM INHSET @ or STEP-FACTS !
+   sym RECOVERY-LIVE STEP-LOST !
+   STEP-ROW @ DCUR @ ROW-COMMON {: rest:n :}
+   STEP-ROW @ ROW-CELLS rest ROW-CELLS - {: took:n :}
+   TOP-XPORT-K took - 0 max {: kept:n :}
+   took kept + STEP-TAKEN !
+   DCUR @ rest CELLS-OVER {: left:n :}
+   left 0 < IF left ELSE left kept + THEN STEP-LEFT ! ;
+
 \ `evaluate` has no row: the text it reads steps itself, one level deeper on
 \ this segment, so the step takes its string and leaves the rest of the row as
 \ it was.
@@ -3483,7 +3522,9 @@ EXPORT CHECKER-REG:TS-PTR
 \ opaque, so no cell can carry it into a body.
 : TOP-TICK-STEP ( -- )
    TOP-BEGIN
-   TKF TKFU @ >str CHECKER-TOP-SYM {: sym:n hit:bool :}
+   TKF TKFU @ >str CHECKER-TOP-SYM
+   dup 0= IF 2drop TKF TKFU @ >str TOP-REJECTED dup 0 <> THEN {: sym:n hit:bool :}
+   sym STEP-SYM !
    hit IF sym HIDDEN-REC? IF TKF TKFU @ >str CALL-UNDEFINED drop EXIT THEN THEN
    hit IF sym DECLARATION-SYM? IF OPAQUE-XT TOP-PUSH EXIT THEN THEN
    FEP-CLEAR
@@ -3678,7 +3719,9 @@ variable TG-GEN    variable TG-TERM-NAME
 : TOP-STEP-LOAD ( [ -- ] n -- )
    {: q live:n :}
    live CHECKER-TOP-LOAD
-   TOK-SPELL-A @ TOK-SPELL-U @ >str [: q TOP-RUN ;] REJECTION:READING ;
+   TOP-ASKED @ IF STEP-ASK THEN
+   TOK-SPELL-A @ TOK-SPELL-U @ >str [: q TOP-RUN ;] REJECTION:READING
+   TOP-ASKED @ IF STEP-TELL THEN ;
 
 : CHECKER-TOP-WORD ( str n -- )
    {: s:str live:n :}

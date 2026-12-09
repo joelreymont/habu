@@ -2,7 +2,8 @@
 \ `--load` and stdin build one source stream, interpreted once, open, through
 \ SOURCE-ROOT:RUN-ROOT; the program file of `hb prog.f` is a loaded file the
 \ loader reads and runs (SOURCE-ROOT:RUN-PROGRAM). MAIN reads the
-\ process's argv and stdin.
+\ process's argv and stdin. `--check` before any of these loads the same program
+\ without running what acts outside the process (src/habu/check-run.f).
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -18,6 +19,9 @@ require src/lib/line-editor.f
 require src/lib/fd.f
 require src/lib/process-reaper.f
 require src/lib/os-limit.f
+require src/lib/at-exit.f
+require src/lib/os-file.f
+require src/habu/check-run.f
 
 package COMMAND-LINE
 
@@ -26,6 +30,11 @@ private
 EXPORT BOOT:data-base
 EXPORT BOOT:xt!
 EXPORT INTERPRETER:REPL
+EXPORT FD:STD!
+EXPORT FD:ERRNO-FAIL
+EXPORT CHECK-RUN:START
+EXPORT CHECK-RUN:FINISH
+EXPORT CHECK-RUN:EXITING
 
 $2D constant DASH
 $23 constant HASH
@@ -39,6 +48,7 @@ ENUM route load plain ;ENUM
 
 : LOAD$ ( -- str ) s" --load" ;
 : SEP$ ( -- str ) s" --" ;
+: CHECK$ ( -- str ) s" --check" ;
 
 \ Argument idx of an argv vector, a NUL-terminated string.
 : ARG ( ^^u8 n -- str )
@@ -51,7 +61,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -201,6 +211,47 @@ CAST: APP-ACTION ( n -- [ -- ] )
       plain OF argv first ARG RUN-FILE ENDOF
    ;MATCH ;
 
+\ ---- --check ---------------------------------------------------------------------
+
+\ Whether the first argument is `--check`, which comes off the vector, so every
+\ reader of it sees the command without it.
+: TAKE-CHECK ( -- bool )
+   ARGC 2 < if false exit then
+   ARGV-BASE 1 ARG CHECK$ STR:= 0= if false exit then
+   ARGV-BASE @  ARGV-BASE 1 ptr-field !
+   ARGV-BASE 1 ptr-field  data-base ARGV-CELL CELL / ptr-field !
+   ARGC 1 - data-base ARGC-CELL + !
+   true ;
+
+\ Standard input and output become the null device; a check's records go to
+\ standard error.
+: TO-NULL ( -- )
+   OS-FILE:NULL-PATH STR:DATA FS:O-RDWR 0 OS-FILE:OPEN {: n:n :}
+   n 0 < if E-PROC-OUTPUT ERRNO-FAIL then
+   n >FD 0 STD!  n >FD 1 STD!
+   n 2 > if n OS-FILE:CLOSE then ;
+
+\ Loads the program q runs as a check. A rejected definition makes the status
+\ the load's, whatever the program did after it.
+: CHECKED ( [ -- ] -- ) {: q :}
+   TO-NULL
+   [: EXITING ;] AT-EXIT:ADD
+   START
+   q catch {: rc:n :}
+   FINISH 0= if rc 0<> if rc throw then exit then
+   rc 0 <  rc 255 >  or if rc ERROR:UNCAUGHT then
+   s" " EXIT-STATUS:REJECTED die ;
+
+: NO-PROGRAM ( -- )
+   s" E-HB-USAGE" REJECTION:OPEN
+   s" no program to check" REJECTION:EMIT-STR
+   USAGE-HELP  EXIT-STATUS:USAGE REJECT ;
+
+: CHECK-ROUTED ( -- )
+   ARGC 1 > if [: ARGV-BASE ARGC RUN ;] CHECKED exit then
+   LINE-EDITOR:TTY? if NO-PROGRAM then
+   STDIN drop  [: 0 TEXT USED @ >str RUN-TEXT ;] CHECKED ;
+
 \ An application's MAIN takes the arguments, then stdin is the source. Off
 \ one, an argument names what runs and stdin is its data; else stdin is source.
 : ROUTED ( -- )
@@ -210,6 +261,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
    APP? if
       [: APP-RUN ;] ERROR:TOP-LEVEL
    else
+      TAKE-CHECK if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
    [: LINE-EDITOR:TTY? if REPL else STDIN RUN-TEXT then ;] ERROR:TOP-LEVEL ;

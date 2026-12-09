@@ -40,6 +40,19 @@ package CHECK
    s live CHECKER-CONSTANT
    CREATED-FACTS ;
 
+\ Gives the constant made last CTL-ACTS, so no word that names it runs, and
+\ answers its symbol.
+: TOP-CONSTANT-ACTS ( -- n )
+   LASTC-LINK-SYM {: sym:n :}
+   sym  sym CTL-FLAGS-SYM CTL-ACTS or  sym CTL-MASKS-SYM NORET-ADD-SYM
+   data-base LASTC-CELL + 0 ptr-field @ NULLABLE:SOME sym RECORD-CONTROL-AT!
+   sym ;
+
+\ The symbol of the word s names when it acts, else 0.
+: NAME-ACTS ( str -- n )
+   CHECKER-FIND-ACTIVE-SYM {: sym:n :}
+   sym CTL-FLAGS-SYM CTL-ACTS and 0= IF 0 ELSE sym THEN ;
+
 \ Judges the engine `drop`, `@` or `!` as a body's (a linear item rejected,
 \ rc 70) and steps the row.
 : TOP-MOVE ( -- n n )

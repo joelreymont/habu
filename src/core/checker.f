@@ -15124,6 +15124,14 @@ private
 
 : MULTI-ERR? ( -- bool ) MULTI-ERR @ 0 <> ;
 
+\ Set while a check asks what each top-level step takes, leaves and may do
+\ (STEP-TELL); such a step also binds a definition the load rejected.
+variable TOP-ASKED
+0 TOP-ASKED !
+\ Under TOP-ASKED, the first word the walked body names that acts, 0 for none.
+variable ACTS-FROM
+0 ACTS-FROM !
+
 public
 : MULTI-ERR-BEGIN ( -- )
    UEND @ RECOVERY-START
@@ -19012,6 +19020,12 @@ variable BODY-WALK      \ a definition body's walk runs (CHECK-SCAN)
    rank RB-NONE = IF s RECOVERY-USED-BIND EXIT THEN
    0 ;
 
+\ The definition of s the load rejected, when a check asks; 0 for none. The
+\ dictionary holds no record of s.
+: TOP-REJECTED ( str -- n ) {: s:str :}
+   TOP-ASKED @ 0=  MULTI-ERR? 0=  or IF 0 EXIT THEN
+   s NULLABLE:NONE RECOVERY-BIND ;
+
 \ Reads a bound record's facts text into the stores the first time a lookup binds
 \ it (CHECK:READ-BOUND, which needs words defined below).
 defer FACTS-READ-XT ( ^n -- nominal )
@@ -19074,7 +19088,7 @@ EXPORT CHECKER-RESOLVE:USED-ONLY?
    THEN
    w HORIZON-FIND {: rec:nullable<n> used:nullable<n> used2:nullable<n> flags:n :}
    flags BIND-SCOPE-SEEDED and BIND-SEEDED !
-   MULTI-ERR? BODY-WALK @ WRITE-WINDOW @ or 0 <> and IF
+   MULTI-ERR?  BODY-WALK @ WRITE-WINDOW @ or  TOP-STEP @ TOP-ASKED @ and or  0 <> and IF
       w rec RECOVERY-BIND {: rsym:n :}
       rsym 0 <> IF rsym 0 EXIT THEN
    THEN
@@ -21604,6 +21618,11 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
 
 : CTL-MASKS ( str -- n n ) {: s:str :}
    s CHECKER-FIND-ACTIVE-SYM CTL-MASKS-SYM ;
+
+\ Under TOP-ASKED, keeps sym as ACTS-FROM when it is the first that acts.
+: ACTS-NOTE ( n -- ) {: sym:n :}
+   TOP-ASKED @ 0=  ACTS-FROM @ 0 <>  or IF EXIT THEN
+   sym CTL-FLAGS-SYM CTL-ACTS and 0 <> IF sym ACTS-FROM ! THEN ;
 
 \ `id INTRINSIC`, at top level right after the source definition of an engine
 \ word, tags it as that engine word, as `immediate` marks the latest word. A
@@ -28056,7 +28075,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
    TKF TKFU @ >str BODY-KEYWORD? IF TKF TKFU @ >str REJECT-UNDEFINED EXIT THEN
    sym TICK-REJECTED? IF EXIT THEN
    \ A token may be executed, so the body may move the root or act as a call does.
-   sym CTL-FLAGS-SYM CTL-ROOTS CTL-ACTS or and INH-ADD
+   sym CTL-FLAGS-SYM CTL-ROOTS CTL-ACTS or and INH-ADD  sym ACTS-NOTE
    FEP-HIT? IF
       FEP@ ER.ACTIVE @ EFF-RECOVERY = IF
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
@@ -29289,7 +29308,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
    0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  0 DEAD-STK-N !  NULL-PTR DEADTA !  0 DEADTU !
-   0 THDEDGES !  0 THREDGES !  0 THSET !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 LOOPED !  0 RECURSED !  0 DUE-N !
+   0 THDEDGES !  0 THREDGES !  0 THSET !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 ACTS-FROM !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !

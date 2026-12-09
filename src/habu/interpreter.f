@@ -32,6 +32,7 @@ require src/habu/t0.f
 require src/habu/escape.f
 require src/core/top-row.f
 require src/core/numeral.f
+require src/habu/check-run.f
 
 package INTERPRETER
 private
@@ -99,6 +100,30 @@ EXPORT CHECK:TOP-LEVEL
 EXPORT CHECK:TOP-TAKE
 EXPORT CHECK:TOP-CONSTANT
 EXPORT CHECK:TOP-MOVE
+EXPORT CHECK:TOP-REJECTED
+EXPORT CHECK:TOP-CONSTANT-ACTS
+EXPORT CHECK:NAME-ACTS
+EXPORT CHECK:STEP-SYM
+EXPORT CHECK:STEP-FACTS
+EXPORT CHECK:STEP-TAKEN
+EXPORT CHECK:STEP-LEFT
+EXPORT CHECK:STEP-LOST
+EXPORT CHECK:CTL-ACTS
+EXPORT CHECK-RUN:ON?
+EXPORT CHECK-RUN:LOOSE?
+EXPORT CHECK-RUN:LOOSEN
+EXPORT CHECK-RUN:CLOSED
+EXPORT CHECK-RUN:FROM+
+EXPORT CHECK-RUN:CAUSE-OF
+EXPORT CHECK-RUN:MARK
+EXPORT CHECK-RUN:MARKED
+EXPORT CHECK-RUN:RAN
+EXPORT CHECK-RUN:VERDICT
+EXPORT CHECK-RUN:MAY-RUN
+EXPORT CHECK-RUN:ITSELF
+EXPORT CHECK-RUN:READS
+EXPORT CHECK-RUN:STOP-UNTOLD
+EXPORT CHECK-RUN:ALONE
 EXPORT CHECK:WFP@
 EXPORT CHECK:USING-AMBIGUOUS-REJECT
 EXPORT CHECK:USING-SHADOW-REJECT
@@ -592,13 +617,93 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 
 \ `drop` runs once per cell; `@` and `!` move a sub-cell pointee at its bytes
 \ and a placed record's cells each at its place.
-: RUN-MOVE ( ^n n -- ) {: rec:^ xt:n :}
-   TOP-MOVE {: w:n places:n :}
-   rec RUN-COUNTED
+: MOVE-CELLS ( n n n -- ) {: xt:n w:n places:n :}
    w 1 =  places 0=  and  xt ['] drop COMP:XT>N =  or if
       w 0 ?do xt execute-floor FLOORED loop exit
    then
    xt ['] @ COMP:XT>N = if w places FETCH-CELLS else w places STORE-CELLS then ;
+
+: RUN-MOVE ( ^n n -- ) {: rec:^ xt:n :}
+   TOP-MOVE {: w:n places:n :}
+   rec RUN-COUNTED
+   xt w places MOVE-CELLS ;
+
+\ ---- a step of a check (src/habu/check-run.f) ----------------------------------
+
+\ Drops the cells the step takes and pushes the zeros it would leave.
+: STAND-IN ( -- )
+   STEP-TAKEN @ 0 ?do ['] drop COMP:XT>N execute-floor FLOORED loop
+   STEP-LEFT @ 0 ?do [: 0 ;] CELL-LITERAL RUN-LITERAL loop ;
+
+\ Skips the step and the tokens it reads, which start at from.
+: SKIP-STEP ( ^u8 n n -- ) {: from:^ cause:n why:n :}
+   cause why STOP-UNTOLD
+   INE-CELL ADDR@ {: ine:^ :}
+   from  READS drop 0 ?do ine BLANKS-END ine WORD-END loop  INP-CELL ADDR!
+   STAND-IN
+   depth STEP-LEFT @ - {: p:n :}
+   p 0 p RAN
+   p STEP-LEFT @ cause MARK
+   cause LOOSEN ;
+
+\ Runs q, the step's word, and answers whether it counts as not run: in LOOSE it
+\ threw and recorded no rejection.
+: FELL ( [ -- ] bool -- bool ) {: q own:bool :}
+   REJECTION:TALLY {: tally:n :}
+   own if q ALONE else q catch then {: rc:n :}
+   rc 0= if false exit then
+   LOOSE?  REJECTION:TALLY tally =  and if true exit then
+   rc throw ;
+
+\ Runs or skips the step the checker just typed, whose word q runs. It began with
+\ had cells and the input at from; own tells a word the program loaded.
+: JUDGED ( [ -- ] ^u8 n bool -- ) {: q from:^ had:n own:bool :}
+   had VERDICT {: cause:n why:n :}
+   why MAY-RUN <> if from cause why SKIP-STEP exit then
+   STEP-SYM @ STEP-FACTS @ {: sym:n facts:n :}
+   STEP-TAKEN @ STEP-LEFT @ {: took:n left:n :}
+   q own FELL {: fell:bool :}
+   fell if
+      sym STEP-SYM !  facts STEP-FACTS !  took STEP-TAKEN !  left STEP-LEFT !
+      from sym ITSELF SKIP-STEP exit
+   then
+   depth {: top:n :}
+   had took -  left 0 max  top RAN ;
+
+\ What the quotations below run: they read no local.
+variable STEP-XT
+variable MOVE-W
+variable MOVE-PLACES
+
+\ `drop` of an unknown cell runs.
+: CHECK-MOVE ( n -- ) {: xt:n :}
+   INP-CELL ADDR@ {: from:^ :}
+   depth {: had:n :}
+   TOP-MOVE {: w:n places:n :}
+   xt ['] drop COMP:XT>N = if
+      xt w places MOVE-CELLS
+      depth {: top:n :}
+      top 0 top RAN exit
+   then
+   xt STEP-XT !  w MOVE-W !  places MOVE-PLACES !
+   [: STEP-XT @ MOVE-W @ MOVE-PLACES @ MOVE-CELLS ;] from had false JUDGED ;
+
+: CHECK-WORD ( n bool -- ) {: xt:n own:bool :}
+   INP-CELL ADDR@ {: from:^ :}
+   depth {: had:n :}
+   TOP-EV-WORD HOOK
+   xt STEP-XT !
+   [: STEP-XT @ execute-floor FLOORED ;] from had own JUDGED ;
+
+: CHECK-REC ( ^n n -- ) {: rec:^ xt:n :}
+   rec RUN-COUNTED
+   xt MOVE-WORD? if xt CHECK-MOVE exit then
+   xt  rec PTR>N XREF-ADDR>INDEX SEAL-NDICT@ >=  CHECK-WORD ;
+
+\ Whether the token names a definition this check rejected, which has no record.
+: LOST? ( -- bool )
+   REC @ NULLABLE:SOME? if false exit then
+   TOKEN$ TOP-REJECTED 0<> ;
 
 \ The xt is read before the hooks run. The engine `drop`, `@` and `!` move a
 \ multi-cell value whole, as in a body; any other word runs once outside a
@@ -606,6 +711,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 : RUN-REC ( ^n -- ) {: rec:^ :}
    rec GATE
    rec XREF-START {: xt:n :}
+   ON? if rec xt CHECK-REC exit then
    xt MOVE-WORD? if rec xt RUN-MOVE exit then
    TOP-EV-WORD HOOK rec RUN-COUNTED
    xt execute-floor FLOORED ;
@@ -617,7 +723,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
          TOKEN$ BODY-KEYWORD? if
             TOKEN$ BODY-ONLY-RECORD  EXIT-STATUS:REJECTED REJECTION:STOP
          else
-            UNDEFINED
+            LOST? if 0 false CHECK-WORD else UNDEFINED then
          then
       ENDOF
       some OF RUN-REC ENDOF
@@ -796,7 +902,6 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
 
 \ A tick runs nothing, so it has no depth gate.
 : TICKED ( -- ^n )
-   s" '" OPERAND
    LOOKUP {: rec:^ :}
    rec XT-GATE
    rec SCOPE-ENTRY-GUARD
@@ -819,8 +924,20 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
    xt ;
 
 \ The hook sees the operand as the token.
-: PUSH-XT ( -- )
+: PUSH-TICK ( -- )
    [: TICKED TICK-OBSERVE TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL ;
+
+\ In a check the token of a word that acts, and 0 for one it rejected, is marked.
+: CHECK-TICK ( -- )
+   SEARCH
+   LOST? if [: 0 TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL else PUSH-TICK then
+   depth {: top:n :}
+   STEP-LOST @ 0<> if top 1 - 1 STEP-SYM @ MARK exit then
+   STEP-FACTS @ CTL-ACTS and 0<> if top 1 - 1 STEP-SYM @ CAUSE-OF MARK then ;
+
+: PUSH-XT ( -- )
+   s" '" OPERAND
+   ON? if CHECK-TICK else PUSH-TICK then ;
 
 : QUOTE-LITERAL? ( -- bool )
    S\" s\q" TOKEN-IS? if PUSH-STR true exit then
@@ -1946,12 +2063,16 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
 \ The occurrence is selected before the preflight, so a preflight that retires
 \ it cannot substitute a reused dictionary slot. With CNT above 0 the immediate
 \ runs with INE at the end of the CNT raw tokens after it, and INP resumes there.
+\ In a check an immediate that acts does not run.
 : DEF-RUN ( ^n n -- ) {: cnt:n :}
    DEF-OCC:SELECT {: slot:n occurrence:n :}
    DEF-PREFLIGHT
    slot occurrence DEF-OCC:RESOLVE {: rec:^ :}
    INE-CELL ADDR@ {: ine:^ :}
    INP-CELL ADDR@  cnt 0 ?do ine BLANKS-END ine WORD-END loop {: end:^ :}
+   ON? if TOKEN$ NAME-ACTS {: sym:n :}
+      sym 0<> if  end INP-CELL ADDR!  sym CAUSE-OF LOOSEN  exit then
+   then
    cnt 0 > if end INE-CELL ADDR! then
    rec PTR>N XREF-ADDR>INDEX RUN+
    rec XREF-START
@@ -2084,7 +2205,8 @@ TRUSTED: DEF-PREFIX-BIND ( -- )
    {: rc:n :}
    rc E-COMP-RECOVERY = if DEF-ABORT exit then
    rc 0<> if rc throw then
-   DEF-CLOSE ;
+   DEF-CLOSE
+   ON? if CLOSED then ;
 
 \ `;`, the one byte, ends the definition and joins no capture.
 : DEF-SEMI? ( -- bool )
@@ -2527,18 +2649,25 @@ DYNAMIC-BUFFER STRING-TEXT u8
 
 \ A constant's record opens as DKIND:VAL, the stamp a mention of it folds to,
 \ after the top item is judged and before the constant takes the top cell.
+\ In a check a constant of an unknown cell acts, so its value is never used.
 variable DEF-VALUE
 
 : DEF-CONSTANT ( -- )
    TOKEN$ {: kw:str :}
    s" constant" OPERAND  s" constant" TOKEN$ REJECTION:NOT-A-NAME
    kw TOKEN$ TOP-TAKE
+   ON? if depth 1 - 1 MARKED else 0 false then {: cause:n marked:bool :}
    DKIND:VAL DEF-START
    [: DEF-VALUE ! ;] CELL-TAKE RUN-LITERAL
    DEF-VALUE @ 0 COMP-BODY:VALUE DEF-FIXED
    DEF-CLOSE
    s" constant" DEF-HOOK
-   DEF-CAPTURED-NAME TOP-CONSTANT ;
+   DEF-CAPTURED-NAME TOP-CONSTANT
+   marked if
+      TOP-CONSTANT-ACTS cause FROM+
+      depth {: top:n :}
+      top 0 top RAN
+   then ;
 
 \ `cast:` and `linear:` have no body or `;`: each completes where its keyword
 \ is read, with a compiler latched, and calls no def hook.
@@ -2759,6 +2888,15 @@ private
 : DEFER-UNSET-XT ( -- n )
    s" defer-unset" BOOT:GLOBAL-WL HANDLE-PROBE XREF-START ;
 
+CAST: UNSET-ACTION ( n -- [ -- ] )
+CAST: UNSET-XT ( [ -- ] -- n )
+
+\ A defer a check makes: in LOOSE the word that installs its action may not have
+\ run, so its call throws without a record and counts as not run.
+: CHECK-UNSET ( -- )
+   LOOSE? if EXIT-STATUS:REJECTED throw then
+   DEFER-UNSET-XT UNSET-ACTION execute ;
+
 \ The cell holds an execution token, so xt! declares it one: a snapshot moves
 \ it with the code region.
 TRUSTED: DEF-XT! ( n n -- ) xt! ;
@@ -2824,7 +2962,7 @@ TRUSTED: DEF-XT! ( n n -- ) xt! ;
 
 \ defer-unset is looked up before DEF-SEED, so its rejection leaves no capture.
 : DEF-DEFER ( -- )
-   DEFER-UNSET-XT {: unset:n :}
+   ON? if ['] CHECK-UNSET UNSET-XT else DEFER-UNSET-XT then {: unset:n :}
    TOKEN$ {: kw:str :}
    DEFER-NAME  kw TOKEN$ REJECTION:NOT-A-NAME
    DEF-SEED
