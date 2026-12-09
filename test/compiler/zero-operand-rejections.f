@@ -4,8 +4,9 @@
 \ its input on every call that returns, through another such word too. The
 \ rejection names the call token, in a body and at top level, and a literal's
 \ value rides through stack words in a body and across top-level steps.
-\ Controls: a literal 0 dividend certifies, and a word that tests the input
-\ first, divides in a branch or is called through a `defer` takes any value.
+\ Controls: a literal 0 dividend certifies, and so does a 0 a quotation known
+\ only by its type may replace; a word that tests the input first, divides in a
+\ branch or is called through a `defer` takes any value.
 \ Cases run through `evaluate-closed`, the path `bin/hb --load` takes; a
 \ rejection is a throw.
 
@@ -49,6 +50,7 @@ public   \ `evaluate-closed` text calls them qualified
 : SAFE/ ( n n -- n ) dup 0= IF 2drop 0 EXIT THEN / ;
 : ?FAIL ( n -- ) dup 0<> IF throw THEN drop ;
 defer DV ( n n -- n )
+: SAME-ROW ( [ R -- R ] -- [ R -- R ] ) ;
 
 private
 
@@ -168,6 +170,12 @@ DV-HALVE
    s" a literal 0 at a defer holding HALVE certifies" T-LABEL
    [: s" : ZDV ( -- n ) 7 0 ZERO-OPERAND-TEST:DV ;" evaluate-closed ;] 0 TTHROWSQ ;
 
+\ The quotation's row variable binds the 0, which it may replace.
+: CASE-ROW-RUN ( -- )
+   s" a literal 0 under a quotation known only by its type certifies" T-LABEL
+   [: s" : ZRR ZERO-OPERAND-TEST:SAME-ROW {: g :} 7 0 g execute / ;" evaluate-closed ;]
+   0 TTHROWSQ ;
+
 public
 
 : RUN ( -- )
@@ -189,6 +197,7 @@ public
    CASE-GUARDED-DIV
    CASE-BRANCH-THROW
    CASE-DEFER
+   CASE-ROW-RUN
    T-REPORT ;
 
 ;package

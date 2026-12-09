@@ -2787,6 +2787,9 @@ PTX-BARRIER-DEFAULT
 : ROW-NORET? ( n -- bool )
    R-RES dup TAG S-PUSH <> IF drop RES-FALSE EXIT THEN
    P>PROOF CP-NORET? ;
+: ROW-TOP-PROOF ( n -- n )
+   R-RES dup TAG S-PUSH <> IF drop 0 EXIT THEN
+   P>PROOF ;
 \ Row n's top cell's CP-QUOT own term, the only term whose throw bit and masks
 \ hold; else its type, which may throw and keeps nothing; 0 with no top cell.
 : ROW-QUOT ( n -- n )
@@ -8336,6 +8339,31 @@ variable XO-USED   variable XO-MK   variable XO-EXTRA   \ a match's marks, known
    keep 1 and 0= IF 0 copy P-PROOF! THEN
    copy ;
 
+\ ROW without proofs, but an input's where ARGS.
+: ROW-RUN-FACTS ( n bool -- n ) {: row:n args:bool :}
+   row R-RES {: node:n :}
+   node TAG S-PUSH <> IF node EXIT THEN
+   node P>REST args RECURSE  node swap P-COPY {: copy:n :}
+   args  node P>PROOF CP-ARG?  and 0= IF 0 copy P-PROOF! THEN
+   copy ;
+
+: ROW-RUN-AT ( n n bool -- n ) {: row:n cut:n args:bool :}
+   row R-RES {: node:n :}
+   node cut = IF node args ROW-RUN-FACTS EXIT THEN
+   node  node P>REST cut args RECURSE  P-COPY ;
+
+\ A quotation known only by a type whose row variable is open (QUOT-TAIL-REACH?)
+\ gives back the cells that variable binds as the same nodes, though it may have
+\ replaced their values. Row POST after a run from row PRE of the cell under
+\ fact PF: from the deepest node both share down the cells keep no fact, but an
+\ input's when the run is of an input, as each caller cuts those by the
+\ quotation it passes (EFF-APPLY).
+: ROW-RUN-CUT ( n n n -- n ) {: pre:n post:n pf:n :}
+   pf CP-QUOT? IF post EXIT THEN
+   pre post ROW-COMMON R-RES {: cut:n :}
+   cut TAG S-PUSH <> IF post EXIT THEN
+   post cut  pf ARG-NOW 0<>  ROW-RUN-AT ;
+
 \ Seeds what the token just walked grew the window by. A grown cell the live
 \ row still runs through was reached by a row variable, so a quotation the
 \ token ran may have changed it: the live row's copy names no input.
@@ -9071,8 +9099,33 @@ variable RK-ACC
 : XEDGES-MASK-INSTALL ( -- ) [: XEDGES-MASK ;] is XEDGES-MASK-XT ;
 XEDGES-MASK-INSTALL
 
+\ A body reaches its window's open tail unless QUOT-APPLY-INST made that tail
+\ for it and, after the unify, no window cell's type names it.
+: QUOT-TAIL-OWN? ( n -- bool ) {: row:n :}
+   row ROW-TAIL {: t:n :}
+   t ISROW 0= IF RES-FALSE EXIT THEN
+   t TAIL-COPY? ;
+
+\ Whether row var r occurs within one of row x's first cnt terms.
+: TERMS-OCC? ( n n n -- bool ) {: r:n x:n cnt:n :}
+   x  cnt 0 ?do
+      R-RES dup TAG S-PUSH <> IF drop RES-FALSE unloop EXIT THEN
+      r over P>TYPE RES-FALSE OCC-WALK IF drop RES-TRUE unloop EXIT THEN
+      P>REST
+   loop
+   drop RES-FALSE ;
+
+\ Runs before CWIN-LIVE, while CWIN-DTERMS and CWIN-RTERMS count the window's
+\ terms: past them the unified rows hold the caller's cells.
+: QUOT-TAIL-REACH? ( n n bool -- bool ) {: q:n row:n own:bool :}
+   row ROW-TAIL {: t:n :}
+   t ISROW t STALE-ROW? or 0= IF RES-FALSE EXIT THEN
+   own 0= IF RES-TRUE EXIT THEN
+   t q Q>DIN CWIN-DTERMS @ TERMS-OCC?  t q Q>RIN CWIN-RTERMS @ TERMS-OCC?  or ;
+
 : RSEXEC
    DCUR @ ROW-NORET? {: noret:bool :}
+   DCUR @ ROW-TOP-PROOF {: runpf:n :}
    DCUR @ {: pre:n :}
    FRESH MK-VAR FRESH MK-ROW {: tv rest :}
    tv rest MK-PUSH {: din:n :}
@@ -9085,12 +9138,14 @@ XEDGES-MASK-INSTALL
    QTT @ TAG T-QUOT = IF
      pre ROW-QUOT {: own:n :}   \ the unify held: pre's top is the cell popped
      QTT @ QUOT-APPLY-INST QTT !
+     QTT @ Q>DIN QUOT-TAIL-OWN? {: dmine:bool :}
      QTT @ INH-CHARGE
      QUOT-WINDOW
      \ Capture explicitness BEFORE UNIFY-CALL: once the quot's fresh vars unify
      \ with the stack they resolve to linears and would look falsely explicit.
      QTT @ RSEXEC-LIN-EXPLICIT? RSEXEC-EXP !
      QTT @ QUOT-STEP-IN {: miss:bool :}
+     QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
      own CWIN-LIVE
      DCUR @ {: window:n :}
      DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
@@ -9105,6 +9160,7 @@ XEDGES-MASK-INSTALL
         QTT @ Q>DOUT DCUR !  QTT @ Q>ROUT RCUR !
         miss IF QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE THEN
         DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
+        dopen IF window DCUR @ runpf ROW-RUN-CUT DCUR ! THEN
         window CWIN-DOUT-TERMS @ CWIN-KEPT @ ARGS-RETURN
         RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
         OK @  RSEXEC-EXP @ 0=  and IF bef rbef LIN-CHECK THEN
@@ -9163,30 +9219,6 @@ XEDGES-MASK-INSTALL
 : ROW-STALE-TOP ( n n n n bool bool -- n )
    {: row:n normal:n cnt:n mask:n exceptional:bool open:bool :}
    row normal cnt 0 mask exceptional open ROW-STALE-FROM ;
-
-\ A body reaches its window's open tail unless QUOT-APPLY-INST made that tail
-\ for it and, after the unify, no window cell's type names it.
-: QUOT-TAIL-OWN? ( n -- bool ) {: row:n :}
-   row ROW-TAIL {: t:n :}
-   t ISROW 0= IF RES-FALSE EXIT THEN
-   t TAIL-COPY? ;
-
-\ Whether row var r occurs within one of row x's first cnt terms.
-: TERMS-OCC? ( n n n -- bool ) {: r:n x:n cnt:n :}
-   x  cnt 0 ?do
-      R-RES dup TAG S-PUSH <> IF drop RES-FALSE unloop EXIT THEN
-      r over P>TYPE RES-FALSE OCC-WALK IF drop RES-TRUE unloop EXIT THEN
-      P>REST
-   loop
-   drop RES-FALSE ;
-
-\ Runs before CWIN-LIVE, while CWIN-DTERMS and CWIN-RTERMS count the window's
-\ terms: past them the unified rows hold the caller's cells.
-: QUOT-TAIL-REACH? ( n n bool -- bool ) {: q:n row:n own:bool :}
-   row ROW-TAIL {: t:n :}
-   t ISROW t STALE-ROW? or 0= IF RES-FALSE EXIT THEN
-   own 0= IF RES-TRUE EXIT THEN
-   t q Q>DIN CWIN-DTERMS @ TERMS-OCC?  t q Q>RIN CWIN-RTERMS @ TERMS-OCC?  or ;
 
 \ The fit as a trial: a meet that fails is taken back with its failure record,
 \ so a body that changes the stack is judged on rows the trial left alone.
@@ -9335,13 +9367,17 @@ XEDGES-MASK-INSTALL
    OK @ borrows and IF STEP-UNDERFLOW! THEN
    tv T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: cleanup:n :}
    cleanup cdead CLEANUP-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
+   cleanup Q>DIN QUOT-TAIL-OWN? 0= {: copen:bool :}
    cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
+   cpre ROW-TOP-PROOF {: cpf:n :}
    cleanup INH-CHARGE
    DCUR @ ROW-NORET? {: bdead:bool :}
    DCUR @ {: bpre:n :}
    RSEXEC
    OK @ 0= IF EXIT THEN
    bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
+   \ an open cleanup's row variable binds the whole row the body leaves
+   copen IF DCUR @ DCUR @ cpf ROW-RUN-CUT DCUR ! THEN
    cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN   \ a cleanup borrows nothing: its own entry row
    cdead IF TOKEN-DEAD! THEN ;
 
@@ -9359,11 +9395,13 @@ XEDGES-MASK-INSTALL
 : RS-C2-INVOKE ( -- )
    STEP-AT-BASE? IF 3 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body, the cleanup and the finish
    DCUR @ ROW-NORET? {: fdead:bool :}
+   DCUR @ ROW-TOP-PROOF {: fpf:n :}
    FRESH MK-VAR FRESH MK-ROW {: finish-term rest :}
    DCUR @ finish-term rest MK-PUSH UNIFY OK @ and OK !
    rest DCUR !
    finish-term T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: finish:n :}
    finish fdead C2-FINISH-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
+   finish Q>DIN QUOT-TAIL-OWN? 0= {: fopen:bool :}
    DCUR @ ROW-NORET? {: cdead:bool :}
    DCUR @ {: cpre:n :}
    FRESH MK-VAR FRESH MK-ROW {: clean-term body-row :}
@@ -9371,13 +9409,18 @@ XEDGES-MASK-INSTALL
    body-row DCUR !
    clean-term T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: cleanup:n :}
    cleanup cdead CLEANUP-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
+   cleanup Q>DIN QUOT-TAIL-OWN? 0= {: copen:bool :}
    cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
+   cpre ROW-TOP-PROOF {: cpf:n :}
    finish INH-CHARGE  cleanup INH-CHARGE
    DCUR @ ROW-NORET? {: bdead:bool :}
    DCUR @ {: bpre:n :}
    RSEXEC
    OK @ 0= IF EXIT THEN
    bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
+   \ an open cleanup's or finish's row variable binds the whole row the body leaves
+   copen IF DCUR @ DCUR @ cpf ROW-RUN-CUT DCUR ! THEN
+   fopen IF DCUR @ DCUR @ fpf ROW-RUN-CUT DCUR ! THEN
    cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN
    cdead IF TOKEN-DEAD! THEN ;
 

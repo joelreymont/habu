@@ -116,6 +116,7 @@ variable CS-TICK2
 : ORDINARY-ZERO ( -- n ) 0 ;
 : ANY-ZERO? ( n -- bool ) drop true ;
 : CS-APPLY ( R [ R -- R ] -- R ) execute ;
+: CS-SAME-ROW ( [ R -- R ] -- [ R -- R ] ) ;
 
 : CS-CODE< ( str -- )
    REJECTION:CAPTURE  true REJECTION:JSON!
@@ -576,6 +577,8 @@ STRUCTURE cspt
    execute E-CS-BOOM throw ;
 : CS-WIDE-KEEP ( n n option<n> [ n option<n> -- option<n> ] -- n n option<n> [ n option<n> -- option<n> ] )
    CS-OPEN-KEEP ;
+: CS-LOCAL-KEEP ( n n option<n> [ n option<n> -- option<n> ] -- n n option<n> [ n option<n> -- option<n> ] )
+   {: q :} q execute E-CS-BOOM throw ;
 : CS-REPL-OPT ( n option<n> -- option<n> ) drop drop 77 OPTION:SOME ;
 : CS-EXP-KEEP ( n bool option<n> -- n bool option<n> ) swap drop 55 swap E-CS-BOOM throw ;
 : CS-OPT-ID ( option<a> -- option<a> ) ;     \ leaves the option's width open
@@ -588,6 +591,9 @@ STRUCTURE cspt
       CS-CODE<  CS-STALE?  CS-CODE-END
    \ ... and the deepest is intact
    s" W2 ( -- n ) 1 2 9 OPTION:SOME ['] CS-REPL-OPT ['] CS-WIDE-KEEP catch drop drop {: o :} drop 1+"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ ... and so it is where the callee runs its input from a local
+   s" W5 ( -- n ) 1 2 9 OPTION:SOME ['] CS-REPL-OPT ['] CS-LOCAL-KEEP catch drop drop {: o :} drop 1+"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ the window holds the option as one open cell: the bool is stale ...
    s" W3 ( -- n ) 1 false 9 OPTION:SOME [: CS-OPT-ID CS-EXP-KEEP ;] catch drop {: o :} IF 1 ELSE 0 THEN nip"
@@ -621,6 +627,7 @@ STRUCTURE cspt
 \ that may be linear, which a throw would lose.
 : CS-SPEND ( CATCH-STALE-TEST:cslease -- n ) CS-UNLEASE WMAYBEN ;
 TYPED-VARIABLE CS-KEEP [ -- ]
+: CS-KEEP-RUN ( [ -- ] -- [ -- ] ) CS-KEEP @ execute ;
 
 : CS-SECTION-RESHAPE ( -- )
    s" a catch that changes the stack" T-LABEL
@@ -721,6 +728,18 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
       s\" \"code\":\"E-DIV-ZERO\"" CS-CODE?  s\" \"token\":\"/\"" CS-CODE?  CS-CODE-END
    s" T20 ( -- n ) [: 5 throw ;] [: ;] CS-APPLY execute 0" CS-CODE<
       s\" \"code\":\"E-DEAD-CODE\"" CS-CODE?  CS-CODE-END
+   \ a quotation known only by its type, run or run as a finally's body or
+   \ cleanup, may replace the literal under it that its row variable binds
+   s" T21 CS-SAME-ROW {: g :} [: ;] g execute {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T22 CS-SAME-ROW {: g :} [: ;] g [: ;] finally {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T23 CS-SAME-ROW {: g :} [: ;] [: ;] g finally {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ typed storage cannot hold a quotation that names a row, so one read from it
+   \ leaves the cells under its window to the caller
+   s" T24 ( -- n ) [: ;] CS-KEEP-RUN {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
    \ the cell read and the parameter are terms of the declared xt type, which
    \ may throw, so the cell each catch keeps is stale
    s" T9 ( ^u8 -- n ) ['] WREPL CS-XT ! CS-XT @ catch {: v code:n :} v c@"
