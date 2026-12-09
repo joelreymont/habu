@@ -627,9 +627,9 @@ multi-cell type rationale is `docs/design.md` "Types".
   `BUFFER b N` field's accessor answers its bytes as a span,
   `( ^point -- SPAN:span<u8> )` of N bytes
   (`docs/design.md` "Families and layout policies" gives the layout
-  policies). A `FIELD` of `u8`, `char`, `u16` or `u32` takes 1, 1, 2 or 4
-  bytes at that alignment, every other field whole cells, and the record
-  ends at a whole cell; `BYTES`, `CELLS`, `AT` and `[type]` give that
+  policies). A `FIELD` of `u8`, `char`, `bool`, `u16` or `u32` takes 1, 1,
+  1, 2 or 4 bytes at that alignment, every other field whole cells, and the
+  record ends at a whole cell; `BYTES`, `CELLS`, `AT` and `[type]` give that
   storage size. `@` and `!` of a whole record move each field at its place.
   `DERIVE init` rejects a record with such a field. A call of a field
   accessor or `AT` on a known instance uses that instance's layout. On an
@@ -1641,8 +1641,9 @@ A **byte view** re-reads a pointer as bytes: `: NAME ( ^a -- ^u8 ) ;`
 certifies, because the input pointee stays generalized. `BYTE-VIEW` takes a
 pointer to any stored type, a closed record or family included. A `^u8` uses
 `c@`/`c!`; cell `@`/`!` on it is rejected. `@` and `!` through a `^u16`,
-`^u32` or `^char` move its bytes, a fetch zero-extending; the global
-`w@`/`w!` and `l@`/`l!` stay.
+`^u32`, `^char` or `^bool` move its bytes, a fetch zero-extending, a bool's
+answering `true` for any byte but 0 and its store writing `$FF` for `true`, so
+a C `_Bool` field is declared `u8`; the global `w@`/`w!` and `l@`/`l!` stay.
 
 A pointee is **invariant**: widening never applies inside a `^`, so
 `^u8` never satisfies `^cell` or `^u32`, at any depth. A byte pointer
@@ -1982,8 +1983,8 @@ defined again binds its earlier text against every later record too.
   builds verify the body against the declared effect and make rejection fatal.
   Tests for bad programs assert build rejection, not runtime failure.
 - **Typed booleans are `bool`**: produce them with `true`, `false` or a
-  comparison; never store a raw `0`/`-1` in a `^bool` cell or compare bools
-  with `=` (`bool bool` is rejected).
+  comparison; never store a raw `0`/`-1` in a `^bool` cell, whose `!` writes
+  one byte, or compare bools with `=` (`bool bool` is rejected).
 - **A quotation reads its word's locals while the word runs.** `[: … ;]` may
   read the locals of the word it is written in, nested quotations included, so
   a `catch`, `finally` or locked body finds its object without a global:
@@ -2500,9 +2501,11 @@ runtime or analysis layer.
   dictionary storage: a fixed count in `TYPED-VARIABLE` or `TYPED-BUFFER`, a
   count a load sets in `DEFER-LAYOUT-BUFFER`. With `u8`, `index NAME` is `( n -- ^u8 )` at byte
   `index`, read and written with `c@`/`c!`, never cell `@`; with `char` it is
-  `( n -- ^char )` at byte `index`; with `u16` or `u32` it is `( n -- ^u16 )`
-  or `( n -- ^u32 )` at byte `index` times 2 or 4. `@` and `!` through a
-  `^char`, `^u16` or `^u32` element move its bytes, a fetch zero-extending.
+  `( n -- ^char )` and with `bool` `( n -- ^bool )` at byte `index`; with
+  `u16` or `u32` it is `( n -- ^u16 )` or `( n -- ^u32 )` at byte `index`
+  times 2 or 4. `@` and `!` through a `^char`, `^bool`, `^u16` or `^u32`
+  element move its bytes, a fetch zero-extending, a bool's answering `true`
+  for any byte but 0.
   `count NAME-RESERVE` counts
   elements, and the capacity is the request's bytes rounded up to a cell.
 - **`DEFER-LAYOUT-BUFFER NAME Type` for a table a load sizes**: `index NAME` is
@@ -2794,9 +2797,10 @@ sections above.
   and takes any sum.
 - **Fixed `TYPED-BUFFER` elements occupy whole cells.** `2 TYPED-BUFFER TB
   u8` is rejected `E-BAD-STORAGE`. Use `n BUFFER: B` for fixed bytes, yielding
-  `( -- ^u8 )`. `DYNAMIC-BUFFER` and `ARENA` store `u8`, `u16`, `u32` and
-  `char` (one byte): `c@`/`c!` move a `u8`, and `@`/`!` move a `u16`, `u32`
-  or `char` at its width, a fetch zero-extending. `create … allot`, `BUFFER:` and `TYPED-BUFFER`
+  `( -- ^u8 )`. `DYNAMIC-BUFFER` and `ARENA` store `u8`, `u16`, `u32`,
+  `char` and `bool` (one byte each): `c@`/`c!` move a `u8`, and `@`/`!` move
+  a `u16`, `u32`, `char` or `bool` at its width, a fetch zero-extending and a
+  bool's answering `true` for any byte but 0. `create … allot`, `BUFFER:` and `TYPED-BUFFER`
   allocate zeroed, cell-aligned storage; `allot`, `c,` and `,` do not realign
   following storage (see **Habu Native Tooling Gotchas**).
 - **A fixed buffer's count may be a literal, `( -- n )` word or expression.**

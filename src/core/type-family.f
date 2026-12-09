@@ -4578,7 +4578,7 @@ TFAM-MEMBERS-INSTALL
          fam TFAM-FLD-START@ i + {: id:n :}
          term id FIELD-PLACE {: at:n bytes:n :}
          id PF-FLAGS@ PF-FLAG-BUFFER = IF
-            id PF-CELLS@ 0 ?do off at + i CELL * + CELL WF-PLACE+ loop
+            id PF-CELLS@ 0 ?do off at + i CELL * + CELL RES-FALSE WF-PLACE+ loop
          ELSE
             term id PF-SCH@ SCHEMA-ROOT@ TFC-ASK SCHEMA-TERM-FOR
             off at +  bytes  RECURSE
@@ -4587,8 +4587,8 @@ TFAM-MEMBERS-INSTALL
       EXIT
    THEN
    term T-WIDTH {: w:n :}
-   w 1 = IF off size WF-PLACE+ EXIT THEN
-   w 0 ?do off i CELL * + CELL WF-PLACE+ loop ;
+   w 1 = IF off size term CC-BOOL MK-CON = WF-PLACE+ EXIT THEN
+   w 0 ?do off i CELL * + CELL RES-FALSE WF-PLACE+ loop ;
 
 \ The places column of a value of the resolved term in its storage, 0 when
 \ each stack cell lies at its own cell, which files nothing.

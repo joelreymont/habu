@@ -632,13 +632,17 @@ variable MOVE-AT
 : PUSH-MOVE-AT ( -- )
    [: MOVE-AT @ ;] CELL-LITERAL RUN-LITERAL ;
 
-\ The engine's fetch and store of 2 or 4 bytes, run as the program's words.
+\ The engine's fetch and store of a sub-cell place, run as the program's words.
 CAST: BYTES-FETCH ( [ ^u8 -- n ] -- n )
 CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 
-\ The engine's move of bytes for `@` or `!`; a fetch zero-extends.
-: NARROW-XT ( n n -- n ) {: xt:n bytes:n :}
+: BOOL-BYTE@ ( ^u8 -- n ) c@ 0<> bool>n ;
+
+\ The engine's move of bytes for `@` or `!`; a fetch zero-extends, a bool's
+\ answers its flag.
+: NARROW-XT ( n n bool -- n ) {: xt:n bytes:n flag:bool :}
    xt ['] @ COMP:XT>N = if
+      flag if ['] BOOL-BYTE@ BYTES-FETCH exit then
       bytes 1 = if ['] c@ COMP:XT>N exit then
       bytes 2 = if ['] LE:u16@ BYTES-FETCH exit then
       ['] LE:u32@ BYTES-FETCH exit
@@ -647,20 +651,20 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    bytes 2 = if ['] LE:u16! BYTES-STORE exit then
    ['] LE:u32! BYTES-STORE ;
 
-\ Cell i's byte offset and byte width in the value's storage: its place in the
-\ places column, or with none the whole cell i cells on.
-: MOVE-PLACE ( n n -- n n ) {: places:n i:n :}
-   places 0= if i cells  1 cells exit then
+\ Cell i's byte offset, byte width and bool flag in the value's storage: its
+\ place in the places column, or with none the whole cell i cells on.
+: MOVE-PLACE ( n n -- n n bool ) {: places:n i:n :}
+   places 0= if i cells  1 cells  false exit then
    places 1 - i + WFP@ {: r:^ :}
-   r @  r 1 cells + @ ;
+   r @  r 1 cells + @  r 2 cells + @ 0<> ;
 
 \ The engine `@` or `!` over cell i at its place from the base address, a
 \ sub-cell place through the move of its bytes.
 : MOVE-CELL ( n n n n -- ) {: xt:n base:n places:n i:n :}
-   places i MOVE-PLACE {: off:n bytes:n :}
+   places i MOVE-PLACE {: off:n bytes:n flag:bool :}
    base off + MOVE-AT !
    PUSH-MOVE-AT
-   bytes 1 cells = if xt else xt bytes NARROW-XT then execute-floor FLOORED ;
+   bytes 1 cells = if xt else xt bytes flag NARROW-XT then execute-floor FLOORED ;
 
 \ The engine `@` over a value of w cells fetches each cell from its place,
 \ cell 0 deepest, as a body's fetch leaves them.

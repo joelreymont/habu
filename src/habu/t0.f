@@ -869,10 +869,11 @@ DYNAMIC-BUFFER MEASURE-CELLS n
 DYNAMIC-BUFFER MEASURE-FAM n         \ the family or class the checker filed
 DYNAMIC-BUFFER MEASURE-PLACES n      \ the first of its cells' places, -1 for none
 variable MEASURES
-\ A place: where a cell of a memory operand moves, its byte offset in the
-\ pointee and its width in bytes. Cell i of an operand with none is at i x CELL.
+\ A place: a memory operand's cell by byte offset, width and whether it is a bool
+\ (its byte reads as a flag). Cell i of an operand with none is at i x CELL.
 DYNAMIC-BUFFER PLACE-OFF n
 DYNAMIC-BUFFER PLACE-BYTES n
+DYNAMIC-BUFFER PLACE-FLAG bool
 variable PLACES
 DYNAMIC-BUFFER BIND-WIDTHS n
 DYNAMIC-BUFFER BIND-CLASS n          \ beside BIND-WIDTHS: the bind's class
@@ -894,10 +895,11 @@ variable HEAD-BINDS                  \ the binds of the scan at the text's start
    MEASURE-OF {: m:n :}
    m 0< if -1 else m MEASURE-PLACES @ then ;
 
-\ Cell i of an operand whose first place is p: its byte offset and width.
-: CELL-PLACE ( n n -- n width ) {: p:n i:n :}
-   p 0< if i cells CELL-W exit then
-   p i + PLACE-OFF @  p i + PLACE-BYTES @ >WIDTH ;
+\ Cell i of an operand whose first place is p: its byte offset, width and
+\ whether it is a bool.
+: CELL-PLACE ( n n -- n width bool ) {: p:n i:n :}
+   p 0< if i cells CELL-W false exit then
+   p i + PLACE-OFF @  p i + PLACE-BYTES @ >WIDTH  p i + PLACE-FLAG @ ;
 
 \ The family filed for the operand, -1 for none.
 : OPERAND-FAM ( n n -- n ) {: at:n pos:n :}
@@ -1701,19 +1703,27 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 
 : PUSH-BASE ( -- ) ROOM false ALLOC {: r:vreg :}  r EMIT-BASE  r PUSH-REG ;
 
+\ A bool's fetched byte as the flag step 87 makes of it; the compare may pend.
+: BOOL-FLAG ( -- ) [: 0<> bool>n ;] CC-NE CMP0 ;
+
+\ A bool's fetched byte as a flag on the stack, never a pending compare.
+: BOOL-VALUE ( -- ) 1 ENSURE  TOP MAT  TOP REMOVE  0 CC-NE PUSH-FLAG-LIT ;
+
+\ A whole record's cells are fetched above its address, which is still on the
+\ stack: a bool among them is a value, not a compare a branch takes.
 : DO-FETCH ( ^u8 -- ) {: a:^ :}
    a CELLS0 {: w:n :}  0 WP @ {: p:n :}
    w 1 < if E-T0-BUNDLE throw then
-   w 1 = if p 0 CELL-PLACE swap ADDR+ a FLOAT-CELL? FETCH exit then
-   w 0 ?do i DEEP  p i CELL-PLACE swap ADDR+ false FETCH loop
+   w 1 = if p 0 CELL-PLACE rot ADDR+ swap a FLOAT-CELL? FETCH if BOOL-FLAG then exit then
+   w 0 ?do i DEEP  p i CELL-PLACE rot ADDR+ swap false FETCH if BOOL-VALUE then loop
    w 1 NIP-CELLS ;
 
 : DO-STORE ( ^u8 -- ) {: a:^ :}
    a CELLS0 {: w:n :}  0 WP @ {: p:n :}
    w 1 < if E-T0-BUNDLE throw then
-   w 1 = if p 0 CELL-PLACE swap ADDR+ STORE exit then
+   w 1 = if p 0 CELL-PLACE drop swap ADDR+ STORE exit then
    w 0 ?do
-      w i - DEEP  1 DEEP  p i CELL-PLACE swap ADDR+
+      w i - DEEP  1 DEEP  p i CELL-PLACE drop swap ADDR+
       STORE
    loop
    0 w 1+ NIP-CELLS ;
@@ -2616,8 +2626,14 @@ DYNAMIC-BUFFER GIVEN-VAL n
    p PLACE-OFF @ 0<> if -1 exit then
    code p PLACE-BYTES @ WIDTH-CODE ;
 
+\ Whether the one-cell `@` or `!` at text offset at moves a bool.
+: PLACED-FLAG? ( n -- bool ) {: at:n :}
+   at 0 OPERAND-PLACES {: p:n :}
+   p 0< if false exit then
+   p PLACE-FLAG @ ;
+
 \ Operation code at text offset at, just lowered. A comparison of literal steps
-\ lowered to a constant, which takes their place.
+\ lowered to a constant. A bool's `@` is its byte's fetch, then the flag step.
 : OP+ ( n n -- ) {: code:n at:n :}
    RECORDER @ LOST = if exit then
    code CAST-OP? if exit then
@@ -2629,7 +2645,8 @@ DYNAMIC-BUFFER GIVEN-VAL n
    code 5 = code 6 = or if code at PLACED-CODE else code then {: c:n :}
    c 0< if LOSE exit then
    c 5 = if at FETCH-STEP+ exit then
-   c 0 STEP+ ;
+   c 0 STEP+
+   code 5 =  at PLACED-FLAG? and if 87 0 STEP+ then ;
 
 \ A K-LOCAL-DECL token of bind sequence seq at text offset at, after DECLARE: a
 \ one-cell local takes the number after the steps' binds so far and its
@@ -3202,14 +3219,14 @@ variable SCAN-LO                     \ the ordinal of its first token
    then
    k 0= if at NAME-A !  ru NAME-U ! then ;
 
-\ Fact's w places, appended to PLACE-OFF and PLACE-BYTES: the first's index,
-\ -1 when the fact files none.
+\ Fact's w places, appended to PLACE-OFF, PLACE-BYTES and PLACE-FLAG: the
+\ first's index, -1 when the fact files none.
 : KEEP-PLACES ( n n -- n ) {: fact:n w:n :}
-   fact 0 WF-PLACE@ nip 0= if -1 exit then
+   fact 0 WF-PLACE@ drop nip 0= if -1 exit then
    PLACES @ {: p:n :}
-   p w + PLACE-OFF-RESERVE  p w + PLACE-BYTES-RESERVE
+   p w + PLACE-OFF-RESERVE  p w + PLACE-BYTES-RESERVE  p w + PLACE-FLAG-RESERVE
    w 0 ?do
-      fact i WF-PLACE@  p i + PLACE-BYTES !  p i + PLACE-OFF !
+      fact i WF-PLACE@  p i + PLACE-FLAG !  p i + PLACE-BYTES !  p i + PLACE-OFF !
    loop
    p w + PLACES !
    p ;

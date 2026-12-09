@@ -2075,6 +2075,9 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : C ( ^u32 -- u32 ) G ;"
    s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u32` takes 4 bytes"
    NARROW-REJECTED
+   s" : C ( ^bool -- bool ) G ;"
+   s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `bool` takes 1 byte"
+   NARROW-REJECTED
    s" : C ( ^char -- char ) G ;"
    s" `t` in `G`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `char` takes 1 byte"
    NARROW-REJECTED
@@ -2091,6 +2094,9 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    NARROW-REJECTED
    s" : R ( ^u32 [ ^u32 -- u32 ] -- u32 ) execute ; : B ( ^u32 -- u32 ) [: @ ;] R ;"
    s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `u32` takes 4 bytes"
+   NARROW-REJECTED
+   s" : R ( ^bool [ ^bool -- bool ] -- bool ) execute ; : B ( ^bool -- bool ) [: @ ;] R ;"
+   s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `bool` takes 1 byte"
    NARROW-REJECTED
    s" : R ( ^char [ ^char -- char ] -- char ) execute ; : B ( ^char -- char ) [: @ ;] R ;"
    s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `char` takes 1 byte"
@@ -2112,6 +2118,10 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : C ( ^u32 -- u32 ) atomic@ ;"
    s" `atomic@` moves a whole cell at a time; `u32` takes 4 bytes"
    NARROW-REJECTED
+   s" : C ( ^bool -- bool ) atomic@ ;"
+   s" `atomic@` moves a whole cell at a time; `bool` takes 1 byte"
+   NARROW-REJECTED
+   0 s" help" s" give `atomic@` a pointer to a cell-wide type, as `^n`, in place of `^bool`" FIELD=
    s" : C ( u16 ^u16 -- ) atomic! ;"
    s" `atomic!` moves a whole cell at a time; `u16` takes 2 bytes"
    NARROW-REJECTED

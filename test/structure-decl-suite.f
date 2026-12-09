@@ -1885,6 +1885,9 @@ s" STRUCTURE sdninit DERIVE init FIELD p n FIELD a u32 ;STRUCTURE" TEST-EVAL:RC 
 s\" error[E-BAD-DECLARATION]: bad structure declaration `sdninit`\n" DECL-DIAG:HAS? TTRUE
 s" sdninit" s" derive init requires every field to fill whole cells, and field `a` is `u32`, 4 bytes" DECL-DIAG:CAUSE? TTRUE
 s\"   = help: give that field a cell-wide type, or drop `init` from `DERIVE`\n" DECL-DIAG:HAS? TTRUE
+DECL-DIAG:PROSE
+s" STRUCTURE sdbinit1 DERIVE init FIELD p n FIELD f bool ;STRUCTURE" TEST-EVAL:RC 70 T=
+s" sdbinit1" s" derive init requires every field to fill whole cells, and field `f` is `bool`, 1 byte" DECL-DIAG:CAUSE? TTRUE
 
 \ `buffer` is a clause keyword, so it names no family and no field.
 DECL-DIAG:PROSE
@@ -1965,6 +1968,81 @@ SDOUT-FILL SDOUT-MOVE
 1 SDOUT-FIELDS $55667788 T= $11223344 T= 7 T= $1234 T=
 2 SDOUT-FIELDS $AA T= $99 T= 9 T= $5678 T=
 SDOUT-MV-RELEASE
+
+\ 21. A bool takes one byte: a FIELD of it lies at its own byte, `[type] bool`
+\     is 1, and a TYPED-BUFFER element of it keeps its cell. `!` writes the
+\     byte and `@` answers true for any byte but 0, so a 1 reads as -1.
+STRUCTURE sdbo DERIVE addr FIELD s ^n FIELD d n FIELD p bool FIELD q bool FIELD r u32 ;STRUCTURE
+SDBO:BYTES 24 T=
+1 TYPED-BUFFER SDBO-BUF sdbo
+: SDBO-OFF ( ^u8 -- n ) PTR>N 0 SDBO-BUF PTR>N - ;
+0 SDBO-BUF SDBO:P byte-view SDBO-OFF 16 T=
+0 SDBO-BUF SDBO:Q byte-view SDBO-OFF 17 T=
+0 SDBO-BUF SDBO:R byte-view SDBO-OFF 20 T=
+STRUCTURE sdbb DERIVE addr FIELD a bool FIELD b bool ;STRUCTURE
+SDBB:BYTES 8 T=
+: SDBOOL-TYPE ( -- n ) [type] bool width>n ;
+SDBOOL-TYPE 1 T=
+2 TYPED-BUFFER SDTB-BUF bool
+: SDTB-STRIDE ( -- n ) 1 SDTB-BUF NULL-PTR -  0 SDTB-BUF NULL-PTR -  - ;
+SDTB-STRIDE 8 T=
+\ A field accessor in a compiled word, an inlined accessor word and the
+\ top-level interpreter each move true and false.
+: SDBO-FLAGS ( -- n n )
+   true 0 SDBO-BUF SDBO:P !  false 0 SDBO-BUF SDBO:Q !
+   0 SDBO-BUF SDBO:P @ bool>n  0 SDBO-BUF SDBO:Q @ bool>n ;
+SDBO-FLAGS 0 T= -1 T=
+: SDBO-P@ ( ^sdbo -- bool ) SDBO:P @ ;
+: SDBO-P! ( bool ^sdbo -- ) SDBO:P ! ;
+: SDBO-INLINED ( -- n n )
+   false 0 SDBO-BUF SDBO-P!  0 SDBO-BUF SDBO-P@ bool>n
+   true 0 SDBO-BUF SDBO-P!  0 SDBO-BUF SDBO-P@ bool>n ;
+SDBO-INLINED -1 T= 0 T=
+false 0 SDBO-BUF SDBO:P !  true 0 SDBO-BUF SDBO:Q !
+0 SDBO-BUF SDBO:P @ bool>n 0 T=
+0 SDBO-BUF SDBO:Q @ bool>n -1 T=
+\ A whole sdbo moves its bools at their bytes, compiled and at top level.
+DYNAMIC-BUFFER SDBO-MV sdbo
+3 SDBO-MV-RESERVE
+: SDBO-FILL ( -- )
+   7 0 SDBO-MV SDBO:D !  true 0 SDBO-MV SDBO:P !  false 0 SDBO-MV SDBO:Q !
+   $11223344 0 SDBO-MV SDBO:R ! ;
+: SDBO-MOVE ( -- ) 0 SDBO-MV @  1 SDBO-MV ! ;
+: SDBO-FIELDS ( n -- n n n n ) {: k:n :}
+   k SDBO-MV SDBO:D @  k SDBO-MV SDBO:P @ bool>n
+   k SDBO-MV SDBO:Q @ bool>n  k SDBO-MV SDBO:R @ ;
+SDBO-FILL SDBO-MOVE
+1 SDBO-FIELDS $11223344 T= 0 T= -1 T= 7 T=
+0 SDBO-MV @  2 SDBO-MV !
+2 SDBO-FIELDS $11223344 T= 0 T= -1 T= 7 T=
+SDBO-MV-RELEASE
+\ A store into a bool between two u8 fields leaves both.
+STRUCTURE sdbu DERIVE addr FIELD a u8 FIELD f bool FIELD b u8 ;STRUCTURE
+2 TYPED-BUFFER SDBU-BUF sdbu
+: SDBU-SET ( bool -- n n n ) {: v:bool :}
+   $AB 0 SDBU-BUF SDBU:A c!  $CD 0 SDBU-BUF SDBU:B c!  v 0 SDBU-BUF SDBU:F !
+   0 SDBU-BUF SDBU:A c@  0 SDBU-BUF SDBU:F @ bool>n  0 SDBU-BUF SDBU:B c@ ;
+true SDBU-SET $CD T= -1 T= $AB T=
+false SDBU-SET $CD T= 0 T= $AB T=
+\ `true xor` answers 0 only for a fetched -1, never a 1 or 255, so each fetch
+\ below reads a byte of 1 as -1; a whole record's copy then writes it as $FF.
+: SDBU-F ( -- bool ) 0 SDBU-BUF SDBU:F @ true xor ;
+: SDBU-F@ ( ^sdbu -- bool ) SDBU:F @ ;
+: SDBU-INLINED ( -- bool ) 0 SDBU-BUF SDBU-F@ true xor ;
+: SDBU-WHOLE ( -- bool ) 0 SDBU-BUF @ SDBU:UNMAKE drop nip true xor ;
+: SDBU-COPY ( -- ) 0 SDBU-BUF @  1 SDBU-BUF ! ;
+1 0 SDBU-BUF SDBU:F byte-view c!
+SDBU-F bool>n 0 T=
+SDBU-INLINED bool>n 0 T=
+0 SDBU-BUF SDBU:F @ true xor bool>n 0 T=
+SDBU-WHOLE bool>n 0 T=
+0 SDBU-BUF @ SDBU:UNMAKE drop nip true xor bool>n 0 T=
+SDBU-COPY  1 SDBU-BUF SDBU:F byte-view c@ $FF T=
+\ A whole-cell move through `^bool` would overrun its byte: `atomic@` and a
+\ generic word that moves a cell are rejected.
+s" SDBR1 ( ^bool -- bool ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=
+: SDB-GET ( ^a -- a ) @ ;
+s" SDBR2 ( ^bool -- bool ) SDB-GET" CHECK-QUIET-CANDIDATE! 0 T=
 
 \ MAKE takes one item per FIELD and one per buffer cell, and its effect holds
 \ EFFECT-DEPTH-MAX at most: the clause that passes it is rejected.

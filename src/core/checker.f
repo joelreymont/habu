@@ -5637,6 +5637,7 @@ variable XT-DECL
    t PAY {: c:n :}
    c CC-U8 = IF 1 EXIT THEN
    c CC-CHAR = IF 1 EXIT THEN
+   c CC-BOOL = IF 1 EXIT THEN
    c CC-U16 = IF 2 EXIT THEN
    c CC-U32 = IF 4 EXIT THEN
    0 ;
@@ -7526,7 +7527,7 @@ private
 117 constant MD-TYPE-SCOPE   \ it is open in a scope
 118 constant MD-TYPE-MEMBER  \ a member it holds by value names a variable other than its first outside a pointer
 120 constant MD-DOES-ENTRY   \ a does> clause may run the stated entry, so a word it creates may run it at build time
-125 constant MD-WHOLE-CELL   \ `atomic@`, `atomic-cas` or a one-cell store met a pointee of u16, u32 or char (WHOLE-CELL-REJECT)
+125 constant MD-WHOLE-CELL   \ `atomic@`, `atomic-cas` or a one-cell store met a sub-cell pointee (WHOLE-CELL-REJECT)
 48 constant MD-LOOP-DEPTH    \ a loop's back edge or leave holds another data depth than its start (CF-CARRIED=)
 49 constant MD-LOOP-RDEPTH   \ a loop's back edge or leave holds another return depth than its start (CF-CARRIED=)
 50 constant MD-LOOP-CARRIED  \ a loop's back edge or leave carries a cell whose lineage differs or whose proof does not carry the entry's (CP-CARRIES?), at the same depths (CF-CARRIED=)
@@ -12354,10 +12355,11 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    ROW-FREE? 0= IF 0 0 RES-FALSE EXIT THEN
    LBI-T @ PARAM>FAM  LBI-T @ STORED-CELLS  RES-TRUE ;
 
-\ A con a fixed definer stores directly: any but a sub-cell one, whose bytes do
-\ not fill the cells the definer counts.
+\ A con a fixed definer stores a cell each: any but a sub-cell one, and a bool,
+\ at byte 0 of its cell.
 : STORAGE-STRUCT-CON? ( n -- bool ) {: t:n :}
-   t TAG T-CON =  t STORAGE-BYTE-W 0=  and ;
+   t TAG T-CON =
+   t STORAGE-BYTE-W 0=  t CC-BOOL MK-CON =  or  and ;
 \ A layout pointee's variable argument passes when NLINEAR restricts it.
 : STORAGE-PTR-POINTEE-OK? ( n -- bool ) {: t:n :}
    t NOM-SCALAR? IF RES-TRUE EXIT THEN
@@ -23316,8 +23318,9 @@ $30 constant WF-REC
 : WF.W ( ^a -- ^a ) WF.W-OFF + ;
 : WF.TERM ( ^a -- ^a ) WF.TERM-OFF + ;
 : WF.PLACES ( ^a -- ^a ) WF.PLACES-OFF + ;
-\ A place: a cell's byte offset in the pointee, then its width in bytes.
-$10 constant WFP-REC
+\ A place: a cell's byte offset in the pointee, its width in bytes, then
+\ whether the cell is a bool, whose byte a fetch reads as 0<>.
+$18 constant WFP-REC
 $10 constant WFP-INIT
 
 
@@ -23364,28 +23367,29 @@ TABLE-BASE WFPS-P     variable WFP-CAP   variable WFP-N   \ the places
 : WFP@ ( n -- ^n ) WFP-REC * WFPS-P @ + ;
 
 \ Files the next place of the fact being built.
-: WF-PLACE+ ( n n -- ) {: off:n bytes:n :}
+: WF-PLACE+ ( n n bool -- ) {: off:n bytes:n flag:bool :}
    WFP-N @ 1 + WFP-ENSURE
    WFP-N @ WFP@ {: r:^ :}
-   off r !  bytes r CELL + !
+   off r !  bytes r CELL + !  flag bool>n r 2 CELL * + !
    WFP-N @ 1 + WFP-N ! ;
 
 \ Files one place of bytes at offset 0, a sub-cell pointee's, and answers its
 \ places column.
-: WF-SUBCELL-PLACE ( n -- n ) {: bytes:n :}
-   WFP-N @ 1 +  0 bytes WF-PLACE+ ;
+: WF-SUBCELL-PLACE ( n bool -- n ) {: bytes:n flag:bool :}
+   WFP-N @ 1 +  0 bytes flag WF-PLACE+ ;
 
-\ Cell j's place in fact i: its byte offset and byte width, width 0 when the
-\ fact files no places.
-: WF-PLACE@ ( n n -- n n ) {: i:n j:n :}
+\ Cell j's place in fact i: its byte offset, byte width and bool flag, width 0
+\ when the fact files no places.
+: WF-PLACE@ ( n n -- n n bool ) {: i:n j:n :}
    i WF-ENTRY@ WF.PLACES @ {: p:n :}
-   p 0= IF 0 0 EXIT THEN
+   p 0= IF 0 0 RES-FALSE EXIT THEN
    p 1 - j + WFP@ {: r:^ :}
-   r @  r CELL + @ ;
+   r @  r CELL + @  r 2 CELL * + @ 0<> ;
 
 : WFP= ( n n -- bool ) {: a:n b:n :}
    a WFP@ @  b WFP@ @ =
-   a WFP@ CELL + @  b WFP@ CELL + @ =  and ;
+   a WFP@ CELL + @  b WFP@ CELL + @ =  and
+   a WFP@ 2 CELL * + @  b WFP@ 2 CELL * + @ =  and ;
 
 \ Whether places columns p and q hold the same w places.
 : WF-PLACES= ( n n n -- bool ) {: p:n q:n w:n :}
@@ -23605,7 +23609,7 @@ $10 constant WFN-INIT
 : WF-NARROW-RECORD ( n -- ) {: t:n :}
    t STORAGE-BYTE-W {: bytes:n :}
    bytes 0= IF EXIT THEN
-   TSTART @ 0 0 0 1 bytes WF-SUBCELL-PLACE WF-ADD-PLACED ;
+   TSTART @ 0 0 0 1 bytes t CC-BOOL MK-CON = WF-SUBCELL-PLACE WF-ADD-PLACED ;
 
 \ `atomic@`, `atomic-cas` and the one-cell stores move a whole cell, which
 \ overruns a pointee c of a sub-cell con.

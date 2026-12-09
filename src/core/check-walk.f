@@ -3942,7 +3942,9 @@ variable TOP-MOVE-PLACES
    has 0= raw or IF EXIT THEN
    pt T-RES {: p:n :}
    p STORAGE-BYTE-W {: bytes:n :}
-   bytes 0 <> IF bytes WF-SUBCELL-PLACE TOP-MOVE-PLACES ! EXIT THEN
+   bytes 0 <> IF
+      bytes p CC-BOOL MK-CON = WF-SUBCELL-PLACE TOP-MOVE-PLACES ! EXIT
+   THEN
    p TFAM-INST-PLACES TOP-MOVE-PLACES ! ;
 
 \ The cells of the value moved, then the places column of a sub-cell pointee or
