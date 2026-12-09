@@ -187,7 +187,7 @@ private
 : +KEYS-ARRAY ( ^plan str ^key ^rel -- )
    {: plan keys:str k:^ where:^ :}
    plan k KEY-SET@ {: set:^ :}
-   set KEY-SET-SENT @ if
+   set KEY-SET-PARAMETERIZED @ if
       where plan k KEY-SET @ KEYS-NODE keys TEXT-PARAMETER +PARAMETER
    else where s" E'" +SQL where keys +ESCAPED where s" '" +SQL then
    where s" ::" +SQL where set KEY-SET-TYPE @ +SQL ;

@@ -47,11 +47,11 @@
 \ A close under the body leaves the token E-CLEARED; a halted task unwinds its
 \ open result scopes through their `finally` at TASK:PAUSE, as a throw does.
 \
-\ WITH-KEPT-PIPELINE runs a pipeline as WITH-PIPELINE does and shows its body
-\ what WITH-PIPELINE would, but for the one failure of a held statement gone
-\ stale (below). It holds each statement, its text and its parameters' types,
-\ in the session under a name of its own: a text the session does not hold
-\ goes out as Parse, then Bind and Execute, a held one as Bind and Execute
+\ WITH-PREPARED-PIPELINE runs a pipeline as WITH-PIPELINE does and shows its
+\ body what WITH-PIPELINE would, but for the one failure of a held statement
+\ gone stale (below). It holds each statement, its text and its parameters'
+\ types, in the session under a name of its own: a text the session does not
+\ hold goes out as Parse, then Bind and Execute, a held one as Bind and Execute
 \ only, all behind the one Sync. A rejected Parse is its statement's failure,
 \ at the caller's index, and holds nothing; a later statement of the flight
 \ with the same new text binds the first one's name. A flight examines two
@@ -65,8 +65,8 @@
 \ any flight, whatever removed or changed it on the server (DEALLOCATE,
 \ DISCARD, a result type changed under its plan): it leaves the map, so its
 \ text parses again under a new name, and its name joins the session's stale
-\ names. Every later kept flight with statements sends a Close of each stale
-\ name at its front, and the name leaves once its Close reads COMMAND_OK;
+\ names. Every later prepared flight with statements sends a Close of each
+\ stale name at its front, and the name leaves once its Close reads COMMAND_OK;
 \ PostgreSQL's Close of a name it does not hold is no error. An entry moves to
 \ parsing or closing only once the pipe is piped, so a flight that leaves while
 \ preparing leaves the map as it was; the flight stamps its uses before it
@@ -264,9 +264,9 @@ STRUCTURE held-entry DERIVE addr FIELD key str FIELD num n FIELD used n ;STRUCTU
 \ `prepared` is the MAP from each statement the session holds to its place in
 \ `held`, null until the session's first Parse and after PREPARED-FREE; a
 \ rejected Parse can leave it empty. `named` counts the names the session has
-\ given, so none is given twice, and `hand` is the place in `held` a kept
+\ given, so none is given twice, and `hand` is the place in `held` a prepared
 \ pipeline's sweep examines next. `stale` holds the numbers of the names the
-\ server may hold that the map no longer does, each closed by a later kept
+\ server may hold that the map no longer does, each closed by a later prepared
 \ pipeline.
 STRUCTURE conn-entry DERIVE addr
    FIELD pg ^u8
@@ -2496,10 +2496,10 @@ STRUCTURE staged DERIVE addr
 \ has come and pipeline mode is left, `synced` while results are handed over.
 ENUM pipe-phase preparing piped synced ;ENUM
 
-\ One pipeline: its entries are `front`'s, then `staged`'s. `parses` maps
-\ the key of each Parse a kept pipeline stages to its number, read only while
-\ staging. `head` is the entry whose results are read next; `failed` the
-\ first failure's entry, the count for the Sync's, or NO-FAILURE.
+\ One pipeline: its entries are `front`'s, then `staged`'s. `parses` maps the
+\ key of each Parse a prepared pipeline stages to its number, read only while
+\ staging. `head` is the entry whose results are read next; `failed` the first
+\ failure's entry, the count for the Sync's, or NO-FAILURE.
 STRUCTURE pipe DERIVE addr
    FIELD handle connection
    FIELD slot n
@@ -2527,7 +2527,7 @@ STRUCTURE pipe DERIVE addr
    HEAP:ALLOCATOR 0 [type] staged VEC:NEW
    dup NULLABLE:SOME p PIPE-STAGED ! ;
 
-\ The Closes a kept pipeline sends first.
+\ The Closes a prepared pipeline sends first.
 : FRONT-VEC ( ^pipe -- ^VEC:vector<staged> ) {: p :}
    p PIPE-FRONT @ MATCH nullable
       none OF ENDOF
@@ -3045,7 +3045,7 @@ private
    CLAIM-RES-SLOT st STAGED-RES ! ;
 
 
-\ A new entry sending r, in the room KEPT-OPEN made: its index.
+\ A new entry sending r, in the room PREPARED-OPEN made: its index.
 : PIPE-PUSH ( ^pipe request -- n ) {: p r:request :}
    p PIPE-COUNT  p STAGED-VEC r PUSH-ENTRY ;
 
@@ -3094,7 +3094,7 @@ private
 
 \ Stages statement idx as STAGE-ONE does; a text the session does not hold
 \ is found among the flight's Parses by one lookup in m.
-: KEPT-STAGE ( ^n ^pipe n n statement n -- n )
+: PREPARED-STAGE ( ^n ^pipe n n statement n -- n )
    {: m:^ p first:n idx:n s:statement now:n :}
    p PIPE-SLOT @ {: slot:n :}
    slot s STATEMENT-KEY {: off:n len:n :}
@@ -3139,7 +3139,7 @@ private
 
 \ A flight with statements sends the stale names' Closes before the staging
 \ and the sweep's after it, so the indices staging reads stay put.
-: KEPT-OPEN ( ^pipe connection ^VEC:vector<statement> ms -- )
+: PREPARED-OPEN ( ^pipe connection ^VEC:vector<statement> ms -- )
    {: p handle:connection v bound:ms :}
    p handle PIPE-BEGIN
    p PIPE-SLOT @ STALE-LIST {: z :}
@@ -3152,16 +3152,16 @@ private
    m NULLABLE:SOME p PIPE-PARSES !
    k 0<> if p z STALE-CLOSES then
    TIME:MONO-NS {: now:n :}
-   0 k 0 ?do m p rot i v i VEC:AT @ now KEPT-STAGE loop drop
+   0 k 0 ?do m p rot i v i VEC:AT @ now PREPARED-STAGE loop drop
    p bound now p STAGED-VEC VEC:COUNT k - SWEEP ;
 
 public
 
-: WITH-KEPT-PIPELINE
+: WITH-PREPARED-PIPELINE
    ( R connection ^VEC:vector<statement> ms
      [ R origin PG:result -- R PG:result ] -- R )
    {: handle:connection v bound:ms body :}
-   [type] pipe [: [: handle v bound KEPT-OPEN ;] body RUN-PIPE ;]
+   [type] pipe [: [: handle v bound PREPARED-OPEN ;] body RUN-PIPE ;]
    MEM:WITH-RECORD ;
 
 

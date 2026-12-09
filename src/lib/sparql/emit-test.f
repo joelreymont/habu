@@ -9293,24 +9293,24 @@ private
    plain VEC:BYTES s" (SELECT * FROM t.facts)" FORMS-SQL want +SWAPPED
    sql VEC:BYTES want VEC:BYTES T$= ;
 
-\ IN-STORE sending its set `predicates`.
-: SENDS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+\ IN-STORE with its set `predicates` parameterized.
+: PARAMETERIZED-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
-   IN-STORE s\" \"keys\": {" s\" \"sent\": [\"predicates\"], \"keys\": {" out
+   IN-STORE s\" \"keys\": {" s\" \"parameterized\": [\"predicates\"], \"keys\": {" out
    PAIR-REPLACE out VEC:BYTES ;
 
-: SENDS-COMPILE
+: PARAMETERIZED-COMPILE
    ( str str str ^VEC:vector<u8> ^VEC:vector<PG:parameter> ^ARENA:arena -- )
    {: query:str store:str keys:str sql:^ params:^ arena:^ :}
    store arena READ-STORE {: st:^ :}
    query arena PARSE-IN st keys sql params COMPILE-IN ;
 
-\ The statement the query compiles to on SENDS-STORE and the keys text, and
-\ its untyped parameters' texts, each as `|text|`.
-: SENDS-SQL ( str str ^ALLOC:allocator -- str str )
+\ The statement the query compiles to on PARAMETERIZED-STORE and the keys
+\ text, and its untyped parameters' texts, each as `|text|`.
+: PARAMETERIZED-SQL ( str str ^ALLOC:allocator -- str str )
    {: query:str keys:str al:^ :}
    al 0 [type] u8 VEC:NEW {: sql:^ :}  sql PARAMETERS {: params:^ :}
-   query al SENDS-STORE keys sql params [: SENDS-COMPILE ;] ARENA:WITH
+   query al PARAMETERIZED-STORE keys sql params [: PARAMETERIZED-COMPILE ;] ARENA:WITH
    al 0 [type] u8 VEC:NEW {: out:^ :}
    params VEC:COUNT 0 ?do
       params i VEC:AT @ PG-PARAMETER:UNMAKE {: oid:u32 value:option<str> :}
@@ -9325,36 +9325,37 @@ private
    loop
    sql VEC:BYTES out VEC:BYTES ;
 
-\ A sent set's keyed slot or VALUES key cell takes its keys as an untyped
-\ parameter per array text, so keys texts with as many keys give one statement.
-: TEST-SENT-KEYS ( ^ARENA:arena -- ) {: arena:^ :}
+\ A parameterized set's keyed slot or VALUES key cell takes its keys as an
+\ untyped parameter per array text, so keys texts with as many keys give one
+\ statement.
+: TEST-PARAMETERIZED-KEYS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s\" {\"predicates\": {\"urn:a\": \"{4}\", \"urn:b\": \"{5,6}\"}, \"words\": {\"x\": \"{7}\"}}"
    {: other:str :}
-   s" a sent set's keyed IN list is a parameter, one text for both keys texts" T-LABEL
+   s" a parameterized set's keyed IN list is a parameter, one text for both keys texts" T-LABEL
    s" SELECT ?f WHERE { VALUES ?p { <urn:a> <urn:b> } ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> ?p }"
    {: q:str :}
-   q IN-KEYS al SENDS-SQL {: a:str an:str :}
-   q other al SENDS-SQL {: b:str bn:str :}
+   q IN-KEYS al PARAMETERIZED-SQL {: a:str an:str :}
+   q other al PARAMETERIZED-SQL {: b:str bn:str :}
    a b T$=  a s" E'{" STR:COUNT-SUB 0 T=
    a s" t1.c1 = ANY($1::bigint[])" STR:COUNT-SUB 1 T=  a s" ANY(" STR:COUNT-SUB 1 T=
    an s" |{1,2,3}|" T$=  bn s" |{4,5,6}|" T$=
-   s" a sent set's one key matched is a parameter's first element" T-LABEL
+   s" a parameterized set's one key matched is a parameter's first element" T-LABEL
    s" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <urn:a> }"
    {: one:str :}
-   one IN-KEYS al SENDS-SQL {: c:str cn:str :}
-   one other al SENDS-SQL {: d:str dn:str :}
+   one IN-KEYS al PARAMETERIZED-SQL {: c:str cn:str :}
+   one other al PARAMETERIZED-SQL {: d:str dn:str :}
    c d T$=  c s" ::bigint[])[1]" STR:COUNT-SUB 1 T=  c s" E'{" STR:COUNT-SUB 0 T=
    cn s" |{1}|" T$=  dn s" |{4}|" T$=
-   s" a set the store does not send keeps its literal" T-LABEL
-   s\" SELECT ?f WHERE { ?f <urn:word> \"x\" }" IN-KEYS al SENDS-SQL
+   s" a set the store does not parameterize keeps its literal" T-LABEL
+   s\" SELECT ?f WHERE { ?f <urn:word> \"x\" }" IN-KEYS al PARAMETERIZED-SQL
    {: e:str en:str :}
    e s" = (E'{7}'::bigint[])[1]" STR:COUNT-SUB 1 T=  en s" " T$=
-   s" a sent set's VALUES key cells are parameters, one text for both keys texts" T-LABEL
+   s" a parameterized set's VALUES key cells are parameters, one text for both keys texts" T-LABEL
    s" SELECT ?s ?p ?x WHERE { VALUES (?p ?x) { (<urn:a> 1) (<urn:b> 2) } ?s ?p ?o }"
    {: rows:str :}
-   rows IN-KEYS al SENDS-SQL {: f:str fn:str :}
-   rows other al SENDS-SQL {: g:str gn:str :}
+   rows IN-KEYS al PARAMETERIZED-SQL {: f:str fn:str :}
+   rows other al PARAMETERIZED-SQL {: g:str gn:str :}
    f g T$=  f s" E'{" STR:COUNT-SUB 0 T=
    f s" ::bigint[]),(" STR:COUNT-SUB 1 T=  f s" ::bigint[])) AS d(" STR:COUNT-SUB 1 T=
    fn s" |{1}||{2,3}|" T$=  gn s" |{4}||{5,6}|" T$= ;
@@ -9370,7 +9371,7 @@ private
    [: TEST-IN-NARROWS ;] ARENA:WITH [: TEST-EVERY-FIX ;] ARENA:WITH
    [: TEST-READ-ONCE ;] ARENA:WITH [: TEST-ONE-GRAPH ;] ARENA:WITH
    [: TEST-IN-SCOPE ;] ARENA:WITH [: TEST-IN-REBUILD ;] ARENA:WITH
-   [: TEST-SENT-KEYS ;] ARENA:WITH
+   [: TEST-PARAMETERIZED-KEYS ;] ARENA:WITH
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
