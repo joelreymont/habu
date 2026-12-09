@@ -1443,6 +1443,20 @@ STRUCTURE reader DERIVE addr
       plan TREE vs i VEC:AT @ node SAME-NODE? if true unloop exit then
    loop false ;
 
+\ Whether rd reads a source with `scope` at a subject column, its subject
+\ a variable.
+: SCOPED-COLUMN? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
+   plan rd READER-RECS @ SCOPED? 0= if false exit then
+   plan rd COLUMN-SUBJECT? 0= if false exit then
+   rd 0 READER-CLASS PART-VAR = ;
+
+\ Whether rd is SCOPED-COLUMN? and r's subjects hold its variable.
+: HELD-READ? ( ^plan ^reader ^relation -- bool )
+   {: plan rd:^ r:^ :}
+   plan rd SCOPED-COLUMN? 0= if false exit then
+   plan rd 0 READER-PART r HELD-SUBJECT? ;
+
 \ Whether a join step reads item x, a triple of a source with `scope`
 \ whose subject is the node at a subject column, by a key PINS-KEY? or
 \ KEYED-IN-SLOT finds.
@@ -1462,9 +1476,7 @@ STRUCTURE reader DERIVE addr
 \ its run before to reads by key: READERS walks the same items.
 : SCOPED-SUBJECT? ( ^plan ^VEC:vector<item> n n ^reader ^relation -- bool )
    {: plan items:^ at:n to:n rd:^ r:^ :}
-   plan rd READER-RECS @ SCOPED? 0= if false exit then
-   plan rd COLUMN-SUBJECT? 0= if false exit then
-   rd 0 READER-CLASS PART-VAR <> if false exit then
+   plan rd SCOPED-COLUMN? 0= if false exit then
    rd 0 READER-PART {: node:n :}
    plan node r HELD-SUBJECT? if true exit then
    to at 1+ ?do
@@ -1559,9 +1571,7 @@ STRUCTURE reader DERIVE addr
 \ it at a subject column of a source with `scope`.
 : +SUBJECT ( ^plan ^reader ^relation -- )
    {: plan rd:^ r:^ :}
-   plan rd READER-RECS @ SCOPED? 0= if exit then
-   plan rd COLUMN-SUBJECT? 0= if exit then
-   rd 0 READER-CLASS PART-VAR <> if exit then
+   plan rd SCOPED-COLUMN? 0= if exit then
    rd 0 READER-PART {: node:n :}
    plan node r HELD-SUBJECT? if exit then
    node plan r SUBJECTS VEC:PUSH ! ;
@@ -1734,22 +1744,25 @@ STRUCTURE reader DERIVE addr
 : ROWS-TEST ( ^plan ^origin -- ^rel ) ORIGIN-WHERE @ U-COLUMN ;
 
 \ Adds c, the source's `rows` c by ROWS-TEST, and d where the source has
-\ `scope`, under u to where.
-: +ROWS-OK ( ^plan ^source ^rel nullable<clause> -- )
-   {: plan src:^ c:^ w:nullable<clause> :}
+\ `scope` and held is false, under u to where: held, the row's subject is
+\ one an in-scope read holds, which makes d true.
+: +ROWS-OK ( ^plan ^source ^rel nullable<clause> bool -- )
+   {: plan src:^ c:^ w:nullable<clause> held:bool :}
    w MATCH nullable
       none OF exit ENDOF
       some OF ENDOF
    ;MATCH {: where:^ :}
    c NULL-PTR <> if plan where c +OWN-TEST then
+   held if exit then
    plan src SOURCE-ORIGIN @ ORIGIN-SCOPE @ U-COLUMN {: d:^ :}
    d NULL-PTR <> if plan where d +OWN-TEST then ;
 
-\ Writes the source's `rows` F as u into r, and c and its d first in r's WHERE.
-: +ROWS-FROM ( ^plan ^source ^rel ^relation -- )
-   {: plan src:^ c:^ r:^ :}
+\ Writes the source's `rows` F as u into r, and c and its d by +ROWS-OK
+\ first in r's WHERE.
+: +ROWS-FROM ( ^plan ^source ^rel ^relation bool -- )
+   {: plan src:^ c:^ r:^ held:bool :}
    plan r src ROW-TEST-UNTESTED s" u" false +READ-FROM
-   plan src c r RELATION-WHERE @ NULLABLE:SOME +ROWS-OK ;
+   plan src c r RELATION-WHERE @ NULLABLE:SOME held +ROWS-OK ;
 
 \ The triple's reader over recs, item it's unless it is NULL-PTR.
 : BRANCH-READER ( ^plan n ^item ^VEC:vector<n> -- ^reader )
@@ -1757,8 +1770,18 @@ STRUCTURE reader DERIVE addr
    it NULL-PTR <> if plan it recs READER-OF
    else plan triple recs NEW-READER then ;
 
+\ Whether rd, the branch reader of union item it, NULL-PTR for none, is
+\ HELD-READ? of the relation its item's step joins it to.
+: BRANCH-HELD? ( ^plan ^item ^reader -- bool )
+   {: plan it:^ rd:^ :}
+   it NULL-PTR = if false exit then
+   it ITEM-GROUP @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: g:^ :}
+   plan rd g HELD-READ? ;
+
 \ Branch r, its own relation, of the triple over one source's records, room
-\ for n more bindings; rows: `rows` F, keyed IN matched.
+\ for n more bindings; rows: `rows` F, keyed IN matched. A branch whose
+\ subject BRANCH-HELD? holds of reads its rows without testing d.
 : SOURCE-BRANCH
    ( ^plan n ^item ^VEC:vector<n> ^relation bool ^rel n -- )
    {: plan triple:n it:^ recs:^ r:^ rows:bool c:^ more:n :}
@@ -1766,16 +1789,17 @@ STRUCTURE reader DERIVE addr
    work ARENA:MARK {: mark:n :}
    \ Made inside the mark: its cut frees the reader's SLOTS-AT lists.
    plan triple it recs BRANCH-READER {: rd:^ :}
+   plan it rd BRANCH-HELD? {: held:bool :}
    plan NEW-SQL plan NEW-CLAUSE {: from:^ where:^ :}
    from where r RESET-RELATION
    rows if NULL-PTR
    else plan r plan rd LOOKUP-READER? NEW-JOINS then {: j:^ :}
    where NULLABLE:SOME {: w:nullable<clause> :}
    rows if
-      plan plan recs 0 VEC:AT @ SOURCE@ c r +ROWS-FROM
+      plan plan recs 0 VEC:AT @ SOURCE@ c r held +ROWS-FROM
       plan rd s" u" j w +SLOT-IN
    else
-      plan plan rd NEW-READERS s" u" j r false false true +TRIPLE-FROM
+      plan plan rd NEW-READERS s" u" j r held false true +TRIPLE-FROM
    then
    \ Room for one occurrence of each part.
    plan WORK-AL 3 BINDINGS-IN {: occs:^ :}

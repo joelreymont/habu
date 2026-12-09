@@ -322,7 +322,7 @@ private
       nullable<clause> -- )
    {: plan x:^ recs:^ bs:^ where:nullable<clause> :}
    plan recs 0 VEC:AT @ SOURCE@ {: src:^ :}
-   plan src plan src SOURCE-ORIGIN @ ROWS-TEST where +ROWS-OK
+   plan src plan src SOURCE-ORIGIN @ ROWS-TEST where false +ROWS-OK
    plan x recs READER-OF {: rd:^ :}
    plan rd s" u" NULL-PTR where +SLOT-IN
    plan WORK-AL 2 BINDINGS-IN {: occs:^ :}

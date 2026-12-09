@@ -2924,6 +2924,39 @@ private
    s" SELECT ?f WHERE { ?f <urn:plain> <urn:x> . ?f a <urn:T> }"
    al FACT-SCOPED ;
 
+\ Sources with `scope`: urn:label of the unique k.node_rows id, and two of
+\ one `rows` F, k.fact_rows: rdf:subject where ok, of the unique id, and
+\ the direct triples where direct_ok, keyed on their predicate.
+: HELD-UNION-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"direct_ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ A branch of a union whose subject an in-scope read of the union's group
+\ holds reads its rows without d; one whose subject no read of its group
+\ holds, an OPTIONAL's included, tests d.
+: TEST-SCOPE-UNION ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" (u.direct_ok AND u.s IS NOT NULL AND u.predicate IS NOT NULL AND u.o IS NOT NULL) FROM k.fact_rows AS u)"
+   {: free:str :}
+   s" (u.direct_ok AND u.scope AND u.s IS NOT NULL AND u.predicate IS NOT NULL AND u.o IS NOT NULL) FROM k.fact_rows AS u)"
+   {: kept:str :}
+   s" a union branch of a subject an in-scope read holds tests no scope"
+   T-LABEL
+   s" SELECT ?o WHERE { ?m <urn:label> ?l . ?m ?p ?o }"
+   HELD-UNION-STORE JOIN-KEYS al PAIR-KEYED-SQL {: a:str :}
+   a s" (SELECT u.id AS c1, u.label AS c2 FROM k.node_rows AS u WHERE u.ok AND u.scope) AS t1 "
+   STR:COUNT-SUB 1 T=
+   a free STR:COUNT-SUB 1 T=  a s" u.scope" STR:COUNT-SUB 1 T=
+   s" a union branch of a subject no read holds tests its scope" T-LABEL
+   s" SELECT ?o WHERE { ?m ?p ?o }"
+   HELD-UNION-STORE JOIN-KEYS al PAIR-KEYED-SQL {: b:str :}
+   b kept STR:COUNT-SUB 1 T=  b free STR:COUNT-SUB 0 T=
+   s" an OPTIONAL's union branch of a subject read outside it tests its scope"
+   T-LABEL
+   s" SELECT ?o WHERE { ?m <urn:label> ?l OPTIONAL { ?m ?p ?o } }"
+   HELD-UNION-STORE JOIN-KEYS al PAIR-KEYED-SQL {: c:str :}
+   c s" WHERE u.direct_ok AND u.scope AND " STR:COUNT-SUB 1 T=
+   c s" WHERE u.direct_ok AND " STR:COUNT-SUB 1 T= ;
+
 \ Two sources with `scope`: urn:a of k.a_rows, its subject the constant urn:s,
 \ and urn:b of k.b_rows, its subject column s.
 : TERM-SUBJECT-STORE ( -- str )
@@ -7933,6 +7966,7 @@ private
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
    [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
+   [: TEST-SCOPE-UNION ;] ARENA:WITH
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH

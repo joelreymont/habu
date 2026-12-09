@@ -1141,7 +1141,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
 \ Joins the union item, a group union's of branches b, none for a source
 \ union, into r, by arms where DISTRIBUTED? holds, else as one table, whose
 \ branches the join probes where it is a rows union.
-: UNION-STEP ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^relation
+: JOIN-UNION ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^relation
       ^region bool -- ^region )
    {: plan it:^ b:nullable<branches> cols:^ r:^ held:^ hold:bool :}
    plan it r DISTRIBUTED? if plan it b cols r held hold ARMS-STEP exit then
@@ -1159,6 +1159,15 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       ENDOF
       some OF plan it rot cols r GROUP-UNION-STEP ENDOF
    ;MATCH NULL-PTR ;
+
+\ JOIN-UNION with r the item's group while the step builds its branches: r
+\ joins them by an inner join, so a subject r's reads hold is in scope.
+: UNION-STEP ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^relation
+      ^region bool -- ^region )
+   {: plan it:^ b:nullable<branches> cols:^ r:^ held:^ hold:bool :}
+   r NULLABLE:SOME it ITEM-GROUP !
+   plan it b cols r held hold JOIN-UNION
+   NULLABLE:NONE it ITEM-GROUP ! ;
 
 \ The inputs a run's waiting unions and walks fold on: before a driver
 \ UNLINKED? holds of, and at the run's end.

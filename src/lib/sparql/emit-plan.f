@@ -330,6 +330,9 @@ STRUCTURE item DERIVE addr
    \ An OPTIONAL's group of one triple, not folded so that a row may give
    \ its object.
    FIELD unfolded nullable<relation>
+   \ A union's, while its step joins it to its group's relation by an inner
+   \ join: that relation, whose reads hold the subjects its branches meet.
+   FIELD group nullable<relation>
    \ A triple's: the part holding column k's variable, in bits 2k and 2k+1;
    \ part k's class in bits 2k+6 and 2k+7.
    FIELD parts n
