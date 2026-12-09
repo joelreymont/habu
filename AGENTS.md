@@ -28,6 +28,9 @@ Application-specific policy and model workflows stay out of the language core.
   changes only when nothing that keeps it will do, and those that remain
   reach consumers in one install, never one at a time. No language feature
   is removed without Joel's consent.
+- A candidate that rejects code the installed engine accepts (a new check,
+  error or removed word) is installed only once Tender's and Zen's suites
+  load and pass with it; a consumer it breaks is fixed on its main first.
 - No runtime checks: check statically; bounds and other checks are generated
   on demand, never by default.
 - No library fixes a count of workers, slots, connections or queued work:
