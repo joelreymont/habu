@@ -5834,8 +5834,33 @@ HB-TARGET-LINUX? 0= [if]
    s" an inferred open width at @, then its variable bound to a quotation" T-LABEL
    s" : K ( ^box<a> a -- ^box<a> a ) ; defer D ( -- )"
    s" : L K swap @ drop is D ;"
+   s" a value whose width is open cannot go through memory; variant `make` holds `a`"
+   s" give `a` a concrete type" OPEN-WIDTH
+   s" an inferred open width at @ after a word's swap of other letters" T-LABEL
+   s" : K ( ^box<a> a -- ^box<a> a ) ; : SW ( c d -- d c ) swap ;"
+   s" : L K SW @ drop drop ;"
+   s" a value whose width is open cannot go through memory; variant `make` holds `a`"
+   s" give `a` a concrete type" OPEN-WIDTH
+   s" an inferred open width at @ of a variable declared b" T-LABEL
+   s" : K ( b ^box<b> -- b ^box<b> ) ;"
+   s" : L K @ drop drop ;"
    s" a value whose width is open cannot go through memory; variant `make` holds `b`"
    s" give `b` a concrete type" OPEN-WIDTH ;
+
+\ The variable a word's swap of other letters moves is named by K's letter in
+\ the message and the expected row; the note names `+`'s own.
+: TEST-STEP-LETTER ( -- )
+   s" an offset step after a word's swap of other letters" T-LABEL
+   SB-RESET
+   s" SUMTYPE box<a> VARIANT make a ;VARIANT ;SUMTYPE" SB-APPEND LF+
+   s" : K ( ^box<a> a -- ^box<a> a ) ; : SW ( e f -- f e ) swap ;" SB-APPEND LF+
+   s" : L K SW 1 + drop drop ;" SB-APPEND LF+
+   s" step-letter.f" FIXTURE!
+   s" --verify-only" CHECK
+   GJA-LINE# @ 1 T=
+   0 s" message" s" `a` is stepped by an offset; `box<bool>` is not a plain cell type" FIELD=
+   0 s" expected" s" ^a n" NOTE=
+   0 s" note" s" `+` takes n n or ^b n or n ^b" NOTE= ;
 
 \ The top-level dp-held, after DP-HOLD's public dp-held, is rejected in
 \ each check mode, and the last run names DP-HOLD in its help.
@@ -6061,6 +6086,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-PARSES-PAYLOAD
    TEST-SHOW-LAYOUT-LOCAL
    TEST-OPEN-WIDTH
+   TEST-STEP-LETTER
    TEST-LITERAL-FIT
    TEST-NARROW-POINTEE
    FS:CLEANUP-RUN

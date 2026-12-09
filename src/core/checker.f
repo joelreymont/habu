@@ -1472,7 +1472,7 @@ TABLE-BASE DUE-P   variable DUE-CAP   variable DUE-N
 
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 run record (TRAIL-RAN), 5 a run's
 \ first record, 6 LEFT-CALL, 7 keep record (TRAIL-KEPT), 8 NSCOPE, 9 DUE-N, 10 QXFA,
-\ 11 QXKA, 12 TVT link, 13 RVT link, 14 TVP.
+\ 11 QXKA, 12 TVT link, 13 RVT link, 14 TVP, 15 TVS.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
    TRAIL-N @ 1 + TRAIL-ENSURE
@@ -1517,6 +1517,7 @@ TABLE-BASE DUE-P   variable DUE-CAP   variable DUE-N
    tag 11 = IF QXKA off + EXIT THEN
    tag 3 = IF NLINEAR off + EXIT THEN
    tag 14 = IF TVP off + EXIT THEN
+   tag 15 = IF TVS off + EXIT THEN
    TVK off + ;
 
 
@@ -1526,7 +1527,7 @@ TABLE-BASE DUE-P   variable DUE-CAP   variable DUE-N
    i cells TRAIL + @ {: e:n :}
    e TRAIL-RECORD? IF EXIT THEN
    e 15 and {: tag:n :}
-   tag 2 =  tag 3 = or  tag 8 = or  tag 9 = or  tag 10 = or  tag 11 = or  tag 12 = or  tag 13 = or  tag 14 = or IF
+   tag 2 =  tag 3 = or  tag 8 = or  tag 9 = or  tag 10 = or  tag 11 = or  tag 12 = or  tag 13 = or  tag 14 = or  tag 15 = or IF
       i cells TRAIL-OLD + @  e TRAIL-SLOT !  EXIT
    THEN
    0 e TRAIL-SLOT ! ;
@@ -6457,6 +6458,13 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET
    id TV-LINK  id 12 TRAIL-LINK   id TV-HOW  id 14 TRAIL-LINK
    0 id cells TVT + ! ;
 
+\ A rejection names a chain by its end's letter: end variable e takes the
+\ letter of var id when id is the older and has one, trailed.
+: TVS-JOIN ( n n -- ) {: id:n e:n :}
+   id e >=  id TVS@ 0=  or IF EXIT THEN
+   id TVS@  e TVS@ = IF EXIT THEN
+   e TVS@ e 15 TRAIL-LINK  id TVS@ e TVS! ;
+
 \ The unbound variable takes the other term, or the chain end e this call bound,
 \ to follow its later moves; unbound meanwhile, e takes the variable's limits.
 : U-BIND ( n n -- ) {: a:n b:n :}
@@ -6466,7 +6474,8 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET
    end IF t T-BIND-END ELSE t T-RES THEN {: u:n :}
    t T-RES  end IF u PAY TV-HOW  u PAY TV-UNLINK ELSE 0 THEN {: ty:n how:n :}
    id u TY-OCC? IF x y U-FAIL ELSE
-   id u RAW-BLOCK? IF x y U-FAIL ELSE u id mask TV-BIND THEN THEN
+   id u RAW-BLOCK? IF x y U-FAIL ELSE
+      u id mask TV-BIND  u ISVAR IF id u PAY TVS-JOIN THEN THEN THEN
    end 0= IF EXIT THEN
    u PAY {: e:n :}
    e ty TY-OCC? IF x y U-FAIL EXIT THEN
