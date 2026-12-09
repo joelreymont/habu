@@ -928,6 +928,7 @@ STRUCTURE plan DERIVE addr
    FIELD cursors ^cursors
    \ The patterns enclosing the one compiling, outermost first.
    FIELD levels ^VEC:vector<level>
+   FIELD steps n  \ how many of levels are a walk's steps
    FIELD marks ^marks  \ in the work arena until the CTE point cuts it
    \ Kept by a full walk, below the group under the top; none until kept.
    FIELD lower nullable<lower-marks>
@@ -1056,18 +1057,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 
 \ Whether a walk's steps enclose the compile: the steps' table meets each
 \ walked row's start, a given end PostgreSQL pushes into each branch.
-: IN-STEPS? ( ^plan -- bool )
-   PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT 0 ?do
-      ls i VEC:AT LEVEL-KIND @ MATCH edge
-         group OF false ENDOF
-         minus OF false ENDOF
-         exists OF false ENDOF
-         semi OF false ENDOF
-         steps OF true ENDOF
-         select OF false ENDOF
-      ;MATCH if true unloop exit then
-   loop false ;
+: IN-STEPS? ( ^plan -- bool ) PLAN-STEPS @ 0<> ;
 
 \ Whether the top level's part, the VALUES picks aside, is all that a query's
 \ WHERE holds, each group between alone in the one around it.
@@ -1089,6 +1079,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    items NULLABLE:SOME? if
       plan 0 WHOLE-WHERE? if ls VEC:COUNT plan PLAN-WHOLE ! then
    then
+   kind EDGE-STEPS EDGE-EQ if 1 plan PLAN-STEPS +! then
    ls VEC:PUSH {: l:^ :}
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
@@ -1115,6 +1106,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : POP-LEVEL ( ^plan -- )
    {: plan :}
    plan PLAN-LEVELS @ {: ls:^ :}
+   ls ls VEC:COUNT 1- VEC:AT LEVEL-KIND @ EDGE-STEPS EDGE-EQ
+   if -1 plan PLAN-STEPS +! then
    ls ls VEC:COUNT 1- VEC:RESIZE
    plan PLAN-LOWER @ ls VEC:COUNT LOWER-POPPED
    plan PLAN-UPPER @ ls VEC:COUNT LOWER-POPPED
