@@ -78,21 +78,26 @@
 \ loaded at once each add one of 101 bytes.
 \ A session holds the SHA-256 of its id, never the id, the access and refresh
 \ tokens, since, the epoch second before the ask, life, expires_in less
-\ BEARER's LEEWAY-S, used, a mono-ns, renewal, settled or asking, and round,
-\ the renewals settled since it was made. Stale is epoch-seconds >= since +
-\ life. The guard that finds a stale session settled makes it asking and renews
+\ BEARER's LEEWAY-S, used, a mono-ns, renewal, settled or asking, round,
+\ the renewals settled since it was made, and serial, distinct for every record
+\ linked since the process started. Stale is epoch-seconds >= since + life. A
+\ make takes out any held record of its kind and digest before it links its
+\ own: a link's name is reused when its key is linked again, a sign-in's never.
+\ The guard that finds a stale session settled makes it asking and renews
 \ it by its refresh token (BEARER:REFRESH; a link's at the link's client)
-\ holding no lock: success replaces the tokens, the refresh token when one is
-\ answered, and admits; E-REJECTED drops the session, answered as none;
-\ E-TRANSFER, E-UNAVAILABLE and E-RESPONSE answer 503 and keep it; however the
-\ ask ends, the session, when still held, is settled again, and every waiter
-\ woken. A guard that finds a stale session asking admits by its access token
+\ holding no lock; the ask's end applies only to the record of the serial it
+\ claimed, while that record is held: success replaces its tokens, the refresh
+\ token when one is answered, and admits; E-REJECTED removes its file and
+\ drops it, answered as none; E-TRANSFER, E-UNAVAILABLE and E-RESPONSE answer
+\ 503 and keep it; however the ask ends, that record is settled again, and
+\ every waiter woken. A guard that finds a stale session asking admits by its access token
 \ until since + expires_in; after, it waits for that renewal and renews nothing
 \ itself: once the session is settled or dropped it is admitted while the token
 \ the session holds is unexpired,
 \ answered as none when it was dropped, and 503 when it holds an expired token.
 \ A settle wakes the waiters of every session, and any waiter may take a WAKE
-\ count: one whose round of settles is unchanged counts itself again and waits,
+\ count: one whose record, by its serial, and round of settles are unchanged
+\ counts itself again and waits,
 \ and one whose count another took waits for the next settle. So a wait lasts
 \ the renewal's ask, which BEARER's token timeout bounds, and its save, and,
 \ each time another waiter takes its count, until the next settle. A stale
@@ -108,15 +113,19 @@
 \ low first, the access token's length alike, the access token and the refresh
 \ token. It is written whole to a new file, synced and renamed over the old,
 \ its owner's alone, when the session is made and when its renewal replaces
-\ its tokens, and removed when the session is dropped or ended. A save takes
-\ STORE-LOCK, then reads the session under TABLE-LOCK and writes only while it
-\ is held; a drop takes the session out under TABLE-LOCK, then removes its
-\ file under STORE-LOCK, which a callback's sweep holds from before; END and
-\ E-REJECTED hold STORE-LOCK, remove the file, then take the session out under
-\ TABLE-LOCK: so a file holds its session's last change, or is gone once the
-\ session is dropped. No request writes the disk otherwise. A session START
-\ reads was last used at its save: its idle time counts from that epoch
-\ second; a running one keeps its used. A removal syncs the store before it
+\ its tokens, and removed when the session is dropped or ended, or when a
+\ make's save throws, which drops a held record of its name too. Only a make
+\ or START, each under STORE-LOCK, links a record. A save takes STORE-LOCK,
+\ then reads the session under TABLE-LOCK and writes only while it is held; a
+\ drop takes the session out under TABLE-LOCK, then, under STORE-LOCK, removes
+\ its file while no record of its name is held, and a callback's sweep holds
+\ STORE-LOCK from before; END holds STORE-LOCK, removes the file, then takes
+\ the session out under TABLE-LOCK, and E-REJECTED does the same while the
+\ record of its serial is held: so a file holds its session's last change, or
+\ is gone once the session is dropped. No request writes the disk otherwise. A
+\ session START reads was last used at its save: its idle time counts from
+\ that epoch second; a running one keeps its used.
+\ A removal syncs the store before it
 \ ends, a sweep once for all its files, an absent file's only while the last
 \ such sync failed, so a cookie nobody was given costs no disk flush; START
 \ syncs it once its files are read, for the process before. One whose unlink or
@@ -130,7 +139,7 @@
 \ vector its first write makes and the process keeps, written before HTTP
 \ serves; the sessions, a heap list read and changed under TABLE-LOCK, each
 \ session's renewal and round included, no pointer to one kept across its
-\ release; WAITERS, under TABLE-LOCK, and WAKE,
+\ release; WAITERS and NEXT-SERIAL, under TABLE-LOCK, and WAKE,
 \ made again by each START; the store, a directory of one file per session or
 \ link, written and removed under STORE-LOCK; under STORE-LOCK, whether its
 \ last sync failed, the sessions a sweep took out, until their files are
@@ -240,18 +249,23 @@ STRUCTURE session DERIVE addr
    FIELD used n                     \ a mono-ns
    FIELD renewal renewal
    FIELD round n
+   FIELD serial n
 ;STRUCTURE
 
 TYPED-VARIABLE NEWEST nullable<session> SCRATCH-ONLY
 
+\ Under TABLE-LOCK: the serial the next record linked takes.
+TYPED-VARIABLE NEXT-SERIAL n SCRATCH-ONLY
+
 \ A look: its token given; none held; one dropped, idle or stale with no
-\ refresh token; stale, to renew; another's ask in its round; expired after it.
+\ refresh token; stale, to renew, the record's serial claimed; another's ask,
+\ by the record's serial and round; expired after it.
 ENUM found
    VARIANT fresh ;VARIANT
    VARIANT absent ;VARIANT
    VARIANT dropped ;VARIANT
-   VARIANT stale ;VARIANT
-   VARIANT renewing FIELD round n ;VARIANT
+   VARIANT stale FIELD serial n ;VARIANT
+   VARIANT renewing FIELD serial n FIELD round n ;VARIANT
    VARIANT expired ;VARIANT
 ;ENUM
 
@@ -415,9 +429,10 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
    p STR:LEN 0= if s" /" exit then
    p ;
 
-\ Under TABLE-LOCK.
+\ Under TABLE-LOCK: the session linked with the next serial.
 : LINKED ( ^session -- )
    {: session:^ :}
+   NEXT-SERIAL @ session SESSION-SERIAL !  1 NEXT-SERIAL +!
    NEWEST @ session SESSION-NEXT !
    session NULLABLE:SOME NEWEST ! ;
 
@@ -622,9 +637,19 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    NAME$ FS:ERRNO UNREMOVED-LINE
    code throw ;
 
+\ Under TABLE-LOCK: whether a record of the kind and digest is held.
+: HELD? ( kind SPAN:span<u8> -- bool )
+   LINK-OF @ MATCH nullable
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
 \ The file of the record of the kind and digest, dropped idle or stale,
-\ removed: one a crash or a failure leaves, START reads back idle or stale.
-: FORGOTTEN ( kind SPAN:span<u8> -- ) [: UNFILED ;] STORED ;
+\ removed while no record of its name is held: a make linked since owns it.
+\ One a crash or a failure leaves, START reads back idle or stale.
+: FORGOTTEN ( kind SPAN:span<u8> -- )
+   {: k:kind d :}
+   [: k d [: HELD? ;] TABLED 0= if k d UNFILED then ;] STORED ;
 
 : STALE? ( ^session -- bool )
    {: session:^ :}
@@ -659,15 +684,17 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    then
    session SESSION-REFRESH MINE VEC:BYTES RENEWAL VEC:APPEND
    construct renewal asking session SESSION-RENEWAL !
-   construct found stale ;
+   session SESSION-SERIAL @ construct found stale ;
 
 \ Under TABLE-LOCK, a stale session another guard renews: fresh, used now,
-\ while its token is unexpired; after, renewing in its round, a waiter counted.
+\ while its token is unexpired; after, renewing by its serial and round, a
+\ waiter counted.
 : WAITED ( ^session ^VEC:vector<u8> -- found )
    {: session:^ dest:^ :}
    session UNEXPIRED? 0= if
       1 WAITERS +!
-      session SESSION-ROUND @ construct found renewing exit
+      session SESSION-SERIAL @ session SESSION-ROUND @ construct found renewing
+      exit
    then
    session dest USED
    construct found fresh ;
@@ -702,14 +729,16 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    {: k:kind d dest:^ :}
    k d [: dest LOOKED-AT ;] LOOKED ;
 
-\ Under TABLE-LOCK: whether the record of the kind and digest has settled since
-\ the round, or is gone; when not, this guard is counted among WAKE's waiters
-\ again.
-: ROUND-OVER? ( kind SPAN:span<u8> n -- bool )
-   {: k:kind d round:n :}
+\ Under TABLE-LOCK: whether the record of the kind and digest of the serial has
+\ settled since the round, or is gone: none held, or another serial's; when
+\ not, this guard is counted among WAKE's waiters again.
+: ROUND-OVER? ( kind SPAN:span<u8> n n -- bool )
+   {: k:kind d serial:n round:n :}
    k d LINK-OF @ MATCH nullable
       none OF true ENDOF
-      some OF SESSION-ROUND @ round <> ENDOF
+      some OF {: session:^ :}
+         session SESSION-SERIAL @ serial <>  session SESSION-ROUND @ round <>  or
+      ENDOF
    ;MATCH
    dup 0= if 1 WAITERS +! then ;
 
@@ -721,11 +750,12 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    session dest USED
    construct found fresh ;
 
-\ Woken from WAKE until the renewal of the round the digest's session was found
-\ in has ended, then that session as LOOKED and AWAITED find it.
-: AWAIT ( kind SPAN:span<u8> n ^VEC:vector<u8> -- found )
-   {: k:kind d round:n dest:^ :}
-   begin WAKE TASK:WAIT-SEM k d round [: ROUND-OVER? ;] TABLED until
+\ Woken from WAKE until the renewal of the round the digest's session of the
+\ serial was found in has ended, then the digest's session as LOOKED and
+\ AWAITED find it.
+: AWAIT ( kind SPAN:span<u8> n n ^VEC:vector<u8> -- found )
+   {: k:kind d serial:n round:n dest:^ :}
+   begin WAKE TASK:WAIT-SEM k d serial round [: ROUND-OVER? ;] TABLED until
    k d [: [: nip dest AWAITED ;] LOOKED ;] TABLED ;
 
 \ The vector's content replaced by the text, the old bytes wiped.
@@ -735,14 +765,15 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    t v VEC:APPEND ;
 
 \ Under TABLE-LOCK: REFRESH's tokens and expires_in, asked at since, put in
-\ the record of the kind and digest, used now: admitted; absent when it is
-\ gone.
-: RENEWED ( str str n n kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
-   {: a:str r:str secs:n since:n k:kind d dest:^ :}
+\ the record of the kind and digest, used now: admitted; absent when no record
+\ of the serial is held.
+: RENEWED ( str str n n n kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
+   {: a:str r:str secs:n since:n serial:n k:kind d dest:^ :}
    k d LINK-OF @ MATCH nullable
       none OF construct guard absent exit ENDOF
       some OF ENDOF
    ;MATCH {: session:^ :}
+   session SESSION-SERIAL @ serial <> if construct guard absent exit then
    a session SESSION-ACCESS MINE REPLACED
    r STR:LEN 0 > if r session SESSION-REFRESH MINE REPLACED then
    since session SESSION-SINCE !
@@ -758,11 +789,30 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
       some OF link swap UNLINKED ENDOF
    ;MATCH ;
 
-\ The digest's session ended, its file removed first: a process that ends
-\ between the two leaves START nothing. A failed removal drops it, then throws.
-: REVOKED ( kind SPAN:span<u8> -- )
+\ Under STORE-LOCK: the digest's session ended, its file removed first: a
+\ process that ends between the two leaves START nothing. A failed removal
+\ drops it, then throws.
+: REVOKING ( kind SPAN:span<u8> -- )
    {: k:kind d :}
-   [: [: k d UNFILED ;] [: k d [: DROPPED ;] TABLED ;] finally ;] STORED ;
+   [: k d UNFILED ;] [: k d [: DROPPED ;] TABLED ;] finally ;
+
+: REVOKED ( kind SPAN:span<u8> -- ) [: REVOKING ;] STORED ;
+
+\ Under TABLE-LOCK: whether the record of the kind and digest is held with
+\ the serial.
+: SERIAL-HELD? ( n kind SPAN:span<u8> -- bool )
+   {: serial:n k:kind d :}
+   k d LINK-OF @ MATCH nullable
+      none OF false ENDOF
+      some OF SESSION-SERIAL @ serial = ENDOF
+   ;MATCH ;
+
+\ The record of the serial ended as REVOKED does while it is held; else
+\ nothing. Only a make or START, under STORE-LOCK, links a record, so the
+\ record SERIAL-HELD? found is the one REVOKING drops, or gone.
+: SERIAL-REVOKED ( n kind SPAN:span<u8> -- )
+   {: serial:n k:kind d :}
+   [: serial k d [: SERIAL-HELD? ;] TABLED if k d REVOKING then ;] STORED ;
 
 \ The scope asked for, raw.
 : SCOPE$ ( -- str ) SCOPE-ASKED MINE VEC:BYTES ;
@@ -779,18 +829,25 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
       ENDOF
    ;MATCH ;
 
-\ RENEWAL presented for the digest's session: RENEWED's answer, the session
-\ saved when held; absent, the session dropped, or unavailable, the session
-\ kept, by REFRESH's code.
-: REFRESHED ( kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
-   {: k:kind d dest:^ :}
+\ RENEWAL presented for the digest's session of the serial: RENEWED's answer,
+\ the session saved when admitted; absent, the session of the serial dropped,
+\ or unavailable, the session kept, by REFRESH's code.
+: REFRESHED ( n kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
+   {: serial:n k:kind d dest:^ :}
    epoch-seconds {: since:n :}
-   [: k RENEWAL-ASKED since k d dest [: RENEWED ;] TABLED ;] catch
+   [: k RENEWAL-ASKED since serial k d dest [: RENEWED ;] TABLED ;] catch
    {: code:n :}
-   code 0= if k d SAVED exit then
+   code 0= if
+      dup MATCH guard
+         admitted OF k d SAVED ENDOF
+         absent OF ENDOF
+         rejected OF ENDOF
+         unavailable OF ENDOF
+      ;MATCH exit
+   then
    drop
    code BEARER:E-REJECTED = if
-      k d REVOKED construct guard absent exit
+      serial k d SERIAL-REVOKED construct guard absent exit
    then
    code BEARER:E-TRANSFER = code BEARER:E-UNAVAILABLE = or
    code BEARER:E-RESPONSE = or if construct guard unavailable exit then
@@ -801,24 +858,28 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    WAITERS @ 0 ?do WAKE TASK:SIGNAL-SEM loop
    0 WAITERS ! ;
 
-\ Under TABLE-LOCK: the session, when held, settled in its next round; then
-\ WOKEN, whether it is held or not.
-: SETTLED ( kind SPAN:span<u8> -- )
-   LINK-OF @ MATCH nullable
+\ Under TABLE-LOCK: the session of the serial, when held, settled in its next
+\ round; then WOKEN, whatever was found.
+: SETTLED ( n kind SPAN:span<u8> -- )
+   {: serial:n k:kind d :}
+   k d LINK-OF @ MATCH nullable
       none OF ENDOF
       some OF {: session:^ :}
-         construct renewal settled session SESSION-RENEWAL !
-         1 session SESSION-ROUND +!
+         session SESSION-SERIAL @ serial = if
+            construct renewal settled session SESSION-RENEWAL !
+            1 session SESSION-ROUND +!
+         then
       ENDOF
    ;MATCH
    WOKEN ;
 
-\ REFRESHED's answer, holding no lock; however it ends, ANSWER and RENEWAL cut
-\ to 0, then SETTLED.
-: RENEWAL-OF ( kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
-   {: k:kind d dest:^ :}
-   [: k d dest REFRESHED ;]
-   [: ANSWER 0 VEC:RESIZE  RENEWAL 0 VEC:RESIZE  k d [: SETTLED ;] TABLED ;]
+\ REFRESHED's answer for the session of the serial, holding no lock; however
+\ it ends, ANSWER and RENEWAL cut to 0, then SETTLED.
+: RENEWAL-OF ( n kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
+   {: serial:n k:kind d dest:^ :}
+   [: serial k d dest REFRESHED ;]
+   [: ANSWER 0 VEC:RESIZE  RENEWAL 0 VEC:RESIZE
+      serial k d [: SETTLED ;] TABLED ;]
    finally ;
 
 \ The guard's answer to what a look found of the digest's session: a renewal
@@ -829,8 +890,10 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
       fresh OF construct guard admitted ENDOF
       absent OF construct guard absent ENDOF
       dropped OF k d FORGOTTEN construct guard absent ENDOF
-      stale OF k d dest RENEWAL-OF ENDOF
-      renewing OF {: round:n :} k d round dest AWAIT k d dest RECURSE ENDOF
+      stale OF {: serial:n :} serial k d dest RENEWAL-OF ENDOF
+      renewing OF {: serial:n round:n :}
+         k d serial round dest AWAIT k d dest RECURSE
+      ENDOF
       expired OF construct guard unavailable ENDOF
    ;MATCH ;
 
@@ -1166,7 +1229,10 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    session ;
 
 \ Under STORE-LOCK. A write that throws may have put the file in place, so the
-\ file is removed before the write's throw goes on; nobody has its cookie.
+\ file is removed and a held record of the name dropped before the write's
+\ throw goes on: nobody has the new record's cookie, and the old one's file is
+\ gone. The held record of the name is dropped before the sweep, so OUT never holds one
+\ whose file removal would take the new file.
 : FILED ( ^session -- )
    {: session:^ :}
    session SESSION-KIND @ {: k:kind :}
@@ -1174,10 +1240,10 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    session TEXT-OF
    [: k d WRITTEN ;] catch {: code:n :}
    code 0<> if
-      [: k d UNFILED ;] catch drop
+      [: k d REVOKING ;] catch drop
       code throw
    then
-   [: SWEPT session LINKED ;] TABLED
+   [: k d DROPPED SWEPT session LINKED ;] TABLED
    CLEARED-OUT ;
 
 \ REDEEM's answer kept as a session, saved, then linked as the idle ones are
