@@ -29,9 +29,8 @@ STRUCTURE tally DERIVE addr
    FIELD place n
 ;STRUCTURE
 
-\ A variable, its sites, and their tallies ordered by KEY<, then site.
+\ A variable's sites, and their tallies ordered by KEY<, then site.
 STRUCTURE domain DERIVE addr
-   FIELD var n
    FIELD sites ^VEC:vector<n>
    FIELD queued bool
    FIELD holdings ^VEC:vector<^tally>
@@ -57,6 +56,7 @@ STRUCTURE pruning DERIVE addr
    FIELD queue nullable<VEC:vector<n>>
    FIELD head n
    FIELD keys ^VEC:vector<kind-key>
+   FIELD of nullable<VEC:vector<u16>>  \ by variable: domain index + 1, or 0
 ;STRUCTURE
 
 : SITE@ ( ^pruning n -- ^site )
@@ -77,15 +77,20 @@ STRUCTURE pruning DERIVE addr
 \ on its first use.
 : DOMAIN-OF ( ^pruning n n -- n )
    {: w:^ var:n k:n :}
+   w PRUNING-PLAN @ {: plan :}
+   w PRUNING-OF @ MATCH nullable
+      none OF
+         plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW
+         dup NULLABLE:SOME w PRUNING-OF !
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: of:^ :}
    w PRUNING-DOMAINS @ {: ds:^ :}
-   ds VEC:COUNT 0 ?do
-      ds i VEC:AT DOMAIN-VAR @ var = if
-         k ds i VEC:AT DOMAIN-SITES @ VEC:PUSH ! i unloop exit
-      then
-   loop
+   of var VEC:AT @ {: p:n :}
+   p 0<> if k ds p 1- VEC:AT DOMAIN-SITES @ VEC:PUSH ! p 1- exit then
    ds VEC:COUNT ds VEC:PUSH {: at:n d:^ :}
-   var d DOMAIN-VAR !
-   w PRUNING-PLAN @ WORK-AL 0 [type] n VEC:NEW {: list:^ :}
+   at 1+ >U16 of var VEC:AT !
+   plan WORK-AL 0 [type] n VEC:NEW {: list:^ :}
    k list VEC:PUSH !  list d DOMAIN-SITES ! at ;
 
 : +SITE ( ^pruning ^item n n n -- )
