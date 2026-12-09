@@ -1916,7 +1916,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 4 constant XEDGE-RUN-R       \ the same on the return row
 5 constant XEDGE-FIXED       \ a mask
 6 constant XEDGE-MEET        \ join's row, other's row, their fields: MASK-MEET
-7 constant XEDGE-RECUR       \ XEDGE-CALL's, a literal's call of the definition being checked
+7 constant XEDGE-RECUR       \ XEDGE-CALL's, a call of the definition being checked
 : XEDGE-AT ( n -- ^n ) 1- XEDGE-REC * XEDGES-P @ + ;
 : XEDGE@ ( n n -- n ) {: e:n i:n :} e XEDGE-AT i cells + @ ;   \ field I, 0 the kind
 : XEDGE-NEXT ( n -- n ) 7 XEDGE@ ;
@@ -8161,7 +8161,7 @@ variable XE-XPD  variable XE-XPOST
 \ Adds an edge to the list at V; a body's first edge starts it. The edge keeps
 \ its base's width now: the cells below it lay below the edge's stack pointer.
 : XEDGE-PUSH ( n n n n n n ^n -- ) {: kind:n a:n b:n c:n d:n e:n v:^ :}
-   kind XEDGE-ROWS = IF b ELSE kind XEDGE-CALL = IF d ELSE c THEN THEN {: base:n :}
+   kind XEDGE-ROWS = IF b ELSE kind XEDGE-CALL =  kind XEDGE-RECUR =  or IF d ELSE c THEN THEN {: base:n :}
    kind XEDGE-FIXED = IF XMASK-BITS ELSE base ROW-TERMS THEN {: k:n :}
    kind a b c d e k  THSET @ IF v @ ELSE 0 THEN  XEDGE-NEW v ! ;
 
@@ -9094,8 +9094,8 @@ variable RK-ACC
 XEDGES-MASK-INSTALL
 
 \ Whether edge list E holds a throw other than the definition's recursive calls,
-\ made or run in a literal, joined ones too: those throw only what the rest of
-\ the body throws.
+\ made directly or run in a literal, joined ones too: those throw only what the
+\ rest of the body throws.
 : XEDGES-OTHER? ( n -- bool ) {: e:n :}
    e BEGIN dup 0 <> WHILE
       dup 0 XEDGE@ XEDGE-RUN-D = IF
@@ -25569,9 +25569,9 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    E-AK-CLAIM
    pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
    od DCUR !  orow RCUR !
-   \ In a quotation the call may throw: the definition's throws are known only
-   \ once it closes, so the edge keeps no input.
-   QDEPTH @ 0 >  OK @ 0 <>  and IF
+   \ The call may throw what the definition throws, known only once it closes, so
+   \ the edge keeps no input.
+   OK @ 0 <> IF
       pd XE-PD !  pr XE-PR !  0 XE-XPD !  0 XE-XPOST !
       XEDGE-RECUR din 0 0 CALL-THROW-KEPT
    THEN

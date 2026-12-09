@@ -698,6 +698,10 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
 : CS-PKEEP2 ( n -- n ) {: a:n :} a ['] CS-PW CS-PAPPLY ;
 defer CS-RSD ( R n -- S n )
 : CS-RSK ( n -- n ) {: a:n :} a 7 ['] CS-RSD CS-APPLY drop ;
+: CS-RECUR-RUN ( n ^n -- n ^n )
+   CS-TICK @ 0<> if E-CS-BOOM throw then  1 CS-TICK ! [: 2drop 7 9 CS-TICK RECURSE rot drop ;] execute ;
+: CS-RECUR ( n ^n -- n ^n )
+   CS-TICK @ 0<> if E-CS-BOOM throw then  2drop 1 CS-TICK ! 7 9 CS-TICK RECURSE rot drop ;
 
 : CS-SECTION-TICK ( -- )
    s" ticked callees" T-LABEL
@@ -789,6 +793,17 @@ defer CS-RSD ( R n -- S n )
    \ and those below an input row its output row does not end in: no word
    \ general in both tails changes them
    s" T31 ( n -- ) ['] CS-RSK catch {: a:n code:n :} a . code ." CHECK-QUIET-CANDIDATE! -1 T=
+   \ a recursive call, in a literal or not, keeps none of the cells it takes
+   s" T32 ( -- n ) 1 CS-TICK ['] CS-RECUR-RUN catch {: k p code :} p @" CS-CODE<
+   CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T33 ( -- n ) 1 CS-TICK ['] CS-RECUR catch {: k p code :} p @" CS-CODE<
+   CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ a word that throws only by its own recursive call, direct or run, never throws;
+   \ loaded, so its facts text is written
+   s" : T37 ( n -- ) dup 10 < if drop exit then dup 10 / RECURSE drop ;"
+      TEST-EVAL:RC 0 T=
+   s" : T38 ( n -- ) dup 10 < if drop exit then dup 10 / [: RECURSE ;] execute drop ;"
+      TEST-EVAL:RC 0 T=
    \ and the intact cell is honest at run time through the tick as well: WMAYBE
    \ reads the byte and throws, and the catch hands back the address pushed here
    CS-BUF CS-TRT {: r code3:n :}

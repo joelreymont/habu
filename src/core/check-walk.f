@@ -1663,17 +1663,19 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 \ The body's facts but PASS, read after its coercions, which may charge one. MAY
 \ is PATH-MAY? before MAY-END; without declared inputs, SIG, no mask claims any.
 : WALK-FACTS ( bool bool -- ) {: may:bool sig:bool :}
+   THDEDGES @ XEDGES-OTHER? {: thr:bool :}
    0
    may 0=  PATH-DEAD? and  XSET @ 0= and IF CTL-DEAD or THEN
    may  XSET @ 0= and IF CTL-MAYDEAD or THEN
-   THDEDGES @ XEDGES-OTHER? IF CTL-THROW or THEN
+   thr IF CTL-THROW or THEN
    INH-FACTS or
    TAKES-LEFT @ IF CTL-OPAQUE or THEN
    ZSUMMARY-EFFECT? IF
       ZSHAPE @ 1 = IF CTL-ZERO-TRUE or THEN
       ZSHAPE @ 3 = IF CTL-ZERO-FALSE or THEN
    THEN CTLNEW !
-   THSET @ sig and IF
+   \ A body that never throws keeps no masks: the facts say masks only with a throw.
+   thr sig and IF
       THDEDGES @ XEDGES-MASK XBASE-D ROW-TERMS XMASK-LOW
       THREDGES @ XEDGES-MASK XBASE-R ROW-TERMS XMASK-LOW
    ELSE 0 0 THEN
