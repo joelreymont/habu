@@ -163,6 +163,8 @@ STRUCTURE clause DERIVE addr
    FIELD col-index nullable<VEC:vector<u32>>
    FIELD needs n  \ its cols with need
    FIELD al ^ALLOC:allocator  \ of it, its conditions and its columns
+   \ Of al, NULL-PTR until it holds a copy CLAUSE-REL makes.
+   FIELD texts ^texts
 ;STRUCTURE
 
 \ One way an item matches: a source's index, or -1 for a derived table.
@@ -989,7 +991,27 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    al [type] clause ALLOC:NEW {: c:^ :}
    al 0 [type] condition VEC:NEW c CLAUSE-CONDITIONS !
    al 0 [type] col VEC:NEW c CLAUSE-COLS !
-   al c CLAUSE-AL ! c ;
+   NULL-PTR c CLAUSE-TEXTS ! al c CLAUSE-AL ! c ;
+
+\ The rel the clause records for a: a itself where it stays or is of the
+\ clause's allocator, else a copy in the clause's texts, as a scratch rel's
+\ region may end before the clause.
+: CLAUSE-REL ( ^clause ^rel -- ^rel )
+   {: c:^ a:^ :}
+   a STAYS? if a exit then
+   a REL-TEXTS @ TEXTS-AL @ c CLAUSE-AL @ = if a exit then
+   c CLAUSE-TEXTS @ {: ts:^ :}
+   ts NULL-PTR = if
+      c CLAUSE-AL @ NEW-TRANSIENT {: new:^ :} new c CLAUSE-TEXTS ! new
+   else ts then NEW-REL {: v:^ :} v a +REL v ;
+
+\ The digest of a condition equal to no other: its text's address, mixed.
+: OWN-DIGEST ( ^rel -- n ) PTR>N HM:HASH64 ;
+
+\ The condition's digest h for its rel a recorded as k: k's own where h was
+\ a's, as OWN-DIGEST is read back from the rel.
+: RECORDED-DIGEST ( n ^rel ^rel -- n )
+   {: h:n a:^ k:^ :} h a OWN-DIGEST = if k OWN-DIGEST else h then ;
 
 \ A copy of the vector in the allocator.
 : COPY-VEC ( ^ALLOC:allocator ^VEC:vector<t> width<t>
@@ -1007,18 +1029,6 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       none OF NULLABLE:NONE ENDOF
       some OF al swap [type] u32 COPY-VEC NULLABLE:SOME ENDOF
    ;MATCH ;
-
-\ A copy of the clause in the allocator.
-: COPY-CLAUSE ( ^ALLOC:allocator ^clause -- ^clause )
-   {: al:^ c:^ :}
-   al [type] clause ALLOC:NEW {: d:^ :}
-   c BYTE-VIEW d BYTE-VIEW [type] clause width>n BYTE-COPY
-   al c CLAUSE-CONDITIONS @ [type] condition COPY-VEC
-   d CLAUSE-CONDITIONS !
-   al c CLAUSE-COLS @ [type] col COPY-VEC d CLAUSE-COLS !
-   al c CLAUSE-INDEX @ COPY-INDEX d CLAUSE-INDEX !
-   al c CLAUSE-COL-INDEX @ COPY-INDEX d CLAUSE-COL-INDEX !
-   al d CLAUSE-AL ! d ;
 
 : NEW-CLAUSE ( ^plan -- ^clause ) dup AL CLAUSE-IN ;
 
@@ -1091,9 +1101,10 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : +LISTED ( ^plan ^clause ^rel n bool -- )
    {: plan c:^ a:^ h:n term:bool :}
    c CLAUSE-CONDITIONS @ {: v:^ :}
-   v VEC:PUSH {: e:^ :} a e CONDITION-SQL ! h e CONDITION-DIGEST !
+   c a CLAUSE-REL {: k:^ :} h a k RECORDED-DIGEST {: hk:n :}
+   v VEC:PUSH {: e:^ :} k e CONDITION-SQL ! hk e CONDITION-DIGEST !
    term e CONDITION-TERM !
-   c CLAUSE-INDEX c CLAUSE-AL @ v VEC:COUNT h
+   c CLAUSE-INDEX c CLAUSE-AL @ v VEC:COUNT hk
    [: c swap CONDITION-OF CONDITION-DIGEST @ ;] +INDEXED ;
 
 \ Whether condition k of the clause has digest h and writes the rel's
@@ -1110,9 +1121,6 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    {: plan c:^ a:^ h:n :}
    c CLAUSE-INDEX @ c CLAUSE-CONDITIONS @ VEC:COUNT h
    [: plan c rot a h CONDITION= ;] FIND-ENTRY 0<> ;
-
-\ The digest of a condition equal to no other: its text's address, mixed.
-: OWN-DIGEST ( ^rel -- n ) PTR>N HM:HASH64 ;
 
 \ Adds the volatile condition to the clause unless it is empty, without
 \ comparing it with the others: each of its calls is its own evaluation.
@@ -1145,6 +1153,42 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 \ Col k of the clause, from 1.
 : COL-OF ( ^clause n -- ^col ) 1- swap CLAUSE-COLS @ swap VEC:AT ;
 
+\ Records each rel of d, COPY-CLAUSE's copy, by CLAUSE-REL; its index of
+\ conditions follows the digests RECORDED-DIGEST changes.
+: RE-RECORD ( ^clause -- )
+   {: d:^ :}
+   d CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
+   k 1+ 1 ?do
+      d i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
+      d a CLAUSE-REL {: v:^ :} v e CONDITION-SQL !
+      e CONDITION-DIGEST @ a v RECORDED-DIGEST e CONDITION-DIGEST !
+   loop
+   d CLAUSE-INDEX @ MATCH nullable
+      none OF ENDOF
+      some OF drop
+         d CLAUSE-INDEX d CLAUSE-AL @ k
+         [: d swap CONDITION-OF CONDITION-DIGEST @ ;] REINDEX
+      ENDOF
+   ;MATCH
+   d CLAUSE-COLS @ VEC:COUNT 1+ 1 ?do
+      d i COL-OF {: n:^ :}
+      d n COL-SQL @ CLAUSE-REL n COL-SQL !
+      n COL-PRESENT @ {: p:^ :}
+      p NULL-PTR <> if d p CLAUSE-REL n COL-PRESENT ! then
+   loop ;
+
+\ A copy of the clause in the allocator.
+: COPY-CLAUSE ( ^ALLOC:allocator ^clause -- ^clause )
+   {: al:^ c:^ :}
+   al [type] clause ALLOC:NEW {: d:^ :}
+   c BYTE-VIEW d BYTE-VIEW [type] clause width>n BYTE-COPY
+   al c CLAUSE-CONDITIONS @ [type] condition COPY-VEC
+   d CLAUSE-CONDITIONS !
+   al c CLAUSE-COLS @ [type] col COPY-VEC d CLAUSE-COLS !
+   al c CLAUSE-INDEX @ COPY-INDEX d CLAUSE-INDEX !
+   al c CLAUSE-COL-INDEX @ COPY-INDEX d CLAUSE-COL-INDEX !
+   NULL-PTR d CLAUSE-TEXTS ! al d CLAUSE-AL ! d RE-RECORD d ;
+
 \ Whether the column writes sql's text, whose digest is h.
 : COL-WRITES? ( ^plan ^col ^rel n -- bool )
    {: plan col:^ sql:^ h:n :}
@@ -1166,7 +1210,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       none OF ENDOF
       some OF exit ENDOF
    ;MATCH
-   c CLAUSE-COLS @ {: v:^ :} v VEC:PUSH {: e:^ :} e sql h SET-COL
+   c CLAUSE-COLS @ {: v:^ :}
+   v VEC:PUSH {: e:^ :} e c sql CLAUSE-REL h SET-COL
    c CLAUSE-COL-INDEX c CLAUSE-AL @ v VEC:COUNT h
    [: c swap COL-OF COL-DIGEST @ ;] +INDEXED e ;
 
@@ -1211,7 +1256,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    {: plan c:^ sql:^ h:n pres:^ :}
    plan c sql h CLAUSE-COL {: e:^ :}
    e COL-NEED @ if exit then
-   pres e COL-PRESENT !
+   pres NULL-PTR <> if c pres CLAUSE-REL else pres then e COL-PRESENT !
    true e COL-NEED ! 1 c CLAUSE-NEEDS +! ;
 
 \ Whether its clause writes the col's null test.

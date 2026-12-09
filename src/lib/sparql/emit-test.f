@@ -1809,7 +1809,7 @@ private
    23 s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
    HEAVY-FAMILY
    16 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
-   1617 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
+   1569 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
    46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    151 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
@@ -3289,6 +3289,15 @@ private
    s" a walk to an outer variable meets it" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:seed>+ ?s } }"
    src al PAIR-SQL s" WHERE t5.v0 = t1.s)" STR:COUNT-SUB 1 T= ;
+
+\ Two walks after a walk that takes the rest of its group as a CTE each
+\ meet ?d on the column the rest gave it: the WHERE finds it, not freed.
+: TEST-REST-MET ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a walk meets a column of the rest in its WHERE" T-LABEL
+   s" SELECT * { ?d <urn:b>+ ?d . <urn:x1> <urn:b>? ?d . ?b <urn:b> ?d }"
+   ONE-FROM-ROWS-STORE al PAIR-SQL
+   s" WHERE t4.v1 = t5.v1 AND t4.v1 = t.id(t9.v1)) AS t10 " STR:COUNT-SUB 1 T= ;
 
 \ Sources each binding the GROUP BY variable to a constant of its own
 \ group on their own by a SAMPLE; a count of them is one scan.
@@ -7927,6 +7936,7 @@ private
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
+   [: TEST-REST-MET ;] ARENA:WITH
    [: TEST-FIXED ;] ARENA:WITH
    [: TEST-FILTER-KIND ;] ARENA:WITH
    [: TEST-FILTER-FIXED ;] ARENA:WITH [: TEST-SPREAD-USES ;] ARENA:WITH
