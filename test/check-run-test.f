@@ -245,7 +245,7 @@ create SPOT-BUF PATH-CAP allot
    s" ends.f" S\" require src/lib/fs.f\nrequire src/core/rejection.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW\n: E ( -- ) s\" E-X\" REJECTION:OPEN  s\" x\" REJECTION:EMIT-STR  3 REJECTION:END ;\nE\n" PROGRAM
    s" E-CHECK-STOPPED" s" ends.f:6:1" 1 CHECKS
    1 RECORDS=
-   s" loosens.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/w\" s\" a\" FS:WRITE-ALL ;\n: T ( n -- ) 0<> if 5 throw then ;\ns\" : R ( -- n ) 1 2 ; W 1 T\" evaluate\n" PROGRAM
+   s" loosens.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: T ( n -- ) 0<> if 5 throw then ;\ns\" : R ( -- n ) 1 2 ; W 1 T\" evaluate\n" PROGRAM
    s" E-MISMATCH" s" loosens.f:4:30" 70 AGREES
    s" inner.f" S\" : INNER ( -- ) ;\n: OUTER ( -- ) s\" INNER\" evaluate-closed  s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;\nOUTER\n" PROGRAM
    s" E-MISMATCH" s" inner.f:3:1" 70 AGREES

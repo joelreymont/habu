@@ -1,4 +1,5 @@
-\ main-routing.f - exercise the emitted engine's stdin and argv routing.
+\ main-routing.f - exercise the emitted engine's stdin and argv routing,
+\ `--check` before a route included.
 \ Needs HABU_UNDER_TEST set to the emitted candidate.
 
 require src/lib/test/assert.f
@@ -25,6 +26,18 @@ create PATH-BUF PATH-CAP allot
 
 : ODD$ ( -- str )
    S\" q\"\\\nd.f" PATH-BUF GT-PATH PATH-BUF swap >str ;
+
+: CHECK-A$ ( -- str )
+   s" check-a.f" PATH-BUF GT-PATH PATH-BUF swap >str ;
+
+: CHECK-B$ ( -- str )
+   s" check-b.f" PATH-BUF GT-PATH PATH-BUF swap >str ;
+
+: APP-SRC$ ( -- str )
+   s" app.f" PATH-BUF GT-PATH PATH-BUF swap >str ;
+
+: APP$ ( -- str )
+   s" app" PATH-BUF GT-PATH PATH-BUF swap >str ;
 
 \ A stdin program of several MiB, which the stream grows many times to hold.
 $480000 constant LONG-SIZE
@@ -91,6 +104,34 @@ DYNAMIC-BUFFER PADDED u8
    s" " s" a stdin program past the stream's first sizes" GE-EXPECT-ERR
    s" a stdin program past the stream's first sizes" GE-EXPECT-OK ;
 
+\ A check prints nothing to standard output: what the program types goes to the
+\ null device, and its rejections to standard error.
+: CHECK-STDIN ( -- )
+   S\" s\" PIPE\" type cr\n: BAD ( -- n ) 1 2 ;\n" [: s" --check" GE-ARG+ ;] RUN
+   s" check takes the program on stdin" {: label:str :}
+   70 label GE-EXPECT-RC
+   s" " label GE-EXPECT-OUT
+   s" error[E-MISMATCH]" label GE-EXPECT-ERR-HAS ;
+
+\ check-b.f defines BAD only when AW, from check-a.f, counts the two arguments.
+: CHECK-LOAD ( -- )
+   s" " [: s" --check" GE-ARG+ s" --load" GE-ARG+ CHECK-A$ GE-ARG+ CHECK-B$ GE-ARG+
+      s" --" GE-ARG+ s" u" GE-ARG+ s" v" GE-ARG+ ;] RUN
+   s" check loads the files before `--` and passes the arguments after it" {: label:str :}
+   70 label GE-EXPECT-RC
+   s" " label GE-EXPECT-OUT
+   s" error[E-MISMATCH]" label GE-EXPECT-ERR-HAS
+   s" check-b.f:2:" label GE-EXPECT-ERR-HAS ;
+
+: CHECK-BUILT ( -- )
+   GE-HB-RESET
+   s" --load" GE-ARG+ s" tools/hb-build.f" GE-ARG+ s" --" GE-ARG+
+   APP-SRC$ GE-ARG+ s" -o" GE-ARG+ APP$ GE-ARG+
+   GE-HB$ GE-RUN-ENV
+   s" a program to give `--check` builds" GE-EXPECT-OK
+   GE-HB-RESET  s" --check" GE-ARG+  APP$ GE-RUN-ENV
+   S\" --check\n" s" a built program takes `--check` as its own argument" PASS ;
+
 public
 
 : MAIN ( -- )
@@ -100,7 +141,11 @@ public
    READ$ S\" create MAIN-ROUTE-READ-BYTE 1 allot\n0 MAIN-ROUTE-READ-BYTE 1 SPAN:MAKE read drop\nMAIN-ROUTE-READ-BYTE 1 >str type cr\n" FS:WRITE-ALL
    STACK$ S\" 7\n" FS:WRITE-ALL
    ODD$ S\" s\" ODD\" type cr\n" FS:WRITE-ALL
+   CHECK-A$ S\" : AW ( -- n ) 2 ;\n" FS:WRITE-ALL
+   CHECK-B$ S\" require check-a.f\nSCRIPT-ARGC AW = [if] : BAD ( -- n ) 1 2 ; [then]\n" FS:WRITE-ALL
+   APP-SRC$ S\" : MAIN ( -- ) 0 SCRIPT-ARGV$ type cr ;\n" FS:WRITE-ALL
    PLAIN LOAD-ROUTE ODD-LOAD NO-ARGS STACK-SCOPE LONG-STDIN
+   CHECK-STDIN CHECK-LOAD CHECK-BUILT
    GT-CLEANUP
    T-REPORT ;
 
