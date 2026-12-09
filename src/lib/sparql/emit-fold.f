@@ -1060,11 +1060,11 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
 
 \ Appends `EXISTS (SELECT 1 FROM ` from and +PIECE-WHERE's piece p of cond,
 \ ending in ` OFFSET 0` when once.
-: +MINUS-PIECE ( ^plan ^rel ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
+: +MINUS-PIECE ( ^rel ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
       ^VEC:vector<n> n bool -- )
-   {: plan v:^ from:^ cond:^ at:^ gs:^ ls:^ p:n once:bool :}
+   {: v:^ from:^ cond:^ at:^ gs:^ ls:^ p:n once:bool :}
    v s" EXISTS (SELECT 1 FROM " +SQL v from +REL
-   plan v cond at gs ls p +PIECE-WHERE
+   v cond at gs ls p +PIECE-WHERE
    once if v s"  OFFSET 0" +SQL then v s" )" +SQL ;
 
 \ Whether MINUS-MEETS may gate an occurrence of the list's: a gated compile
@@ -1077,8 +1077,8 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       or
    loop ;
 
-\ Minus: NOT EXISTS a row of P that meets the scope with a shared
-\ variable bound on both sides; nothing when no variable can be.
+\ Minus: NOT EXISTS a row of P that meets the scope with a shared variable
+\ bound on both sides, apart as a negated EXISTS; nothing when none can be.
 : MINUS-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
    {: plan it:^ cols:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
@@ -1112,12 +1112,12 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       plan more COUNT-READS
       v s" NOT " +SQL
       \ A one-WHEN CASE whose ELSE is false is its THEN, a whole conjunct.
-      k 1 = sole and if plan v from cond at gs ls 0 false +MINUS-PIECE
+      k 1 = sole and if v from cond at gs ls 0 true +MINUS-PIECE
       else
          \ PostgreSQL plans a piece under CASE twice, and so all it holds.
          plan v gs ls [: dup gs VEC:COUNT = sole and
             if drop v s" false" +SQL
-            else >r plan v from cond at gs ls r> it ITEM-UNJOINED @
+            else >r v from cond at gs ls r> it ITEM-UNJOINED @
                +MINUS-PIECE
             then
          ;] +GATE-CASE true plan PLAN-UNJOINED !
@@ -1125,7 +1125,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    else
       sole if plan scope occs cond +BOUND-BOTH then
       gating if v s" NOT EXISTS (SELECT 1 FROM " +SQL v from +REL then
-      plan v cond +WHERE v s" )" +SQL
+      plan v cond +WHERE v s"  OFFSET 0)" +SQL
    then
    work start ARENA:CUT
    \ Its text names the alias made for its own subselect.
@@ -3370,9 +3370,14 @@ INSTALL-FOLD
    plan TREE call NODE-A@ {: group:n :}
    plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}
    plan PLAN-CONJUNCT @ {: c:n :}
-   \ PostgreSQL joins an EXISTS that is a whole WHERE conjunct, or its NOT.
-   c call = c 0<> if plan TREE c OP-NOT OP? plan TREE c NODE-A@ call = and
-   else false then or {: joined:bool :}
+   plan PLAN-SUBPLANS @ {: counted:n :}
+   plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
+   c 0<> if plan TREE c WHOLE-EXISTS else 0 false then
+   {: whole:n empty:bool :}
+   \ PostgreSQL semi-joins a whole conjunct's EXISTS; a negated one is kept
+   \ apart: an anti join may rescan its inner rows per row, unparameterized.
+   whole call = empty and {: anti:bool :}
+   whole call = anti 0= and {: joined:bool :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
@@ -3382,7 +3387,6 @@ INSTALL-FOLD
    plan ROW-FREE? if plan PLAN-CTES @
    else plan PLAN-STATEMENT @ TEXTS-AL @ NEW-CTES then {: home:^ :}
    home plan PLAN-HOME !
-   plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    plan PLAN-OUTER-GATES @ {: was-gates :}
    plan PLAN-GATING @ GATING-GATED GATING-EQ if
@@ -3408,11 +3412,13 @@ INSTALL-FOLD
    plan PLAN-UNJOINED @ {: holds:bool :}
    \ PostgreSQL plans nothing of an EXISTS written as true or false.
    r RELATION-EMPTY? if
-      held plan PLAN-UNJOINED !
+      \ The group compiled its members' subqueries, but none is written.
+      held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
       negated if out s" true" +SQL else out s" false" +SQL then
    else
       held holds or plan PLAN-UNJOINED !
       negated if out s" NOT " +SQL then
+      1 plan PLAN-SUBPLANS +!
       home plan PLAN-CTES @ = if NULLABLE:NONE else home CTES-FIRST @ then
       {: first :}
       first NULLABLE:SOME? if plan NEW-SQL dup first +WITH else NULL-PTR then
@@ -3433,7 +3439,7 @@ INSTALL-FOLD
          plan out gs ls [: >r out s" EXISTS (" +SQL
             with NULL-PTR <> if out with +REL then out s" SELECT 1" +SQL
             from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
-            plan out where at gs ls r> +PIECE-WHERE
+            out where at gs ls r> +PIECE-WHERE
             apart holds and if out s"  OFFSET 0" +SQL then out s" )" +SQL
          ;] +GATE-CASE
          apart if true plan PLAN-UNJOINED ! then
@@ -3444,10 +3450,10 @@ INSTALL-FOLD
          from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
          plan out where +WHERE
          joined first NULLABLE:SOME? or 0= {: apart:bool :}
-         \ PostgreSQL plans an EXISTS it does not pull up twice, plain and
-         \ hashed, and so all it holds; OFFSET 0 rules out the hashed plan.
-         apart holds and if out s"  OFFSET 0" +SQL then
-         apart if true plan PLAN-UNJOINED ! then
+         \ PostgreSQL plans an EXISTS not pulled up twice, plain and hashed, so
+         \ all it holds; OFFSET 0 rules out a pull-up and the hashed plan.
+         apart holds anti or and if out s"  OFFSET 0" +SQL then
+         apart anti 0= and if true plan PLAN-UNJOINED ! then
          out s" )" +SQL
       then
       work mark ARENA:CUT

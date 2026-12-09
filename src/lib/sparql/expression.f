@@ -638,6 +638,16 @@ FILL-TERM-FOLLOWS
 : EXISTS-CALL? ( ^syntax n -- bool )
    NODE-OP@ OP-EXISTS OP-NOT-EXISTS BETWEEN? ;
 
+\ The EXISTS call test e is or `!` negates, and whether e holds where
+\ that group has no solution; 0 and false for any other test.
+: WHOLE-EXISTS ( ^syntax n -- n bool )
+   {: state e:n :}
+   state e EXISTS-CALL? if e state e OP-NOT-EXISTS OP? exit then
+   state e OP-NOT OP? 0= if 0 false exit then
+   state e NODE-A@ {: x:n :}
+   state x EXISTS-CALL? 0= if 0 false exit then
+   x state x OP-EXISTS OP? ;
+
 : CALL-COUNT ( ^syntax n -- n )
    {: state call:n :}
    state state call NODE-A@ LIST-LENGTH ;
@@ -732,6 +742,7 @@ FILL-TERM-FOLLOWS
    {: state negative:bool :}
    state K-EXISTS EXPECT
    state GROUP-PATTERN {: group:n :}
+   true state SYNTAX-EXISTS !
    state N-CALL
    negative if s" NOT EXISTS" else s" EXISTS" then
    group 0 OPERATOR-NODE ;

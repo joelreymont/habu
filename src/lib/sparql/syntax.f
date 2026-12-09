@@ -314,6 +314,7 @@ STRUCTURE syntax DERIVE addr
    \ first, then a power of two, at most half full, node 0 in an empty one.
    FIELD spellings ^VEC:vector<spelling>
    FIELD flag-calls bool  \ whether a call read is volatile or builds
+   FIELD exists bool  \ whether an EXISTS call was read
    FIELD filtered ^VEC:vector<n>  \ the groups holding a FILTER, as closed
    FIELD known ^VEC:vector<n>  \ the fixed IRIs' nodes, 0 until made
 ;STRUCTURE

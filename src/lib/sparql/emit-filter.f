@@ -516,6 +516,13 @@ private
       next
    repeat drop false ;
 
+\ An EXISTS call ends the walk found; any other leaf walks on.
+: EXISTS-LEAF ( bool ^syntax n -- bool n )
+   {: found:bool state leaf:n :}
+   state leaf NODE-K N-CALL = if
+      state leaf EXISTS-CALL? if true 0 exit then
+   then found state leaf OPERAND ;
+
 \ Whether found or the leaf is an aggregate call; what WALK walks next.
 : AGGREGATE-FOUND ( bool ^syntax n -- bool n )
    {: found:bool state leaf:n :}
@@ -528,6 +535,38 @@ private
    {: plan x:n :}
    false plan TREE x [: AGGREGATE-FOUND ;] WALK if true exit then
    plan x [: plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY? ;
+
+\ K of var's scope binding where it is an always bound column of FROM item
+\ `tK` alone: not merged, no pair, no `lookup` join; 0 unbound, -1 any other.
+: COLUMN-ROW ( ^plan n -- n )
+   {: plan var:n :}
+   plan plan PLAN-SCOPE @ var BOUND-IN MATCH nullable
+      none OF 0 ENDOF
+      some OF {: b:^ :}
+         b BINDING-ALWAYS? b BINDING-MERGED? 0= and b BINDING-PAIR? 0= and
+         b BINDING-KEY@ LOOKUP-OF NULLABLE:SOME? 0= and
+         if b BINDING-ALIAS @ ALIAS-NUMBER else -1 then
+         dup 1 < if drop -1 then
+      ENDOF
+   ;MATCH ;
+
+\ Whether k, a read's COLUMN-ROW, rules out one row at cell row, which
+\ takes the first row read; 0 rules out none.
+: ROW-CLASH? ( n ^n -- bool )
+   {: k:n row:^ :}
+   k 0= if false exit then
+   k 0< if true exit then
+   row @ 0= if k row ! then
+   k row @ <> ;
+
+\ K of the one FROM item `tK` whose plain columns alone are what test e
+\ reads of the scope, else 0.
+: TEST-ROW ( ^plan n -- n )
+   {: plan e:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL [type] n ALLOC:NEW {: row:^ :} 0 row !
+   plan e [: plan swap COLUMN-ROW row ROW-CLASH? ;] READS-ANY?
+   if 0 else row @ then work mark ARENA:CUT ;
 
 \ The index of `=` e's computed operand, one value for the statement, and the
 \ other's NATIVE-VAR binding with a digest, where e of form f lowers; else -1.
@@ -1080,6 +1119,16 @@ private
    plan e f PAIR-CLASS 0<> if false exit then
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 
+\ TEST-ROW of conjunct e where e is a probe (a whole NOT EXISTS or `!` EXISTS)
+\ or holds an EXISTS call but is no whole EXISTS, else 0; and whether a probe.
+: CONJUNCT-ROW ( ^plan n -- n bool )
+   {: plan e:n :} plan TREE {: state :}
+   state e WHOLE-EXISTS {: x:n probe:bool :}
+   x 0<> probe 0= and if 0 false exit then
+   x 0= if
+      false state e [: EXISTS-LEAF ;] WALK 0= if 0 false exit then
+   then plan e TEST-ROW probe ;
+
 : +CONJUNCT ( ^plan n nullable<form> -- )
    {: plan e:n f :}
    plan PLAN-OUT @ s"  AND " +SEP
@@ -1128,6 +1177,58 @@ private
    plan TREE e REPEATED? if exit then
    plan scope e volatile where +TEST ;
 
+\ Adds conjunct e, of row and probe, to where as a condition of its own after
+\ the test PLAN-OUT holds where +CONJUNCTS writes it, a plain one where it
+\ writes no EXISTS subquery.
+: +ROW-CONJUNCT ( ^plan n ^clause n bool -- )
+   {: plan e:n where:^ row:n probe:bool :}
+   plan PLAN-OUT @ {: out:^ :}
+   plan NEW-SQL {: v:^ :} v plan PLAN-OUT !
+   plan PLAN-SUBPLANS @ {: had:n :}
+   plan e false where +CONJUNCTS out plan PLAN-OUT !
+   v EMPTY? if exit then
+   plan where out +CONDITION
+   plan PLAN-SUBPLANS @ had <> if plan where v row probe +ROW-CONDITION
+   else plan where v +CONDITION then
+   plan NEW-SQL plan PLAN-OUT ! ;
+
+\ As +CONJUNCTS of e's conjuncts not volatile, but adds one with a
+\ CONJUNCT-ROW to where as a condition of its own, in order.
+: +ROW-CONJUNCTS ( ^plan n ^clause -- )
+   {: plan e:n where:^ :}
+   plan TREE {: state :}
+   state e REPEATED? if exit then
+   state e OP-AND OP? if
+      plan state e NODE-A@ where RECURSE
+      plan state e NODE-B@ where RECURSE exit
+   then
+   plan e CONJUNCT-ROW {: row:n probe:bool :}
+   row 0<> if plan e where row probe +ROW-CONJUNCT exit then
+   plan e false where +CONJUNCTS ;
+
+\ +TEST of e's conjuncts not volatile where an EXISTS call was read, as only
+\ then may one have a row: +ROW-CONJUNCTS lists them.
+: +ROW-TEST ( ^plan ^VEC:vector<binding> n ^clause -- )
+   {: plan scope:^ e:n where:^ :}
+   plan PLAN-SCOPE @ {: outer :}
+   plan PLAN-OUT @ {: out:^ :}
+   plan NEW-SQL {: v:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL plan scope SEEN NULLABLE:SOME plan PLAN-SCOPE !
+   v plan PLAN-OUT !
+   plan e where +ROW-CONJUNCTS plan PLAN-OUT @ {: t:^ :}
+   out plan PLAN-OUT !
+   plan where t +CONDITION
+   plan e false true where +IMPLIED outer plan PLAN-SCOPE !
+   work mark ARENA:CUT ;
+
+\ +FILTER of the FILTER's conjuncts not volatile, by +ROW-TEST.
+: +ROW-FILTER ( ^plan ^VEC:vector<binding> n ^clause -- )
+   {: plan scope:^ filter:n where:^ :}
+   plan TREE filter NODE-A@ {: e:n :}
+   plan TREE e REPEATED? if exit then
+   plan scope e where +ROW-TEST ;
+
 \ Adds to where, in a volatile EXISTS, a true test of the enclosing row that
 \ PostgreSQL does not fold, so the sub-select holding it reruns for each row.
 : +ENCLOSING ( ^plan ^clause -- )
@@ -1155,7 +1256,17 @@ private
          ;MATCH {: held :}
          plan plan PLAN-TESTING @ END-FINDER
          plan scope scope VEC:COUNT LIST-FINDER plan PLAN-TESTING !
-         fs VEC:COUNT 0 ?do plan scope fs i VEC:AT @ volatile where +FILTER loop
+         fs VEC:COUNT 0<> if
+            volatile 0= plan PLAN-EXISTS @ and if
+               fs VEC:COUNT 0 ?do
+                  plan scope fs i VEC:AT @ where +ROW-FILTER
+               loop
+            else
+               fs VEC:COUNT 0 ?do
+                  plan scope fs i VEC:AT @ volatile where +FILTER
+               loop
+            then
+         then
          plan plan PLAN-TESTING @ END-FINDER
          held MATCH nullable
             none OF NULLABLE:NONE ENDOF

@@ -3848,7 +3848,7 @@ private
    s" a walk in an EXISTS reading no outer binding writes its WITH at the statement's" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER NOT EXISTS { <urn:c> <urn:p:1>+ ?z . ?o <urn:p:2> ?z } }"
    src al PAIR-SQL
-   s" WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t5.o AS b FROM t.facts AS t5 WHERE t5.s = t.id($1) AND t5.o IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t7.v0),$4,t.term(t7.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE NOT EXISTS (SELECT 1 FROM t.facts AS t2 CROSS JOIN (SELECT e AS v2 FROM t3w) AS t6 WHERE t2.s = t1.o AND t2.o = t6.v2) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t5.o AS b FROM t.facts AS t5 WHERE t5.s = t.id($1) AND t5.o IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t7.v0),$4,t.term(t7.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE NOT EXISTS (SELECT 1 FROM t.facts AS t2 CROSS JOIN (SELECT e AS v2 FROM t3w) AS t6 WHERE t2.s = t1.o AND t2.o = t6.v2 OFFSET 0) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a rest walk in an EXISTS whose rest reads no outer row writes its WITH at the statement's" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z FILTER(?z = ?o) } }"
@@ -3884,11 +3884,11 @@ private
       sql i al NAMES-ALIAS? if drop 1+ i then
    loop = ;
 
-\ A walk in an EXISTS joins its table only where the outer layer binds
-\ its column's variable.
-\ PostgreSQL plans an EXISTS under `||` twice, plain and hashed, with all
-\ it holds, so only one holding another such EXISTS takes OFFSET 0; one
-\ written as false holds none.
+\ A source whose p slot is keyed on column pid, its value column label of
+\ t.pl's row whose id is pid.
+: LOOKUP-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
 : TEST-EXISTS-FENCE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
@@ -3903,16 +3903,75 @@ private
    s" a nest of whole FILTER EXISTS takes no fence" T-LABEL
    s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER EXISTS { ?a <urn:p:1> ?b FILTER EXISTS { ?b <urn:p:1> ?c FILTER EXISTS { ?c <urn:p:1> ?d } } } }"
    src al PAIR-SQL s" OFFSET 0" STR:COUNT-SUB 1 T=
-   s" a whole FILTER(!EXISTS) over a nest under || takes no fence" T-LABEL
+   s" a whole FILTER(!EXISTS) over a nest under || is fenced" T-LABEL
    s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(!EXISTS { ?a <urn:p:1> ?b FILTER(false || EXISTS { ?b <urn:p:1> ?c FILTER(false || EXISTS { ?c <urn:p:1> ?d }) }) }) }"
    src al PAIR-SQL {: negated:str :}
-   negated s"  OFFSET 0))" STR:COUNT-SUB 1 T=
-   negated s" t2.o IS NOT NULL))" STR:COUNT-SUB 1 T=
+   negated s"  OFFSET 0))" STR:COUNT-SUB 2 T=
+   negated s" t4.o IS NOT NULL))" STR:COUNT-SUB 1 T=
+   s" a whole FILTER NOT EXISTS is a subplan meeting the outer row" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER NOT EXISTS { ?a <urn:p:1> ?b } }"
+   src al PAIR-SQL
+   s" NOT EXISTS (SELECT 1 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL OFFSET 0)"
+   STR:COUNT-SUB 1 T=
+   s" a union in a whole FILTER NOT EXISTS meets the outer row in each arm" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER NOT EXISTS { { ?a <urn:p:1> ?b } UNION { ?b <urn:p:1> ?a } } }"
+   src al PAIR-SQL
+   s" NOT EXISTS (SELECT 1 FROM (SELECT t2.o AS v2 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL UNION ALL SELECT t3.s FROM t.facts AS t3 WHERE t3.o = t1.o AND t3.s IS NOT NULL) AS t4 OFFSET 0)"
+   STR:COUNT-SUB 1 T=
+   s" an EXISTS under || holding a whole FILTER NOT EXISTS takes no fence" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(false || EXISTS { ?a <urn:p:1> ?b FILTER NOT EXISTS { ?b <urn:p:1> ?c } }) }"
+   src al PAIR-SQL s" OFFSET 0" STR:COUNT-SUB 2 T=
+   s" a NOT EXISTS and an || of EXISTS on one triple's row write one CASE, the || after WHEN" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER NOT EXISTS { ?a <urn:p:2> ?b } FILTER(?s = <urn:c> || EXISTS { ?a <urn:p:3> ?c }) }"
+   src al PAIR-SQL
+   s" WHERE CASE WHEN ((t1.s = t.id($1)) OR EXISTS (SELECT 1 FROM t.facts AS t3 WHERE t3.s = t1.o AND t3.o IS NOT NULL)) THEN NOT EXISTS (SELECT 1 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL OFFSET 0) ELSE false END AND t1.s IS NOT NULL"
+   STR:COUNT-SUB 1 T=
+   s" a NOT EXISTS and an || of EXISTS each reading two triples' rows write no CASE" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a . ?a <urn:p:2> ?x FILTER NOT EXISTS { ?s <urn:p:2> ?x } FILTER(?s = <urn:c> || EXISTS { ?s <urn:p:3> ?x }) }"
+   src al PAIR-SQL
+   s" WHERE t1.o = t2.s AND NOT EXISTS (SELECT 1 FROM t.facts AS t3 WHERE t3.s = t1.s AND t3.o = t2.o OFFSET 0) AND ((t1.s = t.id($1)) OR EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s = t1.s AND t4.o = t2.o)) AND t1.s IS NOT NULL"
+   STR:COUNT-SUB 1 T=
+   s" a lone NOT EXISTS keeps its place among its FILTER's conjuncts" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(?s != <urn:c> && NOT EXISTS { ?a <urn:p:2> ?b } && ?a != <urn:d>) }"
+   src al PAIR-SQL
+   s" WHERE coalesce(t1.s <> t.id($1),true) AND NOT EXISTS (SELECT 1 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL OFFSET 0) AND coalesce(t1.o <> t.id($2),true) AND t1.s IS NOT NULL"
+   STR:COUNT-SUB 1 T=
+   s" a maybe-bound correlation is split by its gate in no row CASE" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a OPTIONAL { ?s <urn:p:2> ?m } FILTER NOT EXISTS { ?m <urn:p:3> ?b } FILTER(?m = <urn:c> || EXISTS { ?m <urn:p:3> ?c }) }"
+   src al PAIR-SQL
+   s" WHERE NOT (CASE WHEN t1.o IS NOT NULL THEN EXISTS (SELECT 1 FROM t.facts AS t3 WHERE t3.s = t1.o AND t3.s IS NOT NULL AND t3.o IS NOT NULL) ELSE EXISTS (SELECT 1 FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) END) AND ((t1.o = t.id($1)) OR (CASE WHEN t1.o IS NOT NULL THEN EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s = t1.o AND t4.s IS NOT NULL AND t4.o IS NOT NULL) ELSE EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) END)) AND t2.s IS NOT NULL"
+   STR:COUNT-SUB 1 T=
+   s" a gate CASE's pieces each write their row's CASE and only their gate's meeting" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a OPTIONAL { ?s <urn:p:2> ?m } FILTER EXISTS { ?m <urn:p:3> ?b FILTER NOT EXISTS { ?b <urn:p:1> ?c } FILTER(?b = <urn:c> || EXISTS { ?b <urn:p:2> ?d }) } }"
+   src al PAIR-SQL {: gated:str :}
+   gated s" CASE WHEN ((t3.o = t.id($1)) OR EXISTS (SELECT 1 FROM t.facts AS t5 WHERE t5.s = t3.o AND t5.o IS NOT NULL)) THEN NOT EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s = t3.o AND t4.o IS NOT NULL OFFSET 0) ELSE false END"
+   STR:COUNT-SUB 2 T=
+   gated s" AS t3 WHERE t3.s = t1.o AND CASE WHEN " STR:COUNT-SUB 1 T=
+   gated s" AS t3 WHERE CASE WHEN " STR:COUNT-SUB 1 T=
+   s" an || of EXISTS reading a derived table's column beside a triple's writes no CASE" T-LABEL
+   s" SELECT * WHERE { { SELECT ?a WHERE { ?s <urn:p:1> ?a } LIMIT 5 } ?b <urn:seed> ?z FILTER NOT EXISTS { ?z <urn:p:2> ?c } FILTER(?a = <urn:c> || EXISTS { ?z <urn:p:3> ?a }) }"
+   src al PAIR-SQL s"  CASE WHEN " STR:COUNT-SUB 0 T=
+   s" an || whose EXISTS has no source writes no CASE" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?o FILTER NOT EXISTS { ?o <urn:p:2> ?c } FILTER(?s = <urn:a> || EXISTS { ?s <urn:none> ?o }) }"
+   src al PAIR-SQL s"  CASE WHEN " STR:COUNT-SUB 0 T=
+   s" a NOT EXISTS and an || of EXISTS reading a `lookup` column write no CASE" T-LABEL
+   s" SELECT * WHERE { ?s ?p ?o FILTER NOT EXISTS { ?o ?p ?c } FILTER(?s = <urn:a> || EXISTS { ?s ?q ?o }) }"
+   LOOKUP-STORE al PAIR-SQL {: looked:str :}
+   looked s"  CASE WHEN " STR:COUNT-SUB 0 T=
+   looked s" NOT EXISTS (" STR:COUNT-SUB 1 T=
+   s" an || whose EXISTS has no source but a subquery inside writes no CASE" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?o FILTER NOT EXISTS { ?o <urn:p:2> ?c } FILTER(?s = <urn:a> || EXISTS { { ?o <urn:p:3> ?d FILTER EXISTS { ?d <urn:p:1> ?e } } ?s <urn:none> ?o }) }"
+   src al PAIR-SQL s"  CASE WHEN " STR:COUNT-SUB 0 T=
    s" an EXISTS under || written as false fences none around it" T-LABEL
    s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(?a = <urn:a> || EXISTS { ?a <urn:p:1> ?b FILTER(?b = <urn:a> || EXISTS { { ?b <urn:p:2> ?c FILTER(?c = <urn:a> || EXISTS { ?c <urn:p:1> ?d }) } UNION { ?b <urn:p:3> ?c } ?b <urn:none> ?e }) }) }"
    src al PAIR-SQL {: dead:str :}
-   dead s" OR false)" STR:COUNT-SUB 1 T=  dead s" OFFSET 0" STR:COUNT-SUB 1 T= ;
+   dead s" OR false)" STR:COUNT-SUB 1 T=  dead s" OFFSET 0" STR:COUNT-SUB 1 T=
+   s" two equal FILTERs of an || whose EXISTS has no source write one condition" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?o FILTER(?s = <urn:a> || EXISTS { ?s <urn:none> ?o }) FILTER(?s = <urn:a> || EXISTS { ?s <urn:none> ?o }) }"
+   src al PAIR-SQL s" OR false)" STR:COUNT-SUB 1 T= ;
 
+\ A walk in an EXISTS joins its table only where the outer layer binds
+\ its column's variable.
 : TEST-WALK-SUBSTITUTED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
@@ -5148,11 +5207,6 @@ private
    s" SELECT * WHERE { " s"  }"
    s" { ?p <urn:t> ?o } UNION { { ?p <urn:a> ?o } UNION { ?p <urn:d> ?o } FILTER(?p != ?o) }"
    flat LATE-STORE al FLAT-AROUND? TFALSE ;
-
-\ A source whose p slot is keyed on column pid, its value column label of
-\ t.pl's row whose id is pid.
-: LOOKUP-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
 : TEST-LOOKUP-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -7219,7 +7273,7 @@ private
    s" a built BIND past a nested group with MINUS reads a stand holding it" T-LABEL
    s" SELECT ?s ?u WHERE { { ?s <urn:n> ?o MINUS { ?s <urn:w> 5 } } BIND(UCASE(?o) AS ?u) }"
    TYPED-STORE al PAIR-SQL
-   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t7.v0),$4,t.txt_term(t7.v2)))::text AS b FROM (SELECT t5.v0 AS v0, t6.v2 AS v2 FROM (SELECT t4.v0 AS v0, t4.v1 AS v1 FROM (SELECT t2.s AS v0, t2.o AS v1 FROM t.n AS t2 WHERE NOT EXISTS (SELECT 1 FROM (SELECT t1.s AS v0 FROM t.w AS t1 WHERE t1.o = $1::numeric AND t1.s IS NOT NULL) AS t3 WHERE t2.s = t3.v0) AND t2.s IS NOT NULL) AS t4 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t5.v1),1048577)<=1048576 THEN sparql.ucase(t5.v1) ELSE (sparql.ucase(1048576,t.txt_term(t5.v1)))->>'value' END) AS v2 OFFSET 0) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t7.v0),$4,t.txt_term(t7.v2)))::text AS b FROM (SELECT t5.v0 AS v0, t6.v2 AS v2 FROM (SELECT t4.v0 AS v0, t4.v1 AS v1 FROM (SELECT t2.s AS v0, t2.o AS v1 FROM t.n AS t2 WHERE NOT EXISTS (SELECT 1 FROM (SELECT t1.s AS v0 FROM t.w AS t1 WHERE t1.o = $1::numeric AND t1.s IS NOT NULL) AS t3 WHERE t2.s = t3.v0 OFFSET 0) AND t2.s IS NOT NULL) AS t4 OFFSET 0) AS t5 CROSS JOIN LATERAL (SELECT (CASE WHEN least(3::bigint*octet_length(t5.v1),1048577)<=1048576 THEN sparql.ucase(t5.v1) ELSE (sparql.ucase(1048576,t.txt_term(t5.v1)))->>'value' END) AS v2 OFFSET 0) AS t6) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a SELECT expression over a sub-select reads a stand holding it" T-LABEL
    s" SELECT ?s (UCASE(?o) AS ?u) WHERE { { SELECT ?s ?o WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> 5 } } } }"
@@ -8731,7 +8785,7 @@ private
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a MINUS sharing only a value an OPTIONAL binds meets it by =" T-LABEL
    s" SELECT ?s ?y WHERE { ?s <urn:q> ?m OPTIONAL { ?s <urn:p> ?y } MINUS { ?w <urn:p> ?y } }"
-   SLOTS-STORE al PAIR-SQL s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v2)))::text AS b FROM (SELECT t3.id AS v0, t1.o_ref AS v2 FROM t.prod AS t3 LEFT JOIN t.held AS t1 ON t3.id = t1.s AND t1.o_ref IS NOT NULL WHERE NOT EXISTS (SELECT 1 FROM (SELECT t2.o_ref AS v2 FROM t.held AS t2 WHERE t2.s IS NOT NULL AND t2.o_ref IS NOT NULL) AS t4 WHERE t1.o_ref = t4.v2) AND t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" T$=
+   SLOTS-STORE al PAIR-SQL s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v2)))::text AS b FROM (SELECT t3.id AS v0, t1.o_ref AS v2 FROM t.prod AS t3 LEFT JOIN t.held AS t1 ON t3.id = t1.s AND t1.o_ref IS NOT NULL WHERE NOT EXISTS (SELECT 1 FROM (SELECT t2.o_ref AS v2 FROM t.held AS t2 WHERE t2.s IS NOT NULL AND t2.o_ref IS NOT NULL) AS t4 WHERE t1.o_ref = t4.v2 OFFSET 0) AND t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" T$=
    s" a MINUS sharing two such values splits in a CASE" T-LABEL
    s" SELECT ?s ?y ?z WHERE { ?s <urn:q> ?m OPTIONAL { ?s <urn:p> ?y } OPTIONAL { ?m <urn:p> ?z } MINUS { ?y <urn:p> ?z } }"
    SLOTS-STORE al PAIR-SQL s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v2),$4,t.term(t6.v3)))::text AS b FROM (SELECT t4.id AS v0, t1.o_ref AS v2, t2.o_ref AS v3 FROM t.prod AS t4 LEFT JOIN t.held AS t1 ON t4.id = t1.s AND t1.o_ref IS NOT NULL LEFT JOIN t.held AS t2 ON t4.z = t2.s AND t2.o_ref IS NOT NULL WHERE NOT (CASE WHEN t1.o_ref IS NOT NULL THEN EXISTS (SELECT 1 FROM (SELECT t3.s AS v2, t3.o_ref AS v3 FROM t.held AS t3 WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) AS t5 WHERE t1.o_ref = t5.v2 AND (t2.o_ref IS NULL OR t2.o_ref = t5.v3)) WHEN t2.o_ref IS NOT NULL THEN EXISTS (SELECT 1 FROM (SELECT t3.s AS v2, t3.o_ref AS v3 FROM t.held AS t3 WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) AS t5 WHERE t2.o_ref = t5.v3) ELSE false END) AND t4.id IS NOT NULL AND t4.z IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" T$=

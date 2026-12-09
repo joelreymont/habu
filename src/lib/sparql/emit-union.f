@@ -55,6 +55,7 @@ require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-narrow.f
+require src/lib/sparql/emit-filter.f
 require src/lib/sparql/emit-reads.f
 
 package SPARQL
@@ -72,13 +73,6 @@ private
    plan TREE {: state :}
    state state query QUERY-AGGREGATES LIST-LENGTH
    state state query KEY-LIST LIST-LENGTH + ;
-
-\ An EXISTS call ends the walk found; any other leaf walks on.
-: EXISTS-LEAF ( bool ^syntax n -- bool n )
-   {: found:bool state leaf:n :}
-   state leaf NODE-K N-CALL = if
-      state leaf EXISTS-CALL? if true 0 exit then
-   then found state leaf OPERAND ;
 
 \ Whether an expression of the list calls EXISTS.
 : EXISTS-IN? ( ^syntax n -- bool )
@@ -1237,8 +1231,8 @@ STRUCTURE from-run DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ Whether the marker below the groups compiling is an EXISTS's that is, as
-\ joined says, or is not a whole conjunct or its NOT over a ONE-SOURCE? group.
+\ Whether the marker below the groups compiling is an EXISTS's that, as
+\ joined says, is or is not a semi join over a ONE-SOURCE? group.
 : EXISTS-LEVEL? ( ^plan bool -- bool )
    {: plan joined:bool :}
    plan PLAN-LEVELS @ {: ls:^ :}

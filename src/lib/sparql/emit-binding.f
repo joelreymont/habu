@@ -1795,26 +1795,29 @@ private
    at e 1- VEC:AT @ {: g:n :}
    g 0= if true exit then leaders g 1- VEC:AT @ p >= ;
 
-\ Appends ` WHERE ` and the clause as +CLAUSE writes it for piece p, but its
-\ gates' conditions: one whose leader is before p is dropped, one of p's
-\ written as its meeting alone; nothing where nothing is left.
-: +PIECE-WHERE ( ^plan ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
+\ The text piece p writes for condition e, from 1: none for a gate's whose
+\ leader is before p, its meeting for one of p's, else its own.
+: PIECE-SQL ( n ^clause ^VEC:vector<n> ^VEC:vector<gate> ^VEC:vector<n> n
+      -- nullable<rel> )
+   {: e:n c:^ at:^ gates:^ leaders:^ p:n :}
+   at leaders e p PIECE-WRITES? 0= if NULLABLE:NONE exit then
+   at e 1- VEC:AT @ {: g:n :}
+   g 0<> if leaders g 1- VEC:AT @ p = else false then
+   if gates g 1- VEC:AT GATE-SAME @ else c e CONDITION-OF CONDITION-SQL @ then
+   NULLABLE:SOME ;
+
+\ Appends ` WHERE ` and piece p's clause, a row's CASE in place and any other
+\ condition as PIECE-SQL answers; nothing if none.
+: +PIECE-WHERE ( ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
       ^VEC:vector<n> n -- )
-   {: plan out:^ c:^ at:^ gates:^ leaders:^ p:n :}
+   {: out:^ c:^ at:^ gates:^ leaders:^ p:n :}
    c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
    false c CLAUSE-COLS @ {: cs:^ :}
    cs VEC:COUNT 0 ?do cs i VEC:AT WRITES-NEED? or loop
    k 1+ 1 ?do at leaders i p PIECE-WRITES? or loop
    0= if exit then
-   out s"  WHERE " +TEXT true
-   k 1+ 1 ?do at leaders i p PIECE-WRITES? if
-      0= if out s"  AND " +SQL then
-      at i 1- VEC:AT @ {: g:n :}
-      g 0<> if leaders g 1- VEC:AT @ p = else false then
-      if out gates g 1- VEC:AT GATE-SAME @ +REL
-      else out c i CONDITION-OF CONDITION-SQL @ +REL then false
-   then loop
-   out c rot +NULL-TESTS ;
+   out s"  WHERE " +TEXT
+   out c 1 [: c at gates leaders p PIECE-SQL ;] +CONDITIONS ;
 
 \ Appends `(CASE`, ` WHEN left IS NOT NULL THEN ` and piece p for each gate
 \ p that leads, ` ELSE ` and piece count, ` END)`.

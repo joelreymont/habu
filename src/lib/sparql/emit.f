@@ -695,7 +695,7 @@ private
    {: state store:^ members:^ fans sql:^ params g:gating :}
    state SYNTAX-ARENA @ ARENA:ALLOCATOR [type] plan ALLOC:NEW {: plan:^ :}
    state plan PLAN-SYNTAX !  state SYNTAX-ROOT @ plan PLAN-NODE !
-   g plan PLAN-GATING !
+   g plan PLAN-GATING !  state SYNTAX-EXISTS @ plan PLAN-EXISTS !
    [: plan store members fans sql params EMIT-PLAN -1 ;]
    [: state plan PLAN-NODE @ NODE-TOKEN@ ;] UNDER-LIMIT ;
 

@@ -331,12 +331,21 @@ private
    pending 0 ?do
       plan r names filters i VEC:AT @ EARLY? early i VEC:AT !
    loop work inner ARENA:CUT
-   0 pending 0 ?do
-      filters i VEC:AT @ {: f:n :}
-      early i VEC:AT @ if
-         plan r RELATION-BINDINGS @ f false r RELATION-WHERE @ +FILTER
-      else f over filters swap VEC:AT ! 1+ then
-   loop filters swap VEC:RESIZE
+   plan PLAN-EXISTS @ if
+      0 pending 0 ?do
+         filters i VEC:AT @ {: f:n :}
+         early i VEC:AT @ if
+            plan r RELATION-BINDINGS @ f r RELATION-WHERE @ +ROW-FILTER
+         else f over filters swap VEC:AT ! 1+ then
+      loop
+   else
+      0 pending 0 ?do
+         filters i VEC:AT @ {: f:n :}
+         early i VEC:AT @ if
+            plan r RELATION-BINDINGS @ f false r RELATION-WHERE @ +FILTER
+         else f over filters swap VEC:AT ! 1+ then
+      loop
+   then filters swap VEC:RESIZE
    work mark ARENA:CUT ;
 
 \ What a LATE loop's last union left r's FROM as: arms, its arms table of count

@@ -14,6 +14,14 @@
 \ IN list's member, or tests it by LIKE or `~`, not its lower or upper,
 \ since PostgreSQL would count the column's null fraction twice. An `||`
 \ reads a column both its arms read; a FILTER's other text is not read.
+\
+\ A clause writes its conditions oldest first but for a row's: where those
+\ written hold, of conjuncts not volatile, a subplan test (one writing an
+\ EXISTS subquery, no whole EXISTS) and a probe (a whole NOT EXISTS or `!`
+\ EXISTS so written) reading FROM item `tK` alone, they are written once, at
+\ the first test, as `CASE WHEN <tests> THEN <probes> ELSE false END`, each
+\ list oldest first. PostgreSQL orders a scan's quals by cost alone; the CASE
+\ runs a probe only on a row tests keep.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f
@@ -190,6 +198,10 @@ STRUCTURE col DERIVE addr
 \ term: false where +OWN-TEST made it.
 STRUCTURE condition DERIVE addr
    FIELD sql ^rel  FIELD digest n  FIELD term bool
+   \ Whether it is a probe, else a subplan test, where row is not 0.
+   FIELD probe bool
+   \ K of the one FROM item `tK` a probe or subplan test reads alone, else 0.
+   FIELD row u32
 ;STRUCTURE
 
 \ A WHERE or ON. An index holds entry numbers, from 1, by digest, and is
@@ -563,7 +575,7 @@ STRUCTURE walk DERIVE addr
 ;STRUCTURE
 
 \ A level is a group or marks a MINUS's group, an EXISTS's (semi if a whole
-\ WHERE conjunct or its NOT), a walk's steps or a query's solutions.
+\ WHERE conjunct, not negated), a walk's steps or a query's solutions.
 ENUM edge DERIVE eq group minus exists semi steps select ;ENUM
 
 \ A compile's state. Gated, FROM items may meet maybe bindings in copies and a
@@ -916,6 +928,8 @@ STRUCTURE plan DERIVE addr
    FIELD heads ^VEC:vector<u32>
    FIELD reads n
    FIELD gating gating  \ set before the compile, never changed
+   FIELD exists bool  \ the syntax's, set before the compile
+   FIELD rowed bool  \ a condition has a row, set as NEWEST-ROW! gives it
    FIELD serial n
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph
@@ -927,12 +941,13 @@ STRUCTURE plan DERIVE addr
    FIELD condition n
    \ The test node +CONJUNCTS writes as a whole WHERE conjunct, else 0.
    FIELD conjunct n
-   \ Whether an EXISTS neither a whole conjunct nor holding a WITH, which
-   \ PostgreSQL plans twice, was written since the innermost EXISTS began.
+   \ Whether an EXISTS neither a whole conjunct nor its NOT, holding no WITH,
+   \ which PostgreSQL plans twice, was written since the innermost one began.
    FIELD unjoined bool
    \ The innermost EXISTS's gates on its outer bindings; none outside an
    \ EXISTS or where it records none.
    FIELD outer-gates nullable<VEC:vector<outer-gate>>
+   FIELD subplans n  \ the EXISTS calls written as subqueries
    FIELD scope nullable<layer>
    FIELD outer nullable<layer>  \ the substitution, none outside EXISTS
    FIELD substitution nullable<substitution>  \ outer's, none with no binder
@@ -1498,6 +1513,21 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : +NAMED ( ^plan ^clause ^rel -- )
    {: plan c:^ a:^ :} plan c a a OWN-DIGEST true +LISTED ;
 
+\ Gives the clause's newest condition CONDITION-ROW row and CONDITION-PROBE
+\ probe, which +LISTED leaves 0 and false, and the plan PLAN-ROWED where row
+\ is one.
+: NEWEST-ROW! ( ^plan ^clause n bool -- )
+   {: plan c:^ row:n probe:bool :}
+   c c CLAUSE-CONDITIONS @ VEC:COUNT CONDITION-OF {: e:^ :}
+   row e CONDITION-ROW !  probe e CONDITION-PROBE !
+   row 0<> if true plan PLAN-ROWED ! then ;
+
+\ Adds a, of row and probe, to the clause, equal to no other: a branch that
+\ hoisted it would lose its row.
+: +ROW-CONDITION ( ^plan ^clause ^rel n bool -- )
+   {: plan c:^ a:^ row:n probe:bool :}
+   plan c a a OWN-DIGEST true +LISTED  plan c row probe NEWEST-ROW! ;
+
 \ Adds the condition, of CONDITION-TERM term, to the clause unless it is
 \ empty or a condition of the clause writes its text.
 : +TESTED ( ^plan ^clause ^rel bool -- )
@@ -1636,14 +1666,26 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    loop ;
 
 \ Adds each inner condition no condition of w writes, the inner ones being
-\ distinct, each inner need w lacks, and every inner read.
+\ distinct, with its row where PLAN-ROWED, as only then may it have one,
+\ each inner need w lacks, and every inner read.
 : +UNWRITTEN ( ^plan ^clause ^clause ^clause -- )
    {: plan c:^ inner:^ w:^ :}
-   inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
-      inner i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
-      e CONDITION-DIGEST @ {: h:n :} e CONDITION-TERM @ {: term:bool :}
-      plan w a h WRITES? 0= if plan c a h term +LISTED then
-   loop
+   plan PLAN-ROWED @ if
+      inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
+         inner i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
+         e CONDITION-DIGEST @ {: h:n :} e CONDITION-TERM @ {: term:bool :}
+         plan w a h WRITES? 0= if
+            plan c a h term +LISTED
+            plan c e CONDITION-ROW @ e CONDITION-PROBE @ NEWEST-ROW!
+         then
+      loop
+   else
+      inner CLAUSE-CONDITIONS @ VEC:COUNT 1+ 1 ?do
+         inner i CONDITION-OF {: e:^ :} e CONDITION-SQL @ {: a:^ :}
+         e CONDITION-DIGEST @ {: h:n :} e CONDITION-TERM @ {: term:bool :}
+         plan w a h WRITES? 0= if plan c a h term +LISTED then
+      loop
+   then
    plan c inner +READS
    inner CLAUSE-COLS @ VEC:COUNT 1+ 1 ?do
       inner i COL-OF {: n:^ :} n COL-SQL @ {: a:^ :}
@@ -1685,12 +1727,71 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       then
    loop drop ;
 
+\ Whether the condition is of row r and, where probe, a probe, else a
+\ subplan test.
+: ROW-MEMBER? ( ^condition n bool -- bool )
+   {: e:^ r:n probe:bool :}
+   e CONDITION-ROW @ r = e CONDITION-PROBE @ probe BOOL= and ;
+
+\ The first condition from k of the clause that is a ROW-MEMBER? of r and
+\ probe, 0 for none.
+: ROW-FIRST ( ^clause n n bool -- n )
+   {: c:^ k:n r:n probe:bool :}
+   c CLAUSE-CONDITIONS @ VEC:COUNT 1+ k ?do
+      c i CONDITION-OF r probe ROW-MEMBER? if i unloop exit then
+   loop 0 ;
+
+\ Where the conditions from k of the clause write row r's CASE: at its
+\ first subplan test where it also has a probe, else 0 for none.
+: CASE-AT ( ^clause n n -- n )
+   {: c:^ k:n r:n :}
+   r 0= if 0 exit then
+   c k r true ROW-FIRST 0= if 0 exit then
+   c k r false ROW-FIRST ;
+
+\ Appends to out the conditions from k of the clause that are
+\ ROW-MEMBER? of r and probe, each after ` AND ` but the first.
+: +ROW-MEMBERS ( ^rel ^clause n n bool -- )
+   {: out:^ c:^ k:n r:n probe:bool :}
+   true c CLAUSE-CONDITIONS @ VEC:COUNT 1+ k ?do
+      c i CONDITION-OF {: e:^ :}
+      e r probe ROW-MEMBER? if
+         0= if out s"  AND " +SQL then
+         out e CONDITION-SQL @ +REL false
+      then
+   loop drop ;
+
+\ Appends to out the clause's conditions from k by ` AND `, a row's CASE in
+\ place, any other as sql answers for its index if at all, then its null tests.
+: +CONDITIONS ( ^rel ^clause n [ n -- nullable<rel> ] -- )
+   {: out:^ c:^ k:n sql :}
+   true c CLAUSE-CONDITIONS @ VEC:COUNT 1+ k ?do
+      c i CONDITION-OF CONDITION-ROW @ {: r:n :}
+      c k r CASE-AT {: at:n :}
+      at 0= if
+         i sql execute MATCH nullable
+            none OF ENDOF
+            some OF swap 0= if out s"  AND " +SQL then out swap +REL false ENDOF
+         ;MATCH
+      else at i = if
+         0= if out s"  AND " +SQL then
+         out s" CASE WHEN " +SQL out c k r false +ROW-MEMBERS
+         out s"  THEN " +SQL out c k r true +ROW-MEMBERS
+         out s"  ELSE false END" +SQL false
+      then then
+   loop {: first:bool :} out c first +NULL-TESTS ;
+
 \ Appends to out `false` alone where the clause holds it, else its
 \ conditions so far, each after ` AND ` but the first, then the null test
-\ of each need it writes.
+\ of each need it writes; +CONDITIONS writes them where PLAN-ROWED, as only
+\ then may one have a row.
 : +CLAUSE ( ^plan ^rel ^clause -- )
    {: plan out:^ c:^ :}
    plan c HOLDS-FALSE? if out s" false" +TEXT exit then
+   plan PLAN-ROWED @ if
+      out c 1 [: c swap CONDITION-OF CONDITION-SQL @ NULLABLE:SOME ;]
+      +CONDITIONS exit
+   then
    c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
    k 1+ 1 ?do
       i 1 > if out s"  AND " +SQL then
@@ -1701,6 +1802,10 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 \ null tests, as +CLAUSE writes them.
 : +AFTER-FIRST ( ^plan ^rel ^clause -- )
    {: plan out:^ c:^ :}
+   plan PLAN-ROWED @ if
+      out c 2 [: c swap CONDITION-OF CONDITION-SQL @ NULLABLE:SOME ;]
+      +CONDITIONS exit
+   then
    c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
    k 1+ 2 ?do
       i 2 > if out s"  AND " +SQL then
