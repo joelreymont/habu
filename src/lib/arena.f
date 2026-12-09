@@ -144,6 +144,7 @@ STRUCTURE arena OPAQUE DERIVE addr
    FIELD peak n        \ the most `mapped` has been
    FIELD limit n       \ the most `mapped` may be, 0 for no limit
    BUFFER spans HEADS  \ each class's first span, if it has one
+   FIELD listed n \ bit k - LOWEST set while class k has a span
    FIELD kept nullable<kept> \ the newest record
    FIELD allocator ALLOC:allocator
 ;STRUCTURE
@@ -258,15 +259,28 @@ CAST: >KEPT ( ^u8 -- ^kept )
    LOWEST - cells swap ARENA-SPANS swap SPAN:AT >HEAD ;
 
 
+\ Class `k`'s bit in `listed`.
+: BIT ( n -- n ) 1 swap LOWEST - lshift ;
+
+
+\ Makes `first` class `k`'s first span, its bit set just when it is one.
+: HEAD! ( ^arena n nullable<free-span> -- )
+   {: a:^ k:n first :}
+   first a k HEAD !
+   a ARENA-LISTED @ k BIT invert and
+   first NULLABLE:SOME? if k BIT or then
+   a ARENA-LISTED ! ;
+
+
 \ Lists the `n` bytes at `p` when they are two cells or more.
 : PUSH ( ^arena ^u8 n -- )
    {: a:^ p:^ n:n :}
    n FREE-SPAN-BYTES < if exit then
-   a n CLASS HEAD {: head:^ :}
+   n CLASS {: k:n :}
    p >FREE-SPAN {: s:^free-span :}
-   head @ s FREE-SPAN-NEXT !
+   a k HEAD @ s FREE-SPAN-NEXT !
    n s FREE-SPAN-SIZE !
-   s NULLABLE:SOME head ! ;
+   a k s NULLABLE:SOME HEAD! ;
 
 
 : TAKE-CHUNK ( ^arena n -- ^chunk ) MAP-IN >CHUNK ;
@@ -369,27 +383,40 @@ CAST: >KEPT ( ^u8 -- ^kept )
    a k KEEP
    rest FREE-SPAN-BYTES >= if a rest CLASS KEEP then
    skip 0<> if a k s LEND then
-   s FREE-SPAN-NEXT @ a k HEAD !
+   a k s FREE-SPAN-NEXT @ HEAD!
    s BYTE-VIEW skip + {: p:^ :}
    0 p n SPAN:MAKE SPAN:FILL
    a p n + rest PUSH
    p ;
 
 
+\ The bits of the classes listed from class `k` up.
+: LISTED-FROM ( ^arena n -- n )
+   BIT negate swap ARENA-LISTED @ and ;
+
+
+\ Class `k`'s first span when it holds `n` bytes past those it keeps.
+: FITS ( ^arena n n -- nullable<free-span> )
+   {: a:^ k:n n:n :}
+   a k HEAD @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: s:^ :}
+         s FREE-SPAN-SIZE @ a k s SKIP - n >=
+         if s NULLABLE:SOME else NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
+
+
 \ The lowest class from n's up whose first span holds `n` bytes past those
 \ it keeps, and that span, else none.
 : SERVING ( ^arena n -- n nullable<free-span> )
    {: a:^ n:n :}
-   PAST n CLASS LOWEST max PAST min ?do
-      a i HEAD @ MATCH nullable
-         none OF ENDOF
-         some OF {: s:^ :}
-            s FREE-SPAN-SIZE @ a i s SKIP - n >= if
-               i s NULLABLE:SOME unloop exit
-            then
-         ENDOF
-      ;MATCH
-   loop PAST NULLABLE:NONE ;
+   a n CLASS LOWEST max PAST min LISTED-FROM
+   begin dup 0<> while
+      dup trailing-zeros LOWEST +  a over n FITS
+      dup NULLABLE:SOME? if rot drop exit then
+      2drop  dup 1- and
+   repeat drop PAST NULLABLE:NONE ;
 
 
 \ `n` bytes from a listed span, else none.
@@ -406,13 +433,14 @@ CAST: >KEPT ( ^u8 -- ^kept )
    {: a:^ mark:n :}
    mark EMPTY = if
       NULLABLE:NONE a ARENA-KEPT !
-      PAST LOWEST do NULLABLE:NONE a i HEAD ! loop exit
+      PAST LOWEST do NULLABLE:NONE a i HEAD ! loop
+      0 a ARENA-LISTED ! exit
    then
    begin a ARENA-KEPT @ MATCH nullable
       none OF true ENDOF
       some OF {: r:^ :}
          r KEPT-BORN @ mark < if true else
-            r KEPT-HEAD @ a r KEPT-CLASS @ HEAD !
+            a r KEPT-CLASS @ r KEPT-HEAD @ HEAD!
             r KEPT-OLDER @ a ARENA-KEPT !
             false
          then
