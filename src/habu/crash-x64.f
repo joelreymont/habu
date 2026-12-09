@@ -257,6 +257,11 @@ public
    JSON-REG JSON-REG MEM-AT LOAD,
    PIECE, ;
 
+\ The text at rsi, rdx bytes, in the open part, escaped for a JSON record.
+\ Clobbers rax, rcx, rsi, rdx, rdi and r11.
+: FAULT-PUT, ( FAULT-RECORD:record -- FAULT-RECORD:record )
+   RDI JSON-REG MOV,  PUT-LBL CALL, ;
+
 \ Note `in`: the word whose code holds the address in rdi, read from the rdx
 \ records at rsi; rsi = 0 when the site cannot trust the dictionary. With no
 \ such word, note `at` and the address.

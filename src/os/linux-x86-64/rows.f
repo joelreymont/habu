@@ -1167,7 +1167,7 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
       RAX R11 CB-TLS-GET MEM-OFF ASM-SINK ENC-MOV-RM
       RAX RAX ASM-SINK ENC-TEST-RR  C-E unbound JCC,
       RDI R11 CB-TLS-KEY MEM-OFF ASM-SINK ENC-MOV-RM
-      RAX ASM-SINK ENC-CALL-REG                     \ C: rcx rdx rsi rdi r8-r11 are lost
+      RAX FOREIGN-CALL,                             \ C: rcx rdx rsi rdi r8-r11 are lost
       RAX RAX ASM-SINK ENC-TEST-RR  C-E no-region JCC,
       R11 RAX ASM-SINK ENC-MOV-RR
       R9 RSP CBT-SELF MEM-OFF ASM-SINK ENC-MOV-RM

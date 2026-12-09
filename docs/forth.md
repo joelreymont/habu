@@ -2039,7 +2039,8 @@ defined again binds its earlier text against every later record too.
   tails such as `[ -- ]` enforce their windows through wrappers and typed
   storage; name rows explicitly for generic callbacks (`[ R -- S ]`).
   A zero-initialized typed quotation may be fetched or dropped. Calling it
-  jumps to address 0, and the process dies by the signal.
+  jumps to address 0, which throws `EXIT-STATUS:MEMORY-FAULT` (110) after the
+  record naming the calling word.
 - **Higher-order signatures publish themselves** once `CHECK!` passes (`DIP`,
   `KEEP`, row callbacks).
 - **Function passing is checked.** A quotation parameter (`[ a a -- bool ]`, `[
@@ -2258,13 +2259,14 @@ answers alike.
   descriptor closed, or on Windows without a console, has the null device there.
   A Wasm module appends to the output buffer its host reads, so it has no write
   to fail.
-- **A memory fault in Habu code is a throw.** A read or write that faults
-  (unmapped or unwritable memory) in a word's code writes the record
-  `error[E-MEMORY-FAULT]: a read or write faulted`, with notes `address` and
-  `in`, to fd 2 and throws
+- **A memory fault in Habu code is a throw.** A read, a write or a jump that
+  faults (unmapped, unwritable or not executable memory) in a word's code
+  writes the record `error[E-MEMORY-FAULT]: a read or write faulted`, or for
+  a jump `error[E-MEMORY-FAULT]: a jump to an address holding no code`, with
+  notes `address` and `in`, to fd 2 and throws
   `EXIT-STATUS:MEMORY-FAULT`, 110, on the faulting thread: a `catch` answers
   110, a task ends with 110 recorded while the others run, and an uncaught one
-  exits 110. A fault in C code, a jump to an address outside Habu code and a
+  exits 110. A fault in C code, a jump made inside a foreign call and a
   second fault while one is delivered still dump the registers and die by the
   signal; a stack guard keeps its named exit 102. The throw recovers the
   thread, not the memory: a stray store into mapped memory does not fault and

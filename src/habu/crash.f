@@ -7,18 +7,22 @@
 \ The crash handler gives a SIGSEGV or SIGBUS the first of these cases that
 \ holds:
 \ 0. a fault in the crash handler itself: death by the signal, no dump;
-\ 1. the fault within MACHINE-REACH of sp: the machine stack's record, `at`
-\    the pc, and exit 102;
+\ 1. not a fetch (pc = fault address), and the fault within MACHINE-REACH of
+\    sp: the machine stack's record, `at` the pc, and exit 102;
 \ 2. not Habu code -- a saved x20 of 0, code interrupted on this thread's
-\    signal stack, a fetch (pc = fault address), a pc in the engine's signal
-\    handlers (the crash, signal-stub, trap and profiler handlers), or a pc
-\    outside the image's text and the live region: the dump, read through no
-\    x20;
+\    signal stack, or a code pc in the engine's signal handlers (the crash,
+\    signal-stub, trap and profiler handlers) or outside the image's text and
+\    the live region, or a fetch from a BLR to foreign code, whose return
+\    point lr holds FOREIGN-MARK: the dump, read through no x20. The code pc
+\    is the pc, or for a fetch the BLR at lr - 4, which jumped;
 \ 3. FAULT-MARK-CELL set, a fault while one is delivered: the dump;
 \ 4. the data stack's low guard page and FLOORREC-CELL set: the underdepth throw;
 \ 5. a data, return or loop stack guard page: that stack's record, `in` the
 \    word at the pc, and exit 102;
-\ 6. anything else: the memory fault's record and the throw of MEMORY-FAULT.
+\ 6. anything else, a fetch included: the memory fault's record, a jump's for
+\    a fetch, `in` the word at the code pc, or for a fetch whose lr holds
+\    EXEC-MARK, a primitive's call of a passed execution token (execute,
+\    catch, c2-invoke ...), at its caller's BL, and the throw of MEMORY-FAULT.
 \ The dump, which every other signal takes too, writes sig, x0..x28 and
 \ fp/lr/sp/pc as hex lines to stderr, and the process dies by the signal
 \ itself (C-CRASH-RERAISE).
@@ -452,6 +456,18 @@ private
    HB-TARGET-LINUX? IF 9 21 LINUX-MCTX-PC-OFF LDR, exit THEN
    9 21 MACOS-MCTX-PC-OFF LDR, ;
 
+: C-CRASH-LR>R9 ( -- )
+   HB-TARGET-LINUX? IF 9 21 LINUX-MCTX-LR-OFF LDR, exit THEN
+   9 21 MACOS-MCTX-LR-OFF LDR, ;
+
+\ x9 = the code pc of the file header's case 2: the pc, or for a fetch, whose
+\ pc is x25, the fault address, the BLR at lr - 4.
+: C-CRASH-CODE>R9 ( -- )
+   LBL {: run:label :}
+   C-CRASH-PC>R9  9 25 CMP,  C-NE run BCOND,
+   C-CRASH-LR>R9  9 9 4 SUBI,
+   run LBL, ;
+
 : C-CRASH-SP>R9 ( -- )
    HB-TARGET-LINUX? IF 9 21 LINUX-MCTX-SP-OFF LDR, exit THEN
    9 21 MACOS-MCTX-SP-OFF LDR, ;
@@ -506,6 +522,8 @@ variable CRS-NEXT   variable CRS-SKIP  variable CRS-FAULT
 variable CRS-DATA-H variable CRS-RET-H variable CRS-LOOP-H
 variable CRS-DATA-LOW-H
 variable CRS-MACHINE-H
+variable CRS-CODE
+variable CRS-MARK
 variable CRS-THROW
 
 11 constant CRASH-SIGSEGV
@@ -527,6 +545,39 @@ variable CRS-THROW
    10 25 13 SUB,
    10 11 CMP,  C-CC CRS-HIT-LOW LABEL@ BCOND,
    CRS-NEXT LABEL@ LBL, ;
+
+\ The routine at CRS-MARK: x9 = the word at the saved lr when that is
+\ 4-aligned and lies in the image's text or the live region, whose aligned
+\ words are all mapped; 0 otherwise. Clobbers x10..x12.
+: C-CRASH-MARK ( -- )
+   LBL LBL LBL {: region:label in:label none:label :}
+   CRS-MARK LABEL@ LBL,
+   C-CRASH-LR>R9
+   10 9 3 ANDI,  10 none CBNZ,
+   10 LCRASHH LABEL@ ADR,  11 LCRASHH LABEL@ LOFF,  10 10 11 SUB,   \ code offset 0
+   9 10 CMP,  C-CC region BCOND,
+   11 10 0 ADDI,  11 12 TEXT-SIZE,  10 10 11 ADD,
+   9 10 CMP,  C-CC in BCOND,
+   region LBL,
+   C-CRASH-REGION>R10  10 none CBZ,
+   9 10 CMP,  C-CC none BCOND,
+   11 REGION LIT64,  10 10 11 ADD,  9 10 CMP,  C-CS none BCOND,
+   in LBL,  9 9 0 LDRW,  RET,
+   none LBL,  9 0 MOVZ,  RET, ;
+
+\ x9 = the word at the saved lr, by the routine at CRS-MARK. Clobbers x10..x12
+\ and x30.
+: C-CRASH-MARK>R9 ( -- )  CRS-MARK LABEL@ BL, ;
+
+\ For a fetch, x3 = the BL that called the primitive when the BLR that
+\ jumped is its call of a passed execution token: x29 is the frame record the
+\ primitive opened.
+: C-CRASH-EXEC>R3 ( -- )
+   LBL {: own:label :}
+   C-CRASH-MARK>R9  10 EXEC-MARK LIT64,  9 10 CMP,  C-NE own BCOND,
+   HB-TARGET-LINUX? IF 10 21 LINUX-MCTX-FP-OFF LDR, ELSE 10 21 MACOS-MCTX-FP-OFF LDR, THEN
+   10 10 STACK-ABI:RECORD-LR LDR,  3 10 4 SUBI,
+   own LBL, ;
 
 \ x3 = the interrupted pc, x4 = the live region's base, whose records the
 \ saved x27 counts in x6: FAULT-IN,'s registers, once Habu code faulted.
@@ -588,16 +639,15 @@ variable CRS-THROW
    SP SP SIGSTK-FRAME ADDI, ;
 
 \ Case 2, from the ucontext, the saved registers and DBASE-CELL, reading through
-\ none of the registers; falls through when Habu code faulted. A fetch's pc is
-\ the jump's target and says nothing of the code that ran. The signal handlers
-\ are the band [LCRASHH, LHANDLERS-END): the trap handler runs off the signal
-\ stack with x20 = DATA. Leaves x24 = the saved x20, DATA, and x9 = the saved
-\ pc.
+\ none of the registers but lr, whose bounds C-CRASH-MARK>R9 checks; falls
+\ through when Habu code faulted. The signal handlers are the band [LCRASHH,
+\ LHANDLERS-END): the trap handler runs off the signal stack with x20 = DATA.
+\ Leaves x24 = the saved x20, DATA.
 : C-CRASH-HABU-PC ( -- )
-   LBL LBL LBL {: text:label region:label habu:label :}
+   LBL LBL LBL LBL {: text:label region:label habu:label run:label :}
    C-CRASH-ONSTACK>R9  9 CRS-SKIP LABEL@ CBNZ,
    C-CRASH-DATA>R24  24 CRS-SKIP LABEL@ CBZ,
-   C-CRASH-PC>R9  9 25 CMP,  C-EQ CRS-SKIP LABEL@ BCOND,
+   C-CRASH-CODE>R9
    10 LCRASHH LABEL@ ADR,  9 10 CMP,  C-CC text BCOND,
    11 LHANDLERS-END LABEL@ ADR,  9 11 CMP,  C-CC CRS-SKIP LABEL@ BCOND,
    text LBL,
@@ -609,7 +659,10 @@ variable CRS-THROW
    C-CRASH-REGION>R10  10 CRS-SKIP LABEL@ CBZ,
    9 10 CMP,  C-CC CRS-SKIP LABEL@ BCOND,
    11 REGION LIT64,  10 10 11 ADD,  9 10 CMP,  C-CS CRS-SKIP LABEL@ BCOND,
-   habu LBL, ;
+   habu LBL,
+   C-CRASH-PC>R9  9 25 CMP,  C-NE run BCOND,
+   C-CRASH-MARK>R9  10 FOREIGN-MARK LIT64,  9 10 CMP,  C-EQ CRS-SKIP LABEL@ BCOND,
+   run LBL, ;
 
 \ Case 4: a word reached below the data stack's base -- `dup` on an empty
 \ stack, `1 ' W execute` handing a two-cell word one cell, a closed text's xt
@@ -625,12 +678,24 @@ variable CRS-THROW
 \ record, store the code in the saved x9 and resume at the fault entry. x26
 \ keeps macOS's infostyle across the write, and the record keeps x5, its token.
 : C-CRASH-THROW ( -- )
+   LBL LBL LBL LBL {: rw:label jump:label put:label own:label :}
+   s" a read or write faulted" {: rw-text:str :}
+   s" a jump to an address holding no code" {: jump-text:str :}
+   rw rw-text DATA-AFTER  jump jump-text DATA-AFTER
    CRS-THROW LABEL@ LBL,
    HB-TARGET-LINUX? 0= IF 26 1 0 ADDI, THEN
    14 1 MOVZ,  14 24 FAULT-MARK-CELL STR,
-   s" E-MEMORY-FAULT" s" a read or write faulted" FAULT-OPEN,
+   s" E-MEMORY-FAULT" s" " FAULT-OPEN,
+   10 rw ADR,  11 rw-text STR:LEN MOVZ,
+   C-CRASH-PC>R9  9 25 CMP,  C-NE put BCOND,
+   10 jump ADR,  11 jump-text STR:LEN MOVZ,
+   put LBL,  9 17 0 ADDI,  LFAULT-PUT LABEL@ BL,
    s" address" 25 FAULT-ADDRESS,
-   C-CRASH-OWNER>R3  FAULT-IN,
+   C-CRASH-OWNER>R3
+   3 25 CMP,  C-NE own BCOND,
+   C-CRASH-LR>R9  3 9 4 SUBI,  C-CRASH-EXEC>R3
+   own LBL,
+   FAULT-IN,
    s" " FAULT-KEEP,
    10 EXIT-STATUS:MEMORY-FAULT MOVZ,
    HB-TARGET-LINUX? IF
@@ -646,7 +711,7 @@ variable CRS-THROW
 : C-CRASH-STACK-GUARDS ( -- )
    LBL CRS-SKIP !  LBL CRS-FAULT !  LBL CRS-THROW !
    LBL CRS-DATA-H !  LBL CRS-RET-H !  LBL CRS-LOOP-H !  LBL CRS-DATA-LOW-H !
-   LBL CRS-MACHINE-H !
+   LBL CRS-MACHINE-H !  LBL CRS-CODE !  LBL CRS-MARK !
    \ si_addr only describes a memory fault; a trap or an FPE carries no address.
    20 CRASH-SIGSEGV CMPI,  C-EQ CRS-FAULT LABEL@ BCOND,
    20 CRASH-SIGBUS CMPI,   C-NE CRS-SKIP LABEL@ BCOND,
@@ -654,14 +719,18 @@ variable CRS-THROW
    C-CRASH-FAULT-ADDR>R25
    \ The machine stack first, by the interrupted sp alone (stack-abi.f
    \ MACHINE-REACH): it needs no DATA, so it holds in foreign code and on a
-   \ thread whose x20 is not a region. x1 and x5 stay the trampoline's.
+   \ thread whose x20 is not a region. A fetch is no stack's. x1 and x5 stay
+   \ the trampoline's.
+   C-CRASH-PC>R9  9 25 CMP,  C-EQ CRS-CODE LABEL@ BCOND,
    C-CRASH-SP>R9
    11 STACK-ABI:MACHINE-REACH LIT64,
    10 25 9 SUB,  10 10 11 ADD,                   \ fault - sp + reach
    11 11 1 LSLI,
    10 11 CMP,  C-CC CRS-MACHINE-H LABEL@ BCOND,
+   CRS-CODE LABEL@ LBL,
    C-CRASH-HABU-PC
    14 24 FAULT-MARK-CELL LDR,  14 CRS-SKIP LABEL@ CBNZ,
+   C-CRASH-PC>R9  9 25 CMP,  C-EQ CRS-THROW LABEL@ BCOND,   \ a fetch is no stack's
    11 STACK-ABI:PAGE-BYTES LIT64,
    12 STACK-ABI:PAGE-BYTES 1 - LIT64,
    STACK-ABI:BASE-CELL CRS-BASE !  STACK-ABI:CAP-CELL CRS-CAPCELL !
@@ -676,6 +745,7 @@ variable CRS-THROW
    CRS-LOOP-H @ CRS-HIT !  CRS-LOOP-H @ CRS-HIT-LOW !
    LBL CRS-NEXT !  C-CRASH-GUARD-CASE
    CRS-THROW LABEL@ B,
+   C-CRASH-MARK
    C-CRASH-DATA-RECOVER
    CRS-DATA$ CRS-DATA-H LABEL@ C-CRASH-GUARD-REPORT
    CRS-RET$ CRS-RET-H LABEL@ C-CRASH-GUARD-REPORT

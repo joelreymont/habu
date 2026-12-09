@@ -695,11 +695,13 @@ holds an address**.
   `.\"`) throws `E-FS-IO` when its write to the terminal fails, with the cause
   in `FS:ERRNO`. A program started with a standard descriptor closed, or on
   Windows without a console, has the null device there.
-- A read or write that faults in Habu code throws `EXIT-STATUS:MEMORY-FAULT`
-  (110) on the faulting thread, after the record `error[E-MEMORY-FAULT]: a
-  read or write faulted` with notes `address` and `in` on fd 2: `catch`
-  answers 110, a task ends with 110, an uncaught one exits 110. A fault in C code, a jump out of Habu code
-  and a fault while one is delivered still dump and die by the signal.
+- A read, write or jump that faults in Habu code throws
+  `EXIT-STATUS:MEMORY-FAULT` (110) on the faulting thread, after the record
+  `error[E-MEMORY-FAULT]: a read or write faulted`, or for a jump `a jump to
+  an address holding no code`, with notes `address` and `in` on fd 2: `catch`
+  answers 110, a task ends with 110, an uncaught one exits 110. A fault in C
+  code, a jump made inside a foreign call and a fault while one is delivered
+  still dump and die by the signal.
 - Arithmetic is modular; a literal 0 divisor of `/`, `mod` or `/mod`, or at an
   input a word with a signature divides by with only stack words, locals,
   integer and string literals and calls before it, is rejected (`E-DIV-ZERO`),

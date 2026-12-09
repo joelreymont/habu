@@ -760,7 +760,7 @@ public
    called X64CODE:LBL,
    R11 INDEX-REG CELL negate MEM-OFF ASM-SINK ENC-MOV-RM  \ the function, under the saved r12
    RAX vecs IMM32,
-   R11 ASM-SINK ENC-CALL-REG
+   R11 FOREIGN-CALL,
    RSP INDEX-REG ASM-SINK ENC-MOV-RR
    INDEX-REG ASM-SINK ENC-POP ;
 
@@ -827,9 +827,11 @@ private
    RAX RDI 0 MOV-LOAD,
    plain X64CODE:LBL, ;
 
-: INVOKE, ( -- )
+\ Call the passed execution token in rax; n is the bytes the body keeps on the
+\ machine stack.
+: INVOKE, ( n -- ) {: depth:n :}
    QUOTATION-RECORD,  CALLABLE,
-   RAX ASM-SINK ENC-CALL-REG ;
+   depth EXEC-CALL, ;
 
 \ Exit with rdi when it is a status in [n, 255], and with EXIT-STATUS:UNCAUGHT otherwise:
 \ the kernel would keep only the low byte, so a negative code could exit 0.
@@ -849,7 +851,7 @@ private
 \ guard page.
 : EXECUTE-FLOOR, ( -- )
    X64CODE:LBL {: above:label :}
-   RAX POP,  CALLABLE,  RAX ASM-SINK ENC-CALL-REG
+   RAX POP,  CALLABLE,  0 EXEC-CALL,
    RCX ZERO-REG,
    RAX DATA-REG S0-CELL MOV-LOAD,
    DSP RAX ASM-SINK ENC-CMP-RR  C-AE above JCC,
@@ -907,8 +909,9 @@ private
 \ The frame saves the caller's whole execution state, links in as the handler
 \ and is unlinked on the return, which leaves 0 in rax; a throw restores the
 \ state, unlinks the frame and resumes at the label this answers, with its code
-\ in rax. The caller places that label after the return path.
-: CATCH-RUN, ( -- label )
+\ in rax. The caller places that label after the return path; n is the bytes
+\ it keeps on the machine stack above the frame.
+: CATCH-RUN, ( n -- label ) {: above:n :}
    X64CODE:LBL {: resume:label :}
    RAX POP, QUOTATION-RECORD,
    RSP STACK-ABI:CATCH-BYTES >IMM32 ASM-SINK ENC-SUB-RI32
@@ -931,7 +934,7 @@ private
    RCX RSP STACK-ABI:CATCH-ACTIVE MOV-STORE,
    INDEX-REG RSP STACK-ABI:CATCH-IDX MOV-STORE,
    RSP DATA-REG HND-CELL MOV-STORE,
-   CALLABLE,  RAX ASM-SINK ENC-CALL-REG
+   CALLABLE,  above STACK-ABI:CATCH-BYTES + EXEC-CALL,
    RCX RSP CATCH-PREV MOV-LOAD,  RCX DATA-REG HND-CELL MOV-STORE,
    RSP STACK-ABI:CATCH-BYTES >IMM32 ASM-SINK ENC-ADD-RI32
    RAX ZERO-REG,
@@ -1054,12 +1057,12 @@ private
 \ frame and resume it after their cleanup.
 : CAUGHT, ( -- )
    X64CODE:LBL {: done:label :}
-   CATCH-RUN, {: resume:label :}
+   0 CATCH-RUN, {: resume:label :}
    done JMP,
    resume X64CODE:LBL,  CATCH-FORWARD,
    done X64CODE:LBL, ;
 
-: CAUGHT-HELD, ( -- )  CATCH-RUN, X64CODE:LBL, ;
+: CAUGHT-HELD, ( n -- )  CATCH-RUN, X64CODE:LBL, ;
 
 \ The record writers reject before their first store. Literal codes let a
 \ host without src/lib/error.f's words build these entries.
@@ -1210,12 +1213,12 @@ private
    RAX POP,
    RSP 4 CELL * >IMM8 ASM-SINK ENC-SUB-RI8
    RAX RSP 0 MOV-STORE,
-   CAUGHT-HELD,
+   4 CELL * CAUGHT-HELD,
    RAX RSP CELL MOV-STORE,
    RCX DATA-REG THROWS-CELL MOV-LOAD,  RCX RSP 3 CELL * MOV-STORE,
    RCX DATA-REG HALT-UNWIND-CELL MOV-LOAD,  RCX RSP 2 CELL * MOV-STORE,
    RCX ZERO-REG,  RCX DATA-REG HALT-UNWIND-CELL MOV-STORE,
-   RAX RSP 0 MOV-LOAD,  RAX PUSH,  CAUGHT-HELD,
+   RAX RSP 0 MOV-LOAD,  RAX PUSH,  4 CELL * CAUGHT-HELD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E keep JCC,
    RCX RSP CELL MOV-LOAD,
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE keep JCC,
@@ -1247,12 +1250,12 @@ private
    RSP 6 CELL * >IMM8 ASM-SINK ENC-SUB-RI8
    RAX RSP CELL MOV-STORE,
    RAX POP,  RAX RSP 0 MOV-STORE,
-   CAUGHT-HELD,
+   6 CELL * CAUGHT-HELD,
    RAX RSP 2 CELL * MOV-STORE,
    RCX DATA-REG THROWS-CELL MOV-LOAD,  RCX RSP 4 CELL * MOV-STORE,
    RCX DATA-REG HALT-UNWIND-CELL MOV-LOAD,  RCX RSP 3 CELL * MOV-STORE,
    RCX ZERO-REG,  RCX DATA-REG HALT-UNWIND-CELL MOV-STORE,
-   RAX RSP 0 MOV-LOAD,  RAX PUSH,  CAUGHT-HELD,
+   RAX RSP 0 MOV-LOAD,  RAX PUSH,  6 CELL * CAUGHT-HELD,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E clean JCC,
    RCX RSP 2 CELL * MOV-LOAD,
    RCX RCX ASM-SINK ENC-TEST-RR  C-NE clean JCC,
@@ -1265,7 +1268,7 @@ private
    RCX ZERO-REG,  RCX DATA-REG HALT-UNWIND-CELL MOV-STORE,
    calm X64CODE:LBL,
    RAX RSP 2 CELL * MOV-LOAD,  RAX PUSH,
-   RAX RSP CELL MOV-LOAD, INVOKE,
+   RAX RSP CELL MOV-LOAD,  6 CELL * INVOKE,
    RAX RSP 2 CELL * MOV-LOAD,  RCX RSP 3 CELL * MOV-LOAD,
    RDX RSP 4 CELL * MOV-LOAD,
    RSP 6 CELL * >IMM8 ASM-SINK ENC-ADD-RI8
@@ -1406,7 +1409,7 @@ STACK-ABI:CATCH-BYTES CELL + constant CLOSED-ARM-OFF
       RAX RSP CLOSED-ARM-OFF CLOSED-U + MOV-LOAD,  RAX PUSH,
       RAX DATA-REG PROVIDED-XT:EVALUATE-CLOSED-CELL MOV-LOAD,
    then
-   INVOKE,
+   CLOSED-ARM-OFF CLOSED-BYTES + INVOKE,
    RET, ;
 
 \ The idle stack's first cell links the pool. Mapping follows boot-x64's
@@ -1442,7 +1445,7 @@ STACK-ABI:CATCH-BYTES CELL + constant CLOSED-ARM-OFF
    take X64CODE:LBL,
    RAX RSP CLOSED-SEG MOV-STORE,
    RAX arm MOVABS,  RAX PUSH,
-   CAUGHT-HELD,
+   CLOSED-BYTES CAUGHT-HELD,
    RCX RSP CLOSED-BASE MOV-LOAD,
    RCX DATA-REG STACK-ABI:BASE-CELL MOV-STORE,
    RCX RSP CLOSED-CAP MOV-LOAD,
@@ -1804,7 +1807,7 @@ public
    \ resumes a faulting thread here with the code in rax.
    X64BOOT:LFAULTREC @ >LABEL X64CODE:LBL,  THROW,
    after-floor X64CODE:LBL,
-   s" execute" [: RAX POP, INVOKE, ;] PRIM
+   s" execute" [: RAX POP,  0 INVOKE, ;] PRIM
    s" execute-floor" [: EXECUTE-FLOOR, ;] PRIM
    s" 2>r" [: 2>R, ;] PRIM
    s" 2r>" [: 2R>, ;] PRIM

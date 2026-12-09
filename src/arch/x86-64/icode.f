@@ -254,6 +254,24 @@ public
    r 0 >IMM64 ASM-SINK ENC-MOV-RI64
    at k SITE-ABS64 SITE+ ;
 
+\ A call's mark, which no other code emits: nop [rax+disp32], MARK-NOP's three
+\ bytes and a disp32 of FOREIGN-MARK or EXEC-MARK over an exec call's depth.
+$801F0F constant MARK-NOP
+7 constant MARK-BYTES
+$4846 constant FOREIGN-MARK
+$4845 constant EXEC-MARK
+
+\ Call foreign code at r, then its mark: a fetch fault from it dumps.
+: FOREIGN-CALL, ( r64 -- )
+   ASM-SINK ENC-CALL-REG  FOREIGN-MARK 16 lshift ASM-SINK ENC-NOP-DISP32 ;
+
+\ Call the execution token in rax, then its mark; the primitive's caller's
+\ return address lies depth bytes above the machine sp the call starts from.
+: EXEC-CALL, ( n -- ) {: depth:n :}
+   depth 0< depth $FFFF > or if s" x64code: an exec call's depth is past 64 KiB" REJECT then
+   RAX ASM-SINK ENC-CALL-REG
+   EXEC-MARK 16 lshift depth or ASM-SINK ENC-NOP-DISP32 ;
+
 \ Read before ASM-LINK forgets it: the number the link adds the load address
 \ to. An unbound label is rejected as the link rejects it.
 : LABEL-AT ( label -- n )

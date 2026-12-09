@@ -526,6 +526,18 @@ public
       I-N @ LBI !
    repeat ;
 
+\ The words at a BLR's return point that the crash handler reads: HINT #126
+\ and #127, which run as NOPs and nothing else emits.
+$D5032FDF constant FOREIGN-MARK
+$D5032FFF constant EXEC-MARK
+
+\ BLR to foreign code at x(n), then FOREIGN-MARK: a fetch fault from it dumps.
+: FOREIGN-BLR, ( n -- )  ENC-BLR EMITW  FOREIGN-MARK EMITW ;
+
+\ BLR to a passed execution token at x(n), inside an FPRIM's frame record,
+\ then EXEC-MARK: a fetch fault from it names the primitive's caller.
+: EXEC-BLR, ( n -- )  ENC-BLR EMITW  EXEC-MARK EMITW ;
+
 private
 
 variable CUT-FROM                   \ first word position of the region CUT edits

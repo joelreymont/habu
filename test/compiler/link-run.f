@@ -113,13 +113,22 @@ create PROG-BUF PATH-CAP allot
 
 $20000 BUFFER: HI-BYTES
 
-\ A text hi never prints: the profiler's report.
-: NO-PROFILER ( -- )
+\ hi's first 128 KiB.
+: HI$ ( -- str )
    s" hi" PROG$ {: file:str :}
    file FS:FILE-SIZE $20000 min {: size:n :}
    file 0 HI-BYTES size FS:READ-AT
+   HI-BYTES size >str ;
+
+\ A text hi never prints: the profiler's report.
+: NO-PROFILER ( -- )
    s" hi keeps no profiler code" T-LABEL
-   HI-BYTES size >str s" profiler not armed" STR:CONTAINS? TFALSE ;
+   HI$ s" profiler not armed" STR:CONTAINS? TFALSE ;
+
+\ hi passes C no callback: no callback thunk's records.
+: NO-CALLBACK ( -- )
+   s" hi keeps no callback code" T-LABEL
+   HI$ s" E-CALLBACK" STR:CONTAINS? TFALSE ;
 
 
 HB-TARGET-LINUX? [if]
@@ -326,7 +335,7 @@ public
    [: RUN-XT ;] CMD:WITH-COMMAND
    [: RUN-DEEP ;] CMD:WITH-COMMAND
    s" hi" SMALLER  s" throw" SMALLER  s" xt" SMALLER  s" deep" SMALLER
-   NO-PROFILER
+   NO-PROFILER  NO-CALLBACK
    BUILD-ID
    ROOT$ FS:REMOVE-TREE
    T-REPORT ;

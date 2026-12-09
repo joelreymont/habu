@@ -2066,7 +2066,7 @@ private
    15 G-POP                                            \ x15 = argbuf
    BCB-ENTER
    BFFI-LOAD-X0-X7
-   16 BLR,
+   16 FOREIGN-BLR,
    BCB-LEAVE
    0 G-PUSH ;
 
@@ -2077,7 +2077,7 @@ private
    16 G-POP
    k 0 ?do  k 1- i - G-POP  loop
    BCB-ENTER
-   16 BLR,
+   16 FOREIGN-BLR,
    BCB-LEAVE
    0 G-PUSH ;
 
@@ -2156,7 +2156,7 @@ private
    8 15 $40 LDR,                                       \ x8 = indirect-result address
    reloc if FFI-ABI:RELOC-REGS 0 do i BFFI-RELOC-REG loop then
    20 17 0 ADDI,
-   16 BLR,
+   16 FOREIGN-BLR,
    SP 20 0 ADDI,
    20 SP $8 LDR,
    BCB-LEAVE ;
@@ -2370,7 +2370,7 @@ $58 constant CBT-LR                     \ C's x30
       11 CB-TLS-GET MOVZ,  11 10 11 ADD,  11 11 LDAR,
       11 unbound CBZ,
       0 10 CB-TLS-KEY LDR,
-      11 BLR,                                          \ C: x0..x18 are lost
+      11 FOREIGN-BLR,                                   \ C: x0..x18 are lost
       9 SP CBT-SLOT LDR,
       10 DATA-VA LIT64,
       12 CB-SELF,
@@ -2551,7 +2551,7 @@ public
    0 SP 24 LDR,  1 SP 32 ADDI,  2 REGION LIT64,  3 0 MOVZ,
    fixed if 4 $4000 MOVZ, else 4 1 MOVZ, then       \ VM_FLAGS_FIXED | _OVERWRITE, or _ANYWHERE
    5 0 0 ADDI,  6 SP 48 LDR,  7 0 MOVZ,             \ copy FALSE
-   16 BLR,
+   16 FOREIGN-BLR,
    0 0 $FFFFFFFF ANDI,  0 bad CBNZ,                 \ kern_return_t
    0 SP 32 LDR,  1 SP 48 LDR,  0 0 1 SUB,
    SP SP 64 ADDI,  ok B,
@@ -2583,7 +2583,7 @@ public
    1 SP 0 STR,  2 SP 8 STR,
    2 0 CMPI,  C-LE short BCOND,
    s" realpath" SLOT,
-   1 SP RP-BUF ADDI,  16 BLR,
+   1 SP RP-BUF ADDI,  16 FOREIGN-BLR,
    0 failed CBZ,
    9 SP RP-BUF ADDI,  0 0 MOVZ,
    count LBL,
@@ -2604,11 +2604,11 @@ public
    SP SP RP-BUF ADDI,  SP SP RP-BUF-BYTES ADDI-4K,
    0 G-PUSH ;
 
-: CALLOC ( -- )    1 G-POP  0 G-POP  s" calloc" SLOT,  16 BLR,  0 G-PUSH ;
+: CALLOC ( -- )    1 G-POP  0 G-POP  s" calloc" SLOT,  16 FOREIGN-BLR,  0 G-PUSH ;
 
-: REALLOC ( -- )   1 G-POP  0 G-POP  s" realloc" SLOT,  16 BLR,  0 G-PUSH ;
+: REALLOC ( -- )   1 G-POP  0 G-POP  s" realloc" SLOT,  16 FOREIGN-BLR,  0 G-PUSH ;
 
-: FREE ( -- )      0 G-POP  s" free" SLOT,  16 BLR, ;
+: FREE ( -- )      0 G-POP  s" free" SLOT,  16 FOREIGN-BLR, ;
 
 \ A child owns its region before any Habu code runs, and starts with no exit
 \ owner, so its own exit runs the actions.
@@ -2690,7 +2690,7 @@ public
    \ ports): after a raw fork syscall the child's Mach VM queries fail.
    HB-TARGET-MACOS? IF
       LBL LBL LBL {: done:label dead:label out:label :}
-      s" fork" SLOT,  16 BLR,
+      s" fork" SLOT,  16 FOREIGN-BLR,
       0 0 32 LSLI,  0 0 32 ASRI,        \ signed pid_t -> Habu cell
       0 done CBNZ,
       \ The child: its RX view and alias are private copies, so it replaces the
@@ -2891,7 +2891,7 @@ package ENGINE-EMIT
 
 : BEXEC ( -- )
    A G-POP  BRECORD  BCALLABLE
-   SP SP 16 SUBI,  30 SP 0 STR,  A BLR,  30 SP 0 LDR,  SP SP 16 ADDI, ;
+   SP SP 16 SUBI,  30 SP 0 STR,  A EXEC-BLR,  30 SP 0 LDR,  SP SP 16 ADDI, ;
 
 \ execute-floor ( xt -- flag ): run the xt, then flag whether it left XDS below
 \ the base in S0-CELL, the comparison the interpreter's post-token depth floor
@@ -2901,7 +2901,7 @@ package ENGINE-EMIT
 : BEXECFLOOR ( -- )
    LBL LBL {: above:label old:label :}
    A G-POP  A CP CMP,  C-CC old BCOND,  ISB,
-   old LBL,  A BLR,
+   old LBL,  A EXEC-BLR,
    B 0 MOVZ,
    A XREG-RBASE S0-CELL LDR,  XDS A CMP,  C-CS above BCOND,
       XDS A 0 ADDI,  B 0 MOVN,
@@ -2962,7 +2962,7 @@ private
    ENGINE-GPR:A64-INDEX SP STACK-ABI:CATCH-IDX STR,
    ENGINE-GPR:A64-FRAME SP STACK-ABI:CATCH-FP STR,
    14 SP 0 ADDI,  14 XREG-RBASE HND-CELL STR,
-   9 BLR,
+   9 EXEC-BLR,
    11 SP 0 LDR,  11 XREG-RBASE HND-CELL STR,
    30 SP 32 LDR,  SP SP STACK-ABI:CATCH-BYTES ADDI,
    9 0 MOVZ,  CATCH-PUSH LABEL@ B,
@@ -3252,7 +3252,7 @@ private
    ENGINE-GPR:A64-INDEX SP STACK-ABI:CATCH-IDX STR,
    ENGINE-GPR:A64-FRAME SP STACK-ABI:CATCH-FP STR,
    14 SP 0 ADDI,  14 XREG-RBASE HND-CELL STR,
-   9 BLR,
+   9 EXEC-BLR,
    11 SP 0 LDR,  11 XREG-RBASE HND-CELL STR,
    30 SP 32 LDR,  SP SP STACK-ABI:CATCH-BYTES ADDI,
    9 0 MOVZ,
@@ -3330,7 +3330,7 @@ private
    10 0 MOVZ,  10 XREG-RBASE HALT-UNWIND-CELL STR,
    calm LBL,
    9 SP 16 LDR,  9 G-PUSH
-   9 SP 8 LDR,  BRECORD  BCALLABLE  9 BLR,
+   9 SP 8 LDR,  BRECORD  BCALLABLE  9 EXEC-BLR,
    9 SP 16 LDR,  10 SP 24 LDR,  11 SP 32 LDR,  SP SP 48 ADDI,
    10 XREG-RBASE HALT-UNWIND-CELL STR,                 \ the halt taken, 0 when none
    10 throw CBNZ,

@@ -788,6 +788,10 @@ public
 
 : ENC-NOP ( ^VEC:vector<u8> -- ) {: s:^ :}  $90 s EMIT-B ;
 
+\ nop [rax+disp32], 0F 1F /0 with mod 10: seven bytes that carry the disp32.
+: ENC-NOP-DISP32 ( n ^VEC:vector<u8> -- ) {: d:n s:^ :}
+   $0F s EMIT-B  $1F s EMIT-B  $80 s EMIT-B  d s EMIT-D ;
+
 : ENC-UD2 ( ^VEC:vector<u8> -- ) {: s:^ :}  $0F0B s EMIT-OP ;
 
 \ Copies rcx bytes from [rsi] to [rdi] upward, leaving rcx zero and both

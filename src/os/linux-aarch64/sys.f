@@ -148,7 +148,7 @@ public
       i TIMER-REG reg <> if i TIMER-REG SP i 8 * 16 + STR, then
    loop
    16 DATA-VA RBASE-CELL + LIT64,  16 16 0 LDR,  s" clock_gettime" SLOT-AT,
-   0 CLOCK-MONOTONIC MOVZ,  1 SP 0 ADDI,  16 BLR,
+   0 CLOCK-MONOTONIC MOVZ,  1 SP 0 ADDI,  16 FOREIGN-BLR,
    0 SP 0 LDR,  1 OS-TIMER-HZ  0 0 1 MUL,
    1 SP 8 LDR,  reg 0 1 ADD,
    TIMER-REGS 1 + 0 ?do
