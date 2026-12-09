@@ -147,10 +147,12 @@ private
       state l NODE-B@
    loop drop names ;
 
-\ The document before its first binding.
+\ The document before its first binding. Its writer ends here, so the plan's
+\ writer keeps only a term's room.
 : HEAD-JSON ( ^plan ^VEC:vector<n> -- str )
    {: plan names:^ :}
-   plan plan WRITER
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan work NEW-WRITER
    JSON:WRITE-OBJECT-START s" head" JSON:WRITE-KEY
    JSON:WRITE-OBJECT-START s" vars" JSON:WRITE-KEY JSON:WRITE-ARRAY-START
    names VEC:COUNT 0 ?do
@@ -159,7 +161,8 @@ private
    loop
    JSON:WRITE-ARRAY-END JSON:WRITE-OBJECT-END JSON:WRITE-COMMA
    s" results" JSON:WRITE-KEY JSON:WRITE-OBJECT-START
-   s" bindings" JSON:WRITE-KEY JSON:WRITE-ARRAY-START WRITER$ ;
+   s" bindings" JSON:WRITE-KEY JSON:WRITE-ARRAY-START WRITER$
+   work mark ARENA:CUT ;
 
 \ Whether a projected variable is maybe bound; at is bs's VAR-PLACES.
 : MAYBE? ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^VEC:vector<n> -- bool )

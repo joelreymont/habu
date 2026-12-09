@@ -1896,11 +1896,11 @@ private
    16 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
    \ MOST-MAPPED bounds the empty branches: 1756 of them map past 1 MiB.
    1755 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
-   \ 1831 branches map past 1 MiB gated and fit ungated, 1832 fit neither.
+   \ 1847 branches map past 1 MiB gated and fit ungated, 1848 fit neither.
    SLOTS-STORE s" {}" arena SCOPED-READ {: slots:^ :}
-   1831 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
+   1847 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
    HEAVY-ACCEPTED
-   1832 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
+   1848 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
    HEAVY-REJECTED
    46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
