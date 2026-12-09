@@ -84,6 +84,19 @@ s" cast: CNC5 ( n -- ^[ -- extent-a ] )" CN-RUN:DECL s" error[E-CAST-CLASS]" s" 
 s" cast: CNC6 ( n -- cnpbox<extent-a> )"    CN-RUN:DECL s" error[E-CAST-CLASS]" s" `cast: CNC6`" CN-RUN:REJECTS
 s" cast: CNC7 ( n -- [ extent-a -- ] )"     CN-RUN:DECL 0 T=
 ;package
+\ A family met again at one sign is rejected where its members reach the
+\ argument: the middle instance, never met first, holds the atom beneath `^`.
+package CN-AGAIN
+STRUCTURE cnptr<a> FIELD p ^a ;STRUCTURE
+s" cast: CNG1 ( [ -- cnptr<n> cnptr<extent-a> cnptr<n> ] -- n )" CN-RUN:DECL s" error[E-CAST-CLASS]" s" `cast: CNG1`" CN-RUN:REJECTS
+REJECTION:BUFFER$ s" the input is handed an atom" STR:CONTAINS? TTRUE
+\ An OPAQUE family's members reach its argument as any family's do.
+ENUM cnhue dark light ;ENUM
+STRUCTURE cnob<a> OPAQUE FIELD x a ;STRUCTURE
+private
+s" cast: CNG3 ( n -- [ -- cnob<n> cnob<cnhue> cnob<n> ] )" CN-RUN:DECL s" error[E-CAST-CLASS]" s" `cast: CNG3`" CN-RUN:REJECTS
+REJECTION:BUFFER$ s" a value whose tag nothing checks, of `cnhue`" STR:CONTAINS? TTRUE
+;package
 \ No cast yields a width<t>, bare or behind a pointer, even in a private
 \ section. A cast out of one reads its bytes.
 s" cast: CNWD1 ( n -- width<n> )"     CN-RUN:DECL s" error[E-CAST-CLASS]" s" `cast: CNWD1`" CN-RUN:REJECTS

@@ -2050,6 +2050,10 @@ SDBIG:SRC$ TEST-EVAL:RC 0 T=
 \ A buffer of it checks each nested instance once.
 1 TYPED-BUFFER SDND-REC sdndeep
 7 0 SDND-REC SDND-GO 7 T=
+\ A cast over a family whose recursion grows its argument, alone or in a mutual
+\ pair, ends.
+s" package SDGROW STRUCTURE sdgrow<a> FIELD hd a FIELD tl ^sdgrow<^a> ;STRUCTURE private CAST: >G ( ^u8 -- ^sdgrow<n> ) ;package" TEST-EVAL:RC 0 T=
+s" package SDGRM MUTUAL sdgra<a> sdgrb<b> STRUCTURE sdgra<a> FIELD x a FIELD n ^sdgrb<^a> ;STRUCTURE STRUCTURE sdgrb<b> FIELD y b FIELD n ^sdgra<[ b -- ]> ;STRUCTURE ;MUTUAL private CAST: >M ( ^u8 -- ^sdgra<n> ) ;package" TEST-EVAL:RC 0 T=
 \ 5000 structures each hold the previous by value: a closed family's width
 \ is its record's, so declaring one never walks the chain below it.
 package SDCHAIN

@@ -202,6 +202,12 @@ EXPORT CHECK:C2-READ-FAM
 EXPORT CHECK:C2-RECORDS-FAM
 EXPORT CHECK:C2-ROOT-FAM
 EXPORT CHECK:C2-STOW-FAM
+EXPORT CHECK:CAST-ARG
+EXPORT CHECK:CAST-BOTH
+EXPORT CHECK:CAST-COMPOSE
+EXPORT CHECK:CAST-FLIP
+EXPORT CHECK:CAST-POS
+EXPORT CHECK:CAST-SIGNS
 EXPORT CHECK:CHECKER-AUTH-PACKAGE$
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-ACTIVE?
 EXPORT CHECK:CHECKER-AUTH-PACKAGE-MODE@
@@ -291,6 +297,7 @@ EXPORT CHECK:Q-FACTS!
 EXPORT CHECK:Q>BLOCK
 EXPORT CHECK:Q>FACTS
 EXPORT CHECK:R-RES
+EXPORT CHECK:REACH-QUOTED
 EXPORT CHECK:REC-IX
 EXPORT CHECK:REC-ON
 EXPORT CHECK:RECORDED-STEP
@@ -324,7 +331,7 @@ EXPORT CHECK:TFAM-PKG-XT
 EXPORT CHECK:TFAM-REGION-SLOT-XT
 EXPORT CHECK:TFAM-RESOLVE-XT
 EXPORT CHECK:TFAM-SCOPE-SLOT-XT
-EXPORT CHECK:TFAM-SLOT-QUOTED-XT
+EXPORT CHECK:TFAM-SLOT-REACH-XT
 EXPORT CHECK:TFAM-TYPE-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-SLOT-XT
 EXPORT CHECK:TFAM-WIDTH-XT
@@ -1939,55 +1946,177 @@ defer TFAM-HOLD-MASK-FWD ( n n -- n )   \ ( fam hold -- mask ) forward ref for a
 TFAM-HOLD-MASK-INSTALL
 
 
-\ --- argument slots a family's members put inside a quotation type, directly or
-\ through a nested family; a pair asked again within one question answers no.
-SCRATCH{
-TABLE-BASE QSEEN-P   variable QSEEN-CAP   variable QSEEN-N
-}SCRATCH
-: QSEEN-SLOT ( n -- ^n ) 2 * cells QSEEN-P @ + ;
-: QSEEN+? ( n n -- bool ) {: fam:n slot:n :}   \ adds the pair; true when it was there
-   QSEEN-N @ 0 ?do
-      i QSEEN-SLOT {: s:^ :}
-      s @ fam =  s CELL + @ slot =  and IF unloop RES-TRUE EXIT THEN
-   loop
-   QSEEN-P QSEEN-CAP QSEEN-N @ 1 + 2 ARENA-ENTRIES-ENSURE
-   QSEEN-N @ QSEEN-SLOT {: s:^ :}
-   fam s !  slot s CELL + !
-   QSEEN-N @ 1 + QSEEN-N !  RES-FALSE ;
-defer FAM-SLOT-QUOTED-FWD ( n n -- bool )
-\ in: node lies inside a quotation type. A repeat ask may answer no: each pair asked
-\ implies the question, and its first ask walks the pair's own routes.
-: SCH-SLOT-QUOTED? ( n n bool -- bool ) {: node:n slot:n in:bool :}
-   node SCHEMA-PARAM? IF in node SCHEMA-A@ slot = and EXIT THEN
-   node SCHEMA-PTR? IF node SCHEMA-A@ slot in RECURSE EXIT THEN
+\ --- where a family's members reach an argument slot. From CAST-POS, a pointee
+\ is reached at CAST-BOTH, a quotation's inputs at the flipped sign, and each
+\ argument of a nested layout application G<..> with CAST-ARG and at each sign
+\ G's members reach its slot, composed. No cast walk enters a non-layout
+\ application's arguments, so there only REACH-QUOTED counts. The answer is the
+\ least fixpoint over the open pairs one question reaches: each starts at 0 and
+\ is walked once, then again whenever a pair it reads grows.
+
+\ The family parameters schema NODE names, one bit each, wherever they sit.
+: SCH-PARAM-MASK ( n -- n ) {: node:n :}
+   node SCHEMA-PARAM? IF 1 node SCHEMA-A@ lshift EXIT THEN
+   node SCHEMA-PTR? IF node SCHEMA-A@ RECURSE EXIT THEN
    node SCHEMA-APP? IF
-      node SCHEMA-A@ {: g:n :}   node SCHEMA-B@ {: start:n :}
-      node SCHEMA-C@ 0 ?do
-         start i + SCHEMA-ROOT@ {: arg:n :}
-         arg slot RES-TRUE RECURSE IF
-            in IF unloop RES-TRUE EXIT THEN
-            g i FAM-SLOT-QUOTED-FWD IF unloop RES-TRUE EXIT THEN
-            arg slot RES-FALSE RECURSE IF unloop RES-TRUE EXIT THEN
-         THEN
-      loop RES-FALSE EXIT
+      0  node SCHEMA-C@ 0 ?do node SCHEMA-B@ i + SCHEMA-ROOT@ RECURSE or loop
+      EXIT
    THEN
    node SCHEMA-QUOT? IF
-      RES-FALSE  SCH-QUOT-ROWS 0 ?do
+      0  SCH-QUOT-ROWS 0 ?do
          node i SCHEMA-QUOT-ROW@ {: row:n :}
          row SCHEMA-ROW-OK? IF
-            row SCHEMA-ROW-COUNT@ 0 ?do row i SCHEMA-ROW-ELEM@ slot RES-TRUE RECURSE or loop
+            row SCHEMA-ROW-COUNT@ 0 ?do row i SCHEMA-ROW-ELEM@ RECURSE or loop
          THEN
       loop EXIT
    THEN
-   RES-FALSE ;
-: FAM-SLOT-QUOTED* ( n n -- bool ) {: fam:n slot:n :}
-   fam slot QSEEN+? IF RES-FALSE EXIT THEN
-   fam 0 [: slot RES-FALSE SCH-SLOT-QUOTED? IF 1 ELSE 0 THEN ;] DECL-ROOTS-OR 0 <> ;
-: FAM-SLOT-QUOTED-INSTALL ( -- ) [: FAM-SLOT-QUOTED* ;] is FAM-SLOT-QUOTED-FWD ;
-FAM-SLOT-QUOTED-INSTALL
-: TFAM-SLOT-QUOTED? ( n n -- bool ) {: fam:n slot:n :}
-   fam 0 < IF RES-FALSE EXIT THEN
-   0 QSEEN-N !  fam slot FAM-SLOT-QUOTED* ;
+   0 ;
+
+\ One entry per (family, slot); the first REACH-DONE are settled at REACH-EPOCH.
+\ Entry i's head cell is bucket i; a link is an entry plus one, 0 ends a chain.
+SCRATCH{
+TABLE-BASE REACH-P   variable REACH-CAP   variable REACH-N
+variable REACH-DONE   variable REACH-EPOCH
+\ REACH-E-P holds reader edges (reader, link); REACH-TOP links the to-do stack.
+TABLE-BASE REACH-E-P   variable REACH-E-CAP   variable REACH-E-N
+variable REACH-TOP   variable REACH-READER
+}SCRATCH
+8 constant REACH-WIDTH
+: REACH-CELL ( n n -- ^n ) swap REACH-WIDTH * + cells REACH-P @ + ;
+: REACH-FAM ( n -- ^n ) 0 REACH-CELL ;
+: REACH-SLOT ( n -- ^n ) 1 REACH-CELL ;
+: REACH-MASK ( n -- ^n ) 2 REACH-CELL ;
+: REACH-NEXT ( n -- ^n ) 3 REACH-CELL ;
+: REACH-HEAD ( n -- ^n ) 4 REACH-CELL ;
+: REACH-READERS ( n -- ^n ) 5 REACH-CELL ;
+: REACH-STATE ( n -- ^n ) 6 REACH-CELL ;
+: REACH-BELOW ( n -- ^n ) 7 REACH-CELL ;
+: REACH-E-READER ( n -- ^n ) 2 * cells REACH-E-P @ + ;
+: REACH-E-LINK ( n -- ^n ) 2 * 1 + cells REACH-E-P @ + ;
+\ An entry is added one at a time, so REACH-CAP doubles from 64 and the mask
+\ reaches every bucket.
+: REACH-BKT ( n n -- ^n ) {: fam:n slot:n :}
+   FNV:BASIS fam FNV:STEP slot FNV:STEP  REACH-CAP @ 1 - and REACH-HEAD ;
+: REACH-ENTRY-BKT ( n -- ^n ) {: i:n :} i REACH-FAM @ i REACH-SLOT @ REACH-BKT ;
+: REACH-LINK ( n -- ) {: i:n :}
+   i REACH-ENTRY-BKT {: b:^ :}
+   b @ i REACH-NEXT !
+   i 1 + b ! ;
+: REACH-REHASH ( -- )
+   REACH-CAP @ 0 ?do 0 i REACH-HEAD ! loop
+   REACH-N @ 0 ?do i REACH-LINK loop ;
+: REACH-CLEAR ( -- )
+   REACH-N @ 0 ?do 0 i REACH-ENTRY-BKT ! loop
+   0 REACH-N !  0 REACH-DONE !  0 REACH-E-N !  0 REACH-TOP ! ;
+\ The pair's entry, or -1.
+: REACH-FIND ( n n -- n ) {: fam:n slot:n :}
+   REACH-N @ 0= IF -1 EXIT THEN
+   fam slot REACH-BKT @
+   BEGIN dup 0 <> WHILE
+      1 -
+      dup REACH-FAM @ fam =  over REACH-SLOT @ slot =  and IF EXIT THEN
+      REACH-NEXT @
+   REPEAT drop -1 ;
+\ A pair's walk: a FRESH or AGAIN pair is on the to-do stack. A pair reads the
+\ same pairs on every walk, so only its FRESH walk records it as their reader.
+0 constant REACH-FRESH   1 constant REACH-IDLE   2 constant REACH-AGAIN
+: REACH-PUSH ( n -- ) {: k:n :}
+   REACH-TOP @ k REACH-BELOW !  k 1 + REACH-TOP ! ;
+: REACH-QUEUE ( n -- ) {: k:n :}
+   k REACH-STATE @ REACH-IDLE = IF REACH-AGAIN k REACH-STATE !  k REACH-PUSH THEN ;
+\ A new pair's entry, at 0 and queued.
+: REACH-ADD ( n n -- n ) {: fam:n slot:n :}
+   REACH-N @ {: k:n :}
+   REACH-CAP @ {: cap:n :}
+   REACH-P REACH-CAP k 1 + REACH-WIDTH ARENA-ENTRIES-ENSURE
+   fam k REACH-FAM !  slot k REACH-SLOT !  0 k REACH-MASK !
+   0 k REACH-READERS !  REACH-FRESH k REACH-STATE !  k REACH-PUSH
+   k 1 + REACH-N !
+   REACH-CAP @ cap = IF k REACH-LINK ELSE REACH-REHASH THEN
+   k ;
+\ The pair's mask so far, recording REACH-READER, unless -1, as its reader.
+: REACH-PAIR@ ( n n -- n ) {: fam:n slot:n :}
+   fam slot REACH-FIND dup 0 < IF drop fam slot REACH-ADD THEN {: k:n :}
+   REACH-READER @ {: r:n :}
+   r 0 >= IF
+      REACH-E-N @ {: e:n :}
+      REACH-E-P REACH-E-CAP e 1 + 2 ARENA-ENTRIES-ENSURE
+      r e REACH-E-READER !  k REACH-READERS @ e REACH-E-LINK !
+      e 1 + k REACH-READERS !  e 1 + REACH-E-N !
+   THEN
+   k REACH-MASK @ ;
+\ The signs q maps set's signs to.
+: SIGNS-MAP ( n [ n -- n ] -- n ) {: set:n q :}
+   0  CAST-SIGNS 0 ?do
+      set 1 i lshift and 0 <> IF 1 i q execute lshift or THEN
+   loop ;
+\ Each sign of set composed with each sign of the set r.
+: SIGNS-COMPOSE ( n n -- n ) {: set:n r:n :}
+   0  CAST-SIGNS 0 ?do
+      r 1 i lshift and 0 <> IF i {: c:n :} set [: c CAST-COMPOSE ;] SIGNS-MAP or THEN
+   loop ;
+\ set: the walk's signs at node, bit 1 << sign each; in: node lies inside a
+\ quotation type.
+: SCH-REACH ( n n n bool -- n ) {: node:n slot:n set:n in:bool :}
+   node SCHEMA-PARAM? IF
+      node SCHEMA-A@ slot <> IF 0 EXIT THEN
+      set  in IF REACH-QUOTED or THEN EXIT
+   THEN
+   node SCHEMA-PTR? IF
+      node SCHEMA-A@ slot  set [: CAST-ARG and CAST-BOTH or ;] SIGNS-MAP  in RECURSE EXIT
+   THEN
+   node SCHEMA-APP? IF
+      node SCHEMA-A@ {: g:n :}   node SCHEMA-B@ {: start:n :}
+      0  node SCHEMA-C@ 0 ?do
+         start i + SCHEMA-ROOT@ {: arg:n :}
+         arg SCH-PARAM-MASK  1 slot lshift  and 0 <> IF
+            g TFAM-LAYOUT? IF
+               g i REACH-PAIR@ {: r:n :}
+               set [: CAST-ARG or ;] SIGNS-MAP  set r SIGNS-COMPOSE  or {: s:n :}
+               arg slot s  in  r REACH-QUOTED and 0 <>  or  RECURSE or
+            ELSE
+               arg slot 0 in RECURSE or
+            THEN
+         THEN
+      loop EXIT
+   THEN
+   node SCHEMA-QUOT? IF
+      set [: CAST-FLIP ;] SIGNS-MAP {: flip:n :}
+      0  SCH-QUOT-ROWS 0 ?do
+         node i SCHEMA-QUOT-ROW@ {: row:n :}
+         i 0 =  i 2 =  or IF flip ELSE set THEN {: s:n :}
+         row SCHEMA-ROW-OK? IF
+            row SCHEMA-ROW-COUNT@ 0 ?do row i SCHEMA-ROW-ELEM@ slot s RES-TRUE RECURSE or loop
+         THEN
+      loop EXIT
+   THEN
+   0 ;
+: FAM-SLOT-REACH ( n n -- n ) {: fam:n slot:n :}
+   fam 0 [: slot 1 CAST-POS lshift RES-FALSE SCH-REACH ;] DECL-ROOTS-OR ;
+\ Walks the top to-do pair; a mask that grows queues the pair's readers.
+: REACH-STEP ( -- )
+   REACH-TOP @ 1 - {: k:n :}
+   k REACH-BELOW @ REACH-TOP !
+   k REACH-STATE @ REACH-FRESH = IF k ELSE -1 THEN REACH-READER !
+   REACH-IDLE k REACH-STATE !
+   k REACH-FAM @ k REACH-SLOT @ FAM-SLOT-REACH {: new:n :}
+   new k REACH-MASK @ = IF EXIT THEN
+   new k REACH-MASK !
+   k REACH-READERS @ BEGIN dup 0 <> WHILE
+      1 - dup REACH-E-READER @ REACH-QUEUE  REACH-E-LINK @
+   REPEAT drop ;
+\ A settled pair holds its least fixpoint, which a later question reads as is.
+\ A question cut short leaves open pairs, and the next clears every pair.
+: TFAM-SLOT-REACH ( n n -- n ) {: fam:n slot:n :}
+   fam 0 < IF 0 EXIT THEN
+   REACH-EPOCH @ TFM-EPOCH @ <>  REACH-N @ REACH-DONE @ <>  or IF
+      REACH-CLEAR  TFM-EPOCH @ REACH-EPOCH !
+   THEN
+   fam slot REACH-FIND dup 0 >= IF REACH-MASK @ EXIT THEN drop
+   fam slot REACH-ADD {: k:n :}
+   BEGIN REACH-TOP @ 0 <> WHILE REACH-STEP REPEAT
+   REACH-N @ REACH-DONE !
+   k REACH-MASK @ ;
 
 
 : PF-MATCH? ( n n str n -- bool ) {: fam:n var:n ns:str id:n :}
@@ -4843,25 +4972,6 @@ EXPORT CHECK:OK
    t MK-LOGICAL w ;
 
 
-\ The family parameters schema NODE names, one bit each, wherever they sit.
-: SCH-PARAM-MASK ( n -- n ) {: node:n :}
-   node SCHEMA-PARAM? IF 1 node SCHEMA-A@ lshift EXIT THEN
-   node SCHEMA-PTR? IF node SCHEMA-A@ RECURSE EXIT THEN
-   node SCHEMA-APP? IF
-      0  node SCHEMA-C@ 0 ?do node SCHEMA-B@ i + SCHEMA-ROOT@ RECURSE or loop
-      EXIT
-   THEN
-   node SCHEMA-QUOT? IF
-      0  SCH-QUOT-ROWS 0 ?do
-         node i SCHEMA-QUOT-ROW@ {: row:n :}
-         row SCHEMA-ROW-OK? IF
-            row SCHEMA-ROW-COUNT@ 0 ?do row i SCHEMA-ROW-ELEM@ RECURSE or loop
-         THEN
-      loop EXIT
-   THEN
-   0 ;
-
-
 \ The parameters NODE names outside every `^`, one bit each; a slot its family
 \ holds only beneath `^` counts as beneath one, and a quotation holds all it names.
 : SCH-BARE-MASK ( n -- n ) {: node:n :}
@@ -5268,7 +5378,7 @@ TFAM-BARE-MASK-INSTALL
    [: TFAM-PK@ PK-REGION = ;] is TFAM-REGION-SLOT-XT
    [: TFAM-TYPE-SLOT? ;] is TFAM-TYPE-SLOT-XT
    [: TFAM-PAIR-SLOT ;] is TFAM-PAIR-SLOT-XT
-   [: TFAM-SLOT-QUOTED? ;] is TFAM-SLOT-QUOTED-XT
+   [: TFAM-SLOT-REACH ;] is TFAM-SLOT-REACH-XT
    [: SUMV-FROM-CTOR-SYM nip ;] is CTOR-SYM?-XT ;   \ a generated constructor moves exactly its payload (checker.f LIN-EFF-PASS)
 TFAM-HOOK-INSTALL
 

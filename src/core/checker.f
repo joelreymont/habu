@@ -780,14 +780,21 @@
 \
 \ The cast walk: CAST-INTRO? and CAST-MAY-LINEAR? walk a cast's terms through
 \ pointees, quotation rows and layout members. A layout's members can name the
-\ layout again (an ENUM variant may hold a pointer to its own family), and they
-\ are built over the layout's own argument terms, which the walk visits too. So
-\ each walk keeps every instance it has expanded, with the sign it was reached
-\ at, and expands an instance once: the same family over the same argument
-\ terms, reached at the same sign, has the same members and gives the same
-\ answer, and a walk ends at its first hit, so an instance met again adds
-\ nothing. A member is instantiated over its owner's own argument terms, so a
-\ recursive member names the same terms, not copies. Each walk starts empty.
+\ layout again, over its own arguments or over new ones (`grow<a>` holding
+\ `^grow<^a>` names a new instance at every level). So a walk keeps two sets,
+\ and a walk ends at its first hit. The instance set holds each (instance,
+\ sign) the walk has met: one met again adds nothing and is not walked, so a
+\ term reached by many routes is walked once per sign. The family set holds
+\ each (family, sign) whose members the walk has expanded: a new instance has
+\ its arguments walked, and its members expanded only when its (family, sign)
+\ is new. A member is its declared type with each parameter replaced by its
+\ argument, so two instances of a family differ only where their arguments
+\ stand. CAST-MAY-LINEAR? needs no more: a pointer passes linearity through,
+\ and a member quotation's row tails are its own, never an argument.
+\ CAST-INTRO? also walks each argument of an instance it does not expand at
+\ each sign the family's members reach that argument's slot, composed with the
+\ instance's sign; every hit reads only a node's head and its sign, so the walk
+\ hits wherever an expansion would. Each walk starts with both sets empty.
 \ CAST-MAY-LINEAR? counts a type variable without NLINEAR, as TV-HOLD! checks
 \ each binding of one with it, and walks pointees, quotation rows and layout
 \ members, since a projection hands out what they reach; cell-family arguments
@@ -2080,7 +2087,10 @@ defer TFAM-TYPE-SLOT-XT ( n n -- bool )                 \ family id + arg slot -
 \ Family id + arg slot -> 0 for a slot held beneath storage or whose family hides its
 \ members, else the PAIRS- bits its argument pairs by; one no member holds pairs forward.
 defer TFAM-PAIR-SLOT-XT ( n n -- n )
-defer TFAM-SLOT-QUOTED-XT ( n n -- bool )               \ family id + arg slot -> a field or payload puts the slot inside a quotation type
+\ Family id + arg slot -> 1 << sign for each sign a cast walk at CAST-POS reaches
+\ the slot at through its members, ORed with REACH-QUOTED inside a quotation type.
+defer TFAM-SLOT-REACH-XT ( n n -- n )
+128 constant REACH-QUOTED
 defer TFAM-CON-LIN-XT ( n -- bool )                     \ family schemas contain a concrete linear value
 defer TFAM-MEMBERS-XT ( n -- n )                        \ layout term -> row of its field and variant payload types, instantiated over its args
 defer TFAM-LIN-N-XT ( n -- n )                         \ instantiated owning schema's linear capability count
@@ -2600,7 +2610,7 @@ variable EXT-REDX-FAM   0 EXT-REDX-FAM !
    [: 2drop RES-FALSE ;] is TFAM-REGION-SLOT-XT
    [: 2drop RES-FALSE ;] is TFAM-TYPE-SLOT-XT
    [: 2drop 0 ;] is TFAM-PAIR-SLOT-XT
-   [: 2drop RES-FALSE ;] is TFAM-SLOT-QUOTED-XT
+   [: 2drop 0 ;] is TFAM-SLOT-REACH-XT
    [: drop RES-FALSE ;] is CTOR-SYM?-XT ;
 TFAM-QUERY-DEFAULTS
 
@@ -3999,7 +4009,7 @@ variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
       x 1 TWALK-PASSED? IF EXIT THEN
       x PARAM>ARGC 0 ?do
          x i PARAM>ARG TWALK-DEEPER
-         x PARAM>FAM i TFAM-SLOT-QUOTED-XT IF KEEP-QUOTS* ELSE RECURSE THEN
+         x PARAM>FAM i TFAM-SLOT-REACH-XT REACH-QUOTED and 0 <> IF KEEP-QUOTS* ELSE RECURSE THEN
          TWALK-SHALLOWER
       loop
       x 1 TWALK-PASS
@@ -4478,13 +4488,12 @@ package CHECK
 \ its callers.
 : MINT-HIT? ( n -- bool ) {: t:n :}
    t TAG T-PTR =  t TAG T-QUOT =  or ;
-\ One entry per layout instance the walk has expanded and the sign it was
-\ reached at. Entry i's head cell is bucket i; a link is an entry plus one, 0
-\ ends a chain.
+\ Both cast-walk sets, each entry marked with its own. Entry i's head cell is
+\ bucket i; a link is an entry plus one, 0 ends a chain.
 SCRATCH{
 TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 }SCRATCH
-5 constant CAST-SEEN-WIDTH
+6 constant CAST-SEEN-WIDTH
 : CAST-SEEN-CELL ( n n -- ^n )
    swap CAST-SEEN-WIDTH * + cells CAST-SEEN-P @ + ;
 : CAST-SEEN-TERM ( n -- ^n ) 0 CAST-SEEN-CELL ;
@@ -4492,6 +4501,10 @@ TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 : CAST-SEEN-HASH ( n -- ^n ) 2 CAST-SEEN-CELL ;
 : CAST-SEEN-NEXT ( n -- ^n ) 3 CAST-SEEN-CELL ;
 : CAST-SEEN-HEAD ( n -- ^n ) 4 CAST-SEEN-CELL ;
+: CAST-SEEN-SET ( n -- ^n ) 5 CAST-SEEN-CELL ;
+\ The instance set matches an instance, the family set any of its family.
+0 constant CAST-INSTANCES
+1 constant CAST-FAMILIES
 \ CAST-SEEN+ adds one entry at a time, so CAST-SEEN-CAP doubles from 64 and the
 \ mask reaches every bucket.
 : CAST-SEEN-BKT ( n -- ^n ) CAST-SEEN-CAP @ 1 - and CAST-SEEN-HEAD ;
@@ -4510,6 +4523,11 @@ TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
 : CAST-INST-HASH ( n n -- n ) {: t:n sign:n :}
    FNV:BASIS sign FNV:STEP  t PARAM>FAM FNV:STEP
    t PARAM>ARGC 0 ?do t i PARAM>ARG FNV:STEP loop ;
+: CAST-SEEN-KEY ( n n -- n ) {: fam:n sign:n :}
+   FNV:BASIS sign FNV:STEP  fam FNV:STEP ;
+: CAST-SEEN-HASH-OF ( n n n -- n ) {: t:n sign:n set:n :}
+   set CAST-FAMILIES = IF t PARAM>FAM sign CAST-SEEN-KEY EXIT THEN
+   t sign CAST-INST-HASH ;
 : CAST-SAME-INSTANCE? ( n n -- bool ) {: a:n b:n :}
    a PARAM>FAM b PARAM>FAM <> IF RES-FALSE EXIT THEN
    a PARAM>ARGC b PARAM>ARGC <> IF RES-FALSE EXIT THEN
@@ -4529,22 +4547,33 @@ TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
       dup CAST-POS = IF drop CAST-NEG THEN
    THEN
    sign CAST-ARG and or ;
-: CAST-SEEN-MATCH? ( n n n -- bool ) {: i:n t:n sign:n :}
+\ Every sign is below this.
+CAST-ARG CAST-BOTH or 1 + constant CAST-SIGNS
+\ The sign a walk at sign reaches what a walk at CAST-POS reaches at r.
+: CAST-COMPOSE ( n n -- n ) {: sign:n r:n :}
+   r CAST-ARG invert and {: base:n :}
+   base CAST-BOTH = IF CAST-BOTH sign CAST-ARG and or ELSE
+      base CAST-NEG = IF sign CAST-FLIP ELSE sign THEN
+   THEN
+   r CAST-ARG and or ;
+: CAST-SEEN-MATCH? ( n n n n -- bool ) {: i:n t:n sign:n set:n :}
+   i CAST-SEEN-SET @ set <> IF RES-FALSE EXIT THEN
    i CAST-SEEN-SIGN @ sign <> IF RES-FALSE EXIT THEN
+   set CAST-FAMILIES = IF i CAST-SEEN-TERM @ PARAM>FAM t PARAM>FAM = EXIT THEN
    i CAST-SEEN-TERM @ t CAST-SAME-INSTANCE? ;
-: CAST-SEEN? ( n n -- bool ) {: t:n sign:n :}
+: CAST-SEEN? ( n n n -- bool ) {: t:n sign:n set:n :}
    CAST-SEEN-N @ 0= IF RES-FALSE EXIT THEN
-   t sign CAST-INST-HASH CAST-SEEN-BKT @
+   t sign set CAST-SEEN-HASH-OF CAST-SEEN-BKT @
    BEGIN dup 0 <> WHILE
-      1 - dup t sign CAST-SEEN-MATCH? IF drop RES-TRUE EXIT THEN
+      1 - dup t sign set CAST-SEEN-MATCH? IF drop RES-TRUE EXIT THEN
       CAST-SEEN-NEXT @
    REPEAT drop RES-FALSE ;
-: CAST-SEEN+ ( n n -- ) {: t:n sign:n :}
+: CAST-SEEN+ ( n n n -- ) {: t:n sign:n set:n :}
    CAST-SEEN-N @ {: i:n :}
    CAST-SEEN-CAP @ {: cap:n :}
    CAST-SEEN-P CAST-SEEN-CAP i 1 + CAST-SEEN-WIDTH ARENA-ENTRIES-ENSURE
-   t i CAST-SEEN-TERM !  sign i CAST-SEEN-SIGN !
-   t sign CAST-INST-HASH i CAST-SEEN-HASH !
+   t i CAST-SEEN-TERM !  sign i CAST-SEEN-SIGN !  set i CAST-SEEN-SET !
+   t sign set CAST-SEEN-HASH-OF i CAST-SEEN-HASH !
    i 1 + CAST-SEEN-N !
    CAST-SEEN-CAP @ cap = IF i CAST-SEEN-LINK EXIT THEN
    CAST-SEEN-REHASH ;
@@ -4570,12 +4599,25 @@ TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
       t Q>ROUT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    t LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
-   t sign CAST-SEEN? IF RES-FALSE EXIT THEN
-   t sign CAST-SEEN+
+   t sign CAST-INSTANCES CAST-SEEN? IF RES-FALSE EXIT THEN
+   t sign CAST-INSTANCES CAST-SEEN+
    0 BEGIN dup t PARAM>ARGC < WHILE               \ data-stack index (RECURSE-safe)
       t over PARAM>ARG sign CAST-ARG or hit TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
       1 +
    REPEAT drop
+   t sign CAST-FAMILIES CAST-SEEN? IF
+      0 BEGIN dup t PARAM>ARGC < WHILE
+         t PARAM>FAM over TFAM-SLOT-REACH-XT  over t swap PARAM>ARG   \ ( i reach arg )
+         CAST-SIGNS 0 ?do
+            over 1 i lshift and 0 <> IF
+               dup sign i CAST-COMPOSE hit TWALK-DEEPER RECURSE TWALK-SHALLOWER
+               IF drop drop drop unloop RES-TRUE EXIT THEN
+            THEN
+         loop drop drop
+         1 +
+      REPEAT drop RES-FALSE EXIT
+   THEN
+   t sign CAST-FAMILIES CAST-SEEN+
    t TFAM-MEMBERS-XT sign hit TWALK-DEEPER RECURSE TWALK-SHALLOWER ;
 : CAST-INTRO? ( n n [ n n -- bool ] -- bool ) CAST-WALK-RESET CAST-INTRO* ;
 : CAST-INTRODUCES? ( n [ n n -- bool ] -- bool ) {: t:n hit :} t CAST-POS hit CAST-INTRO? ;
@@ -4614,11 +4656,14 @@ TABLE-BASE CAST-SEEN-P   variable CAST-SEEN-CAP   variable CAST-SEEN-N
       t PARAM>FAM dup 0 < IF drop RES-TRUE EXIT THEN
       TFAM-CON-LIN-XT IF RES-TRUE EXIT THEN
       t LAYOUT-PARAM? 0= IF RES-FALSE EXIT THEN
-      t CAST-POS CAST-SEEN? IF RES-FALSE EXIT THEN  t CAST-POS CAST-SEEN+
+      t CAST-POS CAST-INSTANCES CAST-SEEN? IF RES-FALSE EXIT THEN
+      t CAST-POS CAST-INSTANCES CAST-SEEN+
       0 BEGIN dup t PARAM>ARGC < WHILE
          t over PARAM>ARG split TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          1 +
       REPEAT drop
+      t CAST-POS CAST-FAMILIES CAST-SEEN? IF RES-FALSE EXIT THEN
+      t CAST-POS CAST-FAMILIES CAST-SEEN+
       t TFAM-MEMBERS-XT split TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN
    RES-FALSE ;
