@@ -271,6 +271,20 @@ create SPOT-BUF PATH-CAP allot
    s" lib1.f" PROG-BUF GT-PATH PROG-U !
    s" " RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" lib1.f:3:18" 70 GIVES ;
 
+\ A descriptor the check inherited reaches nothing: a `write` to it leaves the
+\ file it is open on empty.
+: INHERITED ( -- )
+   s" held.txt" s" " WRITE
+   s" inherited.f" S\" 7 s\" junk\" write drop\n" PROGRAM
+   SB-RESET  s" exec '" SB-APPEND  GE-HB$ SB-APPEND  s" ' --check '" SB-APPEND
+   PROG$ SB-APPEND  s" ' 7>>'" SB-APPEND  s" held.txt" SPOT$ SB-APPEND  s" '" SB-APPEND
+   GE-HB-RESET  s" -c" GE-ARG+  SB$ GE-ARG+
+   s" /bin/sh" GE-RUN-ENV
+   0 PROG$ GE-EXPECT-RC
+   s" held.txt" SPOT$ FS:FILE-SIZE 0<> if
+      s" a check wrote to a descriptor it inherited" GE-FAIL
+   then ;
+
 public
 
 : MAIN ( -- )
@@ -278,6 +292,7 @@ public
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
    STACKS EVALUATES EXPORTS DEFINERS ACTING RUNNING UNKNOWN ENDINGS RUNS-AFTER-SKIP
+   INHERITED
    GT-CLEANUP
    T-REPORT ;
 

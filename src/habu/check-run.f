@@ -319,6 +319,7 @@ variable LOOSE-SYM       \ the word whose skip left EXACT
 
 \ ---- the check's start and ends ------------------------------------------------
 : START ( -- )
+   OS-FILE:CLOSE-INHERITED
    FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-FS-OPEN ERRNO-FAIL then

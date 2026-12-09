@@ -227,6 +227,10 @@ public
    tmp STR:LEN ;
 : CLOSE ( n -- ) close ;
 
+\ Closes every descriptor above 2: before the process opens one, those it
+\ inherited.
+: CLOSE-INHERITED ( -- ) 3 -1 close-range drop ;
+
 private
 \ The most one read or write asks: macOS answers EINVAL to a count above INT_MAX,
 \ so a longer span is a short transfer.

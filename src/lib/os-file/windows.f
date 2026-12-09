@@ -121,6 +121,9 @@ FUNCTION: QUERY-FILE NtQueryInformationFile ( n ^u8 ^u8 n n -- i32 )
 FUNCTION: QUERY-VOLUME NtQueryVolumeInformationFile ( n ^u8 ^u8 n n -- i32 )
    READ-ONLY
 ;FUNCTION
+FUNCTION: QUERY-PROCESS NtQueryInformationProcess ( n n ^u8 n ^u8 -- i32 )
+   READ-ONLY
+;FUNCTION
 FUNCTION: STATUS>WIN RtlNtStatusToDosError ( n -- i32 ) READ-ONLY ;FUNCTION
 FUNCTION: SET-INFORMATION NtSetInformationFile ( n ^u8 ^u8 n n -- i32 )
 ;FUNCTION
@@ -1059,6 +1062,49 @@ public
 : CLOSE-ERRNO ( n -- n )
    HANDLE-OF dup RELEASE 0= if drop 0 exit then
    CLOSE-HANDLE 0<> OUTCOME LIBC ;
+
+private
+-1 constant SELF-PROCESS                \ GetCurrentProcess's pseudo-handle
+51 constant PROCESS-HANDLES             \ ProcessHandleInformation
+$C0000004 constant LENGTH-MISMATCH      \ STATUS_INFO_LENGTH_MISMATCH
+\ PROCESS_HANDLE_SNAPSHOT_INFORMATION (x64): the count, a reserved cell, then
+\ 40-byte entries, the HANDLE at 0 and the ULONG HandleAttributes at 32.
+16 constant SNAPSHOT-HEAD
+40 constant ENTRY-BYTES
+32 constant ENTRY-ATTRS
+2 constant OBJ-INHERIT
+4096 constant SNAPSHOT-FIRST
+\ The ULONG NtQueryInformationProcess answers the snapshot's length in.
+4 SCRATCH-BUFFER: SNAPSHOT-LEN
+
+: STD-HELD? ( n -- bool ) {: h :}
+   3 0 do i HANDLE-OF h = if true unloop exit then loop
+   false ;
+
+\ Closes each inheritable handle in the snapshot that 0-2 do not name.
+: CLOSE-INHERITABLE ( ^u8 -- ) {: snap:^ :}
+   snap LE:U64@ 0 ?do
+      snap SNAPSHOT-HEAD + i ENTRY-BYTES * + {: e:^ :}
+      e LE:U64@ {: h :}
+      e ENTRY-ATTRS + LE:U32@ OBJ-INHERIT and 0<>  h STD-HELD? 0=  and
+      if h CLOSE-HANDLE drop then
+   loop ;
+
+\ Closes the inheritable handles of a snapshot that fits len bytes: 0, or the
+\ length to try when it does not fit.
+: SNAPSHOT-CLOSE ( n ^u8 NUM:alloc-byte-len -- n ) drop {: len buf:^ :}
+   SELF-PROCESS PROCESS-HANDLES buf len SNAPSHOT-LEN QUERY-PROCESS {: rc :}
+   rc 0= if buf CLOSE-INHERITABLE 0 exit then
+   rc $FFFFFFFF and LENGTH-MISMATCH <> if 0 exit then
+   SNAPSHOT-LEN LE:U32@ len max  16 ENTRY-BYTES * + ;
+
+public
+\ Closes every handle this process holds that a child would inherit, but
+\ those 0-2 name: before the process makes one, those it inherited.
+: CLOSE-INHERITED ( -- )
+   SNAPSHOT-FIRST begin dup 0<> while
+      dup MEM:BYTES-ALLOC-LEN [: SNAPSHOT-CLOSE ;] MEM:WITH-BYTES
+   repeat drop ;
 
 private
 \ The stat64 layout's fields FS-ABI does not name.

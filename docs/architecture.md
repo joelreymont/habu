@@ -300,7 +300,8 @@ process exits, so what ran leaves nothing behind, and its verdict is the load's.
   or calls foreign code. A `FUNCTION:` word acts unless its declaration says
   `READ-ONLY`, which the checker trusts as it does the signature. A check's
   standard input and output are `/dev/null`, its result going to a copy of the
-  output it was started with, and opening a file to write acts, so no descriptor
+  output it was started with, it closes every other descriptor it inherited,
+  and opening a file to write acts, so no descriptor
   a check holds reaches anything: reading, printing, `write`, `ioctl` and `poll`
   do not act.
 - **A word acts when its body calls or names one that acts**, in a tick or a
