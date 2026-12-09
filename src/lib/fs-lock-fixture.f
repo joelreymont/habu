@@ -3,7 +3,8 @@
 \ `try` tries the directory's lock and exits still holding what it took: 0 when
 \ it took the lock, 1 when another process holds it.
 \ `hold` takes the lock, writes a byte on stdout, waits, writes the marker file
-\ its last argument names and then releases.
+\ its last argument names and then releases. A load with no argument runs no
+\ case.
 require src/core/exit-status.f
 require src/lib/string.f
 require src/lib/fs.f
@@ -35,6 +36,7 @@ private
 public
 
 : RUN ( -- )
+   SCRIPT-ARGC 0= if exit then
    SCRIPT-ARGC 2 = if
       0 SCRIPT-ARGV$ s" try" STR:= if TAKE drop exit then
    then

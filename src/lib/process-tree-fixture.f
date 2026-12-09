@@ -2,7 +2,8 @@
 \ run as `hb --load src/lib/process-tree-fixture.f -- <case>`. fds 0 and 1 are
 \ pipes to and from the test. A case reports on fd 1; a process the walk missed
 \ marks it once the test closes fd 0, and its end of file says all are dead.
-\ Each process leads a group of its own, so only its parent names it.
+\ Each process leads a group of its own, so only its parent names it. A load
+\ with no argument runs no case.
 HB-TARGET-LINUX? ?TARGET
 require src/core/exit-status.f
 require src/lib/string.f
@@ -179,7 +180,7 @@ $4000 constant CLONE-VFORK
 public
 
 : RUN ( -- )
-   SCRIPT-ARGC 0= if s" process-tree-fixture: no case" EXIT-STATUS:USAGE die then
+   SCRIPT-ARGC 0= if exit then
    0 SCRIPT-ARGV$ {: name:str :}
    name s" half" STR:= if HALF then
    name s" holder" STR:= if HOLDER then
