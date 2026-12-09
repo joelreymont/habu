@@ -9,6 +9,7 @@ require src/lib/zip-boundary-fixture.f
 require src/lib/zip-name-fixture.f
 require src/lib/zip-kind-fixture.f
 require src/lib/zip-split-fixture.f
+require src/lib/zip-stamp-fixture.f
 require src/lib/test/assert.f
 require src/lib/zip-types.f
 require src/lib/fs.f
@@ -1096,6 +1097,124 @@ create SPLIT-LAST PATH-CAP allot
    SPLIT-WIDE-HEAD$ SPLIT-WIDE-TAIL$ big SPLIT-WRITE  big SPLIT-READ
    big VEC:DELETE ;
 
+$00210000 constant FIRST-STAMP   \ 1980-01-01 00:00
+$504320A3 constant LATER-STAMP   \ 2020-02-03 04:05:06
+$1000 constant STAMP-CAP
+create STAMP-BUF STAMP-CAP allot
+
+: STAMP$ ( -- str ) s" stamp.zip" PATH$ ;
+: STAMP-OTHER$ ( -- str ) s" stamp-other.zip" PATH$ ;
+
+\ The little-endian number of width bytes at data, read apart from ZIP.
+: LE-AT ( ^u8 n -- n ) {: data:^ width:n :}
+   0 width 0 ?do data i + c@ i 8 * lshift or loop ;
+
+: NO-TIME-FIELD ( str -- ) {: data:str :}
+   0 begin dup data STR:LEN < while
+      data STR:DATA over + {: field:^ :}
+      field 2 LE-AT {: tag:n :}
+      tag $5455 = tag $000A = or TFALSE
+      field 2 + 2 LE-AT 4 + +
+   repeat drop ;
+
+\ Every entry of the archive in data, found by its records' own offsets,
+\ carries time n in its local and central records and no field with a time.
+: STAMPED-RECORDS ( str n -- ) {: data:str stamp:n :}
+   data STR:DATA {: base:^ :}
+   base data STR:LEN + 22 - {: end:^ :}
+   end 4 LE-AT $06054B50 T=
+   end $10 + 4 LE-AT
+   end 10 + 2 LE-AT 0 ?do
+      base over + {: central:^ :}
+      central 4 LE-AT $02014B50 T=
+      central $C + 4 LE-AT stamp T=
+      central $1C + 2 LE-AT central $1E + 2 LE-AT central $20 + 2 LE-AT
+      {: name:n extra:n note:n :}
+      central 46 + name + extra >str NO-TIME-FIELD
+      base central $2A + 4 LE-AT + {: local:^ :}
+      local 4 LE-AT $04034B50 T=
+      local $A + 4 LE-AT stamp T=
+      local 30 + local $1A + 2 LE-AT + local $1C + 2 LE-AT >str NO-TIME-FIELD
+      46 name + extra + note + +
+   loop drop ;
+
+\ READ checks each member against its record's CRC-32, so equal bytes show
+\ the CRC-32 kept too.
+: STAMPED-MEMBERS ( str -- ) ZIP:OPEN {: archive:ZIP:archive :}
+   archive 0 s" a.txt" NAME= archive 0 STAMP-A$ MEMBER=
+   archive 1 s" b.txt" NAME= archive 1 STAMP-B$ MEMBER=
+   archive ZIP:CLOSE ;
+
+\ Kept entries take the stamp in both records and lose their time fields.
+: STAMP-KEPT ( -- )
+   STAMP$ STAMP-ONE$ FS:WRITE-ALL
+   STAMP$ EDIT {: archive:ZIP:archive :}
+   archive FIRST-STAMP STAMP archive COMMIT
+   STAMP$ RAW RAW-CAP FS:READ-ALL {: size:n :}
+   RAW size >str FIRST-STAMP STAMPED-RECORDS
+   STAMP$ STAMPED-MEMBERS ;
+
+: STAMP-COMMIT ( str str -- ) {: path:str fixture:str :}
+   path fixture FS:WRITE-ALL
+   path EDIT {: archive:ZIP:archive :}
+   archive LATER-STAMP STAMP
+   archive archive 1 ENTRY s" replaced" REPLACE
+   archive s" c.txt" s" added" ADD
+   archive COMMIT ;
+
+\ The same members at other times, with other time fields, one replaced and
+\ one added in each, commit stamped alike to the same bytes.
+: STAMP-ALIKE ( -- )
+   STAMP$ STAMP-ONE$ STAMP-COMMIT
+   STAMP-OTHER$ STAMP-TWO$ STAMP-COMMIT
+   STAMP$ RAW RAW-CAP FS:READ-ALL {: size:n :}
+   STAMP-OTHER$ STAMP-BUF STAMP-CAP FS:READ-ALL {: other:n :}
+   RAW size >str STAMP-BUF other >str T$=
+   RAW size >str LATER-STAMP STAMPED-RECORDS
+   STAMP$ ZIP:OPEN {: archive:ZIP:archive :}
+   archive ZIP:COUNT 3 T=
+   archive 0 STAMP-A$ MEMBER= archive 1 s" replaced" MEMBER=
+   archive 2 s" c.txt" NAME= archive 2 s" added" MEMBER=
+   archive ZIP:CLOSE ;
+
+: TRY-STAMP ( ZIP:archive -- ZIP:archive ) dup FIRST-STAMP STAMP ;
+
+: STAMP-READONLY ( -- )
+   STAMP$ STAMP-ONE$ FS:WRITE-ALL
+   STAMP$ ZIP:OPEN {: archive:ZIP:archive :}
+   archive [: TRY-STAMP ;] catch E-READONLY T= drop
+   archive ZIP:CLOSE ;
+
+\ A kept entry's other fields, data descriptor, ZIP64 fields and comment are
+\ copied under STAMP, and its offset lands in its ZIP64 field though a time
+\ field ahead of it leaves.
+: STAMP-WIDE-KEPT ( -- )
+   INPUT$ WIDE-STAMP-BEFORE$ FS:WRITE-ALL
+   INPUT$ EDIT {: archive:ZIP:archive :}
+   archive LATER-STAMP STAMP
+   archive archive 0 ENTRY s" replacement text" REPLACE archive COMMIT
+   INPUT$ RAW RAW-CAP FS:READ-ALL {: size:n :}
+   RAW size >str WIDE-STAMP-AFTER$ T$=
+   INPUT$ ZIP:OPEN {: result:ZIP:archive :}
+   result 0 s" replacement text" MEMBER= result 1 s" keep" MEMBER=
+   result ZIP:CLOSE ;
+
+\ A kept member encrypted with a data descriptor fails its password once its
+\ time changes, so a stamped commit is E-LOCKED and leaves the file; an
+\ unstamped one still commits.
+: STAMP-LOCKED ( -- )
+   STAMP$ LOCKED-STREAM$ FS:WRITE-ALL
+   STAMP$ EDIT {: archive:ZIP:archive :}
+   archive FIRST-STAMP STAMP
+   archive [: TRY-COMMIT ;] catch E-LOCKED T= drop
+   archive ZIP:CLOSE
+   STAMP$ RAW RAW-CAP FS:READ-ALL RAW swap >str LOCKED-STREAM$ T$=
+   STAMP$ EDIT {: plain:ZIP:archive :}
+   plain s" b.txt" s" added" ADD plain COMMIT
+   STAMP$ ZIP:OPEN {: result:ZIP:archive :}
+   result ZIP:COUNT 2 T= result 1 s" added" MEMBER=
+   result ZIP:CLOSE ;
+
 : RUN ( -- )
    T-RESET FS:CLEANUP-RESET SETUP
    REJECT-INDICES REJECT-HANDLES BAD-PATHS
@@ -1107,6 +1226,7 @@ create SPLIT-LAST PATH-CAP allot
    BOUNDARY-OPEN-ERRORS BOUNDARY-READ-ERRORS BOUNDARY-DISAGREEMENT BOUNDARY-CURSORS
    BOUNDARY-ZIP64-CASES COMPRESSED-SIZES WIDE-EOCD-CASES INFLATED-MEMBER
    FILE-REPLACE TASK-READERS NAME-DECODING MEMBER-KINDS SPLIT-PARTS
+   STAMP-KEPT STAMP-ALIKE STAMP-READONLY STAMP-WIDE-KEPT STAMP-LOCKED
    FS:CLEANUP-RUN T-REPORT ;
 
 RUN

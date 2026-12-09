@@ -61,7 +61,8 @@ STRUCTURE buffer-rec DERIVE addr
 \ A split archive's part-starts hold each part's first byte's offset in the
 \ snapshot, which holds them in order, and part-count how many; 0 for one
 \ file. Added holds the members ADD staged, in its order, each linked to the
-\ next.
+\ next. Stamped is 1 once STAMP staged stamp, the DOS date and time COMMIT
+\ gives every entry.
 STRUCTURE archive-rec DERIVE addr
    FIELD link nullable<archive-rec>
    FIELD id n
@@ -97,6 +98,8 @@ STRUCTURE archive-rec DERIVE addr
    FIELD part-starts SPAN:span<n>
    FIELD part-count n
    FIELD added ^n
+   FIELD stamped n
+   FIELD stamp n
 ;STRUCTURE
 
 \ Phase: a new input is LIVE; libz's stream end moves a deflated one to

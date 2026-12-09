@@ -473,12 +473,38 @@ $7075 constant UNICODE-PATH-TAG
 : OFFSET64? ( ^n -- bool ) NEW-LOCAL @ U32-MAX >= ;
 : CENTRAL64? ( ^n -- bool ) dup SIZE64? swap OFFSET64? or ;
 
-: EMIT-EXTRAS ( ^archive-rec str -- ) {: node:^ data:str :}
+: STAMPED? ( ^archive-rec -- bool ) ARCHIVE-REC-STAMPED @ 0<> ;
+
+\ A DOS time and date (APPNOTE 4.4.6), the date in n's high 16 bits, written
+\ at a record's time field and the date field after it.
+: TIME! ( n ^u8 -- ) {: stamp:n at:^ :}
+   stamp $FFFF and at U16! stamp 16 rshift at 2 + U16! ;
+
+: STAMP-TIME ( ^archive-rec ^u8 -- ) {: node:^ at:^ :}
+   node STAMPED? if node ARCHIVE-REC-STAMP @ at TIME! then ;
+
+\ The fields a stamped archive's records leave out, which hold nothing but
+\ times: NTFS's (APPNOTE 4.5.5) and Info-ZIP's extended timestamp (APPNOTE 4.6.1).
+$000A constant NTFS-TAG
+$5455 constant TIMESTAMP-TAG
+
+: TIME-FIELD? ( ^archive-rec n -- bool ) {: node:^ tag:n :}
+   tag NTFS-TAG = tag TIMESTAMP-TAG = or node STAMPED? and ;
+
+\ Each field of data but those whose tag skip? takes.
+: EMIT-FIELDS ( ^archive-rec str [ n -- bool ] -- ) {: node:^ data:str skip? :}
    data begin dup STR:LEN 0 > while
       dup EXTRA-CHECK dup STR:DATA 2 + U16@ 4 + {: step:n :}
-      dup STR:DATA U16@ 1 <> if node over STR:DATA step >str EMIT-BYTES then
+      dup STR:DATA U16@ skip? execute 0= if
+         node over STR:DATA step >str EMIT-BYTES
+      then
       dup STR:DATA step + swap STR:LEN step - >str
    repeat drop ;
+
+\ A replaced member's fields but its ZIP64 field, which its writer makes anew,
+\ and on a stamped archive its time fields.
+: EMIT-EXTRAS ( ^archive-rec str -- ) {: node:^ data:str :}
+   node data [: dup 1 = swap node swap TIME-FIELD? or ;] EMIT-FIELDS ;
 
 : EMIT-WIDE-SIZES ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    node member OUTPUT-SIZE EMIT-U64
@@ -503,10 +529,30 @@ $7075 constant UNICODE-PATH-TAG
 
 : WIDE-VERSION ( bool -- n ) if $2D else $14 then ;
 
+\ A kept member's local record on a stamped archive: its own bytes but the
+\ time and the time fields.
+: STAMP-LOCAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
+   node ARCHIVE-REC-OUT-LEN @ {: start:n :}
+   node member LOCAL-OFF @ LOCAL-BYTES RAW-SPAN {: original:^ :}
+   original $1A + U16@ original $1C + U16@ {: name-len:n extra-len:n :}
+   node original LOCAL-BYTES >str EMIT-BYTES
+   member LOCAL-OFF @ LOCAL-BYTES + {: name-off:n :}
+   node name-off name-len EMIT-RAW
+   node ARCHIVE-REC-OUT-LEN @ {: extras:n :}
+   node node name-off name-len + extra-len RAW-SPAN extra-len >str
+      [: node swap TIME-FIELD? ;] EMIT-FIELDS
+   node start LOCAL-BYTES OUT-AT {: header:^ :}
+   node ARCHIVE-REC-OUT-LEN @ extras - header $1C + U16!
+   node header $A + STAMP-TIME
+   node start LOCAL-BYTES PATCH-FLUSH
+   LOCAL-BYTES name-len + extra-len + {: head:n :}
+   node member LOCAL-OFF @ head + member LOCAL-LEN @ head - EMIT-RAW ;
+
 : WRITE-LOCAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    node ARCHIVE-REC-OUT-LEN @ node ARCHIVE-REC-ZIP-BASE @ - dup SIZE-CHECK
       member NEW-LOCAL !
    member REPLACED? 0= if
+      node STAMPED? if node member STAMP-LOCAL exit then
       node member LOCAL-OFF @ member LOCAL-LEN @ EMIT-RAW exit
    then
    node ARCHIVE-REC-OUT-LEN @ {: start:n :}
@@ -520,6 +566,7 @@ $7075 constant UNICODE-PATH-TAG
       header $1C + U16!
    member header 0 PATCH-CONTENT
    member SIZE64? WIDE-VERSION header 4 + U16!
+   node header $A + STAMP-TIME
    node start LOCAL-BYTES PATCH-FLUSH
    node member REPLACEMENT @ member REPLACE-LEN @ >str EMIT-BYTES ;
 
@@ -549,6 +596,7 @@ $7075 constant UNICODE-PATH-TAG
       U32-MAX header $14 + U32! U32-MAX header $18 + U32!
    then
    member REPLACED? if member header 2 PATCH-CONTENT then
+   node header $C + STAMP-TIME
    node start CENTRAL-BYTES PATCH-FLUSH ;
 
 : REBUILD-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
@@ -562,55 +610,80 @@ $7075 constant UNICODE-PATH-TAG
    original $20 + U16@ >str EMIT-BYTES
    node member start extras PATCH-CENTRAL ;
 
-: COPY-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
-   node ARCHIVE-REC-OUT-LEN @ {: start:n :}
-   node member CENTRAL-OFF @ member CENTRAL-LEN @ EMIT-RAW
-   member ZIP64-OFFSET @ 0 <> if
-      member NEW-LOCAL @
-      node start member ZIP64-OFFSET @ + member CENTRAL-OFF @ - 8 OUT-AT U64!
-      node start member ZIP64-OFFSET @ + member CENTRAL-OFF @ - 8 PATCH-FLUSH
-   else
-      member NEW-LOCAL @ node start $2A + 4 OUT-AT U32!
-      node start $2A + 4 PATCH-FLUSH
-   then ;
-
 : OFFSET-INSERTION ( ^u8 ^u8 -- n ) {: central:^ extra:^ :}
    extra central - 4 +
    central $18 + U32@ U32-MAX = if 8 + then
    central $14 + U32@ U32-MAX = if 8 + then ;
 
-: PROMOTE-EXISTING ( ^archive-rec ^n ^u8 -- n ) {: node:^ member:^ extra:^ :}
-   node member CENTRAL-PTR {: central:^ :}
-   central extra OFFSET-INSERTION {: split:n :}
-   node ARCHIVE-REC-OUT-LEN @ extra central - + {: extra-out:n :}
-   node member CENTRAL-OFF @ split EMIT-RAW
+\ A kept member whose new offset needs the ZIP64 offset its record lacks.
+: PROMOTE? ( ^n -- bool ) dup OFFSET64? swap ZIP64-OFFSET @ 0= and ;
+
+\ Field's bytes with the new local offset at split, in place of skip bytes.
+: SPLICE ( ^archive-rec ^n str n n -- )
+   {: node:^ member:^ field:str split:n skip:n :}
+   node field STR:DATA split >str EMIT-BYTES
    node member NEW-LOCAL @ EMIT-U64
-   node member CENTRAL-OFF @ split + member CENTRAL-LEN @ split - EMIT-RAW
-   extra 2 + U16@ 8 + node extra-out 4 OUT-AT 2 + U16!
-   node extra-out 4 PATCH-FLUSH 8 ;
+   node field STR:DATA split + skip + field STR:LEN split - skip - >str
+      EMIT-BYTES ;
 
-: PROMOTE-NEW ( ^archive-rec ^n -- n ) {: node:^ member:^ :}
+\ A kept member's ZIP64 field: the new offset in place of the one it holds, or
+\ inserted after its sizes when it holds none and the new offset needs it.
+: KEPT-WIDE ( ^archive-rec ^n str -- ) {: node:^ member:^ field:str :}
    node member CENTRAL-PTR {: central:^ :}
-   CENTRAL-BYTES central $1C + U16@ + central $1E + U16@ + {: split:n :}
-   node member CENTRAL-OFF @ split EMIT-RAW
-   node 1 EMIT-U16 node 8 EMIT-U16 node member NEW-LOCAL @ EMIT-U64
-   node member CENTRAL-OFF @ split + member CENTRAL-LEN @ split - EMIT-RAW $C ;
+   field STR:DATA central - {: at:n :}
+   member ZIP64-OFFSET @ 0<> if
+      node member field member ZIP64-OFFSET @ member CENTRAL-OFF @ - at - 8
+         SPLICE exit
+   then
+   member PROMOTE? if
+      node 1 EMIT-U16 node field STR:DATA 2 + U16@ 8 + EMIT-U16
+      node member field STR:DATA 4 + field STR:LEN 4 - >str
+         central field STR:DATA OFFSET-INSERTION at - 4 - 0 SPLICE exit
+   then
+   node field EMIT-BYTES ;
 
-: PROMOTE-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
+\ The extra fields of a kept member's central record: all but a stamped
+\ archive's time fields, the first ZIP64 field carrying the new offset.
+: KEPT-FIELDS ( ^archive-rec ^n str -- ) {: node:^ member:^ data:str :}
+   node member EXTRA-SPAN 1 EXTRA-FIND STR:DATA {: wide:^ :}
+   data begin dup STR:LEN 0 > while
+      dup EXTRA-CHECK dup STR:DATA 2 + U16@ 4 + {: step:n :}
+      dup STR:DATA step >str {: field:str :}
+      field STR:DATA wide = if node member field KEPT-WIDE
+      else
+         node field STR:DATA U16@ TIME-FIELD? 0= if node field EMIT-BYTES then
+      then
+      dup STR:DATA step + swap STR:LEN step - >str
+   repeat drop ;
+
+\ A kept member's central record: its own bytes with the new offset, in a
+\ ZIP64 field appended when the record has none and needs one, and on a
+\ stamped archive the stamp's time and no time fields.
+: KEPT-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    node ARCHIVE-REC-OUT-LEN @ {: start:n :}
-   node member EXTRA-SPAN 1 EXTRA-FIND {: extra:str :}
-   extra STR:LEN 0= if node member PROMOTE-NEW else node member extra STR:DATA PROMOTE-EXISTING then
-   {: added:n :}
+   node member CENTRAL-PTR {: original:^ :}
+   original $1C + U16@ original $1E + U16@ {: name-len:n extra-len:n :}
+   original CENTRAL-BYTES + name-len + {: extra:^ :}
+   node original CENTRAL-BYTES name-len + >str EMIT-BYTES
+   node ARCHIVE-REC-OUT-LEN @ {: extras:n :}
+   node member extra extra-len >str KEPT-FIELDS
+   member PROMOTE? node member EXTRA-SPAN 1 EXTRA-FIND STR:LEN 0= and if
+      node 1 EMIT-U16 node 8 EMIT-U16 node member NEW-LOCAL @ EMIT-U64
+   then
+   node ARCHIVE-REC-OUT-LEN @ extras - {: extras-len:n :}
+   node extra extra-len + original $20 + U16@ >str EMIT-BYTES
    node start CENTRAL-BYTES OUT-AT {: header:^ :}
-   header $1E + U16@ added + dup U16-MAX > if E-SIZE throw then header $1E + U16!
-   header 6 + U16@ $2D max header 6 + U16! U32-MAX header $2A + U32!
+   extras-len dup U16-MAX > if E-SIZE throw then header $1E + U16!
+   member ZIP64-OFFSET @ 0= if
+      member NEW-LOCAL @ U32-MAX min header $2A + U32!
+   then
+   member PROMOTE? if header 6 + U16@ $2D max header 6 + U16! then
+   node header $C + STAMP-TIME
    node start CENTRAL-BYTES PATCH-FLUSH ;
 
 : WRITE-CENTRAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    member REPLACED? if node member REBUILD-CENTRAL exit then
-   member OFFSET64? member ZIP64-OFFSET @ 0= and if
-      node member PROMOTE-CENTRAL
-   else node member COPY-CENTRAL then ;
+   node member KEPT-CENTRAL ;
 
 : ASCII? ( str -- bool ) {: name:str :}
    name STR:LEN 0 ?do
@@ -624,10 +697,10 @@ $7075 constant UNICODE-PATH-TAG
 $21 constant FIRST-DATE
 
 \ What an added member's two records share, from the flags to the name's length:
-\ STORE, and a fixed time, so that equal changes commit equal bytes.
-: ADDED-FIELDS ( ^n ^u8 -- ) {: added:^ at:^ :}
+\ STORE, and a fixed time or STAMP's, so that equal changes commit equal bytes.
+: ADDED-FIELDS ( ^archive-rec ^n ^u8 -- ) {: node:^ added:^ at:^ :}
    added NAME-FLAGS at U16! 0 at 2 + U16!
-   0 at 4 + U16! FIRST-DATE at 6 + U16!
+   FIRST-DATE 16 lshift at 4 + TIME! node at 4 + STAMP-TIME
    added REPLACE-CRC @ at 8 + U32!
    added REPLACE-LEN @ U32-MAX min dup at $C + U32! at $10 + U32!
    added ADDED-NAME-LEN @ at $14 + U16! ;
@@ -637,7 +710,7 @@ $21 constant FIRST-DATE
       added NEW-LOCAL !
    LOCAL-SIG PATCH U32!
    added SIZE64? WIDE-VERSION PATCH 4 + U16!
-   added PATCH 6 + ADDED-FIELDS
+   node added PATCH 6 + ADDED-FIELDS
    added SIZE64? if $14 else 0 then PATCH $1C + U16!
    node PATCH LOCAL-BYTES >str EMIT-BYTES
    node added ADDED-NAME EMIT-BYTES node added LOCAL-WIDE
@@ -653,7 +726,7 @@ $81A40000 constant FILE-ATTRIBUTES
    added CENTRAL64? WIDE-VERSION {: version:n :}
    version HOST-UNIX 8 lshift or PATCH 4 + U16!
    version PATCH 6 + U16!
-   added PATCH 8 + ADDED-FIELDS
+   node added PATCH 8 + ADDED-FIELDS
    added WIDE-BYTES PATCH $1E + U16!
    0 PATCH $20 + U16! 0 PATCH $22 + U16! 0 PATCH $24 + U16!
    FILE-ATTRIBUTES PATCH $26 + U32!
@@ -751,11 +824,27 @@ $81A40000 constant FILE-ATTRIBUTES
       [: FILL-SIBLING ;]
    FS:REPLACE-STAGED ;
 
+\ A kept member encrypted (flag bit 0) with a data descriptor (bit 3): its
+\ password check byte is its DOS time's high byte (Info-ZIP's, which CPython
+\ reads too), so a stamp would make its password fail.
+: TIME-LOCKED? ( ^archive-rec ^n -- bool ) {: node:^ member:^ :}
+   member REMOVED? member REPLACED? or if false exit then
+   node member CENTRAL-PTR 8 + U16@ 9 and 9 = ;
+
+\ A stamped archive with such a member is ZIP:E-LOCKED.
+: STAMP-CHECK ( ^archive-rec -- ) {: node:^ :}
+   node STAMPED? 0= if exit then
+   node ARCHIVE-REC-MEMBER-COUNT @ 0 ?do
+      node node i MEMBER-AT TIME-LOCKED? if E-LOCKED throw then
+   loop ;
+
 \ `catch` restores the DEPTH of both stacks and never their contents, so the
 \ node the caught body was handed comes back stale and the cleanup below must
-\ use the handle this word already holds.
+\ use the handle this word already holds. STAMP-CHECK runs before the catch,
+\ which turns every code but E-FS-SYNC into ZIP:E-COMMIT.
 : COMMIT-RAW ( ^archive-rec -- ) {: node:^ :}
    node ARCHIVE-REC-DIRTY @ 0= if exit then
+   node STAMP-CHECK
    -1 node ARCHIVE-REC-TEMP-FD !
    node [: COMMIT-WORK ;] catch {: code:n :}
    drop

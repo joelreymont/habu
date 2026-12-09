@@ -3,8 +3,9 @@
 \ is live (ZIP:E-HANDLE) and the entry its own (ZIP:E-ENTRY). No error quotes a
 \ member. ZIP:E-OPEN, E-READ and E-SIZE reject the archive's bytes, and E-SIZE
 \ a caller's length too; E-LOCKED (encrypted) and E-METHOD (neither stored nor
-\ deflated) reject a member, not the archive. A host fault ZIP sees keeps the
-\ host's code (FS:MKTEMP's, E-FS-OPEN, E-FS-IO), and a libz fault ZLIB's.
+\ deflated) reject a member, not the archive, and E-LOCKED a stamped COMMIT. A
+\ host fault ZIP sees keeps the host's code (FS:MKTEMP's, E-FS-OPEN, E-FS-IO),
+\ and a libz fault ZLIB's.
 \ STORAGE CLASS. TASK-LOCAL: the drain bytes, src/lib/zip-state.f's TASK:+USER
 \ slot. A handle owns its buffers, entries and inputs and has one task owner; an
 \ input owns its inflater. PROCESS-WIDE: the identity registry and serial,
@@ -641,6 +642,20 @@ public
 : ADD ( archive str str -- ) {: archive:archive name:str data:str :}
    archive ARCHIVE-NODE name data ADD-COPY ;
 
+\ Stages that COMMIT gives every entry, kept, replaced or added, the DOS date in
+\ n's high 16 bits and time in its low 16 (APPNOTE 4.4.6) in both its records,
+\ and drops its extended timestamp and NTFS fields; a kept entry's other bytes
+\ are copied, and one whose local extra fields do not parse is ZIP:E-COMMIT.
+\ n outside 0..$FFFFFFFF is ZIP:E-SIZE.
+\ A kept member encrypted with a data descriptor, whose password check reads
+\ its time, is ZIP:E-LOCKED.
+: STAMP ( archive n -- ) {: archive:archive stamp:n :}
+   archive ARCHIVE-NODE {: node:^ :}
+   node WRITABLE
+   stamp 0 < stamp U32-MAX > or if E-SIZE throw then
+   stamp node ARCHIVE-REC-STAMP ! 1 node ARCHIVE-REC-STAMPED !
+   1 node ARCHIVE-REC-DIRTY ! ;
+
 \ Hands the callback an archive-owned span of exactly the length asked.
 : REPLACE-WITH ( archive entry n a [ a SPAN:span<u8> -- ] -- )
    {: archive:archive entry:entry len:n ctx fill :}
@@ -648,7 +663,7 @@ public
    node node entry ENTRY-INDEX len ctx fill REPLACE-FILL ;
 
 \ Replaces path, compact: mode and untouched local records kept, the rest STORE,
-\ ADD's last. Success retires it; ZIP:E-COMMIT and E-FS-SYNC do not.
+\ ADD's last. Success retires it; ZIP:E-COMMIT, E-FS-SYNC and E-LOCKED do not.
 : COMMIT ( archive -- )
    ARCHIVE-NODE dup COMMIT-RAW DISCARD-NODE ;
 
