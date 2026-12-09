@@ -21444,6 +21444,7 @@ variable CURSYM
 : CALL-PASS ( -- )
    CURSYM @ NORET-PASS@ {: pass:n :}
    pass 0= IF EXIT THEN
+   WIN-STEP
    DCUR @ ROW-TERMS  XE-PD @ DCUR @ ROW-COMMON ROW-TERMS - {: made:n :}
    PASS-OUTS made min 0 ?do
       pass i PASS-INPUT {: j:n :}

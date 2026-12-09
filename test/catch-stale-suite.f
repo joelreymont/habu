@@ -34,13 +34,15 @@ LINEAR: CS-UNLEASE ( CATCH-STALE-TEST:cslease -- n )
 public
 
 variable CS-TICK
+variable CS-TICK2
+16 BUFFER: CS-FIN
 : WBOOM ( ^u8 -- ) drop E-CS-BOOM throw ;
 : WMAYBE ( ^u8 -- ^u8 ) dup c@ 0= IF E-CS-BOOM throw THEN ;
 : WMAYBEN ( n -- n ) dup 0= IF E-CS-BOOM throw THEN ;
 : WBOOL ( n -- bool ) dup 0 < IF E-CS-BOOM throw THEN 1 > ;
 : WKEEP ( ^u8 -- ^u8 ) dup c@ drop ;
 : CLEANMAYBE ( -- ) CS-TICK @ 0= IF E-CS-BOOM throw THEN ;
-: FINBODY ( ^u8 -- ^u8 ) dup c@ drop ;
+: FINBODY ( ^u8 -- ^u8 ) drop CS-FIN ;
 : FINW ( ^u8 -- ^u8 ) [: FINBODY ;] [: CLEANMAYBE ;] finally ;
 
 : WMAYBE2 ( ^u8 -- ^u8 )
@@ -63,6 +65,11 @@ variable CS-TICK
 : WFLIPS ( n n -- n n ) WFLIP WFLIP E-CS-BOOM throw ;
 : WFLIPT ( n n -- n n ) WFLIP E-CS-BOOM throw ;
 : WREPLCALL ( n -- n ) WOTHER E-CS-BOOM throw ;
+: WPASS ( a -- a ) ;
+: WPASS2 ( a a -- a ) drop ;
+: WRUNPASS ( ^n -- ^n ) [: WPASS ;] execute dup @ 0= IF E-CS-BOOM throw THEN ;
+: WRUNSAME ( ^n -- ^n ) [: CS-TICK WPASS2 ;] execute dup @ 0= IF E-CS-BOOM throw THEN ;
+: WRUNREPL ( ^n -- ^n ) [: drop CS-TICK2 ;] execute dup @ 0= IF E-CS-BOOM throw THEN ;
 : WMAYFLIPS ( n n -- n n ) CS-TICK @ 0= IF E-CS-BOOM throw THEN WFLIP WFLIP ;
 : WMAYFLIP ( n n -- n n ) CS-TICK @ 0= IF E-CS-BOOM throw THEN WFLIP ;
 : WCATCHFLIPS ( n n -- n n ) ['] WMAYFLIPS catch drop E-CS-BOOM throw ;
@@ -419,7 +426,13 @@ variable CS-CHILD-ERR-U
       CHECK-QUIET-CANDIDATE! -1 T=
    \ ... and reading the cell below it is E-STALE-READ on the token that reads
    s" C7 ( ^u8 n -- n ) [: WKEEPTOP ;] catch {: code:n :} drop c@" CS-CODE<
-   CS-STALE?  s\" \"token\":\"c@\"" CS-CODE?  CS-CODE-END ;
+   CS-STALE?  s\" \"token\":\"c@\"" CS-CODE?  CS-CODE-END
+   \ an input a literal's run passes on is still the input after the run ...
+   s" C22 ( -- n ) CS-TICK [: WRUNPASS ;] catch drop @" CHECK-QUIET-CANDIDATE! -1 T=
+   s" C23 ( -- n ) CS-TICK [: WRUNSAME ;] catch drop @" CHECK-QUIET-CANDIDATE! -1 T=
+   \ ... and one the run replaces is not
+   s" C24 ( -- n ) CS-TICK [: WRUNREPL ;] catch drop @" CS-CODE<
+   CS-STALE?  CS-CODE-END ;
 
 : CS-SECTION-ADMITS ( -- )
    s" admitted bodies" T-LABEL

@@ -1910,9 +1910,9 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" E-MISMATCH" s" X" 1 279 278 279 REJECTED-AT
    0 s" family" s" rvbox" NOTE=
    s" a stale open layout in a locals capture" T-LABEL
-   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE STRUCTURE pr2 FIELD x n FIELD y n ;STRUCTURE : ID ( rvbox<a> -- rvbox<a> ) ; : X ( pr2 rvbox<a> bool -- pr2 ) [: ( rvbox<a> bool -- rvbox<a> bool ) >r ID r> dup if 1 throw then ;] catch drop drop {: x :} ;"
+   s" STRUCTURE rvbox<a> FIELD v a ;STRUCTURE : X ( rvbox<a> rvbox<a> bool -- rvbox<a> ) [: ( rvbox<a> rvbox<a> bool -- rvbox<a> rvbox<a> bool ) >r swap r> dup if 1 throw then ;] catch drop drop {: x :} ;"
       s" open-layout-stale-local.f" LINE-FIXTURE
-   s" E-STALE-READ" s" :}" 1 242 241 243 REJECTED-AT ;
+   s" E-STALE-READ" s" :}" 1 195 194 196 REJECTED-AT ;
 
 \ A found top value wider than the expected one shows the values below it, as
 \ many values as expected shows.
