@@ -79,6 +79,7 @@ require src/lib/sparql/validate.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/region.f
+require src/lib/adt/option.f
 require src/lib/hashmap.f
 require src/lib/fmt.f
 require src/lib/sparql/iri.f
@@ -2191,7 +2192,7 @@ STRUCTURE leaf DERIVE addr
    plan TREE {: state :}
    state list NODE-A@ {: node:n :}
    plan TOP-LEVEL {: l:^ :}
-   list l LEVEL-CELL !
+   list l LEVEL-CELL ! OPTION:NONE l LEVEL-OTHERS !
    state node NODE-K case
       N-UNION of plan node plan 0 WHOLE-WHERE? EXACT-ARMS? endof
       N-GRAPH of plan node GRAPH-ARMS? endof

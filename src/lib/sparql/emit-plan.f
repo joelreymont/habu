@@ -25,6 +25,7 @@ require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
 require src/lib/sparql/write.f
 require src/lib/hashmap.f
+require src/lib/adt/option.f
 
 package SPARQL
 private
@@ -523,6 +524,14 @@ STRUCTURE graph-var DERIVE addr
    FIELD level n  \ the index of the level whose cell holds it
 ;STRUCTURE
 
+\ The cells of a level's group list besides its cell: none, ones all of one
+\ node, or ones of more than one node.
+ENUM others
+   VARIANT alone ;VARIANT
+   VARIANT shared FIELD node n ;VARIANT
+   VARIANT mixed ;VARIANT
+;ENUM
+
 \ A pattern enclosing the one compiling. A marker's items and filters
 \ are none.
 STRUCTURE level DERIVE addr
@@ -534,6 +543,7 @@ STRUCTURE level DERIVE addr
    \ Whether a UNION chain or GRAPH compiles at the cell, each of its groups
    \ joining its arm as SPARQL joins the group.
    FIELD arms bool
+   FIELD others option<others>  \ none until CELL-ALONE? asks for the cell
    FIELD object n  \ the object of a triple's object list compiled, else 0
    \ A joined nested group's are its enclosing group's.
    FIELD items nullable<VEC:vector<item>>
@@ -892,16 +902,38 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : VALUED? ( ^form -- bool )
    dup FORM-SHAPE @ 0< 0= swap FORM-ROOTS @ NULLABLE:SOME? or ;
 
+\ Level l's other cells, by a walk of its group's list that stops at a
+\ second node; the cell is in the list once at most.
+: WALK-OTHERS ( ^plan ^level -- others )
+   {: plan l:^ :}
+   plan TREE {: state :}
+   l LEVEL-CELL @ {: cell:n :}
+   state l LEVEL-NODE @ NODE-A@
+   dup cell = if state swap NODE-B@ then {: first:n :}
+   first 0= if OTHERS-ALONE exit then
+   state first NODE-A@ {: node:n :}
+   state first NODE-B@ begin dup 0<> while
+      {: list:n :}
+      list cell <> state list NODE-A@ node <> and
+      if OTHERS-MIXED exit then
+      state list NODE-B@
+   repeat drop node OTHERS-SHARED ;
+
 \ Whether the list of level l's group holds no cell but its cell and picks's.
 : CELL-ALONE? ( ^plan ^level n -- bool )
    {: plan l:^ picks:n :}
-   plan TREE {: state :}
-   state l LEVEL-NODE @ NODE-A@ begin dup 0<> while
-      {: list:n :}
-      list l LEVEL-CELL @ <> state list NODE-A@ picks <> and
-      if false exit then
-      state list NODE-B@
-   repeat drop true ;
+   l LEVEL-OTHERS @ MATCH option
+      none OF
+         plan l WALK-OTHERS {: o:others :}
+         o OPTION:SOME l LEVEL-OTHERS !  o
+      ENDOF
+      some OF ENDOF
+   ;MATCH
+   MATCH others
+      alone OF true ENDOF
+      shared OF picks = ENDOF
+      mixed OF false ENDOF
+   ;MATCH ;
 
 \ The query whose solutions level l compiles, else 0.
 : LEVEL-QUERY ( ^level -- n )
@@ -953,7 +985,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    ls VEC:PUSH {: l:^ :}
    1 plan PLAN-PUSHES +!
    kind l LEVEL-KIND ! node l LEVEL-NODE !
-   items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
+   items l LEVEL-ITEMS ! filters l LEVEL-FILTERS ! OPTION:NONE l LEVEL-OTHERS !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
    NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE ! ;
 
