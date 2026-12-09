@@ -48,10 +48,12 @@
 \ Header lines land through a callback in a vector the handle keeps, and the
 \ final block is appended to a caller's vector. A streamed body lands through
 \ a callback in a vector the record keeps, copied from there into caller
-\ spans. The loop task wakes a stream's owner for every chunk and end, and
-\ parks in curl_multi_poll outside CURL-LOCK, which returns once a socket
-\ libcurl waits on is ready, one of its timers is due or curl_multi_wakeup was
-\ called.
+\ spans. The loop task wakes a stream's owner for every chunk and end. It
+\ holds CURL-LOCK to serve the table and to collect ended transfers, and parks
+\ in curl_multi_poll and drives transfers in curl_multi_perform outside it: a
+\ callback there takes it only for what another task also reads or writes.
+\ curl_multi_poll returns once a socket libcurl waits on is ready, one of its
+\ timers is due or curl_multi_wakeup was called.
 \
 \ A stream's pace is a machine whose state, RECORD-PAUSED, is flowing or held. A
 \ piece arriving while flowing is appended whole if the vector holds fewer than
@@ -656,19 +658,48 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 TASK:FACILITY CURL-LOCK
 CURL-LOCK TASK:FACILITY-INIT
 
-\ Process-wide, as curl_global_init requires. A build leaves the flag out, so a
-\ program initialises libcurl on its first use.
+TASK:MIN-STACK TASK:TASK LOOP-TASK
+
+\ 1 while the loop task holds CURL-LOCK; only the loop task reads or writes it.
+\ A callback there takes no lock: RELEASE frees it however often GET ran.
+variable LOOP-LOCKED
+
+: LOOP-LOCK ( -- )
+   CURL-LOCK TASK:GET  1 LOOP-LOCKED ! ;
+
+: LOOP-UNLOCK ( -- )
+   0 LOOP-LOCKED !  CURL-LOCK TASK:RELEASE ;
+
+\ True for a callback libcurl runs inside curl_multi_perform, false for one in a
+\ locked region, as SERVICE-RECORDS' curl_easy_pause, and off the loop task.
+: LOCK-NEEDED? ( -- bool )
+   TASK:SELF FFI:>CELL LOOP-TASK FFI:>CELL <> if false exit then
+   LOOP-LOCKED @ 0= ;
+
+\ A callback's touch of what another task also reads or writes, under
+\ CURL-LOCK on the loop task. PERFORM's record and handle are its calling
+\ task's alone, so its callbacks take nothing.
+: SHARED ( R [ R -- S ] -- S )
+   LOCK-NEEDED? 0= if execute exit then
+   LOOP-LOCK [: LOOP-UNLOCK ;] finally ;
+
+\ Process-wide, as curl_global_init requires, and read atomically. A build
+\ leaves the flag out, so a program initialises libcurl on its first use.
 SCRATCH-VARIABLE GLOBAL-DONE
 
 
 \ Two curl_global_init calls may not overlap, and no task goes on before the
-\ first has ended.
-: GLOBAL-READY ( -- n )
+\ first has ended: the flag is stored after it, under CURL-LOCK.
+: GLOBAL-INIT-LOCKED ( -- n )
    CURL-LOCK TASK:GET
-   GLOBAL-DONE @ 0= if
-      GLOBAL-DEFAULT GLOBAL-INIT dup CURLE-OK = if 1 GLOBAL-DONE ! then
+   GLOBAL-DONE atomic@ 0= if
+      GLOBAL-DEFAULT GLOBAL-INIT dup CURLE-OK = if 1 GLOBAL-DONE atomic! then
    else CURLE-OK then
    CURL-LOCK TASK:RELEASE ;
+
+: GLOBAL-READY ( -- n )
+   GLOBAL-DONE atomic@ 0<> if CURLE-OK exit then
+   GLOBAL-INIT-LOCKED ;
 
 
 \ Only HTTP and HTTPS, for the first URL and for whatever a redirect names, so a
@@ -689,9 +720,13 @@ CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    src state STATE-HEADERS@ VEC:APPEND
    src STR:LEN ;
 
-: HEADER-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n state:n :}
+: HEADER-TAKE ( ^u8 n n n -- n ) {: src:^ size:n count:n state:n :}
    [: src size count * >str state HEADER-PUT ;] catch 0= if exit then
    drop 0 ;
+
+\ HEADERS reads the capture on another task.
+: HEADER-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n state:n :}
+   [: src size count state HEADER-TAKE ;] SHARED ;
 ' HEADER-BODY HEADER-WRITE-BODY !
 
 
@@ -1190,7 +1225,6 @@ variable STOP-FLAG                        \ atomic: the loop takes no new record
 variable LOOP-THROW                       \ what ended the loop, reported by LOOP-STOP
 variable LOOP-MRC                         \ the CURLMcode the loop's own body ended on
 
-TASK:MIN-STACK TASK:TASK LOOP-TASK
 
 
 \ The record a callback's data cell names by address.
@@ -1264,7 +1298,8 @@ CAST: LIST-SLOT ( ^n -- ^nullable<n> )
    ;MATCH ;
 
 
-\ The loop's callback, under CURL-LOCK: only the owner moves a full window.
+\ Under CURL-LOCK, which PIECE-BODY holds on the loop task: only the owner
+\ moves a full window.
 : WINDOW-WAIT ( ^record n -- n ) {: r:^ k:n :}
    k r RECORD-WANTED !
    WINDOW-FULL r WINDOW!
@@ -1302,8 +1337,7 @@ CAST: LIST-SLOT ( ^n -- ^nullable<n> )
 \ the transfer, and waits in the record with its text for the owner.
 CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
-: PIECE-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n data:n :}
-   data N>RECORD {: r:^ :}
+: PIECE-TAKE ( ^u8 n n ^record -- n ) {: src:^ size:n count:n r:^ :}
    [: src size count * >str r PIECE-PUT ;] catch {: code:n :}
    code 0= if exit then
    code REASON:KEEP {: why :}
@@ -1311,6 +1345,11 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    r TEXT-DROP
    why r RECORD-TEXT TEXT-SLOT !
    0 ;
+
+\ The window, the owner's vector, the state and the wake are the owner's too.
+: PIECE-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n data:n :}
+   data N>RECORD {: r:^ :}
+   [: src size count r PIECE-TAKE ;] SHARED ;
 ' PIECE-BODY PIECE-WRITE-BODY !
 
 
@@ -1333,7 +1372,8 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 \ size_t write(char *, size_t, size_t, void *record). A throw answers 0, which
-\ libcurl ends the transfer on with CURLE_WRITE_ERROR.
+\ libcurl ends the transfer on with CURLE_WRITE_ERROR. It takes no lock: no
+\ other task touches the vector or the pace while the handle is in the multi.
 CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 : STREAM-BODY ( ^u8 n n n -- n ) {: src:^ size:n count:n data:n :}
@@ -1639,18 +1679,24 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    CURLM-OK ;
 
 
-: FINISH ( n n -- n ) {: idx:n rc:n :}
-   idx REMOVE-ONE dup CURLM-OK <> if exit then drop
-   idx REC-MODE@ MODE-STREAM = if idx rc STREAM-FINISH exit then
-   idx rc WHOLE-FINISH ;
-
-
 : FAIL-RUN ( n n -- n ) {: idx:n rc:n :}
    idx REMOVE-ONE dup CURLM-OK <> if exit then drop
    idx STREAM-DROP drop
    idx rc FAILED-STORE
    idx SETTLE-FAILED
    CURLM-OK ;
+
+
+: CANCEL-RUN ( n -- n ) {: idx:n :}
+   idx CURLE-ABORTED FAIL-RUN ;
+
+
+\ A CANCEL marked before the loop settles the record wins over libcurl's end.
+: FINISH ( n n -- n ) {: idx:n rc:n :}
+   idx REC-STATE@ STATE-CANCEL = if idx CANCEL-RUN exit then
+   idx REMOVE-ONE dup CURLM-OK <> if exit then drop
+   idx REC-MODE@ MODE-STREAM = if idx rc STREAM-FINISH exit then
+   idx rc WHOLE-FINISH ;
 
 
 \ libcurl ends the final block before the first body byte, so the first chunk
@@ -1727,10 +1773,6 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    idx rc FINISH ;
 
 
-: CANCEL-RUN ( n -- n ) {: idx:n :}
-   idx CURLE-ABORTED FAIL-RUN ;
-
-
 : LEAVE-RUN ( n -- n ) {: idx:n :}
    idx REMOVE-ONE dup CURLM-OK <> if exit then drop
    idx STREAM-DROP drop
@@ -1775,24 +1817,28 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    again ;
 
 
+\ A turn holds CURL-LOCK for each SERVICE-RECORDS and for REAP, never for
+\ curl_multi_perform. A throw out of a locked region still holds it:
+\ LOOP-BODY's FAIL-ALL, whose GET is idempotent for the loop task, releases it.
+: SERVICE-LOCKED ( -- n )
+   LOOP-LOCK SERVICE-RECORDS LOOP-UNLOCK ;
+
+: REAP-LOCKED ( -- n )
+   LOOP-LOCK
+   REAP dup CURLM-OK = if drop SERVICE-RECORDS then
+   LOOP-UNLOCK ;
+
+
 : TRANSFERS-RUN ( -- n )
    MULTI-CELL atomic@ COUNT-CELL MULTI-PERFORM dup CURLM-OK <> if exit then drop
-   REAP dup CURLM-OK <> if exit then drop
-   SERVICE-RECORDS ;
-
-
-\ A throw out of the locked body still holds CURL-LOCK: LOOP-BODY's FAIL-ALL,
-\ whose GET is idempotent for the loop task, releases it.
-: LOCKED-TURN ( -- n )
-   CURL-LOCK TASK:GET
-   SERVICE-RECORDS dup CURLM-OK = if drop TRANSFERS-RUN then
-   CURL-LOCK TASK:RELEASE ;
+   REAP-LOCKED ;
 
 
 : TURN ( -- n )
    MULTI-CELL atomic@ 0 0 POLL-MS COUNT-CELL MULTI-POLL
    dup CURLM-OK <> if exit then drop
-   LOCKED-TURN ;
+   SERVICE-LOCKED dup CURLM-OK <> if exit then drop
+   TRANSFERS-RUN ;
 
 
 : LOOP-RUN ( -- n )
@@ -1824,10 +1870,10 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
 
 : FAIL-ALL ( -- )
-   CURL-LOCK TASK:GET
+   LOOP-LOCK
    1 STOP-FLAG atomic!
    CURL-RECS POOL:BOUNDS ?do i FAIL-ONE loop
-   CURL-LOCK TASK:RELEASE ;
+   LOOP-UNLOCK ;
 
 
 : LOOP-RUN-STORE ( -- )

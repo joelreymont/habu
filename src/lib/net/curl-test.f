@@ -59,8 +59,8 @@ package CURL
    CURL-RECS POOL:BOUNDS - ;
 
 
-\ The bytes the handle's record's body vector holds, read under the lock the
-\ loop appends under; none once the body is freed.
+\ The bytes the handle's record's body vector holds, a count STREAM-BODY moves
+\ outside CURL-LOCK; none once the body is freed, which is under the lock.
 : CURL-TEST:HELD ( CURL:handle -- n ) {: subject:CURL:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
    CURL-LOCK TASK:GET
@@ -141,12 +141,20 @@ OPT-LONG 84 + constant OPT-HTTP-VERSION   \ CURLOPT_HTTP_VERSION
 : CURL-TEST:DROP-AFTER ( -- n ) DEAD-SECONDS OS-SOCKET:DROP-AFTER ;
 
 
-\ TIMEOUT! on a transfer in flight: the loop sets and reads a handle's options
-\ only under CURL-LOCK, and the wake has libcurl read the new limit.
-: CURL-TEST:LIMIT-RUNNING ( CURL:handle ms -- CURL:status )
-   CURL-LOCK TASK:GET
-   TIMEOUT!
-   CURL-LOCK TASK:RELEASE
+TYPED-VARIABLE PAUSE-HOOK [ -- ]
+
+: HOOKED-STREAM ( ^u8 n n n -- n )
+   STREAM-BODY dup WRITE-PAUSE <> if exit then
+   ['] STREAM-BODY STREAM-WRITE-BODY !
+   PAUSE-HOOK @ execute ;
+
+\ The hook runs once, on the loop task inside curl_multi_perform, after the
+\ first stream piece STREAM-PUT pauses.
+: CURL-TEST:ON-PAUSE ( [ -- ] -- )
+   PAUSE-HOOK !
+   ['] HOOKED-STREAM STREAM-WRITE-BODY ! ;
+
+: CURL-TEST:WAKE ( -- )
    MULTI-CELL atomic@ MULTI-WAKEUP drop ;
 
 
@@ -332,6 +340,7 @@ variable DRIBBLE-ENDS                   \ dribbles served to the end or cut by t
 variable STREAM-ACK                     \ the peer may finish only after NEXT delivered
 variable STREAM-DONE
 variable STREAM-READ
+variable LIMIT-SET                      \ the pause hook set the stream's limit
 TYPED-VARIABLE SLOW-HANDLE CURL:handle
 TYPED-VARIABLE SLOW-LIMIT [ CURL:handle -- CURL:status ]
 variable TWO-TOOK                       \ CASE-STREAM-TWO's pass took an answer
@@ -4029,6 +4038,20 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
    LAST-CODE @ CURL:>CODE CURL:LOST? TFALSE ;
 
 
+\ The hook cancels inside curl_multi_perform on the body's one piece, so libcurl
+\ has ended the transfer when REAP meets the cancel.
+: CASE-CANCEL-ENDED ( -- )
+   PATH-HELLO$ GET-READY {: subject:CURL:handle :}
+   subject OWNER-HANDLE !
+   [: OWNER-HANDLE @ CURL:CANCEL ;] CURL-TEST:SLOW-SPEED
+   subject BODY-CAP >LEN MULTI-FETCH
+   CURL-TEST:FULL-SPEED
+   subject CURL:CLEANUP
+   s" a cancel marked as the transfer ends wins over its response" T-LABEL
+   LAST-KIND @ KIND-FAILED T=
+   LAST-CODE @ 42 T= ;
+
+
 : OWNER-WORK ( -- )
    [: OWNER-HANDLE @ CURL:AWAIT DROP-FETCH ;] catch OWNER-RC ! ;
 
@@ -4545,9 +4568,8 @@ TASK:MIN-STACK TASK:TASK OTHER-TASK
    CURL:LOOP-STOP ;
 
 
-\ The loop pauses /stream-past in the locked turn that publishes the hold's
-\ bytes. The server sends the rest before the cancel, so none of its writes
-\ meets a reset.
+\ Returns once STREAM-BODY has filled the hold and the server has sent the rest,
+\ so none of its writes meets a reset; the pause may come after the return.
 : STREAM-PAUSED ( CURL:handle -- ) {: subject:CURL:handle :}
    0 STREAM-ACK atomic! 0 STREAM-DONE atomic!
    subject OWNER-HANDLE !
@@ -4587,15 +4609,24 @@ TASK:MIN-STACK TASK:TASK OTHER-TASK
    swap while drop repeat ;
 
 
-\ The limit is set once the stream is paused and older than it, and nothing
-\ takes the held bytes, so the stream is still paused when its time ends.
+\ On the loop task: libcurl forbids using one handle from two threads at once.
+: LIMIT-PIECE ( -- )
+   OWNER-HANDLE @ PAUSED-MS >MS CURL:TIMEOUT! EXPECT-OK
+   1 LIMIT-SET atomic! ;
+
+
+\ The limit is set at the pause, which nothing ends, and the loop is woken once
+\ the stream is older than it: libcurl arms no timer for a limit set in flight.
 : CASE-STREAM-TIMEOUT-RESTART ( -- )
    s" a stream paused past its time limit fails as timed out"
    T-LABEL T-LABEL.
    PATH-STREAM-PAST$ GET-READY {: subject:CURL:handle :}
+   0 LIMIT-SET atomic!
+   [: LIMIT-PIECE ;] CURL-TEST:ON-PAUSE
    subject STREAM-PAUSED
+   [: LIMIT-SET atomic@ 1 = ;] TEST-WAIT:POLL
    PAUSED-MS >MS TASK:SLEEP
-   subject PAUSED-MS >MS CURL-TEST:LIMIT-RUNNING EXPECT-OK
+   CURL-TEST:WAKE
    [: OWNER-HANDLE @ CURL-TEST:SETTLED? ;] TEST-WAIT:POLL
    subject STREAM-CODE 28 T=
    s" a handle timed out while its stream was paused starts again"
@@ -4831,6 +4862,7 @@ TIGHT-FILL
    CASE-MANY
    CASE-STALLED
    CASE-CANCEL
+   CASE-CANCEL-ENDED
    CASE-OWNER
    CASE-HALTED-VECTOR
    CASE-CANCEL-STREAM-OTHER-TASK
@@ -4864,7 +4896,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   164 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
+   165 MANY-N MANY-ROUNDS * + CEILING-HITS @ + T= ;
 
 
 : TEST-HTTPS ( -- )
