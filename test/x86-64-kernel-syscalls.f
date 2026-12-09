@@ -69,7 +69,6 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
 1 constant F-GETFD
 2 constant F-SETFD
 1 constant FD-CLOEXEC
-73 constant F-SETNOSIGPIPE              \ src/lib/fd.f: ignore SIGPIPE
 1 32 lshift constant POLLIN-ASKED       \ a pollfd's events cell: POLLIN
 1 48 lshift constant POLLIN-SEEN        \ its revents: POLLIN
 1100 constant POLL-MS
@@ -323,16 +322,14 @@ $400001 constant PID-CEIL               \ past the kernel's pid_max ceiling
    BAD-FD N, DUP-FD N, s" dup2" ROW  -1 WANT
    KEPT RECALL, s" close" ROW  KEPT2 RECALL, s" close" ROW ;
 
-\ With SIGPIPE ignored, a write with no reader fails and the image lives.
+\ fcntl answers its result, or the errno negated.
 : FCNTL-CASE ( -- )
    PIPE,
    KEPT RECALL, F-GETFD N, 0 N, s" fcntl" ROW  0 WANT
    KEPT RECALL, F-SETFD N, FD-CLOEXEC N, s" fcntl" ROW  0 WANT
    KEPT RECALL, F-GETFD N, 0 N, s" fcntl" ROW  FD-CLOEXEC WANT
    BAD-FD N, F-GETFD N, 0 N, s" fcntl" ROW  EBADF negate WANT
-   KEPT2 RECALL, F-SETNOSIGPIPE N, 0 N, s" fcntl" ROW  0 WANT
    KEPT RECALL, s" close" ROW
-   KEPT2 RECALL, s" x" X64HARNESS:PUSH-TEXT, s" write" ROW  -1 WANT
    KEPT2 RECALL, s" close" ROW ;
 
 \ ( pid -- ) Read what the child wrote to the pipe's write end, which the parent

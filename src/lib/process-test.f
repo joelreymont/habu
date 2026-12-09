@@ -10,6 +10,7 @@ require src/lib/memory.f
 require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/process.f
+require src/lib/os-process.f
 require src/lib/process-fork.f
 require src/lib/process-argv.f
 require src/lib/signal.f
@@ -1043,10 +1044,36 @@ HB-TARGET-LINUX? [if]
    s" grep SigIgn /proc/$PPID/status" PT-SIGPIPE-IGNORED? TTRUE
    s" spawn: its child starts with SIGPIPE at its default" T-LABEL
    s" grep SigIgn /proc/$$/status" PT-SIGPIPE-IGNORED? TFALSE ;
+
+\ SIGPIPE set back to its default after a hold: the next hold ignores it
+\ again, so the write fails and the process lives.
+: TEST-WRITE-CLOSED-PIPE-AFTER-DEFAULT ( -- )
+   FD:PIPE-PAIR PT-W ! PT-R !
+   PT-W @ FD:FD-NOSIGPIPE!
+   13 OS-PROCESS:DEFAULT-SIGNAL 0 T=
+   PT-W @ FD:FD-NOSIGPIPE!
+   PT-R @ close
+   PT-W @ s" x" write -1 T=
+   PT-W @ close ;
+
+\ SIGPIPE caught by the program: a hold leaves its handler in place, and
+\ RELEASE then restores its default.
+: TEST-HOLD-KEEPS-SIGPIPE-CATCH ( -- )
+   SIGNAL:INIT
+   13 SIGNAL:CATCH
+   FD:PIPE-PAIR PT-W ! PT-R !
+   PT-W @ FD:FD-NOSIGPIPE!
+   s" hold: a caught SIGPIPE is not ignored" T-LABEL
+   13 SIGNAL:IGNORED? TFALSE
+   PT-R @ close
+   PT-W @ close
+   SIGNAL:RELEASE drop ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 \ On macOS FD:FD-NOSIGPIPE! flags the descriptor, leaving SIGPIPE's action alone.
 : TEST-SPAWN-SIGPIPE-DEFAULT ( -- ) ;
+: TEST-WRITE-CLOSED-PIPE-AFTER-DEFAULT ( -- ) ;
+: TEST-HOLD-KEEPS-SIGPIPE-CATCH ( -- ) ;
 [then]
 
 : TEST-RUN-STDOUT-CAPACITY ( -- )
@@ -1198,6 +1225,8 @@ HB-TARGET-LINUX? 0= [if]
    TEST-SPAWN-UNMARKED-SOURCE
    TEST-PIPE
    TEST-WRITE-CLOSED-PIPE-NOSIGPIPE
+   TEST-WRITE-CLOSED-PIPE-AFTER-DEFAULT
+   TEST-HOLD-KEEPS-SIGPIPE-CATCH
    TEST-PROC-NONBLOCK-ARMED
    TEST-PROC-STDIN-BACKPRESSURE
    TEST-POLL-TIMEOUT

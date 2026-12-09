@@ -173,6 +173,7 @@ SA-LINUX-BYTES SA-MACOS-BYTES max constant SA-BUF-BYTES
 0 constant SA-NO-FLAGS
 0 constant SIG-DFL
 1 constant SIG-IGN
+13 constant SIGPIPE
 
 create SA-ACT SA-BUF-BYTES allot
 create SA-OLD SA-BUF-BYTES allot   \ sigaction fills this; its prior content is dead
@@ -186,8 +187,9 @@ create SA-OLD SA-BUF-BYTES allot   \ sigaction fills this; its prior content is 
 : SA-FLAGS! ( n -- )
    SA-ACT SA-FLAGS-OFF + cell-view ! ;
 
-: SIGACTION ( n -- n )
-   SA-ACT NULLABLE:SOME SA-OLD SIGACTION-CALL ;
+: SIGACTION ( n -- n ) {: sig :}
+   sig SA-ACT NULLABLE:SOME SA-OLD SIGACTION-CALL
+   sig SIGPIPE = if SA-ACT cell-view @ SIG-DFL = OS-FILE:SIGPIPE-CHANGED then ;
 
 \ SIG-DFL or SIG-IGN: an action the kernel takes itself, so no flags.
 : ACTION! ( n -- )

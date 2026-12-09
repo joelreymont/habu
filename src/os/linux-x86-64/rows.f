@@ -193,10 +193,8 @@ $80000 constant PIPE-CLOEXEC        \ O_CLOEXEC
 1030 constant F-DUPFD-CLOEXEC
 2 constant F-SETFD
 3 constant SPAWN-MIN-FD             \ the lowest the pipe's write end may sit
-73 constant FCNTL-NOSIGPIPE         \ src/lib/os-file/posix.f F-SETNOSIGPIPE
 13 constant SIGPIPE
 0 constant SIG-DFL
-1 constant SIG-IGN
 8 constant SIGSET-BYTES
 1000 constant MS-PER-S
 1000000 constant NS-PER-MS
@@ -357,12 +355,12 @@ SPN-LIMIT 2 CELL * + constant SPN-FRAME
    NR-CLOSE SYS,  C-B fail JCC,
    skip X64CODE:LBL, ;
 
-\ SIGPIPE's disposition becomes n, SIG-DFL or SIG-IGN, by a struct sigaction on
-\ the stack. CF answers as SYS, leaves it: the lea that frees the stack keeps it.
-: SIGPIPE-TO, ( n -- ) {: act:n :}
+\ SIGPIPE's disposition becomes its default, by a struct sigaction on the stack.
+\ CF answers as SYS, leaves it: the lea that frees the stack keeps it.
+: SIGPIPE-DEFAULT, ( -- )
    RAX ZERO-REG,
    RAX ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH
-   RAX act IMM32,  RAX ASM-SINK ENC-PUSH
+   RAX SIG-DFL IMM32,  RAX ASM-SINK ENC-PUSH
    RDI SIGPIPE IMM32,  RSI RSP ASM-SINK ENC-MOV-RR  RDX ZERO-REG,
    R10 SIGSET-BYTES IMM32,
    NR-SIGACTION SYS,
@@ -370,7 +368,7 @@ SPN-LIMIT 2 CELL * + constant SPN-FRAME
 
 \ An ignored disposition survives execve, so a child sets SIGPIPE's default.
 : CHILD-SIGPIPE, ( label -- ) {: fail:label :}
-   SIG-DFL SIGPIPE-TO,  C-B fail JCC, ;
+   SIGPIPE-DEFAULT,  C-B fail JCC, ;
 
 \ A failed step, execve included, writes one byte to the pipe and exits
 \ EXIT-STATUS:EXEC; the pipe is O_CLOEXEC, so an execve that works writes none.
@@ -628,23 +626,10 @@ SPN-ARGV0 constant SPN-LIFTED
    done X64CODE:LBL,
    RSP CELL >IMM8 ASM-SINK ENC-ADD-RI8 ;
 
-\ ( fd cmd arg -- rc|-errno ): fcntl. FCNTL-NOSIGPIPE, macOS's F_SETNOSIGPIPE,
-\ has no Linux command, so it ignores SIGPIPE process-wide via rt_sigaction.
+\ ( fd cmd arg -- rc|-errno ): fcntl.
 : FCNTL-ROW ( -- )
-   X64CODE:LBL X64CODE:LBL {: real:label done:label :}
    RDX POP,  RSI POP,  RDI POP,
-   RSI FCNTL-NOSIGPIPE >IMM8 ASM-SINK ENC-CMP-RI8  C-NE real JCC,
-   RAX ZERO-REG,
-   \ The kernel's struct sigaction: SIG_IGN, zero flags, restorer and mask.
-   RAX ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH
-   RAX SIG-IGN IMM32,  RAX ASM-SINK ENC-PUSH
-   RDI SIGPIPE IMM32,  RSI RSP ASM-SINK ENC-MOV-RR  RDX ZERO-REG,
-   R10 SIGSET-BYTES IMM32,
-   NR-SIGACTION SYS,
-   RSP 4 CELL * FRAME-AT,  done JMP,
-   real X64CODE:LBL,
    NR-FCNTL SYS,
-   done X64CODE:LBL,
    RAX PUSH, ;
 
 \ ( fds nfds ms -- n|0|-errno ): ppoll, as BPOLL. ms becomes a timespec, and a negative ms none, which waits

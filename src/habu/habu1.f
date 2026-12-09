@@ -235,7 +235,6 @@ variable LNX-NEW
 variable LNX-CWD
 variable LNX-OK
 variable LNX-DONE
-variable LNX-REAL
 variable LNX-PNEG
 variable LNX-PCALL
 variable LNX-PATH
@@ -456,27 +455,25 @@ variable FIND-FOUND
 
 13 constant LINUX-SIGPIPE
 0 constant LINUX-SIG-DFL
-1 constant LINUX-SIG-IGN
 public
 8 constant LINUX-SIGSET-SIZE
 private
 
-\ SIGPIPE's disposition becomes n, LINUX-SIG-DFL or LINUX-SIG-IGN. x0 and C-CS
-\ answer as SYS, leaves them: the add that gives SP back keeps the flags.
-: LINUX-SIGPIPE-TO ( n -- ) {: act:n :}
+\ SIGPIPE's disposition becomes its default. x0 and C-CS answer as SYS, leaves
+\ them: the add that gives SP back keeps the flags.
+: LINUX-SIGPIPE-DEFAULT ( -- )
    SP SP 64 SUBI,
-   9 act MOVZ,  9 SP 0 STR,
+   9 LINUX-SIG-DFL MOVZ,  9 SP 0 STR,
    9 0 MOVZ,  9 SP 8 STR,  9 SP 16 STR,  9 SP 24 STR,
    0 LINUX-SIGPIPE MOVZ,  1 SP 0 ADDI,  2 0 MOVZ,  3 LINUX-SIGSET-SIZE MOVZ,
    NR-SIGACTION SYS,
    SP SP 64 ADDI, ;
 
-\ An ignored disposition survives execve and this process ignores SIGPIPE, so a
-\ child that kept it would fail its writes to a gone reader instead of ending.
+\ An ignored disposition survives execve, so a child sets SIGPIPE's default.
 : LINUX-SPAWN-SIGPIPE ( reg -- )
    REG>N LNX-ERR !
    LBL {: ok:label :}
-   LINUX-SIG-DFL LINUX-SIGPIPE-TO
+   LINUX-SIGPIPE-DEFAULT
    9 C-CS CSET,  9 ok CBZ,
       LNX-ERR @ LINUX-SPAWN-FAIL-N
    ok LBL, ;
@@ -566,7 +563,7 @@ private
       0 LINUX-SIG-BLOCK MOVZ,  1 SP SPAWN-ABI:BLOCKED ADDI,  2 0 MOVZ,
       3 LINUX-SIGSET-SIZE MOVZ,  NR-RT-SIGPROCMASK SYS,  C-CS fail BCOND,
    unmasked LBL,
-   LINUX-SIG-DFL LINUX-SIGPIPE-TO  C-CS fail BCOND,
+   LINUX-SIGPIPE-DEFAULT  C-CS fail BCOND,
    1 SP SPAWN-ABI:PGROUP LDR,  1 group CBNZ,
    0 SP SPAWN-ABI:PLACE LDR,  0 SPAWN-ABI:DETACHED CMPI,  C-NE group BCOND,
       NR-SETSID SYS,  C-CS fail BCOND,  joined B,
@@ -767,21 +764,12 @@ private
    THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
-: LINUX-IGNORE-SIGPIPE ( -- )
-   LINUX-SIG-IGN LINUX-SIGPIPE-TO ;
-
 : BFCNTL ( -- )                    \ ( fd cmd arg -- rc ) rc=sysret or -errno
    2 G-POP  1 G-POP  0 G-POP
    LBL {: ok:label :}
    LBL {: done:label :}
-   LBL LNX-REAL !
    HB-TARGET-LINUX? IF
-      1 73 CMPI,  C-NE LNX-REAL LABEL@ BCOND,
-         LINUX-IGNORE-SIGPIPE
-         done B,
-      LNX-REAL LABEL@ LBL,
       NR-FCNTL SYS,
-      done LBL,
       0 G-PUSH
       exit
    THEN

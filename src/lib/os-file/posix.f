@@ -267,7 +267,7 @@ private
 2 constant F-SETFD
 3 constant F-GETFL
 4 constant F-SETFL
-73 constant F-SETNOSIGPIPE            \ Darwin's; the Linux primitives take it too
+73 constant F-SETNOSIGPIPE            \ Darwin's
 74 constant F-GETNOSIGPIPE            \ Darwin's
 1 constant FD-CLOEXEC
 
@@ -334,9 +334,38 @@ public
 \ the open file description; Linux has no such query.
 : NOSIGPIPE? ( n -- n ) F-GETNOSIGPIPE 0 fcntl ;
 
-\ Sets or clears that: 0. On Linux the engine's primitive ignores SIGPIPE
-\ process-wide instead, whatever the flag.
+private
+PROCESS-SYMBOLS
+\ signal(2): the old action, or SIG_ERR (-1) with the cause in ERRNO.
+FUNCTION: SIGNAL-CALL signal ( n n -- n ) ;FUNCTION
+13 constant SIGPIPE
+1 constant SIG-IGN
+\ SIGPIPE-CHANGED's count of changes to SIGPIPE's action.
+SCRATCH-VARIABLE SIGPIPE-CHANGES
+\ The count a hold read before it ignored SIGPIPE, plus 1: a change after
+\ that read leaves the next hold calling again. A fork keeps both.
+SCRATCH-VARIABLE SIGPIPE-IGNORED
+
+\ Ignoring a signal walks every thread under the signal lock, so holds call
+\ only until one succeeds after the last change: 0, or the errno negated.
+: IGNORE-SIGPIPE ( -- n )
+   SIGPIPE-CHANGES atomic@ 1+ {: mark:n :}
+   SIGPIPE-IGNORED atomic@ mark = if 0 exit then
+   SIGPIPE SIG-IGN SIGNAL-CALL -1 = if ERRNO negate exit then
+   mark SIGPIPE-IGNORED atomic!  0 ;
+
+public
+\ Call once SIGPIPE's action is set, true for the default: on Linux the next
+\ hold then ignores it again, and leaves any other action alone.
+: SIGPIPE-CHANGED ( bool -- ) {: dfl:bool :}
+   1 SIGPIPE-CHANGES atomic-add 1+ {: count:n :}
+   dfl if exit then
+   count 1+ SIGPIPE-IGNORED atomic! ;
+
+\ Sets or clears macOS's no-SIGPIPE flag: 0. Linux has none and ignores SIGPIPE
+\ for the whole process unless it has an action other than the default.
 : NOSIGPIPE! ( n bool -- n ) {: fd on:bool :}
+   HB-TARGET-LINUX? if IGNORE-SIGPIPE exit then
    fd F-SETNOSIGPIPE on if 1 else 0 then fcntl ;
 
 private
