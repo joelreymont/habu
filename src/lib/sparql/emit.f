@@ -654,6 +654,7 @@ private
    al 0 [type] ^spread VEC:NEW plan PLAN-SPREADS !
    al 0 [type] ^item VEC:NEW plan PLAN-AFTER-SLICE !
    al 0 [type] merged VEC:NEW plan PLAN-MERGES !
+   NULLABLE:NONE plan PLAN-MERGE-INDEX !
    al 0 [type] n VEC:NEW plan PLAN-LINKS !  0 plan PLAN-STAMP !
    NULLABLE:NONE plan PLAN-SUBSTITUTION !
    INDEXES plan PLAN-FRESH !  NULLABLE:NONE plan PLAN-LATER !

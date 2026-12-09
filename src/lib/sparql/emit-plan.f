@@ -909,6 +909,8 @@ STRUCTURE plan DERIVE addr
    \ The merged bindings of maybe binding pairs; a frame's close drops those
    \ made in it, since a cut rel's address may be reused.
    FIELD merges ^VEC:vector<merged>
+   \ merges' entry numbers, from 1, by key; none while there are none.
+   FIELD merge-index nullable<VEC:vector<u32>>
    \ The statement's texts, or while a union's branches or an argument
    \ written apart build in a region, that region's transient texts.
    FIELD texts ^texts
@@ -1308,9 +1310,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    k 1+ 1 ?do x i i digest execute INDEX-ENTRY loop ;
 
 \ Indexes entry k, the newest, whose digest is h, in the cell's index, of al.
-: +INDEXED ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n n [ n -- n ] -- )
+: INDEX-NEWEST ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n n [ n -- n ] -- )
    {: cell:^ al:^ k:n h:n digest :}
-   k SCAN-MOST <= if exit then
    cell @ MATCH nullable
       none OF cell al k digest REINDEX ENDOF
       some OF {: x:^ :}
@@ -1318,6 +1319,11 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
          x k h INDEX-ENTRY
       ENDOF
    ;MATCH ;
+
+: +INDEXED ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n n [ n -- n ] -- )
+   {: cell:^ al:^ k:n h:n digest :}
+   k SCAN-MOST <= if exit then
+   cell al k h digest INDEX-NEWEST ;
 
 \ An entry of 1 to k with digest h that same answers true for, else 0;
 \ the index, where there is one, holds them.

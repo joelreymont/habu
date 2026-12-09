@@ -284,7 +284,7 @@ STRUCTURE leaf DERIVE addr
    cols wal wal NEW-TRANSIENT COPY-COLUMNS {: kept:^ :}
    al plan PLAN-AL ! leaves plan PLAN-LEAVES ! enclosing plan PLAN-REGION !
    outer plan PLAN-LEAF-REGION !
-   plan PLAN-MERGES @ merges VEC:RESIZE
+   plan merges CUT-MERGES
    lr END-REGION rg END-REGION
    kept al leaves COPY-COLUMNS {: copy:^ :}
    work mark ARENA:CUT

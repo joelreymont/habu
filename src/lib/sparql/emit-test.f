@@ -7952,6 +7952,40 @@ private
    8 s" nested OPTIONALs grow linearly" store q sql [: HEAVY-MET-NEST ;]
    HEAVY-LINEAR ;
 
+: HEAVY-NUMBERED ( ^VEC:vector<u8> str n -- ) {: q:^ text:str k:n :}
+   text q VEC:APPEND  k FMT:INT$ q VEC:APPEND ;
+
+\ For each of k variables, the text, the variable and the end.
+: HEAVY-EACH ( ^VEC:vector<u8> str str n -- )
+   {: q:^ text:str end:str k:n :}
+   k 0 ?do q text i HEAVY-NUMBERED  end q VEC:APPEND loop ;
+
+\ k variables, each bound by an OPTIONAL and by one in an EXISTS whose
+\ FILTER reads each in turn, the last twice.
+: HEAVY-MET-MANY ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0" q VEC:APPEND
+   q s"  OPTIONAL { ?o0 zen:of ?x" s"  }" k HEAVY-EACH
+   s"  FILTER EXISTS { ?o0 zen:has ?y" q VEC:APPEND
+   q s"  OPTIONAL { ?y zen:of ?x" s"  }" k HEAVY-EACH
+   s"  FILTER(" q VEC:APPEND  q s" ?x" s"  != 1 && " k HEAVY-EACH
+   q s" ?x" k 1- HEAVY-NUMBERED  s"  != 2) } }" q VEC:APPEND ;
+
+\ A merged value read again among many merges, which their index finds, is
+\ written once.
+: TEST-MERGE-INDEXED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   file VEC:BYTES kf VEC:BYTES arena SCOPED-READ {: store:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   al 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" a merged value read again among many merges is written once" T-LABEL
+   q 33 HEAVY-MET-MANY
+   q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 33 T= ;
+
 \ ?o0 + 1000000 + ... + 1000069: a value copied into each read, but two
 \ summed are too wide to copy.
 : BIND-ONCE-SUM ( ^VEC:vector<u8> -- ) {: q:^ :}
@@ -9630,7 +9664,8 @@ private
    [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
-   [: TEST-MET-AGAIN ;] ARENA:WITH [: TEST-BIND-ONCE ;] ARENA:WITH
+   [: TEST-MET-AGAIN ;] ARENA:WITH [: TEST-MERGE-INDEXED ;] ARENA:WITH
+   [: TEST-BIND-ONCE ;] ARENA:WITH
    [: TEST-GATED ;] ARENA:WITH [: TEST-TABLE-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH

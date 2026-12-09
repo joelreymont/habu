@@ -71,6 +71,7 @@ require src/lib/sparql/region.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/json/read.f
 require src/lib/memory.f
+require src/lib/hashmap.f
 
 package SPARQL
 private
@@ -1832,6 +1833,48 @@ private
    b m COPY-BINDING m LAST {: s:^ :}
    plan s o COALESCED s ;
 
+\ The digest of a merge's key: its variable and its operands' sql and shape.
+: MERGE-DIGEST ( n ^rel n ^rel n -- n )
+   {: var:n left:^ ls:n right:^ rs:n :}
+   left PTR>N HM:HASH64 right PTR>N xor
+   var 40 lshift xor ls 20 lshift xor rs xor HM:HASH64 ;
+
+\ The digest of merge k of ms, from 1.
+: ENTRY-DIGEST ( ^VEC:vector<merged> n -- n )
+   1- VEC:AT {: e:^ :}
+   e MERGED-VAR @ e MERGED-LEFT @ e MERGED-LEFT-SHAPE @
+   e MERGED-RIGHT @ e MERGED-RIGHT-SHAPE @ MERGE-DIGEST ;
+
+\ Whether e is the merge of b with o.
+: MERGE-OF? ( ^merged ^binding ^binding -- bool )
+   {: e:^ b:^ o:^ :}
+   e MERGED-VAR @ b BINDING-VAR @ =
+   e MERGED-LEFT @ b BINDING-SQL @ = and
+   e MERGED-LEFT-SHAPE @ b BINDING-SHAPE @ = and
+   e MERGED-RIGHT @ o BINDING-SQL @ = and
+   e MERGED-RIGHT-SHAPE @ o BINDING-SHAPE @ = and ;
+
+\ Keeps the plan's first n merges: no index where it keeps none, else the
+\ dropped ones' slots emptied newest first, as if never indexed.
+: CUT-MERGES ( ^plan n -- )
+   {: plan n:n :}
+   plan PLAN-MERGES @ {: ms:^ :} plan PLAN-MERGE-INDEX {: cell:^ :}
+   cell @ MATCH nullable
+      none OF ENDOF
+      some OF {: x:^ :}
+         n 0= if
+            x VEC:DELETE NULLABLE:NONE cell !
+         else
+            ms VEC:COUNT begin dup n > while {: k:n :}
+               x ms k ENTRY-DIGEST FIRST-SLOT
+               begin x over VEC:AT @ k <> while x swap NEXT-SLOT repeat
+               0 >U32 x rot VEC:AT !  k 1-
+            repeat drop
+         then
+      ENDOF
+   ;MATCH
+   ms n VEC:RESIZE ;
+
 \ COALESCED-COPY of maybe bindings b and o, made once in the statement
 \ where neither operand's rel is in scratch texts.
 : COALESCED-PAIR ( ^plan ^binding ^binding -- ^binding )
@@ -1840,20 +1883,17 @@ private
       plan b o COALESCED-COPY exit
    then
    plan PLAN-MERGES @ {: ms:^ :}
-   ms VEC:COUNT 0 ?do
-      ms i VEC:AT {: e:^ :}
-      e MERGED-VAR @ b BINDING-VAR @ =
-      e MERGED-LEFT @ b BINDING-SQL @ = and
-      e MERGED-LEFT-SHAPE @ b BINDING-SHAPE @ = and
-      e MERGED-RIGHT @ o BINDING-SQL @ = and
-      e MERGED-RIGHT-SHAPE @ o BINDING-SHAPE @ = and if
-         e MERGED-BINDING @ unloop exit
-      then
-   loop
+   b BINDING-VAR @ b BINDING-SQL @ b BINDING-SHAPE @
+   o BINDING-SQL @ o BINDING-SHAPE @ MERGE-DIGEST {: h:n :}
+   plan PLAN-MERGE-INDEX @ ms VEC:COUNT h
+   [: ms swap 1- VEC:AT b o MERGE-OF? ;] FIND-ENTRY {: k:n :}
+   k 0<> if ms k 1- VEC:AT MERGED-BINDING @ exit then
    ms VEC:PUSH {: e:^ :}
    b BINDING-VAR @ e MERGED-VAR !
    b BINDING-SQL @ e MERGED-LEFT ! b BINDING-SHAPE @ e MERGED-LEFT-SHAPE !
    o BINDING-SQL @ e MERGED-RIGHT ! o BINDING-SHAPE @ e MERGED-RIGHT-SHAPE !
+   plan PLAN-MERGE-INDEX ms VEC:ALLOCATOR ms VEC:COUNT h
+   [: ms swap ENTRY-DIGEST ;] INDEX-NEWEST
    plan [: plan b o COALESCED-COPY e MERGED-BINDING ! ;] IN-STATEMENT
    e MERGED-BINDING @ ;
 
