@@ -234,7 +234,7 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 -1 constant NO-RES                        \ a pipeline statement's result slot once handed over
 1 constant CANCEL-BUSY                    \ CONN-CANCEL's bit: a task dispatches through it
 -1 constant CANCEL-RACED                  \ a CONN-CANCEL swap another task's change beat
-1 constant CANCELLER-BIT                  \ set in every CONN-CANCELLER name, so the main thread's null TCB is one
+1 constant CANCELLER-BIT                  \ set in every holder name: the main thread's TCB is null, and 0 is no holder
 10 constant DEC-BASE
 $30 constant DIGIT-ZERO
 MEM-MAX-N constant NO-DEADLINE            \ an operation with no bound: no clock reaches it
@@ -257,9 +257,9 @@ STRUCTURE held-entry DERIVE addr FIELD key str FIELD num n FIELD used n ;STRUCTU
 \ CANCEL its statement from the owner's next. `exchange` is the exchange's tag:
 \ another task's CANCEL reads it, so it is read and written atomically, and
 \ NOTICE reads it through the address libpq hands it; a zeroed record reads
-\ `closed`. `cancel` is the PGcancelConn CANCEL dispatches through, never the
-\ PGconn, 0 when there is none; CANCEL-BUSY marks a dispatch, which libpq's
-\ aligned allocations never set. `dirty` is nonzero while the connection must
+\ `closed`. `cancel` is the connect's cancel-rec, 0 when there is none;
+\ CANCEL-BUSY marks a dispatch through it, which the heap's aligned allocations
+\ never set. `dirty` is nonzero while the connection must
 \ be reset before its next use (DIRTY!), until RESET-SESSION or its close.
 \ `prepared` is the MAP from each statement the session holds to its place in
 \ `held`, null until the session's first Parse and after PREPARED-FREE; a
@@ -284,7 +284,6 @@ STRUCTURE conn-entry DERIVE addr
    FIELD bound n
    FIELD copy-row ^u8
    FIELD cancel n
-   FIELD canceller n    \ SELF-NAME of a task in CANCEL on the entry, else 0
    FIELD result-format n
    FIELD dirty n
    FIELD prepared ^n
@@ -293,6 +292,13 @@ STRUCTURE conn-entry DERIVE addr
    FIELD hand n
    FIELD stale nullable<VEC:vector<n>>
    BUFFER verb VERB-CAP
+;STRUCTURE
+
+\ `cancel`: the PGcancelConn CANCEL dispatches through, never the PGconn.
+\ `holder`: SELF-NAME of the task that took it, which alone writes it, else 0.
+STRUCTURE cancel-rec DERIVE addr
+   FIELD cancel ^u8
+   FIELD holder n
 ;STRUCTURE
 
 \ `handle` is the handle POOL:OPEN answered, by which FINISH-SLOT retires it.
@@ -331,7 +337,6 @@ TYPED-VARIABLE RESULTS POOL:pool<res-entry> SCRATCH-ONLY
 : CONN-BOUND ( n -- ^n ) CONN-ENTRY CONN-ENTRY-BOUND ;
 : CONN-COPY-ROW ( n -- ^^u8 ) CONN-ENTRY CONN-ENTRY-COPY-ROW ;
 : CONN-CANCEL ( n -- ^n ) CONN-ENTRY CONN-ENTRY-CANCEL ;
-: CONN-CANCELLER ( n -- ^n ) CONN-ENTRY CONN-ENTRY-CANCELLER ;
 : CONN-RESULT-FORMAT ( n -- ^n ) CONN-ENTRY CONN-ENTRY-RESULT-FORMAT ;
 : CONN-DIRTY ( n -- ^n ) CONN-ENTRY CONN-ENTRY-DIRTY ;
 : CONN-PREPARED ( n -- ^^n ) CONN-ENTRY CONN-ENTRY-PREPARED ;
@@ -538,11 +543,17 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
    ;MATCH ;
 
 CAST: N>TASK ( n -- ^n )
+CAST: N>CANCEL-REC ( n -- ^cancel-rec )
 
-\ Hints the task CONN-CANCELLER names that the slot's statement may have ended;
-\ a name read before its CANCELLER-CLEAR may hint a task past CANCEL.
+\ The holder of the record a cancel cell holds, CANCEL-BUSY masked.
+: HOLDER ( n -- ^n ) CANCEL-BUSY invert and N>CANCEL-REC CANCEL-REC-HOLDER ;
+
+\ Hints the holder of the record the slot's cell holds now that the statement
+\ may have ended; a holder read before its clear may hint a task past CANCEL.
 : WAKE-CANCELLER ( n -- ) {: slot:n :}
-   slot CONN-CANCELLER atomic@ {: name:n :}
+   slot CONN-CANCEL atomic@ {: held:n :}
+   held 0= if exit then
+   held HOLDER atomic@ {: name:n :}
    name 0= if exit then
    name CANCELLER-BIT invert and N>TASK TASK:WAKE ;
 
@@ -944,13 +955,21 @@ CAST: N>TASK ( n -- ^n )
    dup LIB-CANCEL-BLOCKING 0= if dup LOG:ERROR CANCEL-FAILED E-EXEC throw then ;
 
 
-CAST: N>CANCEL ( n -- ^u8 )
+\ The PGcancelConn of a cell's record, CANCEL-BUSY clear.
+: N>CANCEL ( n -- ^u8 ) N>CANCEL-REC CANCEL-REC-CANCEL @ ;
+
+
+\ Frees a record CANCEL-TRY or CANCEL-CLEAR answered, with its object.
+: CANCEL-FREE ( n -- ) {: held:n :}
+   held N>CANCEL LIB-CANCEL-FINISH
+   HEAP:ALLOCATOR held N>CANCEL-REC ALLOC:DELETE ;
+
 
 : CANCEL-CELL ( n -- ^n ) {: slot:n :}
    slot CONN-CANCEL ;
 
 
-\ One attempt to mark the object busy: its address, 0 when there is none or a
+\ One attempt to mark the record busy: its address, 0 when there is none or a
 \ task already dispatches through it, CANCEL-RACED when the cell changed.
 : CANCEL-TRY ( ^n -- n ) {: cell :}
    cell atomic@ {: held:n :}
@@ -960,44 +979,23 @@ CAST: N>CANCEL ( n -- ^u8 )
    held ;
 
 
-\ Takes the object for one dispatch, which makes the taker its only user.
+\ Takes the record for one dispatch, which makes the taker its only user.
 : CANCEL-TAKE ( n -- n )
    CANCEL-CELL {: cell :}
    begin cell CANCEL-TRY dup CANCEL-RACED = while drop repeat ;
 
 
-\ The calling task's name in CONN-CANCELLER.
+\ The calling task's name in a record's holder.
 : SELF-NAME ( -- n )   TASK:SELF-N CANCELLER-BIT or ;
 
 
-\ One attempt to name the calling task: true once named, or once the cell no
-\ longer holds its object, whose statement has then left flight.
-: NAME-TRY ( n n -- bool ) {: busy:n slot:n :}
-   slot CONN-CANCELLER atomic@ {: seen:n :}
-   slot CANCEL-CELL atomic@ busy <> if true exit then
-   seen SELF-NAME slot CONN-CANCELLER atomic-cas seen = ;
-
-
-\ Names the calling task while the slot's cell holds its object, so a CANCEL
-\ of the entry's closed connection never overwrites the next one's name.
-: CANCELLER-NAME ( n n -- ) {: held:n slot:n :}
-   held CANCEL-BUSY or {: busy:n :}
-   begin busy slot NAME-TRY until ;
-
-
-\ Clears the name before the cancel goes back, unless the slot's next
-\ connection's CANCEL named itself meanwhile.
-: CANCELLER-CLEAR ( n -- ) {: slot:n :}
-   SELF-NAME 0 slot CONN-CANCELLER atomic-cas drop ;
-
-
-\ Ends a dispatch, readying the object for the next. It goes back to the cell
-\ unless the owner finished the slot meanwhile, which left the free to this task.
+\ Ends a dispatch, readying the object for the next. The record goes back to the
+\ cell unless the owner finished the slot meanwhile, which left the free to this task.
 : CANCEL-GIVE ( n n -- ) {: held:n slot:n :}
    held N>CANCEL LIB-CANCEL-RESET
    held CANCEL-BUSY or {: busy:n :}
    busy held slot CANCEL-CELL atomic-cas busy = if exit then
-   held N>CANCEL LIB-CANCEL-FINISH ;
+   held CANCEL-FREE ;
 
 
 \ One attempt to empty the cell: what it held, or CANCEL-RACED.
@@ -1007,7 +1005,7 @@ CAST: N>CANCEL ( n -- ^u8 )
    held ;
 
 
-\ The owner, as the slot finishes: frees the object, or leaves it to the task
+\ The owner, as the slot finishes: frees the record, or leaves it to the task
 \ dispatching through it.
 : CANCEL-DROP ( n -- )
    CANCEL-CELL {: cell :}
@@ -1015,7 +1013,7 @@ CAST: N>CANCEL ( n -- ^u8 )
    {: held:n :}
    held 0= if exit then
    held CANCEL-BUSY and 0<> if exit then
-   held N>CANCEL LIB-CANCEL-FINISH ;
+   held CANCEL-FREE ;
 
 
 \ PQfinish alone lets a pending statement run on after the client exits. A
@@ -1079,8 +1077,8 @@ CAST: N>CANCEL ( n -- ^u8 )
 
 \ A released entry's exchange reads `closed`, as a fresh entry's zero does,
 \ and it holds no statement map, so the next connection's session starts with
-\ none. The cell empties after the move out of flight, so a CANCEL that no
-\ longer finds its object there reads its statement ended.
+\ none. The move out of flight comes before the cell empties, so its hint reads
+\ the holder of the record the cell still holds.
 : VACATE-CONN ( n -- ) {: slot:n :}
    slot ARENA-RELEASE
    slot PREPARED-FREE
@@ -1408,14 +1406,20 @@ CALLBACK: NOTICE ( ^u8 ^u8 -- ) ;CALLBACK
 \ PQcancelCreate answers NULL when it cannot allocate, which fails the connect;
 \ an object it cannot complete (no cancel key, no memory) is logged, not kept.
 : CANCEL-MAKE ( n -- ) {: slot:n :}
+   HEAP:ALLOCATOR [type] cancel-rec ALLOC:NEW {: rec:^ :}
    slot CONN-PG@ LIB-CANCEL-CREATE {: cancel :}
-   cancel NULL-ADDR? if slot FINISH-SLOT E-CONNECT throw then
+   cancel NULL-ADDR? if
+      HEAP:ALLOCATOR rec ALLOC:DELETE
+      slot FINISH-SLOT E-CONNECT throw
+   then
    cancel LIB-CANCEL-STATUS CONNECTION-BAD = if
       cancel LOG:WARN CANCEL-FAILED
       cancel LIB-CANCEL-FINISH
+      HEAP:ALLOCATOR rec ALLOC:DELETE
       exit
    then
-   cancel FFI:>CELL slot CANCEL-CELL atomic! ;
+   cancel rec CANCEL-REC-CANCEL !
+   rec FFI:>CELL slot CANCEL-CELL atomic! ;
 
 
 : POLL-CONNECT ( n -- progress ) {: slot:n :}
@@ -2240,9 +2244,9 @@ public
    held 0= if exit then
    slot CONN-ARMED atomic@ {: armed:n :}
    slot CONN-OWNER@ TASK:SELF-N = {: own:bool :}
-   held slot CANCELLER-NAME
+   SELF-NAME held HOLDER atomic!
    [: handle slot armed own held deadline HOLD-STATEMENT ;]
-   [: slot CANCELLER-CLEAR held slot CANCEL-GIVE ;] finally ;
+   [: 0 held HOLDER atomic! held slot CANCEL-GIVE ;] finally ;
 
 
 \ Empties the list (TEXT+, TYPED+, INT+, NULL+, BINARY+ and F64+ append $1, $2,

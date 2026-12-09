@@ -2339,44 +2339,46 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
 
 
 variable WAKE-READ-AT
-variable WAKE-CANCELLED-AT
+variable WAKE-READ-TAG
+variable WAKE-SENT
 TASK:MIN-STACK TASK:TASK WAKE-WORKER
 
-\ A 10 s interval parts a CANCEL the read wakes from one left to its interval;
-\ the owner's hold outlasts a dispatch, so CANCEL has parked before the read.
+\ A 10 s interval parts a CANCEL the read wakes from one left to its interval.
 10000 constant WAKE-REPEAT-MS
-1000 constant READ-HOLD-MS
 WAKE-REPEAT-MS 2 / constant WAKE-MS
 
 : OWNER-SLEEPS? ( PG:connection -- PG:connection bool )
    dup CROSS-BACKEND atomic@ SLEEPING? ;
 
-: WAKE-CANCEL ( -- )
-   OPEN
-   ['] OWNER-SLEEPS? TEST-WAIT:POLL
-   0 CROSS-CONN @ TIME:FOREVER PG:CANCEL
-   mono-ns WAKE-CANCELLED-AT atomic!
-   PG:CLOSE
+\ The owner sends, then reads its cancelled statement once the main thread's
+\ CANCEL has parked.
+: WAKE-READ ( -- )
+   OPEN {: c :}
+   c 0 CROSS-CONN !
+   c BACKEND CROSS-BACKEND atomic!
+   c ENDLESS-SLEEP$ SEND
+   1 WAKE-SENT atomic!
+   TEST-WAIT:MAIN-PARKS
+   c RESULT-POLL mono-ns WAKE-READ-AT atomic!
+   OUTCOME-TAG WAKE-READ-TAG atomic! CLEAR
+   c PG:CLOSE
    0 TASK:RETURN ;
 
 : WAKE-CASE ( -- )
    s" the owner's read of its cancelled statement wakes the parked CANCEL" T-LABEL
-   OPEN {: c :}
-   c 0 CROSS-CONN !
-   c BACKEND CROSS-BACKEND atomic!
-   ['] WAKE-CANCEL WAKE-WORKER TASK:ACTIVATE
-   c ENDLESS-SLEEP$ SEND
-   c PENDING-SOCKET AIO:READABLE AWAIT-READY
-   READ-HOLD-MS >MS TASK:SLEEP
-   c RESULT-POLL mono-ns WAKE-READ-AT atomic!
-   OUTCOME-TAG TAG-FAILED T= CLEAR
+   0 WAKE-SENT atomic!
+   ['] WAKE-READ WAKE-WORKER TASK:ACTIVATE
+   WAKE-SENT 1 WAKE-WORKER TEST-WAIT:FOR-CELL
+   OPEN ['] OWNER-SLEEPS? TEST-WAIT:POLL PG:CLOSE
+   0 CROSS-CONN @ TIME:FOREVER PG:CANCEL
+   mono-ns {: cancelled:n :}
    WAKE-WORKER TASK:JOIN MATCH result
       ok OF 0 T= ENDOF
       err OF throw ENDOF
    ;MATCH
-   WAKE-CANCELLED-AT atomic@ WAKE-READ-AT atomic@ - TIME:NS-PER-MS /
-   WAKE-MS < TTRUE
-   c PG:CLOSE ;
+   WAKE-READ-TAG atomic@ TAG-FAILED T=
+   cancelled WAKE-READ-AT atomic@ - TIME:NS-PER-MS /
+   WAKE-MS < TTRUE ;
 
 \ The handler holds the cancelled statement's result a second, so it arrives
 \ after the owner's own CANCEL has dispatched and parked.

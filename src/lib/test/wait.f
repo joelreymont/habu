@@ -161,4 +161,20 @@ public
 : MAIN-POLLING? ( -- bool ) POLL$ MAIN-IN? ;
 [then]
 
+\ Returns, in a task, once the main thread is parked in its wait; a wake posted
+\ sooner stays pending, so the park still takes it.
+HB-TARGET-LINUX? [if]
+public
+: MAIN-PARKS ( -- )
+   [: MAIN-PARKED? ;] POLL ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+private
+\ No reader of the call a thread is blocked in: a sleep stands in for it.
+800 constant WAKE-MS
+public
+: MAIN-PARKS ( -- )
+   WAKE-MS >MS TASK:SLEEP ;
+[then]
+
 ;package
