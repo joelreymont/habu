@@ -626,6 +626,7 @@ private
    plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] ^late-join VEC:NEW
    plan PLAN-LATE-JOINS !
    NULLABLE:NONE plan PLAN-LATE-INDEX !
+   NULLABLE:NONE plan PLAN-OWN-JOINS !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
    plan PLAN-CTES @ {: ctes:^ :}  ctes UNREAD-CTES

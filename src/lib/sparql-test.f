@@ -1420,6 +1420,30 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','l','m']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:40'},'l':{'type':'uri','value':'urn:test:70'},'m':{'type':'literal','value':'B'}},{'s':{'type':'uri','value':'urn:test:42'},'l':{'type':'uri','value':'urn:test:70'},'m':{'type':'literal','value':'é'}},{'s':{'type':'uri','value':'urn:test:43'},'l':{'type':'uri','value':'urn:test:71'},'m':{'type':'literal','value':'b'}}]}}"
    [: TWO-LOOKUP-STORE ;] HOLDS-ON ;
 
+\ One table by a unique subject: t:85's object k, t:86's the lookup's p by
+\ lid: t:70 for 851, NULL for 852, no row for 853, a NULL lid for 854.
+: KEPT-LOOKUP-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{'facts':'bigint[]'},'sources':[{'from':'(SELECT * FROM (VALUES (851::bigint,1::bigint,700::bigint),(852,1,701),(853,1,702),(854,1,NULL)) t(id,k,lid))','graph':null,'s':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'urn:test:85'}},'o':{'col':'k','shape':'id'}},{'from':'(SELECT * FROM (VALUES (851::bigint,1::bigint,700::bigint),(852,1,701),(853,1,702),(854,1,NULL)) t(id,k,lid))','graph':null,'s':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'urn:test:86'}},'o':{'col':'p','shape':'id','key':{'col':'lid','set':'facts','lookup':{'from':'(SELECT * FROM (VALUES (700::bigint,70::bigint),(701,NULL)) t(pid,p))','on':'pid'}}}}]}"
+   a UNQUOTE s" {'facts':{'urn:test:70':'{700}','urn:test:72':'{799}'}}" a UNQUOTE
+   a STORE-TEXTS ;
+
+: KEPT-LOOKUP-IN ( str str ^ARENA:arena -- )
+   {: q:str w:str a:^ :}
+   q a KEPT-LOOKUP-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ w a UNQUOTE $ a false SAME? dup TTRUE
+   0= if doc $ type cr then ;
+
+\ An OPTIONAL of the kept row's lookup slot binds ?l only where the lookup
+\ holds a value, and a FILTER of ?l keeps no row where it is unbound.
+: KEPT-LOOKUPS ( -- )
+   s" SELECT ?s ?l WHERE { ?s t:85 ?m OPTIONAL { ?s t:86 ?l } }"
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:851'},'l':{'type':'uri','value':'urn:test:70'}},{'s':{'type':'uri','value':'urn:test:852'}},{'s':{'type':'uri','value':'urn:test:853'}},{'s':{'type':'uri','value':'urn:test:854'}}]}}"
+   [: KEPT-LOOKUP-IN ;] ARENA:WITH
+   s" SELECT ?s ?l WHERE { ?s t:85 ?m OPTIONAL { ?s t:86 ?l } FILTER(?l != t:72) }"
+   s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:851'},'l':{'type':'uri','value':'urn:test:70'}}]}}"
+   [: KEPT-LOOKUP-IN ;] ARENA:WITH ;
+
 \ A constant IRI at a keyed slot or a constant subject reads the fact
 \ source's F where c is true, the subject under an EXISTS on `from`; else
 \ `from`.
@@ -6966,7 +6990,7 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
-   MISSING-ROWS ONE-ROW-VALUES EMPTY-ROW-VALUES
+   MISSING-ROWS KEPT-LOOKUPS ONE-ROW-VALUES EMPTY-ROW-VALUES
    SCOPE-READS SCOPE-TWO-C TWO-WHERES-C ROWS-ARM ARM-NO-OK SCOPE-ARMS SCOPE-JOINS
    SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS

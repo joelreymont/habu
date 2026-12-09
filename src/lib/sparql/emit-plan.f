@@ -367,6 +367,12 @@ STRUCTURE joins DERIVE addr
    FIELD keys ^VEC:vector<key-join>
 ;STRUCTURE
 
+\ An OPTIONAL's own `lookup` join, which each read under its alias needs.
+STRUCTURE own-join DERIVE addr
+   FIELD alias str
+   FIELD late ^late-join
+;STRUCTURE
+
 \ The keys whose `lookup` join is linked into the FROM item a kept row is
 \ read under, the alias.
 STRUCTURE joined DERIVE addr
@@ -826,6 +832,9 @@ STRUCTURE plan DERIVE addr
    \ they outlive a region.
    FIELD late-joins ^VEC:vector<^late-join>
    FIELD late-index nullable<VEC:vector<u32>>
+   \ The OPTIONALs' own `lookup` joins, none until the first; by the
+   \ statement's allocator, as they outlive a region.
+   FIELD own-joins nullable<VEC:vector<own-join>>
    \ The type constants narrowing moved into triples' rows, none until the
    \ first.
    FIELD type-matches nullable<VEC:vector<type-match>>

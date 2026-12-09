@@ -4746,15 +4746,26 @@ private
 : ROW-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"name\", \"shape\": \"id\"}}, {\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"present\": \"labelled\"}}]}" ;
 
+\ By a unique subject: urn:a of t.f, o t.ol's label by oid; urn:t and urn:na
+\ of k.n, urn:na's o t.al's a by aid.
+: KEPT-LOOKUP-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:na\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\", \"key\": {\"col\": \"aid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.al\", \"on\": \"id\"}}}}]}" ;
+
 \ Which OPTIONALs of one triple read their object from the row the group
 \ reads, and which join a copy of it.
 : TEST-ROW-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   s" an OPTIONAL of a keyed column joins its copy: the row's key may hold a key where the slot has no value"
+   \ The FILTER reads ?l's key from the lookup: the row's key may hold a key
+   \ where the lookup has no value.
+   s" an OPTIONAL of a keyed column reads the row and its lookup's own join"
    T-LABEL
    s" SELECT ?s ?l WHERE { ?s <urn:b> ?m OPTIONAL { ?s <urn:a> ?l } FILTER(?l != <urn:x>) }"
    LOOKUP-TWO-STORE s\" {\"k\":{\"urn:x\":\"{1}\"}}" al PAIR-KEYED-SQL
-   s" t.f AS" STR:COUNT-SUB 2 T=
+   {: k:str :}
+   k s" t.f AS" STR:COUNT-SUB 1 T=
+   k s"  LEFT JOIN t.ol AS t1o2 ON t1o2.id = t1.oid AND t1o2.label IS NOT NULL"
+   STR:COUNT-SUB 1 T=
+   k s" (NOT (t1o2.id = (E'{1}'::bigint[])[1]))" STR:COUNT-SUB 1 T=
    s" an OPTIONAL of a present column reads the row's column alone" T-LABEL
    s" SELECT ?s ?l WHERE { ?s <urn:name> ?n OPTIONAL { ?s <urn:label> ?l } }"
    ROW-STORE al PAIR-SQL {: p:str :}
@@ -4781,7 +4792,30 @@ private
    s" labelled" STR:COUNT-SUB 1 T=
    s" one read before the slice brings the other's row with it" T-LABEL
    s" SELECT ?s ?n ?l WHERE { ?x <urn:name> ?s OPTIONAL { ?s <urn:name> ?n } OPTIONAL { ?s <urn:label> ?l } } ORDER BY ?l LIMIT 5"
-   ROW-STORE al PAIR-SQL s"  LEFT JOIN " STR:COUNT-SUB 1 T= ;
+   ROW-STORE al PAIR-SQL s"  LEFT JOIN " STR:COUNT-SUB 1 T=
+   \ ?a's key outlives the region the inner OPTIONAL folds in.
+   s" a FILTER after a nested OPTIONAL reads ?a's key from its lookup's join"
+   T-LABEL
+   s" SELECT * WHERE { ?y <urn:a> ?c OPTIONAL { ?y <urn:t> ?k OPTIONAL { ?y <urn:na> ?a } } FILTER(?a != <urn:x>) }"
+   KEPT-LOOKUP-STORE s\" {\"k\":{\"urn:x\":\"{1}\"}}" al PAIR-KEYED-SQL
+   s" (NOT (t1o.id = (E'{1}'::bigint[])[1]))" STR:COUNT-SUB 1 T=
+   s" an OPTIONAL's own lookup join is written only where ?a is read" T-LABEL
+   s" SELECT ?y WHERE { ?y <urn:t> ?k OPTIONAL { ?y <urn:na> ?a } }"
+   KEPT-LOOKUP-STORE al PAIR-SQL s" t.al" STR:COUNT-SUB 0 T=
+   s" SELECT ?y ?a WHERE { ?y <urn:t> ?k OPTIONAL { ?y <urn:na> ?a } }"
+   KEPT-LOOKUP-STORE al PAIR-SQL s" t.al" STR:COUNT-SUB 1 T= ;
+
+\ Two OPTIONALs share a row the bindings so far do not read: the first, of a
+\ `lookup` slot, joins the row ON its subject, then the lookup's own join.
+: TEST-ROW-STEP-LOOKUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL of an unread row's lookup slot joins the row, then the lookup"
+   T-LABEL
+   s" SELECT * WHERE { ?y <urn:a> ?c OPTIONAL { ?y <urn:na> ?a } OPTIONAL { ?y <urn:t> ?k } }"
+   KEPT-LOOKUP-STORE al PAIR-SQL {: q:str :}
+   q s"  LEFT JOIN k.n AS t2 ON t1.s = t2.id LEFT JOIN t.al AS t2o ON t2o.id = t2.aid AND t2o.a IS NOT NULL"
+   STR:COUNT-SUB 1 T=
+   q s" k.n AS" STR:COUNT-SUB 1 T= ;
 
 \ ROW-STORE with label a text column.
 : TEXT-ROW-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
@@ -8522,7 +8556,7 @@ private
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-LOOKUP-SEMI ;] ARENA:WITH [: TEST-LOOKUP-UNREAD ;] ARENA:WITH
-   [: TEST-ROW-OPTIONAL ;] ARENA:WITH
+   [: TEST-ROW-OPTIONAL ;] ARENA:WITH [: TEST-ROW-STEP-LOOKUP ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
    [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH

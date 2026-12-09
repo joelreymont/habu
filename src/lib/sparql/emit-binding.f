@@ -764,10 +764,29 @@ private
       ENDOF
    ;MATCH again ;
 
+\ The late join of the OPTIONAL's own `lookup` join under the alias.
+: OWN-JOIN-OF ( ^plan str -- nullable<late-join> )
+   {: plan alias:str :}
+   plan PLAN-OWN-JOINS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: js:^ :}
+         js VEC:COUNT 0 ?do
+            js i VEC:AT {: e:^ :}
+            e OWN-JOIN-ALIAS @ alias STR:= if
+               e OWN-JOIN-LATE @ NULLABLE:SOME unloop exit
+            then
+         loop NULLABLE:NONE
+      ENDOF
+   ;MATCH ;
+
 \ Appends `alias.col`, or `alias.c<n>` under a rows read's alias, n col's place,
 \ exact whatever the store's spelling; col must live as long as the plan.
 : +COL ( ^plan ^rel str str -- )
    {: plan v:^ alias:str col:str :}
+   plan alias OWN-JOIN-OF MATCH nullable
+      none OF ENDOF
+      some OF v swap +JOIN-NEED ENDOF
+   ;MATCH
    plan alias ROWS-READ-OF {: rd :}
    v alias +SQL v s" ." +SQL
    rd MATCH nullable
@@ -791,12 +810,12 @@ private
    v s"  AS a WHERE a." +SQL v k KEY-ON @ +SQL
    v s"  = " +SQL plan v k alias +KEY-COL v s" )" +SQL ;
 
-\ Appends the alias of key k's `lookup` join, number n of its part's, under
-\ the alias: the alias, p or o for the key's part, and n+1 past n = 0.
-: +JOIN-ALIAS ( ^rel ^key str n -- )
-   {: v:^ k:^ alias:str idx:n :}
-   v alias +SQL v k KEY-PART @ 1 = if s" p" else s" o" then +SQL
-   idx 0 > if v idx 1+ +INT then ;
+\ The alias, in the allocator, of key k's `lookup` join number n of its
+\ part's under the alias: the alias, p or o, and n+1 past n = 0.
+: JOIN-ALIAS ( ^ALLOC:allocator ^key str n -- str )
+   {: al:^ k:^ alias:str idx:n :}
+   al alias k KEY-PART @ 1 = if s" p" else s" o" then JOIN-IN$
+   idx 0 > if al swap idx 1+ FMT:INT$ JOIN-IN$ then ;
 
 \ The number of key k's join among its part's in keys, from 0, and its
 \ entry, none where keys has no k.
@@ -834,10 +853,27 @@ private
    plan PLAN-LATE-INDEX plan PLAN-STATEMENT @ TEXTS-AL @ lates VEC:COUNT h
    [: lates swap LATE-TEXT plan swap REL-HASH ;] +INDEXED lj ;
 
-\ Key k's join number among its part's under j, from 0, and its late join;
-\ its first ask makes the join text `LEFT JOIN F2 AS A ON A.c2 = <k's
-\ column under alias>`, F2 as +LOOKUP-SQL's, and links the slot of the
-\ plan's late join of that text into j's FROM where the join stands.
+\ Files in j under key e the late join of k's `lookup` aliased a, with `AND
+\ a.c IS NOT NULL` where c is not empty, linked into j's FROM where it stands.
+: FILE-LOOKUP ( ^plan ^joins ^key str str ^key str -- ^late-join )
+   {: plan j:^ k:^ alias:str a:str e:^ c:str :}
+   j JOINS-FROM @ {: r:^ :}
+   r RELATION-FROM @ {: from:^ :}
+   plan PLAN-STATEMENT @ NEW-REL {: t:^ :}
+   from EMPTY? 0= if t s"  LEFT JOIN " +SQL true r RELATION-JOINED! then
+   k KEY-LOOKUP-HEAD @ {: h:n :}
+   h 0< if t k KEY-FROM @ +TEXT else plan t h +HEAD then
+   t s"  AS " +SQL t a +SQL t s"  ON " +SQL t a +SQL t s" ." +SQL
+   t k KEY-ON @ +SQL t s"  = " +SQL plan t k alias +KEY-COL
+   c STR:LEN 0<> if
+      t s"  AND " +SQL t a +SQL t s" ." +SQL t c +SQL t s"  IS NOT NULL" +SQL
+   then
+   plan t LATE-JOIN-OF {: lj:^ :}
+   j JOINS-KEYS @ VEC:PUSH {: x:^ :} e x KEY-JOIN-KEY ! lj x KEY-JOIN-LATE !
+   from lj LATE-JOIN-SLOT @ NULLABLE:SOME END-OPEN lj ;
+
+\ Key k's join number among its part's under j, from 0, and its late join,
+\ FILE-LOOKUP's under k at its first ask.
 : +LOOKUP-JOIN ( ^plan ^joins ^key str -- n ^late-join )
    {: plan j:^ k:^ alias:str :}
    j JOINS-KEYS @ k KEY-INDEX {: idx:n had :}
@@ -845,19 +881,43 @@ private
       none OF ENDOF
       some OF idx swap KEY-JOIN-LATE @ exit ENDOF
    ;MATCH
-   j JOINS-FROM @ {: r:^ :}
-   r RELATION-FROM @ {: from:^ :}
-   plan PLAN-STATEMENT @ NEW-REL {: t:^ :}
-   from EMPTY? 0= if t s"  LEFT JOIN " +SQL true r RELATION-JOINED! then
-   k KEY-LOOKUP-HEAD @ {: h:n :}
-   h 0< if t k KEY-FROM @ +TEXT else plan t h +HEAD then
-   t s"  AS " +SQL
-   t k alias idx +JOIN-ALIAS t s"  ON " +SQL
-   t k alias idx +JOIN-ALIAS t s" ." +SQL
-   t k KEY-ON @ +SQL t s"  = " +SQL plan t k alias +KEY-COL
-   plan t LATE-JOIN-OF {: lj:^ :}
-   j JOINS-KEYS @ VEC:PUSH {: e:^ :} k e KEY-JOIN-KEY ! lj e KEY-JOIN-LATE !
-   from lj LATE-JOIN-SLOT @ NULLABLE:SOME END-OPEN idx lj ;
+   plan WORK-AL k alias idx JOIN-ALIAS {: a:str :}
+   idx plan j k alias a k s" " FILE-LOOKUP ;
+
+\ The alias, in the statement's allocator, of an OPTIONAL's own join of k's
+\ `lookup` into j, FILE-LOOKUP's under e with value c.
+: +OPTIONAL-LOOKUP ( ^plan ^joins ^key str ^key str -- str )
+   {: plan j:^ k:^ alias:str e:^ c:str :}
+   0 j JOINS-KEYS @ {: keys:^ :}
+   keys VEC:COUNT 0 ?do
+      keys i VEC:AT KEY-JOIN-KEY @ KEY-PART @ k KEY-PART @ = if 1+ then
+   loop {: idx:n :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ {: al:^ :}
+   al k alias idx JOIN-ALIAS {: a:str :}
+   plan j k alias a e c FILE-LOOKUP {: lj:^ :}
+   plan PLAN-OWN-JOINS @ MATCH nullable
+      none OF
+         al 0 [type] own-join VEC:NEW dup NULLABLE:SOME plan PLAN-OWN-JOINS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH VEC:PUSH {: x:^ :} a x OWN-JOIN-ALIAS ! lj x OWN-JOIN-LATE ! a ;
+
+\ The slot key k's `lookup` presents for slot sl, and its key by the `on`, in
+\ the statement's allocator: bindings copied out of a region share them.
+: LOOKUP-SLOT ( ^plan ^slot ^key -- ^slot ^key )
+   {: plan sl:^ k:^ :}
+   plan PLAN-STATEMENT @ TEXTS-AL @ {: al:^ :}
+   al [type] key ALLOC:NEW {: e:^ :}
+   k BYTE-VIEW e BYTE-VIEW [type] key width>n BYTE-COPY
+   k KEY-ON @ e KEY-COL !  s" " e KEY-FROM !  s" " e KEY-ON !
+   0 e KEY-LOOKUP-HEAD !
+   al [type] slot ALLOC:NEW {: p:^ :}
+   sl SLOT-COL @ p SLOT-COL !  sl SLOT-SHAPE @ p SLOT-SHAPE !
+   e NULLABLE:SOME p SLOT-KEY !  NULLABLE:NONE p SLOT-ONLY !
+   NULLABLE:NONE p SLOT-PAIR !  false p SLOT-UNIQUE !  false p SLOT-NOTNULL !
+   sl SLOT-DIGEST @ p SLOT-DIGEST !  s" " p SLOT-PRESENT !
+   NULLABLE:NONE p SLOT-CARRIES !  s" " p SLOT-GUARD !  s" " p SLOT-TEXT !
+   p e ;
 
 \ The key where it has a `lookup`.
 : LOOKUP-OF ( nullable<key> -- nullable<key> )
@@ -877,7 +937,7 @@ private
       some OF {: key:^ :}
          j NULL-PTR = if plan v key alias +LOOKUP-SQL exit then
          plan j key alias +LOOKUP-JOIN {: idx:n lj:^ :} v lj +JOIN-NEED
-         v key alias idx +JOIN-ALIAS v s" ." +SQL v c +SQL
+         v plan WORK-AL key alias idx JOIN-ALIAS +SQL v s" ." +SQL v c +SQL
       ENDOF
    ;MATCH ;
 

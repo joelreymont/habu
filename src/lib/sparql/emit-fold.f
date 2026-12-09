@@ -52,27 +52,29 @@
 \ has no value, which a negated key test would read as a value), entries of
 \ one `cols` of which a row holds at most one, joins no table: ?o is that
 \ column of the row, NULL where it holds none, as the row is the triple's
-\ one match. OPTIONALs after the triple in the group, none joined by branch,
-\ each binding ?o always and reading no variable but ?s the bindings so far
-\ S bind, then fold into S, meeting ?o strictly: LeftJoin(S, LeftJoin(T, A))
-\ is LeftJoin(LeftJoin(S, T), A) where A matches nothing T did not and shares
-\ with S only T's variables. A group that may be so read stays unfolded
-\ until the OPTIONAL's turn, which folds it where it reads no row. Two or
-\ more such OPTIONALs in a row, or with OPTIONALs not joined by branch
-\ between them, share a row the bindings so far read none of where their
-\ subject is bound always, by those bindings or by an EXISTS's substitution,
-\ and each reads a variable no OPTIONAL before it binds: the first is a LEFT
-\ JOIN of the row ON its subject slot alone and each reads its column, NULL
-\ where the subject has no row, as where the row holds none. Another
-\ OPTIONAL of the statement's WHERE whose group is one triple, no path,
-\ reading one row by a unique subject slot of a variable the solutions so
-\ far bind always, and FILTERs, none volatile, reading only its variables
-\ and theirs bound always, joins after the slice of a SELECT with LIMIT or
-\ OFFSET that neither groups nor is DISTINCT, where nothing after it reads a
-\ variable it adds but as a projected name: it extends each solution by at
-\ most one row, and PostgreSQL never moves a LIMIT below a join. Those that
-\ share a row join after the slice only where each of them may, and share it
-\ there.
+\ one match. At a slot whose `key` has a `lookup` it LEFT JOINs only that
+\ lookup, a join of its own ON the `on` and a value: ?o is the value and
+\ its key the `on`, NULL together. OPTIONALs after the triple in the group,
+\ none joined by branch, each binding ?o always and reading no variable but
+\ ?s the bindings so far S bind, then fold into S, meeting ?o strictly:
+\ LeftJoin(S, LeftJoin(T, A)) is LeftJoin(LeftJoin(S, T), A) where A
+\ matches nothing T did not and shares with S only T's variables. A group
+\ that may be so read stays unfolded until the OPTIONAL's turn, which folds
+\ it where it reads no row. Two or more such OPTIONALs in a row, or with
+\ OPTIONALs not joined by branch between them, share a row the bindings so
+\ far read none of where their subject is bound always, by those bindings
+\ or by an EXISTS's substitution, and each reads a variable no OPTIONAL
+\ before it binds: the first is a LEFT JOIN of the row ON its subject slot
+\ alone and each reads its column, NULL where the subject has no row, as
+\ where the row holds none. Another OPTIONAL of the statement's WHERE whose
+\ group is one triple, no path, reading one row by a unique subject slot of
+\ a variable the solutions so far bind always, and FILTERs, none volatile,
+\ reading only its variables and theirs bound always, joins after the slice
+\ of a SELECT with LIMIT or OFFSET that neither groups nor is DISTINCT,
+\ where nothing after it reads a variable it adds but as a projected name:
+\ it extends each solution by at most one row, and PostgreSQL never moves a
+\ LIMIT below a join. Those that share a row join after the slice only
+\ where each of them may, and share it there.
 \
 \ The items up to the next OPTIONAL, MINUS or BIND, a run, are joined and fold
 \ in connected order, next the first written of those that bind always a
@@ -704,15 +706,15 @@ private
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then
    rg NULL-PTR <> if rg END-REGION then ;
 
-\ Whether record rec reads its predicate at a term and its object at a
-\ column slot with no `key` or at a guarded entry: the column is the
-\ object, NULL for none.
+\ Whether record rec reads p at a term and o at a column slot with no `key`,
+\ a `lookup` key or a guard: that column, or the lookup's, is o, NULL for none.
 : OBJECT-SLOT? ( ^plan n -- bool )
    {: plan rec:n :}
    plan rec 1 RECORD-SLOT SLOT-KIND drop 0< 0= if false exit then
    plan rec 2 RECORD-SLOT {: sl:^ :}
    sl SLOT-KIND drop 0< if false exit then
-   sl SLOT-KEY @ NULLABLE:SOME? 0=  sl SLOT-GUARD @ STR:LEN 0<>  or ;
+   sl SLOT-KEY @ NULLABLE:SOME? 0=  sl SLOT-GUARD @ STR:LEN 0<>  or
+   sl SLOT-LOOKUP? or ;
 
 \ Whether the reader's triple has a constant predicate and a variable object
 \ the outer layers do not bind, and each of its records is OBJECT-SLOT?.
@@ -726,11 +728,21 @@ private
    loop
    plan plan PLAN-OUTER @ plan rd 2 READER-PART VAR BOUND-IN NULLABLE:SOME? 0= ;
 
-\ Binds the reader's object, maybe, to its column of r's row under the alias.
+\ Binds the reader's object, maybe, to its column of r's row under the alias,
+\ or a `lookup` slot's to the lookup's own join: key and value NULL together.
 : +ROW-OBJECT ( ^plan ^reader ^relation str -- )
    {: plan rd:^ r:^ alias:str :}
    plan 1 NEW-BINDINGS {: occs:^ :}
-   plan rd alias NULL-PTR occs NULLABLE:NONE 1 SLOTS-SQL
+   plan rd READER-RECS @ 0 VEC:AT @ 2 RECORD-SLOT {: sl:^ :}
+   sl SLOT-KEY @ LOOKUP-OF MATCH nullable
+      none OF plan rd alias NULL-PTR occs NULLABLE:NONE 1 SLOTS-SQL ENDOF
+      some OF {: k:^ :}
+         plan sl k LOOKUP-SLOT {: ls:^ e:^ :}
+         plan plan r alias true JOINS-THROUGH k alias e sl SLOT-COL @
+         +OPTIONAL-LOOKUP {: a:str :}
+         plan rd 2 READER-PART ls a NULL-PTR occs NULLABLE:NONE +SLOT
+      ENDOF
+   ;MATCH
    plan r RELATION-BINDINGS @ occs NULLABLE:NONE true MEET-ALL ;
 
 \ The triple of the OPTIONAL's group while the group is unfolded.
