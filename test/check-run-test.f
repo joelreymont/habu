@@ -195,8 +195,11 @@ create SPOT-BUF PATH-CAP allot
 \ A value a skipped word left is unknown: a word that takes it or names a
 \ constant made of it is skipped too, unless only its run tells what it does.
 : UNKNOWN ( -- )
-   s" constant.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\n: USE ( -- n ) K 1 + ;\nUSE . cr\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" constant.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\n: USE ( -- ) K 0= if s\" zero\" 3 die then ;\nUSE\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-MISMATCH" s" constant.f:6:18" 70 CHECKS
+   \ The checker knows no value of such a constant: no zero divisor here.
+   s" divisor.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\n: F ( -- n ) 7 K / ;\n" PROGRAM
+   s" " s" " 0 CHECKS
    s" memory.f" S\" require src/lib/fs.f\nvariable V\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\n: NA ( -- ^n ) s\" %/y\" s\" a\" FS:WRITE-ALL V ;\nN V !\nNA @ . cr\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-MISMATCH" s" memory.f:7:18" 70 CHECKS
    s" if.f" S\" require src/lib/fs.f\n: N ( -- bool ) s\" %/x\" s\" a\" FS:WRITE-ALL true ;\nN [if] : A ( -- n ) 1 ; [then]\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
