@@ -860,6 +860,8 @@ STRUCTURE plan DERIVE addr
    FIELD substitution nullable<substitution>  \ outer's, none with no binder
    FIELD folding folding
    FIELD finders nullable<finder>  \ those given back, newest first
+   \ The finder of the list the innermost +FILTERS tests, where it has one.
+   FIELD testing nullable<finder>
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.
    FIELD row str

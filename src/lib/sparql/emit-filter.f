@@ -1145,7 +1145,18 @@ private
    filters MATCH nullable
       none OF ENDOF
       some OF {: fs:^ :}
+         plan PLAN-TESTING @ MATCH nullable
+            none OF NULLABLE:NONE ENDOF
+            some OF FINDER-LIST @ NULLABLE:SOME ENDOF
+         ;MATCH {: held :}
+         plan plan PLAN-TESTING @ END-FINDER
+         plan scope scope VEC:COUNT LIST-FINDER plan PLAN-TESTING !
          fs VEC:COUNT 0 ?do plan scope fs i VEC:AT @ volatile where +FILTER loop
+         plan plan PLAN-TESTING @ END-FINDER
+         held MATCH nullable
+            none OF NULLABLE:NONE ENDOF
+            some OF {: bs:^ :} plan bs bs VEC:COUNT LIST-FINDER ENDOF
+         ;MATCH plan PLAN-TESTING !
       ENDOF
    ;MATCH enclosing plan PLAN-ROW ! ;
 

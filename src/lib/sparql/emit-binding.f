@@ -46,11 +46,13 @@
 \ relation, so no FORGET reaches an outer fold's list while its finder is
 \ set aside. An owner's finder, taken for one word's loop and given back
 \ before it returns, reads a list that is only appended to meanwhile:
-\ never shifted, shrunk or freed. Appends lie at or past upto and are read
-\ in before an answer. No list a fold relation held is freed during the
-\ fold, so a list at another address is read from 0. A place counts only
-\ where the binding there has the variable, so a place a shift, another list
-\ or the finder's earlier use left behind reads as none.
+\ never shifted, shrunk or freed. So does the tests finder, taken for
+\ +FILTERS's loop, given back before an inner +FILTERS takes one and taken
+\ again after it. Appends lie at or past upto and are read in before an
+\ answer. No list a fold relation held is freed during the fold, so a list
+\ at another address is read from 0. A place counts only where the binding
+\ there has the variable, so a place a shift, another list or the finder's
+\ earlier use left behind reads as none.
 
 require src/lib/sparql/store.f
 require src/lib/fmt.f
@@ -422,20 +424,31 @@ private
    ;MATCH {: x:^ :}
    bs x FINDER-LIST !  0 x FINDER-UPTO ! x ;
 
+\ The finder of bs where +FILTERS tests it, else none.
+: TESTS-FINDER ( ^plan ^VEC:vector<binding> -- nullable<finder> )
+   {: plan bs:^ :}
+   plan PLAN-TESTING @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: x:^ :}
+         x FINDER-LIST @ bs = if x NULLABLE:SOME else NULLABLE:NONE then
+      ENDOF
+   ;MATCH ;
+
 \ The fold's finder where bs is its relation's bindings and a finder exists
-\ or bs holds more than WALK-MOST; else none.
+\ or bs holds more than WALK-MOST; else TESTS-FINDER.
 : FINDER ( ^plan ^VEC:vector<binding> -- nullable<finder> )
    {: plan bs:^ :}
    plan PLAN-FOLDING @ MATCH folding
-      outside OF NULLABLE:NONE ENDOF
+      outside OF plan bs TESTS-FINDER ENDOF
       joining OF {: r:^ :}
          r RELATION-BINDINGS @ bs <> bs VEC:COUNT WALK-MOST <= or
-         if NULLABLE:NONE exit then
+         if plan bs TESTS-FINDER exit then
          plan bs NEW-FINDER {: x:^ :}
          r x FOLDING-INDEXED plan PLAN-FOLDING !  x NULLABLE:SOME
       ENDOF
       indexed OF {: r:^ x:^ :}
-         r RELATION-BINDINGS @ bs <> if NULLABLE:NONE exit then x NULLABLE:SOME
+         r RELATION-BINDINGS @ bs <> if plan bs TESTS-FINDER exit then
+         x NULLABLE:SOME
       ENDOF
    ;MATCH ;
 
@@ -469,7 +482,7 @@ private
       some OF bs var FIND-THROUGH ENDOF
    ;MATCH ;
 
-\ FIND-VAR of the variable in bs, through the fold's finder where it has one.
+\ FIND-VAR of the variable in bs, through FINDER's finder where it gives one.
 : FIND-PLACE ( ^plan ^VEC:vector<binding> n -- n )
    {: plan bs:^ var:n :} plan NULLABLE:NONE bs var FIND-BY ;
 
