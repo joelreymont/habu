@@ -21,7 +21,8 @@
 \ unsigned. A direct BL needs no fence: its target was published before the
 \ caller was compiled.
 \
-\ spawn-fds's Linux child blocks BLOCKED's signals, then setpgid(0, PGROUP)
+\ spawn-fds's Linux child blocks BLOCKED's signals and puts SIGPIPE back to its
+\ default, then setpgid(0, PGROUP)
 \ puts it in the request's group, or setsid() in a session of its own where
 \ PGROUP is 0 and PLACE is DETACHED. Every descriptor is then marked close-on-exec,
 \ so a -1 slot and every fd at or above NFDS close at exec. Each source is then
@@ -453,8 +454,37 @@ variable FIND-FOUND
       14 LINUX-SPAWN-FAIL-N
    skip LBL, ;
 
+13 constant LINUX-SIGPIPE
+0 constant LINUX-SIG-DFL
+1 constant LINUX-SIG-IGN
+public
+8 constant LINUX-SIGSET-SIZE
+private
+
+\ SIGPIPE's disposition becomes n, LINUX-SIG-DFL or LINUX-SIG-IGN. x0 and C-CS
+\ answer as SYS, leaves them: the add that gives SP back keeps the flags.
+: LINUX-SIGPIPE-TO ( n -- ) {: act:n :}
+   SP SP 64 SUBI,
+   9 act MOVZ,  9 SP 0 STR,
+   9 0 MOVZ,  9 SP 8 STR,  9 SP 16 STR,  9 SP 24 STR,
+   0 LINUX-SIGPIPE MOVZ,  1 SP 0 ADDI,  2 0 MOVZ,  3 LINUX-SIGSET-SIZE MOVZ,
+   NR-SIGACTION SYS,
+   SP SP 64 ADDI, ;
+
+\ An ignored disposition survives execve and this process ignores SIGPIPE, so a
+\ child that kept it would fail its writes to a gone reader instead of ending.
+: LINUX-SPAWN-SIGPIPE ( reg -- )
+   REG>N LNX-ERR !
+   LBL {: ok:label :}
+   LINUX-SIG-DFL LINUX-SIGPIPE-TO
+   9 C-CS CSET,  9 ok CBZ,
+      LNX-ERR @ LINUX-SPAWN-FAIL-N
+   ok LBL, ;
+
 : LINUX-SPAWN-CHILD ( -- )
    LINUX-SPAWN-CLOSE-R
+   14 SP LINUX-SPAWN-PIPE-W-OFF LDRW,
+   14 >REG LINUX-SPAWN-SIGPIPE
    14 SP LINUX-SPAWN-PIPE-W-OFF LDRW,
    14 >REG LINUX-SETPGID-SELF
    14 SP LINUX-SPAWN-PIPE-W-OFF LDRW,
@@ -514,9 +544,6 @@ variable FIND-FOUND
 3 constant SPAWN-PROT-RW                \ PROT_READ | PROT_WRITE
 22 constant SPAWN-EINVAL
 0 constant LINUX-SIG-BLOCK
-public
-8 constant LINUX-SIGSET-SIZE
-private
 
 \ The child, frame at SP, through the header's steps. A failing step writes its
 \ errno to the pipe and exits 127.
@@ -539,6 +566,7 @@ private
       0 LINUX-SIG-BLOCK MOVZ,  1 SP SPAWN-ABI:BLOCKED ADDI,  2 0 MOVZ,
       3 LINUX-SIGSET-SIZE MOVZ,  NR-RT-SIGPROCMASK SYS,  C-CS fail BCOND,
    unmasked LBL,
+   LINUX-SIG-DFL LINUX-SIGPIPE-TO  C-CS fail BCOND,
    1 SP SPAWN-ABI:PGROUP LDR,  1 group CBNZ,
    0 SP SPAWN-ABI:PLACE LDR,  0 SPAWN-ABI:DETACHED CMPI,  C-NE group BCOND,
       NR-SETSID SYS,  C-CS fail BCOND,  joined B,
@@ -739,17 +767,8 @@ private
    THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
-13 constant LINUX-SIGPIPE
-1 constant LINUX-SIG-IGN
-
-\ x0 is rt_sigaction's answer: 0, or -errno.
 : LINUX-IGNORE-SIGPIPE ( -- )
-   SP SP 64 SUBI,
-   9 LINUX-SIG-IGN MOVZ,  9 SP 0 STR,
-   9 0 MOVZ,  9 SP 8 STR,  9 SP 16 STR,  9 SP 24 STR,
-   0 LINUX-SIGPIPE MOVZ,  1 SP 0 ADDI,  2 0 MOVZ,  3 LINUX-SIGSET-SIZE MOVZ,
-   NR-SIGACTION SYS,
-   SP SP 64 ADDI, ;
+   LINUX-SIG-IGN LINUX-SIGPIPE-TO ;
 
 : BFCNTL ( -- )                    \ ( fd cmd arg -- rc ) rc=sysret or -errno
    2 G-POP  1 G-POP  0 G-POP

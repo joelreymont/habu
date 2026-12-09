@@ -195,6 +195,7 @@ $80000 constant PIPE-CLOEXEC        \ O_CLOEXEC
 3 constant SPAWN-MIN-FD             \ the lowest the pipe's write end may sit
 73 constant FCNTL-NOSIGPIPE         \ src/lib/os-file/posix.f F-SETNOSIGPIPE
 13 constant SIGPIPE
+0 constant SIG-DFL
 1 constant SIG-IGN
 8 constant SIGSET-BYTES
 1000 constant MS-PER-S
@@ -356,13 +357,27 @@ SPN-LIMIT 2 CELL * + constant SPN-FRAME
    NR-CLOSE SYS,  C-B fail JCC,
    skip X64CODE:LBL, ;
 
-\ LINUX-SPAWN-CHILD: its own process group, the directory, the three
-\ descriptors and their sources' close, then execve. A step that fails, execve
-\ included, writes one byte to the pipe and exits EXIT-STATUS:EXEC; the pipe is
-\ O_CLOEXEC, so a successful execve closes it with nothing written.
+\ SIGPIPE's disposition becomes n, SIG-DFL or SIG-IGN, by a struct sigaction on
+\ the stack. CF answers as SYS, leaves it: the lea that frees the stack keeps it.
+: SIGPIPE-TO, ( n -- ) {: act:n :}
+   RAX ZERO-REG,
+   RAX ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH  RAX ASM-SINK ENC-PUSH
+   RAX act IMM32,  RAX ASM-SINK ENC-PUSH
+   RDI SIGPIPE IMM32,  RSI RSP ASM-SINK ENC-MOV-RR  RDX ZERO-REG,
+   R10 SIGSET-BYTES IMM32,
+   NR-SIGACTION SYS,
+   RSP 4 CELL * FRAME-AT, ;
+
+\ An ignored disposition survives execve, so a child sets SIGPIPE's default.
+: CHILD-SIGPIPE, ( label -- ) {: fail:label :}
+   SIG-DFL SIGPIPE-TO,  C-B fail JCC, ;
+
+\ A failed step, execve included, writes one byte to the pipe and exits
+\ EXIT-STATUS:EXEC; the pipe is O_CLOEXEC, so an execve that works writes none.
 : SPAWN-CHILD, ( -- )
    X64CODE:LBL X64CODE:LBL {: fail:label nocwd:label :}
    SPN-PIPE-R CLOSE-SLOT,
+   fail CHILD-SIGPIPE,
    RDI ZERO-REG,  RSI ZERO-REG,  NR-SETPGID SYS,  C-B fail JCC,
    RDI SPN-CWD FRAME@,  RDI RDI ASM-SINK ENC-TEST-RR  C-S nocwd JCC,
    NR-CHDIR SYS,  C-B fail JCC,
@@ -441,6 +456,7 @@ SPN-ARGV0 constant SPN-LIFTED
    RDI ZERO-REG,  RSI SPAWN-ABI:BLOCKED FRAME-AT,  RDX ZERO-REG,
    R10 SIGSET-BYTES IMM32,  NR-RT-SIGPROCMASK SYS,  C-B fail JCC,
    unmasked X64CODE:LBL,
+   fail CHILD-SIGPIPE,
    RSI SPAWN-ABI:PGROUP FRAME@,  RSI RSI ASM-SINK ENC-TEST-RR  C-NE group JCC,
    RAX SPAWN-ABI:PLACE FRAME@,
    RAX SPAWN-ABI:DETACHED >IMM8 ASM-SINK ENC-CMP-RI8  C-NE group JCC,

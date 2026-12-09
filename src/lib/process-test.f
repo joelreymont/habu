@@ -1021,6 +1021,34 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    PT-OUT o LEN>N >str s" chosen" T$=
    code 0 T= ;
 
+HB-TARGET-LINUX? [if]
+\ Whether the SigIgn line a script prints holds SIGPIPE: signal 13 is the mask's
+\ bit 12, the low bit of the hex digit 20 bytes into the line.
+: PT-SIGPIPE-IGNORED? ( str -- bool )
+   PT-SH-REQUEST
+   PROCESS-STDIO:NULL PT-OUT 32 PT-PIPE PT-ERR 32 PT-PIPE PROCESS:RUN
+   PT-EXITED {: o:len e:len code:n :}
+   code 0 T=
+   e LEN>N 0 T=
+   o LEN>N 25 T=
+   PT-OUT 7 >str s" SigIgn:" T$=
+   PT-OUT 20 + c@ dup 97 >= if 87 else 48 then -
+   1 and 0<> ;
+
+: TEST-SPAWN-SIGPIPE-DEFAULT ( -- )
+   FD:PIPE-PAIR {: r:fd w:fd :}
+   w FD:FD-NOSIGPIPE!
+   r FD>N close  w FD>N close
+   s" spawn: this process ignores SIGPIPE" T-LABEL
+   s" grep SigIgn /proc/$PPID/status" PT-SIGPIPE-IGNORED? TTRUE
+   s" spawn: its child starts with SIGPIPE at its default" T-LABEL
+   s" grep SigIgn /proc/$$/status" PT-SIGPIPE-IGNORED? TFALSE ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ On macOS FD:FD-NOSIGPIPE! flags the descriptor, leaving SIGPIPE's action alone.
+: TEST-SPAWN-SIGPIPE-DEFAULT ( -- ) ;
+[then]
+
 : TEST-RUN-STDOUT-CAPACITY ( -- )
    s" printf abcdef" PT-SH-REQUEST
    PROCESS-STDIO:NULL PT-OUT 3 PT-PIPE PT-ERR 32 PT-PIPE PROCESS:RUN
@@ -1200,6 +1228,7 @@ create PT-SPAWN-ERR PT-SPAWN-ERR-CAP allot
    TEST-KILL-CAPTURE-GRACE
    TEST-KILL-CAPTURE-PLAIN
    TEST-RUN-PIPES
+   TEST-SPAWN-SIGPIPE-DEFAULT
    [: TEST-RUN-STDOUT-CAPACITY ;] E-PROC-STDOUT-CAPACITY TTHROWSQ
    [: TEST-RUN-STDERR-CAPACITY ;] E-PROC-STDERR-CAPACITY TTHROWSQ
    TEST-RUN-INHERIT-SLOT
