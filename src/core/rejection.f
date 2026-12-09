@@ -758,7 +758,7 @@ public
 \ The bytes the loader owns for the active file.
 : OWNED$ ( -- str )   OWNED @ data-base SRCLOC:OWNEDLEN-CELL + @ SPAN$ ;
 \ The root stream's text, set while the loader runs it; empty outside it. own:
-\ the text is the program's own, not one the command line generated.
+\ the program wrote it, as on stdin, not the command line.
 : ROOT-TEXT! ( str bool -- ) {: s:str own:bool :}
    s STR:DATA ROOT-A !  s STR:LEN ROOT-U !  own ROOT-OWN ! ;
 : ROOT-TEXT$ ( -- str )   ROOT-A @ ROOT-U @ >str ;
@@ -1060,12 +1060,8 @@ public
       some OF a swap INVOKED-TOKEN$ ENDOF
    ;MATCH ;
 private
-\ Places the token t tu in the armed source holding its first byte, else an
-\ open file's bytes, else an evaluated text, which places it where the
-\ evaluation was run, else the buffer read, else the root text, else a kept
-\ REPL line, holding the whole token, as itself or as the bytes a body's text
-\ copied it from; answers whether one did. A token of a run a definer built is
-\ placed by none of them.
+\ Places the token t in the first source holding all of it, as itself or as the
+\ bytes a body copied it from; answers whether one did; never a definer's run.
 : PLACE-IN ( str -- bool ) {: t:str :}
    t STR:DATA >SOURCE IF t SOURCE-PLACE 0 0= EXIT THEN drop
    t STR:DATA BUILDER STR:LEN 0 > IF 0 0= 0= EXIT THEN
@@ -1076,8 +1072,8 @@ private
       some OF t swap EVALUATED-PLACE ENDOF
    ;MATCH IF 0 0= EXIT THEN
    INPUT$ s HOLDS? IF INPUT$ s BUFFER-PLACE NO-FILE$ PLACE-FILE!  0 0= EXIT THEN
-   \ Only the program's own root text is placed: a generated stream's tokens
-   \ mean nothing to its reader.
+   \ Only root text the program wrote is placed: a stream the command line
+   \ generated means nothing to its reader.
    ROOT-OWN?  ROOT-TEXT$ s HOLDS?  and IF
       ROOT-TEXT$ s BUFFER-PLACE NO-FILE$ PLACE-FILE!  0 0= EXIT
    THEN

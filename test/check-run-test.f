@@ -42,9 +42,8 @@ create SPOT-BUF PATH-CAP allot
    name PROG-BUF GT-PATH PROG-U !
    name text WRITE ;
 
-\ Before any rejection a check stops at a word that does not run, so a program
-\ that tests what the check does past one starts its first line with R0, which
-\ the load rejects.
+\ A program whose first line, R0, the load rejects, so the check reads on past a
+\ word that does not run.
 : LOOSE-WRITE ( str str -- ) {: name:str text:str :}
    name s" : R0 ( -- n ) 1 2 ; " text WRITE-LED ;
 
@@ -294,9 +293,8 @@ create SPOT-BUF PATH-CAP allot
    s" mk6.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) V @ if create else parse-name drop then ;\nFIX\n' MK execute FOO\nFOO drop\n" LOOSE-PROGRAM
    s" mk6.f:6:6" STOPS
    s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
-   \ A word or quotation the program put in a loader hook may run from any
-   \ engine step and decide by memory what it loads: in LOOSE the step stops,
-   \ and so does a run in which a skip leaves EXACT.
+   \ A loader hook holding the program's word or quotation stops a step in LOOSE,
+   \ and a run in which a skip leaves EXACT.
    s" hookbad.f" S\" : BAD ( -- n ) 1 2 ;\n" WRITE
    s" hookfix.f" S\" FIX\n" WRITE
    s" hook1.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} V @ if 0 s STR:LEN q execute then ;\n' MYLOAD SOURCE-UNIT:USE\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
@@ -310,6 +308,19 @@ create SPOT-BUF PATH-CAP allot
    s" quot.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} V @ if 0 s STR:LEN q execute then ;\n: INST ( -- ) [: MYLOAD ;] SOURCE-UNIT:USE ;\nINST\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" quot.f:9:1" STOPS
    s" which may run a loader hook's quotation, whose effect only its run tells" PROG$ GE-EXPECT-ERR-HAS
+   \ The `--load` stream's steps are the program's reading, as a check's top level.
+   s" hook4.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} V @ if 0 s STR:LEN q execute then ;\n' MYLOAD SOURCE-UNIT:USE\nFIX\n: Z ( -- ) ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" hook4.f:6:1" 1 CHECKS
+   s" " RUN-STREAM  UNTOUCHED  s" E-CHECK-STOPPED" s" hook4.f:6:1" 1 GIVES
+   s" the check ends at `FIX`, which a check does not run" PROG$ GE-EXPECT-ERR-HAS
+   s" script-required" PROG$ GE-EXPECT-ERR-LACKS
+   s" door.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYREAD ( str -- str ) V @ if drop s\" \" else SOURCE-ROOT:READ-OS then ;\n' SOURCE-ROOT:CANON-OS ' MYREAD SOURCE-INPUT:USE\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
+   s" door.f:8:1" STOPS
+   s" the check ends at `included`, which reads source" PROG$ GE-EXPECT-ERR-HAS
+   s" E-MISMATCH" s" <input>:8:1" 70 CHECKS-STDIN
+   s" the check ends at `included`, which reads source" PROG$ GE-EXPECT-ERR-HAS
+   s" " RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" door.f:8:1" 70 GIVES
+   s" the check ends at `included`, which reads source" PROG$ GE-EXPECT-ERR-HAS
    s" fixf.f" S\" FIX\n" WRITE
    s" mk2.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) s\" %/fixf.f\" included  V @ if create else parse-name drop then ;\nMK FOO\nFOO drop\n" PROGRAM
    s" E-CHECK-STOPPED" s" mk2.f:5:1" 1 CHECKS

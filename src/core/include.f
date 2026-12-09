@@ -2507,18 +2507,16 @@ public
 
 private
 
+\ Counts k root streams on the open file's frame, which publishes no location
+\ while one runs.
 : ROOT-RUNS+ ( n -- ) {: k:n :}
    TOP@ 0= if exit then
    TOP@ {: frame:^ :}
    frame FR-ROOT-RUNS + CELL-VIEW @ k + frame FR-ROOT-RUNS + CELL-VIEW !
    PUBLISH-LOCATION ;
 
-\ The process's root stream (stdin, or the `--load` stream) runs open, as the
-\ engine's own loop runs it: it may leave cells on the stack and the process
-\ still exits 0. The stream's text is no file's, so a rejection in it names none:
-\ run while a file is open, it counts itself on that file's frame, which then
-\ publishes no location until the stream returns or throws. own: the text is the
-\ program's own.
+\ Runs the root stream (stdin, or the `--load` stream), no file's, open as the
+\ engine's loop does; own: the program wrote it, as on stdin.
 : RUN-ROOT ( str bool -- ) {: s:str own:bool :}
    REJECTION:ROOT-TEXT$ REJECTION:ROOT-OWN? {: was:str was-own:bool :}
    s own REJECTION:ROOT-TEXT!

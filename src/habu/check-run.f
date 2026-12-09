@@ -339,9 +339,8 @@ CAST: XT>N ( [ R -- S renders nominal roots ] -- n )
 
 variable LOOSE-SYM       \ the word whose skip left EXACT
 
-\ For the step that began with had cells, why it may not run and the word that
-\ caused it, for HOOKS the hook's word; own: its word is one the program loaded,
-\ or a quotation it runs has a fact its word lacks.
+\ Why the step begun with had cells may not run, and its cause, for HOOKS the
+\ hook's word; own: its word is the program's, or runs a quotation adding facts.
 : VERDICT ( n bool -- n n ) {: had:n own:bool :}
    STEP-SYM @ {: sym:n :}
    STEP-LOST @ 0<> if sym ITSELF exit then
@@ -426,14 +425,18 @@ variable REJECT-MARK     \ AT-EXIT:MARK as the first run after a rejection
    sym CTL-FLAGS-SYM CTL-ACTS and 0<> if s"  acts outside the process" SAY exit then
    s"  threw after a word that did not run" SAY ;
 
-\ The name and bytes of the file the interpreter starts to read when the token
-\ t lies in the root stream's text, which no file holds: the innermost open
-\ file, its bytes empty when it has none. Both empty otherwise. READING's start
-\ stops with it.
-: STARTING$ ( str -- str str ) {: t:str :}
+\ Whether t lies in root text the command line generated, which no file holds
+\ and no record places.
+: GENERATED? ( str -- bool ) {: t:str :}
+   REJECTION:ROOT-OWN? if false exit then
    REJECTION:ROOT-TEXT$ {: root:str :}
    t STR:DATA root STR:DATA - {: at:n :}
-   root STR:LEN 0=  at 0 <  or  at t STR:LEN + root STR:LEN >  or if s" " s" " exit then
+   root STR:LEN 0<>  at 0 < 0=  and  at t STR:LEN + root STR:LEN > 0=  and ;
+
+\ The innermost open file and its bytes, empty until read, when t is
+\ GENERATED?; both empty otherwise.
+: STARTING$ ( str -- str str ) {: t:str :}
+   t GENERATED? 0= if s" " s" " exit then
    LOADER @ MATCH nullable
       none OF s" " s" " ENDOF
       some OF SRCLOC:REC-TOP LINK@ MATCH nullable
@@ -499,9 +502,8 @@ CAST: ACTION>N ( [ -- ] -- n )
    s" , on memory it did not write; load the program to run it" SAY
    rc STOP-END ;
 
-\ Stops at the token t when the skipped word's type does not tell what it would
-\ do, or for HOOKS; the help names where the step ended, past t when its run
-\ read source.
+\ Stops at t when the skipped word's type does not tell what it would do, or for
+\ HOOKS; the help names where the step ended, past t when its run read source.
 : STOP-UNTOLD ( str n n -- ) {: t:str sym:n why:n :}
    why HOOKS = if
       t LOOSE-SYM @ EARLIER sym HOOK-WHAT$
@@ -510,10 +512,14 @@ CAST: ACTION>N ( [ -- ] -- n )
    UNTOLD$ {: what:str :}
    what STR:LEN 0<> if t sym why what SRCLOC:TOKEN$ >str s" " s" " 0 STOPPED then ;
 
+\ The running step's token, or with no run open the token being read.
+: STEP-TOKEN$ ( -- str )
+   RUN-TOKEN @ STR:LEN 0<> if RUN-TOKEN @ else SRCLOC:TOKEN$ >str then ;
+
 \ Stops at the running step, whose source a skipped word may have written; the
 \ help names the token after, which lies in the step's text.
 : UNREAD ( str str str -- ) {: after:str file:str bytes:str :}
-   RUN-TOKEN @ LOOSE-SYM @ EARLIER
+   STEP-TOKEN$ LOOSE-SYM @ EARLIER
    s" reads source a word that did not run may have written"
    after file bytes 0 STOPPED ;
 
@@ -565,7 +571,7 @@ CAST: ACTION>N ( [ -- ] -- n )
 : LOOSEN ( str n n bool -- ) {: t:str sym:n why:n parses:bool :}
    STATE @ EXACT <> if exit then
    sym LOOSE-SYM !  LOOSE WHERE @ GO
-   OWN-TEXT @ 0= if RUN-TOKEN @ s" " s" " UNREAD then
+   OWN-TEXT @ 0= if STEP-TOKEN$ s" " s" " UNREAD then
    RUN-UNTOLD @ {: what:str :}
    what STR:LEN 0<> if
       UNTOLD-TOKEN @ sym EARLIER what UNTOLD-TOKEN @ s" " s" " 0 STOPPED
@@ -588,9 +594,13 @@ CAST: ACTION>N ( [ -- ] -- n )
 : RUN-STEP ( [ -- ] bool -- n n ) {: q own:bool :}
    WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}
    RUN-TOKEN @ RUN-UNTOLD @ UNTOLD-TOKEN @ {: token:str untold:str at-untold:str :}
-   SRCLOC:TOKEN$ >str RUN-TOKEN !
-   own STEP-RUNS @ 0<> or  UNTOLD$ STR:LEN 0<> and if
-      UNTOLD$ RUN-UNTOLD !  SRCLOC:TOKEN$ >str UNTOLD-TOKEN !
+   SRCLOC:TOKEN$ >str {: step:str :}
+   \ A step of a stream the command line generated reads the program, as a
+   \ check's top level does: it is no run of the program's.
+   step GENERATED? 0= {: counts:bool :}
+   counts if step RUN-TOKEN ! then
+   counts  own STEP-RUNS @ 0<> or  and  UNTOLD$ STR:LEN 0<> and if
+      UNTOLD$ RUN-UNTOLD !  step UNTOLD-TOKEN !
    then
    back ALONE? own or if OWN else RUN then {: at:n :}
    back ALONE? 0=  own and if start OWN-AT ! then
@@ -610,14 +620,14 @@ CAST: ACTION>N ( [ -- ] -- n )
 : READING ( bool [ -- ] -- ) {: own:bool q :}
    ON? 0= if q execute exit then
    \ the step's run parsed past its token
-   LOOSE? if SRCLOC:TOKEN$ >str RUN-TOKEN @ STARTING$ UNREAD then
+   LOOSE? if SRCLOC:TOKEN$ >str STEP-TOKEN$ STARTING$ UNREAD then
    WHERE @ OWN-TEXT @ {: back:n outer:bool :}
    own OWN-TEXT !
    STATE @  back ALONE? if OWN-READ else READ then  GO
    q catch {: rc:n :}
    outer OWN-TEXT !
    STATE @ back GO
-   LOOSE?  outer 0=  and if RUN-TOKEN @ s" " s" " UNREAD then
+   LOOSE?  outer 0=  and if STEP-TOKEN$ s" " s" " UNREAD then
    rc 0<> if rc throw then ;
 
 \ ---- the check's start and ends ------------------------------------------------
