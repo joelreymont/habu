@@ -119,7 +119,9 @@ EXPORT CHECK:PACKAGE-NAME$
 EXPORT CHECK:SYM-SPELLING$
 EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:SYM.VIS
-EXPORT REJECTION:HOLDER
+EXPORT REJECTION:LOADER
+EXPORT REJECTION:LINK@
+EXPORT REJECTION:FRAME-BYTES$
 EXPORT REJECTION:FRAME-FILE$
 
 0 constant OFF
@@ -316,55 +318,62 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    sym CTL-FLAGS-SYM CTL-ACTS and 0<> if s"  acts outside the process" SAY exit then
    s"  threw after a word that did not run" SAY ;
 
-\ The name of the file whose text the interpreter starts to read when the
-\ token t lies in the root stream's text, which no file holds; else empty.
-: STARTING$ ( str -- str ) {: t:str :}
+\ The name and bytes of the file the interpreter starts to read when the token
+\ t lies in the root stream's text, which no file holds: the innermost open
+\ file, its bytes empty when it has none. Both empty otherwise.
+: STARTING$ ( str -- str str ) {: t:str :}
    REJECTION:ROOT-TEXT$ {: root:str :}
    t STR:DATA root STR:DATA - {: at:n :}
-   root STR:LEN 0=  at 0 <  or  at t STR:LEN + root STR:LEN >  or if s" " exit then
-   REJECTION:INPUT$ HOLDER MATCH nullable
-      none OF s" " ENDOF
-      some OF FRAME-FILE$ ENDOF
+   root STR:LEN 0=  at 0 <  or  at t STR:LEN + root STR:LEN >  or if s" " s" " exit then
+   LOADER @ MATCH nullable
+      none OF s" " s" " ENDOF
+      some OF SRCLOC:REC-TOP LINK@ MATCH nullable
+            none OF s" " s" " ENDOF
+            some OF {: fr:^ :} fr FRAME-FILE$  fr FRAME-BYTES$ ENDOF
+         ;MATCH ENDOF
    ;MATCH ;
 
-\ Ends the check at the token t, whose word does what the text says; at a token
-\ of the root stream that starts a file, it names and places that file.
-: STOPPED ( str n n str -- ) {: t:str sym:n why:n what:str :}
+\ Ends the check at the token t, whose word does what the text says; the help
+\ says to check the code after the token after. At a token of the root stream
+\ that starts a file, it names that file, placed when it has bytes.
+: STOPPED ( str n n str str -- ) {: t:str sym:n why:n what:str after:str :}
    ENDED WHERE @ GO
    REJECTED 0<> if EXIT-STATUS:REJECTED else EXIT-STATUS:FAILURE then {: rc:n :}
-   t STARTING$ {: file:str :}
+   t STARTING$ {: file:str bytes:str :}
    file STR:LEN 0<> {: stream:bool :}
    s" E-CHECK-STOPPED" REJECTION:OPEN
    s" the check ends at " SAY  stream if file else t then TICKS
    s" , which " SAY  what SAY
-   stream if REJECTION:INPUT$ STR:DATA 0 >str else t then REJECTION:AT
-   s" not run; nothing after it is checked" SAY
+   stream 0=  bytes STR:LEN 0<>  or if
+      stream if bytes STR:DATA 0 >str else t then REJECTION:AT
+      s" not run; nothing after it is checked" SAY
+   then
    sym why BECAUSE
    REJECTION:HELP
    stream if
       s" check " SAY  file TICKS  s"  on its own, or load the program to run it" SAY
    else
-      \ after where the step ended: a run that read source moved past t
-      s" put the code after " SAY  SRCLOC:TOKEN$ >str TICKS
+      s" put the code after " SAY  after TICKS
       s"  in a file of its own and check that, or load the program to run it" SAY
    then
    rc REJECTION:END ;
 
 \ Stops at the token t when the skipped word's type does not tell what it would
-\ do.
+\ do; the help names where the step ended, past t when its run read source.
 : STOP-UNTOLD ( str n n -- ) {: t:str sym:n why:n :}
    UNTOLD$ {: what:str :}
-   what STR:LEN 0<> if t sym why what STOPPED then ;
+   what STR:LEN 0<> if t sym why what SRCLOC:TOKEN$ >str STOPPED then ;
 
-\ Stops at the running step, whose source a skipped word may have written.
-: UNREAD ( -- )
+\ Stops at the running step, whose source a skipped word may have written; the
+\ help names the token after, which lies in the step's text.
+: UNREAD ( str -- ) {: after:str :}
    RUN-TOKEN @ LOOSE-SYM @ EARLIER
-   s" reads source a word that did not run may have written" STOPPED ;
+   s" reads source a word that did not run may have written" after STOPPED ;
 
 : LOOSEN ( n -- ) {: sym:n :}
    STATE @ EXACT <> if exit then
    sym LOOSE-SYM !  LOOSE WHERE @ GO
-   OWN-TEXT @ 0= if UNREAD then ;
+   OWN-TEXT @ 0= if RUN-TOKEN @ UNREAD then ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
 \ Runs q, the step's word: its throw, and MAY-RUN, ITSELF, or REJECTS for a run
@@ -389,14 +398,15 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 \ Runs q, the interpreter reading a source; own: the program's own text.
 : READING ( bool [ -- ] -- ) {: own:bool q :}
    ON? 0= if q execute exit then
-   LOOSE? if UNREAD then
+   \ the step's run parsed past its token
+   LOOSE? if SRCLOC:TOKEN$ >str UNREAD then
    WHERE @ OWN-TEXT @ {: back:n outer:bool :}
    own OWN-TEXT !
    STATE @  back ALONE? if OWN-READ else READ then  GO
    q catch {: rc:n :}
    outer OWN-TEXT !
    STATE @ back GO
-   LOOSE?  outer 0=  and if UNREAD then
+   LOOSE?  outer 0=  and if RUN-TOKEN @ UNREAD then
    rc 0<> if rc throw then ;
 
 \ ---- the check's start and ends ------------------------------------------------
@@ -419,7 +429,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    REJECTION:ENDED?  MUTED? 0=  and if exit then
    STATE @ case
       LOOSE of
-         SRCLOC:TOKEN$ >str LOOSE-SYM @ EARLIER s" ends the process" STOPPED
+         SRCLOC:TOKEN$ >str LOOSE-SYM @ EARLIER s" ends the process" SRCLOC:TOKEN$ >str STOPPED
       endof
       EXACT of
          REJECTED 0<> if  ENDED WHERE @ GO  s" " EXIT-STATUS:REJECTED die  then

@@ -284,6 +284,7 @@ create SPOT-BUF PATH-CAP allot
    s" E-MISMATCH" s" inner-loose.f:4:48" 70 CHECKS
    2 RECORDS=
    s" error[E-CHECK-STOPPED]: the check ends at `IN`" PROG$ GE-EXPECT-ERR-HAS
+   s" put the code after `IN` in" PROG$ GE-EXPECT-ERR-HAS
    \ A source a run reads after a skip, a file or text a run hands the
    \ interpreter, a literal's copy included, stops the check, as does a skip in
    \ such text: a skipped word may have written it.
@@ -311,6 +312,12 @@ create SPOT-BUF PATH-CAP allot
    s" E-CHECK-STOPPED" s" mem1.f:7:13" 1 CHECKS
    s" mem2.f" S\" require src/lib/fs.f\ncreate BUF 64 allot\n: PUT ( str -- ) {: t:str :} t STR:DATA BUF t STR:LEN BYTE-COPY ;\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  32 BUF 19 + c! ;\ns\" FIX : Q ( -- n ) 1 2 ;\" PUT\nBUF 22 >str evaluate\n" PROGRAM
    s" E-CHECK-STOPPED" s" mem2.f:6:13" 1 CHECKS
+   s" put the code after `evaluate` in" PROG$ GE-EXPECT-ERR-HAS
+   \ The help names the step's token, not the last token of the file it read.
+   s" nest.f" S\" W\n: Z ( -- ) ;\n" WRITE
+   s" nested.f" S\" require %/w.f  : NEST ( -- str ) s\" %/nest.f\" ;\ns\" NEST included : R ( -- n ) 1 2 ;\" evaluate\n" PROGRAM
+   s" E-CHECK-STOPPED" s" nested.f:2:38" 1 CHECKS
+   s" put the code after `included` in" PROG$ GE-EXPECT-ERR-HAS
    \ A file's return into text a skipped word may have written stops the
    \ check: FIX in g4.f blanks the `2` the text reads after `included`.
    s" g4.f" S\" FIX\n" WRITE
@@ -328,6 +335,13 @@ create SPOT-BUF PATH-CAP allot
    s" /bad.f`, which reads source a word that did not run may have written" PROG$ GE-EXPECT-ERR-HAS
    s" /bad.f:1:1" PROG$ GE-EXPECT-ERR-HAS
    s" /bad.f` on its own, or load the program to run it" PROG$ GE-EXPECT-ERR-HAS
+   \ An empty file is named with no place.
+   s" empty.f" s" " WRITE
+   s" empty.f" RUN-STREAM  UNTOUCHED
+   1 PROG$ GE-EXPECT-RC
+   s" /empty.f`, which reads source a word that did not run may have written" PROG$ GE-EXPECT-ERR-HAS
+   s" /empty.f` on its own, or load the program to run it" PROG$ GE-EXPECT-ERR-HAS
+   GT-ERR$ s" -->" STR:COUNT-SUB 0<> if PROG$ GE-FAIL then
    s" lib1.f" PROG-BUF GT-PATH PROG-U !
    s" " RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" lib1.f:3:18" 70 GIVES ;
 
