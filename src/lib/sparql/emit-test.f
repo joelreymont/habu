@@ -7415,7 +7415,7 @@ private
    q VEC:BYTES ;
 
 \ A union's or a grouped or DISTINCT sub-SELECT's maybe variable meets in its
-\ FROM item; a sliced, concatenating or sampled table joins as it did.
+\ FROM item; a table whose rows depend on read order joins with no lateral.
 : TEST-TABLE-GATED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a union's maybe variable meets in its FROM item" T-LABEL
@@ -7444,6 +7444,12 @@ private
    s" { SELECT ?shown (GROUP_CONCAT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
    al UNGATED
    s" { SELECT ?shown (SAMPLE(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
+   al UNGATED
+   s" and so does a summing or least one" T-LABEL
+   s" { SELECT ?shown (SUM(?z) AS ?c) (MIN(?z) AS ?lo) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
+   al UNGATED
+   s" and one whose FILTER's EXISTS holds a sliced sub-SELECT" T-LABEL
+   s" { ?shown <urn:q> ?z FILTER EXISTS { SELECT ?z WHERE { ?z <urn:p> ?y } LIMIT 3 } } UNION { ?shown <urn:p> ?z }"
    al UNGATED
    s" and so does one grouped by a volatile key" T-LABEL
    s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown (RAND() AS ?r) }"
@@ -7477,7 +7483,7 @@ private
    MAYBE-STATEMENT s" LEFT JOIN LATERAL" STR:COUNT-SUB 0 T= ;
 
 \ An OPTIONAL binding always a maybe variable of the rows before meets it in a
-\ lateral, by `=` alone where bound, unless a CTE or slice hides reads from `=`.
+\ lateral by `=`, unless something in its group stops the gate.
 : TEST-OPTIONAL-GATED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an OPTIONAL's one triple meets a maybe variable in a lateral" T-LABEL
@@ -7526,6 +7532,25 @@ private
    {: sliced:str :}
    sliced s" LATERAL" STR:COUNT-SUB 0 T=
    sliced s" AS t5 ON (t1.z IS NULL OR t1.z = t5.v2) WHERE" STR:COUNT-SUB 1 T=
+   s" so does a sampling, summing or least sub-SELECT, HAVING too" T-LABEL
+   s" OPTIONAL { SELECT ?shown (SAMPLE(?z) AS ?k) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
+   al OPTIONAL-UNGATED
+   s" OPTIONAL { SELECT ?shown (SUM(?z) AS ?c) (MIN(?z) AS ?lo) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
+   al OPTIONAL-UNGATED
+   s" OPTIONAL { SELECT ?shown WHERE { ?shown <urn:q> ?z } GROUP BY ?shown HAVING(SAMPLE(?z) != <urn:a>) }"
+   al OPTIONAL-UNGATED
+   s" and a sampled or sliced one at any depth of the group" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z { SELECT ?z (SAMPLE(?y) AS ?k) WHERE { ?z <urn:p> ?y } GROUP BY ?z } }"
+   al OPTIONAL-UNGATED
+   s" OPTIONAL { ?shown <urn:q> ?z { SELECT ?z WHERE { ?z <urn:p> ?y } LIMIT 3 } }"
+   al OPTIONAL-UNGATED
+   s" OPTIONAL { ?shown <urn:q> ?z OPTIONAL { ?z <urn:p> ?y { SELECT ?y WHERE { ?y <urn:q> ?w } LIMIT 3 } } }"
+   al OPTIONAL-UNGATED
+   s" OPTIONAL { ?shown <urn:q> ?z { SELECT ?z WHERE { ?z <urn:p> ?y { SELECT ?y (SAMPLE(?w) AS ?k) WHERE { ?y <urn:q> ?w } GROUP BY ?y } } } }"
+   al OPTIONAL-UNGATED
+   s" and one under an EXISTS in a nested group's FILTER" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z { ?z <urn:p> ?y FILTER NOT EXISTS { SELECT ?y WHERE { ?y <urn:q> ?w } LIMIT 3 } } }"
+   al OPTIONAL-UNGATED
    s" a volatile call in its group keeps today's text" T-LABEL
    s" OPTIONAL { ?shown <urn:q> ?z BIND(RAND() AS ?r) }" al OPTIONAL-UNGATED
    s" and so does a building call in a nested group's FILTER" T-LABEL

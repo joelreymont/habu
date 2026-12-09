@@ -17,7 +17,7 @@
 \ each native unguarded column that a triple of each branch names, where X
 \ is triples without walks, FILTERs, BINDs, groups, UNIONs and GRAPHs, or a
 \ sub-SELECT of such projecting the column plain or grouping by it, with no
-\ ORDER BY, slice, GROUP_CONCAT or SAMPLE, no volatile or built value and no
+\ ORDER BY, slice or aggregate but COUNT, no volatile or built value and no
 \ EXISTS in a value or CTE of its own, so each read gives the same rows; X
 \ is read once per branch, the last through one materialized copy of it, so
 \ rows that leave every k unbound read X's rows once per statement. Where

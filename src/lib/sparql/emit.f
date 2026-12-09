@@ -425,7 +425,7 @@ private
    repeat drop true ;
 
 \ Whether `=` on a column the query projects may reach an index, each read
-\ giving the same rows: no ORDER BY, slice, GROUP_CONCAT or SAMPLE.
+\ giving the same rows: no ORDER BY, slice or aggregate but COUNT.
 : PLAIN-SELECT? ( ^plan n -- bool )
    {: plan query:n :}
    plan TREE {: state :}
@@ -436,10 +436,8 @@ private
       else k N-GROUPBY <> if false exit then then
       state list NODE-B@
    repeat drop
-   state query QUERY-AGGREGATES {: calls:n :}
-   state calls CONCATS-IN? state calls OP-SAMPLE CALLED-IN? or
-   if false exit then
-   state calls PLAIN-VALUES? 0= if false exit then
+   plan query READ-ORDERED? if false exit then
+   state state query QUERY-AGGREGATES PLAIN-VALUES? 0= if false exit then
    state state query KEY-LIST PLAIN-VALUES? 0= if false exit then
    state query NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}

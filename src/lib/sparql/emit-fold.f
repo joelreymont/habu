@@ -29,9 +29,11 @@
 \ union, then written in the lateral rather than as a CTE, and a
 \ sub-SELECT's that projects the variable unsliced. A CTE the group's fold
 \ appends to a WITH, a volatile or building call but in the OPTIONAL's own
-\ FILTERs, an EXISTS in a BIND or a projection, and a nested OPTIONAL where
-\ an EXISTS around the OPTIONAL substitutes a binding or is volatile stop
-\ it, and such an OPTIONAL's text is the LEFT JOIN's alone. The lateral
+\ FILTERs, an EXISTS in a BIND or a projection, a sub-SELECT at any depth,
+\ in an EXISTS too, that is sliced or whose value depends on read order
+\ (SAMPLE, GROUP_CONCAT, MIN, MAX, SUM, AVG), and a nested OPTIONAL where an
+\ EXISTS around the OPTIONAL substitutes a binding or is volatile stop it,
+\ and such an OPTIONAL's text is the LEFT JOIN's alone. The lateral
 \ writes the group once more for each meeting, and its derived table takes
 \ an alias where the group would join as it is, so an OPTIONAL takes one
 \ only where these reads keep the reads so far within MOST; else it is a
@@ -478,9 +480,8 @@ private
    kind N-BIND = if false state state x NODE-A@ [: EXISTS-LEAF ;] WALK exit then
    kind N-OPTIONAL = plan ROW-FREE? 0= and ;
 
-\ Whether PostgreSQL pushes `=` on the variable into pattern n, top the
-\ OPTIONAL's group, down to a triple's read in each solution, unless n's
-\ fold made a CTE; the header says which.
+\ Whether `=` on the variable reaches a triple's read in each solution of
+\ pattern n, top the OPTIONAL's group; the header says which patterns.
 : REACHED? ( ^plan n n bool -- bool )
    {: plan part:n var:n top:bool :}
    plan TREE {: state :} state part NODE-K {: kind:n :}
@@ -515,12 +516,13 @@ private
    plan plan scope k VEC:AT o SAME-SQL TESTABLE? 0= if false exit then
    plan plan TREE it ITEM-NODE @ NODE-A@ o BINDING-VAR @ true REACHED? ;
 
-\ Whether the OPTIONAL's table tests its meetings itself: a gated compile, no
-\ CTE from its group's fold, a GATE-COLUMN?, and its copies' reads within MOST.
+\ Whether the OPTIONAL's table tests its meetings itself: a gated compile, its
+\ group no CTE nor order-dependent sub-SELECT, a GATE-COLUMN?, reads in MOST.
 : GATED-OPTIONAL? ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
       -- bool )
    {: plan it:^ cols:^ scope:^ :}
    plan PLAN-GATING @ GATING-UNGATED GATING-EQ if false exit then
+   plan plan TREE it ITEM-NODE @ NODE-A@ READ-ORDERED? if false exit then
    it ITEM-READS @ {: reads:n :}
    reads 0= if false exit then
    0 cols VEC:COUNT 0 ?do
