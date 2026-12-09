@@ -57,12 +57,13 @@
 \ server gave no usable answer or another error, the link kept; both leave the
 \ vector as it was. Parallel calls for one key share one renewal; once it ends,
 \ a call whose link was dropped or made again meanwhile looks at the key again.
-\ It throws FS's code, after one log line, for a renewed link's file it could
-\ not save, the vector then holding the token and the link the renewed tokens,
-\ its file the old ones or, unsynced, the new: a restart before a later save,
-\ with a server that rotates refresh tokens, may lose the link. It throws FS's
-\ code too for a dropped link's file it could not remove: one whose renewal was
-\ so answered, or a stale one with no refresh token.
+\ It throws FS's code, after one log line, for a link's file its own renewal
+\ could not save, the vector then holding the token and the link the renewed
+\ tokens, its file the old ones or, unsynced, the new: a later TOKEN for the key
+\ saves it again before it answers or renews, and when that save fails too,
+\ logs it and goes on. It throws FS's code too for a dropped link's file it
+\ could not remove: one whose renewal was so answered, or a stale one with no
+\ refresh token.
 \ DROP ( str -- ) removes the key's link file, syncs the store and drops the
 \ link; it throws FS's code as WEB-SESSION:END does, and never runs during
 \ WEB-SESSION:START.

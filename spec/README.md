@@ -1103,21 +1103,22 @@ A guard looks the name up under TABLE-LOCK: a fresh record admits, a stale one
 another guard renews admits while its access token is unexpired and otherwise
 makes the guard a waiter of that renewal, by the record's serial and round, and
 a stale settled one is dropped when it has no refresh token, else made asking
-with that guard the renewer of its serial. The renewer asks the issuer holding
-no lock; the ask ends with tokens, which RENEWED puts in the name's record when
-it is held with that serial, and only then saved; with E-REJECTED, which ends
-the record when it is still held with that serial, checked under STORE-LOCK; or
-with any other end, a halt included. However it ends, the finally settles the
-record when it is held with that serial, in its next round, and, whatever it
-found, posts a semaphore once for each waiter counted. A waiter takes a post,
-waits again while the record of its serial is held in the round it was found
-in, and then looks at a later record of the name as a new request does; else,
-never claiming the record of its serial, it admits by that record's unexpired
-token, answers 503 by an expired one, or answers none when no record is held.
-The renewer, unless its ask admitted, looks at the name again as a new request
-does once the record of its serial is no longer held, and else answers 503
-(AskerRelooks).
-The semaphore and its count of waiters are shared by every name, so a settle of
+with that guard the renewer of its serial. The renewer first saves the record
+again when it is behind, so its file holds the refresh token the ask presents
+unless that write fails, then asks the issuer holding no lock; the ask ends
+with tokens, which RENEWED puts in the name's record when it is held with that
+serial, and only then saved; with E-REJECTED, which ends the record when it is
+still held with that serial, checked under STORE-LOCK; or with any other end, a
+halt included. However it ends, the finally settles the record when it is held
+with that serial, in its next round, and, whatever it found, posts a semaphore
+once for each waiter counted. A waiter takes a post, waits again while the
+record of its serial is held in the round it was found in, and then looks at a
+later record of the name as a new request does; else, never claiming the record
+of its serial, it admits by that record's unexpired token, answers 503 by an
+expired one, or answers none when no record is held. The renewer, unless its
+ask admitted, looks at the name again as a new request does once the record of
+its serial is no longer held, and else answers 503 (AskerRelooks). The
+semaphore and its count of waiters are shared by every name, so a settle of
 another name posts for this one's waiters too, which sends them back to wait.
 Any guard may drop a sign-in's record at any time (END, an idle record, a
 callback's sweep); a link is never idle, so only END and a stale one's missing
@@ -1151,7 +1152,11 @@ The store: a make holds STORE-LOCK while it writes the new record's file over
 the name's, then, under TABLE-LOCK, takes out any held record of the name and
 links the new one; a write that throws removes the file and drops a held record
 of the name, and keeps no record. A renewal's save takes STORE-LOCK, reads the
-name's record under TABLE-LOCK and writes only while one is held. END and a
+name's record under TABLE-LOCK and writes only while one is held; a write that
+throws leaves the old file, or the new one in place unsynced, and marks the
+record behind. A look that would admit a record behind, and a renewer before
+its ask, first saves it again: under STORE-LOCK it reads and writes the record
+only while it is still behind, so parallel looks write it once. END and a
 rejected refresh take STORE-LOCK, remove the file, then take the record out
 under TABLE-LOCK. An idle record, or a stale one with no refresh token, is
 taken out under TABLE-LOCK, then its file is removed under STORE-LOCK while no
@@ -1176,21 +1181,24 @@ and END need it, a sweep does not.
 
 It proves that a held record has its file but between the two steps of a
 removal; that with no save or make under way the file holds the held record's
-last tokens, and with no drop or make under way a dropped record has none
-unless its removal failed, a save that raced the drop included, across makes
-that link a new record of the name; that a dropped record's file goes, unless
-its removal fails or a record of the name is held again; that STORE-LOCK is
-held exactly in the phases whose code holds it; and that a record whose END
-answered success, or that a rejected refresh ended with its file, is never
-held again, across restarts and power losses: a record held after it is a
-later make's. A sign-in dropped idle or stale whose file still stands when the
-process ends is read back, idle or stale again.
+last tokens unless the record is behind, and with no drop or make under way a
+dropped record has none unless its removal failed, a save that raced the drop
+included, across makes that link a new record of the name; that a dropped
+record's file goes, unless its removal fails or a record of the name is held
+again; that STORE-LOCK is held exactly in the phases whose code holds it; and
+that a record whose END answered success, or that a rejected refresh ended with
+its file, is never held again, across restarts and power losses: a record held
+after it is a later make's. A sign-in dropped idle or stale whose file still
+stands when the process ends is read back, idle or stale again. LookResaves
+proves that a look that admits or claims a record behind first saves it again,
+and ResaveCurrent that such a save, once it ends with a write that passed or
+finds the record current, leaves the file as seen and on the disk holding that
+record's tokens, so a restart reads them back.
 
 That a dropped record's file goes, that every ask ends and that every waiter
 ends (FileGoes, Ends and WaitEnds) rest on an assumption: a task waiting for
 STORE-LOCK, an OS mutex with no promise of fairness, or for a post other
-waiters may take, gets it in the end. A renewal's failed write, which may leave
-the file one change behind, is not modelled.
+waiters may take, gets it in the end.
 
 A directory sync that passes is taken to make every earlier change to that
 directory durable, even after an earlier sync of it failed: journaling
@@ -1210,7 +1218,7 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-links.cfg spec/Web
 
 A pass ends "Model checking completed. No error has been found."
 
-Nine mutants, each a cfg with one constant made FALSE and the constants of the
+Eleven mutants, each a cfg with one constant made FALSE and the constants of the
 smaller config that lets it fail, must fail. `WebSession-renew.cfg`
 (RenewCompare), RENEWED without its serial compare, violates ApplyHeld: an old
 link's renewal answers after the key is linked again and its tokens go into
@@ -1235,6 +1243,14 @@ waiter answers 503 by a later link, settled or asking.
 `WebSession-askerrelook.cfg` (AskerRelooks), GUARD-OF answering an unavailable
 ask without looking again, violates AskerOutcome: a guard drops the sign-in
 while its renewal is in flight, and the renewer, its ask failed, answers 503.
+`WebSession-noresave.cfg` (Resaves), a look that admits a record behind
+without saving it again, violates LookResaves with the sign-in's constants: a
+renewal's save fails and a look admits the renewed record, the file still
+holding the tokens before the renewal.
+`WebSession-claimresave.cfg` (ClaimResaves), a renewer that asks without
+saving a record behind first, violates LookResaves: a renewal's save fails, the
+record goes stale again, and a look claims it and asks at once, the file still
+holding the refresh token before the renewal.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-renew.cfg spec/WebSession.tla
@@ -1246,6 +1262,8 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-settle.cfg spec/We
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-faildrop.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-norelook.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-askerrelook.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-noresave.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-claimresave.cfg spec/WebSession.tla
 ```
 
 Copies of `WebSession.tla` with one change each must fail too. A copy whose

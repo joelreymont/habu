@@ -34,6 +34,9 @@
 \ empty client and an http token URL to a named host are E-OPERAND naming the
 \ value. START again, as a restart does, answers a link's token, and a renewed
 \ link is renewed after it by the refresh token its renewal was answered.
+\ A renewal whose save fails throws FS's code; the next TOKEN saves the link
+\ again, logging a save that fails too, and a renewal saves a link behind
+\ before it asks, so a renewal after START presents the newest refresh token.
 \ START under another key keeps a link's file and holds no link; START under
 \ its own key holds it again.
 \ Run: bin/hb --load src/lib/net/oauth-link-test.f
@@ -934,6 +937,59 @@ variable RENEWED-FROM-U
    s" user:ana" TOKEN-OF LINKED T=
    HTTP:STOP ;
 
+\ Mode 0500 lets no file be made in the store.
+: UNSAVED ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   s" /" FS:OWN-DIR? if exit then
+   s" a renewal whose save fails throws FS's code" T-LABEL
+   s" user:pia" s" sap-1" LINKED-AS 302 T=
+   s" user:pia" 3600 OAUTH-LINK-TEST:AGED
+   STORE$ $140 FS:CHMOD-MODE
+   [: [: s" user:pia" TOKEN-OF drop ;] E-FS-OPEN TTHROWSQ ;] CAPTURED
+   KEPT @ 0 VEC:RESIZE  PRESENTED$ KEPT @ VEC:APPEND
+   LOG$ s" , so the request fails: " STR:CONTAINS? TTRUE
+   s" a later TOKEN whose save fails too is linked and logs it" T-LABEL
+   TEST-ISSUER:REFRESHES {: before:n :}
+   [: s" user:pia" TOKEN-OF LINKED T= ;] CAPTURED
+   STORE$ FS:MODE-PRIVATE-DIR FS:CHMOD-MODE
+   LOG$ s" , which stays a change behind until a later look saves it: "
+   STR:CONTAINS? TTRUE
+   LOG$ s" , so the request fails: " STR:CONTAINS? TFALSE
+   s" the next TOKEN saves the renewed link again, renewing nothing" T-LABEL
+   s" user:pia" TOKEN-OF LINKED T=
+   TEST-ISSUER:REFRESHES before T=
+   s" after START its renewal presents the failed save's new refresh token"
+   T-LABEL
+   RESTART
+   s" user:pia" 3600 OAUTH-LINK-TEST:AGED
+   s" user:pia" TOKEN-OF LINKED T=
+   PRESENTED$ STR:LEN 0 > TTRUE
+   PRESENTED$ KEPT @ VEC:BYTES STR:= TFALSE ;
+
+\ Mode 0500 lets no file be made in the store; the token endpoint then
+\ answers 503 to the renewal of the link behind.
+: BEHIND-RENEWED ( -- )
+   HB-TARGET-WINDOWS? if exit then
+   s" /" FS:OWN-DIR? if exit then
+   s" a renewal of a link behind saves it before it asks" T-LABEL
+   s" user:rae" s" sap-1" LINKED-AS 302 T=
+   s" user:rae" 3600 OAUTH-LINK-TEST:AGED
+   STORE$ $140 FS:CHMOD-MODE
+   [: [: s" user:rae" TOKEN-OF drop ;] E-FS-OPEN TTHROWSQ ;] CAPTURED
+   STORE$ FS:MODE-PRIVATE-DIR FS:CHMOD-MODE
+   KEPT @ 0 VEC:RESIZE  PRESENTED$ KEPT @ VEC:APPEND
+   s" user:rae" 7200 OAUTH-LINK-TEST:AGED
+   s" " 503 FAIL-WITH
+   s" user:rae" TOKEN-OF UNAVAILABLE T=
+   ANSWERING
+   PRESENTED$ KEPT @ VEC:BYTES STR:= TFALSE
+   KEPT @ 0 VEC:RESIZE  PRESENTED$ KEPT @ VEC:APPEND
+   s" after START its renewal presents the newest refresh token" T-LABEL
+   RESTART
+   s" user:rae" 3600 OAUTH-LINK-TEST:AGED
+   s" user:rae" TOKEN-OF LINKED T=
+   PRESENTED$ KEPT @ VEC:BYTES T$= ;
+
 \ ISSUER! names this server's URL and is rejected while HTTP serves, so the
 \ server starts once to take a port and serves again on it.
 : SERVE-CASES ( -- )
@@ -961,7 +1017,7 @@ variable RENEWED-FROM-U
    SESSION-ID SIGNED-IN  OTHER-ID SIGNED-IN
    AUTHORIZES LINKS UNPROVEN DECLINED UNREDEEMED MALFORMED UNREACHED RENEWS
    SHARED RELINKED RELOOKED UNAVAILED DROPS INTERACTED LOGGED
-   RESTARTED ;
+   UNSAVED BEHIND-RENEWED RESTARTED ;
 
 T-RESET
 SERVE-CASES
