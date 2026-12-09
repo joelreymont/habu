@@ -44,9 +44,6 @@ private
    {: plan w :}
    plan TREE w JSON:WRITTEN$ COPY$ ;
 
-: TYPE$ ( ^syntax n -- str )
-   NODE-K N-IRI = if s" uri" else s" literal" then ;
-
 \ The datatype node's record, made with its IRI at the plan's first use of
 \ the node.
 : DATATYPE@ ( ^plan n -- ^datatype-member )
@@ -78,9 +75,7 @@ private
 \ A headed IRI's term, its value written as the head's bytes then the text.
 : HEADED-TERM ( ^JSON:writer ^syntax n -- ^JSON:writer )
    {: writer state term:n :}
-   writer JSON:WRITE-OBJECT-START
-   s" type" s" uri" JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" value" JSON:WRITE-KEY JSON:WRITE-STRING-START
+   writer true TERM-START JSON:WRITE-STRING-START
    state term HEAD$ JSON:WRITE-STRING-PART
    state term TEXT$ JSON:WRITE-STRING-PART
    JSON:WRITE-STRING-END JSON:WRITE-OBJECT-END ;
@@ -89,10 +84,13 @@ private
    {: writer plan term:n :}
    plan TREE {: state :}
    state term NODE-C@ 0<> if writer state term HEADED-TERM exit then
-   writer state term TYPE$ state term TEXT$ TERM-START
+   writer state term NODE-K N-IRI = TERM-START
+   state term TEXT$ JSON:WRITE-STRING
    state term NODE-B@ dup 0<> if
       {: language:n :}
-      s" xml:lang" state language TEXT$ +TERM-MEMBER
+      \ A tag is ASCII letters, digits and -, none of which JSON escapes.
+      s\" ,\"xml:lang\":\"" JSON:WRITE-RAW
+      state language TEXT$ JSON:WRITE-RAW s\" \"" JSON:WRITE-RAW
    else drop state term NODE-A@ dup 0<> if
       {: dtype:n :} plan dtype +DATATYPE
    else drop then then JSON:WRITE-OBJECT-END ;

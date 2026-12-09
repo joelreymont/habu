@@ -1596,11 +1596,11 @@ ENUM host-text column function type item ;ENUM
 
 \ A term's text is its compact Results JSON object: TERM-START's members, then
 \ `xml:lang` or `datatype` if any. Terms are one exactly when their texts match.
-: TERM-START ( ^JSON:writer str str -- ^JSON:writer )
-   {: writer kind:str value:str :}
+: TERM-START ( ^JSON:writer bool -- ^JSON:writer )
+   {: writer uri:bool :}
    writer JSON:WRITE-OBJECT-START
-   s" type" kind JSON:WRITE-FIELD-S JSON:WRITE-COMMA
-   s" value" value JSON:WRITE-FIELD-S ;
+   uri if s\" \"type\":\"uri\",\"value\":"
+   else s\" \"type\":\"literal\",\"value\":" then JSON:WRITE-RAW ;
 
 : +TERM-MEMBER ( ^JSON:writer str str -- ^JSON:writer )
    {: name:str value:str :}
@@ -1744,8 +1744,7 @@ ENUM host-text column function type item ;ENUM
 : WRITTEN-TERM$ ( ^reading ^term-read -- str ) {: rd:^ t:^ :}
    t TERM-READ-SEEN @ {: seen:n :}
    rd READING-WRITER @ JSON:RESET
-   t TERM-READ-URI @ if s" uri" else s" literal" then
-   t TERM-READ-VALUE @ TERM-START
+   t TERM-READ-URI @ TERM-START t TERM-READ-VALUE @ JSON:WRITE-STRING
    seen 3 BIT? if s" xml:lang" t TERM-READ-LANG @ +TERM-MEMBER then
    seen 2 BIT? if s" datatype" t TERM-READ-DATATYPE @ +TERM-MEMBER then
    JSON:WRITE-OBJECT-END JSON:WRITTEN$ rd READING-ARENA @ SAVE$ ;
