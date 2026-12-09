@@ -82,6 +82,9 @@ package PG
       some OF VEC:COUNT ENDOF
    ;MATCH ;
 
+\ CANCEL's interval between requests, which WAKE-CASES stretches.
+: PG-TEST:CANCEL-REPEAT-MS ( -- ^n )   CANCEL-REPEAT-MS ;
+
 ;package
 
 package PG-TEST
@@ -2334,6 +2337,71 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
    FAILED-SQLSTATE$ s" 57014" T$= CLEAR
    c PG:CLOSE ;
 
+
+variable WAKE-READ-AT
+variable WAKE-CANCELLED-AT
+TASK:MIN-STACK TASK:TASK WAKE-WORKER
+
+\ A 10 s interval parts a CANCEL the read wakes from one left to its interval;
+\ the owner's hold outlasts a dispatch, so CANCEL has parked before the read.
+10000 constant WAKE-REPEAT-MS
+1000 constant READ-HOLD-MS
+WAKE-REPEAT-MS 2 / constant WAKE-MS
+
+: OWNER-SLEEPS? ( PG:connection -- PG:connection bool )
+   dup CROSS-BACKEND atomic@ SLEEPING? ;
+
+: WAKE-CANCEL ( -- )
+   OPEN
+   ['] OWNER-SLEEPS? TEST-WAIT:POLL
+   0 CROSS-CONN @ TIME:FOREVER PG:CANCEL
+   mono-ns WAKE-CANCELLED-AT atomic!
+   PG:CLOSE
+   0 TASK:RETURN ;
+
+: WAKE-CASE ( -- )
+   s" the owner's read of its cancelled statement wakes the parked CANCEL" T-LABEL
+   OPEN {: c :}
+   c 0 CROSS-CONN !
+   c BACKEND CROSS-BACKEND atomic!
+   ['] WAKE-CANCEL WAKE-WORKER TASK:ACTIVATE
+   c ENDLESS-SLEEP$ SEND
+   c PENDING-SOCKET AIO:READABLE AWAIT-READY
+   READ-HOLD-MS >MS TASK:SLEEP
+   c RESULT-POLL mono-ns WAKE-READ-AT atomic!
+   OUTCOME-TAG TAG-FAILED T= CLEAR
+   WAKE-WORKER TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF throw ENDOF
+   ;MATCH
+   WAKE-CANCELLED-AT atomic@ WAKE-READ-AT atomic@ - TIME:NS-PER-MS /
+   WAKE-MS < TTRUE
+   c PG:CLOSE ;
+
+\ The handler holds the cancelled statement's result a second, so it arrives
+\ after the owner's own CANCEL has dispatched and parked.
+: HELD-SLEEP$ ( -- str )
+   s" do $$ begin perform pg_sleep('infinity'); exception when query_canceled then perform pg_sleep(1); raise; end $$" ;
+
+: OWN-WAKE-CASE ( -- )
+   s" the owner's own CANCEL returns once its socket brings the result" T-LABEL
+   OPEN {: c :}
+   c BACKEND CROSS-BACKEND atomic!
+   c HELD-SLEEP$ SEND
+   OPEN ['] OWNER-SLEEPS? TEST-WAIT:POLL PG:CLOSE
+   mono-ns {: began:n :}
+   c TIME:FOREVER PG:CANCEL
+   began ELAPSED-MS WAKE-MS < TTRUE
+   c RESULT-POLL OUTCOME-TAG TAG-FAILED T=
+   FAILED-SQLSTATE$ s" 57014" T$= CLEAR
+   c PG:CLOSE ;
+
+: WAKE-CASES ( -- )
+   CANCEL-REPEAT-MS @ {: was:n :}
+   WAKE-REPEAT-MS CANCEL-REPEAT-MS !
+   [: WAKE-CASE OWN-WAKE-CASE ;] [: was CANCEL-REPEAT-MS ! ;] finally ;
+
+
 256 constant PIPE-MSG-CAP
 PIPE-MSG-CAP BUFFER: PIPE-MSG
 
@@ -3319,7 +3387,7 @@ PW-RIGHT!
    KEPT-SHARE-CASES KEPT-STALE-CASES KEPT-TYPE-CASES KEPT-ABORT-CASES
    HALT-CONNECT-CASES BROKEN-REPLY-CASES SILENT-CANCEL-CASES
    READY-PAST-CASES
-   DROPPED-CANCEL-CASES OWN-CANCEL-CASES PIPE-PEER-CASES FAILED-SEND-CASES
+   DROPPED-CANCEL-CASES OWN-CANCEL-CASES WAKE-CASES PIPE-PEER-CASES FAILED-SEND-CASES
    PIPE-LOST-CASES KEYLESS-CLOSE-CASES
    SERVER-CASES ;
 

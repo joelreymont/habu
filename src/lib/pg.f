@@ -234,13 +234,15 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 -1 constant NO-RES                        \ a pipeline statement's result slot once handed over
 1 constant CANCEL-BUSY                    \ CONN-CANCEL's bit: a task dispatches through it
 -1 constant CANCEL-RACED                  \ a CONN-CANCEL swap another task's change beat
+1 constant CANCELLER-BIT                  \ set in every CONN-CANCELLER name, so the main thread's null TCB is one
 10 constant DEC-BASE
 $30 constant DIGIT-ZERO
 MEM-MAX-N constant NO-DEADLINE            \ an operation with no bound: no clock reaches it
 65535 constant PARAM-MAX                  \ a Bind message counts its parameters in 16 bits
 \ CANCEL's interval between requests: PostgreSQL drops a cancel that reaches a
 \ backend still reading its command.
-100 constant CANCEL-REPEAT-MS
+variable CANCEL-REPEAT-MS
+100 CANCEL-REPEAT-MS !
 
 \ A staged parameter: its arena offset, TEXT-LEN or its binary length, and
 \ its pg_type OID or NO-TYPE.
@@ -282,6 +284,7 @@ STRUCTURE conn-entry DERIVE addr
    FIELD bound n
    FIELD copy-row ^u8
    FIELD cancel n
+   FIELD canceller n    \ SELF-NAME of a task in CANCEL on the entry, else 0
    FIELD result-format n
    FIELD dirty n
    FIELD prepared ^n
@@ -328,6 +331,7 @@ TYPED-VARIABLE RESULTS POOL:pool<res-entry> SCRATCH-ONLY
 : CONN-BOUND ( n -- ^n ) CONN-ENTRY CONN-ENTRY-BOUND ;
 : CONN-COPY-ROW ( n -- ^^u8 ) CONN-ENTRY CONN-ENTRY-COPY-ROW ;
 : CONN-CANCEL ( n -- ^n ) CONN-ENTRY CONN-ENTRY-CANCEL ;
+: CONN-CANCELLER ( n -- ^n ) CONN-ENTRY CONN-ENTRY-CANCELLER ;
 : CONN-RESULT-FORMAT ( n -- ^n ) CONN-ENTRY CONN-ENTRY-RESULT-FORMAT ;
 : CONN-DIRTY ( n -- ^n ) CONN-ENTRY CONN-ENTRY-DIRTY ;
 : CONN-PREPARED ( n -- ^^n ) CONN-ENTRY CONN-ENTRY-PREPARED ;
@@ -522,10 +526,6 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
 
 : EXCHANGE? ( n exchange -- bool ) swap EXCHANGE@ EXCHANGE-EQ ;
 
-: MOVE-EXCHANGE ( exchange-event n -- ) {: e:exchange-event slot:n :}
-   e slot EXCHANGE@ EXCHANGE-STEP drop
-   EXCHANGE-TAG slot CONN-EXCHANGE atomic! ;
-
 \ A statement sent whose last result has not been read.
 : IN-FLIGHT? ( exchange -- bool )
    MATCH exchange
@@ -536,6 +536,25 @@ FSM:DEFINE EXCHANGE ( exchange-event ) exchange exchange-event
       pending OF true ENDOF
       copying OF true ENDOF
    ;MATCH ;
+
+CAST: N>TASK ( n -- ^n )
+
+\ Hints the task CONN-CANCELLER names that the slot's statement may have ended;
+\ a name read before its CANCELLER-CLEAR may hint a task past CANCEL.
+: WAKE-CANCELLER ( n -- ) {: slot:n :}
+   slot CONN-CANCELLER atomic@ {: name:n :}
+   name 0= if exit then
+   name CANCELLER-BIT invert and N>TASK TASK:WAKE ;
+
+\ A move out of flight hints the slot's CANCEL: this stores the exchange before
+\ it reads the name and CANCEL names itself before it reads the exchange.
+: MOVE-EXCHANGE ( exchange-event n -- ) {: e:exchange-event slot:n :}
+   slot EXCHANGE@ IN-FLIGHT? {: was:bool :}
+   e slot EXCHANGE@ EXCHANGE-STEP drop
+   EXCHANGE-TAG slot CONN-EXCHANGE atomic!
+   was 0= if exit then
+   slot EXCHANGE@ IN-FLIGHT? if exit then
+   slot WAKE-CANCELLER ;
 
 : CONNECTING? ( exchange -- bool )
    MATCH exchange
@@ -947,6 +966,31 @@ CAST: N>CANCEL ( n -- ^u8 )
    begin cell CANCEL-TRY dup CANCEL-RACED = while drop repeat ;
 
 
+\ The calling task's name in CONN-CANCELLER.
+: SELF-NAME ( -- n )   TASK:SELF-N CANCELLER-BIT or ;
+
+
+\ One attempt to name the calling task: true once named, or once the cell no
+\ longer holds its object, whose statement has then left flight.
+: NAME-TRY ( n n -- bool ) {: busy:n slot:n :}
+   slot CONN-CANCELLER atomic@ {: seen:n :}
+   slot CANCEL-CELL atomic@ busy <> if true exit then
+   seen SELF-NAME slot CONN-CANCELLER atomic-cas seen = ;
+
+
+\ Names the calling task while the slot's cell holds its object, so a CANCEL
+\ of the entry's closed connection never overwrites the next one's name.
+: CANCELLER-NAME ( n n -- ) {: held:n slot:n :}
+   held CANCEL-BUSY or {: busy:n :}
+   begin busy slot NAME-TRY until ;
+
+
+\ Clears the name before the cancel goes back, unless the slot's next
+\ connection's CANCEL named itself meanwhile.
+: CANCELLER-CLEAR ( n -- ) {: slot:n :}
+   SELF-NAME 0 slot CONN-CANCELLER atomic-cas drop ;
+
+
 \ Ends a dispatch, readying the object for the next. It goes back to the cell
 \ unless the owner finished the slot meanwhile, which left the free to this task.
 : CANCEL-GIVE ( n n -- ) {: held:n slot:n :}
@@ -1035,13 +1079,15 @@ CAST: N>CANCEL ( n -- ^u8 )
 
 \ A released entry's exchange reads `closed`, as a fresh entry's zero does,
 \ and it holds no statement map, so the next connection's session starts with
-\ none.
+\ none. The cell empties after the move out of flight, so a CANCEL that no
+\ longer finds its object there reads its statement ended.
 : VACATE-CONN ( n -- ) {: slot:n :}
    slot ARENA-RELEASE
    slot PREPARED-FREE
    NULL-ARG slot CONN-PG!
    NULL-ARG slot DRAIN-LAST!
    construct exchange-event close slot MOVE-EXCHANGE
+   slot CANCEL-DROP
    0 slot CONN-TX! ;
 
 
@@ -1115,7 +1161,6 @@ CAST: N>CANCEL ( n -- ^u8 )
       i RES-CONN@ slot = if i DROP-RESULT then
    loop
    slot DRAIN-LAST@ NULL-ADDR? 0= if slot DRAIN-LAST@ LIB-CLEAR then
-   slot CANCEL-DROP
    slot CONN-PG@ LIB-FINISH
    slot RETIRE-CONN-SLOT ;
 
@@ -2124,19 +2169,44 @@ SUMTYPE hold
 
 \ The next dispatch's time: CANCEL-REPEAT-MS from now, or the deadline first.
 : NEXT-DISPATCH ( n -- n ) {: deadline:n :}
-   mono-ns CANCEL-REPEAT-MS TIME:NS-PER-MS * + {: next:n :}
+   mono-ns CANCEL-REPEAT-MS @ TIME:NS-PER-MS * + {: next:n :}
    next deadline min ;
 
 
-\ A hint wakes the park early and it parks again; a halt ends the task here.
-: PARK ( n -- ) {: at:n :}
-   begin at TASK:WAIT-UNTIL while 0 TASK:HALT-UNWIND repeat ;
+\ Waits until the owner's socket turns readable or the time `at`; a halt
+\ ends the task here.
+: SOCKET-PARK ( n n -- ) {: slot:n at:n :}
+   slot CONN-PG@ LIB-SOCKET {: socket:n :}
+   socket 0 < if slot CONN-LOST then
+   socket >FD AIO:READABLE at TIME:LEFT AIO:WAIT-READY
+   MATCH AIO:readiness
+      ready OF drop ENDOF
+      timed-out OF ENDOF
+      rejected OF drop E-EXEC throw ENDOF
+   ;MATCH ;
+
+
+\ Parks until `at`, ended early by MOVE-EXCHANGE's hint once the statement
+\ leaves flight, or by its socket turning readable for the owner's own CANCEL; a halt ends the task here.
+: PARK ( connection n n bool n -- bool )
+   {: handle:connection slot:n armed:n own:bool at:n :}
+   own if
+      begin
+         slot at SOCKET-PARK
+         handle slot armed own HELD-ENDED? if true exit then
+      at PASSED? until
+      false exit
+   then
+   begin at TASK:WAIT-UNTIL while
+      0 TASK:HALT-UNWIND
+      handle slot armed own HELD-ENDED? if true exit then
+   repeat
+   handle slot armed own HELD-ENDED? ;
 
 
 : PARK-STEP ( connection n n bool n -- hold )
    {: handle:connection slot:n armed:n own:bool deadline:n :}
-   deadline NEXT-DISPATCH PARK
-   handle slot armed own HELD-ENDED? if HOLD-ENDED exit then
+   handle slot armed own deadline NEXT-DISPATCH PARK if HOLD-ENDED exit then
    deadline PASSED? if HOLD-PAST-BOUND exit then
    HOLD-DISPATCHING ;
 
@@ -2170,8 +2240,9 @@ public
    held 0= if exit then
    slot CONN-ARMED atomic@ {: armed:n :}
    slot CONN-OWNER@ TASK:SELF-N = {: own:bool :}
+   held slot CANCELLER-NAME
    [: handle slot armed own held deadline HOLD-STATEMENT ;]
-   [: held slot CANCEL-GIVE ;] finally ;
+   [: slot CANCELLER-CLEAR held slot CANCEL-GIVE ;] finally ;
 
 
 \ Empties the list (TEXT+, TYPED+, INT+, NULL+, BINARY+ and F64+ append $1, $2,
