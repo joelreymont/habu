@@ -371,8 +371,10 @@ through form then reads through the first token that equals a listed one,
 byte for byte, inclusive (`)` cannot be listed). A `:`, a definer, a comment or
 string opener among the operands is data. The word is still
 `W-CHECK-DEFERRED`. The declaration is compared with the bound its body gives:
-a word that reads at most one token takes only `parses: W 1`, any other
-declaration of it is `E-PARSES-DECL`. The
+a word that reads at most one token takes only `parses: W 1`, and one not
+`TRUSTED:` that reads the same count on every path (no read inside a branch or
+loop or after an exit, each read of a known count) takes only that count; any
+other declaration of it is `E-PARSES-DECL`. The
 engine keeps its own words' declarations, so a check knows how many tokens they read;
 any other word whose declaration the check did not read in the source it checks, a
 precompiled one among them, is undeclared;

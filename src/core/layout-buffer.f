@@ -386,17 +386,16 @@ private
 
 public
 
-\ The next token, as parse-name reads one, when it stands on the cursor's line:
-\ the bytes the read skips hold no line feed (CHECKER-TYPE-SPAN-BREAK?). For a
-\ token on a later line it reads none and leaves the cursor where it found it.
+\ The next token, as parse-name reads one, unless a line feed comes before it: then none.
+\ It looks before it reads: a `parses:` count takes each parse-name a body calls as a read.
 : STORAGE-LINE-TOKEN ( -- str )
-   data-base INP-CELL + @ {: at:n :}
-   parse-name {: s:str :}
-   s STR:DATA PTR>N at - {: gap:n :}
-   s STR:DATA gap - gap >str CHECKER-TYPE-SPAN-BREAK? if
-      at data-base INP-CELL + !  s STR:DATA 0 >str exit
-   then
-   s ;
+   REJECTION:INPUT$ {: in:str :}
+   in STR:DATA in STR:LEN + {: e:^ :}
+   in STR:DATA  data-base INP-CELL + @ in STR:DATA PTR>N -  + {: at:^ :}
+   at begin dup e < if dup c@ 32 <= else LBUF-FALSE then while 1 + repeat
+   {: p:^ :}
+   at p at - >str CHECKER-TYPE-SPAN-BREAK? if p 0 >str exit then
+   parse-name ;
 
 \ Whether the next token on the line is the SCRATCH-ONLY clause, consumed; any
 \ other is left unread.

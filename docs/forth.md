@@ -2967,9 +2967,12 @@ sections above.
   and terminators are standalone tokens, terminators are case-sensitive and
   `)` cannot be one. The declaration is a source-prepass claim, never a
   runtime parser definition, compared with the bound the body gives: a word
-  that reads at most one token takes only `parses: W 1`. Bad target, no
-  source-reading behavior, a declaration past a one-token reader, bad count
-  or malformed list is `E-PARSES-DECL`. Later declarations replace earlier ones;
+  that reads at most one token takes only `parses: W 1`, and one not
+  `TRUSTED:` that reads the same count on every path (no read inside a branch
+  or loop or after an exit, each read of a known count) takes only that count.
+  Bad target, no source-reading behavior, a declaration past a one-token
+  reader or other than that count, bad count or malformed list is
+  `E-PARSES-DECL`. Later declarations replace earlier ones;
   `undefine`/redefinition drops them; `EXPORT` copies them, but a calling
   wrapper does not inherit them. A declared call is still
   `W-CHECK-DEFERRED`; scanning resumes after its raw operands. EOF inside those operands leaves the call deferred.

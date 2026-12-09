@@ -982,6 +982,14 @@ LOCSHOW-INSTALL
    0 DEST !  TEXT TEXT-LEN @ >str ;
 
 
+\ N as the tag `reads N` appended at TEXT-LEN; a count below 1 appends nothing.
+: REND-READS ( n -- str )
+   {: n:n :}
+   1 DEST !
+   n 0 > IF s" reads " EMIT-STR  n RNUM  32 EMIT1 THEN
+   0 DEST !  TEXT TEXT-LEN @ >str ;
+
+
 : CTL-INTRINSIC-TAG ( n -- )
    {: ctl:n :}
    ctl CTL>INTRINSIC {: id:n :}

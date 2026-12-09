@@ -2358,6 +2358,60 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" parses-redeclared.f" FIXTURE!
    s" W" s" :3:9" 3 9 49 50 1 DECL-REJECTED-ALL ;
 
+: PARSES-TWO-READER ( -- )
+   SB-RESET  s" : W ( -- ) parse-name drop parse-name drop ;" SB-APPEND LF+ ;
+
+\ The fixture is checked, checked under --verify-only and loaded with status 0.
+: ACCEPTED-ALL ( -- )
+   s" " 0 CHECK-EXIT  s" --verify-only" 0 CHECK-EXIT  s" " 0 LOADED ;
+
+\ A body that reads the same count on every path bounds its declaration to that count; a
+\ branch around a read or a TRUSTED: body leaves it open.
+: TEST-PARSES-BODY-COUNT ( -- )
+   s" a parses: count other than the two tokens the body reads" T-LABEL
+   PARSES-TWO-READER
+   s" parses: W 11" SB-APPEND LF+
+   s" W a b" SB-APPEND LF+
+   s" : X ( -- n ) ;" SB-APPEND LF+
+   s" parses-past-two.f" FIXTURE!
+   s" W" s" :2:9" 2 9 53 54 2 DECL-REJECTED-ALL
+   s" a parses: count of the two tokens the body reads" T-LABEL
+   PARSES-TWO-READER
+   s" parses: W 2" SB-APPEND LF+
+   s" W a b" SB-APPEND LF+
+   s" : X ( -- n ) 1 ;" SB-APPEND LF+
+   s" parses-two.f" FIXTURE!
+   ACCEPTED-ALL
+   s" a parses: count on a body that reads inside a branch" T-LABEL
+   SB-RESET
+   s" : W ( -- ) parse-name drop true IF parse-name drop THEN ;" SB-APPEND LF+
+   s" parses: W 11" SB-APPEND LF+
+   s" parses-branch.f" FIXTURE!
+   ACCEPTED-ALL
+   s" parses: W 1 on a body that reads a token on the line, then one" T-LABEL
+   SB-RESET
+   s" : W ( -- ) LBUF:STORAGE-LINE-TOKEN drop parse-name drop ;" SB-APPEND LF+
+   s" parses: W 1" SB-APPEND LF+
+   s" W" SB-APPEND LF+
+   s" a" SB-APPEND LF+
+   s" : X ( -- n ) 7 ;" SB-APPEND LF+
+   s" X drop" SB-APPEND LF+
+   s" parses-line-token.f" FIXTURE!
+   ACCEPTED-ALL
+   s" a parses: count on a TRUSTED: body" T-LABEL
+   SB-RESET
+   s" TRUSTED: W ( -- ) parse-name drop parse-name drop ;" SB-APPEND LF+
+   s" parses: W 3" SB-APPEND LF+
+   s" parses-trusted.f" FIXTURE!
+   ACCEPTED-ALL
+   s" a parses: count on a word that calls a TRUSTED: body" T-LABEL
+   SB-RESET
+   s" TRUSTED: R2 ( -- ) parse-name drop parse-name drop ;" SB-APPEND LF+
+   s" : W ( -- ) R2 ;" SB-APPEND LF+
+   s" parses: W 3" SB-APPEND LF+
+   s" parses-trusted-call.f" FIXTURE!
+   ACCEPTED-ALL ;
+
 \ The word `;FUNCTION` builds is placed at its name in `FUNCTION:`.
 : SHADOWED-FN-AT ( str -- )
    {: path:str :}
@@ -6323,6 +6377,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-TARGET-FLAG-JOIN
    TEST-PARSES-REJECT
    TEST-PARSES-BODY-BOUND
+   TEST-PARSES-BODY-COUNT
    TEST-GENERATES
    TEST-GENERATES-READS-NONE
    TEST-GENERATES-SHADOW

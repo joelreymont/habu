@@ -1849,6 +1849,8 @@ variable INHSET
 \ Nonzero while one run of that body may run the code at the walk again: a loop is open.
 variable LOOPED
 variable RECURSED                         \ the definition calls itself
+\ The tokens the body's calls read so far, -1 once the paths may read different counts.
+variable READN
 }SCRATCH
 \ The facts of running F's code and G's: a second name created is read past the
 \ first, and two reads read more than one name.
@@ -1864,9 +1866,13 @@ variable RECURSED                         \ the definition calls itself
       CTL-PARSES invert and CTL-CREATES or
    THEN ;
 \ Every fact the body takes is charged here.
-: INH-ADD ( n -- )
+: INH-JOIN ( n -- )
    CTL-CHARGED and  LOOPED @ 0 <> IF FACTS-AGAIN THEN
    INHSET @ FACTS-JOIN INHSET ! ;
+\ INH-JOIN of facts whose reads have no one count: a quotation's run, an entry or a recursion.
+: INH-ADD ( n -- )
+   dup CTL-READS and 0 <> IF -1 READN ! THEN
+   INH-JOIN ;
 \ Running a quotation charges the runner with its facts.
 : INH-CHARGE ( n -- ) Q>FACTS INH-ADD ;
 \ The definition's facts: each call of itself runs all of its code again.
@@ -6338,7 +6344,7 @@ variable STEP-MARK
 
 \ Open trials, innermost last: each saves the trail height, the failure record
 \ and what a drain changes off the trail; QUOT-PAIR-AS restores its frame, UNPAIR CUR- cells.
-9 UREC-CELLS + constant UTRY-WIDTH
+10 UREC-CELLS + constant UTRY-WIDTH
 SCRATCH{
 TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
 }SCRATCH
@@ -6350,7 +6356,8 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
    TRAIL-N @ e !  USP @ e cell+ !  HOLD-I-N @ e 2 cells + !
    KEPT-RUN @ e 3 cells + !  KEPT-RUN-T @ e 4 cells + !  FACTS-MOVED @ e 5 cells + !
    FORALL-OPEN-N @ e 6 cells + !  INHSET @ e 7 cells + !  STEP-MARK @ e 8 cells + !
-   e 9 cells + RES-FALSE UREC-COPY
+   READN @ e 9 cells + !
+   e 10 cells + RES-FALSE UREC-COPY
    1 UTRY-N +! ;
 
 : UTRY-TOP ( -- ^n ) UTRY-N @ 1 - UTRY-AT ;
@@ -6362,10 +6369,11 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
    e cell+ @ USP !  e @ TRAIL-UNWIND  e 2 cells + @ HOLD-I-N !
    e 3 cells + @ KEPT-RUN !  e 4 cells + @ KEPT-RUN-T !  e 5 cells + @ FACTS-MOVED !
    e 6 cells + @ FORALL-OPEN-N !  e 7 cells + @ INHSET !  e 8 cells + @ STEP-MARK !
+   e 9 cells + @ READN !
    1 UNIFY-GEN +! ;
 
 \ Gives the failure record back what it held when the innermost trial opened.
-: U-UNFAIL ( -- ) UTRY-TOP 9 cells + RES-TRUE UREC-COPY ;
+: U-UNFAIL ( -- ) UTRY-TOP 10 cells + RES-TRUE UREC-COPY ;
 
 \ Closes the innermost trial; false takes back all but its failure record.
 : ;U-TRIAL ( bool -- ) 0= IF U-UNDO THEN  -1 UTRY-N +! ;
@@ -10338,6 +10346,7 @@ variable SIG-EXACT-MODE   0 SIG-EXACT-MODE !
 variable SIG-CTL   \ the control word, XFER-PACK form, the last facts text's tags gave
 variable SIG-NONZERO   \ the NORET.NONZERO masks, NONZERO-PACK form, the last facts text's tags gave
 variable SIG-PASS      \ the NORET.PASS places the last facts text's tags gave
+variable SIG-READS   -1 SIG-READS !   \ the tokens every call reads the last facts text's tags gave, -1 for none
 variable SIG-PE     \ the PE-TRUSTED-ONLY and PE-TOP-ONLY bits the last facts text's tags gave
 variable SIG-PARSES   -1 SIG-PARSES !   \ the parses count the last facts text's tags gave, -1 for none
 \ Its terminators inside the last facts text, blank-separated, 0 0 for none.
@@ -11785,6 +11794,14 @@ variable ROOT-SET-W
    ok  flt 0=  and  v 0 >  and  v 1 PASS-OUTS PASS-BITS * lshift <  and
    IF v SIG-PASS ! ELSE t SGBAD-SYNTAX! THEN ;
 
+\ `reads N`: every call reads N tokens after it, N at least 1.
+: SIG-READS-TAG ( str -- )
+   {: ts:str :}
+   SIG-READS @ 0 < 0= IF ts SGBAD-SYNTAX! THEN
+   NEXT-SIG-TOK {: t:str :}
+   t NUMERAL:READ drop {: v:n flt:bool ok:bool :}
+   ok  flt 0=  and  v 0 >  and IF v SIG-READS ! ELSE t SGBAD-SYNTAX! THEN ;
+
 
 : SIG-INTRINSIC ( str -- )
    {: ts:str :}
@@ -11809,6 +11826,7 @@ variable ROOT-SET-W
    ts s" throws" STR:= IF ts SIG-THROWS RES-TRUE EXIT THEN
    ts s" nonzero" STR:= IF ts SIG-NONZERO-TAG RES-TRUE EXIT THEN
    ts s" passes" STR:= IF ts SIG-PASS-TAG RES-TRUE EXIT THEN
+   ts s" reads" STR:= IF ts SIG-READS-TAG RES-TRUE EXIT THEN
    ts s" intrinsic" STR:= IF ts SIG-INTRINSIC RES-TRUE EXIT THEN
    RES-FALSE ;
 
@@ -12000,7 +12018,7 @@ variable ROOT-SET-W
 
 : PARSE-FACTS ( -- n n n n )
    SL @ {: len:n :}
-   0 SIG-CTL !  0 SIG-NONZERO !  0 SIG-PASS !  0 SIG-PE !
+   0 SIG-CTL !  0 SIG-NONZERO !  0 SIG-PASS !  -1 SIG-READS !  0 SIG-PE !
    RES-FALSE SIG-TAGS-ONLY !
    -1 SIG-PARSES !  NULL-PTR SIG-PARSES-A !  0 SIG-PARSES-U !
    NULL-PTR SIG-CREATES-A !  0 SIG-CREATES-U !
@@ -20757,9 +20775,9 @@ TABLE-BASE SFX-GEN-A     variable SFX-GEN-U
    CERTIFIED? E-ADD-EFFECT DL-TAKE
    RECOVERY-USED? IF at RECOVERY-RECORD THEN ;
 
-\ 64 seven-cell entries. The boot holds the grammar a product starts with
+\ 64 eight-cell entries. The boot holds the grammar a product starts with
 \ (KEYWORD-AXIOMS); a load grows it on demand.
-$E00 constant NORET-INIT-CAP
+$1000 constant NORET-INIT-CAP
 
 \   SYM      the symbol the facts are about; 0 terminates the store.
 \   FLAG     the symbol's whole CONTROL WORD in the XFER-PACK format: the flags
@@ -20781,6 +20799,8 @@ $E00 constant NORET-INIT-CAP
 \            input past the 20th claims nothing.
 \   PASS     which declared input each output is on every return, counted
 \            from the tops in nodes (PASS-INPUT); 0 for a word with no body.
+\   READS    the tokens every call reads after it, plus one; 0 when the calls
+\            read no one count.
 $0 constant NORET-SYM-OFF
 $8 constant NORET-FLAG-OFF
 $10 constant NORET-SYMPREV-OFF
@@ -20788,7 +20808,8 @@ $18 constant NORET-CREATES-OFF
 $20 constant NORET-SOURCE-OFF
 $28 constant NORET-NONZERO-OFF
 $30 constant NORET-PASS-OFF
-$38 constant NORET-ENTRY
+$38 constant NORET-READS-OFF
+$40 constant NORET-ENTRY
 : NORET.SYM ( ^a -- ^a ) NORET-SYM-OFF + ;
 : NORET.FLAG ( ^a -- ^a ) NORET-FLAG-OFF + ;
 : NORET.SYMPREV ( ^a -- ^a ) NORET-SYMPREV-OFF + ;
@@ -20796,6 +20817,7 @@ $38 constant NORET-ENTRY
 : NORET.SOURCE ( ^a -- ^a ) NORET-SOURCE-OFF + ;
 : NORET.NONZERO ( ^a -- ^a ) NORET-NONZERO-OFF + ;
 : NORET.PASS ( ^a -- ^a ) NORET-PASS-OFF + ;
+: NORET.READS ( ^a -- ^a ) NORET-READS-OFF + ;
 
 
 create NORETS-BOOT NORET-INIT-CAP allot
@@ -20923,6 +20945,8 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
 
 : NORET-NONZERO@ ( n -- n ) NORET-NONZERO-OFF NORET-NEWEST@ ;
 : NORET-PASS@ ( n -- n ) NORET-PASS-OFF NORET-NEWEST@ ;
+\ NORET.READS decoded: -1 for no one count.
+: NORET-READS@ ( n -- n ) NORET-READS-OFF NORET-NEWEST@ 1 - ;
 
 \ A source the capture swept (a private word of a sealed package) keeps its id
 \ and answers no identity.
@@ -20940,7 +20964,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
 \ Every appender carries forward the facts it has nothing to say about: the
 \ newest entry wins, so an appender writing only its own part would retire the
 \ rest.
-: NORET-APPEND {: sym:n flag:n dmask:n rmask:n creates:n source:n nonzero:n pass:n :}
+: NORET-APPEND {: sym:n flag:n dmask:n rmask:n creates:n source:n nonzero:n pass:n reads:n :}
    WRITE-WINDOW-CK
    sym 0= IF EXIT THEN
    flag dmask rmask XFER-PACK {: ctl:n :}
@@ -20954,6 +20978,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    source NORET-REC NORET.SOURCE !
    nonzero NORET-REC NORET.NONZERO !
    pass NORET-REC NORET.PASS !
+   reads 1 + NORET-REC NORET.READS !
    NORET-END @ sym NRX-LINK
    NORET-END @ NORET-ENTRY + NORET-END !
    NORET-TERM
@@ -20963,9 +20988,13 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
       NORET-END @ HIDX-CTL-DEP+
    THEN ;
 
+: NORET-ADD-READS ( n n n n n n n n -- )
+   {: sym:n flag:n dmask:n rmask:n creates:n nonzero:n pass:n reads:n :}
+   sym flag dmask rmask creates sym NORET-SOURCE@ nonzero pass reads NORET-APPEND ;
+
 : NORET-ADD-PASS ( n n n n n n n -- )
    {: sym:n flag:n dmask:n rmask:n creates:n nonzero:n pass:n :}
-   sym flag dmask rmask creates sym NORET-SOURCE@ nonzero pass NORET-APPEND ;
+   sym flag dmask rmask creates nonzero pass sym NORET-READS@ NORET-ADD-READS ;
 
 : NORET-ADD-CREATES ( n n n n n n -- )
    {: sym:n flag:n dmask:n rmask:n creates:n nonzero:n :}
@@ -21239,26 +21268,31 @@ package CHECK
 : NORET-ADD {: s:str flag:n :}
    s CHECKER-RECORD-SYM flag 0 0 NORET-ADD-SYM ;
 
-: NORET-SYM-AXIOM {: sym:n s:str flag:n nonzero:n :}
+: NORET-SYM-AXIOM {: sym:n s:str flag:n nonzero:n reads:n :}
    sym BUILD-SYM-END @ < 0= IF
       s" checker: the kernel object has no record for " ERROR-TEXT:TYPE
       s ERROR-TEXT:TYPE
       S\" , which a no-return axiom names\n" ERROR-TEXT:TYPE
       s" " EXIT-STATUS:INTERNAL die
    THEN
-   sym flag 0 0 sym NORET-CREATES@ sym NORET-SOURCE@ nonzero sym NORET-PASS@ NORET-APPEND ;
+   sym flag 0 0 sym NORET-CREATES@ sym NORET-SOURCE@ nonzero sym NORET-PASS@ reads NORET-APPEND ;
 
 : NORET-AXIOM {: s:str flag:n :}
-   s PE-SYM-OF s flag 0 NORET-SYM-AXIOM ;
+   s PE-SYM-OF {: sym:n :}  sym s flag 0 sym NORET-READS@ NORET-SYM-AXIOM ;
+
+\ The axiom of S, which reads one token on every call.
+: NORET-READER-AXIOM {: s:str flag:n :}
+   s PE-SYM-OF s flag 0 1 NORET-SYM-AXIOM ;
 
 \ The axiom of a word that divides by the inputs DIV and throws the inputs
 \ THROW, as a body's NORET.NONZERO masks.
 : NORET-NONZERO-AXIOM {: s:str flag:n div:n throw:n :}
-   s PE-SYM-OF s flag div throw 0 NONZERO-PACK NORET-SYM-AXIOM ;
+   s PE-SYM-OF {: sym:n :}
+   sym s flag div throw 0 NONZERO-PACK sym NORET-READS@ NORET-SYM-AXIOM ;
 
 \ The axiom of S, a word package PKG's private section holds.
 : NORET-PRIVATE-AXIOM {: pkg:str s:str flag:n :}
-   pkg SYM-PRIVATE s SYM-INTERN  s flag 0 NORET-SYM-AXIOM ;
+   pkg SYM-PRIVATE s SYM-INTERN {: sym:n :}  sym s flag 0 sym NORET-READS@ NORET-SYM-AXIOM ;
 
 \ The axioms of the symbols KEYWORD-EFFECTS interns, a product's whole prefix.
 : KEYWORD-AXIOMS ( -- )
@@ -21297,14 +21331,14 @@ package CHECK
    s" PROFILER" s" die-closed" CTL-DEAD NORET-PRIVATE-AXIOM
    s" evaluate" CTL-RENDERS CTL-CORE-OP or INTRINSIC-TOP-ONLY INTRINSIC>CTL or NORET-AXIOM
    s" evaluate-closed" CTL-RENDERS NORET-AXIOM
-   s" parse-name" CTL-PARSES NORET-AXIOM
+   s" parse-name" CTL-PARSES NORET-READER-AXIOM
    s" literal" CTL-RENDERS NORET-AXIOM
    s" compile," CTL-RENDERS NORET-AXIOM
    s" ;" CTL-RENDERS NORET-AXIOM
    s" PROVIDED-XT" s" ITEM-RUN" CTL-RENDERS NORET-PRIVATE-AXIOM
    s" PROVIDED-XT" s" DEFINE-RUN" CTL-RENDERS NORET-PRIVATE-AXIOM
    s" PROVIDED-XT" s" VARIABLE-RUN" CTL-RENDERS NORET-PRIVATE-AXIOM
-   s" create" CTL-CREATES INTRINSIC-CREATE INTRINSIC>CTL or NORET-AXIOM
+   s" create" CTL-CREATES INTRINSIC-CREATE INTRINSIC>CTL or NORET-READER-AXIOM
    s" 0=" CTL-CORE-OP CTL-ZERO-TRUE or NORET-AXIOM
    s" 0<>" CTL-CORE-OP CTL-ZERO-FALSE or NORET-AXIOM
    s" <>" CTL-CORE-OP NORET-AXIOM
@@ -21394,7 +21428,7 @@ private
    off NORET-CELL NORET-CTL@ {: ctl:n :}
    sym ctl XFER-FLAGS ctl XFER-DMASK ctl XFER-RMASK
    off NORET-CELL NORET.CREATES @ 0 off NORET-CELL NORET.NONZERO @
-   off NORET-CELL NORET.PASS @ NORET-APPEND ;
+   off NORET-CELL NORET.PASS @  off NORET-CELL NORET.READS @ 1 - NORET-APPEND ;
 
 \ --- kept `parses:` declarations.
 \ The `parses:` and `parses-through:` declarations the load and the source
@@ -21508,7 +21542,7 @@ PDECL-P PDECL-CAP-V 1 PDECL-END STORE+
    E-ADD-DELETED
    sym RES-FALSE DFER-ADD-SYM
    sym -1 0 PDECL-ADD
-   sym 0 0 0 0 0 0 0 NORET-APPEND
+   sym 0 0 0 0 0 0 0 -1 NORET-APPEND
    NORET-END @ NORET-ENTRY / 0 ?do i NORET-ENTRY * sym NORET-SOURCE-RETIRE loop ;
 
 
@@ -22014,9 +22048,10 @@ package CHECK
    ctl XFER-FLAGS or {: flags:n :}
    sym CTL-WORD-SYM  flags ctl XFER-DMASK ctl XFER-RMASK XFER-PACK <>
    sym NORET-NONZERO@ nz <> or
-   sym NORET-PASS@ pass <> or IF
+   sym NORET-PASS@ pass <> or
+   sym NORET-READS@ 0 >= or IF
       sym flags ctl XFER-DMASK ctl XFER-RMASK
-      sym NORET-CREATES@ nz pass NORET-ADD-PASS
+      sym NORET-CREATES@ nz pass -1 NORET-ADD-READS
    THEN ;
 
 \ MADE-GIVE from the facts record REC's header holds.
@@ -22592,7 +22627,7 @@ EXPORT CHECKER-OVERLAY:CARRIES?
    src CTL-MASKS-SYM {: dm:n rm:n :}
    src NORET-CREATES@ {: creates:n :}
    s EXPORT-TAIL$ CHECKER-RECORD-SYM ctl dm rm creates
-   src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@ NORET-APPEND ;
+   src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@ src NORET-READS@ NORET-APPEND ;
 
 \ An export of a does> definer publishes the definer's clause too, under the
 \ clause's name in the export's wordlist. PRIV is EXPORT-SYM's record.
@@ -26847,6 +26882,7 @@ variable CTLNEW
 variable CTLDNEW   variable CTLRNEW   \ the intact masks recorded beside them
 variable CTLZNEW   \ the NORET.NONZERO masks
 variable CTLPNEW   \ the NORET.PASS places
+variable CTLKNEW   \ the NORET.READS count, -1 for none
 \ the engine folds A-Z in keyword and dict matching — fold every token the same
 \ way (into a scratch copy: the source text may live in the read-only image).
 variable TKFU
@@ -27164,7 +27200,8 @@ private
    \ of an interpret-mode `create`, read as a call to it.
    sym CTL-FLAGS-SYM {: flags:n :}
    flags CTL-INHERITED and 0 <> IF
-      sym flags CTL-INHERITED invert and sym CTL-MASKS-SYM NORET-ADD-SYM
+      sym flags CTL-INHERITED invert and sym CTL-MASKS-SYM
+      sym NORET-CREATES@ sym NORET-NONZERO@ sym NORET-PASS@ -1 NORET-ADD-READS
    THEN
    effect sym CREATED-LINK-SYM ;
 
@@ -29318,7 +29355,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
    0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  0 DEAD-STK-N !  NULL-PTR DEADTA !  0 DEADTU !
-   0 THDEDGES !  0 THREDGES !  0 THSET !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 ACTS-FROM !  0 LOOPED !  0 RECURSED !  0 DUE-N !
+   0 THDEDGES !  0 THREDGES !  0 THSET !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 ACTS-FROM !  0 READN !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !

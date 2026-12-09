@@ -261,6 +261,20 @@ EXPORT TFAM:TFL-VPADS
    0 FIELD-LOAN-PENDING !
    SCOPE-FIELD-STEP ;
 
+\ The tokens a call of sym reads, -1 when not one count: its kept `parses:` count, else
+\ its facts'.
+: CALL-READS ( n -- n ) {: sym:n :}
+   sym PDECL-FIND {: cnt:n t:str kept:bool :}
+   kept IF t STR:LEN 0= IF cnt ELSE -1 THEN EXIT THEN
+   sym NORET-READS@ ;
+
+\ Adds a read of N tokens, -1 for no one count, to READN. Inside an open frame or after
+\ an exit the paths may read different counts, so the body has none.
+: READS-ADD ( n -- ) {: n:n :}
+   READN @ 0 < IF EXIT THEN
+   n 0 <  #CFC @ 0 > or  XSET @ 0 <> or IF -1 READN ! EXIT THEN
+   READN @ n + READN ! ;
+
 : DO-TOK-BODY ( str -- ) {: s:str :}
    0 CURSYM !
    s LITERAL-TOK? IF EXIT THEN
@@ -271,8 +285,11 @@ EXPORT TFAM:TFL-VPADS
    \ a call that runs when the word runs gives facts: an admitted immediate does not.
    TSTART @ s STR:LEN POSTPONED-REC NULLABLE:SOME?
    data-base EFFECT-CELL + @ 0 <>  and {: built:bool :}
-   s TOK-SYM @ IMM-READS 0 <  POST-ON @ 0 <>  or  built or IF
-      TOK-SYM @ CTL-INHERITED-SYM INH-ADD  TOK-SYM @ ACTS-NOTE
+   POST-ON @ 0=  built 0= and {: runs:bool :}
+   s TOK-SYM @ IMM-READS 0 <  runs 0= or IF
+      TOK-SYM @ CTL-INHERITED-SYM {: f:n :}
+      f INH-JOIN  TOK-SYM @ ACTS-NOTE
+      f CTL-READS and 0 <> IF runs IF TOK-SYM @ CALL-READS ELSE -1 THEN READS-ADD THEN
    THEN
    id DEFINER-TOK IF EXIT THEN
    id INTRINSIC-CELL-FETCH = IF CELL-FETCH-TOK EXIT THEN
@@ -1662,7 +1679,11 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
 
 \ The body's facts but PASS, read after its coercions, which may charge one. MAY
 \ is PATH-MAY? before MAY-END; without declared inputs, SIG, no mask claims any.
+\ Only a checked body that reads and never calls itself has one count of tokens.
 : WALK-FACTS ( bool bool -- ) {: may:bool sig:bool :}
+   INH-FACTS CTL-READS and 0 <>  READN @ 0 > and  RECURSED @ 0= and
+   DVERD @ VERDICT-CHECKED = and  BWIN-UNJUDGED @ 0= and  \ --verify-only counts no TRUSTED: body
+   IF READN @ ELSE -1 THEN CTLKNEW !
    THDEDGES @ XEDGES-OTHER? {: thr:bool :}
    0
    may 0=  PATH-DEAD? and  XSET @ 0= and IF CTL-DEAD or THEN
@@ -1797,9 +1818,10 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       sym CTL-WORD-SYM
       CTLNEW @ CTLDNEW @ CTLRNEW @ XFER-PACK <>
       sym NORET-NONZERO@ CTLZNEW @ <> or
-      sym NORET-PASS@ CTLPNEW @ <> or IF
+      sym NORET-PASS@ CTLPNEW @ <> or
+      sym NORET-READS@ CTLKNEW @ <> or IF
          sym CTLNEW @ CTLDNEW @ CTLRNEW @
-         sym NORET-CREATES@ sym NORET-SOURCE@ CTLZNEW @ CTLPNEW @ NORET-APPEND
+         sym NORET-CREATES@ sym NORET-SOURCE@ CTLZNEW @ CTLPNEW @ CTLKNEW @ NORET-APPEND
       THEN
       CHECK-SIG? IF
          NMA @ NMU @ >str  CHECKER-USIG-CERT-PARSED
@@ -1820,7 +1842,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       NMA @ NMU @ >str CHECK-REC-ADMIT
       NMA @ NMU @ >str CHECKER-RECORD-SYM {: lsym:n :}
       lsym  INH-FACTS CTL-OPAQUE or CTL-MAYDEAD or  0 0  lsym NORET-CREATES@
-      NZ-LEFT-FACT 0 NORET-ADD-PASS
+      NZ-LEFT-FACT 0 -1 NORET-ADD-READS
       NMA @ NMU @ >str  NMOFF @ TADDR NMU @ >str  RES-TRUE CHECKER-USIG-CERT-ADD-PENDING
    THEN
    dup 0 =  over 1 = or  MULTI-ERR? and  NMU @ 0 > and
@@ -3117,6 +3139,22 @@ private
    THEN
    ts kind DECL-HELP ;
 
+: TOKENS$ ( n -- str ) 1 = IF s"  token" ELSE s"  tokens" THEN ;
+
+\ The declaration's keyword KS and target TS, a word every call of which reads N tokens.
+: PARSES-REJECT-READS ( str str n -- )
+   {: ks:str ts:str n:n :}
+   s" E-PARSES-DECL" REJECTION:OPEN
+   s" the " REJECTION:EMIT-STR  ks CODE-SPAN
+   s"  declaration names " REJECTION:EMIT-STR  ts CODE-SPAN
+   s" , which reads " REJECTION:EMIT-STR  n REJECTION:EMIT-U  n TOKENS$ REJECTION:EMIT-STR
+   s"  after it on every call" REJECTION:EMIT-STR  ts REJECTION:AT
+   s" reads " REJECTION:EMIT-STR  n REJECTION:EMIT-U  n TOKENS$ REJECTION:EMIT-STR
+   REJECTION:HELP
+   s" write `parses: " REJECTION:EMIT-STR  ts REJECTION:EMIT-STR  32 REJECTION:EMIT1
+   n REJECTION:EMIT-U  s" `, or delete this declaration" REJECTION:EMIT-STR
+   DECL-END ;
+
 \ The declaration's keyword KA KU and target TA TU.
 : PARSES-REJECT ( str str n -- )
    {: ks:str ts:str kind:n :}
@@ -3141,7 +3179,8 @@ private
 
 \ A declaration on a deferred or opaque word stands unjudged: what the word runs is unseen. With no
 \ checker symbol to key it, a declaration that stands bounds nothing (none). A judged word whose
-\ facts read without CTL-READS-MORE reads at most one token, so takes only `parses: W 1`.
+\ facts read without CTL-READS-MORE reads at most one token, so takes only `parses: W 1`; one
+\ whose every call reads N tokens takes only `parses: W N`.
 : PARSES-TARGET ( str str n bool -- n n nullable<n> )
    {: ks:str s:str cnt:n through:bool :}
    s TOP-BINDING-REC {: sym:n eff1:n ctl:n rec:nullable<n> :}
@@ -3157,6 +3196,10 @@ private
       ctl CTL-READS and 0= IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULLABLE:NONE EXIT THEN
       ctl CTL-READS-MORE and 0=  through cnt 1 <> or  and IF
          ks s PARSES-READS-ONE PARSES-REJECT 0 0 NULLABLE:NONE EXIT
+      THEN
+      sym NORET-READS@ {: reads:n :}
+      reads 0 >  through cnt reads <> or  and IF
+         ks s reads PARSES-REJECT-READS 0 0 NULLABLE:NONE EXIT
       THEN
    THEN
    eff1 0= IF 0 0 NULLABLE:NONE EXIT THEN
@@ -4149,7 +4192,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    SIG-RAW-MODE save GUEST-CELL  SIG-FACTS-MODE save GUEST-CELL  SIG-CTL save GUEST-CELL
    SIG-NONZERO save GUEST-CELL  SIG-PASS save GUEST-CELL  SIG-TAGS-ONLY save GUEST-CELL
    SIG-PE save GUEST-CELL  SIG-CREATES-U save GUEST-CELL
-   SIG-PARSES save GUEST-CELL  SIG-PARSES-U save GUEST-CELL
+   SIG-PARSES save GUEST-CELL  SIG-PARSES-U save GUEST-CELL  SIG-READS save GUEST-CELL
    SIG-OVERLOAD-U save GUEST-CELL  SIGSCOPE-ON save GUEST-CELL  SIGSCOPE-U save GUEST-CELL ;
 
 \ The latches E-ADD-EFFECT sets for the record the engine publishes next.
@@ -4296,8 +4339,8 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    ix 0 sym NORET-NEWEST occurrence RECORD-LINK-WRITE
    ix mark 1 + RECORD-LINK-READ! ;
 
-: READ-TAGS ( n n n n n n -- ) {: ix:n sym:n ctl:n nz:n pass:n mark:n :}
-   sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK 0 nz pass NORET-ADD-PASS
+: READ-TAGS ( n n n n n n n -- ) {: ix:n sym:n ctl:n nz:n pass:n reads:n mark:n :}
+   sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK 0 nz pass reads NORET-ADD-READS
    ix sym mark READ-LINK ;
 
 : READ-BODY ( str n -- )
@@ -4315,19 +4358,20 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
       {: ctl:n pe:n ca:^ cu:n hasr:bool :}
    SIG-OVERLOAD-A @  SIG-OVERLOAD-U @  SIG-NONZERO @  SIG-PASS @ {: oa:^ ou:n nz:n pass:n :}
    SIG-PARSES @  SIG-PARSES-A @  SIG-PARSES-U @ {: pn:n pa:^ pu:n :}
+   SIG-READS @ {: reads:n :}
    SIG-TAGS-ONLY @ IF
       pe 0 <>  pn 0 >= or  cu 0 <> or  ou 0 <> or
       ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> or IF
          s name READ-REJECT EXIT
       THEN
-      ix sym ctl nz pass mark READ-TAGS EXIT
+      ix sym ctl nz pass reads mark READ-TAGS EXIT
    THEN
    din dout rin rout hasr sym pe ou 0 <> READ-FIRST
    oa ou >str sym READ-OVERLOADS 0= IF s name READ-REJECT EXIT THEN
    ca cu >str READ-MADE {: made:n good:bool :}
    good 0= IF s name READ-REJECT EXIT THEN
-   sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK made nz pass
-   NORET-ADD-PASS
+   sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK made nz pass reads
+   NORET-ADD-READS
    ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> IF sym RES-TRUE DFER-ADD-SYM THEN
    pn 0 >= IF sym pn pa pu >str PDECL-ADD-TEXT THEN
    ix sym mark READ-LINK ;
@@ -4359,7 +4403,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    src CTL-MASKS-SYM {: dm:n rm:n :}
    src NORET-CREATES@ {: creates:n :}
    sym ctl dm rm creates src CHECKER-SYM-SOURCE src NORET-NONZERO@ src NORET-PASS@
-   NORET-APPEND ;
+   src NORET-READS@ NORET-APPEND ;
 
 \ The effect an export of sym takes: its newest signature, else its first
 \ primitive effect, which lies below the user records USIG-NEWEST indexes.

@@ -75,7 +75,8 @@ package FILE-OBJECTS-TEST
 52 constant VREC-DECL                    \ the value-record sequence's vr.f's
 53 constant VREC-MID                     \ and vr-mid.f's
 54 constant BUFFER-DECL                  \ buffer-decl.f's, which buffer-filled.f requires
-55 constant TAILS                        \ TAIL$'s tails
+55 constant PARSES-WORD                  \ parses-word.f's, which parses-main.f requires
+56 constant TAILS                        \ TAIL$'s tails
 55 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -282,6 +283,7 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i VREC-DECL = if s" /vrec/vr.f.hfo" exit then
    i VREC-MID = if s" /vrec/vr-mid.f.hfo" exit then
    i BUFFER-DECL = if s" /test/fixtures/file-objects/buffer-decl.f.hfo" exit then
+   i PARSES-WORD = if s" /test/fixtures/file-objects/parses-word.f.hfo" exit then
    s" /test/fixtures/file-objects/seal-second.f.hfo" ;
 
 : ROOT! ( str -- ) {: out:str :}
@@ -1439,6 +1441,23 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" CT2" WHICH!  CTOR-REJECTED {: warm:n :}
    s" the build exits as CT does" LABEL  warm cold T=
    s" the build links ctor-sum.f" CTOR-SUM LINKED ;
+
+\ parses-main.f's build: it rejects the `parses:` declaration at its target on parses-main.f's
+\ line 6.
+: PARSES-REJECTED ( CMD:command -- CMD:command )
+   s" test/fixtures/file-objects/parses-main.f" FAILING-BUILD {: rc:n :}
+   CMD:ERR$ s" error[E-PARSES-DECL]" STR:CONTAINS? {: coded:bool :}
+   CMD:ERR$ s" test/fixtures/file-objects/parses-main.f:6:9" STR:CONTAINS? coded and {: named:bool :}
+   named  rc 70 =  and 0= if rc SHOW then
+   s" the build rejects the declaration with E-PARSES-DECL" LABEL  named TTRUE
+   s" the build exits 70" LABEL  rc 70 T= ;
+
+\ Guards a body's read count through a link: PR2 links parses-word.f's object, whose facts text
+\ carries the count, and is rejected as PR, which compiles it, is.
+: PARSES-CASE ( CMD:command -- CMD:command )
+   s" PR" WHICH!  PARSES-REJECTED  PARSES-WORD KEEP
+   s" PR2" WHICH!  PARSES-REJECTED
+   s" the build links parses-word.f" PARSES-WORD LINKED ;
 
 \ export-main.f's image, run in its own process, since the boundary under test is the written
 \ file: its input calls each export in a definition, then at top level, defines a word with
@@ -2891,7 +2910,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    [: WARM-A WARM-CUT WARM-GROW WARM-FLIP WARM-B WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE FOUR-CASE PATH-CASE STALE-CASE HIDDEN-CASE
       SEALED-CASE
       STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
-      CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE EXPORT-CASE
+      CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE EXPORT-CASE
       MOVED-CASE COPY-CASE ADDR-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
       PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READ-CASE LIST-CASE LINK-CASE TASK-CASE
       SAMEFILE-CASE ANCHORED-CASE SPAWN-CASE ZIP-CASE KIND-CASE ARENA-CASE PFIELD-CASE
