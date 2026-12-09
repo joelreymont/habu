@@ -8,14 +8,19 @@
 \ substitution meets has no column, in a CTE or a lateral.
 \
 \ The reads of the levels below a group and the joined groups sharing its
-\ items hold while that group stands, in one frame, with no OPTIONAL set
-\ aside: a level changes only while it, or a joined group sharing its items,
-\ is the top one, and a blank node made meanwhile is none they read, a label
-\ being one group's. The substitution changes only around an EXISTS, whose
-\ level stops the scan, and while a union's arms are written, which marks
+\ items hold while that group stands, with no OPTIONAL set aside: a level
+\ changes only while it, or a joined group sharing its items, is the top
+\ one, and a blank node made meanwhile is none they read, a label being one
+\ group's. The substitution changes only around an EXISTS, whose level
+\ stops the scan, and while a union's arms are written, which marks
 \ nothing; the nodes uncounted for one NEEDED lie in the top's FILTERs; and
 \ a HAVING becomes and stops being the plan's node only while its query's
 \ level is the top.
+\
+\ A sub-SELECT's level stops the scan too, so no scan crosses a frame: what
+\ the frame around reads of its names is found once, by a scan of the levels
+\ below it, and holds while it stands, those levels unchanged and nothing set
+\ aside then, a set-aside needing exactly two levels.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
@@ -33,7 +38,7 @@ require src/lib/sparql/emit-filter.f
 package SPARQL
 private
 
-\ Marks for a CTE point in the work arena, the outermost frame depth 1.
+\ Marks for a CTE point in the work arena.
 : NEW-MARKS ( ^plan -- )
    {: plan :}
    plan WORK-AL {: al:^ :}
@@ -41,7 +46,7 @@ private
    al plan TREE VAR-COUNT 1+ ALLOC:BYTES drop m MARKS-NAMES !
    al plan TREE VAR-COUNT 1+ ALLOC:BYTES drop m MARKS-COUNTS !
    al plan PLAN-VARIABLES @ VEC:COUNT ALLOC:BYTES drop m MARKS-BLANKS !
-   1 m MARKS-DEPTH ! false m MARKS-ALL ! 1 m MARKS-ADDS !
+   false m MARKS-ALL ! 1 m MARKS-ADDS !
    m plan PLAN-MARKS ! ;
 
 \ Makes lower marks in the syntax's arena, which no region's end or CTE
@@ -64,7 +69,7 @@ private
    a MARKS-NAMES @ b MARKS-NAMES @ plan TREE VAR-COUNT 1+ BYTE-COPY
    a MARKS-COUNTS @ b MARKS-COUNTS @ plan TREE VAR-COUNT 1+ BYTE-COPY
    a MARKS-BLANKS @ b MARKS-BLANKS @ blanks BYTE-COPY
-   a MARKS-DEPTH @ b MARKS-DEPTH !  a MARKS-ALL @ b MARKS-ALL ! ;
+   a MARKS-ALL @ b MARKS-ALL ! ;
 
 \ Marks the name numbered k read, its count saturating at 2.
 : +NUMBER-READ ( ^plan n -- )
@@ -72,7 +77,7 @@ private
    plan PLAN-MARKS @ {: m:^ :}
    m MARKS-COUNTS @ k + {: c:^ :}
    c c@ m MARKS-ADDS @ + 2 min >U8 c c!
-   m MARKS-DEPTH @ >U8 m MARKS-NAMES @ k + c! ;
+   1 m MARKS-NAMES @ k + c! ;
 
 : +BLANK-READ ( ^plan n -- )
    {: plan var:n :} 1 plan PLAN-MARKS @ MARKS-BLANKS @ var + c! ;
@@ -149,12 +154,11 @@ private
    counted 0= if 0 m MARKS-ADDS ! then
    plan node +NODE-READS  adds m MARKS-ADDS ! ;
 
-\ Whether marks m hold every name read, or the name numbered k read at their
-\ depth.
+\ Whether marks m hold every name read, or the name numbered k read.
 : NAME-MARKED? ( ^marks n -- bool )
    {: m:^ k:n :}
    m MARKS-ALL @ if true exit then
-   m MARKS-NAMES @ k + c@ m MARKS-DEPTH @ = ;
+   m MARKS-NAMES @ k + c@ 0<> ;
 
 \ Whether the substitution binds a variable of name k.
 : OUTER-NAMED? ( ^plan n -- bool )
@@ -476,28 +480,22 @@ private
    ;MATCH l plan TOP-LEVEL = and if plan ONCE-READS then
    plan state cell NODE-B@ +PROJECTION-READS ;
 
-\ Enters a subquery's frame: its projection reads each name once, live where
-\ read or substituted outside or with DISTINCT; then the query's own reads.
-: +SUBQUERY-READS ( ^plan ^level -- )
-   {: plan l:^ :}
+\ Marks, on fresh marks, sub-SELECT level s's reads: each projected name
+\ counted once and read where around holds; then the query's own reads.
+: +SUBQUERY-READS ( ^plan n ^VEC:vector<bool> -- )
+   {: plan s:n around:^ :}
    plan TREE {: state :}
    plan PLAN-MARKS @ {: m:^ :}
-   l LEVEL-NODE @ {: query:n :}
-   m MARKS-DEPTH @ {: d:n :}
-   m MARKS-ALL @ state query NODE-FLAGS@ F-DISTINCT and 0<> or {: every:bool :}
-   d 1+ m MARKS-DEPTH ! false m MARKS-ALL !
-   state VAR-COUNT 1+ 0 ?do 0 m MARKS-COUNTS @ i + c! loop
-   state query QUERY-NAMES begin dup 0<> while
-      {: list:n :} state state list NODE-A@ NODE-VALUE@ {: k:n :}
-      m MARKS-NAMES @ k + c@ d = every or
-      d 1 = if plan k OUTER-NAMED? or then
-      if d 1+ >U8 m MARKS-NAMES @ k + c! then
+   plan PLAN-LEVELS @ s VEC:AT {: l:^ :}
+   0 state l LEVEL-NODE @ QUERY-NAMES begin dup 0<> while
+      {: j:n list:n :} state state list NODE-A@ NODE-VALUE@ {: k:n :}
+      around j VEC:AT @ if 1 m MARKS-NAMES @ k + c! then
       1 m MARKS-COUNTS @ k + c!
-      state list NODE-B@
-   repeat drop  plan l +QUERY-READS ;
+      j 1+ state list NODE-B@
+   repeat 2drop  plan l +QUERY-READS ;
 
-\ Whether the reads of a level of the kind stop the scan for those
-\ around it: a marker of what a CTE point there has already met.
+\ Whether a level of the kind stops the scan for those around it: a marker of
+\ what a CTE point there has already met, or a subquery's frame.
 : STOP? ( edge -- bool )
    MATCH edge
       group OF false ENDOF
@@ -505,14 +503,15 @@ private
       exists OF true ENDOF
       semi OF true ENDOF
       steps OF true ENDOF
-      select OF false ENDOF
+      select OF true ENDOF
    ;MATCH ;
 
-\ The level the scan stops at: the innermost STOP? one, else the
-\ outermost.
-: STOP-LEVEL ( ^plan -- n )
-   PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT 1- begin
+\ The level a scan down from level k stops at: the innermost STOP? one at
+\ or below k, else the outermost.
+: STOP-LEVEL ( ^plan n -- n )
+   {: plan k:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   k begin
       dup 0 > if dup ls swap VEC:AT LEVEL-KIND @ STOP? 0= else false then
    while 1- repeat ;
 
@@ -521,9 +520,9 @@ private
    {: plan late:^ :}
    late VEC:COUNT 0 ?do plan late i VEC:AT @ +ITEM-READS loop ;
 
-\ Marks what the scan's last level reads: a walk's steps their ends, a MINUS
-\ the items before it, the statement what joins after the slice, then its reads.
-: +LOW-READS ( ^plan n -- )
+\ Marks what the scan's last level, no sub-SELECT's, reads: steps their ends, a
+\ MINUS the items before it, the statement what joins after slicing, its reads.
+: +BASE-READS ( ^plan n -- )
    {: plan low:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
    ls low VEC:AT {: l:^ :}
@@ -550,7 +549,7 @@ private
       exists OF ENDOF
       semi OF ENDOF
       steps OF ENDOF
-      select OF plan l +SUBQUERY-READS ENDOF
+      select OF ENDOF
    ;MATCH ;
 
 \ For x and each GRAPH around it between low and top, outermost first, marks
@@ -574,6 +573,47 @@ private
    plan plan PLAN-GRAPHS @ a b +GRAPH-LEVELS {: from:n :}
    b from ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop ;
 
+\ Sub-SELECT level s's names read around it; a base's are found first, so
+\ no two of these scans' marks are live at once.
+: AROUND-NAMES ( ^plan n -- ^VEC:vector<bool> )
+   {: plan s:n :}
+   plan PLAN-LEVELS @ s VEC:AT LEVEL-AROUND @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   plan TREE {: state :}
+   plan s 1- STOP-LEVEL {: base:n :}
+   base 0 > plan PLAN-LEVELS @ base VEC:AT LEVEL-KIND @ EDGE-SELECT EDGE-EQ and
+   {: sub:bool :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan PLAN-MARKS @ {: was:^ :}
+   sub if plan base plan base RECURSE plan NEW-MARKS +SUBQUERY-READS
+   else plan NEW-MARKS plan base +BASE-READS then
+   plan base s +SPAN-READS
+   plan PLAN-MARKS @ {: m:^ :}
+   plan PLAN-LEVELS @ s VEC:AT {: l:^ :}
+   l LEVEL-NODE @ {: query:n :}
+   state query NODE-FLAGS@ F-DISTINCT and 0<> {: distinct:bool :}
+   state query QUERY-NAMES {: names:n :}
+   state SYNTAX-ARENA @ ARENA:ALLOCATOR state names LIST-LENGTH [type] bool
+   VEC:NEW {: around:^ :}
+   0 names begin dup 0<> while
+      {: j:n list:n :} state state list NODE-A@ NODE-VALUE@ {: k:n :}
+      m k NAME-MARKED? distinct or sub 0= if plan k OUTER-NAMED? or then
+      around j VEC:AT !
+      j 1+ state list NODE-B@
+   repeat 2drop
+   around NULLABLE:SOME l LEVEL-AROUND !
+   was plan PLAN-MARKS !  work mark ARENA:CUT  around ;
+
+\ Marks what the scan's last level reads, a sub-SELECT's from what the frame
+\ around reads of its names.
+: +LOW-READS ( ^plan n -- )
+   {: plan low:n :}
+   low 0 > plan PLAN-LEVELS @ low VEC:AT LEVEL-KIND @ EDGE-SELECT EDGE-EQ and if
+      plan low plan low AROUND-NAMES +SUBQUERY-READS exit
+   then plan low +BASE-READS ;
+
 \ The levels below a group that is a table of the group under it read its
 \ columns.
 : +FENCE ( ^plan -- )
@@ -591,7 +631,6 @@ private
    lm LOWER-MARKS-UNDER @ {: at:n :}
    at low < at under > or if false exit then
    lm LOWER-MARKS-LIVE @
-   lm LOWER-MARKS-FRAME @ plan PLAN-FRAME @ = and
    lm LOWER-MARKS-SET-ASIDE @ plan PLAN-AFTER-SLICE @ VEC:COUNT = and ;
 
 \ Keeps the plan's marks as the lower marks of the levels up to under in
@@ -609,7 +648,6 @@ private
    plan plan PLAN-MARKS @ kept vars COPY-MARKS
    under lm LOWER-MARKS-UNDER !
    true lm LOWER-MARKS-LIVE !
-   plan PLAN-FRAME @ lm LOWER-MARKS-FRAME !
    plan PLAN-AFTER-SLICE @ VEC:COUNT lm LOWER-MARKS-SET-ASIDE ! ;
 
 \ Whether kept lower marks hold for the levels from low to under; if so the
@@ -648,9 +686,9 @@ private
 \ folded: the levels down to the scan's last, outermost first.
 : NEEDED ( ^plan ^item -- )
    {: plan it:^ :}
-   plan STOP-LEVEL {: low:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
    ls VEC:COUNT 1- {: top:n :}
+   plan top STOP-LEVEL {: low:n :}
    low top = if plan NEW-MARKS plan low +LOW-READS exit then
    plan top ITEMS-LEVEL 1- {: under:n :}
    plan low under LOWER-NEEDED  plan under top +SPAN-READS

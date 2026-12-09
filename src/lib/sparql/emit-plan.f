@@ -600,25 +600,26 @@ STRUCTURE level DERIVE addr
    \ Its reach's columns: none until asked, empty for no reach.
    FIELD reach nullable<VEC:vector<binding>>
    FIELD reach-cte nullable<cte>  \ none for no reach
+   \ A sub-SELECT's: whether the frame around reads each name it projects, in
+   \ projection order; none until a scan first stops at the level.
+   FIELD around nullable<VEC:vector<bool>>
 ;STRUCTURE
 
-\ What a CTE point reads after it: by syntax number the depth of the frame
-\ reading a name, 0 if none, and its count; by variable whether a blank is read.
+\ What a CTE point reads after it: by syntax number, non-zero where the frame
+\ reads a name, and its count; by variable whether a blank is read.
 STRUCTURE marks DERIVE addr
    FIELD names ^u8
-   FIELD counts ^u8  \ the frame at depth's reads of a name
+   FIELD counts ^u8
    FIELD blanks ^u8
    FIELD adds n  \ what a read adds to its count, 0 for none
-   FIELD depth n  \ the frame a read marks; at the end, the CTE point's
-   FIELD all bool  \ that frame reads every variable
+   FIELD all bool  \ the frame reads every variable
 ;STRUCTURE
 
 \ The marks of the levels from the scan's last to under, which hold while
-\ the level above under stands, in their frame, with no more set aside.
+\ the level above under stands, with no more set aside.
 STRUCTURE lower-marks DERIVE addr
    FIELD under n
    FIELD live bool  \ false once the level above under is popped
-   FIELD frame n
    FIELD set-aside n
    FIELD marks ^marks  \ its blanks point into blanks
    \ A blank's mark for each variable made when they were found.
@@ -1071,7 +1072,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
-   NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE ! ;
+   NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE !
+   NULLABLE:NONE l LEVEL-AROUND ! ;
 
 \ The index of the innermost level that is not a group's, -1 when all are.
 : MARKER ( ^plan -- n )
