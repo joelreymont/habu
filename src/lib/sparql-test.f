@@ -202,6 +202,20 @@ STRUCTURE texts DERIVE addr
    s" select jsonb_set(s,'{sources}',jsonb_build_array(((s#>'{sources,0}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node UNION ALL VALUES (97,''Ghost'',12,true,false))','where','ok','scope','scope')),((s#>'{sources,6}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (47,70,700,97,NULL::bigint,NULL::bigint,true,true))','where','ok','scope','scope'))))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ SCOPE-JOIN-STORE whose fact source's `follows` lists its object column o,
+\ F holding also a fact 48 t:70 97 outside the scope.
+: FOLLOWS-JOIN-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',jsonb_build_array(((s#>'{sources,0}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node UNION ALL VALUES (97,''Ghost'',12,true,false))','where','ok','scope','scope')),((s#>'{sources,6}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (47,70,700,97,NULL::bigint,NULL::bigint,true,true),(48,70,702,97,NULL::bigint,NULL::bigint,true,false))','where','ok','scope','scope','follows',jsonb_build_array('o')))))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ SCOPE-JOIN-STORE whose F of facts holds also a fact 49 t:72 40 outside the
+\ scope, its object a node in it, keyed 720 of no key set.
+: OBJECT-JOIN-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" select jsonb_set(s,'{sources}',jsonb_build_array(((s#>'{sources,0}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node UNION ALL VALUES (97,''Ghost'',12,true,false))','where','ok','scope','scope')),((s#>'{sources,6}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.fact UNION ALL VALUES (47,70,700,97,NULL::bigint,NULL::bigint,true,true),(49,72,720,40,NULL::bigint,NULL::bigint,true,false))','where','ok','scope','scope'))))::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description whose default graph's sources give `rows`: each
 \ F its table in the store and a row whose `ok` is false, of subject 2 or, in
 \ node, 6.
@@ -749,6 +763,31 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ The query answers the expected document on the store and on
 \ SCOPE-JOIN-STORE, whose statement names keep but never gone.
 : SCOPE-JOINED ( str str str str -- ) [: SCOPE-JOIN-IN ;] ARENA:WITH ;
+
+: ALONE-ON ( str str str str ^texts ^ARENA:arena -- )
+   {: q:str keep:str gone:str w:str store:^ a:^ :}
+   q store a ANSWER-ON keep gone w a ALONE-OF ;
+
+: SCOPE-JOIN-ON-IN ( str str str str ^ARENA:arena -- )
+   {: a:^ :} a SCOPE-JOIN-STORE a ALONE-ON ;
+
+\ On SCOPE-JOIN-STORE the query answers the expected document and its
+\ statement names keep but never gone.
+: SCOPE-JOIN-ON ( str str str str -- ) [: SCOPE-JOIN-ON-IN ;] ARENA:WITH ;
+
+: FOLLOWS-JOIN-IN ( str str str str ^ARENA:arena -- )
+   {: a:^ :} a FOLLOWS-JOIN-STORE a ALONE-ON ;
+
+\ On FOLLOWS-JOIN-STORE the query answers the expected document and its
+\ statement names keep but never gone.
+: FOLLOWS-JOINED ( str str str str -- ) [: FOLLOWS-JOIN-IN ;] ARENA:WITH ;
+
+: OBJECT-JOIN-IN ( str str str str ^ARENA:arena -- )
+   {: a:^ :} a OBJECT-JOIN-STORE a ALONE-ON ;
+
+\ On OBJECT-JOIN-STORE the query answers the expected document and its
+\ statement names keep but never gone.
+: OBJECT-JOINED ( str str str str -- ) [: OBJECT-JOIN-IN ;] ARENA:WITH ;
 
 : SCOPE-TERM-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a SCOPE-TERM-STORE a TIMES-ON ;
@@ -1470,7 +1509,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    SCOPED ;
 
 \ A read of a subject a keyed read of a source with `scope` binds reads F
-\ where c is true; a read of its object tests the scope.
+\ where c is true; a read of its object tests the scope unless its column is
+\ one `follows` lists.
 : SCOPE-JOINS ( -- )
    s" SELECT ?f ?l WHERE { ?f rdfs:label ?l ; t:70 ?o }"
    s" FROM t2 AS u WHERE u.ok) AS "
@@ -1481,7 +1521,27 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" FROM t4 AS u WHERE u.ok AND u.scope)"
    s" FROM t4 AS u WHERE u.ok) AS "
    s" {'head':{'vars':['x','l']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'l':{'type':'literal','value':'B'}},{'x':{'type':'uri','value':'urn:test:42'},'l':{'type':'literal','value':'é'}}]}}"
-   SCOPE-JOINED ;
+   SCOPE-JOINED
+   s" SELECT ?x ?p ?o WHERE { ?x t:70 ?f . ?f ?p ?o }"
+   s" (u.ok AND u.scope AND u.id IS NOT NULL"
+   s" (u.ok AND u.id IS NOT NULL"
+   s" {'head':{'vars':['x','p','o']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'B'}},{'x':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'é'}},{'x':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:71'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   SCOPE-JOIN-ON
+   s" SELECT ?f ?p ?o WHERE { ?f rdfs:label ?l . ?f ?p ?o }"
+   s" (u.ok AND u.id IS NOT NULL"
+   s" (u.ok AND u.scope AND u.id IS NOT NULL"
+   s" {'head':{'vars':['f','p','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Lathe'}},{'f':{'type':'uri','value':'urn:test:2'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Mill'}},{'f':{'type':'uri','value':'urn:test:3'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Spindle'}},{'f':{'type':'uri','value':'urn:test:4'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Bolt'}},{'f':{'type':'uri','value':'urn:test:10'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Machine'}},{'f':{'type':'uri','value':'urn:test:11'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'Part'}},{'f':{'type':'uri','value':'urn:test:20'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'part of'}},{'f':{'type':'uri','value':'urn:test:30'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'weight'}},{'f':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'b'}},{'f':{'type':'uri','value':'urn:test:41'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'B'}},{'f':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'a'}},{'f':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'},'o':{'type':'literal','value':'é'}},{'f':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:41'}},{'f':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'o':{'type':'uri','value':'urn:test:43'}},{'f':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'o':{'type':'uri','value':'urn:test:40'}}]}}"
+   SCOPE-JOIN-ON
+   s" SELECT ?x ?p ?l WHERE { ?f rdfs:label ?l . ?x ?p ?f }"
+   s" FROM t4 AS u WHERE u.ok)"
+   s" FROM t4 AS u WHERE u.ok AND u.scope)"
+   s" {'head':{'vars':['x','p','l']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'l':{'type':'literal','value':'B'}},{'x':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'l':{'type':'literal','value':'é'}},{'x':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'l':{'type':'literal','value':'b'}}]}}"
+   FOLLOWS-JOINED
+   s" SELECT ?x ?p ?l WHERE { ?f rdfs:label ?l . ?x ?p ?f }"
+   s" FROM t4 AS u WHERE u.ok AND u.scope)"
+   s" FROM t4 AS u WHERE u.ok)"
+   s" {'head':{'vars':['x','p','l']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'l':{'type':'literal','value':'B'}},{'x':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'l':{'type':'literal','value':'é'}},{'x':{'type':'uri','value':'urn:test:43'},'p':{'type':'uri','value':'urn:test:71'},'l':{'type':'literal','value':'b'}}]}}"
+   OBJECT-JOINED ;
 
 \ A subject a constant subject slot binds proves no scope: the mark row of
 \ t:3 outside it stays unseen.

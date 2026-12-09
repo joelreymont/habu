@@ -3034,10 +3034,8 @@ private
    got s" (SELECT u.id AS c1, u.o AS c2, u.kv AS c3 FROM k.t AS u WHERE u.ok AND u.d) AS " STR:COUNT-SUB 1 T=
    got s" WHERE u.ok) AS " STR:COUNT-SUB 0 T= ;
 
-\ Sources with `scope`: rdf:type urn:T of the unique k.node_rows id;
-\ rdf:subject of the unique k.fact_rows id, its object column s, which its
-\ `follows` lists; and in graph urn:g, urn:pair_rows' predicate column b and
-\ object column a, which its `follows` lists.
+\ Sources with `scope`: rdf:type urn:T of k.node_rows, and two whose `follows`
+\ lists their object column: rdf:subject of k.fact_rows, k.pair_rows in urn:g.
 : FOLLOWS-STORE ( -- str )
    s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.pair_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"a\"]}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"b\", \"shape\": \"id\"}, \"o\": {\"col\": \"a\", \"shape\": \"id\"}}]}" ;
 

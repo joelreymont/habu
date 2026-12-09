@@ -518,11 +518,11 @@ package SPARQL
    s\" 1:122: expected a SQL column name, found `\"\"`; name a boolean column of `rows` that its `where` and `scope` make true"
    arena ST-SOURCE-REJECTS ;
 
-\ A source of rows F t, where c, whose `follows` lists o and then k, and
-\ ST-SLOTS.
+\ A source of rows F t, where c, scope d, whose `follows` lists o and then
+\ k, and ST-SLOTS.
 : ST-FOLLOWS ( str ^ARENA:arena -- str ) {: k:str arena :}
    arena ST-NEW {: out:^ :}
-   out s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"follows\": [\"o\", \"" ST-PART
+   out s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"scope\": \"d\", \"follows\": [\"o\", \"" ST-PART
    out k ST-PART  out s\" \"]}" ST-PART  out ST-SLOTS ST-PART  out ST-TEXT ;
 
 : TEST-FOLLOWS ( ^ARENA:arena -- ) {: arena :}
@@ -535,11 +535,15 @@ package SPARQL
    arena ST-ROWS-ORIGIN ORIGIN-FOLLOWS @ VEC:COUNT 0 T=
    s" a follows column is not the subject slot's" T-LABEL
    s" s" arena ST-FOLLOWS
-   s\" 1:122: expected a `follows` column other than the subject slot's, found `\"s\"`; remove the column from `follows`: the subject column places its rows in scope already"
+   s\" 1:136: expected a `follows` column other than the subject slot's, found `\"s\"`; remove the column from `follows`: the subject column places its rows in scope already"
    arena ST-SOURCE-REJECTS
    s" a follows column is one the source's p or o reads" T-LABEL
    s" x" arena ST-FOLLOWS
-   s\" 1:122: expected a `follows` column that the source's `p` or `o` reads, found `\"x\"`; remove the column from `follows`, or read it in the source's `p` or `o`"
+   s\" 1:136: expected a `follows` column that the source's `p` or `o` reads, found `\"x\"`; remove the column from `follows`, or read it in the source's `p` or `o`"
+   arena ST-SOURCE-REJECTS
+   s" a follows list is on a rows source with scope" T-LABEL
+   s\" {\"rows\": {\"from\": \"t\", \"where\": \"c\", \"follows\": [\"o\"]}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s\" 1:117: expected `follows` columns only in a `rows` with `scope`, found `\"o\"`; name the scope column of `rows` in `scope`, or remove `follows`"
    arena ST-SOURCE-REJECTS ;
 
 \ Sources a and b, in order, each closed by ST-SLOTS.

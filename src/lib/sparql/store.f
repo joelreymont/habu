@@ -56,12 +56,12 @@
 \ optional `"implies": [c1, ...]` lists boolean columns of F, each true in
 \ every row of F where c, and d where given, are true; a statement may read a
 \ row so tested as another source's without testing the listed columns.
-\ `rows`' optional `"follows": [k1, ...]` lists columns of F other than its
-\ subject column, each read by a slot or `cols` entry of the source's `p` or
-\ `o`, for which the subject column's rule holds: of F's rows where c is
-\ true, d is true in each whose column ki holds a value that the subject
-\ column of a row of a source with `scope`, its c and d true, holds; a
-\ statement reads such rows without testing d.
+\ `rows`' optional `"follows": [k1, ...]`, given with `scope`, lists columns
+\ of F other than its subject column, each read by a slot or `cols` entry of
+\ the source's `p` or `o`, for which the subject column's rule holds: of F's
+\ rows where c is true, d is true in each whose column ki holds a value that
+\ the subject column of a row of a source with `scope`, its c and d true,
+\ holds; a statement reads such rows without testing d.
 \ `rows`' optional `"scan": S` is a SQL FROM item with F's columns whose rows
 \ where c is true are F's, each column F's value; a count no term of the query
 \ narrows reads S in place of F. Every source reading F, by `from` or `rows`,
@@ -2765,10 +2765,19 @@ ENUM host-text column function type item ;ENUM
    s" remove the column from `follows`, or read it in the source's `p` or `o`"
    JSON:REJECT-PLACE ;
 
+: UNSCOPED-FOLLOWS ( JSON:place -- )
+   s" `follows` columns only in a `rows` with `scope`"
+   s" name the scope column of `rows` in `scope`, or remove `follows`"
+   JSON:REJECT-PLACE ;
+
 \ At a source's `}`: rejects a `follows` column its subject slot reads, or
-\ one no slot or `cols` entry of its `p` or `o` reads.
+\ one no slot or `cols` entry of its `p` or `o` reads, or any on a source
+\ without `scope`.
 : CHECK-FOLLOWS ( ^reading -- ) {: rd:^ :}
    rd READING-FOLLOWS @ {: cols:^ :}
+   cols VEC:COUNT 0<> rd READING-SOURCE @ SOURCE-READ-SCOPE @ STR:LEN 0= and if
+      rd READING-FOLLOWS-AT @ 0 VEC:AT @ UNSCOPED-FOLLOWS
+   then
    cols VEC:COUNT 0 ?do
       cols i VEC:AT @ {: col:str :}
       rd READING-FOLLOWS-AT @ i VEC:AT @ {: at :}
