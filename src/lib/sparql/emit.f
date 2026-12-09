@@ -525,8 +525,9 @@ private
    then
    params PARAMETER+ ;
 
-\ Appends the statement with only the CTEs it reads, counted first so the
-\ arena holds no copy; pushes to params each parameter it reads, $1 first.
+\ Appends the statement with only the CTEs and `lookup` joins it reads,
+\ counted first so the arena holds no copy; pushes to params each
+\ parameter it reads, $1 first.
 : EMIT-PLAN ( ^plan ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
    ^VEC:vector<PG:parameter> -- )
    {: plan:^ store:^ members:^ sql:^ params :}
@@ -586,9 +587,16 @@ private
    NULL-PTR plan PLAN-LOWER !
    NULLABLE:NONE plan PLAN-COLLECTED !
    NULLABLE:NONE plan PLAN-GRAPHS !
+   plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] ^late-join VEC:NEW
+   plan PLAN-LATE-JOINS !
+   NULLABLE:NONE plan PLAN-LATE-INDEX !
    plan STATEMENT {: t:^ :}
    plan FILL-READ-LISTS
-   plan PLAN-CTES @ {: ctes:^ :}  ctes UNREAD-CTES  t MARK-NEEDS
+   plan PLAN-CTES @ {: ctes:^ :}  ctes UNREAD-CTES
+   plan PLAN-LATE-JOINS @ {: lates:^ :}
+   \ Emptied first: MARK-NEEDS walks a filled slot's text as read.
+   lates VEC:COUNT 0 ?do lates i VEC:AT @ UNLINK-JOIN loop
+   t MARK-NEEDS
    plan ctes CTES-FIRST @ t WITH-REL {: r:^ :}
    al NULLABLE:NONE NEW-SINK {: count:^ :}
    count r WRITE-REL

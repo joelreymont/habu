@@ -11,7 +11,11 @@
 \ into it, open or since turned into pieces: those of the expressions
 \ PostgreSQL copies in for the derived tables' columns that text reads, and
 \ a `rows` call's literals' bytes less its parameters'. A rel's needs are
-\ the CTEs its own text names, its children's kept in theirs.
+\ the CTEs its own text names and the late joins it reads, its children's
+\ kept in theirs. A late join is a lookup's `LEFT JOIN ... ON ...` text and
+\ its slot, a lasting child linked in a FROM at the join's place, which
+\ holds the text while the statement is planned and is emptied, when no
+\ need of the written statement reaches the join, before it is written.
 \ A rel's texts hold its copied bytes: a rel's open text is a range of a
 \ chunk, which grows in place while it ends at the chunk's used end and
 \ fits, else goes on at the used end: copied there when no longer than a
@@ -21,7 +25,8 @@
 \ write, digest, length or comparison of a rel holding it reaches it, but
 \ a rows read's column list, a lasting child filled once the statement is
 \ planned: its read's own alias after it decides an earlier digest or
-\ comparison, and an earlier length counts it empty, an estimate.
+\ comparison, and an earlier length counts it empty, an estimate; and a
+\ late join's slot, emptied and refilled after the last of them.
 \ Lasting texts last the whole compile; framed and scratch texts' rels
 \ end before the rels of other texts they are appended to, which copy them in.
 \ Records are made one by one and never move.
@@ -40,7 +45,7 @@ ENUM cte-as plain materialized inlined ;ENUM
 \ open, or less.
 ENUM lifetime lasting framed scratch ;ENUM
 
-MUTUAL piece cte need rel tail texts
+MUTUAL piece cte late-join need rel tail texts
 STRUCTURE piece DERIVE addr
    FIELD text str
    FIELD rel nullable<rel>
@@ -54,8 +59,14 @@ STRUCTURE cte DERIVE addr
    FIELD body ^rel
    FIELD next nullable<cte>
 ;STRUCTURE
+STRUCTURE late-join DERIVE addr
+   FIELD slot ^rel
+   FIELD text ^rel
+;STRUCTURE
+\ A need is of a CTE or a late join: one of the two is some.
 STRUCTURE need DERIVE addr
-   FIELD cte ^cte
+   FIELD cte nullable<cte>
+   FIELD join nullable<late-join>
    FIELD next nullable<need>
 ;STRUCTURE
 \ A rel's open text lies in a chunk of its texts, none when empty; it has a
@@ -219,19 +230,27 @@ STRUCTURE ctes DERIVE addr
       some OF TAIL-NEEDS @ ENDOF
    ;MATCH ;
 
-: +CTE-NEED ( ^rel ^cte -- )
-   {: r:^ c:^ :}
+\ A need of the CTE or the late join, first of the rel's.
+: +REL-NEED ( ^rel nullable<cte> nullable<late-join> -- )
+   {: r:^ c j :}
    r REL-TEXTS @ TEXTS-AL @ [type] need ALLOC:NEW {: d:^ :}
    r TAIL {: tl:^ :}
-   c d NEED-CTE !  tl TAIL-NEEDS @ d NEED-NEXT !
+   c d NEED-CTE !  j d NEED-JOIN !  tl TAIL-NEEDS @ d NEED-NEXT !
    d NULLABLE:SOME tl TAIL-NEEDS ! ;
+
+: +CTE-NEED ( ^rel ^cte -- ) NULLABLE:SOME NULLABLE:NONE +REL-NEED ;
+
+: +JOIN-NEED ( ^rel ^late-join -- )
+   {: r:^ j:^ :} r NULLABLE:NONE j NULLABLE:SOME +REL-NEED ;
 
 : +NEEDS ( ^rel nullable<need> -- )
    {: r:^ first :}
    first begin
       MATCH nullable
          none OF exit ENDOF
-         some OF {: d:^ :} r d NEED-CTE @ +CTE-NEED d NEED-NEXT @ ENDOF
+         some OF {: d:^ :}
+            r d NEED-CTE @ d NEED-JOIN @ +REL-NEED d NEED-NEXT @
+         ENDOF
       ;MATCH
    again ;
 
@@ -275,6 +294,20 @@ STRUCTURE ctes DERIVE addr
       none OF ENDOF
       some OF drop r s" " c LINK-PIECE ENDOF
    ;MATCH ;
+
+\ Links the late join's text into its slot.
+: LINK-JOIN ( ^late-join -- )
+   {: j:^ :} j LATE-JOIN-SLOT @ j LATE-JOIN-TEXT @ NULLABLE:SOME END-OPEN ;
+
+\ Empties the late join's slot.
+: UNLINK-JOIN ( ^late-join -- )
+   LATE-JOIN-SLOT @ NULLABLE:NONE swap REL-TAIL ! ;
+
+\ A late join of the texts whose slot holds the text.
+: NEW-LATE-JOIN ( ^texts ^rel -- ^late-join )
+   {: ts:^ t:^ :}
+   ts TEXTS-AL @ [type] late-join ALLOC:NEW {: j:^ :}
+   ts NEW-REL j LATE-JOIN-SLOT !  t j LATE-JOIN-TEXT !  j LINK-JOIN j ;
 
 \ The used end, when the texts have a chunk with room for n more bytes.
 : FIT-END ( ^texts n -- nullable<u8> )

@@ -302,6 +302,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-TABLE @ c RELATION-TABLE !
    r RELATION-BRANCHES @ c RELATION-BRANCHES !
    r RELATION-JOINED? c RELATION-JOINED!
+   r RELATION-PARENS? c RELATION-PARENS!
    r FOLDED-TRIPLE c RELATION-TRIPLE !
    r RELATION-READ @ c RELATION-READ !
    false c RELATION-EMPTY! ;
@@ -544,6 +545,7 @@ STRUCTURE leaf DERIVE addr
    al [type] relation ALLOC:NEW {: c:^ :}
    b RELATION-FROM @ where list c INIT-RELATION
    b RELATION-JOINED? c RELATION-JOINED!
+   b RELATION-PARENS? c RELATION-PARENS!
    b RELATION-READ @ c RELATION-READ ! c ;
 
 \ A scan in al of r's FROM, table and whether it joins.
@@ -1092,7 +1094,8 @@ STRUCTURE leaf DERIVE addr
    x 0 ITEM-PART it ITEM-SUBJECT !
    r NULLABLE:SOME it ITEM-UNFOLDED ! ;
 
-\ r's FROM in parentheses, which make its items one table reference.
+\ r's FROM in parentheses, which make its items one table reference; a
+\ FROM joined only by `lookup` joins, each with its own ON, needs none.
 : JOINED-TABLE ( ^plan ^relation -- ^rel )
    {: plan r:^ :}
    plan NEW-SQL {: t:^ :}
@@ -1162,7 +1165,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BRANCHES @ NULLABLE:SOME? if r it AS-IS! drop
    else as-is if
       plan group r LATERAL-VALUES r it AS-IS! drop
-      r RELATION-JOINED? if plan r JOINED-TABLE it ITEM-TABLE ! then
+      r RELATION-PARENS? if plan r JOINED-TABLE it ITEM-TABLE ! then
    else
       plan r SUBSELECT NULLABLE:SOME it ITEM-COLUMNS ! it ITEM-TABLE !
    then then

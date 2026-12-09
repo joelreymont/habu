@@ -770,6 +770,7 @@ private
    al [type] relation ALLOC:NEW {: u:^ :}
    b RELATION-FROM @ b RELATION-WHERE @ al cols VEC:COUNT BINDINGS-IN
    u INIT-RELATION b RELATION-JOINED? u RELATION-JOINED!
+   b RELATION-PARENS? u RELATION-PARENS!
    b RELATION-READ @ u RELATION-READ !
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
@@ -1174,7 +1175,7 @@ STRUCTURE chain DERIVE addr
       plan NEW-SQL {: a:^ :} a x +SQL a s" .ok" +SQL plan where a +NAMED
    then
    plan WORK-AL from where plan plan WORK-AL x cols 0 ALIASED-IN
-   RELATION-IN {: r:^ :} true r RELATION-JOINED! r ;
+   RELATION-IN {: r:^ :} true r RELATION-JOINED! true r RELATION-PARENS! r ;
 
 \ Appends the derived table under a new alias to from and answers its
 \ columns as bindings there.

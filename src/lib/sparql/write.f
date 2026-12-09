@@ -125,16 +125,32 @@ STRUCTURE sink DERIVE addr
       ;MATCH
    while repeat drop ;
 
-\ Marks read each CTE a write of the rel needs: those it and its children
-\ name, then those their bodies need.
+\ Marks read each CTE a write of the rel needs and links each late join's
+\ text into its emptied slot: those it and its children need, then those
+\ the CTEs' bodies and the joins' texts need.
 : MARK-NEEDS ( ^rel -- )
    {: r:^ :}
    r REL-NEEDS@ begin
       MATCH nullable
          none OF NULLABLE:NONE false ENDOF
-         some OF {: d:^ :} d NEED-CTE @ {: c:^ :}
-            \ Marked first: a recursive CTE's body names it.
-            c CTE-READ @ 0= if true c CTE-READ ! c CTE-BODY @ RECURSE then
+         some OF {: d:^ :}
+            d NEED-CTE @ MATCH nullable
+               none OF ENDOF
+               some OF {: c:^ :}
+                  \ Marked first: a recursive CTE's body names it.
+                  c CTE-READ @ 0= if
+                     true c CTE-READ ! c CTE-BODY @ RECURSE
+                  then
+               ENDOF
+            ;MATCH
+            d NEED-JOIN @ MATCH nullable
+               none OF ENDOF
+               some OF {: j:^ :}
+                  j LATE-JOIN-SLOT @ EMPTY? if
+                     j LINK-JOIN j LATE-JOIN-TEXT @ RECURSE
+                  then
+               ENDOF
+            ;MATCH
             d NEED-NEXT @ true
          ENDOF
       ;MATCH

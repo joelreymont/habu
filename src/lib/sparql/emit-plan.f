@@ -281,8 +281,8 @@ STRUCTURE relation DERIVE addr
    \ The occurrences from's items meet themselves; none until the first.
    FIELD inside nullable<VEC:vector<inside>>
    FIELD branches nullable<branches>
-   \ Bit 0: empty; bit 1: joined, from holds more than one FROM item.
-   \ flags and grouped share a cell.
+   \ Bits: 0 empty, 1 joined (from holds more than one FROM item), 2 parens
+   \ (from holds a join no `lookup` made); flags and grouped share a cell.
    FIELD flags u8
    \ How many leading bindings, in order, the GROUP BY from reads directly
    \ groups by; 0 where a term leads them or from reads none directly.
@@ -346,18 +346,25 @@ STRUCTURE item DERIVE addr
 ;STRUCTURE
 ;MUTUAL
 
+\ A key joined by its `lookup`, and the join, written where the statement
+\ reads it.
+STRUCTURE key-join DERIVE addr
+   FIELD key ^key
+   FIELD late ^late-join
+;STRUCTURE
+
 \ An alias's `lookup` joins: the keys joined into from's FROM so far. A
 \ NULL-PTR ^joins reads a `lookup` by a scalar subquery.
 STRUCTURE joins DERIVE addr
    FIELD from ^relation
-   FIELD keys ^VEC:vector<^key>
+   FIELD keys ^VEC:vector<key-join>
 ;STRUCTURE
 
-\ The keys whose `lookup` join is written into the FROM item a kept row is
+\ The keys whose `lookup` join is linked into the FROM item a kept row is
 \ read under, the alias.
 STRUCTURE joined DERIVE addr
    FIELD alias str
-   FIELD keys ^VEC:vector<^key>
+   FIELD keys ^VEC:vector<key-join>
 ;STRUCTURE
 
 : FLAG? ( ^n n -- bool ) swap @ and 0<> ;
@@ -376,6 +383,8 @@ STRUCTURE joined DERIVE addr
 : RELATION-EMPTY! ( bool ^relation -- ) RELATION-FLAGS 1 BYTE-FLAG! ;
 : RELATION-JOINED? ( ^relation -- bool ) RELATION-FLAGS 2 BYTE-FLAG? ;
 : RELATION-JOINED! ( bool ^relation -- ) RELATION-FLAGS 2 BYTE-FLAG! ;
+: RELATION-PARENS? ( ^relation -- bool ) RELATION-FLAGS 4 BYTE-FLAG? ;
+: RELATION-PARENS! ( bool ^relation -- ) RELATION-FLAGS 4 BYTE-FLAG! ;
 
 \ The relation's triple item, lone or unfolded.
 : HELD-ITEM ( ^relation -- nullable<item> )
@@ -799,6 +808,11 @@ STRUCTURE plan DERIVE addr
    \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
    \ reads a kept row.
    FIELD joined ^VEC:vector<joined>
+   \ The `lookup` joins' late joins, one per text, and their index by the
+   \ text's digest, none up to SCAN-MOST; by the statement's allocator, as
+   \ they outlive a region.
+   FIELD late-joins ^VEC:vector<^late-join>
+   FIELD late-index nullable<VEC:vector<u32>>
    \ The type constants narrowing moved into triples' rows, none until the
    \ first.
    FIELD type-matches nullable<VEC:vector<type-match>>

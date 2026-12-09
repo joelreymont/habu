@@ -4563,6 +4563,45 @@ private
    grouped s" GROUP BY t1.pid) AS t2" STR:COUNT-SUB 1 T=
    grouped s" EXISTS (" STR:COUNT-SUB 0 T= ;
 
+\ The query, whose OPTIONAL's lookup no column reads, writes the OPTIONAL's
+\ table in no parentheses and no lookup join.
+: UNREAD-OPTIONAL ( str ^ALLOC:allocator -- ) {: q:str al:^ :}
+   s" an OPTIONAL's unread lookup leaves no parentheses" T-LABEL
+   q al LOOKUP-NOTNULL-STORE al PAIR-SQL {: a:str :}
+   a s" LEFT JOIN (" STR:COUNT-SUB 0 T=  a s" t.pl" STR:COUNT-SUB 0 T= ;
+
+\ A lookup slot's join is written only where the statement reads its alias.
+: TEST-LOOKUP-UNREAD ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a lookup slot no column reads writes no join" T-LABEL
+   s" SELECT ?s WHERE { ?s ?p ?o }" al LOOKUP-NOTNULL-STORE al PAIR-SQL
+   s" LEFT JOIN" STR:COUNT-SUB 0 T=
+   s" a count grouped on a lookup slot writes no join" T-LABEL
+   s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
+   al LOOKUP-NOTNULL-STORE al PAIR-SQL s" LEFT JOIN" STR:COUNT-SUB 0 T=
+   s" DISTINCT of a lookup slot writes no join" T-LABEL
+   s" SELECT DISTINCT ?s ?p WHERE { ?s ?p ?o }"
+   al LOOKUP-NOTNULL-STORE al PAIR-SQL s" LEFT JOIN" STR:COUNT-SUB 0 T=
+   s" a lookup slot read by EXISTS writes no join" T-LABEL
+   s" SELECT DISTINCT ?p WHERE { ?s ?p ?o }"
+   al LOOKUP-NOTNULL-STORE al PAIR-SQL s" LEFT JOIN" STR:COUNT-SUB 0 T=
+   s" a lookup slot a column reads writes its join" T-LABEL
+   s" SELECT ?p WHERE { ?s ?p ?o }" al LOOKUP-NOTNULL-STORE al PAIR-SQL
+   {: a:str :}
+   a s" LEFT JOIN t.pl AS t1p ON t1p.id = t1.pid" STR:COUNT-SUB 1 T=
+   a s" t1p.label AS v1" STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s ?p ?o OPTIONAL { ?o ?p2 ?o2 } }" al UNREAD-OPTIONAL
+   s" SELECT ?s ?o2 WHERE { ?s ?p ?o OPTIONAL { ?o ?p2 ?o2 } }"
+   al UNREAD-OPTIONAL
+   s" SELECT ?s WHERE { ?s ?p ?o OPTIONAL { ?o ?p2 ?o2 FILTER(?o2 != ?s) } }"
+   al UNREAD-OPTIONAL
+   s" an OPTIONAL's lookup a column reads is joined in no parentheses" T-LABEL
+   s" SELECT ?p2 WHERE { ?s ?p ?o OPTIONAL { ?o ?p2 ?o2 } }"
+   al LOOKUP-NOTNULL-STORE al PAIR-SQL {: b:str :}
+   b s" LEFT JOIN (" STR:COUNT-SUB 0 T=
+   b s" LEFT JOIN t.f AS t1 LEFT JOIN t.pl AS t1p ON t1p.id = t1.pid ON t2.o"
+   STR:COUNT-SUB 1 T= ;
+
 \ LOOKUP-STORE with a unique subject and its o slot keyed on column oid,
 \ its value column label of t.ol's row whose id is oid.
 : LOOKUP-BOTH-STORE ( -- str )
@@ -8171,7 +8210,7 @@ private
    [: TEST-WALK-FUSED ;] ARENA:WITH [: TEST-STEP-SHAPES ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
-   [: TEST-LOOKUP-SEMI ;] ARENA:WITH
+   [: TEST-LOOKUP-SEMI ;] ARENA:WITH [: TEST-LOOKUP-UNREAD ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH

@@ -1786,7 +1786,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       unfolded OF {: x:^ :} plan it g x FOLD-TRIPLE ENDOF
    ;MATCH
    g it AS-IS! {: cols:^ :}
-   g RELATION-JOINED? if plan g JOINED-TABLE it ITEM-TABLE ! then
+   g RELATION-PARENS? if plan g JOINED-TABLE it ITEM-TABLE ! then
    g FOLDED-TRIPLE g RELATION-TRIPLE !  NULLABLE:NONE it ITEM-UNFOLDED ! cols ;
 
 : SET-ASIDE ( ^plan ^VEC:vector<^item> -- )

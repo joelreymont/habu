@@ -163,7 +163,7 @@ private
    plan b head ok where NULLABLE:SOME MET {: scope:^ :}
    plan ok where +READS
    plan WORK-AL from where scope RELATION-IN {: r:^ :}
-   true r RELATION-JOINED! r head ;
+   true r RELATION-JOINED! true r RELATION-PARENS! r head ;
 
 \ Branch b MET in the work arena with head, leader MET m's shared columns,
 \ over m's FROM and WHERE, whose reads ok takes: by ONE-MEET? b's meet is m's.
@@ -174,7 +174,8 @@ private
    plan b head ok NULLABLE:NONE MET {: scope:^ :}
    plan ok meet +READS
    plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN {: r:^ :}
-   m RELATION-JOINED? r RELATION-JOINED! r ;
+   m RELATION-JOINED? r RELATION-JOINED!
+   m RELATION-PARENS? r RELATION-PARENS! r ;
 
 \ Group leader k's arm under alias c of the CTE: the header's VALUES form of
 \ its METs.

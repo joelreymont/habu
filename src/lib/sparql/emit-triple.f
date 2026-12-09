@@ -1328,7 +1328,7 @@ STRUCTURE reader DERIVE addr
    loop false ;
 
 \ Joins into r through the keys, in the work arena.
-: JOINS-OF ( ^plan ^relation ^VEC:vector<^key> -- ^joins )
+: JOINS-OF ( ^plan ^relation ^VEC:vector<key-join> -- ^joins )
    {: plan r:^ keys:^ :}
    plan WORK-AL [type] joins ALLOC:NEW {: j:^ :}
    r j JOINS-FROM ! keys j JOINS-KEYS ! j ;
@@ -1344,7 +1344,7 @@ STRUCTURE reader DERIVE addr
 
 \ The keys joined into the FROM item a kept row is read under, the alias,
 \ none at the first ask.
-: ROW-KEYS ( ^plan str -- ^VEC:vector<^key> )
+: ROW-KEYS ( ^plan str -- ^VEC:vector<key-join> )
    {: plan alias:str :}
    plan JOINED-LIST {: list:^ :}
    list VEC:COUNT 0 ?do
@@ -1352,7 +1352,7 @@ STRUCTURE reader DERIVE addr
       e JOINED-ALIAS @ alias STR:= if e JOINED-KEYS @ unloop exit then
    loop
    list VEC:PUSH {: e:^ :} alias e JOINED-ALIAS !
-   plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] ^key VEC:NEW
+   plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] key-join VEC:NEW
    dup e JOINED-KEYS ! ;
 
 \ Joins into r through the keys of the kept row read under the alias;
@@ -1366,7 +1366,7 @@ STRUCTURE reader DERIVE addr
 : NEW-JOINS ( ^plan ^relation bool -- ^joins )
    {: plan r:^ lookup:bool :}
    lookup 0= if NULL-PTR exit then
-   plan r plan WORK-AL 0 [type] ^key VEC:NEW JOINS-OF ;
+   plan r plan WORK-AL 0 [type] key-join VEC:NEW JOINS-OF ;
 
 \ Keeps the row the reader's records read under the alias for its subject
 \ when their subject slot is unique; answers the kept row, else NULL-PTR.
