@@ -102,9 +102,10 @@ public
       28 of s" QueryFullProcessImageNameW" endof
       29 of s" GetSystemTimePreciseAsFileTime" endof
       30 of s" GetFullPathNameW" endof
+      31 of s" SetThreadStackGuarantee" endof
       s" pe: no such import" EXIT-STATUS:IMAGE die
    endcase ;
-31 constant IMPORTS
+32 constant IMPORTS
 
 \ The slot whose name this is; the build dies on a name the table lacks.
 : IMPORT-SLOT ( str -- n )

@@ -957,7 +957,7 @@ private
 \ all read before a callback can push over them, and pushes the answer.
 : FFI-CALL, ( n -- ) {: n:n :}
    CB-ENTER,
-   n WIN-FRAME,  R10 ASM-SINK ENC-CALL-REG  n WIN-UNFRAME,
+   n WIN-FRAME,  R10 FOREIGN-CALL,  n WIN-UNFRAME,
    CB-LEAVE,
    RAX PUSH, ;
 
@@ -1000,7 +1000,7 @@ private
    RDX RAX 8 MEM-OFF ASM-SINK ENC-MOV-RM
    R8 RAX 16 MEM-OFF ASM-SINK ENC-MOV-RM
    R9 RAX 24 MEM-OFF ASM-SINK ENC-MOV-RM
-   R10 ASM-SINK ENC-CALL-REG
+   R10 FOREIGN-CALL,
    RSP RDI ASM-SINK ENC-MOV-RR
    CB-LEAVE, ;
 
@@ -1008,8 +1008,8 @@ private
 \ routine whose one argument, in rcx, is the TASK-ABI descriptor. The callee
 \ keeps rbx rbp rdi rsi r12-r15 and xmm6-xmm15: the VM's six registers, rdi
 \ and rsi, which Habu code uses as scratch, and xmm6-xmm15, which compiled
-\ code's float vregs and row sha256-blocks write, are saved. No alternate
-\ stack is registered: a fault reaches the vectored exception handler. As on
+\ code's float vregs and row sha256-blocks write, are saved. The thread keeps
+\ its fault handler's stack before the body (X64BOOT:SIGNAL-STACK,). As on
 \ Linux it writes the TCB address into the task's region and, once the body
 \ returns, DONE into the status through xchg's release; never RUNNING, which
 \ TASK:ACTIVATE stores before the thread starts.
@@ -1041,6 +1041,9 @@ private
 \ out.
 : TASK-ENTRY, ( -- )
    SAVE-VM,  SAVE-XMM,
+   INDEX-REG RCX ASM-SINK ENC-MOV-RR           \ the descriptor across the call
+   X64BOOT:SIGNAL-STACK,
+   RCX INDEX-REG ASM-SINK ENC-MOV-RR
    DATA-REG RCX TASK-ABI:REGION-OFF MOV-LOAD,
    DSP RCX TASK-ABI:STACK-OFF MOV-LOAD,
    DBASE-REG RCX TASK-ABI:DBASE-OFF MOV-LOAD,
@@ -1266,7 +1269,7 @@ CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
       RAX RAX ASM-SINK ENC-TEST-RR  C-E unbound JCC,
       RCX R11 CB-TLS-KEY MEM-OFF ASM-SINK ENC-MOV-RM
       RSP HOME-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
-      RAX ASM-SINK ENC-CALL-REG                     \ C: rax rcx rdx r8-r11 are lost
+      RAX FOREIGN-CALL,                             \ C: rax rcx rdx r8-r11 are lost
       RSP HOME-BYTES >IMM8 ASM-SINK ENC-ADD-RI8
       RAX RAX ASM-SINK ENC-TEST-RR  C-E no-region JCC,
       R11 RAX ASM-SINK ENC-MOV-RR

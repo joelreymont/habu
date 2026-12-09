@@ -590,8 +590,20 @@ public
 \ No profiler entry: neither label is bound, and nothing refers to them.
 : SAMPLE-ENTRY, ( label label -- ) 2drop ;
 
-\ Nothing: Windows raises no signals; a console stop runs on its own thread.
-: SIGNAL-STACK, ( -- ) ;
+\ The vectored exception handler runs on the faulting thread's own stack:
+\ SetThreadStackGuarantee keeps STACK-ABI:SIGNAL-BYTES of it for the handler
+\ after a machine-stack overflow. Keeps every register but rax, rcx and r11.
+: SIGNAL-STACK, ( -- )
+   X64CODE:LBL {: ok:label :}
+   STACK-ABI:SIGNAL-BYTES PUSH-IMM,                 \ the ULONG it reads and writes
+   RAX RSP ASM-SINK ENC-MOV-RR  RAX ASM-SINK ENC-PUSH
+   s" SetThreadStackGuarantee" 1 WIN-CALL,
+   RSP RSP 8 MEM-OFF ASM-SINK ENC-LEA
+   0 >R32 0 >R32 ASM-SINK ENC-MOV32-RR             \ the BOOL, zero-extended
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE ok JCC,
+   s" hb: reserving the fault handler's stack failed (SetThreadStackGuarantee)"
+   EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
+   ok X64CODE:LBL, ;
 
 ;using
 ;using

@@ -59,7 +59,8 @@ $70 constant CATCH-BYTES
 \ off its machine stack just below its entry's frame and registers them with
 \ sigaltstack before it runs any (src/habu/crash.f C-SIGNAL-STACK, its x86-64
 \ twin src/os/linux-x86-64/boot.f SIGNAL-STACK,): the crash handler is installed
-\ SA_ONSTACK and runs there. A fault whose address lies within MACHINE-REACH
+\ SA_ONSTACK and runs there. Windows keeps them for its vectored handler with
+\ SetThreadStackGuarantee instead. A fault whose address lies within MACHINE-REACH
 \ of the interrupted sp, either side, is that overflow: the faulting access
 \ lies within one frame of sp, below it when the access itself moves sp (a
 \ push, a pre-indexed store) and above it when sp moved first. A frame wider
