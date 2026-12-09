@@ -3,7 +3,8 @@
 \ its socket and what its request parses and answers, with one OS-backed span
 \ carved into the input buffer, the fixed buffers and the headers of three
 \ growing ones; the JSON vector and the header and segment vectors are held
-\ beside it, and the request body owns a block while a request is live.
+\ beside it, the JSON vector taking room only as a response is written into
+\ it, and the request body owns a block while a request is live.
 \ STORAGE CLASS. Records on the heap, made by the listener as it accepts and
 \ freed once the connection's task is joined; the running task's record is a
 \ TASK:+USER slot.
@@ -59,10 +60,14 @@ $18 constant NUM-CAP             \ one number on its way into a buffer
 
 private
 
-\ The growing buffers' first capacities. Each grows past its own while one
-\ answer needs it; GIVE-BACK says when all three return to them.
+\ The header and output buffers' first capacities and the most room the JSON
+\ vector keeps. Each grows past its own while one answer needs it; GIVE-BACK
+\ says when all three are made again.
 $800 constant HDR-START          \ response header lines
-$100000 constant JSON-START      \ one generated body: what JSON! writes, or the error text
+\ The JSON vector holds what JSON! or BYTES! writes, or the error text. It
+\ starts with no room, and this is the most it keeps for a connection's body
+\ between responses: GIVE-BACK gives it back once an answer grows it past this.
+$100000 constant JSON-START
 $1000 constant OUT-START         \ status line plus headers of one response, or a fault line
 
 \ Where a record's access line stands: a zeroed record reads unrequested.
@@ -274,14 +279,13 @@ private
    ;MATCH ;
 
 
-\ The record's JSON vector deleted and made again with room for JSON-START
-\ bytes. It is held before its room is reserved, so a rejected reserve leaks
-\ nothing.
+\ The record's JSON vector deleted and made again empty, with no room
+\ reserved: it takes room only as a response is written into it, so an idle
+\ connection holds none.
 : REMAKE-JSON ( ^conn -- ) {: rec:^conn :}
    rec DROP-JSON
-   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
-   v NULLABLE:SOME rec CONN-JSON-OUT !
-   v JSON-START VEC:RESERVE ;
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW
+   NULLABLE:SOME rec CONN-JSON-OUT ! ;
 
 
 : MAKE-VECTORS ( ^conn -- ) {: rec:^conn :}

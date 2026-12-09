@@ -4645,7 +4645,8 @@ HB-TARGET-LINUX? [if]
 variable SAVED-AS                 \ the soft limit the case restores
 $1000 constant STATUS-CAP
 STATUS-CAP SPAN-BUFFER: STATUS-BUF
-\ Room for a log line, under the 1 MiB JSON reserve a connection's record takes.
+\ Room for a log line, under the 1 MiB stack a connection's task takes
+\ (http.f TASK-STACK).
 $80000 constant AS-HEADROOM
 
 : AS-SOFT! ( n -- )
@@ -4699,7 +4700,7 @@ $80000 constant AS-HEADROOM
    T-LABEL-CLEAR ;
 
 
-$100000 constant HOARD-MOST       \ bytes of a hoarded block, the answer vector's first room
+$100000 constant HOARD-MOST       \ the largest hoarded block, past every block a small request takes
 $400 constant HOARD-LEAST         \ under every buffer a request is read into
 $400 constant FULL-DEADLINES      \ fills AIO's doubling heap; its next size is past the body block a request gives back
 70000 constant STARVED-BODY-BYTES \ past the 64 KiB from which a buffer is its own mapping
@@ -4783,7 +4784,8 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    begin ARM-DEADLINE again ;
 
 
-\ So is the answer vector, longer than a thread's heap: the next has none.
+\ The answer vector, longer than a thread's heap, holds the whole answer before
+\ the heap is starved: its send needs no more room.
 : STARVE-ANSWER ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    answer [: dup HUGE-VALUE-BYTES VEC:RESERVE  s" starved" swap VEC:APPEND ;] HTTP:BYTES!
@@ -4815,9 +4817,8 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    ask PING-ASK ;
 
 
-: STARVE-ANSWER-ASK ( ^VEC:vector<u8> -- ) {: ask:^ :}
-   s\" GET /api/starve-answer HTTP/1.1\r\nHost: x\r\n\r\n" ask VEC:APPEND
-   ask PING-ASK ;
+: STARVE-ANSWER-ASK ( ^VEC:vector<u8> -- )
+   s\" GET /api/starve-answer HTTP/1.1\r\nHost: x\r\n\r\n" swap VEC:APPEND ;
 
 
 \ The ping's access line makes the buffer the task logs its later lines in.
@@ -4846,8 +4847,9 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    s" Connection: close" HAS? TTRUE
    RES$ S\" \qrequest_id\q:\qr0-3\q}" STR:ENDS-WITH? TTRUE
    s" GET" s" /api/ping" FETCH 200 T=
-   [: STARVE-ANSWER-ASK ;] [: drop ;] STARVED-EXCHANGE
-   s" a request with no room for its answer is closed without one" T-LABEL
+   [: STARVE-ANSWER-ASK ;]
+   [: TCP4:SENDING TCP4:SHUTDOWN DROP-TCP-STATUS ;] STARVED-EXCHANGE
+   s" an answer longer than a thread's heap is sent whole after the heap is starved" T-LABEL
    RESPONSES 1 T=
    s" HTTP/1.1 200 OK" BEGINS? TTRUE
    RES$ s" starved" STR:ENDS-WITH? TTRUE
@@ -4881,16 +4883,14 @@ TYPED-VARIABLE HOARD nullable<hoarded>
    [: STARVED-READS ;] [: STDERR:;CAPTURE HTTP-TEST:UNLOG ;] finally
    READ-STDERR
    s" a failed read's access line names no other request" T-LABEL
-   ACCESS-LINES 14 T=
+   ACCESS-LINES 13 T=
    s" req r0-2 POST /api/starve-body 200 7 B " ACCESS? TTRUE
    s" req r0-3 - - 500 91 B " ACCESS? TTRUE
    s" req r2-2 GET /api/starve-answer 200 7 B " ACCESS? TTRUE
-   s" req r2-3 - - unanswered " ACCESS? TTRUE
    s" req r6-2 POST /api/starve-fault 500 91 B " ACCESS? TTRUE
    s" each failure is one fault line and the linger after a 500 fails none" T-LABEL
-   ERR$ s"  error " STR:COUNT-SUB 4 T=
+   ERR$ s"  error " STR:COUNT-SUB 3 T=
    ERR$ s"  error http: request r0-3 failed, throw -3201 " STR:CONTAINS? TTRUE
-   ERR$ s"  error http: request r2-3 failed, throw -3201 " STR:CONTAINS? TTRUE
    ERR$ s"  error http: connection failed, throw -3201 " STR:COUNT-SUB 1 T=
    ERR$ s"  error http: request r6-2 failed, throw -3201 " STR:CONTAINS? TTRUE
    T-LABEL-CLEAR ;
