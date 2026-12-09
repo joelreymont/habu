@@ -1,14 +1,12 @@
 \ os-process/windows.f - OS-PROCESS on Windows over KERNEL32 and ntdll. A pid
 \ is the child's process HANDLE, which WAIT-STATUS, REAP-STATUS and a
-\ TRY-STATUS that sees the end close. A wait status is the POSIX exited form, the exit code shifted
-\ left 8.
+\ TRY-STATUS that sees the end close. A wait status is POSIX's: a child an
+\ exception or a kill ended reads as killed by a signal, any other as exited.
 \ Each child SPAWN makes but a DETACHED one runs in a job of its own: made
 \ suspended and resumed once in the job, so every process it starts is in the
 \ job too, since the job allows no breakaway. A DETACHED child has no console
 \ and no job of its own: it is made with CREATE_BREAKAWAY_FROM_JOB, and again
-\ without it, staying in this process's jobs, when one forbids breakaway. A kill
-\ ends the job, or a DETACHED child alone, with exit code 128 + signal, as a
-\ POSIX shell reads a signalled child; no child ever reads as signalled.
+\ without it, staying in this process's jobs, when one forbids breakaway.
 \ A failure's cause is GetLastError in Linux's errno numbers.
 \ SPAWN reads a SPAWN-ABI request. A slot of 0, 1 or 2 names this process's
 \ GetStdHandle of that number, any other value the handle itself, and a
@@ -99,7 +97,14 @@ $FFFFFFFF constant INFINITE
 6 constant ERROR-INVALID-HANDLE
 5 constant ERROR-ACCESS-DENIED
 267 constant ERROR-DIRECTORY
+2 constant SIGINT
+4 constant SIGILL
+5 constant SIGTRAP
+6 constant SIGABRT
+7 constant SIGBUS
+8 constant SIGFPE
 9 constant SIGKILL
+11 constant SIGSEGV
 2 constant SAME-ACCESS                  \ DUPLICATE_SAME_ACCESS
 1 constant LESS-THAN                    \ CSTR_LESS_THAN
 $20002 constant HANDLE-LIST             \ PROC_THREAD_ATTRIBUTE_HANDLE_LIST
@@ -110,6 +115,24 @@ $8 constant NO-CONSOLE                  \ DETACHED_PROCESS
 $1000000 constant BREAKAWAY             \ CREATE_BREAKAWAY_FROM_JOB
 $80000 constant EXTENDED-INFO           \ EXTENDED_STARTUPINFO_PRESENT
 $100 constant USE-STD-HANDLES           \ STARTF_USESTDHANDLES
+
+\ NTSTATUS exception codes (ntstatus.h) an exception's ending leaves as the
+\ exit code; ERROR-SEVERITY's two top bits mark an error code.
+$C0000005 constant ACCESS-VIOLATION
+$C0000006 constant IN-PAGE-ERROR
+$C000001D constant ILLEGAL-INSTRUCTION
+$C000008D constant ARITHMETIC-FIRST      \ STATUS_FLOAT_DENORMAL_OPERAND
+$C0000095 constant ARITHMETIC-LAST       \ STATUS_INTEGER_OVERFLOW
+$C0000096 constant PRIVILEGED-INSTRUCTION
+$C00000FD constant STACK-OVERFLOW
+$C000013A constant CONTROL-C-EXIT
+$80000003 constant BREAKPOINT
+$80000004 constant SINGLE-STEP
+$C0000000 constant ERROR-SEVERITY
+$10000000 constant NTSTATUS-RESERVED
+\ An end meant as signal n, 1 to 126, exits KILL-CODE + n: error severity
+\ with the customer bit, which no ntstatus.h code sets.
+$E0000000 constant KILL-CODE
 
 \ STARTUPINFOEXW (winbase.h, x64): cb at 0, dwFlags at 60, the
 \ three standard handles from 80, lpAttributeList at 104.
@@ -568,9 +591,27 @@ public
 : STARTED ( ^n n -- n ) nip ;
 
 private
+\ The signal that ends a POSIX process where the exit code's exception or
+\ kill ended this child, SIGABRT for any other error-severity NTSTATUS, else 0.
+: >SIGNAL ( n -- n ) {: code :}
+   code $7F and {: low :}
+   code low - KILL-CODE = low 0<> and low $7F <> and if low exit then
+   code ACCESS-VIOLATION = code STACK-OVERFLOW = or if SIGSEGV exit then
+   code IN-PAGE-ERROR = if SIGBUS exit then
+   code ILLEGAL-INSTRUCTION = code PRIVILEGED-INSTRUCTION = or
+   if SIGILL exit then
+   code ARITHMETIC-FIRST >= code ARITHMETIC-LAST <= and if SIGFPE exit then
+   code BREAKPOINT = code SINGLE-STEP = or if SIGTRAP exit then
+   code CONTROL-C-EXIT = if SIGINT exit then
+   code ERROR-SEVERITY NTSTATUS-RESERVED or and ERROR-SEVERITY =
+   if SIGABRT exit then
+   0 ;
+
 \ The exit code GetExitCodeProcess wrote at buf, as a wait status there.
 : STATUS! ( ^u8 -- ) {: buf:^ :}
-   buf LE:U32@ 8 lshift $FFFFFFFF and buf LE:U32! ;
+   buf LE:U32@ {: code :}
+   code >SIGNAL {: sig :}
+   sig 0= if code $FF and 8 lshift else sig then buf LE:U32! ;
 
 : REAP ( n ^u8 NUM:alloc-byte-len -- n ) drop {: h buf:^ :}
    h INFINITE WAIT-ONE 0<> if FAILED exit then
@@ -634,11 +675,11 @@ COUNTERS-AT COUNTERS-BYTES + constant USAGE-CAP   \ bytes of a usage record
    FFI:ERRNO ERROR-INVALID-HANDLE = if OS-FILE:ESRCH negate exit then
    0 ;
 
-\ ALIVE? for signal 0, else the child's job, or a DETACHED child alone, ended:
-\ Windows delivers no signal.
+\ ALIVE? for signal 0, else the child's job, or a DETACHED child alone, ended
+\ as killed by sig: Windows delivers no signal.
 : KILL ( n n -- n ) {: h sig :}
    sig 0= if h ALIVE? exit then
-   h 128 sig + [: TERMINATE ;] LOCKED ;
+   h KILL-CODE sig + [: TERMINATE ;] LOCKED ;
 
 \ Ends the child's job, or a DETACHED child alone: 0, or the cause negated.
 : KILL-TREE ( n -- n ) SIGKILL KILL ;
@@ -686,10 +727,10 @@ public
 : NEW-REAPER ( -- n )
    LIMITS-BYTES MEM:BYTES-ALLOC-LEN [: LIMITED ;] MEM:WITH-BYTES ;
 
-\ Ends every process in the reaper's job with exit code 128 + SIGKILL and
-\ closes the HANDLE either way: 0, or the end's cause negated.
+\ Ends every process in the reaper's job as killed by SIGKILL and closes the
+\ HANDLE either way: 0, or the end's cause negated.
 : END-REAPER ( n -- n ) {: job :}
-   job 128 SIGKILL + END-JOB 0= if FAILED else 0 then
+   job KILL-CODE SIGKILL + END-JOB 0= if FAILED else 0 then
    job CLOSE-HANDLE drop ;
 
 private
@@ -717,7 +758,6 @@ public
    dup WIDE-BYTES 8 + MEM:BYTES-ALLOC-LEN [: IMAGE-PATH ;] MEM:WITH-BYTES ;
 
 private
-2 constant SIGINT
 15 constant SIGTERM
 87 constant INVALID-PARAMETER           \ ERROR_INVALID_PARAMETER, read as EINVAL
 SCRATCH-VARIABLE HANDLER-ON             \ 1 once the stub is a console handler
@@ -762,9 +802,9 @@ public
 : SIGNAL-IGNORED? ( n -- n )
    SIGINT = if CTRL-C-OFF @ exit then 0 ;
 
-\ ExitProcess(128 + signal), a POSIX shell's status for a signalled process.
+\ Ends this process so that its parent reads it killed by signal n.
 : END-AS ( n -- )
-   128 + EXIT-PROCESS ;
+   KILL-CODE + EXIT-PROCESS ;
 
 private
 \ Whether the mapped view's file is the running program's image, the view
