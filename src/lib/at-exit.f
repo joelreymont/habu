@@ -18,10 +18,11 @@ private
 EXPORT BOOT:EXIT-VECTOR
 EXPORT BOOT:xt!
 
-\ An action's entry: the address of the entry added before it, 0 for none, and
-\ the action.
+\ An action's entry: the address of the entry added before it, 0 for none, its
+\ number, and the action.
 STRUCTURE entry DERIVE addr
    FIELD older n
+   FIELD num n
    FIELD run [ -- ]
 ;STRUCTURE
 ARENA ENTRIES entry
@@ -35,10 +36,11 @@ CAST: ARENA>N ( ^ARENA:arena -- n )
 \ maps, so nothing under the lock can die, and no entry moves under a TAKE.
 SCRATCH-VARIABLE POOL
 
-\ NEWEST is the newest entry not yet taken, 0 for none. Both are scratch
-\ numbers, so a built program starts with no actions: a typed address cell is
-\ never scratch.
+\ NEWEST is the newest entry not yet taken, 0 for none; ADDED, the number
+\ APPEND gave the newest entry, 0 for none. All three are scratch numbers, so a
+\ built program starts with no actions: a typed address cell is never scratch.
 SCRATCH-VARIABLE NEWEST
+SCRATCH-VARIABLE ADDED
 variable MUTEX
 
 : LOCK ( -- )
@@ -54,10 +56,16 @@ CAST: XT>N ( [ -- ] -- n )
 : VECTOR ( -- ^[ -- ] )
    EXIT-VECTOR NULL-PTR - >VECTOR ;
 
-\ The newest action, taken off the list, or false when none is left.
-: TAKE ( -- [ -- ] bool )
+\ The newest entry not yet taken when its number is above mark, else 0.
+: AFTER ( n -- n ) {: mark:n :}
+   NEWEST @ dup 0= if exit then
+   dup >ENTRY ENTRY-NUM @ mark > 0= if drop 0 then ;
+
+\ The newest action whose number is above mark, taken off the list, or false
+\ when none is left.
+: TAKE ( n -- [ -- ] bool )
    LOCK
-   NEWEST @ {: at:n :}
+   AFTER {: at:n :}
    at 0= if UNLOCK [: ;] false exit then
    at >ENTRY {: r:^ :}
    r ENTRY-OLDER @ NEWEST !
@@ -71,16 +79,18 @@ TYPED-VARIABLE RUNNER [ -- ]
 : ARM ( -- )
    VECTOR @ XT>N 0= if RUNNER @ VECTOR ! then ;
 
-\ The engine clears the vector before it calls RUN, and RUN arms it again
-\ before each action, which runs as a process root: an action that calls `die`
-\ or throws re-enters RUN, the actions left still run, and the process ends
-\ with that action's code.
-: RUN ( -- )
-   begin TAKE while
+\ Runs the actions numbered above mark, newest first. The engine clears the
+\ vector before it calls RUN, and RUN-SINCE arms it again before each action,
+\ which runs as a process root: an action that calls `die` or throws re-enters
+\ RUN, the actions left still run, and the process ends with that action's code.
+: RUN-SINCE ( n -- ) {: mark:n :}
+   begin mark TAKE while
       ARM
       ERROR:TOP-LEVEL
    repeat
    drop ;
+
+: RUN ( -- ) 0 RUN-SINCE ;
 
 : RUNNER-INIT ( -- )
    [: RUN ;] RUNNER ! ;
@@ -100,13 +110,9 @@ VECTOR-INIT
    POOL @ 0= if ARENA:NEW ARENA>N POOL ! then
    POOL @ >ARENA ENTRIES-NEW {: r:^ :}
    q r ENTRY-RUN !
+   ADDED @ 1 + dup ADDED !  r ENTRY-NUM !
    NEWEST @ r ENTRY-OLDER !
    r ENTRY>N NEWEST atomic! ;
-
-\ The list starts at mark when mark is on it.
-: CUT ( n -- ) {: mark:n :}
-   NEWEST @ begin dup 0<>  over mark <>  and while >ENTRY ENTRY-OLDER @ repeat
-   mark = if mark NEWEST atomic! then ;
 
 public
 
@@ -122,15 +128,28 @@ public
 \ so its next ADD makes its own.
 : CHILD-RESET ( -- ) 0 POOL ! UNLOCK ;
 
-\ The newest action not yet taken, 0 for none: a mark for DROP-SINCE.
-: MARK ( -- n ) NEWEST @ ;
-
-\ Drops every action added after the one at mark, none of them run; a mark
-\ already taken drops nothing.
-: DROP-SINCE ( n -- )
-   LOCK CUT UNLOCK ;
-
 private
+
+\ The number of the newest action added, taken or not: the actions added after
+\ it are those numbered above it.
+: EXIT-MARK ( -- n ) ADDED @ ;
+
+\ Drops every action added after mark, none of them run.
+: DROP-SINCE ( n -- ) {: mark:n :}
+   LOCK
+   begin mark AFTER dup 0<> while >ENTRY ENTRY-OLDER @ NEWEST ! repeat drop
+   UNLOCK ;
+
+\ The newest action added after mark and not yet taken, as a number, and true;
+\ false when none waits.
+: ACTION-SINCE ( n -- n bool )
+   LOCK AFTER UNLOCK
+   dup 0= if false exit then
+   >ENTRY ENTRY-RUN @ XT>N true ;
+
+\ The process's exit runs q in place of RUN; q calls RUN after its own work.
+: RUN-BY ( [ -- ] -- ) {: q :}
+   q RUNNER !  q VECTOR xt! ;
 
 : REPORT ( n -- )
    {: code:n :}
@@ -143,7 +162,7 @@ public
 \ As RUN, for a process about to end some other way: a throw is reported on fd 2
 \ and the rest still run; a thread that exits meanwhile ends the process itself.
 : RUN-NOW ( -- )
-   begin TAKE while
+   begin 0 TAKE while
       ARM
       catch REPORT
    repeat

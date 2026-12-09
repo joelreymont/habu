@@ -317,8 +317,10 @@ the check relies on.
   blanks, comments and `;package` is left after it and no exit action the
   program added is left: a word that ran after it could read what it did not
   write.
-  After a rejected definition the load has ended with 70, and the check reads
-  on to list later rejections: the checker applies the word's type and its
+  After a rejected definition the load has ended: its `die` runs the program's
+  exit actions, which the check runs there too, so the status is 70 or the one
+  an action ends the process with; no action the program adds after it runs, and
+  the check reads on to list later rejections: the checker applies the word's type and its
   outputs are unknown; a tick of a word that acts is unknown too. When a word
   that does not run may define a name, load a file, move the source root or
   read text of a length only a run can tell, the check stops there and says
