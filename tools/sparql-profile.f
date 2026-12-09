@@ -12,18 +12,24 @@
 \ loads src/lib/sparql/runtime.sql and test/sparql/host.sql, which drop
 \ schemas sparql and sparql_test, so it runs only on a private cluster. It
 \ reads the store and keys text once, then prints for each case
-\     NAME parse-instr=N parse-peak=N instr=N peak=N bytes=N sql=H
+\     NAME parse-instr=N parse-cpu=N parse-peak=N instr=N cpu=N peak=N
+\         bytes=N sql=H
 \ parse-instr counts the instructions this thread retires in user mode in
 \ SPARQL:PARSE alone, from its call to the start of its body, and instr
-\ in SPARQL:COMPILE alone, from its call to its return; parse-peak and
+\ in SPARQL:COMPILE alone, from its call to its return; parse-cpu and cpu
+\ are the thread's CPU nanoseconds over the same windows, the clock read
+\ outside the counter's reads so the counts leave it out; parse-peak and
 \ peak are SPARQL:PEAK at the start of PARSE's body and after COMPILE;
-\ bytes is the statement's length and H the first 16 hex digits
-\ of the SHA-256 of the statement and of each parameter's type OID and
-\ text. An instruction field is `-` where the kernel denies the counter
-\ or measure runs without setarch -R's fixed-address personality.
+\ bytes is the statement's length and H the first 16 hex digits of the
+\ SHA-256 of the statement and of each parameter's type OID and text. An
+\ instruction field is `-` where the kernel denies the counter or measure
+\ runs without setarch -R's fixed-address personality; a CPU field is
+\ printed either way.
 \ Compare prints `NAME FIELD BASE NEW` for each field of a case that
-\ differs, an instruction field (one whose name ends in `instr`) only
-\ past 1 part in 10,000 of BASE's, an absent one as `absent`, and `NAME
+\ differs: an instruction field (one whose name ends in `instr`) only
+\ past 1 part in 10,000 of BASE's, a CPU field (one ending in `cpu`) only
+\ past 1 part in 20, since CPU time varies between runs of the same
+\ instructions; an absent field as `absent`; and `NAME
 \ only in BASE` or `NAME only in NEW` for a case one report lacks;
 \ nothing when they agree. A line whose second token holds no `=` is the
 \ harness's, not a case's, and is not compared.
@@ -58,6 +64,7 @@ require src/lib/pg-parameter.f
 require src/lib/sparql.f
 require src/lib/sparql/store.f
 require src/lib/map.f
+require src/lib/time-cpu.f
 
 package SPARQL-PROFILE
 private
@@ -226,14 +233,17 @@ TYPED-VARIABLE THE-SETUP ^setup
 
 1 constant KEY-SEED             \ MAP:SEED's seed for every case and the store
 
-\ The counter at PARSE's call, at its body's start, at COMPILE's call and
-\ at its return; SPARQL:PEAK at the body's start and COMPILE's return;
-\ whether the query compiled.
+\ The counter and the thread's CPU nanoseconds at PARSE's call, its body's
+\ start, COMPILE's call and its return; SPARQL:PEAK at the second and last.
 STRUCTURE window DERIVE addr
    FIELD start n
    FIELD parsed n
    FIELD compiling n
    FIELD done n
+   FIELD start-cpu n
+   FIELD parsed-cpu n
+   FIELD compiling-cpu n
+   FIELD done-cpu n
    FIELD parse-peak n
    FIELD peak n
    FIELD ok bool
@@ -243,18 +253,19 @@ STRUCTURE window DERIVE addr
       ^VEC:vector<PG:parameter> -- )
    {: q:^ w:^ sql:^ params:^ :}
    THE-SETUP @ {: st:^ :}
-   COUNTED@ w WINDOW-PARSED !
+   COUNTED@ w WINDOW-PARSED !  TIME:THREAD-CPU-NS w WINDOW-PARSED-CPU !
    q SPARQL:PEAK w WINDOW-PARSE-PEAK !
    q st SETUP-STORE @ st SETUP-KEYS @ sql params
+   TIME:THREAD-CPU-NS w WINDOW-COMPILING-CPU !
    COUNTED@ w WINDOW-COMPILING !  SPARQL:COMPILE
-   COUNTED@ w WINDOW-DONE !
+   COUNTED@ w WINDOW-DONE !  TIME:THREAD-CPU-NS w WINDOW-DONE-CPU !
    q SPARQL:PEAK w WINDOW-PEAK !
    w WINDOW-OK ! ;
 
 : COMPILED ( str ^window ^VEC:vector<u8> ^VEC:vector<PG:parameter> -- )
    {: query:str w:^ sql:^ params:^ :}
    KEY-SEED MAP:SEED
-   COUNTED@ w WINDOW-START !
+   TIME:THREAD-CPU-NS w WINDOW-START-CPU !  COUNTED@ w WINDOW-START !
    query sql [: drop ;] [: w sql params MEASURED ;] SPARQL:PARSE
    0= if false w WINDOW-OK ! then ;
 
@@ -306,8 +317,10 @@ STRUCTURE window DERIVE addr
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
    name out VEC:APPEND
    s" parse-instr" w WINDOW-PARSED @ w WINDOW-START @ - out INSTR+
+   s" parse-cpu" w WINDOW-PARSED-CPU @ w WINDOW-START-CPU @ - out COUNT+
    s" parse-peak" w WINDOW-PARSE-PEAK @ out COUNT+
    s" instr" w WINDOW-DONE @ w WINDOW-COMPILING @ - out INSTR+
+   s" cpu" w WINDOW-DONE-CPU @ w WINDOW-COMPILING-CPU @ - out COUNT+
    s" peak" w WINDOW-PEAK @ out COUNT+
    s" bytes" sql VEC:COUNT out COUNT+
    sql params out DIGEST+
@@ -551,24 +564,31 @@ STRUCTURE window DERIVE addr
 
 : VALUE$ ( str bool -- str ) 0= if drop s" absent" then ;
 
-: INSTR-KEY? ( str -- bool ) s" instr" STR:ENDS-WITH? ;
+\ N where the key's field differs only past 1 part in N of BASE's, 0
+\ where it differs at any change.
+: PARTS ( str -- n )
+   {: key:str :}
+   key s" instr" STR:ENDS-WITH? if 10000 exit then
+   key s" cpu" STR:ENDS-WITH? if 20 exit then
+   0 ;
 
-\ Whether the counts differ past 1 part in 10,000 of the first.
-: APART? ( n n -- bool )
-   {: base:n new:n :}
-   new base - dup 0 < if negate then 10000 *
+\ Whether the counts differ past 1 part in N of the first, N the third.
+: APART? ( n n n -- bool )
+   {: base:n new:n parts:n :}
+   new base - dup 0 < if negate then parts *
    base dup 0 < if negate then > ;
 
 : DIFFERS? ( str str str -- bool )
    {: key:str base:str new:str :}
    base new STR:= if false exit then
-   key INSTR-KEY? 0= if true exit then
+   key PARTS {: parts:n :}
+   parts 0= if true exit then
    base STR:>NUMBER? new STR:>NUMBER? {: b n :}
    b MATCH option
       none OF true ENDOF
       some OF n MATCH option
          none OF drop true ENDOF
-         some OF APART? ENDOF
+         some OF parts APART? ENDOF
       ;MATCH ENDOF
    ;MATCH ;
 
