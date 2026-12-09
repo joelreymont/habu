@@ -774,9 +774,9 @@ defer CS-RSD ( R n -- S n )
    \ ... but not the cell it replaces
    s" T30 ( n -- ) ['] CS-PKEEP2 catch {: a:n code:n :} a . code ." CS-CODE<
    CS-STALE?  CS-CODE-END
-   \ nor those below an input row its output row does not end in
-   s" T31 ( n -- ) ['] CS-RSK catch {: a:n code:n :} a . code ." CS-CODE<
-   CS-STALE?  CS-CODE-END
+   \ and those below an input row its output row does not end in: no word
+   \ general in both tails changes them
+   s" T31 ( n -- ) ['] CS-RSK catch {: a:n code:n :} a . code ." CHECK-QUIET-CANDIDATE! -1 T=
    \ and the intact cell is honest at run time through the tick as well: WMAYBE
    \ reads the byte and throws, and the catch hands back the address pushed here
    CS-BUF CS-TRT {: r code3:n :}
