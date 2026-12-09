@@ -167,6 +167,7 @@ EXPORT FFI:CSTR!
 
 private
 5 constant EIO
+29 constant ESPIPE
 32 constant EPIPE
 
 public
@@ -1229,6 +1230,7 @@ private
    dup ENFILE = if drop s" Too many open files in system" exit then
    dup EMFILE = if drop s" Too many open files" exit then
    dup ENOSPC = if drop s" No space left on device" exit then
+   dup ESPIPE = if drop s" Illegal seek" exit then
    dup ERANGE = if drop s" Numerical result out of range" exit then
    dup ENAMETOOLONG = if drop s" File name too long" exit then
    dup ENOTEMPTY = if drop s" Directory not empty" exit then
@@ -1616,9 +1618,18 @@ public
    times 16 + BASIC-WRITE TIMESPEC>BASIC
    h FILE-WRITE-ATTRIBUTES [: SET-BASIC ;] WITH-ACCESS LIBC ;
 
+private
+\ GetFileType's FILE_TYPE_CHAR and FILE_TYPE_PIPE.
+2 constant TYPE-CHAR
+3 constant TYPE-PIPE
+
+public
 \ SetFilePointerEx's FILE_BEGIN, FILE_CURRENT and FILE_END are SEEK_SET,
-\ SEEK_CUR and SEEK_END.
+\ SEEK_CUR and SEEK_END. A pipe or character device has no offset: ESPIPE,
+\ where SetFilePointerEx answers ERROR_INVALID_PARAMETER.
 : LSEEK ( n n n -- n ) rot HANDLE-OF -rot {: h off whence :}
+   h FILE-TYPE {: kind :}
+   kind TYPE-PIPE =  kind TYPE-CHAR = or if -1 ESPIPE LIBC exit then
    h off POS NULLABLE:SOME whence SET-POINTER 0<> OUTCOME LIBC 0<> if -1 exit then
    POS LE:U64@ ;
 
@@ -2164,7 +2175,6 @@ private
 $40000000 constant FLAG-OVERLAPPED
 $80000 constant FIRST-INSTANCE
 8 constant REJECT-REMOTE
-3 constant TYPE-PIPE
 \ The wait-mode bit of a pipe end's state.
 1 constant PIPE-NOWAIT
 231 constant ERROR-PIPE-BUSY

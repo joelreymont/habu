@@ -585,9 +585,9 @@ HB-TARGET-WINDOWS? [if]
 \ starts at the offset.
 : MODE-THEN-SEEK ( -- )
    s" fd-test" FS:MKTEMP {: path:str f:fd :}
-   f 416 MODE!                       \ 0640, where mkstemp made 0600
+   f 292 MODE!                       \ 0444, where mkstemp made 0600, Windows 0666
    f FS:FD-STAT
-   FS:STAT-MODE@ $FFF and 416 T=
+   FS:STAT-MODE@ $FFF and 292 T=
    f s" 0123456789" WRITE-FULL
    f 4 SEEK
    f SMALL READ-EXACT OUTCOME 6 T=
@@ -602,10 +602,10 @@ HB-TARGET-WINDOWS? [if]
 \ a nanosecond count of a whole second is rejected before the call.
 : MTIME-READ-BACK ( -- )
    s" fd-test" FS:MKTEMP {: path:str f:fd :}
-   f 1000000000 123456789 MTIME!
+   f 1000000000 123456700 MTIME!
    f FS:FD-STAT
    FS:STAT-MTIME-SEC@ 1000000000 T=
-   FS:STAT-MTIME-NS@ 123456789 T=
+   FS:STAT-MTIME-NS@ 123456700 T=
    f FD>N ERR-FD !
    [: MTIME-PAST-SECOND ;] E-FS-IO TTHROWSQ
    f FD>N close

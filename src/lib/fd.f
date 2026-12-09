@@ -318,13 +318,15 @@ public
    len 0 < if E-SPAN-LENGTH throw then
    f FD>N len OS-FILE:FTRUNCATE 0<> if E-FS-IO ERRNO-FAIL then ;
 
-\ Sets the file's permission bits to n, as chmod(2) takes them.
+\ Sets the file's permission bits to n, as chmod(2) takes them; Windows keeps
+\ only the owner-write bit.
 : MODE! ( fd n -- )
    {: f:fd mode:n :}
    f FD>N mode OS-FILE:FCHMOD 0<> if E-FS-IO ERRNO-FAIL then ;
 
 \ Sets the file's modification time to n seconds and n nanoseconds since the
-\ epoch and leaves its access time as it was.
+\ epoch, rounded down to the file system's resolution (100 ns on Windows), and
+\ leaves its access time as it was.
 : MTIME! ( fd n n -- )
    {: f:fd sec:n ns:n :}
    ns 0 <  ns TIME:NS-PER-S >= or if E-FS-IO throw then
