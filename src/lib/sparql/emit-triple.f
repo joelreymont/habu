@@ -1671,10 +1671,12 @@ STRUCTURE reader DERIVE addr
    {: plan rd:^ alias:str first:n r:^ strict:^ gates:^ :}
    plan WORK-AL rd first OCCURRENCES BINDINGS-IN {: occs:^ :}
    plan rd alias NULL-PTR occs NULLABLE:NONE first SCRATCH-SLOTS
+   occs VEC:COUNT 0= if exit then
    r RELATION-BINDINGS @ {: scope:^ :}
+   plan scope FINDER {: f :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          scope k VEC:AT {: s:^ :}
          plan s o strict gates INSIDE if

@@ -1269,11 +1269,13 @@ STRUCTURE from-run DERIVE addr
 : MET-LAYER ( ^plan ^VEC:vector<binding> ^relation -- nullable<layer> )
    {: plan cols:^ group:^ :}
    plan false EXISTS-LEVEL? 0= if NULLABLE:NONE exit then
+   cols VEC:COUNT 0= if NULLABLE:NONE exit then
    group RELATION-BINDINGS @ {: scope:^ :}
+   plan scope FINDER {: f :}
    plan WORK-AL 0 BINDINGS-IN {: bs:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT BINDING-VAR @ {: var:n :}
-      scope var FIND-VAR {: k:n :}
+      f scope var FIND-BY {: k:n :}
       k -1 > plan var SUBSTITUTED? 0= and if
          scope k VEC:AT {: x:^ :}
          x BINDING-ALWAYS? x BINDING-SHAPE @ KNOWN <> and
