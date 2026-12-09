@@ -686,6 +686,13 @@ TYPED-VARIABLE CS-KEEP [ -- ]
 : WREPL ( ^u8 -- ^u8 ) drop CS-BUF E-CS-BOOM throw ;
 TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
 : CS-TRT ( ^u8 -- ^u8 n ) ['] WMAYBE catch ;
+: CS-PAPPLY ( R [ R -- S ] -- S ) execute ;
+: CS-PBODY ( n n -- ) 2drop ;
+: CS-PKEEP ( n -- n ) {: a:n :} a  a a ['] CS-PBODY CS-PAPPLY ;
+: CS-PW ( n -- n ) drop CS-TICK @ 0= if E-CS-BOOM throw then 7 ;
+: CS-PKEEP2 ( n -- n ) {: a:n :} a ['] CS-PW CS-PAPPLY ;
+defer CS-RSD ( R n -- S n )
+: CS-RSK ( n -- n ) {: a:n :} a 7 ['] CS-RSD CS-APPLY drop ;
 
 : CS-SECTION-TICK ( -- )
    s" ticked callees" T-LABEL
@@ -762,6 +769,14 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    \ R5's twin: a callee that never returns keeps its window as the literal
    \ does, so the cell its throw overwrote comes back stale
    s" T11 ( ^u8 -- n ) ['] WBOOM catch {: v:n code:n :} code" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ a ticked word keeps the cells below its input row, as its literal does ...
+   s" T29 ( n -- ) ['] CS-PKEEP catch {: a:n code:n :} code ." CHECK-QUIET-CANDIDATE! -1 T=
+   \ ... but not the cell it replaces
+   s" T30 ( n -- ) ['] CS-PKEEP2 catch {: a:n code:n :} a . code ." CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ nor those below an input row its output row does not end in
+   s" T31 ( n -- ) ['] CS-RSK catch {: a:n code:n :} a . code ." CS-CODE<
    CS-STALE?  CS-CODE-END
    \ and the intact cell is honest at run time through the tick as well: WMAYBE
    \ reads the byte and throws, and the catch hands back the address pushed here

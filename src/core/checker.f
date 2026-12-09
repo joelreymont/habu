@@ -27939,12 +27939,19 @@ EXPORT CHECKER-TAPE:K-IS
    ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
    XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
 
+\ What W's term q keeps on return: the inputs NORET.PASS returns in place, and
+\ the cells below its input row (TICK-MASK) where its output row ends in the same tail.
+: TICK-KEPT ( n n -- n ) {: q:n sym:n :}
+   sym NORET-PASS@ q PASS-KEPT {: k:n :}
+   q Q>DIN ROW-TAIL  q Q>DOUT ROW-TAIL <> IF k XMASK EXIT THEN
+   q Q>DIN k q TICK-MASK ;
+
 \ ['] W writes W's carried facts and throw edge on q, which the cell's fact
 \ names; the cell's type is a copy of q, as at ;].
 : BTICK-EDGE ( n n -- ) {: q:n sym:n :}
    sym CTL-WORD-SYM {: ctl:n :}
    ctl XFER-FLAGS CTL-DEAD and 0 <> {: dead:bool :}
-   dead IF XMASK-ALL ELSE sym NORET-PASS@ q PASS-KEPT THEN XMASK q Q-KEPT!
+   dead IF XMASK-ALL XMASK ELSE q sym TICK-KEPT THEN q Q-KEPT!
    sym CTL-INHERITED-SYM CTL-CARRIED and
    ctl XFER-FLAGS CTL-THROW and or  q Q-FACTS!
    ctl XFER-FLAGS CTL-THROW and 0 <> IF
