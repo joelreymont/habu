@@ -1009,6 +1009,13 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
    NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE ! ;
 
+\ The index of the innermost level that is not a group's, -1 when all are.
+: MARKER ( ^plan -- n )
+   PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT begin 1- dup 0< if exit then
+      ls over VEC:AT LEVEL-KIND @ EDGE-GROUP EDGE-EQ
+   while repeat ;
+
 : POP-LEVEL ( ^plan -- )
    {: plan :}
    plan PLAN-LEVELS @ {: ls:^ :}

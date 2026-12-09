@@ -5889,6 +5889,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x ?y WHERE { ?x t:26+ ?y }"
    s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:62'}},{'x':{'type':'uri','value':'urn:test:61'},'y':{'type':'uri','value':'urn:test:62'}}]}}"
    EXPECT
+   \ A `+` read only for existence: 60 and 61 step on the chain, 62 does not.
+   s" SELECT ?x WHERE { VALUES ?x { t:60 t:61 t:62 } FILTER EXISTS { ?x t:26+ ?y } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}},{'x':{'type':'uri','value':'urn:test:61'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { VALUES ?x { t:60 t:61 t:62 } FILTER NOT EXISTS { ?x t:26+ ?y } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:62'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { VALUES ?x { t:60 t:61 t:62 } MINUS { ?x t:26+ ?y } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:62'}}]}}"
+   EXPECT
    \ From neither end bound, the first steps are all the pairs: a self loop,
    \ a cycle and its pairs repeated, of a union.
    s" SELECT ?x ?y WHERE { ?x (t:22|t:25|t:25)+ ?y }"
@@ -6035,7 +6045,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:62'}}]}}"
    EXPECT
    \ The outer ?y seeds a walk whose steps hold a walk; from t:62 no step leads.
-   s" SELECT ?x ?y WHERE { ?x t:26 ?y FILTER EXISTS { ?y (t:26/t:26*)+ ?z } }"
+   s" SELECT ?x ?y WHERE { ?x t:26 ?y FILTER EXISTS { ?y (t:26/t:26*)+ ?z FILTER(BOUND(?z)) } }"
    s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:61'}}]}}"
    EXPECT
    \ A BIND reads the end of the walk before it.

@@ -1,7 +1,7 @@
 \ Path walks: their seeds, node tests and node CTE, steps and recursive
 \ CTE.
 \
-\ `p+`, `p*` and `p?` are walks, each a WITH RECURSIVE CTE of p's steps from its
+\ A walk, of `p+`, `p*` or `p?`, is a WITH RECURSIVE CTE of p's steps from its
 \ seeds, UNION (distinct) so a cycle ends. The seeds are a constant end or one
 \ the substitution binds always, its value, else the distinct values of an end
 \ the solutions so far bind always, which are then written once, with each group

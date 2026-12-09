@@ -2316,12 +2316,44 @@ STRUCTURE leaf DERIVE addr
    then
    plan items plan at s path o TRIPLE-NODE WALK-ITEM ;
 
+\ Whether the innermost level that is not a group's reads only existence.
+: EXISTS-ONLY? ( ^plan -- bool )
+   {: plan :}
+   plan MARKER {: k:n :}
+   k 0< if false exit then
+   plan PLAN-LEVELS @ k VEC:AT LEVEL-KIND @ MATCH edge
+      group OF false ENDOF
+      minus OF true ENDOF
+      exists OF true ENDOF
+      semi OF true ENDOF
+      steps OF false ENDOF
+      select OF false ENDOF
+   ;MATCH ;
+
+\ Whether only existence is read and the triple's object is a variable no
+\ other node names, so x p+ ?y holds exactly where x p ?y does.
+: ONE-STEP? ( ^plan n -- bool )
+   {: plan triple:n :}
+   plan EXISTS-ONLY? 0= if false exit then
+   plan TREE {: state :}
+   state triple NODE-C@ {: o:n :}
+   state o NODE-K N-VAR <> if false exit then
+   state o NODE-VALUE@ {: k:n :}
+   state SYNTAX-NODES @ SEG-COUNT 0 ?do
+      i o <> state i NODE-K N-VAR = and if
+         state i NODE-VALUE@ k = if false unloop exit then
+      then
+   loop true ;
+
+\ A `+` verb ONE-STEP? holds for is its operand taken once.
 : PATTERN-ITEM ( bool n ^plan ^VEC:vector<item> n -- bool n )
    {: plan items:^ triple:n :}
    plan TREE {: state :}
    state triple NODE-B@ {: verb:n :}
    state verb NODE-K N-PATH <> if plan items triple TRIPLE-ITEM exit then
-   plan items triple state triple NODE-A@ verb state triple NODE-C@
+   state verb OP-ONE-OR-MORE OP? if plan triple ONE-STEP? else false then
+   if state verb NODE-A@ else verb then {: path:n :}
+   plan items triple state triple NODE-A@ path state triple NODE-C@
    EXPAND ;
 
 \ The triple of s p and each object, a further one at its list cell, up to

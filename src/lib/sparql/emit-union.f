@@ -1255,9 +1255,8 @@ STRUCTURE from-run DERIVE addr
 : EXISTS-LEVEL? ( ^plan bool -- bool )
    {: plan joined:bool :}
    plan PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT begin 1- dup 0< if drop false exit then
-      ls over VEC:AT LEVEL-KIND @ EDGE-GROUP EDGE-EQ
-   while repeat {: k:n :}
+   plan MARKER {: k:n :}
+   k 0< if false exit then
    ls k VEC:AT {: l:^ :}
    l LEVEL-KIND @ EDGE-SEMI EDGE-EQ {: semi:bool :}
    semi l LEVEL-KIND @ EDGE-EXISTS EDGE-EQ or 0= if false exit then
