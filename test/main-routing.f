@@ -123,6 +123,12 @@ DYNAMIC-BUFFER PADDED u8
    s" error[E-MISMATCH]" label GE-EXPECT-ERR-HAS
    s" check-b.f:2:" label GE-EXPECT-ERR-HAS ;
 
+: CHECK-USAGE ( -- )
+   s" " [: s" --check" GE-ARG+ s" --zork" GE-ARG+ ;] RUN
+   64 s" check rejects an unknown flag as a usage error" GE-EXPECT-RC
+   s" " [: s" --check" GE-ARG+ s" --load" GE-ARG+ ;] RUN
+   64 s" check rejects a load of no file as a usage error" GE-EXPECT-RC ;
+
 : CHECK-BUILT ( -- )
    GE-HB-RESET
    s" --load" GE-ARG+ s" tools/hb-build.f" GE-ARG+ s" --" GE-ARG+
@@ -145,7 +151,7 @@ public
    CHECK-B$ S\" require check-a.f\nSCRIPT-ARGC AW = [if] : BAD ( -- n ) 1 2 ; [then]\n" FS:WRITE-ALL
    APP-SRC$ S\" : MAIN ( -- ) 0 SCRIPT-ARGV$ type cr ;\n" FS:WRITE-ALL
    PLAIN LOAD-ROUTE ODD-LOAD NO-ARGS STACK-SCOPE LONG-STDIN
-   CHECK-STDIN CHECK-LOAD CHECK-BUILT
+   CHECK-STDIN CHECK-LOAD CHECK-USAGE CHECK-BUILT
    GT-CLEANUP
    T-REPORT ;
 

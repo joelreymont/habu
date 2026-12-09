@@ -199,17 +199,24 @@ CAST: APP-ACTION ( n -- [ -- ] )
 : RUN-FILE ( str -- ) {: file:str :}
    file STR:DATA PROGRAM-ARG !  file SOURCE-ROOT:RUN-PROGRAM ;
 
-\ argv[0] is the program; a vector with nothing after it has no file to load
-\ (the assembly sends that one to the REPL before it reaches its file list).
-: RUN ( ^^u8 n -- ) {: argv:^ argc:n :}
+\ The route and the argv indices [first, end) of its files, else a usage rejection.
+\ argv[0] alone has none: the assembly sends that vector to the REPL first.
+: ROUTE-FILES ( ^^u8 n -- route n n ) {: argv:^ argc:n :}
    argc 2 < if NO-FILES then
    argv 1 ARG ROUTE {: r:route :}
    argv argc r FILES {: first:n end:n :}
    first end >= if NO-FILES then
+   r first end ;
+
+: LOAD-FILES ( ^^u8 route n n -- ) {: argv:^ r:route first:n end:n :}
    r MATCH route
       load OF argv first end STREAM RUN-TEXT ENDOF
       plain OF argv first ARG RUN-FILE ENDOF
    ;MATCH ;
+
+: RUN ( ^^u8 n -- ) {: argv:^ argc:n :}
+   argv argc ROUTE-FILES {: r:route first:n end:n :}
+   argv r first end LOAD-FILES ;
 
 \ ---- --check ---------------------------------------------------------------------
 
@@ -247,8 +254,13 @@ CAST: APP-ACTION ( n -- [ -- ] )
    s" no program to check" REJECTION:EMIT-STR
    USAGE-HELP  EXIT-STATUS:USAGE REJECT ;
 
+\ The command line is rejected before CHECKED: its usage errors are not the
+\ program's, so they keep the usage status.
 : CHECK-ROUTED ( -- )
-   ARGC 1 > if [: ARGV-BASE ARGC RUN ;] CHECKED exit then
+   ARGC 1 > if
+      ARGV-BASE ARGC ROUTE-FILES {: r:route first:n end:n :}
+      [: ARGV-BASE r first end LOAD-FILES ;] CHECKED exit
+   then
    LINE-EDITOR:TTY? if NO-PROGRAM then
    STDIN drop  [: 0 TEXT USED @ >str RUN-TEXT ;] CHECKED ;
 
