@@ -3161,15 +3161,6 @@ sections above.
   the loop started with lacks, as in
   `[: drop ;] begin dup XV ! drop [: create , ;] over 0 > until`, is
   `E-LOOP-CARRIED`: start the loop with a quotation whose type states the facts.
-- **A join of literals widens an input that is also an output.** A literal
-  that hands back the quotation it takes, as `[: dup KV ! ;]` does, has one
-  term for both, so joined at `then` with a literal that returns a quotation
-  with more facts, its input takes them too. With
-  `TYPED-VARIABLE KV [ -- ]`, `: S ( bool -- ) [: ;] swap if [: dup KV ! ;]
-  else [: KV ! [: parse-name drop ;] ;] then execute drop ;` is `E-MISMATCH`
-  at `then`, though each arm stores only the `[ -- ]` it is given. Run each
-  literal in its arm: `if [: dup KV ! ;] execute else [: KV ! [: parse-name
-  drop ;] ;] execute then drop`.
 - **Quotations brought together are kept together.** Once two quotations meet,
   storing one keeps the other, so a quotation that is only run is judged
   against the type that keeps its partner. They meet in a join, in a join of

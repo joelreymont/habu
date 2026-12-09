@@ -3308,6 +3308,15 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 : VAR-ENTRY-END ( -- )
    S\" s\" \" CHECK:ENTRY!" SB-APPEND LF+ ;
 
+\ A record whose field takes a quotation, and two words whose inputs take different facts.
+: VAR-QUOT-RECORD-LINES ( -- )
+   SB-RESET
+   s" STRUCTURE qv<a> FIELD f [ a -- ] ;STRUCTURE" SB-APPEND LF+
+   s" TYPED-VARIABLE K1 [ -- ]" SB-APPEND LF+
+   s" defer RW ( -- renders )" SB-APPEND LF+
+   s" : T1 ( [ -- ] -- ) K1 ! ;" SB-APPEND LF+
+   s" : T2 ( [ -- renders ] -- ) drop ;" SB-APPEND LF+ ;
+
 \ A call that passes on or drops a record of quotations is charged with none of
 \ them; a quotation taken out of it charges the entry where it is executed.
 : TEST-VAR-QUOT ( -- )
@@ -3358,22 +3367,52 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    VAR-ENTRY-END
    s" var-quot-own-keep.f" FIXTURE!
    s" E-MISMATCH" s" :8:69" 70 LOADED-AT
-   s" a branch joining such a literal with one handed a quotation is rejected at THEN" T-LABEL
+   s" a branch joining such literals loads: their inputs meet" T-LABEL
+   VAR-ENTRY-LINES  VAR-FLAG-LINES
+   s" TYPED-VARIABLE FM bool" SB-APPEND LF+
+   s" : R ( -- ) FL @ IF [: FM @ IF drop [: ;] THEN drop ;] ELSE [: FM @ IF drop [: parse-name drop ;] THEN drop ;] THEN [: ;] swap execute ;" SB-APPEND LF+
+   s" R" SB-APPEND LF+
+   VAR-ENTRY-END
+   s" var-quot-own-meet.f" FIXTURE!
+   s" " 0 LOADED
+   s" a quotation the meet of their inputs lacks runs the entry where the join runs it" T-LABEL
    VAR-ENTRY-LINES  VAR-FLAG-LINES
    s" TYPED-VARIABLE FM bool" SB-APPEND LF+
    s" : R ( -- ) FL @ IF [: FM @ IF drop [: ;] THEN RUN ;] ELSE [: FM @ IF drop [: MAIN ;] THEN drop ;] THEN [: MAIN ;] swap execute ;" SB-APPEND LF+
    s" R" SB-APPEND LF+
    VAR-ENTRY-END
    s" var-quot-own-join.f" FIXTURE!
-   s" E-MISMATCH" s" :8:99" 70 LOADED-AT
-   s" two quotations of different facts that one variable takes are rejected at the call" T-LABEL
+   s" E-ENTRY-AT-LOAD" s" :9:1" 70 LOADED-AT
+   s" two quotations whose inputs take different facts join, as one variable takes them" T-LABEL
    SB-RESET
    s" : T1 ( [ -- ] -- ) drop ;" SB-APPEND LF+
    s" : T2 ( [ -- renders ] -- ) drop ;" SB-APPEND LF+
    s" : SAME ( a a -- ) 2drop ;" SB-APPEND LF+
    s" : R ( -- ) [: T1 ;] [: T2 ;] SAME ;" SB-APPEND LF+
+   s" : B ( n -- ) 0 = IF [: T1 ;] ELSE [: T2 ;] THEN drop ;" SB-APPEND LF+
    s" var-quot-facts.f" FIXTURE!
-   s" E-MISMATCH" s" SAME" 4 30 115 119 REJECTED-AT ;
+   s" " 0 LOADED
+   s" the joined quotation takes only an input both take: a rendering one is rejected" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE K1 [ -- ]" SB-APPEND LF+
+   s" TYPED-VARIABLE K2 [ -- renders ]" SB-APPEND LF+
+   s" : T1 ( [ -- ] -- ) K1 ! ;" SB-APPEND LF+
+   s" : T2 ( [ -- renders ] -- ) K2 ! ;" SB-APPEND LF+
+   s" defer RW ( -- renders )" SB-APPEND LF+
+   s" : R ( n -- ) 0 = IF [: T1 ;] ELSE [: T2 ;] THEN ['] RW swap execute ;" SB-APPEND LF+
+   s" var-quot-meet-kept.f" FIXTURE!
+   s" E-MISMATCH" s" :6:61" 70 LOADED-AT
+   s" a record's quotation field joined from both arms takes only an input both take" T-LABEL
+   VAR-QUOT-RECORD-LINES
+   s" : R ( n -- ) 0 = IF [: T1 ;] QV:MAKE ELSE [: T2 ;] QV:MAKE THEN QV:UNMAKE ['] RW swap execute ;" SB-APPEND LF+
+   s" var-quot-meet-record.f" FIXTURE!
+   s" E-MISMATCH" s" :6:87" 70 LOADED-AT
+   s" the joined field takes a quotation both inputs take" T-LABEL
+   VAR-QUOT-RECORD-LINES
+   s" : NOP ( -- ) ;" SB-APPEND LF+
+   s" : R ( n -- ) 0 = IF [: T1 ;] QV:MAKE ELSE [: T2 ;] QV:MAKE THEN QV:UNMAKE ['] NOP swap execute ;" SB-APPEND LF+
+   s" var-quot-meet-record-ok.f" FIXTURE!
+   s" " 0 LOADED ;
 
 \ The check cannot follow MADE, so it does not know whether LATE throws or
 \ returns: the load decides a body that catches a quotation calling it, and DD

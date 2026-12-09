@@ -2815,10 +2815,14 @@ variable CUR-HOLD1   variable CUR-HOLD2
 \ Set on a pair whose second term is, or lies covariantly in, a type variable
 \ ROLE-VAR! marks.
 256 constant ROLE-VAR
-\ The role of an input's pair, pushed with its terms swapped; a pair demanded on
-\ both sides stays so at every depth.
-: ROLE-FLIP ( n -- n )
-   dup 3 and  dup 0= IF drop 3 THEN  swap ROLE-NEG and ROLE-NEG xor or ;
+\ Set on a pair demanded on neither side whose terms meet: a value of the joined
+\ quotation takes only an input both take.
+512 constant ROLE-MEET
+\ The role of an input's pair, pushed with its terms swapped: a pair demanded on
+\ one or both sides stays so, and the inputs of a join meet, those of a meet join.
+: ROLE-FLIP ( n -- n ) {: r:n :}
+   r 3 and  dup 0= IF r ROLE-MEET and ROLE-MEET xor or THEN
+   r ROLE-NEG and ROLE-NEG xor or ;
 variable CALL-DIN   variable CALL-DOUT
 SCRATCH{
 variable CALL-ARMED   variable CALL-HIT
@@ -5318,6 +5322,7 @@ variable FACT-TERM
 106 constant MD-FACT-PASSED  \ a quotation is passed a quotation its input type does not state, with no type that keeps it (FACT-HIT, FACT-TERM)
 127 constant MD-FACT-EXTRA   \ a type that must match a quotation states facts it does not have (FACT-HIT, FACT-TERM)
 128 constant MD-LOOP-FACTS   \ a loop's back edge carries a quotation with facts its start's lacks (FACT-HIT)
+130 constant MD-LOOP-MEET    \ a loop's back edge carries a quotation whose input lacks facts its start's input takes (FACT-HIT)
 129 constant MD-FACT-ENTRY   \ a type that must match a quotation differs on running the stated entry (FACT-HIT; FACT-TERM nonzero when the quotation runs it)
 \ The fact record's kind, set with FACT-HIT.
 variable FACT-KIND
@@ -6242,6 +6247,13 @@ variable CALL-TYPE
    from Q>KEPT to Q>KEPT and to TRAIL-MASK!
    to d XMASK r XMASK QX! ;
 
+\ TO keeps only the facts FROM also has. Facts a variable this call bound loses
+\ move it, as a rebind does.
+: NARROW ( n n -- ) {: from:n to:n :}
+   from Q>FACTS to Q>FACTS and {: f:n :}
+   f to Q>FACTS <>  CALL-TYPE @ 0 <> and IF to CALL-HOLDS? IF -1 MOVED ! THEN THEN
+   f to TRAIL-FACTS! ;
+
 \ The trail height where the root-spine step being drained began.
 variable STEP-MARK
 
@@ -6324,6 +6336,7 @@ variable SGIN   variable SGOUT
 \ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept roles a pair changes.
 \ As-kept pairs as if want's slot kept got; an own input not yet kept is also paired so, in a trial.
 \ A ROLE-VAR pair not strict joins: no callee runs or keeps a value it knows only as a variable.
+\ A meet on a loop's back edge is checked as the edge's join is.
 : QUOT-PAIR-AS ( n n bool -- n n n n )
    {: got:n want:n as-kept:bool :}
    CUR-ROLE @ ROLE-VAR and 0 <>  CUR-STRICT @ 0=  and {: tvar:bool :}
@@ -6335,6 +6348,7 @@ variable SGIN   variable SGOUT
    1 UNIFY-GEN +!
    role ROLE-D1 ROLE-D2 or and {: dem:n :}
    dem ROLE-D1 ROLE-D2 or = {: inv:bool :}
+   role ROLE-MEET and 0 <> {: meet:bool :}
    want Q>BLOCK T-RES {: b:n :}
    inv 0=  role ROLE-D2 and 0 <> and IF
       role ROLE-NEG and 0= UNIFY-KIND @ UK-COERCE = and  as-kept or IF NS-KEPT ELSE
@@ -6343,10 +6357,10 @@ variable SGIN   variable SGOUT
       THEN
    ELSE 0 THEN {: keeps:n :}
    keeps 0 <> {: kept:bool :}
-   inv kept or tvar or 0=  kr0 0 <> and  role kr0 xor ROLE-NEG and 0 <> and {: handed:bool :}
-   inv kept or handed or 0=  dem 0= and {: join:bool :}
-   join  UNIFY-KIND @ UK-LOOP = and {: back:bool :}
-   inv kept or handed or join or 0= {: runs:bool :}
+   inv kept or tvar or meet or 0=  kr0 0 <> and  role kr0 xor ROLE-NEG and 0 <> and {: handed:bool :}
+   inv kept or handed or meet or 0=  dem 0= and {: join:bool :}
+   join meet or  UNIFY-KIND @ UK-LOOP = and {: back:bool :}
+   inv kept or handed or join or meet or 0= {: runs:bool :}
    \ Both hold the value itself: a stored one, not one a run is handed.
    inv  role ROLE-NEG and 0= and {: stores:bool :}
    \ An own input the body has not kept yet may be kept later in the walk.
@@ -6404,7 +6418,8 @@ variable SGIN   variable SGOUT
          diff 0 <> IF got want U-FAIL THEN
       THEN
       back  stated 0 <> and IF
-         stated FACT-HIT !  MD-LOOP-FACTS FACT-KIND !  0 FACT-TERM !  got want U-FAIL
+         stated FACT-HIT !  meet IF MD-LOOP-MEET ELSE MD-LOOP-FACTS THEN FACT-KIND !
+         0 FACT-TERM !  got want U-FAIL
       THEN
       kept left 0= and  stated 0 <> and IF
          fterm FACT-TERM !  role kr0 KEPT-MD FACT-KIND !
@@ -6415,7 +6430,7 @@ variable SGIN   variable SGOUT
       maybe kh 0 <> and IF got want khas wf0 kmd kterm kh DUE-PUT THEN
       left opaque or IF DW-QUOT LEFT-CALL! ELSE
          kept IF has got TRAIL-FACTS!  due 0 <> IF got want role kr0 KEPT-MD DUE+ THEN THEN
-         back due 0 <> and IF got want MD-LOOP-FACTS DUE+ THEN
+         back due 0 <> and IF got want  meet IF MD-LOOP-MEET ELSE MD-LOOP-FACTS THEN  DUE+ THEN
          later IF has CTL-RECURSES and 0 <> IF got want ELSE want got THEN MD-FACT-EXTRA DUE+ THEN
       THEN
       entry IF CTL-ENTRY INH-ADD THEN
@@ -6426,6 +6441,9 @@ variable SGIN   variable SGOUT
       THEN
       stores join or  UNIFY-KIND @ UK-LOOP <> and  runs or IF
          g w WIDEN  UNIFY-KIND @ UK-JOIN = IF w g WIDEN THEN
+      THEN
+      meet  UNIFY-KIND @ UK-LOOP <> and IF
+         w g NARROW  UNIFY-KIND @ UK-JOIN = IF g w NARROW THEN
       THEN
       back IF got Q>FACTS CTL-STATABLE invert and  want Q>FACTS or  want TRAIL-FACTS! THEN
       \ The load rejects a left quotation its callee keeps, so one it accepts is
@@ -6457,7 +6475,7 @@ variable SGIN   variable SGOUT
    oka okb and ;
 
 
-\ CUR-ROLE takes bits 0-2 and 8 (ROLE-VAR); bits 3-7 are the flags.
+\ CUR-ROLE takes bits 0-2, 8 (ROLE-VAR) and 9 (ROLE-MEET); bits 3-7 are the flags.
 : U-CTX ( -- n )
    CUR-ROLE @
    POINTEE? IF 8 or THEN  CUR-QUOT @ IF 16 or THEN
@@ -27665,8 +27683,9 @@ variable XPORT-TAIL
       e 4 cells + @ dup MD-FACT-EXTRA = IF drop MD-FACT-UNSTATED THEN
    THEN {: md:n :}
    \ No type keeps a pair met at a join or a back edge: it is a plain mismatch, unless
-   \ the loop's start lacks the facts it has.
-   e 7 cells + @ dup UK-JOIN = swap UK-LOOP = or  e 4 cells + @ MD-LOOP-FACTS <> and {: join:bool :}
+   \ the loop's start lacks the facts the pass has, or the start's input takes more.
+   e 7 cells + @ dup UK-JOIN = swap UK-LOOP = or
+   e 4 cells + @ dup MD-LOOP-FACTS <> swap MD-LOOP-MEET <> and  and {: join:bool :}
    md FACT-KIND !  join IF 0 ELSE extra 0 <> IF extra ELSE lack THEN THEN FACT-HIT !
    md MD-FACT-EXTRA = IF lack ELSE
       md MD-FACT-UNSTATED = IF e 8 cells + @ ELSE md MD-LOOP-FACTS = IF 0 ELSE t THEN THEN

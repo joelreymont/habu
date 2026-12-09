@@ -324,22 +324,22 @@ create XE-EMPTY 1 allot
    s" : P ( -- ) C W ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
    XE-ERR$ s" : P ( -- ) C W ;" STR:CONTAINS? TTRUE
-   s" a join keeps its branches' quotation inputs apart" T-LABEL
+   s" a join meets its branches' quotation inputs: a quotation that does more than the kept input states is rejected where it is passed" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
    s" TYPED-VARIABLE XV [ -- ]" XE-LINE  s" : K1 ( [ -- ] -- ) XV ! ;" XE-LINE
    s" : K2 ( [ -- renders ] -- ) execute ;" XE-LINE
    s" : JN ( bool -- ) ['] EVC swap if ['] K2 else ['] K1 then execute ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" does more than the type that keeps it states" STR:CONTAINS? TFALSE
-   s" a join keeps its branches' quotation inputs apart in either branch order" T-LABEL
+   XE-ERR$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
+   s" a join meets its branches' quotation inputs in either branch order" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
    s" TYPED-VARIABLE XV [ -- ]" XE-LINE  s" : K1 ( [ -- ] -- ) XV ! ;" XE-LINE
    s" : K2 ( [ -- renders ] -- ) execute ;" XE-LINE
    s" : JN ( bool -- ) ['] EVC swap if ['] K1 else ['] K2 then execute ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" does more than the type that keeps it states" STR:CONTAINS? TFALSE
+   XE-ERR$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
    s" a word compile, keeps states no facts" T-LABEL
    SB-RESET
    s" : V ( -- ) parse-name drop ;" XE-LINE  s" : C ( -- ) ['] V compile, ;" XE-LINE
@@ -365,7 +365,7 @@ create XE-EMPTY 1 allot
    SB$ XE-FACT-ACCEPTED ;
 
 \ A loop's body is judged with the quotation its start holds, so its back edge
-\ carries none that does more; a `leave` goes past the body and may.
+\ carries none that does more, nor one whose input takes less; a `leave` goes past the body and may.
 : XE-LOOP-FACTS ( -- )
    s" a loop keeps no carried quotation that does more than its start's" T-LABEL
    SB-RESET  s" TYPED-VARIABLE XV [ n -- ]" XE-LINE
@@ -427,7 +427,16 @@ create XE-EMPTY 1 allot
    s" `leave` takes out a quotation that does more than the loop's start's" T-LABEL
    SB-RESET
    s" : L ( n -- ) [: drop ;] swap 0 ?do i 3 = if drop [: create , ;] leave then loop drop ;" XE-LINE
-   SB$ XE-FACT-ACCEPTED ;
+   SB$ XE-FACT-ACCEPTED
+   s" a loop keeps no carried quotation whose input takes less than its start's" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE K1 [ -- ]" XE-LINE  s" TYPED-VARIABLE K2 [ -- renders ]" XE-LINE
+   s" : T1 ( [ -- ] -- ) K1 ! ;" XE-LINE  s" : T2 ( [ -- renders ] -- ) K2 ! ;" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE  s" defer RW ( -- renders )" XE-LINE
+   s" : R ( -- ) [: T2 ;] begin FL @ while drop [: T1 ;] repeat ['] RW swap execute ;" XE-LINE
+   SB$ s" E-LOOP-CARRIED" XE-FACT-REJECTED
+   XE-ERR$ s" whose input takes less than the one the loop started with" STR:CONTAINS? TTRUE
+   XE-ERR$ s" whose input takes no `renders`, or carry one whose input takes `renders`" STR:CONTAINS? TTRUE ;
 
 \ T in line calls F at pos with one `a` that parses or holds a quotation that
 \ does; kv declares KV. `a` widens to it, so `[: KV ! ;]` no longer fits.
@@ -615,11 +624,16 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE FL bool" XE-LINE
    s" : G ( -- ) KP dup @ FL @ if drop [: parse-name drop ;] then swap ! ;" XE-LINE
    SB$ XE-FACT-ACCEPTED
-   s" a join fails where one literal's input is its output and the other's output does more" T-LABEL
+   s" a join meets the inputs of literals where one's input is its output and the other's output does more" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
    s" : S ( bool -- ) [: ;] swap if [: dup KV ! ;] else [: KV ! [: parse-name drop ;] ;] then execute drop ;" XE-LINE
-   SB$ s" `then` takes [ -- ] [ [ -- ] -- [ -- parses ] ]" XE-FACT-REJECTED
+   SB$ XE-FACT-ACCEPTED
+   s" the met input takes only a quotation both literals' inputs take" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : S ( bool -- ) [: parse-name drop ;] swap if [: dup KV ! ;] else [: KV ! [: parse-name drop ;] ;] then execute drop ;" XE-LINE
+   SB$ s" this quotation does more than the type that keeps it states" XE-FACT-REJECTED
    s" a join keeps a literal's input its output" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
