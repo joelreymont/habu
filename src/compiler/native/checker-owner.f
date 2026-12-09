@@ -20,12 +20,12 @@ public
 
 : BIND-REGIME! ( n -- ) BIND-UNJUDGED ! ;
 
-\ The clause's verdict and created effect. A TRUSTED: parent's clause is
-\ scanned unjudged, as its body was.
-: DOES-CHECK ( str str -- n n )
-   {: b:str s:str :}
-   BIND-UNJUDGED @ 0<> if b s CHECK-DOES-UNJUDGED! exit then
-   b s CHECK-DOES! ;
+\ The verdict and created effect of definer ns's clause. A TRUSTED: parent's
+\ clause is scanned unjudged, as its body was.
+: DOES-CHECK ( str str str -- n n )
+   {: b:str s:str ns:str :}
+   BIND-UNJUDGED @ 0<> if b s ns CHECK-DOES-UNJUDGED! exit then
+   b s ns CHECK-DOES! ;
 
 EXPORT DOES-REPORT
 

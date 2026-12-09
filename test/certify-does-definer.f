@@ -508,19 +508,19 @@ defer CDD-VSAME ( mut-view<p,q,a,u8> mut-view<p,q,a,u8> -- )
 
 \ Section 18: a made word answers its caller as its colon twin does.
 : CDD-BINDER$ ( -- str )
-   s\" : CDD-FD ( -- ) create 0 , does> ( forall<p,[ a -- ]> -- ) drop drop ;\nCDD-FD CDD-FF\n" ;
+   s\" : CDD-FD ( -- ) create 0 , does> ( forall<p,[ a -- ]> -- ) drop drop ;\n" ;
 
 : CDD-SECTION-TWIN ( -- )
    s" a made word takes a view" T-LABEL
    s" : CDD-VD ( -- ) create 0 , does> ( read-view<p,q,u8> -- n ) drop drop 0 ;" TEST-EVAL:RC 0 T=
    s" CDD-VD CDD-VF  : CDD-VU ( read-view<p,q,u8> -- n ) CDD-VF ;" TEST-EVAL:RC 0 T=
-   s" the pre-pass rejects a made word whose clause binds a callback scope" T-LABEL
+   s" the pre-pass rejects a definer whose clause binds a callback scope" T-LABEL
    REJECTION:CAPTURE
    CDD-BINDER$ CDD-SCOPED 70 T=
-   REJECTION:BUFFER$ s" the declared signature of `CDD-FF` binds a callback scope" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$ s" the declared signature of `CDD-FD` binds a callback scope" STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF
    s" and so does the load" T-LABEL
-   CDD-BINDER$ s" the declared signature of `CDD-FF` binds a callback scope" CDD-NOT-CERTIFIED
+   CDD-BINDER$ s" the declared signature of `CDD-FD` binds a callback scope" CDD-NOT-CERTIFIED
    s" an immediate made word that evaluates text is rejected in a body" T-LABEL
    s\" : CDD-ID ( -- ) create 0 , does> ( -- ) drop s\q 8\q evaluate-closed ;  CDD-ID CDD-IV immediate" TEST-EVAL:RC 0 T=
    s" : CDD-IP ( -- n ) CDD-IV ;" s" error[E-UNMODELED-IMMEDIATE]: `CDD-IV`" CDD-NOT-CERTIFIED ;

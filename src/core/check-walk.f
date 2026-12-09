@@ -2527,16 +2527,17 @@ package CHECK
    CTLPNEW @ rec ER.PASS !
    made ;
 
-\ Starts the walk of a DOES> body BA BU; false leaves it to the run. A created
-\ word declared `( in -- out )` needs a body typing as `( in ^a -- out )`, since
-\ the CREATE stub pushes the data-field address before it.
-: CLAUSE-START ( str str -- bool )
-   {: bs:str ss:str :}
+\ Starts the walk of definer NS's DOES> body BS; false leaves it to the run. A
+\ created word declared `( in -- out )` needs a body typing as `( in ^a -- out )`,
+\ since the CREATE stub pushes the data-field address before it.
+: CLAUSE-START ( str str str -- bool )
+   {: bs:str ss:str ns:str :}
    bs CHECK-RESET
    -1 CLAUSE-WALK !
    0 TOK0 !
    ss STR:DATA SGA !  ss STR:LEN SGU !
    ss PARSE-SIG-RAW
+   2over 2over ROWS-SCHEME?  SGBAD @ 0= and IF ss ns USIG-SCHEME-REJECT THEN
    SIG-INPUT-FRESH
    SGBAD-FAIL!
    SIG-UNRES @ SGBAD @ 0= and IF
@@ -2564,8 +2565,8 @@ package CHECK
    DCUR @ R-RES dup P>REST ROW-SEED P-COPY DCUR !
    RES-TRUE ;
 
-: CHECK-DOES-RUN {: bs:str ss:str :}
-   bs ss CLAUSE-START 0= IF 2 EXIT THEN
+: CHECK-DOES-RUN {: bs:str ss:str ns:str :}
+   bs ss ns CLAUSE-START 0= IF 2 EXIT THEN
    s" ;" CHECK-SCAN
    TORDER-SCAN-UNKNOWN @ IF WRAP-CLEAR SIG-EFF-DROP 2 EXIT THEN
    \ A clause that walked no token reads nothing through the address: under a
@@ -2609,22 +2610,22 @@ package CHECK
    ARMED @ IF bs DVERD @ DONE THEN ;
 
 \ The clause's verdict and created effect, which its caller gives the definer.
-: CHECK-DOES! ( str str -- n n ) {: bs:str ss:str :}
-   bs ss CHECK-DOES-RUN
+: CHECK-DOES! ( str str str -- n n ) {: bs:str ss:str ns:str :}
+   bs ss ns CHECK-DOES-RUN
    ss CREATED-EFFECT ;             \ last: that parse reopens the term arena
 
 \ A CLAUSE IS CHECKED IN ITS PARENT'S REGIME: unjudged bindings and no call
 \ authority, as tier 0 checks it. With authority, a clause would be rejected a
 \ call its parent's body may make (E-CAP-TRUSTED on a colon word defined with
 \ checking off).
-: CLAUSE-UNJUDGED ( str str -- n n ) {: bs:str ss:str :}
+: CLAUSE-UNJUDGED ( str str str -- n n ) {: bs:str ss:str ns:str :}
    -1 BWIN-UNJUDGED !
-   0 [: drop bs ss CHECK-DOES-RUN ;]
+   0 [: drop bs ss ns CHECK-DOES-RUN ;]
    SCAN
    0 BWIN-UNJUDGED ! ;
 
-: CHECK-DOES-UNJUDGED! ( str str -- n n ) {: bs:str ss:str :}
-   bs ss CLAUSE-UNJUDGED {: v:n rc:n :}
+: CHECK-DOES-UNJUDGED! ( str str str -- n n ) {: bs:str ss:str ns:str :}
+   bs ss ns CLAUSE-UNJUDGED {: v:n rc:n :}
    rc 0 <> IF rc throw THEN
    v  ss CREATED-EFFECT ;
 
@@ -2653,15 +2654,11 @@ PTR-VARIABLE SRC-DOES-BA   variable SRC-DOES-BU
 PTR-VARIABLE SRC-DOES-SA   variable SRC-DOES-SU   variable SRC-DOES-VERDICT
 variable SRC-DOES-MADE
 
-\ The clause's verdict and its created record, none for a callback binder: the
-\ signature's text then declares each made word, which rejects the binder.
-: SRC-DOES-BODY ( -- )
-   SRC-DOES-BA @ SRC-DOES-BU @ >str  SRC-DOES-SA @ SRC-DOES-SU @ >str
+: SRC-DOES-BODY ( str -- ) {: ns:str :}
+   SRC-DOES-BA @ SRC-DOES-BU @ >str  SRC-DOES-SA @ SRC-DOES-SU @ >str  ns
    CHECK-DOES-RUN
    SRC-DOES-VERDICT !
-   SRC-DOES-SA @ SRC-DOES-SU @ >str CREATED-EFFECT {: made:n :}
-   made 0= IF EXIT THEN
-   made 1 - RECORD-ROWS drop ROWS-SCHEME? 0= IF made SRC-DOES-MADE ! THEN ;
+   SRC-DOES-SA @ SRC-DOES-SU @ >str CREATED-EFFECT SRC-DOES-MADE ! ;
 
 \ Drops a thrown clause's effect and, when the load resumes past its rejection,
 \ clears what the walk left; its catcher throws any other code on.
@@ -2681,7 +2678,7 @@ variable SRC-DOES-MADE
    TORDER-CHECKING TORDER-ACTIVE !  0 TORDER-SCAN-UNKNOWN !
    PU-N @ {: pu0:n :}
    CUR-TAKE {: took:bool :}
-   [: SRC-DOES-BODY ;] catch {: rc:n :}
+   [: ns SRC-DOES-BODY ;] catch {: rc:n :}
    -1 TORDER-DEPTH +!
    oldactive TORDER-ACTIVE !  oldunknown TORDER-SCAN-UNKNOWN !
    rc 0 <> IF rc SRC-DOES-THREW THEN
@@ -2796,7 +2793,7 @@ variable SRC-DOES-MADE
 : CHECKER-TRUSTED-DOES! ( str str str -- n )
    {: bs:str ss:str ns:str :}
    WRITE-WINDOW-CK
-   [: 0 VSIG !  bs ss CLAUSE-UNJUDGED ;]
+   [: 0 VSIG !  bs ss ns CLAUSE-UNJUDGED ;]
    CELLS-KEPT {: v:n rc:n :}
    SIG-UNRES-CLEAR
    rc 0 <> IF

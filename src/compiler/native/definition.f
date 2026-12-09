@@ -180,7 +180,7 @@ public
    M-DOES @ {: cut:n :}
    M-SRC @ cut +  M-SRC-U @ cut -  >str {: c:str :}
    c CLOSER-ARM
-   c  M-DOES-SIG @ M-DOES-SIG-U @ >str
+   c  M-DOES-SIG @ M-DOES-SIG-U @ >str  ns
    CHECKER-OWNER:DOES-CHECK {: v:n eff:n :}
    RECOVERING? v 0 = v 1 = or and if v ns CHECKER-OWNER:DOES-REPORT drop 0 exit then
    v ns CLAUSE-CK

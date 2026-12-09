@@ -5214,6 +5214,35 @@ HB-TARGET-LINUX? 0= [if]
    s" trusted-clause-twice.f" LINE-FIXTURE
    0 s" E-DOES-TWICE" s" does>" s" :1:54" 1 54 53 58 REJECTED-BOTH ;
 
+\ A callback binder in a clause's signature is rejected where it is written,
+\ naming the definer, whether the definer runs or a later does> replaces the clause.
+: BINDER-MESSAGE$ ( -- str )
+   s" the declared signature of `DF` binds a callback scope" ;
+
+: TEST-CLAUSE-BINDER ( -- )
+   s" a definer whose clause binds a callback scope" T-LABEL
+   s" : DF ( -- ) create 0 , does> ( forall<p,[ a -- ]> -- ) drop drop ;"
+   s" clause-binder.f" LINE-FIXTURE
+   0 s" E-BAD-SIGNATURE" s" forall<" s" :1:32" 1 32 31 38 REJECTED-BOTH
+   GT-ERR$ BINDER-MESSAGE$ STR:CONTAINS? TTRUE
+   s" a trusted definer whose clause binds a callback scope" T-LABEL
+   s" TRUSTED: DF ( -- ) create 0 , does> ( forall<p,[ a -- ]> -- ) drop drop ;"
+   s" trusted-clause-binder.f" LINE-FIXTURE
+   0 s" E-BAD-SIGNATURE" s" forall<" s" :1:39" 1 39 38 45 REJECTED-BOTH
+   GT-ERR$ BINDER-MESSAGE$ STR:CONTAINS? TTRUE
+   s" a clause with a callback binder that a later does> replaces" T-LABEL
+   SB-RESET
+   s" : DF ( -- ) create 0 , does> ( forall<p,[ a -- ]> -- ) drop drop ;" SB-APPEND LF+
+   s" : R ( -- ) DF does> ( -- n ) drop 3 ;" SB-APPEND LF+
+   s" R F" SB-APPEND LF+
+   s" clause-binder-replaced.f" FIXTURE!
+   s" --verify-only" CHECK
+   0 s" code" s" E-BAD-SIGNATURE" FIELD=
+   0 s" message" BINDER-MESSAGE$ FIELD=
+   0 s" forall<" 1 32 31 38 AT
+   s" E-BAD-SIGNATURE" s" :1:32" 70 LOADED-AT
+   GT-ERR$ BINDER-MESSAGE$ STR:CONTAINS? TTRUE ;
+
 \ A structure or FUNCTION: group still open when its file ends, or when another
 \ declaration opens, is rejected at the token that opened it.
 : TEST-UNCLOSED ( -- )
@@ -6004,6 +6033,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-CONTROL-OPEN
    TEST-EMPTY-CLAUSE
    TEST-TRUSTED-CLAUSE
+   TEST-CLAUSE-BINDER
    TEST-UNCLOSED
    TEST-TAKEN-FUNCTION
    TEST-TAKEN-FUNCTION-NESTED
