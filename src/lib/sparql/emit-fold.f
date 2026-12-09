@@ -2872,24 +2872,29 @@ INSTALL-FOLD
    b NULLABLE:SOME plan PLAN-REGION !
    plan c fs false TESTED c b ;
 
-\ Names each value r merges from the substitution that r's FILTERs read.
+\ Names each value r merges from the substitution that r's FILTERs read;
+\ their reads walk every EXISTS below, so they are read once r merges one.
 : NAME-SUBSTITUTED ( ^plan ^relation ^VEC:vector<n> -- )
    {: plan r:^ fs:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    plan AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan NEW-MARKS plan fs NULLABLE:SOME +FILTER-READS
    plan bs VAR-ENDS {: ends:^ :}
-   bs VEC:COUNT 0 ?do
+   false bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: var:n :}
       ends var VEC:AT {: e:^ :} e @ {: end:n :}
-      end 0<> o BINDING-ALWAYS? 0= and plan var LIVE? and if
+      end 0<> o BINDING-ALWAYS? 0= and if
          plan plan plan PLAN-OUTER @ var LOOKUP bs i end var true
          LAYER-BINDING {: m:^ :}
-         m o <> m BINDING-MERGED? and if m ms VEC:PUSH ! then
+         m o <> m BINDING-MERGED? and if
+            dup 0= if
+               drop plan NEW-MARKS plan fs NULLABLE:SOME +FILTER-READS true
+            then
+            plan var LIVE? if m ms VEC:PUSH ! then
+         then
       then
       0 >U16 e !
-   loop work mark ARENA:CUT
+   loop drop work mark ARENA:CUT
    plan r ms NAME-MERGES ;
 
 \ Appends [NOT] EXISTS ([WITH] SELECT 1 ...) of the call's group to out, the

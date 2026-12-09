@@ -1416,6 +1416,17 @@ private
    text s" AS t4 WHERE t4.v3 = t3.v3)" STR:COUNT-SUB 1 T=
    text s"  OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
+\ A value an EXISTS merges from its substitution, read only in an EXISTS
+\ nested in it, is named: the nested FILTER reads its column.
+: TEST-EXISTS-NESTED-MERGE ( ^scoped ^VEC:vector<u8> -- )
+   {: store:^ sql:^ :}
+   s" exists nested merge" T-LABEL
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } FILTER EXISTS { ?o0 zen:has ?o1 OPTIONAL { ?o1 zen:of ?x } FILTER EXISTS { ?o1 zen:has ?o2 FILTER(?x != 1) } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s"  AS v2 OFFSET 0) AS t5 " STR:COUNT-SUB 1 T=
+   text s" (NOT sparql.equal(t5.v2,$1))" STR:COUNT-SUB 1 T= ;
+
 \ A nest of EXISTS PostgreSQL keeps as SubPlans, each under OR, writes each
 \ level's union with OFFSET 0.
 : TEST-EXISTS-KEPT-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -1885,6 +1896,7 @@ private
    store sql TEST-GRAPH-SUMS
    store q sql TEST-WIDE-SUMS
    store q sql TEST-BRANCH-COUNTS
+   store sql TEST-EXISTS-NESTED-MERGE
    store q sql TEST-WIDE
    14 s" join" store q sql [: HEAVY-JOIN ;] HEAVY-FAMILY
    18 s" driven" store q sql [: HEAVY-DRIVEN ;] HEAVY-FAMILY
