@@ -789,18 +789,20 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" --verify-only" 0 CHECK-EXIT
    GJA-LINE# @ 0 T= ;
 
-\ The fixture's one rejection, E-PARSES-DECL at TOK, under the check and under
-\ --verify-only.
-: DECL-REJECTED ( str n n n n -- )
-   {: tok:str line:n col:n bs:n be:n :}
+\ The fixture's first record, E-PARSES-DECL at TOK, under the check, its only one,
+\ and under --verify-only, which records N.
+: DECL-REJECTED-N ( str n n n n n -- )
+   {: tok:str line:n col:n bs:n be:n n:n :}
    s" " CHECK
    GJA-LINE# @ 1 T=
    0 s" code" s" E-PARSES-DECL" FIELD=
    0 tok line col bs be AT
    s" --verify-only" CHECK
-   GJA-LINE# @ 1 T=
+   GJA-LINE# @ n T=
    0 s" code" s" E-PARSES-DECL" FIELD=
    0 tok line col bs be FX-PATH$ CANON$ FX$ AT-IN ;
+
+: DECL-REJECTED ( str n n n n -- ) 1 DECL-REJECTED-N ;
 
 : TEST-PARSES-REJECT ( -- )
    s" a parses: declaration naming an undefined word" T-LABEL
@@ -2316,6 +2318,45 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    SB-RESET s" `" SB-APPEND name SB-APPEND
    s" ` is already defined in this package's private section" SB-APPEND
    GT-ERR$ SB$ STR:CONTAINS? TTRUE ;
+
+\ DECL-REJECTED-N, and the load rejects the fixture at AT, `:line:column`. A
+\ call after a rejected declaration is --verify-only's second record.
+: DECL-REJECTED-ALL ( str str n n n n n -- )
+   {: tok:str at:str line:n col:n bs:n be:n n:n :}
+   tok line col bs be n DECL-REJECTED-N
+   s" E-PARSES-DECL" at 70 LOADED-AT ;
+
+: PARSES-ONE-READER ( -- ) SB-RESET  s" : W ( -- ) parse-name drop ;" SB-APPEND LF+ ;
+
+\ A body that reads one token bounds its declaration: `parses: W 1`, and the
+\ count form reads at least one token.
+: TEST-PARSES-BODY-BOUND ( -- )
+   s" a parses: declaration counting no token" T-LABEL
+   SB-RESET
+   s" : V ( -- ) parse-name drop ; immediate" SB-APPEND LF+
+   s" parses: V 0" SB-APPEND LF+
+   s" : F ( -- n ) 1 V \ 2" SB-APPEND LF+
+   s" ;" SB-APPEND LF+
+   s" parses-zero.f" FIXTURE!
+   s" V" s" :2:9" 2 9 47 48 2 DECL-REJECTED-ALL
+   s" a parses: count past a one-token reader" T-LABEL
+   PARSES-ONE-READER
+   s" parses: W 10" SB-APPEND LF+
+   s" W X : Q ( -- n ) 1 2 ;" SB-APPEND LF+
+   s" parses-past-one.f" FIXTURE!
+   s" W" s" :2:9" 2 9 37 38 2 DECL-REJECTED-ALL
+   s" a parses-through: declaration on a one-token reader" T-LABEL
+   PARSES-ONE-READER
+   s" parses-through: W 0 ( ;W )" SB-APPEND LF+
+   s" W a b ;W" SB-APPEND LF+
+   s" parses-through-one.f" FIXTURE!
+   s" W" s" :2:17" 2 17 45 46 2 DECL-REJECTED-ALL
+   s" a one-token reader declared again with a larger count" T-LABEL
+   PARSES-ONE-READER
+   s" parses: W 1" SB-APPEND LF+
+   s" parses: W 10" SB-APPEND LF+
+   s" parses-redeclared.f" FIXTURE!
+   s" W" s" :3:9" 3 9 49 50 1 DECL-REJECTED-ALL ;
 
 \ The word `;FUNCTION` builds is placed at its name in `FUNCTION:`.
 : SHADOWED-FN-AT ( str -- )
@@ -5123,15 +5164,15 @@ HB-TARGET-LINUX? 0= [if]
    s" : SETH ( -- ) ['] RUN HV ! ;" SB-APPEND LF+
    s" definer-reads-handed.f" FIXTURE!
    s" found: [ [ -- ] -- parses creates ]" 70 LOADED
-   s" a definer declared by generates: and then parses: reads on" T-LABEL
+   s" a definer declared by generates: and then parses: creates once" T-LABEL
    SB-RESET
    s" : D: ( -- ) parse-name EFFECT:EMPTY define-word postpone ; ;" SB-APPEND LF+
    s" generates: D: ( -- )" SB-APPEND LF+
    s" parses: D: 1" SB-APPEND LF+
-   s" TYPED-VARIABLE XC [ -- renders creates nominal ]" SB-APPEND LF+
+   s" TYPED-VARIABLE XC [ -- creates ]" SB-APPEND LF+
    s" : SETX ( -- ) [: D: ;] XC ! ;" SB-APPEND LF+
    s" definer-reads-generates-first.f" FIXTURE!
-   s" found: [ -- renders parses creates nominal ]" 70 LOADED ;
+   s" found: [ -- renders creates nominal ]" 70 LOADED ;
 
 \ A deferral's help names what lifts its cause; one with no known cause keeps the
 \ general text, and a parsing word its parses: declaration bounds has no help.
@@ -6281,6 +6322,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-PROGRAM-TARGET-WORD
    TEST-TARGET-FLAG-JOIN
    TEST-PARSES-REJECT
+   TEST-PARSES-BODY-BOUND
    TEST-GENERATES
    TEST-GENERATES-READS-NONE
    TEST-GENERATES-SHADOW

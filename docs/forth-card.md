@@ -365,11 +365,14 @@ parses-through: BLK 0 ( ;BLK )      \ BLK reads through the first ;BLK
 parses-through: SUITE 1 ( ;SUITE TEST:;SUITE )
 ```
 
-The count is of raw blank-delimited tokens, as `parse-name` reads them; the
+The count is of raw blank-delimited tokens, as `parse-name` reads them, 1 or
+more in `parses:` and 0 or more in `parses-through:`; the
 through form then reads through the first token that equals a listed one,
 byte for byte, inclusive (`)` cannot be listed). A `:`, a definer, a comment or
 string opener among the operands is data. The word is still
-`W-CHECK-DEFERRED`: the declaration is trusted, never compared with the body. The
+`W-CHECK-DEFERRED`. The declaration is compared with the bound its body gives:
+a word that reads at most one token takes only `parses: W 1`, any other
+declaration of it is `E-PARSES-DECL`. The
 engine keeps its own words' declarations, so a check knows how many tokens they read;
 any other word whose declaration the check did not read in the source it checks, a
 precompiled one among them, is undeclared;

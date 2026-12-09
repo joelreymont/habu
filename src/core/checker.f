@@ -29529,7 +29529,7 @@ variable UNREC-DOUT  CELLS-NONE UNREC-DOUT !
 3 constant PARSES-AMBIGUOUS               \ two used packages export its tail
 4 constant PARSES-READS-NONE              \ it names a word that reads no source
 5 constant PARSES-NO-TARGET               \ nothing follows the declarer
-6 constant PARSES-COUNT                   \ the count is no number, or negative
+6 constant PARSES-COUNT                   \ the count is no number, negative, or 0 in parses:
 
 \ ---- names: declarations -----------------------------------------------------
 \ `names: W` states that W finds the word its top string operand ( ^u8 n )

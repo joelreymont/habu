@@ -13,12 +13,12 @@ global
 \ recorded by the build's checker, which may know no such word.
 TRUSTED: parses: ( -- )
    data-base TKA-CELL + @  data-base TKL-CELL + @
-   parse-name parse-name s" " RES-FALSE PARSES-KEEP ;
+   parse-name parse-name s" " RES-FALSE RES-FALSE PARSES-KEEP ;
 INTRINSIC-PARSES INTRINSIC
 
 TRUSTED: parses-through: ( -- )
    data-base TKA-CELL + @  data-base TKL-CELL + @
-   parse-name parse-name PARSES-LIST-LOAD PARSES-KEEP ;
+   parse-name parse-name PARSES-LIST-LOAD RES-TRUE PARSES-KEEP ;
 INTRINSIC-PARSES-THROUGH INTRINSIC
 
 \ `names: W`, at top level after W's definition: W looks its string operand up

@@ -3032,6 +3032,7 @@ TRUSTED: generates: ( -- )
 INTRINSIC-DECLARATION INTRINSIC
 private
 7 constant PARSES-LIST                    \ no `(`, no terminator, or no `)`
+9 constant PARSES-READS-ONE               \ beyond `parses: W 1` on a word that reads at most one token
 
 \ What is wrong with a `parses:`, `parses-through:` or `names:` declaration's target.
 : DECL-WHY$ ( n -- str ) {: kind:n :}
@@ -3040,8 +3041,9 @@ private
    kind PARSES-SHADOW = IF s" , which a used package's public word shadows" EXIT THEN
    kind PARSES-AMBIGUOUS = IF s" , which more than one used package makes public" EXIT THEN
    kind PARSES-READS-NONE = IF s" , which reads no source after it" EXIT THEN
+   kind PARSES-READS-ONE = IF s" , which reads at most one token after it" EXIT THEN
    kind NAMES-NO-STRING = IF s" , which takes no string" EXIT THEN
-   kind PARSES-COUNT = IF s"  with no count of 0 or more" EXIT THEN
+   kind PARSES-COUNT = IF s"  with a missing or out-of-range count" EXIT THEN
    s"  with a malformed list of terminators" ;
 
 : DECL-LABEL$ ( n -- str ) {: kind:n :}
@@ -3051,8 +3053,9 @@ private
    kind PARSES-SHADOW = IF s" shadowed by a used public word" EXIT THEN
    kind PARSES-AMBIGUOUS = IF s" ambiguous here" EXIT THEN
    kind PARSES-READS-NONE = IF s" reads no source" EXIT THEN
+   kind PARSES-READS-ONE = IF s" reads at most one token" EXIT THEN
    kind NAMES-NO-STRING = IF s" takes no string" EXIT THEN
-   kind PARSES-COUNT = IF s" no count of 0 or more follows" EXIT THEN
+   kind PARSES-COUNT = IF s" no count in range follows" EXIT THEN
    s" its list of terminators is malformed" ;
 
 \ The message, place and label of a rejected declaration, keyword KA KU as the source
@@ -3095,7 +3098,8 @@ private
    THEN
    kind PARSES-COUNT = IF
       s" after " REJECTION:EMIT-STR  ts CODE-SPAN
-      s"  write the count of tokens it reads, 0 or more: " REJECTION:EMIT-STR
+      s"  write the count of tokens it reads, 1 or more, or 0 or more in `parses-through:`: "
+      REJECTION:EMIT-STR
       PARSES-FORMS EXIT
    THEN
    kind PARSES-LIST = IF
@@ -3106,6 +3110,10 @@ private
    kind PARSES-READS-NONE = IF
       s" delete this declaration, or name a word that reads the source after it with"
       REJECTION:EMIT-STR  s"  `parse-name` or `create`" REJECTION:EMIT-STR EXIT
+   THEN
+   kind PARSES-READS-ONE = IF
+      s" write `parses: " REJECTION:EMIT-STR  ts REJECTION:EMIT-STR
+      s"  1`, or delete this declaration" REJECTION:EMIT-STR EXIT
    THEN
    ts kind DECL-HELP ;
 
@@ -3132,9 +3140,10 @@ private
    kind 0 >= IF ks s kind PARSES-REJECT THEN ;
 
 \ A declaration on a deferred or opaque word stands unjudged: what the word runs is unseen. With no
-\ checker symbol to key it, a declaration that stands bounds nothing (none).
-: PARSES-TARGET ( str str -- n n nullable<n> )
-   {: ks:str s:str :}
+\ checker symbol to key it, a declaration that stands bounds nothing (none). A judged word whose
+\ facts read without CTL-READS-MORE reads at most one token, so takes only `parses: W 1`.
+: PARSES-TARGET ( str str n bool -- n n nullable<n> )
+   {: ks:str s:str cnt:n through:bool :}
    s TOP-BINDING-REC {: sym:n eff1:n ctl:n rec:nullable<n> :}
    sym 0= IF
       ctl CHECKER-OWNER-ABI:BINDING-DEFER and 0 <> IF 0 0 NULLABLE:NONE EXIT THEN
@@ -3144,34 +3153,32 @@ private
       ks s PARSES-UNBOUND 0 0 NULLABLE:NONE EXIT
    THEN
    sym s NAV-USE-NOW
-   ctl CHECKER-OWNER-ABI:BINDING-DEFER CTL-OPAQUE or and 0=
-   ctl CTL-READS and 0= and IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULLABLE:NONE EXIT THEN
+   ctl CHECKER-OWNER-ABI:BINDING-DEFER CTL-OPAQUE or and 0= IF
+      ctl CTL-READS and 0= IF ks s PARSES-READS-NONE PARSES-REJECT 0 0 NULLABLE:NONE EXIT THEN
+      ctl CTL-READS-MORE and 0=  through cnt 1 <> or  and IF
+         ks s PARSES-READS-ONE PARSES-REJECT 0 0 NULLABLE:NONE EXIT
+      THEN
+   THEN
    eff1 0= IF 0 0 NULLABLE:NONE EXIT THEN
    sym eff1 rec ;
 
-\ The control facts hold no declaration's count, which may pass the name a
-\ definer makes, so a declared word reads on.
-: PARSES-READS-MORE ( n -- ) {: sym:n :}
-   sym 0= IF EXIT THEN
-   sym CTL-FLAGS-SYM {: flags:n :}
-   flags CTL-READS-MORE and 0 <> IF EXIT THEN
-   sym flags CTL-PARSES CTL-READS-MORE or or sym CTL-MASKS-SYM NORET-ADD-SYM ;
-
 \ The checks every declaration passes, for the engine words and the source pre-verifier,
 \ each of which has read the whole declaration first, so a declaration rejected under
-\ --all-errors leaves none of its tokens to what follows. The symbol, the
-\ visible record's offset + 1, the count and the selected record.
-: PARSES-DECL-CHECK ( str str str bool -- n n n nullable<n> )
-   {: ks:str ts:str cs:str bad:bool :}
+\ --all-errors leaves none of its tokens to what follows. The count form reads 1 token or
+\ more, the through form 0 or more. The symbol, the visible record's offset + 1, the count
+\ and the selected record.
+: PARSES-DECL-CHECK ( str str str bool bool -- n n n nullable<n> )
+   {: ks:str ts:str cs:str bad:bool through:bool :}
    ts STR:LEN 0= IF ks ts PARSES-NO-TARGET PARSES-REJECT 0 0 0 NULLABLE:NONE EXIT THEN
    cs NUMERAL:READ drop {: v:n flt:bool ok:bool :}
-   ok 0=  flt or  v 0 <  or IF ks ts PARSES-COUNT PARSES-REJECT 0 0 0 NULLABLE:NONE EXIT THEN
+   ok 0=  flt or  v through IF 0 ELSE 1 THEN <  or IF
+      ks ts PARSES-COUNT PARSES-REJECT 0 0 0 NULLABLE:NONE EXIT
+   THEN
    bad IF ks ts PARSES-LIST PARSES-REJECT 0 0 0 NULLABLE:NONE EXIT THEN
-   ks ts PARSES-TARGET {: sym:n eff1:n rec:nullable<n> :}
-   sym PARSES-READS-MORE
+   ks ts v through PARSES-TARGET {: sym:n eff1:n rec:nullable<n> :}
    sym eff1 v rec ;
 
-: CHECKER-PARSES-DECL ( str str str bool -- n n n )
+: CHECKER-PARSES-DECL ( str str str bool bool -- n n n )
    PARSES-DECL-CHECK drop ;
 
 \ What a list token is to its reader: 0 a terminator, 1 the closing `)`, 2 the
@@ -3201,9 +3208,9 @@ private
 \ Checks a declaration as CHECKER-PARSES-DECL does and keeps it by its word's symbol,
 \ with the terminators L LU. The word's facts text, written before, lacks
 \ the declaration: its record is held as CHECKER-NAMES-DECL's is.
-: PARSES-KEEP ( str str str str bool -- )
-   {: ks:str ts:str cs:str ls:str bad:bool :}
-   ks ts cs bad PARSES-DECL-CHECK {: sym:n eff1:n cnt:n rec:nullable<n> :}
+: PARSES-KEEP ( str str str str bool bool -- )
+   {: ks:str ts:str cs:str ls:str bad:bool through:bool :}
+   ks ts cs bad through PARSES-DECL-CHECK {: sym:n eff1:n cnt:n rec:nullable<n> :}
    sym 0= IF EXIT THEN
    sym cnt ls PDECL-ADD-TEXT
    rec FOUND>INDEX sym HOLD-AMENDED ;

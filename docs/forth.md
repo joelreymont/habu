@@ -2935,15 +2935,17 @@ sections above.
   declaration after a word's definition can bound its operands: `parses: W n`
   consumes `n` raw tokens, the first of them the name a definer makes;
   `parses-through: W n ( E1 E2 )` consumes those and
-  through the first exact listed terminator. `n` is nonnegative; parentheses
+  through the first exact listed terminator. `n` is 1 or more in `parses:` and
+  0 or more in `parses-through:`; parentheses
   and terminators are standalone tokens, terminators are case-sensitive and
-  `)` cannot be one. The declaration is a trusted source-prepass claim, never a
-  runtime parser definition. Bad target, no source-reading behavior, bad count
+  `)` cannot be one. The declaration is a source-prepass claim, never a
+  runtime parser definition, compared with the bound the body gives: a word
+  that reads at most one token takes only `parses: W 1`. Bad target, no
+  source-reading behavior, a declaration past a one-token reader, bad count
   or malformed list is `E-PARSES-DECL`. Later declarations replace earlier ones;
   `undefine`/redefinition drops them; `EXPORT` copies them, but a calling
-  wrapper does not inherit them. Ordinary loading checks a declaration without
-  retaining it. A declared call is still `W-CHECK-DEFERRED`; scanning resumes
-  after its raw operands. EOF inside those operands leaves the call deferred.
+  wrapper does not inherit them. A declared call is still
+  `W-CHECK-DEFERRED`; scanning resumes after its raw operands. EOF inside those operands leaves the call deferred.
   A `defer` and a primitive remain undeclared. A resident or cached
   dependency needs a declaration read by this check. A checked use must materialize a
   cold captured binding before a declaration can bound it.

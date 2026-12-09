@@ -90,8 +90,8 @@
 \
 \ `parses: W n` bounds W to n raw tokens; `parses-through: W n ( E1 E2 )` to n
 \ and then every token through the first one equal byte for byte to a listed
-\ terminator, inclusive. A declaration is trusted and never compared with W's
-\ body: the call stays the run's, but the scan goes on after it. For a binding
+\ terminator, inclusive. A declared call stays the run's, but the scan goes on
+\ after it. For a binding
 \ none of this scan's declarations names, it reads the one the load kept for
 \ the symbol the find selects, which a word's facts text gives back: an
 \ engine-provided file, which it never reads, states its declarations there. A
@@ -3330,7 +3330,7 @@ private
    NEXT-RAW {: ts:str :}
    NEXT-RAW {: cs:str :}
    through IF PRS-LIST-READ ELSE 0 0 0= 0= THEN {: len:n bad:bool :}
-   ks ts cs bad CHECKER-PARSES-DECL {: sym:n eff1:n count:n :}
+   ks ts cs bad through CHECKER-PARSES-DECL {: sym:n eff1:n count:n :}
    sym 0= IF EXIT THEN
    VERIFY-PARSES-N @ {: idx:n :}
    idx 1 + PRS-OWNER-RESERVE  idx 1 + PRS-SYM-RESERVE  idx 1 + PRS-EFF-RESERVE
