@@ -622,9 +622,8 @@ STRUCTURE part-test DERIVE addr
 \ The reads so far and ADDED-CTES, marking where a table's text starts.
 : TABLE-MARK ( ^plan -- n n ) dup PLAN-READS @ swap ADDED-CTES ;
 
-\ The last item, a derived table begun at TABLE-MARK's reads and added
-\ CTEs, holds the reads since; 0 unless plain and +LIST-CTE appended no CTE to
-\ the statement's or an EXISTS's WITH since.
+\ Sets the last item's ITEM-READS, a derived table begun at TABLE-MARK's two:
+\ the reads since, or 0 unless plain and ADDED-CTES is still added.
 : +TABLE-READS ( ^plan ^VEC:vector<item> n n bool -- )
    {: plan items:^ reads:n added:n plain:bool :}
    plain plan ADDED-CTES added = and if plan PLAN-READS @ reads - else 0 then

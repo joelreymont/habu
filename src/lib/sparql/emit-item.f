@@ -1234,9 +1234,8 @@ STRUCTURE leaf DERIVE addr
    al w it COPY-OPTIONAL
    work mark ARENA:CUT ;
 
-\ OPTIONAL-ITEM, and where it adds an item, its ITEM-READS: the reads its
-\ group's text holds, which a gate copies, 0 where the group's fold appended
-\ a CTE to the statement's or an EXISTS's WITH.
+\ OPTIONAL-ITEM; the item it adds gets ITEM-READS, its group's reads, or 0
+\ where the group's fold appended a CTE to a WITH.
 : COUNTED-OPTIONAL ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    items VEC:COUNT {: at:n :} plan TABLE-MARK {: reads:n added:n :}

@@ -1395,10 +1395,8 @@ private
    n gates VEC:COUNT < if exit then
    gates VEC:COUNT 0 ?do out s"  AND " +SQL out gates i VEC:AT 1 +GATE loop ;
 
-\ Appends under the alias the rows of item, a FROM item of that alias, that
-\ strict holds of and that meet the gates, at least one; the last branch
-\ reads last, a FROM item under that alias of the item's rows, or of those
-\ of them that pass tests the enclosing query also makes.
+\ Appends under the alias item's rows that strict holds of and that meet the
+\ gates; the last branch reads last: item's rows the enclosing query keeps.
 : +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> -- )
    {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ :}
    out s" (" +SQL

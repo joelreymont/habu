@@ -663,9 +663,8 @@ private
 
 INSTALL-EMIT
 
-\ Emits a fork of the query in the compile state on the store and the
-\ members the keys text lists, read with the scratch cut back to its mark
-\ before the emit.
+\ Emits a fork of the query, gated or not, on the store and the keys text's
+\ members, the scratch cut back to its mark once they are read.
 : EMIT-FORK ( ^syntax ^store str ^VEC:vector<u8>
       ^VEC:vector<PG:parameter> n gating -- n )
    {: state:^ store:^ keys:str sql:^ params scratch:n g:gating :}

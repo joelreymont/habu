@@ -1101,9 +1101,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" t6.id IS NOT NULL" 1
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:20'}},{'s':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'}},{'s':{'type':'uri','value':'urn:test:43'}}]}}"
    SPELLED-TIMES
-   \ The FILTER reads ?f, bound maybe by the first OPTIONAL and always by the
-   \ group, from the group's column: 1 keeps 5 of 3 and 5; 2 keeps its 4. The
-   \ two `IS NULL OR` are the ON's and the lateral's meeting of ?f.
+   \ The FILTER reads ?f, maybe bound outside, from the group's column: 1 keeps
+   \ 5 of 3 and 5. The two `IS NULL OR` are the ON's and the lateral's.
    s" SELECT ?s ?f WHERE { ?s t:30 ?w OPTIONAL { ?f t:20 ?s FILTER(?f = t:4) } OPTIONAL { ?f t:20 ?s FILTER NOT EXISTS { ?f rdfs:label ?l } } }"
    s" IS NULL OR" 2
    s" {'head':{'vars':['s','f']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'f':{'type':'uri','value':'urn:test:5'}},{'s':{'type':'uri','value':'urn:test:2'},'f':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}}]}}"
@@ -1846,9 +1845,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?v WHERE { VALUES ?s { t:5 t:10 t:99 } OPTIONAL { ?s a ?v } OPTIONAL { ?s t:95 ?v } }" 3
    s" {'head':{'vars':['s','v']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:5'},'v':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'v':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:99'}}]}}"
    ON-SELF
-   \ Where ?s is unbound the first OPTIONAL binds it to each labelled node,
-   \ which 5 is not. Each OPTIONAL meets the maybe ?s in a lateral, which
-   \ reads its row in each of its two branches.
+   \ Where ?s is unbound the first OPTIONAL binds it to each labelled node; each
+   \ OPTIONAL meets the maybe ?s in a lateral reading its row in both branches.
    s" SELECT ?s ?l ?k WHERE { VALUES ?s { t:5 UNDEF } OPTIONAL { ?s rdfs:label ?l } OPTIONAL { ?s a ?k } FILTER(?s IN (t:1, t:5)) }" 4
    s" {'head':{'vars':['s','l','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:5'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:1'},'l':{'type':'literal','value':'Lathe'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
    NODES
@@ -1955,9 +1953,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','p','y']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'p':{'type':'literal','value':'urn:test:11'},'y':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:10'},'p':{'type':'literal','value':'urn:test:10'},'y':{'type':'uri','value':'urn:test:10'}}]}}"
    ON-SIBLINGS ;
 
-\ A copy of a merged value reads the stand's column of it: the stand writes
-\ the merge's two COALESCEs once, beside the two the last join's ON tests
-\ and the four its lateral's branches test.
+\ A copy of a merged value reads the stand's column: the 8 COALESCEs are the
+\ stand's 2, the last join's ON's 2 and its lateral's branches' 4.
 : COPIED-ONCE ( -- )
    s" SELECT ?s ?y ?a WHERE { VALUES ?s { t:1 t:3 t:10 t:99 } OPTIONAL { ?s t:92 ?x } OPTIONAL { ?s t:90 ?x } OPTIONAL { ?s t:91 ?x } BIND(?x AS ?a) BIND(CONCAT(STR(?x),STR(?a)) AS ?y) }"
    s" COALESCE(" 8
@@ -6914,9 +6911,8 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
    s" {'head':{'vars':['f','o']},'results':{'bindings':[{'f':{'type':'uri','value':'urn:test:40'},'o':{'type':'uri','value':'urn:test:2'}},{'f':{'type':'uri','value':'urn:test:41'}},{'f':{'type':'uri','value':'urn:test:42'}},{'f':{'type':'uri','value':'urn:test:43'}}]}}"
    GUARD-ROW ;
 
-\ t:90 to t:95 between ids: 40-43 t:90 to 50-53, 40-42 t:91 to 60-62, 61 t:92
-\ to 70 and 71 and 62 to 72, 40 and 42 t:93 to 80 and 81, 70 and 72 t:94 to 80
-\ and 82, 40 and 43 t:95 to 80 and 84.
+\ t:90 joins 40-43 to 50-53, t:91 40-42 to 60-62, t:92 61 to 70 and 71, 62 to
+\ 72, t:93 40 42 to 80 81, t:94 70 72 to 80 82, t:95 40 43 to 80 84.
 : MAYBE-MET-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
    s\" select jsonb_set(s,'{sources}','[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,50::bigint),(41,51),(42,52),(43,53)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:90\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,60::bigint),(41,61),(42,62)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:91\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (61::bigint,70::bigint),(61,71),(62,72)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:92\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,80::bigint),(42,81)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:93\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (70::bigint,80::bigint),(72,82)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:94\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,80::bigint),(43,84)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:95\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
@@ -6928,10 +6924,8 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
    {: q:str w:str :} q s" LATERAL (SELECT * FROM (SELECT " w
    [: MAYBE-MET-STORE ;] HOLDS-ON ;
 
-\ An OPTIONAL meeting a variable the rows before it bind maybe, by index where
-\ bound: 40's ?shown meets no row of t:92, 41's meets two and 43's, unbound,
-\ meets all three, or none where a FILTER of the OPTIONAL rejects them, and
-\ ?w, merged from two OPTIONALs, is met in the ON and read by its FILTER.
+\ An OPTIONAL meets a maybe variable by index where bound, all its rows where
+\ not; ?w, merged from two OPTIONALs, is met in the ON and read by its FILTER.
 : MAYBE-MET-ROWS ( -- )
    s" SELECT ?x ?shown ?z WHERE { ?x t:90 ?m OPTIONAL { ?x t:91 ?shown } OPTIONAL { ?shown t:92 ?z } }"
    s" {'head':{'vars':['x','shown','z']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'shown':{'type':'uri','value':'urn:test:60'}},{'x':{'type':'uri','value':'urn:test:41'},'shown':{'type':'uri','value':'urn:test:61'},'z':{'type':'uri','value':'urn:test:70'}},{'x':{'type':'uri','value':'urn:test:41'},'shown':{'type':'uri','value':'urn:test:61'},'z':{'type':'uri','value':'urn:test:71'}},{'x':{'type':'uri','value':'urn:test:42'},'shown':{'type':'uri','value':'urn:test:62'},'z':{'type':'uri','value':'urn:test:72'}},{'x':{'type':'uri','value':'urn:test:43'},'shown':{'type':'uri','value':'urn:test:61'},'z':{'type':'uri','value':'urn:test:70'}},{'x':{'type':'uri','value':'urn:test:43'},'shown':{'type':'uri','value':'urn:test:61'},'z':{'type':'uri','value':'urn:test:71'}},{'x':{'type':'uri','value':'urn:test:43'},'shown':{'type':'uri','value':'urn:test:62'},'z':{'type':'uri','value':'urn:test:72'}}]}}"

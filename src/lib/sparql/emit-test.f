@@ -7437,9 +7437,8 @@ private
 : OPTIONAL-UNGATED ( str ^ALLOC:allocator -- )
    MAYBE-STATEMENT s" LEFT JOIN LATERAL" STR:COUNT-SUB 0 T= ;
 
-\ An OPTIONAL that binds always a variable the rows before it bind maybe
-\ meets it in a lateral, by `=` alone where bound, unless a CTE or a slice
-\ would hide its reads from `=`.
+\ An OPTIONAL binding always a maybe variable of the rows before meets it in a
+\ lateral, by `=` alone where bound, unless a CTE or slice hides reads from `=`.
 : TEST-OPTIONAL-GATED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an OPTIONAL's one triple meets a maybe variable in a lateral" T-LABEL

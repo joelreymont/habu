@@ -397,9 +397,8 @@ private
    plan WORK-AL scope COPY-SCOPE {: seen:^ :}
    plan seen cols NULLABLE:NONE false MEET-ALL seen ;
 
-\ The OPTIONAL's derived table, its group's FROM and WHERE where it has a FROM
-\ item; of a group of a union's branches, its SELECT, which joins the
-\ union's table where the group left it unjoined.
+\ The OPTIONAL's derived table: its group's FROM and WHERE, or for a union's
+\ branches their SELECT, which joins the union's table where left unjoined.
 : SIDE-TABLE ( ^plan ^item ^VEC:vector<binding> -- ^rel )
    {: plan it:^ cols:^ :}
    it ITEM-BRANCHES @ MATCH nullable
@@ -516,10 +515,8 @@ private
    plan plan scope k VEC:AT o SAME-SQL TESTABLE? 0= if false exit then
    plan plan TREE it ITEM-NODE @ NODE-A@ o BINDING-VAR @ true REACHED? ;
 
-\ Whether the OPTIONAL's table is to test its meetings itself: the compile
-\ is gated, its group's fold made no CTE, it has a GATE-COLUMN?, and the
-\ reads so far, its group's text written again for each and its derived
-\ table's alias where the group would join as it is stay within MOST.
+\ Whether the OPTIONAL's table tests its meetings itself: a gated compile, no
+\ CTE from its group's fold, a GATE-COLUMN?, and its copies' reads within MOST.
 : GATED-OPTIONAL? ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
       -- bool )
    {: plan it:^ cols:^ scope:^ :}
@@ -565,10 +562,8 @@ private
    0= if item exit then
    plan plan item own COPY-BODY alias GATE-COPY ;
 
-\ The FROM item of the OPTIONAL's derived table t under the alias, a lateral
-\ that tests what its columns cols can meet of the scope; the rows that leave
-\ every gate unbound read one materialized copy of t, cut by the OPTIONAL's
-\ FILTERs +OWN-FILTERS takes.
+\ The OPTIONAL's table t under the alias as a lateral testing what cols meet of
+\ the scope; its last branch reads one copy of t, cut by +OWN-FILTERS.
 : GATED-SIDE ( ^plan ^item ^rel str ^VEC:vector<binding> ^VEC:vector<binding>
       -- ^rel )
    {: plan it:^ t:^ alias:str cols:^ scope:^ :}
@@ -593,9 +588,8 @@ private
    plan NEW-SQL {: out:^ :}
    out s" LATERAL " +SQL plan out x last alias strict gates +GATED out ;
 
-\ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
-\ in on: a lateral where GATED-OPTIONAL?, else a group's FROM as it is, its
-\ WHERE in on, or a derived table.
+\ Appends the OPTIONAL's table to r's FROM, its meetings in on: a lateral where
+\ GATED-OPTIONAL?, else the group's FROM, its WHERE in on, or a derived table.
 : +OPTIONAL-TABLE ( ^plan ^item ^VEC:vector<binding> ^relation ^clause
       -- ^VEC:vector<binding> )
    {: plan it:^ cols:^ r:^ on:^ :}

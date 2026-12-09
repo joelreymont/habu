@@ -1709,9 +1709,8 @@ STRUCTURE reader DERIVE addr
       plan r INSIDES was VEC:RESIZE plan alias UNREAD
    then gates ;
 
-\ The occurrences of the row's readers under the alias, from each one's
-\ first part on, in the work arena, with their slot tests, guards, limits
-\ and meetings with the substitution in own.
+\ The row's readers' occurrences under the alias, in the work arena, from each
+\ first part on; own takes their slot tests, guards, limits and meetings.
 : OWN-SLOTS ( ^plan ^VEC:vector<^reader> str ^clause
       -- ^VEC:vector<binding> )
    {: plan rs:^ alias:str own:^ :}
@@ -1723,10 +1722,8 @@ STRUCTURE reader DERIVE addr
       own NULLABLE:SOME i FIRST-PART SCRATCH-SLOTS
    loop occs ;
 
-\ The FROM item +GATED's last branch reads for the row of the readers rs
-\ under the alias: item, or one copy of item's rows that the readers' own
-\ tests hold of, made only where the group's FILTERs on what they bind add
-\ a condition to those tests.
+\ The FROM item +GATED's last branch reads for the row of readers rs under the
+\ alias: item, or one copy of its rows cut by tests the group also makes.
 defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
 
 \ Joins into r, by +TRIPLE-FROM's rules, the FROM item a row's readers read

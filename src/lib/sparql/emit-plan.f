@@ -343,9 +343,8 @@ STRUCTURE item DERIVE addr
    FIELD o u32
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
-   \ A derived table's: the reads its text holds, which a gate copies; 0 where
-   \ no `=` reaches an index of its text. An OPTIONAL's: those of its group's
-   \ text but the item's own, 0 where its group's fold made a CTE.
+   \ The reads a gate would copy: a derived table's text's, an OPTIONAL's
+   \ group's but the item's own; 0 where the item takes no gate.
    FIELD reads n
 ;STRUCTURE
 ;MUTUAL
@@ -502,9 +501,8 @@ STRUCTURE walk DERIVE addr
 \ WHERE conjunct or its NOT), a walk's steps or a query's solutions.
 ENUM edge DERIVE eq group minus exists semi steps select ;ENUM
 
-\ A compile's state: gated, it may meet a maybe binding in a FROM item's own
-\ copies (TABLE-GATES, GATED-OPTIONAL?), and a read past MOST throws E-READS;
-\ ungated, it makes no such copy, and a read past MOST rejects the query.
+\ A compile's state. Gated, FROM items may meet maybe bindings in copies and a
+\ read past MOST throws E-READS; ungated, none does and it rejects the query.
 ENUM gating DERIVE eq gated ungated ;ENUM
 
 \ A GRAPH of a variable around the group compiling.

@@ -1321,9 +1321,8 @@ STRUCTURE chain DERIVE addr
       then
    loop ;
 
-\ The gates of cols under the alias, strict and met taking the meetings
-\ inside; none in an ungated compile, where none is maybe or copies of reads
-\ pass MOST so far.
+\ The gates of cols under the alias, their meetings in strict and met; none in
+\ an ungated compile, without a maybe column, or where copies would pass MOST.
 : TABLE-GATES ( ^plan str ^VEC:vector<binding> ^relation n ^VEC:vector<bool>
       ^clause ^VEC:vector<bool> -- ^VEC:vector<gate> )
    {: plan alias:str cols:^ r:^ reads:n ix:^ strict:^ met:^ :}
