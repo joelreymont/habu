@@ -231,10 +231,6 @@ private
    plan PLAN-CALLS @ k VEC:AT {: r:^ :}
    r CALL-READ-REL @ NULLABLE:SOME? 0= if
       plan PLAN-STORE @ STORE-CALLS @ k VEC:AT {: c:^ :}
-      plan PLAN-ARGUMENTS @ SEG-COUNT {: n:n :}
-      n c ROWS-CALL-STRINGS @ VEC:COUNT + CALLS-MOST > if
-         v o ORIGIN-ROWS @ +TEXT exit
-      then
       plan PLAN-STATEMENT @ NEW-REL {: w:^ :}
       plan w c +ROWS-CALL  w NULLABLE:SOME r CALL-READ-REL !
    then v r CALL-READ-REL @ END-OPEN ;

@@ -13,12 +13,12 @@
 \ The description's texts, a slot's `term`, a source's `graph` and a key
 \ set's keys, are string literals: the host wrote them, store.f checked
 \ them, and as parameters they would grow with the description past the
-\ 65,535 one PostgreSQL call takes. A `rows` call's strings are parameters
-\ while the statement has room for them, so a call read many times writes
-\ them once; PostgreSQL inlines the function and plans on their values. The
-\ store does not say their types, so they are untyped. So are the keys of a
-\ set the store sends, one parameter per set and array text, cast to the
-\ set's type: statements differing only in those keys are one text.
+\ 65,535 one PostgreSQL call takes. A `rows` call's strings are
+\ parameters, so a call read many times writes them once; PostgreSQL
+\ inlines the function and plans on their values. The store does not say
+\ their types, so they are untyped. So are the keys of a set the store
+\ sends, one parameter per set and array text, cast to the set's type:
+\ statements differing only in those keys are one text.
 
 require src/lib/sparql/store.f
 require src/lib/json/write.f
@@ -400,10 +400,6 @@ $FF constant PARAMETER-BYTE
 \ PostgreSQL's pg_type OID of unknown, a quoted literal's type, which a
 \ parameter's use decides.
 705 >U32 constant UNKNOWN-OID
-
-\ The parameters a statement's calls may take: PostgreSQL's 65,535 less
-\ 16,400 kept for the query's own.
-49135 constant CALLS-MOST
 
 \ Appends the call to the empty rel, each string a new parameter; its copies,
 \ below 0 where a parameter outgrows its literal, make its length and copies
