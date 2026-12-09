@@ -99,6 +99,7 @@ dup constant WORD-A-OFF  1 cells +
 dup constant WORD-U-OFF  1 cells +
 dup constant ROOT-A-OFF  1 cells +
 dup constant ROOT-U-OFF  1 cells +
+dup constant ROOT-OWN-OFF  1 cells +
 dup constant LINES-OFF  1 cells +
 dup constant WARNING-OFF  1 cells +
 dup constant LABELS-P-OFF  1 cells +
@@ -752,12 +753,16 @@ private
 : PLACE-FILE$ ( -- str )   PLACE-FILE-A @ PLACE-FILE-U @ >str ;
 : ROOT-A ( -- ^^u8 ) ROOT-A-OFF PTR-AT ;
 : ROOT-U ( -- ^n ) ROOT-U-OFF CELL-AT ;
+: ROOT-OWN ( -- ^bool ) ROOT-OWN-OFF CELL-AT >FLAG ;
 public
 \ The bytes the loader owns for the active file.
 : OWNED$ ( -- str )   OWNED @ data-base SRCLOC:OWNEDLEN-CELL + @ SPAN$ ;
-\ The root stream's text, set while the loader runs it; empty outside it.
-: ROOT-TEXT! ( str -- ) {: s:str :}   s STR:DATA ROOT-A !  s STR:LEN ROOT-U ! ;
+\ The root stream's text, set while the loader runs it; empty outside it. own:
+\ the text is the program's own, not one the command line generated.
+: ROOT-TEXT! ( str bool -- ) {: s:str own:bool :}
+   s STR:DATA ROOT-A !  s STR:LEN ROOT-U !  own ROOT-OWN ! ;
 : ROOT-TEXT$ ( -- str )   ROOT-A @ ROOT-U @ >str ;
+: ROOT-OWN? ( -- bool )   ROOT-OWN @ ;
 \ The buffer the engine reads.
 : INPUT$ ( -- str )
    INPUT-START @ {: b:^ :}
@@ -1057,9 +1062,10 @@ public
 private
 \ Places the token t tu in the armed source holding its first byte, else an
 \ open file's bytes, else an evaluated text, which places it where the
-\ evaluation was run, else the buffer read, else a kept REPL line, holding the
-\ whole token, as itself or as the bytes a body's text copied it from; answers
-\ whether one did. A token of a run a definer built is placed by none of them.
+\ evaluation was run, else the buffer read, else the root text, else a kept
+\ REPL line, holding the whole token, as itself or as the bytes a body's text
+\ copied it from; answers whether one did. A token of a run a definer built is
+\ placed by none of them.
 : PLACE-IN ( str -- bool ) {: t:str :}
    t STR:DATA >SOURCE IF t SOURCE-PLACE 0 0= EXIT THEN drop
    t STR:DATA BUILDER STR:LEN 0 > IF 0 0= 0= EXIT THEN
@@ -1070,6 +1076,11 @@ private
       some OF t swap EVALUATED-PLACE ENDOF
    ;MATCH IF 0 0= EXIT THEN
    INPUT$ s HOLDS? IF INPUT$ s BUFFER-PLACE NO-FILE$ PLACE-FILE!  0 0= EXIT THEN
+   \ Only the program's own root text is placed: a generated stream's tokens
+   \ mean nothing to its reader.
+   ROOT-OWN?  ROOT-TEXT$ s HOLDS?  and IF
+      ROOT-TEXT$ s BUFFER-PLACE NO-FILE$ PLACE-FILE!  0 0= EXIT
+   THEN
    s KEPT-HOLDING {: l:str :}
    l STR:LEN 0 > IF l s BUFFER-PLACE NO-FILE$ PLACE-FILE!  0 0= EXIT THEN
    0 0= 0= ;

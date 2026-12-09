@@ -54,18 +54,27 @@ create SPOT-BUF PATH-CAP allot
 
 : RECORDS ( -- n ) GT-ERR$ s" error[" STR:COUNT-SUB ;
 
-\ The run's status and its first record's code and place; an empty code is no
-\ record at all.
-: GIVES ( str str n -- ) {: code:str place:str rc:n :}
+\ The run's status and its first record's code and place, which follows lead;
+\ an empty code is no record at all.
+: GIVES-AT ( str str str n -- ) {: code:str lead:str place:str rc:n :}
    rc PROG$ GE-EXPECT-RC
    code STR:LEN 0= if  RECORDS 0<> if PROG$ GE-FAIL then  exit then
    SB-RESET  s" error[" SB-APPEND  code SB-APPEND  s" ]:" SB-APPEND
    GT-ERR$ SB$ STR:STARTS-WITH? 0= if PROG$ GE-FAIL then
-   SB-RESET  s" /" SB-APPEND  place SB-APPEND  GE-SB-LF
+   SB-RESET  lead SB-APPEND  place SB-APPEND  GE-SB-LF
    SB$ PROG$ GE-EXPECT-ERR-HAS ;
+
+: GIVES ( str str n -- ) {: code:str place:str rc:n :}
+   code s" /" place rc GIVES-AT ;
 
 : CHECKS ( str str n -- ) {: code:str place:str rc:n :}
    s" --check" RUN  UNTOUCHED  code place rc GIVES ;
+
+\ Checks the program fed on stdin, whose place has no file.
+: CHECKS-STDIN ( str str n -- ) {: code:str place:str rc:n :}
+   GE-SRC-RESET  PROG$ GE-SRC-FILE+
+   GE-HB-RESET  s" --check" GE-ARG+  GE-HB$ GE-SRC-BUF GE-SRC-U @ >str GE-RUN-STDIN
+   UNTOUCHED  code s" --> " place rc GIVES-AT ;
 
 : AGREES ( str str n -- ) {: code:str place:str rc:n :}
    code place rc CHECKS
@@ -229,10 +238,14 @@ create SPOT-BUF PATH-CAP allot
    s" mk2.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) s\" %/fixf.f\" included  V @ if create else parse-name drop then ;\nMK FOO\nFOO drop\n" PROGRAM
    s" E-CHECK-STOPPED" s" mk2.f:5:1" 1 CHECKS
    s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
+   s" E-CHECK-STOPPED" s" <input>:5:1" 1 CHECKS-STDIN
+   s" the check ends at `MK`, which may define words or load source" PROG$ GE-EXPECT-ERR-HAS
    \ The skip is inside `included`'s run, itself inside MK's: the stop names MK.
    s" inc.f" S\" s\" %/fixf.f\" included\n" WRITE
    s" mk3.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) s\" %/inc.f\" included  V @ if create else parse-name drop then ;\nMK FOO\nFOO drop\n" PROGRAM
    s" E-CHECK-STOPPED" s" mk3.f:5:1" 1 CHECKS
+   s" the check ends at `MK`, which may define words or load source" PROG$ GE-EXPECT-ERR-HAS
+   s" E-CHECK-STOPPED" s" <input>:5:1" 1 CHECKS-STDIN
    s" the check ends at `MK`, which may define words or load source" PROG$ GE-EXPECT-ERR-HAS
    \ A rejected word is named as the source spells it.
    s" rejected.f" S\" : P ( -- bool ) s\" zz\" FS:O-RDONLY 0 open drop true ;\nP [if] [then]\n" PROGRAM

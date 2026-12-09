@@ -327,7 +327,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 
 \ The name and bytes of the file the interpreter starts to read when the token
 \ t lies in the root stream's text, which no file holds: the innermost open
-\ file, its bytes empty when it has none. Both empty otherwise.
+\ file, its bytes empty when it has none. Both empty otherwise. READING's start
+\ stops with it.
 : STARTING$ ( str -- str str ) {: t:str :}
    REJECTION:ROOT-TEXT$ {: root:str :}
    t STR:DATA root STR:DATA - {: at:n :}
@@ -341,12 +342,13 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    ;MATCH ;
 
 \ Ends the check at the token t, whose word does what the text says; the help
-\ says to check the code after the token after. At a token of the root stream
-\ that starts a file, it names that file, placed when it has bytes.
-: STOPPED ( str n n str str -- ) {: t:str sym:n why:n what:str after:str :}
+\ says to check the code after the token after. file: the file a token of the
+\ root stream starts, named in place of t and placed when it has bytes; empty
+\ for none.
+: STOPPED ( str n n str str str str -- )
+   {: t:str sym:n why:n what:str after:str file:str bytes:str :}
    ENDED WHERE @ GO
    REJECTED 0<> if EXIT-STATUS:REJECTED else EXIT-STATUS:FAILURE then {: rc:n :}
-   t STARTING$ {: file:str bytes:str :}
    file STR:LEN 0<> {: stream:bool :}
    s" E-CHECK-STOPPED" REJECTION:OPEN
    s" the check ends at " SAY  stream if file else t then TICKS
@@ -369,22 +371,24 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 \ do; the help names where the step ended, past t when its run read source.
 : STOP-UNTOLD ( str n n -- ) {: t:str sym:n why:n :}
    UNTOLD$ {: what:str :}
-   what STR:LEN 0<> if t sym why what SRCLOC:TOKEN$ >str STOPPED then ;
+   what STR:LEN 0<> if t sym why what SRCLOC:TOKEN$ >str s" " s" " STOPPED then ;
 
 \ Stops at the running step, whose source a skipped word may have written; the
 \ help names the token after, which lies in the step's text.
-: UNREAD ( str -- ) {: after:str :}
+: UNREAD ( str str str -- ) {: after:str file:str bytes:str :}
    RUN-TOKEN @ LOOSE-SYM @ EARLIER
-   s" reads source a word that did not run may have written" after STOPPED ;
+   s" reads source a word that did not run may have written" after file bytes STOPPED ;
 
 \ Leaves EXACT at the skip of sym; inside a run whose type does not tell what it
 \ does, that run may decide by memory, so the check stops at that run's step.
 : LOOSEN ( n -- ) {: sym:n :}
    STATE @ EXACT <> if exit then
    sym LOOSE-SYM !  LOOSE WHERE @ GO
-   OWN-TEXT @ 0= if RUN-TOKEN @ UNREAD then
+   OWN-TEXT @ 0= if RUN-TOKEN @ s" " s" " UNREAD then
    RUN-UNTOLD @ {: what:str :}
-   what STR:LEN 0<> if UNTOLD-TOKEN @ sym EARLIER what UNTOLD-TOKEN @ STOPPED then ;
+   what STR:LEN 0<> if
+      UNTOLD-TOKEN @ sym EARLIER what UNTOLD-TOKEN @ s" " s" " STOPPED
+   then ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
 \ Runs q, the step's word: its throw, and MAY-RUN, ITSELF, or REJECTS for a run
@@ -413,14 +417,14 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 : READING ( bool [ -- ] -- ) {: own:bool q :}
    ON? 0= if q execute exit then
    \ the step's run parsed past its token
-   LOOSE? if SRCLOC:TOKEN$ >str UNREAD then
+   LOOSE? if SRCLOC:TOKEN$ >str RUN-TOKEN @ STARTING$ UNREAD then
    WHERE @ OWN-TEXT @ {: back:n outer:bool :}
    own OWN-TEXT !
    STATE @  back ALONE? if OWN-READ else READ then  GO
    q catch {: rc:n :}
    outer OWN-TEXT !
    STATE @ back GO
-   LOOSE?  outer 0=  and if RUN-TOKEN @ UNREAD then
+   LOOSE?  outer 0=  and if RUN-TOKEN @ s" " s" " UNREAD then
    rc 0<> if rc throw then ;
 
 \ ---- the check's start and ends ------------------------------------------------
@@ -443,7 +447,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    REJECTION:ENDED?  MUTED? 0=  and if exit then
    STATE @ case
       LOOSE of
-         SRCLOC:TOKEN$ >str LOOSE-SYM @ EARLIER s" ends the process" SRCLOC:TOKEN$ >str STOPPED
+         SRCLOC:TOKEN$ >str LOOSE-SYM @ EARLIER s" ends the process"
+         SRCLOC:TOKEN$ >str s" " s" " STOPPED
       endof
       EXACT of
          REJECTED 0<> if  ENDED WHERE @ GO  s" " EXIT-STATUS:REJECTED die  then

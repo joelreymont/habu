@@ -206,7 +206,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
 
 : LOAD-FILES ( ^^u8 route n n -- ) {: argv:^ r:route first:n end:n :}
    r MATCH route
-      load OF argv first end STREAM RUN-ROOT ENDOF
+      load OF argv first end STREAM false RUN-ROOT ENDOF
       plain OF argv first ARG RUN-FILE ENDOF
    ;MATCH ;
 
@@ -258,7 +258,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
       [: ARGV-BASE r first end LOAD-FILES ;] CHECKED exit
    then
    LINE-EDITOR:TTY? if NO-PROGRAM then
-   STDIN drop  [: 0 TEXT USED @ >str RUN-ROOT ;] CHECKED ;
+   STDIN drop  [: 0 TEXT USED @ >str true RUN-ROOT ;] CHECKED ;
 
 \ An application's MAIN takes the arguments, then stdin is the source. Off
 \ one, an argument names what runs and stdin is its data; else stdin is source.
@@ -272,7 +272,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
       TAKE-CHECK if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
-   [: LINE-EDITOR:TTY? if REPL else STDIN RUN-ROOT then ;] ERROR:TOP-LEVEL ;
+   [: LINE-EDITOR:TTY? if REPL else STDIN true RUN-ROOT then ;] ERROR:TOP-LEVEL ;
 
 \ Normal completion follows die's deliberate exit path, which runs the hook.
 : MAIN ( -- )

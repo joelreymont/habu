@@ -2516,13 +2516,14 @@ private
 \ engine's own loop runs it: it may leave cells on the stack and the process
 \ still exits 0. The stream's text is no file's, so a rejection in it names none:
 \ run while a file is open, it counts itself on that file's frame, which then
-\ publishes no location until the stream returns or throws.
-: RUN-ROOT ( str -- ) {: s:str :}
-   REJECTION:ROOT-TEXT$ {: was:str :}
-   s REJECTION:ROOT-TEXT!
+\ publishes no location until the stream returns or throws. own: the text is the
+\ program's own.
+: RUN-ROOT ( str bool -- ) {: s:str own:bool :}
+   REJECTION:ROOT-TEXT$ REJECTION:ROOT-OWN? {: was:str was-own:bool :}
+   s own REJECTION:ROOT-TEXT!
    1 ROOT-RUNS+
    s 0 s STR:LEN [: INCLUDE-INTERPRET ;]
-   [: -1 ROOT-RUNS+  was REJECTION:ROOT-TEXT! ;] finally ;
+   [: -1 ROOT-RUNS+  was was-own REJECTION:ROOT-TEXT! ;] finally ;
 
 : LOAD-BYTES ( -- )
    READ-SOURCE {: s:str :}
