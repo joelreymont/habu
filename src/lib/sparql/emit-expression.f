@@ -1486,7 +1486,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan PLAN-CURSORS @ a
    plan e g q l plan GENERIC t false ARM-VALUE ARM-SQL REL= 0= ;
 
-\ Stores NATIVE? at flag; the work arena drops the trial texts.
+\ Stores NATIVE? at flag; the work arena drops the trial texts. The trial
+\ compiles no group or source: NODE-FORM never splits a node over an EXISTS.
 : MARK-NATIVE ( ^plan n ^form ^form [ ^plan n ^form -- ] ^layer ^binding
       ^bool -- )
    {: plan e:n f:^ g:^ q l:^ x:^ flag:^ :}
