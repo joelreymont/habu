@@ -1,35 +1,59 @@
 \ check-run.f - the machine of `hb --check`: a load in which a word that acts
 \ outside the process does not run. The interpreter asks it at each top-level
-\ step, a word or a tick.
+\ step, a word or a tick, and tells it where each source it reads starts and
+\ ends. Its state is a verdict and a place:
 \
-\   OFF     every load and build: the interpreter reads STATE and nothing else
-\   EXACT   everything so far ran as the load runs it
-\   LOOSE   some word did not run, so memory may differ from the load's
-\   ENDED   the program's end was reached, or a stop was recorded
+\   OFF       every load and build: the interpreter reads STATE and nothing else
+\   EXACT     everything so far ran as the load runs it
+\   LOOSE     some word did not run, so memory may differ from the load's
+\   ENDED     the program's end was reached, or a stop was recorded
 \
-\   state         input                              action               next
-\   OFF           START                                                   EXACT
-\   EXACT, LOOSE  a step that may run                it runs              same
-\   EXACT         a throw, a `die`, a fault          the load's           ENDED
-\   LOOSE         a throw                            as one that may not  LOOSE
-\                                                    run
-\   LOOSE         `die`, a rejection's end           the stop record      ENDED
-\   EXACT, LOOSE  a step that may not run, and       it is skipped        LOOSE
-\                 its type tells what it would do
-\   EXACT, LOOSE  a step that may not run, and       the stop record      ENDED
-\                 only its run tells
-\   EXACT, LOOSE  the program's end                                       ENDED
+\   READ      the interpreter reads source
+\   RUN       a step's word runs
+\   OWN       a word the program loaded runs, or a step inside one
+\   OWN-READ  the interpreter reads a source inside OWN
+\
+\ Every move between states is GO's. In LOOSE at RUN or OWN, and only there,
+\ standard error is the null device and nothing recorded is the check's: GO
+\ mutes it entering such a state and, leaving it, puts it back and drops from
+\ the count what was recorded since. At OWN and OWN-READ the multi-error flag
+\ is off, so a rejection throws and a word that catches it owns it, as in the
+\ load. The definitions rejected, REJECTED, are the count; at OWN and OWN-READ
+\ the count as the outermost OWN began, OWN-AT.
+\
+\   state           input                        next            count, status
+\   OFF             START                        EXACT READ
+\   EXACT, LOOSE    a step that may run:
+\     READ            a word the program loaded  OWN             OWN-AT := count
+\     READ            another word               RUN
+\     OWN-READ        any word                   OWN
+\   EXACT, LOOSE    the step's run returns       the place it    the count as the
+\                                                left            run began, for OWN
+\   EXACT           the step's run throws        the place it    the load's
+\                                                left
+\   LOOSE           the step's run throws        as a step that may not run
+\   EXACT, LOOSE    a step that may not run, and LOOSE
+\                   its type tells what it does
+\   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
+\                   only its run tells                           70 if REJECTED,
+\                                                                else 1
+\   EXACT, LOOSE    a source starts:
+\     RUN, READ                                  READ
+\     OWN, OWN-READ                              OWN-READ
+\   EXACT, LOOSE    the source ends or throws    the place it
+\                                                left
+\   EXACT           `die`                        ENDED           70 if REJECTED,
+\                                                                else the die's
+\   LOOSE           `die`; a rejection's end at  ENDED           as a step only
+\                   RUN or OWN                                   whose run tells
+\   EXACT, LOOSE    a rejection's end elsewhere  ENDED           the load's
+\   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED
 \
 \ A step may run when its word does not act, was not rejected in this load and
 \ takes no unknown cell. A skipped step's cells are dropped and as many zeros as
 \ it leaves are pushed, each marked unknown. A mark is kept by its cell's
 \ address, so an evaluated text sees its caller's; no mark lies at or above the
 \ top of the stack between steps.
-\
-\ A word the program loaded runs with the multi-error flag off: a rejection it
-\ catches is its own, as in the load. From where a run is in LOOSE, its standard
-\ error is the null device and no rejection it records is the check's. The
-\ checker's rejections at `;` and the interpreter's outside a run stay the load's.
 
 require src/core/exit-status.f
 require src/lib/prelude.f
@@ -49,7 +73,6 @@ EXPORT CHECK:TOP-ASKED
 EXPORT CHECK:ACTS-FROM
 EXPORT CHECK:CK-CLOSED-SYM
 EXPORT CHECK:MULTI-ERR
-EXPORT CHECK:MULTI-ERR?
 EXPORT CHECK:MULTI-ERR-BASE
 EXPORT CHECK:MULTI-ERR-BEGIN
 EXPORT CHECK:MULTI-ERR-END
@@ -195,16 +218,45 @@ variable MARKS-CAP
    STEP-LEFT @ 0 < if s" leaves cells its effect does not count" exit then
    s" " ;
 
-\ ---- standard error during a run in LOOSE --------------------------------------
+\ ---- the place and standard error ----------------------------------------------
+0 constant READ
+1 constant RUN
+2 constant OWN
+3 constant OWN-READ
+variable WHERE
+READ WHERE !
 variable KEPT-ERR        \ a copy of standard error START makes
 variable NULL-ERR        \ the null device, opened by START
-variable MUTED           \ nonzero while standard error is NULL-ERR's
+variable MUTE-AT         \ REJECTION:TALLY as standard error went to NULL-ERR
+variable OWN-AT          \ the count as the outermost OWN began
+variable LOOSE-SYM       \ the word whose skip left EXACT
 
-: MUTE ( -- ) NULL-ERR @ >FD FD:STDERR!  -1 MUTED ! ;
+: ALONE? ( n -- bool ) {: w:n :} w OWN =  w OWN-READ =  or ;
 
-: UNMUTE ( -- )
-   MUTED @ 0= if exit then
-   KEPT-ERR @ >FD FD:STDERR!  0 MUTED ! ;
+: MUTED? ( -- bool ) LOOSE?  WHERE @ RUN =  WHERE @ OWN =  or  and ;
+
+\ The rejections that are the check's so far, while the multi-error flag is on.
+: COUNTED ( -- n ) REJECTION:TALLY MULTI-ERR-BASE @ - ;
+
+\ Moves the machine to verdict s at place w.
+: GO ( n n -- ) {: s:n w:n :}
+   MUTED? {: was:bool :}
+   s STATE !  w WHERE !
+   w ALONE? if 0 else -1 then MULTI-ERR !
+   MUTED? {: now:bool :}
+   now  was 0=  and if  NULL-ERR @ >FD FD:STDERR!  REJECTION:TALLY MUTE-AT !  exit then
+   was  now 0=  and if
+      KEPT-ERR @ >FD FD:STDERR!
+      REJECTION:TALLY MUTE-AT @ -  MULTI-ERR-BASE @ +  MULTI-ERR-BASE !
+   then ;
+
+: LOOSEN ( n -- ) {: sym:n :}
+   STATE @ EXACT <> if exit then
+   sym LOOSE-SYM !  LOOSE WHERE @ GO ;
+
+\ The definitions the load rejected.
+: REJECTED ( -- n )
+   WHERE @ ALONE? if OWN-AT @ else COUNTED then ;
 
 \ ---- the stop ------------------------------------------------------------------
 : SAY ( str -- ) REJECTION:EMIT-STR ;
@@ -227,7 +279,8 @@ variable MUTED           \ nonzero while standard error is NULL-ERR's
 
 \ Ends the check at the running word, which does what the text says.
 : STOPPED ( n n str -- ) {: sym:n why:n what:str :}
-   UNMUTE  ENDED STATE !
+   ENDED WHERE @ GO
+   REJECTED 0<> if EXIT-STATUS:REJECTED else EXIT-STATUS:FAILURE then {: rc:n :}
    SRCLOC:TOKEN$ >str {: t:str :}
    s" E-CHECK-STOPPED" REJECTION:OPEN
    s" the check ends at " SAY  t TICKS  s" , which " SAY  what SAY
@@ -236,49 +289,33 @@ variable MUTED           \ nonzero while standard error is NULL-ERR's
    REJECTION:HELP
    s" put the code after " SAY  t TICKS
    s"  in a file of its own and check that, or load the program to run it" SAY
-   EXIT-STATUS:FAILURE REJECTION:END ;
+   rc REJECTION:END ;
 
 \ Stops when the skipped word's type does not tell what it would do.
 : STOP-UNTOLD ( n n -- ) {: sym:n why:n :}
    UNTOLD$ {: what:str :}
    what STR:LEN 0<> if sym why what STOPPED then ;
 
-\ ---- a step's run --------------------------------------------------------------
-variable LOOSE-SYM       \ the word whose skip left EXACT
-variable LOOSE-AT        \ the COUNTED a run that went LOOSE drops back to
-variable IN-RUN          \ nonzero while a step runs
-variable ALONE-AT        \ COUNTED where the flag went off
-
-\ The rejections that are the check's so far, while the multi-error flag is on.
-: COUNTED ( -- n ) REJECTION:TALLY MULTI-ERR-BASE @ - ;
-
-: LOOSEN ( n -- ) {: sym:n :}
-   STATE @ EXACT <> if exit then
-   sym LOOSE-SYM !  LOOSE STATE !
-   IN-RUN @ 0<> if  MUTE  COUNTED LOOSE-AT !  then ;
-
+\ ---- a step's run and a source's reading ----------------------------------------
 \ Runs q, the step's word, and answers its throw; own tells a word the program
-\ loaded. Not the check's: what it recorded from where it is in LOOSE, and all
-\ it recorded if it is own and returned or went LOOSE. Only the outermost run
-\ unmutes, and a run inside a run puts back the flag it found.
+\ loaded.
 : RUN-STEP ( [ -- ] bool -- n ) {: q own:bool :}
-   COUNTED  IN-RUN @ 0<>  MULTI-ERR?  LOOSE?  {: start:n outer:bool multi:bool loose:bool :}
-   loose  MUTED @ 0=  and if MUTE then
-   -1 IN-RUN !
-   own multi and if  start ALONE-AT !  0 MULTI-ERR !  then
+   WHERE @ COUNTED {: back:n start:n :}
+   back ALONE? 0=  own and if start OWN-AT ! then
+   STATE @  back ALONE? own or if OWN else RUN then  GO
    q catch {: rc:n :}
-   own multi and if -1 MULTI-ERR ! then
-   outer 0= if  0 IN-RUN !  UNMUTE  then
-   own rc 0= and  LOOSE?  or if
-      own loose or if start else LOOSE-AT @ then {: from:n :}
-      REJECTION:TALLY from - MULTI-ERR-BASE !
-      loose 0=  LOOSE?  and if from LOOSE-AT ! then
-   then
+   STATE @ back GO
+   own rc 0= and if REJECTION:TALLY start - MULTI-ERR-BASE ! then
    rc ;
 
-\ The definitions the load rejected.
-: REJECTED ( -- n )
-   MULTI-ERR? if COUNTED else ALONE-AT @ then ;
+\ Runs q, the interpreter reading a source.
+: READING ( [ -- ] -- ) {: q :}
+   ON? 0= if q execute exit then
+   WHERE @ {: back:n :}
+   STATE @  back ALONE? if OWN-READ else READ then  GO
+   q catch {: rc:n :}
+   STATE @ back GO
+   rc 0<> if rc throw then ;
 
 \ ---- the check's start and ends ------------------------------------------------
 : START ( -- )
@@ -286,22 +323,22 @@ variable ALONE-AT        \ COUNTED where the flag went off
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-FS-OPEN ERRNO-FAIL then
    n >FD FD:FD-CLOEXEC!  n NULL-ERR !
-   MULTI-ERR-BEGIN  -1 TOP-ASKED !  EXACT STATE ! ;
+   MULTI-ERR-BEGIN  -1 TOP-ASKED !  EXACT READ GO ;
 
 \ The program's end, reached or thrown past: whether a definition was rejected.
 : FINISH ( -- bool )
-   ENDED STATE !  REJECTED 0<>  MULTI-ERR-END drop ;
+   ENDED READ GO  REJECTED 0<>  MULTI-ERR-END drop ;
 
-\ As the process exits: before FINISH, only a `die` the program ran reaches it, or a
-\ rejection that ends the process, with its own status unless a run in LOOSE made it.
+\ As the process exits: before FINISH, only a `die` the program ran reaches it,
+\ or a rejection that ends the process.
 : EXITING ( -- )
-   REJECTION:ENDED?  MUTED @ 0=  and if exit then
+   REJECTION:ENDED?  MUTED? 0=  and if exit then
    STATE @ case
       LOOSE of
          LOOSE-SYM @ EARLIER s" ends the process" STOPPED
       endof
       EXACT of
-         REJECTED 0<> if ENDED STATE !  s" " EXIT-STATUS:REJECTED die then
+         REJECTED 0<> if  ENDED WHERE @ GO  s" " EXIT-STATUS:REJECTED die  then
       endof
    endcase ;
 

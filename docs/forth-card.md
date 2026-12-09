@@ -780,8 +780,8 @@ forth.md: **Errors**, **Integer arithmetic**.
   `bin/hb --check` before those arguments loads the program without running
   what acts outside the process: status 0, or 70 for a rejected definition;
   the load's ending for a throw or `die` before a word was skipped; or
-  `E-CHECK-STOPPED`, status 1, where only a skipped word's run tells what
-  follows.
+  `E-CHECK-STOPPED` where only a skipped word's run tells what follows, status
+  70 after a rejected definition, else 1.
 
 forth.md: **Files**, **Packages**.
 

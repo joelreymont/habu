@@ -42,6 +42,12 @@ create SPOT-BUF PATH-CAP allot
 : RUN ( str -- ) {: route:str :}
    GE-HB-RESET  route GE-ARG+  PROG$ GE-ARG+  GE-HB$ GE-RUN-ENV ;
 
+\ Checks the `--load` stream of the program and, unless empty, the file name.
+: RUN-STREAM ( str -- ) {: name:str :}
+   GE-HB-RESET  s" --check" GE-ARG+  s" --load" GE-ARG+  PROG$ GE-ARG+
+   name STR:LEN 0<> if name SPOT$ GE-ARG+ then
+   GE-HB$ GE-RUN-ENV ;
+
 : UNTOUCHED ( -- )
    s" x" SPOT$ FS:EXISTS?  s" y" SPOT$ FS:EXISTS? or  s" z" SPOT$ FS:EXISTS? or
    if s" a check acted outside the process" GE-FAIL then ;
@@ -214,16 +220,25 @@ create SPOT-BUF PATH-CAP allot
    s" die.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW s\" bye\" 3 die\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" die.f:3:13" 1 CHECKS
    s" nested-die.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: D2 ( -- ) s\" bye\" 3 die ;\n: D1 ( -- ) s\" D2\" evaluate-closed ;\nW D1\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" nested-die.f:5:3" 1 CHECKS ;
+   s" E-CHECK-STOPPED" s" nested-die.f:5:3" 1 CHECKS
+   \ A stop after a rejected definition gives the load's status.
+   s" stop-if.f" S\" require src/lib/fs.f\n: N ( -- bool ) s\" %/x\" s\" a\" FS:WRITE-ALL true ;\n: BAD ( -- n ) 1 2 ;\nN [if] : A ( -- n ) 1 ; [then]\n" PROGRAM
+   s" E-MISMATCH" s" stop-if.f:3:18" 70 CHECKS
+   2 RECORDS=
+   s" stop-die.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: BAD ( -- n ) 1 2 ;\nW s\" bye\" 3 die\n" PROGRAM
+   s" E-MISMATCH" s" stop-die.f:3:18" 70 CHECKS
+   2 RECORDS= ;
 
-\ Nothing a run records after a skip is the check's; what a run recorded before
-\ it went LOOSE is.
+\ Nothing a run's compiled code records after a skip is the check's; what it
+\ recorded before the skip, and what the interpreter reads inside it, is.
 : RUNS-AFTER-SKIP ( -- )
    s" fault.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nTYPED-VARIABLE V [ -- ]\n' W V !\nV @ execute\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-MISMATCH" s" fault.f:6:18" 70 CHECKS
    1 RECORDS=
+   \ T catches the rejection, which is printed as the load prints it.
    s" caught.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW\n: T ( -- n ) [: s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;] catch ;\nT drop\n" PROGRAM
-   s" " s" " 0 CHECKS
+   s" E-MISMATCH" s" caught.f:5:1" 0 CHECKS
+   1 RECORDS=
    s" ends.f" S\" require src/lib/fs.f\nrequire src/core/rejection.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW\n: E ( -- ) s\" E-X\" REJECTION:OPEN  s\" x\" REJECTION:EMIT-STR  3 REJECTION:END ;\nE\n" PROGRAM
    s" E-CHECK-STOPPED" s" ends.f:6:1" 1 CHECKS
    1 RECORDS=
@@ -231,12 +246,27 @@ create SPOT-BUF PATH-CAP allot
    s" E-MISMATCH" s" loosens.f:4:30" 70 AGREES
    s" inner.f" S\" : INNER ( -- ) ;\n: OUTER ( -- ) s\" INNER\" evaluate-closed  s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;\nOUTER\n" PROGRAM
    s" E-MISMATCH" s" inner.f:3:1" 70 AGREES
-   \ IN goes LOOSE inside the outer evaluate: R1 is the check's, R2 is not, and
-   \ BAD's, outside any run, is.
+   \ IN goes LOOSE inside the outer evaluate; R1, R2 and BAD are each read by
+   \ the interpreter, so each is the check's.
    s" inner-loose.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: IN ( -- ) s\" W\" evaluate-closed ;\ns\" : R1 ( -- n ) 1 2 ; IN : R2 ( -- n ) 1 2 ;\" evaluate\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-MISMATCH" s" inner-loose.f:4:48" 70 CHECKS
-   2 RECORDS=
-   s" /inner-loose.f:5:18" PROG$ GE-EXPECT-ERR-HAS ;
+   3 RECORDS=
+   s" /inner-loose.f:5:18" PROG$ GE-EXPECT-ERR-HAS
+   \ A source a run reads after a skip: a required file, an evaluated text, a
+   \ file the `--load` stream requires.
+   s" w.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n" WRITE
+   s" bad.f" S\" : BAD ( -- n ) 1 2 ;\n" WRITE
+   s" lib1.f" S\" require %/w.f\nW\n: BAD ( -- n ) 1 2 ;\n" WRITE
+   s" req-lib.f" S\" require %/lib1.f\n" PROGRAM
+   s" E-MISMATCH" s" lib1.f:3:18" 70 CHECKS
+   s" req-bad.f" S\" require %/w.f\nW\nrequire %/bad.f\n" PROGRAM
+   s" E-MISMATCH" s" bad.f:1:18" 70 CHECKS
+   s" eval-bad.f" S\" require %/w.f\nW\ns\" : BAD ( -- n ) 1 2 ;\" evaluate\n" PROGRAM
+   s" E-MISMATCH" s" eval-bad.f:3:26" 70 CHECKS
+   s" sk.f" S\" require %/w.f\nW\n" PROGRAM
+   s" bad.f" RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" bad.f:1:18" 70 GIVES
+   s" lib1.f" PROG-BUF GT-PATH PROG-U !
+   s" " RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" lib1.f:3:18" 70 GIVES ;
 
 public
 
