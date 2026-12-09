@@ -615,6 +615,7 @@ STRUCTURE run-key DERIVE addr
    {: plan :}
    plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 2 * {: n:n :}
    plan WORK-AL n [type] u8 VEC:NEW {: reds:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL n [type] run-key VEC:NEW {: keys:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: order:^ :}
    plan WORK-AL n 3 * [type] str VEC:NEW {: tests:^ :}
@@ -629,7 +630,7 @@ STRUCTURE run-key DERIVE addr
    0 begin dup len < while
       {: lo:n :} keys order lo KEY-RUN-END {: hi:n :}
       tests order lo hi reds MARK-RUN hi
-   repeat drop reds ;
+   repeat drop work mark ARENA:CUT reds ;
 
 \ Whether read (r, e) reads its end from a term, not a column.
 : TERM-READ? ( ^plan n n -- bool )
