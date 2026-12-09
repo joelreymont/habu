@@ -7,6 +7,7 @@ HB-TARGET-MACOS? HB-TARGET-LINUX? or
 require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/memory.f
+require src/lib/os-task.f                    \ OS-TASK:LOCK and UNLOCK, around SIGPIPE's changes
 
 package OS-FILE
 
@@ -344,27 +345,55 @@ PROCESS-SYMBOLS
 FUNCTION: SIGNAL-CALL signal ( n n -- n ) ;FUNCTION
 13 constant SIGPIPE
 1 constant SIG-IGN
-\ SIGPIPE-CHANGED's count of changes to SIGPIPE's action.
+\ The count of CHANGE-SIGPIPE's changes to SIGPIPE's action.
 SCRATCH-VARIABLE SIGPIPE-CHANGES
 \ The count a hold read before it ignored SIGPIPE, plus 1: a change after
 \ that read leaves the next hold calling again. A fork keeps both.
 SCRATCH-VARIABLE SIGPIPE-IGNORED
+\ Held by every change Habu makes to SIGPIPE's action, a hold's ignore
+\ included, so no ignore replaces an action set after its hold read the count.
+create SIGPIPE-LOCK OS-TASK:LOCK-BYTES SCRATCH-ALLOT
 
-\ Ignoring a signal walks every thread under the signal lock, so holds call
-\ only until one succeeds after the last change: 0, or the errno negated.
-: IGNORE-SIGPIPE ( -- n )
+\ q's answer, run under SIGPIPE-LOCK, or the lock's errno negated. Unlocking a
+\ default mutex the thread holds answers 0.
+: SIGPIPE-LOCKED ( [ -- n ] -- n ) {: q :}
+   SIGPIPE-LOCK BYTE-VIEW OS-TASK:LOCK {: rc:n :}
+   rc 0<> if rc negate exit then
+   q [: SIGPIPE-LOCK BYTE-VIEW OS-TASK:UNLOCK drop ;] finally ;
+
+: IGNORE-LOCKED ( -- n )
    SIGPIPE-CHANGES atomic@ 1+ {: mark:n :}
    SIGPIPE-IGNORED atomic@ mark = if 0 exit then
    SIGPIPE SIG-IGN SIGNAL-CALL -1 = if ERRNO negate exit then
    mark SIGPIPE-IGNORED atomic!  0 ;
 
-public
-\ Call once SIGPIPE's action is set, true for the default: on Linux the next
-\ hold then ignores it again, and leaves any other action alone.
-: SIGPIPE-CHANGED ( bool -- ) {: dfl:bool :}
+\ Ignoring a signal walks every thread under the signal lock, so holds call
+\ only until one succeeds after the last change, and take the lock only
+\ until then: 0, or the errno negated.
+: IGNORE-SIGPIPE ( -- n )
+   SIGPIPE-CHANGES atomic@ 1+
+   SIGPIPE-IGNORED atomic@ = if 0 exit then
+   [: IGNORE-LOCKED ;] SIGPIPE-LOCKED ;
+
+\ On Linux the next hold ignores a default SIGPIPE again, and leaves any
+\ other action alone.
+: RECORD-CHANGE ( bool -- ) {: dfl:bool :}
    1 SIGPIPE-CHANGES atomic-add 1+ {: count:n :}
    dfl if exit then
    count 1+ SIGPIPE-IGNORED atomic! ;
+
+public
+\ Runs q, which sets SIGPIPE's action, under the lock every hold's ignore
+\ takes, and records the change, the flag true for the default: q's answer, or
+\ the lock's errno negated.
+: CHANGE-SIGPIPE ( [ -- n ] bool -- n ) {: q dfl:bool :}
+   [: q execute  dfl RECORD-CHANGE ;] SIGPIPE-LOCKED ;
+
+\ Runs the fork with SIGPIPE-LOCK held, so no child copies an action whose
+\ change is not yet counted; parent and child each unlock their own copy: the
+\ fork's answer, or the lock's errno negated.
+: ACROSS-FORK ( [ -- n ] -- n )
+   SIGPIPE-LOCKED ;
 
 \ Sets or clears macOS's no-SIGPIPE flag: 0. Linux has none and ignores SIGPIPE
 \ for the whole process unless it has an action other than the default.

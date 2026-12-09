@@ -3,7 +3,8 @@
 \ part way through (a lock it held, a setup it had begun) would wait for ever in
 \ the child. RAW runs every reset in the child alone, before it returns there:
 \ a reset frees for the child, never under the parent's holder, in stores and
-\ async-signal-safe calls that never throw, block or take a lock. It resets only
+\ async-signal-safe calls that never throw or block; it takes no lock but one
+\ RAW holds across the fork, which the child has freed by then. It resets only
 \ state a task may be stopped half way through: a lock whose holder leaves its
 \ table whole at every instruction, a setup the child can start over.
 \ STORAGE CLASS. PROCESS-WIDE: one list of entries, each in the data of the file

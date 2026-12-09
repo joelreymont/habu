@@ -187,9 +187,13 @@ create SA-OLD SA-BUF-BYTES allot   \ sigaction fills this; its prior content is 
 : SA-FLAGS! ( n -- )
    SA-ACT SA-FLAGS-OFF + cell-view ! ;
 
+: SET-ACTION ( n -- n )
+   SA-ACT NULLABLE:SOME SA-OLD SIGACTION-CALL ;
+
 : SIGACTION ( n -- n ) {: sig :}
-   sig SA-ACT NULLABLE:SOME SA-OLD SIGACTION-CALL
-   sig SIGPIPE = if SA-ACT cell-view @ SIG-DFL = OS-FILE:SIGPIPE-CHANGED then ;
+   sig SIGPIPE <> if sig SET-ACTION exit then
+   [: SIGPIPE SET-ACTION ;]
+   SA-ACT cell-view @ SIG-DFL = OS-FILE:CHANGE-SIGPIPE ;
 
 \ SIG-DFL or SIG-IGN: an action the kernel takes itself, so no flags.
 : ACTION! ( n -- )
@@ -225,11 +229,11 @@ public
    sig SIGACTION 0 <> if -1 exit then
    sig UNBLOCK-SIGNAL ;
 
-\ sigaction of the signal to SIG_IGN: 0 or -1.
+\ sigaction of the signal to SIG_IGN: 0, else -1 or a negated errno.
 : IGNORE-SIGNAL ( n -- n )
    SIG-IGN ACTION! SIGACTION ;
 
-\ sigaction of the signal to SIG_DFL: 0 or -1.
+\ sigaction of the signal to SIG_DFL: 0, else -1 or a negated errno.
 : DEFAULT-SIGNAL ( n -- n )
    SIG-DFL ACTION! SIGACTION ;
 

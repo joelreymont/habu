@@ -4,8 +4,9 @@
 \ every target. The backend is os-file/windows.f on Windows and
 \ os-file/posix.f elsewhere; it is included, not required, so a file that
 \ requires this one may call its words.
-\ STORAGE CLASS. PROCESS-WIDE: the backend's FUNCTION: declarations; CALLER-OWNED:
-\ every buffer and descriptor a word takes or answers.
+\ STORAGE CLASS. PROCESS-WIDE: the backend's FUNCTION: declarations and, off
+\ Windows, SIGPIPE's change count, its ignore mark and the lock that orders its
+\ changes; CALLER-OWNED: every buffer and descriptor a word takes or answers.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or HB-TARGET-WINDOWS? or ?TARGET
 HB-TARGET-WINDOWS? [if] include src/lib/os-file/windows.f [then]

@@ -1068,12 +1068,59 @@ HB-TARGET-LINUX? [if]
    PT-R @ close
    PT-W @ close
    SIGNAL:RELEASE drop ;
+
+TASK:MIN-STACK TASK:TASK PT-PIPE-HOLDER
+variable PT-ROUND-GO
+variable PT-ROUND-DONE
+variable PT-LOST
+variable PT-SPIN
+1000 constant PT-ROUNDS
+
+: PT-SPIN-FOR ( n -- ) 0 ?do 1 PT-SPIN +! loop ;
+
+\ Round k's hold, once the main task has set SIGPIPE back to its default.
+: PT-HOLD-ROUND ( n -- ) {: k:n :}
+   begin PT-ROUND-GO atomic@ k = until
+   PT-W @ FD:FD-NOSIGPIPE!
+   k PT-ROUND-DONE atomic! ;
+
+: PT-HOLD-ROUNDS ( -- )
+   PT-ROUNDS 0 ?do i 1+ PT-HOLD-ROUND loop
+   0 TASK:RETURN ;
+
+\ SIGPIPE back at its default, the holder's hold races SIGNAL:CATCH 13; once
+\ both are done the handler must still be SIGPIPE's action.
+: PT-CATCH-ROUND ( n -- ) {: k:n :}
+   13 OS-PROCESS:DEFAULT-SIGNAL drop
+   k PT-ROUND-GO atomic!
+   k 63 and PT-SPIN-FOR
+   13 SIGNAL:CATCH
+   begin PT-ROUND-DONE atomic@ k = until
+   13 OS-PROCESS:SIGNAL-IGNORED? 0<> if 1 PT-LOST +! then ;
+
+\ A hold on another task never replaces a handler set while it ran.
+: TEST-HOLD-RACE-KEEPS-SIGPIPE-CATCH ( -- )
+   SIGNAL:INIT
+   FD:PIPE-PAIR PT-W ! PT-R !
+   0 PT-ROUND-GO ! 0 PT-ROUND-DONE ! 0 PT-LOST !
+   ['] PT-HOLD-ROUNDS PT-PIPE-HOLDER TASK:ACTIVATE
+   PT-ROUNDS 0 ?do i 1+ PT-CATCH-ROUND loop
+   PT-PIPE-HOLDER TASK:JOIN MATCH result
+      ok OF drop ENDOF
+      err OF throw ENDOF
+   ;MATCH
+   s" hold: no racing hold ignores a caught SIGPIPE" T-LABEL
+   PT-LOST @ 0 T=
+   PT-R @ close
+   PT-W @ close
+   SIGNAL:RELEASE drop ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 \ On macOS FD:FD-NOSIGPIPE! flags the descriptor, leaving SIGPIPE's action alone.
 : TEST-SPAWN-SIGPIPE-DEFAULT ( -- ) ;
 : TEST-WRITE-CLOSED-PIPE-AFTER-DEFAULT ( -- ) ;
 : TEST-HOLD-KEEPS-SIGPIPE-CATCH ( -- ) ;
+: TEST-HOLD-RACE-KEEPS-SIGPIPE-CATCH ( -- ) ;
 [then]
 
 : TEST-RUN-STDOUT-CAPACITY ( -- )
@@ -1227,6 +1274,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-WRITE-CLOSED-PIPE-NOSIGPIPE
    TEST-WRITE-CLOSED-PIPE-AFTER-DEFAULT
    TEST-HOLD-KEEPS-SIGPIPE-CATCH
+   TEST-HOLD-RACE-KEEPS-SIGPIPE-CATCH
    TEST-PROC-NONBLOCK-ARMED
    TEST-PROC-STDIN-BACKPRESSURE
    TEST-POLL-TIMEOUT

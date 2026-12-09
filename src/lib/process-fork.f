@@ -10,6 +10,7 @@ require src/core/dynamic-storage.f
 require src/habu/address-cells.f
 require src/habu/profiler.f                 \ PROFILER:CHILD-RESET, registered below, and ACROSS-FORK
 require src/lib/process.f
+require src/lib/os-file.f                    \ OS-FILE:ACROSS-FORK, held around the fork
 require src/lib/fd-lock.f                    \ FD-LOCK:WITH, held around the fork
 require src/lib/fs-mutate.f                  \ FS:CLEANUP-RESET, registered below
 require src/lib/at-exit.f                    \ AT-EXIT:CHILD-RESET, registered below
@@ -37,10 +38,11 @@ REGISTER-RESETS
 : FORK-REGISTRIES-HELD ( -- n )
    [: [: fork ;] DYNAMIC-STORAGE:ACROSS-FORK ;] ADDRESS-CELLS:ACROSS-FORK ;
 
-\ FD-LOCK, then the profiler's lock, the address-cell registry's and the
-\ remap lock: a holder of one takes only locks after it.
+\ FD-LOCK, then the SIGPIPE lock, the profiler's lock, the address-cell
+\ registry's and the remap lock: a holder of one takes only locks after it.
 : FORK-HELD ( -- n )
-   [: [: FORK-REGISTRIES-HELD ;] PROFILER:ACROSS-FORK ;] FD-LOCK:WITH ;
+   [: [: [: FORK-REGISTRIES-HELD ;] PROFILER:ACROSS-FORK ;]
+      OS-FILE:ACROSS-FORK ;] FD-LOCK:WITH ;
 
 \ glibc's sigset_t is 128 bytes and macOS's 4: the larger holds either.
 128 constant SIGSET-BYTES
