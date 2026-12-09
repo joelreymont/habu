@@ -4,9 +4,9 @@
 \ and this server, and whose exp and nbf hold (RFC 7515, 7517, 7519). The host
 \ states the issuer with ISSUER! before HTTP:START, guards a route with
 \ `req res BEARER:ADMIT? if ... then`, reads the caller's claims with CLAIM$,
-\ CLAIM-HOLDS? and EXPIRES and its token with TOKEN$. CALLER? guards a route
-\ for a person whose token holds the stated scope or an app APP! lists;
-\ PERSON? and CALLER-KEY say which it is.
+\ CLAIM-HOLDS?, CLAIM-EACH and EXPIRES and its token with TOKEN$. CALLER?
+\ guards a route for a person whose token holds the stated scope or an app
+\ APP! lists; PERSON? and CALLER-KEY say which it is.
 \ METADATA! names this server's protected-resource metadata
 \ (RFC 9728 5.1) and the scope its tokens need (RFC 6750 3) in each 401
 \ challenge, and RESOURCE-METADATA answers that metadata's GET (RFC 9728 3),
@@ -1115,6 +1115,32 @@ public
    {: name:str w:str :}
    ANSWERING? 0= if false exit then
    name w HELD? ;
+
+private
+
+: EACH-STRING ( JSON:value [ str -- ] -- )
+   {: v body :}
+   v JSON:STRING? if v body JSON:WITH-STRING then ;
+
+: EACH-ELEMENT ( JSON:value [ str -- ] -- )
+   {: v body :}
+   v JSON:ARRAY? 0= if exit then
+   v [: body EACH-STRING ;] JSON:EACH ;
+
+public
+
+\ Runs the quotation on each string element of an array claim of the
+\ admitted request this task answers, decoded, in the claim's order, as
+\ Entra's roles; skips an element that is no string, and runs it on none
+\ outside one, or for a claim that is absent or not an array. Each element
+\ is borrowed for its call only.
+: CLAIM-EACH ( str [ str -- ] -- )
+   {: name:str body :}
+   ANSWERING? 0= if exit then
+   CLAIMS@ name JSON:FIND MATCH option
+      none OF ENDOF
+      some OF body EACH-ELEMENT ENDOF
+   ;MATCH ;
 
 private
 

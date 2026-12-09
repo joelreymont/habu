@@ -9,6 +9,8 @@
 \ alg none, crit and HS256, repeated member
 \ names, aud, iss, exp and nbf, claim strings, CLAIM-HOLDS? on string, scope,
 \ number and absent claims and an array holding nested values and an escape,
+\ CLAIM-EACH on an array claim, one holding a number, a string claim, an
+\ absent claim and outside a request,
 \ CLAIM$ after the admitted request, CLAIM$ and CLAIM-HOLDS? in a task it
 \ spawns, TOKEN$ in an admitted and a rejected request and outside one,
 \ SESSION-OUTCOME answering INVALID and TOKEN$ false for a token past
@@ -90,6 +92,7 @@ $1000 constant CAP
 TYPED-VARIABLE BODY ^VEC:vector<u8>
 TYPED-VARIABLE HEADS ^VEC:vector<u8>
 TYPED-VARIABLE KEY-OUT ^VEC:vector<u8> \ what CALLER-ROUTE answers
+TYPED-VARIABLE EACH-OUT ^VEC:vector<u8> \ what EACH-ROUTE answers
 10 SPAN-BUFFER: HELD
 
 $1000 constant TOKEN-CAP
@@ -151,6 +154,7 @@ TASK:MIN-STACK TASK:TASK WAITER
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW BODY !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW HEADS !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW KEY-OUT !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW EACH-OUT !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ASKED-BODY !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW WAITED-BODY ! ;
 
@@ -285,6 +289,23 @@ TASK:MIN-STACK TASK:TASK CLAIMER
    s" scp" s" a b" 8 HELD!
    azp found APP-1? 9 FLAG!
    answer HELD SPAN:$ HTTP:BODY! ;
+
+\ Appends the element and a bar to EACH-OUT.
+: EACH+ ( str -- )
+   EACH-OUT @ {: out:^ :}
+   out VEC:APPEND s" |" out VEC:APPEND ;
+
+\ The claim's string elements, each with a bar after it, then a semicolon.
+: EACHED ( str -- )
+   [: EACH+ ;] BEARER:CLAIM-EACH
+   s" ;" EACH-OUT @ VEC:APPEND ;
+
+: EACH-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   asked answer BEARER:ADMIT? 0= if exit then
+   EACH-OUT @ 0 VEC:RESIZE
+   s" roles" EACHED s" azp" EACHED s" none" EACHED
+   answer EACH-OUT @ VEC:BYTES HTTP:BODY! ;
 
 : CLAIM-FLAG ( -- )
    s" azp" BEARER:CLAIM$ nip
@@ -701,6 +722,23 @@ $A constant LF
    S\" ,\"azp\":\"app-1\",\"roles\":[{\"r\":\"Areas.Write\"},[\"Areas.Write\"],\"Areas\\u002eRead\"],\"tid\":7,\"scp\":\"a b c\"}"
    CLAIMS MINT s" /roles" OPEN BEARING FINISH s" tftffttfft" ANSWERED ;
 
+: ROLES ( str -- str )
+   {: roles:str :}
+   SB-RESET ISS-AUD SB-APPEND LATER FMT:SB-INT
+   S\" ,\"azp\":\"app-1\",\"roles\":" SB-APPEND
+   roles SB-APPEND S\" }" SB-APPEND SB$ ;
+
+: EACHES ( -- )
+   s" CLAIM-EACH runs on each element of an array claim in order" T-LABEL
+   KID-A S\" [\"a\",\"b c\",\"d\"]" ROLES MINT
+   s" /each" OPEN BEARING FINISH s" a|b c|d|;;;" ANSWERED
+   s" CLAIM-EACH skips an element that is no string" T-LABEL
+   KID-A S\" [\"a\",1,\"b\"]" ROLES MINT
+   s" /each" OPEN BEARING FINISH s" a|b|;;;" ANSWERED
+   s" CLAIM-EACH outside a request runs nothing" T-LABEL
+   EACH-OUT @ 0 VEC:RESIZE
+   s" roles" EACHED EACH-OUT @ VEC:BYTES s" ;" T$= ;
+
 \ The unguarded route on the admitted request's kept-alive connection, which
 \ the same connection task serves.
 : STALE-CLAIM ( -- )
@@ -1016,6 +1054,7 @@ $A constant LF
    s" GET" s" /expiry" [: EXPIRY-ROUTE ;] HTTP:ROUTE
    s" GET" s" /spawn" [: SPAWN-ROUTE ;] HTTP:ROUTE
    s" GET" s" /roles" [: ROLES-ROUTE ;] HTTP:ROUTE
+   s" GET" s" /each" [: EACH-ROUTE ;] HTTP:ROUTE
    s" GET" s" /keys" [: KEYS-ROUTE ;] HTTP:ROUTE
    s" GET" s" /.well-known/oauth-protected-resource" [: BEARER:RESOURCE-METADATA ;] HTTP:ROUTE
    s" GET" s" /.well-known/oauth-protected-resource/mcp" [: BEARER:RESOURCE-METADATA ;]
@@ -1058,7 +1097,7 @@ $A constant LF
    APP-CASES
    PORT @ SERVE-ON
    UNAVAILABLE ADMITTED UNKNOWN-KID ROTATED NO-TOKEN MALFORMED SIGNATURES AUDIENCES
-   TIMES STRINGS HOLDINGS STALE-CLAIM SPAWNED-CLAIM PRESENTED-TOKEN
+   TIMES STRINGS HOLDINGS EACHES STALE-CLAIM SPAWNED-CLAIM PRESENTED-TOKEN
    OVERLONG-SESSION
    EXPIRY
    WINDOW
