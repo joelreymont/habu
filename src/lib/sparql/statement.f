@@ -34,6 +34,7 @@
 \ caller passes.
 
 require src/lib/allocator.f
+require src/lib/vector.f
 
 package SPARQL
 private
@@ -45,7 +46,7 @@ ENUM cte-as plain materialized inlined ;ENUM
 \ open, or less.
 ENUM lifetime lasting framed scratch ;ENUM
 
-MUTUAL piece cte late-join need rel tail texts
+MUTUAL piece cte late-join need rel tail pair-hold texts
 STRUCTURE piece DERIVE addr
    FIELD text str
    FIELD rel nullable<rel>
@@ -86,7 +87,14 @@ STRUCTURE tail DERIVE addr
    FIELD digest n
    FIELD selects bool
 ;STRUCTURE
-\ A texts' chunk is size bytes from base, used of them written.
+\ A pair holds rel rel's value to the list of FILTER conjunct `conjunct`, so
+\ it states that conjunct.
+STRUCTURE pair-hold DERIVE addr
+   FIELD rel ^rel
+   FIELD conjunct n
+;STRUCTURE
+\ A texts' chunk is size bytes from base, used of them written; its pair
+\ holds end with its rels.
 STRUCTURE texts DERIVE addr
    FIELD al ^ALLOC:allocator  \ the chunks and every record of the statement
    FIELD base nullable<u8>  \ none until the first chunk
@@ -96,6 +104,8 @@ STRUCTURE texts DERIVE addr
    FIELD last nullable<rel>
    FIELD lifetime lifetime
    FIELD least n  \ the least bytes of its next chunk
+   \ The pair holds of its rels, made by al, none until the first.
+   FIELD holds nullable<VEC:vector<pair-hold>>
 ;STRUCTURE
 ;MUTUAL
 
@@ -115,7 +125,8 @@ STRUCTURE ctes DERIVE addr
    al [type] texts ALLOC:NEW {: ts:^ :}
    al ts TEXTS-AL ! NULLABLE:NONE ts TEXTS-BASE ! 0 ts TEXTS-USED !
    0 ts TEXTS-SIZE ! NULLABLE:NONE ts TEXTS-LAST !
-   LIFETIME-LASTING ts TEXTS-LIFETIME ! CHUNK-BYTES ts TEXTS-LEAST ! ts ;
+   LIFETIME-LASTING ts TEXTS-LIFETIME ! CHUNK-BYTES ts TEXTS-LEAST !
+   NULLABLE:NONE ts TEXTS-HOLDS ! ts ;
 
 \ Scratch texts with no chunk yet, whose first chunk is at least 256
 \ bytes.

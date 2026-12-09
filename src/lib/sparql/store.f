@@ -142,8 +142,9 @@
 \ name: in a row of `from`, f(k, c), c the entry's column, is an element
 \ of f(K, v) exactly where column k is one of K and c holds v, K an array
 \ of the type of a key set on k and v a native value of the entry's
-\ shape; any read of the row may give the IRI whose keys are K. A host
-\ declares `pair` only where an index and statistics on f(k, c) exist.
+\ shape; any read of the row may give the IRI whose keys are K, and several
+\ values v join their f(K, v) with `||`. A host declares `pair` only where
+\ an index and statistics on f(k, c) exist.
 \ Optionally `ordered`, an array of SQL function names: each f holds where
 \ f(x) <= f(v) is true wherever x <= v is, and f(x) >= f(v) wherever x >= v
 \ is, x a value of a column whose `digest` is f and v a value a statement

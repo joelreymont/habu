@@ -1415,7 +1415,7 @@ STRUCTURE fence DERIVE addr
 \ r keeps each row fence g keeps past the rows r kept; answers the fence's
 \ record of g's aliases from the lowest kept on, its list after own columns,
 \ none where g keeps none. The `lookup` joins on those rows are out of r's
-\ scope: r joins its own.
+\ scope: r joins its own. Their pairs, made in AL, outlive g's region.
 : KEEP-FENCE-ROWS
    ( ^plan ^relation ^relation n -- nullable<kept-fence> )
    {: plan g:^ r:^ own:n :}
@@ -1436,6 +1436,8 @@ STRUCTURE fence DERIVE addr
       x SUBJECT-ROW-ALIAS @ dup y SUBJECT-ROW-ALIAS ! ALIAS-NUMBER min
       x SUBJECT-ROW-MAYBE @ y SUBJECT-ROW-MAYBE !
       NULLABLE:NONE y SUBJECT-ROW-KEYS !
+      x SUBJECT-ROW-PAIRS @ y SUBJECT-ROW-PAIRS !
+      x SUBJECT-ROW-OUTER @ y SUBJECT-ROW-OUTER !
    loop {: low:n :}
    plan PLAN-STATEMENT @ {: ts:^ :}
    ts TEXTS-AL @ {: al:^ :}

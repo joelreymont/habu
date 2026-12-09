@@ -31,7 +31,10 @@
 \ A constant object at a column whose `pair` is on column k and a constant IRI
 \ at a slot keyed on k are one pair match, `call(k, col) = ANY(call(keys,
 \ in(term)))`, in place of the key match and the object's test, so PostgreSQL
-\ estimates them from the pair's statistics, not as independent clauses. The
+\ estimates them from the pair's statistics, not as independent clauses. A
+\ variable object its group's FILTER `=` or IN list limits pairs the same
+\ way, the arrays of the members the column takes joined by `||`, `false`
+\ for none, in place of the key match and that FILTER conjunct. The
 \ IRI is the object's triple's predicate, else the first such part of any
 \ reader of the row: a reified fact's rdf:predicate pairs its rdf:object.
 \ A subject's row of a source
@@ -360,29 +363,40 @@ private
    plan sl alias where +GUARD
    plan node sl alias v +CONSTANT {: col:^ :} plan where v col +HELD ;
 
-\ Appends the pair match of the IRI pred's keys under key k and the object
-\ constant at slot sl, its guard aside.
+\ Appends the pair match of the IRI pred's keys under key k and the members
+\ of the list slot sl takes, `call(k, col) = ANY(call(keys, v1) || ...)`,
+\ its guard aside; `false` for none.
 : +PAIR-MATCH ( ^plan n n ^key ^slot ^pair str ^rel -- )
-   {: plan pred:n obj:n k:^ sl:^ r:^ alias:str v:^ :}
+   {: plan pred:n list:n k:^ sl:^ r:^ alias:str v:^ :}
    sl SLOT-KIND drop {: shape:n :}
+   plan shape SHAPE@ SHAPE-IN @ {: in:str :}
    r PAIR-CALL @ {: f:str :}
+   plan NEW-SQL {: ins:^ :}
+   list begin dup 0<> while
+      {: each:n :}
+      plan TREE each NODE-A@ {: c:n :}
+      plan c sl TERM-FITS? if
+         ins s"  || " +SEP ins f +OPEN-CALL
+         plan pred k ins +KEY-ARRAY ins s" , " +SQL
+         plan ins shape plan c NODE-KNOWN +TYPED? 0= if
+            plan ins in c +CALL-TERM
+         then ins s" )" +SQL
+      then plan TREE each NODE-B@
+   repeat drop
+   ins EMPTY? if v s" false" +SQL exit then
    v f +OPEN-CALL plan v k alias +KEY-COL
    v s" , " +SQL plan v sl alias NULL-PTR +UNGUARDED-SQL
-   v s" ) = ANY(" +SQL v f +OPEN-CALL
-   plan pred k v +KEY-ARRAY v s" , " +SQL
-   plan v shape plan obj NODE-KNOWN +TYPED? 0= if
-      plan v plan shape SHAPE@ SHAPE-IN @ obj +CALL-TERM
-   then v s" ))" +SQL ;
+   v s" ) = ANY(" +SQL v ins +REL v s" )" +SQL ;
 
-\ Adds to where the pair match of IRI pred, keyed by k, and object obj at
+\ Adds to where the pair match of IRI pred, keyed by k, and the list at
 \ slot sl, which drops a NULL of both columns.
 : +PAIR-AT ( ^plan n n ^key ^slot str ^clause -- )
-   {: plan pred:n obj:n k:^ sl:^ alias:str where:^ :}
+   {: plan pred:n list:n k:^ sl:^ alias:str where:^ :}
    plan NEW-SQL {: v:^ :} plan NEW-SQL {: x:^ :}
    plan x k alias +KEY-COL
    sl SLOT-PAIR @ MATCH nullable
       none OF ENDOF
-      some OF {: r:^ :} plan pred obj k sl r alias v +PAIR-MATCH ENDOF
+      some OF {: r:^ :} plan pred list k sl r alias v +PAIR-MATCH ENDOF
    ;MATCH
    plan where v x NULLABLE:SOME plan sl alias NULL-PTR SLOT-SQL NULLABLE:SOME
    +STRICT ;
@@ -621,6 +635,90 @@ STRUCTURE reader DERIVE addr
    {: rd:^ first:n :}
    0 3 first do rd i READER-CLASS PART-VAR = if 1+ then loop ;
 
+: CONSTANT? ( ^syntax n -- bool )
+   NODE-K dup N-IRI = swap N-LITERAL = or ;
+
+\ Whether the node is a constant that `=` finds equal to no other term.
+: UNTYPED? ( ^plan n -- bool )
+   {: plan node:n :}
+   plan TREE {: state :}
+   state node CONSTANT? 0= if false exit then
+   state node NODE-K N-IRI = if true exit then
+   state node NODE-B@ 0<> if true exit then
+   state node PLAIN? ;
+
+\ Whether the list of expressions is not empty and each is UNTYPED?.
+: ALL-UNTYPED? ( ^plan n -- bool )
+   {: plan list:n :}
+   list 0= if false exit then
+   list begin dup 0<> while
+      {: each:n :}
+      plan plan TREE each NODE-A@ UNTYPED? 0= if false exit then
+      plan TREE each NODE-B@
+   repeat drop true ;
+
+\ Whether node a is the variable v, or an IF whose test asks about v and
+\ chooses, where v has shape k, an argument that SETTLES-TO? v.
+: SETTLES-TO? ( ^plan n n n -- bool )
+   {: plan a:n v:n k:n :} plan TREE {: state :}
+   state a v ONE-NAME? if true exit then
+   state a NODE-K N-CALL <> if false exit then
+   state a OP-IF OP? 0= if false exit then
+   state a 0 ARGUMENT@ {: t:n :}
+   plan t TEST-CALL {: call:n :}
+   call 0= if false exit then
+   state state call 0 ARGUMENT@ v ONE-NAME? 0= if false exit then
+   plan t k SHAPE-TEST$ ANSWER-CHOICE {: c:n :}
+   c 0= if false exit then
+   plan state a c ARGUMENT@ v k RECURSE ;
+
+\ The plan's one-member list of constant c, made at the first ask.
+: EQ-LIST ( ^plan n -- n )
+   {: plan c:n :}
+   plan TREE {: state :}
+   plan PLAN-EQ-LISTS @ {: ls:^ :}
+   ls VEC:COUNT 0 ?do
+      ls i VEC:AT @ {: l:n :}
+      state l NODE-A@ c = if l unloop exit then
+   loop
+   state c 0 CONS {: l:n :} l ls VEC:PUSH ! l ;
+
+\ The list a conjunct of e through `&&` holds SETTLES-TO? v of shape k in, and
+\ that conjunct, 0 0 for none: ALL-UNTYPED? IN's, or an `=`'s UNTYPED? EQ-LIST.
+: CONJUNCT-IN ( ^plan n n n -- n n )
+   {: plan e:n v:n k:n :}
+   plan TREE {: state :}
+   state e OP-AND OP? if
+      plan state e NODE-A@ v k RECURSE
+      over 0<> if exit then 2drop
+      plan state e NODE-B@ v k RECURSE exit
+   then
+   state e OP-IN OP? if
+      plan state e NODE-A@ v k SETTLES-TO? 0= if 0 0 exit then
+      state e NODE-B@ {: list:n :}
+      plan list ALL-UNTYPED? if list e else 0 0 then exit
+   then
+   state e OP-EQ OP? 0= if 0 0 exit then
+   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+   plan a v k SETTLES-TO? if plan b UNTYPED? if plan b EQ-LIST e exit then then
+   plan b v k SETTLES-TO? if plan a UNTYPED? if plan a EQ-LIST e exit then then
+   0 0 ;
+
+\ The list and conjunct of CONJUNCT-IN in a FILTER of the folding group, 0 0
+\ for none.
+: GROUP-IN ( ^plan n n -- n n )
+   {: plan v:n k:n :}
+   plan TREE {: state :}
+   plan PLAN-COLLECTED @ MATCH nullable none OF 0 0 exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      state f NODE-K N-FILTER = if
+         plan state f NODE-A@ v k CONJUNCT-IN
+         over 0<> if unloop exit then 2drop
+      then
+   loop 0 0 ;
+
 \ The key of the reader's part k where it is a constant IRI at one slot
 \ keyed on the column slot sl has its `pair` on, else none.
 : PAIR-KEY ( ^plan ^reader n ^slot -- nullable<key> )
@@ -631,19 +729,44 @@ STRUCTURE reader DERIVE addr
    ks sl PAIRED-ON? 0= if NULLABLE:NONE exit then
    ks SLOT-KEY @ ;
 
-\ The slot of the reader's constant object where it is one slot with a
-\ `pair`, else none.
+\ The list the reader's object at one slot is held to and its FILTER
+\ conjunct: a constant's EQ-LIST and 0, a variable's GROUP-IN, else 0 0.
+: VALUE-LIST ( ^plan ^reader -- n n )
+   {: plan rd:^ :}
+   rd 2 READER-PART {: o:n :}
+   rd 2 READER-CLASS PART-VAR <> if plan o EQ-LIST 0 exit then
+   plan o plan rd READER-RECS @ 0 VEC:AT @ 2 RECORD-SLOT SLOT-KIND drop
+   GROUP-IN ;
+
+\ The slot of the reader's object where it is one slot with a `pair`, the
+\ object a constant or a variable with a VALUE-LIST, else none.
 : PAIR-VALUE ( ^plan ^reader -- nullable<slot> )
    {: plan rd:^ :}
-   rd 2 READER-CLASS PART-VAR = if NULLABLE:NONE exit then
    plan rd 2 SLOTS-AT VEC:COUNT 1 <> if NULLABLE:NONE exit then
    plan rd READER-RECS @ 0 VEC:AT @ 2 RECORD-SLOT {: sl:^ :}
-   sl SLOT-PAIR @ NULLABLE:SOME? if sl NULLABLE:SOME else NULLABLE:NONE then ;
+   sl SLOT-PAIR @ NULLABLE:SOME? 0= if NULLABLE:NONE exit then
+   rd 2 READER-CLASS PART-VAR = if
+      plan rd VALUE-LIST drop 0= if NULLABLE:NONE exit then
+   then sl NULLABLE:SOME ;
+
+\ Whether a variable part of the reader is bound in an outer layer.
+: CORRELATED? ( ^plan ^reader -- bool )
+   {: plan rd:^ :}
+   3 0 do
+      rd i READER-CLASS PART-VAR = if
+         plan plan PLAN-OUTER @ plan rd i READER-PART VAR BOUND-IN
+         NULLABLE:SOME? if true unloop exit then
+      then
+   loop false ;
 
 \ The key of the reader's predicate where it pairs the reader's object,
-\ else none.
+\ else none; a read once per outer row, its row's or its own, pairs none.
 : SELF-KEY ( ^plan ^reader -- nullable<key> )
    {: plan rd:^ :}
+   rd READER-ROW @ MATCH nullable
+      none OF plan rd CORRELATED? ENDOF
+      some OF SUBJECT-ROW-OUTER @ ENDOF
+   ;MATCH if NULLABLE:NONE exit then
    plan rd PAIR-VALUE MATCH nullable
       none OF NULLABLE:NONE ENDOF
       some OF {: sl:^ :} plan rd 1 sl PAIR-KEY ENDOF
@@ -657,15 +780,17 @@ STRUCTURE reader DERIVE addr
    ;MATCH ;
 
 \ Fills pr with part k of reader kr, keyed by key, paired with reader v's
-\ object.
-: PAIR! ( ^reader n ^key ^reader ^row-pair -- )
-   {: kr:^ k:n key:^ v:^ pr:^ :}
+\ object's VALUE-LIST and its conjunct.
+: PAIR! ( ^plan ^reader n ^key ^reader ^row-pair -- )
+   {: plan kr:^ k:n key:^ v:^ pr:^ :}
    kr READER-TRIPLE @ pr ROW-PAIR-KEY-TRIPLE !  k pr ROW-PAIR-KEY-PART !
    kr k READER-PART pr ROW-PAIR-IRI !  key pr ROW-PAIR-KEY !
-   v READER-TRIPLE @ pr ROW-PAIR-VALUE-TRIPLE ! ;
+   v READER-TRIPLE @ pr ROW-PAIR-VALUE-TRIPLE !
+   plan v VALUE-LIST pr ROW-PAIR-CONJUNCT ! pr ROW-PAIR-LIST ! ;
 
 \ The pair that holds the reader's object: its row's record, else, where
-\ the row records none for it, its own predicate's, in the work arena.
+\ the row records none for it, its own predicate's, in the work arena;
+\ none for a read once per outer row.
 : PAIR-OF ( ^plan ^reader -- nullable<row-pair> )
    {: plan rd:^ :}
    rd ROW-PAIRS MATCH nullable
@@ -683,14 +808,15 @@ STRUCTURE reader DERIVE addr
       none OF NULLABLE:NONE ENDOF
       some OF {: k:^ :}
          plan WORK-AL [type] row-pair ALLOC:NEW {: pr:^ :}
-         rd 1 k rd pr PAIR! pr NULLABLE:SOME
+         plan rd 1 k rd pr PAIR! pr NULLABLE:SOME
       ENDOF
    ;MATCH ;
 
 \ Whether the reader's part k is a side of a pair PAIR-OF finds for a reader
-\ of its row, whose value side writes it.
+\ of its row, whose value side writes it; a variable object still binds.
 : PAIRED-PART? ( ^plan ^reader n -- bool )
    {: plan rd:^ k:n :}
+   k 2 = rd 2 READER-CLASS PART-VAR = and if false exit then
    rd READER-TRIPLE @ {: t:n :}
    rd ROW-PAIRS MATCH nullable
       none OF ENDOF
@@ -706,15 +832,28 @@ STRUCTURE reader DERIVE addr
    k 0= if false exit then
    plan rd SELF-KEY NULLABLE:SOME? ;
 
-\ Adds to where the pair pr of the reader's object, as one condition.
-: +PAIRED ( ^plan ^row-pair ^reader str nullable<clause> -- )
-   {: plan pr:^ rd:^ alias:str w:nullable<clause> :}
+\ Adds to where the pair pr of the reader's object, as one condition; the
+\ sql of a variable object's occurrence, last of occs, holds pr's conjunct.
+: +PAIRED ( ^plan ^row-pair ^reader str ^VEC:vector<binding>
+      nullable<clause> -- )
+   {: plan pr:^ rd:^ alias:str occs:^ w:nullable<clause> :}
    w MATCH nullable
       none OF exit ENDOF
       some OF ENDOF
    ;MATCH {: where:^ :}
-   plan pr ROW-PAIR-IRI @ rd 2 READER-PART pr ROW-PAIR-KEY @
-   plan rd READER-RECS @ 0 VEC:AT @ 2 RECORD-SLOT alias where +PAIR-AT ;
+   plan pr ROW-PAIR-IRI @ pr ROW-PAIR-LIST @ pr ROW-PAIR-KEY @
+   plan rd READER-RECS @ 0 VEC:AT @ 2 RECORD-SLOT alias where +PAIR-AT
+   pr ROW-PAIR-CONJUNCT @ {: e:n :}
+   e 0= if exit then
+   occs LAST BINDING-SQL @ {: sql:^ :} sql REL-TEXTS @ {: ts:^ :}
+   ts TEXTS-HOLDS @ MATCH nullable
+      none OF
+         ts TEXTS-AL @ 0 [type] pair-hold VEC:NEW
+         dup NULLABLE:SOME ts TEXTS-HOLDS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH VEC:PUSH {: h:^ :}
+   sql h PAIR-HOLD-REL ! e h PAIR-HOLD-CONJUNCT ! ;
 
 \ The triple's part k for the records under the alias: one slot where
 \ they read one column or term there, else their several columns.
@@ -776,7 +915,7 @@ STRUCTURE reader DERIVE addr
    loop
    plan rd PAIR-OF MATCH nullable
       none OF ENDOF
-      some OF {: pr:^ :} plan pr rd alias where +PAIRED ENDOF
+      some OF {: pr:^ :} plan pr rd alias occs where +PAIRED ENDOF
    ;MATCH plan rd alias where +TYPE-MATCHES ;
 
 \ r's FROM, joined for one more item; the item is r's table where it is the
@@ -900,28 +1039,6 @@ STRUCTURE reader DERIVE addr
    {: state e:n :}
    state e NODE-OP@ OP-IN OP-NOT-IN BETWEEN? ;
 
-: CONSTANT? ( ^syntax n -- bool )
-   NODE-K dup N-IRI = swap N-LITERAL = or ;
-
-\ Whether the node is a constant that `=` finds equal to no other term.
-: UNTYPED? ( ^plan n -- bool )
-   {: plan node:n :}
-   plan TREE {: state :}
-   state node CONSTANT? 0= if false exit then
-   state node NODE-K N-IRI = if true exit then
-   state node NODE-B@ 0<> if true exit then
-   state node PLAIN? ;
-
-\ Whether the list of expressions is not empty and each is UNTYPED?.
-: ALL-UNTYPED? ( ^plan n -- bool )
-   {: plan list:n :}
-   list 0= if false exit then
-   list begin dup 0<> while
-      {: each:n :}
-      plan plan TREE each NODE-A@ UNTYPED? 0= if false exit then
-      plan TREE each NODE-B@
-   repeat drop true ;
-
 : HAS-KEY? ( ^slot -- bool )
    SLOT-KEY @ MATCH nullable
       none OF false ENDOF
@@ -938,67 +1055,6 @@ STRUCTURE reader DERIVE addr
       plan rd READER-RECS @ 0 VEC:AT @ i RECORD-SLOT HAS-KEY? and
       if true unloop exit then
    loop false ;
-
-\ Whether node a is the variable v, or an IF whose test asks about v and
-\ chooses, where v has shape k, an argument that SETTLES-TO? v.
-: SETTLES-TO? ( ^plan n n n -- bool )
-   {: plan a:n v:n k:n :} plan TREE {: state :}
-   state a v ONE-NAME? if true exit then
-   state a NODE-K N-CALL <> if false exit then
-   state a OP-IF OP? 0= if false exit then
-   state a 0 ARGUMENT@ {: t:n :}
-   plan t TEST-CALL {: call:n :}
-   call 0= if false exit then
-   state state call 0 ARGUMENT@ v ONE-NAME? 0= if false exit then
-   plan t k SHAPE-TEST$ ANSWER-CHOICE {: c:n :}
-   c 0= if false exit then
-   plan state a c ARGUMENT@ v k RECURSE ;
-
-\ The plan's one-member list of constant c, made at the first ask.
-: EQ-LIST ( ^plan n -- n )
-   {: plan c:n :}
-   plan TREE {: state :}
-   plan PLAN-EQ-LISTS @ {: ls:^ :}
-   ls VEC:COUNT 0 ?do
-      ls i VEC:AT @ {: l:n :}
-      state l NODE-A@ c = if l unloop exit then
-   loop
-   state c 0 CONS {: l:n :} l ls VEC:PUSH ! l ;
-
-\ The list a conjunct of e through `&&` holds a SETTLES-TO? v of shape k in,
-\ 0 for none: an ALL-UNTYPED? IN's, or EQ-LIST of an `=`'s UNTYPED? side.
-: CONJUNCT-IN ( ^plan n n n -- n )
-   {: plan e:n v:n k:n :}
-   plan TREE {: state :}
-   state e OP-AND OP? if
-      plan state e NODE-A@ v k RECURSE
-      dup 0<> if exit then drop
-      plan state e NODE-B@ v k RECURSE exit
-   then
-   state e OP-IN OP? if
-      plan state e NODE-A@ v k SETTLES-TO? 0= if 0 exit then
-      state e NODE-B@ {: list:n :}
-      plan list ALL-UNTYPED? if list else 0 then exit
-   then
-   state e OP-EQ OP? 0= if 0 exit then
-   state e NODE-A@ state e NODE-B@ {: a:n b:n :}
-   plan a v k SETTLES-TO? if plan b UNTYPED? if plan b EQ-LIST exit then then
-   plan b v k SETTLES-TO? if plan a UNTYPED? if plan a EQ-LIST exit then then
-   0 ;
-
-\ The list of CONJUNCT-IN in a FILTER of the folding group, 0 for none.
-: GROUP-IN ( ^plan n n -- n )
-   {: plan v:n k:n :}
-   plan TREE {: state :}
-   plan PLAN-COLLECTED @ MATCH nullable none OF 0 exit ENDOF some OF ENDOF
-   ;MATCH {: fs:^ :}
-   fs VEC:COUNT 0 ?do
-      fs i VEC:AT @ {: f:n :}
-      state f NODE-K N-FILTER = if
-         plan state f NODE-A@ v k CONJUNCT-IN
-         dup 0<> if unloop exit then drop
-      then
-   loop 0 ;
 
 \ The terms of column k of the VALUES, a list in row order, 0 where one is
 \ UNDEF.
@@ -1063,7 +1119,7 @@ STRUCTURE reader DERIVE addr
       plan r i RECORD-SLOT SLOT-KEY @ {: key :}
       rd i READER-CLASS PART-VAR = plan rd i ONE-SLOT? and
       key NULLABLE:SOME? and if
-         plan v plan r i RECORD-SLOT SLOT-KIND drop GROUP-IN
+         plan v plan r i RECORD-SLOT SLOT-KIND drop GROUP-IN drop
          dup 0= if drop plan v JOINED-IN then {: list:n :}
          list 0<> if i list key unloop exit then
       then
@@ -1215,7 +1271,7 @@ STRUCTURE reader DERIVE addr
 : LIST-AT ( ^plan n ^data-set n -- n )
    {: plan v:n d:^ shape:n :}
    d NULL-PTR <> if d DATA-SET-TERMS @ exit then
-   plan v shape GROUP-IN ;
+   plan v shape GROUP-IN drop ;
 
 \ The member of lists at the shape's place in shapes, 0 where shapes lacks
 \ it.
@@ -1505,7 +1561,7 @@ STRUCTURE reader DERIVE addr
    {: plan rd:^ alias:str group:^ :}
    plan rd UNIQUE-SUBJECT? 0= if NULL-PTR exit then
    plan group ROWS VEC:PUSH {: row:^ :}
-   plan rd alias row ROW! row ;
+   plan rd alias row ROW!  false row SUBJECT-ROW-OUTER !  row ;
 
 \ The joins the readers read the alias through: the kept row's, else
 \ their own where the row is NULL-PTR.
@@ -1579,7 +1635,7 @@ STRUCTURE reader DERIVE addr
    {: plan rs:^ v:^ sl:^ row:^ :}
    plan v 1 sl PAIR-KEY MATCH nullable
       none OF ENDOF
-      some OF {: k:^ :} v 1 k v plan row NEW-PAIR PAIR! exit ENDOF
+      some OF {: k:^ :} plan v 1 k v plan row NEW-PAIR PAIR! exit ENDOF
    ;MATCH
    rs VEC:COUNT 0 ?do
       rs i VEC:AT @ {: kr:^ :}
@@ -1588,7 +1644,7 @@ STRUCTURE reader DERIVE addr
             plan kr i sl PAIR-KEY MATCH nullable
                none OF ENDOF
                some OF {: k:^ :}
-                  kr i k v plan row NEW-PAIR PAIR! unloop unloop exit
+                  plan kr i k v plan row NEW-PAIR PAIR! unloop unloop exit
                ENDOF
             ;MATCH
          loop
@@ -1596,9 +1652,14 @@ STRUCTURE reader DERIVE addr
    loop ;
 
 \ Records in the row, for each of its readers whose object a `pair` holds,
-\ the pair +VALUE-PAIR finds.
+\ the pair +VALUE-PAIR finds; a row read once per outer row records none.
 : PAIR-ROW ( ^plan ^VEC:vector<^reader> ^subject-row -- )
    {: plan rs:^ row:^ :}
+   rs VEC:COUNT 0 ?do
+      plan rs i VEC:AT @ CORRELATED? if
+         true row SUBJECT-ROW-OUTER !  unloop exit
+      then
+   loop
    rs VEC:COUNT 0 ?do
       rs i VEC:AT @ {: v:^ :}
       plan v PAIR-VALUE MATCH nullable

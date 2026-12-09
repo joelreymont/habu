@@ -73,7 +73,8 @@
 \ stays and decides, except such an `=` that is not lowered, an `=` or IN
 \ whose implied equality is a key match, such an IN that is not lowered of a
 \ binding with no key, and an `=` of such a computed value, which the
-\ equality each adds states exactly.
+\ equality each adds states exactly, and an `=` or IN a read's pair states,
+\ which adds nothing.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
@@ -578,10 +579,38 @@ private
    plan x f i ARG-FORM WORK-VALUE nip {: b:^ m1:n :}
    plan k c x b where +ROW-EQUAL plan m0 m1 DROP-FORMS ;
 
+\ Whether a read's pair holds operand x's native binding, by its sql, to
+\ conjunct e's list: e names the one FILTER and group that list came from.
+: HELD-TO? ( ^plan n n -- bool )
+   {: plan x:n e:n :}
+   plan x NATIVE-VAR MATCH nullable
+      none OF false exit ENDOF
+      some OF BINDING-SQL @ ENDOF
+   ;MATCH {: sql:^ :}
+   sql REL-TEXTS @ TEXTS-HOLDS @ MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: hs:^ :}
+   hs VEC:COUNT 0 ?do
+      hs i VEC:AT {: h:^ :}
+      h PAIR-HOLD-REL @ sql = h PAIR-HOLD-CONJUNCT @ e = and
+      if true unloop exit then
+   loop false ;
+
+\ Whether `=` or IN e of a variable is stated exactly by the read whose pair
+\ holds the variable's binding to e's list, or to the `=`'s constant alone.
+: PAIR-STATED? ( ^plan n -- bool )
+   {: plan e:n :} plan TREE {: state :}
+   state e OP-IN OP? if plan state e NODE-A@ e HELD-TO? exit then
+   state e OP-EQ OP? 0= if false exit then
+   plan state e NODE-A@ e HELD-TO? plan state e NODE-B@ e HELD-TO? or ;
+
 \ Adds +COMPUTED where `=` e has a COMPUTED-OPERAND; else +FIXED of an untyped
-\ constant, or +VALUE-DIGEST of a typed one but a DAY.
+\ constant, or +VALUE-DIGEST of a typed one but a DAY; nothing where
+\ PAIR-STATED?.
 : +EQUAL-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :} plan TREE {: state :}
+   plan e PAIR-STATED? if exit then
    plan e COMPUTED-OPERAND MATCH nullable
       none OF drop ENDOF
       some OF {: at:n k:^ :} plan e at k where +COMPUTED exit ENDOF
@@ -667,10 +696,12 @@ private
    plan e IN-CLASS-OF 0= ;
 
 \ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
-\ an untyped one's key match if keyed, else +FIXED-IN unless lowered, d(a) IN.
+\ an untyped one's key match if keyed, else +FIXED-IN unless lowered, d(a) IN;
+\ nothing where PAIR-STATED?.
 : +IN-FIXED ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
    plan TREE {: state :}
+   plan e PAIR-STATED? if exit then
    state e NODE-B@ {: list:n :}
    plan state e NODE-A@ NATIVE-VAR MATCH nullable
       none OF exit ENDOF
@@ -1036,10 +1067,12 @@ private
       some OF {: k:^ :} plan k c KEY-FITS? ENDOF
    ;MATCH ;
 
-\ Whether e is an `=` or IN whose implied equality is a key match, an `=` not
-\ lowered of a FIXED-PAIR? or a FIXED-IN? IN, so that equality is its test.
+\ Whether e is PAIR-STATED?, or an `=` or IN whose implied equality is a
+\ key match, an `=` not lowered of a FIXED-PAIR? or a FIXED-IN? IN, so that
+\ equality is its test.
 : EXACT-FIXED? ( ^plan n -- bool )
    {: plan e:n :} plan TREE {: state :}
+   plan e PAIR-STATED? if true exit then
    state e OP-IN OP? if
       plan e FIXED-IN? if true exit then
       plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then

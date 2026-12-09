@@ -5195,6 +5195,45 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> SELECT ?f WHERE { ?f rdf:object 'a' ; rdf:predicate t:82 }"
    [: ROW-PAIR-IN ;] ARENA:WITH ;
 
+\ The query on held with a `pair` on its text makes the calls of its pair
+\ function, no key match or test of o_text, and answers as without it, an
+\ answer that holds want.
+: LIST-PAIR-IN ( str n str ^ARENA:arena -- )
+   {: q:str calls:n want:str a:^ :}
+   q a PAIR-HELD-STORE a ANSWER-ON {: psql:^ pdoc:^ :}
+   q false false a HELD-STORE a ANSWER-ON {: usql:^ udoc:^ :}
+   psql $ s" sparql_test.pair_text(" STR:COUNT-SUB calls T=
+   psql $ s" .pid = " STR:COUNT-SUB 0 T=
+   psql $ s" .o_text = " STR:COUNT-SUB 0 T=
+   psql $ s" .o_text IN " STR:COUNT-SUB 0 T=
+   udoc $ want STR:COUNT-SUB 1 T=
+   pdoc $ udoc $ a false SAME? TTRUE ;
+
+\ The query on held with a `pair` on its text keeps its `=` of o_text and
+\ answers urn:test:41 as without it.
+: KEPT-PAIR-IN ( str ^ARENA:arena -- )
+   {: q:str a:^ :}
+   q a PAIR-HELD-STORE a ANSWER-ON {: psql:^ pdoc:^ :}
+   q false false a HELD-STORE a ANSWER-ON {: usql:^ udoc:^ :}
+   psql $ s" .o_text = " STR:COUNT-SUB 1 T=
+   udoc $ s" urn:test:41" STR:COUNT-SUB 1 T=
+   pdoc $ udoc $ a false SAME? TTRUE ;
+
+\ On held with a `pair` on its text, a variable object a FILTER holds to `=`
+\ or IN constants, read directly or as a fact's rdf:object, is one pair
+\ match in list form and answers as without it; a second FILTER stays.
+: LIST-PAIRS ( -- )
+   s" SELECT ?s WHERE { ?s t:82 ?v FILTER(?v IN ('a', 'c')) }" 3
+   s" urn:test:41" [: LIST-PAIR-IN ;] ARENA:WITH
+   s" SELECT ?s WHERE { ?s t:82 ?v FILTER(?v = 'a') }" 2
+   s" urn:test:41" [: LIST-PAIR-IN ;] ARENA:WITH
+   s" PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> SELECT ?f WHERE { ?f rdf:predicate t:82 ; rdf:object ?v FILTER(?v IN ('a', 'c')) }"
+   3 s" urn:test:804" [: LIST-PAIR-IN ;] ARENA:WITH
+   s" PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> SELECT ?f WHERE { ?f rdf:object ?v ; rdf:predicate t:82 FILTER(?v = 'a') }"
+   2 s" urn:test:804" [: LIST-PAIR-IN ;] ARENA:WITH
+   s" SELECT ?s WHERE { ?s t:82 ?v FILTER(?v IN ('a', 'b')) FILTER(?v = 'a') }"
+   [: KEPT-PAIR-IN ;] ARENA:WITH ;
+
 \ A value's `only` binds it to the one listing set's column, else to all;
 \ without `only`, a native binding meets the value by its root's column.
 : ONLY-COLUMNS ( -- )
@@ -7157,7 +7196,8 @@ TYPED-VARIABLE DRAWS PROP:config
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS
    KEPT-CONSTANTS
-   ONLY-COLUMNS NESTED-ONLY ROW-PAIRS SPREAD-USES CARRIED CARRIED-CONSTANTS
+   ONLY-COLUMNS NESTED-ONLY ROW-PAIRS LIST-PAIRS SPREAD-USES CARRIED
+   CARRIED-CONSTANTS
    IRI-COMPARES
    TYPED-FILTERS PROMOTED-FILTERS TYPED-STRINGS TYPED-COLLATIONS COLLATED-INDEX
    TYPED-GROWTHS TYPED-HOLDERS TYPED-NESTS TYPED-INSTANTS

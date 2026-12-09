@@ -2461,6 +2461,35 @@ private
    s" SELECT ?m WHERE { ?m !<sized:weight> 100 }" {: qn:str :}
    qn paired keys al PAIR-KEYED-SQL qn store keys al PAIR-KEYED-SQL T$= ;
 
+\ A read once per outer row keeps its key match and `=`: the EXISTS read's
+\ subject, or another reader's object of its fact row, is the outer ?m.
+: TEST-OUTER-PAIR ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES {: store:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   kf VEC:BYTES {: keys:str :}
+   store al PAIR-STORE {: paired:str :}
+   s" a read correlated to an outer row keeps its clauses" T-LABEL
+   s" SELECT ?m WHERE { ?m <sized:weight> ?w FILTER EXISTS { ?m <sized:weight> 100 } }"
+   {: q:str :}
+   q paired keys al PAIR-KEYED-SQL {: got:str :}
+   q store keys al PAIR-KEYED-SQL {: was:str :}
+   got s" pair_number(" STR:COUNT-SUB 0 T=
+   got s" .p = ANY(" STR:COUNT-SUB  was s" .p = ANY(" STR:COUNT-SUB T=
+   got s" o_number =" STR:COUNT-SUB 1 T=
+   s" a fact row correlated through another reader's object keeps its clauses"
+   T-LABEL
+   s" SELECT ?m WHERE { ?m <sized:weight> ?w FILTER EXISTS { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#subject> ?m ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <sized:weight> ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#object> 100 } }"
+   {: qf:str :}
+   qf paired keys al PAIR-KEYED-SQL {: fact:str :}
+   qf store keys al PAIR-KEYED-SQL {: wasf:str :}
+   fact s" pair_number(" STR:COUNT-SUB 0 T=
+   fact s" .p = ANY(" STR:COUNT-SUB  wasf s" .p = ANY(" STR:COUNT-SUB T=
+   fact s" o_number =" STR:COUNT-SUB 1 T= ;
+
 \ The paired fact row's statement has the pair match alone, no key match
 \ and no `=` of the object.
 : ONE-PAIR ( str -- )
@@ -2518,6 +2547,105 @@ private
    STR:COUNT-SUB 1 T=
    got s" t1.measure_ok" STR:COUNT-SUB 1 T=
    got s" t1.k = " STR:COUNT-SUB 0 T= ;
+
+\ The store text with a `pair` on the key column p on o_text.
+: TEXT-PAIR-STORE ( str ^ALLOC:allocator -- str ) {: store:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   store s\" {\"col\": \"o_text\", \"shape\": \"string\"}"
+   s\" {\"col\": \"o_text\", \"shape\": \"string\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_text\"}}"
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ The statement has one pair match in list form, with the arrays of the
+\ members given, and no key match, `=` or IN of o_text.
+: LIST-PAIR ( str str -- )
+   {: got:str ins:str :}
+   got s" WHERE knowledge.pair_text(t1.p, t1.o_text) = ANY(" STR:COUNT-SUB 1 T=
+   got ins STR:COUNT-SUB 1 T=
+   got s" .p = ANY(" STR:COUNT-SUB 0 T=
+   got s" o_text =" STR:COUNT-SUB 0 T=
+   got s" o_text IN" STR:COUNT-SUB 0 T=
+   got s" md5" STR:COUNT-SUB 0 T= ;
+
+: TEST-LIST-PAIR ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: file:^ :}
+   s" test/sparql/wide-store.json" file FS:READ-FILE+ TTRUE
+   file VEC:BYTES al TEXT-PAIR-STORE {: paired:str :}
+   al 0 [type] u8 VEC:NEW {: kf:^ :}
+   s" test/sparql/wide-keys.json" kf FS:READ-FILE+ TTRUE
+   kf VEC:BYTES {: keys:str :}
+   s" knowledge.pair_text(E'{448,451}'::bigint[], $1::text) || knowledge.pair_text(E'{448,451}'::bigint[], $2::text))"
+   {: two:str :}
+   s" a FILTER IN of a paired object is one pair match in list form" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\")) }"
+   {: q:str :}
+   q paired keys al PAIR-KEYED-SQL two LIST-PAIR
+   s" a FILTER = of a paired object is one pair match" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(?n = \"a\") }"
+   paired keys al PAIR-KEYED-SQL
+   s" knowledge.pair_text(E'{448,451}'::bigint[], $1::text)) AND" LIST-PAIR
+   s" a fact row's FILTER IN is one pair match in list form" T-LABEL
+   s\" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <sized:note> ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#object> ?n FILTER(?n IN (\"a\", \"b\")) }"
+   paired keys al PAIR-KEYED-SQL two LIST-PAIR
+   s" a fact row's FILTER = is one pair match" T-LABEL
+   s\" SELECT ?f WHERE { ?f <http://www.w3.org/1999/02/22-rdf-syntax-ns#object> ?n ; <http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate> <sized:note> FILTER(?n = \"a\") }"
+   paired keys al PAIR-KEYED-SQL
+   s" knowledge.pair_text(E'{448,451}'::bigint[], $1::text)) AND" LIST-PAIR
+   s" a member the column cannot take drops out" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\"@en)) }"
+   paired keys al PAIR-KEYED-SQL
+   s" knowledge.pair_text(E'{448,451}'::bigint[], $1::text)) AND" LIST-PAIR
+   s" a list the column takes no member of is false where narrowing keeps it"
+   T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(IF(isLiteral(?n), ?n, \"z\") IN (\"x\"@en) && ?n IN (\"a\", \"b\")) }"
+   paired keys al PAIR-KEYED-SQL {: kept:str :}
+   kept s" WHERE false" STR:COUNT-SUB 1 T=
+   kept s" = ANY()" STR:COUNT-SUB 0 T=
+   s" a second FILTER on the paired object stays" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\")) FILTER(?n = \"a\") }"
+   paired keys al PAIR-KEYED-SQL {: f1:str :}
+   f1 s" o_text =" STR:COUNT-SUB 1 T=
+   s" a second IN of the paired object stays" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\") && ?n IN (\"a\", \"c\")) }"
+   paired keys al PAIR-KEYED-SQL {: f2:str :}
+   f2 s" o_text IN (" STR:COUNT-SUB 1 T=
+   s" an outer FILTER is not held by an OPTIONAL's pair" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:weight> ?w OPTIONAL { ?m <sized:note> ?n FILTER(?n = \"a\") } FILTER(?n = \"a\") }"
+   paired keys al PAIR-KEYED-SQL {: f3:str :}
+   f3 s" o_text =" STR:COUNT-SUB 1 T=
+   s" a FILTER IN beside a VALUES the pair takes stays" T-LABEL
+   s\" SELECT ?m WHERE { VALUES ?n { \"a\" \"c\" } ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\")) }"
+   paired keys al PAIR-KEYED-SQL {: f4:str :}
+   f4 s" o_text IN (" STR:COUNT-SUB 1 T=
+   s" a union branch pairs its FILTER list, a source with no pair keeps it" T-LABEL
+   al 0 [type] u8 VEC:NEW {: two-src:^ :}
+   paired s\" \"sources\": ["
+   s\" \"sources\": [{\"o\":{\"col\":\"note\",\"shape\":\"string\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"sized:note\"}},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"from\":\"knowledge.sparql_note\",\"graph\":null}, "
+   two-src PAIR-REPLACE
+   s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\")) }"
+   two-src VEC:BYTES keys al PAIR-KEYED-SQL {: u:str :}
+   u s" knowledge.pair_text(u.p, u.o_text) = ANY(" STR:COUNT-SUB 1 T=
+   u s" pair_text(t" STR:COUNT-SUB 0 T=
+   u s" knowledge.sparql_note" STR:COUNT-SUB 1 T=
+   u s" t1.v1 IN (" STR:COUNT-SUB 1 T=
+   s" a branch's pair holds no other branch's FILTER list" T-LABEL
+   al 0 [type] u8 VEC:NEW {: two-dig:^ :}
+   two-src VEC:BYTES s\" {\"col\":\"note\",\"shape\":\"string\"}"
+   s\" {\"col\":\"note\",\"shape\":\"string\",\"digest\":\"md5\"}"
+   two-dig PAIR-REPLACE
+   s\" SELECT ?m WHERE { ?m <sized:weight> ?w OPTIONAL { ?m <sized:code> ?n } OPTIONAL { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\")) } }"
+   two-dig VEC:BYTES keys al PAIR-KEYED-SQL {: d:str :}
+   d s" knowledge.pair_text(u.p, u.o_text) = ANY(" STR:COUNT-SUB 1 T=
+   d s" md5(u.note) IN (" STR:COUNT-SUB 1 T=
+   s" a FILTER of a merged binding keeps its conjunct" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:code> ?c OPTIONAL { ?m <sized:note> ?n } OPTIONAL { ?m <sized:spec> ?n } FILTER(?n IN (\"a\", \"b\")) }"
+   paired keys al PAIR-KEYED-SQL {: m:str :}
+   m s" sparql.in(COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
+   m s" pair_text" STR:COUNT-SUB 0 T=
+   s" without a pair the FILTER IN stays beside the key match" T-LABEL
+   q file VEC:BYTES keys al PAIR-KEYED-SQL {: was:str :}
+   was s" t1.p = ANY(E'{448,451}'::bigint[])" STR:COUNT-SUB 1 T=
+   was s" t1.o_text IN (" STR:COUNT-SUB 1 T= ;
 
 \ The statement the query compiles to on sc's store with the keys text,
 \ in an arena of its own.
@@ -9219,7 +9347,9 @@ private
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-MAPPED ;] ARENA:WITH
    [: TEST-MOST ;] ARENA:WITH
+   [: TEST-LIST-PAIR ;] ARENA:WITH
    [: TEST-PAIR ;] ARENA:WITH [: TEST-ROW-PAIR ;] ARENA:WITH
+   [: TEST-OUTER-PAIR ;] ARENA:WITH
    [: TEST-PAIR-GUARD ;] ARENA:WITH
    [: TEST-KEYED-FILTER ;] ARENA:WITH
    [: TEST-IN-NARROWS ;] ARENA:WITH [: TEST-EVERY-FIX ;] ARENA:WITH
