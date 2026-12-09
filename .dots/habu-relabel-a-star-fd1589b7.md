@@ -1,9 +1,9 @@
 ---
-title: "Relabel a star's growing columns once"
+title: "Write a star of source unions in linear SQL"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-09T11:51:06.661632+01:00"
 ---
 
-Problem: a star of 60 triples (tools/sparql-profile.f star60) calls RELABEL (src/lib/sparql/emit-table.f) 59 times on one cols vector that grows by a column each time: 1,829 bindings relabelled, 2,641 COPIED calls, whose SQL-LEN recurses into child rels; 118 TAKEs of a binding onto itself remain from other TAKE callers (emit-table.f, emit-binding.f MERGE and JOINED, emit-reads.f). Acceptance: star60's RELABEL bindings, COPIED and SQL-LEN calls grow linearly with the star's triples (star30 against star60); no TAKE of a binding onto itself; same SQL for every statement; no peak up. Depends: none.
+Problem: a star of n triples, each a source union joined by arms (src/lib/sparql/emit-arms.f DISTRIBUTE), restates at each union every column bound so far: tools/sparql-profile.f's star60 writes 1,890 `tK.vJ AS vJ` items (star30: 495), 60,601 bytes (22,247), and RELABEL (emit-table.f) rewrites 1,829 bindings (464); the peak is 393,216 (196,608). Acceptance: statement bytes, relabelled bindings and peak grow linearly in n (star30 against star60), and a star near the 16,384-character limit compiles within 1 MiB; answers equal; no Zen corpus statement slower. Depends: none.
