@@ -3317,6 +3317,14 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : T1 ( [ -- ] -- ) K1 ! ;" SB-APPEND LF+
    s" : T2 ( [ -- renders ] -- ) drop ;" SB-APPEND LF+ ;
 
+\ Line 4 is R2 running BODY, with PUT storing into a pointer what a call hands it.
+: PUT-LINES ( str -- ) {: body:str :}
+   SB-RESET
+   s" : ORD ( str str str [ n n -- ] -- ) {: p:str r:str s:str q :} 0 s STR:LEN q execute ;" SB-APPEND LF+
+   s" TYPED-VARIABLE LX [ str str str [ n n -- nominal ] -- renders nominal roots ]" SB-APPEND LF+
+   s" : PUT ( ^a a -- ) swap ! ;" SB-APPEND LF+
+   s" : R2 ( -- ) " SB-APPEND body SB-APPEND s"  ;" SB-APPEND LF+ ;
+
 \ A call that passes on or drops a record of quotations is charged with none of
 \ them; a quotation taken out of it charges the entry where it is executed.
 : TEST-VAR-QUOT ( -- )
@@ -3412,7 +3420,27 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : NOP ( -- ) ;" SB-APPEND LF+
    s" : R ( n -- ) 0 = IF [: T1 ;] QV:MAKE ELSE [: T2 ;] QV:MAKE THEN QV:UNMAKE ['] NOP swap execute ;" SB-APPEND LF+
    s" var-quot-meet-record-ok.f" FIXTURE!
-   s" " 0 LOADED ;
+   s" " 0 LOADED
+   s" a call storing a quotation through its cell's pointer judges it by the cell's type" T-LABEL
+   s" LX [: ORD ;] PUT" PUT-LINES
+   s" var-quot-put.f" FIXTURE!
+   s" " 0 LOADED
+   s" a quotation that fits the cell's type is stored through the call" T-LABEL
+   s" LX [: 2drop 2drop ;] PUT" PUT-LINES
+   s" var-quot-put-fit.f" FIXTURE!
+   s" " 0 LOADED
+   s" a quotation that does not fit the cell's type is rejected through the call" T-LABEL
+   s" LX [: 2drop drop ;] PUT" PUT-LINES
+   s" var-quot-put-unfit.f" FIXTURE!
+   s" E-MISMATCH" s" :4:33" 70 LOADED-AT
+   s" a call storing a cell through a byte field's pointer names its variable" T-LABEL
+   SB-RESET
+   s" STRUCTURE nb DERIVE addr FIELD v u8 FIELD w u32 ;STRUCTURE" SB-APPEND LF+
+   s" : PUT ( ^a a -- ) swap ! ;" SB-APPEND LF+
+   s" : S ( ^nb bool -- ) swap NB:V swap PUT ;" SB-APPEND LF+
+   s" var-put-narrow.f" FIXTURE!
+   s" E-MISMATCH" s" :3:36" 70 LOADED-AT
+   GT-ERR$ s" error[E-MISMATCH]: `a` in `PUT`'s effect is stored as one cell" STR:CONTAINS? TTRUE ;
 
 \ The check cannot follow MADE, so it does not know whether LATE throws or
 \ returns: the load decides a body that catches a quotation calling it, and DD

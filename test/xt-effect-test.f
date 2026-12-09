@@ -526,7 +526,7 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
    s" : STO ( ^a a a -- ) drop swap ! ;" XE-LINE
    s" : S ( -- ) KV dup @ [: parse-name drop ;] swap STO ;" XE-LINE
-   SB$ s" `STO` takes" XE-FACT-REJECTED
+   SB$ s" does more than the type that keeps it states" XE-FACT-REJECTED
    s" two fields of one type leave the cell a pointer beside them reaches" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
@@ -634,6 +634,18 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE
    s" : S ( bool -- ) [: parse-name drop ;] swap if [: dup KV ! ;] else [: KV ! [: parse-name drop ;] ;] then execute drop ;" XE-LINE
    SB$ s" this quotation does more than the type that keeps it states" XE-FACT-REJECTED
+   s" a call ends where one literal's input is its output and the other's output does more" T-LABEL
+   SB-RESET
+   s" defer RW ( -- renders )" XE-LINE  s" : T1 ( [ -- ] -- ) drop ;" XE-LINE
+   s" : SAME ( a a -- ) 2drop ;" XE-LINE
+   s" : R ( -- ) [: T1 [: RW ;] ;] [: dup T1 ;] SAME ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a call ends where one literal stores its input and the other stores and returns it" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KV [ -- ]" XE-LINE
+   s" : SAME ( a a -- a ) nip ;" XE-LINE
+   s" : S ( -- ) [: ;] [: KV ! [: parse-name drop ;] ;] [: dup KV ! ;] SAME execute drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
    s" a join keeps a literal's input its output" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- ]" XE-LINE

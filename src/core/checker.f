@@ -17,7 +17,7 @@
 \ before it restores. An unwind below the pin takes back bindings the pin saw,
 \ so the pin falls with it, and AT-PIN still takes back every binding made
 \ after the rejection. A unify that fails records the binds it made before its
-\ failing root-spine step, and the quotation facts and masks that step wrote.
+\ failing step, and the quotation facts and masks that step wrote.
 \ AT-PIN puts the facts and masks back on top of a view pinned at that unify's
 \ height, and the binds too at a call's rejection, which PIN-BINDS marks.
 \
@@ -40,6 +40,17 @@
 \ Run: the rest; the wanted side takes the quotation's facts, as a literal's
 \ input term is also its output, and a callee that only runs the quotation
 \ charges the caller.
+\
+\ Call restarts: a pass over a call's root rows that rebound a variable takes
+\ the unify back to its frame at CALL-MARK, binds the rebinds again and pairs
+\ from the start, so each earlier pair and mark meets the moved value; a pass
+\ that only moved facts of a quotation a variable this call bound pairs again
+\ without undo. The restarts end: a variable takes a strict side's value or its
+\ literal's at most once per call and otherwise moves only where it strictly
+\ rises. The passes between restarts end: each fact bit of such a quotation
+\ moves at most once since the frame, gained or lost, and a second move fails
+\ the pair (FACTS-MOVE); the quotations are finite, as each variable is bound
+\ once between restarts and its copy made at that bind.
 \
 \ Divisor inputs: a machine over the body's tokens learns which of the top
 \ NONZERO-INPUTS declared inputs that are one integer cell reach a divisor or
@@ -1468,6 +1479,9 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
 \ MD- reason (MD-FACT-EXTRA: both must match), token start, end, UNIFY-KIND, a kept rejection's term, KT- bits (0 none).
 10 constant DUE-WIDTH
 TABLE-BASE DUE-P   variable DUE-CAP   variable DUE-N
+\ The rebinds of the unify running, in order: the variable, its TVT link and its TVP bits.
+3 constant REBIND-WIDTH
+TABLE-BASE REBINDS   variable REBIND-CAP   variable REBIND-N
 }SCRATCH
 : TRAIL ( -- ^n ) TRAIL-P @ ;
 : TRAIL-OLD ( -- ^n ) TRAIL-OLD-P @ ;
@@ -1487,9 +1501,9 @@ TABLE-BASE DUE-P   variable DUE-CAP   variable DUE-N
 variable BIND-STAMP
 
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 run record (TRAIL-RAN), 5 a run's
-\ first record, 6 LEFT-CALL, 7 keep record (TRAIL-KEPT), 8 NSCOPE, 9 DUE-N, 10 QXFA
-\ (quotation id * 2) or QXDA (id * 2 + 1), 11 QXKA or QXRA alike, 12 TVT link,
-\ 13 RVT link, 14 TVP, 15 TVS.
+\ first record, 6 LEFT-CALL, 7 keep record (TRAIL-KEPT), 8 NSCOPE, 9 a count (id 0
+\ DUE-N, 1 REBIND-N), 10 QXFA (quotation id * 2) or QXDA (id * 2 + 1), 11 QXKA or
+\ QXRA alike, 12 TVT link, 13 RVT link, 14 TVP, 15 TVS.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
    1 BIND-STAMP +!
@@ -1530,7 +1544,7 @@ variable BIND-STAMP
    tag 1 =  tag 13 = or IF RVT off + EXIT THEN
    tag 8 = IF NSCOPE off + EXIT THEN
    tag 6 = IF LEFT-CALL EXIT THEN
-   tag 9 = IF DUE-N EXIT THEN
+   tag 9 = IF off 0 <> IF REBIND-N ELSE DUE-N THEN EXIT THEN
    tag 10 =  tag 11 = or IF
       e 4 rshift 1 and 0 <> IF tag 10 = IF QXDA ELSE QXRA THEN ELSE tag 10 = IF QXFA ELSE QXKA THEN THEN
       e 5 rshift cells + EXIT
@@ -6258,10 +6272,13 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 : XMEET ( n n n n n n -- n ) {: w:n g:n to:n tf:n from:n ff:n :}
    XEDGE-MEET w g  to tf Q-XFIELD  from ff Q-XFIELD  0 XMASK-BITS 0 XEDGE-NEW XEDGES ;
 
-\ Whether a variable moved in this pass over a call's rows.
-variable MOVED
+\ Whether a quotation a variable this call bound gained or lost facts in this
+\ pass over the call's rows.
+variable FACTS-MOVED
 \ While U-TYPE pairs a type a variable this call bound, that type; else 0.
 variable CALL-TYPE
+\ The trail height where the latest call's input unify began.
+variable CALL-MARK
 
 \ Whether term q is t or lies within it, bindings followed. A copy of q is
 \ another term; scope and block parts hold no quotation.
@@ -6292,25 +6309,37 @@ variable CALL-TYPE
    RES-FALSE ;
 : CALL-HOLDS? ( n -- bool ) TWALK-RESET CALL-TYPE @ HOLDS-TERM?* ;
 
+\ The fact bits of quotation q that differed at some time since CALL-MARK.
+: FACTS-CHANGED ( n -- n ) {: q:n :}
+   q PAY 2 * 16 * 10 + {: e:n :}
+   q Q>FACTS dup   \ any value's bits, every value's bits
+   TRAIL-N @ CALL-MARK @ ?do
+      i cells TRAIL + @ e = IF  i cells TRAIL-OLD + @  rot over or swap rot and  THEN
+   loop invert and ;
+
+\ TO takes facts f. A held quotation's bit moves at most once per call frame: a
+\ second move fails FROM against TO and writes nothing.
+: FACTS-MOVE ( n n n -- ) {: f:n from:n to:n :}
+   f to Q>FACTS <>  CALL-TYPE @ 0 <> and IF to CALL-HOLDS? IF
+      f to Q>FACTS xor  to FACTS-CHANGED and 0 <> IF from to U-FAIL EXIT THEN
+      -1 FACTS-MOVED !
+   THEN THEN
+   f to TRAIL-FACTS! ;
+
 \ TO takes FROM's facts, and keeps intact and in place only what both do.
-\ Facts a variable this call bound gains move it, as a rebind does.
 : WIDEN ( n n -- ) {: from:n to:n :}
    to Q>DIN from Q>DIN  to to Q>XDFIELD  from from Q>XDFIELD  XMEET {: d:n :}
    to Q>RIN from Q>RIN  to to Q>XRFIELD  from from Q>XRFIELD  XMEET {: r:n :}
-   from Q>FACTS to Q>FACTS or {: f:n :}
-   f to Q>FACTS <>  CALL-TYPE @ 0 <> and IF to CALL-HOLDS? IF -1 MOVED ! THEN THEN
-   f to TRAIL-FACTS!
+   from Q>FACTS to Q>FACTS or  from to FACTS-MOVE
    from Q>KEPT to Q>KEPT and to TRAIL-MASK!
    to d r TRAIL-QX! ;
 
-\ TO keeps only the facts FROM also has. Facts a variable this call bound loses
-\ move it, as a rebind does.
+\ TO keeps only the facts FROM also has.
 : NARROW ( n n -- ) {: from:n to:n :}
-   from Q>FACTS to Q>FACTS and {: f:n :}
-   f to Q>FACTS <>  CALL-TYPE @ 0 <> and IF to CALL-HOLDS? IF -1 MOVED ! THEN THEN
-   f to TRAIL-FACTS! ;
+   from Q>FACTS to Q>FACTS and  from to FACTS-MOVE ;
 
-\ The trail height where the root-spine step being drained began.
+\ The trail height where the failing step began: the root-spine step being
+\ drained, or a rebind's bind past its unlink when U-BIND rejects it.
 variable STEP-MARK
 
 \ A unify's failure record: the UF capture and every hit flag with its data.
@@ -6341,7 +6370,7 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
    UTRY UTRY-CAP UTRY-N @ 1 + UTRY-WIDTH ARENA-ENTRIES-ENSURE
    UTRY-N @ UTRY-AT {: e:^ :}
    TRAIL-N @ e !  USP @ e cell+ !  HOLD-I-N @ e 2 cells + !
-   KEPT-RUN @ e 3 cells + !  KEPT-RUN-T @ e 4 cells + !  MOVED @ e 5 cells + !
+   KEPT-RUN @ e 3 cells + !  KEPT-RUN-T @ e 4 cells + !  FACTS-MOVED @ e 5 cells + !
    FORALL-OPEN-N @ e 6 cells + !  INHSET @ e 7 cells + !  STEP-MARK @ e 8 cells + !
    e 9 cells + RES-FALSE UREC-COPY
    1 UTRY-N +! ;
@@ -6353,7 +6382,7 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
 : U-UNDO ( -- )
    UTRY-TOP {: e:^ :}
    e cell+ @ USP !  e @ TRAIL-UNWIND  e 2 cells + @ HOLD-I-N !
-   e 3 cells + @ KEPT-RUN !  e 4 cells + @ KEPT-RUN-T !  e 5 cells + @ MOVED !
+   e 3 cells + @ KEPT-RUN !  e 4 cells + @ KEPT-RUN-T !  e 5 cells + @ FACTS-MOVED !
    e 6 cells + @ FORALL-OPEN-N !  e 7 cells + @ INHSET !  e 8 cells + @ STEP-MARK !
    1 UNIFY-GEN +! ;
 
@@ -6548,9 +6577,8 @@ variable SGIN   variable SGOUT
    ctx pid cells PARAMUC + !  CUR-LIT @ pid cells PARAMUL + ARENA-CELL!
    RES-FALSE ;
 
-\ The trail height where the latest call's input unify began, its expected row
-\ and its callee's output row.
-variable CALL-MARK   variable CALL-WANT   variable CALL-RET
+\ The latest call's expected row and its callee's output row.
+variable CALL-WANT   variable CALL-RET
 
 \ Whether this call's inputs bound variable v's chain to a type.
 : CALL-VAR? ( n -- bool ) {: v:n :}
@@ -6657,11 +6685,35 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET
    a b PAIR  base U-DRAIN-XT  UOK @
    0 MOVE-TRY !  U-UNFAIL  RES-FALSE ;U-TRIAL ;
 
-\ Variable v, one term of the pair, takes the other's type; it keeps its turns.
+\ Whether a is strictly below b by the moves' order, in the context of the pair
+\ U-TYPE holds, which stays as it was.
+: TERM-UNDER? ( n n -- bool ) {: a:n b:n :}
+   1 USP +!  a b MOVE-FITS?  b a MOVE-FITS? 0= and  UNPAIR 2drop  RES-TRUE UOK ! ;
+
+\ Records var id's binding and TVP bits as the unify's next rebind, trailed, so
+\ a rebind a trial takes back leaves none.
+: REBIND-NOTE ( n -- ) {: id:n :}
+   REBINDS REBIND-CAP REBIND-N @ 1 + REBIND-WIDTH ARENA-ENTRIES-ENSURE
+   REBIND-N @ REBIND-WIDTH * cells REBINDS @ + {: e:^ :}
+   id e !  id TV-LINK e cell+ !  id TV-HOW e 2 cells + !
+   REBIND-N @ 1 9 TRAIL-LINK  1 REBIND-N +! ;
+
+\ v takes the pair's other term, keeping its turns but not TVP-LIT; a rejected
+\ bind starts the failing step after the unlink, so the view shows v unbound.
 : U-REBIND ( n n n -- ) PAY {: id:n :}
    id TV-HOW {: how:n :}
-   id TV-UNLINK  0 CUR-LIT !  -1 MOVED !  U-BIND
-   how TVP-TURN-UP TVP-TURN-DOWN or and  id TV-HOW or  id cells TVP + ARENA-CELL! ;
+   id TV-UNLINK  TRAIL-N @ {: moved:n :}  0 CUR-LIT !  U-BIND
+   UOK @ 0= IF moved STEP-MARK ! EXIT THEN
+   how TVP-TURN-UP TVP-TURN-DOWN or and  id TV-HOW or  id cells TVP + ARENA-CELL!
+   id REBIND-NOTE ;
+
+\ Binds rebind i again as it was recorded, and records it again.
+: REBIND-AGAIN ( n -- ) REBIND-WIDTH * cells REBINDS @ + {: e:^ :}
+   e @ {: id:n :}   e cell+ @ {: link:n :}
+   id TV-UNLINK  id 0 TRAIL-PUSH  link id cells TVT + !
+   e 2 cells + @ id cells TVP + ARENA-CELL!
+   link 1 - dup ISVAR IF id swap PAY TVS-JOIN ELSE drop THEN
+   id REBIND-NOTE ;
 
 \ Pairs a with b; where that fails, v, the variable one of them ends in, may
 \ take the other's type. The pair stays on the worklist for its context.
@@ -6670,9 +6722,9 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET
    1 USP +!  USP @ {: base:n :}   U-TRIAL
    a b U-TERMS  base U-DRAIN-XT
    UOK @ IF RES-TRUE ;U-TRIAL  -1 USP +! EXIT THEN
-   \ The move is judged with the try taken back; a move that fits drops the
-   \ try's failure, one that does not reports it.
-   U-UNDO  y x MOVE-FITS?  fix IF x y MOVE-FITS? or THEN  dup UOK !
+   \ A strict side's value is v's type: v takes it, fixed for the call. Another
+   \ move is made only where v strictly rises; one not made reports the try's failure.
+   U-UNDO  fix IF RES-TRUE ELSE  -1 USP +!  y x TERM-UNDER?  1 USP +!  THEN  dup UOK !
    dup IF U-UNFAIL THEN  RES-TRUE ;U-TRIAL  0= IF EXIT THEN
    UNPAIR 2drop
    y v T-RES = 0= IF v y v U-REBIND EXIT THEN
@@ -6706,11 +6758,6 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : OUT-POL ( n -- n ) {: id:n :}
    id TV-LINK {: was:n :}  0 id cells TVT + !  CALL-RET @ id VAR-KEEP TY-POL
    was id cells TVT + ! ;
-
-\ Whether a is strictly below b by the moves' order, in the context of the pair
-\ U-TYPE holds, which stays as it was.
-: TERM-UNDER? ( n n -- bool ) {: a:n b:n :}
-   1 USP +!  a b MOVE-FITS?  b a MOVE-FITS? 0= and  UNPAIR 2drop  RES-TRUE UOK ! ;
 
 \ Sets var id's turn bit, trailed.
 : TV-TURN! ( n n -- ) {: id:n bit:n :}
@@ -6976,8 +7023,11 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    e UPOS-TYPE CUR-UPOS !  rh P>TYPE MK-LOGICAL  rl P>TYPE  rev IF swap THEN PAIR
    RES-TRUE ;
 
+\ The rebinds bound when this pass over the call's rows began.
+variable PASS-REBINDS
+
 : ROOT-PAIR ( n n -- )
-   1 UNIFY-GEN +!  0 MOVED !
+   1 UNIFY-GEN +!  0 FACTS-MOVED !  REBIND-N @ PASS-REBINDS !
    0 CUR-STRICT !  0 CUR-QUOT !  0 CUR-HOLD1 !  0 CUR-HOLD2 !  0 CUR-LIT !
    SCOPE-INTRO-ON @ INPUT-KIND? and CUR-ARG !
    CALL-ARMED @ CUR-CALL !
@@ -6985,15 +7035,23 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    -2 CUR-UPOS !   \ root row pair opens the spine at cursor 0
    PAIR ;
 
-\ Whether a pass that moved a variable is at the end of the root rows, which lie
-\ at the worklist's foot.
-: PASS-AGAIN? ( n n -- bool ) {: a:n b:n :}
-   MOVED @ 0=  USP @ 0 <>  or IF RES-FALSE EXIT THEN
-   a b =  a TAG S-PUSH <> or  b TAG S-PUSH <> or ;
+: CALL-AGAIN ( -- ) REBIND-N @ {: n:n :}
+   U-UNDO  U-UNFAIL  n 0 ?do i REBIND-AGAIN loop ;
+
+0 constant PASS-DONE   1 constant PASS-REPAIR   2 constant PASS-RESTART
+
+\ The pass's outcome at rows a b: a rebind restarts the call, a moved fact pairs
+\ again; the root rows lie at the worklist's foot.
+: PASS-END ( n n -- n ) {: a:n b:n :}
+   USP @ 0 <>  a b <> a TAG S-PUSH = and b TAG S-PUSH = and  or IF PASS-DONE EXIT THEN
+   REBIND-N @ PASS-REBINDS @ <> IF PASS-RESTART EXIT THEN
+   FACTS-MOVED @ IF PASS-REPAIR ELSE PASS-DONE THEN ;
 
 : U-ROW ( n n -- )
    R-RES swap R-RES swap
-   2dup PASS-AGAIN? IF 2drop FORALL-INPUT-ROOT @ CALL-WANT @ ROOT-PAIR EXIT THEN
+   2dup PASS-END {: end:n :}  end PASS-DONE <> IF 2drop
+      end PASS-RESTART = IF CALL-AGAIN THEN
+      FORALL-INPUT-ROOT @ CALL-WANT @ ROOT-PAIR EXIT THEN
    2dup U-CALL-TAIL
    2dup = IF 2drop EXIT THEN
    2dup HOLD-SECOND? IF swap THEN
@@ -7044,17 +7102,18 @@ U-DRAIN-INSTALL
 
 
 \ A unify that fails takes back its binds and records those made before its
-\ failing root-spine step for the view of a call's rejection.
+\ failing step for the view of a call's rejection.
 : UNIFY ( n n -- bool )
    TRAIL-N @ {: mark:n :}
    over FORALL-INPUT-ROOT !
    mark CALL-MARK !  dup CALL-WANT !  RET-ROW @ CALL-RET !  0 MOVE-TRY !
    0 USP !  RES-TRUE UOK !  0 FORALL-OPEN-N !
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
-   \ A throw out of a comparison skips its pop and the load may go on at the
-   \ next definition, so each UNIFY starts with no frame and an empty HOLD-I.
-   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  0 CALL-TYPE !  -1 UF-POSN !
-   ROOT-PAIR  0 U-DRAIN
+   \ A throw out of a comparison skips its pop and the load goes on, so each
+   \ UNIFY starts with no comparison open and an empty HOLD-I.
+   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  0 CALL-TYPE !  -1 UF-POSN !  0 REBIND-N !
+   \ The call's frame, which CALL-AGAIN takes the unify back to.
+   U-TRIAL  ROOT-PAIR  0 U-DRAIN  RES-TRUE ;U-TRIAL
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK ! THEN
    UOK @ ;
 
