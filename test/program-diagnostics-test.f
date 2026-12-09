@@ -335,6 +335,7 @@ variable BIG-U
    S\" = declared: a --\n   = inferred: a -- a\n   = help: give `PDC-UNDER` b n:" path GE-EXPECT-ERR-HAS
    S\" = declared: a ^a [ a n -- a ] -- a\n   = inferred: a ^a [ a n -- a ] -- a\n" path GE-EXPECT-ERR-HAS
    S\" = inferred: -- a pdc-own\n   = help: give `PDC-TWICE`" path GE-EXPECT-ERR-HAS
+   S\" = expected: [ -- ] [ [ -- ] -- [ -- ] ]\n   = found: [ str -- ] [ [ -- ] -- [ -- ] ]\n" path GE-EXPECT-ERR-HAS
    S\" = inferred: d -- pdc-two ^str d\n   = help: give `PDC-TURN`" path GE-EXPECT-ERR-HAS
    S\" = declared: --\n   = inferred: --\n   = help: give `+`" path GE-EXPECT-ERR-HAS
    S\" = declared: n --\n   = inferred: n -- n\n   = help: give `+`" path GE-EXPECT-ERR-HAS

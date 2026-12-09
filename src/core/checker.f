@@ -7784,9 +7784,11 @@ variable SG-ROWS-PUBLISH
 
 \ Every site that judges a row pins the expected/actual pair, then the reason,
 \ then FAILSET, which freezes the pin. MDIAG! is silent once the pin is closed.
-: UF-CAPTURE ( n n -- )
+: CAPTURE-PINNED ( n n -- )
    {: exp:n act:n :}
-   exp act ROWS-COVER DACT !  DEXP !  ROWS-PIN
+   \ covered as the pin shows the rows: left unbound, a row variable the failed
+   \ unify bound stops the cover above the cells that differ
+   AT-PIN  exp act ROWS-COVER  ;AT-PIN  DACT !  DEXP !
    UF>DIAG
    CELL-DIAG!
    \ a row that would contain itself shows the row variable and the row holding
@@ -7795,6 +7797,9 @@ variable SG-ROWS-PUBLISH
       MDIAG @  MD-ROW-CYCLE MDIAG!  MDIAG @ <> IF UF-EXP @ DEXP !  UF-ACT @ DACT ! THEN
    THEN
    -1 FAILSET ! ;
+: UF-CAPTURE ( n n -- ) ROWS-PIN CAPTURE-PINNED ;
+\ A step whose input row exp failed to unify with act, the row before it.
+: STEP-CAPTURE ( n n -- ) ROWS-PIN PIN-BINDS CAPTURE-PINNED ;
 
 \ The return row's twin latches the reason, RSBAD and the rows only: claiming
 \ DEXP/DACT too would relabel every return-stack mismatch as a value mismatch.
@@ -7884,7 +7889,7 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
    0 RET-ROW !
    \ The fit may widen an open argument below.
    short fit and IF din STEP-BORROWS? ELSE short THEN {: borrows:bool :}
-   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE  PIN-BINDS THEN
+   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre STEP-CAPTURE THEN
    fit OK @ and OK !
    open  SGDBASE @ R-RES TAG S-ROW <>  and  borrows or  OK @ and {: under:bool :}
    under IF
@@ -8586,7 +8591,7 @@ $10 constant LOST-INIT
    DCUR @ {: pre:n :}
    pre din UNIFY {: fit:bool :}
    \ a cell that does not fit names the mismatch as a data stack word's step does
-   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE  PIN-BINDS THEN
+   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre STEP-CAPTURE THEN
    fit OK @ and OK !
    OK @ borrows and IF
       STEP-UNDERFLOW!
@@ -8636,7 +8641,7 @@ $10 constant LOST-INIT
    din STEP-BORROWS? {: borrows:bool :}
    DCUR @ {: pre:n :}
    pre din UNIFY {: fit:bool :}
-   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre UF-CAPTURE  PIN-BINDS THEN
+   fit 0=  FAILSET @ 0=  and  OK @ and  IF din pre STEP-CAPTURE THEN
    fit OK @ and OK !
    OK @ borrows and IF
       STEP-UNDERFLOW!

@@ -80,5 +80,8 @@ defer PDC-DR ( [ -- renders ] -- )
 defer PDC-F2 ( a n -- )
 : PDC-PUT2 ( n pdc-two -- ) ! ;
 : PDC-Y2 ( pdc-two -- ) PDC-F2 ;
+\ A call whose quotations do not fit its row-polymorphic inputs.
+: PDC-APPLY ( R [ R -- R ] -- R ) execute ;
+: PDC-QPAIR ( -- n ) [: 1 die ;] [: drop [: ;] ;] PDC-APPLY execute 0 ;
 CHECK:MULTI-ERR-END . cr
 s" ok" type cr
