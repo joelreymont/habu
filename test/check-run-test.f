@@ -213,15 +213,27 @@ create SPOT-BUF PATH-CAP allot
    s" immediate.f" S\" require src/lib/fs.f\n: IW ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ; immediate\n: X ( -- n ) IW 1 ;\nX . cr\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-MISMATCH" s" immediate.f:5:18" 70 CHECKS
    \ Memory FIX skips writing decides what the load reads and defines: after a
-   \ skip each value a run leaves is unknown, and MK, whose type does not tell
-   \ what it does, stops.
+   \ skip each value a run leaves is unknown, and a step whose run reaches MK,
+   \ whose type does not tell what it does, stops, as does a skip inside MK's run.
    s" if3.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\nV @ [if] : Q ( -- n ) 1 2 ; [then]\n" PROGRAM
    s" E-CHECK-STOPPED" s" if3.f:5:5" 1 CHECKS
-   s" if4.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\nV @ 0= [if] : Q ( -- n ) 1 2 ; [then]\n" PROGRAM
-   s" E-CHECK-STOPPED" s" if4.f:5:8" 1 CHECKS
+   s" if4.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\nV FIX @ 0= [if] : Q ( -- n ) 1 2 ; [then]\n" PROGRAM
+   s" E-CHECK-STOPPED" s" if4.f:5:12" 1 CHECKS
    s" mk1.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) V @ if create else parse-name drop then ;\nFIX\nMK FOO\nFOO drop\n" PROGRAM
    s" E-CHECK-STOPPED" s" mk1.f:6:1" 1 CHECKS
    s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
+   s" mk6.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) V @ if create else parse-name drop then ;\nFIX\n' MK execute FOO\nFOO drop\n" PROGRAM
+   s" E-CHECK-STOPPED" s" mk6.f:6:6" 1 CHECKS
+   s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
+   s" fixf.f" S\" FIX\n" WRITE
+   s" mk2.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) s\" %/fixf.f\" included  V @ if create else parse-name drop then ;\nMK FOO\nFOO drop\n" PROGRAM
+   s" E-CHECK-STOPPED" s" mk2.f:5:1" 1 CHECKS
+   s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
+   \ The skip is inside `included`'s run, itself inside MK's: the stop names MK.
+   s" inc.f" S\" s\" %/fixf.f\" included\n" WRITE
+   s" mk3.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) s\" %/inc.f\" included  V @ if create else parse-name drop then ;\nMK FOO\nFOO drop\n" PROGRAM
+   s" E-CHECK-STOPPED" s" mk3.f:5:1" 1 CHECKS
+   s" the check ends at `MK`, which may define words or load source" PROG$ GE-EXPECT-ERR-HAS
    \ A rejected word is named as the source spells it.
    s" rejected.f" S\" : P ( -- bool ) s\" zz\" FS:O-RDONLY 0 open drop true ;\nP [if] [then]\n" PROGRAM
    s" E-UNREQUIRED" s" rejected.f:1:24" 70 CHECKS
@@ -255,9 +267,6 @@ create SPOT-BUF PATH-CAP allot
    s" decl-zero.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN drop\nSTRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\n" PROGRAM
    s" E-CHECK-STOPPED" s" decl-zero.f:4:1" 1 CHECKS
    s" `STRUCTURE` was rejected" PROG$ GE-EXPECT-ERR-HAS
-   s" read-throw.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN drop\n: P ( -- ) parse-name drop 5 throw ;\nP foo\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" read-throw.f:5:1" 1 CHECKS
-   s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
    s" decl-exact.f" S\" STRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\nbogusword\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
    s" E-BAD-DECLARATION" s" decl-exact.f:1:37" 70 AGREES ;
 

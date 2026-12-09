@@ -42,8 +42,9 @@
 \   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
 \                   only its run tells                           70 if REJECTED,
 \                                                                else 1
-\   LOOSE           a word the program loaded    ENDED           as a step only
-\                   whose type does not tell                     whose run tells
+\   LOOSE           a step whose run reaches a   ENDED           as a step only
+\                   word the program loaded                      whose run tells
+\                   whose type does not tell
 \                   what it does
 \   EXACT           a step that may not run, in  ENDED           as a step only
 \                   text not the program's own                   whose run tells
@@ -67,10 +68,10 @@
 \   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED
 \
 \ A step may run when its word does not act, was not rejected in this load and
-\ takes no unknown cell, and, in LOOSE, when it is no word the program loaded
-\ whose type does not tell what it does: such a word may decide by memory what
-\ it defines or reads. A skipped step's cells are dropped and as many zeros as
-\ it leaves are pushed, each marked unknown. In LOOSE every cell a step's run
+\ takes no unknown cell, and, in LOOSE, when its run reaches no word the program
+\ loaded whose type does not tell what it does: such a word may decide by memory
+\ what it defines or reads. A skipped step's cells are dropped and as many zeros
+\ as it leaves are pushed, each marked unknown. In LOOSE every cell a step's run
 \ leaves is marked unknown too, since the check cannot tell which runs read
 \ memory a skipped word would have written. A mark is kept by its cell's
 \ address, so an evaluated text sees its caller's; no mark lies at or above the
@@ -106,6 +107,7 @@ EXPORT CHECK:STEP-FACTS
 EXPORT CHECK:STEP-TAKEN
 EXPORT CHECK:STEP-LEFT
 EXPORT CHECK:STEP-LOST
+EXPORT CHECK:STEP-RUNS
 EXPORT CHECK:CTL-ACTS
 EXPORT CHECK:CTL-DEAD
 EXPORT CHECK:CTL-PARSES
@@ -241,7 +243,8 @@ variable MARKS-CAP
 variable LOOSE-SYM       \ the word whose skip left EXACT
 
 \ For the step that began with had cells, why it may not run and the word that
-\ caused it; own: a word the program loaded.
+\ caused it; own: its word is one the program loaded, or a quotation it runs has
+\ a fact its word lacks.
 : VERDICT ( n bool -- n n ) {: had:n own:bool :}
    STEP-SYM @ {: sym:n :}
    STEP-LOST @ 0<> if sym ITSELF exit then
@@ -269,6 +272,10 @@ variable NULL-ERR        \ the null device, opened by START
 variable MUTE-AT         \ REJECTION:TALLY as standard error went to NULL-ERR
 variable OWN-AT
 TYPED-VARIABLE RUN-TOKEN str   \ the token of the innermost step whose word runs
+TYPED-VARIABLE RUN-UNTOLD str  \ of the runs that may reach a word the program
+                               \ loaded, what the innermost whose type does not
+                               \ tell all leaves untold; empty for none
+TYPED-VARIABLE UNTOLD-TOKEN str  \ that run's token
 TYPED-VARIABLE OWN-TEXT bool   \ whether the source being read is the program's own
 true OWN-TEXT !
 variable DROPPED         \ the records GO dropped in the running step's run, a
@@ -370,24 +377,31 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    RUN-TOKEN @ LOOSE-SYM @ EARLIER
    s" reads source a word that did not run may have written" after STOPPED ;
 
+\ Leaves EXACT at the skip of sym; inside a run whose type does not tell what it
+\ does, that run may decide by memory, so the check stops at that run's step.
 : LOOSEN ( n -- ) {: sym:n :}
    STATE @ EXACT <> if exit then
    sym LOOSE-SYM !  LOOSE WHERE @ GO
-   OWN-TEXT @ 0= if RUN-TOKEN @ UNREAD then ;
+   OWN-TEXT @ 0= if RUN-TOKEN @ UNREAD then
+   RUN-UNTOLD @ {: what:str :}
+   what STR:LEN 0<> if UNTOLD-TOKEN @ sym EARLIER what UNTOLD-TOKEN @ STOPPED then ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
 \ Runs q, the step's word: its throw, and MAY-RUN, ITSELF, or REJECTS for a run
 \ at RUN that kept a rejection and returned. own: a word the program loaded.
 : RUN-STEP ( [ -- ] bool -- n n ) {: q own:bool :}
    WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}
-   RUN-TOKEN @ {: token:str :}
+   RUN-TOKEN @ RUN-UNTOLD @ UNTOLD-TOKEN @ {: token:str untold:str at-untold:str :}
    SRCLOC:TOKEN$ >str RUN-TOKEN !
+   own STEP-RUNS @ 0<> or  UNTOLD$ STR:LEN 0<> and if
+      UNTOLD$ RUN-UNTOLD !  SRCLOC:TOKEN$ >str UNTOLD-TOKEN !
+   then
    back ALONE? own or if OWN else RUN then {: at:n :}
    back ALONE? 0=  own and if start OWN-AT ! then
    0 DROPPED !
    STATE @ at GO
    q catch {: rc:n :}
-   token RUN-TOKEN !
+   token RUN-TOKEN !  untold RUN-UNTOLD !  at-untold UNTOLD-TOKEN !
    STATE @ back GO
    own rc 0= and if REJECTION:TALLY start - MULTI-ERR-BASE ! then
    DROPPED @ {: kept:n :}

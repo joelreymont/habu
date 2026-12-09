@@ -108,6 +108,7 @@ EXPORT CHECK:STEP-FACTS
 EXPORT CHECK:STEP-TAKEN
 EXPORT CHECK:STEP-LEFT
 EXPORT CHECK:STEP-LOST
+EXPORT CHECK:STEP-RUNS
 EXPORT CHECK:CTL-ACTS
 EXPORT CHECK-RUN:ON?
 EXPORT CHECK-RUN:LOOSE?
@@ -660,7 +661,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 \ its token is taken first, since a run that reads source moves the last token.
 : JUDGED ( [ -- ] ^u8 n bool -- ) {: q from:^ had:n own:bool :}
    TOKEN$ {: t:str :}
-   had own VERDICT {: cause:n why:n :}
+   had  own STEP-RUNS @ 0<> or  VERDICT {: cause:n why:n :}
    why MAY-RUN <> if from t cause why SKIP-STEP exit then
    STEP-SYM @ STEP-FACTS @ {: sym:n facts:n :}
    STEP-TAKEN @ STEP-LEFT @ {: took:n left:n :}

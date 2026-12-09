@@ -3463,6 +3463,7 @@ EXPORT CHECKER-REG:TS-PTR
 \ STEP-FACTS are the word's facts with those of the quotations it runs.
 \ STEP-LEFT is -1 when the row does not tell the cells the step leaves.
 \ STEP-LOST is nonzero when the word is a definition the load rejected.
+\ STEP-RUNS is nonzero when a quotation the step runs has a fact its word lacks.
 SCRATCH{
 variable STEP-ROW     \ the row before the step
 variable STEP-SYM     \ the word
@@ -3470,6 +3471,7 @@ variable STEP-FACTS
 variable STEP-TAKEN   \ cells
 variable STEP-LEFT    \ cells
 variable STEP-LOST
+variable STEP-RUNS
 }SCRATCH
 
 : STEP-ASK ( -- ) DCUR @ STEP-ROW !  0 STEP-SYM !  0 TOK-SYM ! ;
@@ -3490,6 +3492,8 @@ variable STEP-LOST
    STEP-SYM @ 0= IF TKF TKFU @ >str CHECKER-TOP-SYM drop STEP-SYM ! THEN
    STEP-SYM @ {: sym:n :}
    sym CTL-FLAGS-SYM INHSET @ or STEP-FACTS !
+   \ INHSET holds the word's own facts too: a top-level call charges them.
+   INHSET @  sym CTL-INHERITED-SYM invert and  STEP-RUNS !
    sym RECOVERY-LIVE STEP-LOST !
    STEP-ROW @ DCUR @ ROW-COMMON {: rest:n :}
    STEP-ROW @ ROW-CELLS rest ROW-CELLS - {: took:n :}
