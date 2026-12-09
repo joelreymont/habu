@@ -6953,8 +6953,24 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    a T-RES b T-RES = IF a b EXIT THEN
    a RES-FALSE QUOTS-OWN  b RES-FALSE QUOTS-OWN ;
 
+\ The fact of a cell one path holds under quotation fact pa and the other under
+\ pb: an own term on pa's rows that throws where either does and keeps intact
+\ and in place what both do; it may return. None unless both are CP-QUOT.
+: QUOT-JOIN ( n n -- n ) {: pa:n pb:n :}
+   pa CP-QUOT?  pb CP-QUOT? and 0= IF 0 EXIT THEN
+   pa CP-TYPE {: qa:n :}  pb CP-TYPE {: qb:n :}
+   qa Q>DIN qa Q>DOUT qa Q>RIN qa Q>ROUT MK-QUOT {: q:n :}
+   qa Q>BLOCK q Q-BLOCK!
+   qa Q>DIN qb Q>DIN  qa qa Q>XDFIELD  qb qb Q>XDFIELD  XMEET {: d:n :}
+   qa Q>RIN qb Q>RIN  qa qa Q>XRFIELD  qb qb Q>XRFIELD  XMEET {: r:n :}
+   q d r QX!
+   qa Q>KEPT qb Q>KEPT and q Q-KEPT!
+   qa Q>FACTS  qb Q>FACTS CTL-THROW and  or q Q-FACTS!
+   CP-QUOT 0 q 0 CP-NEW ;
+
 \ A logical cell meeting its group joins as its W fields, each merged with the
-\ group's field, so the joined row holds the group.
+\ group's field, so the joined row holds the group. Cells whose facts differ
+\ keep none, but two quotations' cells share QUOT-JOIN's.
 : ROW-JOIN-PREP ( n n -- n n )
    {: a:n b:n :}
    a R-RES {: an:n :}  b R-RES {: bn:n :}
@@ -6975,6 +6991,8 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    an P>TYPE bn P>TYPE CELL-COPIES {: at:n bt:n :}
    at ar MK-PUSH {: ao:n :}
    bt br MK-PUSH {: bo:n :}
+   an P>PROOF bn P>PROOF QUOT-JOIN {: pf:n :}
+   pf 0 <> IF pf ao P-PROOF!  pf bo P-PROOF! THEN
    an P>LOST bn P>LOST or dup ao P-LOST! bo P-LOST!
    ao bo ;
 
@@ -8953,13 +8971,13 @@ variable CWIN-KEPT                  \ its Q>KEPT bits, none when a cell wider th
 
 \ Row PRE's top cells are the window of the quotation just run and the live
 \ row's top OUTS are copies the step made: each window cell with its bit in MASK
-\ is back at its place and holds its input fact again.
+\ is back at its place and holds its input's or quotation's fact again.
 : ARGS-RETURN ( n n n -- ) {: pre:n outs:n mask:n :}
    outs CWIN-DTERMS @ - {: shift:n :}
    pre CWIN-DTERMS @ XMASK-BITS min 0 ?do
       R-RES dup TAG S-PUSH <> IF leave THEN
       mask i rshift 1 and 0 <>  shift i + 0 >=  and IF
-         dup P>PROOF ARG-NOW {: now:n :}
+         dup P>PROOF  dup CP-QUOT? 0= IF ARG-NOW THEN {: now:n :}
          now 0 <> IF now  DCUR @ shift i + ROW-SKIP R-RES  P-PROOF! THEN
       THEN
       P>REST
@@ -21915,7 +21933,7 @@ variable CURSYM
    loop ;
 
 \ The outputs of the call just stepped that its callee's NORET.PASS names hold
-\ the facts of the inputs they are.
+\ the input or quotation facts of the inputs they are.
 : CALL-PASS ( -- )
    CURSYM @ NORET-PASS@ {: pass:n :}
    pass 0= IF EXIT THEN
@@ -21927,7 +21945,7 @@ variable CURSYM
          XE-PD @ CALL-DIN @ j 1 - ROW-NODE-AT {: in:n :}
          DCUR @ CALL-DOUT @ i ROW-NODE-AT {: out:n :}
          in 0 <>  out 0 <> and IF
-            in P>PROOF ARG-NOW {: now:n :}
+            in P>PROOF  dup CP-QUOT? 0= IF ARG-NOW THEN {: now:n :}
             now 0 <> IF now out P-PROOF! THEN
          THEN
       THEN
