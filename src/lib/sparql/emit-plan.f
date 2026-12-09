@@ -626,6 +626,21 @@ STRUCTURE lower-marks DERIVE addr
    FIELD blanks ^VEC:vector<u8>
 ;STRUCTURE
 
+\ A FILTER's reads in a read index: those numbered from up to to.
+STRUCTURE filter-span DERIVE addr
+   FIELD node n  FIELD from n  FIELD to n
+;STRUCTURE
+
+\ The reads of names at and below FILTERs, numbered in walk order and kept
+\ by name.
+STRUCTURE read-index DERIVE addr
+   FIELD spans ^VEC:vector<filter-span>
+   FIELD by-node nullable<VEC:vector<u32>>  \ the spans' index by node
+   \ By name, where its reads start in places, the next name's where it ends.
+   FIELD starts ^VEC:vector<u32>
+   FIELD places ^VEC:vector<u32>  \ read numbers, by name then in walk order
+;STRUCTURE
+
 \ An aggregate call node and its SQL. Nothing appends to sql once it is
 \ stored.
 STRUCTURE aggregate DERIVE addr
@@ -934,6 +949,7 @@ STRUCTURE plan DERIVE addr
    \ Kept by a full walk, below the group under the top; none until kept.
    FIELD lower nullable<lower-marks>
    FIELD upper nullable<lower-marks>  \ the newest kept, none until kept
+   FIELD read-index nullable<read-index>  \ none until a scan needs one
    \ The highest level whose group is whole, else lower: a query's WHERE, or
    \ at the cell of a whole group whose list holds that cell alone.
    FIELD whole n

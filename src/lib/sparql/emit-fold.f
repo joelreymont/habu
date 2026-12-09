@@ -2872,8 +2872,8 @@ INSTALL-FOLD
    b NULLABLE:SOME plan PLAN-REGION !
    plan c fs false TESTED c b ;
 
-\ Names each value r merges from the substitution that r's FILTERs read;
-\ their reads walk every EXISTS below, so they are read once r merges one.
+\ Names each value r merges from the substitution that r's FILTERs read,
+\ those of every EXISTS below included; they are scanned once r merges one.
 : NAME-SUBSTITUTED ( ^plan ^relation ^VEC:vector<n> -- )
    {: plan r:^ fs:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
@@ -2887,10 +2887,8 @@ INSTALL-FOLD
          plan plan plan PLAN-OUTER @ var LOOKUP bs i end var true
          LAYER-BINDING {: m:^ :}
          m o <> m BINDING-MERGED? and if
-            dup 0= if
-               drop plan NEW-MARKS plan fs NULLABLE:SOME +FILTER-READS true
-            then
-            plan var LIVE? if m ms VEC:PUSH ! then
+            dup 0= if drop plan fs SCAN-FILTERS true then
+            plan fs var FILTERS-READ? if m ms VEC:PUSH ! then
          then
       then
       0 >U16 e !

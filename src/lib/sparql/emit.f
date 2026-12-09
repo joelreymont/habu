@@ -661,6 +661,7 @@ private
    al 0 [type] level VEC:NEW plan PLAN-LEVELS !  0 plan PLAN-STEPS !
    -1 plan PLAN-WHOLE !
    NULLABLE:NONE plan PLAN-LOWER !  NULLABLE:NONE plan PLAN-UPPER !
+   NULLABLE:NONE plan PLAN-READ-INDEX !
    NULLABLE:NONE plan PLAN-COLLECTED !
    NULLABLE:NONE plan PLAN-GRAPHS !
    lasting 0 [type] ^late-join VEC:NEW

@@ -1417,7 +1417,8 @@ private
    text s"  OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
 \ A value an EXISTS merges from its substitution, read only in an EXISTS
-\ nested in it, is named: the nested FILTER reads its column.
+\ nested in it, is named: the nested FILTER reads its column, or a sub-SELECT
+\ in it names the value.
 : TEST-EXISTS-NESTED-MERGE ( ^scoped ^VEC:vector<u8> -- )
    {: store:^ sql:^ :}
    s" exists nested merge" T-LABEL
@@ -1425,7 +1426,10 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
    text s"  AS v2 OFFSET 0) AS t5 " STR:COUNT-SUB 1 T=
-   text s" (NOT sparql.equal(t5.v2,$1))" STR:COUNT-SUB 1 T= ;
+   text s" (NOT sparql.equal(t5.v2,$1))" STR:COUNT-SUB 1 T=
+   s\" PREFIX zen: <zen:>\nSELECT * WHERE { ?s zen:has ?o0 OPTIONAL { ?o0 zen:of ?x } FILTER EXISTS { ?o0 zen:has ?o1 OPTIONAL { ?o1 zen:of ?x } FILTER EXISTS { ?o1 zen:has ?o2 { SELECT ?x WHERE { ?o2 zen:of ?x } } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"  AS v2 OFFSET 0) AS t5 " STR:COUNT-SUB 1 T= ;
 
 \ A nest of EXISTS PostgreSQL keeps as SubPlans, each under OR, writes each
 \ level's union with OFFSET 0.

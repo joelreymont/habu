@@ -21,6 +21,19 @@
 \ the frame around reads of its names is found once, by a scan of the levels
 \ below it, and holds while it stands, those levels unchanged and nothing set
 \ aside then, a set-aside needing exactly two levels.
+\
+\ The FILTERs of an EXISTS's group hold the EXISTS nested in them, each
+\ asked in turn whether its FILTERs read a variable. The read index numbers
+\ the reads of names at and below FILTERs once, in walk order, and keeps each
+\ name's numbers sorted; a FILTER met spans those of its own, so whether it
+\ reads a name is a search of that name's numbers within its span. A
+\ sub-SELECT's parts, whose reads but its names those above it do not count,
+\ are numbered after the rest. No FILTER holds an aggregate, and no variable
+\ the substitution merges is a blank node, a label being one group's: the
+\ index keeps names alone. Syntax nodes do not change, so a span holds until
+\ FILTERs PARSE made outside the index are asked about, which numbers theirs
+\ afresh; a FILTER made later, a VALUES's IN, holds no EXISTS, and one the
+\ index does not span is marked when asked.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
@@ -702,6 +715,162 @@ private
    plan PLAN-MARKS @ {: m:^ :}
    plan var BLANK-VAR? if m MARKS-BLANKS @ var + c@ 0<> exit then
    m plan var NAME-NUMBER NAME-MARKED? ;
+
+\ Pushes the name +TERM-READ marks of node n.
+: +INDEXED-TERM ( ^plan ^VEC:vector<u32> n -- )
+   {: plan slots:^ node:n :}
+   plan TREE node NODE-K N-VAR <> if exit then
+   plan TREE node NODE-VALUE@ >U32 slots VEC:PUSH ! ;
+
+\ Pushes the names +NODE-READS marks at and below node top, and a FILTER
+\ top's span; a sub-SELECT's parts wait in later.
+: +INDEXED-READS ( ^plan ^read-index ^VEC:vector<u32> ^VEC:vector<n> n -- )
+   {: plan x:^ slots:^ later:^ top:n :}
+   plan TREE {: state :}
+   slots VEC:COUNT {: from:n :}
+   top begin dup 0<> while
+      {: node:n :}
+      plan slots node +INDEXED-TERM
+      state node NODE-K {: kind:n :}
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      kind N-SELECT = if
+         state node QUERY-NAMES begin dup 0<> while
+            {: list:n :} plan slots state list NODE-A@ +INDEXED-TERM
+            state list NODE-B@
+         repeat drop
+         one later VEC:PUSH !  two later VEC:PUSH !
+         three later VEC:PUSH !  next later VEC:PUSH !  0
+      else
+         kind N-ALIAS <> if plan x slots later one RECURSE then
+         plan x slots later two RECURSE  plan x slots later three RECURSE next
+      then
+   repeat drop
+   top 0= if exit then
+   state top NODE-K N-FILTER <> if exit then
+   x READ-INDEX-SPANS @ VEC:PUSH {: sp:^ :}
+   top sp FILTER-SPAN-NODE !  from sp FILTER-SPAN-FROM !
+   slots VEC:COUNT sp FILTER-SPAN-TO ! ;
+
+\ The plan's read index, made at the first call.
+: READ-INDEX ( ^plan -- ^read-index )
+   {: plan :}
+   plan PLAN-READ-INDEX @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
+   plan SYNTAX-AL {: al:^ :}
+   al [type] read-index ALLOC:NEW {: x:^ :}
+   al 0 [type] filter-span VEC:NEW x READ-INDEX-SPANS !
+   NULLABLE:NONE x READ-INDEX-BY-NODE !
+   al plan TREE VAR-COUNT 3 + [type] u32 VEC:NEW x READ-INDEX-STARTS !
+   al 0 [type] u32 VEC:NEW x READ-INDEX-PLACES !
+   x NULLABLE:SOME plan PLAN-READ-INDEX !  x ;
+
+\ Numbers afresh the reads at and below FILTERs fs, then the sub-SELECTs'
+\ parts they meet, and sorts the numbers by slot.
+: INDEX-READS ( ^plan ^VEC:vector<n> -- )
+   {: plan fs:^ :}
+   plan READ-INDEX {: x:^ :}
+   x READ-INDEX-SPANS @ {: spans:^ :}  spans 0 VEC:RESIZE
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] u32 VEC:NEW {: slots:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: later:^ :}
+   fs VEC:COUNT 0 ?do plan x slots later fs i VEC:AT @ +INDEXED-READS loop
+   begin later VEC:COUNT dup 0<> while
+      1- {: k:n :} later k VEC:AT @ {: part:n :}  later k VEC:RESIZE
+      plan x slots later part +INDEXED-READS
+   repeat drop
+   \ A slot's count goes two past it, so the fill leaves each start in place.
+   x READ-INDEX-STARTS @ {: starts:^ :}  starts VEC:COUNT {: room:n :}
+   starts 0 VEC:RESIZE  starts room VEC:RESIZE
+   slots VEC:COUNT 0 ?do
+      starts slots i VEC:AT @ 2 + VEC:AT {: c:^ :}  c @ 1+ >U32 c !
+   loop
+   room 2 ?do
+      starts i VEC:AT @ starts i 1- VEC:AT @ + >U32 starts i VEC:AT !
+   loop
+   x READ-INDEX-PLACES @ {: places:^ :}  places slots VEC:COUNT VEC:RESIZE
+   slots VEC:COUNT 0 ?do
+      starts slots i VEC:AT @ 1+ VEC:AT {: c:^ :}
+      i >U32 places c @ VEC:AT !  c @ 1+ >U32 c !
+   loop work mark ARENA:CUT
+   x READ-INDEX-BY-NODE plan SYNTAX-AL spans VEC:COUNT
+   [: spans swap 1- VEC:AT FILTER-SPAN-NODE @ ;] REINDEX ;
+
+\ FILTER f's span in the read index, or none.
+: SPAN-OF ( ^read-index n -- nullable<filter-span> )
+   {: x:^ f:n :}
+   x READ-INDEX-SPANS @ {: spans:^ :}
+   x READ-INDEX-BY-NODE @ spans VEC:COUNT f
+   [: spans swap 1- VEC:AT FILTER-SPAN-NODE @ f = ;] FIND-ENTRY {: at:n :}
+   at 0= if NULLABLE:NONE exit then  spans at 1- VEC:AT NULLABLE:SOME ;
+
+\ Whether the plan's read index spans each of FILTERs fs that PARSE made.
+: INDEXED? ( ^plan ^VEC:vector<n> -- bool )
+   {: plan fs:^ :}
+   plan PLAN-READ-INDEX @ MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: x:^ :}
+   plan PLAN-NUMBERS @ VEC:COUNT {: made:n :}
+   fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      f made < if
+         x f SPAN-OF MATCH nullable
+            none OF false unloop exit ENDOF
+            some OF drop ENDOF
+         ;MATCH
+      then
+   loop true ;
+
+\ Where slot s's reads numbered from on start in places.
+: SLOT-FROM ( ^read-index n n -- n )
+   {: x:^ s:n from:n :}
+   x READ-INDEX-STARTS @ {: starts:^ :}  x READ-INDEX-PLACES @ {: places:^ :}
+   starts s VEC:AT @  starts s 1+ VEC:AT @
+   begin 2dup < while
+      {: lo:n hi:n :} lo hi + 1 rshift {: mid:n :}
+      places mid VEC:AT @ from < if mid 1+ hi else lo mid then
+   repeat drop ;
+
+\ Whether slot s holds a read numbered from from up to to.
+: SLOT-READ? ( ^read-index n n n -- bool )
+   {: x:^ s:n from:n to:n :}
+   x s from SLOT-FROM {: j:n :}
+   j x READ-INDEX-STARTS @ s 1+ VEC:AT @ < 0= if false exit then
+   x READ-INDEX-PLACES @ j VEC:AT @ to < ;
+
+\ Whether the span reads the variable's name.
+: SPAN-READS? ( ^plan ^read-index ^filter-span n -- bool )
+   {: plan x:^ sp:^ var:n :}
+   plan var BLANK-VAR? if false exit then
+   x plan var NAME-NUMBER sp FILTER-SPAN-FROM @ sp FILTER-SPAN-TO @ SLOT-READ? ;
+
+\ Readies FILTERS-READ? for FILTERs fs: numbers their reads unless the read
+\ index spans those PARSE made, and marks those of the others.
+: SCAN-FILTERS ( ^plan ^VEC:vector<n> -- )
+   {: plan fs:^ :}
+   plan fs INDEXED? 0= if plan fs INDEX-READS then
+   plan READ-INDEX {: x:^ :}
+   plan NEW-MARKS
+   fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      x f SPAN-OF MATCH nullable
+         none OF plan f +NODE-READS ENDOF
+         some OF drop ENDOF
+      ;MATCH
+   loop ;
+
+\ Whether FILTERs fs, readied by SCAN-FILTERS, read the variable, or it is
+\ fresh.
+: FILTERS-READ? ( ^plan ^VEC:vector<n> n -- bool )
+   {: plan fs:^ var:n :}
+   plan var LIVE? if true exit then
+   plan READ-INDEX {: x:^ :}
+   fs VEC:COUNT 0 ?do
+      x fs i VEC:AT @ SPAN-OF MATCH nullable
+         none OF ENDOF
+         some OF {: sp:^ :} plan x sp var SPAN-READS? if true unloop exit then
+         ENDOF
+      ;MATCH
+   loop false ;
 
 \ How often the marks' frame reads the variable, no blank node; a frame
 \ reading every name reads each once more.
