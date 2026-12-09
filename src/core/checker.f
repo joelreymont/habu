@@ -22813,12 +22813,13 @@ variable TCLOSE  variable TBEST  variable TREACH
 
 EXPORT CHECKER-OVERLAY:VALUE
 
-\ A call of a `constant` whose value is known leaves it as a literal does. A
-\ constant sym that acts was made of a cell a skipped step left: only the run
-\ knows its value.
+\ A call of a `constant` of known value leaves it as a literal does; one that
+\ acts holds a skipped step's stand-in, whose value only the run knows.
 : CONST-FACT! ( nullable<n> n -- ) {: sym:n :}
-   sym CTL-FLAGS-SYM CTL-ACTS and 0<> IF drop EXIT THEN
-   VALUE IF LIT-FACT! ELSE drop THEN ;
+   VALUE IF
+      sym CTL-FLAGS-SYM CTL-ACTS and 0<> IF drop EXIT THEN
+      LIT-FACT!
+   ELSE drop THEN ;
 
 EXPORT CHECKER-TAPE:K-INT
 
