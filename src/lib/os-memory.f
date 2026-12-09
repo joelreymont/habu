@@ -22,6 +22,15 @@
 \ E-AVAILABLE stating which (REASON:TEXT$). A /proc/meminfo it cannot open
 \ or read, or one over 16 KiB, throws FS's code (E-FS-OPEN, E-FS-IO,
 \ E-FS-CAPACITY).
+\ LIMIT answers the most bytes this process can be given, read at the call.
+\ On Linux it is the least of the /proc/meminfo line `MemTotal: <n> kB`, n
+\ times 1024, and the memory.max of each cgroup AVAILABLE walks, the root
+\ included; a memory.max that sets no limit for AVAILABLE sets none here.
+\ On Windows it is GlobalMemoryStatusEx's ullTotalPhys. A host with no
+\ /proc/meminfo or no MemTotal line, macOS among them, a count that is not
+\ decimal kB fitting a cell once scaled, or a failed GlobalMemoryStatusEx,
+\ throws E-LIMIT stating which (REASON:TEXT$). A /proc/meminfo it cannot
+\ open or read, or one over 16 KiB, throws FS's code as for AVAILABLE.
 \ TOUCHED+ answers which host pages of a range in an anonymous private
 \ mapping the process has touched, so a caller reads only those: a byte
 \ outside them reads as zero, which holds only in anonymous memory. On Linux
@@ -54,11 +63,12 @@
 \ fails, one over pages no WATCH registered among them, throws E-TOUCHED
 \ naming the call and the errno's text, such as `PAGEMAP_SCAN: Operation not
 \ permitted`, the errno in FS:ERRNO.
-\ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE reads its files, or
-\ on Windows the status record, into MEM:WITH-BYTES scopes, PAGE-SIZE on Windows
-\ the system record into one, TOUCHED+ the entries, or on Windows the region
-\ record, into one and its walk into a MEM:WITH-RECORD; WATCH its ioctl
-\ arguments, an ask its PAGEMAP_SCAN argument and regions, into one.
+\ STORAGE CLASS. CALLER-OWNED: constants only; AVAILABLE and LIMIT read
+\ their files, or on Windows the status record, into MEM:WITH-BYTES scopes,
+\ PAGE-SIZE on Windows the system record into one, TOUCHED+ the entries, or
+\ on Windows the region record, into one and its walk into a
+\ MEM:WITH-RECORD; WATCH its ioctl arguments, an ask its PAGEMAP_SCAN
+\ argument and regions, into one.
 \ PROCESS-WIDE: the tracking state and its two descriptors, for the
 \ process's life; a build leaves them out.
 require src/lib/error.f
@@ -78,6 +88,7 @@ private
 public
 -9310 s" the host reports no available memory" ERROR:FAULT E-AVAILABLE
 -9311 s" the host cannot say which pages of a range are touched" ERROR:FAULT E-TOUCHED
+-9312 s" the host reports no total memory" ERROR:FAULT E-LIMIT
 
 private
 
@@ -93,11 +104,10 @@ FUNCTION: OPEN-CALL open ( ^u8 n -- i32 ) ;FUNCTION
 $7FFFFFFFFFFFFFFF KB / constant KB-MAX    \ the most kB a cell holds as bytes
 
 : MEMINFO$ ( -- str ) s" /proc/meminfo" ;
-: KEY$ ( -- str ) s" MemAvailable:" ;
+\ The keys of /proc/meminfo's lines AVAILABLE and LIMIT read.
+: AVAIL-KEY$ ( -- str ) s" MemAvailable:" ;
+: TOTAL-KEY$ ( -- str ) s" MemTotal:" ;
 [then]
-
-: FAIL ( str -- )
-   E-AVAILABLE REASON:THROW ;
 
 HB-TARGET-WINDOWS? [if]
 LIBRARY KERNEL32.dll
@@ -108,6 +118,7 @@ FUNCTION: REGION-QUERY VirtualQuery ( n ^u8 n -- n ) ;FUNCTION
 48 constant INFO-BYTES      \ SYSTEM_INFO
 4 constant INFO-PAGE        \ its dwPageSize, u32
 64 constant STATUS-BYTES    \ MEMORYSTATUSEX, also its dwLength
+8 constant STATUS-TOTAL     \ its ullTotalPhys, u64
 16 constant STATUS-AVAIL    \ its ullAvailPhys, u64
 48 constant REGION-BYTES    \ MEMORY_BASIC_INFORMATION; BaseAddress at 0
 24 constant REGION-SIZE     \ its RegionSize, u64
@@ -121,11 +132,18 @@ $1000 constant MEM-COMMIT   \ the State of a committed region
 : PAGE-SIZE-CALL ( -- n )
    INFO-BYTES MEM:BYTES-ALLOC-LEN [: INFO-PAGE@ ;] MEM:WITH-BYTES ;
 
-: STATUS-AVAIL@ ( ^u8 NUM:alloc-byte-len -- n )
-   drop {: buf:^ :}
+\ The u64 at offset at of the status record in buf; a failed call throws
+\ code.
+: STATUS@ ( ^u8 NUM:alloc-byte-len n n -- n )
+   {: buf:^ cap at:n code:n :}
    STATUS-BYTES buf LE:U32!
-   buf MEMORY-STATUS 0= if s" GlobalMemoryStatusEx failed" FAIL then
-   buf STATUS-AVAIL + LE:U64@ ;
+   buf MEMORY-STATUS 0= if
+      s" GlobalMemoryStatusEx failed" code REASON:THROW
+   then
+   buf at + LE:U64@ ;
+
+: STATUS-READ ( n n -- n ) {: at:n code:n :}
+   STATUS-BYTES MEM:BYTES-ALLOC-LEN [: at code STATUS@ ;] MEM:WITH-BYTES ;
 [then]
 
 HB-TARGET-WINDOWS? 0= [if]
@@ -141,10 +159,20 @@ HB-TARGET-WINDOWS? 0= [if]
       s i key KEY-AT? if i key STR:LEN + unloop exit then
    loop -1 ;
 
-\ The offset just past the key of the text's MemAvailable line.
-: KEY-END ( str -- n )
-   KEY$ KEY-AFTER dup 0 < if
-      s" /proc/meminfo has no MemAvailable line" FAIL
+\ Throws code with the text before, the key's name, then the text after;
+\ the name is the key less its colon.
+: KEY-FAIL ( str str str n -- )
+   {: before:str key:str after:str code:n :}
+   REASON:OPEN  before REASON:APPEND
+   key STR:DATA key STR:LEN 1- >str REASON:APPEND
+   after REASON:APPEND  code REASON:STOP ;
+
+\ The offset just past the key of the text's line it starts; its absence
+\ throws code.
+: KEY-END ( str str n -- n )
+   {: s:str key:str code:n :}
+   s key KEY-AFTER dup 0 < if
+      s" /proc/meminfo has no " key s"  line" code KEY-FAIL
    then ;
 
 \ The text up to its first LF.
@@ -154,25 +182,39 @@ HB-TARGET-WINDOWS? 0= [if]
       some OF IDX>N s STR:DATA swap >str ENDOF
    ;MATCH ;
 
-\ The bytes a trimmed `<n> kB` field states.
-: FIELD-BYTES ( str -- n ) {: s:str :}
-   s s"  kB" STR:ENDS-WITH? 0= if s" MemAvailable is not in kB" FAIL then
+\ The bytes a trimmed `<n> kB` field of the key's line states; a field
+\ that is not one throws code.
+: FIELD-BYTES ( str str n -- n )
+   {: s:str key:str code:n :}
+   s s"  kB" STR:ENDS-WITH? 0= if
+      s" " key s"  is not in kB" code KEY-FAIL
+   then
    s STR:DATA s STR:LEN 3 - >str STR:RTRIM STR:PARSE-POS MATCH option
-      none OF s" MemAvailable is not a decimal count" FAIL ENDOF
+      none OF s" " key s"  is not a decimal count" code KEY-FAIL ENDOF
       some OF ENDOF
    ;MATCH {: kb:n :}
-   kb KB-MAX > if s" MemAvailable overflows a cell" FAIL then
+   kb KB-MAX > if s" " key s"  overflows a cell" code KEY-FAIL then
    kb KB * ;
 
-: TEXT-BYTES ( str -- n ) {: s:str :}
-   s KEY-END {: at:n :}
-   s STR:DATA at + s STR:LEN at - >str LINE-OF STR:TRIM FIELD-BYTES ;
+: TEXT-BYTES ( str str n -- n )
+   {: s:str key:str code:n :}
+   s key code KEY-END {: at:n :}
+   s STR:DATA at + s STR:LEN at - >str LINE-OF STR:TRIM
+   key code FIELD-BYTES ;
 
-: READ-BYTES ( ^u8 NUM:alloc-byte-len -- n )
-   drop {: buf:^ :}
-   MEMINFO$ FS:FILE? 0= if s" the host has no /proc/meminfo" FAIL then
+: READ-BYTES ( ^u8 NUM:alloc-byte-len str n -- n )
+   {: buf:^ cap key:str code:n :}
+   MEMINFO$ FS:FILE? 0= if
+      s" the host has no /proc/meminfo" code REASON:THROW
+   then
    MEMINFO$ buf MEMINFO-CAP FS:READ-ALL {: got:n :}
-   buf got >str TEXT-BYTES ;
+   buf got >str key code TEXT-BYTES ;
+
+\ The bytes /proc/meminfo's line of the key states; a missing file or
+\ line, or a field that is not decimal kB fitting a cell, throws code.
+: MEMINFO-BYTES ( str n -- n ) {: key:str code:n :}
+   MEMINFO-CAP MEM:BYTES-ALLOC-LEN [: key code READ-BYTES ;]
+   MEM:WITH-BYTES ;
 
 : SELF-CGROUP$ ( -- str ) s" /proc/self/cgroup" ;
 : CGROUP-ROOT$ ( -- str ) s" /sys/fs/cgroup" ;
@@ -181,7 +223,7 @@ HB-TARGET-WINDOWS? 0= [if]
 : USED$ ( -- str ) s" memory.current" ;
 : STAT$ ( -- str ) s" memory.stat" ;
 : INACTIVE$ ( -- str ) s" inactive_file " ;
-\ AVAILABLE's cgroup buffer: a cgroup directory's path, a memory file's
+\ The cgroup walk's buffer: a cgroup directory's path, a memory file's
 \ path, that file's text, then /proc/self/cgroup's text.
 16384 constant FILE-CAP    \ bytes of a memory file; memory.stat is under 2 KiB
 16384 constant SELF-CAP    \ bytes of /proc/self/cgroup
@@ -240,17 +282,23 @@ SELF-OFF SELF-CAP + constant CGROUP-BYTES
 
 \ The lesser of n and the headroom left under the limit lim of the cgroup
 \ sub, or n when its memory.current cannot be read.
-: LIMIT-MIN ( n n ^u8 str -- n ) {: lim:n best:n buf:^ sub:str :}
+: HEADROOM-MIN ( n n ^u8 str -- n ) {: lim:n best:n buf:^ sub:str :}
    buf sub USED$ CGROUP-COUNT MATCH option
       none OF best ENDOF
       some OF buf sub INACTIVE - 0 max  lim swap - 0 max  best min ENDOF
    ;MATCH ;
 
-\ The lesser of n and the headroom of the cgroup sub.
-: LEVEL-MIN ( n ^u8 str -- n ) {: best:n buf:^ sub:str :}
+\ The lesser of n and the limit lim of the cgroup sub.
+: MAX-MIN ( n n ^u8 str -- n ) {: lim:n best:n buf:^ sub:str :}
+   lim best min ;
+
+\ What step answers for the memory.max of the cgroup sub and n, or n when
+\ the cgroup sets no limit.
+: LEVEL-MIN ( n ^u8 str [ n n ^u8 str -- n ] -- n )
+   {: best:n buf:^ sub:str step :}
    buf sub LIMIT$ CGROUP-COUNT MATCH option
       none OF best ENDOF
-      some OF best buf sub LIMIT-MIN ENDOF
+      some OF best buf sub step execute ENDOF
    ;MATCH ;
 
 \ True when the cgroup path ends a cgroup's name at offset i.
@@ -258,30 +306,38 @@ SELF-OFF SELF-CAP + constant CGROUP-BYTES
    i rel STR:LEN = if true exit then
    rel STR:DATA i + c@ [char] / = ;
 
-\ The lesser of n and the headroom of each cgroup on the path `/a/b`,
-\ from the root down: the root, `a`, then `a/b`.
-: WALK-MIN ( n ^u8 str -- n ) {: best:n buf:^ rel:str :}
-   best buf  rel 0 0 STR:SLICE  LEVEL-MIN
+\ Steps n through each cgroup on the path `/a/b` with LEVEL-MIN, from
+\ the root down: the root, `a`, then `a/b`.
+: WALK-MIN ( n ^u8 str [ n n ^u8 str -- n ] -- n )
+   {: best:n buf:^ rel:str step :}
+   best buf  rel 0 0 STR:SLICE  step LEVEL-MIN
    rel STR:LEN 1+ 2 ?do
-      rel i LEVEL-END? if buf  rel 1 i 1- STR:SLICE  LEVEL-MIN then
+      rel i LEVEL-END? if
+         buf  rel 1 i 1- STR:SLICE  step LEVEL-MIN
+      then
    loop ;
 
-\ The lesser of n and the headroom of the cgroups the `0::/` line of the
-\ text names.
-: TEXT-MIN ( n ^u8 str -- n ) {: best:n buf:^ text:str :}
+\ Steps n through the cgroups the `0::/` line of the text names.
+: TEXT-MIN ( n ^u8 str [ n n ^u8 str -- n ] -- n )
+   {: best:n buf:^ text:str step :}
    text V2-KEY$ KEY-AFTER {: at:n :}
    at 0 < if best exit then
    text STR:DATA at + text STR:LEN at - >str LINE-OF {: rel:str :}
    rel s" /" STR:STARTS-WITH? 0= if best exit then
-   best buf rel WALK-MIN ;
+   best buf rel step WALK-MIN ;
 
-\ The lesser of n and this process's cgroup v2 headroom.
-: SELF-MIN ( n ^u8 NUM:alloc-byte-len -- n )
-   drop {: best:n buf:^ :}
+\ Steps n through this process's cgroups.
+: SELF-MIN ( n [ n n ^u8 str -- n ] ^u8 NUM:alloc-byte-len -- n )
+   drop {: best:n step buf:^ :}
    [: SELF-CGROUP$ buf SELF-OFF + SELF-CAP FS:READ-ALL ;]
    OR-UNREADABLE {: got:n :}
    got 0 < if best exit then
-   best buf  buf SELF-OFF + got >str  TEXT-MIN ;
+   best buf  buf SELF-OFF + got >str  step TEXT-MIN ;
+
+\ The cgroup walk: at each cgroup of this process that sets a memory.max,
+\ n becomes what step answers for that limit, n, the buffer and its path.
+: CGROUP-MIN ( n [ n n ^u8 str -- n ] -- n )
+   CGROUP-BYTES MEM:BYTES-ALLOC-LEN [: SELF-MIN ;] MEM:WITH-BYTES ;
 [then]
 
 \ A walk over a range's pages; offsets are bytes from the range's start.
@@ -533,14 +589,17 @@ public
    PAGE-SIZE-CALL ;
 
 HB-TARGET-WINDOWS? [if]
-: AVAILABLE ( -- n )
-   STATUS-BYTES MEM:BYTES-ALLOC-LEN [: STATUS-AVAIL@ ;] MEM:WITH-BYTES ;
+: AVAILABLE ( -- n ) STATUS-AVAIL E-AVAILABLE STATUS-READ ;
+
+: LIMIT ( -- n ) STATUS-TOTAL E-LIMIT STATUS-READ ;
 [then]
 
 HB-TARGET-WINDOWS? 0= [if]
 : AVAILABLE ( -- n )
-   MEMINFO-CAP MEM:BYTES-ALLOC-LEN [: READ-BYTES ;] MEM:WITH-BYTES
-   CGROUP-BYTES MEM:BYTES-ALLOC-LEN [: SELF-MIN ;] MEM:WITH-BYTES ;
+   AVAIL-KEY$ E-AVAILABLE MEMINFO-BYTES  [: HEADROOM-MIN ;] CGROUP-MIN ;
+
+: LIMIT ( -- n )
+   TOTAL-KEY$ E-LIMIT MEMINFO-BYTES  [: MAX-MIN ;] CGROUP-MIN ;
 [then]
 
 \ Appends a `from to` pair of offsets from the address, ascending, per run of

@@ -8,6 +8,11 @@
 \ package, so a run under a limit (`systemd-run --user --scope -p
 \ MemoryMax=2G`) checks only the bounds, and a run under none only the
 \ count.
+\ OS-MEMORY:LIMIT on Linux: positive, at least AVAILABLE, and exactly the
+\ least of /proc/meminfo's MemTotal and the memory.max of the run's cgroup
+\ and each ancestor, the root included, read by the test from the same
+\ files; the run prints the count, so a run under `systemd-run --user
+\ --scope -p MemoryMax=1G` shows 1073741824.
 \ OS-MEMORY:WATCH, WRITTEN+ and TAKE-WRITTEN+ over a fresh mapping of 64 host
 \ pages, pages 1 and 2 touched before WATCH. Where WATCH answers true,
 \ TAKE-WRITTEN+ answers those two as one run, then none; then exactly the
@@ -239,6 +244,8 @@ create DIR-BUF PATH-CAP allot
 create FILE-BUF PATH-CAP allot
 64 constant COUNT-CAP
 create COUNT-BUF COUNT-CAP allot    \ a memory.max's text
+16384 constant INFO-CAP
+create INFO-BUF INFO-CAP allot    \ /proc/meminfo's text
 
 \ The process's cgroup v2 path, `/a/b`, or an empty text when
 \ /proc/self/cgroup is not one `0::/` line.
@@ -306,8 +313,54 @@ create COUNT-BUF COUNT-CAP allot    \ a memory.max's text
       then
    loop ;
 
+\ The kB a `MemTotal: <n> kB` line states, or 0 for another line.
+: TOTAL-KB ( str -- n ) {: line:str :}
+   line s" MemTotal:" STR:STARTS-WITH? 0= if 0 exit then
+   line 9 line STR:LEN 12 - STR:SLICE STR:TRIM STR:PARSE-POS
+   MATCH option
+      none OF 0 ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ The bytes /proc/meminfo's MemTotal line states.
+: MEMTOTAL ( -- n )
+   s" /proc/meminfo" INFO-BUF INFO-CAP FS:READ-ALL {: got:n :}
+   INFO-BUF got >str {: t:str :}
+   0 0 begin t STR:LF rot STR:SPLIT-NEXT while
+      >r TOTAL-KB max r>
+   repeat 2drop
+   1024 * ;
+
+\ The lesser of n and the memory.max of the cgroup at the path, if any.
+: LEAST ( n str -- n ) {: got:n rel:str :}
+   rel LIMIT MATCH option
+      none OF got ENDOF
+      some OF got min ENDOF
+   ;MATCH ;
+
+\ What OS-MEMORY:LIMIT answers for the cgroup path `/a/b`: the least of
+\ MemTotal and the memory.max of the root, `/a` and `/a/b`.
+: WANT-LIMIT ( str -- n ) {: rel:str :}
+   MEMTOTAL  s" /" LEAST
+   rel STR:LEN 1 ?do
+      rel STR:DATA i + c@ [char] / = if rel STR:DATA i >str LEAST then
+   loop
+   rel LEAST ;
+
+: LIMIT-CASES ( -- )
+   OS-MEMORY:LIMIT {: lim:n :}
+   s" os-memory-test: LIMIT answers " type lim .
+   s" LIMIT is positive" T-LABEL
+   lim 0 > T-ASSERT
+   s" LIMIT is at least AVAILABLE" T-LABEL
+   lim OS-MEMORY:AVAILABLE < 0= T-ASSERT
+   s" LIMIT is the least of MemTotal and each cgroup's memory.max" T-LABEL
+   OWN-PATH {: rel:str :}
+   rel STR:LEN 0= if exit then
+   lim rel WANT-LIMIT T= ;
+
 : CGROUP-CASES ( -- )
-   NO-LIMIT OWN-LIMIT NESTED-LIMIT ;
+   NO-LIMIT OWN-LIMIT NESTED-LIMIT LIMIT-CASES ;
 [then]
 
 HB-TARGET-LINUX? 0= [if]
