@@ -1,13 +1,11 @@
 \ typed-storage-structural-test.f - closed structural storage cells.
 \ Run: bin/hb --load src/lib/error.f src/lib/string.f src/lib/fs.f
 \   src/habu/verify-source.f test/typed-storage-structural-test.f
-\ TYPED-VARIABLE / TYPED-BUFFER admit a closed structural cell: a non-linear
-\ one-cell con (n, bool, i64, the role tokens) or a `^` chain bottoming at
-\ one.
 
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/test/assert.f
+require src/lib/test/eval.f
 require src/lib/fs.f
 require src/habu/verify-source.f
 
@@ -72,30 +70,26 @@ TYPED-VARIABLE TSSP ^u8
 
 \ 2. Define-time admissibility: what a structural declaration accepts, and the
 \    fail-closed edge. An open var cannot be pinned at all, so it still rejects.
-TYPED-VARIABLE TSS-EVAL-A ^u8
-variable TSS-EVAL-U
-: TSS-EVAL-RUN ( -- ) TSS-EVAL-A @ TSS-EVAL-U @ >str evaluate-closed ;
-: TSS-EVAL ( str -- n ) dup STR:LEN TSS-EVAL-U ! STR:DATA TSS-EVAL-A ! [: TSS-EVAL-RUN ;] catch ;
 
 : SECTION-ADMISSIBILITY ( -- )
    \ closed structural cons and closed pointer chains are admitted
-   s" TYPED-VARIABLE TSS-OK-N n" TSS-EVAL 0 T=
-   s" TYPED-VARIABLE TSS-OK-B bool" TSS-EVAL 0 T=
-   s" TYPED-VARIABLE TSS-OK-I i64" TSS-EVAL 0 T=
-   s" TYPED-VARIABLE TSS-OK-IDX idx" TSS-EVAL 0 T=
-   s" TYPED-VARIABLE TSS-OK-FD fd" TSS-EVAL 0 T=
-   s" TYPED-VARIABLE TSS-OK-PN ^n" TSS-EVAL 0 T=
-   s" TYPED-VARIABLE TSS-OK-PU ^u8" TSS-EVAL 0 T=
-   s" TYPED-VARIABLE TSS-OK-PPU ^^u8" TSS-EVAL 0 T=
+   s" TYPED-VARIABLE TSS-OK-N n" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSS-OK-B bool" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSS-OK-I i64" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSS-OK-IDX idx" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSS-OK-FD fd" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSS-OK-PN ^n" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSS-OK-PU ^u8" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSS-OK-PPU ^^u8" TEST-EVAL:RC 0 T=
    \ an OPEN var has nothing to pin, in either position: still rejected
-   s" TYPED-VARIABLE TSS-BAD-A a" TSS-EVAL 70 T=
-   s" TYPED-VARIABLE TSS-BAD-PA ^a" TSS-EVAL 70 T=
+   s" TYPED-VARIABLE TSS-BAD-A a" TEST-EVAL:RC 70 T=
+   s" TYPED-VARIABLE TSS-BAD-PA ^a" TEST-EVAL:RC 70 T=
    \ a bare atom carries no effect to pin either
-   s" TYPED-VARIABLE TSS-BAD-XT xt" TSS-EVAL 70 T=
+   s" TYPED-VARIABLE TSS-BAD-XT xt" TEST-EVAL:RC 70 T=
    \ a LINEAR con is closed and one cell, and still rejected in BOTH positions:
    \ noncopyable
-   s" TYPED-VARIABLE TSS-BAD-LIN tsslin" TSS-EVAL 70 T=
-   s" TYPED-VARIABLE TSS-BAD-PLIN ^tsslin" TSS-EVAL 70 T=
+   s" TYPED-VARIABLE TSS-BAD-LIN tsslin" TEST-EVAL:RC 70 T=
+   s" TYPED-VARIABLE TSS-BAD-PLIN ^tsslin" TEST-EVAL:RC 70 T=
    \ the rejected names never reached the dictionary
    s" TSS-BAD-A" 0 search-wl 0= TTRUE
    s" TSS-BAD-PA" 0 search-wl 0= TTRUE
@@ -103,22 +97,24 @@ variable TSS-EVAL-U
    s" TSS-BAD-LIN" 0 search-wl 0= TTRUE
    s" TSS-BAD-PLIN" 0 search-wl 0= TTRUE ;
 
-\ 3. Why a sub-cell integer stays out of the DIRECT stored-type position, and
-\    why it is still fine inside a pointer chain.
+\ 3. u8 stays out of the DIRECT stored-type position, and is fine inside a
+\    pointer chain.
 PTR-VARIABLE TSS-PV
 
 : SECTION-SUBCELL-REASON ( -- )
-   \ a stored u8/u16/char is rejected ...
-   s" TYPED-VARIABLE TSS-BAD-U8 u8" TSS-EVAL 70 T=
-   s" TYPED-VARIABLE TSS-BAD-U16 u16" TSS-EVAL 70 T=
+   \ a stored u8 is rejected, and its help names the byte definers.
+   REJECTION:CAPTURE
+   s" TYPED-VARIABLE TSS-BAD-U8 u8" TEST-EVAL:RC 70 T=
+   REJECTION:BUFFER$ s" error[E-BAD-STORAGE]" STR:CONTAINS? TTRUE
+   REJECTION:BUFFER$
+   s" = help: hold fixed bytes in `n BUFFER: TSS-BAD-U8` or `n SCRATCH-BUFFER: TSS-BAD-U8`, which answer `^u8`, or declare `TSS-BAD-U8` with a type its definer stores, such as `n`"
+   STR:CONTAINS? TTRUE
+   REJECTION:BUFFER-OFF
    s" TSS-BAD-U8" 0 search-wl 0= TTRUE
-   \ ... because cell @ over a concrete `^u8` is a checker error, so the cell
-   \ would be unreadable by the operator its own ( -- ^u8 ) implies ...
+   \ ... a ^u8 moves with c@ and c!, never cell @ ...
    s" U1 ( ^u8 -- n ) @"                   CHECK-QUIET-CANDIDATE! 0 T=
-   \ ... while the byte operator is exactly right for it ...
    s" U2 ( ^u8 -- u8 ) c@"                 CHECK-QUIET-CANDIDATE! -1 T=
-   \ ... and one level up the span cell reads back fine, which is the shape
-   \ TYPED-VARIABLE TSSP actually mints
+   \ ... and a cell holding a ^u8, the shape TSSP mints, reads back with @
    s" U3 ( ^^u8 -- ^u8 ) @"          CHECK-QUIET-CANDIDATE! -1 T=
    \ a pointer cell reached by ptr-field takes the address of any scalar, but
    \ not a number, nor a declared `^a`, whose `a` the cell's fence would narrow
@@ -126,11 +122,36 @@ PTR-VARIABLE TSS-PV
    s" U5 ( ^u8 -- ) TSS-PV 0 ptr-field !"  CHECK-QUIET-CANDIDATE! -1 T=
    s" U6 ( n -- ) TSS-PV 0 ptr-field !"       CHECK-QUIET-CANDIDATE! 0 T= ;
 
+\ 4. A fixed definer stores a u16, u32 or char as it does a bool, at byte 0 of
+\    its cell. The declarations run as texts, so a rejected one fails its own
+\    test.
+: TSS16! ( ^u16 -- ) 5 swap ! ;
+: TSS32! ( ^u32 -- ) 70000 swap ! ;
+: TSSCH! ( ^char -- ) [char] A swap ! ;
+
+: SECTION-SUBCELL-STORED ( -- )
+   s" TYPED-VARIABLE TSS16-G u16" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSS32-G u32" TEST-EVAL:RC 0 T=
+   s" TYPED-VARIABLE TSSCH-G char" TEST-EVAL:RC 0 T=
+   s" TSS16-G TSS16!  TSS16-G @" TEST-EVAL:N 5 T=
+   s" TSS32-G TSS32!  TSS32-G @" TEST-EVAL:N 70000 T=
+   s" TSSCH-G TSSCH!  TSSCH-G @" TEST-EVAL:N 65 T=
+   s" 2 TYPED-BUFFER TSS16-B u16" TEST-EVAL:RC 0 T=
+   s" 2 TYPED-BUFFER TSS32-B u32" TEST-EVAL:RC 0 T=
+   s" 2 TYPED-BUFFER TSSCH-B char" TEST-EVAL:RC 0 T=
+   s" 0 TSS16-B TSS16!  $FFFF 1 TSS16-B !  0 TSS16-B @" TEST-EVAL:N 5 T=
+   s" 1 TSS16-B @" TEST-EVAL:N $FFFF T=
+   s" 0 TSS32-B TSS32!  $FFFFFFFF 1 TSS32-B !  0 TSS32-B @" TEST-EVAL:N 70000 T=
+   s" 1 TSS32-B @" TEST-EVAL:N $FFFFFFFF T=
+   s" 0 TSSCH-B TSSCH!  122 1 TSSCH-B !  0 TSSCH-B @" TEST-EVAL:N 65 T=
+   s" 1 TSSCH-B @" TEST-EVAL:N 122 T= ;
+
 : RUN ( -- )
    T-RESET
    SECTION-STRUCTURAL
    SECTION-ADMISSIBILITY
    SECTION-SUBCELL-REASON
+   SECTION-SUBCELL-STORED
    T-REPORT ;
 
 RUN

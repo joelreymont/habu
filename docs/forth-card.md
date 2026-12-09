@@ -469,7 +469,7 @@ width, cell count or byte count worked out by hand: a type's width can change.
 | `PTR-VARIABLE P` | a global slot holding an address | `( -- ^^a )`; callers declare the pointee: `: F ( -- ^u8 ) P @ ;` |
 | `TYPED-VARIABLE V t` | one typed cell or record | `( -- ^t )` |
 | `TYPED-VARIABLE V ^t` | a cell holding an address of `t` | `( -- ^^t )` |
-| `n TYPED-BUFFER TB t` | a fixed array of `t`, a cell or more each; a `bool` element is the first byte of its cell | `( n -- ^t )` |
+| `n TYPED-BUFFER TB t` | a fixed array of `t`, a cell or more each; a `bool`, `u16`, `u32` or `char` element sits at byte 0 of its cell | `( n -- ^t )` |
 | `DEFER-LAYOUT-BUFFER DB t` | a table of a type `LAYOUT-BUFFER` lays out (a `STRUCTURE` or `NEWTYPE`) whose count a load sets; a build keeps it with its address and quotation cells, a later file's growth included | `( n -- ^t )` plus `DB-GROW ( n -- )`, which sets the count and keeps the elements, zeroing those it exposes, and `DB-BIND ( n -- )`, which sets it and, past the capacity, starts a fresh zeroed table; either may move it — keep indices, reacquire ptrs; `n`, `bool`, a pointer or a quotation is `E-BAD-STORAGE`: put it in a one-field `STRUCTURE` |
 | `TYPED-VARIABLE V t SCRATCH-ONLY`, `n TYPED-BUFFER TB t SCRATCH-ONLY` | typed storage a build leaves out, zero again in its next piece | `( -- ^t )`, `( n -- ^t )` |
 | `n PTR-U8-TABLE TT` | a fixed table of byte pointers | `( -- ^^u8 )`, indexed with `ptr-field` |

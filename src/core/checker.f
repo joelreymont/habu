@@ -12355,11 +12355,10 @@ variable LBI-ROW      \ the rejected stored type parsed and names a row: the row
    ROW-FREE? 0= IF 0 0 RES-FALSE EXIT THEN
    LBI-T @ PARAM>FAM  LBI-T @ STORED-CELLS  RES-TRUE ;
 
-\ A con a fixed definer stores a cell each: any but a sub-cell one, and a bool,
-\ at byte 0 of its cell.
+\ A con a fixed definer stores, a cell each and a sub-cell one at byte 0 of
+\ its cell: any but u8, whose fixed storage is BUFFER:.
 : STORAGE-STRUCT-CON? ( n -- bool ) {: t:n :}
-   t TAG T-CON =
-   t STORAGE-BYTE-W 0=  t CC-BOOL MK-CON =  or  and ;
+   t TAG T-CON =  t CC-U8 MK-CON <>  and ;
 \ A layout pointee's variable argument passes when NLINEAR restricts it.
 : STORAGE-PTR-POINTEE-OK? ( n -- bool ) {: t:n :}
    t NOM-SCALAR? IF RES-TRUE EXIT THEN
@@ -19055,6 +19054,12 @@ private
       REJECTION:EMIT-STR
       s"  ENUM, SUMTYPE or STRUCTURE holding no view, region or linear value"
       REJECTION:EMIT-STR EXIT
+   THEN
+   why STG-UNSTORABLE-TYPE =  LBI-T @ CC-U8 MK-CON =  and IF
+      s" hold fixed bytes in `n BUFFER: " REJECTION:EMIT-STR  ns REJECTION:EMIT-STR
+      s" ` or `n SCRATCH-BUFFER: " REJECTION:EMIT-STR  ns REJECTION:EMIT-STR
+      s" `, which answer `^u8`, or declare " REJECTION:EMIT-STR  ns CODE-SPAN
+      s"  with a type its definer stores, such as `n`" REJECTION:EMIT-STR EXIT
    THEN
    s" declare " REJECTION:EMIT-STR  ns CODE-SPAN
    s"  with a closed, copyable type its definer stores, such as `n`" REJECTION:EMIT-STR ;

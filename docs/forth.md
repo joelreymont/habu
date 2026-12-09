@@ -2489,8 +2489,8 @@ runtime or analysis layer.
   source search where it answers, native inspection where runtime state matters.
 - **`DYNAMIC-BUFFER NAME Type` for growing typed tables**: the stored types of
   `TYPED-BUFFER`, closed non-linear layouts included, **and `u8`, `u16`,
-  `u32` and `char`**, the growable arrays of sub-cell integers; it and `ARENA` are the
-  definers that take them. `count NAME-RESERVE` allocates at least that many elements
+  `u32` and `char` at their own width**, the growable arrays of sub-cell integers; it
+  and `ARENA` pack them. `count NAME-RESERVE` allocates at least that many elements
   and keeps contents; `index NAME` answers `^Type` and checks no index; a
   smaller reserve keeps the allocation; growth may move it, so retain indices
   and reacquire pointers. A growing reserve copies the whole old capacity, so
@@ -2566,8 +2566,8 @@ runtime or analysis layer.
   record twice: a release is not safe to repeat. Nothing
   registers a record, so capture has no live-record check: release it before
   saving an image (a stripped image rejects a typed cell holding one). The
-  declaration passes the storage definers' name gate and rejects a sub-cell
-  element other than `u8` and an unknown type, defining nothing. The words
+  declaration passes the storage definers' name gate and rejects an unknown
+  type, defining nothing. The words
   that take and free a record are `DYNAMIC-STORAGE`'s private words, so a
   record's size always comes from the declared type; a record of a STRUCTURE
   type enters no other generic-pointer word.
@@ -2795,8 +2795,9 @@ sections above.
   an address and a number in cell 0 of an element, each in another variant");
   `option<^n>` loads, since `none` uses no cell. Scratch storage is not saved
   and takes any sum.
-- **Fixed `TYPED-BUFFER` elements occupy whole cells.** `2 TYPED-BUFFER TB
-  u8` is rejected `E-BAD-STORAGE`. Use `n BUFFER: B` for fixed bytes, yielding
+- **Fixed `TYPED-BUFFER` elements occupy whole cells.** A `bool`, `u16`,
+  `u32` or `char` element or `TYPED-VARIABLE` sits at byte 0 of its cell.
+  `2 TYPED-BUFFER TB u8` is rejected `E-BAD-STORAGE`. Use `n BUFFER: B` for fixed bytes, yielding
   `( -- ^u8 )`. `DYNAMIC-BUFFER` and `ARENA` store `u8`, `u16`, `u32`,
   `char` and `bool` (one byte each): `c@`/`c!` move a `u8`, and `@`/`!` move
   a `u16`, `u32`, `char` or `bool` at its width, a fetch zero-extending and a
