@@ -1467,7 +1467,7 @@ STRUCTURE fence DERIVE addr
    \ g binds only after an item folds: the type's none arm is never met.
    miss VEC:COUNT 0 > if
       f FENCE-LAST @ MATCH nullable
-         none OF plan NEW-MARKS ENDOF some OF plan swap ITEM-NEEDED ENDOF
+         none OF plan NEW-MARKS ENDOF some OF plan swap NEEDED ENDOF
       ;MATCH
    then
    miss VEC:COUNT 0 ?do
@@ -1598,7 +1598,7 @@ STRUCTURE lookup-part DERIVE addr FIELD slot ^slot FIELD key ^key ;STRUCTURE
    ;MATCH if NULLABLE:NONE else lp LOOKUP-PART-SLOT @ NULLABLE:SOME then ;
 
 \ What ITEM-LOOKUPS reads of a triple item in any relation: its reader, its
-\ predicate's and object's PART-LOOKUP, and ITEM-NEEDED's marks once made.
+\ predicate's and object's PART-LOOKUP, and NEEDED's marks once made.
 STRUCTURE lookups DERIVE addr
    FIELD reader ^reader
    FIELD pred nullable<lookup-part> FIELD obj nullable<lookup-part>
@@ -1622,13 +1622,13 @@ STRUCTURE lookups DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ ITEM-NEEDED of item it, its marks made at the first ask and made the
+\ NEEDED of item it, its marks made at the first ask and made the
 \ plan's again at a later one, as another item's may have replaced them.
 : LOOKUPS-NEEDED ( ^plan ^item ^lookups -- )
    {: plan it:^ ls:^ :}
    ls LOOKUPS-MARKS @ MATCH nullable
       none OF
-         plan it ITEM-NEEDED  plan PLAN-MARKS @ NULLABLE:SOME ls LOOKUPS-MARKS !
+         plan it NEEDED  plan PLAN-MARKS @ NULLABLE:SOME ls LOOKUPS-MARKS !
       ENDOF
       some OF plan PLAN-MARKS ! ENDOF
    ;MATCH ;

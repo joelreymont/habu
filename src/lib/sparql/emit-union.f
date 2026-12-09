@@ -125,18 +125,6 @@ private
    query 0= if false exit then
    plan query k GROUPS-BRANCHES? ;
 
-\ The index of the level whose group made level k's items: below k
-\ while a joined nested group's are its enclosing group's.
-: ITEMS-LEVEL ( ^plan n -- n )
-   {: plan k:n :}
-   plan PLAN-LEVELS @ {: ls:^ :}
-   k begin
-      dup 0 > if
-         dup ls swap VEC:AT LEVEL-ITEMS @
-         over 1- ls swap VEC:AT LEVEL-ITEMS @ =
-      else false then
-   while 1- repeat ;
-
 \ Whether a node at or below node top names variable node var: by name,
 \ so the answer holds before the plan registers either.
 : HOLDS-VAR? ( ^plan n n -- bool )

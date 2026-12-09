@@ -667,7 +667,7 @@ STRUCTURE extension DERIVE addr
    FENCE-ITEM
    l LATER-EARLY !  l LATER-FENCE !
    l NULLABLE:SOME plan PLAN-LATER !
-   plan it ITEM-NEEDED  NULLABLE:NONE plan PLAN-LATER !
+   plan it NEEDED  NULLABLE:NONE plan PLAN-LATER !
    plan var READ-LATER?
    plan var READS-AFTER {: kept:bool reads:n :}
    work mark ARENA:CUT kept reads ;

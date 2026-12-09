@@ -7,10 +7,15 @@
 \ syntax still ahead; an evaluated variable nothing reads and no
 \ substitution meets has no column, in a CTE or a lateral.
 \
-\ The reads of the levels below the top one hold until a level is pushed or
-\ popped or an OPTIONAL set aside: a level changes only while it, or a joined
-\ group sharing its items, is the top one, and a blank node made meanwhile is
-\ none they read, a label being one group's.
+\ The reads of the levels below a group and the joined groups sharing its
+\ items hold while that group stands, in one frame, with no OPTIONAL set
+\ aside: a level changes only while it, or a joined group sharing its items,
+\ is the top one, and a blank node made meanwhile is none they read, a label
+\ being one group's. The substitution changes only around an EXISTS, whose
+\ level stops the scan, and while a union's arms are written, which marks
+\ nothing; the nodes uncounted for one NEEDED lie in the top's FILTERs; and
+\ a HAVING becomes and stops being the plan's node only while its query's
+\ level is the top.
 
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
@@ -39,9 +44,9 @@ private
    1 m MARKS-DEPTH ! false m MARKS-ALL ! 1 m MARKS-ADDS !
    m plan PLAN-MARKS ! ;
 
-\ Makes the lower marks in the syntax's arena, which no region's end or CTE
+\ Makes lower marks in the syntax's arena, which no region's end or CTE
 \ point's cut frees; blanks hold room for the plan's variables.
-: NEW-LOWER-MARKS ( ^plan -- )
+: NEW-LOWER-MARKS ( ^plan -- ^lower-marks )
    {: plan :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR {: al:^ :}
    al [type] lower-marks ALLOC:NEW {: lm:^ :}
@@ -51,7 +56,7 @@ private
    1 m MARKS-ADDS !  m lm LOWER-MARKS-MARKS !
    al VEC:NEW-BYTES {: bs:^ :}
    bs plan PLAN-VARIABLES @ VEC:CAP VEC:RESERVE  bs lm LOWER-MARKS-BLANKS !
-   lm plan PLAN-LOWER ! ;
+   lm ;
 
 \ Copies marks a to b, the marks of the first n blanks.
 : COPY-MARKS ( ^plan ^marks ^marks n -- )
@@ -561,24 +566,13 @@ private
    k 1+ from ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop
    plan x GRAPH-VAR-NODE @ +TERM-READ k 1+ ;
 
-\ Marks what the levels from the scan's last to below the top one read, the
-\ variables of their GRAPHs around the branch compiling included.
-: +LOWER-READS ( ^plan n -- )
-   {: plan low:n :}
+\ Marks what the levels between a and b read, the variables of their GRAPHs
+\ around the branch compiling included.
+: +SPAN-READS ( ^plan n n -- )
+   {: plan a:n b:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT 1- {: top:n :}
-   low top = if exit then
-   plan low +LOW-READS
-   plan plan PLAN-GRAPHS @ low top +GRAPH-LEVELS {: from:n :}
-   top from ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop ;
-
-\ Marks what the top level reads once the item has folded.
-: +TOP-READS ( ^plan n ^item -- )
-   {: plan low:n it:^ :}
-   plan PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT 1- {: top:n :}
-   low top = if plan low +LOW-READS exit then
-   plan ls top VEC:AT true it +LEVEL-READS ;
+   plan plan PLAN-GRAPHS @ a b +GRAPH-LEVELS {: from:n :}
+   b from ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop ;
 
 \ The levels below a group that is a table of the group under it read its
 \ columns.
@@ -590,55 +584,77 @@ private
    top LEVEL-KIND @ EDGE-GROUP EDGE-EQ top LEVEL-NODE @ 0<> and
    under LEVEL-KIND @ EDGE-GROUP EDGE-EQ and if plan ONCE-READS then ;
 
-\ Marks what is read once the item, NULL-PTR for an Extend step, has
-\ folded: the levels down to the scan's last, outermost first.
-: NEEDED ( ^plan ^item -- )
-   {: plan it:^ :}
-   plan NEW-MARKS
-   plan STOP-LEVEL {: low:n :}
-   plan low +LOWER-READS plan +FENCE plan low it +TOP-READS ;
-
-\ Whether the lower marks are those of the levels as they stand: none was
-\ pushed since, none popped, and no item set aside.
-: LOWER-KNOWN? ( ^plan -- bool )
-   {: plan :}
-   plan PLAN-LOWER @ {: lm:^ :}
-   lm NULL-PTR = if false exit then
-   lm LOWER-MARKS-PUSHES @ plan PLAN-PUSHES @ =
-   lm LOWER-MARKS-LEVELS @ plan PLAN-LEVELS @ VEC:COUNT = and
+\ Whether the lower marks are those of the levels from low to a level at
+\ most under as they stand.
+: LOWER-HOLDS? ( ^plan ^lower-marks n n -- bool )
+   {: plan lm:^ low:n under:n :}
+   lm LOWER-MARKS-UNDER @ {: at:n :}
+   at low < at under > or if false exit then
+   lm LOWER-MARKS-LIVE @
+   lm LOWER-MARKS-FRAME @ plan PLAN-FRAME @ = and
    lm LOWER-MARKS-SET-ASIDE @ plan PLAN-AFTER-SLICE @ VEC:COUNT = and ;
 
-\ Keeps the plan's marks as the lower marks of the levels as they stand.
-: KEEP-LOWER ( ^plan -- )
-   {: plan :}
-   plan PLAN-LOWER @ NULL-PTR = if plan NEW-LOWER-MARKS then
-   plan PLAN-LOWER @ {: lm:^ :}
+\ Keeps the plan's marks as the lower marks of the levels up to under in
+\ role, made at the first keep.
+: KEEP-LOWER ( ^plan ^nullable<lower-marks> n -- )
+   {: plan role:^ under:n :}
+   role @ MATCH nullable
+      none OF plan NEW-LOWER-MARKS dup NULLABLE:SOME role ! ENDOF
+      some OF ENDOF
+   ;MATCH {: lm:^ :}
    lm LOWER-MARKS-MARKS @ {: kept:^ :}
    lm LOWER-MARKS-BLANKS @ {: bs:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: vars:n :}
    bs vars VEC:RESIZE  bs 0 VEC:AT kept MARKS-BLANKS !
    plan plan PLAN-MARKS @ kept vars COPY-MARKS
-   plan PLAN-PUSHES @ lm LOWER-MARKS-PUSHES !
-   plan PLAN-LEVELS @ VEC:COUNT lm LOWER-MARKS-LEVELS !
+   under lm LOWER-MARKS-UNDER !
+   true lm LOWER-MARKS-LIVE !
+   plan PLAN-FRAME @ lm LOWER-MARKS-FRAME !
    plan PLAN-AFTER-SLICE @ VEC:COUNT lm LOWER-MARKS-SET-ASIDE ! ;
 
-\ Marks afresh what the levels below the top read, down to level low: walked
-\ once until a level is pushed or popped or an item set aside.
-: LOWER-NEEDED ( ^plan n -- )
-   {: plan low:n :}
-   plan NEW-MARKS
-   plan LOWER-KNOWN? if
-      plan PLAN-LOWER @ {: lm:^ :}
-      plan lm LOWER-MARKS-MARKS @ plan PLAN-MARKS @
-      lm LOWER-MARKS-BLANKS @ VEC:COUNT COPY-MARKS
-   else plan low +LOWER-READS plan KEEP-LOWER then ;
+\ Whether kept lower marks hold for the levels from low to under; if so the
+\ plan's marks become theirs and the levels above them up to under's, kept.
+: KEPT-READS? ( ^plan nullable<lower-marks> n n -- bool )
+   {: plan kept low:n under:n :}
+   kept MATCH nullable
+      none OF false ENDOF
+      some OF {: lm:^ :}
+         plan lm low under LOWER-HOLDS? 0= if false exit then
+         plan lm LOWER-MARKS-MARKS @ plan PLAN-MARKS @
+         lm LOWER-MARKS-BLANKS @ VEC:COUNT COPY-MARKS
+         lm LOWER-MARKS-UNDER @ {: at:n :}
+         at under < if
+            plan at under 1+ +SPAN-READS  plan plan PLAN-UPPER under KEEP-LOWER
+         then true
+      ENDOF
+   ;MATCH ;
 
-\ As NEEDED for a top level whose items no level below shares.
-: ITEM-NEEDED ( ^plan ^item -- )
+\ Marks afresh what levels low to under read, from kept marks that hold, else
+\ by a walk that keeps them and those below the group that made under's items.
+: LOWER-NEEDED ( ^plan n n -- )
+   {: plan low:n under:n :}
+   plan NEW-MARKS
+   plan plan PLAN-UPPER @ low under KEPT-READS? if exit then
+   plan plan PLAN-LOWER @ low under KEPT-READS? if exit then
+   plan low +LOW-READS
+   plan under ITEMS-LEVEL 1- {: below:n :}
+   below low < if plan low under 1+ +SPAN-READS else
+      plan low below 1+ +SPAN-READS  plan plan PLAN-LOWER below KEEP-LOWER
+      plan below under 1+ +SPAN-READS
+   then
+   plan plan PLAN-UPPER under KEEP-LOWER ;
+
+\ Marks what is read once the item, NULL-PTR for an Extend step, has
+\ folded: the levels down to the scan's last, outermost first.
+: NEEDED ( ^plan ^item -- )
    {: plan it:^ :}
    plan STOP-LEVEL {: low:n :}
-   low plan PLAN-LEVELS @ VEC:COUNT 1- = if plan it NEEDED exit then
-   plan low LOWER-NEEDED plan +FENCE plan low it +TOP-READS ;
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- {: top:n :}
+   low top = if plan NEW-MARKS plan low +LOW-READS exit then
+   plan top ITEMS-LEVEL 1- {: under:n :}
+   plan low under LOWER-NEEDED  plan under top +SPAN-READS
+   plan +FENCE  plan ls top VEC:AT true it +LEVEL-READS ;
 
 \ Whether the variable is read after the CTE point NEEDED marked; a
 \ fresh one is until it is settled.

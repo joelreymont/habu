@@ -608,16 +608,17 @@ STRUCTURE marks DERIVE addr
    FIELD names ^u8
    FIELD counts ^u8  \ the frame at depth's reads of a name
    FIELD blanks ^u8
-   FIELD adds n  \ what a read adds to its count: 1, or 0
+   FIELD adds n  \ what a read adds to its count, 0 for none
    FIELD depth n  \ the frame a read marks; at the end, the CTE point's
    FIELD all bool  \ that frame reads every variable
 ;STRUCTURE
 
-\ The marks of the levels from the scan's last to below the top one, and the
-\ levels pushed and standing and the items set aside when they were found.
+\ The marks of the levels from the scan's last to under, which hold while
+\ the level above under stands, in their frame, with no more set aside.
 STRUCTURE lower-marks DERIVE addr
-   FIELD pushes n
-   FIELD levels n
+   FIELD under n
+   FIELD live bool  \ false once the level above under is popped
+   FIELD frame n
    FIELD set-aside n
    FIELD marks ^marks  \ its blanks point into blanks
    \ A blank's mark for each variable made when they were found.
@@ -906,8 +907,9 @@ STRUCTURE plan DERIVE addr
    \ The patterns enclosing the one compiling, outermost first.
    FIELD levels ^VEC:vector<level>
    FIELD marks ^marks  \ in the work arena until the CTE point cuts it
-   FIELD lower ^lower-marks  \ NULL-PTR until the first are kept
-   FIELD pushes n  \ the levels pushed so far
+   \ Kept by a full walk, below the group under the top; none until kept.
+   FIELD lower nullable<lower-marks>
+   FIELD upper nullable<lower-marks>  \ the newest kept, none until kept
    \ The highest level whose group is whole, else lower: a query's WHERE, or
    \ at the cell of a whole group whose list holds that cell alone.
    FIELD whole n
@@ -1066,7 +1068,6 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       plan 0 WHOLE-WHERE? if ls VEC:COUNT plan PLAN-WHOLE ! then
    then
    ls VEC:PUSH {: l:^ :}
-   1 plan PLAN-PUSHES +!
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
@@ -1079,15 +1080,38 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       ls over VEC:AT LEVEL-KIND @ EDGE-GROUP EDGE-EQ
    while repeat ;
 
+: LOWER-POPPED ( nullable<lower-marks> n -- )
+   {: kept left:n :}
+   kept MATCH nullable
+      none OF ENDOF
+      some OF {: lm:^ :}
+         lm LOWER-MARKS-UNDER @ 1+ left >= if false lm LOWER-MARKS-LIVE ! then
+      ENDOF
+   ;MATCH ;
+
 : POP-LEVEL ( ^plan -- )
    {: plan :}
    plan PLAN-LEVELS @ {: ls:^ :}
    ls ls VEC:COUNT 1- VEC:RESIZE
+   plan PLAN-LOWER @ ls VEC:COUNT LOWER-POPPED
+   plan PLAN-UPPER @ ls VEC:COUNT LOWER-POPPED
    plan PLAN-WHOLE @ ls VEC:COUNT 1- min plan PLAN-WHOLE ! ;
 
 \ Valid until the next push.
 : TOP-LEVEL ( ^plan -- ^level )
    PLAN-LEVELS @ dup VEC:COUNT 1- VEC:AT ;
+
+\ The index of the level whose group made level k's items: below k
+\ while a joined nested group's are its enclosing group's.
+: ITEMS-LEVEL ( ^plan n -- n )
+   {: plan k:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   k begin
+      dup 0 > if
+         dup ls swap VEC:AT LEVEL-ITEMS @
+         over 1- ls swap VEC:AT LEVEL-ITEMS @ =
+      else false then
+   while 1- repeat ;
 
 \ The folding group's pending FILTERs.
 : GROUP-FILTERS ( ^plan -- nullable<VEC:vector<n>> ) TOP-LEVEL LEVEL-FILTERS @ ;
