@@ -8,10 +8,10 @@
 \ as no target's page is: a chain block's chunk is its address rounded down to
 \ LARGEST, and as every chunk starts with its record, a block is alone just
 \ when it starts at such a multiple. A request the newest chunk has no room for
-\ and no listed span serves grows the chain, unless it is ALONE-FROM or more
-\ (a granule, or half of LARGEST when that is less) and the newest chunk has
-\ room for its record; such a request, or one the grown chunk cannot hold, is
-\ mapped alone in whole granules. It goes on a list beside the chain; its
+\ and no listed span serves grows the chain when it is under ALONE-FROM (a
+\ granule, or half of LARGEST when that is less); one of ALONE-FROM or more is
+\ mapped alone in whole granules, the chain grown first only when the newest
+\ chunk has no room for its record. It goes on a list beside the chain; its
 \ record is bumped from the newest chunk, so a later MARK is above it, and the
 \ newest chunk goes on filling. So neither how many arenas there are nor how
 \ large one grows is limited, and the tail a chunk leaves unused stays under
@@ -352,7 +352,7 @@ private
          some OF exit ENDOF
       ;MATCH
       bytes ALONE-FROM <  a ROOM LONE-BYTES <  or if a GROW then
-      a ROOM bytes < if a bytes ALONE exit then
+      bytes ALONE-FROM >=  a ROOM bytes <  or if a bytes ALONE exit then
    then
    a ARENA-TOP @ {: at:n :}
    at bytes + a ARENA-TOP !

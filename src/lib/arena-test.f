@@ -21,9 +21,9 @@
 \ LARGEST, maps a request of ALONE-FROM or more that fits neither the newest
 \ chunk nor a span other than alone in the whole granules it needs, bumps
 \ other than its record for it or stops filling the newest chunk after it, or
-\ maps one alone when the newest chunk has no room for that record and the
-\ chunk grown for it holds the request, or bumps that record outside the grown
-\ chunk when it does not, keeps mapped a chunk a CUT ends, or moves a top block
+\ bumps one in the chunk grown for its record when the newest chunk has no room
+\ for that record, grows the chain by more than that chunk or bumps the record
+\ outside it, keeps mapped a chunk a CUT ends, or moves a top block
 \ before its chunk is full or loses its bytes when it moves;
 \ or that leaves mapped a chunk or block alone its RELEASE, a parent's RELEASE
 \ or a CUT gives back, or unmaps a block alone born below a CUT's mark, moved
@@ -560,17 +560,20 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
-\ 16b. With no room for a block alone's record, the chain grows: ALONE-FROM is
-\ bumped at the new chunk's start; LARGEST is mapped alone, its record there.
+\ 16b. With no room for a block alone's record, the chain grows by one chunk
+\ that takes the record, and ALONE-FROM and LARGEST are each mapped alone.
 : GROWN-HOLDS ( -- )
    s" grown holds" T-LABEL
    ARENA:NEW {: a:^ :}
    a FIRST RECORD - a ARENA:MARK - CELL - ARENA:ALLOC 2drop
+   a ARENA:MARK CELL + {: start:n :}
    a ARENA:PEAK {: before:n :}
    a ALONE-FROM ARENA:ALLOC {: p:^ pn:n :}
    p pn >str ZEROED? TTRUE
-   a ARENA:PEAK before - SECOND-CHUNK T=
-   p PTR>N LARGEST mod RECORD T=
+   p PTR>N LARGEST mod 0 T=
+   a ARENA:MARK start ALONE-RECORD + T=
+   a 8 ARENA:ALLOC 2drop
+   a ARENA:PEAK before - SECOND-CHUNK FIRST + T=
    a FIRST SECOND-CHUNK + RECORD 2 * - a ARENA:MARK - CELL - ARENA:ALLOC 2drop
    a ARENA:MARK CELL + {: end:n :}
    a ARENA:PEAK {: grown:n :}
