@@ -60,6 +60,9 @@ variable CS-TICK2
 : WLOOPBACK ( n n -- n n )
    begin CS-TICK @ 0= if E-CS-BOOM throw then swap swap again ;
 : WLEAVESWAP ( n n -- n n ) 2 0 do swap CS-TICK @ IF leave THEN swap loop E-CS-BOOM throw ;
+: WRUN ( ^u8 -- ^u8 ) [: WMAYBE ;] execute ;
+: WRUNDUP ( ^u8 -- ^u8 ) [: dup drop WMAYBE ;] execute ;
+: WRUNPARTLY ( ^u8 -- ^u8 ) [: WPARTLY ;] execute ;
 : WFLIP ( n n -- n n ) swap ;
 : WOTHER ( n -- n ) drop 5 ;
 : WFLIPS ( n n -- n n ) WFLIP WFLIP E-CS-BOOM throw ;
@@ -417,6 +420,11 @@ variable CS-CHILD-ERR-U
       CS-CODE<
    CS-STALE?  CS-CODE-END
    s" C18 ( n n -- n n n ) [: WLEAVESWAP ;] catch" CS-CODE< CS-STALE? CS-CODE-END
+   \ a quotation run by `execute` keeps on its throw paths what its body keeps
+   s" C19 ( ^u8 -- n ) [: WRUN ;] catch drop c@" CHECK-QUIET-CANDIDATE! -1 T=
+   s" C20 ( ^u8 -- n ) [: WRUNDUP ;] catch drop c@" CHECK-QUIET-CANDIDATE! -1 T=
+   s" C21 ( ^u8 -- n ) [: WRUNPARTLY ;] catch drop c@" CS-CODE<
+   CS-STALE?  CS-CODE-END
    \ the input was bound to a local: the cells the callee was given are spent
    s" C4 ( ^u8 -- ^u8 n ) [: WBIND ;] catch" CS-CODE<
    CS-STALE?  CS-CODE-END
@@ -478,6 +486,10 @@ STRUCTURE cspt
    code 0= IF o CS-READ-BUNDLE ELSE 0 THEN ;
 : CS-NUM-THROW ( option<n> -- option<n> )
    drop 4 OPTION:SOME E-CS-BOOM throw ;
+: CS-PT-ZERO ( cspt ^n n -- cspt ^n n ) dup 0= IF E-CS-BOOM throw THEN ;
+: CS-PT-ID ( cspt n ^n -- cspt n ^n ) ;
+: CS-MAYP ( ^n -- ^n ) dup @ 0= IF E-CS-BOOM throw THEN ;
+: CS-OPT-MAYP ( option<a> ^n -- option<a> ^n ) CS-MAYP ;
 \ An option a generic constructor built inline: the call learns the width
 \ (`a` := n gives two cells), so the stale group is two cells one drop removes.
 : CS-INLINE-RT ( -- n )
@@ -519,6 +531,35 @@ STRUCTURE cspt
    \ an option a generic constructor built inline cannot be read
    s" B10 ( -- n ) 5 OPTION:SOME [: CS-NUM-THROW ;] catch drop MATCH option none OF 0 ENDOF some OF ENDOF ;MATCH"
       CS-CODE<  CS-STALE?  CS-CODE-END
+   \ a bundle the inner run spreads over its cells: the address above it is stale
+   s" B11 ( -- n ) 1 2 CATCH--STALE--TEST-CSPT:MAKE 0 CS-TICK [: rot rot rot swap [: CS-PT-ZERO ;] execute swap ;] catch drop @ >r drop drop r>"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ a call's outputs spread the bundle before a run or a call throws: the address is stale
+   s" B12 ( -- n ) 1 2 CATCH--STALE--TEST-CSPT:MAKE 0 CS-TICK [: rot rot rot CS-PT-ID swap [: WMAYBEN ;] execute swap ;] catch drop @ >r drop drop r>"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" B13 ( -- n ) 1 2 CATCH--STALE--TEST-CSPT:MAKE 0 CS-TICK [: rot rot rot CS-PT-ID swap WMAYBEN swap ;] catch drop @ >r drop drop r>"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ a bundle seeded at open width sits below the address: the address is stale
+   s" B14 ( -- n ) 1 2 CATCH--STALE--TEST-CSPT:MAKE CS-TICK [: swap drop 0 swap CS-MAYP swap drop 3 4 CATCH--STALE--TEST-CSPT:MAKE swap ;] catch drop @ >r drop r>"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ the option kept below the address is the input itself: the address is intact
+   s" B16 ( -- n ) 5 OPTION:SOME CS-TICK [: CS-OPT-MAYP ;] catch drop @ swap MATCH option none OF 0 ENDOF some OF ENDOF ;MATCH +"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a one-cell input the catch binds sits below the address: the address is intact
+   s" B17 ( -- n ) 5 CS-TICK [: swap drop 0 swap CS-MAYP swap drop 3 swap ;] catch drop @ nip"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a join of two literals that each overwrite the bundle below the address: the address is stale
+   s" B18 ( bool -- n ) >r 1 2 CATCH--STALE--TEST-CSPT:MAKE CS-TICK r> IF [: swap drop 0 swap CS-MAYP swap drop 3 4 CATCH--STALE--TEST-CSPT:MAKE swap ;] ELSE [: swap drop 0 swap CS-MAYP swap drop 3 4 CATCH--STALE--TEST-CSPT:MAKE swap ;] THEN catch drop @ >r drop r>"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ a `leave` that holds another cell ends the loop: the throw inside it meets the input
+   s" B19 ( -- n ) CS-TICK [: dup drop 2 0 do begin CS-TICK @ if drop CS-TICK2 leave then CS-TICK2 @ 0= if 7 throw then CS-TICK2 @ until loop ;] catch drop @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a join of two literals reads each one's mask with the widths the catch binds
+   s" B20 ( bool -- n ) >r 5 CS-TICK r> IF [: swap drop 0 swap CS-MAYP swap drop 3 swap ;] ELSE [: swap drop 0 swap CS-MAYP swap drop 3 swap ;] THEN catch drop @ nip"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a window wider than the mask still judges its top cells
+   s" B21 ( -- n ) 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1 CS-TICK [: CS-MAYP >r drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 r> ;] catch drop @ >r drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop drop r>"
+      CHECK-QUIET-CANDIDATE! -1 T=
    CS-INLINE-RT 0 T= ;
 
 \ Kept inputs map onto the caller by value: an option is one term at open

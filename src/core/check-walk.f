@@ -1674,8 +1674,8 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       ZSHAPE @ 3 = IF CTL-ZERO-FALSE or THEN
    THEN CTLNEW !
    THSET @ sig and IF
-      THDMASK @ XBASE-D ROW-TERMS XMASK-LOW
-      THRMASK @ XBASE-R ROW-TERMS XMASK-LOW
+      THDEDGES @ XEDGES-MASK XBASE-D ROW-TERMS XMASK-LOW
+      THREDGES @ XEDGES-MASK XBASE-R ROW-TERMS XMASK-LOW
    ELSE 0 0 THEN
    CTLRNEW !  CTLDNEW !
    sig IF NZ-FACT ELSE 0 THEN CTLZNEW ! ;
@@ -3550,6 +3550,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
 \ releases back to the marks.
 SCRATCH{
 variable TG-FV     variable TG-SPN     variable TG-QEN     variable TG-PTRN
+variable TG-XEDGE-N
 variable TG-STLN   variable TG-ATOMN   variable TG-PARAMN  variable TG-PSCR
 variable TG-PARG   variable TG-RIGID   variable TG-RGN     variable TG-EXT
 variable TG-GEN    variable TG-TERM-NAME
@@ -3557,6 +3558,7 @@ variable TG-GEN    variable TG-TERM-NAME
 
 : TOP-GUEST ( -- )
    FV @ TG-FV !  SPN @ TG-SPN !  QEN @ TG-QEN !  PTRN @ TG-PTRN !  STLN @ TG-STLN !
+   XEDGE-N @ TG-XEDGE-N !
    ATOMN @ TG-ATOMN !  TERM-NAME-N @ TG-TERM-NAME !  PARAMN @ TG-PARAMN !  PARAM-SCR-N @ TG-PSCR !  PARG-N @ TG-PARG !
    RIGID-N @ TG-RIGID !  RGN-N @ TG-RGN !  EXT-N @ TG-EXT !  GEN-N @ TG-GEN !
    NEW-WALK ;
@@ -3564,6 +3566,7 @@ variable TG-GEN    variable TG-TERM-NAME
 : TOP-RELEASE ( -- )
    TG-FV @ TV-CLEAR-FROM
    TG-FV @ FV !  TG-SPN @ SPN !  TG-QEN @ QEN !  TG-PTRN @ PTRN !  TG-STLN @ STLN !
+   TG-XEDGE-N @ XEDGE-N !
    TG-ATOMN @ ATOMN !  TG-TERM-NAME @ TERM-NAME-N !  TG-PARAMN @ PARAMN !  TG-PSCR @ PARAM-SCR-N !  TG-PARG @ PARG-N !
    TG-RIGID @ RIGID-N !  TG-RGN @ RGN-N !  TG-EXT @ EXT-N !  TG-GEN @ GEN-N ! ;
 
