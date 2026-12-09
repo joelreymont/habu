@@ -352,7 +352,7 @@ private
       scope o BINDING-VAR @ FIND-VAR {: k:n :}
       k 0< if false else r rd i scope k VEC:AT BINDING-SQL @ MET-INSIDE? then
       {: met:bool :}
-      plan scope o met if NULLABLE:NONE else where then false MEET
+      plan scope o k met if NULLABLE:NONE else where then false MEET-AT
    loop ;
 
 \ Joins item at, a triple of one description source, a group union or

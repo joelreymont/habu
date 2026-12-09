@@ -1246,8 +1246,9 @@ STRUCTURE chain DERIVE addr
    then
    list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR -1 > if
-         plan scope o where NULLABLE:SOME true MEET
+      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         plan scope o k where NULLABLE:SOME true MEET-AT
       else o MAY-MISS then
    loop
    scope list DROP-MET scope list SCOPE-FIRST
@@ -1383,13 +1384,14 @@ STRUCTURE chain DERIVE addr
       cols i VEC:AT {: c:^ :}
       plan b alias c SET-COLUMN
       c BINDING-VAR @ {: var:n :}
-      outer scope var FIND-VAR 0< and if plan b where +OUTER then
+      scope var FIND-VAR {: k:n :}
+      outer k 0< and if plan b where +OUTER then
       i gated VEC:COUNT < if gated i VEC:AT @ else false then
       met MATCH nullable
          none OF false ENDOF
          some OF LAYER-BINDINGS @ var FIND-VAR -1 > ENDOF
       ;MATCH or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
-      plan scope b w false MEET
+      plan scope b k w false MEET-AT
    loop r done FORGET-ALL work mark ARENA:CUT alias ;
 
 \ Joins t into r under the alias it answers, less what it SETTLED, through

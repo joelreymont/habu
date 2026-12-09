@@ -337,6 +337,21 @@ private
       list i VEC:AT BINDING-VAR @ var = if i unloop exit then
    loop -1 ;
 
+\ Each variable's FIND-VAR in the list plus one, 0 where the list binds it
+\ not, in one walk; in the work arena.
+: VAR-PLACES ( ^plan ^VEC:vector<binding> -- ^VEC:vector<n> )
+   {: plan list:^ :}
+   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW {: at:^ :}
+   list VEC:COUNT 0 ?do
+      at list i VEC:AT BINDING-VAR @ VEC:AT {: p:^ :}
+      p @ 0= if i 1+ p ! then
+   loop at ;
+
+\ Variable n's FIND-VAR in the list VAR-PLACES walked: -1 for one made since.
+: VAR-PLACE ( ^VEC:vector<n> n -- n )
+   {: at:^ var:n :}
+   var at VEC:COUNT < if at var VEC:AT @ 1- else -1 then ;
+
 \ FIND-VAR in a list that may be none, which binds nothing.
 : FIND-COLUMN ( nullable<VEC:vector<binding>> n -- n )
    {: list var:n :}
@@ -1404,15 +1419,19 @@ private
    plan where v +CONDITION false ;
 
 \ Whether the scope binds maybe a variable the list binds always.
-: GATED? ( ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
-   {: scope:^ list:^ :}
+: GATED? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
+   {: plan scope:^ list:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan scope VAR-PLACES {: at:^ :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      at o BINDING-VAR @ VAR-PLACE {: k:n :}
       k -1 > o BINDING-ALWAYS? and if
-         scope k VEC:AT BINDING-ALWAYS? 0= if true unloop exit then
+         scope k VEC:AT BINDING-ALWAYS? 0= if
+            work mark ARENA:CUT true unloop exit
+         then
       then
-   loop false ;
+   loop work mark ARENA:CUT false ;
 
 \ Whether eq, SAME-SQL of two bindings, is a test a FROM item can make.
 : TESTABLE? ( ^plan ^rel -- bool )
@@ -1669,10 +1688,9 @@ private
    ;MATCH ;
 
 \ Joins o into the scope, its condition to where unless that is none; an
-\ OPTIONAL's ON drops no row of the scope.
-: MEET ( ^plan ^VEC:vector<binding> ^binding nullable<clause> bool -- )
-   {: plan scope:^ o:^ where:nullable<clause> optional:bool :}
-   scope o BINDING-VAR @ FIND-VAR {: k:n :}
+\ OPTIONAL's ON drops no row of the scope. k is o's variable's FIND-VAR there.
+: MEET-AT ( ^plan ^VEC:vector<binding> ^binding n nullable<clause> bool -- )
+   {: plan scope:^ o:^ k:n where:nullable<clause> optional:bool :}
    k 0< if
       o scope COPY-BINDING
       optional if false scope LAST BINDING-ALWAYS! then exit
@@ -1683,6 +1701,10 @@ private
       some OF {: w:^ :} plan s o w +MEETS drop ENDOF
    ;MATCH
    plan s o optional MERGE ;
+
+: MEET ( ^plan ^VEC:vector<binding> ^binding nullable<clause> bool -- )
+   {: plan scope:^ o:^ where:nullable<clause> optional:bool :}
+   plan scope o scope o BINDING-VAR @ FIND-VAR where optional MEET-AT ;
 
 : MEET-ALL ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
       nullable<clause> bool -- )

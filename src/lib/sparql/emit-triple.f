@@ -1700,7 +1700,7 @@ STRUCTURE reader DERIVE addr
       -- ^VEC:vector<gate> )
    {: plan rs:^ alias:str r:^ strict:^ :}
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
-   r RELATION-BINDINGS @ plan rs READ-VARIABLES GATED? 0= if gates exit then
+   plan r RELATION-BINDINGS @ plan rs READ-VARIABLES GATED? 0= if gates exit then
    r RELATION-INSIDE @ LEN {: was:n :}
    rs VEC:COUNT 0 ?do
       plan rs i VEC:AT @ alias i FIRST-PART r strict gates READ-INSIDE

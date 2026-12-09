@@ -158,11 +158,11 @@ private
    s" results" JSON:WRITE-KEY JSON:WRITE-OBJECT-START
    s" bindings" JSON:WRITE-KEY JSON:WRITE-ARRAY-START WRITER$ ;
 
-\ Whether a projected variable is maybe bound.
-: MAYBE? ( ^plan ^VEC:vector<binding> ^VEC:vector<n> -- bool )
-   {: plan bs:^ names:^ :}
+\ Whether a projected variable is maybe bound; at is bs's VAR-PLACES.
+: MAYBE? ( ^plan ^VEC:vector<binding> ^VEC:vector<n> ^VEC:vector<n> -- bool )
+   {: plan bs:^ at:^ names:^ :}
    names VEC:COUNT 0 ?do
-      bs plan names i VEC:AT @ VAR FIND-VAR {: k:n :}
+      at plan names i VEC:AT @ VAR VAR-PLACE {: k:n :}
       k -1 > if
          bs k VEC:AT BINDING-ALWAYS? 0= if true unloop exit then
       then
@@ -183,12 +183,13 @@ private
 : +OBJECT ( ^plan ^relation ^VEC:vector<n> ^rel -- )
    {: plan r:^ names:^ v:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   plan bs names MAYBE? {: maybe:bool :}
+   plan bs VAR-PLACES {: at:^ :}
+   plan bs at names MAYBE? {: maybe:bool :}
    maybe if v s" jsonb_strip_nulls(" +SQL else v s" (" +SQL then
    v s" jsonb_build_object(" +SQL
    0 names VEC:COUNT 0 ?do
       names i VEC:AT @ {: node:n :}
-      bs plan node VAR FIND-VAR {: k:n :}
+      at plan node VAR VAR-PLACE {: k:n :}
       k -1 > if
          dup v swap +NEXT-PAIR 1+
          plan v plan TREE node TEXT$ +TEXT-ARG v s" ," +SQL
@@ -243,12 +244,13 @@ private
       -- ^VEC:vector<binding> )
    {: plan r:^ names:^ into:n v:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
+   plan bs VAR-PLACES {: at:^ :}
    plan names VEC:COUNT NEW-BINDINGS {: cols:^ :}
    plan PLAN-NODE @ {: was:n :}
    names VEC:COUNT 0 ?do
       names i VEC:AT @ {: node:n :}
       node plan PLAN-NODE !
-      bs plan node VAR FIND-VAR {: k:n :}
+      at plan node VAR VAR-PLACE {: k:n :}
       k -1 > if
          bs k VEC:AT cols COPY-BINDING cols LAST {: c:^ :}
          plan node into VAR-IN c BINDING-VAR !
