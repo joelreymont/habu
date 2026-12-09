@@ -469,12 +469,12 @@ private
    o BINDING-ALWAYS? s BINDING-ALWAYS! ;
 
 \ r drops its binding of the variable; the later bindings move down.
-: FORGET ( ^relation n -- )
-   {: r:^ var:n :}
+: FORGET ( ^plan ^relation n -- )
+   {: plan r:^ var:n :}
    r RELATION-BINDINGS @ {: bs:^ :}
    bs var FIND-VAR {: k:n :}
    bs VEC:COUNT 1- k ?do bs i VEC:AT bs i 1+ VEC:AT MOVE-BINDING loop
-   bs bs VEC:COUNT 1- VEC:RESIZE ;
+   bs bs VEC:COUNT 1- VEC:RESIZE plan bs k LOWERED ;
 
 \ The fresh variables a path made that the scope and occs bind: occs is the
 \ second of the two items that mention each, so nothing reads them later.
@@ -489,10 +489,10 @@ private
       then
    loop ;
 
-: FORGET-ALL ( ^relation nullable<VEC:vector<n>> -- )
-   {: r:^ list :}
+: FORGET-ALL ( ^plan ^relation nullable<VEC:vector<n>> -- )
+   {: plan r:^ list :}
    list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: vars:^ :}
-   vars VEC:COUNT 0 ?do r vars i VEC:AT @ FORGET loop ;
+   vars VEC:COUNT 0 ?do plan r vars i VEC:AT @ FORGET loop ;
 
 \ Forgets r's bindings of variables SUBSTITUTED?, once their slots have met.
 : UNSUBSTITUTE ( ^plan ^relation -- )
@@ -504,7 +504,7 @@ private
       bs i VEC:AT BINDING-VAR @ {: var:n :}
       plan var SUBSTITUTED? if plan swap var +WORK-INDEX then
    loop {: vars :}
-   r vars FORGET-ALL
+   plan r vars FORGET-ALL
    work mark ARENA:CUT ;
 
 \ The bindings whose variables UNSUBSTITUTE keeps, in a new list.
@@ -1308,14 +1308,14 @@ STRUCTURE chain DERIVE addr
    {: o:^ :} o BINDING-SHAPE @ -1 > o GUARDED? 0= and ;
 
 \ How many BARE-COLUMN?s of cols that ix marks and the table binds always the
-\ scope (at is its VAR-PLACES) binds maybe: the most gates the table can have.
-: MAYBE-INDEXED ( ^VEC:vector<binding> ^VEC:vector<n> ^VEC:vector<binding>
+\ scope (f its FINDER) binds maybe: the most gates the table can have.
+: MAYBE-INDEXED ( ^VEC:vector<binding> nullable<finder> ^VEC:vector<binding>
       ^VEC:vector<bool> -- n )
-   {: scope:^ at:^ cols:^ ix:^ :}
+   {: scope:^ f cols:^ ix:^ :}
    0 cols VEC:COUNT 0 ?do
       ix i VEC:AT @ cols i VEC:AT BARE-COLUMN? and if
          cols i VEC:AT {: o:^ :}
-         at o BINDING-VAR @ VAR-PLACE {: k:n :}
+         f scope o BINDING-VAR @ FIND-BY {: k:n :}
          k -1 > o BINDING-ALWAYS? and if
             scope k VEC:AT BINDING-ALWAYS? 0= if 1+ then
          then
@@ -1331,12 +1331,13 @@ STRUCTURE chain DERIVE addr
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
    reads 0= if gates exit then
    plan PLAN-GATING @ GATING-UNGATED GATING-EQ if gates exit then
-   plan scope VAR-PLACES {: at:^ :}
-   scope at cols ix MAYBE-INDEXED {: most:n :}
+   cols VEC:COUNT 0= if gates exit then
+   plan scope FINDER {: f :}
+   scope f cols ix MAYBE-INDEXED {: most:n :}
    most 0= plan PLAN-READS @ reads most * + MOST > or if gates exit then
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do
-      at cols i VEC:AT BINDING-VAR @ VAR-PLACE {: k:n :}
+      f scope cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
       ix i VEC:AT @ k -1 > and cols i VEC:AT BARE-COLUMN? and if
          plan b alias cols i VEC:AT SET-COLUMN
          plan scope k VEC:AT b strict gates INSIDE
@@ -1393,7 +1394,7 @@ STRUCTURE chain DERIVE addr
          some OF LAYER-BINDINGS @ var FIND-VAR -1 > ENDOF
       ;MATCH or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
       plan scope b k w false MEET-AT
-   loop r done FORGET-ALL work mark ARENA:CUT alias ;
+   loop plan r done FORGET-ALL work mark ARENA:CUT alias ;
 
 \ Joins t into r under the alias it answers, less what it SETTLED, through
 \ TABLE-GATES of ix, else a CTE where once; the item's stay for late folds.

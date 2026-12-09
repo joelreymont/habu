@@ -559,7 +559,7 @@ private
    \ arena, which still point at them, are dropped below.
    held NULL-PTR <> if held END-REGION then
    from plan NEW-CLAUSE scope r INIT-RELATION
-   r done FORGET-ALL work mark ARENA:CUT next ;
+   plan r done FORGET-ALL work mark ARENA:CUT next ;
 
 \ Whether r binds always each variable it shares with columns cols.
 : SHARES-ALWAYS? ( ^plan ^VEC:vector<binding> ^relation -- bool )

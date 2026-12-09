@@ -41,6 +41,13 @@
 \ A native COALESCE of two unmerged values stays as it is: the planner reads
 \ its columns, and the one merging it is named. Each condition but such an
 \ X's is written once, a volatile one (RAND, UUID, STRUUID) at each writing.
+\ A fold's finder cannot go stale. Only FORGET shrinks a fold relation's
+\ list, and it lowers upto to the shift's start; a nested FOLD-ALL folds a
+\ new relation, so no FORGET reaches an outer fold's list while its finder
+\ is set aside. Appends lie at or past upto and are read in before an
+\ answer. No list a fold relation held is freed during the fold, so a list
+\ at another address is read from 0. A place counts only where the binding
+\ there has the variable, so a place a shift left behind reads as none.
 
 require src/lib/sparql/store.f
 require src/lib/fmt.f
@@ -55,6 +62,7 @@ require src/lib/sparql/expression.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
+require src/lib/sparql/region.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/json/read.f
 require src/lib/memory.f
@@ -351,6 +359,60 @@ private
 : VAR-PLACE ( ^VEC:vector<n> n -- n )
    {: at:^ var:n :}
    var at VEC:COUNT < if at var VEC:AT @ 1- else -1 then ;
+
+\ The fold's finder where bs is its relation's bindings and a finder exists
+\ or bs holds more than WALK-MOST; else none.
+: FINDER ( ^plan ^VEC:vector<binding> -- nullable<finder> )
+   {: plan bs:^ :}
+   plan PLAN-FOLDING @ MATCH folding
+      outside OF NULLABLE:NONE exit ENDOF
+      joining OF {: r:^ :}
+         r RELATION-BINDINGS @ bs <> bs VEC:COUNT WALK-MOST <= or
+         if NULLABLE:NONE exit then
+         plan OWN-REGION {: rg:^ :} rg REGION-ALLOCATOR {: al:^ :}
+         al [type] finder ALLOC:NEW {: x:^ :}
+         r x FINDER-REL ! rg x FINDER-REGION !
+         al plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW x FINDER-PLACES !
+         x FOLDING-INDEXED plan PLAN-FOLDING ! x
+      ENDOF
+      indexed OF {: x:^ :}
+         x FINDER-REL @ RELATION-BINDINGS @ bs <> if NULLABLE:NONE exit then x
+      ENDOF
+   ;MATCH {: x:^ :}
+   x FINDER-LIST @ bs <> if bs x FINDER-LIST ! 0 x FINDER-UPTO ! then
+   x NULLABLE:SOME ;
+
+\ FIND-VAR of the variable in bs, through the finder FINDER gave for bs.
+: FIND-BY ( nullable<finder> ^VEC:vector<binding> n -- n )
+   {: f bs:^ var:n :}
+   f MATCH nullable
+      none OF bs var FIND-VAR exit ENDOF
+      some OF ENDOF
+   ;MATCH {: x:^ :}
+   x FINDER-PLACES @ {: at:^ :} bs VEC:COUNT {: count:n :}
+   count x FINDER-UPTO @ ?do
+      bs i VEC:AT BINDING-VAR @ {: v:n :}
+      v at VEC:COUNT >= if at v 1+ VEC:RESIZE then
+      at v VEC:AT {: p:^ :} p @ {: q:n :}
+      q 0<> if q 1- i < else false then
+      if bs q 1- VEC:AT BINDING-VAR @ v = else false then
+      0= if i 1+ >U16 p ! then
+   loop count x FINDER-UPTO !
+   var at VEC:COUNT < if at var VEC:AT @ else 0 then {: p:n :}
+   p 0<> if p count <= else false then
+   if bs p 1- VEC:AT BINDING-VAR @ var = else false then
+   if p 1- else -1 then ;
+
+\ bs's bindings from k on moved: the fold's finder of bs reads them again.
+: LOWERED ( ^plan ^VEC:vector<binding> n -- )
+   {: plan bs:^ k:n :}
+   plan PLAN-FOLDING @ MATCH folding
+      outside OF ENDOF
+      joining OF drop ENDOF
+      indexed OF {: x:^ :}
+         x FINDER-LIST @ bs = if x FINDER-UPTO @ k min x FINDER-UPTO ! then
+      ENDOF
+   ;MATCH ;
 
 \ FIND-VAR in a list that may be none, which binds nothing.
 : FIND-COLUMN ( nullable<VEC:vector<binding>> n -- n )
@@ -1421,17 +1483,15 @@ private
 \ Whether the scope binds maybe a variable the list binds always.
 : GATED? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
    {: plan scope:^ list:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan scope VAR-PLACES {: at:^ :}
+   list VEC:COUNT 0= if false exit then
+   plan scope FINDER {: f :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      at o BINDING-VAR @ VAR-PLACE {: k:n :}
+      f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > o BINDING-ALWAYS? and if
-         scope k VEC:AT BINDING-ALWAYS? 0= if
-            work mark ARENA:CUT true unloop exit
-         then
+         scope k VEC:AT BINDING-ALWAYS? 0= if true unloop exit then
       then
-   loop work mark ARENA:CUT false ;
+   loop false ;
 
 \ Whether eq, SAME-SQL of two bindings, is a test a FROM item can make.
 : TESTABLE? ( ^plan ^rel -- bool )

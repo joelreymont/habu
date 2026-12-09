@@ -137,6 +137,7 @@ require src/lib/sparql/store.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-expression.f
+require src/lib/sparql/emit-plan.f
 require src/lib/sparql/region.f
 require src/lib/sparql/statement.f
 require src/lib/pg-parameter.f
@@ -4269,6 +4270,30 @@ private
    LATE-STORE al PAIR-SQL {: written:str :}
    written s" AS NOT MATERIALIZED" STR:COUNT-SUB 1 T=
    path written T$= ;
+
+\ A chain of n `<urn:c>` triples from ?v0, then `?vn <urn:c>/<urn:c> ?o`
+\ and `?o <urn:c> ?z`.
+: FORGOTTEN-QUERY ( ^VEC:vector<u8> n -- str )
+   {: q:^ n:n :}
+   s" SELECT ?z WHERE {" q VEC:APPEND
+   n 0 ?do
+      s"  ?v" q VEC:APPEND i FMT:INT$ q VEC:APPEND s"  <urn:c> ?v" q VEC:APPEND
+      i 1+ FMT:INT$ q VEC:APPEND s"  ." q VEC:APPEND
+   loop
+   s"  ?v" q VEC:APPEND n FMT:INT$ q VEC:APPEND
+   s"  <urn:c>/<urn:c> ?o . ?o <urn:c> ?z }" q VEC:APPEND q VEC:BYTES ;
+
+\ In a fold long enough for a finder, ?o moves down when the path's fresh
+\ variable is forgotten, and the next triple still meets it there.
+: TEST-FORGOTTEN-FOUND ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a variable moved down by a forgotten one is still met" T-LABEL
+   WALK-MOST 2 + {: n:n :}
+   al 0 [type] u8 VEC:NEW n FORGOTTEN-QUERY LATE-STORE al PAIR-SQL {: sql:str :}
+   al 0 [type] u8 VEC:NEW {: m:^ :}
+   s" t" m VEC:APPEND n 2 + FMT:INT$ m VEC:APPEND s" .c = t" m VEC:APPEND
+   n 3 + FMT:INT$ m VEC:APPEND s" .id" m VEC:APPEND
+   sql m VEC:BYTES STR:COUNT-SUB 1 T= ;
 
 \ urn:p1's two sources read columns o1 and o2 of t.facts; urn:p2's and
 \ urn:q's read tables of their own.
@@ -8552,6 +8577,7 @@ private
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
    [: TEST-GRAPH-CHAIN ;] ARENA:WITH [: TEST-GRAPH-NEST-ARMS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
+   [: TEST-FORGOTTEN-FOUND ;] ARENA:WITH
    [: TEST-WALK-FUSED ;] ARENA:WITH [: TEST-STEP-SHAPES ;] ARENA:WITH
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH

@@ -711,6 +711,26 @@ STRUCTURE data-set DERIVE addr
    FIELD cte nullable<cte>  \ of its terms, none until a test reads it
 ;STRUCTURE
 
+\ A fold relation's bindings by variable; ends with its region.
+STRUCTURE finder DERIVE addr
+   FIELD rel ^relation
+   FIELD list ^VEC:vector<binding>  \ the list read in
+   FIELD upto n  \ the list's bindings below upto are read in
+   FIELD places ^VEC:vector<u16>  \ by variable: its first place plus 1
+   FIELD region ^region  \ holds the record and places
+;STRUCTURE
+
+\ The relation the innermost FOLD-ALL joins into, and its finder once made.
+ENUM folding
+   VARIANT outside ;VARIANT
+   VARIANT joining FIELD rel ^relation ;VARIANT
+   VARIANT indexed FIELD finder ^finder ;VARIANT
+;ENUM
+
+\ A fold relation of at most this many bindings is walked, not given a
+\ finder, which takes a region and a slot per variable.
+16 constant WALK-MOST
+
 \ An expression is written to out and reads the bindings in scope and the
 \ aggregates.
 STRUCTURE plan DERIVE addr
@@ -764,6 +784,7 @@ STRUCTURE plan DERIVE addr
    FIELD unjoined bool
    FIELD scope nullable<layer>
    FIELD outer nullable<layer>  \ the substitution, none outside EXISTS
+   FIELD folding folding
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.
    FIELD row str

@@ -707,7 +707,7 @@ private
    INDEXES bs VEC:COUNT 0 ?do
       bs i VEC:AT BINDING-VAR @ {: var:n :}
       plan var LIVE? 0= if plan swap var +WORK-INDEX then
-   loop r swap FORGET-ALL ;
+   loop plan r rot FORGET-ALL ;
 
 \ r drops the bindings unread once item it, which reads them, has folded.
 : DROP-BEFORE ( ^plan ^item ^relation -- )

@@ -328,13 +328,13 @@ private
    false occs VEC:COUNT 0 ?do
       occs i VEC:AT BINDING-SPREAD @ NULLABLE:SOME? or
    loop 0= if exit then
-   plan scope VAR-PLACES {: at:^ :}
+   plan scope FINDER {: f :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
       o BINDING-SPREAD @ MATCH nullable
          none OF ENDOF
          some OF {: sp:^ :}
-            at o BINDING-VAR @ VAR-PLACE {: k:n :}
+            f scope o BINDING-VAR @ FIND-BY {: k:n :}
             k -1 > if
                scope k VEC:AT {: b:^ :}
                b BINDING-SPREAD @ sp NULLABLE:SOME SAME-SPREAD? if
@@ -351,9 +351,11 @@ private
    {: plan rd:^ occs:^ r:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    r RELATION-WHERE @ NULLABLE:SOME {: where:nullable<clause> :}
+   occs VEC:COUNT 0= if exit then
+   plan scope FINDER {: f :}
    occs VEC:COUNT 0 ?do
       occs i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k 0< if false else r rd i scope k VEC:AT BINDING-SQL @ MET-INSIDE? then
       {: met:bool :}
       plan scope o k met if NULLABLE:NONE else where then false MEET-AT
@@ -379,7 +381,7 @@ private
             plan items at to rd r SINGLE-SQL {: occs:^ :}
             plan scope occs SETTLED {: done :}
             plan rd occs r MEET-READ
-            r done FORGET-ALL
+            plan r done FORGET-ALL
             plan scope occs KEEP-SPREADS
          ENDOF
       ;MATCH
@@ -2112,6 +2114,8 @@ INSTALL-FOLD
 : FOLD-ALL ( ^plan ^VEC:vector<item> ^relation ^VEC:vector<n>
       -- )
    {: plan items:^ r:^ filters:^ :}
+   plan PLAN-FOLDING @ {: saved:folding :}
+   r FOLDING-JOINING plan PLAN-FOLDING !
    plan PLAN-NODE @ {: was:n :}
    plan r NEW-EXTENSION {: ext:^ :}
    0 items VEC:COUNT 0 ?do
@@ -2129,7 +2133,12 @@ INSTALL-FOLD
       then
    loop
    plan r ext false CLOSE-VOLATILE  plan r ext CLOSE-LATERAL
-   plan items rot items VEC:COUNT r RUN ;
+   plan items rot items VEC:COUNT r RUN
+   plan PLAN-FOLDING @ MATCH folding
+      outside OF ENDOF
+      joining OF drop ENDOF
+      indexed OF FINDER-REGION @ END-REGION ENDOF
+   ;MATCH saved plan PLAN-FOLDING ! ;
 
 \ r's solutions are a union's when r folded that one joined item alone.
 : KEEP-BRANCHES ( ^VEC:vector<item> ^relation -- )
