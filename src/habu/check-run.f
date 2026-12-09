@@ -32,6 +32,9 @@
 \   EXACT           the step's run throws        the place it    the load's
 \                                                left
 \   LOOSE           the step's run throws        as a step that may not run
+\   LOOSE           the step's run at RUN        as a throw
+\                   records a rejection and
+\                   returns
 \   EXACT, LOOSE    a step that may not run, and LOOSE
 \                   its type tells what it does
 \   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
@@ -230,6 +233,8 @@ variable NULL-ERR        \ the null device, opened by START
 variable MUTE-AT         \ REJECTION:TALLY as standard error went to NULL-ERR
 variable OWN-AT          \ the count as the outermost OWN began
 variable LOOSE-SYM       \ the word whose skip left EXACT
+variable DROPPED         \ the records GO dropped in the running step's run, a
+                         \ nested step's aside
 
 : ALONE? ( n -- bool ) {: w:n :} w OWN =  w OWN-READ =  or ;
 
@@ -247,7 +252,8 @@ variable LOOSE-SYM       \ the word whose skip left EXACT
    now  was 0=  and if  NULL-ERR @ >FD FD:STDERR!  REJECTION:TALLY MUTE-AT !  exit then
    was  now 0=  and if
       KEPT-ERR @ >FD FD:STDERR!
-      REJECTION:TALLY MUTE-AT @ -  MULTI-ERR-BASE @ +  MULTI-ERR-BASE !
+      REJECTION:TALLY MUTE-AT @ -
+      dup MULTI-ERR-BASE @ +  MULTI-ERR-BASE !  DROPPED @ +  DROPPED !
    then ;
 
 : LOOSEN ( n -- ) {: sym:n :}
@@ -298,14 +304,20 @@ variable LOOSE-SYM       \ the word whose skip left EXACT
 
 \ ---- a step's run and a source's reading ----------------------------------------
 \ Runs q, the step's word, and answers its throw; own tells a word the program
-\ loaded.
+\ loaded. A run at RUN that recorded a rejection there, which the multi-error
+\ flag keeps and returns from, answers the throw it would be without the flag.
 : RUN-STEP ( [ -- ] bool -- n ) {: q own:bool :}
-   WHERE @ COUNTED {: back:n start:n :}
+   WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}
+   back ALONE? own or if OWN else RUN then {: at:n :}
    back ALONE? 0=  own and if start OWN-AT ! then
-   STATE @  back ALONE? own or if OWN else RUN then  GO
+   0 DROPPED !
+   STATE @ at GO
    q catch {: rc:n :}
    STATE @ back GO
    own rc 0= and if REJECTION:TALLY start - MULTI-ERR-BASE ! then
+   DROPPED @ {: kept:n :}
+   outer DROPPED !
+   rc 0=  at RUN =  and  kept 0<> and if EXIT-STATUS:REJECTED exit then
    rc ;
 
 \ Runs q, the interpreter reading a source.

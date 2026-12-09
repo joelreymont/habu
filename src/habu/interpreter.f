@@ -2649,7 +2649,8 @@ DYNAMIC-BUFFER STRING-TEXT u8
 
 \ A constant's record opens as DKIND:VAL, the stamp a mention of it folds to,
 \ after the top item is judged and before the constant takes the top cell.
-\ In a check a constant of an unknown cell acts, so its value is never used.
+\ In a check a constant of an unknown cell acts and holds the stand-in 0: a step
+\ that names it is skipped, but a declaration that reads it as a count reads 0.
 variable DEF-VALUE
 
 : DEF-CONSTANT ( -- )

@@ -234,7 +234,15 @@ create SPOT-BUF PATH-CAP allot
    2 RECORDS=
    s" stop-die.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: BAD ( -- n ) 1 2 ;\nW s\" bye\" 3 die\n" PROGRAM
    s" E-MISMATCH" s" stop-die.f:3:18" 70 CHECKS
-   2 RECORDS= ;
+   2 RECORDS=
+   \ A declaration that records a rejection after a skip has thrown it: the
+   \ count may be a constant's stand-in 0, so only the declaration's run tells.
+   s" decl-const.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\nSTRUCTURE sq DERIVE addr BUFFER raw K ;STRUCTURE\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" decl-const.f:4:39" 1 CHECKS
+   s" decl-zero.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN drop\nSTRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\n" PROGRAM
+   s" E-CHECK-STOPPED" s" decl-zero.f:4:39" 1 CHECKS
+   s" decl-exact.f" S\" STRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\nbogusword\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
+   s" E-BAD-DECLARATION" s" decl-exact.f:1:37" 70 AGREES ;
 
 \ Nothing a run's compiled code records after a skip is the check's; what it
 \ recorded before the skip, and what the interpreter reads inside it, is.
