@@ -1065,7 +1065,9 @@ private
    state e VOLATILE? volatile xor if exit then
    plan e EXACT-FIXED? if exit then
    plan e COMPUTED-OPERAND nip NULLABLE:SOME? if exit then
-   plan PLAN-OUT @ s"  AND " +SEP  plan e SQL-TEST ;
+   plan PLAN-OUT @ s"  AND " +SEP
+   plan PLAN-CONJUNCT @ {: was:n :} e plan PLAN-CONJUNCT !
+   plan e SQL-TEST was plan PLAN-CONJUNCT ! ;
 
 \ Adds the test of e's volatile conjuncts, or of its others, then the
 \ equalities they imply.

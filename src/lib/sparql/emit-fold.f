@@ -2302,6 +2302,11 @@ INSTALL-FOLD
    plan PLAN-REGION @ {: enclosing:^ :}
    plan TREE call NODE-A@ {: group:n :}
    plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}
+   plan PLAN-CONJUNCT @ {: c:n :}
+   \ PostgreSQL joins an EXISTS that is a whole WHERE conjunct, or its NOT.
+   c call = c 0<> if plan TREE c OP-NOT OP? plan TREE c NODE-A@ call = and
+   else false then or {: joined:bool :}
+   plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan NESTED-REGION {: a:^ :}
    a plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
@@ -2322,6 +2327,7 @@ INSTALL-FOLD
    {: r:^ rg:^ :}
    plan POP-LEVEL
    outer plan PLAN-OUTER ! was-home plan PLAN-HOME !
+   plan PLAN-UNJOINED @ {: holds:bool :} held holds or plan PLAN-UNJOINED !
    r RELATION-EMPTY? if
       negated if out s" true" +SQL else out s" false" +SQL then
    else
@@ -2336,7 +2342,13 @@ INSTALL-FOLD
       r RELATION-FROM @ EMPTY? 0= if
          out s"  FROM " +SQL out r RELATION-FROM @ +REL
       then
-      plan out r RELATION-WHERE @ +WHERE out s" )" +SQL
+      plan out r RELATION-WHERE @ +WHERE
+      joined first NULLABLE:SOME? or 0= {: apart:bool :}
+      \ PostgreSQL plans an EXISTS it does not pull up twice, plain and hashed,
+      \ and so all it holds; OFFSET 0 rules out the hashed plan.
+      apart holds and if out s"  OFFSET 0" +SQL then
+      apart if true plan PLAN-UNJOINED ! then
+      out s" )" +SQL
    then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !

@@ -3416,6 +3416,28 @@ private
 
 \ A walk in an EXISTS joins its table only where the outer layer binds
 \ its column's variable.
+\ PostgreSQL plans an EXISTS under `||` twice, plain and hashed, with all
+\ it holds, so only one holding another such EXISTS takes OFFSET 0.
+: TEST-EXISTS-FENCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
+   s" a nest of EXISTS under || fences all but the innermost" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(false || EXISTS { ?a <urn:p:1> ?b FILTER(false || EXISTS { ?b <urn:p:1> ?c FILTER(false || EXISTS { ?c <urn:p:1> ?d }) }) }) }"
+   src al PAIR-SQL {: nest:str :}
+   nest s"  OFFSET 0))" STR:COUNT-SUB 2 T=
+   nest s" t4.o IS NOT NULL))" STR:COUNT-SUB 1 T=
+   s" one EXISTS under || takes no fence" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?x FILTER(?x = 1 || EXISTS { ?x <urn:p:1> ?y }) }"
+   src al PAIR-SQL s" OFFSET 0" STR:COUNT-SUB 1 T=
+   s" a nest of whole FILTER EXISTS takes no fence" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER EXISTS { ?a <urn:p:1> ?b FILTER EXISTS { ?b <urn:p:1> ?c FILTER EXISTS { ?c <urn:p:1> ?d } } } }"
+   src al PAIR-SQL s" OFFSET 0" STR:COUNT-SUB 1 T=
+   s" a whole FILTER(!EXISTS) over a nest under || takes no fence" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(!EXISTS { ?a <urn:p:1> ?b FILTER(false || EXISTS { ?b <urn:p:1> ?c FILTER(false || EXISTS { ?c <urn:p:1> ?d }) }) }) }"
+   src al PAIR-SQL {: negated:str :}
+   negated s"  OFFSET 0))" STR:COUNT-SUB 1 T=
+   negated s" t2.o IS NOT NULL))" STR:COUNT-SUB 1 T= ;
+
 : TEST-WALK-SUBSTITUTED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
@@ -8091,6 +8113,7 @@ private
    [: TEST-SCOPE-FOLLOWS-UNION ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
+   [: TEST-EXISTS-FENCE ;] ARENA:WITH
    [: TEST-REST-MET ;] ARENA:WITH
    [: TEST-FIXED ;] ARENA:WITH
    [: TEST-FILTER-KIND ;] ARENA:WITH

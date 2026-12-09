@@ -717,6 +717,11 @@ STRUCTURE plan DERIVE addr
    \ The test node a condition's root reaches through `&&` and `||` alone, 0
    \ outside a condition.
    FIELD condition n
+   \ The test node +CONJUNCTS writes as a whole WHERE conjunct, else 0.
+   FIELD conjunct n
+   \ Whether an EXISTS neither a whole conjunct nor holding a WITH, which
+   \ PostgreSQL plans twice, was written since the innermost EXISTS began.
+   FIELD unjoined bool
    FIELD scope nullable<layer>
    FIELD outer nullable<layer>  \ the substitution, none outside EXISTS
    \ An alias of the solution a volatile EXISTS is tested over, set while its

@@ -1073,6 +1073,11 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?f ?x WHERE { ?s t:30 ?w OPTIONAL { ?f t:20 ?s OPTIONAL { ?f t:22 ?x } FILTER NOT EXISTS { ?x t:21 ?y } } }"
    s" {'head':{'vars':['s','f','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'},'f':{'type':'uri','value':'urn:test:4'},'x':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}}]}}"
    EXPECT
+   \ An EXISTS under `||` holding another: 3 keeps by the inner one, 5 by
+   \ its own test, and 4 meets no t:21.
+   s" SELECT ?s WHERE { ?s t:20 ?o FILTER(?s = t:5 || EXISTS { ?o t:21 ?x FILTER(?x = t:1 || EXISTS { ?x rdfs:label ?l }) }) }"
+   s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:5'}}]}}"
+   EXPECT
    \ An outer variable in two slots on one column meets it once.
    s" SELECT ?s WHERE { ?s t:94 ?o FILTER EXISTS { ?s t:94 ?s } }"
    s" t3.id = t1.id" 1
