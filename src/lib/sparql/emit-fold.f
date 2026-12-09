@@ -17,7 +17,24 @@
 \ WHERE, or a triple or a derived table whose `=` reaches an index of it in
 \ its own FROM item, an OPTIONAL is a LEFT JOIN whose
 \ ON holds the meeting and the
-\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. A merged value of
+\ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. Where the bindings
+\ so far bind maybe a variable the OPTIONAL's group binds always, and `=` on
+\ it reaches a read of the group in each of its solutions, the LEFT JOIN is
+\ to a lateral of the group's derived table that meets it as a triple's FROM
+\ item does (emit-binding.f), so a row that binds it finds the group's rows
+\ by index; the ON tests the meeting again with the FILTERs on the rows the
+\ lateral found, so a row on the left it found none for keeps its one row.
+\ `=` reaches the read of a triple, one or several, that binds the variable
+\ by no walk, beside a nested OPTIONAL or a FILTER, every branch's of a
+\ union, then written in the lateral rather than as a CTE, and a
+\ sub-SELECT's that projects the variable unsliced. A CTE the group's fold
+\ appends to a WITH, a volatile or building call but in the OPTIONAL's own
+\ FILTERs, an EXISTS in a BIND or a projection, and a nested OPTIONAL where
+\ an EXISTS around the OPTIONAL substitutes a binding or is volatile stop
+\ it, and such an OPTIONAL's text is the LEFT JOIN's alone. The lateral
+\ writes the group once more for each meeting, so a query's OPTIONALs take
+\ one only while the writings they add stay within MOST; any further
+\ OPTIONAL is a plain LEFT JOIN. A merged value of
 \ the bindings so far that the item binds maybe, or that an OPTIONAL binds,
 \ is named before the item joins; so is one an EXISTS's substitution merges
 \ that the group's FILTERs read, which each of its lookups merges again, and
@@ -92,8 +109,9 @@
 \ materialized CTE at the WITH, joined by name, where it has two or more
 \ kept branches, reads no enclosing row (no EXISTS around it substitutes a
 \ binding or is volatile), is in no walk's steps, has no given end and
-\ meets no maybe binding in its own FROM item, which a CTE, being no index,
-\ would read whole for each row; else it is one derived table.
+\ meets no maybe binding in its own FROM item or as the group of an
+\ OPTIONAL's lateral, which a CTE, being no index, would read whole for each
+\ row; else it is one derived table.
 \ PostgreSQL cannot pull such a union up into the query, so where it
 \ estimates one outer row it may put the derived table inside a Nested Loop
 \ with no Material node and evaluate the whole union again for each outer
@@ -134,6 +152,7 @@ require src/lib/sparql/syntax.f
 require src/lib/vector.f
 require src/lib/map-core.f
 require src/lib/sparql/expression.f
+require src/lib/sparql/pattern.f
 require src/lib/sparql/validate.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
@@ -377,12 +396,17 @@ private
    plan WORK-AL scope COPY-SCOPE {: seen:^ :}
    plan seen cols NULLABLE:NONE false MEET-ALL seen ;
 
-\ The OPTIONAL's derived table; of a group of a union's branches, its SELECT,
-\ which joins the union's table where the group left it unjoined.
+\ The OPTIONAL's derived table, its group's FROM and WHERE where it has a FROM
+\ item; of a group of a union's branches, its SELECT, which joins the
+\ union's table where the group left it unjoined.
 : SIDE-TABLE ( ^plan ^item ^VEC:vector<binding> -- ^rel )
    {: plan it:^ cols:^ :}
    it ITEM-BRANCHES @ MATCH nullable
-      none OF it ITEM-TABLE @ exit ENDOF
+      none OF
+         it ITEM-TABLE @ {: t:^ :}
+         it ITEM-WHERE @ NULLABLE:SOME? 0= if t exit then
+         plan t it ITEM-WHERE @ cols DERIVED-TABLE drop exit
+      ENDOF
       some OF ENDOF
    ;MATCH {: b:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -444,18 +468,110 @@ private
    loop
    work mark ARENA:CUT out ;
 
+\ Whether pattern x of an OPTIONAL's group, top where of the group itself,
+\ whose FILTERs the ON tests, stops `=` reaching the group's reads.
+: STOPS-EQ? ( ^plan n bool -- bool )
+   {: plan x:n top:bool :} plan TREE {: state :}
+   state x NODE-K {: kind:n :} state x NODE-FLAGS@ {: flags:n :}
+   kind N-FILTER = if top 0= flags F-VOLATILE and 0<> and exit then
+   flags F-VOLATILE F-BUILDS or and 0<> if true exit then
+   kind N-BIND = if false state state x NODE-A@ [: EXISTS-LEAF ;] WALK exit then
+   kind N-OPTIONAL = plan ROW-FREE? 0= and ;
+
+\ Whether PostgreSQL pushes `=` on the variable into pattern n, top the
+\ OPTIONAL's group, down to a triple's read in each solution, unless n's
+\ fold made a CTE; the header says which.
+: REACHED? ( ^plan n n bool -- bool )
+   {: plan part:n var:n top:bool :}
+   plan TREE {: state :} state part NODE-K {: kind:n :}
+   kind N-TRIPLE = kind N-OBJECTS = or if
+      plan part var PATTERN-BINDS? state state part NODE-B@ WALKED? 0= and exit
+   then
+   kind N-GRAPH = if plan state part NODE-B@ var false RECURSE exit then
+   kind N-UNION = if
+      plan state part NODE-A@ var false RECURSE 0= if false exit then
+      plan state part NODE-B@ var false RECURSE exit
+   then
+   kind N-SELECT = if
+      plan part var PROJECTS? 0= plan part SLICED? or if false exit then
+      state state part NODE-A@ EXISTS-IN? if false exit then
+      plan state part NODE-B@ var false RECURSE exit
+   then
+   kind N-GROUP <> if false exit then
+   false state part NODE-A@ begin dup 0<> while
+      {: found:bool list:n :} state list NODE-A@ {: x:n :}
+      plan x top STOPS-EQ? if false exit then
+      found plan x var false RECURSE or
+      state list NODE-B@
+   repeat drop ;
+
+\ Whether the scope binds maybe what the OPTIONAL's column o binds always and
+\ its group is REACHED? by.
+: GATE-COLUMN? ( ^plan ^item ^VEC:vector<binding> ^binding -- bool )
+   {: plan it:^ scope:^ o:^ :}
+   scope o BINDING-VAR @ FIND-VAR {: k:n :}
+   k 0< o BINDING-ALWAYS? 0= or if false exit then
+   scope k VEC:AT BINDING-ALWAYS? if false exit then
+   plan plan scope k VEC:AT o SAME-SQL TESTABLE? 0= if false exit then
+   plan plan TREE it ITEM-NODE @ NODE-A@ o BINDING-VAR @ true REACHED? ;
+
+\ Whether the OPTIONAL's table is to test its meetings itself: its group's
+\ fold made no CTE, it has a GATE-COLUMN?, and its writings for each keep
+\ PLAN-AGAIN within MOST.
+: GATED-OPTIONAL? ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
+      -- bool )
+   {: plan it:^ cols:^ scope:^ :}
+   it ITEM-AGAIN @ 0= if false exit then
+   0 cols VEC:COUNT 0 ?do
+      plan it scope cols i VEC:AT GATE-COLUMN? if 1+ then
+   loop {: n:n :}
+   n 0<> n it ITEM-AGAIN @ * plan PLAN-AGAIN @ + MOST <= and ;
+
+\ The FROM item of the OPTIONAL's derived table t under the alias, a lateral
+\ that tests what its columns cols can meet of the scope; the rows that leave
+\ every gate unbound read one materialized copy of t.
+: GATED-SIDE ( ^plan ^item ^rel str ^VEC:vector<binding> ^VEC:vector<binding>
+      -- ^rel )
+   {: plan it:^ t:^ alias:str cols:^ scope:^ :}
+   plan plan WORK-AL CLAUSE-IN {: strict:^ :}
+   plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: o:^ :}
+      scope o BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         scope k VEC:AT {: s:^ :}
+         s BINDING-ALWAYS? if true else plan it scope o GATE-COLUMN? then
+         if plan s o strict gates INSIDE drop then
+      then
+   loop
+   plan NEW-SQL {: x:^ :} t x alias +AS-OF
+   gates VEC:COUNT 0= if x exit then
+   \ +GATED writes the group once more for each gate.
+   gates VEC:COUNT it ITEM-AGAIN @ * plan PLAN-AGAIN +!
+   plan t alias GATE-COPY {: last:^ :}
+   plan NEW-SQL {: out:^ :}
+   out s" LATERAL " +SQL plan out x last alias strict gates +GATED out ;
+
 \ Appends the OPTIONAL's table to r's FROM, its columns meeting r's bindings
-\ in on: a group's FROM as it is, its WHERE in on, else a derived table.
+\ in on: a lateral where GATED-OPTIONAL?, else a group's FROM as it is, its
+\ WHERE in on, or a derived table.
 : +OPTIONAL-TABLE ( ^plan ^item ^VEC:vector<binding> ^relation ^clause
       -- ^VEC:vector<binding> )
    {: plan it:^ cols:^ r:^ on:^ :}
    r RELATION-FROM @ {: from:^ :} r RELATION-BINDINGS @ {: bs:^ :}
-   it ITEM-BRANCHES @ NULLABLE:SOME? if NULLABLE:NONE else it ITEM-WHERE @ then
-   {: view:nullable<clause> :}
+   plan it cols bs GATED-OPTIONAL? {: gated:bool :}
+   it ITEM-BRANCHES @ MATCH nullable
+      none OF gated if NULLABLE:NONE else it ITEM-WHERE @ then ENDOF
+      some OF {: b:^ :}
+         \ A CTE would hide the branches from `=`.
+         gated if false b BRANCHES-ONCE ! then NULLABLE:NONE
+      ENDOF
+   ;MATCH {: view:nullable<clause> :}
    view MATCH nullable
       none OF
          plan it cols SIDE-TABLE plan NEXT-ALIAS {: side:^ named:str :}
-         plan named cols RELABEL side named
+         plan named cols RELABEL
+         gated if plan it side named cols bs GATED-SIDE s" " else side named then
       ENDOF
       some OF drop it ITEM-TABLE @ s" " ENDOF
    ;MATCH {: t:^ alias:str :}
@@ -469,10 +585,7 @@ private
    {: u :}
    u MATCH nullable
       none OF
-         view MATCH nullable
-            none OF t from alias +AS-OF ENDOF
-            some OF drop from t +REL ENDOF
-         ;MATCH
+         alias STR:LEN 0= if from t +REL else t from alias +AS-OF then
       ENDOF
       some OF {: side:^ :} from plan side JOINED-TABLE +REL ENDOF
    ;MATCH

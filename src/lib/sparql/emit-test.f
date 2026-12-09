@@ -1809,7 +1809,7 @@ private
    23 s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
    HEAVY-FAMILY
    16 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
-   1569 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
+   1568 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
    46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    151 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
@@ -1844,7 +1844,7 @@ private
    128 s" values-optionals" store q sql [: HEAVY-VALUES-OPTIONALS ;]
    HEAVY-FAMILY
    126 s" own-optionals" store q sql [: HEAVY-OWN-OPTIONALS ;] HEAVY-FAMILY
-   168 s" shared-optionals" store q sql [: HEAVY-SHARED-OPTIONALS ;]
+   126 s" shared-optionals" store q sql [: HEAVY-SHARED-OPTIONALS ;]
    HEAVY-FAMILY
    480 s" counts" store q sql [: HEAVY-COUNTS ;] HEAVY-FAMILY
    480 s" samples" store q sql [: HEAVY-SAMPLES ;] HEAVY-FAMILY
@@ -1865,7 +1865,7 @@ private
    HEAVY-FAMILY
    10 s" opt-nested-constant grows linearly" equal q sql
    [: HEAVY-OPT-CONSTANTS ;] HEAVY-LINEAR
-   48 s" opt-nested-spread" store q sql
+   47 s" opt-nested-spread" store q sql
    [: s" <zen:of>" s" <zen:has>" HEAVY-OPT-SPREADS ;] HEAVY-FAMILY
    10 s" opt-nested-spread grows linearly" equal q sql
    [: s" <urn:p>" s" <urn:p>" HEAVY-OPT-SPREADS ;] HEAVY-LINEAR
@@ -7176,7 +7176,7 @@ private
    sql VEC:BYTES {: selected:str :}
    selected s" CROSS JOIN LATERAL (SELECT COALESCE(" STR:COUNT-SUB 0 T=
    selected s" COALESCE(COALESCE(" STR:COUNT-SUB 1 T=
-   168 s" met again guarded" guarded q sql [: HEAVY-MET ;] HEAVY-FAMILY
+   126 s" met again guarded" guarded q sql [: HEAVY-MET ;] HEAVY-FAMILY
    8 s" siblings grow linearly" store q sql [: HEAVY-MET ;] HEAVY-LINEAR
    8 s" guarded siblings grow linearly" guarded q sql [: HEAVY-MET ;]
    HEAVY-LINEAR
@@ -7346,6 +7346,82 @@ private
    text s" WITH t168 AS MATERIALIZED (SELECT t4.id AS v168, t4.z AS v169 FROM t.prod AS t4 " STR:STARTS-WITH? TTRUE
    text s"  CROSS JOIN t168 AS t169" STR:CONTAINS? TTRUE
    text s" LATERAL" STR:COUNT-SUB 0 T= ;
+
+\ The statement of a query of SLOTS-STORE, the pattern following an OPTIONAL
+\ that binds ?shown maybe.
+: MAYBE-STATEMENT ( str ^ALLOC:allocator -- str )
+   {: pattern:str al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE { ?x <urn:p> ?m OPTIONAL { ?x <urn:q> ?shown } " q VEC:APPEND
+   pattern q VEC:APPEND  s"  }" q VEC:APPEND
+   q VEC:BYTES SLOTS-STORE al PAIR-SQL ;
+
+\ What MAYBE-STATEMENT writes after its first LEFT JOIN.
+: MAYBE-SQL ( str ^ALLOC:allocator -- str )
+   MAYBE-STATEMENT s"  LEFT JOIN " TEXT-AFTER ;
+
+\ MAYBE-STATEMENT of the pattern joins no OPTIONAL by a lateral, which
+\ a BIND's value or a walk's step may still read.
+: OPTIONAL-UNGATED ( str ^ALLOC:allocator -- )
+   MAYBE-STATEMENT s" LEFT JOIN LATERAL" STR:COUNT-SUB 0 T= ;
+
+\ An OPTIONAL that binds always a variable the rows before it bind maybe
+\ meets it in a lateral, by `=` alone where bound, unless a CTE or a slice
+\ would hide its reads from `=`.
+: TEST-OPTIONAL-GATED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL's one triple meets a maybe variable in a lateral" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z }" al MAYBE-SQL
+   s" t.prod AS t1 ON t3.s = t1.id AND t1.z IS NOT NULL LEFT JOIN LATERAL (SELECT * FROM (SELECT t2.id AS v2, t2.z AS v3 FROM t.prod AS t2 WHERE t2.id IS NOT NULL AND t2.z IS NOT NULL) AS t4 WHERE t1.z = t4.v2 UNION ALL SELECT * FROM (WITH t5 AS MATERIALIZED (SELECT t2.id AS v2, t2.z AS v3 FROM t.prod AS t2 WHERE t2.id IS NOT NULL AND t2.z IS NOT NULL) SELECT * FROM t5) AS t4 WHERE t1.z IS NULL AND (t1.z IS NULL OR t1.z = t4.v2)) AS t4 ON (t1.z IS NULL OR t1.z = t4.v2) WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" and so do its two triples" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z . ?z <urn:p> ?y }" al MAYBE-SQL
+   s" t.prod AS t1 ON t4.s = t1.id AND t1.z IS NOT NULL LEFT JOIN LATERAL (SELECT * FROM (SELECT t2.id AS v2, t2.z AS v3, t3.o_ref AS v4 FROM (t.prod AS t2 CROSS JOIN t.held AS t3) WHERE t2.z = t3.s AND t2.id IS NOT NULL AND t3.o_ref IS NOT NULL) AS t5 WHERE t1.z = t5.v2 UNION ALL SELECT * FROM (WITH t6 AS MATERIALIZED (SELECT t2.id AS v2, t2.z AS v3, t3.o_ref AS v4 FROM (t.prod AS t2 CROSS JOIN t.held AS t3) WHERE t2.z = t3.s AND t2.id IS NOT NULL AND t3.o_ref IS NOT NULL) SELECT * FROM t6) AS t5 WHERE t1.z IS NULL AND (t1.z IS NULL OR t1.z = t5.v2)) AS t5 ON (t1.z IS NULL OR t1.z = t5.v2) WHERE t4.s IS NOT NULL AND t4.o_ref IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" and its FILTER reading an outer variable stays in the ON" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z FILTER(?z != ?m) }" al MAYBE-SQL
+   s" t.prod AS t1 ON t3.s = t1.id AND t1.z IS NOT NULL LEFT JOIN LATERAL (SELECT * FROM (SELECT t2.id AS v2, t2.z AS v3 FROM t.prod AS t2 WHERE t2.id IS NOT NULL AND t2.z IS NOT NULL) AS t4 WHERE t1.z = t4.v2 UNION ALL SELECT * FROM (WITH t5 AS MATERIALIZED (SELECT t2.id AS v2, t2.z AS v3 FROM t.prod AS t2 WHERE t2.id IS NOT NULL AND t2.z IS NOT NULL) SELECT * FROM t5) AS t4 WHERE t1.z IS NULL AND (t1.z IS NULL OR t1.z = t4.v2)) AS t4 ON (t1.z IS NULL OR t1.z = t4.v2) AND (t4.v3 <> t3.o_ref) WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" and so does an OPTIONAL nested in it" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z OPTIONAL { ?z <urn:p> ?y } }" al MAYBE-SQL
+   s" t.prod AS t1 ON t4.s = t1.id AND t1.z IS NOT NULL LEFT JOIN LATERAL (SELECT * FROM (SELECT t3.id AS v2, t3.z AS v3, t2.o_ref AS v4 FROM (t.prod AS t3 LEFT JOIN t.held AS t2 ON t3.z = t2.s AND t2.o_ref IS NOT NULL) WHERE t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 WHERE t1.z = t5.v2 UNION ALL SELECT * FROM (WITH t6 AS MATERIALIZED (SELECT t3.id AS v2, t3.z AS v3, t2.o_ref AS v4 FROM (t.prod AS t3 LEFT JOIN t.held AS t2 ON t3.z = t2.s AND t2.o_ref IS NOT NULL) WHERE t3.id IS NOT NULL AND t3.z IS NOT NULL) SELECT * FROM t6) AS t5 WHERE t1.z IS NULL AND (t1.z IS NULL OR t1.z = t5.v2)) AS t5 ON (t1.z IS NULL OR t1.z = t5.v2) WHERE t4.s IS NOT NULL AND t4.o_ref IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" each of two maybe variables meets in its own branch" T-LABEL
+   s" OPTIONAL { ?x <urn:p> ?other } OPTIONAL { ?shown <urn:q> ?other }" al MAYBE-SQL
+   s" t.prod AS t1 ON t4.s = t1.id AND t1.z IS NOT NULL LEFT JOIN t.held AS t2 ON t4.s = t2.s AND t2.o_ref IS NOT NULL LEFT JOIN LATERAL (SELECT * FROM (SELECT t3.id AS v2, t3.z AS v3 FROM t.prod AS t3 WHERE t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 WHERE t1.z = t5.v2 AND (t2.o_ref IS NULL OR t2.o_ref = t5.v3) UNION ALL SELECT * FROM (SELECT t3.id AS v2, t3.z AS v3 FROM t.prod AS t3 WHERE t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 WHERE t1.z IS NULL AND t2.o_ref = t5.v3 UNION ALL SELECT * FROM (WITH t6 AS MATERIALIZED (SELECT t3.id AS v2, t3.z AS v3 FROM t.prod AS t3 WHERE t3.id IS NOT NULL AND t3.z IS NOT NULL) SELECT * FROM t6) AS t5 WHERE t1.z IS NULL AND t2.o_ref IS NULL AND (t1.z IS NULL OR t1.z = t5.v2) AND (t2.o_ref IS NULL OR t2.o_ref = t5.v3)) AS t5 ON (t1.z IS NULL OR t1.z = t5.v2) AND (t2.o_ref IS NULL OR t2.o_ref = t5.v3) WHERE t4.s IS NOT NULL AND t4.o_ref IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" two OPTIONALs in turn each meet the maybe variable" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z } OPTIONAL { ?shown <urn:p> ?y }" al MAYBE-SQL
+   {: turn:str :}
+   turn s" LEFT JOIN LATERAL (" STR:COUNT-SUB 2 T=
+   turn s" WHERE COALESCE(t1.z,t5.v2) = t7.v2 UNION ALL" STR:COUNT-SUB 1 T=
+   s" a group union's branches meet it in one lateral" T-LABEL
+   s" OPTIONAL { { ?shown <urn:q> ?z } UNION { ?shown <urn:p> ?z } }" al MAYBE-SQL
+   {: union:str :}
+   union s" LEFT JOIN LATERAL (" STR:COUNT-SUB 1 T=
+   union s" WHERE t1.z = t6.v2 UNION ALL" STR:COUNT-SUB 1 T=
+   \ The last branch's copy is the one CTE: the union is none.
+   union s" MATERIALIZED" STR:COUNT-SUB 1 T=
+   s" a grouped sub-SELECT meets it by its key" T-LABEL
+   s" OPTIONAL { SELECT ?shown (COUNT(?z) AS ?k) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
+   al MAYBE-SQL {: sub:str :}
+   sub s" LEFT JOIN LATERAL (" STR:COUNT-SUB 1 T=
+   sub s" WHERE t1.z = t7.v2 UNION ALL" STR:COUNT-SUB 1 T=
+   s" a sliced sub-SELECT keeps its CTE and meets it in the ON" T-LABEL
+   s" OPTIONAL { SELECT ?shown WHERE { ?shown <urn:q> ?z } LIMIT 1 }" al MAYBE-SQL
+   {: sliced:str :}
+   sliced s" LATERAL" STR:COUNT-SUB 0 T=
+   sliced s" AS t5 ON (t1.z IS NULL OR t1.z = t5.v2) WHERE" STR:COUNT-SUB 1 T=
+   s" a volatile call in its group keeps today's text" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z BIND(RAND() AS ?r) }" al OPTIONAL-UNGATED
+   s" and so does a building call in a nested group's FILTER" T-LABEL
+   s\" OPTIONAL { ?shown <urn:q> ?z { ?z <urn:p> ?y FILTER(CONCAT(STR(?y), \"a\") != \"b\") } }" al OPTIONAL-UNGATED
+   s" and an EXISTS in a BIND" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z BIND(EXISTS { ?z <urn:p> ?y } AS ?e) }" al OPTIONAL-UNGATED
+   s" and a nested OPTIONAL under an EXISTS that substitutes a binding" T-LABEL
+   s" FILTER EXISTS { ?m <urn:q> ?w OPTIONAL { ?w <urn:p> ?v } OPTIONAL { ?v <urn:q> ?z OPTIONAL { ?z <urn:p> ?y } } }" al OPTIONAL-UNGATED
+   s" and a CTE its group's fold appends" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z . ?z <urn:p>+ ?w }" al OPTIONAL-UNGATED ;
 
 : TEST-OPTIONAL-OWN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -8319,6 +8395,7 @@ private
    [: TEST-EXISTS-OPTIONAL ;] ARENA:WITH [: TEST-MERGE-NAMES ;] ARENA:WITH
    [: TEST-MET-AGAIN ;] ARENA:WITH
    [: TEST-GATED ;] ARENA:WITH [: TEST-TABLE-GATED ;] ARENA:WITH
+   [: TEST-OPTIONAL-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
    [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH

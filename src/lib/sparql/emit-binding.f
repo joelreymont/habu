@@ -8,7 +8,8 @@
 \ column's keys in its set, JSONB `=` between terms. A maybe binding
 \ meets also where either is NULL, and the variable is then the first
 \ bound of the two, their COALESCE: a merged value. PostgreSQL tests
-\ `IS NULL OR` row by row, so a triple's FROM item X that meets maybe bindings
+\ `IS NULL OR` row by row, so a triple's FROM item X, or an OPTIONAL's derived
+\ table under its LEFT JOIN (emit-fold.f), that meets maybe bindings
 \ k1..kn of the items on its left by e1..en tests those meetings itself, as
 \ `LATERAL (SELECT * FROM X WHERE M AND e1 UNION ALL SELECT * FROM X WHERE M
 \ AND k1 IS NULL AND (k1 IS NULL OR e1))`, M its meetings with always ones: a
@@ -1346,6 +1347,10 @@ private
       then
    loop false ;
 
+\ Whether eq, SAME-SQL of two bindings, is a test a FROM item can make.
+: TESTABLE? ( ^plan ^rel -- bool )
+   {: plan eq:^ :} eq EMPTY? 0= eq plan PLAN-FALSE @ CONDITION-SQL @ <> and ;
+
 \ Whether a FROM item that binds o can test that it meets the scope's s: adds
 \ the test to strict where s is always bound, else to the gates. Not where o
 \ may be unbound, no test is needed or none holds.
@@ -1353,7 +1358,7 @@ private
    {: plan s:^ o:^ strict:^ gates:^ :}
    o BINDING-ALWAYS? 0= if false exit then
    plan s o SAME-SQL {: eq:^ :}
-   eq EMPTY? eq plan PLAN-FALSE @ CONDITION-SQL @ = or if false exit then
+   plan eq TESTABLE? 0= if false exit then
    s BINDING-ALWAYS? if
       plan strict eq s BINDING-SQL @ NULLABLE:SOME o BINDING-SQL @ NULLABLE:SOME
       +STRICT true exit

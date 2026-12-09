@@ -327,6 +327,8 @@ STRUCTURE item DERIVE addr
    FIELD lookup bool
    \ An OPTIONAL's subject variable read by a unique slot, else 0.
    FIELD subject n
+   \ An OPTIONAL's: the reads writing its group once more adds.
+   FIELD again n
    \ An OPTIONAL's group of one triple, not folded so that a row may give
    \ its object.
    FIELD unfolded nullable<relation>
@@ -720,6 +722,7 @@ STRUCTURE plan DERIVE addr
    \ At the variable count less a key, the newest one with that key, else -1.
    FIELD heads ^VEC:vector<n>
    FIELD reads n
+   FIELD again n  \ the reads OPTIONALs' groups written again add
    FIELD serial n
    FIELD frame n  \ the variables'
    FIELD graph str  \ the active graph's text, empty for the default graph

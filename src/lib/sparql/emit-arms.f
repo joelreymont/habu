@@ -18,8 +18,8 @@
 \ below, under the FILTERs. Each join meets the variables both sides
 \ bind always by a strict `=`, which PostgreSQL can hash or merge;
 \ a LEFT JOIN's ON meets a variable a branch leaves unbound by
-\ `IS NULL OR`, which it tests row by row,
-\ running the union once per row on the left.
+\ `IS NULL OR`, which it can neither hash nor merge nor push into a branch,
+\ so it tests every pair of a row on the left and a row of the union.
 \
 \ So does an OPTIONAL with a volatile FILTER beside a pattern, its group one
 \ branch where it is no union's: that CTE then tests the volatile conjuncts

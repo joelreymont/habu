@@ -48,9 +48,10 @@
 \ VALUES adds no item: one empty solution is the identity of a join.
 \
 \ An OPTIONAL's group with a FROM item and no union's branches joins as its
-\ FROM, in parentheses when it holds several items, its WHERE in the ON; any
-\ other is a derived table, unless its union's branches join branch by
-\ branch. Each constant it binds always, and each of its BINDs' values but a
+\ FROM, in parentheses when it holds several items, its WHERE in the ON,
+\ unless it meets a maybe variable in a lateral (emit-fold.f); any other is
+\ a derived table, unless its union's branches join branch by branch. Each
+\ constant it binds always, and each of its BINDs' values but a
 \ copy of a column it binds always, unless already NULL wherever that FROM's
 \ columns are, is NULL on the rows the LEFT JOIN extends: a constant `CASE
 \ WHEN c IS NOT NULL THEN constant END`, c a column of that FROM it binds
@@ -1232,6 +1233,22 @@ STRUCTURE leaf DERIVE addr
    al w it COPY-OPTIONAL
    work mark ARENA:CUT ;
 
+\ The reads so far, those written again with them.
+: WRITTEN-READS ( ^plan -- n ) {: plan :} plan PLAN-READS @ plan PLAN-AGAIN @ + ;
+
+\ OPTIONAL-ITEM, and where it adds an item, the reads writing its group again
+\ adds, 0 where the group's fold appended a CTE to the statement's or an
+\ EXISTS's WITH.
+: COUNTED-OPTIONAL ( ^plan ^VEC:vector<item> n -- )
+   {: plan items:^ node:n :}
+   items VEC:COUNT {: at:n :} plan WRITTEN-READS {: reads:n :}
+   plan ADDED-CTES {: added:n :}
+   plan items node OPTIONAL-ITEM
+   items VEC:COUNT at = if exit then
+   \ The item itself is one of the reads.
+   plan ADDED-CTES added = if plan WRITTEN-READS 1- reads - else 0 then
+   items at VEC:AT ITEM-AGAIN ! ;
+
 \ Whether a name is marked both in m and in the plan's marks; a blank
 \ node shares nothing, as its label is its group's alone.
 : MET? ( ^plan ^marks -- bool )
@@ -2331,7 +2348,7 @@ STRUCTURE leaf DERIVE addr
          N-UNION of
             plan items node node plan TOP-LEVEL LEVEL-ARMS @ UNION-ITEM
          endof
-         N-OPTIONAL of plan items node OPTIONAL-ITEM endof
+         N-OPTIONAL of plan items node COUNTED-OPTIONAL endof
          N-MINUS of plan items node MINUS-ITEM endof
          N-GRAPH of
             plan node JOINED-GRAPH {: k:n :}
