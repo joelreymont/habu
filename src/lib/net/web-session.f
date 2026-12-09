@@ -105,7 +105,7 @@
 \ is dropped by the guard that finds it, and every such session at each
 \ callback that makes one; an asking session is dropped alike. A link, a host
 \ key's record of an outside account's tokens, held and renewed as a session
-\ is, is never idle, so no look or sweep drops it.
+\ is, is never idle, so no look or sweep drops it. OAUTH-LINK makes links.
 \ A session's file, in the store, is named by its digest in lowercase hex, a
 \ link's by `link-` and that hex, and holds, sealed by CRYPTO:SEAL under the
 \ key with that name as additional data, its since, life and the epoch second
@@ -226,6 +226,7 @@ TYPED-VARIABLE SCOPE-ASKED nullable<VEC:vector<u8>> SCRATCH-ONLY
 TYPED-VARIABLE LINK-SCOPE nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 : SIGNIN-PREFIX ( -- str ) s" __Host-signin-" ;
+: LINK-ATTEMPT-PREFIX ( -- str ) s" __Host-link-" ;
 : SESSION-NAME ( -- str ) s" __Host-session" ;
 : LAX ( -- str ) s" ; Secure; HttpOnly; SameSite=Lax" ;
 
@@ -237,6 +238,9 @@ ENUM renewal settled asking ;ENUM
 \ A record's kind: a person's sign-in, or a host key's link to an outside
 \ account.
 ENUM kind DERIVE eq sign-in link ;ENUM
+
+: SIGN-IN-KIND ( -- kind ) construct kind sign-in ;
+: LINK-KIND ( -- kind ) construct kind link ;
 
 STRUCTURE session DERIVE addr
    FIELD next nullable<session>
@@ -1005,11 +1009,6 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    [char] = buf VEC:PUSH c!
    v buf URI:QUERY-ENCODE ;
 
-: SCOPE+ ( ^VEC:vector<u8> -- )
-   {: buf:^ :}
-   s" &scope=" buf VEC:APPEND
-   SCOPE$ buf URI:QUERY-ENCODE ;
-
 \ The request's path, then `?` and its query when it has one.
 : TARGET+ ( HTTP:request ^VEC:vector<u8> -- )
    {: asked:HTTP:request buf:^ :}
@@ -1025,60 +1024,60 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    buf VEC:COUNT URL-LEN SECRET-LEN + 1+ STATE-MOST > 0= if exit then
    buf 0 VEC:RESIZE  s" /" buf VEC:APPEND ;
 
-\ The authorization request for the challenge and the request's page, in the
-\ task's vector (RFC 6749 4.1.1, RFC 7636 4.3, OpenID Connect Core 3.1.2.1).
-: AUTHORIZE-URL ( HTTP:request str -- str )
-   {: asked:HTTP:request c:str :}
-   NOTE {: buf:^ :}
-   asked buf RETURN-TO
+\ The authorization request's URL, of the authorize URL, client id, redirect
+\ URI, scope, sent when not empty, and challenge, the nonce the challenge when
+\ asked, in the vector, which holds the target alone before (RFC 6749 4.1.1,
+\ RFC 7636 4.3, OpenID Connect Core 3.1.2.1).
+: AUTHORIZE-URL ( ^VEC:vector<u8> str str str str str bool -- str )
+   {: buf:^ url:str id:str back:str scope:str c:str nonce:bool :}
    buf VEC:COUNT {: t:n :}
-   AUTHORIZE$ {: url:str :}
    url buf VEC:APPEND
    url s" ?" STR:CONTAINS? if [char] & else [char] ? then >U8 buf VEC:PUSH c!
    s" response_type=code" buf VEC:APPEND
-   s" client_id" PROCESS-CLIENT CLIENT-ID @ SPAN:$ buf PARAM
-   s" redirect_uri" BACK$ buf PARAM
-   buf SCOPE+
+   s" client_id" id buf PARAM
+   s" redirect_uri" back buf PARAM
+   scope STR:LEN 0 > if s" scope" scope buf PARAM then
    s" &state=" buf VEC:APPEND  c buf VEC:APPEND  [char] . buf VEC:PUSH c!
    buf t URL-LEN VEC:EXTEND {: room :}
    buf VEC:BYTES STR:DATA t >str room BASE64:ENCODE-URL drop
-   s" nonce" c buf PARAM  s" code_challenge" c buf PARAM
+   nonce if s" nonce" c buf PARAM then  s" code_challenge" c buf PARAM
    s" &code_challenge_method=S256" buf VEC:APPEND
    buf VEC:BYTES {: all:str :}
    all STR:DATA t + all STR:LEN t - >str ;
 
-\ The challenge's attempt cookie, holding the verifier alone, in the task's
-\ vector.
-: ATTEMPT-COOKIE ( str str -- str )
-   {: v:str c:str :}
+\ The attempt cookie of the prefix and challenge, holding the value, in the
+\ task's vector.
+: ATTEMPT-COOKIE ( str str str -- str )
+   {: p:str v:str c:str :}
    NOTE {: buf:^ :}
-   SIGNIN-PREFIX buf VEC:APPEND  c buf VEC:APPEND
+   p buf VEC:APPEND  c buf VEC:APPEND
    [char] = buf VEC:PUSH c!  v buf VEC:APPEND
    s" ; Path=/; Max-Age=600" buf VEC:APPEND  LAX buf VEC:APPEND
    buf VEC:BYTES ;
 
-\ The Set-Cookie that clears the challenge's attempt cookie.
-: CLEARED ( HTTP:response str -- )
-   {: answer:HTTP:response c:str :}
+\ The Set-Cookie that clears the attempt cookie of the prefix and challenge.
+: CLEARED ( HTTP:response str str -- )
+   {: answer:HTTP:response p:str c:str :}
    NOTE {: buf:^ :}
-   SIGNIN-PREFIX buf VEC:APPEND  c buf VEC:APPEND
+   p buf VEC:APPEND  c buf VEC:APPEND
    s" =; Path=/; Max-Age=0" buf VEC:APPEND  LAX buf VEC:APPEND
    answer s" Set-Cookie" buf VEC:BYTES HTTP:HEADER! ;
 
-\ How many attempt cookies the request's one Cookie header holds, the first n,
-\ the oldest (RFC 6265 5.4), cleared; 0 without exactly one Cookie header.
-: CLEARED-FIRST ( HTTP:request HTTP:response n -- n )
-   {: asked:HTTP:request answer:HTTP:response most:n :}
+\ How many attempt cookies of the prefix the request's one Cookie header
+\ holds, the first n, the oldest (RFC 6265 5.4), cleared; 0 without exactly one
+\ Cookie header.
+: CLEARED-FIRST ( HTTP:request HTTP:response str n -- n )
+   {: asked:HTTP:request answer:HTTP:response prefix:str most:n :}
    asked s" cookie" HTTP:HEADER-COUNT-OF 1 <> if 0 exit then
    asked s" cookie" HTTP:HEADER-OF$ drop {: h:str :}
-   SIGNIN-PREFIX STR:LEN {: p:n :}
+   prefix STR:LEN {: p:n :}
    0 0 begin {: held:n start:n :}
       h start COOKIE-NEXT {: name:str value:str next:n found:bool :}
       found 0= if held exit then
-      name SIGNIN-PREFIX STR:STARTS-WITH? if
+      name prefix STR:STARTS-WITH? if
          name STR:DATA p + name STR:LEN p - >str {: c:str :}
          c SECRET? if
-            held most < if answer c CLEARED then
+            held most < if answer prefix c CLEARED then
             held 1+
          else held then
       else held then
@@ -1092,9 +1091,14 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    DRAWN {: v:str :}
    v CHALLENGE-OFF CHALLENGE {: c:str :}
    answer 302 HTTP:STATUS!
-   answer s" Location" asked c AUTHORIZE-URL HTTP:HEADER!
-   asked answer asked answer 0 CLEARED-FIRST 3 - CLEARED-FIRST drop
-   answer s" Set-Cookie" v c ATTEMPT-COOKIE HTTP:HEADER! ;
+   NOTE {: buf:^ :}
+   asked buf RETURN-TO
+   buf AUTHORIZE$ PROCESS-CLIENT CLIENT-ID @ SPAN:$ BACK$ SCOPE$ c true
+   AUTHORIZE-URL {: url:str :}
+   answer s" Location" url HTTP:HEADER!
+   SIGNIN-PREFIX {: p:str :}
+   asked answer p asked answer p 0 CLEARED-FIRST 3 - CLEARED-FIRST drop
+   answer s" Set-Cookie" p v c ATTEMPT-COOKIE HTTP:HEADER! ;
 
 \ The guards' shared part, the vector emptied first: rejected when the
 \ Origin check answered 403, else ADMISSION's answer.
@@ -1121,11 +1125,11 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    c SECRET? 0= if false exit then
    c CHALLENGE-OFF SECRET-LEN ROOM SPAN:COPY true ;
 
-\ The value of the attempt cookie the challenge names.
-: ATTEMPT-OF ( HTTP:request str -- str bool )
-   {: asked:HTTP:request c:str :}
+\ The value of the attempt cookie the prefix and challenge name.
+: ATTEMPT-OF ( HTTP:request str str -- str bool )
+   {: asked:HTTP:request p:str c:str :}
    NOTE {: buf:^ :}
-   SIGNIN-PREFIX buf VEC:APPEND  c buf VEC:APPEND
+   p buf VEC:APPEND  c buf VEC:APPEND
    asked buf VEC:BYTES HTTP:COOKIE-OF$ ;
 
 \ Whether the attempt cookie's value is a verifier whose challenge is the
@@ -1192,9 +1196,14 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    s" the issuer answered a sign-in with error " LOG:TEXT+
    NOTE-CELL TASK-MINE VEC:BYTES LOG:TEXT+ LOG:;LINE ;
 
-: STALE-LINE ( -- )
+: STALE-LINE ( kind -- )
+   {: k:kind :}
    LOG:ERROR s" web-session" LOG:LINE
-   s" a sign-in's access token is stale at once and has no refresh token"
+   k MATCH kind
+      sign-in OF s" a sign-in's" ENDOF
+      link OF s" a link's" ENDOF
+   ;MATCH LOG:TEXT+
+   s"  access token is stale at once and has no refresh token"
    LOG:TEXT+ LOG:;LINE ;
 
 \ The query's code, in the task's vector; empty without one, which the
@@ -1246,16 +1255,16 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    [: k d DROPPED SWEPT session LINKED ;] TABLED
    CLEARED-OUT ;
 
-\ REDEEM's answer kept as a session, saved, then linked as the idle ones are
-\ dropped; E-RESPONSE for a token stale at once with none to renew it; a
-\ save's throw frees the session.
-: KEPT ( str str n n -- )
-   {: a:str r:str secs:n since:n :}
+\ A redeemed code's answer kept as a record of the kind, its digest the
+\ room's, saved, then linked as the idle ones are dropped; E-RESPONSE for a
+\ token stale at once with none to renew it; a save's throw frees the record.
+: KEPT ( str str n n kind -- )
+   {: a:str r:str secs:n since:n k:kind :}
    secs LEEWAY-S - {: life:n :}
    epoch-seconds since - life >= r STR:LEN 0= and if
-      STALE-LINE BEARER:E-RESPONSE throw
+      k STALE-LINE BEARER:E-RESPONSE throw
    then
-   a r since life construct kind sign-in MADE {: session:^ :}
+   a r since life k MADE {: session:^ :}
    [: session [: FILED ;] STORED ;] catch {: code:n :}
    code 0<> if session FREED code throw then ;
 
@@ -1379,29 +1388,32 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
 : REDEEMED ( str str str -- )
    {: code:str v:str c:str :}
    epoch-seconds {: since:n :}
-   [: code BACK$ v c ANSWER BEARER:REDEEM since KEPT ;]
+   [: code BACK$ v c ANSWER BEARER:REDEEM since SIGN-IN-KIND KEPT ;]
    [: ANSWER 0 VEC:RESIZE ;] finally ;
 
 \ The browser sent back to the page its state names, signed in.
 : SIGNED-IN ( HTTP:request HTTP:response str -- )
    {: asked:HTTP:request answer:HTTP:response c:str :}
    answer s" Set-Cookie" SESSION-COOKIE HTTP:HEADER!
-   answer c CLEARED
+   answer SIGNIN-PREFIX c CLEARED
    answer 302 HTTP:STATUS!
    answer s" Location" asked RETURN-URL HTTP:HEADER! ;
 
-\ A failed redeem's answer; a code no branch names throws on.
-: FAILED ( HTTP:response str n -- )
-   {: answer:HTTP:response c:str rc:n :}
+\ A failed redeem's answer, the attempt cookie of the prefix and challenge
+\ cleared but for 503, E-REJECTED's the error and its text; a code no branch
+\ names throws on.
+: FAILED ( HTTP:response str str str str n -- )
+   {: answer:HTTP:response p:str c:str error:str text:str rc:n :}
    rc BEARER:E-TRANSFER = rc BEARER:E-UNAVAILABLE = or if
       answer 503 HTTP:STATUS! exit
    then
    rc BEARER:E-REJECTED = if
-      answer c CLEARED
-      answer 400 s" sign_in_failed" s" the issuer rejected the sign-in's code"
-      HTTP:ERROR! exit
+      answer p c CLEARED
+      answer 400 error text HTTP:ERROR! exit
    then
-   rc BEARER:E-RESPONSE = if answer c CLEARED answer 502 HTTP:STATUS! exit then
+   rc BEARER:E-RESPONSE = if
+      answer p c CLEARED answer 502 HTTP:STATUS! exit
+   then
    rc throw ;
 
 \ The callback of an attempt this browser proved, the cookie's verifier given.
@@ -1409,7 +1421,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    {: asked:HTTP:request answer:HTTP:response value:str :}
    CHALLENGE$ {: c:str :}
    asked ISSUER-ERROR? if
-      REJECTED-LINE answer c CLEARED
+      REJECTED-LINE answer SIGNIN-PREFIX c CLEARED
       answer 403 s" sign_in_rejected" s" the issuer did not sign the person in"
       HTTP:ERROR! exit
    then
@@ -1417,14 +1429,17 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    asked CODE$ {: code:str :}
    [: code value c REDEEMED ;] catch {: rc:n :}
    rc 0= if asked answer c SIGNED-IN exit then
-   answer c rc FAILED ;
+   answer SIGNIN-PREFIX c s" sign_in_failed"
+   s" the issuer rejected the sign-in's code" rc FAILED ;
 
 \ The redirect URI's route: the issuer's answer to an attempt (RFC 6749
 \ 4.1.2), taken only from the browser whose cookie proves its state's challenge.
 : CALLBACK ( HTTP:request HTTP:response -- )
    {: asked:HTTP:request answer:HTTP:response :}
    asked STATE? 0= if answer NO-SIGN-IN exit then
-   asked CHALLENGE$ ATTEMPT-OF 0= if drop answer NO-SIGN-IN exit then
+   asked SIGNIN-PREFIX CHALLENGE$ ATTEMPT-OF 0= if
+      drop answer NO-SIGN-IN exit
+   then
    {: value:str :}
    value CHALLENGE$ PROVES? 0= if answer NO-SIGN-IN exit then
    asked answer value RETURNED ;
@@ -1479,15 +1494,17 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
       then
    loop ;
 
-: CHECKED ( str str str -- )
-   {: url:str back:str scope:str :}
-   url s" WEB-SESSION:START's authorize URL" SECURE
-   url s" WEB-SESSION:START's authorize URL" PRINTABLE
-   url s" WEB-SESSION:START's authorize URL" UNFRAGMENTED
-   back s" WEB-SESSION:START's redirect URI" SECURE
-   back s" WEB-SESSION:START's redirect URI" PRINTABLE
-   back s" WEB-SESSION:START's redirect URI" BARE
-   scope s" WEB-SESSION:START's scope" SCOPE-TOKENS ;
+\ The authorize URL, redirect URI and scope checked, each rejection naming
+\ the setting by the name after it.
+: CHECKED ( str str str str str str -- )
+   {: url:str url-name:str back:str back-name:str scope:str scope-name:str :}
+   url url-name SECURE
+   url url-name PRINTABLE
+   url url-name UNFRAGMENTED
+   back back-name SECURE
+   back back-name PRINTABLE
+   back back-name BARE
+   scope scope-name SCOPE-TOKENS ;
 
 \ E-OPERAND for an idle under 1 ms, which would make every session idle at
 \ once.
@@ -1572,6 +1589,37 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    dest 0 VEC:RESIZE
    answer 503 HTTP:STATUS! false ;
 
+\ A guard's answer to the request: true when admitted; else false, having
+\ answered 401 signed_out for none held and 503 for a renewal not done, the
+\ Origin check's 403 already answered.
+: GUARD-ANSWERED? ( guard HTTP:response -- bool )
+   {: g:guard answer:HTTP:response :}
+   g MATCH guard
+      admitted OF true ENDOF
+      rejected OF false ENDOF
+      absent OF
+         answer 401 s" signed_out" s" no session is signed in" HTTP:ERROR!
+         false
+      ENDOF
+      unavailable OF answer 503 HTTP:STATUS! false ENDOF
+   ;MATCH ;
+
+: GUARD-ADMITTED? ( guard -- bool )
+   MATCH guard
+      admitted OF true ENDOF
+      rejected OF false ENDOF
+      absent OF false ENDOF
+      unavailable OF false ENDOF
+   ;MATCH ;
+
+: GUARD-ABSENT? ( guard -- bool )
+   MATCH guard
+      admitted OF false ENDOF
+      rejected OF false ENDOF
+      absent OF true ENDOF
+      unavailable OF false ENDOF
+   ;MATCH ;
+
 \ The token endpoint URL, client id and scope a link record renews at, all
 \ checked: a public client, which presents no secret (RFC 6749 2.3.1). The
 \ texts are borrowed but the scope's, copied; written before HTTP serves, by
@@ -1592,7 +1640,9 @@ public
    cfg WEB--SESSION-CONFIG:AUTHORIZE @ {: url:str :}
    cfg WEB--SESSION-CONFIG:REDIRECT @ {: back:str :}
    cfg WEB--SESSION-CONFIG:SCOPE @ {: scope:str :}
-   url back scope CHECKED
+   url s" WEB-SESSION:START's authorize URL"
+   back s" WEB-SESSION:START's redirect URI"
+   scope s" WEB-SESSION:START's scope" CHECKED
    cfg WEB--SESSION-CONFIG:IDLE @ MS>N IDLE-CHECKED
    cfg WEB--SESSION-CONFIG:KEY @ {: key:str :}
    key KEY-CHECKED
@@ -1610,16 +1660,8 @@ public
 
 : ADMIT? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
-   asked answer dest GUARDED
-   MATCH guard
-      admitted OF asked answer dest TOKEN-CHECKED? ENDOF
-      rejected OF false ENDOF
-      absent OF
-         answer 401 s" signed_out" s" no session is signed in" HTTP:ERROR!
-         false
-      ENDOF
-      unavailable OF answer 503 HTTP:STATUS! false ENDOF
-   ;MATCH ;
+   asked answer dest GUARDED answer GUARD-ANSWERED? 0= if false exit then
+   asked answer dest TOKEN-CHECKED? ;
 
 : ADMIT-PAGE? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
