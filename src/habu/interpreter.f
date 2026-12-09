@@ -123,7 +123,7 @@ EXPORT CHECK-RUN:MAY-RUN
 EXPORT CHECK-RUN:ITSELF
 EXPORT CHECK-RUN:READS
 EXPORT CHECK-RUN:STOP-UNTOLD
-EXPORT CHECK-RUN:ALONE
+EXPORT CHECK-RUN:RUN-STEP
 EXPORT CHECK:WFP@
 EXPORT CHECK:USING-AMBIGUOUS-REJECT
 EXPORT CHECK:USING-SHADOW-REJECT
@@ -646,13 +646,12 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    p STEP-LEFT @ cause MARK
    cause LOOSEN ;
 
-\ Runs q, the step's word, and answers whether it counts as not run: in LOOSE it
-\ threw and recorded no rejection.
+\ Runs q, the step's word, and answers whether it counts as not run: it threw in
+\ LOOSE.
 : FELL ( [ -- ] bool -- bool ) {: q own:bool :}
-   REJECTION:TALLY {: tally:n :}
-   own if q ALONE else q catch then {: rc:n :}
+   q own RUN-STEP {: rc:n :}
    rc 0= if false exit then
-   LOOSE?  REJECTION:TALLY tally =  and if true exit then
+   LOOSE? if true exit then
    rc throw ;
 
 \ Runs or skips the step the checker just typed, whose word q runs. It began with
@@ -2888,15 +2887,6 @@ private
 : DEFER-UNSET-XT ( -- n )
    s" defer-unset" BOOT:GLOBAL-WL HANDLE-PROBE XREF-START ;
 
-CAST: UNSET-ACTION ( n -- [ -- ] )
-CAST: UNSET-XT ( [ -- ] -- n )
-
-\ A defer a check makes: in LOOSE the word that installs its action may not have
-\ run, so its call throws without a record and counts as not run.
-: CHECK-UNSET ( -- )
-   LOOSE? if EXIT-STATUS:REJECTED throw then
-   DEFER-UNSET-XT UNSET-ACTION execute ;
-
 \ The cell holds an execution token, so xt! declares it one: a snapshot moves
 \ it with the code region.
 TRUSTED: DEF-XT! ( n n -- ) xt! ;
@@ -2962,7 +2952,7 @@ TRUSTED: DEF-XT! ( n n -- ) xt! ;
 
 \ defer-unset is looked up before DEF-SEED, so its rejection leaves no capture.
 : DEF-DEFER ( -- )
-   ON? if ['] CHECK-UNSET UNSET-XT else DEFER-UNSET-XT then {: unset:n :}
+   DEFER-UNSET-XT {: unset:n :}
    TOKEN$ {: kw:str :}
    DEFER-NAME  kw TOKEN$ REJECTION:NOT-A-NAME
    DEF-SEED

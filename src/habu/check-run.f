@@ -11,10 +11,9 @@
 \   OFF           START                                                   EXACT
 \   EXACT, LOOSE  a step that may run                it runs              same
 \   EXACT         a throw, a `die`, a fault          the load's           ENDED
-\   LOOSE         a throw, no rejection recorded     as one that may not  LOOSE
-\                 since the step began               run
-\   LOOSE         a throw of a rejection             the load's           ENDED
-\   LOOSE         `die`                              the stop record      ENDED
+\   LOOSE         a throw                            as one that may not  LOOSE
+\                                                    run
+\   LOOSE         `die`, a rejection's end           the stop record      ENDED
 \   EXACT, LOOSE  a step that may not run, and       it is skipped        LOOSE
 \                 its type tells what it would do
 \   EXACT, LOOSE  a step that may not run, and       the stop record      ENDED
@@ -28,13 +27,20 @@
 \ top of the stack between steps.
 \
 \ A word the program loaded runs with the multi-error flag off: a rejection it
-\ catches is its own, as in the load.
+\ catches is its own, as in the load. A run in LOOSE writes standard error to the
+\ null device and its rejections count for nothing: no record of it is the
+\ check's. The checker's rejections at `;` and the interpreter's outside a run
+\ stay the load's.
 
 require src/core/exit-status.f
 require src/lib/prelude.f
 require src/core/rejection.f
 require src/habu/layout.f
 require src/core/top-row.f
+require src/lib/error.f
+require src/lib/fs.f
+require src/lib/os-file.f
+require src/lib/fd.f
 
 package CHECK-RUN
 private
@@ -66,6 +72,7 @@ EXPORT CHECK:PACKAGE-NAME$
 EXPORT CHECK:SYM-SPELLING$
 EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:SYM.VIS
+EXPORT FD:ERRNO-FAIL
 
 0 constant OFF
 1 constant EXACT
@@ -195,6 +202,17 @@ variable MARKS-CAP
    STEP-LEFT @ 0 < if s" leaves cells its effect does not count" exit then
    s" " ;
 
+\ ---- standard error during a run in LOOSE --------------------------------------
+variable KEPT-ERR        \ a copy of standard error START makes
+variable NULL-ERR        \ the null device, opened by START
+variable MUTED           \ nonzero while standard error is NULL-ERR's
+
+: MUTE ( -- ) NULL-ERR @ >FD FD:STDERR!  -1 MUTED ! ;
+
+: UNMUTE ( -- )
+   MUTED @ 0= if exit then
+   KEPT-ERR @ >FD FD:STDERR!  0 MUTED ! ;
+
 \ ---- the stop ------------------------------------------------------------------
 : SAY ( str -- ) REJECTION:EMIT-STR ;
 : TICKS ( str -- ) 96 REJECTION:EMIT1  SAY  96 REJECTION:EMIT1 ;
@@ -216,7 +234,7 @@ variable MARKS-CAP
 
 \ Ends the check at the running word, which does what the text says.
 : STOPPED ( n n str -- ) {: sym:n why:n what:str :}
-   ENDED STATE !
+   UNMUTE  ENDED STATE !
    SRCLOC:TOKEN$ >str {: t:str :}
    s" E-CHECK-STOPPED" REJECTION:OPEN
    s" the check ends at " SAY  t TICKS  s" , which " SAY  what SAY
@@ -232,18 +250,21 @@ variable MARKS-CAP
    UNTOLD$ {: what:str :}
    what STR:LEN 0<> if sym why what STOPPED then ;
 
-\ ---- a program's word and the multi-error flag ---------------------------------
+\ ---- a step's run --------------------------------------------------------------
 variable ALONE-TALLY     \ REJECTION:TALLY where the flag went off
 
-\ Runs q with the flag off and answers its throw. What it recorded and caught is
-\ no rejection of the check's.
-: ALONE ( [ -- ] -- n ) {: q :}
-   REJECTION:TALLY ALONE-TALLY !
-   0 MULTI-ERR !
+\ Runs q, the step's word, and answers its throw; own tells a word the program
+\ loaded. What it recorded is no rejection of the check's unless it threw in EXACT.
+: RUN-STEP ( [ -- ] bool -- n ) {: q own:bool :}
+   REJECTION:TALLY {: tally:n :}
+   LOOSE?  MUTED @ 0=  and {: mute:bool :}
+   mute if MUTE then
+   own if  tally ALONE-TALLY !  0 MULTI-ERR !  then
    q catch {: rc:n :}
-   -1 MULTI-ERR !
-   rc 0= if
-      REJECTION:TALLY ALONE-TALLY @ - MULTI-ERR-BASE @ + MULTI-ERR-BASE !
+   own if -1 MULTI-ERR ! then
+   mute if UNMUTE then
+   LOOSE?  rc 0=  own and  or if
+      REJECTION:TALLY tally - MULTI-ERR-BASE @ + MULTI-ERR-BASE !
    then
    rc ;
 
@@ -253,6 +274,10 @@ variable ALONE-TALLY     \ REJECTION:TALLY where the flag went off
 
 \ ---- the check's start and ends ------------------------------------------------
 : START ( -- )
+   FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
+   OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
+   n 0 < if E-FS-OPEN ERRNO-FAIL then
+   n >FD FD:FD-CLOEXEC!  n NULL-ERR !
    MULTI-ERR-BEGIN  -1 TOP-ASKED !  EXACT STATE ! ;
 
 \ The program's end, reached or thrown past: whether a definition was rejected.
@@ -260,9 +285,9 @@ variable ALONE-TALLY     \ REJECTION:TALLY where the flag went off
    ENDED STATE !  REJECTED 0<>  MULTI-ERR-END drop ;
 
 \ As the process exits: before FINISH, only a `die` the program ran reaches it, or a
-\ rejection that ends the process with its own status.
+\ rejection that ends the process, with its own status unless a run in LOOSE made it.
 : EXITING ( -- )
-   REJECTION:ENDED? if exit then
+   REJECTION:ENDED?  MUTED @ 0=  and if exit then
    STATE @ case
       LOOSE of
          LOOSE-SYM @ EARLIER s" ends the process" STOPPED
