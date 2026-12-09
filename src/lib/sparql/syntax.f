@@ -124,15 +124,18 @@ private
 \ least as early; set by PARSE, never on a term, whose node may be shared.
 16 constant F-REPEATED
 64 constant F-GENERATED
+\ On an N-SELECT: it or a sub-SELECT below it is sliced or reads an
+\ aggregate whose value can depend on read order; set by PARSE.
+128 constant F-ORDERED
 
 \ A term (IRI, literal, variable, blank node, UNDEF) has no parts; its
 \ fields hold its head, datatype, language and number. Any other node's
 \ a, b, c and d hold node indexes or 0, and value its other number.
 \ The packed cell holds, from bit 0, the decoded offset of the token the
-\ node was read at (24 bits: the cut source decodes to at most 65,536
+\ node was read at (23 bits: the cut source decodes to at most 65,536
 \ bytes), its operator's or builtin's number (8, else 0), its text's length
 \ (11) and start less that offset (6, signed), a bit for a side text, a bit
-\ for extra cells, flags (7) and kind (6). A text that is no slice of the
+\ for extra cells, flags (8) and kind (6). A text that is no slice of the
 \ decoded source, or does not fit, is a side text. A and b hold a kind's
 \ first two fields below, each a node index or a count of nodes or bytes
 \ the compile holds, so below 2^32; once a later field or a side text is
@@ -152,13 +155,13 @@ STRUCTURE node DERIVE addr
 ;STRUCTURE
 
 \ Each packed field's first bit and width.
-: OFFSET-BITS ( -- n n ) 0 24 ;
-: OP-BITS ( -- n n ) 24 8 ;
-: LENGTH-BITS ( -- n n ) 32 11 ;
-: DELTA-BITS ( -- n n ) 43 6 ;
-: SIDE-BITS ( -- n n ) 49 1 ;
-: EXTRA-BITS ( -- n n ) 50 1 ;
-: FLAGS-BITS ( -- n n ) 51 7 ;
+: OFFSET-BITS ( -- n n ) 0 23 ;
+: OP-BITS ( -- n n ) 23 8 ;
+: LENGTH-BITS ( -- n n ) 31 11 ;
+: DELTA-BITS ( -- n n ) 42 6 ;
+: SIDE-BITS ( -- n n ) 48 1 ;
+: EXTRA-BITS ( -- n n ) 49 1 ;
+: FLAGS-BITS ( -- n n ) 50 8 ;
 \ The top field: NODE-K and PART@ read it with a shift alone.
 : KIND-BITS ( -- n n ) 58 6 ;
 

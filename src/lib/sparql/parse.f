@@ -367,6 +367,38 @@ FILL-LIST-END
    state top volatile F-VOLATILE FLAG-THROUGH
    state top builds F-BUILDS FLAG-THROUGH or ;
 
+: SLICED? ( ^syntax n -- bool )
+   {: state query:n :}
+   false state query NODE-D@ begin dup 0<> while
+      {: list:n :} state state list NODE-A@ NODE-K {: kind:n :}
+      kind N-LIMIT = kind N-OFFSET = or or state list NODE-B@
+   repeat drop ;
+
+\ Whether a call of the list, all aggregates, is not COUNT: its value can
+\ depend on the order its rows are read in.
+: ORDERED-IN? ( ^syntax n -- bool )
+   {: state list:n :}
+   list begin dup 0<> while
+      {: each:n :}
+      state state each NODE-A@ OP-COUNT OP? 0= if true exit then
+      state each NODE-B@
+   repeat drop false ;
+
+\ Flags F-ORDERED where it holds at or below top; whether it flagged any.
+: FLAG-ORDERED ( ^syntax n -- bool )
+   {: state top:n :}
+   false top begin dup 0<> while
+      {: node:n :}
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      state one RECURSE state two RECURSE or state three RECURSE or
+      state node NODE-K N-SELECT = if
+         \ The next, its trailing VALUES, holds no query.
+         state node SLICED? or
+         state state node QUERY-AGGREGATES ORDERED-IN? or
+         dup if state node F-ORDERED +FLAG then or 0
+      else or next then
+   repeat drop ;
+
 \ Flags F-REPEATED each conjunct of e's `&&` chain one with a conjunct
 \ seen holds and each `&&` both of whose operands are; whether e is.
 : CONJUNCT-REPEATS ( ^syntax ^VEC:vector<hashed> n -- bool )
@@ -435,6 +467,7 @@ FILL-LIST-END
    state root QUERY-SCOPE drop
    \ The nodes a compile adds call nothing.
    state SYNTAX-FLAG-CALLS @ if state root FLAG-CALLS drop then
+   state root FLAG-ORDERED drop
    state FLAG-REPEATS ;
 
 : PARSE-IN ( str ^ARENA:arena -- ^syntax )

@@ -138,15 +138,6 @@ STRUCTURE leaf DERIVE addr
       plan r WRITE-WHOLE NULLABLE:NONE r RELATION-BRANCHES !
    then r filters ;
 
-\ Whether the query has LIMIT or OFFSET.
-: SLICED? ( ^plan n -- bool )
-   {: plan query:n :}
-   plan TREE {: state :}
-   false state query NODE-D@ begin dup 0<> while
-      {: list:n :} state state list NODE-A@ NODE-K {: kind:n :}
-      kind N-LIMIT = kind N-OFFSET = or or state list NODE-B@
-   repeat drop ;
-
 \ Whether the level's group has a pattern beside its cell's that can add rows.
 : ROWS-BESIDE? ( ^syntax ^level -- bool )
    {: state l:^ :}
@@ -172,7 +163,7 @@ STRUCTURE leaf DERIVE addr
          semi OF drop false ENDOF
          steps OF ENDOF
          select OF
-            plan node SLICED? 0= and  state node QUERY-VALUES@ 0<> or
+            state node SLICED? 0= and  state node QUERY-VALUES@ 0<> or
          ENDOF
       ;MATCH
    loop ;
@@ -1764,31 +1755,19 @@ STRUCTURE leaf DERIVE addr
    state t name BINDS? 0= if false exit then
    state state t NODE-B@ WALKED? ;
 
-\ Whether a call of the list, all aggregates, is not COUNT: its value can
-\ depend on the order its rows are read in.
-: ORDERED-IN? ( ^syntax n -- bool )
-   {: state list:n :}
-   list begin dup 0<> while
-      {: each:n :}
-      state state each NODE-A@ OP-COUNT OP? 0= if true exit then
-      state each NODE-B@
-   repeat drop false ;
-
-\ Whether a sub-SELECT at or below node top, in an EXISTS's group too, is
-\ sliced or ORDERED-IN? its aggregates: its rows depend on read order.
-: READ-ORDERED? ( ^plan n -- bool )
-   {: plan top:n :}
-   plan TREE {: state :}
+\ Whether an N-SELECT at or below node top, in an EXISTS's group too, has
+\ F-ORDERED; the walk goes below none.
+: READ-ORDERED? ( ^syntax n -- bool )
+   {: state top:n :}
    top begin dup 0<> while
       {: node:n :}
       state node NODE-K N-SELECT = if
-         plan node SLICED? if true exit then
-         state state node QUERY-AGGREGATES ORDERED-IN? if true exit then
+         state node NODE-FLAGS@ F-ORDERED and 0<> exit
       then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan one RECURSE if true exit then
-      plan two RECURSE if true exit then
-      plan three RECURSE if true exit then
+      state one RECURSE if true exit then
+      state two RECURSE if true exit then
+      state three RECURSE if true exit then
       next
    repeat drop false ;
 
@@ -1807,7 +1786,7 @@ STRUCTURE leaf DERIVE addr
    state node NODE-K {: k:n :}
    k N-TRIPLE = k N-OBJECTS = or if state state node NODE-B@ WALKED? 0= exit then
    k N-FILTER = if
-      state state node NODE-A@ VOLATILE? 0= plan node READ-ORDERED? 0= and exit
+      state state node NODE-A@ VOLATILE? 0= state node READ-ORDERED? 0= and exit
    then
    k N-BIND = if state state node NODE-A@ PLAIN-VALUE? exit then
    k N-GRAPH = if plan state node NODE-B@ RECURSE exit then

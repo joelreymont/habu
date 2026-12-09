@@ -172,6 +172,7 @@ require src/lib/map-core.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/validate.f
+require src/lib/sparql/parse.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
 require src/lib/sort.f
@@ -532,7 +533,7 @@ private
       plan state part NODE-B@ var false RECURSE exit
    then
    kind N-SELECT = if
-      plan part var PROJECTS? 0= plan part SLICED? or if false exit then
+      plan part var PROJECTS? 0= state part SLICED? or if false exit then
       state state part NODE-A@ EXISTS-IN? if false exit then
       plan state part NODE-B@ var false RECURSE exit
    then
@@ -560,7 +561,7 @@ private
       -- bool )
    {: plan it:^ cols:^ scope:^ :}
    plan PLAN-GATING @ GATING-UNGATED GATING-EQ if false exit then
-   plan plan TREE it ITEM-NODE @ NODE-A@ READ-ORDERED? if false exit then
+   plan TREE dup it ITEM-NODE @ NODE-A@ READ-ORDERED? if false exit then
    it ITEM-READS @ {: reads:n :}
    reads 0= if false exit then
    0 cols VEC:COUNT 0 ?do
@@ -1040,7 +1041,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    state query NODE-K N-SELECT <> if false exit then
    plan query GROUPS? if false exit then
    state query NODE-FLAGS@ F-DISTINCT and 0<> if false exit then
-   plan query SLICED? ;
+   state query SLICED? ;
 
 \ The item's columns, each bound always, then r's bindings, in the work
 \ arena.

@@ -318,7 +318,7 @@ private
    distinct if
       plan query s names ms DISTINCT-ORDERED
    else s plan s ms ORDER-KEYS then {: d:^ keys:^ :}
-   plan d query KEYS-GROUPED? keys VEC:COUNT 0<> and plan query SLICED? and
+   plan d query KEYS-GROUPED? keys VEC:COUNT 0<> and plan TREE query SLICED? and
       {: grouped:bool :}
    plan NEW-SQL {: v:^ :}
    v s" (SELECT" +SQL
@@ -330,7 +330,7 @@ private
    plan query t SLICE-SQL
    t s" )" +SQL
    \ PostgreSQL pulls the table up unless it is distinct, sorts or slices.
-   keys VEC:COUNT 0<> distinct or plan query SLICED? or
+   keys VEC:COUNT 0<> distinct or plan TREE query SLICED? or
    if 1 else d RELATION-TABLES @ then {: tables:n :}
    t cols tables keys ;
 
@@ -449,7 +449,7 @@ private
       else k N-GROUPBY <> if false exit then then
       state list NODE-B@
    repeat drop
-   plan query READ-ORDERED? if false exit then
+   state query READ-ORDERED? if false exit then
    state state query QUERY-AGGREGATES PLAIN-VALUES? 0= if false exit then
    state state query KEY-LIST PLAIN-VALUES? 0= if false exit then
    state query NODE-A@ begin dup 0<> while
@@ -475,7 +475,7 @@ private
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
       SELECTED drop {: t:^ cols:^ tables:n :}
-   plan query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
+   plan TREE query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    plan POP-LEVEL  whole plan PLAN-WHOLE !
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
