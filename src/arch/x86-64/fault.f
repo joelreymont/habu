@@ -30,7 +30,7 @@
 \    the jumping code's stack was, as a call wrote [rsp] and a jmp or ret
 \    left rsp in the stack, and a fault reading it is row 0's;
 \ 3. FAULT-MARK-CELL set in the saved rbp's DATA, a fault while one is
-\    delivered: the dump;
+\    delivered: where NOT-OURS sends it, as row 2;
 \ 4. the data stack's low guard page and FLOORREC-CELL set: the thread resumes
 \    at FLOORREC-CELL's entry, the underdepth throw;
 \ 5. the page below a data, return or loop stack's base or the page at its
@@ -295,9 +295,10 @@ $F constant NIBBLE
 \ Rows 0 to 6 of the handler's list. The crash handler's own code is [at,
 \ rest) and the handlers FAULT-STUBS, lays out run from at to the
 \ instruction at last; only a fault that passes row 2 has the saved rbp read,
-\ as its DATA. What is not Habu code's goes to theirs.
-: GUARDS, ( label label label label label label -- )
-   {: dump:label raise:label at:label rest:label last:label theirs:label :}
+\ as its DATA. What is not Habu code's, and a fault while one is delivered, goes
+\ to theirs.
+: GUARDS, ( label label label label label -- )
+   {: raise:label at:label rest:label last:label theirs:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
       {: other:label fault:label text:label region:label owned:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
@@ -345,7 +346,7 @@ $F constant NIBBLE
    kept X64CODE:LBL,
    RDI UC-REG RBP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-NE dump JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE theirs JCC,
    RSI INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-MOV-RM
    RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RSI ASM-SINK ENC-CMP-RR  C-E throw JCC,       \ a fetch is no stack's
@@ -391,22 +392,22 @@ variable HEX-AT
 \ The crash handler's dump, which an entry that ran CRASH-ENTRY, may jump to.
 variable DUMP-AT
 
-\ A crash entry: FAULT-ENTRY,, then the text base and the code region's.
+\ What every entry to the crash handler's code runs first: GUARDS, and the
+\ dump read its registers.
 : CRASH-ENTRY, ( -- )
    FAULT-ENTRY,
    TEXT-REG TEXT-BASE,
    REGION-REG TEXT-REG REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA ;
 
-\ Bind the handler at the first label, then the printer. The second label is
-\ the restorer's on Linux and the end of the handler's code on Windows, the
-\ third the last instruction of the handlers FAULT-STUBS, lays out.
+\ Binds the handler at at, then the printer; rest is Linux's restorer or the end
+\ of Windows' handler code, last the end of the handlers FAULT-STUBS, lays out.
 : CRASH-HANDLER, ( label label label -- ) {: at:label rest:label last:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
       {: dump:label raise:label hex:label head:label :}
    hex HEX-AT !  dump DUMP-AT !
    at X64CODE:LBL,
    CRASH-ENTRY,
-   dump raise at rest last  dump raise NOT-OURS  GUARDS,
+   raise at rest last  dump raise NOT-OURS  GUARDS,
    dump X64CODE:LBL,
    head hex rest raise DUMP,
    hex HEX-LINE,

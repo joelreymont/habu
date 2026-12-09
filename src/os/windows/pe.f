@@ -79,9 +79,9 @@ variable VMBASE
 \ UNWIND_INFO's first byte: version 1 in bits 0-2, UNW_FLAG_EHANDLER (1) in
 \ bits 3-7.
 $09 constant UNWIND-HEAD
+$1000 constant TEXT-RVA
 
 public
-$1000 constant TEXT-RVA
 \ The KERNEL32.dll functions the kernel calls, in IAT slot order.
 : IMPORT$ ( n -- str )
    case
@@ -284,12 +284,12 @@ private
 
 public
 \ The program as a PE32+ file whose code maps at the address given, the
-\ image base past one page, whose frame handler is at the RVA given next,
-\ importing the names given, its .data holding the carrier given last.
+\ image base past one page, whose frame handler is at the code offset given
+\ next, importing the names given, its .data holding the carrier given last.
 : BUILD ( str n n str str -- img )
    dup STR:LEN CARRIER-N ! STR:DATA CARRIER-A !
    IMPORT-NAMES:SPAN!
-   HANDLER-RVA !
+   TEXT-RVA + HANDLER-RVA !
    TEXT-RVA - VMBASE !
    dup STR:LEN CODELEN ! STR:DATA TEXT !
    BUILD-PE

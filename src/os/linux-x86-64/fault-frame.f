@@ -165,8 +165,8 @@ $10 constant SI-ADDR                    \ siginfo_t._sifields._sigfault.si_addr
    \ Reached only if rt_sigreturn fails.
    RDI EXIT-STATUS:SYSTEM IMM64,  NR-EXIT-GROUP SYS, ;
 
-\ A signal that is not a memory fault, or a fault that is not Habu code's,
-\ takes the dump.
+\ A signal that is not a memory fault, a fault not Habu code's, or one while a
+\ fault is delivered, takes the dump.
 : NOT-OURS ( label label -- label ) drop ;
 
 ;using

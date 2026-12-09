@@ -616,9 +616,6 @@ variable COPY-RUN-AT
    RECORDS-KIND LRECS LRECS-END LABEL-REGION+
    RECORD-LIST-KIND LRLIST LRLIST-END LABEL-REGION+ ;
 
-
-: PE? ( -- bool ) TARGET @ RTARGET:IMAGE@ RTARGET-IMAGE:PE RTARGET-IMAGE:EQ ;
-
 : ADOPT-LABELS ( -- )
    NATIVE:ADOPT
    s" IMAGE" NATIVE:SYM-LABEL LIMAGE NATIVE:LABEL!
@@ -647,10 +644,8 @@ variable COPY-RUN-AT
    NATIVE:ELF-IMPORTS$ ELF:CARRIER-OFF  PAGE-BYTES mod  SLIDE !
    SLIDE @ LAY-REGIONS ;
 
-\ A stripped program's code: the start-up, the kernel code the program reaches,
-\ the routines and the data it reaches, for the image.
-\ HEADER-CELLS reads LUNCAUGHT and LSIGH after the cut, EMIT-IMAGE a PE image's
-\ LFRAME-HANDLER, which no code names.
+\ A stripped program's code: the start-up and the kernel code, routines and data
+\ it reaches, with LUNCAUGHT, LSIGH and LFRAME-HANDLER, which only headers read.
 : LINK-STRIPPED ( RTARGET:image -- )
    {: image:RTARGET:image :}
    ADOPT-LABELS
@@ -744,7 +739,7 @@ variable COPY-RUN-AT
       pe OF
          NATIVE:TEXT-VA X64CODE:FIXUPS!
          NATIVE:CODE NATIVE:SIZE >str NATIVE:TEXT-VA
-         LFRAME-HANDLER LABEL-OFFSET PE:TEXT-RVA +
+         LFRAME-HANDLER LABEL-OFFSET
          NATIVE:PE-IMPORTS$ CARRIER$ PE:BUILD
       ENDOF
       wasm OF s" Wasm" NO-WRITER ENDOF

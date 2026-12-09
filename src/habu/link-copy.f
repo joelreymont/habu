@@ -503,6 +503,8 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 : ELF? ( -- bool )
    TARGET @ RTARGET:IMAGE@  RTARGET-IMAGE:ELF RTARGET-IMAGE:EQ ;
 
+: PE? ( -- bool ) TARGET @ RTARGET:IMAGE@ RTARGET-IMAGE:PE RTARGET-IMAGE:EQ ;
+
 \ An ELF image's page, the largest its machine's kernels have: a move of the
 \ stored region replaces no kernel page of another region on any of them.
 : PAGE-BYTES ( -- n ) TARGET @ RTARGET:ARCH@ ELF:PAGE-BYTES ;
@@ -528,7 +530,7 @@ variable WEAK-GUARD                  \ PROCESS:REAPER-START's shadow record, -1 
 \ code holds in the two-word form, is laid at image offset DATA-LOW or past.
 : REACH-CK ( n -- )
    {: s:n :}
-   ELF?  TARGET @ RTARGET:IMAGE@ RTARGET-IMAGE:PE RTARGET-IMAGE:EQ  or 0= if exit then
+   ELF? PE? or 0= if exit then
    s 0 SEG @ {: start:n :}
    start s 1 SEG @ +  DATA-N FIXED-LAYOUT:DATA-LOW + 1-  min {: top:n :}
    top start < if exit then

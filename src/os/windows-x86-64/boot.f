@@ -215,9 +215,8 @@ variable COMMIT-BAD
    RAX ZERO-REG,                    \ FALSE: Windows' default runs
    last LBL,  RET, ;
 
-\ The vectored handler: a read or write fault inside DATA commits its page
-\ and resumes; any other exception goes to crash.f's rows, with rcx still the
-\ EXCEPTION_POINTERS. A failed commit dies.
+\ The vectored handler: a fault inside DATA commits its page and resumes, or dies
+\ if the commit fails; any other goes to crash.f's rows with rcx unchanged.
 : FAULT-STUBS, ( label label label label -- ) {: crash:label rest:label stub:label last:label :}
    LBL LBL LBL {: failed:label dump:label end:label :}
    DATA-FAULT @ >LABEL LBL,
@@ -241,16 +240,13 @@ variable COMMIT-BAD
    RAX RAX ASM-SINK ENC-TEST-RR  C-E failed JCC,
    RAX -1 IMM64,  RET,
    crash rest last CRASH-HANDLER,
-   \ The unhandled-exception filter: Windows calls it with rcx =
-   \ EXCEPTION_POINTERS when no handler took the exception, before it ends
-   \ the process.
+   \ The unhandled-exception filter: rcx = the EXCEPTION_POINTERS of an
+   \ exception no handler took.
    CRASH-FILTER @ >LABEL LBL,
    CRASH-ENTRY,
    DUMP-AT @ >LABEL JMP,
-   \ The frame handler: Windows calls it with rcx = the EXCEPTION_RECORD and
-   \ r8 = the CONTEXT when an exception reaches a frame in the image's text
-   \ that no frame below handled. A fault in [crash, rest) ends at once; any
-   \ other is dumped by the filter first. It ends the process with the code.
+   \ The frame handler: rcx = the EXCEPTION_RECORD and r8 = the CONTEXT of an
+   \ exception no frame below the image's text took. It never returns.
    LBL FRAME-HANDLER !
    FRAME-HANDLER @ >LABEL LBL,
    RAX R8 UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
@@ -626,8 +622,7 @@ public
 \ No profiler entry: neither label is bound, and nothing refers to them.
 : SAMPLE-ENTRY, ( label label -- ) 2drop ;
 
-\ The vectored exception handler runs on the faulting thread's own stack:
-\ SetThreadStackGuarantee keeps STACK-ABI:SIGNAL-BYTES of it for the handler
+\ Keeps STACK-ABI:SIGNAL-BYTES of this thread's stack for the vectored handler
 \ after a machine-stack overflow. Keeps every register but rax, rcx and r11.
 : SIGNAL-STACK, ( -- )
    X64CODE:LBL {: ok:label :}

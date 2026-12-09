@@ -97,9 +97,8 @@ private
    s" error[E-MEMORY-FAULT]" s" a fault in foreign code" GE-EXPECT-ERR-LACKS
    s" PASS: a fault in foreign code dies by the signal" type cr ;
 
-\ NlsMbCodePageTag in ntdll.dll on Windows and optind in libc elsewhere are data:
-\ calling one jumps inside the foreign call, which dumps as a fault in C code
-\ does, under a catch too.
+\ Calls a data symbol (ntdll's NlsMbCodePageTag, libc's optind): the jump faults
+\ inside the foreign call, which dumps as a C fault does, under a catch too.
 : FOREIGN-JUMP ( -- )
    GE-SRC-RESET
    s" require src/lib/ffi-abi.f" GE-SRC-LINE

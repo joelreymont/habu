@@ -1165,6 +1165,7 @@ CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
 
 \ A caller row is entered by adding 4 to its owner, claim 2, and left by
 \ subtracting 4; its region is this thread's own, which CB-TLS-GET answers.
+\ A thread that claims the owner keeps its fault handler's stack from then on.
 : CB-THUNK, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
@@ -1212,6 +1213,8 @@ CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE owner-busy JCC,
    R9 R8 MEM-AT ASM-SINK ENC-LOCK-CMPXCHG-MR
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE owner-busy JCC,
+   X64BOOT:SIGNAL-STACK,
+   R11 RSP CBT-REGION MEM-OFF ASM-SINK ENC-MOV-RM
    R10 1 IMM32,  done JMP,
    owner-held X64CODE:LBL,  R10 ZERO-REG,
    done X64CODE:LBL,

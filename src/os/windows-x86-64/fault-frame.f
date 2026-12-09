@@ -29,8 +29,7 @@ $C00000FD constant STACK-OVERFLOW
 FAULT-ADDRESS-AT constant SI-ADDR
 
 \ The CONTEXT's Rax..R15 lie in register-number order from UC-GREGS, Rip after
-\ them. Windows restores every register from its slot when the handler answers
-\ -1, so writing a slot changes the context that resumes.
+\ them; Windows resumes from the slots when the handler answers -1.
 $78 constant UC-GREGS
 UC-GREGS 16 CELL * + constant UC-RIP
 : UC-GREG ( r64 -- n ) R64>N CELL * UC-GREGS + ;
@@ -80,8 +79,8 @@ UC-GREGS 16 CELL * + constant UC-RIP
 : FAULT-DIE, ( label -- )
    drop  FRAME-POP,  RAX ZERO-REG,  RET, ;
 
-\ An exception that is not a memory fault, or a fault that is not Habu code's,
-\ is passed on, so a DLL's own handler gets its own faults.
+\ An exception that is not a memory fault, a fault not Habu code's, or one while
+\ a fault is delivered, is passed on, so a DLL's own handler gets its own faults.
 : NOT-OURS ( label label -- label ) nip ;
 
 ;using
