@@ -830,6 +830,8 @@ STRUCTURE plan DERIVE addr
    FIELD unjoined bool
    FIELD scope nullable<layer>
    FIELD outer nullable<layer>  \ the substitution, none outside EXISTS
+   \ By variable, whether the substitution binds it always; set with outer.
+   FIELD substituted ^VEC:vector<bool>
    FIELD folding folding
    FIELD finders nullable<finder>  \ those given back, newest first
    \ An alias of the solution a volatile EXISTS is tested over, set while its
@@ -876,8 +878,9 @@ STRUCTURE plan DERIVE addr
    FIELD spreads ^VEC:vector<^spread>
    FIELD writer ^JSON:writer
    FIELD datatype-members ^VEC:vector<datatype-member>  \ one per datatype met
-   \ While a run is put in connected order, the variables each solution has.
-   FIELD bound ^VEC:vector<bool>
+   \ By variable, the stamp of the LINKED-END pass that last marked it.
+   FIELD links ^VEC:vector<n>
+   FIELD stamp n  \ the last stamp NEW-LINKS gave
    FIELD empty ^rel  \ shared by every placeholder binding
    \ The condition `false`, with its digest.
    FIELD false ^condition

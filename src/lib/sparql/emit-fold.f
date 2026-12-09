@@ -1783,30 +1783,31 @@ ENUM fold-on unlinked end ;ENUM
    loop drop  plan f r CLOSE-FENCE
    was plan PLAN-NODE ! ;
 
-\ Marks each variable the list binds always.
-: +ALWAYS ( ^VEC:vector<binding> ^VEC:vector<bool> -- )
-   {: list:^ bound:^ :}
+\ Whether the substitution or r binds the variable always.
+: BOUND-NOW? ( ^plan ^relation n -- bool )
+   {: plan r:^ var:n :}
+   plan var SUBSTITUTED? if true exit then
+   plan r RELATION-BINDINGS @ var BINDS-ALWAYS? ;
+
+\ A stamp no variable carries yet, the links sized to every variable.
+: NEW-LINKS ( ^plan -- n )
+   {: plan :}
+   plan PLAN-LINKS @ plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
+   plan PLAN-STAMP @ 1+ dup plan PLAN-STAMP ! ;
+
+\ Gives stamp s to each variable the list binds always.
+: +LINKS ( ^VEC:vector<binding> ^VEC:vector<n> n -- )
+   {: list:^ links:^ s:n :}
    list VEC:COUNT 0 ?do
       list i VEC:AT {: b:^ :}
-      b BINDING-ALWAYS? if
-         true bound b BINDING-VAR @ VEC:AT !
-      then
+      b BINDING-ALWAYS? if s links b BINDING-VAR @ VEC:AT ! then
    loop ;
 
-\ Marks in the plan's bound, until the next call, each variable r or a layer
-\ binds always; an inner layer's binding is always where an outer one is.
-: BOUND-NOW ( ^plan ^relation -- ^VEC:vector<bool> )
-   {: plan r:^ :}
-   plan PLAN-BOUND @ {: bound:^ :}
-   bound 0 VEC:RESIZE
-   bound plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
-   plan PLAN-OUTER @ begin
-      MATCH nullable
-         none OF NULLABLE:NONE false ENDOF
-         some OF dup LAYER-BINDINGS @ bound +ALWAYS LAYER-UNDER @ true ENDOF
-      ;MATCH
-   while repeat drop
-   r RELATION-BINDINGS @ bound +ALWAYS bound ;
+\ Whether the variable carries stamp s or is BOUND-NOW?.
+: LINKS? ( ^plan ^relation n n -- bool )
+   {: plan r:^ var:n s:n :}
+   plan PLAN-LINKS @ var VEC:AT @ s = if true exit then
+   plan r var BOUND-NOW? ;
 
 : GIVEN-END? ( ^plan ^item -- bool )
    {: plan it:^ :}
@@ -1927,14 +1928,12 @@ ENUM fold-on unlinked end ;ENUM
 9 constant LINKED
 LINKED 2 * constant RANK-COUNT
 
-: SHARES? ( ^item ^VEC:vector<bool> -- bool )
-   {: it:^ bound:^ :}
+: SHARES? ( ^plan ^item ^relation n -- bool )
+   {: plan it:^ r:^ s:n :}
    it ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}
    cols VEC:COUNT 0 ?do
-      bound cols i VEC:AT BINDING-VAR @ VEC:AT @ if
-         true unloop exit
-      then
+      plan r cols i VEC:AT BINDING-VAR @ s LINKS? if true unloop exit then
    loop false ;
 
 \ A copy holding a variable: its index, and the variable's next holding,
@@ -1981,10 +1980,12 @@ STRUCTURE ranking DERIVE addr
       k -1 > if k unloop exit then
    loop -1 ;
 
-\ Puts copy k first among the copies that hold var.
-: +HOLDING ( ^ranking n n -- )
-   {: rk:^ k:n var:n :}
+\ Puts copy k first among the copies that hold var; the first such copy puts
+\ var on held.
+: +HOLDING ( ^ranking n n ^VEC:vector<n> -- )
+   {: rk:^ k:n var:n held:^ :}
    rk RANKING-HEADS @ var VEC:AT {: head:^ :}
+   head @ 0= if var held VEC:PUSH ! then
    rk RANKING-HOLDINGS @ {: hs:^ :}
    hs VEC:PUSH {: h:^ :}
    k h HOLDING-ITEM !  head @ h HOLDING-NEXT !  hs VEC:COUNT head ! ;
@@ -2010,24 +2011,29 @@ STRUCTURE ranking DERIVE addr
       h HOLDING-NEXT @
    repeat drop 0 head ! ;
 
-\ The ranking of the run's copies, in the work arena, each variable bound
-\ marks raised.
-: NEW-RANKING ( ^plan ^VEC:vector<item> ^VEC:vector<bool> -- ^ranking )
-   {: plan run:^ bound:^ :}
+\ The ranking of the run's copies, in the work arena, each variable they hold
+\ that is BOUND-NOW? raised.
+: NEW-RANKING ( ^plan ^VEC:vector<item> ^relation -- ^ranking )
+   {: plan run:^ r:^ :}
    plan WORK-AL {: al:^ :}
    al [type] ranking ALLOC:NEW {: rk:^ :}
    plan run ENDS {: es:^ :} es rk RANKING-RANKS !
    run VEC:COUNT 64 / 1+ {: w:n :}  w rk RANKING-SPAN !
    al w RANK-COUNT * [type] n VEC:NEW rk RANKING-BITS !
    al plan PLAN-VARIABLES @ VEC:COUNT [type] n VEC:NEW rk RANKING-HEADS !
+   run HELD-COUNT {: most:n :}
    al 0 [type] holding VEC:NEW {: hs:^ :}
-   hs run HELD-COUNT VEC:RESERVE  hs rk RANKING-HOLDINGS !
+   hs most VEC:RESERVE  hs rk RANKING-HOLDINGS !
+   al 0 [type] n VEC:NEW {: held:^ :}  held most VEC:RESERVE
    run VEC:COUNT 0 ?do
       i {: k:n :}
       rk k es k VEC:AT @ +RANK
-      plan run k VEC:AT [: if rk k rot +HOLDING else drop then ;] EACH-VAR
+      plan run k VEC:AT [: if rk k rot held +HOLDING else drop then ;] EACH-VAR
    loop
-   bound VEC:COUNT 0 ?do bound i VEC:AT @ if rk i RAISE then loop rk ;
+   held VEC:COUNT 0 ?do
+      held i VEC:AT @ {: var:n :}
+      plan r var BOUND-NOW? if rk var RAISE then
+   loop rk ;
 
 \ Takes the picked copy out of the running and binds the variables it binds
 \ always, as its join will.
@@ -2057,35 +2063,36 @@ STRUCTURE ranking DERIVE addr
       items i VEC:AT {: it:^ :}
       it WALK-ITEM? if plan it [: 2drop ;] EACH-VAR then
    loop
-   plan r BOUND-NOW {: bound:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan items from to COPY-RUN {: run:^ :}
-   plan run bound NEW-RANKING {: rk:^ :}
+   plan run r NEW-RANKING {: rk:^ :}
    to from ?do
       rk NEXT-ITEM {: k:n :}
       run k VEC:AT items i VEC:AT COPY-ITEM
       plan rk run k PICKED
    loop work mark ARENA:CUT ;
 
-\ Whether the item shares no variable bound marks.
-: UNLINKED? ( ^item ^VEC:vector<bool> -- bool ) SHARES? 0= ;
+\ Whether no column of the item LINKS? at s.
+: UNLINKED? ( ^plan ^item ^relation n -- bool ) SHARES? 0= ;
 
-\ The first driver after item at, before to, that shares no variable with
-\ bound or the drivers from at before it, whose columns it marks; else to.
-: LINKED-END ( ^VEC:vector<item> n n ^VEC:vector<bool> -- n )
-   {: items:^ at:n to:n bound:^ :}
+\ The first driver after item at, before to, that shares no variable
+\ BOUND-NOW? or bound always by the drivers from at before it; else to.
+: LINKED-END ( ^plan ^VEC:vector<item> n n ^relation -- n )
+   {: plan items:^ at:n to:n r:^ :}
+   plan NEW-LINKS {: s:n :}
+   plan PLAN-LINKS @ {: links:^ :}
    items at VEC:AT ITEM-COLUMNS @ MATCH nullable
       none OF ENDOF
-      some OF bound +ALWAYS ENDOF
+      some OF links s +LINKS ENDOF
    ;MATCH
    to at 1+ ?do
       items i VEC:AT {: x:^ :}
       x DRIVER? if
-         x bound SHARES? 0= if i unloop exit then
+         plan x r s SHARES? 0= if i unloop exit then
          x ITEM-COLUMNS @ MATCH nullable
             none OF ENDOF
-            some OF bound +ALWAYS ENDOF
+            some OF links s +LINKS ENDOF
          ;MATCH
       then
    loop to ;
@@ -2094,12 +2101,9 @@ STRUCTURE ranking DERIVE addr
 \ but at is UNLINKED?; LATE folds first where at is.
 : STRETCH ( ^plan ^VEC:vector<item> n n n ^fence ^relation -- n )
    {: plan items:^ from:n at:n to:n f:^ r:^ :}
-   plan r BOUND-NOW {: bound:^ :}
-   items at VEC:AT bound UNLINKED? if
+   plan items at VEC:AT r plan NEW-LINKS UNLINKED? if
       plan items from to FOLD-ON-UNLINKED f r LATE
-      \ LATE binds more.
-      items at to plan r BOUND-NOW LINKED-END exit
-   then items at to bound LINKED-END ;
+   then plan items at to r LINKED-END ;
 
 \ Sets the union item's ITEM-READS, one per source for it and each rows union
 \ joined into its chain, and counts those past its first source's.
@@ -2882,7 +2886,7 @@ INSTALL-FOLD
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
-   plan PLAN-SCOPE @ plan PLAN-OUTER !
+   plan plan PLAN-SCOPE @ SET-OUTER
    plan PLAN-HOME @ {: was-home:^ :}
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.
    plan ROW-FREE? if plan PLAN-CTES @
@@ -2900,7 +2904,7 @@ INSTALL-FOLD
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
    plan POP-LEVEL
-   outer plan PLAN-OUTER ! was-home plan PLAN-HOME !
+   plan outer SET-OUTER was-home plan PLAN-HOME !
    plan PLAN-UNJOINED @ {: holds:bool :} held holds or plan PLAN-UNJOINED !
    r RELATION-EMPTY? if
       negated if out s" true" +SQL else out s" false" +SQL then

@@ -1872,14 +1872,38 @@ private
 : BOUND-IN ( ^plan nullable<layer> n -- nullable<binding> )
    false SCOPE-BINDING ;
 
+\ Marks each variable the list binds always.
+: +ALWAYS ( ^VEC:vector<binding> ^VEC:vector<bool> -- )
+   {: list:^ bound:^ :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: b:^ :}
+      b BINDING-ALWAYS? if
+         true bound b BINDING-VAR @ VEC:AT !
+      then
+   loop ;
+
+\ Makes outer the substitution, marking each variable a layer of it binds
+\ always; an inner layer's binding is always where an outer one is.
+: SET-OUTER ( ^plan nullable<layer> -- )
+   {: plan outer :}
+   plan PLAN-SUBSTITUTED @ {: subst:^ :}
+   subst 0 VEC:RESIZE
+   subst plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
+   outer begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup LAYER-BINDINGS @ subst +ALWAYS LAYER-UNDER @ true ENDOF
+      ;MATCH
+   while repeat drop
+   outer plan PLAN-OUTER ! ;
+
 \ Whether the substitution binds variable n on every row: SPARQL 18.6 makes
-\ it a constant of the group, not one of its variables.
+\ it a constant of the group, not one of its variables. False for a variable
+\ made since the substitution was set.
 : SUBSTITUTED? ( ^plan n -- bool )
    {: plan var:n :}
-   plan plan PLAN-OUTER @ var BOUND-IN MATCH nullable
-      none OF false ENDOF
-      some OF BINDING-ALWAYS? ENDOF
-   ;MATCH ;
+   plan PLAN-SUBSTITUTED @ {: subst:^ :}
+   var subst VEC:COUNT < if subst var VEC:AT @ else false then ;
 
 \ Joins o into the scope, its condition to where unless that is none; an
 \ OPTIONAL's ON drops no row of the scope. k is o's variable's FIND-VAR there.
