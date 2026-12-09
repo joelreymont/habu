@@ -2525,9 +2525,10 @@ variable CATCH-N  variable FACTS
 2 constant ARG-LOST     \ the cell need not be the input's own: only CP-ID holds
 4 constant ARG-KEPT     \ its loop is closed and kept it: it stands for CP-TYPE
 8 constant ARG-LEFT     \ a `leave` held another value there: its loop closes without keeping it
-\ A quotation literal whose body ends dead with no `exit`: the cell holds the
-\ quotation compiled from it, whose term is CP-TYPE, so the cell never returns.
-8 constant CP-NORET
+\ The cell holds the quotation compiled from one literal or ticked word, whose
+\ own term is CP-TYPE; QUOT-NORET in CP-OTHER says that quotation never returns.
+8 constant CP-QUOT
+1 constant QUOT-NORET
 : CP-BASE ( -- ^n ) CP-P @ ;
 : CP-AT ( n -- ^n ) 1- 32 * CP-BASE + ;
 : CP-KIND ( n -- n ) CP-AT @ ;
@@ -2618,14 +2619,21 @@ private
    now BEGIN dup 0 <> WHILE dup ARG-USED ARG-MARK CP-TYPE REPEAT drop
    RES-TRUE ;
 
-: CP-NORET? ( n -- bool ) {: pf:n :}
+: CP-QUOT? ( n -- bool ) {: pf:n :}
    pf 0= IF RES-FALSE EXIT THEN
-   pf CP-KIND CP-NORET = ;
+   pf CP-KIND CP-QUOT = ;
 
-\ The facts a loop's carried cell need not hold again: a literal's, an input's
-\ and a never-returning quotation's.
+: CP-NORET? ( n -- bool ) {: pf:n :}
+   pf CP-QUOT? 0= IF RES-FALSE EXIT THEN
+   pf CP-OTHER QUOT-NORET and 0 <> ;
+
+\ PF, or none for a quotation's fact that does not say it never returns.
+: PF-NO-QUOT ( n -- n ) dup CP-QUOT?  over CP-NORET? 0=  and IF drop 0 THEN ;
+
+\ The facts a loop's carried cell need not hold again: a number's, an input's
+\ and a quotation's.
 : CP-VALUE? ( n -- bool ) {: pf:n :}
-   pf CP-LIT?  pf CP-ARG? or  pf CP-NORET? or ;
+   pf CP-LIT?  pf CP-ARG? or  pf CP-QUOT? or ;
 
 \ A loop's carried-cell comparison reads a CP-VALUE? fact as none.
 : PF-NO-LIT ( n -- n ) dup CP-VALUE? IF drop 0 THEN ;
@@ -24297,7 +24305,7 @@ variable XG-N   variable XG-TN   variable XG-ROW
       over R-RES TAG S-PUSH <> IF
          drop R-RES  WIN-TAIL @ R-RES =  QDEPTH @ 0 >  and EXIT
       THEN
-      over R-RES dup P>PROOF swap P>LOST or 0 <> IF 2drop RES-TRUE EXIT THEN
+      over R-RES dup P>PROOF PF-NO-QUOT swap P>LOST or 0 <> IF 2drop RES-TRUE EXIT THEN
       swap R-RES P>REST swap
       1 +
    REPEAT 2drop RES-FALSE ;
@@ -26319,7 +26327,7 @@ variable QTMP
      CF@RA RCUR !
      CF-TOP CF.FA @ FACTS !
      QTMP @  CF@A  MK-PUSH {: lit:n :}
-     noret IF CP-NORET 0 QTMP @ 0 CP-NEW lit P-PROOF! THEN
+     CP-QUOT 0 QTMP @ noret IF QUOT-NORET ELSE 0 THEN CP-NEW lit P-PROOF!
      lit DCUR !
      CF-LOC-REST
      CF-DROP THEN ;
@@ -27788,8 +27796,8 @@ EXPORT CHECKER-TAPE:K-IS
    ELSE RES-TRUE THEN IF mask XMASK EXIT THEN
    XMASK-ALL dup row ROW-TERMS XMASK-LOW xor  mask or XMASK ;
 
-\ `['] W` pushes a term with W's carried facts and W's throw edge. A W that never
-\ returns pushes it as a `[: … ;]` literal that never returns does.
+\ `['] W` pushes a term with W's carried facts and W's throw edge, its cell's fact
+\ as a `[: … ;]` literal's.
 : BTICK-EDGE ( n n -- ) {: q:n sym:n :}
    sym CTL-WORD-SYM {: ctl:n :}
    ctl XFER-FLAGS CTL-DEAD and 0 <> {: dead:bool :}
@@ -27801,7 +27809,7 @@ EXPORT CHECKER-TAPE:K-IS
       q  q Q>DIN ctl XFER-DMASK q TICK-MASK  q Q>RIN ctl XFER-RMASK q TICK-MASK  QX!
    THEN
    q BTICK-PUSH
-   dead IF CP-NORET 0 q 0 CP-NEW DCUR @ P-PROOF! THEN ;
+   CP-QUOT 0 q dead IF QUOT-NORET ELSE 0 THEN CP-NEW DCUR @ P-PROOF! ;
 
 \ The walk bound a primitive's record (WL:PRIMITIVES) to no symbol: no entry
 \ lets this source call it. A does> clause's record also binds to none and stays
