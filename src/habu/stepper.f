@@ -8,18 +8,10 @@ require src/habu/debug-watch.f
 require src/lib/genio-core.f
 
 package DEBUG
+EXPORT SRCLOC:INPUT-END
 
 DYNAMIC-BUFFER SBUF u8          \ the rest of the line STEP took, sized to it
 variable SLEN  variable SPOS  variable STEPPING
-
-: SINP-FIELD ( -- ^^u8 )
-   data-base INP-CELL + 0 ptr-field ;
-
-: SINP@ ( -- ^u8 )
-   SINP-FIELD @ ;
-
-: SINP! ( ^u8 -- )
-   SINP-FIELD ! ;
 
 : S-FALSE ( -- bool )
    0 0= 0= ;
@@ -93,11 +85,11 @@ public
 : REPL-READ ( -- str bool )  STEPPING @ IF S-NEXT-TOK ELSE S-LINE THEN ;
 
 : STEP ( -- )
-   SINP@ {: p :}
-   REJECTION:INPUT$ dup STR:DATA swap STR:LEN + p - SLEN !
+   SRCLOC:CURSOR @ INPUT-END @ {: p:^ e:^ :}
+   e p - SLEN !
    SLEN @ SBUF-RESERVE
    SLEN @ 0 ?do p i + c@ i SBUF c! loop
    0 SPOS !  -1 STEPPING !
-   REJECTION:INPUT$ dup STR:DATA swap STR:LEN + SINP! ;
+   e SRCLOC:CURSOR ! ;
 
 ;package

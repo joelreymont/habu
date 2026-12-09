@@ -3019,17 +3019,18 @@ variable SRC-DOES-MADE
    s" write the definer's name and the effect of the words it creates after "
    REJECTION:EMIT-STR  ks CODE-SPAN  s" D" GENR-SHAPE-STOP ;
 
+EXPORT SRCLOC:INPUT-END
+
 \ The effect after D's name NA NU, read as a definition head reads a signature.
 : GENR-SIG-READ ( str -- str )
    {: ns:str :}
    ns STR:DATA ns STR:LEN + {: at:^ :}
-   REJECTION:INPUT$ dup STR:DATA swap STR:LEN + at -
-   {: left:n :}
+   INPUT-END @ at - {: left:n :}
    at left >str CHECKER-SIG-SPAN
    {: open:n close:n :}
    open left = IF ns at left >str GENR-NO-EFFECT THEN
    close 0= IF ns at open + GENR-UNCLOSED THEN
-   at close + PTR>N data-base INP-CELL + !
+   at close + SRCLOC:CURSOR !
    at open + 1 +  close open - 2 - >str ;
 
 global
@@ -3607,7 +3608,6 @@ FILE-POS-CLEAR
 
 \ The wall's rejection of a duplicate, for one rejected off the wall.
 EXPORT POINTER-STORAGE:RESERVED-PTR-U8-CELL
-INP-CELL RESERVED-PTR-U8-CELL SRC-CURSOR
 PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
 
 \ The name a u as the source holds it, where the wall places a duplicate. At a
@@ -3620,7 +3620,7 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
 \ cursor; any other name is a u as DEFINITION read it.
 : SOURCE-NAME$ ( str -- str )
    {: s:str :}
-   REJECTION:OWNED$ STR:DATA SRC-NAME @ SRC-CURSOR @ {: o:^ nm:^ p:^ :}
+   REJECTION:OWNED$ STR:DATA SRC-NAME @ SRCLOC:CURSOR @ {: o:^ nm:^ p:^ :}
    data-base PEND-CELL + @ 0 <>  nm o - 0 >= and  p nm - 0 >= and
    if nm s STR:LEN >str else s then ;
 

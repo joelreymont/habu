@@ -940,14 +940,13 @@ CAST: >SLOTS ( ^u8 -- ^^u8 )
    SLOT-U @ oc cells oc 2 * cells ARENA-BYTES-GROW SLOT-U !
    oc 2 * SLOT-CAP ! ;
 
-INP-CELL RESERVED-PTR-U8-CELL INPUT-AT
+EXPORT SRCLOC:INPUT-END
 
 \ The tokenizer reads a newline as a blank and a piped stdin session is one
 \ buffer, so a bare CD would otherwise take the next line's first word as its
 \ directory.
 : LINE-BLANK? ( -- bool )
-   INPUT-AT @  REJECTION:INPUT$ {: in:str :}
-   in STR:DATA in STR:LEN + {: e:^ :}
+   SRCLOC:CURSOR @  INPUT-END @ {: e:^ :}
    begin dup e < while
       dup c@ 10 = if drop INCLUDE-TRUE exit then
       dup c@ 32 > if drop INCLUDE-FALSE exit then

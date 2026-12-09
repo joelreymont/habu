@@ -655,7 +655,7 @@ private
 : GUTTER ( -- ^n ) GUTTER-OFF CELL-AT ;            \ digits of AT's line, 1 unplaced
 : OWNED ( -- ^nullable<u8> ) SRCLOC:OWNED-CELL OPTION-AT ;
 SRCLOC:INB-CELL RESERVED-PTR-U8-CELL INPUT-START
-INE-CELL RESERVED-PTR-U8-CELL INPUT-END
+EXPORT SRCLOC:INPUT-END
 : BODY-BASE ( -- ^nullable<u8> ) BODY-TEXT:BASE-CELL OPTION-AT ;
 PENDTKA-CELL RESERVED-PTR-U8-CELL PEND-NAME
 \ AT's place: whether a buffer holds the token, its file, line, column and
