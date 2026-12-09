@@ -81,12 +81,8 @@
 \   LOOSE           a rejection's end elsewhere  -               the load's
 \   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED
 \
-\ The load ends at its first rejection: its `die` runs the program's exit
-\ actions, newest first, and an action that ends the process sets the status.
-\ The check runs them there too, once, before any code of the program runs after
-\ the rejection (a step's run or an immediate's) and before a stop or the
-\ program's end; an action that ends the process ends the check. From then on
-\ the process's exit drops every action the program adds, before any runs.
+\ Once a definition was rejected, no exit action the program added runs: START
+\ holds them, so the process's exit and RUN-NOW drop them, and the status is 70.
 \
 \ The check reads on past a step that does not run only after a rejected
 \ definition, where the load has ended and what follows only adds
@@ -170,11 +166,11 @@ EXPORT XREF:SEAL-NDICT@
 EXPORT SOURCE-ROOT:INTERPRET-XT
 EXPORT SOURCE-INPUT:CANON-XT
 EXPORT SOURCE-INPUT:READ-XT
-EXPORT AT-EXIT:EXIT-MARK
-EXPORT AT-EXIT:DROP-SINCE
-EXPORT AT-EXIT:ACTION-SINCE
-EXPORT AT-EXIT:RUN-SINCE
+EXPORT AT-EXIT:DROP-ALL
+EXPORT AT-EXIT:WAITING
+EXPORT AT-EXIT:HOLD
 EXPORT AT-EXIT:RUN-BY
+EXPORT AT-EXIT:RUN-ACTIONS
 
 0 constant OFF
 1 constant EXACT
@@ -382,14 +378,6 @@ TYPED-VARIABLE OWN-TEXT bool   \ whether the source being read is the program's 
 true OWN-TEXT !
 variable DROPPED         \ the records GO dropped in the running step's run, a
                          \ nested step's aside
-variable START-MARK      \ EXIT-MARK as START ran
-
-\ The load's end at its first rejection: LIVE before it, EXITS while the
-\ program's exit actions run as its `die` runs them, GONE after.
-0 constant LIVE
-1 constant EXITS
-2 constant GONE
-variable LOAD-END
 
 : ALONE? ( n -- bool ) {: w:n :} w OWN =  w OWN-READ =  or ;
 
@@ -414,21 +402,6 @@ variable LOAD-END
 \ The definitions the load rejected.
 : REJECTED ( -- n )
    WHERE @ ALONE? if OWN-AT @ else COUNTED then ;
-
-\ The process's exit once the load has ended: no action the program added
-\ after its end runs, so EXITING, added before START, decides the status.
-: LATE ( -- )
-   START-MARK @ DROP-SINCE  0 RUN-SINCE ;
-
-\ Ends the load as its first rejection ends it, before any code of the program
-\ runs after it: the program's exit actions run as its `die` runs them, and one
-\ that ends the process ends the check with its status.
-: END-LOAD ( -- )
-   LOAD-END @ LIVE <>  REJECTED 0=  or if exit then
-   EXITS LOAD-END !
-   START-MARK @ RUN-SINCE
-   GONE LOAD-END !
-   ['] LATE RUN-BY ;
 
 \ ---- the stop ------------------------------------------------------------------
 : SAY ( str -- ) REJECTION:EMIT-STR ;
@@ -472,7 +445,6 @@ variable LOAD-END
 
 \ Opens the stop's record: the status it ends with.
 : STOP-OPEN ( -- n )
-   END-LOAD
    ENDED WHERE @ GO
    REJECTED 0<> if EXIT-STATUS:REJECTED else EXIT-STATUS:FAILURE then
    s" E-CHECK-STOPPED" REJECTION:OPEN
@@ -481,7 +453,7 @@ variable LOAD-END
 \ Ends the stop's record and the process with status rc.
 : STOP-END ( n -- ) {: rc:n :}
    \ The program's exit actions would run on memory a skipped word did not write.
-   START-MARK @ DROP-SINCE
+   DROP-ALL
    rc REJECTION:END ;
 
 \ Ends the check at t, whose word does what the text says, adding hook's when
@@ -512,7 +484,7 @@ variable LOAD-END
 \ Ends the check at t, the program's last step, whose word sym does not run for
 \ why, as an exit action the program added would run after it.
 : STOPPED-EXIT ( str n n -- ) {: t:str sym:n why:n :}
-   START-MARK @ ACTION-SINCE drop LOADED-SYM {: act:n :}
+   WAITING drop LOADED-SYM {: act:n :}
    act 0<>  act UNNAMED <>  and {: named:bool :}
    STOP-OPEN {: rc:n :}
    t TICKS  s" , which a check does not run, with " SAY
@@ -564,7 +536,7 @@ variable LOAD-END
    then
    REJECTED 0<> if exit then
    parses 0=  last and if
-      START-MARK @ ACTION-SINCE nip 0= if exit then
+      WAITING nip 0= if exit then
       t sym why STOPPED-EXIT
    then
    t sym why s" a check does not run" t s" " s" " 0 STOPPED ;
@@ -573,7 +545,6 @@ variable LOAD-END
 \ Runs q, the step's word: its throw, and MAY-RUN, ITSELF, or REJECTS for a run
 \ at RUN that kept a rejection and returned. own: a word the program loaded.
 : RUN-STEP ( [ -- ] bool -- n n ) {: q own:bool :}
-   END-LOAD
    WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}
    RUN-TOKEN @ RUN-UNTOLD @ UNTOLD-TOKEN @ {: token:str untold:str at-untold:str :}
    SRCLOC:TOKEN$ >str {: step:str :}
@@ -612,24 +583,9 @@ variable LOAD-END
    rc 0<> if rc throw then ;
 
 \ ---- the check's start and ends ------------------------------------------------
-: START ( -- )
-   \ Each failure's cause is in the task's errno cell, where its call left it.
-   OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
-   FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
-   OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
-   n 0 < if E-FS-OPEN throw then
-   n >FD FD:FD-CLOEXEC!  n NULL-ERR !
-   EXIT-MARK START-MARK !  LIVE LOAD-END !
-   MULTI-ERR-BEGIN  -1 TOP-ASKED !  EXACT READ GO ;
-
-\ The program's end, reached or thrown past: whether a definition was rejected.
-: FINISH ( -- bool )
-   ENDED READ GO  END-LOAD  REJECTED 0<>  MULTI-ERR-END drop ;
-
-\ As the process exits: before FINISH, only a `die` the program ran reaches it,
-\ a rejection that ends the process, or an exit action END-LOAD runs.
+\ Decides the status as the process exits; before FINISH only a `die` (the
+\ program's or an exit action's) or a rejection that ends the process calls it.
 : EXITING ( -- )
-   LOAD-END @ EXITS = if exit then
    REJECTION:ENDED?  MUTED? 0=  and if exit then
    STATE @ case
       LOOSE of
@@ -640,5 +596,20 @@ variable LOAD-END
          REJECTED 0<> if  ENDED WHERE @ GO  s" " EXIT-STATUS:REJECTED die  then
       endof
    endcase ;
+
+: START ( -- )
+   \ Each failure's cause is in the task's errno cell, where its call left it.
+   OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
+   FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
+   OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
+   n 0 < if E-FS-OPEN throw then
+   n >FD FD:FD-CLOEXEC!  n NULL-ERR !
+   [: REJECTED 0<> ;] HOLD
+   [: EXITING RUN-ACTIONS ;] RUN-BY
+   MULTI-ERR-BEGIN  -1 TOP-ASKED !  EXACT READ GO ;
+
+\ The program's end, reached or thrown past: whether a definition was rejected.
+: FINISH ( -- bool )
+   ENDED READ GO  REJECTED 0<>  MULTI-ERR-END drop ;
 
 ;package

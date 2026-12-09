@@ -1164,9 +1164,8 @@ named words, with one word that runs them in order.
   process or takes a value such a word left (docs/architecture.md "Loading
   checks and runs"). Standard input and output are the null device; records go
   to standard error. It ends at the program's end, status 0, or 70 when a
-  definition was rejected, unless an exit action the program added before that
-  rejection ends the process, as the load's `die` there runs it, with its own
-  status; at a throw, `die` or fault before any word was
+  definition was rejected, after which no exit action the program added runs;
+  at a throw, `die` or fault before any word was
   skipped, with the load's record and status; with `E-CHECK-STOPPED`, status 1,
   at the first skipped word when no definition was rejected before it and it
   reads text, or more than blanks, comments and `;package`, or an exit action

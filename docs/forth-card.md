@@ -778,8 +778,8 @@ forth.md: **Errors**, **Integer arithmetic**.
   loads nothing. Run tools as `bin/hb --load src/lib/a.f tool.f -- args`;
   `SCRIPT-ARGV$` starts after `--`; a listed file still requires what it calls.
   `bin/hb --check` before those arguments loads the program without running
-  what acts outside the process: status 0, or 70 for a rejected definition
-  (or the status an exit action added before it ends the process with);
+  what acts outside the process: status 0, or 70 for a rejected definition,
+  after which no exit action the program added runs;
   the load's ending for a throw or `die` before a word was skipped;
   `E-CHECK-STOPPED`, status 1, at a skipped word with no rejection before it
   that reads text or has more than blanks, comments and `;package`, or an exit

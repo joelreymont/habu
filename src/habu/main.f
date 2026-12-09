@@ -19,7 +19,6 @@ require src/lib/line-editor.f
 require src/lib/fd.f
 require src/lib/process-reaper.f
 require src/lib/os-limit.f
-require src/lib/at-exit.f
 require src/lib/os-file.f
 require src/habu/check-run.f
 
@@ -34,7 +33,6 @@ EXPORT FD:STD!
 EXPORT SOURCE-ROOT:RUN-ROOT
 EXPORT CHECK-RUN:START
 EXPORT CHECK-RUN:FINISH
-EXPORT CHECK-RUN:EXITING
 
 $2D constant DASH
 $23 constant HASH
@@ -234,11 +232,9 @@ CAST: APP-ACTION ( n -- [ -- ] )
    n >FD 0 STD!  n >FD 1 STD!
    n 2 > if n OS-FILE:CLOSE then ;
 
-\ Loads the program q runs as a check. A rejected definition makes the status
-\ the load's, whatever the program did after it.
+\ Loads the program q runs as a check.
 : CHECKED ( [ -- ] -- ) {: q :}
    TO-NULL
-   [: EXITING ;] AT-EXIT:ADD
    START
    q catch {: rc:n :}
    FINISH 0= if rc 0<> if rc throw then exit then

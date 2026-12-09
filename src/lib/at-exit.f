@@ -4,7 +4,7 @@
 \ or a stripped program's return from MAIN, and the vector runs the actions.
 \ A forked child keeps the actions and starts with no exit owner, so when it
 \ exits it runs the actions not yet taken, even when it forked while another
-\ thread ran them. A build's space loads a second copy, whose RUN goes to the
+\ thread ran them. A build's space loads a second copy, whose RUN-ACTIONS goes to the
 \ space's own vector cell, which only the linker calls.
 \ STORAGE CLASS. PROCESS-WIDE: one list of actions.
 
@@ -18,11 +18,10 @@ private
 EXPORT BOOT:EXIT-VECTOR
 EXPORT BOOT:xt!
 
-\ An action's entry: the address of the entry added before it, 0 for none, its
-\ number, and the action.
+\ An action's entry: the address of the entry added before it, 0 for none, and
+\ the action.
 STRUCTURE entry DERIVE addr
    FIELD older n
-   FIELD num n
    FIELD run [ -- ]
 ;STRUCTURE
 ARENA ENTRIES entry
@@ -36,11 +35,10 @@ CAST: ARENA>N ( ^ARENA:arena -- n )
 \ maps, so nothing under the lock can die, and no entry moves under a TAKE.
 SCRATCH-VARIABLE POOL
 
-\ NEWEST is the newest entry not yet taken, 0 for none; ADDED, the number
-\ APPEND gave the newest entry, 0 for none. All three are scratch numbers, so a
-\ built program starts with no actions: a typed address cell is never scratch.
+\ NEWEST is the newest entry not yet taken, 0 for none. POOL and NEWEST are
+\ scratch numbers, so a built program starts with no actions: a typed address
+\ cell is never scratch.
 SCRATCH-VARIABLE NEWEST
-SCRATCH-VARIABLE ADDED
 variable MUTEX
 
 : LOCK ( -- )
@@ -56,44 +54,38 @@ CAST: XT>N ( [ -- ] -- n )
 : VECTOR ( -- ^[ -- ] )
    EXIT-VECTOR NULL-PTR - >VECTOR ;
 
-\ The newest entry not yet taken when its number is above mark, else 0.
-: AFTER ( n -- n ) {: mark:n :}
-   NEWEST @ dup 0= if exit then
-   dup >ENTRY ENTRY-NUM @ mark > 0= if drop 0 then ;
+\ HOLD's test: false until HOLD runs.
+TYPED-VARIABLE HELD [ -- bool ]
 
-\ The newest action whose number is above mark, taken off the list, or false
-\ when none is left.
-: TAKE ( n -- [ -- ] bool )
+\ The newest action, taken off; false when HELD answers true or none is left.
+: TAKE ( -- [ -- ] bool )
    LOCK
-   AFTER {: at:n :}
+   HELD @ execute if 0 NEWEST ! then
+   NEWEST @ {: at:n :}
    at 0= if UNLOCK [: ;] false exit then
    at >ENTRY {: r:^ :}
    r ENTRY-OLDER @ NEWEST !
    r ENTRY-RUN @
    UNLOCK true ;
 
-\ RUNNER holds RUN, which the vector calls: a typed cell, so the native
-\ compiler knows the call's convention, and never empty once this file loads.
+\ What the vector calls, RUN-ACTIONS unless RUN-BY: typed, so the native
+\ compiler knows the call's convention; never empty once this file loads.
 TYPED-VARIABLE RUNNER [ -- ]
 
 : ARM ( -- )
    VECTOR @ XT>N 0= if RUNNER @ VECTOR ! then ;
 
-\ Runs the actions numbered above mark, newest first. The engine clears the
-\ vector before it calls RUN, and RUN-SINCE arms it again before each action,
-\ which runs as a process root: an action that calls `die` or throws re-enters
-\ RUN, the actions left still run, and the process ends with that action's code.
-: RUN-SINCE ( n -- ) {: mark:n :}
-   begin mark TAKE while
+\ Arms the cleared vector before each action, so an action's `die` or throw
+\ re-enters RUNNER; the process ends with the last `die`'s or throw's code.
+: RUN-ACTIONS ( -- )
+   begin TAKE while
       ARM
       ERROR:TOP-LEVEL
    repeat
    drop ;
 
-: RUN ( -- ) 0 RUN-SINCE ;
-
 : RUNNER-INIT ( -- )
-   [: RUN ;] RUNNER ! ;
+   [: RUN-ACTIONS ;] RUNNER !  [: false ;] HELD ! ;
 RUNNER-INIT
 
 : VECTOR-INIT ( -- )
@@ -110,7 +102,6 @@ VECTOR-INIT
    POOL @ 0= if ARENA:NEW ARENA>N POOL ! then
    POOL @ >ARENA ENTRIES-NEW {: r:^ :}
    q r ENTRY-RUN !
-   ADDED @ 1 + dup ADDED !  r ENTRY-NUM !
    NEWEST @ r ENTRY-OLDER !
    r ENTRY>N NEWEST atomic! ;
 
@@ -130,24 +121,21 @@ public
 
 private
 
-\ The number of the newest action added, taken or not: the actions added after
-\ it are those numbered above it.
-: EXIT-MARK ( -- n ) ADDED @ ;
+\ Drops every action, none of them run.
+: DROP-ALL ( -- )
+   LOCK 0 NEWEST ! UNLOCK ;
 
-\ Drops every action added after mark, none of them run.
-: DROP-SINCE ( n -- ) {: mark:n :}
-   LOCK
-   begin mark AFTER dup 0<> while >ENTRY ENTRY-OLDER @ NEWEST ! repeat drop
-   UNLOCK ;
+\ From now on no action runs while q answers true.
+: HOLD ( [ -- bool ] -- ) HELD ! ;
 
-\ The newest action added after mark and not yet taken, as a number, and true;
-\ false when none waits.
-: ACTION-SINCE ( n -- n bool )
-   LOCK AFTER UNLOCK
+\ The newest action not yet taken, as a number, and true; false when none waits.
+: WAITING ( -- n bool )
+   LOCK NEWEST @ UNLOCK
    dup 0= if false exit then
    >ENTRY ENTRY-RUN @ XT>N true ;
 
-\ The process's exit runs q in place of RUN; q calls RUN after its own work.
+\ The process's exit runs q in place of RUN-ACTIONS, which q calls after its own
+\ work.
 : RUN-BY ( [ -- ] -- ) {: q :}
    q RUNNER !  q VECTOR xt! ;
 
@@ -159,10 +147,10 @@ private
 
 public
 
-\ As RUN, for a process about to end some other way: a throw is reported on fd 2
+\ As RUN-ACTIONS, for a process about to end some other way: a throw is reported on fd 2
 \ and the rest still run; a thread that exits meanwhile ends the process itself.
 : RUN-NOW ( -- )
-   begin 0 TAKE while
+   begin TAKE while
       ARM
       catch REPORT
    repeat

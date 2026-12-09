@@ -245,32 +245,40 @@ create SPOT-BUF PATH-CAP allot
    s" exit-after.f" S\" require src/lib/at-exit.f\n: BAD ( -- n ) 1 2 ;\n: H ( -- ) s\" bye\" 0 die ;\n' H AT-EXIT:ADD\n" PROGRAM
    s" E-MISMATCH" s" exit-after.f:2:18" 70 AGREES ;
 
-\ Checks the program under `timeout 10`, which ends a check that hangs with 124.
-: CHECKS-TIMED ( str str n -- ) {: code:str place:str rc:n :}
-   SB-RESET  s" exec timeout 10 '" SB-APPEND  GE-HB$ SB-APPEND
-   s" ' --check '" SB-APPEND  PROG$ SB-APPEND  s" '" SB-APPEND
-   GE-HB-RESET  s" -c" GE-ARG+  SB$ GE-ARG+
-   s" /bin/sh" GE-RUN-ENV
-   UNTOUCHED  code place rc GIVES ;
-
-\ The load ends at its first rejection, whose `die` runs the exit actions added
-\ before it on the memory of that moment; none added after it runs.
-: LOAD-ENDS ( -- )
+\ After a rejected definition no exit action the program added runs, whenever
+\ it was added, at a `die` or a RUN-NOW, and the status is 70.
+: EXITS-HELD ( -- )
    \ H runs before `1 V !`.
    s" end-before.f" S\" require src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ if s\" bye\" 0 die then ;\n' H AT-EXIT:ADD\n: BAD ( -- n ) 1 2 ;\n1 V !\n" PROGRAM
-   s" E-MISMATCH" s" end-before.f:5:18" 70 AGREES
-   \ Q's immediate ADDH adds H after the load has ended.
+   s" E-MISMATCH" s" end-before.f:5:18" 70 CHECKS
+   \ Q's immediate ADDH adds H after BAD.
    s" end-imm.f" S\" require src/lib/at-exit.f\n: H ( -- ) s\" bye\" 0 die ;\n: ADDH ( -- ) ['] H AT-EXIT:ADD ; immediate\n: BAD ( -- n ) 1 2 ;\n: Q ( -- ) ADDH ;\n" PROGRAM
-   s" E-MISMATCH" s" end-imm.f:4:18" 70 AGREES
+   s" E-MISMATCH" s" end-imm.f:4:18" 70 CHECKS
+   \ The load's `die` at BAD runs H, which ends it 0.
+   s" end-zero.f" S\" require src/lib/at-exit.f\n: H ( -- ) s\" bye\" 0 die ;\n' H AT-EXIT:ADD\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" end-zero.f:4:18" 70 CHECKS
    \ RUN-NOW takes every action, so none waits after FIX.
    s" end-taken.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nAT-EXIT:RUN-NOW\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nFIX\n" PROGRAM
    s" " s" " 0 CHECKS
    \ H, added after RUN-NOW, would die 0 after the stop.
    s" end-taken-stop.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ 0= if s\" bye\" 0 die then ;\nAT-EXIT:RUN-NOW\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nFIX\n: Q ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" end-taken-stop.f:8:1" 1 CHECKS
-   \ The `die` ends the check before H, added after BAD, could run.
+   \ H, added after BAD, never runs: it would not return.
    s" end-hang.f" S\" require src/lib/at-exit.f\n: H ( -- ) begin again ;\n: BAD ( -- n ) 1 2 ;\n' H AT-EXIT:ADD\ns\" \" 5 die\n" PROGRAM
-   s" E-MISMATCH" s" end-hang.f:3:18" 70 CHECKS-TIMED ;
+   s" E-MISMATCH" s" end-hang.f:3:18" 70 CHECKS
+   s" now-hang.f" S\" require src/lib/at-exit.f\n: BAD ( -- n ) 1 2 ;\n: H ( -- ) begin again ;\n' H AT-EXIT:ADD\nAT-EXIT:RUN-NOW\n" PROGRAM
+   s" E-MISMATCH" s" now-hang.f:2:18" 70 CHECKS
+   \ The status is no exit action: RUN-NOW, in H or before BAD, does not take it.
+   s" now-in.f" S\" require src/lib/at-exit.f\n: H ( -- ) AT-EXIT:RUN-NOW ;\n' H AT-EXIT:ADD\n: BAD ( -- n ) 1 2 ;\ns\" \" 5 die\n" PROGRAM
+   s" E-MISMATCH" s" now-in.f:4:18" 70 CHECKS
+   s" now-before.f" S\" require src/lib/at-exit.f\nAT-EXIT:RUN-NOW\n: BAD ( -- n ) 1 2 ;\ns\" \" 5 die\n" PROGRAM
+   s" E-MISMATCH" s" now-before.f:3:18" 70 CHECKS
+   \ BAD is rejected inside E's run, before `1 V !`.
+   s" end-in-run.f" S\" require src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ if s\" bye\" 0 die then ;\n' H AT-EXIT:ADD\n: E ( -- ) s\" : BAD ( -- n ) 1 2 ;\" evaluate-closed  1 V ! ;\n' E execute\n" PROGRAM
+   s" E-MISMATCH" s" end-in-run.f:6:5" 70 CHECKS
+   \ H would die 0: BAD and W move `here`.
+   s" end-moved.f" S\" require src/lib/at-exit.f\nvariable V0\n: H ( -- ) here NULL-PTR - V0 @ <> if s\" moved\" 0 die then ;\n' H AT-EXIT:ADD\nhere NULL-PTR - V0 !\n: BAD ( -- n ) 1 2 ;\nvariable W\n" PROGRAM
+   s" E-MISMATCH" s" end-moved.f:6:18" 70 CHECKS ;
 
 \ A word that acts does not run, called, ticked in a word or kept in a word's
 \ quotation, and after a rejected definition the rest of the file is checked.
@@ -504,7 +512,7 @@ public
    T-RESET
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
-   STACKS EVALUATES EXPORTS DEFINERS STOPS-FIRST LOAD-ENDS ACTING RUNNING UNKNOWN ENDINGS
+   STACKS EVALUATES EXPORTS DEFINERS STOPS-FIRST EXITS-HELD ACTING RUNNING UNKNOWN ENDINGS
    RUNS-AFTER-SKIP INHERITED
    GT-CLEANUP
    T-REPORT ;
