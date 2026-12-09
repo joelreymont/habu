@@ -606,10 +606,10 @@ private
    plan state e NODE-A@ e HELD-TO? plan state e NODE-B@ e HELD-TO? or ;
 
 \ Adds +COMPUTED where `=` e has a COMPUTED-OPERAND; else +FIXED of an untyped
-\ constant, or +VALUE-DIGEST of a typed one but a DAY; nothing where
-\ PAIR-STATED?.
-: +EQUAL-FIXED ( ^plan n ^clause -- )
-   {: plan e:n where:^ :} plan TREE {: state :}
+\ constant, lowered if classed into a where holding e, or +VALUE-DIGEST of a
+\ typed one but a DAY; nothing where PAIR-STATED?.
+: +EQUAL-FIXED ( ^plan n bool ^clause -- )
+   {: plan e:n holds:bool where:^ :} plan TREE {: state :}
    plan e PAIR-STATED? if exit then
    plan e COMPUTED-OPERAND MATCH nullable
       none OF drop ENDOF
@@ -621,7 +621,7 @@ private
    plan e FORM-OF {: f:^ :}
    plan e f PAIR-CLASS {: c:n :} plan e f PAIR-DIGEST {: d:str :}
    plan a UNTYPED? plan b UNTYPED? or if
-      work m0 ARENA:CUT plan a b c 0<> where +FIXED-EITHER exit
+      work m0 ARENA:CUT plan a b c 0<> holds and where +FIXED-EITHER exit
    then
    c 0= c DAY = or state x CONSTANT? 0= or plan d c x DIGEST-READ? 0= or if
       work m0 ARENA:CUT exit
@@ -696,10 +696,10 @@ private
    plan e IN-CLASS-OF 0= ;
 
 \ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
-\ an untyped one's key match if keyed, else +FIXED-IN unless lowered, d(a) IN;
-\ nothing where PAIR-STATED?.
-: +IN-FIXED ( ^plan n ^clause -- )
-   {: plan e:n where:^ :}
+\ an untyped one's key match if keyed, else +FIXED-IN unless lowered into a
+\ where holding e, d(a) IN; nothing where PAIR-STATED?.
+: +IN-FIXED ( ^plan n bool ^clause -- )
+   {: plan e:n holds:bool where:^ :}
    plan TREE {: state :}
    plan e PAIR-STATED? if exit then
    state e NODE-B@ {: list:n :}
@@ -721,7 +721,7 @@ private
          plan where v k +STRICT-ON exit
       ENDOF
    ;MATCH
-   plan e IN-CLASS-OF 0= if
+   plan e IN-CLASS-OF 0= holds 0= or if
       plan NEW-SQL {: v:^ :} plan k list v +FIXED-IN
       plan where v k +STRICT-ON
    then plan k list where +DIGEST-IN ;
@@ -1027,8 +1027,8 @@ private
 \ Whether PARSE marked node n repeated.
 : REPEATED? ( ^syntax n -- bool ) NODE-FLAGS@ F-REPEATED and 0<> ;
 
-\ Adds what +CONJUNCTS's conjuncts imply and, with reads, their columns' reads,
-\ which drop those columns' null tests: only a WHERE holding the conjuncts may.
+\ Adds what +CONJUNCTS's conjuncts imply; reads, for a WHERE holding them,
+\ adds their columns' reads too, which drop those columns' null tests.
 : +IMPLIED ( ^plan n bool bool ^clause -- )
    {: plan e:n volatile:bool reads:bool where:^ :}
    plan TREE {: state :}
@@ -1043,8 +1043,8 @@ private
    then
    reads if plan e where +COMPARED then
    plan e where +BOUNDS
-   state e OP-EQ OP? if plan e where +EQUAL-FIXED exit then
-   state e OP-IN OP? if plan e where +IN-FIXED exit then
+   state e OP-EQ OP? if plan e reads where +EQUAL-FIXED exit then
+   state e OP-IN OP? if plan e reads where +IN-FIXED exit then
    state e NODE-K N-CALL <> if exit then
    state e OP-SAMETERM OP? if plan e where +SAME-FIXED then ;
 

@@ -2637,6 +2637,16 @@ private
    two-dig VEC:BYTES keys al PAIR-KEYED-SQL {: d:str :}
    d s" knowledge.pair_text(u.p, u.o_text) = ANY(" STR:COUNT-SUB 1 T=
    d s" md5(u.note) IN (" STR:COUNT-SUB 1 T=
+   s" an arm under a union's FILTER cuts by its own IN" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:weight> ?w OPTIONAL { ?m <sized:code> ?n } OPTIONAL { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\")) } }"
+   two-src VEC:BYTES keys al PAIR-KEYED-SQL {: a:str :}
+   a s" knowledge.pair_text(u.p, u.o_text) = ANY(" STR:COUNT-SUB 1 T=
+   a s" u.note IN ($1::text,$2::text)" STR:COUNT-SUB 1 T=
+   s" an arm under a union's FILTER cuts by its own =" T-LABEL
+   s\" SELECT ?m WHERE { ?m <sized:weight> ?w OPTIONAL { ?m <sized:code> ?n } OPTIONAL { ?m <sized:note> ?n FILTER(?n = \"a\") } }"
+   two-src VEC:BYTES keys al PAIR-KEYED-SQL {: e:str :}
+   e s" knowledge.pair_text(u.p, u.o_text) = ANY(" STR:COUNT-SUB 1 T=
+   e s" u.note = $1::text" STR:COUNT-SUB 1 T=
    s" a FILTER of a merged binding keeps its conjunct" T-LABEL
    s\" SELECT ?m WHERE { ?m <sized:code> ?c OPTIONAL { ?m <sized:note> ?n } OPTIONAL { ?m <sized:spec> ?n } FILTER(?n IN (\"a\", \"b\")) }"
    paired keys al PAIR-KEYED-SQL {: m:str :}
