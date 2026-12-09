@@ -2,8 +2,8 @@
 \ and the token readers, the package keywords, the definition heads and
 \ body capture, then the loop, which reads a buffer token by token.
 \ INTERPRETER:EVAL-FRAMED and EVAL-FRAMED-RANGE run the loop under the engine's
-\ evaluate frame, and INTERPRETER:INSTALL-EVALUATE stores them in the engine's
-\ evaluate cells.
+\ evaluate frame, and INTERPRETER:INSTALL-EVALUATE stores them, the range one
+\ as EVAL-OWN-RANGE, in the engine's evaluate cells.
 \
 \ A backslash or `(` opens a comment only as a whole one-byte token. The comment
 \ runs past the next newline or `)`. A backslash comment may also run to the end
@@ -655,10 +655,8 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    LOOSE? if why exit then
    rc throw ;
 
-\ Runs or skips the step the checker just typed, whose word q runs. It began with
-\ had cells and the input at from; own tells a word the program loaded. The
-\ word's token is taken first, as a run that reads source moves the token read
-\ last; it points into the text the frame reads, which no run replaces.
+\ Runs or skips the step whose word q runs, begun with had cells, input at from;
+\ its token is taken first, since a run that reads source moves the last token.
 : JUDGED ( [ -- ] ^u8 n bool -- ) {: q from:^ had:n own:bool :}
    TOKEN$ {: t:str :}
    had VERDICT {: cause:n why:n :}
@@ -2650,12 +2648,10 @@ DYNAMIC-BUFFER STRING-TEXT u8
    DEF-ADDR-HOOK
    DEF-ADDR-PUBLISH ;
 
-\ A constant's record opens as DKIND:VAL, the stamp a mention of it folds to,
-\ after the top item is judged and before the constant takes the top cell.
-\ In a check a constant of an unknown cell acts and holds the stand-in 0: a step
-\ that names it is skipped, but a declaration that reads it as a count reads 0.
 variable DEF-VALUE
 
+\ A constant's record opens as DKIND:VAL after the top item is judged; in a check
+\ one of an unknown cell acts and holds the stand-in 0, which a count still reads.
 : DEF-CONSTANT ( -- )
    TOKEN$ {: kw:str :}
    s" constant" OPERAND  s" constant" TOKEN$ REJECTION:NOT-A-NAME
@@ -3443,7 +3439,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    s STR:DATA s STR:LEN + INE-CELL ADDR!
    TOKENS-CELL CELL@ 1 + TOKENS-CELL CELL!
    f NULLABLE:SOME FRAME-ARG !
-   [: FRAME-HELD FRAME-LINK [: [: RUN-TOKENS ;] catch LEFT ;] READING ;]
+   [: FRAME-HELD FRAME-LINK true [: [: RUN-TOKENS ;] catch LEFT ;] READING ;]
    catch {: code:n :}
    code FRAME-EXIT {: out:n :}
    out case
@@ -3496,7 +3492,8 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
 
 \ The input base stays the buffer's first byte, so lines count from it. A range
 \ starting past it continues a run of the buffer and keeps its PKG-OUTSIDE-CELL.
-: EVAL-FRAMED-RANGE ( str n n -- ) {: s:str first:n end:n :}
+\ own: the text is the program's own.
+: EVAL-FRAMED-RANGE ( str n n bool -- ) {: s:str first:n end:n own:bool :}
    FRAME-OPEN {: f:^ :}
    USE-FLOOR @ {: outer:n :}
    REC @ {: found:nullable<n> :}
@@ -3510,7 +3507,7 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
    s STR:DATA first + INP-CELL ADDR!  s STR:DATA SRCLOC:INB-CELL ADDR!
    s STR:DATA end + INE-CELL ADDR!
    f NULLABLE:SOME FRAME-ARG !
-   [: FRAME-HELD FRAME-LINK [: [: RUN ;] catch LEFT ;] READING ;]
+   [: FRAME-HELD FRAME-LINK own [: [: RUN ;] catch LEFT ;] READING ;]
    catch {: code:n :}
    code FRAME-EXIT {: out:n :}
    out case
@@ -3534,9 +3531,12 @@ public
 : EVAL-FRAMED ( str -- ) {: s:str :}
    s COMPILE-READS:TEXT+
    TOKENS-CELL CELL@ 1 + TOKENS-CELL CELL!
-   [: s 0 s STR:LEN EVAL-FRAMED-RANGE ;] REQUIRES:AS-TEXT ;
+   [: s 0 s STR:LEN false EVAL-FRAMED-RANGE ;] REQUIRES:AS-TEXT ;
 
 private
+\ `evaluate-range` is SOURCE-ROOT's: it reads a file or the root stream.
+: EVAL-OWN-RANGE ( str n n -- ) true EVAL-FRAMED-RANGE ;
+
 \ `evaluate-closed`'s text runs on a stack of its own (habu1.f B-EVAL-CLOSED),
 \ so `depth` after it counts the cells the text left.
 : EVAL-CLOSED ( str -- )
@@ -3554,7 +3554,7 @@ public
 : INSTALL-EVALUATE ( -- )
    ['] EVAL-FRAMED data-base PROVIDED-XT:EVALUATE-CELL + xt!
    ['] EVAL-CLOSED data-base PROVIDED-XT:EVALUATE-CLOSED-CELL + xt!
-   ['] EVAL-FRAMED-RANGE data-base PROVIDED-XT:EVALUATE-RANGE-CELL + xt!
+   ['] EVAL-OWN-RANGE data-base PROVIDED-XT:EVALUATE-RANGE-CELL + xt!
    ['] POLICY-ADMIT data-base PROVIDED-XT:POLICY-ADMIT-CELL + xt!
    ['] POLICY-SEAL data-base PROVIDED-XT:POLICY-SEAL-CELL + xt!
    ['] COMPILE-RUN data-base PROVIDED-XT:COMPILE-CELL + xt!

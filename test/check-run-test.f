@@ -258,8 +258,8 @@ create SPOT-BUF PATH-CAP allot
    s" E-MISMATCH" s" fault.f:6:18" 70 CHECKS
    1 RECORDS=
    \ T catches the rejection, which is printed as the load prints it.
-   s" caught.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW\n: T ( -- n ) [: s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;] catch ;\nT drop\n" PROGRAM
-   s" E-MISMATCH" s" caught.f:5:1" 0 CHECKS
+   s" caught.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: T ( -- n ) [: s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;] catch ;\nT drop\nW\n" PROGRAM
+   s" E-MISMATCH" s" caught.f:4:1" 0 CHECKS
    1 RECORDS=
    s" ends.f" S\" require src/lib/fs.f\nrequire src/core/rejection.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW\n: E ( -- ) s\" E-X\" REJECTION:OPEN  s\" x\" REJECTION:EMIT-STR  3 REJECTION:END ;\nE\n" PROGRAM
    s" E-CHECK-STOPPED" s" ends.f:6:1" 1 CHECKS
@@ -268,25 +268,48 @@ create SPOT-BUF PATH-CAP allot
    s" E-MISMATCH" s" loosens.f:4:30" 70 AGREES
    s" inner.f" S\" : INNER ( -- ) ;\n: OUTER ( -- ) s\" INNER\" evaluate-closed  s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;\nOUTER\n" PROGRAM
    s" E-MISMATCH" s" inner.f:3:1" 70 AGREES
-   \ IN goes LOOSE inside the outer evaluate; R1, R2 and BAD are each read by
-   \ the interpreter, so each is the check's.
+   \ IN goes LOOSE inside evaluated text, which the check then stops at: R2 and
+   \ BAD go unread.
    s" inner-loose.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: IN ( -- ) s\" W\" evaluate-closed ;\ns\" : R1 ( -- n ) 1 2 ; IN : R2 ( -- n ) 1 2 ;\" evaluate\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-MISMATCH" s" inner-loose.f:4:48" 70 CHECKS
-   3 RECORDS=
-   s" /inner-loose.f:5:18" PROG$ GE-EXPECT-ERR-HAS
-   \ A source a run reads after a skip: a required file, an evaluated text, a
-   \ file the `--load` stream requires.
+   2 RECORDS=
+   s" error[E-CHECK-STOPPED]: the check ends at `IN`" PROG$ GE-EXPECT-ERR-HAS
+   \ A source a run reads after a skip, a file or text a run hands the
+   \ interpreter, a literal's copy included, stops the check, as does a skip in
+   \ such text: a skipped word may have written it.
    s" w.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n" WRITE
    s" bad.f" S\" : BAD ( -- n ) 1 2 ;\n" WRITE
    s" lib1.f" S\" require %/w.f\nW\n: BAD ( -- n ) 1 2 ;\n" WRITE
    s" req-lib.f" S\" require %/lib1.f\n" PROGRAM
    s" E-MISMATCH" s" lib1.f:3:18" 70 CHECKS
    s" req-bad.f" S\" require %/w.f\nW\nrequire %/bad.f\n" PROGRAM
-   s" E-MISMATCH" s" bad.f:1:18" 70 CHECKS
-   s" eval-bad.f" S\" require %/w.f\nW\ns\" : BAD ( -- n ) 1 2 ;\" evaluate\n" PROGRAM
-   s" E-MISMATCH" s" eval-bad.f:3:26" 70 CHECKS
+   s" E-CHECK-STOPPED" s" req-bad.f:3:1" 1 CHECKS
+   s" eval-bad.f" S\" require %/w.f\ns\" : BAD ( -- n ) 1 2 ;\" evaluate\nW\n" PROGRAM
+   s" E-MISMATCH" s" eval-bad.f:2:26" 70 CHECKS
+   s" eval-stop.f" S\" require %/w.f\nW\ns\" : BAD ( -- n ) 1 2 ;\" evaluate\n" PROGRAM
+   s" E-CHECK-STOPPED" s" eval-stop.f:3:26" 1 CHECKS
+   s" which reads source a word that did not run may have written" PROG$ GE-EXPECT-ERR-HAS
+   s" caught-stop.f" S\" require %/w.f\nW\n: T ( -- n ) [: s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;] catch ;\nT drop\n" PROGRAM
+   s" E-CHECK-STOPPED" s" caught-stop.f:4:1" 1 CHECKS
+   s" g1.f" S\" : Q ( -- n ) 1 2 ;\n" WRITE
+   s" gen1.f" S\" require src/lib/fs.f\n: GEN ( -- ) s\" %/g1.f\" s\" : Q ( -- n ) 1 ;\" FS:WRITE-ALL ;\nGEN\ns\" %/g1.f\"\nincluded\n" PROGRAM
+   s" E-CHECK-STOPPED" s" gen1.f:5:1" 1 CHECKS
+   s" g2.f" S\" : Q ( -- n ) 1 ;\n" WRITE
+   s" gen2.f" S\" require src/lib/fs.f\n: GEN ( -- ) s\" %/g2.f\" s\" : Q ( -- n ) 1 2 ;\" FS:WRITE-ALL ;\nGEN\ns\" %/g2.f\"\nincluded\n" PROGRAM
+   s" E-CHECK-STOPPED" s" gen2.f:5:1" 1 CHECKS
+   s" mem1.f" S\" require src/lib/fs.f\ncreate BUF 32 allot\n: PUT ( str -- ) {: t:str :} t STR:DATA BUF t STR:LEN BYTE-COPY ;\ns\" : Q ( -- n ) 1 2 ;\" PUT\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL s\" : Q ( -- n ) 1   ;\" PUT ;\nFIX\nBUF 18 >str evaluate\n" PROGRAM
+   s" E-CHECK-STOPPED" s" mem1.f:7:13" 1 CHECKS
+   s" mem2.f" S\" require src/lib/fs.f\ncreate BUF 64 allot\n: PUT ( str -- ) {: t:str :} t STR:DATA BUF t STR:LEN BYTE-COPY ;\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  32 BUF 19 + c! ;\ns\" FIX : Q ( -- n ) 1 2 ;\" PUT\nBUF 22 >str evaluate\n" PROGRAM
+   s" E-CHECK-STOPPED" s" mem2.f:6:13" 1 CHECKS
+   \ FIX blanks the `2` of line 5, which the evaluated slice reads.
+   s" self2.f" S\" require src/lib/fs.f\n: FIX ( ^u8 -- ) {: p:^ :} s\" %/x\" s\" a\" FS:WRITE-ALL  32 p c! ;\nparse-name M STR:DATA 81 + FIX\nparse-name M STR:DATA 35 + 18 >str evaluate\n\\ : Q ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" self2.f:4:36" 1 CHECKS
    s" sk.f" S\" require %/w.f\nW\n" PROGRAM
-   s" bad.f" RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" bad.f:1:18" 70 GIVES
+   s" bad.f" RUN-STREAM  UNTOUCHED
+   1 PROG$ GE-EXPECT-RC
+   s" /bad.f`, which reads source a word that did not run may have written" PROG$ GE-EXPECT-ERR-HAS
+   s" /bad.f:1:1" PROG$ GE-EXPECT-ERR-HAS
+   s" /bad.f` on its own, or load the program to run it" PROG$ GE-EXPECT-ERR-HAS
    s" lib1.f" PROG-BUF GT-PATH PROG-U !
    s" " RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" lib1.f:3:18" 70 GIVES ;
 

@@ -40,16 +40,25 @@
 \   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
 \                   only its run tells                           70 if REJECTED,
 \                                                                else 1
-\   EXACT, LOOSE    a source starts:
+\   EXACT           a step that may not run, in  ENDED           as a step only
+\                   text not the program's own                   whose run tells
+\   LOOSE           a source starts              ENDED           as a step only
+\                                                                whose run tells
+\   EXACT           a source starts:
 \     RUN, READ                                  READ
 \     OWN, OWN-READ                              OWN-READ
-\   EXACT, LOOSE    the source ends or throws    the place it
+\   EXACT           the source ends or throws    the place it
 \                                                left
+\   LOOSE           the source ends or throws    the place it
+\                   into the program's own text  left
+\   LOOSE           the source ends or throws    ENDED           as a step only
+\                   into other text                              whose run tells
 \   EXACT           `die`                        ENDED           70 if REJECTED,
-\                                                                else the die's
+\                                                -               else the die's
+\   EXACT           a rejection's end            -               the load's
 \   LOOSE           `die`; a rejection's end at  ENDED           as a step only
 \                   RUN or OWN                                   whose run tells
-\   EXACT, LOOSE    a rejection's end elsewhere  ENDED           the load's
+\   LOOSE           a rejection's end elsewhere  -               the load's
 \   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED
 \
 \ A step may run when its word does not act, was not rejected in this load and
@@ -57,6 +66,10 @@
 \ it leaves are pushed, each marked unknown. A mark is kept by its cell's
 \ address, so an evaluated text sees its caller's; no mark lies at or above the
 \ top of the stack between steps.
+\
+\ The program's own text is a file the interpreter reads or the root stream;
+\ text a run hands the interpreter, as `evaluate` does, is not. In LOOSE no
+\ source starts, and only the program's own text is read on.
 
 require src/core/exit-status.f
 require src/lib/prelude.f
@@ -98,6 +111,8 @@ EXPORT CHECK:SYM-SPELLING$
 EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:SYM.VIS
 EXPORT FD:ERRNO-FAIL
+EXPORT REJECTION:HOLDER
+EXPORT REJECTION:FRAME-FILE$
 
 0 constant OFF
 1 constant EXACT
@@ -232,8 +247,11 @@ READ WHERE !
 variable KEPT-ERR        \ a copy of standard error START makes
 variable NULL-ERR        \ the null device, opened by START
 variable MUTE-AT         \ REJECTION:TALLY as standard error went to NULL-ERR
-variable OWN-AT          \ the count as the outermost OWN began
+variable OWN-AT
 variable LOOSE-SYM       \ the word whose skip left EXACT
+TYPED-VARIABLE RUN-TOKEN str   \ the token of the innermost step whose word runs
+TYPED-VARIABLE OWN-TEXT bool   \ whether the source being read is the program's own
+true OWN-TEXT !
 variable DROPPED         \ the records GO dropped in the running step's run, a
                          \ nested step's aside
 
@@ -256,10 +274,6 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
       REJECTION:TALLY MUTE-AT @ -
       dup MULTI-ERR-BASE @ +  MULTI-ERR-BASE !  DROPPED @ +  DROPPED !
    then ;
-
-: LOOSEN ( n -- ) {: sym:n :}
-   STATE @ EXACT <> if exit then
-   sym LOOSE-SYM !  LOOSE WHERE @ GO ;
 
 \ The definitions the load rejected.
 : REJECTED ( -- n )
@@ -285,18 +299,38 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    sym CTL-FLAGS-SYM CTL-ACTS and 0<> if s"  acts outside the process" SAY exit then
    s"  threw after a word that did not run" SAY ;
 
-\ Ends the check at the token t, whose word does what the text says.
+\ The name of the file whose text the interpreter starts to read when the
+\ token t lies in the root stream's text, which no file holds; else empty.
+: STARTING$ ( str -- str ) {: t:str :}
+   REJECTION:ROOT-TEXT$ {: root:str :}
+   t STR:DATA root STR:DATA - {: at:n :}
+   root STR:LEN 0=  at 0 <  or  at t STR:LEN + root STR:LEN >  or if s" " exit then
+   REJECTION:INPUT$ HOLDER MATCH nullable
+      none OF s" " ENDOF
+      some OF FRAME-FILE$ ENDOF
+   ;MATCH ;
+
+\ Ends the check at the token t, whose word does what the text says; at a token
+\ of the root stream that starts a file, it names and places that file.
 : STOPPED ( str n n str -- ) {: t:str sym:n why:n what:str :}
    ENDED WHERE @ GO
    REJECTED 0<> if EXIT-STATUS:REJECTED else EXIT-STATUS:FAILURE then {: rc:n :}
+   t STARTING$ {: file:str :}
+   file STR:LEN 0<> {: stream:bool :}
    s" E-CHECK-STOPPED" REJECTION:OPEN
-   s" the check ends at " SAY  t TICKS  s" , which " SAY  what SAY
-   t REJECTION:AT  s" not run; nothing after it is checked" SAY
+   s" the check ends at " SAY  stream if file else t then TICKS
+   s" , which " SAY  what SAY
+   stream if REJECTION:INPUT$ STR:DATA 0 >str else t then REJECTION:AT
+   s" not run; nothing after it is checked" SAY
    sym why BECAUSE
    REJECTION:HELP
-   \ after where the step ended: a run that read source moved past t
-   s" put the code after " SAY  SRCLOC:TOKEN$ >str TICKS
-   s"  in a file of its own and check that, or load the program to run it" SAY
+   stream if
+      s" check " SAY  file TICKS  s"  on its own, or load the program to run it" SAY
+   else
+      \ after where the step ended: a run that read source moved past t
+      s" put the code after " SAY  SRCLOC:TOKEN$ >str TICKS
+      s"  in a file of its own and check that, or load the program to run it" SAY
+   then
    rc REJECTION:END ;
 
 \ Stops at the token t when the skipped word's type does not tell what it would
@@ -305,18 +339,29 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    UNTOLD$ {: what:str :}
    what STR:LEN 0<> if t sym why what STOPPED then ;
 
+\ Stops at the running step, whose source a skipped word may have written.
+: UNREAD ( -- )
+   RUN-TOKEN @ LOOSE-SYM @ EARLIER
+   s" reads source a word that did not run may have written" STOPPED ;
+
+: LOOSEN ( n -- ) {: sym:n :}
+   STATE @ EXACT <> if exit then
+   sym LOOSE-SYM !  LOOSE WHERE @ GO
+   OWN-TEXT @ 0= if UNREAD then ;
+
 \ ---- a step's run and a source's reading ----------------------------------------
-\ Runs q, the step's word, and answers its throw and why it counts as not run:
-\ MAY-RUN when it returned, else ITSELF; own tells a word the program loaded. A
-\ run at RUN that recorded a rejection there, which the multi-error flag keeps
-\ and returns from, answers the throw it would be without the flag and REJECTS.
+\ Runs q, the step's word: its throw, and MAY-RUN, ITSELF, or REJECTS for a run
+\ at RUN that kept a rejection and returned. own: a word the program loaded.
 : RUN-STEP ( [ -- ] bool -- n n ) {: q own:bool :}
    WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}
+   RUN-TOKEN @ {: token:str :}
+   SRCLOC:TOKEN$ >str RUN-TOKEN !
    back ALONE? own or if OWN else RUN then {: at:n :}
    back ALONE? 0=  own and if start OWN-AT ! then
    0 DROPPED !
    STATE @ at GO
    q catch {: rc:n :}
+   token RUN-TOKEN !
    STATE @ back GO
    own rc 0= and if REJECTION:TALLY start - MULTI-ERR-BASE ! then
    DROPPED @ {: kept:n :}
@@ -324,13 +369,17 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    rc 0=  at RUN =  and  kept 0<> and if EXIT-STATUS:REJECTED REJECTS exit then
    rc  rc 0= if MAY-RUN else ITSELF then ;
 
-\ Runs q, the interpreter reading a source.
-: READING ( [ -- ] -- ) {: q :}
+\ Runs q, the interpreter reading a source; own: the program's own text.
+: READING ( bool [ -- ] -- ) {: own:bool q :}
    ON? 0= if q execute exit then
-   WHERE @ {: back:n :}
+   LOOSE? if UNREAD then
+   WHERE @ OWN-TEXT @ {: back:n outer:bool :}
+   own OWN-TEXT !
    STATE @  back ALONE? if OWN-READ else READ then  GO
    q catch {: rc:n :}
+   outer OWN-TEXT !
    STATE @ back GO
+   LOOSE?  outer 0=  and if UNREAD then
    rc 0<> if rc throw then ;
 
 \ ---- the check's start and ends ------------------------------------------------
