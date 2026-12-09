@@ -2924,10 +2924,13 @@ INSTALL-FOLD
    {: r:^ rg:^ :}
    plan POP-LEVEL
    plan outer SET-OUTER was-home plan PLAN-HOME !
-   plan PLAN-UNJOINED @ {: holds:bool :} held holds or plan PLAN-UNJOINED !
+   plan PLAN-UNJOINED @ {: holds:bool :}
+   \ PostgreSQL plans nothing of an EXISTS written as true or false.
    r RELATION-EMPTY? if
+      held plan PLAN-UNJOINED !
       negated if out s" true" +SQL else out s" false" +SQL then
    else
+      held holds or plan PLAN-UNJOINED !
       negated if out s" NOT " +SQL then
       out s" EXISTS (" +SQL
       home plan PLAN-CTES @ = if NULLABLE:NONE else home CTES-FIRST @ then

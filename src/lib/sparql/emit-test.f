@@ -3766,7 +3766,8 @@ private
 \ A walk in an EXISTS joins its table only where the outer layer binds
 \ its column's variable.
 \ PostgreSQL plans an EXISTS under `||` twice, plain and hashed, with all
-\ it holds, so only one holding another such EXISTS takes OFFSET 0.
+\ it holds, so only one holding another such EXISTS takes OFFSET 0; one
+\ written as false holds none.
 : TEST-EXISTS-FENCE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
@@ -3785,7 +3786,11 @@ private
    s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(!EXISTS { ?a <urn:p:1> ?b FILTER(false || EXISTS { ?b <urn:p:1> ?c FILTER(false || EXISTS { ?c <urn:p:1> ?d }) }) }) }"
    src al PAIR-SQL {: negated:str :}
    negated s"  OFFSET 0))" STR:COUNT-SUB 1 T=
-   negated s" t2.o IS NOT NULL))" STR:COUNT-SUB 1 T= ;
+   negated s" t2.o IS NOT NULL))" STR:COUNT-SUB 1 T=
+   s" an EXISTS under || written as false fences none around it" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p:1> ?a FILTER(?a = <urn:a> || EXISTS { ?a <urn:p:1> ?b FILTER(?b = <urn:a> || EXISTS { { ?b <urn:p:2> ?c FILTER(?c = <urn:a> || EXISTS { ?c <urn:p:1> ?d }) } UNION { ?b <urn:p:3> ?c } ?b <urn:none> ?e }) }) }"
+   src al PAIR-SQL {: dead:str :}
+   dead s" OR false)" STR:COUNT-SUB 1 T=  dead s" OFFSET 0" STR:COUNT-SUB 1 T= ;
 
 : TEST-WALK-SUBSTITUTED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
