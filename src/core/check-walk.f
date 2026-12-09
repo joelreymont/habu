@@ -1674,11 +1674,21 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
       ZSHAPE @ 1 = IF CTL-ZERO-TRUE or THEN
       ZSHAPE @ 3 = IF CTL-ZERO-FALSE or THEN
    THEN CTLNEW !
-   \ A body that never throws keeps no masks: the facts say masks only with a throw.
+   \ A recursive call keeps what the definition keeps: from all intact, AND in each edge's mask
+   \ until none changes (induction on the throwing frame's depth). Without one no edge reads it.
    thr sig and IF
-      THDEDGES @ XEDGES-MASK XBASE-D ROW-TERMS XMASK-LOW
-      THREDGES @ XEDGES-MASK XBASE-R ROW-TERMS XMASK-LOW
-   ELSE 0 0 THEN
+      RECURSED @ 0= IF
+         THDEDGES @ XEDGES-MASK XBASE-D ROW-TERMS XMASK-LOW
+         THREDGES @ XEDGES-MASK XBASE-R ROW-TERMS XMASK-LOW
+      ELSE
+         XMASK-ALL XMASK-ALL RECUR-KEEP!
+         BEGIN
+            THDEDGES @ XEDGES-MASK XBASE-D ROW-TERMS XMASK-LOW  RECUR-DKEEP @ and
+            THREDGES @ XEDGES-MASK XBASE-R ROW-TERMS XMASK-LOW  RECUR-RKEEP @ and
+            over RECUR-DKEEP @ <>  over RECUR-RKEEP @ <>  or
+         WHILE RECUR-KEEP! REPEAT
+      THEN
+   ELSE 0 0 THEN   \ a body that never throws keeps no masks: its facts say masks only with a throw
    CTLRNEW !  CTLDNEW !
    sig IF NZ-FACT ELSE 0 THEN CTLZNEW ! ;
 

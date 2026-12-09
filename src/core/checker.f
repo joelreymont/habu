@@ -1501,8 +1501,8 @@ TABLE-BASE REBINDS   variable REBIND-CAP   variable REBIND-N
    nc TRAIL-CAP ! ;
 
 
-\ Advances on every trailed write, undo, proof write and loss mark: a throw mask
-\ computed at one stamp holds while the stamp stands.
+\ Advances on every trailed write, undo, proof write, loss mark and RECUR-KEEP!: a
+\ throw mask computed at one stamp holds while the stamp stands.
 variable BIND-STAMP
 
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 run record (TRAIL-RAN), 5 a run's
@@ -1916,7 +1916,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 4 constant XEDGE-RUN-R       \ the same on the return row
 5 constant XEDGE-FIXED       \ a mask
 6 constant XEDGE-MEET        \ join's row, other's row, their fields: MASK-MEET
-7 constant XEDGE-RECUR       \ XEDGE-CALL's, a call of the definition being checked
+7 constant XEDGE-RECUR       \ XEDGE-CALL's but keep, 0 or 1: a call of the definition being checked, RECUR-KEEP@
 : XEDGE-AT ( n -- ^n ) 1- XEDGE-REC * XEDGES-P @ + ;
 : XEDGE@ ( n n -- n ) {: e:n i:n :} e XEDGE-AT i cells + @ ;   \ field I, 0 the kind
 : XEDGE-NEXT ( n -- n ) 7 XEDGE@ ;
@@ -7182,6 +7182,7 @@ U-DRAIN-INSTALL
 \ below them.
 SCRATCH{
 variable THDEDGES  variable THREDGES  variable THSET  variable LOOP-EDGES
+variable RECUR-DKEEP  variable RECUR-RKEEP   \ what the recursive calls keep: none while the body is walked
 variable XIN  variable WIN-N  variable WIN-TAIL
 }SCRATCH
 variable XROW  variable XRROW
@@ -9059,11 +9060,18 @@ variable RK-ACC
       P>REST R-RES
    loop drop RK-ACC @ ;
 
+\ The definition's mask on the data stack for 0, the return stack for 1.
+: RECUR-KEEP@ ( n -- n ) 0 <> IF RECUR-RKEEP ELSE RECUR-DKEEP THEN @ ;
+: RECUR-KEEP! ( n n -- ) RECUR-RKEEP !  RECUR-DKEEP !  1 BIND-STAMP +! ;
+
 : XEDGE-MASK-NOW ( n -- n ) {: e:n :}
    e 0 XEDGE@ {: kind:n :}
    kind XEDGE-ROWS = IF e 1 XEDGE@ e 2 XEDGE@ XMASK-OF EXIT THEN
-   kind XEDGE-CALL =  kind XEDGE-RECUR =  or IF
+   kind XEDGE-CALL = IF
       e 1 XEDGE@ e 2 XEDGE@ e 3 XEDGE@ e 4 XEDGE@ e 5 XEDGE@ CALL-EDGE-MASK EXIT
+   THEN
+   kind XEDGE-RECUR = IF
+      e 1 XEDGE@ e 2 XEDGE@ e 3 XEDGE@ RECUR-KEEP@ e 4 XEDGE@ e 5 XEDGE@ CALL-EDGE-MASK EXIT
    THEN
    kind XEDGE-RUN-D = IF
       e 1 XEDGE@ e 2 XEDGE@  e 1 XEDGE@ e 2 XEDGE@ e 4 XEDGE@ e 5 XEDGE@ RUN-KEEP
@@ -25569,11 +25577,10 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    E-AK-CLAIM
    pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
    od DCUR !  orow RCUR !
-   \ The call may throw what the definition throws, known only once it closes, so
-   \ the edge keeps no input.
+   \ The call keeps what the definition keeps on each stack, known once it closes.
    OK @ 0 <> IF
       pd XE-PD !  pr XE-PR !  0 XE-XPD !  0 XE-XPOST !
-      XEDGE-RECUR din 0 0 CALL-THROW-KEPT
+      XEDGE-RECUR din 0 1 CALL-THROW-KEPT
    THEN
    h LIN-EFF-PASS ;
 
@@ -29267,7 +29274,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
    0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  0 DEAD-STK-N !  NULL-PTR DEADTA !  0 DEADTU !
-   0 THDEDGES !  0 THREDGES !  0 THSET !  -1 LOOP-EDGES !  0 XIN !  0 INHSET !  0 LOOPED !  0 RECURSED !  0 DUE-N !
+   0 THDEDGES !  0 THREDGES !  0 THSET !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !

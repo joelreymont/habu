@@ -702,6 +702,10 @@ defer CS-RSD ( R n -- S n )
    CS-TICK @ 0<> if E-CS-BOOM throw then  1 CS-TICK ! [: 2drop 7 9 CS-TICK RECURSE rot drop ;] execute ;
 : CS-RECUR ( n ^n -- n ^n )
    CS-TICK @ 0<> if E-CS-BOOM throw then  2drop 1 CS-TICK ! 7 9 CS-TICK RECURSE rot drop ;
+: CS-RECUR-KEEP ( n ^n -- n ^n ) over 0= if E-CS-BOOM throw then swap 1- swap RECURSE ;
+: CS-RECUR-KEEP-RUN ( n ^n -- n ^n )
+   over 0= if E-CS-BOOM throw then swap 1- swap [: RECURSE ;] execute ;
+: CS-RECUR-REPL ( n ^n -- n ^n ) over 0= if E-CS-BOOM throw then swap 1- swap drop CS-TICK RECURSE ;
 
 : CS-SECTION-TICK ( -- )
    s" ticked callees" T-LABEL
@@ -793,10 +797,30 @@ defer CS-RSD ( R n -- S n )
    \ and those below an input row its output row does not end in: no word
    \ general in both tails changes them
    s" T31 ( n -- ) ['] CS-RSK catch {: a:n code:n :} a . code ." CHECK-QUIET-CANDIDATE! -1 T=
-   \ a recursive call, in a literal or not, keeps none of the cells it takes
+   \ and the intact cell is honest at run time through the tick as well: WMAYBE
+   \ reads the byte and throws, and the catch hands back the address pushed here
+   CS-BUF CS-TRT {: r code3:n :}
+   code3 E-CS-BOOM T=
+   r CS-BUF = TTRUE
+   \ a recursive call, in a literal or not, keeps the cells its word keeps: none
+   \ the word replaced before the call ...
    s" T32 ( -- n ) 1 CS-TICK ['] CS-RECUR-RUN catch {: k p code :} p @" CS-CODE<
    CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    s" T33 ( -- n ) 1 CS-TICK ['] CS-RECUR catch {: k p code :} p @" CS-CODE<
+   CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ ... the one it passes on untouched, as the tick hands back ...
+   s" T40 ( -- n ) 3 CS-TICK ['] CS-RECUR-KEEP catch {: k p code :} p @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   3 CS-TICK ['] CS-RECUR-KEEP catch {: k4 p4 code4:n :}
+   code4 E-CS-BOOM T=
+   p4 CS-TICK = TTRUE
+   s" T41 ( -- n ) 3 CS-TICK ['] CS-RECUR-KEEP-RUN catch {: k p code :} p @"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   3 CS-TICK ['] CS-RECUR-KEEP-RUN catch {: k5 p5 code5:n :}
+   code5 E-CS-BOOM T=
+   p5 CS-TICK = TTRUE
+   \ ... and the fixpoint clears a cell the body replaces before it recurses
+   s" T42 ( -- n ) 3 CS-TICK ['] CS-RECUR-REPL catch {: k p code :} p @" CS-CODE<
    CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ a word that throws only by its own recursive call, direct or run, never throws;
    \ loaded, so its facts text is written
@@ -804,11 +828,6 @@ defer CS-RSD ( R n -- S n )
       TEST-EVAL:RC 0 T=
    s" : T38 ( n -- ) dup 10 < if drop exit then dup 10 / [: RECURSE ;] execute drop ;"
       TEST-EVAL:RC 0 T=
-   \ and the intact cell is honest at run time through the tick as well: WMAYBE
-   \ reads the byte and throws, and the catch hands back the address pushed here
-   CS-BUF CS-TRT {: r code3:n :}
-   code3 E-CS-BOOM T=
-   r CS-BUF = TTRUE
    \ literals joined by an IF throw only by the word's own recursive calls, where
    \ one side throws nothing too, so the word never throws ...
    s" T34 ( -- n ) 3 ['] WRECUR-BOTH catch drop" CHECK-QUIET-CANDIDATE! -1 T=
