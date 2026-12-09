@@ -1913,6 +1913,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 4 constant XEDGE-RUN-R       \ the same on the return row
 5 constant XEDGE-FIXED       \ a mask
 6 constant XEDGE-MEET        \ join's row, other's row, their fields: MASK-MEET
+7 constant XEDGE-RECUR       \ XEDGE-CALL's, a literal's call of the definition being checked
 : XEDGE-AT ( n -- ^n ) 1- XEDGE-REC * XEDGES-P @ + ;
 : XEDGE@ ( n n -- n ) {: e:n i:n :} e XEDGE-AT i cells + @ ;   \ field I, 0 the kind
 : XEDGE-NEXT ( n -- n ) 7 XEDGE@ ;
@@ -9068,7 +9069,7 @@ variable RK-ACC
 : XEDGE-MASK-NOW ( n -- n ) {: e:n :}
    e 0 XEDGE@ {: kind:n :}
    kind XEDGE-ROWS = IF e 1 XEDGE@ e 2 XEDGE@ XMASK-OF EXIT THEN
-   kind XEDGE-CALL = IF
+   kind XEDGE-CALL =  kind XEDGE-RECUR =  or IF
       e 1 XEDGE@ e 2 XEDGE@ e 3 XEDGE@ e 4 XEDGE@ e 5 XEDGE@ CALL-EDGE-MASK EXIT
    THEN
    kind XEDGE-RUN-D = IF
@@ -9098,6 +9099,17 @@ variable RK-ACC
    dup e XEDGE-AT 64 + !  stamp e XEDGE-AT 72 + ! ;
 : XEDGES-MASK-INSTALL ( -- ) [: XEDGES-MASK ;] is XEDGES-MASK-XT ;
 XEDGES-MASK-INSTALL
+
+\ Whether edge list E holds a throw other than the definition's recursive calls,
+\ made or run in a literal: those throw only what the rest of the body throws.
+: XEDGES-OTHER? ( n -- bool ) {: e:n :}
+   e BEGIN dup 0 <> WHILE
+      dup 0 XEDGE@ XEDGE-RUN-D = IF
+         dup 5 XEDGE@ Q>XDFIELD  dup TAG XEDGES-MARK <> IF 2drop RES-TRUE EXIT THEN
+         PAY RECURSE IF drop RES-TRUE EXIT THEN
+      ELSE dup 0 XEDGE@ XEDGE-RECUR <> IF drop RES-TRUE EXIT THEN THEN
+      XEDGE-NEXT
+   REPEAT drop RES-FALSE ;
 
 \ A body reaches its window's open tail unless QUOT-APPLY-INST made that tail
 \ for it and, after the unify, no window cell's type names it.
@@ -21984,19 +21996,19 @@ variable CURSYM
 : THROW-CUR? ( -- bool )
    CTL-FLAGS-CUR CTL-THROW and 0 <> ;
 
-\ The throw edge of a call of input row DIN that keeps the inputs the data mask
-\ DK and the return mask RK name. The return row pairs nothing: a signature
-\ declares no return input (`| U -- U` only).
-: CALL-THROW-KEPT ( n n n -- ) {: din:n dk:n rk:n :}
+\ The throw edge of kind KIND of a call of input row DIN that keeps the inputs the
+\ data mask DK and the return mask RK name. The return row pairs nothing: a
+\ signature declares no return input (`| U -- U` only).
+: CALL-THROW-KEPT ( n n n n -- ) {: kind:n din:n dk:n rk:n :}
    WIN-STEP
    XE-XPD @ 0 <> IF XE-XPD @ XE-XPOST @ ELSE XE-PD @ DCUR @ THEN {: pre:n post:n :}
-   XEDGE-CALL pre post dk XBASE-D din THDEDGES XEDGE-PUSH
-   XEDGE-CALL XE-PR @ RCUR @ rk XBASE-R 0 THREDGES XEDGE-PUSH
+   kind pre post dk XBASE-D din THDEDGES XEDGE-PUSH
+   kind XE-PR @ RCUR @ rk XBASE-R 0 THREDGES XEDGE-PUSH
    THROW-EDGE ;
 
 \ A symbol with no entry answers 0 0: every input overwritten.
 : CALL-THROW-EDGE ( -- )
-   CALL-DIN @  CURSYM @ CTL-MASKS-SYM  CALL-THROW-KEPT ;
+   XEDGE-CALL CALL-DIN @  CURSYM @ CTL-MASKS-SYM  CALL-THROW-KEPT ;
 
 \ ---- the inputs a word returns -------------------------------------------
 \ Node AT from the top of ROW, where DECL, the declared row the step applied,
@@ -25544,7 +25556,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    \ once it closes, so the edge keeps no input.
    QDEPTH @ 0 >  OK @ 0 <>  and IF
       pd XE-PD !  pr XE-PR !  0 XE-XPD !  0 XE-XPOST !
-      din 0 0 CALL-THROW-KEPT
+      XEDGE-RECUR din 0 0 CALL-THROW-KEPT
    THEN
    h LIN-EFF-PASS ;
 

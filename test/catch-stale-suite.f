@@ -78,6 +78,7 @@ variable CS-TICK2
 : WCATCHFLIPS ( n n -- n n ) ['] WMAYFLIPS catch drop E-CS-BOOM throw ;
 : WCATCHFLIP ( n n -- n n ) ['] WMAYFLIP catch drop E-CS-BOOM throw ;
 : WBIND ( ^u8 -- ^u8 ) {: p :} p drop E-CS-BOOM throw ;
+: WRECUR ( n -- n ) dup 0 > if 1- [: RECURSE ;] execute 1+ then ;
 : WKEEPACT ( n n [ n n -- ] -- n n [ n n -- ] )
    {: c s action :}
    c s action c s action execute ;
@@ -386,7 +387,9 @@ variable CS-CHILD-ERR-U
    s" R14 ( n -- ) 0= if E-CS-BOOM throw then [: 0 RECURSE ;] {: q :} 5 [: drop q execute CS-TICK ;] catch drop @ drop"
       CS-CODE< CS-STALE? CS-CODE-END
    s" R15 ( n -- ) 0 > if 5 [: drop 0 RECURSE CS-TICK ;] catch 2drop then"
-      CHECK-QUIET-CANDIDATE! -1 T= ;
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a word that throws only by its own recursive call never throws
+   s" R16 ( -- n ) 3 ['] WRECUR catch drop" CHECK-QUIET-CANDIDATE! -1 T= ;
 
 \ The evidence is per declared input, folded with AND over every throw path of
 \ the callee's body and measured as a quotation's is: the cell at that position
