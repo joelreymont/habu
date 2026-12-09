@@ -1215,6 +1215,14 @@ variable GROUP-AT
    s s CHECKER-FIND-QUIET-SYM IMM-READS {: cnt:n :}
    cnt 0 > IF cnt 0 ?DO NEXT-RAW drop LOOP THEN ;
 
+\ A `( … )` straight after `[:` is the quotation literal's declared effect: it
+\ joins the body whole, as the load captures it. Every other comment joins none.
+: APPEND-QUOT-HEAD ( -- )
+   SCAN-I @ TOKEN-FROM COMMENT-END 41 <> IF EXIT THEN
+   NEXT-RAW {: t:str :}
+   t 41 SKIP-COMMENT
+   t STR:DATA  SCAN-I @ TOKEN-START @ -  >str BODY-APPEND ;
+
 \ A local or a group skips BODY-TOKEN-SEEN, so it clears the literal before it:
 \ a token after it is no word right after a path literal.
 : APPEND-BODY-TOKEN ( -- )
@@ -1243,6 +1251,7 @@ variable GROUP-AT
       TOKEN-TEXT @ BODY-TOKEN-SEEN
       TOKEN-TEXT @ BODY-APPEND
       TOKEN-TEXT @ SKIP-PAYLOAD
+      TOKEN-TEXT @ s" [:" STR:= IF APPEND-QUOT-HEAD THEN
    THEN ;
 
 : SKIP-BODY-TOKEN ( -- )

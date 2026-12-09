@@ -1426,7 +1426,10 @@ variable MDV-I   variable MDV-F
       MD-RIGID-EXTENT of s" pass the value whose extent this position takes" endof
       MD-RIGID-GEN    of s" derive the index again after the mutation that outdated it" endof
       MD-RIGID-XDOM   of s" pass a region where a region is taken, an extent where an extent is, and a mutation generation where a generation is" endof
-      MD-UNDERFLOW    of TOP-STEP @ IF s" push the cells the statement takes before it" ELSE s" push the missing inputs before the call, or declare them in the signature" THEN endof
+      MD-UNDERFLOW    of TOP-STEP @ IF s" push the cells the statement takes before it"
+         ELSE DQIN @ 0= IF s" push the missing inputs before the call, or declare them in the signature"
+         ELSE DQU @ 0 <> IF s" push the missing inputs before the call, or declare them in the quotation literal's signature"
+         ELSE s" push the missing inputs before the call, or declare them in a signature after `[:`" THEN THEN THEN endof
       MD-STALE-READ   of s" bind the value to a local before the `catch` and read the local after it, or drop the cell; read a caught result where its code is 0: after `code 0<> if code throw then`" endof
       MD-TOP-UNKNOWN  of s" push the value while checking is on, or drop the cell" endof
       MD-TAIL-ESCAPE  of TAIL-SUGGEST$ endof
@@ -1560,7 +1563,10 @@ variable MDV-I   variable MDV-F
       MD-RIGID-EXTENT of s" rigid host: extent mismatch (different bounds identity)" endof
       MD-RIGID-GEN    of s" rigid host: stale mutation generation" endof
       MD-RIGID-XDOM   of s" rigid host: identity domain confusion" endof
-      MD-UNDERFLOW    of TOP-STEP @ IF s" input underflow: the statement takes more cells than the stack holds" ELSE s" input underflow: the call takes more cells than the definition's declared inputs leave" THEN endof
+      MD-UNDERFLOW    of TOP-STEP @ IF s" input underflow: the statement takes more cells than the stack holds"
+         ELSE DQIN @ 0= IF s" input underflow: the call takes more cells than the definition's declared inputs leave"
+         ELSE DQU @ 0 <> IF s" input underflow: the call takes more cells than the quotation literal's declared inputs leave"
+         ELSE s" input underflow: the call takes more cells than the quotation literal's inputs leave" THEN THEN THEN endof
       MD-EFFECT-DEPTH of DEPTH-REASON$ endof
       MD-RECURSE-SIG  of s" recursion needs a declared stack effect" endof
       MD-RECURSE-DOES of s" recurse in a does> clause would call the defining word" endof
@@ -1678,7 +1684,8 @@ variable MDV-I   variable MDV-F
       MD-RAW-PTR      of s" pointer through an untyped cell" endof
       MD-RAW-FAMILY   of s" nominal value through an untyped cell" endof
       MD-RAW-FIELD    of s" field of an undeclared cell" endof
-      MD-UNDERFLOW    of TOP-STEP @ IF s" reaches below the stack" ELSE s" reaches below the inputs" THEN endof
+      MD-UNDERFLOW    of TOP-STEP @ IF s" reaches below the stack"
+         ELSE DQIN @ 0 <> IF s" reaches below the quotation literal's inputs" ELSE s" reaches below the inputs" THEN THEN endof
       MD-NULL-PTR     of s" reaches through `NULL-PTR`" endof
       MD-DBASE-PTR    of s" reaches through a base address" endof
       MD-RAW-EXEC     of s" code through an untyped cell" endof
@@ -2223,9 +2230,10 @@ SCRATCH{
 PTR-VARIABLE DOES-NA   variable DOES-NU
 }SCRATCH
 
-\ The body whose end is checked: a colon definition's name, or a does>
-\ clause's definer, as written.
+\ The body whose end is checked: a quotation literal, a colon definition's
+\ name, or a does> clause's definer, as written.
 : END-SUBJECT ( -- )
+   DEND @ 1 = IF s" the quotation literal" EMIT-STR EXIT THEN
    CLAUSE-WALK @ 0= IF NM-SPAN EMIT-STR EXIT THEN
    s" the `does>` clause of " EMIT-STR
    DOES-NA @ DOES-NU @ >str EMIT-STR ;
@@ -2282,6 +2290,10 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       l STR:LEN 0= IF s"  in signature" EMIT-STR THEN EXIT
    THEN
    SGBAD-SCHEME? IF s" polymorphic type " EMIT-STR  t l SUBJECT-SPAN EXIT THEN
+   SGBAD-FRESH? IF
+      s" fresh name " EMIT-STR  t l SUBJECT-SPAN
+      s"  in a quotation literal's declaration" EMIT-STR EXIT
+   THEN
    SGBAD-BAREPTR? IF s" `^` needs an element type" EMIT-STR  l LOCAL-PHRASE EXIT THEN
    SGBAD-ARITY? IF t l ARITY-MESSAGE EXIT THEN
    SGBAD-RETURN? IF
@@ -2330,7 +2342,9 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       8 of NP-ROWS endof
       7 of NP-ROW-FIXED endof
       NPBAD-Q1 @ NP-VAR  s"  is minted into " EMIT-STR  NP-FAM-REND
-      s"  but is unbound in the inputs; a checked definition cannot mint a phantom of input-unrelated type" EMIT-STR
+      s"  but is unbound in the inputs; " EMIT-STR
+      DQIN @ 0 <> IF s" a quotation literal" ELSE s" a checked definition" THEN EMIT-STR
+      s"  cannot mint a phantom of input-unrelated type" EMIT-STR
    endcase ;
 : NP-ROWS-LABEL ( -- )
    s" unifies " EMIT-STR  NP-ROW  s"  and " EMIT-STR
@@ -2553,6 +2567,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    SGBAD-AMBIG? IF s" ambiguous here" EMIT-STR EXIT THEN
    SGBAD-UNKNOWN? IF s" unknown type" EMIT-STR EXIT THEN
    SGBAD-SCHEME? IF s" a local holds one type" EMIT-STR EXIT THEN
+   SGBAD-FRESH? IF s" a literal mints no fresh name" EMIT-STR EXIT THEN
    SGBAD-BAREPTR? IF s" no element type" EMIT-STR EXIT THEN
    SGBAD-ARITY? IF s" wrong number of type arguments" EMIT-STR EXIT THEN
    SGBAD-RETURN? IF s" return-stack effect" EMIT-STR EXIT THEN
@@ -2674,6 +2689,18 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 : DECLARABLE ( n -- ) {: dout:n :}
    CLAUSE-WALK @ 0= IF dout INFERRED EXIT THEN
    SGIN @ dout INFERRED-FROM TRIM-SPACE ;
+\ The rejected step's quotation literal's effect, from its inputs to data row n.
+: QUOT-INFERRED ( n -- ) {: dout:n :}
+   AT-PIN  DQIN @ dout INFERRED-FROM TRIM-SPACE  ;AT-PIN ;
+\ A step in a quotation literal: the literal's declaration, when it has one,
+\ and its effect from its inputs to the row the step met.
+: QUOT-NOTES ( -- )
+   DQU @ 0 <> IF
+      s" declared" REJECTION:NOTE  DQS @ TADDR DQU @ >str SIG-BARE RDECLARED
+   THEN
+   s" inferred" REJECTION:NOTE
+   MDIAG @ MD-TAIL-ESCAPE = IF TCAP-INF$ SIG-RTRIM EMIT-STR EXIT THEN
+   DPRE @ 0 <> IF DPRE @ ELSE DQROW @ THEN QUOT-INFERRED ;
 : EFFECT-NOTES? ( n -- bool ) {: k:n :}
    RECEFF-ON? TOP-STEP @ 0= and 0= IF RES-FALSE EXIT THEN
    \ The caller's effects say nothing of a quotation that outlives its locals.
@@ -2681,6 +2708,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    k RF-MISMATCH =  k RF-RETURN = or  k RF-NP = or  REJECTION-UNCHECKABLE? or
    k RF-REASON =  DEXP @ 0 <>  MDIAG @ MD-UNDERFLOW = or  and  or ;
 : EFFECT-NOTES ( -- )
+   DQIN @ 0 <> IF QUOT-NOTES EXIT THEN
    s" declared" REJECTION:NOTE  SGA @ SGU @ >str SIG-BARE RDECLARED
    s" inferred" REJECTION:NOTE
    MDIAG @ MD-TAIL-ESCAPE = IF TCAP-INF$ SIG-RTRIM EMIT-STR EXIT THEN
@@ -2786,7 +2814,8 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    TEXT-LEN @ {: start:n :}
    END-LEAVE
    RQM @ {: qm:n :}  0 RORDINAL !  0 RQM !
-   s" , or declare ( " EMIT-STR  DCUR @ DECLARABLE  s"  )" EMIT-STR
+   s" , or declare ( " EMIT-STR
+   DQIN @ 0 <> IF DQROW @ QUOT-INFERRED ELSE DCUR @ DECLARABLE THEN  s"  )" EMIT-STR
    RQM @ RORDINAL @ or 0 <> IF  start TEXT-LEN !  ['] END-LEAVE LINE  THEN
    qm 0 <> IF qm RQM ! THEN ;
 : END-HELP ( -- ) ['] END-DECLARE LINE ;

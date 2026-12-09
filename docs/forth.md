@@ -1280,6 +1280,13 @@ A checked definition declares its effect in the `( … )` immediately after the
 name: `: SQUARE ( i64 -- i64 ) DUP * ;`. The checker infers the body's effect
 and unifies it with the declaration; a mismatch rejects the definition.
 
+A quotation literal declares its effect the same way, in a `( … )` written
+right after `[:`: `7 [: ( n n -- n ) drop ;] execute`. Its body is checked
+against that declaration and the words it is passed to see that effect; a
+token that reaches below the declared inputs is rejected where it stands. A
+`fresh-…` name in a literal's declaration is rejected. A `( … )` anywhere else
+in a body is a comment, and an undeclared literal's effect is inferred.
+
 ### Grammar
 
 ```
@@ -1375,8 +1382,10 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   the stack below. It is recognised only in leading position; an upper-case
   token anywhere else is looked up as a type name and rejects with `unknown
   type 'R' in signature`. Row vars and type vars are separate namespaces (case
-  decides), both scoped to one signature. Stacks with no leading row var share
-  one implicit data row and one implicit return row.
+  decides), both scoped to one signature; a quotation literal's declaration
+  shares the letters of the definition and literals around it, and the letters it adds end at `;]`.
+  Stacks with no leading row var share one implicit data row and one implicit
+  return row.
 - The implicit data row is sealed for the body: callees may preserve it but
   may not bind it by consuming below the declared inputs. That call is rejected
   at its own token with the cells it needed and the cells the declaration left
@@ -1415,9 +1424,9 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   pointer to it, to any other word (a primitive, a `defer`, the word's own
   `RECURSE`) makes it one plain
   cell, and a value wider than one cell or one that may be linear is rejected
-  at the call. An unsigned definition's or a quotation literal's input is
-  moved whole by the stack words that take it once the body, or the word the
-  literal is passed to, names its type: `[: dup USE ;]` moves a `str` when
+  at the call. An unsigned definition's or an undeclared quotation literal's
+  input is moved whole by the stack words that take it once the body, or the
+  word the literal is passed to, names its type: `[: dup USE ;]` moves a `str` when
   `USE` takes one, and `[: drop 0 ;]` drops the `str` its caller hands it.
   `@` and `!` through a pointer such an input holds, or one read through it,
   read and write the whole value named the same way: `[: @ s" b" STR:= ;]`

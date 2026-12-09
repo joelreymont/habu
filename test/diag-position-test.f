@@ -208,6 +208,12 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    k GJA-LINE$ GJA-PARSE s" notes" GJA-FIELD? 0= IF drop s" notes" FIELD-MISSING EXIT THEN
    key want STR-FIELD= ;
 
+: NOTE-ABSENT ( n str -- )
+   {: k:n key:str :}
+   GJA-LINE# @ k > dup TTRUE 0= IF EXIT THEN
+   k GJA-LINE$ GJA-PARSE s" notes" GJA-FIELD? 0= IF drop s" notes" FIELD-MISSING EXIT THEN
+   key FIELD-ABSENT ;
+
 : PLACED-IN ( n str n n n n str str -- )
    {: k:n sp:str line:n col:n bs:n be:n path:str text:str :}
    GJA-LINE# @ k > dup TTRUE 0= IF EXIT THEN
@@ -2210,6 +2216,120 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    GJA-LINE# @ 0 T=
    s" --verify-only" 0 CHECK-EXIT
    GJA-LINE# @ 0 T= ;
+
+\ A `( … )` straight after `[:` binds the literal's body at `;]` and its caller,
+\ shares the enclosing letters and ends its own at `;]`; any other stays a comment.
+: TEST-QUOT-DECL ( -- )
+   s" a declared literal's raw cell store, as the named word's" T-LABEL
+   s" variable F : C F [: ( ^u16 -- ) 5 swap ! ;] execute ;" s" qdecl-raw.f" LINE-FIXTURE
+   CERTIFIED
+   s" a declared literal that ends short of its outputs" T-LABEL
+   s" : C 7 [: ( ^u16 ^u16 -- n n n ) drop ;] execute ;" s" qdecl-end.f" LINE-FIXTURE
+   s" E-MISMATCH" s" ;]" 1 38 37 39 REJECTED-MODES
+   0 s" message" s" the quotation literal ends with ^u16 on the stack; its signature promises n n n" FIELD=
+   s" a declared literal in a does> clause, as in a body" T-LABEL
+   s" : MK ( -- ) create 0 , does> ( -- n ) @ 7 [: ( ^u16 ^u16 -- n n n ) drop ;] execute ;" s" qdecl-does.f" LINE-FIXTURE
+   s" E-MISMATCH" s" ;]" 1 74 73 75 REJECTED-MODES
+   0 s" message" s" the quotation literal ends with ^u16 on the stack; its signature promises n n n" FIELD=
+   s" a declared literal that reaches below its inputs" T-LABEL
+   s" : C ( -- ) 7 [: ( -- ) drop ;] execute ;" s" qdecl-under.f" LINE-FIXTURE
+   s" E-INPUT-UNDERFLOW" s" drop" 1 24 23 27 REJECTED-MODES
+   0 s" message" s" input underflow: the call takes more cells than the quotation literal's declared inputs leave (needs 1, has 0)" FIELD=
+   0 s" label" s" reaches below the quotation literal's inputs" FIELD=
+   0 s" help" s" push the missing inputs before the call, or declare them in the quotation literal's signature" FIELD=
+   s" a declared literal's C2 entry that reaches below its inputs" T-LABEL
+   s" require src/lib/c2-memory.f : C ( -- ) [: ( -- ) C2-MEM:WITH-READ ;] drop ;" s" qdecl-c2-under.f" LINE-FIXTURE
+   s" E-INPUT-UNDERFLOW" s" C2-MEM:WITH-READ" 1 50 49 65 REJECTED-MODES
+   0 s" message" s" input underflow: the call takes more cells than the quotation literal's declared inputs leave (needs 3, has 0)" FIELD=
+   0 s" label" s" reaches below the quotation literal's inputs" FIELD=
+   0 s" help" s" push the missing inputs before the call, or declare them in the quotation literal's signature" FIELD=
+   s" an undeclared literal's C2 entry that reaches below its inputs" T-LABEL
+   s" require src/lib/c2-memory.f : C ( -- ) [: C2-MEM:WITH-READ ;] drop ;" s" qundecl-c2-under.f" LINE-FIXTURE
+   s" E-INPUT-UNDERFLOW" s" C2-MEM:WITH-READ" 1 43 42 58 REJECTED-MODES
+   0 s" message" s" input underflow: the call takes more cells than the quotation literal's inputs leave (needs 3, has 0)" FIELD=
+   0 s" label" s" reaches below the quotation literal's inputs" FIELD=
+   0 s" help" s" push the missing inputs before the call, or declare them in a signature after `[:`" FIELD=
+   s" a step rejected in a declared literal notes the literal's effects" T-LABEL
+   s" : C ( n -- n ) [: ( n -- ) c@ drop ;] drop ;" s" qdecl-notes.f" LINE-FIXTURE
+   s" E-MISMATCH" s" c@" 1 28 27 29 REJECTED-MODES
+   0 s" declared" s" n --" NOTE=
+   0 s" inferred" s" n -- n" NOTE=
+   s" a step rejected in an undeclared literal notes no declaration" T-LABEL
+   s" : C ( n -- n ) [: 1 c@ drop ;] drop ;" s" qundecl-notes.f" LINE-FIXTURE
+   s" E-MISMATCH" s" c@" 1 21 20 22 REJECTED-MODES
+   0 s" declared" NOTE-ABSENT
+   0 s" inferred" s" -- n" NOTE=
+   s" a declared literal's caller" T-LABEL
+   s" : C ( -- ) 7 [: ( ^u16 -- ) drop ;] execute ;" s" qdecl-caller.f" LINE-FIXTURE
+   s" E-MISMATCH" s" execute" 1 37 36 43 REJECTED-MODES
+   s" a declared literal over an enclosing letter" T-LABEL
+   s" : F ( a -- ) {: x:a :} [: ( -- a ) x ;] execute drop ;" s" qdecl-outer.f" LINE-FIXTURE
+   CERTIFIED
+   s" a declared literal's output family over an enclosing letter mints nothing" T-LABEL
+   s" NEWTYPE key<a> : F ( key<a> -- key<a> ) {: x:key<a> :} [: ( -- key<a> ) x ;] execute ;" s" qdecl-outer-fam.f" LINE-FIXTURE
+   CERTIFIED
+   s" a declared literal's own letter minted into a family" T-LABEL
+   s" NEWTYPE key<a> : F ( -- ) [: ( -- key<b> ) 1 throw ;] drop ;" s" qdecl-own-fam.f" LINE-FIXTURE
+   s" E-NONPARAMETRIC-EFFECT" s" ;]" 1 52 51 53 REJECTED-MODES
+   0 s" message" s" declared type variable `b` is minted into family `key` but is unbound in the inputs; a quotation literal cannot mint a phantom of input-unrelated type" FIELD=
+   s" a definition's own mint after a declared literal" T-LABEL
+   s" NEWTYPE key<a> : F ( -- key<b> ) [: ( -- ) ;] drop 1 throw ;" s" qdef-mint-after-qdecl.f" LINE-FIXTURE
+   s" E-NONPARAMETRIC-EFFECT" s" throw" 1 54 53 58 REJECTED-MODES
+   0 s" message" s" declared type variable `b` is minted into family `key` but is unbound in the inputs; a checked definition cannot mint a phantom of input-unrelated type" FIELD=
+   s" a declared literal's letter the definition binds is the definition's" T-LABEL
+   s" : G ( a -- a ) {: x:a :} x [: ( a -- a ) drop x ;] execute ;" s" qdecl-shared.f" LINE-FIXTURE
+   CERTIFIED
+   s" a declared literal's own letter made the definition's" T-LABEL
+   s" : G ( a -- a ) {: x:a :} x [: ( b -- b ) drop x ;] execute ;" s" qdecl-alias.f" LINE-FIXTURE
+   s" E-NONPARAMETRIC-EFFECT" s" ;]" 1 49 48 50 REJECTED-MODES
+   0 s" message" s" declared type variables `b` and `a` are unified; each declared quantifier must stay a distinct variable" FIELD=
+   s" a declared literal that stays parametric" T-LABEL
+   s" : C ( -- ) [: ( a b -- b a ) swap ;] drop ;" s" qdecl-param.f" LINE-FIXTURE
+   CERTIFIED
+   s" a declared literal's own row letter" T-LABEL
+   s" : G ( -- ) [: ( R n -- R ) drop ;] drop ;" s" qdecl-row.f" LINE-FIXTURE
+   CERTIFIED
+   s" a declared literal that unifies its row letters" T-LABEL
+   s" : G ( -- ) [: ( R n -- S ) drop ;] drop ;" s" qdecl-row-alias.f" LINE-FIXTURE
+   s" E-NONPARAMETRIC-EFFECT" s" ;]" 1 33 32 34 REJECTED-MODES
+   0 s" message" s" declared row variable `R` and row `S` are unified; each declared row must stay a distinct row variable" FIELD=
+   s" a declared literal that specializes its letter" T-LABEL
+   s" : C ( -- ) [: ( a -- a ) 1 + ;] drop ;" s" qdecl-nonparam.f" LINE-FIXTURE
+   s" E-NONPARAMETRIC-EFFECT" s" ;]" 1 30 29 31 REJECTED-MODES
+   0 s" message" s" declared type variable `a` is specialized to a concrete type; a declared effect must stay parametric over its quantifier" FIELD=
+   s" a declared literal's u16 read, run" T-LABEL
+   s" STRUCTURE pr16 DERIVE addr FIELD lo u16 FIELD hi u16 ;STRUCTURE TYPED-VARIABLE P pr16 : C ( ^u16 -- u16 ) [: ( ^u16 -- u16 ) @ ;] execute ; : RUN ( -- ) $1111 P PR16:LO ! $2222 P PR16:HI ! P PR16:LO C $1111 <> if 1 throw then ; RUN"
+      s" qdecl-u16.f" LINE-FIXTURE
+   CERTIFIED
+   s" a declared literal's seeded input after catch" T-LABEL
+   s" : R ( ^u8 -- n ) [: ( ^u8 -- ^u8 ) dup c@ 65 = if 7 throw then ;] catch drop c@ ;" s" qdecl-catch.f" LINE-FIXTURE
+   CERTIFIED
+   s" an undeclared literal and a comment mid-body" T-LABEL
+   s" : C ( n -- n ) [: dup ( n n n -- ) drop ;] execute ;" s" qdecl-mid.f" LINE-FIXTURE
+   CERTIFIED
+   s" a nested declared literal after a mid-body comment" T-LABEL
+   s" : C ( n -- n ) [: ( n -- n ) dup ( mid ) drop [: ( n -- n n ) dup ;] execute drop ;] execute ;" s" qdecl-nest.f" LINE-FIXTURE
+   CERTIFIED
+   s" : C ( n -- n ) [: ( n -- n ) dup ( mid ) drop [: ( n -- n ) dup ;] execute drop ;] execute ;" s" qdecl-nest-bad.f" LINE-FIXTURE
+   s" E-MISMATCH" s" ;]" 1 65 64 66 REJECTED-MODES
+   0 s" help" s" leave n after `;]`, or declare ( n -- n n )" FIELD=
+   s" the definition's letters in [type] after a declared literal" T-LABEL
+   s" STRUCTURE ph<a> DERIVE addr FIELD n n ;STRUCTURE : G ( ph<a> ph<c> -- ph<a> ph<c> width-in<c,ph<c>> ) [: ( b -- b ) ;] drop [type] ph<c> ;"
+      s" qdecl-scope.f" LINE-FIXTURE
+   CERTIFIED
+   s" STRUCTURE ph<a> DERIVE addr FIELD n n ;STRUCTURE : G ( ph<a> -- ph<a> width-in<a,ph<a>> ) [: ( b -- b ) ;] drop [type] ph<b> ;"
+      s" qdecl-scope-own.f" LINE-FIXTURE
+   CERTIFIED
+   s" a fresh name in a literal's declaration" T-LABEL
+   s" : H ( -- ) [: ( -- ALLOC:region<fresh-region-q> ) 0 ;] drop ;" s" qdecl-fresh.f" LINE-FIXTURE
+   s" E-BAD-SIGNATURE" s" fresh-region-q" 1 33 32 46 REJECTED-MODES
+   0 s" message" s" fresh name `fresh-region-q` in a quotation literal's declaration" FIELD=
+   s" a literal's declaration that does not parse" T-LABEL
+   s" : C ( n -- n ) [: ( n -- -- n ) ;] drop ;" s" qdecl-bad.f" LINE-FIXTURE
+   s" E-BAD-SIGNATURE" s" --" 1 26 25 27 REJECTED-MODES
+   s" an unknown type in a literal's declaration" T-LABEL
+   s" : C ( n -- n ) [: ( nosuchtype -- ) drop ;] drop ;" s" qdecl-unknown.f" LINE-FIXTURE
+   s" E-UNKNOWN-SIGNATURE-TYPE" s" nosuchtype" 1 21 20 30 REJECTED-MODES ;
 
 \ A word `[']` ticks that does not exist rejects the definition at that word
 \ before a signature that does not parse and before an earlier failing check.
@@ -6405,6 +6525,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-STORAGE-MALFORMED
    TEST-STORAGE-COUNT
    TEST-BAD-SIGNATURE
+   TEST-QUOT-DECL
    TEST-LOCAL-GROUP
    TEST-STORED-SIGNATURE
    TEST-REPLACED-SIGNATURE

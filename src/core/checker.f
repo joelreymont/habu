@@ -7312,6 +7312,9 @@ variable DPRE
 \ DEND: the captured DEXP DACT pair is the declared outputs and the body's final
 \ stack, or a quotation type in each.
 variable DEND
+\ The literal the first rejection's step lies in: DQIN its input row, 0 outside
+\ one; DQROW its row before the step; DQS DQU its declaration, DQU 0 for none.
+variable DQIN  variable DQROW  variable DQS  variable DQU
 variable DF-ACT   variable DF-EXP
 \ CVLIVE holds the SUMV id of the variant a `construct family variant` step is
 \ applying; UF>DIAG latches it into DVAR. -1 is no variant in scope.
@@ -7949,8 +7952,8 @@ variable UF-NEED   variable UF-HAVE   variable UF-MARK   variable UF-PRE
 
 : STEP-AT-BASE? ( -- bool )
    SGDBASE @ 0= IF RES-FALSE EXIT THEN            \ no declared signature: no sealed base
-   \ another base: a quotation body's own or a row the signature names; a locals
-   \ bind keeps the declared one
+   \ another base: an undeclared quotation body's own or a row the signature
+   \ names; a locals bind keeps the declared one
    DCUR @ ROW-TAIL  SGDBASE @ ROW-TAIL  <> IF RES-FALSE EXIT THEN
    DCUR @ ROW-CELLS UF-HAVE !
    TRAIL-N @ UF-MARK !  DCUR @ UF-PRE !
@@ -10190,6 +10193,8 @@ variable NRES  variable NDI  variable NDH
 9 constant SGBAD-AMBIG-KIND
 \ A type scheme, `forall`, in a local's annotation: a local holds one type.
 10 constant SGBAD-SCHEME-KIND
+\ A fresh name in a quotation literal's declaration: FB's names are the definition's.
+11 constant SGBAD-FRESH-KIND
 variable SGBAD
 PTR-VARIABLE SGBAD-A
 variable SGBAD-U
@@ -10278,6 +10283,8 @@ variable NPBAD-Q1            \ offending quantifier's source letter (char code)
 variable NPBAD-Q2            \ aliasing partner's letter (char code); 0 when kind 0
 variable NPBAD-TERM          \ resolved sealed-family term (kind 0), for family naming
 }SCRATCH
+: NPBAD-CLEAR ( -- )
+   0 NPBAD !  0 NPBAD-KIND !  0 NPBAD-Q1 !  0 NPBAD-Q2 !  0 NPBAD-TERM ! ;
 
 : USING-KIND? ( n -- bool )
    {: k:n :}
@@ -10498,6 +10505,9 @@ variable CHECKER-PREFIX-ACTIVE
    SGBAD-SCHEME-KIND SGBAD-SET ;
 : SGBAD-SCHEME? ( -- bool )
    SGBAD @ SGBAD-KIND @ SGBAD-SCHEME-KIND = and ;
+: SGBAD-FRESH? ( -- bool )
+   SGBAD @ SGBAD-KIND @ SGBAD-FRESH-KIND = and ;
+variable QSIG-ON   0 QSIG-ON !   \ a quotation literal's declaration is parsed
 : SGBAD-AMBIG! ( str n -- ) {: s:str used:n :}
    SGBAD @ 0= IF used SGBAD-USED ! THEN
    s SGBAD-AMBIG-KIND SGBAD-SET ;
@@ -10586,6 +10596,7 @@ defer TYPE-MAY-ARRIVE-XT ( str -- bool nominal )
 \ In facts text the whole token keys the atom, so one ordinal read twice is one
 \ identity and two ordinals of one name are two.
 : FRESH-ATOM>TYPE ( str -- n ) {: s:str :}
+   QSIG-ON @ IF s SGBAD-FRESH-KIND SGBAD-SET THEN
    s FAM-MARK FAM-K !
    SIG-FACTS-MODE @ 0= IF s STR:DATA 6 + s STR:LEN 6 - >str FAM-K @ MK-ATOM-K EXIT THEN
    s FRESH-ORD-LEN {: ol:n :}
@@ -11066,15 +11077,19 @@ variable SQUOT-N   0 SQUOT-N !
    SG-ROWS-LET 0 26 ARENA-CELLS-ZERO
    0 SG-ROWS-N !  0 SG-ROWS-PUBLISH ! ;
 
-: SG-ROWS-COLLECT ( -- )
-   SG-ROWS-RESET
+\ Appends the row letters minted at or past FLOOR: a quotation literal's own
+\ sit above the definition's.
+: SG-ROWS-ADD ( n -- ) {: floor:n :}
    26 0 do
-      i ROWMAP-SLOT @ dup UNBOUND <> IF
+      i ROWMAP-SLOT @ dup UNBOUND <>  over floor >=  and IF
          MK-ROW SG-ROWS-N @ cells SG-ROWS + !
          i 65 + SG-ROWS-N @ cells SG-ROWS-LET + !
          1 SG-ROWS-N +!
       ELSE drop THEN
    loop ;
+
+: SG-ROWS-COLLECT ( -- )
+   SG-ROWS-RESET  0 SG-ROWS-ADD ;
 
 \ NP-ROWS-CHECK rejected a root bound to fixed cells, so each root is an unbound
 \ row, which E-ROW-KIND publishes as TVK-ANY.
@@ -11766,8 +11781,9 @@ variable ROOT-SET-W
       i NMAP-SLOT @ dup 0 >= IF TVK-RAW TVK-RAISE-TO ELSE drop THEN
    loop ;
 
-: PSIG ( -- n n n n )
-   PKRESET NMAP-RESET ROWMAP-RESET FAM-RESET  0 SQUOT-N !  0 BIND-DEPTH !  0 SIG-LEVEL !  0 SGHASR !  0 RR-SHARED !
+\ A signature's parse in the letters NMAP and ROWMAP already hold.
+: PSIG-IN-SCOPE ( -- n n n n )
+   PKRESET  0 SQUOT-N !  0 BIND-DEPTH !  0 SIG-LEVEL !  0 SGHASR !  0 RR-SHARED !
    0 PD-FACTS !
    FRESH MK-ROW dup PD-BASE ! {: dr :}
    ATOMN @ PD-ATOM0 !
@@ -11779,6 +11795,9 @@ variable ROOT-SET-W
    SIG-ROWS-CHECK
    SIG-RAW-MODE @ IF SIG-RAW-SEAL THEN
    PD-IN @ PD-OUT @ PR-IN @ PR-OUT @ ;
+
+: PSIG ( -- n n n n )
+   NMAP-RESET ROWMAP-RESET FAM-RESET  PSIG-IN-SCOPE ;
 
 : TAG-VAR ( str bool bool -- n )
    {: s:str vars:bool rows:bool :}
@@ -12080,6 +12099,24 @@ variable ROOT-SET-W
    PSIG {: din:n dout:n rin:n rout:n :}
    din KEEP-INNER  dout KEEP-INNER  rin KEEP-INNER  rout KEEP-INNER
    din dout rin rout ;
+
+\ Parses a quotation literal's declaration in the letters its definition holds,
+\ keeping the definition's parse state; the fifth result is its base row.
+: QSIG-PARSE ( str -- n n n n n ) {: s:str :}
+   SB@ SL @ SI @ SGHASR @ RR-SHARED @ SQUOT-N @ BIND-DEPTH @ SIG-LEVEL @
+   {: sb:^ sl:n si:n hasr:n rr:n sq:n bd:n lv:n :}
+   PD-IN @ PD-OUT @ PR-IN @ PR-OUT @ PD-BASE @ PD-FACTS @ PD-ATOM0 @
+   {: pdi:n pdo:n pri:n pro:n pdb:n pdf:n pda:n :}
+   s STR:DATA SB!  s STR:LEN SL !  0 SI !
+   -1 QSIG-ON !  PSIG-IN-SCOPE  0 QSIG-ON !
+   {: din:n dout:n rin:n rout:n :}
+   PD-BASE @ {: base:n :}
+   din KEEP-INNER  dout KEEP-INNER  rin KEEP-INNER  rout KEEP-INNER
+   sb SB!  sl SL !  si SI !  hasr SGHASR !  rr RR-SHARED !  sq SQUOT-N !
+   bd BIND-DEPTH !  lv SIG-LEVEL !
+   pdi PD-IN !  pdo PD-OUT !  pri PR-IN !  pro PR-OUT !  pdb PD-BASE !
+   pdf PD-FACTS !  pda PD-ATOM0 !
+   din dout rin rout base ;
 
 : ATOM-REKEY ( n n n -- ) {: from:n key:n id:n :}
    ATOMN @ from ?do
@@ -15616,6 +15653,10 @@ package CHECK
    THEN
    SGBAD-ARITY? IF t SGBAD-ARITY-FIX EXIT THEN
    SGBAD-DEPTH? IF DEPTH-SUGGEST$ REJECTION:EMIT-STR EXIT THEN
+   SGBAD-FRESH? IF
+      s" make the body a word whose signature names `" REJECTION:EMIT-STR  t REJECTION:EMIT-STR
+      s" `, and pass it with `[']`" REJECTION:EMIT-STR EXIT
+   THEN
    SGBAD-UNSUPPLIED? SGBAD-ROOT @ and IF
       s" take the `C2-MEM:root<a>` view as an input: only `C2-MEM:WITH-MUT` makes one"
       REJECTION:EMIT-STR EXIT
@@ -16098,6 +16139,7 @@ TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
 
 32 constant NP-CAP                                   \ >= 26 single-letter quantifiers
 create NP-ORIG NP-CAP cells allot   variable NP-ORIG-N   \ distinct declared quantifier ids
+variable NP-FLOOR   0 NP-FLOOR !   \ the least id a check owns: a quotation literal's own letters
 
 : NP-DECLARED? ( n -- bool ) {: r:n :}   \ variable r is a declared quantifier's root
    0 BEGIN dup NP-ORIG-N @ < WHILE
@@ -16221,6 +16263,289 @@ create RECUR-MARK NP-CAP cells allot
       RECUR-MARKS!  RECUR-PASS
       OK @ 0=  RECUR-CHANGED? 0=  or
    UNTIL ;
+
+\ A declared type variable stays a distinct variable of its declared kind after
+\ the body: a concrete type or a narrower kind publishes more than the body does.
+create NP-ORIG-KIND NP-CAP cells allot               \ initial kind of each declared quantifier
+create NP-ROOT NP-CAP cells allot                    \ resolved root id of each seen quantifier
+create NP-ROOT-OID NP-CAP cells allot                \ origin quantifier id that first reached a root
+variable NP-SEEN-N
+
+: NP-LETTER ( n -- n )   \ generic effect source letter, else '?'; not a declaration position
+   {: id:n :}
+   0 BEGIN dup 26 < WHILE
+      dup NMAP-SLOT @ id = IF 97 + EXIT THEN
+      1 +
+   REPEAT drop 63 ;
+
+: NP-FAM ( n -- n )   \ resolved family id of a T-PARAM term, else -1
+   T-RES dup TAG T-PARAM = IF PARAM>FAM ELSE drop -1 THEN ;
+
+: NP-FAIL-SPEC ( n n -- )   \ quantifier id specialized to a concrete term (first-wins)
+   {: oid:n rt:n :}
+   NPBAD @ IF EXIT THEN
+   -1 NPBAD !  0 NPBAD-KIND !
+   oid NP-LETTER NPBAD-Q1 !  0 NPBAD-Q2 !  rt NPBAD-TERM ! ;
+
+\ Kind 3 is the raw-storage restriction, kind 4 the DATA region and kind 5 the
+\ null.
+: NP-KIND-CODE ( n -- n )
+   dup TVK-DBASE = IF drop 4 EXIT THEN
+   TVK-NULL = IF 5 ELSE 3 THEN ;
+: NP-FAIL-KIND ( n n -- ) {: oid:n rt:n :}
+   NPBAD @ IF EXIT THEN
+   -1 NPBAD !
+   rt PAY TVK@ NP-KIND-CODE NPBAD-KIND !
+   oid NP-LETTER NPBAD-Q1 !  0 NPBAD-Q2 !  rt NPBAD-TERM ! ;
+
+: NP-FAIL-ALIAS ( n n -- )   \ two declared quantifiers unified (first-wins)
+   {: oid:n other:n :}
+   NPBAD @ IF EXIT THEN
+   -1 NPBAD !  1 NPBAD-KIND !
+   oid NP-LETTER NPBAD-Q1 !  other NP-LETTER NPBAD-Q2 !  0 NPBAD-TERM ! ;
+
+: NP-SEEN-FIND ( n -- n )   \ index of a recorded root, else -1
+   {: root:n :}
+   0 BEGIN dup NP-SEEN-N @ < WHILE
+      dup cells NP-ROOT + @ root = IF EXIT THEN
+      1 +
+   REPEAT drop -1 ;
+
+: NP-SEEN-ADD ( n n -- )
+   {: root:n oid:n :}
+   NP-SEEN-N @ NP-CAP < IF
+      root NP-SEEN-N @ cells NP-ROOT + !
+      oid  NP-SEEN-N @ cells NP-ROOT-OID + !
+      NP-SEEN-N @ 1 + NP-SEEN-N !
+   THEN ;
+
+create NP-INVARS NP-CAP cells allot   variable NP-INVARS-N   \ declared input var ids (dedup)
+create NP-OUTVARS NP-CAP cells allot  variable NP-OUTVARS-N  \ declared output var ids (dedup)
+variable NP-VARSET   \ which set NP-INVARS-WALK fills: 0 = inputs, 1 = outputs
+
+: NP-INVARS+ ( n -- ) {: id:n :}
+   0 BEGIN dup NP-INVARS-N @ < WHILE
+      dup cells NP-INVARS + @ id = IF drop EXIT THEN  1 +
+   REPEAT drop
+   NP-INVARS-N @ NP-CAP < IF
+      id NP-INVARS-N @ cells NP-INVARS + !  NP-INVARS-N @ 1 + NP-INVARS-N !
+   THEN ;
+: NP-INVARS-HAS? ( n -- bool ) {: id:n :}
+   0 BEGIN dup NP-INVARS-N @ < WHILE
+      dup cells NP-INVARS + @ id = IF drop RES-TRUE EXIT THEN  1 +
+   REPEAT drop RES-FALSE ;
+: NP-OUTVARS+ ( n -- ) {: id:n :}
+   0 BEGIN dup NP-OUTVARS-N @ < WHILE
+      dup cells NP-OUTVARS + @ id = IF drop EXIT THEN  1 +
+   REPEAT drop
+   NP-OUTVARS-N @ NP-CAP < IF
+      id NP-OUTVARS-N @ cells NP-OUTVARS + !  NP-OUTVARS-N @ 1 + NP-OUTVARS-N !
+   THEN ;
+: NP-OUTVARS-HAS? ( n -- bool ) {: id:n :}
+   0 BEGIN dup NP-OUTVARS-N @ < WHILE
+      dup cells NP-OUTVARS + @ id = IF drop RES-TRUE EXIT THEN  1 +
+   REPEAT drop RES-FALSE ;
+: NP-VARS+ ( n -- )
+   NP-VARSET @ IF NP-OUTVARS+ ELSE NP-INVARS+ THEN ;
+
+\ The null reaching an input-only quantifier needs no spelling: it is one fixed
+\ address whose only read is the trap. Every other kind, TVK-DBASE included, does.
+: NP-KIND-EXCUSED? ( n n -- bool ) {: oid:n newk:n :}
+   newk TVK-NULL <> IF RES-FALSE EXIT THEN
+   oid NP-OUTVARS-HAS? IF RES-FALSE EXIT THEN
+   oid NP-INVARS-HAS? ;
+
+\ TVK-OFF is provenance, not a restriction: `( ^a -- ^a ) 8 +` keeps `a`
+\ generic, so a quantifier that comes back marked is preserved.
+: NP-KIND-SEEN ( n -- n )
+   dup TVK-OFF = over ANY-KIND? or IF drop TVK-ANY THEN MOVED>CELL ;
+: NP-CHECK-ONE ( n n -- )   \ preserve the declared quantifier and its kind
+   {: oid:n k0:n :}
+   k0 ANY-KIND? IF TVK-ANY ELSE k0 MOVED>CELL THEN {: kind:n :}
+   oid MK-VAR T-RES {: rt:n :}
+   rt ISVAR 0= IF
+      oid rt NP-FAIL-SPEC
+      EXIT
+   THEN
+   rt PAY TVK@ NP-KIND-SEEN kind <> IF
+      rt PAY TVK@ TVK-CELL = kind TVK-ANY = and 0= IF
+         oid rt PAY TVK@ NP-KIND-EXCUSED? 0= IF oid rt NP-FAIL-KIND EXIT THEN
+      THEN
+   THEN
+   rt PAY NP-SEEN-FIND dup 0 < IF
+      drop rt PAY oid NP-SEEN-ADD
+   ELSE
+      oid swap cells NP-ROOT-OID + @ NP-FAIL-ALIAS
+   THEN ;
+
+\ A checked effect mints no cell: a declared letter an output cell family takes
+\ is bound in its inputs, read raw (PAY) so a body's bind hides no output-only one.
+SCRATCH{
+variable NP-CELL-TERM
+}SCRATCH
+variable NP-OUT-I
+
+
+: NP-INVARS-WALK ( n -- ) {: t:n :}
+   t R-RES dup TAG S-PUSH = IF
+      BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         P>REST R-RES
+      REPEAT drop EXIT
+   THEN drop
+   t ISVAR IF t PAY NP-VARS+ EXIT THEN
+   t TAG T-PTR = IF t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-FORALL = IF t F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-QUOT = IF
+      t Q>DIN  TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t Q>RIN  TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   t TAG T-PARAM = IF
+      \ Every write of NP-VARSET is followed by a TWALK-RESET before this walk.
+      t 4 TWALK-PASSED? IF EXIT THEN
+      0 BEGIN dup t PARAM>ARGC < WHILE            \ data-stack index (RECURSE-safe)
+         t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         1 +
+      REPEAT drop
+      t 4 TWALK-PASS EXIT
+   THEN ;
+
+: NP-CELLFAM? ( n -- bool )
+   {: t:n :}   \ NOT a layout product/sum and NOT a checker-owned hidden physical field:
+   t TAG T-PARAM = 0= IF RES-FALSE EXIT THEN            \ those carry their own construct/field discipline
+   t PARAM>HID 0 > IF RES-FALSE EXIT THEN               \ hidden physical field (expanded layout bundle)
+   t PARAM>FAM dup 0 < IF drop RES-FALSE EXIT THEN
+   dup TFAM-LAYOUT?* IF drop RES-FALSE EXIT THEN
+   TFAM-CELL?* ;
+
+: NP-FAIL-FREEMINT ( n n -- )
+   {: vid:n ct:n :}
+   NPBAD @ IF EXIT THEN
+   -1 NPBAD !  2 NPBAD-KIND !
+   vid NP-LETTER NPBAD-Q1 !  0 NPBAD-Q2 !  ct NPBAD-TERM ! ;
+
+: NP-FREE-SCAN ( n -- ) {: t:n :}
+   t ISVAR IF
+      \ Only a declared letter the checked effect owns can mint; the family
+      \ machinery's own variables are never user-writable.
+      t PAY NP-LETTER 63 <>  t PAY NP-INVARS-HAS? 0=  and  t PAY NP-FLOOR @ >=  and
+      IF t PAY NP-CELL-TERM @ NP-FAIL-FREEMINT THEN EXIT
+   THEN
+   t TAG T-PTR = IF t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-PARAM = IF
+      0 BEGIN dup t PARAM>ARGC < WHILE            \ data-stack index (RECURSE-safe)
+         t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         NPBAD @ IF drop EXIT THEN
+         1 +
+      REPEAT drop EXIT
+   THEN ;                                         \ T-CON/T-ATOM/T-QUOT: no minted var
+
+: NP-OUT-TERM ( n -- )
+   {: t:n :}
+   t NP-CELLFAM? 0= IF EXIT THEN
+   t NP-CELL-TERM !
+   0 NP-OUT-I !
+   BEGIN NP-OUT-I @ t PARAM>ARGC < WHILE
+      t NP-OUT-I @ PARAM>ARG NP-FREE-SCAN
+      NPBAD @ IF EXIT THEN
+      NP-OUT-I @ 1 + NP-OUT-I !
+   REPEAT ;
+
+: NP-OUT-ROW ( n -- )
+   R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE NP-OUT-TERM
+      NPBAD @ IF drop EXIT THEN
+      P>REST R-RES
+   REPEAT drop ;
+
+\ An input value record can hold a polymorphic cell field whose accessor yields
+\ letters the inputs do not show: no mint, so an effect taking one is not sealed.
+: NP-ROW-HAS-FIELD? ( n -- bool )
+   R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE FIELD-PARAM? IF drop RES-TRUE EXIT THEN
+      P>REST R-RES
+   REPEAT drop RES-FALSE ;
+
+: NP-MINT-CHECK ( n n n n bool -- ) {: din:n dout:n rin:n rout:n hasr:bool :}
+   NPBAD @ IF EXIT THEN
+   din NP-ROW-HAS-FIELD? IF EXIT THEN
+   hasr IF rin NP-ROW-HAS-FIELD? IF EXIT THEN THEN
+   0 NP-INVARS-N !  0 NP-VARSET !  TWALK-RESET
+   din NP-INVARS-WALK
+   hasr IF rin NP-INVARS-WALK THEN
+   TWALK-RESET
+   dout NP-OUT-ROW
+   NPBAD @ 0=  hasr  and IF rout NP-OUT-ROW THEN ;
+
+\ Each declared row and the implicit base row stays a distinct unbound row after
+\ the body; letter 0 names the base row.
+: NP-FAIL-ROW ( n n n -- ) {: kind:n q1:n q2:n :}
+   NPBAD @ IF EXIT THEN
+   -1 NPBAD !  kind NPBAD-KIND !
+   q1 NPBAD-Q1 !  q2 NPBAD-Q2 !  0 NPBAD-TERM ! ;
+
+: NP-ROW-RAW ( n -- n ) cells SG-ROWS + @ ;
+\ A declared row bound to a stale tail aliases the row the tail wraps.
+: NP-ROW-ROOT ( n -- n ) NP-ROW-RAW R-UNSTALE ;
+: NP-ROW-LET ( n -- n ) cells SG-ROWS-LET + @ ;
+
+: NP-ALIAS-KIND ( n n -- n )
+   R-RES STALE-ROW?  swap R-RES STALE-ROW?  or IF 8 EXIT THEN 6 ;
+
+: NP-ROW-ONE ( n -- ) {: idx:n :}
+   idx NP-ROW-ROOT {: root:n :}
+   root TAG S-PUSH = IF 7 idx NP-ROW-LET 0 NP-FAIL-ROW EXIT THEN
+   root SGDBASE @ R-UNSTALE = IF
+      idx NP-ROW-RAW SGDBASE @ NP-ALIAS-KIND
+      idx NP-ROW-LET 0 NP-FAIL-ROW EXIT
+   THEN
+   idx 0 ?do
+      i NP-ROW-ROOT root = IF
+         i NP-ROW-RAW idx NP-ROW-RAW NP-ALIAS-KIND
+         i NP-ROW-LET idx NP-ROW-LET NP-FAIL-ROW unloop EXIT
+      THEN
+   loop ;
+
+: NP-ROWS-CHECK ( n -- ) {: from:n :}
+   SG-ROWS-N @ from ?do
+      i NP-ROW-ONE
+      NPBAD @ IF unloop EXIT THEN
+   loop
+   SG-ROWS-N @ from > IF
+      SGDBASE @ R-UNSTALE TAG S-PUSH = IF 7 0 0 NP-FAIL-ROW THEN
+   THEN ;
+
+\ Checks the quantifiers NP-ORIG holds from FROM and the row letters SG-ROWS
+\ holds from RFROM; those below FROM are seen first, so none aliases one checked.
+: NP-CHECK-ROWS ( n n n n bool n n -- )
+   {: din:n dout:n rin:n rout:n hasr:bool from:n rfrom:n :}
+   0 NP-SEEN-N !
+   from 0 ?do
+      i cells NP-ORIG + @ {: oid:n :}
+      oid MK-VAR T-RES dup ISVAR IF PAY oid NP-SEEN-ADD ELSE drop THEN
+   loop
+   0 NP-INVARS-N !  0 NP-OUTVARS-N !
+   0 NP-VARSET !  TWALK-RESET
+   din NP-INVARS-WALK
+   hasr IF rin NP-INVARS-WALK THEN
+   1 NP-VARSET !  TWALK-RESET
+   dout NP-INVARS-WALK
+   hasr IF rout NP-INVARS-WALK THEN
+   0 NP-VARSET !
+   from BEGIN dup NP-ORIG-N @ < WHILE
+      dup cells NP-ORIG + @
+      over cells NP-ORIG-KIND + @ NP-CHECK-ONE
+      NPBAD @ IF drop EXIT THEN
+      1 +
+   REPEAT drop
+   rfrom NP-ROWS-CHECK
+   din dout rin rout hasr NP-MINT-CHECK ;
+
+: NP-CHECK ( -- )   \ check the quantifiers captured before the body ran
+   SGIN @ SGOUT @ SGRIN @ SGROUT @ SGHASR @ 0 0 NP-CHECK-ROWS
+   NPBAD @ 0=  OK @ and  IF RECUR-CHECK THEN ;
 
 \ The domain of the identity a bound name holds, -1 for none. A caller's
 \ quantifier proves one only by its kind, which only a region has; any other
@@ -25211,7 +25536,14 @@ $B8 constant CF.TXI-OFF
 $C0 constant CF.TM-OFF
 $C8 constant CF.LPD-OFF
 $D0 constant CF.LED-OFF
-$D8 constant CFS-REC
+$D8 constant CF.QTK-OFF
+$E0 constant CF.QDO-OFF
+$E8 constant CF.QSB-OFF
+$F0 constant CF.QNP-OFF
+$F8 constant CF.QSR-OFF
+$100 constant CF.QDS-OFF
+$108 constant CF.QDU-OFF
+$110 constant CFS-REC
 : CF.KND ( ^a -- ^a ) CF.KND-OFF + ;
 : CF.SA ( ^a -- ^a ) CF.SA-OFF + ;
 : CF.SB ( ^a -- ^a ) CF.SB-OFF + ;
@@ -25247,6 +25579,13 @@ $D8 constant CFS-REC
 : CF.LSC ( ^a -- ^a ) CF.LSC-OFF + ;
 \ CF.QRD: on a quotation frame, 0 until it reads a local, else 2 + the deepest owner (LOC-OWNER) of one.
 : CF.QRD ( ^a -- ^a ) CF.QRD-OFF + ;
+: CF.QTK ( ^a -- ^a ) CF.QTK-OFF + ;   \ token index a declaration opens at; -1 once one is read
+: CF.QDO ( ^a -- ^a ) CF.QDO-OFF + ;   \ the declared outputs; 0: undeclared
+: CF.QSB ( ^a -- ^a ) CF.QSB-OFF + ;   \ the SGDBASE the declaration replaced
+: CF.QNP ( ^a -- ^a ) CF.QNP-OFF + ;   \ NP-ORIG-N below the declaration's letters
+: CF.QSR ( ^a -- ^a ) CF.QSR-OFF + ;   \ SG-ROWS-N below them
+: CF.QDS ( ^a -- ^a ) CF.QDS-OFF + ;   \ the declaration's tape offset
+: CF.QDU ( ^a -- ^a ) CF.QDU-OFF + ;   \ its length; 0: undeclared
 
 
 SCRATCH{
@@ -25534,7 +25873,9 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 
 : SUNI-COERCE {: s:n :}
    DCUR @ s UNIFY-COERCE
-   dup 0=  FAILSET @ 0=  and  OK @ and  IF -1 DEND !  s DCUR @ UF-CAPTURE THEN
+   dup 0=  FAILSET @ 0=  and  OK @ and  IF
+      QDEPTH @ 0 > IF 1 ELSE -1 THEN DEND !  s DCUR @ UF-CAPTURE
+   THEN
    OK @ and OK ! ;
 
 : ROW-OPEN? ( n -- bool )
@@ -26553,6 +26894,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    LOOP-EDGES @ CF-TOP CF.LED !  -1 LOOP-EDGES !
    0 XSET !  0 XFACT !  PATH-LIVE PATH!  0 THSET !  0 INHSET !  0 FACTS !
    QDEPTH @ 1 + QDEPTH !
+   TOKIX @ 1 + CF-TOP CF.QTK !  0 CF-TOP CF.QDO !  0 CF-TOP CF.QDU !
    FRESH MK-ROW dup BROW ! DCUR !  WIN-RESUME
    FRESH MK-ROW dup RBROW ! RCUR ! ;
 
@@ -26583,10 +26925,41 @@ variable QTMP
    qrd 0= IF EXIT THEN
    qrd QUOT-OUTER max DEP-SCOPE  QTMP @ Q>BLOCK T-RES PAY  TV! ;
 
+\ The literal's own quantifiers and row letters, past the counts its frame
+\ saved, stay parametric; one that does not rejects at `;]`.
+: QUOT-NP-CHECK ( n -- ) {: dout:n :}
+   BROW @ PAY NP-FLOOR !
+   BROW @ dout 0 0 RES-FALSE CF-TOP CF.QNP @ CF-TOP CF.QSR @ NP-CHECK-ROWS
+   0 NP-FLOOR !
+   NPBAD @ IF 0 OK ! THEN ;
+
+\ Ends a declared literal at `;]` as `;` ends a signed body; its type then
+\ holds the declared outputs.
+: QUOT-DECL-END ( n -- ) {: dout:n :}
+   SGDBASE @ ROW-BORROWED? IF 0 OK ! THEN
+   PATH-MAY? IF
+      OK @ IF
+         [: dout SUNI-COERCE  OK @ IF dout QUOT-NP-CHECK THEN  OK @ 0 <> ;] RES-FALSE TRIAL?
+         NPBAD-CLEAR
+      ELSE RES-TRUE THEN
+      IF PATH-LIVE PATH! ELSE MAY-CALL$ DW-MAYJOIN LEFT-NAMED!  PATH-DEAD PATH! THEN
+   THEN
+   CHECK-RETURNS? OK @ and IF dout SUNI-COERCE THEN
+   OK @ IF dout QUOT-NP-CHECK THEN
+   dout DCUR ! ;
+
+\ The literal's own letters, minted at or past FLOOR, end at its `;]`.
+: QUOT-LETTERS-END ( n -- ) {: floor:n :}
+   NMAP-CAP @ 0 ?do i NMAP-SLOT @ floor >= IF UNBOUND i NMAP-SLOT ! THEN loop
+   ROWMAP-CAP @ 0 ?do i ROWMAP-SLOT @ floor >= IF UNBOUND i ROWMAP-SLOT ! THEN loop ;
+
 : CF-SEMIQ
    6 6 MD-CLOSES-NOTHING CF-AT? IF
      FOLD-EXITS
      QUOT-RSEAL
+     CF-TOP CF.QDO @ {: qdo:n :}
+     BROW @ PAY {: floor:n :}
+     qdo 0 <> IF qdo QUOT-DECL-END THEN
      PATH-DEAD? XSET @ 0= and {: noret:bool :}
      BROW @ ROW-TERMS {: k:n :}
      BROW @ ROW-TAIL {: t:n :}
@@ -26608,8 +26981,10 @@ variable QTMP
      \ first at CF-QUOT, is the floor of the vars the literal owns.
      QTMP @ BROW @ PAY CF-TOP CF.TM @ QUOT-ROWS-GENERALIZE
      QTMP @ MARK
-     BROW @ RBROW @ CF-TOP CF.TM @ MD-INPUT-NARROWED RUNS-CHECK
-     BROW @ RBROW @ CF-TOP CF.TM @ RUNS-PROMOTE
+     qdo 0= IF
+        BROW @ RBROW @ CF-TOP CF.TM @ MD-INPUT-NARROWED RUNS-CHECK
+        BROW @ RBROW @ CF-TOP CF.TM @ RUNS-PROMOTE
+     THEN
      QTMP @ thrown XEDGES THREDGES @ XEDGES QX!
      INHSET @ {: own:n :}
      own CTL-CARRIED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
@@ -26627,6 +27002,11 @@ variable QTMP
      TOP-ASKED @ 0= IF own CTL-ACTS and INH-ADD THEN
      CF-TOP CF.LED @ LOOP-EDGES !
      CF@LA CF-LOOPS !
+     qdo 0 <> IF
+        CF-TOP CF.QSB @ SGDBASE !
+        CF-TOP CF.QNP @ NP-ORIG-N !  CF-TOP CF.QSR @ SG-ROWS-N !
+        floor QUOT-LETTERS-END
+     THEN
      QDEPTH @ 1 - QDEPTH !
      CF@B BROW !  CF@RB RBROW !  WIN-RESUME
      CF@RA RCUR !
@@ -28776,8 +29156,13 @@ variable POST-A0
       P>REST
    REPEAT drop ;
 
-\ Answers whether the token is unjudged, and the OK, UNCK and FAILSET it came
-\ in with, for DO-TOK-TAIL.
+\ The quotation literal a step lies in, as DQIN DQROW DQS DQU hold it.
+: DQ-CAPTURE ( -- )
+   #CFC @ 1 - BEGIN dup CF-FRAME CF.KND @ 6 <> WHILE 1 - REPEAT CF-FRAME {: rec:^ :}
+   BROW @ DQIN !  DCUR @ DQROW !  rec CF.QDS @ DQS !  rec CF.QDU @ DQU ! ;
+
+\ Answers whether the token is unjudged and the OK, UNCK and FAILSET it came in
+\ with; DO-TOK-TAIL keeps the literal recorded here only when the step rejects.
 : DO-TOK-HEAD ( str -- bool n n n )
    {: s:str :}
    0 CALL-HIT !  0 TOK-DONE !  0 BWIN-HIT !
@@ -28788,6 +29173,7 @@ variable POST-A0
    BWIN-UNJUDGED @ 0 <> {: unj:bool :}       \ judged per token: OK := incoming AND this token
    OK @ {: ok-in:n :}  UNCK @ {: unck-in:n :}    \ an uncheckable token fails with OK still set
    FAILSET @ {: pin-in:n :}
+   pin-in 0=  QDEPTH @ 0 >  and IF DQ-CAPTURE THEN
    unj IF
       -1 OK !  0 UNCK !  -1 UNJ-TOK !  0 UNJ-SPLICED !  DCUR @ UNJ-PD !  RCUR @ UNJ-PR !  WF-N @ UNJ-WF0 !
    THEN
@@ -28820,29 +29206,15 @@ variable POST-A0
    THEN
    OK @ 0=  FAILSET @ 0=  and IF -1 FAILSET ! THEN
    UNCK @  FAILSET @ 0=  and IF -1 FAILSET ! THEN
+   FAILSET @ 0= IF 0 DQIN ! THEN
    0 USING-HOLD !
    s REJECTION-STEP
    TOKIX @ 1 + TOKIX ! ;
 
-\ A declared type variable must remain a distinct variable after checking the
-\ body. Specializing it to any concrete type would publish a more general
-\ effect than the implementation supports. A variable must also retain its
-\ declared kind: raw storage cannot narrow an unrestricted generic.
-create NP-ORIG-KIND NP-CAP cells allot               \ initial kind of each declared quantifier
-create NP-ROOT NP-CAP cells allot                    \ resolved root id of each seen quantifier
-create NP-ROOT-OID NP-CAP cells allot                \ origin quantifier id that first reached a root
-variable NP-SEEN-N
-
-: NP-LETTER ( n -- n )   \ generic effect source letter, else '?'; not a declaration position
-   {: id:n :}
-   0 BEGIN dup 26 < WHILE
-      dup NMAP-SLOT @ id = IF 97 + EXIT THEN
-      1 +
-   REPEAT drop 63 ;
-
 : NP-ORIG+ ( n -- )   \ explicit source quantifiers, excluding schema-local variables
    {: id:n :}
    id NP-LETTER 63 = IF EXIT THEN
+   id NP-FLOOR @ < IF EXIT THEN
    0 BEGIN dup NP-ORIG-N @ < WHILE
       dup cells NP-ORIG + @ id = IF drop EXIT THEN
       1 +
@@ -28885,18 +29257,26 @@ variable NP-SEEN-N
       P>REST R-RES
    REPEAT drop ;
 
+\ Appends the quantifiers of the rows minted at or past FLOOR: a quotation
+\ literal's own sit above the definition's, which it shares.
+: NP-COLLECT-ROWS ( n n n n bool n -- )
+   {: din:n dout:n rin:n rout:n hasr:bool floor:n :}
+   floor NP-FLOOR !  TWALK-RESET
+   din NP-COLLECT-ROW  dout NP-COLLECT-ROW
+   hasr IF rin NP-COLLECT-ROW  rout NP-COLLECT-ROW THEN
+   0 NP-FLOOR ! ;
+
 : NP-COLLECT ( -- )
-   0 NP-ORIG-N !  TWALK-RESET
-   SGIN @ NP-COLLECT-ROW
-   SGOUT @ NP-COLLECT-ROW
-   SGHASR @ IF SGRIN @ NP-COLLECT-ROW  SGROUT @ NP-COLLECT-ROW THEN ;
+   0 NP-ORIG-N !  SGIN @ SGOUT @ SGRIN @ SGROUT @ SGHASR @ 0 NP-COLLECT-ROWS ;
 
 variable SD-PASS
 variable SD-MOVES   \ a checked `:` signature's rows: its body proves MOVED
+variable SD-FLOOR   0 SD-FLOOR !   \ the least id derived: a quotation literal's own letters
 
 \ At is 0 for a stack position, 1 for a stored one, 2 for any other.
 : SD-VAR ( n n -- ) {: id:n at:n :}
    id NP-LETTER 63 = IF EXIT THEN
+   id SD-FLOOR @ < IF EXIT THEN
    SD-PASS @ 0= IF
       at 1 = id TVK@ TVK-ANY = and IF id TVK-STORED! THEN
       SD-MOVES @ IF
@@ -28979,277 +29359,6 @@ variable SD-MOVES   \ a checked `:` signature's rows: its body proves MOVED
    ELSE NULL-PTR 0 >str ns din dout 0 0 RES-FALSE CHECKER-ROWS-PUBLISH THEN
    CHECKER-REC-SYM @ CK-CLOSE!
    CHECKER-REC-SYM @ USIG-NEWEST-VISIBLE ;
-
-: NP-FAM ( n -- n )   \ resolved family id of a T-PARAM term, else -1
-   T-RES dup TAG T-PARAM = IF PARAM>FAM ELSE drop -1 THEN ;
-
-: NP-FAIL-SPEC ( n n -- )   \ quantifier id specialized to a concrete term (first-wins)
-   {: oid:n rt:n :}
-   NPBAD @ IF EXIT THEN
-   -1 NPBAD !  0 NPBAD-KIND !
-   oid NP-LETTER NPBAD-Q1 !  0 NPBAD-Q2 !  rt NPBAD-TERM ! ;
-
-\ Kind 3 is the raw-storage restriction, kind 4 the DATA region and kind 5 the
-\ null.
-: NP-KIND-CODE ( n -- n )
-   dup TVK-DBASE = IF drop 4 EXIT THEN
-   TVK-NULL = IF 5 ELSE 3 THEN ;
-: NP-FAIL-KIND ( n n -- ) {: oid:n rt:n :}
-   NPBAD @ IF EXIT THEN
-   -1 NPBAD !
-   rt PAY TVK@ NP-KIND-CODE NPBAD-KIND !
-   oid NP-LETTER NPBAD-Q1 !  0 NPBAD-Q2 !  rt NPBAD-TERM ! ;
-
-: NP-FAIL-ALIAS ( n n -- )   \ two declared quantifiers unified (first-wins)
-   {: oid:n other:n :}
-   NPBAD @ IF EXIT THEN
-   -1 NPBAD !  1 NPBAD-KIND !
-   oid NP-LETTER NPBAD-Q1 !  other NP-LETTER NPBAD-Q2 !  0 NPBAD-TERM ! ;
-
-: NP-SEEN-FIND ( n -- n )   \ index of a recorded root, else -1
-   {: root:n :}
-   0 BEGIN dup NP-SEEN-N @ < WHILE
-      dup cells NP-ROOT + @ root = IF EXIT THEN
-      1 +
-   REPEAT drop -1 ;
-
-: NP-SEEN-ADD ( n n -- )
-   {: root:n oid:n :}
-   NP-SEEN-N @ NP-CAP < IF
-      root NP-SEEN-N @ cells NP-ROOT + !
-      oid  NP-SEEN-N @ cells NP-ROOT-OID + !
-      NP-SEEN-N @ 1 + NP-SEEN-N !
-   THEN ;
-
-create NP-INVARS NP-CAP cells allot   variable NP-INVARS-N   \ declared input var ids (dedup)
-create NP-OUTVARS NP-CAP cells allot  variable NP-OUTVARS-N  \ declared output var ids (dedup)
-variable NP-VARSET   \ which set NP-INVARS-WALK fills: 0 = inputs, 1 = outputs
-
-: NP-INVARS+ ( n -- ) {: id:n :}
-   0 BEGIN dup NP-INVARS-N @ < WHILE
-      dup cells NP-INVARS + @ id = IF drop EXIT THEN  1 +
-   REPEAT drop
-   NP-INVARS-N @ NP-CAP < IF
-      id NP-INVARS-N @ cells NP-INVARS + !  NP-INVARS-N @ 1 + NP-INVARS-N !
-   THEN ;
-: NP-INVARS-HAS? ( n -- bool ) {: id:n :}
-   0 BEGIN dup NP-INVARS-N @ < WHILE
-      dup cells NP-INVARS + @ id = IF drop RES-TRUE EXIT THEN  1 +
-   REPEAT drop RES-FALSE ;
-: NP-OUTVARS+ ( n -- ) {: id:n :}
-   0 BEGIN dup NP-OUTVARS-N @ < WHILE
-      dup cells NP-OUTVARS + @ id = IF drop EXIT THEN  1 +
-   REPEAT drop
-   NP-OUTVARS-N @ NP-CAP < IF
-      id NP-OUTVARS-N @ cells NP-OUTVARS + !  NP-OUTVARS-N @ 1 + NP-OUTVARS-N !
-   THEN ;
-: NP-OUTVARS-HAS? ( n -- bool ) {: id:n :}
-   0 BEGIN dup NP-OUTVARS-N @ < WHILE
-      dup cells NP-OUTVARS + @ id = IF drop RES-TRUE EXIT THEN  1 +
-   REPEAT drop RES-FALSE ;
-: NP-VARS+ ( n -- )
-   NP-VARSET @ IF NP-OUTVARS+ ELSE NP-INVARS+ THEN ;
-
-\ THE NULL that reached a declared quantifier through an INPUT is not a
-\ restriction the signature has to spell. TVK-DBASE is never excused, whatever
-\ position it arrived through: an input-only quantifier is still one the
-\ caller instantiates. The null has no such reach: it is one fixed address,
-\ and the only value read through it is the trap.
-: NP-KIND-EXCUSED? ( n n -- bool ) {: oid:n newk:n :}
-   newk TVK-NULL <> IF RES-FALSE EXIT THEN
-   oid NP-OUTVARS-HAS? IF RES-FALSE EXIT THEN
-   oid NP-INVARS-HAS? ;
-
-\ TVK-OFF is provenance, not a restriction: `( ^a -- ^a ) 8 +` keeps `a`
-\ generic, and the mark only decides what a NULL meeting it becomes, so a
-\ quantifier that comes back marked is still preserved. A call binds it to a
-\ plain cell type only: LAYOUT-BLOCK? rejects a layout type.
-: NP-KIND-SEEN ( n -- n )
-   dup TVK-OFF = over ANY-KIND? or IF drop TVK-ANY THEN MOVED>CELL ;
-: NP-CHECK-ONE ( n n -- )   \ preserve the declared quantifier and its kind
-   {: oid:n k0:n :}
-   k0 ANY-KIND? IF TVK-ANY ELSE k0 MOVED>CELL THEN {: kind:n :}
-   oid MK-VAR T-RES {: rt:n :}
-   rt ISVAR 0= IF
-      oid rt NP-FAIL-SPEC
-      EXIT
-   THEN
-   rt PAY TVK@ NP-KIND-SEEN kind <> IF
-      rt PAY TVK@ TVK-CELL = kind TVK-ANY = and 0= IF
-         oid rt PAY TVK@ NP-KIND-EXCUSED? 0= IF oid rt NP-FAIL-KIND EXIT THEN
-      THEN
-   THEN
-   rt PAY NP-SEEN-FIND dup 0 < IF
-      drop rt PAY oid NP-SEEN-ADD
-   ELSE
-      oid swap cells NP-ROOT-OID + @ NP-FAIL-ALIAS
-   THEN ;
-
-\ --- checked-mint output-provenance seal. A checked `:` definition may not
-\ introduce, as an argument of a register-phantom CELL family in an OUTPUT, a
-\ declared type variable unbound in its inputs: producing a cell of
-\ input-unrelated type is a MINT, sound only behind an audited TRUSTED:
-\ boundary. Raw declared identity (PAY, no T-RES): a body's speculative bind
-\ does not hide a var whose declared occurrences are all outputs.
-SCRATCH{
-variable NP-CELL-TERM
-}SCRATCH
-variable NP-OUT-I
-
-
-: NP-INVARS-WALK ( n -- ) {: t:n :}
-   t R-RES dup TAG S-PUSH = IF
-      BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
-         P>REST R-RES
-      REPEAT drop EXIT
-   THEN drop
-   t ISVAR IF t PAY NP-VARS+ EXIT THEN
-   t TAG T-PTR = IF t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   t TAG T-FORALL = IF t F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   t TAG T-QUOT = IF
-      t Q>DIN  TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      t Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      t Q>RIN  TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      t Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   t TAG T-PARAM = IF
-      \ Every write of NP-VARSET is followed by a TWALK-RESET before this walk.
-      t 4 TWALK-PASSED? IF EXIT THEN
-      0 BEGIN dup t PARAM>ARGC < WHILE            \ data-stack index (RECURSE-safe)
-         t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
-         1 +
-      REPEAT drop
-      t 4 TWALK-PASS EXIT
-   THEN ;
-
-: NP-CELLFAM? ( n -- bool )
-   {: t:n :}   \ NOT a layout product/sum and NOT a checker-owned hidden physical field:
-   t TAG T-PARAM = 0= IF RES-FALSE EXIT THEN            \ those carry their own construct/field discipline
-   t PARAM>HID 0 > IF RES-FALSE EXIT THEN               \ hidden physical field (expanded layout bundle)
-   t PARAM>FAM dup 0 < IF drop RES-FALSE EXIT THEN
-   dup TFAM-LAYOUT?* IF drop RES-FALSE EXIT THEN
-   TFAM-CELL?* ;
-
-: NP-FAIL-FREEMINT ( n n -- )
-   {: vid:n ct:n :}
-   NPBAD @ IF EXIT THEN
-   -1 NPBAD !  2 NPBAD-KIND !
-   vid NP-LETTER NPBAD-Q1 !  0 NPBAD-Q2 !  ct NPBAD-TERM ! ;
-
-: NP-FREE-SCAN ( n -- ) {: t:n :}
-   t ISVAR IF
-      \ only a USER-DECLARED quantifier (a..z, NP-LETTER != '?') can forge a mint;
-      \ internal/fresh vars from family machinery are checker-owned, never user-writable.
-      t PAY NP-LETTER 63 <>  t PAY NP-INVARS-HAS? 0=  and
-      IF t PAY NP-CELL-TERM @ NP-FAIL-FREEMINT THEN EXIT
-   THEN
-   t TAG T-PTR = IF t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   t TAG T-PARAM = IF
-      0 BEGIN dup t PARAM>ARGC < WHILE            \ data-stack index (RECURSE-safe)
-         t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
-         NPBAD @ IF drop EXIT THEN
-         1 +
-      REPEAT drop EXIT
-   THEN ;                                         \ T-CON/T-ATOM/T-QUOT: no minted var
-
-: NP-OUT-TERM ( n -- )
-   {: t:n :}
-   t NP-CELLFAM? 0= IF EXIT THEN
-   t NP-CELL-TERM !
-   0 NP-OUT-I !
-   BEGIN NP-OUT-I @ t PARAM>ARGC < WHILE
-      t NP-OUT-I @ PARAM>ARG NP-FREE-SCAN
-      NPBAD @ IF EXIT THEN
-      NP-OUT-I @ 1 + NP-OUT-I !
-   REPEAT ;
-
-: NP-OUT-ROW ( n -- )
-   R-RES BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE NP-OUT-TERM
-      NPBAD @ IF drop EXIT THEN
-      P>REST R-RES
-   REPEAT drop ;
-
-\ A VALUE-RECORD input can existentially hold a polymorphic cell field, so a
-\ checker-native field accessor surfaces cell vars unbound at the sig surface:
-\ a checker-governed introduction, not a register mint. A wrapper mixing a
-\ record input with a register mint is not sealed.
-: NP-ROW-HAS-FIELD? ( n -- bool )
-   R-RES BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE FIELD-PARAM? IF drop RES-TRUE EXIT THEN
-      P>REST R-RES
-   REPEAT drop RES-FALSE ;
-
-: NP-MINT-CHECK ( -- )
-   NPBAD @ IF EXIT THEN
-   SGIN @ NP-ROW-HAS-FIELD? IF EXIT THEN
-   SGHASR @ IF SGRIN @ NP-ROW-HAS-FIELD? IF EXIT THEN THEN
-   0 NP-INVARS-N !  0 NP-VARSET !  TWALK-RESET
-   SGIN @ NP-INVARS-WALK
-   SGHASR @ IF SGRIN @ NP-INVARS-WALK THEN
-   TWALK-RESET
-   SGOUT @ NP-OUT-ROW
-   NPBAD @ 0=  SGHASR @  and IF SGROUT @ NP-OUT-ROW THEN ;
-
-\ The declared rows are quantifiers too: each named row and the implicit base
-\ row stays a distinct unbound row after the body. A zero letter names that
-\ base row.
-: NP-FAIL-ROW ( n n n -- ) {: kind:n q1:n q2:n :}
-   NPBAD @ IF EXIT THEN
-   -1 NPBAD !  kind NPBAD-KIND !
-   q1 NPBAD-Q1 !  q2 NPBAD-Q2 !  0 NPBAD-TERM ! ;
-
-: NP-ROW-RAW ( n -- n ) cells SG-ROWS + @ ;
-\ A declared row bound to a stale tail aliases the row the tail wraps.
-: NP-ROW-ROOT ( n -- n ) NP-ROW-RAW R-UNSTALE ;
-: NP-ROW-LET ( n -- n ) cells SG-ROWS-LET + @ ;
-
-: NP-ALIAS-KIND ( n n -- n )
-   R-RES STALE-ROW?  swap R-RES STALE-ROW?  or IF 8 EXIT THEN 6 ;
-
-: NP-ROW-ONE ( n -- ) {: idx:n :}
-   idx NP-ROW-ROOT {: root:n :}
-   root TAG S-PUSH = IF 7 idx NP-ROW-LET 0 NP-FAIL-ROW EXIT THEN
-   root SGDBASE @ R-UNSTALE = IF
-      idx NP-ROW-RAW SGDBASE @ NP-ALIAS-KIND
-      idx NP-ROW-LET 0 NP-FAIL-ROW EXIT
-   THEN
-   idx 0 ?do
-      i NP-ROW-ROOT root = IF
-         i NP-ROW-RAW idx NP-ROW-RAW NP-ALIAS-KIND
-         i NP-ROW-LET idx NP-ROW-LET NP-FAIL-ROW unloop EXIT
-      THEN
-   loop ;
-
-: NP-ROWS-CHECK ( -- )
-   SG-ROWS-N @ 0 ?do
-      i NP-ROW-ONE
-      NPBAD @ IF unloop EXIT THEN
-   loop
-   SG-ROWS-N @ IF
-      SGDBASE @ R-UNSTALE TAG S-PUSH = IF 7 0 0 NP-FAIL-ROW THEN
-   THEN ;
-
-: NP-CHECK ( -- )   \ check the quantifiers captured before the body ran
-   0 NP-SEEN-N !
-   0 NP-INVARS-N !  0 NP-OUTVARS-N !
-   0 NP-VARSET !  TWALK-RESET
-   SGIN @ NP-INVARS-WALK
-   SGHASR @ IF SGRIN @ NP-INVARS-WALK THEN
-   1 NP-VARSET !  TWALK-RESET
-   SGOUT @ NP-INVARS-WALK
-   SGHASR @ IF SGROUT @ NP-INVARS-WALK THEN
-   0 NP-VARSET !
-   0 BEGIN dup NP-ORIG-N @ < WHILE
-      dup cells NP-ORIG + @
-      over cells NP-ORIG-KIND + @ NP-CHECK-ONE
-      NPBAD @ IF drop EXIT THEN
-      1 +
-   REPEAT drop
-   NP-ROWS-CHECK
-   NP-MINT-CHECK
-   NPBAD @ 0=  OK @ and  IF RECUR-CHECK THEN ;
 
 \ ---- the source-tape observer ---------------------------------------------------
 \ CHECK-SCAN is the reader that turns a checked definition into tokens, so it
@@ -29427,7 +29536,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    0 MDIAG-LITV !  0 MDIAG-LITT !  0 MDIAG-LOCAL !  0 MDIAG-ZIN !  0 MDIAG-CELL !  0 MDIAG-CELL-VAR !
    0 UNFIT !
    FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 SCOPE-HIT !  0 XT-DECL !
-   0 FAILSET !  0 DEXP !  0 DEND !  0 DACT !  0 DPRE !  UNPIN  0 RSBAD !  0 RSR-EXP !  0 DF-ACT !  0 DF-EXP !  -1 DVAR !  -1 CVLIVE !  -1 DPOS !  0 FAILTU !  0 SGSEEN !  0 SGDECL-BAD !  0 SGHASR !
+   0 FAILSET !  0 DEXP !  0 DEND !  0 DACT !  0 DPRE !  0 DQIN !  UNPIN  0 RSBAD !  0 RSR-EXP !  0 DF-ACT !  0 DF-EXP !  -1 DVAR !  -1 CVLIVE !  -1 DPOS !  0 FAILTU !  0 SGSEEN !  0 SGDECL-BAD !  0 SGHASR !
    0 SGIN !  0 SGOUT !  0 SGRIN !  0 SGROUT !  0 SGDBASE !
    0 SGWIN !  0 SGWOUT !  0 SGWRIN !  0 SGWROUT !
    RBROW @ SGRBASE !   \ a definition with no signature reads only what it pushed too
@@ -29582,12 +29691,19 @@ EXPORT CHECKER-TAPE:ARMED
    THEN
    TSTART @ TADDR  CUR-AT @ TSTART @ - 0 max >str  CHECKER-OWNER-ABI:VISIBLE-BODY CUR-FIRE ;
 
+\ Whether a '( ... )' opening now is a quotation literal's declared effect: no
+\ token stepped since its `[:`. Every body's text, a clause's too, holds that one.
+: QUOT-DECL-AT? ( -- bool )
+   #CFC @ 0= IF RES-FALSE EXIT THEN
+   CF-TOP CF.KND @ 6 =  CF-TOP CF.QTK @ TOKIX @ =  and ;
+
 \ The '( ... )' that opens at TI: where, and whether it is the signature.
 variable CUR-OPEN   variable CUR-PSIG
 
 : CUR-PAREN-AT ( -- )
    TI @ CUR-OPEN !
-   VSIG @ 0 <>  SGSEEN @ 0 = and  TOKIX @ 2 < and IF -1 ELSE 0 THEN CUR-PSIG ! ;
+   VSIG @ 0 <>  SGSEEN @ 0 = and  TOKIX @ 2 < and {: head:bool :}
+   head QUOT-DECL-AT? or IF -1 ELSE 0 THEN CUR-PSIG ! ;
 
 \ A cursor inside the signature or a comment offers nothing; one in the gap
 \ before a comment is a token's place.

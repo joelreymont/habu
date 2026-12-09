@@ -2619,6 +2619,20 @@ DYNAMIC-BUFFER STRING-TEXT u8
    then
    op ITEM-OP-REJECT ;
 
+\ Whether the last token stepped was a body's `[:`: a `( … )` straight after it
+\ is the literal's declared effect and joins the capture.
+variable QUOT-HEAD   false QUOT-HEAD !
+
+\ Appends the comment just read to the capture as `( `, the inside and ` )` when
+\ HEAD says it follows `[:`; no other comment in a body is captured.
+: QUOT-HEAD-CAPTURE ( bool -- ) {: head:bool :}
+   head 0= if exit then
+   TOKEN$ COMMENT-END CLOSE-COMMENT <> if exit then
+   TKA-CELL ADDR@ CURSOR @ {: s:^ end:^ :}
+   s 1 >str DEF-CAPTURE
+   s 1 + end s - 2 - >str DEF-CAPTURE
+   end 1 - 1 >str DEF-CAPTURE ;
+
 : COMPILING? ( -- bool )
    PEND-CELL CELL@ 0= if false exit then
    NCOMP-DISPATCH:COMP-LATCH-CELL CELL@ 0= if DEF-NO-COMPILER then
@@ -2640,6 +2654,7 @@ DYNAMIC-BUFFER STRING-TEXT u8
    then
    BODY-POLICY
    TOKEN$ DEF-CAPTURE
+   s" [:" TOKEN-IS? QUOT-HEAD !
    s" {:" TOKEN-IS? if BODY-LOCAL-GROUP DEF-PREFIX-BIND true exit then
    BODY-BLOCK-STEP
    DEF-IMMEDIATE? if true exit then
@@ -3236,9 +3251,10 @@ EXPORT SOURCE-ROOT:TEXT-UNWOUND
    true ;
 
 : STEP ( -- )
+   QUOT-HEAD @ {: head:bool :}  false QUOT-HEAD !
    \ A parser word owns its next token, even when it spells a comment opener.
    RAWNEXT-CELL CELL@ 0<> if COMPILING? drop exit then
-   COMMENT? if exit then
+   COMMENT? if head QUOT-HEAD-CAPTURE exit then
    POLICY-PRE {: found:bool :}
    COMPILING? if exit then
    LITERAL? if exit then

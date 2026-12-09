@@ -827,6 +827,33 @@ private
    THEN
    RES-FALSE ;
 
+\ Installs the '( ... )' in TSTART..TI, the first thing after a `[:`, as that
+\ literal's declared effect; true when a type it names is unresolved.
+: QUOT-SIG? ( -- bool )
+   QUOT-DECL-AT? 0= IF RES-FALSE EXIT THEN
+   CF-TOP {: rec:^ :}
+   -1 rec CF.QTK !
+   TSTART @ TADDR  TI @ TSTART @ -  >str QSIG-PARSE {: base:n :} 2drop {: din:n dout:n :}
+   SGBAD-FAIL!
+   SIG-UNRES @ SGBAD @ 0= and IF
+      SIG-UNRES-A @ TBASE@ - FAILB !
+      FAILB @ SIG-UNRES-U @ + FAILE !
+      RES-TRUE EXIT
+   THEN
+   SGBAD @ IF RES-FALSE EXIT THEN
+   BROW @ PAY {: floor:n :}
+   BROW @ din UNIFY drop
+   NP-ORIG-N @ rec CF.QNP !  SG-ROWS-N @ rec CF.QSR !
+   floor SG-ROWS-ADD
+   floor SD-FLOOR !
+   din dout 0 0 RES-FALSE RES-TRUE STORED-DERIVE-ROWS
+   0 SD-FLOOR !
+   din dout 0 0 RES-FALSE floor NP-COLLECT-ROWS
+   din DCUR !  WIN-SEED
+   SGDBASE @ rec CF.QSB !  base SGDBASE !
+   dout rec CF.QDO !  TSTART @ rec CF.QDS !  TI @ TSTART @ - rec CF.QDU !
+   RES-FALSE ;
+
 \ What a walk does around the step of the token at TSTART..TI: the tape's
 \ fields and the cursor before it, answering TOK0, then the summary and the
 \ report after, answering whether the walk ends. A walk with no tape still
@@ -1087,6 +1114,7 @@ EXPORT CHECKER-TAPE:SCAN-TOKEN
            BEGIN TI @ TBLEN @ <  TI @ 41 TBYTE=? 0=  and WHILE TI @ 1 + TI ! REPEAT
            TI @ TBLEN @ >= IF 0 PARSE-COMPLETE ! THEN
            PAREN-SIG? IF EXIT THEN
+           QUOT-SIG? IF EXIT THEN
            TI @ TBLEN @ < IF TI @ 1 + TI ! THEN
            CUR-PAREN
          ELSE TI @ TBYTE@ 92 =  TI @ 1 + TBLANK?  and IF   \ '\' then a blank -> comment to the line's end
@@ -1150,7 +1178,7 @@ EXPORT CHECKER-TAPE:SCAN-TOKEN
       CHECK-RET-SIG? IF SGROUT @ RSUNI-COERCE THEN
       CHECK-SIG? OK @ and IF NP-CHECK THEN
       OK @ 0 <>  NPBAD @ 0=  and ;] RES-FALSE TRIAL?
-   0 NPBAD !  0 NPBAD-KIND !  0 NPBAD-Q1 !  0 NPBAD-Q2 !  0 NPBAD-TERM ! ;
+   NPBAD-CLEAR ;
 
 \ The step at closer CA CU of a body on PATH-MAY: one whose rows fit is checked
 \ as returning; one whose rows do not, as a dead body is, and is left to the run.

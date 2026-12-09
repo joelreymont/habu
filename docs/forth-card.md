@@ -166,7 +166,7 @@ and a field typed with `q` takes only pointers made there.
   locals, calls of words that only move theirs), also takes a one-cell enum,
   sum or structure; passing it, or a pointer to it, to a primitive, a `defer`
   or `RECURSE` makes it one plain cell, and a wider or possibly linear value
-  is rejected at the call. An unsigned definition's or a quotation literal's
+  is rejected at the call. An unsigned definition's or an undeclared quotation literal's
   input is moved whole by the stack words that take it once the body, or
   the word the literal is passed to, names its type: `[: dup USE ;]` moves
   a `str` when `USE` takes one, and `@` and `!` through a pointer it holds,
@@ -213,6 +213,8 @@ and a field typed with `q` takes only pointers made there.
   a parameter, a `TYPED-VARIABLE` or `TYPED-BUFFER` element, a `STRUCTURE`
   or `ENUM` `FIELD` value and a `NEWTYPE` base. A derived field accessor returns `^[ in -- out ]`.
   `: A ( n [ n -- n ] -- n ) execute ;` certifies and `2 [: 1 + ;] A` runs. A
+  `( … )` right after `[:` declares the literal's effect, checked as a `:`
+  signature is: `7 [: ( n n -- n ) drop ;] execute`. A
   quotation may read the locals of the word it is written in while that word
   runs: `{: v :} [: v RENDER ;] [: v CLOSE ;] finally`. It may not outlive
   them (`E-LOCAL-ESCAPE`) and binds no group of its own.
