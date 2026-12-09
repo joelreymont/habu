@@ -2043,6 +2043,57 @@ SDBU-COPY  1 SDBU-BUF SDBU:F byte-view c@ $FF T=
 s" SDBR1 ( ^bool -- bool ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=
 : SDB-GET ( ^a -- a ) @ ;
 s" SDBR2 ( ^bool -- bool ) SDB-GET" CHECK-QUIET-CANDIDATE! 0 T=
+\ An undeclared cell's address never reaches a pointer to bool, char, u16 or
+\ u32, whichever pair binds first, since its `@` and `!` move the whole cell;
+\ the value they move is a fenced variable of its own.
+variable SDB-RAW
+create SDB-RAWB 16 allot
+TYPED-VARIABLE SDB-TB bool
+STRUCTURE sdbp16 DERIVE addr FIELD a u16 FIELD b u16 ;STRUCTURE
+1 TYPED-BUFFER SDB-P16 sdbp16
+: SDB-SET-FALSE ( ^bool -- ) false swap ! ;
+: SDB-SET16 ( ^u16 -- ) 5 swap ! ;
+: SDB-SET32 ( ^u32 -- ) drop ;
+: SDB-SETC ( ^char -- ) drop ;
+: SDB-SET8 ( ^u8 -- ) 65 swap c! ;
+: SDB-TWO ( ^a ^a -- ) 2drop ;
+: SDB-PUT ( a ^a -- ) ! ;
+: SDB-PUT2 ( ^a a -- ) swap ! ;
+: SDB-ID2 ( ^a a -- ^a a ) ;
+: SDB-K ( width<a> a -- ) 2drop ;
+: SDB-MKE ( width<a> a -- ) swap [: ! ;] MEM:WITH-RECORD ;
+: SDB-SETUP SDB-RAW true over ! ;
+\ The cell's address at a narrow pointer: directly, through a generic word in
+\ either order, and out of an inferred effect.
+s" SDBR3 ( -- ) SDB-RAW SDB-SET-FALSE" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR4 ( -- ) SDB-RAW SDB-SET16" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR5 ( -- ) SDB-RAW SDB-SET32" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR6 ( -- ) SDB-RAW SDB-SETC" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR7 ( -- ) SDB-RAW SDB-TB SDB-TWO" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR8 ( -- ) SDB-TB SDB-RAW SDB-TWO" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR9 ( -- ) SDB-SETUP SDB-SET-FALSE" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR10 ( -- ) SDB-RAW true over ! SDB-SET-FALSE" CHECK-QUIET-CANDIDATE! 0 T=
+\ A generic word whose variable is both the cell and a bool value.
+s" SDBA3 ( -- ) true SDB-RAW SDB-PUT" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBA4 ( -- ) SDB-RAW true SDB-PUT2" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBA5 ( -- ) SDB-RAW true SDB-ID2 swap !" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR11 ( -- n ) SDB-RAW SDB-GET if 1 else 2 then" CHECK-QUIET-CANDIDATE! 0 T=
+\ The call restarts, and its replayed rebind is judged again.
+s" SDBR16 ( bool -- ) here swap SDB-ID2 2drop" CHECK-QUIET-CANDIDATE! 0 T=
+\ A byte use of a pointee a whole-cell move reached.
+s" SDBR12 ( -- ) SDB-RAWB dup @ drop SDB-SET8" CHECK-QUIET-CANDIDATE! 0 T=
+\ A marked variable bound narrow after it met a fetched value, either order.
+s" SDBR13 ( -- ) 0 SDB-P16 SDBP16:A SDB-RAW @ SDB-PUT2" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR14 ( -- ) [type] bool SDB-RAW @ SDB-MKE" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR15 ( -- ) SDB-RAW @ [type] bool swap SDB-MKE" CHECK-QUIET-CANDIDATE! 0 T=
+\ Whole-cell moves, a byte use and a fetched value met by a bool.
+s" SDBA1 ( -- n ) true SDB-RAW !  SDB-RAW @ if 1 else 2 then" CHECK-QUIET-CANDIDATE! -1 T=
+s" SDBA2 ( -- ) SDB-RAWB SDB-SET8" CHECK-QUIET-CANDIDATE! -1 T=
+s" SDBA6 ( -- ) [type] bool SDB-RAW @ SDB-K" CHECK-QUIET-CANDIDATE! -1 T=
+s" SDBA7 ( -- ) SDB-RAW @ [type] bool swap SDB-K" CHECK-QUIET-CANDIDATE! -1 T=
+: SDB-TWICE ( -- n )
+   5 SDB-RAW !  SDB-RAW @ SDB-RAW !  true SDB-RAW !  SDB-RAW @ if 0 else 1 then ;
+SDB-TWICE 0 T=
 
 \ MAKE takes one item per FIELD and one per buffer cell, and its effect holds
 \ EFFECT-DEPTH-MAX at most: the clause that passes it is rejected.

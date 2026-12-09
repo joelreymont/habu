@@ -2587,7 +2587,8 @@ package CHECK
 : DOES-RAW-SEAL ( -- )
    NP-ORIG-N @ 0 ?do
       i cells NP-ORIG + @ MK-VAR T-RES PAY TVK-RAW TVK-RAISE-TO
-   loop ;
+   loop
+   SGWIN @ RAW-CELL-ROW  SGWOUT @ RAW-CELL-ROW ;
 
 \ The clause's declared rows as its walk left them, recorded under symbol 0,
 \ which keeps the record out of every lookup.

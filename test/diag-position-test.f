@@ -2085,6 +2085,27 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" `t` in `S`'s effect is stored as one cell, because the word moves it through memory or places a member by its width; `u16` takes 2 bytes"
    NARROW-REJECTED ;
 
+\ An undeclared cell's address at a narrow pointer is rejected at the word it
+\ reaches, with the declaration or the `byte-view` that fixes it.
+: TEST-NARROW-RAW ( -- )
+   s" variable F : SET16 ( ^u16 -- ) 5 swap ! ; : C ( -- ) F SET16 ;"
+   s" `SET16` takes a pointer to a type narrower than the undeclared cell, whose `@` and `!` move the whole cell; `u16` takes 2 bytes"
+   NARROW-REJECTED
+   0 s" SET16" 4 56 121 126 AT
+   0 s" help" s" declare the cell with its type, as `TYPED-VARIABLE NAME u16`" FIELD=
+   s" create B 8 allot : S8 ( ^u8 -- ) 65 swap c! ; : C ( -- ) B dup @ drop S8 ;"
+   s" `S8` takes a pointer to a type narrower than the undeclared cell, whose `@` and `!` move the whole cell; `u8` takes 1 byte"
+   NARROW-REJECTED
+   0 s" S8" 4 71 136 138 AT
+   0 s" help" s" convert the cell's address with `byte-view` before its byte use, as `NAME byte-view c@`" FIELD= ;
+
+\ A quotation literal's declared effect binds its pointee before `execute`
+\ meets the cell.
+: TEST-NARROW-RAW-QUOT ( -- )
+   s" variable F : C ( -- ) F [: ( ^u16 -- ) 5 swap ! ;] execute ;"
+   s" `execute` takes a pointer to a type narrower than the undeclared cell, whose `@` and `!` move the whole cell; `u16` takes 2 bytes"
+   NARROW-REJECTED ;
+
 : TEST-NARROW-LITERAL ( -- )
    s" : R ( ^u8 [ ^u8 -- u8 ] -- u8 ) execute ; : B ( ^u8 -- u8 ) [: @ ;] R ;"
    s" `a` is stored as one cell, because the word moves it through memory or places a member by its width; `u8` takes 1 byte"
@@ -2194,6 +2215,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 
 : TEST-NARROW-POINTEE ( -- )
    TEST-NARROW-CALL
+   TEST-NARROW-RAW
+   TEST-NARROW-RAW-QUOT
    TEST-NARROW-LITERAL
    TEST-NARROW-ACCEPTED
    TEST-NARROW-ATOMIC
@@ -2230,9 +2253,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 \ A `( … )` straight after `[:` binds the literal's body at `;]` and its caller,
 \ shares the enclosing letters and ends its own at `;]`; any other stays a comment.
 : TEST-QUOT-DECL ( -- )
-   s" a declared literal's raw cell store, as the named word's" T-LABEL
-   s" variable F : C F [: ( ^u16 -- ) 5 swap ! ;] execute ;" s" qdecl-raw.f" LINE-FIXTURE
-   CERTIFIED
    s" a declared literal that ends short of its outputs" T-LABEL
    s" : C 7 [: ( ^u16 ^u16 -- n n n ) drop ;] execute ;" s" qdecl-end.f" LINE-FIXTURE
    s" E-MISMATCH" s" ;]" 1 38 37 39 REJECTED-MODES

@@ -1664,8 +1664,15 @@ it rejects a pointer in either direction (`E-RAW-CELL-PTR`,
 `declare_pointer_cell`), a nominal family or layout value, and an execution
 token (below). `variable V : PEEK ( n -- n ) V ! V @ @ ;` is rejected at the
 fetch, `V ! V @ !` at the store, and so is `: G ( ^a -- ) V ! ;`. `create BUF
-256 allot BUF 4 type` certifies: the pointee binds `u8`. A `constant` takes what
+256 allot BUF 4 >str type` certifies: the pointee binds `u8`. A `constant` takes what
 a RAW cell admits, so `here constant P` is rejected at `constant`.
+
+An undeclared cell's address is never a pointer to `bool`, `char`, `u16` or
+`u32`, whichever word it reaches and in whichever order the types meet: `@` and
+`!` move the whole cell. `variable F : C ( -- ) F SET-FALSE ;` with `SET-FALSE
+( ^bool -- )` is rejected, while `true F !` and `F @ if` certify. Its bytes go
+through `byte-view` once a whole-cell move has reached the address; a cell of a
+narrow type is declared (`TYPED-VARIABLE F bool`).
 
 `ptr-field`'s row `( ^a n -- ^^b )` cannot carry the rejection, so its
 base is checked first: a base whose pointee is still RAW is rejected at the
