@@ -110,7 +110,6 @@ EXPORT CHECK:PACKAGE-NAME$
 EXPORT CHECK:SYM-SPELLING$
 EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:SYM.VIS
-EXPORT FD:ERRNO-FAIL
 EXPORT REJECTION:HOLDER
 EXPORT REJECTION:FRAME-FILE$
 
@@ -384,10 +383,11 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 
 \ ---- the check's start and ends ------------------------------------------------
 : START ( -- )
-   OS-FILE:CLOSE-INHERITED
+   \ Each failure's cause is in the task's errno cell, where its call left it.
+   OS-FILE:CLOSE-INHERITED 0 < if E-FS-IO throw then
    FD:STDERR FD:DUPLICATE FD>N KEPT-ERR !
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
-   n 0 < if E-FS-OPEN ERRNO-FAIL then
+   n 0 < if E-FS-OPEN throw then
    n >FD FD:FD-CLOEXEC!  n NULL-ERR !
    MULTI-ERR-BEGIN  -1 TOP-ASKED !  EXACT READ GO ;
 

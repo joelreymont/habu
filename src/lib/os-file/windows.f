@@ -1077,34 +1077,43 @@ $C0000004 constant LENGTH-MISMATCH      \ STATUS_INFO_LENGTH_MISMATCH
 \ The ULONG NtQueryInformationProcess answers the snapshot's length in.
 4 SCRATCH-BUFFER: SNAPSHOT-LEN
 
+\ Whether one of descriptors 0-2 names handle n, which a parent may pass as
+\ both stdout and stderr.
 : STD-HELD? ( n -- bool ) {: h :}
    3 0 do i HANDLE-OF h = if true unloop exit then loop
    false ;
 
-\ Closes each inheritable handle in the snapshot that 0-2 do not name.
-: CLOSE-INHERITABLE ( ^u8 -- ) {: snap:^ :}
-   snap LE:U64@ 0 ?do
+\ Closes each inheritable handle in the snapshot that 0-2 do not name, the
+\ rest too after a failure: 0, or -1 with the first failure's cause in the
+\ task's errno cell.
+: CLOSE-INHERITABLE ( ^u8 -- n ) {: snap:^ :}
+   0 0  snap LE:U64@ 0 ?do
       snap SNAPSHOT-HEAD + i ENTRY-BYTES * + {: e:^ :}
       e LE:U64@ {: h :}
-      e ENTRY-ATTRS + LE:U32@ OBJ-INHERIT and 0<>  h STD-HELD? 0=  and
-      if h CLOSE-HANDLE drop then
-   loop ;
+      e ENTRY-ATTRS + LE:U32@ OBJ-INHERIT and 0<>  h STD-HELD? 0=  and if
+         h CLOSE-HANDLE 0= if dup 0= if 2drop FAILED then then
+      then
+   loop ROW ;
 
-\ Closes the inheritable handles of a snapshot that fits len bytes: 0, or the
-\ length to try when it does not fit.
+\ Closes the inheritable handles of a snapshot that fits len bytes: 0, the
+\ length to try when it does not fit, or -1 with the cause in the task's errno
+\ cell.
 : SNAPSHOT-CLOSE ( n ^u8 NUM:alloc-byte-len -- n ) drop {: len buf:^ :}
    SELF-PROCESS PROCESS-HANDLES buf len SNAPSHOT-LEN QUERY-PROCESS {: rc :}
-   rc 0= if buf CLOSE-INHERITABLE 0 exit then
-   rc $FFFFFFFF and LENGTH-MISMATCH <> if 0 exit then
+   rc 0= if buf CLOSE-INHERITABLE exit then
+   rc $FFFFFFFF and LENGTH-MISMATCH <> if
+      -1 rc STATUS>WIN WIN>ERRNO ROW exit
+   then
    SNAPSHOT-LEN LE:U32@ len max  16 ENTRY-BYTES * + ;
 
 public
 \ Closes every handle this process holds that a child would inherit, but
-\ those 0-2 name: before the process makes one, those it inherited.
-: CLOSE-INHERITED ( -- )
-   SNAPSHOT-FIRST begin dup 0<> while
+\ those 0-2 name: before the process makes one, those it inherited. 0, or -1
+\ with the cause in the task's errno cell.
+: CLOSE-INHERITED ( -- n )
+   SNAPSHOT-FIRST begin dup 0 > while
       dup MEM:BYTES-ALLOC-LEN [: SNAPSHOT-CLOSE ;] MEM:WITH-BYTES
-   repeat drop ;
+   repeat ;
 
 private
 \ The stat64 layout's fields FS-ABI does not name.

@@ -374,7 +374,7 @@ private
 \ Not close-on-exec: a child inherits the standard descriptor it fills.
 : NULL-FD ( -- n )
    OS-FILE:NULL-PATH STR:DATA FS:O-RDWR 0 OS-FILE:OPEN {: d:n :}
-   d 0 < if E-FS-OPEN ERRNO-FAIL then
+   d 0 < if E-FS-OPEN throw then
    d ;
 
 HB-TARGET-WINDOWS? 0= [if]
@@ -426,12 +426,7 @@ public
    DUPED @ >FD ;
 
 private
-\ Whether one of descriptors 0-2 names handle n, which a parent may pass as
-\ both stdout and stderr.
-: STD-HELD? ( n -- bool )
-   {: h:n :}
-   3 0 do i OS-FILE:HANDLE-OF h = if true unloop exit then loop
-   false ;
+EXPORT OS-FILE:STD-HELD?
 
 \ Closes handle n, the copy SetStdHandle rejected, and throws with that cause.
 : SET-FAIL ( n -- )

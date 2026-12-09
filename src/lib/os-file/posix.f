@@ -228,8 +228,8 @@ public
 : CLOSE ( n -- ) close ;
 
 \ Closes every descriptor above 2: before the process opens one, those it
-\ inherited.
-: CLOSE-INHERITED ( -- ) 3 -1 close-range drop ;
+\ inherited. 0, or -1 with the cause in the task's errno cell.
+: CLOSE-INHERITED ( -- n ) 3 -1 close-range ;
 
 private
 \ The most one read or write asks: macOS answers EINVAL to a count above INT_MAX,

@@ -432,7 +432,7 @@ SPN-LIMIT 2 CELL * + constant SPN-FRAME
    RCX $FFFFFFFF IMM64,  RSI RCX ASM-SINK ENC-CMP-RR
    C-A RSI RCX ASM-SINK ENC-CMOVCC
    RDI RCX ASM-SINK ENC-CMP-RR  C-A RDI RCX ASM-SINK ENC-CMOVCC
-   RDX ZERO-REG,  NR-CLOSE-RANGE SYS-PUSH, ;
+   RDX ZERO-REG,  NR-CLOSE-RANGE FS-SYS-PUSH, ;
 
 \ spawn-fds over the same frame: SPN-BYTE's cell holds the child's errno,
 \ SPN-ARGV0 the address of its mapped array of lifted descriptors.
