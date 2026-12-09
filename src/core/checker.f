@@ -15149,11 +15149,15 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
    rec ER.ACTIVE @ EFF-RECOVERY =
    rec USIG-OFF RECOVERY-NEW? and ;
 
-: RECOVERY-RECORD-OF ( n -- )
-   {: sym:n :}
-   EFF-RECOVERY sym USIG-NEWEST 1- E-PTR ER.ACTIVE ! ;
+: RECOVERY-RECORD-OF ( str n -- )
+   {: s:str sym:n :}
+   sym USIG-NEWEST {: rec1:n :}
+   EFF-RECOVERY rec1 1- E-PTR ER.ACTIVE !
+   \ S is the name as read: a rejected word's spelling is in no dictionary record,
+   \ and a load arms no declaration entry, so this entry keeps it.
+   rec1 DL-ENTRY-OF nip 0= IF rec1 s 0 0 0 DL-ADD-NAMED THEN ;
 
-: RECOVERY-RECORD ( -- ) CHECKER-REC-SYM @ RECOVERY-RECORD-OF ;
+: RECOVERY-RECORD ( str -- ) CHECKER-REC-SYM @ RECOVERY-RECORD-OF ;
 
 \ A rollback lowers SYM-N and SYM-STR-U only here. The indexes retire while HIDX
 \ can read the symbol records; zeroed records and bytes leave no retired symbol
@@ -20433,11 +20437,12 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
 
 \ The successful CHECK still owns width facts referring to its type terms.
 \ Publish its verified rows without resetting and reparsing that live arena.
-: CHECKER-PUBLISH-PARSED ( -- )
+: CHECKER-PUBLISH-PARSED ( str -- )
+   {: at:str :}
    OWNQ-RESTORE
    SGWIN @ SGWOUT @ SGWRIN @ SGWROUT @ SGHASR @
    CERTIFIED? E-ADD-EFFECT DL-TAKE
-   RECOVERY-USED? IF RECOVERY-RECORD THEN ;
+   RECOVERY-USED? IF at RECOVERY-RECORD THEN ;
 
 \ Runs q, which records the walked rows, with each declared row published.
 : SG-ROWS-PUBLISHED ( R [ R -- S ] -- S ) {: q :}
@@ -20450,8 +20455,9 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
 \ before the definition's first write.
 : CHECKER-USIG-CERT-PARSED ( str -- )
    {: ns:str :}
-   NMOFF @ TADDR ns STR:LEN >str dup CHECKER-REC-NAME-AT!
-   [: CHECKER-PUBLISH-PARSED ;] SG-ROWS-PUBLISHED ;
+   NMOFF @ TADDR ns STR:LEN >str {: at:str :}
+   at CHECKER-REC-NAME!
+   at [: CHECKER-PUBLISH-PARSED ;] SG-ROWS-PUBLISHED ;
 
 \ Publishes certified rows as built, under the signature text SS, which only
 \ a rejection names. Only USIG-ADD-AS's depth bound can trip.
@@ -20745,10 +20751,11 @@ TABLE-BASE SFX-GEN-A     variable SFX-GEN-U
 \ question before the first write.
 : CHECKER-USIG-CERT-CURRENT ( str -- )
    {: ns:str :}
-   ns  NMOFF @ TADDR ns STR:LEN  >str CHECKER-REC-NAME-AT!
+   NMOFF @ TADDR ns STR:LEN >str {: at:str :}
+   ns at CHECKER-REC-NAME-AT!
    BROW @ DCUR @ 0 0 RES-FALSE
    CERTIFIED? E-ADD-EFFECT DL-TAKE
-   RECOVERY-USED? IF RECOVERY-RECORD THEN ;
+   RECOVERY-USED? IF at RECOVERY-RECORD THEN ;
 
 \ 64 seven-cell entries. The boot holds the grammar a product starts with
 \ (KEYWORD-AXIOMS); a load grows it on demand.
@@ -22622,7 +22629,7 @@ EXPORT CHECKER-OVERLAY:CARRIES?
    src EFFECT-EXTERNAL-SYM? E-ADD-EFFECT
    DL-NEW @ {: effect:n :}
    DL-TAKE-TAIL
-   recovery IF RECOVERY-RECORD THEN
+   recovery IF s EXPORT-TAIL$ RECOVERY-RECORD THEN
    s src EXPORT-META-COPY
    carries IF s EXPORT-TAIL$ SOURCE-CLAUSE THEN
    \ Only the declaration callback has an engine alias to link to this record.

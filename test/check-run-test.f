@@ -211,7 +211,11 @@ create SPOT-BUF PATH-CAP allot
    s" E-MISMATCH" s" defer.f:6:18" 70 CHECKS
    1 RECORDS=
    s" immediate.f" S\" require src/lib/fs.f\n: IW ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ; immediate\n: X ( -- n ) IW 1 ;\nX . cr\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
-   s" E-MISMATCH" s" immediate.f:5:18" 70 CHECKS ;
+   s" E-MISMATCH" s" immediate.f:5:18" 70 CHECKS
+   \ A rejected word is named as the source spells it.
+   s" rejected.f" S\" : P ( -- bool ) s\" zz\" FS:O-RDONLY 0 open drop true ;\nP [if] [then]\n" PROGRAM
+   s" E-UNREQUIRED" s" rejected.f:1:24" 70 CHECKS
+   s" `P` was rejected" PROG$ GE-EXPECT-ERR-HAS ;
 
 \ After a skip a throw is no verdict: a word that throws counts as not run, and
 \ `throw` and `die` stop the check.

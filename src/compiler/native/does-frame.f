@@ -31,6 +31,7 @@ EXPORT CHECK:WRAP-CLEAR
 EXPORT CHECK:REC-AT
 EXPORT CHECK:REC-HOME-SYM
 EXPORT CHECK:RECOVERY-RECORD-OF
+EXPORT CHECK:CK-REC-NAME$
 EXPORT CHECK:USIG-NEWEST
 
 ENUM frame DERIVE tag idle open split finishing ;ENUM
@@ -74,7 +75,7 @@ TYPED-VARIABLE ARRIVING arrival
 \ created effect; it was never appended, so no facts text is written.
 : KEEP ( ^arrival -- )
    drop  DEFINER {: sym:n :}
-   sym RECOVERY-RECORD-OF
+   IDX @ REC-AT CK-REC-NAME$ sym RECOVERY-RECORD-OF
    sym GIVE-EFFECT
    RBF-FINALIZE ;
 
