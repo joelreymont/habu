@@ -248,7 +248,7 @@ EXPORT TFAM:TFL-VPADS
    parent descriptor SCOPE-FIELD-REGION {: projected:n :}
    supplied ceiling child projected SCOPE-FIELD-OPEN
    OK @ 0= IF EXIT THEN
-   DCUR @ XE-PD !  RCUR @ XE-PR !
+   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
    parent child projected init-scope field SCOPE-FIELD-CALLBACK
    OK @ 0= IF EXIT THEN
    child SCOPE-EXTERIOR-XT projected SCOPE-EXTERIOR-XT or IF
@@ -506,7 +506,7 @@ EXPORT CHECKER-TAPE:K-MATCH-OF
 : POSTPONE-CALL ( ^n n -- ) {: run:^ sym:n :}
    -1 POST-ON !
    run sym CALL-PRESET
-   DCUR @ XE-PD !  RCUR @ XE-PR !
+   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
    run CK-REC-NAME$ DO-TOK
    OK @ IF THROW-CUR? IF CALL-THROW-EDGE THEN THEN ;
 
@@ -567,7 +567,7 @@ EXPORT CHECKER-PREFLIGHT:BODY-TOK?
    TKF TKFU @ >str SPELLED-STEP? IF EXIT THEN
    rec CALL-IMM? IF REJECT-IMMEDIATE THEN
    s IMM-SKIP? IF EXIT THEN
-   DCUR @ XE-PD !  RCUR @ XE-PR !          \ the pre-op rows ROW-COMMON needs below
+   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !  \ the pre-op rows ROW-COMMON needs below
    0 CALL-DEAD !
    TKF TKFU @ >str DO-TOK
    CALL-SETTLE
@@ -3453,7 +3453,7 @@ EXPORT CHECKER-REG:TS-PTR
       DCUR @ ROW-DROP-1 ROW-DROP-1 DCUR !  EXIT
    THEN
    TKF TKFU @ >str SPELLED-STEP? 0= IF
-      DCUR @ XE-PD !  RCUR @ XE-PR !
+      DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
       TKF TKFU @ >str DO-TOK
    THEN
    ENTRY-RUN-REJECT ;

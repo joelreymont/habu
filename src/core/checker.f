@@ -8143,6 +8143,9 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
 SCRATCH{
 variable XM-I   variable XM-ACC   variable XS-I
 variable XE-PD  variable XE-PR       \ the rows a token step started from
+\ The call's throw edge rows past a cut, where DCUR shares no chain with XE-PD: XE-PD with
+\ facts kept only where the run quotations keep them on every path, and its node at the cut.
+variable XE-XPD  variable XE-XPOST
 }SCRATCH
 
 : ROW-TERMS ( n -- n )          \ fixed entries in a row (terms, not cells)
@@ -16204,27 +16207,31 @@ variable CALL-DEAD
    REPEAT drop ;
 
 \ The cells from node CUT down, bit j from CUT, that input K of a call from row
-\ PD over declared row DIN leaves in place: its CP-QUOT own term keeps term a+j.
-: INPUT-KEPT ( n n n n -- n ) {: pd:n din:n k:n cut:n :}
-   din k 1 + ROW-NARROW?  pd ROW-TERMS k > and 0= IF 0 EXIT THEN
+\ PD over declared row DIN leaves in place, and on every path: its CP-QUOT own
+\ term keeps term a+j (Q>KEPT), and holds it intact when it throws (Q>XDMASK).
+: INPUT-KEPT ( n n n n -- n n ) {: pd:n din:n k:n cut:n :}
+   din k 1 + ROW-NARROW?  pd ROW-TERMS k > and 0= IF 0 0 EXIT THEN
    pd k ROW-SKIP R-RES P>PROOF {: pf:n :}
-   pf CP-QUOT? 0= IF 0 EXIT THEN
+   pf CP-QUOT? 0= IF 0 0 EXIT THEN
    pf CP-TYPE {: own:n :}
    din k ROW-SKIP R-RES P>TYPE T-RES {: q:n :}
-   q TAG T-QUOT <> IF 0 EXIT THEN
+   q TAG T-QUOT <> IF 0 0 EXIT THEN
    q Q>DIN cut CELLS-ABOVE {: a:n :}
    q Q>DOUT cut CELLS-ABOVE {: b:n :}
    own Q>DIN dup ROW-TERMS XMASK-BITS min ROW-NARROW?
    own Q>DOUT dup ROW-TERMS XMASK-BITS min ROW-NARROW? and {: narrow:bool :}
-   a 0 <  a XMASK-BITS >= or  b 0 < or  narrow 0= or IF 0 EXIT THEN
-   own Q>KEPT a rshift ;
+   a 0 <  a XMASK-BITS >= or  b 0 < or  narrow 0= or IF 0 0 EXIT THEN
+   own Q>KEPT a rshift  own Q>KEPT  own Q>XHAS IF own Q>XDMASK and THEN  a rshift ;
 
-\ The cells from node CUT down that every quotation input INS names keeps.
-: CUT-KEPT ( n n n n -- n ) {: pd:n din:n ins:n cut:n :}
-   ins 0 <= IF 0 EXIT THEN
-   XMASK-ALL
+\ The cells from node CUT down that every quotation input INS names keeps, and
+\ those it keeps on every path.
+: CUT-KEPT ( n n n n -- n n ) {: pd:n din:n ins:n cut:n :}
+   ins 0 <= IF 0 0 EXIT THEN
+   XMASK-ALL XMASK-ALL
    63 0 ?do
-      ins i rshift 1 and 0 <> IF  pd din i cut INPUT-KEPT and  THEN
+      ins i rshift 1 and 0 <> IF
+         pd din i cut INPUT-KEPT  rot and -rot and swap
+      THEN
    loop ;
 
 : EFF-APPLY ( ^u8 -- ) {: h:^ :}
@@ -16260,8 +16267,13 @@ variable CALL-DEAD
    \ variable does not show the same values: a shared cell keeps its fact only
    \ where each such quotation's own term leaves it in place.
    pd DCUR @ ROW-COMMON R-RES {: cut:n :}
+   0 XE-XPD !  0 XE-XPOST !
    ins 0 <>  cut TAG S-PUSH =  and IF
-      DCUR @ cut  pd din ins cut CUT-KEPT  ROW-CUT-KEEP DCUR !
+      pd din ins cut CUT-KEPT {: kept:n thrown:n :}
+      DCUR @ cut kept ROW-CUT-KEEP DCUR !
+      pd cut thrown ROW-CUT-KEEP {: xpd:n :}
+      xpd XE-XPD !
+      xpd  pd ROW-TERMS cut ROW-TERMS -  ROW-SKIP XE-XPOST !
    THEN
    scope-start bind-region din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS
@@ -21945,7 +21957,8 @@ variable CURSYM
 : CALL-THROW-EDGE ( -- )
    WIN-STEP
    CURSYM @ CTL-MASKS-SYM {: dk:n rk:n :}
-   XEDGE-CALL XE-PD @ DCUR @ dk XBASE-D CALL-DIN @ THDEDGES XEDGE-PUSH
+   XE-XPD @ 0 <> IF XE-XPD @ XE-XPOST @ ELSE XE-PD @ DCUR @ THEN {: pre:n post:n :}
+   XEDGE-CALL pre post dk XBASE-D CALL-DIN @ THDEDGES XEDGE-PUSH
    XEDGE-CALL XE-PR @ RCUR @ rk XBASE-R 0 THREDGES XEDGE-PUSH
    THROW-EDGE ;
 
@@ -23498,7 +23511,7 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
 \ The authenticated child entry consumes a parent view and its callback,
 \ executes on a new child scope, then restores the same parent view.
 : SCOPE-CHILD-STEP ( n -- ) {: kind:n :}
-   DCUR @ XE-PD !  RCUR @ XE-PR !
+   DCUR @ XE-PD !  RCUR @ XE-PR !  0 XE-XPD !  0 XE-XPOST !
    DCUR @ R-RES dup TAG S-PUSH <> IF drop 3 C2-UNDERFLOW EXIT THEN
    dup P>TYPE T-RES {: supplied:n :}
    \ A literal's cell has its measured edge (ROW-QUOT); a quantified callback

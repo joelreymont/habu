@@ -888,6 +888,9 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
 : CS-SAME-RUN [: ;] CS-SAME execute ;
 : CS-LOOP-RUN 0 ?do drop [: ;] loop execute ;
 : CS-EDGE-RUN 0 ?do i 0= if drop [: ;] then dup execute drop [: E-CS-BOOM throw ;] loop drop ;
+: CS-APPLY-THROW ( R [ R -- R ] -- R ) execute CS-TICK @ if E-CS-BOOM throw then ;
+: CS-KEEPRUN ( n -- n ) {: x:n :} x [: ;] CS-APPLY-THROW ;
+: CS-HOLDRUN ( n -- n ) {: x:n :} x [: >r 7 CS-TICK @ if E-CS-BOOM throw then drop r> ;] CS-APPLY ;
 \ An input's quotation, and one a loop's back edge brings, may throw and leaves
 \ no cell intact whatever literal it is bound to; a literal the body pushes
 \ keeps what is known of it wherever the cell is proven to hold that value.
@@ -933,7 +936,13 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
    s" I18 ( -- n ) [: ;] [: E-CS-BOOM throw ;] CS-SAME {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
    s" I19 ( -- n ) [: E-CS-BOOM throw ;] [: ;] swap CS-SAME {: q :} CS-TICK2 [: drop q execute CS-TICK ;] catch drop @"
-      CHECK-QUIET-CANDIDATE! -1 T= ;
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a row callee that throws after running a literal: the cell under it is
+   \ intact where the literal leaves it in place when it throws too
+   s" I20 ( n -- n ) ['] CS-KEEPRUN catch drop 1+"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   s" I21 ( n -- n ) ['] CS-HOLDRUN catch drop 1+" CS-CODE<
+   CS-STALE?  CS-CODE-END ;
 
 : RUN ( -- )
    T-RESET
