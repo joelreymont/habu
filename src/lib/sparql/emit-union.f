@@ -601,10 +601,6 @@ private
       then
    loop false ;
 
-: NUMBER-NAMED? ( ^syntax n n -- bool )
-   {: state node:n k:n :}
-   state node NODE-K N-VAR = if state node NODE-VALUE@ k = exit then false ;
-
 \ Whether a member of list n is the variable numbered k.
 : LIST-NAMED? ( ^syntax n n -- bool )
    {: state list:n k:n :}

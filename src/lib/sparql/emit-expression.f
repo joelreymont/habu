@@ -1673,8 +1673,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : CONSTANT-FORM ( ^plan n -- ^form )
    {: plan e:n :}
    plan KNOWN BLANK-FORM {: f:^ :} FORM-KIND-ATOMIC f FORM-KIND !
-   plan e LITERAL-CLASS TEXTUAL = if 1 f FORM-TEXT ! then
    plan e NODE-KNOWN {: term:^ :}
+   plan TREE e NODE-K N-LITERAL = if
+      plan e term KNOWN-TERM-DATATYPE @ DATATYPE-CLASS TEXTUAL = if
+         1 f FORM-TEXT !
+      then
+   then
    plan [: term KEEPS? ;] ROOT-OF f FORM-HELD !
    f FORM-HELD @ 0< if
       plan term ROOT-HOLDS? if SOME-ROOT f FORM-HELD ! then

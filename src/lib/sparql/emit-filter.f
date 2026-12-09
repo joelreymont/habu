@@ -204,11 +204,9 @@ private
    plan TREE e NODE-K N-LITERAL <> if false exit then
    plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ FLOAT-TYPE? ;
 
-\ The literal's class, 0 for none.
-: LITERAL-CLASS ( ^plan n -- n )
-   {: plan e:n :}
-   plan TREE e NODE-K N-LITERAL <> if 0 exit then
-   plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ {: d:str :}
+\ The class of literal e of datatype d, 0 for none.
+: DATATYPE-CLASS ( ^plan n str -- n )
+   {: plan e:n d:str :}
    d NUMERIC-TYPE? if NUMERIC exit then
    d XSD-STRING$ STR:=
    if TEXTUAL exit then
@@ -220,6 +218,12 @@ private
    plan TREE e TEXT$ BOOLEAN-TEXT? and if BOOLEAN exit then
    d XSD-TIME$ STR:=
    plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
+
+\ The literal's class, 0 for none.
+: LITERAL-CLASS ( ^plan n -- n )
+   {: plan e:n :}
+   plan TREE e NODE-K N-LITERAL <> if 0 exit then
+   plan e plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ DATATYPE-CLASS ;
 
 \ The class of operand e, whose form has shape y.
 : OPERAND-CLASS ( ^plan n n -- n )

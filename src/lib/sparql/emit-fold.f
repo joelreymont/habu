@@ -1112,8 +1112,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan t UNFOLDED-READER MATCH nullable
       none OF false ENDOF
       some OF {: rd:^ :}
-         plan row x ITEM-SUBJECT @ plan rd READER-RECS @ 0 VEC:AT @ SOURCE@
-         ROW-OF?
+         row plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ ROW-SOURCE?
       ENDOF
    ;MATCH work mark ARENA:CUT ;
 

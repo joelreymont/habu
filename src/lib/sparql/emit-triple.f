@@ -1466,10 +1466,9 @@ STRUCTURE reader DERIVE addr
    NULLABLE:NONE row SUBJECT-ROW-KEYS !
    NULLABLE:NONE row SUBJECT-ROW-PAIRS ! ;
 
-\ Whether the row is the source's by its subject slot for the node.
-: ROW-OF? ( ^plan ^subject-row n ^source -- bool )
-   {: plan row:^ node:n src:^ :}
-   plan TREE row SUBJECT-ROW-NODE @ node SAME-NODE? 0= if false exit then
+\ Whether the row is the source's by its subject slot, its node aside.
+: ROW-SOURCE? ( ^subject-row ^source -- bool )
+   {: row:^ src:^ :}
    row SUBJECT-ROW-FROM @ src SOURCE-ORIGIN @ ORIGIN-FROM @ ONE-SQL?
    0= if false exit then
    row SUBJECT-ROW-SLOT @ src SOURCE-S @ SAME-SLOT? ;
@@ -1484,10 +1483,13 @@ STRUCTURE reader DERIVE addr
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    group RELATION-ROWS @ MATCH nullable none OF -1 exit ENDOF some OF ENDOF
    ;MATCH {: rows:^ :}
+   plan TREE {: state :} state node VARIABLE-NUMBER {: number:n :}
    rows VEC:COUNT 0 ?do
       rows i VEC:AT {: row:^ :}
       row SUBJECT-ROW-MAYBE @ 0= maybe or if
-         plan row node src ROW-OF? if i unloop exit then
+         state node number row SUBJECT-ROW-NODE @ SAME-AS? if
+            row src ROW-SOURCE? if i unloop exit then
+         then
       then
    loop -1 ;
 
@@ -1863,10 +1865,11 @@ STRUCTURE reader DERIVE addr
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
    src SOURCE-ORIGIN @ {: o:^ :}
    o ORIGIN-ROWS @ STR:LEN 0= if false exit then
+   plan TREE {: state :} state node VARIABLE-NUMBER {: number:n :}
    false items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
       it JOINED-TRIPLE? if
-         plan TREE it 0 ITEM-PART node SAME-NODE? if
+         state node number it 0 ITEM-PART SAME-AS? if
             plan it o TYPE-FROM? if drop false unloop exit then
             plan it src COVERED-BY? or
          then

@@ -909,6 +909,22 @@ FILL-TERM-FOLLOWS
    k N-BNODE = if state a b ONE-NAME? exit then
    a b = ;
 
+: NUMBER-NAMED? ( ^syntax n n -- bool )
+   {: state node:n k:n :}
+   state node NODE-K N-VAR = if state node NODE-VALUE@ k = exit then false ;
+
+\ Node n's variable number, 0 when it is no variable.
+: VARIABLE-NUMBER ( ^syntax n -- n )
+   {: state node:n :}
+   state node NODE-K N-VAR = if state node NODE-VALUE@ else 0 then ;
+
+\ SAME-NODE? of a and b, given a's VARIABLE-NUMBER: a caller comparing a
+\ variable a with many nodes reads a once.
+: SAME-AS? ( ^syntax n n n -- bool )
+   {: state a:n number:n b:n :}
+   number 0= if state a b SAME-NODE? exit then
+   state b number NUMBER-NAMED? ;
+
 : HEADED? ( ^syntax n -- bool )
    {: state node:n :}
    state node NODE-K {: k:n :}
