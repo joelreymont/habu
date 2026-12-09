@@ -52,7 +52,10 @@
 \ answer. No list a fold relation held is freed during the fold, so a list
 \ at another address is read from 0. A place counts only where the binding
 \ there has the variable, so a place a shift, another list or the finder's
-\ earlier use left behind reads as none.
+\ earlier use left behind reads as none. Repeats is never wrongly false: it
+\ is cleared only where a read starts at 0, which sets each variable's place
+\ at its first binding, a place below LOWERED's start stays valid, and a
+\ wrong true only lengthens a walk.
 
 require src/lib/sparql/store.f
 require src/lib/fmt.f
@@ -405,6 +408,15 @@ private
       p @ 0= if i 1+ p ! then
    loop at ;
 
+\ Each variable's last place in the list plus one, 0 where the list binds
+\ it not, in one walk; in the work arena.
+: VAR-ENDS ( ^plan ^VEC:vector<binding> -- ^VEC:vector<u16> )
+   {: plan list:^ :}
+   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW {: at:^ :}
+   list VEC:COUNT 0 ?do
+      i 1+ >U16 at list i VEC:AT BINDING-VAR @ VEC:AT !
+   loop at ;
+
 \ Variable n's FIND-VAR in the list VAR-PLACES walked: -1 for one made since.
 : VAR-PLACE ( ^VEC:vector<n> n -- n )
    {: at:^ var:n :}
@@ -417,8 +429,8 @@ private
       none OF
          plan OWN-REGION REGION-ALLOCATOR {: al:^ :}
          al [type] finder ALLOC:NEW {: x:^ :}
-         al plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW
-         x FINDER-PLACES ! x
+         plan PLAN-VARIABLES @ VEC:COUNT {: n:n :}
+         al n [type] u16 VEC:NEW x FINDER-PLACES ! x
       ENDOF
       some OF {: x:^ :} x FINDER-NEXT @ plan PLAN-FINDERS ! x ENDOF
    ;MATCH {: x:^ :}
@@ -456,14 +468,16 @@ private
 : FIND-THROUGH ( ^finder ^VEC:vector<binding> n -- n )
    {: x:^ bs:^ var:n :}
    x FINDER-LIST @ bs <> if bs x FINDER-LIST ! 0 x FINDER-UPTO ! then
-   x FINDER-PLACES @ {: at:^ :} bs VEC:COUNT {: count:n :}
+   x FINDER-UPTO @ 0= if false x FINDER-REPEATS ! then
+   x FINDER-PLACES @ {: at:^ :}
+   bs VEC:COUNT {: count:n :}
    count x FINDER-UPTO @ ?do
       bs i VEC:AT BINDING-VAR @ {: v:n :}
       v at VEC:COUNT >= if at v 1+ VEC:RESIZE then
       at v VEC:AT {: p:^ :} p @ {: q:n :}
       q 0<> if q 1- i < else false then
       if bs q 1- VEC:AT BINDING-VAR @ v = else false then
-      0= if i 1+ >U16 p ! then
+      if true x FINDER-REPEATS ! else i 1+ >U16 p ! then
    loop count x FINDER-UPTO !
    var at VEC:COUNT < if at var VEC:AT @ else 0 then {: p:n :}
    p 0<> if p count <= else false then
@@ -485,6 +499,19 @@ private
 \ FIND-VAR of the variable in bs, through FINDER's finder where it gives one.
 : FIND-PLACE ( ^plan ^VEC:vector<binding> n -- n )
    {: plan bs:^ var:n :} plan NULLABLE:NONE bs var FIND-BY ;
+
+\ FIND-PLACE's place of the variable in bs and an end bs binds it not from:
+\ the place's next where FINDER's finder saw no variable twice, else the count.
+: FIND-SPAN ( ^plan ^VEC:vector<binding> n -- n n )
+   {: plan bs:^ var:n :}
+   plan bs FINDER MATCH nullable
+      none OF bs var FIND-VAR bs VEC:COUNT ENDOF
+      some OF {: x:^ :}
+         x bs var FIND-THROUGH {: k:n :}
+         k 0< if k bs VEC:COUNT exit then
+         k  x FINDER-REPEATS @ if bs VEC:COUNT else k 1+ then
+      ENDOF
+   ;MATCH ;
 
 \ bs's bindings from k on moved: the fold's finder of bs reads them again.
 : LOWERED ( ^plan ^VEC:vector<binding> n -- )
@@ -1842,15 +1869,15 @@ private
    b BINDING-ALWAYS? merges 0= or if b exit then
    plan b o COALESCED-PAIR ;
 
-\ Variable n's binding in a layer whose bindings bs bind it first at k, b
-\ the under's: bs's k-th where b is none, else b JOINED with each of bs's.
-: LAYER-BINDING ( ^plan nullable<binding> ^VEC:vector<binding> n n bool
+\ Variable n's binding in a layer whose bs bind it first at k, not from end
+\ on, b the under's: bs's k-th where b is none, else b JOINED with each.
+: LAYER-BINDING ( ^plan nullable<binding> ^VEC:vector<binding> n n n bool
       -- ^binding )
-   {: plan b bs:^ k:n var:n merges:bool :}
+   {: plan b bs:^ k:n end:n var:n merges:bool :}
    b MATCH nullable
       none OF bs k VEC:AT ENDOF
       some OF
-         bs VEC:COUNT k ?do
+         end k ?do
             bs i VEC:AT {: o:^ :}
             o BINDING-VAR @ var = if plan swap o merges JOINED then
          loop
@@ -1893,10 +1920,10 @@ private
                plan var merges OUTER-BINDING exit
             then
             l LAYER-BINDINGS @ {: bs:^ :}
-            plan bs var FIND-PLACE {: k:n :}
+            plan bs var FIND-SPAN {: k:n end:n :}
             k -1 > if
-               plan plan l LAYER-UNDER @ var merges RECURSE bs k var merges
-               LAYER-BINDING NULLABLE:SOME exit
+               plan plan l LAYER-UNDER @ var merges RECURSE bs k end var
+               merges LAYER-BINDING NULLABLE:SOME exit
             then
             l LAYER-UNDER @ true
          ENDOF

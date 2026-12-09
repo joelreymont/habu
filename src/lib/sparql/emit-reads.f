@@ -716,15 +716,15 @@ private
 : MERGED-VALUES ( ^plan ^relation -- ^VEC:vector<^binding> )
    {: plan r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   plan WORK-AL plan PLAN-VARIABLES @ VEC:COUNT [type] bool VEC:NEW {: met:^ :}
+   plan bs VAR-ENDS {: ends:^ :}
    plan WORK-AL 0 [type] ^binding VEC:NEW {: all:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT BINDING-VAR @ {: var:n :}
-      met var VEC:AT {: seen:^ :}
-      seen @ 0= if
-         true seen !
-         plan plan plan PLAN-OUTER @ var LOOKUP bs i var true LAYER-BINDING
-         {: m:^ :} m NAMEABLE? if m all VEC:PUSH ! then
+      ends var VEC:AT {: e:^ :} e @ {: end:n :}
+      end 0<> if
+         plan plan plan PLAN-OUTER @ var LOOKUP bs i end var true
+         LAYER-BINDING {: m:^ :} m NAMEABLE? if m all VEC:PUSH ! then
+         0 >U16 e !
       then
    loop all ;
 

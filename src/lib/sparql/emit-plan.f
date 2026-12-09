@@ -762,6 +762,7 @@ STRUCTURE finder DERIVE addr
    FIELD list ^VEC:vector<binding>  \ the list read in
    FIELD upto n  \ the list's bindings below upto are read in
    FIELD places ^VEC:vector<u16>  \ by variable: its first place plus 1
+   FIELD repeats bool  \ whether a variable was seen twice since upto was 0
    FIELD next nullable<finder>  \ the plan's finder given back before it
 ;STRUCTURE
 

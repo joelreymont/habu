@@ -2879,14 +2879,16 @@ INSTALL-FOLD
    plan AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan NEW-MARKS plan fs NULLABLE:SOME +FILTER-READS
-   plan bs VAR-PLACES {: at:^ :}
+   plan bs VAR-ENDS {: ends:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: o:^ :} o BINDING-VAR @ {: var:n :}
-      at var VAR-PLACE i = o BINDING-ALWAYS? 0= and plan var LIVE? and if
-         plan plan plan PLAN-OUTER @ var LOOKUP bs i var true LAYER-BINDING
-         {: m:^ :}
+      ends var VEC:AT {: e:^ :} e @ {: end:n :}
+      end 0<> o BINDING-ALWAYS? 0= and plan var LIVE? and if
+         plan plan plan PLAN-OUTER @ var LOOKUP bs i end var true
+         LAYER-BINDING {: m:^ :}
          m o <> m BINDING-MERGED? and if m ms VEC:PUSH ! then
       then
+      0 >U16 e !
    loop work mark ARENA:CUT
    plan r ms NAME-MERGES ;
 
