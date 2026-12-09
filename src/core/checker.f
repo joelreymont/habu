@@ -270,8 +270,12 @@
 \ word leaves in place (Q>KEPT); a called word gives it to each output its
 \ NORET.PASS names (CALL-PASS) and to each cell below a quotation input it runs
 \ that the input's own term leaves in place (CUT-KEPT), and a cast to its
-\ output. Any other call's output has none. A local's read in the body carries
-\ its bound cell's fact, and one inside a quotation gives it lost.
+\ output. Any other call's output has none. A quotation known only by a type
+\ whose row variable is open may replace the cells that variable binds: its run
+\ keeps no fact there but an input's where it runs an input, which each caller
+\ cuts by the quotation it passes, and the facts a literal it runs keeps. A
+\ local's read in the body carries its bound cell's fact, and one inside a
+\ quotation gives it lost.
 \
 \ Inputs in a loop: an edge early in a loop's body also meets what a later pass
 \ carries round, which the walk has not reached yet. So a loop's entry puts
@@ -8353,18 +8357,6 @@ variable XO-USED   variable XO-MK   variable XO-EXTRA   \ a match's marks, known
    node cut = IF node args ROW-RUN-FACTS EXIT THEN
    node  node P>REST cut args RECURSE  P-COPY ;
 
-\ A quotation known only by a type whose row variable is open (QUOT-TAIL-REACH?)
-\ gives back the cells that variable binds as the same nodes, though it may have
-\ replaced their values. Row POST after a run from row PRE of the cell under
-\ fact PF: from the deepest node both share down the cells keep no fact, but an
-\ input's when the run is of an input, as each caller cuts those by the
-\ quotation it passes (EFF-APPLY).
-: ROW-RUN-CUT ( n n n -- n ) {: pre:n post:n pf:n :}
-   pf CP-QUOT? IF post EXIT THEN
-   pre post ROW-COMMON R-RES {: cut:n :}
-   cut TAG S-PUSH <> IF post EXIT THEN
-   post cut  pf ARG-NOW 0<>  ROW-RUN-AT ;
-
 \ Seeds what the token just walked grew the window by. A grown cell the live
 \ row still runs through was reached by a row variable, so a quotation the
 \ token ran may have changed it: the live row's copy names no input.
@@ -8995,15 +8987,17 @@ variable CWIN-KEPT                  \ the run cell's Q>KEPT bits, none when a ce
       THEN
    loop RES-FALSE ;
 
-: QUOT-TAIL-MARK ( n n n -- ) {: row:n floor:n mark:n :}
+\ Whether ROW's tail is the literal's own: minted at FLOOR or after, and held by
+\ no older var bound since trail height MARK.
+: QUOT-TAIL-FREE? ( n n n -- bool ) {: row:n floor:n mark:n :}
    row ROW-TAIL {: t:n :}
-   t STALE-ROW? IF EXIT THEN
-   t PAY floor < IF EXIT THEN
-   t floor mark QUOT-TAIL-HELD? IF EXIT THEN
-   t PAY RVK-INFERRED! ;
+   t STALE-ROW? IF RES-FALSE EXIT THEN
+   t PAY floor < IF RES-FALSE EXIT THEN
+   t floor mark QUOT-TAIL-HELD? 0= ;
+: QUOT-TAIL-MARK ( n n n -- ) {: row:n floor:n mark:n :}
+   row floor mark QUOT-TAIL-FREE? IF row ROW-TAIL PAY RVK-INFERRED! THEN ;
 
-\ Marks implicit q's end tails minted at floor or after that no older var bound
-\ since trail height mark holds: an apply must not rename an enclosing body's row.
+\ Marks implicit q's free end tails: an apply must not rename an enclosing body's row.
 : QUOT-ROWS-GENERALIZE ( n n n -- ) {: q:n floor:n mark:n :}
    q Q>DIN floor mark QUOT-TAIL-MARK q Q>DOUT floor mark QUOT-TAIL-MARK
    q Q>RIN floor mark QUOT-TAIL-MARK q Q>ROUT floor mark QUOT-TAIL-MARK ;
@@ -9135,6 +9129,36 @@ XEDGES-MASK-INSTALL
    own 0= IF RES-TRUE EXIT THEN
    t q Q>DIN CWIN-DTERMS @ TERMS-OCC?  t q Q>RIN CWIN-RTERMS @ TERMS-OCC?  or ;
 
+: ROW-NARROW? ( n n -- bool ) {: x:n cnt:n :}   x cnt 0 0 0 CWIN-SPREAD drop cnt = ;
+
+\ The nodes of row X above node CUT, each one cell; -1 when CUT is not below
+\ them or one spans more cells.
+: CELLS-ABOVE ( n n -- n ) {: x:n cut:n :}
+   0 x R-RES
+   BEGIN dup cut <> WHILE
+      dup TAG S-PUSH <> IF 2drop -1 EXIT THEN
+      dup P>TYPE CELL-TERMS 1 <> IF 2drop -1 EXIT THEN
+      P>REST R-RES  swap 1 + swap
+   REPEAT drop ;
+
+\ The cells of quotation Q's input row above node CUT, by which literal OWN's
+\ masks shift to count from CUT; -1 when they cannot.
+: KEPT-SHIFT ( n n n -- n ) {: own:n q:n cut:n :}
+   q Q>DIN cut CELLS-ABOVE {: a:n :}
+   own Q>DIN dup ROW-TERMS XMASK-BITS min ROW-NARROW?
+   own Q>DOUT dup ROW-TERMS XMASK-BITS min ROW-NARROW? and {: narrow:bool :}
+   a 0 <  a XMASK-BITS >= or  narrow 0= or IF -1 EXIT THEN
+   a ;
+
+\ Row POST after Q's run from PRE of the cell under fact PF, its type's row open:
+\ from the deepest node both share down, only the facts that run keeps.
+: ROW-RUN-CUT ( n n n n -- n ) {: pre:n post:n pf:n q:n :}
+   pre post ROW-COMMON R-RES {: cut:n :}
+   cut TAG S-PUSH <> IF post EXIT THEN
+   pf CP-QUOT? 0= IF post cut  pf ARG-NOW 0<>  ROW-RUN-AT EXIT THEN
+   pf CP-TYPE q cut KEPT-SHIFT {: a:n :}
+   post cut  a 0 < IF 0 ELSE pf CP-TYPE Q>KEPT a rshift THEN  ROW-CUT-KEEP ;
+
 : RSEXEC
    DCUR @ ROW-NORET? {: noret:bool :}
    DCUR @ ROW-TOP-PROOF {: runpf:n :}
@@ -9172,7 +9196,7 @@ XEDGES-MASK-INSTALL
         QTT @ Q>DOUT DCUR !  QTT @ Q>ROUT RCUR !
         miss IF QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE THEN
         DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
-        dopen IF window DCUR @ runpf ROW-RUN-CUT DCUR ! THEN
+        dopen IF window DCUR @ runpf QTT @ ROW-RUN-CUT DCUR ! THEN
         window CWIN-DOUT-TERMS @ CWIN-KEPT @ ARGS-RETURN
         RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
         OK @  RSEXEC-EXP @ 0=  and IF bef rbef LIN-CHECK THEN
@@ -9389,7 +9413,7 @@ XEDGES-MASK-INSTALL
    OK @ 0= IF EXIT THEN
    bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
    \ an open cleanup's row variable binds the whole row the body leaves
-   copen IF DCUR @ DCUR @ cpf ROW-RUN-CUT DCUR ! THEN
+   copen IF DCUR @ DCUR @ cpf cleanup ROW-RUN-CUT DCUR ! THEN
    cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN   \ a cleanup borrows nothing: its own entry row
    cdead IF TOKEN-DEAD! THEN ;
 
@@ -9431,8 +9455,8 @@ XEDGES-MASK-INSTALL
    OK @ 0= IF EXIT THEN
    bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
    \ an open cleanup's or finish's row variable binds the whole row the body leaves
-   copen IF DCUR @ DCUR @ cpf ROW-RUN-CUT DCUR ! THEN
-   fopen IF DCUR @ DCUR @ fpf ROW-RUN-CUT DCUR ! THEN
+   copen IF DCUR @ DCUR @ cpf cleanup ROW-RUN-CUT DCUR ! THEN
+   fopen IF DCUR @ DCUR @ fpf finish ROW-RUN-CUT DCUR ! THEN
    cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN
    cdead IF TOKEN-DEAD! THEN ;
 
@@ -16238,18 +16262,6 @@ variable CALL-DEAD
    node P>TYPE T-RES TAG T-QUOT <>  k 62 > or IF -1 EXIT THEN
    m 1 k lshift or ;
 
-: ROW-NARROW? ( n n -- bool ) {: x:n cnt:n :}   x cnt 0 0 0 CWIN-SPREAD drop cnt = ;
-
-\ The nodes of row X above node CUT, each one cell; -1 when CUT is not below
-\ them or one spans more cells.
-: CELLS-ABOVE ( n n -- n ) {: x:n cut:n :}
-   0 x R-RES
-   BEGIN dup cut <> WHILE
-      dup TAG S-PUSH <> IF 2drop -1 EXIT THEN
-      dup P>TYPE CELL-TERMS 1 <> IF 2drop -1 EXIT THEN
-      P>REST R-RES  swap 1 + swap
-   REPEAT drop ;
-
 \ The cells from node CUT down, bit j from CUT, that input K of a call from row
 \ PD over declared row DIN leaves in place, and on every path: its CP-QUOT own
 \ term keeps term a+j (Q>KEPT), and holds it intact when it throws (Q>XDMASK).
@@ -16260,11 +16272,8 @@ variable CALL-DEAD
    pf CP-TYPE {: own:n :}
    din k ROW-SKIP R-RES P>TYPE T-RES {: q:n :}
    q TAG T-QUOT <> IF 0 0 EXIT THEN
-   q Q>DIN cut CELLS-ABOVE {: a:n :}
-   q Q>DOUT cut CELLS-ABOVE {: b:n :}
-   own Q>DIN dup ROW-TERMS XMASK-BITS min ROW-NARROW?
-   own Q>DOUT dup ROW-TERMS XMASK-BITS min ROW-NARROW? and {: narrow:bool :}
-   a 0 <  a XMASK-BITS >= or  b 0 < or  narrow 0= or IF 0 0 EXIT THEN
+   own q cut KEPT-SHIFT {: a:n :}
+   a 0 <  q Q>DOUT cut CELLS-ABOVE 0 < or IF 0 0 EXIT THEN
    own Q>KEPT a rshift  own Q>KEPT  own Q>XHAS IF own Q>XDMASK and THEN  a rshift ;
 
 \ The cells from node CUT down that every quotation input INS names keeps, and
@@ -26425,8 +26434,13 @@ variable QTMP
      FOLD-EXITS
      QUOT-RSEAL
      PATH-DEAD? XSET @ 0= and {: noret:bool :}
+     BROW @ ROW-TERMS {: k:n :}
+     \ A literal whose base row's tail is not its own may replace the cells the
+     \ tail binds: it keeps none at or past its base's terms, however it grows.
+     noret  BROW @ BROW @ PAY CF-TOP CF.TM @ QUOT-TAIL-FREE?  or IF 0
+     ELSE XEDGE-FIXED  XMASK-ALL k XMASK-LOW  0 0 0 0  XMASK-BITS 0 XEDGE-NEW THEN {: below:n :}
      noret IF XMASK-ALL XMASK
-     ELSE XEDGE-ROWS DCUR @ BROW @ 0 0 0  BROW @ ROW-TERMS  0 XEDGE-NEW XEDGES THEN {: kept:n :}
+     ELSE XEDGE-ROWS DCUR @ BROW @ 0 0 0  k  below XEDGE-NEW XEDGES THEN {: kept:n :}
      DCUR @ ROW-NO-PROOF DCUR !  RCUR @ ROW-NO-PROOF RCUR !
      BROW @  DCUR @  RBROW @  RCUR @  MK-QUOT QTMP !
      kept QTMP @ Q-KEPT!

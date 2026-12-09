@@ -118,6 +118,7 @@ variable CS-TICK2
 : ANY-ZERO? ( n -- bool ) drop true ;
 : CS-APPLY ( R [ R -- R ] -- R ) execute ;
 : CS-SAME-ROW ( [ R -- R ] -- [ R -- R ] ) ;
+: CS-SOME-ROW ( [ R -- S ] -- [ R -- S ] ) ;
 
 : CS-CODE< ( str -- )
    REJECTION:CAPTURE  true REJECTION:JSON!
@@ -738,6 +739,15 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    s" T22 CS-SAME-ROW {: g :} [: ;] g [: ;] finally {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    s" T23 CS-SAME-ROW {: g :} [: ;] [: ;] g finally {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ and so may a literal that runs one: run, as a finally's body or by a word
+   s" T25 CS-SAME-ROW {: g :} [: ;] [: g execute ;] execute {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T26 CS-SAME-ROW {: g :} [: ;] [: g execute ;] [: ;] finally {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T27 CS-SAME-ROW {: g :} [: ;] [: g execute ;] CS-APPLY {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   s" T28 CS-SOME-ROW {: g :} [: ;] [: g execute ;] CS-APPLY {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ typed storage cannot hold a quotation that names a row, so one read from it
    \ leaves the cells under its window to the caller
