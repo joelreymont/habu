@@ -3188,6 +3188,9 @@ private
    s" a pattern unconnected to a walk joins after it" T-LABEL
    s" ?z <urn:b> <urn:c> . ?s <urn:anchor> ?k . ?s <urn:a>+ ?o"
    s" t1.v1 AS v1, t1.v2 AS v2" al SEEDED-FROM
+   s" SELECT * WHERE { ?z <urn:b> <urn:c> . ?s <urn:anchor> ?k . ?s <urn:a>+ ?o }"
+   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL
+   s" AS t5 CROSS JOIN (SELECT u.s AS v0 FROM" STR:COUNT-SUB 1 T=
    s" a chain of walks is seeded from its first subject" T-LABEL
    s" ?c <urn:b> ?w . ?b <urn:b> ?m . ?a <urn:anchor> ?k . ?b <urn:a>+ ?c . ?a <urn:a>+ ?b"
    s" t1.v4 AS v4, t1.v5 AS v5" al SEEDED-FROM

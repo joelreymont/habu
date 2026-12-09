@@ -1851,15 +1851,19 @@ ENUM fold-on unlinked end ;ENUM
    {: up:^ x:n y:n :}
    up x FOREST-ROOT up up y FOREST-ROOT VEC:AT ! ;
 
-\ The run's forest: the plan's variables, then the run's copies, each joined
+\ A run's place in CONNECT: the item at it, and the place whose item goes
+\ to it.
+STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
+
+\ The run's forest: the plan's variables, then the run's items, each joined
 \ one linked to the variables it binds always.
-: FOREST ( ^plan ^VEC:vector<item> -- ^VEC:vector<n> )
+: FOREST ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
    {: plan run:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: vars:n :}
    plan WORK-AL vars run VEC:COUNT + [type] n VEC:NEW {: up:^ :}
    up VEC:COUNT 0 ?do i up i VEC:AT ! loop
    run VEC:COUNT 0 ?do
-      vars i + {: x:n :} run i VEC:AT {: it:^ :}
+      vars i + {: x:n :} run i VEC:AT PLACE-ITEM @ {: it:^ :}
       it WALK-ITEM? 0= if
          plan it [: if up x rot JOIN-ROOTS else drop then ;] EACH-VAR
       then
@@ -1867,11 +1871,11 @@ ENUM fold-on unlinked end ;ENUM
 
 \ Runs act on the subject and object variables of each walk of the run with
 \ no given end.
-: EACH-OPEN-WALK ( ^plan ^VEC:vector<item> [ n n -- ] -- )
+: EACH-OPEN-WALK ( ^plan ^VEC:vector<place> [ n n -- ] -- )
    {: plan run:^ act :}
    plan TREE {: state :}
    run VEC:COUNT 0 ?do
-      run i VEC:AT {: it:^ :}
+      run i VEC:AT PLACE-ITEM @ {: it:^ :}
       it WALK-ITEM? if
          it ITEM-NODE @ {: triple:n :}
          state triple NODE-A@ state triple NODE-C@ {: s:n o:n :}
@@ -1881,13 +1885,13 @@ ENUM fold-on unlinked end ;ENUM
       then
    loop ;
 
-\ Adds more to the rank of each joined copy whose root's mark is want.
-: +MARKED ( ^VEC:vector<item> ^VEC:vector<n> ^VEC:vector<n>
+\ Adds more to the rank of each joined item whose root's mark is want.
+: +MARKED ( ^VEC:vector<place> ^VEC:vector<n> ^VEC:vector<n>
       ^VEC:vector<bool> bool n -- )
    {: run:^ up:^ es:^ marks:^ want:bool more:n :}
    up VEC:COUNT run VEC:COUNT - {: vars:n :}
    run VEC:COUNT 0 ?do
-      run i VEC:AT WALK-ITEM? 0= if
+      run i VEC:AT PLACE-ITEM @ WALK-ITEM? 0= if
          marks up vars i + FOREST-ROOT VEC:AT @ want xor 0=
          if more es i VEC:AT +! then
       then
@@ -1899,10 +1903,9 @@ ENUM fold-on unlinked end ;ENUM
    up o FOREST-ROOT {: root:n :}
    up s FOREST-ROOT root <> if true far root VEC:AT ! then ;
 
-\ Ranks each joined copy by the walks with no given end: 1 higher unless
-\ joined items lead to such a walk's object and not its subject, and 4
-\ higher where items, such walks too, lead to one.
-: +WALKED ( ^plan ^VEC:vector<item> ^VEC:vector<n> -- )
+\ Ranks joined items by walks with no given end: 1 higher unless items lead to
+\ one's object, not subject; 4 higher where items, such walks too, lead to one.
+: +WALKED ( ^plan ^VEC:vector<place> ^VEC:vector<n> -- )
    {: plan run:^ es:^ :}
    plan WORK-AL {: al:^ :}
    plan run FOREST {: up:^ :}
@@ -1915,19 +1918,19 @@ ENUM fold-on unlinked end ;ENUM
    EACH-OPEN-WALK
    run up es walked true 4 +MARKED ;
 
-\ Each copy's rank while it shares no bound variable: 0 for a walk, 1 for a
+\ Each item's rank while it shares no bound variable: 0 for a walk, 1 for a
 \ joined item, 2 more with a given end, and what +WALKED adds.
-: ENDS ( ^plan ^VEC:vector<item> -- ^VEC:vector<n> )
+: ENDS ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
    {: plan run:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: es:^ :}
    false run VEC:COUNT 0 ?do
-      run i VEC:AT {: it:^ :}
+      run i VEC:AT PLACE-ITEM @ {: it:^ :}
       it WALK-ITEM? dup if 0 else plan it GIVEN-END? if 3 else 1 then then
       es VEC:PUSH ! or
    loop if plan run es +WALKED then es ;
 
-\ Added to the rank of a copy that shares a bound variable: such a walk
-\ comes after such joined items and before every other copy.
+\ Added to the rank of an item that shares a bound variable: such a walk
+\ comes after such joined items and before every other item.
 9 constant LINKED
 LINKED 2 * constant RANK-COUNT
 
@@ -1939,19 +1942,19 @@ LINKED 2 * constant RANK-COUNT
       plan r cols i VEC:AT BINDING-VAR @ s LINKS? if true unloop exit then
    loop false ;
 
-\ A copy holding a variable: its index, and the variable's next holding,
+\ An item holding a variable: its index, and the variable's next holding,
 \ 1-based, 0 for none.
 STRUCTURE holding DERIVE addr FIELD item n FIELD next n ;STRUCTURE
 
-\ CONNECT's copies by rank: each one's rank, -1 once picked, and
-\ its bit in its rank's cells, `span` cells per rank; each variable's first
-\ holding not yet raised, 0 for none.
+\ CONNECT's items by rank, and the spare REORDER moves each cycle through.
 STRUCTURE ranking DERIVE addr
-   FIELD ranks ^VEC:vector<n>
-   FIELD bits ^VEC:vector<n>
-   FIELD span n
+   FIELD ranks ^VEC:vector<n>  \ each item's rank, -1 once picked
+   FIELD bits ^VEC:vector<n>  \ each item's bit in its rank's cells
+   FIELD span n  \ cells per rank in bits
+   \ Each variable's first holding not yet raised, 0 for none.
    FIELD heads ^VEC:vector<n>
    FIELD holdings ^VEC:vector<holding>
+   FIELD spare item
 ;STRUCTURE
 
 : RANK-CELLS ( ^ranking n -- ^n )
@@ -1961,7 +1964,7 @@ STRUCTURE ranking DERIVE addr
    {: rk:^ k:n r:n :}
    r rk RANKING-RANKS @ k VEC:AT !  rk r RANK-CELLS k +BIT ;
 
-\ Clears copy k's bit in its rank's cells.
+\ Clears item k's bit in its rank's cells.
 : -RANK ( ^ranking n -- )
    {: rk:^ k:n :}
    rk RANKING-RANKS @ k VEC:AT @ {: r:n :}
@@ -1975,7 +1978,7 @@ STRUCTURE ranking DERIVE addr
       x 0<> if i 64 * x trailing-zeros + unloop exit then
    loop -1 ;
 
-\ The first copy, in run order, of the highest rank.
+\ The first item, in run order, of the highest rank.
 : NEXT-ITEM ( ^ranking -- n )
    {: rk:^ :}
    RANK-COUNT 0 do
@@ -1983,7 +1986,7 @@ STRUCTURE ranking DERIVE addr
       k -1 > if k unloop exit then
    loop -1 ;
 
-\ Puts copy k first among the copies that hold var; the first such copy puts
+\ Puts item k first among the items that hold var; the first such item puts
 \ var on held.
 : +HOLDING ( ^ranking n n ^VEC:vector<n> -- )
    {: rk:^ k:n var:n held:^ :}
@@ -1993,15 +1996,15 @@ STRUCTURE ranking DERIVE addr
    hs VEC:PUSH {: h:^ :}
    k h HOLDING-ITEM !  head @ h HOLDING-NEXT !  hs VEC:COUNT head ! ;
 
-\ The variables the copies hold, at most: a walk's two ends, or columns.
-: HELD-COUNT ( ^VEC:vector<item> -- n )
+\ The variables the items hold, at most: a walk's two ends, or columns.
+: HELD-COUNT ( ^VEC:vector<place> -- n )
    {: run:^ :}
    0 run VEC:COUNT 0 ?do
-      run i VEC:AT {: it:^ :}
+      run i VEC:AT PLACE-ITEM @ {: it:^ :}
       it WALK-ITEM? if 2 else it ITEM-COLUMNS @ LEN then +
    loop ;
 
-\ Binds var: each copy in the running that binds it always and shares no
+\ Binds var: each item in the running that binds it always and shares no
 \ bound variable yet ranks LINKED higher.
 : RAISE ( ^ranking n -- )
    {: rk:^ var:n :}
@@ -2014,9 +2017,9 @@ STRUCTURE ranking DERIVE addr
       h HOLDING-NEXT @
    repeat drop 0 head ! ;
 
-\ The ranking of the run's copies, in the work arena, each variable they hold
+\ The ranking of the run's items, in the work arena, each variable they hold
 \ that is BOUND-NOW? raised.
-: NEW-RANKING ( ^plan ^VEC:vector<item> ^relation -- ^ranking )
+: NEW-RANKING ( ^plan ^VEC:vector<place> ^relation -- ^ranking )
    {: plan run:^ r:^ :}
    plan WORK-AL {: al:^ :}
    al [type] ranking ALLOC:NEW {: rk:^ :}
@@ -2031,33 +2034,55 @@ STRUCTURE ranking DERIVE addr
    run VEC:COUNT 0 ?do
       i {: k:n :}
       rk k es k VEC:AT @ +RANK
-      plan run k VEC:AT [: if rk k rot held +HOLDING else drop then ;] EACH-VAR
+      plan run k VEC:AT PLACE-ITEM @
+      [: if rk k rot held +HOLDING else drop then ;] EACH-VAR
    loop
    held VEC:COUNT 0 ?do
       held i VEC:AT @ {: var:n :}
       plan r var BOUND-NOW? if rk var RAISE then
    loop rk ;
 
-\ Takes the picked copy out of the running and binds the variables it binds
+\ Takes the picked item out of the running and binds the variables it binds
 \ always, as its join will.
-: PICKED ( ^plan ^ranking ^VEC:vector<item> n -- )
+: PICKED ( ^plan ^ranking ^VEC:vector<place> n -- )
    {: plan rk:^ run:^ k:n :}
    rk k -RANK  -1 rk RANKING-RANKS @ k VEC:AT !
-   plan run k VEC:AT [: if rk swap RAISE else drop then ;] EACH-VAR ;
+   plan run k VEC:AT PLACE-ITEM @
+   [: if rk swap RAISE else drop then ;] EACH-VAR ;
 
 : COPY-ITEM ( ^item ^item -- )
    {: from:^ to:^ :} from @ to ! ;
 
-\ Copies of items from..to.
-: COPY-RUN ( ^plan ^VEC:vector<item> n n -- ^VEC:vector<item> )
+\ The places of items from..to, in the work arena.
+: PLACES ( ^plan ^VEC:vector<item> n n -- ^VEC:vector<place> )
    {: plan items:^ from:n to:n :}
-   plan WORK-AL 0 [type] item VEC:NEW {: run:^ :}
-   run to from - VEC:RESERVE
-   to from ?do items i VEC:AT run VEC:PUSH COPY-ITEM loop run ;
+   plan WORK-AL to from - [type] place VEC:NEW {: run:^ :}
+   to from ?do
+      items i VEC:AT run i from - VEC:AT PLACE-ITEM !
+   loop run ;
 
-\ Puts items from..to, the run r joins next, in the header's connected order,
-\ walks included, from a work-arena run of their copies: the one place a
-\ run's order is decided, which RUN folds between and at its walks.
+\ Copies into place k the item at its source, the spare for place j, and
+\ makes k its own source; gives the place emptied.
+: FILL ( ^VEC:vector<place> ^item n n -- n )
+   {: run:^ spare:^ j:n k:n :}
+   run k VEC:AT {: at:^ :}
+   at PLACE-SOURCE @ {: src:n :}  k at PLACE-SOURCE !
+   src j = if spare else run src VEC:AT PLACE-ITEM @ then
+   at PLACE-ITEM @ COPY-ITEM src ;
+
+\ Moves into each place the item at its source, a cycle at a time through
+\ the spare, so an item already in place is not copied.
+: REORDER ( ^VEC:vector<place> ^item -- )
+   {: run:^ spare:^ :}
+   run VEC:COUNT 0 ?do
+      run i VEC:AT PLACE-SOURCE @ i <> if
+         run i VEC:AT PLACE-ITEM @ spare COPY-ITEM
+         i begin {: k:n :} run spare i k FILL dup i = until drop
+      then
+   loop ;
+
+\ Puts items from..to, the run r joins next, walks included, in the header's
+\ connected order: the one word that decides a run's order.
 : CONNECT ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    to from - 2 < if exit then
@@ -2068,13 +2093,14 @@ STRUCTURE ranking DERIVE addr
    loop
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
-   plan items from to COPY-RUN {: run:^ :}
+   plan items from to PLACES {: run:^ :}
    plan run r NEW-RANKING {: rk:^ :}
-   to from ?do
+   run VEC:COUNT 0 ?do
       rk NEXT-ITEM {: k:n :}
-      run k VEC:AT items i VEC:AT COPY-ITEM
+      k run i VEC:AT PLACE-SOURCE !
       plan rk run k PICKED
-   loop work mark ARENA:CUT ;
+   loop
+   run rk RANKING-SPARE REORDER  work mark ARENA:CUT ;
 
 \ Whether no column of the item LINKS? at s.
 : UNLINKED? ( ^plan ^item ^relation n -- bool ) SHARES? 0= ;
