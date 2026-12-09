@@ -1,7 +1,7 @@
 \ bspline.f - B-spline curves and surfaces in binary64, package BSPLINE: the
 \ point and its first derivatives at a parameter, non-rational or rational,
-\ a curve split in two at a parameter, and the natural cubic spline through
-\ points.
+\ a curve split in two at a parameter, a curve's nearest point to a point,
+\ and the natural cubic spline through points.
 \ Knots are flat, each repeated by its multiplicity, in a `str` over binary64
 \ cells. KNOTS! checks them once for a degree into a caller's `knots` record,
 \ NET! checks points and weights once into a caller's `net` record, and
@@ -46,13 +46,26 @@
 \ (t - k_(l+i))/(k_(s+1+i) - k_(l+i)), l = s - p + j, for i from 0 to
 \ p - j - r, as the homogeneous w x, w y, w z, w move; W_0 is then the
 \ new pole l and W_(p-j-r) the new pole s - r + h - j.
+\ CURVE-NEAREST looks for the least squared distance d2 = |C(t) - P|^2,
+\ half of whose derivative is f(t) = C'(t) . (C(t) - P). It probes the
+\ range's start and, in each nonempty span, 4p evenly spaced parameters,
+\ the span's end the last. Where f is below 0 at one probe and above 0 at
+\ the next, a local minimum lies between them, or a knot where C' jumps
+\ and f with it: a secant search with Illinois's halving of the end kept
+\ twice, bisecting after any step that leaves more than half the bracket,
+\ narrows it until f is 0 at its probe, which is then the minimum, or its
+\ ends are adjacent binary64, the upper then the minimum, the knot itself
+\ at a jump: d2, flat to binary64 there, would place it only to about
+\ 2^-26 of the distance, f's sign to f's rounding.
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
 \ they name, the vector SPLIT appends to and the vectors THROUGH appends to
-\ and works in. TASK-LOCAL: the evaluation's and the split's working poles
-\ and the origin, TASK:+USERS slots.
+\ and works in. TASK-LOCAL: the evaluation's and the split's working poles,
+\ the origin, and the nearest point's target, probes and bracket, TASK:+USER
+\ and TASK:+USERS slots.
 
 require src/lib/error.f
 require src/lib/fmath.f
+require src/lib/ieee754.f
 require src/lib/span.f
 require src/lib/task.f
 require src/lib/vector.f
@@ -84,6 +97,8 @@ public
    ERROR:CODE E-SPLIT-PARAMETER
 -10178 s" a periodic B-spline to split; state its knots as not periodic, which covers one period, and split that"
    ERROR:CODE E-SPLIT-PERIODIC
+-10179 s" a point that is not finite given for a B-spline curve's nearest point to it; give a point whose x, y and z are finite"
+   ERROR:CODE E-NEAREST-POINT
 
 25 constant MAX-DEGREE
 
@@ -698,5 +713,162 @@ public
    k nt t s r lb  lb lc cells +  CUT
    out a p rat lk ln STORE
    out lc cells SPAN:SKIP m p rat rk rn STORE ;
+
+private
+
+\ P, x y z: the point d2 and f measure from.
+3 TASK:+USERS TARGET r
+\ The nearest candidate so far, t and d2, and the last sample, t, f, d2.
+2 TASK:+USERS BEST r
+3 TASK:+USERS PREV r
+\ The bracket: a, f(a), b, f(b), f(a) < 0 < f(b), as Illinois halves each f.
+4 TASK:+USERS BRACKET r
+\ The end the last step moved: 0 for a, 1 for b, -1 before any.
+TASK:+USER MOVED n
+\ Whether the last step left over half the bracket: the next then bisects.
+TASK:+USER WIDE bool
+
+4 constant SAMPLES-PER-DEGREE
+
+: DOT ( r r r r r r -- r )
+   {: a:r b:r c:r x:r y:r z:r :}
+   a x f*  b y f* f+  c z f* f+ ;
+
+\ x y z less P.
+: GAP ( r r r -- r r r )
+   {: x:r y:r z:r :}
+   x 0 TARGET @ f-  y 1 TARGET @ f-  z 2 TARGET @ f- ;
+
+\ f and d2 at t.
+: PROBE ( ^knots ^net r -- r r )
+   {: k:^ nt:^ t:r :}
+   k nt t CURVE-AT {: dx:r dy:r dz:r :}
+   GAP {: gx:r gy:r gz:r :}
+   gx gy gz dx dy dz DOT  gx gy gz gx gy gz DOT ;
+
+\ The point at t, d2 from P, as the answer when it is nearer than BEST's.
+: OFFER ( r r -- )
+   {: t:r d2:r :}
+   d2 1 BEST @ f< if t 0 BEST !  d2 1 BEST ! then ;
+
+: CANDIDATE ( ^knots ^net r -- )
+   {: k:^ nt:^ t:r :}
+   k nt t PROBE {: f:r d2:r :}
+   t d2 OFFER ;
+
+\ The secant point of the bracket, or its middle when the last step left it
+\ wide or the secant point rounds onto an end.
+: TRIAL ( -- r )
+   0 BRACKET @ 1 BRACKET @ 2 BRACKET @ 3 BRACKET @
+   {: a:r fa:r b:r fb:r :}
+   b a f- {: w:r :}  w 0.5 f* a f+ {: mid:r :}
+   WIDE @ if mid exit then
+   a  fa w f*  fb fa f- f/  f- {: t:r :}
+   t a f>  t b f<  and if t else mid then ;
+
+\ End e of the bracket moved to t, f; the other end's f halved when e was
+\ also the end moved last.
+: SET-END ( n r r -- )
+   {: e:n t:r f:r :}
+   MOVED @ e = if 3 e 2 * - BRACKET dup @ 0.5 f* swap ! then
+   t e 2 * BRACKET !  f e 2 * 1+ BRACKET !  e MOVED ! ;
+
+: WIDTH ( -- r ) 2 BRACKET @ 0 BRACKET @ f- ;
+
+: SHRINK ( r r -- )
+   {: t:r f:r :}
+   WIDTH {: was:r :}
+   f 0.0 f< if 0 else 1 then t f SET-END
+   WIDTH was 0.5 f* f> WIDE ! ;
+
+\ One step of the search: false, the minimum at b, once f is 0 at the
+\ step's probe or the bracket cannot narrow.
+: ITERATE ( ^knots ^net -- bool )
+   {: k:^ nt:^ :}
+   TRIAL {: t:r :}
+   t 0 BRACKET @ f>  t 2 BRACKET @ f<  and 0= if false exit then
+   k nt t PROBE {: f:r d2:r :}
+   f f0= if t 2 BRACKET ! false exit then
+   t f SHRINK true ;
+
+\ The search over a, fa < 0 and b, fb > 0, and its minimum offered.
+: ROOT ( ^knots ^net r r r r -- )
+   {: k:^ nt:^ a:r fa:r b:r fb:r :}
+   a 0 BRACKET !  fa 1 BRACKET !  b 2 BRACKET !  fb 3 BRACKET !
+   -1 MOVED !  false WIDE !
+   begin k nt ITERATE 0= until
+   k nt 2 BRACKET @ CANDIDATE ;
+
+\ The probe at t: the search between it and the last sample when f goes
+\ from below 0 to above 0 between them, and t offered when f is 0.
+: SAMPLE ( ^knots ^net r -- )
+   {: k:^ nt:^ t:r :}
+   k nt t PROBE {: f:r d2:r :}
+   0 PREV @ 1 PREV @ {: a:r fa:r :}
+   fa 0.0 f<  f 0.0 f>  and if k nt a fa t f ROOT then
+   f f0= if t d2 OFFER then
+   t 0 PREV !  f 1 PREV !  d2 2 PREV ! ;
+
+\ Sample j of m over [lo, hi], hi itself the last.
+: SAMPLE-AT ( r r n n -- r )
+   {: lo:r hi:r j:n m:n :}
+   j m = if hi exit then
+   hi lo f- j s>f f* m s>f f/ lo f+ ;
+
+: SPAN-SCAN ( ^knots ^net r r -- )
+   {: k:^ nt:^ lo:r hi:r :}
+   k KNOTS-DEGREE @ SAMPLES-PER-DEGREE * {: m:n :}
+   m 0 ?do k nt  lo hi i 1+ m SAMPLE-AT  SAMPLE loop ;
+
+: SCAN ( ^knots ^net -- )
+   {: k:^ nt:^ :}
+   k KNOTS-FLAT @ REALS {: f:^ :}
+   k POLES k KNOTS-DEGREE @ ?do
+      f i CELL@ f i 1+ CELL@ {: lo:r hi:r :}
+      lo hi f< if k nt lo hi SPAN-SCAN then
+   loop ;
+
+: TARGET! ( r r r -- )
+   {: x:r y:r z:r :}
+   x FMATH:FINITE? y FMATH:FINITE? and z FMATH:FINITE? and
+   0= if E-NEAREST-POINT throw then
+   x 0 TARGET !  y 1 TARGET !  z 2 TARGET ! ;
+
+\ The probe at the range's start, the first sample, offered when d2 does
+\ not fall from it into the range.
+: START ( ^knots ^net -- )
+   {: k:^ nt:^ :}
+   k RANGE drop {: lo:r :}
+   lo 0 BEST !  $7FF0000000000000 IEEE754:BITS>F64 1 BEST !
+   k nt lo PROBE {: f:r d2:r :}
+   f 0.0 f>= if lo d2 OFFER then
+   lo 0 PREV !  f 1 PREV !  d2 2 PREV ! ;
+
+\ The range's end, the last sample, offered when d2 does not fall from it
+\ into the range.
+: FINISH ( -- )
+   1 PREV @ 0.0 f<= if 0 PREV @ 2 PREV @ OFFER then ;
+
+public
+
+\ The parameter t of the point of the curve with knots k and points and
+\ weights nt nearest to P = x y z over k's range, and its distance
+\ |C(t) - P|. Of the curve's local nearest points it answers the nearest
+\ among each range end d2 does not fall into the range from, each probe
+\ where f is 0, and each that is the only zero or jump of f between two
+\ neighbouring probes, 4p a span: a zero found to the binary64 above it or
+\ where f rounds to 0, a jump, at a knot where C' jumps, at that knot; the
+\ lowest t among equals. When the nearest of all shares its probe step
+\ with another zero or jump of f it can be missed, and the answer is then
+\ a farther local one. d2 is compared in binary64, so distances under
+\ about 2^-537 compare as 0 and of 2^512 or more as infinite. Rejects
+\ nt of another count than k's poles (E-POLE-COUNT) and a coordinate of P
+\ not finite (E-NEAREST-POINT).
+: CURVE-NEAREST ( ^knots ^net r r r -- r r )
+   {: k:^ nt:^ x:r y:r z:r :}
+   nt NET-COUNT @ k POLES <> if E-POLE-COUNT throw then
+   x y z TARGET!  k nt START  k nt SCAN  FINISH
+   0 BEST @ {: t:r :}
+   t  k nt t CURVE-AT 2drop drop GAP FMATH:HYPOT3 ;
 
 ;package

@@ -14,8 +14,11 @@
 \ POINT-TOL. The splines THROUGH makes meet their points, their second
 \ derivative 0 at the ends, and points on a line give the line, within
 \ FIT-TOL. A curve split in two, clamped, unclamped or rational, at a knot
-\ or between, agrees with its pieces within SPLIT-TOL. Each rejection by
-\ its code.
+\ or between, agrees with its pieces within SPLIT-TOL. The nearest point
+\ of a cubic and of the circle to a point on them, off them along a normal
+\ and beyond an end along its tangent, and of a path of lines to points
+\ with three local nearest points and to one nearest its corner. Each
+\ rejection by its code.
 require src/lib/test/assert.f
 require src/lib/bspline.f
 require src/lib/fmath.f
@@ -654,11 +657,78 @@ TYPED-VARIABLE RN BSPLINE:net
    CLAMPED-SPLITS UNCLAMPED-SPLITS CIRCLE-SPLITS BAD-SPLITS
    PIECES @ VEC:DELETE ;
 
+\ ---- nearest points
+
+\ Not derived bounds: a search that ends on adjacent binary64 lands far
+\ inside them on these curves, whose poles are at most 24 from 0.
+: NEAR-TOL ( -- r ) 1.0 -40 FMATH:LDEXP ;
+
+\ The nearest point to x y z is at t, distance d.
+: NEAREST ( r r r r r -- )
+   {: x:r y:r z:r t:r d:r :}
+   KU NT x y z BSPLINE:CURVE-NEAREST {: got:r dist:r :}
+   got t NEAR-TOL NEAR  dist d NEAR-TOL NEAR ;
+
+\ The point at t, and the point h from it along a normal to the curve.
+: ON-AND-OFF ( r r -- )
+   {: t:r h:r :}
+   KU NT t BSPLINE:CURVE-AT {: x:r y:r z:r dx:r dy:r dz:r :}
+   x y z t 0.0 NEAREST
+   dx dy 0.0 FMATH:HYPOT3 h f/ {: s:r :}
+   x dy s f/ f-  y dx s f/ f+  z t h NEAREST ;
+
+\ The clamped cubic of CLAMPED-SPLITS: inside a span and at a knot; then a
+\ quarter of the end derivative beyond each end, answered as the end
+\ itself, the distance exact.
+: CUBIC-NEAREST ( -- )
+   4 0 ?do 0.0 i SET-KNOT  3.0 i 6 + SET-KNOT loop
+   1.0 4 SET-KNOT  2.0 5 SET-KNOT
+   KNOTS-U 10 PREFIX 3 false KU BSPLINE:KNOTS!
+   6 false 3 POLES! drop
+   1.3 0.015625 ON-AND-OFF  2.0 0.015625 ON-AND-OFF
+   KU NT -1.75 2.5 -3.5 BSPLINE:CURVE-NEAREST
+   2.25 SAME 0.0 SAME
+   KU NT 30.75 -10.5 -4.25 BSPLINE:CURVE-NEAREST
+   6.75 1.5 2.25 FMATH:HYPOT3 SAME 3.0 SAME ;
+
+\ The clamped rational circle, inside a span and at a knot.
+: CIRCLE-NEAREST ( -- )
+   0.0 KNOTS-U 0 PUT  1 DOUBLES!  4.0 KNOTS-U 11 PUT
+   KNOTS-U 12 PREFIX 2 false KU BSPLINE:KNOTS!
+   SQUARE!  1.3 0.25 ON-AND-OFF  3.0 0.25 ON-AND-OFF ;
+
+\ A point not finite and a net of another count.
+: BAD-NEAREST ( -- )
+   [: KU NT INF 0.0 0.0 BSPLINE:CURVE-NEAREST 2drop ;]
+   BSPLINE:E-NEAREST-POINT TTHROWSQ
+   [: KU NT 0.0 0.0 0.0 0.0 f/ BSPLINE:CURVE-NEAREST 2drop ;]
+   BSPLINE:E-NEAREST-POINT TTHROWSQ
+   POINTS 24 PREFIX EMPTY NT BSPLINE:NET!
+   [: KU NT 0.0 0.0 0.0 BSPLINE:CURVE-NEAREST 2drop ;]
+   BSPLINE:E-POLE-COUNT TTHROWSQ ;
+
+\ Lines (0,0) (2,0) (2,2) (0,2), knots 0 0 1 2 3 3: three local nearest
+\ points, the nearest last, then first; then the corner at t = 1 nearest.
+: PATH-NEAREST ( -- )
+   0.0 0 SET-KNOT  0.0 1 SET-KNOT  1.0 2 SET-KNOT  2.0 3 SET-KNOT
+   3.0 4 SET-KNOT  3.0 5 SET-KNOT
+   KNOTS-U 6 PREFIX 1 false KU BSPLINE:KNOTS!
+   12 0 ?do 0.0 POINTS i PUT loop
+   2.0 POINTS 3 PUT  2.0 POINTS 6 PUT  2.0 POINTS 7 PUT
+   2.0 POINTS 10 PUT
+   POINTS 12 PREFIX EMPTY NT BSPLINE:NET!
+   1.1 1.5 0.0 2.45 0.5 NEAREST
+   1.1 0.5 0.0 0.55 0.5 NEAREST
+   KU NT 3.0 -1.0 0.0 BSPLINE:CURVE-NEAREST
+   -1.0 1.0 0.0 FMATH:HYPOT3 SAME  1.0 SAME ;
+
+: NEARESTS ( -- ) CUBIC-NEAREST CIRCLE-NEAREST BAD-NEAREST PATH-NEAREST ;
+
 public
 : RUN ( -- )
    T-RESET
    BEZIERS END-POLE CIRCLES FLAT SEAM RANDOM THROUGHS REJECTIONS SPLITS
-   T-REPORT ;
+   NEARESTS T-REPORT ;
 
 ;package
 
