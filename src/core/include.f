@@ -1960,7 +1960,7 @@ public
 \ its own beneath it; the quotation throws for a rejected file.
 : USE ( [ str str str [ n n -- nominal ] -- renders nominal roots ] -- ) LOAD-XT ! ;
 : CURRENT ( -- [ str str str [ n n -- nominal ] -- renders nominal roots ] ) LOAD-XT @ ;
-: RESET ( -- ) [: ORDINARY ;] LOAD-XT ! ;
+: RESET ( -- ) ['] ORDINARY LOAD-XT ! ;
 
 ;package
 
@@ -2498,7 +2498,7 @@ EXPORT CHECK:SPLIT-STR-FILE?
    split CHECKER-SPLIT-STR !
    rc 0 <> if rc throw then ;
 
-: INTERPRET-INSTALL ( -- ) [: evaluate-range ;] INTERPRET-XT ! ;
+: INTERPRET-INSTALL ( -- ) ['] evaluate-range INTERPRET-XT ! ;
 INTERPRET-INSTALL
 
 public
@@ -2871,8 +2871,8 @@ package SOURCE-INPUT
 public
 
 : RESET ( -- )
-   [: SOURCE-ROOT:CANON-OS ;] CANON-XT !
-   [: SOURCE-ROOT:READ-OS ;] READ-XT ! ;
+   ['] SOURCE-ROOT:CANON-OS CANON-XT !
+   ['] SOURCE-ROOT:READ-OS READ-XT ! ;
 
 ;package
 

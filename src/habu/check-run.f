@@ -49,7 +49,8 @@
 \   LOOSE           a step that may run while a  ENDED           as a step only
 \                   loader hook holds a word the                 whose run tells
 \                   program loaded whose type
-\                   does not tell what it does
+\                   does not tell what it does,
+\                   or a quotation
 \   EXACT           a step that may not run      ENDED           as a step only
 \                   inside a run while a loader                  whose run tells
 \                   hook holds such a word
@@ -78,13 +79,14 @@
 \ takes no unknown cell, and, in LOOSE, when its run reaches no word the program
 \ loaded whose type does not tell what it does: such a word may decide by memory
 \ what it defines or reads. Once a loader hook (the unit runner, the file
-\ interpreter, the source reader's canon or read) holds such a word, any engine
-\ step may run it, and in LOOSE the check cannot follow it. A skipped step's
-\ cells are dropped and as many zeros as it leaves are pushed, each marked
-\ unknown. In LOOSE every cell a step's run leaves is marked unknown too, since
-\ the check cannot tell which runs read memory a skipped word would have
-\ written. A mark is kept by its cell's address, so an evaluated text sees its
-\ caller's; no mark lies at or above the top of the stack between steps.
+\ interpreter, the source reader's canon or read) holds such a word, or a
+\ quotation, whose effect no type states, any engine step may run it, and in
+\ LOOSE the check cannot follow it. A skipped step's cells are dropped and as
+\ many zeros as it leaves are pushed, each marked unknown. In LOOSE every cell
+\ a step's run leaves is marked unknown too, since the check cannot tell which
+\ runs read memory a skipped word would have written. A mark is kept by its
+\ cell's address, so an evaluated text sees its caller's; no mark lies at or
+\ above the top of the stack between steps.
 \
 \ The program's own text is a file the interpreter reads or the root stream;
 \ text a run hands the interpreter, as `evaluate` does, is not. In LOOSE no
@@ -137,7 +139,6 @@ EXPORT REJECTION:LINK@
 EXPORT REJECTION:FRAME-BYTES$
 EXPORT REJECTION:FRAME-FILE$
 EXPORT CHECK:REC-HOME-SYM
-EXPORT XREF:NAMED-AT?
 EXPORT XREF:SEAL-NDICT@
 EXPORT SOURCE-ROOT:INTERPRET-XT
 EXPORT SOURCE-INPUT:CANON-XT
@@ -268,17 +269,14 @@ variable MARKS-CAP
 \ The hooks' types state no fact beyond these.
 CAST: XT>N ( [ R -- S renders nominal roots ] -- n )
 
-\ Whether a record the program made enters at xt.
-: NAMED-OWN? ( n -- bool ) {: xt:n :}
-   ndict@ SEAL-NDICT@ ?do i XREF-REC xt NAMED-AT? if true unloop exit then loop
-   false ;
+-1 constant UNNAMED     \ HOOK-SYM's answer for code no named record enters at
 
 \ The word the program loaded that enters at xt, when its type does not tell
-\ what it does; 0 for none. An alias the program made of an engine word is the
-\ engine's.
+\ what it does; UNNAMED for a quotation, whose effect no type states; 0 for
+\ none. An alias the program made of an engine word is the engine's.
 : HOOK-SYM ( n -- n ) {: xt:n :}
-   xt NAMED-OWN? 0= if 0 exit then
    xt XREF:ENTRY-REC {: ix:n :}
+   ix 0 < if UNNAMED exit then
    ix SEAL-NDICT@ < if 0 exit then
    ix XREF-REC REC-HOME-SYM {: sym:n :}
    sym 0= if 0 exit then
@@ -286,6 +284,11 @@ CAST: XT>N ( [ R -- S renders nominal roots ] -- n )
    sym ;
 
 : HOOK-UNTOLD$ ( n -- str ) {: sym:n :} sym  sym CTL-FLAGS-SYM  0 UNTOLD-OF ;
+
+\ What a step may do while a loader hook holds hook, a word or UNNAMED.
+: HOOK-WHAT$ ( n -- str )
+   UNNAMED = if s" may run a loader hook's quotation, whose effect only its run tells" exit then
+   s" may run a loader hook's word" ;
 
 \ The first word HOOK-SYM answers among those the loader runs from its hooks:
 \ the unit runner, the file interpreter, and the source reader's canon and read.
@@ -401,7 +404,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    ;MATCH ;
 
 \ Ends the check at the token t, whose word does what the text says and, for
-\ a nonzero hook, may run that word; the help says to check the code after the
+\ a nonzero hook, may run that word or quotation; the help says to check the code after the
 \ token after. file: the file a token of the root stream starts, named in place
 \ of t and placed when it has bytes; empty for none.
 : STOPPED ( str n n str str str str n -- )
@@ -412,7 +415,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    s" E-CHECK-STOPPED" REJECTION:OPEN
    s" the check ends at " SAY  stream if file else t then TICKS
    s" , which " SAY  what SAY
-   hook 0<> if
+   hook 0<>  hook UNNAMED <>  and if
       s"  " SAY  hook SAY-WORD  s" , which " SAY  hook HOOK-UNTOLD$ SAY
    then
    stream 0=  bytes STR:LEN 0<>  or if
@@ -434,7 +437,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
 \ read source.
 : STOP-UNTOLD ( str n n -- ) {: t:str sym:n why:n :}
    why HOOKS = if
-      t LOOSE-SYM @ EARLIER s" may run a loader hook's word"
+      t LOOSE-SYM @ EARLIER sym HOOK-WHAT$
       SRCLOC:TOKEN$ >str s" " s" " sym STOPPED
    then
    UNTOLD$ {: what:str :}
@@ -461,7 +464,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    RUN-TOKEN @ STR:LEN 0= if exit then
    HOOKED {: hook:n :}
    hook 0<> if
-      RUN-TOKEN @ sym EARLIER s" may run a loader hook's word" RUN-TOKEN @ s" " s" "
+      RUN-TOKEN @ sym EARLIER hook HOOK-WHAT$ RUN-TOKEN @ s" " s" "
       hook STOPPED
    then ;
 

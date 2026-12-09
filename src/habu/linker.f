@@ -5719,7 +5719,7 @@ EXPORT CHECK:DROP-FACTS
 
 : ROUTE ( -- )
    SOURCE-UNIT:CURRENT PRIOR-RUNNER !
-   [: RUN-FILE ;] SOURCE-UNIT:USE
+   ['] RUN-FILE SOURCE-UNIT:USE
    construct step routed PROGRESS ! ;
 
 \ From here header stores go to the space; a rejection pending is a build's alone, which this and IMAGE-OUT drop.
