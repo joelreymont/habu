@@ -1,8 +1,9 @@
 \ boot.f - the windows-x86-64 seam's boot words, package X64BOOT: the VM
 \ stacks, the DATA window, the commit of its static data and its fill from the
 \ PE carrier, the argument and environment vectors, the vectored exception
-\ handler that commits DATA's other pages on first touch, the console stop
-\ stub, and an engine's code region and definition occurrence table.
+\ handler, which commits DATA's other pages on first touch and gives any other
+\ exception crash.f's rows, the console stop stub, and an engine's code region
+\ and definition occurrence table.
 \
 \ Windows never overcommits, so DATA is reserved whole at DATA-VA. A KERNEL32
 \ call that reaches an uncommitted page in kernel mode (ReadFile, WriteFile)
@@ -37,16 +38,14 @@ require src/os/windows-x86-64/sys.f
 require src/os/windows/pe.f
 require src/os/fixed-layout.f
 require src/habu/boot-x64.f
+require src/os/windows-x86-64/fault-frame.f
+require src/arch/x86-64/fault.f
 
 package X64BOOT
 using X64ASM
 using X64CODE
 
-\ The access violation's code; ExceptionInformation[0], the access kind, and
-\ [1], the faulting address, as EXCEPTION_RECORD offsets; one commit's bytes.
-$C0000005 constant ACCESS-VIOLATION
-32 constant FAULT-KIND-AT
-40 constant FAULT-ADDRESS-AT
+\ One commit's bytes.
 $1000 constant COMMIT-BYTES
 
 \ The commit-on-touch handler's label, which DATA-REGION, makes and registers
@@ -205,23 +204,23 @@ variable COMMIT-BAD
    last LBL,  RET, ;
 
 \ The vectored handler: a read or write fault inside DATA commits its page
-\ and resumes; any other exception continues the search. A failed commit dies.
+\ and resumes; any other exception goes to crash.f's rows, with rcx still the
+\ EXCEPTION_POINTERS. A failed commit dies.
 : FAULT-STUBS, ( label label label label -- ) {: crash:label rest:label stub:label last:label :}
-   LBL LBL {: search:label failed:label :}
-   DATA-FAULT @ >LABEL LBL,  crash LBL,  rest LBL,
+   LBL {: failed:label :}
+   DATA-FAULT @ >LABEL LBL,
    RAX RCX MEM-AT ASM-SINK ENC-MOV-RM                  \ the EXCEPTION_RECORD
-   1 >R32 RAX MEM-AT ASM-SINK ENC-MOV32-RM             \ its code
+   8 >R32 RAX MEM-AT ASM-SINK ENC-MOV32-RM             \ its code
    RDX ACCESS-VIOLATION IMM64,
-   RCX RDX ASM-SINK ENC-CMP-RR  C-NE search JCC,
-   RDX RAX FAULT-KIND-AT MEM-OFF ASM-SINK ENC-MOV-RM   \ 0 read, 1 write, 8 DEP
-   RCX 1 IMM64,
-   RDX RCX ASM-SINK ENC-CMP-RR  C-A search JCC,
+   R8 RDX ASM-SINK ENC-CMP-RR  C-NE crash JCC,
+   RDX RAX FAULT-KIND-AT MEM-OFF ASM-SINK ENC-MOV-RM
+   RDX 1 >IMM8 ASM-SINK ENC-CMP-RI8  C-A crash JCC,
    RDX RAX FAULT-ADDRESS-AT MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RDX ASM-SINK ENC-MOV-RR
-   RCX FIXED-LAYOUT:DATA-VA IMM64,
-   RAX RCX ASM-SINK ENC-SUB-RR
-   RCX FIXED-LAYOUT:DATA-SIZE IMM64,
-   RAX RCX ASM-SINK ENC-CMP-RR  C-AE search JCC,
+   R8 FIXED-LAYOUT:DATA-VA IMM64,
+   RAX R8 ASM-SINK ENC-SUB-RR
+   R8 FIXED-LAYOUT:DATA-SIZE IMM64,
+   RAX R8 ASM-SINK ENC-CMP-RR  C-AE crash JCC,
    PAGE-READWRITE PUSH-IMM,  MEM-COMMIT PUSH-IMM,  COMMIT-BYTES PUSH-IMM,
    RCX RDX ASM-SINK ENC-MOV-RR
    RCX COMMIT-BYTES negate >IMM32 ASM-SINK ENC-AND-RI32
@@ -229,8 +228,8 @@ variable COMMIT-BAD
    s" VirtualAlloc" 4 WIN-CALL,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E failed JCC,
    RAX -1 IMM64,  RET,
-   search LBL,
-   RAX ZERO-REG,  RET,
+   crash rest last CRASH-HANDLER,
+   rest LBL,
    failed LBL,
    s" hb: committing data memory failed; the faulting address:"
    EXIT-STATUS:SYSTEM RDX X64CRASH:DIE-LINE-VALUE,

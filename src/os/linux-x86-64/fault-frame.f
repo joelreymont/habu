@@ -2,7 +2,8 @@
 \ X64BOOT: the kernel's struct sigaction and the words that install an action,
 \ the ucontext's register slots, the siginfo's fault address, the signal
 \ numbers, the kernel's stack_t and the signal-stack test, and the handler's
-\ entry, its fault-kind and no-address tests, its resume and its death.
+\ entry, its fault-kind and no-address tests, its resume, its death and where a
+\ fault that is not Habu code's goes.
 require src/core/exit-status.f
 require src/core/cell.f
 require src/arch/x86-64/asm.f
@@ -163,6 +164,10 @@ $10 constant SI-ADDR                    \ siginfo_t._sifields._sigfault.si_addr
    RSP CELL >IMM8 ASM-SINK ENC-ADD-RI8  NR-SIGRETURN SYS,
    \ Reached only if rt_sigreturn fails.
    RDI EXIT-STATUS:SYSTEM IMM64,  NR-EXIT-GROUP SYS, ;
+
+\ A signal that is not a memory fault, or a fault that is not Habu code's,
+\ takes the dump.
+: NOT-OURS ( label label -- label ) drop ;
 
 ;using
 ;using

@@ -5,25 +5,28 @@
 \
 \ The handler is the twin of crash.f EMIT-CRASH-HANDLER. It resumes the thread
 \ only at another rip, so it owns every register: it keeps what FAULT-ENTRY,
-\ takes and the text base where neither the printer nor `syscall` writes.
+\ takes and the text base where neither the printer nor an OS call writes.
 \
-\ It gives a signal the first of crash.f's rows that holds, rows 1 to 6 only to
-\ a SIGSEGV or SIGBUS:
-\ 0. a saved rip in the crash handler's own code: death by the signal, no dump;
+\ It gives a fault the first of crash.f's rows that holds, rows 1 to 6 only to
+\ a memory fault: a SIGSEGV or SIGBUS on Linux, an ACCESS_VIOLATION,
+\ IN_PAGE_ERROR or STACK_OVERFLOW on Windows. Any other signal or exception
+\ goes where NOT-OURS sends it.
+\ 0. a saved rip in the crash handler's own code: FAULT-DIE,, no dump;
 \ 1. not a fetch (rip = fault address), and the fault address within
 \    STACK-ABI:MACHINE-REACH of the saved rsp, either side, whatever code
 \    faulted: crash.f's machine-stack record, `at` the saved rip, and exit
 \    EXIT-STATUS:STACK-BOUNDS;
 \ 2. not Habu code -- a saved rbp of 0, code interrupted on this thread's
-\    signal stack, or a code pc in the signal handlers FAULT-STUBS, lays out
+\    Linux signal stack, or a code pc in the handlers FAULT-STUBS, lays out
 \    or outside the image's text and the code region's code, or a fetch from
-\    a call to foreign code, whose return point holds its FOREIGN-MARK: the
-\    dump, read through no saved register but [saved rsp] and the mark, which
-\    MARK, bounds. The code pc is the saved rip, or for a fetch the call that
-\    jumped, at the return point less 1 it left at [saved rsp], read with no
-\    bound: a fetch leaves rsp where the jumping code's stack was, as a call
-\    wrote [rsp] and a jmp or ret left rsp in the stack, and a fault reading
-\    it is row 0's;
+\    a call to foreign code, whose return point holds its FOREIGN-MARK: where
+\    NOT-OURS sends it, the dump on Linux, passed on on Windows so a DLL's own
+\    handler gets its own faults. It reads no saved register but [saved rsp]
+\    and the mark, which MARK, bounds. The code pc is the saved rip, or for a
+\    fetch the call that jumped, at the return point less 1 it left at [saved
+\    rsp], read with no bound: a fetch leaves rsp where the jumping code's
+\    stack was, as a call wrote [rsp] and a jmp or ret left rsp in the stack,
+\    and a fault reading it is row 0's;
 \ 3. FAULT-MARK-CELL set in the saved rbp's DATA, a fault while one is
 \    delivered: the dump;
 \ 4. the data stack's low guard page and FLOORREC-CELL set: the thread resumes
@@ -42,14 +45,15 @@
 \    EXIT-STATUS:MEMORY-FAULT and every other register as it faulted, so rbp
 \    is DATA, where the kernel's THROW, throws the code.
 \
-\ The dump, which every other signal takes too, writes to fd 2, one write per
-\ line: HEAD$, then sixteen lowercase hex digits per line for the signal, the
-\ sixteen registers by number and rip, then the 24 bytes from rip - 8 as three
-\ cells in memory order, each 0 unless its eight bytes lie in the code region.
+\ The dump writes to fd 2, one write per line: HEAD$, then sixteen lowercase
+\ hex digits per line for the signal or the exception code, the sixteen
+\ registers by number and rip, then the 24 bytes from rip - 8 as three cells in
+\ memory order, each 0 unless its eight bytes lie in the code region.
 \ The region lies a fixed distance past the text, so its base comes
 \ rip-relative, never from the saved r13, and the handler reads no address it
-\ cannot prove mapped. Then the process dies by FAULT-DIE,, as row 0 does
-\ without the dump.
+\ cannot prove mapped. Then FAULT-DIE,, as row 0 without the dump: Linux dies
+\ by the signal, Windows passes the exception on, which ends the process with
+\ its code when no later handler takes it.
 require src/core/exit-status.f
 require src/lib/string.f
 require src/core/cell.f
@@ -67,6 +71,7 @@ HB-TARGET-LINUX? [if]
 [then]
 HB-TARGET-WINDOWS? [if]
    require src/os/windows-x86-64/sys.f
+   require src/os/windows-x86-64/fault-frame.f
 [then]
 
 package X64BOOT
@@ -286,11 +291,11 @@ $F constant NIBBLE
    marks MARK, ;
 
 \ Rows 0 to 6 of the handler's list. The crash handler's own code is [at,
-\ rest) and the signal handlers FAULT-STUBS, lays out run from at to the
+\ rest) and the handlers FAULT-STUBS, lays out run from at to the
 \ instruction at last; only a fault that passes row 2 has the saved rbp read,
-\ as its DATA.
-: GUARDS, ( label label label label label -- )
-   {: dump:label raise:label at:label rest:label last:label :}
+\ as its DATA. What is not Habu code's goes to theirs.
+: GUARDS, ( label label label label label label -- )
+   {: dump:label raise:label at:label rest:label last:label theirs:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
       {: other:label fault:label text:label region:label owned:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
@@ -300,7 +305,7 @@ $F constant NIBBLE
    RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B other JCC,
    RCX rest MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B raise JCC,
    other X64CODE:LBL,
-   dump fault FAULT-KIND,
+   theirs fault FAULT-KIND,
    fault X64CODE:LBL,
    \ The machine stack by the saved rsp alone: it needs no DATA. A fetch is
    \ no stack's.
@@ -311,12 +316,12 @@ $F constant NIBBLE
    RAX STACK-ABI:MACHINE-REACH >IMM32 ASM-SINK ENC-ADD-RI32       \ fault - rsp + reach
    RAX STACK-ABI:MACHINE-REACH 2 * >IMM32 ASM-SINK ENC-CMP-RI32  C-B mhit JCC,
    code X64CODE:LBL,
-   dump ON-SIGNAL-STACK,
+   theirs ON-SIGNAL-STACK,
    RAX UC-REG RBP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX RAX ASM-SINK ENC-TEST-RR  C-E dump JCC,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E theirs JCC,
    CODE-PC,
    RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B text JCC,
-   RCX last MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-BE dump JCC,
+   RCX last MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-BE theirs JCC,
    text X64CODE:LBL,
    RAX TEXT-REG ASM-SINK ENC-CMP-RR  C-B region JCC,
    RDI FIXED-LAYOUT:DATA-VA IMM64,
@@ -325,16 +330,16 @@ $F constant NIBBLE
    RAX RCX ASM-SINK ENC-CMP-RR  C-B owned JCC,
    region X64CODE:LBL,
    RCX REGION-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
-   RAX RCX ASM-SINK ENC-CMP-RR  C-B dump JCC,
+   RAX RCX ASM-SINK ENC-CMP-RR  C-B theirs JCC,
    RCX REGION-REG REGION MEM-OFF ASM-SINK ENC-LEA
-   RAX RCX ASM-SINK ENC-CMP-RR  C-AE dump JCC,
+   RAX RCX ASM-SINK ENC-CMP-RR  C-AE theirs JCC,
    owned X64CODE:LBL,
    RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
    RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-NE kept JCC,
    RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
    marks CALL,  RCX 16 >IMM8 ASM-SINK ENC-SHR-RI8
-   RCX FOREIGN-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-E dump JCC,
+   RCX FOREIGN-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-E theirs JCC,
    kept X64CODE:LBL,
    RDI UC-REG RBP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-RM
@@ -365,8 +370,7 @@ $F constant NIBBLE
    hex MEMORY-ORDER PRINT, ;
 
 \ The dump: HEAD$ from the label, the signal, the registers, rip and the three
-\ code lines, then, from the raise label, the signal re-raised, returning
-\ through the restorer label for the default action's frame.
+\ code lines, then, from the raise label, FAULT-DIE, with the restorer label.
 : DUMP, ( label label label label -- ) {: head:label hex:label rest:label raise:label :}
    X64ASM:RDI STDERR IMM64,  X64ASM:RSI head X64CODE:MOVABS,  X64ASM:RDX HEAD$ STR:LEN IMM64,  OS-WRITE,
    X64ASM:RAX SIG-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR  hex VALUE-ORDER PRINT,
@@ -383,8 +387,8 @@ $F constant NIBBLE
 variable HEX-AT
 
 \ Bind the handler at the first label, then the printer. The second label is
-\ the restorer's, the third the last instruction of the handlers FAULT-STUBS,
-\ lays out.
+\ the restorer's on Linux and the end of the handler's code on Windows, the
+\ third the last instruction of the handlers FAULT-STUBS, lays out.
 : CRASH-HANDLER, ( label label label -- ) {: at:label rest:label last:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
       {: dump:label raise:label hex:label head:label :}
@@ -393,7 +397,7 @@ variable HEX-AT
    FAULT-ENTRY,
    TEXT-REG TEXT-BASE,
    REGION-REG TEXT-REG REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA
-   dump raise at rest last GUARDS,
+   dump raise at rest last  dump raise NOT-OURS  GUARDS,
    dump X64CODE:LBL,
    head hex rest raise DUMP,
    hex HEX-LINE,
