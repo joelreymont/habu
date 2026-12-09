@@ -165,9 +165,9 @@ create NL NEWLINE c,
 : CELL! ( n n -- )
    data-base + ! ;
 
-\ The input cells, and a frame's saved copies of them, hold byte addresses.
-\ ADDR@, ADDR! and FR-ADDR@ are the file's crossings between such a cell and a
-\ byte pointer.
+\ The input cells, a frame's saved copies of them and the frame links hold byte
+\ addresses. ADDR@, ADDR! and FR-ADDR@ are the file's crossings between such a
+\ cell and a byte pointer.
 : ADDR@ ( n -- ^u8 ) data-base + 0 ptr-field @ ;
 : ADDR! ( ^u8 n -- ) data-base + 0 ptr-field ! ;
 
@@ -319,14 +319,17 @@ variable ANSWERED
    REJECTION:HELP  s" close the checker replay before this definition" SAY
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ Whether c was found: INP stops past it, else at the end of the input.
-: SKIP-PAST ( n -- bool )
-   {: c:n :}
-   INP-CELL ADDR@ INE-CELL ADDR@ {: p:^ e:^ :}
+\ The byte after the first c from p, else e, and whether c was found.
+: BYTE-PAST ( ^u8 ^u8 n -- ^u8 bool ) {: p:^ e:^ c:n :}
    p begin dup e < if dup c@ c <> else false then while 1 + repeat
    dup e < {: found:bool :}
    found if 1 + then
-   INP-CELL ADDR!
+   found ;
+
+\ Whether c was found: INP stops past it, else at the end of the input.
+: SKIP-PAST ( n -- bool ) {: c:n :}
+   INP-CELL ADDR@ INE-CELL ADDR@ c BYTE-PAST {: at:^ found:bool :}
+   at INP-CELL ADDR!
    found ;
 
 \ The cursor goes back to the `(`, so the input's line is the comment's.
@@ -340,6 +343,30 @@ variable ANSWERED
    b LINE-COMMENT = if NEWLINE SKIP-PAST drop true exit then
    b OPEN-COMMENT = if CLOSE-COMMENT SKIP-PAST 0= if UNCLOSED then true exit then
    false ;
+
+\ Whether nothing is left to run after the token t: the rest of its input and
+\ of every input an evaluate interrupted is blanks, comments and `;package`.
+: NOTHING-LEFT? ( str -- bool ) {: t:str :}
+   t STR:DATA t STR:LEN +  INE-CELL ADDR@
+   EVAL-TOP-CELL ADDR@  EVAL-TOP-CELL CELL@ 0<>
+   begin {: p:^ e:^ f:^ more:bool :}
+      p e BLANKS-END {: s:^ :}
+      s e < if
+         s e WORD-END {: z:^ :}
+         s  z s -  >str {: w:str :}
+         w s" ;package" FOLDED= if z else
+            w STR:LEN 1 <> if false exit then
+            s c@ LINE-COMMENT = if z e NEWLINE BYTE-PAST drop else
+            s c@ OPEN-COMMENT = if z e CLOSE-COMMENT BYTE-PAST drop else
+            false exit then then
+         then
+         e f more
+      else
+         more 0= if true exit then
+         f EVAL-INP FR-ADDR@  f EVAL-INE FR-ADDR@
+         f EVAL-PREV FR-ADDR@  f EVAL-PREV FR@ 0<>
+      then
+   again ;
 
 \ A word or the hook runs through execute-floor, which answers whether it left
 \ the stack below its base and then resets the stack to the base.
@@ -650,7 +677,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    depth STEP-LEFT @ - {: p:n :}
    p 0 p RAN
    p STEP-LEFT @ cause MARK
-   t cause why  STEP-SYM @ STEP-FACTS @ PARSES?  LOOSEN ;
+   t cause why  STEP-SYM @ STEP-FACTS @ PARSES?  t NOTHING-LEFT?  LOOSEN ;
 
 \ Runs q, the step's word, and answers why it counts as not run, MAY-RUN when it
 \ does not: it threw or was rejected in LOOSE.
@@ -2080,7 +2107,8 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    ON? if TOKEN$ NAME-ACTS {: sym:n :}
       sym 0<> if
          end INP-CELL ADDR!
-         TOKEN$ sym CAUSE-OF ITSELF  sym sym CTL-FLAGS-SYM PARSES?  LOOSEN  exit
+         TOKEN$ sym CAUSE-OF ITSELF  sym sym CTL-FLAGS-SYM PARSES?  TOKEN$ NOTHING-LEFT?
+         LOOSEN  exit
       then
    then
    cnt 0 > if end INE-CELL ADDR! then

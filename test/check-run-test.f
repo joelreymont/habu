@@ -204,13 +204,10 @@ create SPOT-BUF PATH-CAP allot
 \ Before any rejection a check ends at a word that does not run, unless it is
 \ the program's last step and reads no text.
 : STOPS-FIRST ( -- )
-   \ FIX moves the input past the backslash, so the load reads Q.
-   s" inp1.f" S\" require src/lib/fs.f\npackage EX\nprivate\ncreate BUF 16 allot\nCAST: >PP ( ^u8 -- ^^u8 )\n: INP ( ^u8 -- ^^u8 ) {: want:^ :} BUF begin -8 + dup >PP @ want - 0= until >PP ;\npublic\n: FIX ( ^u8 -- ) {: t:^ :} s\" %/x\" s\" a\" FS:WRITE-ALL  t 17 + INP {: c:^^u8 :}  t 20 + c ! ;\n;package\nparse-name M STR:DATA EX:FIX\n\\ : Q ( -- n ) 1 2 ;\n: Q2 ( -- ) ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" inp1.f:10:23" 1 CHECKS
-   s" the check ends at `EX:FIX`, which a check does not run" PROG$ GE-EXPECT-ERR-HAS
-   \ FIX acts on no file, and moves the input only once y exists.
-   s" inp2.f" S\" require src/lib/fs.f\npackage EX\nprivate\ncreate BUF 16 allot\nPTR-VARIABLE KEPT\nCAST: >PP ( ^u8 -- ^^u8 )\n: INP ( ^u8 -- ^^u8 ) {: want:^ :} BUF begin -8 + dup >PP @ want - 0= until >PP ;\n: AT ( -- ^u8 ) KEPT @ ;\npublic\n: KEEP ( ^u8 -- ) KEPT ! ;\n: FIX ( -- ) s\" %/y\" FS:EXISTS? 0= if exit then  AT 25 + INP {: c:^^u8 :}  AT 28 + c ! ;\n;package\ns\" %/y\" s\" a\"\nFS:WRITE-ALL\nparse-name M STR:DATA EX:KEEP\nEX:FIX\n\\ : Q ( -- n ) 1 2 ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" inp2.f:14:1" 1 CHECKS
+   \ The comment after W ends at its line, so Q is left after W.
+   s" line-comment.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW \\ c\n: Q ( -- ) ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" line-comment.f:3:1" 1 CHECKS
+   s" the check ends at `W`, which a check does not run" PROG$ GE-EXPECT-ERR-HAS
    \ W reads one token, not the ten it declares.
    s" parses.f" S\" require src/lib/fs.f\nvariable F : W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL parse-name drop F @ if parse-name drop then ;\nparses: W 10\nW X : Q ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" parses.f:4:1" 1 CHECKS

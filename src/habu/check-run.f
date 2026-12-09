@@ -156,10 +156,6 @@ EXPORT CHECK:SYM-ENTRY
 EXPORT CHECK:SYM.VIS
 EXPORT REJECTION:LOADER
 EXPORT REJECTION:LINK@
-EXPORT REJECTION:FRAME@
-EXPORT REJECTION:OUTER
-EXPORT REJECTION:EVAL-TOP
-EXPORT REJECTION:INPUT-END
 EXPORT REJECTION:FRAME-BYTES$
 EXPORT REJECTION:FRAME-FILE$
 EXPORT CHECK:REC-HOME-SYM
@@ -523,52 +519,9 @@ CAST: ACTION>N ( [ -- ] -- n )
    s" reads source a word that did not run may have written"
    after file bytes 0 STOPPED ;
 
-\ The first byte from p that is not blank, or e.
-: PAST-BLANKS ( ^u8 ^u8 -- ^u8 ) {: p:^ e:^ :}
-   p begin dup e < if dup c@ 33 < else false then while 1 + repeat ;
-
-\ The first blank byte from p, or e.
-: TOKEN-END ( ^u8 ^u8 -- ^u8 ) {: p:^ e:^ :}
-   p begin dup e < if dup c@ 32 > else false then while 1 + repeat ;
-
-\ The byte after the first c from p, or e.
-: PAST-BYTE ( ^u8 ^u8 n -- ^u8 ) {: p:^ e:^ c:n :}
-   p begin dup e < if dup c@ c <> else false then while 1 + repeat
-   dup e < if 1 + then ;
-
-\ Whether the text from p up to e holds no step of the program: blanks, `\`
-\ and `( … )` comments and `;package`, which only closes a package.
-: STEPLESS-TO? ( ^u8 ^u8 -- bool ) {: p:^ e:^ :}
-   p begin
-      e PAST-BLANKS {: q:^ :}
-      q e >= if true exit then
-      q e TOKEN-END {: z:^ :}
-      q  z q -  >str {: w:str :}
-      w s" \" STR:= if z e 10 PAST-BYTE else
-      w s" (" STR:= if z e 41 PAST-BYTE else
-      w s" ;package" STR:=CI 0= if false exit then  z
-      then then
-   again ;
-
-\ Whether the input each evaluate frame from fr outward interrupted holds no
-\ step from where it was read to.
-: SAVED-OUT? ( nullable<u8> -- bool ) {: fr :}
-   fr MATCH nullable
-      none OF true ENDOF
-      some OF {: f:^ :}
-         f EVAL-INP FRAME@  f EVAL-INE FRAME@  STEPLESS-TO? if f OUTER RECURSE else false then
-      ENDOF
-   ;MATCH ;
-
-\ Whether nothing of the program is left after the token t: the rest of the
-\ input and of every input below it holds no step.
-: READ-OUT? ( str -- bool ) {: t:str :}
-   t STR:DATA t STR:LEN +  INPUT-END @  STEPLESS-TO? 0= if false exit then
-   EVAL-TOP @ SAVED-OUT? ;
-
-\ Leaves EXACT at the skip of the step whose token is t, which sym causes for
-\ why; parses: its word may read text after t, whatever count it declares.
-: LOOSEN ( str n n bool -- ) {: t:str sym:n why:n parses:bool :}
+\ Leaves EXACT at the skip of t's step, which sym causes for why; parses: its
+\ word may read text after t; last: no step of the program follows t.
+: LOOSEN ( str n n bool bool -- ) {: t:str sym:n why:n parses:bool last:bool :}
    STATE @ EXACT <> if exit then
    sym LOOSE-SYM !  LOOSE WHERE @ GO
    OWN-TEXT @ 0= if STEP-TOKEN$ s" " s" " UNREAD then
@@ -582,7 +535,7 @@ CAST: ACTION>N ( [ -- ] -- n )
       hook STOPPED
    then
    REJECTED 0<> if exit then
-   parses 0=  t READ-OUT?  and if
+   parses 0=  last and if
       AT-EXIT:MARK START-MARK @ = if exit then
       t sym why STOPPED-EXIT
    then
