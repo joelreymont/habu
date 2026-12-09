@@ -158,45 +158,74 @@ FailedParseHoldsNothing; Reset keeping the to-close set, `toclose' = {}` made
 ## PgCancel
 
 `PgCancel.tla` models a PG connection's cancel cell (`src/lib/pg.f`):
-the PGcancelConn its owner makes at connect, which any task's CANCEL takes to
-dispatch through and gives back. The connection is an entry of the CONNS pool,
-free, held, open with a generation or closed: the owner claims it
-(CLAIM-CONN-SLOT), opens it once its PGconn is stored (CONNECT-START), and
+the record its owner makes at connect, holding the PGcancelConn any task's
+CANCEL takes to dispatch through and gives back. The connection is an entry of
+the CONNS pool, free, held, open with a generation or closed: the owner claims
+it (CLAIM-CONN-SLOT), opens it once its PGconn is stored (CONNECT-START), and
 retires it at FINISH-SLOT (RETIRE-CONN-SLOT, whose hit vacates it and whose
 end releases it), or releases it unopened when the connect fails before its
 PGconn (RELEASE-CONN-SLOT); each POOL word is one step, with the meaning
-`Pool.tla` proves. The cell holds 0, obj, or obj|BUSY while a task
-dispatches. The owner makes the object into the cell once connected, or
-finishes one that cannot complete at once; at FINISH-SLOT, before or after
-the make, it empties the cell by atomic-cas and finishes what it took unless
-that was BUSY. A dispatcher names the connection by a handle (NAMED-SLOT's
-POOL:FIND), takes the object by atomic-cas obj to obj|BUSY, dispatches and
-resets through it, and gives it back by atomic-cas obj|BUSY to obj, finishing
-it when that loses. The entry may close and reopen for the owner's next
-connect between a dispatcher's naming and its take, and a finished object's
-address may be made again, so a take that read one object may win on the
-next. It proves that no object is finished twice (FinishedOnce), that no take
-wins and no dispatch or reset runs on a finished object (NoUseAfterFinish),
-and that every object made is finished (Finished). Every step is weakly fair.
-The header says why one atomic step per atomic@, atomic-cas or atomic! and
-per POOL word is sound. CANCEL-PENDING's own object, which never enters the
-cell, is left out. The bounds are two dispatchers making two CANCELs each and
-one owner connecting twice on one entry, at two addresses: 286,878 distinct
-states.
+`Pool.tla` proves. The cell holds 0, rec, or rec|BUSY while a task
+dispatches. The owner makes the record into the cell once connected, or
+finishes one that cannot complete at once; at the close, after the retire and
+the vacate's move out of flight, it empties the cell by atomic-cas and frees
+what it took unless that was BUSY. A dispatcher names the connection by a
+handle (NAMED-SLOT's POOL:FIND), takes the record by atomic-cas rec to
+rec|BUSY, dispatches and resets through it, and gives it back by atomic-cas
+rec|BUSY to rec, freeing it when that loses. The entry may close and reopen
+for the owner's next connect between a dispatcher's naming and its take, and
+a freed record's address may be made again, so a take that read one record
+may win on the next.
 
-Check it from the repository root:
+Each connect's record carries a holder, freed with it. A CANCEL that took the
+record stores its name in the holder with one atomic!, checks that its
+statement is still in flight, and parks; it stores 0 in the holder before its
+give-back, on every path that reaches it. Only the task holding the record
+BUSY writes its holder, so a CANCEL holding an earlier connect's record writes
+that record alone. The owner's move of the exchange out of flight (the last
+result read, a send libpq rejected, the close) is followed by its hint
+(WAKE-CANCELLER): one read of the cell, one read of the holder of the record
+the cell holds, and a post to the task it names, which wakes the park; the
+park also ends at its own time, which no step is bound to take.
+
+It proves that no object is finished twice (FinishedOnce); that no take wins,
+no holder is written, and no dispatch or reset runs on a freed record, and the
+owner's hint reads no freed record's holder (NoUseAfterFinish); that a CANCEL
+parked on its statement holds a hint once the statement has left flight and
+the owner's hint has posted (NoLostWake); and that every record made is freed
+(Finished). Every step but the park's own time is weakly fair. The header says
+why one atomic step per atomic@, atomic-cas or atomic! and per POOL word is
+sound. CANCEL-PENDING's own PGcancelConn, which never enters the cell, is left
+out. The bounds are two dispatchers making two CANCELs each and one owner
+connecting three times on one entry, at two addresses, each connect sending
+one statement; three connects reach the trace that broke a holder kept in the
+entry.
+
+Check it from the repository root in two runs: the invariants through
+`PgCancelSafety.tla`, whose View masks each variable written before it is
+read outside the steps that read it, then Finished through `PgCancel.cfg`,
+with no view:
 
 ```sh
-tlc -workers 4 -metadir /tmp/habu-tlc -config spec/PgCancel.cfg spec/PgCancel.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/PgCancelSafety.cfg spec/PgCancelSafety.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -lncheck final -config spec/PgCancel.cfg spec/PgCancel.tla
 ```
 
 A pass ends "Model checking completed. No error has been found."
 
-Two mutants, each a copy of `PgCancel.tla` with one change, must fail: a drop
-that finishes the object even when it was BUSY violates NoUseAfterFinish, the
-dispatcher still holding it; a give-back that stores obj with no atomic-cas
-violates Finished, the object put back into a closed entry's cell and never
-finished.
+Mutants must fail. `PgCancelStore.cfg` sets HolderInEntry, which keeps one
+holder in the entry for all its connects, stored by a plain atomic!: it
+violates NoLostWake, a CANCEL holding the first connect's record storing its
+name after the second connect's CANCEL stored its own and parked, so the
+second statement's end hints the first. A copy of `PgCancel.tla` with the
+close's order before the fix, the drop before the retire and the vacate's move
+out of flight, run with one dispatcher, one CANCEL and one connect at one
+address, violates NoLostWake: the CANCEL parks after the drop emptied the
+cell, and the close's hint reads the empty cell and hints nobody. Two more
+copies, each with one change, must fail: a drop that frees the record even
+when it was BUSY violates NoUseAfterFinish, the dispatcher still holding it; a
+give-back that stores rec with no atomic-cas violates Finished, the record put
+back into a closed entry's cell and never freed.
 
 ## CopyExchange
 
