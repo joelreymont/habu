@@ -679,6 +679,12 @@ SUITE web-session
    src/lib/net/web-session-test.f
 ;SUITE
 
+\ OAUTH-LINK's link of a host key against TEST-ISSUER's plain RFC 6749 server
+\ on a loopback port.
+SUITE oauth-link
+   src/lib/net/oauth-link-test.f
+;SUITE
+
 \ MODEL:CHAT against TEST-MODEL's replies on a loopback port.
 SUITE test-model
    src/lib/net/test-model-test.f
