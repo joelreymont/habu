@@ -17723,7 +17723,27 @@ EXPORT CHECKER-RESOLVE:REC-AT
    data-base LASTC-CELL + @ cut < if exit then
    0 data-base LASTC-CELL + ! ;
 
+\ Whether rec is named and enters at xt: its first cell is its entry.
+: NAMED-AT? ( ^n n -- bool ) {: rec:^ xt:n :}
+   rec @ xt =  rec CK-REC-FLAGS-SLOT cells + @ DNAME-LEN-MASK and 0 >  and ;
+
+\ The seal watermark of the dictionary being loaded: the image's while a build
+\ writes one, 0 until it seals; else hb's.
+: SEAL-NDICT@ ( -- n )
+   data-base BOOT:IMAGE-BASE-CELL + @ {: image:n :}
+   image 0 <> if NULL-PTR BYTE-VIEW image + SEAL-NDICT-CELL + CELL-VIEW @ exit then
+   data-base SEAL-NDICT-CELL + @ ;
+
 public
+\ The oldest named record entering at xt, -1 for none: an alias shares its
+\ source's entry, and a stripped private original has no name.
+: ENTRY-REC ( n -- n )
+   {: xt:n :}
+   ndict@ 0 ?do
+      i REC-AT xt NAMED-AT? if i unloop exit then
+   loop
+   -1 ;
+
 
 \ Retires every record from index n up, keeping the count, code and data (a word
 \ loses its name, a live package record its package); no build holds these.
@@ -20064,7 +20084,8 @@ package CHECKER-TAPE
 255 constant COUNTED-MAX        \ the bytes a counted string's count byte holds
 \ The kinds below are what the checker judged a token to be, which its
 \ spelling does not say: a local named 1 is a K-LOCAL-REF of class K-INT.
-7 constant K-CONTROL            \ a0: the marker's place in CF-CODE's list, or RS-KEYWORD's
+7 constant K-CONTROL            \ a0: the marker's place in CF-CODE's list, or RS-KEYWORD's;
+                                \ a1: at `;]`, nonzero when the quotation acts
 8 constant K-LOCAL-DECL         \ a0: the local's bind sequence
 9 constant K-LOCAL-REF          \ a0: the bind sequence it reads
 10 constant K-LOCAL-CLOSE       \ the `:}` that binds the group
@@ -21694,9 +21715,10 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
 : CTL-MASKS ( str -- n n ) {: s:str :}
    s CHECKER-FIND-ACTIVE-SYM CTL-MASKS-SYM ;
 
-\ Under TOP-ASKED, keeps sym as ACTS-FROM when it is the first that acts.
+\ Under TOP-ASKED, keeps sym as ACTS-FROM when it is the first that acts and
+\ is named outside a quotation literal, whose acting does not charge the body.
 : ACTS-NOTE ( n -- ) {: sym:n :}
-   TOP-ASKED @ 0=  ACTS-FROM @ 0 <>  or IF EXIT THEN
+   TOP-ASKED @ 0=  ACTS-FROM @ 0 <>  or  QDEPTH @ 0 <>  or IF EXIT THEN
    sym CTL-FLAGS-SYM CTL-ACTS and 0 <> IF sym ACTS-FROM ! THEN ;
 
 \ `id INTRINSIC`, at top level right after the source definition of an engine
@@ -21723,6 +21745,10 @@ EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
 
 : INTRINSIC ( n -- ) {: id:n :}
    CLOSED-FLAGS CTL-INTRINSIC-MASK invert and  id INTRINSIC-CTL or CLOSED-FLAGS! ;
+
+\ Set while a definition whose foreign call was declared to only read is
+\ compiled: its walk records no CTL-ACTS, so its `;` and T0 see none.
+variable NO-ACTS
 
 \ Takes CTL-ACTS off the definition recorded last: its body's foreign call was
 \ declared to only read, which no walk can tell.
@@ -26590,11 +26616,14 @@ variable QTMP
      \ do; the cell's type is a copy that may throw and keeps nothing.
      QTMP @  QTMP @ Q>DIN QTMP @ Q>DOUT QTMP @ Q>RIN QTMP @ Q>ROUT  QUOT-COPY {: ty:n :}
      ty Q>FACTS CTL-THROW or ty Q-FACTS!
+     K-CONTROL 1  own CTL-ACTS and  EVENT!
      CF-TOP CF.XRO @ XROW !  CF-TOP CF.XRR @ XRROW !
      CF-TOP CF.XFA @ XFACT !
      CF-TOP CF.XST @ XSET !  CF-TOP CF.XDP @ PATH!
      CF-TOP CF.TXD @ THDEDGES !  CF-TOP CF.TXR @ THREDGES !
-     CF-TOP CF.TXS @ THSET !  CF-TOP CF.TXI @ INHSET !  own CTL-ACTS and INH-ADD
+     CF-TOP CF.TXS @ THSET !  CF-TOP CF.TXI @ INHSET !
+     \ A check stops the literal's code where it is entered, so only its run acts.
+     TOP-ASKED @ 0= IF own CTL-ACTS and INH-ADD THEN
      CF-TOP CF.LED @ LOOP-EDGES !
      CF@LA CF-LOOPS !
      QDEPTH @ 1 - QDEPTH !
@@ -28147,6 +28176,16 @@ EXPORT CHECKER-TAPE:K-IS
 
 EXPORT CHECKER-TAPE:K-TICK
 EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
+EXPORT XREF:SEAL-NDICT@
+
+\ Under TOP-ASKED, whether a tick bound to rec names code the program loaded,
+\ which the check compiles to stop at its entry; the engine's image has no stop.
+: LOADED-TICK? ( nullable<n> -- bool )
+   TOP-ASKED @ 0= IF drop RES-FALSE EXIT THEN
+   MATCH nullable
+      none OF RES-FALSE ENDOF
+      some OF @ XREF:ENTRY-REC SEAL-NDICT@ >= ENDOF
+   ;MATCH ;
 
 : BTICK-TOK ( -- )
    IS-TARGET-TOK? 0= IF IS-FAIL EXIT THEN
@@ -28156,8 +28195,12 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED!
    K-TICK  BIND-REC @ FOUND>INDEX  0 EVENT!
    TKF TKFU @ >str BODY-KEYWORD? IF TKF TKFU @ >str REJECT-UNDEFINED EXIT THEN
    sym TICK-REJECTED? IF EXIT THEN
-   \ A token may be executed, so the body may move the root or act as a call does.
-   sym CTL-FLAGS-SYM CTL-ROOTS CTL-ACTS or and INH-ADD  sym ACTS-NOTE
+   \ A token may be executed, so the body may move the root or act as a call
+   \ does, unless its code stops where it is entered.
+   sym CTL-FLAGS-SYM {: flags:n :}
+   flags CTL-ACTS and 0 <> IF BIND-REC @ LOADED-TICK? ELSE RES-FALSE THEN {: stops:bool :}
+   stops IF flags CTL-ROOTS and INH-ADD
+   ELSE flags CTL-ROOTS CTL-ACTS or and INH-ADD  sym ACTS-NOTE THEN
    FEP-HIT? IF
       FEP@ ER.ACTIVE @ EFF-RECOVERY = IF
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN

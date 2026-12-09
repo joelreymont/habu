@@ -66,6 +66,7 @@ EXPORT CHECK:INTRINSIC-TOP-ONLY
 EXPORT SOURCE-ROOT:OPENED
 EXPORT SOURCE-ROOT:CLOSED
 EXPORT SOURCE-ROOT:NESTED-REJECT
+EXPORT CHECK:NO-ACTS
 
 \ AAPCS64's integer argument registers, and both ABIs' float slots.
 FFI-ABI:FBUF-BYTES 1 cells / constant REG-MAX
@@ -1960,7 +1961,12 @@ HB-TARGET-WINDOWS? [if]
    1 data-base SECTION-CELL + !
    0 NAME-BUF NAME-U @ >str DECLARED-EFFECT define-word
    sec data-base SECTION-CELL + !
-   stk kind slot BODY
+   \ NO-ACTS reaches the checker this file was compiled with, the running one only
+   \ in an engine; ACTS-OFF reaches the running one, as a build needs.
+   READS @ NO-ACTS !
+   [: stk kind slot BODY ;] catch {: rc:n :}
+   0 NO-ACTS !
+   rc 0<> if rc throw then
    READS @ 0 <> if ACTS-OFF then ;
 
 \ The selection scope is the current wordlist, not the loading file:

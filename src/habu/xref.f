@@ -384,20 +384,7 @@ public
 private
 EXPORT CHECK:WORDLIST-PACKAGE
 
-\ Whether rec is named and enters at xt.
-: NAMED-AT? ( ^n n -- bool ) {: rec:^ xt:n :}
-   rec XREF-START xt =  rec XREF-NAME-LEN 0 >  and ;
-
 public
-\ The oldest named record entering at xt, -1 for none: an alias shares its
-\ source's entry, and a stripped private original has no name.
-: ENTRY-REC ( n -- n )
-   {: xt:n :}
-   ndict@ 0 ?do
-      i XREF-REC xt NAMED-AT? if i unloop exit then
-   loop
-   -1 ;
-
 \ The live namespace record whose public or private wordlist is wid.
 : NS-RECORD ( n -- nullable<n> ) {: wid:n :}
    wid WORDLIST-PACKAGE {: ix:n hit:bool :}
@@ -611,17 +598,6 @@ public
    XREF-SN @ UNDEFINE-INDEX XREF-IDX !
    XREF-SN @ CHECKER-UNDEFINE   \ guarded checker mutation completes before retirement
    XREF-IDX @ XREF-RETIRE-INDEX ;
-;package
-
-package XREF
-private
-\ The seal watermark of the dictionary being loaded: while a build writes an
-\ image, the image's, where a header store goes (habu2.f ROUTE-HEADER), 0 until
-\ the product seals; else hb's.
-: SEAL-NDICT@ ( -- n )
-   data-base BOOT:IMAGE-BASE-CELL + @ {: image:n :}
-   image 0 <> if NULL-PTR BYTE-VIEW image + SEAL-NDICT-CELL + CELL-VIEW @ exit then
-   data-base SEAL-NDICT-CELL + @ ;
 ;package
 
 \ A selected record is borrowed from the resolver at SELECT. The slot alone is

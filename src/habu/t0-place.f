@@ -206,9 +206,9 @@ private
 \ ---- the closed unit's sites -------------------------------------------------
 : FILE-ADDR ( n n n -- ) {: at:n kind:n to:n :}
    kind ADDR-QUOT-KIND = if
-      \ Unit 0 is the emission's entry, at OUT's start, and no QUOT-OPEN
-      \ opens it.
-      to 0= if at 0 ADR-PUT exit then
+      \ Unit 0, the emission's entry at OUT's start, and the unit being
+      \ closed have begun, so no QUOT-OPEN is left to put a site naming them.
+      to 0=  to NUNIT @ 1- =  or if at to EMIT-UNIT ADR-PUT exit then
       to 1 + QUOT-SITE-RESERVE  at to QUOT-SITE ! exit
    then
    at kind to EMIT-ADDR-SITE+ ;

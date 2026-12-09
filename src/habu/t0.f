@@ -1787,6 +1787,7 @@ DYNAMIC-BUFFER QORD n               \ each quotation's first ordinal
 variable NESTED                     \ the `[:` tokens skipped inside quotations so far
 DYNAMIC-BUFFER QR-AT n              \ each quotation's first entry in READS
 DYNAMIC-BUFFER QR-N n               \ each quotation's locals read, 0 for a plain one
+DYNAMIC-BUFFER QACTS n              \ each quotation's `;]` a1: nonzero when it acts
 DYNAMIC-BUFFER READS n              \ the quotations' read lists end to end, by sequence
 variable READS-N                    \ the entries READS holds
 variable READER                     \ the unit being compiled if it reads locals, else -1
@@ -1923,14 +1924,14 @@ EXPORT CHECKER-TAPE:K-UNREACHED
 
 : DO-QUOT ( -- )
    NQ @ {: k:n :}
-   k 1+ QORD-RESERVE  k 1+ QR-AT-RESERVE  k 1+ QR-N-RESERVE
+   k 1+ QORD-RESERVE  k 1+ QR-AT-RESERVE  k 1+ QR-N-RESERVE  k 1+ QACTS-RESERVE
    ORD @ k QORD !
    k 1+ NQ !
    READS-N @ k QR-AT !
    ORD @ KEEP-READS k QR-N !
-   k QR-N @ 0= if SKIP-QUOT k PUSH-UNIT exit then
+   k QR-N @ 0= if SKIP-QUOT  ORD @ 1- TOKEN-A1 @ k QACTS !  k PUSH-UNIT exit then
    k ORD @ MAKE-RECORD
-   SKIP-QUOT ;
+   SKIP-QUOT  ORD @ 1- TOKEN-A1 @ k QACTS ! ;
 
 \ ---- the does> split ---------------------------------------------------------
 \ A `does>` definer is one text split at M-DOES, just past its `does> `, which
@@ -2984,6 +2985,52 @@ EXPORT TFAM:TFAM-NAME$
       tok NO-EVENT
    endcase ;
 
+\ ---- the stop ----------------------------------------------------------------
+\ In a check a routine whose facts say it acts begins with a call of STOP-XT's
+\ word, passing its symbol, 0 for a quotation or `does>` clause; else it holds 0.
+variable STOP-XT
+
+EXPORT CHECK:CK-CLOSED-SYM
+EXPORT CHECK:CK-CLOSED-IX
+EXPORT CHECK:CK-CLOSED-OFF
+EXPORT CHECK:CK-PEND-SYM
+EXPORT CHECK:CTL-FLAGS-SYM
+EXPORT CHECK:CTL-ACTS
+EXPORT CHECK:E-PTR
+EXPORT CHECK:ER.CTL
+
+\ No copy word: a mention would copy past the stop.
+: STOP ( n -- ) {: sym:n :}
+   sym PUSH-CONST  SPILL-ALL  STOP-XT @ 0 EMIT-CALL  LOSE ;
+
+\ The stop of the pending record, by the facts the checker recorded for it; a
+\ record with none on file, as a `create` or `constant` has, takes none.
+: PENDING-STOP ( -- )
+   STOP-XT @ 0= if exit then
+   CK-CLOSED-SYM @ CK-CLOSED-IX @ CK-CLOSED-OFF @ CK-PEND-SYM {: sym:n :}
+   sym CTL-FLAGS-SYM CTL-ACTS and 0<> if sym STOP then ;
+
+\ The stop of a `does>` clause, which every word its definer makes runs, by
+\ the created effect the clause certified; an empty clause is never entered.
+: CLAUSE-STOP ( -- )
+   STOP-XT @ 0=  EMPTY-CLAUSE @ 0<>  or if exit then
+   NDEFINITION:M-DOES-MADE @ {: made:n :}
+   made 0= if exit then
+   made 1- E-PTR ER.CTL @ CTL-ACTS and 0<> if 0 STOP then ;
+
+\ ---- the entry test ----------------------------------------------------------
+\ In a check a routine of the program's text begins `<multi-error flag> @ if <its
+\ address> <OWN-XT's word> exit then`, recording no step; else OWN-XT holds 0.
+variable OWN-XT
+
+EXPORT CHECK:MULTI-ERR
+
+: OWN-TEST ( -- )
+   OWN-XT @ 0= if exit then
+   MULTI-ERR PTR>N PUSH-ADDR  CELL-W false FETCH  DO-IF
+   N-UNITS @ 1- PUSH-UNIT  SPILL-ALL  OWN-XT @ 0 EMIT-CALL  DO-EXIT
+   DO-THEN ;
+
 \ ---- one unit ----------------------------------------------------------------
 \ Compile tokens to the end of the unit: whether a `;]` ended it rather than
 \ the end of the tape or the split's `does>`.
@@ -3019,7 +3066,9 @@ EXPORT TFAM:TFAM-NAME$
    k EMIT-QUOT-OPEN
    k QORD @ OPEN-RECORD
    k QORD @ KEEP-COUNTS
-   k QR-N @ 0 > if k READER !  EMIT-ENV-OPEN else -1 READER ! then
+   \ A quotation that reads a local runs only inside its definition: no test.
+   k QR-N @ 0 > if k READER !  EMIT-ENV-OPEN else -1 READER !  OWN-TEST then
+   STOP-XT @ 0<>  k QACTS @ 0<>  and if 0 STOP then
    BODY 0= if END$ UNCLOSED then
    ORD @ 1- TOKEN$ FINISH ;
 
@@ -3038,6 +3087,8 @@ EXPORT TFAM:TFAM-NAME$
    EMPTY-CLAUSE @ if EMIT-UNIT-OPEN else k EMIT-QUOT-OPEN then
    CLAUSE-ORD @ OPEN-RECORD
    CLAUSE-ORD @ KEEP-COUNTS
+   EMPTY-CLAUSE @ 0= if OWN-TEST then
+   CLAUSE-STOP
    BODY if CONTROL-FAULT then
    END$ FINISH
    CUT @ BINDS-CK ;
@@ -3055,6 +3106,8 @@ EXPORT TFAM:TFAM-NAME$
    EMIT-OPEN
    1 OPEN-RECORD
    1 KEEP-COUNTS
+   OWN-TEST
+   PENDING-STOP
    BODY if CONTROL-FAULT then
    cut 0<> if
       ORD @ SPLIT @ <> if SPLIT @ TOKEN$ SPLIT-AWAY then
@@ -3427,6 +3480,7 @@ EXPORT TFAM:PF-CELLS@
    RESET-STATE
    0 STEPS-N !
    EMIT-OPEN
+   PENDING-STOP
    BODY-KIND @ MATCH body
       compiled OF E-COMP-STATE throw ENDOF
       value OF val PUSH-CONST  SPILL-ALL  EMIT-RETURN  EMIT-CLOSE ENDOF

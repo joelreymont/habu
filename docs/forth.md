@@ -1160,21 +1160,32 @@ named words, with one word that runs them in order.
   --load a.f b.f -- args…`, or `hb --check` with the program on standard
   input; a built program does not take it, and with no program, a terminal on
   stdin, it is the usage rejection, status 64. The load reports every
-  independent error, and runs everything but a word that acts outside the
+  independent error the reader meets with no code of the program's running or
+  catching, and runs everything but a word that acts outside the
   process or takes a value such a word left (docs/architecture.md "Loading
-  checks and runs"). Standard input and output are the null device; records go
+  checks and runs"). Naming or storing the program's acting code, as a library's
+  setup does with a tick or a quotation literal, runs; a run that enters it
+  is skipped there, as a word that does not run, and after a rejected
+  definition stops the check, status 70, with nothing after it checked.
+  Standard input and output are the null device; records go
   to standard error. It ends at the program's end, status 0, or 70 when a
   definition was rejected, after which no exit action the program added runs;
   at a throw, `die` or fault before any word was
   skipped, with the load's record and status; with `E-CHECK-STOPPED`, status 1,
   at the first skipped word when no definition was rejected before it and it
-  reads text, or more than blanks, comments and `;package`, or an exit action
-  the program added is left after it; or
+  reads text or runs as an immediate in a definition, or more than blanks,
+  comments and `;package`, or an exit action
+  the program added is left after it, or its run entered acting code and an
+  input open at it would end with cells on the stack or inside an unclosed `(`
+  comment, or a `;package` after it closes no package open in its input; or
   with `E-CHECK-STOPPED` at a skipped word only whose run tells what follows
   (it may define a name, load source, move the source root, read text or not
   return) or at the end of the process after a skip, status 70 when a
   definition was rejected before it, else 1; nothing after the stop is
-  checked. A program that writes memory it does not own is outside what the
+  checked. An exit action that enters acting code after the program's end or
+  `die` ends the process with the status already decided, or with
+  `E-CHECK-STOPPED`, status 1, while another exit action the program added is
+  left. A program that writes memory it does not own is outside what the
   check claims.
 - **Data never spans a load.** The loader aligns `here` to a cell when a loaded
   file starts and when it ends, so a file's data bytes depend only on its own

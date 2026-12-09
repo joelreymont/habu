@@ -128,7 +128,11 @@ EXPORT CHECK-RUN:ITSELF
 EXPORT CHECK-RUN:PARSES?
 EXPORT CHECK-RUN:STOP-UNTOLD
 EXPORT CHECK-RUN:RUN-STEP
+EXPORT CHECK-RUN:RUN-IMMEDIATE
+EXPORT CHECK-RUN:REST-COMMENT
+EXPORT CHECK-RUN:STRAY-PACKAGE
 EXPORT CHECK-RUN:READING
+EXPORT CHECK-RUN:LOADED-SYM
 EXPORT CHECK:WFP@
 EXPORT CHECK:USING-AMBIGUOUS-REJECT
 EXPORT CHECK:USING-SHADOW-REJECT
@@ -347,28 +351,51 @@ variable ANSWERED
    c SKIP-PAST 0=  c CLOSE-COMMENT =  and if UNCLOSED then
    true ;
 
+\ The `;package`s an input may close: none when its package was opened outside
+\ it, else the package open and the part open in it.
+: CLOSABLE ( n n n -- n ) {: pub:n enc:n outside:n :}
+   pub 0=  outside 0<> or if 0 exit then
+   enc 0<> if 2 else 1 then ;
+
+\ CLOSABLE of the input frame f interrupted, from its state as f began. A
+\ package f's input leaves open is the interrupted input's from then on; f
+\ began outside every package when it opened one, so the two counts add.
+: FRAME-CLOSABLE ( ^u8 -- n ) {: f:^ :}
+   f EVAL-PKG + PKGSNAP-PUB FR@
+   f EVAL-FRAME:ENCLOSING ENCLOSING:REC ENCLOSING:PUB - + FR@
+   f EVAL-FRAME:PKG-OUTSIDE FR@  CLOSABLE ;
+
 \ Whether nothing is left to run after the token t: the rest of its input and
-\ of every input an evaluate interrupted is blanks, comments and `;package`.
-: NOTHING-LEFT? ( str -- bool ) {: t:str :}
+\ of every input an evaluate interrupted is blanks, comments and `;package`;
+\ and then the first thing there the reader rejects: 0, REST-COMMENT or
+\ STRAY-PACKAGE.
+: REST-AFTER ( str -- bool n ) {: t:str :}
    t STR:DATA t STR:LEN +  INPUT-END @
-   EVAL-TOP-CELL ADDR@  EVAL-TOP-CELL CELL@ 0<>
-   begin {: p:^ e:^ f:^ more:bool :}
+   EVAL-TOP-CELL ADDR@  EVAL-TOP-CELL CELL@ 0<>  0
+   PKG-PUB-CELL CELL@  ENCLOSING:REC CELL@  PKG-OUTSIDE-CELL CELL@  CLOSABLE
+   begin {: p:^ e:^ f:^ more:bool rest:n open:n :}
       p e BLANKS-END {: s:^ :}
       s e < if
          s e WORD-END {: z:^ :}
          s  z s -  >str {: w:str :}
-         w s" ;package" FOLDED= if z else
+         w s" ;package" FOLDED= if
+            z  open 0=  rest 0=  and if STRAY-PACKAGE else rest then  open 1- 0 max
+         else
             w COMMENT-END {: c:n :}
-            c 0= if false exit then
-            z e c BYTE-PAST drop
-         then
-         e f more
+            c 0= if false 0 exit then
+            z e c BYTE-PAST {: q:^ found:bool :}
+            q  found 0=  c CLOSE-COMMENT =  and  rest 0=  and if REST-COMMENT else rest then
+            open
+         then {: past:^ seen:n left:n :}
+         past e f more seen left
       else
-         more 0= if true exit then
+         more 0= if true rest exit then
          f EVAL-INP FR-ADDR@  f EVAL-INE FR-ADDR@
-         f EVAL-PREV FR-ADDR@  f EVAL-PREV FR@ 0<>
+         f EVAL-PREV FR-ADDR@  f EVAL-PREV FR@ 0<>  rest  open f FRAME-CLOSABLE +
       then
    again ;
+
+: NOTHING-LEFT? ( str -- bool ) REST-AFTER drop ;
 
 \ A word or the hook runs through execute-floor, which answers whether it left
 \ the stack below its base and then resets the stack to the base.
@@ -681,9 +708,10 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    t cause why  STEP-SYM @ STEP-FACTS @ PARSES?  t NOTHING-LEFT?  LOOSEN ;
 
 \ Runs q, the step's word, and answers why it counts as not run, MAY-RUN when it
-\ does not: it threw or was rejected in LOOSE.
-: FELL ( [ -- ] bool -- n ) {: q own:bool :}
-   q own RUN-STEP {: rc:n why:n :}
+\ does not: it threw or was rejected in LOOSE. last: no step follows its token;
+\ rest: what the reader rejects after it, as REST-AFTER answers.
+: FELL ( [ -- ] bool bool n -- n ) {: q own:bool last:bool rest:n :}
+   q own last rest RUN-STEP {: rc:n why:n :}
    why MAY-RUN = if MAY-RUN exit then
    LOOSE? if why exit then
    rc throw ;
@@ -696,7 +724,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    why MAY-RUN <> if from t cause why SKIP-STEP exit then
    STEP-SYM @ STEP-FACTS @ {: sym:n facts:n :}
    STEP-TAKEN @ STEP-LEFT @ {: took:n left:n :}
-   q own FELL {: fell:n :}
+   q own t REST-AFTER FELL {: fell:n :}
    fell MAY-RUN <> if
       sym STEP-SYM !  facts STEP-FACTS !  took STEP-TAKEN !  left STEP-LEFT !
       from t sym fell SKIP-STEP exit
@@ -730,10 +758,12 @@ variable MOVE-PLACES
    xt STEP-XT !
    [: STEP-XT @ execute-floor FLOORED ;] from had own JUDGED ;
 
+\ `catch` run as a step is the program's: its text catches what the run throws.
 : CHECK-REC ( ^n n -- ) {: rec:^ xt:n :}
    rec RUN-COUNTED
    xt MOVE-WORD? if xt CHECK-MOVE exit then
-   xt  rec PTR>N XREF-ADDR>INDEX SEAL-NDICT@ >=  CHECK-WORD ;
+   xt  rec PTR>N XREF-ADDR>INDEX SEAL-NDICT@ >=
+   xt ['] catch COMP:XT>N = or  CHECK-WORD ;
 
 \ Whether the token names a definition this check rejected, which has no record.
 : LOST? ( -- bool )
@@ -962,13 +992,24 @@ CAST: TICK-ACTION ( n -- [ str -- bool ] )
 : PUSH-TICK ( -- )
    [: TICKED TICK-OBSERVE TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL ;
 
-\ In a check the token of a word that acts, and 0 for one it rejected, is marked.
+\ Whether the record the token binds is code the program loaded, which the
+\ check compiles to stop at its entry.
+: LOADED-REC? ( -- bool )
+   REC @ MATCH nullable
+      none OF false ENDOF
+      some OF XREF-START LOADED-SYM 0<> ENDOF
+   ;MATCH ;
+
+\ In a check the token of a word that acts and that the program did not load,
+\ and 0 for one it rejected, is marked.
 : CHECK-TICK ( -- )
    SEARCH
    LOST? if [: 0 TOP-EV-TICK HOOK ;] CELL-LITERAL RUN-LITERAL else PUSH-TICK then
    depth {: top:n :}
    STEP-LOST @ 0<> if top 1 - 1 STEP-SYM @ MARK exit then
-   STEP-FACTS @ CTL-ACTS and 0<> if top 1 - 1 STEP-SYM @ CAUSE-OF MARK then ;
+   STEP-FACTS @ CTL-ACTS and 0= if exit then
+   LOADED-REC? if exit then
+   top 1 - 1 STEP-SYM @ CAUSE-OF MARK ;
 
 : PUSH-XT ( -- )
    s" '" OPERAND
@@ -2098,7 +2139,8 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
 \ The occurrence is selected before the preflight, so a preflight that retires
 \ it cannot substitute a reused dictionary slot. With CNT above 0 the immediate
 \ runs with INE at the end of the CNT raw tokens after it, and INP resumes there.
-\ In a check an immediate that acts does not run.
+\ In a check an immediate that acts does not run, and one that runs is the
+\ running step.
 : DEF-RUN ( ^n n -- ) {: cnt:n :}
    DEF-OCC:SELECT {: slot:n occurrence:n :}
    DEF-PREFLIGHT
@@ -2115,7 +2157,8 @@ TYPED-VARIABLE GROUP-OPEN nullable<u8>
    cnt 0 > if end INPUT-END ! then
    rec PTR>N XREF-ADDR>INDEX RUN+
    rec XREF-START
-   execute-floor FLOORED
+   ON? if  STEP-XT !  [: STEP-XT @ execute-floor FLOORED ;] TOKEN$ RUN-IMMEDIATE
+   else  execute-floor FLOORED  then
    cnt 0 > if ine INPUT-END !  end CURSOR ! then ;
 
 : DEF-IMMEDIATE? ( -- bool )

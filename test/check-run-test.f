@@ -273,22 +273,90 @@ create SPOT-BUF PATH-CAP allot
    s" E-MISMATCH" s" now-in.f:4:18" 70 CHECKS
    s" now-before.f" S\" require src/lib/at-exit.f\nAT-EXIT:RUN-NOW\n: BAD ( -- n ) 1 2 ;\ns\" \" 5 die\n" PROGRAM
    s" E-MISMATCH" s" now-before.f:3:18" 70 CHECKS
-   \ BAD is rejected inside E's run, before `1 V !`.
-   s" end-in-run.f" S\" require src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ if s\" bye\" 0 die then ;\n' H AT-EXIT:ADD\n: E ( -- ) s\" : BAD ( -- n ) 1 2 ;\" evaluate-closed  1 V ! ;\n' E execute\n" PROGRAM
-   s" E-MISMATCH" s" end-in-run.f:6:5" 70 CHECKS
    \ H would die 0: BAD and W move `here`.
    s" end-moved.f" S\" require src/lib/at-exit.f\nvariable V0\n: H ( -- ) here NULL-PTR - V0 @ <> if s\" moved\" 0 die then ;\n' H AT-EXIT:ADD\nhere NULL-PTR - V0 !\n: BAD ( -- n ) 1 2 ;\nvariable W\n" PROGRAM
    s" E-MISMATCH" s" end-moved.f:6:18" 70 CHECKS ;
 
-\ A word that acts does not run, called, ticked in a word or kept in a word's
-\ quotation, and after a rejected definition the rest of the file is checked.
+\ A word that calls one that acts, or ticks the image's, does not run; a run
+\ that enters the program's acting word or quotation stops the check there.
 : ACTING ( -- )
    s" write.f" S\" require src/lib/fs.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: W2 ( -- ) s\" %/y\" s\" a\" ['] FS:WRITE-ALL execute ;\n: W3 ( -- ) s\" %/z\" s\" a\" [: FS:WRITE-ALL ;] execute ;\nW2 W3\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
-   s" E-MISMATCH" s" write.f:6:18" 70 CHECKS
+   s" write.f:5:4" STOPS
    s" spawn.f" S\" require src/lib/process.f\nrequire src/lib/spawn.f\ns\" /usr/bin/touch\" PROCESS:NEW s\" %/x\" PROCESS:ARG PROCESS:SPAWN PROCESS:WAIT drop\n: S2 ( -- ) s\" /usr/bin/touch\" PROCESS:NEW s\" %/y\" PROCESS:ARG ['] PROCESS:SPAWN execute PROCESS:WAIT drop ;\n: S3 ( -- ) s\" /usr/bin/touch\" PROCESS:NEW s\" %/z\" PROCESS:ARG [: PROCESS:SPAWN ;] execute PROCESS:WAIT drop ;\nS2 S3\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
-   s" E-MISMATCH" s" spawn.f:7:18" 70 CHECKS
+   s" spawn.f:6:4" STOPS
    s" function.f" S\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: MKD mkdir ( ^u8 n -- i32 ) ;FUNCTION\nS\\\" %/x\\z\" STR:DATA 448 MKD drop\n: M2 ( -- ) S\\\" %/y\\z\" STR:DATA 448 ['] MKD execute drop ;\n: M3 ( -- ) S\\\" %/z\\z\" STR:DATA 448 [: MKD ;] execute drop ;\nM2 M3\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
-   s" E-MISMATCH" s" function.f:8:18" 70 CHECKS ;
+   s" function.f:7:1" STOPS ;
+
+\ GP's getpid acts. Naming or storing the program's acting word runs; entering
+\ one stops the check, an exit action after `die` with its status if none is left.
+: SETUP ( -- )
+   s" pg-good.f" S\" require src/lib/pg.f\n: GOOD ( -- n ) 1 ;\n" PROGRAM
+   s" " s" " 0 CHECKS
+   s" pg-bad.f" S\" require src/lib/pg.f\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" pg-bad.f:2:18" 70 CHECKS
+   s" kept-tick.f" S\" require src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: ACT ( -- ) GP drop ;\nTYPED-VARIABLE KV [ -- ]\n' ACT KV !\n: GOOD ( -- n ) 1 ;\n" PROGRAM
+   s" " s" " 0 CHECKS
+   s" kept-defer.f" S\" require src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: ACT ( -- ) GP drop ;\ndefer D ( -- )\n: W ( -- ) D ;\n: INSTALL ( -- ) [: ACT ;] is D ;\nINSTALL\n: GOOD ( -- n ) 1 ;\n" PROGRAM
+   s" " s" " 0 CHECKS
+   s" kept-literal.f" S\" require src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: ACT ( -- ) GP drop ;\nTYPED-VARIABLE KV [ -- ]\n: STASH ( [ -- ] -- ) KV ! ;\n: REG ( -- ) [: ACT ;] STASH ;\nREG\n: GOOD ( -- n ) 1 ;\n" PROGRAM
+   s" " s" " 0 CHECKS
+   \ HAND's run enters the literal as the last step.
+   s" hand-last.f" S\" require src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: ACT ( -- ) GP drop ;\n: RUNQ ( [ -- ] -- ) execute ;\n: HAND ( -- ) [: ACT ;] RUNQ ;\nHAND\n" PROGRAM
+   s" " s" " 0 CHECKS
+   s" hand-more.f" S\" require src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: ACT ( -- ) GP drop ;\n: RUNQ ( [ -- ] -- ) execute ;\n: HAND ( -- ) [: ACT ;] RUNQ ;\nHAND\n: GOOD ( -- n ) 1 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" hand-more.f:7:1" 1 CHECKS
+   s" because: its run enters a quotation or `does>` clause, which acts outside the process" PROG$ GE-EXPECT-ERR-HAS
+   s" run-defer.f" S\" require src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: ACT ( -- ) GP drop ;\ndefer D ( -- )\n: W ( -- ) D ;\n: INSTALL ( -- ) [: ACT ;] is D ;\nINSTALL\nW\n: GOOD ( -- n ) 1 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" run-defer.f:9:1" 1 CHECKS
+   s" because: its run enters a quotation or `does>` clause, which acts outside the process" PROG$ GE-EXPECT-ERR-HAS
+   s" exit-enters.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n' H AT-EXIT:ADD\ns\" \" 5 die\n" PROGRAM
+   s" " s" " 5 CHECKS
+   \ H runs first; H2, added before it, is left.
+   s" exit-enters-left.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n: H2 ( -- ) ;\n' H2 AT-EXIT:ADD\n' H AT-EXIT:ADD\ns\" \" 5 die\n" PROGRAM
+   s" E-CHECK-STOPPED" s" exit-enters-left.f:9:8" 1 CHECKS
+   s" an exit action whose run enters acting code, with the exit action `H2` left to run after it" PROG$ GE-EXPECT-ERR-HAS
+   s" because: its run enters `H`, which acts outside the process" PROG$ GE-EXPECT-ERR-HAS
+   \ At the program's end no step ended it: the record has no place.
+   s" exit-enters-end.f" S\" require src/lib/at-exit.f\nrequire src/lib/ffi-abi.f\nLIBRARY libc.so.6\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n: H ( -- ) GP drop ;\n: H2 ( -- ) ;\n' H2 AT-EXIT:ADD\n' H AT-EXIT:ADD\n" PROGRAM
+   s" --check" RUN  UNTOUCHED  1 PROG$ GE-EXPECT-RC
+   s" error[E-CHECK-STOPPED]: the check ends at an exit action whose run enters acting code, with the exit action `H2` left to run after it" PROG$ GE-EXPECT-ERR-HAS
+   s" because: its run enters `H`, which acts outside the process" PROG$ GE-EXPECT-ERR-HAS
+   \ The last step's skip would leave a cell, or one is below it, in its file or
+   \ the file that loaded it, or a comment after it is never closed, or a
+   \ `;package` after it closes no package: the load rejects that input's end or
+   \ that `;package`.
+   s" hand-left.f" S\" require src/lib/fs.f\n: ACT ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: HAND ( -- n ) [: ACT ;] execute 1 ;\nHAND\n" PROGRAM
+   s" E-CHECK-STOPPED" s" hand-left.f:4:1" 1 CHECKS
+   s" hand-below.f" S\" require src/lib/fs.f\n: ACT ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: HAND ( -- ) [: ACT ;] execute ;\n5\nHAND\n" PROGRAM
+   s" E-CHECK-STOPPED" s" hand-below.f:5:1" 1 CHECKS
+   s" handsub.f" S\" HAND\n" WRITE
+   s" hand-nest.f" S\" require src/lib/fs.f\n: ACT ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: HAND ( -- ) [: ACT ;] execute ;\n5\ns\" %/handsub.f\" included\n" PROGRAM
+   s" E-CHECK-STOPPED" s" handsub.f:1:1" 1 CHECKS
+   s" which a check does not run, and whose input would end with cells on the stack" PROG$ GE-EXPECT-ERR-HAS
+   \ The evaluated text runs on its caller's stack and drops the 5 below it.
+   s" hand-eval.f" S\" require src/lib/fs.f\n: ACT ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: HAND ( -- ) [: ACT ;] execute ;\n5 S\\\" drop s\\\" %/handsub.f\\\" included\" evaluate\n" PROGRAM
+   s" " s" " 0 CHECKS
+   s" end-comment.f" S\" require src/lib/fs.f\n: ACT ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: HAND ( -- ) [: ACT ;] execute ;\nHAND\n( open comment\n" PROGRAM
+   s" E-CHECK-STOPPED" s" end-comment.f:4:1" 1 CHECKS
+   s" which a check does not run, and whose input would end inside a comment" PROG$ GE-EXPECT-ERR-HAS
+   s" end-package.f" S\" require src/lib/fs.f\n: ACT ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: HAND ( -- ) [: ACT ;] execute ;\nHAND ;package\n" PROGRAM
+   s" E-CHECK-STOPPED" s" end-package.f:4:1" 1 CHECKS
+   s" which a check does not run, and after which a `;package` closes no package open in its input" PROG$ GE-EXPECT-ERR-HAS
+   s" pkgsub.f" S\" package q\nHAND\n" WRITE
+   s" end-package-left.f" S\" require src/lib/fs.f\n: ACT ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: HAND ( -- ) [: ACT ;] execute ;\ns\" %/pkgsub.f\" included ;package\n" PROGRAM
+   s" " s" " 0 CHECKS
+   \ An immediate's run inside a definition is never the last step, though the
+   \ `included` that reads it is.
+   s" handi-sub.f" S\" 5\n: FOO ( -- ) HANDI ;\n" WRITE
+   s" handi.f" S\" require src/lib/fs.f\n: ACT ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: HANDI ( -- ) [: ACT ;] execute ; immediate\ns\" %/handi-sub.f\" included\n" PROGRAM
+   s" E-CHECK-STOPPED" s" handi-sub.f:2:14" 1 CHECKS
+   \ N1's own run enters the quotation: no word before it was skipped.
+   s" enters-own.f" S\" require src/lib/fs.f\n: N1 ( -- ) [: s\" %/x\" s\" a\" FS:WRITE-ALL 1 throw ;] execute ;\nN1\n" PROGRAM
+   s" E-CHECK-STOPPED" s" enters-own.f:3:1" 1 CHECKS
+   s" because: its run enters a quotation or `does>` clause, which acts outside the process" PROG$ GE-EXPECT-ERR-HAS
+   \ T's throw ends the load and runs H, which acts: the check ends with T's 9.
+   s" exit-thrown.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\n: H ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n' H AT-EXIT:ADD\n: T ( -- ) 9 throw ;\nT\n" PROGRAM
+   s" " s" " 9 CHECKS ;
 
 \ Words that do not act run, the definers among them: had one not run, a later
 \ word would be undefined or a `[if]` would take an unknown flag.
@@ -312,9 +380,9 @@ create SPOT-BUF PATH-CAP allot
    s" if.f:3:3" STOPS
    s" definer.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN BUFFER: BB\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
    s" definer.f:3:3" STOPS
-   \ The defer stays unset, and running it is a throw after a skip.
+   \ Ticking W runs, so D's run enters W and stops the check.
    s" defer.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\ndefer D ( -- )\n: SETD ( [ -- ] -- ) is D ;\n' W SETD  D\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
-   s" E-MISMATCH" s" defer.f:6:18" 70 CHECKS
+   s" defer.f:5:11" STOPS
    2 RECORDS=
    s" immediate.f" S\" require src/lib/fs.f\n: IW ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ; immediate\n: X ( -- n ) IW 1 ;\nX . cr\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
    s" E-MISMATCH" s" immediate.f:5:18" 70 CHECKS
@@ -408,15 +476,24 @@ create SPOT-BUF PATH-CAP allot
    s" decl-exact.f" S\" STRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\nbogusword\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
    s" E-BAD-DECLARATION" s" decl-exact.f:1:37" 70 AGREES ;
 
-\ Nothing a run's compiled code records after a skip is the check's; what it
-\ recorded before the skip, and what the interpreter reads inside it, is.
-: RUNS-AFTER-SKIP ( -- )
+\ A rejection a run catches is printed, not counted; after a rejected definition
+\ a run entering acting code, and after a skip one that records or reads, stops.
+: RUN-RECORDS ( -- )
    s" fault.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nTYPED-VARIABLE V [ -- ]\n' W V !\nV @ execute\n: BAD ( -- n ) 1 2 ;\n" LOOSE-PROGRAM
-   s" E-MISMATCH" s" fault.f:6:18" 70 CHECKS
+   s" fault.f:5:5" STOPS
    2 RECORDS=
    \ T catches the rejection, which is printed as the load prints it.
    s" caught.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: T ( -- n ) [: s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;] catch ;\nT drop\nW\n" PROGRAM
    s" E-MISMATCH" s" caught.f:4:1" 0 CHECKS
+   1 RECORDS=
+   \ The program's text catches what `catch` run as a step throws: the check
+   \ lists bad2.f's first rejection, as the load does, and BAD2's is not read.
+   s" bad2.f" S\" : BAD ( -- n ) 1 2 ;\n: BAD2 ( -- n ) 1 2 ;\n" WRITE
+   s" step-catch.f" S\" ' include catch %/bad2.f drop\n" PROGRAM
+   s" E-MISMATCH" s" bad2.f:1:18" 0 CHECKS
+   1 RECORDS=
+   s" step-catch2.f" S\" variable X\n' include catch %/bad2.f X !\nX @ 0= [if] : WRONG ( -- n ) ; [then]\n" PROGRAM
+   s" E-MISMATCH" s" bad2.f:1:18" 0 CHECKS
    1 RECORDS=
    s" ends.f" S\" require src/lib/fs.f\nrequire src/core/rejection.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW\n: E ( -- ) s\" E-X\" REJECTION:OPEN  s\" x\" REJECTION:EMIT-STR  3 REJECTION:END ;\nE\n" LOOSE-PROGRAM
    s" ends.f:6:1" STOPS
@@ -506,14 +583,48 @@ create SPOT-BUF PATH-CAP allot
       s" a check wrote to a descriptor it inherited" GE-FAIL
    then ;
 
+\ A routine the program loaded runs as in the load however engine code enters
+\ it: a rejection inside it throws, and a `catch` inside it owns the rejection.
+: OWNED ( -- )
+   s" ownbad.f" S\" : BAD ( -- n ) 1 2 ;\n" WRITE
+   s" ownbad2.f" S\" : BAD ( -- n ) 1 2 ;\n: BAD2 ( -- n ) 1 2 ;\n" WRITE
+   s" own-x.f" S\" : E ( -- ) s\" : BAD ( -- n ) 1 2 ;\" evaluate-closed  begin again ;\n' E execute\n" PROGRAM
+   s" E-MISMATCH" s" own-x.f:2:5" 70 AGREES
+   s" own-l.f" S\" : L ( -- ) [: s\" %/ownbad.f\" included ;] catch drop ;\n' L execute\n" PROGRAM
+   s" E-MISMATCH" s" ownbad.f:1:18" 0 AGREES
+   \ A quotation and a `does>` child the program loaded run at OWN when a step
+   \ enters them: Q's quotation leaves 5, Z's run 7, so WRONG is not defined.
+   s" a2.f" S\" : Q ( -- [ -- n ] ) [: 5 ;] ;\nQ execute 5 <> [if] : WRONG ( -- n ) ; [then]\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" a4.f" S\" : MK ( n -- ) create , does> ( -- n ) @ ;\n7 MK Z\n' Z execute 7 <> [if] : WRONG ( -- n ) ; [then]\n" PROGRAM
+   s" " s" " 0 AGREES
+   \ After the skip what R's run records, the rejection its `catch` owns
+   \ included, is not the check's: R0's record is the only one.
+   s" mute1.f" S\" require src/lib/fs.f\nrequire src/core/rejection.f\nrequire src/core/exit-status.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: R ( -- ) [: s\" E-X\" REJECTION:OPEN  s\" x\" REJECTION:EMIT-STR  EXIT-STATUS:REJECTED REJECTION:STOP ;] catch drop ;\n' R execute\n" LOOSE-PROGRAM
+   s" E-MISMATCH" s" mute1.f:1:17" 70 CHECKS
+   1 RECORDS=
+   \ R's immediate run at READ keeps its record out of the `included` step.
+   s" m1sub.f" S\" : BAD ( -- n ) 1 2 ;\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: FOO ( -- ) R ;\n" WRITE
+   s" m1.f" S\" require src/lib/fs.f\nrequire src/core/rejection.f\nrequire src/core/exit-status.f\n: R ( -- ) [: s\" E-X\" REJECTION:OPEN  s\" x\" REJECTION:EMIT-STR  EXIT-STATUS:REJECTED REJECTION:STOP ;] catch drop ; immediate\ns\" %/m1sub.f\" included\n: BAD2 ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" m1sub.f:1:18" 70 CHECKS
+   s" error[E-MISMATCH]: BAD2 ends with" PROG$ GE-EXPECT-ERR-HAS
+   2 RECORDS=
+   \ The unit runner MYLOAD catches the rejection of the file it reads.
+   s" own-hook.f" S\" : MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} [: 0 s STR:LEN q execute ;] catch drop ;\n' MYLOAD SOURCE-UNIT:USE\ns\" %/ownbad2.f\" included\n" PROGRAM
+   s" E-MISMATCH" s" ownbad2.f:1:18" 0 AGREES
+   \ MYREAD returns before the file is read, so the check lists both rejections.
+   s" own-read.f" S\" : MYREAD ( str -- str ) SOURCE-ROOT:READ-OS ;\n' SOURCE-ROOT:CANON-OS ' MYREAD SOURCE-INPUT:USE\ns\" %/ownbad2.f\" included\n" PROGRAM
+   s" E-MISMATCH" s" ownbad2.f:1:18" 70 CHECKS
+   2 RECORDS= ;
+
 public
 
 : MAIN ( -- )
    T-RESET
    s" habu-check-run" GT-START
    s" sub" SPOT$ FS:MAKE-DIR
-   STACKS EVALUATES EXPORTS DEFINERS STOPS-FIRST EXITS-HELD ACTING RUNNING UNKNOWN ENDINGS
-   RUNS-AFTER-SKIP INHERITED
+   STACKS EVALUATES EXPORTS DEFINERS STOPS-FIRST EXITS-HELD ACTING SETUP RUNNING UNKNOWN ENDINGS
+   RUN-RECORDS OWNED INHERITED
    GT-CLEANUP
    T-REPORT ;
 

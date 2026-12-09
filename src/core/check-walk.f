@@ -1694,7 +1694,8 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    ZSUMMARY-EFFECT? IF
       ZSHAPE @ 1 = IF CTL-ZERO-TRUE or THEN
       ZSHAPE @ 3 = IF CTL-ZERO-FALSE or THEN
-   THEN CTLNEW !
+   THEN
+   NO-ACTS @ IF CTL-ACTS invert and THEN CTLNEW !
    \ A recursive call keeps what the definition keeps: from all intact, AND in each edge's mask
    \ until none changes (induction on the throwing frame's depth). Without one no edge reads it.
    thr sig and IF

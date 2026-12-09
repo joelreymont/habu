@@ -306,21 +306,35 @@ the check relies on.
   and opening a file to write acts, so no descriptor
   a check holds reaches anything: reading, printing, `write`, `ioctl` and `poll`
   do not act.
-- **A word acts when its body calls or names one that acts**, in a tick or a
-  quotation literal as much as in a call. A quotation that acts is therefore
-  never made during a check, so running a kept one is safe, and no type says
-  whether a quotation acts. The engine's image keeps one that acts only where no
-  check runs it: the program's entry, the profiler and the linker's exit.
+- **A word acts when its body calls one that acts, or ticks a word of the
+  engine's image that acts.** A word of the image also acts when it names one
+  that acts, in a tick or a quotation literal: its code has no stop. Every
+  routine a check compiles that acts begins with a stop, so naming or storing
+  the program's acting code, in a tick or a quotation literal, runs, and a run
+  that enters such code ends the check there, as a skip of the running step
+  would; after a rejected definition it stops the check, status 70, and nothing
+  after it is checked. Once the program has ended, an exit action that enters it
+  ends the process with the status already decided, or stops the check, status
+  1, while another exit action the program added is left. Image code has no
+  stop: the image keeps a quotation that acts only where no check runs it, the
+  program's entry, the profiler and the linker's exit, and no type says whether
+  a quotation acts.
 - **A top-level word runs only when it does not act, takes no unknown value and
   was not rejected.** Before any definition was rejected the check stops at a
   word that does not run, unless it reads no text after it, nothing but
   blanks, comments and `;package` is left after it and no exit action the
   program added is left: a word that ran after it could read what it did not
-  write.
+  write. It stops too where the word's run entered acting code and an input
+  open at it would end with cells on the stack or inside an unclosed `(`
+  comment, or a `;package` after it closes no package open in its input: the
+  load would reject that end or that `;package`, but the run may end otherwise
+  than its type says.
   After a rejected definition the load has ended, no exit action the program
   added runs and the status is 70; the check reads on to list later
-  rejections: the checker applies the word's type and its
-  outputs are unknown; a tick of a word that acts is unknown too. When a word
+  rejections, only in text the reader reads with none of the program's code
+  running, where the load's throw would reach nothing but the reader: the
+  checker applies the word's type and its
+  outputs are unknown; a tick of an image word that acts is unknown too. When a word
   that does not run may define a name, load a file, move the source root or
   read text of a length only a run can tell, the check stops there and says
   why.

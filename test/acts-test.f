@@ -50,8 +50,8 @@ create SPOT-BUF PATH-CAP allot
 : QUIET ( str str -- )
    CHECK  PROG$ GE-EXPECT-OK  s" " PROG$ GE-EXPECT-ERR ;
 
-\ A primitive, library words, a FUNCTION: word over libc, a word that only names
-\ one that acts, and a word a definer makes whose clause writes a file.
+\ A primitive, library words, a FUNCTION: word over libc, a word that only ticks
+\ an image word that acts, and a word a definer makes whose clause writes a file.
 : HAS-IT ( -- )
    s" open.f" S\" : P ( -- bool ) s\" %/x\" STR:DATA 65 438 open drop true ;\nP [if] [then]\n"
    s" open" ACTS
@@ -65,19 +65,18 @@ create SPOT-BUF PATH-CAP allot
    s" MKD" ACTS
    s" tick.f" S\" require src/lib/fs.f\n: P ( -- bool ) ['] FS:WRITE-ALL drop true ;\nP [if] [then]\n"
    s" FS:WRITE-ALL" ACTS
-   s" literal.f" S\" require src/lib/fs.f\n: P ( -- bool ) [: s\" %/x\" s\" a\" FS:WRITE-ALL ;] drop true ;\nP [if] [then]\n"
-   s" FS:WRITE-ALL" ACTS
    \ DEFINER runs, or the check would stop at it; MADE acts.
    s" definer.f" S\" require src/lib/fs.f\n: DEFINER ( n -- ) create , does> ( -- ) drop s\" %/x\" s\" a\" FS:WRITE-ALL ;\n1 DEFINER MADE\n: P ( -- bool ) MADE true ;\nP [if] [then]\n"
    s" MADE" ACTS ;
 
-\ Output, reads, evaluated text, a word that runs the quotation it is given,
-\ and the definers.
+\ Output, reads, evaluated text, a word that runs the quotation it is given, one
+\ that only names a quotation that acts, and the definers.
 : HAS-IT-NOT ( -- )
    s" output.f" S\" : P ( -- bool ) s\" a\" type 5 . cr 1 s\" \" write drop true ;\nP [if] [then]\n" QUIET
    s" read-all.f" S\" require src/lib/fs.f\ncreate RB 8 allot\n: P ( -- bool ) s\" %/read.txt\" RB 8 FS:READ-ALL 3 = ;\nP [if] [then]\n" QUIET
    s" evaluate.f" S\" s\" : EV ( -- n ) 4 ;\" evaluate\nEV 4 = [if] [then]\n" QUIET
    s" runq.f" S\" : RUNQ ( [ -- ] -- ) execute ;\n: P ( -- bool ) [: ;] RUNQ true ;\nP [if] [then]\n" QUIET
+   s" literal.f" S\" require src/lib/fs.f\n: P ( -- bool ) [: s\" %/x\" s\" a\" FS:WRITE-ALL ;] drop true ;\nP [if] [then]\n" QUIET
    s" require.f" S\" require req.f\n: P ( -- bool ) RQ 3 = ;\nP [if] [then]\n" QUIET
    s" include.f" S\" include %/inc.f\n: P ( -- bool ) IQ 4 = ;\nP [if] [then]\n" QUIET
    s" create.f" S\" create C 1 ,\n: P ( -- bool ) C @ 1 = ;\nP [if] [then]\n" QUIET
