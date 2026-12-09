@@ -1032,11 +1032,17 @@ ENUM host-text column function type item ;ENUM
    text ZERO? if JSON:READ-PLACE ZERO-REJECT then
    text a SAVE$ ;
 
+\ None for a token that is no integer a cell holds, which the caller rejects
+\ as its format: JSON:READ-INT throws its own code there.
+: READ-COUNT ( JSON:reader -- JSON:reader option<n> )
+   JSON:READ-TOKEN JSON:T-INT <> if OPTION:NONE exit then
+   JSON:READ-SPAN$ STR:>NUMBER? ;
+
 : READ-BYTES ( JSON:reader ^reading -- JSON:reader ) {: rd:^ :}
-   JSON:READ-TOKEN JSON:T-INT = if
-      JSON:READ-INT dup 0 > if rd READING-STORE @ STORE-LIMIT ! exit then
-      drop
-   then
+   READ-COUNT MATCH option
+     some OF dup 0 > if rd READING-STORE @ STORE-LIMIT ! exit then drop ENDOF
+     none OF ENDOF
+   ;MATCH
    s" a whole number of bytes above 0"
    s" give the largest answer in bytes" JSON:READ-REJECT ;
 

@@ -73,6 +73,9 @@ package SPARQL
    s\" {\"bytes\": \"1\", \"shapes\": {}, \"sources\": []}"
    s\" 1:11: expected a whole number of bytes above 0, found `\"1\"`; give the largest answer in bytes"
    arena ST-READ-REJECTS
+   s\" {\"bytes\": 9223372036854775808, \"shapes\": {}, \"sources\": []}"
+   s" 1:11: expected a whole number of bytes above 0, found `9223372036854775808`; give the largest answer in bytes"
+   arena ST-READ-REJECTS
    s" a shape's in is a string" T-LABEL
    s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": 1, \"out\": \"o\"}}, \"sources\": []}"
    s" 1:38: expected a string, found `1`; write the value as a JSON string"
