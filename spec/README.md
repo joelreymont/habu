@@ -1096,21 +1096,40 @@ writing to the descriptor after the close.
 `src/lib/net/web-session.f` across three connection tasks whose requests carry
 its cookie, and the session's file in the store. A guard looks the session up
 under TABLE-LOCK: a fresh one admits,
-a stale one another guard renews admits or answers 503 and moves nothing, and a
-stale settled one is
+a stale one another guard renews admits while its access token is unexpired and
+otherwise makes the guard a waiter of that renewal, and a stale settled one is
 dropped when it has no refresh token, else made asking with that guard its
 renewer. The renewer asks the issuer holding no lock; the ask ends with tokens,
 which RENEWED puts in the session found by its digest, when one is held, with
 E-REJECTED, which drops the session, or with any other end, a halt included;
-however it ends, the finally settles the session when it is still held. Any
+however it ends, the finally settles the session when it is still held, in its
+next round, and posts a semaphore once for each waiter counted. A waiter takes a
+post, waits again while the session is held in the round it was found in, and
+then, never claiming, admits by an unexpired token, answers 503 by an expired
+one, or answers none for a dropped session. The semaphore and its count of
+waiters are shared by every session, so a settle of another session posts for
+this one's waiters too, which sends them back to wait. Any
 guard may drop the session at any time (END, an idle session, a callback's
 sweep). A dropped session is held again only by a restart that reads its file,
 since a new one has a new id.
-Time is not modelled: a fresh session may go stale at any step. It proves that
+Time is not modelled: a fresh session may go stale, and a stale one's token
+expire, at any step. It proves that
 at most one ask is in flight for the session, that a held session is asking
 exactly while one is, that a result is written only into a session still held,
-and that every ask ends with the session settled or dropped. That an ask ends
-rests on BEARER bounding the token endpoint's answer (TOKEN-TIMEOUT-MS).
+and that every ask ends with the session settled or dropped; that the semaphore
+owes exactly one post to each waiting task, that a waiter whose round has not
+passed has a renewal in flight, that a waiter never renews, that it answers 503
+only once the round it was counted in has passed, so never while the renewal it
+waited for is still in flight, and that every waiter ends. That an ask, and so a
+wait, ends rests on BEARER bounding the token endpoint's answer
+(TOKEN-TIMEOUT-MS).
+
+A look that only answers is a step that changes nothing in the model, so TLC
+checks nothing of what a guard answers without waiting: a copy whose guard
+answers 503 at once where WAITED makes it wait passes every property. That a
+guard waits exactly when it finds another guard's renewal in flight and the
+session's token expired, and admits at once while the token is unexpired, rests
+on Look matching WAITED in `web-session.f`, checked by reading.
 
 The store: a sign-in writes the session's file under STORE-LOCK, then links the
 session under TABLE-LOCK, or fails and keeps no session. A renewal's save takes
@@ -1143,9 +1162,10 @@ answered success, or that a rejected refresh ended with its file, is never held
 again, across restarts and power losses. A session dropped idle or stale whose
 file still stands when the process ends is read back, idle or stale again.
 
-That a dropped session's file goes and that every ask ends (FileGoes and Ends)
-rest on an assumption: a task waiting for STORE-LOCK, an OS mutex with no
-promise of fairness, gets it in the end. A renewal's failed write, which may
+That a dropped session's file goes, that every ask ends and that every waiter
+ends (FileGoes, Ends and WaitEnds) rest on an assumption: a task waiting for
+STORE-LOCK, an OS mutex with no promise of fairness, or for a post other waiters
+may take, gets it in the end. A renewal's failed write, which may
 leave the file one change behind, is not modelled.
 
 A directory sync that passes is taken to make every earlier change to that
@@ -1159,7 +1179,10 @@ Check it from the repository root:
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession.cfg spec/WebSession.tla
 ```
 
-A pass ends "Model checking completed. No error has been found." A copy whose
+A pass ends "Model checking completed. No error has been found." The model has
+53,844 distinct states, counted by a run of its invariants and its properties of
+single steps (ApplyHeld, EndedStays, WaiterNeverRenews and WaiterOutcome),
+without Ends, FileGoes and WaitEnds. A copy whose
 RENEWED writes the tokens without finding the session held violates ApplyHeld. A
 copy whose save runs without STORE-LOCK (SaveLock does not wait for it,
 SaveLock, SaveRead and SaveWrite leave store unchanged, and Storing loses

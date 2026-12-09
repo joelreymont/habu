@@ -44,11 +44,11 @@
 \ BEARER's throw for a broken issuer key; false has answered 403 origin_rejected
 \ for a request whose Origin is not the redirect URI's origin, 401 signed_out
 \ for one with no session, or 503 when a stale session's renewal could not reach
-\ the issuer or read its answer, or is another guard's and its token expired,
-\ or when BEARER's key set lacks the token's kid and its last fetch failed, and
-\ leaves the vector empty; it throws FS's code, after one log line, for a
-\ renewed session's file it could not save, the session held renewed, or for a
-\ dropped one's it could not remove.
+\ the issuer or read its answer, or the renewal it waited for, another guard's,
+\ left its token expired, or when BEARER's key set lacks the token's kid and its
+\ last fetch failed, and leaves the vector empty; it throws FS's code, after one
+\ log line, for a renewed session's file it could not save, the session held
+\ renewed, or for a dropped one's it could not remove.
 \ ADMIT-PAGE? ( same -- bool ) guards a page alike, answering in place of
 \ the 401 the 302 that sends the browser to the issuer to sign in.
 \ END ( HTTP:request HTTP:response -- bool ): true has removed the session's
@@ -78,18 +78,26 @@
 \ loaded at once each add one of 101 bytes.
 \ A session holds the SHA-256 of its id, never the id, the access and refresh
 \ tokens, since, the epoch second before the ask, life, expires_in less
-\ BEARER's LEEWAY-S, used, a mono-ns, and renewal, settled or asking. Stale
-\ is epoch-seconds >= since + life. The guard that finds a stale session
-\ settled makes it asking and renews it by its refresh token (BEARER:REFRESH)
-\ holding no lock: success replaces the tokens, the refresh token when one is
-\ answered, and admits; E-REJECTED drops the session, answered as none;
-\ E-TRANSFER, E-UNAVAILABLE and E-RESPONSE answer 503 and keep it; however
-\ the ask ends, the session, when still held, is settled again. A guard that
-\ finds a stale session asking admits by its access token until since +
-\ expires_in, then answers 503. A stale session with no refresh token is
-\ dropped. A session unused longer than idle is dropped by the guard that
-\ finds it, and every such session at each callback that makes one; an
-\ asking session is dropped alike.
+\ BEARER's LEEWAY-S, used, a mono-ns, renewal, settled or asking, and round,
+\ the renewals settled since it was made. Stale is epoch-seconds >= since +
+\ life. The guard that finds a stale session settled makes it asking and renews
+\ it by its refresh token (BEARER:REFRESH) holding no lock: success replaces the
+\ tokens, the refresh token when one is answered, and admits; E-REJECTED drops
+\ the session, answered as none; E-TRANSFER, E-UNAVAILABLE and E-RESPONSE
+\ answer 503 and keep it; however the ask ends, the session, when still held,
+\ is settled again, and every waiter woken. A guard that finds a stale session
+\ asking admits by its access token until since + expires_in; after, it waits
+\ for that renewal and renews nothing itself: once the session is settled or
+\ dropped it is admitted while the token the session holds is unexpired,
+\ answered as none when it was dropped, and 503 when it holds an expired token.
+\ A settle wakes the waiters of every session, and any waiter may take a WAKE
+\ count: one whose round of settles is unchanged counts itself again and waits,
+\ and one whose count another took waits for the next settle. So a wait lasts
+\ the renewal's ask, which BEARER's token timeout bounds, and its save, and,
+\ each time another waiter takes its count, until the next settle. A stale
+\ session with no refresh token is dropped. A session unused longer than idle
+\ is dropped by the guard that finds it, and every such session at each
+\ callback that makes one; an asking session is dropped alike.
 \ A session's file, in the store, is named by its digest in lowercase hex and
 \ holds, sealed by CRYPTO:SEAL under the key with that name as additional
 \ data, its since, life and the epoch second of the save, eight bytes each,
@@ -116,8 +124,9 @@
 \ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts and SCOPE-ASKED,
 \ the scope composed from them in a vector the first START makes and the
 \ process keeps, written before HTTP serves; the sessions, a heap list read
-\ and changed under TABLE-LOCK, each session's renewal included, no pointer to
-\ one kept across its release; the store, a directory of one file per
+\ and changed under TABLE-LOCK, each session's renewal and round included, no
+\ pointer to one kept across its release; WAITERS, under TABLE-LOCK, and WAKE,
+\ made again by each START; the store, a directory of one file per
 \ session, written and removed under STORE-LOCK; under STORE-LOCK, whether its
 \ last sync failed, the sessions a sweep took out, until their files are
 \ removed, and a file's path and name in buffers and its text and sealed bytes
@@ -213,13 +222,21 @@ STRUCTURE session DERIVE addr
    FIELD life n
    FIELD used n                     \ a mono-ns
    FIELD renewal renewal
+   FIELD round n
 ;STRUCTURE
 
 TYPED-VARIABLE NEWEST nullable<session> SCRATCH-ONLY
 
-\ A look at the table: its token given; none held; one dropped, idle or stale
-\ with no refresh token; stale, this guard's to renew; or another's, expired.
-ENUM found fresh absent dropped stale renewing ;ENUM
+\ A look: its token given; none held; one dropped, idle or stale with no
+\ refresh token; stale, to renew; another's ask in its round; expired after it.
+ENUM found
+   VARIANT fresh ;VARIANT
+   VARIANT absent ;VARIANT
+   VARIANT dropped ;VARIANT
+   VARIANT stale ;VARIANT
+   VARIANT renewing FIELD round n ;VARIANT
+   VARIANT expired ;VARIANT
+;ENUM
 
 \ A guard's answer: the session's token given; none held; the request's
 \ Origin rejected; or a stale session's renewal not done.
@@ -231,6 +248,10 @@ TABLE-LOCK TASK:FACILITY-INIT
 
 : TABLED ( R [ R -- S ] -- S )
    TABLE-LOCK TASK:GET [: TABLE-LOCK TASK:RELEASE ;] finally ;
+
+\ Under TABLE-LOCK: the WAKE posts the next settle owes, one per wait.
+TYPED-VARIABLE WAITERS n SCRATCH-ONLY
+TASK:SEMAPHORE WAKE
 
 \ Held to write or remove a session's file, never taken under TABLE-LOCK.
 TASK:FACILITY STORE-LOCK
@@ -606,17 +627,20 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    construct found stale ;
 
 \ Under TABLE-LOCK, a stale session another guard renews: fresh, used now,
-\ while its token is unexpired; renewing after.
+\ while its token is unexpired; after, renewing in its round, a waiter counted.
 : WAITED ( ^session ^VEC:vector<u8> -- found )
    {: session:^ dest:^ :}
-   session UNEXPIRED? 0= if construct found renewing exit then
+   session UNEXPIRED? 0= if
+      1 WAITERS +!
+      session SESSION-ROUND @ construct found renewing exit
+   then
    session dest USED
    construct found fresh ;
 
-\ Under TABLE-LOCK, the session of the digest: fresh, used now; absent when
-\ none is held, dropped when an idle one was; a stale one as CLAIMED or WAITED.
-: HELD ( SPAN:span<u8> ^VEC:vector<u8> -- found )
-   {: d dest:^ :}
+\ Under TABLE-LOCK, the digest's session: absent when none is held, dropped
+\ when an idle one was; else the quotation's look at its link and session.
+: LOOKED ( SPAN:span<u8> [ ^nullable<session> ^session -- found ] -- found )
+   {: d look :}
    d LINK-OF {: link:^ :}
    link @ MATCH nullable
       none OF construct found absent exit ENDOF
@@ -625,11 +649,46 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    session IDLE? if
       link session UNLINKED construct found dropped exit
    then
+   link session look execute ;
+
+\ Under TABLE-LOCK.
+: LOOKED-AT ( ^nullable<session> ^session ^VEC:vector<u8> -- found )
+   {: link:^ session:^ dest:^ :}
    session STALE? 0= if session dest USED construct found fresh exit then
    session SESSION-RENEWAL @ MATCH renewal
       settled OF link session CLAIMED ENDOF
       asking OF session dest WAITED ENDOF
    ;MATCH ;
+
+\ Under TABLE-LOCK.
+: HELD ( SPAN:span<u8> ^VEC:vector<u8> -- found )
+   {: d dest:^ :}
+   d [: dest LOOKED-AT ;] LOOKED ;
+
+\ Under TABLE-LOCK: whether the digest's session has settled since the round,
+\ or is gone; when not, this guard is counted among WAKE's waiters again.
+: ROUND-OVER? ( SPAN:span<u8> n -- bool )
+   {: d round:n :}
+   d LINK-OF @ MATCH nullable
+      none OF true ENDOF
+      some OF SESSION-ROUND @ round <> ENDOF
+   ;MATCH
+   dup 0= if 1 WAITERS +! then ;
+
+\ Under TABLE-LOCK, after the renewal a guard waited for: fresh, used now,
+\ while the session's token is unexpired, else expired. It never claims.
+: AWAITED ( ^session ^VEC:vector<u8> -- found )
+   {: session:^ dest:^ :}
+   session UNEXPIRED? 0= if construct found expired exit then
+   session dest USED
+   construct found fresh ;
+
+\ Woken from WAKE until the renewal of the round the digest's session was found
+\ in has ended, then that session as LOOKED and AWAITED find it.
+: AWAIT ( SPAN:span<u8> n ^VEC:vector<u8> -- found )
+   {: d round:n dest:^ :}
+   begin WAKE TASK:WAIT-SEM d round [: ROUND-OVER? ;] TABLED until
+   d [: [: nip dest AWAITED ;] LOOKED ;] TABLED ;
 
 \ The vector's content replaced by the text, the old bytes wiped.
 : REPLACED ( str ^VEC:vector<u8> -- )
@@ -686,23 +745,46 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    code BEARER:E-RESPONSE = or if construct guard unavailable exit then
    code throw ;
 
-\ Under TABLE-LOCK.
+\ Under TABLE-LOCK: every waiter woken.
+: WOKEN ( -- )
+   WAITERS @ 0 ?do WAKE TASK:SIGNAL-SEM loop
+   0 WAITERS ! ;
+
+\ Under TABLE-LOCK: the session, when held, settled in its next round; then
+\ WOKEN, whether it is held or not.
 : SETTLED ( SPAN:span<u8> -- )
    LINK-OF @ MATCH nullable
       none OF ENDOF
-      some OF construct renewal settled swap SESSION-RENEWAL ! ENDOF
-   ;MATCH ;
+      some OF {: session:^ :}
+         construct renewal settled session SESSION-RENEWAL !
+         1 session SESSION-ROUND +!
+      ENDOF
+   ;MATCH
+   WOKEN ;
 
 \ REFRESHED's answer, holding no lock; however it ends, ANSWER and RENEWAL cut
-\ to 0, then the session, when still held, settled.
+\ to 0, then SETTLED.
 : RENEWAL-OF ( SPAN:span<u8> ^VEC:vector<u8> -- guard )
    {: d dest:^ :}
    [: d dest REFRESHED ;]
    [: ANSWER 0 VEC:RESIZE  RENEWAL 0 VEC:RESIZE  d [: SETTLED ;] TABLED ;]
    finally ;
 
-\ The session of the request's cookie, its token appended when admitted, a
-\ stale one as HELD finds it; absent for no cookie, a bad shape or unknown id.
+\ The guard's answer to what a look found of the digest's session: a renewal
+\ another guard runs awaited, and the look after it answered.
+: GUARD-OF ( found SPAN:span<u8> ^VEC:vector<u8> -- guard )
+   {: f:found d dest:^ :}
+   f MATCH found
+      fresh OF construct guard admitted ENDOF
+      absent OF construct guard absent ENDOF
+      dropped OF d FORGOTTEN construct guard absent ENDOF
+      stale OF d dest RENEWAL-OF ENDOF
+      renewing OF {: round:n :} d round dest AWAIT d dest RECURSE ENDOF
+      expired OF construct guard unavailable ENDOF
+   ;MATCH ;
+
+\ The session of the request's cookie, its token appended when admitted, as
+\ GUARD-OF answers HELD's look; absent for no cookie, a bad shape or unknown id.
 : ADMISSION ( HTTP:request ^VEC:vector<u8> -- guard )
    {: asked:HTTP:request dest:^ :}
    asked SESSION-NAME HTTP:COOKIE-OF$ 0= if
@@ -711,14 +793,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    {: id:str :}
    id SECRET? 0= if construct guard absent exit then
    id HASHED {: d :}
-   d dest [: HELD ;] TABLED
-   MATCH found
-      fresh OF construct guard admitted ENDOF
-      absent OF construct guard absent ENDOF
-      dropped OF d FORGOTTEN construct guard absent ENDOF
-      stale OF d dest RENEWAL-OF ENDOF
-      renewing OF construct guard unavailable ENDOF
-   ;MATCH ;
+   d dest [: HELD ;] TABLED d dest GUARD-OF ;
 
 \ Under STORE-LOCK: the sessions a sweep took out of the table, their files
 \ still to remove.
@@ -1385,6 +1460,7 @@ public
    cfg WEB--SESSION-CONFIG:IDLE @ SETTINGS WEB--SESSION-CONFIG:IDLE !
    store SETTINGS WEB--SESSION-CONFIG:STORE !
    key SETTINGS WEB--SESSION-CONFIG:KEY !
+   0 WAITERS !  WAKE TASK:SEMAPHORE-DESTROY  0 WAKE TASK:SEMAPHORE-INIT
    DROP-ALL LOAD ;
 
 : ADMIT? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool )

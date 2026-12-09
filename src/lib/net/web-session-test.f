@@ -14,9 +14,13 @@
 \ an unreachable token endpoint is 503, keeping the attempt, which signs in once
 \ the endpoint is back; a stale session is renewed by its refresh token, 503 and
 \ kept while the token endpoint is unreachable, and dropped, 401 signed_out,
-\ when the issuer rejects the refresh; a sign-in or a session whose token's kid
-\ the key set lacks is 503 after a failed fetch, the sign-in logged once; END
-\ from another Origin is 403
+\ when the issuer rejects the refresh; a request on a session whose token has
+\ expired, sent while another request's renewal of it waits on the token
+\ endpoint, waits for that renewal and is admitted with the renewed token, one
+\ token request sent, both are 503 when that renewal fails and 401 signed_out
+\ when the issuer rejects it; a sign-in or a session whose token's kid the key
+\ set lacks is 503 after a failed fetch, the sign-in logged once; END from
+\ another Origin is 403
 \ origin_rejected and keeps the session; END clears the session cookie, with or
 \ without one, and the ended session is 401 signed_out, as is a session unused
 \ longer than idle, and the most milliseconds an idle holds admit a session; a
@@ -46,6 +50,8 @@ require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/test/assert.f
 require src/lib/test/stderr.f
+require src/lib/test/wait.f
+require src/lib/adt/result.f
 require src/lib/string.f
 require src/lib/span.f
 require src/lib/fmt.f
@@ -70,8 +76,22 @@ require src/lib/net/bearer.f
 require src/lib/net/test-bearer.f
 require src/lib/net/web-session.f
 
+\ White-box words no public word provides, defined into WEB-SESSION-TEST so
+\ WEB-SESSION's public surface gains nothing.
+package WEB-SESSION
+: WEB-SESSION-TEST:WAITERS ( -- n ) [: WAITERS @ ;] TABLED ;
+\ The session of the id, when held, asked for its tokens the seconds earlier.
+: WEB-SESSION-TEST:AGED ( str n -- )
+   {: id:str secs:n :}
+   id HASHED [: LINK-OF @ MATCH nullable
+      none OF ENDOF
+      some OF 0 secs - swap SESSION-SINCE +! ENDOF
+   ;MATCH ;] TABLED ;
+;package
+
 package WEB-SESSION-TEST
 private
+EXPORT TEST-ISSUER:TOKEN-ROUTE
 EXPORT BEARER:LEEWAY-S
 EXPORT WEB-SESSION:STATE-MOST
 
@@ -106,6 +126,8 @@ URL-CAP BUFFER: KEYS-URL
 variable KEYS-URL-U
 URL-CAP BUFFER: ENDPOINT
 variable ENDPOINT-U
+URL-CAP BUFFER: SLOW                \ the token endpoint SLOW-TOKEN serves
+variable SLOW-U
 URL-CAP BUFFER: AUTHORIZE
 variable AUTHORIZE-U
 URL-CAP BUFFER: BACK
@@ -155,6 +177,7 @@ variable SHARED-U
    s" " URL ISSUER-URL COPY ISSUER-URL-U !
    s" /keys" URL KEYS-URL COPY KEYS-URL-U !
    s" /token" URL ENDPOINT COPY ENDPOINT-U !
+   s" /slow-token" URL SLOW COPY SLOW-U !
    s" /authorize" URL AUTHORIZE COPY AUTHORIZE-U !
    s" /callback" URL BACK COPY BACK-U !
    s" /callback?to=1" URL BACK-QUERY COPY BACK-QUERY-U ! ;
@@ -162,6 +185,7 @@ variable SHARED-U
 : ISSUER$ ( -- str ) ISSUER-URL ISSUER-URL-U @ >str ;
 : KEYS-URL$ ( -- str ) KEYS-URL KEYS-URL-U @ >str ;
 : ENDPOINT$ ( -- str ) ENDPOINT ENDPOINT-U @ >str ;
+: SLOW$ ( -- str ) SLOW SLOW-U @ >str ;
 : AUTHORIZE$ ( -- str ) AUTHORIZE AUTHORIZE-U @ >str ;
 : BACK$ ( -- str ) BACK BACK-U @ >str ;
 : BACK-QUERY$ ( -- str ) BACK-QUERY BACK-QUERY-U @ >str ;
@@ -804,6 +828,113 @@ OVERLONG-LEN BUFFER: OVERLONG
    s" /signout" GET 204 T=
    s" __Host-session" SET$ CLEARED$ T$= ;
 
+\ SLOW-TOKEN counts each token request in SEEN, holds it until RELEASED, then
+\ answers FAILING's status when it is not 0, else as the issuer's endpoint does.
+variable SEEN
+variable RELEASED
+variable FAILING
+
+: SLOW-TOKEN ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   1 SEEN atomic-add drop
+   [: RELEASED atomic@ 0<> ;] TEST-WAIT:POLL
+   FAILING atomic@ {: status:n :}
+   status 0<> if answer status HTTP:STATUS! exit then
+   asked answer TOKEN-ROUTE ;
+
+\ ASKER and WAITER each send one request, their bodies apart from BODY.
+TYPED-VARIABLE ASKING CURL:handle
+TYPED-VARIABLE ASKED-BODY ^VEC:vector<u8>
+TASK:MIN-STACK TASK:TASK ASKER
+TYPED-VARIABLE WAITING CURL:handle
+TYPED-VARIABLE WAITED-BODY ^VEC:vector<u8>
+TASK:MIN-STACK TASK:TASK WAITER
+
+\ The response's status, its body in the vector, as FINISH answers.
+: SENT ( CURL:handle ^VEC:vector<u8> -- n )
+   {: h:CURL:handle v:^ :}
+   v 0 VEC:RESIZE
+   h CAP >LEN v CURL:PERFORM
+   MATCH CURL:fetch-result
+      response OF drop CURL:HTTP-STATUS>N ENDOF
+      truncated OF drop drop -1 ENDOF
+      failed OF drop -2 ENDOF
+   ;MATCH
+   h CURL:CLEANUP ;
+
+: ASK ( -- ) ASKING @ ASKED-BODY @ SENT TASK:RETURN ;
+: WAIT-ASK ( -- ) WAITING @ WAITED-BODY @ SENT TASK:RETURN ;
+
+: JOINED ( ^n -- n )
+   TASK:JOIN MATCH result
+      ok OF ENDOF
+      err OF throw ENDOF
+   ;MATCH ;
+
+\ Sessions whose tokens EXPIRED-SIGNED makes expire.
+SECRET-LEN BUFFER: RENEWING-ID
+SECRET-LEN BUFFER: FAILING-ID
+SECRET-LEN BUFFER: REJECTED-ID
+
+\ /api asked with the cookie of the session the buffer keeps.
+: API-WITH ( ^u8 -- CURL:handle )
+   {: buf:^ :}
+   s" /api" URL OPEN-AT s" __Host-session" buf SECRET-LEN >str COOKIE ADD ;
+
+\ The buffers' sessions signed in, their tokens asked for 3600 s, their
+\ expires_in, earlier, so that each has expired and its refresh token not.
+: EXPIRED-SIGNED ( -- )
+   RENEWING-ID SESSION-KEPT  FAILING-ID SESSION-KEPT  REJECTED-ID SESSION-KEPT
+   RENEWING-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
+   FAILING-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED
+   REJECTED-ID SECRET-LEN >str 3600 WEB-SESSION-TEST:AGED ;
+
+\ The buffer's session asked by ASKER, its renewal held in SLOW-TOKEN, then by
+\ WAITER, which must be counted a waiter before SLOW-TOKEN is released.
+: RACED ( ^u8 -- )
+   {: buf:^ :}
+   0 SEEN atomic!  0 RELEASED atomic!
+   SLOW$ ENDPOINT-AT
+   buf API-WITH ASKING !
+   ['] ASK ASKER TASK:ACTIVATE
+   [: SEEN atomic@ 0 > ;] TEST-WAIT:POLL
+   buf API-WITH WAITING !
+   ['] WAIT-ASK WAITER TASK:ACTIVATE
+   [: WAITER TASK:DONE? WEB-SESSION-TEST:WAITERS 0 > or ;] TEST-WAIT:POLL
+   WEB-SESSION-TEST:WAITERS 1 T=
+   1 RELEASED atomic! ;
+
+: RENEW-WAITED ( -- )
+   s" a request on an expired session waits for the renewal in flight" T-LABEL
+   RENEWING-ID RACED
+   ASKER JOINED 200 T=
+   s" the waiting request is admitted with the renewed token" T-LABEL
+   WAITER JOINED 200 T=
+   WAITED-BODY @ VEC:BYTES ASKED-BODY @ VEC:BYTES T$=
+   s" one token request renews the session for both" T-LABEL
+   SEEN atomic@ 1 T=
+   ENDPOINT$ ENDPOINT-AT ;
+
+: FAIL-WAITED ( -- )
+   s" a renewal that fails answers its waiting request 503 too" T-LABEL
+   503 FAILING atomic!
+   FAILING-ID RACED
+   ASKER JOINED 503 T=
+   WAITER JOINED 503 T=
+   SEEN atomic@ 1 T=
+   0 FAILING atomic!
+   ENDPOINT$ ENDPOINT-AT ;
+
+: REVOKE-WAITED ( -- )
+   s" a renewal the issuer rejects answers its waiting request 401 too" T-LABEL
+   400 FAILING atomic!
+   REJECTED-ID RACED
+   ASKER JOINED 401 T=
+   WAITER JOINED 401 T=
+   SEEN atomic@ 1 T=
+   0 FAILING atomic!
+   ENDPOINT$ ENDPOINT-AT ;
+
 : ISS-AS ( str -- ) s" api://up" KEYS-URL$ BEARER:ISSUER! ;
 
 \ ISSUER! is rejected while HTTP serves.
@@ -836,6 +967,7 @@ OVERLONG-LEN BUFFER: OVERLONG
 
 : ROUTES ( -- )
    TEST-ISSUER:ROUTES
+   s" POST" s" /slow-token" [: SLOW-TOKEN ;] HTTP:ROUTE
    s" GET" s" /api" [: API-ROUTE ;] HTTP:ROUTE
    s" GET" s" /page" [: PAGE-ROUTE ;] HTTP:ROUTE
    s" GET" s" /signout" [: SIGNOUT-ROUTE ;] HTTP:ROUTE ;
@@ -1027,6 +1159,7 @@ NAME-LEN BUFFER: MOVED-NAME
    LOG-INIT
    KEY$ SIGN-IN WEB--SESSION-CONFIG:KEY !
    NEW-VEC BODY !  NEW-VEC HEADS !  NEW-VEC KEPT !  NEW-VEC TEXT !
+   NEW-VEC ASKED-BODY !  NEW-VEC WAITED-BODY !
    s" app" s" s3cr&t+1" s" " TEST-ISSUER:CLIENT+
    HTTP:ROUTES-RESET  ROUTES
    0 SERVE-ON
@@ -1042,6 +1175,7 @@ NAME-LEN BUFFER: MOVED-NAME
    [: SIGN-IN WEB-SESSION:START ;] E-HTTP-STATE TTHROWSQ
    ATTEMPTS CROWDED SIGN-INS SIGNED-OUT ORIGINS UNPROVEN DECLINED TARGETS
    RETARGETS UNREDEEMED UNREACHED RENEWED REVOKED UNRENEWED ENDED
+   EXPIRED-SIGNED RENEW-WAITED FAIL-WAITED REVOKE-WAITED
    HTTP:STOP
    MISSTATED KEYLESS SECOND-START RESTARTED IDLED
    READ-AGAIN RENEWED-AGAIN ENDED-AGAIN OTHER-KEY RENAMED IDLE-AGAIN
