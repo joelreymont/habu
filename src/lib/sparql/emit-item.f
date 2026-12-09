@@ -1470,6 +1470,7 @@ STRUCTURE leaf DERIVE addr
    state  state state query NODE-B@ NODE-A@  node MEMBER-NODE?
    0= if NULLABLE:NONE exit then
    state query QUERY-NAMES {: names:n :}
+   state query NODE-FLAGS@ F-STAR and 0= {: named:bool :}
    state node NODE-A@ {: header:n :}
    plan AL state header LIST-LENGTH [type] u8 VEC:NEW {: cells:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -1478,8 +1479,9 @@ STRUCTURE leaf DERIVE addr
       {: any:bool k:n list:n :} state list NODE-A@ {: h:n :}
       state h NODE-VALUE@ {: m:n :}
       state names m NAMED-NODE {: p:n :}
-      \ `*` projects a variable's first node, which may be the header's.
-      p 0<> if 1 p h <> if 1+ then else 0 then {: once:n :}
+      \ once: the reads m has when the header is its one read; a named
+      \ projection adds one, `*` names a node the count already holds.
+      p 0<> if 1 named if 1+ then else 0 then {: once:n :}
       once 0<> counts m VEC:AT c@ once = and {: cell:bool :}
       cell if 1 else 0 then >U8 cells k VEC:AT c!
       any cell or  k 1+  state list NODE-B@

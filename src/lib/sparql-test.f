@@ -1275,6 +1275,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : ONE-ROW-VALUES ( -- ) [: ONE-ROW-VALUES-IN ;] ARENA:WITH ;
 
+\ Two VALUES of one variable join on it, whether `*` or a name projects it.
+: JOINED-VALUES ( -- )
+   s" {'head':{'vars':['x']},'results':{'bindings':[]}}" {: nothing:str :}
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'literal','value':'2','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
+   {: two:str :}
+   s" SELECT * WHERE { VALUES ?x {1} VALUES ?x {2} }" nothing EXPECT
+   s" SELECT ?x WHERE { VALUES ?x {1} VALUES ?x {2} }" nothing EXPECT
+   s" SELECT * WHERE { VALUES ?x {1 2} VALUES ?x {2} }" two EXPECT
+   s" SELECT ?x WHERE { VALUES ?x {1 2} VALUES ?x {2} }" two EXPECT ;
+
 \ A one-row VALUES with no variable, one empty solution, answers one row
 \ alone and, trailing the query, leaves its rows as they are.
 : EMPTY-ROW-VALUES ( -- )
@@ -6990,7 +7000,7 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
-   MISSING-ROWS KEPT-LOOKUPS ONE-ROW-VALUES EMPTY-ROW-VALUES
+   MISSING-ROWS KEPT-LOOKUPS ONE-ROW-VALUES JOINED-VALUES EMPTY-ROW-VALUES
    SCOPE-READS SCOPE-TWO-C TWO-WHERES-C ROWS-ARM ARM-NO-OK SCOPE-ARMS SCOPE-JOINS
    SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
