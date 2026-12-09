@@ -420,15 +420,11 @@ FILL-LIST-END
    state seen group WHOLE-REPEATS
    state seen group FILTERS-REPEAT  work mark ARENA:CUT ;
 
-\ A CUT keeps a chunk the seen vectors grew into: in a child of the work
-\ arena, its release unmaps that chunk before the compile's peak.
 : FLAG-REPEATS ( ^syntax -- )
    {: state :}
    state SYNTAX-FILTERED @ {: groups:^ :}
-   groups VEC:COUNT 0= if exit then
-   state SYNTAX-WORK @ ARENA:NEW-IN {: work:^ :}
-   groups VEC:COUNT 0 ?do state work groups i VEC:AT @ GROUP-REPEATS loop
-   work ARENA:RELEASE ;
+   state SYNTAX-WORK @ {: work:^ :}
+   groups VEC:COUNT 0 ?do state work groups i VEC:AT @ GROUP-REPEATS loop ;
 
 \ The term interns' slots live in the syntax's work arena: the constants
 \ are named from them before it is reset.
