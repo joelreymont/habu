@@ -866,6 +866,14 @@ variable ENTRY-N
    then ;
 
 \ After REGION-RELEASE, which reads the region this unmaps.
+: REGION-UNMAP ( ^n -- ) {: tcb:^ :}
+   tcb TCB.REGION-U @ 0 <> if
+      tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ >str TASK-MUNMAP-SPAN
+      TASK-NULL tcb TCB.REGION !
+      0 tcb TCB.REGION-U !
+   then ;
+
+\ After REGION-RELEASE, which reads the region this unmaps.
 : TASK-UNMAP ( ^n -- ) {: tcb:^ :}
    tcb DATA-STACK-UNMAP
    tcb TCB.RSTACK-U @ 0 <> if
@@ -878,11 +886,7 @@ variable ENTRY-N
       TASK-NULL tcb TCB.LSTACK !
       0 tcb TCB.LSTACK-U !
    then
-   tcb TCB.REGION-U @ 0 <> if
-      tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ >str TASK-MUNMAP-SPAN
-      TASK-NULL tcb TCB.REGION !
-      0 tcb TCB.REGION-U !
-   then ;
+   tcb REGION-UNMAP ;
 
 \ Frees what the run's region names: its end code's text, its scopes and its
 \ block heap. The cells keep naming them until REGION-CLEAR or TASK-UNMAP.
@@ -895,11 +899,18 @@ variable ENTRY-N
    tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
    tcb TCB.REGION @ BYTE-VIEW BLOCK-HEAP:RELEASE ;
 
-\ Zeroes a kept region as a fresh mapping reads, so a second REGION-RELEASE
-\ frees nothing and TASK-REGION-INIT starts from what a new region holds.
+\ Maps fresh anonymous pages over a kept region, at its address and length
+\ (whole pages, TASK-REGION-TOTAL): the kernel takes the old pages back and the
+\ new ones read as zero, so a second REGION-RELEASE frees nothing and
+\ TASK-REGION-INIT starts from what a new region holds. Where the remap fails
+\ the record keeps no region: REGION-UNMAP unmaps it and TASK-PREPARE-RESOURCES
+\ maps a new one when the record is reused.
 : REGION-CLEAR ( ^n -- ) {: tcb:^ :}
    tcb TCB.REGION-U @ 0= if exit then
-   0 tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ SPAN:MAKE SPAN:FILL ;
+   tcb TCB.REGION @ PTR>N {: at:n :}
+   at tcb TCB.REGION-U @ MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED MEM-ANON-FD
+   MEM-OFF-ZERO mmap at = if exit then
+   tcb REGION-UNMAP ;
 
 \ ---- every declared TCB ------------------------------------------------------
 \ Head and links (TASK-LINK) are declared address cells; none ends. Read
@@ -931,9 +942,10 @@ CAST: >TASK-LINK ( ^n -- ^nullable<n> )
 \ CLAIM-FREE, CLAIM-HELD while TASK:NEW has handed it out, CLAIM-FREEING while
 \ a TASK:FREE moves it back. POOL never unmaps an entry, so a WAKE or HALT that
 \ read a TCB before TASK:FREE still posts a live park. A record keeps its three
-\ stacks and its region, zeroed, mapped until the process ends, so a process
-\ holds them for its peak count of TASK:NEW tasks; only STACK-FIT, for another
-\ data-stack size, and TASK-REGION-FIT, for a region too small, replace one.
+\ stacks and its region mapped until the process ends, so a process holds them
+\ for its peak count of TASK:NEW tasks; when its task ends, REGION-CLEAR gives
+\ the region's pages back. Only STACK-FIT, for another data-stack size, and
+\ TASK-REGION-FIT, for a region too small, replace one.
 \ TCBS is scratch, so a program starts with an empty pool. The x86-64 crash
 \ handler walks TASK-CHAIN only, so a guard-page fetch in a NEW task's stack
 \ reaches its generic dump instead of the stack-bounds report.
