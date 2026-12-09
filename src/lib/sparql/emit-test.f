@@ -129,6 +129,7 @@
 \ unchanged.
 
 require src/lib/test/assert.f
+require src/lib/test/mapped.f
 require src/lib/reason.f
 require src/lib/arena.f
 require src/lib/vector.f
@@ -7378,6 +7379,18 @@ private
    al spare CHUNK-BYTES 2 / ASK-AND-END
    arena ARENA:MARK mark T= ;
 
+\ A region's block of MEM-64K or more goes back to the arena, which unmaps
+\ it, once the region ends.
+: TEST-REGION-UNMAPS ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a region's block of 64 KiB or more is unmapped when it ends" T-LABEL
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al [type] nullable<block> ALLOC:NEW {: spare:^ :}
+   al spare NEW-REGION {: rg:^ :}
+   rg REGION-ALLOCATOR MEM-64K ALLOC:BYTES drop {: p:^ :}
+   p MAPPED:LIVE? TTRUE
+   rg END-REGION
+   p MAPPED:LIVE? TFALSE ;
+
 \ Objects of t.f: urn:state's a column of the part state of str, which
 \ lists "known", "unknown" and `a"b`; urn:text's a column of str;
 \ urn:link's a column of the part link of id, which lists urn:y.
@@ -9265,7 +9278,7 @@ private
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH
    [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
-   [: TEST-REGION-SPLIT ;] ARENA:WITH
+   [: TEST-REGION-SPLIT ;] ARENA:WITH [: TEST-REGION-UNMAPS ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-ONE-ROW-VALUES ;] ARENA:WITH
    [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH

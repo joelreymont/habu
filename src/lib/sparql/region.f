@@ -1,7 +1,8 @@
 \ region.f - a region: storage for records that end together, taken from
-\ blocks of a backing allocator, which go once the region ends on a spare
-\ list later regions take blocks from first. A block is a record followed by
-\ its payload.
+\ blocks of a backing arena, which go once the region ends on a spare list
+\ later regions take blocks from first. A block is a record followed by its
+\ payload; one of MEM-64K or more with its record is one the arena mapped
+\ alone, and goes back to the arena, which unmaps it, instead.
 \ Regions nest on a stack. NEW-REGION makes the first, whose stack record
 \ and own record sit at the start of its first block; SUB-REGION makes one
 \ on a region's stack that records where the stack stood. The regions of a
@@ -27,10 +28,11 @@
 \ record. A resize stays in place when it shrinks, or when the record is
 \ the newest in the block being filled and the new size, below CHUNK-BYTES,
 \ fits there; else it allocates and copies, and a record of CHUNK-BYTES or
-\ more puts its block, zeroed, on the spare list. Free does nothing.
-\ END-REGION zeroes what the stack took since the region began, puts the
-\ blocks it added on the spare list and leaves the stack where it stood:
-\ nothing the region held is read again.
+\ more gives its block back as END-REGION does. Free does nothing.
+\ END-REGION gives back the blocks the stack added since the region began,
+\ zeroed where they go on the spare list, zeroes what the region took of
+\ the block then being filled and leaves the stack where it stood: nothing
+\ the region held is read again.
 \ REUSING-ALLOCATOR is a stack without regions, its record from the
 \ backing allocator, for records that last as long as that allocator. It
 \ takes blocks only from the spare list, carving what it takes from the end
@@ -42,6 +44,7 @@
 \ spare list is the caller's cell.
 
 require src/lib/allocator.f
+require src/lib/memory.f
 require src/lib/sparql/statement.f
 
 package SPARQL
@@ -239,7 +242,18 @@ ENUM large DERIVE eq
       ENDOF
    ;MATCH ;
 
-\ Puts the stack's block of the one record at p on the spare list, zeroed.
+: MAPPED-ALONE? ( ^block -- bool )
+   BLOCK-SIZE @ [type] block width>n + MEM-64K >= ;
+
+\ Frees b to al when MAPPED-ALONE?, else zeroes the used bytes of its
+\ payload and puts it on the spare list in cell.
+: GIVE-BACK ( ^ALLOC:allocator ^nullable<block> ^block n -- )
+   {: al:^ cell:^ b:^ used:n :}
+   b MAPPED-ALONE? if al b BYTE-VIEW ALLOC:FREE exit then
+   b PAYLOAD used ZERO-BYTES
+   cell @ b BLOCK-NEXT ! b NULLABLE:SOME cell ! ;
+
+\ Gives back the stack's block of the one record at p.
 : DROP-BLOCK ( ^stack ^u8 -- )
    {: sk:^ p:^ :}
    p [type] block width>n - >BLOCK {: b:^ :}
@@ -247,9 +261,7 @@ ENUM large DERIVE eq
       none OF exit ENDOF
       some OF b BLOCK-NEXT @ swap ! ENDOF
    ;MATCH
-   p b BLOCK-SIZE @ ZERO-BYTES
-   sk STACK-SPARE @ {: cell:^ :}
-   cell @ b BLOCK-NEXT ! b NULLABLE:SOME cell ! ;
+   sk STACK-BACKING @ sk STACK-SPARE @ b b BLOCK-SIZE @ GIVE-BACK ;
 
 : STACK-RESIZE ( ^u8 ^u8 n n -- ^u8 )
    {: st:^ p:^ old:n new:n :}
@@ -269,11 +281,11 @@ ENUM large DERIVE eq
 
 : STACK-FREE ( ^u8 ^u8 -- ) drop drop ;
 
-\ Zeroes each block from b on before last, fill up to top and any other
-\ whole, and puts it on the spare list in cell.
-: SPARE-BLOCKS ( ^nullable<block> nullable<block> nullable<block>
-                 nullable<block> n -- )
-   {: cell:^ b last fill top:n :}
+\ Gives back each block from b on before last, of which fill is used up to
+\ top and any other whole.
+: SPARE-BLOCKS ( ^ALLOC:allocator ^nullable<block> nullable<block>
+                 nullable<block> nullable<block> n -- )
+   {: al:^ cell:^ b last fill top:n :}
    b last = if exit then
    b MATCH nullable
       none OF exit ENDOF
@@ -281,9 +293,8 @@ ENUM large DERIVE eq
    ;MATCH {: sb:^ :}
    sb BLOCK-NEXT @ {: next :}
    b fill = if top else sb BLOCK-SIZE @ then {: used:n :}
-   sb PAYLOAD used ZERO-BYTES
-   cell @ sb BLOCK-NEXT ! b cell !
-   cell next last fill top RECURSE ;
+   al cell sb used GIVE-BACK
+   al cell next last fill top RECURSE ;
 
 \ Fills the zeroed stack sk, which has no block.
 : INIT-STACK ( ^stack ^ALLOC:allocator ^nullable<block> -- )
@@ -324,7 +335,8 @@ ENUM large DERIVE eq
    rg REGION-STACK @ {: sk:^ :} rg REGION-BLOCKS @ {: blocks :}
    rg REGION-FILL @ {: fill :} rg REGION-TOP @ {: top:n :}
    sk STACK-FILL @ {: last :} sk STACK-TOP @ {: end:n :}
-   sk STACK-SPARE @ sk STACK-BLOCKS @ blocks last end SPARE-BLOCKS
+   sk STACK-BACKING @ sk STACK-SPARE @ sk STACK-BLOCKS @ blocks last end
+   SPARE-BLOCKS
    fill MATCH nullable
       none OF exit ENDOF
       some OF ENDOF
