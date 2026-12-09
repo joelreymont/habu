@@ -1092,118 +1092,165 @@ writing to the descriptor after the close.
 
 ## WebSession
 
-`WebSession.tla` models the renewal of one session of
-`src/lib/net/web-session.f` across three connection tasks whose requests carry
-its cookie, and the session's file in the store. A guard looks the session up
-under TABLE-LOCK: a fresh one admits,
-a stale one another guard renews admits while its access token is unexpired and
-otherwise makes the guard a waiter of that renewal, and a stale settled one is
-dropped when it has no refresh token, else made asking with that guard its
-renewer. The renewer asks the issuer holding no lock; the ask ends with tokens,
-which RENEWED puts in the session found by its digest, when one is held, with
-E-REJECTED, which drops the session, or with any other end, a halt included;
-however it ends, the finally settles the session when it is still held, in its
-next round, and posts a semaphore once for each waiter counted. A waiter takes a
-post, waits again while the session is held in the round it was found in, and
-then, never claiming, admits by an unexpired token, answers 503 by an expired
-one, or answers none for a dropped session. The semaphore and its count of
-waiters are shared by every session, so a settle of another session posts for
-this one's waiters too, which sends them back to wait. Any
-guard may drop the session at any time (END, an idle session, a callback's
-sweep). A dropped session is held again only by a restart that reads its file,
-since a new one has a new id.
-Time is not modelled: a fresh session may go stale, and a stale one's token
-expire, at any step. It proves that
-at most one ask is in flight for the session, that a held session is asking
-exactly while one is, that a result is written only into a session still held,
-and that every ask ends with the session settled or dropped; that the semaphore
-owes exactly one post to each waiting task, that a waiter whose round has not
-passed has a renewal in flight, that a waiter never renews, that it answers 503
-only once the round it was counted in has passed, so never while the renewal it
-waited for is still in flight, and that every waiter ends. That an ask, and so a
-wait, ends rests on BEARER bounding the token endpoint's answer
-(TOKEN-TIMEOUT-MS).
+`WebSession.tla` models the renewal of the records of one name, a kind and a
+digest, of `src/lib/net/web-session.f` across three connection tasks that look
+the name up, and the name's file in the store. A sign-in's name is never
+reused; a link's is, when its key is linked again, so a make may link a new
+record of the name while an older one is held, asking or waited for. Every
+record linked takes the next serial, and an ask's end and a wait act only on
+the record of the serial they found. A guard looks the name up under
+TABLE-LOCK: a fresh record admits, a stale one another guard renews admits
+while its access token is unexpired and otherwise makes the guard a waiter of
+that renewal, by the record's serial and round, and a stale settled one is
+dropped when it has no refresh token, else made asking with that guard the
+renewer of its serial. The renewer asks the issuer holding no lock; the ask
+ends with tokens, which RENEWED puts in the name's record when it is held with
+that serial, and only then saved; with E-REJECTED, which ends the record when
+it is still held with that serial, checked under STORE-LOCK; or with any other
+end, a halt included. However it ends, the finally settles the record when it
+is held with that serial, in its next round, and, whatever it found, posts a
+semaphore once for each waiter counted. A waiter takes a post, waits again
+while the record of its serial is held in the round it was found in, and then,
+never claiming, admits by an unexpired token of the name's record, answers 503
+by an expired one, or answers none when no record is held. The semaphore and
+its count of waiters are shared by every name, so a settle of another name
+posts for this one's waiters too, which sends them back to wait. Any guard may
+drop a sign-in's record at any time (END, an idle record, a callback's sweep);
+a link is never idle, so only END and a stale one's missing refresh token drop
+it. A dropped sign-in is held again only by a restart that reads its file,
+since a new one has a new id. A link's make and its look are modelled ahead of
+the code, as calls of FILED and HELD like a sign-in's. Time is not modelled: a
+fresh record may go stale, and a stale one's token expire, at any step.
+
+It proves that at most one ask is in flight for each record and that a held
+record is asking exactly while a renewer of its serial is in flight; that a
+renewal's tokens are written only into the held record of the serial it
+claimed; that a rejected ask removes a file and drops a record only of its own
+serial; and that every ask ends with the record it claimed settled, dropped or
+replaced; that the semaphore owes exactly one post to each waiting task, that
+a waiter whose record is held in a round that has not passed has the renewal
+of its serial in flight, that a waiter never renews, that it answers 503 by
+its record only once the round it was counted in has passed, so never while
+the renewal it waited for is still in flight, and that every waiter ends. That
+an ask, and so a wait, ends rests on BEARER bounding the token endpoint's
+answer (TOKEN-TIMEOUT-MS).
 
 A look that only answers is a step that changes nothing in the model, so TLC
 checks nothing of what a guard answers without waiting: a copy whose guard
 answers 503 at once where WAITED makes it wait passes every property. That a
 guard waits exactly when it finds another guard's renewal in flight and the
-session's token expired, and admits at once while the token is unexpired, rests
+record's token expired, and admits at once while the token is unexpired, rests
 on Look matching WAITED in `web-session.f`, checked by reading.
 
-The store: a sign-in writes the session's file under STORE-LOCK, then links the
-session under TABLE-LOCK, or fails and keeps no session. A renewal's save takes
-STORE-LOCK, reads the session under TABLE-LOCK and writes only while it is held.
-END and a rejected refresh take STORE-LOCK, remove the file, then take the
-session out under TABLE-LOCK. An idle session, or a stale one with no refresh
-token, is taken out under TABLE-LOCK, then its file is removed under STORE-LOCK;
-a sweep holds STORE-LOCK across both and TABLE-LOCK for the first alone, and
-syncs once after its last unlink. Any removal may fail and leave the file, or
-its unlink unsynced: END then answers 500, its session out of the table and its
-cookie kept, and may be asked again. A flag STORE-LOCK guards says that the
-store's last sync failed. An absent file counts as removed with no sync unless
-the flag is set, so END of a session nobody holds flushes no disk, and END asked
-again after a failed sync answers success only when its own sync passes. The
-directory is modelled as the process sees it and as the disk holds it: an unlink
-changes the first, a sync makes the second equal, and a power loss makes the
-first equal the second. A restart, at any step, with or without a power loss,
-loses the tasks, the memory and the locks, keeps the files, reads each back, one
-a failed removal left included, and syncs the directory. Only a session whose
-sign-in linked it has its cookie in a browser: a guard and END need the cookie,
-a sweep does not.
+The store: a make holds STORE-LOCK while it writes the new record's file over
+the name's, then, under TABLE-LOCK, takes out any held record of the name and
+links the new one; a write that throws removes the file and drops a held record
+of the name, and keeps no record. A renewal's save takes STORE-LOCK, reads the
+name's record under TABLE-LOCK and writes only while one is held. END and a
+rejected refresh take STORE-LOCK, remove the file, then take the record out
+under TABLE-LOCK. An idle record, or a stale one with no refresh token, is
+taken out under TABLE-LOCK, then its file is removed under STORE-LOCK while no
+record of the name is held, since a make linked since owns it; a sweep holds
+STORE-LOCK across both and TABLE-LOCK for the first alone, and syncs once after
+its last unlink. Any removal may fail and leave the file, or its unlink
+unsynced: END then answers 500, its record out of the table and its cookie
+kept, and may be asked again. A flag STORE-LOCK guards says that the store's
+last sync failed. An absent file counts as removed with no sync unless the flag
+is set, so END of a record nobody holds flushes no disk, and END asked again
+after a failed sync answers success only when its own sync passes. The
+directory is modelled as the process sees it and as the disk holds it: an
+unlink changes the first, a sync makes the second equal, and a power loss makes
+the first equal the second. A file holds the make whose record it is and its
+tokens. A restart, at any step, with or without a power loss, loses the tasks,
+the memory and the locks, keeps the files, reads each back, one a failed
+removal or a thrown make left included, and syncs the directory. A record's
+serial is modelled by its make's count, which its file keeps: the code gives a
+record read back a new serial, but a restart loses every serial a task carried.
+Only a name a make linked has its cookie, or its key, with a client: a guard
+and END need it, a sweep does not.
 
-It proves that a held session has its file but between the two steps of END or a
-rejected refresh; that with no save under way the file holds the session's last
-tokens, and with no drop under way a dropped session has none unless its removal
-failed, a save that raced the drop included; that a dropped session's file goes,
-unless its removal fails or a restart holds the session again; that STORE-LOCK
-is held exactly in the phases whose code holds it; and that a session whose END
-answered success, or that a rejected refresh ended with its file, is never held
-again, across restarts and power losses. A session dropped idle or stale whose
-file still stands when the process ends is read back, idle or stale again.
+It proves that a held record has its file but between the two steps of a
+removal; that with no save or make under way the file holds the held record's
+last tokens, and with no drop or make under way a dropped record has none
+unless its removal failed, a save that raced the drop included, across makes
+that link a new record of the name; that a dropped record's file goes, unless
+its removal fails or a record of the name is held again; that STORE-LOCK is
+held exactly in the phases whose code holds it; and that a record whose END
+answered success, or that a rejected refresh ended with its file, is never
+held again, across restarts and power losses: a record held after it is a
+later make's. A sign-in dropped idle or stale whose file still stands when the
+process ends is read back, idle or stale again.
 
-That a dropped session's file goes, that every ask ends and that every waiter
+That a dropped record's file goes, that every ask ends and that every waiter
 ends (FileGoes, Ends and WaitEnds) rest on an assumption: a task waiting for
-STORE-LOCK, an OS mutex with no promise of fairness, or for a post other waiters
-may take, gets it in the end. A renewal's failed write, which may
-leave the file one change behind, is not modelled.
+STORE-LOCK, an OS mutex with no promise of fairness, or for a post other
+waiters may take, gets it in the end. A renewal's failed write, which may leave
+the file one change behind, is not modelled.
 
 A directory sync that passes is taken to make every earlier change to that
 directory durable, even after an earlier sync of it failed: journaling
 filesystems such as ext4 and XFS abort their journal on a failed commit, so
 later syncs fail too; POSIX does not promise it.
 
-Check it from the repository root:
+Two configs check it. `WebSession.cfg` models a sign-in: Links FALSE, so the
+name is never reused, and Makes 1. `WebSession-links.cfg` models a link: Links
+TRUE, so no record is idle and the name is linked again, and Makes 2, one link
+and one link again, the fewest that reuse the name. Check each from the
+repository root:
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-links.cfg spec/WebSession.tla
 ```
 
-A pass ends "Model checking completed. No error has been found." The model has
-53,844 distinct states, counted by a run of its invariants and its properties of
-single steps (ApplyHeld, EndedStays, WaiterNeverRenews and WaiterOutcome),
-without Ends, FileGoes and WaitEnds. A copy whose
-RENEWED writes the tokens without finding the session held violates ApplyHeld. A
+A pass ends "Model checking completed. No error has been found."
+
+Five mutants, each a cfg with one constant made FALSE and the constants of the
+smaller config that lets it fail, must fail. `WebSession-renew.cfg`
+(RenewCompare), RENEWED without its serial compare, violates ApplyHeld: an old
+link's renewal answers after the key is linked again and its tokens go into
+the new link. `WebSession-reject.cfg` (RejectCompare), SERIAL-HELD? without its
+serial compare, violates RejectOwn: an old link's rejection removes the new
+link's file and drops it. `WebSession-forget.cfg` (ForgetCheck), FORGOTTEN
+without its HELD?, violates Filed: a link dropped stale with no refresh token
+is linked again before FORGOTTEN runs, which then removes the new link's file.
+`WebSession-wake.cfg` (WakeAlways), SETTLED that wakes only when it settled its
+own record, violates WaitEnds with the sign-in's constants: a guard drops an
+idle record while its renewal is in flight, and the renewal's settle leaves its
+waiter unwoken. `WebSession-wait.cfg` (WaitCompare), ROUND-OVER? without its
+serial compare, violates WaitEnds: a waiter of an old link waits on the new
+one, whose round nobody moves.
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-renew.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-reject.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-forget.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-wake.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-wait.cfg spec/WebSession.tla
+```
+
+Copies of `WebSession.tla` with one change each must fail too. A copy whose
+RENEWED writes the tokens without finding the record held violates ApplyHeld. A
 copy whose save runs without STORE-LOCK (SaveLock does not wait for it,
 SaveLock, SaveRead and SaveWrite leave store unchanged, and Storing loses
-reading and writing) violates FileFollows: a save reads the session held, a drop
+reading and writing) violates FileFollows: a save reads the record held, a drop
 takes it and removes the file, and the save writes the file back. A copy whose
 END drops before it removes (Unfile sets sess to ended and leaves file, disk,
 left and unsynced unchanged, and Leave runs Remove and leaves sess unchanged)
-violates EndedStays: a restart between the two reads the ended session back.
+violates EndedStays: a restart between the two reads the ended record back.
 
 A copy whose END answers success after a failed removal (Leave sets sess to
 ended whatever left says) violates EndedStays: a restart reads the file left. A
 copy whose END answers success on an absent file without the sync the flag asks
 for (Remove's branch for an absent file does not ask that unsynced be FALSE)
 violates EndedStays: a removal's unlink passes and its sync fails, END then
-finds no file and answers success, and a power loss brings the session back. A
-copy whose sign-in links before it writes its file (SignIn goes to linking, Link
+finds no file and answers success, and a power loss brings the record back. A
+copy whose make links before it writes its file (SignIn goes to linking, Link
 keeps STORE-LOCK and goes to filing, and File's success releases it and goes to
 idle) violates Filed. A copy whose Clear leaves store unchanged violates
 StoreHeld: the sweep ends still holding STORE-LOCK. A copy whose Forget stands
 in Next beside End and not in Run, so that nothing makes it run, violates
-FileGoes: a guard takes the session out and its file stays.
+FileGoes: a guard takes the record out and its file stays.
 
 ## McpClient
 
