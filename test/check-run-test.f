@@ -235,12 +235,18 @@ create SPOT-BUF PATH-CAP allot
    s" stop-die.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: BAD ( -- n ) 1 2 ;\nW s\" bye\" 3 die\n" PROGRAM
    s" E-MISMATCH" s" stop-die.f:3:18" 70 CHECKS
    2 RECORDS=
-   \ A declaration that records a rejection after a skip has thrown it: the
+   \ A declaration whose run records a rejection after a skip is rejected: the
    \ count may be a constant's stand-in 0, so only the declaration's run tells.
+   \ The stop names the step's word, never the last token its run read.
    s" decl-const.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\nSTRUCTURE sq DERIVE addr BUFFER raw K ;STRUCTURE\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
-   s" E-CHECK-STOPPED" s" decl-const.f:4:39" 1 CHECKS
+   s" E-CHECK-STOPPED" s" decl-const.f:4:1" 1 CHECKS
+   s" `STRUCTURE` was rejected" PROG$ GE-EXPECT-ERR-HAS
    s" decl-zero.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN drop\nSTRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\n" PROGRAM
-   s" E-CHECK-STOPPED" s" decl-zero.f:4:39" 1 CHECKS
+   s" E-CHECK-STOPPED" s" decl-zero.f:4:1" 1 CHECKS
+   s" `STRUCTURE` was rejected" PROG$ GE-EXPECT-ERR-HAS
+   s" read-throw.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN drop\n: P ( -- ) parse-name drop 5 throw ;\nP foo\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" read-throw.f:5:1" 1 CHECKS
+   s" `P` threw" PROG$ GE-EXPECT-ERR-HAS
    s" decl-exact.f" S\" STRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\nbogusword\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
    s" E-BAD-DECLARATION" s" decl-exact.f:1:37" 70 AGREES ;
 

@@ -193,6 +193,7 @@ variable MARKS-CAP
 1 constant ITSELF        \ the word acts, was rejected or threw
 2 constant UNKNOWN       \ it takes an unknown cell
 3 constant EARLIER       \ a word before it did not run
+4 constant REJECTS       \ its run recorded a rejection and returned
 
 \ For the step that began with had cells, why it may not run and the word that
 \ caused it.
@@ -279,15 +280,15 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    why UNKNOWN = if s" it takes a value that is not known: " SAY then
    why EARLIER = if s" a word before it did not run: " SAY then
    sym SAY-WORD
+   why REJECTS = if s"  was rejected after a word that did not run" SAY exit then
    sym RECOVERY-LIVE 0<> if s"  was rejected" SAY exit then
    sym CTL-FLAGS-SYM CTL-ACTS and 0<> if s"  acts outside the process" SAY exit then
    s"  threw after a word that did not run" SAY ;
 
-\ Ends the check at the running word, which does what the text says.
-: STOPPED ( n n str -- ) {: sym:n why:n what:str :}
+\ Ends the check at the token t, whose word does what the text says.
+: STOPPED ( str n n str -- ) {: t:str sym:n why:n what:str :}
    ENDED WHERE @ GO
    REJECTED 0<> if EXIT-STATUS:REJECTED else EXIT-STATUS:FAILURE then {: rc:n :}
-   SRCLOC:TOKEN$ >str {: t:str :}
    s" E-CHECK-STOPPED" REJECTION:OPEN
    s" the check ends at " SAY  t TICKS  s" , which " SAY  what SAY
    t REJECTION:AT  s" not run; nothing after it is checked" SAY
@@ -297,16 +298,18 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    s"  in a file of its own and check that, or load the program to run it" SAY
    rc REJECTION:END ;
 
-\ Stops when the skipped word's type does not tell what it would do.
-: STOP-UNTOLD ( n n -- ) {: sym:n why:n :}
+\ Stops at the token t when the skipped word's type does not tell what it would
+\ do.
+: STOP-UNTOLD ( str n n -- ) {: t:str sym:n why:n :}
    UNTOLD$ {: what:str :}
-   what STR:LEN 0<> if sym why what STOPPED then ;
+   what STR:LEN 0<> if t sym why what STOPPED then ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
-\ Runs q, the step's word, and answers its throw; own tells a word the program
-\ loaded. A run at RUN that recorded a rejection there, which the multi-error
-\ flag keeps and returns from, answers the throw it would be without the flag.
-: RUN-STEP ( [ -- ] bool -- n ) {: q own:bool :}
+\ Runs q, the step's word, and answers its throw and why it counts as not run:
+\ MAY-RUN when it returned, else ITSELF; own tells a word the program loaded. A
+\ run at RUN that recorded a rejection there, which the multi-error flag keeps
+\ and returns from, answers the throw it would be without the flag and REJECTS.
+: RUN-STEP ( [ -- ] bool -- n n ) {: q own:bool :}
    WHERE @ COUNTED DROPPED @ {: back:n start:n outer:n :}
    back ALONE? own or if OWN else RUN then {: at:n :}
    back ALONE? 0=  own and if start OWN-AT ! then
@@ -317,8 +320,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    own rc 0= and if REJECTION:TALLY start - MULTI-ERR-BASE ! then
    DROPPED @ {: kept:n :}
    outer DROPPED !
-   rc 0=  at RUN =  and  kept 0<> and if EXIT-STATUS:REJECTED exit then
-   rc ;
+   rc 0=  at RUN =  and  kept 0<> and if EXIT-STATUS:REJECTED REJECTS exit then
+   rc  rc 0= if MAY-RUN else ITSELF then ;
 
 \ Runs q, the interpreter reading a source.
 : READING ( [ -- ] -- ) {: q :}
@@ -348,7 +351,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    REJECTION:ENDED?  MUTED? 0=  and if exit then
    STATE @ case
       LOOSE of
-         LOOSE-SYM @ EARLIER s" ends the process" STOPPED
+         SRCLOC:TOKEN$ >str LOOSE-SYM @ EARLIER s" ends the process" STOPPED
       endof
       EXACT of
          REJECTED 0<> if  ENDED WHERE @ GO  s" " EXIT-STATUS:REJECTED die  then

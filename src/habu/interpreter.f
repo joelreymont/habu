@@ -120,7 +120,6 @@ EXPORT CHECK-RUN:MARKED
 EXPORT CHECK-RUN:RAN
 EXPORT CHECK-RUN:VERDICT
 EXPORT CHECK-RUN:MAY-RUN
-EXPORT CHECK-RUN:ITSELF
 EXPORT CHECK-RUN:READS
 EXPORT CHECK-RUN:STOP-UNTOLD
 EXPORT CHECK-RUN:RUN-STEP
@@ -636,9 +635,10 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    STEP-TAKEN @ 0 ?do ['] drop COMP:XT>N execute-floor FLOORED loop
    STEP-LEFT @ 0 ?do [: 0 ;] CELL-LITERAL RUN-LITERAL loop ;
 
-\ Skips the step and the tokens it reads, which start at from.
-: SKIP-STEP ( ^u8 n n -- ) {: from:^ cause:n why:n :}
-   cause why STOP-UNTOLD
+\ Skips the step, whose word is the token t, and the tokens it reads, which
+\ start at from.
+: SKIP-STEP ( ^u8 str n n -- ) {: from:^ t:str cause:n why:n :}
+   t cause why STOP-UNTOLD
    INE-CELL ADDR@ {: ine:^ :}
    from  READS drop 0 ?do ine BLANKS-END ine WORD-END loop  INP-CELL ADDR!
    STAND-IN
@@ -647,25 +647,28 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    p STEP-LEFT @ cause MARK
    cause LOOSEN ;
 
-\ Runs q, the step's word, and answers whether it counts as not run: it threw in
-\ LOOSE.
-: FELL ( [ -- ] bool -- bool ) {: q own:bool :}
-   q own RUN-STEP {: rc:n :}
-   rc 0= if false exit then
-   LOOSE? if true exit then
+\ Runs q, the step's word, and answers why it counts as not run, MAY-RUN when it
+\ does not: it threw or was rejected in LOOSE.
+: FELL ( [ -- ] bool -- n ) {: q own:bool :}
+   q own RUN-STEP {: rc:n why:n :}
+   why MAY-RUN = if MAY-RUN exit then
+   LOOSE? if why exit then
    rc throw ;
 
 \ Runs or skips the step the checker just typed, whose word q runs. It began with
-\ had cells and the input at from; own tells a word the program loaded.
+\ had cells and the input at from; own tells a word the program loaded. The
+\ word's token is taken first, as a run that reads source moves the token read
+\ last; it points into the text the frame reads, which no run replaces.
 : JUDGED ( [ -- ] ^u8 n bool -- ) {: q from:^ had:n own:bool :}
+   TOKEN$ {: t:str :}
    had VERDICT {: cause:n why:n :}
-   why MAY-RUN <> if from cause why SKIP-STEP exit then
+   why MAY-RUN <> if from t cause why SKIP-STEP exit then
    STEP-SYM @ STEP-FACTS @ {: sym:n facts:n :}
    STEP-TAKEN @ STEP-LEFT @ {: took:n left:n :}
-   q own FELL {: fell:bool :}
-   fell if
+   q own FELL {: fell:n :}
+   fell MAY-RUN <> if
       sym STEP-SYM !  facts STEP-FACTS !  took STEP-TAKEN !  left STEP-LEFT !
-      from sym ITSELF SKIP-STEP exit
+      from t sym fell SKIP-STEP exit
    then
    depth {: top:n :}
    had took -  left 0 max  top RAN ;
