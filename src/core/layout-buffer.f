@@ -380,11 +380,11 @@ private
 \ Every definer reads its type here, so pointer chains, family applications and
 \ spaced quotations reach the checker whole; it rejects one empty or unclosed.
 
-public
-
 \ Leaves a token parse-name read to the next statement.
 : STORAGE-UNREAD ( ^u8 -- )
    PTR>N data-base INP-CELL + ! ;
+
+public
 
 \ The next token, as parse-name reads one, when it stands on the cursor's line:
 \ the bytes the read skips hold no line feed (CHECKER-TYPE-SPAN-BREAK?). For a
