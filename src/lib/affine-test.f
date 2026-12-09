@@ -1,7 +1,7 @@
 \ affine-test.f - rotations about a line and their composition with a
 \ transform, against closed-form matrices, and by property: a rotation keeps
 \ distances and its axis, and the opposite angle undoes it. A rotation by an
-\ exact cosine and sine maps a point exactly.
+\ exact cosine and sine maps a point exactly, and so does the identity.
 
 require src/lib/test/assert.f
 require src/lib/affine.f
@@ -25,11 +25,6 @@ package AFFINE-TEST
    {: x:r y:r z:r u:r v:r w:r :}
    x u NEAR  y v NEAR  z w NEAR ;
 
-: IDENTITY! ( ^r -- )
-   {: m:^ :}
-   12 0 ?do 0.0 m i cells + ! loop
-   1.0 m !  1.0 m 5 cells + !  1.0 m 10 cells + ! ;
-
 \ A transform that is neither orthogonal nor fixed at the origin.
 : SKEWED! ( ^r -- )
    {: m:^ :}
@@ -47,7 +42,7 @@ package AFFINE-TEST
 
 \ About +z through (1,0,0): (2,0,0) lands on (1,1,0).
 : QUARTER-Z ( -- )
-   0 TM IDENTITY!
+   0 TM AFFINE:IDENTITY
    0 TM 1.0 0.0 0.0 0.0 0.0 1.0 QUARTER AFFINE:ROTATE
    0 TM 2.0 0.0 0.0 AFFINE:MAP 1.0 1.0 0.0 NEAR3 ;
 
@@ -61,7 +56,7 @@ package AFFINE-TEST
 \ About +z through the origin by cosine c and sine s, the image of (1,0,0).
 : TURN-X ( r r -- r r r )
    {: c:r s:r :}
-   0 TM IDENTITY!
+   0 TM AFFINE:IDENTITY
    0 TM 0.0 0.0 0.0 0.0 0.0 1.0 c s AFFINE:ROTATE-COS-SIN
    0 TM 1.0 0.0 0.0 AFFINE:MAP ;
 
@@ -70,9 +65,14 @@ package AFFINE-TEST
    0.0 1.0 TURN-X 0.0 1.0 0.0 EXACT3
    -1.0 0.0 TURN-X -1.0 0.0 0.0 EXACT3 ;
 
+\ The identity maps a point to itself, bit for bit, over a skewed transform.
+: IDENTITY-MAP ( -- )
+   0 TM SKEWED!  0 TM AFFINE:IDENTITY
+   0 TM 0.3 -1.2 2.5 AFFINE:MAP 0.3 -1.2 2.5 EXACT3 ;
+
 \ A third of a turn about (1,1,1) cycles the axes: x to y, y to z, z to x.
 : THIRD-DIAGONAL ( -- )
-   0 TM IDENTITY!
+   0 TM AFFINE:IDENTITY
    0 TM 0.0 0.0 0.0 RT3 RT3 RT3
    FMATH:PI 2.0 f* 3.0 f/ AFFINE:ROTATE
    0 TM 0 ROW@ 0.0 NEAR 0.0 0.0 1.0 NEAR3
@@ -88,7 +88,7 @@ package AFFINE-TEST
 : SEVENTH ( n -- r ) s>f 7.0 f/ ;
 
 : QUARTER-SKEW ( -- )
-   0 TM IDENTITY!
+   0 TM AFFINE:IDENTITY
    0 TM 1.0 2.0 3.0 2 SEVENTH 3 SEVENTH 6 SEVENTH
    QUARTER AFFINE:ROTATE
    0 4 AT49 1 -36 AT49 2 33 AT49 3 18 AT49
@@ -104,7 +104,7 @@ package AFFINE-TEST
 
 \ R∘T maps q where R maps T's image of q.
 : COMPOSED ( -- )
-   0 UM IDENTITY!  0 UM 0.7 SKEW-TURN
+   0 UM AFFINE:IDENTITY  0 UM 0.7 SKEW-TURN
    0 TM SKEWED!
    0 TM 0.3 -1.2 2.5 AFFINE:MAP {: x:r y:r z:r :}
    0 TM 0.7 SKEW-TURN
@@ -219,12 +219,12 @@ TYPED-VARIABLE ANGLE r
    ON-AXIS IMAGE ON-AXIS SLOT@ NEAR3? ;
 
 : IDENTITY? ( -- bool )
-   0 UM IDENTITY!
+   0 UM AFFINE:IDENTITY
    true 12 0 ?do i TM @  i UM @ NEAR? and loop ;
 
 : ROTATION-OK? ( -- bool )
    DRAW-CASE
-   0 TM IDENTITY!  ANGLE @ TURN
+   0 TM AFFINE:IDENTITY  ANGLE @ TURN
    KEEPS-DISTANCE? s" distance" HOLDS?
    FIXES-AXIS? s" axis" HOLDS? and
    ANGLE @ fnegate TURN  IDENTITY? s" undo" HOLDS? and ;
@@ -246,6 +246,7 @@ public
    QUARTER-SKEW
    COMPOSED
    EXACT-TURNS
+   IDENTITY-MAP
    PROPERTIES
    T-REPORT ;
 

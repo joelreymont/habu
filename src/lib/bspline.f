@@ -1,6 +1,7 @@
 \ bspline.f - B-spline curves and surfaces in binary64, package BSPLINE: the
 \ point and its first derivatives at a parameter, non-rational or rational,
-\ and the natural cubic spline through points.
+\ a curve split in two at a parameter, and the natural cubic spline through
+\ points.
 \ Knots are flat, each repeated by its multiplicity, in a `str` over binary64
 \ cells. KNOTS! checks them once for a degree into a caller's `knots` record,
 \ NET! checks points and weights once into a caller's `net` record, and
@@ -39,9 +40,16 @@
 \ elimination without pivoting solves. Pole k + 1 is the polar form of the
 \ cubic beside t_k at t_(k-1), t_k and t_(k+1), the end knots repeated:
 \ x_k + (h_k - h_(k-1)) C'(t_k)/3 - h_(k-1) h_k M_k/6, h 0 outside the ends.
+\ SPLIT inserts t, in span s where r knots already equal it, h =
+\ max(0, p - r) times (Boehm). With W_0 .. W_(p-r) the poles from s - p
+\ on, insertion j, from 1 to h, moves W_i toward W_(i+1) by
+\ (t - k_(l+i))/(k_(s+1+i) - k_(l+i)), l = s - p + j, for i from 0 to
+\ p - j - r, as the homogeneous w x, w y, w z, w move; W_0 is then the
+\ new pole l and W_(p-j-r) the new pole s - r + h - j.
 \ STORAGE CLASS. CALLER-OWNED: the knots and net records and the storage
-\ they name, and the vectors THROUGH appends to and works in. TASK-LOCAL:
-\ the evaluation's working poles and origin, TASK:+USERS slots.
+\ they name, the vector SPLIT appends to and the vectors THROUGH appends to
+\ and works in. TASK-LOCAL: the evaluation's and the split's working poles
+\ and the origin, TASK:+USERS slots.
 
 require src/lib/error.f
 require src/lib/fmath.f
@@ -72,6 +80,10 @@ public
    ERROR:CODE E-WEIGHT
 -10176 s" points no B-spline can be put through: fewer than 2, not whole x y z cells, one not finite or 2^512 or more from the next, or two in a row that coincide, closer than 2^-52 of the length through all; give 2 or more finite points, each apart from the one before it"
    ERROR:CODE E-POINTS
+-10177 s" a B-spline split at a parameter that is not finite or not strictly inside the knots' range; give a finite parameter between the range's ends, neither end"
+   ERROR:CODE E-SPLIT-PARAMETER
+-10178 s" a periodic B-spline to split; state its knots as not periodic, which covers one period, and split that"
+   ERROR:CODE E-SPLIT-PERIODIC
 
 25 constant MAX-DEGREE
 
@@ -103,7 +115,8 @@ CAST: >REALS ( ^u8 -- ^r )
 1 cells constant CELL-BYTES
 MAX-DEGREE 1+ 4 * constant WORK-CELLS
 
-\ The de Boor working poles: 4 cells per pole, as LOAD stores them.
+\ The working poles, 4 cells per pole: de Boor's as LOAD stores them, and
+\ in D-POLES a split's as TAKE-POLE does.
 WORK-CELLS TASK:+USERS D-POLES r
 WORK-CELLS TASK:+USERS R-POLES r
 WORK-CELLS TASK:+USERS V-POLES r
@@ -265,20 +278,21 @@ private
    {: nt:^ idx:n m:n d:^ :}
    m 0 ?do nt idx i + d i 4 * cells + LOAD loop ;
 
+\ x moved toward y by al, be = 1 - al: x + al (y - x) when al <= 1/2,
+\ else y + be (x - y), so a step that lands on y gives it exactly.
+: TOWARD ( r r r r -- r )
+   {: x:r y:r al:r be:r :}
+   al 0.5 f<= if x al y x f- f* f+ else y be x y f- f* f+ then ;
+
 \ Pole a moved toward pole b, al = (t - a0)/g and be = (b0 - t)/g: each
-\ cell x of a becomes x + al (y - x) when al <= 1/2, else y + be (x - y),
-\ y b's, so a step that lands on a pole gives it exactly.
+\ cell of a moved TOWARD b's.
 : LERP ( ^r ^r r r -- )
    {: a:^ b:^ al:r be:r :}
-   4 0 ?do
-      a i CELL@ {: x:r :}  b i CELL@ {: y:r :}
-      al 0.5 f<= if x al y x f- f* f+ else y be x y f- f* f+ then
-      a i cells + !
-   loop ;
+   4 0 ?do a i CELL@ b i CELL@ al be TOWARD a i cells + ! loop ;
 
 \ The last step for one cell, x at a and y at b: x + al (y - x), or
 \ y - be (y - x) when al > 1/2, into a, scale (y - x) into b.
-: SPLIT ( ^r ^r r r r -- )
+: LERP-SLOPE ( ^r ^r r r r -- )
    {: a:^ b:^ al:r be:r scale:r :}
    a @ {: x:r :}  b @ {: y:r :}  y x f- {: diff:r :}
    al 0.5 f<= if x al diff f* f+ else y be diff f* f- then a !
@@ -288,7 +302,7 @@ private
 \ derivative into d1.
 : FINAL ( ^r r r r -- )
    {: d:^ al:r be:r scale:r :}
-   4 0 ?do d i cells +  d 4 i + cells +  al be scale SPLIT loop ;
+   4 0 ?do d i cells +  d 4 i + cells +  al be scale LERP-SLOPE loop ;
 
 \ de Boor's algorithm over the p + 1 poles at d, 4 cells apart, with the 2p
 \ knots at kn: level r turns value q and q + 1 into value q, so the point
@@ -517,5 +531,172 @@ public
    pv np MORE {: q:^ :}
    3 0 ?do h u p i cells + c q i cells + FIT loop
    kv old nk cells + VEC:RESIZE ;
+
+private
+
+\ In the split below f is the knots, p the degree, t the parameter, s its
+\ span, r the knots equal to t, h the insertions and W the poles the
+\ header names, in D-POLES, 4 cells each, x y z and the weight. A piece of
+\ q poles takes q + p + 1 cells of knots, then 3 q cells of points, then
+\ q weights when rational.
+
+: SPLITTABLE ( ^knots ^net r -- )
+   {: k:^ nt:^ t:r :}
+   nt NET-COUNT @ k POLES <> if E-POLE-COUNT throw then
+   k KNOTS-PERIODIC @ if E-SPLIT-PERIODIC throw then
+   k RANGE {: lo:r hi:r :}
+   t lo f>  t hi f<  and 0= if E-SPLIT-PARAMETER throw then ;
+
+\ The knots from s down that equal t.
+: MULTIPLICITY ( ^r n r -- n )
+   {: f:^ s:n t:r :}
+   s begin f over CELL@ t f= while 1- repeat  s swap - ;
+
+\ The poles of the pieces left and right of t.
+: PIECE-POLES ( ^knots n n -- n n )
+   {: k:^ s:n r:n :}
+   s r - 1+  k KNOTS-FLAT @ CELL-COUNT s - 1- ;
+
+: PIECE-CELLS ( n n bool -- n )
+   {: q:n p:n rat:bool :}
+   q p + 1+  q 3 * +  rat if q + then ;
+
+\ The points and the weights of the piece of q poles whose cells are at b.
+: PIECE-POINTS ( ^r n n -- ^r ) + 1+ cells + ;
+: PIECE-WEIGHTS ( ^r n n -- ^r )
+   {: b:^ q:n p:n :}
+   b q p PIECE-POINTS q 3 * cells + ;
+
+: COPY-CELLS ( ^r ^r n -- )
+   {: src:^ dst:^ q:n :}
+   src BYTE-VIEW dst BYTE-VIEW q cells BYTE-COPY ;
+
+: FILL-CELLS ( r ^r n -- )
+   {: x:r dst:^ q:n :}
+   q 0 ?do x dst i cells + ! loop ;
+
+\ The knots of the left piece, a poles, at lb and of the right, m poles,
+\ at rb.
+: CUT-KNOTS ( ^r n n n n r ^r ^r -- )
+   {: f:^ s:n a:n m:n p:n t:r lb:^ rb:^ :}
+   f lb a COPY-CELLS  t lb a cells + p 1+ FILL-CELLS
+   t rb p 1+ FILL-CELLS  f s 1+ cells +  rb p 1+ cells +  m COPY-CELLS ;
+
+\ q poles of nt from pole from on into the piece's poles from pole to on,
+\ points at pts and weights at wts, the weights only when rational.
+: COPY-POLES ( ^net n n ^r ^r n -- )
+   {: nt:^ from:n q:n pts:^ wts:^ to:n :}
+   nt NET-POINTS @ from 3 * cells +  pts to 3 * cells +  q 3 * COPY-CELLS
+   nt NET-RATIONAL @ 0= if exit then
+   nt NET-WEIGHTS @ from cells +  wts to cells +  q COPY-CELLS ;
+
+\ Pole idx of nt into the 4 cells at d: x y z and its weight, 1 when not
+\ rational.
+: TAKE-POLE ( ^net n ^r -- )
+   {: nt:^ idx:n d:^ :}
+   nt NET-POINTS @ idx 3 * cells +  d 3 COPY-CELLS
+   nt NET-RATIONAL @ if nt NET-WEIGHTS @ idx CELL@ else 1.0 then
+   d 3 cells + ! ;
+
+\ The 4 cells at d as pole idx of the piece whose points are at pts and
+\ weights at wts, the weight only when rat.
+: PUT-POLE ( ^r ^r ^r n bool -- )
+   {: d:^ pts:^ wts:^ idx:n rat:bool :}
+   d  pts idx 3 * cells +  3 COPY-CELLS
+   rat if d 3 CELL@ wts idx cells + ! then ;
+
+\ Pole a, x y z w, moved toward pole b as the homogeneous poles w x, w y,
+\ w z, w move by al, be = 1 - al: the weight by al, the point by
+\ al w_b / w, w the new weight, so a non-rational point moves by al.
+: MIX ( ^r ^r r r -- )
+   {: a:^ b:^ al:r be:r :}
+   a 3 CELL@ b 3 CELL@ {: wa:r wb:r :}
+   wa wb al be TOWARD {: w:r :}
+   al wb f* w f/  be wa f* w f/ {: ga:r gb:r :}
+   3 0 ?do a i CELL@ b i CELL@ ga gb TOWARD a i cells + ! loop
+   w a 3 cells + ! ;
+
+\ Insertion j of t on the W in D-POLES.
+: INSERT ( ^r n n n n r -- )
+   {: f:^ p:n s:n r:n j:n t:r :}
+   s p - j + {: l:n :}
+   p j - r - 1+ 0 ?do
+      f l i + CELL@  f s 1+ i + CELL@ {: lo:r hi:r :}
+      hi lo f- {: g:r :}
+      i 4 * D-POLES  i 1+ 4 * D-POLES  t lo f- g f/  hi t f- g f/  MIX
+   loop ;
+
+\ The h insertions, each new pole into the left piece's poles lp and lw,
+\ or the right's rp and rw, or both for the one at t.
+: INSERTIONS ( ^knots ^net r n n ^r ^r ^r ^r -- )
+   {: k:^ nt:^ t:r s:n r:n lp:^ lw:^ rp:^ rw:^ :}
+   k KNOTS-FLAT @ REALS  k KNOTS-DEGREE @ {: f:^ p:n :}
+   p r - {: h:n :}  nt NET-RATIONAL @ {: rat:bool :}
+   h 1+ 0 ?do nt s p - i + i 4 * D-POLES TAKE-POLE loop
+   h 1+ 1 ?do
+      f p s r i t INSERT
+      0 D-POLES lp lw s p - i + rat PUT-POLE
+      p i - r - 4 * D-POLES rp rw h i - rat PUT-POLE
+   loop ;
+
+\ Both pieces into their cells at lb and rb: the left's first a - h poles
+\ and the right's last m - h are the curve's as they are, and the
+\ insertions make the rest.
+: CUT ( ^knots ^net r n n ^r ^r -- )
+   {: k:^ nt:^ t:r s:n r:n lb:^ rb:^ :}
+   k KNOTS-FLAT @ REALS  k KNOTS-DEGREE @ {: f:^ p:n :}
+   k s r PIECE-POLES {: a:n m:n :}  p r - 0 max {: h:n :}
+   f s a m p t lb rb CUT-KNOTS
+   lb a p PIECE-POINTS  lb a p PIECE-WEIGHTS {: lp:^ lw:^ :}
+   rb m p PIECE-POINTS  rb m p PIECE-WEIGHTS {: rp:^ rw:^ :}
+   nt 0 a h - lp lw 0 COPY-POLES
+   nt s p - h + m h - rp rw h COPY-POLES
+   h 0 > if k nt t s r lp lw rp rw INSERTIONS then ;
+
+\ The q cells from cell at of b.
+: CELL-SLICE ( SPAN:span<u8> n n -- str )
+   {: b at:n q:n :}
+   b at cells SPAN:SKIP q cells SPAN:TAKE SPAN:$ ;
+
+\ The piece of q poles of degree p at b into kp and np, through KNOTS!
+\ and NET!.
+: STORE ( SPAN:span<u8> n n bool ^knots ^net -- )
+   {: b q:n p:n rat:bool kp:^ np:^ :}
+   q p + 1+ {: nk:n :}
+   b 0 nk CELL-SLICE p false kp KNOTS!
+   b nk q 3 * CELL-SLICE
+   b nk q 3 * + rat if q else 0 then CELL-SLICE  np NET! ;
+
+public
+
+\ Splits the curve with knots k and points and weights nt at t, strictly
+\ inside k's range [k_p, k_n], into two that trace its points at the same
+\ parameters: the left over [k_p, t] into lk and ln, the right over
+\ [t, k_n] into rk and rn, as KNOTS! and NET! store them. t is inserted
+\ until p knots equal it (Boehm), each new pole the weighted mean of two;
+\ a knot already at t counts, so at p or more none is inserted. The left
+\ takes the knots below t, then t p + 1 times; the right t p + 1 times,
+\ then the knots above t. The left ends on the pole at t and the right
+\ starts on it, one pole unless more than p knots meet at t.
+\ Both pieces' knots, points and weights, none when not rational, are
+\ appended to v, the left's first: the caller keeps those bytes alive and
+\ unchanged while it uses the four records, and the curve's own storage
+\ lies outside v's block, which the append may move. Rejects nt of
+\ another count than k's poles (E-POLE-COUNT), a periodic k
+\ (E-SPLIT-PERIODIC), and a t not finite or not strictly inside the range
+\ (E-SPLIT-PARAMETER); a throw leaves v and the records as they were.
+: SPLIT ( ^knots ^net r ^VEC:vector<u8> ^knots ^net ^knots ^net -- )
+   {: k:^ nt:^ t:r v:^ lk:^ ln:^ rk:^ rn:^ :}
+   k nt t SPLITTABLE
+   k t SPAN drop {: s:n :}
+   k KNOTS-FLAT @ REALS s t MULTIPLICITY {: r:n :}
+   k s r PIECE-POLES  k KNOTS-DEGREE @  nt NET-RATIONAL @
+   {: a:n m:n p:n rat:bool :}
+   a p rat PIECE-CELLS {: lc:n :}
+   v  lc m p rat PIECE-CELLS +  cells VEC:EXTEND {: out :}
+   out SPAN:$ REALS {: lb:^ :}
+   k nt t s r lb  lb lc cells +  CUT
+   out a p rat lk ln STORE
+   out lc cells SPAN:SKIP m p rat rk rn STORE ;
 
 ;package

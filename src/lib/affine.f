@@ -1,5 +1,5 @@
-\ affine.f - binary64 3D affine transforms: rotate one about a line, map a
-\ point through one.
+\ affine.f - binary64 3D affine transforms: fill one with the identity, rotate
+\ one about a line, map a point through one.
 \ A transform is twelve binary64 cells, row-major 3x4,
 \ a00 a01 a02 t0 a10 a11 a12 t1 a20 a21 a22 t2, mapping p to A p + t.
 \ ROTATE's R is Rodrigues' matrix c I + s [d]x + (1 - c) d d^T, c and s the
@@ -66,6 +66,12 @@ private
    row 3 cells + @ f+ ;
 
 public
+
+\ The identity into the transform at m: A is I and t is 0.
+: IDENTITY ( ^r -- )
+   {: m:^ :}
+   12 0 ?do 0.0 m i cells + ! loop
+   3 0 ?do 1.0 m i 5 * cells + ! loop ;
 
 \ Replaces the transform T at m by R∘T, R the right-handed rotation whose
 \ cosine is c and sine s about the line through px py pz with direction
