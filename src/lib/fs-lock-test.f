@@ -35,9 +35,6 @@ variable MARK-U
    path STR:DATA ROOT path STR:LEN BYTE-COPY
    path STR:LEN ROOT-U ! ;
 
-\ Off on Windows: a dead holder's lock is freed there at a time nothing bounds,
-\ and EXEC-DOES-NOT-INHERIT reads descriptor flags with fcntl and runs /bin/cat.
-HB-TARGET-WINDOWS? 0= [if]
 : EXPECT-EXIT ( pid n -- ) {: status:n :}
    PROCESS:WAIT PROCESS:STATUS>RC RC>N status T= ;
 
@@ -65,12 +62,15 @@ HB-TARGET-WINDOWS? 0= [if]
    again FS-LOCK:TRY TTRUE
    again FD>N close ;
 
+\ Off on Windows: a dead holder's lock is freed there at a time nothing bounds.
+HB-TARGET-WINDOWS? 0= [if]
 \ The other process ends holding the lock it took.
 : DEATH-RELEASES ( -- )
    s" try" FIXTURE PROCESS:SPAWN EXPECT-CLEAN
    ROOT$ FS-LOCK:OPEN-DIR {: fd:fd :}
    fd FS-LOCK:TRY TTRUE
    fd FD>N close ;
+[then]
 
 \ The parent's WAIT starts while the holder holds the lock, so it returns only
 \ after the release, when the marker exists; then the parent holds the lock
@@ -92,6 +92,8 @@ HB-TARGET-WINDOWS? 0= [if]
    holder EXPECT-CLEAN
    fd FD>N close ;
 
+\ Off on Windows: it reads descriptor flags with fcntl and runs /bin/cat.
+HB-TARGET-WINDOWS? 0= [if]
 \ A spawned process stays alive after the parent closes its hold. It must not
 \ keep the directory locked through exec. The child is cat reading a pipe whose
 \ only write end the parent holds, so it lives until the parent closes that end.
@@ -112,9 +114,7 @@ HB-TARGET-WINDOWS? 0= [if]
    child EXPECT-CLEAN ;
 [then]
 HB-TARGET-WINDOWS? [if]
-: BUSY-AND-CLOSE ( -- ) ;
 : DEATH-RELEASES ( -- ) ;
-: WAIT-BLOCKS ( -- ) ;
 : EXEC-DOES-NOT-INHERIT ( -- ) ;
 [then]
 
