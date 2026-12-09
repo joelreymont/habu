@@ -108,6 +108,11 @@
 \ text naming the property, its type and, for a type the document declares,
 \ the value, thrown straight after the callback that gave it; a rejection
 \ leaves the vector as it was.
+\ DATE-TIME>MS answers the UTC milliseconds of a V2 Edm.DateTime or
+\ Edm.DateTimeOffset JSON text, `/Date(ms)/`, `/Date(ms+mmmm)/` or
+\ `/Date(ms-mmmm)/`, the offset's minutes taken off, and none for any other
+\ text or a date outside the years 0 to 9999; MS>DATE-TIME appends
+\ `/Date(ms)/`, the text V2 reads for them.
 \ FILTER-PATHS runs a quotation on each property path a V2 or V4 $filter
 \ value, decoded, names, in text order, a path named twice given twice; it
 \ reads no model. A path is names joined by `/`, given as written: a segment

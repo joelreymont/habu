@@ -14,8 +14,10 @@
 \ annotation named like a restriction kept; a type and its set each declared
 \ twice read as one; the records of expanded navigations given in order, or
 \ rejected with COPY-ENTITY's texts; records' key objects, read back by
-\ KEY, or rejected; each set's read rules, V2 and V4, a set's restrictions of
-\ one term read as one, and a member given twice rejected; the property
+\ KEY, or rejected; V2 date-time texts written and read back, zoned ones
+\ read as UTC, and ones out of range or malformed read as none; each set's
+\ read rules, V2 and V4, a set's restrictions of one term read as one, and a
+\ member given twice rejected; the property
 \ paths $filter values name, or their rejections; and the sets and
 \ navigations leading to a set.
 \ Run: bin/hb --load src/lib/odata-test.f
@@ -1300,6 +1302,47 @@ variable PARTS
    v VEC:DELETE
    a ARENA:RELEASE ;
 
+: DATE-TIME-READS ( str n -- )
+   {: text:str want:n :}
+   text ODATA:DATE-TIME>MS MATCH option
+      none OF false T-ASSERT ENDOF
+      some OF want T= ENDOF
+   ;MATCH ;
+
+: DATE-TIME-NONE ( str -- )
+   ODATA:DATE-TIME>MS MATCH option
+      none OF true T-ASSERT ENDOF
+      some OF drop false T-ASSERT ENDOF
+   ;MATCH ;
+
+\ N written as the text WANT, which reads back as N.
+: DATE-TIME-WRITES ( n str -- )
+   {: n:n want:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   n v ODATA:MS>DATE-TIME
+   v VEC:BYTES want T$=
+   v VEC:BYTES n DATE-TIME-READS
+   v VEC:DELETE ;
+
+\ 1796774400000 is 2026-12-09T00:00:00Z; 253402300799999 the last
+\ millisecond of 9999, -62167392000000 the first of Julian 0000.
+: TEST-DATE-TIME ( -- )
+   0 s" /Date(0)/" DATE-TIME-WRITES
+   -1 s" /Date(-1)/" DATE-TIME-WRITES
+   -62167392000000 s" /Date(-62167392000000)/" DATE-TIME-WRITES
+   253402300799999 s" /Date(253402300799999)/" DATE-TIME-WRITES
+   1796774400123 s" /Date(1796774400123)/" DATE-TIME-WRITES
+   s" /Date(1796774400000+0060)/" 1796770800000 DATE-TIME-READS
+   s" /Date(1796774400000-0090)/" 1796779800000 DATE-TIME-READS
+   s" /Date(0000000000000000001)/" 1 DATE-TIME-READS
+   s" /Date(253402300800000)/" DATE-TIME-NONE
+   s" /Date(-62167392000001)/" DATE-TIME-NONE
+   s" /Date(9223372036854775808)/" DATE-TIME-NONE
+   s" /Date(12a)/" DATE-TIME-NONE
+   s" /Date()/" DATE-TIME-NONE
+   s" Date(0)/" DATE-TIME-NONE
+   s" 2026-12-09T00:00:00Z" DATE-TIME-NONE ;
+
 : CLOCKED-V2$ ( -- str )
    s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityType Name=\"T\"><Key><PropertyRef Name=\"Id\"/></Key><Property Name=\"Id\" Type=\"Edm.String\" Nullable=\"false\"/><Property Name=\"At\" Type=\"Edm.Time\"/></EntityType>\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\"><EntitySet Name=\"Ts\" EntityType=\"N.T\"/></EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n" ;
 
@@ -1556,6 +1599,7 @@ variable PARTS
    TEST-KEYS
    TEST-SHARED-NAMES
    TEST-REFORM-CALENDAR
+   TEST-DATE-TIME
    TEST-TIME-OF-DAY
    TEST-COPY-KEY
    TEST-FOREIGN-NAVIGATION

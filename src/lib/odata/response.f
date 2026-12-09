@@ -1,5 +1,6 @@
-\ response.f - PAGE, COUNT-OPTION$, V2?, EACH-EXPANDED, RECORD, COPY-ENTITY and
-\ COPY-KEY; part of package ODATA (src/lib/odata.f), which states the contract.
+\ response.f - PAGE, COUNT-OPTION$, V2?, EACH-EXPANDED, RECORD, COPY-ENTITY,
+\ COPY-KEY, DATE-TIME>MS and MS>DATE-TIME; part of package ODATA
+\ (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
 \ call's scratch and doubles into a mapping. A name sets the innermost frame's
@@ -18,6 +19,7 @@ require src/lib/memory.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/date.f
+require src/lib/fmt.f
 require src/lib/adt/option.f
 require src/lib/reason.f
 require src/lib/json.f
@@ -415,7 +417,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
    s ZONED? if s STR:LEN 5 - else s STR:LEN then {: v:n :}
    v 0 > if s STR:DATA c@ [char] - = else false then {: neg:bool :}
    neg if 1 else 0 then {: lead:n :}
-   s STR:DATA lead + v lead - >str DIGITS MATCH option
+   s STR:DATA lead + v lead - >str STR:PARSE-POS MATCH option
       none OF OPTION:NONE ENDOF
       some OF
          neg if negate then s ZONE-MS - {: ms:n :}
@@ -424,13 +426,23 @@ CAST: >FRAMES ( ^u8 -- ^frame )
       ENDOF
    ;MATCH ;
 
-: MS ( str -- option<n> )
+public
+
+\ The UTC milliseconds of `/Date(ms)/`, `/Date(ms+mmmm)/` or `/Date(ms-mmmm)/`.
+: DATE-TIME>MS ( str -- option<n> )
    {: s:str :}
    s s" /Date(" STR:STARTS-WITH? s s" )/" STR:ENDS-WITH? and 0= if
       OPTION:NONE exit
    then
    s" /Date(" STR:LEN {: open:n :}
    s STR:DATA open + s STR:LEN open - 2 - >str TICKS ;
+
+\ Appends `/Date(n)/`, the UTC form V2 reads.
+: MS>DATE-TIME ( n ^VEC:vector<u8> -- )
+   {: ms:n v:^ :}
+   s" /Date(" v VEC:APPEND  ms FMT:INT$ v VEC:APPEND  s" )/" v VEC:APPEND ;
+
+private
 
 \ Quotient and remainder, the remainder in 0 to d - 1.
 : FLOORED ( n n -- n n )
@@ -682,7 +694,7 @@ CAST: >FRAMES ( ^u8 -- ^frame )
 
 : KEY-DATE-TEXT ( ^JSON:writer str JSON:value ^property ^u8 bool -- ^JSON:writer )
    {: text:str v p:^ out:^ null:bool :}
-   text MS MATCH option
+   text DATE-TIME>MS MATCH option
       none OF v p null DATE-REJECT ENDOF
       some OF out ISO JSON:WRITE-STRING ENDOF
    ;MATCH ;
