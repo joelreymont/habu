@@ -263,14 +263,12 @@ variable MARKS-CAP
 4 constant REJECTS       \ its run recorded a rejection and returned
 5 constant HOOKS         \ in LOOSE, a loader hook holds a word HOOKED answers
 
-\ The tokens word sym with facts reads from the source, false when only its run
-\ tells, as for a word declared `parses:`: a run may read fewer than its count.
-: READS-OF ( n n -- n bool ) {: sym:n facts:n :}
+\ Whether the run of word sym with facts reads no text: false when only its run
+\ tells, as for a word declared `parses:`, whose count its body need not keep.
+: READS-NOTHING? ( n n -- bool ) {: sym:n facts:n :}
    sym PDECL-FIND {: cnt:n ends:str kept:bool :}
-   kept if 0 false exit then
-   0  facts CTL-PARSES CTL-READS-MORE or and 0= ;
-
-: READS ( -- n bool ) STEP-SYM @ STEP-FACTS @ READS-OF ;
+   kept if false exit then
+   facts CTL-PARSES CTL-READS-MORE or and 0= ;
 
 \ Whether word sym with facts may read text after its token: a `parses:` or
 \ `parses-through:` declaration, or a read its facts carry.
@@ -284,7 +282,7 @@ variable MARKS-CAP
    facts CTL-RENDERS and 0<> if s" may define words or load source" exit then
    facts CTL-CREATES CTL-NOMINAL or and 0<> if s" may define a name" exit then
    facts CTL-ROOTS and 0<> if s" may move the source root" exit then
-   sym facts READS-OF nip 0= if
+   sym facts READS-NOTHING? 0= if
       s" reads source text whose length only its run tells" exit
    then
    facts CTL-DEAD and 0<> if s" does not return" exit then
@@ -307,8 +305,8 @@ CAST: XT>N ( [ R -- S renders nominal roots ] -- n )
    ix SEAL-NDICT@ < if 0 exit then
    ix XREF-REC REC-HOME-SYM ;
 
-\ As LOADED-SYM, when the word's type does not tell what it does, whose effect
-\ a quotation's type never states; else 0.
+\ LOADED-SYM's answer when the word's type does not tell what it does, or
+\ UNNAMED, as no quotation's type states its effect; else 0.
 : HOOK-SYM ( n -- n ) {: xt:n :}
    xt LOADED-SYM {: sym:n :}
    sym 0=  sym UNNAMED =  or if sym exit then
@@ -364,7 +362,8 @@ variable KEPT-ERR        \ a copy of standard error START makes
 variable NULL-ERR        \ the null device, opened by START
 variable MUTE-AT         \ REJECTION:TALLY as standard error went to NULL-ERR
 variable OWN-AT
-TYPED-VARIABLE RUN-TOKEN str   \ the token of the innermost step whose word runs
+TYPED-VARIABLE RUN-TOKEN str   \ the token of the innermost run of a step of the
+                               \ program's text, empty outside one
 TYPED-VARIABLE RUN-UNTOLD str  \ of the runs that may reach a word the program
                                \ loaded, what the innermost whose type does not
                                \ tell all leaves untold; empty for none

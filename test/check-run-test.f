@@ -202,7 +202,7 @@ create SPOT-BUF PATH-CAP allot
    s" E-UNMODELED-IMMEDIATE" s" dot43.f:2:19" 70 AGREES ;
 
 \ Before any rejection a check ends at a word that does not run, unless it is
-\ the program's last step and reads no text.
+\ the last step, reads no text and leaves no exit action the program added.
 : STOPS-FIRST ( -- )
    \ The comment after W ends at its line, so Q is left after W.
    s" line-comment.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW \\ c\n: Q ( -- ) ;\n" PROGRAM
@@ -317,13 +317,13 @@ create SPOT-BUF PATH-CAP allot
    s" " RUN-STREAM  UNTOUCHED  s" E-CHECK-STOPPED" s" hook4.f:6:1" 1 GIVES
    s" the check ends at `FIX`, which a check does not run" PROG$ GE-EXPECT-ERR-HAS
    s" script-required" PROG$ GE-EXPECT-ERR-LACKS
-   s" door.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYREAD ( str -- str ) V @ if drop s\" \" else SOURCE-ROOT:READ-OS then ;\n' SOURCE-ROOT:CANON-OS ' MYREAD SOURCE-INPUT:USE\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
+   s" door.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: INST ( -- ) ['] SOURCE-ROOT:CANON-OS [: V @ if drop s\" \" else SOURCE-ROOT:READ-OS then ;] SOURCE-INPUT:USE ;\nINST\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" door.f:8:1" STOPS
-   s" the check ends at `included`, which reads source" PROG$ GE-EXPECT-ERR-HAS
+   s" the check ends at `included`, which may run a loader hook's quotation, whose effect only its run tells" PROG$ GE-EXPECT-ERR-HAS
    s" E-MISMATCH" s" <input>:8:1" 70 CHECKS-STDIN
-   s" the check ends at `included`, which reads source" PROG$ GE-EXPECT-ERR-HAS
+   s" the check ends at `included`, which may run a loader hook's quotation, whose effect only its run tells" PROG$ GE-EXPECT-ERR-HAS
    s" " RUN-STREAM  UNTOUCHED  s" E-MISMATCH" s" door.f:8:1" 70 GIVES
-   s" the check ends at `included`, which reads source" PROG$ GE-EXPECT-ERR-HAS
+   s" the check ends at `included`, which may run a loader hook's quotation, whose effect only its run tells" PROG$ GE-EXPECT-ERR-HAS
    s" fixf.f" S\" FIX\n" WRITE
    s" mk2.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) s\" %/fixf.f\" included  V @ if create else parse-name drop then ;\nMK FOO\nFOO drop\n" PROGRAM
    s" E-CHECK-STOPPED" s" mk2.f:5:1" 1 CHECKS

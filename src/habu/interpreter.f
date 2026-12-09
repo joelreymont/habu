@@ -124,7 +124,6 @@ EXPORT CHECK-RUN:LEFT-UNKNOWN
 EXPORT CHECK-RUN:VERDICT
 EXPORT CHECK-RUN:MAY-RUN
 EXPORT CHECK-RUN:ITSELF
-EXPORT CHECK-RUN:READS
 EXPORT CHECK-RUN:PARSES?
 EXPORT CHECK-RUN:STOP-UNTOLD
 EXPORT CHECK-RUN:RUN-STEP
@@ -337,12 +336,20 @@ variable ANSWERED
    TKA-CELL CELL@ INP-CELL CELL!
    TOKEN$ REJECTION:UNCLOSED-COMMENT  EXIT-STATUS:REJECTED REJECTION:STOP ;
 
+\ The byte that ends the comment the token t opens: the line's end after `\`,
+\ `)` after `(`; 0 for any other token.
+: COMMENT-END ( str -- n ) {: t:str :}
+   t STR:LEN 1 <> if 0 exit then
+   t STR:DATA c@ {: b:n :}
+   b LINE-COMMENT = if NEWLINE exit then
+   b OPEN-COMMENT = if CLOSE-COMMENT exit then
+   0 ;
+
 : COMMENT? ( -- bool )
-   TKL-CELL CELL@ 1 <> if false exit then
-   TKA-CELL ADDR@ c@ {: b:n :}
-   b LINE-COMMENT = if NEWLINE SKIP-PAST drop true exit then
-   b OPEN-COMMENT = if CLOSE-COMMENT SKIP-PAST 0= if UNCLOSED then true exit then
-   false ;
+   TOKEN$ COMMENT-END {: c:n :}
+   c 0= if false exit then
+   c SKIP-PAST 0=  c CLOSE-COMMENT =  and if UNCLOSED then
+   true ;
 
 \ Whether nothing is left to run after the token t: the rest of its input and
 \ of every input an evaluate interrupted is blanks, comments and `;package`.
@@ -355,10 +362,9 @@ variable ANSWERED
          s e WORD-END {: z:^ :}
          s  z s -  >str {: w:str :}
          w s" ;package" FOLDED= if z else
-            w STR:LEN 1 <> if false exit then
-            s c@ LINE-COMMENT = if z e NEWLINE BYTE-PAST drop else
-            s c@ OPEN-COMMENT = if z e CLOSE-COMMENT BYTE-PAST drop else
-            false exit then then
+            w COMMENT-END {: c:n :}
+            c 0= if false exit then
+            z e c BYTE-PAST drop
          then
          e f more
       else
@@ -667,12 +673,11 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
    STEP-TAKEN @ 0 ?do ['] drop COMP:XT>N execute-floor FLOORED loop
    STEP-LEFT @ 0 ?do [: 0 ;] CELL-LITERAL RUN-LITERAL loop ;
 
-\ Skips the step, whose word is the token t, and the tokens it reads, which
-\ start at from.
+\ Skips the step whose word is the token t, which reads no text after it, so
+\ the input resumes at from, past t.
 : SKIP-STEP ( ^u8 str n n -- ) {: from:^ t:str cause:n why:n :}
    t cause why STOP-UNTOLD
-   INE-CELL ADDR@ {: ine:^ :}
-   from  READS drop 0 ?do ine BLANKS-END ine WORD-END loop  INP-CELL ADDR!
+   from INP-CELL ADDR!
    STAND-IN
    depth STEP-LEFT @ - {: p:n :}
    p 0 p RAN
