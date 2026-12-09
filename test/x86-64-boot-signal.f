@@ -9,6 +9,7 @@ require test/x86-64-boot-harness.f
 require src/os/fixed-layout.f
 require src/arch/x86-64/rt.f
 require src/os/linux-x86-64/boot.f
+require src/os/linux-x86-64/fault-frame.f
 require src/lib/test/assert.f
 require src/os/linux-x86-64/sys.f
 require test/x86-64-peer-harness.f

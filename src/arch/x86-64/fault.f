@@ -1,0 +1,404 @@
+\ fault.f - the x86-64 crash handler, package X64BOOT: its rows, the line
+\ printer and the dump. What each reads of the interrupted thread, and the
+\ handler's entry, resume and death, are the words its OS's fault-frame.f
+\ gives.
+\
+\ The handler is the twin of crash.f EMIT-CRASH-HANDLER. It resumes the thread
+\ only at another rip, so it owns every register: it keeps what FAULT-ENTRY,
+\ takes and the text base where neither the printer nor `syscall` writes.
+\
+\ It gives a signal the first of crash.f's rows that holds, rows 1 to 6 only to
+\ a SIGSEGV or SIGBUS:
+\ 0. a saved rip in the crash handler's own code: death by the signal, no dump;
+\ 1. not a fetch (rip = fault address), and the fault address within
+\    STACK-ABI:MACHINE-REACH of the saved rsp, either side, whatever code
+\    faulted: crash.f's machine-stack record, `at` the saved rip, and exit
+\    EXIT-STATUS:STACK-BOUNDS;
+\ 2. not Habu code -- a saved rbp of 0, code interrupted on this thread's
+\    signal stack, or a code pc in the signal handlers FAULT-STUBS, lays out
+\    or outside the image's text and the code region's code, or a fetch from
+\    a call to foreign code, whose return point holds its FOREIGN-MARK: the
+\    dump, read through no saved register but [saved rsp] and the mark, which
+\    MARK, bounds. The code pc is the saved rip, or for a fetch the call that
+\    jumped, at the return point less 1 it left at [saved rsp], read with no
+\    bound: a fetch leaves rsp where the jumping code's stack was, as a call
+\    wrote [rsp] and a jmp or ret left rsp in the stack, and a fault reading
+\    it is row 0's;
+\ 3. FAULT-MARK-CELL set in the saved rbp's DATA, a fault while one is
+\    delivered: the dump;
+\ 4. the data stack's low guard page and FLOORREC-CELL set: the thread resumes
+\    at FLOORREC-CELL's entry, the underdepth throw;
+\ 5. the page below a data, return or loop stack's base or the page at its
+\    capacity: that stack's record, `in` the word at the saved rip, and exit
+\    EXIT-STATUS:STACK-BOUNDS; a base that is zero or not PAGE-BYTES aligned
+\    is no stack;
+\ 6. anything else, a fetch included: it sets FAULT-MARK-CELL, writes the
+\    E-MEMORY-FAULT record, a jump's for a fetch or for a #GP an exec call
+\    raised, as a target that is not canonical does, with the target as its
+\    address, `in` the word at the code pc, or at the caller's return point
+\    less 1 when the jumping call's return point holds EXEC-MARK, a
+\    primitive's call of a passed execution token (execute, catch, c2-invoke
+\    ...), and resumes the thread at LFAULTREC with rax =
+\    EXIT-STATUS:MEMORY-FAULT and every other register as it faulted, so rbp
+\    is DATA, where the kernel's THROW, throws the code.
+\
+\ The dump, which every other signal takes too, writes to fd 2, one write per
+\ line: HEAD$, then sixteen lowercase hex digits per line for the signal, the
+\ sixteen registers by number and rip, then the 24 bytes from rip - 8 as three
+\ cells in memory order, each 0 unless its eight bytes lie in the code region.
+\ The region lies a fixed distance past the text, so its base comes
+\ rip-relative, never from the saved r13, and the handler reads no address it
+\ cannot prove mapped. Then the process dies by FAULT-DIE,, as row 0 does
+\ without the dump.
+require src/core/exit-status.f
+require src/lib/string.f
+require src/core/cell.f
+require src/habu/layout.f
+require src/habu/stack-abi.f
+require src/habu/fault-record.f
+require src/habu/crash-x64.f
+require src/arch/x86-64/asm.f
+require src/arch/x86-64/icode.f
+require src/os/fixed-layout.f
+require src/habu/boot-x64.f
+HB-TARGET-LINUX? [if]
+   require src/os/linux-x86-64/sys.f
+   require src/os/linux-x86-64/fault-frame.f
+[then]
+HB-TARGET-WINDOWS? [if]
+   require src/os/windows-x86-64/sys.f
+[then]
+
+package X64BOOT
+using X64ASM
+using X64CODE
+
+REGION-OFF FIXED-LAYOUT:CODE-OFF - constant REGION-FROM-TEXT
+
+\ A line is sixteen digits and a newline, built in LINE-FRAME bytes below rsp.
+\ Digit n takes the value's nibble n, counted from the least significant, to
+\ place n xor the order mask: VALUE-ORDER puts the most significant nibble
+\ first, MEMORY-ORDER each byte's two digits in address order.
+16 constant DIGITS
+DIGITS 1+ constant LINE-BYTES
+3 CELL * constant LINE-FRAME
+15 constant VALUE-ORDER
+1 constant MEMORY-ORDER
+$F constant NIBBLE
+
+: HEX$ ( -- str ) s" 0123456789abcdef" ;
+: HEAD$ ( -- str )
+   S\" habu-crash regs [sig rax rcx rdx rbx rsp rbp rsi rdi r8..r15 rip] code [rip-8 rip rip+8], hex one-per-line:\n" ;
+
+\ Bind the printer at the label: called with rax = the value and rdx = the
+\ order mask, it writes one line to fd 2 in one write. It clobbers rax rcx rdx
+\ rsi rdi r8 r11.
+: HEX-LINE, ( label -- ) {: at:label :}
+   X64CODE:LBL X64CODE:LBL {: digits:label next:label :}
+   RDI R64>N >R8 {: low:r8 :}
+   at X64CODE:LBL,
+   RSP LINE-FRAME >IMM8 ASM-SINK ENC-SUB-RI8
+   R8 digits MOVABS,
+   RCX ZERO-REG,
+   next X64CODE:LBL,
+      RSI RCX ASM-SINK ENC-MOV-RR  RSI RDX ASM-SINK ENC-XOR-RR
+      RDI RAX ASM-SINK ENC-MOV-RR  RDI NIBBLE >IMM8 ASM-SINK ENC-AND-RI8
+      RDI R8 RDI 1 0 MEM-IDX ASM-SINK ENC-MOVZX-8-RM
+      low RSP RSI 1 0 MEM-IDX ASM-SINK ENC-MOV8-MR
+      RAX 4 >IMM8 ASM-SINK ENC-SHR-RI8
+      RCX ASM-SINK ENC-INC
+      RCX DIGITS >IMM8 ASM-SINK ENC-CMP-RI8  C-NE next JCC,
+   RDI STR:LF IMM64,  low RSP DIGITS MEM-OFF ASM-SINK ENC-MOV8-MR
+   RDI STDERR IMM64,  RSI RSP ASM-SINK ENC-MOV-RR  RDX LINE-BYTES IMM64,
+   OS-WRITE,
+   X64ASM:RSP LINE-FRAME X64ASM:>IMM8 X64CODE:ASM-SINK X64ASM:ENC-ADD-RI8
+   X64CODE:RET,
+   digits HEX$ X64CODE:DATA-AFTER ;
+
+: PRINT, ( label n -- ) {: hex:label order:n :}
+   RDX order IMM64,  hex CALL, ;
+
+\ One VM stack's guard case, with rdi = DATA and rsi = the fault address: rax
+\ = its base from the DATA cell `base`, skipped when that is zero or not
+\ PAGE-BYTES aligned; a fault in the page below the base branches to `hit`,
+\ then what the quotation emits adds the capacity to rax and a fault in the
+\ page there branches to `hit` too. It clobbers rax and rcx.
+: GUARD-CASE, ( [ -- ] n label -- ) {: base:n hit:label :}
+   X64CODE:LBL {: next:label :}
+   RAX RDI base MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E next JCC,
+   RAX STACK-ABI:PAGE-BYTES 1- >IMM32 ASM-SINK ENC-TEST-RI32  C-NE next JCC,
+   RCX RSI ASM-SINK ENC-MOV-RR  RCX RAX ASM-SINK ENC-SUB-RR
+   RCX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-ADD-RI32
+   RCX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-CMP-RI32  C-B hit JCC,
+   execute
+   RCX RSI ASM-SINK ENC-MOV-RR  RCX RAX ASM-SINK ENC-SUB-RR
+   RCX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-CMP-RI32  C-B hit JCC,
+   next X64CODE:LBL, ;
+
+\ Row 4, rdi = DATA and rsi = the fault address: a fault in the page below the
+\ data stack's base, FLOORREC-CELL set, resumes the thread at that entry, the
+\ kernel's underdepth throw.
+: DATA-RECOVER, ( -- )
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: next:label resume:label done:label :}
+   RCX RDI FLOORREC-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX RCX ASM-SINK ENC-TEST-RR  C-E next JCC,
+   RAX RDI STACK-ABI:BASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E next JCC,
+   RAX STACK-ABI:PAGE-BYTES 1- >IMM32 ASM-SINK ENC-TEST-RI32  C-NE next JCC,
+   RCX RSI ASM-SINK ENC-MOV-RR  RCX RAX ASM-SINK ENC-SUB-RR
+   RCX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-ADD-RI32
+   RCX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-CMP-RI32  C-B resume JCC,
+   next X64CODE:LBL,  done JMP,
+   resume X64CODE:LBL,
+   RAX RDI FLOORREC-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-MR
+   FAULT-RESUME,
+   done X64CODE:LBL, ;
+
+\ Row 5: the three guarded VM stacks of the DATA at rdi, in crash.f's order.
+: STACK-GUARDS, ( label label label -- ) {: dhit:label rhit:label lhit:label :}
+   [: RAX RDI STACK-ABI:CAP-CELL MEM-OFF ASM-SINK ENC-ADD-RM ;]
+   STACK-ABI:BASE-CELL dhit GUARD-CASE,
+   [: RAX STACK-ABI:RETURN-BYTES >IMM32 ASM-SINK ENC-ADD-RI32 ;]
+   STACK-ABI:RETURN-BASE-CELL rhit GUARD-CASE,
+   [: RAX STACK-ABI:LOOP-BYTES >IMM32 ASM-SINK ENC-ADD-RI32 ;]
+   STACK-ABI:LOOP-BASE-CELL lhit GUARD-CASE, ;
+
+\ The dictionary base a stack record reads: the code region's when Habu code
+\ faulted, 0 otherwise. The interrupted rbp stays in the ucontext.
+: DICT-REG ( -- r64 ) RBP ;
+
+\ A VM stack's record's entry at the label: Habu code faulted, so DICT-REG is
+\ the code region's.
+: HIT, ( label -- )
+   X64CODE:LBL,  DICT-REG REGION-REG ASM-SINK ENC-MOV-RR ;
+
+\ A stack's overflow record: `in` the word at the saved rip, read from the
+\ records at DICT-REG, which the saved r14 counts; `at` the rip when DICT-REG
+\ is 0 or no word holds it.
+: STACK-RECORD, ( str -- ) {: t:str :}
+   s" E-STACK-BOUNDS" t X64CRASH:FAULT-OPEN,
+   X64ASM:RDI UC-REG UC-RIP X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
+   X64ASM:RSI DICT-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR
+   X64ASM:RDX UC-REG ENGINE-GPR:X64-NDICT X64ASM:>R64 UC-GREG X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
+   X64CRASH:FAULT-IN,
+   FAULT-RECORD:CRS-HELP$ EXIT-STATUS:STACK-BOUNDS X64CRASH:FAULT-STOP, ;
+
+\ rax = the code pc of row 2. It clobbers nothing else.
+: CODE-PC, ( -- )
+   X64CODE:LBL {: run:label :}
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-NE run JCC,
+   RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
+   RAX ASM-SINK ENC-DEC
+   run X64CODE:LBL, ;
+
+\ The routine at the label: rcx = the disp32 of the mark at the return point
+\ in rax when its seven bytes lie in the image's text or the code region's
+\ code, 0 otherwise. It keeps rax and clobbers rdx.
+: MARK, ( label -- ) {: at:label :}
+   X64CODE:LBL X64CODE:LBL {: in:label none:label :}
+   at X64CODE:LBL,
+   RCX R64>N >R32 {: ecx:r32 :}
+   RCX RAX ASM-SINK ENC-MOV-RR  RCX TEXT-REG ASM-SINK ENC-SUB-RR
+   RDX FIXED-LAYOUT:DATA-VA IMM64,
+   RDX RDX TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RDX MARK-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
+   RCX RDX ASM-SINK ENC-CMP-RR  C-BE in JCC,
+   RCX RAX ASM-SINK ENC-MOV-RR  RCX REGION-REG ASM-SINK ENC-SUB-RR
+   RCX DICT-SIZE >IMM32 ASM-SINK ENC-SUB-RI32
+   RCX REGION DICT-SIZE - MARK-BYTES - >IMM32 ASM-SINK ENC-CMP-RI32  C-A none JCC,
+   in X64CODE:LBL,
+   ecx RAX MEM-AT ASM-SINK ENC-MOV32-RM
+   RCX $FFFFFF >IMM32 ASM-SINK ENC-AND-RI32
+   RCX MARK-NOP >IMM32 ASM-SINK ENC-CMP-RI32  C-NE none JCC,
+   ecx RAX 3 MEM-OFF ASM-SINK ENC-MOV32-RM
+   RET,
+   none X64CODE:LBL,  RCX ZERO-REG,  RET, ;
+
+\ rax = the code pc, rsi = the address, rcx = 0 for a jump. A fetch's call
+\ pushed its return point, the cell at the saved rsp; a #GP's, ff d0 at rip,
+\ pushed none: the call's sp is the saved rsp, 8 above it for a fetch.
+: OWNER-PC, ( label -- ) {: marks:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+      {: call:label mark:label own:label done:label :}
+   RDI UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-MOV-RM
+   RDI RSI ASM-SINK ENC-CMP-RR  C-NE call JCC,
+   RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
+   RDI RAX ASM-SINK ENC-MOV-RR  RDI ASM-SINK ENC-DEC
+   RBP CELL IMM32,
+   mark JMP,
+   call X64CODE:LBL,
+   own HAS-ADDRESS,
+   RCX RDI MEM-AT ASM-SINK ENC-MOVZX-8-RM
+   RCX $FF >IMM32 ASM-SINK ENC-CMP-RI32  C-NE own JCC,            \ ff takes a modrm byte
+   RCX RDI 1 MEM-OFF ASM-SINK ENC-MOVZX-8-RM
+   RCX $D0 >IMM32 ASM-SINK ENC-CMP-RI32  C-NE own JCC,
+   RSI UC-REG RAX UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RDI 2 MEM-OFF ASM-SINK ENC-LEA
+   RBP ZERO-REG,
+   mark X64CODE:LBL,
+   marks CALL,
+   RDX RCX ASM-SINK ENC-MOV-RR  RDX 16 >IMM8 ASM-SINK ENC-SHR-RI8
+   RDX EXEC-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-NE own JCC,
+   RCX $FFFF >IMM32 ASM-SINK ENC-AND-RI32  RCX RBP ASM-SINK ENC-ADD-RR
+   RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX RCX 1 0 MEM-IDX ASM-SINK ENC-MOV-RM
+   RAX ASM-SINK ENC-DEC
+   RCX ZERO-REG,
+   done JMP,
+   own X64CODE:LBL,
+   RAX RDI ASM-SINK ENC-MOV-RR
+   RSI INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  RCX RSI ASM-SINK ENC-SUB-RR
+   done X64CODE:LBL, ;
+
+\ Row 6, rdi = DATA and rsp at the handler's entry: the mark, the record, then
+\ the saved rax = the code and the saved rip = LFAULTREC, and FAULT-RESUME,
+\ resumes the thread there. MARK,'s routine is at the label.
+: FAULT-THROW, ( label -- ) {: marks:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: rw:label jump:label put:label :}
+   s" a read or write faulted" {: rw-text:str :}
+   s" a jump to an address holding no code" {: jump-text:str :}
+   rw rw-text X64CODE:DATA-AFTER  jump jump-text X64CODE:DATA-AFTER
+   RAX 1 IMM64,  RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   s" E-MEMORY-FAULT" s" " X64CRASH:FAULT-OPEN,
+   marks OWNER-PC,  RAX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
+   RSI rw MOVABS,  RDX rw-text STR:LEN IMM32,
+   RCX RCX ASM-SINK ENC-TEST-RR  C-NE put JCC,
+   RSI jump MOVABS,  RDX jump-text STR:LEN IMM32,
+   put X64CODE:LBL,  X64CRASH:FAULT-PUT,
+   RSI ASM-SINK ENC-POP  s" address" RSI X64CRASH:FAULT-ADDRESS,
+   RDI ASM-SINK ENC-POP
+   RSI REGION-REG ASM-SINK ENC-MOV-RR
+   RDX UC-REG ENGINE-GPR:X64-NDICT >R64 UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   X64CRASH:FAULT-IN,
+   s" " X64CRASH:FAULT-KEEP,
+   RAX EXIT-STATUS:MEMORY-FAULT IMM64,
+   RAX UC-REG RAX UC-GREG MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX LFAULTREC @ >LABEL MOVABS,
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-MR
+   FAULT-RESUME,
+   marks MARK, ;
+
+\ Rows 0 to 6 of the handler's list. The crash handler's own code is [at,
+\ rest) and the signal handlers FAULT-STUBS, lays out run from at to the
+\ instruction at last; only a fault that passes row 2 has the saved rbp read,
+\ as its DATA.
+: GUARDS, ( label label label label label -- )
+   {: dump:label raise:label at:label rest:label last:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+      {: other:label fault:label text:label region:label owned:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+      {: dhit:label rhit:label lhit:label mhit:label throw:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: code:label kept:label marks:label :}
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B other JCC,
+   RCX rest MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B raise JCC,
+   other X64CODE:LBL,
+   dump fault FAULT-KIND,
+   fault X64CODE:LBL,
+   \ The machine stack by the saved rsp alone: it needs no DATA. A fetch is
+   \ no stack's.
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-E code JCC,
+   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-SUB-RM
+   RAX STACK-ABI:MACHINE-REACH >IMM32 ASM-SINK ENC-ADD-RI32       \ fault - rsp + reach
+   RAX STACK-ABI:MACHINE-REACH 2 * >IMM32 ASM-SINK ENC-CMP-RI32  C-B mhit JCC,
+   code X64CODE:LBL,
+   dump ON-SIGNAL-STACK,
+   RAX UC-REG RBP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-E dump JCC,
+   CODE-PC,
+   RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B text JCC,
+   RCX last MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-BE dump JCC,
+   text X64CODE:LBL,
+   RAX TEXT-REG ASM-SINK ENC-CMP-RR  C-B region JCC,
+   RDI FIXED-LAYOUT:DATA-VA IMM64,
+   RCX RDI TEXT-SIZE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX TEXT-REG ASM-SINK ENC-ADD-RR
+   RAX RCX ASM-SINK ENC-CMP-RR  C-B owned JCC,
+   region X64CODE:LBL,
+   RCX REGION-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
+   RAX RCX ASM-SINK ENC-CMP-RR  C-B dump JCC,
+   RCX REGION-REG REGION MEM-OFF ASM-SINK ENC-LEA
+   RAX RCX ASM-SINK ENC-CMP-RR  C-AE dump JCC,
+   owned X64CODE:LBL,
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-NE kept JCC,
+   RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
+   marks CALL,  RCX 16 >IMM8 ASM-SINK ENC-SHR-RI8
+   RCX FOREIGN-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-E dump JCC,
+   kept X64CODE:LBL,
+   RDI UC-REG RBP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE dump JCC,
+   RSI INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX RSI ASM-SINK ENC-CMP-RR  C-E throw JCC,       \ a fetch is no stack's
+   DATA-RECOVER,
+   dhit rhit lhit STACK-GUARDS,
+   throw X64CODE:LBL,
+   marks FAULT-THROW,
+   dhit HIT,  FAULT-RECORD:CRS-DATA$ STACK-RECORD,
+   rhit HIT,  FAULT-RECORD:CRS-RET$ STACK-RECORD,
+   lhit HIT,  FAULT-RECORD:CRS-LOOP$ STACK-RECORD,
+   mhit X64CODE:LBL,  DICT-REG ZERO-REG,  FAULT-RECORD:CRS-MACHINE$ STACK-RECORD, ;
+
+\ One code line: the cell at the saved rip plus `off`, in memory order, when
+\ all eight of its bytes lie in the code region at REGION-REG; 0 otherwise.
+: CODE-LINE, ( n label -- ) {: off:n hex:label :}
+   X64CODE:LBL {: print:label :}
+   RSI UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
+   RSI RSI off MEM-OFF ASM-SINK ENC-LEA
+   RCX RSI ASM-SINK ENC-MOV-RR  RCX REGION-REG ASM-SINK ENC-SUB-RR
+   RAX ZERO-REG,
+   RCX REGION CELL - >IMM32 ASM-SINK ENC-CMP-RI32  C-A print JCC,
+   RAX RSI MEM-AT ASM-SINK ENC-MOV-RM
+   print X64CODE:LBL,
+   hex MEMORY-ORDER PRINT, ;
+
+\ The dump: HEAD$ from the label, the signal, the registers, rip and the three
+\ code lines, then, from the raise label, the signal re-raised, returning
+\ through the restorer label for the default action's frame.
+: DUMP, ( label label label label -- ) {: head:label hex:label rest:label raise:label :}
+   X64ASM:RDI STDERR IMM64,  X64ASM:RSI head X64CODE:MOVABS,  X64ASM:RDX HEAD$ STR:LEN IMM64,  OS-WRITE,
+   X64ASM:RAX SIG-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR  hex VALUE-ORDER PRINT,
+   16 0 ?do
+      RAX UC-REG i >R64 UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  hex VALUE-ORDER PRINT,
+   loop
+   RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  hex VALUE-ORDER PRINT,
+   REGION-REG TEXT-REG REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA
+   CELL negate hex CODE-LINE,  0 hex CODE-LINE,  CELL hex CODE-LINE,
+   raise X64CODE:LBL,
+   rest FAULT-DIE, ;
+
+\ The crash handler's printer, which the breakpoint handler calls too.
+variable HEX-AT
+
+\ Bind the handler at the first label, then the printer. The second label is
+\ the restorer's, the third the last instruction of the handlers FAULT-STUBS,
+\ lays out.
+: CRASH-HANDLER, ( label label label -- ) {: at:label rest:label last:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+      {: dump:label raise:label hex:label head:label :}
+   hex HEX-AT !
+   at X64CODE:LBL,
+   FAULT-ENTRY,
+   TEXT-REG TEXT-BASE,
+   REGION-REG TEXT-REG REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA
+   dump raise at rest last GUARDS,
+   dump X64CODE:LBL,
+   head hex rest raise DUMP,
+   hex HEX-LINE,
+   head HEAD$ X64CODE:DATA-AFTER ;
+
+;using
+;using
+;package

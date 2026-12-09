@@ -29,6 +29,7 @@ require src/os/linux-x86-64/sys.f
 require src/os/linux-x86-64/proc-watch.f
 require src/os/linux-x86-64/proc-control.f
 require src/os/linux-x86-64/boot.f
+require src/os/linux-x86-64/fault-frame.f
 require src/habu/kernel-x64.f
 
 package X64KERNEL
