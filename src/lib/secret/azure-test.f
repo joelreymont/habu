@@ -4,23 +4,30 @@
 \ the request has Metadata: true, the api-version and the vault's resource,
 \ and a token lasting under BEARER's leeway, so each fetch asks again; its
 \ vault route answers 401 unless that token comes as Bearer with api-version
-\ 7.4, then by account. Each case that expects a request reads an account
-\ no earlier read found. While the tasks read, the vault route holds each
-\ answer until two vault requests have been in flight at once, so tasks that
-\ never overlap hang there. Fails on: a metadata origin with a trailing `/`
-\ bound; a vault URL with a trailing `/` rejected; a value with JSON escapes
-\ read wrong or not after the vector's bytes; a found item read again sending a
-\ request or answering other bytes; a 404 not a miss, changing the vector or not
-\ asked again; a 403, or a metadata 400 during a read, not E-ACCESS; a 503, or a
-\ metadata 410 during a read, not E-UNAVAILABLE; another service, an account
-\ with `/` or of 128 bytes not E-CONFIG, or sending a request; a malformed 200
-\ vault or metadata answer's bytes in the JSON code's text; a 200 whose value
-\ is a number, an object, absent or a lone surrogate escape not E-ACCESS; an
-\ answer past the cap read or held; a transfer cut mid-answer not
-\ E-UNAVAILABLE, or an answer that is not HTTP not E-ACCESS; an empty value,
-\ one holding NUL or one of 20000 bytes read back other than whole; a write or
-\ erase admitted; an http URL to another host bound, or a rejected bind
-\ changing the bound store; tasks reading at once given another's value.
+\ 7.4, then a GET by account, a PUT, also 401 unless it is application/json,
+\ with the status the case sets, a 200 echoing its body. Each case that
+\ expects a request reads an account no earlier read found. While the tasks
+\ read, the vault route holds each answer until two vault requests have been
+\ in flight at once, so tasks that never overlap hang there. Fails on: a
+\ metadata origin with a trailing `/` bound; a vault URL with a trailing `/`
+\ rejected; a value with JSON escapes read wrong or not after the vector's
+\ bytes; a found item read again sending a request or answering other bytes;
+\ a 404 not a miss, changing the vector or not asked again; a 403, or a
+\ metadata 400 during a read, not E-ACCESS; a 503, or a metadata 410 during
+\ a read, not E-UNAVAILABLE; another service, an account with `/` or of 128
+\ bytes not E-CONFIG, or sending a request; a malformed 200 vault or metadata
+\ answer's bytes in the JSON code's text; a 200 whose value is a number, an
+\ object, absent or a lone surrogate escape not E-ACCESS; an answer past the
+\ cap read or held; a transfer cut mid-answer not E-UNAVAILABLE, or an answer
+\ that is not HTTP not E-ACCESS; an empty value, one holding NUL or one of
+\ 20000 bytes read back other than whole; a write not a PUT of the value
+\ escaped as JSON; a written value, held or not, read back other than whole
+\ or with a request; a 403 write not E-ACCESS or changing the held value; a
+\ 503 write not E-UNAVAILABLE; a write cut mid-answer not E-UNAVAILABLE or
+\ changing the held value; a write to another service, an account with `/`
+\ or of a value not UTF-8 not E-CONFIG, or sending a request; an erase
+\ admitted; an http URL to another host bound, or a rejected bind changing
+\ the bound store; tasks reading at once given another's value.
 require src/lib/secret/azure.f
 require src/lib/secret.f
 require src/lib/net/http-request.f
@@ -68,6 +75,8 @@ TYPED-VARIABLE ORIGIN-VEC ^VEC:vector<u8>
 variable ASKS                       \ requests either route has seen
 variable IMDS-STATUS                \ the metadata route's status for a good ask
 variable IMDS-MALFORMED             \ nonzero: the metadata route's 200 is malformed
+variable PUT-STATUS                 \ the vault route's status for a good PUT; 0 cuts its answer
+TYPED-VARIABLE PUT-VEC ^VEC:vector<u8>   \ the last body a PUT answered 200 had
 variable IN-FLIGHT                  \ vault requests being answered
 variable PEAK                       \ the most IN-FLIGHT has been
 variable HOLDING                    \ nonzero: the vault route holds answers
@@ -91,6 +100,8 @@ TASK:MIN-STACK TASK:TASK READER-7
    S\" {\"access_token\":\"vault-token\",\"expires_in\":\"30\"}" ;
 : ESCAPED-ANSWER$ ( -- str )
    S\" {\"id\":\"escaped\",\"value\":\"a\\\"b\\\\c\\u00e9\\/d\"}" ;
+: WRITTEN$ ( -- str ) s\" q\"b\\s" ;
+: WRITTEN-BODY$ ( -- str ) S\" {\"value\":\"q\\\"b\\\\s\"}" ;
 : SECRET-MARK$ ( -- str ) s" SECRETMARK" ;
 : TOKEN-MARK$ ( -- str ) s" TOKENMARK" ;
 : MALFORMED-VALUE$ ( -- str ) S\" {\"value\": SECRETMARK}" ;
@@ -110,6 +121,7 @@ TASK:MIN-STACK TASK:TASK READER-7
 : OUT ( -- ^VEC:vector<u8> ) OUT-VEC @ ;
 : OUT$ ( -- str ) OUT VEC:BYTES ;
 : ORIGIN$ ( -- str ) ORIGIN-VEC @ VEC:BYTES ;
+: PUT-OUT ( -- ^VEC:vector<u8> ) PUT-VEC @ ;
 : LONG$ ( -- str ) LONG LONG-U >str ;
 
 : CLEAR-OUT ( -- ) OUT 0 VEC:RESIZE ;
@@ -147,6 +159,8 @@ TASK:MIN-STACK TASK:TASK READER-7
    LONG-U 0 ?do [char] a LONG i + c! loop
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT-VEC !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ORIGIN-VEC !
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW PUT-VEC !
+   200 PUT-STATUS !
    200 IMDS-STATUS !  0 IMDS-MALFORMED !  0 ASKS ! ;
 
 
@@ -277,6 +291,25 @@ TASK:MIN-STACK TASK:TASK READER-7
    name s" garbled" STR:= if asked GARBLED$ RAW-ANSWER exit then
    name answer ITEM ;
 
+: PUT-ASKED? ( HTTP:request ^VEC:vector<u8> -- bool )
+   {: asked:HTTP:request v:^ :}
+   asked v VAULT-ASKED? 0= if false exit then
+   asked s" Content-Type" s" application/json" HEADER-IS? ;
+
+: PUT-ROUTE ( HTTP:request HTTP:response -- )
+   {: asked:HTTP:request answer:HTTP:response :}
+   1 ASKS atomic-add drop
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   asked v PUT-ASKED? {: ok:bool :}
+   v VEC:DELETE
+   ok 0= if answer 401 HTTP:STATUS! exit then
+   PUT-STATUS @ 0= if asked CUT$ RAW-ANSWER exit then
+   PUT-STATUS @ 200 <> if answer PUT-STATUS @ HTTP:STATUS! exit then
+   PUT-OUT 0 VEC:RESIZE
+   asked HTTP:BODY$ PUT-OUT VEC:APPEND
+   answer PUT-OUT VEC:BYTES HTTP:BODY! ;
+
+
 : RAISE-PEAK ( n -- )
    {: now:n :}
    begin
@@ -340,6 +373,46 @@ TASK:MIN-STACK TASK:TASK READER-7
    400 IMDS-STATUS !
    s" token-rejected" SECRET:E-ACCESS READS-ITEM
    200 IMDS-STATUS ! ;
+
+
+: WRITES ( str str -- )
+   {: account:str value:str :}
+   SERVICE$ account value SECRET:WRITE ;
+
+: WRITES-ITEM ( str str n -- )
+   {: account:str value:str code:n :}
+   [: SERVICE$ account value SECRET:WRITE ;] code TTHROWSQ ;
+
+: TEST-WRITES ( -- )
+   s" a write PUTs its value escaped as JSON" T-LABEL
+   s" escaped" WRITTEN$ WRITES
+   PUT-OUT VEC:BYTES WRITTEN-BODY$ T$=
+   s" a written item is held: read again, it asks nothing" T-LABEL
+   s" fresh" WRITTEN$ WRITES
+   ASKS @ {: seen:n :}
+   s" escaped" WRITTEN$ FOUND  s" fresh" WRITTEN$ FOUND
+   ASKS @ seen T= ;
+
+: TEST-WRITE-FAULTS ( -- )
+   s" a 403 write is E-ACCESS and leaves the held value" T-LABEL
+   403 PUT-STATUS !
+   s" escaped" s" other" SECRET:E-ACCESS WRITES-ITEM
+   s" escaped" WRITTEN$ FOUND
+   s" a 503 write is E-UNAVAILABLE" T-LABEL
+   503 PUT-STATUS !
+   s" escaped" s" other" SECRET:E-UNAVAILABLE WRITES-ITEM
+   s" a write cut mid-answer is E-UNAVAILABLE and leaves the held value" T-LABEL
+   0 PUT-STATUS !
+   s" escaped" s" other" SECRET:E-UNAVAILABLE WRITES-ITEM
+   200 PUT-STATUS !
+   s" escaped" WRITTEN$ FOUND
+   s" a write E-CONFIG, as a read is, sends no request" T-LABEL
+   ASKS @ {: seen:n :}
+   [: s" org.habu.other" s" escaped" s" v" SECRET:WRITE ;]
+   SECRET:E-CONFIG TTHROWSQ
+   s" a/b" s" v" SECRET:E-CONFIG WRITES-ITEM
+   s" escaped" s\" \xFF" SECRET:E-CONFIG WRITES-ITEM
+   ASKS @ seen T= ;
 
 
 : TEST-HELD ( -- )
@@ -446,8 +519,7 @@ TASK:MIN-STACK TASK:TASK READER-7
    s" a/b" SECRET:E-CONFIG READS-ITEM
    LONG$ SECRET:E-CONFIG READS-ITEM
    ASKS @ seen T=
-   s" write and erase are E-ACCESS" T-LABEL
-   [: SERVICE$ s" escaped" s" new" SECRET:WRITE ;] SECRET:E-ACCESS TTHROWSQ
+   s" erase is E-ACCESS" T-LABEL
    [: SERVICE$ s" escaped" SECRET:ERASE drop ;] SECRET:E-ACCESS TTHROWSQ
    s" http to 10.0.0.1 is E-CONFIG and binds nothing" T-LABEL
    [: s" http://10.0.0.1" SERVICE$ ORIGIN$ SECRET:AZURE-BIND ;]
@@ -501,8 +573,8 @@ TASK:MIN-STACK TASK:TASK READER-7
 
 
 : CASES ( -- )
-   SERVE TEST-READS TEST-HELD TEST-HIDDEN TEST-ANSWERS TEST-VALUES
-   TEST-REJECTIONS TEST-TASKS ;
+   SERVE TEST-READS TEST-HELD TEST-WRITES TEST-WRITE-FAULTS
+   TEST-HIDDEN TEST-ANSWERS TEST-VALUES TEST-REJECTIONS TEST-TASKS ;
 
 
 : TEST-MAIN ( -- )
@@ -511,8 +583,9 @@ TASK:MIN-STACK TASK:TASK READER-7
    HTTP:ROUTES-RESET
    s" GET" s" /metadata/identity/oauth2/token" [: IMDS-ROUTE ;] HTTP:ROUTE
    s" GET" s" /secrets/{name}" [: VAULT-ROUTE ;] HTTP:ROUTE
+   s" PUT" s" /secrets/{name}" [: PUT-ROUTE ;] HTTP:ROUTE
    [: CASES ;] [: HTTP:STOP ;] finally
-   OUT VEC:DELETE ORIGIN-VEC @ VEC:DELETE
+   OUT VEC:DELETE ORIGIN-VEC @ VEC:DELETE PUT-OUT VEC:DELETE
    T-REPORT ;
 TEST-MAIN
 ;package
