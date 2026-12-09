@@ -78,7 +78,9 @@
 \ with `scope` that carries a matched type at its subject column or a
 \ `follows` column reads F where c is true, and so does a row of a source with
 \ `scope` that an earlier triple of its run reads by the same subject; one
-\ carrying it at another column tests d.
+\ carrying it at another column tests d. A row whose subject slot carries
+\ the type its run matches for that subject reads F where c is true; one
+\ whose slot carries none tests d.
 \ Inside a NOT EXISTS, two columns of different FROM items that read a
 \ variable bound outside it, with no OPTIONAL, MINUS or BIND between them,
 \ are equated with each other.
@@ -8832,9 +8834,9 @@ private
 \ t.node's kinds by rdf:type through kinds, and `rows` with `scope` d: t.d of
 \ urn:p, its s carrying rdf:type by s_kind; on t.f, whose `follows` lists s
 \ for urn:subject, urn:subject's o carrying it by s_kind and urn:object's by
-\ o_kind.
+\ o_kind; t.e of urn:q, with `scope` d, its s carrying none.
 : CARRY-SCOPE-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"rows\": {\"from\": \"t.d\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:object\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"rows\": {\"from\": \"t.d\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:object\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}, {\"rows\": {\"from\": \"t.e\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
 
 \ The query's statement on CARRY-SCOPE-STORE, urn:k's kinds {10}.
 : CARRY-SCOPE-SQL ( str ^ALLOC:allocator -- str )
@@ -8867,7 +8869,17 @@ private
    al CARRY-SCOPE-SQL {: d:str :}
    d s" (SELECT u.id AS c1, u.o AS c2 FROM t.f AS u WHERE u.ok) AS t1 "
    STR:COUNT-SUB 1 T=
-   d s" u.d" STR:COUNT-SUB 0 T= ;
+   d s" u.d" STR:COUNT-SUB 0 T=
+   s" a subject a follows column holds typed reads F where c is true" T-LABEL
+   s" SELECT ?o WHERE { ?f <urn:subject> ?s . ?s a <urn:k> . ?s <urn:p> ?o }"
+   al CARRY-SCOPE-SQL {: e:str :}
+   e s" (SELECT u.s AS c1, u.o AS c2 FROM t.d AS u WHERE u.ok) AS t2 "
+   STR:COUNT-SUB 1 T=
+   e s" u.d" STR:COUNT-SUB 0 T=
+   s" a subject typed elsewhere tests d where its slot carries no type" T-LABEL
+   s" SELECT ?o WHERE { ?f <urn:subject> ?s . ?s a <urn:k> . ?s <urn:q> ?o }"
+   al CARRY-SCOPE-SQL {: f:str :}
+   f s" FROM t.e AS u WHERE u.ok AND u.d) AS t2 " STR:COUNT-SUB 1 T= ;
 
 \ Compiles the query on the store into sql, each parameter's text and `|`
 \ onto sent.

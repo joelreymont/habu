@@ -914,20 +914,6 @@ INSTALL-NARROW
       then
    loop true ;
 
-\ Whether the item joins its group's first run: a joined item, a walk or
-\ a narrowing.
-: RUN-ITEM? ( ^item -- bool )
-   {: it:^ :}
-   it ITEM-KIND @ {: k:kind :}
-   it JOINED-ITEM? k KIND-PATH KIND-EQ or k KIND-NARROWING KIND-EQ or ;
-
-\ The index of the first item of item k's run.
-: RUN-FIRST ( ^VEC:vector<item> n -- n )
-   {: items:^ k:n :}
-   k begin
-      dup 0 > if items over 1- VEC:AT RUN-ITEM? else false then
-   while 1- repeat ;
-
 \ Whether a live choice of the item reads a constant of its triple from a
 \ column.
 : MATCHES-CONSTANT? ( ^plan ^item -- bool )

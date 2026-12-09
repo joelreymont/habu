@@ -46,7 +46,9 @@
 \ scope per subject; a constant subject slot is no subject column. It does so
 \ too where one of those triples, or that later driver, matches a type
 \ constant by the `carries` key of a slot that reads its own F's subject
-\ column or a column its `follows` lists.
+\ column or a column its `follows` lists, and where its subject slot
+\ `carries` a predicate in a graph and a triple of its run matches a type of
+\ that subject by the `carries` key of a slot naming that predicate and graph.
 \ A subject's row of a source with `rows` reads F untested when it reads its
 \ subject, a variable, at a `unique` column and a triple of its group reads
 \ that subject's type, each source of that triple on that F and subject column,
@@ -1521,12 +1523,78 @@ STRUCTURE reader DERIVE addr
    plan rd SCOPED-COLUMN? 0= if false exit then
    plan rd 0 READER-PART r HELD-SUBJECT? ;
 
-\ Whether item at, rd's pattern, is HELD-READ? of r, or a later driver of its
-\ run before to reads its subject by key: READERS walks the same items.
+\ Whether the item joins its group's first run: a joined item, a walk or
+\ a narrowing.
+: RUN-ITEM? ( ^item -- bool )
+   {: it:^ :}
+   it ITEM-KIND @ {: k:kind :}
+   it JOINED-ITEM? k KIND-PATH KIND-EQ or k KIND-NARROWING KIND-EQ or ;
+
+\ The index of the first item of item k's run.
+: RUN-FIRST ( ^VEC:vector<item> n -- n )
+   {: items:^ k:n :}
+   k begin
+      dup 0 > if items over 1- VEC:AT RUN-ITEM? else false then
+   while 1- repeat ;
+
+\ Whether the `carries` names ca's predicate and graph.
+: SAME-CARRY? ( nullable<carry> ^carry -- bool )
+   {: cb ca:^ :}
+   cb MATCH nullable
+      none OF false ENDOF
+      some OF {: c:^ :}
+         c CARRY-P @ ca CARRY-P @ STR:=
+         c CARRY-GRAPH @ ca CARRY-GRAPH @ STR:= and
+      ENDOF
+   ;MATCH ;
+
+\ Whether a type match moved into item x the `carries` key of a slot that
+\ holds the node and names ca's predicate and graph.
+: CARRIED-TYPE? ( ^plan ^item n ^carry -- bool )
+   {: plan x:^ node:n ca:^ :}
+   plan PLAN-TYPE-MATCHES @ MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: list:^ :}
+   plan x LIVE-RECS MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH 0 VEC:AT @ {: r:n :}
+   list VEC:COUNT 0 ?do
+      list i VEC:AT {: e:^ :}
+      e TYPE-MATCH-TRIPLE @ x ITEM-NODE @ = if
+         e TYPE-MATCH-PART @ {: k:n :}
+         plan TREE x k ITEM-PART node SAME-NODE?
+         plan r k RECORD-SLOT SLOT-CARRIES @ ca SAME-CARRY? and
+         if true unloop exit then
+      then
+   loop false ;
+
+\ Whether a triple of rd's run matches a type of rd's subject by a `carries`
+\ key naming the predicate and graph of the `carries` of rd's subject slot.
+: TYPED-SCOPE? ( ^plan ^VEC:vector<item> n ^reader -- bool )
+   {: plan items:^ at:n rd:^ :}
+   plan rd READER-RECS @ 0 VEC:AT @ 0 RECORD-SLOT SLOT-CARRIES @
+   MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: ca:^ :}
+   rd 0 READER-PART {: node:n :}
+   items VEC:COUNT items at RUN-FIRST ?do
+      items i VEC:AT {: x:^ :}
+      x RUN-ITEM? 0= if false unloop exit then
+      x JOINED-TRIPLE? if
+         plan x node ca CARRIED-TYPE? if true unloop exit then
+      then
+   loop false ;
+
+\ Whether item at, rd's pattern, is HELD-READ? of r or TYPED-SCOPE?, or a later
+\ driver of its run before to reads its subject by key: READERS walks them.
 : SCOPED-SUBJECT? ( ^plan ^VEC:vector<item> n n ^reader ^relation -- bool )
    {: plan items:^ at:n to:n rd:^ r:^ :}
    plan rd r HELD-READ? if true exit then
    plan rd SCOPED-COLUMN? 0= if false exit then
+   plan items at rd TYPED-SCOPE? if true exit then
    rd 0 READER-PART {: node:n :}
    to at 1+ ?do
       plan items i VEC:AT node KEYED-SUBJECT? if true unloop exit then
