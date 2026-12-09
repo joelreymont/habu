@@ -8370,6 +8370,16 @@ variable XO-USED   variable XO-MK   variable XO-EXTRA   \ a match's marks, known
    node cut = IF node ROW-NO-PROOF EXIT THEN
    node  node P>REST cut RECURSE  P-COPY ;
 
+\ ROW-CUT-PROOF but the cells KEEP names, bit j counted down from CUT, keep theirs.
+: ROW-CUT-KEEP ( n n n -- n ) {: row:n cut:n keep:n :}
+   keep 0= IF row cut ROW-CUT-PROOF EXIT THEN
+   row R-RES {: node:n :}
+   node TAG S-PUSH <> IF node EXIT THEN
+   node cut <> IF node  node P>REST cut keep RECURSE  P-COPY EXIT THEN
+   node P>REST  dup R-RES  keep 1 rshift RECURSE  node swap P-COPY {: copy:n :}
+   keep 1 and 0= IF 0 copy P-PROOF! THEN
+   copy ;
+
 \ Seeds what the token just walked grew the window by. A grown cell the live
 \ row still runs through was reached by a row variable, so a quotation the
 \ token ran may have changed it: the live row's copy names no input.
@@ -16215,6 +16225,52 @@ variable CALL-DEAD
    s TAG S-ROW <> IF RES-FALSE EXIT THEN
    s din pd DEAD-ARGS 0 > ;
 
+\ The cells of row X from its K-th, bit k from the top, whose types name row S;
+\ -1 when such a cell is not a quotation or lies past bit 62.
+: RUN-INPUTS ( n n n -- n ) {: s:n x:n k:n :}
+   x R-UNSTALE {: node:n :}
+   node TAG S-PUSH <> IF 0 EXIT THEN
+   s node P>REST k 1 + RECURSE {: m:n :}
+   m 0 <  s node P>TYPE RES-FALSE OCC-WALK 0= or IF m EXIT THEN
+   node P>TYPE T-RES TAG T-QUOT <>  k 62 > or IF -1 EXIT THEN
+   m 1 k lshift or ;
+
+: ROW-NARROW? ( n n -- bool ) {: x:n cnt:n :}   x cnt 0 0 0 CWIN-SPREAD drop cnt = ;
+
+\ The nodes of row X above node CUT, each one cell; -1 when CUT is not below
+\ them or one spans more cells.
+: CELLS-ABOVE ( n n -- n ) {: x:n cut:n :}
+   0 x R-RES
+   BEGIN dup cut <> WHILE
+      dup TAG S-PUSH <> IF 2drop -1 EXIT THEN
+      dup P>TYPE CELL-TERMS 1 <> IF 2drop -1 EXIT THEN
+      P>REST R-RES  swap 1 + swap
+   REPEAT drop ;
+
+\ The cells from node CUT down, bit j from CUT, that input K of a call from row
+\ PD over declared row DIN leaves in place: its CP-QUOT own term keeps term a+j.
+: INPUT-KEPT ( n n n n -- n ) {: pd:n din:n k:n cut:n :}
+   din k 1 + ROW-NARROW?  pd ROW-TERMS k > and 0= IF 0 EXIT THEN
+   pd k ROW-SKIP R-RES P>PROOF {: pf:n :}
+   pf CP-QUOT? 0= IF 0 EXIT THEN
+   pf CP-TYPE {: own:n :}
+   din k ROW-SKIP R-RES P>TYPE T-RES {: q:n :}
+   q TAG T-QUOT <> IF 0 EXIT THEN
+   q Q>DIN cut CELLS-ABOVE {: a:n :}
+   q Q>DOUT cut CELLS-ABOVE {: b:n :}
+   own Q>DIN dup ROW-TERMS XMASK-BITS min ROW-NARROW?
+   own Q>DOUT dup ROW-TERMS XMASK-BITS min ROW-NARROW? and {: narrow:bool :}
+   a 0 <  a XMASK-BITS >= or  b 0 < or  narrow 0= or IF 0 EXIT THEN
+   own Q>KEPT a rshift ;
+
+\ The cells from node CUT down that every quotation input INS names keeps.
+: CUT-KEPT ( n n n n -- n ) {: pd:n din:n ins:n cut:n :}
+   ins 0 <= IF 0 EXIT THEN
+   XMASK-ALL
+   63 0 ?do
+      ins i rshift 1 and 0 <> IF  pd din i cut INPUT-KEPT and  THEN
+   loop ;
+
 : EFF-APPLY ( ^u8 -- ) {: h:^ :}
    0 CALL-HIT !
    DCUR @ {: pd:n :}  RCUR @ {: pr:n :}
@@ -16230,7 +16286,7 @@ variable CALL-DEAD
    mark din dout rin rout E-AK-LIST
    h pd din dout DEAD-CALL? {: noret:bool :}
    dout ROW-TAIL {: tail:n :}
-   tail TAG S-ROW =  IF tail din 0 CELL-OCC? ELSE RES-FALSE THEN {: runs:bool :}
+   tail TAG S-ROW =  IF tail din 0 RUN-INPUTS ELSE 0 THEN {: ins:n :}
    -1 SCOPE-INTRO-ON !
    STEP-R @ {: outer-r:n :}
    h E-HASR@ STEP-R !
@@ -16244,10 +16300,13 @@ variable CALL-DEAD
    E-AK-CLAIM
    pd pr DCUR @ RCUR @ TWO-ROW-LOSS {: od:n orow:n :}
    od DCUR !  orow RCUR !
-   \ A callee runs its quotation over the row its output names, so a matching
-   \ row variable does not show the same values: the shared cells lose their facts.
+   \ A callee runs its quotation over the row its output names, so a matching row
+   \ variable does not show the same values: a shared cell keeps its fact only
+   \ where each such quotation's own term leaves it in place.
    pd DCUR @ ROW-COMMON R-RES {: cut:n :}
-   runs  cut TAG S-PUSH =  and IF DCUR @ cut ROW-CUT-PROOF DCUR ! THEN
+   ins 0 <>  cut TAG S-PUSH =  and IF
+      DCUR @ cut  pd din ins cut CUT-KEPT  ROW-CUT-KEEP DCUR !
+   THEN
    scope-start bind-region din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS
    noret Q-FLAG>N CALL-DEAD ! ;

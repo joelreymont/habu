@@ -708,6 +708,11 @@ TYPED-VARIABLE CS-XT [ ^u8 -- ^u8 ]
    \ a stack word keeps the literal, and the edge with it
    s" T18 ( -- n ) [: ;] dup drop {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
       CHECK-QUIET-CANDIDATE! -1 T=
+   \ a literal that leaves the row in place gives each cell under it its fact back
+   s" T19 ( -- n ) 7 0 [: ;] CS-APPLY /" CS-CODE<
+      s\" \"code\":\"E-DIV-ZERO\"" CS-CODE?  s\" \"token\":\"/\"" CS-CODE?  CS-CODE-END
+   s" T20 ( -- n ) [: 5 throw ;] [: ;] CS-APPLY execute 0" CS-CODE<
+      s\" \"code\":\"E-DEAD-CODE\"" CS-CODE?  CS-CODE-END
    \ the cell read and the parameter are terms of the declared xt type, which
    \ may throw, so the cell each catch keeps is stale
    s" T9 ( ^u8 -- n ) ['] WREPL CS-XT ! CS-XT @ catch {: v code:n :} v c@"
