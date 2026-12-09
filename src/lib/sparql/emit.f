@@ -1,7 +1,7 @@
 \ emit.f - a parsed query compiled to one PostgreSQL statement on the native
 \ columns the store describes. Its parameters are the query's constants and
-\ names and the strings of the store's `rows` calls; no query text enters the
-\ statement.
+\ names and the strings of the store's `rows` calls; no query text but an
+\ operator's or built-in function's name enters the statement.
 \
 \ SELECT's expressions bind as BIND's do, over the solutions, each a maybe
 \ binding but an always bound aggregate's. DISTINCT groups the projected
@@ -643,10 +643,10 @@ private
    count r WRITE-REL
    sql VEC:COUNT {: at:n :}
    sql  at count SINK-COUNT @ +  VEC:RESERVE
-   al sql NULLABLE:SOME NEW-SINK r WRITE-REL
+   al sql NULLABLE:SOME NEW-SINK {: out:^ :}  out r WRITE-REL
    al plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
    sql VEC:BYTES at STR-SKIP map MARK-PARAMETERS
-   sql at map NUMBER-READ
+   out r sql at map NUMBER-READ
    map VEC:COUNT 0 ?do
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
    loop ;

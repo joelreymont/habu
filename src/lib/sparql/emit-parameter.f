@@ -1,11 +1,14 @@
 \ The statement's writer, its parameters and its literals.
 \
 \ The text PostgreSQL reads decides the parameters: while compiling, a
-\ parameter's number is provisional; EMIT keeps those the written statement
-\ reads, numbered in ascending provisional order, so each keeps or lowers
-\ its number and a rewrite is never longer. One pass over the written
-\ statement marks the parameters it reads; where one is unread, a second
-\ rewrites each reference in place.
+\ parameter's number is provisional; the compile keeps those the written
+\ statement reads, numbered in ascending provisional order, so each keeps
+\ or lowers its number and a rewrite is never longer. A reference is
+\ written as the byte $FF, which UTF-8 never holds, and its number: every
+\ other byte is ASCII the compiler writes or a host text read as UTF-8.
+\ One pass over the written statement marks the parameters it reads and
+\ writes `$` over each $FF; where one is unread, the statement is written
+\ again and a second pass rewrites each reference in place.
 \
 \ The description's texts, a slot's `term`, a source's `graph` and a key
 \ set's keys, are string literals: the host wrote them, store.f checked
@@ -204,11 +207,24 @@ private
    args plan PLAN-ARGUMENTS !  texted plan PLAN-TEXTED !
    table strings INTERNS-NEWEST !  arena strings INTERNS-ARENA ! ;
 
-\ Marks in map each `$k` the text reads at place k-1, k at most its count.
+$FF constant PARAMETER-BYTE
+
+\ The offset, from the offset on, of the text's next PARAMETER-BYTE; else
+\ its length.
+: NEXT-PARAMETER ( str n -- n )
+   {: t:str at:n :}
+   t at STR-SKIP PARAMETER-BYTE STR:INDEX-OF MATCH option
+      none OF t STR:LEN ENDOF
+      some OF IDX>N at + ENDOF
+   ;MATCH ;
+
+\ Marks in map each reference k the text holds at place k-1, k at most its
+\ count, and writes `$` over its PARAMETER-BYTE.
 : MARK-PARAMETERS ( str ^VEC:vector<u16> -- )
    {: text:str map:^ :}
-   0 begin text swap NEXT-REFERENCE dup text STR:LEN < while
-      text swap REFERENCE {: k:n e:n :}
+   0 begin text swap NEXT-PARAMETER dup text STR:LEN < while
+      {: at:n :}  [char] $ text STR:DATA at + c!
+      text at REFERENCE {: k:n e:n :}
       1 map k 1- VEC:AT !  e
    repeat drop ;
 
@@ -234,13 +250,13 @@ private
    digits STR:DATA t STR:DATA at 1+ + digits STR:LEN BYTE-COPY
    at 1+ digits STR:LEN + ;
 
-\ Rewrites in place each reference $k of the text to map's place k-1,
-\ closing the gaps; answers the text's new length.
+\ Rewrites in place each reference k of the text to `$` and map's place
+\ k-1, closing the gaps; answers the text's new length.
 : RENUMBER ( str ^VEC:vector<u16> -- n )
    {: t:str map:^ :}
    0 0 begin over t STR:LEN < while
       {: r:n w:n :}
-      t r NEXT-REFERENCE {: p:n :}
+      t r NEXT-PARAMETER {: p:n :}
       t r w p r - SHIFT {: at:n :}
       p t STR:LEN < if
          t p REFERENCE {: k:n e:n :}
@@ -326,9 +342,9 @@ private
 \ PostgreSQL's pg_type OID of jsonb.
 3802 >U32 constant JSONB-OID
 
-\ Appends parameter k, `$k`.
+\ Appends reference k, PARAMETER-BYTE and k.
 : +PARAMETER ( ^rel n -- )
-   {: v:^ k:n :} v s" $" +SQL v k +INT ;
+   {: v:^ k:n :} PARAMETER-BYTE v +BYTE c! v k +INT ;
 
 \ Appends the term node's parameter, JSONB.
 : +TERM-ARG ( ^plan ^rel n -- )
@@ -399,11 +415,13 @@ private
    v f at f STR:LEN at - STR:SLICE +SQL
    f STR:LEN v SQL-LEN - v +COPIES ;
 
-\ Numbers map's marked parameters, each mark becoming its new number, and
-\ rewrites the statement from sql's offset by map where one is unread.
-: NUMBER-READ ( ^VEC:vector<u8> n ^VEC:vector<u16> -- )
-   {: sql:^ at:n map:^ :}
+\ Numbers map's marked parameters, each mark becoming its new number; where
+\ one is unread, writes the rel again from sql's offset, which the sink
+\ appends to, and rewrites it by map.
+: NUMBER-READ ( ^sink ^rel ^VEC:vector<u8> n ^VEC:vector<u16> -- )
+   {: out:^ r:^ sql:^ at:n map:^ :}
    map NUMBER-MARKED map VEC:COUNT = if exit then
+   sql at VEC:RESIZE  out r WRITE-REL
    sql VEC:BYTES at STR-SKIP map RENUMBER {: len:n :}
    sql at len + VEC:RESIZE ;
 

@@ -728,7 +728,8 @@ create SQL-CLASSES
       {: p:n :} t p BYTE-AT DIGIT? 0= if p exit then p 1+
    repeat ;
 
-\ The number of the `$` and digits at the offset, and the offset past them.
+\ The number of the digits after the offset's byte, and the offset past
+\ them.
 : REFERENCE ( str n -- n n )
    {: t:str at:n :}
    t at 1+ PAST-DIGITS {: e:n :}
@@ -768,10 +769,6 @@ create SQL-CLASSES
       else t p PAST-SQL-TOKEN
       then then
    repeat ;
-
-: NEXT-REFERENCE ( str n -- n )
-   {: t:str at:n :}
-   t at REFERENCE-OR-END t STR:LEN min ;
 
 \ Rejects the SQL text at at, what naming it, for holding the parameter
 \ reference ref.
