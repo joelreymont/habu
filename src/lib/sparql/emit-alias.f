@@ -696,7 +696,10 @@ STRUCTURE extension DERIVE addr
 \ and cuts back after the run's last close.
 : NEW-EXTENSION ( ^plan ^relation -- ^extension )
    {: plan r:^ :}
-   plan PLAN-REGION @ NULL-PTR = if plan WORK-AL else plan AL then
+   plan PLAN-REGION @ MATCH nullable
+      none OF plan WORK-AL ENDOF
+      some OF drop plan AL ENDOF
+   ;MATCH
    [type] extension ALLOC:NEW {: ext:^ :}
    r RELATION-FROM @ EMPTY? if RUN-STATE-IDLE else RUN-STATE-OPEN then
    ext EXTENSION-STATE !

@@ -829,11 +829,11 @@ STRUCTURE plan DERIVE addr
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.
    FIELD row str
-   \ The innermost frame's, EXISTS's or union branch's, NULL-PTR outside all.
-   FIELD region ^region
-   \ The leaves' region, NULL-PTR outside every nested group: the leaves grow
+   \ The innermost frame's, EXISTS's or union branch's, none outside all.
+   FIELD region nullable<region>
+   \ The leaves' region, none outside every nested group: the leaves grow
    \ while regions nested in the frame's are open, so they nest apart.
-   FIELD leaf-region ^region
+   FIELD leaf-region nullable<region>
    \ The branches unions outside any region keep, NULL-PTR until the first.
    FIELD unions ^region
    FIELD ctes ^ctes  \ the statement's
@@ -941,10 +941,12 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    {: plan :}
    plan TREE SYNTAX-ARENA @ ARENA:ALLOCATOR plan PLAN-SPARE NEW-REGION ;
 
-\ A region nested in into, or of its own where into is NULL-PTR.
-: REGION-IN ( ^plan ^region -- ^region )
-   {: plan into:^ :}
-   into NULL-PTR = if plan OWN-REGION else into SUB-REGION then ;
+\ A region nested in into, or of its own where into is none.
+: REGION-IN ( ^plan nullable<region> -- ^region )
+   MATCH nullable
+      none OF OWN-REGION ENDOF
+      some OF nip SUB-REGION ENDOF
+   ;MATCH ;
 
 : NESTED-REGION ( ^plan -- ^region ) dup PLAN-REGION @ REGION-IN ;
 

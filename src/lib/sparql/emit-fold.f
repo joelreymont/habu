@@ -716,6 +716,17 @@ private
       some OF {: where:^ :} plan on where ABSORB ENDOF
    ;MATCH seen ;
 
+\ Writes the ON of r's LEFT JOIN to from, its clause made in al.
+: +ON ( ^plan ^item ^VEC:vector<binding> ^relation ^rel ^ALLOC:allocator -- )
+   {: plan it:^ cols:^ r:^ from:^ al:^ :}
+   plan al CLAUSE-IN {: on:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it cols r on +OPTIONAL-TABLE {: seen:^ :}
+   plan seen it ITEM-FILTERS @ s" " on +FILTERS
+   work mark ARENA:CUT
+   from s"  ON " +TEXT
+   on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then ;
+
 \ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
 \ unless it joins branch by branch. An empty FROM is one empty row.
 : OPTIONAL-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
@@ -734,17 +745,13 @@ private
    r s"  LEFT JOIN " +JOIN
    \ on is read only until the ON is written: outside any region it goes in
    \ one of its own, inside one in AL, as r's bindings grow while on is live.
-   plan PLAN-REGION @ NULL-PTR = if plan OWN-REGION else NULL-PTR then
-   {: rg:^ :}
-   plan rg NULL-PTR = if plan AL else rg REGION-ALLOCATOR then CLAUSE-IN
-   {: on:^ :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it cols r on +OPTIONAL-TABLE {: seen:^ :}
-   plan seen it ITEM-FILTERS @ s" " on +FILTERS
-   work mark ARENA:CUT
-   from s"  ON " +TEXT
-   on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then
-   rg NULL-PTR <> if rg END-REGION then ;
+   plan PLAN-REGION @ MATCH nullable
+      none OF
+         plan OWN-REGION {: rg:^ :}
+         plan it cols r from rg REGION-ALLOCATOR +ON rg END-REGION
+      ENDOF
+      some OF drop plan it cols r from plan AL +ON ENDOF
+   ;MATCH ;
 
 \ Whether record rec reads p at a term and o at a column slot with no `key`,
 \ a `lookup` key or a guard: that column, or the lookup's, is o, NULL for none.
@@ -2665,9 +2672,9 @@ INSTALL-FOLD
 : REACH-BODY ( ^plan n n nullable<VEC:vector<binding>> ^VEC:vector<item>
       ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: plan k:n owner:n above given:^ vs:^ :}
-   plan PLAN-REGION @ {: enclosing:^ :}
+   plan PLAN-REGION @ {: enclosing :}
    plan NESTED-REGION {: rg:^ :}
-   rg plan PLAN-REGION !
+   rg NULLABLE:SOME plan PLAN-REGION !
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    rg REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan k owner above given vs REACH-FOLD {: cols:^ c :}
@@ -2823,9 +2830,9 @@ INSTALL-FOLD
 \ so r and the filters reach b through the work arena. No rel of wr is in a:
 \ each is lasting, in leaves opened before a, or copied out of a's texts by
 \ COPY-CLAUSE.
-: FILTER-COPY ( ^plan ^relation ^VEC:vector<n> ^region ^region
+: FILTER-COPY ( ^plan ^relation ^VEC:vector<n> ^region nullable<region>
       -- ^relation ^region )
-   {: plan r:^ filters:^ a:^ enclosing:^ :}
+   {: plan r:^ filters:^ a:^ enclosing :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL r COPY-FILTERED plan WORK-AL filters [type] n COPY-VEC
    {: wr:^ wfs:^ :}
@@ -2834,7 +2841,7 @@ INSTALL-FOLD
    b REGION-ALLOCATOR plan PLAN-AL !
    plan AL wr COPY-FILTERED plan AL wfs [type] n COPY-VEC {: c:^ fs:^ :}
    work mark ARENA:CUT
-   b plan PLAN-REGION !
+   b NULLABLE:SOME plan PLAN-REGION !
    plan c fs false TESTED c b ;
 
 \ Names each value r merges from the substitution that r's FILTERs read.
@@ -2861,7 +2868,7 @@ INSTALL-FOLD
    {: plan call:n :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer :}
-   plan PLAN-REGION @ {: enclosing:^ :}
+   plan PLAN-REGION @ {: enclosing :}
    plan TREE call NODE-A@ {: group:n :}
    plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}
    plan PLAN-CONJUNCT @ {: c:n :}
@@ -2870,7 +2877,7 @@ INSTALL-FOLD
    else false then or {: joined:bool :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan NESTED-REGION {: a:^ :}
-   a plan PLAN-REGION !
+   a NULLABLE:SOME plan PLAN-REGION !
    plan PLAN-SCOPE @ plan PLAN-OUTER !
    plan PLAN-HOME @ {: was-home:^ :}
    \ The list outlives a, which FILTER-COPY ends before the WITH is written.

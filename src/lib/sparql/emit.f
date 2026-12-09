@@ -625,8 +625,8 @@ private
    al state NEW-HEADS plan PLAN-HEADS !
    NULLABLE:NONE plan PLAN-OUTER ! s" " plan PLAN-ROW !
    FOLDING-OUTSIDE plan PLAN-FOLDING !
-   NULL-PTR plan PLAN-REGION !
-   NULL-PTR plan PLAN-UNIONS ! NULL-PTR plan PLAN-LEAF-REGION !
+   NULLABLE:NONE plan PLAN-REGION !
+   NULL-PTR plan PLAN-UNIONS ! NULLABLE:NONE plan PLAN-LEAF-REGION !
    al 0 [type] aggregate VEC:NEW plan PLAN-AGGREGATES !
    al 0 [type] u8 VEC:NEW plan PLAN-KEY-NAME !
    al 0 [type] u8 VEC:NEW plan PLAN-KNOWN-TEXT !

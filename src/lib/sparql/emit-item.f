@@ -275,14 +275,14 @@ STRUCTURE leaf DERIVE addr
 : GROUP-FRAME ( ^plan n ^VEC:vector<item>
       -- ^rel ^VEC:vector<binding> n bool )
    {: plan group:n given:^ :}
-   plan PLAN-REGION @ {: enclosing:^ :}
-   plan PLAN-LEAF-REGION @ {: outer:^ :}
+   plan PLAN-REGION @ {: enclosing :}
+   plan PLAN-LEAF-REGION @ {: outer :}
    plan NESTED-REGION {: rg:^ :} plan outer REGION-IN {: lr:^ :}
    plan AL {: al:^ :} plan PLAN-LEAVES @ {: leaves:^ :}
    plan PLAN-MERGES @ VEC:COUNT {: merges:n :}
    rg REGION-ALLOCATOR plan PLAN-AL !
    lr REGION-ALLOCATOR NEW-FRAMED plan PLAN-LEAVES !
-   rg plan PLAN-REGION ! lr plan PLAN-LEAF-REGION !
+   rg NULLABLE:SOME plan PLAN-REGION ! lr NULLABLE:SOME plan PLAN-LEAF-REGION !
    plan group given NULLABLE:SOME CLOSED {: r:^ :}
    r RELATION-EMPTY? {: empty:bool :}
    empty if plan NEW-SQL r RELATION-BINDINGS @
@@ -469,15 +469,24 @@ STRUCTURE leaf DERIVE addr
 \ via the work arena before it ends.
 : +REGION-GROUP ( ^plan ^VEC:vector<relation> n nullable<VEC:vector<item>> -- )
    {: plan branches:^ group:n given :}
-   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing:^ :}
-   enclosing NULL-PTR = if plan PLAN-UNIONS @ else enclosing then {: into:^ :}
+   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing :}
+   enclosing MATCH nullable
+      none OF
+         plan PLAN-UNIONS @ dup NULL-PTR = if drop NULLABLE:NONE
+         else NULLABLE:SOME then
+      ENDOF
+      some OF drop enclosing ENDOF
+   ;MATCH {: into :}
    plan into REGION-IN {: own:^ :}
-   own REGION-ALLOCATOR plan PLAN-AL ! own plan PLAN-REGION !
+   own REGION-ALLOCATOR plan PLAN-AL ! own NULLABLE:SOME plan PLAN-REGION !
    plan group given BRANCH {: r:^ :}
    al plan PLAN-AL ! enclosing plan PLAN-REGION !
    r RELATION-EMPTY? if own END-REGION exit then
    r KEEPS-BUILT? if
-      into NULL-PTR = if own plan PLAN-UNIONS ! then
+      into MATCH nullable
+         none OF own plan PLAN-UNIONS ! ENDOF
+         some OF drop ENDOF
+      ;MATCH
       plan branches r +RELATION exit
    then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -1195,26 +1204,30 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n :}
    plan PLAN-OPTIONAL @ {: outer:n :}
    plan TREE node NODE-A@ {: group:n :}
-   plan TREE group UNFRAMED? 0= {: framed:bool :}
-   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing:^ :}
-   framed if plan NESTED-REGION else NULL-PTR then {: rg:^ :}
-   framed if rg REGION-ALLOCATOR plan PLAN-AL ! rg plan PLAN-REGION ! then
+   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing :}
+   plan TREE group UNFRAMED? if NULLABLE:NONE else
+      plan NESTED-REGION dup REGION-ALLOCATOR plan PLAN-AL !
+      NULLABLE:SOME dup plan PLAN-REGION !
+   then {: nested :}
    group plan PLAN-OPTIONAL !
    plan group items NULLABLE:SOME GROUP-SQL {: r:^ filters:^ :}
    outer plan PLAN-OPTIONAL !
    r RELATION-EMPTY? 0= if r AS-IS? else false then {: as-is:bool :}
-   framed 0= if
-      r RELATION-EMPTY? if exit then
-      r RELATION-TRIPLE @ MATCH held-triple
-         none OF ENDOF
-         lone OF drop ENDOF
-         unfolded OF {: x:^ :}
-            plan items node r x filters UNFOLDED-ITEM exit
-         ENDOF
-      ;MATCH
-      plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
-      plan group r filters as-is it OPTIONAL-FIELDS exit
-   then
+   nested MATCH nullable
+      none OF
+         r RELATION-EMPTY? if exit then
+         r RELATION-TRIPLE @ MATCH held-triple
+            none OF ENDOF
+            lone OF drop ENDOF
+            unfolded OF {: x:^ :}
+               plan items node r x filters UNFOLDED-ITEM exit
+            ENDOF
+         ;MATCH
+         plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
+         plan group r filters as-is it OPTIONAL-FIELDS exit
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: rg:^ :}
    r RELATION-EMPTY? if
       al plan PLAN-AL ! enclosing plan PLAN-REGION ! rg END-REGION exit
    then
@@ -1231,13 +1244,16 @@ STRUCTURE leaf DERIVE addr
          plan items node r x filters UNFOLDED-ITEM exit
       ENDOF
    ;MATCH
-   enclosing NULL-PTR = if
-      plan AL [type] item ALLOC:NEW {: w:^ :}
-      plan group r filters as-is w OPTIONAL-FIELDS
-      al plan PLAN-AL ! enclosing plan PLAN-REGION !
-      plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
-      al w it COPY-OPTIONAL rg END-REGION exit
-   then
+   enclosing MATCH nullable
+      none OF
+         plan AL [type] item ALLOC:NEW {: w:^ :}
+         plan group r filters as-is w OPTIONAL-FIELDS
+         al plan PLAN-AL ! enclosing plan PLAN-REGION !
+         plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
+         al w it COPY-OPTIONAL rg END-REGION exit
+      ENDOF
+      some OF drop ENDOF
+   ;MATCH
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL {: wal:^ :}
    wal [type] item ALLOC:NEW {: w:^ :}
