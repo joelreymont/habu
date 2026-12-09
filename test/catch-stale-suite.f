@@ -381,8 +381,7 @@ variable CS-CHILD-ERR-U
    CS-STALE?  CS-CODE-END
    s" R11 ( n n -- n n n ) [: begin CS-TICK @ 0= if -99 throw then swap again ;] catch" CS-CODE< CS-STALE? CS-CODE-END
    s" R12 ( n n -- n n n ) [: [: swap ;] CS-APPLY -99 throw ;] catch" CS-CODE< CS-STALE? CS-CODE-END
-   \ a literal's recursive call may throw: the definition's throws are known
-   \ only once it closes, so the call keeps no input, run in place or by a local
+   \ a literal's recursive call, run in place or from a local
    s" R13 ( n -- ) 0= if E-CS-BOOM throw then 5 [: drop 0 RECURSE CS-TICK ;] catch drop @ drop"
       CS-CODE< CS-STALE? CS-CODE-END
    s" R14 ( n -- ) 0= if E-CS-BOOM throw then [: 0 RECURSE ;] {: q :} 5 [: drop q execute CS-TICK ;] catch drop @ drop"

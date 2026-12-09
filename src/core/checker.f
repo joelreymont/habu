@@ -270,12 +270,12 @@
 \ word leaves in place (Q>KEPT); a called word gives it to each output its
 \ NORET.PASS names (CALL-PASS) and to each cell below a quotation input it runs
 \ that the input's own term leaves in place (CUT-KEPT), and a cast to its
-\ output. Any other call's output has none. A quotation known only by a type
-\ whose row variable is open may replace the cells that variable binds: its run
-\ keeps no fact there but an input's where it runs an input, which each caller
-\ cuts by the quotation it passes, and the facts a literal it runs keeps. A
-\ local's read in the body carries its bound cell's fact, and one inside a
-\ quotation gives it lost.
+\ output. Any other call's output has none. A quotation run through an open row
+\ variable may replace the cells that variable binds: the run keeps there only
+\ the facts the literal or ticked word it runs leaves in place (Q>KEPT), or an
+\ input's where it runs an input, which each caller cuts by the quotation it
+\ passes. A local's read in the body carries its bound cell's fact, and one
+\ inside a quotation gives it lost.
 \
 \ Inputs in a loop: an edge early in a loop's body also meets what a later pass
 \ carries round, which the walk has not reached yet. So a loop's entry puts
@@ -1871,9 +1871,8 @@ variable RECURSED                         \ the definition calls itself
 \ The definition's facts: each call of itself runs all of its code again.
 : INH-FACTS ( -- n ) INHSET @ CTL-INHERITED and  RECURSED @ 0 <> IF FACTS-AGAIN THEN ;
 
-\ A slot holds a window's intact mask tagged XMASK-MARK, a zero mask as 0, or
-\ edges tagged XEDGES-MARK: a literal body's throw edges or a join's meet; any
-\ other field reads as 0.
+\ A slot holds a mask tagged XMASK-MARK, a zero mask as 0, or edges tagged
+\ XEDGES-MARK, computed when read; any other field reads as 0.
 T-QUOT constant XMASK-MARK
 T-SCOPE constant XEDGES-MARK
 : XMASK ( n -- n ) TAG-SHIFT lshift XMASK-MARK or ;
@@ -1911,7 +1910,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
 }SCRATCH
 64 constant XEDGE-INIT
 80 constant XEDGE-REC        \ bytes: kind, five inputs, base terms, the next edge, memo, its stamp
-1 constant XEDGE-ROWS        \ exceptional row, base: XMASK-OF
+1 constant XEDGE-ROWS        \ a row, base: XMASK-OF
 2 constant XEDGE-CALL        \ pre row, post row, keep, base, callee input: CALL-EDGE-MASK
 3 constant XEDGE-RUN-D       \ row, window terms, base, quotation run, its ROW-QUOT: that one's data mask kept
 4 constant XEDGE-RUN-R       \ the same on the return row
@@ -9141,8 +9140,8 @@ XEDGES-MASK-INSTALL
       P>REST R-RES  swap 1 + swap
    REPEAT drop ;
 
-\ The cells of quotation Q's input row above node CUT, by which literal OWN's
-\ masks shift to count from CUT; -1 when they cannot.
+\ The cells of quotation Q's input row above node CUT, by which term OWN's masks
+\ shift to count from CUT; -1 when they cannot.
 : KEPT-SHIFT ( n n n -- n ) {: own:n q:n cut:n :}
    q Q>DIN cut CELLS-ABOVE {: a:n :}
    own Q>DIN dup ROW-TERMS XMASK-BITS min ROW-NARROW?
@@ -22005,9 +22004,8 @@ variable CURSYM
 : THROW-CUR? ( -- bool )
    CTL-FLAGS-CUR CTL-THROW and 0 <> ;
 
-\ The throw edge of kind KIND of a call of input row DIN that keeps the inputs the
-\ data mask DK and the return mask RK name. The return row pairs nothing: a
-\ signature declares no return input (`| U -- U` only).
+\ The throw edge of kind KIND of a call of input row DIN keeping the inputs
+\ masks DK and RK name; the return row pairs nothing (`| U -- U` only).
 : CALL-THROW-KEPT ( n n n n -- ) {: kind:n din:n dk:n rk:n :}
    WIN-STEP
    XE-XPD @ 0 <> IF XE-XPD @ XE-XPOST @ ELSE XE-PD @ DCUR @ THEN {: pre:n post:n :}
