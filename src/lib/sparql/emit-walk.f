@@ -102,9 +102,9 @@ private
    {: plan w:^ s:str :} plan TREE w WALK-NAME @ s JOIN$ ;
 
 \ The variable's native shape in the list, else generic.
-: SHAPE-OF ( ^VEC:vector<binding> n -- n )
-   {: bs:^ var:n :}
-   bs var FIND-VAR {: k:n :}
+: SHAPE-OF ( ^plan ^VEC:vector<binding> n -- n )
+   {: plan bs:^ var:n :}
+   plan bs var FIND-PLACE {: k:n :}
    k 0< if GENERIC exit then
    bs k VEC:AT BINDING-SHAPE @ dup 0< if drop GENERIC then ;
 
@@ -374,7 +374,7 @@ private
    rp RELATION-BINDINGS @ {: bs:^ :}
    plan a VAR {: av:n :} w WALK-B @ {: bv:n :}
    av w WALK-A !
-   bs av SHAPE-OF w WALK-START ! bs bv SHAPE-OF w WALK-END !
+   plan bs av SHAPE-OF w WALK-START ! plan bs bv SHAPE-OF w WALK-END !
    plan w rp ROOTS!
    rp NULLABLE:SOME w WALK-STEPS !
    plan w s" " PAIRS! w WALK-PAIRS @ w WALK-BODY ! ;
@@ -834,7 +834,7 @@ STRUCTURE term-list DERIVE addr
    plan body s" n" cols var +VAR-COLUMN body s"  AS k FROM " +TEXT
    body t +REL body s"  AS n)" +TEXT
    plan name CTE-AS-PLAIN body +STATEMENT-CTE NULLABLE:SOME
-   cols var SHAPE-OF ;
+   plan cols var SHAPE-OF ;
 
 \ The active graph's node CTE and k's form, written by the first walk
 \ that seeds from every node there and read by the later ones.
@@ -961,7 +961,7 @@ STRUCTURE term-list DERIVE addr
 : REST-SEEDS ( ^plan ^VEC:vector<item> n n ^walk ^relation ^rel -- )
    {: plan items:^ at:n to:n w:^ r:^ out:^ :}
    plan w WALK-SEED @ VAR {: var:n :}
-   r RELATION-BINDINGS @ var SHAPE-OF w WALK-KIND !
+   plan r RELATION-BINDINGS @ var SHAPE-OF w WALK-KIND !
    w WALK-R @ {: c:^ :} c CTE-NAME @ {: n:str :}
    w PLUS? plan items var at to NODE? or if
       plan out n r RELATION-BINDINGS @ var +VAR-COLUMN

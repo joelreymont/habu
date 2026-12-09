@@ -1205,22 +1205,26 @@ STRUCTURE chain DERIVE addr
 
 \ The list drops its bindings of the variables the scope binds; the
 \ others keep their order.
-: DROP-MET ( ^VEC:vector<binding> ^VEC:vector<binding> -- )
-   {: scope:^ list:^ :}
+: DROP-MET ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- )
+   {: plan scope:^ list:^ :}
+   list VEC:COUNT 0= if exit then
+   plan scope FINDER {: f :}
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR 0< if
+      f scope o BINDING-VAR @ FIND-BY 0< if
          list over VEC:AT o MOVE-BINDING 1+
       then
    loop list swap VEC:RESIZE ;
 
 \ The list keeps only its bindings of the variables the scope binds, in
 \ their order.
-: KEEP-MET ( ^VEC:vector<binding> ^VEC:vector<binding> -- )
-   {: scope:^ list:^ :}
+: KEEP-MET ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- )
+   {: plan scope:^ list:^ :}
+   list VEC:COUNT 0= if exit then
+   plan scope FINDER {: f :}
    0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
-      scope o BINDING-VAR @ FIND-VAR -1 > if
+      f scope o BINDING-VAR @ FIND-BY -1 > if
          list over VEC:AT o MOVE-BINDING 1+
       then
    loop list swap VEC:RESIZE ;
@@ -1251,7 +1255,7 @@ STRUCTURE chain DERIVE addr
          plan scope o k where NULLABLE:SOME true MEET-AT
       else o MAY-MISS then
    loop
-   scope list DROP-MET scope list SCOPE-FIRST
+   plan scope list DROP-MET scope list SCOPE-FIRST
    list r RELATION-BINDINGS ! ;
 
 \ r's FROM gains a lateral table of the bindings' values, its SELECT closed
@@ -1382,11 +1386,12 @@ STRUCTURE chain DERIVE addr
       plan where strict +READS
    then
    plan PLAN-COLUMN @ {: b:^ :}
+   cols VEC:COUNT 0<> if plan scope FINDER else NULLABLE:NONE then {: f :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       plan b alias c SET-COLUMN
       c BINDING-VAR @ {: var:n :}
-      scope var FIND-VAR {: k:n :}
+      f scope var FIND-BY {: k:n :}
       outer k 0< and if plan b where +OUTER then
       i gated VEC:COUNT < if gated i VEC:AT @ else false then
       met MATCH nullable

@@ -53,6 +53,7 @@ require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/expression.f
 require src/lib/vector.f
+require src/lib/sort.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/region.f
@@ -231,9 +232,9 @@ private
    plan from plan NEW-CLAUSE plan c cols ALIASED RELATION-OF ;
 
 \ Whether the list binds variable n always.
-: BINDS-ALWAYS? ( ^VEC:vector<binding> n -- bool )
-   {: bs:^ var:n :}
-   bs var FIND-VAR {: k:n :}
+: BINDS-ALWAYS? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan bs:^ var:n :}
+   plan bs var FIND-PLACE {: k:n :}
    k 0< if false exit then bs k VEC:AT BINDING-ALWAYS? ;
 
 \ Whether the node is a variable bs binds always.
@@ -241,7 +242,7 @@ private
    {: plan bs:^ node:n :}
    plan node FOUND-VAR {: var:n :}
    var 0< if false exit then
-   bs var BINDS-ALWAYS? ;
+   plan bs var BINDS-ALWAYS? ;
 
 \ Whether the node is a variable r binds always.
 : BOUND? ( ^plan ^relation n -- bool )
@@ -329,15 +330,23 @@ private
    ;] IN-TEXTS-REL {: body:^ :}
    plan name CTE-AS-MATERIALIZED body +STATEMENT-CTE ;
 
-\ r's bindings of the variables of columns cols, in the work arena.
+\ r's bindings of the variables of columns cols, in r's order, in the work
+\ arena. r binds each variable once, so a column's place names its binding.
 : SHARED ( ^plan ^VEC:vector<binding> ^relation -- ^VEC:vector<binding> )
    {: plan cols:^ r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    plan WORK-AL 0 BINDINGS-IN {: list:^ :}
-   bs VEC:COUNT 0 ?do
-      bs i VEC:AT {: b:^ :}
-      cols b BINDING-VAR @ FIND-VAR -1 > if b list COPY-BINDING then
-   loop list ;
+   cols VEC:COUNT 0= if list exit then
+   plan bs FINDER {: f :}
+   plan WORK-AL cols VEC:COUNT [type] n VEC:NEW {: at:^ :}
+   cols VEC:COUNT 0 ?do
+      f bs cols i VEC:AT BINDING-VAR @ FIND-BY at i VEC:AT !
+   loop
+   at 0 VEC:AT at VEC:COUNT [: < ;] SORT:SORT!
+   -1 at VEC:COUNT 0 ?do
+      at i VEC:AT @ {: k:n :}
+      k over > if bs k VEC:AT list COPY-BINDING then drop k
+   loop drop list ;
 
 \ Whether one meet joins branches a and b to the CTE: shared ALIKE? in both,
 \ at least one of its variables not a constant.
@@ -541,7 +550,7 @@ private
    {: added:^ :}
    plan it added DROP-UNREAD
    plan scope added SETTLED {: done :}
-   scope added DROP-MET
+   plan scope added DROP-MET
    plan bs lead cte shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: alias:str :}
@@ -565,8 +574,10 @@ private
 : SHARES-ALWAYS? ( ^plan ^VEC:vector<binding> ^relation -- bool )
    {: plan cols:^ r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
+   cols VEC:COUNT 0= if true exit then
+   plan bs FINDER {: f :}
    cols VEC:COUNT 0 ?do
-      bs cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
+      f bs cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          bs k VEC:AT BINDING-ALWAYS? 0= if false unloop exit then
       then
@@ -708,7 +719,7 @@ private
    plan plan WORK-AL plan WORK-AL NEW-TRANSIENT bs COLUMNS-IN
    {: added:^ :}
    plan it added DROP-UNREAD
-   scope added DROP-MET
+   plan scope added DROP-MET
    plan bs lead cte shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: a:str :}

@@ -403,6 +403,10 @@ private
    if bs p 1- VEC:AT BINDING-VAR @ var = else false then
    if p 1- else -1 then ;
 
+\ FIND-VAR of the variable in bs, through the fold's finder where it has one.
+: FIND-PLACE ( ^plan ^VEC:vector<binding> n -- n )
+   {: plan bs:^ var:n :} plan bs FINDER bs var FIND-BY ;
+
 \ bs's bindings from k on moved: the fold's finder of bs reads them again.
 : LOWERED ( ^plan ^VEC:vector<binding> n -- )
    {: plan bs:^ k:n :}

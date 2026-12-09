@@ -966,7 +966,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan scope cols SHARING {: sharing:n :}
    sharing 0= if exit then
    \ Cuts the item's own column list: nothing reads it after.
-   scope cols KEEP-MET
+   plan scope cols KEEP-MET
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it ITEM-TABLE @ it ITEM-WHERE @ cols DERIVED-TABLE {: t:^ ts:^ :}
@@ -1035,7 +1035,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    ;MATCH {: cols:^ :} r RELATION-BINDINGS @ {: bs:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT BINDING-VAR @ {: var:n :}
-      bs var BINDS-ALWAYS? 0= plan var LIVE? and
+      plan bs var BINDS-ALWAYS? 0= plan var LIVE? and
       if false unloop exit then
    loop true ;
 
@@ -2356,7 +2356,7 @@ INSTALL-FOLD
    filters NULLABLE:SOME plan PLAN-COLLECTED !
    plan items r filters FOLD-ALL
    outer plan PLAN-COLLECTED !
-   vs r RELATION-BINDINGS @ KEEP-MET
+   plan vs r RELATION-BINDINGS @ KEEP-MET
    plan r HOIST-DISTINCT {: c:^ :}
    r RELATION-BINDINGS @ st TEXTS-AL @ st COPY-COLUMNS
    plan POP-LEVEL c NULLABLE:SOME ;
@@ -2431,7 +2431,7 @@ INSTALL-FOLD
       plan a KEEPS-ROWS? 0= if false unloop exit then
       a ITEM-COLUMNS @ MATCH nullable
          none OF false ENDOF
-         some OF o BINDS-ALWAYS? ENDOF
+         some OF plan swap o BINDS-ALWAYS? ENDOF
       ;MATCH 0= if false unloop exit then
    loop true ;
 

@@ -1045,7 +1045,7 @@ STRUCTURE from-run DERIVE addr
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL cols VEC:COUNT BINDINGS-IN {: rest:^ :}
    cols VEC:COUNT 0 ?do cols i VEC:AT rest COPY-BINDING loop
-   meet rest DROP-MET
+   plan meet rest DROP-MET
    \ A VALUES row needs a column, so one of none keeps ok.
    rest VEC:COUNT 0= r FROM-RUN-OK @ or r FROM-RUN-OK !
    r FROM-RUN-OWN @ if plan NEW-CLAUSE else NULL-PTR then {: ors:^ :}
