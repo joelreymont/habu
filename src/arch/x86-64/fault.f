@@ -21,12 +21,13 @@
 \    or outside the image's text and the code region's code, or a fetch from
 \    a call to foreign code, whose return point holds its FOREIGN-MARK: where
 \    NOT-OURS sends it, the dump on Linux, passed on on Windows so a DLL's own
-\    handler gets its own faults. It reads no saved register but [saved rsp]
-\    and the mark, which MARK, bounds. The code pc is the saved rip, or for a
-\    fetch the call that jumped, at the return point less 1 it left at [saved
-\    rsp], read with no bound: a fetch leaves rsp where the jumping code's
-\    stack was, as a call wrote [rsp] and a jmp or ret left rsp in the stack,
-\    and a fault reading it is row 0's;
+\    handler gets its own faults and, when none takes it, the
+\    unhandled-exception filter writes the dump. It reads no saved register
+\    but [saved rsp] and the mark, which MARK, bounds. The code pc is the
+\    saved rip, or for a fetch the call that jumped, at the return point less
+\    1 it left at [saved rsp], read with no bound: a fetch leaves rsp where
+\    the jumping code's stack was, as a call wrote [rsp] and a jmp or ret
+\    left rsp in the stack, and a fault reading it is row 0's;
 \ 3. FAULT-MARK-CELL set in the saved rbp's DATA, a fault while one is
 \    delivered: the dump;
 \ 4. the data stack's low guard page and FLOORREC-CELL set: the thread resumes
@@ -386,17 +387,24 @@ $F constant NIBBLE
 \ The crash handler's printer, which the breakpoint handler calls too.
 variable HEX-AT
 
+\ The crash handler's dump, which an entry that ran CRASH-ENTRY, may jump to.
+variable DUMP-AT
+
+\ A crash entry: FAULT-ENTRY,, then the text base and the code region's.
+: CRASH-ENTRY, ( -- )
+   FAULT-ENTRY,
+   TEXT-REG TEXT-BASE,
+   REGION-REG TEXT-REG REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA ;
+
 \ Bind the handler at the first label, then the printer. The second label is
 \ the restorer's on Linux and the end of the handler's code on Windows, the
 \ third the last instruction of the handlers FAULT-STUBS, lays out.
 : CRASH-HANDLER, ( label label label -- ) {: at:label rest:label last:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
       {: dump:label raise:label hex:label head:label :}
-   hex HEX-AT !
+   hex HEX-AT !  dump DUMP-AT !
    at X64CODE:LBL,
-   FAULT-ENTRY,
-   TEXT-REG TEXT-BASE,
-   REGION-REG TEXT-REG REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA
+   CRASH-ENTRY,
    dump raise at rest last  dump raise NOT-OURS  GUARDS,
    dump X64CODE:LBL,
    head hex rest raise DUMP,

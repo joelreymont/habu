@@ -52,6 +52,10 @@ $1000 constant COMMIT-BYTES
 \ and FAULT-STUBS, binds.
 variable DATA-FAULT
 
+\ The unhandled-exception filter's label, which DATA-REGION, makes and
+\ registers and FAULT-STUBS, binds.
+variable CRASH-FILTER
+
 \ The label of the line an out-of-memory start dies with, which ARGS, makes
 \ and FAULT-STUBS, binds.
 variable ARGS-BAD
@@ -93,7 +97,7 @@ variable COMMIT-BAD
 \ rax = rdi = DATA, reserved at DATA-VA, and its commit-on-touch handler
 \ registered first in line before code touches DATA. Clobbers rcx and r11.
 : DATA-REGION, ( -- )
-   X64CODE:LBL DATA-FAULT !
+   X64CODE:LBL DATA-FAULT !  X64CODE:LBL CRASH-FILTER !
    PAGE-READWRITE PUSH-IMM,  MEM-RESERVE PUSH-IMM,
    FIXED-LAYOUT:DATA-SIZE PUSH-IMM,  FIXED-LAYOUT:DATA-VA PUSH-IMM,
    s" VirtualAlloc" 4 WIN-CALL,
@@ -101,6 +105,8 @@ variable COMMIT-BAD
    RAX RDI ASM-SINK ENC-CMP-RR  C-NE DATA-BAD @ >LABEL JCC,
    RAX DATA-FAULT @ >LABEL MOVABS,  RAX ASM-SINK ENC-PUSH  1 PUSH-IMM,
    s" AddVectoredExceptionHandler" 2 WIN-CALL,
+   RAX CRASH-FILTER @ >LABEL MOVABS,  RAX ASM-SINK ENC-PUSH
+   s" SetUnhandledExceptionFilter" 1 WIN-CALL,
    RAX RDI ASM-SINK ENC-MOV-RR ;
 
 \ rax = the carrier's first byte: the image base plus .data's RVA, the u32 at
@@ -229,6 +235,12 @@ variable COMMIT-BAD
    RAX RAX ASM-SINK ENC-TEST-RR  C-E failed JCC,
    RAX -1 IMM64,  RET,
    crash rest last CRASH-HANDLER,
+   \ The unhandled-exception filter: Windows calls it with rcx =
+   \ EXCEPTION_POINTERS when no handler took the exception, before it ends
+   \ the process.
+   CRASH-FILTER @ >LABEL LBL,
+   CRASH-ENTRY,
+   DUMP-AT @ >LABEL JMP,
    rest LBL,
    failed LBL,
    s" hb: committing data memory failed; the faulting address:"
