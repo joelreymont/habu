@@ -453,7 +453,7 @@ private
 \ no outer aggregate, and its variables are a frame of their own.
 : SELECT-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ query:n :}
-   plan TABLE-MARK {: was:n c:^ :}
+   plan TABLE-MARK {: was:n added:n :}
    plan PLAN-FRAME @ {: outer:n :}
    plan PLAN-SCOPE @ {: scope :}
    plan PLAN-OUT @ {: out:^ :}
@@ -469,7 +469,7 @@ private
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
    plan items query plan table cols SUBSTITUTED cols false CHILD-ITEM
-   plan items was c plan query PLAIN-SELECT? +TABLE-READS ;
+   plan items was added plan query PLAIN-SELECT? +TABLE-READS ;
 
 \ The query's text, which the statement writes after the plan's CTEs.
 : STATEMENT ( ^plan -- ^rel )

@@ -285,7 +285,7 @@ private
    {: plan it:^ b:^ cols:^ r:^ :}
    plan cols r FOLD-ONCE? b BRANCHES-ONCE !
    plan it BRANCHES-READ? if b cols r UNJOINED exit then
-   plan NEWEST-CTE {: c:^ :}
+   plan ADDED-CTES {: added:n :}
    plan b WRITE-KEPT
    plan NEW-SQL {: t:^ :}
    b BRANCHES-SOURCE @ MATCH branch-source
@@ -293,7 +293,7 @@ private
       item OF {: u:^ :} plan t u cols false +UNION-OF ENDOF
    ;MATCH
    \ A CTE the branches made is no index: no gate copies them.
-   plan NEWEST-CTE c = if it ITEM-READS @ else 0 then {: reads:n :}
+   plan ADDED-CTES added = if it ITEM-READS @ else 0 then {: reads:n :}
    plan t b ONCE? cols r reads plan it cols reads INDEXED JOIN-TABLE
    drop ;
 

@@ -614,19 +614,20 @@ STRUCTURE part-test DERIVE addr
    ;MATCH
    work mark ARENA:CUT  was plan PLAN-NODE ! ;
 
-\ The last CTE of the statement's WITH, NULL-PTR for none.
-: NEWEST-CTE ( ^plan -- ^cte )
-   PLAN-CTES @ CTES-LAST @ MATCH nullable none OF NULL-PTR ENDOF some OF ENDOF
-   ;MATCH ;
+\ The CTEs +LIST-CTE appended to the statement's WITH and to the home's, the
+\ same list outside an EXISTS: the sum moves exactly when one is appended.
+: ADDED-CTES ( ^plan -- n )
+   {: plan :} plan PLAN-CTES @ CTES-ADDED @ plan PLAN-HOME @ CTES-ADDED @ + ;
 
-\ The reads so far and the newest CTE, marking where a table's text starts.
-: TABLE-MARK ( ^plan -- n ^cte ) dup PLAN-READS @ swap NEWEST-CTE ;
+\ The reads so far and ADDED-CTES, marking where a table's text starts.
+: TABLE-MARK ( ^plan -- n n ) dup PLAN-READS @ swap ADDED-CTES ;
 
-\ The last item, a derived table begun at TABLE-MARK's reads and c, holds the
-\ reads since; 0 unless plain and no CTE was appended since (heads are inlined).
-: +TABLE-READS ( ^plan ^VEC:vector<item> n ^cte bool -- )
-   {: plan items:^ reads:n c:^ plain:bool :}
-   plain plan NEWEST-CTE c = and if plan PLAN-READS @ reads - else 0 then
+\ The last item, a derived table begun at TABLE-MARK's reads and added
+\ CTEs, holds the reads since; 0 unless plain and +LIST-CTE appended no CTE to
+\ the statement's or an EXISTS's WITH since.
+: +TABLE-READS ( ^plan ^VEC:vector<item> n n bool -- )
+   {: plan items:^ reads:n added:n plain:bool :}
+   plain plan ADDED-CTES added = and if plan PLAN-READS @ reads - else 0 then
    items dup VEC:COUNT 1- VEC:AT ITEM-READS ! ;
 
 \ A joined derived table of the node with its columns, the item's one

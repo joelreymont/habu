@@ -1063,15 +1063,18 @@ STRUCTURE reader DERIVE addr
       plan TREE list NODE-B@
    repeat drop v s" )" +SQL v ;
 
-\ The CTE of the data-set's terms, written at the first ask.
+\ The CTE of the data-set's terms, written at the first ask. LIST-CTE lists
+\ it uncounted: its terms hide no `=` from a derived table's reads.
 : SET-CTE ( ^plan ^data-set -- ^cte )
    {: plan d:^ :}
    d DATA-SET-CTE @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
    plan NEXT-ALIAS {: name:str :}
    plan plan PLAN-STATEMENT @ [: plan d DATA-SET-TERMS @ TERMS-TABLE ;]
       IN-TEXTS-REL {: body:^ :}
-   plan name CTE-AS-MATERIALIZED body +STATEMENT-CTE
-   dup NULLABLE:SOME d DATA-SET-CTE ! ;
+   plan PLAN-STATEMENT @ TEXTS-AL @ name CTE-AS-MATERIALIZED false body
+   NEW-CTE {: c:^ :}
+   plan PLAN-CTES @ c LIST-CTE
+   c NULLABLE:SOME d DATA-SET-CTE ! c ;
 
 \ Appends that the value before it, the column slot's or its digest f's
 \ unless f is empty, is one of the list's: IN it, or = ANY of set d's CTE.

@@ -2185,11 +2185,11 @@ STRUCTURE leaf DERIVE addr
    plan TOP-LEVEL LEVEL-ARMS @ {: arms:bool :}
    exact plan TOP-LEVEL LEVEL-ARMS !
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
-   plan TABLE-MARK {: reads:n c:^ :}
+   plan TABLE-MARK {: reads:n added:n :}
    plan branches node items plan 0 WHOLE-WHERE? +CHAIN
    arms plan TOP-LEVEL LEVEL-ARMS !
    plan items at branches exact UNION-CHILD
-   plan items reads c plan node PLAIN-PATTERN? +TABLE-READS ;
+   plan items reads added plan node PLAIN-PATTERN? +TABLE-READS ;
 
 \ GRAPH g { P } (SPARQL 1.1 section 18.5), each branch keeping its columns'
 \ forms; picks, unless 0, is the VALUES whose graphs alone g can be.
@@ -2200,12 +2200,12 @@ STRUCTURE leaf DERIVE addr
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    state state node NODE-A@ VARIABLE?
    if plan picks WHOLE-WHERE? else false then {: tables:bool :}
-   plan TABLE-MARK {: reads:n c:^ :}
+   plan TABLE-MARK {: reads:n added:n :}
    plan node picks
    [: tables if plan branches group items NULLABLE:SOME +GROUP
       else plan branches group items false +CHAIN then ;] EACH-GRAPH
    plan items node branches exact UNION-CHILD
-   plan items reads c plan node PLAIN-PATTERN? +TABLE-READS ;
+   plan items reads added plan node PLAIN-PATTERN? +TABLE-READS ;
 
 \ A `+`, `*` or `?` triple, a walk the group joins after its joined items.
 : WALK-ITEM ( ^plan ^VEC:vector<item> n -- )
@@ -2323,9 +2323,9 @@ STRUCTURE leaf DERIVE addr
                plan top node items filters RECURSE items VEC:COUNT
                plan POP-LEVEL
             else
-               plan TABLE-MARK {: reads:n c:^ :}
+               plan TABLE-MARK {: reads:n added:n :}
                plan items node plan node items GROUP-FRAME CHILD-ITEM
-               plan items reads c plan node PLAIN-PATTERN? +TABLE-READS
+               plan items reads added plan node PLAIN-PATTERN? +TABLE-READS
             then
          endof
          N-UNION of

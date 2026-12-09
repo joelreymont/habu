@@ -102,6 +102,7 @@ STRUCTURE texts DERIVE addr
 STRUCTURE ctes DERIVE addr
    FIELD first nullable<cte>
    FIELD last nullable<cte>
+   FIELD added n  \ the CTEs +LIST-CTE appended
 ;STRUCTURE
 
 \ The bytes of a chunk, unless one text needs more; framed and scratch
@@ -139,7 +140,8 @@ STRUCTURE ctes DERIVE addr
 : NEW-CTES ( ^ALLOC:allocator -- ^ctes )
    {: al:^ :}
    al [type] ctes ALLOC:NEW {: list:^ :}
-   NULLABLE:NONE list CTES-FIRST ! NULLABLE:NONE list CTES-LAST ! list ;
+   NULLABLE:NONE list CTES-FIRST ! NULLABLE:NONE list CTES-LAST !
+   0 list CTES-ADDED ! list ;
 
 : LIST-CTE ( ^ctes ^cte -- )
    {: list:^ cte:^ :}
@@ -150,11 +152,14 @@ STRUCTURE ctes DERIVE addr
    ;MATCH
    c list CTES-LAST ! ;
 
+\ LIST-CTE, counted in the list's added.
+: +LIST-CTE ( ^ctes ^cte -- ) over 1 swap CTES-ADDED +! LIST-CTE ;
+
 \ Lists a NEW-CTE, not recursive, of the name, how its body is written and
 \ the body last in the list; answers it.
 : +CTE ( ^ALLOC:allocator ^ctes str cte-as ^rel -- ^cte )
    {: al:^ list:^ name:str as:cte-as body:^ :}
-   al name as false body NEW-CTE {: c:^ :} list c LIST-CTE c ;
+   al name as false body NEW-CTE {: c:^ :} list c +LIST-CTE c ;
 
 \ +CTE, the CTE put first in the list: a CTE later entries read goes first.
 : +CTE-FIRST ( ^ALLOC:allocator ^ctes str cte-as ^rel -- ^cte )

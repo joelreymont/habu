@@ -7190,6 +7190,10 @@ private
 : GATE-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:live\"}}, \"o\": {\"col\": \"live\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:of\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:kind\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:value\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
 
+\ GATE-STORE's sources of urn:p and urn:q, urn:q's FROM item a head.
+: GATE-HEAD-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM t.prod)\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}]}" ;
+
 \ A query joining the pattern to ?x and the maybe ?shown and ?other.
 : GATE-QUERY ( str ^ALLOC:allocator -- str )
    {: pattern:str al:^ :}
@@ -7266,17 +7270,20 @@ private
    s" .v6 WHEN false THEN " k VEC:APPEND  a k VEC:APPEND
    s" .v4 END))" k VEC:APPEND  k VEC:BYTES ;
 
-\ What GATE-QUERY of GATE-STORE writes after the grouped table that binds ?x,
+\ What GATE-QUERY on the store writes after the grouped table that binds ?x,
 \ joined as a, the values of ?shown and ?other as K1 and K2.
-: TABLE-GATE-SQL ( str str ^ALLOC:allocator -- str )
-   {: pattern:str a:str al:^ :}
+: STORE-GATE-SQL ( str str str ^ALLOC:allocator -- str )
+   {: store:str pattern:str a:str al:^ :}
    al 0 [type] u8 VEC:NEW {: one:^ :}  al 0 [type] u8 VEC:NEW {: two:^ :}
-   pattern al GATE-QUERY GATE-STORE al PAIR-SQL s" ) AS t3)" TEXT-AFTER
+   pattern al GATE-QUERY store al PAIR-SQL s" ) AS t3)" TEXT-AFTER
    a s" 1" al GATE-KEY s" K1" one PAIR-REPLACE  one VEC:BYTES
    a s" 2" al GATE-KEY s" K2" two PAIR-REPLACE  two VEC:BYTES {: text:str :}
    s"  OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" {: end:str :}
    text end STR:ENDS-WITH? TTRUE
    text 0 text STR:LEN end STR:LEN - STR:SLICE ;
+
+: TABLE-GATE-SQL ( str str ^ALLOC:allocator -- str )
+   {: pattern:str a:str al:^ :} GATE-STORE pattern a al STORE-GATE-SQL ;
 
 \ GATE-QUERY of the pattern joins its table after the grouped one by a plain
 \ CROSS JOIN, with no lateral.
@@ -7307,6 +7314,11 @@ private
    s" so does a grouped sub-SELECT's key" T-LABEL
    s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }" s" t7" al TABLE-GATE-SQL
    s"  AS t7 CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.v7 AS v10, (t6.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t6) AS t8 WHERE K1 = t8.v10 UNION ALL SELECT * FROM (WITH t9 AS MATERIALIZED (SELECT t6.v7 AS v10, (t6.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t.prod AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t6) SELECT * FROM t9) AS t8 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t8.v10)) AS t8) AS t10"
+   T$=
+   s" and one whose fold makes the statement's first head request" T-LABEL
+   GATE-HEAD-STORE
+   s" { SELECT ?shown (COUNT(?z) AS ?c) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }" s" t8" al STORE-GATE-SQL
+   s"  AS t8 CROSS JOIN LATERAL (SELECT * FROM (SELECT t7.v7 AS v10, (t7.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t6 AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t7) AS t9 WHERE K1 = t9.v10 UNION ALL SELECT * FROM (WITH t10 AS MATERIALIZED (SELECT t7.v7 AS v10, (t7.a0) AS v11 FROM (SELECT t5.id AS v7, sparql.number(count(t5.z),'integer') AS a0 FROM t6 AS t5 WHERE t5.id IS NOT NULL AND t5.z IS NOT NULL GROUP BY t5.id) AS t7) SELECT * FROM t10) AS t9 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t9.v10)) AS t9) AS t11"
    T$=
    s" and a DISTINCT sub-SELECT's column" T-LABEL
    s" { SELECT DISTINCT ?shown ?z WHERE { ?shown <urn:q> ?z } }" s" t7" al TABLE-GATE-SQL

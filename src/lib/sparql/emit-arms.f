@@ -687,7 +687,7 @@ private
    all CTE-BODY @ t +REL met CTE-BODY @ pass +REL
    plan ROW-FREE? {: free:bool :}
    free if plan PLAN-CTES @ else plan SQL-AL NEW-CTES then {: cs:^ :}
-   cs all LIST-CTE cs met LIST-CTE
+   cs all +LIST-CTE cs met +LIST-CTE
    plan NEW-SQL {: u:^ :} free 0= if u cs CTES-FIRST @ +WITH then
    plan u outs ucols false +UNION-ALL
    plan NEW-SQL {: out:^ :}
