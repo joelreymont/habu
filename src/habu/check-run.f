@@ -294,7 +294,8 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    t REJECTION:AT  s" not run; nothing after it is checked" SAY
    sym why BECAUSE
    REJECTION:HELP
-   s" put the code after " SAY  t TICKS
+   \ after where the step ended: a run that read source moved past t
+   s" put the code after " SAY  SRCLOC:TOKEN$ >str TICKS
    s"  in a file of its own and check that, or load the program to run it" SAY
    rc REJECTION:END ;
 

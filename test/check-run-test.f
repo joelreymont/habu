@@ -241,6 +241,7 @@ create SPOT-BUF PATH-CAP allot
    s" decl-const.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\nSTRUCTURE sq DERIVE addr BUFFER raw K ;STRUCTURE\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" decl-const.f:4:1" 1 CHECKS
    s" `STRUCTURE` was rejected" PROG$ GE-EXPECT-ERR-HAS
+   s" put the code after `;STRUCTURE`" PROG$ GE-EXPECT-ERR-HAS
    s" decl-zero.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN drop\nSTRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\n" PROGRAM
    s" E-CHECK-STOPPED" s" decl-zero.f:4:1" 1 CHECKS
    s" `STRUCTURE` was rejected" PROG$ GE-EXPECT-ERR-HAS
