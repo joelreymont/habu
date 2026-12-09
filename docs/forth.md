@@ -1167,12 +1167,14 @@ named words, with one word that runs them in order.
   definition was rejected; at a throw, `die` or fault before any word was
   skipped, with the load's record and status; with `E-CHECK-STOPPED`, status 1,
   at the first skipped word when no definition was rejected before it and it
-  reads text or more than blanks, comments and `;package` is left after it; or
+  reads text, or more than blanks, comments and `;package`, or an exit action
+  the program added is left after it; or
   with `E-CHECK-STOPPED` at a skipped word only whose run tells what follows
   (it may define a name, load source, move the source root, read text or not
   return) or at the end of the process after a skip, status 70 when a
   definition was rejected before it, else 1; nothing after the stop is
-  checked.
+  checked. A program that writes memory it does not own is outside what the
+  check claims.
 - **Data never spans a load.** The loader aligns `here` to a cell when a loaded
   file starts and when it ends, so a file's data bytes depend only on its own
   source and its stored object installs whatever earlier files allotted. A live

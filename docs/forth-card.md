@@ -781,7 +781,8 @@ forth.md: **Errors**, **Integer arithmetic**.
   what acts outside the process: status 0, or 70 for a rejected definition;
   the load's ending for a throw or `die` before a word was skipped;
   `E-CHECK-STOPPED`, status 1, at a skipped word with no rejection before it
-  that reads text or has more than blanks, comments and `;package` after it; or
+  that reads text or has more than blanks, comments and `;package`, or an exit
+  action the program added, after it; or
   `E-CHECK-STOPPED` where only a skipped word's run tells what follows, status
   70 after a rejected definition, else 1.
 

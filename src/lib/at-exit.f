@@ -103,6 +103,11 @@ VECTOR-INIT
    NEWEST @ r ENTRY-OLDER !
    r ENTRY>N NEWEST atomic! ;
 
+\ The list starts at mark when mark is on it.
+: CUT ( n -- ) {: mark:n :}
+   NEWEST @ begin dup 0<>  over mark <>  and while >ENTRY ENTRY-OLDER @ repeat
+   mark = if mark NEWEST atomic! then ;
+
 public
 
 \ Adds an action the process runs once when any thread exits or RUN-NOW runs,
@@ -116,6 +121,14 @@ public
 \ The lock, and POOL: a child forked mid-allocation has the arena half changed,
 \ so its next ADD makes its own.
 : CHILD-RESET ( -- ) 0 POOL ! UNLOCK ;
+
+\ The newest action not yet taken, 0 for none: a mark for DROP-SINCE.
+: MARK ( -- n ) NEWEST @ ;
+
+\ Drops every action added after the one at mark, none of them run; a mark
+\ already taken drops nothing.
+: DROP-SINCE ( n -- )
+   LOCK CUT UNLOCK ;
 
 private
 

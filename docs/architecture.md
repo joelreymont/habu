@@ -295,7 +295,9 @@ the check tool's, is that same load run by `hb --check`, with one setting: a wor
 that acts outside the process does not run. Everything else runs, because
 running words decides which names exist: `ENUM` and the sum-type definers
 generate definitions by `evaluate`, and `STRUCTURE` reads ahead. The check's
-process exits, so what ran leaves nothing behind, and its verdict is the load's.
+process exits, so what ran leaves nothing behind, and its verdict is the load's,
+except for a program that writes memory it does not own, which may change what
+the check relies on.
 - **What acts.** A primitive acts when it changes a file, a process or a signal,
   or calls foreign code. A `FUNCTION:` word acts unless its declaration says
   `READ-ONLY`, which the checker trusts as it does the signature. A check's
@@ -311,9 +313,10 @@ process exits, so what ran leaves nothing behind, and its verdict is the load's.
   check runs it: the program's entry, the profiler and the linker's exit.
 - **A top-level word runs only when it does not act, takes no unknown value and
   was not rejected.** Before any definition was rejected the check stops at a
-  word that does not run, unless it reads no text after it and nothing but
-  blanks, comments and `;package` is left after it: a word that ran after it
-  could read what it did not write.
+  word that does not run, unless it reads no text after it, nothing but
+  blanks, comments and `;package` is left after it and no exit action the
+  program added is left: a word that ran after it could read what it did not
+  write.
   After a rejected definition the load has ended with 70, and the check reads
   on to list later rejections: the checker applies the word's type and its
   outputs are unknown; a tick of a word that acts is unknown too. When a word

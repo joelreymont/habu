@@ -41,8 +41,10 @@
 \   EXACT, LOOSE    a step that may not run, and LOOSE
 \                   its type tells what it does
 \   EXACT           as above, with no definition ENDED           as a step only
-\                   rejected and a step left                     whose run tells
-\                   after its token
+\                   rejected, and its word reads                 whose run tells
+\                   text, or a step or an exit
+\                   action the program added is
+\                   left after its token
 \   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
 \                   only its run tells                           70 if REJECTED,
 \                                                                else 1
@@ -81,15 +83,16 @@
 \
 \ The check reads on past a step that does not run only after a rejected
 \ definition, where the load has ended with 70 and what follows only adds
-\ rejections, or when its word reads no text after it and no step is left after
-\ it, the rest of every input being blanks, comments and `;package`: any word
-\ that runs after it may read what the skipped word did not write, and a word
-\ that reads text may take a comment's first token, so the load reads the rest
-\ as code. A program that writes memory it does not own, the reader's included,
-\ may change what the check relies on, so the check claims nothing for it. No run of a word the program loaded is left
-\ to go on after such a step either: a skip inside one stops the check first,
-\ as the text it reads is not the program's own, or its run loads source, so
-\ its type does not tell what it does, or a loader hook holds it.
+\ rejections, or when its word reads no text after it and nothing is left to
+\ run: the rest of every input is blanks, comments and `;package`, and no exit
+\ action the program added waits. Any word that runs after the step may read
+\ what the skipped word did not write, and a word that reads text may take a
+\ comment's first token, so the load reads the rest as code. No run of a word
+\ the program loaded goes on after such a step: a skip inside one stops the
+\ check first, as the text it reads is not the program's own, or its run loads
+\ source, so its type does not tell what it does, or a loader hook holds it. A
+\ program that writes memory it does not own, the reader's included, may change
+\ what the check relies on, so the check claims nothing for it.
 \
 \ A step may run when its word does not act, was not rejected in this load and
 \ takes no unknown cell, and, in LOOSE, when its run reaches no word the program
@@ -119,6 +122,7 @@ require src/lib/os-file.f
 require src/lib/fd.f
 require src/habu/xref.f
 require src/core/include.f
+require src/lib/at-exit.f
 
 package CHECK-RUN
 private
@@ -163,6 +167,8 @@ EXPORT XREF:SEAL-NDICT@
 EXPORT SOURCE-ROOT:INTERPRET-XT
 EXPORT SOURCE-INPUT:CANON-XT
 EXPORT SOURCE-INPUT:READ-XT
+EXPORT AT-EXIT:>ENTRY
+EXPORT AT-EXIT:ENTRY-RUN
 
 0 constant OFF
 1 constant EXACT
@@ -297,15 +303,19 @@ CAST: XT>N ( [ R -- S renders nominal roots ] -- n )
 
 -1 constant UNNAMED     \ HOOK-SYM's answer for code no named record enters at
 
-\ The word the program loaded that enters at xt, when its type does not tell
-\ what it does; UNNAMED for a quotation, whose effect no type states; 0 for
-\ none. An alias the program made of an engine word is the engine's.
-: HOOK-SYM ( n -- n ) {: xt:n :}
+\ The word the program loaded that enters at xt; UNNAMED for a quotation, 0
+\ for none. An alias the program made of an engine word is the engine's.
+: LOADED-SYM ( n -- n ) {: xt:n :}
    xt XREF:ENTRY-REC {: ix:n :}
    ix 0 < if UNNAMED exit then
    ix SEAL-NDICT@ < if 0 exit then
-   ix XREF-REC REC-HOME-SYM {: sym:n :}
-   sym 0= if 0 exit then
+   ix XREF-REC REC-HOME-SYM ;
+
+\ As LOADED-SYM, when the word's type does not tell what it does, whose effect
+\ a quotation's type never states; else 0.
+: HOOK-SYM ( n -- n ) {: xt:n :}
+   xt LOADED-SYM {: sym:n :}
+   sym 0=  sym UNNAMED =  or if sym exit then
    sym  sym CTL-FLAGS-SYM  0 UNTOLD-OF STR:LEN 0= if 0 exit then
    sym ;
 
@@ -368,6 +378,9 @@ TYPED-VARIABLE OWN-TEXT bool   \ whether the source being read is the program's 
 true OWN-TEXT !
 variable DROPPED         \ the records GO dropped in the running step's run, a
                          \ nested step's aside
+variable START-MARK      \ AT-EXIT:MARK as START ran
+variable REJECT-MARK     \ AT-EXIT:MARK as the first run after a rejection
+                         \ began, -1 before one
 
 : ALONE? ( n -- bool ) {: w:n :} w OWN =  w OWN-READ =  or ;
 
@@ -429,17 +442,26 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
          ;MATCH ENDOF
    ;MATCH ;
 
-\ Ends the check at the token t, whose word does what the text says and, for
-\ a nonzero hook, may run that word or quotation; the help says to check the code after the
-\ token after. file: the file a token of the root stream starts, named in place
-\ of t and placed when it has bytes; empty for none.
+\ Opens the stop's record: the status it ends with.
+: STOP-OPEN ( -- n )
+   ENDED WHERE @ GO
+   REJECTED 0<> if EXIT-STATUS:REJECTED else EXIT-STATUS:FAILURE then
+   s" E-CHECK-STOPPED" REJECTION:OPEN
+   s" the check ends at " SAY ;
+
+\ Ends the stop's record and the process with status rc.
+: STOP-END ( n -- ) {: rc:n :}
+   \ The program's exit actions would run on memory a skipped word did not write.
+   START-MARK @ AT-EXIT:DROP-SINCE
+   rc REJECTION:END ;
+
+\ Ends the check at t, whose word does what the text says, adding hook's when
+\ nonzero; a nonempty file is named for t and placed at bytes; help names after.
 : STOPPED ( str n n str str str str n -- )
    {: t:str sym:n why:n what:str after:str file:str bytes:str hook:n :}
-   ENDED WHERE @ GO
-   REJECTED 0<> if EXIT-STATUS:REJECTED else EXIT-STATUS:FAILURE then {: rc:n :}
+   STOP-OPEN {: rc:n :}
    file STR:LEN 0<> {: stream:bool :}
-   s" E-CHECK-STOPPED" REJECTION:OPEN
-   s" the check ends at " SAY  stream if file else t then TICKS
+   stream if file else t then TICKS
    s" , which " SAY  what SAY
    hook 0<>  hook UNNAMED <>  and if
       s"  " SAY  hook SAY-WORD  s" , which " SAY  hook HOOK-UNTOLD$ SAY
@@ -456,7 +478,26 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
       s" put the code after " SAY  after TICKS
       s"  in a file of its own and check that, or load the program to run it" SAY
    then
-   rc REJECTION:END ;
+   rc STOP-END ;
+
+CAST: ACTION>N ( [ -- ] -- n )
+
+\ Ends the check at t, the program's last step, whose word sym does not run for
+\ why, as an exit action the program added would run after it.
+: STOPPED-EXIT ( str n n -- ) {: t:str sym:n why:n :}
+   AT-EXIT:MARK >ENTRY ENTRY-RUN @ ACTION>N LOADED-SYM {: act:n :}
+   act 0<>  act UNNAMED <>  and {: named:bool :}
+   STOP-OPEN {: rc:n :}
+   t TICKS  s" , which a check does not run, with " SAY
+   named if s" the exit action " SAY act SAY-WORD else s" an exit action the program added" SAY then
+   s"  left to run after it" SAY
+   t REJECTION:AT  s" not run; nothing after it is checked" SAY
+   sym why BECAUSE
+   REJECTION:HELP
+   named if act SAY-WORD else s" the exit action" SAY then
+   s"  would run as the process exits, after " SAY  t TICKS
+   s" , on memory it did not write; load the program to run it" SAY
+   rc STOP-END ;
 
 \ Stops at the token t when the skipped word's type does not tell what it would
 \ do, or for HOOKS; the help names where the step ended, past t when its run
@@ -520,11 +561,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    EVAL-TOP @ SAVED-OUT? ;
 
 \ Leaves EXACT at the skip of the step whose token is t, which sym causes for
-\ why. Inside a run whose type does not tell what it does, or any run while a
-\ loader hook holds a word HOOKED answers, that run may decide by memory, so the
-\ check stops at that run's step. With no definition rejected it stops at t
-\ unless t's word reads no text (parses is false: a word's declared reads are
-\ not its run's) and no step of the program is left after it.
+\ why; parses: its word may read text after t, whatever count it declares.
 : LOOSEN ( str n n bool -- ) {: t:str sym:n why:n parses:bool :}
    STATE @ EXACT <> if exit then
    sym LOOSE-SYM !  LOOSE WHERE @ GO
@@ -539,7 +576,10 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
       hook STOPPED
    then
    REJECTED 0<> if exit then
-   parses 0=  t READ-OUT?  and if exit then
+   parses 0=  t READ-OUT?  and if
+      AT-EXIT:MARK START-MARK @ = if exit then
+      t sym why STOPPED-EXIT
+   then
    t sym why s" a check does not run" t s" " s" " 0 STOPPED ;
 
 \ ---- a step's run and a source's reading ----------------------------------------
@@ -555,6 +595,7 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    back ALONE? own or if OWN else RUN then {: at:n :}
    back ALONE? 0=  own and if start OWN-AT ! then
    0 DROPPED !
+   REJECT-MARK @ -1 =  REJECTED 0<>  and if AT-EXIT:MARK REJECT-MARK ! then
    STATE @ at GO
    q catch {: rc:n :}
    token RUN-TOKEN !  untold RUN-UNTOLD !  at-untold UNTOLD-TOKEN !
@@ -587,10 +628,13 @@ variable DROPPED         \ the records GO dropped in the running step's run, a
    OS-FILE:NULL-PATH STR:DATA FS:O-WRONLY 0 OS-FILE:OPEN {: n:n :}
    n 0 < if E-FS-OPEN throw then
    n >FD FD:FD-CLOEXEC!  n NULL-ERR !
+   AT-EXIT:MARK START-MARK !  -1 REJECT-MARK !
    MULTI-ERR-BEGIN  -1 TOP-ASKED !  EXACT READ GO ;
 
 \ The program's end, reached or thrown past: whether a definition was rejected.
+\ The load ended at the first rejection, never adding the actions after it.
 : FINISH ( -- bool )
+   REJECT-MARK @ -1 <> if REJECT-MARK @ AT-EXIT:DROP-SINCE then
    ENDED READ GO  REJECTED 0<>  MULTI-ERR-END drop ;
 
 \ As the process exits: before FINISH, only a `die` the program ran reaches it,

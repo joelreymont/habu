@@ -202,11 +202,8 @@ create SPOT-BUF PATH-CAP allot
    s" dot43.f" S\" : V ( -- ) 0 EFFECT:LOCAL@ ; immediate\nTRUSTED: P ( -- ) V ;\n" PROGRAM
    s" E-UNMODELED-IMMEDIATE" s" dot43.f:2:19" 70 AGREES ;
 
-\ Before any rejection the check ends at a word that does not run, unless it
-\ reads no text and nothing but blanks, comments and `;package` is left after
-\ it: a word that runs after it may read what the skipped word did not write.
-\ After a rejected definition the load has ended with 70, and the check reads on
-\ to list later rejections.
+\ Before any rejection a check ends at a word that does not run, unless it is
+\ the program's last step and reads no text.
 : STOPS-FIRST ( -- )
    \ FIX moves the input past the backslash, so the load reads Q.
    s" inp1.f" S\" require src/lib/fs.f\npackage EX\nprivate\ncreate BUF 16 allot\nCAST: >PP ( ^u8 -- ^^u8 )\n: INP ( ^u8 -- ^^u8 ) {: want:^ :} BUF begin -8 + dup >PP @ want - 0= until >PP ;\npublic\n: FIX ( ^u8 -- ) {: t:^ :} s\" %/x\" s\" a\" FS:WRITE-ALL  t 17 + INP {: c:^^u8 :}  t 20 + c ! ;\n;package\nparse-name M STR:DATA EX:FIX\n\\ : Q ( -- n ) 1 2 ;\n: Q2 ( -- ) ;\n" PROGRAM
@@ -233,7 +230,18 @@ create SPOT-BUF PATH-CAP allot
    s" last.f" S\" require src/lib/fs.f\n: MAIN ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nMAIN\n" PROGRAM
    s" " s" " 0 CHECKS
    s" pkg-last.f" S\" require src/lib/fs.f\npackage EX\npublic\n: MAIN ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nMAIN ( acts ) ;package\n\\ the end\n" PROGRAM
-   s" " s" " 0 CHECKS ;
+   s" " s" " 0 CHECKS
+   \ The load's H dies 3 after FIX.
+   s" exit-late.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ if s\" bye\" 3 die then ;\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\n" PROGRAM
+   s" E-CHECK-STOPPED" s" exit-late.f:7:1" 1 CHECKS
+   s" the check ends at `FIX`, which a check does not run, with the exit action `H` left to run after it" PROG$ GE-EXPECT-ERR-HAS
+   s" help: `H` would run as the process exits, after `FIX`, on memory it did not write; load the program to run it" PROG$ GE-EXPECT-ERR-HAS
+   \ The check's H would die 0 after the stop.
+   s" exit-stop.f" S\" require src/lib/fs.f\nrequire src/lib/at-exit.f\nvariable V\n: H ( -- ) V @ 0= if s\" bye\" 0 die then ;\n' H AT-EXIT:ADD\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\n: Q ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" exit-stop.f:7:1" 1 CHECKS
+   \ The load ends at BAD, before H is added.
+   s" exit-after.f" S\" require src/lib/at-exit.f\n: BAD ( -- n ) 1 2 ;\n: H ( -- ) s\" bye\" 0 die ;\n' H AT-EXIT:ADD\n" PROGRAM
+   s" E-MISMATCH" s" exit-after.f:2:18" 70 AGREES ;
 
 \ A word that acts does not run, called, ticked in a word or kept in a word's
 \ quotation, and after a rejected definition the rest of the file is checked.
