@@ -1108,6 +1108,13 @@ STRUCTURE chain DERIVE addr
    plan t THROUGH-CTE {: out:^ :}
    out s"  AS " +SQL out alias +SQL out ;
 
+\ `(SELECT * FROM item WHERE own)`, with no WHERE where own is empty.
+: COPY-BODY ( ^plan ^rel ^clause -- ^rel )
+   {: plan item:^ own:^ :}
+   plan NEW-SQL {: v:^ :}
+   v s" (SELECT * FROM " +SQL v item +REL plan v own +WHERE
+   v s" )" +SQL v ;
+
 \ A rel of the name of a materialized CTE of the statement's WITH whose
 \ body is the derived table t.
 : ONCE-NAMED ( ^plan ^rel str -- ^rel )

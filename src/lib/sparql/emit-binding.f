@@ -22,12 +22,17 @@
 \ is read once per branch, the last through one materialized copy of it, so
 \ rows that leave every k unbound read X's rows once per statement. Where
 \ those reads would take the reads counted so far past MOST, X joins as it
-\ would ungated. Of n, branch i holds
-\ k1..k(i-1) IS NULL, ei and `(kj IS NULL OR ej)` for each later j, and the
-\ last each k IS NULL, so a pair of rows is in one branch. The last repeats
-\ the meetings, true there, since PostgreSQL estimates that a test of no
-\ column of X keeps every row, and a later join would then hash its whole
-\ table for each row on X's left. One that a meeting would
+\ would ungated. An OPTIONAL's copy also holds its FILTERs on what X binds
+\ always that call no EXISTS, so such a row reads back only rows they keep;
+\ a triple's X, read by index, is read in the last branch through a copy of
+\ its own tests and the non-volatile conjuncts of the group's such FILTERs,
+\ only where those add a condition to its tests.
+\ Of n, branch i holds k1..k(i-1) IS NULL, ei and `(kj IS NULL OR ej)` for
+\ each later j, and the last each k IS NULL, so a pair of rows is in one
+\ branch. The last repeats the meetings, true there, since PostgreSQL
+\ estimates that a test of no column of X keeps every row, and a later join
+\ would then hash its whole table for each row on X's left. One that a
+\ meeting would
 \ merge again, or that a group's or an OPTIONAL's FILTERs, a BIND together
 \ with what reads it after the BIND, or the projection with ORDER BY's keys
 \ read more than once, is first a column,
@@ -1392,7 +1397,8 @@ private
 
 \ Appends under the alias the rows of item, a FROM item of that alias, that
 \ strict holds of and that meet the gates, at least one; the last branch
-\ reads last, a FROM item of the same rows under that alias.
+\ reads last, a FROM item under that alias of the item's rows, or of those
+\ of them that pass tests the enclosing query also makes.
 : +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> -- )
    {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ :}
    out s" (" +SQL

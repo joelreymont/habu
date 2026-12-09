@@ -7258,7 +7258,7 @@ private
 
 \ What GATE-QUERY of GATE-STORE writes after the table that binds ?x, the
 \ values of ?shown and ?other as K1 and K2.
-: GATE-SQL ( str ^ALLOC:allocator -- str )
+: GATE-TEXT ( str ^ALLOC:allocator -- str )
    {: pattern:str al:^ :}
    al 0 [type] u8 VEC:NEW {: one:^ :}  al 0 [type] u8 VEC:NEW {: two:^ :}
    pattern al GATE-QUERY GATE-STORE al PAIR-SQL s"  AS t4" TEXT-AFTER
@@ -7267,7 +7267,11 @@ private
    one VEC:BYTES
    s" ((CASE sparql.equal(t4.v5,$2) WHEN true THEN t4.v6 WHEN false THEN t4.v4 END))"
    s" K2" two PAIR-REPLACE
-   two VEC:BYTES {: text:str :}
+   two VEC:BYTES ;
+
+\ GATE-TEXT up to its outer table, t6: the pattern's own text.
+: GATE-SQL ( str ^ALLOC:allocator -- str )
+   GATE-TEXT {: text:str :}
    s" ) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" {: end:str :}
    text end STR:ENDS-WITH? TTRUE
    text 0 text STR:LEN end STR:LEN - STR:SLICE ;
@@ -7305,6 +7309,19 @@ private
    s" a meeting with a variable bound always joins the maybe one's branches" T-LABEL
    s" ?x <urn:q> ?shown" al GATE-SQL
    s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE t4.v4 = t5.id AND K1 = t5.z UNION ALL SELECT * FROM t.prod AS t5 WHERE t4.v4 = t5.id AND K1 IS NULL AND (K1 IS NULL OR K1 = t5.z)) AS t5 WHERE t5.z IS NOT NULL"
+   T$=
+   s" a group FILTER on what it binds always cuts the last branch's copy" T-LABEL
+   s" ?shown <urn:q> ?z FILTER(?z != <urn:a>)" al GATE-TEXT
+   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id UNION ALL SELECT * FROM (WITH t6 AS MATERIALIZED (SELECT * FROM t.prod AS t5 WHERE coalesce(t5.z <> t.id($3),true) AND t5.id IS NOT NULL AND t5.z IS NOT NULL) SELECT * FROM t6) AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.id)) AS t5 WHERE coalesce(t5.z <> t.id($3),true) AND t5.id IS NOT NULL AND t5.z IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" a FILTER its own tests already hold makes no copy" T-LABEL
+   s" ?st <urn:live> <urn:yes> ; <urn:of> ?shown ; <urn:live> ?l FILTER(?l = <urn:yes>)"
+   al GATE-SQL
+   s"  CROSS JOIN LATERAL (SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.live AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t5 WHERE K1 = t5.c2 UNION ALL SELECT * FROM (SELECT u.id AS c1, u.s AS c2, u.live AS c3 FROM t.fact_rows AS u WHERE u.ok) AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.c2)) AS t5 WHERE t5.c3 = t.id($3) AND t5.c1 IS NOT NULL AND t5.c2 IS NOT NULL"
+   T$=
+   s" nor does a FILTER that calls EXISTS" T-LABEL
+   s" ?shown <urn:q> ?z FILTER EXISTS { ?z <urn:q> ?shown }" al GATE-TEXT
+   s"  CROSS JOIN LATERAL (SELECT * FROM t.prod AS t5 WHERE K1 = t5.id UNION ALL SELECT * FROM t.prod AS t5 WHERE K1 IS NULL AND (K1 IS NULL OR K1 = t5.id)) AS t5 WHERE EXISTS (SELECT 1 FROM t.prod AS t6 WHERE t6.id = t5.z AND t6.z = t5.id) AND t5.id IS NOT NULL AND t5.z IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a gated read counts once for each branch: past MOST at the line" T-LABEL
    al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
@@ -7436,6 +7453,10 @@ private
    s" and its FILTER reading an outer variable stays in the ON" T-LABEL
    s" OPTIONAL { ?shown <urn:q> ?z FILTER(?z != ?m) }" al MAYBE-SQL
    s" t.prod AS t1 ON t3.s = t1.id AND t1.z IS NOT NULL LEFT JOIN LATERAL (SELECT * FROM (SELECT t2.id AS v2, t2.z AS v3 FROM t.prod AS t2 WHERE t2.id IS NOT NULL AND t2.z IS NOT NULL) AS t4 WHERE t1.z = t4.v2 UNION ALL SELECT * FROM (WITH t5 AS MATERIALIZED (SELECT t2.id AS v2, t2.z AS v3 FROM t.prod AS t2 WHERE t2.id IS NOT NULL AND t2.z IS NOT NULL) SELECT * FROM t5) AS t4 WHERE t1.z IS NULL AND (t1.z IS NULL OR t1.z = t4.v2)) AS t4 ON (t1.z IS NULL OR t1.z = t4.v2) AND (t4.v3 <> t3.o_ref) WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" and its FILTER on its own variable cuts the copy" T-LABEL
+   s" OPTIONAL { ?shown <urn:q> ?z FILTER(?z != <urn:a>) }" al MAYBE-SQL
+   s" t.prod AS t1 ON t3.s = t1.id AND t1.z IS NOT NULL LEFT JOIN LATERAL (SELECT * FROM (SELECT t2.id AS v2, t2.z AS v3 FROM t.prod AS t2 WHERE t2.id IS NOT NULL AND t2.z IS NOT NULL) AS t4 WHERE t1.z = t4.v2 UNION ALL SELECT * FROM (WITH t5 AS MATERIALIZED (SELECT * FROM (SELECT t2.id AS v2, t2.z AS v3 FROM t.prod AS t2 WHERE t2.id IS NOT NULL AND t2.z IS NOT NULL) AS t4 WHERE coalesce(t4.v3 <> t.id($1),true)) SELECT * FROM t5) AS t4 WHERE t1.z IS NULL AND (t1.z IS NULL OR t1.z = t4.v2)) AS t4 ON (t1.z IS NULL OR t1.z = t4.v2) AND coalesce(t4.v3 <> t.id($1),true) WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" and so does an OPTIONAL nested in it" T-LABEL
    s" OPTIONAL { ?shown <urn:q> ?z OPTIONAL { ?z <urn:p> ?y } }" al MAYBE-SQL

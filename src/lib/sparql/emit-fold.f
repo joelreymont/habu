@@ -533,9 +533,42 @@ private
    it ITEM-BRANCHES @ NULLABLE:SOME? 0= it ITEM-WHERE @ NULLABLE:SOME? and
    if 1 else 0 then plan PLAN-READS @ + reads n * + MOST <= ;
 
+\ Adds to own the conjuncts that call nothing volatile of each FILTER of the
+\ list that calls no EXISTS, which would compile its group again, and reads
+\ only variables bs binds always; answers how many conditions own gained.
+\ The list is left as it is: each FILTER is still written where it is.
+: +OWN-FILTERS ( ^plan ^VEC:vector<binding> nullable<VEC:vector<n>> ^clause
+      -- n )
+   {: plan bs:^ list own:^ :}
+   plan TREE {: state :}
+   own CLAUSE-CONDITIONS @ VEC:COUNT {: was:n :}
+   list MATCH nullable
+      none OF ENDOF
+      some OF {: fs:^ :}
+         fs VEC:COUNT 0 ?do
+            fs i VEC:AT @ {: f:n :} state f NODE-A@ {: e:n :}
+            false state e [: EXISTS-LEAF ;] WALK 0=
+            if plan bs NULL-PTR e ALL-BOUND? else false then
+            if plan bs f false own +FILTER then
+         loop
+      ENDOF
+   ;MATCH own CLAUSE-CONDITIONS @ VEC:COUNT was - ;
+
+\ ROW-LAST: item, or, where +OWN-FILTERS adds a condition to own from the
+\ group's FILTERs on occs, one copy under the alias of item's rows own holds
+\ of, so a row that leaves every gate unbound reads back only those rows.
+: FILTERED-COPY ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
+   {: plan item:^ alias:str rs:^ :}
+   plan GROUP-FILTERS LEN 0= if item exit then
+   plan NEW-CLAUSE {: own:^ :}
+   plan plan rs alias own OWN-SLOTS plan GROUP-FILTERS own +OWN-FILTERS
+   0= if item exit then
+   plan plan item own COPY-BODY alias GATE-COPY ;
+
 \ The FROM item of the OPTIONAL's derived table t under the alias, a lateral
 \ that tests what its columns cols can meet of the scope; the rows that leave
-\ every gate unbound read one materialized copy of t.
+\ every gate unbound read one materialized copy of t, cut by the OPTIONAL's
+\ FILTERs +OWN-FILTERS takes.
 : GATED-SIDE ( ^plan ^item ^rel str ^VEC:vector<binding> ^VEC:vector<binding>
       -- ^rel )
    {: plan it:^ t:^ alias:str cols:^ scope:^ :}
@@ -554,7 +587,9 @@ private
    gates VEC:COUNT 0= if x exit then
    \ +GATED writes the group once more for each gate.
    plan it ITEM-READS @ gates VEC:COUNT * COUNT-READS
-   plan t alias GATE-COPY {: last:^ :}
+   plan NEW-CLAUSE {: own:^ :}
+   plan  plan cols it ITEM-FILTERS @ own +OWN-FILTERS
+   0= if t else plan x own COPY-BODY then  alias GATE-COPY {: last:^ :}
    plan NEW-SQL {: out:^ :}
    out s" LATERAL " +SQL plan out x last alias strict gates +GATED out ;
 
@@ -1992,7 +2027,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    late if false exit then
    plan it joined r OPTIONAL-JOIN true ;
 
-: INSTALL-FOLD ( -- ) ['] FOLD-OPTIONAL is TRAIL-OPTIONAL ;
+: INSTALL-FOLD ( -- )
+   ['] FOLD-OPTIONAL is TRAIL-OPTIONAL ['] FILTERED-COPY is ROW-LAST ;
 
 INSTALL-FOLD
 

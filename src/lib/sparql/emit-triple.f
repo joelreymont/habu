@@ -1709,6 +1709,26 @@ STRUCTURE reader DERIVE addr
       plan r INSIDES was VEC:RESIZE plan alias UNREAD
    then gates ;
 
+\ The occurrences of the row's readers under the alias, from each one's
+\ first part on, in the work arena, with their slot tests, guards, limits
+\ and meetings with the substitution in own.
+: OWN-SLOTS ( ^plan ^VEC:vector<^reader> str ^clause
+      -- ^VEC:vector<binding> )
+   {: plan rs:^ alias:str own:^ :}
+   0 rs VEC:COUNT 0 ?do
+      rs i VEC:AT @ i FIRST-PART OCCURRENCES +
+   loop plan WORK-AL swap BINDINGS-IN {: occs:^ :}
+   rs VEC:COUNT 0 ?do
+      plan rs i VEC:AT @ alias NULL-PTR occs
+      own NULLABLE:SOME i FIRST-PART SCRATCH-SLOTS
+   loop occs ;
+
+\ The FROM item +GATED's last branch reads for the row of the readers rs
+\ under the alias: item, or one copy of item's rows that the readers' own
+\ tests hold of, made only where the group's FILTERs on what they bind add
+\ a condition to those tests.
+defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
+
 \ Joins into r, by +TRIPLE-FROM's rules, the FROM item a row's readers read
 \ through, which tests the meetings GATES finds.
 : +ROW-FROM
@@ -1727,8 +1747,10 @@ STRUCTURE reader DERIVE addr
    from REL-TEXTS @ NEW-REL where r RELATION-BINDINGS @ x INIT-RELATION
    \ A join through j would stand before the item it reads.
    plan rs alias NULL-PTR x held typed false +TRIPLE-FROM
+   x RELATION-FROM @ {: item:^ :}
+   plan item alias rs ROW-LAST {: last:^ :}
    r s"  CROSS JOIN LATERAL " +JOIN
-   plan from x RELATION-FROM @ dup alias strict gates +GATED
+   plan from item last alias strict gates +GATED
    plan where strict +READS ;
 
 \ Item at, rd's pattern over one description source's live records, and its
