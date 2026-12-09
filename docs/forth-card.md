@@ -777,6 +777,11 @@ forth.md: **Errors**, **Integer arithmetic**.
 - Multi-file packages reopen `package NAME` per file; reopening shares scope and
   loads nothing. Run tools as `bin/hb --load src/lib/a.f tool.f -- args`;
   `SCRIPT-ARGV$` starts after `--`; a listed file still requires what it calls.
+  `bin/hb --check` before those arguments loads the program without running
+  what acts outside the process: status 0, or 70 for a rejected definition;
+  the load's ending for a throw or `die` before a word was skipped; or
+  `E-CHECK-STOPPED`, status 1, where only a skipped word's run tells what
+  follows.
 
 forth.md: **Files**, **Packages**.
 

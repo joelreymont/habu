@@ -1,0 +1,253 @@
+\ check-run-test.f - `hb --check FILE`, the load in which a word that acts
+\ outside the process does not run. Each program is a file under the test's
+\ root, checked in a fresh hb because a check's verdict is its process's status
+\ and records; where the check gives the load's verdict, `hb --load` runs it too.
+\ A `%` in a program's text is the root's path. The programs that act write x,
+\ y or z under the root, or start a process that does; none of them may exist
+\ after a check.
+
+require src/lib/string.f
+require src/lib/string-option.f
+require src/lib/fs.f
+require src/lib/fs-mutate.f
+require src/lib/test/assert.f
+require src/lib/test/runner.f
+require test/gate-common.f
+
+package CHECK-RUN-TEST
+
+private
+
+create PROG-BUF PATH-CAP allot
+variable PROG-U
+create SPOT-BUF PATH-CAP allot
+
+: PROG$ ( -- str ) PROG-BUF PROG-U @ >str ;
+
+: SPOT$ ( str -- str ) SPOT-BUF GT-PATH SPOT-BUF swap >str ;
+
+\ Writes text to the file name under the root, each `%` the root's path.
+: WRITE ( str str -- ) {: name:str text:str :}
+   GE-SRC-RESET
+   text STR:LEN 0 ?do
+      text STR:DATA i + c@ {: ch:n :}
+      ch 37 = if GT-ROOT GE-SRC+ else ch GE-SRC-C then
+   loop
+   name SPOT$ GE-SRC-BUF GE-SRC-U @ >str FS:WRITE-ALL ;
+
+: PROGRAM ( str str -- ) {: name:str text:str :}
+   name PROG-BUF GT-PATH PROG-U !
+   name text WRITE ;
+
+: RUN ( str -- ) {: route:str :}
+   GE-HB-RESET  route GE-ARG+  PROG$ GE-ARG+  GE-HB$ GE-RUN-ENV ;
+
+: UNTOUCHED ( -- )
+   s" x" SPOT$ FS:EXISTS?  s" y" SPOT$ FS:EXISTS? or  s" z" SPOT$ FS:EXISTS? or
+   if s" a check acted outside the process" GE-FAIL then ;
+
+: RECORDS ( -- n ) GT-ERR$ s" error[" STR:COUNT-SUB ;
+
+\ The run's status and its first record's code and place; an empty code is no
+\ record at all.
+: GIVES ( str str n -- ) {: code:str place:str rc:n :}
+   rc PROG$ GE-EXPECT-RC
+   code STR:LEN 0= if  RECORDS 0<> if PROG$ GE-FAIL then  exit then
+   SB-RESET  s" error[" SB-APPEND  code SB-APPEND  s" ]:" SB-APPEND
+   GT-ERR$ SB$ STR:STARTS-WITH? 0= if PROG$ GE-FAIL then
+   SB-RESET  s" /" SB-APPEND  place SB-APPEND  GE-SB-LF
+   SB$ PROG$ GE-EXPECT-ERR-HAS ;
+
+: CHECKS ( str str n -- ) {: code:str place:str rc:n :}
+   s" --check" RUN  UNTOUCHED  code place rc GIVES ;
+
+: AGREES ( str str n -- ) {: code:str place:str rc:n :}
+   code place rc CHECKS
+   s" --load" RUN  code place rc GIVES ;
+
+: RECORDS= ( n -- ) RECORDS <> if PROG$ GE-FAIL then ;
+
+\ The programs the check once read with a front end of its own, which
+\ disagreed with the load.
+: STACKS ( -- )
+   s" dot01.f" S\" : U3 ( bool -- ) drop ;\n5 U3\n" PROGRAM
+   s" E-MISMATCH" s" dot01.f:2:3" 70 AGREES
+   s" dot02.f" S\" 1 c@ drop\n" PROGRAM
+   s" E-MISMATCH" s" dot02.f:1:3" 70 AGREES
+   s" dot03.f" S\" 7 0 / drop\n" PROGRAM
+   s" E-DIV-ZERO" s" dot03.f:1:5" 70 AGREES
+   s" dot04.f" S\" s\" ab\" 2drop\n" PROGRAM
+   s" E-LAYOUT-VALUE" s" dot04.f:1:8" 70 AGREES
+   s" dot05.f" S\" s\" ab\" drop drop\n" PROGRAM
+   s" E-INPUT-UNDERFLOW" s" dot05.f:1:13" 70 AGREES
+   s" dot06.f" S\" 1 ' dup execute\n" PROGRAM
+   s" E-EXEC-OPAQUE-XT" s" dot06.f:1:9" 70 AGREES
+   s" dot07.f" S\" 1\n" PROGRAM
+   s" E-EVAL-RESIDUE" s" dot07.f:1:1" 70 AGREES
+   s" dot08.f" S\" drop\n" PROGRAM
+   s" E-INPUT-UNDERFLOW" s" dot08.f:1:1" 70 AGREES
+   s" dot09.f" S\" +\n" PROGRAM
+   s" E-INPUT-UNDERFLOW" s" dot09.f:1:1" 70 AGREES
+   s" dot10.f" S\" 1 2 drop drop drop\n" PROGRAM
+   s" E-INPUT-UNDERFLOW" s" dot10.f:1:15" 70 AGREES
+   s" dot11.f" S\" : UFB ( n n -- n ) + ;\n1 UFB\n" PROGRAM
+   s" E-INPUT-UNDERFLOW" s" dot11.f:2:3" 70 AGREES
+   s" dot12.f" S\" variable v constant y\n" PROGRAM
+   s" E-INPUT-UNDERFLOW" s" dot12.f:1:12" 70 AGREES
+   s" dot13.f" S\" create c ,\n" PROGRAM
+   s" E-INPUT-UNDERFLOW" s" dot13.f:1:10" 70 AGREES
+   s" dot14.f" S\" variable V here V !\n" PROGRAM
+   s" E-RAW-CELL-PTR" s" dot14.f:1:19" 70 AGREES
+   s" dot15.f" S\" require src/lib/arena.f\nTYPED-VARIABLE HK [ -- parses creates renders ] ' ARENA HK !\n" PROGRAM
+   s" E-MISMATCH" s" dot15.f:2:60" 70 AGREES
+   s" dot16.f" S\" variable V  create C 0 ,  V C 0 ptr-field !\n" PROGRAM
+   s" E-RAW-CELL-PTR" s" dot16.f:1:33" 70 AGREES ;
+
+: EVALUATES ( -- )
+   s" dot17.f" S\" package P  s\" : dup ( n -- ) drop ;\" evaluate  : X ( n -- ) dup ;  ;package\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot18.f" S\" package P public  s\" : 0= ( bool -- bool ) drop true ;\" evaluate\nHB-TARGET-LINUX? 0= [if] : A ( -- n ) s\" x\" ; [then]  ;package\n" PROGRAM
+   s" E-MISMATCH" s" dot18.f:2:39" 70 AGREES
+   s" dot19.f" S\" require src/lib/ffi-abi.f\nFUNCTION: GP getpid ( -- i32 ) ;FUNCTION\n" PROGRAM
+   s" E-FFI-LIBRARY" s" dot19.f:2:1" 70 AGREES
+   s" dot20.f" S\" : MK ( -- ) create ;\nMK FOO\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot21.f" S\" package PF  : FUNCTION: ( -- ) ;  FUNCTION:  ;package\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot22.f" S\" : P ( -- ) parse-name drop ;\nparses: P 1\ndefer D ( -- parses )\n: SETD ( [ -- parses ] -- ) is D ;\n' P SETD\nD zork\n" PROGRAM
+   s" " s" " 0 AGREES
+   \ A root statement with known inputs runs, and a defect in the moved root's
+   \ file is placed there.
+   s" sub/m.f" S\" : BAD ( -- n ) 1 2 ;\n" WRITE
+   s" dot23.f" S\" s\" %/sub\" SOURCE-ROOT:ROOT!\nrequire m.f\n" PROGRAM
+   s" E-MISMATCH" s" sub/m.f:1:18" 70 AGREES
+   s" dot30.f" S\" s\" : EV ( -- n ) 4 ;\" evaluate  EV . cr\n3 cells constant HS\nHS BUFFER: HB1\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot31.f" S\" .( hello )\n" PROGRAM
+   s" E-UNDEFINED" s" dot31.f:1:1" 70 AGREES
+   1 RECORDS=
+   s" dot32.f" S\" 5 >MS constant M  : T ( n -- ) drop ;  : X ( -- ) M T ;\n" PROGRAM
+   s" E-MISMATCH" s" dot32.f:1:53" 70 AGREES
+   s" dot33.f" S\" STRUCTURE sx DERIVE addr FIELD a n ;STRUCTURE\nSTRUCTURE sy BUFFER raw SX:BYTES ;STRUCTURE\n" PROGRAM
+   s" " s" " 0 AGREES ;
+
+: EXPORTS ( -- )
+   s" dot25.f" S\" package PI  : MK ( n -- ) create , does> ( -- n ) @ ;  public  EXPORT MK  ;package\n7 PI:MK Z  Z .\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot26.f" S\" package PI  : MK ( n -- ) create , does> ( -- n ) @ ;  public  EXPORT MK  ;package\n: M2 ( n -- ) PI:MK does> ( -- n ) @ 1 + ;\n7 M2 Z  Z .\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot27.f" S\" package PI  : MK ( n -- ) create , does> ( -- n ) @ ;  public  EXPORT MK  ;package\ngenerates: PI:MK ( -- n )\n" PROGRAM
+   s" E-GENERATES-DECL" s" dot27.f:2:12" 70 AGREES
+   s" dot28.f" S\" package PI  : RD ( -- ) parse-name drop ;  parses: RD 1  ;package\npackage PQ  public  EXPORT PI:RD  ;package\nPQ:RD zork\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot29.f" S\" require src/lib/ffi-abi.f\npackage PQ  public  EXPORT LIBRARY  ;package\nPQ:LIBRARY libc.so.6\n" PROGRAM
+   s" " s" " 0 AGREES
+   \ An export ends the file at the taken clause name, as an error outside a
+   \ definition does.
+   s" dot44.f" S\" package PQ public : MK ( n -- ) create , does> ( -- n ) @ ; ;package\npackage PX : MK;does ( -- n ) 1 ; EXPORT PQ:MK : Z ( -- n ) BOGUS ; ;package\n" PROGRAM
+   s" E-DUPLICATE-DEFINITION" s" dot44.f:2:45" 70 AGREES ;
+
+: DEFINERS ( -- )
+   s" dot34.f" S\" TRUSTED: RD: ( n -- ) 0 ?do create 0 c, loop does> ( -- ^u8 ) ;\n2 RD: RDM RDN\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot35.f" S\" TRUSTED: RC: ( n -- ) dup 0 > if create 0 , 1 - recurse exit then drop does> ( -- ^n ) ;\n2 RC: A B\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot36.f" S\" : MK ( -- ) create 0 , ;\nTRUSTED: TK: ( -- ) ['] MK dup execute execute does> ( -- ^n ) ;\nTK: A B\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot37.f" S\" TRUSTED: TP: ( -- ) create 0 , ['] parse-name execute 2drop does> ( -- ^n ) ;\nTP: A {abc}\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot38.f" S\" : TWICE ( [ -- ] -- ) dup execute execute ;\nTRUSTED: TW: ( -- ) [: create 0 , ;] TWICE does> ( -- ^n ) ;\nTW: A B\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot39.f" S\" : MK ( -- ) create 0 , ;\n: TWICE ( [ -- ] -- ) dup execute execute ;\n' MK TWICE A B\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot40.f" S\" TYPED-VARIABLE KV [ -- ]\nTRUSTED: DF ( -- ) create does> ( -- ) drop parse-name drop ;\nDF W1\n: USE ( -- ) [: W1 ;] KV ! ;\n" PROGRAM
+   s" E-MISMATCH" s" dot40.f:4:26" 70 AGREES
+   s" dot41.f" S\" TRUSTED: DT ( -- ) create 0 , does> ( [ -- ] -- ) drop execute ;\nDT T\n: U ( n -- ) {: x:n :} [: parse-name drop x drop ;] T ;\n" PROGRAM
+   s" " s" " 0 AGREES
+   s" dot42.f" S\" TRUSTED: G ( n -- [ -- n ] ) {: v:n :} [: v ;] ;\n" PROGRAM
+   s" E-UNDEFINED" s" dot42.f:1:43" 70 AGREES
+   s" dot43.f" S\" : V ( -- ) 0 EFFECT:LOCAL@ ; immediate\nTRUSTED: P ( -- ) V ;\n" PROGRAM
+   s" E-UNMODELED-IMMEDIATE" s" dot43.f:2:19" 70 AGREES ;
+
+\ A word that acts does not run, called, ticked in a word or kept in a word's
+\ quotation, and the rest of the file is checked.
+: ACTING ( -- )
+   s" write.f" S\" require src/lib/fs.f\ns\" %/x\" s\" a\" FS:WRITE-ALL\n: W2 ( -- ) s\" %/y\" s\" a\" ['] FS:WRITE-ALL execute ;\n: W3 ( -- ) s\" %/z\" s\" a\" [: FS:WRITE-ALL ;] execute ;\nW2 W3\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" write.f:6:18" 70 CHECKS
+   s" spawn.f" S\" require src/lib/process.f\nrequire src/lib/spawn.f\ns\" /usr/bin/touch\" PROCESS:NEW s\" %/x\" PROCESS:ARG PROCESS:SPAWN PROCESS:WAIT drop\n: S2 ( -- ) s\" /usr/bin/touch\" PROCESS:NEW s\" %/y\" PROCESS:ARG ['] PROCESS:SPAWN execute PROCESS:WAIT drop ;\n: S3 ( -- ) s\" /usr/bin/touch\" PROCESS:NEW s\" %/z\" PROCESS:ARG [: PROCESS:SPAWN ;] execute PROCESS:WAIT drop ;\nS2 S3\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" spawn.f:7:18" 70 CHECKS
+   s" function.f" S\" require src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: MKD mkdir ( ^u8 n -- i32 ) ;FUNCTION\nS\\\" %/x\\z\" STR:DATA 448 MKD drop\n: M2 ( -- ) S\\\" %/y\\z\" STR:DATA 448 ['] MKD execute drop ;\n: M3 ( -- ) S\\\" %/z\\z\" STR:DATA 448 [: MKD ;] execute drop ;\nM2 M3\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" function.f:8:18" 70 CHECKS ;
+
+\ Words that do not act run, the definers among them: had one not run, a later
+\ word would be undefined or a `[if]` would take an unknown flag.
+: RUNNING ( -- )
+   s" read.txt" S\" ab\n" WRITE
+   s" runs.f" S\" require src/lib/fs.f\nrequire src/lib/ffi-abi.f\nPROCESS-SYMBOLS\nFUNCTION: GP getpid ( -- i32 ) READ-ONLY ;FUNCTION\ns\" : EV ( -- n ) 4 ;\" evaluate\ncreate RB 8 allot\ncreate C 1 ,\nvariable V\n2 BUFFER: B\nSTRUCTURE pt DERIVE addr FIELD x n ;STRUCTURE\nENUM color red green ;ENUM\nSUMTYPE res VARIANT ok n ;VARIANT ;SUMTYPE\ns\" %/read.txt\" RB 8 FS:READ-ALL 3 = [if]\nGP 0 > [if]\nEV 4 = [if]\n: USE ( -- n ) C @ V @ + B drop PT:BYTES + COLOR:RED drop 5 RES:OK drop ;\n: BAD ( -- n ) 1 2 ;\n[then] [then] [then]\n" PROGRAM
+   s" E-MISMATCH" s" runs.f:17:18" 70 AGREES ;
+
+\ A value a skipped word left is unknown: a word that takes it or names a
+\ constant made of it is skipped too, unless only its run tells what it does.
+: UNKNOWN ( -- )
+   s" constant.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN constant K\n: USE ( -- n ) K 1 + ;\nUSE . cr\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" constant.f:6:18" 70 CHECKS
+   s" memory.f" S\" require src/lib/fs.f\nvariable V\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\n: NA ( -- ^n ) s\" %/y\" s\" a\" FS:WRITE-ALL V ;\nN V !\nNA @ . cr\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" memory.f:7:18" 70 CHECKS
+   s" if.f" S\" require src/lib/fs.f\n: N ( -- bool ) s\" %/x\" s\" a\" FS:WRITE-ALL true ;\nN [if] : A ( -- n ) 1 ; [then]\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" if.f:3:3" 1 CHECKS
+   s" definer.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN BUFFER: BB\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" definer.f:3:3" 1 CHECKS
+   \ The defer stays unset, and running it is a throw after a skip.
+   s" defer.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\ndefer D ( -- )\n: SETD ( [ -- ] -- ) is D ;\n' W SETD  D\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" defer.f:6:18" 70 CHECKS
+   1 RECORDS=
+   s" immediate.f" S\" require src/lib/fs.f\n: IW ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ; immediate\n: X ( -- n ) IW 1 ;\nX . cr\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" immediate.f:5:18" 70 CHECKS ;
+
+\ After a skip a throw is no verdict: a word that throws counts as not run, and
+\ `throw` and `die` stop the check.
+: ENDINGS ( -- )
+   s" throw.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: T ( n -- ) 0<> if 5 throw then ;\nW  1 T\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" throw.f:5:18" 70 CHECKS
+   s" throw-unknown.f" S\" require src/lib/fs.f\n: W ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 0 ;\nW throw\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" throw-unknown.f:3:3" 1 CHECKS
+   s" die.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW s\" bye\" 3 die\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" die.f:3:13" 1 CHECKS
+   s" nested-die.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: D2 ( -- ) s\" bye\" 3 die ;\n: D1 ( -- ) s\" D2\" evaluate-closed ;\nW D1\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-CHECK-STOPPED" s" nested-die.f:5:3" 1 CHECKS ;
+
+\ Nothing a run records after a skip is the check's; what a run recorded before
+\ it went LOOSE is.
+: RUNS-AFTER-SKIP ( -- )
+   s" fault.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nTYPED-VARIABLE V [ -- ]\n' W V !\nV @ execute\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" fault.f:6:18" 70 CHECKS
+   1 RECORDS=
+   s" caught.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW\n: T ( -- n ) [: s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;] catch ;\nT drop\n" PROGRAM
+   s" " s" " 0 CHECKS
+   s" ends.f" S\" require src/lib/fs.f\nrequire src/core/rejection.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\nW\n: E ( -- ) s\" E-X\" REJECTION:OPEN  s\" x\" REJECTION:EMIT-STR  3 REJECTION:END ;\nE\n" PROGRAM
+   s" E-CHECK-STOPPED" s" ends.f:6:1" 1 CHECKS
+   1 RECORDS=
+   s" loosens.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/w\" s\" a\" FS:WRITE-ALL ;\n: T ( n -- ) 0<> if 5 throw then ;\ns\" : R ( -- n ) 1 2 ; W 1 T\" evaluate\n" PROGRAM
+   s" E-MISMATCH" s" loosens.f:4:30" 70 AGREES
+   s" inner.f" S\" : INNER ( -- ) ;\n: OUTER ( -- ) s\" INNER\" evaluate-closed  s\" : Q ( -- n ) 1 2 ;\" evaluate-closed ;\nOUTER\n" PROGRAM
+   s" E-MISMATCH" s" inner.f:3:1" 70 AGREES
+   \ IN goes LOOSE inside the outer evaluate: R1 is the check's, R2 is not, and
+   \ BAD's, outside any run, is.
+   s" inner-loose.f" S\" require src/lib/fs.f\n: W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ;\n: IN ( -- ) s\" W\" evaluate-closed ;\ns\" : R1 ( -- n ) 1 2 ; IN : R2 ( -- n ) 1 2 ;\" evaluate\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" E-MISMATCH" s" inner-loose.f:4:48" 70 CHECKS
+   2 RECORDS=
+   s" /inner-loose.f:5:18" PROG$ GE-EXPECT-ERR-HAS ;
+
+public
+
+: MAIN ( -- )
+   T-RESET
+   s" habu-check-run" GT-START
+   s" sub" SPOT$ FS:MAKE-DIR
+   STACKS EVALUATES EXPORTS DEFINERS ACTING RUNNING UNKNOWN ENDINGS RUNS-AFTER-SKIP
+   GT-CLEANUP
+   T-REPORT ;
+
+MAIN
+
+;package

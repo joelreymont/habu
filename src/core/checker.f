@@ -1782,9 +1782,8 @@ private
 CHECKER-OWNER-ABI:BINDING-ROOTS constant CTL-ROOTS
 \ CTL-READS-MORE means a call may read more than one name.
 $80000 constant CTL-READS-MORE
-\ CTL-ACTS means a call may change a file, a process or a signal, or call foreign
-\ code not declared to only read. A body that names such a word has it too, so no
-\ quotation carries it.
+\ CTL-ACTS: a call may change a file, a process or a signal, or call foreign code
+\ not declared READ-ONLY. A body that names one has it; no quotation carries it.
 1 59 lshift constant CTL-ACTS
 \ A call with either fact may read the source after it.
 CTL-PARSES CTL-CREATES or constant CTL-READS
@@ -15124,8 +15123,8 @@ private
 
 : MULTI-ERR? ( -- bool ) MULTI-ERR @ 0 <> ;
 
-\ Set while a check asks what each top-level step takes, leaves and may do
-\ (STEP-TELL); such a step also binds a definition the load rejected.
+\ Set while a check asks about each top-level step; such a step also binds a
+\ definition the load rejected.
 variable TOP-ASKED
 0 TOP-ASKED !
 \ Under TOP-ASKED, the first word the walked body names that acts, 0 for none.

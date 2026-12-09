@@ -1155,6 +1155,20 @@ named words, with one word that runs them in order.
   sources before `--`, `SCRIPT-ARGV$` after it, fd 0 tool data, as it is
   whenever hb has an argument. Listing a file loads it but does not let
   another listed file call it: each still requires the files it calls.
+- **`hb --check` checks a program by loading it.** `--check` comes first,
+  before any command line hb takes: `hb --check tool.f args…`, `hb --check
+  --load a.f b.f -- args…`, or `hb --check` with the program on standard
+  input; a built program does not take it, and with no program, a terminal on
+  stdin, it is the usage rejection, status 64. The load reports every
+  independent error, and runs everything but a word that acts outside the
+  process or takes a value such a word left (docs/architecture.md "Loading
+  checks and runs"). Standard input and output are the null device; records go
+  to standard error. It ends at the program's end, status 0, or 70 when a
+  definition was rejected; at a throw, `die` or fault before any word was
+  skipped, with the load's record and status; or with `E-CHECK-STOPPED`,
+  status 1, at a skipped word only whose run tells what follows (it may define
+  a name, load source, move the source root, read text or not return) or at
+  the end of the process after a skip; nothing after the stop is checked.
 - **Data never spans a load.** The loader aligns `here` to a cell when a loaded
   file starts and when it ends, so a file's data bytes depend only on its own
   source and its stored object installs whatever earlier files allotted. A live
