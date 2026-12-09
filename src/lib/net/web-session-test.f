@@ -83,7 +83,7 @@ package WEB-SESSION
 \ The session of the id, when held, asked for its tokens the seconds earlier.
 : WEB-SESSION-TEST:AGED ( str n -- )
    {: id:str secs:n :}
-   id HASHED [: LINK-OF @ MATCH nullable
+   construct kind sign-in id HASHED [: LINK-OF @ MATCH nullable
       none OF ENDOF
       some OF 0 secs - swap SESSION-SINCE +! ENDOF
    ;MATCH ;] TABLED ;

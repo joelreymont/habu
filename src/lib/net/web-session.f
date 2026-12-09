@@ -28,14 +28,14 @@
 \ the fix; HTTP:E-ROUTE for a path a GET route already covers, a second START's
 \ on the same path included. Each rejection leaves the previous config and its
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
-\ A file of the store named as a session's that does not open under the key
-\ (another key, a changed byte, a moved name) or does not parse is removed,
-\ then logged in one line naming it and why, its person signs in again, and
-\ START goes on; a `.tmp-` file, left by a save the process died in, is removed;
-\ a file of another name is left alone; a failure to list, read or remove a
-\ file, or to sync the store after them, throws FS's code, the route added and
-\ the sessions read so far held: a host must not serve after START throws, and a
-\ new process is the retry.
+\ A file of the store named as a session's or a link's that does not open
+\ under the key (another key, a changed byte, a moved name) or does not parse
+\ is removed, then logged in one line naming it and why, its person signs in
+\ again, and START goes on; a `.tmp-` file, left by a save the process died
+\ in, is removed; a file of another name is left alone; a failure to list,
+\ read or remove a file, or to sync the store after them, throws FS's code,
+\ the route added and the sessions read so far held: a host must not serve
+\ after START throws, and a new process is the retry.
 \ ADMIT? ( HTTP:request HTTP:response ^VEC:vector<u8> -- bool ): true leaves
 \ the person's current access token as the vector's whole content and, when
 \ BEARER would admit that token, admits the request as BEARER:ADMIT? does, so
@@ -97,10 +97,13 @@
 \ each time another waiter takes its count, until the next settle. A stale
 \ session with no refresh token is dropped. A session unused longer than idle
 \ is dropped by the guard that finds it, and every such session at each
-\ callback that makes one; an asking session is dropped alike.
-\ A session's file, in the store, is named by its digest in lowercase hex and
-\ holds, sealed by CRYPTO:SEAL under the key with that name as additional
-\ data, its since, life and the epoch second of the save, eight bytes each,
+\ callback that makes one; an asking session is dropped alike. A link, a host
+\ key's record of an outside account's tokens, held and renewed as a session
+\ is, is never idle, so no look or sweep drops it.
+\ A session's file, in the store, is named by its digest in lowercase hex, a
+\ link's by `link-` and that hex, and holds, sealed by CRYPTO:SEAL under the
+\ key with that name as additional data, its since, life and the epoch second
+\ of the save, eight bytes each,
 \ low first, the access token's length alike, the access token and the refresh
 \ token. It is written whole to a new file, synced and renamed over the old,
 \ its owner's alone, when the session is made and when its renewal replaces
@@ -126,8 +129,8 @@
 \ process keeps, written before HTTP serves; the sessions, a heap list read
 \ and changed under TABLE-LOCK, each session's renewal and round included, no
 \ pointer to one kept across its release; WAITERS, under TABLE-LOCK, and WAKE,
-\ made again by each START; the store, a directory of one file per
-\ session, written and removed under STORE-LOCK; under STORE-LOCK, whether its
+\ made again by each START; the store, a directory of one file per session or
+\ link, written and removed under STORE-LOCK; under STORE-LOCK, whether its
 \ last sync failed, the sessions a sweep took out, until their files are
 \ removed, and a file's path and name in buffers and its text and sealed bytes
 \ in vectors the first save or START makes and the process keeps, the text cut
@@ -214,8 +217,13 @@ $380 constant STATE-MOST
 
 ENUM renewal settled asking ;ENUM
 
+\ A record's kind: a person's sign-in, or a host key's link to an outside
+\ account.
+ENUM kind DERIVE eq sign-in link ;ENUM
+
 STRUCTURE session DERIVE addr
    FIELD next nullable<session>
+   FIELD kind kind
    BUFFER digest RAW-BYTES
    FIELD access nullable<VEC:vector<u8>>
    FIELD refresh nullable<VEC:vector<u8>>
@@ -426,22 +434,23 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
    session FREED ;
 
 \ Under TABLE-LOCK: the cell after the link's session when that session is
-\ not the digest's and true, else the link and false.
-: LINK-STEP ( ^nullable<session> SPAN:span<u8> -- ^nullable<session> bool )
-   {: link:^ d :}
+\ not the record of the kind and digest and true, else the link and false.
+: LINK-STEP ( ^nullable<session> kind SPAN:span<u8> -- ^nullable<session> bool )
+   {: link:^ k:kind d :}
    link @ MATCH nullable
       none OF link false ENDOF
-      some OF
-         dup SESSION-DIGEST SPAN:$ d SPAN:$ STR:=
-         if drop link false else SESSION-NEXT true then
+      some OF {: session:^ :}
+         session SESSION-KIND @ k KIND-EQ
+         session SESSION-DIGEST SPAN:$ d SPAN:$ STR:= and
+         if link false else session SESSION-NEXT true then
       ENDOF
    ;MATCH ;
 
-\ Under TABLE-LOCK: the cell linking the session of the digest, holding none
-\ when none has it.
-: LINK-OF ( SPAN:span<u8> -- ^nullable<session> )
-   {: d :}
-   NEWEST begin d LINK-STEP 0= until ;
+\ Under TABLE-LOCK: the cell linking the record of the kind and digest,
+\ holding none when none is held.
+: LINK-OF ( kind SPAN:span<u8> -- ^nullable<session> )
+   {: k:kind d :}
+   NEWEST begin k d LINK-STEP 0= until ;
 
 \ Under TABLE-LOCK: the newest session dropped; false when none is held.
 : DROP-NEWEST ( -- bool )
@@ -453,21 +462,24 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
 : DROP-ALL ( -- )
    [: begin DROP-NEWEST 0= until ;] TABLED ;
 
-\ A session file's name, its digest in hex.
+\ A sign-in's file name is its digest in hex, a link's `link-` and that hex.
 RAW-BYTES 2 * constant NAME-LEN
+: LINK-PREFIX ( -- str ) s" link-" ;
 $20 constant HEAD-BYTES             \ SINCE-AT to ACCESS-AT, a cell each
 $20 constant KEY-BYTES              \ CRYPTO:SEAL's AES-256 key
 255 constant NAME-MOST              \ NAME_MAX, the longest name in a directory
 
-\ Under STORE-LOCK: a file's name and path, its text and its sealed bytes.
-NAME-LEN SCRATCH-BUFFER: NAME-BUF
+\ Under STORE-LOCK: a file's name and its length, its path, its text and its
+\ sealed bytes.
+LINK-PREFIX STR:LEN NAME-LEN + SCRATCH-BUFFER: NAME-BUF
+TYPED-VARIABLE NAME-COUNT n SCRATCH-ONLY
 PATH-CAP SCRATCH-BUFFER: PATH-BUF
 TYPED-VARIABLE PLAIN-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
 TYPED-VARIABLE SEALED-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 : PLAIN ( -- ^VEC:vector<u8> ) PLAIN-CELL MINE ;
 : SEALED ( -- ^VEC:vector<u8> ) SEALED-CELL MINE ;
-: NAME$ ( -- str ) NAME-BUF NAME-LEN >str ;
+: NAME$ ( -- str ) NAME-BUF NAME-COUNT @ >str ;
 
 \ The store's file of the name, in PATH-BUF.
 : PATH-OF ( str -- str )
@@ -480,14 +492,26 @@ TYPED-VARIABLE SEALED-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
    v 10 < if v [char] 0 + exit then
    v 10 - [char] a + ;
 
-\ The digest's session's file, its name in NAME-BUF.
-: FILE-OF ( SPAN:span<u8> -- str )
-   SPAN:$ {: d:str :}
+\ The start of the kind's file name in NAME-BUF: its length.
+: PREFIXED ( kind -- n )
+   MATCH kind
+      sign-in OF 0 ENDOF
+      link OF LINK-PREFIX {: p:str :}
+         p STR:LEN 0 ?do p STR:DATA i + c@ NAME-BUF i + c! loop
+         p STR:LEN
+      ENDOF
+   ;MATCH ;
+
+\ The file of the record of the kind and digest, its name in NAME-BUF.
+: FILE-OF ( kind SPAN:span<u8> -- str )
+   SPAN:$ {: k:kind d:str :}
+   k PREFIXED {: at:n :}
    d STR:LEN 0 ?do
       d STR:DATA i + c@ {: b:n :}
-      b 4 rshift HEX-DIGIT >U8 NAME-BUF i 2 * + c!
-      b 15 and HEX-DIGIT >U8 NAME-BUF i 2 * 1+ + c!
+      b 4 rshift HEX-DIGIT >U8 NAME-BUF at + i 2 * + c!
+      b 15 and HEX-DIGIT >U8 NAME-BUF at + i 2 * 1+ + c!
    loop
+   at NAME-LEN + NAME-COUNT !
    NAME$ PATH-OF ;
 
 \ The number's eight bytes, low first, appended.
@@ -522,9 +546,9 @@ TYPED-VARIABLE SEALED-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
    KEY$ NAME$ PLAIN VEC:BYTES SEALED CRYPTO:SEAL
    path SEALED VEC:BYTES FS:ATOMIC-WRITE-PRIVATE ;
 
-\ Under STORE-LOCK: PLAIN written as the digest's session's file, PLAIN cut
-\ to 0 however it ends; a failure logged and thrown on.
-: WRITTEN ( SPAN:span<u8> -- )
+\ Under STORE-LOCK: PLAIN written as the file of the record of the kind and
+\ digest, PLAIN cut to 0 however it ends; a failure logged and thrown on.
+: WRITTEN ( kind SPAN:span<u8> -- )
    FILE-OF {: path:str :}
    [: path SEALED-OVER ;] catch {: code:n :}
    PLAIN 0 VEC:RESIZE
@@ -532,21 +556,22 @@ TYPED-VARIABLE SEALED-CELL nullable<VEC:vector<u8>> SCRATCH-ONLY
    NAME$ code UNSAVED-LINE
    code throw ;
 
-\ Under TABLE-LOCK: the digest's session's text in PLAIN, true; false when
-\ none is held.
-: HELD-TEXT? ( SPAN:span<u8> -- bool )
+\ Under TABLE-LOCK: the text of the record of the kind and digest in PLAIN,
+\ true; false when none is held.
+: HELD-TEXT? ( kind SPAN:span<u8> -- bool )
    LINK-OF @ MATCH nullable
       none OF false ENDOF
       some OF TEXT-OF true ENDOF
    ;MATCH ;
 
 \ Under STORE-LOCK.
-: SAVE-HELD ( SPAN:span<u8> -- )
-   {: d :}
-   d [: HELD-TEXT? ;] TABLED if d WRITTEN then ;
+: SAVE-HELD ( kind SPAN:span<u8> -- )
+   {: k:kind d :}
+   k d [: HELD-TEXT? ;] TABLED if k d WRITTEN then ;
 
-\ The digest's session's file holding its last change, when it is held.
-: SAVED ( SPAN:span<u8> -- ) [: SAVE-HELD ;] STORED ;
+\ The file of the record of the kind and digest holding its last change, when
+\ it is held.
+: SAVED ( kind SPAN:span<u8> -- ) [: SAVE-HELD ;] STORED ;
 
 : UNREMOVED-LINE ( str n -- )
    {: name:str errno:n :}
@@ -580,27 +605,28 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 \ Under STORE-LOCK: the file removed, or absent, for good.
 : REMOVED ( str -- ) DELETED DELETIONS-SYNCED ;
 
-\ Under STORE-LOCK: the digest's session's file REMOVED; a failure, a read-only
-\ store's included, is logged and thrown on.
-: UNFILED ( SPAN:span<u8> -- )
+\ Under STORE-LOCK: the file of the record of the kind and digest REMOVED; a
+\ failure, a read-only store's included, is logged and thrown on.
+: UNFILED ( kind SPAN:span<u8> -- )
    FILE-OF {: path:str :}
    [: path REMOVED ;] catch {: code:n :}
    code 0= if exit then
    NAME$ FS:ERRNO UNREMOVED-LINE
    code throw ;
 
-\ The file of the digest's session, dropped idle or stale, removed: one a
-\ crash or a failure leaves, START reads back idle or stale.
-: FORGOTTEN ( SPAN:span<u8> -- ) [: UNFILED ;] STORED ;
+\ The file of the record of the kind and digest, dropped idle or stale,
+\ removed: one a crash or a failure leaves, START reads back idle or stale.
+: FORGOTTEN ( kind SPAN:span<u8> -- ) [: UNFILED ;] STORED ;
 
 : STALE? ( ^session -- bool )
    {: session:^ :}
    epoch-seconds session SESSION-SINCE @ - session SESSION-LIFE @ >= ;
 
-\ Unused longer than idle, compared without idle × NS-PER-MS, which
-\ overflows.
+\ A sign-in unused longer than idle, compared without idle × NS-PER-MS,
+\ which overflows; a link is never idle, so no look or sweep drops it.
 : IDLE? ( ^session -- bool )
    {: session:^ :}
+   session SESSION-KIND @ construct kind link KIND-EQ if false exit then
    mono-ns session SESSION-USED @ - 1- TIME:NS-PER-MS /
    SETTINGS WEB--SESSION-CONFIG:IDLE @ MS>N >= ;
 
@@ -638,11 +664,13 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    session dest USED
    construct found fresh ;
 
-\ Under TABLE-LOCK, the digest's session: absent when none is held, dropped
-\ when an idle one was; else the quotation's look at its link and session.
-: LOOKED ( SPAN:span<u8> [ ^nullable<session> ^session -- found ] -- found )
-   {: d look :}
-   d LINK-OF {: link:^ :}
+\ Under TABLE-LOCK, the record of the kind and digest: absent when none is
+\ held, dropped when an idle one was; else the quotation's look at its link and
+\ the record.
+: LOOKED ( kind SPAN:span<u8> [ ^nullable<session> ^session -- found ]
+   -- found )
+   {: k:kind d look :}
+   k d LINK-OF {: link:^ :}
    link @ MATCH nullable
       none OF construct found absent exit ENDOF
       some OF ENDOF
@@ -662,15 +690,16 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    ;MATCH ;
 
 \ Under TABLE-LOCK.
-: HELD ( SPAN:span<u8> ^VEC:vector<u8> -- found )
-   {: d dest:^ :}
-   d [: dest LOOKED-AT ;] LOOKED ;
+: HELD ( kind SPAN:span<u8> ^VEC:vector<u8> -- found )
+   {: k:kind d dest:^ :}
+   k d [: dest LOOKED-AT ;] LOOKED ;
 
-\ Under TABLE-LOCK: whether the digest's session has settled since the round,
-\ or is gone; when not, this guard is counted among WAKE's waiters again.
-: ROUND-OVER? ( SPAN:span<u8> n -- bool )
-   {: d round:n :}
-   d LINK-OF @ MATCH nullable
+\ Under TABLE-LOCK: whether the record of the kind and digest has settled since
+\ the round, or is gone; when not, this guard is counted among WAKE's waiters
+\ again.
+: ROUND-OVER? ( kind SPAN:span<u8> n -- bool )
+   {: k:kind d round:n :}
+   k d LINK-OF @ MATCH nullable
       none OF true ENDOF
       some OF SESSION-ROUND @ round <> ENDOF
    ;MATCH
@@ -686,10 +715,10 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 
 \ Woken from WAKE until the renewal of the round the digest's session was found
 \ in has ended, then that session as LOOKED and AWAITED find it.
-: AWAIT ( SPAN:span<u8> n ^VEC:vector<u8> -- found )
-   {: d round:n dest:^ :}
-   begin WAKE TASK:WAIT-SEM d round [: ROUND-OVER? ;] TABLED until
-   d [: [: nip dest AWAITED ;] LOOKED ;] TABLED ;
+: AWAIT ( kind SPAN:span<u8> n ^VEC:vector<u8> -- found )
+   {: k:kind d round:n dest:^ :}
+   begin WAKE TASK:WAIT-SEM k d round [: ROUND-OVER? ;] TABLED until
+   k d [: [: nip dest AWAITED ;] LOOKED ;] TABLED ;
 
 \ The vector's content replaced by the text, the old bytes wiped.
 : REPLACED ( str ^VEC:vector<u8> -- )
@@ -698,10 +727,11 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    t v VEC:APPEND ;
 
 \ Under TABLE-LOCK: REFRESH's tokens and expires_in, asked at since, put in
-\ the session of the digest, used now: admitted; absent when it is gone.
-: RENEWED ( str str n n SPAN:span<u8> ^VEC:vector<u8> -- guard )
-   {: a:str r:str secs:n since:n d dest:^ :}
-   d LINK-OF @ MATCH nullable
+\ the record of the kind and digest, used now: admitted; absent when it is
+\ gone.
+: RENEWED ( str str n n kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
+   {: a:str r:str secs:n since:n k:kind d dest:^ :}
+   k d LINK-OF @ MATCH nullable
       none OF construct guard absent exit ENDOF
       some OF ENDOF
    ;MATCH {: session:^ :}
@@ -712,8 +742,8 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    session dest USED
    construct guard admitted ;
 
-\ Under TABLE-LOCK: the session of the digest dropped when it is held.
-: DROPPED ( SPAN:span<u8> -- )
+\ Under TABLE-LOCK: the record of the kind and digest dropped when it is held.
+: DROPPED ( kind SPAN:span<u8> -- )
    LINK-OF {: link:^ :}
    link @ MATCH nullable
       none OF ENDOF
@@ -722,9 +752,9 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 
 \ The digest's session ended, its file removed first: a process that ends
 \ between the two leaves START nothing. A failed removal drops it, then throws.
-: REVOKED ( SPAN:span<u8> -- )
-   {: d :}
-   [: [: d UNFILED ;] [: d [: DROPPED ;] TABLED ;] finally ;] STORED ;
+: REVOKED ( kind SPAN:span<u8> -- )
+   {: k:kind d :}
+   [: [: k d UNFILED ;] [: k d [: DROPPED ;] TABLED ;] finally ;] STORED ;
 
 \ The scope asked for, raw.
 : SCOPE$ ( -- str ) SCOPE-ASKED MINE VEC:BYTES ;
@@ -732,15 +762,15 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 \ RENEWAL presented for the digest's session: RENEWED's answer, the session
 \ saved when held; absent, the session dropped, or unavailable, the session
 \ kept, by REFRESH's code.
-: REFRESHED ( SPAN:span<u8> ^VEC:vector<u8> -- guard )
-   {: d dest:^ :}
+: REFRESHED ( kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
+   {: k:kind d dest:^ :}
    epoch-seconds {: since:n :}
    [: SCOPE$ RENEWAL VEC:BYTES ANSWER BEARER:REFRESH
-      since d dest [: RENEWED ;] TABLED ;] catch {: code:n :}
-   code 0= if d SAVED exit then
+      since k d dest [: RENEWED ;] TABLED ;] catch {: code:n :}
+   code 0= if k d SAVED exit then
    drop
    code BEARER:E-REJECTED = if
-      d REVOKED construct guard absent exit
+      k d REVOKED construct guard absent exit
    then
    code BEARER:E-TRANSFER = code BEARER:E-UNAVAILABLE = or
    code BEARER:E-RESPONSE = or if construct guard unavailable exit then
@@ -753,7 +783,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 
 \ Under TABLE-LOCK: the session, when held, settled in its next round; then
 \ WOKEN, whether it is held or not.
-: SETTLED ( SPAN:span<u8> -- )
+: SETTLED ( kind SPAN:span<u8> -- )
    LINK-OF @ MATCH nullable
       none OF ENDOF
       some OF {: session:^ :}
@@ -765,22 +795,22 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 
 \ REFRESHED's answer, holding no lock; however it ends, ANSWER and RENEWAL cut
 \ to 0, then SETTLED.
-: RENEWAL-OF ( SPAN:span<u8> ^VEC:vector<u8> -- guard )
-   {: d dest:^ :}
-   [: d dest REFRESHED ;]
-   [: ANSWER 0 VEC:RESIZE  RENEWAL 0 VEC:RESIZE  d [: SETTLED ;] TABLED ;]
+: RENEWAL-OF ( kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
+   {: k:kind d dest:^ :}
+   [: k d dest REFRESHED ;]
+   [: ANSWER 0 VEC:RESIZE  RENEWAL 0 VEC:RESIZE  k d [: SETTLED ;] TABLED ;]
    finally ;
 
 \ The guard's answer to what a look found of the digest's session: a renewal
 \ another guard runs awaited, and the look after it answered.
-: GUARD-OF ( found SPAN:span<u8> ^VEC:vector<u8> -- guard )
-   {: f:found d dest:^ :}
+: GUARD-OF ( found kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
+   {: f:found k:kind d dest:^ :}
    f MATCH found
       fresh OF construct guard admitted ENDOF
       absent OF construct guard absent ENDOF
-      dropped OF d FORGOTTEN construct guard absent ENDOF
-      stale OF d dest RENEWAL-OF ENDOF
-      renewing OF {: round:n :} d round dest AWAIT d dest RECURSE ENDOF
+      dropped OF k d FORGOTTEN construct guard absent ENDOF
+      stale OF k d dest RENEWAL-OF ENDOF
+      renewing OF {: round:n :} k d round dest AWAIT k d dest RECURSE ENDOF
       expired OF construct guard unavailable ENDOF
    ;MATCH ;
 
@@ -794,7 +824,8 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    {: id:str :}
    id SECRET? 0= if construct guard absent exit then
    id HASHED {: d :}
-   d dest [: HELD ;] TABLED d dest GUARD-OF ;
+   construct kind sign-in {: k:kind :}
+   k d dest [: HELD ;] TABLED k d dest GUARD-OF ;
 
 \ Under STORE-LOCK: the sessions a sweep took out of the table, their files
 \ still to remove.
@@ -822,9 +853,9 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
 \ Under both locks: every idle session moved to OUT.
 : SWEPT ( -- ) NEWEST begin SWEEP-STEP 0= until drop ;
 
-\ Under STORE-LOCK: the digest's session's file DELETED; one that stays is
-\ logged: START holds it idle, a guard or sweep drops it.
-: SWEPT-FILE ( SPAN:span<u8> -- )
+\ Under STORE-LOCK: the file of the record of the kind and digest DELETED; one
+\ that stays is logged: START holds it idle, a guard or sweep drops it.
+: SWEPT-FILE ( kind SPAN:span<u8> -- )
    FILE-OF {: path:str :}
    [: path DELETED ;] catch 0= if exit then
    NAME$ FS:ERRNO UNREMOVED-LINE ;
@@ -835,7 +866,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
       none OF false ENDOF
       some OF {: session:^ :}
          session SESSION-NEXT @ OUT !
-         session SESSION-DIGEST SWEPT-FILE
+         session SESSION-KIND @ session SESSION-DIGEST SWEPT-FILE
          session FREED true
       ENDOF
    ;MATCH ;
@@ -864,7 +895,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    asked SESSION-NAME HTTP:COOKIE-OF$ 0= if drop exit then
    {: id:str :}
    id SECRET? 0= if exit then
-   id HASHED REVOKED ;
+   construct kind sign-in id HASHED REVOKED ;
 
 \ Whether the request's page, if it names one, is of the redirect URI's
 \ origin. A browser sends one Origin; several name no one page.
@@ -1091,25 +1122,26 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    asked s" code" buf HTTP:PARAM+ drop
    buf VEC:BYTES ;
 
-\ Fills a session whose vectors are none: the digest's room, the tokens and
-\ the times.
-: FILLED ( str str n n ^session -- )
-   {: a:str r:str since:n life:n session:^ :}
+\ Fills a session whose vectors are none: the kind, the digest's room, the
+\ tokens and the times.
+: FILLED ( str str n n kind ^session -- )
+   {: a:str r:str since:n life:n k:kind session:^ :}
+   k session SESSION-KIND !
    DIGEST SPAN:$ session SESSION-DIGEST SPAN:COPY
    a session SESSION-ACCESS MINE VEC:APPEND
    r session SESSION-REFRESH MINE VEC:APPEND
    since session SESSION-SINCE !  life session SESSION-LIFE !
    mono-ns session SESSION-USED ! ;
 
-\ A session for the tokens; a throw leaves nothing allocated.
-: MADE ( str str n n -- ^session )
-   {: a:str r:str since:n life:n :}
+\ A record of the kind for the tokens; a throw leaves nothing allocated.
+: MADE ( str str n n kind -- ^session )
+   {: a:str r:str since:n life:n k:kind :}
    HEAP:ALLOCATOR [type] session ALLOC:NEW {: session:^ :}
    NULLABLE:NONE session SESSION-NEXT !
    NULLABLE:NONE session SESSION-ACCESS !
    NULLABLE:NONE session SESSION-REFRESH !
    construct renewal settled session SESSION-RENEWAL !
-   [: a r since life session FILLED ;] catch {: code:n :}
+   [: a r since life k session FILLED ;] catch {: code:n :}
    code 0<> if session FREED code throw then
    session ;
 
@@ -1117,10 +1149,12 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
 \ file is removed before the write's throw goes on; nobody has its cookie.
 : FILED ( ^session -- )
    {: session:^ :}
+   session SESSION-KIND @ {: k:kind :}
+   session SESSION-DIGEST {: d :}
    session TEXT-OF
-   [: session SESSION-DIGEST WRITTEN ;] catch {: code:n :}
+   [: k d WRITTEN ;] catch {: code:n :}
    code 0<> if
-      [: session SESSION-DIGEST UNFILED ;] catch drop
+      [: k d UNFILED ;] catch drop
       code throw
    then
    [: SWEPT session LINKED ;] TABLED
@@ -1135,7 +1169,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    epoch-seconds since - life >= r STR:LEN 0= and if
       STALE-LINE BEARER:E-RESPONSE throw
    then
-   a r since life MADE {: session:^ :}
+   a r since life construct kind sign-in MADE {: session:^ :}
    [: session [: FILED ;] STORED ;] catch {: code:n :}
    code 0<> if session FREED code throw then ;
 
@@ -1151,21 +1185,31 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    c [char] a >= c [char] f <= and if c [char] a - 10 + exit then
    -1 ;
 
-\ Whether the text is a session file's name.
-: NAME? ( str -- bool )
+\ Whether the name's last NAME-LEN bytes are lowercase hex digits.
+: HEX-TAIL? ( str -- bool )
    {: s:str :}
-   s STR:LEN NAME-LEN <> if false exit then
-   s STR:LEN 0 ?do
-      s STR:DATA i + c@ NIBBLE 0< if false unloop exit then
+   s STR:DATA s STR:LEN NAME-LEN - + {: h :}
+   NAME-LEN 0 ?do
+      h i + c@ NIBBLE 0< if false unloop exit then
    loop true ;
 
-\ The name's digest in the digest's room.
+\ The kind of the record a file of the name holds, true: a sign-in's name is
+\ NAME-LEN lowercase hex digits, a link's `link-` and those; else false.
+: NAME? ( str -- kind bool )
+   {: s:str :}
+   s STR:LEN NAME-LEN = if construct kind sign-in s HEX-TAIL? exit then
+   construct kind link
+   s STR:LEN LINK-PREFIX STR:LEN NAME-LEN + <> if false exit then
+   s LINK-PREFIX STR:STARTS-WITH? s HEX-TAIL? and ;
+
+\ The digest of the name's hex, its last NAME-LEN bytes, in the digest's room.
 : UNHEXED ( str -- )
    {: s:str :}
+   s STR:DATA s STR:LEN NAME-LEN - + {: h :}
    DIGEST SPAN:$ STR:DATA {: at :}
    RAW-BYTES 0 ?do
-      s STR:DATA i 2 * + c@ NIBBLE 4 lshift
-      s STR:DATA i 2 * 1+ + c@ NIBBLE or >U8 at i + c!
+      h i 2 * + c@ NIBBLE 4 lshift
+      h i 2 * 1+ + c@ NIBBLE or >U8 at i + c!
    loop ;
 
 : HEAD@ ( n -- n ) PLAIN VEC:BYTES STR:DATA + LE:U64@ ;
@@ -1178,13 +1222,14 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    ACCESS-AT HEAD@ {: k:n :}
    k 0 >= k rest <= and ;
 
-\ PLAIN's session, its digest the room's, last used at its save.
-: RESTORED ( -- ^session )
+\ PLAIN's record of the kind, its digest the room's, last used at its save.
+: RESTORED ( kind -- ^session )
+   {: kd:kind :}
    PLAIN VEC:BYTES {: t:str :}
    ACCESS-AT HEAD@ {: k:n :}
    t STR:DATA HEAD-BYTES + {: at :}
    at k >str  at k +  t STR:LEN HEAD-BYTES - k - >str
-   SINCE-AT HEAD@ LIFE-AT HEAD@ MADE {: session:^ :}
+   SINCE-AT HEAD@ LIFE-AT HEAD@ kd MADE {: session:^ :}
    epoch-seconds SAVE-AT HEAD@ - 0 max TIME:NS-PER-S * {: ago:n :}
    mono-ns ago - session SESSION-USED !
    session ;
@@ -1206,10 +1251,11 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    s" : " LOG:TEXT+ why LOG:TEXT+
    s" ; its person signs in again" LOG:TEXT+ LOG:;LINE ;
 
-\ Under STORE-LOCK: the file of the name read into a held session, removed
-\ when it does not open or parse; nothing for one gone since its listing.
-: READ-IN ( str str -- )
-   {: path:str name:str :}
+\ Under STORE-LOCK: the file of the name read into a held record of the kind,
+\ removed when it does not open or parse; nothing for one gone since its
+\ listing.
+: READ-IN ( kind str str -- )
+   {: k:kind path:str name:str :}
    SEALED 0 VEC:RESIZE
    path SEALED FS:READ-FILE+ 0= if exit then
    name OPENED? 0= if
@@ -1219,7 +1265,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
       path name s" it does not parse" DISCARDED exit
    then
    name UNHEXED
-   RESTORED {: session:^ :}
+   k RESTORED {: session:^ :}
    [: session LINKED ;] TABLED ;
 
 \ Whether the name is one FS:ATOMIC-WRITE-PRIVATE gives a file it has yet to
@@ -1230,11 +1276,12 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
 \ a save left unrenamed removed; PLAIN cut to 0 however it ends.
 : LOADED ( str -- )
    {: name:str :}
-   name NAME? name UNRENAMED? or 0= if exit then
+   name NAME? {: k:kind named:bool :}
+   named name UNRENAMED? or 0= if exit then
    name PATH-OF {: path:str :}
    path FS:FILE? 0= if exit then
    name UNRENAMED? if path FS:REMOVE-FILE exit then
-   [: path name READ-IN ;] [: PLAIN 0 VEC:RESIZE ;] finally ;
+   [: k path name READ-IN ;] [: PLAIN 0 VEC:RESIZE ;] finally ;
 
 \ Each session the store's files hold, linked, then the store synced: a removal
 \ by this LOAD or an earlier process lasts.
