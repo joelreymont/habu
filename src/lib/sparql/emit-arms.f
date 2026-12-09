@@ -50,8 +50,12 @@
 \ lose their index probes, though PostgreSQL then runs the arms in one process.
 \ Within one LATE loop an arms table straight after another keeps that one's
 \ alias, whose columns r's bindings already read, so none is relabelled; its
-\ CTE reads `alias.*` where r still binds each column, so a star's text and
-\ compile grow with its unions, never as their square.
+\ CTE reads `alias.*`, so a star's text and compile grow with its unions,
+\ never as their square. That CTE, materialized, holds every column of the
+\ first arms table under the alias and of each union's since, those of
+\ bindings r has dropped included, while they number at most twice the SQL
+\ columns r's bindings hold; past that it names r's columns, and the CTEs
+\ after count from those.
 
 require src/lib/sparql/store.f
 require src/lib/sparql/parse.f
@@ -336,25 +340,41 @@ private
    work mark ARENA:CUT ;
 
 \ What the last union of a LATE loop left r's FROM as: arms, its arms table
-\ alone under alias, whose columns were r's count bindings.
+\ alone under alias, of count SQL columns, whose columns r's bindings read; from
+\ then until the next union r only drops bindings.
 ENUM last-union
    VARIANT other ;VARIANT
    VARIANT arms FIELD alias str FIELD count n ;VARIANT
 ;ENUM
 
+\ The SQL columns of bindings bs: a spread's parts, else one each.
+: SQL-WIDTH ( ^VEC:vector<binding> -- n )
+   {: bs:^ :}
+   0 bs VEC:COUNT 0 ?do
+      bs i VEC:AT BINDING-SPREAD @ MATCH nullable
+         none OF 1+ ENDOF
+         some OF PART-COUNT + ENDOF
+      ;MATCH
+   loop ;
+
+\ Whether the CTE that reads an arms table of n SQL columns names r's.
+: WIDE-ARMS? ( n ^relation -- bool ) RELATION-BINDINGS @ SQL-WIDTH 2 * > ;
+
 \ r's solutions as a derived table: `alias.*` where r reads the last union's
-\ arms table alone and binds each of its columns still, else SUBSELECT's.
+\ arms table alone and WIDE-ARMS? does not hold of it, else SUBSELECT's.
 : HOISTED ( ^plan ^relation last-union -- ^rel )
    {: plan r:^ last:last-union :}
    last MATCH last-union
-      other OF ENDOF
+      other OF plan r SUBSELECT drop ENDOF
       arms OF {: alias:str count:n :}
-         r RELATION-BINDINGS @ VEC:COUNT count = if
+         count r WIDE-ARMS? if
+            plan r SUBSELECT drop
+         else
             plan NEW-SQL dup s" (SELECT " +TEXT dup alias +SQL dup s" .*" +SQL
-            dup plan swap r +FROM-WHERE dup s" )" +TEXT exit
+            dup plan swap r +FROM-WHERE dup s" )" +TEXT
          then
       ENDOF
-   ;MATCH plan r SUBSELECT drop ;
+   ;MATCH ;
 
 \ Appends to the plan's ctes r's solutions as a CTE written as given;
 \ answers it.
@@ -651,15 +671,19 @@ ENUM last-union
    plan scope added DROP-MET
    plan bs lead cte shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
+   \ The CTE's columns: the last arms table's where HOISTED wrote `alias.*`,
+   \ else r's.
    last MATCH last-union
-      other OF plan t from +AS dup plan swap scope RELABEL ENDOF
-      arms OF drop {: was:str :} plan +READ t from was +AS-OF was ENDOF
-   ;MATCH {: alias:str :}
+      other OF plan t from +AS dup plan swap scope RELABEL scope SQL-WIDTH ENDOF
+      arms OF {: was:str count:n :} plan +READ t from was +AS-OF was
+         count r WIDE-ARMS? if scope SQL-WIDTH else count then
+      ENDOF
+   ;MATCH {: alias:str width:n :}
    added VEC:COUNT 0 ?do
       plan scope VEC:PUSH alias added i VEC:AT SET-COLUMN
    loop
    from plan NEW-CLAUSE scope r INIT-RELATION 1 r +TABLES
-   alias scope VEC:COUNT LAST-UNION-ARMS
+   alias width added SQL-WIDTH + LAST-UNION-ARMS
    plan r done FORGET-ALL work mark ARENA:CUT ;
 
 \ Whether bs binds always each variable it shares with columns cols.

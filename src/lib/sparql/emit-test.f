@@ -4617,14 +4617,37 @@ private
    s" t2.id = t3.id AND coalesce(t3.c <> k.id($2),true)" STR:COUNT-SUB 1 T= ;
 
 \ In a star of source unions each later CTE reads `alias.*` of the arms
-\ table before it, every arms table under the first's alias.
+\ table before it, every arms table under the first's alias, also once r
+\ has dropped a binding that table holds.
 : TEST-STAR-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a star of source unions writes each later CTE as alias.*" T-LABEL
    s" SELECT * WHERE { ?s <urn:t> ?k . ?s <urn:d> ?a . ?s <urn:d> ?b . ?s <urn:d> ?c }"
    LATE-STORE al PAIR-SQL {: star:str :}
    star s" AS MATERIALIZED (SELECT t5.* FROM (SELECT " STR:COUNT-SUB 2 T=
-   star s" ) AS t5" STR:COUNT-SUB 3 T= ;
+   star s" ) AS t5" STR:COUNT-SUB 3 T=
+   s" a binding dropped between two unions keeps the CTE alias.*" T-LABEL
+   s" SELECT ?s ?b ?d WHERE { ?s <urn:t> ?k . ?s <urn:c> ?a . ?a <urn:d> ?b . ?s <urn:c> ?c . ?c <urn:d> ?d }"
+   LATE-STORE al PAIR-SQL {: dropped:str :}
+   dropped s" AS MATERIALIZED (SELECT t7.* FROM (SELECT " STR:COUNT-SUB 1 T=
+   dropped s"  AS v4" STR:COUNT-SUB 1 T=
+   s" a sequence path's CTE past twice r's columns names them" T-LABEL
+   \ r binds three columns; the arms tables of ten steps pass six twice.
+   s" SELECT * WHERE { ?s <urn:t> ?k . ?s <urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e> ?o }"
+   IN-LATE-STORE IN-LATE-KEYS al PAIR-KEYED-SQL
+   s" AS MATERIALIZED (SELECT t5.v0 AS v0, t5.v1 AS v1, " STR:COUNT-SUB 2 T=
+   s" so does one past twice r's SQL columns, a spread's parts counted" T-LABEL
+   \ k.e2's object a constant: each path variable is native and term, r's SQL
+   \ columns four, and the arms tables before the fifth and eighth CTEs ten.
+   al 0 [type] u8 VEC:NEW {: parts:^ :}
+   IN-LATE-STORE
+   s\" \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
+   s\" \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:z\"}}"
+   parts PAIR-REPLACE
+   s" SELECT * WHERE { ?s <urn:t> ?k . ?s <urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e> ?o }"
+   parts VEC:BYTES IN-LATE-KEYS al PAIR-KEYED-SQL {: wide:str :}
+   wide s" AS MATERIALIZED (SELECT t5.v0 AS v0, t5.v1 AS v1, t5.v5_0 AS v5_0, t5.v5_1 AS v5_1 FROM" STR:COUNT-SUB 1 T=
+   wide s" AS MATERIALIZED (SELECT t5.v0 AS v0, t5.v1 AS v1, t5.v8_0 AS v8_0, t5.v8_1 AS v8_1 FROM" STR:COUNT-SUB 1 T= ;
 
 \ A path alternative joins by arms as the written union of its triples does.
 : TEST-PATH-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
