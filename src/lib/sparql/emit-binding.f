@@ -41,13 +41,16 @@
 \ A native COALESCE of two unmerged values stays as it is: the planner reads
 \ its columns, and the one merging it is named. Each condition but such an
 \ X's is written once, a volatile one (RAND, UUID, STRUUID) at each writing.
-\ A fold's finder cannot go stale. Only FORGET shrinks a fold relation's
-\ list, and it lowers upto to the shift's start; a nested FOLD-ALL folds a
-\ new relation, so no FORGET reaches an outer fold's list while its finder
-\ is set aside. Appends lie at or past upto and are read in before an
-\ answer. No list a fold relation held is freed during the fold, so a list
-\ at another address is read from 0. A place counts only where the binding
-\ there has the variable, so a place a shift left behind reads as none.
+\ A finder cannot go stale. Only FORGET shrinks a fold relation's list, and
+\ it lowers upto to the shift's start; a nested FOLD-ALL folds a new
+\ relation, so no FORGET reaches an outer fold's list while its finder is
+\ set aside. An owner's finder, taken for one word's loop and given back
+\ before it returns, reads a list that is only appended to meanwhile:
+\ never shifted, shrunk or freed. Appends lie at or past upto and are read
+\ in before an answer. No list a fold relation held is freed during the
+\ fold, so a list at another address is read from 0. A place counts only
+\ where the binding there has the variable, so a place a shift, another list
+\ or the finder's earlier use left behind reads as none.
 
 require src/lib/sparql/store.f
 require src/lib/fmt.f
@@ -389,39 +392,41 @@ private
    {: at:^ var:n :}
    var at VEC:COUNT < if at var VEC:AT @ 1- else -1 then ;
 
+\ A finder of bs: the newest given back, else a new one.
+: NEW-FINDER ( ^plan ^VEC:vector<binding> -- ^finder )
+   {: plan bs:^ :}
+   plan PLAN-FINDERS @ MATCH nullable
+      none OF
+         plan OWN-REGION REGION-ALLOCATOR {: al:^ :}
+         al [type] finder ALLOC:NEW {: x:^ :}
+         al plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW
+         x FINDER-PLACES ! x
+      ENDOF
+      some OF {: x:^ :} x FINDER-NEXT @ plan PLAN-FINDERS ! x ENDOF
+   ;MATCH {: x:^ :}
+   bs x FINDER-LIST !  0 x FINDER-UPTO ! x ;
+
 \ The fold's finder where bs is its relation's bindings and a finder exists
 \ or bs holds more than WALK-MOST; else none.
 : FINDER ( ^plan ^VEC:vector<binding> -- nullable<finder> )
    {: plan bs:^ :}
    plan PLAN-FOLDING @ MATCH folding
-      outside OF NULLABLE:NONE exit ENDOF
+      outside OF NULLABLE:NONE ENDOF
       joining OF {: r:^ :}
          r RELATION-BINDINGS @ bs <> bs VEC:COUNT WALK-MOST <= or
          if NULLABLE:NONE exit then
-         plan OWN-REGION {: rg:^ :} rg REGION-ALLOCATOR {: al:^ :}
-         al [type] finder ALLOC:NEW {: x:^ :}
-         r x FINDER-REL ! rg x FINDER-REGION !
-         al plan PLAN-VARIABLES @ VEC:COUNT [type] u16 VEC:NEW x FINDER-PLACES !
-         x FOLDING-INDEXED plan PLAN-FOLDING ! x
+         plan bs NEW-FINDER {: x:^ :}
+         r x FOLDING-INDEXED plan PLAN-FOLDING !  x NULLABLE:SOME
       ENDOF
-      indexed OF {: x:^ :}
-         x FINDER-REL @ RELATION-BINDINGS @ bs <> if NULLABLE:NONE exit then x
+      indexed OF {: r:^ x:^ :}
+         r RELATION-BINDINGS @ bs <> if NULLABLE:NONE exit then x NULLABLE:SOME
       ENDOF
-   ;MATCH {: x:^ :}
-   x FINDER-LIST @ bs <> if bs x FINDER-LIST ! 0 x FINDER-UPTO ! then
-   x NULLABLE:SOME ;
+   ;MATCH ;
 
-\ FIND-VAR of the variable in bs through f, else through the finder FINDER
-\ gives now, which a loop appending to bs meets once bs passes WALK-MOST.
-: FIND-BY ( ^plan nullable<finder> ^VEC:vector<binding> n -- n )
-   {: plan f bs:^ var:n :}
-   f MATCH nullable
-      none OF plan bs FINDER ENDOF
-      some OF drop f ENDOF
-   ;MATCH MATCH nullable
-      none OF bs var FIND-VAR exit ENDOF
-      some OF ENDOF
-   ;MATCH {: x:^ :}
+\ FIND-VAR of the variable in bs through x.
+: FIND-THROUGH ( ^finder ^VEC:vector<binding> n -- n )
+   {: x:^ bs:^ var:n :}
+   x FINDER-LIST @ bs <> if bs x FINDER-LIST ! 0 x FINDER-UPTO ! then
    x FINDER-PLACES @ {: at:^ :} bs VEC:COUNT {: count:n :}
    count x FINDER-UPTO @ ?do
       bs i VEC:AT BINDING-VAR @ {: v:n :}
@@ -436,6 +441,18 @@ private
    if bs p 1- VEC:AT BINDING-VAR @ var = else false then
    if p 1- else -1 then ;
 
+\ FIND-VAR of the variable in bs through f, else through the finder FINDER
+\ gives now, which a loop appending to bs meets once bs passes WALK-MOST.
+: FIND-BY ( ^plan nullable<finder> ^VEC:vector<binding> n -- n )
+   {: plan f bs:^ var:n :}
+   f MATCH nullable
+      none OF plan bs FINDER ENDOF
+      some OF drop f ENDOF
+   ;MATCH MATCH nullable
+      none OF bs var FIND-VAR ENDOF
+      some OF bs var FIND-THROUGH ENDOF
+   ;MATCH ;
+
 \ FIND-VAR of the variable in bs, through the fold's finder where it has one.
 : FIND-PLACE ( ^plan ^VEC:vector<binding> n -- n )
    {: plan bs:^ var:n :} plan NULLABLE:NONE bs var FIND-BY ;
@@ -446,8 +463,31 @@ private
    plan PLAN-FOLDING @ MATCH folding
       outside OF ENDOF
       joining OF drop ENDOF
-      indexed OF {: x:^ :}
+      indexed OF nip {: x:^ :}
          x FINDER-LIST @ bs = if x FINDER-UPTO @ k min x FINDER-UPTO ! then
+      ENDOF
+   ;MATCH ;
+
+\ A finder of bs for a loop that grows it to at most n bindings; none where
+\ n is at most WALK-MOST or bs is the fold relation's, which FINDER serves.
+: LIST-FINDER ( ^plan ^VEC:vector<binding> n -- nullable<finder> )
+   {: plan bs:^ n:n :}
+   n WALK-MOST <= if NULLABLE:NONE exit then
+   plan PLAN-FOLDING @ MATCH folding
+      outside OF false ENDOF
+      joining OF RELATION-BINDINGS @ bs = ENDOF
+      indexed OF drop RELATION-BINDINGS @ bs = ENDOF
+   ;MATCH if NULLABLE:NONE exit then
+   plan bs NEW-FINDER NULLABLE:SOME ;
+
+\ Gives the finder back to the plan.
+: END-FINDER ( ^plan nullable<finder> -- )
+   {: plan f :}
+   f MATCH nullable
+      none OF ENDOF
+      some OF {: x:^ :}
+         plan PLAN-FINDERS @ x FINDER-NEXT !
+         x NULLABLE:SOME plan PLAN-FINDERS !
       ENDOF
    ;MATCH ;
 
@@ -1843,9 +1883,11 @@ private
 : MEET-ALL ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
       nullable<clause> bool -- )
    {: plan scope:^ list:^ where:nullable<clause> optional:bool :}
+   plan scope scope VEC:COUNT list VEC:COUNT + LIST-FINDER {: f :}
    list VEC:COUNT 0 ?do
-      plan scope list i VEC:AT where optional MEET
-   loop ;
+      list i VEC:AT {: o:^ :}
+      plan scope o plan f scope o BINDING-VAR @ FIND-BY where optional MEET-AT
+   loop plan f END-FINDER ;
 
 \ The occurrences joined into one binding per variable, their conditions
 \ to where, with room for n more.

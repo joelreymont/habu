@@ -483,17 +483,20 @@ private
    {: fs:^ :}
    plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :}
+   plan scope scope VEC:COUNT LIST-FINDER {: scope-f :}
+   cols scope = if scope-f else plan cols cols VEC:COUNT LIST-FINDER then
+   {: cols-f :}
    scope VEC:COUNT 0 ?do
       scope i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
       b NAMEABLE? if
-         scope var FIND-VAR i =  plan bs var FIND-PLACE -1 > own xor and
-         cols var FIND-VAR -1 > and if
+         plan scope-f scope var FIND-BY i =  plan bs var FIND-PLACE -1 > own xor and
+         plan cols-f cols var FIND-BY -1 > and if
             plan fs var FILTER-READ-COUNT {: c:n :}
             own if 0 else 1 then c <
             if b ms VEC:PUSH !  c ns VEC:PUSH ! then
          then
       then
-   loop
+   loop plan scope-f END-FINDER  cols scope <> if plan cols-f END-FINDER then
    out ms VEC:COUNT VEC:RESERVE
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    false ns VEC:COUNT 0 ?do ns i VEC:AT @ 1 = or loop
@@ -2442,7 +2445,7 @@ INSTALL-FOLD
    plan PLAN-FOLDING @ MATCH folding
       outside OF ENDOF
       joining OF drop ENDOF
-      indexed OF FINDER-REGION @ END-REGION ENDOF
+      indexed OF nip {: x:^ :} plan x NULLABLE:SOME END-FINDER ENDOF
    ;MATCH saved plan PLAN-FOLDING !
    work mark ARENA:CUT ;
 
