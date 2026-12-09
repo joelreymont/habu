@@ -111,16 +111,35 @@ private
    plan PLAN-HEADS @ {: heads:^ :}
    at heads VEC:COUNT < if heads at VEC:AT @ else -1 then ;
 
-\ The variable of the node in the frame, or -1, along its key's chain.
+\ Whether the node keeps its variable: a variable or blank node PARSE made.
+: KEEPS-VAR? ( ^plan n -- bool )
+   {: plan node:n :}
+   node plan PLAN-NUMBERS @ VEC:COUNT < 0= if false exit then
+   plan TREE node VARIABLE? ;
+
+: NODE-VAR! ( ^plan n n -- )
+   {: plan node:n k:n :}
+   plan node KEEPS-VAR? 0= if exit then
+   k 1+ >U16 plan PLAN-NUMBERS @ node VEC:AT ! ;
+
+\ The variable of the node in the frame, or -1: the one kept for the node if
+\ it is the frame's, as a name has one per frame; else along its key's chain.
 : FIND-IN ( ^plan n n -- n )
    {: plan node:n frame:n :}
-   plan TREE node NODE-NAME {: key:n label:str :}
+   plan PLAN-NUMBERS @ {: numbers:^ :}
    plan PLAN-VARIABLES @ {: vars:^ :}
+   plan node KEEPS-VAR? if
+      numbers node VEC:AT @ 1- {: k:n :}
+      k 0 >= if
+         vars k VEC:AT NAME-FRAME @ frame = if k exit then
+      then
+   then
+   plan TREE node NODE-NAME {: key:n label:str :}
    plan key KEY-HEAD
    begin dup 0 >= while
       vars over VEC:AT {: v:^ :}
       v NAME-FRAME @ frame =
-      v NAME-LABEL @ label STR:= and if exit then
+      v NAME-LABEL @ label STR:= and if dup plan node rot NODE-VAR! exit then
       drop v NAME-PREV @
    repeat ;
 
@@ -144,6 +163,7 @@ private
    vars VEC:PUSH {: v:^ :}
    plan TREE node NODE-NAME v NAME-LABEL ! v NAME-KEY ! frame v NAME-FRAME !
    plan vars VEC:COUNT 1- LINK-VAR
+   plan node vars VEC:COUNT 1- NODE-VAR!
    vars VEC:COUNT 1- ;
 
 : VAR ( ^plan n -- n )

@@ -792,7 +792,9 @@ STRUCTURE plan DERIVE addr
    \ By the place in the store's heads: its CTE, none until first read.
    FIELD head-ctes ^VEC:vector<nullable<cte>>
    \ By node PARSE made, each below 65,536 in 16,384 characters.
-   FIELD numbers ^VEC:vector<u16>  \ its term's parameter number, 0 for none
+   \ A term's parameter number, a variable or blank node's plan variable
+   \ plus 1, 0 for none.
+   FIELD numbers ^VEC:vector<u16>
    FIELD kept-places ^VEC:vector<u16>  \ its kept place plus 1, 0 for none
    \ By kept place, a triple part's or GRAPH's constant: its text's place
    \ in the store's texts, their count where the store states none.
