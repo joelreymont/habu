@@ -268,8 +268,9 @@
 \ The stack words carry the fact; a join keeps it where both paths hold it; a
 \ quotation run or caught gives it back to each cell its literal body or ticked
 \ word leaves in place (Q>KEPT); a called word gives it to each output its
-\ NORET.PASS names (CALL-PASS), and a cast to its output. Any other call's
-\ output has none. A local's read in the body carries its bound cell's fact,
+\ NORET.PASS names (CALL-PASS) and to each cell below a quotation input it runs
+\ that the input's own term leaves in place (CUT-KEPT), and a cast to its
+\ output. Any other call's output has none. A local's read in the body carries its bound cell's fact,
 \ and one inside a quotation gives it lost.
 \
 \ Inputs in a loop: an edge early in a loop's body also meets what a later pass
@@ -2519,6 +2520,9 @@ variable CATCH-N  variable FACTS
 8 constant ARG-LEFT     \ a `leave` held another value there: its loop closes without keeping it
 \ The cell holds the quotation compiled from one literal or ticked word, whose
 \ own term is CP-TYPE; QUOT-NORET in CP-OTHER says that quotation never returns.
+\ Only an own term records whether it throws, its intact masks and the cells it
+\ leaves in place; a type records none, so a quotation without this fact may
+\ throw and keeps no cell intact.
 8 constant CP-QUOT
 1 constant QUOT-NORET
 : CP-BASE ( -- ^n ) CP-P @ ;
