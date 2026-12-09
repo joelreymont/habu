@@ -214,6 +214,12 @@ create SPOT-BUF PATH-CAP allot
    \ W reads the backslash, so the load reads Q.
    s" parses-comment.f" S\" require src/lib/fs.f\nvariable F : W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL parse-name drop F @ if parse-name drop then ;\nparses: W 10\nW \\ : Q ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" parses-comment.f:4:1" 1 CHECKS
+   \ After a rejection too: skipping the three tokens W declares would report Q,
+   \ which the load reads as the name `:` defines.
+   s" parses-loose.f" S\" require src/lib/fs.f\nvariable F : W ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL parse-name drop F @ if parse-name drop then ;\nparses: W 3\nW X 1 : Q ( -- n ) 1 2 ; drop\n" LOOSE-PROGRAM
+   s" parses-loose.f:4:1" STOPS
+   2 RECORDS=
+   s" the check ends at `W`" PROG$ GE-EXPECT-ERR-HAS
    \ MAIN ends the load with 0 before BAD.
    s" dies.f" S\" require src/lib/fs.f\n: MAIN ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  s\" %/x\" FS:EXISTS? if s\" \" 0 die then ;\nMAIN\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" dies.f:3:1" 1 CHECKS

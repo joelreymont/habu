@@ -264,10 +264,10 @@ variable MARKS-CAP
 5 constant HOOKS         \ in LOOSE, a loader hook holds a word HOOKED answers
 
 \ The tokens word sym with facts reads from the source, false when only its run
-\ tells.
+\ tells, as for a word declared `parses:`: a run may read fewer than its count.
 : READS-OF ( n n -- n bool ) {: sym:n facts:n :}
    sym PDECL-FIND {: cnt:n ends:str kept:bool :}
-   kept  ends STR:LEN 0=  and if cnt true exit then
+   kept if 0 false exit then
    0  facts CTL-PARSES CTL-READS-MORE or and 0= ;
 
 : READS ( -- n bool ) STEP-SYM @ STEP-FACTS @ READS-OF ;
