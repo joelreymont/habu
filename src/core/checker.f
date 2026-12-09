@@ -2802,6 +2802,9 @@ variable CUR-HOLD1   variable CUR-HOLD2
 \ Set on a pair inside a quotation's inputs: its first term comes from the
 \ quotation's runner.
 4 constant ROLE-NEG
+\ Set on a pair whose second term is, or lies covariantly in, a type variable
+\ ROLE-VAR! marks.
+256 constant ROLE-VAR
 \ The role of an input's pair, pushed with its terms swapped; a pair demanded on
 \ both sides stays so at every depth.
 : ROLE-FLIP ( n -- n )
@@ -6277,9 +6280,11 @@ variable SGIN   variable SGOUT
 
 \ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept roles a pair changes.
 \ As-kept pairs as if want's slot kept got; an own input not yet kept is also paired so, in a trial.
+\ A ROLE-VAR pair not strict joins: no callee runs or keeps a value it knows only as a variable.
 : QUOT-PAIR-AS ( n n bool -- n n n n )
    {: got:n want:n as-kept:bool :}
-   CUR-ROLE @ {: role:n :}   role ROLE-FLIP {: flip:n :}
+   CUR-ROLE @ ROLE-VAR and 0 <>  CUR-STRICT @ 0=  and {: tvar:bool :}
+   CUR-ROLE @  tvar IF ROLE-D1 ROLE-D2 or invert and THEN {: role:n :}   role ROLE-FLIP {: flip:n :}
    USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
    KEPT-ROLE @ {: kr0:n :}   KEPT-WANT @ {: kw0:n :}
    KEPT-RUN @ {: kn0:n :}   KEPT-RUN-T @ {: kt0:n :}
@@ -6295,7 +6300,7 @@ variable SGIN   variable SGOUT
       THEN
    ELSE 0 THEN {: keeps:n :}
    keeps 0 <> {: kept:bool :}
-   inv kept or 0=  kr0 0 <> and  role kr0 xor ROLE-NEG and 0 <> and {: handed:bool :}
+   inv kept or tvar or 0=  kr0 0 <> and  role kr0 xor ROLE-NEG and 0 <> and {: handed:bool :}
    inv kept or handed or 0=  dem 0= and {: join:bool :}
    join  UNIFY-KIND @ UK-LOOP = and {: back:bool :}
    inv kept or handed or join or 0= {: runs:bool :}
@@ -6400,16 +6405,6 @@ variable SGIN   variable SGOUT
 : QUOT-PAIR ( n n -- ) RES-FALSE QUOT-PAIR-AS 2drop 2drop ;
 
 
-\ A strict pair's and a layout family argument's demand stands whatever its
-\ variable holds.
-: ROLE-ALIAS ( n n -- n n )
-   {: a:n b:n :}
-   CUR-STRICT @ CUR-HOLD1 @ or CUR-HOLD2 @ or 0 <> IF a b EXIT THEN
-   a T-BOUND-VAR? IF a T-RES TAG T-QUOT = a T-PROV? and IF CUR-ROLE @ ROLE-D1 invert and CUR-ROLE ! THEN THEN
-   b T-BOUND-VAR? IF b T-RES TAG T-QUOT = b T-PROV? and IF CUR-ROLE @ ROLE-D2 invert and CUR-ROLE ! THEN THEN
-   a b ;
-
-
 \ Both sides are walked, as each walk raises NSCOPE on its variables; QUOT-HIT
 \ then answers for the side that failed.
 : NO-SCOPE-PAIR? ( n n -- bool ) {: a:n b:n :}
@@ -6419,7 +6414,7 @@ variable SGIN   variable SGOUT
    oka okb and ;
 
 
-\ CUR-ROLE takes bits 0-2; the others are flags.
+\ CUR-ROLE takes bits 0-2 and 8 (ROLE-VAR); bits 3-7 are the flags.
 : U-CTX ( -- n )
    CUR-ROLE @
    POINTEE? IF 8 or THEN  CUR-QUOT @ IF 16 or THEN
@@ -6456,6 +6451,16 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET
    t T-BOUND-VAR? IF t T-PROV? ELSE RES-FALSE THEN
    IF t CALL-VAR? 0= ELSE RES-FALSE THEN ;
 
+\ Marks the pair ROLE-VAR where its second term b is a variable whose chain ends
+\ unbound or this call bound; a demanded binding or a strict pair keeps its demand.
+: ROLE-VAR! ( n -- ) {: b:n :}
+   b ISVAR 0=  CUR-STRICT @ 0 <>  or IF EXIT THEN
+   b T-BOUND-VAR? IF
+      b T-PROV? 0= IF EXIT THEN
+      b T-RES ISVAR 0=  b CALL-VAR? 0=  and IF EXIT THEN
+   THEN
+   CUR-ROLE @ ROLE-VAR or CUR-ROLE ! ;
+
 \ Unbinds var id, trailing its link and its TVP bits.
 : TV-UNLINK ( n -- ) {: id:n :}
    id TV-LINK  id 12 TRAIL-LINK   id TV-HOW  id 14 TRAIL-LINK
@@ -6486,7 +6491,7 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET
    ty e 0 TV-HOLD!  how e cells TVP + ARENA-CELL! ;
 
 : U-TERMS ( n n -- )
-   ROLE-ALIAS  CUR-LIT @ IF dup LIT-FREE? IF 0 CUR-LIT ! THEN THEN
+   dup ROLE-VAR!  CUR-LIT @ IF dup LIT-FREE? IF 0 CUR-LIT ! THEN THEN
    2dup {: a:n b:n :}
    T-RES swap T-RES swap
    2dup NO-SCOPE-PAIR? 0= IF STORE-HIT SCOPE-HIT ! U-FAIL EXIT THEN
@@ -6526,11 +6531,11 @@ variable CALL-MARK   variable CALL-WANT   variable CALL-RET
    how TVP-FIX and 0 <> IF RES-FALSE EXIT THEN
    CUR-STRICT @ 0 <>  how TVP-DOWN and dir =  or ;
 
-\ Whether a fits b by the moves' order in the top pair's context, literal and
-\ strictness aside. A query: it leaves the failure record as it found it.
+\ Whether a fits b by the moves' order in the top pair's context and ROLE-VAR,
+\ literal and strictness aside. A query: it leaves the failure record as it found it.
 : MOVE-FITS? ( n n -- bool ) {: a:n b:n :}
    USP @ {: base:n :}   U-TRIAL
-   UNPAIR 2drop  base USP !  -1 MOVE-TRY !
+   UNPAIR nip ROLE-VAR!  base USP !  -1 MOVE-TRY !
    0 CUR-STRICT !  0 CUR-LIT !  1 UNIFY-GEN +!  RES-TRUE UOK !
    a b PAIR  base U-DRAIN-XT  UOK @
    0 MOVE-TRY !  U-UNFAIL  RES-FALSE ;U-TRIAL ;

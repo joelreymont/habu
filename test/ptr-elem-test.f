@@ -294,10 +294,10 @@ private
    s" PE-FOLLOW-SWAP ( -- [ i64 -- i64 ] ) [: I64V swap U8V PICK3 ;]" CERTIFIES
    s" PE-FOLLOW-TOP ( -- [ i64 -- i64 ] ) [: U8V I64V PICK3 ;]" CERTIFIES
    \ A move that fits after its try failed on a callable's tail leaves the
-   \ rejection to the next pair, here `str` for `n`.
+   \ rejection to the next pair, here `str` for the `[ -- n ]` `a` moved to.
    REJECTION:CAPTURE
-   s" PE-MOVE-THEN ( R str [ -- S ] -- S ) [: 1 ;] swap PICK-N execute" CHECK-CANDIDATE! REJECTED T=
-   REJECTION:BUFFER$ s" `PICK-N` takes n" STR:CONTAINS? TTRUE
+   s" PE-MOVE-THEN ( str [ [ -- n ] -- ] [ [ R -- S ] -- ] -- ) FEED-BOTH" CHECK-CANDIDATE! REJECTED T=
+   REJECTION:BUFFER$ s" `FEED-BOTH` takes [ -- n ]" STR:CONTAINS? TTRUE
    REJECTION:BUFFER-OFF ;
 
 \ ---- unchanged behaviour ---------------------------------------------------

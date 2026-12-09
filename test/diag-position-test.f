@@ -3169,6 +3169,89 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" joined-unsigned.f" FIXTURE!
    0 s" E-MISMATCH" s" U" s" :5:21" 5 21 143 144 REJECTED-BOTH ;
 
+\ Lines 1-4: the entry is MAIN while the fixture loads, and pr<a,b> holds two values.
+: VAR-ENTRY-LINES ( -- )
+   SB-RESET
+   S\" : SET-ENTRY ( -- ) s\" MAIN\" CHECK:ENTRY! ;" SB-APPEND LF+
+   s" SET-ENTRY" SB-APPEND LF+
+   S\" : MAIN ( -- ) .\q x\q ;" SB-APPEND LF+
+   s" STRUCTURE pr<a,b> FIELD x a FIELD y b ;STRUCTURE" SB-APPEND LF+ ;
+
+\ Lines 5-6: RUN executes a quotation and FL picks a branch.
+: VAR-FLAG-LINES ( -- )
+   s" : RUN ( [ -- ] -- ) execute ;" SB-APPEND LF+
+   s" TYPED-VARIABLE FL bool" SB-APPEND LF+ ;
+
+: VAR-ENTRY-END ( -- )
+   S\" s\" \" CHECK:ENTRY!" SB-APPEND LF+ ;
+
+\ A call that passes on or drops a record of quotations is charged with none of
+\ them; a quotation taken out of it charges the entry where it is executed.
+: TEST-VAR-QUOT ( -- )
+   s" a call that passes on a record of quotations runs none of them" T-LABEL
+   VAR-ENTRY-LINES
+   s" : PID ( pr<a,b> -- pr<a,b> ) ;" SB-APPEND LF+
+   s" : R ( -- ) [: ;] [: MAIN ;] PR:MAKE PID drop ;" SB-APPEND LF+
+   s" R" SB-APPEND LF+
+   VAR-ENTRY-END
+   s" var-quot-id.f" FIXTURE!
+   s" " 0 LOADED
+   s" a call that drops a record of quotations runs none of them" T-LABEL
+   VAR-ENTRY-LINES
+   s" : PDROP ( pr<a,b> -- ) drop ;" SB-APPEND LF+
+   s" : R ( -- ) [: ;] [: MAIN ;] PR:MAKE PDROP ;" SB-APPEND LF+
+   s" R" SB-APPEND LF+
+   VAR-ENTRY-END
+   s" var-quot-drop.f" FIXTURE!
+   s" " 0 LOADED
+   s" an execute of a quotation a record held runs the entry at the execute" T-LABEL
+   VAR-ENTRY-LINES
+   s" : Q [: ;] [: MAIN ;] PR:MAKE ;" SB-APPEND LF+
+   s" Q PR:UNMAKE execute drop" SB-APPEND LF+
+   VAR-ENTRY-END
+   s" var-quot-exec.f" FIXTURE!
+   s" E-ENTRY-AT-LOAD" s" :6:13" 70 LOADED-AT
+   s" a quotation a literal's own join knows runs the entry where the literal runs it" T-LABEL
+   VAR-ENTRY-LINES  VAR-FLAG-LINES
+   s" : OUTERP ( [ b -- ] pr<a,b> -- ) PR:UNMAKE nip swap execute ;" SB-APPEND LF+
+   s" : R ( -- ) [: FL @ IF drop [: ;] THEN RUN ;] [: ;] [: MAIN ;] PR:MAKE OUTERP ;" SB-APPEND LF+
+   s" R" SB-APPEND LF+
+   VAR-ENTRY-END
+   s" var-quot-own-rec.f" FIXTURE!
+   s" E-ENTRY-AT-LOAD" s" :9:1" 70 LOADED-AT
+   s" a quotation handed straight to such a literal runs the entry there too" T-LABEL
+   VAR-ENTRY-LINES  VAR-FLAG-LINES
+   s" : OUTER2 ( [ a -- ] a -- ) swap execute ;" SB-APPEND LF+
+   s" : R ( -- ) [: FL @ IF drop [: ;] THEN RUN ;] [: MAIN ;] OUTER2 ;" SB-APPEND LF+
+   s" R" SB-APPEND LF+
+   VAR-ENTRY-END
+   s" var-quot-own.f" FIXTURE!
+   s" E-ENTRY-AT-LOAD" s" :9:1" 70 LOADED-AT
+   s" such a literal storing a parsing quotation into a [ -- ] cell is rejected" T-LABEL
+   VAR-ENTRY-LINES  VAR-FLAG-LINES
+   s" TYPED-VARIABLE KV [ -- ]" SB-APPEND LF+
+   s" : R ( -- ) [: parse-name drop ;] [: FL @ IF drop [: ;] THEN KV ! ;] execute ;" SB-APPEND LF+
+   s" R" SB-APPEND LF+
+   VAR-ENTRY-END
+   s" var-quot-own-keep.f" FIXTURE!
+   s" E-MISMATCH" s" :8:69" 70 LOADED-AT
+   s" a branch joining such a literal with one handed a quotation is rejected at THEN" T-LABEL
+   VAR-ENTRY-LINES  VAR-FLAG-LINES
+   s" TYPED-VARIABLE FM bool" SB-APPEND LF+
+   s" : R ( -- ) FL @ IF [: FM @ IF drop [: ;] THEN RUN ;] ELSE [: FM @ IF drop [: MAIN ;] THEN drop ;] THEN [: MAIN ;] swap execute ;" SB-APPEND LF+
+   s" R" SB-APPEND LF+
+   VAR-ENTRY-END
+   s" var-quot-own-join.f" FIXTURE!
+   s" E-MISMATCH" s" :8:99" 70 LOADED-AT
+   s" two quotations of different facts that one variable takes are rejected at the call" T-LABEL
+   SB-RESET
+   s" : T1 ( [ -- ] -- ) drop ;" SB-APPEND LF+
+   s" : T2 ( [ -- renders ] -- ) drop ;" SB-APPEND LF+
+   s" : SAME ( a a -- ) 2drop ;" SB-APPEND LF+
+   s" : R ( -- ) [: T1 ;] [: T2 ;] SAME ;" SB-APPEND LF+
+   s" var-quot-facts.f" FIXTURE!
+   s" E-MISMATCH" s" SAME" 4 30 115 119 REJECTED-AT ;
+
 \ The check cannot follow MADE, so it does not know whether LATE throws or
 \ returns: the load decides a body that catches a quotation calling it, and DD
 \ from the token after LATE on.
@@ -6086,6 +6169,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-RETURNED-QUOT
    TEST-RECURSE-KEPT
    TEST-JOINED-QUOT
+   TEST-VAR-QUOT
    TEST-CATCH-LEFT
    TEST-MAYDIE-LEFT
    TEST-ZERO-LEFT
