@@ -1582,12 +1582,15 @@ public
 private
 6 constant END-OF-FILE-INFO
 : END-OF-FILE ( -- ^u8 ) BLOCK OS-FILE-ABI:END-OF-FILE-OFF + ;
+: SET-END ( n -- bool )
+   END-OF-FILE-INFO END-OF-FILE OS-FILE-ABI:END-OF-FILE-BYTES SET-FILE-INFO 0<> ;
 
 public
+\ Setting the end needs FILE_WRITE_DATA, which an append descriptor lacks: it
+\ sets the end through a second handle, as POSIX truncates through O_APPEND.
 : FTRUNCATE ( n n -- n ) swap HANDLE-OF swap {: h len :}
    len END-OF-FILE LE:U64!
-   h END-OF-FILE-INFO END-OF-FILE OS-FILE-ABI:END-OF-FILE-BYTES SET-FILE-INFO
-   0<> OUTCOME LIBC ;
+   h FILE-WRITE-DATA [: SET-END ;] WITH-ACCESS LIBC ;
 
 \ A tv_nsec FUTIMENS leaves that time for.
 -2 constant UTIME-OMIT
