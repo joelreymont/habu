@@ -29,6 +29,8 @@
 \     OWN-READ        any word                   OWN
 \   EXACT, LOOSE    the step's run returns       the place it    the count as the
 \                                                left            run began, for OWN
+\   EXACT, LOOSE    the step's run returns in    as above; each cell it left is
+\                   LOOSE                        unknown
 \   EXACT           the step's run throws        the place it    the load's
 \                                                left
 \   LOOSE           the step's run throws        as a step that may not run
@@ -40,6 +42,9 @@
 \   EXACT, LOOSE    a step that may not run, and ENDED           the stop record;
 \                   only its run tells                           70 if REJECTED,
 \                                                                else 1
+\   LOOSE           a word the program loaded    ENDED           as a step only
+\                   whose type does not tell                     whose run tells
+\                   what it does
 \   EXACT           a step that may not run, in  ENDED           as a step only
 \                   text not the program's own                   whose run tells
 \   LOOSE           a source starts              ENDED           as a step only
@@ -62,8 +67,12 @@
 \   EXACT, LOOSE    the program's end            ENDED READ      70 if REJECTED
 \
 \ A step may run when its word does not act, was not rejected in this load and
-\ takes no unknown cell. A skipped step's cells are dropped and as many zeros as
-\ it leaves are pushed, each marked unknown. A mark is kept by its cell's
+\ takes no unknown cell, and, in LOOSE, when it is no word the program loaded
+\ whose type does not tell what it does: such a word may decide by memory what
+\ it defines or reads. A skipped step's cells are dropped and as many zeros as
+\ it leaves are pushed, each marked unknown. In LOOSE every cell a step's run
+\ leaves is marked unknown too, since the check cannot tell which runs read
+\ memory a skipped word would have written. A mark is kept by its cell's
 \ address, so an evaluated text sees its caller's; no mark lies at or above the
 \ top of the stack between steps.
 \
@@ -209,15 +218,6 @@ variable MARKS-CAP
 3 constant EARLIER       \ a word before it did not run
 4 constant REJECTS       \ its run recorded a rejection and returned
 
-\ For the step that began with had cells, why it may not run and the word that
-\ caused it.
-: VERDICT ( n -- n n ) {: had:n :}
-   STEP-SYM @ {: sym:n :}
-   STEP-LOST @ 0<> if sym ITSELF exit then
-   STEP-FACTS @ CTL-ACTS and 0<> if sym CAUSE-OF ITSELF exit then
-   had STEP-TAKEN @ - STEP-TAKEN @ MARKED if UNKNOWN exit then
-   drop 0 MAY-RUN ;
-
 \ The tokens the word reads from the source, false when only its run tells.
 : READS ( -- n bool )
    STEP-SYM @ PDECL-FIND {: cnt:n ends:str kept:bool :}
@@ -236,6 +236,25 @@ variable MARKS-CAP
    STEP-LEFT @ 0 < if s" leaves cells its effect does not count" exit then
    s" " ;
 
+variable LOOSE-SYM       \ the word whose skip left EXACT
+
+\ For the step that began with had cells, why it may not run and the word that
+\ caused it; own: a word the program loaded.
+: VERDICT ( n bool -- n n ) {: had:n own:bool :}
+   STEP-SYM @ {: sym:n :}
+   STEP-LOST @ 0<> if sym ITSELF exit then
+   STEP-FACTS @ CTL-ACTS and 0<> if sym CAUSE-OF ITSELF exit then
+   had STEP-TAKEN @ - STEP-TAKEN @ MARKED if UNKNOWN exit then
+   drop
+   own LOOSE? and if UNTOLD$ STR:LEN 0<> if LOOSE-SYM @ EARLIER exit then then
+   0 MAY-RUN ;
+
+\ In LOOSE, marks unknown the cells a step's run left, from position p to the
+\ top of the stack, position t.
+: LEFT-UNKNOWN ( n n -- ) {: p:n t:n :}
+   LOOSE? 0= if exit then
+   p  t p - 0 max  LOOSE-SYM @ MARK ;
+
 \ ---- the place and standard error ----------------------------------------------
 0 constant READ
 1 constant RUN
@@ -247,7 +266,6 @@ variable KEPT-ERR        \ a copy of standard error START makes
 variable NULL-ERR        \ the null device, opened by START
 variable MUTE-AT         \ REJECTION:TALLY as standard error went to NULL-ERR
 variable OWN-AT
-variable LOOSE-SYM       \ the word whose skip left EXACT
 TYPED-VARIABLE RUN-TOKEN str   \ the token of the innermost step whose word runs
 TYPED-VARIABLE OWN-TEXT bool   \ whether the source being read is the program's own
 true OWN-TEXT !

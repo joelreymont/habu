@@ -118,6 +118,7 @@ EXPORT CHECK-RUN:CAUSE-OF
 EXPORT CHECK-RUN:MARK
 EXPORT CHECK-RUN:MARKED
 EXPORT CHECK-RUN:RAN
+EXPORT CHECK-RUN:LEFT-UNKNOWN
 EXPORT CHECK-RUN:VERDICT
 EXPORT CHECK-RUN:MAY-RUN
 EXPORT CHECK-RUN:READS
@@ -659,7 +660,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 \ its token is taken first, since a run that reads source moves the last token.
 : JUDGED ( [ -- ] ^u8 n bool -- ) {: q from:^ had:n own:bool :}
    TOKEN$ {: t:str :}
-   had VERDICT {: cause:n why:n :}
+   had own VERDICT {: cause:n why:n :}
    why MAY-RUN <> if from t cause why SKIP-STEP exit then
    STEP-SYM @ STEP-FACTS @ {: sym:n facts:n :}
    STEP-TAKEN @ STEP-LEFT @ {: took:n left:n :}
@@ -669,7 +670,8 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
       from t sym fell SKIP-STEP exit
    then
    depth {: top:n :}
-   had took -  left 0 max  top RAN ;
+   had took -  left 0 max  top RAN
+   had took -  top LEFT-UNKNOWN ;
 
 \ What the quotations below run: they read no local.
 variable STEP-XT

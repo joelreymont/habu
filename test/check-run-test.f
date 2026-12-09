@@ -212,6 +212,16 @@ create SPOT-BUF PATH-CAP allot
    1 RECORDS=
    s" immediate.f" S\" require src/lib/fs.f\n: IW ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL ; immediate\n: X ( -- n ) IW 1 ;\nX . cr\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-MISMATCH" s" immediate.f:5:18" 70 CHECKS
+   \ Memory FIX skips writing decides what the load reads and defines: after a
+   \ skip each value a run leaves is unknown, and MK, whose type does not tell
+   \ what it does, stops.
+   s" if3.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\nV @ [if] : Q ( -- n ) 1 2 ; [then]\n" PROGRAM
+   s" E-CHECK-STOPPED" s" if3.f:5:5" 1 CHECKS
+   s" if4.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nFIX\nV @ 0= [if] : Q ( -- n ) 1 2 ; [then]\n" PROGRAM
+   s" E-CHECK-STOPPED" s" if4.f:5:8" 1 CHECKS
+   s" mk1.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) V @ if create else parse-name drop then ;\nFIX\nMK FOO\nFOO drop\n" PROGRAM
+   s" E-CHECK-STOPPED" s" mk1.f:6:1" 1 CHECKS
+   s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
    \ A rejected word is named as the source spells it.
    s" rejected.f" S\" : P ( -- bool ) s\" zz\" FS:O-RDONLY 0 open drop true ;\nP [if] [then]\n" PROGRAM
    s" E-UNREQUIRED" s" rejected.f:1:24" 70 CHECKS
@@ -247,7 +257,7 @@ create SPOT-BUF PATH-CAP allot
    s" `STRUCTURE` was rejected" PROG$ GE-EXPECT-ERR-HAS
    s" read-throw.f" S\" require src/lib/fs.f\n: N ( -- n ) s\" %/x\" s\" a\" FS:WRITE-ALL 3 ;\nN drop\n: P ( -- ) parse-name drop 5 throw ;\nP foo\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" read-throw.f:5:1" 1 CHECKS
-   s" `P` threw" PROG$ GE-EXPECT-ERR-HAS
+   s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
    s" decl-exact.f" S\" STRUCTURE sq DERIVE addr BUFFER raw 0 ;STRUCTURE\nbogusword\n: U ( -- n ) SQ:BYTES ;\n" PROGRAM
    s" E-BAD-DECLARATION" s" decl-exact.f:1:37" 70 AGREES ;
 
