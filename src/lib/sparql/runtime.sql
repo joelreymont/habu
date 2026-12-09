@@ -779,7 +779,7 @@ DECLARE translated text; operand text; empty boolean;
         lead boolean; glead boolean; blank boolean:=false; ilead boolean; llead boolean; pl boolean; capl boolean[]:='{}';
         av float8[]:='{0,0,0,0,0,1,0,0,0,0}'; ab float8[]:='{0,0,0,0,0,0,0,0,0,0}'; ap float8[]; al float8[]; ai float8[]; ar float8[];
         rn int:=0; ra float8:=0; rc float8:=0; rf int; rt int;
-        ac float8[]:='{}'; arcs float8; kl int; reps float8; parted boolean; hws float8[]; bytes float8; bat float8; room float8; nbat float8;
+        ac float8[]:='{}'; arcs float8; kl int; reps float8; hws float8[]; bytes float8; bat float8; room float8; nbat float8;
         cells int[]; prs int[]:='{}';
 BEGIN
     IF translate(flags,'ismxq','')<>'' THEN RETURN NULL; END IF;
@@ -871,11 +871,11 @@ BEGIN
     -- (cA+(c-1)E·Z,E,cZ+c-1,f) where not, and the copies after it join it as
     -- P then Q; a back-reference is its group (:1277). k is 1 for a character
     -- below U+0800, and cols for one above (an arc per color of its row,
-    -- subcoloronerow, regc_color.c:894); under i, cases that map to
-    -- each other share their colors and count once, cols if either is above,
-    -- until an atom parts their blocks, as ſ's cases ſ and S part S from s, and
-    -- the color's arcs gain the subcolor's (okcolors, regc_color.c:962-971);
-    -- other cases count each, as each may share another's color; an
+    -- subcoloronerow, regc_color.c:894); under i, a character's cases
+    -- (allcases, regc_locale.c:717) take one color and count once, cols if
+    -- either is above, until an atom parts their blocks, as ſ's cases ſ and S
+    -- part S from s, and the color's arcs gain the subcolor's (okcolors,
+    -- regc_color.c:962-971); an
     -- anchor, whose compile peaks at about 1.6 times an arc's, is 2, and 4
     -- under m, its newline arc beside it, and can match empty: a newline arc
     -- meeting that arc moves past it (combine, regc_nfa.c:1987), and a
@@ -999,15 +999,10 @@ BEGIN
         ELSE ch:=token;
         END IF;
         IF ch IS NOT NULL AND seen[fi] IS NULL THEN
-            IF icase THEN
-                lc:=lower(ch COLLATE "pg_c_utf8"); uc:=upper(ch COLLATE "pg_c_utf8");
-                parted:=lc<>uc AND NOT (ch IN (lc,uc) AND upper(lc COLLATE "pg_c_utf8")=uc AND lower(uc COLLATE "pg_c_utf8")=lc);
-            ELSE lc:=ch; uc:=ch; parted:=false;
+            IF icase THEN lc:=lower(ch COLLATE "pg_c_utf8"); uc:=upper(ch COLLATE "pg_c_utf8");
+            ELSE lc:=ch; uc:=ch;
             END IF;
-            IF parted THEN
-                kl:=CASE WHEN ascii(lc)<2048 THEN 1 ELSE 0 END+CASE WHEN ascii(uc)<2048 THEN 1 ELSE 0 END;
-                ka[fi]:=kl; kc[fi]:=2-kl;
-            ELSIF ascii(lc)<2048 AND ascii(uc)<2048 THEN ka[fi]:=1; kc[fi]:=0;
+            IF ascii(lc)<2048 AND ascii(uc)<2048 THEN ka[fi]:=1; kc[fi]:=0;
             ELSE ka[fi]:=0; kc[fi]:=1;
             END IF;
             -- Its cases (allcases, regc_locale.c:717).
@@ -1131,13 +1126,13 @@ BEGIN
                 END IF;
             END LOOP;
             IF rec THEN rz[fi]:=nr; END IF;
-            IF ch IS NOT NULL AND lc<>uc AND NOT parted THEN prs:=prs||fi||cells; END IF;
+            IF ch IS NOT NULL AND lc<>uc THEN prs:=prs||fi||cells; END IF;
             IF bump THEN gen:=gen+1; END IF;
             IF NOT bump OR ch IS NOT NULL THEN seen[fi]:=gen; END IF;
         END IF;
     END LOOP;
-    -- prs holds each character whose cases count once, then its cases' cells: a
-    -- character or 2048 plus a row. One whose cases ended in two blocks counts each.
+    -- prs holds each character of two cases, then its cases' cells: a character
+    -- or 2048 plus a row. One whose cases ended in two blocks counts each.
     FOR i IN 1..cardinality(prs)/3 LOOP
         IF (CASE WHEN prs[3*i-1]<2048 THEN lows[prs[3*i-1]] ELSE rb[prs[3*i-1]-2048] END
             <>CASE WHEN prs[3*i]<2048 THEN lows[prs[3*i]] ELSE rb[prs[3*i]-2048] END) THEN

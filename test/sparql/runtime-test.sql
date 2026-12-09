@@ -114,6 +114,9 @@ BEGIN
     IF sparql.regex_operand('warrant(y|ies)','i') IS DISTINCT FROM '(?si)warrant(y|ies)'
        OR sparql.regex_operand('(a)b*?c+\1','') IS DISTINCT FROM '(?s)(a)b*c+\1'
        OR sparql.regex_operand('a','z') IS NOT NULL OR sparql.regex_operand('[z-a]','') IS NOT NULL
+       -- Under i, a lone ſ's cases ſ and S take one color: 25,431 arcs, as PostgreSQL's
+       -- compile has; a color each would pass 4 MiB.
+       OR sparql.regex_operand('ſ(?:ſ?){224}','i') IS DISTINCT FROM '(?si)ſ(?:ſ?){224}'
        THEN RAISE EXCEPTION 'regex operand'; END IF;
     BEGIN
         PERFORM sparql.regex_operand('\p{L}','');
