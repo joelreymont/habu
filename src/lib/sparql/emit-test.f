@@ -7588,6 +7588,22 @@ private
       sql VEC:BYTES s" octet_length" STR:COUNT-SUB short <> or if 1+ then
    loop 0 T= ;
 
+\ urn:a of k.a, any predicate of k.q, urn:c of k.hc in graph urn:n:2.
+: ARMED-GRAPH-STORE ( -- str )
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.q\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"graph\": {\"type\": \"uri\", \"value\": \"urn:n:2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}, \"from\": \"k.hc\"}]}" ;
+
+\ A GRAPH, or a union, joined by arms before a later driver is joined once.
+: TEST-GRAPH-ARMED-EARLY ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a GRAPH folded by arms early is no driver" T-LABEL
+   s" SELECT * WHERE { <urn:n:2> <urn:e> ?v5 . ?v3 <urn:a> ?v0 . ?v3 <urn:v> <urn:n:5> . ?v0 <urn:n:6> ?v4 . ?v5 <urn:c> ?v4 . GRAPH <urn:n:2> { ?v3 <urn:c> ?x . FILTER(BOUND(?v3)) } }"
+   ARMED-GRAPH-STORE al PAIR-SQL s" CROSS JOIN k.hc AS t" STR:COUNT-SUB 1 T=
+   s" a union folded by arms early is no driver" T-LABEL
+   s" SELECT * { ?d <urn:m> ?a . { ?c <urn:n> ?a . } UNION { ?s <urn:g> <urn:x> . { <urn:x1> <urn:n> ?c . } UNION { ?s <urn:pred> <urn:x1> . } ?b ?s ?d . } }"
+   LONG-GUARD-STORE
+   s\" {\"P\": {\"urn:x1\": \"{9}\"}, \"refs\": {}, \"names\": {}}"
+   al PAIR-KEYED-SQL s" .p = (E'{9}'::bigint[])[1]" STR:COUNT-SUB 1 T= ;
+
 \ urn:p's object in t.f's rows where c, scope d: a `cols` of a, a part
 \ holding urn:a and urn:b, under ga, and m under g keyed on mk in set M;
 \ and t.h's o keyed on ok in M.
@@ -8062,6 +8078,7 @@ private
    [: TEST-DOCUMENT-ORDER ;] ARENA:WITH [: TEST-SLICED-ORDER ;] ARENA:WITH
    [: TEST-DISTINCT-GROUPED ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
+   [: TEST-GRAPH-ARMED-EARLY ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
    [: TEST-GRAPH-CHAIN ;] ARENA:WITH [: TEST-GRAPH-NEST-ARMS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH

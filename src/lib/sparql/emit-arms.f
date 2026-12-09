@@ -495,9 +495,11 @@ private
    {: it:^ :}
    it ITEM-KIND @ KIND-UNION KIND-EQ it GROUP-BRANCHES NULLABLE:SOME? or ;
 
+\ Whether the item joins as a driver: joined, not folded yet, and no union
+\ that joins by arms.
 : DRIVER? ( ^item -- bool )
    {: it:^ :}
-   it JOINED-ITEM? it LATE-UNION? 0= and ;
+   it JOINED-ITEM? it LATE-UNION? 0= and it ITEM-FOLDED @ 0= and ;
 
 \ The level's one folded item, else NULL-PTR.
 : LONE-FOLDED ( ^level -- ^item )

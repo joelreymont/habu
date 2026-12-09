@@ -166,6 +166,13 @@ STRUCTURE texts DERIVE addr
    s\" select jsonb_set(s,'{sources,3,graph}','{\"type\":\"uri\",\"value\":\"urn:test:7\"}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
+\ The store's rdf:type, edge and mark sources alone, edge's subject and
+\ object of shape id, so a triple of rdf:type reads both node and edge.
+: TYPE-EDGE-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(jsonb_set(jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[1,2,5]')),'{sources,1,s,shape}','\"id\"'),'{sources,1,o,shape}','\"id\"')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 \ The store's description whose fact source gives `rows` with `scope`, F
 \ holding also a row outside it: subject 99, predicate 72 keyed 720.
 : SCOPE-STORE ( ^ARENA:arena -- ^texts )
@@ -523,6 +530,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ On the node sources alone, the query answers the expected document and
 \ its statement names t n times.
 : ON-NODES ( str str n str -- ) [: ON-NODES-IN ;] ARENA:WITH ;
+
+: ON-TYPE-EDGES-IN ( str str n str ^ARENA:arena -- )
+   {: a:^ :} a TYPE-EDGE-STORE a TIMES-ON ;
+
+\ On TYPE-EDGE-STORE, the query answers the expected document and its
+\ statement names t n times.
+: ON-TYPE-EDGES ( str str n str -- ) [: ON-TYPE-EDGES-IN ;] ARENA:WITH ;
 
 : ON-VALUES-IN ( str str n str ^ARENA:arena -- )
    {: a:^ :} a VALUE-STORE a TIMES-ON ;
@@ -2373,7 +2387,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ Its group binding the graph meets it in each source: t:1 t:23 t:7 alone.
    s" SELECT ?g ?s ?p WHERE { ?s a t:10 . GRAPH ?g { ?s ?p ?g } }"
    s" {'head':{'vars':['g','s','p']},'results':{'bindings':[{'g':{'type':'uri','value':'urn:test:7'},'s':{'type':'uri','value':'urn:test:1'},'p':{'type':'uri','value':'urn:test:23'}}]}}"
-   ON-SHARED ;
+   ON-SHARED
+   \ A GRAPH folded by arms early is joined once, its mark source read once.
+   s" SELECT ?v5 ?v3 ?v0 ?v4 ?x WHERE { t:4 t:22 ?v5 . ?v3 a ?v0 . ?v3 t:21 t:2 . ?v4 a ?v0 . ?v5 t:20 ?v4 . GRAPH t:7 { ?v3 t:23 ?x . FILTER(BOUND(?v3)) } }"
+   s" sparql_test.mark" 1
+   s" {'head':{'vars':['v5','v3','v0','v4','x']},'results':{'bindings':[{'v5':{'type':'uri','value':'urn:test:4'},'v3':{'type':'uri','value':'urn:test:1'},'v0':{'type':'uri','value':'urn:test:10'},'v4':{'type':'uri','value':'urn:test:2'},'x':{'type':'uri','value':'urn:test:7'}}]}}"
+   ON-TYPE-EDGES ;
 
 \ GRAPH ?g { P } is P in each named graph, ?g bound after P to that graph.
 : NAMED-GRAPHS ( -- )
