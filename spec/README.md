@@ -1118,8 +1118,9 @@ posts for this one's waiters too, which sends them back to wait. Any guard may
 drop a sign-in's record at any time (END, an idle record, a callback's sweep);
 a link is never idle, so only END and a stale one's missing refresh token drop
 it. A dropped sign-in is held again only by a restart that reads its file,
-since a new one has a new id. A link's make and its look are modelled ahead of
-the code, as calls of FILED and HELD like a sign-in's. Time is not modelled: a
+since a new one has a new id. A link's make and its look, OAUTH-LINK's callback
+and TOKEN, call FILED and HELD as a sign-in's do, and its DROP is END's removal.
+Time is not modelled: a
 fresh record may go stale, and a stale one's token expire, at any step.
 
 It proves that at most one ask is in flight for each record and that a held

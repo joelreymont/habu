@@ -275,7 +275,7 @@ ENUM found
 
 \ A guard's answer: the session's token given; none held; the request's
 \ Origin rejected; or a stale session's renewal not done.
-ENUM guard admitted absent rejected unavailable ;ENUM
+ENUM guard DERIVE eq admitted absent rejected unavailable ;ENUM
 
 \ Held to find, link, drop or read a session, never across an ask.
 TASK:FACILITY TABLE-LOCK
@@ -746,13 +746,18 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    ;MATCH
    dup 0= if 1 WAITERS +! then ;
 
-\ Under TABLE-LOCK, after the renewal a guard waited for: fresh, used now,
-\ while the session's token is unexpired, else expired. It never claims.
-: AWAITED ( ^session ^VEC:vector<u8> -- found )
-   {: session:^ dest:^ :}
-   session UNEXPIRED? 0= if construct found expired exit then
-   session dest USED
-   construct found fresh ;
+\ Under TABLE-LOCK, after the renewal of the serial a guard waited for:
+\ fresh, used now, while the session's token is unexpired; renewing, a waiter
+\ again, when a later session of the digest is being renewed; else expired.
+\ It never claims.
+: AWAITED ( n ^session ^VEC:vector<u8> -- found )
+   {: serial:n session:^ dest:^ :}
+   session UNEXPIRED? if session dest USED construct found fresh exit then
+   session SESSION-SERIAL @ serial = if construct found expired exit then
+   session SESSION-RENEWAL @ MATCH renewal
+      settled OF construct found expired ENDOF
+      asking OF session dest WAITED ENDOF
+   ;MATCH ;
 
 \ Woken from WAKE until the renewal of the round the digest's session of the
 \ serial was found in has ended, then the digest's session as LOOKED and
@@ -760,7 +765,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 : AWAIT ( kind SPAN:span<u8> n n ^VEC:vector<u8> -- found )
    {: k:kind d serial:n round:n dest:^ :}
    begin WAKE TASK:WAIT-SEM k d serial round [: ROUND-OVER? ;] TABLED until
-   k d [: [: nip dest AWAITED ;] LOOKED ;] TABLED ;
+   k d [: [: nip serial swap dest AWAITED ;] LOOKED ;] TABLED ;
 
 \ The vector's content replaced by the text, the old bytes wiped.
 : REPLACED ( str ^VEC:vector<u8> -- )
@@ -887,14 +892,21 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    finally ;
 
 \ The guard's answer to what a look found of the digest's session: a renewal
-\ another guard runs awaited, and the look after it answered.
+\ another guard runs awaited, and the look after it answered; one this guard
+\ ran that found the session of its serial gone, the look after it answered,
+\ since a later session of the digest may be held.
 : GUARD-OF ( found kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
    {: f:found k:kind d dest:^ :}
    f MATCH found
       fresh OF construct guard admitted ENDOF
       absent OF construct guard absent ENDOF
       dropped OF k d FORGOTTEN construct guard absent ENDOF
-      stale OF {: serial:n :} serial k d dest RENEWAL-OF ENDOF
+      stale OF {: serial:n :}
+         serial k d dest RENEWAL-OF
+         dup construct guard absent GUARD-EQ if
+            drop k d dest [: HELD ;] TABLED k d dest RECURSE
+         then
+      ENDOF
       renewing OF {: serial:n round:n :}
          k d serial round dest AWAIT k d dest RECURSE
       ENDOF
