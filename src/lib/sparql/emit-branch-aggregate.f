@@ -384,7 +384,7 @@ STRUCTURE keyed DERIVE addr
    {: plan r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
-   v r SQL-LEN VEC:RESERVE al v NULLABLE:SOME NEW-SINK r WRITE-REL
+   v r SQL-LEN VEC:RESERVE v r WRITE-REL
    plan PLAN-STRINGS INTERNS-KEY v VEC:BYTES SIPHASH:BYTES
    work mark ARENA:CUT ;
 

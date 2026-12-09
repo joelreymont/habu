@@ -6,9 +6,9 @@
 \ or lowers its number and a rewrite is never longer. A reference is
 \ written as the byte $FF, which UTF-8 never holds, and its number: every
 \ other byte is ASCII the compiler writes or a host text read as UTF-8.
-\ One pass over the written statement marks the parameters it reads and
-\ writes `$` over each $FF; where one is unread, the statement is written
-\ again and a second pass rewrites each reference in place.
+\ One walk of the statement's rel marks the parameters it reads; once those
+\ are numbered, the statement is written and each reference rewritten in
+\ place.
 \
 \ The description's texts, a slot's `term`, a source's `graph` and a key
 \ set's keys, are string literals: the host wrote them, store.f checked
@@ -221,14 +221,32 @@ $FF constant PARAMETER-BYTE
    ;MATCH ;
 
 \ Marks in map each reference k the text holds at place k-1, k at most its
-\ count, and writes `$` over its PARAMETER-BYTE.
+\ count.
 : MARK-PARAMETERS ( str ^VEC:vector<u16> -- )
    {: text:str map:^ :}
    0 begin text swap NEXT-PARAMETER dup text STR:LEN < while
-      {: at:n :}  [char] $ text STR:DATA at + c!
-      text at REFERENCE {: k:n e:n :}
+      {: at:n :}  text at REFERENCE {: k:n e:n :}
       1 map k 1- VEC:AT !  e
    repeat drop ;
+
+\ Marks in map each reference the rel's text holds, as WRITE-REL walks it;
+\ answers the bytes WRITE-REL writes of it.
+: MARK-REL ( ^rel ^VEC:vector<u16> -- n )
+   {: r:^ map:^ :}
+   0 r REL-FIRST@ begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF {: p:^ :} p PIECE-TEXT @ {: t:str :}
+            t map MARK-PARAMETERS t STR:LEN +
+            p PIECE-REL @ MATCH nullable
+               none OF ENDOF
+               some OF map RECURSE + ENDOF
+            ;MATCH
+            r p NEXT-PIECE true
+         ENDOF
+      ;MATCH
+   while repeat drop
+   r OPEN$ {: open:str :} open map MARK-PARAMETERS open STR:LEN + ;
 
 \ Numbers map's marked parameters from 1 in order; answers how many.
 : NUMBER-MARKED ( ^VEC:vector<u16> -- n )
@@ -238,11 +256,12 @@ $FF constant PARAMETER-BYTE
       at @ 0<> if 1+ dup >U16 at ! then
    loop ;
 
-\ Copies the text's n bytes from the first offset to the second, no later;
-\ answers the second past them.
+\ Copies the text's n bytes from the first offset to the second, no later,
+\ none where they are one; answers the second past them.
 : SHIFT ( str n n n -- n )
    {: t:str from:n to:n len:n :}
-   t STR:DATA from + t STR:DATA to + len BYTE-COPY to len + ;
+   from to <> if t STR:DATA from + t STR:DATA to + len BYTE-COPY then
+   to len + ;
 
 \ Writes `$` and the number at the text's offset; answers the offset past.
 : +REFERENCE ( str n n -- n )
@@ -348,9 +367,14 @@ $FF constant PARAMETER-BYTE
 \ PostgreSQL's pg_type OID of jsonb.
 3802 >U32 constant JSONB-OID
 
-\ Appends reference k, PARAMETER-BYTE and k.
+\ Appends reference k, PARAMETER-BYTE and k, in one append: a reference
+\ never spans two strings of the rel.
 : +PARAMETER ( ^rel n -- )
-   {: v:^ k:n :} PARAMETER-BYTE v +BYTE c! v k +INT ;
+   {: v:^ k:n :}
+   k FMT:INT$ {: digits:str :}
+   v digits STR:LEN 1+ OPEN-BYTES {: at:^ :}
+   PARAMETER-BYTE at c!
+   digits STR:DATA at 1+ digits STR:LEN BYTE-COPY ;
 
 \ Appends the term node's parameter, JSONB.
 : +TERM-ARG ( ^plan ^rel n -- )
@@ -416,15 +440,5 @@ $FF constant PARAMETER-BYTE
    loop {: at:n :}
    v f at f STR:LEN at - STR:SLICE +SQL
    f STR:LEN v SQL-LEN - v +COPIES ;
-
-\ Numbers map's marked parameters, each mark becoming its new number; where
-\ one is unread, writes the rel again from sql's offset, which the sink
-\ appends to, and rewrites it by map.
-: NUMBER-READ ( ^sink ^rel ^VEC:vector<u8> n ^VEC:vector<u16> -- )
-   {: out:^ r:^ sql:^ at:n map:^ :}
-   map NUMBER-MARKED map VEC:COUNT = if exit then
-   sql at VEC:RESIZE  out r WRITE-REL
-   sql VEC:BYTES at STR-SKIP map RENUMBER {: len:n :}
-   sql at len + VEC:RESIZE ;
 
 ;package

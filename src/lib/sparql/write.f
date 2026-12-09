@@ -1,7 +1,5 @@
-\ write.f - a statement's text, written from its rel into a sink, and a
-\ rel's digest. A sink counts the bytes it is given and appends them to its
-\ vector, if it has one, so one writing sizes the text and the next writes
-\ it. The writer takes no plan and cannot reject.
+\ write.f - a statement's text, written from its rel onto a vector's end,
+\ and a rel's digest. The writer takes no plan and cannot reject.
 \ A rel's digest is SipHash over the bytes the writer writes of it, each
 \ child rel taken as that rel's own digest, one word, in place of its
 \ bytes, so each byte is hashed once however deeply rels nest. Rels
@@ -12,7 +10,7 @@
 \ part of its rel reached and the bytes of it passed. It compares the
 \ shorter of the two strings the cursors stand in, at most the bytes left
 \ to compare, then moves both past it, so it reads each byte once.
-\ STORAGE CLASS. CALLER-OWNED: the sink, its vector, the arena a digest's
+\ STORAGE CLASS. CALLER-OWNED: the vector written to, the arena a digest's
 \ states are made in and HEAD='s cursors are the caller's.
 
 require src/lib/allocator.f
@@ -24,41 +22,23 @@ require src/lib/sparql/statement.f
 package SPARQL
 private
 
-STRUCTURE sink DERIVE addr
-   FIELD count n
-   FIELD out nullable<VEC:vector<u8>>
-;STRUCTURE
-
-: NEW-SINK ( ^ALLOC:allocator nullable<VEC:vector<u8>> -- ^sink )
-   {: al:^ out :}
-   al [type] sink ALLOC:NEW {: k:^ :}
-   0 k SINK-COUNT ! out k SINK-OUT ! k ;
-
-: SINK+ ( ^sink str -- )
-   {: k:^ s:str :}
-   s STR:LEN k SINK-COUNT +!
-   k SINK-OUT @ MATCH nullable
-      none OF ENDOF
-      some OF s swap VEC:APPEND ENDOF
-   ;MATCH ;
-
-\ The rel's pieces, each its text then its child, and its open text;
+\ Appends the rel's pieces, each its text then its child, and its open text;
 \ children nest.
-: WRITE-REL ( ^sink ^rel -- )
-   {: k:^ r:^ :}
+: WRITE-REL ( ^VEC:vector<u8> ^rel -- )
+   {: v:^ r:^ :}
    r REL-FIRST@ begin
       MATCH nullable
          none OF NULLABLE:NONE false ENDOF
-         some OF {: p:^ :} k p PIECE-TEXT @ SINK+
+         some OF {: p:^ :} p PIECE-TEXT @ v VEC:APPEND
             p PIECE-REL @ MATCH nullable
                none OF ENDOF
-               some OF {: ch:^ :} k ch RECURSE ENDOF
+               some OF {: ch:^ :} v ch RECURSE ENDOF
             ;MATCH
             r p NEXT-PIECE true
          ENDOF
       ;MATCH
    while repeat drop
-   r OPEN? if k r OPEN$ SINK+ then ;
+   r OPEN? if r OPEN$ v VEC:APPEND then ;
 
 \ The rel's digest, keyed by k0 k1, kept in its tail; a rel with no tail is
 \ hashed at each call. The arena holds at most one state per nesting level.

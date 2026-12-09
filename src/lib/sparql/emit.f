@@ -595,9 +595,9 @@ private
    then
    params PARAMETER+ ;
 
-\ Appends the statement with only the CTEs and `lookup` joins it reads,
-\ counted first so the arena holds no copy; pushes to params each
-\ parameter it reads, $1 first.
+\ Appends the statement with only the CTEs and `lookup` joins it reads, sized
+\ first so sql grows once, after pushing to params each parameter it reads,
+\ $1 first: nothing is taken from either arena once the statement is written.
 : EMIT-PLAN ( ^plan ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
    ^VEC:vector<PG:parameter> -- )
    {: plan:^ store:^ members:^ sql:^ params :}
@@ -674,17 +674,16 @@ private
    lates VEC:COUNT 0 ?do lates i VEC:AT @ UNLINK-JOIN loop
    t MARK-NEEDS
    plan ctes CTES-FIRST @ t WITH-REL {: r:^ :}
-   al NULLABLE:NONE NEW-SINK {: count:^ :}
-   count r WRITE-REL
-   sql VEC:COUNT {: at:n :}
-   sql  at count SINK-COUNT @ +  VEC:RESERVE
-   al sql NULLABLE:SOME NEW-SINK {: out:^ :}  out r WRITE-REL
-   al plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
-   sql VEC:BYTES at STR-SKIP map MARK-PARAMETERS
-   out r sql at map NUMBER-READ
+   plan PLAN-STATEMENT @ TEXTS-AL @ plan PLAN-ARGUMENTS @ SEG-COUNT
+   [type] u16 VEC:NEW {: map:^ :}
+   r map MARK-REL {: len:n :}
+   map NUMBER-MARKED drop
+   sql VEC:COUNT {: at:n :}  sql at len + VEC:RESERVE
    map VEC:COUNT 0 ?do
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then
-   loop ;
+   loop
+   sql r WRITE-REL
+   sql VEC:BYTES at STR-SKIP map RENUMBER {: n:n :}  sql at n + VEC:RESIZE ;
 
 \ Answers -1, or past the arena's limit the token of the node whose compile
 \ ran.
