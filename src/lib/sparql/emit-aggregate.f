@@ -952,6 +952,6 @@ STRUCTURE order-key DERIVE addr
    from s" (" +TEXT
    plan from r g keys plan TREE query GROUP-BY-NODE 0<> true false
    +GROUPED-SELECT
-   plan from g CLOSE-GROUPS ;
+   plan from g CLOSE-GROUPS 1 g +TABLES ;
 
 ;package

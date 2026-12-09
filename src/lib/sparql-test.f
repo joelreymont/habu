@@ -949,6 +949,64 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ On LISTED-STORE the query answers the expected document.
 : LISTED ( str str -- ) [: LISTED-IN ;] ARENA:WITH ;
 
+\ Rows 1 and 2 of one table by a unique subject: urn:t's o is kind, the
+\ other row, and urn:na's is a, NULL for row 1.
+: FENCE-MAYBE-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT * FROM (VALUES (1::bigint,2::bigint,NULL::bigint),(2,1,1)) t(id,kind,a))','graph':null,'s':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'urn:t'}},'o':{'col':'kind','shape':'id'}},{'from':'(SELECT * FROM (VALUES (1::bigint,2::bigint,NULL::bigint),(2,1,1)) t(id,kind,a))','graph':null,'s':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'urn:na'}},'o':{'col':'a','shape':'id'}}]}"
+   a UNQUOTE s" {}" a UNQUOTE a STORE-TEXTS ;
+
+: FENCE-MAYBE-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?y0 ?m ?k WHERE { ?y0 <urn:t> ?y1 . ?y1 <urn:t> ?y2 . ?y2 <urn:t> ?y3 . ?y3 <urn:t> ?y4 . ?y4 <urn:t> ?y5 . ?y5 <urn:t> ?y6 . ?y6 <urn:t> ?y7 . ?y7 <urn:t> ?y8 OPTIONAL { ?y0 <urn:na> ?m } ?m <urn:t> ?k }"
+   a FENCE-MAYBE-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ s" {'head':{'vars':['y0','m','k']},'results':{'bindings':[{'y0':{'type':'uri','value':'urn:test:1'},'m':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:2'}},{'y0':{'type':'uri','value':'urn:test:1'},'m':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:1'}},{'y0':{'type':'uri','value':'urn:test:2'},'m':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:2'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then ;
+
+\ A triple binding an OPTIONAL's ?m past a level's eight tables, in a fence,
+\ binds ?m where the OPTIONAL matched nothing.
+: FENCE-MAYBE ( -- ) [: FENCE-MAYBE-IN ;] ARENA:WITH ;
+
+: FENCE-MERGED-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?y0 ?m WHERE { ?y0 <urn:t> ?y1 . ?y1 <urn:t> ?y2 . ?y2 <urn:t> ?y3 . ?y3 <urn:t> ?y4 . ?y4 <urn:t> ?y5 . ?y5 <urn:t> ?y6 . ?y6 <urn:t> ?y7 . ?y7 <urn:t> ?y8 OPTIONAL { ?y0 <urn:na> ?m } ?m <urn:t> ?y0 . ?y1 <urn:na> ?m }"
+   a FENCE-MAYBE-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ s" {'head':{'vars':['y0','m']},'results':{'bindings':[]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then ;
+
+\ A triple meeting ?m after a fence merged it meets the fence's value: ?y1's
+\ urn:na is no ?m the fence bound, so no row answers.
+: FENCE-MERGED ( -- ) [: FENCE-MERGED-IN ;] ARENA:WITH ;
+
+: FENCE-UNION-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?y0 ?m ?k WHERE { ?y0 <urn:t> ?y1 . ?y1 <urn:t> ?y2 . ?y2 <urn:t> ?y3 . ?y3 <urn:t> ?y4 . ?y4 <urn:t> ?y5 . ?y5 <urn:t> ?y6 . ?y6 <urn:t> ?y7 . ?y7 <urn:t> ?y8 OPTIONAL { ?y0 <urn:na> ?m } { ?m <urn:t> ?k } UNION { ?y0 <urn:t> ?k } }"
+   a FENCE-MAYBE-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ s" {'head':{'vars':['y0','m','k']},'results':{'bindings':[{'y0':{'type':'uri','value':'urn:test:1'},'m':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:2'}},{'y0':{'type':'uri','value':'urn:test:1'},'m':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:1'}},{'y0':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:2'}},{'y0':{'type':'uri','value':'urn:test:2'},'m':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:2'}},{'y0':{'type':'uri','value':'urn:test:2'},'m':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:1'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then ;
+
+\ A union binding an OPTIONAL's ?m in one branch past a level's eight
+\ tables, in a fence, binds ?m where the OPTIONAL matched nothing.
+: FENCE-UNION ( -- ) [: FENCE-UNION-IN ;] ARENA:WITH ;
+
+\ Subjects 1 and 2, each with predicates 101 to 113 and two objects per
+\ predicate: s*10 and s*10+1, or s*100 and s*100+1 for 113.
+: FENCE-STAR-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT s::bigint, p::bigint, (CASE WHEN p = 113 THEN s * 100 ELSE s * 10 END + k)::bigint AS o FROM generate_series(1,2) AS g(s), generate_series(101,113) AS h(p), generate_series(0,1) AS i(k))','graph':null,'s':{'col':'s','shape':'id'},'p':{'col':'p','shape':'id'},'o':{'col':'o','shape':'id'}}]}"
+   a UNQUOTE s" {}" a UNQUOTE a STORE-TEXTS ;
+
+: FENCE-STAR-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?x ?o ?z WHERE { ?x <urn:test:101> ?o . ?x <urn:test:102> ?o . ?x <urn:test:103> ?o . ?x <urn:test:104> ?o . ?x <urn:test:105> ?o . ?x <urn:test:106> ?o . ?x <urn:test:107> ?o . ?x <urn:test:108> ?o . ?x <urn:test:109> ?o . ?x <urn:test:110> ?o . ?x <urn:test:111> ?o . ?x <urn:test:112> ?o . ?x <urn:test:113> ?z }"
+   a FENCE-STAR-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   doc $ s" {'head':{'vars':['x','o','z']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:10'},'z':{'type':'uri','value':'urn:test:100'}},{'x':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:10'},'z':{'type':'uri','value':'urn:test:101'}},{'x':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:11'},'z':{'type':'uri','value':'urn:test:100'}},{'x':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:11'},'z':{'type':'uri','value':'urn:test:101'}},{'x':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:20'},'z':{'type':'uri','value':'urn:test:200'}},{'x':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:20'},'z':{'type':'uri','value':'urn:test:201'}},{'x':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:21'},'z':{'type':'uri','value':'urn:test:200'}},{'x':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:21'},'z':{'type':'uri','value':'urn:test:201'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then ;
+
+\ A star of 13 triples, its last five in fences past a level's eight tables,
+\ answers the rows its triples join to.
+: FENCE-STAR ( -- ) [: FENCE-STAR-IN ;] ARENA:WITH ;
+
 \ The query's document on a limit of so many bytes.
 : ANSWER-WITHIN ( str n ^ARENA:arena -- ^VEC:vector<u8> )
    {: q:str bytes:n a:^ :}
@@ -1402,6 +1460,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['p','n']},'results':{'bindings':[{'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}},{'p':{'type':'uri','value':'urn:test:71'},'n':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    [: LOOKUP-FACT-STORE ;] HOLDS-ON ;
 
+\ Sources by a unique subject: of the fact table, urn:a's object the p of
+\ predicate's row by pid; of node 1, urn:t's its kind and urn:na's its label.
+: FENCE-LOOKUP-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(s,'{sources}','[{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:t\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\"}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:na\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"}}]')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
 \ The query on MISSING-STORE names t and answers as w on LOOKUP-STORE.
 : MISSING-AS ( str str str ^ARENA:arena -- )
    {: q:str t:str w:str a:^ :}
@@ -1453,6 +1518,39 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?s ?l WHERE { ?s t:85 ?m OPTIONAL { ?s t:86 ?l } FILTER(?l != t:72) }"
    s" {'head':{'vars':['s','l']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:851'},'l':{'type':'uri','value':'urn:test:70'}}]}}"
    [: KEPT-LOOKUP-IN ;] ARENA:WITH ;
+
+
+\ A `lookup` a fence joins on t:851's kept row is read in the fence alone:
+\ t:851's and t:852's rows and three subjects with their joins make eight,
+\ and past the OPTIONAL t:851's t:86 for ?c1 opens the fence that ?c0's joins.
+: FENCE-KEYS ( -- )
+   s" SELECT * WHERE { t:851 t:85 ?k . t:852 t:85 ?k2 . ?w0 t:86 ?c0 . ?w1 t:86 ?c1 . ?w2 t:86 ?c2 OPTIONAL { ?w0 t:85 ?z } t:851 t:86 ?c1 . t:851 t:86 ?c0 }"
+   s" {'head':{'vars':['k','k2','w0','c0','w1','c1','w2','c2','z']},'results':{'bindings':[{'k':{'type':'uri','value':'urn:test:1'},'k2':{'type':'uri','value':'urn:test:1'},'w0':{'type':'uri','value':'urn:test:851'},'c0':{'type':'uri','value':'urn:test:70'},'w1':{'type':'uri','value':'urn:test:851'},'c1':{'type':'uri','value':'urn:test:70'},'w2':{'type':'uri','value':'urn:test:851'},'c2':{'type':'uri','value':'urn:test:70'},'z':{'type':'uri','value':'urn:test:1'}}]}}"
+   [: KEPT-LOOKUP-IN ;] ARENA:WITH ;
+
+\ A `lookup` a fence joins is joined again, the FROM item of a fence of its
+\ own, where ?x's urn:a reads it past the fence: each fact's subject with
+\ node 1 seven times.
+: FENCE-LOOKUP ( -- )
+   s" SELECT * WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?y6 <urn:t> ?c6 . ?x <urn:a> ?a OPTIONAL { ?y0 <urn:na> ?n } ?x <urn:a> ?a2 }"
+   s" FROM sparql_test.predicate AS t9o WHERE t9o.pid = t10.c1 AND"
+   s" {'head':{'vars':['y0','c0','y1','c1','y2','c2','y3','c3','y4','c4','y5','c5','y6','c6','x','a','n','a2']},'results':{'bindings':[{'y0':{'type':'uri','value':'urn:test:1'},'c0':{'type':'uri','value':'urn:test:10'},'y1':{'type':'uri','value':'urn:test:1'},'c1':{'type':'uri','value':'urn:test:10'},'y2':{'type':'uri','value':'urn:test:1'},'c2':{'type':'uri','value':'urn:test:10'},'y3':{'type':'uri','value':'urn:test:1'},'c3':{'type':'uri','value':'urn:test:10'},'y4':{'type':'uri','value':'urn:test:1'},'c4':{'type':'uri','value':'urn:test:10'},'y5':{'type':'uri','value':'urn:test:1'},'c5':{'type':'uri','value':'urn:test:10'},'y6':{'type':'uri','value':'urn:test:1'},'c6':{'type':'uri','value':'urn:test:10'},'x':{'type':'uri','value':'urn:test:40'},'a':{'type':'uri','value':'urn:test:70'},'a2':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'Lathe'}},{'y0':{'type':'uri','value':'urn:test:1'},'c0':{'type':'uri','value':'urn:test:10'},'y1':{'type':'uri','value':'urn:test:1'},'c1':{'type':'uri','value':'urn:test:10'},'y2':{'type':'uri','value':'urn:test:1'},'c2':{'type':'uri','value':'urn:test:10'},'y3':{'type':'uri','value':'urn:test:1'},'c3':{'type':'uri','value':'urn:test:10'},'y4':{'type':'uri','value':'urn:test:1'},'c4':{'type':'uri','value':'urn:test:10'},'y5':{'type':'uri','value':'urn:test:1'},'c5':{'type':'uri','value':'urn:test:10'},'y6':{'type':'uri','value':'urn:test:1'},'c6':{'type':'uri','value':'urn:test:10'},'x':{'type':'uri','value':'urn:test:42'},'a':{'type':'uri','value':'urn:test:70'},'a2':{'type':'uri','value':'urn:test:70'},'n':{'type':'literal','value':'Lathe'}},{'y0':{'type':'uri','value':'urn:test:1'},'c0':{'type':'uri','value':'urn:test:10'},'y1':{'type':'uri','value':'urn:test:1'},'c1':{'type':'uri','value':'urn:test:10'},'y2':{'type':'uri','value':'urn:test:1'},'c2':{'type':'uri','value':'urn:test:10'},'y3':{'type':'uri','value':'urn:test:1'},'c3':{'type':'uri','value':'urn:test:10'},'y4':{'type':'uri','value':'urn:test:1'},'c4':{'type':'uri','value':'urn:test:10'},'y5':{'type':'uri','value':'urn:test:1'},'c5':{'type':'uri','value':'urn:test:10'},'y6':{'type':'uri','value':'urn:test:1'},'c6':{'type':'uri','value':'urn:test:10'},'x':{'type':'uri','value':'urn:test:43'},'a':{'type':'uri','value':'urn:test:71'},'a2':{'type':'uri','value':'urn:test:71'},'n':{'type':'literal','value':'Lathe'}}]}}"
+   [: FENCE-LOOKUP-STORE ;] HOLDS-ON ;
+
+\ Sources by a unique subject: of node 1, urn:t's its kind and urn:na's its
+\ label; of the fact table, p predicate's p by pid and o node's label by o.
+: FENCE-ROOM-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s\" select jsonb_set(jsonb_set(s,'{keys,nodes}','\"bigint[]\"'),'{sources}','[{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:t\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\"}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:na\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"}},{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"key\":{\"col\":\"o\",\"set\":\"nodes\",\"lookup\":{\"from\":\"sparql_test.node\",\"on\":\"id\"}}}}]')::text from sparql_test.store($1::bigint) s"
+   s" 1048576" a KEYED-STORE ;
+
+\ Six subjects and ?x's row and two joins make nine, so a fence; past the
+\ OPTIONAL r has room to join ?x's t:70 label, which facts 40 and 42 have.
+: FENCE-ROOM ( -- )
+   s" SELECT ?x ?p ?l ?n ?l2 WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?x ?p ?l FILTER(?p NOT IN (<urn:t>, <urn:na>)) OPTIONAL { ?y0 <urn:na> ?n } ?x <urn:test:70> ?l2 }"
+   s" LEFT JOIN sparql_test.node AS t8o ON t8o.id = t9.c2"
+   s" {'head':{'vars':['x','p','l','n','l2']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:40'},'p':{'type':'uri','value':'urn:test:70'},'l':{'type':'literal','value':'B'},'n':{'type':'literal','value':'Lathe'},'l2':{'type':'literal','value':'B'}},{'x':{'type':'uri','value':'urn:test:42'},'p':{'type':'uri','value':'urn:test:70'},'l':{'type':'literal','value':'é'},'n':{'type':'literal','value':'Lathe'},'l2':{'type':'literal','value':'é'}}]}}"
+   [: FENCE-ROOM-STORE ;] HOLDS-ON ;
 
 \ A constant IRI at a keyed slot or a constant subject reads the fact
 \ source's F where c is true, the subject under an EXISTS on `from`; else
@@ -7015,7 +7113,8 @@ TYPED-VARIABLE DRAWS PROP:config
    s" test/sparql/host.sql" RUN-SQL
    SPELLINGS SLOTS SHAPES NESTED-PARTS ALL-SOURCES CONSTANT-OBJECT KEY-SETS
    STRING-KEYS FIXED-KEYS UNMATCHED-KEYS PLAIN-CONDITIONS KEY-GROUPS TWO-LOOKUPS
-   MISSING-ROWS KEPT-LOOKUPS ONE-ROW-VALUES JOINED-VALUES EMPTY-ROW-VALUES
+   FENCE-LOOKUP FENCE-ROOM MISSING-ROWS KEPT-LOOKUPS FENCE-KEYS ONE-ROW-VALUES
+   JOINED-VALUES EMPTY-ROW-VALUES
    SCOPE-READS SCOPE-TWO-C TWO-WHERES-C ROWS-ARM ARM-NO-OK SCOPE-ARMS SCOPE-JOINS
    SCOPE-TERMS
    ROWS-READS CALL-STRINGS DOLLAR-CALLS ROWS-KEYED ROW-JOINS SCOPED-COUNT ONE-EXISTS TYPED-COLUMNS DRIVEN JOINS
@@ -7041,7 +7140,8 @@ TYPED-VARIABLE DRAWS PROP:config
    STAR-COUNTS SUBQUERIES
    BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LEVELS UUIDS
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
-   VOLATILE-VALUES VOLATILE-CHOICE FENCES EARLY-EXISTS
+   VOLATILE-VALUES VOLATILE-CHOICE FENCES FENCE-MAYBE FENCE-MERGED FENCE-UNION
+   FENCE-STAR EARLY-EXISTS
    DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS
    CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS MAYBE-MET-ROWS HOST-NAMES
    REWRITES UNBALANCED ;

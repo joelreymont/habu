@@ -302,10 +302,10 @@ private
    t s" )" +SQL  plan NEW-SQL {: v:^ :}
    v s" (SELECT x.* FROM " +SQL v t +REL v s"  AS x" +SQL v keys +ORDER v ;
 
-\ r's solutions projected to names, a derived table in frame into, native
-\ where native, sorted and sliced, and the keys, its columns where read.
+\ r's solutions projected to names, a derived table in frame into, sorted and
+\ sliced, with its tables and keys, its columns where read; native where native.
 : SELECTED ( ^plan n ^relation n nullable<VEC:vector<^item>> ^VEC:vector<n>
-      bool -- ^rel ^VEC:vector<binding> ^VEC:vector<order-key> )
+      bool -- ^rel ^VEC:vector<binding> n ^VEC:vector<order-key> )
    {: plan query:n r:^ into:n late names:^ read:bool :}
    plan query r +CELL-BINDINGS
    plan query r GROUPS {: s:^ :}
@@ -326,7 +326,10 @@ private
    grouped if plan v keys ABOVE-SORT else v then {: t:^ :}
    plan query t SLICE-SQL
    t s" )" +SQL
-   t cols keys ;
+   \ PostgreSQL pulls the table up unless it is distinct, sorts or slices.
+   keys VEC:COUNT 0<> distinct or plan query SLICED? or
+   if 1 else d RELATION-TABLES @ then {: tables:n :}
+   t cols tables keys ;
 
 \ Each binding of cols becomes, in place, its column of the projection under
 \ alias: its value alone where no late item joins it after the slice.
@@ -355,11 +358,11 @@ private
    fixed bytes > if v ha bytes OVERSIZE v exit then
    plan PLAN-AFTER-SLICE @ {: late:^ :}
    plan query r plan PLAN-FRAME @ late NULLABLE:SOME names true SELECTED
-      {: t:^ cols:^ keys:^ :}
+      {: t:^ cols:^ tables:n keys:^ :}
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan NAMING-ALIAS {: alias:str :}  t from alias +AS-OF
    plan alias late cols READ-PROJECTION
-   plan from where cols RELATION-OF {: p:^ :}
+   plan from where cols RELATION-OF {: p:^ :} tables p +TABLES
    plan PLAN-NODE @ {: was:n :}
    late VEC:COUNT 0 ?do
       late i VEC:AT @ {: it:^ :} plan it AT-ITEM
@@ -468,12 +471,13 @@ private
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
-      SELECTED drop {: t:^ cols:^ :}
+      SELECTED drop {: t:^ cols:^ tables:n :}
    plan query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    plan POP-LEVEL  whole plan PLAN-WHOLE !
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
-   plan items query plan table cols SUBSTITUTED cols false CHILD-ITEM
+   plan items query plan table cols SUBSTITUTED cols tables false
+   CHILD-ITEM
    plan items was added plan query PLAIN-SELECT? +TABLE-READS ;
 
 \ The query's text, which the statement writes after the plan's CTEs.
@@ -521,8 +525,29 @@ private
       ENDOF
    ;MATCH again ;
 
-\ Writes each rows read's columns into its list.
+\ Writes fence g's columns into its list as `<col> AS c<n>`, n the place, each
+\ after `, `, the first after a space where g has no own columns.
+: FILL-FENCE-LIST ( ^kept-fence -- )
+   {: g:^ :} g KEPT-FENCE-READS @ {: r:^ :} r ROWS-READ-LIST @ {: v:^ :}
+   1 r ROWS-READ-FIRST @ begin MATCH nullable
+      none OF drop exit ENDOF
+      some OF {: n:n c:^ :}
+         v n 1 = g KEPT-FENCE-OWN @ 0= and if s"  " else s" , " then +SQL
+         v c READ-COLUMN-NAME @ +SQL v s"  AS c" +SQL v n +INT
+         n 1+ c READ-COLUMN-NEXT @
+      ENDOF
+   ;MATCH again ;
+
+\ Writes each fence's columns, from first on, into its list.
+: FILL-FENCE-LISTS ( nullable<kept-fence> -- )
+   begin MATCH nullable
+      none OF exit ENDOF
+      some OF {: g:^ :} g FILL-FENCE-LIST g KEPT-FENCE-NEXT @ ENDOF
+   ;MATCH again ;
+
+\ Writes each rows read's and fence's columns into its list.
 : FILL-READ-LISTS ( ^plan -- )
+   dup PLAN-FENCES @ FILL-FENCE-LISTS
    PLAN-ROWS-READS @ begin MATCH nullable
       none OF exit ENDOF
       some OF {: r:^ :}
@@ -608,7 +633,7 @@ private
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ 16 MAP:HASH-KEY INTERNS-INIT
    al 0 [type] datatype-member VEC:NEW plan PLAN-DATATYPE-MEMBERS !
-   NULLABLE:NONE plan PLAN-ROWS-READS !
+   NULLABLE:NONE plan PLAN-ROWS-READS !  NULLABLE:NONE plan PLAN-FENCES !
    al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
    al store STORE-HEADS @ VEC:COUNT [type] nullable<cte> VEC:NEW
    plan PLAN-HEAD-CTES !

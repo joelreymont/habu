@@ -692,7 +692,7 @@ STRUCTURE reader DERIVE addr
    {: r:^ item:str :}
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if item r RELATION-TABLE ! then
-   r s"  CROSS JOIN " +JOIN from ;
+   r s"  CROSS JOIN " +JOIN 1 r +TABLES from ;
 
 : +FROM ( ^relation str str -- )
    {: r:^ item:str alias:str :}
@@ -1313,7 +1313,8 @@ STRUCTURE reader DERIVE addr
    rd 0 READER-PART row SUBJECT-ROW-NODE !
    src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
    src SOURCE-S @ row SUBJECT-ROW-SLOT !
-   alias row SUBJECT-ROW-ALIAS !  false row SUBJECT-ROW-MAYBE ! ;
+   alias row SUBJECT-ROW-ALIAS !  false row SUBJECT-ROW-MAYBE !
+   NULLABLE:NONE row SUBJECT-ROW-KEYS ! ;
 
 \ Whether the row is the source's by its subject slot for the node.
 : ROW-OF? ( ^plan ^subject-row n ^source -- bool )
@@ -1379,34 +1380,24 @@ STRUCTURE reader DERIVE addr
    plan WORK-AL [type] joins ALLOC:NEW {: j:^ :}
    r j JOINS-FROM ! keys j JOINS-KEYS ! j ;
 
-\ The plan's list of kept rows' joins, made at the first ask by the
-\ statement's allocator, as the list outlives a region.
-: JOINED-LIST ( ^plan -- ^VEC:vector<joined> )
-   {: plan :}
-   plan PLAN-JOINED @ dup NULL-PTR = if
-      drop plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] joined VEC:NEW
-      dup plan PLAN-JOINED !
-   then ;
+\ The keys joined into the FROM item the kept row is read under, made at
+\ the first ask by the statement's allocator, as they outlive a region.
+: ROW-KEYS ( ^plan ^subject-row -- ^VEC:vector<key-join> )
+   {: plan row:^ :}
+   row SUBJECT-ROW-KEYS @ MATCH nullable
+      none OF
+         plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] key-join VEC:NEW
+         dup NULLABLE:SOME row SUBJECT-ROW-KEYS !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
 
-\ The keys joined into the FROM item a kept row is read under, the alias,
-\ none at the first ask.
-: ROW-KEYS ( ^plan str -- ^VEC:vector<key-join> )
-   {: plan alias:str :}
-   plan JOINED-LIST {: list:^ :}
-   list VEC:COUNT 0 ?do
-      list i VEC:AT {: e:^ :}
-      e JOINED-ALIAS @ alias STR:= if e JOINED-KEYS @ unloop exit then
-   loop
-   list VEC:PUSH {: e:^ :} alias e JOINED-ALIAS !
-   plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] key-join VEC:NEW
-   dup e JOINED-KEYS ! ;
-
-\ Joins into r through the keys of the kept row read under the alias;
-\ NULL-PTR where lookup is false.
-: JOINS-THROUGH ( ^plan ^relation str bool -- ^joins )
-   {: plan r:^ alias:str lookup:bool :}
+\ Joins into r through the keys of its kept row; NULL-PTR where lookup is
+\ false.
+: JOINS-THROUGH ( ^plan ^relation ^subject-row bool -- ^joins )
+   {: plan r:^ row:^ lookup:bool :}
    lookup 0= if NULL-PTR exit then
-   plan r plan alias ROW-KEYS JOINS-OF ;
+   plan r plan row ROW-KEYS JOINS-OF ;
 
 \ Joins into r with keys of their own; NULL-PTR where lookup is false.
 : NEW-JOINS ( ^plan ^relation bool -- ^joins )
@@ -1429,7 +1420,7 @@ STRUCTURE reader DERIVE addr
    {: plan group:^ row:^ rs:^ :}
    plan rs LOOKUP-READERS? {: lookup:bool :}
    row NULL-PTR = if plan group lookup NEW-JOINS exit then
-   plan group row SUBJECT-ROW-ALIAS @ lookup JOINS-THROUGH ;
+   plan group row lookup JOINS-THROUGH ;
 
 \ The records of the item's live choices of its first description
 \ source, in the work arena.
@@ -1772,7 +1763,7 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
    plan rs alias NULL-PTR x held typed false +TRIPLE-FROM
    x RELATION-FROM @ {: item:^ :}
    plan item alias rs ROW-LAST {: last:^ :}
-   r s"  CROSS JOIN LATERAL " +JOIN
+   r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
    plan from item last alias strict gates +GATED
    plan where strict +READS ;
 
@@ -1791,7 +1782,7 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
             plan WORK-AL rd 1 OCCURRENCES BINDINGS-IN {: occs:^ :}
             rows k VEC:AT {: row:^ :}
             plan rd LOOKUP-READER? {: lookup:bool :}
-            plan group row SUBJECT-ROW-ALIAS @ lookup JOINS-THROUGH {: j:^ :}
+            plan group row lookup JOINS-THROUGH {: j:^ :}
             plan rd row SUBJECT-ROW-ALIAS @ j occs where NULLABLE:SOME 1
             SCRATCH-SLOTS occs exit
          then

@@ -134,6 +134,13 @@ STRUCTURE merged DERIVE addr
    FIELD binding ^binding
 ;STRUCTURE
 
+\ A key joined by its `lookup`, and the join, written where the statement
+\ reads it.
+STRUCTURE key-join DERIVE addr
+   FIELD key ^key
+   FIELD late ^late-join
+;STRUCTURE
+
 \ A row the FROM reads once under the alias: of the FROM item `from`, by
 \ a unique column slot, for the subject node.
 STRUCTURE subject-row DERIVE addr
@@ -142,6 +149,9 @@ STRUCTURE subject-row DERIVE addr
    FIELD slot ^slot  \ its source's s, in the store
    FIELD alias str
    FIELD maybe bool  \ left joined: NULL where its subject has no such row
+   \ The `lookup` joins linked into the FROM item it is read under, none
+   \ until a reader of a `lookup` reads it.
+   FIELD keys nullable<VEC:vector<key-join>>
 ;STRUCTURE
 
 STRUCTURE col DERIVE addr
@@ -215,10 +225,10 @@ STRUCTURE read-column DERIVE addr
 ;STRUCTURE
 
 \ A read of a source with `rows`: its alias's number and the columns written
-\ under that alias, each once, in first-written order.
+\ under it, once each, in order; or a closed fence's columns read past it.
 STRUCTURE rows-read DERIVE addr
    FIELD next nullable<rows-read>  \ the plan's rows read made before it
-   FIELD number n  \ -1 for a read under `u`, on no plan's list
+   FIELD number n  \ -1 for a read under `u` or a fence's, on no plan's list
    FIELD first nullable<read-column>
    FIELD last nullable<read-column>
    \ The columns as its FROM item lists them, a lasting rel.
@@ -228,6 +238,25 @@ STRUCTURE rows-read DERIVE addr
    FIELD origin ^origin
    FIELD test row-test
 ;STRUCTURE
+
+\ A closed fence that kept rows, under its alias, holding aliases low..number:
+\ reads lists, after its own columns, theirs read past it, named as inside it.
+STRUCTURE kept-fence DERIVE addr
+   FIELD next nullable<kept-fence>  \ the plan's fence closed before it
+   FIELD low n
+   FIELD number n
+   FIELD alias str
+   FIELD own n
+   FIELD reads ^rows-read
+;STRUCTURE
+
+\ What holds an alias for a read past it: its rows read, a closed fence, or
+\ neither.
+ENUM read-holder
+   VARIANT none ;VARIANT
+   VARIANT rows FIELD read ^rows-read ;VARIANT
+   VARIANT fence FIELD closed ^kept-fence ;VARIANT
+;ENUM
 
 \ Branches kept, a UNION/GRAPH chain's or ones built already, or the source
 \ union item that builds them; a and b are relation and item.
@@ -289,8 +318,12 @@ STRUCTURE relation DERIVE addr
    FIELD inside nullable<VEC:vector<inside>>
    FIELD branches nullable<branches>
    \ Bits: 0 empty, 1 joined (from holds more than one FROM item), 2 parens
-   \ (from holds a join no `lookup` made); flags and grouped share a cell.
+   \ (from holds a join no `lookup` made); flags, tables and grouped share
+   \ a cell.
    FIELD flags u8
+   \ The FROM items it brings to the level PostgreSQL plans it in, each
+   \ piece PostgreSQL pulls up counted by its own, at most 65535.
+   FIELD tables u16
    \ How many leading bindings, in order, the GROUP BY from reads directly
    \ groups by; 0 where a term leads them or from reads none directly.
    FIELD grouped u32
@@ -348,6 +381,8 @@ STRUCTURE item DERIVE addr
    FIELD s u32
    FIELD p u32
    FIELD o u32
+   \ The FROM items its table brings to the level it joins, at most 65535.
+   FIELD tables u16
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
    \ The reads a gate would copy: a derived table's text's, an OPTIONAL's
@@ -355,13 +390,6 @@ STRUCTURE item DERIVE addr
    FIELD reads n
 ;STRUCTURE
 ;MUTUAL
-
-\ A key joined by its `lookup`, and the join, written where the statement
-\ reads it.
-STRUCTURE key-join DERIVE addr
-   FIELD key ^key
-   FIELD late ^late-join
-;STRUCTURE
 
 \ An alias's `lookup` joins: the keys joined into from's FROM so far. A
 \ NULL-PTR ^joins reads a `lookup` by a scalar subquery.
@@ -374,13 +402,6 @@ STRUCTURE joins DERIVE addr
 STRUCTURE own-join DERIVE addr
    FIELD alias str
    FIELD late ^late-join
-;STRUCTURE
-
-\ The keys whose `lookup` join is linked into the FROM item a kept row is
-\ read under, the alias.
-STRUCTURE joined DERIVE addr
-   FIELD alias str
-   FIELD keys ^VEC:vector<key-join>
 ;STRUCTURE
 
 : FLAG? ( ^n n -- bool ) swap @ and 0<> ;
@@ -752,6 +773,7 @@ STRUCTURE plan DERIVE addr
    FIELD texted ^segs<argument>  \ the parameters with a text
    FIELD strings interns  \ the string parameters' numbers by text
    FIELD rows-reads nullable<rows-read>  \ the newest rows read
+   FIELD fences nullable<kept-fence>  \ the newest closed fence that kept rows
    FIELD calls ^VEC:vector<call-read>  \ by the place in the store's calls
    \ By the place in the store's heads: its CTE, none until first read.
    FIELD head-ctes ^VEC:vector<nullable<cte>>
@@ -867,9 +889,6 @@ STRUCTURE plan DERIVE addr
    \ The OPTIONALs set aside to join after the slice, in fold order but for
    \ those that share a row, which follow the first of them.
    FIELD after-slice ^VEC:vector<^item>
-   \ The kept rows' `lookup` joins, NULL-PTR until a reader of a `lookup`
-   \ reads a kept row.
-   FIELD joined ^VEC:vector<joined>
    \ The `lookup` joins' late joins, one per text, and their index by the
    \ text's digest, none up to SCAN-MOST; by the statement's allocator, as
    \ they outlive a region.
@@ -1145,6 +1164,19 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    ;MATCH ;
 
 : NEW-CLAUSE ( ^plan -- ^clause ) dup AL CLAUSE-IN ;
+
+\ PostgreSQL's default join_collapse_limit and from_collapse_limit: the tables
+\ a level holds before its inner items join fences of FENCE-TABLES.
+8 constant WIDEST-WINDOW
+\ A star of 254 triples plans in 11 MB in fences of 4, 63 MB in fences of 8.
+4 constant FENCE-TABLES
+
+: +TABLES ( n ^relation -- )
+   {: n:n r:^ :} r RELATION-TABLES @ n + 65535 min r RELATION-TABLES ! ;
+
+\ to takes from's tables.
+: TABLES-TO ( ^relation ^relation -- )
+   swap RELATION-TABLES @ swap RELATION-TABLES ! ;
 
 : CLAUSE-EMPTY? ( ^clause -- bool )
    {: c:^ :}

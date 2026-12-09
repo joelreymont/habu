@@ -403,7 +403,7 @@ private
    \ nameR's text and the relabel read r's column rels out of held.
    held NULL-PTR <> if held END-REGION then
    al plan PLAN-AL !
-   from where cols r INIT-RELATION next ;
+   from where cols r INIT-RELATION 1 r +TABLES next ;
 
 \ The given end's value, the seeds' form its shape where it has one. A known
 \ term stays one: `*` and `?` answer it even where no shape's `in` takes it.
@@ -742,7 +742,7 @@ STRUCTURE term-list DERIVE addr
    plan NEW-CLAUSE {: where:^ :} plan where test +CONDITION
    plan 1 NEW-BINDINGS {: bs:^ :}
    bs var GENERIC plan TEXTS s" c.k::jsonb" TEXT-REL s" " BIND
-   from where bs r INIT-RELATION ;
+   from where bs r INIT-RELATION 1 r +TABLES ;
 
 \ r becomes the triple's branch over the records, binding only the
 \ listed variables it binds always.
@@ -1444,7 +1444,7 @@ STRUCTURE term-list DERIVE addr
    outer plan PLAN-GRAPH !
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}
-   plan a false cols r 0 NULL-PTR JOIN-TABLE drop next ;
+   plan a false cols 1 r 0 NULL-PTR JOIN-TABLE drop next ;
 
 \ Joins the walk at index at in items to r, planned in a region of its own;
 \ takes and answers the region holding r's columns, NULL-PTR for none.

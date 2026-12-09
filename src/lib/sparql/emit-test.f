@@ -4769,6 +4769,143 @@ private
 : LOOKUP-TWO-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid2\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol2\", \"on\": \"id\"}}}}]}" ;
 
+\ Counted `lookup` joins: ?x's row's urn:b and four subjects' urn:a make the
+\ fourth subject's join the ninth table, starting a fence; unread ones add none.
+: TEST-LOOKUP-FENCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a level's ninth table, a lookup join, starts a fence" T-LABEL
+   s" SELECT * WHERE { ?x <urn:a> ?a . ?y0 <urn:a> ?c0 . ?y1 <urn:a> ?c1 . ?y2 <urn:a> ?c2 . ?x <urn:b> ?b }"
+   LOOKUP-TWO-STORE al PAIR-SQL {: a:str :}
+   a s" CROSS JOIN LATERAL" STR:COUNT-SUB 1 T=
+   a s" CROSS JOIN LATERAL (SELECT t4.s AS v6, t4o.label AS v7 FROM t.f AS t4 LEFT JOIN t.ol AS t4o ON t4o.id = t4.oid WHERE"
+   STR:COUNT-SUB 1 T=
+   s" lookup joins no column reads start no fence" T-LABEL
+   s" SELECT ?s0 ?o0 ?s1 ?o1 ?s2 ?o2 ?s3 ?o3 ?s4 ?o4 WHERE { ?s0 ?p0 ?o0 . ?s1 ?p1 ?o1 . ?s2 ?p2 ?o2 . ?s3 ?p3 ?o3 . ?s4 ?p4 ?o4 }"
+   al LOOKUP-NOTNULL-STORE al PAIR-SQL {: b:str :}
+   b s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T=  b s" t.pl" STR:COUNT-SUB 0 T= ;
+
+\ A triple reading a kept row brings no table: seven subjects and ?x's row
+\ make eight, and ?x's urn:b, read from that row, starts no fence.
+: TEST-ROW-NINTH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a kept row's reader as a level's ninth item starts no fence" T-LABEL
+   s" SELECT * WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?y6 <urn:t> ?c6 . ?x <urn:a> ?a . ?x <urn:b> ?b }"
+   LATE-STORE al PAIR-SQL {: a:str :}
+   a s" LATERAL" STR:COUNT-SUB 0 T=  a s" t8.b IS NOT NULL" STR:COUNT-SUB 1 T= ;
+
+\ One source of t.f whose subject is not unique, so each triple of a star
+\ is a table of its own.
+: STAR-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ The star `?x <urn:pK> ?oK` for K under n, selecting the projection.
+: STAR-QUERY ( str n ^ALLOC:allocator -- str ) {: head:str n:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT " q VEC:APPEND  head q VEC:APPEND  s"  WHERE {" q VEC:APPEND
+   n 0 ?do
+      s"  ?x <urn:p" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" > ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  ." q VEC:APPEND
+   loop  s"  }" q VEC:APPEND  q VEC:BYTES ;
+
+\ A level holds a star's first eight triples; the rest join fences of four,
+\ side by side, each selecting only its own columns read after it.
+: TEST-STAR-FENCES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a star of eight triples starts no fence" T-LABEL
+   s" *" 8 al STAR-QUERY STAR-STORE al PAIR-SQL {: a:str :}
+   a s" LATERAL" STR:COUNT-SUB 0 T=  a s" FROM t.f AS t1 " STR:COUNT-SUB 1 T=
+   a s"  CROSS JOIN t.f AS t8 WHERE" STR:COUNT-SUB 1 T=
+   s" a star's ninth triple is a fence of its own" T-LABEL
+   s" *" 9 al STAR-QUERY STAR-STORE al PAIR-SQL {: b:str :}
+   b s" LATERAL" STR:COUNT-SUB 1 T=
+   b s" CROSS JOIN t.f AS t8 CROSS JOIN LATERAL (SELECT t9.o AS v9 FROM t.f AS t9 WHERE t9.p = t.id($9) AND t1.s = t9.s AND t9.o IS NOT NULL OFFSET 0) AS t10 WHERE"
+   STR:COUNT-SUB 1 T=
+   s" a star of seventeen triples joins fences of 4, 4 and 1 side by side" T-LABEL
+   s" ?x ?o8 ?o15 ?o16" 17 al STAR-QUERY STAR-STORE al PAIR-SQL {: c:str :}
+   c s" LATERAL" STR:COUNT-SUB 3 T=
+   c s" SELECT t1.s AS v0, t13.v9 AS v9, t18.v16 AS v16, t20.v17 AS v17 FROM"
+   STR:COUNT-SUB 1 T=
+   c s" CROSS JOIN t.f AS t8 CROSS JOIN LATERAL (SELECT t9.o AS v9 FROM t.f AS t9 CROSS JOIN t.f AS t10 CROSS JOIN t.f AS t11 CROSS JOIN t.f AS t12 WHERE"
+   STR:COUNT-SUB 1 T=
+   c s" OFFSET 0) AS t13 CROSS JOIN LATERAL (SELECT t17.o AS v16 FROM t.f AS t14 CROSS JOIN t.f AS t15 CROSS JOIN t.f AS t16 CROSS JOIN t.f AS t17 WHERE"
+   STR:COUNT-SUB 1 T=
+   c s" OFFSET 0) AS t18 CROSS JOIN LATERAL (SELECT t19.o AS v17 FROM t.f AS t19 WHERE t19.p = t.id($17) AND t1.s = t19.s AND t19.o IS NOT NULL OFFSET 0) AS t20 WHERE"
+   STR:COUNT-SUB 1 T= ;
+
+\ t.f by unique subject, urn:a's o the label of t.ol's row by oid; k.n by
+\ unique id, urn:t's o its kind and urn:na's its a.
+: FENCE-ROW-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:na\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\"}}]}" ;
+
+\ An item that brings no table joins r past WIDEST-WINDOW: six subjects,
+\ ?x's row and its join make eight, the OPTIONAL's row and join ten, and ?x's
+\ urn:a, read from the kept row and its join, starts no fence.
+: TEST-TABLELESS-PAST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an item that brings no table past a level's eighth joins the level" T-LABEL
+   s" SELECT * WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?x <urn:a> ?a OPTIONAL { ?y0 <urn:a> ?b } ?x <urn:a> ?a2 }"
+   FENCE-ROW-STORE al PAIR-SQL {: a:str :}
+   a s" t.f AS" STR:COUNT-SUB 2 T=  a s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T= ;
+
+\ A kept row's reader joins the level while a fence is open: ?x's row and
+\ seven subjects make eight, ?y7 starts a fence; ?x's urn:na adds no k.n join.
+: TEST-FENCE-KEPT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a kept row's reader joins the level while a fence is open" T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> ?k . ?y0 <urn:t> ?k . ?y1 <urn:t> ?k . ?y2 <urn:t> ?k . ?y3 <urn:t> ?k . ?y4 <urn:t> ?k . ?y5 <urn:t> ?k . ?y6 <urn:t> ?k . ?y7 <urn:t> ?k . ?x <urn:na> ?n }"
+   FENCE-ROW-STORE al PAIR-SQL {: a:str :}
+   a s" k.n AS" STR:COUNT-SUB 9 T=  a s" t1.a AS v10" STR:COUNT-SUB 1 T=
+   a s" CROSS JOIN LATERAL (SELECT t9.id AS v9 FROM k.n AS t9 WHERE t1.kind = t9.kind AND t9.id IS NOT NULL OFFSET 0) AS t10"
+   STR:COUNT-SUB 1 T=
+   s" a kept row's reader in a fence reads the row r keeps" T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> ?k . ?y0 <urn:t> ?k . ?y1 <urn:t> ?k . ?y2 <urn:t> ?k . ?y3 <urn:t> ?k . ?y4 <urn:t> ?k . ?y5 <urn:t> ?k . ?y6 <urn:t> ?k . ?y7 <urn:t> ?k . ?x <urn:na> ?k }"
+   FENCE-ROW-STORE al PAIR-SQL {: b:str :}
+   b s" k.n AS" STR:COUNT-SUB 9 T= ;
+
+\ A fence's kept row is read past it by the fence's alias: four subjects and
+\ joins make eight, ?y3's k.n row starts a fence, the OPTIONAL reads its a.
+: TEST-FENCE-ROW ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a row a fence keeps is read past the fence through its alias" T-LABEL
+   s" SELECT * WHERE { ?y0 <urn:a> ?c0 . ?y1 <urn:a> ?c1 . ?y2 <urn:a> ?c2 . ?y3 <urn:a> ?c3 . ?y3 <urn:t> ?k OPTIONAL { ?y3 <urn:na> ?a } }"
+   FENCE-ROW-STORE al PAIR-SQL {: a:str :}
+   a s" k.n AS" STR:COUNT-SUB 1 T=
+   a s" CROSS JOIN LATERAL (SELECT t5.kind AS v8, t5.a AS c1 FROM k.n AS t5 WHERE"
+   STR:COUNT-SUB 1 T=
+   a s" t6.c1 AS v9" STR:COUNT-SUB 1 T= ;
+
+\ A fence's `lookup` join is out of scope past it: ?x's urn:a read after the
+\ OPTIONAL reads ?x's row through the fence's alias and joins that lookup
+\ again, the FROM item of a fence of its own.
+: TEST-FENCE-LOOKUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a fence's lookup read past the fence is joined again" T-LABEL
+   s" SELECT * WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?y6 <urn:t> ?c6 . ?x <urn:a> ?a OPTIONAL { ?y0 <urn:na> ?n } ?x <urn:a> ?a2 }"
+   FENCE-ROW-STORE al PAIR-SQL {: a:str :}
+   a s" t.f AS" STR:COUNT-SUB 1 T=
+   a s" CROSS JOIN LATERAL (SELECT t8o.label AS v17 FROM t.ol AS t8o WHERE t8o.id = t9.c1 AND t8o.label IS NOT NULL OFFSET 0) AS t10"
+   STR:COUNT-SUB 1 T= ;
+
+\ A union joined after a level's eight tables, four subjects and their
+\ `lookup` joins, is its ninth and starts a fence.
+: TEST-UNION-NINTH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a union as a level's ninth table starts a fence" T-LABEL
+   s" SELECT * WHERE { ?x ?p ?o . ?y0 <urn:a> ?c0 . ?y1 <urn:a> ?c1 . ?y2 <urn:a> ?c2 . ?y3 <urn:a> ?c3 }"
+   LOOKUP-TWO-STORE al PAIR-SQL {: a:str :}
+   a s" CROSS JOIN LATERAL" STR:COUNT-SUB 1 T=
+   a s" CROSS JOIN LATERAL (SELECT t5.v0 AS v0, t5.v1 AS v1, t5.v2 AS v2 FROM (SELECT u.s"
+   STR:COUNT-SUB 1 T= ;
+
+\ A `lookup` the kept row joined adds none: ?x's row and three subjects with
+\ their joins make eight, and ?x's urn:a read again starts no fence.
+: TEST-KEY-NINTH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a kept row's joined lookup read again starts no fence" T-LABEL
+   s" SELECT * WHERE { ?x <urn:a> ?a . ?y0 <urn:a> ?c0 . ?y1 <urn:a> ?c1 . ?y2 <urn:a> ?c2 . ?x <urn:a> ?a2 }"
+   LOOKUP-TWO-STORE al PAIR-SQL {: a:str :}
+   a s" LATERAL" STR:COUNT-SUB 0 T=  a s" LEFT JOIN t.ol AS" STR:COUNT-SUB 4 T= ;
+
 \ Sources of urn:t and, with `rows`, of urn:e, whose o slot is keyed on
 \ column oid with the label of t.ol's row whose id is oid.
 : LOOKUP-ROWS-STORE ( -- str )
@@ -4822,6 +4959,19 @@ private
 \ of k.n, urn:na's o t.al's a by aid.
 : KEPT-LOOKUP-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:na\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\", \"key\": {\"col\": \"aid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.al\", \"on\": \"id\"}}}}]}" ;
+
+\ A `lookup` a fence joins on r's kept row is the fence's alone: <urn:x>'s
+\ row and seven subjects make eight; past the OPTIONAL <urn:x>'s urn:na for
+\ ?c1 opens a fence joining t.al, and for ?c0, which then brings no table to
+\ the fence, joins the fence, not r.
+: TEST-FENCE-KEYS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a lookup a fence joins on a kept row is read in the fence alone" T-LABEL
+   s" SELECT * WHERE { <urn:x> <urn:t> ?k . ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?y6 <urn:t> ?c6 OPTIONAL { ?y0 <urn:t> ?z } <urn:x> <urn:na> ?c1 . <urn:x> <urn:na> ?c0 }"
+   KEPT-LOOKUP-STORE al PAIR-SQL {: a:str :}
+   a s" t1o." STR:COUNT-SUB 3 T=
+   a s" CROSS JOIN LATERAL (SELECT FROM t.al AS t1o WHERE t1o.id = t1.aid AND t3.kind = t1o.a AND t2.kind = t1o.a OFFSET 0) AS t9 WHERE"
+   STR:COUNT-SUB 1 T= ;
 
 \ Which OPTIONALs of one triple read their object from the row the group
 \ reads, and which join a copy of it.
@@ -7777,9 +7927,17 @@ private
    \ At 161 lines the union's reads fit MOST and one copy of them would not.
    161 q GATE-UNION-LINES al GATE-QUERY sc out [: REJECTION-IN ;] ARENA:WITH
    out VEC:BYTES {: text:str :}
-   text s" WITH t169 AS MATERIALIZED (SELECT t4.id AS v168, t4.z AS v169 FROM t.prod AS t4 " STR:STARTS-WITH? TTRUE
-   text s"  CROSS JOIN t169 AS t170" STR:CONTAINS? TTRUE
-   text s" LATERAL" STR:COUNT-SUB 1 T= ;
+   \ The CTE is written once and read in one FROM item; the union's arms
+   \ once, in it: a gate copy would write them again.
+   text s" WITH t" STR:STARTS-WITH? TTRUE
+   text s"  AS MATERIALIZED" STR:COUNT-SUB 1 T=
+   text s" UNION ALL" STR:COUNT-SUB 1 T=
+   text 5 text s"  AS MATERIALIZED" AT-OF 5 - STR:SLICE {: name:str :}
+   al VEC:NEW-BYTES {: k:^ :}
+   s"  " k VEC:APPEND  name k VEC:APPEND  s"  AS " k VEC:APPEND
+   text k VEC:BYTES STR:COUNT-SUB 2 T=
+   \ The BIND read twice is written once, in its own FROM item.
+   text s" (CASE sparql.equal(t6.v5,$1) " STR:COUNT-SUB 1 T= ;
 
 \ The statement of a query of SLOTS-STORE, the pattern following an OPTIONAL
 \ that binds ?shown maybe.
@@ -8883,6 +9041,11 @@ private
    [: TEST-PATH-UNREAD ;] ARENA:WITH [: TEST-UNION-FLAT ;] ARENA:WITH
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-LOOKUP-SEMI ;] ARENA:WITH [: TEST-LOOKUP-UNREAD ;] ARENA:WITH
+   [: TEST-LOOKUP-FENCE ;] ARENA:WITH [: TEST-ROW-NINTH ;] ARENA:WITH
+   [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-STAR-FENCES ;] ARENA:WITH
+   [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
+   [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH
+   [: TEST-UNION-NINTH ;] ARENA:WITH [: TEST-KEY-NINTH ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH [: TEST-ROW-STEP-LOOKUP ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH
    [: TEST-LOOKUP-PRESENT ;] ARENA:WITH [: TEST-LOOKUP-WALK ;] ARENA:WITH

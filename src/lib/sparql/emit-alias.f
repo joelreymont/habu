@@ -643,6 +643,11 @@ STRUCTURE extension DERIVE addr
    stand 0= if -1 INDEXES exit then
    items VEC:COUNT plan items it r var sure filters items VEC:COUNT made EARLY-AT ;
 
+\ Whether var is read after the marked point or bound in an outer layer.
+: READ-LATER? ( ^plan n -- bool )
+   {: plan var:n :}
+   plan var LIVE? plan plan PLAN-OUTER @ var BOUND-IN NULLABLE:SOME? or ;
+
 \ Whether var is read after item it, NULL-PTR an Extend step, or by the
 \ substitution, and its reads as copies of r's value, bare's conjuncts not.
 : LATER-READS ( ^plan ^item ^relation n ^VEC:vector<n> nullable<VEC:vector<n>>
@@ -663,7 +668,7 @@ STRUCTURE extension DERIVE addr
    l LATER-EARLY !  l LATER-FENCE !
    l NULLABLE:SOME plan PLAN-LATER !
    plan it ITEM-NEEDED  NULLABLE:NONE plan PLAN-LATER !
-   plan var LIVE? plan plan PLAN-OUTER @ var BOUND-IN NULLABLE:SOME? or
+   plan var READ-LATER?
    plan var READS-AFTER {: kept:bool reads:n :}
    work mark ARENA:CUT kept reads ;
 
@@ -724,7 +729,7 @@ STRUCTURE extension DERIVE addr
    ext LATERAL-OPEN? 0= if exit then
    ext EXTENSION-LATERAL @ {: t:^ :}
    t s"  OFFSET 0)" +SQL
-   r s"  CROSS JOIN LATERAL " +JOIN
+   r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
    t r RELATION-FROM @ ext EXTENSION-ALIAS @ +AS-OF
    INDEXES ext EXTENSION-INSIDE !  ext LATERAL-CLOSED ;
 

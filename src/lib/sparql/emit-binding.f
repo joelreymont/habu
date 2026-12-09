@@ -170,8 +170,8 @@ private
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
-\ The next alias, of a FROM item's values or of a CTE, uncounted by MOST:
-\ values read no source, and each FROM item that reads a CTE counts its own.
+\ The next alias, of a FROM item's values, a CTE or a fence, uncounted by
+\ MOST: each FROM item that reads a CTE or that a fence holds counts its own.
 : NAMING-ALIAS ( ^plan -- str )
    {: plan :} 1 plan PLAN-SERIAL +! plan plan PLAN-SERIAL @ ALIAS-AT ;
 
@@ -246,6 +246,35 @@ private
       ENDOF
    ;MATCH again ;
 
+\ The newest fence from first on that holds alias number k. A fence closes
+\ after the aliases it holds are taken, so the fences fall by number.
+: FENCE-HOLDING ( nullable<kept-fence> n -- nullable<kept-fence> )
+   {: first k:n :}
+   k 0< if NULLABLE:NONE exit then
+   first begin MATCH nullable
+      none OF NULLABLE:NONE exit ENDOF
+      some OF {: g:^ :}
+         g KEPT-FENCE-NUMBER @ k < if NULLABLE:NONE exit then
+         g KEPT-FENCE-LOW @ k <= if g NULLABLE:SOME exit then
+         g KEPT-FENCE-NEXT @
+      ENDOF
+   ;MATCH again ;
+
+\ What holds the alias past the fences from first on: the newest of them that
+\ holds it, which hides its rows read, else its rows read.
+: READ-HOLDING ( ^plan nullable<kept-fence> str -- read-holder )
+   {: plan first alias:str :}
+   first NULLABLE:SOME? if
+      first alias ALIAS-NUMBER FENCE-HOLDING MATCH nullable
+         none OF ENDOF
+         some OF READ-HOLDER-FENCE exit ENDOF
+      ;MATCH
+   then
+   plan alias ROWS-READ-OF MATCH nullable
+      none OF READ-HOLDER-NONE ENDOF
+      some OF READ-HOLDER-ROWS ENDOF
+   ;MATCH ;
+
 : LEN ( nullable<VEC:vector<t>> -- n )
    MATCH nullable none OF 0 ENDOF some OF VEC:COUNT ENDOF ;MATCH ;
 
@@ -277,7 +306,7 @@ private
    NULLABLE:NONE r RELATION-INSIDE ! NULLABLE:NONE r RELATION-BRANCHES !
    false r RELATION-JOINED! false r RELATION-PARENS!
    HELD-TRIPLE-NONE r RELATION-TRIPLE ! 0 r RELATION-GROUPED !
-   NULL-PTR r RELATION-READ ! ;
+   NULL-PTR r RELATION-READ ! 0 r RELATION-TABLES ! ;
 
 \ r becomes the FROM, the WHERE and the bindings, as RESET-RELATION leaves
 \ the rest.
@@ -834,16 +863,49 @@ private
    ;MATCH
    c NULLABLE:SOME r ROWS-READ-LAST ! n ;
 
-\ col's place in the rows read, appended where it has none.
-: READ-PLACE ( ^plan ^rows-read str -- n )
-   {: plan r:^ col:str :}
+\ col's place in the rows read and true, else the place it would take and
+\ false.
+: COLUMN-PLACE ( ^rows-read str -- n bool )
+   {: r:^ col:str :}
    1 r ROWS-READ-FIRST @ begin MATCH nullable
-      none OF {: n:n :} plan r col n +READ-COLUMN exit ENDOF
+      none OF false exit ENDOF
       some OF {: n:n c:^ :}
-         c READ-COLUMN-NAME @ col STR:= if n exit then
+         c READ-COLUMN-NAME @ col STR:= if n true exit then
          n 1+ c READ-COLUMN-NEXT @
       ENDOF
    ;MATCH again ;
+
+\ col's place in the rows read, appended where it has none.
+: READ-PLACE ( ^plan ^rows-read str -- n )
+   {: plan r:^ col:str :}
+   r col COLUMN-PLACE if exit then {: n:n :} plan r col n +READ-COLUMN ;
+
+\ The place in fence g's columns of `at.col`, or of `at.c<n>` for n not 0,
+\ appended where it has none, its text copied from the work arena only then.
+: FENCE-PLACE ( ^plan ^kept-fence str str n -- n )
+   {: plan g:^ at:str col:str n:n :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL {: al:^ :}
+   al at s" ." JOIN-IN$ {: dot:str :}
+   n 0= if al dot col JOIN-IN$ else al  al dot s" c" JOIN-IN$  n FMT:INT$
+   JOIN-IN$ then {: name:str :}
+   g KEPT-FENCE-READS @ {: r:^ :}
+   r name COLUMN-PLACE if work mark ARENA:CUT exit then {: k:n :}
+   plan TREE name COPY$ {: kept:str :}
+   work mark ARENA:CUT  plan r kept k +READ-COLUMN ;
+
+\ Where col under the alias is read: the alias and 0, the alias and col's place
+\ in its rows read, or past a closed fence, its alias and col's place there.
+: COL-PLACE ( ^plan str str nullable<kept-fence> -- str n )
+   {: plan alias:str col:str first :}
+   plan first alias READ-HOLDING MATCH read-holder
+      none OF alias 0 ENDOF
+      rows OF {: r:^ :} alias plan r col READ-PLACE ENDOF
+      fence OF {: g:^ :}
+         plan alias col g KEPT-FENCE-NEXT @ RECURSE {: at:str n:n :}
+         g KEPT-FENCE-ALIAS @ plan g at col n FENCE-PLACE
+      ENDOF
+   ;MATCH ;
 
 \ The late join of the OPTIONAL's own `lookup` join under the alias.
 : OWN-JOIN-OF ( ^plan str -- nullable<late-join> )
@@ -860,22 +922,17 @@ private
       ENDOF
    ;MATCH ;
 
-\ Appends `alias.col`, or `alias.c<n>` under a rows read's alias, n col's place,
-\ exact whatever the store's spelling; col must live as long as the plan.
+\ Appends `alias.col`, or `<at>.c<n>` where COL-PLACE answers at and n, exact
+\ whatever the store's spelling; col must live as long as the plan.
 : +COL ( ^plan ^rel str str -- )
    {: plan v:^ alias:str col:str :}
    plan alias OWN-JOIN-OF MATCH nullable
       none OF ENDOF
       some OF v swap +JOIN-NEED ENDOF
    ;MATCH
-   plan alias ROWS-READ-OF {: rd :}
-   v alias +SQL v s" ." +SQL
-   rd MATCH nullable
-      none OF v col +SQL ENDOF
-      some OF
-         {: r:^ :} plan r col READ-PLACE {: n:n :} v s" c" +SQL v n +INT
-      ENDOF
-   ;MATCH ;
+   plan alias col plan PLAN-FENCES @ COL-PLACE {: at:str n:n :}
+   v at +SQL v s" ." +SQL
+   n 0= if v col +SQL else v s" c" +SQL v n +INT then ;
 
 : +KEY-COL ( ^plan ^rel ^key str -- )
    {: plan where:^ k:^ alias:str :}
@@ -935,21 +992,28 @@ private
    [: lates swap LATE-TEXT plan swap REL-HASH ;] +INDEXED lj ;
 
 \ Files in j under key e the late join of k's `lookup` aliased a, with `AND
-\ a.c IS NOT NULL` where c is not empty, linked into j's FROM where it stands.
+\ a.c IS NOT NULL` where c is not empty, linked into j's FROM where it stands;
+\ an empty FROM's is its item, its ON a WHERE test: the rows its reader keeps
+\ have the value, so they are the LEFT JOIN's.
 : FILE-LOOKUP ( ^plan ^joins ^key str str ^key str -- ^late-join )
    {: plan j:^ k:^ alias:str a:str e:^ c:str :}
    j JOINS-FROM @ {: r:^ :}
    r RELATION-FROM @ {: from:^ :}
+   from EMPTY? {: first:bool :}
    plan PLAN-STATEMENT @ NEW-REL {: t:^ :}
-   from EMPTY? 0= if t s"  LEFT JOIN " +SQL true r RELATION-JOINED! then
+   first 0= if t s"  LEFT JOIN " +SQL true r RELATION-JOINED! then
    k KEY-LOOKUP-HEAD @ {: h:n :}
    h 0< if t k KEY-FROM @ +TEXT else plan t h +HEAD then
-   t s"  AS " +SQL t a +SQL t s"  ON " +SQL t a +SQL t s" ." +SQL
-   t k KEY-ON @ +SQL t s"  = " +SQL plan t k alias +KEY-COL
+   t s"  AS " +SQL t a +SQL
+   first if plan NEW-SQL else t s"  ON " +SQL t then {: on:^ :}
+   on a +SQL on s" ." +SQL on k KEY-ON @ +SQL on s"  = " +SQL
+   plan on k alias +KEY-COL
    c STR:LEN 0<> if
-      t s"  AND " +SQL t a +SQL t s" ." +SQL t c +SQL t s"  IS NOT NULL" +SQL
+      on s"  AND " +SQL on a +SQL on s" ." +SQL on c +SQL
+      on s"  IS NOT NULL" +SQL
    then
    plan t LATE-JOIN-OF {: lj:^ :}
+   first if on lj +JOIN-NEED plan r RELATION-WHERE @ on +OWN-TEST then
    j JOINS-KEYS @ VEC:PUSH {: x:^ :} e x KEY-JOIN-KEY ! lj x KEY-JOIN-LATE !
    from lj LATE-JOIN-SLOT @ NULLABLE:SOME END-OPEN lj ;
 

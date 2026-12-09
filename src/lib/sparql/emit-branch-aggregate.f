@@ -798,7 +798,7 @@ STRUCTURE grouping DERIVE addr
    plan WORK-AL [type] relation ALLOC:NEW {: s:^ :}
    u RELATION-FROM @ w u RELATION-BINDINGS @ s INIT-RELATION
    u RELATION-JOINED? s RELATION-JOINED!
-   u RELATION-PARENS? s RELATION-PARENS! s gb rg semi ;
+   u RELATION-PARENS? s RELATION-PARENS! u s TABLES-TO s gb rg semi ;
 
 \ Appends the partial SELECT of leaf k and the leaves ALIKE takes with
 \ it as cols present them.
@@ -1107,7 +1107,7 @@ STRUCTURE grouping DERIVE addr
    plan query r AGGREGATES
    g RELATION-FROM @ {: from:^ :}
    plan query from r b false NULL-PTR +BRANCHES
-   plan from g CLOSE-GROUPS g ;
+   plan from g CLOSE-GROUPS 1 g +TABLES g ;
 
 \ The groups of the partial groups of r's branches b, combined; given ks,
 \ the partials are +SCANS of ks.
@@ -1119,7 +1119,7 @@ STRUCTURE grouping DERIVE addr
    plan NEW-RELATION {: p:^ :}
    p RELATION-FROM @ {: from:^ :}
    plan query from r b true ks +BRANCHES
-   plan from g CLOSE-GROUPS
+   plan from g CLOSE-GROUPS 1 p +TABLES
    plan COMBINE
    plan query p g keys GROUPS-OF g ;
 

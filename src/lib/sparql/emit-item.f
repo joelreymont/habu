@@ -246,7 +246,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BINDINGS @ {: rb:^ :}
    rb al rb VEC:COUNT COPY-BINDINGS {: bs:^ :}
    al r RELATION-FROM @ where bs RELATION-IN {: c:^ :}
-   r RELATION-FLAGS c@ c RELATION-FLAGS c! c ;
+   r RELATION-FLAGS c@ c RELATION-FLAGS c! r c TABLES-TO c ;
 
 \ to gets from's table and subject, and copies in the allocator of its
 \ WHERE, columns and FILTERs; from may be to. The columns keep their room,
@@ -267,12 +267,13 @@ STRUCTURE leaf DERIVE addr
       none OF NULLABLE:NONE ENDOF
       some OF al swap [type] n COPY-VEC NULLABLE:SOME ENDOF
    ;MATCH to ITEM-FILTERS !
-   from ITEM-TABLE @ to ITEM-TABLE ! from ITEM-SUBJECT @ to ITEM-SUBJECT ! ;
+   from ITEM-TABLE @ to ITEM-TABLE ! from ITEM-SUBJECT @ to ITEM-SUBJECT !
+   from ITEM-TABLES @ to ITEM-TABLES ! ;
 
-\ A nested group as a derived table, its columns and whether it is empty,
-\ in a frame ended once the columns are copied out via the work arena.
+\ A nested group as a derived table, its columns, tables and emptiness, in a
+\ frame ended once the columns are copied out via the work arena.
 : GROUP-FRAME ( ^plan n ^VEC:vector<item>
-      -- ^rel ^VEC:vector<binding> bool )
+      -- ^rel ^VEC:vector<binding> n bool )
    {: plan group:n given:^ :}
    plan PLAN-REGION @ {: enclosing:^ :}
    plan PLAN-LEAF-REGION @ {: outer:^ :}
@@ -286,6 +287,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-EMPTY? {: empty:bool :}
    empty if plan NEW-SQL r RELATION-BINDINGS @
    else plan r WRITE-WHOLE plan r SUBSELECT then {: t:^ cols:^ :}
+   r RELATION-TABLES @ {: tables:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL {: wal:^ :}
    cols wal wal NEW-TRANSIENT COPY-COLUMNS {: kept:^ :}
@@ -295,7 +297,7 @@ STRUCTURE leaf DERIVE addr
    lr END-REGION rg END-REGION
    kept al leaves COPY-COLUMNS {: copy:^ :}
    work mark ARENA:CUT
-   t copy empty ;
+   t copy tables empty ;
 
 \ Adds a copy of r, not statically empty, to the branches.
 : +RELATION ( ^plan ^VEC:vector<relation> ^relation -- )
@@ -307,6 +309,7 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BRANCHES @ c RELATION-BRANCHES !
    r RELATION-JOINED? c RELATION-JOINED!
    r RELATION-PARENS? c RELATION-PARENS!
+   r c TABLES-TO
    r FOLDED-TRIPLE c RELATION-TRIPLE !
    r RELATION-READ @ c RELATION-READ !
    false c RELATION-EMPTY! ;
@@ -556,7 +559,7 @@ STRUCTURE leaf DERIVE addr
    b RELATION-FROM @ where list c INIT-RELATION
    b RELATION-JOINED? c RELATION-JOINED!
    b RELATION-PARENS? c RELATION-PARENS!
-   b RELATION-READ @ c RELATION-READ ! c ;
+   b RELATION-READ @ c RELATION-READ ! b c TABLES-TO c ;
 
 \ A scan in al of r's FROM, table and whether it joins.
 : NEW-SCAN ( ^ALLOC:allocator ^relation -- ^scan )
@@ -849,8 +852,8 @@ STRUCTURE leaf DERIVE addr
 : UNION-CHILD ( ^plan ^VEC:vector<item> n ^VEC:vector<relation> bool -- )
    {: plan items:^ node:n branches:^ exact:bool :}
    branches VEC:COUNT 0= if
-      plan items node plan NEW-SQL plan 0 NEW-BINDINGS true CHILD-ITEM exit
-   then plan items node NULL-PTR plan branches COLUMNS false CHILD-ITEM
+      plan items node plan NEW-SQL plan 0 NEW-BINDINGS 0 true CHILD-ITEM exit
+   then plan items node NULL-PTR plan branches COLUMNS 1 false CHILD-ITEM
    plan AL branches BRANCH-SOURCE-KEPT NEW-BRANCHES {: b:^ :}
    items dup VEC:COUNT 1- VEC:AT {: it:^ :} b NULLABLE:SOME it ITEM-BRANCHES !
    exact if plan it branches LEAF-PROBES then ;
@@ -1060,7 +1063,8 @@ STRUCTURE leaf DERIVE addr
    {: r:^ it:^ :}
    r RELATION-FROM @ it ITEM-TABLE !
    r RELATION-WHERE @ NULLABLE:SOME it ITEM-WHERE !
-   r RELATION-BINDINGS @ dup NULLABLE:SOME it ITEM-COLUMNS ! ;
+   r RELATION-BINDINGS @ dup NULLABLE:SOME it ITEM-COLUMNS !
+   r RELATION-TABLES @ it ITEM-TABLES ! ;
 
 \ The MINUS's group as it is.
 : AS-IS-ITEM ( ^plan ^VEC:vector<item> n ^relation kind -- ^item )
@@ -1179,6 +1183,8 @@ STRUCTURE leaf DERIVE addr
    else
       plan r SUBSELECT NULLABLE:SOME it ITEM-COLUMNS ! it ITEM-TABLE !
    then then
+   \ PostgreSQL pulls a plain subselect up as it does r's FROM.
+   r RELATION-TABLES @ it ITEM-TABLES !
    filters NULLABLE:SOME it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
@@ -1632,13 +1638,13 @@ STRUCTURE leaf DERIVE addr
    plan node cells DATA-COLUMNS {: cols:^ places:^ :}
    plan TREE node NODE-B@ {: rows:n :}
    rows 0= if
-      plan items node plan NEW-SQL cols true CHILD-ITEM
+      plan items node plan NEW-SQL cols 0 true CHILD-ITEM
    else
       cols VEC:COUNT 0=  plan TREE rows NODE-B@ 0=  and if
          work mark ARENA:CUT exit
       then
       plan plan node cols cells places DATA-TABLE cols SUBSTITUTED {: t:^ :}
-      plan items node t cols false CHILD-ITEM
+      plan items node t cols 1 false CHILD-ITEM
    then work mark ARENA:CUT
    items dup VEC:COUNT 1- VEC:AT {: it:^ :}
    KIND-VALUES it ITEM-KIND ! ;

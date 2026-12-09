@@ -128,6 +128,7 @@ private
    bf EMPTY? 0= if
       r s"  CROSS JOIN " +JOIN r RELATION-FROM @ bf +VIEW
    then
+   b RELATION-TABLES @ r +TABLES
    r RELATION-WHERE @ {: where:^ :} r RELATION-BINDINGS @ {: scope:^ :}
    plan where b RELATION-WHERE @ ABSORB
    plan scope b RELATION-BINDINGS @ where NULLABLE:SOME false MEET-ALL
@@ -141,7 +142,7 @@ private
    plan NEW-SQL {: from:^ :} plan al CLAUSE-IN {: where:^ :}
    plan TEXTS cte NAME-REL from c +AS-OF
    plan al c cols b RELATION-BINDINGS @ VEC:COUNT ALIASED-IN {: scope:^ :}
-   al from where scope RELATION-IN {: r:^ :}
+   al from where scope RELATION-IN {: r:^ :} 1 r +TABLES
    plan filters b r +MET-BRANCH r ;
 
 \ Whether b binds a variable of shared to a constant, which tests the
@@ -181,6 +182,7 @@ private
    plan b head ok where NULLABLE:SOME MET {: scope:^ :}
    plan ok where +READS
    plan WORK-AL from where scope RELATION-IN {: r:^ :}
+   b r TABLES-TO 1 r +TABLES
    true r RELATION-JOINED! true r RELATION-PARENS! r head ;
 
 \ Branch b MET in the work arena with head, leader MET m's shared columns,
@@ -193,7 +195,7 @@ private
    plan ok meet +READS
    plan WORK-AL m RELATION-FROM @ meet scope RELATION-IN {: r:^ :}
    m RELATION-JOINED? r RELATION-JOINED!
-   m RELATION-PARENS? r RELATION-PARENS! r ;
+   m RELATION-PARENS? r RELATION-PARENS! m r TABLES-TO r ;
 
 \ Group leader k's arm under alias c of the CTE: the header's VALUES form of
 \ its METs.
@@ -231,7 +233,8 @@ private
       then
    loop
    m RELATION-WHERE @ {: where:^ :} plan where all ABSORB
-   plan from where cols kept VALUES-RELATION ;
+   plan from where cols kept VALUES-RELATION {: g:^ :}
+   m g TABLES-TO 1 g +TABLES g ;
 
 \ The rows of CTE all, columns cols, whose rn CTE met lacks, in rn order, by a
 \ count per rn: no join to misplan; whole rows as n.*, which no column shadows.
@@ -246,7 +249,8 @@ private
    t met +CTE-NAME t s"  AS " +SQL t m +SQL
    t s" ) AS u) AS w WHERE w.k = 1)" +SQL
    plan NEW-SQL {: from:^ :} t from c +AS-OF
-   plan from plan NEW-CLAUSE plan c cols ALIASED RELATION-OF ;
+   plan from plan NEW-CLAUSE plan c cols ALIASED RELATION-OF {: ur:^ :}
+   1 ur +TABLES ur ;
 
 \ Whether the list binds variable n always.
 : BINDS-ALWAYS? ( ^plan ^VEC:vector<binding> n -- bool )
@@ -654,7 +658,7 @@ ENUM last-union
    added VEC:COUNT 0 ?do
       plan scope VEC:PUSH alias added i VEC:AT SET-COLUMN
    loop
-   from plan NEW-CLAUSE scope r INIT-RELATION
+   from plan NEW-CLAUSE scope r INIT-RELATION 1 r +TABLES
    alias scope VEC:COUNT LAST-UNION-ARMS
    plan r done FORGET-ALL work mark ARENA:CUT ;
 
@@ -812,7 +816,8 @@ ENUM last-union
    plan NEW-SQL {: mf:^ :}
    plan plan TEXTS met NAME-REL ucols mf +TABLE {: mcols:^ :}
    plan AL 0 [type] relation VEC:NEW {: outs:^ :}
-   plan outs plan mf plan NEW-CLAUSE mcols RELATION-OF +RELATION
+   plan mf plan NEW-CLAUSE mcols RELATION-OF {: mr:^ :} 1 mr +TABLES
+   plan outs mr +RELATION
    plan outs un +RELATION
    plan it mb ucols whole PASSED {: pass:^ :}
    all CTE-BODY @ t +REL met CTE-BODY @ pass +REL
@@ -825,7 +830,7 @@ ENUM last-union
    out s" (" +TEXT out u +REL out s" )" +TEXT
    plan NEW-SQL {: from:^ :}
    plan out ucols from +TABLE {: bound:^ :}
-   from plan NEW-CLAUSE bound r INIT-RELATION ;
+   from plan NEW-CLAUSE bound r INIT-RELATION 1 r +TABLES ;
 
 \ Adds to arms the ARMS-TABLE of the union's branches bs over the CTE
 \ under an alias, its WHERE the OPTIONAL's FILTERs, and to nums its rn.
@@ -849,7 +854,7 @@ ENUM last-union
    loop work mark ARENA:CUT
    plan NEW-CLAUSE {: where:^ :}
    plan occs it ITEM-FILTERS @ s" " where +FILTERS
-   plan arms plan from where occs RELATION-OF +RELATION
+   plan from where occs RELATION-OF {: g:^ :} 1 g +TABLES plan arms g +RELATION
    plan TREE a s" .rn" JOIN$ nums VEC:PUSH ! ;
 
 \ The OPTIONAL's group, of columns cols and no union's, becomes a union of it
@@ -868,7 +873,8 @@ ENUM last-union
       some OF cols ENDOF
    ;MATCH {: where:^ now:^ :}
    plan AL 0 [type] relation VEC:NEW {: bs:^ :}
-   plan bs plan it ITEM-TABLE @ where now RELATION-OF +RELATION
+   plan it ITEM-TABLE @ where now RELATION-OF {: b:^ :}
+   it ITEM-TABLES @ 1 max b +TABLES plan bs b +RELATION
    plan AL bs BRANCH-SOURCE-KEPT NEW-BRANCHES dup NULLABLE:SOME it ITEM-BRANCHES !
    now ;
 

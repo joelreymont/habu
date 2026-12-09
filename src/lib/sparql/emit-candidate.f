@@ -627,12 +627,12 @@ STRUCTURE part-test DERIVE addr
    plain plan ADDED-CTES added = and if plan PLAN-READS @ reads - else 0 then
    items dup VEC:COUNT 1- VEC:AT ITEM-READS ! ;
 
-\ A joined derived table of the node with its columns, the item's one
-\ choice.
-: CHILD-ITEM ( ^plan ^VEC:vector<item> n ^rel ^VEC:vector<binding> bool
+\ A joined derived table of the node with its columns and the tables it
+\ brings, the item's one choice.
+: CHILD-ITEM ( ^plan ^VEC:vector<item> n ^rel ^VEC:vector<binding> n bool
       -- )
-   {: plan items:^ node:n t:^ cols:^ empty:bool :}
-   plan items node KIND-TABLE NEW-ITEM {: it:^ :}
+   {: plan items:^ node:n t:^ cols:^ tables:n empty:bool :}
+   plan items node KIND-TABLE NEW-ITEM {: it:^ :} tables it ITEM-TABLES !
    t it ITEM-TABLE ! cols NULLABLE:SOME it ITEM-COLUMNS !
    empty 0= it -1 NEW-CHOICE CHOICE-ALIVE ! ;
 

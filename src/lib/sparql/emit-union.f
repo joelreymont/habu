@@ -1163,7 +1163,7 @@ STRUCTURE from-run DERIVE addr
                none OF ENDOF
                some OF {: kb:^ :}
                   plan kb kr RELATION-FROM @ kr RELATION-BINDINGS @
-                  kr RELATION-WHERE @ NULLABLE:SOME RECURSE
+                  kr RELATION-WHERE @ NULLABLE:SOME RECURSE 1 kr +TABLES
                ENDOF
             ;MATCH
          loop
@@ -1192,7 +1192,7 @@ STRUCTURE from-run DERIVE addr
       none OF ENDOF
       some OF {: b:^ :}
          plan b r RELATION-FROM @ r RELATION-BINDINGS @
-         r RELATION-WHERE @ NULLABLE:SOME WHOLE-OF
+         r RELATION-WHERE @ NULLABLE:SOME WHOLE-OF 1 r +TABLES
       ENDOF
    ;MATCH ;
 
@@ -1310,7 +1310,7 @@ STRUCTURE from-run DERIVE addr
    plan NEW-SQL {: t:^ :} plan t it cols rows +UNION-OF
    it ITEM-READS @ {: reads:n :}
    outer plan PLAN-OUTER !
-   plan t false cols group reads plan cols reads ALL-INDEXED met joined
+   plan t false cols 1 group reads plan cols reads ALL-INDEXED met joined
    JOIN-LATERAL {: alias:str :}
    rows 0= if exit then
    plan NEW-SQL {: ok:^ :}

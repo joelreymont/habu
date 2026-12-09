@@ -772,7 +772,7 @@ private
    b RELATION-FROM @ b RELATION-WHERE @ al cols VEC:COUNT BINDINGS-IN
    u INIT-RELATION b RELATION-JOINED? u RELATION-JOINED!
    b RELATION-PARENS? u RELATION-PARENS!
-   b RELATION-READ @ u RELATION-READ !
+   b RELATION-READ @ u RELATION-READ ! b u TABLES-TO
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       plan ts u RELATION-BINDINGS @ b c +PRESENTED
@@ -1149,7 +1149,7 @@ STRUCTURE chain DERIVE addr
       false b BINDING-RAISES!
    loop
    grouped if plan alias RENAME-AGGREGATES then
-   from plan NEW-CLAUSE cols r INIT-RELATION alias ;
+   from plan NEW-CLAUSE cols r INIT-RELATION 1 r +TABLES alias ;
 
 \ r becomes a stand, its solutions as one table no condition outside it
 \ reaches, with grouped the plan's aggregates; the table's alias.
@@ -1259,18 +1259,31 @@ STRUCTURE chain DERIVE addr
    plan scope list DROP-MET scope list SCOPE-FIRST
    list r RELATION-BINDINGS ! ;
 
-\ r's FROM gains a lateral table of the bindings' values, its SELECT closed
-\ by end, and each binding becomes its column under the alias.
-: +LATERAL-COLUMNS ( ^plan ^relation ^VEC:vector<^binding> str str -- )
-   {: plan r:^ list:^ end:str alias:str :}
+\ The SELECT of a lateral table of the bindings' values, open for its
+\ caller to close.
+: LATERAL-SELECT ( ^plan ^VEC:vector<^binding> -- ^rel )
+   {: plan list:^ :}
    plan NEW-SQL {: t:^ :}
    t s" (SELECT" +SQL
    list VEC:COUNT 0 ?do
       i 0<> if t s" ," +SQL then
       list i VEC:AT @ {: b:^ :} plan t b b BINDING-SHAPE @ +COLUMN
-   loop t end +SQL
-   r s"  CROSS JOIN LATERAL " +JOIN  t r RELATION-FROM @ alias +AS-OF
+   loop t ;
+
+\ r's FROM gains t, LATERAL-SELECT of the bindings closed, under the alias,
+\ and each binding becomes its column.
+: +LATERAL-SELECT ( ^plan ^relation ^VEC:vector<^binding> ^rel str -- )
+   {: plan r:^ list:^ t:^ alias:str :}
+   r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
+   t r RELATION-FROM @ alias +AS-OF
    list VEC:COUNT 0 ?do list i VEC:AT @ {: b:^ :} plan b alias b SET-COLUMN loop ;
+
+\ r's FROM gains a lateral table of the bindings' values, its SELECT closed
+\ by end, and each binding becomes its column under the alias.
+: +LATERAL-COLUMNS ( ^plan ^relation ^VEC:vector<^binding> str str -- )
+   {: plan r:^ list:^ end:str alias:str :}
+   plan list LATERAL-SELECT {: t:^ :} t end +SQL
+   plan r list t alias +LATERAL-SELECT ;
 
 \ Each merged value of the list becomes a column on r's FROM, which its
 \ reads do not copy: OFFSET 0 keeps PostgreSQL from pulling the lateral up.
@@ -1359,9 +1372,9 @@ STRUCTURE chain DERIVE addr
 
 \ Joins t, whose branches met layer met, into r under the alias it answers,
 \ as JOIN-TABLE does; where outer holds, r's WHERE meets the substitution.
-: JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> ^relation n
+: JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> bool -- str )
-   {: plan t:^ once:bool cols:^ r:^ reads:n ix:^ met outer:bool :}
+   {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met outer:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
@@ -1376,11 +1389,11 @@ STRUCTURE chain DERIVE addr
    gates VEC:COUNT 0= if
       once if plan t name ONCE-NAMED else t then {: from:^ :}
       r met NULLABLE:SOME? if s"  CROSS JOIN LATERAL " else s"  CROSS JOIN " then
-      +JOIN  from r RELATION-FROM @ alias +AS-OF
+      +JOIN n r +TABLES  from r RELATION-FROM @ alias +AS-OF
    else
       \ +GATED writes the table once more for each gate.
       plan reads gates VEC:COUNT * COUNT-READS
-      r s"  CROSS JOIN LATERAL " +JOIN
+      r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
       plan NEW-SQL {: x:^ :}  t x alias +AS-OF
       plan t alias GATE-COPY {: last:^ :}
       plan r RELATION-FROM @ x last alias strict gates +GATED
@@ -1402,9 +1415,10 @@ STRUCTURE chain DERIVE addr
       plan scope b k w false MEET-AT
    loop plan r done FORGET-ALL work mark ARENA:CUT alias ;
 
-\ Joins t into r under the alias it answers, less what it SETTLED, through
-\ TABLE-GATES of ix, else a CTE where once; the item's stay for late folds.
-: JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> ^relation n
+\ Joins t, which brings n tables ungated, into r under the alias it answers,
+\ less what it SETTLED, through TABLE-GATES of ix, else a CTE where once; the
+\ item's stay for late folds.
+: JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> -- str )
    NULLABLE:NONE false JOIN-LATERAL ;
 
