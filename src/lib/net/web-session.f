@@ -900,8 +900,8 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 
 \ The guard's answer to what a look found of the digest's session: a renewal
 \ another guard runs awaited, and the look after it answered; one this guard
-\ ran that found the session of its serial gone, the look after it answered,
-\ since a later session of the digest may be held.
+\ ran, unless admitted, the look after it answered once the session of its
+\ serial is no longer held, since a later session of the digest may be.
 : GUARD-OF ( found kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
    {: f:found k:kind d dest:^ :}
    f MATCH found
@@ -910,8 +910,10 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
       dropped OF k d FORGOTTEN construct guard absent ENDOF
       stale OF {: serial:n :}
          serial k d dest RENEWAL-OF
-         dup construct guard absent GUARD-EQ if
-            drop k d dest [: HELD ;] TABLED k d dest RECURSE
+         dup construct guard admitted GUARD-EQ 0= if
+            serial k d [: SERIAL-HELD? ;] TABLED 0= if
+               drop k d dest [: HELD ;] TABLED k d dest RECURSE
+            then
          then
       ENDOF
       renewing OF {: serial:n round:n :}

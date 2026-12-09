@@ -1114,6 +1114,9 @@ waits again while the record of its serial is held in the round it was found
 in, and then looks at a later record of the name as a new request does; else,
 never claiming the record of its serial, it admits by that record's unexpired
 token, answers 503 by an expired one, or answers none when no record is held.
+The renewer, unless its ask admitted, looks at the name again as a new request
+does once the record of its serial is no longer held, and else answers 503
+(AskerRelooks).
 The semaphore and its count of waiters are shared by every name, so a settle of
 another name posts for this one's waiters too, which sends them back to wait.
 Any guard may drop a sign-in's record at any time (END, an idle record, a
@@ -1207,7 +1210,7 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-links.cfg spec/Web
 
 A pass ends "Model checking completed. No error has been found."
 
-Eight mutants, each a cfg with one constant made FALSE and the constants of the
+Nine mutants, each a cfg with one constant made FALSE and the constants of the
 smaller config that lets it fail, must fail. `WebSession-renew.cfg`
 (RenewCompare), RENEWED without its serial compare, violates ApplyHeld: an old
 link's renewal answers after the key is linked again and its tokens go into
@@ -1229,6 +1232,9 @@ that threw, violates Filed: the name's held record stays while its file may be
 gone. `WebSession-norelook.cfg` (Relooks), AWAIT's last look answering by a
 later link without the look a new request makes, violates WaiterOutcome: the
 waiter answers 503 by a later link, settled or asking.
+`WebSession-askerrelook.cfg` (AskerRelooks), GUARD-OF answering an unavailable
+ask without looking again, violates AskerOutcome: a guard drops the sign-in
+while its renewal is in flight, and the renewer, its ask failed, answers 503.
 
 ```sh
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-renew.cfg spec/WebSession.tla
@@ -1239,6 +1245,7 @@ tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-wait.cfg spec/WebS
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-settle.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-faildrop.cfg spec/WebSession.tla
 tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-norelook.cfg spec/WebSession.tla
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/WebSession-askerrelook.cfg spec/WebSession.tla
 ```
 
 Copies of `WebSession.tla` with one change each must fail too. A copy whose

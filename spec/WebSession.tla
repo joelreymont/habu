@@ -23,7 +23,10 @@
 (* the ask ends, RENEWAL-OF's finally takes TABLE-LOCK once more, settles  *)
 (* the record when it is held with that serial (SETTLED), in its next      *)
 (* round, and, whatever it found, posts WAKE once for each waiter counted  *)
-(* (WOKEN). A waiter (AWAIT) takes a WAKE post, then under TABLE-LOCK      *)
+(* (WOKEN). GUARD-OF then answers an admitted ask; after an absent or      *)
+(* unavailable one, when SERIAL-HELD? finds the record of its serial no    *)
+(* longer held, it looks at the name again as a new request does, else it  *)
+(* answers 503. A waiter (AWAIT) takes a WAKE post, then under TABLE-LOCK  *)
 (* (ROUND-OVER?) waits again, counted again, while the record of its       *)
 (* serial is held in the round it was found in; else, in one more hold,    *)
 (* LOOKED drops an idle record, AWAITED looks at a later record of the     *)
@@ -97,23 +100,26 @@
 (* since a file is at most one change behind; each make's record starts    *)
 (* with the same tokens, its file told apart by its make.                  *)
 (*                                                                         *)
-(* Eight constants, each TRUE in the model, are made FALSE one at a time   *)
+(* Nine constants, each TRUE in the model, are made FALSE one at a time    *)
 (* by the mutants' configs: RenewCompare, RENEWED's serial compare;        *)
 (* RejectCompare, SERIAL-HELD?'s serial compare, which leaves HELD?;       *)
 (* ForgetCheck, FORGOTTEN's HELD?; WakeAlways, SETTLED's WOKEN whatever it *)
 (* found, which leaves a wake only when it settled its record;             *)
 (* WaitCompare, ROUND-OVER?'s serial compare; SettleCompare, SETTLED's     *)
 (* serial compare; FailedDrop, FILED's drop of a held record of the name   *)
-(* after its write threw; and Relooks, AWAITED's look at a later record.   *)
+(* after its write threw; Relooks, AWAITED's look at a later record; and   *)
+(* AskerRelooks, GUARD-OF's look again after a failed ask.                 *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS Links, Makes, RenewCompare, RejectCompare, ForgetCheck,
-          WakeAlways, WaitCompare, SettleCompare, FailedDrop, Relooks
+          WakeAlways, WaitCompare, SettleCompare, FailedDrop, Relooks,
+          AskerRelooks
 
 ASSUME /\ Links \in BOOLEAN
        /\ Makes \in Nat \ {0}
        /\ \A c \in {RenewCompare, RejectCompare, ForgetCheck, WakeAlways,
-                    WaitCompare, SettleCompare, FailedDrop, Relooks}
+                    WaitCompare, SettleCompare, FailedDrop, Relooks,
+                    AskerRelooks}
                    : c \in BOOLEAN
 
 Tasks == {"t1", "t2", "t3"}
@@ -139,7 +145,13 @@ Tasks == {"t1", "t2", "t3"}
 (*   revoking   STORE-LOCK held, SERIAL-HELD? to run                       *)
 (*   rejecting  in its REVOKING, STORE-LOCK held, UNFILED to run           *)
 (*   parting    in its REVOKING, STORE-LOCK held, DROPPED to run           *)
-(*   settling   the finally's SETTLED to run                               *)
+(*   settling   the finally's SETTLED to run, the ask admitted or thrown   *)
+(*   missing    the same, the ask answered absent                          *)
+(*   failing    the same, the ask answered unavailable                     *)
+(*   asked      settled, absent or unavailable, GUARD-OF's SERIAL-HELD? to *)
+(*              run                                                        *)
+(*   reasking   its record no longer held, the look a new request makes to *)
+(*              run                                                        *)
 (*   ending     in END's REVOKED, STORE-LOCK held, UNFILED to run          *)
 (*   leaving    in END's REVOKED, STORE-LOCK held, DROPPED to run          *)
 (*   burying    HELD dropped the record, FORGOTTEN to run                  *)
@@ -153,7 +165,8 @@ Tasks == {"t1", "t2", "t3"}
 (*   checking   a WAKE post taken, ROUND-OVER? to run                      *)
 (*   woken      its renewal over, AWAIT's last look to run                 *)
 (*   relooking  a later record found, the look a new request makes to run  *)
-(* claimed: the serial each renewer's CLAIMED found, 0 for none. tokens:   *)
+(* claimed: the serial each renewer's CLAIMED found, kept until asked's    *)
+(* SERIAL-HELD?, 0 for none. tokens:                                       *)
 (* the record's tokens, changed each time RENEWED writes them. file: the   *)
 (* make and tokens the name's file holds, or NoFile when no file stands,   *)
 (* as the process sees the directory. disk: the same as the disk holds it. *)
@@ -189,7 +202,15 @@ Files == {NoFile} \cup ((1..Makes) \X Values)
 
 (* The phases of a renewal, from CLAIMED to SETTLED.                       *)
 Renewing == {"asking", "applying", "saving", "reading", "writing",
-             "dropping", "revoking", "rejecting", "parting", "settling"}
+             "dropping", "revoking", "rejecting", "parting", "settling",
+             "missing", "failing"}
+
+(* The phases of RENEWAL-OF's finally, by what the ask answered.           *)
+Settling == {"settling", "missing", "failing"}
+
+(* After the finally, GUARD-OF's check of the record of its serial, then   *)
+(* its look again.                                                         *)
+Asked == {"asked", "reasking"}
 
 (* The phases of a save.                                                   *)
 Saving == {"saving", "reading", "writing"}
@@ -313,11 +334,12 @@ Link(t) ==
 (* and of the round it is in; CLAIMED drops a record with no refresh       *)
 (* token, ADMISSION's FORGOTTEN to follow, else makes it asking and this   *)
 (* guard the renewer of its serial. From a waiter's last look on a later   *)
-(* record (relooking), the same look, inside the request the cookie came   *)
-(* with; its serial waited on forgotten.                                   *)
+(* record (relooking), or a renewer's look again (reasking), the same      *)
+(* look, inside the request the cookie came with; its serial waited on     *)
+(* forgotten.                                                              *)
 LookFrom(t, from) ==
     /\ pc[t] = from
-    /\ from = "relooking" \/ cookie
+    /\ from \in {"relooking", "reasking"} \/ cookie
     /\ IF sess # "held" \/ age = "fresh"
           \/ (renewal = "asking" /\ age = "stale")
           THEN /\ pc' = [pc EXCEPT ![t] = "idle"]
@@ -348,6 +370,8 @@ LookFrom(t, from) ==
 Look(t) == LookFrom(t, "idle")
 
 Relook(t) == LookFrom(t, "relooking")
+
+Reask(t) == LookFrom(t, "reasking")
 
 (* HELD's drop of an idle sign-in, ADMISSION's FORGOTTEN to follow.        *)
 Drop(t) ==
@@ -389,15 +413,14 @@ Clear(t) ==
 
 (* RENEWED: LINK-OF finds the name's record, or none. Admitted, when one   *)
 (* is held with the claimed serial, and REFRESHED goes on to SAVED; else   *)
-(* absent, and RENEWAL-OF's finally follows; GUARD-OF then looks again,    *)
-(* which here is the task's next Look.                                     *)
+(* absent, and RENEWAL-OF's finally follows.                               *)
 Apply(t) ==
     /\ pc[t] = "applying"
     /\ IF sess = "held" /\ (serial = claimed[t] \/ ~RenewCompare)
           THEN /\ tokens' = Other(tokens)
                /\ age' = "fresh"
                /\ pc' = [pc EXCEPT ![t] = "saving"]
-          ELSE /\ pc' = [pc EXCEPT ![t] = "settling"]
+          ELSE /\ pc' = [pc EXCEPT ![t] = "missing"]
                /\ UNCHANGED <<tokens, age>>
     /\ UNCHANGED <<sess, serial, made, renewal, refresh, cookie, claimed,
                    file, disk, left, unsynced, store, snap>>
@@ -406,9 +429,12 @@ Apply(t) ==
 (* SETTLED, in RENEWAL-OF's finally: the record, when held with the        *)
 (* claimed serial, settled in its next round, so the round each waiter was *)
 (* counted in has passed; then, whatever it found, WOKEN posts WAKE once   *)
-(* for each waiter counted.                                                *)
+(* for each waiter counted. GUARD-OF answers an admitted ask, and a thrown *)
+(* one throws on; an absent or unavailable one goes on to SERIAL-HELD?.    *)
+(* With AskerRelooks FALSE, the askerrelook mutant answers an unavailable  *)
+(* ask without it.                                                         *)
 Settle(t) ==
-    /\ pc[t] = "settling"
+    /\ pc[t] \in Settling
     /\ LET own == sess = "held" /\ (serial = claimed[t] \/ ~SettleCompare) IN
           /\ renewal' = IF own THEN "settled" ELSE renewal
           /\ over' = IF own
@@ -420,10 +446,22 @@ Settle(t) ==
                 THEN /\ posts' = posts + waiters
                      /\ waiters' = 0
                 ELSE UNCHANGED <<posts, waiters>>
-    /\ claimed' = [claimed EXCEPT ![t] = 0]
-    /\ pc' = [pc EXCEPT ![t] = "idle"]
+    /\ LET done == pc[t] = "settling" \/ (pc[t] = "failing" /\ ~AskerRelooks)
+       IN /\ claimed' = IF done THEN [claimed EXCEPT ![t] = 0] ELSE claimed
+          /\ pc' = [pc EXCEPT ![t] = IF done THEN "idle" ELSE "asked"]
     /\ UNCHANGED <<sess, serial, made, age, refresh, cookie, tokens, file,
                    disk, left, unsynced, store, snap, waited>>
+
+(* GUARD-OF's SERIAL-HELD?, one hold: the record of the claimed serial     *)
+(* held keeps the ask's answer, 503, since an absent ask leaves none; else *)
+(* the look a new request makes, which Reask takes.                        *)
+AskedHeld(t) ==
+    /\ pc[t] = "asked"
+    /\ pc' = [pc EXCEPT ![t] = IF sess = "held" /\ serial = claimed[t]
+                                  THEN "idle" ELSE "reasking"]
+    /\ claimed' = [claimed EXCEPT ![t] = 0]
+    /\ UNCHANGED <<sess, rec, file, disk, left, unsynced, store, snap>>
+    /\ UNCHANGED wait
 
 (* A settle of another name: its WOKEN posts the one WAKE once for each    *)
 (* waiter WAITERS counts, this name's included, and no round of this       *)
@@ -565,13 +603,13 @@ Reject(t) ==
 
 (* SERIAL-HELD?, one hold of TABLE-LOCK: the record held with the claimed  *)
 (* serial goes on to REVOKING; else nothing is removed, STORED releases    *)
-(* STORE-LOCK and RENEWAL-OF's finally follows.                            *)
+(* STORE-LOCK and RENEWAL-OF's finally follows, the ask absent.            *)
 SerialHeld(t) ==
     /\ pc[t] = "revoking"
     /\ IF sess = "held" /\ (serial = claimed[t] \/ ~RejectCompare)
           THEN /\ pc' = [pc EXCEPT ![t] = "rejecting"]
                /\ UNCHANGED store
-          ELSE /\ pc' = [pc EXCEPT ![t] = "settling"]
+          ELSE /\ pc' = [pc EXCEPT ![t] = "missing"]
                /\ store' = "none"
     /\ UNCHANGED <<sess, rec, claimed, file, disk, left, unsynced, snap>>
     /\ UNCHANGED wait
@@ -595,7 +633,9 @@ Unfile(t) ==
 (* file is seen and the last sync failed; one already ended stays so, its  *)
 (* removal synced before. STORE-LOCK has kept left what this task's Unfile *)
 (* made it. A thrown make's DROPPED takes out a held record of the name,   *)
-(* gone, and KEPT throws on: no record of the make is linked.              *)
+(* gone, and KEPT throws on: no record of the make is linked. A rejected   *)
+(* refresh's failed removal throws on past GUARD-OF too, with no look      *)
+(* again; else its ask is absent.                                          *)
 Leave(t) ==
     /\ pc[t] \in Between
     /\ sess' = IF pc[t] = "undoing"
@@ -603,16 +643,17 @@ Leave(t) ==
                           THEN "gone" ELSE sess
                ELSE IF left /\ sess # "ended" THEN "gone" ELSE "ended"
     /\ store' = "none"
-    /\ pc' = [pc EXCEPT ![t] = IF pc[t] = "parting" THEN "settling"
-                               ELSE "idle"]
+    /\ pc' = [pc EXCEPT ![t] = IF pc[t] # "parting" THEN "idle"
+                               ELSE IF left THEN "settling" ELSE "missing"]
     /\ UNCHANGED <<rec, claimed, file, disk, left, unsynced, snap>>
     /\ UNCHANGED wait
 
 (* ---- The ask, holding no lock BEARER:REFRESH ends with tokens,          *)
-(* E-REJECTED, or any other end.                                           *)
+(* E-REJECTED, E-TRANSFER, E-UNAVAILABLE or E-RESPONSE (unavailable), or   *)
+(* another throw.                                                          *)
 Answer(t) ==
     /\ pc[t] = "asking"
-    /\ \E r \in {"applying", "dropping", "settling"} :
+    /\ \E r \in {"applying", "dropping", "failing", "settling"} :
            pc' = [pc EXCEPT ![t] = r]
     /\ UNCHANGED <<sess, rec, claimed, file, disk, left, unsynced, store,
                    snap>>
@@ -681,6 +722,7 @@ Run(t) ==
     \/ Forget(t) \/ Reject(t) \/ SerialHeld(t) \/ Unfile(t) \/ Leave(t)
     \/ File(t) \/ Link(t) \/ Clear(t)
     \/ Take(t) \/ Check(t) \/ Woken(t) \/ Relook(t)
+    \/ AskedHeld(t) \/ Reask(t)
 
 Next ==
     \/ Stale
@@ -708,7 +750,7 @@ TypeOK ==
     /\ refresh \in BOOLEAN
     /\ cookie \in BOOLEAN
     /\ pc \in [Tasks -> {"idle", "filing"} \cup Making
-                        \cup Renewing \cup Dropping \cup Waiting]
+                        \cup Renewing \cup Dropping \cup Waiting \cup Asked]
     /\ claimed \in [Tasks -> 0..Makes]
     /\ tokens \in Values
     /\ file \in Files
@@ -745,11 +787,12 @@ RejectOwn ==
                (sess # "held" \/ serial = claimed[t])
         /\ pc[t] = "rejecting" => (file = NoFile \/ file[1] = claimed[t])
 
-(* Every ask ends with the record it claimed settled, dropped or replaced. *)
+(* Every ask ends with the record it claimed settled, dropped or replaced; *)
+(* a claim the task makes after it is a new ask.                           *)
 Ends == \A t \in Tasks, s \in 1..Makes :
     (pc[t] = "asking" /\ claimed[t] = s) ~>
-        (pc[t] = "idle" /\ (sess # "held" \/ serial # s
-                            \/ renewal = "settled"))
+        (pc[t] \notin Renewing /\ (sess # "held" \/ serial # s
+                                   \/ renewal = "settled"))
 
 (* No record is in memory without a file, but between REVOKING's steps.    *)
 Filed == (sess = "held" /\ ~Doing(Between)) => file # NoFile
@@ -796,6 +839,15 @@ WaiterOutcome ==
     [][\A t \in Tasks :
           (Woken(t) /\ pc'[t] = "idle" /\ sess = "held" /\ age = "expired")
           => serial = waited[t] /\ over[t]]_vars
+
+(* The task that asked a renewal answers 503 by a failed ask only while    *)
+(* the record of the serial it claimed is held; a later record it looks at *)
+(* as a new request does, and none held it answers as none.                *)
+AskerOutcome ==
+    [][\A t \in Tasks :
+          ((Settle(t) \/ AskedHeld(t)) /\ pc[t] \in {"failing", "asked"}
+           /\ pc'[t] = "idle")
+          => sess = "held" /\ serial = claimed[t]]_vars
 
 (* Every waiter ends: its renewal settles and a post reaches it.           *)
 WaitEnds == \A t \in Tasks : pc[t] \in Waiting ~> pc[t] \notin Waiting

@@ -15,20 +15,20 @@
 \ its new token answered again without a refresh; two tasks asking an expired
 \ link while the refresh is held share one refresh and its token; a link made
 \ again while its old renewal is held keeps the new account's token after the
-\ release, and a task waiting on that renewal, answered 503, renews the new
-\ link. A refresh the server answers invalid_grant or interaction_required is
-\ absent and removes the file; one answered 503 is unavailable to the asker and
-\ to a task waiting on it, the link kept and renewed once the server answers;
-\ DROP makes the key absent and removes its file. At the callback a missing
-\ attempt cookie, a wrong verifier, a changed sealed part and another session
-\ are 400 no_link, no session 401 signed_out, the server's error 403
-\ link_rejected after one log line, a code the server never made 400
-\ link_failed and a token answer that is no JSON 502, each clearing the cookie,
-\ and a 503 keeps it and links once the server answers. A refresh answered 401
-\ invalid_client is unavailable and keeps the link. The captured log of a link,
-\ its renewal, a code the server rejects, and a redeem and two refreshes
-\ answered with errors that echo the request holds no access or refresh token,
-\ code or verifier.
+\ release, and that renewal answered 503 leaves its asker and a task waiting
+\ on it to renew the new link once. A refresh the server answers invalid_grant
+\ or interaction_required is absent and removes the file; one answered 503 is
+\ unavailable to the asker and to a task waiting on it, the link kept and
+\ renewed once the server answers; DROP makes the key absent and removes its
+\ file. At the callback a missing attempt cookie, a wrong verifier, a changed
+\ sealed part and another session are 400 no_link, no session 401 signed_out,
+\ the server's error 403 link_rejected after one log line, a code the server
+\ never made 400 link_failed and a token answer that is no JSON 502, each
+\ clearing the cookie, and a 503 keeps it and links once the server answers. A
+\ refresh answered 401 invalid_client is unavailable and keeps the link. The
+\ captured log of a link, its renewal, a code the server rejects, and a redeem
+\ and two refreshes answered with errors that echo the request holds no access
+\ or refresh token, code or verifier.
 \ START before WEB-SESSION:START
 \ and while serving is E-HTTP-STATE, and a redirect URI of another origin, an
 \ empty client and an http token URL to a named host are E-OPERAND naming the
@@ -796,9 +796,9 @@ variable BEFORE                     \ the server's refresh count before a case
    GOT$ KEPT @ VEC:BYTES T$= ;
 
 \ The key linked again, expired, while WAITER's renewal is held, which then
-\ answers 503: its asker is unavailable and WAITER alone renews the new link.
+\ answers 503: its asker and WAITER both look at the new link, renewed once.
 : RELOOKED ( -- )
-   s" a waiter whose renewal's link was made again renews the new link"
+   s" the asker and waiter of a renewal of a link made again renew the new one"
    T-LABEL
    s" user:joy" s" sap-1" EXPIRED-LINKED
    TEST-ISSUER:REFRESHES BEFORE !
@@ -810,11 +810,12 @@ variable BEFORE                     \ the server's refresh count before a case
    s" user:joy" s" sap-2" LINKED-AS 302 T=
    s" user:joy" 3600 OAUTH-LINK-TEST:AGED
    1 RELEASED atomic!
-   ASKER JOINED UNAVAILABLE T=
+   ASKER JOINED LINKED T=
    WAITER JOINED LINKED T=
-   WAITED-B @ VEC:BYTES OID$ s" sap-2" T$=
+   ASKED-B @ VEC:BYTES OID$ s" sap-2" T$=
+   WAITED-B @ VEC:BYTES ASKED-B @ VEC:BYTES T$=
    s" user:joy" TOKEN-OF LINKED T=
-   GOT$ WAITED-B @ VEC:BYTES T$=
+   GOT$ ASKED-B @ VEC:BYTES T$=
    s" the new link was renewed once" T-LABEL
    SEEN atomic@ 1 T=
    TEST-ISSUER:REFRESHES BEFORE @ 1+ T= ;
