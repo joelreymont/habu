@@ -595,9 +595,8 @@ private
    then
    params PARAMETER+ ;
 
-\ Appends the statement with only the CTEs and `lookup` joins it reads, sized
-\ first so sql grows once, after pushing to params each parameter it reads,
-\ $1 first: nothing is taken from either arena once the statement is written.
+\ Pushes to params each parameter the statement reads, $1 first, then appends
+\ it with the CTEs and `lookup` joins it reads; no arena is taken from after.
 : EMIT-PLAN ( ^plan ^store ^VEC:vector<^VEC:vector<member>> ^VEC:vector<u8>
    ^VEC:vector<PG:parameter> -- )
    {: plan:^ store:^ members:^ sql:^ params :}
@@ -662,7 +661,7 @@ private
    NULLABLE:NONE plan PLAN-LOWER !  NULLABLE:NONE plan PLAN-UPPER !
    NULLABLE:NONE plan PLAN-COLLECTED !
    NULLABLE:NONE plan PLAN-GRAPHS !
-   plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] ^late-join VEC:NEW
+   lasting 0 [type] ^late-join VEC:NEW
    plan PLAN-LATE-JOINS !
    NULLABLE:NONE plan PLAN-LATE-INDEX !
    NULLABLE:NONE plan PLAN-OWN-JOINS !
@@ -674,10 +673,8 @@ private
    lates VEC:COUNT 0 ?do lates i VEC:AT @ UNLINK-JOIN loop
    t MARK-NEEDS
    plan ctes CTES-FIRST @ t WITH-REL {: r:^ :}
-   plan PLAN-STATEMENT @ TEXTS-AL @ plan PLAN-ARGUMENTS @ SEG-COUNT
-   [type] u16 VEC:NEW {: map:^ :}
+   lasting plan PLAN-ARGUMENTS @ SEG-COUNT [type] u16 VEC:NEW {: map:^ :}
    r map MARK-REL {: len:n :}
-   map NUMBER-MARKED drop
    sql VEC:COUNT {: at:n :}  sql at len + VEC:RESERVE
    map VEC:COUNT 0 ?do
       map i VEC:AT @ 0<> if plan i 1+ params SEND-PARAMETER then

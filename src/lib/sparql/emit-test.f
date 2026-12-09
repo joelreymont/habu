@@ -102,6 +102,8 @@
 \ statement as written.
 \ A statement writes only the CTEs its text reads, directly or through a
 \ CTE it writes, and sends no parameter only an unwritten one reads.
+\ In a text of 0 to 17 bytes of $FE, $7F, $80 and $00, NEXT-PARAMETER finds a
+\ PARAMETER-BYTE at each offset from each offset, and DOLLARS rewrites it alone.
 \ The store read rejects host SQL naming a CTE an accepted heavy compile
 \ writes.
 \ SPARQL:PARSE runs its first quotation on each IRI's whole text and each
@@ -9418,6 +9420,33 @@ private
    f s" ::bigint[]),(" STR:COUNT-SUB 1 T=  f s" ::bigint[])) AS d(" STR:COUNT-SUB 1 T=
    fn s" |{1}||{2,3}|" T$=  gn s" |{4}||{5,6}|" T$= ;
 
+\ The text's byte i where it holds no PARAMETER-BYTE: $FE, $7F, $80 and $00 in
+\ turn.
+: FILLER ( n -- n ) 3 and 8 * $00807FFE swap rshift $FF and ;
+
+\ v as a text of len bytes with PARAMETER-BYTE at offset o alone, none where o
+\ is len.
+: FILLED ( ^VEC:vector<u8> n n -- str )
+   {: v:^ len:n o:n :}
+   v len VEC:RESIZE
+   len 0 ?do
+      i o = if PARAMETER-BYTE else i FILLER then  v i VEC:AT c!
+   loop v VEC:BYTES ;
+
+: CHECK-FILLED ( ^VEC:vector<u8> n n -- )
+   {: v:^ len:n o:n :}
+   v len o FILLED {: t:str :}
+   len 1+ 0 ?do t i NEXT-PARAMETER  i o > if len else o then T= loop
+   t DOLLARS
+   len 0 ?do
+      t STR:DATA i + c@  i o = if [char] $ else i FILLER then T=
+   loop ;
+
+: TEST-PARAMETER-BYTES ( ^ARENA:arena -- ) {: arena:^ :}
+   s" NEXT-PARAMETER and DOLLARS find and rewrite each PARAMETER-BYTE" T-LABEL
+   arena ARENA:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   18 0 ?do i {: len:n :} len 1+ 0 ?do v len i CHECK-FILLED loop loop ;
+
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-MAPPED ;] ARENA:WITH
    [: TEST-MOST ;] ARENA:WITH
@@ -9538,7 +9567,7 @@ private
    [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
    [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH
    [: TEST-READ-PARAMETERS ;] ARENA:WITH [: TEST-REFERENCES ;] ARENA:WITH
-   [: TEST-READ-CTES ;] ARENA:WITH ;
+   [: TEST-READ-CTES ;] ARENA:WITH [: TEST-PARAMETER-BYTES ;] ARENA:WITH ;
 
 TEST-EMIT
 

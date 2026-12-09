@@ -6,8 +6,8 @@
 \ or lowers its number and a rewrite is never longer. A reference is
 \ written as the byte $FF, which UTF-8 never holds, and its number: every
 \ other byte is ASCII the compiler writes or a host text read as UTF-8.
-\ One walk of the statement's rel marks the parameters it reads; once those
-\ are numbered, the statement is written and each reference rewritten in
+\ One walk of the statement's rel marks the parameters it reads, which are
+\ sent before the statement is written; each reference is then rewritten in
 \ place.
 \
 \ The description's texts, a slot's `term`, a source's `graph` and a key
@@ -211,14 +211,38 @@ private
 
 $FF constant PARAMETER-BYTE
 
+\ The cell with $80 in each byte that is PARAMETER-BYTE and 0 in every other:
+\ the exact zero-byte test, on the cell inverted.
+: PARAMETER-BYTES ( n -- n )
+   invert dup $7F7F7F7F7F7F7F7F and $7F7F7F7F7F7F7F7F + or
+   $7F7F7F7F7F7F7F7F or invert ;
+
 \ The offset, from the offset on, of the text's next PARAMETER-BYTE; else
 \ its length.
 : NEXT-PARAMETER ( str n -- n )
    {: t:str at:n :}
-   t at STR-SKIP PARAMETER-BYTE STR:INDEX-OF MATCH option
-      none OF t STR:LEN ENDOF
-      some OF IDX>N at + ENDOF
-   ;MATCH ;
+   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
+   at begin dup 8 + len > if false else
+      dup d + CELL-VIEW @ PARAMETER-BYTES 0=
+   then while 8 + repeat
+   begin dup len < if dup d + c@ PARAMETER-BYTE <> else false then
+   while 1+ repeat ;
+
+\ Writes `$` over each PARAMETER-BYTE of the text; $DB is PARAMETER-BYTE xor
+\ `$`.
+: DOLLARS ( str -- )
+   {: t:str :}
+   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
+   0 begin dup 8 + len > 0= while
+      dup d + {: at:^ :}  at CELL-VIEW @ {: x:n :}
+      x PARAMETER-BYTES {: m:n :}
+      m 0<> if x m 7 rshift $DB * xor at CELL-VIEW ! then
+      8 +
+   repeat
+   begin dup len < while
+      dup d + {: at:^ :}
+      at c@ PARAMETER-BYTE = if [char] $ at c! then 1+
+   repeat drop ;
 
 \ Marks in map each reference k the text holds at place k-1, k at most its
 \ count.
@@ -229,8 +253,8 @@ $FF constant PARAMETER-BYTE
       1 map k 1- VEC:AT !  e
    repeat drop ;
 
-\ Marks in map each reference the rel's text holds, as WRITE-REL walks it;
-\ answers the bytes WRITE-REL writes of it.
+\ Marks in map each reference the rel's text holds, its children's too;
+\ answers the text's length.
 : MARK-REL ( ^rel ^VEC:vector<u16> -- n )
    {: r:^ map:^ :}
    0 r REL-FIRST@ begin
@@ -256,8 +280,8 @@ $FF constant PARAMETER-BYTE
       at @ 0<> if 1+ dup >U16 at ! then
    loop ;
 
-\ Copies the text's n bytes from the first offset to the second, no later,
-\ none where they are one; answers the second past them.
+\ Copies the text's n bytes from the first offset to the second, no later;
+\ answers the second past them.
 : SHIFT ( str n n n -- n )
    {: t:str from:n to:n len:n :}
    from to <> if t STR:DATA from + t STR:DATA to + len BYTE-COPY then
@@ -271,10 +295,13 @@ $FF constant PARAMETER-BYTE
    digits STR:DATA t STR:DATA at 1+ + digits STR:LEN BYTE-COPY
    at 1+ digits STR:LEN + ;
 
-\ Rewrites in place each reference k of the text to `$` and map's place
-\ k-1, closing the gaps; answers the text's new length.
+\ Numbers map's marks, then rewrites each reference k in place to `$` and map's
+\ place k-1, which is k where all are read; answers the text's new length.
 : RENUMBER ( str ^VEC:vector<u16> -- n )
    {: t:str map:^ :}
+   map NUMBER-MARKED map VEC:COUNT = if
+      t DOLLARS t STR:LEN exit
+   then
    0 0 begin over t STR:LEN < while
       {: r:n w:n :}
       t r NEXT-PARAMETER {: p:n :}
