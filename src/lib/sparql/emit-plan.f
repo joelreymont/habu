@@ -49,6 +49,11 @@ STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
 STRUCTURE datatype-member DERIVE addr
    FIELD node n FIELD iri str FIELD text str ;STRUCTURE
 
+\ A group node and its VALUES, merged groups' included, in the syntax arena;
+\ none where it has none.
+STRUCTURE gathered DERIVE addr
+   FIELD group n FIELD values nullable<VEC:vector<n>> ;STRUCTURE
+
 \ A variable: its node's key and label, and its frame: 0 for the query's
 \ own, a subquery's serial for its own.
 STRUCTURE name DERIVE addr
@@ -882,6 +887,10 @@ STRUCTURE plan DERIVE addr
    FIELD spreads ^VEC:vector<^spread>
    FIELD writer ^JSON:writer
    FIELD datatype-members ^VEC:vector<datatype-member>  \ one per datatype met
+   \ One per group whose VALUES were asked, none before the first, and their
+   \ index by group node, none up to SCAN-MOST.
+   FIELD gathered nullable<VEC:vector<gathered>>
+   FIELD gathered-index nullable<VEC:vector<u32>>
    \ By variable, the stamp of the LINKED-END pass that last marked it.
    FIELD links ^VEC:vector<n>
    FIELD stamp n  \ the last stamp NEW-LINKS gave
@@ -1233,7 +1242,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    {: x:^ k:n h:n :} k >U32 x x h EMPTY-SLOT VEC:AT ! ;
 
 \ Replaces the cell's index by one of al that holds entries 1 to k; digest
-\ answers entry j's digest, a SipHash or a mixed address.
+\ answers entry j's digest, whose low bits place it.
 : REINDEX ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n [ n -- n ] -- )
    {: cell:^ al:^ k:n digest :}
    cell @ MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH

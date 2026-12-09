@@ -1929,6 +1929,41 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop ;
 
+\ The group's +GROUP-VALUES, made at its first ask: MERGED? tests PLAN-OPTIONAL
+\ against it, equal at each ask or none, as +JOINED-VALUES stops at an OPTIONAL.
+: GATHERED@ ( ^plan n -- nullable<VEC:vector<n>> )
+   {: plan group:n :}
+   plan PLAN-GATHERED @ MATCH nullable
+      none OF
+         plan SYNTAX-AL 0 [type] gathered VEC:NEW
+         dup NULLABLE:SOME plan PLAN-GATHERED !
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: all:^ :}
+   plan PLAN-GATHERED-INDEX @ all VEC:COUNT group
+   [: all swap 1- VEC:AT GATHERED-GROUP @ group = ;] FIND-ENTRY {: at:n :}
+   at 0<> if all at 1- VEC:AT GATHERED-VALUES @ exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] n VEC:NEW {: made:^ :}
+   plan group group made +GROUP-VALUES
+   made VEC:COUNT 0= if NULLABLE:NONE
+   else plan SYNTAX-AL made [type] n COPY-VEC NULLABLE:SOME
+   then {: vs:nullable<VEC:vector<n>> :}
+   work mark ARENA:CUT
+   all VEC:PUSH {: g:^ :}
+   group g GATHERED-GROUP !  vs g GATHERED-VALUES !
+   plan PLAN-GATHERED-INDEX plan SYNTAX-AL all VEC:COUNT group
+   [: all swap 1- VEC:AT GATHERED-GROUP @ ;] +INDEXED vs ;
+
+: +LEVEL-VALUES ( ^plan ^level ^VEC:vector<n> -- )
+   {: plan o:^ vs:^ :}
+   plan o LEVEL-NODE @ GATHERED@ MATCH nullable
+      none OF ENDOF
+      some OF {: es:^ :}
+         es VEC:COUNT 0 ?do es i VEC:AT @ vs VEC:PUSH ! loop
+      ENDOF
+   ;MATCH ;
+
 \ Appends to vs each VALUES joined around the top level's group, out to an
 \ OPTIONAL or a marker: where apart, those past a UNION or GRAPH, else the rest.
 : +JOINED-VALUES ( ^plan ^VEC:vector<n> bool -- )
@@ -1942,10 +1977,9 @@ STRUCTURE leaf DERIVE addr
       state state l LEVEL-CELL @ NODE-A@ NODE-K {: kind:n :}
       kind N-OPTIONAL = if exit then
       plan k ITEMS-LEVEL {: owner:n :}
-      ls owner VEC:AT LEVEL-NODE @ {: group:n :}
       kind N-GROUP <> parted or {: now:bool :}
       apart if now else now 0= then
-      if plan group group vs +GROUP-VALUES then now owner
+      if plan ls owner VEC:AT vs +LEVEL-VALUES then now owner
    repeat 2drop ;
 
 \ The part of triple n that names the variable, else -1.

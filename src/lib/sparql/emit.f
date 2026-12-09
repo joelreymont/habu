@@ -636,6 +636,8 @@ private
    plan PLAN-STRINGS {: strings:^ :}
    strings state SYNTAX-ARENA @ 16 MAP:HASH-KEY INTERNS-INIT
    al 0 [type] datatype-member VEC:NEW plan PLAN-DATATYPE-MEMBERS !
+   NULLABLE:NONE plan PLAN-GATHERED !
+   NULLABLE:NONE plan PLAN-GATHERED-INDEX !
    NULLABLE:NONE plan PLAN-ROWS-READS !  NULLABLE:NONE plan PLAN-FENCES !
    al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
    al store STORE-HEADS @ VEC:COUNT [type] nullable<cte> VEC:NEW
