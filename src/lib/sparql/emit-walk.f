@@ -1451,11 +1451,11 @@ STRUCTURE term-list DERIVE addr
 \ takes and answers the region holding r's columns, NULL-PTR for none.
 : WALK-STEP ( ^plan ^VEC:vector<item> n n ^relation ^region -- ^region )
    {: plan items:^ at:n to:n r:^ held:^ :}
-   plan AL {: al:^ :}
+   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing :}
    plan OWN-REGION {: rg:^ :}
-   rg REGION-ALLOCATOR plan PLAN-AL !
+   rg REGION-ALLOCATOR plan PLAN-AL ! rg NULLABLE:SOME plan PLAN-REGION !
    plan items at to r held JOIN-WALK
-   al plan PLAN-AL !
+   al plan PLAN-AL ! enclosing plan PLAN-REGION !
    rg END-REGION ;
 
 ;package

@@ -1831,6 +1831,26 @@ private
 : SLOTS-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}]}" ;
 
+\ Whether the query is accepted in an arena holding its parse, big bytes
+\ and then n 64-byte blocks, and the laterals of its statement.
+: PADDED-COMPILE ( n str ^scoped ^VEC:vector<u8> n ^ARENA:arena -- bool n )
+   {: n:n query:str sc:^ sql:^ big:n arena:^ :}
+   query arena PARSE-IN {: state:^ :}
+   arena big ARENA:ALLOC 2drop
+   n 0 ?do arena 64 ARENA:ALLOC 2drop loop
+   sql 0 VEC:RESIZE
+   [: state sc SCOPED-STORE @ sc SCOPED-KEYS @ sql sql PARAMETERS COMPILE-IN ;]
+   catch HEAVY-OK?  sql VEC:BYTES s" LEFT JOIN LATERAL" STR:COUNT-SUB ;
+
+\ A 64-byte step, in a 64 KiB chunk, at which the gated compile first passes
+\ MOST-MAPPED compiles ungated, where the ungated one needs a step less.
+: GATED-FALLBACK ( str ^scoped ^VEC:vector<u8> -- )
+   {: query:str sc:^ sql:^ :}
+   query sc sql HEAVY-COMPILE swap TTRUE MOST-MAPPED swap - {: big:n :}
+   0 1024 [: query sc sql big [: PADDED-COMPILE ;] ARENA:WITH nip 0<> ;]
+   HEAVY-LARGEST 1+ query sc sql big [: PADDED-COMPILE ;] ARENA:WITH
+   0= TTRUE TTRUE ;
+
 : TEST-HEAVY ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: file:^ :}
@@ -1934,12 +1954,16 @@ private
    16 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
    \ MOST-MAPPED bounds the empty branches: 1756 of them map past 1 MiB.
    1755 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
-   \ 1850 branches map past 1 MiB gated and fit ungated, 1851 fit neither.
+   \ 1883 branches, the most whose text fits, compile gated; 1884 are too long.
    SLOTS-STORE s" {}" arena SCOPED-READ {: slots:^ :}
-   1850 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
+   1883 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
    HEAVY-ACCEPTED
-   1851 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
+   \ Their OPTIONAL meets ?shown in a lateral.
+   sql VEC:BYTES s" LEFT JOIN LATERAL" STR:COUNT-SUB 0<> TTRUE
+   1884 s" gated branches" slots q sql [: HEAVY-GATED-BRANCHES ;]
    HEAVY-REJECTED
+   s" gated branches past 1 MiB compile ungated" T-LABEL
+   400 q [: HEAVY-GATED-BRANCHES ;] HEAVY-TEXT slots sql GATED-FALLBACK
    46 s" listed" store q sql [: HEAVY-LISTED ;] HEAVY-FAMILY
    20 s" nested" store q sql [: HEAVY-NESTED ;] HEAVY-FAMILY
    151 s" last branch" store q sql [: HEAVY-LAST-BRANCH ;] HEAVY-FAMILY
@@ -7391,6 +7415,22 @@ private
    rg END-REGION
    p MAPPED:LIVE? TFALSE ;
 
+\ u's MEM-64K block, and one u takes once into adopts it, stay mapped until
+\ into ends, then are unmapped.
+: TEST-REGION-ADOPTS ( ^ARENA:arena -- ) {: arena:^ :}
+   s" an adopted region's 64 KiB block lasts until the adopter ends" T-LABEL
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al [type] nullable<block> ALLOC:NEW {: spare:^ :}
+   al spare NEW-REGION {: into:^ :} al spare NEW-REGION {: u:^ :}
+   u REGION-ALLOCATOR MEM-64K ALLOC:BYTES drop {: p:^ :}
+   u into ADOPT-REGION
+   u REGION-ALLOCATOR MEM-64K ALLOC:BYTES drop {: q:^ :}
+   p MAPPED:LIVE? TTRUE q MAPPED:LIVE? TTRUE
+   into END-REGION
+   p MAPPED:LIVE? TFALSE
+   s" what an adopted region takes after ends with the adopter" T-LABEL
+   q MAPPED:LIVE? TFALSE ;
+
 \ Objects of t.f: urn:state's a column of the part state of str, which
 \ lists "known", "unknown" and `a"b`; urn:text's a column of str;
 \ urn:link's a column of the part link of id, which lists urn:y.
@@ -9279,6 +9319,7 @@ private
    [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
    [: TEST-REGION-SPLIT ;] ARENA:WITH [: TEST-REGION-UNMAPS ;] ARENA:WITH
+   [: TEST-REGION-ADOPTS ;] ARENA:WITH
    [: TEST-PART-VALUES ;] ARENA:WITH [: TEST-ONE-ROW-VALUES ;] ARENA:WITH
    [: TEST-EXISTS-SLOTS ;] ARENA:WITH
    [: TEST-EXISTS-CONSTANT ;] ARENA:WITH [: TEST-MINUS-UNSHARED ;] ARENA:WITH

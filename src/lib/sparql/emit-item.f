@@ -383,13 +383,14 @@ STRUCTURE leaf DERIVE addr
       some OF {: b:^ :}
          b BRANCHES-SOURCE @ MATCH branch-source
             kept OF {: ks:^ :}
-               al ks VEC:COUNT [type] relation VEC:NEW {: cs:^ :}
+               al 0 [type] relation VEC:NEW {: cs:^ :}
+               cs ks VEC:COUNT VEC:RESERVE
                ks VEC:COUNT 0 ?do
                   cs VEC:PUSH {: c:^ :} ks i VEC:AT @ c ! plan al c RECURSE
                loop
                al cs BRANCH-SOURCE-KEPT NEW-BRANCHES {: d:^ :}
                al b BRANCHES-COLUMNS @ COPY-LIST d BRANCHES-COLUMNS !
-               al b d COPY-MET d
+               al b d COPY-MET  b BRANCHES-ONCE @ d BRANCHES-ONCE !  d
             ENDOF
             item OF {: u:^ :} plan al b u COPY-SOURCE-UNION ENDOF
          ;MATCH NULLABLE:SOME r RELATION-BRANCHES !
@@ -404,8 +405,8 @@ STRUCTURE leaf DERIVE addr
    state list NODE-B@ 0<> if 0 exit then
    state list NODE-A@ ;
 
-\ Whether the group's only part is a UNION, whose relation keeps the
-\ branches a region of its own would hold.
+\ Whether the group's only part is a UNION, whose relation keeps its
+\ branches.
 : SOLE-UNION? ( ^syntax n -- bool )
    {: state group:n :}
    state group SOLE-PART {: part:n :}
@@ -464,46 +465,23 @@ STRUCTURE leaf DERIVE addr
       ENDOF
    ;MATCH again ;
 
-\ Adds the group's BRANCH, built in a region of its own, unless it is empty:
-\ own never ends where r keeps the branches it built, else r's parts go out
-\ via the work arena before it ends.
+\ Adds the group's BRANCH unless it is empty. own never ends where r keeps
+\ the branches it built; else r's parts go out via the work arena first.
 : +REGION-GROUP ( ^plan ^VEC:vector<relation> n nullable<VEC:vector<item>> -- )
    {: plan branches:^ group:n given :}
    plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing :}
-   enclosing MATCH nullable
-      none OF
-         plan PLAN-UNIONS @ dup NULL-PTR = if drop NULLABLE:NONE
-         else NULLABLE:SOME then
-      ENDOF
-      some OF drop enclosing ENDOF
-   ;MATCH {: into :}
-   plan into REGION-IN {: own:^ :}
+   plan NESTED-REGION {: own:^ :}
    own REGION-ALLOCATOR plan PLAN-AL ! own NULLABLE:SOME plan PLAN-REGION !
    plan group given BRANCH {: r:^ :}
    al plan PLAN-AL ! enclosing plan PLAN-REGION !
    r RELATION-EMPTY? if own END-REGION exit then
-   r KEEPS-BUILT? if
-      into MATCH nullable
-         none OF own plan PLAN-UNIONS ! ENDOF
-         some OF drop ENDOF
-      ;MATCH
-      plan branches r +RELATION exit
-   then
+   r KEEPS-BUILT? if plan branches r +RELATION exit then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL [type] relation ALLOC:NEW {: w:^ :} r @ w !
    plan plan WORK-AL w COPY-PARTS own END-REGION
    plan branches w +RELATION
    plan al branches dup VEC:COUNT 1- VEC:AT COPY-PARTS
    work mark ARENA:CUT ;
-
-\ Adds the group's BRANCH unless it is empty.
-: +GROUP ( ^plan ^VEC:vector<relation> n nullable<VEC:vector<item>> -- )
-   {: plan branches:^ group:n given :}
-   plan TREE group SOLE-UNION? 0= if
-      plan branches group given +REGION-GROUP exit
-   then
-   plan group given BRANCH {: r:^ :}
-   r RELATION-EMPTY? 0= if plan branches r +RELATION then ;
 
 \ Marks in bound, a byte per binding of r, each binding of r that b binds
 \ too.
@@ -2272,17 +2250,30 @@ STRUCTURE leaf DERIVE addr
    repeat 2drop
    work mark ARENA:CUT ;
 
+\ A stack of its own: what the group takes from the enclosing region while
+\ it is open must outlast it.
+: UNIONS-REGION ( ^plan -- ^region )
+   {: plan :}
+   plan PLAN-UNIONS @ MATCH nullable
+      none OF plan OWN-REGION dup NULLABLE:SOME plan PLAN-UNIONS ! ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
 \ A chain of UNIONs as one UNION ALL table at node at, its groups compiled with
 \ exact as the level's arms, since a path's chain is no cell's node.
 : UNION-ITEM ( ^plan ^VEC:vector<item> n n bool -- )
    {: plan items:^ at:n node:n exact:bool :}
    plan TOP-LEVEL LEVEL-ARMS @ {: arms:bool :}
    exact plan TOP-LEVEL LEVEL-ARMS !
+   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing :}
+   plan UNIONS-REGION {: u:^ :}
+   u REGION-ALLOCATOR plan PLAN-AL ! u NULLABLE:SOME plan PLAN-REGION !
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    plan TABLE-MARK {: reads:n added:n :}
    plan branches node items plan 0 WHOLE-WHERE? +CHAIN
    arms plan TOP-LEVEL LEVEL-ARMS !
    plan items at branches exact UNION-CHILD
+   al plan PLAN-AL ! enclosing plan PLAN-REGION !
    plan items reads added plan node PLAIN-PATTERN? +TABLE-READS ;
 
 \ GRAPH g { P } (SPARQL 1.1 section 18.5), each branch keeping its columns'
@@ -2291,14 +2282,18 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n picks:n exact:bool :}
    plan TREE {: state :}
    state node NODE-B@ {: group:n :}
+   plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing :}
+   plan UNIONS-REGION {: u:^ :}
+   u REGION-ALLOCATOR plan PLAN-AL ! u NULLABLE:SOME plan PLAN-REGION !
    plan AL 0 [type] relation VEC:NEW {: branches:^ :}
    state state node NODE-A@ VARIABLE?
    if plan picks WHOLE-WHERE? else false then {: tables:bool :}
    plan TABLE-MARK {: reads:n added:n :}
    plan node picks
-   [: tables if plan branches group items NULLABLE:SOME +GROUP
+   [: tables if plan branches group items NULLABLE:SOME +REGION-GROUP
       else plan branches group items false +CHAIN then ;] EACH-GRAPH
    plan items node branches exact UNION-CHILD
+   al plan PLAN-AL ! enclosing plan PLAN-REGION !
    plan items reads added plan node PLAIN-PATTERN? +TABLE-READS ;
 
 \ A `+`, `*` or `?` triple, a walk the group joins after its joined items.

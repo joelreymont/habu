@@ -1,15 +1,16 @@
 \ region.f - a region: storage for records that end together, taken from
-\ blocks of a backing arena, which go once the region ends on a spare list
-\ later regions take blocks from first. A block is a record followed by its
-\ payload; one of MEM-64K or more with its record is one the arena mapped
-\ alone, and goes back to the arena, which unmaps it, instead.
+\ blocks of a backing allocator, which go once the region ends on a spare
+\ list later regions take blocks from first. A block is a record followed by
+\ its payload; one of MEM-64K or more with its record is freed to the backing
+\ allocator instead: an arena maps such a block alone and unmaps it.
 \ Regions nest on a stack. NEW-REGION makes the first, whose stack record
 \ and own record sit at the start of its first block; SUB-REGION makes one
 \ on a region's stack that records where the stack stood. The regions of a
 \ stack share its allocator, so bytes end with the newest region open when
 \ taken: while a nested region that ends is open, no vector or texts made in
 \ an outer one takes bytes or grows. A nested region never ended lasts as
-\ long as the one it is in.
+\ long as the one it is in. ADOPT-REGION hands a stack's first region to
+\ another region, whose stack then holds its blocks as if taken there.
 \ The allocator bumps in the block being filled. A region's first block
 \ has a payload of FIRST-PAYLOAD, so a region holding a few hundred bytes,
 \ as each of a nest of regions open together does, takes no CHUNK-BYTES
@@ -41,7 +42,8 @@
 \ goes to the backing allocator. No block it takes goes back to the spare
 \ list: the backing allocator's release gives them back.
 \ STORAGE CLASS. CALLER-OWNED: blocks are the backing allocator's; the
-\ spare list is the caller's cell.
+\ spare list is the caller's cell. An adopted stack's backing allocator is
+\ the adopting region's, and its spare cell is taken there.
 
 require src/lib/allocator.f
 require src/lib/memory.f
@@ -245,8 +247,6 @@ ENUM large DERIVE eq
 : MAPPED-ALONE? ( ^block -- bool )
    BLOCK-SIZE @ [type] block width>n + MEM-64K >= ;
 
-\ Frees b to al when MAPPED-ALONE?, else zeroes the used bytes of its
-\ payload and puts it on the spare list in cell.
 : GIVE-BACK ( ^ALLOC:allocator ^nullable<block> ^block n -- )
    {: al:^ cell:^ b:^ used:n :}
    b MAPPED-ALONE? if al b BYTE-VIEW ALLOC:FREE exit then
@@ -344,5 +344,25 @@ ENUM large DERIVE eq
    last fill = if end else fb BLOCK-SIZE @ then {: upto:n :}
    fb PAYLOAD top + upto top - ZERO-BYTES
    blocks sk STACK-BLOCKS ! fill sk STACK-FILL ! top sk STACK-TOP ! ;
+
+: LAST-BLOCK ( ^block -- ^block )
+   {: b:^ :}
+   b BLOCK-NEXT @ MATCH nullable none OF b ENDOF some OF RECURSE ENDOF ;MATCH ;
+
+\ into's stack takes the blocks of u, its stack's first region, to end with
+\ the region open there now; u's allocator takes from into's after.
+: ADOPT-REGION ( ^region ^region -- )
+   {: u:^ into:^ :}
+   u REGION-STACK @ {: us:^ :} into REGION-STACK @ {: is:^ :}
+   us STACK-BLOCKS @ MATCH nullable
+      none OF ENDOF
+      some OF {: b:^ :}
+         is STACK-BLOCKS @ b LAST-BLOCK BLOCK-NEXT !
+         b NULLABLE:SOME is STACK-BLOCKS !
+      ENDOF
+   ;MATCH
+   NULLABLE:NONE us STACK-BLOCKS !
+   into REGION-ALLOCATOR {: al:^ :} al us STACK-BACKING !
+   al [type] nullable<block> ALLOC:NEW us STACK-SPARE ! ;
 
 ;package

@@ -2460,6 +2460,21 @@ INSTALL-FOLD
    items 0 VEC:AT {: it:^ :}
    it JOINED-ITEM? if it ITEM-BRANCHES @ r RELATION-BRANCHES ! then ;
 
+\ Ends the group's union region, unless r keeps the branches it holds: then
+\ it lasts as r does, with the region r is in, or the compile at the top.
+: END-UNIONS ( ^plan ^relation -- )
+   {: plan r:^ :}
+   plan PLAN-UNIONS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: u:^ :}
+   r RELATION-BRANCHES @ MATCH nullable
+      none OF u END-REGION exit ENDOF
+      some OF drop ENDOF
+   ;MATCH
+   plan PLAN-REGION @ MATCH nullable
+      none OF ENDOF
+      some OF u swap ADOPT-REGION ENDOF
+   ;MATCH ;
+
 \ The items' one item where it is a triple.
 : LONE-TRIPLE ( ^VEC:vector<item> -- nullable<item> )
    {: items:^ :}
@@ -2782,8 +2797,9 @@ INSTALL-FOLD
 : GROUP ( ^plan n nullable<VEC:vector<item>> -- ^relation ^VEC:vector<n> )
    {: plan group:n given :}
    plan PLAN-COLLECTED @ {: outer :}
-   plan PLAN-NODE @ {: was:n :}
+   plan PLAN-NODE @ {: was:n :} plan PLAN-UNIONS @ {: unions :}
    NULLABLE:NONE plan PLAN-COLLECTED !  group plan PLAN-NODE !
+   NULLABLE:NONE plan PLAN-UNIONS !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    \ Exact when each pattern makes one item; else the vector grows on.
    items  plan TREE dup group NODE-A@ PATTERNS-LENGTH  VEC:RESERVE
@@ -2815,7 +2831,8 @@ INSTALL-FOLD
          ENDOF
       ;MATCH
    then
-   outer plan PLAN-COLLECTED !  was plan PLAN-NODE !
+   plan r END-UNIONS
+   outer plan PLAN-COLLECTED !  was plan PLAN-NODE !  unions plan PLAN-UNIONS !
    plan POP-LEVEL r filters ;
 
 \ Whether a FILTER calls EXISTS in the group or in the groups below it,

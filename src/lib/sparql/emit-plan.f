@@ -842,8 +842,9 @@ STRUCTURE plan DERIVE addr
    \ The leaves' region, none outside every nested group: the leaves grow
    \ while regions nested in the frame's are open, so they nest apart.
    FIELD leaf-region nullable<region>
-   \ The branches unions outside any region keep, NULL-PTR until the first.
-   FIELD unions ^region
+   \ The region the group's union items hold their branches in, none until
+   \ the first.
+   FIELD unions nullable<region>
    FIELD ctes ^ctes  \ the statement's
    \ Where a walk's CTEs that read an enclosing row go: the innermost
    \ EXISTS's whose text reads one, else the statement's.
