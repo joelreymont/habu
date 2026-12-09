@@ -3408,6 +3408,8 @@ TASK:MIN-STACK TASK:TASK DONE-TASK
    subject HEADER-REJECTED
    s" RESET rejects a handle whose transfer is in flight" T-LABEL
    [: OWNER-HANDLE @ CURL:RESET drop ;] CURL:E-STATE TTHROWSQ
+   s" a second START on a handle in flight is rejected" T-LABEL
+   [: OWNER-HANDLE @ CURL:STREAM-START drop ;] CURL:E-STATE TTHROWSQ
    [: CURL:LOOP-STOP ;] CURL:E-STATE TTHROWSQ
    subject STREAM-FIRST
    s" HEADERS answers a stream's final block while its body is held" T-LABEL

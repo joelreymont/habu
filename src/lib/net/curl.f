@@ -87,6 +87,8 @@ require src/lib/adt/nullable.f
 require src/lib/allocator.f
 require src/lib/heap.f
 require src/lib/pool.f
+require src/lib/map-core.f
+require src/lib/map.f
 require src/lib/reason.f
 require src/os/env-base.f
 
@@ -1165,6 +1167,11 @@ STRUCTURE record DERIVE addr
 \ is zero, which is STATE-FREE.
 TYPED-VARIABLE CURL-RECS POOL:pool<record> SCRATCH-ONLY
 
+\ Each held record's number by its handle, under CURL-LOCK. Made at the first
+\ claim, it lasts the process, as CURL-RECS does.
+PTR-VARIABLE CURL-INDEX
+CELL SCRATCH-BUFFER: FIND-KEY                     \ REC-FIND's key, under CURL-LOCK
+
 CELL BUFFER: COUNT-CELL
 MSG-BYTES BUFFER: MSG-BUF
 
@@ -1185,6 +1192,13 @@ CAST: TARGET-SLOT ( ^n -- ^^u8 )
 
 : REC ( n -- ^record )
    CURL-RECS swap POOL:AT ;
+
+: INDEX ( -- ^n ) CURL-INDEX @ ;
+
+\ The record's index key: its RECORD-EASY cell, which holds the handle and
+\ stays unchanged while the entry exists.
+: REC-KEY ( n -- str )
+   REC RECORD-EASY BYTE-VIEW CELL-BYTES >str ;
 
 
 : REC-STATE@ ( n -- n )     REC RECORD-STATE atomic@ ;
@@ -1342,9 +1356,9 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    0 idx ;
 
 
-\ A record goes back to CURL-RECS only after its handle is cleared and it reads
-\ FREE, so a scan can never match a record whose transfer is over.
+\ Under CURL-LOCK. A released record reads FREE, which every walk of CURL-RECS skips.
 : REC-RELEASE ( n -- ) {: idx:n :}
+   INDEX idx REC-KEY MAP:REMOVE drop
    0 idx REC RECORD-EASY !
    0 idx REC RECORD-BODY !
    MODE-WHOLE idx REC RECORD-MODE !
@@ -1353,6 +1367,13 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    idx REC TEXT-DROP
    STATE-FREE idx REC-STATE!
    CURL-RECS idx POOL:RELEASE ;
+
+
+\ REC-RELEASE for an owner that does not hold CURL-LOCK.
+: REC-RELEASE-LOCKED ( n -- )
+   CURL-LOCK TASK:GET
+   REC-RELEASE
+   CURL-LOCK TASK:RELEASE ;
 
 
 \ A whole body's vector keeps what it was given; a streamed body is the
@@ -1378,17 +1399,15 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : LEAVING? ( n -- bool ) REC GONE? ;
 
 
-\ A handle is in at most one record at a time - START rejects a second one - so
-\ the first match is the only match. This is how a task finds its own transfer:
-\ asking libcurl about a handle the loop may be driving is exactly what it must
-\ not do.
+\ Under CURL-LOCK: easy's held record, or -1. A task finds its own transfer
+\ here, never by asking libcurl about a handle the loop may be driving.
 : REC-FIND ( n -- n ) {: easy:n :}
-   CURL-RECS POOL:BOUNDS ?do
-      i REC-STATE@ STATE-FREE <> if
-         i REC-EASY@ easy = if i unloop exit then
-      then
-   loop
-   -1 ;
+   INDEX NULL-PTR = if -1 exit then
+   easy FIND-KEY CELL-VIEW !
+   INDEX FIND-KEY CELL-BYTES >str MAP:GET MATCH option
+     none OF -1 ENDOF
+     some OF ENDOF
+   ;MATCH ;
 
 
 : ANY-BUSY? ( -- bool )
@@ -1786,13 +1805,16 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    0 TASK:RETURN ;
 
 
-\ The handle is written into the record before the facility is given back, so a
-\ second START on it - from this task or another - already finds it in flight.
+\ The handle is in the record and the index before the facility is given
+\ back, so a second START on it, from any task, finds it in flight.
 : CLAIM-BODY ( n -- n n ) {: easy:n :}    \ ( easy -- rc idx )
    easy REC-FIND 0 >= if E-STATE -1 exit then
+   [: CURL-INDEX HEAP:ALLOCATOR MAP:ROOM ;] catch {: code:n :}
+   code 0<> if code -1 exit then
    REC-CLAIM {: rc:n idx:n :}
    rc 0<> if rc -1 exit then
    easy idx REC RECORD-EASY !
+   idx INDEX idx REC-KEY MAP:SET
    0 idx ;
 
 
@@ -2010,14 +2032,16 @@ private
    idx sink execute
    [: easy state TRANSFER-SINK ;] OK-THEN dup CURLE-OK <> if
       idx STREAM-DROP drop
-      idx REC-RELEASE
+      idx REC-RELEASE-LOCKED
       CODE>STATUS exit
    then drop
    CURL-LOCK TASK:GET
    STOP-FLAG atomic@ 0= {: live:bool :}
    live if STATE-CLAIMED idx REC-STATE! then
    CURL-LOCK TASK:RELEASE
-   live 0= if idx STREAM-DROP drop idx REC-RELEASE E-STATE throw then
+   live 0= if
+      idx STREAM-DROP drop idx REC-RELEASE-LOCKED E-STATE throw
+   then
    MULTI-CELL atomic@ MULTI-WAKEUP drop
    CURL-STATUS:OK ;
 
