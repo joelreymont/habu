@@ -33,7 +33,8 @@
 \ keys decoded and checked once a round, under KEYS-LOCK; the counts of tasks
 \ waiting for that fetch and of fetches returned, under KEYS-LOCK, and the
 \ semaphore that wakes them, which ISSUER! sets up; the client CLIENT!
-\ states, written before any TOKEN, REFRESH or REDEEM; the idle CURL handles
+\ states, written before any TOKEN, REFRESH or REDEEM; LINK-CLIENT, which
+\ WEB-SESSION writes before HTTP serves; the idle CURL handles
 \ EXCHANGE pools for later asks, under POOL-LOCK; and the entries CURRENT
 \ keeps, one per scope for the client and one per assertion's SHA-256 and
 \ scope for a person, freed once idle and stale, and IDENTITY-TOKEN and
@@ -1302,6 +1303,18 @@ STRUCTURE client DERIVE addr
 \ The client CLIENT! states.
 : PROCESS-CLIENT ( -- ^client ) 0 PROCESS-CLIENTS ;
 
+1 TYPED-BUFFER LINK-CLIENTS client SCRATCH-ONLY
+
+\ The client WEB-SESSION's link records renew at.
+: LINK-CLIENT ( -- ^client ) 0 LINK-CLIENTS ;
+
+\ The client set to the URL, id and secret, whose texts it borrows.
+: CLIENT-SET ( str str str ^client -- )
+   {: url:str id:str secret:str c:^client :}
+   url STR:DATA url STR:LEN SPAN:MAKE c CLIENT-URL !
+   id STR:DATA id STR:LEN SPAN:MAKE c CLIENT-ID !
+   secret STR:DATA secret STR:LEN SPAN:MAKE c CLIENT-SECRET ! ;
+
 private
 
 ENUM kept-state empty kept failed ;ENUM
@@ -1381,10 +1394,7 @@ ENUM grant
    url s" CLIENT!'s token endpoint URL" SECURE
    id s" CLIENT!'s client id" VSCHARS
    secret s" CLIENT!'s client secret" [: VSCHARS ;] REASON:HIDDEN
-   PROCESS-CLIENT {: c:^client :}
-   url STR:DATA url STR:LEN SPAN:MAKE c CLIENT-URL !
-   id STR:DATA id STR:LEN SPAN:MAKE c CLIENT-ID !
-   secret STR:DATA secret STR:LEN SPAN:MAKE c CLIENT-SECRET !
+   url id secret PROCESS-CLIENT CLIENT-SET
    DROP-KEPT ;
 
 private

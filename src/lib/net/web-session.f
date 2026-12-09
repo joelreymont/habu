@@ -81,14 +81,15 @@
 \ BEARER's LEEWAY-S, used, a mono-ns, renewal, settled or asking, and round,
 \ the renewals settled since it was made. Stale is epoch-seconds >= since +
 \ life. The guard that finds a stale session settled makes it asking and renews
-\ it by its refresh token (BEARER:REFRESH) holding no lock: success replaces the
-\ tokens, the refresh token when one is answered, and admits; E-REJECTED drops
-\ the session, answered as none; E-TRANSFER, E-UNAVAILABLE and E-RESPONSE
-\ answer 503 and keep it; however the ask ends, the session, when still held,
-\ is settled again, and every waiter woken. A guard that finds a stale session
-\ asking admits by its access token until since + expires_in; after, it waits
-\ for that renewal and renews nothing itself: once the session is settled or
-\ dropped it is admitted while the token the session holds is unexpired,
+\ it by its refresh token (BEARER:REFRESH; a link's at the link's client)
+\ holding no lock: success replaces the tokens, the refresh token when one is
+\ answered, and admits; E-REJECTED drops the session, answered as none;
+\ E-TRANSFER, E-UNAVAILABLE and E-RESPONSE answer 503 and keep it; however the
+\ ask ends, the session, when still held, is settled again, and every waiter
+\ woken. A guard that finds a stale session asking admits by its access token
+\ until since + expires_in; after, it waits for that renewal and renews nothing
+\ itself: once the session is settled or dropped it is admitted while the token
+\ the session holds is unexpired,
 \ answered as none when it was dropped, and 503 when it holds an expired token.
 \ A settle wakes the waiters of every session, and any waiter may take a WAKE
 \ count: one whose round of settles is unchanged counts itself again and waits,
@@ -125,10 +126,11 @@
 \ Every header value written is base64url, a checked setting, a target the
 \ rule above admits or a query value URI:QUERY-ENCODE wrote.
 \ STORAGE CLASS. PROCESS-WIDE: the config's borrowed texts and SCOPE-ASKED,
-\ the scope composed from them in a vector the first START makes and the
-\ process keeps, written before HTTP serves; the sessions, a heap list read
-\ and changed under TABLE-LOCK, each session's renewal and round included, no
-\ pointer to one kept across its release; WAITERS, under TABLE-LOCK, and WAKE,
+\ the scope composed from them, and LINK-SCOPE, a link's scope, each in a
+\ vector its first write makes and the process keeps, written before HTTP
+\ serves; the sessions, a heap list read and changed under TABLE-LOCK, each
+\ session's renewal and round included, no pointer to one kept across its
+\ release; WAITERS, under TABLE-LOCK, and WAKE,
 \ made again by each START; the store, a directory of one file per session or
 \ link, written and removed under STORE-LOCK; under STORE-LOCK, whether its
 \ last sync failed, the sessions a sweep took out, until their files are
@@ -174,6 +176,9 @@ EXPORT BEARER:REDEEMABLE
 EXPORT BEARER:LEEWAY-S
 EXPORT BEARER:CLIENT-ID
 EXPORT BEARER:PROCESS-CLIENT
+EXPORT BEARER:LINK-CLIENT
+EXPORT BEARER:CLIENT-SET
+EXPORT BEARER:REFRESH-AT
 EXPORT BEARER:SETTING
 EXPORT BEARER:SESSION-OUTCOME
 EXPORT BEARER:UNAVAILABLE
@@ -205,8 +210,11 @@ TYPED-VARIABLE SETTINGS config SCRATCH-ONLY
 : STORE$ ( -- str ) SETTINGS WEB--SESSION-CONFIG:STORE @ ;
 : KEY$ ( -- str ) SETTINGS WEB--SESSION-CONFIG:KEY @ ;
 
-\ The scope a sign-in and a refresh ask for.
+\ The scope a sign-in and its refresh ask for.
 TYPED-VARIABLE SCOPE-ASKED nullable<VEC:vector<u8>> SCRATCH-ONLY
+
+\ The scope a link's refresh asks for.
+TYPED-VARIABLE LINK-SCOPE nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 : SIGNIN-PREFIX ( -- str ) s" __Host-signin-" ;
 : SESSION-NAME ( -- str ) s" __Host-session" ;
@@ -759,14 +767,26 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 \ The scope asked for, raw.
 : SCOPE$ ( -- str ) SCOPE-ASKED MINE VEC:BYTES ;
 
+\ The scope a link's refresh asks for, raw.
+: LINK-SCOPE$ ( -- str ) LINK-SCOPE MINE VEC:BYTES ;
+
+\ RENEWAL presented at the kind's client for its scope: REFRESH's answer.
+: RENEWAL-ASKED ( kind -- str str n )
+   MATCH kind
+      sign-in OF SCOPE$ RENEWAL VEC:BYTES ANSWER BEARER:REFRESH ENDOF
+      link OF
+         LINK-CLIENT LINK-SCOPE$ RENEWAL VEC:BYTES ANSWER REFRESH-AT
+      ENDOF
+   ;MATCH ;
+
 \ RENEWAL presented for the digest's session: RENEWED's answer, the session
 \ saved when held; absent, the session dropped, or unavailable, the session
 \ kept, by REFRESH's code.
 : REFRESHED ( kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
    {: k:kind d dest:^ :}
    epoch-seconds {: since:n :}
-   [: SCOPE$ RENEWAL VEC:BYTES ANSWER BEARER:REFRESH
-      since k d dest [: RENEWED ;] TABLED ;] catch {: code:n :}
+   [: k RENEWAL-ASKED since k d dest [: RENEWED ;] TABLED ;] catch
+   {: code:n :}
    code 0= if k d SAVED exit then
    drop
    code BEARER:E-REJECTED = if
@@ -1485,6 +1505,17 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
    UNAVAILABLE <> if true exit then
    dest 0 VEC:RESIZE
    answer 503 HTTP:STATUS! false ;
+
+\ The token endpoint URL, client id and scope a link record renews at, all
+\ checked: a public client, which presents no secret (RFC 6749 2.3.1). The
+\ texts are borrowed but the scope's, copied; written before HTTP serves, by
+\ OAUTH-LINK:START.
+: LINK-SETTINGS! ( str str str -- )
+   {: url:str id:str scope:str :}
+   url id s" " LINK-CLIENT CLIENT-SET
+   LINK-SCOPE MINE {: buf:^ :}
+   buf 0 VEC:RESIZE
+   scope buf VEC:APPEND ;
 
 public
 
