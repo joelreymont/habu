@@ -25,6 +25,7 @@ $FFFFFFFE constant MS-MAX
 $7FFFFFFF constant SEM-MAX               \ SEM_VALUE_MAX
 $1000 constant MEM-COMMIT
 $2000 constant MEM-RESERVE
+$4000 constant MEM-DECOMMIT
 $8000 constant MEM-RELEASE
 1 constant PAGE-NOACCESS
 4 constant PAGE-READWRITE
@@ -135,6 +136,15 @@ public
 
 : UNMAP ( str -- n )
    STR:DATA 0 MEM-RELEASE VIRTUAL-FREE BOOL-RC ;
+
+\ Decommits the span's pages, which hands them back, and commits them again
+\ read-write in the same reservation: they keep their address and read as zero.
+: REMAP ( str -- n )
+   dup STR:DATA swap STR:LEN {: at:^ len:n :}
+   at len MEM-DECOMMIT VIRTUAL-FREE BOOL-RC {: rc:n :}
+   rc 0<> if rc exit then
+   at PTR>N len MEM-COMMIT PAGE-READWRITE VIRTUAL-ALLOC 0= if WIN-ERR exit then
+   0 ;
 
 \ Each call sleeps at most MS-MAX of the ms left.
 : SLEEP-MS-LEFT ( n -- )

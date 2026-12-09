@@ -1,7 +1,7 @@
 \ os-task/posix.f - OS-TASK on macOS and Linux: pthreads, POSIX semaphores on
 \ Linux and Mach semaphores on macOS, nanosleep, sched_yield, munmap, the
-\ guarded stacks' mmap, and on Linux the task queue, an epoll descriptor with an
-\ eventfd that wakes it.
+\ guarded stacks' and a remap's mmap, and on Linux the task queue, an epoll
+\ descriptor with an eventfd that wakes it.
 
 HB-TARGET-MACOS? HB-TARGET-LINUX? or ?TARGET
 require src/lib/ffi-abi.f
@@ -157,6 +157,15 @@ $80 constant LOCK-BYTES
 
 : UNMAP ( str -- n )
    dup STR:DATA swap STR:LEN MUNMAP-CALL LIBC-RC ;
+
+\ Maps fresh anonymous read-write pages over the span at its address and
+\ length: the kernel takes the old pages back and the new ones read as zero.
+\ The engine's mmap keeps no cause, so a failure answers -1.
+: REMAP ( str -- n )
+   dup STR:DATA PTR>N swap STR:LEN {: at:n len:n :}
+   at len MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED MEM-ANON-FD MEM-OFF-ZERO mmap
+   at = if 0 exit then
+   -1 ;
 
 \ nanosleep reports EINTR with the time it did not serve: the retry asks for
 \ exactly that remainder, so no signal can shorten the sleep. The remainder is

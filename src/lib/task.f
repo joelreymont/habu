@@ -899,17 +899,14 @@ variable ENTRY-N
    tcb TCB.REGION @ BYTE-VIEW MEM:RELEASE-SCOPES
    tcb TCB.REGION @ BYTE-VIEW BLOCK-HEAP:RELEASE ;
 
-\ Maps fresh anonymous pages over a kept region, at its address and length
-\ (whole pages, TASK-REGION-TOTAL): the kernel takes the old pages back and the
-\ new ones read as zero, so a second REGION-RELEASE frees nothing and
-\ TASK-REGION-INIT starts from what a new region holds. Where the remap fails
-\ the record keeps no region: REGION-UNMAP unmaps it and TASK-PREPARE-RESOURCES
-\ maps a new one when the record is reused.
+\ Gives a kept region's pages back at its address and length (whole pages,
+\ TASK-REGION-TOTAL) through OS-TASK:REMAP, so they read as zero: a second
+\ REGION-RELEASE frees nothing and TASK-REGION-INIT starts from what a new
+\ region holds. Where the remap fails the record keeps no region: REGION-UNMAP
+\ unmaps it and TASK-PREPARE-RESOURCES maps a new one when the record is reused.
 : REGION-CLEAR ( ^n -- ) {: tcb:^ :}
    tcb TCB.REGION-U @ 0= if exit then
-   tcb TCB.REGION @ PTR>N {: at:n :}
-   at tcb TCB.REGION-U @ MEM-PROT-RW MEM-MAP-PRIVATE-ANON-FIXED MEM-ANON-FD
-   MEM-OFF-ZERO mmap at = if exit then
+   tcb TCB.REGION @ BYTE-VIEW tcb TCB.REGION-U @ >str OS-TASK:REMAP 0= if exit then
    tcb REGION-UNMAP ;
 
 \ ---- every declared TCB ------------------------------------------------------
