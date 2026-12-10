@@ -1070,15 +1070,15 @@ private
       then
    loop NULLABLE:NONE ;
 
-\ Late join k's text, from 1.
-: LATE-TEXT ( ^VEC:vector<^late-join> n -- ^rel )
-   1- VEC:AT @ LATE-JOIN-TEXT @ ;
+\ Late join k, from 1.
+: LATE-OF ( ^VEC:vector<^late-join> n -- ^late-join )
+   1- VEC:AT @ ;
 
-\ Whether the text u has digest h and writes t's text.
-: JOIN-TEXT= ( ^plan ^rel n ^rel -- bool )
-   {: plan u:^ h:n t:^ :}
-   plan u REL-HASH h <> if false exit then
-   plan PLAN-CURSORS @ u t REL= ;
+\ Whether the late join's text has digest h and writes t's text.
+: JOIN-TEXT= ( ^plan ^late-join n ^rel -- bool )
+   {: plan j:^ h:n t:^ :}
+   j LATE-JOIN-DIGEST @ h <> if false exit then
+   plan PLAN-CURSORS @ j LATE-JOIN-TEXT @ t REL= ;
 
 \ The plan's late join of the join text t, made with t at its first ask.
 : LATE-JOIN-OF ( ^plan ^rel -- ^late-join )
@@ -1086,12 +1086,12 @@ private
    plan PLAN-LATE-JOINS @ {: lates:^ :}
    plan t REL-HASH {: h:n :}
    plan PLAN-LATE-INDEX @ lates VEC:COUNT h
-   [: lates swap LATE-TEXT plan swap h t JOIN-TEXT= ;] FIND-ENTRY {: at:n :}
-   at 0<> if lates at 1- VEC:AT @ exit then
-   plan PLAN-STATEMENT @ t NEW-LATE-JOIN {: lj:^ :}
+   [: lates swap LATE-OF plan swap h t JOIN-TEXT= ;] FIND-ENTRY {: at:n :}
+   at 0<> if lates at LATE-OF exit then
+   plan PLAN-STATEMENT @ t h NEW-LATE-JOIN {: lj:^ :}
    lj lates VEC:PUSH !
    plan PLAN-LATE-INDEX plan PLAN-STATEMENT @ TEXTS-AL @ lates VEC:COUNT h
-   [: lates swap LATE-TEXT plan swap REL-HASH ;] +INDEXED lj ;
+   [: lates swap LATE-OF LATE-JOIN-DIGEST @ ;] +INDEXED lj ;
 
 \ Files in j under key e the late join of k's `lookup` aliased a, with `AND
 \ a.c IS NOT NULL` where c is not empty, linked into j's FROM where it stands;

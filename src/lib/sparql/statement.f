@@ -63,6 +63,7 @@ STRUCTURE cte DERIVE addr
 STRUCTURE late-join DERIVE addr
    FIELD slot ^rel
    FIELD text ^rel
+   FIELD digest n  \ the digest its text is found by
 ;STRUCTURE
 \ A need is of a CTE or a late join: one of the two is some.
 STRUCTURE need DERIVE addr
@@ -319,11 +320,12 @@ STRUCTURE ctes DERIVE addr
 : UNLINK-JOIN ( ^late-join -- )
    LATE-JOIN-SLOT @ NULLABLE:NONE swap REL-TAIL ! ;
 
-\ A late join of the texts whose slot holds the text.
-: NEW-LATE-JOIN ( ^texts ^rel -- ^late-join )
-   {: ts:^ t:^ :}
+\ A late join of the texts whose slot holds the text, whose digest is h.
+: NEW-LATE-JOIN ( ^texts ^rel n -- ^late-join )
+   {: ts:^ t:^ h:n :}
    ts TEXTS-AL @ [type] late-join ALLOC:NEW {: j:^ :}
-   ts NEW-REL j LATE-JOIN-SLOT !  t j LATE-JOIN-TEXT !  j LINK-JOIN j ;
+   ts NEW-REL j LATE-JOIN-SLOT !  t j LATE-JOIN-TEXT !  h j LATE-JOIN-DIGEST !
+   j LINK-JOIN j ;
 
 \ The used end, when the texts have a chunk with room for n more bytes.
 : FIT-END ( ^texts n -- nullable<u8> )
