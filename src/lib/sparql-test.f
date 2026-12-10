@@ -1,7 +1,7 @@
 \ sparql-test.f - SPARQL:COMPILE against a live PostgreSQL server.
-\ test/db/pg-cluster.f starts a private cluster and runs this file with the
-\ cluster's conninfo as its one script argument (`bin/hb --load
-\ test/db/pg-cluster.f -- src/lib/sparql-test.f`). The file loads
+\ test/db/pg-cluster.f runs this file in the run's database on the host's
+\ server, with that database's conninfo as its one script argument (`bin/hb
+\ --load test/db/pg-cluster.f -- src/lib/sparql-test.f`). The file loads
 \ src/lib/sparql/runtime.sql and test/sparql/host.sql. A case compiles a
 \ query on the description sparql_test.store answers, runs the statement
 \ with its parameter and compares the document with the expected one as

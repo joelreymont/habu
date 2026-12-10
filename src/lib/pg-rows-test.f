@@ -1,8 +1,9 @@
 \ pg-rows-test.f - package PG's row readers and statements against a live
 \ PostgreSQL server.
 \
-\ test/db/pg-cluster.f starts a private cluster and runs this file, after
-\ src/lib/pg-test.f, with the cluster's conninfo as its one script argument:
+\ test/db/pg-cluster.f runs this file, after src/lib/pg-test.f, in the run's
+\ database on the host's server, with that database's conninfo as its one
+\ script argument:
 \
 \     bin/hb --load test/db/pg-cluster.f
 \

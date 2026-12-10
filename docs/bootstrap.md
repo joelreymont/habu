@@ -61,12 +61,16 @@ lines, leaving alternate instruction-cache lines unflushed.
 ## Requirements
 
 The full native suite has additional host requirements. On Linux its PTY
-tests need working /dev/ptmx and /dev/pts. The database test needs initdb
-and postgres on PATH and libpq 17 or newer for native query cancellation,
-run as an ordinary user because initdb rejects root. With libpq 16 the test
-dies `error[E-FFI-DLSYM]: no C symbol 'PQcancelCreate' in 'libpq.so.5'`. Debian and Ubuntu keep
-initdb and postgres in `/usr/lib/postgresql/<version>/bin`, which must be put
-on PATH. The FONT test needs HarfBuzz 14.2 or newer, libharfbuzz and
+tests need working /dev/ptmx and /dev/pts. The database tests need the
+host's PostgreSQL server, version 18 or newer, named by an entry
+`[habu-test]` in ~/.pg_service.conf (host, port, a superuser and
+`dbname=postgres`), whose pg_hba.conf has, before its other local lines,
+`local all /^habu_test_[0-9]+_pw$ scram-sha-256` and after it a line that lets a
+role with no password sign in (`local all all trust`); backends started under a
+data limit (systemd's `LimitDATA=`), so a runaway statement fails out of memory
+alone; and libpq 17 or newer for
+native query cancellation. With libpq 16 the test dies
+`error[E-FFI-DLSYM]: no C symbol 'PQcancelCreate' in 'libpq.so.5'`. The FONT test needs HarfBuzz 14.2 or newer, libharfbuzz and
 libharfbuzz-vector, on the loader path (Ubuntu 24.04 ships 8.3), and on
 Linux the Ubuntu font packages test/font-native.f's header names.
 The Wasm device suite needs wasm-tools and bun on PATH.

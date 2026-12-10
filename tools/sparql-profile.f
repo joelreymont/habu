@@ -8,9 +8,10 @@
 \
 \ Measure runs under setarch -R because the allocator's path, and so a
 \ compile's instructions, follows the address each mapping is given.
-\ Measure, under pg-cluster, which passes the conninfo as the one argument,
-\ loads src/lib/sparql/runtime.sql and test/sparql/host.sql, which drop
-\ schemas sparql and sparql_test, so it runs only on a private cluster. It
+\ Measure, under pg-cluster, which passes the conninfo of its own database
+\ on the host's server as the one argument, loads src/lib/sparql/runtime.sql
+\ and test/sparql/host.sql, which drop schemas sparql and sparql_test, so it
+\ runs only in a database of its own. It
 \ reads the store and keys text once, then prints for each case
 \     NAME parse-instr=N parse-cpu=N parse-peak=N instr=N cpu=N peak=N
 \         bytes=N sql=H

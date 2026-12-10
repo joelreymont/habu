@@ -589,13 +589,16 @@ SUITE ffi-callback-growth
    test/ffi-callback-growth.f
 ;SUITE
 
-\ Package PG and the SPARQL term runtime against a private PostgreSQL cluster
-\ (test/db/pg-cluster.f), then the harness killed by a pool, which must leave no
-\ server process and no socket directory. initdb and postgres on PATH are a gate requirement
-\ (docs/bootstrap.md "Requirements").
+\ Package PG and the SPARQL term runtime, in a database the run makes on the
+\ host's PostgreSQL server (test/db/pg-cluster.f).
 SUITE pg
    test/db/pg-cluster.f
-   test/db/pg-kill-test.f
+;SUITE
+
+\ What one run's end leaves of another's. Not in pg's image: pg-cluster.f's
+\ stop answer there would end harness B but leave A running.
+SUITE pg-share
+   test/db/pg-share-test.f
 ;SUITE
 
 \ Package SQLITE through libsqlite3, on database files in its own temporary

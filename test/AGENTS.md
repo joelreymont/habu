@@ -21,7 +21,7 @@ accept what its own checker rejects (one built that way accepted diag-position's
 `parses: W 11`, which the tree's second stage rejects).
 
 - `compiler/` — compiler, capture and image tests; `wasm/`, `browser/` — Wasm
-  and browser-host tests; `db/` — the private PostgreSQL cluster;
+  and browser-host tests; `db/` — the PostgreSQL test harness;
   `policy/` and `fixtures/` — subjects other tests load.
 - Non-Habu files are device peers (`*.py`, `wasm/*.mjs`, `browser/*.mjs`).
 - On Linux with snap Chromium, the `google-chrome` a `-- --chrome` check finds
@@ -63,7 +63,10 @@ suite runs in two to three minutes, five at most.
 - A hang is named by its WAIT line, never ended by a clock. A test that sets a
   deadline of its own and expects it asserts it; a failing test is never fixed
   by raising a deadline, retry count or sleep.
-- A test that needs a server starts a private one as its own child on a
+- A host runs one PostgreSQL server and no test starts another: a test that
+  needs it runs under test/db/pg-cluster.f, in the database that run makes, through
+  libpq's service `habu-test`.
+- A test that needs another server starts a private one as its own child on a
   Unix-domain socket in its `HB_SOCK_TMP`, never through a launcher that
-  daemonizes it, and stops it whatever its cases do (test/db/pg-cluster.f).
+  daemonizes it, and stops it whatever its cases do.
 - No test creates a tree or path Finder cannot delete.

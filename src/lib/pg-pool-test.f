@@ -1,6 +1,6 @@
 \ pg-pool-test.f - PG's pool against a live PostgreSQL server.
-\ test/db/pg-cluster.f runs this file with the cluster's conninfo as its one
-\ script argument. Roles with a CONNECTION LIMIT make the server reject a
+\ test/db/pg-cluster.f runs this file in the run's database on the host's
+\ server, with that database's conninfo as its one script argument. Roles with a CONNECTION LIMIT make the server reject a
 \ borrower's connect with 53300, the limit a pool waits on.
 
 require src/core/exit-status.f
@@ -79,18 +79,36 @@ TASK:MIN-STACK TASK:TASK SETTING-UP
 
 : SQL ( PG:connection str -- ) [: ;] WITH-RESULT ;
 
+\ A role is the server's, so the run's database names the roles it makes:
+\ <database>_one, _two and _full.
+TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
+
+: DB-NAME! ( PG:connection -- ) {: c :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   c s" select current_database()"
+   [: 0 >ROW 0 >COL TEXT$ v VEC:APPEND ;] WITH-RESULT
+   v DB-NAME ! ;
+
+: ROLE+ ( str ^VEC:vector<u8> -- ) {: tail:str v:^ :}
+   DB-NAME @ VEC:BYTES v VEC:APPEND
+   tail v VEC:APPEND ;
+
+: ROLE-SQL ( PG:connection str str -- ) {: c head:str tail:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   head v VEC:APPEND
+   tail v ROLE+
+   c v VEC:BYTES SQL
+   v VEC:DELETE ;
+
 : ROLES ( -- )
    SUPER {: c :}
-   c s" drop table if exists habu_pool_lock" SQL
-   c s" drop role if exists habu_pool_one" SQL
-   c s" create role habu_pool_one login connection limit 1" SQL
-   c s" drop role if exists habu_pool_two" SQL
-   c s" create role habu_pool_two login connection limit 1" SQL
-   c s" drop role if exists habu_pool_full" SQL
-   c s" create role habu_pool_full login connection limit 1" SQL
+   c DB-NAME!
+   c s" create role " s" _one login connection limit 1" ROLE-SQL
+   c s" create role " s" _two login connection limit 1" ROLE-SQL
+   c s" create role " s" _full login connection limit 1" ROLE-SQL
    c s" create table habu_pool_lock (id int)" SQL
    c s" insert into habu_pool_lock values (1)" SQL
-   c s" grant select, update on habu_pool_lock to habu_pool_one" SQL
+   c s" grant select, update on habu_pool_lock to " s" _one" ROLE-SQL
    c PG:CLOSE ;
 
 : INFO ( str -- ^VEC:vector<u8> ) {: more:str :}
@@ -99,6 +117,9 @@ TASK:MIN-STACK TASK:TASK SETTING-UP
    s"  " v VEC:APPEND
    more v VEC:APPEND
    v ;
+
+: ROLE-INFO ( str -- ^VEC:vector<u8> )
+   s" user=" INFO tuck ROLE+ ;
 
 : COUNTED ( PG:connect-result -- PG:connect-result )
    1 ATTEMPTS atomic-add drop
@@ -353,7 +374,7 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    c s" select pg_sleep(3600)" SQL ;
 
 : SESSIONS ( PG:connection -- n )
-   s" select count(*) from pg_stat_activity where application_name = 'habu_pool_slow'"
+   s" select count(*) from pg_stat_activity where application_name = 'habu_pool_slow' and datname = current_database()"
    [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT ;
 
 : SLOW-ALONE? ( -- bool ) SLOW @ [: SESSIONS ;] WITH-CONNECTION 1 = ;
@@ -681,8 +702,8 @@ TYPED-VARIABLE PARTY-B PG:party
    then
    TABLE-CASES
    ROLES
-   s" user=habu_pool_one" INFO ONE-INFO !
-   s" user=habu_pool_two" INFO TWO-INFO !
+   s" _one" ROLE-INFO ONE-INFO !
+   s" _two" ROLE-INFO TWO-INFO !
    [: ONE-CONNECT ;] [: SET-UP ;] 0 POOL-OPEN ONE !
    SERVED-CASES
    DIRTY-CASES
@@ -700,7 +721,7 @@ TYPED-VARIABLE PARTY-B PG:party
    IDLE-CASES
    BURST-CASES
    FAIL-CASES
-   s" user=habu_pool_full" INFO FULL-INFO !
+   s" _full" ROLE-INFO FULL-INFO !
    CROWDED-CASES
    CROWDED-HALT-CASES
    s" application_name=habu_pool_slow" INFO SLOW-INFO !

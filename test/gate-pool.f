@@ -79,19 +79,17 @@
 \ THE SOCKET ROOT. A pool given HB_SOCK_TMP uses that directory itself: the pool
 \ that made it removes it with this process's test, and this process's own
 \ sockets live there too, so this pool never registers or removes it. A root of
-\ its own there would add about 27 bytes per level; postgres rejects a socket
-\ path past 103 bytes on macOS. A pool without HB_SOCK_TMP makes its root under
-\ /tmp, not TMPDIR, whose length is the caller's. It registers it once: one entry
-\ per test would keep hundreds in the registry until a FS:CLEANUP-RUN. So an
-\ uncaught throw or a die still removes every child's directory with the root.
+\ its own there would add about 27 bytes per level; macOS binds no socket path
+\ past 103 bytes. A pool without HB_SOCK_TMP makes its root under /tmp, not
+\ TMPDIR, whose length is the caller's. It registers it once: one entry per test
+\ would keep hundreds in the registry until a FS:CLEANUP-RUN. So an uncaught
+\ throw or a die still removes every child's directory with the root.
 \
-\ WHY A ROOT IS ASKED FIRST. A process SIGKILLed runs none of its own exit path:
-\ a server loses what only that path releases. PostgreSQL removes its SysV
-\ shared-memory segment there, and nothing else ever does: the key is the data
-\ directory's inode, which APFS does not hand out again, and kern.sysv.shmmni
-\ caps the segments host-wide. In its grace the root owes the pool its whole
-\ tree: a process it spawned leads a group of its own and goes to init when the
-\ root exits, out of the reaper's reach. A root that does not catch SIGTERM is not
+\ WHY A ROOT IS ASKED FIRST. A process SIGKILLed runs none of its own exit path,
+\ and what only that path releases stays: test/db/pg-cluster.f's database on the
+\ host's PostgreSQL server waits for the next run's end. In its grace the root
+\ owes the pool its whole tree: a process it spawned leads a group of its own
+\ and goes to init when the root exits, out of the reaper's reach. A root that does not catch SIGTERM is not
 \ sent it: the default action would end it at once and leave what it spawned to
 \ init before the reaper could list it.
 

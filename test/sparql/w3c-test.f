@@ -1,8 +1,8 @@
 \ w3c-test.f - the W3C SPARQL 1.0 and 1.1 query cases of test/sparql/w3c/
 \ through SPARQL:COMPILE against a live PostgreSQL server.
-\ test/db/pg-cluster.f starts a private cluster and runs this file with the
-\ cluster's conninfo as its one script argument (`bin/hb --load
-\ test/db/pg-cluster.f -- test/sparql/w3c-test.f`). The file loads
+\ test/db/pg-cluster.f runs this file in the run's database on the host's
+\ server, with that database's conninfo as its one script argument (`bin/hb
+\ --load test/db/pg-cluster.f -- test/sparql/w3c-test.f`). The file loads
 \ src/lib/sparql/runtime.sql and test/sparql/w3c.sql.
 \
 \ test/sparql/w3c/manifest.txt has a line `kind name` per case. name.rq is

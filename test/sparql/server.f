@@ -1,9 +1,9 @@
 \ server.f - the PostgreSQL server of the SPARQL tests.
 \ A test file run by test/db/pg-cluster.f gives MAIN its name and its body.
-\ MAIN connects by the file's one script argument, the cluster's conninfo,
-\ runs the body on that connection and closes it; without the argument it
-\ dies naming the harness. RUN-SQL, RUN, RUN-TEXT and COMPILE are the
-\ body's.
+\ MAIN connects by the file's one script argument, the conninfo of the
+\ file's own database on the host's server, runs the body on that
+\ connection and closes it; without the argument it dies naming the
+\ harness. RUN-SQL, RUN, RUN-TEXT and COMPILE are the body's.
 \ STORAGE CLASS. PROCESS-WIDE: one connection.
 
 require src/core/exit-status.f

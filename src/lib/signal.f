@@ -383,7 +383,7 @@ public
 \ starts either, asks TAKE wherever it waits, and answers a signal by
 \ ending what it started, then DIE-OF, which runs the exit actions and so removes
 \ the paths registered for removal (src/lib/fs-mutate.f). The gate root
-\ (test/gate-pool.f), the pg cluster (test/db/pg-cluster.f) and check.f
+\ (test/gate-pool.f), the pg harness (test/db/pg-cluster.f) and check.f
 \ (tools/check-core.f) answer so.
 \
 \ CATCH-STOPS leaves a signal the process was started with ignored as it is

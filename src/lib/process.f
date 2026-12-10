@@ -504,7 +504,7 @@ public
 private
 \ SIGNAL:SIGTERM's number: src/lib/signal.f requires this file.
 15 constant SIGTERM
-\ Outlasts test/db/pg-cluster.f ANSWER's QUIT-MS wait.
+\ How long END-TREE waits on a child that catches SIGTERM.
 10000 constant END-GRACE-MS
 
 : CATCHES-TERM? ( pid -- bool ) {: pid:pid :}

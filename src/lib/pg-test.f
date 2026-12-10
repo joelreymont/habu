@@ -1,8 +1,8 @@
 \ pg-test.f - package PG against a live PostgreSQL server.
-\ test/db/pg-cluster.f starts a private cluster and runs this file with the
-\ cluster's conninfo as its one script argument; the gate row is that harness
-\ (`bin/hb --load test/db/pg-cluster.f`). Loaded without the argument, the file
-\ dies naming the harness; there is no skip.
+\ test/db/pg-cluster.f runs this file in the run's database on the host's
+\ server, with that database's conninfo as its one script argument; the suite
+\ runs it through that harness (`bin/hb --load test/db/pg-cluster.f`). Loaded
+\ without the argument, the file dies naming the harness; there is no skip.
 
 require src/core/exit-status.f
 require src/lib/test/assert.f
@@ -220,7 +220,7 @@ CONNECTIONS TYPED-BUFFER HELD-CONNS PG:connection
    s" host=127.0.0.1 port=1 dbname=none user=none" AWAIT-REJECTED ;
 
 
-\ The cluster rejects a missing database after the protocol starts, so the
+\ The server rejects a missing database after the protocol starts, so the
 \ text is the server's and grows with the name.
 : MISSING-DB ( str -- PG:connect-result )
    {: name:str :}
@@ -1519,19 +1519,6 @@ variable STMT-U
       FAILED-SQLSTATE$ s" 0A000" T$=
       FAILED-MESSAGE$ s" COPY is not supported" T$= ;] WITH-SCRIPT
    c s" select count(*) from pqtcopy" [: 0 >ROW 0 >COL INT 1 T= ;] WITH-RESULT
-   c ;
-
-
-\ Folding repeat's constant takes about 2 GB, past the data limit the cluster's
-\ server runs under; the statement fails alone and the server goes on.
-: OUT-OF-MEMORY-CASES ( PG:connection -- PG:connection ) {: c :}
-   s" a statement past the server's data limit fails out of memory" T-LABEL
-   c s" select length(repeat('x', 1000000000))"
-   [: OUTCOME-TAG TAG-FAILED T= FAILED-SQLSTATE$ s" 53200" T$= ;] WITH-RESULT
-   s" a new session answers after an out-of-memory failure" T-LABEL
-   OPEN {: fresh :}
-   fresh SELECT-ONE
-   fresh PG:CLOSE
    c ;
 
 
@@ -2881,6 +2868,18 @@ variable WARN-LINES
    w PG:CLOSE ;
 
 
+\ The role the password cases sign in as, <database>_pw: a role is the
+\ server's, so the run's database names it.
+TYPED-VARIABLE PW-ROLE ^VEC:vector<u8>
+
+: PW-ROLE! ( PG:connection -- ) {: c :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   c s" select current_database()"
+   [: 0 >ROW 0 >COL TEXT$ v VEC:APPEND ;] WITH-RESULT
+   s" _pw" v VEC:APPEND
+   v PW-ROLE ! ;
+
+
 \ Longer than a fresh call arena, so staging it grows the arena, and a
 \ space every 13 bytes, which a conninfo value would have to quote.
 5000 constant PW-LEN
@@ -2906,7 +2905,7 @@ PW-RIGHT!
 
 
 : PW-CONNINFO+ ( -- )
-   SB-RESET CONNINFO$ SB-APPEND s"  user=habu_pw" SB-APPEND ;
+   SB-RESET CONNINFO$ SB-APPEND s"  user=" SB-APPEND PW-ROLE @ VEC:BYTES SB-APPEND ;
 
 
 : PW-CONNINFO$ ( -- str )
@@ -2919,7 +2918,9 @@ PW-RIGHT!
 
 \ The statement holds the whole password, past the string builder's room.
 : ROLE-SQL ( ^VEC:vector<u8> -- ) {: v :}
-   s" create role habu_pw login password '" v VEC:APPEND
+   s" create role " v VEC:APPEND
+   PW-ROLE @ VEC:BYTES v VEC:APPEND
+   s"  login password '" v VEC:APPEND
    PW-RIGHT$ v VEC:APPEND
    s" '" v VEC:APPEND ;
 
@@ -2931,6 +2932,7 @@ PW-RIGHT!
 
 
 : PASSWORD-CASES ( PG:connection -- PG:connection ) {: c :}
+   c PW-ROLE!
    c CREATE-ROLE
    s" a password argument signs in to a role that needs one" T-LABEL
    PW-CONNINFO$ PW-RIGHT$ CONNECT SIGNED-IN? TTRUE
@@ -2939,6 +2941,7 @@ PW-RIGHT!
    s" a wrong password argument is rejected and its text omits it" T-LABEL
    PW-CONNINFO$ PW-WRONG$ CONNECT REJECTED$
    PW-WRONG$ STR:CONTAINS? TFALSE
+   PW-ROLE @ VEC:DELETE
    c ;
 
 
@@ -3342,7 +3345,6 @@ PW-RIGHT!
    SCRIPT-TX-CASES
    SCRIPT-STAGED-CASES
    COPY-CASES
-   OUT-OF-MEMORY-CASES
    SCOPE-CASES
    OWNER-CASES
    EXIT-CASES
