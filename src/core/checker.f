@@ -17550,7 +17550,7 @@ package CHECK
          r@ EN.B @ KIND-OF TVK-NOMINAL = IF dup PAY TVK-NOMINAL! THEN
          r@ EN.B @ MARK>BYTES dup 0 <> IF over PAY MEM-SET ELSE drop THEN
          r@ EN.B @ RAW-CELL and 0 <> IF dup PAY RAW-CELL! THEN
-         r@ EN.C @ 0 <> IF r@ EN.C @ over PAY NSCOPE-SET THEN
+         r@ EN.C @ 0 <> IF dup PAY r@ EN.C @ NSCOPE-RAISE-TO THEN   \ a RECURSE instance shares the live one
          r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR! THEN
          pool TOP-READ-POOL? IF r@ EN.F @ over PAY TVO! THEN
          r> drop
