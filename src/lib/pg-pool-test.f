@@ -420,7 +420,7 @@ TASK:MIN-STACK TASK:TASK STREAMER
 
 
 500 constant IDLE-MS                      \ the idle bound a case waits out
-$7FFFFFFF constant FAR-IDLE-MS            \ 24 days: no borrow comes past it
+$7FFFFFFF constant FAR-IDLE-MS            \ 24 days: nothing idle ages in a case
 
 : LENT-PID ( -- n ) CASE-POOL @ [: PID ;] WITH-CONNECTION ;
 
@@ -431,30 +431,18 @@ $7FFFFFFF constant FAR-IDLE-MS            \ 24 days: no borrow comes past it
    LENT-PID LENT-PID T=
    CASE-POOL @ POOL-CLOSE ;
 
-\ One left idle past it is dropped at the next borrow, which connects a new
-\ backend, and its session ends.
+\ One left idle past it is closed with nobody borrowing or returning, and
+\ its session ends.
 : IDLE-CLOSED-CASES ( -- )
-   s" a connection idle past the pool's bound is closed at the next borrow" T-LABEL
+   s" a connection idle past the pool's bound is closed, nobody borrowing" T-LABEL
+   IDLE-MS SUPER-POOL CASE-POOL !
    LENT-PID FIRST-PID !
-   IDLE-MS >MS TASK:SLEEP
-   LENT-PID FIRST-PID @ <> TTRUE
-   AWAIT-GONE ;
-
-\ One left idle past it while another is lent is dropped at that one's return,
-\ with no borrow between, and its session ends.
-: IDLE-RETURN-CASES ( -- )
-   s" a connection idle past the pool's bound is closed at the next return" T-LABEL
-   CASE-POOL @ [: drop
-      CASE-POOL @ [: PID FIRST-PID ! ;] WITH-CONNECTION
-      IDLE-MS >MS TASK:SLEEP ;] WITH-CONNECTION
-   AWAIT-GONE ;
+   AWAIT-GONE
+   CASE-POOL @ POOL-CLOSE ;
 
 : IDLE-CASES ( -- )
    IDLE-KEPT-CASES
-   IDLE-MS SUPER-POOL CASE-POOL !
-   IDLE-CLOSED-CASES
-   IDLE-RETURN-CASES
-   CASE-POOL @ POOL-CLOSE ;
+   IDLE-CLOSED-CASES ;
 
 
 \ Borrowers that ask at once with nothing idle: the pool connects one at a

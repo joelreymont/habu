@@ -49,18 +49,31 @@
 \ the next, so a queue never waits on nothing. A waiter that joins while a
 \ connection is idle is handed it at once.
 \
-\ The pool has no size and runs nothing on a timer. Each idle connection keeps
-\ when it was given back, and every borrow (TAKE-IDLE) and every return to the
-\ idle list (GIVE-BACK) drops each one given back at least POOL-OPEN's idle
-\ bound ago, as a dirty return is dropped, so the pool shrinks after a burst
-\ once it is used again; a pool nobody borrows from keeps its connections
-\ until its next borrow or return. It holds as many connections as were ever
-\ lent at once and neither PostgreSQL nor the bound has closed since. Its
-\ lists are under one facility, held for list work only, a drain task's
-\ start and join included, never across a connect or a statement. JOIN-TAIL,
+\ The pool has no size. Each idle connection keeps when it was given back, and
+\ a pool with a nonzero idle bound has one reaper task, which drops each idle
+\ connection given back at least the bound ago, as a dirty return is
+\ dropped: a pool shrinks after a burst whether or not anyone uses it again.
+\ The pool holds as many connections as were ever lent at once and neither
+\ PostgreSQL nor the bound has closed since. Its lists are under one
+\ facility, held for list work only, a drain task's start and join included,
+\ never across a connect or a statement. JOIN-TAIL,
 \ PASS-ON, JOIN-FULL, GIVE-BACK and GIVE-DIRTY run under the facility their
 \ sense took and release it; every other action that changes the lists takes
 \ it itself.
+\
+\ The reaper (REAPER) is a machine of three states; POOL-OPEN starts it
+\ reaping, and a reaper that cannot start fails the open.
+\   reaping: under the facility it drops each idle connection given back at
+\     least the bound ago (SHED), then >waiting, until the oldest one left
+\     reaches the bound, or with none left until a wake, marked `asleep`.
+\   waiting: the deadline passes >reaping; a wake >reaping, which may find
+\     nothing to drop; a halt >halted.
+\   halted: final. POOL-CLOSE halts the reaper and joins it before it closes
+\     the idle connections.
+\ A halt that reaches it reaping ends its next wait at once and is served
+\ before it reaps again. The first GIVE-BACK to the idle list after an `asleep`
+\ reaping wakes it; one given back while it waits on a deadline is due after
+\ that deadline, so it needs no wake.
 \
 \ One connect is in flight at a time: borrowers that all connect at once
 \ overflow the server's listen queue, which libpq reports with no SQLSTATE
@@ -128,6 +141,8 @@ STRUCTURE pool-rec DERIVE addr
    FIELD idle-ms n                \ its idle bound, 0 for none
    FIELD idles ^VEC:vector<idler> \ newest last
    FIELD closings ^VEC:vector<^closing>
+   FIELD reaper ^n                \ its task, under a nonzero idle-ms
+   FIELD asleep bool              \ the reaper waits on no deadline
    FIELD last nullable<party-rec> \ last waiting party
    FIELD live n                   \ idle, lent or closing
    FIELD freed n                  \ times live fell
@@ -404,15 +419,17 @@ SINK-LEN SCRATCH-BUFFER: SINK
    id TASK:SELF-N ADOPT
    [: id READ-OUT ;] [: p LOCK p LOSE p UNLOCK ;] finally ;
 
-\ The task's outcome, a drain's error included, is dropped: DRAIN's finallys
-\ have closed the connection and let its room go whatever the read did.
-: DRAIN-END ( ^closing -- ) {: d:^ :}
-   d CLOSING-TASK @ {: t:^ :}
+: END-TASK ( ^n -- ) {: t:^ :}
    t TASK:JOIN MATCH result
       ok OF drop ENDOF
       err OF drop ENDOF
    ;MATCH
-   t TASK:FREE
+   t TASK:FREE ;
+
+\ The task's outcome, a drain's error included, is dropped: DRAIN's finallys
+\ have closed the connection and let its room go whatever the read did.
+: DRAIN-END ( ^closing -- ) {: d:^ :}
+   d CLOSING-TASK @ END-TASK
    HEAP:ALLOCATOR d ALLOC:DELETE ;
 
 \ Keeps drain d at slot k, the list's next kept slot, unless its task has
@@ -434,16 +451,19 @@ SINK-LEN SCRATCH-BUFFER: SINK
    id d CLOSING-CONN !
    d ;
 
-: ACTIVATE-DRAIN ( ^closing ^n -- ) [: DRAIN ;] swap TASK:ACTIVATE-WITH ;
-
-\ A task that cannot start is given back.
-: DRAIN-RUN ( ^closing -- ) {: d:^ :}
-   TASK:MIN-STACK TASK:NEW {: t:^ :}
-   t d CLOSING-TASK !
-   [: d t ACTIVATE-DRAIN ;] catch {: code:n :}
+\ A task whose start threw code, 0 for none, is given back and the throw
+\ passed on.
+: STARTED-TASK ( n ^n -- ) {: code:n t:^ :}
    code 0= if exit then
    t TASK:KILL  t TASK:FREE
    code throw ;
+
+: ACTIVATE-DRAIN ( ^closing ^n -- ) [: DRAIN ;] swap TASK:ACTIVATE-WITH ;
+
+: DRAIN-RUN ( ^closing -- ) {: d:^ :}
+   TASK:MIN-STACK TASK:NEW {: t:^ :}
+   t d CLOSING-TASK !
+   [: d t ACTIVATE-DRAIN ;] catch t STARTED-TASK ;
 
 \ Lists a drain of connection id, its task running. The list has room for
 \ it before the task starts, so the push cannot fail once it runs.
@@ -476,8 +496,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 \ Drops idle connection id as a dirty return is dropped. A drain that cannot
 \ start closes it at once and loses it, and its fault is logged, not thrown:
-\ the borrow or return that drops it needs nothing from it, and holds the
-\ facility, which a throw would keep.
+\ the reaper that drops it holds the facility, which a throw would keep.
 : RETIRE ( n ^pool-rec -- ) {: id:n p:^ :}
    id HALF-CLOSE
    id p STARTED {: code:n :}
@@ -498,16 +517,42 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 \ Retires every idle connection given back at least the bound ago.
 : SHED ( ^pool-rec -- ) {: p:^ :}
-   p POOL-REC-IDLE-MS @ 0= if exit then
    p POOL-REC-IDLES @ {: v:^ :}
    0 v VEC:COUNT 0 ?do v i VEC:AT p SIFT loop
    v swap VEC:RESIZE ;
 
+\ When the oldest idle connection, the list's first, reaches the bound; with
+\ none idle, a deadline mono-ns never reaches.
+: NEXT-DUE ( ^pool-rec -- n ) {: p:^ :}
+   p IDLE-N 0= if TIME:FOREVER TIME:DEADLINE exit then
+   p POOL-REC-IDLES @ 0 VEC:AT IDLER-SINCE @ TIME:ELAPSED-MS {: gone:n :}
+   p POOL-REC-IDLE-MS @ gone - >MS TIME:DEADLINE ;
+
+\ The reaper's body, the header's machine: a halt ends it. A wake GIVE-BACK
+\ posts between UNLOCK and WAIT-UNTIL is kept: TASK:WAKE leaves a hint that
+\ WAIT-UNTIL takes without blocking.
+: REAPER ( ^pool-rec -- ) {: p:^ :}
+   begin
+      0 TASK:HALT-UNWIND
+      p LOCK  p SHED
+      p IDLE-N 0= p POOL-REC-ASLEEP !
+      p NEXT-DUE  p UNLOCK
+      TASK:WAIT-UNTIL drop
+   again ;
+
+: ACTIVATE-REAPER ( ^pool-rec ^n -- ) [: REAPER ;] swap TASK:ACTIVATE-WITH ;
+
+: REAPER-RUN ( ^pool-rec -- ) {: p:^ :}
+   TASK:MIN-STACK TASK:NEW {: t:^ :}
+   t p POOL-REC-REAPER !
+   [: p t ACTIVATE-REAPER ;] catch t STARTED-TASK ;
+
 \ The newest idle connection that has not ended, owned by the calling task,
-\ and when it was given back, or 0 0. Those given back at least the bound ago
-\ are retired first, so none is lent; ENDED? closes each one that ended.
+\ and when it was given back, or 0 0; ENDED? closes each one that ended. One
+\ past the bound that the reaper has not reached yet is still lent: the bound
+\ gives back what an unused connection holds on the server, and a lent one is
+\ in use; ENDED? finds one the server ended whatever its age.
 : TAKE-IDLE ( ^pool-rec -- n n ) {: p:^ :}
-   p SHED
    begin p IDLE-N 0 > while
       p POP-IDLE {: id:n since:n :}
       id TASK:SELF-N ADOPT
@@ -518,7 +563,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
 
 \ Idle connections go to head waiters while both are there. TAKE-IDLE's
 \ LOSE may tell the last waiter to connect; its find then stays idle, given
-\ back when it was.
+\ back when it was, so the list stays oldest first.
 : SERVE-IDLE ( ^pool-rec -- ) {: p:^ :}
    begin p WAITING? while
       p TAKE-IDLE {: id:n since:n :}
@@ -626,17 +671,20 @@ SINK-LEN SCRATCH-BUFFER: SINK
    id NO-OWNER ADOPT
    id ;
 
-\ With nobody waiting the connection joins the idle list, given back now,
-\ once those given back at least the bound ago are retired. One the list
-\ cannot grow to hold closes as ABANDON closes it, and the borrow ends with
-\ the allocation's fault.
+: WAKE-REAPER ( ^pool-rec -- ) {: p:^ :}
+   p POOL-REC-ASLEEP @ 0= if exit then
+   false p POOL-REC-ASLEEP !
+   p POOL-REC-REAPER @ TASK:WAKE ;
+
+\ With nobody waiting the connection joins the idle list, given back now. One
+\ the list cannot grow to hold closes as ABANDON closes it, and the borrow
+\ ends with the allocation's fault.
 : GIVE-BACK ( ^borrow -- ) {: b:^ :}
    b POOL-OF {: p:^ :}
    b LET-GO {: id:n :}
    p WAITING? if id p HAND-ON  p UNLOCK  exit then
-   p SHED
    [: id TIME:MONO-NS p PUSH-IDLE ;] catch {: code:n :}
-   code 0= if p UNLOCK exit then
+   code 0= if p WAKE-REAPER  p UNLOCK exit then
    p LOSE  p UNLOCK
    id FINISH
    code throw ;
@@ -781,12 +829,27 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
    TASK:SELF-N b BORROW-OWNER !
    b ;
 
+: POOL-FREE ( ^pool-rec -- ) {: p:^ :}
+   p POOL-REC-IDLES @ VEC:DELETE
+   p POOL-REC-CLOSINGS @ VEC:DELETE
+   p POOL-REC-LOCK @ MEM:FREE-SPAN
+   HEAP:ALLOCATOR p ALLOC:DELETE ;
+
+\ Starts the reaper of a pool with an idle bound. A reaper that cannot start
+\ is given back with the pool, and its fault thrown.
+: REAPER-START ( ^pool-rec -- ) {: p:^ :}
+   p POOL-REC-IDLE-MS @ 0= if exit then
+   [: p REAPER-RUN ;] catch {: code:n :}
+   code 0= if exit then
+   p POOL-FREE
+   code throw ;
+
 public
 
 \ The first quotation makes one connection; the second sets a new one up,
-\ once, before its first lend. A connection left idle for at least the last,
-\ in ms, is closed at the pool's next borrow or return; 0 keeps it. Opens no
-\ connection.
+\ once, before its first lend. A connection left idle for the last, in ms,
+\ is closed then by the pool's own task, whether or not the pool is used; 0
+\ keeps it and starts no task. Opens no connection.
 : POOL-OPEN ( [ -- connect-result ] [ connection -- ] n -- pool )
    {: make setup bound:n :}
    HEAP:ALLOCATOR [type] pool-rec ALLOC:NEW {: p:^ :}
@@ -799,6 +862,7 @@ public
    HEAP:ALLOCATOR 0 [type] idler VEC:NEW p POOL-REC-IDLES !
    HEAP:ALLOCATOR 0 [type] ^closing VEC:NEW p POOL-REC-CLOSINGS !
    NULLABLE:NONE p POOL-REC-LAST !
+   p REAPER-START
    p FFI:>CELL >POOL ;
 
 \ A new party of the pool's borrows, with none yet.
@@ -824,19 +888,18 @@ public
    [: y body WITH-CONNECTION-OF ;] [: y PARTY-CLOSE ;] finally ;
 
 \ Called once no borrow runs, which would use the record, facility and
-\ lists; each drain still reading is halted and closes its connection.
+\ lists. The reaper ends before the idle connections close, and each drain
+\ still reading is halted and closes its connection.
 : POOL-CLOSE ( pool -- ) {: pl:pool :}
    pl REC {: p:^ :}
+   p POOL-REC-IDLE-MS @ 0<> if p POOL-REC-REAPER @ dup TASK:HALT END-TASK then
    p POOL-REC-IDLES @ {: v:^ :}
    v VEC:COUNT 0 ?do
       v i VEC:AT IDLER-CONN @ dup TASK:SELF-N ADOPT >CONNECTION CLOSE
    loop
-   v VEC:DELETE
    p POOL-REC-CLOSINGS @ {: w:^ :}
    w VEC:COUNT 0 ?do w i VEC:AT @ CLOSING-TASK @ TASK:HALT loop
    w VEC:COUNT 0 ?do w i VEC:AT @ DRAIN-END loop
-   w VEC:DELETE
-   p POOL-REC-LOCK @ MEM:FREE-SPAN
-   HEAP:ALLOCATOR p ALLOC:DELETE ;
+   p POOL-FREE ;
 
 ;package

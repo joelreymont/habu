@@ -287,7 +287,7 @@ head waiter is the head party's first; once it is served its party goes to
 the line's end if it still has waiters, else leaves the line, and a halted
 waiter that leaves its party's line empty takes the party out of the line.
 A return goes to the head waiter, or to the idle list; one left mid-session goes to the head waiter marked, or is dropped
-with nobody waiting, and one the server ended is closed. One left idle at least the pool's idle bound is dropped as a dirty return is, at the next borrow or return to the idle list, and is never lent. A dropped connection
+with nobody waiting, and one the server ended is closed. The pool's reaper drops an idle connection as a dirty return is dropped once the pool's idle bound has passed since its give-back; one lent or lost by then is not idle. A dropped connection
 is half-closed and closing: it takes the server's room, counted live, until
 the server ends its session, which it does once its output is read. Its own
 drain task reads it from the drop, closes it at end of file and lets its room
@@ -320,7 +320,7 @@ connected while borrowers wait tells the head waiter to connect
 connects again (FreedRetried) and one that ends `full` waits at its party's
 head, its party at the line's head (RefusedFirst), which `PgPoolTwo.cfg` checks; that a queue always
 waits on a lent or closing connection or a borrower told to connect; that no
-holder holds a marked connection, no idle one is marked and none left idle past the bound is lent; that the pool
+holder holds a marked connection and no idle one is marked; that the pool
 stops counting a session only once the server has ended it (KeepsRoom); that a
 borrow fails E-CONNECT on 53300 only when the pool held no unended session at
 the rejection, other clients holding the room (RefusedByOthers); and, with
@@ -370,7 +370,7 @@ borrowers that ask at once both connect. A copy whose ResetFailed goes to
 waiter whose reset fails connects beside a connect in flight. A copy whose
 Connected sets `dialing` false and leaves the queue as it is, as a connect
 that tells nobody does, violates ConnectPassed. Under `PgPoolTwo.cfg`, a copy
-whose Full and FullAged ignore freedSince and whose Freed needs Live empty
+whose Full ignores freedSince and whose Freed needs Live empty
 violates FreedRetried, and one whose Full appends the borrower to its party's
 line, its party to the line's end, violates RefusedFirst.
 
@@ -380,6 +380,41 @@ first served does, violates InTurn: with all three borrowers waiting on a
 closing connection's room, the party of two is told to connect, connects and
 tells its second waiter to connect, which ends `full` and is then handed the
 first's return, passing the party of one twice.
+
+## PgPoolReaper
+
+`PgPoolReaper.tla` models the reaper of PG's pool (`src/lib/pg-pool.f`
+REAPER) with the borrowers' takes of the newest idle connection and their
+give-backs, and POOL-CLOSE, which halts the reaper and closes what is still
+idle. The idle list ages from its oldest; a reap, one step under the pool's
+facility, drops each aged connection, marks the reaper asleep when none is
+left and gives its wait a deadline when one is. A give-back that finds the
+reaper asleep clears the mark and posts a wake, a counted hint the reaper's
+wait takes even when it was posted between the facility's release and the
+wait. The wait ends on a hint or at its deadline, which an aged first
+connection stands for; the halt posts a hint and is served at the loop's
+top. It proves, with fair reaps, wakes, halts, closes and aging, and takes
+and give-backs that may stop at any time, that an idle connection past the
+bound leaves the idle list (IdleClosed) and that a halt ends the reaper
+(HaltEnds). `PgPoolReaper.cfg` checks three connection ids and finds 790
+distinct states, depth 12, in about a second. Two mutants must fail: a Give
+that posts its hint only when the reaper already waits (a wake lost while it
+parks) fails IdleClosed, and a halt request that posts no hint deadlocks
+with the reaper waiting on nothing, where POOL-CLOSE's join would hang.
+
+Check it from the repository root:
+
+```sh
+tlc -workers 4 -metadir /tmp/habu-tlc -config spec/PgPoolReaper.cfg spec/PgPoolReaper.tla
+```
+
+A pass ends "Model checking completed. No error has been found."
+
+One mutant must fail: a copy whose Give posts no hint unless the reaper is
+already in its wait, as a wake that only signals a parked task does,
+violates IdleClosed: a give-back after a reap that left nothing idle, before
+the reaper waits, leaves it waiting with no deadline while the connection
+ages.
 
 ## ModelCall
 
