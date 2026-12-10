@@ -281,7 +281,8 @@ connect is in flight, and joins the pool's own queue behind a connect in
 flight. When the server rejects its connect 53300 it connects again where a
 session's count ended since its connect began, else waits at its party's
 head, its party at the line's head, while the pool has a live connection,
-else fails E-CONNECT. A borrower that joins the queue joins its party's line
+else, other clients holding the room, keeps the pool's one connect and
+connects again after a wait the model leaves out. A borrower that joins the queue joins its party's line
 at its end, and a party joins the line at its end with its first waiter. The
 head waiter is the head party's first; once it is served its party goes to
 the line's end if it still has waiters, else leaves the line, and a halted
@@ -322,11 +323,16 @@ head, its party at the line's head (RefusedFirst), which `PgPoolTwo.cfg` checks;
 waits on a lent or closing connection or a borrower told to connect; that no
 holder holds a marked connection and no idle one is marked; that the pool
 stops counting a session only once the server has ended it (KeepsRoom); that a
-borrow fails E-CONNECT on 53300 only when the pool held no unended session at
-the rejection, other clients holding the room (RefusedByOthers); and, with
+borrow never fails on 53300, a refused borrower waiting in the queue or
+connecting again (RefusedWaits); and, with
 fair returns, resets, connect outcomes, session ends and drain ends, that
-every waiter leaves waiting (Served) and every closing connection is closed
-(DrainsEnd).
+every waiter leaves waiting once crowding ends (Served) and every closing connection is closed
+(DrainsEnd). The model assumes nothing of other clients: the pool
+cannot see their sessions, so Served holds only in behaviours where crowding,
+a crowded borrower that has not yet connected, failed, halted or gone `full`
+(the history variable Crowding), ends for good. That it ends is deployment's
+guarantee: on prod1 every service's role has a CONNECTION LIMIT within the
+server's max_connections. Otherwise the caller's deadline ends the wait.
 
 `PgPoolFollows.tla` ties the model to the code's table as `PgFollows.tla` does:
 every step that moves a borrower is one line of `PgPoolTable.tla`, but a
@@ -351,17 +357,17 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPoolTwo.cfg spec/PgPoolF
 
 A pass ends "Model checking completed. No error has been found."
 `PgPool.cfg` finds 3,206,073 distinct states in about 36 minutes with four
-workers, and `PgPoolTwo.cfg` 362,196 in about 2 minutes.
+workers, and `PgPoolTwo.cfg` 297,264 in about 6 minutes.
 
-Three mutants must fail. A copy of `PgPool.tla` whose Live leaves closing
-connections out, as a pool that lets a dropped connection's room go at the
-drop does, violates RefusedByOthers: a borrower fails on 53300 while a closing
-connection's session holds the room. A copy whose ServerEnds is never enabled,
-as a drain task that stops reading leaves its session blocked on its client,
-violates DrainsEnd. A copy whose Failed ignores freedSince, as a REFUSED that
-reads only the live count does, violates RefusedByOthers: a session ends
-between the server's 53300 and REFUSED's read, and the borrower fails though
-it would connect.
+Three mutants must fail. A copy of `PgPool.tla` whose ServerEnds is never
+enabled, as a drain task that stops reading leaves its session blocked on its
+client, violates DrainsEnd. Under `PgPoolTwo.cfg`, a copy whose Failed also
+takes a rejection Crowded takes, as a REFUSED that answers `failed` there
+does, violates RefusedWaits: other clients fill the room and the borrower
+ends on 53300. Under `PgPoolTwo.cfg` without OneConnect and NoStrandedWaiter,
+which catch it first, a copy whose HaltConnecting skips Vacate for a crowded
+borrower, as a HEIR-ENDS lost after a halt in WAIT-ROOM, violates Served: the
+waiter behind it is never told to connect though crowding has ended.
 
 Five more mutants must fail. A copy whose AskNone ignores `dialing`, as an
 ASKED that connects whenever nobody waits does, violates OneConnect: two

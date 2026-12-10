@@ -8,6 +8,7 @@ Lines == {
     <<"connecting", "connected", "setting-up">>,
     <<"connecting", "full", "waiting">>,
     <<"connecting", "freed", "connecting">>,
+    <<"connecting", "crowded", "connecting">>,
     <<"connecting", "failed", "ended">>,
     <<"setting-up", "ready", "holding">>,
     <<"waiting", "handed", "resetting">>,

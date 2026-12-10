@@ -13,6 +13,7 @@ Walks(b, l) ==
       [] l = <<"connecting", "connected", "setting-up">> -> Connected(b)
       [] l = <<"connecting", "full", "waiting">> -> Full(b)
       [] l = <<"connecting", "freed", "connecting">> -> Freed(b)
+      [] l = <<"connecting", "crowded", "connecting">> -> Crowded(b)
       [] l = <<"connecting", "failed", "ended">> -> Failed(b)
       [] l = <<"setting-up", "ready", "holding">> -> SetUp(b)
       [] l = <<"waiting", "handed", "resetting">> -> Handed(b)

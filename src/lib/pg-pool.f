@@ -14,7 +14,11 @@
 \ server, the database or the role, is the limit: the borrower then connects
 \ again where a session's count ended since its connect began, else waits
 \ in the pool's own queue for the next return while the pool holds a live
-\ connection, else, as for any other rejection, the borrow is E-CONNECT.
+\ connection, else, other clients holding the room, it keeps the pool's one
+\ connect, so later borrowers queue behind it rather than ask a full server,
+\ and waits a backoff doubling from ROOM-FIRST-MS to ROOM-MAX-MS before it
+\ connects again, until a connect is not refused 53300 or its task halts: the
+\ caller owns deadlines. Any other rejection is E-CONNECT.
 \ While anyone waits, a new borrower joins the queue. At the body's end the
 \ connection goes to the head waiter, else to the idle list. One left
 \ mid-session (not IDLE?, or marked) goes to the head waiter marked, so the
@@ -118,10 +122,14 @@ $3030333335 constant TOO-MANY
 1 constant GOT-HANDED
 2 constant GOT-VACATED
 
+\ A crowded borrow's first wait for room, and the most its doubling reaches.
+10 constant ROOM-FIRST-MS
+1000 constant ROOM-MAX-MS
+
 ENUM borrow-state DERIVE eq
    asking connecting setting-up waiting resetting holding ended ;ENUM
 ENUM ask-input idle none behind ;ENUM
-ENUM connect-input connected full freed failed ;ENUM
+ENUM connect-input connected full freed crowded failed ;ENUM
 ENUM setup-input ready ;ENUM
 ENUM wait-input handed vacated halted ;ENUM
 ENUM reset-input ready failed ;ENUM
@@ -165,6 +173,7 @@ STRUCTURE borrow DERIVE addr
    FIELD next ^borrow       \ next waiter of its party's ring while it waits
    FIELD heir bool          \ connecting with the pool's one connect
    FIELD seen n             \ the pool's `freed` as its connect began
+   FIELD backoff n          \ its last wait for room in ms, 0 before one
    FIELD phase borrow-state
 ;STRUCTURE
 \ A closing connection's drain: its pool, the connection's id and the task
@@ -607,8 +616,8 @@ SINK-LEN SCRATCH-BUFFER: SINK
    p POOL-REC-LIVE @ 1 + p POOL-REC-LIVE !
    construct connect-input connected ;
 
-\ 53300 is `freed` where a session ended since the connect began, its room
-\ left to this connect; else `full`, facility kept, while one lives; `failed`.
+\ 53300 is `freed` where a session ended since the connect began, its room left
+\ to this connect; else `full`, facility kept, while one lives; else `crowded`.
 : REFUSED ( ^borrow -- connect-input ) {: b:^ :}
    REJECTED-STATE @ TOO-MANY <> if construct connect-input failed exit then
    b POOL-OF {: p:^ :}
@@ -619,7 +628,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
    p POOL-REC-LIVE @ 0 > if
       construct connect-input full exit
    then
-   p UNLOCK construct connect-input failed ;
+   p UNLOCK construct connect-input crowded ;
 
 : CONNECTED? ( ^borrow -- connect-input ) {: b:^ :}
    b POOL-OF POOL-REC-FREED atomic@ b BORROW-SEEN !
@@ -638,6 +647,19 @@ SINK-LEN SCRATCH-BUFFER: SINK
    p UNLOCK ;
 
 : FAIL ( ^borrow -- ) drop E-CONNECT throw ;
+
+: BACKOFF ( n -- n )
+   dup 0= if drop ROOM-FIRST-MS exit then
+   2 * ROOM-MAX-MS min ;
+
+\ A halt ends the wait and the borrow, whose HEIR-ENDS passes the connect on.
+: WAIT-ROOM ( ^borrow -- ) {: b:^ :}
+   b BORROW-BACKOFF @ BACKOFF dup b BORROW-BACKOFF !
+   >MS TIME:DEADLINE {: due:n :}
+   begin
+      0 TASK:HALT-UNWIND
+      due TASK:WAIT-UNTIL 0=
+   until ;
 
 : WAITED ( ^borrow -- wait-input ) {: b:^ :}
    begin
@@ -767,6 +789,7 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
       connected  PASS-ON      >setting-up
       full       JOIN-FULL    >waiting
       freed      -            >connecting
+      crowded    WAIT-ROOM    >connecting
       failed     FAIL         >ended
    IN setting-up  SET-UP ( setup-input )
       ready      -            >holding
@@ -787,9 +810,8 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
 : AT? ( ^borrow borrow-state -- bool )
    swap BORROW-PHASE @ BORROW-STATE-EQ ;
 
-\ Steps the borrow from asking to holding. A borrow that ends before holding
-\ throws: FAIL's E-CONNECT, QUIT-QUEUE's halt, which unwinds the task, or a
-\ throw or halt out of a sense, which BORROW-FINISH ends.
+\ Steps the borrow from asking to holding. One that ends before holding throws:
+\ FAIL's E-CONNECT, or a halt or throw that BORROW-FINISH ends.
 : LEND ( ^borrow -- ) {: b:^ :}
    construct borrow-state asking b BORROW-PHASE !
    begin
