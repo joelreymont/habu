@@ -1030,14 +1030,16 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ :}
    plan e f CASED? dup if plan e f CASED+ then ;
 
-\ Appends `(upper(lower(t)) op upper(lower(r)) AND CASED+ op r)`, right
-\ appending r: the first holds wherever the second does and reads an index.
+\ Appends `(upper(lower(t)) op upper(lower(r)) AND CASED+ op r)`, t and r
+\ COLLATE "pg_unicode_fast", right appending r: the first holds wherever the
+\ second does and reads an index.
 : CASED-TEST+ ( ^plan n ^form str [ -- ] -- )
    {: plan e:n f:^ op:str right :}
    plan s" (upper(lower(" SQL+
    plan plan TREE e 0 ARGUMENT@ f 0 ARG-FORM COLLATED+
    plan s" ))" SQL+ plan op SQL+ plan s" upper(lower(" SQL+ right execute
-   plan s" )) AND " SQL+ plan e f CASED+ plan op SQL+ right execute
+   plan s\"  COLLATE \"pg_unicode_fast\")) AND " SQL+
+   plan e f CASED+ plan op SQL+ right execute
    plan s" )" SQL+ ;
 
 \ The test with a literal second argument as a LIKE pattern.

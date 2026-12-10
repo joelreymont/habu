@@ -6735,13 +6735,13 @@ private
    s" a string test of a text column's LCASE is a LIKE of its lower" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(CONTAINS(LCASE(?x), 'a')) }"
    TYPED-STORE al PAIR-SQL {: low:str :}
-   low s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) LIKE upper(lower($1)) AND lower(t1.o COLLATE \"pg_unicode_fast\") LIKE $1)"
+   low s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) LIKE upper(lower($1 COLLATE \"pg_unicode_fast\")) AND lower(t1.o COLLATE \"pg_unicode_fast\") LIKE $1)"
    STR:COUNT-SUB 1 T=
    low s" CASE WHEN" STR:COUNT-SUB 0 T=
    s" a text column's LCASE compared by = is its lower" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(LCASE(?x) = 'a') }"
    TYPED-STORE al PAIR-SQL {: leq:str :}
-   leq s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) = upper(lower(t.txt($1))) AND lower(t1.o COLLATE \"pg_unicode_fast\") = t.txt($1))"
+   leq s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) = upper(lower(t.txt($1) COLLATE \"pg_unicode_fast\")) AND lower(t1.o COLLATE \"pg_unicode_fast\") = t.txt($1))"
    STR:COUNT-SUB 1 T=
    leq s" CASE WHEN" STR:COUNT-SUB 0 T=
    s" a text column's LCASE compared by != is its lower" T-LABEL
@@ -6752,7 +6752,7 @@ private
    s" a text column's UCASE compared by = is its upper" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER('A' = UCASE(?x)) }"
    TYPED-STORE al PAIR-SQL {: ueq:str :}
-   ueq s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) = upper(lower(t.txt($1))) AND upper(t1.o COLLATE \"pg_unicode_fast\") = t.txt($1))"
+   ueq s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) = upper(lower(t.txt($1) COLLATE \"pg_unicode_fast\")) AND upper(t1.o COLLATE \"pg_unicode_fast\") = t.txt($1))"
    STR:COUNT-SUB 1 T=
    ueq s" CASE WHEN" STR:COUNT-SUB 0 T=
    s" a text column's UCASE compared by != is its upper" T-LABEL
