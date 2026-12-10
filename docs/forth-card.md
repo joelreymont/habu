@@ -865,4 +865,5 @@ forth.md: **Testing**.
 | Diagnosing a checker miss | find the layer that is wrong |
 | Comments & hygiene | debug prints, a rejected definition's report |
 | Habu Native Tooling Gotchas | debugger, xref, `DYNAMIC-BUFFER`, `DEFER-LAYOUT-BUFFER`, `ARENA`, `HEAP`, alignment, absent words, escapes |
+| Profiling | why a program is slow or large: the profilers and how to run each |
 | Native Forth Gotchas … | compile-only words, `case`, `parse-name` |

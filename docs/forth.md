@@ -2631,6 +2631,30 @@ runtime or analysis layer.
   emitter stack comments describe the host stack (`( -- )`, `( n -- )`), and
   emitted runtime effects live in prose or the generated word's contract.
 
+## Profiling
+
+Where a program spends its time, each tool with where to read how to run it:
+
+- `src/habu/profiler.f`, the sampling profiler: counts timer ticks against the
+  word whose code was running and its callers, on the thread that started it;
+  built into hb on Linux and macOS, not Windows.
+  [debugging.md](debugging.md#sampling-profiler) "Sampling profiler".
+- `tools/build-profile.f`: hb's build, or a program's, under that profiler.
+  [debugging.md](debugging.md#profiling-the-build) "Profiling the build".
+- `tools/perf-map.f`: names the engine's words in Linux `perf script` output,
+  which prints them as `[unknown]`.
+  [debugging.md](debugging.md#cross-checking-with-external-perf)
+  "Cross-checking with external perf".
+- `tools/tier0-profile.f`: tier-0 compile time per definition, then the
+  sampling profiler's report; its header gives the command.
+- `tools/sparql-profile.f`: instructions, CPU time and peak arena bytes of
+  `SPARQL:PARSE` and `SPARQL:COMPILE` for each query of a corpus, and the
+  comparison of two such reports; its header gives the command.
+
+Comparing a change's run time: [debugging.md](debugging.md#timing-a-change)
+"Timing a change". Habu has no memory profiler yet: nothing reports which words
+allocate memory or how much they hold.
+
 ## Native Forth Gotchas That Shape How We Write Code
 
 - **Control words and ticks are compile-only**: `if`/`else`/`then`,
