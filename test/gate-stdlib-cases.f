@@ -614,13 +614,14 @@ SUITE curl-http
    src/lib/net/curl-test.f
 ;SUITE
 
-\ Packages SCRAPE-RUN, SCRAPE-ADDRESS and SCRAPE-URL: a run and its requests,
-\ its addresses, names, references and forms, against a loopback HTTP server in
-\ one process, through libcurl-impersonate's handles.
+\ Packages SCRAPE-RUN, SCRAPE-ADDRESS, SCRAPE-URL and SCRAPE-MARK: a run and its
+\ requests, its addresses, names, references, forms and text marks, against a
+\ loopback HTTP server in one process, through libcurl-impersonate's handles.
 SUITE scrape-run
    src/lib/scrape/run-test.f
    src/lib/scrape/address-test.f
    src/lib/scrape/url-test.f
+   src/lib/scrape/mark-test.f
 ;SUITE
 
 \ HTTPC's connection lifecycle against a scripted loopback HTTP/1.1 server, and
