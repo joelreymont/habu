@@ -418,15 +418,15 @@ s\" TDMV-24 ( str -- str ) [: BEGIN drop s\" x\" dup TDMV-USS 0= UNTIL ;] execut
 \ A rejected join keeps none of the meet's binds: its input is not moved whole.
 REJECTION:CAPTURE
 s\" TDMV-25 ( n bool -- n n ) [: IF dup ELSE s\" x\" 1 THEN ;] execute" CHECK-CANDIDATE! 0 T=
-s" inferred: n bool -- n n" TDT-HAS
+s" inferred: a bool -- a str n" TDT-HAS
 REJECTION:CAPTURE
 s\" TDMV-28 ( n bool -- n n ) [: IF 1 ELSE drop s\" x\" true THEN ;] execute" CHECK-CANDIDATE! 0 T=
 s" the if and else arms leave different stack depths" TDT-HAS
-s" inferred: n bool -- n n" TDT-HAS
+s" inferred: a bool -- str bool" TDT-HAS
 REJECTION:CAPTURE
 s\" TDMV-29 ( n -- n n ) [: 1 BEGIN 2drop s\" x\" true 0 0= UNTIL ;] execute" CHECK-CANDIDATE! 0 T=
 s" the loop body changes the stack's depth" TDT-HAS
-s" inferred: n -- n n" TDT-HAS
+s" inferred: a -- str bool bool" TDT-HAS
 REJECTION:CAPTURE
 s\" TDMV-30 ( n bool -- n n ) [: IF dup EXIT THEN s\" x\" 1 ;] execute" CHECK-CANDIDATE! 0 T=
 s" found: a a" TDT-HAS
@@ -434,15 +434,15 @@ s" found: a a" TDT-HAS
 REJECTION:CAPTURE
 s\" TDMV-31 ( n bool -- n n ) [: IF 1 swap ELSE drop true s\" x\" THEN ;] execute" CHECK-CANDIDATE! 0 T=
 s" the if and else arms leave different stack depths" TDT-HAS
-s" inferred: n bool -- n n" TDT-HAS
+s" inferred: a bool -- bool str" TDT-HAS
 REJECTION:CAPTURE
 s\" TDMV-32 ( n -- n n ) [: 1 swap BEGIN 2drop true s\" x\" 0 0= UNTIL ;] execute" CHECK-CANDIDATE! 0 T=
 s" the loop body changes the stack's depth" TDT-HAS
-s" inferred: n -- n n" TDT-HAS
+s" inferred: a -- bool str bool" TDT-HAS
 REJECTION:CAPTURE
 s\" TDMV-33 ( n n -- n n ) [: CASE 1 OF 1 swap ENDOF 2 OF drop true s\" x\" ENDOF ENDCASE ;] execute" CHECK-CANDIDATE! 0 T=
 s" `a` is one cell; `str` is 2 cells" TDT-HAS
-s" inferred: n n -- n n" TDT-HAS
+s" inferred: a n -- bool str" TDT-HAS
 s" TDMV-26 ( str -- ) [: drop ;] TDMV-QA" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDMV-27 ( tdlinp -- tdlinp ) [: dup drop ;] execute" CHECK-QUIET-CANDIDATE! 0 T=
 \ The engine runs what it accepted: each moved str is printed whole, and `@`
