@@ -740,6 +740,8 @@ STRUCTURE form DERIVE addr
 : FORM-TEXT! ( n ^form -- )
    swap dup dup + 3 swap - over 0< bool>n and + swap FORM-TEXT ! ;
 
+: FORM-UNFLAGGED! ( ^form -- ) 0 swap FORM-FLAGS c! ;
+
 \ No solution binds it.
 : FORM-UNBOUND? ( ^form -- bool ) FORM-FLAGS 1 BYTE-FLAG? ;
 : FORM-UNBOUND! ( bool ^form -- ) FORM-FLAGS 1 BYTE-FLAG! ;
@@ -755,6 +757,12 @@ STRUCTURE form DERIVE addr
 \ An `&&`'s or `||`'s, or holding one.
 : FORM-CONNECTIVE? ( ^form -- bool ) FORM-FLAGS 16 BYTE-FLAG? ;
 : FORM-CONNECTIVE! ( bool ^form -- ) FORM-FLAGS 16 BYTE-FLAG! ;
+\ A call's, the most bytes its text can have found past the share, or within
+\ it. Never a constant's: constants of other lengths may share its form.
+: FORM-PAST? ( ^form -- bool ) FORM-FLAGS 32 BYTE-FLAG? ;
+: FORM-PAST! ( bool ^form -- ) FORM-FLAGS 32 BYTE-FLAG! ;
+: FORM-WITHIN? ( ^form -- bool ) FORM-FLAGS 64 BYTE-FLAG? ;
+: FORM-WITHIN! ( bool ^form -- ) FORM-FLAGS 64 BYTE-FLAG! ;
 
 \ An `&&`'s or `||`'s arm n, 0 or 1.
 : FORM-ARM ( ^form n -- nullable<form> )

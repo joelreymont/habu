@@ -767,34 +767,45 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : NESTED? ( ^plan n ^form -- bool ) 0 [: 2drop 2drop ;] EACH-NESTED 0<> ;
 
+\ most, f's call's MOST-BYTES, kept as whether it is past. It stays right:
+\ once f is made, only its FORM-TEXT@ changes, between 1 and a mark.
+: KEPT-MOST ( n n ^form -- n )
+   {: most:n past:n f:^ :}
+   most past = if true f FORM-PAST! else true f FORM-WITHIN! then most ;
+
 \ The most bytes native text e can have where its constants and booleans
 \ settle that, else a number past the share.
 : MOST-BYTES ( ^plan n ^form -- n )
    {: plan e:n f:^ :} plan TREE {: state :} plan PLAN-SHARE @ 1+ {: past:n :}
+   f FORM-PAST? if past exit then
    f FORM-UNBOUND? if 0 exit then
    f FORM-TEXT@ 0= if past exit then
    state e NODE-K N-LITERAL = if state e TEXT$ STR:LEN past min exit then
    state e NODE-K N-CALL <> if past exit then
    f FORM-CHOSEN c@ {: k:n :}
-   k 0<> if plan state e k ARGUMENT@ f k ARG-FORM RECURSE exit then
+   k 0<> if
+      plan state e k ARGUMENT@ f k ARG-FORM RECURSE past f KEPT-MOST exit
+   then
    state e OP-STR OP? if
       f 0 ARG-FORM {: c:^ :}
       c FORM-TEST? if 5 past min exit then
-      plan state e 0 ARGUMENT@ c RECURSE exit
+      plan state e 0 ARGUMENT@ c RECURSE past f KEPT-MOST exit
    then
    state e OP-IF OP? if
       plan state e 1 ARGUMENT@ f 1 ARG-FORM RECURSE
-      plan state e 2 ARGUMENT@ f 2 ARG-FORM RECURSE max exit
+      plan state e 2 ARGUMENT@ f 2 ARG-FORM RECURSE max
+      past f KEPT-MOST exit
    then
    f LEAF? if past exit then
    state e OP-CONCAT OP? 0= if
-      plan state e 0 ARGUMENT@ f 0 ARG-FORM RECURSE 3 * past min exit
+      plan state e 0 ARGUMENT@ f 0 ARG-FORM RECURSE 3 * past min
+      past f KEPT-MOST exit
    then
    0 0 state e NODE-A@ begin dup 0<> while
       {: sum:n i:n list:n :}
       plan state list NODE-A@ f i ARG-FORM RECURSE sum + past min
       i 1+ state list NODE-B@
-   repeat 2drop ;
+   repeat 2drop past f KEPT-MOST ;
 
 \ Whether choice e, not settled or written apart, calls EXISTS.
 : EXISTS-SIZED? ( ^plan n ^form -- bool )
@@ -958,11 +969,17 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan e f 0 [: ONCE-VALUE+ ;] EACH-NESTED drop
    plan s"  OFFSET 0) AS a)" SQL+ ;
 
+\ Whether native text e's MOST-BYTES is at most the share.
+: FITS-SHARE? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :}
+   f FORM-WITHIN? if true exit then
+   plan e f MOST-BYTES plan PLAN-SHARE @ <= ;
+
 \ Native text e as SQL text.
 : TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :}
    f LEAF? if plan e f LEAF+ exit then
-   plan e f MOST-BYTES plan PLAN-SHARE @ <= if plan e f PLAIN+ exit then
+   plan e f FITS-SHARE? if plan e f PLAIN+ exit then
    plan e f NESTED? if plan e f NESTED+ exit then
    plan TREE e VOLATILE? if plan e f CALL-VALUE+ exit then
    plan s" (" SQL+ plan e f BOUNDED+ plan s" )" SQL+ ;
@@ -1630,9 +1647,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan x:n :}
    plan WORK-AL [type] form ALLOC:NEW {: f:^ :}
    x f FORM-SHAPE! NULLABLE:NONE f FORM-ROOTS ! NO-ROOT f FORM-HELD!
-   false f FORM-UNBOUND! 0 f FORM-CHOSEN c! 0 f FORM-TEXT!
-   false f FORM-TEST! -1 f FORM-SPREAD! false f FORM-NULLS!
-   NULLABLE:NONE f FORM-ARGS ! false f FORM-ATOMIC! false f FORM-CONNECTIVE! f ;
+   f FORM-UNFLAGGED! 0 f FORM-CHOSEN c! 0 f FORM-TEXT!
+   -1 f FORM-SPREAD! NULLABLE:NONE f FORM-ARGS ! f ;
 
 : ROOT-HOLDS? ( ^plan ^known-term -- bool )
    {: plan term:^ :} plan [: term HOLDS? ;] ROOT-OF 0< 0= ;
