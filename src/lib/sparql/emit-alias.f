@@ -783,7 +783,7 @@ STRUCTURE extension DERIVE addr
       plan ext var +INSIDE
    then
    work mark ARENA:CUT
-   plan b r RELATION-WHERE @ +OUTER true ;
+   plan b r RELATION-WHERE @ false +OUTER true ;
 
 \ Whether a read of e over r's bindings, settled to no variable, would copy
 \ more than MOST-COPIED bytes.
@@ -937,6 +937,6 @@ STRUCTURE extension DERIVE addr
    work mark ARENA:CUT
    r RELATION-BINDINGS @ LAST {: b:^ :}
    sure b BINDING-ALWAYS!
-   plan b r RELATION-WHERE @ +OUTER ;
+   plan b r RELATION-WHERE @ false +OUTER ;
 
 ;package

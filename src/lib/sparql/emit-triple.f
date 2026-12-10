@@ -134,9 +134,22 @@ private
    sp b BINDING-SPREAD ! sl b BINDING-SLOT ! alias b BINDING-ALIAS !
    d b BINDING-DIGEST ! ;
 
+\ +MEETS of b and the substitution's u, adding its gate to the innermost
+\ EXISTS's while it takes them; not while the texts are a region's, which
+\ ends before the EXISTS reads its gates.
+: +OUTER-MEETS ( ^plan ^binding ^binding ^clause -- bool )
+   {: plan b:^ u:^ where:^ :}
+   plan PLAN-OUTER-GATES @ MATCH nullable
+      none OF plan b u where +MEETS exit ENDOF
+      some OF ENDOF
+   ;MATCH {: gates:^ :}
+   plan TEXTS plan PLAN-STATEMENT @ <> if plan b u where +MEETS exit then
+   plan b u where u gates +GATE-MEETS ;
+
 \ Binds var into occs as DESCRIBED, so the group equates its later slots
-\ to it, and meets the substitution's binding; answers whether w must test
-\ the column, where it may hold NULL.
+\ to it, and meets the substitution's binding, through +OUTER-MEETS where sl,
+\ the bare column, is; answers whether w must test the column, where it may
+\ hold NULL.
 : OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str nullable<spread>
       nullable<slot> str str nullable<clause> -- bool )
    {: plan occs:^ var:n shape:n sql:^ t:str sp sl al:str d:str
@@ -153,17 +166,22 @@ private
    o MATCH nullable
       none OF true ENDOF
       some OF {: u:^ :}
-         plan b u where +MEETS 0=
+         sl NULLABLE:SOME? if plan b u where +OUTER-MEETS
+         else plan b u where +MEETS then 0=
          plan PLAN-CURSORS @ sql u BINDING-SQL @ REL= 0= and
       ENDOF
    ;MATCH ;
 
-\ Adds to where that b meets the substitution's binding of its variable.
-: +OUTER ( ^plan ^binding ^clause -- )
-   {: plan b:^ where:^ :}
+\ Adds to where that b meets the substitution's binding of its variable,
+\ through +OUTER-MEETS where indexed: an index serves b's column.
+: +OUTER ( ^plan ^binding ^clause bool -- )
+   {: plan b:^ where:^ indexed:bool :}
    plan plan PLAN-OUTER @ b BINDING-VAR @ LOOKUP MATCH nullable
       none OF ENDOF
-      some OF {: o:^ :} plan b o where +MEETS drop ENDOF
+      some OF {: o:^ :}
+         indexed if plan b o where +OUTER-MEETS else plan b o where +MEETS then
+         drop
+      ENDOF
    ;MATCH ;
 
 \ Whether the slot is a column keyed on column k.

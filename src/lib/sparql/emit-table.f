@@ -1421,7 +1421,10 @@ STRUCTURE chain DERIVE addr
       plan b alias c SET-COLUMN
       c BINDING-VAR @ {: var:n :}
       plan f scope var FIND-BY {: k:n :}
-      outer k 0< and if plan b where +OUTER then
+      outer k 0< and if
+         plan b where reads 0<> if ix i VEC:AT @ else false then
+         c BARE-COLUMN? and +OUTER
+      then
       i gated VEC:COUNT < if gated i VEC:AT @ else false then
       met MATCH nullable
          none OF false ENDOF
@@ -1454,7 +1457,7 @@ STRUCTURE chain DERIVE addr
    plan cols OUTER-BINDS? 0= if t exit then
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan t cols from +TABLE {: occs:^ :}
-   occs VEC:COUNT 0 ?do plan occs i VEC:AT where +OUTER loop
+   occs VEC:COUNT 0 ?do plan occs i VEC:AT where false +OUTER loop
    where CLAUSE-EMPTY? if t exit then
    plan NEW-SQL {: out:^ :}
    out s" (SELECT * FROM " +TEXT out from +REL plan out where +WHERE

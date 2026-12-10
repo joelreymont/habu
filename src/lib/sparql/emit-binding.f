@@ -1636,19 +1636,25 @@ private
    b BINDING-ALWAYS? if exit then
    v b +BINDING v s"  IS NULL OR " +SQL ;
 
+\ Adds to where that s and o meet in eq, their SAME-SQL: one term, or a maybe
+\ one NULL. Answers the `IS NULL OR` condition it adds, none for a strict `=`.
+: +MEET-EQ ( ^plan ^binding ^binding ^clause ^rel -- nullable<rel> )
+   {: plan s:^ o:^ where:^ eq:^ :}
+   s BINDING-ALWAYS? o BINDING-ALWAYS? and if
+      plan where eq s BINDING-SQL @ NULLABLE:SOME o BINDING-SQL @ NULLABLE:SOME
+      +STRICT NULLABLE:NONE exit
+   then
+   plan NEW-SQL {: v:^ :}
+   v s" (" +SQL v s +NULL-OR v o +NULL-OR v eq +REL v s" )" +SQL
+   plan where v +CONDITION v NULLABLE:SOME ;
+
 \ Adds to where that s and o meet: one term, or a maybe one NULL.
 \ Answers whether that is a strict `=`, which drops a NULL of either.
 : +MEETS ( ^plan ^binding ^binding ^clause -- bool )
    {: plan s:^ o:^ where:^ :}
    plan s o SAME-SQL {: eq:^ :}
    eq EMPTY? if false exit then
-   s BINDING-ALWAYS? o BINDING-ALWAYS? and if
-      plan where eq s BINDING-SQL @ NULLABLE:SOME o BINDING-SQL @ NULLABLE:SOME
-      +STRICT true exit
-   then
-   plan NEW-SQL {: v:^ :}
-   v s" (" +SQL v s +NULL-OR v o +NULL-OR v eq +REL v s" )" +SQL
-   plan where v +CONDITION false ;
+   plan s o where eq +MEET-EQ NULLABLE:SOME? 0= ;
 
 \ Whether the scope binds maybe a variable the list binds always.
 : GATED? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
@@ -1666,6 +1672,24 @@ private
 \ Whether eq, SAME-SQL of two bindings, is a test a FROM item can make.
 : TESTABLE? ( ^plan ^rel -- bool )
    {: plan eq:^ :} eq EMPTY? 0= eq plan PLAN-FALSE @ CONDITION-SQL @ <> and ;
+
+\ +MEETS of s and o, x the one of them from outside the sublink: adds its gate
+\ to gates where x is maybe, the other always and a FROM item can test it.
+: +GATE-MEETS ( ^plan ^binding ^binding ^clause ^binding
+      ^VEC:vector<outer-gate> -- bool )
+   {: plan s:^ o:^ where:^ x:^ gates:^ :}
+   plan s o SAME-SQL {: eq:^ :}
+   eq EMPTY? if false exit then
+   plan s o where eq +MEET-EQ MATCH nullable
+      none OF true exit ENDOF
+      some OF ENDOF
+   ;MATCH {: test:^ :}
+   x s = if o else s then {: y:^ :}
+   x BINDING-ALWAYS? 0= y BINDING-ALWAYS? and plan eq TESTABLE? and if
+      gates VEC:PUSH {: g:^ :}
+      x BINDING-SQL @ g OUTER-GATE-LEFT ! eq g OUTER-GATE-SAME !
+      test g OUTER-GATE-TEST !
+   then false ;
 
 \ Whether a FROM item that binds o can test that it meets the scope's s: adds
 \ the test to strict where s is always bound, else to the gates. Not where o

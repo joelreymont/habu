@@ -300,6 +300,12 @@ ENUM held-triple<a>
 \ is that it and the item's hold one term, true of no NULL left.
 STRUCTURE gate DERIVE addr FIELD left ^rel FIELD same ^rel ;STRUCTURE
 
+\ A sublink's gate on a maybe binding from outside it, and test, the
+\ condition written for the meeting.
+STRUCTURE outer-gate DERIVE addr
+   FIELD left ^rel FIELD same ^rel FIELD test ^rel
+;STRUCTURE
+
 \ An occurrence whose meeting with the value left its FROM item tests: its
 \ place among those a join step reads of the triple with that object.
 STRUCTURE inside DERIVE addr
@@ -891,6 +897,9 @@ STRUCTURE plan DERIVE addr
    \ Whether an EXISTS neither a whole conjunct nor holding a WITH, which
    \ PostgreSQL plans twice, was written since the innermost EXISTS began.
    FIELD unjoined bool
+   \ The innermost EXISTS's gates on its outer bindings; none outside an
+   \ EXISTS or where it records none.
+   FIELD outer-gates nullable<VEC:vector<outer-gate>>
    FIELD scope nullable<layer>
    FIELD outer nullable<layer>  \ the substitution, none outside EXISTS
    FIELD substitution nullable<substitution>  \ outer's, none with no binder
@@ -1398,12 +1407,14 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    e CONDITION-DIGEST @ h <> if false exit then
    plan PLAN-CURSORS @ e CONDITION-SQL @ a REL= ;
 
-\ Whether a condition of the clause has digest h and writes the rel's
-\ text.
-: WRITES? ( ^plan ^clause ^rel n -- bool )
+\ The entry of the clause's condition that has digest h and writes the rel's
+\ text, 0 for none.
+: CONDITION-ENTRY ( ^plan ^clause ^rel n -- n )
    {: plan c:^ a:^ h:n :}
    c CLAUSE-INDEX @ c CLAUSE-CONDITIONS @ VEC:COUNT h
-   [: plan c rot a h CONDITION= ;] FIND-ENTRY 0<> ;
+   [: plan c rot a h CONDITION= ;] FIND-ENTRY ;
+
+: WRITES? ( ^plan ^clause ^rel n -- bool ) CONDITION-ENTRY 0<> ;
 
 \ Adds the volatile condition to the clause unless it is empty, without
 \ comparing it with the others: each of its calls is its own evaluation.

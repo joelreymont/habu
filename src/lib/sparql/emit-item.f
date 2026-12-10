@@ -424,7 +424,7 @@ STRUCTURE leaf DERIVE addr
    binds if HELD-TRIPLE-NONE r RELATION-TRIPLE ! then
    plan 0 NEW-BINDINGS {: own:^ :}
    own v KNOWN plan t TERM-LITERAL t BIND true own LAST BINDING-LITERAL!
-   plan own LAST r RELATION-WHERE @ +OUTER
+   plan own LAST r RELATION-WHERE @ false +OUTER
    r RELATION-BRANCHES @ MATCH nullable
       none OF false ENDOF
       some OF {: b:^ :}
