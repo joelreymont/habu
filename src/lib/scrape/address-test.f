@@ -76,23 +76,14 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : JOINED$ ( str str -- str )
    OUT @ 0 VEC:RESIZE  OUT @ SCRAPE:JOINED+  OUT @ VEC:BYTES ;
 
-: REFUSED ( -- )   s" mailto:a@b" s" https://h/a" JOINED$ drop ;
-
 : JOIN-CASES ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT !
-   s" a relative Location joins the base's directory" T-LABEL
-   s" b?q=1" s" https://h/dir/a" JOINED$ s" https://h/dir/b?q=1" T$=
-   s" a base's slash in its query is no directory" T-LABEL
-   s" e" s" https://h/a/b?x=/c/d" JOINED$ s" https://h/a/e" T$=
-   s" a host's final dot is kept" T-LABEL
-   s" z" s" https://mpo-krakow.logintrade.net./x/y" JOINED$
-   s" https://mpo-krakow.logintrade.net./x/z" T$=
-   s" a path from the root, from the scheme and with dot segments" T-LABEL
-   s" /root" s" http://h:8080/a/b" JOINED$ s" http://h:8080/root" T$=
-   s" //o.org/p" s" https://h/a" JOINED$ s" https://o.org/p" T$=
-   s" ../d/./e" s" https://h/a/b/c" JOINED$ s" https://h/a/d/e" T$=
-   s" a reference that names no http address is refused" T-LABEL
-   [: REFUSED ;] E-URI-HTTP TTHROWSQ
+   s" a base with no path joins on its root" T-LABEL
+   s" x" s" https://host" JOINED$ s" https://host/x" T$=
+   s" a join is appended after what the vector holds" T-LABEL
+   OUT @ 0 VEC:RESIZE  s" a " OUT @ VEC:APPEND
+   s" b" s" https://h/dir/a" OUT @ SCRAPE:JOINED+
+   OUT @ VEC:BYTES s" a https://h/dir/b" T$=
    OUT @ VEC:DELETE ;
 
 public

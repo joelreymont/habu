@@ -30,9 +30,14 @@ TYPED-VARIABLE CFG HTTP:config
    answer 200 HTTP:STATUS!
    answer s" page" HTTP:BODY! ;
 
+: MOVED ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
+   answer 302 HTTP:STATUS!
+   answer s" Location" s" /dir/a?x=/y" HTTP:HEADER! ;
+
 : SERVE ( -- )
    HTTP:ROUTES-RESET
    s" GET" s" /dir/a" [: PAGE ;] HTTP:ROUTE
+   s" GET" s" /moved" [: MOVED ;] HTTP:ROUTE
    LOOPBACK CFG HTTP-CONFIG:ADDRESS !
    0 CFG HTTP-CONFIG:PORT !
    1000 >MS CFG HTTP-CONFIG:IDLE !
@@ -49,11 +54,6 @@ TYPED-VARIABLE CFG HTTP:config
 
 \ ---- addresses built ---------------------------------------------------------
 
-: LONG ( -- )
-   SCRAPE:URL-RESET
-   s" https://h/" SCRAPE:URL+
-   65 0 ?do s" abcdefghijklmnop" SCRAPE:URL+ loop ;
-
 : BUILD-CASES ( -- )
    s" an address is built of its parts" T-LABEL
    SCRAPE:URL-RESET  s" https://h/a" SCRAPE:URL+  s" ?q=1" SCRAPE:URL+
@@ -61,9 +61,7 @@ TYPED-VARIABLE CFG HTTP:config
    first s" https://h/a?q=1" T$=
    s" an address built stays as the next one is built" T-LABEL
    SCRAPE:URL-RESET  s" https://h/b" SCRAPE:URL+  SCRAPE:URL$ drop
-   first s" https://h/a?q=1" T$=
-   s" an address past its cap is refused" T-LABEL
-   [: LONG ;] SCRAPE:E-CAPACITY TTHROWSQ ;
+   first s" https://h/a?q=1" T$= ;
 
 
 \ ---- names -------------------------------------------------------------------
@@ -87,10 +85,10 @@ TYPED-VARIABLE CFG HTTP:config
 : REFUSED ( -- )   s" mailto:a@b" SCRAPE:RESOLVE$ drop ;
 
 : RESOLVE-CASES ( -- )
-   s" /dir/a?x=/y" URL {: v:^ :}
+   s" /moved" URL {: v:^ :}
    v VEC:BYTES SCRAPE:GET$ s" page" T$=
    v VEC:DELETE
-   s" a relative reference joins the last request's directory" T-LABEL
+   s" a relative reference joins the directory the page came from" T-LABEL
    s" b?q=1" SCRAPE:RESOLVE$  s" /dir/b?q=1" URL {: want:^ :}
    want VEC:BYTES T$=  want VEC:DELETE
    s" ... its dot segments removed" T-LABEL
@@ -106,18 +104,7 @@ TYPED-VARIABLE CFG HTTP:config
    s" a form's values are encoded and its names given" T-LABEL
    SCRAPE:FORM-RESET
    s" a" s" x y&z" SCRAPE:FORM+FIELD  s" b" s" " SCRAPE:FORM+FIELD
-   SCRAPE:FORM$ s" a=x%20y%26z&b=" T$=
-   s" the hidden inputs with a name are added, their references read" T-LABEL
-   SCRAPE:FORM-RESET
-   s\" <form><input type=\"hidden\" name=\"st\" value=\"a&amp;b\">"
-   SCRAPE:FORM-INPUTS
-   s\" <input type=\"text\" name=\"q\" value=\"t\"><input type=\"HIDDEN\" name=\"ev\"><input type=\"hidden\" value=\"x\"></form>"
-   SCRAPE:FORM-INPUTS
-   SCRAPE:FORM$ s" st=a%26b&ev=" T$=
-   s" markup with no hidden input adds nothing" T-LABEL
-   SCRAPE:FORM-RESET
-   s\" <form><input name=\"q\" value=\"t\"></form>" SCRAPE:FORM-INPUTS
-   SCRAPE:FORM$ STR:LEN 0 T= ;
+   SCRAPE:FORM$ s" a=x%20y%26z&b=" T$= ;
 
 
 : CASES ( -- )

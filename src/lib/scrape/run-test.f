@@ -35,7 +35,7 @@ package SCRAPE-RUN-TEST
 private
 
 $7F000001 constant LOOPBACK
--9981 s" the run test's FAIL case threw it" ERROR:CODE E-RUN-TEST
+-9973 s" the run test's FAIL case threw it" ERROR:CODE E-RUN-TEST
 -9984 s" the run test's listener failed" ERROR:CODE E-FIXTURE
 
 TYPED-VARIABLE CFG HTTP:config
@@ -71,7 +71,7 @@ $100000 TASK:TASK TASK-B
 \ A redirect to a page named relative to this one.
 : MOVED ( HTTP:request HTTP:response -- ) {: asked:HTTP:request answer:HTTP:response :}
    answer 302 HTTP:STATUS!
-   answer s" Location" s" b?q=1" HTTP:HEADER! ;
+   answer s" Location" s" ../dir/b?q=1" HTTP:HEADER! ;
 
 : SERVE ( -- )
    HTTP:ROUTES-RESET

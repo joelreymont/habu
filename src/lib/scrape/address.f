@@ -62,9 +62,8 @@ $3D constant EQUALS-BYTE
 
 public
 
-\ An address's length up to its query or fragment and no further: its path,
-\ and how much of it a diagnostic may name, because a query may carry a
-\ session or a key.
+\ An address's length up to its query or fragment: how much a diagnostic may
+\ name of it, since a query may carry a session or a key.
 : PATH-BYTES ( str -- n ) {: a:^ u:n :}
    a u QUERY-BYTE STR:INDEX-OF MATCH option
       none OF u ENDOF
@@ -115,9 +114,8 @@ public
    a u PATH$ ;
 
 
-\ Where the last segment of an address's path starts. An absolute address's
-\ path starts at the first slash after its host, so one with no such slash has
-\ no segment and this is its end: a host is never a file name.
+\ Where the last segment of an address's path starts; the end of an absolute
+\ address with no `/` after its host, since a host is never a file name.
 : SEGMENT-AT ( str -- n ) {: a:^ u:n :}
    a u SCHEME-END$ STR:FIND-SUB MATCH option
       none OF 0 ENDOF
@@ -171,8 +169,7 @@ public
    again ;
 
 
-\ The segment of the address's path right after the prefix, up to the next
-\ `/`: `/procurements/<id>/tab` after `/procurements/` is `<id>`. Empty when
+\ The path's segment right after the prefix, up to the next `/`; empty when
 \ the path does not start with the prefix.
 : AFTER-PATH$ ( str str -- str ) {: a:^ u:n pa:^ pu:n :}
    a u PATH$ {: sa:^ su:n :}
@@ -180,16 +177,15 @@ public
    sa pu + su pu - SLASH-BYTE BEFORE-BYTE ;
 
 
-\ Appends the address a browser follows from the reference on the base, an
-\ http(s) address: one relative to the base's directory, host or scheme is
-\ joined to it, its dot segments removed. Neither may lie in the vector. A
-\ reference or base that names no http(s) address throws URI:RESOLVE's code.
+\ Appends the address the reference names on the http(s) base. Neither may lie
+\ in the vector.
 : JOINED+ ( str str ^VEC:vector<u8> -- ) {: ra:^ ru:n ba:^ bu:n v:^ :}
    v VEC:COUNT {: at:n :}
    bu ru + 1+ {: most:n :}
    v at most + VEC:RESIZE
    v VEC:BYTES drop at + most SPAN:MAKE {: out :}
-   ba bu >str  ra ru >str  out URI:RESOLVE {: len:n :}
+   [: ba bu >str  ra ru >str  out URI:RESOLVE ;] catch {: code:n :}
+   code 0<> if v at VEC:RESIZE code throw then {: len:n :}
    v at len + VEC:RESIZE ;
 
 ;package

@@ -148,6 +148,7 @@ STRUCTURE run OPAQUE DERIVE addr
    FIELD note ^VEC:vector<u8>        \ the last request's note (LAST-REQUEST$)
    FIELD fault ^VEC:vector<u8>       \ the last fault's words (LAST-FAULT$)
    FIELD answered ^VEC:vector<u8>    \ where an answer came from, when a redirect led elsewhere
+   FIELD served ^VEC:vector<u8>      \ where the answer that ended the last request came from
    FIELD busy ^VEC:vector<u8>        \ the path of the host's busy page, empty for none
    FIELD line ^VEC:vector<u8>        \ the session's content-type line
    FIELD lines ^VEC:vector<u8>       \ the session's header lines, LF-ended; null with no session
@@ -221,6 +222,7 @@ HANDLE-LOCK TASK:FACILITY-INIT
 : BUSY-V ( -- ^VEC:vector<u8> )    CUR RUN-BUSY 0 HELD-VEC ;
 : TYPE-V ( -- ^VEC:vector<u8> )    CUR RUN-LINE 0 HELD-VEC ;
 : ANSWERED-V ( -- ^VEC:vector<u8> )   CUR RUN-ANSWERED 0 HELD-VEC ;
+: SERVED-V ( -- ^VEC:vector<u8> )   CUR RUN-SERVED 0 HELD-VEC ;
 : REPLY-V ( -- ^VEC:vector<u8> )   CUR RUN-REPLY 0 HELD-VEC ;
 : GET-HANDLE ( -- ^CURL:handle )   CUR RUN-HANDLE ;
 
@@ -768,10 +770,13 @@ private
    h s" " CURL:BORROW-BODY! ACCEPTED
    h s" GET" CURL:METHOD! ACCEPTED ;
 
-\ The final answer's header block, whole, in place of the one before.
+\ The final answer's header block and the address it came from, after every
+\ redirect, in place of those before.
 : TAKE-HEADERS ( -- )
    HEAD-BUF 0 VEC:RESIZE
-   GET-HANDLE @ HEAD-BUF CURL:HEADERS ;
+   GET-HANDLE @ HEAD-BUF CURL:HEADERS
+   SERVED-V 0 VEC:RESIZE
+   GET-HANDLE @ CURL:EFFECTIVE-URL$ SERVED-V VEC:APPEND ;
 
 
 \ Whether the place with no path and the one with the path "/" are one.
@@ -1202,6 +1207,7 @@ private
    r RUN-CHUNK VEC-GONE  r RUN-HEAD VEC-GONE  r RUN-TRY-HEAD VEC-GONE
    r RUN-SENT VEC-GONE  r RUN-PLACE VEC-GONE  r RUN-SHOWN VEC-GONE
    r RUN-NOTE VEC-GONE  r RUN-FAULT VEC-GONE  r RUN-ANSWERED VEC-GONE
+   r RUN-SERVED VEC-GONE
    r RUN-BUSY VEC-GONE  r RUN-LINE VEC-GONE  r RUN-OWN-FIELD VEC-GONE
    r RUN-REPLY VEC-GONE  r RUN-URL VEC-GONE  r RUN-FORM VEC-GONE ;
 
@@ -1537,19 +1543,17 @@ private
    E-FEED LOG:CODE+  LOG:;LINE
    E-FEED throw ;
 
-\ Appends the address a browser follows from the reference on the last
-\ request's address. The reference must not lie in the vector.
+\ Appends the address the reference names on the address the last answer came
+\ from. The reference must not lie in the vector.
 : FOLLOWED+ ( str ^VEC:vector<u8> -- ) {: a:^ u:n v:^ :}
-   [: a u SENT-V VEC:BYTES v JOINED+ ;] catch {: code:n :}
+   [: a u SERVED-V VEC:BYTES v JOINED+ ;] catch {: code:n :}
    code E-URI-HTTP =  code E-URI-HOST = or if code a u REFERENCE-REFUSED then
    code 0<> if code throw then ;
 
 public
 
-\ The Location of the answer that ended the last request as the absolute
-\ address a browser follows, empty when it has none. A Location that names no
-\ http(s) address is E-FEED. It holds until the run's next HEADER$, LOCATION$
-\ or COOKIE$.
+\ The last answer's Location, absolute, empty for none and E-FEED naming no
+\ http(s) address; it holds until the run's next HEADER$, LOCATION$ or COOKIE$.
 : LOCATION$ ( -- str )
    s" location" HEADER$ 0= if exit then KEEP$ {: ka:^ ku:n :}
    REPLY-V {: v:^ :}
