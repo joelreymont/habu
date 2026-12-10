@@ -1293,11 +1293,15 @@ STRUCTURE leaf DERIVE addr
    {: plan items:^ node:n :}
    plan node MINUS-SHARES? 0= if exit then
    plan TABLE-MARK {: reads:n added:n :}
+   plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan plan TREE node NODE-A@ items NULLABLE:SOME CLOSED {: r:^ :}
    plan POP-LEVEL
-   r RELATION-EMPTY? if exit then
+   plan PLAN-UNJOINED @ {: holds:bool :}
+   r RELATION-EMPTY? if held plan PLAN-UNJOINED ! exit then
+   held holds or plan PLAN-UNJOINED !
    plan items node r KIND-MINUS AS-IS-ITEM {: it:^ :}
+   holds it ITEM-UNJOINED !
    plan ADDED-CTES added = if plan PLAN-READS @ 1- reads - else 0 then
    it ITEM-READS ! ;
 

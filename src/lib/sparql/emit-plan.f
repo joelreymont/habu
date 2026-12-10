@@ -415,9 +415,11 @@ STRUCTURE item DERIVE addr
    FIELD fetch u16
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
-   \ The reads a gate would copy: a derived table's text's, an OPTIONAL's
-   \ group's but the item's own; 0 where the item takes no gate.
+   \ The reads a gate would copy: a derived table's text's, an OPTIONAL's or
+   \ a MINUS's group's but the item's own; 0 where the item takes no gate.
    FIELD reads n
+   \ A MINUS's: whether its group writes an EXISTS PostgreSQL plans twice.
+   FIELD unjoined bool
 ;STRUCTURE
 ;MUTUAL
 

@@ -1058,12 +1058,14 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       then
    loop plan f END-FINDER ;
 
-\ Appends `EXISTS (SELECT 1 FROM ` from and +PIECE-WHERE's piece p of cond.
+\ Appends `EXISTS (SELECT 1 FROM ` from and +PIECE-WHERE's piece p of cond,
+\ ending in ` OFFSET 0` when once.
 : +MINUS-PIECE ( ^plan ^rel ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
-      ^VEC:vector<n> n -- )
-   {: plan v:^ from:^ cond:^ at:^ gs:^ ls:^ p:n :}
+      ^VEC:vector<n> n bool -- )
+   {: plan v:^ from:^ cond:^ at:^ gs:^ ls:^ p:n once:bool :}
    v s" EXISTS (SELECT 1 FROM " +SQL v from +REL
-   plan v cond at gs ls p +PIECE-WHERE v s" )" +SQL ;
+   plan v cond at gs ls p +PIECE-WHERE
+   once if v s"  OFFSET 0" +SQL then v s" )" +SQL ;
 
 \ Whether MINUS-MEETS may gate an occurrence of the list's: a gated compile
 \ with an INNER-MAYBE? variable of the list's.
@@ -1084,7 +1086,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    sharing 0= if exit then
    \ Cuts the item's own column list: nothing reads it after.
    plan scope cols KEEP-MET
-   plan scope cols MINUS-GATES? {: gating:bool :}
+   plan scope cols MINUS-GATES? it ITEM-READS @ 0<> and {: gating:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it ITEM-TABLE @ it ITEM-WHERE @ cols DERIVED-TABLE {: t:^ ts:^ :}
@@ -1110,11 +1112,14 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       plan more COUNT-READS
       v s" NOT " +SQL
       \ A one-WHEN CASE whose ELSE is false is its THEN, a whole conjunct.
-      k 1 = sole and if plan v from cond at gs ls 0 +MINUS-PIECE
+      k 1 = sole and if plan v from cond at gs ls 0 false +MINUS-PIECE
       else
+         \ PostgreSQL plans a piece under CASE twice, and so all it holds.
          plan v gs ls [: dup gs VEC:COUNT = sole and
             if drop v s" false" +SQL
-            else >r plan v from cond at gs ls r> +MINUS-PIECE then
+            else >r plan v from cond at gs ls r> it ITEM-UNJOINED @
+               +MINUS-PIECE
+            then
          ;] +GATE-CASE true plan PLAN-UNJOINED !
       then
    else
@@ -3381,7 +3386,8 @@ INSTALL-FOLD
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    plan PLAN-OUTER-GATES @ {: was-gates :}
    plan PLAN-GATING @ GATING-GATED GATING-EQ if
-      \ The records grow in a's nested regions, so on the list's stack.
+      \ Records are added in a's nested regions, which are cut: the vector
+      \ lives in the statement's text allocator.
       plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] outer-gate VEC:NEW
       NULLABLE:SOME
    else NULLABLE:NONE then plan PLAN-OUTER-GATES !
