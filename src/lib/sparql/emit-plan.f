@@ -639,6 +639,8 @@ STRUCTURE loop-reads DERIVE addr
    FIELD kept nullable<lower-marks>
    FIELD names ^VEC:vector<u16>  \ by syntax number: the counted items reading it
    FIELD blanks ^VEC:vector<u16>  \ by variable: the same for a blank
+   FIELD cols ^VEC:vector<binding>  \ those of the union last joined by arms
+   FIELD width n  \ r's SQL width while that union is the last
 ;STRUCTURE
 
 \ A FILTER's reads in a read index: those numbered from up to to.

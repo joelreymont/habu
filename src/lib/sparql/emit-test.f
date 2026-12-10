@@ -4706,9 +4706,8 @@ private
    LATE-STORE al PAIR-SQL
    s" t2.id = t3.id AND coalesce(t3.c <> k.id($2),true)" STR:COUNT-SUB 1 T= ;
 
-\ In a star of source unions each later CTE reads `alias.*` of the arms
-\ table before it, every arms table under the first's alias, also once r
-\ has dropped a binding that table holds.
+\ In a star of source unions each later CTE reads `alias.*` of the arms table
+\ before it, all under the first's alias, till its columns pass twice r's.
 : TEST-STAR-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a star of source unions writes each later CTE as alias.*" T-LABEL
@@ -4721,6 +4720,18 @@ private
    LATE-STORE al PAIR-SQL {: dropped:str :}
    dropped s" AS MATERIALIZED (SELECT t7.* FROM (SELECT " STR:COUNT-SUB 1 T=
    dropped s"  AS v4" STR:COUNT-SUB 1 T=
+   s" a column dead once its union folds leaves r before the next CTE" T-LABEL
+   \ ?b dies as the fourth union folds: r's one SQL column is under half the
+   \ arms table's three, so the fifth union's CTE names it.
+   s" SELECT ?s WHERE { ?s <urn:d> ?a . ?s <urn:d> ?a . ?s <urn:d> ?b . ?s <urn:d> ?b . ?s <urn:d> ?c }"
+   LATE-STORE al PAIR-SQL
+   s" AS MATERIALIZED (SELECT t5.v0 AS v0 FROM (SELECT t10.* " STR:COUNT-SUB 1 T=
+   s" a FILTER compiled between unions drops the columns only it read" T-LABEL
+   \ The FILTER compiles before the third union, ?a and ?b dying with it: r
+   \ keeps ?s alone, so that union's CTE names it.
+   s" SELECT ?s WHERE { ?s <urn:d> ?a . ?s <urn:d> ?b . ?s <urn:d> ?c FILTER(?a != ?b) }"
+   LATE-STORE al PAIR-SQL
+   s" AS MATERIALIZED (SELECT t5.v0 AS v0 FROM (SELECT t3.*, " STR:COUNT-SUB 1 T=
    s" a sequence path's CTE past twice r's columns names them" T-LABEL
    \ r binds three columns; the arms tables of ten steps pass six twice.
    s" SELECT * WHERE { ?s <urn:t> ?k . ?s <urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e> ?o }"

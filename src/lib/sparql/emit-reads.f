@@ -23,10 +23,10 @@
 \ aside then, a set-aside needing exactly two levels.
 \
 \ Marks are sets: a read marks its name whatever comes before it, its order
-\ changing only counts. A LATE loop's reads are found at each union joining
-\ by arms, those of the unfolded items that read their columns alone, unions
-\ among them, counted and the rest kept; a union's reads end as it
-\ folds, its counts lowered, so a binding is read while it is fresh, kept
+\ changing only counts. A LATE loop's reads are found where a run of unions
+\ joining by arms starts, those of the unfolded items that read their columns
+\ alone, unions among them, counted and the rest kept; a union's reads end as
+\ it folds, its counts lowered, so a binding is read while it is fresh, kept
 \ or counted.
 \
 \ The FILTERs of an EXISTS's group hold the EXISTS nested in them, each

@@ -339,9 +339,8 @@ private
    loop filters swap VEC:RESIZE
    work mark ARENA:CUT ;
 
-\ What the last union of a LATE loop left r's FROM as: arms, its arms table
-\ alone under alias, of count SQL columns, whose columns r's bindings read; from
-\ then until the next union r only drops bindings.
+\ What a LATE loop's last union left r's FROM as: arms, its arms table of count
+\ SQL columns alone under alias.
 ENUM last-union
    VARIANT other ;VARIANT
    VARIANT arms FIELD alias str FIELD count n ;VARIANT
@@ -357,8 +356,9 @@ ENUM last-union
       ;MATCH
    loop ;
 
-\ Whether the CTE that reads an arms table of n SQL columns names r's.
-: WIDE-ARMS? ( n ^relation -- bool ) RELATION-BINDINGS @ SQL-WIDTH 2 * > ;
+\ Whether the CTE that reads an arms table of count SQL columns names those
+\ of a relation width SQL columns wide.
+: WIDE-ARMS? ( n n -- bool ) {: count:n width:n :} count width 2 * > ;
 
 \ r's solutions as a derived table: `alias.*` where r reads the last union's
 \ arms table alone and WIDE-ARMS? does not hold of it, else SUBSELECT's.
@@ -367,7 +367,7 @@ ENUM last-union
    last MATCH last-union
       other OF plan r SUBSELECT drop ENDOF
       arms OF {: alias:str count:n :}
-         count r WIDE-ARMS? if
+         count plan LOOP-READS LOOP-READS-WIDTH @ WIDE-ARMS? if
             plan r SUBSELECT drop
          else
             plan NEW-SQL dup s" (SELECT " +TEXT dup alias +SQL dup s" .*" +SQL
@@ -647,14 +647,39 @@ ENUM last-union
    d NULL-PTR = if false exit then
    d ITEM-KIND @ KIND-TRIPLE KIND-EQ ;
 
+\ r, judged while columns cols were counted, forgets its bindings of them the
+\ loop reads not; answers r's SQL width, n where it forgets none.
+: LOOP-AFTER ( ^plan ^loop-reads ^VEC:vector<binding> ^relation n -- n )
+   {: plan x:^ cols:^ r:^ width:n :}
+   false cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      plan x var LOOP-LIVE? 0= if
+         plan r RELATION-BINDINGS @ var FIND-PLACE -1 > if
+            plan r var FORGET drop true
+         then
+      then
+   loop if r RELATION-BINDINGS @ SQL-WIDTH else width then ;
+
 \ Joins the union item into r by arms, with the union's columns read off the
 \ branches: r reads the arms' UNION ALL, under the last union's arms alias
 \ where it has one, own columns first, less settled ones.
 : DISTRIBUTE ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<relation>
       ^relation last-union -- last-union )
    {: plan it:^ cols:^ bs:^ r:^ last:last-union :}
+   plan GROUP-FILTERS LEN {: had:n :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
-   plan plan LOOP-READS r LOOP-BEFORE
+   plan LOOP-READS {: x:^ :}
+   \ Only an early FILTER compiles a group between unions; one moved changes
+   \ the loop reads, found afresh then; else only the last union's columns die.
+   last MATCH last-union
+      other OF plan x r LOOP-BEFORE ENDOF
+      arms OF 2drop
+         plan GROUP-FILTERS LEN had <> if
+            plan x r LOOP-BEFORE r RELATION-BINDINGS @ SQL-WIDTH
+         else plan x x LOOP-READS-COLS @ r x LOOP-READS-WIDTH @ LOOP-AFTER then
+         x LOOP-READS-WIDTH !
+      ENDOF
+   ;MATCH
    plan LONE-SCAN? if CTE-AS-INLINED else CTE-AS-MATERIALIZED then
    {: as:cte-as :}
    plan r as last HOIST {: cte:^ :}
@@ -666,25 +691,33 @@ ENUM last-union
    \ is the CTE's, which a branch binding it meets.
    plan plan WORK-AL plan WORK-AL NEW-TRANSIENT bs COLUMNS-IN
    {: added:^ :}
-   plan plan LOOP-READS it added LOOP-UNREAD
+   plan x it added LOOP-UNREAD
    plan scope added SETTLED {: done :}
    plan scope added DROP-MET
    plan bs lead cte shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    \ The CTE's columns: the last arms table's where HOISTED wrote `alias.*`,
-   \ else r's.
+   \ else r's; and r's width before the arms' columns join.
    last MATCH last-union
-      other OF plan t from +AS dup plan swap scope RELABEL scope SQL-WIDTH ENDOF
-      arms OF {: was:str count:n :} plan +READ t from was +AS-OF was
-         count r WIDE-ARMS? if scope SQL-WIDTH else count then
+      other OF
+         plan t from +AS dup plan swap scope RELABEL scope SQL-WIDTH dup
       ENDOF
-   ;MATCH {: alias:str width:n :}
+      arms OF {: was:str count:n :} plan +READ t from was +AS-OF was
+         x LOOP-READS-WIDTH @ {: width:n :}
+         count width WIDE-ARMS? if width else count then width
+      ENDOF
+   ;MATCH {: alias:str ctes:n before:n :}
    added VEC:COUNT 0 ?do
       plan scope VEC:PUSH alias added i VEC:AT SET-COLUMN
    loop
    from plan NEW-CLAUSE scope r INIT-RELATION 1 r +TABLES
-   alias width added SQL-WIDTH + LAST-UNION-ARMS
-   plan r done FORGET-ALL work mark ARENA:CUT ;
+   added SQL-WIDTH {: aw:n :}
+   plan r done FORGET-ALL
+   done MATCH nullable
+      none OF before aw + ENDOF
+      some OF drop r RELATION-BINDINGS @ SQL-WIDTH ENDOF
+   ;MATCH x LOOP-READS-WIDTH !  cols x LOOP-READS-COLS !
+   alias ctes aw + LAST-UNION-ARMS work mark ARENA:CUT ;
 
 \ Whether bs binds always each variable it shares with columns cols.
 : SHARES-ALWAYS? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
