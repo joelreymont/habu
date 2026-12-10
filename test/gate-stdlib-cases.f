@@ -1731,6 +1731,10 @@ SUITE dictionary-zero
    test/dictionary-zero.f
 ;SUITE
 
+SUITE one-package
+   test/one-package-test.f
+;SUITE
+
 RUN
 
 ;using

@@ -39,6 +39,8 @@ Application-specific policy and model workflows stay out of the language core.
   work runs on its own task and gives back what it takes.
 - A machine that coordinates tasks or processes (a pool, a connection's
   life, a call's sends) has a TLA+ spec in `spec/` that TLC checks.
+- A source file under `src/` or `tools/` defines one package, named after
+  the file; `test/one-package-test.f` fails the suite otherwise.
 
 ## Findings
 
