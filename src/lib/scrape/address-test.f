@@ -84,6 +84,9 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    OUT @ 0 VEC:RESIZE  s" a " OUT @ VEC:APPEND
    s" b" s" https://h/dir/a" OUT @ SCRAPE:JOINED+
    OUT @ VEC:BYTES s" a https://h/dir/b" T$=
+   s" a refused join throws URI's code and leaves the vector as it was" T-LABEL
+   [: s" b" s\" https://b\xFC/" OUT @ SCRAPE:JOINED+ ;] E-URI-HOST TTHROWSQ
+   OUT @ VEC:BYTES s" a https://h/dir/b" T$=
    OUT @ VEC:DELETE ;
 
 public
