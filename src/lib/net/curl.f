@@ -2876,7 +2876,11 @@ private
       after
    repeat ;
 
+public
 
+\ Appends the values of a header block's field, named without its colon and
+\ matched in any case, joined by ", " as HEADER joins them; false when the
+\ block has none, the vector untouched.
 : FIELD-VALUES+ ( str str ^VEC:vector<u8> -- bool )
    {: block:str name:str v:^ :}
    false 0 begin block swap name FIELD-NEXT dup 0 >= while
@@ -2884,8 +2888,6 @@ private
       block swap name v FIELD-VALUE+
       true swap
    repeat drop ;
-
-public
 
 \ Appends an idle handle's final header block, or this task's stream's once its
 \ first chunk or response is ready, to the vector; E-STATE leaves it untouched.

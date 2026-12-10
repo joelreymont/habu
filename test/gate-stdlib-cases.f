@@ -611,6 +611,12 @@ SUITE curl-http
    src/lib/net/curl-test.f
 ;SUITE
 
+\ Package SCRAPE's run and requests against a loopback HTTP server in one
+\ process, through libcurl-impersonate's handles.
+SUITE scrape-run
+   src/lib/scrape/run-test.f
+;SUITE
+
 \ HTTPC's connection lifecycle against a scripted loopback HTTP/1.1 server, and
 \ its https origins against openssl s_server on loopback, with certificates
 \ made at test time. mbedTLS 4 and openssl are a gate requirement
