@@ -998,6 +998,16 @@ multi-cell type rationale is `docs/design.md` "Types".
 
 #### State machines
 
+Code whose outcomes cannot all be seen in one place is a state machine: steps
+that repeat or retry, phases, a half-done change to undo, an exchange with a
+process or a service. Its signs are a catch that decides what happens next, a
+value set in one place and tested in another, and a branch on a status read
+back. A change to code that shows them first turns it into a table, and adds
+no branch to code that is not one. One call whose outcome picks one action, a
+loop over rows, or a run of steps that each go on or stop stays plain code. A
+table names every state and input, so the checker refuses a missing
+transition (below), which branches spread over words never get.
+
 `FSM:DEFINE` (`src/lib/fsm.f`) reads a state table and builds checked words
 from words it found:
 
