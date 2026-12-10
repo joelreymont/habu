@@ -1,8 +1,9 @@
 \ one-package-test.f - each tracked Habu file under src/ and tools/ defines one
-\ package, named after the file: src/lib/pg-pool.f defines PG-POOL, compared
-\ ignoring case. A file defines the packages its `package NAME` tokens name,
-\ read as the reader reads them (LINT-LEX, src/lib/source-lex.f): a comment or a
-\ string holds none, and a package opened again is still one. The test fails on
+\ package, named after the file: src/lib/pg-pool.f defines PG-POOL, or after
+\ its directory and name, src/lib/scrape/url.f SCRAPE-URL, compared ignoring
+\ case. A file defines the packages its `package NAME` tokens name, read as the
+\ reader reads them (LINT-LEX, src/lib/source-lex.f): a comment or a string
+\ holds none, and a package opened again is still one. The test fails on
 \ a file that defines several, none or another, unless LISTED holds it with the
 \ dot that plans its split or rename, and on a listed file that now keeps the
 \ rule or is not tracked, so the list only shrinks. The tracked files are the
@@ -255,9 +256,7 @@ private
    s" src/lib/sparql/parse.f" s" habu-name-the-pkgs-9a7b306b" each execute
    s" src/lib/sparql/pattern.f" s" habu-name-the-pkgs-9a7b306b" each execute
    s" src/lib/sparql/region.f" s" habu-name-the-pkgs-9a7b306b" each execute
-   s" src/lib/sparql/results-test.f" s" habu-name-the-pkgs-9a7b306b" each execute
    s" src/lib/sparql/results.f" s" habu-name-the-pkgs-9a7b306b" each execute
-   s" src/lib/sparql/runtime-test.f" s" habu-name-the-pkgs-9a7b306b" each execute
    s" src/lib/sparql/segs.f" s" habu-name-the-pkgs-9a7b306b" each execute
    s" src/lib/sparql/statement.f" s" habu-name-the-pkgs-9a7b306b" each execute
    s" src/lib/sparql/store-test.f" s" habu-name-the-pkgs-9a7b306b" each execute
@@ -290,16 +289,11 @@ private
    s" src/core/sha256.f" s" habu-name-the-pkgs-6e11bd49" each execute
    s" src/core/source-reset.f" s" habu-name-the-pkgs-6e11bd49" each execute
    s" tools/unicode/case-generate.f" s" habu-name-the-pkgs-f41feeae" each execute
-   s" tools/unicode/case-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
    s" tools/unicode/class-generate.f" s" habu-name-the-pkgs-f41feeae" each execute
    s" tools/unicode/class-parse.f" s" habu-name-the-pkgs-f41feeae" each execute
-   s" tools/unicode/class-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
    s" tools/unicode/compose-generate.f" s" habu-name-the-pkgs-f41feeae" each execute
-   s" tools/unicode/compose-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
    s" tools/unicode/decompose-generate.f" s" habu-name-the-pkgs-f41feeae" each execute
-   s" tools/unicode/decompose-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
    s" tools/unicode/script-generate.f" s" habu-name-the-pkgs-f41feeae" each execute
-   s" tools/unicode/script-verify.f" s" habu-name-the-pkgs-f41feeae" each execute
    s" tools/unicode/case-generate-main.f" s" habu-name-the-pkgs-f41feeae" each execute
    s" tools/unicode/case-verify-main.f" s" habu-name-the-pkgs-f41feeae" each execute
    s" tools/unicode/class-generate-main.f" s" habu-name-the-pkgs-f41feeae" each execute
@@ -332,11 +326,8 @@ private
    s" src/habu/verify-source.f" s" habu-name-the-pkgs-d260ec96" each execute
    s" src/lib/test/allocator-cases.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/counting-allocator.f" s" habu-name-the-pkgs-d8dbe14a" each execute
-   s" src/lib/test/eval.f" s" habu-name-the-pkgs-d8dbe14a" each execute
-   s" src/lib/test/fifo.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/subject-report.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/suite.f" s" habu-name-the-pkgs-d8dbe14a" each execute
-   s" src/lib/test/wait.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/xmodem-frame.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/assert-test.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/assert.f" s" habu-name-the-pkgs-d8dbe14a" each execute
@@ -344,20 +335,9 @@ private
    s" src/lib/test/record.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/runner.f" s" habu-name-the-pkgs-d8dbe14a" each execute
    s" src/lib/test/subject-child.f" s" habu-name-the-pkgs-d8dbe14a" each execute
-   s" src/lib/unicode/case-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/class-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/class.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/compose-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/decompose-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/decompose.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/line-break-test.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/line-break.f" s" habu-name-the-pkgs-601209b2" each execute
    s" src/lib/unicode/script-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/script.f" s" habu-name-the-pkgs-601209b2" each execute
    s" src/lib/unicode/simple-fold-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/table.f" s" habu-name-the-pkgs-601209b2" each execute
    s" src/lib/unicode/visible-data.f" s" habu-name-the-pkgs-601209b2" each execute
-   s" src/lib/unicode/visible.f" s" habu-name-the-pkgs-601209b2" each execute
    s" src/lib/net/event-stream-test.f" s" habu-name-the-pkgs-f6ecb9ad" each execute
    s" src/lib/net/event-stream.f" s" habu-name-the-pkgs-f6ecb9ad" each execute
    s" src/lib/net/http-arena.f" s" habu-name-the-pkgs-f6ecb9ad" each execute
@@ -389,9 +369,7 @@ private
    s" src/arch/x86-64/rt.f" s" habu-name-the-pkgs-288c8270" each execute
    s" src/arch/x86-64/target.f" s" habu-name-the-pkgs-288c8270" each execute
    s" src/lib/secret/azure.f" s" habu-name-the-pkgs-8268aaf4" each execute
-   s" src/lib/secret/dir-test.f" s" habu-name-the-pkgs-8268aaf4" each execute
    s" src/lib/secret/dir.f" s" habu-name-the-pkgs-8268aaf4" each execute
-   s" src/lib/secret/linux-test.f" s" habu-name-the-pkgs-8268aaf4" each execute
    s" src/lib/secret/linux.f" s" habu-name-the-pkgs-8268aaf4" each execute
    s" src/lib/secret/macos-test.f" s" habu-name-the-pkgs-8268aaf4" each execute
    s" src/lib/secret/macos.f" s" habu-name-the-pkgs-8268aaf4" each execute
@@ -440,9 +418,6 @@ private
    s" src/lib/json/write.f" s" habu-name-the-pkgs-dc9f7312" each execute
    s" src/lib/browser/app-test.f" s" habu-name-the-pkgs-91375999" each execute
    s" src/lib/browser/app.f" s" habu-name-the-pkgs-91375999" each execute
-   s" src/lib/browser/event.f" s" habu-name-the-pkgs-91375999" each execute
-   s" src/lib/browser/host-test.f" s" habu-name-the-pkgs-91375999" each execute
-   s" src/lib/browser/host.f" s" habu-name-the-pkgs-91375999" each execute
    s" src/lib/odata/expand.f" s" habu-name-the-pkgs-51282bd2" each execute
    s" src/lib/odata/filter.f" s" habu-name-the-pkgs-51282bd2" each execute
    s" src/lib/odata/key.f" s" habu-name-the-pkgs-51282bd2" each execute
@@ -462,11 +437,9 @@ private
    s" src/lib/encoding/iso-2022-jp-test.f" s" habu-name-the-pkgs-4f3377dc" each execute
    s" src/lib/encoding/iso-2022-jp.f" s" habu-name-the-pkgs-4f3377dc" each execute
    s" tools/encoding/generate.f" s" habu-name-the-pkgs-252d1407" each execute
-   s" tools/encoding/verify.f" s" habu-name-the-pkgs-252d1407" each execute
    s" tools/encoding/generate-main.f" s" habu-name-the-pkgs-252d1407" each execute
    s" tools/encoding/verify-main.f" s" habu-name-the-pkgs-252d1407" each execute
    s" src/lib/html/encoding.f" s" habu-name-the-pkgs-5f410fc5" each execute
-   s" src/lib/html/form-test.f" s" habu-name-the-pkgs-5f410fc5" each execute
    s" src/lib/html/form.f" s" habu-name-the-pkgs-5f410fc5" each execute
    s" src/lib/os-file/posix.f" s" habu-name-the-pkgs-e51d6798" each execute
    s" src/lib/os-file/windows-test.f" s" habu-name-the-pkgs-e51d6798" each execute
@@ -576,9 +549,26 @@ TYPED-VARIABLE MSG ^VEC:vector<u8>    \ a failure's text
       1+
    repeat drop ;
 
+\ The directory holding the file: src/lib/scrape/url.f gives scrape.
+: PARENT ( str -- str ) {: p:str :}
+   p DIR-END 1- 0 max {: e:n :}
+   e begin dup 0 > if p STR:DATA over 1- + c@ 47 <> else false then while 1- repeat {: a:n :}
+   p STR:DATA a +  e a -  >str ;
+
+\ Whether s is the file's directory, `-` and its name: SCRAPE-URL for
+\ src/lib/scrape/url.f, as two directories' url.f would share URL.
+: PREFIXED? ( str str -- bool ) {: s:str p:str :}
+   p PARENT {: d:str :}  p STEM {: t:str :}
+   s STR:LEN  d STR:LEN 1+ t STR:LEN +  <> if false exit then
+   s STR:DATA d STR:LEN >str  d STR:=CI 0= if false exit then
+   s STR:DATA d STR:LEN + c@ [char] - <> if false exit then
+   s STR:DATA d STR:LEN 1+ +  t STR:LEN >str  t STR:=CI ;
+
 : KEPT? ( str -- bool ) {: p:str :}
    NAMES @ VEC:COUNT 1 <> if false exit then
-   NAMES @ 0 VEC:AT @ LINT-LEX:TOKEN  p STEM  STR:=CI ;
+   NAMES @ 0 VEC:AT @ LINT-LEX:TOKEN {: s:str :}
+   s p STEM STR:=CI  if true exit then
+   s p PREFIXED? ;
 
 : FOUND+ ( -- )
    NAMES @ VEC:COUNT {: n:n :}
