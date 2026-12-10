@@ -8,7 +8,12 @@
 \ run going on; a spend at its limit ending the run limited; a halting
 \ tool's text as the ending's reason; a turn past the long-context line
 \ charged at the long-context rates; a failed call's tokens charged before
-\ it throws; TOOL+'s texts copied; and OPEN's rejections.
+\ it throws; TOOL+'s texts copied; a turn past the long-context line whose
+\ next request's count reaches it followed by a compaction of the window
+\ alone, the next turn sending the system text, the run's text and the
+\ compacted window, with the compaction's line and spend; one whose count
+\ comes back below the line going on with no compaction; and OPEN's
+\ rejections.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -30,6 +35,7 @@ require src/lib/net/test-model.f
 require src/lib/net/agent.f
 require src/lib/json.f
 require src/lib/json/value.f
+require src/lib/json/write.f
 
 package AGENT-TEST
 private
@@ -72,6 +78,8 @@ TYPED-VARIABLE LINES ^VEC:vector<u8>        \ the report's lines, each ended
 variable SEEN-CTX                   \ the context LOOK's body got
 TYPED-VARIABLE SEEN-ARGS ^VEC:vector<u8>    \ and its arguments
 TYPED-VARIABLE ABOUT ^VEC:vector<u8>        \ look's description, overwritten
+TYPED-VARIABLE COMPACT-SENT ^VEC:vector<u8> \ the run's compaction body
+variable COUNTS                     \ the run's counts answered
 
 : BYTES-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 : EMPTIED ( ^VEC:vector<u8> -- ) 0 VEC:RESIZE ;
@@ -79,7 +87,8 @@ TYPED-VARIABLE ABOUT ^VEC:vector<u8>        \ look's description, overwritten
 : FRESH ( -- )
    0 STEP !  -1 SEEN-CTX !
    FIRST-SENT @ EMPTIED  SECOND-SENT @ EMPTIED
-   LINES @ EMPTIED  SEEN-ARGS @ EMPTIED ;
+   LINES @ EMPTIED  SEEN-ARGS @ EMPTIED
+   COMPACT-SENT @ EMPTIED  0 COUNTS ! ;
 
 : REPORT ( str -- ) LINES @ VEC:APPEND  s\" \n" LINES @ VEC:APPEND ;
 
@@ -131,6 +140,47 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : FAILS ( HTTP:request HTTP:response -- )
    swap SEEN s" max_output_tokens" TEST-MODEL:INCOMPLETE! ;
 
+\ look past the long-context line, then done.
+: SPILLS ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
+   STEP @ {: k:n :}  q SEEN
+   k 0= if r LOOK-CALL$ TEST-MODEL:LONG-OUTPUT! exit then
+   r DONE-CALL$ TEST-MODEL:OUTPUT! ;
+
+300100 constant BEFORE              \ the first count: past the line
+900 constant AFTER                  \ every later count
+
+: COUNT-REPLY ( ^JSON:writer -- ^JSON:writer )
+   S\" {\qobject\q:\qresponse.input_tokens\q,\qinput_tokens\q:" JSON:WRITE-RAW
+   COUNTS @ 0= if BEFORE else AFTER then JSON:WRITE-U
+   s" }" JSON:WRITE-RAW ;
+
+: TALLIES ( HTTP:request HTTP:response -- )
+   nip [: COUNT-REPLY ;] HTTP:JSON!  1 COUNTS +! ;
+
+200000 constant BELOW               \ a count under the line
+
+: BELOW-REPLY ( ^JSON:writer -- ^JSON:writer )
+   S\" {\qobject\q:\qresponse.input_tokens\q,\qinput_tokens\q:" JSON:WRITE-RAW
+   BELOW JSON:WRITE-U s" }" JSON:WRITE-RAW ;
+
+: SETTLES ( HTTP:request HTTP:response -- )
+   nip [: BELOW-REPLY ;] HTTP:JSON!  1 COUNTS +! ;
+
+: COMPACTION$ ( -- str )
+   S\" {\qtype\q:\qcompaction\q,\qid\q:\qcmp_1\q,\qencrypted_content\q:\qenc\q}" ;
+
+\ A compaction reply: one compaction item, 11 input tokens (4 cached) and 6
+\ output.
+: WINDOW-REPLY ( ^JSON:writer -- ^JSON:writer )
+   S\" {\qid\q:\qcmp_1\q,\qobject\q:\qresponse.compaction\q,\qcreated_at\q:0,\qoutput\q:[" JSON:WRITE-RAW
+   COMPACTION$ JSON:WRITE-RAW
+   S\" ],\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4}," JSON:WRITE-RAW
+   S\" \qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}}" JSON:WRITE-RAW ;
+
+: COMPACTS ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
+   q HTTP:BODY$ COMPACT-SENT @ VEC:APPEND
+   r [: WINDOW-REPLY ;] HTTP:JSON! ;
+
 : ROUTES ( -- )
    HTTP:ROUTES-RESET
    s" POST" s" /two/responses" [: TWO ;] HTTP:ROUTE
@@ -138,7 +188,12 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /looks/responses" [: LOOKS ;] HTTP:ROUTE
    s" POST" s" /stops/responses" [: STOPS ;] HTTP:ROUTE
    s" POST" s" /long/responses" [: LONG ;] HTTP:ROUTE
-   s" POST" s" /fails/responses" [: FAILS ;] HTTP:ROUTE ;
+   s" POST" s" /fails/responses" [: FAILS ;] HTTP:ROUTE
+   s" POST" s" /compacts/responses" [: SPILLS ;] HTTP:ROUTE
+   s" POST" s" /compacts/responses/input_tokens" [: TALLIES ;] HTTP:ROUTE
+   s" POST" s" /compacts/responses/compact" [: COMPACTS ;] HTTP:ROUTE
+   s" POST" s" /settles/responses" [: SPILLS ;] HTTP:ROUTE
+   s" POST" s" /settles/responses/input_tokens" [: SETTLES ;] HTTP:ROUTE ;
 
 
 \ ---- the agent ----
@@ -285,6 +340,54 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
       a AGENT:SPEND 37200000 T= ;]
    [: a AGENT:CLOSE ;] finally ;
 
+: COMPACT-LINES$ ( -- str )
+   S\" turn 1 look: 300000 input, 4 cached, 0 cache-write, 6 output tokens, $0.600037 spent\ncompacted 300100 input tokens to 900: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.600074 spent\nturn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.600111 spent\ndone after 2 turns: 300022 input, 12 cached, 0 cache-write, 18 output tokens, $0.600111 spent\n" ;
+
+\ The long turn, then the compaction and the second turn, each 7 input, 4
+\ cached and 6 output tokens at terra's rates: pico-dollars.
+LONG-SPEND 37200000 2 * + constant COMPACT-SPEND
+
+: COMPACT$ ( str -- str ) COMPACT-SENT @ VEC:BYTES swap AT$ ;
+: SECOND$ ( str -- str ) SECOND-SENT @ VEC:BYTES swap AT$ ;
+
+: COMPACT-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" the compaction carries the window after the system text alone" T-LABEL
+   s" /input/0/content/0/text" COMPACT$ S\" \qYou build fetchers.\q" T$=
+   s" /input/1/type" COMPACT$ S\" \qreasoning\q" T$=
+   s" /input/2/name" COMPACT$ S\" \qlook\q" T$=
+   s" /input/3/output" COMPACT$ S\" \qseen x\q" T$=
+   s" /input/4" COMPACT$ s" " T$=
+   s" the next turn sends the system and run texts, then the compacted window" T-LABEL
+   s" /input/0/content/0/text" SECOND$ S\" \qYou build fetchers.\q" T$=
+   s" /input/1/content/0/text" SECOND$ S\" \qPlatform name: Example\q" T$=
+   s" /input/2" SECOND$ COMPACTION$ T$=
+   s" /input/3" SECOND$ s" " T$=
+   s" the compaction is counted before and after, charged and reported" T-LABEL
+   COUNTS @ 2 T=
+   LINES @ VEC:BYTES COMPACT-LINES$ T$=
+   a AGENT:TURNS 2 T=  a AGENT:INPUT-TOKENS 300022 T=
+   a AGENT:SPEND COMPACT-SPEND T= ;
+
+: COMPACTING ( -- ) s" /compacts" LIMIT [: COMPACT-CHECKED ;] RAN ;
+
+: BELOW-LINES$ ( -- str )
+   S\" turn 1 look: 300000 input, 4 cached, 0 cache-write, 6 output tokens, $0.600037 spent\nturn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.600074 spent\ndone after 2 turns: 300011 input, 8 cached, 0 cache-write, 12 output tokens, $0.600074 spent\n" ;
+
+\ The long turn, then the second turn of 7 input, 4 cached and 6 output
+\ tokens at terra's rates: pico-dollars.
+LONG-SPEND 37200000 + constant BELOW-SPEND
+
+\ The server answers no compaction, so one would end the run with a throw.
+: BELOW-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" a count below the line goes on with the window whole" T-LABEL
+   COUNTS @ 1 T=
+   COMPACT-SENT @ VEC:BYTES s" " T$=
+   APPENDED? TTRUE
+   LINES @ VEC:BYTES BELOW-LINES$ T$=
+   a AGENT:TURNS 2 T=  a AGENT:SPEND BELOW-SPEND T= ;
+
+: SETTLED ( -- ) s" /settles" LIMIT [: BELOW-CHECKED ;] RAN ;
+
 : REFUSED ( -- )
    s" OPEN rejects a model with no price and a limit not above zero" T-LABEL
    [: s" gpt-x" s" low" LIMIT CTX AGENT:OPEN AGENT:CLOSE ;] AGENT:E-PRICE TTHROWSQ
@@ -292,14 +395,16 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : MADE-ALL ( -- )
    BYTES-NEW FIRST-SENT !  BYTES-NEW SECOND-SENT !  BYTES-NEW LINES !
-   BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT ! ;
+   BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT !
+   BYTES-NEW COMPACT-SENT ! ;
 
 : CASES ( -- )
    MADE-ALL
    [: STORE-READ ;] [: STORE-WRITE ;] [: STORE-ERASE ;] SECRET:STORE!
    [: ROUTES
       SERVER-CONFIG HTTP:START
-      TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED REFUSED
+      TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED COMPACTING SETTLED
+      REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

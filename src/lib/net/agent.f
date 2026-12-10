@@ -17,6 +17,12 @@
 \ its success leads to its ending: more turns, finished, or halted, whose
 \ report carries the tool's text as its reason. A call naming no tool the
 \ agent has is answered with the tools' names, and the run goes on.
+\ A turn whose input could reach LONG-LINE, judged by the last turn's input
+\ tokens and one token for each byte the window took since, is first
+\ counted; a count at the line compacts the window through MODEL:COMPACT
+\ and keeps the compacted window in its place, the system text and this
+\ run's text staying in front of it, uncompacted. The compaction is charged
+\ as a turn is and reported on its own line.
 \ A turn's tokens are charged at OpenAI's Standard-tier prices for the
 \ model, each class the reply's usage reports at its own rate: input,
 \ cached input, input written to the cache for 30 minutes or for 12 hours,
@@ -56,18 +62,24 @@ private
 \ A spend is in pico-dollars: tokens times a price per million tokens.
 1000000 constant PICO-PER-MICRO
 
-\ A request of more input tokens than this is billed at long-context rates.
+\ A request of more input tokens than this is billed at long-context rates;
+\ a window whose next request reaches it is compacted.
 272000 constant LONG-LINE
 
 \ Every tool text that enters the window is at most TEXT-CAP bytes.
 32000 constant TEXT-CAP
 200 constant BODY-ROOM          \ the bytes kept free under TEXT-CAP for the note on a cut text
 
-\ asking: a turn is due; done, stopped and limited: the ending.
-ENUM stage asking done stopped limited ;ENUM
-\ A turn's outcome: more turns, a finishing or halting tool, or the spend
-\ at the limit.
-ENUM turn-input more finished halted spent ;ENUM
+\ asking: a turn is due; counting: the next turn's input is counted;
+\ compacting: the window is compacted; done, stopped and limited: the ending.
+ENUM stage asking counting compacting done stopped limited ;ENUM
+\ A turn's outcome: more turns, more whose input could reach LONG-LINE, a
+\ finishing or halting tool, or the spend at the limit.
+ENUM turn-input more near finished halted spent ;ENUM
+\ A count's outcome: the next turn's input under LONG-LINE, or at it.
+ENUM count-input below reached ;ENUM
+\ A compaction's outcome: more turns, or the spend at the limit.
+ENUM compact-input more spent ;ENUM
 
 \ Micro-dollars per million tokens of input, cached input, input written to
 \ the cache for 30 minutes and for 12 hours, and output.
@@ -133,6 +145,8 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD last-cached n
    FIELD last-written n
    FIELD last-output n
+   FIELD sent-at n                  \ the window's bytes the last turn sent
+   FIELD counted n                  \ the count that led to a compaction
    FIELD system ^VEC:vector<u8>     \ the text every run of a kind shares
    FIELD part ^VEC:vector<u8>       \ this run's own text
    FIELD purpose ^VEC:vector<u8>    \ what each send is for
@@ -309,17 +323,29 @@ HEAP CALL-MEM MODEL:call
    in ca - w30 - w12 - ca w30 w12 out a in BILLED PRICE
    a AGENT-SPEND +! ;
 
-\ The purpose, this run's text and the window sent, and the reply awaited;
-\ its tokens are charged however the call ends.
-: SENT ( ^agent -- ) {: a :}
-   a AGENT-CALL @ {: c :}
+\ The purpose set for the call's next request.
+: PURPOSED ( ^agent -- ) {: a :}
    a AGENT-PURPOSE @ VEC:BYTES {: p:str :}
-   p STR:LEN 0<> if p c MODEL:PURPOSE! then
-   c MODEL:PARTS-RESET
+   p STR:LEN 0<> if p a AGENT-CALL @ MODEL:PURPOSE! then ;
+
+: WINDOW-ADDED ( ^agent -- ) {: a :}
+   a AGENT-CALL @ {: c :}
+   a AGENT-ENDS @ VEC:COUNT 0 ?do a i ITEM$ c MODEL:ITEM+ loop ;
+
+\ The purpose, this run's text and the window built as the call's request.
+: BUILT ( ^agent -- ) {: a :}
+   a AGENT-CALL @ {: c :}
+   a PURPOSED  c MODEL:PARTS-RESET
    a AGENT-PART @ VEC:BYTES {: t:str :}
    t STR:LEN 0<> if t c MODEL:TEXT+ then
-   a AGENT-ENDS @ VEC:COUNT 0 ?do a i ITEM$ c MODEL:ITEM+ loop
-   [: c MODEL:CHAT drop ;] [: a CHARGED ;] finally ;
+   a WINDOW-ADDED ;
+
+\ The request built and sent, the window's bytes it sent kept, and the
+\ reply awaited; its tokens are charged however the call ends.
+: SENT ( ^agent -- ) {: a :}
+   a BUILT
+   a AGENT-ITEMS @ VEC:COUNT a AGENT-SENT-AT !
+   [: a AGENT-CALL @ MODEL:CHAT drop ;] [: a CHARGED ;] finally ;
 
 : CALL? ( JSON:value -- bool )
    s" type" JSON:FIND MATCH option
@@ -371,25 +397,40 @@ HEAP CALL-MEM MODEL:call
    w FMT:INT$ v VEC:APPEND s"  cache-write, " v VEC:APPEND
    out FMT:INT$ v VEC:APPEND s"  output tokens, " v VEC:APPEND ;
 
+\ The last call's tokens and the spend so far.
+: LAST-SPENT+ ( ^agent ^VEC:vector<u8> -- ) {: a v:^ :}
+   a AGENT-LAST-INPUT @ a AGENT-LAST-CACHED @
+   a AGENT-LAST-WRITTEN @ a AGENT-LAST-OUTPUT @ v TOKENS+
+   a AGENT-SPEND @ v DOLLARS+ s"  spent" v VEC:APPEND ;
+
 : TURN-REPORTED ( ^agent -- ) {: a :}
    a LINE-NEW {: v:^ :}
    s" turn " v VEC:APPEND a AGENT-TURNS @ FMT:INT$ v VEC:APPEND
    s"  " v VEC:APPEND a AGENT-TOOL @ VEC:BYTES v VEC:APPEND
    s" : " v VEC:APPEND
-   a AGENT-LAST-INPUT @ a AGENT-LAST-CACHED @
-   a AGENT-LAST-WRITTEN @ a AGENT-LAST-OUTPUT @ v TOKENS+
-   a AGENT-SPEND @ v DOLLARS+ s"  spent" v VEC:APPEND
+   a v LAST-SPENT+
    a REPORTED ;
 
 : LIMITED? ( ^agent -- bool ) dup AGENT-SPEND @ swap AGENT-LIMIT @ >= ;
 
-\ A tool's ending, more becoming spent once the spend reaches the limit.
+\ Whether the next turn's input could reach LONG-LINE: the last turn's
+\ input tokens and one for each byte the window took since, as bytes bound
+\ tokens.
+: NEAR? ( ^agent -- bool ) {: a :}
+   a AGENT-ITEMS @ VEC:COUNT a AGENT-SENT-AT @ -
+   a AGENT-LAST-INPUT @ + LONG-LINE >= ;
+
+\ More turns: spent once the spend reaches the limit, near once the next
+\ turn's input could reach LONG-LINE.
+: GOING ( ^agent -- turn-input ) {: a :}
+   a LIMITED? if construct turn-input spent exit then
+   a NEAR? if construct turn-input near exit then
+   construct turn-input more ;
+
+\ A tool's ending, more going on as GOING says.
 : SENSED ( ending ^agent -- turn-input ) {: e a :}
    e MATCH ending
-      more OF
-         a LIMITED? if construct turn-input spent
-         else construct turn-input more then
-      ENDOF
+      more OF a GOING ENDOF
       finished OF construct turn-input finished ENDOF
       halted OF construct turn-input halted ENDOF
    ;MATCH ;
@@ -423,13 +464,61 @@ HEAP CALL-MEM MODEL:call
    s"  limit" a AGENT-LINE @ VEC:APPEND
    a REPORTED ;
 
+
+\ ---- compacting the window ----
+
+\ The next turn's request counted, the count kept.
+: COUNTED ( ^agent -- count-input ) {: a :}
+   a BUILT
+   a AGENT-CALL @ MODEL:COUNT-INPUT dup a AGENT-COUNTED !
+   LONG-LINE >= if construct count-input reached exit then
+   construct count-input below ;
+
+\ The window compacted, this run's text left out; MODEL sends the system
+\ text with every request, and both stay in front of the compacted window.
+\ Its tokens are charged however the call ends.
+: COMPACT-SENT ( ^agent -- ) {: a :}
+   a AGENT-CALL @ {: c :}
+   a PURPOSED  c MODEL:PARTS-RESET  a WINDOW-ADDED
+   [: c MODEL:COMPACT ;] [: a CHARGED ;] finally ;
+
+\ The window's items replaced by the compacted window's.
+: WINDOW-TAKEN ( ^agent -- ) {: a :}
+   a AGENT-ITEMS @ EMPTIED  a AGENT-ENDS @ 0 VEC:RESIZE
+   a AGENT-CALL @ MODEL:OUTPUT$ JSON:PARSE
+   [: JSON:TEXT$ a WINDOW+ ;] JSON:EACH ;
+
+\ The count before the compaction, the next turn's after it, then the
+\ compaction's tokens and the spend.
+: COMPACT-REPORTED ( n ^agent -- ) {: after:n a :}
+   a LINE-NEW {: v:^ :}
+   s" compacted " v VEC:APPEND a AGENT-COUNTED @ FMT:INT$ v VEC:APPEND
+   s"  input tokens to " v VEC:APPEND after FMT:INT$ v VEC:APPEND
+   s" : " v VEC:APPEND
+   a v LAST-SPENT+
+   a REPORTED ;
+
+: COMPACTED ( ^agent -- compact-input ) {: a :}
+   a COMPACT-SENT  a WINDOW-TAKEN
+   a BUILT  a AGENT-CALL @ MODEL:COUNT-INPUT a COMPACT-REPORTED
+   a LIMITED? if construct compact-input spent exit then
+   construct compact-input more ;
+
 \ An agent asks turn after turn until a tool finishes or halts the run, or
-\ until the spend after a turn reaches the limit.
+\ until the spend after a turn or a compaction reaches the limit. A turn
+\ whose input could reach LONG-LINE is counted first, and compacted at it.
 FSM:DEFINE TURNING ( ^agent ) stage turn-input
    IN asking  TURN
       more      -   >asking
+      near      -   >counting
       finished  -   >done
       halted    -   >stopped
+      spent     -   >limited
+   IN counting  COUNTED ( count-input )
+      below     -   >asking
+      reached   -   >compacting
+   IN compacting  COMPACTED ( compact-input )
+      more      -   >asking
       spent     -   >limited
    FINAL done     DONE-ENDED
    FINAL stopped  STOP-ENDED
