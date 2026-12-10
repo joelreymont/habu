@@ -222,6 +222,11 @@ CAST: >RECORD ( ^u8 -- ^nullable<kept> )
    c CHUNK-BASE @ c CHUNK-SIZE @ + CHUNK-BYTES - a ARENA-TOP @ - ;
 
 
+\ n bytes at the top, which has room for them.
+: AT-TOP ( ^arena n -- ^u8 )
+   over ARENA-TOP @ tuck + rot tuck ARENA-TOP ! swap ADDRESS ;
+
+
 \ Adds `n`, below zero to take bytes away, to `mapped` of the arena and of
 \ each arena above it, raising each one's `peak` to its `mapped`.
 : ADD-MAPPED ( ^arena n -- )
@@ -370,9 +375,7 @@ CAST: >RECORD ( ^u8 -- ^nullable<kept> )
 \ Bumps the record of class `k`'s first span at the top, which has room.
 : NEW-KEPT ( ^arena n -- )
    {: a:^ k:n :}
-   a ARENA-TOP @ {: at:n :}
-   at KEPT-BYTES + a ARENA-TOP !
-   a at ADDRESS >KEPT {: r:^kept :}
+   a KEPT-BYTES AT-TOP >KEPT {: r:^kept :}
    a k HEAD @ {: first :}
    first r KEPT-HEAD !
    first r KEPT-FRONT !
@@ -527,8 +530,7 @@ private
    bytes WHOLE-GRANULES {: size:n :}
    a size MAP-IN {: p:^ :}
    a ARENA-TOP @ {: at:n :}
-   a at ADDRESS >LONE {: r:^lone :}
-   at LONE-BYTES + a ARENA-TOP !
+   a LONE-BYTES AT-TOP >LONE {: r:^lone :}
    a ARENA-ALONE @ r LONE-OLDER !
    at r LONE-BASE !
    p r LONE-BLOCK !
@@ -544,18 +546,28 @@ private
       bytes ALONE-FROM <  a ROOM LONE-BYTES <  or if a GROW then
       bytes ALONE-FROM >=  a ROOM bytes <  or if a bytes ALONE exit then
    then
-   a ARENA-TOP @ {: at:n :}
-   at bytes + a ARENA-TOP !
-   a at ADDRESS ;
+   a bytes AT-TOP ;
+
+
+\ Whether no class from n's up lists a span: the highest listed is below n's.
+: SPANLESS? ( ^arena n -- bool )
+   leading-zeros  swap ARENA-LISTED @ LOWEST lshift leading-zeros  < ;
 
 
 \ `bytes`, a positive cell multiple, from a span, else at the top or alone.
-: BUMP ( ^arena n -- ^u8 )
+: PLACE ( ^arena n -- ^u8 )
    {: a:^ bytes:n :}
    a bytes FROM-SPANS MATCH nullable
       none OF a bytes TOP-BUMP ENDOF
       some OF ENDOF
    ;MATCH ;
+
+
+\ `bytes`, a positive cell multiple, where PLACE puts them: while SPANLESS?,
+\ PLACE serves no span and takes the top when the newest chunk has room.
+: BUMP ( ^arena n -- ^u8 )
+   2dup SPANLESS? if  over ROOM over >= if AT-TOP exit then  then
+   PLACE ;
 
 
 : ACT ( ^action -- )
