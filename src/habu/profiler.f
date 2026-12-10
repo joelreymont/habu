@@ -8,6 +8,7 @@ require src/core/exit-status.f
 require src/habu/prof-abi.f
 require src/lib/fs.f
 require src/lib/os-limit.f
+HB-TARGET-LINUX? [if] require src/habu/memory-profiler.f [then]
 
 package PROFILER
 using PROF-ABI
@@ -1428,6 +1429,14 @@ target
 \ the one not moving passed as it is: the samples are named before their code goes.
 : REWIND ( n n -- ) LOCK RECLAIM UNLOCK ;
 
+\ REWIND-CELL's word: on Linux the memory profiler also names code by address.
+HB-TARGET-LINUX? [if]
+: REWOUND ( n n -- ) 2dup REWIND  MEMORY-PROFILER:REWOUND ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: REWOUND ( n n -- ) REWIND ;
+[then]
+
 \ n is the fork's answer, 0 in the child, whose clock stays held; the parent's
 \ carry takes the fork's time, which is the program's.
 : HELD-FORK ( [ -- n ] -- n )
@@ -1468,6 +1477,6 @@ public
 : INSTALL ( -- )
    ['] SAMPLE data-base PROVIDED-XT:SAMPLE-CELL + xt!
    ['] LIMIT-EXIT data-base PROVIDED-XT:LIMIT-CELL + xt!
-   ['] REWIND data-base PROVIDED-XT:REWIND-CELL + xt! ;
+   ['] REWOUND data-base PROVIDED-XT:REWIND-CELL + xt! ;
 
 ;package

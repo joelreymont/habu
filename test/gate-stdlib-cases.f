@@ -931,6 +931,7 @@ SUITE memory
    src/lib/memory-test.f
    src/lib/arena-test.f
    test/memory-hook.f
+   test/memory-profile.f
 ;SUITE
 
 SUITE tail-pure-fixtures

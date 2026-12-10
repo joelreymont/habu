@@ -22,6 +22,7 @@ require src/lib/process-reaper.f
 require src/lib/os-limit.f
 require src/lib/os-file.f
 require src/habu/check-run.f
+HB-TARGET-LINUX? [if] require src/habu/memory-profiler.f [then]
 
 package COMMAND-LINE
 
@@ -51,6 +52,7 @@ ENUM route load plain ;ENUM
 : SEP$ ( -- str ) s" --" ;
 : CHECK$ ( -- str ) s" --check" ;
 : ROOT$ ( -- str ) s" --root" ;
+: PROFILE$ ( -- str ) s" --memory-profile" ;
 
 \ Argument idx of an argv vector, a NUL-terminated string.
 : ARG ( ^^u8 n -- str )
@@ -63,7 +65,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED; on Linux, hb --memory-profile FILE before any of these records the program's memory by caller into FILE"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -240,18 +242,58 @@ CAST: APP-ACTION ( n -- [ -- ] )
    s" ` twice" REJECTION:EMIT-STR
    ROOT-HELP  EXIT-STATUS:USAGE REJECT ;
 
+\ ---- --memory-profile ------------------------------------------------------------
+
+: PROFILE-HELP ( -- )
+   REJECTION:HELP
+   s" give `--memory-profile FILE` before `--load` or the program, FILE a path hb can create and write"
+   REJECTION:EMIT-STR ;
+
+\ `--memory-profile` without a FILE after it.
+: NO-PROFILE ( -- )
+   s" E-HB-USAGE" REJECTION:OPEN
+   s" `--memory-profile` has no FILE after it" REJECTION:EMIT-STR
+   PROFILE-HELP  EXIT-STATUS:USAGE REJECT ;
+
+\ A FILE the profile cannot create or map.
+: CANNOT-PROFILE ( str -- ) {: arg:str :}
+   s" E-UNWRITABLE-PROFILE" REJECTION:OPEN
+   s" `--memory-profile` cannot create and map `" REJECTION:EMIT-STR
+   arg REJECTION:EMIT-STR  96 REJECTION:EMIT1
+   PROFILE-HELP  EXIT-STATUS:IOERR REJECT ;
+
+HB-TARGET-LINUX? [if]
+: PROFILES? ( -- bool ) true ;
+: PROFILE-TO ( ^u8 -- bool ) MEMORY-PROFILER:START ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+: PROFILES? ( -- bool ) false ;
+: PROFILE-TO ( ^u8 -- bool ) drop false ;
+[then]
+
 \ The vector index the flags TAKE-FLAGS reads have reached, the roots it has
-\ taken and the `--check` flags among them.
+\ taken, the `--check` flags among them and the `--memory-profile` flags.
 variable FLAG-AT
 variable ROOT-N
 variable CHECK-N
+variable PROFILE-N
 
-\ Whether argv[FLAG-AT] is `--root` or the first `--check`; ROUTE rejects a
-\ second `--check` as an unknown flag.
+\ Takes the `--memory-profile` at FLAG-AT and the FILE after it, which the
+\ profile starts recording into.
+: TAKE-PROFILE ( -- )
+   FLAG-AT @ 1+ ARGC < 0= if NO-PROFILE then
+   ARGV-BASE FLAG-AT @ 1+ ptr-field @ {: z:^ :}
+   z PROFILE-TO 0= if z dup ZLEN >str CANNOT-PROFILE then
+   1 PROFILE-N +!  2 FLAG-AT +! ;
+
+\ Whether argv[FLAG-AT] is `--root`, the first `--check` or, on Linux, the
+\ first `--memory-profile`; ROUTE rejects a second `--check` or
+\ `--memory-profile` as an unknown flag.
 : FLAG? ( -- bool )
    FLAG-AT @ ARGC < 0= if false exit then
    ARGV-BASE FLAG-AT @ ARG {: a:str :}
-   a CHECK$ STR:=  CHECK-N @ 0=  and  a ROOT$ STR:=  or ;
+   a CHECK$ STR:=  CHECK-N @ 0=  and  a ROOT$ STR:=  or
+   a PROFILE$ STR:=  PROFILE-N @ 0=  and  PROFILES? and  or ;
 
 \ Takes the `--root` at FLAG-AT and the NAME=DIR after it, which moves to the
 \ vector's slot ROOT-N: argv[0] was kept and every slot below FLAG-AT was read.
@@ -266,18 +308,23 @@ variable CHECK-N
    z ARGV-BASE ROOT-N @ ptr-field !
    1 ROOT-N +!  2 FLAG-AT +! ;
 
-\ Takes the leading `--check` and `--root NAME=DIR` flags, in any order, off
-\ the vector, so every reader of it sees the command without them: argv[0]
-\ moves up to the first argument left, and the roots' strings to the vector's
-\ start, where SOURCE-ROOT:NAMED reads them. Whether `--check` was among them.
+\ Takes the flag FLAG? found at FLAG-AT.
+: TAKE-FLAG ( -- )
+   ARGV-BASE FLAG-AT @ ARG {: a:str :}
+   a CHECK$ STR:= if 1 CHECK-N +!  1 FLAG-AT +! exit then
+   a PROFILE$ STR:= if TAKE-PROFILE exit then
+   TAKE-ROOT ;
+
+\ Takes the leading `--check`, `--memory-profile FILE` and `--root NAME=DIR`
+\ flags, in any order, off the vector, so every reader of it sees the command
+\ without them: argv[0] moves up to the first argument left, and the roots'
+\ strings to the vector's start, where SOURCE-ROOT:NAMED reads them. Whether `--check` was among them.
 : TAKE-FLAGS ( -- bool )
    ARGC 2 < if false exit then
    ARGV-BASE {: argv:^ :}
    argv @ {: prog:^ :}
-   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !
-   begin FLAG? while
-      argv FLAG-AT @ ARG CHECK$ STR:= if 1 CHECK-N +!  1 FLAG-AT +! else TAKE-ROOT then
-   repeat
+   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !  0 PROFILE-N !
+   begin FLAG? while TAKE-FLAG repeat
    argv ROOT-N @ NAMED!
    FLAG-AT @ 1- {: gone:n :}
    gone 0 > if
