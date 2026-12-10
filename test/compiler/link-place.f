@@ -6,7 +6,8 @@
 \ PL-TOCK only through a code address. five prints 6: PL-FIVE's does> slot
 \ reaches PL-MAKE's clause, and the program keeps nothing only PL-MAKE's own
 \ body calls, PL-INIT, `create` and `does-patch` among it. Each prints through
-\ the kernel primitive `.`, and run's map holds the kernel's `.` and `execute`.
+\ the kernel primitive `.`, and run's map holds the kernel's `.` and not
+\ `execute`, which T0 lowers at its call.
 \ Each program's map names the fixture words its entry reaches and no other but
 \ five's PL-MAKE, whose emission holds the clause, and a second link of run
 \ writes the same bytes. A link rooted at PL-MAKE itself
@@ -112,9 +113,10 @@ create PROG-BUF PATH-CAP allot
    s" run.map" s"  PL-GO-RUN " ROW? TTRUE
    s" run.map" s"  PL-RUN " ROW? TTRUE
    s" run.map" s"  PL-LEAF " ROW? TTRUE
-   s" run: the map holds the kernel primitives . and execute" T-LABEL
+   s" run: the map holds the kernel primitive ." T-LABEL
    s" run.map" s"  . word baked " ROW? TTRUE
-   s" run.map" s"  execute word baked " ROW? TTRUE
+   s" run: no execute, which PL-RUN runs at its call" T-LABEL
+   s" run.map" s"  execute word baked " ROW? TFALSE
    s" run: no PL-V, which a data address names, PL-MAKE or PL-FIVE" T-LABEL
    s" run.map" s"  PL-V " ROW? TFALSE
    s" run.map" s"  PL-MAKE " ROW? TFALSE
