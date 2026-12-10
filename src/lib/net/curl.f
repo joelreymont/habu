@@ -31,7 +31,9 @@
 \ other handle is the system libcurl's. A CURL* reaches only the library that
 \ made it, so the loop drives a multi handle of each and polls the system one
 \ with the other's descriptors joined. Such a handle decodes the body the
-\ browser's Accept-Encoding line asks for, as a COMPRESSED! one does.
+\ browser's Accept-Encoding line asks for, as a COMPRESSED! one does. It
+\ sends GREASE for ECH, whatever the target, so its ClientHello waits for no DNS
+\ HTTPS record.
 \
 \ A whole body lands in the caller's vector through a write callback, at most
 \ the limit START or PERFORM was given. An HTTP error status is a `response`,
@@ -227,6 +229,7 @@ OPT-OBJECT 164 + constant OPT-OPEN-SOCKET-DATA \ CURLOPT_OPENSOCKETDATA
 OPT-FUNCTION 312 + constant OPT-PREREQ    \ CURLOPT_PREREQFUNCTION, libcurl 7.80.0
 OPT-OBJECT 313 + constant OPT-PREREQ-DATA \ CURLOPT_PREREQDATA
 OPT-BLOB 309 + constant OPT-CA-BLOB       \ CURLOPT_CAINFO_BLOB, libcurl 7.77.0
+OPT-OBJECT 325 + constant OPT-ECH         \ CURLOPT_ECH, libcurl 8.8.0
 OPT-OFF 146 + constant OPT-MAX-RECV       \ CURLOPT_MAX_RECV_SPEED_LARGE
 INFO-LONG 2 + constant INFO-STATUS        \ CURLINFO_RESPONSE_CODE
 INFO-STRING 1 + constant INFO-URL         \ CURLINFO_EFFECTIVE_URL
@@ -970,6 +973,13 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
    easy OPT-ACCEPT-ENCODING s" " 0 TEXT-ROOM
    [: MEM:ALLOCATION>SPAN TEXT-SETOPT ;] MEM:WITH-BYTES ;
 
+\ A target that turns ECH on holds the ClientHello until the host's DNS HTTPS
+\ record is answered; GREASE, a browser's ECH without a record, waits for none.
+: ECH-GREASE ( n -- n ) {: easy:n :}
+   s" grease" {: text:str :}
+   easy OPT-ECH text text STR:LEN TEXT-ROOM
+   [: MEM:ALLOCATION>SPAN TEXT-SETOPT ;] MEM:WITH-BYTES ;
+
 \ An impersonating handle's browser options, set after DEFAULTS so that each
 \ option both set is the browser's.
 : IMPERSONATE-APPLY ( n -- n ) {: easy:n :}
@@ -978,6 +988,7 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
       none OF E-STATE throw ENDOF
       some OF easy swap TARGET-APPLY ENDOF
    ;MATCH dup CURLE-OK <> if exit then drop
+   easy ECH-GREASE dup CURLE-OK <> if exit then drop
    easy DECODING ;
 
 

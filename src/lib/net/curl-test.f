@@ -221,6 +221,13 @@ OPT-OBJECT 97 + constant OPT-CA-DIR       \ CURLOPT_CAPATH
    {: subject:CURL:handle :}
    subject OPT-CA-DIR 0 SET-NUM-RAW CODE>STATUS ;
 
+
+OPT-OBJECT 211 + constant OPT-DNS-SERVERS \ CURLOPT_DNS_SERVERS
+
+\ The name server, host:port, a handle of a libcurl with c-ares asks.
+: CURL-TEST:DNS-SERVER! ( CURL:handle str -- CURL:status )
+   OPT-DNS-SERVERS swap SET-TEXT ;
+
 ;package
 
 package CURL-TEST
@@ -2941,6 +2948,25 @@ HB-TARGET-WINDOWS? 0= [if]
    subject CURL:CLEANUP ;
 
 
+5000 constant HELLO-MS                  \ under the 9 s and more libcurl waits for a record
+
+: QUIET-DNS$ ( -- str )
+   SB-RESET s" 127.0.0.1:" SB-APPEND  QUIET-PORT @ FMT:SB-U  SB$ ;
+
+
+\ libcurl knows localhost's addresses itself and asks the name server only for
+\ its HTTPS record.
+: PEER-QUIET-DNS ( -- )
+   OPEN-QUIET
+   IMPERSONATING-READY {: subject:CURL:handle :}
+   subject QUIET-DNS$ CURL-TEST:DNS-SERVER! EXPECT-OK
+   subject HELLO-MS >MS CURL:CONNECT-TIMEOUT! EXPECT-OK
+   s" an impersonating handle's hello waits for no DNS HTTPS record" T-LABEL
+   subject PEER-ANSWERS
+   subject CURL:CLEANUP
+   CLOSE-QUIET ;
+
+
 : PEER-IMPERSONATE ( -- )
    s" an unknown browser target is libcurl's 43" T-LABEL
    s" no-such-browser" CURL:IMPERSONATE-INIT MATCH CURL:init-result
@@ -2963,7 +2989,8 @@ HB-TARGET-WINDOWS? 0= [if]
    RESULT-RESET
    chrome BODY-CAP >LEN BODY CURL:PERFORM PEER-200
    BODY$ X25519-FIRST? TFALSE
-   chrome CURL:CLEANUP ;
+   chrome CURL:CLEANUP
+   PEER-QUIET-DNS ;
 
 
 : TEST-PEER ( -- )
