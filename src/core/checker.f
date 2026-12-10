@@ -9104,12 +9104,13 @@ variable CWIN-KEPT                  \ the run cell's Q>KEPT bits, none when a ce
    loop drop ;
 
 
-\ Whether the trail above height MARK binds a var or row minted below FLOOR;
-\ a relink or turn bit (tags 12-14) moves no type: an unlink is rebound as tag 0.
-: TRAIL-BINDS-OLD? ( n n -- bool ) {: floor:n mark:n :}
+\ Whether the trail above MARK binds (tags 0, 1) or raises (2, 3, 8) a var or row minted
+\ below FLOOR; a relink or turn bit (12-14) moves no type: an unlink is rebound as tag 0.
+: TRAIL-CHANGES-OLD? ( n n -- bool ) {: floor:n mark:n :}
    TRAIL-N @ mark ?do
       i cells TRAIL + @ {: e:n :}
-      e 15 and 2 <  e 4 rshift floor <  and IF RES-TRUE unloop EXIT THEN
+      e 15 and {: tag:n :}
+      tag 4 <  tag 8 = or  e 4 rshift floor <  and IF RES-TRUE unloop EXIT THEN
    loop RES-FALSE ;
 
 : QUOT-TAIL-HELD? ( n n n -- bool ) {: t:n floor:n mark:n :}
@@ -9444,11 +9445,11 @@ XEDGES-MASK-INSTALL
       cnt 0=  d XMASK-BITS >= or IF RES-TRUE ELSE mask 1 d lshift and 0= THEN
    ELSE RES-FALSE THEN {: uncertain:bool :}
    \ left in place by a throw: either path's value, the body's where code is 0;
-   \ stale where the two types meet only by binding an older var, or not at all
+   \ stale where the two types meet only by changing an older var, or not at all
    FV @ TRAIL-N @ {: floor:n mark:n :}
    exceptional  uncertain 0= and  body 0 <> and  th 0 <> and IF
       U-TRIAL  th 0 P-COPY  body 0 P-COPY  CATCH-MEET
-      dup IF drop floor mark TRAIL-BINDS-OLD? 0= THEN
+      dup IF drop floor mark TRAIL-CHANGES-OLD? 0= THEN
       dup 0= IF U-UNFAIL THEN  dup ;U-TRIAL
    ELSE 0 RES-FALSE THEN {: met:n joined:bool :}
    exceptional  body 0 <> and  joined 0= and  uncertain or {: stale:bool :}
