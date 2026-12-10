@@ -2116,21 +2116,21 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
    TDPLAN-PREFLIGHT
    TDPLAN-N @ 0 ?do fam i TDECL-DRV-BUILD loop ;
 
-\ A product's MAKE or UNMAKE entry of KIND for variant VID. Its word is a cast: a
-\ product value is its field cells in slot order, with no pads and no tag.
-: TDECL-PROD-ENTRY ( n n n -- ) {: fam:n vid:n kind:n :}
+\ Plans variant VID's entry of KIND under its constructor symbol: a product's
+\ MAKE and UNMAKE, or a constructor for each variant of a sum or ENUM.
+: TDECL-VARIANT-ENTRY ( n n n -- ) {: fam:n vid:n kind:n :}
    fam vid SUMV-NAME$ TDGEN-DRV-NAME
    vid fam kind TDPLAN-CTOR-BUILT+ ;
 
 \ Variant VID's constructor entry.
 : TDECL-CTOR-ENTRY ( n n -- ) {: fam:n vid:n :}
-   fam vid TDPLAN-CTOR TDECL-PROD-ENTRY ;
+   fam vid TDPLAN-CTOR TDECL-VARIANT-ENTRY ;
 
 : TDECL-PROD-PLAN ( n -- ) {: fam:n :}   \ make (entry 0) + unmake (entry 1)
    fam TFAM-VAR-START@ {: vstart:n :}
    TDPLAN-BEGIN
-   fam vstart TDPLAN-MAKE TDECL-PROD-ENTRY
-   fam vstart 1 + TDPLAN-UNMAKE TDECL-PROD-ENTRY
+   fam vstart TDPLAN-MAKE TDECL-VARIANT-ENTRY
+   fam vstart 1 + TDPLAN-UNMAKE TDECL-VARIANT-ENTRY
    fam TDECL-DRV-WORDS ;
 
 EXPORT CHECKER-RESOLVE:PRIVATE-SECTION
