@@ -27,12 +27,16 @@
 \ THE TREE. libxml2 lowercases element and attribute names, closes what a page
 \ leaves open (li, td, tr) and adds html, head and body, but not the tbody a
 \ browser adds. It ends any element at a `/>`, where a browser leaves `<div/>`
-\ open, and reads a title or style inside svg as text up to its end tag. An
-\ attribute written without a value has its name as its value when HTML makes it
-\ a boolean one (checked), else an empty one. A name past 100 bytes is cut to at
-\ most 100, and of an element's attributes whose names are then the same only
-\ the first is kept. A page past any other limit of libxml2's, such as 2048 open
-\ elements, is E-PARSE, as the tree would lack the rest.
+\ open. It reads a title, textarea, style, script, xmp, iframe, noembed or
+\ noframes element inside SVG or MathML as text up to its end tag, and a
+\ plaintext one as text to the page's end, as it does outside them, where the
+\ standard reads markup there: a meta element inside one settles no encoding,
+\ and an unclosed one holds the rest of the page. An attribute written without
+\ a value has its name as its value when HTML makes it a boolean one (checked),
+\ else an empty one. A name past 100 bytes is cut to at most 100, and of an
+\ element's attributes whose names are then the same only the first is kept. A
+\ page past any other limit of libxml2's, such as 2048 open elements, is
+\ E-PARSE, as the tree would lack the rest.
 \
 \ STORAGE CLASS. CALLER-OWNED: the caller deletes a document, and its nodes and
 \ every text a node answers last until then; TEXT and MARKUP append to the
@@ -101,13 +105,14 @@ $7FFFFFFF constant INT-MAX
 
 \ xmlError: its code, message, level, the name it is about and the byte of an
 \ XPath expression it is at. A parse libxml2 halts ends on a fatal error or a
-\ limit's.
+\ limit's; one that found no memory ends on NO-MEMORY, whatever its domain.
 4 constant ERROR-CODE
 8 constant ERROR-MESSAGE
 16 constant ERROR-LEVEL
 40 constant ERROR-NAME
 64 constant ERROR-AT
 3 constant FATAL
+2 constant NO-MEMORY
 114 constant RESOURCE-LIMIT
 76 constant TAG-MISMATCH
 
@@ -449,6 +454,15 @@ private
       ENDOF
    ;MATCH ;
 
+\ What a halted parse throws.
+: HALT-CODE ( ^u8 -- n )
+   C-PARSE-ERROR MATCH nullable
+      none OF E-PARSE ENDOF
+      some OF
+         ERROR-CODE + LE:U32@ NO-MEMORY = if E-MEMORY else E-PARSE then
+      ENDOF
+   ;MATCH ;
+
 \ xmlStructuredErrorFunc of a parse: notes a form's end tag met while another
 \ element, or no form, is open.
 CALLBACK: PARSE-NOTED ( ^u8 ^u8 -- ) ;CALLBACK
@@ -463,10 +477,10 @@ CALLBACK: PARSE-NOTED ( ^u8 ^u8 -- ) ;CALLBACK
    0 notes c!
    ctx PARSE-NOTED TASK:CALLER-CONTEXT FFI-CB:ENTRY notes C-PARSE-HANDLER
    ctx text NULLABLE:NONE UTF-8Z PARSE-OPTIONS C-PARSE MATCH nullable
-      none OF E-PARSE throw ENDOF
+      none OF ctx HALT-CODE throw ENDOF
       some OF ENDOF
    ;MATCH {: doc:^ :}
-   ctx HALTED? if doc C-DOC-FREE E-PARSE throw then
+   ctx HALTED? if doc C-DOC-FREE ctx HALT-CODE throw then
    notes c@ doc DOC-NOTES + c!
    doc >DOCUMENT ;
 

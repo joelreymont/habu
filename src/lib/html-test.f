@@ -2,7 +2,8 @@
 \ buyer's page that writes one of its items `<li  style=` and the others
 \ `<li style=`, and on pages the cases write: attributes and unclosed elements,
 \ encodings, bytes no encoding decodes, a parse libxml2 halts, paths libxml2
-\ rejects, and what opening and deleting leaves on the heap.
+\ rejects, allocations libxml2 cannot make, and what opening and deleting
+\ leaves on the heap.
 \ Run: bin/hb --load src/lib/html-test.f </dev/null
 
 require src/lib/test/assert.f
@@ -10,6 +11,7 @@ require src/lib/adt/option.f
 require src/lib/adt/result.f
 require src/lib/embed.f
 require src/lib/ffi-abi.f
+require src/lib/ffi-callback.f
 require src/lib/heap.f
 require src/lib/string-option.f
 require src/lib/task.f
@@ -300,17 +302,26 @@ HB-TARGET-LINUX? [if]
 VERSIONED-LIBRARY xml2 16
 FUNCTION: MEM-SETUP xmlMemSetup ( n n n n -- i32 ) ;FUNCTION
 FUNCTION: BLOCKS xmlMemBlocks ( -- i32 ) ;FUNCTION
+FUNCTION: MEM-MALLOC xmlMemMalloc ( n -- n ) ;FUNCTION
+FUNCTION: MEM-REALLOC xmlMemRealloc ( n n -- n ) ;FUNCTION
 PROCESS-SYMBOLS
 FUNCTION: MALLINFO mallinfo2 ( ^u8 -- ) 80 STRUCT-RESULT ;FUNCTION
 10 TYPED-BUFFER INFO n
 
-: COUNT-BLOCKS ( -- )
-   s\" libxml2.so.16\x00" STR:DATA FFI:NOW FFI:DLOPEN {: lib:n :}
-   lib s\" xmlMemFree\x00" STR:DATA FFI:DLSYM
-   lib s\" xmlMemMalloc\x00" STR:DATA FFI:DLSYM
-   lib s\" xmlMemRealloc\x00" STR:DATA FFI:DLSYM
-   lib s\" xmlMemoryStrdup\x00" STR:DATA FFI:DLSYM
+\ The address of libxml2's function of the name, which ends in a NUL.
+: SYMBOL ( str -- n )
+   {: name:str :}
+   s\" libxml2.so.16\x00" STR:DATA FFI:NOW FFI:DLOPEN name STR:DATA FFI:DLSYM ;
+
+\ Has libxml2 allocate with the malloc and realloc, and free and copy texts with
+\ its own.
+: ALLOCATORS ( n n -- )
+   {: malloc:n realloc:n :}
+   s\" xmlMemFree\x00" SYMBOL malloc realloc s\" xmlMemoryStrdup\x00" SYMBOL
    MEM-SETUP 0 T= ;
+
+: COUNT-BLOCKS ( -- )
+   s\" xmlMemMalloc\x00" SYMBOL s\" xmlMemRealloc\x00" SYMBOL ALLOCATORS ;
 
 \ The bytes in use in mapped blocks (hblkhd) and in the others (uordblks).
 : HELD ( -- n )
@@ -343,9 +354,47 @@ $10000 constant LARGE
    OPENS 0 ?do v VEC:BYTES LARGE-OPENS loop
    HELD held -  OPENS LARGE * 4 /  < TTRUE
    v VEC:DELETE ;
+
+\ The allocations libxml2 makes before one fails, negative once one has.
+variable SPARED
+
+: FAILS? ( -- bool )
+   SPARED @ {: k:n :}
+   k 0 > if k 1- SPARED ! then
+   k 0= if -1 SPARED ! then
+   k 0= ;
+
+CALLBACK: SPARING-MALLOC ( n -- n ) 0 FALLBACK ;CALLBACK
+: MALLOC-SPARED ( n -- n ) FAILS? if drop 0 else MEM-MALLOC then ;
+' MALLOC-SPARED SPARING-MALLOC-BODY !
+
+CALLBACK: SPARING-REALLOC ( n n -- n ) 0 FALLBACK ;CALLBACK
+: REALLOC-SPARED ( n n -- n ) FAILS? if 2drop 0 else MEM-REALLOC then ;
+' REALLOC-SPARED SPARING-REALLOC-BODY !
+
+\ Opens a page with libxml2's allocation k from now failing, and answers
+\ whether one did: E-MEMORY then, else a document.
+: STARVED? ( n -- bool )
+   SPARED !
+   [: s" <p>a" s" utf-8" HTML:OPEN HTML:DELETE ;] catch {: code:n :}
+   SPARED @ 0< {: failed:bool :}
+   failed if code HTML:E-MEMORY T= else code 0 T= then
+   failed ;
+
+: STARVE-EACH ( -- )
+   SPARING-MALLOC TASK:CALLER-CONTEXT FFI-CB:ENTRY
+   SPARING-REALLOC TASK:CALLER-CONTEXT FFI-CB:ENTRY ALLOCATORS
+   0 begin dup STARVED? while 1+ repeat drop ;
+
+\ Every allocation of an open, the parser context's and the parse's, fails in
+\ turn.
+: STARVED ( -- )
+   s" an open whose allocation libxml2 cannot make is E-MEMORY" T-LABEL
+   [: STARVE-EACH ;] [: COUNT-BLOCKS ;] finally ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : COUNT-BLOCKS ( -- ) ;
+: STARVED ( -- ) ;
 : BALANCED ( -- ) ;
 [then]
 
@@ -354,7 +403,7 @@ public
    T-RESET COUNT-BLOCKS
    INVITATION-CASES ATTRIBUTES UNCLOSED CONTEXT READING
    SERVED-LABELS META-LABELS LATE-LABELS UNDECODABLE HALTED LONG-DOCTYPE
-   FAILURES IN-TASKS BALANCED
+   FAILURES IN-TASKS STARVED BALANCED
    T-REPORT ;
 ;package
 
