@@ -41,7 +41,8 @@ private
    r OPEN? if r OPEN$ v VEC:APPEND then ;
 
 \ The rel's digest, keyed by k0 k1, kept in its tail; a rel with no tail is
-\ hashed at each call. The arena holds at most one state per nesting level.
+\ hashed at each call, as a digest cell on every leaf costs more than the few
+\ leaves hashed twice. The arena holds at most one state per nesting level.
 : DIGEST ( ^ARENA:arena n n ^rel -- n )
    {: work:^ k0:n k1:n r:^ :}
    r REL-TAIL @ MATCH nullable
