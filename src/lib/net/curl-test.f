@@ -340,7 +340,7 @@ variable PLAIN-PORT
 variable CEILING-HITS                   \ requests a ceiling cut, those that got out
 variable DRIBBLE-ENDS                   \ dribbles served to the end or cut by the client
 variable STREAM-ACK                     \ the peer may finish only after NEXT delivered
-variable STREAM-DONE
+variable STREAM-DONE                    \ a /stream peer's last write is sent
 variable STREAM-READ
 variable LIMIT-SET                      \ the pause hook set the stream's limit
 TYPED-VARIABLE SLOW-HANDLE CURL:handle
@@ -758,6 +758,12 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
 
 : STREAM-WAIT-ACK ( -- )
    [: STREAM-ACK atomic@ 0 <> ;] TEST-WAIT:POLL ;
+
+
+\ Every case that opens /stream waits here before it ends: a peer's later
+\ STREAM-DONE store would otherwise meet the next case's reset.
+: STREAM-SETTLED ( -- )
+   [: STREAM-DONE atomic@ 1 = ;] TEST-WAIT:POLL ;
 
 
 \ The body is n copies of STREAM-BUF, then STREAM-BUF held after its third byte.
@@ -3010,7 +3016,7 @@ HB-TARGET-WINDOWS? [if]
 : SLOW-PIECE ( -- )
    STREAM-ACK atomic@ 0<> if exit then
    1 STREAM-ACK atomic!
-   [: STREAM-DONE atomic@ 1 = ;] TEST-WAIT:POLL
+   STREAM-SETTLED
    SLOW-HANDLE @ SLOW-LIMIT @ execute EXPECT-OK ;
 
 
@@ -3574,7 +3580,7 @@ TASK:MIN-STACK TASK:TASK DONE-TASK
    other CURL:CLEANUP
    1 STREAM-ACK atomic!
    subject STREAM-REMAINING
-   [: STREAM-DONE atomic@ 1 = ;] TEST-WAIT:POLL
+   STREAM-SETTLED
    STREAM-READ @ STREAM-U T=
    STREAM-GOT STREAM-U >str STREAM-BUF STREAM-U >str T$=
    STREAM-HEAD
@@ -3603,6 +3609,7 @@ TASK:MIN-STACK TASK:TASK DONE-TASK
    ;MATCH
    subject STREAM-REMAINING
    STREAM-READ @ STREAM-U T=
+   STREAM-SETTLED
    subject CURL:CLEANUP ;
 
 
@@ -3654,6 +3661,7 @@ TASK:MIN-STACK TASK:TASK DONE-TASK
    STREAM-READ @ STREAM-U T=
    s" PIECE-NS rejects a handle whose stream ended" T-LABEL
    [: PIECE-NS-GONE ;] CURL:E-STATE TTHROWSQ
+   STREAM-SETTLED
    subject CURL:CLEANUP ;
 
 
@@ -3966,7 +3974,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
       TWO-TOOK @ 0= if TASK:WAIT then
       0 TWO-END @ 1 TWO-END @ and 0<>
    until
-   [: STREAM-DONE atomic@ 1 = ;] TEST-WAIT:POLL
+   STREAM-SETTLED
    0 TWO-READ @ STREAM-U T=
    0 TWO-BODY STREAM-U >str STREAM-BUF STREAM-U >str T$=
    1 TWO-BODY 1 TWO-READ @ >str HELLO$ T$=
@@ -4730,7 +4738,7 @@ TASK:MIN-STACK TASK:TASK OTHER-TASK
    subject CURL:STREAM-START EXPECT-OK
    [: OWNER-HANDLE @ CURL-TEST:HELD CURL-TEST:HOLD >= ;] TEST-WAIT:POLL
    1 STREAM-ACK atomic!
-   [: STREAM-DONE atomic@ 1 = ;] TEST-WAIT:POLL ;
+   STREAM-SETTLED ;
 
 
 : CASE-STREAM-RESTART ( -- )
