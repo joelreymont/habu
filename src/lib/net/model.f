@@ -1230,7 +1230,8 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    0 c MODEL-CALL:CACHED-TOKENS !
    0 c MODEL-CALL:OUTPUT-TOKENS !
    0 c MODEL-CALL:REASONING-TOKENS !
-   0 c MODEL-CALL:COUNTED ! ;
+   0 c MODEL-CALL:COUNTED !
+   c RESET-USAGE ;
 
 : OPEN-PREP ( ^call -- ^call )
    {: c :}
@@ -1270,7 +1271,6 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    0 c PICK-CELL !
    0 c MAX-OUTPUT-CELL !
    c CLEAR-COUNTS
-   c RESET-USAGE
    c ;
 
 : RELEASE-OPEN ( ^call -- )
@@ -7263,6 +7263,12 @@ public
    then
    rc throw ;
 : CACHED-TOKENS ( ^call -- n ) MODEL-CALL:CACHED-TOKENS @ ;
+\ The tokens the last call's reply wrote to the prompt cache, in total and for
+\ a 30-minute and a 12-hour lifetime; each none when the reply's usage gives no
+\ such count.
+: CACHE-WRITE-TOKENS ( ^call -- option<n> ) TOKENS TOKENS-WRITTEN @ ;
+: CACHE-WRITE-30M-TOKENS ( ^call -- option<n> ) TOKENS TOKENS-WRITTEN-30M @ ;
+: CACHE-WRITE-12H-TOKENS ( ^call -- option<n> ) TOKENS TOKENS-WRITTEN-12H @ ;
 : OUTPUT-TOKENS ( ^call -- n ) MODEL-CALL:OUTPUT-TOKENS @ ;
 \ Reasoning tokens are counted inside OUTPUT-TOKENS, not beside them.
 : REASONING-TOKENS ( ^call -- n ) MODEL-CALL:REASONING-TOKENS @ ;

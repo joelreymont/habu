@@ -576,6 +576,12 @@ $20 constant EPIPE
    TRUE-HEAD FIXED-USAGE s" }" JSON:WRITE-RAW ;
 
 
+\ A completed reply whose usage counts cached tokens but no cache writes.
+: UNWRITTEN-RESPONSE ( ^JSON:writer -- ^JSON:writer )
+   TRUE-HEAD
+   S\" ,\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4},\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}}" JSON:WRITE-RAW ;
+
+
 \ A failed reply naming flex_unavailable whose response object carries usage
 \ and the flex tier, which the call reads before the failure.
 : FLEX-FAILED ( ^JSON:writer -- ^JSON:writer )
@@ -848,6 +854,7 @@ $20 constant EPIPE
    then
    t s" refusal" STR:= if response [: REFUSAL$ JSON:WRITE-RAW ;] COMPLETED$ STREAMED exit then
    t s" usage" STR:= if response [: USAGE-RESPONSE ;] COMPLETED$ STREAMED exit then
+   t s" unwritten" STR:= if response [: UNWRITTEN-RESPONSE ;] COMPLETED$ STREAMED exit then
    t s" tiered" STR:= if response [: S\" \qflex\q" TIERED-RESPONSE ;] COMPLETED$ STREAMED exit then
    t s" tier-null" STR:= if response [: s" null" TIERED-RESPONSE ;] COMPLETED$ STREAMED exit then
    t s" tier-number" STR:= if response [: s" 7" TIERED-RESPONSE ;] COMPLETED$ STREAMED exit then
@@ -2191,18 +2198,56 @@ variable NOTE-U
    MODEL-PEER:CALLS@ calls = ASSERT ;
 
 
+\ The count, asserted some and that count.
+: SOME-IS ( option<n> n -- )
+   {: want:n :}
+   MATCH option
+      none OF FAIL ENDOF
+      some OF want = ASSERT ENDOF
+   ;MATCH ;
+
+
+\ The count, asserted none.
+: NONE-IS ( option<n> -- )
+   MATCH option
+      none OF ENDOF
+      some OF drop FAIL ENDOF
+   ;MATCH ;
+
+
+\ The last call's cache writes, asserted none in total and per lifetime.
+: NO-WRITES ( -- )
+   M MODEL:CACHE-WRITE-TOKENS NONE-IS
+   M MODEL:CACHE-WRITE-30M-TOKENS NONE-IS
+   M MODEL:CACHE-WRITE-12H-TOKENS NONE-IS ;
+
+
+\ A reply whose usage details its cache writes answers them in total and per
+\ lifetime; one whose usage gives none answers none.
+: WRITE-COUNTS ( -- )
+   s" usage" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
+   M MODEL:CACHE-WRITE-TOKENS 3 SOME-IS
+   M MODEL:CACHE-WRITE-30M-TOKENS 1 SOME-IS
+   M MODEL:CACHE-WRITE-12H-TOKENS 2 SOME-IS
+   s" unwritten" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
+   M MODEL:CACHED-TOKENS 4 = ASSERT
+   NO-WRITES ;
+
+
 \ A call stopped before its request reports no counts, not the last reply's.
 : STOPPED-COUNTS ( -- )
    s" usage" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    M MODEL:INPUT-TOKENS 11 = ASSERT
    M MODEL:OUTPUT-TOKENS 6 = ASSERT
    M MODEL:REASONING-TOKENS 2 = ASSERT
+   M MODEL:CACHE-WRITE-TOKENS 3 SOME-IS
    M MODEL:REQUEST-STOP
    CHAT-CODE MODEL:E-CANCELLED = ASSERT
    M MODEL:INPUT-TOKENS 0 = ASSERT
    M MODEL:CACHED-TOKENS 0 = ASSERT
    M MODEL:OUTPUT-TOKENS 0 = ASSERT
-   M MODEL:REASONING-TOKENS 0 = ASSERT ;
+   M MODEL:REASONING-TOKENS 0 = ASSERT
+   NO-WRITES ;
 
 
 \ A reply rejected after its usage was read reports that usage.
@@ -6564,7 +6609,7 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP LAST-ACTIVE
    M MODEL:CLOSE
-   SETUP REJECTED-COUNTS STOPPED-COUNTS
+   SETUP WRITE-COUNTS REJECTED-COUNTS STOPPED-COUNTS
    M MODEL:CLOSE
    SETUP s" valid" DURATION-AT-END
    M MODEL:CLOSE
