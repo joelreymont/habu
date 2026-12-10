@@ -47,7 +47,8 @@
 \ listed at a CUT a rest a take after its mark listed, or whose CUT's action
 \ misses a record its mark's epoch made because an earlier request found none:
 \ one at a later MARK after a CUT to it, or one in an action that then CUTs to
-\ a later MARK and back; or whose CUT to a MARK a RESET brought the position
+\ a later MARK and back; or whose CUT leaves the epoch at a later MARK its
+\ action CUT to; or whose CUT to a MARK a RESET brought the position
 \ back to keeps listed the old bytes of a block moved after it; or whose child
 \ takes bytes of its parent or maps more
 \ than its first chunk while its blocks fit in it; or that maps past its limit
@@ -1171,7 +1172,7 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
 
 TYPED-VARIABLE LOOK-ARENA ^ARENA:arena
 variable LOOK-AT                   \ where LOOK's block after its take lands
-variable LOOK-INNER                \ the mark CUT-TWICE cuts to first
+variable LOOK-INNER                \ the mark CUT-INNER cuts to, CUT-TWICE first
 variable LOOK-OUTER                \ the mark CUT-TWICE cuts to next
 
 \ An action: takes a span's 1000 bytes past its two cells, then notes where a
@@ -1189,6 +1190,10 @@ variable LOOK-OUTER                \ the mark CUT-TWICE cuts to next
    a 384 ARENA:ALLOC 2drop
    a LOOK-INNER @ ARENA:CUT
    a LOOK-OUTER @ ARENA:CUT ;
+
+
+\ An action: CUTs to LOOK-INNER.
+: CUT-INNER ( ^u8 -- ) drop LOOK-ARENA @ LOOK-INNER @ ARENA:CUT ;
 
 
 \ 22r. A CUT's action finds the record its mark's epoch made, though a
@@ -1255,6 +1260,31 @@ variable LOOK-OUTER                \ the mark CUT-TWICE cuts to next
    al two 1000 2000 ALLOC:RESIZE drop {: moved:^ :}
    a mark ARENA:CUT
    a 1000 LISTED - ARENA:ALLOC drop moved = TTRUE
+   a ARENA:RELEASE ;
+
+
+\ 22u. A CUT whose action CUTs to a later MARK leaves the epoch its own mark's:
+\ a take from a span listed before it records the class at that mark, and a
+\ block then shrunk in place leaves the position at its end, so the next bytes
+\ sit there and a CUT to the MARK after the shrink keeps the span taken.
+: CUT-FLOOR ( -- )
+   s" cut floor" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a LOOK-ARENA !
+   a ARENA:ALLOCATOR {: al:^ :}
+   a MOVED-SPAN drop {: one:^ :}
+   a ARENA:MARK {: n:n :}
+   a 8 [: CUT-INNER ;] ARENA:ALLOC-DISPOSE 2drop
+   a 2000 ARENA:ALLOC 2drop
+   a ARENA:MARK LOOK-INNER !
+   a n ARENA:CUT
+   a 1000 LISTED - ARENA:ALLOC drop one LISTED + = TTRUE
+   al 64 ALLOC:BYTES drop {: block:^ :}
+   al block 64 48 ALLOC:RESIZE drop block = TTRUE
+   a ARENA:MARK {: m:n :}
+   a 8 ARENA:ALLOC drop block 48 + = TTRUE
+   a m ARENA:CUT
+   a 1000 LISTED - ARENA:ALLOC drop one LISTED + <> TTRUE
    a ARENA:RELEASE ;
 
 
@@ -2083,7 +2113,8 @@ public
    SPAN-OLDER FLOOR-LISTS CUT-CLEARS SPAN-CARVES SPAN-CLASSES SPAN-FITS
    ACTION-BIRTH CUT-RESTORES RESTORED-ZERO MARKS-APART LENDS-BOTH
    NESTED-KEPT REST-KEPT LOOK-AFTER-CUT LOOK-AFTER-CUTS RESET-FORGETS
-   LONE-GROWS LONE-MOVES LONE-FREES LONE-CROSSES ALIGNED-MAPS MODEL T-REPORT ;
+   CUT-FLOOR LONE-GROWS LONE-MOVES LONE-FREES LONE-CROSSES ALIGNED-MAPS MODEL
+   T-REPORT ;
 
 RUN
 

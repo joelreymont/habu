@@ -682,7 +682,8 @@ private
    c CHUNK-OLDER @ ;
 
 
-\ The first chunk's base, 0, is below every mark, so it stays.
+\ The first chunk's base, 0, is below every mark, so it stays. The floor names
+\ `mark` again: an action's CUT to a later mark may have moved it.
 : CHOP ( ^arena n -- )
    {: a:^ mark:n :}
    a mark RESTORE
@@ -694,7 +695,8 @@ private
    ;MATCH until
    mark - {: dirty:n :}
    0 a mark ADDRESS dirty SPAN:MAKE SPAN:FILL
-   mark a ARENA-TOP ! ;
+   mark a ARENA-TOP !
+   mark a ARENA-FLOOR ! ;
 
 
 \ Unmaps every block alone and every chunk after the first.
