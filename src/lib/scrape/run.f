@@ -24,6 +24,7 @@ require src/lib/uri.f
 require src/lib/unicode/visible.f
 require src/lib/utf8-lossy.f
 require src/lib/utf8-scalar.f
+require src/lib/scrape/address.f
 
 \ scrape/run.f - a scraping run and the one way it speaks to a site. Package
 \ CURL restricts every handle to http and https, so an address out of a site's
@@ -113,12 +114,7 @@ TIME:FOREVER MS>N constant NO-CEILING   \ libcurl's none: the deadline alone bou
 $100 constant TYPE-CAP            \ a POST's content-type line, a multipart boundary and all
 $100 constant BUSY-CAP            \ the path of a host's busy page
 $40 constant SERVER-CAP           \ 64 bytes of who answered
-$3F constant QUERY-BYTE
 $3B constant PARAMETER-BYTE
-$23 constant FRAGMENT-BYTE
-$40 constant AT-BYTE
-$3A constant COLON-BYTE
-$2F constant SLASH-BYTE
 $28 constant PAREN-BYTE
 $09 constant TAB-BYTE
 
@@ -153,6 +149,8 @@ STRUCTURE run OPAQUE DERIVE addr
    FIELD lines ^VEC:vector<u8>       \ the session's header lines, LF-ended; null with no session
    FIELD own-field ^VEC:vector<u8>   \ a header field the client reads for itself
    FIELD reply ^VEC:vector<u8>       \ what HEADER$, LOCATION$ and COOKIE$ last answered
+   FIELD url ^VEC:vector<u8>         \ the address being built (URL+)
+   FIELD form ^VEC:vector<u8>        \ the form body being built (FORM+FIELD)
    FIELD target target
    FIELD post-a ^u8                  \ the body of the request being made, if it carries one
    FIELD post-u n
@@ -376,58 +374,6 @@ private
 
 
 \ ---- what a diagnostic may say about an address -------------------------------
-
-\ The part of an address before its first byte c, or all of it.
-: BEFORE-BYTE ( str n -- str ) {: a:^ u:n c:n :}
-   a u c STR:INDEX-OF MATCH option
-      none OF u ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH {: len:n :}
-   a len ;
-
-
-\ How far into an authority its host starts: past its last `@`, or 0.
-: PAST-LAST-AT ( str -- n ) {: a:^ u:n :}
-   0 begin
-      a over + over u swap - AT-BYTE STR:INDEX-OF MATCH option
-         none OF false ENDOF
-         some OF IDX>N + 1+ true ENDOF
-      ;MATCH
-   while repeat ;
-
-
-\ Where an address's host starts: after the scheme and any user information.
-: HOST-AT ( str -- n ) {: a:^ u:n :}
-   a u s" ://" STR:FIND-SUB MATCH option
-      none OF 0 ENDOF
-      some OF IDX>N 3 + ENDOF
-   ;MATCH {: from:n :}
-   a from + u from - SLASH-BYTE BEFORE-BYTE QUERY-BYTE BEFORE-BYTE
-   FRAGMENT-BYTE BEFORE-BYTE PAST-LAST-AT from + ;
-
-
-\ An address's length up to its query or fragment.
-: PATH-BYTES ( str -- n ) {: a:^ u:n :}
-   a u QUERY-BYTE STR:INDEX-OF MATCH option
-      none OF u ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH {: q:n :}
-   a q FRAGMENT-BYTE STR:INDEX-OF MATCH option
-      none OF q ENDOF
-      some OF IDX>N ENDOF
-   ;MATCH ;
-
-
-\ The path of an address whose host starts at from, up to its query.
-: PATH-FROM ( str n -- str ) {: a:^ u:n from:n :}
-   a u PATH-BYTES {: end:n :}
-   from end > if a end + 0 exit then
-   a from + end from - SLASH-BYTE BEFORE-BYTE nip from + {: at:n :}
-   a at + end at - ;
-
-: PATH$ ( str -- str ) {: a:^ u:n :}
-   a u  a u HOST-AT  PATH-FROM ;
-
 
 : SEGMENT+ ( str ^VEC:vector<u8> -- ) {: a:^ u:n v:^ :}
    s" /" v VEC:APPEND
@@ -858,14 +804,6 @@ private
    ba bu na nu v CURL:FIELD-VALUES+ {: found:bool :}
    v VEC:BYTES found ;
 
-\ The path a location names, absolute, relative to the scheme or to the host,
-\ up to its query; empty for one relative to the page or naming no path.
-: TARGET-PATH$ ( str -- str ) {: a:^ u:n :}
-   a u s" //" STR:STARTS-WITH? if a u 2 PATH-FROM exit then
-   a u s" /" STR:STARTS-WITH? if a u 0 PATH-FROM exit then
-   a u HOST-AT 0= if a 0 exit then
-   a u PATH$ ;
-
 : BUSY-PATH$ ( -- str )   BUSY-V VEC:BYTES ;
 
 : NOTE-BUSY ( -- )
@@ -1256,7 +1194,7 @@ private
    r RUN-SENT VEC-GONE  r RUN-PLACE VEC-GONE  r RUN-SHOWN VEC-GONE
    r RUN-NOTE VEC-GONE  r RUN-FAULT VEC-GONE  r RUN-ANSWERED VEC-GONE
    r RUN-BUSY VEC-GONE  r RUN-LINE VEC-GONE  r RUN-OWN-FIELD VEC-GONE
-   r RUN-REPLY VEC-GONE ;
+   r RUN-REPLY VEC-GONE  r RUN-URL VEC-GONE  r RUN-FORM VEC-GONE ;
 
 : SESSION-CLOSE ( -- )
    CUR RUN-SESSION-ON @ 0= if exit then
@@ -1568,48 +1506,36 @@ public
 
 private
 
-\ The address's scheme and authority: up to the first `/`, `?` or `#` after
-\ its host starts.
-: ORIGIN$ ( str -- str ) {: a:^ u:n :}
-   a u HOST-AT {: from:n :}
-   a from + u from - SLASH-BYTE BEFORE-BYTE QUERY-BYTE BEFORE-BYTE
-   FRAGMENT-BYTE BEFORE-BYTE nip from + {: to:n :}
-   a to ;
+\ A reference the site gave that names no http(s) address, named up to its
+\ query: an ERROR line, then E-FEED.
+: REFERENCE-REFUSED ( n str -- ) {: code:n a:^ u:n :}
+   s" fetch" FAULT-LINE
+   s" the site gave a reference that names no http or https address: " SAID+
+   a  a u PATH-BYTES  SAID+
+   s" , request " LOG:TEXT+  LAST-REQUEST$ LOG:TEXT+
+   s" , refused with " LOG:TEXT+  code LOG:CODE+
+   s" , so compare the platform's answer with the platform's note and update its fetcher: " LOG:TEXT+
+   E-FEED LOG:CODE+  LOG:;LINE
+   E-FEED throw ;
 
-\ The address up to its path's last `/`, inclusive, where a relative
-\ reference is resolved.
-: DIRECTORY$ ( str -- str ) {: a:^ u:n :}
-   a u ORIGIN$ nip {: from:n :}
-   a u PATH-BYTES {: end:n :}
-   end begin dup from > while
-      a over + 1- c@ SLASH-BYTE = if a swap exit then
-      1-
-   repeat drop
-   a from ;
+\ Appends the address a browser follows from the reference on the last
+\ request's address. The reference must not lie in the vector.
+: FOLLOWED+ ( str ^VEC:vector<u8> -- ) {: a:^ u:n v:^ :}
+   [: a u SENT-V VEC:BYTES v JOINED+ ;] catch {: code:n :}
+   code E-URI-HTTP =  code E-URI-HOST = or if code a u REFERENCE-REFUSED then
+   code 0<> if code throw then ;
 
 public
 
-\ The Location of the answer that ended the last request as an absolute
-\ address, empty when it has none: one relative to the scheme, the host or the
-\ page is joined to the request's address. Dot segments are kept as written.
-\ It holds until the run's next HEADER$, LOCATION$ or COOKIE$.
+\ The Location of the answer that ended the last request as the absolute
+\ address a browser follows, empty when it has none. A Location that names no
+\ http(s) address is E-FEED. It holds until the run's next HEADER$, LOCATION$
+\ or COOKIE$.
 : LOCATION$ ( -- str )
-   s" location" HEADER$ 0= if exit then {: la:^ lu:n :}
-   la lu HOST-AT 0<> if la lu exit then
-   SENT-V VEC:BYTES {: sa:^ su:n :}
-   la lu KEEP$ {: ka:^ ku:n :}
+   s" location" HEADER$ 0= if exit then KEEP$ {: ka:^ ku:n :}
    REPLY-V {: v:^ :}
    v 0 VEC:RESIZE
-   ka ku s" //" STR:STARTS-WITH? if
-      sa su s" ://" STR:FIND-SUB MATCH option
-         none OF 0 ENDOF
-         some OF IDX>N 1+ ENDOF
-      ;MATCH sa swap v VEC:APPEND
-   else
-      ka ku s" /" STR:STARTS-WITH? if sa su ORIGIN$ else sa su DIRECTORY$ then
-      v VEC:APPEND
-   then
-   ka ku v VEC:APPEND
+   ka ku v FOLLOWED+
    v VEC:BYTES ;
 
 private

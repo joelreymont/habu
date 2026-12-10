@@ -617,6 +617,18 @@ SUITE scrape-run
    src/lib/scrape/run-test.f
 ;SUITE
 
+\ Package SCRAPE's parts of an address and the address a browser follows from
+\ a reference, on addresses sites send.
+SUITE scrape-address
+   src/lib/scrape/address-test.f
+;SUITE
+
+\ Package SCRAPE's address and form builders, file names and references in a
+\ run, its requests to a loopback HTTP server in one process.
+SUITE scrape-url
+   src/lib/scrape/url-test.f
+;SUITE
+
 \ HTTPC's connection lifecycle against a scripted loopback HTTP/1.1 server, and
 \ its https origins against openssl s_server on loopback, with certificates
 \ made at test time. mbedTLS 4 and openssl are a gate requirement
