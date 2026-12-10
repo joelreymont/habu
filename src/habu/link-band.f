@@ -74,8 +74,8 @@ PROVIDED-N TYPED-BUFFER PROVIDED-REC n
 \ ROUTINES clears it, so a stripped link resolves none.
 PROVIDED-N TYPED-BUFFER PROVIDED-TO n
 
-\ Each note's host entry (NOTE-TABLE); 0 in a build without COMPILE-READS.
-4 constant NOTES
+\ Each note's host entry (NOTE-TABLE); 0 in a build without its package.
+5 constant NOTES
 NOTES TYPED-BUFFER NOTE-ENTRY n
 
 
@@ -270,14 +270,17 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    -1 ;
 
 
-\ A note is a recorder word a library calls at a read. A stripped link writes
-\ no call to one its walk left dead; an engine link keeps and calls them all.
+\ A note is a word whose inputs, left on the stack, are its answer in a stripped
+\ program: a recorder a library calls at a read, or SRCLOC:SPELLED, which finds
+\ no token in a program that reads no source. A stripped link writes no call to
+\ one its walk left dead; an engine link keeps and calls them all.
 : NOTE-TABLE ( -- )
    s" COMPILE-READS" {: p:str :}
    p s" FILE+" XREF-PUBLIC-ENTRY  0 NOTE-ENTRY !
    p s" LFILE+" XREF-PUBLIC-ENTRY  1 NOTE-ENTRY !
    p s" ENV+" XREF-PUBLIC-ENTRY  2 NOTE-ENTRY !
-   p s" MISS" XREF-PUBLIC-ENTRY  3 NOTE-ENTRY ! ;
+   p s" MISS" XREF-PUBLIC-ENTRY  3 NOTE-ENTRY !
+   s" SRCLOC" s" SPELLED" XREF-PUBLIC-ENTRY  4 NOTE-ENTRY ! ;
 
 
 \ Whether host address a enters a note.

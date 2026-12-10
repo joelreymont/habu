@@ -114,7 +114,7 @@ public
 package LOADER
 
 : TOKEN-SPELLS? ( str -- bool )
-   dup STR:DATA swap STR:LEN SRCLOC:SPELLED nip nip ;
+   INCLUDE-FALSE SRCLOC:SPELLED nip ;
 
 \ The place of a record of loader word w, given the path a u: the source a u
 \ stands for, else the token the engine read last where it spells w, which it
@@ -143,7 +143,7 @@ package LOADER
 \ to is over cap. Empty w names no word.
 : LOADER-PATH-RECORD ( str str n n bool n -- )
    {: w:str s:str kind:n len:n resolved:bool cap:n :}
-   w STR:DATA w STR:LEN SRCLOC:SPELLED drop >str {: name:str :}
+   w INCLUDE-FALSE SRCLOC:SPELLED drop {: name:str :}
    kind E-PATH-NUL = if
       s" E-PATH-NUL" REJECTION:OPEN
       w STR:LEN 0= if
@@ -377,7 +377,7 @@ private
 \ help says what the program should pass, or its canon answer.
 : PATH-DIE ( str str str str str -- )
    {: w:str s:str p:str why:str help:str :}
-   w STR:DATA w STR:LEN SRCLOC:SPELLED drop >str p why PATH-REJECT
+   w INCLUDE-FALSE SRCLOC:SPELLED drop p why PATH-REJECT
    w s LOADER-PATH-AT if why REJECTION:EMIT-STR then
    REJECTION:HELP  help REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
@@ -958,7 +958,7 @@ EXPORT SRCLOC:INPUT-END
 \ Word w got the path a u that, alone or joined to the current root, is len bytes,
 \ more than PATH-CAP.
 : ROOT-LONG ( str str n -- ) {: w:str s:str len:n :}
-   w STR:DATA w STR:LEN SRCLOC:SPELLED drop >str len PATH-CAP REJECTION:PATH-RANGE
+   w INCLUDE-FALSE SRCLOC:SPELLED drop len PATH-CAP REJECTION:PATH-RANGE
    w s LOADER-PATH-AT if
       len s STR:LEN = if
          s" is too long"
@@ -1000,7 +1000,7 @@ public
 ROOT-MOVER
 
 : CD ( -- )
-   s" SOURCE-ROOT:CD" dup STR:DATA swap STR:LEN SRCLOC:SPELLED drop >str {: w:str :}
+   s" SOURCE-ROOT:CD" INCLUDE-FALSE SRCLOC:SPELLED drop {: w:str :}
    LINE-BLANK? if CURRENT$ type cr exit then
    w parse-name ROOT-SET ;
 ROOT-MOVER
@@ -1015,7 +1015,7 @@ ROOT-MOVER
    ix 1+ SLOT-N ! ;
 
 : POPPATH ( -- )
-   s" SOURCE-ROOT:POPPATH" dup STR:DATA swap STR:LEN SRCLOC:SPELLED drop >str
+   s" SOURCE-ROOT:POPPATH" INCLUDE-FALSE SRCLOC:SPELLED drop
    {: w:str :}
    SLOT-N @ SLOT-BASE @ = if
       s" E-SOURCE-ROOT" REJECTION:OPEN
@@ -2692,7 +2692,7 @@ private
 : LOAD-BEGINS ( str -- ) {: w:str :}
    DECL-OPEN? 0= if exit then
    OPENER @ CLOSER @
-   w STR:DATA w STR:LEN SRCLOC:SPELLED drop >str
+   w INCLUDE-FALSE SRCLOC:SPELLED drop
    UNCLOSED-LOAD
    ABANDON-XT @ execute  CLOSED
    EXIT-STATUS:REJECTED REJECTION:STOP ;
@@ -2997,11 +2997,12 @@ create SOURCE-ORIGINAL-REQUIRED-ENTRY 0 ,
 \ INTRINSIC and the loader ids, which are CHECK's, tag them.
 package CHECK
 EXPORT LOADER:INCLUDE-CHECK-PATH
+EXPORT LOADER:INCLUDE-FALSE
 EXPORT SOURCE-ROOT:LOAD-BEGINS
 global
 : include ( -- )
    s" include" LOAD-BEGINS
-   s" include" dup STR:DATA swap STR:LEN SRCLOC:SPELLED drop >str {: w:str :}
+   s" include" INCLUDE-FALSE SRCLOC:SPELLED drop {: w:str :}
    parse-name {: s:str :}
    s STR:LEN INCLUDE-CHECK-PATH
    w s INCLUDED-AS ;
@@ -3013,7 +3014,7 @@ create SOURCE-ORIGINAL-INCLUDE-ENTRY 0 ,
 
 : require ( -- )
    s" require" LOAD-BEGINS
-   s" require" dup STR:DATA swap STR:LEN SRCLOC:SPELLED drop >str {: w:str :}
+   s" require" INCLUDE-FALSE SRCLOC:SPELLED drop {: w:str :}
    parse-name {: s:str :}
    s STR:LEN INCLUDE-CHECK-PATH
    w s REQUIRED-AS ;

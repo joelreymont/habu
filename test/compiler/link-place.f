@@ -16,7 +16,12 @@
 \ `define-word`, exits 70 and writes no program. A stripped build of
 \ test/compiler/link-place-probe.f, whose MAIN reaches all four notes through
 \ GETENV, FS:EXISTS?, FS:TRY-LSTAT and COMPILE-READS:MISS, runs and its map
-\ holds no word of src/core/compile-reads.f.
+\ holds no word of src/core/compile-reads.f. A stripped build of
+\ test/compiler/link-place-paths.f, whose path words' records call
+\ SRCLOC:SPELLED, a note that looks names up, builds and runs: the path words
+\ answer good paths, an empty path throws E-PATH-RANGE, and a canon's relative
+\ answer stops CWD$ with its E-SOURCE-ROOT record and status 70. A program
+\ whose build failed is not run: its cases fail.
 \ Fixture words are PL- and defined once per process: the host checker keeps a
 \ symbol for each name a build defines.
 
@@ -87,9 +92,15 @@ create PROG-BUF PATH-CAP allot
    s" PL-GO-RUN" s" run-again" WRITE-PROG ;
 
 
+\ The exit code of program file, run with the arguments set, or -1 without a
+\ run when no build wrote it, so its cases fail where the spawn would throw.
+: PROG-RC ( CMD:command str -- CMD:command n ) {: file:str :}
+   file PROG$ FS:EXISTS? 0= if -1 exit then
+   file PROG$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N ;
+
 : RUN-PROG ( CMD:command str str -- CMD:command )
    {: file:str out:str :}
-   file PROG$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   file PROG-RC {: rc:n :}
    CMD:OUT$ out STR:=  rc 0=  and 0= if
       s" link-place: " type file type s"  exited " type rc .
       s" stdout: " type CMD:OUT$ type cr  s" stderr: " type CMD:ERR$ type cr
@@ -184,10 +195,28 @@ create PROG-BUF PATH-CAP allot
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
    s" probe: the build exits 0" T-LABEL  rc 0 T=
    CMD:RESET  s" probe" s" " RUN-PROG
+   rc 0<> if exit then                 \ a failed build wrote no map
    \ A map keeps the namespace row of every package the build loaded.
    s" probe: the map holds no word or alias of src/core/compile-reads.f" T-LABEL
    s" probe.map" s"  word loaded src/core/compile-reads.f" ROW? TFALSE
    s" probe.map" s"  alias loaded src/core/compile-reads.f" ROW? TFALSE ;
+
+\ Its own build: CWD$ calls COMPILE-READS:ROOT+, which takes its inputs and is
+\ no note, so this map holds compile-reads.f words that probe's must not.
+\ SRCLOC:SPELLED reaches scope-find, which a stripped program cannot run, so
+\ the build exits 0 only with every call of it left out.
+: PATHS-RUN ( CMD:command -- CMD:command )
+   s" --load" CMD:ARG+  s" tools/hb-build.f" CMD:ARG+
+   s" --" CMD:ARG+  s" test/compiler/link-place-paths.f" CMD:ARG+
+   s" -o" CMD:ARG+  s" paths" PROG$ CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME PROCESS:ENDING>RC RC>N {: rc:n :}
+   s" paths: the build exits 0" T-LABEL  rc 0 T=
+   CMD:RESET  s" paths" s\" yes\nyes\nyes\nyes\n" RUN-PROG
+   CMD:RESET  s" relative" CMD:ARG+  s" paths" PROG-RC {: bad:n :}
+   s" paths relative: the canon's answer stops CWD$ with its record" T-LABEL
+   CMD:ERR$ s" error[E-SOURCE-ROOT]: `SOURCE-INPUT:CANON` got `.`, which it answered with a relative path"
+   STR:CONTAINS? TTRUE
+   s" paths relative: the program exits 70" T-LABEL  bad 70 T= ;
 
 
 public
@@ -207,6 +236,7 @@ public
    [: UNSAFE-RUN ;] CMD:WITH-COMMAND
    [: DEFINE-WORD-RUN ;] CMD:WITH-COMMAND
    [: PROBE-RUN ;] CMD:WITH-COMMAND
+   [: PATHS-RUN ;] CMD:WITH-COMMAND
    ROOT$ FS:REMOVE-TREE
    T-REPORT ;
 

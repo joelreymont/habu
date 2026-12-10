@@ -18163,16 +18163,18 @@ public
       some OF SAME-ENTRY? ENDOF
    ;MATCH ;
 
-\ The token read last and true when it finds the same word as w; else w and false.
-\ A w of length 0 is spelled by no token.
-: SPELLED ( ^u8 n -- ^u8 n bool ) {: w:^ wu:n :}
-   wu 0= IF w wu 0 0= 0= EXIT THEN
+\ The token read last and true when it finds the same word as w; else w and b
+\ as given. A w of length 0 is spelled by no token. A note (LINKER's
+\ NOTE-TABLE): a stripped program reads no source, so it skips the call and
+\ keeps w and b, as a call that finds no token does.
+: SPELLED ( str bool -- str bool ) {: w:str b:bool :}
+   w STR:LEN 0= IF w b EXIT THEN
    TOKEN$ {: t:^ tu:n :}
-   tu 0= IF w wu 0 0= 0= EXIT THEN
-   w wu >str scope-find drop drop drop
+   tu 0= IF w b EXIT THEN
+   w scope-find drop drop drop
    t tu >str scope-find drop drop drop SAME-WORD?
-   IF t tu 0 0= EXIT THEN
-   w wu 0 0= 0= ;
+   IF t tu >str 0 0= EXIT THEN
+   w b ;
 ;package
 
 \ ---- the code ceiling ----------------------------------------------------------
