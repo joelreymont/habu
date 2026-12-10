@@ -354,6 +354,130 @@ s" Sun Nov  6 08:49:37 199x" DATE-HTTP-BAD
 s" Sun Nov  6 0x:49:37 1994" DATE-HTTP-BAD
 s" Sun Nov- 6 08:49:37 1994" DATE-HTTP-BAD
 
+: DATE-INSTANT= ( str str -- )
+   {: s:str utc:str :}   \ s is the instant utc writes
+   s DATE:PARSE-INSTANT MATCH option
+     none OF false TTRUE ENDOF                        \ an unexpected NONE fails
+     some OF utc DATE-TIMESTAMP= ENDOF
+   ;MATCH ;
+
+: DATE-INSTANT-BAD ( str -- )
+   DATE:PARSE-INSTANT MATCH option
+     none OF true TTRUE ENDOF
+     some OF drop false TTRUE ENDOF                   \ an unexpected SOME fails
+   ;MATCH ;
+
+s" 2026-10-02T14:31:00Z" s" 2026-10-02T14:31:00Z" DATE-INSTANT=
+s" 2026-10-02T14:31:00.1234567Z" s" 2026-10-02T14:31:00Z" DATE-INSTANT=
+s" 2026-10-02T14:31:00+02:00" s" 2026-10-02T12:31:00Z" DATE-INSTANT=
+s" 2026-10-02T14:31:00.5-05:30" s" 2026-10-02T20:01:00Z" DATE-INSTANT=
+s" 2026-01-01T00:30:00+01" s" 2025-12-31T23:30:00Z" DATE-INSTANT=
+s" 2026-12-31T23:30:00-01" s" 2027-01-01T00:30:00Z" DATE-INSTANT=
+s" 2026-10-02T14:31:00+23:59" s" 2026-10-01T14:32:00Z" DATE-INSTANT=
+s" 2016-12-31T23:59:60Z" s" 2017-01-01T00:00:00Z" DATE-INSTANT=
+s" 1969-12-31T23:59:59Z" s" 1969-12-31T23:59:59Z" DATE-INSTANT=
+s" " DATE-INSTANT-BAD
+s" 2026-10-02" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00.5" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00.Z" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00z" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00Z " DATE-INSTANT-BAD
+s" 2026-10-02 14:31:00Z" DATE-INSTANT-BAD
+s" 2026-10-02T14.31:00Z" DATE-INSTANT-BAD
+s" 2026-10-02T14:31.00Z" DATE-INSTANT-BAD
+s" 2026-09-31T14:31:00Z" DATE-INSTANT-BAD
+s" 2026-10-02T24:00:00Z" DATE-INSTANT-BAD
+s" 2026-10-02T14:60:00Z" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:61Z" DATE-INSTANT-BAD
+\ Offsets out of range or of another form.
+s" 2026-10-02T14:31:00+24:00" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00-24" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00+02:60" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00+" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00+2" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00+0200" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00+02-00" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00+0x:00" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00+02:0x" DATE-INSTANT-BAD
+s" 2026-10-02T14:31:00+02:00Z" DATE-INSTANT-BAD
+
+: DATE-BY= ( str str str -- )
+   {: s:str pattern:str ymd:str :}   \ s by the pattern is the day ymd writes
+   s pattern DATE:PARSE-FORMAT MATCH option
+     none OF false TTRUE ENDOF                        \ an unexpected NONE fails
+     some OF ymd DATE-FORMAT= ENDOF
+   ;MATCH ;
+
+: DATE-BY-BAD ( str str -- )
+   DATE:PARSE-FORMAT MATCH option
+     none OF true TTRUE ENDOF
+     some OF drop false TTRUE ENDOF                   \ an unexpected SOME fails
+   ;MATCH ;
+
+\ Dates as tender sites write them.
+s" 30.09.2026" s" DD.MM.YYYY" s" 2026-09-30" DATE-BY=
+s" 02/10/2026" s" DD/MM/YYYY" s" 2026-10-02" DATE-BY=
+s" 10/02/2026" s" MM/DD/YYYY" s" 2026-10-02" DATE-BY=
+s" 09-Dec-26" s" DD-MONTH-YY" s" 2026-12-09" DATE-BY=
+s" 07 Sep 2026" s" DD MONTH YYYY" s" 2026-09-07" DATE-BY=
+s" 10 September 2026" s" D MONTH YYYY" s" 2026-09-10" DATE-BY=
+s" 5 May 2022" s" D MONTH YYYY" s" 2022-05-05" DATE-BY=
+s" October 15, 2026" s" MONTH D, YYYY" s" 2026-10-15" DATE-BY=
+s" 05 OCTOBER 2026" s" D MONTH YYYY" s" 2026-10-05" DATE-BY=
+s" 5 oct 2026" s" D MONTH YYYY" s" 2026-10-05" DATE-BY=
+s" 29.02.2024" s" DD.MM.YYYY" s" 2024-02-29" DATE-BY=
+s" 31-Dec-99" s" DD-MONTH-YY" s" 2099-12-31" DATE-BY=
+
+: DATE-MONTH-BY= ( str n -- )
+   {: s:str m:n :}
+   s s" MONTH DD YYYY" DATE:PARSE-FORMAT MATCH option
+     none OF false TTRUE ENDOF                        \ an unexpected NONE fails
+     some OF 2026 m 1 DATE:YMD>DAYS T= ENDOF
+   ;MATCH ;
+s" January 01 2026" 1 DATE-MONTH-BY=
+s" February 01 2026" 2 DATE-MONTH-BY=
+s" March 01 2026" 3 DATE-MONTH-BY=
+s" April 01 2026" 4 DATE-MONTH-BY=
+s" May 01 2026" 5 DATE-MONTH-BY=
+s" June 01 2026" 6 DATE-MONTH-BY=
+s" July 01 2026" 7 DATE-MONTH-BY=
+s" August 01 2026" 8 DATE-MONTH-BY=
+s" September 01 2026" 9 DATE-MONTH-BY=
+s" October 01 2026" 10 DATE-MONTH-BY=
+s" November 01 2026" 11 DATE-MONTH-BY=
+s" December 01 2026" 12 DATE-MONTH-BY=
+
+\ Days off the calendar.
+s" 31.09.2026" s" DD.MM.YYYY" DATE-BY-BAD
+s" 31 September 2026" s" D MONTH YYYY" DATE-BY-BAD
+s" 29-Feb-26" s" DD-MONTH-YY" DATE-BY-BAD
+s" 00.09.2026" s" DD.MM.YYYY" DATE-BY-BAD
+s" 10/13/2026" s" DD/MM/YYYY" DATE-BY-BAD
+\ Text after the date or missing from it, and a wrong separator.
+s" 02/10/2026 14:31:00" s" DD/MM/YYYY" DATE-BY-BAD
+s" 15 October 2026," s" D MONTH YYYY" DATE-BY-BAD
+s" 30.09.20261" s" DD.MM.YYYY" DATE-BY-BAD
+s" 30.09.202" s" DD.MM.YYYY" DATE-BY-BAD
+s" 30.09." s" DD.MM.YYYY" DATE-BY-BAD
+s" " s" DD.MM.YYYY" DATE-BY-BAD
+s" 30/09/2026" s" DD.MM.YYYY" DATE-BY-BAD
+s" 30.09-2026" s" DD.MM.YYYY" DATE-BY-BAD
+\ A part of another width or no such name.
+s" 5.09.2026" s" DD.MM.YYYY" DATE-BY-BAD
+s" 015 October 2026" s" D MONTH YYYY" DATE-BY-BAD
+s"  October 2026" s" D MONTH YYYY" DATE-BY-BAD
+s" 09-Dec-2026" s" DD-MONTH-YY" DATE-BY-BAD
+s" 09-Dec-x6" s" DD-MONTH-YY" DATE-BY-BAD
+s" 09-Dex-26" s" DD-MONTH-YY" DATE-BY-BAD
+s" 15 Octobe 2026" s" D MONTH YYYY" DATE-BY-BAD
+s" 3x.09.2026" s" DD.MM.YYYY" DATE-BY-BAD
+\ A pattern that lacks a part reads no text.
+s" 30.09." s" DD.MM." DATE-BY-BAD
+s" 09.2026" s" MM.YYYY" DATE-BY-BAD
+s" 30 2026" s" DD YYYY" DATE-BY-BAD
+s" " s" " DATE-BY-BAD
+
 : DATE-WEEKDAY= ( n n n n -- )
    {: y:n m:n d:n want:n :}
    y m d DATE:YMD>DAYS DATE:DAYS>WEEKDAY want T= ;

@@ -8,6 +8,17 @@
 \ against the form, never the date; a leap second 60 reads as 59.
 \ RFC 850's two-digit year is the latest year whose timestamp exists and is
 \ no more than 50 calendar years after now.
+\ PARSE-INSTANT accepts YYYY-MM-DDTHH:MM:SS, an optional point and digits,
+\ which it drops, then Z or an offset +HH:MM, -HH:MM, +HH or -HH of hours 00-23
+\ and minutes 00-59; a second 60 is the next minute's first.
+\ PARSE-FORMAT reads a whole text by a pattern, such as DD.MM.YYYY or
+\ MONTH D, YYYY. A pattern's parts, in capitals, are
+\   DD     a day of two digits       D      a day of one digit or two
+\   MM     a month of two digits     MONTH  a month's English name, whole or its
+\   YYYY   a year of four digits            first three letters, in any case
+\   YY     a year of two digits, 2000 to 2099
+\ and every other byte matches itself. A pattern names the day, the month and
+\ the year once each; one that lacks any of them reads no text.
 \ FORMAT-YMD and FORMAT-EPOCH-UTC throw E-TIME-CAPACITY for a buffer shorter than
 \ LEN / TIME-LEN and E-TIME-RANGE for a year outside 0..9999, which four digits
 \ cannot write: FORMAT-EPOCH-UTC writes the seconds EPOCH-MIN..EPOCH-MAX.
@@ -216,6 +227,13 @@ public
       DATE-ZERO - swap DATE-BASE * +
    loop OPTION:SOME ;
 
+private
+: YMD-DAY ( n n n -- option<n> )
+   {: y:n m:n d:n :}   \ SOME Unix epoch day, NONE off the calendar or before year 0
+   y 0 < IF OPTION:NONE exit THEN
+   y m d VALID-YMD? IF y m d YMD>DAYS OPTION:SOME ELSE OPTION:NONE THEN ;
+public
+
 : PARSE-YMD ( str -- option<n> )
    {: s:str :}   \ SOME Unix epoch day, NONE on bad YYYY-MM-DD
    s STR:LEN LEN <> IF OPTION:NONE exit THEN
@@ -231,11 +249,7 @@ public
              {: m:n :}
              s STR:DATA DATE-MONTH-DASH 1+ DATE-PART-LEN N MATCH option
                none OF OPTION:NONE ENDOF
-               some OF
-                  {: d:n :}
-                  y m d VALID-YMD? IF y m d YMD>DAYS OPTION:SOME
-                  ELSE OPTION:NONE THEN
-               ENDOF
+               some OF {: d:n :} y m d YMD-DAY ENDOF
              ;MATCH
           ENDOF
         ;MATCH
@@ -292,7 +306,8 @@ public
 9999 12 31 YMD>DAYS 1+ SECONDS-DAY * 1- constant EPOCH-MAX        \ 9999-12-31T23:59:59Z
 
 private
-3 constant DATE-NAME-LEN                \ a month or short day name
+3 constant DATE-NAME-LEN                \ a short month or day name
+9 constant DATE-MONTH-LEN               \ the longest month name, September
 95 constant DATE-HOLE                   \ `_`, a field byte in a template
 1970 constant DATE-EPOCH-YEAR
 50 constant DATE-YEARS-AHEAD
@@ -338,24 +353,33 @@ private
    s short s" Saturday" DAY-NAME= or
    s short s" Sunday" DAY-NAME= or ;
 
+\ The English month names, each padded to DATE-MONTH-LEN bytes.
+: MONTH-NAMES ( -- str )
+   s" January  February March    April    May      June     July     August   SeptemberOctober  November December " ;
+
+: MONTH-AT ( n -- ^u8 )   \ where month 1..12's name starts
+   1- DATE-MONTH-LEN * MONTH-NAMES STR:DATA swap + ;
+
+: MONTH$ ( n -- str )   MONTH-AT DATE-MONTH-LEN >str STR:RTRIM ;
+
+: SHORT-MONTH$ ( n -- str )   MONTH-AT DATE-NAME-LEN >str ;
+
 : MONTH-NAME ( ^u8 n -- option<n> )
-   {: a:^ pos:n :}   \ SOME month 1..12 named at pos
-   s" JanFebMarAprMayJunJulAugSepOctNovDec" STR:DATA {: names:^ :}
-   DATE-DEC 0 ?do
-      a pos + DATE-NAME-LEN >str
-      names i DATE-NAME-LEN * + DATE-NAME-LEN >str STR:=
-      IF i 1+ unloop OPTION:SOME exit THEN
+   {: a:^ pos:n :}   \ SOME month 1..12 whose short name is at pos
+   DATE-DEC 1+ DATE-JAN ?do
+      a pos + DATE-NAME-LEN >str i SHORT-MONTH$ STR:=
+      IF i unloop OPTION:SOME exit THEN
    loop OPTION:NONE ;
 
-: HMS ( n n n -- option<n> )
-   {: h:n mi:n s:n :}   \ SOME seconds into the day
+: HMS ( n n n n -- option<n> )
+   {: h:n mi:n s:n last:n :}   \ SOME seconds into the day, a second past last read as last
    h DATE-HOUR-MAX >  mi DATE-MINUTE-MAX > or
    s DATE-LEAP-SECOND > or IF OPTION:NONE exit THEN
    h DATE-SECONDS-HOUR *  mi DATE-SECONDS-MINUTE * +
-   s DATE-SECOND-MAX min + OPTION:SOME ;
+   s last min + OPTION:SOME ;
 
-: CLOCK ( ^u8 n -- option<n> )
-   {: a:^ pos:n :}   \ SOME seconds into the day of HH:MM:SS at pos
+: CLOCK ( ^u8 n n -- option<n> )
+   {: a:^ pos:n last:n :}   \ SOME seconds into the day of HH:MM:SS at pos, as HMS
    a pos DATE-PART-LEN N MATCH option
      none OF OPTION:NONE ENDOF
      some OF
@@ -366,7 +390,7 @@ private
              {: mi:n :}
              a pos DATE-CLOCK-SECOND + DATE-PART-LEN N MATCH option
                none OF OPTION:NONE ENDOF
-               some OF {: s:n :} h mi s HMS ENDOF
+               some OF {: s:n :} h mi s last HMS ENDOF
              ;MATCH
           ENDOF
         ;MATCH
@@ -381,7 +405,7 @@ private
    s STR:DATA DATE-CLOCK-SECOND 1- + c@ DATE-COLON <> IF OPTION:NONE exit THEN
    s STR:DATA DATE-CLOCK-SECOND DATE-PART-LEN N MATCH option
      none OF OPTION:NONE ENDOF
-     some OF DATE-SECOND-MAX > IF OPTION:NONE ELSE s STR:DATA 0 CLOCK THEN ENDOF
+     some OF DATE-SECOND-MAX > IF OPTION:NONE ELSE s STR:DATA 0 DATE-SECOND-MAX CLOCK THEN ENDOF
    ;MATCH ;
 
 public
@@ -459,7 +483,7 @@ private
                none OF OPTION:NONE ENDOF
                some OF
                   {: yy:n :}
-                  a at width + 1+ CLOCK MATCH option
+                  a at width + 1+ DATE-SECOND-MAX CLOCK MATCH option
                     none OF OPTION:NONE ENDOF
                     some OF
                        {: s:n :}
@@ -504,7 +528,7 @@ private
                none OF OPTION:NONE ENDOF
                some OF
                   {: y:n :}
-                  a DATE-ASCTIME-CLOCK CLOCK MATCH option
+                  a DATE-ASCTIME-CLOCK DATE-SECOND-MAX CLOCK MATCH option
                     none OF OPTION:NONE ENDOF
                     some OF {: s:n :} y m d s MOMENT ENDOF
                   ;MATCH
@@ -524,6 +548,142 @@ public
    s STR:LEN RFC850-TEMPLATE STR:LEN - {: k:n :}
    s k RFC850-TEMPLATE TEMPLATE? IF s STR:DATA k >str now RFC850 exit THEN
    OPTION:NONE ;
+
+private
+-1 constant DATE-UNREAD                 \ a number no digits or name gave
+2000 constant DATE-SHORT-CENTURY        \ the century of a pattern's YY
+3 constant DATE-OFFSET-MINUTE           \ the minutes of HH:MM
+
+: INSTANT-TEMPLATE ( -- str ) s" ____-__-__T__:__:__" ;
+: OFFSET-TEMPLATE ( -- str ) s" __:__" ;
+
+: AFTER ( str n -- str )
+   {: s:str n:n :}   \ the text past its first n bytes, empty for a shorter one
+   s STR:LEN n min {: k:n :}
+   s k s STR:LEN k - STR:SLICE ;
+
+: NUMBER ( str n -- n )
+   {: s:str width:n :}   \ the first width digits' number, or DATE-UNREAD
+   s STR:LEN width < IF DATE-UNREAD exit THEN
+   s STR:DATA 0 width N MATCH option
+     none OF DATE-UNREAD ENDOF
+     some OF ENDOF
+   ;MATCH ;
+
+: AFTER-FRACTION ( str -- str )
+   {: s:str :}   \ the text past a point and its digits; a point without digits stays
+   s s" ." STR:STARTS-WITH? 0= IF s exit THEN
+   1 begin
+      dup s STR:LEN < IF s STR:DATA over + c@ DIGIT? ELSE false THEN
+   while 1+ repeat {: end:n :}
+   end 1 = IF s ELSE s end AFTER THEN ;
+
+: OFFSET-SIZE ( str -- option<n> )
+   {: s:str :}   \ SOME seconds of HH or HH:MM
+   s STR:LEN DATE-PART-LEN = {: hours:bool :}
+   hours  s 0 OFFSET-TEMPLATE TEMPLATE?  or 0= IF OPTION:NONE exit THEN
+   s DATE-PART-LEN NUMBER {: h:n :}
+   hours IF 0 ELSE s DATE-OFFSET-MINUTE AFTER DATE-PART-LEN NUMBER THEN {: mi:n :}
+   h DATE-UNREAD =  mi DATE-UNREAD = or IF OPTION:NONE exit THEN
+   h mi 0 DATE-SECOND-MAX HMS ;
+
+: OFFSET ( str -- option<n> )
+   {: s:str :}   \ SOME seconds east of UTC
+   s s" Z" STR:= IF 0 OPTION:SOME exit THEN
+   s s" +" STR:STARTS-WITH? IF s 1 AFTER OFFSET-SIZE exit THEN
+   s s" -" STR:STARTS-WITH? 0= IF OPTION:NONE exit THEN
+   s 1 AFTER OFFSET-SIZE MATCH option
+     none OF OPTION:NONE ENDOF
+     some OF negate OPTION:SOME ENDOF
+   ;MATCH ;
+
+public
+: PARSE-INSTANT ( str -- option<n> )
+   {: s:str :}   \ SOME epoch seconds, NONE on text not in the header's form
+   s STR:LEN DATE-Z-POS <= IF OPTION:NONE exit THEN
+   s 0 DATE-Z-POS STR:SLICE 0 INSTANT-TEMPLATE TEMPLATE? 0= IF OPTION:NONE exit THEN
+   s 0 LEN STR:SLICE PARSE-YMD MATCH option
+     none OF OPTION:NONE ENDOF
+     some OF
+        {: days:n :}
+        s STR:DATA DATE-HOUR-POS DATE-LEAP-SECOND CLOCK MATCH option
+          none OF OPTION:NONE ENDOF
+          some OF
+             {: second:n :}
+             s DATE-Z-POS AFTER AFTER-FRACTION OFFSET MATCH option
+               none OF OPTION:NONE ENDOF
+               some OF
+                  {: east:n :}
+                  days SECONDS-DAY * second + east - OPTION:SOME
+               ENDOF
+             ;MATCH
+          ENDOF
+        ;MATCH
+     ENDOF
+   ;MATCH ;
+private
+
+: OPENS-WITH? ( str str -- bool )
+   {: s:str t:str :}   \ the text opens with t, in any case
+   s STR:LEN t STR:LEN < IF false exit THEN
+   s 0 t STR:LEN STR:SLICE t STR:=CI ;
+
+: NAME-WIDTH ( str n -- n )
+   {: s:str m:n :}   \ the length of month m's name the text opens with, 0 for none
+   s m MONTH$ OPENS-WITH? IF m MONTH$ STR:LEN exit THEN
+   s m SHORT-MONTH$ OPENS-WITH? IF DATE-NAME-LEN ELSE 0 THEN ;
+
+: OPENING-MONTH ( str -- n n )
+   {: s:str :}   \ the month the text opens with and its name's length
+   DATE-DEC 1+ DATE-JAN ?do
+      s i NAME-WIDTH dup 0 > IF i swap unloop exit THEN drop
+   loop DATE-UNREAD 0 ;
+
+: DAY-WIDTH ( str -- n )   \ the digits a part D reads
+   1 AFTER 1 NUMBER DATE-UNREAD = IF 1 ELSE DATE-PART-LEN THEN ;
+
+: SHORT-YEAR ( str -- n )
+   DATE-PART-LEN NUMBER dup DATE-UNREAD <> IF DATE-SHORT-CENTURY + THEN ;
+
+\ The day of the text s by the pattern p, given the year, month and day read
+\ before them. A part that does not read leaves DATE-UNREAD, which no day has.
+: READ-PARTS ( str str n n n -- option<n> )
+   {: s:str p:str y:n m:n d:n :}
+   p STR:LEN 0= IF
+      s STR:LEN 0= IF y m d YMD-DAY ELSE OPTION:NONE THEN exit
+   THEN
+   p s" YYYY" STR:STARTS-WITH? IF
+      s DATE-YEAR-LEN AFTER  p DATE-YEAR-LEN AFTER
+      s DATE-YEAR-LEN NUMBER m d RECURSE exit
+   THEN
+   p s" YY" STR:STARTS-WITH? IF
+      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
+      s SHORT-YEAR m d RECURSE exit
+   THEN
+   p s" MONTH" STR:STARTS-WITH? IF
+      s OPENING-MONTH {: month:n width:n :}
+      s width AFTER  p s" MONTH" STR:LEN AFTER
+      y month d RECURSE exit
+   THEN
+   p s" MM" STR:STARTS-WITH? IF
+      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
+      y s DATE-PART-LEN NUMBER d RECURSE exit
+   THEN
+   p s" DD" STR:STARTS-WITH? IF
+      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
+      y m s DATE-PART-LEN NUMBER RECURSE exit
+   THEN
+   p s" D" STR:STARTS-WITH? IF
+      s DAY-WIDTH {: width:n :}
+      s width AFTER  p 1 AFTER
+      y m s width NUMBER RECURSE exit
+   THEN
+   s p 0 1 STR:SLICE STR:STARTS-WITH? 0= IF OPTION:NONE exit THEN
+   s 1 AFTER  p 1 AFTER  y m d RECURSE ;
+public
+
+: PARSE-FORMAT ( str str -- option<n> )   \ SOME Unix epoch day of a text by a pattern
+   DATE-UNREAD DATE-UNREAD DATE-UNREAD READ-PARTS ;
 
 \ The UTC year, month and day of epoch seconds, before 1970 too.
 : EPOCH>YMD ( n -- n n n )   DAY-SECOND drop DAYS>YMD ;
