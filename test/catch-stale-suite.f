@@ -36,6 +36,8 @@ public
 
 variable CS-TICK
 variable CS-TICK2
+defer CS-GEN ( -- a )
+: CS-P-ID ( ^b -- ^b ) ;
 16 BUFFER: CS-FIN
 : WBOOM ( ^u8 -- ) drop E-CS-BOOM throw ;
 : WMAYBE ( ^u8 -- ^u8 ) dup c@ 0= IF E-CS-BOOM throw THEN ;
@@ -591,6 +593,16 @@ STRUCTURE cspt
    \ a cell the body turns linear is stale with the linear type: no drop discards it
    s" B24 ( -- ) 5 CS-TICK [: CS-TICK @ 0= if 7 throw then swap CS-LEASE swap ;] catch drop drop drop"
       CS-CODE<  s\" \"code\":\"E-LINEAR-DROP\"" CS-CODE?  CS-CODE-END
+   \ an address the reshaping body pushes is intact: a literal the catch runs at once
+   \ meets the input's address by changing only the literal's vars
+   s" B25 ( n n ^n -- n ) [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME CS-TICK ;] catch drop @ nip"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ a copy of the literal outlives the catch: the address it pushes is stale
+   s" B26 ( n n ^n -- n ) [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME CS-TICK ;] dup {: q :} catch drop @ nip"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ an older var the body binds to an address over the literal's var: the address is stale
+   s" B27 ( n n ^n -- n ) CS-GEN {: g :} [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME g CS-P-ID ;] catch drop @ nip"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
    \ the reshaped cells above an option of open width keep their types with no throw
    1 CS-TICK !  CS-OPEN-RESHAPE-RT 0 T=  0 CS-TICK !
    \ a join of two literals that each overwrite the bundle below the address: the address is stale

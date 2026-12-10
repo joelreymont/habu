@@ -1051,7 +1051,7 @@ OPTION-CELL SR-CHUNK   variable SR-USED   variable SR-SIZE
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE maps the arena on first use.
 1280 constant MAXTV-INIT
-24 constant TV-PLANES
+25 constant TV-PLANES
 $7FFFFFFFFFFFFFFF TV-PLANES CELL * / constant TV-MAX-CAP
 variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
@@ -1080,6 +1080,8 @@ TABLE-BASE EC-LET-P
 \ One plus the trail index of a var's latest standing TVT entry; with none
 \ standing, 0 or one plus the index of an entry since dropped.
 TABLE-BASE TVT-AT-P
+\ The OLDR-GEN of the latest REACH-OLD that reached the var or row id.
+TABLE-BASE OLDR-P
 
 : TV-BYTES ( n -- n ) TV-PLANES * cells ;
 : TV-PLANE ( ^a n n -- ^a ) {: base:^ cap:n plane:n :}
@@ -1118,6 +1120,7 @@ TABLE-BASE TVT-AT-P
    base cap 21 TV-PLANE EC-LET-P !
    base cap 22 TV-PLANE QCON-SEEN-P !
    base cap 23 TV-PLANE TVT-AT-P !
+   base cap 24 TV-PLANE OLDR-P !
    cap TV-CAP ! ;
 
 
@@ -1161,6 +1164,7 @@ TABLE-BASE TVT-AT-P
 : NSCOPE ( -- ^n ) TV-READY NSCOPE-P @ ;
 : TVP ( -- ^n ) TV-READY TVP-P @ ;
 : TVT-AT ( -- ^n ) TV-READY TVT-AT-P @ ;
+: OLDR ( -- ^n ) TV-READY OLDR-P @ ;
 : QCON-IDS ( -- ^n ) TV-READY QCON-IDS-P @ ;
 : QCON-KINDS ( -- ^n ) TV-READY QCON-KINDS-P @ ;
 : QCON-RIDS ( -- ^n ) TV-READY QCON-RIDS-P @ ;
@@ -9104,13 +9108,63 @@ variable CWIN-KEPT                  \ the run cell's Q>KEPT bits, none when a ce
    loop drop ;
 
 
-\ Whether the trail above MARK binds (tags 0, 1) or raises (2, 3, 8) a var or row minted
-\ below FLOOR; a relink or turn bit (12-14) moves no type: an unlink is rebound as tag 0.
+variable OLDR-GEN
+
+\ Stamps every unbound var and row x holds; a param or quotation term is walked once.
+: REACH-WALK ( n -- ) {: x:n :}
+   x E-RES {: t:n :}
+   t TAG S-PUSH = IF
+      t BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         P>REST R-RES
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   t ISVAR  t ISROW or IF OLDR-GEN @  t PAY cells OLDR +  ! EXIT THEN
+   t TAG T-STALE = IF t STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-PTR = IF t PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-SCOPE = IF
+      t SCOPE-PARENT@ TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t SCOPE-SECOND@ TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-FORALL = IF
+      t F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   t TAG T-QUOT =  t TAG T-PARAM = or 0= IF EXIT THEN
+   t 0 TWALK-PASSED? IF EXIT THEN
+   t 0 TWALK-PASS
+   t TAG T-QUOT = IF
+      t Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      t Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   0 BEGIN dup t PARAM>ARGC < WHILE
+      t over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      1 +
+   REPEAT drop ;
+
+\ Stamps what a var or row minted below FLOOR and bound since trail height MARK holds:
+\ a change to it changes that older one too.
+: REACH-OLD ( n n -- ) {: floor:n mark:n :}
+   OLDR-GEN @ 1 + OLDR-GEN !  TWALK-RESET
+   TRAIL-N @ mark ?do
+      i cells TRAIL + @ {: e:n :}
+      e 15 and {: tag:n :}   e 4 rshift {: id:n :}
+      tag 2 <  id floor < and IF
+         tag 1 = IF id MK-ROW ELSE id MK-VAR THEN REACH-WALK
+      THEN
+   loop ;
+
+\ Whether the trail above MARK binds (0, 1) or raises (2, 3, 8) a var or row below FLOOR or
+\ stamped by the latest REACH-OLD; an unlink (12-14) is rebound as tag 0, so moves no type.
 : TRAIL-CHANGES-OLD? ( n n -- bool ) {: floor:n mark:n :}
    TRAIL-N @ mark ?do
       i cells TRAIL + @ {: e:n :}
-      e 15 and {: tag:n :}
-      tag 4 <  tag 8 = or  e 4 rshift floor <  and IF RES-TRUE unloop EXIT THEN
+      e 15 and {: tag:n :}   e 4 rshift {: id:n :}
+      tag 4 <  tag 8 = or IF
+         id floor <  id cells OLDR + @ OLDR-GEN @ = or IF RES-TRUE unloop EXIT THEN
+      THEN
    loop RES-FALSE ;
 
 : QUOT-TAIL-HELD? ( n n n -- bool ) {: t:n floor:n mark:n :}
@@ -9423,10 +9477,10 @@ XEDGES-MASK-INSTALL
    a b ROW-JOIN-PREP {: ca:n cb:n :}
    ca  ca cb UNIFY-JOIN ;
 
-\ An `open` window's body can reach the row below its cnt fixed cells: on the
-\ exceptional edge each cell there is uncertain and its tail stale.
-: ROW-STALE-FROM ( n n n n n n bool bool -- n )
-   {: row:n normal:n thrown:n cnt:n d:n mask:n exceptional:bool open:bool :}
+\ An `open` window's body can reach the row below its cnt fixed cells: on the exceptional
+\ edge each cell there is uncertain and its tail stale. The catch owns vars from IFLOOR, at IMARK.
+: ROW-STALE-FROM ( n n n n n n bool bool n n -- n )
+   {: row:n normal:n thrown:n cnt:n d:n mask:n exceptional:bool open:bool ifloor:n imark:n :}
    cnt 0=  exceptional open and 0=  and IF row EXIT THEN
    row R-RES {: r:n :}
    r TAG S-PUSH <> IF
@@ -9440,16 +9494,17 @@ XEDGES-MASK-INSTALL
       thrown R-RES dup TAG S-PUSH <> IF drop 0 THEN
    THEN {: th:n :}
    r P>REST  body 0= IF 0 ELSE body P>REST THEN  th 0= IF 0 ELSE th P>REST THEN
-   cnt 0= IF 0 ELSE cnt 1 - THEN  d 1 + mask exceptional open RECURSE {: rest:n :}
+   cnt 0= IF 0 ELSE cnt 1 - THEN  d 1 + mask exceptional open ifloor imark RECURSE {: rest:n :}
    exceptional IF
       cnt 0=  d XMASK-BITS >= or IF RES-TRUE ELSE mask 1 d lshift and 0= THEN
    ELSE RES-FALSE THEN {: uncertain:bool :}
-   \ left in place by a throw: either path's value, the body's where code is 0;
-   \ stale where the two types meet only by changing an older var, or not at all
-   FV @ TRAIL-N @ {: floor:n mark:n :}
+   \ left in place by a throw: either path's value, the body's where code is 0; stale where
+   \ the types meet not at all, or only by changing a var the catch does not own or one it reaches
    exceptional  uncertain 0= and  body 0 <> and  th 0 <> and IF
+      ifloor imark REACH-OLD
+      TRAIL-N @ {: mark:n :}
       U-TRIAL  th 0 P-COPY  body 0 P-COPY  CATCH-MEET
-      dup IF drop floor mark TRAIL-CHANGES-OLD? 0= THEN
+      dup IF drop ifloor mark TRAIL-CHANGES-OLD? 0= THEN
       dup 0= IF U-UNFAIL THEN  dup ;U-TRIAL
    ELSE 0 RES-FALSE THEN {: met:n joined:bool :}
    exceptional  body 0 <> and  joined 0= and  uncertain or {: stale:bool :}
@@ -9461,9 +9516,9 @@ XEDGES-MASK-INSTALL
    stale joined or IF normal copy ROW-NORMAL-PROOF THEN
    copy ;
 
-: ROW-STALE-TOP ( n n n n n bool bool -- n )
-   {: row:n normal:n thrown:n cnt:n mask:n exceptional:bool open:bool :}
-   row normal thrown cnt 0 mask exceptional open ROW-STALE-FROM ;
+: ROW-STALE-TOP ( n n n n n bool bool n n -- n )
+   {: row:n normal:n thrown:n cnt:n mask:n exceptional:bool open:bool ifloor:n imark:n :}
+   row normal thrown cnt 0 mask exceptional open ifloor imark ROW-STALE-FROM ;
 
 \ The fit as a trial: a meet that fails is taken back with its failure record,
 \ so a body that changes the stack is judged on rows the trial left alone.
@@ -9506,6 +9561,10 @@ XEDGES-MASK-INSTALL
    MDIAG @ 0=  FAILSET @ 0= and IF t MDIAG-CELL ! THEN
    MD-CATCH-LINEAR CATCH-SHAPE-REJECT ;
 
+\ The literal the last `;]` closed, the floor of the vars it owns and its frame's trail mark,
+\ kept only through the token after that `;]`: no copy of the literal exists before it runs.
+variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variable CLOSED-LIT-MARK
+
 : RSCATCH
    \ Catchable `throw` is not process no-return. `die` remains separate
    \ no-return metadata because it cannot be recovered by a quotation catch.
@@ -9519,6 +9578,9 @@ XEDGES-MASK-INSTALL
    OK @ borrows and IF STEP-UNDERFLOW! THEN
    tv T-RES QTT !
    QTT @ TAG T-QUOT = IF pre ROW-QUOT ELSE 0 THEN {: own:n :}   \ the unify held: pre's top is the cell popped
+   \ A catch of the literal just closed is its only run, so the literal's vars are its own.
+   own 0 <>  own CLOSED-LIT @ = and IF CLOSED-LIT-FLOOR @ CLOSED-LIT-MARK @
+   ELSE FV @ TRAIL-N @ THEN {: ifloor:n imark:n :}
    QTT @ TAG T-QUOT = IF
      QTT @ QUOT-APPLY-INST QTT !
      QTT @ Q>DIN QUOT-TAIL-OWN?  QTT @ Q>RIN QUOT-TAIL-OWN?
@@ -9578,15 +9640,15 @@ XEDGES-MASK-INSTALL
            \ are the output's only when both rows' cells are known and as many
            outs CWIN-DTERMS @ =  window CWIN-DTERMS @ ROW-WIDTHS-OPEN? 0= and
            dout outs ROW-WIDTHS-OPEN? 0= and IF
-              dout dout window outs CWIN-DMASK @ own Q>XHAS dopen ROW-STALE-TOP
-           ELSE DCUR @ DCUR @ DCUR @ outs 0 own Q>XHAS dopen ROW-STALE-TOP THEN DCUR !
+              dout dout window outs CWIN-DMASK @ own Q>XHAS dopen ifloor imark ROW-STALE-TOP
+           ELSE DCUR @ DCUR @ DCUR @ outs 0 own Q>XHAS dopen ifloor imark ROW-STALE-TOP THEN DCUR !
         ELSE
            \ the normal row walks beside the live one, so it is expanded alike
            noret IF 0 ELSE QTT @ Q>DOUT CWIN-DTERMS @ ROW-EXPAND-TERMS THEN {: nd:n :}
-           DCUR @ nd DCUR @ CWIN-DTERMS @ CWIN-DMASK @ own Q>XHAS dopen ROW-STALE-TOP DCUR !
+           DCUR @ nd DCUR @ CWIN-DTERMS @ CWIN-DMASK @ own Q>XHAS dopen ifloor imark ROW-STALE-TOP DCUR !
            window CWIN-DTERMS @  CWIN-KEPT @ own Q>XHAS IF CWIN-DMASK @ and THEN  ARGS-RETURN
         THEN
-        RCUR @ nr RCUR @ CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ROW-STALE-TOP RCUR !
+        RCUR @ nr RCUR @ CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ifloor imark ROW-STALE-TOP RCUR !
      THEN
      \ Only a throw the walk did not see gets past this catch; the catch's own
      \ failure decides the body first.
@@ -27173,6 +27235,8 @@ variable QTMP
      ty  CF@A  MK-PUSH {: lit:n :}
      CP-QUOT 0 QTMP @ noret IF QUOT-NORET ELSE 0 THEN CP-NEW lit P-PROOF!
      lit DCUR !
+     QTMP @ CLOSED-LIT !  TOKIX @ 1 + CLOSED-LIT-TOK !
+     floor CLOSED-LIT-FLOOR !  CF-TOP CF.TM @ CLOSED-LIT-MARK !
      CF-LOC-REST
      CF-DROP THEN ;
 
@@ -29329,6 +29393,7 @@ variable POST-A0
    s STR:DATA TOK-SPELL-A !  s STR:LEN TOK-SPELL-U !  0 CREJECT !  0 CRTGT !
    0 CUSING !  -1 USING-HOLD !
    s TOKFOLD drop
+   TOKIX @ CLOSED-LIT-TOK @ <> IF 0 CLOSED-LIT ! THEN
    BWIN-UNJUDGED @ 0 <> {: unj:bool :}       \ judged per token: OK := incoming AND this token
    OK @ {: ok-in:n :}  UNCK @ {: unck-in:n :}    \ an uncheckable token fails with OK still set
    FAILSET @ {: pin-in:n :}
