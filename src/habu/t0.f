@@ -1119,6 +1119,15 @@ variable PENDING
    drop
    TOP MAT  TOP REMOVE  0 c COMPARE-LIT ;
 
+\ A literal operand takes a vreg: arm64's csel and x86-64's cmov read two registers.
+: MINMAX2 ( [ n n -- n ] cc -- ) {: c:cc :}
+   2 ENSURE
+   CONST2? if FOLD2 exit then
+   drop
+   INTO-SECOND {: d:vreg s:vreg :}
+   d s c EMIT-MINMAX
+   TOP REMOVE ;
+
 \ Whether the innermost recorded layout (STEERING) names vreg r.
 : LAID? ( vreg -- bool ) {: r:vreg :}
    STEERING {: s:n :}
@@ -2241,6 +2250,7 @@ variable THROW-REC                   \ throw's
    s" atomic!" 78 OP-MAP  s" atomic-u32@" 79 OP-MAP  s" atomic-u32!" 80 OP-MAP
    s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
    s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
+   s" max" 88 OP-MAP  s" min" 89 OP-MAP
    s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
@@ -2540,6 +2550,8 @@ DYNAMIC-BUFFER HOP-SLOT n
       86 of a CELL1 TUCK1 CELL-W false FETCH [: + ;] OP-ADD true ALU2 SWAP1 CELL-W STORE
          true endof
       87 of a CELL1 [: 0<> bool>n ;] CC-NE CMP0 true endof
+      88 of a CELL1 [: max ;] CC-GE MINMAX2 true endof
+      89 of a CELL1 [: min ;] CC-LE MINMAX2 true endof
       NO-INLINE
    endcase ;
 

@@ -523,6 +523,11 @@ variable LINKED                       \ nonzero once this unit calls
 : CLZ ( vreg -- ) REG dup ENC-CLZ W ;
 : CTZ ( vreg -- ) REG {: r:n :}  r r ENC-RBIT W  r r ENC-CLZ W ;
 
+\ csel keeps d where the compare's condition holds.
+: MINMAX ( vreg vreg cc -- ) {: d:vreg s:vreg c:cc :}
+   d REG s REG ENC-CMP W
+   d REG d REG s REG c CC>N CONDS @ ENC-CSEL W ;
+
 : CMP ( vreg vreg -- )
    {: a:vreg b:vreg :}
    a REG b REG ENC-CMP W ;
@@ -825,6 +830,7 @@ variable LINKED                       \ nonzero once this unit calls
    ['] NOT k EMIT-NOT-XT !
    ['] CLZ k EMIT-CLZ-XT !
    ['] CTZ k EMIT-CTZ-XT !
+   ['] MINMAX k EMIT-MINMAX-XT !
    ['] ATOMIC-FETCH k EMIT-ATOMIC-FETCH-XT !
    ['] ATOMIC-FETCH32 k EMIT-ATOMIC-FETCH32-XT !
    ['] ATOMIC-STORE k EMIT-ATOMIC-STORE-XT !

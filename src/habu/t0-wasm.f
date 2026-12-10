@@ -390,6 +390,12 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : CLZ ( vreg -- ) {: d:vreg :}  d GET-REG  OP-I64-CLZ B,  d SET-REG ;
 : CTZ ( vreg -- ) {: d:vreg :}  d GET-REG  OP-I64-CTZ B,  d SET-REG ;
 
+\ select answers d where the condition holds, else s.
+: MINMAX ( vreg vreg cc -- ) {: d:vreg s:vreg c:cc :}
+   d GET-REG  s GET-REG
+   d GET-REG  s GET-REG  c COND B,
+   OP-SELECT B,  d SET-REG ;
+
 \ The compare copies its operands into CA and CB: the moves before its reader
 \ may overwrite the vregs, and none of them writes CA or CB.
 : CMP ( vreg vreg -- ) {: a:vreg b:vreg :}
@@ -770,6 +776,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] NOT k EMIT-NOT-XT !
    ['] CLZ k EMIT-CLZ-XT !
    ['] CTZ k EMIT-CTZ-XT !
+   ['] MINMAX k EMIT-MINMAX-XT !
    ['] ATOMIC-FETCH k EMIT-ATOMIC-FETCH-XT !
    ['] ATOMIC-FETCH32 k EMIT-ATOMIC-FETCH32-XT !
    ['] ATOMIC-STORE k EMIT-ATOMIC-STORE-XT !

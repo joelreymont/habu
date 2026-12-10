@@ -218,25 +218,26 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
 [then]
 
 
-\ Package D in d.f: division, max, invert and rshift, atomics and views through
-\ words whose operands are not literals at the call.
+\ Package D in d.f: division, max, min, invert and rshift, atomics and views
+\ through words whose operands are not literals at the call.
 : D! ( -- )
    SB-RESET
    S\" package D\nprivate\nvariable CELL0\nvariable SPOT\n" SB-APPEND
    S\" : DIV ( n n -- n ) / ;\n: REM ( n n -- n ) mod ;\n: BIG ( n n -- n ) max ;\n" SB-APPEND
    S\" : MIN-N ( -- n ) 1 63 lshift ;\n: FAIL ( n -- ) throw ;\n" SB-APPEND
-   S\" : FLIP ( n -- n ) invert 3 rshift ;\npublic\n" SB-APPEND
+   S\" : SMALL ( n n -- n ) min ;\n: FLIP ( n -- n ) invert 3 rshift ;\npublic\n" SB-APPEND
    S\" : MAIN ( -- )\n   17 5 DIV 3 <> if 1 FAIL then  17 5 REM 2 <> if 2 FAIL then\n" SB-APPEND
    S\"    -17 5 DIV -3 <> if 3 FAIL then  -17 5 REM -2 <> if 4 FAIL then\n" SB-APPEND
    S\"    MIN-N -1 DIV MIN-N <> if 5 FAIL then  MIN-N -1 REM 0 <> if 6 FAIL then\n" SB-APPEND
-   S\"    -3 7 BIG 7 <> if 7 FAIL then  7 -3 BIG 7 <> if 8 FAIL then\n" SB-APPEND
    S\"    5 CELL0 atomic!  CELL0 @ 5 <> if 9 FAIL then\n" SB-APPEND
    S\"    5 9 CELL0 atomic-cas 5 <> if 10 FAIL then  CELL0 @ 9 <> if 11 FAIL then\n" SB-APPEND
    S\"    5 1 CELL0 atomic-cas 9 <> if 12 FAIL then  CELL0 @ 9 <> if 13 FAIL then\n" SB-APPEND
    S\"    4 CELL0 atomic-add 9 <> if 17 FAIL then  CELL0 @ 13 <> if 18 FAIL then\n" SB-APPEND
+   S\"    -3 SPOT !  SPOT @ 7 BIG 7 <> if 7 FAIL then  7 SPOT @ BIG 7 <> if 8 FAIL then\n" SB-APPEND
+   S\"    SPOT @ 7 SMALL -3 <> if 19 FAIL then\n" SB-APPEND
+   S\"    5 SPOT !  SPOT @ FLIP $1FFFFFFFFFFFFFFF <> if 16 FAIL then\n" SB-APPEND
    S\"    77 SPOT !  SPOT byte-view c@ 77 <> if 14 FAIL then\n" SB-APPEND
-   S\"    SPOT cell-view @ 77 <> if 15 FAIL then\n" SB-APPEND
-   S\"    5 FLIP $1FFFFFFFFFFFFFFF <> if 16 FAIL then ;\n;package\n" SB-APPEND
+   S\"    SPOT cell-view @ 77 <> if 15 FAIL then ;\n;package\n" SB-APPEND
    SB$ s" d.f" SOURCE! ;
 
 
@@ -778,7 +779,7 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    S\" : MAIN ( -- ) 75 emit K:MAIN 68 emit D:MAIN 77 emit M:MAIN " TEXT+
    S\" 88 emit X:MAIN 67 emit C:MAIN 71 emit G:MAIN 65 emit A:MAIN ;\n" TEXT+
    TEXT TEXT-U @ >str s" pass.f" SOURCE!
-   s" seven programs in one module each run to their end: recursion, a loop, variables and a quotation; division, max, invert and rshift, atomics and views; map-anon and munmap; execute; catch and finally; a DYNAMIC-BUFFER reserved larger; the other atomics" T-LABEL
+   s" seven programs in one module each run to their end: recursion, a loop, variables and a quotation; division, max, min, invert and rshift, atomics and views; map-anon and munmap; execute; catch and finally; a DYNAMIC-BUFFER reserved larger; the other atomics" T-LABEL
    s" pass.wasm" BUILD 0 T=
    RAN 0 T=
    WASM-HARNESS:THROW-CODE 0 T=

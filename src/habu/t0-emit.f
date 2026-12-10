@@ -430,6 +430,7 @@ ARCHES TYPED-BUFFER EMIT-NEG-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-NOT-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-CLZ-XT [ vreg -- ]
 ARCHES TYPED-BUFFER EMIT-CTZ-XT [ vreg -- ]
+ARCHES TYPED-BUFFER EMIT-MINMAX-XT [ vreg vreg cc -- ]
 ARCHES TYPED-BUFFER EMIT-ATOMIC-FETCH-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-ATOMIC-FETCH32-XT [ vreg vreg -- ]
 ARCHES TYPED-BUFFER EMIT-ATOMIC-STORE-XT [ vreg vreg -- ]
@@ -498,6 +499,12 @@ ARCHES TYPED-BUFFER EMIT-F>S-XT [ vreg vreg -- ]
 : EMIT-NOT ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-NOT-XT @ execute ;
 : EMIT-CLZ ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-CLZ-XT @ execute ;
 : EMIT-CTZ ( vreg -- ) dup CACHE-DROP  CUR @ EMIT-CTZ-XT @ execute ;
+
+\ d keeps its value where d c s holds, signed, else takes s's: CC-GE makes
+\ `max`, CC-LE `min`. d may be s; every other vreg keeps its value, and the
+\ condition codes may be overwritten.
+: EMIT-MINMAX ( vreg vreg cc -- ) {: d:vreg s:vreg c:cc :}
+   d CACHE-DROP  d s c CUR @ EMIT-MINMAX-XT @ execute ;
 
 \ Each atomic orders memory as the kernel's primitive body does. EMIT-ATOMIC-ADD
 \ and EMIT-ATOMIC-CAS write the value the cell held over n or e, which shares no

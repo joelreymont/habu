@@ -590,6 +590,11 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    RAX 64 >IMM32 SINK ENC-MOV-RI32
    r r SINK ENC-BSF  C-E r RAX SINK ENC-CMOVCC ;
 
+\ cmov takes s where the condition fails.
+: MINMAX ( vreg vreg cc -- ) {: d:vreg s:vreg c:cc :}
+   d REG s REG SINK ENC-CMP-RR
+   c CC-NOT COND d REG s REG SINK ENC-CMOVCC ;
+
 : CMP ( vreg vreg -- )
    {: a:vreg b:vreg :}
    SETTLE
@@ -997,6 +1002,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] NOT k EMIT-NOT-XT !
    ['] CLZ k EMIT-CLZ-XT !
    ['] CTZ k EMIT-CTZ-XT !
+   ['] MINMAX k EMIT-MINMAX-XT !
    ['] ATOMIC-FETCH k EMIT-ATOMIC-FETCH-XT !
    ['] ATOMIC-FETCH32 k EMIT-ATOMIC-FETCH32-XT !
    ['] ATOMIC-STORE k EMIT-ATOMIC-STORE-XT !
