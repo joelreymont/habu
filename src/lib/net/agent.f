@@ -19,6 +19,10 @@
 \ success leads to its ending: more turns, finished, or halted, whose
 \ report carries the tool's text as its reason. A call naming no tool the
 \ agent has is answered with the tools' names, and the run goes on.
+\ TRANSCRIPT! gives the caller the run's transcript, a JSON object a call:
+\ {"turn":N,"tool":"...","arguments":"..."} before the call's tool runs, the
+\ arguments the string the model wrote; {"turn":N,"answer":"..."} with the
+\ tool's text as the window took it; {"ended":"..."} with the ending's line.
 \ The provider compacts a request whose input passes LONG-LINE less
 \ TEXT-CAP: its reply opens with a compaction item, which carries the
 \ window before it, so the window keeps that item and what follows it, the
@@ -133,6 +137,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD call ^MODEL:call
    FIELD ctx n                      \ the caller's, given to each tool body
    FIELD report [ str -- ]          \ RUN's caller's, given each line
+   FIELD transcript [ str -- ]      \ the caller's, given each entry
    FIELD ended outcome              \ the run's, set by its ending
    FIELD turns n
    FIELD limit n                    \ pico-dollars
@@ -153,7 +158,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD tools ^VEC:vector<tool>
    FIELD items ^VEC:vector<u8>      \ the window's items, end to end
    FIELD ends ^VEC:vector<n>        \ each item's end in items
-   FIELD item ^VEC:vector<u8>       \ an item or the tools being written
+   FIELD item ^VEC:vector<u8>       \ an item, the tools or an entry being written
    FIELD tool ^VEC:vector<u8>       \ the last function call's name,
    FIELD call-id ^VEC:vector<u8>    \ its id
    FIELD args ^VEC:vector<u8>       \ and its arguments
@@ -252,6 +257,38 @@ HEAP CALL-MEM MODEL:call
    a AGENT-ITEM @ VEC:BYTES ;
 
 
+\ ---- the transcript ----
+
+\ An entry of the transcript, one JSON object, opened in the item vector.
+: ENTRY ( ^agent -- ^JSON:writer ) {: a :}
+   a AGENT-JW a AGENT-ITEM @ JSON:OPEN JSON:WRITE-OBJECT-START ;
+
+\ The entry ended and handed to the transcript's word.
+: ENTERED ( ^JSON:writer ^agent -- ) {: a :}
+   JSON:WRITE-OBJECT-END JSON:CLOSE
+   a AGENT-ITEM @ VEC:BYTES a AGENT-TRANSCRIPT @ execute ;
+
+: TURN-ENTRY ( ^agent -- ^JSON:writer ) {: a :}
+   a ENTRY s" turn" a AGENT-TURNS @ JSON:WRITE-FIELD-U JSON:WRITE-COMMA ;
+
+: CALL-ENTERED ( ^agent -- ) {: a :}
+   a TURN-ENTRY
+   s" tool" a AGENT-TOOL @ VEC:BYTES JSON:WRITE-FIELD-S
+   JSON:WRITE-COMMA
+   s" arguments" a AGENT-ARGS @ VEC:BYTES JSON:WRITE-FIELD-S
+   a ENTERED ;
+
+: ANSWER-ENTERED ( ^agent -- ) {: a :}
+   a TURN-ENTRY
+   s" answer" a AGENT-SAID @ VEC:BYTES JSON:WRITE-FIELD-S
+   a ENTERED ;
+
+: ENDING-ENTERED ( ^agent -- ) {: a :}
+   a ENTRY
+   s" ended" a AGENT-LINE @ VEC:BYTES JSON:WRITE-FIELD-S
+   a ENTERED ;
+
+
 \ ---- the window ----
 
 : WINDOW+ ( str ^agent -- ) {: s:str a :}
@@ -289,8 +326,8 @@ HEAP CALL-MEM MODEL:call
 \ The text kept as the last the window took.
 : KEPT ( str ^agent -- ) AGENT-SAID @ dup EMPTIED VEC:APPEND ;
 
-\ The tool's text appended to the window as the call's output; the flag
-\ passes through.
+\ The tool's text appended to the window as the call's output, then entered
+\ in the transcript; the flag passes through.
 : ANSWERED ( bool str ^agent -- bool ) {: ok:bool s:str a :}
    s a CAPPED {: t:str :}
    t a KEPT
@@ -301,6 +338,7 @@ HEAP CALL-MEM MODEL:call
    JSON:WRITE-COMMA s" output" t JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END JSON:CLOSE
    a AGENT-ITEM @ VEC:BYTES a WINDOW+
+   a ANSWER-ENTERED
    ok ;
 
 
@@ -458,7 +496,11 @@ HEAP CALL-MEM MODEL:call
 : TURN ( ^agent -- turn-input ) {: a :}
    1 a AGENT-TURNS +!
    a SENT  a TAKEN {: compacted:bool :}
+   a CALL-ENTERED
    a TOOL-RUN  compacted a TURN-REPORTED  a SENSED ;
+
+\ The ending's line entered in the transcript and reported.
+: END-REPORTED ( ^agent -- ) dup ENDING-ENTERED REPORTED ;
 
 \ The ending's line: what ended the run, then its turns, tokens and spend.
 : ENDED ( str ^agent -- ) {: what:str a :}
@@ -472,14 +514,14 @@ HEAP CALL-MEM MODEL:call
 
 : DONE-ENDED ( ^agent -- ) {: a :}
    construct outcome done a AGENT-ENDED !
-   s" done" a ENDED  a REPORTED ;
+   s" done" a ENDED  a END-REPORTED ;
 
 : STOP-ENDED ( ^agent -- ) {: a :}
    construct outcome stopped a AGENT-ENDED !
    s" stopped" a ENDED
    s" ; the reason: " a AGENT-LINE @ VEC:APPEND
    a AGENT-SAID @ VEC:BYTES a AGENT-LINE @ VEC:APPEND
-   a REPORTED ;
+   a END-REPORTED ;
 
 : LIMIT-ENDED ( ^agent -- ) {: a :}
    construct outcome limited a AGENT-ENDED !
@@ -487,7 +529,7 @@ HEAP CALL-MEM MODEL:call
    s"  of the " a AGENT-LINE @ VEC:APPEND
    a AGENT-LIMIT @ a AGENT-LINE @ DOLLARS+
    s"  limit" a AGENT-LINE @ VEC:APPEND
-   a REPORTED ;
+   a END-REPORTED ;
 
 
 \ An agent asks turn after turn until a tool finishes or halts the run, or
@@ -593,6 +635,7 @@ public
    k 0< if model PRICE-REFUSED then
    AGENT-MEM-NEW {: a :}
    k a AGENT-RATED !  ctx a AGENT-CTX !
+   [: ( str -- ) drop ;] a AGENT-TRANSCRIPT !
    limit PICO-PER-MICRO * a AGENT-LIMIT !
    [: a VECTORS-MADE  model effort a CALL-MADE ;] catch {: code:n :}
    code 0<> if a FREED code throw then
@@ -626,6 +669,10 @@ public
    about v VEC:APPEND  v VEC:COUNT t TOOL-ABOUT-END !
    schema v VEC:APPEND  v VEC:COUNT t TOOL-SCHEMA-END !
    body t TOOL-BODY !  ends t TOOL-ENDS ! ;
+
+\ The word that gets the run's transcript, set before RUN: each call hands it
+\ one JSON object with no line end, valid until the word returns.
+: TRANSCRIPT! ( [ str -- ] ^agent -- ) AGENT-TRANSCRIPT ! ;
 
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
 \ limited; each turn's line, then the ending's, is handed to the word. A

@@ -14,7 +14,9 @@
 \ text, the run's text, then the compaction item and what follows it, and
 \ the turn after only appending; a tool's text past the bound sent as its
 \ head and its tail, cut on UTF-8 boundaries, with a note of the bytes cut
-\ between them; RUN answering each run's outcome; a halt
+\ between them; RUN answering each run's outcome; TRANSCRIPT!'s word given
+\ a run's calls, answers and ending in order, the last answer of a run its
+\ limit ends and the call of a tool that throws among them; a halt
 \ of the run's task while its call rests leaving CLOSE nothing to throw;
 \ and OPEN's rejections.
 \ Every key item reads as one key from a store the test binds with
@@ -89,6 +91,7 @@ variable SEEN-CTX                   \ the context LOOK's body got
 TYPED-VARIABLE SEEN-ARGS ^VEC:vector<u8>    \ and its arguments
 TYPED-VARIABLE ABOUT ^VEC:vector<u8>        \ look's description, overwritten
 TYPED-VARIABLE SPILT ^VEC:vector<u8>        \ the text spill answers
+TYPED-VARIABLE ENTRIES ^VEC:vector<u8>      \ the transcript's, each ended
 TYPED-VARIABLE GOT ^VEC:vector<u8>          \ a request's string, decoded
 
 : BYTES-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
@@ -98,9 +101,11 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>          \ a request's string, decoded
    0 STEP !  -1 SEEN-CTX !
    FIRST-SENT @ EMPTIED  SECOND-SENT @ EMPTIED
    THIRD-SENT @ EMPTIED  FOURTH-SENT @ EMPTIED
-   LINES @ EMPTIED  SEEN-ARGS @ EMPTIED ;
+   LINES @ EMPTIED  SEEN-ARGS @ EMPTIED  ENTRIES @ EMPTIED ;
 
 : REPORT ( str -- ) LINES @ VEC:APPEND  s\" \n" LINES @ VEC:APPEND ;
+
+: ENTER ( str -- ) ENTRIES @ VEC:APPEND  s\" \n" ENTRIES @ VEC:APPEND ;
 
 \ The request's body kept by its place in the run.
 : SEEN ( HTTP:request -- ) {: q:HTTP:request :}
@@ -439,6 +444,51 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    [: a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:DONE ANSWERED SPILL-CHECKED ;]
    [: a AGENT:CLOSE ;] finally ;
 
+
+\ ---- the transcript ----
+
+\ An agent whose transcript goes to ENTRIES, with a spill tool of the body.
+: NOTED ( str n [ n str -- bool str ] -- ^AGENT:agent )
+   {: path:str limit:n body :}
+   FRESH  path limit MADE {: a :}
+   s" spill" s" Spills." SCHEMA$ body AGENT-ENDING:MORE a AGENT:TOOL+
+   [: ENTER ;] a AGENT:TRANSCRIPT!
+   a ;
+
+: QUOTES ( n str -- bool str ) drop drop true s\" said \qx\q\nnext" ;
+: THROWS ( n str -- bool str ) drop drop SECRET:E-CONFIG throw ;
+
+: WHOLE$ ( -- str )
+   S\" {\qturn\q:1,\qtool\q:\qspill\q,\qarguments\q:\q{}\q}\n{\qturn\q:1,\qanswer\q:\qsaid \\\qx\\\q\\nnext\q}\n{\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qturn\q:2,\qanswer\q:\qbuilt\q}\n{\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\q}\n" ;
+
+: WHOLE ( -- )
+   s" /spills" LIMIT [: QUOTES ;] NOTED {: a :}
+   [: a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:DONE ANSWERED
+      s" the transcript is the run's calls, answers and ending, in order" T-LABEL
+      ENTRIES @ VEC:BYTES WHOLE$ T$= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+: CUT-SHORT$ ( -- str )
+   S\" {\qturn\q:1,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qturn\q:1,\qanswer\q:\qseen x\q}\n{\qended\q:\qlimited after 1 turns: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent of the $0.000001 limit\q}\n" ;
+
+: CUT-SHORT ( -- )
+   s" /looks" 1 [: QUOTES ;] NOTED {: a :}
+   [: a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:LIMITED ANSWERED
+      s" the last answer of a run its limit ends is in the transcript" T-LABEL
+      ENTRIES @ VEC:BYTES CUT-SHORT$ T$= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+: THROWN$ ( -- str )
+   S\" {\qturn\q:1,\qtool\q:\qspill\q,\qarguments\q:\q{}\q}\n" ;
+
+: THROWN ( -- )
+   s" the call of a tool that throws is in the transcript" T-LABEL
+   s" /spills" LIMIT [: THROWS ;] NOTED {: a :}
+   [: [: a [: REPORT ;] AGENT:RUN drop ;] SECRET:E-CONFIG TTHROWSQ
+      ENTRIES @ VEC:BYTES THROWN$ T$= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+
 \ ---- a halt while the call rests ----
 
 $10000 TASK:TASK RUN-TASK
@@ -479,7 +529,7 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    BYTES-NEW FIRST-SENT !  BYTES-NEW SECOND-SENT !  BYTES-NEW LINES !
    BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT !
    BYTES-NEW THIRD-SENT !  BYTES-NEW FOURTH-SENT !
-   BYTES-NEW SPILT !  BYTES-NEW GOT ! ;
+   BYTES-NEW SPILT !  BYTES-NEW GOT !  BYTES-NEW ENTRIES ! ;
 
 : CASES ( -- )
    MADE-ALL
@@ -487,7 +537,7 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    [: ROUTES
       SERVER-CONFIG HTTP:START
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
-      SPILLED HALTED REFUSED
+      SPILLED WHOLE CUT-SHORT THROWN HALTED REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET
