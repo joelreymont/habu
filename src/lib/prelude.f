@@ -8,7 +8,7 @@
 : true  ( -- bool ) 0 0= ;
 : false ( -- bool ) 0 0= 0= ;
 \ True is -1 and false 0, as `true` and `0=` produce.
-: bool>n ( bool -- n ) if -1 else 0 then ;
+CAST: bool>n ( bool -- n )
 \ Unsigned order: flipping both sign bits maps it onto signed order.
 : U< ( n n -- bool )
    $8000000000000000 xor swap $8000000000000000 xor swap < ;

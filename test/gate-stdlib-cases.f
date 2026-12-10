@@ -236,6 +236,10 @@ SUITE prim-parity
    test/prim-parity.f
 ;SUITE
 
+SUITE prelude-bool
+   test/prelude-bool.f
+;SUITE
+
 \ The engine's own `.` and `u.` over MIN-N, read back through a genio device.
 \ The parity gate cannot hold these: a printer's answer is text on a device, not
 \ a cell a case column can state.
