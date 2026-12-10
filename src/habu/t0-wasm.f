@@ -7,12 +7,12 @@
 \
 \ THE SITES. A call or tail site is `call` and a padded five-byte u32 function
 \ index, zero here; an address site is `i64.const` and a padded ten-byte s64
-\ holding the host value; each field starts one byte past the site's offset. A
-\ Wasm body is never placed at a host address, so a site naming a function of
-\ its own emission, a quotation's address or a self call, holds that function's
-\ offset from byte 0; no host address is that small. The does> patch slot is six
-\ bytes: `drop; i32.const 0; nop; nop; nop` (no clause, status 0), or `call` and
-\ a padded five-byte function index.
+\ holding the host value, zero for a quotation's; each field starts one byte
+\ past the site's offset. A Wasm body is never placed at a host address, so a
+\ site naming a function of its own emission, a quotation's address or a self
+\ call, names it by its offset from byte 0; no host address is that small. The
+\ does> patch slot is six bytes: `drop; i32.const 0; nop; nop; nop` (no clause,
+\ status 0), or `call` and a padded five-byte function index.
 \
 \ CONTROL. A Wasm branch names an enclosing block by depth, so every open source
 \ structure is one open block of the empty type, an entry in CF-KIND; a
@@ -40,10 +40,12 @@ require src/arch/wasm/code.f
 require src/compiler/target.f
 require src/compiler/native/emission.f
 require src/habu/t0-emit.f
+require src/habu/t0-place.f
 
 package COMP
 package WASM
 using WCODE
+using PLACE
 
 15 constant NVREG                    \ integer vregs, i64 locals
 16 constant NFREG                    \ float vregs, f64 locals
@@ -56,8 +58,9 @@ using WCODE
 \ REC (this unit's records), the integer vregs, CA and CB (the last compare),
 \ frame slot k, then float vregs 0 .. NFLOAT - 1, the unit's own count of them,
 \ none in a unit that names no float vreg. A frame slot is an i64 whatever class
-\ stored it. The float locals follow the frame, whose size is known only at
-\ CLOSE, so each float local's index is a padded five-byte field CLOSE writes.
+\ stored it. The float locals follow the frame, which is final only once CLOSE
+\ has cut the unread stores, so each float local's index is a padded five-byte
+\ field PROLOGUE writes.
 0 constant L-CTX
 1 constant L-SP
 2 constant L-AT
@@ -70,34 +73,17 @@ using WCODE
 17 constant FIXED-I64                \ the i64 locals before the frame
 
 \ ---- the sink ------------------------------------------------------------------
-TYPED-VARIABLE SINK-V nullable<VEC:vector<u8>> SCRATCH-ONLY
-variable FRAME-CELLS
-variable COUNT-AT                     \ the unit's padded i64 count field
-variable FCOUNT-AT                    \ the unit's one-byte f64 count field
 variable NFLOAT                       \ the unit's float vregs named: highest + 1
 DYNAMIC-BUFFER FSITE-AT n             \ each float local index field's offset
 variable NFSITE
-variable REC-CELLS
-variable ENV                          \ nonzero once ENV-OPEN ran
-variable BODY-AT                      \ HERE-OFF where the unit's body begins
 DYNAMIC-BUFFER CF-KIND n              \ the open blocks' kinds, innermost last
 DYNAMIC-BUFFER CF-ENTRY n             \ at a DO-HEAD: its `?do` compare's offset, or -1
 variable CF-N
-variable NUNIT                        \ units begun in this emission
-DYNAMIC-BUFFER UNIT-REF n             \ each unit's address field offset
 
 10 constant LEB-MOST
 LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
-\ The unit's bytes, made on the first read.
-: SINK ( -- ^VEC:vector<u8> )
-   SINK-V @ MATCH nullable
-      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW
-         dup NULLABLE:SOME SINK-V ! ENDOF
-      some OF ENDOF
-   ;MATCH ;
-
-: HERE-OFF ( -- n ) SINK VEC:COUNT ;
+: SINK ( -- ^VEC:vector<u8> ) RAW ;
 
 \ An encoder X+ appends to the buffer it is given, X, to SINK.
 : B+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :} v >U8 buf VEC:PUSH c! ;
@@ -160,7 +146,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : GET-REG ( vreg -- ) REG GET, ;
 : SET-REG ( vreg -- ) REG SET, ;
 
-\ Float vreg k's local index field, holding k until CLOSE adds the first float
+\ Float vreg k's local index field, holding k until PROLOGUE adds the first float
 \ local's index.
 : FSITE, ( n -- ) {: k:n :}
    NFSITE @ {: j:n :}
@@ -217,36 +203,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : ST-AS ( bool n -- ) {: fl:bool off:n :}
    fl if OP-F64-STORE else OP-I64-STORE then ALIGN-64 off MEM, ;
 
-\ A unit is a function (i32 ctx) -> (i32 status): four i32 locals, SP, AT, ENV
-\ and REC, then FIXED-I64 + FRAME-CELLS i64 locals, a padded count, then NFLOAT
-\ f64 locals, a one-byte count since NFLOAT is at most NFREG; CLOSE writes both
-\ counts, and an entry of count 0 declares no local.
-: UNIT-BEGIN ( -- )
-   HERE-OFF EMIT-UNIT+
-   NUNIT @ 1 + NUNIT !
-   0 FRAME-CELLS !  0 REC-CELLS !  0 ENV !  0 NFLOAT !  0 NFSITE !
-   3 B,  4 B,  I32 B,
-   HERE-OFF COUNT-AT !  FIXED-I64 PAD32,  I64 B,
-   HERE-OFF FCOUNT-AT !  0 B,  F64 B,
-   SP@,
-   HERE-OFF BODY-AT ! ;
-
-
 \ ---- the body ----------------------------------------------------------------
-: OPEN ( -- )
-   SINK 0 VEC:RESIZE
-   0 CF-N !
-   0 NUNIT !
-   UNIT-BEGIN ;
-
-\ CF-N is 0: the unit before closed every structure it opened.
-: QUOT-OPEN ( n -- ) {: n:n :}
-   n NUNIT @ <> if E-T0-UNIT throw then
-   HERE-OFF  SINK VEC:SPAN  n UNIT-REF @  WLEB:S64-PATCH
-   UNIT-BEGIN ;
-
-: UNIT-OPEN ( -- ) UNIT-BEGIN ;
-
 : REC-RELEASE ( -- )
    REC-CELLS @ 0= if exit then
    RTOP-AT REC-CELLS @ CELL-BYTES * TOP+!, ;
@@ -257,27 +214,18 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 \ Every path of a unit leaves by RETURN or TAIL, so the closing `unreachable`
 \ makes the fall-through valid whatever precedes it.
-: CLOSE ( -- )
-   FIXED-I64 FRAME-CELLS @ +  SINK VEC:SPAN  COUNT-AT @  WLEB:U32-PATCH
-   NFLOAT @ >U8  SINK FCOUNT-AT @ VEC:AT c!
-   L-SLOT FRAME-CELLS @ + {: f0:n :}
-   NFSITE @ 0 ?do
-      SINK VEC:BYTES  i FSITE-AT @  WLEB:U32-PAD@ f0 +
-      SINK VEC:SPAN  i FSITE-AT @  WLEB:U32-PATCH
-   loop
-   OP-UNREACHABLE B,  END, ;
-
+: END-UNIT ( -- ) OP-UNREACHABLE B,  END,  PLACE:CLOSE ;
 
 \ The return is the does> patch slot over the context: the link writes a call of
-\ the clause there, which runs with it, and its status is the unit's.
+\ the clause there, which runs with it, and its status is the unit's. Nothing after
+\ the slot is cut or inserted, so it ends as far before OUT's end as before RAW's.
 : SLOT-CLOSE ( -- )
    REC-RELEASE  SYNC  L-CTX GET,
-   HERE-OFF EMIT-PATCH-SLOT!
+   HERE-OFF {: at:n :}
    OP-DROP B,  0 I32,  OP-NOP B,  OP-NOP B,  OP-NOP B,
    OP-RETURN B,
-   CLOSE ;
-
-: BYTES ( -- str ) SINK VEC:BYTES ;
+   END-UNIT
+   OUT-OFF  HERE-OFF at -  -  EMIT-PATCH-SLOT! ;
 
 \ A Wasm body is never placed at a host address.
 : PATCH ( n -- ) drop E-COMP-STATE throw ;
@@ -290,18 +238,17 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    d SET-V ;
 
 : ADDR ( n vreg n -- ) {: v:n d:vreg kind:n :}
-   HERE-OFF kind v EMIT-ADDR-SITE+
+   HERE-OFF kind v PEND+
    OP-I64-CONST B,  v PAD64,  d SET-REG ;
 
 : ADDR-DATA ( n vreg -- ) NEMIT:ADDR-DATA ADDR ;
 
 : ADDR-CODE ( n vreg -- ) NEMIT:ADDR-CODE ADDR ;
 
-\ The site's field holds 0 until QUOT-OPEN writes unit n's offset.
+\ ADR-PUT files the site once unit n's offset is known.
 : ADDR-QUOT ( n vreg -- ) {: n:n d:vreg :}
-   n 1 + UNIT-REF-RESERVE
-   HERE-OFF ADDR-QUOT-KIND n EMIT-ADDR-SITE+
-   OP-I64-CONST B,  HERE-OFF n UNIT-REF !  0 PAD64,  d SET-REG ;
+   HERE-OFF ADDR-QUOT-KIND n PEND+
+   OP-I64-CONST B,  0 PAD64,  d SET-REG ;
 
 : SPILL ( vreg n -- ) {: s:vreg k:n :}
    k CELL-AT, {: off:n :}  s GET-V  s FLOAT? off ST-AS ;
@@ -340,13 +287,14 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    a FLOAT? {: afl:bool :}  b FLOAT? {: bfl:bool :}
    a GET-V  afl bfl RECLASS  b GET-V  bfl afl RECLASS  a SET-V  b SET-V ;
 
-: SLOTS ( n -- ) {: k:n :}
-   k FRAME-CELLS @ > if k FRAME-CELLS ! then ;
-
+\ The store takes the operand stack back to where it began, so CLOSE may cut it.
 : SLOT-STORE ( vreg n -- ) {: s:vreg k:n :}
-   s GET-V  s FLOAT? false RECLASS  k L-SLOT + SET, ;
+   HERE-OFF {: at:n :}
+   s GET-V  s FLOAT? false RECLASS  k L-SLOT + SET,
+   k at STORE-SITE ;
 
 : SLOT-LOAD ( vreg n -- ) {: d:vreg k:n :}
+   k LOAD-SITE
    k L-SLOT + GET,  false d FLOAT? RECLASS  d SET-V ;
 
 \ ---- arithmetic --------------------------------------------------------------
@@ -526,7 +474,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ ---- calls -------------------------------------------------------------------
 : CALL-SITE ( n n n -- ) {: kind:n to:n loc:n :}
    SYNC  L-CTX GET,
-   HERE-OFF kind to loc EMIT-CALL-SITE+
+   HERE-OFF kind to loc PCALL+
    OP-CALL B,  0 PAD32, ;
 
 \ A nonzero status propagates the throw with the context's top where the
@@ -668,27 +616,19 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    n 0 ?do  p i VREG-AT  n k + 1 - i - RCELL AT-LOAD  loop ;
 
 \ ---- records -------------------------------------------------------------------
-: BODY-EMPTY ( -- ) HERE-OFF BODY-AT @ <> if E-T0-UNIT throw then ;
-
 \ TOR's entry: REC is the offset of the n cells taken. Its first cell is stored
-\ now: a recursion before the record's stores would run the offset past its base.
-: REC-CELLS! ( n -- ) {: n:n :}
-   BODY-EMPTY
-   n REC-CELLS !
-   n 0<> if
-      RTOP  n CELL-BYTES * AT-,
-      L-AT GET,  0 I64,  OP-I64-STORE ALIGN-64 0 RCELL MEM,
-      L-AT GET,  L-REC SET,
-      RTOP-AT n CELL-BYTES * negate TOP+!,
-   then
-   HERE-OFF BODY-AT ! ;
+\ at once: a recursion before the record's stores would run the offset past its
+\ base.
+: TAKE+ ( n ^VEC:vector<u8> -- ) {: n:n buf:^ :}
+   buf RTOP+  n CELL-BYTES * buf AT-+
+   L-AT buf GET+  0 buf I64+  OP-I64-STORE ALIGN-64 0 RCELL buf MEM+
+   L-AT buf GET+  L-REC buf SET+
+   RTOP-AT n CELL-BYTES * negate buf TOP+!+ ;
 
 \ ctx's env holds the record only until the unit's first call.
 : ENV-OPEN ( -- )
-   BODY-EMPTY
-   L-CTX GET,  OP-I32-LOAD ALIGN-32 WPROF:CTX-ENV MEM,  L-ENV SET,
-   1 ENV !
-   HERE-OFF BODY-AT ! ;
+   BODY-EMPTY  1 ENV !
+   L-CTX GET,  OP-I32-LOAD ALIGN-32 WPROF:CTX-ENV MEM,  L-ENV SET, ;
 
 : REC-STORE ( vreg n -- ) {: s:vreg n:n :}
    L-REC GET,  s GET-V  s FLOAT? n RCELL ST-AS ;
@@ -765,20 +705,50 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 : LOOP-CLOSE ( -- ) END,  CF-POP  END,  CF-POP  LOOP-POP  CLOSE-DONE ;
 
+\ ---- PLACE's hooks -----------------------------------------------------------
+: UNIT-RESET ( -- ) 0 NFLOAT !  0 NFSITE !  0 CF-N ! ;
+
+: FLOAT-FIELDS ( -- )
+   L-SLOT FRAME-CELLS @ + {: f0:n :}
+   NFSITE @ 0 ?do
+      RAW VEC:BYTES  i FSITE-AT @  WLEB:U32-PAD@ f0 +
+      RAW VEC:SPAN  i FSITE-AT @  WLEB:U32-PATCH
+   loop ;
+
+\ A unit is a function (i32 ctx) -> (i32 status).
+: LOCALS+ ( ^VEC:vector<u8> -- ) {: buf:^ :}
+   NFLOAT @ 0 > if 3 else 2 then buf U32+
+   4 buf U32+  I32 buf B+
+   FIXED-I64 FRAME-CELLS @ + buf U32+  I64 buf B+
+   NFLOAT @ 0 > if NFLOAT @ buf U32+  F64 buf B+ then ;
+
+\ A Wasm unit has no machine frame: its head declares the locals, loads SP and
+\ takes the records.
+: PROLOGUE ( n ^VEC:vector<u8> -- ) nip {: buf:^ :}
+   FLOAT-FIELDS
+   buf LOCALS+  buf SP@+
+   REC-CELLS @ 0 > if REC-CELLS @ buf TAKE+ then ;
+
+\ REC-RELEASE gives the records back at each return.
+: EPILOGUE ( n ^VEC:vector<u8> -- ) 2drop ;
+
+\ The link writes the field: a quotation's address is its function's table slot.
+: ADR-PUT ( n n -- ) {: at:n to:n :}  at NEMIT:ADDR-CODE to EMIT-ADDR-SITE+ ;
+
 \ ---- the seam ----------------------------------------------------------------
 : FILL-SLOT ( n -- )
    {: k:n :}
    NVREG NFREG + k EMIT-VREGS-N !
    NVREG k EMIT-IREGS-N !
-   ['] OPEN k EMIT-OPEN-XT !
-   ['] QUOT-OPEN k EMIT-QUOT-OPEN-XT !
-   ['] UNIT-OPEN k EMIT-UNIT-OPEN-XT !
+   ['] PLACE:OPEN k EMIT-OPEN-XT !
+   ['] PLACE:QUOT-OPEN k EMIT-QUOT-OPEN-XT !
+   ['] PLACE:UNIT-OPEN k EMIT-UNIT-OPEN-XT !
    ['] ADDR-QUOT k EMIT-ADDR-QUOT-XT !
    ['] CALL-SELF k EMIT-CALL-SELF-XT !
    ['] RETURN k EMIT-RETURN-XT !
-   ['] CLOSE k EMIT-CLOSE-XT !
+   ['] END-UNIT k EMIT-CLOSE-XT !
    ['] SLOT-CLOSE k EMIT-SLOT-CLOSE-XT !
-   ['] BYTES k EMIT-BYTES-XT !
+   ['] PLACE:BYTES k EMIT-BYTES-XT !
    ['] PATCH k EMIT-PATCH-XT !
    ['] LIT k EMIT-LIT-XT !
    ['] ADDR-DATA k EMIT-ADDR-DATA-XT !
@@ -793,10 +763,10 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] MOV k EMIT-MOV-XT !
    ['] BASE k EMIT-BASE-XT !
    ['] EXCHANGE k EMIT-EXCHANGE-XT !
-   ['] SLOTS k EMIT-SLOTS-XT !
+   ['] PLACE:SLOTS k EMIT-SLOTS-XT !
    ['] SLOT-STORE k EMIT-SLOT-STORE-XT !
    ['] SLOT-LOAD k EMIT-SLOT-LOAD-XT !
-   ['] REC-CELLS! k EMIT-REC-CELLS-XT !
+   ['] PLACE:REC-CELLS! k EMIT-REC-CELLS-XT !
    ['] ENV-OPEN k EMIT-ENV-OPEN-XT !
    ['] REC-STORE k EMIT-REC-STORE-XT !
    ['] REC-QUOT k EMIT-REC-QUOT-XT !
@@ -864,10 +834,15 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] LEAVE, k EMIT-LEAVE,-XT !
    ['] LOOP-NEXT k EMIT-LOOP-NEXT-XT !
    ['] LOOP-STEP k EMIT-LOOP-STEP-XT !
-   ['] LOOP-CLOSE k EMIT-LOOP-CLOSE-XT ! ;
+   ['] LOOP-CLOSE k EMIT-LOOP-CLOSE-XT !
+   ['] UNIT-RESET k PLACE:UNIT-RESET-XT !
+   ['] PROLOGUE k PLACE:PROLOGUE-XT !
+   ['] EPILOGUE k PLACE:EPILOGUE-XT !
+   ['] ADR-PUT k PLACE:ADR-PUT-XT ! ;
 
 CTARGET-ARCH:WASM ' FILL-SLOT EMIT-PROVIDE
 
+;using
 ;using
 ;package
 ;package

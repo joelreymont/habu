@@ -124,10 +124,11 @@ TYPED-VARIABLE CUR-ABI CTARGET:abi
 \ THE SITES. EMIT-CALL-SITE+ files a call or tail site ( at kind target loc ),
 \ kind NEMIT:CALL or NEMIT:TAIL, loc the calling token's byte offset in the body
 \ text. EMIT-ADDR-SITE+ files an address site ( at kind target ), kind
-\ NEMIT:ADDR-DATA, NEMIT:ADDR-CODE or ADDR-QUOT-KIND. at is the instruction's
-\ first byte from the emission's byte 0. A quotation's target is its unit
-\ number. An emitter whose quotation address is relative to its own site
-\ (arm64's `adr`, x86-64's RIP-relative `lea`) files no site for it.
+\ NEMIT:ADDR-DATA or NEMIT:ADDR-CODE. at is the instruction's first byte from
+\ the emission's byte 0. ADDR-QUOT-KIND is PLACE's kind for a quotation's
+\ address, which PLACE hands to the target's ADR-PUT and never files here; an
+\ emitter whose quotation address is relative to its own site (arm64's `adr`,
+\ x86-64's RIP-relative `lea`) files no site for it.
 variable N-UNITS
 DYNAMIC-BUFFER UNIT-AT n
 variable N-CALLS
@@ -265,7 +266,7 @@ DYNAMIC-BUFFER CACHE-KEYS n           \ entry k's CACHE-KEY from k*EMIT-VREGS
 \ begins where the previous EMIT-CLOSE left off. A `does>` clause is a later
 \ unit too, begun by EMIT-QUOT-OPEN when the parent pushed its address, else by
 \ EMIT-UNIT-OPEN. Sealing files one NEMIT function per unit. `recurse` in any
-\ unit calls byte 0 and files no site.
+\ unit calls byte 0.
 \
 \ THE PATCH SLOT. EMIT-SLOT-CLOSE closes a unit whose return is the does> patch
 \ slot (EMIT-PATCH-SLOT!). The kernel finds the slot from the record's length,
@@ -764,15 +765,6 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
    ;MATCH
    at PLACED-AT !  construct emission placed PHASE ! ;
 
-: NEMIT-KIND ( n -- n ) {: kind:n :}
-   kind ADDR-QUOT-KIND = if NEMIT:ADDR-CODE exit then
-   kind ;
-
-: NEMIT-VALUE ( n n -- n )
-   {: to:n kind:n :}
-   kind ADDR-QUOT-KIND = if to EMIT-UNIT exit then
-   to ;
-
 \ The callback stub's offset, or -1 while NCBSTUB is not armed (THE CALLBACK STUB).
 : EMIT-CB-STUB ( -- n )
    NCBSTUB:ARMED? 0= if -1 exit then
@@ -791,10 +783,7 @@ ARCHES TYPED-BUFFER EMIT-LOOP-CLOSE-XT [ -- ]
    N-CALLS @ 0 ?do
       i CALL-AT @  i CALL-KIND-AT @  i CALL-TO @  0  i CALL-LOC @  NEMIT:CALL-SITE+
    loop
-   N-ADDRS @ 0 ?do
-      i EMIT-ADDR-SITE {: at:n kind:n to:n :}
-      at  kind NEMIT-KIND  to kind NEMIT-VALUE  NEMIT:ADDR-SITE+
-   loop
+   N-ADDRS @ 0 ?do i EMIT-ADDR-SITE NEMIT:ADDR-SITE+ loop
    NEMIT:SEAL ;
 
 \ The stub goes in before EMIT-BYTES answers the emission it ends.

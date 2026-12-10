@@ -7,13 +7,15 @@
 \ epilogue, the fixed insertion, before the way out emitted next; BR+ files a
 \ branch, whose placeholder is its hole.
 \
-\ Frame, lowest first: env cell, record cells, slots (REC-OFF, SLOT-OFF).
-\ An emitter files each slot store with STORE-SITE and each slot load with
-\ LOAD-SITE. CLOSE cuts the stores of a slot no load in the unit reads, and
-\ ends the frame after the highest slot one reads: a slot no load reads costs no store.
+\ A native target's frame, lowest first: env cell, record cells, slots
+\ (REC-OFF, SLOT-OFF); Wasm's slots are locals. An emitter files each slot store
+\ with STORE-SITE and each slot load with LOAD-SITE. CLOSE cuts the stores of a
+\ slot no load in the unit reads, and ends the frame, FRAME-CELLS, after the
+\ highest slot one reads: a slot no load reads costs no store.
 \
-\ Who calls what. The seam's cells hold OPEN, QUOT-OPEN, UNIT-OPEN, CLOSE,
-\ BYTES, SLOTS and REC-CELLS!. From OPEN or a unit's start until CLOSE the
+\ Who calls what. The seam's cells hold OPEN, QUOT-OPEN, UNIT-OPEN, BYTES,
+\ SLOTS and REC-CELLS!, and its close cells CLOSE or a target word that ends
+\ the unit's code and calls CLOSE. From OPEN or a unit's start until CLOSE the
 \ emitter's operations write RAW, ENV and their branches' BR-FORM and BR-ARG,
 \ and call the other words; after the last CLOSE they may write OUT and append
 \ to it. The target's hooks run in this file only, UNIT-RESET at a unit's
@@ -31,11 +33,12 @@ public
 
 \ ---- the target's hooks ------------------------------------------------------
 \ UNIT-RESET clears the target's own state. PROLOGUE and EPILOGUE append the
-\ code for a frame of n bytes. The rest write OUT at placed offsets: SELF-PUT
-\ the `recurse` call at n to byte 0, ADR-PUT the quotation address at the first
-\ n to the second, and BRANCH-PUT branch k ( k at to ). BRANCH-LEN ( k d )
-\ answers the bytes branch k takes beyond its placeholder, d the distance from
-\ the placeholder's start to the target.
+\ code for a machine frame of n bytes; PROLOGUE runs once the frame is final,
+\ before RAW is copied, and may patch RAW. The rest take placed offsets in OUT:
+\ SELF-PUT writes the `recurse` call at n to byte 0, ADR-PUT puts the quotation
+\ address at the first n to the second, and BRANCH-PUT writes branch k
+\ ( k at to ). BRANCH-LEN ( k d ) answers the bytes branch k takes beyond its
+\ placeholder, d the distance from the placeholder's start to the target.
 ARCHES TYPED-BUFFER UNIT-RESET-XT [ -- ]
 ARCHES TYPED-BUFFER PROLOGUE-XT [ n ^VEC:vector<u8> -- ]
 ARCHES TYPED-BUFFER EPILOGUE-XT [ n ^VEC:vector<u8> -- ]
@@ -74,14 +77,12 @@ public
 
 private
 
-variable FRAME-CELLS                  \ machine-stack cells this unit uses
 variable NSTORE
 DYNAMIC-BUFFER STORE-CUT n            \ the open unit's slot stores: their cut,
 DYNAMIC-BUFFER STORE-SLOT n           \ slot and bytes
 DYNAMIC-BUFFER STORE-LEN n
 variable NREAD                        \ READ's cells this unit may have set
 DYNAMIC-BUFFER READ n                 \ slot -> nonzero once a load reads it
-variable REC-CELLS                    \ this unit's record cells
 variable BODY-AT                      \ OUT offset of the closing unit's raw offset 0
 variable NUNIT                        \ units begun in this emission
 variable NPEND
@@ -150,6 +151,9 @@ public
 : MARK ( -- LABEL:head ) HERE-OFF LABEL:>HEAD ;
 
 \ ---- the frame ---------------------------------------------------------------
+variable FRAME-CELLS                  \ the unit's slot cells
+variable REC-CELLS                    \ the unit's record cells
+
 : SLOTS ( n -- ) {: k:n :}
    k FRAME-CELLS @ > if k FRAME-CELLS ! then ;
 
