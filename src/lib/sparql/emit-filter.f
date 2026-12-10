@@ -288,12 +288,6 @@ private
    c DAY <> if c exit then
    ya 0< yb 0< or if c else 0 then ;
 
-\ PAIR-CLASS of comparison e, formed here.
-: PAIR-CLASS-OF ( ^plan n -- n )
-   {: plan e:n :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan e plan e FORM-OF PAIR-CLASS work mark ARENA:CUT ;
-
 \ The shape of the first native operand of `a IN (list)` of form f, else
 \ -1.
 : IN-SHAPE ( ^form -- n )
@@ -535,11 +529,10 @@ private
    false plan TREE x [: AGGREGATE-FOUND ;] WALK if true exit then
    plan x [: plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY? ;
 
-\ The index of `=` e's operand that is computed, one value for the statement,
-\ and the other's NATIVE-VAR binding, where e lowers to `=` of the two and
-\ the binding has a digest; else -1 and none.
-: COMPUTED-OPERAND ( ^plan n -- n nullable<binding> )
-   {: plan e:n :} plan TREE {: state :}
+\ The index of `=` e's computed operand, one value for the statement, and the
+\ other's NATIVE-VAR binding with a digest, where e of form f lowers; else -1.
+: COMPUTED-OPERAND ( ^plan n ^form -- n nullable<binding> )
+   {: plan e:n f:^ :} plan TREE {: state :}
    state e OP-EQ OP? 0= state e VOLATILE? or if -1 NULLABLE:NONE exit then
    state e NODE-A@ {: a:n :} state e NODE-B@ {: b:n :}
    state a CONSTANT? state b CONSTANT? or if -1 NULLABLE:NONE exit then
@@ -555,7 +548,7 @@ private
    ;MATCH {: i:n k:^ :}
    k BINDING-DIGEST @ STR:LEN 0= if -1 NULLABLE:NONE exit then
    plan state e i PAIR-OPERAND BY-ROW? if -1 NULLABLE:NONE exit then
-   plan e PAIR-CLASS-OF {: c:n :}
+   plan e f PAIR-CLASS {: c:n :}
    c 0= c DAY = or c IRIS >= or
    if -1 NULLABLE:NONE else i k NULLABLE:SOME then ;
 
@@ -573,14 +566,12 @@ private
    v s"  AS " +SQL v 1 +NAME v s"  OFFSET 0) AS " +SQL v alias +SQL
    v s" )" +SQL v k +CLOSE-GUARD plan where v k +STRICT-ON ;
 
-\ Adds +ROW-EQUAL of `=` e, whose operand i and binding k are its
+\ Adds +ROW-EQUAL of `=` e of form f, whose operand i and binding k are its
 \ COMPUTED-OPERAND's.
-: +COMPUTED ( ^plan n n ^binding ^clause -- )
-   {: plan e:n i:n k:^ where:^ :} plan TREE {: state :}
-   state e i PAIR-OPERAND {: x:n :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
-   plan e FORM-OF {: f:^ :} plan e f PAIR-CLASS {: c:n :}
-   plan x f i ARG-FORM WORK-VALUE nip {: b:^ m1:n :}
+: +COMPUTED ( ^plan n ^form n ^binding ^clause -- )
+   {: plan e:n f:^ i:n k:^ where:^ :} plan TREE {: state :}
+   state e i PAIR-OPERAND {: x:n :} plan e f PAIR-CLASS {: c:n :}
+   plan x f i ARG-FORM WORK-VALUE {: b:^ m0:n m1:n :}
    plan k c x b where +ROW-EQUAL plan m0 m1 DROP-FORMS ;
 
 \ Whether a read's pair holds operand x's native binding, by its sql, to
@@ -609,29 +600,25 @@ private
    state e OP-EQ OP? 0= if false exit then
    plan state e NODE-A@ e HELD-TO? plan state e NODE-B@ e HELD-TO? or ;
 
-\ Adds +COMPUTED where `=` e has a COMPUTED-OPERAND; else +FIXED of an untyped
-\ constant, lowered if classed into a where holding e, or +VALUE-DIGEST of a
-\ typed one but a DAY; nothing where PAIR-STATED?.
-: +EQUAL-FIXED ( ^plan n bool ^clause -- )
-   {: plan e:n holds:bool where:^ :} plan TREE {: state :}
+\ Adds +COMPUTED of `=` e of form f, else +FIXED of an untyped constant, lowered
+\ if classed into a where holding e, or +VALUE-DIGEST of a typed one but a DAY.
+: +EQUAL-FIXED ( ^plan n ^form bool ^clause -- )
+   {: plan e:n f:^ holds:bool where:^ :} plan TREE {: state :}
    plan e PAIR-STATED? if exit then
-   plan e COMPUTED-OPERAND MATCH nullable
+   plan e f COMPUTED-OPERAND MATCH nullable
       none OF drop ENDOF
-      some OF {: at:n k:^ :} plan e at k where +COMPUTED exit ENDOF
+      some OF {: at:n k:^ :} plan e f at k where +COMPUTED exit ENDOF
    ;MATCH
    state e NODE-A@ {: a:n :} state e NODE-B@ {: b:n :}
    state b CONSTANT? if b else a then {: x:n :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
-   plan e FORM-OF {: f:^ :}
    plan e f PAIR-CLASS {: c:n :} plan e f PAIR-DIGEST {: d:str :}
    plan a UNTYPED? plan b UNTYPED? or if
-      work m0 ARENA:CUT plan a b c 0<> holds and where +FIXED-EITHER exit
+      plan a b c 0<> holds and where +FIXED-EITHER exit
    then
-   c 0= c DAY = or state x CONSTANT? 0= or plan d c x DIGEST-READ? 0= or if
-      work m0 ARENA:CUT exit
-   then
+   c 0= c DAY = or state x CONSTANT? 0= or plan d c x DIGEST-READ? 0= or
+   if exit then
    f FIRST-NATIVE {: i:n :}
-   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE nip {: k:^ m1:n :}
+   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE {: k:^ m0:n m1:n :}
    plan k c x where +VALUE-DIGEST plan m0 m1 DROP-FORMS ;
 
 : +SAME-FIXED ( ^plan n ^clause -- )
@@ -687,17 +674,17 @@ private
    repeat drop
    plan k d ins where +IN-DIGEST ;
 
-\ Whether IN node e is not lowered and of a NATIVE-VAR whose binding has no
-\ key and an ALL-UNTYPED? list, so that +FIXED-IN states its test exactly.
-: FIXED-IN? ( ^plan n -- bool )
-   {: plan e:n :} plan TREE {: state :}
+\ Whether IN e of form f is not lowered and of a NATIVE-VAR with no key and an
+\ ALL-UNTYPED? list, so that +FIXED-IN states its test exactly.
+: FIXED-IN? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan TREE {: state :}
    plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
    plan state e NODE-A@ NATIVE-VAR MATCH nullable
       none OF false exit ENDOF
       some OF ENDOF
    ;MATCH {: k:^ :}
    k BINDING-KEY@ NULLABLE:SOME? if false exit then
-   plan e IN-CLASS-OF 0= ;
+   plan e f IN-CLASS 0= ;
 
 \ Adds what a IN constants implies: d(a) IN for a typed list lowered but by day;
 \ an untyped one's key match if keyed, else +FIXED-IN unless lowered into a
@@ -859,20 +846,16 @@ private
    plan x FLOATING? 0= if exit then
    plan k c x s" >=" where +BOUND plan k c x s" <=" where +BOUND ;
 
-\ Adds the bounds of comparison e of a number, instant or time on native
-\ k whose digest is ordered: +BOUNDS-OF with k on the left.
-: +BOUNDS ( ^plan n ^clause -- )
-   {: plan e:n where:^ :} plan TREE {: state :}
-   state e NODE-K N-BINARY <> if exit then
+\ Adds the bounds of `=` or ordered e of form f, of a number, instant or time on
+\ native k whose digest is ordered: +BOUNDS-OF with k on the left.
+: +BOUNDS ( ^plan n ^form ^clause -- )
+   {: plan e:n f:^ where:^ :} plan TREE {: state :}
    state e NODE-OP@ {: op:n :}
-   op OP-EQ =  op OP-LT OP-GE BETWEEN? or 0= if exit then
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
-   plan e FORM-OF {: f:^ :}
    plan e f PAIR-CLASS {: c:n :} plan e f PAIR-DIGEST {: d:str :}
    c NUMERIC <> c INSTANT <> and c TIME <> and plan d ORDERED-DIGEST? 0= or
-   if work m0 ARENA:CUT exit then
+   if exit then
    f FIRST-NATIVE {: i:n :}
-   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE nip {: k:^ m1:n :}
+   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE {: k:^ m0:n m1:n :}
    state e NODE-A@ state e NODE-B@ state e TEXT$ {: a:n b:n text:str :}
    op OP-EQ = {: equal:bool :}
    i 0= if plan k c b text equal where +BOUNDS-OF
@@ -922,16 +905,12 @@ private
       text STR:DATA i + c@ $7F > if false unloop exit then
    loop true ;
 
-\ Whether the call is a text or regex test written on its first argument's
-\ column itself, so NULL where the column is.
-: PATTERN-TEST? ( ^plan n -- bool )
-   {: plan call:n :}
-   plan TREE call NODE-K N-CALL <> if false exit then
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan call FORM-OF {: f:^ :}
+\ Whether the call of form f is a text or regex test written on its first
+\ argument's column itself, so NULL where the column is.
+: PATTERN-TEST? ( ^plan n ^form -- bool )
+   {: plan call:n f:^ :}
    plan call f TEXT-TEST? plan call f REGEX-TEST? or
-   dup if drop f 0 ARG-FORM LEAF? then
-   work mark ARENA:CUT ;
+   dup if drop f 0 ARG-FORM LEAF? then ;
 
 \ Whether the call of form f is sameTerm of IRIs of one root.
 : SAME-IRIS? ( ^plan n ^form -- bool )
@@ -940,36 +919,45 @@ private
    f 0 ARG-FORM FORM-SHAPE @ {: x:n :} f 1 ARG-FORM FORM-SHAPE @ {: y:n :}
    plan x y ONE-ROOT? if plan x IRIS? else false then ;
 
-\ SAME-IRIS? of node e, formed here.
-: SAME-IRIS-OF? ( ^plan n -- bool )
-   {: plan e:n :}
-   plan TREE e OP-SAMETERM OP? 0= if false exit then
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan e plan e FORM-OF SAME-IRIS? work mark ARENA:CUT ;
-
-\ The operands whose column a lowered comparison, a native boolean test, a
-\ PATTERN-TEST? or a SAME-IRIS? drops a NULL of, 0 for none: IN's left only,
-\ as `1 IN (1, NULL)` holds; a DAY compares a call.
-: COMPARED ( ^plan n -- n n )
-   {: plan e:n :}
-   plan TREE {: state :}
-   plan e BOOLEAN-VAR NULLABLE:SOME? if e 0 exit then
-   plan e PATTERN-TEST? if state state e NODE-A@ NODE-A@ 0 exit then
-   plan e SAME-IRIS-OF? if state e 0 ARGUMENT@ state e 1 ARGUMENT@ exit then
-   state e NODE-K N-BINARY <> if 0 0 exit then
-   state e IN? if
-      plan e IN-CLASS-OF {: c:n :}
-      c 0= c DAY = or if 0 0 exit then
-      state e NODE-A@ 0 exit
+\ The operands whose column call or comparison e of form f drops a NULL of, 0
+\ for none: IN's left only, as `1 IN (1, NULL)` holds; a DAY compares a call.
+: COMPARED ( ^plan n ^form bool -- n n )
+   {: plan e:n f:^ call:bool :} plan TREE {: state :}
+   call if
+      plan e f PATTERN-TEST? if state state e NODE-A@ NODE-A@ 0 exit then
+      plan e f SAME-IRIS? if state e 0 ARGUMENT@ state e 1 ARGUMENT@ exit then
+      0 0 exit
    then
-   state e NODE-OP@ OP-EQ OP-GE BETWEEN? 0= if 0 0 exit then
-   plan e PAIR-CLASS-OF {: c:n :}
-   c 0= c DAY = or if 0 0 exit then
-   state e NODE-A@ state e NODE-B@ ;
+   state e IN? if
+      plan e f IN-CLASS dup 0= swap DAY = or
+      if 0 0 else state e NODE-A@ 0 then exit
+   then
+   plan e f PAIR-CLASS dup 0= swap DAY = or
+   if 0 0 else state e NODE-A@ state e NODE-B@ then ;
 
-: +COMPARED ( ^plan n ^clause -- )
-   {: plan e:n where:^ :}
-   plan e COMPARED {: a:n b:n :}
+\ COMPARED e, or e alone for a native boolean variable. By e's form held;
+\ for none, by one made here, only for a call or comparison, and dropped after.
+: COMPARED-OF ( ^plan n nullable<form> -- n n )
+   {: plan e:n held :} plan TREE {: state :}
+   plan e BOOLEAN-VAR NULLABLE:SOME? if e 0 exit then
+   state e NODE-K {: kind:n :}
+   kind N-CALL = {: call:bool :}
+   call 0= if
+      kind N-BINARY <> if 0 0 exit then
+      state e NODE-OP@ OP-EQ OP-NOT-IN BETWEEN? 0= if 0 0 exit then
+   then
+   held MATCH nullable
+      none OF
+         plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+         plan e plan e FORM-OF call COMPARED work mark ARENA:CUT
+      ENDOF
+      some OF {: f:^ :} plan e f call COMPARED ENDOF
+   ;MATCH ;
+
+\ Reads the columns COMPARED-OF finds in e of form f.
+: +COMPARED ( ^plan n ^form ^clause -- )
+   {: plan e:n f:^ where:^ :}
+   plan e f NULLABLE:SOME COMPARED-OF {: a:n b:n :}
    a 0<> if plan a where +OPERAND-READ then
    b 0<> if plan b where +OPERAND-READ then ;
 
@@ -987,7 +975,7 @@ private
    plan PLAN-CURSORS @ y x REL= ;
 
 \ Whether test e reads the column x, whose digest is h: either conjunct of
-\ `&&` does, both arms of `||` do, or COMPARED's operand is it.
+\ `&&` does, both arms of `||` do, or COMPARED-OF's operand is it.
 : READS-COLUMN? ( ^plan n ^rel n -- bool )
    {: plan e:n x:^ h:n :}
    plan TREE {: state :}
@@ -999,7 +987,7 @@ private
       plan state e NODE-B@ x h RECURSE 0= if false exit then
       plan state e NODE-A@ x h RECURSE exit
    then
-   plan e COMPARED {: a:n b:n :}
+   plan e NULLABLE:NONE COMPARED-OF {: a:n b:n :}
    plan a x h COLUMN-IS? if true exit then
    plan b x h COLUMN-IS? ;
 
@@ -1015,7 +1003,7 @@ private
    plan e x h READS-COLUMN? if plan where x h +CLAUSE-READ then ;
 
 \ Reads each column the `||` e reads. Its right arm reads each, so the
-\ columns tried are the operands COMPARED finds in t, from e down either
+\ columns tried are the operands COMPARED-OF finds in t, from e down either
 \ conjunct of `&&` and the right arm of `||`.
 : +EITHER-READS ( ^plan n n ^clause -- )
    {: plan e:n t:n where:^ :}
@@ -1025,14 +1013,14 @@ private
       plan e state t NODE-B@ where RECURSE exit
    then
    state t OP-OR OP? if plan e state t NODE-B@ where RECURSE exit then
-   plan t COMPARED {: a:n b:n :}
+   plan t NULLABLE:NONE COMPARED-OF {: a:n b:n :}
    plan e a where +READ-WHERE plan e b where +READ-WHERE ;
 
 \ Whether PARSE marked node n repeated.
 : REPEATED? ( ^syntax n -- bool ) NODE-FLAGS@ F-REPEATED and 0<> ;
 
-\ Adds what +CONJUNCTS's conjuncts imply; reads, for a WHERE holding them,
-\ adds their columns' reads too, which drop those columns' null tests.
+\ Adds what +CONJUNCTS's conjuncts imply; reads, for a WHERE holding them, adds
+\ their `||` conjuncts' column reads too, which drop those columns' null tests.
 : +IMPLIED ( ^plan n bool bool ^clause -- )
    {: plan e:n volatile:bool reads:bool where:^ :}
    plan TREE {: state :}
@@ -1045,9 +1033,14 @@ private
    state e OP-OR OP? if
       reads if plan e e where +EITHER-READS then exit
    then
-   reads if plan e where +COMPARED then
-   plan e where +BOUNDS
-   state e OP-EQ OP? if plan e reads where +EQUAL-FIXED exit then
+   state e NODE-OP@ {: op:n :}
+   state e NODE-K N-BINARY = op OP-EQ = op OP-LT OP-GE BETWEEN? or and if
+      plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+      plan e FORM-OF {: f:^ :} work ARENA:MARK {: m1:n :}
+      plan e f where +BOUNDS
+      op OP-EQ = if plan e f reads where +EQUAL-FIXED then
+      plan m0 m1 DROP-FORMS exit
+   then
    state e OP-IN OP? if plan e reads where +IN-FIXED exit then
    state e NODE-K N-CALL <> if exit then
    state e OP-SAMETERM OP? if plan e where +SAME-FIXED then ;
@@ -1071,40 +1064,47 @@ private
       some OF {: k:^ :} plan k c KEY-FITS? ENDOF
    ;MATCH ;
 
-\ Whether e is PAIR-STATED?, or an `=` or IN whose implied equality is a
-\ key match, an `=` not lowered of a FIXED-PAIR? or a FIXED-IN? IN, so that
-\ equality is its test.
-: EXACT-FIXED? ( ^plan n -- bool )
-   {: plan e:n :} plan TREE {: state :}
+\ Whether e of form f is PAIR-STATED?, an `=` or IN implying a key match, an
+\ unlowered `=` of a FIXED-PAIR? or a FIXED-IN? IN, so equality is its test.
+: EXACT-FIXED? ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :} plan TREE {: state :}
    plan e PAIR-STATED? if true exit then
    state e OP-IN OP? if
-      plan e FIXED-IN? if true exit then
+      plan e f FIXED-IN? if true exit then
       plan state e NODE-B@ ALL-UNTYPED? 0= if false exit then
       plan state e NODE-A@ KEYED-VAR NULLABLE:SOME? exit
    then
    state e OP-EQ OP? 0= if false exit then
    state e NODE-A@ state e NODE-B@ {: a:n b:n :}
    plan a b KEYED-PAIR? plan b a KEYED-PAIR? or if true exit then
-   plan e PAIR-CLASS-OF 0<> if false exit then
+   plan e f PAIR-CLASS 0<> if false exit then
    plan a b FIXED-PAIR? plan b a FIXED-PAIR? or ;
 
-\ Appends to the rel in PLAN-OUT, joined by AND, the volatile conjuncts of
-\ test e's `&&` chain or the others, but those REPEATED?, EXACT-FIXED? or with
-\ a COMPUTED-OPERAND.
-: +CONJUNCTS ( ^plan n bool -- )
-   {: plan e:n volatile:bool :}
+: +CONJUNCT ( ^plan n nullable<form> -- )
+   {: plan e:n f :}
+   plan PLAN-OUT @ s"  AND " +SEP
+   plan PLAN-CONJUNCT @ {: was:n :} e plan PLAN-CONJUNCT !
+   plan e f SQL-TEST was plan PLAN-CONJUNCT ! ;
+
+\ Appends test e's volatile conjuncts, or its others, and adds their reads to
+\ where; an `||` stays unformed, as forming it drops arms its test forms again.
+: +CONJUNCTS ( ^plan n bool ^clause -- )
+   {: plan e:n volatile:bool where:^ :}
    plan TREE {: state :}
    state e REPEATED? if exit then
    state e OP-AND OP? if
-      plan state e NODE-A@ volatile RECURSE
-      plan state e NODE-B@ volatile RECURSE exit
+      plan state e NODE-A@ volatile where RECURSE
+      plan state e NODE-B@ volatile where RECURSE exit
    then
    state e VOLATILE? volatile xor if exit then
-   plan e EXACT-FIXED? if exit then
-   plan e COMPUTED-OPERAND nip NULLABLE:SOME? if exit then
-   plan PLAN-OUT @ s"  AND " +SEP
-   plan PLAN-CONJUNCT @ {: was:n :} e plan PLAN-CONJUNCT !
-   plan e SQL-TEST was plan PLAN-CONJUNCT ! ;
+   state e OP-OR OP? if plan e NULLABLE:NONE +CONJUNCT exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+   plan e FORM-OF {: f:^ :} work ARENA:MARK {: m1:n :}
+   plan e f EXACT-FIXED? 0= if
+      plan e f COMPUTED-OPERAND nip NULLABLE:SOME? 0=
+      if plan e f NULLABLE:SOME +CONJUNCT then
+   then
+   plan e f where +COMPARED plan m0 m1 DROP-FORMS ;
 
 \ Adds the test of e's volatile conjuncts, or of its others, then the
 \ equalities they imply.
@@ -1116,7 +1116,7 @@ private
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL plan scope SEEN NULLABLE:SOME plan PLAN-SCOPE !
    v plan PLAN-OUT !
-   plan e volatile +CONJUNCTS out plan PLAN-OUT !
+   plan e volatile where +CONJUNCTS out plan PLAN-OUT !
    volatile if plan where v +FRESH else plan where v +CONDITION then
    plan e volatile true where +IMPLIED outer plan PLAN-SCOPE !
    work mark ARENA:CUT ;

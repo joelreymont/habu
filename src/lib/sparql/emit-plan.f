@@ -1018,12 +1018,13 @@ STRUCTURE plan DERIVE addr
    FIELD type-matches nullable<VEC:vector<type-match>>
 ;STRUCTURE
 
-defer SQL-EXPRESSION ( ^plan n -- )
-\ The expression as an SQL condition: true where its effective boolean value
-\ is, else false or NULL, which a WHERE or ON drops alike.
-defer SQL-TEST ( ^plan n -- )
+\ The expression as an SQL condition by its form, FORM-OF's: true where its
+\ effective boolean value is, else false or NULL, which WHERE and ON drop alike.
+defer SQL-TEST ( ^plan n nullable<form> -- )
 \ The expression's form in the scope, in the work arena. It writes nothing.
 defer FORM-OF ( ^plan n -- ^form )
+\ Appends the expression's term, written by its form, FORM-OF's.
+defer TERM-OF+ ( ^plan n ^form -- )
 \ Appends the expression's value.
 defer +VALUE-OF ( ^plan ^rel n -- )
 \ The binding becomes an expression's value, written by its form, FORM-OF's.

@@ -175,7 +175,9 @@ STRUCTURE extension DERIVE addr
    plan PLAN-OUT @ {: out:^ :}
    v REL-TEXTS @ TEXTS-AL @ {: al:^ :}
    al plan r RELATION-BINDINGS @ SEEN NULLABLE:SOME plan PLAN-SCOPE !
-   v plan PLAN-OUT ! plan e SQL-EXPRESSION
+   v plan PLAN-OUT ! plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: m0:n :} plan e FORM-OF {: f:^ :}
+   work ARENA:MARK {: m1:n :} plan e f TERM-OF+ plan m0 m1 DROP-FORMS
    outer plan PLAN-SCOPE ! out plan PLAN-OUT ! ;
 
 : EXPRESSION-SQL ( ^plan ^relation n -- ^rel )
@@ -286,12 +288,15 @@ STRUCTURE extension DERIVE addr
    plan WORK-AL [type] binding ALLOC:NEW {: b:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan e FORM-OF {: f:^ :} work ARENA:MARK {: m1:n :}
-   f VALUED? {: valued:bool :}
-   valued if plan e f b VALUE-AT plan mark m1 DROP-FORMS
-   else work mark ARENA:CUT then
-   outer plan PLAN-SCOPE ! valued if b exit then
+   f VALUED? if
+      plan e f b VALUE-AT plan mark m1 DROP-FORMS
+      outer plan PLAN-SCOPE ! b exit
+   then
+   plan NEW-SQL {: v:^ :} plan PLAN-OUT @ {: out:^ :}
+   v plan PLAN-OUT ! plan e f TERM-OF+ out plan PLAN-OUT !
+   plan mark m1 DROP-FORMS outer plan PLAN-SCOPE !
    plan TREE e CONSTANT? if plan e TERM-TEXT else s" " then {: term:str :}
-   b -1 GENERIC plan r e EXPRESSION-SQL term SET-BINDING b ;
+   b -1 GENERIC v term SET-BINDING b ;
 
 \ A copy, in the work arena, of the binding e reads where it is a variable
 \ or an IF settled to one, over r's bindings.

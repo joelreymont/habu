@@ -153,8 +153,7 @@ require src/lib/sparql/segs.f
 package SPARQL
 private
 
-\ An expression's term and test, written by its form, FORM-OF's.
-defer TERM-OF+ ( ^plan n ^form -- )
+\ An expression's test, written by its form, FORM-OF's.
 defer TEST-OF+ ( ^plan n ^form -- )
 \ The SQL of VALUE-AT's value; a computed one written only here makes no rel.
 defer VALUE-OF+ ( ^plan n ^form -- )
@@ -2373,16 +2372,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
       ;MATCH
    then plan node f VALUE+ ;
 
-: WHOLE-TERM+ ( ^plan n -- )
-   {: plan e:n :} plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK {: m0:n :} plan e FORM-OF {: f:^ :}
-   work ARENA:MARK {: m1:n :} plan e f TERM-OF+ plan m0 m1 DROP-FORMS ;
-
 \ e is a condition's root.
-: WHOLE-TEST+ ( ^plan n -- )
-   {: plan e:n :}
+: WHOLE-TEST+ ( ^plan n nullable<form> -- )
+   {: plan e:n f :}
    plan PLAN-CONDITION @ {: was:n :} e plan PLAN-CONDITION !
-   plan e NULLABLE:NONE LOGICAL+ was plan PLAN-CONDITION ! ;
+   plan e f LOGICAL+ was plan PLAN-CONDITION ! ;
 
 : +WHOLE-VALUE ( ^plan ^rel n -- )
    {: plan v:^ e:n :} plan WORK-ARENA {: work:^ :}
@@ -2395,7 +2389,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    ['] +BINDING-BOUND is +IS-BOUND
    ['] WRITE-VALUE is VALUE-OF+ ['] COMPUTE-VALUE is VALUE-AT
    ['] NODE-FORM is FORM-OF
-   ['] WHOLE-TERM+ is SQL-EXPRESSION ['] WHOLE-TEST+ is SQL-TEST
+   ['] WHOLE-TEST+ is SQL-TEST
    ['] +WHOLE-VALUE is +VALUE-OF ;
 
 INSTALL-FORMS
