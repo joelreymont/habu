@@ -2757,34 +2757,27 @@ CAST: CLOSE-ACTION ( n -- [ -- ] )
 \ the interpreter. The callback receives bytes owned by the frame and its
 \ canonical path; both remain valid throughout the callback, including nested
 \ loads.
-: READ-FOR ( [ str str -- ] -- [ str str -- ] )
+: READ-FOR ( [ str str -- ] -- )
    {: q :}
-   READ-SOURCE TOP-PATH$ q execute
-   q ;
+   READ-SOURCE TOP-PATH$ q execute ;
 
-: COPY-FOR ( str [ str str -- ] -- str [ str str -- ] )
+: COPY-FOR ( str [ str str -- ] -- )
    {: s:str q :}
-   s HOLD TOP-PATH$ q execute
-   s q ;
+   s HOLD TOP-PATH$ q execute ;
 
 \ The frame is read by reader id (REQUIRES).
-: WITH-BYTES-CURRENT ( n [ str str -- ] -- n [ str str -- ] ) {: id:n q :}
+: WITH-BYTES-CURRENT ( n [ str str -- ] -- ) {: id:n q :}
    id PUSH
-   q
-   [: READ-FOR ;] catch {: rc:n :}
-   drop
+   [: q READ-FOR ;] catch {: rc:n :}
    POP
-   rc 0= 0= if rc throw then
-   id q ;
+   rc 0= 0= if rc throw then ;
 
-: WITH-SUPPLIED-CURRENT ( str n [ str str -- ] -- str n [ str str -- ] )
+: WITH-SUPPLIED-CURRENT ( str n [ str str -- ] -- )
    {: s:str id:n q :}
-   id PUSH s q
-   [: COPY-FOR ;] catch {: rc:n :}
-   drop drop
+   id PUSH
+   [: s q COPY-FOR ;] catch {: rc:n :}
    POP
-   rc 0= 0= if rc throw then
-   s id q ;
+   rc 0= 0= if rc throw then ;
 
 : LOAD-RAW ( str str n n -- ) {: w:str s:str id:n entry:n :}
    s CONFINE
@@ -2839,8 +2832,7 @@ public
    s" SOURCE-ROOT:WITH-BYTES" root ROOT-ENTER {: old:str base:n :}
    REQUEST-AT @ {: ra:str :}  s" " REQUEST-AT !
    TOKEN-CLEAR {: t:str :}
-   id q [: WITH-BYTES-CURRENT ;] catch {: rc:n :}
-   2drop
+   [: id q WITH-BYTES-CURRENT ;] catch {: rc:n :}
    t STR:DATA t STR:LEN SRCLOC:TOKEN!
    ra REQUEST-AT !
    old base ROOT-LEAVE
@@ -2856,8 +2848,7 @@ public
    s" SOURCE-ROOT:WITH-SUPPLIED" root ROOT-ENTER {: old:str base:n :}
    REQUEST-AT @ {: ra:str :}  s" " REQUEST-AT !
    TOKEN-CLEAR {: t:str :}
-   src id q [: WITH-SUPPLIED-CURRENT ;] catch {: rc:n :}
-   2drop drop
+   [: src id q WITH-SUPPLIED-CURRENT ;] catch {: rc:n :}
    t STR:DATA t STR:LEN SRCLOC:TOKEN!
    ra REQUEST-AT !
    old base ROOT-LEAVE
