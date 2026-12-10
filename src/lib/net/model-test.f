@@ -1701,6 +1701,12 @@ variable NOTE-U
    s" new" CONNECTION-HEAD+ MODEL-PEER:RAW-SENT@ FMT:SB-INT CONNECTION-TAIL+ ;
 
 
+\ Curl 18's text and libcurl's message for a chunked reply cut short.
+: CUT+ ( -- )
+   18 CURL:>CODE CURL:ERROR$ SB-APPEND
+   s"  (transfer closed with outstanding read data remaining)" SB-APPEND ;
+
+
 \ The line of a sent chat at the level, its code and reply, then its ms and
 \ place.
 : CHAT-LOGGED ( str str -- )
@@ -1778,31 +1784,32 @@ variable NOTE-U
 : STORED-FAILS ( str -- ) STORE s" valid" MODEL:E-KEY FAILS ;
 
 
-\ A line for a failed key read: the code's name, then the key's service and
-\ account and why.
-: KEY-LOGGED ( str str -- )
-   {: code:str why:str :}
-   s" error" CHAT-LINE code SB-APPEND
+\ A line at the level for a failed key read: the code's name, then the key's
+\ service and account and why.
+: KEY-LOGGED ( str str str -- )
+   {: level:str code:str why:str :}
+   level CHAT-LINE code SB-APPEND
    s"  key service " SB-APPEND SERVICE$ SB-APPEND
    s" , account " SB-APPEND ACCOUNT$ SB-APPEND
    s" : " SB-APPEND why SB-APPEND PLACE+ SB-LOGGED ;
 
 
 \ The store rejects the key read with the code, which the call throws and its
-\ line names.
-: REJECTED-READ ( n str str -- )
-   {: code:n name:str why:str :}
+\ line names at the level.
+: REJECTED-READ ( n str str str -- )
+   {: code:n level:str name:str why:str :}
    code READ-FAULT!
    s" valid" code FAILS
    0 READ-FAULT!
-   name why KEY-LOGGED ;
+   level name why KEY-LOGGED ;
 
 
 : STORE-REJECTIONS ( -- )
-   SECRET:E-ACCESS s" SECRET:E-ACCESS" s" access denied" REJECTED-READ
-   SECRET:E-UNAVAILABLE s" SECRET:E-UNAVAILABLE" s" store unavailable"
+   SECRET:E-ACCESS s" error" s" SECRET:E-ACCESS" s" access denied"
    REJECTED-READ
-   SECRET:E-CONFIG s" SECRET:E-CONFIG"
+   SECRET:E-UNAVAILABLE s" warn" s" SECRET:E-UNAVAILABLE"
+   s" store unavailable" REJECTED-READ
+   SECRET:E-CONFIG s" error" s" SECRET:E-CONFIG"
    s" store not set up, or service or account invalid" REJECTED-READ ;
 
 
@@ -1813,14 +1820,14 @@ variable NOTE-U
 : KEY-CASES ( -- )
    SERVICE$ ACCOUNT$ M MODEL:API-KEY!
    s" valid" MODEL:E-KEY FAILS
-   s" MODEL:E-KEY" s" not found" KEY-LOGGED
+   s" error" s" MODEL:E-KEY" s" not found" KEY-LOGGED
    STORE-REJECTIONS
    s" local-test-key" STORE
    CHAT
    s" " STORED-FAILS
-   s" MODEL:E-KEY" s" empty" KEY-LOGGED
+   s" error" s" MODEL:E-KEY" s" empty" KEY-LOGGED
    s\" local\x01test-key" STORED-FAILS
-   s" MODEL:E-KEY" s" not printable" KEY-LOGGED
+   s" error" s" MODEL:E-KEY" s" not printable" KEY-LOGGED
    PAD 4096 XS
    PAD 4096 >str STORE
    s" valid" MODEL:E-KEY FAILS
@@ -1969,7 +1976,7 @@ variable NOTE-U
    s" phase-other" MODEL:E-RESPONSE FAILS
    s" answer-other" MODEL:E-RESPONSE FAILS
    s" failed-server" MODEL:E-UNAVAILABLE FAILS
-   s" error" CHAT-ID-LINE
+   s" warn" CHAT-ID-LINE
    s" MODEL:E-UNAVAILABLE status 200 code server_error: The server had an error. in # ms" SB-APPEND
    s" response.failed" STREAMED-LOGGED
    s" failed-size" MODEL:E-CAPACITY FAILS
@@ -1980,7 +1987,7 @@ variable NOTE-U
    s" response.failed" STREAMED-LOGGED
    s" error-event" MODEL:E-UNAVAILABLE FAILS
    M MODEL:ERROR$ s" The server had an error." STR:= ASSERT
-   s" error" CHAT-ID-LINE
+   s" warn" CHAT-ID-LINE
    s" MODEL:E-UNAVAILABLE status 200 code server_error: The server had an error." SB-APPEND
    MODEL-PEER:FLAT-ERROR$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
@@ -1989,7 +1996,7 @@ variable NOTE-U
    M MODEL:ERROR$ s" The server had an error." STR:= ASSERT
    s" error-null" MODEL:E-UNAVAILABLE FAILS
    M MODEL:ERROR$ s" Unable to verify model access right now. Please retry." STR:= ASSERT
-   s" error" CHAT-ID-LINE
+   s" warn" CHAT-ID-LINE
    s" MODEL:E-UNAVAILABLE status 200: Unable to verify model access right now. Please retry." SB-APPEND
    MODEL-PEER:NULL-CODE$ BODY+ s"  in # ms" SB-APPEND
    s" ; events response.created=1 response.in_progress=1 error=1; no output" SB-APPEND
@@ -2040,22 +2047,22 @@ variable NOTE-U
    s" done-drop" PREP M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT
    M MODEL:HTTP-STATUS 200 = ASSERT
    s" early-drop" MODEL:E-TRANSPORT FAILS
-   s" error" CHAT-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
-   18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
+   s" warn" CHAT-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
+   CUT+ NEW-CONNECTION+
    s" ; events keepalive=1; no output" SB-APPEND
    PLACE+ SB-LOGGED
    s" id-drop" MODEL:E-TRANSPORT FAILS
-   s" error" CHAT-ID-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
-   18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
+   s" warn" CHAT-ID-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
+   CUT+ NEW-CONNECTION+
    PRELUDE-EVENTS$ SB-APPEND s" ; first output after @ ms" SB-APPEND
    PLACE+ SB-LOGGED
    s" twice-drop" MODEL:E-TRANSPORT FAILS
-   s" error" CHAT-ID-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
-   18 CURL:>CODE CURL:ERROR$ SB-APPEND NEW-CONNECTION+
+   s" warn" CHAT-ID-LINE s" MODEL:E-TRANSPORT in # ms curl 18: " SB-APPEND
+   CUT+ NEW-CONNECTION+
    s" ; events keepalive=2 response.created=1 response.in_progress=1; no output" SB-APPEND
    PLACE+ SB-LOGGED
    s" no-progress" MODEL:E-TRANSPORT FAILS
-   s" error" s" chat test-generation" MODEL-PEER:BASE-URL$ s" /responses resp_quiet" SB-LINE
+   s" warn" s" chat test-generation" MODEL-PEER:BASE-URL$ s" /responses resp_quiet" SB-LINE
    s" MODEL:E-TRANSPORT status 200" SB-APPEND
    S\" {\qid\q:\qresp_quiet\q,\qstatus\q:\qqueued\q,\qoutput\q:[]}" BODY+
    s"  in # ms; connection # new, HTTP/1.1, #" SB-APPEND CONNECTION-TAIL+
@@ -2123,7 +2130,7 @@ variable NOTE-U
 
 
 \ A rejected connection is the transport's failure, logged with libcurl's code
-\ 7 and its text.
+\ 7, its text and libcurl's message.
 : REJECTED ( -- )
    SB-RESET s" http://127.0.0.1:" SB-APPEND CLOSED-PORT FMT:SB-INT
    SB$ {: a:str :}
@@ -2132,8 +2139,10 @@ variable NOTE-U
    REJECTED-BASE$ M MODEL:BASE-URL!
    s" valid" MODEL:E-TRANSPORT FAILS
    MODEL-PEER:BASE-URL$ M MODEL:BASE-URL!
-   s" error" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
+   s" warn" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
    s" MODEL:E-TRANSPORT in # ms curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
+   s"  (Failed to connect to 127.0.0.1 port # after # ms: " SB-APPEND
+   7 CURL:>CODE CURL:ERROR$ SB-APPEND s" )" SB-APPEND
    s" ; connection #, request never sent" SB-APPEND PLACE+ SB-LOGGED ;
 
 
@@ -3165,7 +3174,7 @@ variable PAUSED-RECORDS
    s" read-pdf" M MODEL:PURPOSE!
    s" http-error" MODEL:E-UNAVAILABLE FAILS
    M MODEL:HTTP-STATUS 429 = ASSERT
-   s" error" s" MODEL:E-UNAVAILABLE status 429: rate limit" CHAT-LOGGED
+   s" warn" s" MODEL:E-UNAVAILABLE status 429: rate limit" CHAT-LOGGED
    RECORDS-MADE @ 2 = ASSERT
    s" purpose" RECORDED s" read-pdf" STR-IS
    s" outcome" RECORDED s" failed" STR-IS
@@ -4378,10 +4387,10 @@ variable REST-NTH    \ and the resend it names
    s" " M MODEL:SERVICE-TIER! ;
 
 
-\ With RESEND-WAIT! off the 503 ends the call, with its one error line.
+\ With RESEND-WAIT! off the 503 ends the call, with its one warning line.
 : RESTS-OFF ( -- )
    0 M MODEL:RESEND-WAIT!
-   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
+   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
    SB-COUNT LINES {: same:n before:n :}
    RESEND-MARK
    s" http-busy" MODEL-PEER:FAIL-NEXT
@@ -4428,7 +4437,7 @@ variable LANDED-CANCELLED   \ CANCELLING-RECORD's CANCEL answer
 \ and AWAIT throws the send's own fault, with the same one line.
 : LANDED-CANCEL ( -- )
    NOTE$ M MODEL:LOG-NOTE!
-   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
+   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
    60000 M MODEL:RESEND-WAIT!
    SB-COUNT LINES {: same:n before:n :}
    RESEND-MARK
@@ -4814,8 +4823,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    s" warn" s" MODEL:E-TRANSPORT in # ms curl 18: " NOTED
    \ The call runs after SB is built, so its bytes are any count; it reuses
    \ the connection the call before it left open.
-   18 CURL:>CODE CURL:ERROR$ SB-APPEND
-   s" reused" CONNECTION-HEAD+ s" #" SB-APPEND CONNECTION-TAIL+
+   CUT+ s" reused" CONNECTION-HEAD+ s" #" SB-APPEND CONNECTION-TAIL+
    s" ; events keepalive=1; no output, transport" SB-APPEND
    1 RESTS-ON
    s" http-text" MODEL-PEER:FAIL-NEXT
@@ -4854,7 +4862,7 @@ variable GET-CANCELLED   \ CANCEL-GET's CANCEL answer
    TEST-RECORDER
    60000 M MODEL:RESEND-WAIT!
    NOTE$ M MODEL:LOG-NOTE!
-   s" error" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
+   s" warn" s" MODEL:E-UNAVAILABLE status 503: overloaded in # ms" NOTED PLACE+
    SB-COUNT LINES {: same:n before:n :}
    true RECORDER-FAIL !
    RESEND-MARK

@@ -446,12 +446,12 @@ STRUCTURE charge DERIVE addr
 \ the send's key failed, in its read or at the provider; ending, the land
 \ machine's ending, none until the call lands and again once a resend's begin
 \ faults; connection, connects, sent-bytes, uploaded, response-status, version,
-\ received, first-byte and os-errno, CURL's CONNECTION-ID, CONNECTS, SENT,
-\ UPLOADED, RESPONSE-STATUS, HTTP-VERSION, RECEIVED, FIRST-BYTE-US and OS-ERRNO
-\ of the last transfer that ended, connection below 0 while none has; flex,
-\ the flex state the send that names its tier feeds as it ends, none when it
-\ feeds none or has fed it; ticket, the send's number as the probe, 0 when
-\ it is not one.
+\ received, first-byte, os-errno and cause, CURL's CONNECTION-ID, CONNECTS,
+\ SENT, UPLOADED, RESPONSE-STATUS, HTTP-VERSION, RECEIVED, FIRST-BYTE-US,
+\ OS-ERRNO and CAUSE$ of the last transfer that ended, connection below 0 and
+\ cause empty while none has; flex, the flex state the send that names its
+\ tier feeds as it ends, none when it feeds none or has fed it; ticket, the
+\ send's number as the probe, 0 when it is not one.
 STRUCTURE receipt DERIVE addr
    FIELD status CURL:http-status
    FIELD code n
@@ -484,6 +484,7 @@ STRUCTURE receipt DERIVE addr
    FIELD received n
    FIELD first-byte n
    FIELD os-errno n
+   FIELD cause ^VEC:vector<u8>
    FIELD flex nullable<flex>
    FIELD ticket n
 ;STRUCTURE
@@ -596,6 +597,13 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    s SERVED-BY-TIER @ VEC:DELETE
    s SERVED-BY-MODEL @ VEC:DELETE ;
 
+\ The receipt's cause.
+: MAKE-CAUSE ( ^u8 -- )
+   >RECEIPT {: r :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES r RECEIPT-CAUSE ! ;
+
+: DELETE-CAUSE ( ^u8 -- ) >RECEIPT RECEIPT-CAUSE @ VEC:DELETE ;
+
 \ A call is open while its arena has a base.
 : OPEN-BASE ( ^call -- ^u8 )
    MODEL-CALL:ARENA MODEL-ALLOCATION:BASE @ MATCH nullable
@@ -619,6 +627,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base URI-HDR-AT + CELL-VIEW SCRATCH-INITIAL BUF:N>BLEN BUF:INIT
    base EFFORT-HDR-AT + CELL-VIEW 32 BUF:N>BLEN BUF:INIT
    base TIER-HDR-AT + CELL-VIEW 32 BUF:N>BLEN BUF:INIT
+   base ENDING-AT + MAKE-CAUSE
    base REPLY-AT + MAKE-SERVED-BY
    base ENDPOINT-HDR-AT + CELL-VIEW 128 BUF:N>BLEN BUF:INIT
    base IDENTITY-HDR-AT + CELL-VIEW 128 BUF:N>BLEN BUF:INIT
@@ -665,6 +674,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    base URI-HDR-AT + CELL-VIEW BUF:DISPOSE
    base EFFORT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base TIER-HDR-AT + CELL-VIEW BUF:DISPOSE
+   base ENDING-AT + DELETE-CAUSE
    base REPLY-AT + DELETE-SERVED-BY
    base ENDPOINT-HDR-AT + CELL-VIEW BUF:DISPOSE
    base IDENTITY-HDR-AT + CELL-VIEW BUF:DISPOSE
@@ -4145,10 +4155,16 @@ TASK:+USER CHARGES nullable<charge>
    t s" queued" JSON:STRING= t s" in_progress" JSON:STRING= or ;
 
 
-: CURL+ ( n -- )
-   {: rc:n :}
+\ libcurl's code n and its fixed text, then its message for the transfer in
+\ parentheses when it gave one that says more.
+: CURL+ ( n ^receipt -- )
+   {: rc:n r :}
+   rc CURL:>CODE CURL:ERROR$ {: fixed:str :}
    s"  curl " LOG:TEXT+ rc LOG:INT+
-   s" : " LOG:TEXT+ rc CURL:>CODE CURL:ERROR$ LOG:TEXT+ ;
+   s" : " LOG:TEXT+ fixed LOG:TEXT+
+   r RECEIPT-CAUSE @ VEC:BYTES {: cause:str :}
+   cause STR:LEN 0= cause fixed STR:= or if exit then
+   s"  (" LOG:TEXT+ cause LOG:TEXT+ s" )" LOG:TEXT+ ;
 
 
 \ The text becomes the call's reply.
@@ -4374,6 +4390,12 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    c MAKE-ROOM ;
 
 
+\ The text becomes the receipt's cause.
+: KEEP-CAUSE ( str ^receipt -- )
+   RECEIPT-CAUSE @ {: s:str v:^ :}
+   v 0 VEC:RESIZE
+   s v VEC:APPEND ;
+
 : KEEP-CONNECTION ( CURL:handle ^receipt -- )
    {: h:CURL:handle r :}
    h CURL:CONNECTION-ID r RECEIPT-CONNECTION !
@@ -4384,7 +4406,8 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    h CURL:HTTP-VERSION r RECEIPT-VERSION !
    h CURL:RECEIVED r RECEIPT-RECEIVED !
    h CURL:FIRST-BYTE-US r RECEIPT-FIRST-BYTE !
-   h CURL:OS-ERRNO r RECEIPT-OS-ERRNO ! ;
+   h CURL:OS-ERRNO r RECEIPT-OS-ERRNO !
+   h CURL:CAUSE$ r KEEP-CAUSE ;
 
 \ Keeps when the transfer ended and the connection it used, read before the
 \ handle is cleaned up.
@@ -5339,7 +5362,7 @@ private
       s"  incomplete " LOG:TEXT+ c INCOMPLETE-REASON$ LOG:TEXT+
    then
    c LEDGER LEDGER-TRANSPORT @ {: rc:n :}
-   rc 0<> if rc CURL+ then
+   rc 0<> if rc c RECEIPT CURL+ then
    code E-TRANSPORT = code E-TIMEOUT = or if c CONNECTION+ then ;
 
 
@@ -5444,10 +5467,19 @@ private
    code c FAILURE+
    c PLACE+ ;
 
-\ One line for a failed call, a warning for a rejection.
+\ Whether fault n clears without a person: the provider away, a failed
+\ transfer, a key store that did not answer.
+: CLEARS? ( n -- bool )
+   {: code:n :}
+   code E-UNAVAILABLE = code E-TRANSPORT = or
+   code SECRET:E-UNAVAILABLE = or ;
+
+\ One line for a failed call: a warning for a rejection or a fault that clears
+\ without a person, else an error.
 : REPORT ( n ^call -- )
    {: code:n c :}
-   code REJECTION? if LOG:WARN else LOG:ERROR then s" model" LOG:LINE
+   code REJECTION? code CLEARS? or if LOG:WARN else LOG:ERROR then
+   s" model" LOG:LINE
    code c REPORT+
    LOG:;LINE
    code c BODY-LINE ;
@@ -5476,12 +5508,10 @@ private
 \ The line of a send that rests ms: its class, the rest, which resend follows
 \ it, 1 the first, the ms of the call's rests so far, this one included, and
 \ a throttled WINDOWED? call's window, joined by commas: a warning for a
-\ fault that clears without a person (the provider away, a failed transfer, a
-\ key store that did not answer), an error for one a person must fix.
+\ fault that CLEARS?, an error for one a person must fix.
 : REST-REPORT ( n n ^call -- )
    {: ms:n code:n c :}
-   code E-UNAVAILABLE = code E-TRANSPORT = or code SECRET:E-UNAVAILABLE = or
-   if LOG:WARN else LOG:ERROR then s" model" LOG:LINE
+   code CLEARS? if LOG:WARN else LOG:ERROR then s" model" LOG:LINE
    code c FAILURE+
    s" , " LOG:TEXT+ code c REST-CLASS$ LOG:TEXT+
    s" , rests " LOG:TEXT+ ms LOG:INT+ s"  ms before resend " LOG:TEXT+
@@ -6197,7 +6227,8 @@ FSM:DEFINE SEND-MACHINE ( ^call ) send-step lookup-event
    0 r RECEIPT-VERSION !
    0 r RECEIPT-RECEIVED !
    0 r RECEIPT-FIRST-BYTE !
-   0 r RECEIPT-OS-ERRNO ! ;
+   0 r RECEIPT-OS-ERRNO !
+   r RECEIPT-CAUSE @ 0 VEC:RESIZE ;
 
 \ A send's or a replay's receipt: nothing replayed, failed, still to report,
 \ failing its key, asked to wait, ended or connected yet.

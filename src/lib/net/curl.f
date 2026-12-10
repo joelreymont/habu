@@ -42,8 +42,8 @@
 \ transfer whose reply was cut inside its header block is 18.
 \
 \ RETRY-AFTER, CONNECTION-ID, CONNECTS, SENT, UPLOADED, RESPONSE-STATUS,
-\ HEADERS-ENDED?, HTTP-VERSION, RECEIVED, FIRST-BYTE-US and EFFECTIVE-URL$ read
-\ an idle handle's last transfer, a failed one included.
+\ HEADERS-ENDED?, HTTP-VERSION, RECEIVED, FIRST-BYTE-US, CAUSE$ and
+\ EFFECTIVE-URL$ read an idle handle's last transfer, a failed one included.
 \
 \ PERFORM's callback grows the vector on the calling task. The loop task never
 \ calls a whole body's allocator, so each whole-body record holds a window: open,
@@ -189,6 +189,7 @@ OPT-OBJECT 29 + constant OPT-HEADER-DATA  \ CURLOPT_HEADERDATA
 OPT-OBJECT 2 + constant OPT-URL           \ CURLOPT_URL
 OPT-OBJECT 4 + constant OPT-PROXY         \ CURLOPT_PROXY
 OPT-OBJECT 177 + constant OPT-NOPROXY     \ CURLOPT_NOPROXY
+OPT-OBJECT 10 + constant OPT-ERROR-BUFFER \ CURLOPT_ERRORBUFFER
 OPT-OBJECT 18 + constant OPT-AGENT        \ CURLOPT_USERAGENT
 OPT-OBJECT 23 + constant OPT-HTTP-HEADER  \ CURLOPT_HTTPHEADER
 OPT-OBJECT 31 + constant OPT-COOKIE-FILE  \ CURLOPT_COOKIEFILE
@@ -572,7 +573,9 @@ CAST: >BYTES ( n -- ^u8 )
 56 constant S.ERRNO-MARK
 64 constant S.PUBLIC        \ 1 while the handle is under PUBLIC-ONLY!
 72 constant S.TARGET        \ an impersonating handle's browser target
-10 constant STATE-CELLS
+80 constant S.CAUSE         \ libcurl's message for the transfer, NUL-ended
+256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
+S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 1 constant VALID-WHOLE
 2 constant VALID-EARLY
 
@@ -645,7 +648,8 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
    0 state S.ENDED STATE-FIELD LE:U64!
    0 state STATE-REJECTED!
    -1 state STATE-CONNECTION!
-   0 state S.ERRNO STATE-FIELD LE:U64! ;
+   0 state S.ERRNO STATE-FIELD LE:U64!
+   0 state S.CAUSE STATE-FIELD c! ;
 
 
 \ libcurl answers CURLE_COULDNT_CONNECT once no address it tried connected;
@@ -678,7 +682,7 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 \ carry a credential.
 : STATE-NEW ( -- n )
    HEAP:WIPING 0 [type] u8 VEC:NEW {: v:^ :}
-   [: HEAP:ALLOCATOR STATE-CELLS CELL-BYTES * ALLOC:BYTES drop ;] catch
+   [: HEAP:ALLOCATOR STATE-BYTES ALLOC:BYTES drop ;] catch
    {: code:n :}
    code 0<> if v VEC:DELETE code throw then
    FFI:>CELL {: state:n :}
@@ -973,8 +977,14 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
    easy DECODING ;
 
 
-: STATE-BIND ( n n option<str> -- n ) {: easy:n state:n target:option<str> :}
+\ The handle finds its record, and libcurl writes its message there.
+: STATE-ATTACH ( n n -- n ) {: easy:n state:n :}
    easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if exit then drop
+   easy OPT-ERROR-BUFFER state S.CAUSE STATE-FIELD SETOPT-SPAN ;
+
+
+: STATE-BIND ( n n option<str> -- n ) {: easy:n state:n target:option<str> :}
+   easy state STATE-ATTACH dup CURLE-OK <> if exit then drop
    target MATCH option
       none OF CURLE-OK exit ENDOF
       some OF state swap TARGET-KEEP ENDOF
@@ -997,9 +1007,9 @@ CALLBACK: PREREQ ( n n n n n -- i32 ) 0 FALLBACK ;CALLBACK
    {: state:n :}
    -1 state STATE-CONNECTION!
    [: easy state target STATE-BIND ;] catch dup 0<> if
-      nip state STATE-DESTROY easy EASY-CLEANUP throw
+      nip easy EASY-CLEANUP state STATE-DESTROY throw
    then drop
-   dup CURLE-OK <> if state STATE-DESTROY easy swap INIT-FAILED exit then drop
+   dup CURLE-OK <> if easy swap INIT-FAILED state STATE-DESTROY exit then drop
    easy >BYTES NULLABLE:SOME >HANDLE CURL-INIT--RESULT:READY ;
 
 public
@@ -2670,7 +2680,7 @@ public
    0 state STATE-PUBLIC!
    state STATE-CLEAR-LIST
    state STATE-CLEAR-RESPONSE
-   easy OPT-PRIVATE state SETOPT-NUM dup CURLE-OK <> if
+   easy state STATE-ATTACH dup CURLE-OK <> if
       CODE>STATUS exit
    then drop
    easy DEFAULTS [: easy IMPERSONATE-APPLY ;] OK-THEN CODE>STATUS ;
@@ -2888,6 +2898,15 @@ public
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
    easy STATE-GET S.ERRNO STATE-FIELD LE:U64@ OS-SOCKET:>ERRNO ;
+
+\ libcurl's own message for an idle handle's last transfer, which says more
+\ than its code's ERROR$; empty when it gave none. Valid until the handle's
+\ next transfer, RESET or CLEANUP. A handle in flight is E-STATE.
+: CAUSE$ ( handle -- str )
+   {: subject:handle :}
+   subject HANDLE-CELL {: easy:n :}
+   easy HANDLE-BUSY? if E-STATE throw then
+   easy STATE-GET S.CAUSE STATE-FIELD dup ZLEN >str ;
 
 \ The request bytes an idle handle's last transfer sent, 0 when it sent
 \ none. libcurl 8.23 times a refused connect's pretransfer, so a time cannot

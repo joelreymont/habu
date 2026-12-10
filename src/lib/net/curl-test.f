@@ -2469,6 +2469,12 @@ HB-TARGET-WINDOWS? [if]
    subject ;
 
 
+\ Whether libcurl's message says ` port <port> `.
+: NAMES-PORT? ( str n -- bool ) {: cause:str port:n :}
+   SB-RESET s"  port " SB-APPEND port FMT:SB-U s"  " SB-APPEND
+   cause SB$ STR:CONTAINS? ;
+
+
 \ libcurl keeps its errno across a handle's transfers and never clears it. It
 \ times a stall only once connected, so no slow connect ends the silent one.
 : TEST-OS-ERRNO ( -- )
@@ -2489,11 +2495,15 @@ HB-TARGET-WINDOWS? [if]
    s" localhost refused at every address names errno 111" T-LABEL
    LAST-CODE @ 7 T=
    subject CURL:OS-ERRNO 111 T=
+   s" its message names the port no address answered at" T-LABEL
+   subject CURL:CAUSE$ CLOSED-PORT @ NAMES-PORT? TTRUE
    subject FILE-URL$ CURL:URL! EXPECT-OK
    subject BODY-CAP >LEN FETCH
    s" a later transfer on the handle that makes no socket names no errno" T-LABEL
    LAST-CODE @ 1 T=
    subject CURL:OS-ERRNO 0 T=
+   s" nor the port of the transfer before it" T-LABEL
+   subject CURL:CAUSE$ CLOSED-PORT @ NAMES-PORT? TFALSE
    subject CURL:CLEANUP ;
 
 
