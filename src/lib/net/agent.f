@@ -4,25 +4,25 @@
 \ setters, such as API-KEY!, CACHE-KEY!, PACE! and RESEND-WAIT!, adds the
 \ text every run of its kind shares (SYSTEM+), this run's own text (PART+)
 \ and its tools (TOOL+); RUN runs its turns until a tool's success ends the
-\ run, or the spend reaches the limit, hands its caller one line per turn,
-\ one per compaction and one for the ending, and answers the run's outcome;
-\ CLOSE frees it. AGENT keeps the call's model, effort, system text, tools,
-\ input and purpose (PURPOSE!); the caller sets none of them on the call.
+\ run, or the spend reaches the limit, hands its caller one line per turn
+\ and one for the ending, and answers the run's outcome; CLOSE frees it.
+\ AGENT keeps the call's model, effort, compaction threshold, system text,
+\ tools, input and purpose (PURPOSE!); the caller sets none of them on the
+\ call.
 \ The prompt is laid out for the provider's prompt cache: the shared text is
 \ the cached system text, then this run's text, then the window, the items
-\ sent so far, to which each turn only appends. A turn sends the window with
+\ sent so far, to which each turn appends. A turn sends the window with
 \ the tools, takes the reply's one function call, runs its tool's body with
 \ the context and the call's JSON arguments, and appends the call and the
 \ tool's text, cut to TEXT-CAP bytes. A tool answers whether it succeeded;
 \ its success leads to its ending: more turns, finished, or halted, whose
 \ report carries the tool's text as its reason. A call naming no tool the
 \ agent has is answered with the tools' names, and the run goes on.
-\ A turn whose input could reach LONG-LINE, judged by the last turn's input
-\ tokens and one token for each byte the window took since, is first
-\ counted; a count at the line compacts the window through MODEL:COMPACT
-\ and keeps the compacted window in its place, the system text and this
-\ run's text staying in front of it, uncompacted. The compaction is charged
-\ as a turn is and reported on its own line.
+\ The provider compacts a request whose input passes LONG-LINE less
+\ TEXT-CAP: its reply opens with a compaction item, which carries the
+\ window before it, so the window keeps that item and what follows it, the
+\ system text and this run's text staying in front, and the turn's line
+\ says it compacted.
 \ A turn's tokens are charged at OpenAI's Standard-tier prices for the
 \ model, each class the reply's usage reports at its own rate: input,
 \ cached input, input written to the cache for 30 minutes or for 12 hours,
@@ -66,24 +66,18 @@ private
 \ A spend is in pico-dollars: tokens times a price per million tokens.
 1000000 constant PICO-PER-MICRO
 
-\ A request of more input tokens than this is billed at long-context rates;
-\ a window whose next request reaches it is compacted.
+\ A request of more input tokens than this is billed at long-context rates.
 272000 constant LONG-LINE
 
 \ Every tool text that enters the window is at most TEXT-CAP bytes.
 32000 constant TEXT-CAP
 200 constant BODY-ROOM          \ the bytes kept free under TEXT-CAP for the note on a cut text
 
-\ asking: a turn is due; counting: the next turn's input is counted;
-\ compacting: the window is compacted; done, stopped and limited: the ending.
-ENUM stage asking counting compacting done stopped limited ;ENUM
-\ A turn's outcome: more turns, more whose input could reach LONG-LINE, a
-\ finishing or halting tool, or the spend at the limit.
-ENUM turn-input more near finished halted spent ;ENUM
-\ A count's outcome: the next turn's input under LONG-LINE, or at it.
-ENUM count-input below reached ;ENUM
-\ A compaction's outcome: more turns, or the spend at the limit.
-ENUM compact-input more spent ;ENUM
+\ asking: a turn is due; done, stopped and limited: the ending.
+ENUM stage asking done stopped limited ;ENUM
+\ A turn's outcome: more turns, a finishing or halting tool, or the spend
+\ at the limit.
+ENUM turn-input more finished halted spent ;ENUM
 
 \ Micro-dollars per million tokens of input, cached input, input written to
 \ the cache for 30 minutes and for 12 hours, and output.
@@ -150,8 +144,6 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD last-cached n
    FIELD last-written n
    FIELD last-output n
-   FIELD sent-at n                  \ the window's bytes the last turn sent
-   FIELD counted n                  \ the count that led to a compaction
    FIELD system ^VEC:vector<u8>     \ the text every run of a kind shares
    FIELD part ^VEC:vector<u8>       \ this run's own text
    FIELD purpose ^VEC:vector<u8>    \ what each send is for
@@ -345,34 +337,46 @@ HEAP CALL-MEM MODEL:call
    t STR:LEN 0<> if t c MODEL:TEXT+ then
    a WINDOW-ADDED ;
 
-\ The request built and sent, the window's bytes it sent kept, and the
-\ reply awaited; its tokens are charged however the call ends.
+\ The request built and sent and the reply awaited; its tokens are charged
+\ however the call ends.
 : SENT ( ^agent -- ) {: a :}
    a BUILT
-   a AGENT-ITEMS @ VEC:COUNT a AGENT-SENT-AT !
    [: a AGENT-CALL @ MODEL:CHAT drop ;] [: a CHARGED ;] finally ;
 
-: CALL? ( JSON:value -- bool )
-   s" type" JSON:FIND MATCH option
+\ Whether the item's type is the string.
+: TYPED? ( JSON:value str -- bool ) {: v t:str :}
+   v s" type" JSON:FIND MATCH option
       none OF false ENDOF
-      some OF s" function_call" JSON:STRING= ENDOF
+      some OF t JSON:STRING= ENDOF
    ;MATCH ;
+
+: CALL? ( JSON:value -- bool ) s" function_call" TYPED? ;
+: COMPACTION? ( JSON:value -- bool ) s" compaction" TYPED? ;
+
+: WINDOW-EMPTIED ( ^agent -- ) {: a :}
+   a AGENT-ITEMS @ EMPTIED  a AGENT-ENDS @ 0 VEC:RESIZE ;
 
 : CALL-COPIED ( JSON:value ^agent -- ) {: v a :}
    v s" name" JSON:GET a AGENT-TOOL @ JSON:APPEND-STRING
    v s" call_id" JSON:GET a AGENT-CALL-ID @ JSON:APPEND-STRING
    v s" arguments" JSON:GET a AGENT-ARGS @ JSON:APPEND-STRING ;
 
-: ITEM-TAKEN ( JSON:value ^agent -- ) {: v a :}
+\ The item appended to the window, a compaction item in place of the
+\ items before it, which it carries; answers whether it was one.
+: ITEM-TAKEN ( JSON:value ^agent -- bool ) {: v a :}
+   v COMPACTION? {: compacted:bool :}
+   compacted if a WINDOW-EMPTIED then
    v JSON:TEXT$ a WINDOW+
-   v CALL? if v a CALL-COPIED then ;
+   v CALL? if v a CALL-COPIED then
+   compacted ;
 
-\ Each item of the reply appended to the window, its one function call's
-\ name, id and arguments kept.
-: TAKEN ( ^agent -- ) {: a :}
+\ Each item of the reply taken into the window, its one function call's
+\ name, id and arguments kept; answers whether the reply compacted.
+: TAKEN ( ^agent -- bool ) {: a :}
    a AGENT-TOOL @ EMPTIED  a AGENT-CALL-ID @ EMPTIED
    a AGENT-ARGS @ EMPTIED
-   a AGENT-CALL @ MODEL:OUTPUT$ JSON:PARSE [: a ITEM-TAKEN ;] JSON:EACH ;
+   false a AGENT-CALL @ MODEL:OUTPUT$ JSON:PARSE
+   [: ( bool JSON:value -- bool ) a ITEM-TAKEN or ;] JSON:EACH ;
 
 : UNKNOWN ( ^agent -- bool str ) {: a :}
    a AGENT-TEXT @ EMPTIED
@@ -408,28 +412,21 @@ HEAP CALL-MEM MODEL:call
    a AGENT-LAST-WRITTEN @ a AGENT-LAST-OUTPUT @ v TOKENS+
    a AGENT-SPEND @ v DOLLARS+ s"  spent" v VEC:APPEND ;
 
-: TURN-REPORTED ( ^agent -- ) {: a :}
+\ The turn's line, which says whether its reply compacted.
+: TURN-REPORTED ( bool ^agent -- ) {: compacted:bool a :}
    a LINE-NEW {: v:^ :}
    s" turn " v VEC:APPEND a AGENT-TURNS @ FMT:INT$ v VEC:APPEND
    s"  " v VEC:APPEND a AGENT-TOOL @ VEC:BYTES v VEC:APPEND
+   compacted if s" , compacted" v VEC:APPEND then
    s" : " v VEC:APPEND
    a v LAST-SPENT+
    a REPORTED ;
 
 : LIMITED? ( ^agent -- bool ) dup AGENT-SPEND @ swap AGENT-LIMIT @ >= ;
 
-\ Whether the next turn's input could reach LONG-LINE: the last turn's
-\ input tokens and one for each byte the window took since, as bytes bound
-\ tokens.
-: NEAR? ( ^agent -- bool ) {: a :}
-   a AGENT-ITEMS @ VEC:COUNT a AGENT-SENT-AT @ -
-   a AGENT-LAST-INPUT @ + LONG-LINE >= ;
-
-\ More turns: spent once the spend reaches the limit, near once the next
-\ turn's input could reach LONG-LINE.
+\ More turns, spent once the spend reaches the limit.
 : GOING ( ^agent -- turn-input ) {: a :}
    a LIMITED? if construct turn-input spent exit then
-   a NEAR? if construct turn-input near exit then
    construct turn-input more ;
 
 \ A tool's ending, more going on as GOING says.
@@ -442,7 +439,8 @@ HEAP CALL-MEM MODEL:call
 
 : TURN ( ^agent -- turn-input ) {: a :}
    1 a AGENT-TURNS +!
-   a SENT  a TAKEN  a TOOL-RUN  a TURN-REPORTED  a SENSED ;
+   a SENT  a TAKEN {: compacted:bool :}
+   a TOOL-RUN  compacted a TURN-REPORTED  a SENSED ;
 
 \ The ending's line: what ended the run, then its turns, tokens and spend.
 : ENDED ( str ^agent -- ) {: what:str a :}
@@ -474,60 +472,13 @@ HEAP CALL-MEM MODEL:call
    a REPORTED ;
 
 
-\ ---- compacting the window ----
-
-\ The next turn's request counted, the count kept.
-: COUNTED ( ^agent -- count-input ) {: a :}
-   a BUILT
-   a AGENT-CALL @ MODEL:COUNT-INPUT dup a AGENT-COUNTED !
-   LONG-LINE >= if construct count-input reached exit then
-   construct count-input below ;
-
-\ The window compacted, this run's text left out; MODEL sends the system
-\ text with every request, and both stay in front of the compacted window.
-\ Its tokens are charged however the call ends.
-: COMPACT-SENT ( ^agent -- ) {: a :}
-   a AGENT-CALL @ {: c :}
-   a PURPOSED  c MODEL:PARTS-RESET  a WINDOW-ADDED
-   [: c MODEL:COMPACT ;] [: a CHARGED ;] finally ;
-
-\ The window's items replaced by the compacted window's.
-: WINDOW-TAKEN ( ^agent -- ) {: a :}
-   a AGENT-ITEMS @ EMPTIED  a AGENT-ENDS @ 0 VEC:RESIZE
-   a AGENT-CALL @ MODEL:OUTPUT$ JSON:PARSE
-   [: JSON:TEXT$ a WINDOW+ ;] JSON:EACH ;
-
-\ The count before the compaction, the next turn's after it, then the
-\ compaction's tokens and the spend.
-: COMPACT-REPORTED ( n ^agent -- ) {: after:n a :}
-   a LINE-NEW {: v:^ :}
-   s" compacted " v VEC:APPEND a AGENT-COUNTED @ FMT:INT$ v VEC:APPEND
-   s"  input tokens to " v VEC:APPEND after FMT:INT$ v VEC:APPEND
-   s" : " v VEC:APPEND
-   a v LAST-SPENT+
-   a REPORTED ;
-
-: COMPACTED ( ^agent -- compact-input ) {: a :}
-   a COMPACT-SENT  a WINDOW-TAKEN
-   a BUILT  a AGENT-CALL @ MODEL:COUNT-INPUT a COMPACT-REPORTED
-   a LIMITED? if construct compact-input spent exit then
-   construct compact-input more ;
-
 \ An agent asks turn after turn until a tool finishes or halts the run, or
-\ until the spend after a turn or a compaction reaches the limit. A turn
-\ whose input could reach LONG-LINE is counted first, and compacted at it.
+\ until the spend after a turn reaches the limit.
 FSM:DEFINE TURNING ( ^agent ) stage turn-input
    IN asking  TURN
       more      -   >asking
-      near      -   >counting
       finished  -   >done
       halted    -   >stopped
-      spent     -   >limited
-   IN counting  COUNTED ( count-input )
-      below     -   >asking
-      reached   -   >compacting
-   IN compacting  COMPACTED ( compact-input )
-      more      -   >asking
       spent     -   >limited
    FINAL done     DONE-ENDED
    FINAL stopped  STOP-ENDED
@@ -558,15 +509,18 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    BYTES-NEW a AGENT-TEXT !  BYTES-NEW a AGENT-CUT !
    BYTES-NEW a AGENT-SAID !  BYTES-NEW a AGENT-LINE ! ;
 
-\ The call made, opened and given the model and effort; one MODEL:OPEN
-\ refuses is freed here, one made is the agent's.
+\ The call made, opened and given the model, effort and compaction line;
+\ one MODEL:OPEN refuses is freed here, one made is the agent's.
 : CALL-MADE ( str str ^agent -- ) {: model:str effort:str a :}
    CALL-MEM-NEW {: c :}
    [: c MODEL:OPEN ;] catch {: code:n :}
    code 0<> if c CALL-MEM-RELEASE code throw then
    c a AGENT-CALL !
    model c MODEL:GENERATION-MODEL!
-   effort c MODEL:EFFORT! ;
+   effort c MODEL:EFFORT!
+   \ Less TEXT-CAP, the most a tool's text adds; the reply's own items,
+   \ which nothing bounds, can still take the next request past LONG-LINE.
+   LONG-LINE TEXT-CAP - c MODEL:COMPACT-AT! ;
 
 \ The agent's vectors freed.
 : VECTORS-FREED ( ^agent -- ) {: a :}
@@ -610,9 +564,8 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
 
 public
 
-\ An agent of the model at the effort, whose run ends once a turn or a
-\ compaction brings its spend to the limit, in micro-dollars, and whose tools
-\ each get the context.
+\ An agent of the model at the effort, whose run ends once a turn brings its
+\ spend to the limit, in micro-dollars, and whose tools each get the context.
 \ A limit not above zero is E-LIMIT and a model with no price E-PRICE, each
 \ stating what it refused; nothing is left made after a throw.
 : OPEN ( str str n n -- ^agent )
@@ -657,11 +610,10 @@ public
    body t TOOL-BODY !  ends t TOOL-ENDS ! ;
 
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
-\ limited; each turn's and each compaction's line and then the ending's are
-\ handed to the word. A MODEL failure throws, its tokens charged. An agent
-\ runs once: after RUN returns or throws, CLOSE it. A task that may be
-\ halted CLOSEs it in a finally around RUN: only RUN's task can settle the
-\ call a halt left started.
+\ limited; each turn's line, then the ending's, is handed to the word. A
+\ MODEL failure throws, its tokens charged. An agent runs once: after RUN
+\ returns or throws, CLOSE it. A task that may be halted CLOSEs it in a
+\ finally around RUN: only RUN's task can settle the call a halt left started.
 : RUN ( ^agent [ str -- ] -- outcome ) {: a report :}
    report a AGENT-REPORT !
    a PREPARED

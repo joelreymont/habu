@@ -8,13 +8,13 @@
 \ run going on; a spend at its limit ending the run limited; a halting
 \ tool's text as the ending's reason; a turn past the long-context line
 \ charged at the long-context rates; a failed call's tokens charged before
-\ it throws; TOOL+'s texts copied; a turn past the long-context line whose
-\ next request's count reaches it followed by a compaction of the window
-\ alone, the next turn sending the system text, the run's text and the
-\ compacted window, with the compaction's line and spend; one whose count
-\ comes back below the line going on with no compaction; RUN answering
-\ each run's outcome; a halt of the run's task while its call rests leaving
-\ CLOSE nothing to throw; and OPEN's rejections.
+\ it throws; TOOL+'s texts copied; every request asking the provider to
+\ compact past the long-context line less a tool text's bound; a reply that
+\ compacted said on its turn's line, the next request sending the system
+\ text, the run's text, then the compaction item and what follows it, and
+\ the turn after only appending; RUN answering each run's outcome; a halt
+\ of the run's task while its call rests leaving CLOSE nothing to throw;
+\ and OPEN's rejections.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -77,13 +77,13 @@ TYPED-VARIABLE CFG HTTP:config
 
 variable STEP                       \ the requests of this run answered
 TYPED-VARIABLE FIRST-SENT ^VEC:vector<u8>   \ the run's first request body
-TYPED-VARIABLE SECOND-SENT ^VEC:vector<u8>  \ and its second
+TYPED-VARIABLE SECOND-SENT ^VEC:vector<u8>  \ and its second,
+TYPED-VARIABLE THIRD-SENT ^VEC:vector<u8>   \ third
+TYPED-VARIABLE FOURTH-SENT ^VEC:vector<u8>  \ and fourth
 TYPED-VARIABLE LINES ^VEC:vector<u8>        \ the report's lines, each ended
 variable SEEN-CTX                   \ the context LOOK's body got
 TYPED-VARIABLE SEEN-ARGS ^VEC:vector<u8>    \ and its arguments
 TYPED-VARIABLE ABOUT ^VEC:vector<u8>        \ look's description, overwritten
-TYPED-VARIABLE COMPACT-SENT ^VEC:vector<u8> \ the run's compaction body
-variable COUNTS                     \ the run's counts answered
 
 : BYTES-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 : EMPTIED ( ^VEC:vector<u8> -- ) 0 VEC:RESIZE ;
@@ -91,8 +91,8 @@ variable COUNTS                     \ the run's counts answered
 : FRESH ( -- )
    0 STEP !  -1 SEEN-CTX !
    FIRST-SENT @ EMPTIED  SECOND-SENT @ EMPTIED
-   LINES @ EMPTIED  SEEN-ARGS @ EMPTIED
-   COMPACT-SENT @ EMPTIED  0 COUNTS ! ;
+   THIRD-SENT @ EMPTIED  FOURTH-SENT @ EMPTIED
+   LINES @ EMPTIED  SEEN-ARGS @ EMPTIED ;
 
 : REPORT ( str -- ) LINES @ VEC:APPEND  s\" \n" LINES @ VEC:APPEND ;
 
@@ -100,20 +100,37 @@ variable COUNTS                     \ the run's counts answered
 : SEEN ( HTTP:request -- ) {: q:HTTP:request :}
    STEP @ 0= if q HTTP:BODY$ FIRST-SENT @ VEC:APPEND then
    STEP @ 1 = if q HTTP:BODY$ SECOND-SENT @ VEC:APPEND then
+   STEP @ 2 = if q HTTP:BODY$ THIRD-SENT @ VEC:APPEND then
+   STEP @ 3 = if q HTTP:BODY$ FOURTH-SENT @ VEC:APPEND then
    1 STEP +! ;
 
 
 \ ---- replies ----
+
+\ One call of the named tool, with the arguments, appended.
+: CALL+ ( str str ^VEC:vector<u8> -- ) {: name:str args:str v:^ :}
+   S\" {\qtype\q:\qfunction_call\q,\qid\q:\qfc_1\q,\qcall_id\q:\qcall_" v VEC:APPEND
+   name v VEC:APPEND S\" \q,\qname\q:\q" v VEC:APPEND name v VEC:APPEND
+   S\" \q,\qarguments\q:" v VEC:APPEND args v VEC:APPEND
+   S\" ,\qstatus\q:\qcompleted\q}" v VEC:APPEND ;
 
 \ A reply's output: a reasoning item and one call of the named tool, with
 \ the arguments.
 : CALLED ( str str ^VEC:vector<u8> -- str ) {: name:str args:str v:^ :}
    v EMPTIED
    S\" [{\qtype\q:\qreasoning\q,\qid\q:\qrs_1\q,\qsummary\q:[]}," v VEC:APPEND
-   S\" {\qtype\q:\qfunction_call\q,\qid\q:\qfc_1\q,\qcall_id\q:\qcall_" v VEC:APPEND
-   name v VEC:APPEND S\" \q,\qname\q:\q" v VEC:APPEND name v VEC:APPEND
-   S\" \q,\qarguments\q:" v VEC:APPEND args v VEC:APPEND
-   S\" ,\qstatus\q:\qcompleted\q}]" v VEC:APPEND
+   name args v CALL+  s" ]" v VEC:APPEND
+   v VEC:BYTES ;
+
+: COMPACTION$ ( -- str )
+   S\" {\qtype\q:\qcompaction\q,\qid\q:\qcmp_1\q,\qencrypted_content\q:\qenc\q}" ;
+
+\ A reply's output that compacted: a compaction item, then one call of the
+\ named tool, with the arguments.
+: COMPACTED ( str str ^VEC:vector<u8> -- str ) {: name:str args:str v:^ :}
+   v EMPTIED
+   s" [" v VEC:APPEND  COMPACTION$ v VEC:APPEND  s" ," v VEC:APPEND
+   name args v CALL+  s" ]" v VEC:APPEND
    v VEC:BYTES ;
 
 TYPED-VARIABLE OUT ^VEC:vector<u8>
@@ -125,6 +142,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : DONE-CALL$ ( -- str ) s" done" NO-ARGS$ OUT @ CALLED ;
 : STOP-CALL$ ( -- str ) s" stop" NO-ARGS$ OUT @ CALLED ;
 : NOSUCH-CALL$ ( -- str ) s" nosuch" NO-ARGS$ OUT @ CALLED ;
+: COMPACTED-LOOK$ ( -- str ) s" look" LOOK-ARGS$ OUT @ COMPACTED ;
 
 \ look, then done with cache writes.
 : TWO ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
@@ -149,46 +167,12 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : CUTS ( HTTP:request HTTP:response -- )
    swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  TEST-MODEL:CUT! ;
 
-\ look past the long-context line, then done.
-: SPILLS ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
+\ look, look in a reply that compacted, look, then done.
+: SQUEEZES ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
    STEP @ {: k:n :}  q SEEN
-   k 0= if r LOOK-CALL$ TEST-MODEL:LONG-OUTPUT! exit then
-   r DONE-CALL$ TEST-MODEL:OUTPUT! ;
-
-300100 constant BEFORE              \ the first count: past the line
-900 constant AFTER                  \ every later count
-
-: COUNT-REPLY ( ^JSON:writer -- ^JSON:writer )
-   S\" {\qobject\q:\qresponse.input_tokens\q,\qinput_tokens\q:" JSON:WRITE-RAW
-   COUNTS @ 0= if BEFORE else AFTER then JSON:WRITE-U
-   s" }" JSON:WRITE-RAW ;
-
-: TALLIES ( HTTP:request HTTP:response -- )
-   nip [: COUNT-REPLY ;] HTTP:JSON!  1 COUNTS +! ;
-
-200000 constant BELOW               \ a count under the line
-
-: BELOW-REPLY ( ^JSON:writer -- ^JSON:writer )
-   S\" {\qobject\q:\qresponse.input_tokens\q,\qinput_tokens\q:" JSON:WRITE-RAW
-   BELOW JSON:WRITE-U s" }" JSON:WRITE-RAW ;
-
-: SETTLES ( HTTP:request HTTP:response -- )
-   nip [: BELOW-REPLY ;] HTTP:JSON!  1 COUNTS +! ;
-
-: COMPACTION$ ( -- str )
-   S\" {\qtype\q:\qcompaction\q,\qid\q:\qcmp_1\q,\qencrypted_content\q:\qenc\q}" ;
-
-\ A compaction reply: one compaction item, 11 input tokens (4 cached) and 6
-\ output.
-: WINDOW-REPLY ( ^JSON:writer -- ^JSON:writer )
-   S\" {\qid\q:\qcmp_1\q,\qobject\q:\qresponse.compaction\q,\qcreated_at\q:0,\qoutput\q:[" JSON:WRITE-RAW
-   COMPACTION$ JSON:WRITE-RAW
-   S\" ],\qusage\q:{\qinput_tokens\q:11,\qinput_tokens_details\q:{\qcached_tokens\q:4}," JSON:WRITE-RAW
-   S\" \qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}}" JSON:WRITE-RAW ;
-
-: COMPACTS ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
-   q HTTP:BODY$ COMPACT-SENT @ VEC:APPEND
-   r [: WINDOW-REPLY ;] HTTP:JSON! ;
+   k 1 = if r COMPACTED-LOOK$ TEST-MODEL:OUTPUT! exit then
+   k 3 = if r DONE-CALL$ TEST-MODEL:OUTPUT! exit then
+   r LOOK-CALL$ TEST-MODEL:OUTPUT! ;
 
 : ROUTES ( -- )
    HTTP:ROUTES-RESET
@@ -199,11 +183,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /long/responses" [: LONG ;] HTTP:ROUTE
    s" POST" s" /fails/responses" [: FAILS ;] HTTP:ROUTE
    s" POST" s" /cuts/responses" [: CUTS ;] HTTP:ROUTE
-   s" POST" s" /compacts/responses" [: SPILLS ;] HTTP:ROUTE
-   s" POST" s" /compacts/responses/input_tokens" [: TALLIES ;] HTTP:ROUTE
-   s" POST" s" /compacts/responses/compact" [: COMPACTS ;] HTTP:ROUTE
-   s" POST" s" /settles/responses" [: SPILLS ;] HTTP:ROUTE
-   s" POST" s" /settles/responses/input_tokens" [: SETTLES ;] HTTP:ROUTE ;
+   s" POST" s" /squeezes/responses" [: SQUEEZES ;] HTTP:ROUTE ;
 
 
 \ ---- the agent ----
@@ -277,11 +257,19 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : INPUT$ ( ^VEC:vector<u8> -- str ) VEC:BYTES s" /input" AT$ ;
 
-\ The first request's input array, open, starts the second's.
-: APPENDED? ( -- bool )
-   FIRST-SENT @ INPUT$ {: one:str :}
+\ The one request's input array, open, starts the other's.
+: APPENDED? ( ^VEC:vector<u8> ^VEC:vector<u8> -- bool ) {: v:^ w:^ :}
+   v INPUT$ {: one:str :}
    one STR:LEN 0= if false exit then
-   SECOND-SENT @ INPUT$ one 0 one STR:LEN 1- STR:SLICE STR:STARTS-WITH? ;
+   w INPUT$ one 0 one STR:LEN 1- STR:SLICE STR:STARTS-WITH? ;
+
+\ The compaction the request asks for: past the long-context line, 272000
+\ tokens, less a tool text's bound, 32000.
+: CONTEXT$ ( -- str )
+   S\" [{\qtype\q:\qcompaction\q,\qcompact_threshold\q:240000}]" ;
+
+: ASKS-COMPACTION ( ^VEC:vector<u8> -- )
+   VEC:BYTES s" /context_management" AT$ CONTEXT$ T$= ;
 
 : TWO-LINES$ ( -- str )
    S\" turn 1 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nturn 2 done: 11 input, 4 cached, 3 cache-write, 6 output tokens, $0.000077 spent\ndone after 2 turns: 22 input, 8 cached, 3 cache-write, 12 output tokens, $0.000077 spent\n" ;
@@ -297,7 +285,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" TOOL+ copies its texts" T-LABEL
    FIRST-SENT @ VEC:BYTES s" /tools/0/description" AT$ S\" \qLooks.\q" T$=
    s" the second request sends the first's input whole" T-LABEL
-   APPENDED? TTRUE
+   FIRST-SENT @ SECOND-SENT @ APPENDED? TTRUE
    s" the system text goes first and the run's text after it" T-LABEL
    FIRST-SENT @ VEC:BYTES s" /input/0/content/0/text" AT$
    S\" \qYou build fetchers.\q" T$=
@@ -367,55 +355,31 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
       a AGENT:SPEND 37200000 T= ;]
    [: a AGENT:CLOSE ;] finally ;
 
-: COMPACT-LINES$ ( -- str )
-   S\" turn 1 look: 300000 input, 4 cached, 0 cache-write, 6 output tokens, $0.600037 spent\ncompacted 300100 input tokens to 900: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.600074 spent\nturn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.600111 spent\ndone after 2 turns: 300022 input, 12 cached, 0 cache-write, 18 output tokens, $0.600111 spent\n" ;
+: SQUEEZE-LINES$ ( -- str )
+   S\" turn 1 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nturn 2 look, compacted: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nturn 3 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000111 spent\nturn 4 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000148 spent\ndone after 4 turns: 44 input, 16 cached, 0 cache-write, 24 output tokens, $0.000148 spent\n" ;
 
-\ The long turn, then the compaction and the second turn, each 7 input, 4
-\ cached and 6 output tokens at terra's rates: pico-dollars.
-LONG-SPEND 37200000 2 * + constant COMPACT-SPEND
+: THIRD$ ( str -- str ) THIRD-SENT @ VEC:BYTES swap AT$ ;
 
-: COMPACT$ ( str -- str ) COMPACT-SENT @ VEC:BYTES swap AT$ ;
-: SECOND$ ( str -- str ) SECOND-SENT @ VEC:BYTES swap AT$ ;
+: SQUEEZE-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" every request asks the provider to compact past the line" T-LABEL
+   FIRST-SENT @ ASKS-COMPACTION  SECOND-SENT @ ASKS-COMPACTION
+   THIRD-SENT @ ASKS-COMPACTION  FOURTH-SENT @ ASKS-COMPACTION
+   s" a turn whose reply compacted says so on its line" T-LABEL
+   LINES @ VEC:BYTES SQUEEZE-LINES$ T$=
+   a AGENT:TURNS 4 T=
+   s" the next request sends the system and run texts, then the window from the compaction" T-LABEL
+   s" /input/0/content/0/text" THIRD$ S\" \qYou build fetchers.\q" T$=
+   s" /input/1/content/0/text" THIRD$ S\" \qPlatform name: Example\q" T$=
+   s" /input/2" THIRD$ COMPACTION$ T$=
+   s" /input/3/type" THIRD$ S\" \qfunction_call\q" T$=
+   s" /input/3/name" THIRD$ S\" \qlook\q" T$=
+   s" /input/4/output" THIRD$ S\" \qseen x\q" T$=
+   s" /input/5" THIRD$ s" " T$=
+   s" a turn after the compaction only appends" T-LABEL
+   THIRD-SENT @ FOURTH-SENT @ APPENDED? TTRUE ;
 
-: COMPACT-CHECKED ( ^AGENT:agent -- ) {: a :}
-   s" the compaction carries the window after the system text alone" T-LABEL
-   s" /input/0/content/0/text" COMPACT$ S\" \qYou build fetchers.\q" T$=
-   s" /input/1/type" COMPACT$ S\" \qreasoning\q" T$=
-   s" /input/2/name" COMPACT$ S\" \qlook\q" T$=
-   s" /input/3/output" COMPACT$ S\" \qseen x\q" T$=
-   s" /input/4" COMPACT$ s" " T$=
-   s" the next turn sends the system and run texts, then the compacted window" T-LABEL
-   s" /input/0/content/0/text" SECOND$ S\" \qYou build fetchers.\q" T$=
-   s" /input/1/content/0/text" SECOND$ S\" \qPlatform name: Example\q" T$=
-   s" /input/2" SECOND$ COMPACTION$ T$=
-   s" /input/3" SECOND$ s" " T$=
-   s" the compaction is counted before and after, charged and reported" T-LABEL
-   COUNTS @ 2 T=
-   LINES @ VEC:BYTES COMPACT-LINES$ T$=
-   a AGENT:TURNS 2 T=  a AGENT:INPUT-TOKENS 300022 T=
-   a AGENT:SPEND COMPACT-SPEND T= ;
-
-: COMPACTING ( -- )
-   s" /compacts" LIMIT AGENT-OUTCOME:DONE [: COMPACT-CHECKED ;] RAN ;
-
-: BELOW-LINES$ ( -- str )
-   S\" turn 1 look: 300000 input, 4 cached, 0 cache-write, 6 output tokens, $0.600037 spent\nturn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.600074 spent\ndone after 2 turns: 300011 input, 8 cached, 0 cache-write, 12 output tokens, $0.600074 spent\n" ;
-
-\ The long turn, then the second turn of 7 input, 4 cached and 6 output
-\ tokens at terra's rates: pico-dollars.
-LONG-SPEND 37200000 + constant BELOW-SPEND
-
-\ The server answers no compaction, so one would end the run with a throw.
-: BELOW-CHECKED ( ^AGENT:agent -- ) {: a :}
-   s" a count below the line goes on with the window whole" T-LABEL
-   COUNTS @ 1 T=
-   COMPACT-SENT @ VEC:BYTES s" " T$=
-   APPENDED? TTRUE
-   LINES @ VEC:BYTES BELOW-LINES$ T$=
-   a AGENT:TURNS 2 T=  a AGENT:SPEND BELOW-SPEND T= ;
-
-: SETTLED ( -- )
-   s" /settles" LIMIT AGENT-OUTCOME:DONE [: BELOW-CHECKED ;] RAN ;
+: SQUEEZED ( -- )
+   s" /squeezes" LIMIT AGENT-OUTCOME:DONE [: SQUEEZE-CHECKED ;] RAN ;
 
 \ ---- a halt while the call rests ----
 
@@ -456,14 +420,14 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
 : MADE-ALL ( -- )
    BYTES-NEW FIRST-SENT !  BYTES-NEW SECOND-SENT !  BYTES-NEW LINES !
    BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT !
-   BYTES-NEW COMPACT-SENT ! ;
+   BYTES-NEW THIRD-SENT !  BYTES-NEW FOURTH-SENT ! ;
 
 : CASES ( -- )
    MADE-ALL
    [: STORE-READ ;] [: STORE-WRITE ;] [: STORE-ERASE ;] SECRET:STORE!
    [: ROUTES
       SERVER-CONFIG HTTP:START
-      TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED COMPACTING SETTLED
+      TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
       HALTED REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
