@@ -385,6 +385,22 @@ message saying which.
   sample that weighs an interval, so a program that exits or stays blocked in a foreign call from that
   point on never reports; call `prof-report` yourself.
 
+## Memory profiler
+
+`hb --memory-profile FILE` before `--load` or the program records, on Linux,
+each map-anon, mmap, munmap, mremap, calloc, realloc and free with the words
+that called it into FILE, and snapshots the resident pages when the live asked
+bytes pass 9/8 of the last snapshot's and at exit. A program killed for memory
+leaves FILE as it was at its last event. Print it with the hb that ran the
+program:
+
+```
+bin/hb --memory-profile /tmp/prog.prof --load prog.f
+bin/hb --load tools/memory-report.f -- /tmp/prog.prof
+```
+
+The tool's header says what it prints and rejects.
+
 ## Timing a change
 
 A before-and-after timing runs both sides on one idle host (spark, Linux

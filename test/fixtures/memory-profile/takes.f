@@ -22,6 +22,16 @@ private
 : MAP-A ( -- ^u8 ) 4096 map-anon drop ;
 : MAP-B ( -- ^u8 ) 4096 map-anon drop ;
 : MAP-C ( -- ^u8 ) 4096 map-anon drop ;
+\ Three pages written, their mapping held in no cell: the word's own.
+: TOUCH-PAGES ( -- )
+   12288 map-anon drop {: p:^ :}
+   3 0 ?do 1  p i 4096 * +  c! loop ;
+variable HELD
+\ Two pages written, their mapping held in HELD: HELD's table.
+: HELD-PAGES ( -- )
+   8192 map-anon drop {: p:^ :}
+   p NULL-PTR - HELD !
+   2 0 ?do 1  p i 4096 * +  c! loop ;
 \ Unmapped oldest first, each mapping's span is dropped from before the last.
 : UNMAP-OLDEST ( -- )
    MAP-A MAP-B MAP-C {: a:^ b:^ c:^ :}
@@ -29,12 +39,14 @@ private
 
 public
 
-\ Leaves GROW-PAGES 8192 bytes and KEEP-HEAP 500 live, every other word 0.
+\ Leaves GROW-PAGES 8192 bytes, TOUCH-PAGES 12288, HELD-PAGES 8192 and
+\ KEEP-HEAP 500 live, every other word 0.
 : RUN ( -- )
    TAKE-PAGES CUT-PAGES
    TAKE-HEAP RESIZE-HEAP FREE-HEAP
    KEEP-PAGES GROW-PAGES drop
    UNMAP-OLDEST
+   TOUCH-PAGES HELD-PAGES
    KEEP-HEAP drop ;
 
 \ Dies by SIGKILL with KEEP-PAGES 4096 bytes and KEEP-HEAP 500 live.

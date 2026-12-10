@@ -1,0 +1,429 @@
+\ memory-report.f - prints the memory profile `hb --memory-profile FILE` wrote,
+\ laid out as src/habu/memory-profiler.f's header says.
+\ Run: hb --load tools/memory-report.f -- FILE
+\ It prints whether the program ended or was killed, then, for the peak
+\ snapshot and the last, Rss, VmHWM, the live asked bytes and events, the
+\ containers that tile Rss, and the resident bytes of recorded memory by the
+\ word that allocated it, each with its top callers; then the asked bytes live
+\ at the last event by allocating word. A word's row is the root's child of a
+\ node's chain, a caller's the child after it. It rejects, before printing, a
+\ file another engine wrote, one whose snapshot's containers do not sum to its
+\ Rss, and one whose records do not hold together: every read is checked
+\ against the used bytes, and a node's parent comes before it.
+require src/core/exit-status.f
+require src/lib/fs.f
+require src/lib/fmt.f
+require src/lib/memory.f
+require src/lib/sort.f
+require src/lib/string.f
+require src/lib/engine-id.f
+
+package MEMORY-REPORT
+private
+
+CAST: >CELL ( n -- ^n )
+CAST: >BYTES ( n -- ^u8 )
+: >N ( ^u8 -- n ) NULL-PTR - ;
+
+\ The file's header and records, as the profiler writes them.
+$3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
+8  constant H-USED
+16 constant H-ENDED
+24 constant H-EVENTS
+32 constant H-STAMP-LEN
+40 constant H-STAMP
+64 constant STAMP-CAP
+104 constant H-LIVE
+112 constant H-LAST
+120 constant H-PEAK
+152 constant H-BYTES
+1  constant T-NODE
+2  constant T-WORD
+3  constant T-SNAP
+32 constant NODE-BYTES
+8  constant N-PARENT
+16 constant N-WORD
+24 constant N-LIVE
+8  constant W-LEN
+16 constant W-NAME
+7  constant S-HEAD      \ a snapshot's head cells; S-CONS and S-NODES count
+5  constant S-CONS
+6  constant S-NODES
+10 constant K-WORD
+13 constant K-SHARED
+3  constant TOP         \ the callers printed under a word
+
+variable BUF      \ the file's used bytes
+variable USED
+variable ROWS     \ (leaf, caller, bytes) rows, NROW of them
+variable NROW
+variable WROWS    \ (leaf, bytes) rows, NWROW of them
+variable NWROW
+variable ORDER    \ indices or offsets being sorted
+variable NORDER
+variable CALLERS  \ a word's caller rows being sorted
+variable NCALLER
+variable KB       \ nonzero: amounts print in kB
+variable SUM      \ a snapshot's containers' bytes
+variable WORD-SUM \ its K-WORD containers' bytes
+variable S-END    \ the end of the snapshot's payload
+
+: PATH$ ( -- str ) 0 SCRIPT-ARGV$ ;
+
+\ ---- rejections --------------------------------------------------------------
+
+\ Opens a rejection of the file; its message follows.
+: REJECT ( str -- ) {: msg:str :}
+   s" E-MEMORY-REPORT" REJECTION:OPEN  msg REJECTION:EMIT-STR
+   s" file" REJECTION:NOTE  PATH$ REJECTION:EMIT-STR ;
+
+: NOTE-N ( str n -- ) {: key:str v:n :}
+   key REJECTION:NOTE  v FMT:INT$ REJECTION:EMIT-STR ;
+
+\ Ends the rejection with its help and status rc.
+: STOP ( str n -- ) {: help:str rc:n :}
+   REJECTION:HELP  help REJECTION:EMIT-STR  rc REJECTION:END ;
+
+\ The record at byte at is not what was expected there.
+: DAMAGED ( n str -- ) {: at:n what:str :}
+   s" the memory profile's records do not hold together" REJECT
+   s" at byte" at NOTE-N
+   s" expected" REJECTION:NOTE  what REJECTION:EMIT-STR
+   s" only `hb --memory-profile FILE` writes the file: run the program under it again"
+   EXIT-STATUS:DATAERR STOP ;
+
+\ ---- reading the file ---------------------------------------------------------
+
+: AT ( n -- n ) {: off:n :}
+   off 0<  off 8 + USED @ >  or if off s" a cell within the used bytes" DAMAGED then
+   BUF @ off + >CELL @ ;
+
+: BYTES ( n n -- str ) {: off:n len:n :} BUF @ off + >BYTES len >str ;
+
+\ The first len bytes of the file read into BUF.
+: READ ( n -- ) {: len:n :}
+   len MEM-ALLOC-PTR >N BUF !  len USED !
+   PATH$ 0 BUF @ >BYTES len FS:READ-AT ;
+
+: MISSING ( -- )
+   s" no memory profile is there" REJECT
+   s" give the FILE `hb --memory-profile FILE` wrote"
+   EXIT-STATUS:NOINPUT STOP ;
+
+: NOT-PROFILE ( str -- ) {: why:str :}
+   s" the file is not a memory profile" REJECT
+   s" found" REJECTION:NOTE  why REJECTION:EMIT-STR
+   s" give the FILE `hb --memory-profile FILE` wrote"
+   EXIT-STATUS:DATAERR STOP ;
+
+\ The header read, then the used bytes the header gives.
+: LOAD ( -- )
+   PATH$ FS:FILE? 0= if MISSING then
+   PATH$ FS:FILE-SIZE {: size:n :}
+   size H-BYTES < if s" fewer bytes than a profile's header" NOT-PROFILE then
+   H-BYTES READ
+   0 AT MAGIC <> if s" another file's first eight bytes" NOT-PROFILE then
+   H-USED AT {: used:n :}
+   used H-BYTES <  used size > or if H-USED s" a used count within the file" DAMAGED then
+   used READ ;
+
+\ The running engine's stamp, cut as the profiler cuts it.
+: OUR-STAMP ( -- str )
+   ENGINE-ID:KEY$ {: key:str :}
+   key STR:DATA  key STR:LEN STAMP-CAP min  >str ;
+
+: ENGINE ( -- )
+   H-STAMP-LEN AT {: len:n :}
+   len 0<  len STAMP-CAP > or if H-STAMP-LEN s" a stamp of at most 64 bytes" DAMAGED then
+   H-STAMP len BYTES {: theirs:str :}
+   theirs OUR-STAMP STR:= if exit then
+   s" another engine wrote the memory profile" REJECT
+   s" its engine" REJECTION:NOTE  theirs REJECTION:EMIT-STR
+   s" this engine" REJECTION:NOTE  OUR-STAMP REJECTION:EMIT-STR
+   s" report it with the hb that ran the program; a stamp is that file's change time and size"
+   EXIT-STATUS:DATAERR STOP ;
+
+\ ---- records -------------------------------------------------------------------
+
+: WORD-REC ( n -- n ) {: w:n :}
+   w W-LEN + AT {: len:n :}
+   len 0<  w W-NAME + len + USED @ > or if w s" a word's name within the used bytes" DAMAGED then
+   w W-NAME + len + 7 + -8 and ;
+
+\ The record after the one at off.
+: NEXT ( n -- n ) {: off:n :}
+   off AT {: kind:n :}
+   kind T-NODE = if off NODE-BYTES + exit then
+   kind T-WORD = if off WORD-REC exit then
+   kind T-SNAP <> if off s" a node, word or snapshot record" DAMAGED then
+   off 8 + AT {: room:n :}
+   room 0<  off 16 + room + USED @ > or if off s" a snapshot within the used bytes" DAMAGED then
+   off 16 + room + ;
+
+: RECORDS ( -- )
+   H-BYTES begin dup USED @ < while NEXT repeat drop ;
+
+\ The name of word record w, a placeholder for 0, no Habu word.
+: NAME ( n -- str ) {: w:n :}
+   w 0= if s" (no Habu word)" exit then
+   w AT T-WORD <> if w s" a word record" DAMAGED then
+   w WORD-REC drop
+   w W-NAME +  w W-LEN + AT  BYTES ;
+
+: NODE ( n -- ) {: node:n :}
+   node H-BYTES <  node AT T-NODE <> or if node s" a node record" DAMAGED then ;
+
+: PARENT ( n -- n ) {: node:n :}
+   node NODE  node N-PARENT + AT {: p:n :}
+   p node >= if node s" a parent recorded before its child" DAMAGED then
+   p ;
+
+: STEP ( n n -- n n bool ) {: prev:n cur:n :}
+   cur PARENT {: p:n :}
+   p 0= if prev cur false exit then
+   cur p true ;
+
+\ The word in node's chain that called the primitive, and the word that called
+\ it, 0 for none.
+: CHAIN-ENDS ( n -- n n ) {: node:n :}
+   0 node begin STEP 0= until
+   {: prev:n cur:n :}
+   cur N-WORD + AT  prev 0= if 0 else prev N-WORD + AT then ;
+
+\ ---- rows by word ---------------------------------------------------------------
+
+: ROW ( n -- n ) 3 cells * ROWS @ + ;
+: ROW@ ( n n -- n ) cells swap ROW + >CELL @ ;
+: WROW ( n -- n ) 2 cells * WROWS @ + ;
+: WROW@ ( n n -- n ) cells swap WROW + >CELL @ ;
+
+: SAME-ROW? ( n n n -- bool ) {: i:n leaf:n caller:n :}
+   i 0 ROW@ leaf =  i 1 ROW@ caller = and ;
+
+: ROW+ ( n n n -- ) {: leaf:n caller:n bytes:n :}
+   NROW @ 0 ?do
+      i leaf caller SAME-ROW? if
+         i ROW 2 cells + >CELL  dup @ bytes + swap !  unloop exit
+      then
+   loop
+   NROW @ ROW {: r:n :}
+   leaf r >CELL !  caller r CELL + >CELL !  bytes r 2 cells + >CELL !
+   1 NROW +! ;
+
+\ bytes held under node added to its word's and caller's row.
+: NODE+ ( n n -- ) {: node:n bytes:n :}
+   bytes 0= if exit then
+   node CHAIN-ENDS bytes ROW+ ;
+
+: WROW+ ( n n -- ) {: leaf:n bytes:n :}
+   NWROW @ 0 ?do
+      i 0 WROW@ leaf = if
+         i WROW CELL + >CELL  dup @ bytes + swap !  unloop exit
+      then
+   loop
+   NWROW @ WROW {: r:n :}
+   leaf r >CELL !  bytes r CELL + >CELL !
+   1 NWROW +! ;
+
+: WORDS ( -- )
+   0 NWROW !  NROW @ 0 ?do i 0 ROW@  i 2 ROW@ WROW+ loop ;
+
+: ORDER! ( n n -- ) cells ORDER @ + >CELL ! ;
+: ORDER@ ( n -- n ) cells ORDER @ + >CELL @ ;
+: CALLER@ ( n -- n ) cells CALLERS @ + >CELL @ ;
+
+: WROW-FIRST? ( n n -- bool ) {: a:n b:n :} a 1 WROW@  b 1 WROW@ > ;
+: ROW-FIRST? ( n n -- bool ) {: a:n b:n :} a 2 ROW@  b 2 ROW@ > ;
+
+\ ---- printing ----------------------------------------------------------------
+
+\ n right-aligned in w columns.
+: PAD ( n n -- ) {: v:n w:n :}
+   v FMT:INT$ {: s:str :}
+   w s STR:LEN - 0 max 0 ?do space loop  s type ;
+
+: AMOUNT ( n -- ) {: bytes:n :}
+   KB @ 0<> if bytes 1024 / 10 PAD s"  kB" type exit then
+   bytes 13 PAD ;
+
+: INDENT ( n -- ) 0 ?do space loop ;
+
+\ Row i's caller, under its word.
+: CALLER-LINE ( n -- ) {: i:n :}
+   4 INDENT  i 2 ROW@ AMOUNT  s"   " type  i 1 ROW@
+   dup 0= if drop s" (no caller recorded)" type else NAME type then cr ;
+
+\ The rows of word leaf, largest first: its TOP callers.
+: CALLERS-OF ( n -- ) {: leaf:n :}
+   0 NCALLER !
+   NROW @ 0 ?do
+      i 0 ROW@ leaf = if i  NCALLER @ cells CALLERS @ + >CELL !  1 NCALLER +! then
+   loop
+   CALLERS @ >CELL NCALLER @ [: ROW-FIRST? ;] SORT:STABLE-SORT!
+   NCALLER @ TOP min 0 ?do i CALLER@ CALLER-LINE loop ;
+
+: WORD-LINE ( n -- ) {: i:n :}
+   2 INDENT  i 1 WROW@ AMOUNT  s"   " type  i 0 WROW@ NAME type cr
+   i 0 WROW@ CALLERS-OF ;
+
+\ The rows gathered so far, by word, largest first.
+: BY-WORD ( -- )
+   WORDS
+   NWROW @ 0 ?do i i ORDER! loop
+   ORDER @ >CELL NWROW @ [: WROW-FIRST? ;] SORT:STABLE-SORT!
+   NWROW @ 0 ?do i ORDER@ WORD-LINE loop ;
+
+\ ---- snapshots ----------------------------------------------------------------
+
+: S@ ( n n -- n ) cells swap 16 + + AT ;
+
+: KIND$ ( n -- str )
+   case
+      1 of s" image" endof
+      2 of s" dictionary band" endof
+      3 of s" code band" endof
+      4 of s" DATA below here" endof
+      5 of s" DATA from here" endof
+      6 of s" table" endof
+      7 of s" [stack]" endof
+      8 of s" file" endof
+      9 of s" [heap]" endof
+      10 of s" by allocating word, below" endof
+      11 of s" anonymous, no recorded call" endof
+      13 of s" shared with a forked child" endof
+      s" profile" swap
+   endcase ;
+
+\ The container at off checked and counted: the next one's offset.
+: CONTAINER ( n -- n ) {: off:n :}
+   off 3 cells + AT {: nlen:n :}
+   nlen 0<  off 4 cells + nlen + S-END @ > or
+   if off s" a container within its snapshot" DAMAGED then
+   off AT {: kind:n :}
+   kind 1 <  kind K-SHARED > or if off s" a container kind from 1 to 13" DAMAGED then
+   off CELL + AT {: bytes:n :}
+   bytes SUM +!
+   kind K-WORD = if bytes WORD-SUM +! else off  NORDER @ ORDER!  1 NORDER +! then
+   off 4 cells + nlen + 7 + -8 and ;
+
+\ Snapshot rec's containers walked, their offsets in ORDER but the K-WORD
+\ ones', which WORD-SUM holds: the offset of its node rows.
+: CONTAINERS ( n -- n ) {: rec:n :}
+   rec H-BYTES <  rec AT T-SNAP <> or if rec s" a snapshot record" DAMAGED then
+   rec 0 S@ {: size:n :}
+   size S-HEAD cells <  size rec 8 + AT > or  size USED @ rec - 16 - > or
+   if rec s" a snapshot's bytes within its record and the used bytes" DAMAGED then
+   rec 16 + size + S-END !
+   rec S-CONS S@ {: ncon:n :}
+   ncon 0<  ncon 4 cells * size > or if rec s" a container count that fits its snapshot" DAMAGED then
+   0 SUM !  0 WORD-SUM !  0 NORDER !
+   rec 16 + S-HEAD cells +  ncon 0 ?do CONTAINER loop ;
+
+\ The node rows at off, nodes of them, added to ROWS.
+: NODE-ROWS ( n n -- ) {: off:n nodes:n :}
+   nodes 0<  off nodes 2 cells * + S-END @ > or
+   if off s" node rows within their snapshot" DAMAGED then
+   0 NROW !
+   nodes 0 ?do  off i 2 cells * +  dup AT swap CELL + AT  NODE+  loop ;
+
+: UNTILED ( n str -- ) {: rec:n which:str :}
+   s" a snapshot's containers do not sum to its Rss" REJECT
+   s" snapshot" REJECTION:NOTE  which REJECTION:EMIT-STR
+   s" , the record at byte " REJECTION:EMIT-STR  rec FMT:INT$ REJECTION:EMIT-STR
+   s" containers' bytes" SUM @ NOTE-N
+   s" Rss bytes" rec 1 S@ NOTE-N
+   s" the profiler writes containers that tile Rss, so the file changed after it was written or src/habu/memory-profiler.f's snapshot is wrong: run the program under `hb --memory-profile FILE` again, and a second mismatch is the profiler's"
+   EXIT-STATUS:DATAERR STOP ;
+
+\ Snapshot rec checked whole: its containers, their sum, its node rows.
+: CHECK ( n str -- ) {: rec:n which:str :}
+   rec CONTAINERS {: rows:n :}
+   SUM @  rec 1 S@ <> if rec which UNTILED then
+   rows  rec S-NODES S@  NODE-ROWS ;
+
+\ A container's bytes; offset 0 stands for the K-WORD containers together.
+: CON-BYTES ( n -- n )
+   dup 0= if drop WORD-SUM @ exit then
+   CELL + AT ;
+
+: CON-FIRST? ( n n -- bool ) {: a:n b:n :} a CON-BYTES  b CON-BYTES > ;
+
+: CON-LINE ( n -- ) {: off:n :}
+   2 INDENT  off CON-BYTES AMOUNT  s"   " type
+   off 0= if K-WORD KIND$ type cr exit then
+   off AT KIND$ type
+   off 3 cells + AT {: nlen:n :}
+   nlen 0<> if s"   " type  off 4 cells + nlen BYTES type then
+   cr ;
+
+: KB. ( n -- ) 1024 / FMT:INT$ type ;
+
+: SNAP-HEAD ( n str -- ) {: rec:n which:str :}
+   which type  s"  snapshot: " type
+   rec 1 S@ KB.  s"  kB resident, VmHWM " type
+   rec 2 S@ KB.  s"  kB, " type
+   rec 3 S@ FMT:INT$ type  s"  live asked bytes, " type
+   rec 4 S@ FMT:INT$ type  s"  events" type cr ;
+
+: SNAPSHOT ( n str -- ) {: rec:n which:str :}
+   rec which SNAP-HEAD
+   -1 KB !
+   rec CONTAINERS {: rows:n :}
+   WORD-SUM @ 0<> if 0 NORDER @ ORDER!  1 NORDER +! then
+   ORDER @ >CELL NORDER @ [: CON-FIRST? ;] SORT:STABLE-SORT!
+   s"   containers, summing to the resident total:" type cr
+   NORDER @ 0 ?do i ORDER@ CON-LINE loop
+   rows  rec S-NODES S@  NODE-ROWS
+   s"   resident by allocating word, with its top callers:" type cr
+   BY-WORD ;
+
+: LIVE-NODE ( n -- ) {: off:n :}
+   off AT T-NODE = if off  off N-LIVE + AT  NODE+ then ;
+
+\ The asked bytes live at the last event, from every node's record.
+: LIVE ( -- )
+   0 NROW !  0 KB !
+   H-BYTES begin dup USED @ < while dup LIVE-NODE NEXT repeat drop
+   s" live asked bytes by allocating word at the last event, with its top callers:"
+   type cr
+   BY-WORD ;
+
+: HEAD ( -- )
+   s" memory profile " type  PATH$ type cr
+   H-ENDED AT 0<> if
+      s"   the program ended: its exit actions ran"
+   else
+      s"   the program was killed: its exit actions did not run, so the last snapshot can be older than the last event"
+   then type cr
+   2 INDENT  H-EVENTS AT FMT:INT$ type  s"  events, " type
+   H-LIVE AT FMT:INT$ type  s"  live asked bytes at the last event" type cr ;
+
+\ Room for the rows: a node row is 16 bytes of the file, a container or node
+\ record 32, so none outnumbers the used bytes over 16.
+: SETUP ( -- )
+   USED @ 16 / 2 + {: n:n :}
+   n 3 cells * MEM-ALLOC-PTR >N ROWS !
+   n 2 cells * MEM-ALLOC-PTR >N WROWS !
+   n cells MEM-ALLOC-PTR >N ORDER !
+   n cells MEM-ALLOC-PTR >N CALLERS ! ;
+
+: SNAPSHOTS ( n n -- ) {: last:n peak:n :}
+   last 0= if s" no snapshot: the program ended before its first" type cr exit then
+   cr peak s" peak" SNAPSHOT
+   cr last peak = if s" last snapshot: the peak's" type cr exit then
+   last s" last" SNAPSHOT ;
+
+: REPORT ( -- )
+   SCRIPT-ARGC 1 <> if
+      s" usage: hb --load tools/memory-report.f -- FILE" EXIT-STATUS:USAGE die
+   then
+   LOAD ENGINE RECORDS SETUP
+   H-LAST AT {: last:n :}
+   H-PEAK AT {: peak:n :}
+   last 0<> if last s" last" CHECK then
+   peak 0<> if peak s" peak" CHECK then
+   HEAD  last peak SNAPSHOTS
+   cr LIVE ;
+
+REPORT
+;package

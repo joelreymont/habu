@@ -4,6 +4,11 @@
 \ after a SIGKILL, its forked children record nothing there
 \ (test/fixtures/memory-profile/fork.f), and code rewound under a word is
 \ named again for the word laid over it (test/fixtures/memory-profile/rewind.f).
+\ A snapshot gives a word the pages it wrote, a table those its cell's mapping
+\ holds, and a forked child's shared pages their own container
+\ (test/fixtures/memory-profile/shared.f). tools/memory-report.f prints the
+\ ended and the killed run's files, and rejects one whose container no longer
+\ sums to Rss, corrupted on disk.
 \ Each case starts a fresh hb: the flag is read at its start.
 require src/lib/test/assert.f
 require src/lib/memory.f
@@ -13,6 +18,10 @@ require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/engine-candidate.f
 require src/lib/engine-id.f
+require src/lib/process-argv.f
+require src/lib/string.f
+require src/lib/time.f
+require test/pcap-result.f
 
 package MEMORY-PROFILE-TEST
 private
@@ -22,7 +31,7 @@ CAST: >BYTES ( n -- ^u8 )
 : >N ( ^u8 -- n ) NULL-PTR - ;
 
 $1000000 constant CAP
-104 constant RECORDS     \ the header's bytes
+152 constant RECORDS     \ the header's bytes
 1024 constant PATH-CAP
 create PATH-BUF PATH-CAP allot
 variable BUF
@@ -116,7 +125,7 @@ variable BUF
    s" MEMORY-PROFILE-TAKES:TAKE-HEAP" 0 SEES
    s" MEMORY-PROFILE-TAKES:RESIZE-HEAP" 0 SEES
    s" MEMORY-PROFILE-TAKES:KEEP-PAGES" 0 SEES
-   s" MEMORY-PROFILE-TAKES:GROW-PAGES" 8192 SEES
+   s" MEMORY-PROFILE-TAKES:GROW-PAGES" 8192 LEAF-SEES
    s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 SEES
    s" MEMORY-PROFILE-TAKES:MAP-A" 0 LEAF-SEES
    s" MEMORY-PROFILE-TAKES:MAP-B" 0 LEAF-SEES
@@ -151,11 +160,125 @@ variable BUF
    s" MEMORY-PROFILE-FORKS:CHILD-HEAP" UNSEEN
    s" MEMORY-PROFILE-FORKS:TASK-CHILD-PAGES" UNSEEN ;
 
+\ The container after the one at at. A container is kind, bytes, word, name's
+\ length, name.
+: CON-NEXT ( n -- n ) {: at:n :} at 3 cells + AT 7 + -8 and 4 cells + at + ;
+
+\ The container at at added to sum: the next container's offset.
+: TILE ( n n -- n n ) {: sum:n at:n :} sum at CELL + AT +  at CON-NEXT ;
+
+\ Snapshot rec's first container. Its payload follows two cells: bytes, Rss,
+\ VmHWM, live, events, containers, nodes.
+: FIRST ( n -- n ) 16 + 7 cells + ;
+: CONS ( n -- n ) 16 + 5 cells + AT ;
+
+\ A snapshot's containers sum to its Rss exactly.
+: SUMS ( n str -- ) {: rec:n label:str :}
+   label T-LABEL
+   0  rec FIRST  rec CONS 0 ?do TILE loop drop
+   rec 16 + CELL + AT T= ;
+
+\ The container at at's name: its word's, else its own.
+: CON-NAME ( n -- str ) {: at:n :}
+   at 2 cells + AT {: w:n :}
+   w 0<> if w NAME exit then
+   BUF @ at + 4 cells + >BYTES  at 3 cells + AT >str ;
+
+: MATCH? ( n n str -- bool ) {: at:n kind:n name:str :}
+   at AT kind <> if false exit then
+   name STR:LEN 0= if true exit then
+   at CON-NAME name STR:= ;
+
+\ The bytes of snapshot rec's containers of kind named name, any for "".
+: HELD-BY ( n n str -- n ) {: rec:n kind:n name:str :}
+   0  rec FIRST
+   rec CONS 0 ?do
+      dup kind name MATCH? if dup CELL + AT rot + swap then
+      CON-NEXT
+   loop drop ;
+
+\ The last and the peak snapshots tile Rss; the last gives TOUCH-PAGES' three
+\ written pages to its word and HELD-PAGES' two to HELD's table.
+: TILED ( str -- ) {: dir:str :}
+   dir s" run.prof" s" test/fixtures/memory-profile/run.f" PROFILED drop
+   s" a last snapshot" T-LABEL  112 AT 0<> TTRUE
+   s" a peak snapshot" T-LABEL  120 AT 0<> TTRUE
+   112 AT s" the last snapshot's containers sum to its Rss" SUMS
+   120 AT s" the peak snapshot's containers sum to its Rss" SUMS
+   s" the written pages are their word's" T-LABEL
+   112 AT 10 s" MEMORY-PROFILE-TAKES:TOUCH-PAGES" HELD-BY 12288 T=
+   s" the written pages are HELD's table's" T-LABEL
+   112 AT 6 s" MEMORY-PROFILE-TAKES:HELD" HELD-BY 8192 T= ;
+
+\ Pages a forked child shares at the exit snapshot are the shared container's.
+: SHARED ( str -- ) {: dir:str :}
+   dir s" shared.prof" s" test/fixtures/memory-profile/shared.f" PROFILED
+   s" shared's status" T-LABEL  0 T=
+   112 AT s" the shared run's last snapshot sums to its Rss" SUMS
+   s" the pages a forked child shares are named so" T-LABEL
+   112 AT 13 s" " HELD-BY 8192 >= TTRUE ;
+
+$40000 constant OUT-CAP
+$4000 constant ERR-CAP
+create OUT OUT-CAP allot
+create ERR ERR-CAP allot
+variable OUT-U
+variable ERR-U
+
+\ tools/memory-report.f run on dir's file name: the status it ended with.
+: REPORTS ( str str -- n ) {: dir:str name:str :}
+   dir name PATH-BUF FS:JOIN-PATH PATH-BUF swap >str {: prof:str :}
+   PROC-ARGV-RESET
+   s" --load" PROC-ARGV+  s" tools/memory-report.f" PROC-ARGV+
+   s" --" PROC-ARGV+  prof PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$ OUT OUT-CAP >LEN ERR ERR-CAP >LEN TIME:FOREVER
+   RUN-ARGV-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
+   outu OUT-U !  erru ERR-U !  rc ;
+
+: SAYS ( str -- ) {: text:str :}
+   text T-LABEL  OUT OUT-U @ >str text STR:CONTAINS? TTRUE ;
+
+\ dir's run.prof copied to bad.prof with its last snapshot's first container
+\ a page larger.
+: CORRUPT ( str -- ) {: dir:str :}
+   dir s" run.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str
+   BUF @ >BYTES CAP FS:READ-ALL {: len:n :}
+   112 AT 16 + 7 cells + CELL + BUF @ + >CELL {: bytes:^ :}
+   bytes @ 4096 + bytes !
+   dir s" bad.prof" PATH-BUF FS:JOIN-PATH PATH-BUF swap >str
+   BUF @ >BYTES len >str FS:WRITE-ALL ;
+
+\ The report of the ended run, of the killed one, and of a corrupted file.
+: REPORTED ( str -- ) {: dir:str :}
+   dir s" run.prof" REPORTS
+   s" the ended run's report" T-LABEL  0 T=
+   s" the program ended" SAYS
+   s" live asked bytes at the last event" SAYS
+   s" peak snapshot: " SAYS
+   s" containers, summing to the resident total:" SAYS
+   s"  kB  table  " SAYS
+   s" 8192  MEMORY-PROFILE-TAKES:GROW-PAGES" SAYS
+   s" resident by allocating word, with its top callers:" SAYS
+   s" 12 kB  MEMORY-PROFILE-TAKES:TOUCH-PAGES" SAYS
+   s" 8 kB  table  MEMORY-PROFILE-TAKES:HELD" SAYS
+   dir s" shared.prof" REPORTS
+   s" the shared run's report" T-LABEL  0 T=
+   s" shared with a forked child" SAYS
+   dir s" kill.prof" REPORTS
+   s" the killed run's report" T-LABEL  0 T=
+   s" the program was killed" SAYS
+   s" 4096  MEMORY-PROFILE-TAKES:KEEP-PAGES" SAYS
+   dir CORRUPT
+   dir s" bad.prof" REPORTS
+   s" a corrupted container is rejected" T-LABEL  EXIT-STATUS:DATAERR T=
+   s" the rejection says why" T-LABEL
+   ERR ERR-U @ >str s" containers do not sum to its Rss" STR:CONTAINS? TTRUE ;
+
 : RUN ( -- )
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
-   dir ENDS  dir KILLED  dir FORKED  dir REWOUND
+   dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir REPORTED
    dir FS:REMOVE-TREE
    T-REPORT ;
 

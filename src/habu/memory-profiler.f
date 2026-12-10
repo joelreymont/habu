@@ -13,6 +13,14 @@
 \   word    T-WORD, its name's length, its package-qualified name, padded to a cell
 \   node    T-NODE, its parent node (0, the root), its word (0, no Habu word),
 \           the asked bytes live under it
+\   snap    T-SNAP, its payload's room, then: the payload's bytes, Rss, VmHWM,
+\           live asked bytes, events, the counts of containers and of nodes,
+\           each container (kind, bytes, word, name's length, name padded to
+\           a cell), each node with owned resident bytes (node, bytes)
+\ The header also holds the live asked bytes, the last snapshot's record, the
+\ peak's (the largest Rss) and the three snapshot records'; a snapshot is
+\ written to the one holding neither the last nor the peak, then named, so a
+\ kill mid-write loses neither.
 \ A node is a caller chain read inner to outer: the root's children are the
 \ words that called a primitive, a node's children the words that called its
 \ word. An event adds its asked bytes to, or takes them from, the node of its
@@ -36,6 +44,30 @@
 \ for cells that can be return addresses, which may include stale ones. The
 \ leaf, the allocating word, is exact but for a heap take on x86-64, whose
 \ chain starts with no word, so the scan gives its leaf too.
+\
+\ A snapshot, taken by the hook when the live asked bytes pass 9/8 of their
+\ value at the last one and by the exit action, reads /proc/self/smaps and
+\ tiles each mapping's Rss into containers, the kinds K-IMAGE to K-SHARED
+\ below. A mapping in the code region, the DATA window or anonymous memory is
+\ split by pagemap: a page counts where it is present and either owned, shared
+\ with no other process (bit 56), or a file's (bit 61), which a page smaps
+\ counts as Rss always is; the shared zero page is neither. Owned pages are
+\ given in order (the dictionary band, DATA below `here`, recorded spans, the
+\ profile's own) while the mapping's Rss lasts; then the pages a forked child
+\ shares, which none of these counts: an anonymous mapping's smaps Shared_Clean
+\ and Shared_Dirty bytes, and in the code region and the DATA window, where
+\ smaps also counts the file pages another process maps, the present pages
+\ pagemap finds neither owned nor a file's; and the rest goes to the mapping's
+\ last container, so the containers sum to Rss exactly. A span whose
+\ start a table's cell holds is that table's: a DYNAMIC-BUFFER's names it, else
+\ every record whose cell holds the start does, in definition order, joined by
+\ " = ". A DYNAMIC-BUFFER's record is stamped DNAME-BUFFER and its code, given
+\ 0, pushes the base its head cell holds; the base is its own, so its word
+\ alone names the table. A word `create`d with its record stamped DKIND:ADDR
+\ pushes its cell's address and nothing else, and that cell may hold the base:
+\ the engine's growable tables are TABLE-BASE words of this kind, and a cell
+\ caching a table's base is one too, so each such record joins the name. Any
+\ other span's pages are its node's and its leaf word's.
 \
 \ The hook runs under one ticket lock; the thread holding it records none of
 \ its own calls. A rewind of code empties the return address and record
@@ -79,9 +111,14 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 32 constant H-STAMP-LEN
 40 constant H-STAMP
 64 constant STAMP-CAP
-104 constant H-BYTES
+104 constant H-LIVE      \ the asked bytes live under every node
+112 constant H-LAST     \ the last snapshot's record, 0 before the first
+120 constant H-PEAK     \ the snapshot's record with the largest Rss
+128 constant H-SLOTS    \ the three snapshot records' offsets, 0 for none yet
+152 constant H-BYTES
 1  constant T-NODE
 2  constant T-WORD
+3  constant T-SNAP
 32 constant NODE-BYTES
 8  constant N-PARENT
 16 constant N-WORD
@@ -97,7 +134,9 @@ $3146504D454D4248 constant MAGIC   \ "HBMEMPF1"
 112 constant I-ORDS
 160 constant I-KIDS
 208 constant I-HEAP
-256 constant I-BYTES
+256 constant I-RES      \ node to its resident bytes, for one snapshot
+304 constant I-TBL      \ a table's base to: a buffer's?, its name's offset, length
+352 constant I-BYTES
 
 \ A table's fields.
 0  constant T-BASE      \ the table's address in its reservation
@@ -260,6 +299,8 @@ $9E3779B97F4A7C15 constant MIX     \ 2^64 over the golden ratio, odd
 : ORDS ( -- n ) I-ORDS IBASE @ + ;
 : KIDS ( -- n ) I-KIDS IBASE @ + ;
 : HEAP ( -- n ) I-HEAP IBASE @ + ;
+: RES ( -- n ) I-RES IBASE @ + ;
+: TBL ( -- n ) I-TBL IBASE @ + ;
 
 \ ---- the file ----------------------------------------------------------------
 
@@ -285,9 +326,20 @@ $9E3779B97F4A7C15 constant MIX     \ 2^64 over the golden ratio, odd
    rec XREF-START {: st:n :}
    rec XREF-CODE-BYTES 0 >  st pc <= and  pc st rec XREF-CODE-BYTES + < and ;
 
-\ The record whose code holds pc, the latest when two do, else -1.
+\ Whether record j spans record i's code, as an alias of it does.
+: SAME-CODE? ( n n -- bool ) {: i:n j:n :}
+   i XREF-REC {: a:^ :}  j XREF-REC {: b:^ :}
+   a XREF-START b XREF-START =  a XREF-CODE-BYTES b XREF-CODE-BYTES = and ;
+
+\ Whether record i, holding pc, names it before best, -1 for none: the latest
+\ record does but for an alias, whose word comes first.
+: BETTER? ( n n -- bool ) {: best:n i:n :}
+   best 0< if true exit then
+   best i SAME-CODE? 0= ;
+
+\ The record whose code holds pc, else -1.
 : OWNER ( n -- n ) {: pc:n :}
-   -1 ndict@ 0 ?do pc i HOLDS? if drop i then loop ;
+   -1 ndict@ 0 ?do pc i HOLDS? if dup i BETTER? if drop i then then loop ;
 
 \ Whether record i is the package whose wordlist is wid.
 : PKG? ( n n -- bool ) {: wid:n i:n :}
@@ -325,15 +377,19 @@ $9E3779B97F4A7C15 constant MIX     \ 2^64 over the golden ratio, odd
    rec swap NAME-COPY drop
    at size F-COMMIT  at ;
 
+\ Record ord's word, its name copied at its first sight.
+: ORD-WORD ( n -- n ) {: ord:n :}
+   ord 0 ORDS PUT ORDS VAL {: os:^ :}
+   os @ 0= if ord WORD-NEW os ! then
+   os @ ;
+
 \ The word whose code a return address lies in, 0 when it lies in none.
 : WORD-OF ( n -- n ) {: ret:n :}
    ret 0 RETS PUT RETS VAL {: slot:^ :}
    slot @ 0<> if slot @ 0 max exit then
    ret 1- OWNER {: ord:n :}
    ord 0< if -1 slot ! 0 exit then
-   ord 0 ORDS PUT ORDS VAL {: os:^ :}
-   os @ 0= if ord WORD-NEW os ! then
-   os @ dup slot ! ;
+   ord ORD-WORD dup slot ! ;
 
 \ The node for word under parent.
 : INTERN ( n n -- n ) {: parent:n w:n :}
@@ -403,7 +459,8 @@ HB-TARGET-X86-64? [if]
 
 : LIVE+! ( n n -- ) {: node:n bytes:n :}
    N-LIVE node + F-CELL {: live:^ :}
-   live @ bytes + live ! ;
+   live @ bytes + live !
+   H-LIVE F-CELL @ bytes + H-LIVE F-CELL ! ;
 
 : SPAN ( n -- n ) SPAN-BYTES * CELL + SBASE @ + ;
 : SPANS ( -- ^n ) SBASE @ >CELL ;
@@ -462,6 +519,447 @@ HB-TARGET-X86-64? [if]
    bytes a CELL + >CELL !  node a 2 cells + >CELL !
    node bytes LIVE+! ;
 
+\ ---- snapshots ---------------------------------------------------------------
+
+\ A snapshot's work areas, each AREA bytes of one NORESERVE reservation; an
+\ area's pages are touched before smaps is read, so the reads find them resident.
+$40000000 constant AREA
+AREA 5 * constant WORK-RESERVE
+AREA 4 * constant NAMES-OFF   \ the names' area, as a text offset
+$10000 constant PM-BYTES
+\ A mapping: start, end, Rss bytes, its name's offset in the text, its length,
+\ its shared bytes.
+48 constant VMA-BYTES
+\ A container: kind, bytes, word, its name's offset in the text, its length.
+40 constant CON-BYTES
+
+\ The container kinds; a snapshot's containers sum to its Rss.
+1  constant K-IMAGE       \ the engine's image file outside DATA, by path
+2  constant K-DICT        \ the code region's dictionary band
+3  constant K-CODE        \ the code region's code band
+4  constant K-DATA        \ the DATA window below `here`
+5  constant K-DATA-FREE   \ the DATA window from `here` up
+6  constant K-TABLE       \ a table's owned pages, by the records holding its base
+7  constant K-STACK
+8  constant K-FILE        \ any other named mapping, by its name
+9  constant K-HEAP
+10 constant K-WORD        \ recorded anonymous memory's owned pages, by its leaf word
+11 constant K-ANON        \ anonymous memory no recorded call holds
+12 constant K-PROFILE     \ the profile's own file and index
+13 constant K-SHARED      \ pages a forked child shares, neither owned nor a file's
+
+SCRATCH-VARIABLE WBASE
+SCRATCH-VARIABLE TXT-CAP    \ the text area's bytes touched
+SCRATCH-VARIABLE VMA-CAP
+SCRATCH-VARIABLE CON-CAP
+SCRATCH-VARIABLE NVMA
+SCRATCH-VARIABLE NCON
+SCRATCH-VARIABLE PM-FD
+SCRATCH-VARIABLE REMAIN     \ the Rss of the mapping in hand not yet given
+SCRATCH-VARIABLE IMG-OFF    \ the image's path in the text, its length
+SCRATCH-VARIABLE IMG-LEN
+SCRATCH-VARIABLE SNAP-LIVE  \ the live asked bytes at the last snapshot
+SCRATCH-VARIABLE NAME-CAP   \ the names' area's bytes touched
+SCRATCH-VARIABLE NAME-END   \ the names' area's bytes written
+
+CAST: AS-VALUE ( n -- [ -- n ] )
+CAST: AS-ELEMENT ( n -- [ n -- n ] )
+
+: TXT ( n -- n ) WBASE @ + ;
+: VMAS ( -- n ) AREA WBASE @ + ;
+: CONS ( -- n ) AREA 2 * WBASE @ + ;
+: PMBUF ( -- n ) AREA 3 * WBASE @ + ;
+: NAMES ( -- n ) NAMES-OFF WBASE @ + ;
+: CH ( n -- n ) TXT >BYTES c@ ;
+
+\ The pages of [a, a + len) made resident.
+: TOUCH ( n n -- ) {: a:n len:n :}
+   len 0 ?do 0 a i + >BYTES c! PAGE @ +loop ;
+
+\ An area's touched bytes cap, raised to at least need.
+: ROOM ( n n n -- n ) {: base:n cap:n need:n :}
+   need cap <= if cap exit then
+   need AREA > if FULL then
+   need cap 2 * max PAGE-UP AREA min {: to:n :}
+   base cap +  to cap -  TOUCH
+   to ;
+
+: NO-PROC ( -- )
+   s" hb: the memory profile cannot read /proc/self" EXIT-STATUS:IOERR die ;
+
+\ One read into the text from offset at: at moved past it, and whether to read on.
+: READ-STEP ( n n -- n bool ) {: fd:n at:n :}
+   at TXT-CAP @ >= if at false exit then
+   fd  at TXT >BYTES  TXT-CAP @ at - SPAN:MAKE OS-FILE:READ {: got:n :}
+   got 0< if NO-PROC then
+   got 0= if at false exit then
+   at got + true ;
+
+\ The file at path z read whole into the text: its length, whose room grows
+\ and the read starts again while the file fills it.
+: READ-ONCE ( ^u8 -- n ) {: z:^ :}
+   z OS-FILE:OPEN-RD {: fd:n :}
+   fd 0< if NO-PROC then
+   0 begin fd swap READ-STEP 0= until
+   fd OS-FILE:CLOSE ;
+
+: READ-TXT ( ^u8 -- n ) {: z:^ :}
+   begin z READ-ONCE dup TXT-CAP @ >= while
+      drop  WBASE @ TXT-CAP @  TXT-CAP @ 2 * ROOM TXT-CAP !
+   repeat ;
+
+: HEX? ( n -- bool ) {: c:n :}
+   c $30 >= c $39 <= and  c $61 >= c $66 <= and  or ;
+
+\ The hex number at off, and the offset after it.
+: READ-HEX ( n -- n n )
+   0 swap begin dup CH HEX? while
+      dup CH dup $61 >= if $57 else $30 then -  rot 4 lshift + swap 1+
+   repeat ;
+
+: BLANK? ( n -- bool ) dup $20 = swap $09 = or ;
+: SKIP-SPACES ( n -- n ) begin dup CH BLANK? while 1+ repeat ;
+: SKIP-FIELD ( n -- n )
+   begin dup CH dup $20 <> swap $0A <> and while 1+ repeat SKIP-SPACES ;
+
+\ The decimal number after the spaces at off.
+: READ-DEC ( n -- n )
+   SKIP-SPACES 0 swap begin dup CH dup $30 >= swap $39 <= and while
+      dup CH $30 - rot 10 * + swap 1+
+   repeat drop ;
+
+\ The offset of the line after the one at off, len the text's.
+: EOL ( n n -- n ) {: off:n len:n :}
+   off begin dup len < if dup CH $0A <> else false then while 1+ repeat 1+ ;
+
+: TXT= ( n str -- bool ) {: off:n s:str :}
+   off TXT >BYTES s STR:LEN >str s STR:= ;
+
+: VMA ( n -- n ) VMA-BYTES * VMAS + ;
+: V@ ( n n -- n ) swap VMA + >CELL @ ;
+
+\ A mapping's line at off, its name the line's rest after five fields.
+: VMA-LINE ( n n -- ) {: off:n next:n :}
+   VMAS VMA-CAP @  NVMA @ 1+ VMA-BYTES * ROOM VMA-CAP !
+   NVMA @ VMA {: a:n :}
+   off READ-HEX 1+ READ-HEX {: s:n e:n at:n :}
+   at SKIP-SPACES SKIP-FIELD SKIP-FIELD SKIP-FIELD SKIP-FIELD {: name:n :}
+   s a >CELL !  e a CELL + >CELL !  0 a 16 + >CELL !
+   name a 24 + >CELL !  next 1- name - 0 max a 32 + >CELL !  0 a 40 + >CELL !
+   NVMA @ 1+ NVMA ! ;
+
+\ The kB figure after s on the line at off added to the last mapping's field at.
+: VMA-KB ( n str n -- ) {: off:n s:str at:n :}
+   off s TXT=  NVMA @ 0 >  and 0= if exit then
+   NVMA @ 1- VMA at + >CELL {: f:^ :}
+   off s STR:LEN + READ-DEC 1024 *  f @ +  f ! ;
+
+\ The line at off, a mapping's, its Rss or its shared pages: the next line's
+\ offset.
+: PARSE-LINE ( n n -- n ) {: off:n len:n :}
+   off len EOL {: next:n :}
+   off CH HEX? if off next VMA-LINE then
+   off s" Rss:" 16 VMA-KB
+   off s" Shared_Clean:" 40 VMA-KB
+   off s" Shared_Dirty:" 40 VMA-KB
+   next ;
+
+\ The mappings smaps lists, each with its Rss.
+: PARSE ( n -- ) {: len:n :}
+   0 NVMA !
+   0 begin dup len < while len PARSE-LINE repeat drop ;
+
+: KB-LINE ( n n n str -- n n ) {: kb:n off:n len:n s:str :}
+   off len EOL {: next:n :}
+   off s TXT= if off s STR:LEN + READ-DEC 1024 * else kb then
+   next ;
+
+\ The kB figure on status's line named by s, in bytes.
+: STATUS-KB ( n str -- n ) {: len:n s:str :}
+   0 0 begin dup len < while len s KB-LINE repeat drop ;
+
+\ ---- pagemap: present (bit 63) and owned (56) or a file's page (61), as Rss
+\ counts; present and neither, shared with a forked child
+
+: OWNED? ( n -- bool ) {: e:n :}
+   e 63 rshift 0<>  e 56 rshift 1 and  e 61 rshift 1 and  or 0<>  and ;
+
+: SHARED? ( n -- bool ) {: e:n :}
+   e 63 rshift 0<>  e 56 rshift 1 and  e 61 rshift 1 and  or 0=  and ;
+
+: COUNTS? ( n bool -- bool ) {: e:n shared:bool :}
+   shared if e SHARED? else e OWNED? then ;
+
+\ The owned, or shared, pages among k from page p on.
+: CHUNK ( n n bool -- n ) {: p:n k:n shared:bool :}
+   PM-FD @  PMBUF >BYTES  k 8 *  p 8 *  OS-FILE:PREAD  k 8 * <> if NO-PROC then
+   0 k 0 ?do PMBUF i cells + >CELL @ shared COUNTS? if 1+ then loop ;
+
+\ The owned, or shared, bytes in the pages [lo, hi) touches.
+: SCAN ( n n bool -- n ) {: lo:n hi:n shared:bool :}
+   hi lo <= if 0 exit then
+   lo PAGE @ /  {: p:n :}
+   hi PAGE-UP PAGE @ / p - {: count:n :}
+   PM-BYTES 8 / {: step:n :}
+   0 count 0 ?do  p i +  count i - step min  shared CHUNK +  step +loop
+   PAGE @ * ;
+
+: PAGES ( n n -- n ) false SCAN ;
+: SHARED-IN ( n n -- n ) true SCAN ;
+
+\ ---- containers --------------------------------------------------------------
+
+: CON ( n -- n ) CON-BYTES * CONS + ;
+
+: SAME-CON? ( n n n n n -- bool ) {: i:n kind:n w:n noff:n nlen:n :}
+   i CON {: a:n :}
+   a >CELL @ kind <>  a 16 + >CELL @ w <> or  a 32 + >CELL @ nlen <> or
+   if false exit then
+   nlen 0= if true exit then
+   a 24 + >CELL @ TXT >BYTES nlen >str  noff TXT >BYTES nlen >str  STR:= ;
+
+\ bytes added to the container of kind, word and name.
+: CON+ ( n n n n n -- ) {: bytes:n kind:n w:n noff:n nlen:n :}
+   bytes 0= if exit then
+   NCON @ 0 ?do
+      i kind w noff nlen SAME-CON? if
+         i CON CELL + >CELL dup @ bytes + swap !  unloop exit
+      then
+   loop
+   CONS CON-CAP @  NCON @ 1+ CON-BYTES * ROOM CON-CAP !
+   NCON @ CON {: a:n :}
+   kind a >CELL !  bytes a CELL + >CELL !  w a 16 + >CELL !
+   noff a 24 + >CELL !  nlen a 32 + >CELL !
+   NCON @ 1+ NCON ! ;
+
+\ Owned bytes found in the mapping in hand, given while its Rss lasts.
+: GIVE ( n -- n ) REMAIN @ min dup REMAIN @ swap - REMAIN ! ;
+
+\ The word of node's chain that called the primitive.
+: LEAF ( n -- n )
+   begin dup N-PARENT + F-CELL @ dup 0<> while nip repeat drop
+   N-WORD + F-CELL @ ;
+
+: RES+ ( n n -- ) {: node:n bytes:n :}
+   bytes 0= if exit then
+   node 0 RES PUT RES VAL {: v:^ :}
+   v @ bytes + v ! ;
+
+\ Span i's owned pages within [lo, hi): to its named table, else to its node.
+: SPAN-IN ( n n n -- ) {: lo:n hi:n i:n :}
+   i SPAN {: a:n :}
+   a >CELL @ {: s:n :}
+   s lo max  a CELL + >CELL @ PAGE-UP hi min  PAGES GIVE {: bytes:n :}
+   bytes 0= if exit then
+   s 0 TBL FIND {: t:n :}
+   t 0<> if t 3 cells + >CELL @ 0 > if
+      bytes K-TABLE 0  t 2 cells + >CELL @  t 3 cells + >CELL @  CON+ exit
+   then then
+   a 2 cells + >CELL @ {: node:n :}
+   node bytes RES+
+   bytes K-WORD  node LEAF  0 0 CON+ ;
+
+\ The profile's own anonymous pages within [lo, hi).
+: OWN-IN ( n n n n -- n ) {: lo:n hi:n a:n len:n :}
+   a lo max  a len + hi min  PAGES ;
+
+: TABLE-OWN ( n n n -- n ) {: lo:n hi:n t:n :}
+   lo hi  t T-BASE T@  t T-BYTES  OWN-IN ;
+
+: PROFILE-IN ( n n -- n ) {: lo:n hi:n :}
+   lo hi IBASE @ I-BYTES OWN-IN
+   lo hi SBASE @  SPANS @ SPAN-BYTES * CELL +  OWN-IN +
+   lo hi RETS TABLE-OWN +  lo hi ORDS TABLE-OWN +  lo hi KIDS TABLE-OWN +
+   lo hi HEAP TABLE-OWN +  lo hi RES TABLE-OWN +  lo hi TBL TABLE-OWN +
+   lo hi WBASE @ TXT-CAP @ OWN-IN +
+   lo hi VMAS VMA-CAP @ OWN-IN +
+   lo hi CONS CON-CAP @ OWN-IN +
+   lo hi PMBUF PM-BYTES OWN-IN +
+   lo hi NAMES NAME-CAP @ OWN-IN + ;
+
+\ An anonymous mapping with shared bytes: recorded spans, then the profile's
+\ pages, then the shared, the rest held by no recorded call.
+: ANON ( n n n -- ) {: lo:n hi:n shared:n :}
+   SPANS @ 0 ?do lo hi i SPAN-IN loop
+   lo hi PROFILE-IN GIVE K-PROFILE 0 0 0 CON+
+   shared GIVE K-SHARED 0 0 0 CON+
+   REMAIN @ K-ANON 0 0 0 CON+ ;
+
+: WITHIN? ( n n n -- bool ) {: x:n lo:n len:n :} x lo >=  x lo len + < and ;
+: HERE-N ( -- n ) here BYTE-VIEW NULL-PTR BYTE-VIEW - ;
+
+\ The code region's read-write view, which holds its pages a second time.
+: ALIAS ( -- n ) dbase@  DATA-VA REGION-ALIAS:DELTA-CELL + >CELL @  + ;
+
+\ A view of the code region at base: its dictionary band, then its code band.
+: BANDS ( n n n -- ) {: s:n e:n base:n :}
+   s  e base DICT-SIZE + min  PAGES GIVE K-DICT 0 0 0 CON+
+   s e SHARED-IN GIVE K-SHARED 0 0 0 CON+
+   REMAIN @ K-CODE 0 0 0 CON+ ;
+
+\ Mapping i's Rss given to its containers.
+: TILE ( n -- ) {: i:n :}
+   i 0 V@ {: s:n :}  i 1 cells V@ {: e:n :}
+   i 3 cells V@ {: noff:n :}  i 4 cells V@ {: nlen:n :}
+   i 2 cells V@ REMAIN !
+   s FBASE @ FILE-RESERVE WITHIN? if REMAIN @ K-PROFILE 0 0 0 CON+ exit then
+   s dbase@ REGION WITHIN? if s e dbase@ BANDS exit then
+   s ALIAS REGION WITHIN? if s e ALIAS BANDS exit then
+   s DATA-VA DATA-SIZE WITHIN? if
+      s  e HERE-N PAGE-UP min  PAGES GIVE K-DATA 0 0 0 CON+
+      s e SHARED-IN GIVE K-SHARED 0 0 0 CON+
+      REMAIN @ K-DATA-FREE 0 0 0 CON+ exit
+   then
+   nlen 0= if s e  i 5 cells V@  ANON exit then
+   noff s" [heap]" TXT= if REMAIN @ K-HEAP 0 0 0 CON+ exit then
+   noff s" [stack]" TXT= if REMAIN @ K-STACK 0 0 0 CON+ exit then
+   nlen IMG-LEN @ =  noff TXT >BYTES nlen >str  IMG-OFF @ TXT >BYTES nlen >str  STR:=  and if
+      REMAIN @ K-IMAGE 0 noff nlen CON+ exit
+   then
+   REMAIN @ K-FILE 0 noff nlen CON+ ;
+
+\ The image's path: the name of the mapping that holds the engine's text.
+: IMAGE ( -- )
+   DATA-VA RBASE-CELL + >CELL @ {: text:n :}
+   0 IMG-LEN !
+   NVMA @ 0 ?do
+      text  i 0 V@  i 1 cells V@ over -  WITHIN? if
+         i 3 cells V@ IMG-OFF !  i 4 cells V@ IMG-LEN !
+      then
+   loop ;
+
+\ The len bytes at a written after the names: their text offset.
+: NAME+ ( ^u8 n -- n ) {: a:^ len:n :}
+   NAMES NAME-CAP @  NAME-END @ len +  ROOM NAME-CAP !
+   a  NAMES NAME-END @ + >BYTES  len BYTE-COPY
+   NAME-END @ NAMES-OFF +  len NAME-END +! ;
+
+\ Record ord names table entry e (base, whether a buffer's, the name's offset
+\ and length, -1 before a record names it): alone, or after the name e has.
+: NAMED ( n n bool -- ) {: e:n ord:n join:bool :}
+   ord ORD-WORD FBASE @ + {: w:n :}
+   e 2 cells + >CELL {: off:^ :}  e 3 cells + >CELL {: len:^ :}
+   NAME-END @ NAMES-OFF + {: at:n :}
+   join if
+      off @ TXT >BYTES  len @ NAME+ drop
+      s"  = " {: sep:str :}  sep STR:DATA sep STR:LEN NAME+ drop
+   then
+   w W-NAME + >BYTES  w W-LEN + >CELL @  NAME+ drop
+   at off !  NAME-END @ NAMES-OFF + at - len ! ;
+
+\ Record i's table, when its cell holds a span's start: a DYNAMIC-BUFFER's
+\ head, or the cell of a word stamped DKIND:ADDR.
+: TABLE-REC ( n -- ) {: i:n :}
+   i XREF-REC {: rec:^ :}
+   rec XREF-RETIRED? if exit then
+   rec XREF-START {: entry:n :}
+   entry 0= if exit then
+   rec XREF-FLAGS {: flags:n :}
+   flags DNAME-BUFFER and 0<> {: buf:bool :}
+   buf if 0 entry AS-ELEMENT execute else
+      flags DKIND:MASK and DKIND:ADDR <> if exit then
+      entry AS-VALUE execute >CELL @
+   then {: v:n :}
+   v 0 TBL FIND {: e:n :}
+   e 0= if exit then
+   e CELL + >CELL {: owner:^ :}
+   owner @ 0<> if exit then
+   buf if 1 owner ! then
+   e i  buf 0=  e 3 cells + >CELL @ 0 > and  NAMED ;
+
+\ Span i's start, a table's base no record names yet.
+: SPAN-BASE ( n -- ) {: i:n :}
+   i SPAN >CELL @ 0 TBL PUT {: e:n :}
+   -1 e 3 cells + >CELL ! ;
+
+: TABLES ( -- )
+   TBL EMPTY  0 NAME-END !
+   SPANS @ 0 ?do i SPAN-BASE loop
+   ndict@ 0 ?do i TABLE-REC loop ;
+
+\ ---- the snapshot record ------------------------------------------------------
+
+7 cells constant S-HEAD    \ used, rss, hwm, live, events, containers, nodes
+: CON-SIZE ( n -- n ) CON 32 + >CELL @ 7 + -8 and 4 cells + ;
+
+: SNAP-SIZE ( -- n )
+   S-HEAD  NCON @ 0 ?do i CON-SIZE + loop  RES T-COUNT T@ 2 * cells + ;
+
+\ Whether slot i holds neither the last snapshot nor the peak.
+: FREE? ( n -- bool )
+   H-SLOTS swap cells + F-CELL @ {: at:n :}
+   at 0=  at H-LAST F-CELL @ <>  at H-PEAK F-CELL @ <> and  or ;
+
+\ Slot i's record, with room for a payload of size bytes: a new record, twice
+\ that, when it has none or too little.
+: FIT ( n n -- n ) {: i:n size:n :}
+   H-SLOTS i cells + F-CELL {: slot:^ :}
+   slot @ {: at:n :}
+   at 0<> if at 8 + F-CELL @ size >= if at exit then then
+   size 2 * 16 + 7 + -8 and {: len:n :}
+   len F-TAKE {: new:n :}
+   T-SNAP new F-CELL !  len 16 - new 8 + F-CELL !
+   new len F-COMMIT
+   new slot !  new ;
+
+\ The record a snapshot of size bytes is written to: one of three, never the
+\ last's or the peak's, so a kill while it is written loses neither.
+: SPARE ( n -- n ) {: size:n :}
+   0 FREE? if 0 size FIT exit then
+   1 FREE? if 1 size FIT exit then
+   2 size FIT ;
+
+: PUT-CELL ( n n -- n ) over F-CELL ! CELL + ;
+
+: CON-OUT ( n n -- n ) {: at:n i:n :}
+   i CON {: a:n :}
+   at  a >CELL @ PUT-CELL  a CELL + >CELL @ PUT-CELL  a 16 + >CELL @ PUT-CELL
+   a 32 + >CELL @ {: nlen:n :}
+   nlen PUT-CELL {: to:n :}
+   a 24 + >CELL @ TXT >BYTES  FBASE @ to + >BYTES  nlen BYTE-COPY
+   to nlen + 7 + -8 and ;
+
+: RES-OUT ( n n -- n ) {: at:n i:n :}
+   RES i ENTRY {: a:n :}
+   RES a USED? 0= if at exit then
+   at  a >CELL @ PUT-CELL  a CELL + >CELL @ PUT-CELL ;
+
+: WRITE-SNAP ( n n -- ) {: rss:n hwm:n :}
+   SNAP-SIZE {: size:n :}
+   size SPARE {: rec:n :}
+   rec 16 +  size PUT-CELL  rss PUT-CELL  hwm PUT-CELL  H-LIVE F-CELL @ PUT-CELL
+   H-EVENTS F-CELL @ PUT-CELL  NCON @ PUT-CELL  RES T-COUNT T@ PUT-CELL
+   NCON @ 0 ?do i CON-OUT loop
+   RES SLOTS 0 ?do i RES-OUT loop drop
+   rec H-LAST F-CELL !
+   H-PEAK F-CELL @ {: peak:n :}
+   peak 0=  if true else rss  peak 24 + F-CELL @ >= then
+   if rec H-PEAK F-CELL ! then ;
+
+: SMAPS-Z ( -- ^u8 ) s\" /proc/self/smaps\z" STR:DATA ;
+: STATUS-Z ( -- ^u8 ) s\" /proc/self/status\z" STR:DATA ;
+: PAGEMAP-Z ( -- ^u8 ) s\" /proc/self/pagemap\z" STR:DATA ;
+
+\ Reads the process's mappings and their pages, and writes the containers
+\ that tile its Rss and each node's owned resident bytes.
+: SNAPSHOT ( -- )
+   H-LIVE F-CELL @ SNAP-LIVE !
+   TABLES  RES EMPTY
+   VMAS VMA-CAP @  NVMA @ 2 * VMA-BYTES * ROOM VMA-CAP !
+   CONS CON-CAP @  NCON @ 2 * CON-BYTES * ROOM CON-CAP !
+   0 NCON !
+   PAGEMAP-Z OS-FILE:OPEN-RD PM-FD !
+   PM-FD @ 0< if NO-PROC then
+   STATUS-Z READ-TXT s" VmHWM:" STATUS-KB {: hwm:n :}
+   SMAPS-Z READ-TXT PARSE
+   IMAGE
+   0  NVMA @ 0 ?do i TILE  i 2 cells V@ + loop {: rss:n :}
+   PM-FD @ OS-FILE:CLOSE
+   rss hwm WRITE-SNAP ;
+
+\ A snapshot is due once the live asked bytes pass 9/8 of the last one's.
+: DUE? ( -- bool ) H-LIVE F-CELL @  SNAP-LIVE @ 9 * 8 /  > ;
+
 : RECORD ( n n n n n n n n n n -- )
    {: kind:n a0:n a1:n a2:n a3:n a4:n a5:n ans:n ret:n fp:n :}
    1 H-EVENTS F-CELL +!
@@ -480,10 +978,15 @@ HB-TARGET-X86-64? [if]
 
 \ PROVIDED-XT:MEMORY-CELL's word.
 : HOOK ( n n n n n n n n n n -- )
-   MINE? if LOCKED? else false then if RECORD UNLOCK exit then
+   MINE? if LOCKED? else false then if
+      RECORD  DUE? if SNAPSHOT then  UNLOCK exit
+   then
    drop drop drop drop drop drop drop drop drop drop ;
 
-: ENDED ( -- ) MINE? if 1 H-ENDED F-CELL ! then ;
+: ENDED ( -- )
+   MINE? 0= if exit then
+   LOCKED? if SNAPSHOT UNLOCK then
+   1 H-ENDED F-CELL ! ;
 
 : STAMP ( -- ) ENGINE-ID:KEY$ {: key:str :}
    key STR:LEN STAMP-CAP min {: len:n :}
@@ -513,15 +1016,19 @@ public
    OS-MEMORY:PAGE-SIZE PAGE !
    I-BYTES RESERVE {: ix:n :}
    SPAN-RESERVE RESERVE {: sp:n :}
-   ix -1 =  sp -1 = or if FULL then
-   f FBASE !  fd FD-N !  FILE-STEP FSIZE !  ix IBASE !  sp SBASE !
+   WORK-RESERVE RESERVE {: wk:n :}
+   ix -1 =  sp -1 = or  wk -1 = or if FULL then
+   f FBASE !  fd FD-N !  FILE-STEP FSIZE !  ix IBASE !  sp SBASE !  wk WBASE !
+   PMBUF PM-BYTES TOUCH
+   WBASE @ 0 $10000 ROOM TXT-CAP !
    RETS 16 1 TABLE  ORDS 16 1 TABLE  KIDS 8 0 TABLE  HEAP 24 1 TABLE
+   RES 16 1 TABLE  TBL 32 1 TABLE
    H-BYTES H-USED F-CELL !
    MAGIC H-MAGIC F-CELL !
-   STAMP
    getpid PID !
-   [: ENDED ;] AT-EXIT:ADD
    ['] HOOK data-base PROVIDED-XT:MEMORY-CELL + xt!
+   STAMP
+   [: ENDED ;] AT-EXIT:ADD
    true ;
 
 ;package

@@ -15,7 +15,8 @@ also a library; `-core.f` and `-lib.f` hold what tests and other tools reuse;
   `tier0-profile.f` (tier-0 compile time per definition, then a sampling
   profile), `sparql-profile.f` (instructions, CPU time and peak arena bytes of
   `SPARQL:PARSE` and `SPARQL:COMPILE` per query of a corpus, and the comparison
-  of two such reports).
+  of two such reports), `memory-report.f` (the file `hb --memory-profile FILE`
+  wrote, by allocating word and by table).
 - Checks: `check.f`, `lsp.f` and `lsp-*.f`.
 - Inspection: `engine-size.f`, `imagedisasm.f`, `code-dump.f`; `locate.f`
   (each definition of a word, with the comment above it and the lines after

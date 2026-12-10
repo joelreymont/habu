@@ -2644,7 +2644,8 @@ runtime or analysis layer.
 
 ## Profiling
 
-Where a program spends its time, each tool with where to read how to run it:
+Where a program spends its time or holds its memory, each tool with where to
+read how to run it:
 
 - `src/habu/profiler.f`, the sampling profiler: counts timer ticks against the
   word whose code was running and its callers, on the thread that started it;
@@ -2661,10 +2662,14 @@ Where a program spends its time, each tool with where to read how to run it:
 - `tools/sparql-profile.f`: instructions, CPU time and peak arena bytes of
   `SPARQL:PARSE` and `SPARQL:COMPILE` for each query of a corpus, and the
   comparison of two such reports; its header gives the command.
+- `hb --memory-profile FILE`, the memory profiler (`src/habu/memory-profiler.f`,
+  Linux): records each mapping and heap call with the words that made it into
+  FILE, which a kill leaves readable, and snapshots the resident pages;
+  `tools/memory-report.f` prints FILE by allocating word and by table.
+  [debugging.md](debugging.md#memory-profiler) "Memory profiler".
 
 Comparing a change's run time: [debugging.md](debugging.md#timing-a-change)
-"Timing a change". Habu has no memory profiler yet: nothing reports which words
-allocate memory or how much they hold.
+"Timing a change".
 
 ## Native Forth Gotchas That Shape How We Write Code
 

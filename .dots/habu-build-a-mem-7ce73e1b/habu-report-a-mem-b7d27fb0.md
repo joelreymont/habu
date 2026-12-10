@@ -1,9 +1,10 @@
 ---
 title: Report a memory profile
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-12-10T20:55:09.560569+01:00"
+closed-at: "2026-12-11T01:24:03.945212+01:00"
 blocks:
   - habu-snapshot-resident-mem-9a676ed8
 ---
