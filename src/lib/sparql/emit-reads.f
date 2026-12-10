@@ -22,6 +22,13 @@
 \ below it, and holds while it stands, those levels unchanged and nothing set
 \ aside then, a set-aside needing exactly two levels.
 \
+\ Marks are sets: a read marks its name whatever comes before it, its order
+\ changing only counts. A LATE loop's reads are found at each union joining
+\ by arms, those of the unfolded items that read their columns alone, unions
+\ among them, counted and the rest kept; a union's reads end as it
+\ folds, its counts lowered, so a binding is read while it is fresh, kept
+\ or counted.
+\
 \ The FILTERs of an EXISTS's group hold the EXISTS nested in them, each
 \ asked in turn whether its FILTERs read a variable. The read index numbers
 \ the reads of names at and below FILTERs once, in walk order, and keeps each
@@ -716,6 +723,84 @@ private
    plan var BLANK-VAR? if m MARKS-BLANKS @ var + c@ 0<> exit then
    m plan var NAME-NUMBER NAME-MARKED? ;
 
+\ The plan's loop reads, made at the first call.
+: LOOP-READS ( ^plan -- ^loop-reads )
+   {: plan :}
+   plan PLAN-LOOP @ MATCH nullable none OF ENDOF some OF exit ENDOF ;MATCH
+   plan SYNTAX-AL {: al:^ :}
+   al [type] loop-reads ALLOC:NEW {: x:^ :}
+   NULLABLE:NONE x LOOP-READS-KEPT !
+   al plan TREE VAR-COUNT 1+ [type] u16 VEC:NEW x LOOP-READS-NAMES !
+   al 0 [type] u16 VEC:NEW {: bs:^ :}
+   bs plan PLAN-VARIABLES @ VEC:CAP VEC:RESERVE  bs x LOOP-READS-BLANKS !
+   x NULLABLE:SOME plan PLAN-LOOP !  x ;
+
+\ Adds n to the count of each column's variable.
+: +COLUMN-COUNTS ( ^plan ^loop-reads nullable<VEC:vector<binding>> n -- )
+   {: plan x:^ list by:n :}
+   list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      plan var BLANK-VAR? if x LOOP-READS-BLANKS @ var
+      else x LOOP-READS-NAMES @ plan var NAME-NUMBER then
+      VEC:AT {: c:^ :}  c @ by + >U16 c !
+   loop ;
+
+\ Whether +ITEM-READS marks the item's columns alone.
+: COLUMNS-ALONE? ( ^item -- bool )
+   ITEM-KIND @ {: k:kind :}
+   k KIND-PATH KIND-EQ k KIND-BIND KIND-EQ or k KIND-OPTIONAL KIND-EQ or 0= ;
+
+\ Marks the folding group's FILTERs and its unfolded items' reads, but
+\ counts those of an item that reads its columns alone.
+: +LOOP-READS ( ^plan ^level ^loop-reads -- )
+   {: plan l:^ x:^ :}
+   plan l LEVEL-FILTERS @ +FILTER-READS
+   l LEVEL-ITEMS @ MATCH nullable
+      none OF ENDOF
+      some OF {: items:^ :}
+         items VEC:COUNT 0 ?do
+            items items VEC:COUNT 1- i - VEC:AT {: it:^ :}
+            it ITEM-FOLDED @ 0= if
+               it COLUMNS-ALONE? if plan x it ITEM-COLUMNS @ 1 +COLUMN-COUNTS
+               else plan it +ITEM-READS then
+            then
+         loop
+      ENDOF
+   ;MATCH ;
+
+\ Finds the loop reads afresh, as NEEDED marks but counting the top's counted
+\ items; the folding group, above level 0 and not STOP?, is never the low level.
+: LOOP-NEEDED ( ^plan ^loop-reads -- )
+   {: plan x:^ :}
+   x LOOP-READS-NAMES @ dup 0 VEC:RESIZE plan TREE VAR-COUNT 1+ VEC:RESIZE
+   x LOOP-READS-BLANKS @ dup 0 VEC:RESIZE
+   plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- {: top:n :}
+   plan top STOP-LEVEL {: low:n :}
+   plan top ITEMS-LEVEL 1- {: under:n :}
+   plan low under LOWER-NEEDED  plan under top +SPAN-READS
+   plan +FENCE  plan ls top VEC:AT x +LOOP-READS
+   plan x LOOP-READS-KEPT top KEEP-LOWER ;
+
+\ Whether the loop reads read the variable, as LIVE? asks of NEEDED's marks;
+\ a blank made since they were found is unread.
+: LOOP-LIVE? ( ^plan ^loop-reads n -- bool )
+   {: plan x:^ var:n :}
+   plan PLAN-FRESH @ var NUMBER-LISTED? if true exit then
+   x LOOP-READS-KEPT @ MATCH nullable
+      none OF false exit ENDOF
+      some OF LOWER-MARKS-MARKS @ ENDOF
+   ;MATCH {: m:^ :}
+   plan var BLANK-VAR? if
+      x LOOP-READS-BLANKS @ {: bs:^ :}
+      var bs VEC:COUNT < 0= if false exit then
+      m MARKS-BLANKS @ var + c@ 0<> bs var VEC:AT @ 0<> or exit
+   then
+   plan var NAME-NUMBER {: k:n :}
+   m k NAME-MARKED? x LOOP-READS-NAMES @ k VEC:AT @ 0<> or ;
+
 \ Pushes the name +TERM-READ marks of node n.
 : +INDEXED-TERM ( ^plan ^VEC:vector<u32> n -- )
    {: plan slots:^ node:n :}
@@ -1035,5 +1120,28 @@ private
       plan o BINDING-VAR @ LIVE? if list over VEC:AT o MOVE-BINDING 1+ then
    loop list swap VEC:RESIZE
    work mark ARENA:CUT ;
+
+\ r drops the bindings the loop reads, found afresh, do not read.
+: LOOP-BEFORE ( ^plan ^loop-reads ^relation -- )
+   {: plan x:^ r:^ :}
+   plan WORK-ARENA {: work:^ :}
+   work ARENA:MARK {: mark:n :}
+   plan x LOOP-NEEDED
+   r RELATION-BINDINGS @ {: bs:^ :}
+   INDEXES bs VEC:COUNT 0 ?do
+      bs i VEC:AT BINDING-VAR @ {: var:n :}
+      plan x var LOOP-LIVE? 0= if plan swap var +WORK-INDEX then
+   loop plan r rot FORGET-ALL
+   work mark ARENA:CUT ;
+
+\ The list keeps only its bindings read once item it, counted in the loop
+\ reads, has folded, in order.
+: LOOP-UNREAD ( ^plan ^loop-reads ^item ^VEC:vector<binding> -- )
+   {: plan x:^ it:^ list:^ :}
+   plan x it ITEM-COLUMNS @ -1 +COLUMN-COUNTS
+   0 list VEC:COUNT 0 ?do
+      list i VEC:AT {: o:^ :}
+      plan x o BINDING-VAR @ LOOP-LIVE? if list over VEC:AT o MOVE-BINDING 1+ then
+   loop list swap VEC:RESIZE ;
 
 ;package

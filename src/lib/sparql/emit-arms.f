@@ -654,7 +654,7 @@ ENUM last-union
       ^relation last-union -- last-union )
    {: plan it:^ cols:^ bs:^ r:^ last:last-union :}
    plan r plan GROUP-FILTERS +EARLY-FILTERS
-   plan it r DROP-BEFORE
+   plan plan LOOP-READS r LOOP-BEFORE
    plan LONE-SCAN? if CTE-AS-INLINED else CTE-AS-MATERIALIZED then
    {: as:cte-as :}
    plan r as last HOIST {: cte:^ :}
@@ -666,7 +666,7 @@ ENUM last-union
    \ is the CTE's, which a branch binding it meets.
    plan plan WORK-AL plan WORK-AL NEW-TRANSIENT bs COLUMNS-IN
    {: added:^ :}
-   plan it added DROP-UNREAD
+   plan plan LOOP-READS it added LOOP-UNREAD
    plan scope added SETTLED {: done :}
    plan scope added DROP-MET
    plan bs lead cte shared added ARMS-TABLE {: t:^ :}

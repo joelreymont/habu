@@ -633,6 +633,14 @@ STRUCTURE lower-marks DERIVE addr
    FIELD blanks ^VEC:vector<u8>
 ;STRUCTURE
 
+\ The reads a LATE loop judges r and each union's columns by: kept, all but
+\ those of the unfolded items that read their columns alone, which are counted.
+STRUCTURE loop-reads DERIVE addr
+   FIELD kept nullable<lower-marks>
+   FIELD names ^VEC:vector<u16>  \ by syntax number: the counted items reading it
+   FIELD blanks ^VEC:vector<u16>  \ by variable: the same for a blank
+;STRUCTURE
+
 \ A FILTER's reads in a read index: those numbered from up to to.
 STRUCTURE filter-span DERIVE addr
    FIELD node n  FIELD from n  FIELD to n
@@ -959,6 +967,7 @@ STRUCTURE plan DERIVE addr
    FIELD lower nullable<lower-marks>
    FIELD upper nullable<lower-marks>  \ the newest kept, none until kept
    FIELD read-index nullable<read-index>  \ none until a scan needs one
+   FIELD loop nullable<loop-reads>  \ none until a union joins by arms
    \ The highest level whose group is whole, else lower: a query's WHERE, or
    \ at the cell of a whole group whose list holds that cell alone.
    FIELD whole n
