@@ -1,9 +1,9 @@
 ---
-title: "AGENT: ask again when the provider cuts a reply"
-status: active
+title: "MODEL: why the provider cuts a reply at max_messages"
+status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-10T11:52:51.958491+01:00"
 ---
 
-Problem: the Responses API can end a reply incomplete, reason max_messages, after about 100 reasoning items and no function call; MODEL throws E-INCOMPLETE and AGENT (src/lib/net/agent.f) lets it end the run, losing all the run has spent (two of seven live fetcher builds, 2026-12-10: gpt-6-astra and gpt-6.1-terra at low effort). Acceptance: a reply the provider cut short is charged and reported, and the turn is asked again until it answers or the spend reaches the limit, in a worker as in its lead; what in the request brings the cut on is known, or shown to be nothing of ours. Depends: none. Claim: agent=stuart workspace=.jj-ws.noindex/agent-cut.
+Problem: the Responses API can end a reply incomplete, reason max_messages, after about 100 reasoning items and no function call (two of seven live fetcher builds, 2026-12-10: gpt-6-astra and gpt-6.1-terra at low effort). AGENT (src/lib/net/agent.f) charges such a reply and asks again, so each cut is paid for and, if our request brings it on, can repeat up to the run's limit. Acceptance: what in the request brings the cut on is known and no longer sent, or it is shown to be nothing of ours; a live run has asked again after a cut and gone on. Depends: none. Claim: unassigned.

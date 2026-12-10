@@ -23,7 +23,10 @@
 \ answer, and a second call that succeeds; arguments setup refuses; a limit
 \ the worker reaches, and one the lead's own turn reaches, ending the lead
 \ with no further request; a worker's failed call charged to the lead and
-\ the worker freed; and OPEN's and WORKER+'s rejections.
+\ the worker freed; a reply the provider cut asked again unchanged, in a
+\ lead and in its worker, its turn charged and its line naming the reason,
+\ and cuts ending a run at its limit; any other incomplete reply throwing;
+\ and OPEN's and WORKER+'s rejections.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -51,6 +54,7 @@ require src/lib/json/value.f
 require src/lib/json/write.f
 require src/lib/string-option.f
 require src/lib/utf8-scalar.f
+require src/lib/reason.f
 
 package AGENT-TEST
 private
@@ -192,7 +196,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  TEST-MODEL:CUT! ;
 
 \ The reply of a run's request k when the script's k-th letter is b for
-\ brief, l for look, d for done, s for stop and f for a failed reply.
+\ brief, l for look, d for done, s for stop, f for a reply out of
+\ output tokens, x for a filtered one and c for one cut at its messages.
 : SCRIPTED ( HTTP:request HTTP:response str -- )
    {: q:HTTP:request r:HTTP:response script:str :}
    STEP @ {: k:n :}  q SEEN
@@ -201,7 +206,9 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    c [char] l = if r LOOK-CALL$ TEST-MODEL:OUTPUT! then
    c [char] d = if r DONE-CALL$ TEST-MODEL:OUTPUT! then
    c [char] s = if r STOP-CALL$ TEST-MODEL:OUTPUT! then
-   c [char] f = if r s" max_output_tokens" TEST-MODEL:INCOMPLETE! then ;
+   c [char] f = if r s" max_output_tokens" TEST-MODEL:INCOMPLETE! then
+   c [char] x = if r s" content_filter" TEST-MODEL:INCOMPLETE! then
+   c [char] c = if r s" max_messages" TEST-MODEL:INCOMPLETE! then ;
 
 \ look, look in a reply that compacted, look, then done.
 : SQUEEZES ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
@@ -210,8 +217,19 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    k 3 = if r DONE-CALL$ TEST-MODEL:OUTPUT! exit then
    r LOOK-CALL$ TEST-MODEL:OUTPUT! ;
 
+: FREE-CUT$ ( -- str )
+   S\" event: response.incomplete\ndata: {\qtype\q:\qresponse.incomplete\q,\qsequence_number\q:0,\qresponse\q:{\qid\q:\qresp_1\q,\qobject\q:\qresponse\q,\qstatus\q:\qincomplete\q,\qoutput\q:[],\qincomplete_details\q:{\qreason\q:\qmax_messages\q},\qerror\q:null,\qusage\q:null}}\n\n" ;
+
+\ A cut reply with no usage, then done.
+: FREE-CUT ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
+   q SEEN
+   STEP @ 1 > if r DONE-CALL$ TEST-MODEL:OUTPUT! exit then
+   r s" Content-Type" s" text/event-stream" HTTP:HEADER!
+   r FREE-CUT$ HTTP:BODY! ;
+
 : ROUTES ( -- )
    HTTP:ROUTES-RESET
+   s" POST" s" /free/responses" [: FREE-CUT ;] HTTP:ROUTE
    s" POST" s" /two/responses" [: TWO ;] HTTP:ROUTE
    s" POST" s" /astray/responses" [: ASTRAY ;] HTTP:ROUTE
    s" POST" s" /looks/responses" [: LOOKS ;] HTTP:ROUTE
@@ -225,7 +243,11 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /again/responses" [: s" bsbdd" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /unfit/responses" [: s" bd" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /broke/responses" [: s" bldd" SCRIPTED ;] HTTP:ROUTE
-   s" POST" s" /breaks/responses" [: s" bf" SCRIPTED ;] HTTP:ROUTE ;
+   s" POST" s" /breaks/responses" [: s" bf" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /cut/responses" [: s" lcd" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /cut-tiers/responses" [: s" cbcdd" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /filtered/responses" [: s" xd" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /cut-on/responses" [: s" cccc" SCRIPTED ;] HTTP:ROUTE ;
 
 
 \ ---- the agent ----
@@ -660,6 +682,62 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
    s" the worker of a failed call is freed" T-LABEL TTRUE ;
 
 
+\ ---- replies the provider cuts ----
+
+: CUT-LINES$ ( -- str )
+   S\" turn 1 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nturn 2, reply cut (max_messages): 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nturn 3 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000111 spent\ndone after 3 turns: 33 input, 12 cached, 0 cache-write, 18 output tokens, $0.000111 spent\n" ;
+
+: CUT-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" a cut reply is charged, its line says why, and the run goes on" T-LABEL
+   LINES @ VEC:BYTES CUT-LINES$ T$=
+   a AGENT:TURNS 3 T=  a AGENT:SPEND TERRA-TURN 3 * T=
+   s" the turn after a cut reply sends the same request" T-LABEL
+   THIRD-SENT @ VEC:BYTES SECOND-SENT @ VEC:BYTES T$= ;
+
+: CUT-TIER-LINES$ ( -- str )
+   S\" turn 1, reply cut (max_messages): 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nbrief: turn 1, reply cut (max_messages): 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nbrief: turn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nbrief: done after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\nturn 2 brief: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000149 spent\nturn 3 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000224 spent\ndone after 3 turns: 33 input, 12 cached, 0 cache-write, 18 output tokens, $0.000224 spent; its workers 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent; $0.000298 in all\n" ;
+
+: CUT-TIERS-CHECKED ( ^AGENT:agent -- ) drop
+   s" a lead and its worker each ask again after a cut reply" T-LABEL
+   LINES @ VEC:BYTES CUT-TIER-LINES$ T$=
+   SECOND-SENT @ VEC:BYTES FIRST-SENT @ VEC:BYTES T$=
+   FOURTH-SENT @ VEC:BYTES THIRD-SENT @ VEC:BYTES T$= ;
+
+: CUT-ON-LINES$ ( -- str )
+   S\" turn 1, reply cut (max_messages): 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nturn 2, reply cut (max_messages): 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nlimited after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent of the $0.000050 limit\n" ;
+
+: CUT-ON-CHECKED ( ^AGENT:agent -- ) drop
+   s" replies cut until the limit end the run limited" T-LABEL
+   STEP @ 2 T=  LINES @ VEC:BYTES CUT-ON-LINES$ T$= ;
+
+: FILTERED ( -- )
+   s" a reply incomplete for another reason throws, asked once" T-LABEL
+   FRESH  s" /filtered" LIMIT MADE {: a :}
+   [: [: a [: REPORT ;] AGENT:RUN drop ;] MODEL:E-INCOMPLETE TTHROWSQ
+      STEP @ 1 T= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+: UNCHARGED ( -- )
+   s" a cut reply that cost nothing throws, asked once" T-LABEL
+   FRESH  s" /free" LIMIT MADE {: a :}
+   [: [: a [: REPORT ;] AGENT:RUN drop ;] MODEL:E-INCOMPLETE TTHROWSQ
+      STEP @ 1 T= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+: STATED ( -- )
+   s" a failed call's stated text leaves the run with its code" T-LABEL
+   s" gpt-6.1-terra" s" low" LIMIT CTX AGENT:OPEN {: a :}
+   [: PART$ a AGENT:PART+  a TOOLED
+      [: a [: REPORT ;] AGENT:RUN drop ;] MODEL:E-CONFIG TTHROWSQ
+      MODEL:E-CONFIG REASON:TEXT$ STR:LEN 0<> TTRUE ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+: CUT-AGAIN ( -- )
+   s" /cut" LIMIT AGENT-OUTCOME:DONE [: CUT-CHECKED ;] RAN
+   s" /cut-tiers" LIMIT false AGENT-OUTCOME:DONE [: CUT-TIERS-CHECKED ;] LED
+   s" /cut-on" 50 AGENT-OUTCOME:LIMITED [: CUT-ON-CHECKED ;] RAN ;
+
+
 \ ---- a halt while the call rests ----
 
 $10000 TASK:TASK RUN-TASK
@@ -715,7 +793,7 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
       SERVER-CONFIG HTTP:START
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
       SPILLED WHOLE CUT-SHORT THROWN
-      TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED HALTED REFUSED
+      TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED CUT-AGAIN FILTERED UNCHARGED STATED HALTED REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

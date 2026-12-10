@@ -38,6 +38,14 @@
 \ window before it, so the window keeps that item and what follows it, the
 \ system text and this run's text staying in front, and the turn's line
 \ says it compacted.
+\ The provider can cut a reply short of its function call after about 100
+\ items of reasoning, with the reason max_messages. Nothing of such a reply
+\ enters the window: its turn is counted and charged, its line names the
+\ reason, "turn 3, reply cut (max_messages): ...", and the next turn asks the
+\ same again. Only the limit bounds how often, so a cut that cost nothing
+\ throws; so does the turn after a cut on a call with a journal, which finds
+\ the cut there. A reply incomplete for any other reason throws, as MODEL's
+\ other failures do.
 \ A turn's tokens are charged at OpenAI's Standard-tier prices for the
 \ model, each class the reply's usage reports at its own rate: input,
 \ cached input, input written to the cache for 30 minutes or for 12 hours,
@@ -91,9 +99,9 @@ private
 
 \ asking: a turn is due; done, stopped and limited: the ending.
 ENUM stage asking done stopped limited ;ENUM
-\ A turn's outcome: more turns, a finishing or halting tool, or the spend
-\ at the limit.
-ENUM turn-input more finished halted spent ;ENUM
+\ A turn's outcome: more turns, a finishing or halting tool, the spend at
+\ the limit after a tool, or a reply the provider cut short.
+ENUM turn-input more finished halted spent cut ;ENUM
 
 \ Micro-dollars per million tokens of input, cached input, input written to
 \ the cache for 30 minutes and for 12 hours, and output.
@@ -451,11 +459,25 @@ HEAP CALL-MEM MODEL:call
    t STR:LEN 0<> if t c MODEL:TEXT+ then
    a WINDOW-ADDED ;
 
+\ Whether the code is of a reply the provider cut at max_messages and the
+\ turn can be asked again: one that cost nothing, as a journal replays it,
+\ would never bring the spend to the limit.
+: CUT? ( n ^agent -- bool ) {: code:n a :}
+   code MODEL:E-INCOMPLETE <> if false exit then
+   a AGENT-LAST AGENT-TALLY:SPEND @ 0 <= if false exit then
+   a AGENT-CALL @ MODEL:RECORD-FAULT 0<> if false exit then
+   a AGENT-CALL @ MODEL:INCOMPLETE-REASON$ s" max_messages" STR:= ;
+
 \ The request built and sent and the reply awaited; its tokens are charged
-\ however the call ends.
-: SENT ( ^agent -- ) {: a :}
+\ however the call ends. Answers whether the reply came whole, false for a
+\ cut one; any other failure throws.
+: SENT ( ^agent -- bool ) {: a :}
    a BUILT
-   [: a AGENT-CALL @ MODEL:CHAT drop ;] [: a CHARGED ;] finally ;
+   [: [: a AGENT-CALL @ MODEL:CHAT drop ;] [: a CHARGED ;] finally ;] catch
+   {: code:n :}
+   code 0= if true exit then
+   code a CUT? if false exit then
+   code throw ;
 
 \ Whether the item's type is the string.
 : TYPED? ( JSON:value str -- bool ) {: v t:str :}
@@ -542,16 +564,35 @@ defer WORKED ( ^agent n -- bool )
 : SPENT+ ( ^tally ^VEC:vector<u8> -- ) {: t v:^ :}
    t AGENT-TALLY:SPEND @ v DOLLARS+  s"  spent" v VEC:APPEND ;
 
-\ The turn's line: its tokens, the agent's own spend so far and whether the
-\ reply compacted.
-: TURN-REPORTED ( bool ^agent -- ) {: compacted:bool a :}
+\ The turn's line opened with its number.
+: TURN-LINE ( ^agent -- ^VEC:vector<u8> ) {: a :}
    a LINE-NEW {: v:^ :}
-   s" turn " v VEC:APPEND a AGENT-OWN AGENT-TALLY:TURNS @ FMT:INT$ v VEC:APPEND
-   s"  " v VEC:APPEND a AGENT-TOOL @ VEC:BYTES v VEC:APPEND
-   compacted if s" , compacted" v VEC:APPEND then
+   s" turn " v VEC:APPEND
+   a AGENT-OWN AGENT-TALLY:TURNS @ FMT:INT$ v VEC:APPEND
+   v ;
+
+\ The turn's line ended with its tokens and the agent's own spend so far,
+\ and reported.
+: LINE-ENDED ( ^agent -- ) {: a :}
+   a AGENT-LINE @ {: v:^ :}
    s" : " v VEC:APPEND
    a AGENT-LAST v TOKENS+  a AGENT-OWN v SPENT+
    a REPORTED ;
+
+\ The line of a turn that ran a tool, and whether its reply compacted.
+: TURN-REPORTED ( bool ^agent -- ) {: compacted:bool a :}
+   a TURN-LINE {: v:^ :}
+   s"  " v VEC:APPEND a AGENT-TOOL @ VEC:BYTES v VEC:APPEND
+   compacted if s" , compacted" v VEC:APPEND then
+   a LINE-ENDED ;
+
+\ The line of a turn whose reply was cut, and the provider's reason.
+: CUT-REPORTED ( ^agent -- ) {: a :}
+   a TURN-LINE {: v:^ :}
+   s" , reply cut (" v VEC:APPEND
+   a AGENT-CALL @ MODEL:INCOMPLETE-REASON$ v VEC:APPEND
+   s" )" v VEC:APPEND
+   a LINE-ENDED ;
 
 \ The agent's own spend and its workers', which the limit holds together.
 : WHOLE-SPEND ( ^agent -- n ) {: a :}
@@ -574,9 +615,14 @@ defer WORKED ( ^agent n -- bool )
    ;MATCH ;
 
 : TURN ( ^agent -- turn-input ) {: a :}
-   a SENT  a TAKEN {: compacted:bool :}
+   a SENT 0= if construct turn-input cut exit then
+   a TAKEN {: compacted:bool :}
    a CALL-ENTERED
    a TOOL-RUN  compacted a TURN-REPORTED  a SENSED ;
+
+\ After a cut reply: the same asked again, until the spend is at the limit.
+: CUT-NEXT ( ^agent -- stage )
+   LIMITED? if construct stage limited else construct stage asking then ;
 
 \ The ending's line entered in the transcript and reported.
 : END-REPORTED ( ^agent -- ) dup ENDING-ENTERED REPORTED ;
@@ -620,13 +666,15 @@ defer WORKED ( ^agent n -- bool )
 
 
 \ An agent asks turn after turn until a tool finishes or halts the run, or
-\ until the spend after a turn reaches the limit.
+\ until the spend after a turn reaches the limit. A cut reply changes
+\ nothing it asks with.
 FSM:DEFINE TURNING ( ^agent ) stage turn-input
    IN asking  TURN
       more      -   >asking
       finished  -   >done
       halted    -   >stopped
       spent     -   >limited
+      cut       CUT-REPORTED  CUT-NEXT
    FINAL done     DONE-ENDED
    FINAL stopped  STOP-ENDED
    FINAL limited  LIMIT-ENDED
@@ -858,10 +906,10 @@ public
 
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
 \ limited; each turn's line, then the ending's, is handed to the word. A
-\ MODEL failure, a worker's too, throws, its tokens charged. An agent runs
-\ once: after RUN returns or throws, CLOSE it. A task that may be halted
-\ CLOSEs it in a finally around RUN: only RUN's task can settle the call a
-\ halt left started.
+\ MODEL failure, a worker's too, throws, its tokens charged; a cut reply is
+\ asked again. An agent runs once: after RUN returns or throws, CLOSE it. A
+\ task that may be halted CLOSEs it in a finally around RUN: only RUN's task
+\ can settle the call a halt left started.
 : RUN ( ^agent [ str -- ] -- outcome ) {: a report :}
    report a AGENT-REPORT !  a RAN ;
 
