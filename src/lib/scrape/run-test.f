@@ -4,6 +4,7 @@
 \ Run: bin/hb --load src/lib/scrape/run-test.f
 require src/lib/prelude.f
 require src/lib/error.f
+require src/lib/adt/result.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/task.f
@@ -17,7 +18,17 @@ require src/lib/net/http-request.f
 require src/lib/net/http-response.f
 require src/lib/net/http-router.f
 require src/lib/net/http.f
+require src/lib/net/tcp4.f
 require src/lib/scrape/run.f
+
+package SCRAPE
+
+\ The quotation run while HANDLE-LOCK is held, as HALT's walk holds it.
+: SCRAPE-RUN-TEST:LOCKED ( [ -- ] -- ) {: x :}
+   HANDLE-LOCK TASK:GET
+   x [: HANDLE-LOCK TASK:RELEASE ;] finally ;
+
+;package
 
 package SCRAPE-RUN-TEST
 
@@ -25,6 +36,7 @@ private
 
 $7F000001 constant LOOPBACK
 -9981 s" the run test's FAIL case threw it" ERROR:CODE E-RUN-TEST
+-9984 s" the run test's listener failed" ERROR:CODE E-FIXTURE
 
 TYPED-VARIABLE CFG HTTP:config
 TYPED-VARIABLE A-URL ^VEC:vector<u8>   \ the address each task asks for
@@ -32,6 +44,8 @@ TYPED-VARIABLE B-URL ^VEC:vector<u8>
 TYPED-VARIABLE A-RUN ^SCRAPE:run
 TYPED-VARIABLE B-RUN ^SCRAPE:run
 variable STEP                  \ atomic: how far the two tasks have gone
+10000 constant STEP-MS         \ the longest a task waits for the other's step
+1000000 constant NS-PER-MS     \ nanoseconds in a millisecond
 variable A-CODE                \ what each task's checks found wrong, 0 for nothing
 variable B-CODE
 $100000 TASK:TASK TASK-A
@@ -70,13 +84,17 @@ $100000 TASK:TASK TASK-B
    1000 >MS CFG HTTP-CONFIG:IDLE !
    CFG HTTP:START ;
 
-\ The server's address of a path, in a vector of its own.
-: URL ( str -- ^VEC:vector<u8> ) {: path:str :}
+\ The loopback address of a path at a port, in a vector of its own.
+: PORT-URL ( n str -- ^VEC:vector<u8> ) {: port:n path:str :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
    s" http://127.0.0.1:" v VEC:APPEND
-   HTTP:PORT FMT:INT$ v VEC:APPEND
+   port FMT:INT$ v VEC:APPEND
    path v VEC:APPEND
    v ;
+
+\ The server's address of a path.
+: URL ( str -- ^VEC:vector<u8> ) {: path:str :}
+   HTTP:PORT path PORT-URL ;
 
 
 \ ---- one run ---------------------------------------------------------------------
@@ -137,38 +155,265 @@ $100000 TASK:TASK TASK-B
 
 \ ---- two runs in two tasks -------------------------------------------------------
 
-: STEP-AT ( n -- )
-   begin dup STEP atomic@ > while 1 >MS TASK:WAIT-MS drop repeat drop ;
+\ Whether the other task reached the step within STEP-MS.
+: STEP-AT? ( n -- bool ) {: want:n :}
+   TIME:MONO-NS STEP-MS NS-PER-MS * + {: until:n :}
+   begin want STEP atomic@ > while
+      TIME:MONO-NS until > if false exit then
+      1 >MS TASK:WAIT-MS drop
+   repeat true ;
 
-\ A's page read, then B's request made, then A's page read again: one buffer
-\ shared between the runs would hold B's page by then.
+\ The code the task's body was caught with, or the one that ended it.
+: JOINED ( ^n -- n )
+   TASK:JOIN MATCH result
+      ok OF ENDOF
+      err OF ENDOF
+   ;MATCH ;
+
+\ A's page read, then B's request made while B stays bound, then A's page and
+\ note read: one buffer shared between the runs would hold B's page by then,
+\ and one current run shared between the tasks would name B's request.
 : A-STEPS ( -- )
    A-URL @ VEC:BYTES SCRAPE:GET$ {: page:str :}
-   1 STEP atomic!  2 STEP-AT
+   1 STEP atomic!
+   2 STEP-AT? 0= if 3 A-CODE ! then
    page s" page a" STR:= 0= if 1 A-CODE ! then
-   SCRAPE:LAST-REQUEST$ s" /dir/a (HTTP 200)" STR:ENDS-WITH? 0= if 2 A-CODE ! then ;
+   SCRAPE:LAST-REQUEST$ s" /dir/a (HTTP 200)" STR:ENDS-WITH? 0= if 2 A-CODE ! then
+   3 STEP atomic! ;
 
 : A-WORK ( -- )
    A-RUN @ [: A-STEPS ;] SCRAPE:IN-RUN ;
 
+: B-STEPS ( -- )
+   B-URL @ VEC:BYTES SCRAPE:GET$ s" page b" STR:= 0= if 1 B-CODE ! then
+   2 STEP atomic!
+   3 STEP-AT? 0= if 2 B-CODE ! then ;
+
 : B-WORK ( -- )
-   1 STEP-AT
-   B-RUN @ [:
-      B-URL @ VEC:BYTES SCRAPE:GET$ s" page b" STR:= 0= if 1 B-CODE ! then
-   ;] SCRAPE:IN-RUN
-   2 STEP atomic! ;
+   1 STEP-AT? 0= if 3 B-CODE ! exit then
+   B-RUN @ [: B-STEPS ;] SCRAPE:IN-RUN ;
 
 : TWO-RUNS ( -- )
    s" two runs in two tasks keep their own pages and notes" T-LABEL
    0 STEP !  0 A-CODE !  0 B-CODE !
    SCRAPE:RUN-OPEN A-RUN !  SCRAPE:RUN-OPEN B-RUN !
    s" /dir/a" URL A-URL !  s" /dir/b" URL B-URL !
-   [: A-WORK ;] TASK-A TASK:ACTIVATE
-   [: B-WORK ;] TASK-B TASK:ACTIVATE
-   TASK-A TASK:JOIN drop  TASK-B TASK:JOIN drop
+   [: [: A-WORK ;] catch TASK:RETURN ;] TASK-A TASK:ACTIVATE
+   [: [: B-WORK ;] catch TASK:RETURN ;] TASK-B TASK:ACTIVATE
+   TASK-A JOINED 0 T=  TASK-B JOINED 0 T=
    A-CODE @ 0 T=  B-CODE @ 0 T=
    A-URL @ VEC:DELETE  B-URL @ VEC:DELETE
    A-RUN @ SCRAPE:RUN-CLOSE  B-RUN @ SCRAPE:RUN-CLOSE ;
+
+
+\ ---- a stop ---------------------------------------------------------------------
+
+\ Each case's request runs in a run of its own on ASK-TASK, so HALT reaches it
+\ through the open runs. The main task watches a loopback listener that answers
+\ nothing, asks the stop and times the join; the run's deadline bounds a
+\ request no stop reaches.
+$100000 TASK:TASK ASK-TASK
+TYPED-VARIABLE ASK-RUN ^SCRAPE:run
+TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
+10000 constant DEADLINE-MS          \ the run's deadline
+10000 constant ARRIVE-MS            \ the longest wait for a connection
+300 constant QUIET-MS               \ no attempt in it: under the first pause
+5000 constant PACE-MS               \ the run's spacing in the pace case
+2000 constant STOP-MS               \ the most a stop may take to end a request
+1000 constant PAUSE-MS              \ the request's first pause
+
+: STATUS-OK ( TCP4:status -- )
+   MATCH TCP4:status
+      ok OF ENDOF
+      failed OF drop E-FIXTURE throw ENDOF
+   ;MATCH ;
+
+\ A loopback listener on a port the OS chooses, HANG-URL its address.
+: LISTENER ( -- TCP4:listener )
+   LOOPBACK TCP4:ADDRESS 0 TCP4:PORT TCP4:BIND MATCH TCP4:bind-result
+      bound OF ENDOF
+      failed OF drop E-FIXTURE throw ENDOF
+   ;MATCH {: lis:TCP4:listener :}
+   lis 4 TCP4:LISTEN STATUS-OK
+   lis TCP4:LOCAL MATCH TCP4:endpoint-result
+      endpoint OF TCP4:PORT>N swap TCP4:ADDRESS>N drop ENDOF
+      failed OF drop E-FIXTURE throw ENDOF
+   ;MATCH
+   s" /hang" PORT-URL HANG-URL !
+   lis ;
+
+\ Whether a connection arrived within the milliseconds.
+: ARRIVED? ( TCP4:listener n -- bool ) {: lis:TCP4:listener ms:n :}
+   lis ms >MS TCP4:PENDING-WITHIN? MATCH TCP4:ready-result
+      ready OF true ENDOF
+      idle OF false ENDOF
+      failed OF drop E-FIXTURE throw ENDOF
+   ;MATCH ;
+
+\ The connection that arrived, taken; none arriving is the fixture's fault,
+\ never a wait without end.
+: TAKEN ( TCP4:listener -- TCP4:connection ) {: lis:TCP4:listener :}
+   lis ARRIVE-MS ARRIVED? 0= if E-FIXTURE throw then
+   lis TCP4:ACCEPT MATCH TCP4:accept-result
+      accepted OF 2drop ENDOF
+      failed OF drop E-FIXTURE throw ENDOF
+   ;MATCH ;
+
+: HANG-READ ( -- )   HANG-URL @ VEC:BYTES SCRAPE:GET$ drop ;
+
+: PAGE-READ ( -- )
+   s" /dir/a" URL {: v:^ :}
+   v VEC:BYTES SCRAPE:GET$ drop
+   v VEC:DELETE ;
+
+\ ASK-RUN opened with the spacing and DEADLINE-MS.
+: ASK-OPEN ( n -- )
+   SCRAPE:RUN-OPEN ASK-RUN !
+   ASK-RUN @ [: SCRAPE:PACING!  DEADLINE-MS SCRAPE:DEADLINE! ;] SCRAPE:IN-RUN ;
+
+: ASK-CLOSE ( TCP4:listener -- )
+   TCP4:CLOSE-LISTENER STATUS-OK
+   HANG-URL @ VEC:DELETE
+   ASK-RUN @ SCRAPE:RUN-CLOSE ;
+
+\ The task's body: one GET of the listener in ASK-RUN, its code returned.
+: ASKING ( -- )
+   [: ASK-RUN @ [: HANG-READ ;] SCRAPE:IN-RUN ;] catch TASK:RETURN ;
+
+\ The stop asked and the task joined: the code its request ended with and the
+\ milliseconds from the stop to the join. The stop is lifted after.
+: HALT-JOINED ( -- n n )
+   TIME:MONO-NS {: at:n :}
+   SCRAPE:HALT
+   ASK-TASK JOINED
+   TIME:MONO-NS at - NS-PER-MS /
+   SCRAPE:RESUME ;
+
+\ A host that took the connection and answers nothing: the stop gives the
+\ transfer up, with no second attempt.
+: STOP-ATTEMPT-CASE ( -- )
+   LISTENER {: lis:TCP4:listener :}
+   0 ASK-OPEN
+   [: ASKING ;] ASK-TASK TASK:ACTIVATE
+   lis TAKEN {: conn:TCP4:connection :}
+   HALT-JOINED {: code:n ms:n :}
+   lis 0 ARRIVED? {: again:bool :}
+   conn TCP4:CLOSE STATUS-OK  lis ASK-CLOSE
+   s" a stop ends a request in its attempt stopped" T-LABEL
+   code SCRAPE:E-STOPPED T=
+   s" a stop ends a request in its attempt within 2 s" T-LABEL
+   ms STOP-MS < TTRUE
+   s" a request stopped in its attempt makes no other" T-LABEL
+   again TFALSE ;
+
+\ A host that closes the connection at once: the request pauses a second
+\ before its next attempt, and the stop ends the pause.
+: STOP-PAUSE-CASE ( -- )
+   LISTENER {: lis:TCP4:listener :}
+   0 ASK-OPEN
+   [: ASKING ;] ASK-TASK TASK:ACTIVATE
+   lis TAKEN TCP4:CLOSE STATUS-OK
+   TIME:MONO-NS {: closed:n :}
+   lis QUIET-MS ARRIVED? {: early:bool :}
+   HALT-JOINED {: code:n ms:n :}
+   TIME:MONO-NS closed - NS-PER-MS / {: paused:n :}
+   lis 0 ARRIVED? {: again:bool :}
+   lis ASK-CLOSE
+   s" a stop ends a request in its pause stopped" T-LABEL
+   code SCRAPE:E-STOPPED T=
+   s" a stop ends a request in its pause within 2 s" T-LABEL
+   ms STOP-MS < TTRUE
+   s" a stop ends a pause before the pause would have ended" T-LABEL
+   paused PAUSE-MS < TTRUE
+   s" a closed connection is not tried again within the first pause" T-LABEL
+   early TFALSE
+   s" a request stopped in its pause makes no second attempt" T-LABEL
+   again TFALSE ;
+
+\ A run that has just made a request: the next waits out the run's spacing,
+\ and the stop ends the wait with no attempt.
+: STOP-PACE-CASE ( -- )
+   LISTENER {: lis:TCP4:listener :}
+   PACE-MS ASK-OPEN
+   ASK-RUN @ [: PAGE-READ ;] SCRAPE:IN-RUN
+   [: ASKING ;] ASK-TASK TASK:ACTIVATE
+   lis QUIET-MS ARRIVED? {: early:bool :}
+   HALT-JOINED {: code:n ms:n :}
+   lis 0 ARRIVED? {: again:bool :}
+   lis ASK-CLOSE
+   s" a stop ends a request in its pace stopped" T-LABEL
+   code SCRAPE:E-STOPPED T=
+   s" a stop ends a request in its pace within 2 s" T-LABEL
+   ms STOP-MS < TTRUE
+   s" a request waiting out its pace makes no attempt" T-LABEL
+   early TFALSE  again TFALSE ;
+
+\ A stop asked before the run is opened: its request ends stopped with no
+\ connection made, and once the stop is lifted the next request is made.
+: HALT-FIRST-CASE ( -- )
+   LISTENER {: lis:TCP4:listener :}
+   SCRAPE:HALT
+   0 ASK-OPEN
+   ASK-RUN @ [: [: HANG-READ ;] catch ;] SCRAPE:IN-RUN {: code:n :}
+   lis 0 ARRIVED? {: made:bool :}
+   SCRAPE:RESUME
+   ASK-RUN @ [: [: PAGE-READ ;] catch ;] SCRAPE:IN-RUN {: after:n :}
+   lis ASK-CLOSE
+   s" a request after a stop ends stopped" T-LABEL
+   code SCRAPE:E-STOPPED T=
+   s" a request after a stop makes no connection" T-LABEL
+   made TFALSE
+   s" a request after RESUME is made" T-LABEL
+   after 0 T= ;
+
+
+\ ---- a stop lifted while HALT waits for the lock -----------------------------
+
+\ Whether the latch reads the flag within the milliseconds.
+: LATCH-WITHIN? ( bool n -- bool ) {: want:bool ms:n :}
+   TIME:MONO-NS ms NS-PER-MS * + {: until:n :}
+   begin SCRAPE:HALTED? bool>n want bool>n <> while
+      TIME:MONO-NS until > if false exit then
+      1 >MS TASK:WAIT-MS drop
+   repeat true ;
+
+\ The lock HALT walks under, held from step 1 until the request is in flight
+\ (step 3), or until a RESUME asked at step 2 has waited QUIET-MS for it.
+: HOLDING ( -- )
+   1 STEP atomic!
+   2 STEP-AT? drop
+   false QUIET-MS LATCH-WITHIN? if 3 STEP-AT? drop then ;
+
+\ The tasks' bodies, their codes returned.
+: HOLDER ( -- )    [: [: HOLDING ;] LOCKED ;] catch TASK:RETURN ;
+: HALTER ( -- )    [: SCRAPE:HALT ;] catch TASK:RETURN ;
+
+\ A stop asked while another task holds the lock HALT walks under, RESUME
+\ asked, then a request begun: the walk gives up no transfer asked after
+\ RESUME returned, and the next stop ends it.
+: RESUME-WALK-CASE ( -- )
+   0 STEP !  LISTENER {: lis:TCP4:listener :}
+   0 ASK-OPEN
+   [: HOLDER ;] TASK-B TASK:ACTIVATE
+   1 STEP-AT? {: held:bool :}
+   [: HALTER ;] TASK-A TASK:ACTIVATE
+   true STEP-MS LATCH-WITHIN? {: latched:bool :}
+   2 STEP atomic!
+   SCRAPE:RESUME
+   [: ASKING ;] ASK-TASK TASK:ACTIVATE
+   lis ARRIVE-MS ARRIVED? {: arrived:bool :}
+   3 STEP atomic!
+   TASK-B JOINED {: holder:n :}
+   TASK-A JOINED {: halted:n :}
+   QUIET-MS >MS TASK:WAIT-MS drop
+   HALT-JOINED drop {: code:n :}
+   lis ASK-CLOSE
+   s" a stop waits for the lock with its latch set" T-LABEL
+   held TTRUE  latched TTRUE  holder 0 T=  halted 0 T=
+   s" a request asked after RESUME connects" T-LABEL
+   arrived TTRUE
+   s" a transfer asked after RESUME outlives the stop RESUME lifted" T-LABEL
+   code SCRAPE:E-STOPPED T= ;
 
 
 public
@@ -181,6 +426,11 @@ public
    ONE-RUN
    A-URL @ VEC:DELETE
    TWO-RUNS
+   STOP-ATTEMPT-CASE
+   STOP-PAUSE-CASE
+   STOP-PACE-CASE
+   HALT-FIRST-CASE
+   RESUME-WALK-CASE
    HTTP:STOP
    CURL:LOOP-STOP
    T-REPORT

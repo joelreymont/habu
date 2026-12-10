@@ -61,21 +61,25 @@ require src/lib/scrape/address.f
 \ starts.
 package SCRAPE
 
+private
+-10250 constant E-FIRST
+-10269 constant E-LAST
+
 public
 
-\ The numbers saved failures and their texts name.
--110575 s" an input exceeds the fixed capacity set for it" ERROR:CODE E-CAPACITY
--110576 s" the platform answered a status other than the one asked for, or libcurl rejected its transfer" ERROR:CODE E-FETCH
--110577 s" the run reached its deadline with requests left to make" ERROR:CODE E-DEADLINE
--110243 s" a platform's feed is not the shape its adapter reads" ERROR:CODE E-FEED
--110245 s" the platform did not accept the account's sign-in" ERROR:CODE E-SIGNIN
--110244 s" a run added a session header or took a session with no session open, gave a session to a run holding one, or posted under a second content type in one session" ERROR:CODE E-SESSION
--110229 s" the platform rejected the request for a published document" ERROR:CODE E-REJECTED
--110582 s" the platform answered a request of this run with a refusal page of its own" ERROR:CODE E-DENIED
--110960 s" the network or the host the request went to still lost the transfer, or the host still answered 202, 408, 429 or 5xx, after the request's waits" ERROR:CODE E-UNAVAILABLE
--110961 s" the platform's listing changed while the run paged through it" ERROR:CODE E-POSITION
--110962 s" libcurl rejected this side's handle, option or transfer, or this side failed or ended a transfer" ERROR:CODE E-TRANSFER
--110888 s" a stop was asked while the run or its request went on" ERROR:CODE E-STOPPED
+\ SCRAPE's block, -10250..-10269 (src/lib/error.f).
+-10250 s" an input exceeds the fixed capacity set for it" ERROR:CODE E-CAPACITY
+-10251 s" the platform answered a status other than the one asked for, or libcurl rejected its transfer" ERROR:CODE E-FETCH
+-10252 s" the run reached its deadline with requests left to make" ERROR:CODE E-DEADLINE
+-10253 s" a platform's feed is not the shape its adapter reads" ERROR:CODE E-FEED
+-10254 s" the platform did not accept the account's sign-in" ERROR:CODE E-SIGNIN
+-10255 s" a run added a session header or took a session with no session open, gave a session to a run holding one, or posted under a second content type in one session" ERROR:CODE E-SESSION
+-10256 s" the platform rejected the request for a published document" ERROR:CODE E-REJECTED
+-10257 s" the platform answered a request of this run with a refusal page of its own" ERROR:CODE E-DENIED
+-10258 s" the network or the host the request went to still lost the transfer, or the host still answered 202, 408, 429 or 5xx, after the request's waits" ERROR:CODE E-UNAVAILABLE
+-10259 s" the platform's listing changed while the run paged through it" ERROR:CODE E-POSITION
+-10260 s" libcurl rejected this side's handle, option or transfer, or this side failed or ended a transfer" ERROR:CODE E-TRANSFER
+-10261 s" a stop was asked while the run or its request went on" ERROR:CODE E-STOPPED
 
 private
 
@@ -193,8 +197,8 @@ TASK:+USER CUR-RUN ^u8
 TYPED-VARIABLE OPEN-RUNS ^u8 SCRATCH-ONLY
 variable HALTED                          \ atomic: HALT asked and no RESUME since
 
-\ Held while a run's handle is cleared, while the list of open runs changes
-\ and while HALT reads both. Never taken nested.
+\ Held while a run's handle is cleared, the list of open runs changes or
+\ RESUME clears the latch, and while HALT reads them. Never taken nested.
 TASK:FACILITY HANDLE-LOCK
 HANDLE-LOCK TASK:FACILITY-INIT
 
@@ -354,14 +358,18 @@ private
 public
 
 \ A failure of the code the fetcher found in what the site answered: one line,
-\ at the code's level, names the tag, what, the last request and the code. The
-\ tag and what are the fault's words (LAST-FAULT$). Throws the code.
-: FAIL ( str str n -- ) {: ta:^ tu:n a:^ u:n code:n :}
+\ at the level, names the tag, what, the last request and the code. The tag
+\ and what are the fault's words (LAST-FAULT$). Throws the code.
+: FAIL-AT ( str str n LOG:level -- )
+   {: ta:^ tu:n a:^ u:n code:n level:LOG:level :}
    ta tu FAULT-OPEN
-   code FAIL-LEVEL ta tu LOG:LINE
+   level ta tu LOG:LINE
    a u SAID+  s"  (" LOG:TEXT+  LAST-REQUEST$ LOG:TEXT+  s" ): " LOG:TEXT+
    code LOG:CODE+  LOG:;LINE
    code throw ;
+
+\ FAIL-AT at the code's level.
+: FAIL ( str str n -- )   dup FAIL-LEVEL FAIL-AT ;
 
 
 \ The text copied into the run's arena, good until IN-RUN's quotation ends.
@@ -1167,8 +1175,9 @@ FSM:DEFINE REQUEST ( ^request ) ask-phase ask-event
 
 public
 
-\ A run of none of the pace, deadline, session or note of another: closed by
-\ RUN-CLOSE, worked in by IN-RUN.
+\ A run of none of the pace, deadline, session or note of another, on the
+\ open runs HALT reaches: bound by one task at a time (IN-RUN) and closed by
+\ its owner (RUN-CLOSE), in a cleanup where its task may be halted.
 : RUN-OPEN ( -- ^run )
    RUNS-NEW {: r :}
    CURL:EMPTY-HANDLE r RUN-HANDLE !
@@ -1204,6 +1213,8 @@ private
 public
 
 \ The run's session closed, its storage freed and the run off the open runs.
+\ Called with the run bound by no task: inside its own IN-RUN, that IN-RUN's
+\ end would reset the arena this frees.
 : RUN-CLOSE ( ^run -- ) {: r :}
    r [: SESSION-CLOSE ;] IN-RUN
    r UNLINKED
@@ -1239,10 +1250,12 @@ private
    code throw ;
 
 \ The run's asking task woken and its transfer in flight ended; no transfer
-\ answers E-STATE. Called under HANDLE-LOCK.
+\ answers E-STATE. Called under HANDLE-LOCK. The asker is read with atomic@
+\ after HALT's store to the latch and before the handle, so a request is
+\ either reached here or reads the latch itself (HALTED-BEFORE?, ATTEMPTED,
+\ HELD-BODY, STREAMED).
 : RUN-HALTED ( ^run -- ) {: r :}
-   r RUN-ASKER atomic@ {: t:^ :}
-   t NULL-PTR <> if t TASK:WAKE then
+   r RUN-ASKER atomic@ TASK:WAKE
    [: r RUN-HANDLE @ CURL:CANCEL ;] catch CURL:E-STATE SPARED ;
 
 : EACH-HALTED ( -- )
@@ -1259,9 +1272,15 @@ public
 : HALT ( -- )
    true HALTED atomic!
    HANDLE-LOCK TASK:GET
-   [: EACH-HALTED ;] [: HANDLE-LOCK TASK:RELEASE ;] finally ;
+   [: HALTED? if EACH-HALTED then ;]
+   [: HANDLE-LOCK TASK:RELEASE ;] finally ;
 
-: RESUME ( -- )   false HALTED atomic! ;
+\ The latch cleared under the lock HALT walks under, so no walk that read the
+\ latch set reaches a transfer asked after RESUME returns.
+: RESUME ( -- )
+   HANDLE-LOCK TASK:GET
+   false HALTED atomic!
+   HANDLE-LOCK TASK:RELEASE ;
 
 \ The quotation run; once it returns, LAST-REQUEST$ and TAKE-REFUSAL$ answer
 \ what they did before it. When it throws, the failed request stays named.
