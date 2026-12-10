@@ -145,7 +145,7 @@ private
       plan plan PLAN-SCOPE @ plan e VAR LOOKUP {: b :}
       b NULLABLE:SOME? if e f b exit then
    then
-   f FORM-CHOSEN @ {: k:n :}
+   f FORM-CHOSEN c@ {: k:n :}
    k 0= if e f NULLABLE:NONE exit then
    plan state e k ARGUMENT@ f k ARG-FORM RECURSE ;
 

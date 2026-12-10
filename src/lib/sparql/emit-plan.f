@@ -445,8 +445,7 @@ STRUCTURE own-join DERIVE addr
 : BYTE-FLAG? ( ^u8 n -- bool ) swap c@ and 0<> ;
 
 : BYTE-FLAG! ( bool ^u8 n -- )
-   {: on:bool flags:^ bit:n :}
-   flags c@ bit invert and on if bit or then flags c! ;
+   rot bool>n over and swap invert rot tuck c@ and rot or swap c! ;
 
 : RELATION-EMPTY? ( ^relation -- bool ) RELATION-FLAGS 1 BYTE-FLAG? ;
 : RELATION-EMPTY! ( bool ^relation -- ) RELATION-FLAGS 1 BYTE-FLAG! ;
@@ -689,98 +688,83 @@ STRUCTURE aggregate DERIVE addr
 -1 constant NO-ROOT
 -2 constant SOME-ROOT
 
-ENUM form-kind DERIVE eq
-   compound  \ neither atomic nor connective
-   atomic  \ a variable's or a constant's
-   connective  \ an `&&`'s or `||`'s, or holding one
-;ENUM
-
 \ What an expression is in a scope, decided from its operands' forms; it
 \ holds no SQL.
 STRUCTURE form DERIVE addr
-   FIELD shape n  \ its value's store shape, GENERIC or KNOWN
+   \ Its operand forms: a call's, an IN's or an operator's, or an `&&`'s or
+   \ `||`'s arms, a slot none for an arm it holds no form of.
+   FIELD args nullable<VEC:vector<nullable<form>>>
    \ A spread's part shapes, a term part's GENERIC last.
    FIELD roots nullable<VEC:vector<n>>
-   \ A constant's root whose `in` keeps its exact term, else SOME-ROOT
-   \ where a root holds the KNOWN term, else NO-ROOT.
-   FIELD held n
-   FIELD unbound bool  \ no solution binds it
-   FIELD chosen n  \ the argument an IF's settled test selects, else 0
+   FIELD shape u32  \ plus 2: its value's store shape, GENERIC or KNOWN
+   \ Plus 2: a constant's root whose `in` keeps its exact term, else
+   \ SOME-ROOT where a root holds the KNOWN term, else NO-ROOT.
+   FIELD held u32
+   \ Plus 2: the variable with a spread it reads, -1 for none, -2 for several
+   \ or where it holds EXISTS or an aggregate.
+   FIELD spread u32
    \ 0, or native text: 2 LCASE, UCASE or CONCAT of such, 3 a choice or STR
-   \ holding a 2 or 3 that one size may bound with it, else 1; a leaf read
-   \ from column K of its text's sub-SELECT is K's invert.
-   FIELD text n
-   FIELD test bool  \ its value is an SQL boolean's
-   \ The variable with a spread it reads, -1 for none, -2 for several or
-   \ where it holds EXISTS or an aggregate; and whether it is NULL
-   \ wherever that variable is unbound.
-   FIELD spread n
-   FIELD nulls bool
-   \ Its operands': a call's or an IN's in args, an operator's in first and
-   \ second; none where it stands for each of them.
-   FIELD args nullable<VEC:vector<^form>>
-   \ An `&&`'s or `||`'s is none for an arm it holds no form of, which
-   \ ARG-FORM and ARG-COUNT misread.
-   FIELD first nullable<form>
-   FIELD second nullable<form>
-   FIELD kind form-kind
+   \ holding a 2 or 3 one size may bound with it, else 1; or a FORM-TEXT@ mark.
+   FIELD text u16
+   FIELD chosen u8  \ the argument an IF's settled test selects, else 0
+   FIELD flags u8
 ;STRUCTURE
 
 \ A form's fields but roots, args and chosen are read and written only
-\ through these words.
-: FORM-SHAPE@ ( ^form -- n ) FORM-SHAPE @ ;
-: FORM-SHAPE! ( n ^form -- ) FORM-SHAPE ! ;
-: FORM-HELD@ ( ^form -- n ) FORM-HELD @ ;
-: FORM-HELD! ( n ^form -- ) FORM-HELD ! ;
-: FORM-SPREAD@ ( ^form -- n ) FORM-SPREAD @ ;
-: FORM-SPREAD! ( n ^form -- ) FORM-SPREAD ! ;
-: FORM-TEXT@ ( ^form -- n ) FORM-TEXT @ ;
-: FORM-TEXT! ( n ^form -- ) FORM-TEXT ! ;
-: FORM-UNBOUND? ( ^form -- bool ) FORM-UNBOUND @ ;
-: FORM-UNBOUND! ( bool ^form -- ) FORM-UNBOUND ! ;
-: FORM-TEST? ( ^form -- bool ) FORM-TEST @ ;
-: FORM-TEST! ( bool ^form -- ) FORM-TEST ! ;
-: FORM-NULLS? ( ^form -- bool ) FORM-NULLS @ ;
-: FORM-NULLS! ( bool ^form -- ) FORM-NULLS ! ;
+\ through these words, straight-line but FORM-ARM so a caller may copy them.
+: FORM-SHAPE@ ( ^form -- n ) FORM-SHAPE @ 2 - ;
+: FORM-SHAPE! ( n ^form -- ) swap 2 + swap FORM-SHAPE ! ;
+: FORM-HELD@ ( ^form -- n ) FORM-HELD @ 2 - ;
+: FORM-HELD! ( n ^form -- ) swap 2 + swap FORM-HELD ! ;
+: FORM-SPREAD@ ( ^form -- n ) FORM-SPREAD @ 2 - ;
+: FORM-SPREAD! ( n ^form -- ) swap 2 + swap FORM-SPREAD ! ;
 
-: FORM-ATOMIC? ( ^form -- bool ) FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ ;
+\ A leaf read from column K of its text's sub-SELECT is K's invert, stored as
+\ 4 plus K (K < 32,768: two nodes a leaf) by x plus (3 - 2x), x out of 0-3.
+: FORM-TEXT@ ( ^form -- n )
+   FORM-TEXT @ dup dup + 3 swap - over 3 > bool>n and + ;
 
-: FORM-CONNECTIVE? ( ^form -- bool )
-   FORM-KIND @ FORM-KIND-CONNECTIVE FORM-KIND-EQ ;
+: FORM-TEXT! ( n ^form -- )
+   swap dup dup + 3 swap - over 0< bool>n and + swap FORM-TEXT ! ;
 
-: FORM-ATOMIC! ( bool ^form -- )
-   {: on:bool f:^ :}
-   on if FORM-KIND-ATOMIC f FORM-KIND ! exit then
-   f FORM-CONNECTIVE? 0= if FORM-KIND-COMPOUND f FORM-KIND ! then ;
+\ No solution binds it.
+: FORM-UNBOUND? ( ^form -- bool ) FORM-FLAGS 1 BYTE-FLAG? ;
+: FORM-UNBOUND! ( bool ^form -- ) FORM-FLAGS 1 BYTE-FLAG! ;
+\ Its value is an SQL boolean's.
+: FORM-TEST? ( ^form -- bool ) FORM-FLAGS 2 BYTE-FLAG? ;
+: FORM-TEST! ( bool ^form -- ) FORM-FLAGS 2 BYTE-FLAG! ;
+\ NULL wherever its spread's variable is unbound.
+: FORM-NULLS? ( ^form -- bool ) FORM-FLAGS 4 BYTE-FLAG? ;
+: FORM-NULLS! ( bool ^form -- ) FORM-FLAGS 4 BYTE-FLAG! ;
+\ A variable's or a constant's.
+: FORM-ATOMIC? ( ^form -- bool ) FORM-FLAGS 8 BYTE-FLAG? ;
+: FORM-ATOMIC! ( bool ^form -- ) FORM-FLAGS 8 BYTE-FLAG! ;
+\ An `&&`'s or `||`'s, or holding one.
+: FORM-CONNECTIVE? ( ^form -- bool ) FORM-FLAGS 16 BYTE-FLAG? ;
+: FORM-CONNECTIVE! ( bool ^form -- ) FORM-FLAGS 16 BYTE-FLAG! ;
 
-: FORM-CONNECTIVE! ( bool ^form -- )
-   {: on:bool f:^ :}
-   on if FORM-KIND-CONNECTIVE f FORM-KIND ! exit then
-   f FORM-ATOMIC? 0= if FORM-KIND-COMPOUND f FORM-KIND ! then ;
-
-\ An operator's operand n, 0 or 1.
+\ An `&&`'s or `||`'s arm n, 0 or 1.
 : FORM-ARM ( ^form n -- nullable<form> )
-   0= if FORM-FIRST @ else FORM-SECOND @ then ;
+   {: f:^ i:n :}
+   f FORM-ARGS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF i VEC:AT @ ENDOF
+   ;MATCH ;
 
 \ The form of the parent's operand i; a form that holds none stands for
-\ each of its operands.
+\ each of its operands, else i is below ARG-COUNT.
 : ARG-FORM ( ^form n -- ^form )
    {: f:^ i:n :}
    f FORM-ARGS @ MATCH nullable
-      none OF ENDOF
-      some OF i VEC:AT @ exit ENDOF
+      none OF f exit ENDOF
+      some OF ENDOF
    ;MATCH
-   i 0= if f FORM-FIRST @ else f FORM-SECOND @ then
-   MATCH nullable none OF f ENDOF some OF ENDOF ;MATCH ;
+   i VEC:AT @ MATCH nullable none OF f ENDOF some OF ENDOF ;MATCH ;
 
+\ How many operand forms it holds; never asked of an `&&` or `||`, which
+\ answers 2 while it holds either arm.
 : ARG-COUNT ( ^form -- n )
-   {: f:^ :}
-   f FORM-ARGS @ MATCH nullable
-      none OF ENDOF
-      some OF VEC:COUNT exit ENDOF
-   ;MATCH
-   f FORM-FIRST @ NULLABLE:SOME? 0= if 0 exit then
-   f FORM-SECOND @ NULLABLE:SOME? if 2 else 1 then ;
+   FORM-ARGS @ MATCH nullable none OF 0 ENDOF some OF VEC:COUNT ENDOF ;MATCH ;
 
 : LEAF? ( ^form -- bool ) FORM-TEXT@ 2 <> ;
 
