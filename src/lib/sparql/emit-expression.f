@@ -1011,33 +1011,49 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ :}
    plan e f LEAF+ plan s\"  COLLATE \"pg_unicode_fast\"" SQL+ ;
 
-\ Appends native text e, LCASE or UCASE of a LEAF? text, as lower or upper
-\ of it COLLATE "pg_unicode_fast", unbounded; else appends nothing.
-: +CASED ( ^plan n ^form -- bool )
-   {: plan e:n f:^ :} plan TREE {: state :}
-   f LEAF? if false exit then
-   state e NODE-OP@ {: op:n :}
-   op OP-UCASE OP-LCASE BETWEEN? 0= if false exit then
-   f 0 ARG-FORM {: fa:^ :} fa LEAF? 0= if false exit then
-   op OP-LCASE = if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
-   plan state e 0 ARGUMENT@ fa COLLATED+ plan s" )" SQL+ true ;
-
-\ Native text e as LIKE's left side.
-: LIKE-OPERAND+ ( ^plan n ^form -- )
+\ Whether native text e is LCASE or UCASE of a LEAF? text.
+: CASED? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :}
-   f LEAF? if plan e f COLLATED+ exit then
-   plan e f +CASED if exit then
-   plan e f TEXT+ ;
+   f LEAF? if false exit then
+   plan TREE e NODE-OP@ OP-UCASE OP-LCASE BETWEEN? 0= if false exit then
+   f 0 ARG-FORM LEAF? ;
+
+\ CASED? e as lower or upper of its text COLLATE "pg_unicode_fast",
+\ unbounded.
+: CASED+ ( ^plan n ^form -- )
+   {: plan e:n f:^ :} plan TREE {: state :}
+   state e OP-LCASE OP? if plan s" lower(" SQL+ else plan s" upper(" SQL+ then
+   plan state e 0 ARGUMENT@ f 0 ARG-FORM COLLATED+ plan s" )" SQL+ ;
+
+\ Appends CASED+ of e when CASED?, and answers whether it did.
+: +CASED ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :}
+   plan e f CASED? dup if plan e f CASED+ then ;
+
+\ Appends `(upper(lower(t)) op upper(lower(r)) AND CASED+ op r)`, right
+\ appending r: the first holds wherever the second does and reads an index.
+: CASED-TEST+ ( ^plan n ^form str [ -- ] -- )
+   {: plan e:n f:^ op:str right :}
+   plan s" (upper(lower(" SQL+
+   plan plan TREE e 0 ARGUMENT@ f 0 ARG-FORM COLLATED+
+   plan s" ))" SQL+ plan op SQL+ plan s" upper(lower(" SQL+ right execute
+   plan s" )) AND " SQL+ plan e f CASED+ plan op SQL+ right execute
+   plan s" )" SQL+ ;
 
 \ The test with a literal second argument as a LIKE pattern.
 : LITERAL-LIKE+ ( ^plan n ^form -- )
    {: plan call:n f:^ :} plan TREE {: state :}
    state call OP-STRSTARTS OP? {: starts:bool :}
    state call OP-STRENDS OP? {: ends:bool :}
-   plan s" (" SQL+ plan state call 0 ARGUMENT@ f 0 ARG-FORM LIKE-OPERAND+
-   plan s"  LIKE " SQL+
    state state call 1 ARGUMENT@ TEXT$ {: text:str :}
-   plan plan text starts ends PATTERN$ STRING+ plan s" )" SQL+ ;
+   plan text starts ends PATTERN$ {: pattern:str :}
+   state call 0 ARGUMENT@ {: a:n :}  f 0 ARG-FORM {: fa:^ :}
+   plan a fa CASED? if
+      plan a fa s"  LIKE " [: plan pattern STRING+ ;] CASED-TEST+ exit
+   then
+   plan s" (" SQL+
+   fa LEAF? if plan a fa COLLATED+ else plan a fa TEXT+ then
+   plan s"  LIKE " SQL+ plan pattern STRING+ plan s" )" SQL+ ;
 
 : POSITION+ ( ^plan n ^form n ^form bool -- )
    {: plan a:n fa:^ b:n fb:^ starts:bool :}
@@ -1291,15 +1307,23 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan state node NODE-A@ f 0 ARG-FORM TERM-OF+ plan s" ," SQL+
    plan state node NODE-B@ f 1 ARG-FORM TERM-OF+ plan s" )" SQL+ ;
 
-\ +CASED of e in `=` or `<>` with constant o, else NATIVE+: cased, e's
-\ collation would bar an index on a column o and, right of an ordered one,
-\ clash with "C".
+\ +CASED of e in `<>` with constant o, else NATIVE+: cased, e's collation
+\ would bar an index on a column o and, right of an ordered one, clash with
+\ "C".
 : COMPARED+ ( ^plan n n n ^form n bool -- )
    {: plan c:n y:n e:n fe:^ o:n ordered:bool :}
    ordered 0= c TEXTUAL = and plan TREE o CONSTANT? and if
       plan e fe +CASED if exit then
    then
    plan c y e fe NATIVE+ ;
+
+\ Appends CASED-TEST+ by `=` of CASED? e and constant o of form fo, and
+\ answers whether it did.
+: +CASED-EQUAL ( ^plan n n ^form n ^form -- bool )
+   {: plan y:n e:n fe:^ o:n fo:^ :}
+   plan TREE o CONSTANT? 0= if false exit then
+   plan e fe CASED? 0= if false exit then
+   plan e fe s"  = " [: plan TEXTUAL y o fo NATIVE+ ;] CASED-TEST+ true ;
 
 \ Only the left operand takes COLLATE "C": explicit, it decides the
 \ operator's collation over the right's implicit one.
@@ -1310,6 +1334,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
    f 0 ARG-FORM {: fa:^ :} f 1 ARG-FORM {: fb:^ :}
    plan b FLOATING? if plan y a fa b op PROMOTED+ exit then
    plan a FLOATING? if plan y b fb a op MIRRORED PROMOTED+ exit then
+   ordered 0= c TEXTUAL = and state node OP-EQ OP? and if
+      plan y a fa b fb +CASED-EQUAL if exit then
+      plan y b fb a fa +CASED-EQUAL if exit then
+   then
    ordered c TEXTUAL = and {: text:bool :}
    plan s" (" SQL+ plan c y a fa b ordered COMPARED+
    text if plan s\"  COLLATE \"C\"" SQL+ then

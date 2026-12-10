@@ -5813,7 +5813,7 @@ private
    s" a LIKE of the column's LCASE tests it" T-LABEL
    s\" SELECT ?s WHERE { ?s <urn:label> ?l FILTER(CONTAINS(LCASE(?l), \"a\")) }"
    al TEXT-ROW-STORE al PAIR-SQL {: d:str :}
-   d s" (lower(" STR:COUNT-SUB 1 T=  d s" labelled" STR:COUNT-SUB 1 T=
+   d s" (upper(lower(" STR:COUNT-SUB 1 T=  d s" labelled" STR:COUNT-SUB 1 T=
    s" a strpos of the column and a native text variable reads it" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:label> ?l BIND(STR(?s) AS ?m) FILTER(CONTAINS(?l, ?m)) }"
    al TEXT-ROW-STORE al PAIR-SQL {: e:str :}
@@ -6721,8 +6721,10 @@ private
    termed s" sparql.order(" STR:COUNT-SUB 1 T=
    termed s" THEN sparql.order(t1.v1_1) END" STR:COUNT-SUB 1 T= ;
 
-\ CONTAINS of a text column or its LCASE is LIKE, and REGEX of it with an
-\ ASCII pattern `~`, of the expression a trigram index is declared on.
+\ CONTAINS of a text column is LIKE, and REGEX of it with an ASCII pattern
+\ `~`, of the expression a trigram index is declared on; CONTAINS of its
+\ LCASE, and `=` of its LCASE or UCASE, test upper(lower()) of it, which
+\ such an index is declared on, and its lower or upper.
 : TEST-TEXT-NATIVE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a string test of a text column is a LIKE of it" T-LABEL
@@ -6733,12 +6735,14 @@ private
    s" a string test of a text column's LCASE is a LIKE of its lower" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(CONTAINS(LCASE(?x), 'a')) }"
    TYPED-STORE al PAIR-SQL {: low:str :}
-   low s\" (lower(t1.o COLLATE \"pg_unicode_fast\") LIKE $" STR:COUNT-SUB 1 T=
+   low s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) LIKE upper(lower($1)) AND lower(t1.o COLLATE \"pg_unicode_fast\") LIKE $1)"
+   STR:COUNT-SUB 1 T=
    low s" CASE WHEN" STR:COUNT-SUB 0 T=
    s" a text column's LCASE compared by = is its lower" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(LCASE(?x) = 'a') }"
    TYPED-STORE al PAIR-SQL {: leq:str :}
-   leq s\" (lower(t1.o COLLATE \"pg_unicode_fast\") = " STR:COUNT-SUB 1 T=
+   leq s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) = upper(lower(t.txt($1))) AND lower(t1.o COLLATE \"pg_unicode_fast\") = t.txt($1))"
+   STR:COUNT-SUB 1 T=
    leq s" CASE WHEN" STR:COUNT-SUB 0 T=
    s" a text column's LCASE compared by != is its lower" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER('a' != LCASE(?x)) }"
@@ -6748,7 +6752,8 @@ private
    s" a text column's UCASE compared by = is its upper" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER('A' = UCASE(?x)) }"
    TYPED-STORE al PAIR-SQL {: ueq:str :}
-   ueq s\"  = upper(t1.o COLLATE \"pg_unicode_fast\"))" STR:COUNT-SUB 1 T=
+   ueq s\" (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) = upper(lower(t.txt($1))) AND upper(t1.o COLLATE \"pg_unicode_fast\") = t.txt($1))"
+   STR:COUNT-SUB 1 T=
    ueq s" CASE WHEN" STR:COUNT-SUB 0 T=
    s" a text column's UCASE compared by != is its upper" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(UCASE(?x) != 'A') }"
