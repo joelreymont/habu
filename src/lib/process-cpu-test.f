@@ -8,6 +8,7 @@
 \ pid at or below 1 read as a time instead of throwing E-PROC-OUTPUT.
 
 require src/lib/test/assert.f
+require src/lib/test/wait.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/fs.f
@@ -20,7 +21,6 @@ require src/lib/time.f
 package PROC-CPU-TEST
 
 10000000 constant NS-PER-TICK       \ USER_HZ is 100 on every Linux target
-200 constant GAP-MS
 10 constant RISE-SLACK-MS
 20 constant STAT-SLACK-MS
 50 constant IDLE-MS
@@ -32,6 +32,8 @@ create STAT-BUF STAT-CAP allot
 variable SPIN                       \ the spinning child until it is reaped
 variable IDLE                       \ the sleeping child until it is reaped
 variable GONE                       \ the spinner's pid once reaped
+variable FIRST                      \ the spinner's first reading
+variable LATEST                     \ its latest reading
 variable FIELD#
 variable TICKS
 variable NUM
@@ -100,19 +102,25 @@ PROCESS:NO-PID IDLE !
 : AGREES-ON-LINUX ( n -- )
    HB-TARGET-LINUX? if AGREES exit then drop ;
 
-\ The wall window brackets both reads, so it is never shorter than the CPU
-\ time the child can gain between them.
+\ Another process's CPU clock counts only the runtime the scheduler has
+\ accounted, at a tick or a switch, and a loaded machine can leave the runnable
+\ child unscheduled for longer than any fixed gap: the case waits until the
+\ time rises, a clock that never rises hanging at this case. The wall window
+\ brackets both reads, so it is never shorter than the CPU time the child can
+\ gain between them.
+: RISEN? ( -- bool )
+   SPIN @ CPU dup LATEST !  FIRST @ > ;
+
 : SPINS ( -- )
    SPIN-START
    mono-ns {: t0:n :}
-   SPIN @ CPU {: first:n :}
-   GAP-MS >MS TASK:SLEEP
-   SPIN @ CPU {: second:n :}
-   mono-ns {: t1:n :}
+   SPIN @ CPU FIRST !
    s" spin: a spinning child's time rises" T-LABEL
-   second first > TTRUE
+   [: RISEN? ;] TEST-WAIT:POLL
+   mono-ns {: t1:n :}
+   LATEST @ FIRST @ > TTRUE
    s" spin: and by no more than the wall time between the reads" T-LABEL
-   second first - t1 t0 - RISE-SLACK-MS TIME:NS-PER-MS * + <= TTRUE
+   LATEST @ FIRST @ - t1 t0 - RISE-SLACK-MS TIME:NS-PER-MS * + <= TTRUE
    s" spin: each read agrees with /proc/<pid>/stat" T-LABEL
    SPIN @ AGREES-ON-LINUX
    SPIN @ AGREES-ON-LINUX ;
