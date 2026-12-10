@@ -31,6 +31,7 @@ public
 DEFLINEAR CATCH-STALE-TEST:cslease
 private
 LINEAR: CS-UNLEASE ( CATCH-STALE-TEST:cslease -- n )
+LINEAR: CS-LEASE ( n -- CATCH-STALE-TEST:cslease )
 public
 
 variable CS-TICK
@@ -521,6 +522,13 @@ STRUCTURE cspt
    depth {: d:n :}
    5 OPTION:SOME [: CS-NUM-THROW ;] catch drop drop
    depth d - ;
+\ A body that replaces an option of open width and the address above it.
+: CS-OPEN-RESHAPE ( option<a> ^n -- )
+   [: CS-TICK @ 0= if E-CS-BOOM throw then drop drop 0 CS-TICK ;] catch drop drop drop ;
+: CS-OPEN-RESHAPE-RT ( -- n )
+   depth {: d:n :}
+   5 OPTION:SOME CS-TICK2 CS-OPEN-RESHAPE
+   depth d - ;
 
 : CS-SECTION-BUNDLES ( -- )
    s" bundles" T-LABEL
@@ -573,6 +581,18 @@ STRUCTURE cspt
    \ a one-cell input the catch binds sits below the address: the address is intact
    s" B17 ( -- n ) 5 CS-TICK [: swap drop 0 swap CS-MAYP swap drop 3 swap ;] catch drop @ nip"
       CHECK-QUIET-CANDIDATE! -1 T=
+   \ a body that changes the stack but leaves the address where it found it: the address is intact
+   s" B22 ( -- n ) CS-TICK2 CS-TICK [: nip 0 swap CS-TICK @ 0= if 7 throw then ;] catch drop @ nip"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ an option of open width below the address: the window's cells do not pair
+   \ with the output's, so the address is stale
+   s" B23 ( option<a> ^n -- n ) [: CS-TICK @ 0= if 7 throw then drop drop 0 CS-TICK ;] catch drop @ nip"
+      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ a cell the body turns linear is stale with the linear type: no drop discards it
+   s" B24 ( -- ) 5 CS-TICK [: CS-TICK @ 0= if 7 throw then swap CS-LEASE swap ;] catch drop drop drop"
+      CS-CODE<  s\" \"code\":\"E-LINEAR-DROP\"" CS-CODE?  CS-CODE-END
+   \ the reshaped cells above an option of open width keep their types with no throw
+   1 CS-TICK !  CS-OPEN-RESHAPE-RT 0 T=  0 CS-TICK !
    \ a join of two literals that each overwrite the bundle below the address: the address is stale
    s" B18 ( bool -- n ) >r 1 2 CATCH--STALE--TEST-CSPT:MAKE CS-TICK r> IF [: swap drop 0 swap CS-MAYP swap drop 3 4 CATCH--STALE--TEST-CSPT:MAKE swap ;] ELSE [: swap drop 0 swap CS-MAYP swap drop 3 4 CATCH--STALE--TEST-CSPT:MAKE swap ;] THEN catch drop @ >r drop r>"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END

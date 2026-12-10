@@ -9104,6 +9104,14 @@ variable CWIN-KEPT                  \ the run cell's Q>KEPT bits, none when a ce
    loop drop ;
 
 
+\ Whether the trail above height MARK binds a var or row minted below FLOOR;
+\ a relink or turn bit (tags 12-14) moves no type: an unlink is rebound as tag 0.
+: TRAIL-BINDS-OLD? ( n n -- bool ) {: floor:n mark:n :}
+   TRAIL-N @ mark ?do
+      i cells TRAIL + @ {: e:n :}
+      e 15 and 2 <  e 4 rshift floor <  and IF RES-TRUE unloop EXIT THEN
+   loop RES-FALSE ;
+
 : QUOT-TAIL-HELD? ( n n n -- bool ) {: t:n floor:n mark:n :}
    TRAIL-N @ mark ?do
       i cells TRAIL + @ {: e:n :}
@@ -9416,8 +9424,8 @@ XEDGES-MASK-INSTALL
 
 \ An `open` window's body can reach the row below its cnt fixed cells: on the
 \ exceptional edge each cell there is uncertain and its tail stale.
-: ROW-STALE-FROM ( n n n n n bool bool -- n )
-   {: row:n normal:n cnt:n d:n mask:n exceptional:bool open:bool :}
+: ROW-STALE-FROM ( n n n n n n bool bool -- n )
+   {: row:n normal:n thrown:n cnt:n d:n mask:n exceptional:bool open:bool :}
    cnt 0=  exceptional open and 0=  and IF row EXIT THEN
    row R-RES {: r:n :}
    r TAG S-PUSH <> IF
@@ -9427,25 +9435,34 @@ XEDGES-MASK-INSTALL
    normal 0= IF 0 ELSE
       normal R-RES dup TAG S-PUSH <> IF drop 0 THEN
    THEN {: body:n :}
-   r P>REST  body 0= IF 0 ELSE body P>REST THEN
+   thrown 0= IF 0 ELSE
+      thrown R-RES dup TAG S-PUSH <> IF drop 0 THEN
+   THEN {: th:n :}
+   r P>REST  body 0= IF 0 ELSE body P>REST THEN  th 0= IF 0 ELSE th P>REST THEN
    cnt 0= IF 0 ELSE cnt 1 - THEN  d 1 + mask exceptional open RECURSE {: rest:n :}
    exceptional IF
       cnt 0=  d XMASK-BITS >= or IF RES-TRUE ELSE mask 1 d lshift and 0= THEN
    ELSE RES-FALSE THEN {: uncertain:bool :}
-   \ left in place by a throw: either path's value, the body's where code is 0
-   exceptional  uncertain 0= and  body 0 <> and {: joined:bool :}
-   uncertain IF r P>TYPE MK-STALE ELSE joined IF
-      r 0 P-COPY  body 0 P-COPY  CATCH-MEET OK @ and OK !  P>TYPE
+   \ left in place by a throw: either path's value, the body's where code is 0;
+   \ stale where the two types meet only by binding an older var, or not at all
+   FV @ TRAIL-N @ {: floor:n mark:n :}
+   exceptional  uncertain 0= and  body 0 <> and  th 0 <> and IF
+      U-TRIAL  th 0 P-COPY  body 0 P-COPY  CATCH-MEET
+      dup IF drop floor mark TRAIL-BINDS-OLD? 0= THEN
+      dup 0= IF U-UNFAIL THEN  dup ;U-TRIAL
+   ELSE 0 RES-FALSE THEN {: met:n joined:bool :}
+   exceptional  body 0 <> and  joined 0= and  uncertain or {: stale:bool :}
+   stale IF r P>TYPE MK-STALE ELSE joined IF met P>TYPE
    ELSE exceptional body 0= or IF r ELSE body THEN P>TYPE THEN THEN {: t:n :}
    t rest MK-PUSH {: copy:n :}
    r P>LOST normal ROW-FIRST-LOST or copy P-LOST!
-   uncertain IF -1 copy P-LOST! THEN
-   uncertain joined or IF normal copy ROW-NORMAL-PROOF THEN
+   stale IF -1 copy P-LOST! THEN
+   stale joined or IF normal copy ROW-NORMAL-PROOF THEN
    copy ;
 
-: ROW-STALE-TOP ( n n n n bool bool -- n )
-   {: row:n normal:n cnt:n mask:n exceptional:bool open:bool :}
-   row normal cnt 0 mask exceptional open ROW-STALE-FROM ;
+: ROW-STALE-TOP ( n n n n n bool bool -- n )
+   {: row:n normal:n thrown:n cnt:n mask:n exceptional:bool open:bool :}
+   row normal thrown cnt 0 mask exceptional open ROW-STALE-FROM ;
 
 \ The fit as a trial: a meet that fails is taken back with its failure record,
 \ so a body that changes the stack is judged on rows the trial left alone.
@@ -9465,6 +9482,14 @@ XEDGES-MASK-INSTALL
       dup P>TYPE LIN-TYPE-COUNT 0 <> IF P>TYPE RES-TRUE unloop EXIT THEN
       P>REST
    loop drop 0 RES-FALSE ;
+
+\ Whether a width among row's top cnt cells is open, or the row ends above them.
+: ROW-WIDTHS-OPEN? ( n n -- bool ) {: row:n cnt:n :}
+   row  cnt 0 ?do
+      R-RES dup TAG S-PUSH <> IF drop RES-TRUE unloop EXIT THEN
+      dup P>TYPE OPEN-WIDTH? IF drop RES-TRUE unloop EXIT THEN
+      P>REST
+   loop drop RES-FALSE ;
 
 \ Pins the live row as expected and the body's output row as found.
 : CATCH-SHAPE-REJECT ( n -- ) {: md:n :}
@@ -9547,14 +9572,20 @@ XEDGES-MASK-INSTALL
         noret IF 0 ELSE QTT @ Q>ROUT THEN {: nr:n :}
         reshape IF
            QTT @ Q>DOUT CWIN-DOUT-TERMS @ 0 0 0 CWIN-SPREAD drop {: outs:n :}
-           DCUR @ DCUR @ outs 0 own Q>XHAS dopen ROW-STALE-TOP DCUR !
+           DCUR @ outs ROW-EXPAND-TERMS {: dout:n :}
+           \ a throw leaves the window's cells at the output's depth: the mask's places
+           \ are the output's only when both rows' cells are known and as many
+           outs CWIN-DTERMS @ =  window CWIN-DTERMS @ ROW-WIDTHS-OPEN? 0= and
+           dout outs ROW-WIDTHS-OPEN? 0= and IF
+              dout dout window outs CWIN-DMASK @ own Q>XHAS dopen ROW-STALE-TOP
+           ELSE DCUR @ DCUR @ DCUR @ outs 0 own Q>XHAS dopen ROW-STALE-TOP THEN DCUR !
         ELSE
            \ the normal row walks beside the live one, so it is expanded alike
            noret IF 0 ELSE QTT @ Q>DOUT CWIN-DTERMS @ ROW-EXPAND-TERMS THEN {: nd:n :}
-           DCUR @ nd CWIN-DTERMS @ CWIN-DMASK @ own Q>XHAS dopen ROW-STALE-TOP DCUR !
+           DCUR @ nd DCUR @ CWIN-DTERMS @ CWIN-DMASK @ own Q>XHAS dopen ROW-STALE-TOP DCUR !
            window CWIN-DTERMS @  CWIN-KEPT @ own Q>XHAS IF CWIN-DMASK @ and THEN  ARGS-RETURN
         THEN
-        RCUR @ nr CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ROW-STALE-TOP RCUR !
+        RCUR @ nr RCUR @ CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ROW-STALE-TOP RCUR !
      THEN
      \ Only a throw the walk did not see gets past this catch; the catch's own
      \ failure decides the body first.
