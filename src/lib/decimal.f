@@ -878,6 +878,14 @@ public
    n s >= if x n RESCALE exit then
    x n  x NEG? 0=  x LIMBS s n - ANY-BELOW?  and  CUT-TO ;
 
+\ The fewest places that keep the value, as PostgreSQL's trim_scale.
+: TRIM-SCALE ( ^number -- )
+   {: x:^ :}
+   x LIMBS  x NUMBER-SCALE @ {: v:^ s:n :}
+   0 begin dup s < if v over DIGIT 0= else false then
+   while 1+ repeat {: z:n :}
+   v z DROP-DIGITS  s z - x NUMBER-SCALE ! ;
+
 \ Half away from zero, to exactly n places; the second number may be the
 \ first; a rejected count, divisor or quotient leaves the first as it was.
 : DIV ( ^number ^number n -- )  false QUOTIENT ;

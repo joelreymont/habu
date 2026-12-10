@@ -198,6 +198,17 @@ create LONG-SRC 1048600 allot
    a X @ DECIMAL:SET
    X @ places DECIMAL:CEIL  want X= ;
 
+: TRIMMED= ( str str -- )
+   {: a:str want:str :}
+   a X @ DECIMAL:SET
+   X @ DECIMAL:TRIM-SCALE  want X= ;
+
+\ MUL adds the factors' scales; the trimmed product drops the zeros.
+: TRIMMED-PRODUCT ( -- )
+   s" 43183.0" X @ DECIMAL:SET  s" 1.00" Y @ DECIMAL:SET
+   X @ Y @ DECIMAL:MUL  s" 43183.000" X=
+   X @ DECIMAL:TRIM-SCALE  s" 43183" X= ;
+
 : CEILED-QUOTIENT= ( str str n str -- )
    {: a:str b:str places:n want:str :}
    a X @ DECIMAL:SET  b Y @ DECIMAL:SET
@@ -1011,6 +1022,17 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" 999.991" 2 s" 1000.00" CEILED=
    \ The nonzero digit sits two limbs below the kept place.
    s" 7.0000000000000000000000000000000000001" 0 s" 8" CEILED=
+   s" 43183.000" s" 43183" TRIMMED=
+   s" 30516.1200" s" 30516.12" TRIMMED=
+   s" 0.000" s" 0" TRIMMED=
+   s" -0.000" s" 0" TRIMMED=
+   s" -1.50" s" -1.5" TRIMMED=
+   s" 1200" s" 1200" TRIMMED=
+   s" 0.5" s" 0.5" TRIMMED=
+   \ The zeros span two limbs below the last kept digit.
+   s" 1234567890123456789.10000000000000000000000000000000000000"
+   s" 1234567890123456789.1" TRIMMED=
+   TRIMMED-PRODUCT
    -1 ['] DECIMAL:ROUND PLACES-REJECTED  16384 ['] DECIMAL:ROUND PLACES-REJECTED
    -1 ['] DECIMAL:CEIL PLACES-REJECTED  16384 ['] DECIMAL:CEIL PLACES-REJECTED
    SCALE-REJECTED  SCALE-ADMITTED  OVERFLOW-REJECTED
