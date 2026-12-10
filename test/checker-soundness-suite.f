@@ -632,6 +632,9 @@ public
    SUBJECT:ERR$ s\" \"token\":\"drop\"" STR:CONTAINS? TTRUE
    s" and one that only moves it is accepted, leaving what it moved" T-LABEL
    S\" : CS-L21 ( option<csln> -- n option<csln> ) 3 [: swap ;] execute ; : CS-L22 ( -- ) 7 CSLN:SOME CS-L21 CSLN:TAKE 7 <> swap 3 <> or IF s\" CS-L21 did not leave 3 under the option it moved\" 1 die THEN ; CS-L22" SRC$ 0
+      SUBJECT:EXITED? TTRUE
+   s" a literal moves an option whose quotation's effect is still open there" T-LABEL
+   S\" : CS-L31 ( -- n option<[ -- n ]> ) [: 5 ;] OPTION:SOME 3 [: swap ;] execute ; : CS-L32 ( -- ) CS-L31 MATCH option none OF 0 ENDOF some OF execute ENDOF ;MATCH 5 <> swap 3 <> or IF s\" CS-L31 did not leave 3 under the option it moved\" 1 die THEN ; CS-L32" SRC$ 0
       SUBJECT:EXITED? TTRUE ;
 
 

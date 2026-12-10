@@ -6952,8 +6952,9 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : LOGHID-EXPAND ( n n -- ) LOGHID-WIDTH LOGHID-ROWS PAIR ;
 : LOGHID-EXPAND-REV ( n n -- ) LOGHID-WIDTH LOGHID-ROWS swap PAIR ;
 
-\ An open move var atop rv takes whole the group whose tag is atop rh: UNSIZED a
-\ closed one, linear too, MOVED a one-cell one. LOGHID-EXPAND pairs its fields.
+\ An open move var atop rv takes whole the group whose tag is atop rh: UNSIZED
+\ one whose layout is closed, linear too, MOVED a one-cell one. LOGHID-EXPAND
+\ pairs its fields.
 : MOVE-VAR-AT? ( n n -- bool ) {: rh:n rv:n :}
    LAYOUT-XPORT @ 0 <> IF RES-FALSE EXIT THEN
    rv P>TYPE T-RES {: v:n :}
@@ -6964,7 +6965,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    v PAY TVK@ TVK-UNSIZED <> IF v th MOVED-TAKES? EXIT THEN
    th T-WIDTH {: w:n :}
    th HIDDEN-SLOT@ w 1 - <> IF RES-FALSE EXIT THEN
-   th TYPE-CLOSED? ;
+   th TYPE-REP-CLOSED? ;
 : MOVE-VAR-BIND ( n n n -- ) {: rh:n rv:n mask:n :}
    rh P>TYPE T-RES MK-LOGICAL  rv P>TYPE T-RES PAY  mask TV-BIND ;
 
