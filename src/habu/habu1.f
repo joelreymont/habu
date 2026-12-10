@@ -3022,7 +3022,8 @@ private
    NR-EXIT-GROUP SYS,
    THROW-NOREC-FB2 LABEL@ LBL,  0 EXIT-STATUS:UNCAUGHT MOVZ,  NR-EXIT-GROUP SYS, ;
 
-\ Adds 1 to THROWS-CELL, at each entry that begins a throw. It writes x10.
+\ Adds 1 to THROWS-CELL, at each entry that begins a throw. It leaves the new
+\ count in x10.
 : BTHROW-COUNT ( -- )
    10 XREG-RBASE THROWS-CELL LDR,  10 10 1 ADDI,  10 XREG-RBASE THROWS-CELL STR, ;
 
@@ -3036,11 +3037,16 @@ public
 
 private
 \ The `throw` primitive: a code of 0 throws -9854, E-THROW-ZERO, so a catch
-\ answers 0 only for a body that returned.
+\ answers 0 only for a body that returned. A leaf, it keeps x30, the return
+\ address into its caller, as the throw's place unless a throw on stamped
+\ one already. It writes x11.
 : BTHROW-NONZERO ( -- )
-   LBL {: nonzero:label :}
+   LBL LBL {: nonzero:label moved:label :}
    A G-POP  A nonzero CBNZ,  A -9854 LIT64,
-   nonzero LBL,  A G-PUSH  BTHROW ;
+   nonzero LBL,  BTHROW-COUNT
+   11 XREG-RBASE PLACE-STAMP-CELL LDR,  11 10 CMP,  C-EQ moved BCOND,
+   30 XREG-RBASE THROW-PLACE-CELL STR,  10 XREG-RBASE PLACE-STAMP-CELL STR,
+   moved LBL,  BTHROW-UNWIND ;
 
 \ Throws on the code in x9 that a catch frame took, for a primitive that has
 \ popped that frame: it keeps the throw count, so a record the code carried
@@ -3291,7 +3297,9 @@ private
    12 XREG-RBASE THROWS-CELL LDR,  12 12 1 ADDI,  12 XREG-RBASE THROWS-CELL STR,
    10 XREG-RBASE STAMP-CELL LDR,  10 11 CMP,  10 12 10 C-EQ CSEL,  10 XREG-RBASE STAMP-CELL STR,
    10 XREG-RBASE TEXT-STAMP-CELL LDR,  10 11 CMP,  10 12 10 C-EQ CSEL,
-   10 XREG-RBASE TEXT-STAMP-CELL STR, ;
+   10 XREG-RBASE TEXT-STAMP-CELL STR,
+   10 XREG-RBASE PLACE-STAMP-CELL LDR,  10 11 CMP,  10 12 10 C-EQ CSEL,
+   10 XREG-RBASE PLACE-STAMP-CELL STR, ;
 
 \ finally ( body cleanup -- ). Frame: [0] cleanup | [8] the body's code | [16] the halt its throw carried, set again
 \ once the cleanup ends or halts | [24] the throw count when [8] was stored. A cleanup's nonzero code goes to [8]

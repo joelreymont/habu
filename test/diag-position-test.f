@@ -6075,6 +6075,90 @@ HB-TARGET-LINUX? 0= [if]
    GT-ERR$ s" = evaluated:" STR:CONTAINS? TTRUE
    GT-ERR$ s" error[" STR:COUNT-SUB 1 T= ;
 
+\ An uncaught throw's record notes the word whose `throw` began it and the file
+\ that word came from, never the top-level token alone: a word two calls below
+\ the top level; through `finally`, the body's word, while a cleanup that
+\ throws and catches leaves no word to note, never its own thrower; a literal
+\ `throw` at the top level, which no word ran, notes none; a caught code thrown
+\ on, the word that first threw it, unless a caught inner throw or a callee's
+\ throw on came between; a caught 0 thrown on, the word that threw it.
+: THROWN-BY ( str -- ) {: w:str :}
+   SB-RESET  s" = thrown by: `" SB-APPEND  w SB-APPEND  s" ` in " SB-APPEND
+   FX-PATH$ SB-APPEND
+   GT-ERR$ SB$ STR:CONTAINS? TTRUE ;
+
+: TEST-THROWN-BY ( -- )
+   s" an uncaught throw notes the word that threw it" T-LABEL
+   SB-RESET
+   s" require src/lib/error.f" SB-APPEND LF+
+   S\" -100001 s\" a probe of a throw's place\" ERROR:CODE E-PLACE-PROBE" SB-APPEND LF+
+   s" : DEEP ( -- ) E-PLACE-PROBE throw ;" SB-APPEND LF+
+   s" : MID ( -- ) DEEP ;" SB-APPEND LF+
+   s" : TOP ( -- ) MID ;" SB-APPEND LF+
+   s" TOP" SB-APPEND LF+
+   s" thrown-deep.f" FIXTURE!
+   s" E-PLACE-PROBE" s" :6:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   s" DEEP" THROWN-BY
+   s" a throw on through finally notes the body's word" T-LABEL
+   SB-RESET
+   s" : CLEAN ( -- ) ;" SB-APPEND LF+
+   s" : BODY ( -- ) -100003 throw ;" SB-APPEND LF+
+   s" : MAIN ( -- ) ['] BODY ['] CLEAN finally ;" SB-APPEND LF+
+   s" MAIN" SB-APPEND LF+
+   s" thrown-finally.f" FIXTURE!
+   s" E-THROW" s" :4:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   s" BODY" THROWN-BY
+   s" a cleanup's caught throw is not the throw on's word" T-LABEL
+   SB-RESET
+   s" : INNER ( -- ) 5000 throw ;" SB-APPEND LF+
+   s" : CLEAN ( -- ) ['] INNER catch drop ;" SB-APPEND LF+
+   s" : BODY ( -- ) -100003 throw ;" SB-APPEND LF+
+   s" : MAIN ( -- ) ['] BODY ['] CLEAN finally ;" SB-APPEND LF+
+   s" MAIN" SB-APPEND LF+
+   s" thrown-cleanup.f" FIXTURE!
+   s" E-THROW" s" :5:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
+   s" a literal throw at the top level notes no word" T-LABEL
+   SB-RESET
+   s" -100002 throw" SB-APPEND LF+
+   s" thrown-top.f" FIXTURE!
+   s" E-THROW" s" :1:9" EXIT-STATUS:UNCAUGHT LOADED-AT
+   GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
+   s" a caught code thrown on notes the word that first threw it" T-LABEL
+   SB-RESET
+   s" : BODY ( -- ) -100007 throw ;" SB-APPEND LF+
+   s" : MAIN ( -- ) ['] BODY catch {: rc:n :} rc 0<> if rc throw then ;" SB-APPEND LF+
+   s" MAIN" SB-APPEND LF+
+   s" thrown-on.f" FIXTURE!
+   s" E-THROW" s" :3:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   s" BODY" THROWN-BY
+   s" a throw on after a caught inner throw notes no word" T-LABEL
+   SB-RESET
+   s" : INNER ( -- ) 5000 throw ;" SB-APPEND LF+
+   s" : BODY ( -- ) -100007 throw ;" SB-APPEND LF+
+   s" : MAIN ( -- ) ['] BODY catch {: rc:n :} ['] INNER catch drop rc 0<> if rc throw then ;" SB-APPEND LF+
+   s" MAIN" SB-APPEND LF+
+   s" thrown-on-inner.f" FIXTURE!
+   s" E-THROW" s" :4:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
+   s" a callee that throws a caught code on notes no word" T-LABEL
+   SB-RESET
+   s" : BODY ( -- ) -100007 throw ;" SB-APPEND LF+
+   s" : SETTLE ( n -- ) {: rc:n :} rc 0<> if rc throw then ;" SB-APPEND LF+
+   s" : MAIN ( -- ) ['] BODY catch {: rc:n :} rc SETTLE ;" SB-APPEND LF+
+   s" MAIN" SB-APPEND LF+
+   s" thrown-hop.f" FIXTURE!
+   s" E-THROW" s" :4:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   GT-ERR$ s" thrown by" STR:CONTAINS? TFALSE
+   s" a caught 0 thrown on notes the word that threw it" T-LABEL
+   SB-RESET
+   s" : BODY ( -- ) ;" SB-APPEND LF+
+   s" : MAIN ( -- ) ['] BODY catch {: rc:n :} rc throw ;" SB-APPEND LF+
+   s" MAIN" SB-APPEND LF+
+   s" thrown-zero.f" FIXTURE!
+   s" E-THROW-ZERO" s" :3:1" EXIT-STATUS:UNCAUGHT LOADED-AT
+   s" MAIN" THROWN-BY ;
+
 \ A record its throw carried survives a finally whose cleanup throws and
 \ catches: the load prints that record, not E-THROW.
 : TEST-FINALLY-CARRIED ( -- )
@@ -6711,6 +6795,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-TAKEN-ENGINE-FUNCTION
    TEST-QUALIFIED-FUNCTION
    TEST-UNCAUGHT
+   TEST-THROWN-BY
    TEST-FINALLY-CARRIED
    TEST-RETHROW-STACK
    TEST-RETHROW-LOCAL

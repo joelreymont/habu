@@ -28,6 +28,7 @@ require src/habu/layout.f
 require src/habu/wl.f
 require src/habu/xref.f
 require src/compiler/native/dict.f
+require src/compiler/native/publish.f
 require src/habu/t0.f
 require src/habu/escape.f
 require src/core/top-row.f
@@ -3513,12 +3514,75 @@ USE-MAX TYPED-BUFFER REPL-WIDS n
 : LINES-NEEDED? ( -- bool )
    PEND-CELL CELL@ 0<>  SOURCE-ROOT:OPENER$ STR:LEN 0<> or ;
 
+EXPORT REQUIRES:NAME$
+EXPORT POINTER-STORAGE:TABLE-BASE
+TABLE-BASE THROWER-FILE              \ the bytes of THROWER's file name
+SCRATCH-VARIABLE THROWER-FILE-CAP    \ in bytes
+
+\ The first record whose code holds address a, the word before an alias or a
+\ `;does` companion that shares it; none for an address no word's code holds,
+\ a primitive's.
+: CODE-OWNER ( n -- nullable<n> ) {: a:n :}
+   ndict@ 0 ?do
+      i XREF-REC {: r:^ :}
+      r XREF-RETIRED? 0= if
+         r XREF-START {: s:n :}
+         r XREF-CODE-BYTES {: u:n :}
+         u 0 >  a s >=  and  a s u + <  and if r NULLABLE:SOME unloop exit then
+      then
+   loop
+   NULLABLE:NONE ;
+
+\ The record of the package whose public or private wordlist is wid, none for
+\ a wordlist no package has.
+: WID-PACKAGE ( n -- nullable<n> ) {: wid:n :}
+   wid 0= if NULLABLE:NONE exit then
+   ndict@ 0 ?do
+      i XREF-REC {: r:^ :}
+      r XREF-WORDLIST BOOT:NAMESPACE-WL = if
+         r XREF-PKG-PUBLIC wid =  r XREF-PKG-PRIVATE wid =  or if
+            r NULLABLE:SOME unloop exit
+         then
+      then
+   loop
+   NULLABLE:NONE ;
+
+\ The `thrown by` note of the word whose record is r: its package's name and
+\ its own, and the file it came from when one did.
+: THROWER-NOTE ( ^n -- ) {: r:^ :}
+   s" thrown by" REJECTION:NOTE  96 REJECTION:EMIT1
+   r XREF-WORDLIST WID-PACKAGE MATCH nullable
+      none OF ENDOF
+      some OF XREF-NAME$ REJECTION:EMIT-STR  58 REJECTION:EMIT1 ENDOF
+   ;MATCH
+   r XREF-NAME$ REJECTION:EMIT-STR  96 REJECTION:EMIT1
+   r PTR>N XREF-ADDR>INDEX REQUIRES:RECORD-FILE {: id:n :}
+   id 0= if exit then
+   s"  in " REJECTION:EMIT-STR
+   id THROWER-FILE THROWER-FILE-CAP NAME$ REJECTION:EMIT-STR ;
+
+\ Notes the loaded word whose `throw` began the newest throw; a word hb
+\ carries, its code outside the region, is not noted. The call is the bytes
+\ before the return address, which can end the word's code.
+\ The engine keeps each word's file (REQUIRES:RECORD-FILE) but no line of its
+\ code, so the note names the word and its file.
+: THROWER ( -- )
+   PLACE-STAMP-CELL CELL@ {: stamp:n :}
+   stamp 0=  stamp THROWS-CELL CELL@ <>  or if exit then
+   THROW-PLACE-CELL CELL@ {: a:n :}
+   a 1 - NPUB:IN-REGION? 0= if exit then
+   a 1 - CODE-OWNER MATCH nullable
+      none OF ENDOF
+      some OF THROWER-NOTE ENDOF
+   ;MATCH ;
+
 \ The record, at the running token, of a throw of code c that its text did not
-\ catch.
+\ catch, with the word that threw it where THROWER finds one.
 : THROWN-AT ( n -- )
    {: c:n :}
    c ERROR:OPEN
    SRCLOC:TOKEN$ >str REJECTION:AT  s" this threw" REJECTION:EMIT-STR
+   THROWER
    c ERROR:HELP ;
 
 \ Ends the running text's inner catch with the code c `catch` answered.

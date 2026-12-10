@@ -2351,23 +2351,32 @@ variable THROW-REC                   \ throw's
 \ ---- the throw on -------------------------------------------------------------
 \ THE THROW ON. A rejection's record is carried while its throw is the newest
 \ this thread began, as THROWS-CELL counts them and STAMP-CELL names it; a
-\ stated text likewise while TEXT-STAMP-CELL names its throw. Every cell is read
-\ through `data-base`, the running task's region. The machine, per task: cells
-\ THROWS, STAMP and TEXT-STAMP; per counted catch a kept count, and a kept code
+\ stated text likewise while TEXT-STAMP-CELL names its throw, and the place of a
+\ `throw` while PLACE-STAMP-CELL does. Every cell is read through `data-base`,
+\ the running task's region. The machine, per task: cells THROWS, STAMP,
+\ TEXT-STAMP and PLACE-STAMP; per counted catch a kept count, and a kept code
 \ when a hop call names it. Inputs and transitions:
-\   a throw begins       THROWS := THROWS + 1, in the kernel;
+\   a throw begins       THROWS := THROWS + 1, in the kernel; at `throw`, unless
+\                        PLACE-STAMP is THROWS, PLACE-STAMP := THROWS and
+\                        its place := the call's return address;
 \   a record is kept     STAMP, or TEXT-STAMP for a stated text, := the
 \                        number of the throw that carries it;
 \   a catch lands        kept count := THROWS, or -1, which no stamp holds,
 \                        when it answered 0; kept code := its code;
 \   a throw on           each stamp equal to the kept count := THROWS + 1,
-\                        the throw it begins;
+\                        the throw it begins; with a kept count of -1 (a
+\                        caught 0) the site's `throw` keeps the place, else,
+\                        unless PLACE-STAMP is then THROWS + 1,
+\                        PLACE-STAMP := THROWS + 1 and its place := none, as
+\                        the place it went on from is lost;
 \   `finally` goes on    the same, in the kernel;
 \   a hop call lands     with the code d that left the call, its count
 \                        THROWS: when d is the kept code, each stamp equal
-\                        to the kept count := THROWS + 1; each stamp equal
-\                        to the landing's count := THROWS + 1; d is thrown
-\                        on.
+\                        to the kept count := THROWS + 1 and a PLACE-STAMP
+\                        of THROWS := 0, the callee's own `throw` being no
+\                        place of d's; each stamp equal
+\                        to the landing's count := THROWS + 1; the place
+\                        as a throw on's; d is thrown on.
 \ A throw on and a landing each call REJECTION's private word for it, then
 \ their own `throw`, so the throw's place stays the site. Nothing a landing
 \ runs before that call begins a throw, so no slot keeps the landing's count.

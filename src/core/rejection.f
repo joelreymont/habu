@@ -1320,19 +1320,36 @@ private
 : CARRY-U ( -- ^n ) data-base REJECTION-CARRY-U-CELL + cell-view ;
 : STAMP ( -- ^n ) data-base STAMP-CELL + cell-view ;
 : TEXT-STAMP ( -- ^n ) data-base TEXT-STAMP-CELL + cell-view ;
+: PLACE-STAMP ( -- ^n ) data-base PLACE-STAMP-CELL + cell-view ;
+: THROW-PLACE ( -- ^n ) data-base THROW-PLACE-CELL + cell-view ;
 : THROWS ( -- n ) data-base THROWS-CELL + @ ;
 
-\ T0 calls these two by name, just before the `throw` of the site. A throw on:
-\ each stamp equal to n, a kept count, names the throw about to begin.
-: THROW-ON ( n -- ) {: kept:n :}
+\ Each stamp equal to n, a kept count, names the throw about to begin.
+: MOVE-STAMPS ( n -- ) {: kept:n :}
    THROWS 1 + {: t:n :}
    STAMP @ kept = IF t STAMP ! THEN
-   TEXT-STAMP @ kept = IF t TEXT-STAMP ! THEN ;
+   TEXT-STAMP @ kept = IF t TEXT-STAMP ! THEN
+   PLACE-STAMP @ kept = IF t PLACE-STAMP ! THEN ;
+
+\ The throw about to begin goes on from an earlier one: it has the place a
+\ stamp moved to it, else none, never the `throw` of the site's own word.
+: PLACE-ON ( -- )
+   THROWS 1 + {: t:n :}
+   PLACE-STAMP @ t = IF EXIT THEN
+   0 THROW-PLACE !  t PLACE-STAMP ! ;
+
+\ T0 calls these two by name, just before the `throw` of the site. A throw on
+\ from the throw counted n, a kept count; from a catch that answered 0, -1,
+\ it goes on from no throw, so the site's `throw` is its place.
+: THROW-ON ( n -- ) {: kept:n :}
+   kept MOVE-STAMPS  kept -1 = IF EXIT THEN  PLACE-ON ;
 
 \ A hop call's landing for code d, with its catch's kept code c and kept count
-\ k; THROWS is the throw that left the call.
+\ k; THROWS is the throw that left the call. When d is c, the callee threw the
+\ caught code on, so a place its own `throw` stamped is lost.
 : HOP-LAND ( n n n -- n ) {: d:n c:n k:n :}
-   d c = IF k THROW-ON THEN  THROWS THROW-ON  d ;
+   d c = IF  k MOVE-STAMPS  PLACE-STAMP @ THROWS = IF 0 PLACE-STAMP ! THEN  THEN
+   THROWS MOVE-STAMPS  PLACE-ON  d ;
 
 \ Whether the stamp in the cell names the newest throw this thread began.
 : NEWEST? ( ^n -- bool )

@@ -1001,11 +1001,25 @@ private
    none X64CODE:LBL,
    UNCAUGHT, ;
 
-\ Begin one throw, as habu1.f BTHROW-COUNT does, before forwarding its code.
-: THROW, ( -- )
+\ Count one throw, leaving the new count in rcx.
+: COUNT-THROW, ( -- )
    RCX DATA-REG THROWS-CELL MOV-LOAD,
    RCX ASM-SINK ENC-INC
-   RCX DATA-REG THROWS-CELL MOV-STORE,
+   RCX DATA-REG THROWS-CELL MOV-STORE, ;
+
+: THROW, ( -- )  COUNT-THROW,  RETHROW, ;
+
+\ The `throw` primitive's throw: the return address at [rsp] is its place
+\ unless a throw on stamped one already. It writes rcx and r8.
+: PLACED-THROW, ( -- )
+   X64CODE:LBL {: moved:label :}
+   COUNT-THROW,
+   R8 DATA-REG PLACE-STAMP-CELL MOV-LOAD,
+   R8 RCX ASM-SINK ENC-CMP-RR  C-E moved JCC,
+   RCX DATA-REG PLACE-STAMP-CELL MOV-STORE,
+   RCX RSP 0 MOV-LOAD,
+   RCX DATA-REG THROW-PLACE-CELL MOV-STORE,
+   moved X64CODE:LBL,
    RETHROW, ;
 
 \ The `throw` primitive's code in rax: 0 becomes -9854, E-THROW-ZERO.
@@ -1170,7 +1184,7 @@ private
 \ Begins the selected code's new throw and moves to it each stamp that is RDX,
 \ the count when that code landed. RAX keeps the code; writes RCX and R8.
 : FINALLY-COUNT, ( -- )
-   X64CODE:LBL X64CODE:LBL {: kept:label texted:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: kept:label texted:label placed:label :}
    RCX DATA-REG THROWS-CELL MOV-LOAD,
    RCX ASM-SINK ENC-INC
    RCX DATA-REG THROWS-CELL MOV-STORE,
@@ -1181,7 +1195,11 @@ private
    R8 DATA-REG TEXT-STAMP-CELL MOV-LOAD,
    R8 RDX ASM-SINK ENC-CMP-RR  C-NE texted JCC,
    RCX DATA-REG TEXT-STAMP-CELL MOV-STORE,
-   texted X64CODE:LBL, ;
+   texted X64CODE:LBL,
+   R8 DATA-REG PLACE-STAMP-CELL MOV-LOAD,
+   R8 RDX ASM-SINK ENC-CMP-RR  C-NE placed JCC,
+   RCX DATA-REG PLACE-STAMP-CELL MOV-STORE,
+   placed X64CODE:LBL, ;
 
 \ finally ( xt xt -- ): run the body under CAUGHT-HELD, and then the cleanup
 \ under another outside it; the cleanup's nonzero code replaces the body's only
@@ -1796,7 +1814,7 @@ public
    s" 2r>" [: 2R>, ;] PRIM
    s" 2r@" [: 2R@, ;] PRIM
    s" catch" [: CAUGHT,  RAX PUSH, ;] PRIM
-   s" throw" [: RAX POP,  NONZERO-CODE,  THROW, ;] PRIM
+   s" throw" [: RAX POP,  NONZERO-CODE,  PLACED-THROW, ;] PRIM
    s" halt-throw" [: RAX POP,  THROW, ;] PRIM
    s" finally" [: FINALLY, ;] PRIM
    s" c2-invoke" [: C2-INVOKE, ;] PRIM

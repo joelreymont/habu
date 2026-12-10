@@ -729,6 +729,12 @@ SUSP-HOOK-CELL constant SUSP-HOOK-OFF
 \ region. A kernel catch throwing a code it took on (habu1.f BRETHROW) keeps it;
 \ finally's throw on counts a new one.
 $27F8 constant THROWS-CELL
+\ THROW-PLACE-CELL: the return address of the `throw` call that began the
+\ throw PLACE-STAMP-CELL numbers.
+$2860 constant THROW-PLACE-CELL
+\ PLACE-STAMP-CELL: the number of the throw THROW-PLACE-CELL is the place of, 0
+\ for none.
+$2868 constant PLACE-STAMP-CELL
 \ STAMP-CELL: the number of the throw that carries the kept record, 0 for none.
 $2848 constant STAMP-CELL
 \ TEXT-STAMP-CELL: the number of the throw that carries the stated text
