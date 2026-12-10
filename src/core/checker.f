@@ -156,7 +156,8 @@
 \ what it holds given (HOLD). A layout value's hidden cells count once.
 \
 \ Raw cells: a raw storage definer (here, create, variable) mints a RAW
-\ type var, and a fetch from the cell yields that var. RAW-OK? admits a plain
+\ type var marked RAW-CELL, and a fetch from the cell yields a fresh RAW var,
+\ never the cell's. RAW-OK? admits a plain
 \ scalar, a role con or an atom and raises a var argument to RAW; it rejects a
 \ nominal family or layout value, which would forge an arity-0 family
 \ identity, a linear con, a pointer and an executable value. Role cons stay
@@ -1238,8 +1239,7 @@ private
 \ var. 0 none, 1 a cell, 2 four bytes, 3 two bytes.
 $300 constant MEM-MARK
 \ RAW-CELL, bit 10 of a live or saved TVK cell: the var types an undeclared
-\ cell's storage, which `@` and `!` move whole, so it never binds bool, char,
-\ u16 or u32. The RAW kind is the value fence only: `constant` takes it too.
+\ cell's storage, moved whole, so it never binds bool, char, u16 or u32.
 $400 constant RAW-CELL
 \ The bits a kind change keeps.
 MEM-MARK RAW-CELL or constant KIND-MARKS
@@ -4844,8 +4844,10 @@ variable CELL-HIT
 \ The type the variable met, set with CELL-HIT.
 variable CELL-HIT-TYPE
 \ The id of the variable that met it, set with CELL-HIT; for MD-STORED-LINEAR,
-\ MEMBERS-LINEAR's answer.
+\ MEMBERS-LINEAR's answer; for MD-RAW-NARROW, HIT-CELL's answer.
 variable ONE-CELL-VAR
+variable CLAUSE-WALK   \ -1 while CHECK-DOES-RUN walks a does> clause; CHECK-CLEAR zeroes it
+variable DOES-CELL   \ the type variable of the clause's data-field address's pointee
 \ For MD-CELL-NARROW, the least bytes the variable's mark stores it in.
 variable CELL-HIT-MEM
 }SCRATCH
@@ -5660,10 +5662,15 @@ variable XT-DECL
    c CC-U32 = IF 4 EXIT THEN
    0 ;
 
-\ The width judge, at every bind of var vid to term: a variable takes vid's
-\ mark and RAW-CELL, so the verdict is the joined class's whichever pair binds
-\ first. A sub-cell con below the mark is rejected, and so is any but u8, the
-\ byte view, where vid types an undeclared cell.
+\ The var a narrow hit names: the `does>` clause's data cell where vid's
+\ class holds it.
+: HIT-CELL ( n -- n ) {: vid:n :}
+   CLAUSE-WALK @ 0= IF vid EXIT THEN
+   DOES-CELL @ MK-VAR T-RES  dup ISVAR IF PAY vid = ELSE drop RES-FALSE THEN
+   IF DOES-CELL @ ELSE vid THEN ;
+
+\ Every bind of var vid to term: a var term takes vid's mark and RAW-CELL, so
+\ the verdict is the joined class's, whichever pair binds first.
 : MEM-NARROW? ( n n -- bool ) {: vid:n term:n :}
    vid MEM-BYTES  vid RAW-CELL? {: m:n raw:bool :}
    m 0=  raw 0= and IF RES-FALSE EXIT THEN
@@ -5675,7 +5682,7 @@ variable XT-DECL
    w 0= IF RES-FALSE EXIT THEN
    raw IF
       t PAY CC-U8 =  w m < 0= and IF RES-FALSE EXIT THEN
-      MD-RAW-NARROW t vid CELL-HIT!  RES-TRUE EXIT
+      MD-RAW-NARROW t  vid HIT-CELL CELL-HIT!  RES-TRUE EXIT
    THEN
    w m < 0= IF RES-FALSE EXIT THEN
    MD-CELL-NARROW t vid CELL-HIT!  m CELL-HIT-MEM !
@@ -25977,7 +25984,6 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
 variable RECEFF   variable RECEFF-ON
 SCRATCH{
 variable RECEFF-UEND   variable RECEFF-SYM
-variable CLAUSE-WALK   \ -1 while CHECK-DOES-RUN walks a does> clause; CHECK-CLEAR zeroes it
 TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, OWN-BLOCKS
 }SCRATCH
 

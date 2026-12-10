@@ -2089,12 +2089,12 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 \ reaches, with the declaration or the `byte-view` that fixes it.
 : TEST-NARROW-RAW ( -- )
    s" variable F : SET16 ( ^u16 -- ) 5 swap ! ; : C ( -- ) F SET16 ;"
-   s" `SET16` takes a pointer to a type narrower than the undeclared cell, whose `@` and `!` move the whole cell; `u16` takes 2 bytes"
+   s" `SET16` gives an undeclared cell, whose `@` and `!` move the whole cell, a narrower type; `u16` takes 2 bytes"
    NARROW-REJECTED
    0 s" SET16" 4 56 121 126 AT
    0 s" help" s" declare the cell with its type, as `TYPED-VARIABLE NAME u16`" FIELD=
    s" create B 8 allot : S8 ( ^u8 -- ) 65 swap c! ; : C ( -- ) B dup @ drop S8 ;"
-   s" `S8` takes a pointer to a type narrower than the undeclared cell, whose `@` and `!` move the whole cell; `u8` takes 1 byte"
+   s" `S8` gives an undeclared cell, whose `@` and `!` move the whole cell, a narrower type; `u8` takes 1 byte"
    NARROW-REJECTED
    0 s" S8" 4 71 136 138 AT
    0 s" help" s" convert the cell's address with `byte-view` before its byte use, as `NAME byte-view c@`" FIELD= ;
@@ -2103,7 +2103,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 \ meets the cell.
 : TEST-NARROW-RAW-QUOT ( -- )
    s" variable F : C ( -- ) F [: ( ^u16 -- ) 5 swap ! ;] execute ;"
-   s" `execute` takes a pointer to a type narrower than the undeclared cell, whose `@` and `!` move the whole cell; `u16` takes 2 bytes"
+   s" `execute` gives an undeclared cell, whose `@` and `!` move the whole cell, a narrower type; `u16` takes 2 bytes"
    NARROW-REJECTED ;
 
 : TEST-NARROW-LITERAL ( -- )
@@ -2467,7 +2467,6 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" package NTOP" SB-APPEND LF+
    s" CAST: >GEN ( ^n -- ^t )" SB-APPEND LF+
    s" TYPED-VARIABLE CV n" SB-APPEND LF+
-   s" : PUTR ( a ^a -- ^a ) tuck ! ;" SB-APPEND LF+
    s" : MARKP ( ^a -- ^a ) dup @ drop ;" SB-APPEND LF+
    s" : SET-FALSE ( ^bool -- ) false swap ! ;" SB-APPEND LF+
    text SB-APPEND LF+

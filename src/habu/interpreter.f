@@ -637,9 +637,10 @@ CAST: BYTES-FETCH ( [ ^u8 -- n ] -- n )
 CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
 
 : BOOL-BYTE@ ( ^u8 -- n ) c@ 0<> bool>n ;
+: BOOL-BYTE! ( n ^u8 -- ) swap 0<> bool>n swap c! ;
 
-\ The engine's move of bytes for `@` or `!`; a fetch zero-extends, a bool's
-\ answers its flag.
+\ The engine's move of bytes for `@` or `!`: a fetch zero-extends, and a
+\ bool's fetch answers its flag and its store writes its truth.
 : NARROW-XT ( n n bool -- n ) {: xt:n bytes:n flag:bool :}
    xt ['] @ COMP:XT>N = if
       flag if ['] BOOL-BYTE@ BYTES-FETCH exit then
@@ -647,6 +648,7 @@ CAST: BYTES-STORE ( [ n ^u8 -- ] -- n )
       bytes 2 = if ['] LE:u16@ BYTES-FETCH exit then
       ['] LE:u32@ BYTES-FETCH exit
    then
+   flag if ['] BOOL-BYTE! BYTES-STORE exit then
    bytes 1 = if ['] c! COMP:XT>N exit then
    bytes 2 = if ['] LE:u16! BYTES-STORE exit then
    ['] LE:u32! BYTES-STORE ;

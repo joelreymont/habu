@@ -2419,12 +2419,8 @@ package CHECK
 
 \ A clause's data-field address is the created word's raw storage, so its
 \ pointee is sealed RAW, as a `create`d cell's is.
-SCRATCH{
-variable DOES-CELL   \ the type variable of the data-field address's pointee
-}SCRATCH
-
 : DOES-DIN ( n -- n )
-   FRESH dup DOES-CELL !  dup TVK-RAW! MK-VAR MK-PTR swap MK-PUSH ;
+   FRESH dup DOES-CELL !  dup TVK-RAW!  dup RAW-CELL! MK-VAR MK-PTR swap MK-PUSH ;
 
 \ trust-raw publishes a created word's quantifiers RAW, all but its scopes and
 \ regions, so the clause may narrow any of those to RAW.

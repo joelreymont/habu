@@ -122,9 +122,8 @@ PTR-VARIABLE TSS-PV
    s" U5 ( ^u8 -- ) TSS-PV 0 ptr-field !"  CHECK-QUIET-CANDIDATE! -1 T=
    s" U6 ( n -- ) TSS-PV 0 ptr-field !"       CHECK-QUIET-CANDIDATE! 0 T= ;
 
-\ 4. A fixed definer stores a u16, u32 or char as it does a bool, at byte 0 of
-\    its cell. The declarations run as texts, so a rejected one fails its own
-\    test.
+\ 4. A fixed definer stores a u16, u32 or char at byte 0 of its cell, as a bool;
+\    each declaration runs as a text, so a rejected one fails its own test.
 : TSS16! ( ^u16 -- ) 5 swap ! ;
 : TSS32! ( ^u32 -- ) 70000 swap ! ;
 : TSSCH! ( ^char -- ) [char] A swap ! ;

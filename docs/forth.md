@@ -960,7 +960,8 @@ multi-cell type rationale is `docs/design.md` "Types".
   Outside a `TRUSTED:` definer, such as `src/core/pointer-storage.f`'s, the
   cell is raw storage (**Raw storage never holds an address**): the clause
   cannot declare it holding an address, code, a nominal value or a linear
-  token.
+  token. Under `TRUSTED:` the cell stays cell-wide storage, so
+  `does> ( -- ^bool ) ;` is rejected.
 - **A definer may replace another definer's `does>` clause.** Calling the inner
   definer creates the word; a nonempty outer clause then replaces its behavior
   and declared effect. Minimum input depth and the interpret-mode wide-value

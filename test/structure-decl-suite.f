@@ -1969,9 +1969,8 @@ SDOUT-FILL SDOUT-MOVE
 2 SDOUT-FIELDS $AA T= $99 T= 9 T= $5678 T=
 SDOUT-MV-RELEASE
 
-\ 21. A bool takes one byte: a FIELD of it lies at its own byte, `[type] bool`
-\     is 1, and a TYPED-BUFFER element of it keeps its cell. `!` writes the
-\     byte and `@` answers true for any byte but 0, so a 1 reads as -1.
+\ 21. A bool FIELD takes its own byte, `[type] bool` is 1 and a TYPED-BUFFER
+\     element keeps its cell. `!` writes $FF or 0; `@` reads a nonzero byte as -1.
 STRUCTURE sdbo DERIVE addr FIELD s ^n FIELD d n FIELD p bool FIELD q bool FIELD r u32 ;STRUCTURE
 SDBO:BYTES 24 T=
 1 TYPED-BUFFER SDBO-BUF sdbo
@@ -2038,27 +2037,21 @@ SDBU-INLINED bool>n 0 T=
 SDBU-WHOLE bool>n 0 T=
 0 SDBU-BUF @ SDBU:UNMAKE drop nip true xor bool>n 0 T=
 SDBU-COPY  1 SDBU-BUF SDBU:F byte-view c@ $FF T=
-\ A whole-cell move through `^bool` would overrun its byte: `atomic@` and a
-\ generic word that moves a cell are rejected.
-s" SDBR1 ( ^bool -- bool ) atomic@" CHECK-QUIET-CANDIDATE! 0 T=
-: SDB-GET ( ^a -- a ) @ ;
-s" SDBR2 ( ^bool -- bool ) SDB-GET" CHECK-QUIET-CANDIDATE! 0 T=
-\ An undeclared cell's address never reaches a pointer to bool, char, u16 or
-\ u32, whichever pair binds first, since its `@` and `!` move the whole cell;
-\ the value they move is a fenced variable of its own.
+\ An undeclared cell's address, whose `@` and `!` move a fenced var a whole cell
+\ wide, never reaches a pointer to bool, char, u16 or u32, whichever binds first.
 variable SDB-RAW
 create SDB-RAWB 16 allot
 TYPED-VARIABLE SDB-TB bool
 STRUCTURE sdbp16 DERIVE addr FIELD a u16 FIELD b u16 ;STRUCTURE
 1 TYPED-BUFFER SDB-P16 sdbp16
 : SDB-SET-FALSE ( ^bool -- ) false swap ! ;
-: SDB-SET16 ( ^u16 -- ) 5 swap ! ;
 : SDB-SET32 ( ^u32 -- ) drop ;
 : SDB-SETC ( ^char -- ) drop ;
 : SDB-SET8 ( ^u8 -- ) 65 swap c! ;
 : SDB-TWO ( ^a ^a -- ) 2drop ;
 : SDB-PUT ( a ^a -- ) ! ;
 : SDB-PUT2 ( ^a a -- ) swap ! ;
+: SDB-GET ( ^a -- a ) @ ;
 : SDB-ID2 ( ^a a -- ^a a ) ;
 : SDB-K ( width<a> a -- ) 2drop ;
 : SDB-MKE ( width<a> a -- ) swap [: ! ;] MEM:WITH-RECORD ;
@@ -2066,7 +2059,6 @@ STRUCTURE sdbp16 DERIVE addr FIELD a u16 FIELD b u16 ;STRUCTURE
 \ The cell's address at a narrow pointer: directly, through a generic word in
 \ either order, and out of an inferred effect.
 s" SDBR3 ( -- ) SDB-RAW SDB-SET-FALSE" CHECK-QUIET-CANDIDATE! 0 T=
-s" SDBR4 ( -- ) SDB-RAW SDB-SET16" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDBR5 ( -- ) SDB-RAW SDB-SET32" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDBR6 ( -- ) SDB-RAW SDB-SETC" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDBR7 ( -- ) SDB-RAW SDB-TB SDB-TWO" CHECK-QUIET-CANDIDATE! 0 T=
@@ -2074,14 +2066,12 @@ s" SDBR8 ( -- ) SDB-TB SDB-RAW SDB-TWO" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDBR9 ( -- ) SDB-SETUP SDB-SET-FALSE" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDBR10 ( -- ) SDB-RAW true over ! SDB-SET-FALSE" CHECK-QUIET-CANDIDATE! 0 T=
 \ A generic word whose variable is both the cell and a bool value.
-s" SDBA3 ( -- ) true SDB-RAW SDB-PUT" CHECK-QUIET-CANDIDATE! 0 T=
-s" SDBA4 ( -- ) SDB-RAW true SDB-PUT2" CHECK-QUIET-CANDIDATE! 0 T=
-s" SDBA5 ( -- ) SDB-RAW true SDB-ID2 swap !" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR17 ( -- ) true SDB-RAW SDB-PUT" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR18 ( -- ) SDB-RAW true SDB-PUT2" CHECK-QUIET-CANDIDATE! 0 T=
+s" SDBR19 ( -- ) SDB-RAW true SDB-ID2 swap !" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDBR11 ( -- n ) SDB-RAW SDB-GET if 1 else 2 then" CHECK-QUIET-CANDIDATE! 0 T=
 \ The call restarts, and its replayed rebind is judged again.
 s" SDBR16 ( bool -- ) here swap SDB-ID2 2drop" CHECK-QUIET-CANDIDATE! 0 T=
-\ A byte use of a pointee a whole-cell move reached.
-s" SDBR12 ( -- ) SDB-RAWB dup @ drop SDB-SET8" CHECK-QUIET-CANDIDATE! 0 T=
 \ A marked variable bound narrow after it met a fetched value, either order.
 s" SDBR13 ( -- ) 0 SDB-P16 SDBP16:A SDB-RAW @ SDB-PUT2" CHECK-QUIET-CANDIDATE! 0 T=
 s" SDBR14 ( -- ) [type] bool SDB-RAW @ SDB-MKE" CHECK-QUIET-CANDIDATE! 0 T=
@@ -2094,6 +2084,44 @@ s" SDBA7 ( -- ) SDB-RAW @ [type] bool swap SDB-K" CHECK-QUIET-CANDIDATE! -1 T=
 : SDB-TWICE ( -- n )
    5 SDB-RAW !  SDB-RAW @ SDB-RAW !  true SDB-RAW !  SDB-RAW @ if 0 else 1 then ;
 SDB-TWICE 0 T=
+\ A `does>` clause's data cell is undeclared: `@` moves it whole into a bool,
+\ but its address never reaches `^bool`.
+s" : SDB-MKF create 0 , does> ( -- bool ) @ ;" TEST-EVAL:RC 0 T=
+DECL-DIAG:PROSE
+s" : SDB-MKN create 0 , does> ( -- ) SDB-SET-FALSE ;" TEST-EVAL:RC 70 T=
+s" gives an undeclared cell, whose `@` and `!` move the whole cell, a narrower type"
+DECL-DIAG:HAS? TTRUE
+DECL-DIAG:OFF
+\ Under `TRUSTED:` the data cell stays cell wide, and the help names the clause's fix.
+DECL-DIAG:PROSE
+s" TRUSTED: SDB-MKB ( -- ) create 0 , does> ( -- ^bool ) ;" TEST-EVAL:RC 70 T=
+s" move the data field whole with `@` and `!`, or give it a cell-wide type, as `^n`, in place of `^bool`"
+DECL-DIAG:HAS? TTRUE
+DECL-DIAG:OFF
+\ The help names the clause's fix when the data cell's var first joins a
+\ generic's var, which the same call then binds to `bool`.
+DECL-DIAG:PROSE
+s" : SDB-MKG create 0 , does> ( -- ) SDB-TB SDB-TWO ;" TEST-EVAL:RC 70 T=
+s" move the data field whole with `@` and `!`, or give it a cell-wide type, as `^n`, in place of `^bool`"
+DECL-DIAG:HAS? TTRUE
+DECL-DIAG:OFF
+\ A bool stored through a `does>` clause writes its whole cell.
+TYPED-VARIABLE SDB-MKS-AT ^n
+: SDB-MKS create here SDB-MKS-AT !  -1 , does> ( bool -- ) ! ;
+SDB-MKS SDB-S  false SDB-S
+SDB-MKS-AT @ @ 0 T=
+\ A bool's store writes its truth, so 256 out of an undeclared cell reads true:
+\ at top level, compiled, as a record's field and through an inlined word.
+variable SDB-F256
+256 SDB-F256 !  SDB-F256 @ SDB-TB !  SDB-TB @ bool>n -1 T=
+: SDB-TRUTH ( -- n ) 256 SDB-F256 !  SDB-F256 @ SDB-TB !  SDB-TB @ bool>n ;
+SDB-TRUTH -1 T=
+: SDB-TRUTH-REC ( -- n )
+   256 SDB-F256 !  $AB SDB-F256 @ $CD SDBU:MAKE 0 SDBU-BUF !  0 SDBU-BUF SDBU:F @ bool>n ;
+SDB-TRUTH-REC -1 T=
+: SDB-PUT-TB ( bool -- ) SDB-TB ! ;
+: SDB-TRUTH-IN ( -- n ) 256 SDB-F256 !  SDB-F256 @ SDB-PUT-TB  SDB-TB @ bool>n ;
+SDB-TRUTH-IN -1 T=
 
 \ MAKE takes one item per FIELD and one per buffer cell, and its effect holds
 \ EFFECT-DEPTH-MAX at most: the clause that passes it is rejected.

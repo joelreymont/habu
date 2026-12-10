@@ -1709,6 +1709,9 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 \ A bool's fetched byte as a flag on the stack, never a pending compare.
 : BOOL-VALUE ( -- ) 1 ENSURE  TOP MAT  TOP REMOVE  0 CC-NE PUSH-FLAG-LIT ;
 
+\ The top as the truth a bool's byte stores, so true is $FF.
+: BOOL-TRUTH ( -- ) 1 ENSURE  TOP CONST? if [: 0<> bool>n ;] FOLD1 exit then  BOOL-VALUE ;
+
 \ A whole record's cells are fetched above its address, which is still on the
 \ stack: a bool among them is a value, not a compare a branch takes.
 : DO-FETCH ( ^u8 -- ) {: a:^ :}
@@ -1721,9 +1724,9 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 : DO-STORE ( ^u8 -- ) {: a:^ :}
    a CELLS0 {: w:n :}  0 WP @ {: p:n :}
    w 1 < if E-T0-BUNDLE throw then
-   w 1 = if p 0 CELL-PLACE drop swap ADDR+ STORE exit then
+   w 1 = if p 0 CELL-PLACE if SWAP1 BOOL-TRUTH SWAP1 then swap ADDR+ STORE exit then
    w 0 ?do
-      w i - DEEP  1 DEEP  p i CELL-PLACE drop swap ADDR+
+      w i - DEEP  p i CELL-PLACE if BOOL-TRUTH then  1 DEEP  swap ADDR+
       STORE
    loop
    0 w 1+ NIP-CELLS ;
@@ -2632,8 +2635,9 @@ DYNAMIC-BUFFER GIVEN-VAL n
    p 0< if false exit then
    p PLACE-FLAG @ ;
 
-\ Operation code at text offset at, just lowered. A comparison of literal steps
-\ lowered to a constant. A bool's `@` is its byte's fetch, then the flag step.
+\ Operation code at text offset at, just lowered: a comparison of literal steps
+\ becomes their constant, a bool's `@` its byte's fetch then the flag step, and
+\ a bool's `!` the flag step under its address before its byte's store.
 : OP+ ( n n -- ) {: code:n at:n :}
    RECORDER @ LOST = if exit then
    code CAST-OP? if exit then
@@ -2645,6 +2649,7 @@ DYNAMIC-BUFFER GIVEN-VAL n
    code 5 = code 6 = or if code at PLACED-CODE else code then {: c:n :}
    c 0< if LOSE exit then
    c 5 = if at FETCH-STEP+ exit then
+   code 6 =  at PLACED-FLAG? and if 29 0 STEP+ 87 0 STEP+ 29 0 STEP+ then
    c 0 STEP+
    code 5 =  at PLACED-FLAG? and if 87 0 STEP+ then ;
 

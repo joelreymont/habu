@@ -1631,7 +1631,7 @@ variable MDV-I   variable MDV-F
       MD-OFF-STEP   of s"  is stepped by an offset" endof
       MD-CELL-NARROW of s"  is stored as one cell, because the word moves it through memory or places a member by its width" endof
       MD-WHOLE-CELL of s"  moves a whole cell at a time" endof
-      MD-RAW-NARROW of s"  takes a pointer to a type narrower than the undeclared cell, whose `@` and `!` move the whole cell" endof
+      MD-RAW-NARROW of s"  gives an undeclared cell, whose `@` and `!` move the whole cell, a narrower type" endof
       MD-MOVED-LINEAR of s"  is moved by stack words that may copy or drop it" endof
       MD-MEMORY-OPEN of s" a value whose width is open cannot go through memory" endof
       MD-LOCAL-OPEN of s" a local cannot hold a value whose width is open" endof
@@ -1730,7 +1730,7 @@ variable MDV-I   variable MDV-F
       MD-OFF-STEP   of s" steps by an offset" endof
       MD-CELL-NARROW of s" stores it as one cell" endof
       MD-WHOLE-CELL of s" moves a whole cell" endof
-      MD-RAW-NARROW of s" takes a narrower pointee" endof
+      MD-RAW-NARROW of s" narrower than the cell" endof
       MD-MOVED-LINEAR of s" may copy a linear value" endof
       MD-MEMORY-OPEN of s" open width in memory" endof
       MD-LOCAL-OPEN of s" open width in a local" endof
@@ -3131,11 +3131,15 @@ OPTION-CELL HOLDER-FIRST
    s"  a pointer to a cell-wide type, as `^n`, in place of `^" EMIT-STR
    CELL-TYPE REND-TYPE  s" `" EMIT-STR ;
 
-\ A byte through an undeclared cell goes through its byte view; any other
-\ type the cell holds is declared with it.
+\ A byte through an undeclared cell goes through its byte view; any other type
+\ is declared with the cell, but a `does>` clause's data cell stays cell wide.
 : RAW-NARROW-HELP ( -- )
    CELL-TYPE CC-U8 MK-CON = IF
       s" convert the cell's address with `byte-view` before its byte use, as `NAME byte-view c@`" EMIT-STR EXIT
+   THEN
+   CLAUSE-WALK @ 0<>  MDIAG-CELL-VAR @ DOES-CELL @ =  and IF
+      s" move the data field whole with `@` and `!`, or give it a cell-wide type, as `^n`, in place of `^" EMIT-STR
+      CELL-TYPE REND-TYPE  s" `" EMIT-STR EXIT
    THEN
    s" declare the cell with its type, as `TYPED-VARIABLE NAME " EMIT-STR
    CELL-TYPE REND-TYPE  s" `" EMIT-STR ;
