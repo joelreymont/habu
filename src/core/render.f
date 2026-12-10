@@ -664,6 +664,25 @@ TABLE-BASE RQUOT-P   variable RQUOT-CAP
    124 EMIT1 32 EMIT1  l ROW-NAME 32 EMIT1  45 EMIT1 45 EMIT1 32 EMIT1  l ROW-NAME 32 EMIT1 ;
 
 
+\ RQD holds, per quotation id, the pass (RQD-PASS) and the greatest depth QREND
+\ walked it at in that pass, while REC-SIG, which keeps only RQM, renders (RQ-ONCE).
+PERSISTED-TABLE-BASE RQD-P
+variable RQD-CAP   0 RQD-CAP !          \ entries mapped at RQD-P, 0 for none
+variable RQD-PASS   0 RQD-PASS !
+variable RQ-ONCE   0 RQ-ONCE !
+
+\ Whether quotation q was walked in this pass at depth d or deeper, else records d.
+\ That walk reached every term this one would, or QDEPTH-CAP cut it and set RQM.
+: RQ-AGAIN? ( n n -- bool )
+   {: q:n d:n :}
+   RQ-ONCE @ 0= IF RES-FALSE EXIT THEN
+   q PAY {: id:n :}
+   RQD-P RQD-CAP id 1 + 2 ARENA-ENTRIES-ENSURE
+   id 2 * cells RQD-P @ + {: e:^n :}
+   e @ RQD-PASS @ =  e cell+ @ d >=  and IF RES-TRUE EXIT THEN
+   RQD-PASS @ e !  d e cell+ !  RES-FALSE ;
+
+
 \ QREND ( x d mode -- ): mode>0 renders row x bottom value first, each value
 \ followed by a space; mode=0 renders a type.
 : QREND ( n n n -- )
@@ -692,26 +711,28 @@ TABLE-BASE RQUOT-P   variable RQUOT-CAP
       endof
       T-QUOT of
         d QDEPTH-CAP < IF
-           r LINE-VISIT
-           r QTAILS? {: named:bool :}
-           RNAMES @ 0 <> IF RVISIT @ 1 + RVISIT !  r RQUOT+ THEN
-           RQUOT-OWNER {: owner:n :}
-           \ A later visit records no tails: RPOS-NAMED? would count them twice.
-           RNAMES @ 1 =  owner RVISIT @ 2 * <>  and {: seen:bool :}
-           91 EMIT1 32 EMIT1  named IF r Q>DIN QTAIL THEN
-           seen 0= IF r Q>DIN owner RROW-NAME THEN  r Q>DIN d 1+ 1 RECURSE
-           45 EMIT1 45 EMIT1 32 EMIT1  named IF r Q>DOUT QTAIL THEN
-           seen 0= IF r Q>DOUT owner RROW-NAME THEN  r Q>DOUT d 1+ 1 RECURSE
-           r QRET? IF
-              RNAMES @ 0 <> IF UNSAID-RETURN UNSAID THEN
-              124 EMIT1 32 EMIT1  r Q>RIN d 1+ 1 RECURSE
-              45 EMIT1 45 EMIT1 32 EMIT1  r Q>ROUT d 1+ 1 RECURSE
-           ELSE RNAMES @ 0 <> seen 0= and IF r owner 1 + QRET-NAME THEN THEN
-           r Q>FACTS CTL-STATABLE and {: facts:n :}
-           63 0 ?do
-              facts 1 i lshift and 0 <> IF i CTL-BIT>TAG$ RSTR 32 EMIT1 THEN
-           loop
-           93 EMIT1
+           r d RQ-AGAIN? 0= IF
+              r LINE-VISIT
+              r QTAILS? {: named:bool :}
+              RNAMES @ 0 <> IF RVISIT @ 1 + RVISIT !  r RQUOT+ THEN
+              RQUOT-OWNER {: owner:n :}
+              \ A later visit records no tails: RPOS-NAMED? would count them twice.
+              RNAMES @ 1 =  owner RVISIT @ 2 * <>  and {: seen:bool :}
+              91 EMIT1 32 EMIT1  named IF r Q>DIN QTAIL THEN
+              seen 0= IF r Q>DIN owner RROW-NAME THEN  r Q>DIN d 1+ 1 RECURSE
+              45 EMIT1 45 EMIT1 32 EMIT1  named IF r Q>DOUT QTAIL THEN
+              seen 0= IF r Q>DOUT owner RROW-NAME THEN  r Q>DOUT d 1+ 1 RECURSE
+              r QRET? IF
+                 RNAMES @ 0 <> IF UNSAID-RETURN UNSAID THEN
+                 124 EMIT1 32 EMIT1  r Q>RIN d 1+ 1 RECURSE
+                 45 EMIT1 45 EMIT1 32 EMIT1  r Q>ROUT d 1+ 1 RECURSE
+              ELSE RNAMES @ 0 <> seen 0= and IF r owner 1 + QRET-NAME THEN THEN
+              r Q>FACTS CTL-STATABLE and {: facts:n :}
+              63 0 ?do
+                 facts 1 i lshift and 0 <> IF i CTL-BIT>TAG$ RSTR 32 EMIT1 THEN
+              loop
+              93 EMIT1
+           THEN
         ELSE EMIT-UNSAID THEN
       endof
       T-FORALL of
@@ -811,7 +832,7 @@ LOCSHOW-INSTALL
 
 : REND-PASS ( n n n n bool -- )
    {: din:n dout:n rin:n rout:n hasr:bool :}
-   0 RQM !  NAMES-RESET  0 RVISIT !
+   0 RQM !  NAMES-RESET  0 RVISIT !  RQD-PASS @ 1 + RQD-PASS !
    din 0 RROW-NAME  din DROW
    hasr IF  s" | " EMIT-STR  rin 1 RROW-NAME  rin DROW  THEN
    45 EMIT1  45 EMIT1
@@ -3399,7 +3420,7 @@ OPTION-CELL HOLDER-FIRST
 \ its text sets RQM.
 : REC-SIG ( str -- )
    {: ns:str :}
-   REND-SIG drop
+   1 RQ-ONCE !  [: REND-SIG drop ;] [: 0 RQ-ONCE ! ;] finally
    RQM @ 0 = IF
       BROW @ KEEP-INNER  DCUR @ KEEP-INNER
       ns CHECKER-USIG-CERT-CURRENT
