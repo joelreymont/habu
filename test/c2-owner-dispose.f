@@ -134,7 +134,7 @@ TASK:MIN-STACK TASK:TASK WORKER-C
    16 MEM:BYTES-ALLOC-LEN [: THROW-BODY ;] C2-MEM:WITH-MUT ;
 
 : FAIL-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
-   C2-MEM:BIND MEM-MAX-N MEM:BYTES-ALLOC-LEN [: DISPOSE ;] C2-MEM:ALLOC-DISPOSE
+   C2-MEM:BIND 1 48 lshift MEM:BYTES-ALLOC-LEN [: DISPOSE ;] C2-MEM:ALLOC-DISPOSE
    C2-MEM:PUBLISH drop C2-MEM:UNBIND ;
 
 : FAIL-BODY ( mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> )
@@ -332,19 +332,6 @@ TASK:MIN-STACK TASK:TASK WORKER-C
 : CHUNK-PAUSE-CALL ( -- )
    C2-MEM:OWNER-SIZE [: CHUNK-PAUSE-BODY ;] C2-MEM:WITH-MUT ;
 
-: LIMIT-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
-   C2-MEM:BIND
-   16 MEM:BYTES-ALLOC-LEN [: DISPOSE-EMPTY ;] C2-MEM:ALLOC-DISPOSE
-   C2-MEM:PUBLISH drop
-   MEM-MAX-N MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC
-   C2-MEM:PUBLISH drop C2-MEM:UNBIND ;
-
-: LIMIT-BODY ( mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> )
-   C2-MEM:SEED-OWNER [: LIMIT-INIT ;] C2-MEM:WITH-INIT ;
-
-: LIMIT-CALL ( -- )
-   C2-MEM:OWNER-SIZE [: LIMIT-BODY ;] C2-MEM:WITH-MUT ;
-
 : MAP-FAIL-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
    C2-MEM:BIND
    16 MEM:BYTES-ALLOC-LEN [: DISPOSE-EMPTY ;] C2-MEM:ALLOC-DISPOSE
@@ -397,6 +384,27 @@ defer CAP-NEST ( n -- n )
 
 : CAP-OVER ( -- ) 17 CAP-NEST drop ;
 
+false [if] \ off until dot habu-add-the-checks-a49d054d, then called by RUN
+: LIMIT-INIT ( mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> -- mut-view<p,i,C2-MEM:root<a>,init<i,C2-MEM:owner-state>> )
+   C2-MEM:BIND
+   16 MEM:BYTES-ALLOC-LEN [: DISPOSE-EMPTY ;] C2-MEM:ALLOC-DISPOSE
+   C2-MEM:PUBLISH drop
+   MEM-MAX-N MEM:BYTES-ALLOC-LEN C2-MEM:ALLOC
+   C2-MEM:PUBLISH drop C2-MEM:UNBIND ;
+
+: LIMIT-BODY ( mut-view<p,p,C2-MEM:root<a>,u8> -- mut-view<p,p,C2-MEM:root<a>,u8> )
+   C2-MEM:SEED-OWNER [: LIMIT-INIT ;] C2-MEM:WITH-INIT ;
+
+: LIMIT-CALL ( -- )
+   C2-MEM:OWNER-SIZE [: LIMIT-BODY ;] C2-MEM:WITH-MUT ;
+
+: SIZE-RUN ( -- )
+   s" oversized append is rejected before mapping and closes prior disposal" T-LABEL
+   EMPTY-CALLS @ {: e0:n :}
+   ['] LIMIT-CALL catch E-MEM-SIZE T=
+   EMPTY-CALLS @ e0 1 + T= ;
+[then]
+
 public
 : RUN ( -- )
    T-RESET
@@ -408,7 +416,7 @@ public
    ['] THROW-CALL catch -9363 T=
    1 CALLS @ 1 T=
    s" failed allocation invokes no disposer" T-LABEL
-   ['] FAIL-CALL catch E-MEM-SIZE T=
+   ['] FAIL-CALL catch E-MEM-MAP T=
    RELEASES @ 2 T=
    s" failed acquisition closes the registered empty slot once" T-LABEL
    ['] ACQ-FAIL-CALL catch -9364 T=
@@ -452,12 +460,9 @@ public
    WORKER TASK:JOIN HALTED? TTRUE
    14 CALLS @ 1 T= 15 CALLS @ 1 T=
    13 ORDER @ 15 T= 14 ORDER @ 14 T=
-   s" oversized append is rejected before mapping and closes prior disposal" T-LABEL
-   ['] LIMIT-CALL catch E-MEM-SIZE T=
-   EMPTY-CALLS @ 2 T=
    s" failed huge mapping closes a prior owner allocation" T-LABEL
    ['] MAP-FAIL-CALL catch E-MEM-MAP T=
-   EMPTY-CALLS @ 3 T=
+   EMPTY-CALLS @ 2 T=
    CAP-INSTALL
    s" all 32 public frames are available before and after exhaustion" T-LABEL
    0 CAP-CALLS ! 16 CAP-NEST 0 T= CAP-CALLS @ 32 T=

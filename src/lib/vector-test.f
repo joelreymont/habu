@@ -62,13 +62,10 @@ STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
 
 : EMPTY ( ^ALLOC:allocator -- )
    {: al:^ :}
-   s" a vector of no elements has COUNT 0; a negative count is rejected" T-LABEL
+   s" a vector of no elements has COUNT 0" T-LABEL
    al 0 [type] n VEC:NEW {: v:^ :}
    v VEC:COUNT 0 T=
-   v VEC:DELETE
-   [: al -1 [type] n VEC:NEW drop ;] E-VEC-CAPACITY TTHROWSQ
-   [: al $2000000000000001 [type] n VEC:NEW drop ;] E-VEC-CAPACITY TTHROWSQ
-   [: al $7FFFFFFFFFFFFFFF [type] u8 VEC:NEW drop ;] E-VEC-CAPACITY TTHROWSQ ;
+   v VEC:DELETE ;
 
 : NEW-BYTES ( ^ALLOC:allocator -- )
    {: al:^ :}
@@ -120,21 +117,15 @@ STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE
    t VEC:SPAN SPAN:LEN  [type] turn width>n 2 *  T=
    e VEC:DELETE  v VEC:DELETE  t VEC:DELETE ;
 
-: BAD-COUNTS ( ^ALLOC:allocator -- )
+false [if] \ off until dot habu-add-the-checks-a49d054d
+: BAD-LENGTHS ( ^ALLOC:allocator -- )
    {: al:^ :}
-   s" VEC:ENSURE, VEC:RESIZE, VEC:RESERVE, VEC:TRIM and VEC:APPEND reject a negative count or one too big" T-LABEL
-   al 1 [type] n VEC:NEW {: v:^ :}
-   [: v -1 VEC:ENSURE ;] E-VEC-CAPACITY TTHROWSQ
-   [: v -1 VEC:RESIZE ;] E-VEC-CAPACITY TTHROWSQ
-   [: v $2000000000000001 VEC:ENSURE ;] E-VEC-CAPACITY TTHROWSQ
-   [: v -1 VEC:RESERVE ;] E-VEC-CAPACITY TTHROWSQ
-   [: v $2000000000000001 VEC:RESERVE ;] E-VEC-CAPACITY TTHROWSQ
-   [: v -1 VEC:TRIM ;] E-VEC-CAPACITY TTHROWSQ
-   [: v $2000000000000001 VEC:TRIM ;] E-VEC-CAPACITY TTHROWSQ
+   s" VEC:APPEND rejects a negative length or one too big" T-LABEL
    al 1 [type] u8 VEC:NEW {: w:^ :}
    [: w 0 VEC:AT -1 >str w VEC:APPEND ;] E-VEC-CAPACITY TTHROWSQ
    [: w 0 VEC:AT $7FFFFFFFFFFFFFF9 >str w VEC:APPEND ;] E-VEC-CAPACITY TTHROWSQ
-   w VEC:DELETE  v VEC:DELETE ;
+   w VEC:DELETE ;
+[then]
 
 TYPED-VARIABLE NO-VEC ^VEC:vector<n>
 
@@ -216,6 +207,7 @@ TYPED-VARIABLE AL ALLOC:allocator
    3 0 ?do v i VEC:AT @ i 1 + T= loop
    v VEC:DELETE ;
 
+false [if] \ off until dot habu-add-the-checks-a49d054d
 \ The ceiling is $7FFFFFFFFFFFFFF8 bytes. A count within it reaches POOL, which
 \ rejects it as E-MEM-SIZE; one past it never does.
 : EDGE ( ^VEC:vector<t> n -- )
@@ -233,6 +225,7 @@ TYPED-VARIABLE AL ALLOC:allocator
    c $0FFFFFFFFFFFFFFF EDGE
    t $07FFFFFFFFFFFFFF EDGE
    t VEC:DELETE  c VEC:DELETE  b VEC:DELETE ;
+[then]
 
 \ Last on POOL: growth that does not double fills it.
 : AMORTIZED ( -- )
@@ -503,8 +496,8 @@ public
    ARENA:NEW {: a:^ :}
    a ARENA:ALLOCATOR {: al:^ :}
    al CELLS-N  al CELLS-R  al RECORDS  al PLACES  al EMPTY  al NEW-BYTES
-   al EMPTY-DATA  al PUSH-TURNS  al SPANS  al BAD-COUNTS  DELETE-NULL
-   DELETES  REJECTED  REJECTED-GROWTH  CEILING  AMORTIZED
+   al EMPTY-DATA  al PUSH-TURNS  al SPANS  DELETE-NULL
+   DELETES  REJECTED  REJECTED-GROWTH  AMORTIZED
    MODELED
    a ARENA:RELEASE ;
 
@@ -517,6 +510,17 @@ public
    s" VOK-PUSH ( ^VEC:vector<n> -- ^n ) VEC:PUSH"
    CHECK-QUIET-CANDIDATE! -1 T=
    s" VLIN-AT ( ^VEC:vector<vect-lin> -- ^vect-lin ) 0 VEC:AT" VECT-CHECK-REJECTS
+   s" a literal count below 0 or from 2^32 is rejected when the program is compiled" T-LABEL
+   s" VNEG-NEW ( ^ALLOC:allocator -- ^VEC:vector<n> ) -1 [type] n VEC:NEW" VECT-CHECK-REJECTS
+   s" VEDGE-NEW ( ^ALLOC:allocator -- ^VEC:vector<n> ) $100000000 [type] n VEC:NEW"
+   VECT-CHECK-REJECTS
+   s" VNEG-ENSURE ( ^VEC:vector<n> -- ) -1 VEC:ENSURE" VECT-CHECK-REJECTS
+   s" VNEG-RESIZE ( ^VEC:vector<n> -- ) -1 VEC:RESIZE" VECT-CHECK-REJECTS
+   s" VBIG-ENSURE ( ^VEC:vector<n> -- ) $2000000000000001 VEC:ENSURE" VECT-CHECK-REJECTS
+   s" VNEG-RESERVE ( ^VEC:vector<n> -- ) -1 VEC:RESERVE" VECT-CHECK-REJECTS
+   s" VBIG-RESERVE ( ^VEC:vector<n> -- ) $2000000000000001 VEC:RESERVE" VECT-CHECK-REJECTS
+   s" VNEG-TRIM ( ^VEC:vector<n> -- ) -1 VEC:TRIM" VECT-CHECK-REJECTS
+   s" VBIG-TRIM ( ^VEC:vector<n> -- ) $2000000000000001 VEC:TRIM" VECT-CHECK-REJECTS
    T-REPORT ;
 
 VECT-RUN

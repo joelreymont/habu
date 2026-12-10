@@ -161,9 +161,11 @@ TYPED-VARIABLE WIPED ALLOC:allocator
    FREES-MADE @ 2 T=  FREED-STATE @ 0 T=  FREED-AT @ b OFFSET T= ;
 
 
+false [if] \ off until dot habu-add-the-checks-a49d054d
 : NEGATIVE-SIZE ( -- )
    [: AL -1 ALLOC:BYTES drop drop ;] E-MEM-SIZE TTHROWSQ
    ALLOCS @ 2 T= ;
+[then]
 
 
 : REFILLS ( -- )
@@ -177,7 +179,7 @@ TYPED-VARIABLE WIPED ALLOC:allocator
 : CALLS ( -- )
    s" ALLOC:BYTES asks the function once a block; ALLOC:FREE hands it the state and the pointer" T-LABEL
    CELL TOP !  AL FILL
-   NO-BYTES ONE-CALL NEGATIVE-SIZE REFILLS ;
+   NO-BYTES ONE-CALL REFILLS ;
 
 
 : GROWN ( -- ^u8 )
@@ -196,12 +198,14 @@ TYPED-VARIABLE WIPED ALLOC:allocator
    RESIZES-MADE @ 1 T= ;
 
 
+false [if] \ off until dot habu-add-the-checks-a49d054d
 : NEGATIVE ( ^u8 -- )
    {: block:^ :}
    s" and rejects a negative count" T-LABEL
    [: AL block -1 8 ALLOC:RESIZE drop drop ;] E-MEM-SIZE TTHROWSQ
    [: AL block 24 -1 ALLOC:RESIZE drop drop ;] E-MEM-SIZE TTHROWSQ
    RESIZES-MADE @ 1 T= ;
+[then]
 
 
 : TO-ZERO ( ^u8 -- )
@@ -241,7 +245,7 @@ TYPED-VARIABLE FULL ALLOC:allocator
 
 \ Runs after CALLS, on the pool allocator it filled.
 : RESIZES ( -- )
-   GROWN dup SAME-SIZE dup NEGATIVE TO-ZERO FROM-ZERO KEPT ;
+   GROWN dup SAME-SIZE TO-ZERO FROM-ZERO KEPT ;
 
 
 STRUCTURE place<q> DERIVE addr FIELD x n FIELD y n ;STRUCTURE

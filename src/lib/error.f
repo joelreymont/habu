@@ -701,7 +701,7 @@ generates: FAULT ( -- n )
 -3100 s" the nesting depth times the indent does not fit in memory" ERROR:CODE E-JSON-WRITE-CAPACITY
 -3101 s" a negative U or indent, or string, key or part text that is not UTF-8" ERROR:CODE E-JSON-WRITE-BYTE
 -3300 s" an index outside the vector's elements, or a vector not made" ERROR:CODE E-VEC-BOUNDS
--3301 s" a vector count below 0 or past the most bytes a vector holds" ERROR:CODE E-VEC-CAPACITY
+-3301 s" a length past the most bytes a vector holds" ERROR:CODE E-VEC-CAPACITY
 -3500 s" a declaration's arguments need more cells than a C call passes" ERROR:CODE E-FFI-ARITY
 -3502 s" a C symbol a FUNCTION: names is not in its library" ERROR:FAULT E-FFI-DLSYM
 -3503 s" a FUNCTION: with no library selected in its declaring scope: state LIBRARY or PROCESS-SYMBOLS beside the declarations rather than inherit another file's" ERROR:CODE E-FFI-LIBRARY

@@ -4,20 +4,15 @@
 \ NEW takes one block, the header with the first elements after it; the first
 \ growth moves the elements to a block of their own, which later growth
 \ resizes and a TRIM to no room gives back. The header never moves.
-\ A bad count is E-VEC-CAPACITY. AT trusts its index: the caller keeps it within
-\ 0 to COUNT - 1.
+\ No word tests a count or an index: the caller keeps a count from 0 to what
+\ memory holds and AT's index within 0 to COUNT - 1. A count input is u32, so a
+\ literal count below 0 or from 2^32 is rejected when the program is compiled.
 \ STORAGE CLASS. CALLER-OWNED: the caller frees a vector with DELETE.
 
-require src/lib/error.f
-require src/lib/memory.f
 require src/lib/allocator.f
 require src/lib/span.f
 
 package VEC
-private
-
-MEM-MAX-CELLS constant VEC-MAX-CELLS
-
 public
 
 \ A typed vector: its allocator, its elements' bytes, their count, the elements
@@ -43,23 +38,10 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
 \ alignment of a heap block.
 : HEAD ( -- n ) [type] vector<u8> width>n 15 + -16 and ;
 
-\ The most elements of n bytes the ceiling holds.
-: MOST ( n -- n ) VEC-MAX-CELLS CELL * swap 1 max / ;
-
-\ A count and width both below 2^31 make under 2^62 bytes, within the ceiling.
-: CHECK-COUNT ( n n -- )
-   {: k:n w:n :}
-   k 0 < if E-VEC-CAPACITY throw then
-   k w or 31 rshift 0= if exit then
-   k w MOST > if E-VEC-CAPACITY throw then ;
-
-\ Twice the room, or k when that is more or twice the room passes the ceiling.
-\ The room passed CHECK-COUNT, so its bytes fit a cell; the ceiling is even.
+\ Twice the room, or k when that is more.
 : ROOM-FOR ( ^vector<t> n -- n )
    {: v:^ k:n :}
-   v VECTOR-ROOM @ {: r:n :}
-   r  v VECTOR-WIDTH @ 1 max *  VEC-MAX-CELLS CELL * 1 rshift  > if k exit then
-   k  r 2 *  max ;
+   k  v VECTOR-ROOM @ 2 *  max ;
 
 \ The block holds r elements, at least COUNT. Elements in the header's block
 \ stay there for no more room than it holds, else move to a block of their own.
@@ -94,11 +76,9 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
    0 s SPAN:FILL
    k v VECTOR-COUNT ! ;
 
-\ k zeroed elements of wn bytes each, or E-VEC-CAPACITY for a negative k or more
-\ bytes than VEC-MAX-CELLS cells.
+\ k zeroed elements of wn bytes each.
 : MAKE ( ^ALLOC:allocator n n -- ^vector<t> )
    {: al:^ k:n wn:n :}
-   k wn CHECK-COUNT
    al HEAD k wn * + ALLOC:BYTES drop >VECTOR {: v:^ :}
    al v VECTOR-ALLOCATOR !
    v VECTOR> HEAD + v VECTOR-DATA !  true v VECTOR-SHARED !
@@ -107,12 +87,12 @@ CAST: VECTOR> ( ^vector<t> -- ^u8 )
 
 public
 
-: NEW ( ^ALLOC:allocator n width<t> -- ^vector<t> ) width>n MAKE ;
+: NEW ( ^ALLOC:allocator u32 width<t> -- ^vector<t> ) width>n MAKE ;
 
 : NEW-BYTES ( ^ALLOC:allocator -- ^vector<u8> ) 0 [type] u8 NEW ;
 
 \ The header and elements come from the allocator the region was made from.
-: NEW-IN ( ALLOC:region<q> n width-in<q,t> -- ^vector<t> )
+: NEW-IN ( ALLOC:region<q> u32 width-in<q,t> -- ^vector<t> )
    width-in>n {: k:n wn:n :} ALLOC:>ALLOCATOR k wn MAKE ;
 
 : COUNT ( ^vector<t> -- n ) VECTOR-COUNT @ ;
@@ -131,29 +111,23 @@ public
    v VECTOR-SHARED @ 0= if al v VECTOR-DATA @ ALLOC:FREE then
    al v VECTOR> ALLOC:FREE ;
 
-\ Room for n elements, COUNT kept; the block may move. Until COUNT passes n,
+\ Room for k elements, COUNT kept; the block may move. Until COUNT passes k,
 \ ENSURE, RESIZE, PUSH and APPEND neither allocate nor move the block.
-: RESERVE ( ^vector<t> n -- )
+: RESERVE ( ^vector<t> u32 -- )
    {: v:^ k:n :}
-   k 0 >=  k v VECTOR-ROOM @ <=  and if exit then
-   k v VECTOR-WIDTH @ CHECK-COUNT
+   k v VECTOR-ROOM @ <= if exit then
    v k GROW ;
 
-\ n below 0 or past NEW's ceiling is E-VEC-CAPACITY; the block may move when n
-\ passes the room it holds.
-: ENSURE ( ^vector<t> n -- )
+\ The block may move when k passes the room it holds.
+: ENSURE ( ^vector<t> u32 -- )
    {: v:^ k:n :}
-   k 0 >=  k v VECTOR-COUNT @ <=  and if exit then
-   k 0 <  k v VECTOR-ROOM @ >  or if
-      k v VECTOR-WIDTH @ CHECK-COUNT
-      v k GROW
-   then
+   k v VECTOR-COUNT @ <= if exit then
+   k v VECTOR-ROOM @ > if v k GROW then
    k v VECTOR-COUNT ! ;
 
-\ n below 0 is E-VEC-CAPACITY; below COUNT the block stays where it is.
-: RESIZE ( ^vector<t> n -- )
+\ Below COUNT the block stays where it is.
+: RESIZE ( ^vector<t> u32 -- )
    {: v:^ k:n :}
-   k 0 < if E-VEC-CAPACITY throw then
    k v VECTOR-COUNT @ < if v k CUT exit then
    v k ENSURE ;
 
@@ -172,9 +146,9 @@ public
 \ The bytes as a str, ended as SPAN's span is.
 : BYTES ( ^vector<u8> -- str ) SPAN SPAN:$ ;
 
-\ COUNT grown by n, answering the span of the n new elements, which are
+\ COUNT grown by k, answering the span of the k new elements, which are
 \ zero; the block may move, as ENSURE's does.
-: EXTEND ( ^vector<t> n -- SPAN:span<t> )
+: EXTEND ( ^vector<t> u32 -- SPAN:span<t> )
    {: v:^ k:n :}
    v VECTOR-COUNT @ {: old:n :}
    v old k + ENSURE
@@ -183,16 +157,15 @@ public
 \ The elements the block holds.
 : CAP ( ^vector<t> -- n ) VECTOR-ROOM @ ;
 
-\ The block holds exactly n elements, or COUNT when that is more; the block may
+\ The block holds exactly k elements, or COUNT when that is more; the block may
 \ move.
-: TRIM ( ^vector<t> n -- )
+: TRIM ( ^vector<t> u32 -- )
    {: v:^ k:n :}
-   k v VECTOR-WIDTH @ CHECK-COUNT
    v  k v VECTOR-COUNT @ max  REBLOCK ;
 
-\ Reserves room for n elements and answers where the bytes at the address lie
+\ Reserves room for k elements and answers where the bytes at the address lie
 \ afterwards: an address in the old block, live elements or not, keeps its offset.
-: MAKE-ROOM ( ^vector<t> n ^u8 -- ^u8 )
+: MAKE-ROOM ( ^vector<t> u32 ^u8 -- ^u8 )
    {: v:^ k:n s:^ :}
    s v VECTOR-DATA @ - {: off:n :}
    v VECTOR-ROOM @ v VECTOR-WIDTH @ * {: held:n :}
@@ -204,7 +177,6 @@ public
 \ moves the block.
 : APPEND ( str ^vector<u8> -- )
    {: src:str v:^ :}
-   src STR:LEN 0 < if E-VEC-CAPACITY throw then
    v VECTOR-COUNT @ {: old:n :}
    v VECTOR-WIDTH @ {: w:n :}
    v old src STR:LEN + src STR:DATA BYTE-VIEW MAKE-ROOM {: s:^ :}

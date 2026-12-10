@@ -35,7 +35,6 @@ STRUCTURE append DERIVE addr
 ;STRUCTURE
 
 : APPEND-HEADER-BYTES ( -- n ) [type] append width>n ;
-MEM-MAX-N APPEND-HEADER-BYTES 2 * - CELL 1- - constant MAX-APPEND
 
 \ c2-init-stow and c2-records-stow write state, resource, length and
 \ original-bound at byte offsets 0, 16, 24 and 40: the field order is fixed.
@@ -280,7 +279,6 @@ CAST: >NODE-CELL ( ^u8 -- ^^frame )
 : APPEND-BODY ( ^frame NUM:alloc-byte-len [ ^u8 NUM:alloc-byte-len -- ] -- str )
    {: frame:^ size:NUM:alloc-byte-len dispose :}
    size INIT-LEN>N {: bytes:n :}
-   bytes MAX-APPEND > if E-MEM-SIZE throw then
    bytes APPEND-RECORD-BYTES {: record-bytes:n :}
    frame record-bytes APPEND-ROOM {: at:^ :}
    at >APPEND {: header:^ :}
