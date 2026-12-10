@@ -27788,11 +27788,20 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    e 6 cells + @ {: at:n :}   e 7 cells + @ {: end:n :}
    end at > IF at TADDR  end at -  >str  RF-REASON PIN-REJECTED! THEN ;
 
-\ Out link j's signature output takes the scope state its caller gave the output.
+\ Whether a signature block variable is bound to block b.
+: OWNB-IS? ( n -- bool ) {: b:n :}
+   0 BEGIN dup OWNB-N @ < WHILE
+      dup 2 * 1+ cells OWNB-P @ + @ T-RES b = IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+\ Out link j's signature output takes the block its caller gave the output where that is a
+\ signature's, as the block they shared would have, so a hand to a link sees it returned; else
+\ the output's scope state.
 : OUT-LINK-RAISE ( n -- ) {: j:n :}
    j OUT-LINK-AT {: r:^ :}
    r @ Q>BLOCK T-RES {: bo:n :}   r 1 cells + @ Q>BLOCK T-RES {: bs:n :}
    bo ISVAR  bs ISVAR and 0= IF EXIT THEN
+   bo bs <>  bo OWNB-IS? and IF bo bs PAY TV! EXIT THEN
    bo PAY NSCOPE-OF {: ns:n :}
    ns 0 <> IF bs PAY ns NSCOPE-RAISE-TO THEN ;
 \ Whether out link j belongs to the call of link and its signature output has block b.
@@ -27800,12 +27809,6 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    j OUT-LINK-AT {: r:^ :}
    r 2 cells + @ link <=  link r 3 cells + @ <  and 0= IF RES-FALSE EXIT THEN
    r 1 cells + @ Q>BLOCK T-RES b = ;
-\ Whether a signature block variable is bound to block b.
-: OWNB-IS? ( n -- bool ) {: b:n :}
-   0 BEGIN dup OWNB-N @ < WHILE
-      dup 2 * 1+ cells OWNB-P @ + @ T-RES b = IF drop RES-TRUE EXIT THEN
-      1 +
-   REPEAT drop RES-FALSE ;
 \ Whether the caller returns out link j's output, keeps it past a's block, or binds its block to
 \ a signature's or to one other than a.
 : OUT-LINK-RET? ( n n -- bool ) {: j:n a:n :}
