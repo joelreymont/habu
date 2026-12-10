@@ -19,6 +19,7 @@ require src/lib/test/assert.f
 require src/lib/fmt.f
 require src/lib/string.f
 require src/lib/json.f
+require src/lib/fs.f
 require src/lib/sparql.f
 require src/lib/pg.f
 require test/sparql/server.f
@@ -3705,16 +3706,21 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 : HOST-NAMES ( -- ) [: HOST-NAMES-IN ;] ARENA:WITH ;
 
+\ The KB PostgreSQL takes to plan the query on the store.
+: KB-ON ( ^VEC:vector<u8> ^texts ^ARENA:arena -- n )
+   {: q:^ st:^ a:^ :}
+   s" MEMORY" q $ st a PLAN-ON {: plan:^ :}
+   a TEXT-VEC {: kb:^ :}
+   s" select $1::jsonb#>>'{0,Planning,Memory Used}'" plan $ kb RUN-TEXT TTRUE
+   kb $ JSON:PARSE JSON:>N ;
+
 \ The query answers ?v14 1. PostgreSQL would copy a BIND it pulls up into each
 \ read, 2^14 in all, then fold them to a constant: only planning memory shows it.
 : CHAIN ( ^VEC:vector<u8> ^ARENA:arena -- )
    {: q:^ a:^ :}
    q $ s" {'head':{'vars':['v14']},'results':{'bindings':[{'v14':{'type':'literal','value':'1','datatype':'http://www.w3.org/2001/XMLSchema#integer'}}]}}"
    a false EXPECT-IN
-   s" MEMORY" q $ s" 1048576" a STORE a PLAN-ON {: plan:^ :}
-   a TEXT-VEC {: kb:^ :}
-   s" select $1::jsonb#>>'{0,Planning,Memory Used}'" plan $ kb RUN-TEXT TTRUE
-   kb $ JSON:PARSE JSON:>N 20000 < TTRUE ;
+   q s" 1048576" a STORE a KB-ON 20000 < TTRUE ;
 
 \ BINDs of one group, and of groups each nested in the next.
 : CHAINS-IN ( ^ARENA:arena -- )
@@ -3732,6 +3738,103 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ A chain of BINDs each reading the one before it twice.
 : CHAINS ( -- ) [: CHAINS-IN ;] ARENA:WITH ;
+
+: FILE-TEXT ( str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: path:str a:^ :}
+   a TEXT-VEC {: text:^ :} path text FS:READ-FILE+ TTRUE text ;
+
+\ Zen's store and keys, with sparql_test's shape where both have one.
+: ZEN-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   a TEXT-VEC {: store:^ :}
+   s" select jsonb_set(w,'{shapes}',(w->'shapes')||(sparql_test.store()->'shapes'))::text from (select $1::jsonb) as x(w)"
+   s" test/sparql/wide-store.json" a FILE-TEXT $ store RUN-TEXT TTRUE
+   store s" test/sparql/wide-keys.json" a FILE-TEXT a STORE-TEXTS ;
+
+\ What ZEN-STORE reads zen:has and urn:zen:choice from.
+: ZEN-TABLES ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" create schema knowledge" a SETTING
+   s" create function knowledge.sparql_json_term(v jsonb) returns jsonb language sql immutable as $$ select case when v is not null then jsonb_object(array['type','literal','value',v::text,'datatype','http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON']) end $$"
+   a SETTING
+   s" create table knowledge.sparql_direct as select g as s, g as p, g as predicate, g as o_ref, g::text as o_text, g::numeric as o_number, true as o_bool, daterange('2020-01-01','2020-01-02') as o_date, now() as o_instant, '{}'::jsonb as o_json from generate_series(1::bigint,100) g"
+   a SETTING
+   s" create index on knowledge.sparql_direct (s)" a SETTING
+   s" create table knowledge.sparql_choice as select g as id, g::text as choice from generate_series(1::bigint,100) g"
+   a SETTING
+   s" create index on knowledge.sparql_choice (id)" a SETTING
+   s" analyze knowledge.sparql_direct, knowledge.sparql_choice" a SETTING ;
+
+\ An EXISTS of a chain of n zen:has, each object filtered.
+: EXISTS-FILTERS ( ^VEC:vector<u8> n -- )
+   {: q:^ n:n :}
+   s" SELECT * WHERE { ?s <zen:has> ?o0 FILTER EXISTS {" q VEC:APPEND
+   n 0 ?do
+      q s"  ?o" i +N q s"  <zen:has> ?o" i 1+ +N
+      q s"  . FILTER(?o" i 1+ +N q s"  != 1 && ?o" i 1+ +N
+      s"  != 2)" q VEC:APPEND
+   loop s"  } }" q VEC:APPEND ;
+
+\ n MINUSes of one column, each of nine FILTERs.
+: MINUS-FILTERS ( ^VEC:vector<u8> n -- )
+   {: q:^ n:n :}
+   s" PREFIX z: <urn:zen:> SELECT * WHERE{?s z:choice ?o " q VEC:APPEND
+   n 0 ?do
+      s" MINUS{?s z:choice ?o " q VEC:APPEND
+      9 0 do q s" FILTER(?o!=" i +N s" )" q VEC:APPEND loop
+      s" }" q VEC:APPEND
+   loop s" }" q VEC:APPEND ;
+
+\ A star of n reads of the predicate joined on ?s.
+: STAR ( ^VEC:vector<u8> n str -- )
+   {: q:^ n:n p:str :}
+   s" SELECT * WHERE {" q VEC:APPEND
+   n 0 ?do
+      s"  ?s " q VEC:APPEND p q VEC:APPEND q s"  ?o" i +N
+      s"  ." q VEC:APPEND
+   loop s"  }" q VEC:APPEND ;
+
+: SIZED ( n [ ^VEC:vector<u8> n -- ] ^ARENA:arena -- ^VEC:vector<u8> )
+   {: n:n make a:^ :} a TEXT-VEC {: q:^ :} q n make execute q ;
+
+: SIZED-SQL
+   ( n [ ^VEC:vector<u8> n -- ] ^texts ^ARENA:arena -- ^VEC:vector<u8> bool )
+   {: n:n make st:^ a:^ :}
+   n make a SIZED $ a PREFIXED $ st a COMPILED ;
+
+\ A size that compiles on the store, and the next does not.
+: LARGEST ( [ ^VEC:vector<u8> n -- ] ^texts ^ARENA:arena -- n )
+   {: make st:^ a:^ :}
+   1 begin dup make st a SIZED-SQL nip while 2 * repeat
+   dup 2 / swap
+   begin 2dup swap - 1 > while
+      2dup + 2 / dup make st a SIZED-SQL nip
+      if rot drop swap else nip then
+   repeat drop ;
+
+\ The largest query a limit lets compile plans within 64 MB.
+: LARGEST-PLANS ( str [ ^VEC:vector<u8> n -- ] ^texts ^ARENA:arena -- )
+   {: name:str make st:^ a:^ :}
+   make st a LARGEST {: n:n :}
+   name T-LABEL
+   n 1+ make st a SIZED-SQL TFALSE {: sql:^ :}
+   sql $ s"  at most " STR:CONTAINS? dup TTRUE 0= if sql $ type cr then
+   n make a SIZED st a KB-ON {: kb:n :}
+   name T-LABEL
+   kb 65536 < dup TTRUE 0= if n . kb . then ;
+
+: LARGEST-SHAPES-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" begin" a SETTING
+   a ZEN-TABLES a ZEN-STORE {: st:^ :}
+   s" an EXISTS of filters" [: EXISTS-FILTERS ;] st a LARGEST-PLANS
+   s" MINUSes of filters" [: MINUS-FILTERS ;] st a LARGEST-PLANS
+   s" a star of one column" [: s" <urn:zen:choice>" STAR ;]
+   st a LARGEST-PLANS
+   s" a star of zen:has" [: s" <zen:has>" STAR ;] st a LARGEST-PLANS
+   s" rollback" a SETTING ;
+
+: LARGEST-SHAPES ( -- ) [: LARGEST-SHAPES-IN ;] ARENA:WITH ;
 
 \ Appends `?s <urn:zen:evidence> ?oK`, then for K under d an OPTIONAL over
 \ the union of the same from K+1 and `?s <urn:zen:assertion> ?xK`.
@@ -7328,7 +7431,8 @@ TYPED-VARIABLE DRAWS PROP:config
    BRANCH-GROUPING
    UNHASHED-GROUPS ONE-SORT ORDERS DISTINCTS GROUPED-DISTINCTS
    STAR-COUNTS SUBQUERIES
-   BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LEVELS UUIDS
+   BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LARGEST-SHAPES
+   LEVELS UUIDS
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
    VOLATILE-VALUES VOLATILE-CHOICE FENCES FENCE-MAYBE FENCE-MERGED FENCE-UNION
    FENCE-STAR EARLY-EXISTS
