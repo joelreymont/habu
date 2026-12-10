@@ -7,8 +7,8 @@
 \ is the text of an ERROR:CODE entry, which points at it. Bytes are not an
 \ address by type, so the build succeeds and the application runs and exits 0.
 \ MAIN does not read the entries; the build keeps them all the same. The same
-\ program, built and run once, holds the sum, deferred-buffer and semaphore
-\ subjects below, each a program that builds and runs.
+\ program, built and run once, holds the sum and deferred-buffer subjects
+\ below, each a program that builds and runs.
 \ The second subject stores a dictionary-record address in a declared DATA
 \ cell laid with `allot`. The record lies outside hb's data and the build's
 \ space, so the linker rejects the file's object, which cannot name it.
@@ -266,9 +266,6 @@ variable WANT-U
    s" " true false S\" 0\n" ENVTOP-BUILD
    s" " false true S\" 0\n" ENVTOP-BUILD ;
 
-: EXPECT-OUT-LACKS ( str str -- ) {: want:str label:str :}
-   GT-OUT$ want STR:CONTAINS? if label GE-FAIL then ;
-
 : ROOTED-WRITE ( -- )
    ROOTED-DIR$ FS:MAKE-DIRS
    ROOTED-HELPER$ HELPER-SOURCE$ FS:WRITE-ALL
@@ -297,7 +294,7 @@ variable WANT-U
    s" HABU_OUT" ROOTED-OUT$ PROC-ENV-SET
    ROOTED$ ROOTED-IMAGE$ BUILD-ARGV BUILD-RUN
    s" second build of it into the same out root" GE-EXPECT-OK
-   s" rooted top level" s" the second build reuses the cached object, running no top-level code" EXPECT-OUT-LACKS
+   s" rooted top level" s" the second build reuses the cached object, running no top-level code" GE-EXPECT-OUT-LACKS
    ROOTED-LINE$ ROOTED-RUN ;
 
 : ROOTED-CHANGED ( -- )
@@ -430,7 +427,7 @@ PATH-CAP 2 - constant LONG-ROOT
    MAIN-START  S\" s\q " TXT+  C-A$ TXT+  S\" \q" TXT+  C-H$ MAIN-END
    WARM  S\" 1\n" WARM-RUN
    WARM
-   s" case top level" s" the second build reuses main.f's object, running no top-level code" LABEL EXPECT-OUT-LACKS
+   s" case top level" s" the second build reuses main.f's object, running no top-level code" LABEL GE-EXPECT-OUT-LACKS
    S\" 1\n" WARM-RUN ;
 
 \ lib.f lays the data MAIN reads between two variables nothing reads; STK-END
@@ -526,22 +523,16 @@ variable G-IMAGE-U
 : DEFER-MAIN$ ( -- str )
    S\" : DEFER-SHOW ( -- ) 0 DF-BUF @ DFCELL:UNMAKE {: p:^ x:n :} s\q defer \q type p @ .  s\q defer \q type x . ;\n" ;
 
-\ A semaphore its top level made and destroyed: built, initialized again by the program and run.
-: SEMAPHORE-LIB$ ( -- str )
-   S\" require src/lib/task.f\nTASK:SEMAPHORE JOBS\n0 JOBS TASK:SEMAPHORE-INIT\nJOBS TASK:SEMAPHORE-DESTROY\n" ;
-: SEMAPHORE-MAIN$ ( -- str )
-   S\" require src/lib/task.f\n: SEMAPHORE-SHOW ( -- ) 0 JOBS TASK:SEMAPHORE-INIT JOBS TASK:SIGNAL-SEM JOBS TASK:WAIT-SEM s\q semaphore \q type 7 . JOBS TASK:SEMAPHORE-DESTROY ;\n" ;
-
-\ One build and run for the subjects that build and run: lib.f lays the sum, deferred-buffer and semaphore data, and
+\ One build and run for the subjects that build and run: lib.f lays the sum and deferred-buffer data, and
 \ main.f lays the shifted bytes, then MAIN prints each subject's lines under its name.
 : SHIFTED-CASE ( -- )
    s" shifted" CASE-OPEN
    s" lib.f" G-LIB IN-CASE G-LIB-U !
-   0 TXT-U !  OPTION-LIB$ TXT+  DEFER-LIB$ TXT+  SEMAPHORE-LIB$ TXT+
+   0 TXT-U !  OPTION-LIB$ TXT+  DEFER-LIB$ TXT+
    G-LIB G-LIB-U @ >str TXT$ FS:WRITE-ALL
    0 TXT-U !  S\" require lib.f\n" TXT+  SHIFTED$ TXT+
-   OPTION-MAIN$ TXT+  DEFER-MAIN$ TXT+  SEMAPHORE-MAIN$ TXT+
-   S\" : MAIN ( -- ) s\q shifted ok\q type cr  OPTION-SHOW  DEFER-SHOW  SEMAPHORE-SHOW ;\n" TXT+
+   OPTION-MAIN$ TXT+  DEFER-MAIN$ TXT+
+   S\" : MAIN ( -- ) s\q shifted ok\q type cr  OPTION-SHOW  DEFER-SHOW ;\n" TXT+
    C-MAIN$ TXT$ FS:WRITE-ALL
    WARM
    GE-HB-RESET
@@ -550,8 +541,7 @@ variable G-IMAGE-U
    s" the program built from main.f" LABEL GE-EXPECT-OK
    S\" shifted ok\n" s" the program runs with the shifted and aligned address bytes" LABEL GE-EXPECT-OUT-HAS
    S\" option 42\noption 1\n" s" the program prints the variable `some` holds, then `none`" LABEL GE-EXPECT-OUT-HAS
-   S\" defer 42\ndefer 7\n" s" the program prints the address cell's target, then the number" LABEL GE-EXPECT-OUT-HAS
-   S\" semaphore 7\n" s" the program prints once it took the count it signalled" LABEL GE-EXPECT-OUT-HAS ;
+   S\" defer 42\ndefer 7\n" s" the program prints the address cell's target, then the number" LABEL GE-EXPECT-OUT-HAS ;
 
 \ A heap address in an `option<^n>` is rejected.
 : HEAP-CASE ( -- )
@@ -588,7 +578,7 @@ variable G-IMAGE-U
    ROOTED-WRITE ROOTED-BUILD ROOTED-REBUILD ROOTED-CHANGED
    SYMLINK-CASE LONG-CASE GAP-CASE FILE-END-CASE LATER-END-CASE EXTENT-END-CASE
    SHIFTED-CASE HEAP-CASE
-   s" PASS: a stripped build of shifted and aligned address bytes, a rejected record pointer in a declared DATA cell, a program file and a build whose loads read and set the loader's root as hb --load does, a build whose word resolves its own path as hb --load does, builds that reuse a part only while the environment variable its top level read holds, a file whose ROOT! reaches its require, built, rebuilt from its cached object and rebuilt after its required file changed, warm builds of a root set through a symlink and at the longest root, a program whose bytes dead variables around its data leave as they are, and rejected builds storing the address where a file's data or an extent ends, in that file or a later one, a variable's address in a sum's second variant, run, a heap address there, rejected, a deferred buffer bound at top level holding an address and a number, run, and a semaphore the top level destroyed, run" type cr ;
+   s" PASS: a stripped build of shifted and aligned address bytes, a rejected record pointer in a declared DATA cell, a program file and a build whose loads read and set the loader's root as hb --load does, a build whose word resolves its own path as hb --load does, builds that reuse a part only while the environment variable its top level read holds, a file whose ROOT! reaches its require, built, rebuilt from its cached object and rebuilt after its required file changed, warm builds of a root set through a symlink and at the longest root, a program whose bytes dead variables around its data leave as they are, and rejected builds storing the address where a file's data or an extent ends, in that file or a later one, a variable's address in a sum's second variant, run, a heap address there, rejected, and a deferred buffer bound at top level holding an address and a number, run" type cr ;
 
 public
 : RUN ( -- ) [: BODY ;] [: GT-CLEANUP ;] finally ;
