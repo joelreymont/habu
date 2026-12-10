@@ -45,17 +45,21 @@
 \ serves only the first of two spans listed at a MARK after it, lists a class
 \ at a CUT to the first of two MARKs other than as at that MARK, or keeps
 \ listed at a CUT a rest a take after its mark listed, or whose CUT's action
-\ misses a record its mark's epoch made because an earlier request found none:
+\ misses a record its mark's epoch made after an earlier request looked:
 \ one at a later MARK after a CUT to it, or one in an action that then CUTs to
 \ a later MARK and back; or whose CUT leaves the epoch at a later MARK its
 \ action CUT to; or whose CUT to a MARK a RESET brought the position
-\ back to keeps listed the old bytes of a block moved after it; or whose child
-\ takes bytes of its parent or maps more
-\ than its first chunk while its blocks fit in it; or that maps past its limit
-\ or its parent's, or is unusable after; or whose parent maps more for children
-\ it opens and releases one at a time than one first chunk; or that maps a
-\ chunk or a block alone off a
-\ multiple of LARGEST; or that, in random op lists checked against MODEL,
+\ back to keeps listed the old bytes of a block moved after it; or that lists
+\ a class other than as at a later MARK when a CUT's action takes from a span
+\ and CUTs to it, or runs other than once, at that CUT, an action registered
+\ in a CUT's action that then CUTs to a later MARK, or puts back with its two
+\ cells overwritten a span a later MARK's record lists, taken by a CUT's action
+\ that then CUTs to that MARK; or whose child takes bytes of its parent or
+\ maps more than its first chunk while its blocks fit in it; or that maps past
+\ its limit or its parent's, or is unusable after; or whose parent maps more
+\ for children it opens and releases one at a time than one first chunk; or
+\ that maps a chunk or a block alone off a multiple of LARGEST; or that, in
+\ random op lists checked against MODEL,
 \ changes a live block's bytes, a child's included across its parent's CUT,
 \ hands out or grows one with bytes not zeroed, not cell-aligned or shared with
 \ another live block, leaves a moved block's old bytes unlisted, moves the
@@ -1183,8 +1187,8 @@ variable LOOK-OUTER                \ the mark CUT-TWICE cuts to next
    a 16 ARENA:ALLOC drop PTR>N LOOK-AT ! ;
 
 
-\ An action: makes a request no listed span holds, then CUTs to LOOK-INNER
-\ and to LOOK-OUTER.
+\ An action: takes a rest a take after LOOK-INNER listed, then CUTs to
+\ LOOK-INNER and to LOOK-OUTER.
 : CUT-TWICE ( ^u8 -- )
    drop LOOK-ARENA @ {: a:^ :}
    a 384 ARENA:ALLOC 2drop
@@ -1217,10 +1221,10 @@ variable LOOK-OUTER                \ the mark CUT-TWICE cuts to next
    a ARENA:RELEASE ;
 
 
-\ 22s. A CUT's action makes a request that finds no record, then CUTs to a
-\ later MARK, taking off its records, and back to the CUT's mark, which runs a
-\ second action: that one finds the record the mark's epoch made, so its take
-\ makes none and the block after it lands at the later MARK.
+\ 22s. A CUT's action takes a span a later MARK's epoch recorded, then CUTs to
+\ that MARK, taking off that epoch's records, and back to the CUT's mark, which
+\ runs a second action: that one finds the record the mark's epoch made, so
+\ its take makes none and the block after it lands at the later MARK.
 : LOOK-AFTER-CUTS ( -- )
    s" look after cuts" T-LABEL
    0 LOOK-AT !
@@ -1285,6 +1289,100 @@ variable LOOK-OUTER                \ the mark CUT-TWICE cuts to next
    a 8 ARENA:ALLOC drop block 48 + = TTRUE
    a m ARENA:CUT
    a 1000 LISTED - ARENA:ALLOC drop one LISTED + <> TTRUE
+   a ARENA:RELEASE ;
+
+
+TYPED-VARIABLE CUT-ARENA ^ARENA:arena
+variable CUT-MARK                  \ the later MARK a CUT's action cuts to
+
+\ An action: takes from a span, then CUTs to CUT-MARK.
+: TAKE-CUT ( ^u8 -- )
+   drop CUT-ARENA @ {: a:^ :}
+   a 600 ARENA:ALLOC 2drop
+   a CUT-MARK @ ARENA:CUT ;
+
+
+\ 22v. A CUT's action takes from a span, recording its rest's class above a
+\ later MARK, then CUTs to that MARK: both CUTs list the class again as at
+\ their marks, so the spans serve in turn.
+: ACTION-CUTS ( -- )
+   s" action cuts" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a CUT-ARENA !
+   a TWO-LISTED {: one:^ two:^ :}
+   a ARENA:MARK {: n:n :}
+   a 8 [: TAKE-CUT ;] ARENA:ALLOC-DISPOSE 2drop
+   a ARENA:MARK CUT-MARK !
+   a 1000 LISTED - ARENA:ALLOC drop two LISTED + = TTRUE
+   a n ARENA:CUT
+   a 1000 LISTED - ARENA:ALLOC drop two LISTED + = TTRUE
+   a 1000 LISTED - ARENA:ALLOC drop one LISTED + = TTRUE
+   a ARENA:RELEASE ;
+
+
+\ An action: registers one that notes 2, then CUTs to CUT-MARK.
+: TAG-CUT ( ^u8 -- )
+   drop CUT-ARENA @ {: a:^ :}
+   a 2 TAGGED
+   a CUT-MARK @ ARENA:CUT ;
+
+
+\ 22w. An action registered in a CUT's action that then CUTs to a later MARK
+\ runs once, at that CUT.
+: ACTION-IN-CUT ( -- )
+   s" action in cut" T-LABEL
+   0 ORDER !
+   ARENA:NEW {: a:^ :}
+   a CUT-ARENA !
+   a ARENA:MARK {: n:n :}
+   a 8 [: TAG-CUT ;] ARENA:ALLOC-DISPOSE 2drop
+   a ARENA:MARK CUT-MARK !
+   a n ARENA:CUT
+   ORDER @ 2 T=
+   a ARENA:RELEASE
+   ORDER @ 2 T= ;
+
+
+TYPED-VARIABLE CUT-LIVE ^u8        \ the block TAKES-CUT finds unchanged
+variable CUT-AT                    \ where TAKES-CUT's take after its CUT lands
+
+\ An action. Were its second take at its span's first byte, the 2000 would be
+\ that span's size, and the CUT to CUT-MARK would list it over CUT-LIVE.
+: TAKES-CUT ( ^u8 -- )
+   drop CUT-ARENA @ {: a:^ :}
+   a 984 ARENA:ALLOC 2drop
+   a 984 ARENA:ALLOC drop CELL-VIEW {: q:^ :}
+   2000 q cell+ !
+   a CUT-MARK @ ARENA:CUT
+   a 984 ARENA:ALLOC drop PTR>N CUT-AT !
+   a 984 ARENA:ALLOC 2drop
+   CUT-LIVE @ 1000 >str ALL-FF? TTRUE ;
+
+
+\ 22x. A CUT's action takes a span listed after its mark, an original of a
+\ later MARK's record, past its two cells, then CUTs to that MARK, which puts
+\ the span back whole: a request takes it past its two cells and leaves the
+\ block made after it before the MARK as it was.
+: CUT-UNBROKEN ( -- )
+   s" cut unbroken" T-LABEL
+   0 CUT-AT !
+   ARENA:NEW {: a:^ :}
+   a CUT-ARENA !
+   a ARENA:ALLOCATOR {: al:^ :}
+   a 8 ARENA:ALLOC 2drop
+   a ARENA:MARK {: n:n :}
+   a 8 [: TAKES-CUT ;] ARENA:ALLOC-DISPOSE 2drop
+   al 1000 ALLOC:BYTES drop {: s:^ :}
+   a 1000 ARENA:ALLOC {: live:^ ln:n :}
+   live ln >str FILL-FF
+   live CUT-LIVE !
+   al s 1000 2000 ALLOC:RESIZE 2drop
+   a ARENA:MARK CUT-MARK !
+   al 1000 ALLOC:BYTES drop {: t:^ :}
+   a 1000 ARENA:ALLOC 2drop
+   al t 1000 2000 ALLOC:RESIZE 2drop
+   a n ARENA:CUT
+   CUT-AT @ s PTR>N LISTED + T=
    a ARENA:RELEASE ;
 
 
@@ -2113,8 +2211,8 @@ public
    SPAN-OLDER FLOOR-LISTS CUT-CLEARS SPAN-CARVES SPAN-CLASSES SPAN-FITS
    ACTION-BIRTH CUT-RESTORES RESTORED-ZERO MARKS-APART LENDS-BOTH
    NESTED-KEPT REST-KEPT LOOK-AFTER-CUT LOOK-AFTER-CUTS RESET-FORGETS
-   CUT-FLOOR LONE-GROWS LONE-MOVES LONE-FREES LONE-CROSSES ALIGNED-MAPS MODEL
-   T-REPORT ;
+   CUT-FLOOR ACTION-CUTS ACTION-IN-CUT CUT-UNBROKEN LONE-GROWS LONE-MOVES
+   LONE-FREES LONE-CROSSES ALIGNED-MAPS MODEL T-REPORT ;
 
 RUN
 

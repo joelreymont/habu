@@ -33,16 +33,18 @@
 \ own class when it is two cells or more.
 \ An epoch runs from a MARK or CUT to the next; its floor names it. The first
 \ change of a class in an epoch whose floor is above EMPTY bumps a record of
-\ the class's first span at the top, so a later MARK is above it; a take
-\ records its rest's class too before it changes any. The records of an
-\ epoch are the newest, one per class. While `noted` is not UNKNOWN,
-\ `recorded` and `records` hold the classes and records of the newest run when
-\ it is born at `noted`, else none, so finding a class's is one load. Only a
-\ record made and RESTORE taking one off change the newest run: `noted` is
-\ UNKNOWN after START and after RESTORE takes a record off, and a lookup at a
-\ floor other than `noted` notes the floor anew. A CUT's actions record a class
-\ anew above the records the CUT takes off. A chunk grown for a record leaves
-\ the old one's tail, under a record, unlisted, so making one changes no class.
+\ the class's first span at the top; a take records its rest's class too
+\ before it changes any. A bump moves the top, so a record or an action is
+\ born below a MARK exactly when made before it, wherever its bytes lie. The
+\ newest run is the records born at or above the floor: an epoch's, one per
+\ class, and while a CUT's actions run, those of the epochs after its mark
+\ too. While `noted` is not UNKNOWN, `recorded` and `records` hold the classes
+\ of the newest run at the floor `noted` and each one's newest record, so
+\ finding a class's is one load. Only a record made and RESTORE taking one
+\ off change the newest run: `noted` is UNKNOWN after START and after RESTORE
+\ takes a record off, and a lookup at a floor other than `noted` notes the
+\ floor anew. A chunk grown for a record leaves the old one's tail, under a
+\ record, unlisted, so making one changes no class.
 \ A span listed when its class's record was made, an original, is first in
 \ its class only below every span listed since; it serves n bytes past its
 \ two cells, which keep linking the span recorded, so it must hold n and
@@ -91,7 +93,7 @@ public
 private
 
 \ A release action and the allocation it receives, newest first; `born` is the
-\ floor at its bump, which moves the top, so every later MARK is above it.
+\ top before its bump.
 STRUCTURE action DERIVE addr
    FIELD next nullable<action>
    FIELD born n
@@ -128,7 +130,7 @@ CLASSES cells constant HEADS
 \ An epoch's record of a class, bumped at the class's first change in it.
 STRUCTURE kept DERIVE addr
    FIELD older nullable<kept>
-   FIELD born n                    \ the epoch's floor
+   FIELD born n                    \ the top before its bump
    FIELD class n
    FIELD head nullable<free-span>  \ the class's first span when it was made
    FIELD front nullable<free-span> \ the class's first original still listed
@@ -153,7 +155,7 @@ STRUCTURE arena OPAQUE DERIVE addr
    FIELD listed n \ bit k - LOWEST set while class k has a span
    FIELD kept nullable<kept> \ the newest record
    FIELD noted n \ the floor `recorded` and `records` describe, else UNKNOWN
-   FIELD recorded n \ bit k - LOWEST set while `noted`'s epoch records class k
+   FIELD recorded n \ bit k - LOWEST set while `noted`'s run records class k
    \ SLOT reaches `records` from `recorded`, so it follows that field.
    BUFFER records HEADS \ class k's record while its bit is set
    FIELD allocator ALLOC:allocator
@@ -320,13 +322,13 @@ CAST: >RECORD ( ^u8 -- ^nullable<kept> )
    tail left ;
 
 
-\ The cell holding class `k`'s record in `noted`'s epoch.
+\ The cell holding class `k`'s record in `noted`'s run.
 : SLOT ( ^arena n -- ^nullable<kept> )
    LOWEST 1- - cells swap ARENA-RECORDED BYTE-VIEW + >RECORD ;
 
 
-\ Makes record `r`, born at the floor and newest of its class there, its
-\ class's in the floor's epoch; `noted` must already be the floor.
+\ Makes record `r`, the newest of its class born at or above the floor, its
+\ class's record there; `noted` must already be the floor.
 : NOTE-KEPT ( ^arena ^kept -- )
    {: a:^ r:^kept :}
    r KEPT-CLASS @ {: k:n :}
@@ -334,16 +336,16 @@ CAST: >RECORD ( ^u8 -- ^nullable<kept> )
    a ARENA-RECORDED @ k BIT or a ARENA-RECORDED ! ;
 
 
-\ Notes the floor: its classes and records are the newest run's when it is
-\ born at the floor, which holds one record per class, else none.
+\ Notes the floor's newest run and each class's newest record in it, whose
+\ originals include every older one's still listed.
 : NOTE-RUN ( ^arena -- )
    {: a:^ :}
    a ARENA-FLOOR @ a ARENA-NOTED !  0 a ARENA-RECORDED !
    a ARENA-KEPT @ begin MATCH nullable
       none OF exit ENDOF
       some OF {: r:^ :}
-         r KEPT-BORN @ a ARENA-FLOOR @ <> if exit then
-         a r NOTE-KEPT
+         r KEPT-BORN @ a ARENA-FLOOR @ < if exit then
+         a ARENA-RECORDED @ r KEPT-CLASS @ BIT and 0= if a r NOTE-KEPT then
          r KEPT-OLDER @ ENDOF
    ;MATCH again ;
 
@@ -355,7 +357,7 @@ CAST: >RECORD ( ^u8 -- ^nullable<kept> )
    SLOT @ ;
 
 
-\ The record of the floor's epoch for class `k`, else none. Where `noted` is
+\ The newest record of class `k` in the newest run, else none. Where `noted` is
 \ the floor, NOTE-RECORDED's test is written out so that path calls nothing.
 : RECORDED ( ^arena n -- nullable<kept> )
    over dup ARENA-NOTED @ swap ARENA-FLOOR @ = if
@@ -375,12 +377,13 @@ CAST: >RECORD ( ^u8 -- ^nullable<kept> )
 \ Bumps the record of class `k`'s first span at the top, which has room.
 : NEW-KEPT ( ^arena n -- )
    {: a:^ k:n :}
+   a ARENA-TOP @ {: at:n :}
    a KEPT-BYTES AT-TOP >KEPT {: r:^kept :}
    a k HEAD @ {: first :}
    first r KEPT-HEAD !
    first r KEPT-FRONT !
    k r KEPT-CLASS !
-   a ARENA-FLOOR @ r KEPT-BORN !
+   at r KEPT-BORN !
    a ARENA-KEPT @ r KEPT-OLDER !
    r NULLABLE:SOME a ARENA-KEPT !
    a r NOTE-KEPT ;
@@ -938,10 +941,11 @@ public
 : ALLOC-DISPOSE ( ^arena n [ ^u8 -- ] -- ^u8 n )
    {: a:^ len:n run :}
    len EXTENT {: bytes:n :}
+   a ARENA-TOP @ {: at:n :}
    a bytes ACTION-BYTES + TOP-BUMP {: p:^ :}
    p bytes + >ACTION {: act:^ :}
    p act ACTION-ALLOC !
-   a ARENA-FLOOR @ act ACTION-BORN !
+   at act ACTION-BORN !
    run act ACTION-RUN !
    a ARENA-ACTIONS @ act ACTION-NEXT !
    act NULLABLE:SOME a ARENA-ACTIONS !
