@@ -2,14 +2,14 @@
 \ each definition, and the effect store and records the compiler reads.
 \
 \ Arenas: owners decide the lifetime. Scratch resets to its boot buffer or
-\ takes from the scratch region. No process-local mmap address may enter an
-\ image. Growth is geometric, so a store is copied O(log n) times per load.
+\ grows into a fresh mapping and gives the old one back. No process-local mmap
+\ address may enter an image. Growth is geometric, so a store is copied
+\ O(log n) times per load.
 \
-\ The scratch region: per-definition scratch stores take storage from one
-\ region that lives as long as the process; their counter, pointer and
-\ capacity cells sit in DATA spans that CHECKER-REG:SCRATCH{ and
-\ CHECKER-REG:}SCRATCH bracket and mark as scratch, so an image holds them at
-\ none, NULL and 0.
+\ Scratch stores: per-definition scratch stores live as long as the process;
+\ their counter, pointer and capacity cells sit in DATA spans that
+\ CHECKER-REG:SCRATCH{ and CHECKER-REG:}SCRATCH bracket and mark as scratch,
+\ so an image holds them at none, NULL and 0.
 \
 \ The trail pin: ROWS-PIN marks the trail height at a rejection. Between AT-PIN
 \ and ;AT-PIN every store made since the pin is undone, so the tables read as
@@ -978,7 +978,7 @@ package CHECK
    pv @ capv @ width * cells ARENA-UNMAP
    0 capv ! ;
 
-\ --- the scratch region ------------------------------------------------------
+\ --- scratch spans -----------------------------------------------------------
 EXPORT POINTER-STORAGE:OPTION-CELL
 OPTION-CELL SCRATCH-OPEN   \ the open span's start, none outside one
 
@@ -1019,10 +1019,6 @@ EXPORT CHECK:SCRATCH-OPEN
 ;package
 package CHECK
 
-\ The region's chunks come from ARENA-ALLOC and are never reused or unmapped,
-\ so a take answers zero bytes as map-anon does.
-1024 1024 * constant SR-GRAIN
-
 EXPORT BOOT:scratch-cell-mark
 EXPORT BOOT:xt!
 EXPORT CHECKER-REG:SCRATCH{
@@ -1034,34 +1030,6 @@ EXPORT POINTER-STORAGE:PTR-TABLE-BASE
 EXPORT POINTER-STORAGE:TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
-
-SCRATCH{
-OPTION-CELL SR-CHUNK   variable SR-USED   variable SR-SIZE
-}SCRATCH
-
-: SR-CHUNK-NEW ( n n -- ^n ) {: need:n bytes:n :}
-   bytes ARENA-ALLOC {: c:^ :}
-   c NULLABLE:SOME SR-CHUNK !  bytes SR-SIZE !  need SR-USED !
-   c ;
-
-: SR-TAKE ( n -- ^n ) {: need:n :}
-   SR-USED @ 7 + -8 and {: at:n :}
-   SR-CHUNK @ MATCH nullable
-      none OF ENDOF
-      some OF {: c:^n :}
-         at need + SR-SIZE @ <= IF
-            at need + SR-USED !
-            c at + EXIT
-         THEN
-      ENDOF
-   ;MATCH
-   need  need SR-GRAIN max  SR-CHUNK-NEW ;
-
-\ The old bytes stay mapped: the region gives nothing back.
-: SR-GROW ( ^n n n -- ^n ) {: base:^ oldbytes:n newbytes:n :}
-   newbytes SR-TAKE {: nb:^ :}
-   base nb oldbytes CELL + 1- CELL / ARENA-FRESH-COPY
-   nb ;
 
 \ TVT, RVT, EC-TV and EC-RV store logical values plus one: zero means UNBOUND.
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
@@ -1412,7 +1380,7 @@ variable PTRN   TABLE-BASE PTRA-P   variable PTR-CAP
 : PTR-ENSURE ( n -- ) {: need:n :}
    need PTR-CAP @ <= IF exit THEN
    need PTR-CAP @ 2 * max MAXPTR-INIT max {: nc:n :}
-   PTRA-P @ PTR-CAP @ cells nc cells SR-GROW PTRA-P !
+   PTRA-P @ PTR-CAP @ cells nc cells ARENA-BYTES-GROW PTRA-P !
    nc PTR-CAP ! ;
 
 : MK-PTR ( n -- n )
@@ -1442,8 +1410,8 @@ variable STLN   TABLE-BASE STLA-P   TABLE-BASE STLC-P   variable STL-CAP
 : STL-ENSURE ( n -- ) {: need:n :}
    need STL-CAP @ <= IF exit THEN
    need STL-CAP @ 2 * max MAXSTALE-INIT max {: nc:n :}
-   STLA-P @ STL-CAP @ cells nc cells SR-GROW STLA-P !
-   STLC-P @ STL-CAP @ cells nc cells SR-GROW STLC-P !
+   STLA-P @ STL-CAP @ cells nc cells ARENA-BYTES-GROW STLA-P !
+   STLC-P @ STL-CAP @ cells nc cells ARENA-BYTES-GROW STLC-P !
    nc STL-CAP ! ;
 
 : STALE>INNER ( n -- n ) PAY cells STLA + @ ;
@@ -1522,21 +1490,21 @@ variable QE-CAP
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
    need QE-CAP @ 2 * max MAXQE-INIT max {: nc:n :}
-   QEA-P @ QE-CAP @ 32 * nc 32 * SR-GROW QEA-P !
-   QXDA-P @ QE-CAP @ cells nc cells SR-GROW QXDA-P !
-   QXRA-P @ QE-CAP @ cells nc cells SR-GROW QXRA-P !
-   QXBA-P @ QE-CAP @ cells nc cells SR-GROW QXBA-P !
-   QXFA-P @ QE-CAP @ cells nc cells SR-GROW QXFA-P !
-   QXGA-P @ QE-CAP @ cells nc cells SR-GROW QXGA-P !
-   QXKA-P @ QE-CAP @ cells nc cells SR-GROW QXKA-P !
-   QXCA-P @ QE-CAP @ cells nc cells SR-GROW QXCA-P !
-   QXHA-P @ QE-CAP @ 3 * cells nc 3 * cells SR-GROW QXHA-P !
-   QXOA-P @ QE-CAP @ cells nc cells SR-GROW QXOA-P !
-   QXOG-P @ QE-CAP @ cells nc cells SR-GROW QXOG-P !
-   QXCPG-P @ QE-CAP @ cells nc cells SR-GROW QXCPG-P !
-   QXCPO-P @ QE-CAP @ cells nc cells SR-GROW QXCPO-P !
-   QXWG-P @ QE-CAP @ cells nc cells SR-GROW QXWG-P !
-   QXWC-P @ QE-CAP @ cells nc cells SR-GROW QXWC-P !
+   QEA-P @ QE-CAP @ 32 * nc 32 * ARENA-BYTES-GROW QEA-P !
+   QXDA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXDA-P !
+   QXRA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXRA-P !
+   QXBA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXBA-P !
+   QXFA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXFA-P !
+   QXGA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXGA-P !
+   QXKA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXKA-P !
+   QXCA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCA-P !
+   QXHA-P @ QE-CAP @ 3 * cells nc 3 * cells ARENA-BYTES-GROW QXHA-P !
+   QXOA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXOA-P !
+   QXOG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXOG-P !
+   QXCPG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCPG-P !
+   QXCPO-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCPO-P !
+   QXWG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXWG-P !
+   QXWC-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXWC-P !
    nc QE-CAP ! ;
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
@@ -1580,8 +1548,8 @@ TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
 : TRAIL-ENSURE ( n -- ) {: need:n :}
    need TRAIL-CAP @ <= IF exit THEN
    need TRAIL-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
-   TRAIL-P @ TRAIL-CAP @ cells nc cells SR-GROW TRAIL-P !
-   TRAIL-OLD-P @ TRAIL-CAP @ cells nc cells SR-GROW TRAIL-OLD-P !
+   TRAIL-P @ TRAIL-CAP @ cells nc cells ARENA-BYTES-GROW TRAIL-P !
+   TRAIL-OLD-P @ TRAIL-CAP @ cells nc cells ARENA-BYTES-GROW TRAIL-OLD-P !
    nc TRAIL-CAP ! ;
 
 
@@ -1712,7 +1680,7 @@ TABLE-BASE PIN-ROWS-P   variable PIN-ROWS-CAP   variable PIN-ROWS-N   \ a stack 
 : PIN-SAVE-ENSURE ( n -- ) {: need:n :}
    need PIN-SAVE-CAP @ <= IF EXIT THEN
    need PIN-SAVE-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
-   PIN-SAVE-P @ PIN-SAVE-CAP @ cells nc cells SR-GROW PIN-SAVE-P !
+   PIN-SAVE-P @ PIN-SAVE-CAP @ cells nc cells ARENA-BYTES-GROW PIN-SAVE-P !
    nc PIN-SAVE-CAP ! ;
 
 \ A failure record's entry, FAIL-WIDTH cells: a trail entry, its TRAIL-OLD cell,
@@ -1893,7 +1861,7 @@ TABLE-BASE LTNT-P   variable LTNT-CAP   variable LTNT-N
 : LTNT-ENSURE ( n -- ) {: need:n :}
    need LTNT-CAP @ <= IF exit THEN
    need LTNT-CAP @ 2 * max LTNT-INIT max {: nc:n :}
-   LTNT-P @ LTNT-CAP @ cells nc cells SR-GROW LTNT-P !
+   LTNT-P @ LTNT-CAP @ cells nc cells ARENA-BYTES-GROW LTNT-P !
    nc LTNT-CAP ! ;
 
 \ TRIAL-DEPTH counts open trials, HOLD-N open QUOT-PAIR comparisons.
@@ -2147,7 +2115,7 @@ TABLE-BASE XEDGES-P   variable XEDGE-CAP   variable XEDGE-N
    XEDGE-N @ 1 + {: h:n :}
    h XEDGE-CAP @ > IF
       h XEDGE-CAP @ 2 * max XEDGE-INIT max {: cap:n :}
-      XEDGES-P @ XEDGE-CAP @ XEDGE-REC * cap XEDGE-REC * SR-GROW XEDGES-P !
+      XEDGES-P @ XEDGE-CAP @ XEDGE-REC * cap XEDGE-REC * ARENA-BYTES-GROW XEDGES-P !
       cap XEDGE-CAP !
    THEN
    h XEDGE-AT {: p:^ :}
@@ -2216,16 +2184,21 @@ ATOMA-BOOT ATOMA-P !   ATOMU-BOOT ATOMU-P !   ATOMK-BOOT ATOMK-P !   MAXATOM-INI
 : ATOMA-FIELD ( n -- ^n )
    cells ATOMA + ;
 : TERM-NAMES ( -- ^u8 ) TERM-NAME-P @ ;
-\ A source inside the pool stays readable across the grow: SR-GROW keeps the
-\ old bytes.
+: TERM-NAME-AT ( str ^u8 -- ) {: s:str base:^ :}
+   s STR:DATA  base TERM-NAME-N @ +  s STR:LEN >span  ARENA-COPY ;
+\ s may lie in the old pool: it is copied in before that pool is given back.
+: TERM-NAME-GROW ( str n -- ) {: s:str nc:n :}
+   TERM-NAMES {: old:^ :}  TERM-NAME-CAP @ {: ob:n :}
+   nc ARENA-ALLOC-BYTES {: nb:^ :}
+   old nb ob CELL + 1- CELL / ARENA-FRESH-COPY
+   s nb TERM-NAME-AT  old ob ARENA-ABANDON
+   nb TERM-NAME-P !  nc TERM-NAME-CAP ! ;
 : TERM-NAME+ ( str -- n ) {: s:str :}
-   TERM-NAME-N @ s STR:LEN + TERM-NAME-CAP @ > IF
-      TERM-NAME-N @ s STR:LEN + TERM-NAME-CAP @ 2 * max TERM-NAME-INIT max {: nc:n :}
-      TERM-NAME-P @ TERM-NAME-CAP @ nc SR-GROW TERM-NAME-P !
-      nc TERM-NAME-CAP !
-   THEN
-   s STR:DATA TERM-NAMES TERM-NAME-N @ + s STR:LEN >span ARENA-COPY
-   TERM-NAME-N @ dup s STR:LEN + TERM-NAME-N ! ;
+   TERM-NAME-N @ s STR:LEN + {: end:n :}
+   end TERM-NAME-CAP @ > IF
+      s  end TERM-NAME-CAP @ 2 * max TERM-NAME-INIT max  TERM-NAME-GROW
+   ELSE s TERM-NAMES TERM-NAME-AT THEN
+   TERM-NAME-N @  end TERM-NAME-N ! ;
 : RIGID-RESET ( -- )
    1 RIGID-N !   1 RGN-N !   1 EXT-N !   1 GEN-N !   1 RGN-MARK !   0 FB-N ! ;
 \ Shared catch-all domain: fresh-mask-* and every non-domain fresh atom mint
@@ -2328,32 +2301,32 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
 : PARG-ENSURE ( n -- ) {: need:n :}
    PARG-N @ need + PARG-CAP-V @ <= IF exit THEN
    PARG-N @ need + PARG-CAP-V @ 2 * max PARG-INIT max {: nc:n :}
-   PARGP-P @ PARG-CAP-V @ cells nc cells SR-GROW PARGP-P !
+   PARGP-P @ PARG-CAP-V @ cells nc cells ARENA-BYTES-GROW PARGP-P !
    nc PARG-CAP-V ! ;
 : PARAM-SCR ( -- ^n ) PARAM-SCR-P @ ;
 : PARAM-SCR-ENSURE ( -- )
    PARAM-SCR-N @ PARAM-SCR-CAP-V @ < IF exit THEN
    PARAM-SCR-N @ 1 + PARAM-SCR-CAP-V @ 2 * max PARAM-SCR-INIT max {: nc:n :}
-   PARAM-SCR-P @ PARAM-SCR-CAP-V @ cells nc cells SR-GROW PARAM-SCR-P !
+   PARAM-SCR-P @ PARAM-SCR-CAP-V @ cells nc cells ARENA-BYTES-GROW PARAM-SCR-P !
    nc PARAM-SCR-CAP-V ! ;
 : PARAM-ENSURE ( n -- ) {: need:n :}
    need PARAM-CAP @ <= IF exit THEN
    need PARAM-CAP @ 2 * max MAXPARAM-INIT max {: nc:n :}
-   PARAMA-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMA-P !
-   PARAMU-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMU-P !
-   PARAMC-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMC-P !
-   PARAMFAM-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMFAM-P !
-   PARAMOFF-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMOFF-P !
-   PARAMHID-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMHID-P !
-   PARAMCPG-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMCPG-P !
-   PARAMCPO-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMCPO-P !
-   PARAMWG-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMWG-P !
-   PARAMWC-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMWC-P !
-   PARAMOG-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMOG-P !
-   PARAMUG-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMUG-P !
-   PARAMUB-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMUB-P !
-   PARAMUC-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMUC-P !
-   PARAMUL-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMUL-P !
+   PARAMA-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMA-P !
+   PARAMU-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMU-P !
+   PARAMC-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMC-P !
+   PARAMFAM-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMFAM-P !
+   PARAMOFF-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMOFF-P !
+   PARAMHID-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMHID-P !
+   PARAMCPG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMCPG-P !
+   PARAMCPO-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMCPO-P !
+   PARAMWG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMWG-P !
+   PARAMWC-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMWC-P !
+   PARAMOG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMOG-P !
+   PARAMUG-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUG-P !
+   PARAMUB-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUB-P !
+   PARAMUC-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUC-P !
+   PARAMUL-P @ PARAM-CAP @ cells nc cells ARENA-BYTES-GROW PARAMUL-P !
    nc PARAM-CAP ! ;
 
 \ --- resolved type-family (TFAM) identity for T-PARAM terms. The registry
@@ -2692,13 +2665,13 @@ variable SPN   TABLE-BASE SPA-P   variable SPA-CAP
 }SCRATCH
 : SPA ( -- ^n ) SPA-P @ ;
 
-\ Every nonnull SPA base lives in the scratch region. Terms carry indices;
+\ Every nonnull SPA base is a fresh mapping. Terms carry indices;
 \ growth preserves the full capacity, including entries saved by a trial.
 : SPA-ENSURE ( n -- ) {: need:n :}
    need SPA-CAP @ <= IF exit THEN
    need MAXPUSH-INIT max
    SPA-CAP @ MAXPUSH 2 / <= IF SPA-CAP @ 2 * max THEN {: nc:n :}
-   SPA-P @ SPA-CAP @ 32 * nc 32 * SR-GROW SPA-P !
+   SPA-P @ SPA-CAP @ 32 * nc 32 * ARENA-BYTES-GROW SPA-P !
    nc SPA-CAP ! ;
 
 : MK-PUSH ( n n -- n )
@@ -2764,7 +2737,7 @@ variable CATCH-N  variable FACTS
 : CP-ENSURE ( n -- ) {: need:n :}
    need CP-CAP @ <= IF EXIT THEN
    need CP-CAP @ 2 * max CP-INIT max {: cap:n :}
-   CP-P @ CP-CAP @ 32 * cap 32 * SR-GROW CP-P !
+   CP-P @ CP-CAP @ 32 * cap 32 * ARENA-BYTES-GROW CP-P !
    cap CP-CAP ! ;
 : CP-NEW ( n n n n -- n ) {: kind:n id:n type:n other:n :}
    CATCH-PF-N @ 1 + CP-ENSURE
@@ -4654,7 +4627,7 @@ EXPORT CHECK:QXOA
 EXPORT CHECK:FLOW-N
 EXPORT CHECK:TWALK-D
 EXPORT CHECK:R-RES
-EXPORT CHECK:SR-GROW
+EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 EXPORT CHECK:STALE-NEW
 EXPORT CHECK:STALE-ROW-CATCH
 EXPORT CHECK:STALE-ROW?
@@ -4677,7 +4650,7 @@ EXPORT CHECK:MK-PLACE
 : LIST+ ( n -- )
    LIST-N @ 1+ LIST-CAP @ > IF
       LIST-CAP @ 2 * 16 max {: nc:n :}
-      LIST-P @ LIST-CAP @ cells nc cells SR-GROW LIST-P !
+      LIST-P @ LIST-CAP @ cells nc cells ARENA-BYTES-GROW LIST-P !
       nc LIST-CAP !
    THEN
    LIST-N @ cells LIST-P @ + !
@@ -4775,7 +4748,7 @@ EXPORT CHECK:MK-PLACE
 : PAIR+ ( n -- ) {: a:n :}
    PAIR-N @ 1+ PAIR-CAP @ > IF
       PAIR-CAP @ 2 * 8 max {: nc:n :}
-      PAIR-P @ PAIR-CAP @ 2 * cells nc 2 * cells SR-GROW PAIR-P !
+      PAIR-P @ PAIR-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW PAIR-P !
       nc PAIR-CAP !
    THEN
    a PAIR-N @ 2 * cells PAIR-P @ + !
@@ -4927,7 +4900,7 @@ EXPORT CHECK:MK-PLACE
    OWN-MODE? IF EXIT THEN
    COPIES-N @ 1+ COPIES-CAP @ > IF
       COPIES-CAP @ 2 * 8 max {: nc:n :}
-      COPIES-P @ COPIES-CAP @ 2 * cells nc 2 * cells SR-GROW COPIES-P !
+      COPIES-P @ COPIES-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW COPIES-P !
       nc COPIES-CAP !
    THEN
    old COPIES-N @ 2 * cells COPIES-P @ + !
@@ -5048,7 +5021,7 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
 : RUNC+ ( n n -- ) {: x:n c:n :}
    RUNC-N @ 1+ RUNC-CAP @ > IF
       RUNC-CAP @ 2 * 8 max {: nc:n :}
-      RUNC-P @ RUNC-CAP @ 2 * cells nc 2 * cells SR-GROW RUNC-P !
+      RUNC-P @ RUNC-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW RUNC-P !
       nc RUNC-CAP !
    THEN
    x RUNC-N @ 2 * cells RUNC-P @ + !
@@ -6776,7 +6749,7 @@ TABLE-BASE HOLD-KF-P   variable HOLD-KF-CAP
    {: need:n :}
    need HOLD-CAP @ <= IF exit THEN
    need HOLD-CAP @ 2 * max HOLD-INIT max {: nc:n :}
-   HOLD-P @ HOLD-CAP @ cells nc cells SR-GROW HOLD-P !
+   HOLD-P @ HOLD-CAP @ cells nc cells ARENA-BYTES-GROW HOLD-P !
    nc HOLD-CAP ! ;
 
 
@@ -6784,21 +6757,21 @@ TABLE-BASE HOLD-KF-P   variable HOLD-KF-CAP
    {: need:n :}
    need HOLD-I-CAP @ <= IF exit THEN
    need HOLD-I-CAP @ 2 * max HOLD-I-INIT max {: nc:n :}
-   HOLD-I-P @ HOLD-I-CAP @ cells nc cells SR-GROW HOLD-I-P !
+   HOLD-I-P @ HOLD-I-CAP @ cells nc cells ARENA-BYTES-GROW HOLD-I-P !
    nc HOLD-I-CAP ! ;
 
 
 : HOLD-IX-ENSURE ( -- )   \ a cell per var id
    TV-CAP @ {: nc:n :}
    nc HOLD-IX-CAP @ <= IF exit THEN
-   HOLD-IX-P @ HOLD-IX-CAP @ cells nc cells SR-GROW HOLD-IX-P !
+   HOLD-IX-P @ HOLD-IX-CAP @ cells nc cells ARENA-BYTES-GROW HOLD-IX-P !
    nc HOLD-IX-CAP ! ;
 
 
 : HOLD-KF-ENSURE ( -- )   \ a cell per var id
    TV-CAP @ {: nc:n :}
    nc HOLD-KF-CAP @ <= IF exit THEN
-   HOLD-KF-P @ HOLD-KF-CAP @ cells nc cells SR-GROW HOLD-KF-P !
+   HOLD-KF-P @ HOLD-KF-CAP @ cells nc cells ARENA-BYTES-GROW HOLD-KF-P !
    nc HOLD-KF-CAP ! ;
 
 
@@ -7227,7 +7200,7 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    DUE-N @ {: k:n :}
    k 1+ DUE-CAP @ > IF
       DUE-CAP @ 2 * 8 max {: nc:n :}
-      DUE-P @ DUE-CAP @ DUE-WIDTH * cells nc DUE-WIDTH * cells SR-GROW DUE-P !
+      DUE-P @ DUE-CAP @ DUE-WIDTH * cells nc DUE-WIDTH * cells ARENA-BYTES-GROW DUE-P !
       nc DUE-CAP !
    THEN
    k 0 9 TRAIL-LINK  k 1+ DUE-N !
@@ -9985,7 +9958,7 @@ $10 constant LOST-INIT
 : LOST-ENSURE ( n -- ) {: need:n :}
    need LOST-CAP @ <= IF EXIT THEN
    need LOST-CAP @ 2 * max LOST-INIT max {: cap:n :}
-   LOSTS-P @ LOST-CAP @ LOST-REC * cap LOST-REC * SR-GROW LOSTS-P !
+   LOSTS-P @ LOST-CAP @ LOST-REC * cap LOST-REC * ARENA-BYTES-GROW LOSTS-P !
    cap LOST-CAP ! ;
 
 : LOST-ENTRY ( n -- ^n ) LOST-REC * LOSTS + ;
@@ -15077,17 +15050,18 @@ variable EI-MEMO-N   variable EI-MEMO-GEN
    s EI-MEMO-LIVE? 0= IF EXIT THEN
    s CELL + @  s 2 cells + @  EI-MEMO-PUT ;
 
-\ A take answers zero bytes: every new slot is empty.
+\ A fresh mapping reads zero: every new slot is empty.
 : EI-MEMO-GROW ( -- )
    EI-MEMO-P @ {: old:^ :}
    EI-MEMO-CAP @ {: oc:n :}
    oc 2 * EI-MEMO-INIT max {: nc:n :}
-   nc EI-MEMO-CELLS * cells SR-TAKE EI-MEMO-P !
+   nc EI-MEMO-CELLS * cells ARENA-ALLOC EI-MEMO-P !
    nc EI-MEMO-CAP !  0 EI-MEMO-N !
    0 BEGIN dup oc < WHILE
       dup EI-MEMO-CELLS * cells old + EI-MEMO-MOVE
       1 +
-   REPEAT drop ;
+   REPEAT drop
+   old oc EI-MEMO-CELLS * cells ARENA-ABANDON ;
 
 : EI-MEMO@ ( n -- n ) {: key:n :}
    EI-MEMO-CAP @ 0= IF 0 EXIT THEN
@@ -17660,8 +17634,8 @@ TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
    {: need:n :}
    need LVM-CAP @ <= IF exit THEN
    need LVM-CAP @ 2 * max LVM-INIT max {: nc:n :}
-   LVM-IN-P @ LVM-CAP @ cells nc cells SR-GROW LVM-IN-P !
-   LVM-OUT-P @ LVM-CAP @ cells nc cells SR-GROW LVM-OUT-P !
+   LVM-IN-P @ LVM-CAP @ cells nc cells ARENA-BYTES-GROW LVM-IN-P !
+   LVM-OUT-P @ LVM-CAP @ cells nc cells ARENA-BYTES-GROW LVM-OUT-P !
    nc LVM-CAP ! ;
 
 
@@ -17813,7 +17787,7 @@ create RECUR-MARK NP-CAP cells allot
 : RECUR-INST+ ( n n n n n -- ) {: id:n v:n s:n ix:n u:n :}
    RECUR-INST-N @ 1 + 5 * RECUR-INST-CAP @ > IF
       RECUR-INST-CAP @ 2 * 16 max {: nc:n :}
-      RECUR-INST-P @ RECUR-INST-CAP @ cells nc cells SR-GROW RECUR-INST-P !
+      RECUR-INST-P @ RECUR-INST-CAP @ cells nc cells ARENA-BYTES-GROW RECUR-INST-P !
       nc RECUR-INST-CAP !
    THEN
    RECUR-INST-N @ 5 * cells RECUR-INST-P @ + {: r:^ :}
@@ -18212,7 +18186,7 @@ TABLE-BASE CALL-MINT-P     variable CALL-MINT-CAP   variable CALL-MINT-N
 : CALL-MINT+ ( n -- )
    CALL-MINT-N @ 1+ CALL-MINT-CAP @ > IF
       CALL-MINT-CAP @ 2 * 16 max {: nc:n :}
-      CALL-MINT-P @ CALL-MINT-CAP @ cells nc cells SR-GROW CALL-MINT-P !
+      CALL-MINT-P @ CALL-MINT-CAP @ cells nc cells ARENA-BYTES-GROW CALL-MINT-P !
       nc CALL-MINT-CAP !
    THEN
    CALL-MINT-N @ cells CALL-MINT-P @ + !
@@ -22451,7 +22425,7 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED?
 : OWNQ+ ( n -- ) {: q:n :}
    OWNQ-N @ 1+ OWNQ-CAP @ > IF
       OWNQ-CAP @ 2 * 8 max {: nc:n :}
-      OWNQ-P @ OWNQ-CAP @ 2 * cells nc 2 * cells SR-GROW OWNQ-P !
+      OWNQ-P @ OWNQ-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW OWNQ-P !
       nc OWNQ-CAP !
    THEN
    OWNQ-N @ 2 * cells OWNQ-P @ + {: rec:^ :}
@@ -24956,7 +24930,7 @@ TABLE-BASE WFPS-P     variable WFP-CAP   variable WFP-N   \ the places
 : WF-ENSURE ( n -- ) {: need:n :}
    need WF-CAP @ <= if exit then
    need WF-GROW-CAP {: cap:n :}
-   WFS-P @ WF-CAP @ WF-REC * cap WF-REC * SR-GROW WFS-P !
+   WFS-P @ WF-CAP @ WF-REC * cap WF-REC * ARENA-BYTES-GROW WFS-P !
    cap WF-CAP ! ;
 
 : WF-ENTRY ( n -- ^n ) WF-REC * WFS + ;
@@ -24972,7 +24946,7 @@ TABLE-BASE WFPS-P     variable WFP-CAP   variable WFP-N   \ the places
 : WFP-ENSURE ( n -- ) {: need:n :}
    need WFP-CAP @ <= IF EXIT THEN
    need WFP-CAP @ 2 * max WFP-INIT max {: cap:n :}
-   WFPS-P @ WFP-CAP @ WFP-REC * cap WFP-REC * SR-GROW WFPS-P !
+   WFPS-P @ WFP-CAP @ WFP-REC * cap WFP-REC * ARENA-BYTES-GROW WFPS-P !
    cap WFP-CAP ! ;
 
 : WFP@ ( n -- ^n ) WFP-REC * WFPS-P @ + ;
@@ -25169,7 +25143,7 @@ $10 constant WFN-INIT
 : WFN-ENSURE ( n -- ) {: need:n :}
    need WFN-CAP @ <= IF EXIT THEN
    need WFN-CAP @ 2 * max WFN-INIT max {: cap:n :}
-   WFNS-P @ WFN-CAP @ WFN-REC * cap WFN-REC * SR-GROW WFNS-P !
+   WFNS-P @ WFN-CAP @ WFN-REC * cap WFN-REC * ARENA-BYTES-GROW WFNS-P !
    cap WFN-CAP ! ;
 
 : WFN-NOTE@ ( n -- ^n ) WFN-REC * WFNS + ;
@@ -25866,7 +25840,7 @@ TABLE-BASE NS-ROWS-P     variable NS-CAP   variable NS-SEEN   variable NS-CHANGE
 : NS-ENSURE ( n -- ) {: need:n :}
    need NS-CAP @ <= IF EXIT THEN
    need NS-CAP @ 2 * max 64 max {: nc:n :}
-   NS-ROWS-P @ NS-CAP @ cells nc cells SR-GROW NS-ROWS-P !
+   NS-ROWS-P @ NS-CAP @ cells nc cells ARENA-BYTES-GROW NS-ROWS-P !
    nc NS-CAP ! ;
 
 : NS-PUT ( n n -- ) {: wid:n i:n :}
@@ -26231,8 +26205,8 @@ variable XG-N   variable XG-TN   variable XG-ROW
 : XG-GROUPS-ENSURE ( n -- ) {: need:n :}
    need XG-GROUP-CAP @ <= IF EXIT THEN
    need XG-GROUP-CAP @ 2 * max XG-INIT max {: nc:n :}
-   XG-START-P @ XG-GROUP-CAP @ cells nc cells SR-GROW XG-START-P !
-   XG-LEN-P @ XG-GROUP-CAP @ cells nc cells SR-GROW XG-LEN-P !
+   XG-START-P @ XG-GROUP-CAP @ cells nc cells ARENA-BYTES-GROW XG-START-P !
+   XG-LEN-P @ XG-GROUP-CAP @ cells nc cells ARENA-BYTES-GROW XG-LEN-P !
    nc XG-GROUP-CAP ! ;
 
 : XG-T+ ( n n -- ) {: term:n node:n :}   \ term and occurrence travel together
@@ -26557,17 +26531,17 @@ TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-C
 : LOC-ENSURE ( n -- ) {: need:n :}
    need LOC-CAP @ <= IF EXIT THEN
    need LOC-CAP @ 2 * max LOC-INIT max {: nc:n :}
-   LOCEND-P @ LOC-CAP @ cells nc cells SR-GROW LOCEND-P !
-   LOCTV-P @ LOC-CAP @ cells nc cells SR-GROW LOCTV-P !
-   LOCSHOW-P @ LOC-CAP @ cells nc cells SR-GROW LOCSHOW-P !
-   LOCW-P @ LOC-CAP @ cells nc cells SR-GROW LOCW-P !
-   LOCVAL-P @ LOC-CAP @ cells nc cells SR-GROW LOCVAL-P !
-   LOCSEQIX-P @ LOC-CAP @ cells nc cells SR-GROW LOCSEQIX-P !
+   LOCEND-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCEND-P !
+   LOCTV-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCTV-P !
+   LOCSHOW-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCSHOW-P !
+   LOCW-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCW-P !
+   LOCVAL-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCVAL-P !
+   LOCSEQIX-P @ LOC-CAP @ cells nc cells ARENA-BYTES-GROW LOCSEQIX-P !
    nc LOC-CAP ! ;
 : LOCNB-ENSURE ( n -- ) {: need:n :}
    need LOCNB-CAP @ <= IF EXIT THEN
    need LOCNB-CAP @ 2 * max LOC-INIT 16 * max {: nc:n :}
-   LOCNB-P @ LOCNB-CAP @ nc SR-GROW LOCNB-P !
+   LOCNB-P @ LOCNB-CAP @ nc ARENA-BYTES-GROW LOCNB-P !
    nc LOCNB-CAP ! ;
 : LOC-START ( n -- n ) {: idx:n :}
    idx 0= IF 0 EXIT THEN
@@ -26583,8 +26557,8 @@ TABLE-BASE LOC-HW-P     variable LOC-HW-CAP   variable LOCSEQ   TABLE-BASE LOC-C
 : LOC-HW-ENSURE ( n -- ) {: need:n :}
    need LOC-HW-CAP @ <= IF EXIT THEN
    need LOC-HW-GROW-CAP {: cap:n :}
-   LOC-HW-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-HW-P !
-   LOC-CLASS-P @ LOC-HW-CAP @ cells cap cells SR-GROW LOC-CLASS-P !
+   LOC-HW-P @ LOC-HW-CAP @ cells cap cells ARENA-BYTES-GROW LOC-HW-P !
+   LOC-CLASS-P @ LOC-HW-CAP @ cells cap cells ARENA-BYTES-GROW LOC-CLASS-P !
    cap LOC-HW-CAP ! ;
 : LOCW-HW@ ( n -- n ) cells LOC-HW + @ ;
 \ Bind n's class (WF-FAM-OPEN).
@@ -27518,7 +27492,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : OWNB+ ( n n -- ) {: id:n term:n :}
    OWNB-N @ 1+ OWNB-CAP @ > IF
       OWNB-CAP @ 2 * 8 max {: nc:n :}
-      OWNB-P @ OWNB-CAP @ 2 * cells nc 2 * cells SR-GROW OWNB-P !
+      OWNB-P @ OWNB-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW OWNB-P !
       nc OWNB-CAP !
    THEN
    OWNB-N @ 2 * cells OWNB-P @ + {: rec:^ :}

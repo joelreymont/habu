@@ -38,9 +38,8 @@ global
 \ A caller of either copy holding a byte count passes it rounded up to cells.
 \ The rounded read stays mapped because every source is a page-granular map-anon
 \ mapping or lies inside DATA; the rounded write stays inside the destination
-\ because that is a fresh map-anon mapping (whole pages), CHECKER-REG:GROW's
-\ whole cells at a build's `here`, or an SR-TAKE, which starts the next take on
-\ a cell boundary past it.
+\ because that is a fresh map-anon mapping (whole pages) or CHECKER-REG:GROW's
+\ whole cells at a build's `here`.
 : ARENA-CELLS-COPY ( ^a ^a n -- ) {: src:^ dst:^ n:n :}
    n 0 ?do
       src i cells + BYTE-VIEW CELL-VIEW @  dst i cells + BYTE-VIEW CELL-VIEW !
