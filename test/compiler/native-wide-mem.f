@@ -39,6 +39,56 @@ STRUCTURE col
   FIELD al n
 ;STRUCTURE
 
+\ Twenty cells, more than any target's virtual stack holds, so a load of it
+\ evicts while its cells are still being read.
+STRUCTURE w20
+  FIELD f0 n
+  FIELD f1 n
+  FIELD f2 n
+  FIELD f3 n
+  FIELD f4 n
+  FIELD f5 n
+  FIELD f6 n
+  FIELD f7 n
+  FIELD f8 n
+  FIELD f9 n
+  FIELD f10 n
+  FIELD f11 n
+  FIELD f12 n
+  FIELD f13 n
+  FIELD f14 n
+  FIELD f15 n
+  FIELD f16 n
+  FIELD f17 n
+  FIELD f18 n
+  FIELD f19 n
+;STRUCTURE
+
+\ Twenty cells, four bools among them, two in adjacent bytes: more than any
+\ target's virtual stack holds, so a whole fetch evicts and a whole store fills.
+STRUCTURE w20b DERIVE addr
+  FIELD f0 n
+  FIELD b0 bool
+  FIELD f1 n
+  FIELD f2 n
+  FIELD f3 n
+  FIELD f4 n
+  FIELD b1 bool
+  FIELD f5 n
+  FIELD f6 n
+  FIELD f7 n
+  FIELD f8 n
+  FIELD f9 n
+  FIELD b2 bool
+  FIELD b3 bool
+  FIELD f10 n
+  FIELD f11 n
+  FIELD f12 n
+  FIELD f13 n
+  FIELD f14 n
+  FIELD f15 n
+;STRUCTURE
+
 \ A TAGGED family: a value read out of memory must leave a bundle a dispatch
 \ accepts.
 SUMTYPE bx
@@ -69,6 +119,8 @@ private
 4 TYPED-BUFFER W1-AT w1
 4 TYPED-BUFFER W2-AT w2
 4 TYPED-BUFFER W3-AT w3
+4 TYPED-BUFFER W20-AT w20
+4 TYPED-BUFFER W20B-AT w20b
 4 TYPED-BUFFER COL-AT col
 4 TYPED-BUFFER BX-AT bx
 4 TYPED-BUFFER OP-AT opt2<pt>
@@ -91,6 +143,9 @@ CAST: W2>CELLS ( ^w2 -- ^n )
 
 : W2-SCALAR@ ( n -- n )
    W2-SCALAR-AT @ ;
+
+CAST: W20>CELLS ( ^w20 -- ^n )
+: W20-CELL ( n n -- ^n ) swap W20-AT W20>CELLS swap cells + ;
 
 \ ---- the production programs under test --------------------------------------
 : E-L1 ( n -- n )
@@ -198,6 +253,41 @@ CAST: W2>CELLS ( ^w2 -- ^n )
    W2-AT @ NWM-W2:UNMAKE 3 * swap 5 * + ;
 
 
+\ ---- a record wider than the virtual stack, loaded above a shared vreg -------
+\ AN ADDRESS AN ENTRY BELOW STILL HOLDS. `dup @` loads through the vreg the
+\ copy under it shares, and the load evicts that copy before its last cell.
+: E-DUP-COPY ( n n -- )
+   {: from:n to:n :}
+   from W20-AT dup @ to W20-AT ! drop ;
+
+\ TWO ENTRIES IN ONE VREG AT DIFFERENT OFFSETS UNDER THE LOAD. Evicting the lower
+\ one adds its offset into a fresh vreg while the load holds the address's.
+: E-PAIR-COPY ( n n n -- n )
+   {: k:n from:n to:n :}
+   from W20-AT {: src:^w20 :}  to W20-AT {: dst:^w20 :}
+   k 8 + k src @ dst ! + ;
+
+
+\ ---- bools among a wide record's cells ---------------------------------------
+\ 256 out of an undeclared cell is a true bool whose low byte is 0, so a whole
+\ store gives b0's byte $FF only by writing its truth.
+variable W20B-RAW
+
+: E-W20B-MAKE ( n -- ) {: k:n :}
+   256 W20B-RAW !
+   3 W20B-RAW @ 10 17 24 31 false 38 45 52 59 66 true false 73 80 87 94 101 108
+   NWM-W20B:MAKE k W20B-AT ! ;
+
+: E-W20B-COPY ( n n -- ) {: from:n to:n :} from W20B-AT @ to W20B-AT ! ;
+
+: W20B-BYTE ( ^bool -- n ) byte-view c@ ;
+
+\ `true xor` answers 0 only for a fetched -1, so b2 read from a whole fetch is a
+\ flag, never its byte.
+: E-W20B-B2 ( n -- bool )
+   W20B-AT @ NWM-W20B:UNMAKE  2drop 2drop 2drop drop  {: b2:bool :}
+   2drop 2drop 2drop 2drop 2drop 2drop  b2 true xor ;
+
 \ Dynamic compilation is needed only for the checker-rejection probe.
 : EV-RC ( str -- n )
    NATIVE-EVAL:DEFINE-RC ;
@@ -265,6 +355,36 @@ CAST: W2>CELLS ( ^w2 -- ^n )
    0 E-CMT 27 T=
    0 E-STR 27 T= ;
 
+: DUP-WIDE-CASE ( -- )
+   s" a record wider than the virtual stack copies through a shared address" T-LABEL
+   20 0 ?do i 7 * 3 + 0 i W20-CELL ! 0 1 i W20-CELL ! loop
+   0 1 E-DUP-COPY
+   20 0 ?do 1 i W20-CELL @ i 7 * 3 + T= loop ;
+
+: PAIR-WIDE-CASE ( -- )
+   s" a record wider than the virtual stack copies above a shared vreg" T-LABEL
+   20 0 ?do i 5 * 1+ 2 i W20-CELL ! 0 3 i W20-CELL ! loop
+   5 2 3 E-PAIR-COPY 18 T=
+   20 0 ?do 3 i W20-CELL @ i 5 * 1+ T= loop ;
+
+: BOOL-WIDE-CASE ( -- )
+   s" a record wider than the virtual stack moves its bools whole" T-LABEL
+   0 E-W20B-MAKE
+   0 W20B-AT NWM-W20B:B0 W20B-BYTE $FF T=
+   \ A bool byte of 1 reads as true, so the copy writes $FF.
+   1 0 W20B-AT NWM-W20B:B2 byte-view c!
+   0 E-W20B-B2 bool>n 0 T=
+   0 1 E-W20B-COPY
+   1 W20B-AT {: r:^w20b :}
+   r NWM-W20B:F0 @ 3 T= r NWM-W20B:F1 @ 10 T= r NWM-W20B:F2 @ 17 T= r NWM-W20B:F3 @ 24 T=
+   r NWM-W20B:F4 @ 31 T= r NWM-W20B:F5 @ 38 T= r NWM-W20B:F6 @ 45 T= r NWM-W20B:F7 @ 52 T=
+   r NWM-W20B:F8 @ 59 T= r NWM-W20B:F9 @ 66 T= r NWM-W20B:F10 @ 73 T= r NWM-W20B:F11 @ 80 T=
+   r NWM-W20B:F12 @ 87 T= r NWM-W20B:F13 @ 94 T= r NWM-W20B:F14 @ 101 T= r NWM-W20B:F15 @ 108 T=
+   r NWM-W20B:B0 @ bool>n -1 T=  r NWM-W20B:B1 @ bool>n 0 T=
+   r NWM-W20B:B2 @ bool>n -1 T=  r NWM-W20B:B3 @ bool>n 0 T=
+   r NWM-W20B:B0 W20B-BYTE $FF T=  r NWM-W20B:B1 W20B-BYTE 0 T=
+   r NWM-W20B:B2 W20B-BYTE $FF T=  r NWM-W20B:B3 W20B-BYTE 0 T= ;
+
 : REJECTED-CASE ( -- )
    s" a cell load through a byte pointer remains a checker rejection" T-LABEL
    s" : NWM-BYTEP ( ^u8 n -- n ) drop @ ;" EV-RC 70 T= ;
@@ -282,6 +402,9 @@ public
    DISPATCH-CASE
    WIDE-INST-CASE
    OFFSET-CASE
+   DUP-WIDE-CASE
+   PAIR-WIDE-CASE
+   BOOL-WIDE-CASE
    REJECTED-CASE
    T-REPORT
    s" native-wide-mem: ok" type cr ;

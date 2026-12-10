@@ -620,10 +620,8 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 : ADD-HELD ( vreg -- ) VREG>N {: v:n :}
    VS-N @ 0 ?do i REG? i VS-VAL @ v = and if i ADD-OFF then loop ;
 
-\ The top entry in a vreg, taken off the virtual stack. The vreg stays allocated
-\ until the caller's next SPILL-ALL or RELEASE, and an entry below may still
-\ hold it: the caller writes it only once no entry holds it. No entry holds it at
-\ an offset, which ADD-OFF, seeing entries alone, would add in place.
+\ The top entry's vreg, off the stack, held at no offset. Entries below may share
+\ it, and REMOVE of the last frees it; the caller writes it only once none does.
 : TAKE ( -- vreg )
    1 ENSURE
    TOP MAT {: r:vreg :}
@@ -1712,24 +1710,61 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 \ The top as the truth a bool's byte stores, so true is $FF.
 : BOOL-TRUTH ( -- ) 1 ENSURE  TOP CONST? if [: 0<> bool>n ;] FOLD1 exit then  BOOL-VALUE ;
 
-\ A whole record's cells are fetched above its address, which is still on the
-\ stack: a bool among them is a value, not a compare a branch takes.
+\ The top address in a vreg no entry holds, and how far past the address it is;
+\ one an entry shares is copied: that entry's REMOVE, EVICT's too, frees it.
+: TAKE-BASE ( -- vreg n )
+   1 ENSURE
+   TOP VS-OFF @ {: off:n :}
+   0 TOP VS-OFF !
+   TAKE {: r:vreg :}
+   r VREG>N NO-ENTRY HOLDERS 0= if r off negate exit then
+   false ALLOC {: d:vreg :}
+   d r off EMIT-ADD
+   d 0 ;
+
+\ a's new b and the displacement of a w-byte access at off, a being b bytes
+\ past the address: a moves to off where the target cannot encode off - b.
+: REACH ( n vreg n width -- n n ) {: b:n a:vreg off:n w:width :}
+   off b - w EMIT-DISP? if b off b - exit then
+   a a off b - EMIT-ADD
+   off 0 ;
+
+\ A wide value's address leaves the stack first: it is read once, no cell moves
+\ down over it, and a bool cell is a value, not a compare a branch takes.
 : DO-FETCH ( ^u8 -- ) {: a:^ :}
    a CELLS0 {: w:n :}  0 WP @ {: p:n :}
    w 1 < if E-T0-BUNDLE throw then
    w 1 = if p 0 CELL-PLACE rot ADDR+ swap a FLOAT-CELL? FETCH if BOOL-FLAG then exit then
-   w 0 ?do i DEEP  p i CELL-PLACE rot ADDR+ swap false FETCH if BOOL-VALUE then loop
-   w 1 NIP-CELLS ;
+   TAKE-BASE {: r:vreg b:n :}
+   b w 0 ?do
+      p i CELL-PLACE {: off:n cw:width flag:bool :}
+      r off cw REACH {: disp:n :}
+      \ The base counts as an entry: EVICT's ADD-OFF may need a free vreg beside it.
+      VS-N @ 1+ VS-MAX >= if EVICT then
+      false ALLOC {: d:vreg :}
+      d r disp cw EMIT-LOAD
+      d PUSH-REG
+      flag if BOOL-VALUE then
+   loop drop
+   r RELEASE ;
 
+\ A wide value's cells store top down from where each stands, under the address
+\ taken first, so each cell and the address are read once.
 : DO-STORE ( ^u8 -- ) {: a:^ :}
    a CELLS0 {: w:n :}  0 WP @ {: p:n :}
    w 1 < if E-T0-BUNDLE throw then
    w 1 = if p 0 CELL-PLACE if SWAP1 BOOL-TRUTH SWAP1 then swap ADDR+ STORE exit then
-   w 0 ?do
-      w i - DEEP  p i CELL-PLACE if BOOL-TRUTH then  1 DEEP  swap ADDR+
-      STORE
-   loop
-   0 w 1+ NIP-CELLS ;
+   TAKE-BASE {: r:vreg b:n :}
+   b w 0 ?do
+      p w 1- i - CELL-PLACE {: off:n cw:width flag:bool :}
+      1 ENSURE
+      flag if BOOL-TRUTH then
+      cw WIDTH>N CELL = if TOP MAT-ANY else TOP MAT then {: s:vreg :}
+      r off cw REACH {: disp:n :}
+      s r disp cw EMIT-STORE
+      TOP REMOVE
+   loop drop
+   r RELEASE ;
 
 \ ---- strings -----------------------------------------------------------------
 \ A string is one token whose span is the payload; the checker reports its body,
