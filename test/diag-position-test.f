@@ -1734,7 +1734,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" message" s" `KO` takes ^box<a>; the stack holds ^box2<c>" FIELD=
    0 s" expected" s" ^box<a>" NOTE=
    0 s" found" s" ^box2<c>" NOTE=
-   0 s" inferred" s" a ^box2<a> bool -- a" NOTE=
+   0 s" inferred" s" c ^box2<c> bool -- c" NOTE=
    s" a declared variable whose root is no variable" T-LABEL
    SB-RESET
    s" STRUCTURE box<a> FIELD v a ;STRUCTURE" SB-APPEND LF+

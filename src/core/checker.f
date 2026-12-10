@@ -6735,6 +6735,13 @@ variable CALL-WANT   variable CALL-RET
    e ty RAW-BLOCK? IF x y U-FAIL EXIT THEN
    ty e 0 TV-HOLD!  how e cells TVP + ARENA-CELL! ;
 
+\ Whether resolved terms x y bind x's variable, as when it is one; a join of two binds
+\ the younger, so the older, which a catch's cells may hold, changes only as it must.
+: BIND-FIRST? ( n n -- bool ) {: x:n y:n :}
+   x ISVAR 0= IF RES-FALSE EXIT THEN
+   y ISVAR 0=  JOIN-KIND? 0=  or IF RES-TRUE EXIT THEN
+   x PAY  y PAY > ;
+
 : U-TERMS ( n n -- )
    dup ROLE-VAR!  CUR-LIT @ IF dup LIT-FREE? IF 0 CUR-LIT ! THEN THEN
    2dup {: a:n b:n :}
@@ -6765,7 +6772,7 @@ variable CALL-WANT   variable CALL-RET
    \ only a whole-bundle transport op may bind a layout cell; a stale layout
    \ cell reaches here: a typed use of the bundle, named E-STALE-READ
    2dup LAYOUT-BLOCK? IF STALE-NOTE U-FAIL ELSE
-   over ISVAR over ISVAR or IF drop ISVAR a b rot U-BIND ELSE
+   over ISVAR over ISVAR or IF BIND-FIRST? a b rot U-BIND ELSE
    over TAG T-CON =  over TAG T-CON =  and IF
      2dup CON-OK? IF 2drop ELSE U-FAIL THEN
    ELSE STALE-NOTE U-FAIL THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN THEN ;

@@ -603,6 +603,10 @@ STRUCTURE cspt
    \ an older var the body binds to an address over the literal's var: the address is stale
    s" B27 ( n n ^n -- n ) CS-GEN {: g :} [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME g CS-P-ID ;] catch drop @ nip"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+   \ an address pushed before the literal meets the literal's by binding the literal's var:
+   \ the address is intact
+   s" B28 ( -- n ) 1 2 CS-TICK2 [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME CS-TICK ;] catch drop @ nip"
+      CHECK-QUIET-CANDIDATE! -1 T=
    \ the reshaped cells above an option of open width keep their types with no throw
    1 CS-TICK !  CS-OPEN-RESHAPE-RT 0 T=  0 CS-TICK !
    \ a join of two literals that each overwrite the bundle below the address: the address is stale
