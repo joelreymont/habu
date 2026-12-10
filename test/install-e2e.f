@@ -8,7 +8,8 @@
 \ release installed before it starts, DEAD installs over every leftover a killed
 \ install can leave, and BOTH runs two installs at once. A is no jj workspace
 \ and holds a REVISION, which its installed tree keeps; that tree also holds
-\ this checkout's language card and forth.md byte for byte.
+\ this checkout's language card and forth.md byte for byte, and not the test/
+\ that A holds.
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fd.f
@@ -104,7 +105,6 @@ variable TREES-N
    INTO!
    s" src" CARRY-DIR
    s" tools" CARRY-DIR
-   s" test" CARRY-DIR
    CARRY-DOCS
    CARRY-BIN ;
 
@@ -112,6 +112,7 @@ variable TREES-N
 
 : WRITE-A ( -- )
    TREE-A$ COPY-TREE
+   s" test" CARRY-DIR
    s" src/install-race-x.f" S\" : RACE-X ( -- n ) 1 ;\n" RACE!
    s" src/install-race-y.f" S\" : RACE-Y ( -- n ) 1 ;\n" RACE!
    s" REVISION" REV-A RACE! ;
@@ -330,6 +331,11 @@ variable TREES-N
    s" an installed tree holds forth.md byte for byte" T-LABEL
    REF$ DOC-KEPT ;
 
+: NO-TEST ( -- )
+   s" an installed tree holds no test/" T-LABEL
+   LINK$ s" test" PATH FS:JOIN-PATH {: u:n :}
+   PATH u >str FS:TRY-LSTAT TFALSE ;
+
 public
 
 : RUN ( -- )
@@ -339,6 +345,7 @@ public
    LAID-OUT
    REVISION-KEPT
    DOCS-KEPT
+   NO-TEST
    IN-FLIGHT FRESH DEAD BOTH
    T-REPORT ;
 
