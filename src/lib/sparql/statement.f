@@ -72,21 +72,22 @@ STRUCTURE need DERIVE addr
    FIELD next nullable<need>
 ;STRUCTURE
 \ A rel's open text lies in a chunk of its texts, none when empty; it has a
-\ tail only for a piece, copies, a need, a view or a +SELECTS mark.
+\ tail only for a piece, copies, a need, a view or a mark.
 STRUCTURE rel DERIVE addr
    FIELD open str
    FIELD texts ^texts
    FIELD tail nullable<tail>
 ;STRUCTURE
 \ A rel's pieces, its copies, its needs, newest first, its digest, which is 0
-\ until taken, and whether +SELECTS marked it or a rel appended to it.
+\ until taken, and its marks, those set on it or a rel appended to it: bits
+\ 1 selects, 2 aggregate, 4 opens.
 STRUCTURE tail DERIVE addr
    FIELD first nullable<piece>
    FIELD last nullable<piece>
    FIELD copies n
    FIELD needs nullable<need>
    FIELD digest n
-   FIELD selects bool
+   FIELD marks u8
 ;STRUCTURE
 \ A pair holds rel rel's value to the list of FILTER conjunct `conjunct`, so
 \ it states that conjunct.
@@ -271,14 +272,37 @@ STRUCTURE ctes DERIVE addr
       ;MATCH
    again ;
 
-\ Marks the rel's text as holding a subquery a source read's test runs.
-: +SELECTS ( ^rel -- ) {: r:^ :} true r TAIL TAIL-SELECTS ! ;
+: MARKS ( ^rel -- n )
+   REL-TAIL @ MATCH nullable
+      none OF 0 ENDOF
+      some OF TAIL-MARKS c@ ENDOF
+   ;MATCH ;
 
-: SELECTS? ( ^rel -- bool )
+\ Whether the rel has a mark: as +REL's test it runs fewer instructions than
+\ MARKS 0<>.
+: MARKED? ( ^rel -- bool )
    REL-TAIL @ MATCH nullable
       none OF false ENDOF
-      some OF TAIL-SELECTS @ ENDOF
+      some OF TAIL-MARKS c@ 0<> ENDOF
    ;MATCH ;
+
+: +MARKS ( ^rel n -- )
+   {: r:^ m:n :} r TAIL TAIL-MARKS {: a:^ :} a c@ m or a c! ;
+
+\ Marks the rel's text as holding a subquery a source read's test runs.
+: +SELECTS ( ^rel -- ) 1 +MARKS ;
+
+: SELECTS? ( ^rel -- bool ) MARKS 1 and 0<> ;
+
+\ Marks the rel's text as reading an aggregate.
+: +READS-AGGREGATE ( ^rel -- ) 2 +MARKS ;
+
+: READS-AGGREGATE? ( ^rel -- bool ) MARKS 2 and 0<> ;
+
+\ Marks the rel's text as holding an open scan slot.
+: +OPENS ( ^rel -- ) 4 +MARKS ;
+
+: OPENS? ( ^rel -- bool ) MARKS 4 and 0<> ;
 
 : OPEN$ ( ^rel -- str ) REL-OPEN @ ;
 
@@ -489,7 +513,7 @@ STRUCTURE ctes DERIVE addr
 \ open text alone and r's is empty or ends at the used end, else linked.
 : +REL ( ^rel ^rel -- )
    {: r:^ c:^ :}
-   c SELECTS? if r +SELECTS then
+   c MARKED? if r c MARKS +MARKS then
    r c LASTS? 0= if r c COPY-IN exit then
    c PIECES? 0= c SHORT? and
    r OPEN? 0= r REL-TEXTS @ TEXTS-LAST @ r NULLABLE:SOME = or and
@@ -542,7 +566,7 @@ STRUCTURE ctes DERIVE addr
 \ LASTS?, else copied in.
 : +VIEW ( ^rel ^rel -- )
    {: r:^ c:^ :}
-   c SELECTS? if r +SELECTS then
+   c MARKED? if r c MARKS +MARKS then
    r c LASTS? 0= if r c COPY-IN exit then
    c NULLABLE:NONE END-OPEN
    r c c REL-FIRST@ c REL-LAST@ c REL-COPIES@ c REL-NEEDS@ +SPAN ;

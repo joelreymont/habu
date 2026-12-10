@@ -219,22 +219,14 @@ STRUCTURE keyed DERIVE addr
    {: plan out:^ u:^ gb:^ first:bool :}
    plan out gb first +SELECT-AS plan out u +ANY-ROW ;
 
-\ Whether no condition of b's WHERE holds a term of the query, so none
-\ narrows its source's scan.
-: OWN-TESTS? ( ^relation -- bool )
-   {: b:^ :}
-   b RELATION-WHERE @ CLAUSE-CONDITIONS @ {: es:^ :}
-   es VEC:COUNT 0 ?do
-      es i VEC:AT CONDITION-TERM @ if false unloop exit then
-   loop true ;
-
-\ u, or where its FROM is only a rows read of an origin with a `scan` S and
-\ no condition of its WHERE holds a term of the query, a copy reading S.
+\ u, or where its FROM begins with a rows read of an origin with a `scan` S
+\ and it is WHOLE?, a copy reading S.
 : SCAN-READ ( ^plan ^relation -- ^relation )
    {: plan u:^ :}
    u RELATION-READ @ {: rd:^ :}
-   rd NULL-PTR = u RELATION-JOINED? or if u exit then
-   u RELATION-WHERE @ NULL-PTR <> if u OWN-TESTS? 0= if u exit then then
+   rd NULL-PTR = if u exit then
+   u RELATION-WHERE @ NULL-PTR = if u RELATION-JOINED? else u WHOLE? 0= then
+   if u exit then
    plan WORK-AL [type] relation ALLOC:NEW {: c:^ :} u @ c !
    plan rd ROWS-READ-ORIGIN @ rd ROWS-READ-TEST @ rd ROWS-READ-NUMBER @
    SCAN-FROM c RELATION-FROM ! c ;
@@ -558,7 +550,7 @@ STRUCTURE grouping DERIVE addr
    FIELD cols ^VEC:vector<binding>
    FIELD aggregate ^aggregate  \ NULL-PTR for the WHERE's
    FIELD texts ^texts  \ of the kept firsts and rests
-   FIELD own bool  \ no leaf's condition holds a term of the query
+   FIELD own bool  \ every leaf is WHOLE?
    FIELD tested bool  \ some rest has an operand test, else all are the WHERE's
 ;STRUCTURE
 
@@ -663,7 +655,7 @@ STRUCTURE grouping DERIVE addr
    plan b RELATION-WHERE @ HOLDS-FALSE? if
       rg END-FORM work mark ARENA:CUT exit
    then
-   g GROUPING-OWN @ if b OWN-TESTS? g GROUPING-OWN ! then
+   g GROUPING-OWN @ if b WHOLE? g GROUPING-OWN ! then
    plan g b LEAF-REST {: r:^ :}
    plan g b RELATION-WHERE @ GROUP-OF {: x:n :} rg END-FORM
    r EMPTY? if 1 g GROUPING-GROUPS @ x VEC:AT GROUP-PLAIN +!

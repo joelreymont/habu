@@ -1561,6 +1561,18 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 \ `rows` c or d, or that a variable's column holds a value.
 : +OWN-TEST ( ^plan ^clause ^rel -- ) false +TESTED ;
 
+\ Whether nothing narrows r's read of its source: r joins nothing and each
+\ condition of its WHERE that holds a term of the query reads an aggregate.
+: WHOLE? ( ^relation -- bool )
+   {: r:^ :}
+   r RELATION-JOINED? if false exit then
+   r RELATION-WHERE @ CLAUSE-CONDITIONS @ {: es:^ :}
+   es VEC:COUNT 0 ?do
+      es i VEC:AT {: e:^ :}
+      e CONDITION-TERM @ e CONDITION-SQL @ READS-AGGREGATE? 0= and
+      if false unloop exit then
+   loop true ;
+
 \ Col k of the clause, from 1.
 : COL-OF ( ^clause n -- ^col ) 1- swap CLAUSE-COLS @ swap VEC:AT ;
 
