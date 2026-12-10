@@ -1453,6 +1453,8 @@ variable QEN
 TABLE-BASE QEA-P   TABLE-BASE QXDA-P   TABLE-BASE QXRA-P
 TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXKA-P
 TABLE-BASE QXOG-P   \ the OCC-GEN of the walk that found nothing under each quotation
+TABLE-BASE QXCPG-P   \ the TWALK-GEN of the E-COPY that last copied each quotation term
+TABLE-BASE QXCPO-P   \ the node offset that copy answered
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1468,6 +1470,8 @@ variable QE-CAP
 \ quotation known only by its type keeps none.
 : QXKA ( -- ^n ) QXKA-P @ ;
 : QXOG ( -- ^n ) QXOG-P @ ;
+: QXCPG ( -- ^n ) QXCPG-P @ ;
+: QXCPO ( -- ^n ) QXCPO-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1479,6 +1483,8 @@ variable QE-CAP
    QXFA-P @ QE-CAP @ cells nc cells SR-GROW QXFA-P !
    QXKA-P @ QE-CAP @ cells nc cells SR-GROW QXKA-P !
    QXOG-P @ QE-CAP @ cells nc cells SR-GROW QXOG-P !
+   QXCPG-P @ QE-CAP @ cells nc cells SR-GROW QXCPG-P !
+   QXCPO-P @ QE-CAP @ cells nc cells SR-GROW QXCPO-P !
    nc QE-CAP ! ;
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
@@ -14468,14 +14474,24 @@ UIX-RESET
          r>
       endof
       T-QUOT of
-         EN-QUOT E-NODE-NEW E-WOFF >r
-         x E-RES Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
-         x E-RES Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.B !
-         x E-RES Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.C !
-         x E-RES Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.D !
-         x E-RES Q>FACTS dup TYPE-FACTS swap CTL-OPAQUE CTL-ENTRY or and or r@ E-WPTR EN.E !
-         x E-RES Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.I !
-         r>
+         \ A repeat of a quotation term answers its first copy; a copy that met
+         \ a live scope is not kept, since each cell holding it must see the scope.
+         x E-RES PAY {: qid:n :}
+         qid cells QXCPG + @ TWALK-GEN @ = IF qid cells QXCPO + @ EXIT THEN
+         TOP-SCOPE-SEEN @ {: outer:n :}  0 TOP-SCOPE-SEEN !
+         EN-QUOT E-NODE-NEW E-WOFF {: noff:n :}
+         x E-RES Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.A !
+         x E-RES Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.B !
+         x E-RES Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.C !
+         x E-RES Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.D !
+         x E-RES Q>FACTS dup TYPE-FACTS swap CTL-OPAQUE CTL-ENTRY or and or noff E-WPTR EN.E !
+         x E-RES Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.I !
+         noff E-INTERN {: off:n :}
+         TOP-SCOPE-SEEN @ 0= IF
+            TWALK-GEN @ qid cells QXCPG + !  off qid cells QXCPO + !
+         THEN
+         TOP-SCOPE-SEEN @ outer or TOP-SCOPE-SEEN !
+         off EXIT
       endof
       T-FORALL of
          EN-FORALL E-NODE-NEW E-WOFF >r
