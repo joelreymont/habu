@@ -522,13 +522,13 @@ undefine include
    ERR$ S\" = expected: ^a\n" STR:CONTAINS? TTRUE
    ERR$ S\" = found: ^u8\n" STR:CONTAINS? TTRUE ;
 
-\ `!` binds its pointee before its value pair fails, so expected and found name
-\ one pointee.
+\ `!` through an undeclared cell binds its pointee before its value pair fails,
+\ so expected and found name one pointee; the value is a fresh fenced letter.
 : TEST-RAW-CELL-BINDS ( -- )
    s" a nominal value stored through an untyped cell shows the bound pointee" T-LABEL
    S\" variable LRD-RV : LRD-RX ( -- ) s\" hi\" LRD-RV ! ;"
       s" error[E-MISMATCH]: raw storage cell" s" :1:47" CF-RUN
-   ERR$ S\" = expected: a ^a\n  = found: str ^a\n" STR:CONTAINS? TTRUE ;
+   ERR$ S\" = expected: a ^b\n  = found: str ^b\n" STR:CONTAINS? TTRUE ;
 
 \ The failing pair rewrites a slot an earlier pair bound; found shows that slot
 \ as it stood when the failing pair began, so the free pointee stays free.
