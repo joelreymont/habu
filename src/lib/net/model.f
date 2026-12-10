@@ -6936,14 +6936,15 @@ public
    ;MATCH ;
 
 \ Waits for a started call to land, makes it idle and throws its fault, else
-\ keeps its result for CONTENT$ or VECTOR@. A count keeps its finished input
-\ for the next CHAT or START and leaves no result; so does a compaction, its
-\ input the window. A chat uses its finished input up only when it ends
-\ without a fault: one that faults keeps it, as a count, a compaction and an
-\ embed keep theirs, and PURPOSE! then START or CHAT sends it again. It waits
-\ through a resend TIER-RESEND! makes, and through each rest RESEND-WAIT!
-\ makes or hold PACE! makes, parked until it is due or a CANCEL or stop wakes
-\ it. A landed call first runs the recorder and journal put a halt cut.
+\ keeps its result for CONTENT$, OUTPUT$ or VECTOR@. A count keeps its finished
+\ input for the next CHAT or START and leaves no result; a compaction keeps its
+\ window as that input and as its result. A chat uses its finished input up
+\ only when it ends without a fault: one that faults keeps it, as a count, a
+\ compaction and an embed keep theirs, and PURPOSE! then START or CHAT sends
+\ it again. It waits through a resend TIER-RESEND! makes, and through each
+\ rest RESEND-WAIT! makes or hold PACE! makes, parked until it is due or a
+\ CANCEL or stop wakes it. A landed call first runs the recorder and journal
+\ put a halt cut.
 : AWAIT ( ^call -- )
    {: c :}
    c REQUIRE-OPEN

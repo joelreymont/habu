@@ -4,10 +4,10 @@
 \ setters, such as API-KEY!, CACHE-KEY!, PACE! and RESEND-WAIT!, adds the
 \ text every run of its kind shares (SYSTEM+), this run's own text (PART+)
 \ and its tools (TOOL+); RUN runs its turns until a tool's success ends the
-\ run, or the spend reaches the limit, and hands its caller one line per
-\ turn and one for the ending; CLOSE frees it. AGENT keeps the call's model,
-\ effort, system text, tools, input and purpose (PURPOSE!); the caller sets
-\ none of them on the call.
+\ run, or the spend reaches the limit, hands its caller one line per turn,
+\ one per compaction and one for the ending, and answers the run's outcome;
+\ CLOSE frees it. AGENT keeps the call's model, effort, system text, tools,
+\ input and purpose (PURPOSE!); the caller sets none of them on the call.
 \ The prompt is laid out for the provider's prompt cache: the shared text is
 \ the cached system text, then this run's text, then the window, the items
 \ sent so far, to which each turn only appends. A turn sends the window with
@@ -56,6 +56,10 @@ public
 
 \ What a tool's success leads to: more turns, or the run's ending.
 ENUM ending more finished halted ;ENUM
+
+\ How a run ended: a tool finished it, a tool halted it, or the spend
+\ reached the limit.
+ENUM outcome done stopped limited ;ENUM
 
 private
 
@@ -133,6 +137,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD call ^MODEL:call
    FIELD ctx n                      \ the caller's, given to each tool body
    FIELD report [ str -- ]          \ RUN's caller's, given each line
+   FIELD ended outcome              \ the run's, set by its ending
    FIELD turns n
    FIELD limit n                    \ pico-dollars
    FIELD rated n                    \ the short-context rates' index
@@ -449,15 +454,19 @@ HEAP CALL-MEM MODEL:call
    a AGENT-WRITTEN @ a AGENT-OUTPUT @ v TOKENS+
    a AGENT-SPEND @ v DOLLARS+ s"  spent" v VEC:APPEND ;
 
-: DONE-ENDED ( ^agent -- ) {: a :} s" done" a ENDED  a REPORTED ;
+: DONE-ENDED ( ^agent -- ) {: a :}
+   construct outcome done a AGENT-ENDED !
+   s" done" a ENDED  a REPORTED ;
 
 : STOP-ENDED ( ^agent -- ) {: a :}
+   construct outcome stopped a AGENT-ENDED !
    s" stopped" a ENDED
    s" ; the reason: " a AGENT-LINE @ VEC:APPEND
    a AGENT-SAID @ VEC:BYTES a AGENT-LINE @ VEC:APPEND
    a REPORTED ;
 
 : LIMIT-ENDED ( ^agent -- ) {: a :}
+   construct outcome limited a AGENT-ENDED !
    s" limited" a ENDED
    s"  of the " a AGENT-LINE @ VEC:APPEND
    a AGENT-LIMIT @ a AGENT-LINE @ DOLLARS+
@@ -570,11 +579,22 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    a AGENT-TEXT @ GONE  a AGENT-CUT @ GONE
    a AGENT-SAID @ GONE  a AGENT-LINE @ GONE ;
 
-\ The call closed and its record freed; MODEL:CLOSE frees the call before it
-\ throws the failure of a record or put a halt cut.
+\ AWAITs the call when CANCEL marks it, answering what AWAIT throws but the
+\ E-CANCELLED the mark asked for, such as a cut record's or put's failure.
+: SETTLED ( ^MODEL:call -- n ) {: c :}
+   c MODEL:CANCEL 0= if 0 exit then
+   [: c MODEL:AWAIT ;] catch  dup MODEL:E-CANCELLED = if drop 0 then ;
+
+\ The call settled and closed whatever SETTLED answers; then SETTLED's
+\ code, if any, thrown.
+: CLOSED ( ^MODEL:call -- ) {: c :}
+   c SETTLED {: code :}  c MODEL:CLOSE
+   code 0<> if code throw then ;
+
+\ The call closed by CLOSED, and its record freed even when CLOSED throws.
 : CALL-FREED ( ^MODEL:call -- ) {: c :}
    c NULL-PTR = if exit then
-   [: c MODEL:CLOSE ;] [: c CALL-MEM-RELEASE ;] finally ;
+   [: c CLOSED ;] [: c CALL-MEM-RELEASE ;] finally ;
 
 \ Whatever the agent made closed and freed, and the agent with it.
 : FREED ( ^agent -- ) {: a :}
@@ -590,8 +610,9 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
 
 public
 
-\ An agent of the model at the effort, whose run ends once a turn brings its
-\ spend to the limit, in micro-dollars, and whose tools each get the context.
+\ An agent of the model at the effort, whose run ends once a turn or a
+\ compaction brings its spend to the limit, in micro-dollars, and whose tools
+\ each get the context.
 \ A limit not above zero is E-LIMIT and a model with no price E-PRICE, each
 \ stating what it refused; nothing is left made after a throw.
 : OPEN ( str str n n -- ^agent )
@@ -635,12 +656,17 @@ public
    schema v VEC:APPEND  v VEC:COUNT t TOOL-SCHEMA-END !
    body t TOOL-BODY !  ends t TOOL-ENDS ! ;
 
-\ The agent's turns run to its ending, each turn's line and then the
-\ ending's handed to the word. A MODEL failure throws, its tokens charged.
-: RUN ( ^agent [ str -- ] -- ) {: a report :}
+\ The agent's turns run to their outcome, which RUN answers: done, stopped or
+\ limited; each turn's and each compaction's line and then the ending's are
+\ handed to the word. A MODEL failure throws, its tokens charged. An agent
+\ runs once: after RUN returns or throws, CLOSE it. A task that may be
+\ halted CLOSEs it in a finally around RUN: only RUN's task can settle the
+\ call a halt left started.
+: RUN ( ^agent [ str -- ] -- outcome ) {: a report :}
    report a AGENT-REPORT !
    a PREPARED
-   a construct stage asking TURNING ;
+   a construct stage asking TURNING
+   a AGENT-ENDED @ ;
 
 : TURNS ( ^agent -- n ) AGENT-TURNS @ ;
 : INPUT-TOKENS ( ^agent -- n ) AGENT-INPUT @ ;

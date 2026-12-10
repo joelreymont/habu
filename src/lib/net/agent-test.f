@@ -12,8 +12,9 @@
 \ next request's count reaches it followed by a compaction of the window
 \ alone, the next turn sending the system text, the run's text and the
 \ compacted window, with the compaction's line and spend; one whose count
-\ comes back below the line going on with no compaction; and OPEN's
-\ rejections.
+\ comes back below the line going on with no compaction; RUN answering
+\ each run's outcome; a halt of the run's task while its call rests leaving
+\ CLOSE nothing to throw; and OPEN's rejections.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -26,6 +27,9 @@ require src/lib/test/assert.f
 require src/lib/string.f
 require src/lib/fmt.f
 require src/lib/secret.f
+require src/lib/task.f
+require src/lib/adt/result.f
+require src/lib/test/wait.f
 require src/lib/vector.f
 require src/lib/heap.f
 require src/lib/net/curl.f
@@ -139,6 +143,11 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : LONG ( HTTP:request HTTP:response -- ) swap SEEN DONE-CALL$ TEST-MODEL:LONG-OUTPUT! ;
 : FAILS ( HTTP:request HTTP:response -- )
    swap SEEN s" max_output_tokens" TEST-MODEL:INCOMPLETE! ;
+\ A stream cut before its reply, which a call rests on under RESEND-WAIT!
+\ for at least the minute its Retry-After asks, so HALTED's halt, sent once
+\ the rest is seen, comes while it rests.
+: CUTS ( HTTP:request HTTP:response -- )
+   swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  TEST-MODEL:CUT! ;
 
 \ look past the long-context line, then done.
 : SPILLS ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
@@ -189,6 +198,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /stops/responses" [: STOPS ;] HTTP:ROUTE
    s" POST" s" /long/responses" [: LONG ;] HTTP:ROUTE
    s" POST" s" /fails/responses" [: FAILS ;] HTTP:ROUTE
+   s" POST" s" /cuts/responses" [: CUTS ;] HTTP:ROUTE
    s" POST" s" /compacts/responses" [: SPILLS ;] HTTP:ROUTE
    s" POST" s" /compacts/responses/input_tokens" [: TALLIES ;] HTTP:ROUTE
    s" POST" s" /compacts/responses/compact" [: COMPACTS ;] HTTP:ROUTE
@@ -233,11 +243,26 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    a TOOLED
    a ;
 
-\ The run of an agent on the path, its report kept in LINES.
-: RAN ( str n [ ^AGENT:agent -- ] -- ) {: path:str limit:n check :}
+\ The outcome's place in AGENT:outcome, for T=.
+: OUTCOME# ( AGENT:outcome -- n )
+   MATCH AGENT:outcome
+      done OF 0 ENDOF
+      stopped OF 1 ENDOF
+      limited OF 2 ENDOF
+   ;MATCH ;
+
+\ RUN answered the outcome wanted.
+: ANSWERED ( AGENT:outcome AGENT:outcome -- ) {: got want :}
+   s" RUN answers how the run ended" T-LABEL
+   got OUTCOME# want OUTCOME# T= ;
+
+\ The run of an agent on the path, its report kept in LINES, its outcome
+\ the one wanted.
+: RAN ( str n AGENT:outcome [ ^AGENT:agent -- ] -- )
+   {: path:str limit:n want check :}
    FRESH
    path limit MADE {: a :}
-   [: a [: REPORT ;] AGENT:RUN  a check execute ;]
+   [: a [: REPORT ;] AGENT:RUN want ANSWERED  a check execute ;]
    [: a AGENT:CLOSE ;] finally ;
 
 
@@ -285,7 +310,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    a AGENT:CACHED-TOKENS 8 T=  a AGENT:OUTPUT-TOKENS 12 T=
    a AGENT:CACHE-WRITE-TOKENS 3 T=  a AGENT:SPEND TWO-SPEND T= ;
 
-: TWICE ( -- ) s" /two" LIMIT [: TWO-CHECKED ;] RAN ;
+: TWICE ( -- ) s" /two" LIMIT AGENT-OUTCOME:DONE [: TWO-CHECKED ;] RAN ;
 
 : ASTRAY-OUTPUT$ ( -- str )
    S\" \qno tool is named nosuch; the tools are look done stop\q" ;
@@ -299,7 +324,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    SECOND-SENT @ VEC:BYTES s" /input/4/output" AT$ ASTRAY-OUTPUT$ T$=
    LINES @ VEC:BYTES ASTRAY-LINES$ T$= ;
 
-: ASTRAYED ( -- ) s" /astray" LIMIT [: ASTRAY-CHECKED ;] RAN ;
+: ASTRAYED ( -- )
+   s" /astray" LIMIT AGENT-OUTCOME:DONE [: ASTRAY-CHECKED ;] RAN ;
 
 : LIMIT-LINES$ ( -- str )
    S\" turn 1 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nlimited after 1 turns: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent of the $0.000001 limit\n" ;
@@ -309,7 +335,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    a AGENT:TURNS 1 T=
    LINES @ VEC:BYTES LIMIT-LINES$ T$= ;
 
-: LIMITED ( -- ) s" /looks" 1 [: LIMIT-CHECKED ;] RAN ;
+: LIMITED ( -- ) s" /looks" 1 AGENT-OUTCOME:LIMITED [: LIMIT-CHECKED ;] RAN ;
 
 : STOP-LINES$ ( -- str )
    S\" turn 1 stop: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nstopped after 1 turns: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent; the reason: no account here\n" ;
@@ -319,7 +345,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    a AGENT:TURNS 1 T=
    LINES @ VEC:BYTES STOP-LINES$ T$= ;
 
-: STOPPED ( -- ) s" /stops" LIMIT [: STOP-CHECKED ;] RAN ;
+: STOPPED ( -- )
+   s" /stops" LIMIT AGENT-OUTCOME:STOPPED [: STOP-CHECKED ;] RAN ;
 
 \ 299996 input, 4 cached and 6 output tokens at terra's long-context rates,
 \ in pico-dollars.
@@ -330,12 +357,12 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    a AGENT:INPUT-TOKENS 300000 T=
    a AGENT:SPEND LONG-SPEND T= ;
 
-: LENGTHY ( -- ) s" /long" LIMIT [: LONG-CHECKED ;] RAN ;
+: LENGTHY ( -- ) s" /long" LIMIT AGENT-OUTCOME:DONE [: LONG-CHECKED ;] RAN ;
 
 : FAILED ( -- )
    s" a call that fails throws and its tokens are charged" T-LABEL
    FRESH  s" /fails" LIMIT MADE {: a :}
-   [: [: a [: REPORT ;] AGENT:RUN ;] MODEL:E-INCOMPLETE TTHROWSQ
+   [: [: a [: REPORT ;] AGENT:RUN drop ;] MODEL:E-INCOMPLETE TTHROWSQ
       a AGENT:TURNS 1 T=  a AGENT:INPUT-TOKENS 11 T=
       a AGENT:SPEND 37200000 T= ;]
    [: a AGENT:CLOSE ;] finally ;
@@ -368,7 +395,8 @@ LONG-SPEND 37200000 2 * + constant COMPACT-SPEND
    a AGENT:TURNS 2 T=  a AGENT:INPUT-TOKENS 300022 T=
    a AGENT:SPEND COMPACT-SPEND T= ;
 
-: COMPACTING ( -- ) s" /compacts" LIMIT [: COMPACT-CHECKED ;] RAN ;
+: COMPACTING ( -- )
+   s" /compacts" LIMIT AGENT-OUTCOME:DONE [: COMPACT-CHECKED ;] RAN ;
 
 : BELOW-LINES$ ( -- str )
    S\" turn 1 look: 300000 input, 4 cached, 0 cache-write, 6 output tokens, $0.600037 spent\nturn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.600074 spent\ndone after 2 turns: 300011 input, 8 cached, 0 cache-write, 12 output tokens, $0.600074 spent\n" ;
@@ -386,7 +414,39 @@ LONG-SPEND 37200000 + constant BELOW-SPEND
    LINES @ VEC:BYTES BELOW-LINES$ T$=
    a AGENT:TURNS 2 T=  a AGENT:SPEND BELOW-SPEND T= ;
 
-: SETTLED ( -- ) s" /settles" LIMIT [: BELOW-CHECKED ;] RAN ;
+: SETTLED ( -- )
+   s" /settles" LIMIT AGENT-OUTCOME:DONE [: BELOW-CHECKED ;] RAN ;
+
+\ ---- a halt while the call rests ----
+
+$10000 TASK:TASK RUN-TASK
+TYPED-VARIABLE HELD ^AGENT:agent    \ the agent RUN-TASK runs
+variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
+
+: CLOSE-KEPT ( -- ) [: HELD @ AGENT:CLOSE ;] catch CLOSE-CODE ! ;
+
+\ The agent run and closed on the task that starts its call, as MODEL asks.
+: REST-WORK ( -- )
+   [: HELD @ [: REPORT ;] AGENT:RUN drop ;] [: CLOSE-KEPT ;] finally
+   0 TASK:RETURN ;
+
+: RESTED? ( -- bool ) HELD @ AGENT:CALL MODEL:RESEND-DUE 0<> ;
+
+\ The run's task halted while its call rests; CLOSE settles the call.
+: HALTED ( -- )
+   FRESH  -1 CLOSE-CODE !
+   s" /cuts" LIMIT MADE HELD !
+   60000 HELD @ AGENT:CALL MODEL:RESEND-WAIT!
+   [: REST-WORK ;] RUN-TASK TASK:ACTIVATE
+   [: RESTED? ;] TEST-WAIT:POLL
+   RUN-TASK TASK:HALT
+   s" a halt while the call rests ends the run's task" T-LABEL
+   RUN-TASK TASK:JOIN MATCH result
+      ok OF drop false ENDOF
+      err OF drop true ENDOF
+   ;MATCH TTRUE
+   s" CLOSE settles the call a halt left resting, throwing nothing" T-LABEL
+   CLOSE-CODE @ 0 T= ;
 
 : REFUSED ( -- )
    s" OPEN rejects a model with no price and a limit not above zero" T-LABEL
@@ -404,7 +464,7 @@ LONG-SPEND 37200000 + constant BELOW-SPEND
    [: ROUTES
       SERVER-CONFIG HTTP:START
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED COMPACTING SETTLED
-      REFUSED
+      HALTED REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET
