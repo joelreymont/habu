@@ -4424,12 +4424,13 @@ defer FAMILY-OWNS ( n n n bool -- n )   \ ( fam base top maybe -- count ) forwar
    THEN
    0 ;
 
+\ The loops below hold their sum and index in locals: a lazy argument is walked
+\ from inside them, so stack items there would add up per nesting level.
 : VARIANT-OWNS ( n n n bool -- n ) {: vid:n base:n top:n maybe:bool :}
-   0
-   0 BEGIN dup vid SUMV-PAY-N < WHILE
-      vid over SUMV-PAY-ROOT SCHEMA-ROOT@ base top maybe NODE-OWNS
-      rot + swap
-      1 +
+   0 0 BEGIN dup vid SUMV-PAY-N < WHILE
+      {: acc:n idx:n :}
+      vid idx SUMV-PAY-ROOT SCHEMA-ROOT@ base top maybe NODE-OWNS acc +
+      idx 1 +
    REPEAT drop ;
 
 \ A buffer field's schema names its element, which counts once.
@@ -4438,19 +4439,17 @@ defer FAMILY-OWNS ( n n n bool -- n )   \ ( fam base top maybe -- count ) forwar
    fam C2-MUT-FAM @ = IF 1 EXIT THEN
    fam C2-RECORDS-FAM @ = IF 1 EXIT THEN
    fam TFAM-PRODUCT? IF
-      0
-      0 BEGIN dup fam TFAM-FLD-COUNT@ < WHILE
-         fam TFAM-FLD-START@ over + PF-SCH@ SCHEMA-ROOT@ base top maybe NODE-OWNS
-         rot + swap
-         1 +
+      0 0 BEGIN dup fam TFAM-FLD-COUNT@ < WHILE
+         {: acc:n idx:n :}
+         fam TFAM-FLD-START@ idx + PF-SCH@ SCHEMA-ROOT@ base top maybe NODE-OWNS acc +
+         idx 1 +
       REPEAT drop EXIT
    THEN
    fam TFAM-SUM? fam TFAM-ENUM? or IF
-      0
-      0 BEGIN dup fam TFAM-VAR-COUNT@ < WHILE
-         fam TFAM-VAR-START@ over + base top maybe VARIANT-OWNS
-         rot max swap
-         1 +
+      0 0 BEGIN dup fam TFAM-VAR-COUNT@ < WHILE
+         {: acc:n idx:n :}
+         fam TFAM-VAR-START@ idx + base top maybe VARIANT-OWNS acc max
+         idx 1 +
       REPEAT drop EXIT
    THEN
    0 ;
