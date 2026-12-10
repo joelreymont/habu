@@ -67,7 +67,6 @@ $FFFFFFFF constant INT-MASK        \ sa_flags is an int; the cell read carries i
 120 constant TASK-SLEEP-MS
 
 400 constant RACE-WINDOW-MS        \ the window both racing tasks give their WAIT
-80 constant RACE-ARM-MS            \ both tasks are inside poll before the raise
 1 constant RACE-SIGNAL             \ the kinds a racing task records
 2 constant RACE-TIMEOUT
 1 constant NOT-RUN                 \ no throw code and no kind, so an idle task fails
@@ -86,11 +85,9 @@ variable RELEASED-FD
 variable A-KIND                    \ what the first racing task's WAIT answered
 variable A-SIGNO
 variable A-MS
-variable A-START                   \ mono-ns as its WAIT began
 variable B-KIND
 variable B-SIGNO
 variable B-MS
-variable B-START
 
 variable OUTSIDER-CATCH            \ what CATCH, RELEASE and FD threw off-owner
 variable OUTSIDER-RELEASE
@@ -448,18 +445,19 @@ HB-TARGET-LINUX? 0= [if]
       err OF throw ENDOF
    ;MATCH ;
 
-\ Both tasks are inside one WAIT window when the signal lands, so both waits are
-\ answered with POLLIN and only one of them finds four bytes left to read. Both
-\ wait on the one loop, which costs neither task a thread parked in poll(2).
-\ The loser's read is rejected, it waits again against the deadline it had, and its own
-\ window closes on a timeout. With a BLOCKING read end the loser parks in read
-\ until the NEXT signal instead, which turns a race into a task that never
-\ finishes the window it was given.
+\ Both tasks are blocked in one WAIT window, each on its own task's queue, when
+\ the signal lands, so both waits may be answered with POLLIN while only one of
+\ them finds four bytes left to read. The loser's read is rejected, it waits
+\ again against the deadline it had, and its own window closes on a timeout.
+\ With a BLOCKING read end the loser parks in read until the NEXT signal
+\ instead, a task that never joins. A loaded host may run a racer only after
+\ its window has passed: that WAIT answers a timeout and leaves the signal for
+\ the next read. Whatever the host does, the signal is answered once or left,
+\ and a timeout comes only after its whole window.
 
-: RACE-RUN ( ^n ^n ^n ^n -- )
-   {: kind:^ signo:^ elapsed:^ start:^ :}
+: RACE-RUN ( ^n ^n ^n -- )
+   {: kind:^ signo:^ elapsed:^ :}
    mono-ns {: started :}
-   started start !
    RACE-WINDOW-MS >MS SIGNAL:WAIT {: answer :}
    started ELAPSED-MS elapsed !
    answer MATCH SIGNAL:signal-result
@@ -468,38 +466,57 @@ HB-TARGET-LINUX? 0= [if]
    ;MATCH ;
 
 : RACE-A-WORK ( -- )
-   A-KIND A-SIGNO A-MS A-START RACE-RUN ;
+   A-KIND A-SIGNO A-MS RACE-RUN ;
 
 : RACE-B-WORK ( -- )
-   B-KIND B-SIGNO B-MS B-START RACE-RUN ;
+   B-KIND B-SIGNO B-MS RACE-RUN ;
+
+\ RACERS-BLOCKED returns once both racers are blocked in their WAIT, given
+\ WAITER-BASE as read before they started, or once either has ended: a racer
+\ run only after its window answered a timeout without blocking.
+HB-TARGET-LINUX? [if]
+: RACERS-IN? ( n -- n bool ) {: base:n :}
+   base
+   RACER-A TASK:DONE?  RACER-B TASK:DONE?  or
+   TEST-WAIT:EPOLL-BLOCKED base 2 + >=  or ;
+
+: RACERS-BLOCKED ( n -- ) ['] RACERS-IN? TEST-WAIT:POLL drop ;
+[then]
+HB-TARGET-LINUX? 0= [if]
+\ No reader of the call a thread is blocked in: a sleep stands in for it.
+80 constant RACE-ARM-MS
+
+: RACERS-BLOCKED ( n -- ) drop RACE-ARM-MS >MS TASK:SLEEP ;
+[then]
+
+\ Whether a racer that answered a timeout had waited out its whole window.
+: WAITED-OUT? ( n n -- bool ) {: kind:n elapsed:n :}
+   kind RACE-TIMEOUT <>  elapsed RACE-WINDOW-MS >=  or ;
 
 : RACE-CASE ( -- )
-   0 A-KIND !  0 A-SIGNO !  0 A-MS !  0 A-START !
-   0 B-KIND !  0 B-SIGNO !  0 B-MS !  0 B-START !
+   0 A-KIND !  0 A-SIGNO !  0 A-MS !
+   0 B-KIND !  0 B-SIGNO !  0 B-MS !
+   WAITER-BASE {: base:n :}
    ['] RACE-A-WORK RACER-A TASK:ACTIVATE
    ['] RACE-B-WORK RACER-B TASK:ACTIVATE
-   RACE-ARM-MS >MS TASK:SLEEP
+   base RACERS-BLOCKED
    SIGNAL:SIGUSR1 RAISE
-   mono-ns {: raised:n :}
    RACER-A JOIN-TASK
    RACER-B JOIN-TASK
-   \ Both timing out on a signal raised after both windows had closed means
-   \ main was starved past them: the test's deadline. A signal raised inside a
-   \ window that neither answers was lost, and fails below.
-   A-KIND @ RACE-TIMEOUT =  B-KIND @ RACE-TIMEOUT =  and
-   raised A-START @ B-START @ max RACE-WINDOW-MS TIME:NS-PER-MS * + >=  and
-   if s" signal-test RACE-RUN" TEST-WAIT:EXPIRED then
+   SIGNAL:TAKE MATCH SIGNAL:signal-result
+      signal OF ENDOF
+      timeout OF 0 ENDOF
+   ;MATCH {: left:n :}
 
-   s" one of the two answered the signal and the other a timeout" T-LABEL
-   A-KIND @ B-KIND @ + RACE-SIGNAL RACE-TIMEOUT + T=
+   s" both racing waits answered" T-LABEL
+   A-KIND @ 0<>  B-KIND @ 0<>  and TTRUE
 
-   s" ... and the one that answered carried the number raised" T-LABEL
-   A-SIGNO @ B-SIGNO @ + SIGNAL:SIGUSR1 T=
+   s" the signal raised was answered by one wait or left for the next read" T-LABEL
+   A-SIGNO @ B-SIGNO @ + left + SIGNAL:SIGUSR1 T=
 
-   \ A host may run the loser late, so only the lower bound holds; a loser
-   \ parked in read for the next signal never joins.
-   s" the loser waited out its whole window after its rejected read" T-LABEL
-   A-KIND @ RACE-TIMEOUT = if A-MS @ else B-MS @ then RACE-WINDOW-MS >= TTRUE ;
+   \ A host may run a racer late, so only the lower bound holds.
+   s" a wait that answered a timeout had waited out its whole window" T-LABEL
+   A-KIND @ A-MS @ WAITED-OUT?  B-KIND @ B-MS @ WAITED-OUT?  and TTRUE ;
 
 \ They install through the one SA-ACT and read back the one SA-OLD, so a second
 \ task in either would be overwriting a record the owner is using. FD shares
