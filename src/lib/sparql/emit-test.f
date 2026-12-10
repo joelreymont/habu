@@ -2067,7 +2067,7 @@ private
    127 s" 2 own rows" two q sql [: HEAVY-ONE-SUBJECT ;] HEAVY-FAMILY
    23 s" 2 own rows values unions" two q sql [: HEAVY-VALUES-UNIONS ;]
    HEAVY-FAMILY
-   16 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
+   18 s" around values" two q sql [: HEAVY-AROUND-VALUES ;] HEAVY-FAMILY
    \ MOST-MAPPED bounds the empty branches: 1756 of them map past 1 MiB.
    1755 s" empty branches" two q sql [: HEAVY-EMPTY-BRANCHES ;] HEAVY-FAMILY
    \ 1883 branches, the most whose text fits, compile gated; 1884 are too long.
