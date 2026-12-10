@@ -3325,7 +3325,8 @@ variable PAIR-OWNER
 
 \ Occurs check of row var r in x, a row when row? is set, else a type: a held
 \ tail must not hide in a var (HOLD-ESCAPE?), whatever holds the occurrence.
-: OCC-WALK ( n n bool -- bool )
+\ A param or quotation term it found nothing under answers false again at once.
+: OCC-WALK* ( n n bool -- bool )
    {: r:n x:n row?:bool :}
    row? IF
       x R-RES
@@ -3341,17 +3342,23 @@ variable PAIR-OWNER
    t TAG T-STALE = IF r t STALE>INNER RES-FALSE RECURSE EXIT THEN
    t TAG T-FORALL = IF r t F>BODY RES-FALSE RECURSE EXIT THEN
    t TAG T-PARAM = IF
+      t PAY cells PARAMOG + @ OCC-GEN @ = IF RES-FALSE EXIT THEN
       0 BEGIN dup t PARAM>ARGC < WHILE
          t over PARAM>ARG  r swap RES-FALSE RECURSE IF drop RES-TRUE EXIT THEN
          1 +
       REPEAT drop
+      OCC-GEN @ t PAY cells PARAMOG + !
       RES-FALSE EXIT
    THEN
    t TAG T-QUOT <> IF RES-FALSE EXIT THEN
-   r t Q>DIN RES-TRUE RECURSE IF RES-TRUE EXIT THEN
-   r t Q>DOUT RES-TRUE RECURSE IF RES-TRUE EXIT THEN
-   r t Q>RIN RES-TRUE RECURSE IF RES-TRUE EXIT THEN
-   r t Q>ROUT RES-TRUE RECURSE ;
+   t PAY cells QXOG + @ OCC-GEN @ = IF RES-FALSE EXIT THEN
+   r t QS>DIN RES-TRUE RECURSE IF RES-TRUE EXIT THEN
+   r t QS>DOUT RES-TRUE RECURSE IF RES-TRUE EXIT THEN
+   r t QS>RIN RES-TRUE RECURSE IF RES-TRUE EXIT THEN
+   r t QS>ROUT RES-TRUE RECURSE IF RES-TRUE EXIT THEN
+   OCC-GEN @ t PAY cells QXOG + !
+   RES-FALSE ;
+: OCC-WALK ( n n bool -- bool ) 1 OCC-GEN +!  OCC-WALK* ;
 
 
 : ROW-OCC? ( n n -- bool ) RES-TRUE OCC-WALK ;
@@ -5864,17 +5871,20 @@ variable CALL-WANT   variable CALL-RET
    t E-RES {: x:n :}
    x TAG T-PTR = IF id x PTR>INNER RES-FALSE TYPE-VAR?* EXIT THEN
    x TAG T-STALE = IF id x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT =  x TAG T-PARAM = or 0= IF RES-FALSE EXIT THEN
+   x 0 TWALK-PASSED? IF RES-FALSE EXIT THEN
    x TAG T-QUOT = IF
       id x QS>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       id x QS>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       id x QS>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      id x QS>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      id x QS>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+   ELSE
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG id swap TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+         1 +
+      REPEAT drop
    THEN
-   x TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   0 BEGIN dup x PARAM>ARGC < WHILE
-      x over PARAM>ARG id swap TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
-      1 +
-   REPEAT drop RES-FALSE ;
+   x 0 TWALK-PASS  RES-FALSE ;
 
 \ Whether this call's callee states var id behind a pointer: its pointers to id then
 \ meet as the handed values do.
