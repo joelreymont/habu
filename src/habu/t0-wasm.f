@@ -99,16 +99,22 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 : HERE-OFF ( -- n ) SINK VEC:COUNT ;
 
-: B, ( n -- ) >U8 SINK VEC:PUSH c! ;
+\ An encoder X+ appends to the buffer it is given, X, to SINK.
+: B+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :} v >U8 buf VEC:PUSH c! ;
+: B, ( n -- ) SINK B+ ;
 
 : SCRATCH ( -- SPAN:span<u8> ) LEB-ROOM LEB-MOST SPAN:MAKE ;
 
-: LEB, ( n -- ) {: u:n :}
-   LEB-ROOM u >str SINK VEC:APPEND ;
+: LEB+ ( n ^VEC:vector<u8> -- ) {: u:n buf:^ :}
+   LEB-ROOM u >str buf VEC:APPEND ;
+: LEB, ( n -- ) SINK LEB+ ;
 
-: U32, ( n -- ) SCRATCH WLEB:U32! LEB, ;
-: S32, ( n -- ) SCRATCH WLEB:S32! LEB, ;
-: S64, ( n -- ) SCRATCH WLEB:S64! LEB, ;
+: U32+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :} v SCRATCH WLEB:U32! buf LEB+ ;
+: S32+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :} v SCRATCH WLEB:S32! buf LEB+ ;
+: S64+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :} v SCRATCH WLEB:S64! buf LEB+ ;
+: U32, ( n -- ) SINK U32+ ;
+: S32, ( n -- ) SINK S32+ ;
+: S64, ( n -- ) SINK S64+ ;
 
 \ n bytes appended to SINK, zero.
 : GROW ( n -- SPAN:span<u8> ) {: k:n :}
@@ -119,16 +125,21 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 : PAD32, ( n -- ) 5 GROW WLEB:U32-PAD! drop ;
 : PAD64, ( n -- ) 10 GROW WLEB:S64-PAD! drop ;
 
-: GET, ( n -- ) OP-LOCAL-GET B, U32, ;
-: SET, ( n -- ) OP-LOCAL-SET B, U32, ;
-: I32, ( n -- ) OP-I32-CONST B, S32, ;
-: I64, ( n -- ) OP-I64-CONST B, S64, ;
+: GET+ ( n ^VEC:vector<u8> -- ) {: k:n buf:^ :} OP-LOCAL-GET buf B+  k buf U32+ ;
+: SET+ ( n ^VEC:vector<u8> -- ) {: k:n buf:^ :} OP-LOCAL-SET buf B+  k buf U32+ ;
+: I32+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :} OP-I32-CONST buf B+  v buf S32+ ;
+: I64+ ( n ^VEC:vector<u8> -- ) {: v:n buf:^ :} OP-I64-CONST buf B+  v buf S64+ ;
+: GET, ( n -- ) SINK GET+ ;
+: SET, ( n -- ) SINK SET+ ;
+: I32, ( n -- ) SINK I32+ ;
+: I64, ( n -- ) SINK I64+ ;
 : OPENER, ( n -- ) B, EMPTY-TYPE B, ;
 : END, ( -- ) OP-END B, ;
 
 \ A load or a store: the opcode, its alignment's exponent, its offset.
-: MEM, ( n n n -- ) {: o:n al:n off:n :}
-   o B,  al U32,  off U32, ;
+: MEM+ ( n n n ^VEC:vector<u8> -- ) {: o:n al:n off:n buf:^ :}
+   o buf B+  al buf U32+  off buf U32+ ;
+: MEM, ( n n n -- ) SINK MEM+ ;
 
 \ f64.const's operand: the eight bytes, low first.
 : F64, ( n -- ) {: v:n :}
@@ -172,8 +183,9 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 
 \ SP, the offset of the data stack's top cell in its region, is loaded from the
 \ context at a unit's start and after each call; SYNC alone writes the context's top.
-: SP@, ( -- )
-   L-CTX GET,  OP-I32-LOAD ALIGN-32 WPROF:CTX-STACK-TOP MEM,  L-SP SET, ;
+: SP@+ ( ^VEC:vector<u8> -- ) {: buf:^ :}
+   L-CTX buf GET+  OP-I32-LOAD ALIGN-32 WPROF:CTX-STACK-TOP buf MEM+  L-SP buf SET+ ;
+: SP@, ( -- ) SINK SP@+ ;
 
 : SYNC ( -- )
    L-CTX GET,  L-SP GET,  OP-I32-STORE ALIGN-32 WPROF:CTX-STACK-TOP MEM, ;
@@ -185,15 +197,19 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    k 0< if  k 1 + negate CELL-BYTES *  WPROF:STACK-BASE +  exit then
    k 1 + CELL-BYTES * I32,  OP-I32-SUB B,  WPROF:STACK-BASE ;
 
-: LD64, ( n -- ) {: off:n :} OP-I64-LOAD ALIGN-64 off MEM, ;
-: ST64, ( n -- ) {: off:n :} OP-I64-STORE ALIGN-64 off MEM, ;
+: LD64+ ( n ^VEC:vector<u8> -- ) {: off:n buf:^ :} OP-I64-LOAD ALIGN-64 off buf MEM+ ;
+: ST64+ ( n ^VEC:vector<u8> -- ) {: off:n buf:^ :} OP-I64-STORE ALIGN-64 off buf MEM+ ;
+: LD64, ( n -- ) SINK LD64+ ;
+: ST64, ( n -- ) SINK ST64+ ;
 
 \ A stack's top is an i64 in the DATA cell c native code keeps it in; for the
 \ return and loop stacks, the offset in its region of the top cell or frame.
-: TOP@, ( n -- ) I32,  0 LD64, ;
+: TOP@+ ( n ^VEC:vector<u8> -- ) {: c:n buf:^ :} c buf I32+  0 buf LD64+ ;
+: TOP@, ( n -- ) SINK TOP@+ ;
 
-: TOP+!, ( n n -- ) {: c:n k:n :}
-   c I32,  c TOP@,  k I64,  OP-I64-ADD B,  0 ST64, ;
+: TOP+!+ ( n n ^VEC:vector<u8> -- ) {: c:n k:n buf:^ :}
+   c buf I32+  c buf TOP@+  k buf I64+  OP-I64-ADD buf B+  0 buf ST64+ ;
+: TOP+!, ( n n -- ) SINK TOP+!+ ;
 
 \ A cell's load or store at memarg offset off, as an f64 when fl, else an i64.
 : LD-AS ( bool n -- ) {: fl:bool off:n :}
@@ -619,11 +635,14 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ One task: the stacks are WPROF's fixed regions.
 
 \ AT becomes the return stack's top, the offset of its top cell.
-: RTOP ( -- ) RTOP-AT TOP@,  OP-I32-WRAP-I64 B,  L-AT SET, ;
+: RTOP+ ( ^VEC:vector<u8> -- ) {: buf:^ :}
+   RTOP-AT buf TOP@+  OP-I32-WRAP-I64 buf B+  L-AT buf SET+ ;
+: RTOP ( -- ) SINK RTOP+ ;
 
 \ AT moves down k bytes, wrapping below 0.
-: AT-, ( n -- ) {: k:n :}
-   L-AT GET,  k I32,  OP-I32-SUB B,  L-AT SET, ;
+: AT-+ ( n ^VEC:vector<u8> -- ) {: k:n buf:^ :}
+   L-AT buf GET+  k buf I32+  OP-I32-SUB buf B+  L-AT buf SET+ ;
+: AT-, ( n -- ) SINK AT-+ ;
 
 : AT-STORE ( vreg n -- ) {: s:vreg off:n :}
    L-AT GET,  s GET-REG  OP-I64-STORE ALIGN-64 off MEM, ;
