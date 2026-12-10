@@ -6621,6 +6621,9 @@ variable XT-DECL
 variable SCOPE-INTRO-ON
 defer SCOPE-INTRO-PAIR-XT ( n n -- )
 defer SCOPE-INTRO-FENCE-XT ( n n n n n n -- )
+\ A call's inputs may open binders until its caller clears SCOPE-INTRO-ON; answers the first
+\ scope and region they can open, which SCOPE-INTRO-FENCE takes.
+: SCOPE-INTRO-OPEN ( -- n n ) -1 SCOPE-INTRO-ON !  SCOPE-N @ RGN-N @ ;
 defer FORALL-OPEN-XT ( n n -- )
 variable FORALL-OPEN-N
 variable FORALL-OPEN-ON
@@ -10562,10 +10565,16 @@ variable QUOT-LOSS
 \ In an unjudged scan a step that fit applied its rows, so the underflow
 \ settles the token as a call's does and the scan keeps its rows.
 : QUOT-STEP-IN ( n -- bool ) {: q:n :}   \ whether a judged, committed step's data inputs did not fit
+   SCOPE-INTRO-OPEN {: scopes:n regions:n :}
    q Q>DIN q Q>DOUT RES-TRUE STEP-CALL IF
       UNJ-ARMED? IF -1 UNJ-SPLICED ! THEN
    THEN {: fit:bool :}
+   0 SCOPE-INTRO-ON !
    q Q>RIN RSUNI-IN
+   \ Judged on the row the run leaves: an input it took may name a scope it opened.
+   DCUR @ {: pre:n :}  q Q>DOUT DCUR !
+   scopes regions  q Q>DIN q Q>DOUT q Q>RIN q Q>ROUT SCOPE-INTRO-FENCE-XT
+   pre DCUR !
    fit 0=  UNJ-TOK @ 0= and  TRIAL-DEPTH @ 0= and ;
 
 \ The pop's unify succeeded, so the pair is built here. A cell with no type
@@ -18307,13 +18316,11 @@ variable CALL-DEAD
 : EFF-APPLY ( ^u8 -- ) {: h:^ :}
    0 CALL-HIT !
    DCUR @ {: pd:n :}  RCUR @ {: pr:n :}
-   SCOPE-N @ {: scope-start:n :}
    h E-INST-RESET
    ATOMN @ {: mark:n :}
    h E-DIN@ E-AK-BIND
    h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
    h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
-   RGN-N @ {: bind-region:n :}
    h E-RIN@ E-INST SPLIT-MARKED {: rin:n :}
    h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
    mark din dout rin rout E-AK-LIST
@@ -18321,7 +18328,7 @@ variable CALL-DEAD
    dout ROW-TAIL {: tail:n :}  din ROW-TAIL {: base:n :}
    tail TAG S-ROW =  IF tail din 0 RUN-INPUTS ELSE 0 THEN
    base TAG S-ROW =  IF base din 0 RUN-INPUTS or THEN {: ins:n :}
-   -1 SCOPE-INTRO-ON !
+   SCOPE-INTRO-OPEN {: scopes:n regions:n :}
    STEP-R @ {: outer-r:n :}
    h E-HASR@ STEP-R !
    din dout RECORDED-STEP
@@ -18345,7 +18352,7 @@ variable CALL-DEAD
       xpd XE-XPD !
       xpd  pd ROW-TERMS cut ROW-TERMS -  ROW-SKIP XE-XPOST !
    THEN
-   scope-start bind-region din dout rin rout SCOPE-INTRO-FENCE-XT
+   scopes regions din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS
    noret Q-FLAG>N CALL-DEAD ! ;
 
@@ -25299,8 +25306,6 @@ private
 : FORALL-OPEN-INSTALL ( -- ) [: FORALL-OPEN-PAIR ;] is FORALL-OPEN-XT ;
 FORALL-OPEN-INSTALL
 
-\ Only a called word's data-input argument may introduce a scheme from an
-\ inferred quotation.
 : REGION-BINDER-FRESH ( -- n )
    s" region-binder" RGN-FRESH MK-ATOM-K ;
 
@@ -25310,9 +25315,13 @@ FORALL-OPEN-INSTALL
    scheme F>SECOND dup 0= IF drop SCOPE-CHILD-FRESH EXIT THEN
    SCOPE-DOUBLE-FRESH ;
 
+\ An opened copy of a RECURSE instance's linked input takes a block of its own, which the hand's
+\ binds: the input's own block is the signature's, which limits a hand only at the end.
 : BINDER-OPEN ( n -- n )
+   dup FORALL-OPEN-QUOT SELF-LINKED? IF FRESH MK-VAR ELSE 0 THEN {: block:n :}
    BEGIN T-RES dup TAG T-FORALL = WHILE
       dup BINDER-FRESH >r F>BODY r> -1 SCOPE-INST
+      block 0 <> IF block over FORALL-OPEN-QUOT Q-BLOCK! THEN
    REPEAT ;
 
 : SCOPE-INTRO-PAIR ( n n -- ) {: actual:n required:n :}
@@ -25322,7 +25331,7 @@ FORALL-OPEN-INSTALL
 SCOPE-INTRO-PAIR-INSTALL
 
 \ Search only roots that may survive this call. A consumed callback's private
-\ rows are deliberately absent.
+\ rows are deliberately absent. Scope may be a block variable still unbound.
 : SCOPE-OCC?* ( n n -- bool ) {: scope:n t:n :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
@@ -25331,6 +25340,7 @@ SCOPE-INTRO-PAIR-INSTALL
       REPEAT scope swap TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
    THEN drop
    t E-RES {: x:n :}
+   x ISVAR IF x scope = EXIT THEN
    x TAG T-SCOPE = IF
       x scope = IF RES-TRUE EXIT THEN
       scope x SCOPE-PARENT@ TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
@@ -27257,11 +27267,46 @@ EXPORT CHECKER-TAPE:K-LOCAL-REF
    0 OK !
    -1 FAILSET ! ;
 
+\ An out link: a RECURSE instance's output o, given a block of its own, the signature output s
+\ whose block it shared, and its call's links, from first to end. Its caller decides o's block.
+SCRATCH{
+TABLE-BASE OUT-LINK-P   variable OUT-LINK-CAP   variable OUT-LINK-N
+}SCRATCH
+4 constant OUT-LINK-WIDTH
+: OUT-LINK-AT ( n -- ^n ) OUT-LINK-WIDTH * cells OUT-LINK-P @ + ;
+: OUT-LINK+ ( n n n -- ) {: o:n s:n first:n :}
+   OUT-LINK-P OUT-LINK-CAP OUT-LINK-N @ 1 + OUT-LINK-WIDTH ARENA-ENTRIES-ENSURE
+   OUT-LINK-N @ OUT-LINK-AT {: r:^ :}
+   o r !  s r 1 cells + !  first r 2 cells + !  SELF-LINK-N @ r 3 cells + !
+   OUT-LINK-N @ 1 + OUT-LINK-N ! ;
+\ Out link j's output, still reachable, outlived the locals block of scope s.
+SCRATCH{
+TABLE-BASE OUT-PAST-P   variable OUT-PAST-CAP   variable OUT-PAST-N
+}SCRATCH
+: OUT-PAST-AT ( n -- ^n ) 2 * cells OUT-PAST-P @ + ;
+: OUT-PAST+ ( n n -- ) {: j:n s:n :}
+   OUT-PAST-P OUT-PAST-CAP OUT-PAST-N @ 1 + 2 ARENA-ENTRIES-ENSURE
+   OUT-PAST-N @ OUT-PAST-AT {: r:^ :}
+   j r !  s r 1 cells + !
+   OUT-PAST-N @ 1 + OUT-PAST-N ! ;
+: OUT-PAST? ( n n -- bool ) {: j:n s:n :}
+   OUT-PAST-N @ 0 ?do
+      i OUT-PAST-AT {: r:^ :}
+      r @ j =  r 1 cells + @ s = and IF RES-TRUE unloop EXIT THEN
+   loop RES-FALSE ;
+\ A block already bound is judged where OUT-LINK-RET? reads it.
+: OUT-PAST-CK ( n -- ) {: s:n :}
+   OUT-LINK-N @ 0 ?do
+      i OUT-LINK-AT @ Q>BLOCK T-RES {: bo:n :}
+      bo ISVAR IF bo SCOPE-EXTERIOR? IF i s OUT-PAST+ THEN THEN
+   loop ;
+
 \ A locals block's scope still reachable when the block ends belongs to a
 \ quotation that reads its locals and outlives them; 0 is a block with none.
 : LSC-CK ( n -- ) {: scope:n :}
    scope 0= IF EXIT THEN
-   scope SCOPE-EXTERIOR? IF MD-LOCAL-ESCAPE CF-FAIL THEN ;
+   scope SCOPE-EXTERIOR? IF MD-LOCAL-ESCAPE CF-FAIL THEN
+   scope OUT-PAST-CK ;
 
 \ The frame's locals end here; an if-frame's else arm starts with no block scope.
 : CF-LOC-REST ( -- )
@@ -27417,6 +27462,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    t E-RES {: x:n :}
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
       x OWNQ+
       x Q>BLOCK E-RES dup ISVAR IF dup PAY E-TV-ID swap OWNB+ ELSE drop THEN
@@ -27488,6 +27534,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    t T-UNSTALE {: w:n :}   u T-UNSTALE {: s:n :}
    w TAG s TAG <> IF EXIT THEN
    w TAG T-PTR = IF w PTR>INNER s PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   w TAG T-FORALL = IF w F>BODY s F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    w TAG T-QUOT = IF w Q>CAP QC-KEEPS and 0= IF w s SELF-LINK+ THEN EXIT THEN
    w TAG T-PARAM <> IF EXIT THEN
    w 0 TWALK-PASSED? IF EXIT THEN
@@ -27504,6 +27551,36 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       P>REST R-RES  swap P>REST R-RES  swap
    REPEAT 2drop ;
 
+\ Gives each quotation in the instance's output type t that shares the block variable of the one
+\ at its place in the signature's type u a block of its own, with the same scope state.
+: OUT-LINK* ( n n n -- ) {: t:n u:n first:n :}
+   t T-UNSTALE {: o:n :}   u T-UNSTALE {: s:n :}
+   o TAG s TAG <> IF EXIT THEN
+   o TAG T-PTR = IF o PTR>INNER s PTR>INNER first TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   o TAG T-FORALL = IF o F>BODY s F>BODY first TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   o TAG T-QUOT = IF
+      s Q>BLOCK T-RES {: b:n :}
+      o s <>  b ISVAR and  o Q>BLOCK T-RES b = and IF
+         FRESH {: id:n :}
+         b PAY NSCOPE-OF id NSCOPE-SET  id MK-VAR o Q-BLOCK!
+         o s first OUT-LINK+
+      THEN EXIT
+   THEN
+   o TAG T-PARAM <> IF EXIT THEN
+   o 0 TWALK-PASSED? IF EXIT THEN
+   0 BEGIN dup o PARAM>ARGC < WHILE
+      o over PARAM>ARG  over s swap PARAM>ARG  first TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      1 +
+   REPEAT drop
+   o 0 TWALK-PASS ;
+\ Out-links instance row row against signature row sig; first is the call's first link.
+: OUT-LINK-ROW ( n n n -- ) {: row:n sig:n first:n :}
+   TWALK-RESET
+   row R-RES  sig R-RES BEGIN over TAG S-PUSH =  over TAG S-PUSH =  and WHILE
+      over P>TYPE  over P>TYPE  first OUT-LINK*
+      P>REST R-RES  swap P>REST R-RES  swap
+   REPEAT 2drop ;
+
 : CF-RECURSE-EFF ( ^u8 -- )
    {: h:^ :}
    DCUR @ {: pd:n :}  RCUR @ {: pr:n :}
@@ -27513,11 +27590,18 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    h E-DIN@ E-AK-BIND
    h E-DIN@ E-INST SPLIT-MARKED {: din:n :}
    h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
-   hasr 0 <> IF h E-RIN@ E-INST SPLIT-MARKED h E-ROUT@ E-INST SPLIT-MARKED ELSE 0 0 THEN
-   {: rin:n rout:n :}
+   h E-RIN@ E-INST SPLIT-MARKED {: rin:n :}
+   h E-ROUT@ E-INST SPLIT-MARKED {: rout:n :}
+   SELF-LINK-N @ {: first:n :}
    RECUR-INST-KEEP  din SELF-LINK-ROW
+   SELF-LINK-N @ first > IF
+      dout SGOUT @ first OUT-LINK-ROW
+      hasr 0 <> IF rout SGROUT @ first OUT-LINK-ROW THEN
+   THEN
    mark din dout rin rout E-AK-LIST
+   SCOPE-INTRO-OPEN {: scopes:n regions:n :}
    din dout RES-FALSE STEP-CALL 2drop
+   0 SCOPE-INTRO-ON !
    OK @ IF OWNB-LOCAL? IF MD-LOCAL-ESCAPE CF-FAIL THEN THEN
    dout DCUR !
    hasr 0 <> IF rin RSUNI-IN  rout RCUR ! THEN
@@ -27529,6 +27613,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       pd XE-PD !  pr XE-PR !  0 XE-XPD !  0 XE-XPOST !
       XEDGE-RECUR din 0 1 CALL-THROW-KEPT
    THEN
+   scopes regions din dout rin rout SCOPE-INTRO-FENCE-XT
    h LIN-EFF-PASS ;
 
 : CF-RECURSE
@@ -27702,13 +27787,51 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    e 6 cells + @ {: at:n :}   e 7 cells + @ {: end:n :}
    end at > IF at TADDR  end at -  >str  RF-REASON PIN-REJECTED! THEN ;
 
-\ The block of what flow k hands a link's input is kept, left or returned where the
-\ signature's is. A hand in a loop may read a local only its back edge brings.
-: LINK-HAND ( n -- ) {: k:n :}
+\ Out link j's signature output takes the scope state its caller gave the output.
+: OUT-LINK-RAISE ( n -- ) {: j:n :}
+   j OUT-LINK-AT {: r:^ :}
+   r @ Q>BLOCK T-RES {: bo:n :}   r 1 cells + @ Q>BLOCK T-RES {: bs:n :}
+   bo ISVAR  bs ISVAR and 0= IF EXIT THEN
+   bo PAY NSCOPE-OF {: ns:n :}
+   ns 0 <> IF bs PAY ns NSCOPE-RAISE-TO THEN ;
+\ Whether out link j belongs to the call of link and its signature output has block b.
+: OUT-LINK-OF? ( n n n -- bool ) {: j:n link:n b:n :}
+   j OUT-LINK-AT {: r:^ :}
+   r 2 cells + @ link <=  link r 3 cells + @ <  and 0= IF RES-FALSE EXIT THEN
+   r 1 cells + @ Q>BLOCK T-RES b = ;
+\ Whether a signature block variable is bound to block b.
+: OWNB-IS? ( n -- bool ) {: b:n :}
+   0 BEGIN dup OWNB-N @ < WHILE
+      dup 2 * 1+ cells OWNB-P @ + @ T-RES b = IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+\ Whether the caller returns out link j's output, keeps it past a's block, or binds its block to
+\ a signature's or to one other than a.
+: OUT-LINK-RET? ( n n -- bool ) {: j:n a:n :}
+   j a OUT-PAST? IF RES-TRUE EXIT THEN
+   j OUT-LINK-AT @ Q>BLOCK T-RES {: bo:n :}
+   bo ISVAR 0= IF bo a <> EXIT THEN
+   bo OWNB-IS? IF RES-TRUE EXIT THEN
+   SGOUT @ bo ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ bo ROW-HOLDS-BLOCK? or THEN ;
+\ Whether link's call returns a hand of block a, given that the signature returns b, link's
+\ block: as its caller does an output out-linked to b, or always where the call has none.
+: LINK-RET? ( n n n -- bool ) {: link:n b:n a:n :}
+   RES-FALSE  OUT-LINK-N @ 0 ?do
+      i link b OUT-LINK-OF? IF
+         i a OUT-LINK-RET? IF drop RES-TRUE unloop EXIT THEN
+         drop RES-TRUE
+      THEN
+   loop 0= ;
+
+\ What flow k hands link is kept or left where the signature's is, and returned where the call's
+\ output is returned or outlives the hand's block. A hand in a loop may read a local only its back
+\ edge brings.
+: LINK-HAND ( n n -- ) {: k:n link:n :}
    k FLOW-TO Q>BLOCK T-RES {: b:n :}   k FLOW-FROM Q>BLOCK T-RES {: a:n :}
    b ISVAR 0=  a b = or IF EXIT THEN
    b PAY NSCOPE-OF {: ns:n :}
-   SGOUT @ b ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ b ROW-HOLDS-BLOCK? or THEN {: ret:bool :}
+   SGOUT @ b ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ b ROW-HOLDS-BLOCK? or THEN
+   dup IF drop link b a LINK-RET? THEN {: ret:bool :}
    ns 0=  ret 0=  and IF EXIT THEN
    a ISVAR 0= IF
       ns NS-LEFT =  ret 0=  and IF k DW-QUOT FLOW-CALL-LEFT EXIT THEN
@@ -27716,13 +27839,15 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    THEN
    \ A kept block reads no local, so it may be returned as any other.
    ret  ns NS-KEPT <> and  a PAY NSCOPE-OF NS-KEPT <> and IF a b PAY TV! ELSE a PAY ns NSCOPE-RAISE-TO THEN ;
-\ Each hand to a link, until nothing moves: one hand's block may be another's signature's.
+\ Each out link and hand to a link, until nothing moves: one hand's block may be another's
+\ signature's.
 : LINK-BLOCKS ( -- )
    BEGIN
       TRAIL-N @
+      OUT-LINK-N @ 0 ?do  i OUT-LINK-RAISE  loop
       SELF-LINK-N @ 0 ?do
          i SELF-LINK-AT @ 1 FLOW-HEAD BEGIN dup FLOW-BASE @ >  OK @ 0 <> and WHILE
-            1 -  dup FACTS-FLOW? IF dup LINK-HAND THEN  1 FLOW-NEXT
+            1 -  dup FACTS-FLOW? IF dup i LINK-HAND THEN  1 FLOW-NEXT
          REPEAT drop
       loop
    TRAIL-N @ =  OK @ 0= or UNTIL ;
@@ -31530,7 +31655,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !
-   0 NP-ORIG-N !  0 CALL-MINT-N !  0 RECUR-MAP-N !  0 RECUR-INST-N !  0 SELF-LINK-N !
+   0 NP-ORIG-N !  0 CALL-MINT-N !  0 RECUR-MAP-N !  0 RECUR-INST-N !  0 SELF-LINK-N !  0 OUT-LINK-N !  0 OUT-PAST-N !
    CLEAR  SG-ROWS-RESET
    0 NPBAD !  0 NPBAD-KIND !  0 NPBAD-Q1 !  0 NPBAD-Q2 !  0 NPBAD-TERM !
    0 LOCSEQ !

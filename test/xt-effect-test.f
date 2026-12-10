@@ -1431,6 +1431,26 @@ create XE-EMPTY 1 allot
    s" " XE-REC-LOCAL
    SB$ XE-FACT-ACCEPTED ;
 
+\ W hands itself a literal at a forall input in its recursive arm, body.
+: XE-REC-FORALL ( str -- ) {: body:str :}
+   SB-RESET  s" require src/lib/c2-memory.f" XE-LINE
+   s" : HOLDQ ( read-view<p,l,u8> [ read-view<p,l,u8> -- read-view<p,l,u8> ] -- read-view<p,l,u8> [ read-view<p,l,u8> -- read-view<p,l,u8> ] ) ;" XE-LINE
+   s" : W ( read-view<p,l,u8> forall<q,[ read-view<p,q,u8> -- read-view<p,q,u8> ]> n -- read-view<p,l,u8> [ read-view<p,l,u8> -- read-view<p,l,u8> ] )" XE-LINE
+   s"    {: x:n :} x 0 > IF drop " SB-APPEND  body SB-APPEND  s"  ELSE HOLDQ THEN ;" XE-LINE ;
+
+\ A literal at a RECURSE's forall input is judged as the same call to the finished word is.
+: XE-RECURSE-FORALL ( -- )
+   s" a RECURSE whose forall input reads a local and whose output is run loads" T-LABEL
+   s" [: x drop ;] 0 RECURSE execute [: ;]" XE-REC-FORALL  SB$ XE-FACT-ACCEPTED
+   s" a RECURSE output that outlives the quotation its forall input is written in is rejected" T-LABEL
+   s" [: [: x . cr ;] 0 RECURSE ;] execute execute [: ;]" XE-REC-FORALL
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   s" a RECURSE output a loop holds past the block of the local its forall input reads is rejected" T-LABEL
+   s" [: ;] swap 3 0 DO i {: y:n :} [: y . cr ;] 0 RECURSE i 0= IF rot drop swap ELSE drop THEN LOOP swap execute [: ;]"
+   XE-REC-FORALL  SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   s" a RECURSE output returned with a forall input that reads a local is rejected" T-LABEL
+   s" [: x drop ;] 0 RECURSE" XE-REC-FORALL  SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED ;
+
 \ D's recursive arm, arm, starts with a literal that parses by the RECURSE in it; at places
 \ the rejection in line 4.
 : XE-REC-PLACE ( str str -- ) {: arm:str at:str :}
@@ -1712,6 +1732,7 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    XE-BOX-INPUTS
    XE-RECURSE-KEEPS
    XE-RECURSE-BLOCKS
+   XE-RECURSE-FORALL
    XE-RECURSE-PLACES
    XE-RECURSE-LITERALS
    XE-HELD-RUNS
