@@ -630,11 +630,21 @@ STRUCTURE marks DERIVE addr
    FIELD all bool  \ the frame reads every variable
 ;STRUCTURE
 
+\ What carrying lower marks up changed, so that a pop steps them back.
+STRUCTURE undo DERIVE addr
+   FIELD base n  \ the lowest level they step back to
+   \ Per byte changed, oldest first: index * 16 + array * 4 + old byte, the
+   \ arrays names, counts, blanks and the all flag; no byte passes 2.
+   FIELD old ^VEC:vector<u32>
+   \ Per level from base + 1 up, old's count before it.
+   FIELD tops ^VEC:vector<u32>
+;STRUCTURE
+
 \ The marks of the levels from the scan's last to under, which hold while
 \ the level above under stands, with no more set aside.
 STRUCTURE lower-marks DERIVE addr
-   FIELD under n
-   FIELD live bool  \ false once the level above under is popped
+   FIELD under n  \ -1 once a pop ends them
+   FIELD undo nullable<undo>  \ some once tracked: a pop steps them back
    FIELD set-aside n
    FIELD marks ^marks  \ its blanks point into blanks
    \ A blank's mark for each variable made when they were found.
@@ -1168,7 +1178,55 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    kept MATCH nullable
       none OF ENDOF
       some OF {: lm:^ :}
-         lm LOWER-MARKS-UNDER @ 1+ left >= if false lm LOWER-MARKS-LIVE ! then
+         lm LOWER-MARKS-UNDER @ 1+ left >= if -1 lm LOWER-MARKS-UNDER ! then
+      ENDOF
+   ;MATCH ;
+
+\ The index of the level whose group made level k's items: below k
+\ while a joined nested group's are its enclosing group's.
+: ITEMS-LEVEL ( ^VEC:vector<level> n -- n )
+   {: ls:^ k:n :}
+   k begin
+      dup 0 > if
+         dup ls swap VEC:AT LEVEL-ITEMS @
+         over 1- ls swap VEC:AT LEVEL-ITEMS @ =
+      else false then
+   while 1- repeat ;
+
+\ Steps tracked marks back for a pop, the bytes logged restored newest first so
+\ a byte logged twice takes its oldest value.
+: STEP-BACK ( ^lower-marks ^undo ^VEC:vector<level> -- )
+   {: lm:^ u:^ ls:^ :}
+   ls ls VEC:COUNT 1- ITEMS-LEVEL 1- {: new:n :}
+   new u UNDO-BASE @ - {: idx:n :}
+   idx 0< if -1 lm LOWER-MARKS-UNDER ! exit then
+   u UNDO-OLD @ {: old:^ :}  u UNDO-TOPS @ {: tops:^ :}
+   tops idx VEC:AT @ {: mark:n :}
+   lm LOWER-MARKS-MARKS @ {: m:^ :}
+   old VEC:COUNT {: end:n :}
+   end mark ?do
+      old end 1- i - mark + VEC:AT @ {: e:n :}
+      e 3 and {: was:n :}  e 2 rshift 3 and {: arr:n :}
+      arr 3 = if was 0<> m MARKS-ALL ! else
+         arr 0= if m MARKS-NAMES @ else
+            arr 1 = if m MARKS-COUNTS @ else m MARKS-BLANKS @ then
+         then e 4 rshift + {: b:^ :}  was >U8 b c!
+      then
+   loop
+   old mark VEC:RESIZE  tops idx VEC:RESIZE  new lm LOWER-MARKS-UNDER ! ;
+
+\ Ends lower marks whose level above is popped, or steps tracked ones back.
+: LOWER-BACK ( nullable<lower-marks> ^VEC:vector<level> -- )
+   {: kept ls:^ :}
+   kept MATCH nullable
+      none OF ENDOF
+      some OF {: lm:^ :}
+         lm LOWER-MARKS-UNDER @ 1+ ls VEC:COUNT >= if
+            lm LOWER-MARKS-UNDO @ MATCH nullable
+               none OF -1 lm LOWER-MARKS-UNDER ! ENDOF
+               some OF lm swap ls STEP-BACK ENDOF
+            ;MATCH
+         then
       ENDOF
    ;MATCH ;
 
@@ -1178,25 +1236,13 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    ls ls VEC:COUNT 1- VEC:AT LEVEL-KIND @ EDGE-STEPS EDGE-EQ
    if -1 plan PLAN-STEPS +! then
    ls ls VEC:COUNT 1- VEC:RESIZE
-   plan PLAN-LOWER @ ls VEC:COUNT LOWER-POPPED
+   plan PLAN-LOWER @ ls LOWER-BACK
    plan PLAN-UPPER @ ls VEC:COUNT LOWER-POPPED
    plan PLAN-WHOLE @ ls VEC:COUNT 1- min plan PLAN-WHOLE ! ;
 
 \ Valid until the next push.
 : TOP-LEVEL ( ^plan -- ^level )
    PLAN-LEVELS @ dup VEC:COUNT 1- VEC:AT ;
-
-\ The index of the level whose group made level k's items: below k
-\ while a joined nested group's are its enclosing group's.
-: ITEMS-LEVEL ( ^plan n -- n )
-   {: plan k:n :}
-   plan PLAN-LEVELS @ {: ls:^ :}
-   k begin
-      dup 0 > if
-         dup ls swap VEC:AT LEVEL-ITEMS @
-         over 1- ls swap VEC:AT LEVEL-ITEMS @ =
-      else false then
-   while 1- repeat ;
 
 \ The folding group's pending FILTERs.
 : GROUP-FILTERS ( ^plan -- nullable<VEC:vector<n>> ) TOP-LEVEL LEVEL-FILTERS @ ;

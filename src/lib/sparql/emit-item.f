@@ -1958,7 +1958,7 @@ STRUCTURE leaf DERIVE addr
       l LEVEL-KIND @ EDGE-GROUP EDGE-EQ 0= if exit then
       state state l LEVEL-CELL @ NODE-A@ NODE-K {: kind:n :}
       kind N-OPTIONAL = if exit then
-      plan k ITEMS-LEVEL {: owner:n :}
+      ls k ITEMS-LEVEL {: owner:n :}
       kind N-GROUP <> parted or {: now:bool :}
       apart if now else now 0= then
       if plan ls owner VEC:AT vs +LEVEL-VALUES then now owner

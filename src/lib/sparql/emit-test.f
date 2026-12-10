@@ -1464,6 +1464,18 @@ private
    text s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
    text s" u.v IS NOT NULL) AS t6 OFFSET 0) AS t5)" STR:COUNT-SUB 1 T= ;
 
+\ An OPTIONAL two deep in a sibling after an OPTIONAL with a BIND: lower marks
+\ carried to the sibling hold the outer BIND's read of ?x7: its scans keep it.
+: TEST-SIBLING-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" sibling nest" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?x0 ?c1 WHERE { ?x0 <urn:a> ?x1 OPTIONAL { ?x1 <urn:a> ?x2 OPTIONAL { ?x2 <urn:a> ?x3 BIND(COALESCE(?x3, 0) AS ?b3) } OPTIONAL { ?x2 <urn:a> ?x4 OPTIONAL { ?x4 <urn:a> ?x5 OPTIONAL { ?x5 <urn:z> ?x7 . ?x5 <urn:a> ?x6 } } ?x4 <urn:a> ?x8 } BIND(COALESCE(?x7, 0) AS ?c1) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES
+   s" WITH t3 AS NOT MATERIALIZED (SELECT t2.s AS v6, t2.o AS v7 FROM f.q AS t2 WHERE t2.p = f.id($2) AND t2.s IS NOT NULL AND t2.o IS NOT NULL),t9 AS MATERIALIZED (SELECT t8.v2 AS v2, t8.v5 AS v5, t6.v7 AS v7 FROM (SELECT u.s AS v2, u.o AS v5 FROM f.a AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM f.q AS u WHERE u.p = f.id($1) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t8 LEFT JOIN ((SELECT u.s AS v5, u.o AS v6 FROM f.a AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM f.q AS u WHERE u.p = f.id($1) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t7 LEFT JOIN (SELECT t4.* FROM t3 AS t4 CROSS JOIN f.a AS u WHERE t4.v6 = u.s AND u.o IS NOT NULL UNION ALL SELECT t5.* FROM t3 AS t5 CROSS JOIN f.q AS u WHERE u.p = f.id($1) AND t5.v6 = u.s AND u.o IS NOT NULL) AS t6 ON t7.v6 = t6.v6) ON t8.v5 = t7.v5) SELECT $4||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(54+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),16777216) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($5,f.term(t16.v0),$6,COALESCE(f.term(t16.v10_0),f.number_term(t16.v10_1))))::text AS b FROM (SELECT t15.v0 AS v0, t14.v10_0 AS v10_0, t14.v10_1 AS v10_1 FROM (SELECT u.s AS v0, u.o AS v1 FROM f.a AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM f.q AS u WHERE u.p = f.id($1) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t15 LEFT JOIN ((SELECT u.s AS v1, u.o AS v2 FROM f.a AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM f.q AS u WHERE u.p = f.id($1) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t13 LEFT JOIN (SELECT u.s AS v2, u.o AS v3 FROM f.a AS u WHERE u.s IS NOT NULL AND u.o IS NOT NULL UNION ALL SELECT u.s, u.o FROM f.q AS u WHERE u.p = f.id($1) AND u.s IS NOT NULL AND u.o IS NOT NULL) AS t1 ON t13.v2 = t1.v2 LEFT JOIN (SELECT t10.* FROM t9 AS t10 CROSS JOIN f.a AS u WHERE t10.v5 = u.s AND u.o IS NOT NULL UNION ALL SELECT t11.* FROM t9 AS t11 CROSS JOIN f.q AS u WHERE u.p = f.id($1) AND t11.v5 = u.s AND u.o IS NOT NULL) AS t12 ON t13.v2 = t12.v2 CROSS JOIN LATERAL (SELECT (CASE WHEN (t12.v7 IS NOT NULL) THEN t12.v7 ELSE NULL END) AS v10_0, (CASE WHEN (t12.v7 IS NOT NULL) THEN NULL ELSE f.number($3) END) AS v10_1) AS t14) ON t15.v1 = t13.v1) AS t16 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$= ;
+
 \ A MINUS group is never planned for its first row: its union meets an earlier
 \ table's binding in WHERE, by no LATERAL.
 : TEST-MINUS-MEET ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -1890,6 +1902,7 @@ private
    arena sql TEST-EXISTS-KEPT-NEST
    arena sql TEST-EXISTS-KEPT-GATED
    arena sql TEST-EXISTS-KEPT-FUSED
+   arena sql TEST-SIBLING-NEST
    arena sql TEST-MINUS-MEET
    arena sql TEST-ONE-WHERE
    arena sql TEST-OPERAND-SCAN

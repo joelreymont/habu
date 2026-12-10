@@ -17,6 +17,16 @@
 \ a HAVING becomes and stops being the plan's node only while its query's
 \ level is the top.
 \
+\ The plan's lower marks are plain, ended or tracked; its upper marks plain
+\ or ended. A pop of the level above plain marks ends them. A miss that finds
+\ the lower marks ended with levels to keep above the scan's last, or a hit
+\ on them more than two levels below under with levels to carry, tracks
+\ them: each level then carried into them logs the bytes it changes, and a
+\ pop of the level above them steps them back to the level below the top's
+\ items group, where they hold what a fresh walk finds; a step below where
+\ tracking began ends them. A miss on tracked marks tracks them afresh. A hit
+\ nearer under walks on at most two levels, so a nest's walks stay linear.
+\
 \ A sub-SELECT's level stops the scan too, so no scan crosses a frame: what
 \ the frame around reads of its names is found once, by a scan of the levels
 \ below it, and holds while it stands, those levels unchanged and nothing set
@@ -650,8 +660,7 @@ private
    {: plan lm:^ low:n under:n :}
    lm LOWER-MARKS-UNDER @ {: at:n :}
    at low < at under > or if false exit then
-   lm LOWER-MARKS-LIVE @
-   lm LOWER-MARKS-SET-ASIDE @ plan PLAN-AFTER-SLICE @ VEC:COUNT = and ;
+   lm LOWER-MARKS-SET-ASIDE @ plan PLAN-AFTER-SLICE @ VEC:COUNT = ;
 
 \ Keeps the plan's marks as the lower marks of the levels up to under in
 \ role, made at the first keep.
@@ -667,8 +676,100 @@ private
    bs vars VEC:RESIZE  bs 0 VEC:AT kept MARKS-BLANKS !
    plan plan PLAN-MARKS @ kept vars COPY-MARKS
    under lm LOWER-MARKS-UNDER !
-   true lm LOWER-MARKS-LIVE !
    plan PLAN-AFTER-SLICE @ VEC:COUNT lm LOWER-MARKS-SET-ASIDE ! ;
+
+\ The undo of lower marks, made at their first track, emptied, with base n.
+: NEW-UNDO ( ^plan ^lower-marks n -- ^undo )
+   {: plan lm:^ base:n :}
+   lm LOWER-MARKS-UNDO @ MATCH nullable
+      none OF
+         plan SYNTAX-AL {: al:^ :}
+         al [type] undo ALLOC:NEW {: u:^ :}
+         al 0 [type] u32 VEC:NEW u UNDO-OLD !
+         al 0 [type] u32 VEC:NEW u UNDO-TOPS !
+         u NULLABLE:SOME lm LOWER-MARKS-UNDO !  u
+      ENDOF
+      some OF {: u:^ :}
+         u UNDO-OLD @ 0 VEC:RESIZE  u UNDO-TOPS @ 0 VEC:RESIZE  u
+      ENDOF
+   ;MATCH {: u:^ :}
+   base u UNDO-BASE !  u ;
+
+\ Logs each byte in which tracked marks differ from the scan's, then takes the
+\ scan's.
+: CATCH-UP ( ^plan ^lower-marks ^undo -- )
+   {: plan lm:^ u:^ :}
+   plan PLAN-MARKS @ {: m:^ :}  lm LOWER-MARKS-MARKS @ {: kept:^ :}
+   u UNDO-OLD @ {: old:^ :}  plan TREE VAR-COUNT 1+ {: names:n :}
+   3 0 ?do
+      i {: arr:n :}
+      arr 0= if m MARKS-NAMES @ kept MARKS-NAMES @ names else
+         arr 1 = if m MARKS-COUNTS @ kept MARKS-COUNTS @ names else
+            m MARKS-BLANKS @ kept MARKS-BLANKS @
+            lm LOWER-MARKS-BLANKS @ VEC:COUNT
+         then
+      then {: a:^ b:^ len:n :}
+      0 begin dup len < while {: k:n :}
+         k 1 cells + len <= if
+            a k + CELL-VIEW @ b k + CELL-VIEW @ =
+         else false then
+         if k 1 cells + else
+            a k + c@ {: now:n :}  b k + c@ {: was:n :}
+            now was <> if
+               k 16 * arr 4 * + was + >U32 old VEC:PUSH !  now >U8 b k + c!
+            then k 1+
+         then
+      repeat drop
+   loop
+   m MARKS-ALL @ kept MARKS-ALL @ xor if
+      kept MARKS-ALL @ if 13 else 12 then >U32 old VEC:PUSH !
+      m MARKS-ALL @ kept MARKS-ALL !
+   then ;
+
+\ +GRAPH-LEVELS with each level carried: a GRAPH's variable is read on its
+\ own level, before that level's changes are logged.
+: +CARRY-GRAPHS ( ^plan ^lower-marks ^undo nullable<graph-var> n n -- n )
+   {: plan lm:^ u:^ around low:n top:n :}
+   around MATCH nullable none OF low 1+ exit ENDOF some OF ENDOF ;MATCH
+   {: x:^ :}
+   plan lm u x GRAPH-VAR-UNDER @ low top RECURSE {: from:n :}
+   x GRAPH-VAR-LEVEL @ {: k:n :}
+   k low > k top < and 0= if from exit then
+   plan PLAN-LEVELS @ {: ls:^ :}
+   k 1+ from ?do
+      u UNDO-OLD @ VEC:COUNT >U32 u UNDO-TOPS @ VEC:PUSH !
+      plan ls i VEC:AT false NULL-PTR +LEVEL-READS
+      i k < if plan lm u CATCH-UP then
+   loop
+   plan x GRAPH-VAR-NODE @ +TERM-READ  plan lm u CATCH-UP  k 1+ ;
+
+\ Carries tracked marks up to level top: walks the levels above theirs
+\ into the scan's marks, logging what each changes in them.
+: CARRY ( ^plan ^lower-marks ^undo n -- )
+   {: plan lm:^ u:^ top:n :}
+   lm LOWER-MARKS-BLANKS @ {: bs:^ :}
+   bs plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
+   bs 0 VEC:AT lm LOWER-MARKS-MARKS @ MARKS-BLANKS !
+   plan PLAN-LEVELS @ {: ls:^ :}
+   plan lm u plan PLAN-GRAPHS @ lm LOWER-MARKS-UNDER @ top 1+
+   +CARRY-GRAPHS {: from:n :}
+   top 1+ from ?do
+      u UNDO-OLD @ VEC:COUNT >U32 u UNDO-TOPS @ VEC:PUSH !
+      plan ls i VEC:AT false NULL-PTR +LEVEL-READS  plan lm u CATCH-UP
+   loop
+   top lm LOWER-MARKS-UNDER ! ;
+
+\ The level a hit on the plan's lower marks at level at walks on from: at, or
+\ the one below under's items group, the marks carried there and tracked.
+: LOWER-ADVANCE ( ^plan ^lower-marks n n -- n )
+   {: plan lm:^ at:n under:n :}
+   plan PLAN-LEVELS @ under ITEMS-LEVEL 1- {: below:n :}
+   below at > 0= if at exit then
+   lm LOWER-MARKS-UNDO @ MATCH nullable
+      none OF plan lm at NEW-UNDO ENDOF
+      some OF ENDOF
+   ;MATCH {: u:^ :}
+   plan lm u below CARRY  below ;
 
 \ Whether kept lower marks hold for the levels from low to under; if so the
 \ plan's marks become theirs and the levels above them up to under's, kept.
@@ -681,8 +782,13 @@ private
          plan lm LOWER-MARKS-MARKS @ plan PLAN-MARKS @
          lm LOWER-MARKS-BLANKS @ VEC:COUNT COPY-MARKS
          lm LOWER-MARKS-UNDER @ {: at:n :}
-         at under < if
-            plan at under 1+ +SPAN-READS  plan plan PLAN-UPPER under KEEP-LOWER
+         at 2 + under < if
+            kept plan PLAN-LOWER @ = if plan lm at under LOWER-ADVANCE else at then
+         else at then
+         {: from:n :}
+         from under < if
+            plan from under 1+ +SPAN-READS
+            plan plan PLAN-UPPER under KEEP-LOWER
          then true
       ENDOF
    ;MATCH ;
@@ -695,9 +801,20 @@ private
    plan plan PLAN-UPPER @ low under KEPT-READS? if exit then
    plan plan PLAN-LOWER @ low under KEPT-READS? if exit then
    plan low +LOW-READS
-   plan under ITEMS-LEVEL 1- {: below:n :}
+   plan PLAN-LEVELS @ under ITEMS-LEVEL 1- {: below:n :}
    below low < if plan low under 1+ +SPAN-READS else
-      plan low below 1+ +SPAN-READS  plan plan PLAN-LOWER below KEEP-LOWER
+      plan PLAN-LOWER @ MATCH nullable
+         none OF false ENDOF
+         some OF {: lm:^ :}
+            lm LOWER-MARKS-UNDO @ NULLABLE:SOME?
+            lm LOWER-MARKS-UNDER @ 0< below low > and or dup if
+               plan plan PLAN-LOWER low KEEP-LOWER
+               plan lm plan lm low NEW-UNDO below CARRY
+            then
+         ENDOF
+      ;MATCH 0= if
+         plan low below 1+ +SPAN-READS  plan plan PLAN-LOWER below KEEP-LOWER
+      then
       plan below under 1+ +SPAN-READS
    then
    plan plan PLAN-UPPER under KEEP-LOWER ;
@@ -710,7 +827,7 @@ private
    ls VEC:COUNT 1- {: top:n :}
    plan top STOP-LEVEL {: low:n :}
    low top = if plan NEW-MARKS plan low +LOW-READS exit then
-   plan top ITEMS-LEVEL 1- {: under:n :}
+   ls top ITEMS-LEVEL 1- {: under:n :}
    plan low under LOWER-NEEDED  plan under top +SPAN-READS
    plan +FENCE  plan ls top VEC:AT true it +LEVEL-READS ;
 
@@ -779,7 +896,7 @@ private
    plan PLAN-LEVELS @ {: ls:^ :}
    ls VEC:COUNT 1- {: top:n :}
    plan top STOP-LEVEL {: low:n :}
-   plan top ITEMS-LEVEL 1- {: under:n :}
+   ls top ITEMS-LEVEL 1- {: under:n :}
    plan low under LOWER-NEEDED  plan under top +SPAN-READS
    plan +FENCE  plan ls top VEC:AT x +LOOP-READS
    plan x LOOP-READS-KEPT top KEEP-LOWER ;

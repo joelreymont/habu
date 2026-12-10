@@ -276,7 +276,7 @@ private
    kind N-OPTIONAL = if true exit then
    kind N-GROUP = bare 0= or if false exit then
    l LEVEL-ARMS @ if true exit then
-   plan k ITEMS-LEVEL {: owner:n :}
+   ls k ITEMS-LEVEL {: owner:n :}
    owner 0= if false exit then
    plan ls owner 1- VEC:AT plan it ITEM-COUNT LEVEL-GROUPS? ;
 

@@ -3077,7 +3077,7 @@ INSTALL-FOLD
    k 0 ?do
       k 1- i - {: j:n :}
       ls j VEC:AT LEVEL-ITEMS @ given SAME-LIST?
-      if plan j ITEMS-LEVEL unloop exit then
+      if ls j ITEMS-LEVEL unloop exit then
    loop -1 ;
 
 \ Adds the owner level's reach, its columns above, to the items where a
