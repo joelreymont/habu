@@ -1031,7 +1031,8 @@ EXPORT POINTER-STORAGE:TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-TABLE-BASE
 EXPORT POINTER-STORAGE:PERSISTED-OPTION-CELL
 
-\ TVT, RVT, EC-TV and EC-RV store logical values plus one: zero means UNBOUND.
+\ TVT, RVT and the VRC, VRI, EC and EI planes store logical values plus one:
+\ zero means UNBOUND, so a fresh mapping reads unbound and a grow fills nothing.
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE maps the arena on first use.
 1280 constant MAXTV-INIT
@@ -1081,10 +1082,6 @@ TABLE-BASE TVL-P  TABLE-BASE RVL-P
    {: plane:n old:^ next:^ oc:n nc:n :}
    old oc plane TV-PLANE next nc plane TV-PLANE oc ARENA-FRESH-COPY ;
 
-: TV-FILL-AT ( ^n n n n -- ) {: base:^ cap:n plane:n from:n :}
-   base cap plane TV-PLANE from cap ARENA-CELLS-UNBOUND ;
-
-
 : TV-PUBLISH ( ^n n -- )
    {: base:^ cap:n :}
    base cap 0 TV-PLANE TVT-P !       base cap 1 TV-PLANE RVT-P !
@@ -1125,9 +1122,6 @@ TABLE-BASE TVL-P  TABLE-BASE RVL-P
          1 +
       REPEAT drop
    THEN
-   next nc 2 oc TV-FILL-AT    next nc 3 oc TV-FILL-AT
-   next nc 4 oc TV-FILL-AT    next nc 5 oc TV-FILL-AT
-   next nc 8 oc TV-FILL-AT    next nc 9 oc TV-FILL-AT
    TVT-P @ oc TV-UNMAP-RC 0 <> IF
       next nc TV-UNMAP-RC 0 <> IF
          s" checker: typevar cleanup munmap failed" EXIT-STATUS:SYSTEM die
@@ -11075,11 +11069,7 @@ defer VREC-READ-XT ( str n -- n nominal )
    VREC-STR su +  VREC-STR-U @ su - >span ARENA-ZERO
    rn VREC-N !  fn VREC-FIELD-N !  dn VREC-NODE-N !  an VNARG-N !  su VREC-STR-U ! ;
 
-: VREC-MAP-RESET-ONE ( ^n -- ) {: p:^ :}
-   0 BEGIN dup MAXTV < WHILE
-      UNBOUND over cells p + !
-      1 +
-   REPEAT drop ;
+: VREC-MAP-RESET-ONE ( ^n -- ) 0 MAXTV ARENA-CELLS-ZERO ;
 
 : VREC-COPY-RESET ( -- )
    VRC-TV VREC-MAP-RESET-ONE
@@ -11088,16 +11078,16 @@ defer VREC-READ-XT ( str n -- n nominal )
    0 VRC-RVN ! ;
 
 : VREC-TV-ID ( n -- n ) {: id:n :}
-   id cells VRC-TV + dup @ UNBOUND = IF
-      VRC-TVN @ over !
+   id cells VRC-TV + dup @ 0= IF
+      VRC-TVN @ 1 + over !
       VRC-TVN @ 1 + VRC-TVN !
-   THEN @ ;
+   THEN @ 1 - ;
 
 : VREC-RV-ID ( n -- n ) {: id:n :}
-   id cells VRC-RV + dup @ UNBOUND = IF
-      VRC-RVN @ over !
+   id cells VRC-RV + dup @ 0= IF
+      VRC-RVN @ 1 + over !
       VRC-RVN @ 1 + VRC-RVN !
-   THEN @ ;
+   THEN @ 1 - ;
 
 : VREC-COPY-STR ( str n -- ) {: s:str node:n :}
    s VREC-STR-COPY {: off:n len:n :}
@@ -11200,26 +11190,20 @@ defer VREC-READ-XT ( str n -- n nominal )
 : VREC-INST-RESET ( n -- ) {: id:n :}
    VRI-AK-RESET
    id VREC-TVN@ id VREC-RVN@ TV-ENSURE-MAX
-   0 BEGIN dup id VREC-TVN@ < WHILE
-      UNBOUND over cells VRI-TV + !
-      1 +
-   REPEAT drop
-   0 BEGIN dup id VREC-RVN@ < WHILE
-      UNBOUND over cells VRI-RV + !
-      1 +
-   REPEAT drop ;
+   VRI-TV 0 id VREC-TVN@ ARENA-CELLS-ZERO
+   VRI-RV 0 id VREC-RVN@ ARENA-CELLS-ZERO ;
 
 \ FRESH may grow (relocate) the VRI arena, so re-fetch the slot address after
 \ it: a base cached across FRESH would store into the freed buffer.
 : VREC-I-TV ( n -- n ) {: id:n :}
-   id cells VRI-TV + @ UNBOUND = IF
-      FRESH MK-VAR id cells VRI-TV + !
-   THEN id cells VRI-TV + @ ;
+   id cells VRI-TV + @ 0= IF
+      FRESH MK-VAR 1 + id cells VRI-TV + !
+   THEN id cells VRI-TV + @ 1 - ;
 
 : VREC-I-RV ( n -- n ) {: id:n :}
-   id cells VRI-RV + @ UNBOUND = IF
-      FRESH MK-ROW id cells VRI-RV + !
-   THEN id cells VRI-RV + @ ;
+   id cells VRI-RV + @ 0= IF
+      FRESH MK-ROW 1 + id cells VRI-RV + !
+   THEN id cells VRI-RV + @ 1 - ;
 
 : VREC-I-AK-IDX ( n -- n )
    negate 1 - ;
@@ -17376,14 +17360,7 @@ package CHECK
    EI-MEMO-GEN @ 1 + EI-MEMO-GEN !  0 EI-MEMO-N !
    E-I-AK-RESET
    tvn rvn TV-ENSURE-MAX
-   0 begin dup tvn < while
-      UNBOUND over cells EI-TV + !
-      1 +
-   repeat drop
-   0 begin dup rvn < while
-      UNBOUND over cells EI-RV + !
-      1 +
-   repeat drop ;
+   EI-TV 0 tvn ARENA-CELLS-ZERO  EI-RV 0 rvn ARENA-CELLS-ZERO ;
 
 : E-INST-RESET ( ^u8 -- ) {: h:^ :}
    h E-TVN@ h E-RVN@ E-INST-COUNTS
@@ -17437,15 +17414,15 @@ package CHECK
 \ it: a base cached across FRESH would store into the freed buffer.
 \ A var it mints takes letter, the one its node stores.
 : E-I-TV ( n n -- n ) {: id:n letter:n :}
-   id cells EI-TV + @ UNBOUND = if
+   id cells EI-TV + @ 0= if
       FRESH  EI-REC @ over TVO!  id over TVI!  letter over TVS!
-      MK-VAR id cells EI-TV + !
-   then id cells EI-TV + @ ;
+      MK-VAR 1 + id cells EI-TV + !
+   then id cells EI-TV + @ 1 - ;
 
 : E-I-RV ( n -- n ) {: id:n :}
-   id cells EI-RV + @ UNBOUND = if
-      FRESH MK-ROW id cells EI-RV + !
-   then id cells EI-RV + @ ;
+   id cells EI-RV + @ 0= if
+      FRESH MK-ROW 1 + id cells EI-RV + !
+   then id cells EI-RV + @ 1 - ;
 
 : E-I-AK-IDX ( n -- n )
    negate 1 - ;
@@ -17708,7 +17685,7 @@ TABLE-BASE LVM-IN-P     TABLE-BASE LVM-OUT-P     variable LVM-CAP
    tvn h E-DOUT@ RES-TRUE EN-COUNT
    0 BEGIN dup tvn < WHILE
       dup {: k:n :}
-      k cells EI-TV + @ {: r:n :}
+      k cells EI-TV + @ 1 - {: r:n :}
       r UNBOUND <> IF
          r T-RES {: rr:n :}
          rr LIN-CON? IF
@@ -23618,7 +23595,7 @@ variable NORET-FMEND
    tvn h E-RIN@ RES-FALSE EN-COUNT  tvn h E-ROUT@ RES-TRUE EN-COUNT
    tvn 0 ?do
       i cells LVM-IN + @  i cells LVM-OUT + @  or 0 <> IF
-         i cells EI-TV + @ LEFT-TAKES? 0= IF -1 TAKES-LEFT !  DW-TAKES LEFT-CALL! THEN
+         i cells EI-TV + @ 1 - LEFT-TAKES? 0= IF -1 TAKES-LEFT !  DW-TAKES LEFT-CALL! THEN
       THEN
    loop ;
 
@@ -27542,7 +27519,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 \ place of fresh ones.
 : OWNB-SHARE ( -- )
    0 BEGIN dup OWNB-N @ < WHILE
-      dup 2 * cells OWNB-P @ + dup CELL + @ swap @ cells EI-TV + !
+      dup 2 * cells OWNB-P @ + dup CELL + @ 1 + swap @ cells EI-TV + !
       1 +
    REPEAT drop ;
 
