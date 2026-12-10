@@ -90,6 +90,13 @@
 \ of the first three. Two are not: a literal handed to one input and moved
 \ from there to the input that is kept reaches it in the third. The answer is
 \ judged by P1 too.
+\ P6: a program of one to three words, each one store through a declared member,
+\ is accepted exactly when each stored quotation's facts are among those its
+\ place's type states. Its drawer is its own: a place of type `[ -- F ]` is
+\ reached through a pointer, a structure's field or member, plain, nested or
+\ generic, or a variant's payload; its value is a tick, a literal, a record's
+\ member, a helper's result, a local or a fetch; and the store is `!` or a
+\ helper's, which an `if` may skip.
 \ Each check prints a line naming its case first, so a check that never returns
 \ is named by the last line.
 \
@@ -1467,6 +1474,106 @@ variable ALONE-COUNT
    HELPERS-N @ 0 ?do i ALONE loop
    -1 WHERE !  [: Z-BODY @ RUN-BODY ;] PATHS ;
 
+\ P6'S PROGRAMS are drawn from texts in which `#` stands for the word's number,
+\ `%` for a type `[ -- F ]` and `$` for F's letter; QF-D<letter> does F.
+: FILL+ ( str n n -- ) {: s:str t:n w:n :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ case
+         [char] # of w N+ endof
+         [char] % of t TYPE+ endof
+         [char] $ of t TY-FACTS FACT-CHAR TC+ endof
+         dup TC+
+      endcase
+   loop ;
+
+: STORES-HEADER+ ( -- )
+   s" defer QF-D0 ( -- ) defer QF-DR ( -- renders ) " T+
+   s" defer QF-DP ( -- parses ) defer QF-DB ( -- renders parses ) " T+
+   s" STRUCTURE qfbx<a> DERIVE addr FIELD v a ;STRUCTURE " T+
+   s" STRUCTURE qfrf<a> DERIVE addr FIELD p ^a ;STRUCTURE " T+ ;
+
+13 constant PLACES
+11 constant VARIANT-PLACES       \ from this one on, inside a MATCH
+
+\ A place's declaration, then its word's input and the code from it to the
+\ place's address.
+: PLACE$ ( n -- str str )
+   case
+      0 of s" "
+         s" ^% -- )" endof
+      1 of s" STRUCTURE qfs# DERIVE addr FIELD r % ;STRUCTURE "
+         s" ^qfs# -- ) QFS#:R" endof
+      2 of s" STRUCTURE qfs# DERIVE addr FIELD a n FIELD r % FIELD b n ;STRUCTURE "
+         s" ^qfs# -- ) QFS#:R" endof
+      3 of s" STRUCTURE qfs# DERIVE addr FIELD r ^% ;STRUCTURE "
+         s" ^qfs# -- ) QFS#:R @" endof
+      4 of s" STRUCTURE qfs# FIELD r ^% ;STRUCTURE "
+         s" qfs# -- ) QFS#:UNMAKE" endof
+      5 of s" STRUCTURE qfs# DERIVE addr FIELD r qfbx<%> ;STRUCTURE "
+         s" ^qfs# -- ) QFS#:R QFBX:V" endof
+      6 of s" STRUCTURE qfs# DERIVE addr FIELD r qfrf<%> ;STRUCTURE "
+         s" ^qfs# -- ) QFS#:R @ QFRF:UNMAKE" endof
+      7 of s" STRUCTURE qfs#<a> DERIVE addr FIELD x a FIELD r % ;STRUCTURE "
+         s" ^qfs#<n> -- ) QFS#:R" endof
+      8 of s" "
+         s" ^qfbx<%> -- ) QFBX:V" endof
+      9 of s" "
+         s" qfrf<%> -- ) QFRF:UNMAKE" endof
+      10 of s" STRUCTURE qfi# DERIVE addr FIELD r % ;STRUCTURE STRUCTURE qfs# DERIVE addr FIELD z n FIELD q qfi# ;STRUCTURE "
+         s" ^qfs# -- ) QFS#:Q QFI#:R" endof
+      11 of s" SUMTYPE qfs# VARIANT has ^% ;VARIANT VARIANT none ;VARIANT ;SUMTYPE "
+         s" qfs# -- ) MATCH qfs# has OF" endof
+      >r s" SUMTYPE qfs# VARIANT has qfrf<%> ;VARIANT VARIANT none ;VARIANT ;SUMTYPE "
+         s" qfs# -- ) MATCH qfs# has OF QFRF:UNMAKE" r>
+   endcase ;
+
+7 constant VALUES
+
+\ A value's declaration, then the code that pushes it.
+: VALUE$ ( n -- str str )
+   case
+      0 of s" "  s" ['] QF-D$" endof
+      1 of s" "  s" [: QF-D$ ;]" endof
+      2 of s" "  s" ['] QF-D$ QFBX:MAKE QFBX:UNMAKE" endof
+      3 of s" : QF-G# ( -- % ) ['] QF-D$ ; "  s" QF-G#" endof
+      4 of s" : QF-G# ['] QF-D$ ; "  s" QF-G#" endof
+      5 of s" "  s" ['] QF-D$ {: q :} q" endof
+      >r s" TYPED-VARIABLE QF-C# % "  s" QF-C# @" r>
+   endcase ;
+
+\ A store's declaration, then the store.
+: STORE$ ( -- str str )
+   4 PROP:RND% 3 <> if s" "  s" !" exit then
+   3 PROP:RND% case
+      0 of s" : QF-S# ( % ^% -- ) ! ; " endof
+      1 of s" : QF-S# ! ; " endof
+      >r s" : QF-S# ( a ^a -- ) ! ; " r>
+   endcase  s" QF-S#" ;
+
+TYPED-VARIABLE STORES-FIT bool
+
+: STORE-WORD+ ( n -- ) {: w:n :}
+   0 DRAW-TYPE {: t:n :}
+   0 DRAW-TYPE  5 PROP:RND% 3 < if t and then {: v:n :}
+   v t and v <> if false STORES-FIT ! then
+   PLACES PROP:RND% {: p:n :}
+   p PLACE$ {: place-decl:str place:str :}
+   VALUES PROP:RND% VALUE$ {: value-decl:str value:str :}
+   STORE$ {: store-decl:str store:str :}
+   4 PROP:RND% 3 = {: skips:bool :}
+   place-decl t w FILL+  value-decl v w FILL+  store-decl t w FILL+
+   s" : QF-W# ( " t w FILL+  place t w FILL+
+   skips if s"  depth 1 > if" T+ then
+   s"  " T+ value v w FILL+  s"  swap " T+ store t w FILL+
+   skips if s"  else drop then" T+ then
+   p VARIANT-PLACES >= if s"  ENDOF none OF ENDOF ;MATCH" T+ then
+   s"  ; " T+ ;
+
+\ Draws P6's program into TEXT and sets STORES-FIT.
+: GEN-STORES ( -- )
+   0 TEXT-N !  true STORES-FIT !  STORES-HEADER+
+   4 PROP:RND% 1 max 0 ?do i 1+ STORE-WORD+ loop ;
+
 \ THE CHECKER runs a program in a closed text that always throws, so the
 \ engine forgets every word the program defined.
 TYPED-VARIABLE HELD [ -- renders ]
@@ -1620,6 +1727,15 @@ false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
    GEN-PROGRAM  BY-COPIES s" P5" s" unrolled" BOTH-WAYS FORM-AGREES? 0= if false exit then
    MODEL  TOO-MANY @ if true exit then  SAFE-IF-ACCEPTED? ;
 
+\ P6: a program of member stores is accepted exactly when each value fits its place.
+: STORES-JUDGED? ( -- bool )
+   GEN-STORES  TEXT$ PROP:NOTE
+   s" P6" ANNOUNCE  ACCEPTS? STORES-FIT @ xor 0= if true exit then
+   0 TEXT-N !
+   ACCEPTED @ if s" accepted a store of facts its place's type does not state" T+ else
+      s" rejected a program whose stores all fit: " T+ DIAG$ T+ then
+   TEXT$ PROP:FAIL ;
+
 \ --dump: DIR/qNNNNN.f, its first line `\ model: safe`, `\ model: unsafe:
 \ <reason>` or `\ model: unknown` (more paths than a model run covers).
 : ANSWER+ ( -- )
@@ -1661,6 +1777,7 @@ TYPED-VARIABLE ORDER-RUN PROP:config
 TYPED-VARIABLE FORM-RUN PROP:config
 TYPED-VARIABLE INLINE-RUN PROP:config
 TYPED-VARIABLE UNROLL-RUN PROP:config
+TYPED-VARIABLE STORES-RUN PROP:config
 
 : READ-ARGS ( -- )
    CASES COUNT-ARG !  PROP:DEFAULT-SEED SEED-ARG !  -1 DUMP-AT !
@@ -1681,7 +1798,9 @@ TYPED-VARIABLE UNROLL-RUN PROP:config
    COUNT-ARG @ INLINE-RUN PROP-CONFIG:COUNT !
    SEED-ARG @ 3 + INLINE-RUN PROP-CONFIG:SEED !
    COUNT-ARG @ 3 / 1 max UNROLL-RUN PROP-CONFIG:COUNT !
-   SEED-ARG @ 4 + UNROLL-RUN PROP-CONFIG:SEED ! ;
+   SEED-ARG @ 4 + UNROLL-RUN PROP-CONFIG:SEED !
+   COUNT-ARG @ 3 / 1 max STORES-RUN PROP-CONFIG:COUNT !
+   SEED-ARG @ 5 + STORES-RUN PROP-CONFIG:SEED ! ;
 
 \ How often each pair helper was drawn, reductions included.
 : PAIRS. ( -- )
@@ -1705,6 +1824,8 @@ TYPED-VARIABLE UNROLL-RUN PROP:config
    s" quotation facts: RECURSE is accepted only where a call of a copy is" T-LABEL
    true REC-FIRST !
    UNROLL-RUN [: UNROLLED-AGREES? ;] PROP:CHECK TTRUE
+   s" quotation facts: a store through a member is accepted only where its type allows it" T-LABEL
+   STORES-RUN [: STORES-JUDGED? ;] PROP:CHECK TTRUE
    T-LABEL-CLEAR  PAIRS.  T-REPORT ;
 
 public
