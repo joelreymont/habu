@@ -1480,15 +1480,17 @@ ENUM host-text column function type item ;ENUM
    then
    LISTED-REJECT ;
 
+\ By bit b, whether byte b below 64 is not bare.
+$100500003E00 constant NOT-BARE-0-63
+\ By bit b - 64, whether byte b from 64 to 127 is not bare.
+$2800000010000000 constant NOT-BARE-64-127
+
 \ Whether the byte may stand in an unquoted array element: none of `{}",\`
 \ nor PostgreSQL's array whitespace, space and tab to CR.
 : BARE-BYTE? ( n -- bool ) {: b:n :}
-   b 32 = b 9 >= b 13 <= and or if false exit then
-   b s\" {}\",\\" swap STR:INDEX-OF
-   MATCH option
-      none OF true ENDOF
-      some OF drop false ENDOF
-   ;MATCH ;
+   b 64 < if NOT-BARE-0-63 b rshift 1 and 0= exit then
+   b 128 < if NOT-BARE-64-127 b 64 - rshift 1 and 0= exit then
+   true ;
 
 \ The place after the array element at i in t, -1 for none: a `"`-quoted
 \ string, `\` escaping the next byte, or a non-empty run of BARE-BYTE? bytes.
