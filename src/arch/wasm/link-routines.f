@@ -566,8 +566,8 @@ variable BUF-U
 
 
 \ ---- byte copy
-\ copy-forward ( ^u8 ^u8 n -- ). memory.copy copies as through a temporary, unlike
-\ the forward copy when 0 < dst - src < count: unsigned dst - src < count loops.
+\ copy-forward ( ^u8 ^u8 n -- ). d = dst - src = 0 copies nothing; memory.copy copies
+\ as through a temporary, unlike the forward copy when 0 < d < count: those loop.
 : COPY-BODY ( -- )
    2 U32,  1 U32,  I32 B,  4 U32,  I64 B,
    0 SP-AT,
@@ -577,6 +577,7 @@ variable BUF-U
    BLOCK,
       L-COUNT-BYTES GET,  0 I64,  OP-I64-LE-S B,  0 BR-IF,
       L-DST GET,  L-SRC GET,  OP-I64-SUB B,  L-COUNT-BYTES GET,  OP-I64-LT-U B,  IF,
+         L-DST GET,  L-SRC GET,  OP-I64-EQ B,  0 BR-IF,
          BLOCK,
             LOOP,
                L-AT GET,  L-COUNT-BYTES GET,  OP-I64-GE-S B,  1 BR-IF,
