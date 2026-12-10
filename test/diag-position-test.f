@@ -2461,6 +2461,26 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    SB-RESET s" --> " SB-APPEND FX-PATH$ SB-APPEND at SB-APPEND
    GT-ERR$ SB$ STR:CONTAINS? TTRUE ;
 
+: NARROW-TOP-FIXTURE ( str -- )
+   {: text:str :}
+   SB-RESET
+   s" package NTOP" SB-APPEND LF+
+   s" CAST: >GEN ( ^n -- ^t )" SB-APPEND LF+
+   s" TYPED-VARIABLE CV n" SB-APPEND LF+
+   s" : PUTR ( a ^a -- ^a ) tuck ! ;" SB-APPEND LF+
+   s" : MARKP ( ^a -- ^a ) dup @ drop ;" SB-APPEND LF+
+   s" : SET-FALSE ( ^bool -- ) false swap ! ;" SB-APPEND LF+
+   text SB-APPEND LF+
+   s" ;package" SB-APPEND LF+
+   s" narrow-top.f" FIXTURE! ;
+
+\ At top level as in a word, the message names the word whose effect made the
+\ variable, though each token's step saves the stack's types for the next.
+: TEST-NARROW-TOP ( -- )
+   s" CV >GEN MARKP SET-FALSE" T-LABEL
+   s" CV >GEN MARKP SET-FALSE" NARROW-TOP-FIXTURE
+   s" error[E-MISMATCH]: `t` in `MARKP`'s effect is stored as one cell" 70 LOADED ;
+
 \ The load rejects the fixture's second NAME at AT, the first being private.
 : LOADED-TWIN ( str str -- )
    {: name:str at:str :}
@@ -6653,6 +6673,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-STEP-LETTER
    TEST-LITERAL-FIT
    TEST-NARROW-POINTEE
+   TEST-NARROW-TOP
    FS:CLEANUP-RUN
    T-REPORT
    s" diag-position-test: ok" type cr ;

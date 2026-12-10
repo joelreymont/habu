@@ -419,7 +419,9 @@
 \ of USIGS, while TOP-COPYING is set. A save writes the write buffer from terms
 \ whose atom and family names still borrow the read buffer, then the two swap.
 \ A literal event appends to the read buffer at TOP-READ-END. While TOP-COPYING,
-\ a cell's lost flag and literal value ride in its push node's EN.D, EN.E and EN.F.
+\ a cell's lost flag and literal value ride in its push node's EN.D, EN.E and EN.F,
+\ and a var's origin record (TVO) in its var node's EN.F, so a message names the
+\ word whose effect made the var as it does inside a word.
 \
 \ Node interning: when E-COPY* finishes a subterm at the top of the arena, an
 \ identical node below wins: UEND rewinds over the fresh copy and the older
@@ -14388,6 +14390,7 @@ UIX-RESET
          x E-RES PAY NSCOPE-OF r@ E-WPTR EN.C !
          x E-RES PAY NLINEAR-WHY r@ E-WPTR EN.D !
          x E-RES PAY E-VAR-LETTER r@ E-WPTR EN.E !
+         TOP-COPYING @ IF x E-RES PAY TVO@ r@ E-WPTR EN.F ! THEN
          r>
       endof
       S-ROW of
@@ -15990,6 +15993,7 @@ package CHECK
          r@ EN.B @ RAW-CELL and 0 <> IF dup PAY RAW-CELL! THEN
          r@ EN.C @ 0 <> IF r@ EN.C @ over PAY NSCOPE-SET THEN
          r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR! THEN
+         pool TOP-READ-POOL? IF r@ EN.F @ over PAY TVO! THEN
          r> drop
       endof
       EN-ROW of
