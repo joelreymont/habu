@@ -547,6 +547,7 @@ public
 26 constant NOMINAL-OUT
 27 constant SPAN
 28 constant DEFERRED
+29 constant VARIANT   \ PARAM a variant id; answers its tag, `( -- fam )`.
 
 ;package
 

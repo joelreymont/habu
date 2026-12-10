@@ -516,6 +516,8 @@ SUMTYPE tdmemu<a>
   VARIANT uno ;VARIANT
   VARIANT dos ;VARIANT
 ;SUMTYPE
+\ a payload-free parametric constructor answers its open family.
+s" TDS1-UNO ( -- tdmemu<a> ) TDMEMU:UNO" CHECK-QUIET-CANDIDATE! -1 T=
 variable TDS1-MEM
 s" TDS1-VP ( -- ^tdcolor ) TDS1-MEM" CHECK-QUIET-CANDIDATE! 0 T=
 s" TDS1-STORE ( tdcolor ^tdcolor -- ) !" CHECK-QUIET-CANDIDATE! -1 T=

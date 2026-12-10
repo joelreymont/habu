@@ -4869,6 +4869,12 @@ TFAM-MEMBERS-INSTALL
    shape CHILD-ABI:NOMINAL-IN = IF val nom ELSE nom val THEN
    0 ;
 
+\ A VARIANT child's rows from its variant id: it takes nothing and answers its
+\ payload-free family's value, whose one cell is the tag, its body value.
+: VARIANT-ROWS ( n -- n n n ) {: vid:n :}
+   FRESH MK-ROW {: base:n :}
+   base  vid SUMV-FAM@ TFAM-FRESH-TERM base PUSH-LOGICAL  vid SUMV-TAG@ ;
+
 \ A child word's input row, output row and body value, from its CHILD-ABI SHAPE
 \ and PARAM, in fresh checker terms.
 : TFAM-CHILD-ROWS ( n n -- n n n ) {: shape:n param:n :}
@@ -4877,6 +4883,7 @@ TFAM-MEMBERS-INSTALL
    shape CHILD-ABI:SPAN = IF param TFAM-SPAN-ROWS EXIT THEN
    shape CHILD-ABI:INDEX = IF param TFAM-AT-ROWS EXIT THEN
    shape CHILD-ABI:VALUE = IF param VALUE-ROWS EXIT THEN
+   shape CHILD-ABI:VARIANT = IF param VARIANT-ROWS EXIT THEN
    shape CHILD-ABI:INIT-GET = IF shape param TFAM-INIT-ROWS EXIT THEN
    shape CHILD-ABI:INIT-SET = IF shape param TFAM-INIT-ROWS EXIT THEN
    shape CHILD-ABI:MAKE = IF shape param PROD-ROWS EXIT THEN

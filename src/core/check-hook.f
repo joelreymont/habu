@@ -338,7 +338,7 @@ CAST: TRUST-XT ( n -- [ str str -- bool ] )
       ns ts shape
       shape CHILD-ABI:STORED = if param else 0 then STORED-ROWS 0
    else shape param TFAM-CHILD-ROWS then {: din:n dout:n val:n :}
-   ns din dout RES-FALSE CHECKER-CHILD-ROWS {: h:n :}
+   ns din dout  shape CHILD-ABI:VARIANT =  CHECKER-CHILD-ROWS {: h:n :}
    shape param  CHECKER-REC-SYM @  MEMBER-SYM!
    ns PENDING-FACTS
    val h ;

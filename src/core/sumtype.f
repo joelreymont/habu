@@ -1744,24 +1744,33 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
 : TDPLAN-PROD? ( n -- bool ) {: kind:n :}
    kind TDPLAN-MAKE =  kind TDPLAN-UNMAKE = or ;
 
-\ Whether entry N's word is a cast: a product's MAKE or UNMAKE, or the TAG of a
-\ payload-free family, whose stack cell is its tag.
-: TDPLAN-CAST? ( n -- bool ) {: entry:n :}
+\ Whether entry N's word is a CHILD-RUN child: a product's MAKE or UNMAKE, or a
+\ payload-free family's TAG or constructor, whose value is its one tag cell.
+: TDPLAN-CHILD? ( n -- bool ) {: entry:n :}
    entry TDPLAN-KIND@ {: kind:n :}
    kind TDPLAN-PROD? IF RES-TRUE EXIT THEN
-   kind TDPLAN-TAG =  entry TDPLAN-FAM@ TFAM-SLOTS@ 0=  and ;
+   kind TDPLAN-TAG =  kind TDPLAN-CTOR = or
+   entry TDPLAN-FAM@ TFAM-SLOTS@ 0=  and ;
 
-\ The CHILD-ABI shape of cast entry N's word: a TAG is its family's NOMINAL-OUT.
+\ The CHILD-ABI shape of child entry N's word: a TAG is its family's NOMINAL-OUT.
 : TDPLAN-SHAPE ( n -- n ) TDPLAN-KIND@ {: kind:n :}
    kind TDPLAN-MAKE = IF CHILD-ABI:MAKE EXIT THEN
    kind TDPLAN-UNMAKE = IF CHILD-ABI:UNMAKE EXIT THEN
+   kind TDPLAN-CTOR = IF CHILD-ABI:VARIANT EXIT THEN
    CHILD-ABI:NOMINAL-OUT ;
 
-\ Registers cast entry N's effect, as CHILD-RUN would.
-: TDPLAN-CAST-REG ( n -- ) {: entry:n :}
-   entry TDPLAN-SHAPE  entry TDPLAN-FAM@
-   TFAM-CHILD-ROWS {: din:n dout:n val:n :}
-   entry TDPLAN-NAME$ din dout RES-FALSE CHECKER-CHILD-ROWS drop ;
+\ The CHILD-ABI parameter of child entry N's word: a constructor's variant id,
+\ any other's family.
+: TDPLAN-PARAM ( n -- n ) {: entry:n :}
+   entry TDPLAN-KIND@ TDPLAN-CTOR = IF entry TDPLAN-VID@ EXIT THEN
+   entry TDPLAN-FAM@ ;
+
+\ Registers child entry N's effect, as CHILD-RUN would.
+: TDPLAN-CHILD-REG ( n -- ) {: entry:n :}
+   entry TDPLAN-SHAPE {: shape:n :}
+   shape entry TDPLAN-PARAM TFAM-CHILD-ROWS {: din:n dout:n val:n :}
+   entry TDPLAN-NAME$ din dout  shape CHILD-ABI:VARIANT =  CHECKER-CHILD-ROWS
+   drop ;
 
 : TDPLAN-PREFLIGHT-NAMES ( -- )
    TDPLAN-N @ 0 ?do i TDPLAN-NAME$ TDECL-NAME-PREFLIGHT-XT loop ;
@@ -1811,8 +1820,8 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
 \ Each entry registers the effect its kind gives.
 : TDPLAN-PREFLIGHT-ENTRIES ( -- )
    TDPLAN-N @ 0 ?do
-      i TDPLAN-CAST? IF
-         i TDPLAN-CAST-REG
+      i TDPLAN-CHILD? IF
+         i TDPLAN-CHILD-REG
       ELSE
          i TDPLAN-NAME$  i TDECL-DRV-EFFECT EFFECT-ROWS 2drop
          i TDPLAN-SYM@ SUMV-FROM-CTOR-SYM nip  CHECKER-CHILD-ROWS drop
@@ -2016,7 +2025,7 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
    FNV:BASIS literal
    vid SUMV-TAG@ literal  TDGEN-HMIX
    fam vid base TDGEN-HASH-FOLDS ;
-: TDGEN-HASH-BODY ( n -- ) {: fam:n :}   \ sum/enum: MATCH ladder of per-arm folds
+: TDGEN-HASH-BODY ( n -- ) {: fam:n :}   \ payload sum: MATCH ladder of per-arm folds
    fam TDGEN-MATCH-OPEN
    fam TFAM-VAR-START@ {: vstart:n :}
    vstart fam TFAM-VAR-COUNT@ + vstart ?do
@@ -2025,6 +2034,11 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
       s" endof" TDGEN-KW
    loop
    s" ;match" TDGEN-KW ;
+\ A payload-free family folds its TAG alone, as TDGEN-EQ-TAGS compares it: the
+\ value each arm of TDGEN-HASH-BODY would fold, without a ladder of V arms.
+: TDGEN-HASH-TAG ( n -- ) {: fam:n :}
+   fam s" tag" TDGEN-DRV-CALL
+   FNV:BASIS literal  TDGEN-HMIX ;
 : TDGEN-HASH-PROD ( n -- ) {: fam:n :}   \ product: UNMAKE, fold fields (no tag)
    fam TDGEN-UNBIND {: base:n :}
    FNV:BASIS literal
@@ -2067,7 +2081,8 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
    TDECL-BUILT-END ;
 : TDECL-HASH-BUILD ( n n -- ) {: fam:n entry:n :}
    entry TDECL-BUILT-OPEN
-   fam TFAM-PRODUCT? IF fam TDGEN-HASH-PROD ELSE fam TDGEN-HASH-BODY THEN
+   fam TFAM-PRODUCT? IF fam TDGEN-HASH-PROD ELSE
+   fam TFAM-SLOTS@ 0= IF fam TDGEN-HASH-TAG ELSE fam TDGEN-HASH-BODY THEN THEN
    TDECL-BUILT-END ;
 : TDECL-FROM-TAG-BUILD ( n n -- ) {: fam:n entry:n :}
    entry TDECL-BUILT-OPEN
@@ -2085,7 +2100,9 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
    entry TDPLAN-VID@ SUMV-NAME$ 0 ITEM-ABI:OPERAND ITEM-RUN
    TDECL-BUILT-END ;
 : TDECL-DRV-BUILD ( n n -- ) {: fam:n entry:n :}
-   entry TDPLAN-CAST? IF entry TDPLAN-NAME$ entry TDPLAN-SHAPE fam TDECL-CHILD EXIT THEN
+   entry TDPLAN-CHILD? IF
+      entry TDPLAN-NAME$  entry TDPLAN-SHAPE  entry TDPLAN-PARAM  TDECL-CHILD EXIT
+   THEN
    entry TDPLAN-KIND@ {: kind:n :}
    kind TDPLAN-CTOR = IF fam entry TDECL-CTOR-BUILD EXIT THEN
    kind TDPLAN-TAG = IF fam entry TDECL-TAG-BUILD EXIT THEN

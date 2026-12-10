@@ -2867,7 +2867,8 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:BYTE-OFF = or
    shape CHILD-ABI:FIELD = or if COMP-BODY:OFFSET 0 exit then
    shape CHILD-ABI:INDEX = if COMP-BODY:INDEX 0 exit then
-   shape CHILD-ABI:VALUE = if COMP-BODY:VALUE 0 exit then
+   shape CHILD-ABI:VALUE =
+   shape CHILD-ABI:VARIANT = or if COMP-BODY:VALUE 0 exit then
    shape CHILD-ABI:STORED = if COMP-BODY:ADDRESS 0 exit then
    shape CHILD-ABI:INIT-GET = if COMP-BODY:GETTER 0 exit then
    shape CHILD-ABI:INIT-SET = if COMP-BODY:SETTER 0 exit then
@@ -2882,20 +2883,21 @@ EXPORT CHECK:REC-WIDE-PUBLISH
    shape CHILD-ABI:STORED >= shape CHILD-ABI:ARENA-DISPOSE <= and
    shape CHILD-ABI:DEFERRED = or ;
 
-\ A value child is recorded as a constant, which a call folds to its number, a
-\ STORED child as an address, which a call folds to an inline push, and a cast
-\ child as a cast, whose call compiles nothing.
+\ A value or variant child is a constant, whose call folds to its number; a
+\ STORED child an address, pushed inline; a cast child's call compiles nothing.
 : CHILD-KIND ( n -- n ) {: shape:n :}
-   shape CHILD-ABI:VALUE = if DKIND:VAL exit then
+   shape CHILD-ABI:VALUE =
+   shape CHILD-ABI:VARIANT = or if DKIND:VAL exit then
    shape CHILD-CAST? if DKIND:CAST exit then
    shape CHILD-ABI:STORED = if DKIND:ADDR DNAME-ALLOC or exit then
    shape CHILD-ABI:DYNAMIC = if DNAME-ALLOC DNAME-BUFFER or exit then
    shape CHILD-ANCHORED? if DNAME-ALLOC exit then
    0 ;
 
-\ The value, the address and the element and movable children answer on the host.
+\ The value, variant, address, element and movable children answer on the host.
 : CHILD-HOSTED? ( n -- bool ) {: shape:n :}
-   shape CHILD-ABI:VALUE =  shape CHILD-ABI:STORED = or
+   shape CHILD-ABI:VALUE =  shape CHILD-ABI:VARIANT = or
+   shape CHILD-ABI:STORED = or
    shape CHILD-ABI:BUFFER = or  shape CHILD-ABI:DEFERRED = or
    shape CHILD-ABI:DYNAMIC = or ;
 
