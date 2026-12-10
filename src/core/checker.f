@@ -6929,21 +6929,34 @@ variable SGIN   variable SGOUT
 TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
 }SCRATCH
 
-\ The statable facts the signature states for q, one of the definition's own input
-\ terms; 0 for any other term.
+\ Whether q is type t or stands in an argument of t the body judges; any other is kept as stated.
+: TYPE-BRINGS? ( n n -- bool ) {: t:n q:n :}
+   t T-RES {: x:n :}
+   x q = IF RES-TRUE EXIT THEN
+   x TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   0 BEGIN dup x PARAM>ARGC < WHILE
+      x PARAM>FAM over SLOT-KEEPS? 0= IF x over PARAM>ARG q RECURSE IF drop RES-TRUE EXIT THEN THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+\ Whether a cell of input row row brings q.
+: ROW-BRINGS? ( n n -- bool ) {: row:n q0:n :}
+   q0 T-RES {: q:n :}
+   row BEGIN R-RES dup TAG S-PUSH = WHILE
+      dup P>TYPE q TYPE-BRINGS? IF drop RES-TRUE EXIT THEN
+      P>REST
+   REPEAT drop RES-FALSE ;
+
+\ The statable facts the signature states for q, a quotation the definition's own
+\ inputs bring; 0 for any other term.
 : OWN-STATED ( n -- n ) {: q:n :}
    SGIN @ 0= IF 0 EXIT THEN
    q T-RES {: t:n :}
-   SGIN @ R-RES BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE T-RES t = IF
-         drop
-         0 BEGIN dup OWNQ-N @ < WHILE
-            dup 2 * cells OWNQ-P @ + {: rec:^ :}
-            rec @ t = IF drop rec CELL + @ CTL-STATABLE and EXIT THEN
-            1 +
-         REPEAT drop 0 EXIT
+   0 BEGIN dup OWNQ-N @ < WHILE
+      dup 2 * cells OWNQ-P @ + {: rec:^ :}
+      rec @ t = IF
+         drop  SGIN @ t ROW-BRINGS? IF rec CELL + @ CTL-STATABLE and ELSE 0 THEN EXIT
       THEN
-      P>REST R-RES
+      1 +
    REPEAT drop 0 ;
 
 \ What q passes along a flow or to an instance: its facts less an own input's stated
@@ -9072,14 +9085,10 @@ variable CUSING              \ the using rejection the walk raised at this token
 variable QDEPTH
 }SCRATCH
 
-\ Whether n is one of the definition's own input terms, whose run its caller pays for along its flow.
-: INH-OWN? ( n -- bool ) {: q:n :}
-   QDEPTH @ 0=  SGSEEN @ 0 <>  and IF SGIN @ ELSE BROW @ THEN
-   BEGIN R-RES dup TAG S-PUSH = WHILE
-      dup P>TYPE T-RES q T-RES = IF drop RES-TRUE EXIT THEN
-      P>REST
-   REPEAT drop RES-FALSE ;
-\ Whether the item on top of row r is one of them.
+\ Whether the body's own inputs bring term n, whose run its caller pays for along its flow.
+: INH-OWN? ( n -- bool )
+   QDEPTH @ 0=  SGSEEN @ 0 <>  and IF SGIN @ ELSE BROW @ THEN  swap ROW-BRINGS? ;
+\ Whether the body's own inputs bring the item on top of row r.
 : TOP-OWN? ( n -- bool ) R-RES dup TAG S-PUSH = IF P>TYPE INH-OWN? ELSE drop RES-FALSE THEN ;
 
 \ The offset of the text at S in the checked text, -1 when it lies outside.

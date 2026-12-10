@@ -1298,6 +1298,52 @@ create XE-EMPTY 1 allot
    SB-RESET  s" TYPED-VARIABLE KP [ -- parses ]  TYPED-VARIABLE KZ [ -- ]" XE-LINE  d XE-LINE
    s" : W ( -- ) 1 [: parse-name drop ;] D ;  : K ( -- ) ['] W KZ ! ;" XE-LINE ;
 
+\ D, the line d, runs what its box holds; W hands it q, boxed by the line box, and K keeps
+\ W in KZ.
+: XE-BOX-RUN ( str str str -- ) {: d:str q:str box:str :}
+   SB-RESET  s" TYPED-VARIABLE KZ [ -- ]  STRUCTURE qbox<a> FIELD v a ;STRUCTURE" XE-LINE
+   s" ENUM qopt<a> VARIANT has FIELD v a ;VARIANT VARIANT gone ;VARIANT ;ENUM" XE-LINE
+   d XE-LINE  s" : W ( -- ) " SB-APPEND  q SB-APPEND  box XE-LINE
+   s" : K ( -- ) ['] W KZ ! ;" XE-LINE ;
+
+\ W parses only where the quotation it boxes does.
+: XE-BOX-PAID ( str str -- ) {: d:str box:str :}
+   d s" [: ;]" box XE-BOX-RUN  SB$ XE-FACT-ACCEPTED
+   d s" [: parse-name drop ;]" box XE-BOX-RUN  SB$ s" :5:21" XE-FACT-REJECTED ;
+
+\ The stated facts of a quotation inside an input are its callers' to pay.
+: XE-BOX-INPUTS ( -- )
+   s" : D ( qbox<[ -- parses ]> -- ) QBOX:UNMAKE execute ;" {: d:str :}
+   s" a run of a record input's quotation is its caller's to pay" T-LABEL
+   d s"  QBOX:MAKE D ;" XE-BOX-PAID
+   s" a run of an enum input's quotation is its caller's to pay" T-LABEL
+   s" : D ( qopt<[ -- parses ]> -- ) MATCH qopt has OF execute ENDOF gone OF ENDOF ;MATCH ;"
+      s"  construct qopt has D ;" XE-BOX-PAID
+   s" a run of a record input handed on is its first caller's to pay" T-LABEL
+   s" : R ( qbox<[ -- parses ]> -- ) QBOX:UNMAKE execute ;  : S ( qbox<[ -- parses ]> -- ) R ;  : D ( qbox<[ -- parses ]> -- ) S ;"
+      s"  QBOX:MAKE D ;" XE-BOX-PAID
+   s" a run of a record input behind RECURSE is its caller's to pay" T-LABEL
+   s" : D ( qbox<[ -- parses ]> n -- ) {: p a :} a 0 > IF p a 1- RECURSE ELSE p QBOX:UNMAKE execute THEN ;"
+      s"  QBOX:MAKE 1 D ;" XE-BOX-PAID
+   s" a run of an enum input behind RECURSE is its caller's to pay" T-LABEL
+   s" : D ( qopt<[ -- parses ]> n -- ) {: p a :} a 0 > IF p a 1- RECURSE ELSE p MATCH qopt has OF execute ENDOF gone OF ENDOF ;MATCH THEN ;"
+      s"  construct qopt has 1 D ;" XE-BOX-PAID
+   s" a run of a record input handed on behind RECURSE is its caller's to pay" T-LABEL
+   s" : R ( qbox<[ -- parses ]> -- ) QBOX:UNMAKE execute ;  : D ( qbox<[ -- parses ]> n -- ) {: p a :} a 0 > IF p a 1- RECURSE ELSE p R THEN ;"
+      s"  QBOX:MAKE 1 D ;" XE-BOX-PAID
+   s" a parsing quotation's box that may be an empty one's is paid for" T-LABEL
+   d s"  QBOX:MAKE depth 1 > IF drop [: ;] QBOX:MAKE THEN D ;" XE-BOX-PAID
+   s" a word that runs its own literal beside its box parses only where the literal does" T-LABEL
+   s" : D ( qbox<[ -- parses ]> n -- ) 0= IF drop [: ;] QBOX:MAKE THEN QBOX:UNMAKE execute ;"
+      s"  QBOX:MAKE 1 D ;" XE-BOX-PAID
+   s" : D ( qbox<[ -- parses ]> n -- ) 0= IF drop [: parse-name drop ;] QBOX:MAKE THEN QBOX:UNMAKE execute ;"
+      s" [: ;]" s"  QBOX:MAKE 1 D ;" XE-BOX-RUN
+   SB$ s" :5:21" XE-FACT-REJECTED
+   s" a word that keeps what its input's quotation field returns is judged where it keeps it" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KZ [ -- ]  STRUCTURE gen<a> FIELD g [ -- a ] ;STRUCTURE" XE-LINE
+   s" : D ( gen<[ -- parses ]> -- ) GEN:UNMAKE execute KZ ! ;" XE-LINE
+   SB$ s" :2:53" XE-FACT-REJECTED ;
+
 \ A quotation inside a RECURSE's input is judged as one that is the input.
 : XE-RECURSE-BOXES ( -- )
    s" : W ( -- ) [: parse-name drop ;] QBOX:MAKE [: ;] QBOX:MAKE 1 D ;" {: w:str :}
@@ -1663,6 +1709,7 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    XE-MEMBER-STORES
    XE-RECURSE-HANDS
    XE-RECURSE-BOXES
+   XE-BOX-INPUTS
    XE-RECURSE-KEEPS
    XE-RECURSE-BLOCKS
    XE-RECURSE-PLACES
