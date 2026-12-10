@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head id="ctl00_Head1"><meta charset="utf-8" /><title>Tenders</title></head>
+<body>
+<input name="ctl00$txtOutside" type="text" value="not sent" />
+<input name="ctl00$hidTied" type="hidden" form="aspnetForm" value="tied" />
+<form name="aspnetForm" method="post" action="./Search.aspx?lang=en" onsubmit="return WebForm_OnSubmit();" id="aspnetForm">
+<div class="aspNetHidden">
+<input type="hidden" name="__EVENTTARGET" id="__EVENTTARGET" value="" />
+<input type="hidden" name="__EVENTARGUMENT" id="__EVENTARGUMENT" value="" />
+<input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="/wEPDwUKLTc3OTk1KQoRqXX9PJVjMcLMThvs1oLGEUNa9E0zbZJg0gUWa1Jo4XARjWErEIMtmRgBwz/5IfRw4uBXWB0RZScj4387fwx+S8V60rfUETMJH5eevpK3nbDfe6+MXGnlieorgPcmOREnPJMMOMx/JTIx98R3BSkVKwGo9pN5" />
+</div>
+<table>
+<tr><td>Title<td><input name="ctl00$Main$txtTitle" type="text" value="Pumps &amp; valves 50%" maxlength="100" />
+<tr><td>Buyer<td><input name="ctl00$Main$txtBuyer" type="text" value="Any" disabled="disabled" class="aspNetDisabled" />
+<tr><td>Region<td><select name="ctl00$Main$ddlRegion" id="ctl00_Main_ddlRegion">
+	<option disabled="disabled" value="-1">Choose</option>
+	<option>  All
+	  regions </option>
+	<option value="7">North</option>
+</select>
+<tr><td>Status<td><select name="ctl00$Main$ddlStatus">
+	<option value="0">All</option>
+	<option selected="selected" value="1">Open</option>
+</select>
+<tr><td>Categories<td><select size="4" name="ctl00$Main$lstCategory" multiple="multiple">
+	<option selected="selected" value="45">Works</option>
+	<option value="71">Engineering</option>
+	<option selected="selected" value="90">Waste</option>
+</select>
+<tr><td>Sort<td><select size="3" name="ctl00$Main$lstSort">
+	<option value="date">Date</option>
+</select>
+</table>
+<table id="ctl00_Main_rblKind"><tr>
+	<td><input id="k0" type="radio" name="ctl00$Main$rblKind" value="all" /><label for="k0">All</label></td>
+	<td><input id="k1" type="radio" name="ctl00$Main$rblKind" value="goods" checked="checked" /><label for="k1">Goods</label></td>
+</tr></table>
+<input id="c0" type="checkbox" name="ctl00$Main$chkOpen" checked="checked" /><label for="c0">Open only</label>
+<input id="c1" type="checkbox" name="ctl00$Main$chkMine" /><label for="c1">Mine</label>
+<fieldset disabled="disabled"><legend><input type="checkbox" name="ctl00$Main$chkDates" checked="checked" />Dates</legend>
+	<input name="ctl00$Main$txtFrom" type="text" value="01/12/2026" />
+</fieldset>
+<textarea name="ctl00$Main$txtNotes" rows="2" cols="20">
+Dvořák
+ second line~</textarea>
+<input type="file" name="ctl00$Main$fileList" />
+<input type="image" name="ctl00$Main$btnGo" src="go.gif" alt="Go" />
+<input type="submit" name="ctl00$Main$btnSearch" value="Search now" />
+<input type="submit" name="ctl00$Main$btnClear" value="Clear" />
+<input type="submit" name="ctl00$Main$btnSave" value="Save" disabled="disabled" />
+<button type="submit" name="ctl00$Main$btnList" value="list" formaction="List.aspx#top">List</button>
+<button type="submit" name="ctl00$Main$btnUpload" value="1" formenctype="multipart/form-data">Upload</button>
+<div class="aspNetHidden">
+	<input type="hidden" name="__VIEWSTATEGENERATOR" id="__VIEWSTATEGENERATOR" value="1A2B3C4D" />
+	<input type="hidden" name="__EVENTVALIDATION" id="__EVENTVALIDATION" value="/wEdAAnEVYmqbNeRCu+YRPCWJXv6ciiHVnscmF3lK3XUwClvveSYFLnHgJBRxpjxde0nMCdZYGgMCeKaog32rYlHZ4TQ0Yt/27cLA==" />
+</div>
+</form>
+</body>
+</html>

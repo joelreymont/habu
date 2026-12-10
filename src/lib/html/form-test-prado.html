@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"/>
+<title>Recherche avancée</title>
+</head>
+<body>
+<form class="input-group form-group form-group-sm"
+                                      action="/espace-entreprise/search"
+                                      method="get">
+                                    <label class="sr-only"
+                                           for="ctl0_bandeauEntrepriseWithoutMenuSf_quickSearch">
+                                        Recherche rapide
+                                    </label>
+                                    <input name="keyWord"
+                                           type="text"
+                                           aria-placeholder="Recherche rapide"
+                                           id="ctl0_bandeauEntrepriseWithoutMenuSf_quickSearch"
+                                           class="form-control input-quickSearch"
+                                           placeholder="Recherche rapide ..."
+                                           onfocus=""
+                                           onblur=""
+                                           title="Recherche rapide"
+                                    />
+                                    <span class="input-group-btn align-right">
+                                                                <button class="btn btn-sm btn-primary button-quickSearch"
+                                                                        type="submit"
+                                                                        id="btnGoToQuickResultSearch">
+                                                                    <i class="fa fa-search"></i>
+                                                                </button>
+                                                            </span>
+                                </form>
+<main role = "main">
+<form id="ctl0_ctl1" method="post" action="/?page=Entreprise.EntrepriseAdvancedSearch&amp;AllCons" name="main_form" autocomplete="on"><script type="text/javascript">/*<![CDATA[*/ var form = "</div>"; /*]]>*/</script>
+<div class="form-inline">
+<select name="ctl0$CONTENU_PAGE$resultSearch$listePageSizeTop" id="ctl0_CONTENU_PAGE_resultSearch_listePageSizeTop" class="form-control">
+<option selected="selected" value="10">10</option>
+<option value="20">20</option>
+</select>
+<input name="ctl0$CONTENU_PAGE$resultSearch$numPageTop" type="text" value="1" id="ctl0_CONTENU_PAGE_resultSearch_numPageTop" class="form-control w-50 text-center" />
+<input type="submit" name="ctl0$CONTENU_PAGE$resultSearch$DefaultButtonTop" value="" id="ctl0_CONTENU_PAGE_resultSearch_DefaultButtonTop" style="display: none" />
+<table><thead><tr><th>
+<input title="Tous/Aucun" id="ctl0_CONTENU_PAGE_resultSearch_tableauResultSearch_ctl0_selectAll" type="checkbox" onclick="CheckUnCheckAll(this, 'resultSearch_tableauResultSearch', 'annonceSelection');" name="ctl0$CONTENU_PAGE$resultSearch$tableauResultSearch$ctl0$selectAll" />
+</th></tr></thead>
+<tr><td headers="cons_ref">
+<input type="hidden" name="ctl0$CONTENU_PAGE$resultSearch$tableauResultSearch$ctl1$refCons" id="ctl0_CONTENU_PAGE_resultSearch_tableauResultSearch_ctl1_refCons" value="2940332" />
+											<input type="hidden" name="ctl0$CONTENU_PAGE$resultSearch$tableauResultSearch$ctl1$orgCons" id="ctl0_CONTENU_PAGE_resultSearch_tableauResultSearch_ctl1_orgCons" value="x7c" />
+											<input title="Sélectionner" id="ctl0_CONTENU_PAGE_resultSearch_tableauResultSearch_ctl1_annonceSelection" type="checkbox" name="ctl0$CONTENU_PAGE$resultSearch$tableauResultSearch$ctl1$annonceSelection" />
+</td></tr></table>
+<button type="button" class="close" data-dismiss="modal" aria-label="Close">x</button>
+<textarea name="ctl0$CONTENU_PAGE$resultSearch$messageViadeo" rows="4" cols="20" id="ctl0_CONTENU_PAGE_resultSearch_messageViadeo" class="message max-length" title="Message (140 caractères maximum)" maxlength="114">
+</textarea>
+		<div class="line">
+			<div class="intitule"><label>
+					URL :
+				</label></div>
+			<input name="ctl0$CONTENU_PAGE$resultSearch$urlMPE" type="text" readonly="readonly" id="ctl0_CONTENU_PAGE_resultSearch_urlMPE" class="url" title="URL" />
+			<input name="ctl0$CONTENU_PAGE$resultSearch$urlViadeo" type="text" readonly="readonly" id="ctl0_CONTENU_PAGE_resultSearch_urlViadeo" class="url" title="Message" style="display:none;" />
+		</div>
+		<div class="boutons-line">
+			<input type="submit" name="ctl0$CONTENU_PAGE$resultSearch$envoyerViadeo" value="Partager sur Viadeo" id="ctl0_CONTENU_PAGE_resultSearch_envoyerViadeo" class="btn primary" onclick="partagerCons();return false;" />
+		</div>
+</div>
+<input type="submit" name="ctl0$CONTENU_PAGE$afficherMonPanier" value="" id="ctl0_CONTENU_PAGE_afficherMonPanier" style="display:none;" />
+<input type="hidden" name="ctl0$atexoUtah$javaVersion" id="ctl0_atexoUtah_javaVersion" />
+<div style="visibility:hidden;">
+<input type="text" style="display:none" autocomplete="off" name="PRADO_PAGESTATE" id="PRADO_PAGESTATE" value="eJztKQoRqXX9PJVjMcLMThvs1oLGEUNa9E0zbZJg0gUWa1Jo4XARjWErEIMtmRgBwz/5IfRw4uBXWB0RZScj4387fwx+S8V60rfUETMJH5eevpK3nbDfe6+MXGnlieorgPcmOREnPJMMOMx/JTIx98R3BSkVKwGo9pN5EVYmqbNeRCu+YRPCWJXv6ciiHVnscmF3lK3XUwClvveSYFLnHgJBRxpjxde0nMCdZYGgMCeKaog32rYlHZ4TQ0Yt/27cLJHKsniCRd2rgjiXqK8Q29N+t9pOM+T1L7vm/9D5XqbZQkOCbAMgnEgvrlG3NHyfAlj7WRaH2aB+Wvyoew==" />
+</div>
+</form>
+</main>
+<input type="hidden" name="lang" value="" />
+</body>
+</html>

@@ -91,22 +91,32 @@ CAST: >LINK ( ^u8 -- ^nullable<u8> )
 CAST: >POINTER ( ^u8 -- ^^u8 )
 
 \ HTML_PARSE_NODEFDTD, without which libxml2 adds a doctype to a page that has
-\ none, HTML_PARSE_NOERROR, HTML_PARSE_NOWARNING, HTML_PARSE_NONET and
+\ none, HTML_PARSE_NOWARNING, HTML_PARSE_NONET and
 \ HTML_PARSE_HUGE, which raises libxml2's limits: on open elements from 256 to
 \ 2048, html and body included, on a text, attribute value or comment from
 \ 10,000,000 bytes to 1,000,000,000, on a doctype's name or identifier from
 \ 50,000 to 10,000,000.
-$80864 constant PARSE-OPTIONS
+$80844 constant PARSE-OPTIONS
 $7FFFFFFF constant INT-MAX
 
-\ xmlError: its code, message, level and the byte of an XPath expression it is
-\ at. A parse libxml2 halts ends on a fatal error or a limit's.
+\ xmlError: its code, message, level, the name it is about and the byte of an
+\ XPath expression it is at. A parse libxml2 halts ends on a fatal error or a
+\ limit's.
 4 constant ERROR-CODE
 8 constant ERROR-MESSAGE
 16 constant ERROR-LEVEL
+40 constant ERROR-NAME
 64 constant ERROR-AT
 3 constant FATAL
 114 constant RESOURCE-LIMIT
+76 constant TAG-MISMATCH
+
+\ A byte of xmlDoc's _private, which libxml2 leaves to its caller, for what a
+\ form's request turns on and the tree does not hold: that a form's end tag came
+\ out of order, and that the page is in a legacy encoding.
+0 constant DOC-NOTES
+1 constant FORMS-ASTRAY
+2 constant LEGACY-PAGE
 
 \ xmlNode's public fields. xmlDoc and xmlAttr share those up to NODE-DOC, and
 \ every other node type those up to NODE-NAME.
@@ -131,6 +141,7 @@ FUNCTION: C-PARSER-FREE htmlFreeParserCtxt ( ^u8 -- ) ;FUNCTION
 \ Context, text, address, encoding, options.
 FUNCTION: C-PARSE htmlCtxtReadMemory
    ( ^u8 str nullable<u8> ^u8 i32 -- nullable<u8> ) ;FUNCTION
+FUNCTION: C-PARSE-HANDLER xmlCtxtSetErrorHandler ( ^u8 n ^u8 -- ) ;FUNCTION
 FUNCTION: C-PARSE-ERROR xmlCtxtGetLastError ( ^u8 -- nullable<u8> ) ;FUNCTION
 FUNCTION: C-DOC-FREE xmlFreeDoc ( ^u8 -- ) ;FUNCTION
 FUNCTION: C-XPATH-NEW xmlXPathNewContext ( ^u8 -- nullable<u8> ) ;FUNCTION
@@ -354,6 +365,11 @@ public
 
 private
 
+\ Whether OPEN noted that of the node's page.
+: NOTED? ( node n -- bool )
+   {: x:node note:n :}
+   x NODE> NODE-DOC POINTER@ DOC-NOTES + c@ note and 0<> ;
+
 \ ---- opening -------------------------------------------------------------
 
 : REPLACEMENT$ ( -- str ) s\" \xEF\xBF\xBD" ;
@@ -433,13 +449,25 @@ private
       ENDOF
    ;MATCH ;
 
-: PARSE-IN ( str ^u8 -- document )
-   {: text:str ctx:^ :}
+\ xmlStructuredErrorFunc of a parse: notes a form's end tag met while another
+\ element, or no form, is open.
+CALLBACK: PARSE-NOTED ( ^u8 ^u8 -- ) ;CALLBACK
+: NOTE-ERROR ( ^u8 ^u8 -- )
+   {: notes:^ e:^ :}
+   e ERROR-CODE + LE:U32@ TAG-MISMATCH <> if exit then
+   e ERROR-NAME LINK@ C$ s" form" STR:= if FORMS-ASTRAY notes c! then ;
+' NOTE-ERROR PARSE-NOTED-BODY !
+
+: PARSE-IN ( str ^u8 ^u8 NUM:alloc-byte-len -- document )
+   drop {: text:str ctx:^ notes:^ :}
+   0 notes c!
+   ctx PARSE-NOTED TASK:CALLER-CONTEXT FFI-CB:ENTRY notes C-PARSE-HANDLER
    ctx text NULLABLE:NONE UTF-8Z PARSE-OPTIONS C-PARSE MATCH nullable
       none OF E-PARSE throw ENDOF
       some OF ENDOF
    ;MATCH {: doc:^ :}
    ctx HALTED? if doc C-DOC-FREE E-PARSE throw then
+   notes c@ doc DOC-NOTES + c!
    doc >DOCUMENT ;
 
 \ libxml2 takes the text's length as a C int, and copies what it keeps.
@@ -447,7 +475,17 @@ private
    {: text:str :}
    text STR:LEN INT-MAX > if E-PARSE throw then
    C-PARSER-NEW MADE {: ctx:^ :}
-   [: text ctx PARSE-IN ;] [: ctx C-PARSER-FREE ;] finally ;
+   [: text ctx 1 MEM:BYTES-ALLOC-LEN [: PARSE-IN ;] MEM:WITH-BYTES ;]
+   [: ctx C-PARSER-FREE ;] finally ;
+
+\ The document of a page read in the encoding.
+: READ-IN ( str ENCODING:encoding bool ^VEC:vector<u8> -- document )
+   {: page:str e:ENCODING:encoding lossy:bool v:^ :}
+   page e lossy v DECODED PARSED {: d:document :}
+   e ENCODING-ENCODING:UTF-8 ENCODING-ENCODING:EQ e UTF-16? or if d exit then
+   d DOCUMENT> DOC-NOTES + {: notes:^ :}
+   notes c@ LEGACY-PAGE or notes c!
+   d ;
 
 \ The encoding a meta element of the tree declares, if any: its charset
 \ attribute's when that names one, else its content attribute's.
@@ -522,12 +560,12 @@ private
    {: new:ENCODING:encoding :}
    new e ENCODING-ENCODING:EQ if d exit then
    d DELETE
-   page new lossy v DECODED PARSED ;
+   page new lossy v READ-IN ;
 
 : OPEN-WITH ( str str bool ^VEC:vector<u8> -- document )
    {: page:str label:str lossy:bool v:^ :}
    page label lossy CHOSEN {: e:ENCODING:encoding certain:bool :}
-   page e lossy v DECODED PARSED {: d:document :}
+   page e lossy v READ-IN {: d:document :}
    certain if d exit then
    page d e lossy v RESETTLED ;
 

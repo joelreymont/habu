@@ -559,9 +559,11 @@ SUITE webp
 ;SUITE
 
 \ HTML pages parsed and selected from through libxml2 16, a buyer's page among
-\ them.
+\ them, and the requests their forms make. html-test.f is first: it sets
+\ libxml2's allocator before libxml2's first call.
 SUITE html
    src/lib/html-test.f
+   src/lib/html/form-test.f
 ;SUITE
 
 \ FONT on the host's installed fonts; HarfBuzz and the fonts are a gate

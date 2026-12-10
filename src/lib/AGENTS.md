@@ -10,7 +10,7 @@ it as `<name>-test.f`.
 - `net/` (TCP, UDP, TLS, HTTP, WebSocket, curl, event streams, model chat
   and embeddings, an agent loop on model chat), `crypto/`, `json/` (the reader, writer, pointers, copy,
   equality and values of `json.f`), `xml/`, `html/`
-  (how `html.f` finds the encoding a page declares), `unicode/`, `encoding/` (the
+  (how `html.f` finds the encoding a page declares; the request a form makes), `unicode/`, `encoding/` (the
   Encoding Standard's encodings, labels and index tables), `adt/` (option,
   result, nullable), `type/` (`deftype.f`), `secret/` (per-OS backends of
   `secret.f`), `power/` (per-OS backends of `power.f`), and `browser/` (the browser host and its JavaScript
