@@ -478,6 +478,57 @@ s" 09.2026" s" MM.YYYY" DATE-BY-BAD
 s" 30 2026" s" DD YYYY" DATE-BY-BAD
 s" " s" " DATE-BY-BAD
 
+\ A month of one digit or two.
+s" 3/5/2025" s" M/D/YYYY" s" 2025-03-05" DATE-BY=
+s" 12/25/2025" s" M/D/YYYY" s" 2025-12-25" DATE-BY=
+s" 03/5/2025" s" M/D/YYYY" s" 2025-03-05" DATE-BY=
+s" 13/5/2025" s" M/D/YYYY" DATE-BY-BAD
+s" 103/5/2025" s" M/D/YYYY" DATE-BY-BAD
+s" /5/2025" s" M/D/YYYY" DATE-BY-BAD
+
+: DATE-UK ( -- str )   \ Ukrainian month names, in the genitive
+   S\" січня\nлютого\nберезня\nквітня\nтравня\nчервня\nлипня\nсерпня\nвересня\nжовтня\nлистопада\nгрудня" ;
+
+: DATE-NAMED= ( str str str str -- )
+   {: s:str pattern:str names:str ymd:str :}
+   s pattern names DATE:PARSE-NAMED MATCH option
+     none OF false TTRUE ENDOF                        \ an unexpected NONE fails
+     some OF ymd DATE-FORMAT= ENDOF
+   ;MATCH ;
+
+: DATE-NAMED-BAD ( str str str -- )
+   DATE:PARSE-NAMED MATCH option
+     none OF true TTRUE ENDOF
+     some OF drop false TTRUE ENDOF                   \ an unexpected SOME fails
+   ;MATCH ;
+
+\ A caller's month names, whole or their first three letters, in any case.
+s" 5 травня 2025" s" D MONTH YYYY" DATE-UK s" 2025-05-05" DATE-NAMED=
+s" 5 тра 2025" s" D MONTH YYYY" DATE-UK s" 2025-05-05" DATE-NAMED=
+s" 14 ЛЮТОГО 2026" s" D MONTH YYYY" DATE-UK s" 2026-02-14" DATE-NAMED=
+s" 31 Грудня 2025" s" D MONTH YYYY" DATE-UK s" 2025-12-31" DATE-NAMED=
+s" 1 січ 2026" s" D MONTH YYYY" DATE-UK s" 2026-01-01" DATE-NAMED=
+\ Names the caller did not give, a cut name, a day off the calendar.
+s" 5 May 2025" s" D MONTH YYYY" DATE-UK DATE-NAMED-BAD
+s" 5 травн 2025" s" D MONTH YYYY" DATE-UK DATE-NAMED-BAD
+s" 30 лютого 2025" s" D MONTH YYYY" DATE-UK DATE-NAMED-BAD
+\ Names that are not twelve lines, none empty, read no text.
+s" 5 May 2025" s" D MONTH YYYY"
+S\" January\nFebruary\nMarch\nApril\nMay\nJune\nJuly\nAugust\nSeptember\nOctober\nNovember"
+DATE-NAMED-BAD
+s" 5 May 2025" s" D MONTH YYYY"
+S\" January\nFebruary\nMarch\nApril\nMay\nJune\nJuly\nAugust\nSeptember\nOctober\nNovember\n"
+DATE-NAMED-BAD
+
+: DATE-CZ ( -- str )   \ Czech month names; June's opens July's
+   S\" leden\núnor\nbřezen\nduben\nkvěten\nčerven\nčervenec\nsrpen\nzáří\nříjen\nlistopad\nprosinec" ;
+
+\ The longest name the text opens with is its month; three letters two names
+\ share read none.
+s" 1 červenec 2025" s" D MONTH YYYY" DATE-CZ s" 2025-07-01" DATE-NAMED=
+s" 1 červen 2025" s" D MONTH YYYY" DATE-CZ s" 2025-06-01" DATE-NAMED=
+s" 1 čer 2025" s" D MONTH YYYY" DATE-CZ DATE-NAMED-BAD
+
 : DATE-WEEKDAY= ( n n n n -- )
    {: y:n m:n d:n want:n :}
    y m d DATE:YMD>DAYS DATE:DAYS>WEEKDAY want T= ;

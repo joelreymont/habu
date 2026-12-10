@@ -14,11 +14,18 @@
 \ PARSE-FORMAT reads a whole text by a pattern, such as DD.MM.YYYY or
 \ MONTH D, YYYY. A pattern's parts, in capitals, are
 \   DD     a day of two digits       D      a day of one digit or two
-\   MM     a month of two digits     MONTH  a month's English name, whole or its
-\   YYYY   a year of four digits            first three letters, in any case
-\   YY     a year of two digits, 2000 to 2099
+\   MM     a month of two digits     M      a month of one digit or two
+\   YYYY   a year of four digits     MONTH  a month's English name, whole or its
+\   YY     a year of two digits,            first three letters, in any case
+\          2000 to 2099
 \ and every other byte matches itself. A pattern names the day, the month and
 \ the year once each; one that lacks any of them reads no text.
+\ PARSE-NAMED reads as PARSE-FORMAT, its MONTH by the twelve names the caller
+\ gives in calendar order, joined by newlines; other names, an empty one or a
+\ newline after the last among them, read no text. The month is the name that
+\ opens the text longest, and three letters two names share read none. A
+\ letter of a name is a UTF-8 scalar, and case is its Unicode simple case
+\ folding.
 \ FORMAT-YMD and FORMAT-EPOCH-UTC throw E-TIME-CAPACITY for a buffer shorter than
 \ LEN / TIME-LEN and E-TIME-RANGE for a year outside 0..9999, which four digits
 \ cannot write: FORMAT-EPOCH-UTC writes the seconds EPOCH-MIN..EPOCH-MAX.
@@ -34,6 +41,9 @@
 require src/lib/error.f
 require src/lib/adt/option.f
 require src/lib/string.f
+require src/lib/utf8-scalar.f
+require src/lib/unicode/table.f
+require src/lib/unicode/simple-fold-data.f
 
 package DATE
 
@@ -307,7 +317,6 @@ public
 
 private
 3 constant DATE-NAME-LEN                \ a short month or day name
-9 constant DATE-MONTH-LEN               \ the longest month name, September
 95 constant DATE-HOLE                   \ `_`, a field byte in a template
 1970 constant DATE-EPOCH-YEAR
 50 constant DATE-YEARS-AHEAD
@@ -353,16 +362,15 @@ private
    s short s" Saturday" DAY-NAME= or
    s short s" Sunday" DAY-NAME= or ;
 
-\ The English month names, each padded to DATE-MONTH-LEN bytes.
-: MONTH-NAMES ( -- str )
-   s" January  February March    April    May      June     July     August   SeptemberOctober  November December " ;
+: MONTHS ( -- str )
+   S\" January\nFebruary\nMarch\nApril\nMay\nJune\nJuly\nAugust\nSeptember\nOctober\nNovember\nDecember" ;
 
-: MONTH-AT ( n -- ^u8 )   \ where month 1..12's name starts
-   1- DATE-MONTH-LEN * MONTH-NAMES STR:DATA swap + ;
+: NAME-LINE ( str n -- str )
+   {: names:str m:n :}   \ line m of the names, 1 the first
+   0 m 1 ?do names STR:LF rot STR:SPLIT-NEXT drop nip loop
+   names STR:LF rot STR:SPLIT-NEXT 2drop ;
 
-: MONTH$ ( n -- str )   MONTH-AT DATE-MONTH-LEN >str STR:RTRIM ;
-
-: SHORT-MONTH$ ( n -- str )   MONTH-AT DATE-NAME-LEN >str ;
+: SHORT-MONTH$ ( n -- str )   MONTHS swap NAME-LINE 0 DATE-NAME-LEN STR:SLICE ;
 
 : MONTH-NAME ( ^u8 n -- option<n> )
    {: a:^ pos:n :}   \ SOME month 1..12 whose short name is at pos
@@ -623,67 +631,118 @@ public
    ;MATCH ;
 private
 
-: OPENS-WITH? ( str str -- bool )
-   {: s:str t:str :}   \ the text opens with t, in any case
-   s STR:LEN t STR:LEN < IF false exit THEN
-   s 0 t STR:LEN STR:SLICE t STR:=CI ;
+: FOLD-SCALAR ( n -- n )
+   {: c:n :}
+   c UNICODE-CASE-DATA:SIMPLE-FOLD-MAPPINGS UNICODE-TABLE:PAIR
+   0= IF drop c THEN ;
 
-: NAME-WIDTH ( str n -- n )
-   {: s:str m:n :}   \ the length of month m's name the text opens with, 0 for none
-   s m MONTH$ OPENS-WITH? IF m MONTH$ STR:LEN exit THEN
-   s m SHORT-MONTH$ OPENS-WITH? IF DATE-NAME-LEN ELSE 0 THEN ;
+: FOLDED ( str n -- n n )
+   {: s:str at:n :}   \ the folded scalar at at and the cursor past it; a byte
+                      \ that is no UTF-8 is its own negative, which no scalar is
+   s at UTF8:NEXT MATCH UTF8:scalar-step
+      scalar OF swap FOLD-SCALAR swap ENDOF
+      raw-byte OF swap negate swap ENDOF
+   ;MATCH ;
 
-: OPENING-MONTH ( str -- n n )
-   {: s:str :}   \ the month the text opens with and its name's length
+: SAME-SCALAR ( n n str str -- n n bool )
+   {: si:n ti:n s:str t:str :}   \ the cursors past the scalars at si and ti,
+                                 \ and whether the two fold alike
+   s si FOLDED {: a:n sn:n :}
+   t ti FOLDED {: b:n tn:n :}
+   sn tn a b = ;
+
+: OPENS-FOLDED ( str str n -- n )
+   {: s:str t:str k:n :}   \ the bytes of s that match t's first k letters, or
+                           \ all of a shorter t, in any case; 0 for none
+   0 0 k 0 ?do
+      dup t STR:LEN = IF drop unloop exit THEN
+      over s STR:LEN = IF 2drop unloop 0 exit THEN
+      s t SAME-SCALAR 0= IF 2drop unloop 0 exit THEN
+   loop drop ;
+
+: NAME-WIDTH ( str str -- n )
+   {: s:str name:str :}   \ the bytes of s that the name, whole or its first
+                          \ three letters, opens it with; 0 for none
+   s name name STR:LEN OPENS-FOLDED dup 0 > IF exit THEN drop
+   s name DATE-NAME-LEN OPENS-FOLDED ;
+
+: LONGER ( n n n n -- n n )
+   {: m:n w:n i:n v:n :}   \ the month and bytes of the longer reading, month m's
+                           \ w or month i's v; DATE-UNREAD for two months alike
+   v w > IF i v exit THEN
+   v w = v 0 > and IF DATE-UNREAD w exit THEN
+   m w ;
+
+: OPENING-MONTH ( str str -- n n )
+   {: s:str names:str :}   \ the month the text opens with and its name's length
+   DATE-UNREAD 0
    DATE-DEC 1+ DATE-JAN ?do
-      s i NAME-WIDTH dup 0 > IF i swap unloop exit THEN drop
-   loop DATE-UNREAD 0 ;
+      i  s names i NAME-LINE NAME-WIDTH  LONGER
+   loop ;
 
-: DAY-WIDTH ( str -- n )   \ the digits a part D reads
+: PART-WIDTH ( str -- n )   \ the digits a part D or M reads
    1 AFTER 1 LEADING-NUMBER DATE-UNREAD = IF 1 ELSE DATE-PART-LEN THEN ;
 
 : SHORT-YEAR ( str -- n )
    DATE-PART-LEN LEADING-NUMBER dup DATE-UNREAD <> IF DATE-SHORT-CENTURY + THEN ;
 
-\ The day of the text s by the pattern p, given the year, month and day read
-\ before them. A part that does not read leaves DATE-UNREAD, which no day has.
-: READ-PARTS ( str str n n n -- option<n> )
-   {: s:str p:str y:n m:n d:n :}
+\ The day of text s by pattern p and the month names, given the parts read
+\ before; a part that does not read leaves DATE-UNREAD, which no day has.
+: READ-PARTS ( str str str n n n -- option<n> )
+   {: s:str p:str names:str y:n m:n d:n :}
    p STR:LEN 0= IF
       s STR:LEN 0= IF y m d YMD-DAY ELSE OPTION:NONE THEN exit
    THEN
    p s" YYYY" STR:STARTS-WITH? IF
-      s DATE-YEAR-LEN AFTER  p DATE-YEAR-LEN AFTER
+      s DATE-YEAR-LEN AFTER  p DATE-YEAR-LEN AFTER  names
       s DATE-YEAR-LEN LEADING-NUMBER m d RECURSE exit
    THEN
    p s" YY" STR:STARTS-WITH? IF
-      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
+      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER  names
       s SHORT-YEAR m d RECURSE exit
    THEN
    p s" MONTH" STR:STARTS-WITH? IF
-      s OPENING-MONTH {: month:n width:n :}
-      s width AFTER  p s" MONTH" STR:LEN AFTER
+      s names OPENING-MONTH {: month:n width:n :}
+      s width AFTER  p s" MONTH" STR:LEN AFTER  names
       y month d RECURSE exit
    THEN
    p s" MM" STR:STARTS-WITH? IF
-      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
+      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER  names
       y s DATE-PART-LEN LEADING-NUMBER d RECURSE exit
    THEN
+   p s" M" STR:STARTS-WITH? IF
+      s PART-WIDTH {: width:n :}
+      s width AFTER  p 1 AFTER  names
+      y s width LEADING-NUMBER d RECURSE exit
+   THEN
    p s" DD" STR:STARTS-WITH? IF
-      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
+      s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER  names
       y m s DATE-PART-LEN LEADING-NUMBER RECURSE exit
    THEN
    p s" D" STR:STARTS-WITH? IF
-      s DAY-WIDTH {: width:n :}
-      s width AFTER  p 1 AFTER
+      s PART-WIDTH {: width:n :}
+      s width AFTER  p 1 AFTER  names
       y m s width LEADING-NUMBER RECURSE exit
    THEN
    s p 0 1 STR:SLICE STR:STARTS-WITH? 0= IF OPTION:NONE exit THEN
-   s 1 AFTER  p 1 AFTER  y m d RECURSE ;
+   s 1 AFTER  p 1 AFTER  names y m d RECURSE ;
+
+: NAMES? ( str -- bool )
+   {: names:str :}   \ twelve lines, none empty
+   names STR:LF STR:COUNT-CHAR DATE-DEC 1- <> IF false exit THEN
+   DATE-DEC 1+ DATE-JAN ?do
+      names i NAME-LINE STR:LEN 0= IF unloop false exit THEN
+   loop true ;
 public
 
+\ SOME Unix epoch day of a text by a pattern and the month names.
+: PARSE-NAMED ( str str str -- option<n> )
+   {: s:str p:str names:str :}
+   names NAMES? 0= IF OPTION:NONE exit THEN
+   s p names DATE-UNREAD DATE-UNREAD DATE-UNREAD READ-PARTS ;
+
 : PARSE-FORMAT ( str str -- option<n> )   \ SOME Unix epoch day of a text by a pattern
-   DATE-UNREAD DATE-UNREAD DATE-UNREAD READ-PARTS ;
+   MONTHS PARSE-NAMED ;
 
 \ The UTC year, month and day of epoch seconds, before 1970 too.
 : EPOCH>YMD ( n -- n n n )   DAY-SECOND drop DAYS>YMD ;
