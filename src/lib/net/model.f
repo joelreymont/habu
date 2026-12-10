@@ -5,7 +5,7 @@
 \ provider's web searches (SEARCHES, SOURCES), or offers tools and answers one
 \ tool call (OUTPUT$); COUNT-INPUT counts a chat request's input tokens without
 \ generating, and COMPACT replaces its input with the provider's compacted
-\ window. The client's API key is read from the native credential store
+\ window, whose items OUTPUT$ answers. The client's API key is read from the native credential store
 \ through SECRET, with a caller's journal and recorder and bounded inputs.
 \ Each failure the provider, the transport or the key's store caused is logged
 \ through LOG (tag `model`) with the caller's LOG-NOTE!, never the request body
@@ -145,8 +145,9 @@ private
 \ awaited. Busy: started or landed.
 ENUM call-state idle prepared started landed ;ENUM
 ENUM call-kind chat embed tally compaction ;ENUM
-\ What the last awaited call left for CONTENT$ or VECTOR@.
-ENUM call-result none content vectors ;ENUM
+\ What the last awaited call left for CONTENT$, OUTPUT$ or VECTOR@: a chat's
+\ content, an embedding's vectors or a compaction's window.
+ENUM call-result none content vectors window ;ENUM
 \ How SERVE and AWAIT resume a transfer: reading feeds each chunk, dropping
 \ discards them to its end, heading reads a chat's or an embedding's reply
 \ head, then reads on.
@@ -2386,6 +2387,7 @@ private
       none OF ENDOF
       content OF ENDOF
       vectors OF construct call-result none c MODEL-CALL:RESULT ! ENDOF
+      window OF ENDOF
    ;MATCH ;
 
 public
@@ -6961,7 +6963,7 @@ public
       chat OF c USED construct call-result content ENDOF
       embed OF construct call-result vectors ENDOF
       tally OF construct call-result none ENDOF
-      compaction OF construct call-result none ENDOF
+      compaction OF construct call-result window ENDOF
    ;MATCH c MODEL-CALL:RESULT ! ;
 
 \ Frees the open call, a landed one included, once it has run the recorder
@@ -6979,10 +6981,10 @@ public
    c RELEASE-OPEN
    owed 0<> if owed throw then ;
 
-\ The content of the chat AWAIT last ended, read on an idle call and borrowed
-\ until the next CHAT, START, COUNT-INPUT, COMPACT, EMBED, START-EMBED, REPLAY or
-\ CLOSE.
-: CONTENT$ ( ^call -- str )
+private
+
+\ An open call that is idle, else E-STATE.
+: REQUIRE-IDLE ( ^call -- )
    {: c :}
    c REQUIRE-OPEN
    c MODEL-CALL:STATE @ MATCH call-state
@@ -6990,11 +6992,21 @@ public
       prepared OF E-STATE throw ENDOF
       started OF E-STATE throw ENDOF
       landed OF E-STATE throw ENDOF
-   ;MATCH
+   ;MATCH ;
+
+public
+
+\ The content of the chat AWAIT last ended, read on an idle call and borrowed
+\ until the next CHAT, START, COUNT-INPUT, COMPACT, EMBED, START-EMBED, REPLAY or
+\ CLOSE.
+: CONTENT$ ( ^call -- str )
+   {: c :}
+   c REQUIRE-IDLE
    c MODEL-CALL:RESULT @ MATCH call-result
       none OF E-STATE throw ENDOF
       content OF ENDOF
       vectors OF E-STATE throw ENDOF
+      window OF E-STATE throw ENDOF
    ;MATCH
    c CONTENT-BUF HELD c MODEL-CALL:CONTENT-U @ SPAN:TAKE SPAN:$ ;
 
@@ -7008,11 +7020,23 @@ private
    v JSON:OBJECT? 0= if E-RESPONSE throw then
    v s" output" ARRAY-MEMBER ;
 
+\ The output array of the chat or compaction reply last awaited or replayed.
+: LAST-OUTPUT ( ^call -- JSON:value )
+   {: c :}
+   c MODEL-CALL:RESULT @ MATCH call-result
+      none OF c REPLY-OUTPUT ENDOF
+      content OF c REPLY-OUTPUT ENDOF
+      vectors OF c REPLY-OUTPUT ENDOF
+      window OF c REQUIRE-IDLE c RESPONSE$ JSON:PARSE WINDOW-ITEMS ENDOF
+   ;MATCH ;
+
 public
 
-\ The output array of the chat reply last awaited or replayed, its own bytes,
-\ read and borrowed as CONTENT$ is; ITEM+ takes each item for the next turn.
-: OUTPUT$ ( ^call -- str ) REPLY-OUTPUT JSON:TEXT$ ;
+\ The output array of the chat or compaction reply last awaited or replayed,
+\ its own bytes, read on an idle call and borrowed as CONTENT$ is; ITEM+ takes
+\ each item for the next turn, a compaction's window in place of the items it
+\ compacted.
+: OUTPUT$ ( ^call -- str ) LAST-OUTPUT JSON:TEXT$ ;
 
 private
 
@@ -7156,7 +7180,8 @@ public
 
 \ Replaces the input of the chat request built since PARTS-RESET with the
 \ provider's compacted window, kept finished for the next COUNT-INPUT, CHAT or
-\ START; it needs no schema or tools and is otherwise as COUNT-INPUT.
+\ START, whose items OUTPUT$ answers; it needs no schema or tools and is
+\ otherwise as COUNT-INPUT.
 : COMPACT ( ^call -- )
    {: c :}
    c REQUIRE-OPEN
@@ -7233,6 +7258,7 @@ public
       none OF E-STATE throw ENDOF
       content OF E-STATE throw ENDOF
       vectors OF ENDOF
+      window OF E-STATE throw ENDOF
    ;MATCH
    c MODEL-CALL:INPUT-COUNT @ {: count:n :}
    idx 0 < idx count >= or if idx count INDEX-REJECT then

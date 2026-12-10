@@ -5934,14 +5934,12 @@ variable COUNTED-U
    SENT-AGAIN ;
 
 
-\ A compaction has no content: CONTENT$ and OUTPUT$ after it are E-STATE, and
-\ its usage is the reply's. A call with neither schema nor tools compacts. A
-\ compaction with no request built, as after a CHAT, is E-STATE and sends
-\ nothing.
+\ A compaction has no content: CONTENT$ after it is E-STATE, and its usage is
+\ the reply's. A call with neither schema nor tools compacts. A compaction
+\ with no request built, as after a CHAT, is E-STATE and sends nothing.
 : COMPACT-RESULT ( -- )
    s" valid" PREP M MODEL:COMPACT
    CONTENT-CODE MODEL:E-STATE = ASSERT
-   M [: dup MODEL:OUTPUT$ drop ;] catch {: code:n :} drop code MODEL:E-STATE = ASSERT
    M MODEL:INPUT-TOKENS 11 = ASSERT
    M MODEL:CACHED-TOKENS 4 = ASSERT
    M MODEL:OUTPUT-TOKENS 6 = ASSERT
@@ -5959,6 +5957,18 @@ variable COUNTED-U
    MODEL-PEER:CALLS@ {: before:n :}
    M COMPACT-CODE MODEL:E-STATE = ASSERT
    MODEL-PEER:CALLS@ before = ASSERT ;
+
+
+\ OUTPUT$ after a compaction answers its window, the reply's output items as
+\ sent; the count after it leaves no reply, so OUTPUT$ is E-STATE again.
+: COMPACT-OUTPUT ( -- )
+   s" valid" PREP M MODEL:COMPACT
+   MODEL-PEER:SENT$ STR:LEN {: body-u:n :}
+   s" valid" body-u WINDOW
+   M MODEL:OUTPUT$ SB$ STR:= ASSERT
+   M MODEL:COUNT-INPUT drop
+   M [: dup MODEL:OUTPUT$ drop ;] catch {: code:n :} drop
+   code MODEL:E-STATE = ASSERT ;
 
 
 \ The count after a compaction that failed E-RESPONSE sends the input as built:
@@ -6632,7 +6642,7 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP COUNT-BODY COUNT-THEN-CHAT COUNT-JOURNAL COUNT-PREPARED COUNT-TOO-LARGE COUNT-RESENT COUNT-RESULT
    M MODEL:CLOSE
-   SETUP COMPACT-BODY COMPACT-MARKED COMPACT-THEN-CHAT COMPACT-JOURNAL COMPACT-PREPARED COMPACT-TOO-LARGE COMPACT-RESENT COMPACT-RESULT COMPACT-REPLY COMPACT-WINDOWS
+   SETUP COMPACT-BODY COMPACT-MARKED COMPACT-THEN-CHAT COMPACT-JOURNAL COMPACT-PREPARED COMPACT-TOO-LARGE COMPACT-RESENT COMPACT-RESULT COMPACT-OUTPUT COMPACT-REPLY COMPACT-WINDOWS
    M MODEL:CLOSE
    SETUP PURPOSE-EFFORTS
    M MODEL:CLOSE
