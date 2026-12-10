@@ -14,8 +14,10 @@
 \ allocates for an empty one; or whose CUT leaves bytes or the position above
 \ its mark, runs an action twice or one from before the mark, moves the
 \ position off a mark a block shrunk in place under, skips an action
-\ registered after that shrink, or ends a child or its bytes, or whose RESET
-\ keeps one; or whose PEAK leaves out a child's bytes, keeps a released
+\ registered after that shrink, keeps an action, a moved block's old bytes or
+\ a chunk made at its mark and nothing else or, at a CUT to the start, a span
+\ listed before it, or ends a child or its bytes, or whose RESET keeps one;
+\ or whose PEAK leaves out a child's bytes, keeps a released
 \ child's or falls at a CUT; or that starts a chunk before the first is full
 \ to its last cell, sizes a chunk off the ladder of twice the newest up to
 \ LARGEST, maps a request of ALONE-FROM or more that fits neither the newest
@@ -388,6 +390,67 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    q qn >str ZEROED? TTRUE
    a ARENA:RELEASE
    ORDER @ 21 T= ;
+
+
+\ 10b. A CUT runs an action registered at its MARK, nothing else made since.
+: CUT-ACTION ( -- )
+   s" cut action" T-LABEL
+   0 ORDER !
+   ARENA:NEW {: a:^ :}
+   a ARENA:MARK {: mark:n :}
+   a 3 TAGGED
+   a mark ARENA:CUT
+   ORDER @ 3 T=
+   a ARENA:MARK mark T=
+   a ARENA:RELEASE
+   ORDER @ 3 T= ;
+
+
+\ 10c. A CUT unlists the old bytes of a block moved at its MARK, nothing else
+\ made since: a request they would hold is served at the mark.
+: CUT-KEPT ( -- )
+   s" cut kept" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al 1000 ALLOC:BYTES drop {: one:^ :}
+   a 8 ARENA:ALLOC 2drop
+   a ARENA:MARK {: mark:n :}
+   al one 1000 2000 ALLOC:RESIZE drop {: moved:^ :}
+   a mark ARENA:CUT
+   a 1000 LISTED - ARENA:ALLOC drop moved = TTRUE
+   a ARENA:RELEASE ;
+
+
+\ 10d. A CUT unmaps a chunk grown at its MARK, the first chunk full.
+: CUT-CHUNK ( -- )
+   s" cut chunk" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a FIRST RECORD - a ARENA:MARK - ARENA:ALLOC 2drop
+   a ARENA:MARK {: mark:n :}
+   a 16 ARENA:ALLOC drop {: up:^ :}
+   a mark ARENA:CUT
+   up MAPPED:LIVE? TFALSE
+   a ARENA:MARK mark T=
+   a ARENA:RELEASE ;
+
+
+\ 10e. A CUT to the start unlists a moved block's old bytes: the top hands them
+\ out again, filled with ones so a stale size would serve any request.
+: CUT-START ( -- )
+   s" cut start" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:MARK {: start:n :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al 1000 ALLOC:BYTES drop {: one:^ :}
+   a 8 ARENA:ALLOC 2drop
+   al one 1000 2000 ALLOC:RESIZE 2drop
+   a start ARENA:CUT
+   a 1000 ARENA:ALLOC {: t:^ tn:n :}
+   t one = TTRUE
+   1 t tn SPAN:MAKE SPAN:FILL
+   a 16 ARENA:ALLOC drop t tn + = TTRUE
+   t c@ 1 = TTRUE
+   a ARENA:RELEASE ;
 
 
 \ A new arena's 64-byte block, the MARK above it, then the block shrunk in
@@ -1918,7 +1981,8 @@ public
 : RUN ( -- )
    T-RESET
    MANY RESET-ZEROES WITH-RELEASES ACTION-THROWS ACTION-TEXT
-   EDGES HELD HALTED RESIZES COPIES CUTS CUT-SHRUNK CUT-KIDS
+   EDGES HELD HALTED RESIZES COPIES CUTS CUT-ACTION CUT-KEPT
+   CUT-CHUNK CUT-START CUT-SHRUNK CUT-KIDS
    PEAKS FILLS LIMITS KID-LIMIT GROWTH ALONE GROWN-HOLDS CUT-CHUNKS
    RESIZE-CHUNK GIVEN-BACK
    KID-INSIDE KID-TURNS CUT-UNMAPS SPAN-REUSE MARK-KEEPS SPANS-LISTED

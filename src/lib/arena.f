@@ -54,10 +54,12 @@
 \ limit of the arena or of one above it is not made, and the request throws
 \ E-LIMIT. CUT leaves children; it unmaps each block alone born at or above its
 \ mark and each chunk whose positions start at or above it, and zeroes the bytes
-\ above the mark in the chunk left newest. RESET is a CUT to the start that ends
-\ every child too. RELEASE ends every child and gives back every mapping. No
-\ lock: one task uses an arena at a time. A handle used after RELEASE is
-\ undefined.
+\ above the mark in the chunk left newest; the actions, records, blocks alone
+\ and chunks are each newest first by birth, so with every head below the mark
+\ and, at EMPTY, no span listed, it only zeroes those bytes. RESET is a CUT to
+\ the start that ends every child too. RELEASE ends every child and gives back
+\ every mapping. No lock: one task uses an arena at a time. A handle used after
+\ RELEASE is undefined.
 \ The arena's allocator frees without a size: its free unmaps a block alone and
 \ leaves any other. Its resize grows a block alone within its mapping while
 \ that has room, else maps the new size, copies and unmaps the old mapping; the
@@ -891,6 +893,17 @@ public
 : CUT ( ^arena n -- )
    {: a:^ mark:n :}
    mark a ARENA-FLOOR !
+   a ARENA-ACTIONS @ MATCH nullable
+      none OF true ENDOF  some OF ACTION-BORN @ mark < ENDOF ;MATCH
+   a ARENA-KEPT @ MATCH nullable
+      none OF true ENDOF  some OF KEPT-BORN @ mark < ENDOF ;MATCH and
+   a ARENA-ALONE @ MATCH nullable
+      none OF true ENDOF  some OF LONE-BASE @ mark < ENDOF ;MATCH and
+   a ARENA-NEWEST @ CHUNK-BASE @ mark < and
+   mark EMPTY <>  a ARENA-LISTED @ 0=  or and if
+      0 a mark ADDRESS a ARENA-TOP @ mark - SPAN:MAKE SPAN:FILL
+      mark a ARENA-TOP ! exit
+   then
    a mark false true SETTLE ;
 : RESET ( ^arena -- )
    {: a:^ :}
