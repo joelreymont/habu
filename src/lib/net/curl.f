@@ -1368,6 +1368,9 @@ STRUCTURE record DERIVE addr
    FIELD offset n
    FIELD body n                     \ a streamed body's vector
    FIELD delivered n
+   FIELD piece-ns n                 \ the loop's TIME:MONO-NS at its last append
+   FIELD chunk-ns n                 \ piece-ns as the loop copied the chunk
+   FIELD taken-ns n                 \ chunk-ns of the owner's last take
    FIELD paused n                   \ the pace machine: 0 flowing, 1 held
    FIELD owner n                    \ the TCB pointer
    FIELD target n                   \ the span NEXT-ARM armed
@@ -1563,6 +1566,7 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
       WRITE-PAUSE exit
    then
    src v VEC:APPEND
+   TIME:MONO-NS r RECORD-PIECE-NS !
    src STR:LEN ;
 
 
@@ -1707,6 +1711,9 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
    0 idx REC RECORD-OFFSET !
    0 idx REC RECORD-BODY !
    0 idx REC RECORD-DELIVERED !
+   0 idx REC RECORD-PIECE-NS !
+   0 idx REC RECORD-CHUNK-NS !
+   0 idx REC RECORD-TAKEN-NS !
    0 idx REC RECORD-PAUSED ! ;
 
 
@@ -1970,6 +1977,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
          idx REC-TARGET@ count BYTE-COPY
       idx REC RECORD-OFFSET @ count + idx REC RECORD-OFFSET !
       count idx REC RECORD-DELIVERED !
+      idx REC RECORD-PIECE-NS @ idx REC RECORD-CHUNK-NS !
       REQUEST-CHUNK idx REC RECORD-REQUEST atomic!
       idx REC-OWNER@ TASK:WAKE
       CURLM-OK exit
@@ -2481,6 +2489,7 @@ private
    idx REC RECORD-STATUS @ idx REC RECORD-DELIVERED @ idx REC RECORD-CODE @
       {: status:n u:n rc:n :}
    kind REQUEST-CHUNK = if
+      idx REC RECORD-CHUNK-NS @ idx REC RECORD-TAKEN-NS !
       REQUEST-NONE idx REC RECORD-REQUEST atomic!
    else
       idx BODY-DROP
@@ -2586,6 +2595,16 @@ public
    {: subject:handle target capacity:len :}
    subject target capacity NEXT-ARM
    subject NEXT-TAKE ;
+
+
+\ The TIME:MONO-NS the loop received the newest piece it held as it copied the
+\ handle's last chunk: that chunk's last piece unless its span was shorter than
+\ the bytes held; 0 before the first. A handle with no stream is E-STATE.
+: PIECE-NS ( handle -- n )
+   {: subject:handle :}
+   subject HANDLE-CELL OWNED-INDEX {: idx:n :}
+   idx REC-MODE@ MODE-STREAM <> if E-STATE throw then
+   idx REC RECORD-TAKEN-NS @ ;
 
 
 \ Waits for that handle's transfer and answers the same fetch-result PERFORM

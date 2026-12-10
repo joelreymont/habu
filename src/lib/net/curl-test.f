@@ -259,6 +259,7 @@ $3003 constant STREAM-U                \ forces several vector growths and short
 $7F constant STREAM-CAP                 \ much shorter than the response
 $40 constant DRIBBLE-STEP               \ bytes per timed write
 100 constant DRIBBLE-GAP-MS
+100 constant PIECE-GAP-MS               \ between /stream's first piece and its rest
 DRIBBLE-GAP-MS 3 * constant CEILING-MS  \ several gaps in: a per-read limit never fires, a ceiling does
 $61 constant DRIBBLE-BYTE               \ the body's filler, never the sentinel
 8 constant TRICKLE-STEP                 \ the dribble's body in 96 short writes
@@ -3604,6 +3605,57 @@ TASK:MIN-STACK TASK:TASK DONE-TASK
    subject CURL:CLEANUP ;
 
 
+\ True once the loop holds all of /stream's body after its first three bytes.
+: REST-HELD? ( CURL:handle -- CURL:handle bool )
+   dup CURL-TEST:HELD STREAM-U 3 - >= ;
+
+
+: PIECE-TAKE ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject STREAM-CHUNK STREAM-CAP >LEN CURL:NEXT
+   MATCH CURL:chunk-result
+      chunk OF swap CURL:HTTP-STATUS>N 200 T= STREAM-APPEND ENDOF
+      response OF CURL:HTTP-STATUS>N 0 T= ENDOF
+      failed OF CURL:CODE>N 0 T= ENDOF
+   ;MATCH ;
+
+
+: PIECE-NS-GONE ( -- ) OWNER-HANDLE @ CURL:PIECE-NS drop ;
+
+
+\ /stream's first piece, then its rest PIECE-GAP-MS later, held a gap before
+\ the take: the take answers when the loop received the rest, not its own time.
+: CASE-PIECE-NS ( -- )
+   s" PIECE-NS answers 0 before a stream's first take" T-LABEL
+   0 STREAM-ACK atomic! 0 STREAM-DONE atomic! 0 STREAM-READ !
+   PATH-STREAM$ GET-READY {: subject:CURL:handle :}
+   subject OWNER-HANDLE !
+   subject CURL:STREAM-START EXPECT-OK
+   subject CURL:PIECE-NS 0 T=
+   subject STREAM-FIRST
+   s" PIECE-NS answers when the loop received the take's piece" T-LABEL
+   subject CURL:PIECE-NS {: first:n :}
+   first 0 > TTRUE
+   first TIME:MONO-NS <= TTRUE
+   PIECE-GAP-MS >MS TASK:SLEEP
+   TIME:MONO-NS {: acked:n :}
+   1 STREAM-ACK atomic!
+   subject [: REST-HELD? ;] TEST-WAIT:POLL drop
+   TIME:MONO-NS {: held:n :}
+   PIECE-GAP-MS >MS TASK:SLEEP
+   TIME:MONO-NS {: asked:n :}
+   subject PIECE-TAKE
+   subject CURL:PIECE-NS {: second:n :}
+   second acked >= TTRUE
+   second held <= TTRUE
+   second asked < TTRUE
+   second first - PIECE-GAP-MS TIME:NS-PER-MS * >= TTRUE
+   subject STREAM-REMAINING
+   STREAM-READ @ STREAM-U T=
+   s" PIECE-NS rejects a handle whose stream ended" T-LABEL
+   [: PIECE-NS-GONE ;] CURL:E-STATE TTHROWSQ
+   subject CURL:CLEANUP ;
+
+
 : AWAIT-STREAM-REJECTED ( -- )
    OWNER-HANDLE @ CURL:AWAIT DROP-FETCH ;
 
@@ -4946,6 +4998,7 @@ TIGHT-FILL
    CASE-VECTORS
    CASE-STREAM-HELD
    CASE-STREAM-END-WAKE
+   CASE-PIECE-NS
    CASE-STREAM-MODES
    CASE-STREAM-HTTP-ERROR
    CASE-STREAM-FAILURES
@@ -4998,7 +5051,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   165 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   166 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then T= ;
 
 

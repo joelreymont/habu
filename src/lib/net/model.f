@@ -4196,7 +4196,7 @@ TASK:+USER CHARGES nullable<charge>
    JSON:WITH-STRING
    {: output:bool :}
    s STREAM-OUTPUT-NS @ 0= output and if
-      TIME:MONO-NS s STREAM-OUTPUT-NS !
+      c CALL-HANDLE CURL:PIECE-NS s STREAM-OUTPUT-NS !
    then
    t s" keepalive" JSON:STRING= if c ev exit then
    t s" error" JSON:STRING= if
