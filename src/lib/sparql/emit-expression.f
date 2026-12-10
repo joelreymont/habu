@@ -327,7 +327,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : TERMS+ ( ^plan n ^form ^VEC:vector<n> [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ places:^ q :} plan TREE {: state :}
-   plan AL 0 [type] n VEC:NEW {: vars:^ :} vars places VEC:COUNT VEC:RESERVE
+   plan WORK-ARENA ARENA:MARK {: m0:n :}
+   plan WORK-AL 0 [type] n VEC:NEW {: vars:^ :} vars places VEC:COUNT VEC:RESERVE
+   plan WORK-ARENA ARENA:MARK {: m1:n :}
    0 state call NODE-A@ begin dup 0<> while
       {: j:n list:n :} state list NODE-A@ {: arg:n :}
       plan vars arg CONCAT-PLACE {: k:n new:bool :}
@@ -337,7 +339,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
          plan arg f j ARG-FORM q execute
       then
       j 1+ state list NODE-B@
-   repeat 2drop ;
+   repeat 2drop plan m0 m1 DROP-FORMS ;
 
 \ The places, each from 1, comma separated.
 : PLACES+ ( ^plan ^VEC:vector<n> -- )
@@ -349,10 +351,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : CONCAT-BY+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan call:n f:^ q :}
-   plan AL plan TREE call CALL-COUNT [type] n VEC:NEW {: places:^ :}
+   plan WORK-ARENA ARENA:MARK {: m0:n :}
+   plan WORK-AL plan TREE call CALL-COUNT [type] n VEC:NEW {: places:^ :}
+   plan WORK-ARENA ARENA:MARK {: m1:n :}
    plan s" sparql.concat(" SQL+ plan LIMIT+
    plan s" ARRAY[" SQL+ plan call f places q TERMS+
-   plan s" ]::jsonb[],ARRAY[" SQL+ plan places PLACES+
+   plan s" ]::jsonb[],ARRAY[" SQL+ plan places PLACES+ plan m0 m1 DROP-FORMS
    plan s" ]::int[])" SQL+ ;
 
 : CONCAT+ ( ^plan n ^form -- ) [: TERM-OF+ ;] CONCAT-BY+ ;
@@ -1855,27 +1859,27 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan TREE e VOLATILE? if exit then
    plan e f SPREAD-TESTED? if exit then
    plan PLAN-STORE @ STORE-SHAPES @ VEC:COUNT {: count:n :}
-   plan WORK-AL count [type] n VEC:NEW {: parts:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   \ Nothing allocates above parts: an exit that keeps no roots cuts it.
+   plan WORK-AL count 1+ [type] n VEC:NEW {: parts:^ :}
    count 0 ?do -1 parts i VEC:AT ! loop
    0 plan e CHOICES ?do plan parts f i ARG-FORM +CHOICE-PARTS max loop
    {: kind:n :}
    0 count 0 ?do parts i VEC:AT @ 0< 0= if 1+ then loop {: found:n :}
-   found 0= if kind 0= f FORM-UNBOUND! exit then
-   kind 2 = if exit then
+   found 0= if kind 0= f FORM-UNBOUND! work mark ARENA:CUT exit then
+   kind 2 = if work mark ARENA:CUT exit then
    kind 0<> {: term:bool :}
    found 1 = term 0= and if
       count 0 ?do
          parts i VEC:AT @ dup 0< if drop else f FORM-SHAPE! then
-      loop exit
+      loop work mark ARENA:CUT exit
    then
-   f FORM-SPREAD@ -2 = if exit then
-   plan WORK-AL 0 [type] n VEC:NEW {: rs:^ :}
-   count 0 ?do
-      parts i VEC:AT @ {: x:n :}
-      x 0< 0= if x rs VEC:PUSH ! then
+   f FORM-SPREAD@ -2 = if work mark ARENA:CUT exit then
+   0 count 0 ?do
+      parts i VEC:AT @ dup 0< if drop else over parts swap VEC:AT ! 1+ then
    loop
-   term if GENERIC rs VEC:PUSH ! then
-   rs NULLABLE:SOME f FORM-ROOTS ! ;
+   term if GENERIC over parts swap VEC:AT ! 1+ then
+   parts swap VEC:RESIZE parts NULLABLE:SOME f FORM-ROOTS ! ;
 
 \ Whether e can raise nothing and runs no subquery in a size: an error but
 \ a built text's or a REGEX's is NULL, and no size runs an EXISTS e calls.

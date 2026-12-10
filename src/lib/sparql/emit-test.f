@@ -6836,6 +6836,12 @@ private
    k 1+ 0 ?do i 0<> if s" ," q VEC:APPEND then arg q VEC:APPEND loop
    s" ) AS ?z) WHERE { ?s <urn:n> ?x }" q VEC:APPEND ;
 
+\ arg reads ?x and ?w, text columns.
+: HEAVY-COALESCE-W ( ^VEC:vector<u8> n str -- ) {: q:^ k:n arg:str :}
+   s" SELECT (COALESCE(" q VEC:APPEND
+   k 1+ 0 ?do i 0<> if s" ," q VEC:APPEND then arg q VEC:APPEND loop
+   s" ) AS ?z) WHERE { ?s <urn:n> ?x . ?s <urn:n> ?w }" q VEC:APPEND ;
+
 : TEST-CALL-ARGS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    TYPED-STORE s" {}" arena SCOPED-READ {: store:^ :}
@@ -6848,7 +6854,13 @@ private
    8167 s" coalesce constants" store q sql [: s" 1" HEAVY-COALESCE-OF ;]
    HEAVY-FAMILY
    5444 s" coalesce variables" store q sql [: s" ?x" HEAVY-COALESCE-OF ;]
-   HEAVY-FAMILY ;
+   HEAVY-FAMILY
+   1255 s" concat ifs" store q sql [: s" IF(?x,?x,?x)" HEAVY-CONCAT-OF ;]
+   HEAVY-FAMILY
+   1255 s" coalesce ifs" store q sql [: s" IF(?x,?x,?x)" HEAVY-COALESCE-OF ;]
+   HEAVY-FAMILY
+   603 s" coalesce ifs of a comparison" store q sql
+   [: s" IF(?x>?w,CONCAT(?w,?x),?x)" HEAVY-COALESCE-W ;] HEAVY-FAMILY ;
 
 \ STR of an EXISTS is written apart while the EXISTS's group builds in a
 \ region of its own: the EXISTS's text comes out whole.

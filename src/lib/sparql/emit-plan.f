@@ -654,7 +654,8 @@ STRUCTURE lower-marks DERIVE addr
 \ those of the unfolded items that read their columns alone, which are counted.
 STRUCTURE loop-reads DERIVE addr
    FIELD kept nullable<lower-marks>
-   FIELD names ^VEC:vector<u16>  \ by syntax number: the counted items reading it
+   \ by syntax number: the counted items reading it
+   FIELD names ^VEC:vector<u16>
    FIELD blanks ^VEC:vector<u16>  \ by variable: the same for a blank
    FIELD cols ^VEC:vector<binding>  \ those of the union last joined by arms
    FIELD width n  \ r's SQL width while that union is the last
