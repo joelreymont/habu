@@ -1565,8 +1565,10 @@ CALLBACK: PIECE-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
       1 r RECORD-PAUSED !
       WRITE-PAUSE exit
    then
-   src v VEC:APPEND
+   \ The stamp precedes the bytes, so a reader that sees them sees their
+   \ stamp's time at or before it.
    TIME:MONO-NS r RECORD-PIECE-NS !
+   src v VEC:APPEND
    src STR:LEN ;
 
 

@@ -60,7 +60,8 @@ package CURL
 
 
 \ The bytes the handle's record's body vector holds, a count STREAM-BODY moves
-\ outside CURL-LOCK; none once the body is freed, which is under the lock.
+\ outside CURL-LOCK after it stamps the piece; none once the body is freed,
+\ which is under the lock.
 : CURL-TEST:HELD ( CURL:handle -- n ) {: subject:CURL:handle :}
    subject HANDLE-CELL OWNED-INDEX {: idx:n :}
    CURL-LOCK TASK:GET
