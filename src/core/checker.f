@@ -1452,6 +1452,7 @@ SCRATCH{
 variable QEN
 TABLE-BASE QEA-P   TABLE-BASE QXDA-P   TABLE-BASE QXRA-P
 TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXKA-P
+TABLE-BASE QXOG-P   \ the OCC-GEN of the walk that found nothing under each quotation
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1466,6 +1467,7 @@ variable QE-CAP
 \ literal's body returns, or a ticked word's NORET.PASS leaves in place; a
 \ quotation known only by its type keeps none.
 : QXKA ( -- ^n ) QXKA-P @ ;
+: QXOG ( -- ^n ) QXOG-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1476,6 +1478,7 @@ variable QE-CAP
    QXBA-P @ QE-CAP @ cells nc cells SR-GROW QXBA-P !
    QXFA-P @ QE-CAP @ cells nc cells SR-GROW QXFA-P !
    QXKA-P @ QE-CAP @ cells nc cells SR-GROW QXKA-P !
+   QXOG-P @ QE-CAP @ cells nc cells SR-GROW QXOG-P !
    nc QE-CAP ! ;
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
@@ -2098,6 +2101,9 @@ TABLE-BASE PARAMCPO-P   \ the node offset that copy answered
 variable TWALK-GEN   \ bumped by TWALK-RESET, so the walk stamps need no clearing
 TABLE-BASE PARAMWG-P   \ the TWALK-GEN of the walk that last passed each param term
 TABLE-BASE PARAMWC-P   \ the context that walk passed it with
+\ Bumped by each entry of the occurs walk, which alone reads and writes its stamps.
+variable OCC-GEN
+TABLE-BASE PARAMOG-P   \ the OCC-GEN of the walk that found nothing under each param term
 \ A param term's stamp: the term, context and CUR-LIT this UNIFY-GEN paired it
 \ with. A repeat is dropped: a drive stops at its first failure, so that passed.
 variable UNIFY-GEN
@@ -2119,6 +2125,7 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
 : PARAMCPO ( -- ^n ) PARAMCPO-P @ ;
 : PARAMWG ( -- ^n ) PARAMWG-P @ ;
 : PARAMWC ( -- ^n ) PARAMWC-P @ ;
+: PARAMOG ( -- ^n ) PARAMOG-P @ ;
 : PARAMUG ( -- ^n ) PARAMUG-P @ ;
 : PARAMUB ( -- ^n ) PARAMUB-P @ ;
 : PARAMUC ( -- ^n ) PARAMUC-P @ ;
@@ -2148,6 +2155,7 @@ variable PARAM-CAP     variable PARAM-SCR-CAP-V
    PARAMCPO-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMCPO-P !
    PARAMWG-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMWG-P !
    PARAMWC-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMWC-P !
+   PARAMOG-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMOG-P !
    PARAMUG-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMUG-P !
    PARAMUB-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMUB-P !
    PARAMUC-P @ PARAM-CAP @ cells nc cells SR-GROW PARAMUC-P !
@@ -3891,6 +3899,8 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
 
 \ Whether t holds v (any? false: the occurs check) or any unresolved variable;
 \ rep skips variables no layout depends on: scopes, fixed read views, quotations.
+\ A param or quotation term found empty answers false again at once in the same
+\ walk; a stamp from an older OCC-GEN is never current, so a reused id needs none cleared.
 : TYPE-VAR-WALK ( n n bool bool -- bool ) {: v:n t:n any:bool rep:bool :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
@@ -3917,30 +3927,35 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
       v x F>BODY any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
       rep IF RES-FALSE EXIT THEN
+      x PAY cells QXOG + @ OCC-GEN @ = IF RES-FALSE EXIT THEN
       \ A block part is no type argument: an unbound one leaves the type closed.
       v x Q>DIN any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       v x Q>DOUT any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       v x Q>RIN any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      v x Q>ROUT any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      EXIT
+      v x Q>ROUT any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      OCC-GEN @ x PAY cells QXOG + !
+      RES-FALSE EXIT
    THEN
    x TAG T-PARAM = IF
       rep IF
          x PARAM>FAM C2-READ-FAM @ =
          x PARAM>FAM C2-MUT-FAM @ = or IF RES-FALSE EXIT THEN
       THEN
+      x PAY cells PARAMOG + @ OCC-GEN @ = IF RES-FALSE EXIT THEN
       0 BEGIN dup x PARAM>ARGC < WHILE       \ data-stack index (RECURSE-safe)
          x over PARAM>ARG                    \ ( i arg )
          v swap any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
          1 +
       REPEAT drop
+      OCC-GEN @ x PAY cells PARAMOG + !
       RES-FALSE EXIT
    THEN
    RES-FALSE ;
-: TYPE-VAR?* ( n n bool -- bool ) RES-FALSE TYPE-VAR-WALK ;
+: TYPE-VAR?* ( n n bool -- bool ) OCC-GEN @ 1 + OCC-GEN !  RES-FALSE TYPE-VAR-WALK ;
 : TY-OCC? ( n n -- bool ) TWALK-RESET RES-FALSE TYPE-VAR?* ;
 : TYPE-CLOSED? ( n -- bool ) TWALK-RESET 0 swap RES-TRUE TYPE-VAR?* 0= ;
-: TYPE-REP-CLOSED? ( n -- bool ) TWALK-RESET 0 swap RES-TRUE RES-TRUE TYPE-VAR-WALK 0= ;
+: TYPE-REP-CLOSED? ( n -- bool )
+   TWALK-RESET  OCC-GEN @ 1 + OCC-GEN !  0 swap RES-TRUE RES-TRUE TYPE-VAR-WALK 0= ;
 
 : READ-VIEW? ( n -- bool )
    T-UNSTALE dup TAG T-PARAM <> IF drop RES-FALSE EXIT THEN
