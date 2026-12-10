@@ -4368,11 +4368,10 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    sym CTL-FLAGS-SYM  CTL-BARRIER EFFECT-EXTERNAL or CTL-RENDERS or  and
    ctl XFER-FLAGS CHECKER-OWNER-ABI:BINDING-DEFER invert and  or ;
 
-\ Links record ix, sym's, with sym's newest effect and control entry. With no
-\ effect, as for a text of tags alone or of primitive entries, the link names
-\ none: LINKED? answers it read, RECORD-LINK-CURRENT? does not, and the link entry
-\ keeps mark, the effect store's end when the read began, for a rewind to clear
-\ it by (RLINK.READ).
+\ Links record ix, sym's, with sym's newest effect entry. With no effect, as
+\ for a text of tags alone or of primitive entries, the link names none:
+\ LINKED? answers it read, RECORD-LINK-CURRENT? does not, and the link keeps
+\ mark, the effect store's end when the read began, for a rewind to clear it by.
 : READ-LINK ( n n n -- ) {: ix:n sym:n mark:n :}
    sym USIG-NEWEST 0 <> IF
       ix sym USIG-NEWEST sym NORET-NEWEST RECORD-LINK-SET
@@ -4380,8 +4379,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
    THEN
    ix RECORD-LINK-OCC {: slot:n occurrence:n :}
    slot ix <> IF EXIT THEN
-   ix 0 sym NORET-NEWEST occurrence RECORD-LINK-WRITE
-   ix mark 1 + RECORD-LINK-READ! ;
+   ix mark 1 + negate occurrence RECORD-LINK-WRITE ;
 
 : READ-TAGS ( n n n n n n n -- ) {: ix:n sym:n ctl:n nz:n pass:n reads:n mark:n :}
    sym sym ctl READ-FLAGS ctl XFER-DMASK ctl XFER-RMASK 0 nz pass reads NORET-ADD-READS

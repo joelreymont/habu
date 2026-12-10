@@ -16259,16 +16259,14 @@ variable USX-BP   variable USX-BN        \ the rebuild's record cursor and its n
    repeat
    newend USX-HI ! ;
 
-\ A dictionary occurrence may retain an older effect or control record. The
-\ association owner below clears links before a store reuses their offsets.
+\ A dictionary occurrence may retain an older effect record. The association
+\ owner below clears links before the effect store reuses their offsets.
 defer RECORD-EFFECT-REWIND-XT ( n -- )
-defer RECORD-CONTROL-REWIND-XT ( n -- )
 defer RECORD-CREATED-XT ( n n ^n -- )
 : RECORD-REWIND-DEFAULT ( n -- ) drop ;
 : RECORD-CREATED-DEFAULT ( n n ^n -- ) 2drop drop ;
 : RECORD-HOOK-DEFAULTS ( -- )
    [: RECORD-REWIND-DEFAULT ;] is RECORD-EFFECT-REWIND-XT
-   [: RECORD-REWIND-DEFAULT ;] is RECORD-CONTROL-REWIND-XT
    [: RECORD-CREATED-DEFAULT ;] is RECORD-CREATED-XT ;
 RECORD-HOOK-DEFAULTS
 
@@ -22825,7 +22823,6 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
 \ The control-flag store's only rewind. The store is baked, so the entries
 \ NRX-TRUNCATE walked are zeroed after it: a later image carries none.
 : NORET-RESTORE-END ( n -- ) {: newend:n :}
-   newend RECORD-CONTROL-REWIND-XT
    newend NRX-TRUNCATE
    NORETS newend +  NORET-END @ newend - >span ARENA-ZERO
    newend NORET-END !
@@ -22917,33 +22914,28 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    sym flag dmask rmask sym NORET-CREATES@ sym NORET-NONZERO@
    NORET-ADD-CREATES ;
 
-\ One link per actual dictionary occurrence. Effect and control are existing
-\ store offsets plus one.
-\ The occurrence cell makes a reused dictionary ordinal a different word.
-\ A facts read that links no effect (CHECK READ-LINK) keeps where its entries
-\ start, plus one, in READ: a rewind below it takes the read's entries, so it
-\ clears the link and the next bind reads the text again.
-4 constant RLINK-CELLS
+\ One link per actual dictionary occurrence. The occurrence cell makes a
+\ reused dictionary ordinal a different word. The effect cell is an effect
+\ store offset plus one, or, for a facts read that links no effect, minus
+\ where the read's entries start, plus one: a rewind below that takes the
+\ read's entries, so it clears the link and the next bind reads the text again.
+2 constant RLINK-CELLS
 RLINK-CELLS cells constant RECORD-LINK-STRIDE
 0 constant RLINK.OCC
 1 constant RLINK.EFFECT
-2 constant RLINK.CONTROL
-3 constant RLINK.READ
 PERSISTED-TABLE-BASE RECORD-LINK-P
 variable RECORD-LINK-CAP   0 RECORD-LINK-CAP !
-\ Upper bounds on handles held by links, in each store's own offset units.
-\ Clears outside a rewind may leave them high; a cut below one rebuilds it.
+\ An upper bound on the effect store offsets links reach. Clears outside a
+\ rewind may leave it high; a cut below it rebuilds it.
 variable RECORD-LINK-EFFECT-HI   0 RECORD-LINK-EFFECT-HI !
-variable RECORD-LINK-CONTROL-HI  0 RECORD-LINK-CONTROL-HI !
 variable RECORD-PEND-IX    -1 RECORD-PEND-IX !
 variable RECORD-PEND-SYM   0 RECORD-PEND-SYM !
 variable RECORD-PEND-EFF   0 RECORD-PEND-EFF !
 : RECORD-PEND-EFF@ ( -- n ) RECORD-PEND-EFF @ ;
-\ Links are keyed by dictionary ordinal but point into the build's effect and
-\ control stores.
+\ Links are keyed by dictionary ordinal but point into the build's effect
+\ store.
 RECORD-LINK-P RECORD-LINK-CAP RECORD-LINK-STRIDE TABLE+
 RECORD-LINK-EFFECT-HI 0 CELL-ENTRY+
-RECORD-LINK-CONTROL-HI 0 CELL-ENTRY+
 RECORD-PEND-IX -1 CELL-ENTRY+
 RECORD-PEND-SYM 0 CELL-ENTRY+
 RECORD-PEND-EFF 0 CELL-ENTRY+
@@ -22964,11 +22956,14 @@ private
    ord RECORD-LINK-CAP @ >= IF EXIT THEN
    ord RECORD-LINK-CELL 0 RLINK-CELLS ARENA-CELLS-ZERO ;
 
+\ The effect store offset a link reaches: its effect's, or its read's start.
+: RECORD-LINK-REACH ( ^n -- n )
+   {: link:^ :}
+   link RLINK.EFFECT cells + @ abs ;
+
 : RECORD-LINK-BOUND ( ^n -- ) {: link:^ :}
-   link RLINK.EFFECT cells + @ link RLINK.READ cells + @ max
-      RECORD-LINK-EFFECT-HI @ max RECORD-LINK-EFFECT-HI !
-   link RLINK.CONTROL cells + @
-      RECORD-LINK-CONTROL-HI @ max RECORD-LINK-CONTROL-HI ! ;
+   link RECORD-LINK-REACH
+      RECORD-LINK-EFFECT-HI @ max RECORD-LINK-EFFECT-HI ! ;
 
 \ The engine primitive selects the live occurrence, so a saved link compares
 \ the identity it selected.
@@ -22996,7 +22991,7 @@ private
    ord RECORD-LINK-CELL {: link:^ :}
    link RLINK.OCC cells + @ 0= IF
       RES-FALSE EXIT THEN
-   link RLINK.EFFECT cells + @ 0= IF
+   link RLINK.EFFECT cells + @ 0 <= IF
       RES-FALSE EXIT THEN
    ord link RLINK.OCC cells + @ RECORD-LINK-MATCH? ;
 
@@ -23010,19 +23005,12 @@ private
    THEN
    RES-TRUE ;
 
-: RECORD-LINK-WRITE ( n n n n -- )
-   {: ord:n effect:n control:n occurrence:n :}
+: RECORD-LINK-WRITE ( n n n -- )
+   {: ord:n effect:n occurrence:n :}
    ord RECORD-LINK-ROOM
    ord RECORD-LINK-CELL {: link:^ :}
    occurrence link RLINK.OCC cells + !
    effect link RLINK.EFFECT cells + !
-   control link RLINK.CONTROL cells + !
-   0 link RLINK.READ cells + !
-   link RECORD-LINK-BOUND ;
-
-: RECORD-LINK-READ! ( n n -- ) {: ord:n read:n :}
-   ord RECORD-LINK-CELL {: link:^ :}
-   read link RLINK.READ cells + !
    link RECORD-LINK-BOUND ;
 
 : RECORD-LINK-SET ( n n n -- )
@@ -23030,38 +23018,25 @@ private
    ord effect control RECORD-LINK-VALID? 0= IF EXIT THEN
    ord RECORD-LINK-OCC {: slot:n occurrence:n :}
    slot ord <> IF EXIT THEN
-   ord effect control occurrence RECORD-LINK-WRITE ;
+   ord effect occurrence RECORD-LINK-WRITE ;
+
+\ Clears link ord when the cut at end takes what it reaches, or when it
+\ reaches nothing; bounds a link that survives.
+: RECORD-LINK-CUT ( n n -- )
+   {: ord:n end:n :}
+   ord RECORD-LINK-CELL {: link:^ :}
+   link RECORD-LINK-REACH {: reach:n :}
+   reach end > IF ord RECORD-LINK-CLEAR EXIT THEN
+   reach 0 <> IF link RECORD-LINK-BOUND EXIT THEN
+   link RLINK.OCC cells + @ 0 <> IF ord RECORD-LINK-CLEAR THEN ;
 
 : RECORD-LINK-REWIND-EFFECT ( n -- ) {: end:n :}
    RECORD-PEND-EFF @ end > IF
       -1 RECORD-PEND-IX ! 0 RECORD-PEND-SYM ! 0 RECORD-PEND-EFF !
    THEN
    end RECORD-LINK-EFFECT-HI @ >= IF EXIT THEN
-   0 RECORD-LINK-EFFECT-HI ! 0 RECORD-LINK-CONTROL-HI !
-   RECORD-LINK-CAP @ 0 ?do
-      i RECORD-LINK-CELL {: link:^ :}
-      link RLINK.READ cells + @ end > IF i RECORD-LINK-CLEAR THEN
-      link RLINK.EFFECT cells + @ end > IF
-         0 link RLINK.EFFECT cells + !
-         0 link RLINK.CONTROL cells + !
-      THEN
-      link RLINK.EFFECT cells + @ 0=
-      link RLINK.READ cells + @ 0= and IF
-         link RLINK.OCC cells + @ 0 <> IF i RECORD-LINK-CLEAR THEN
-      ELSE link RECORD-LINK-BOUND THEN
-   loop ;
-
-: RECORD-LINK-REWIND-CONTROL ( n -- ) {: end:n :}
-   end RECORD-LINK-CONTROL-HI @ >= IF EXIT THEN
-   0 RECORD-LINK-CONTROL-HI !
-   RECORD-LINK-CAP @ 0 ?do
-      i RECORD-LINK-CELL {: link:^ :}
-      link RLINK.CONTROL cells + @ end > IF
-         0 link RLINK.CONTROL cells + !
-      THEN
-      link RLINK.CONTROL cells + @
-         RECORD-LINK-CONTROL-HI @ max RECORD-LINK-CONTROL-HI !
-   loop ;
+   0 RECORD-LINK-EFFECT-HI !
+   RECORD-LINK-CAP @ 0 ?do i end RECORD-LINK-CUT loop ;
 
 \ The record a `generates:` declaration states, every quotation kept: no body
 \ shows what one keeps. 0 when no record holds it, SGBAD saying why.
@@ -23097,11 +23072,10 @@ private
    ord RECORD-LINK-OCC {: slot:n occurrence:n :}
    slot ord <> occurrence 0= or IF EXIT THEN
    ord effect control RECORD-LINK-VALID? 0= IF EXIT THEN
-   ord effect control occurrence RECORD-LINK-WRITE ;
+   ord effect occurrence RECORD-LINK-WRITE ;
 
 : RECORD-LINK-HOOKS ( -- )
    [: RECORD-LINK-REWIND-EFFECT ;] is RECORD-EFFECT-REWIND-XT
-   [: RECORD-LINK-REWIND-CONTROL ;] is RECORD-CONTROL-REWIND-XT
    [: RECORD-LINK-CREATED ;] is RECORD-CREATED-XT ;
 RECORD-LINK-HOOKS
 
@@ -23159,10 +23133,9 @@ EXPORT CHECK:RECORD-PUBLISHED-LOCAL
 ;package
 package CHECK
 
-\ A later annotation updates the record the registrar actually selected.
-\ Its symbol chooses the new control record only at this acceptance boundary;
-\ a link never follows a name to a newer record. Its facts text, written
-\ before, lacks the new tag: a build holds the amendment for its file's end.
+\ A later annotation of the record the registrar selected, when its link is
+\ current. Its facts text, written before, lacks the new tag: a build holds
+\ the amendment for its file's end.
 : RECORD-CONTROL-AT! ( nullable<n> n -- ) {: sym:n :}
    MATCH nullable
       none OF EXIT ENDOF
@@ -23170,10 +23143,6 @@ package CHECK
    ;MATCH
    REC>INDEX {: ord:n :}
    ord RECORD-LINK-CURRENT? 0= IF EXIT THEN
-   ord RECORD-LINK-CELL {: link:^ :}
-   sym NORET-NEWEST {: control:n :}
-   control link RLINK.CONTROL cells + !
-   control RECORD-LINK-CONTROL-HI @ max RECORD-LINK-CONTROL-HI !
    ord sym HOLD-AMENDED ;
 
 \ The name-keyed appender records NO intact evidence: every caller of it has
@@ -29592,7 +29561,7 @@ private
    rec REC>INDEX {: ord:n :}
    ord 0 < ord RECORD-LINK-CAP @ >= or IF 0 EXIT THEN
    ord RECORD-LINK-CELL RLINK.EFFECT cells + @ {: effect:n :}
-   effect 0= IF 0 EXIT THEN
+   effect 0 <= IF 0 EXIT THEN
    effect 1- E-PTR ER.SYM @ ;
 
 \ Takes the effect just recorded for the word ns, under symbol linked when that
