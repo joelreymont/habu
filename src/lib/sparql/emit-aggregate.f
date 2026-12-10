@@ -47,6 +47,7 @@ require src/lib/sparql/write.f
 require src/lib/sparql/emit-plan.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
+require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-filter.f
@@ -741,6 +742,18 @@ STRUCTURE order-key DERIVE addr
    loop
    plan alias RENAME-AGGREGATES ;
 
+\ u, or where its FROM begins with a rows read of an origin with a `scan` and
+\ it is WHOLE?, a copy reading F through a scan slot: the statement's
+\ reader fills it with S where no level written over it narrows it.
+: SCAN-READ ( ^plan ^relation -- ^relation )
+   {: plan u:^ :}
+   u RELATION-READ @ {: rd:^ :}
+   rd NULL-PTR = if u exit then
+   u WHOLE? 0= if u exit then
+   plan WORK-AL [type] relation ALLOC:NEW {: c:^ :} u @ c !
+   plan rd ROWS-READ-ORIGIN @ rd ROWS-READ-TEST @ rd ROWS-READ-NUMBER @
+   SCAN-FROM c RELATION-FROM ! c ;
+
 \ Appends `SELECT` g's columns and the aggregates `FROM` r, grouped by
 \ keys; without one, no solution is one group, or none where some is true.
 \ Where semi, +BRANCH-KEYS' semi key, keys are empty and g's FROM holds the
@@ -758,7 +771,7 @@ STRUCTURE order-key DERIVE addr
       c CLAUSE-EMPTY? 0= if out s"  AND " +SQL plan out c +CLAUSE then
       out s" )" +TEXT exit
    then
-   plan out r +FROM-WHERE
+   plan out plan r SCAN-READ +FROM-WHERE
    keys EMPTY? 0= if out s"  GROUP BY " +TEXT out keys +REL exit then
    some if out s"  HAVING count(*)>0" +TEXT then ;
 
@@ -920,7 +933,7 @@ STRUCTURE order-key DERIVE addr
    plan NEW-SQL {: t:^ :}
    t s" (" +TEXT plan t r +SELECT-LIST
    r RELATION-BINDINGS @ VEC:COUNT 0<> if t s" ," +SQL then
-   t s"  " +SQL t cols +REL plan t r +FROM-WHERE
+   t s"  " +SQL t cols +REL plan t plan r SCAN-READ +FROM-WHERE
    t s"  OFFSET 0)" +TEXT
    plan NEW-SQL {: from:^ :}
    plan t r RELATION-BINDINGS @ from +TABLE {: bs:^ :}

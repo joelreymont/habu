@@ -521,9 +521,18 @@ private
    from EMPTY? 0= if out s"  FROM " +TEXT out from +VIEW then ;
 
 \ Appends ` FROM ` and ` WHERE ` with r's FROM and WHERE as they are
-\ now, since either may grow.
+\ now, since either may grow. Where the FROM holds an open scan slot and r
+\ is not WHOLE?, every open slot keeps F: this is the one writer of a level.
 : +FROM-WHERE ( ^plan ^rel ^relation -- )
    {: plan out:^ r:^ :}
+   plan PLAN-SCANS @ MATCH nullable
+      none OF ENDOF
+      some OF drop
+         r RELATION-FROM @ OPENS? if
+            r WHOLE? 0= if NULLABLE:NONE plan PLAN-SCANS ! then
+         then
+      ENDOF
+   ;MATCH
    out r RELATION-FROM @ +FROM-OF plan out r RELATION-WHERE @ +WHERE ;
 
 \ Appends the binding's value in form shape: a term, else native as it is,

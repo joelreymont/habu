@@ -26,7 +26,10 @@
 \ a rows read's column list, a lasting child filled once the statement is
 \ planned: its read's own alias after it decides an earlier digest or
 \ comparison, and an earlier length counts it empty, an estimate; and a
-\ late join's slot, emptied and refilled after the last of them.
+\ late join's slot, emptied and refilled after the last of them; and a
+\ scan slot, a lasting child REFILL gives other text, of the same columns,
+\ once the statement is planned: a digest, length or comparison taken before
+\ read the text it held.
 \ Lasting texts last the whole compile; framed and scratch texts' rels
 \ end before the rels of other texts they are appended to, which copy them in.
 \ Records are made one by one and never move.
@@ -427,6 +430,10 @@ STRUCTURE ctes DERIVE addr
    {: r:^ t:str :}
    t STR:LEN [type] piece width>n <= if r t +SQL exit then
    r NULLABLE:NONE END-OPEN r t NULLABLE:NONE LINK-PIECE ;
+
+\ Empties the lasting child and gives it the text.
+: REFILL ( ^rel str -- )
+   {: r:^ t:str :} NULLABLE:NONE r REL-TAIL ! r CLEAR-OPEN r t +TEXT ;
 
 \ The piece after p in the rel's text, none after its last, which a view's
 \ next may pass.

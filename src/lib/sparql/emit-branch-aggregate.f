@@ -219,18 +219,6 @@ STRUCTURE keyed DERIVE addr
    {: plan out:^ u:^ gb:^ first:bool :}
    plan out gb first +SELECT-AS plan out u +ANY-ROW ;
 
-\ u, or where its FROM begins with a rows read of an origin with a `scan` S
-\ and it is WHOLE?, a copy reading S.
-: SCAN-READ ( ^plan ^relation -- ^relation )
-   {: plan u:^ :}
-   u RELATION-READ @ {: rd:^ :}
-   rd NULL-PTR = if u exit then
-   u RELATION-WHERE @ NULL-PTR = if u RELATION-JOINED? else u WHOLE? 0= then
-   if u exit then
-   plan WORK-AL [type] relation ALLOC:NEW {: c:^ :} u @ c !
-   plan rd ROWS-READ-ORIGIN @ rd ROWS-READ-TEST @ rd ROWS-READ-NUMBER @
-   SCAN-FROM c RELATION-FROM ! c ;
-
 \ Appends the groups of keys over u, gb's columns and the aggregates' SQL,
 \ none where u is empty, semi as +GROUPED-SELECT; all-constant keys with no
 \ aggregate probe u, not S.
@@ -239,7 +227,7 @@ STRUCTURE keyed DERIVE addr
    constant plan PLAN-AGGREGATES @ VEC:COUNT 0= and if
       plan from u gb first +PROBE exit
    then
-   plan from plan u SCAN-READ gb keys true first semi +GROUPED-SELECT ;
+   plan from u gb keys true first semi +GROUPED-SELECT ;
 
 \ Appends branch b's groups, b as the union of r's columns presents it.
 : +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool bool -- )

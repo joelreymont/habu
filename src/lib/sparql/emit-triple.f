@@ -950,10 +950,35 @@ STRUCTURE reader DERIVE addr
    r item JOIN-FROM {: from:^ :}
    from item +TEXT from s"  AS " +TEXT from alias +TEXT ;
 
-\ Appends origin o's `rows` F, or where scan holds its `scan` S.
+\ Appends origin o's `rows` F; where scan holds at the statement's own
+\ level, in a scan slot it opens and marks v as holding. Below, a slot's
+\ text reaches readers through joins and conditions no level check sees.
 : +ROWS-SOURCE ( ^plan ^rel ^origin bool -- )
    {: plan v:^ o:^ scan:bool :}
-   scan if v o ORIGIN-SCAN @ +TEXT exit then plan v o +ROWS-F ;
+   scan 0= if plan v o +ROWS-F exit then
+   plan PLAN-LEVELS @ VEC:COUNT 1 <> if plan v o +ROWS-F exit then
+   plan PLAN-STATEMENT @ {: ts:^ :} ts NEW-REL {: slot:^ :}
+   plan slot o +ROWS-F  v slot NULLABLE:SOME END-OPEN  v +OPENS
+   ts TEXTS-AL @ [type] scan-slot ALLOC:NEW {: s:^ :}
+   slot s SCAN-SLOT-REL !  o s SCAN-SLOT-ORIGIN !
+   plan PLAN-SCANS @ s SCAN-SLOT-NEXT !  s NULLABLE:SOME plan PLAN-SCANS ! ;
+
+\ Refills each open scan slot with its origin's `scan` S where r's FROM holds
+\ one and not stop: r's reader may end before its last row. None is open
+\ after.
+: FILL-SCANS ( ^plan ^relation bool -- )
+   {: plan r:^ stop:bool :}
+   plan PLAN-SCANS @  NULLABLE:NONE plan PLAN-SCANS !
+   stop r RELATION-FROM @ OPENS? 0= or if drop exit then
+   begin
+      MATCH nullable
+         none OF exit ENDOF
+         some OF {: s:^ :}
+            s SCAN-SLOT-REL @ s SCAN-SLOT-ORIGIN @ ORIGIN-SCAN @ REFILL
+            s SCAN-SLOT-NEXT @
+         ENDOF
+      ;MATCH
+   again ;
 
 \ A rows read under `u`, in the allocator of r's FROM's texts: it lasts as
 \ that FROM does.

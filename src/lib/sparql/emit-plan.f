@@ -273,6 +273,14 @@ STRUCTURE rows-read DERIVE addr
    FIELD test row-test
 ;STRUCTURE
 
+\ A scan slot: a lasting child of a FROM, holding a read of origin's F
+\ until FILL-SCANS refills it with origin's `scan` S.
+STRUCTURE scan-slot DERIVE addr
+   FIELD rel ^rel
+   FIELD origin ^origin
+   FIELD next nullable<scan-slot>  \ the slot opened before it
+;STRUCTURE
+
 \ A closed fence that kept rows, under its alias, holding aliases low..number:
 \ reads lists, after its own columns, theirs read past it, named as inside it.
 STRUCTURE kept-fence DERIVE addr
@@ -914,6 +922,9 @@ STRUCTURE plan DERIVE addr
    FIELD texted ^segs<argument>  \ the parameters with a text
    FIELD strings interns  \ string and keys parameters' numbers by node and text
    FIELD rows-reads nullable<rows-read>  \ the newest rows read
+   \ The open scan slots, newest first, in the statement's allocator: those
+   \ no level written over has narrowed.
+   FIELD scans nullable<scan-slot>
    FIELD fences nullable<kept-fence>  \ the newest closed fence that kept rows
    FIELD calls ^VEC:vector<call-read>  \ by the place in the store's calls
    \ By the place in the store's heads: its CTE, none until first read.

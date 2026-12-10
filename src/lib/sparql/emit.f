@@ -44,6 +44,7 @@ require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-binding.f
 require src/lib/pg-parameter.f
 require src/lib/sparql/emit-candidate.f
+require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-table.f
 require src/lib/sparql/emit-union.f
 require src/lib/sparql/emit-item.f
@@ -236,7 +237,7 @@ private
       inner keys +KEY-LIST inner s" ) AS i" +SQL
    then
    from s"  FROM (SELECT" +TEXT from inner +REL
-   plan from r +FROM-WHERE from s" ) AS p" +TEXT
+   plan from plan r SCAN-READ +FROM-WHERE from s" ) AS p" +TEXT
    cols EMPTY? 0= if
       from s"  GROUP BY " +TEXT from cols +REL
    else from s"  HAVING count(*)>0" +TEXT then
@@ -305,6 +306,12 @@ private
    t s" )" +SQL  plan NEW-SQL {: v:^ :}
    v s" (SELECT x.* FROM " +SQL v t +REL v s"  AS x" +SQL v keys +ORDER v ;
 
+\ Whether the query's aggregates group every solution as one: a read of its
+\ one group ends at no row before the last.
+: KEYLESS? ( ^syntax n -- bool )
+   {: state query:n :}
+   state query QUERY-AGGREGATES 0<> state query GROUP-BY-NODE 0= and ;
+
 \ r's solutions projected to names, a derived table in frame into, sorted and
 \ sliced, with its tables and keys, its columns where read; native where native.
 : SELECTED ( ^plan n ^relation n nullable<VEC:vector<^item>> ^VEC:vector<n>
@@ -326,6 +333,13 @@ private
    plan d late cols v +CARRIED-COLUMNS
    read grouped or if plan cols keys v +SORT-COLUMNS then
    plan v d +FROM-WHERE v keys +ORDER
+   \ With a scan slot open, a slice ends the read early unless the query has
+   \ one group or sorts on other than the groups' order, reading every group.
+   read plan PLAN-SCANS @ NULLABLE:SOME? and if
+      plan TREE query SLICED? plan TREE query KEYLESS? 0= and
+      keys VEC:COUNT 0= grouped or and {: stop:bool :}
+      plan d stop FILL-SCANS
+   then
    grouped if plan v keys ABOVE-SORT else v then {: t:^ :}
    plan query t SLICE-SQL
    t s" )" +SQL
@@ -402,6 +416,10 @@ private
    plan v s\" {\"head\":{},\"boolean\":" +TEXT-ARG
    v s" ||CASE WHEN EXISTS(SELECT" +SQL
    plan v s +FROM-WHERE
+   \ EXISTS stops at its first row.
+   plan PLAN-SCANS @ NULLABLE:SOME? if
+      plan s plan TREE query KEYLESS? 0= FILL-SCANS
+   then
    plan query v SLICE-SQL
    v s" ) THEN 'true}' ELSE 'false}' END AS d) AS a" +SQL
    v s"  WHERE sparql.within(octet_length(a.d)," +SQL
@@ -640,6 +658,7 @@ private
    NULLABLE:NONE plan PLAN-GATHERED !
    NULLABLE:NONE plan PLAN-GATHERED-INDEX !
    NULLABLE:NONE plan PLAN-ROWS-READS !  NULLABLE:NONE plan PLAN-FENCES !
+   NULLABLE:NONE plan PLAN-SCANS !
    al store STORE-CALLS @ VEC:COUNT [type] call-read VEC:NEW plan PLAN-CALLS !
    al store STORE-HEADS @ VEC:COUNT [type] nullable<cte> VEC:NEW
    plan PLAN-HEAD-CTES !
