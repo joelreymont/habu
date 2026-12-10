@@ -151,7 +151,8 @@ running hb wrote into its records, and faults where they disagree: STEP-BIND's
 count of locals became BIND-VALUE's bits), a checker rule
 the tree's code needs (the running checker rejects that code), or a tool that
 calls a word hb carries (the linker) by a name or effect its own change gives
-it, a change to where the image writer puts what the tree's kernel reads,
+it, itself or through a file it requires that hb does not carry (a Unicode data
+file needing a new UNICODE-TABLE word, required by way of process-command.f), a change to where the image writer puts what the tree's kernel reads,
 such as the GOT's offset in the read-write tail (the link writes with the
 running hb's writer, src/habu/link-data.f EMIT-IMAGE, while the kernel build
 loads the tree's src/os/linux/elf.f), a change that makes compiled code rely
