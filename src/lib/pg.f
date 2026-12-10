@@ -2236,6 +2236,8 @@ public
 
 \ Holds until the pending statement ends, for the owner until its first result
 \ arrives. A cancel crossing the statement's end may stop the owner's next one.
+\ A connection takes one CANCEL at a time: one made while another task's holds
+\ the connection does nothing, so callers that may overlap take turns.
 : CANCEL ( connection ms -- ) {: handle:connection bound:ms :}
    bound TIME:DEADLINE {: deadline:n :}
    handle NAMED-SLOT {: slot:n :}
