@@ -26129,15 +26129,21 @@ variable XG-N   variable XG-TN   variable XG-ROW
 : XG-READ-VAR ( -- bool )
    FRESH MK-VAR {: tv:n :}
    FRESH MK-ROW {: rest:n :}
-   XG-ROW @  tv rest MK-PUSH  UNIFY 0= IF 0 OK ! RES-FALSE EXIT THEN
+   tv rest MK-PUSH {: want:n :}
+   XG-ROW @ want UNIFY 0= IF
+      FAILSET @ 0=  OK @ and IF want XG-ROW @ UF-CAPTURE THEN
+      0 OK ! RES-FALSE EXIT
+   THEN
    WIN-SEED
    tv XG-ROW @ R-RES XG-T+
    rest XG-ROW !
    RES-TRUE ;
 
+\ A tail below the cells, a row var or the stale tail a caught window leaves
+\ (MK-STALE-ROW), is read by the unify: it binds the var or rejects the read.
 : XG-READ-GROUP ( -- bool )
    XG-ROW @ R-RES {: node:n :}
-   node TAG S-ROW = IF XG-READ-VAR EXIT THEN
+   node TAG S-PUSH <> IF XG-READ-VAR EXIT THEN
    node P>TYPE T-RES {: t:n :}
    t HIDDEN-PARAM? IF
       t XG-READ-HID RES-TRUE EXIT THEN
