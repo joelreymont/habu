@@ -980,9 +980,10 @@ HINT-LEN BUFFER: HINT
    ENDPOINT$ s" app" s" wrong" BEARER:CLIENT!
    [: [: OWN-TOKEN drop drop ;] BEARER:E-REJECTED TTHROWSQ ;] CAPTURED
    GOT VEC:BYTES s" error" MEMBER$ s" invalid_client" T$=
-   s" a rejection logs the issuer's status and answer once, tagged bearer" T-LABEL
+   s" a rejection logs the token URL, the issuer's status and answer once, tagged bearer" T-LABEL
    LINES 1 T=
-   FORM-RESET S\"  error bearer: token request answered 401: " FORM+
+   FORM-RESET S\"  error bearer: token request to " FORM+ ENDPOINT$ FORM+
+   s"  answered 401: " FORM+
    GOT VEC:BYTES LOGGED+ S\" \n" FORM+
    LINE$ FORM$ T$=
    ENDPOINT$ s" cli" s" " BEARER:CLIENT!

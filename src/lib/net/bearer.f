@@ -1729,12 +1729,13 @@ POOL-LOCK TASK:FACILITY-INIT
    code 0= code MALFORMED? or if exit then
    code throw ;
 
-\ A non-2xx answer logged after its status: CLIENT!'s whole, another
-\ client's error member alone, since an unknown server's answer may echo the
-\ request.
+\ A non-2xx answer logged after the token URL and its status: CLIENT!'s whole,
+\ another client's error member alone, since an unknown server's answer may
+\ echo the request.
 : ANSWERED ( ^client n ^VEC:vector<u8> -- )
    {: c:^client status:n buf:^ :}
-   OPEN-LINE s" token request answered " LOG:TEXT+  status LOG:INT+
+   OPEN-LINE s" token request to " LOG:TEXT+  c CLIENT-URL @ SPAN:$ LOG:TEXT+
+   s"  answered " LOG:TEXT+  status LOG:INT+
    c PROCESS-CLIENT <> if buf ERROR-LINE exit then
    s" : " LOG:TEXT+  buf VEC:BYTES LOG:TEXT+  LOG:;LINE ;
 
