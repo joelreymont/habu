@@ -80,7 +80,7 @@ TASK:MIN-STACK TASK:TASK SETTING-UP
 : SQL ( PG:connection str -- ) [: ;] WITH-RESULT ;
 
 \ A role is the server's, so the run's database names the roles it makes:
-\ <database>_one, _two and _full.
+\ <database>_one, _two, _full and _halted.
 TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
 
 : DB-NAME! ( PG:connection -- ) {: c :}
@@ -106,6 +106,7 @@ TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
    c s" create role " s" _one login connection limit 1" ROLE-SQL
    c s" create role " s" _two login connection limit 1" ROLE-SQL
    c s" create role " s" _full login connection limit 1" ROLE-SQL
+   c s" create role " s" _halted login connection limit 1" ROLE-SQL
    c s" create table habu_pool_lock (id int)" SQL
    c s" insert into habu_pool_lock values (1)" SQL
    c s" grant select, update on habu_pool_lock to " s" _one" ROLE-SQL
@@ -547,7 +548,7 @@ variable DIALS                            \ connects FAIL-CONNECT began
 
 \ Another client holds the role's one connection, so the server refuses the
 \ pool's connect 53300 while the pool holds none of its own to wait for.
-TYPED-VARIABLE FULL-INFO ^VEC:vector<u8>  \ conninfo of a third role limited to 1
+TYPED-VARIABLE FULL-INFO ^VEC:vector<u8>  \ conninfo of the case's own role
 TASK:MIN-STACK TASK:TASK CROWDED-WAITER
 TASK:MIN-STACK TASK:TASK CROWDED-HALTED
 TASK:MIN-STACK TASK:TASK CROWDED-NEXT
@@ -559,25 +560,36 @@ TASK:MIN-STACK TASK:TASK CROWDED-NEXT
 
 : AWAIT-REFUSAL ( -- ) [: REFUSALS atomic@ 0 > ;] TEST-WAIT:POLL ;
 
+\ The client holding the role's one connection. Each case has a role of its
+\ own: the server counts a closed session against its role until its backend
+\ exits, after the client's close has returned.
+: CROWD ( str -- PG:connection )
+   ROLE-INFO FULL-INFO !
+   FULL-INFO @ VEC:BYTES CLIENT ;
+
+: UNCROWD ( -- )
+   CASE-POOL @ POOL-CLOSE
+   FULL-INFO @ VEC:DELETE ;
+
 \ The borrower waits for room and connects once the other client leaves.
 : CROWDED-CASES ( -- )
    s" a borrower refused with no connection of its own connects once room frees" T-LABEL
    RESET
-   FULL-INFO @ VEC:BYTES CLIENT {: c :}
+   s" _full" CROWD {: c :}
    FULL-POOL CASE-POOL !
    [: WAITER ;] CROWDED-WAITER TASK:ACTIVATE
    AWAIT-REFUSAL
    c PG:CLOSE
    CROWDED-WAITER JOINED
    SEEN-PID @ 0 > TTRUE
-   CASE-POOL @ POOL-CLOSE ;
+   UNCROWD ;
 
 \ A borrower halted while it waits for room passes the pool's one connect to
 \ the borrower queued behind it, which connects once the other client leaves.
 : CROWDED-HALT-CASES ( -- )
    s" a borrower halted waiting for room passes the connect on" T-LABEL
    RESET
-   FULL-INFO @ VEC:BYTES CLIENT {: c :}
+   s" _halted" CROWD {: c :}
    FULL-POOL CASE-POOL !
    [: WAITER ;] CROWDED-HALTED TASK:ACTIVATE
    AWAIT-REFUSAL
@@ -588,7 +600,7 @@ TASK:MIN-STACK TASK:TASK CROWDED-NEXT
    c PG:CLOSE
    CROWDED-NEXT JOINED
    SEEN-PID @ 0 > TTRUE
-   CASE-POOL @ POOL-CLOSE ;
+   UNCROWD ;
 
 
 \ A borrower of a turn case: the name its body writes down, its task and
@@ -721,7 +733,6 @@ TYPED-VARIABLE PARTY-B PG:party
    IDLE-CASES
    BURST-CASES
    FAIL-CASES
-   s" _full" ROLE-INFO FULL-INFO !
    CROWDED-CASES
    CROWDED-HALT-CASES
    s" application_name=habu_pool_slow" INFO SLOW-INFO !
