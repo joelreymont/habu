@@ -85,7 +85,6 @@ using WCODE
 15 constant L-OLD
 
 \ ---- throw, die and execute
-0 constant TABLE0                    \ call_indirect's table, the module's one
 4 constant HIGH-HALF                 \ a cell's upper 32 bits, little-endian
 2 constant L-CODE                    \ throw's code
 \ The thread's throw count, THROWS-CELL of the DATA region.
@@ -724,17 +723,6 @@ variable BUF-U
 
 
 \ ---- throw, die and execute
-\ Where each call_indirect's padded type index starts in the body, for
-\ WLINK:INDIRECT+ to name (i32) -> (i32) there.
-DYNAMIC-BUFFER SITES n
-variable SITES-N
-
-: TYPE-PAD, ( -- )
-   SITES-N @ 1+ SITES-RESERVE
-   BUF-U @ SITES-N @ SITES !
-   1 SITES-N +!
-   0 ROOM WLEB:U32-PAD! BUF-U +! ;
-
 
 \ Adds 1 to the throw count, at each routine that begins a throw.
 : COUNT-THROW, ( -- )
@@ -789,7 +777,7 @@ variable SITES-N
    OP-ELSE B,
       L-SP GET,  OP-I32-LOAD ALIGN-32 0 SCELL MEM,
    OP-END B,
-   OP-CALL-INDIRECT B,  TYPE-PAD,  TABLE0 B, ;
+   OP-CALL-INDIRECT B,  INDIRECT-TYPE U32,  TABLE0 B, ;
 
 
 \ execute ( xt -- ) answers the callee's status.
@@ -879,11 +867,6 @@ variable SITES-N
    OP-I64-STORE ALIGN-64 0 SCELL MEM,
    SP!,  DONE, ;
 
-\ The count of call_indirect sites in the last body ROUTINE-BODY answered, and
-\ site k's offset in it.
-: ROUTINE-SITES ( -- n )  SITES-N @ ;
-: ROUTINE-SITE ( n -- n )  SITES @ ;
-
 : BODY$ ( -- str )  0 BUF BUF-U @ >str ;
 
 public
@@ -892,7 +875,7 @@ public
 \ until the next call, and true; an empty span and false when it has none.
 : ROUTINE-BODY ( str -- str bool )
    {: name:str :}
-   0 BUF-U !  0 SITES-N !
+   0 BUF-U !
    name s" emit" STR:=CI if EMIT-BODY BODY$ true exit then
    name s" write" STR:=CI if WRITE-BODY BODY$ true exit then
    name s" !" STR:=CI if OP-I64-STORE ALIGN-64 STORE-BODY BODY$ true exit then

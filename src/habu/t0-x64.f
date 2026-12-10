@@ -789,6 +789,28 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    HERE-OFF SELF+
    0 >REL SINK ENC-CALL-REL32 ;
 
+\ A jcc rel8 over the code emitted until FWD8-LAND, whose distance it writes;
+\ that code is fixed bytes, which placement never splits.
+: FWD8 ( condition -- n ) 0 >REL SINK ENC-JCC-REL8  HERE-OFF ;
+: FWD8-LAND ( n -- ) {: at:n :}  HERE-OFF at -  SINK at 1- VEC:AT c! ;
+
+\ Bit 63 set: the record to rdi and its cell 0, the code, to rax; at or above CP (r15) a
+\ serialize. No mark: a fetch's return point, or a #GP's ff d0 at `call rax`, names this word.
+: XT-CALL ( vreg -- ) {: x:vreg :}
+   RAX x REG SINK ENC-MOV-RR
+   RAX RAX SINK ENC-TEST-RR
+   C-NS FWD8 {: plain:n :}
+      RDI $7FFFFFFFFFFFFFFF >IMM64 SINK ENC-MOV-RI64
+      RDI RAX SINK ENC-AND-RR
+      RAX RDI MEM-AT SINK ENC-MOV-RM
+   plain FWD8-LAND
+   RAX ENGINE-GPR:X64-CP >R64 SINK ENC-CMP-RR
+   C-B FWD8 {: old:n :}
+      SINK ENC-CODE-SYNC
+   old FWD8-LAND
+   SETTLE
+   RAX SINK ENC-CALL-REG ;
+
 \ ---- control -----------------------------------------------------------------
 \ The branch primitives LABEL emits through. A forward branch is its number
 \ in the open unit's list, and a head a raw offset.
@@ -1025,6 +1047,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    ['] CALL k EMIT-CALL-XT !
    ['] TAIL k EMIT-TAIL-XT !
    ['] CALL-SELF k EMIT-CALL-SELF-XT !
+   ['] XT-CALL k EMIT-EXECUTE-XT !
    ['] LABEL:IF, k EMIT-IF,-XT !
    ['] LABEL:ELSE, k EMIT-ELSE,-XT !
    ['] LABEL:THEN, k EMIT-THEN,-XT !

@@ -38,9 +38,9 @@
 \    EXIT-STATUS:STACK-BOUNDS; a base that is zero or not PAGE-BYTES aligned
 \    is no stack;
 \ 6. anything else, a fetch included: it sets FAULT-MARK-CELL, writes the
-\    E-MEMORY-FAULT record, a jump's for a fetch or for a #GP an exec call
-\    raised, as a target that is not canonical does, with the target as its
-\    address, `in` the word at the code pc, or at the caller's return point
+\    E-MEMORY-FAULT record, a jump's for a fetch or for a #GP at any
+\    `call rax`, as a target that is not canonical raises, with the target as
+\    its address, `in` the word at the code pc, or at the caller's return point
 \    less 1 when the jumping call's return point holds EXEC-MARK, a
 \    primitive's call of a passed execution token (execute, catch, c2-invoke
 \    ...), and resumes the thread at LFAULTREC with rax =
@@ -229,8 +229,8 @@ $F constant NIBBLE
 \ pushed its return point, the cell at the saved rsp; a #GP's, ff d0 at rip,
 \ pushed none: the call's sp is the saved rsp, 8 above it for a fetch.
 : OWNER-PC, ( label -- ) {: marks:label :}
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
-      {: call:label mark:label own:label done:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+      {: call:label mark:label exec:label own:label done:label :}
    RDI UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
    RSI INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-MOV-RM
    RDI RSI ASM-SINK ENC-CMP-RR  C-NE call JCC,
@@ -251,7 +251,10 @@ $F constant NIBBLE
    mark X64CODE:LBL,
    marks CALL,
    RDX RCX ASM-SINK ENC-MOV-RR  RDX 16 >IMM8 ASM-SINK ENC-SHR-RI8
-   RDX EXEC-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-NE own JCC,
+   RDX EXEC-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-E exec JCC,
+   RBP RBP ASM-SINK ENC-TEST-RR  C-NE own JCC,             \ a fetch
+   RAX RDI ASM-SINK ENC-MOV-RR  RCX ZERO-REG,  done JMP,   \ a #GP at `call rax`: the jump to rsi
+   exec X64CODE:LBL,
    RCX $FFFF >IMM32 ASM-SINK ENC-AND-RI32  RCX RBP ASM-SINK ENC-ADD-RR
    RAX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX RCX 1 0 MEM-IDX ASM-SINK ENC-MOV-RM

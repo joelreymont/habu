@@ -99,6 +99,10 @@ $7E constant I64
 $7C constant F64
 $40 constant EMPTY-TYPE              \ a block, loop or if taking and leaving nothing
 
+\ The type index of (i32) -> (i32), which every call_indirect names.
+0 constant INDIRECT-TYPE
+0 constant TABLE0                    \ call_indirect's table, the module's one
+
 \ A load's or store's alignment exponent.
 0 constant ALIGN-8
 2 constant ALIGN-32

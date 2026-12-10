@@ -583,10 +583,15 @@ ARCHES TYPED-BUFFER EMIT-STORE-XT [ vreg vreg n width -- ]
 ARCHES TYPED-BUFFER EMIT-CALL-XT [ n n -- ]
 ARCHES TYPED-BUFFER EMIT-TAIL-XT [ n n -- ]
 ARCHES TYPED-BUFFER EMIT-CALL-SELF-XT [ -- ]
+ARCHES TYPED-BUFFER EMIT-EXECUTE-XT [ vreg -- ]
 
 \ A call or tail branch to address to, for the token at body offset loc.
 : EMIT-CALL ( n n -- ) CACHE-CLEAR  CUR @ EMIT-CALL-XT @ execute ;
 : EMIT-TAIL ( n n -- ) CACHE-CLEAR  CUR @ EMIT-TAIL-XT @ execute ;
+
+\ `execute` of the xt in x, run in this body's frame as the kernel's primitive
+\ runs it; x is written, and every other vreg is as after a call.
+: EMIT-EXECUTE ( vreg -- ) CACHE-CLEAR  CUR @ EMIT-EXECUTE-XT @ FILLED execute ;
 
 \ `recurse`: a call of byte 0, the definition, from any unit.
 : EMIT-CALL-SELF ( -- ) CACHE-CLEAR  CUR @ EMIT-CALL-SELF-XT @ execute ;

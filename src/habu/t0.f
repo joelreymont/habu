@@ -1680,11 +1680,21 @@ DYNAMIC-BUFFER RS-V vreg     \ reserved to EMIT-VREGS by RESET-STATE: one
 \ 195 that begins its UTF-8.
 : DO-CHAR ( n -- ) TOKEN-A0 @ PUSH-CONST ;
 
+\ Where the running engine's `execute` starts once OPS-MAP ran, else 0.
+SCRATCH-VARIABLE EXEC-START
+
+: DO-EXECUTE ( -- )
+   TAKE {: x:vreg :}
+   SPILL-ALL
+   x EMIT-EXECUTE ;
+
 \ A call spills first. A body's last token outside every structure tail-calls a callee in the code
 \ region; a unit that built a record calls instead, since a tail call would free the record's frame.
-\ A kernel callee stays a call: a jump there saves about 1 KB of 2.4 MB of code and would make a
-\ kernel build's code differ from an engine build's, so the two could not share start-up objects.
+\ `execute` is no call: DO-EXECUTE runs its xt in place. A kernel callee stays a call: a jump there
+\ saves about 1 KB of 2.4 MB of code and would make a kernel build's code differ from an engine
+\ build's, so the two could not share start-up objects.
 : DO-CALL ( n n -- ) {: to:n loc:n :}
+   to EXEC-START @ = if DO-EXECUTE exit then
    SPILL-ALL
    CS-N @ 0= AT-END? and to NPUB:IN-REGION? and REC-NEXT @ 0= and if
       to loc EMIT-TAIL
@@ -2251,7 +2261,8 @@ variable THROW-REC                   \ throw's
    s" atomic-add" 81 OP-MAP  s" atomic-cas" 82 OP-MAP  s" fence" 83 OP-MAP
    s" s>f" 84 OP-MAP  s" f>s" 85 OP-MAP  s" +!" 86 OP-MAP  s" 0<>" 87 OP-MAP
    s" max" 88 OP-MAP  s" min" 89 OP-MAP
-   s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC ! ;
+   s" catch" SEEDED CATCH-REC !  s" throw" SEEDED THROW-REC !
+   s" execute" SEEDED XREF-REC XREF-START EXEC-START ! ;
 
 : MAP-OPS ( -- ) OP-MAPPED @ 0= if OPS-MAP then ;
 
@@ -3555,8 +3566,7 @@ EXPORT TFAM:PF-CELLS@
       value OF val PUSH-CONST  SPILL-ALL  EMIT-RETURN  EMIT-CLOSE ENDOF
       address OF val PUSH-ADDR  SPILL-ALL  EMIT-SLOT-CLOSE ENDOF
       deferred OF
-         val PUSH-ADDR  CELL-W false FETCH
-         SPILL-ALL  ['] execute XT>N 0 EMIT-CALL
+         val PUSH-ADDR  CELL-W false FETCH  DO-EXECUTE
          EMIT-RETURN  EMIT-CLOSE
       ENDOF
       cast OF EMIT-RETURN  EMIT-CLOSE ENDOF

@@ -847,6 +847,19 @@ public
 : ENC-IRETQ ( ^VEC:vector<u8> -- ) {: s:^ :}
    1 0 0 0 0 s EMIT-REX  $CF s EMIT-B ;
 
+\ Serializes, clobbering nothing, before running code another thread published or
+\ this one wrote through the alias (SDM 3A, self/cross-modifying); CPUID exits a VM.
+: ENC-CODE-SYNC ( ^VEC:vector<u8> -- ) {: s:^ :}
+   RAX R64>N >R32 {: eax:r32 :}
+   RAX s ENC-PUSH
+   eax SS s ENC-MOV32-RS  RAX s ENC-PUSH
+   RAX RSP CELL MEM-OFF s ENC-LEA  RAX s ENC-PUSH        \ rsp before the ss push
+   s ENC-PUSHFQ
+   eax CS s ENC-MOV32-RS  RAX s ENC-PUSH
+   RAX 3 MEM-RIP s ENC-LEA  RAX s ENC-PUSH        \ past the push and iretq
+   s ENC-IRETQ
+   RAX s ENC-POP ;
+
 \ xchg between two registers touches no memory, so nothing locks it. The first
 \ operand takes the reg field, the second the rm field.
 : ENC-XCHG-RR ( r64 r64 ^VEC:vector<u8> -- ) {: l:r64 r:r64 s:^ :}

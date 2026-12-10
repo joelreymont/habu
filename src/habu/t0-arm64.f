@@ -680,6 +680,20 @@ variable LINKED                       \ nonzero once this unit calls
    HERE-OFF SELF+
    0 ENC-BL W ;
 
+\ Bit 63 set: the record to x4 and its cell 0, the code, to x; at or above CP an isb.
+\ No mark: a fetch fault's lr - 4 is this blr, which names this word.
+: XT-CALL ( vreg -- )
+   REG {: x:n :}
+   1 LINKED !
+   x 0 ENC-CMPI W
+   INSN 3 * C-PL ENC-BCOND W
+   REC-ARG x $7FFFFFFFFFFFFFFF >LIMM ENC-ANDI W
+   x REC-ARG 0 ENC-LDR W
+   x CP ENC-CMP W
+   INSN 2 * C-CC ENC-BCOND W
+   ENC-ISB W
+   x ENC-BLR W ;
+
 \ ---- control -----------------------------------------------------------------
 \ The branch primitives LABEL emits through. A forward branch is its number
 \ in the open unit's list, and a head a raw offset.
@@ -856,6 +870,7 @@ variable LINKED                       \ nonzero once this unit calls
    ['] CALL k EMIT-CALL-XT !
    ['] TAIL k EMIT-TAIL-XT !
    ['] CALL-SELF k EMIT-CALL-SELF-XT !
+   ['] XT-CALL k EMIT-EXECUTE-XT !
    ['] LABEL:IF, k EMIT-IF,-XT !
    ['] LABEL:ELSE, k EMIT-ELSE,-XT !
    ['] LABEL:THEN, k EMIT-THEN,-XT !

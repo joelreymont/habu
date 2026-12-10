@@ -523,6 +523,25 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
 \ `recurse` calls function offset 0, unit 0.
 : CALL-SELF ( -- ) 0 0 CALL ;
 
+\ x's upper half, an i32.
+: HIGH, ( vreg -- ) GET-REG  32 I64,  OP-I64-SHR-U B,  OP-I32-WRAP-I64 B, ;
+
+\ x's lower half is a table slot when its upper half is 0; at $80000000 it is a reading
+\ quotation's record, which goes to ctx's env, its cell 0 the slot; any other traps.
+: XT-CALL ( vreg -- ) {: x:vreg :}
+   SYNC  L-CTX GET,
+   x HIGH,  OP-IF B,  I32 B,
+      x HIGH,  -2147483648 I32,  OP-I32-NE B,          \ $80000000 as i32.const's signed operand
+      OP-IF OPENER,  OP-UNREACHABLE B,  END,
+      L-CTX GET,  x ADDR,  OP-I32-STORE ALIGN-32 WPROF:CTX-ENV MEM,
+      x ADDR,  OP-I32-LOAD ALIGN-32 0 MEM,
+   OP-ELSE B,
+      x ADDR,
+   END,
+   OP-CALL-INDIRECT B,  INDIRECT-TYPE U32,  TABLE0 B,
+   OP-IF OPENER,  1 I32,  OP-RETURN B,  END,
+   SP@, ;
+
 \ The callee's status is this unit's.
 : TAIL ( n n -- ) {: to:n loc:n :}
    NEMIT:TAIL to loc CALL-SITE
@@ -798,6 +817,7 @@ LEB-MOST BUFFER: LEB-ROOM             \ a shortest LEB before it is appended
    ['] STORE k EMIT-STORE-XT !
    ['] CALL k EMIT-CALL-XT !
    ['] TAIL k EMIT-TAIL-XT !
+   ['] XT-CALL k EMIT-EXECUTE-XT !
    ['] IF, k EMIT-IF,-XT !
    ['] ELSE, k EMIT-ELSE,-XT !
    ['] THEN, k EMIT-THEN,-XT !

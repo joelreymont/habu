@@ -791,30 +791,12 @@ private
 : MOV-STORE, ( r64 r64 n -- ) {: r:r64 base:r64 off:n :}
    r base off MEM-OFF ASM-SINK ENC-MOV-MR ;
 
-\ Serialize, clobbering nothing, before running code another thread published or
-\ this one wrote through the alias (SDM 3A, self/cross-modifying); CPUID exits a VM.
-: CODE-SYNC, ( -- )
-   X64CODE:LBL {: back:label :}
-   X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-PUSH
-   X64ASM:RAX X64ASM:R64>N X64ASM:>R32 X64ASM:SS X64CODE:ASM-SINK X64ASM:ENC-MOV32-RS
-   X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-PUSH
-   X64ASM:RAX X64ASM:RSP CELL X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA    \ rsp before the ss push
-   X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-PUSH
-   X64CODE:ASM-SINK X64ASM:ENC-PUSHFQ
-   X64ASM:RAX X64ASM:R64>N X64ASM:>R32 X64ASM:CS X64CODE:ASM-SINK X64ASM:ENC-MOV32-RS
-   X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-PUSH
-   X64ASM:RAX back X64CODE:LEA-REL,
-   X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-PUSH
-   X64CODE:ASM-SINK X64ASM:ENC-IRETQ
-   back X64CODE:LBL,
-   X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-POP ;
-
 \ An ordered xt at or above this thread's CP can name code
 \ published after the thread started.
 : CALLABLE, ( -- )
    X64CODE:LBL {: old:label :}
    RAX CP-REG ASM-SINK ENC-CMP-RR  C-B old JCC,
-   CODE-SYNC,
+   ASM-SINK ENC-CODE-SYNC
    old X64CODE:LBL, ;
 
 \ Bit 63 marks a stack record: rdi receives its address and rax its code.
@@ -1919,7 +1901,7 @@ variable SEAL-TRAP-CELL
    R8 POP,  R9 POP,                                    \ the address, the word
    R8 WRITE-ALIAS,
    R9 R64>N >R32 R8 MEM-AT ASM-SINK ENC-MOV32-MR
-   CODE-SYNC, ;
+   ASM-SINK ENC-CODE-SYNC ;
 
 : SLOT-UP, ( r64 r64 -- ) {: dst:r64 src:r64 :}
    dst src CODE-SLOT 1- MEM-OFF ASM-SINK ENC-LEA
@@ -1987,7 +1969,7 @@ variable SEAL-TRAP-CELL
    X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-INC
    fill-tail X64CODE:JMP,
    filled X64CODE:LBL,
-   CODE-SYNC,
+   ASM-SINK ENC-CODE-SYNC
    cp RSP PUB-SLOT MOV-LOAD,                           \ the slot is claimed
    RSP PUB-FRAME >IMM8 ASM-SINK ENC-ADD-RI8 ;
 
@@ -4095,7 +4077,7 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    write X64CODE:LBL,
    RCX WRITE-ALIAS,
    2 >R32 RCX CALL-REL32-OFF MEM-OFF ASM-SINK ENC-MOV32-MR
-   CODE-SYNC,
+   ASM-SINK ENC-CODE-SYNC
    declared X64CODE:LBL,
    R11 NCOMP-DISPATCH:DOES-SHADOW-CELL CELL@,
    R11 R11 ASM-SINK ENC-TEST-RR  C-E noshadow JCC,

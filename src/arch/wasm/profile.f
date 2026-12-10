@@ -56,7 +56,7 @@ PAGES-MAX PAGE-BYTES * DATA-VA - constant DATA-MAX
 32 constant CTX-FAULT-KIND
 40 constant CTX-FAULT-ADDR
 48 constant CTX-FREE-HEAD                 \ the first free page run, 0 for none; runs keep it
-56 constant CTX-ENV                       \ the record DISPATCH, leaves for a reading quotation's entry
+56 constant CTX-ENV                       \ the record a reading quotation's caller leaves for its entry
 64 constant CTX-OUT-BASE                  \ the current OUT's address
 72 constant CTX-OUT-CAP                   \ the current OUT's bytes, 0 before the instance's first run
 80 constant CTX-ERR-LEN

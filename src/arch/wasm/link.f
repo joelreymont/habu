@@ -148,9 +148,6 @@ DYNAMIC-BUFFER RUN-AT n              \ each run's first offset in the image
 DYNAMIC-BUFFER RUN-LEN n
 SCRATCH-VARIABLE NSLOTS              \ the slots holding a function
 DYNAMIC-BUFFER SLOT-FN n             \ the function in slot FIRST-SLOT + k
-SCRATCH-VARIABLE NINDS
-DYNAMIC-BUFFER IND-FN n              \ each indirect site's function
-DYNAMIC-BUFFER IND-AT n              \ its field, from the start of the body
 
 \ ---- writing the module ------------------------------------------------------
 \ The writer runs dry to measure what it would write, so a size precedes what it
@@ -232,9 +229,10 @@ SCRATCH-VARIABLE ENTRY-IDX
    1 NEXT +! ;
 
 \ ---- types ----------------------------------------------------------------------
-\ Types are deduplicated by their encoding, in the order the numbering first uses
-\ them. A function keeps its own signature beside its type: the aligned frame and
-\ a function of no lanes share a type, and only the latter can be the entry.
+\ Types are deduplicated by their encoding, after (i32) -> (i32) in the order the
+\ numbering first uses them. A function keeps its own signature beside its type:
+\ the aligned frame and a function of no lanes share a type, and only the latter
+\ can be the entry.
 \ The longest type: its form, then two vectors of a count's LEB and 256 types.
 1 LEB-MOST 256 + 2 * + constant TY-CAP
 TY-CAP SCRATCH-BUFFER: TY            \ the type being interned
@@ -247,7 +245,6 @@ DYNAMIC-BUFFER TYPE-LEN n
 SCRATCH-VARIABLE WR-I32              \ () -> (i32): run, out-base, out-len, fault-kind, err-base, err-len
 SCRATCH-VARIABLE WR-I64              \ () -> (i64): throw-code, fault-addr
 SCRATCH-VARIABLE WR-RES              \ (i64) -> (i64): reserve
-SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
 
 : TY-BYTE ( u8 -- )
    TY-U @ TY + c!
@@ -299,14 +296,14 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
 
 : TYPE-ALL ( -- )
    0 NTYPES !  0 TYPES-U !
+   0 TY-U !  FUNC-FORM TY-BYTE  0 ROW  0 ROW  INTERN drop
    [: TYPE-FN ;] IN-ORDER
    I32 RESULT-TYPE INTERN WR-I32 !
    I64 RESULT-TYPE INTERN WR-I64 !
    RESERVES @ 0<> if
       0 TY-U !  FUNC-FORM TY-BYTE  1 TY-U32  I64 TY-BYTE  1 TY-U32  I64 TY-BYTE
       INTERN WR-RES !
-   then
-   NINDS @ 0 > if  0 TY-U !  FUNC-FORM TY-BYTE  0 ROW  0 ROW  INTERN WR-DYN !  then ;
+   then ;
 
 \ ---- the wrappers ---------------------------------------------------------------
 \ ctx's field at off := v, an i32.
@@ -562,10 +559,6 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
    k CALL-SLOT @ 0<> if exit then
    k CALL-FN @ RESOLVED BODY$  k CALL-AT @  WLEB:U32-PAD@ drop ;
 
-: IND-CK ( n -- )
-   {: k:n :}
-   k IND-FN @ RESOLVED BODY$  k IND-AT @  WLEB:U32-PAD@ drop ;
-
 : ADDR-CK ( n -- )
    {: k:n :}
    k ADDR-FN @ RESOLVED BODY$  k ADDR-AT @  WLEB:S64-PAD@ drop
@@ -588,7 +581,6 @@ SCRATCH-VARIABLE WR-DYN              \ (i32) -> (i32): an indirect call's
    RESERVE-CK
    NSLOTS @ 0 ?do  i SLOT-FN @ RESOLVED drop  loop
    NCALLS @ 0 ?do  i CALL-CK  loop
-   NINDS @ 0 ?do  i IND-CK  loop
    NADDRS @ 0 ?do  i ADDR-CK  loop
    NCELLS @ 0 ?do  i CELL-CK  loop ;
 
@@ -644,8 +636,7 @@ SCRATCH-VARIABLE RUN-LAST            \ its last non-zero byte's offset
 \ A call site is a padded five-byte field in its caller's body and gets its
 \ callee's index; a does> slot gets the call opcode and then that field. An
 \ address site, a padded ten-byte field, gets its kind and target's FINAL
-\ value. An indirect site, the padded five-byte field after
-\ call_indirect, gets the index of (i32) -> (i32), every table slot's type.
+\ value.
 : MODULE ( -- SPAN:span<u8> )
    0 OUT AT @ SPAN:MAKE ;
 
@@ -659,9 +650,6 @@ SCRATCH-VARIABLE RUN-LAST            \ its last non-zero byte's offset
       else
          t MODULE at WLEB:U32-PATCH
       then
-   loop
-   NINDS @ 0 ?do
-      WR-DYN @  MODULE  i IND-FN @ FN-POS @ i IND-AT @ +  WLEB:U32-PATCH
    loop
    NADDRS @ 0 ?do
       i ADDR-KIND @ i ADDR-TGT @ FINAL  MODULE  i ADDR-FN @ FN-POS @ i ADDR-AT @ +
@@ -687,7 +675,7 @@ public
 
 : RESET ( -- )
    0 NF !  0 BODIES-U !  0 NCALLS !  0 NADDRS !  0 IMAGE-U !  0 NCELLS !  0 NSLOTS !
-   0 NINDS !  0 RESERVES !  0 NRUNS !  0 NAMES-U !  0 NNAMED ! ;
+   0 RESERVES !  0 NRUNS !  0 NAMES-U !  0 NNAMED ! ;
 
 \ A body as a code entry holds it (local declarations, code, end), the lanes in and out
 \ its emission states, its frame variant and its origin; answers its handle,
@@ -726,15 +714,6 @@ public
    f FN-AT @ at + {: k:n :}
    OP-DROP k BODIES c!  OP-I32-CONST k 1+ BODIES c!  0 k 2 + BODIES c!
    OP-NOP k 3 + BODIES c!  OP-NOP k 4 + BODIES c!  OP-NOP k 5 + BODIES c! ;
-
-\ Function f's call_indirect field at offset at of its body names the type
-\ (i32) -> (i32).
-: INDIRECT+ ( n n -- )
-   {: f:n at:n :}
-   NINDS @ {: k:n :}
-   k 1+ IND-FN-RESERVE  k 1+ IND-AT-RESERVE
-   f k IND-FN !  at k IND-AT !
-   1 NINDS +! ;
 
 \ Function f's address field at offset at of its body holds the address of a
 \ kind and a target.
