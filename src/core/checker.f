@@ -4380,8 +4380,8 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
 : COPY-FLOW ( n n n n -- ) {: orig:n copy:n dir:n owner:n :}
    dir 0 >= IF orig copy 0 FLOW-ADD THEN
    dir 0 <= IF copy orig owner FLOW-ADD THEN ;
-\ A flow a record saved with role inv (FLOW-INV or 0), made between an instance's terms
-\ as if the callee's body were walked at the call: its body is the current one, its span the call's.
+\ A flow with no pair's diagnostic and role inv (FLOW-INV or 0): a record's saved flow, as if the
+\ callee's body were walked at the call, or a read's from its place; its body and span are current.
 : SAVED-FLOW+ ( n n n n -- ) {: inv:n :}
    FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}
    0 FLOW-MD !  inv FLOW-ROLE !  FLOW-ADD  md FLOW-MD !  role FLOW-ROLE ! ;
@@ -14153,12 +14153,29 @@ variable QCON-IN    variable QCON-OUT
 : STEP-VALUE ( n bool -- n n ) {: t:n raw:bool :}
    t  raw IF FRESH MK-VAR dup PAY TVK-RAW! ELSE t THEN ;
 
-\ The fetch and the store step through a fresh pointee of kind k, which they
-\ answer; raw when the pointee is an undeclared cell's.
-: STEP-FETCH ( n bool -- n ) {: k:n raw:bool :}
+\ The type of a value read from a place of type t: a quotation KEEP-INNER would not keep in it
+\ has its own block and cap, as the place keeps only what it holds; its rows stay the place's.
+: READ-TERM ( n -- n ) {: t:n :}
+   t T-RES {: x:n :}
+   x TAG T-QUOT = IF
+      x Q>DIN x Q>DOUT x Q>RIN x Q>ROUT MK-QUOT {: own:n :}
+      x FLOW-FACTS own Q-FACTS!  x Q>CAP QC-OWN and own Q-CAP!
+      x own 0 0 SAVED-FLOW+  own EXIT
+   THEN
+   x TAG T-PARAM <> IF t EXIT THEN
+   PARAM-SCR-N @ {: base:n :}
+   x PARAM>ARGC 0 ?do
+      x i PARAM>ARG  x PARAM>FAM i SLOT-KEEPS? 0= IF RECURSE THEN  PARAM-SCR+
+   loop
+   x base ARGS-SAME? IF base PARAM-SCR-N !  t EXIT THEN
+   base x PARAM>NAME-A x PARAM>NAME-U >str x PARAM>FAM MK-PARAM ;
+
+\ The fetch and the store step through a fresh pointee of kind k, which they answer; raw
+\ when the pointee is an undeclared cell's. A fetch given a nonzero v answers a v.
+: STEP-FETCH ( n n bool -- n ) {: v:n k:n raw:bool :}
    FRESH MK-VAR {: t:n :}
    k t PAY TVK!
-   t raw STEP-VALUE CELL-FETCH-ROWS RECORDED-STEP t ;
+   v 0= IF t raw STEP-VALUE ELSE t v THEN CELL-FETCH-ROWS RECORDED-STEP t ;
 
 : STEP-STORE ( n bool -- n ) {: k:n raw:bool :}
    FRESH MK-VAR {: t:n :}
@@ -22403,19 +22420,20 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED?
    at CHECKER-REC-NAME!
    at [: CHECKER-PUBLISH-PARSED ;] SG-ROWS-PUBLISHED ;
 
-\ Publishes certified rows as built, under the signature text SS, which only
-\ a rejection names. Only USIG-ADD-AS's depth bound can trip.
+\ Publishes certified rows as built under SS, which only a rejection names; only USIG-ADD-AS's
+\ depth bound trips. No body judges them: inputs' quotations are kept, outputs' only inside.
 : CHECKER-ROWS-PUBLISH ( str str n n n n bool -- )
    {: ss:str ns:str din:n dout:n rin:n rout:n hasr:bool :}
    ns ns USIG-CERT-ADMIT
    ss ns  din dout rin rout  USIG-DEPTH-FITS? 0= IF DL-TAKE EXIT THEN
-   din KEEP-QUOTS  dout KEEP-QUOTS
+   din KEEP-QUOTS  dout QP-OUT KEEP-INNER
    din dout rin rout hasr RES-TRUE E-ADD-EFFECT DL-TAKE ;
 
-\ Publishes a cast's certified rows as parsed: a reparse rejects a view pack
-\ and drops the marks a gate raised.
+\ Publishes a cast's certified rows as parsed: a reparse rejects a view pack and drops the
+\ marks a gate raised. A cast's output quotation stays kept whole, as before reads had own types.
 : CHECKER-USIG-CERT-ROWS ( str str -- )
    {: ss:str ns:str :}
+   SGWOUT @ KEEP-QUOTS
    ss ns  SGWIN @ SGWOUT @ SGWRIN @ SGWROUT @ SGHASR @  CHECKER-ROWS-PUBLISH ;
 
 $7FFFFFFFFFFFFFFF constant LBUF-COUNT-MAX
@@ -24940,7 +24958,7 @@ TABLE-BASE WFPS-P     variable WFP-CAP   variable WFP-N   \ the places
 : LAYOUT-FETCH-STEP ( n -- )   \ ( ^fam -- fam ) from the pointee term
    {: t:n :}
    FRESH MK-ROW {: rest:n :}
-   t  t MK-PTR rest MK-PUSH  t rest PUSH-LOGICAL  LAYOUT-MEM-STEP ;
+   t  t MK-PTR rest MK-PUSH  t READ-TERM rest PUSH-LOGICAL  LAYOUT-MEM-STEP ;
 
 : LAYOUT-STORE-ROWS ( n -- n n ) {: t:n :}
    FRESH MK-ROW {: rest:n :}
@@ -25089,7 +25107,8 @@ $10 constant WFN-INIT
       MD-LINEAR-MEMORY MDIAG!  0 OK !  -1 FAILSET !
       pt pt CELL-FETCH-ROWS SKIPPED-STEP EXIT
    THEN
-   k raw STEP-FETCH {: t:n :}
+   pt TAG T-QUOT = IF pt READ-TERM ELSE 0 THEN {: v:n :}
+   v k raw STEP-FETCH {: t:n :}
    t open MEM-MOVE-NOTE
    bad IF MEM-BYTE-PTR-REJECT THEN
    layout 0=  raw 0= and IF t T-RES WHOLE-CELL-REJECT THEN

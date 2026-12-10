@@ -1256,6 +1256,18 @@ s" a plain quotation handed to a structure's MAKE certifies" T-LABEL
 s" COK-QL-MAKE ( -- qlbox ) [: 7 . ;] QLBOX:MAKE" CHECK-CANDIDATE! 0 T<>
 s" a match arm's payload joins a reading quotation" T-LABEL
 s" COK-QL-MATCH-JOIN ( n qljob -- ) {: a:n j :} j MATCH qljob none OF [: a . ;] ENDOF some OF ENDOF ;MATCH execute" CHECK-CANDIDATE! 0 T<>
+s" a fetched quotation joins a reading quotation" T-LABEL
+s" COK-QL-FETCH-JOIN ( n bool -- ) {: a:n b:bool :} b if [: a . ;] else QL-KEPT @ then execute" CHECK-CANDIDATE! 0 T<>
+s" an unmade field's quotation joins a reading quotation" T-LABEL
+s" COK-QL-UNMAKE-JOIN ( n qlbox bool -- ) {: a:n o b:bool :} b if [: a . ;] else o QLBOX:UNMAKE then execute" CHECK-CANDIDATE! 0 T<>
+REJECTION:CAPTURE
+s" a fetched quotation joined with a reading one and stored rejects" T-LABEL
+s" CBAD-QL-FETCH-STORED ( n bool -- ) {: a:n b:bool :} b if [: a . ;] else QL-KEPT @ then QL-KEPT !" CHECK-CANDIDATE! 0 T=
+REJECTION:BUFFER$ s" a quotation that reads a local would outlive it" STR:CONTAINS? TTRUE
+REJECTION:CAPTURE
+s" an unmade field's quotation joined with a reading one and stored rejects" T-LABEL
+s" CBAD-QL-UNMAKE-STORED ( n qlbox bool -- ) {: a:n o b:bool :} b if [: a . ;] else o QLBOX:UNMAKE then QL-KEPT !" CHECK-CANDIDATE! 0 T=
+REJECTION:BUFFER$ s" a quotation that reads a local would outlive it" STR:CONTAINS? TTRUE
 \ A seed argument rides in the output type and is not stored, so its quotation stays joinable.
 STRUCTURE qlpair FIELD x n FIELD y n ;STRUCTURE
 STRUCTURE qlbox2<a,b> FIELD q a FIELD w b ;STRUCTURE

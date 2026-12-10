@@ -4807,7 +4807,7 @@ TFAM-MEMBERS-INSTALL
    fam TFAM-VAR-START@
    shape CHILD-ABI:UNMAKE = IF 1 + THEN {: vid:n :}
    FRESH MK-ROW {: base:n :}
-   vid base TFC-STORE TFC-PAY-ROW {: pay:n :}
+   vid base  shape CHILD-ABI:UNMAKE = IF TFC-USE ELSE TFC-STORE THEN  TFC-PAY-ROW {: pay:n :}
    term base PUSH-LOGICAL {: value:n :}
    shape CHILD-ABI:MAKE = IF pay value ELSE value pay THEN
    0 ;
