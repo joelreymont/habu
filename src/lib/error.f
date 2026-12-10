@@ -415,6 +415,7 @@ require src/os/env-base.f
 \ Arenas (package ARENA): -10210..-10219, minted in src/lib/arena.f.
 \ Hex (package HEX): -10220..-10229, minted in src/lib/hex.f.
 \ Agent loops (package AGENT): -10230..-10239, minted in src/lib/net/agent.f.
+\ HTML pages (package HTML): -10240..-10249, minted in src/lib/html.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

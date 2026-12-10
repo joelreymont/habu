@@ -557,6 +557,12 @@ SUITE webp
    src/lib/webp-test.f
 ;SUITE
 
+\ HTML pages parsed and selected from through libxml2 16, a buyer's page among
+\ them.
+SUITE html
+   src/lib/html-test.f
+;SUITE
+
 \ FONT on the host's installed fonts; HarfBuzz and the fonts are a gate
 \ requirement (docs/bootstrap.md "Requirements").
 SUITE font-native

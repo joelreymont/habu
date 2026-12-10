@@ -76,6 +76,8 @@ The PNG test needs libpng16 (libpng16.so.16; on macOS Homebrew libpng's
 libpng16.16.dylib) on the loader path.
 The WEBP test needs libwebp 7 (libwebp.so.7; on macOS Homebrew webp's
 libwebp.7.dylib) on the loader path.
+The HTML test needs libxml2 2.14 or newer (libxml2.so.16; on macOS Homebrew
+libxml2's libxml2.16.dylib) on the loader path (Ubuntu 24.04 ships 2.9).
 On Linux the TLS and HTTPC tests need mbedTLS 4 on the loader path
 (libmbedtls.so.23, libmbedx509.so.9 and libtfpsacrypto.so.2) and openssl
 on PATH for their loopback server; where the distribution ships an older
