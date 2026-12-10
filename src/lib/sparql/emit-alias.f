@@ -807,7 +807,7 @@ STRUCTURE extension DERIVE addr
    plan WORK-AL plan r RELATION-BINDINGS @ SEEN NULLABLE:SOME plan PLAN-SCOPE !
    plan e plan e FORM-OF RESOLVED {: x:n f:^ o :}
    outer plan PLAN-SCOPE !
-   o NULLABLE:SOME? f FORM-UNBOUND @ or state x CONSTANT? or
+   o NULLABLE:SOME? f FORM-UNBOUND? or state x CONSTANT? or
    plan x FIND-AGGREGATE -1 > or
    plan r RELATION-BINDINGS @ x SETTLED-IN V-UNSURE <> or 0=
    work mark ARENA:CUT ;

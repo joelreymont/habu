@@ -259,8 +259,8 @@ private
 \ The index of the first native operand of the pair of form f, else -1.
 : FIRST-NATIVE ( ^form -- n )
    {: f:^ :}
-   f 0 ARG-FORM FORM-SHAPE @ 0< 0= if 0 exit then
-   f 1 ARG-FORM FORM-SHAPE @ 0< 0= if 1 else -1 then ;
+   f 0 ARG-FORM FORM-SHAPE@ 0< 0= if 0 exit then
+   f 1 ARG-FORM FORM-SHAPE@ 0< 0= if 1 else -1 then ;
 
 \ The digest of the first native operand of comparison e of form f; it
 \ writes nothing.
@@ -273,14 +273,14 @@ private
 \ -1.
 : PAIR-SHAPE ( ^form -- n )
    {: f:^ :} f FIRST-NATIVE {: i:n :}
-   i 0< if -1 else f i ARG-FORM FORM-SHAPE @ then ;
+   i 0< if -1 else f i ARG-FORM FORM-SHAPE@ then ;
 
 \ The class comparison e of form f compares its operands in, else 0, as for
 \ `<`, `<=`, `>` or `>=` of IRIs, an error in SPARQL.
 : PAIR-CLASS ( ^plan n ^form -- n )
    {: plan e:n f:^ :} plan TREE {: state :}
-   f 0 ARG-FORM FORM-SHAPE @ {: ya:n :}
-   f 1 ARG-FORM FORM-SHAPE @ {: yb:n :}
+   f 0 ARG-FORM FORM-SHAPE@ {: ya:n :}
+   f 1 ARG-FORM FORM-SHAPE@ {: yb:n :}
    ya 0< yb 0< and if 0 exit then
    plan state e NODE-A@ ya OPERAND-CLASS
    plan state e NODE-B@ yb OPERAND-CLASS JOIN-CLASS {: c:n :}
@@ -293,7 +293,7 @@ private
 : IN-SHAPE ( ^form -- n )
    {: f:^ :}
    f ARG-COUNT 0 ?do
-      f i ARG-FORM FORM-SHAPE @ dup 0< 0= if unloop exit then drop
+      f i ARG-FORM FORM-SHAPE@ dup 0< 0= if unloop exit then drop
    loop -1 ;
 
 \ Whether a member of `a IN (list)` is an xsd:float or xsd:double literal.
@@ -309,7 +309,7 @@ private
 \ JOIN-CLASS, and into the count of their native ones.
 : JOIN-OPERAND ( ^plan n n n ^form -- n n )
    {: plan c:n natives:n e:n fe:^ :}
-   fe FORM-SHAPE @ {: y:n :}
+   fe FORM-SHAPE@ {: y:n :}
    c plan e y OPERAND-CLASS JOIN-CLASS
    y 0< if natives else natives 1+ then ;
 
@@ -877,13 +877,13 @@ private
    plan TREE call NODE-OP@ OP-CONTAINS OP-STRENDS BETWEEN? 0= if
       false exit
    then
-   f 0 ARG-FORM FORM-TEXT @ 0<> f 1 ARG-FORM FORM-TEXT @ 0<> and ;
+   f 0 ARG-FORM FORM-TEXT@ 0<> f 1 ARG-FORM FORM-TEXT@ 0<> and ;
 
 \ Whether e is native text of a variable: itself, or STR of one with no
 \ spread.
 : VAR-TEXT? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :} plan TREE {: state :}
-   f FORM-TEXT @ 1 <> if false exit then
+   f FORM-TEXT@ 1 <> if false exit then
    state e VARIABLE? if true exit then
    state e NODE-K N-CALL <> if false exit then
    state e OP-STR OP? 0= if false exit then
@@ -916,7 +916,7 @@ private
 : SAME-IRIS? ( ^plan n ^form -- bool )
    {: plan call:n f:^ :}
    plan TREE call OP-SAMETERM OP? 0= if false exit then
-   f 0 ARG-FORM FORM-SHAPE @ {: x:n :} f 1 ARG-FORM FORM-SHAPE @ {: y:n :}
+   f 0 ARG-FORM FORM-SHAPE@ {: x:n :} f 1 ARG-FORM FORM-SHAPE@ {: y:n :}
    plan x y ONE-ROOT? if plan x IRIS? else false then ;
 
 \ The operands whose column call or comparison e of form f drops a NULL of, 0

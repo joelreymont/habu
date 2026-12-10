@@ -726,6 +726,42 @@ STRUCTURE form DERIVE addr
    FIELD kind form-kind
 ;STRUCTURE
 
+\ A form's fields but roots, args and chosen are read and written only
+\ through these words.
+: FORM-SHAPE@ ( ^form -- n ) FORM-SHAPE @ ;
+: FORM-SHAPE! ( n ^form -- ) FORM-SHAPE ! ;
+: FORM-HELD@ ( ^form -- n ) FORM-HELD @ ;
+: FORM-HELD! ( n ^form -- ) FORM-HELD ! ;
+: FORM-SPREAD@ ( ^form -- n ) FORM-SPREAD @ ;
+: FORM-SPREAD! ( n ^form -- ) FORM-SPREAD ! ;
+: FORM-TEXT@ ( ^form -- n ) FORM-TEXT @ ;
+: FORM-TEXT! ( n ^form -- ) FORM-TEXT ! ;
+: FORM-UNBOUND? ( ^form -- bool ) FORM-UNBOUND @ ;
+: FORM-UNBOUND! ( bool ^form -- ) FORM-UNBOUND ! ;
+: FORM-TEST? ( ^form -- bool ) FORM-TEST @ ;
+: FORM-TEST! ( bool ^form -- ) FORM-TEST ! ;
+: FORM-NULLS? ( ^form -- bool ) FORM-NULLS @ ;
+: FORM-NULLS! ( bool ^form -- ) FORM-NULLS ! ;
+
+: FORM-ATOMIC? ( ^form -- bool ) FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ ;
+
+: FORM-CONNECTIVE? ( ^form -- bool )
+   FORM-KIND @ FORM-KIND-CONNECTIVE FORM-KIND-EQ ;
+
+: FORM-ATOMIC! ( bool ^form -- )
+   {: on:bool f:^ :}
+   on if FORM-KIND-ATOMIC f FORM-KIND ! exit then
+   f FORM-CONNECTIVE? 0= if FORM-KIND-COMPOUND f FORM-KIND ! then ;
+
+: FORM-CONNECTIVE! ( bool ^form -- )
+   {: on:bool f:^ :}
+   on if FORM-KIND-CONNECTIVE f FORM-KIND ! exit then
+   f FORM-ATOMIC? 0= if FORM-KIND-COMPOUND f FORM-KIND ! then ;
+
+\ An operator's operand n, 0 or 1.
+: FORM-ARM ( ^form n -- nullable<form> )
+   0= if FORM-FIRST @ else FORM-SECOND @ then ;
+
 \ The form of the parent's operand i; a form that holds none stands for
 \ each of its operands.
 : ARG-FORM ( ^form n -- ^form )
@@ -746,9 +782,9 @@ STRUCTURE form DERIVE addr
    f FORM-FIRST @ NULLABLE:SOME? 0= if 0 exit then
    f FORM-SECOND @ NULLABLE:SOME? if 2 else 1 then ;
 
-: LEAF? ( ^form -- bool ) FORM-TEXT @ 2 <> ;
+: LEAF? ( ^form -- bool ) FORM-TEXT@ 2 <> ;
 
-: HOLDS-BUILT? ( ^form -- bool ) FORM-TEXT @ 3 = ;
+: HOLDS-BUILT? ( ^form -- bool ) FORM-TEXT@ 3 = ;
 
 \ Whether a constant is an IRI and, if not, its datatype IRI; its text is
 \ node's, or for node -1 the value of its Results JSON text json.
@@ -1060,7 +1096,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : FORM-SHAPE-OF ( ^plan n -- n )
    {: plan e:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan e FORM-OF FORM-SHAPE @ work mark ARENA:CUT ;
+   plan e FORM-OF FORM-SHAPE@ work mark ARENA:CUT ;
 
 \ Cuts the work arena back to m0 where it stands at m1: the forms lie
 \ between, and the writing left nothing above them.
@@ -1071,7 +1107,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 
 \ Whether a form's value is native or has a spread.
 : VALUED? ( ^form -- bool )
-   dup FORM-SHAPE @ 0< 0= swap FORM-ROOTS @ NULLABLE:SOME? or ;
+   dup FORM-SHAPE@ 0< 0= swap FORM-ROOTS @ NULLABLE:SOME? or ;
 
 \ Level l's other cells, by a walk of its group's list that stops at a
 \ second node; the cell is in the list once at most.

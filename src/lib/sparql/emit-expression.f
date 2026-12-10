@@ -360,12 +360,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ The column of NESTED+'s sub-SELECT that f, a leaf, is read from.
 : ONCE-COLUMN+ ( ^plan ^form -- )
    {: plan f:^ :}
-   plan s" a.v" SQL+ plan PLAN-OUT @ f FORM-TEXT @ invert +INT ;
+   plan s" a.v" SQL+ plan PLAN-OUT @ f FORM-TEXT@ invert +INT ;
 
 \ Native text e's term by the generic calls of its LCASE, UCASE and CONCAT.
 : GENERIC-TEXT+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
-   f FORM-TEXT @ 0< if
+   f FORM-TEXT@ 0< if
       plan PLAN-OUT @ s" sparql.term" +OPEN-CALL
       plan f ONCE-COLUMN+ plan s" )" SQL+ exit
    then
@@ -696,8 +696,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ operand, which may be unbound or a literal a settled IF selects.
 : LEAF+ ( ^plan n ^form -- )
    {: plan e0:n f0:^ :} plan TREE {: state :}
-   f0 FORM-TEXT @ 0< if plan f0 ONCE-COLUMN+ exit then
-   f0 FORM-UNBOUND @ if plan s" NULL::text" SQL+ exit then
+   f0 FORM-TEXT@ 0< if plan f0 ONCE-COLUMN+ exit then
+   f0 FORM-UNBOUND? if plan s" NULL::text" SQL+ exit then
    plan e0 f0 RESOLVED drop {: e:n f:^ :}
    state e NODE-K {: k:n :}
    k N-LITERAL = if plan state e TEXT$ STRING+ exit then
@@ -720,7 +720,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ LEAF-BYTES+, 0 where e is NULL.
 : HELD-BYTES+ ( ^plan n ^form -- )
    {: plan e:n f:^ :}
-   f FORM-UNBOUND @ if plan s" 0" SQL+ exit then
+   f FORM-UNBOUND? if plan s" 0" SQL+ exit then
    plan TREE e NODE-K N-LITERAL = if plan e f LEAF-BYTES+ exit then
    plan s" coalesce(" SQL+ plan e f LEAF-BYTES+ plan s" ,0)" SQL+ ;
 
@@ -745,7 +745,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ arm it takes is, its place counted from at; the place after them.
 : EACH-NESTED ( ^plan n ^form n [ ^plan n ^form n -- ] -- n )
    {: plan e:n f:^ at:n q :} plan TREE {: state :}
-   f FORM-UNBOUND @ if at exit then
+   f FORM-UNBOUND? if at exit then
    f FORM-CHOSEN @ {: k:n :}
    f HOLDS-BUILT? if
       k 0<> state e OP-STR OP? or 0= if at exit then
@@ -767,15 +767,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ settle that, else a number past the share.
 : MOST-BYTES ( ^plan n ^form -- n )
    {: plan e:n f:^ :} plan TREE {: state :} plan PLAN-SHARE @ 1+ {: past:n :}
-   f FORM-UNBOUND @ if 0 exit then
-   f FORM-TEXT @ 0= if past exit then
+   f FORM-UNBOUND? if 0 exit then
+   f FORM-TEXT@ 0= if past exit then
    state e NODE-K N-LITERAL = if state e TEXT$ STR:LEN past min exit then
    state e NODE-K N-CALL <> if past exit then
    f FORM-CHOSEN @ {: k:n :}
    k 0<> if plan state e k ARGUMENT@ f k ARG-FORM RECURSE exit then
    state e OP-STR OP? if
       f 0 ARG-FORM {: c:^ :}
-      c FORM-TEST @ if 5 past min exit then
+      c FORM-TEST? if 5 past min exit then
       plan state e 0 ARGUMENT@ c RECURSE exit
    then
    state e OP-IF OP? if
@@ -796,7 +796,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : EXISTS-SIZED? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :} plan TREE {: state :}
    state e NODE-K N-CALL <> if false exit then
-   f FORM-CHOSEN @ 0<> f FORM-TEXT @ 0< or if false exit then
+   f FORM-CHOSEN @ 0<> f FORM-TEXT@ 0< or if false exit then
    state e OP-IF OP? state e OP-COALESCE OP? or 0= if false exit then
    false state e [: EXISTS-LEAF ;] WALK ;
 
@@ -804,7 +804,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : EXISTS-STR? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :} plan TREE {: state :}
    state e NODE-K N-CALL <> if false exit then
-   state e OP-STR OP? 0= f FORM-TEXT @ 0< or if false exit then
+   state e OP-STR OP? 0= f FORM-TEXT@ 0< or if false exit then
    false state state e 0 ARGUMENT@ [: EXISTS-LEAF ;] WALK ;
 
 \ `greatest(` of choice e's choices, IF's branches or COALESCE's arguments,
@@ -828,9 +828,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ an EXISTS-SIZED? choice's the greatest of its choices', or its STR's bytes.
 : STR-BYTES+ ( ^plan n ^form [ ^plan n ^form -- ] -- )
    {: plan e:n f:^ q :} plan TREE {: state :}
-   f FORM-UNBOUND @ if plan s" 0" SQL+ exit then
-   f FORM-TEXT @ 0<> if plan e f q execute exit then
-   f FORM-TEST @ if plan PLAN-OUT @ 5 +INT exit then
+   f FORM-UNBOUND? if plan s" 0" SQL+ exit then
+   f FORM-TEXT@ 0<> if plan e f q execute exit then
+   f FORM-TEST? if plan PLAN-OUT @ 5 +INT exit then
    f FORM-CHOSEN @ {: k:n :}
    k 0<> if plan state e k ARGUMENT@ f k ARG-FORM q RECURSE exit then
    plan e f EXISTS-SIZED? if plan e f [: q RECURSE ;] GREATEST-BY+ exit then
@@ -852,7 +852,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan e f MOST-BYTES {: most:n :}
    most plan PLAN-SHARE @ <= if plan PLAN-OUT @ most +INT exit then
    f FORM-CHOSEN @ {: k:n :}
-   k 0<> f FORM-TEXT @ 0 > and if
+   k 0<> f FORM-TEXT@ 0 > and if
       false state e [: EXISTS-LEAF ;] WALK if
          plan state e k ARGUMENT@ f k ARG-FORM q recurse exit
       then
@@ -875,7 +875,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       plan e f [: [: HELD-BYTES+ ;] RECURSE ;] HOLDER-BY+
       tested if plan s" ,0)" SQL+ then exit
    then
-   state e NODE-K N-CALL = state e OP-SUBSTR OP? and f FORM-TEXT @ 0 > and if
+   state e NODE-K N-CALL = state e OP-SUBSTR OP? and f FORM-TEXT@ 0 > and if
       false state state e 0 ARGUMENT@ [: EXISTS-LEAF ;] WALK if
          plan state e 0 ARGUMENT@ f 0 ARG-FORM q recurse exit
       then
@@ -939,7 +939,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : ONCE-VALUE+ ( ^plan n ^form n -- )
    {: plan e:n f:^ k:n :}
    k 0<> if plan s" ," SQL+ then
-   1 f FORM-TEXT ! plan e f LEAF+ plan s"  AS v" SQL+ plan PLAN-OUT @ k +INT ;
+   1 f FORM-TEXT! plan e f LEAF+ plan s"  AS v" SQL+ plan PLAN-OUT @ k +INT ;
 
 \ Native text e, NESTED?, so that a nest of such texts grows linearly.
 : NESTED+ ( ^plan n ^form -- )
@@ -949,7 +949,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e HOLDS-EXISTS? state state e NODE-A@ NESTS? 0= and if
       plan s" (" SQL+ plan e f BOUNDED+ plan s" )" SQL+ exit
    then
-   plan e f 0 [: invert swap FORM-TEXT ! 2drop ;] EACH-NESTED drop
+   plan e f 0 [: invert swap FORM-TEXT! 2drop ;] EACH-NESTED drop
    plan s" (SELECT " SQL+ plan e f BOUNDED+ plan s"  FROM (SELECT " SQL+
    plan e f 0 [: ONCE-VALUE+ ;] EACH-NESTED drop
    plan s"  OFFSET 0) AS a)" SQL+ ;
@@ -1130,7 +1130,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan node LOGICAL? 0= if plan node f ARM-TEST+ exit then
    f MATCH nullable
       none OF NULLABLE:NONE NULLABLE:NONE ENDOF
-      some OF {: g:^ :} g FORM-FIRST @ g FORM-SECOND @ ENDOF
+      some OF {: g:^ :} g 0 FORM-ARM g 1 FORM-ARM ENDOF
    ;MATCH {: fa fb :}
    plan node CONDITION? {: held:bool :}
    state node NODE-A@ {: a:n :} state node NODE-B@ {: b:n :}
@@ -1151,7 +1151,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ shape y, a native e written from fe.
 : NATIVE+ ( ^plan n n n ^form -- )
    {: plan c:n y:n e:n fe:^ :}
-   fe FORM-SHAPE @ 0< if plan plan PLAN-OUT @ c y e NULLABLE:NONE +NATIVE exit then
+   fe FORM-SHAPE@ 0< if plan plan PLAN-OUT @ c y e NULLABLE:NONE +NATIVE exit then
    plan e fe WORK-VALUE {: b:^ m0:n m1:n :}
    plan plan PLAN-OUT @ c y e b NULLABLE:SOME +NATIVE plan m0 m1 DROP-FORMS ;
 
@@ -1625,11 +1625,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : BLANK-FORM ( ^plan n -- ^form )
    {: plan x:n :}
    plan WORK-AL [type] form ALLOC:NEW {: f:^ :}
-   x f FORM-SHAPE ! NULLABLE:NONE f FORM-ROOTS ! NO-ROOT f FORM-HELD !
-   false f FORM-UNBOUND ! 0 f FORM-CHOSEN ! 0 f FORM-TEXT !
-   false f FORM-TEST ! -1 f FORM-SPREAD ! false f FORM-NULLS !
+   x f FORM-SHAPE! NULLABLE:NONE f FORM-ROOTS ! NO-ROOT f FORM-HELD!
+   false f FORM-UNBOUND! 0 f FORM-CHOSEN ! 0 f FORM-TEXT!
+   false f FORM-TEST! -1 f FORM-SPREAD! false f FORM-NULLS!
    NULLABLE:NONE f FORM-ARGS ! NULLABLE:NONE f FORM-FIRST !
-   NULLABLE:NONE f FORM-SECOND ! FORM-KIND-COMPOUND f FORM-KIND ! f ;
+   NULLABLE:NONE f FORM-SECOND !
+   false f FORM-ATOMIC! false f FORM-CONNECTIVE! f ;
 
 : ROOT-HOLDS? ( ^plan ^known-term -- bool )
    {: plan term:^ :} plan [: term HOLDS? ;] ROOT-OF 0< 0= ;
@@ -1637,24 +1638,24 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ A native string value is native text.
 : +NATIVE-TEXT ( ^plan ^form -- )
    {: plan f:^ :}
-   f FORM-SHAPE @ {: x:n :}
-   x 0< f FORM-TEXT @ 0<> or if exit then
-   plan x STRINGS? if 1 f FORM-TEXT ! then ;
+   f FORM-SHAPE@ {: x:n :}
+   x 0< f FORM-TEXT@ 0<> or if exit then
+   plan x STRINGS? if 1 f FORM-TEXT! then ;
 
 : VAR-FORM ( ^plan n -- ^form )
    {: plan e:n :}
    plan plan PLAN-SCOPE @ plan e VAR LOOKUP MATCH nullable
       none OF
          plan GENERIC BLANK-FORM {: u:^ :}
-         true u FORM-UNBOUND ! FORM-KIND-ATOMIC u FORM-KIND ! u exit
+         true u FORM-UNBOUND! true u FORM-ATOMIC! u exit
       ENDOF
       some OF ENDOF
    ;MATCH {: b:^ :}
    plan b BINDING-SHAPE @ BLANK-FORM {: f:^ :}
-   FORM-KIND-ATOMIC f FORM-KIND ! plan f +NATIVE-TEXT
+   true f FORM-ATOMIC! plan f +NATIVE-TEXT
    b BINDING-SHAPE @ KNOWN = if
       plan plan b BINDING-TERM @ TEXT-KNOWN ROOT-HOLDS? if
-         SOME-ROOT f FORM-HELD !
+         SOME-ROOT f FORM-HELD!
       then
    then
    b BINDING-SPREAD @ MATCH nullable
@@ -1665,31 +1666,30 @@ defer +IS-BOUND ( ^plan ^binding -- )
    sp PART-COUNT 0 ?do
       sp i PART-AT SPREAD-PART-SHAPE @ rs i VEC:AT !
    loop
-   rs NULLABLE:SOME f FORM-ROOTS ! plan e VAR f FORM-SPREAD !
-   true f FORM-NULLS ! f ;
+   rs NULLABLE:SOME f FORM-ROOTS ! plan e VAR f FORM-SPREAD!
+   true f FORM-NULLS! f ;
 
 \ A constant's form: KNOWN, held in the root that keeps its exact term.
 : CONSTANT-FORM ( ^plan n -- ^form )
    {: plan e:n :}
-   plan KNOWN BLANK-FORM {: f:^ :} FORM-KIND-ATOMIC f FORM-KIND !
+   plan KNOWN BLANK-FORM {: f:^ :} true f FORM-ATOMIC!
    plan e NODE-KNOWN {: term:^ :}
    plan TREE e NODE-K N-LITERAL = if
       plan e term KNOWN-TERM-DATATYPE @ DATATYPE-CLASS TEXTUAL = if
-         1 f FORM-TEXT !
+         1 f FORM-TEXT!
       then
    then
-   plan [: term KEEPS? ;] ROOT-OF f FORM-HELD !
-   f FORM-HELD @ 0< if
-      plan term ROOT-HOLDS? if SOME-ROOT f FORM-HELD ! then
+   plan [: term KEEPS? ;] ROOT-OF f FORM-HELD!
+   f FORM-HELD@ 0< if
+      plan term ROOT-HOLDS? if SOME-ROOT f FORM-HELD! then
    then f ;
 
 \ Whether a and b are forms of constants alike.
 : SAME-CONSTANT? ( ^form ^form -- bool )
    {: a:^ b:^ :}
-   a FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ
-   b FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ and 0= if false exit then
-   a FORM-SHAPE @ KNOWN = b FORM-SHAPE @ KNOWN = and 0= if false exit then
-   a FORM-HELD @ b FORM-HELD @ = a FORM-TEXT @ b FORM-TEXT @ = and ;
+   a FORM-ATOMIC? b FORM-ATOMIC? and 0= if false exit then
+   a FORM-SHAPE@ KNOWN = b FORM-SHAPE@ KNOWN = and 0= if false exit then
+   a FORM-HELD@ b FORM-HELD@ = a FORM-TEXT@ b FORM-TEXT@ = and ;
 
 \ Node e's form into fs at i, the forms starting at index at; a
 \ constant's alike the one before it is that one.
@@ -1771,25 +1771,25 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ :}
    plan e USE? 0= if false exit then
    plan TREE e NODE-OP@ {: op:n :}
-   op OP-IN OP-NOT-IN BETWEEN? if f 0 ARG-FORM FORM-NULLS @ exit then
+   op OP-IN OP-NOT-IN BETWEEN? if f 0 ARG-FORM FORM-NULLS? exit then
    f ARG-COUNT 0 ?do
-      f i ARG-FORM FORM-NULLS @ if true unloop exit then
+      f i ARG-FORM FORM-NULLS? if true unloop exit then
    loop false ;
 
 \ Whether f states no more than that it is GENERIC and which spread it
 \ reads.
 : DEFAULT? ( ^form -- bool )
    {: f:^ :}
-   f FORM-SHAPE @ 0< f FORM-ROOTS @ NULLABLE:SOME? 0= and
-   f FORM-UNBOUND @ 0= and f FORM-CHOSEN @ 0= and f FORM-TEXT @ 0= and
-   f FORM-TEST @ 0= and f FORM-NULLS @ 0= and ;
+   f FORM-SHAPE@ 0< f FORM-ROOTS @ NULLABLE:SOME? 0= and
+   f FORM-UNBOUND? 0= and f FORM-CHOSEN @ 0= and f FORM-TEXT@ 0= and
+   f FORM-TEST? 0= and f FORM-NULLS? 0= and ;
 
 \ Whether an operand's term is written the same by a DEFAULT? form holding
 \ no operand forms as by its own, fa: a variable's or a constant's, or such
 \ a form itself.
 : TERM-PLAIN? ( ^form -- bool )
    {: fa:^ :}
-   fa FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ if true exit then
+   fa FORM-ATOMIC? if true exit then
    fa DEFAULT? 0= if false exit then
    fa ARG-COUNT 0= ;
 
@@ -1814,7 +1814,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ term no root holds, else 2 where c may be a term no part of c keeps, else 0.
 : +CHOICE-PARTS ( ^plan ^VEC:vector<n> ^form -- n )
    {: plan parts:^ c:^ :}
-   c FORM-UNBOUND @ if 0 exit then
+   c FORM-UNBOUND? if 0 exit then
    c FORM-ROOTS @ MATCH nullable
       none OF ENDOF
       some OF {: rs:^ :}
@@ -1824,10 +1824,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
          loop exit
       ENDOF
    ;MATCH
-   c FORM-SHAPE @ {: x:n :}
+   c FORM-SHAPE@ {: x:n :}
    x 0< 0= if plan parts x +UNITED-PART 0 exit then
    x KNOWN <> if 2 exit then
-   c FORM-HELD @ {: h:n :}
+   c FORM-HELD@ {: h:n :}
    h 0< if h SOME-ROOT = if 2 else 1 then exit then
    plan parts h +UNITED-PART 0 ;
 
@@ -1840,7 +1840,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    limit 1- start ?do
       f i ARG-FORM {: c:^ :}
       c FORM-ROOTS @ NULLABLE:SOME?
-      c FORM-KIND @ FORM-KIND-ATOMIC FORM-KIND-EQ 0= and if
+      c FORM-ATOMIC? 0= and if
          true unloop exit
       then
    loop false ;
@@ -1855,15 +1855,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    0 plan e CHOICES ?do plan parts f i ARG-FORM +CHOICE-PARTS max loop
    {: kind:n :}
    0 count 0 ?do parts i VEC:AT @ 0< 0= if 1+ then loop {: found:n :}
-   found 0= if kind 0= f FORM-UNBOUND ! exit then
+   found 0= if kind 0= f FORM-UNBOUND! exit then
    kind 2 = if exit then
    kind 0<> {: term:bool :}
    found 1 = term 0= and if
       count 0 ?do
-         parts i VEC:AT @ dup 0< if drop else f FORM-SHAPE ! then
+         parts i VEC:AT @ dup 0< if drop else f FORM-SHAPE! then
       loop exit
    then
-   f FORM-SPREAD @ -2 = if exit then
+   f FORM-SPREAD@ -2 = if exit then
    plan WORK-AL 0 [type] n VEC:NEW {: rs:^ :}
    count 0 ?do
       parts i VEC:AT @ {: x:n :}
@@ -1903,7 +1903,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       state e OP-COALESCE OP? state arg SPLICED? and if plan arg f i RECURSE
       else
          f i ARG-FORM {: c:^ :} i 1+
-         c FORM-TEXT @ 2 < state e OP-IF OP? i 0= and or if plan arg QUIET?
+         c FORM-TEXT@ 2 < state e OP-IF OP? i 0= and or if plan arg QUIET?
          else state arg OP-COALESCE OP? if true
          else plan arg c 0 RECURSE nip then then
       then 0= if false exit then
@@ -1920,28 +1920,28 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : +HELD-TEXT ( ^plan n ^form -- )
    {: plan e:n f:^ :}
-   f FORM-SHAPE @ {: x:n :}
+   f FORM-SHAPE@ {: x:n :}
    x 0< if exit then
    plan x STRINGS? 0= if exit then
-   false plan e CHOICES ?do f i ARG-FORM FORM-TEXT @ 1 > or loop
+   false plan e CHOICES ?do f i ARG-FORM FORM-TEXT@ 1 > or loop
    0= if exit then
    plan TREE e OP-COALESCE OP? if
       plan e f 0 SIZES-QUIET? nip 0= if exit then
    else
       plan e f IF-NESTED? if exit then
-   then 3 f FORM-TEXT ! ;
+   then 3 f FORM-TEXT! ;
 
 \ An IF whose settled test chooses branch k has its value.
 : CHOSEN-FORM ( ^form n -- )
    {: f:^ k:n :} f k ARG-FORM {: c:^ :}
-   k f FORM-CHOSEN ! c FORM-SHAPE @ f FORM-SHAPE !
-   c FORM-ROOTS @ f FORM-ROOTS ! c FORM-HELD @ f FORM-HELD !
-   c FORM-UNBOUND @ f FORM-UNBOUND ! ;
+   k f FORM-CHOSEN ! c FORM-SHAPE@ f FORM-SHAPE!
+   c FORM-ROOTS @ f FORM-ROOTS ! c FORM-HELD@ f FORM-HELD!
+   c FORM-UNBOUND? f FORM-UNBOUND! ;
 
 : ALL-TEXT? ( ^form -- bool )
    {: f:^ :}
    f ARG-COUNT 0 ?do
-      f i ARG-FORM FORM-TEXT @ 0= if false unloop exit then
+      f i ARG-FORM FORM-TEXT@ 0= if false unloop exit then
    loop true ;
 
 \ SUBSTR of a native string, its start at least 1 and its length integer
@@ -1952,15 +1952,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state e CALL-COUNT 3 = if
       plan state e 2 ARGUMENT@ INT-LITERAL 0< if exit then
    then
-   f 0 ARG-FORM FORM-SHAPE @ {: x:n :}
+   f 0 ARG-FORM FORM-SHAPE@ {: x:n :}
    x 0< if exit then
-   plan x STRINGS? if plan x ROOT f FORM-SHAPE ! then ;
+   plan x STRINGS? if plan x ROOT f FORM-SHAPE! then ;
 
 : CAST-FORM ( ^plan ^form -- )
    {: plan f:^ :}
-   f 0 ARG-FORM FORM-SHAPE @ {: x:n :}
+   f 0 ARG-FORM FORM-SHAPE@ {: x:n :}
    x 0< if exit then
-   plan x STRINGS? plan x NUMBERS? or if plan NUMBER-ROOT f FORM-SHAPE ! then ;
+   plan x STRINGS? plan x NUMBERS? or if plan NUMBER-ROOT f FORM-SHAPE! then ;
 
 \ The shape and text of a call other than EXISTS or an aggregate.
 : CALL-FORM ( ^plan n ^form -- )
@@ -1973,13 +1973,13 @@ defer +IS-BOUND ( ^plan ^binding -- )
    then
    op OP-STR = if
       f 0 ARG-FORM {: a:^ :}
-      a FORM-ROOTS @ NULLABLE:SOME? plan a FORM-SHAPE @ NO-BLANKS? or if
-         a FORM-TEXT @ 1 > if 3 else 1 then f FORM-TEXT !
-         plan STRING-ROOT f FORM-SHAPE !
+      a FORM-ROOTS @ NULLABLE:SOME? plan a FORM-SHAPE@ NO-BLANKS? or if
+         a FORM-TEXT@ 1 > if 3 else 1 then f FORM-TEXT!
+         plan STRING-ROOT f FORM-SHAPE!
       then exit
    then
    op OP-UCASE OP-LCASE BETWEEN? op OP-CONCAT = or if
-      f ALL-TEXT? if 2 f FORM-TEXT ! plan STRING-ROOT f FORM-SHAPE ! then
+      f ALL-TEXT? if 2 f FORM-TEXT! plan STRING-ROOT f FORM-SHAPE! then
       exit
    then
    op OP-SUBSTR = if plan e f SUBSTR-FORM exit then
@@ -1990,10 +1990,10 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : OPERAND-OF ( ^plan n -- nullable<form> n )
    {: plan e:n :} plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :} plan e FORM-OF {: f:^ :}
-   f FORM-SPREAD @ {: v:n :}
+   f FORM-SPREAD@ {: v:n :}
    plan e LOGICAL? if
-      f FORM-FIRST @ NULLABLE:SOME? f FORM-SECOND @ NULLABLE:SOME? or
-   else f FORM-KIND @ FORM-KIND-CONNECTIVE FORM-KIND-EQ then
+      f 0 FORM-ARM NULLABLE:SOME? f 1 FORM-ARM NULLABLE:SOME? or
+   else f FORM-CONNECTIVE? then
    if f NULLABLE:SOME v exit then
    work mark ARENA:CUT NULLABLE:NONE v ;
 
@@ -2004,8 +2004,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan state e NODE-A@ OPERAND-OF {: fa va:n :}
    plan state e NODE-B@ OPERAND-OF {: fb vb:n :}
    plan plan BOOLEAN-ROOT BLANK-FORM {: f:^ :}
-   true f FORM-TEST ! FORM-KIND-CONNECTIVE f FORM-KIND !
-   va vb ONE-OF f FORM-SPREAD !
+   true f FORM-TEST! true f FORM-CONNECTIVE!
+   va vb ONE-OF f FORM-SPREAD!
    fa f FORM-FIRST ! fb f FORM-SECOND ! plan f +NATIVE-TEXT f ;
 
 \ The expression's form in the scope, of its operands'; an ALL-PLAIN? one
@@ -2019,29 +2019,29 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan e OPERANDS-FORM {: f:^ :}
    state e NODE-K N-CALL = f ARG-COUNT 0= and
    state e EXISTS-CALL? state e AGGREGATE? or and if
-      -2 f FORM-SPREAD !
-      state e AGGREGATE? if plan e AGGREGATE-SHAPE f FORM-SHAPE ! then
+      -2 f FORM-SPREAD!
+      state e AGGREGATE? if plan e AGGREGATE-SHAPE f FORM-SHAPE! then
    else
-      -1 f ARG-COUNT 0 ?do f i ARG-FORM FORM-SPREAD @ ONE-OF loop
-      f FORM-SPREAD !
+      -1 f ARG-COUNT 0 ?do f i ARG-FORM FORM-SPREAD@ ONE-OF loop
+      f FORM-SPREAD!
       false f ARG-COUNT 0 ?do
-         f i ARG-FORM FORM-KIND @ FORM-KIND-CONNECTIVE FORM-KIND-EQ or
-      loop if FORM-KIND-CONNECTIVE f FORM-KIND ! then
-      plan e f ARGS-NULL? f FORM-NULLS !
+         f i ARG-FORM FORM-CONNECTIVE? or
+      loop if true f FORM-CONNECTIVE! then
+      plan e f ARGS-NULL? f FORM-NULLS!
       state e NODE-K N-CALL = if plan e f CALL-FORM then
    then
-   plan e BOOLEAN? if true f FORM-TEST ! plan BOOLEAN-ROOT f FORM-SHAPE ! then
+   plan e BOOLEAN? if true f FORM-TEST! plan BOOLEAN-ROOT f FORM-SHAPE! then
    plan f +NATIVE-TEXT
    f ALL-PLAIN? 0= if f exit then
-   f FORM-SPREAD @ {: spread:n :} work mark ARENA:CUT
-   plan GENERIC BLANK-FORM spread over FORM-SPREAD ! ;
+   f FORM-SPREAD@ {: spread:n :} work mark ARENA:CUT
+   plan GENERIC BLANK-FORM spread over FORM-SPREAD! ;
 
 \ The binding of the spread e splits on: at a SPLIT-AT? node, NULL
 \ wherever the one variable with a spread it reads is unbound.
 : SPLIT-OF ( ^plan n ^form -- nullable<binding> )
    {: plan e:n f:^ :}
-   f FORM-NULLS @ 0= if NULLABLE:NONE exit then
-   f FORM-SPREAD @ {: v:n :}
+   f FORM-NULLS? 0= if NULLABLE:NONE exit then
+   f FORM-SPREAD@ {: v:n :}
    v 0< if NULLABLE:NONE exit then
    plan e SPLIT-AT? 0= if NULLABLE:NONE exit then
    plan plan PLAN-SCOPE @ v LOOKUP ;
@@ -2068,7 +2068,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ its column.
 : TEST+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
-   f FORM-TEST @ if plan node f BOOLEAN+ exit then
+   f FORM-TEST? if plan node f BOOLEAN+ exit then
    plan node BOOLEAN-VAR MATCH nullable
       none OF ENDOF
       some OF {: b:^ :} plan PLAN-OUT @ b +BINDING exit ENDOF
@@ -2088,7 +2088,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : GENERIC-TERM+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
-   f FORM-TEST @ if
+   f FORM-TEST? if
       plan PLAN-OUT @ s" sparql.boolean" +OPEN-CALL plan node f BOOLEAN+
       plan s" )" SQL+ exit
    then
@@ -2105,7 +2105,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : INTEGER+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} f 0 ARG-FORM {: fa:^ :}
-   plan fa FORM-SHAPE @ NUMBERS?
+   plan fa FORM-SHAPE@ NUMBERS?
    if plan s" trunc(" SQL+
    else plan PLAN-OUT @ s" sparql.text_integer" +OPEN-CALL then
    plan plan TREE e 0 ARGUMENT@ fa VALUE-OF+ plan s" )" SQL+ ;
@@ -2121,7 +2121,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ b becomes choice e of form f's value, a held constant's in its root.
 : SET-CHOICE ( ^plan n ^form ^binding -- )
    {: plan e:n f:^ b:^ :}
-   plan e f b VALUE-AT f FORM-HELD @ {: h:n :}
+   plan e f b VALUE-AT f FORM-HELD@ {: h:n :}
    h 0< 0= if plan b h KEEP-HELD then ;
 
 : CHOICE-VALUE ( ^plan n ^form n ^VEC:vector<binding> -- )
@@ -2136,7 +2136,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
       {: i:n done:bool list:n :} state list NODE-A@ {: arg:n :}
       state arg SPLICED? if plan arg f q i done RECURSE
       else
-         f i ARG-FORM FORM-UNBOUND @ if done
+         f i ARG-FORM FORM-UNBOUND? if done
          else arg i done q execute true then
          i 1+ swap
       then
@@ -2286,7 +2286,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ b:^ :}
    f FORM-ROOTS @ MATCH nullable
       none OF
-         f FORM-SHAPE @ {: x:n :} plan x ROOT {: r:n :}
+         f FORM-SHAPE@ {: x:n :} plan x ROOT {: r:n :}
          plan TREE e OP-COALESCE OP? if plan e f r COALESCE-SQL
          else
             plan e f CHOICE-VALUES {: bs:^ :}
@@ -2304,11 +2304,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : VALUE-SQL+ ( ^plan n ^form -- )
    {: plan e:n f:^ :} plan TREE {: state :}
-   f FORM-SHAPE @ 0< if plan e f GENERIC-TERM+ exit then
+   f FORM-SHAPE@ 0< if plan e f GENERIC-TERM+ exit then
    state e AGGREGATE? if
       plan PLAN-OUT @ plan e AGGREGATE-OF AGGREGATE-SQL @ +REL exit
    then
-   f FORM-TEST @ if plan e f BOOLEAN+ exit then
+   f FORM-TEST? if plan e f BOOLEAN+ exit then
    state e OP-SUBSTR OP? if plan e f SUBSTR+ exit then
    state e INTEGER-CAST? if plan e f INTEGER+ exit then
    plan e f TEXT+ ;
@@ -2337,7 +2337,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    made if exit then
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :}
    v plan PLAN-OUT ! plan e f VALUE-SQL+ out plan PLAN-OUT !
-   b -1 f FORM-SHAPE @ v s" " SET-BINDING false b BINDING-ALWAYS! ;
+   b -1 f FORM-SHAPE@ v s" " SET-BINDING false b BINDING-ALWAYS! ;
 
 \ Whether MADE-VALUE makes e's value by SELECT-VALUE.
 : CHOICE? ( ^plan n ^form -- bool )
@@ -2357,7 +2357,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : VALUE+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
-   f FORM-SHAPE @ {: x:n :}
+   f FORM-SHAPE@ {: x:n :}
    x 0< if plan node f GENERIC-TERM+ exit then
    plan PLAN-OUT @ plan x SHAPE@ SHAPE-OUT @ +OPEN-CALL
    plan node f VALUE-OF+ plan s" )" SQL+ ;
@@ -2365,7 +2365,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ The expression's term.
 : EXPRESSION+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
-   f FORM-TEST @ 0= if
+   f FORM-TEST? 0= if
       plan node f SPLIT-OF MATCH nullable
          none OF ENDOF
          some OF {: b:^ :} plan node f b ['] VALUE+ false SPREAD+ exit ENDOF
