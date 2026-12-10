@@ -548,7 +548,7 @@ CAST: >CURSOR ( ^u8 -- ^^u8 )
    mark EMPTY = if
       UNKNOWN a ARENA-NOTED !
       NULLABLE:NONE a ARENA-KEPT !
-      PAST OPEN do NULLABLE:NONE a i HEAD ! loop
+      0 a ARENA-SPANS SPAN:FILL \ a head of 0 is none
       0 a ARENA-LISTED !  0 a ARENA-LEFT ! exit
    then
    begin a ARENA-KEPT @ MATCH nullable
