@@ -12,7 +12,9 @@
 \ is read in (the Standard's replacement encoding; x-user-defined unless a meta
 \ element declares it, which reads as windows-1252) is E-LABEL. A wrong label or
 \ declaration, or a wrong guess of windows-1252, gives wrong text and no error
-\ where the bytes decode in it, as every byte does in windows-1252.
+\ where the bytes decode in it, as every byte does in windows-1252. DECODE
+\ decodes text as OPEN decodes a page, but reads no declaration in it and keeps
+\ every scalar OPEN throws E-BYTES on.
 \
 \ STRICT OR LOSSY. OPEN throws E-LABEL on a served label outside the table, and
 \ E-BYTES on bytes the tentative or the settled encoding cannot decode and on a
@@ -40,7 +42,8 @@
 \
 \ STORAGE CLASS. CALLER-OWNED: the caller deletes a document, and its nodes and
 \ every text a node answers last until then; TEXT and MARKUP append to the
-\ caller's vector. A selection, a serialization and an open's decoded text are
+\ caller's vector, and DECODE replaces its bytes, so the text DECODE reads may
+\ not lie in it. A selection, a serialization and an open's decoded text are
 \ freed when their word returns or throws.
 
 require src/lib/error.f
@@ -71,9 +74,9 @@ private
 -10249 constant E-LAST
 
 public
--10240 s" a charset label that names no encoding, or an encoding no page is read in; give the label the page was served with, or none"
+-10240 s" a charset label that names no encoding, or an encoding no text is read in; give the label the text came with, or none"
    ERROR:CODE E-LABEL
--10241 s" bytes the page's encoding cannot decode, or a control character or noncharacter; HTML:OPEN-LOSSY reads them as U+FFFD"
+-10241 s" bytes their encoding cannot decode, or a control character or noncharacter in a page; HTML:OPEN-LOSSY reads a page's as U+FFFD"
    ERROR:CODE E-BYTES
 -10242 s" a page libxml2 stopped reading at one of its limits"
    ERROR:CODE E-PARSE
@@ -434,12 +437,16 @@ private
    code UNDECODED? if E-BYTES throw then
    code 0<> if code throw then ;
 
+: DECODE-INTO ( str ENCODING:encoding bool ^VEC:vector<u8> -- )
+   {: bytes:str e:ENCODING:encoding lossy:bool v:^ :}
+   e READ? 0= if E-LABEL throw then
+   v 0 VEC:RESIZE
+   bytes e v lossy if ENCODING:DECODE-LOSSY else DECODE-STRICT then ;
+
 \ The page in UTF-8, in the vector, which it replaces.
 : DECODED ( str ENCODING:encoding bool ^VEC:vector<u8> -- str )
    {: page:str e:ENCODING:encoding lossy:bool v:^ :}
-   e READ? 0= if E-LABEL throw then
-   v 0 VEC:RESIZE
-   page e v lossy if ENCODING:DECODE-LOSSY else DECODE-STRICT then
+   page e lossy v DECODE-INTO
    v lossy CLEARED ;
 
 \ Whether libxml2 halted the parse: a failed allocation or another fatal
@@ -540,6 +547,18 @@ CALLBACK: PARSE-NOTED ( ^u8 ^u8 -- ) ;CALLBACK
    e SOME?  lossy or  label STR:LEN 0=  or 0= if label UNKNOWN then
    e ;
 
+\ The encoding the bytes' byte-order mark names, else the one their served label
+\ names, if any.
+: MARKED ( str str bool -- option<ENCODING:encoding> )
+   {: bytes:str label:str lossy:bool :}
+   bytes ENCODING:BOM {: e:option<ENCODING:encoding> :}
+   e SOME? if e exit then
+   label lossy SERVED ;
+
+\ The encoding of bytes nothing names.
+: FALLBACK ( str -- ENCODING:encoding )
+   UTF8:VALID? if ENCODING-ENCODING:UTF-8 else ENCODING-ENCODING:WINDOWS-1252 then ;
+
 \ As far as the standard advises. A declaration past it that a script or a title
 \ spells names nothing, and a meta element's is found in the tree.
 1024 constant PRESCAN-BYTES
@@ -550,18 +569,13 @@ CALLBACK: PARSE-NOTED ( ^u8 ^u8 -- ) ;CALLBACK
       some OF exit ENDOF
       none OF ENDOF
    ;MATCH
-   page UTF8:VALID? if ENCODING-ENCODING:UTF-8 exit then
-   ENCODING-ENCODING:WINDOWS-1252 ;
+   page FALLBACK ;
 
 \ The encoding the page and its label settle without a tree, and whether it is
 \ certain.
 : CHOSEN ( str str bool -- ENCODING:encoding bool )
    {: page:str label:str lossy:bool :}
-   page ENCODING:BOM MATCH option
-      some OF true exit ENDOF
-      none OF ENDOF
-   ;MATCH
-   label lossy SERVED MATCH option
+   page label lossy MARKED MATCH option
       some OF true ENDOF
       none OF page TENTATIVE false ENDOF
    ;MATCH ;
@@ -596,5 +610,16 @@ public
 \ OPEN, reading as U+FFFD what it throws E-BYTES on, and taking a label that
 \ names no encoding as none.
 : OPEN-LOSSY ( str str -- document ) true OPENED ;
+
+\ The text of bytes and the charset label they came with, empty for none, in
+\ UTF-8 less its byte-order mark, in the vector, which it replaces.
+: DECODE ( str str ^VEC:vector<u8> -- str )
+   {: text:str label:str v:^ :}
+   text label false MARKED MATCH option
+      some OF ENDOF
+      none OF text FALLBACK ENDOF
+   ;MATCH {: e:ENCODING:encoding :}
+   text e false v DECODE-INTO
+   v VEC:BYTES ;
 
 ;package

@@ -1,9 +1,9 @@
 \ html-test.f - HTML on html-test.html, the invitations and first result of a
 \ buyer's page that writes one of its items `<li  style=` and the others
 \ `<li style=`, and on pages the cases write: attributes and unclosed elements,
-\ encodings, bytes no encoding decodes, a parse libxml2 halts, paths libxml2
-\ rejects, allocations libxml2 cannot make, and what opening and deleting
-\ leaves on the heap.
+\ encodings, bytes no encoding decodes, text DECODE decodes, a parse libxml2
+\ halts, paths libxml2 rejects, allocations libxml2 cannot make, and what
+\ opening and deleting leaves on the heap.
 \ Run: bin/hb --load src/lib/html-test.f </dev/null
 
 require src/lib/test/assert.f
@@ -207,6 +207,36 @@ s" html-test.html" EMBED:FILE INVITATIONS
    s\" <p>a\x00b\x01c\xEF\xBF\xBFd\te" s" utf-8"
    s\" a\xEF\xBF\xBDb\xEF\xBF\xBDc\xEF\xBF\xBDd\te|" LOSSY ;
 
+\ The text DECODE answers for the bytes and the label.
+: DECODES ( str str str -- )
+   {: text:str label:str want:str :}
+   FRESH {: v:^ :}
+   text label v HTML:DECODE want T$=
+   v VEC:DELETE ;
+
+: REFUSED ( str str n -- )
+   {: text:str label:str code:n :}
+   FRESH {: v:^ :}
+   [: text label v HTML:DECODE drop ;] code TTHROWSQ
+   v VEC:DELETE ;
+
+: DECODING ( -- )
+   s" text decodes in its byte-order mark's encoding, else its label's" T-LABEL
+   s\" \xEF\xBB\xBF\xC5\x99" s" windows-1251" s\" \xC5\x99" DECODES
+   s\" \xCF\xF0\xE8" s" windows-1251" s\" \xD0\x9F\xD1\x80\xD0\xB8" DECODES
+   s" a label naming no encoding, or x-user-defined, is refused" T-LABEL
+   s" a" s" utf-9" HTML:E-LABEL REFUSED
+   s" a" s" x-user-defined" HTML:E-LABEL REFUSED
+   s" unlabelled text is UTF-8 when valid, else windows-1252" T-LABEL
+   s\" \xC5\x99" s" " s\" \xC5\x99" DECODES
+   s\" \xE9" s" " s\" \xC3\xA9" DECODES
+   s" bytes the encoding cannot decode are refused" T-LABEL
+   s\" a\xFF" s" utf-8" HTML:E-BYTES REFUSED
+   s" text's meta declaration is not read, and its controls are kept" T-LABEL
+   s\" <meta charset=windows-1251>\xE9" s" "
+   s\" <meta charset=windows-1251>\xC3\xA9" DECODES
+   s\" a\x0Cb\x01c\xEF\xBF\xBF" s" " s\" a\x0Cb\x01c\xEF\xBF\xBF" DECODES ;
+
 \ ---- failures ------------------------------------------------------------
 
 : DEEP ( -- ^VEC:vector<u8> )
@@ -402,7 +432,7 @@ public
 : RUN ( -- )
    T-RESET COUNT-BLOCKS
    INVITATION-CASES ATTRIBUTES UNCLOSED CONTEXT READING
-   SERVED-LABELS META-LABELS LATE-LABELS UNDECODABLE HALTED LONG-DOCTYPE
+   SERVED-LABELS META-LABELS LATE-LABELS UNDECODABLE DECODING HALTED LONG-DOCTYPE
    FAILURES IN-TASKS STARVED BALANCED
    T-REPORT ;
 ;package
