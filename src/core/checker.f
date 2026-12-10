@@ -14409,8 +14409,8 @@ USIGS-CLEAR
 : USIGS-USER ( -- ^u8 )
    USIGS USIGS-USER-OFF @ + ;
 
-\ SYM-CAP is a live power-of-2 cap. PKG-A/NAME-A hold offsets into SYM-STR, so
-\ moving the pool changes only its base.
+\ SYM-CAP is a live power-of-2 cap. NAME-A and the package table's A hold
+\ offsets into SYM-STR, so moving the pool changes only its base.
 $40 constant SYM-CAP-INIT
 variable SYM-CAP-V   SYM-CAP-INIT SYM-CAP-V !
 : SYM-CAP ( -- n ) SYM-CAP-V @ ;
@@ -14420,17 +14420,14 @@ global
 2 constant SYM-PUBLIC
 private
 
-$0 constant SYM-PKG-A-OFF
-$8 constant SYM-PKG-U-OFF
-$10 constant SYM-NAME-A-OFF
-$18 constant SYM-NAME-U-OFF
-$20 constant SYM-VIS-OFF
-$28 constant SYM-REC
-: SYM.PKG-A ( ^u8 -- ^n )
-   SYM-PKG-A-OFF + CELL-VIEW ;
-
-: SYM.PKG-U ( ^u8 -- ^n )
-   SYM-PKG-U-OFF + CELL-VIEW ;
+\ A symbol's package is its entry in the package table.
+$0 constant SYM-PKG-OFF
+$8 constant SYM-NAME-A-OFF
+$10 constant SYM-NAME-U-OFF
+$18 constant SYM-VIS-OFF
+$20 constant SYM-REC
+: SYM.PKG ( ^u8 -- ^n )
+   SYM-PKG-OFF + CELL-VIEW ;
 
 : SYM.NAME-A ( ^u8 -- ^n )
    SYM-NAME-A-OFF + CELL-VIEW ;
@@ -14453,15 +14450,35 @@ variable SYM-ID
 : SYM-ENTRY ( n -- ^u8 )
    SYM-REC * SYMS + ;
 
-: SYM-PKG-A-FIELD ( n -- ^n )
-   SYM-ENTRY SYM.PKG-A ;
-
 : SYM-NAME-A-FIELD ( n -- ^n )
    SYM-ENTRY SYM.NAME-A ;
 
+\ The package table: entry p is a package's folded name, its offset in SYM-STR
+\ and its length. Entry 0 is the empty package.
+$10 constant SYM-PKG-REC
+$40 constant SYM-PKG-CAP-INIT
+variable SYM-PKG-CAP-V   SYM-PKG-CAP-INIT SYM-PKG-CAP-V !
+create SYM-PKGS-BOOT SYM-PKG-CAP-INIT SYM-PKG-REC * allot
+PERSISTED-TABLE-BASE SYM-PKGS-P   SYM-PKGS-BOOT SYM-PKGS-P !
+variable SYM-PKG-N   1 SYM-PKG-N !
+
+: SYM-PKGS ( -- ^u8 ) SYM-PKGS-P @ ;
+
+: SYM-PKG-ENTRY ( n -- ^u8 )
+   SYM-PKG-REC * SYM-PKGS + ;
+
+: SYM-PKG.A ( ^u8 -- ^n ) CELL-VIEW ;
+
+: SYM-PKG.U ( ^u8 -- ^n ) CELL + CELL-VIEW ;
+
+0 0 SYM-PKG-ENTRY SYM-PKG.A !   0 0 SYM-PKG-ENTRY SYM-PKG.U !
+
+: SYM-PKG-NAME$ ( n -- str )
+   SYM-PKG-ENTRY {: e:^ :}
+   SYM-STR e SYM-PKG.A @ +  e SYM-PKG.U @ >str ;
+
 : SYM-PKG$ ( n -- str )
-   dup SYM-PKG-A-FIELD @ SYM-STR swap +
-   swap SYM-ENTRY SYM.PKG-U @ >str ;
+   SYM-ENTRY SYM.PKG @ SYM-PKG-NAME$ ;
 
 : SYM-NAME$ ( n -- str )
    dup SYM-NAME-A-FIELD @ SYM-STR swap +
@@ -14476,17 +14493,24 @@ variable SYM-ID
    add SYM-STR-CAP-V @ SYM-STR-U @ - <= IF exit THEN
    SYM-STR-U @ add + SYM-STR-GROW ;
 
-\ A span inside the store is a stored, folded name: a copy would keep it twice,
-\ and a growth during the copy would read the abandoned pool.
+\ Appends S folded and answers its offset and length. S may lie in the pool,
+\ which a growth moves, so such an S is read by its offset after the growth.
+: SYM-STR-APPEND ( str -- n n ) {: s:str :}
+   s STR:DATA PTR>N SYM-STR PTR>N - {: at:n :}
+   at 0 >= at s STR:LEN + SYM-STR-U @ <= and {: own:bool :}
+   s STR:LEN SYM-STR-ENSURE
+   own IF SYM-STR at + ELSE s STR:DATA THEN {: src:^ :}
+   SYM-STR-U @ {: off:n :}
+   SYM-STR off + {: dst:^ :}
+   s STR:LEN 0 ?do src i + c@ STR:ASCII-LOWER >U8 dst i + c! loop
+   off s STR:LEN + SYM-STR-U !
+   off s STR:LEN ;
+
+\ A span inside the store is a stored, folded name: a copy would keep it twice.
 : SYM-COPY-FOLD ( str -- n n ) {: s:str :}
    s STR:DATA PTR>N SYM-STR PTR>N - {: at:n :}
    s STR:LEN 0 > at 0 >= and at s STR:LEN + SYM-STR-U @ <= and IF at s STR:LEN EXIT THEN
-   s STR:LEN SYM-STR-ENSURE
-   SYM-STR-U @ {: off:n :}
-   SYM-STR off + {: dst:^ :}
-   s STR:LEN 0 ?do s STR:DATA i + c@ STR:ASCII-LOWER >U8 dst i + c! loop
-   SYM-STR-U @ s STR:LEN + SYM-STR-U !
-   off s STR:LEN ;
+   s SYM-STR-APPEND ;
 
 ;package
 package CHECKER-REG
@@ -14520,16 +14544,12 @@ global
 \ generated word is that symbol.
 7 constant HT-MBX
 private
-\ The package-only chains share spellings across visibility and name keys.
-\ They contain every live symbol, so the same LIFO retirement removes them.
-8 constant HT-PKG-BKT
-9 constant HT-PKG-NEXT
-\ The name-only chains reuse folded name bytes across package and visibility
-\ keys. Every symbol is linked so a scope can retire its symbols newest-first.
-10 constant HT-NAME-BKT
-11 constant HT-NAME-NEXT
-12 constant HIDX-TABLES
+8 constant HIDX-TABLES
 TABLE-BASE HIDX-MEM
+\ The package index: open addressing over the package table, a slot holding an
+\ entry or 0, at a power-of-2 capacity of at least twice the entries. Removing
+\ the newest entry is exact, as no entry probed past its slot.
+TABLE-BASE SYM-PKG-IX
 \ HIDX-GEN counts the times this mapping was dropped or re-laid-out. Starts at 1
 \ so a never-built index recorded as 0 can never look current.
 variable HIDX-GEN
@@ -14541,6 +14561,7 @@ variable HIDX-EPOCH
 variable HIDX-H
 variable HIDX-I
 variable HIDX-CUR
+variable SYM-PKG-IX-CAP    \ 0 while the package index is not built
 }SCRATCH
 
 : HIDX-MEM@ ( -- ^n ) HIDX-MEM @ ;
@@ -14581,15 +14602,75 @@ HIDX-MEM-CLEAR
 : HIDX-BKT ( n -- ^n )
    HT-BKT HIDX-CELL ;
 
-: HIDX-STR-BKT ( str n -- ^n ) {: s:str tbl:n :}
-   FNV:BASIS HIDX-H ! s HIDX-H$
-   HIDX-H @ SYM-CAP 1 - and tbl HIDX-CELL ;
+: SYM-PKG-IX@ ( -- ^n ) SYM-PKG-IX @ ;
 
-: HIDX-PKG-BKT ( str -- ^n )
-   HT-PKG-BKT HIDX-STR-BKT ;
+: SYM-PKG-SLOT ( n -- ^n )
+   cells SYM-PKG-IX@ + ;
 
-: HIDX-NAME-BKT ( str -- ^n )
-   HT-NAME-BKT HIDX-STR-BKT ;
+: SYM-PKG-OTHER? ( str n -- bool ) {: s:str slot:n :}
+   slot SYM-PKG-SLOT @ {: p:n :}
+   p 0= IF false EXIT THEN
+   p SYM-PKG-NAME$ s STR:=CI 0= ;
+
+\ The slot that holds S's entry, or the empty slot where it goes.
+: SYM-PKG-PROBE ( str -- ^n ) {: s:str :}
+   FNV:BASIS HIDX-H !  s HIDX-H$  HIDX-H @
+   begin SYM-PKG-IX-CAP @ 1 - and  s over SYM-PKG-OTHER? while 1 + repeat
+   SYM-PKG-SLOT ;
+
+: SYM-PKG-IX-ADD ( n -- ) {: p:n :}
+   p p SYM-PKG-NAME$ SYM-PKG-PROBE ! ;
+
+: SYM-PKG-IX-DROP ( -- )
+   SYM-PKG-IX@ SYM-PKG-IX-CAP @ cells ARENA-UNMAP  0 SYM-PKG-IX-CAP ! ;
+
+: SYM-PKG-IX-BUILD ( -- )
+   SYM-PKG-IX-DROP
+   16 begin dup SYM-PKG-N @ 2 * < while 2 * repeat {: cap:n :}
+   cap cells map-anon 0 <> IF drop cap cells s" the checker's package index" REJECTION:MAP-PASS THEN
+   CELL-VIEW SYM-PKG-IX !  cap SYM-PKG-IX-CAP !
+   SYM-PKG-N @ 1 ?do i SYM-PKG-IX-ADD loop ;
+
+\ Indexes entry P, the newest, building the index at a capacity P fits in.
+: SYM-PKG-IX+ ( n -- ) {: p:n :}
+   SYM-PKG-N @ 2 * SYM-PKG-IX-CAP @ > IF SYM-PKG-IX-BUILD EXIT THEN
+   p SYM-PKG-IX-ADD ;
+
+: SYM-PKG-GROW ( -- )
+   SYM-PKG-CAP-V @ 2 * {: nc:n :}
+   SYM-PKGS-P SYM-PKG-CAP-V @ SYM-PKG-REC * nc SYM-PKG-REC * GROW
+   nc SYM-PKG-CAP-V ! ;
+
+\ A new entry appends its bytes, so the entries ascend by offset (SYM-REWIND).
+: SYM-PKG-NEW ( str -- n ) {: s:str :}
+   SYM-PKG-N @ SYM-PKG-CAP-V @ >= IF SYM-PKG-GROW THEN
+   s SYM-STR-APPEND {: off:n len:n :}
+   SYM-PKG-N @ {: p:n :}
+   off p SYM-PKG-ENTRY SYM-PKG.A !
+   len p SYM-PKG-ENTRY SYM-PKG.U !
+   p 1 + SYM-PKG-N !
+   p SYM-PKG-IX+
+   p ;
+
+: SYM-PKG-ID ( str -- n ) {: s:str :}
+   s STR:LEN 0= IF 0 EXIT THEN
+   SYM-PKG-IX-CAP @ 0= IF SYM-PKG-IX-BUILD THEN
+   s SYM-PKG-PROBE @ dup 0<> IF EXIT THEN drop
+   s SYM-PKG-NEW ;
+
+\ Pops the newest entry when its bytes lie at or above OFF. It reads them, so it
+\ runs before the rollback zeroes them.
+: SYM-PKG-POP? ( n -- bool ) {: off:n :}
+   SYM-PKG-N @ 1 > 0= IF false EXIT THEN
+   SYM-PKG-N @ 1 - {: p:n :}
+   p SYM-PKG-ENTRY SYM-PKG.A @ off < IF false EXIT THEN
+   SYM-PKG-IX-CAP @ 0<> IF 0 p SYM-PKG-NAME$ SYM-PKG-PROBE ! THEN
+   0 p SYM-PKG-ENTRY SYM-PKG.A !  0 p SYM-PKG-ENTRY SYM-PKG.U !
+   p SYM-PKG-N !
+   true ;
+
+: SYM-PKGS-REWIND ( n -- )
+   begin dup SYM-PKG-POP? while repeat drop ;
 
 : HIDX-SYM-HASH ( n -- n ) {: id:n :}
    id SYM-PKG$ id SYM-ENTRY SYM.VIS @ id SYM-NAME$ HIDX-HASH ;
@@ -14601,24 +14682,12 @@ HIDX-MEM-CLEAR
    id HIDX-EP0
    id HIDX-SYM-HASH HIDX-BKT {: b:^ :}
    b @ id HT-NEXT HIDX-CELL !
-   id b !
-   id SYM-PKG$ HIDX-PKG-BKT {: pb:^ :}
-   pb @ id HT-PKG-NEXT HIDX-CELL !
-   id pb !
-   id SYM-NAME$ HIDX-NAME-BKT {: nb:^ :}
-   nb @ id HT-NAME-NEXT HIDX-CELL !
-   id nb ! ;
+   id b ! ;
 
 : HIDX-SYM-POP ( n -- ) {: id:n :}
    id HIDX-SYM-HASH HIDX-BKT {: b:^ :}
    b @ id <> IF s" checker: symbol index corrupt" EXIT-STATUS:INTERNAL die THEN
-   id HT-NEXT HIDX-CELL @ b !
-   id SYM-PKG$ HIDX-PKG-BKT {: pb:^ :}
-   pb @ id <> IF s" checker: package index corrupt" EXIT-STATUS:INTERNAL die THEN
-   id HT-PKG-NEXT HIDX-CELL @ pb !
-   id SYM-NAME$ HIDX-NAME-BKT {: nb:^ :}
-   nb @ id <> IF s" checker: name index corrupt" EXIT-STATUS:INTERNAL die THEN
-   id HT-NAME-NEXT HIDX-CELL @ nb ! ;
+   id HT-NEXT HIDX-CELL @ b ! ;
 
 \ Pops symbols [n, SYM-N) before a scope restores SYM-N.
 : HIDX-SYMS-RETIRE {: keep:n :}
@@ -14671,32 +14740,15 @@ HIDX-MEM-CLEAR
    repeat
    0 RES-FALSE ;
 
-: SYM-PKG-INTERN ( str -- n n ) {: s:str :}
-   s STR:LEN 0= IF 0 0 EXIT THEN
-   HIDX-ENSURE
-   s HIDX-PKG-BKT @
-   begin dup 0 <> while
-      dup SYM-PKG$ s STR:=CI IF SYM-PKG-A-FIELD @ s STR:LEN EXIT THEN
-      HT-PKG-NEXT HIDX-CELL @
-   repeat drop
-   s SYM-COPY-FOLD ;
+: SYM-PKG-INTERN ( str -- n n )
+   SYM-PKG-ID SYM-PKG-ENTRY {: e:^ :}
+   e SYM-PKG.A @  e SYM-PKG.U @ ;
 
 : SYM-PKG! ( str n -- ) {: s:str id:n :}
-   s SYM-PKG-INTERN {: off:n len:n :}
-   off id SYM-PKG-A-FIELD !
-   len id SYM-ENTRY SYM.PKG-U ! ;
-
-: SYM-NAME-INTERN ( str -- n n ) {: s:str :}
-   HIDX-ENSURE
-   s HIDX-NAME-BKT @
-   begin dup 0 <> while
-      dup SYM-NAME$ s STR:=CI IF SYM-NAME-A-FIELD @ s STR:LEN EXIT THEN
-      HT-NAME-NEXT HIDX-CELL @
-   repeat drop
-   s SYM-COPY-FOLD ;
+   s SYM-PKG-ID id SYM-ENTRY SYM.PKG ! ;
 
 : SYM-NAME! ( str n -- ) {: s:str id:n :}
-   s SYM-NAME-INTERN {: off:n len:n :}
+   s SYM-COPY-FOLD {: off:n len:n :}
    off id SYM-NAME-A-FIELD !
    len id SYM-ENTRY SYM.NAME-U ! ;
 
@@ -14789,7 +14841,8 @@ EXPORT POINTER-STORAGE:DATA-CELL
 
 
 : DROP-INDEX ( -- )
-   HIDX-MEM-CLEAR  0 HIDX-VALID !  HIDX-EPOCH+ ;
+   HIDX-MEM-CLEAR  0 HIDX-VALID !  HIDX-EPOCH+
+   SYM-PKG-IX-DROP ;
 
 
 \ Two passes, since stores may share cells.
@@ -16715,11 +16768,12 @@ EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-NEW?
 
 : RECOVERY-RECORD ( str -- ) CHECKER-REC-SYM @ RECOVERY-RECORD-OF ;
 
-\ A rollback lowers SYM-N and SYM-STR-U only here. The indexes retire while HIDX
-\ can read the symbol records; zeroed records and bytes leave no retired symbol
-\ in an image.
+\ A rollback lowers SYM-N, SYM-PKG-N and SYM-STR-U only here. The indexes
+\ retire while HIDX can read the symbol records; zeroed records and bytes leave
+\ no retired symbol in an image.
 : SYM-REWIND ( n n -- ) {: symn:n symu:n :}
    symn HIDX-SYMS-RETIRE
+   symu SYM-PKGS-REWIND
    SYMS CELL-VIEW  symn SYM-REC CELL / *  SYM-N @ SYM-REC CELL / *  ARENA-CELLS-ZERO
    SYM-STR symu +  SYM-STR-U @ symu - >span ARENA-ZERO
    symn SYM-N !
@@ -18732,6 +18786,7 @@ KEYWORD-EFFECTS
 SYM-N @ BUILD-SYM-END !
 SYMS-P SYM-CAP-V SYM-REC SYM-N STORE+
 SYM-STR-P SYM-STR-CAP-V 1 SYM-STR-U STORE+
+SYM-PKGS-P SYM-PKG-CAP-V SYM-PKG-REC SYM-PKG-N STORE+
 USIGS-P USIGS-CAP-U 1 UEND STORE+
 PES-P PE-CAP-V PE-REC #PE STORE+
 USIGS-USER-OFF UEND @ CELL-ENTRY+
