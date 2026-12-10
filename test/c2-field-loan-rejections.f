@@ -32,7 +32,7 @@ public
    s" error[E-C2-COPY]: exclusive value copied" SUBJECT:REJECTED? TTRUE
    s" a child view cannot escape its callback" T-LABEL
    s" : FL-ESCAPE ( mut-view<b,i,a,init<i,C2-FIELD-LOAN-WRAPPER:outer>> -- mut-view<b,i,a,init<i,C2-FIELD-LOAN-WRAPPER:outer>> ) [: dup ;] C2-MEM:WITH-FIELD inner ;" SRC$ 70
-   s" error[E-LINEAR-COPY]: `c` is moved by stack words that may copy or drop it" SUBJECT:REJECTED? TTRUE
+   s" error[E-C2-SCOPE-ESCAPE]: scoped value escapes its owner or loan" SUBJECT:REJECTED? TTRUE
    s" a caught throw cannot reopen a stale initialized parent" T-LABEL
    s" : FL-STALE-THROW ( mut-view<b,i,a,init<i,C2-FIELD-LOAN-WRAPPER:outer>> n -- mut-view<b,i,a,init<i,C2-FIELD-LOAN-WRAPPER:outer>> n ) swap 1 throw ; : FL-STALE ( mut-view<b,i,a,init<i,C2-FIELD-LOAN-WRAPPER:outer>> -- mut-view<b,i,a,init<i,C2-FIELD-LOAN-WRAPPER:outer>> ) 0 ['] FL-STALE-THROW catch drop drop [: ;] C2-MEM:WITH-FIELD inner ;" SRC$ 70
    s" error[E-STALE-READ]: stale cell:" SUBJECT:REJECTED? TTRUE

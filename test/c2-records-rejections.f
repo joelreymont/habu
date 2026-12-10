@@ -51,7 +51,7 @@ public
    s" error[E-BAD-STORAGE]: the type of `C2-TABLE-GLOBAL` may hold a linear value" SUBJECT:REJECTED? TTRUE
    s" an extra table authority cannot leave its owner callback" T-LABEL
    s" : C2-TABLE-ESCAPE ( mut-view<b,l,a,u8> -- mut-view<b,l,a,u8> ) 1 1 2 C2--RECORDS--TYPES-PAIR:MAKE [: dup ;] C2-MEM:WITH-RECORDS ;" SRC$ 70
-   s" error[E-LINEAR-COPY]: `c` is moved by stack words that may copy or drop it; `records<" SUBJECT:REJECTED? TTRUE
+   s" error[E-C2-SCOPE-ESCAPE]: scoped value escapes its owner or loan" SUBJECT:REJECTED? TTRUE
    s" an element view cannot be copied" T-LABEL
    s" : C2-ELEMENT-COPY ( mut-view<b,j,a,init<i,C2-RECORDS-TYPES:pair>> -- mut-view<b,j,a,init<i,C2-RECORDS-TYPES:pair>> ) dup drop ;" SRC$ 70
    s" error[E-C2-COPY]: exclusive value copied" SUBJECT:REJECTED? TTRUE
@@ -60,7 +60,7 @@ public
    s" error[E-C2-COPY]: exclusive value copied" SUBJECT:REJECTED? TTRUE
    s" an element view cannot escape its loan callback" T-LABEL
    s" : C2-ELEMENT-ESCAPE ( records<b,i,a,C2-RECORDS-TYPES:pair> -- records<b,i,a,C2-RECORDS-TYPES:pair> ) 0 [: dup ;] C2-MEM:WITH-RECORD ;" SRC$ 70
-   s" error[E-LINEAR-COPY]: `c` is moved by stack words that may copy or drop it; `mut-view<" SUBJECT:REJECTED? TTRUE
+   s" error[E-C2-SCOPE-ESCAPE]: scoped value escapes its owner or loan" SUBJECT:REJECTED? TTRUE
    s" an element loan cannot change the fixed init lifetime" T-LABEL
    s" : C2-ELEMENT-INIT ( mut-view<b,j,a,init<i,C2-RECORDS-TYPES:pair>> -- mut-view<b,j,a,init<j,C2-RECORDS-TYPES:pair>> ) ;" SRC$ 70
    s" error[E-NONPARAMETRIC-EFFECT]: declared type variables `i` and `j` are unified" SUBJECT:REJECTED? TTRUE
