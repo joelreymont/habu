@@ -464,9 +464,7 @@ private
 
 \ s takes every field of o.
 : MOVE-BINDING ( ^binding ^binding -- )
-   {: s:^ o:^ :}
-   o BINDING-VAR @ s BINDING-VAR ! s o TAKE
-   o BINDING-ALWAYS? s BINDING-ALWAYS! ;
+   {: s:^ o:^ :} o @ s ! ;
 
 \ r drops its binding of the variable; the later bindings move down.
 : FORGET ( ^plan ^relation n -- )

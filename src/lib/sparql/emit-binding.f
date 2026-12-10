@@ -1721,11 +1721,11 @@ private
 : TAKE ( ^binding ^binding -- )
    {: s:^ o:^ :}
    o BINDING-SHAPE @ s BINDING-SHAPE !
-   o BINDING-SQL @ s BINDING-SQL ! o BINDING-MERGED? s BINDING-MERGED!
-   o BINDING-PAIR? s BINDING-PAIR! o BINDING-COLUMN? s BINDING-COLUMN!
-   o BINDING-LITERAL? s BINDING-LITERAL! o BINDING-TYPED? s BINDING-TYPED!
-   o BINDING-WITNESSED? s BINDING-WITNESSED!
-   o BINDING-RAISES? s BINDING-RAISES!
+   o BINDING-SQL @ s BINDING-SQL !
+   \ s keeps its always bit and takes every other flag, so a
+   \ flag added later is taken too.
+   o BINDING-FLAGS @ 1 invert and
+   s BINDING-FLAGS @ 1 and or s BINDING-FLAGS !
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !
