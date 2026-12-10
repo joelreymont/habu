@@ -360,20 +360,31 @@ $7075 constant UNICODE-PATH-TAG
    {: node:^ member:^ off:n wide:bool :}
    node off RAW-U32 node member CENTRAL-PTR $10 + U32@ <> if false exit then
    wide if
-      node off 4 + RAW-U64 member PACKED-SIZE @ =
-      node off $C + RAW-U64 member PLAIN-SIZE @ = and
+      node off 4 + 8 RAW-SPAN 8 >str LE@ member PACKED-SIZE @ =
+      node off $C + 8 RAW-SPAN 8 >str LE@ member PLAIN-SIZE @ = and
    else
       node off 4 + RAW-U32 member PACKED-SIZE @ =
       node off 8 + RAW-U32 member PLAIN-SIZE @ = and
    then ;
 
-: DESCRIPTOR-LEN ( ^archive-rec ^n n -- n ) {: node:^ member:^ off:n :}
-   node member WIDE-DESCRIPTOR? {: wide:bool :}
+\ The length of the member's descriptor at off with sizes of that width, its
+\ signature included; 0 when none is there.
+: DESCRIPTOR-AT ( ^archive-rec ^n n bool -- n )
+   {: node:^ member:^ off:n wide:bool :}
    wide if $14 else $C then {: len:n :}
    node off RAW-U32 DESCRIPTOR-SIG = if
       node member off 4 + wide DESCRIPTOR-MATCH? if len 4 + exit then
    then
-   node member off wide DESCRIPTOR-MATCH? 0= if E-READ throw then len ;
+   node member off wide DESCRIPTOR-MATCH? if len else 0 then ;
+
+\ Some writers declare 8-byte sizes and write 4. The declared width is tried
+\ first: an empty member's 8-byte descriptor starts as a 4-byte one does.
+: DESCRIPTOR-LEN ( ^archive-rec ^n n -- n )
+   {: node:^ member:^ off:n :}
+   node member WIDE-DESCRIPTOR? {: wide:bool :}
+   node member off wide DESCRIPTOR-AT dup 0<> if exit then drop
+   node member off wide 0= DESCRIPTOR-AT
+   dup 0= if E-READ throw then ;
 
 : MEMBER-LOCAL ( ^archive-rec ^n -- ) {: node:^ member:^ :}
    member LOCAL-OFF @ node ARCHIVE-REC-ZIP-BASE @ SAFE+
