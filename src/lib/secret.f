@@ -151,6 +151,13 @@ public
    STORE-ERASE ! STORE-WRITE ! STORE-READ ! ;
 
 
+\ The store bound now, as STORE! takes it: a host that binds another keeps it
+\ to use beside that one. Run directly, its xts skip the checks READ, WRITE
+\ and ERASE make first.
+: STORE@ ( -- [ str str ^VEC:vector<u8> -- bool ] [ str str str -- ] [ str str -- bool ] )
+   STORE-READ @ STORE-WRITE @ STORE-ERASE @ ;
+
+
 \ Appends a found item, its room reserved before its first byte lands. A miss or
 \ a throw leaves the elements as they were. Neither identifier may lie in dest.
 : READ ( str str ^VEC:vector<u8> -- bool )

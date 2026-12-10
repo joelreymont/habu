@@ -1,7 +1,8 @@
 \ secret/azure.f - SECRET:AZURE-BIND, a store over an Azure Key Vault's REST
 \ API under the host's managed identity. Which store SECRET reads is the
-\ host's choice (STORE!); this one serves the one service it was bound for,
-\ an item being the vault secret the account names, reads and writes, and
+\ host's choice (STORE!); this one serves each service it was bound for from
+\ that service's own vault, an item being the vault secret the account names,
+\ reads and writes, throws E-CONFIG for a service it was not bound for and
 \ throws E-ACCESS for ERASE. An account that is not 1 to 127 letters, digits
 \ or hyphens, Key Vault's secret names, is E-CONFIG before any request, and
 \ so is a value to write that is not UTF-8, which a vault secret cannot hold.
@@ -22,10 +23,11 @@
 \ Contract: src/lib/secret.f. The vault URL is an origin alone, https or http
 \ to a loopback IP literal, one trailing `/` allowed; the metadata origin is
 \ an origin alone.
-\ STORAGE CLASS. PROCESS-WIDE: the vault URL, service and metadata origin,
-\ written by AZURE-BIND before use; AZURE-TIMEOUT-MS, set at load and
-\ changed only by tests; the held items, each a found or written item's
-\ account and value, under AZURE-LOCK, held for the process's life.
+\ STORAGE CLASS. PROCESS-WIDE, held for the process's life: each bound
+\ service's vault, its URL, service and metadata origin written by AZURE-BIND
+\ before use; under AZURE-LOCK, the table of them and each one's held items,
+\ a found or written item's account and value; AZURE-TIMEOUT-MS, set at load
+\ and changed only by tests.
 \ CALLER-OWNED: each request's staging vector, holding the token's line, the
 \ URL and the answer, a read's fetched copy and a write's body, each over
 \ HEAP:WIPING and deleted whatever the request does, its CURL handle, a
@@ -52,9 +54,6 @@ private
 variable AZURE-TIMEOUT-MS           \ protective: the bound on one vault answer
 10000 AZURE-TIMEOUT-MS !
 $40000 constant AZURE-ANSWER-CAP    \ protective: a 25 KB value as \u00XX escapes fits
-TYPED-VARIABLE AZURE-VAULT ^VEC:vector<u8>
-TYPED-VARIABLE AZURE-SERVICE ^VEC:vector<u8>
-TYPED-VARIABLE AZURE-IMDS ^VEC:vector<u8>
 HEAP AZURE-CURSOR JSON:cursor
 HEAP AZURE-WRITER JSON:writer
 
@@ -64,14 +63,24 @@ STRUCTURE azure-item DERIVE addr
    FIELD value ^VEC:vector<u8>
 ;STRUCTURE
 
-\ Null until the first bind; searched in order, as a store serves a handful.
-TYPED-VARIABLE AZURE-ITEMS ^VEC:vector<azure-item>
+\ A bound service's vault; its items are searched in order, as a store serves
+\ a handful.
+STRUCTURE azure-vault DERIVE addr
+   FIELD url ^VEC:vector<u8>
+   FIELD service ^VEC:vector<u8>
+   FIELD imds ^VEC:vector<u8>
+   FIELD items ^VEC:vector<azure-item>
+;STRUCTURE
+
+HEAP AZURE-RECORD azure-vault
+
+\ Null until the first bind; each record stays where it is as the table grows.
+TYPED-VARIABLE AZURE-VAULTS ^VEC:vector<^azure-vault>
 TASK:FACILITY AZURE-LOCK
 AZURE-LOCK TASK:FACILITY-INIT
 
-: AZURE-VAULT$ ( -- str ) AZURE-VAULT @ VEC:BYTES ;
-: AZURE-SERVICE$ ( -- str ) AZURE-SERVICE @ VEC:BYTES ;
-: AZURE-IMDS$ ( -- str ) AZURE-IMDS @ VEC:BYTES ;
+: AZURE-LOCKED ( R [ R -- S ] -- S )
+   AZURE-LOCK TASK:GET [: AZURE-LOCK TASK:RELEASE ;] finally ;
 
 
 \ A secret name Key Vault holds, which a URL path reads as one segment.
@@ -111,10 +120,10 @@ AZURE-LOCK TASK:FACILITY-INIT
    ;MATCH ;
 
 
-: AZURE-AUTH ( ^VEC:vector<u8> -- )
-   {: buf:^ :}
+: AZURE-AUTH ( ^azure-vault ^VEC:vector<u8> -- )
+   {: vault:^ buf:^ :}
    s" Authorization: Bearer " buf VEC:APPEND
-   [: AZURE-IMDS$ s" https://vault.azure.net" buf BEARER:IDENTITY-TOKEN ;]
+   [: vault AZURE-VAULT-IMDS @ VEC:BYTES s" https://vault.azure.net" buf BEARER:IDENTITY-TOKEN ;]
    catch {: code:n :}
    code REASON:TEXT$ {: why:str :}
    code BEARER:E-TRANSFER = code BEARER:E-UNAVAILABLE = or
@@ -124,18 +133,18 @@ AZURE-LOCK TASK:FACILITY-INIT
    code 0<> if code throw then ;
 
 
-: AZURE-URL ( str ^VEC:vector<u8> -- )
-   {: name:str buf:^ :}
-   AZURE-VAULT$ buf VEC:APPEND  s" /secrets/" buf VEC:APPEND
+: AZURE-URL ( ^azure-vault str ^VEC:vector<u8> -- )
+   {: vault:^ name:str buf:^ :}
+   vault AZURE-VAULT-URL @ VEC:BYTES buf VEC:APPEND  s" /secrets/" buf VEC:APPEND
    name buf VEC:APPEND  s" ?api-version=7.4" buf VEC:APPEND ;
 
 
 \ The handle copies each text, so the vector is emptied after each.
-: AZURE-ASK ( CURL:handle str str ^VEC:vector<u8> -- )
-   {: h:CURL:handle act:str name:str buf:^ :}
+: AZURE-ASK ( CURL:handle ^azure-vault str str ^VEC:vector<u8> -- )
+   {: h:CURL:handle vault:^ act:str name:str buf:^ :}
    act name  h buf VEC:BYTES CURL:HEADER+  AZURE-SET
    buf 0 VEC:RESIZE
-   name buf AZURE-URL
+   vault name buf AZURE-URL
    act name  h buf VEC:BYTES CURL:URL!  AZURE-SET
    buf 0 VEC:RESIZE
    act name  h AZURE-TIMEOUT-MS @ >MS CURL:TIMEOUT!  AZURE-SET ;
@@ -200,9 +209,10 @@ AZURE-LOCK TASK:FACILITY-INIT
    E-ACCESS throw ;
 
 
-: AZURE-GET ( CURL:handle str ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
-   {: h:CURL:handle name:str dest:^ buf:^ :}
-   h s" read" name buf AZURE-ASK
+: AZURE-GET ( CURL:handle ^azure-vault str ^VEC:vector<u8>
+   ^VEC:vector<u8> -- bool )
+   {: h:CURL:handle vault:^ name:str dest:^ buf:^ :}
+   h vault s" read" name buf AZURE-ASK
    h AZURE-ANSWER-CAP >LEN buf CURL:PERFORM
    MATCH CURL:fetch-result
       response OF drop name dest buf AZURE-ANSWERED ENDOF
@@ -213,20 +223,20 @@ AZURE-LOCK TASK:FACILITY-INIT
    ;MATCH ;
 
 
-: AZURE-FETCH ( str ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
-   {: name:str dest:^ buf:^ :}
-   buf AZURE-AUTH
+: AZURE-FETCH ( ^azure-vault str ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
+   {: vault:^ name:str dest:^ buf:^ :}
+   vault buf AZURE-AUTH
    CURL:INIT MATCH CURL:init-result
       ready OF {: h:CURL:handle :}
-         [: h name dest buf AZURE-GET ;] [: h CURL:CLEANUP ;] finally ENDOF
+         [: h vault name dest buf AZURE-GET ;] [: h CURL:CLEANUP ;] finally ENDOF
       failed OF {: rc:CURL:code :} s" read" name rc AZURE-CURL-FAULT ENDOF
    ;MATCH ;
 
 
-: AZURE-STAGED ( str ^VEC:vector<u8> -- bool )
-   {: name:str got:^ :}
+: AZURE-STAGED ( ^azure-vault str ^VEC:vector<u8> -- bool )
+   {: vault:^ name:str got:^ :}
    HEAP:WIPING 0 [type] u8 VEC:NEW {: buf:^ :}
-   [: name got buf AZURE-FETCH ;] [: buf VEC:DELETE ;] finally ;
+   [: vault name got buf AZURE-FETCH ;] [: buf VEC:DELETE ;] finally ;
 
 
 : AZURE-COPY ( str ^ALLOC:allocator -- ^VEC:vector<u8> )
@@ -236,9 +246,9 @@ AZURE-LOCK TASK:FACILITY-INIT
 
 
 \ The index of the held item whose account is the name, or -1.
-: AZURE-FIND ( str -- n )
-   {: name:str :}
-   AZURE-ITEMS @ {: items:^ :}
+: AZURE-FIND ( ^azure-vault str -- n )
+   {: vault:^ name:str :}
+   vault AZURE-VAULT-ITEMS @ {: items:^ :}
    items VEC:COUNT 0 ?do
       items i VEC:AT AZURE-ITEM-ACCOUNT @ VEC:BYTES name STR:=
       if i unloop exit then
@@ -247,18 +257,18 @@ AZURE-LOCK TASK:FACILITY-INIT
 
 
 \ Appends the held item's value to dest; false when none is held.
-: AZURE-SERVED? ( str ^VEC:vector<u8> -- bool )
-   {: name:str dest:^ :}
-   name AZURE-FIND {: k:n :}
+: AZURE-SERVED? ( ^azure-vault str ^VEC:vector<u8> -- bool )
+   {: vault:^ name:str dest:^ :}
+   vault name AZURE-FIND {: k:n :}
    k 0 < if false exit then
-   AZURE-ITEMS @ k VEC:AT AZURE-ITEM-VALUE @ VEC:BYTES dest VEC:APPEND
+   vault AZURE-VAULT-ITEMS @ k VEC:AT AZURE-ITEM-VALUE @ VEC:BYTES dest VEC:APPEND
    true ;
 
 
 \ The table's room comes first, so the push cannot fail once the copies exist.
-: AZURE-HOLD ( str str -- )
-   {: name:str value:str :}
-   AZURE-ITEMS @ {: items:^ :}
+: AZURE-HOLD ( ^azure-vault str str -- )
+   {: vault:^ name:str value:str :}
+   vault AZURE-VAULT-ITEMS @ {: items:^ :}
    items  items VEC:COUNT 1+  VEC:RESERVE
    name HEAP:ALLOCATOR AZURE-COPY {: account:^ :}
    [: value HEAP:WIPING AZURE-COPY ;] catch {: code:n :}
@@ -271,37 +281,54 @@ AZURE-LOCK TASK:FACILITY-INIT
 
 \ Holds the fetched value unless another task held the item meanwhile;
 \ dest gets the held value either way.
-: AZURE-KEEP ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: name:str got:^ dest:^ :}
-   name dest AZURE-SERVED? if exit then
-   name got VEC:BYTES AZURE-HOLD
+: AZURE-KEEP ( ^azure-vault str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: vault:^ name:str got:^ dest:^ :}
+   vault name dest AZURE-SERVED? if exit then
+   vault name got VEC:BYTES AZURE-HOLD
    got VEC:BYTES dest VEC:APPEND ;
 
 
 \ The vault is asked with the lock not held, so reads of other items run
 \ at once.
-: AZURE-ASKED ( str ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
-   {: name:str got:^ dest:^ :}
-   name got AZURE-STAGED 0= if false exit then
-   AZURE-LOCK TASK:GET
-   [: name got dest AZURE-KEEP ;] [: AZURE-LOCK TASK:RELEASE ;] finally
+: AZURE-ASKED ( ^azure-vault str ^VEC:vector<u8> ^VEC:vector<u8> -- bool )
+   {: vault:^ name:str got:^ dest:^ :}
+   vault name got AZURE-STAGED 0= if false exit then
+   [: vault name got dest AZURE-KEEP ;] AZURE-LOCKED
    true ;
 
 
-: AZURE-ITEM-CHECK ( str str -- )
+\ The index of the vault bound for the service, or -1.
+: AZURE-INDEX ( str -- n )
+   {: svc:str :}
+   AZURE-VAULTS @ {: all:^ :}
+   all VEC:COUNT 0 ?do
+      all i VEC:AT @ AZURE-VAULT-SERVICE @ VEC:BYTES svc STR:=
+      if i unloop exit then
+   loop
+   -1 ;
+
+
+\ The vault bound for the service, E-CONFIG for none.
+: AZURE-BOUND ( str -- ^azure-vault )
+   AZURE-INDEX {: k:n :}
+   k 0 < if E-CONFIG throw then
+   AZURE-VAULTS @ k VEC:AT @ ;
+
+
+\ The service's vault, for an account it can hold.
+: AZURE-SERVING ( str str -- ^azure-vault )
    {: svc:str name:str :}
-   svc AZURE-SERVICE$ STR:= 0= if E-CONFIG throw then
+   [: svc AZURE-BOUND ;] AZURE-LOCKED
    name AZURE-NAME? 0= if E-CONFIG throw then ;
 
 
 : AZURE-READ ( str str ^VEC:vector<u8> -- bool )
    {: svc:str name:str dest:^ :}
-   svc name AZURE-ITEM-CHECK
-   AZURE-LOCK TASK:GET
-   [: name dest AZURE-SERVED? ;] [: AZURE-LOCK TASK:RELEASE ;] finally
+   svc name AZURE-SERVING {: vault:^ :}
+   [: vault name dest AZURE-SERVED? ;] AZURE-LOCKED
    if true exit then
    HEAP:WIPING 0 [type] u8 VEC:NEW {: got:^ :}
-   [: name got dest AZURE-ASKED ;] [: got VEC:DELETE ;] finally ;
+   [: vault name got dest AZURE-ASKED ;] [: got VEC:DELETE ;] finally ;
 
 
 \ Key Vault's set-secret body, the value escaped.
@@ -320,9 +347,10 @@ AZURE-LOCK TASK:FACILITY-INIT
 
 
 \ The handle reads the body in place, so it lives past the transfer.
-: AZURE-PUT-ASK ( CURL:handle str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: h:CURL:handle name:str body:^ buf:^ :}
-   h s" write" name buf AZURE-ASK
+: AZURE-PUT-ASK ( CURL:handle ^azure-vault str ^VEC:vector<u8>
+   ^VEC:vector<u8> -- )
+   {: h:CURL:handle vault:^ name:str body:^ buf:^ :}
+   h vault s" write" name buf AZURE-ASK
    name  h s" Content-Type: application/json" CURL:HEADER+
    AZURE-PUT-SET
    name  h s" PUT" dup STR:DATA swap STR:LEN CURL:METHOD!
@@ -338,9 +366,10 @@ AZURE-LOCK TASK:FACILITY-INIT
 
 
 \ A 200 past the cap was still stored.
-: AZURE-PUT ( CURL:handle str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: h:CURL:handle name:str body:^ buf:^ :}
-   h name body buf AZURE-PUT-ASK
+: AZURE-PUT ( CURL:handle ^azure-vault str ^VEC:vector<u8>
+   ^VEC:vector<u8> -- )
+   {: h:CURL:handle vault:^ name:str body:^ buf:^ :}
+   h vault name body buf AZURE-PUT-ASK
    h AZURE-ANSWER-CAP >LEN buf CURL:PERFORM
    MATCH CURL:fetch-result
       response OF drop name buf AZURE-STORED ENDOF
@@ -349,50 +378,50 @@ AZURE-LOCK TASK:FACILITY-INIT
    ;MATCH ;
 
 
-: AZURE-SEND ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
-   {: name:str body:^ buf:^ :}
-   buf AZURE-AUTH
+: AZURE-SEND ( ^azure-vault str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: vault:^ name:str body:^ buf:^ :}
+   vault buf AZURE-AUTH
    CURL:INIT MATCH CURL:init-result
       ready OF {: h:CURL:handle :}
-         [: h name body buf AZURE-PUT ;] [: h CURL:CLEANUP ;] finally ENDOF
+         [: h vault name body buf AZURE-PUT ;] [: h CURL:CLEANUP ;] finally ENDOF
       failed OF {: rc:CURL:code :} s" write" name rc AZURE-CURL-FAULT ENDOF
    ;MATCH ;
 
 
-: AZURE-STAGED-PUT ( str ^VEC:vector<u8> -- )
-   {: name:str body:^ :}
+: AZURE-STAGED-PUT ( ^azure-vault str ^VEC:vector<u8> -- )
+   {: vault:^ name:str body:^ :}
    HEAP:WIPING 0 [type] u8 VEC:NEW {: buf:^ :}
-   [: name body buf AZURE-SEND ;] [: buf VEC:DELETE ;] finally ;
+   [: vault name body buf AZURE-SEND ;] [: buf VEC:DELETE ;] finally ;
 
 
-: AZURE-PUT-VALUE ( str str -- )
-   {: name:str value:str :}
+: AZURE-PUT-VALUE ( ^azure-vault str str -- )
+   {: vault:^ name:str value:str :}
    HEAP:WIPING 0 [type] u8 VEC:NEW {: body:^ :}
-   [: value body AZURE-BODY  name body AZURE-STAGED-PUT ;]
+   [: value body AZURE-BODY  vault name body AZURE-STAGED-PUT ;]
    [: body VEC:DELETE ;] finally ;
 
 
 \ The copy comes first, so a failed one leaves the held value.
-: AZURE-REPLACE ( str str -- )
-   {: name:str value:str :}
-   name AZURE-FIND {: k:n :}
-   k 0 < if name value AZURE-HOLD exit then
+: AZURE-REPLACE ( ^azure-vault str str -- )
+   {: vault:^ name:str value:str :}
+   vault name AZURE-FIND {: k:n :}
+   k 0 < if vault name value AZURE-HOLD exit then
    value HEAP:WIPING AZURE-COPY {: copy:^ :}
-   AZURE-ITEMS @ k VEC:AT AZURE-ITEM-VALUE {: cell:^ :}
+   vault AZURE-VAULT-ITEMS @ k VEC:AT AZURE-ITEM-VALUE {: cell:^ :}
    cell @ VEC:DELETE  copy cell ! ;
 
 
-: AZURE-HOLD-WRITTEN ( str str -- )
-   {: name:str value:str :}
-   AZURE-LOCK TASK:GET
-   [: name value AZURE-REPLACE ;] [: AZURE-LOCK TASK:RELEASE ;] finally ;
+: AZURE-HOLD-WRITTEN ( ^azure-vault str str -- )
+   {: vault:^ name:str value:str :}
+   [: vault name value AZURE-REPLACE ;] AZURE-LOCKED ;
 
 
 : AZURE-WRITE ( str str str -- )
    {: svc:str name:str value:str :}
-   svc name AZURE-ITEM-CHECK
+   svc name AZURE-SERVING {: vault:^ :}
    value UTF8:VALID? 0= if E-CONFIG throw then
-   name value AZURE-PUT-VALUE  name value AZURE-HOLD-WRITTEN ;
+   vault name value AZURE-PUT-VALUE
+   vault name value AZURE-HOLD-WRITTEN ;
 
 
 : AZURE-ERASE ( str str -- bool )
@@ -441,20 +470,47 @@ AZURE-LOCK TASK:FACILITY-INIT
    code 0<> if code throw then ;
 
 
+\ The vault's record, its texts copied and no item held.
+: AZURE-NEW ( str str str -- ^azure-vault )
+   {: url:str svc:str origin:str :}
+   AZURE-RECORD-NEW {: vault:^ :}
+   url HEAP:ALLOCATOR AZURE-COPY vault AZURE-VAULT-URL !
+   svc HEAP:ALLOCATOR AZURE-COPY vault AZURE-VAULT-SERVICE !
+   origin HEAP:ALLOCATOR AZURE-COPY vault AZURE-VAULT-IMDS !
+   HEAP:ALLOCATOR 0 [type] azure-item VEC:NEW vault AZURE-VAULT-ITEMS !
+   vault ;
+
+
+\ Adds the service's vault and binds the store with STORE! for the first, so a
+\ later bind leaves any store the host bound since; false, adding nothing, when
+\ the service has a vault.
+: AZURE-ADD ( str str str -- bool )
+   {: url:str svc:str origin:str :}
+   AZURE-VAULTS @ NULL-PTR = if
+      HEAP:ALLOCATOR 0 [type] ^azure-vault VEC:NEW AZURE-VAULTS !
+   then
+   AZURE-VAULTS @ {: all:^ :}
+   svc AZURE-INDEX 0 >= if false exit then
+   url svc origin AZURE-NEW all VEC:PUSH !
+   all VEC:COUNT 1 = if
+      [: AZURE-READ ;] [: AZURE-WRITE ;] [: AZURE-ERASE ;] STORE!
+   then
+   true ;
+
+
 public
 
-\ Binds with STORE! the store over the vault for the service, once, before
-\ any read; a rejection binds nothing: E-CONFIG, one ERROR line tagged secret.
+\ Binds with STORE! the store over the vault for the service on its first
+\ call; a later call adds its service's vault and leaves SECRET's store as it
+\ is. Each service is bound once, before its first read, and the services
+\ bound before keep their vaults. A rejection, a service bound already
+\ included, binds nothing: E-CONFIG, one ERROR line tagged secret.
 : AZURE-BIND ( str str str -- )
    {: url:str svc:str origin:str :}
    url svc origin AZURE-CHECK
-   url AZURE-TRIMMED HEAP:ALLOCATOR AZURE-COPY {: vault:^ :}
-   svc HEAP:ALLOCATOR AZURE-COPY {: service:^ :}
-   origin HEAP:ALLOCATOR AZURE-COPY {: imds:^ :}
-   vault AZURE-VAULT !
-   service AZURE-SERVICE !
-   imds AZURE-IMDS !
-   HEAP:ALLOCATOR 0 [type] azure-item VEC:NEW AZURE-ITEMS !
-   [: AZURE-READ ;] [: AZURE-WRITE ;] [: AZURE-ERASE ;] STORE! ;
+   [: url AZURE-TRIMMED svc origin AZURE-ADD ;] AZURE-LOCKED 0= if
+      url AZURE-REJECTING s" it already serves the service " LOG:TEXT+
+      svc AZURE-REJECTED
+   then ;
 
 ;package

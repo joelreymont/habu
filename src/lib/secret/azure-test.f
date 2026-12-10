@@ -27,7 +27,11 @@
 \ changing the held value; a write to another service, an account with `/`
 \ or of a value not UTF-8 not E-CONFIG, or sending a request; an erase
 \ admitted; an http URL to another host bound, or a rejected bind changing
-\ the bound store; tasks reading at once given another's value.
+\ the bound store; tasks reading at once given another's value; a service
+\ bound later served from another's vault or held items, or unbinding
+\ another; a service bound again not E-CONFIG, or moved to the other vault; a
+\ store kept with SECRET:STORE@ not reading and writing its vaults once
+\ another store is bound, or that store replaced by a later bind.
 require src/lib/secret/azure.f
 require src/lib/secret.f
 require src/lib/net/http-request.f
@@ -572,9 +576,60 @@ TASK:MIN-STACK TASK:TASK READER-7
    PEAK atomic@ OVERLAP >= TTRUE ;
 
 
+: OTHER$ ( -- str ) s" org.habu.secret-azure-test-2" ;
+: AWAY$ ( -- str ) s" org.habu.secret-azure-test-3" ;
+: LATE$ ( -- str ) s" org.habu.secret-azure-test-4" ;
+
+: OTHER-FOUND ( str str -- )
+   {: account:str want:str :}
+   OTHER$ account OUT SECRET:READ TTRUE
+   OUT$ want T$=  CLEAR-OUT ;
+
+: TEST-SERVICES ( -- )
+   s" a second service has its own items, and the first keeps its own" T-LABEL
+   s" shared" s" first" WRITES
+   ORIGIN$ OTHER$ ORIGIN$ SECRET:AZURE-BIND
+   OTHER$ s" shared" OUT SECRET:READ TFALSE
+   OTHER$ s" shared" s" second" SECRET:WRITE
+   s" shared" s" first" FOUND  s" shared" s" second" OTHER-FOUND
+   s" each service asks its own vault, one at a closed port unavailable" T-LABEL
+   s" http://127.0.0.1:1" AWAY$ ORIGIN$ SECRET:AZURE-BIND
+   [: AWAY$ s" escaped" OUT SECRET:READ drop ;] SECRET:E-UNAVAILABLE TTHROWSQ
+   s" a service bound again is E-CONFIG and keeps its vault" T-LABEL
+   [: s" http://127.0.0.1:1" SERVICE$ ORIGIN$ SECRET:AZURE-BIND ;]
+   SECRET:E-CONFIG TTHROWSQ
+   SERVICE$ s" missing" OUT SECRET:READ TFALSE ;
+
+
+TYPED-VARIABLE KEPT-READ [ str str ^VEC:vector<u8> -- bool ]
+TYPED-VARIABLE KEPT-WRITE [ str str str -- ]
+TYPED-VARIABLE KEPT-ERASE [ str str -- bool ]
+
+: KEEP-STORE ( -- )
+   SECRET:STORE@ KEPT-ERASE ! KEPT-WRITE ! KEPT-READ ! ;
+
+: BIND-EMPTY ( -- )
+   [: drop drop drop false ;] [: drop drop drop ;] [: drop drop false ;]
+   SECRET:STORE! ;
+
+: TEST-KEPT ( -- )
+   s" a kept store writes and reads its vault under another store" T-LABEL
+   KEEP-STORE BIND-EMPTY
+   OTHER$ s" shared" s" third" KEPT-WRITE @ execute
+   PUT-OUT VEC:BYTES S\" {\"value\":\"third\"}" T$=
+   OTHER$ s" shared" OUT KEPT-READ @ execute TTRUE
+   OUT$ s" third" T$=  CLEAR-OUT
+   s" a service bound later leaves the store bound since; the kept one serves it" T-LABEL
+   ORIGIN$ LATE$ ORIGIN$ SECRET:AZURE-BIND
+   SERVICE$ s" escaped" OUT SECRET:READ TFALSE
+   LATE$ s" escaped" OUT KEPT-READ @ execute TTRUE
+   OUT$ s\" a\"b\\c\xC3\xA9/d" T$=  CLEAR-OUT ;
+
+
 : CASES ( -- )
    SERVE TEST-READS TEST-HELD TEST-WRITES TEST-WRITE-FAULTS
-   TEST-HIDDEN TEST-ANSWERS TEST-VALUES TEST-REJECTIONS TEST-TASKS ;
+   TEST-HIDDEN TEST-ANSWERS TEST-VALUES TEST-REJECTIONS TEST-TASKS
+   TEST-SERVICES TEST-KEPT ;
 
 
 : TEST-MAIN ( -- )
