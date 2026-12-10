@@ -140,9 +140,6 @@ private
 : RUN-BY ( [ -- ] -- ) {: q :}
    q RUNNER !  q VECTOR xt! ;
 
-\ The code the process is exiting with, read while the vector runs.
-: EXIT-CODE ( -- n ) MAIN-REGION EXIT-CODE-CELL + cell-view @ ;
-
 : REPORT ( n -- )
    {: code:n :}
    code 0= if exit then
@@ -150,6 +147,13 @@ private
    code ERROR:UNCAUGHT ;
 
 public
+
+\ The status the process is exiting with, as an action the exit runs reads it:
+\ 0 for a normal end, else its `die`'s or uncaught throw's; an action's own
+\ `die` or throw changes it for the actions after it. It holds only while the
+\ exit runs the actions: before that, and in an action RUN-NOW runs, it is no
+\ exit's status.
+: EXIT-CODE ( -- n ) MAIN-REGION EXIT-CODE-CELL + cell-view @ ;
 
 \ As RUN-ACTIONS, for a process about to end some other way: a throw is reported on fd 2
 \ and the rest still run; a thread that exits meanwhile ends the process itself.

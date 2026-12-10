@@ -271,6 +271,27 @@ variable WANT-U
    erru s" neg" ERR-HAS? TTRUE
    outu 0 T= ;
 
+\ An action reads AT-EXIT:EXIT-CODE as the status the process ends with, so
+\ a program tells its own exit from a kill that ends it with the same status.
+\ Each exit path is its own child: the ending under test ends the process.
+: EXIT-CODE-RUN ( str str n -- ) {: ending:str label:str want:n :}
+   s" exit-code.f" s" exit-code-tree" CASE-PATHS
+   S\" require src/lib/at-exit.f\n" TEXT+
+   S\" : CHILD-ACTION ( -- ) s\q code \q type AT-EXIT:EXIT-CODE . cr ;\n" TEXT+
+   S\" : CHILD-ADD ( -- ) [: CHILD-ACTION ;] AT-EXIT:ADD ;\n" TEXT+
+   S\" CHILD-ADD\n" TEXT+
+   ending TEXT+
+   RUN-CHILD {: outu:n erru:n rc:n :}
+   label T-LABEL
+   outu erru rc want EXPECT-RC
+   0 TEXT-U !  s" code " TEXT+  want FMT:INT$ TEXT+
+   outu TEXT$ OUT-HAS? TTRUE ;
+
+: CASE-EXIT-CODE ( -- )
+   S\" s\q x\q 7 die\n" s" an exit action reads die's code" 7 EXIT-CODE-RUN
+   S\" 9 throw\n" s" an exit action reads an uncaught throw's code" 9 EXIT-CODE-RUN
+   s" " s" an exit action reads 0 at a normal end" 0 EXIT-CODE-RUN ;
+
 \ Action k counts itself into RAN; action 1, added first, runs last and prints
 \ the count.
 : ACTION-DEF ( n -- ) {: k:n :}
@@ -804,6 +825,7 @@ variable KEPT-U
    CASE-SPAWN-CAUSE
    CASE-CHAIN
    CASE-HOOK-THROW
+   CASE-EXIT-CODE
    CASE-ACTIONS-MANY
    CASE-RESETS-MANY
    CASE-STAGED

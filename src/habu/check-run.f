@@ -211,7 +211,6 @@ EXPORT AT-EXIT:WAITING
 EXPORT AT-EXIT:HOLD
 EXPORT AT-EXIT:RUN-BY
 EXPORT AT-EXIT:RUN-ACTIONS
-EXPORT AT-EXIT:EXIT-CODE
 EXPORT COMP:STOP-XT
 EXPORT COMP:OWN-XT
 
@@ -707,7 +706,7 @@ CAST: >ROUTINE ( n -- [ -- ] )
    STEP-TOKEN$ {: t:str :}
    \ Only an exit action runs once the program has ended.
    STATE @ ENDED = if
-      WAITING nip 0= if  s" " EXIT-CODE die  then
+      WAITING nip 0= if  s" " AT-EXIT:EXIT-CODE die  then
       sym EXIT-ENTERS
    then
    STATE @ EXACT <>  REJECTED 0<> or if
