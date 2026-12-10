@@ -1023,10 +1023,11 @@ public
 : ALLOCATOR ( ^arena -- ^ALLOC:allocator ) ARENA-ALLOCATOR ;
 
 
-\ Answers `len`, above 0, as asked; the bytes are rounded up to a cell.
+\ Answers `len`, 0 or more, as asked; the bytes are rounded up to a cell, and
+\ no bytes get a block of their own.
 : ALLOC ( ^arena n -- ^u8 n )
    {: a:^ len:n :}
-   a len EXTENT BUMP len ;
+   a len 1 max EXTENT BUMP len ;
 
 
 \ The bytes copied into the arena; an empty string allocates nothing.

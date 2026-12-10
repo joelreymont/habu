@@ -256,6 +256,14 @@ LISTED CELL + constant LEAST-SPAN  \ the least listed: serving a cell past them
    a ARENA:RELEASE ;
 
 
+\ A request for no bytes gets a block, in an arena with no span open.
+: EMPTY-ALLOC ( -- )
+   s" empty alloc" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a 0 ARENA:ALLOC 0 T=  NULL-PTR = TFALSE
+   a ARENA:RELEASE ;
+
+
 \ 6. A run-time record holds an arena in a field, and an action typed for a
 \ record runs through a private cast to `[ ^u8 -- ]`.
 STRUCTURE root DERIVE addr FIELD store ^ARENA:arena FIELD id n ;STRUCTURE
@@ -2398,7 +2406,7 @@ public
 : RUN ( -- )
    T-RESET
    MANY RESET-ZEROES WITH-RELEASES ACTION-THROWS ACTION-TEXT
-   EDGES HELD HALTED RESIZES COPIES CUTS CUT-ACTION CUT-KEPT
+   EDGES EMPTY-ALLOC HELD HALTED RESIZES COPIES CUTS CUT-ACTION CUT-KEPT
    CUT-CHUNK CUT-START CUT-SHRUNK CUT-KIDS
    PEAKS FILLS LIMITS KID-LIMIT GROWTH ALONE GROWN-HOLDS CUT-CHUNKS
    RESIZE-CHUNK GIVEN-BACK
