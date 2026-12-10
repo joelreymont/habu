@@ -4,7 +4,8 @@
 \ arguments, and whose second calls a finishing tool, each request sending
 \ the one before it whole, the system text first and the run's text after
 \ it; its report lines, tokens and spend, cache writes in each, from the
-\ replies' fixed usage; an unknown tool answered with the tools' names, the
+\ replies' fixed usage; each tool answer ending with a line of the run's
+\ spend against its limit; an unknown tool answered with the tools' names, the
 \ run going on; a spend at its limit ending the run limited; a halting
 \ tool's text as the ending's reason; a turn past the long-context line
 \ charged at the long-context rates; a failed call's tokens charged before
@@ -403,7 +404,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : TWICE ( -- ) s" /two" LIMIT AGENT-OUTCOME:DONE [: TWO-CHECKED ;] RAN ;
 
 : ASTRAY-OUTPUT$ ( -- str )
-   S\" \qno tool is named nosuch; the tools are look done stop\q" ;
+   S\" \qno tool is named nosuch; the tools are look done stop\\nspent $0.000037 of $1.000000\q" ;
 
 : ASTRAY-LINES$ ( -- str )
    S\" turn 1 nosuch: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nturn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\ndone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\n" ;
@@ -475,7 +476,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" /input/2" THIRD$ COMPACTION$ T$=
    s" /input/3/type" THIRD$ S\" \qfunction_call\q" T$=
    s" /input/3/name" THIRD$ S\" \qlook\q" T$=
-   s" /input/4/output" THIRD$ S\" \qseen x\q" T$=
+   s" /input/4/output" THIRD$ S\" \qseen x\\nspent $0.000074 of $1.000000\q" T$=
    s" /input/5" THIRD$ s" " T$=
    s" a turn after the compaction only appends" T-LABEL
    THIRD-SENT @ FOURTH-SENT @ APPENDED? TTRUE ;
@@ -511,14 +512,14 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 \ after the second, at 24102: 8203 bytes cut.
 : SPILL-CHECKED ( -- )
    SECOND-SENT @ s" /input/4/output" STRING-AT {: t:str :}
-   s" a long tool text keeps its head and its tail" T-LABEL
+   s" a long tool text keeps its head and its tail, the spend line after it" T-LABEL
    t s" <head>" STR:STARTS-WITH? TTRUE
-   t s" <tail>" STR:ENDS-WITH? TTRUE
+   t s\" <tail>\nspent $0.000037 of $1.000000" STR:ENDS-WITH? TTRUE
    s" the note between them says how many bytes were cut" T-LABEL
    t s\" \n[8203 bytes cut here]\n" STR:CONTAINS? TTRUE
    s" the cut text is UTF-8 and within the bound" T-LABEL
    t UTF8:VALID? TTRUE
-   t STR:LEN 32000 <= TTRUE ;
+   t STR:LEN s\" \nspent $0.000037 of $1.000000" STR:LEN - 32000 <= TTRUE ;
 
 : SPILLED ( -- )
    FRESH  SPILT-MADE  s" /spills" LIMIT MADE {: a :}
@@ -530,7 +531,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" commentary beside a call goes back unchanged, before the call" T-LABEL
    SECOND-SENT @ VEC:BYTES s" /input/2" AT$ COMMENTARY$ T$=
    SECOND-SENT @ VEC:BYTES s" /input/3/name" AT$ S\" \qlook\q" T$=
-   SECOND-SENT @ VEC:BYTES s" /input/4/output" AT$ S\" \qseen x\q" T$= ;
+   SECOND-SENT @ VEC:BYTES s" /input/4/output" AT$
+   S\" \qseen x\\nspent $0.000037 of $1.000000\q" T$= ;
 
 : SPOKE ( -- ) s" /speaks" LIMIT AGENT-OUTCOME:DONE [: SPEAK-CHECKED ;] RAN ;
 
@@ -549,7 +551,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : THROWS ( n str -- bool str ) drop drop SECRET:E-CONFIG throw ;
 
 : WHOLE$ ( -- str )
-   S\" {\qturn\q:1,\qtool\q:\qspill\q,\qarguments\q:\q{}\q}\n{\qturn\q:1,\qanswer\q:\qsaid \\\qx\\\q\\nnext\q}\n{\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qturn\q:2,\qanswer\q:\qbuilt\q}\n{\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\q}\n" ;
+   S\" {\qturn\q:1,\qtool\q:\qspill\q,\qarguments\q:\q{}\q}\n{\qturn\q:1,\qanswer\q:\qsaid \\\qx\\\q\\nnext\\nspent $0.000037 of $1.000000\q}\n{\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qturn\q:2,\qanswer\q:\qbuilt\\nspent $0.000074 of $1.000000\q}\n{\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\q}\n" ;
 
 : WHOLE ( -- )
    s" /spills" LIMIT [: QUOTES ;] NOTED {: a :}
@@ -559,7 +561,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    [: a AGENT:CLOSE ;] finally ;
 
 : CUT-SHORT$ ( -- str )
-   S\" {\qturn\q:1,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qturn\q:1,\qanswer\q:\qseen x\q}\n{\qended\q:\qlimited after 1 turns: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent of the $0.000001 limit\q}\n" ;
+   S\" {\qturn\q:1,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qturn\q:1,\qanswer\q:\qseen x\\nspent $0.000037 of $0.000001\q}\n{\qended\q:\qlimited after 1 turns: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent of the $0.000001 limit\q}\n" ;
 
 : CUT-SHORT ( -- )
    s" /looks" 1 [: QUOTES ;] NOTED {: a :}
@@ -634,7 +636,7 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
    S\" brief: turn 1 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nbrief: turn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nbrief: done after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\nturn 1 brief: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nturn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000149 spent\ndone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000149 spent; its workers 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent; $0.000224 in all\n" ;
 
 : TIER-ENTRIES$ ( -- str )
-   S\" {\qturn\q:1,\qtool\q:\qbrief\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qworker\q:\qbrief\q,\qturn\q:1,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qworker\q:\qbrief\q,\qturn\q:1,\qanswer\q:\qseen x\q}\n{\qworker\q:\qbrief\q,\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qworker\q:\qbrief\q,\qturn\q:2,\qanswer\q:\qbuilt\q}\n{\qworker\q:\qbrief\q,\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\q}\n{\qturn\q:1,\qanswer\q:\qbuilt\q}\n{\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qturn\q:2,\qanswer\q:\qbuilt\q}\n{\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000149 spent; its workers 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent; $0.000224 in all\q}\n" ;
+   S\" {\qturn\q:1,\qtool\q:\qbrief\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qworker\q:\qbrief\q,\qturn\q:1,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qworker\q:\qbrief\q,\qturn\q:1,\qanswer\q:\qseen x\\nspent $0.000037 of $0.999925\q}\n{\qworker\q:\qbrief\q,\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qworker\q:\qbrief\q,\qturn\q:2,\qanswer\q:\qbuilt\\nspent $0.000074 of $0.999925\q}\n{\qworker\q:\qbrief\q,\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\q}\n{\qturn\q:1,\qanswer\q:\qbuilt\\nspent $0.000149 of $1.000000\q}\n{\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qturn\q:2,\qanswer\q:\qbuilt\\nspent $0.000224 of $1.000000\q}\n{\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000149 spent; its workers 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent; $0.000224 in all\q}\n" ;
 
 : TIERS-COUNTED ( ^AGENT:agent -- ) {: a :}
    s" the agent's words count its own turns" T-LABEL
@@ -655,7 +657,8 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
    s" setup sees the call's arguments" T-LABEL
    BRIEF @ VEC:BYTES S\" {\qq\q:\qx\q}" T$=
    s" the worker's answer is the lead's call's output" T-LABEL
-   FOURTH-SENT @ s" /input/4/output" STRING-AT s" built" T$=
+   FOURTH-SENT @ s" /input/4/output" STRING-AT
+   s\" built\nspent $0.000149 of $1.000000" T$=
    s" a worker's lines name its tool" T-LABEL
    LINES @ VEC:BYTES TIER-LINES$ T$=
    s" a worker's entries stand between its call and the answer" T-LABEL
@@ -667,11 +670,14 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
 
 : AGAIN-CHECKED ( ^AGENT:agent -- ) {: a :}
    s" a stopped worker's reason reaches the lead" T-LABEL
-   THIRD-SENT @ s" /input/4/output" STRING-AT s" no account here" T$=
+   THIRD-SENT @ s" /input/4/output" STRING-AT
+   s\" no account here\nspent $0.000112 of $1.000000" T$=
    s" a second call runs a new worker, and its success goes on" T-LABEL
    FOURTH-SENT @ TERRA-ASKED
    FOURTH-SENT @ s" /input/2" STRING-AT s" " T$=
-   ENTRIES @ VEC:BYTES S\" {\qturn\q:2,\qanswer\q:\qbuilt\q}\n" STR:CONTAINS? TTRUE
+   ENTRIES @ VEC:BYTES
+   S\" {\qturn\q:2,\qanswer\q:\qbuilt\\nspent $0.000224 of $1.000000\q}\n"
+   STR:CONTAINS? TTRUE
    STEP @ 5 T=  a AGENT:TURNS 3 T=
    a AGENT:WORKERS AGENT-TALLY:TURNS @ 2 T= ;
 
@@ -680,7 +686,8 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
 
 : UNFIT-CHECKED ( ^AGENT:agent -- ) {: a :}
    s" arguments setup refuses are answered with its text" T-LABEL
-   SECOND-SENT @ s" /input/4/output" STRING-AT s" the brief names no site" T$=
+   SECOND-SENT @ s" /input/4/output" STRING-AT
+   s\" the brief names no site\nspent $0.000074 of $1.000000" T$=
    s" and no worker runs" T-LABEL
    SECOND-SENT @ SOL-ASKED  STEP @ 2 T=
    a AGENT:WORKERS AGENT-TALLY:TURNS @ 0 T= ;
@@ -695,7 +702,8 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
    s" a limit the worker reaches ends the lead with no further request" T-LABEL
    STEP @ 2 T=
    LINES @ VEC:BYTES BROKE-LINES$ T$=
-   ENTRIES @ VEC:BYTES S\" {\qturn\q:1,\qanswer\q:\qout of money\q}\n"
+   ENTRIES @ VEC:BYTES
+   S\" {\qturn\q:1,\qanswer\q:\qout of money\\nspent $0.000112 of $0.000100\q}\n"
    STR:CONTAINS? TTRUE ;
 
 : SPENT-CHECKED ( ^AGENT:agent -- ) {: a :}

@@ -15,10 +15,12 @@
 \ the tools, takes the reply's one function call, runs its tool's body with
 \ the context and the call's JSON arguments, and appends the call and the
 \ tool's text, one past TEXT-CAP bytes cut to its head and its tail, where
-\ a failure's error usually is. A tool answers whether it succeeded; its
-\ success leads to its ending: more turns, finished, or halted, whose
-\ report carries the tool's text as its reason. A call naming no tool the
-\ agent has is answered with the tools' names, and the run goes on.
+\ a failure's error usually is, then a line of the run's spend, its
+\ workers' included, against its limit, "spent $3.320000 of $6.000000". A
+\ tool answers whether it succeeded; its success leads to its ending: more
+\ turns, finished, or halted, whose report carries the tool's text as its
+\ reason. A call naming no tool the agent has is answered with the tools'
+\ names, and the run goes on.
 \ A reply may be a message that calls no tool (MODEL:TOOL-OPTIONAL!): made to
 \ call one, a model that wants to end there can reason on until the provider
 \ cuts its reply. A message ends nothing: the window takes the reply, then a
@@ -27,8 +29,9 @@
 \ TRANSCRIPT! gives the caller the run's transcript, a JSON object a call:
 \ {"turn":N,"tool":"...","arguments":"..."} before the call's tool runs, the
 \ arguments the string the model wrote; {"turn":N,"answer":"..."} with the
-\ tool's text as the window took it; {"turn":N,"message":"..."} with the text
-\ of a reply that called no tool; {"ended":"..."} with the ending's line.
+\ answer as the window took it, its spend line included;
+\ {"turn":N,"message":"..."} with the text of a reply that called no tool;
+\ {"ended":"..."} with the ending's line.
 \ WORKER+ adds a tool whose body is another agent, so that one model, the
 \ lead, can brief a second and judge its work. Each call of it opens a
 \ worker of the tool's own model and effort, with the lead's context and
@@ -200,7 +203,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD call-id ^VEC:vector<u8>    \ its id
    FIELD args ^VEC:vector<u8>       \ and its arguments
    FIELD text ^VEC:vector<u8>       \ an unknown tool's answer, or a message's text
-   FIELD cut ^VEC:vector<u8>        \ a tool's text cut to TEXT-CAP
+   FIELD cut ^VEC:vector<u8>        \ a tool's cut text, then the call's output
    FIELD said ^VEC:vector<u8>       \ the last tool text the window took
    FIELD line ^VEC:vector<u8>       \ a line for report
    FIELD jw JSON:writer
@@ -329,9 +332,9 @@ HEAP CALL-MEM MODEL:call
    s" arguments" a AGENT-ARGS @ VEC:BYTES JSON:WRITE-FIELD-S
    a ENTERED ;
 
-: ANSWER-ENTERED ( ^agent -- ) {: a :}
+: ANSWER-ENTERED ( str ^agent -- ) {: s:str a :}
    a TURN-ENTRY
-   s" answer" a AGENT-SAID @ VEC:BYTES JSON:WRITE-FIELD-S
+   s" answer" s JSON:WRITE-FIELD-S
    a ENTERED ;
 
 : MESSAGE-ENTERED ( ^agent -- ) {: a :}
@@ -382,11 +385,23 @@ HEAP CALL-MEM MODEL:call
 \ The text kept as the last the window took.
 : KEPT ( str ^agent -- ) AGENT-SAID @ dup EMPTIED VEC:APPEND ;
 
-\ The tool's text appended to the window as the call's output, then entered
-\ in the transcript; the flag passes through.
+\ The agent's own spend and its workers', which the limit holds together.
+: WHOLE-SPEND ( ^agent -- n ) {: a :}
+   a AGENT-OWN AGENT-TALLY:SPEND @  a AGENT-WORKERS AGENT-TALLY:SPEND @ + ;
+
+\ The kept text, then a line of the whole spend against the limit.
+: SPEND-ADDED ( ^agent -- str ) {: a :}
+   a AGENT-CUT @ {: v:^ :}
+   v EMPTIED  a AGENT-SAID @ VEC:BYTES v VEC:APPEND
+   s\" \nspent " v VEC:APPEND  a WHOLE-SPEND v DOLLARS+
+   s"  of " v VEC:APPEND  a AGENT-LIMIT @ v DOLLARS+
+   v VEC:BYTES ;
+
+\ The tool's text kept, then, with the spend line, appended to the window as
+\ the call's output and entered in the transcript; the flag passes through.
 : ANSWERED ( bool str ^agent -- bool ) {: ok:bool s:str a :}
-   s a CAPPED {: t:str :}
-   t a KEPT
+   s a CAPPED a KEPT
+   a SPEND-ADDED {: t:str :}
    a AGENT-JW a AGENT-ITEM @ JSON:OPEN
    JSON:WRITE-OBJECT-START
    s" type" s" function_call_output" JSON:WRITE-FIELD-S
@@ -394,7 +409,7 @@ HEAP CALL-MEM MODEL:call
    JSON:WRITE-COMMA s" output" t JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END JSON:CLOSE
    a AGENT-ITEM @ VEC:BYTES a WINDOW+
-   a ANSWER-ENTERED
+   t a ANSWER-ENTERED
    ok ;
 
 
@@ -628,10 +643,6 @@ defer WORKED ( ^agent n -- bool )
    s" )" v VEC:APPEND
    a LINE-ENDED ;
 
-\ The agent's own spend and its workers', which the limit holds together.
-: WHOLE-SPEND ( ^agent -- n ) {: a :}
-   a AGENT-OWN AGENT-TALLY:SPEND @  a AGENT-WORKERS AGENT-TALLY:SPEND @ + ;
-
 : LEFT ( ^agent -- n ) dup AGENT-LIMIT @ swap WHOLE-SPEND - ;
 : LIMITED? ( ^agent -- bool ) LEFT 0 <= ;
 
@@ -753,8 +764,8 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    c a AGENT-CALL !
    model c MODEL:GENERATION-MODEL!
    effort c MODEL:EFFORT!
-   \ Less TEXT-CAP, the most a tool's text adds; the reply's own items,
-   \ which nothing bounds, can still take the next request past LONG-LINE.
+   \ Less TEXT-CAP, the most a tool's text adds; the spend line after it and
+   \ the reply's unbounded items can take the next request past LONG-LINE.
    LONG-LINE TEXT-CAP - c MODEL:COMPACT-AT! ;
 
 \ The agent's vectors freed.
@@ -952,8 +963,8 @@ public
 : RUN ( ^agent [ str -- ] -- outcome ) {: a report :}
    report a AGENT-REPORT !  a RAN ;
 
-\ The last tool's text as the window took it: after a run a tool ended, that
-\ tool's, so a stopped run's reason. It lasts until the next turn or CLOSE.
+\ The text the last tool answered, cut as the window took it, without the
+\ spend line: a stopped run's reason. It lasts until the next turn or CLOSE.
 : LAST-ANSWER ( ^agent -- str ) AGENT-SAID @ VEC:BYTES ;
 
 \ The agent's own turns, their tokens and their spend, no worker's among them.
