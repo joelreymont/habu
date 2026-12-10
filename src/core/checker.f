@@ -1051,7 +1051,7 @@ OPTION-CELL SR-CHUNK   variable SR-USED   variable SR-SIZE
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE maps the arena on first use.
 1280 constant MAXTV-INIT
-23 constant TV-PLANES
+24 constant TV-PLANES
 $7FFFFFFFFFFFFFFF TV-PLANES CELL * / constant TV-MAX-CAP
 variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
@@ -1077,6 +1077,9 @@ TABLE-BASE TVO-P  TABLE-BASE TVI-P
 TABLE-BASE TVS-P
 \ The letter E-LET-PLAN gives a var of the effect being stored, plus one; 0 for none.
 TABLE-BASE EC-LET-P
+\ One plus the trail index of a var's latest standing TVT entry; with none
+\ standing, 0 or one plus the index of an entry since dropped.
+TABLE-BASE TVT-AT-P
 
 : TV-BYTES ( n -- n ) TV-PLANES * cells ;
 : TV-PLANE ( ^a n n -- ^a ) {: base:^ cap:n plane:n :}
@@ -1114,6 +1117,7 @@ TABLE-BASE EC-LET-P
    base cap 20 TV-PLANE TVS-P !
    base cap 21 TV-PLANE EC-LET-P !
    base cap 22 TV-PLANE QCON-SEEN-P !
+   base cap 23 TV-PLANE TVT-AT-P !
    cap TV-CAP ! ;
 
 
@@ -1156,6 +1160,7 @@ TABLE-BASE EC-LET-P
 : TVS ( -- ^n ) TV-READY TVS-P @ ;       : EC-LET ( -- ^n ) TV-READY EC-LET-P @ ;
 : NSCOPE ( -- ^n ) TV-READY NSCOPE-P @ ;
 : TVP ( -- ^n ) TV-READY TVP-P @ ;
+: TVT-AT ( -- ^n ) TV-READY TVT-AT-P @ ;
 : QCON-IDS ( -- ^n ) TV-READY QCON-IDS-P @ ;
 : QCON-KINDS ( -- ^n ) TV-READY QCON-KINDS-P @ ;
 : QCON-RIDS ( -- ^n ) TV-READY QCON-RIDS-P @ ;
@@ -1492,7 +1497,7 @@ variable QE-CAP
 4096 constant TRAIL-INIT
 SCRATCH{
 TABLE-BASE TRAIL-P   variable TRAIL-CAP   variable TRAIL-N
-TABLE-BASE TRAIL-OLD-P   \ by trail index: the value a kind, scope, link or provenance entry replaced
+TABLE-BASE TRAIL-OLD-P   \ by trail index: the value a kind, scope, link or provenance entry replaced; for a TVT entry, the TVT-AT stamp it replaced
 variable TRAIL-PIN   \ trail height + 1 where the rejection's rows were pinned (ROWS-PIN), 0 none
 variable FAIL-MARK   \ 1 + the height the latest failed unify unwound to, 0 none
 variable PIN-FAIL-N  \ AT-PIN puts back FAIL-REC entries below this index on top of the view
@@ -1535,6 +1540,10 @@ variable BIND-STAMP
    {: id:n tag:n :}
    1 BIND-STAMP +!
    TRAIL-N @ 1 + TRAIL-ENSURE
+   tag 0= IF   \ TRAIL-UNWIND puts back the stamp this one replaces
+      id cells TVT-AT + @  TRAIL-N @ cells TRAIL-OLD + !
+      TRAIL-N @ 1 + id cells TVT-AT + !
+   THEN
    id 16 * tag +  TRAIL-N @ cells TRAIL + !
    TRAIL-N @ 1 + TRAIL-N ! ;
 
@@ -1597,6 +1606,9 @@ variable BIND-STAMP
    BEGIN TRAIL-N @ mark > WHILE
       TRAIL-N @ 1 - TRAIL-N !
       TRAIL-N @ TRAIL-UNDO
+      TRAIL-N @ cells TRAIL + @ dup 15 and 0= IF
+         4 rshift cells TVT-AT +  TRAIL-N @ cells TRAIL-OLD + @  swap !
+      ELSE drop THEN
    REPEAT ;
 
 
@@ -1684,7 +1696,7 @@ variable FAIL-QN   \ how many last FAIL-REC entries, the failing step's facts, A
       i 3 * cells FAIL-REC-P @ + {: rec:^ :}
       rec @ {: e:n :}
       e 4 rshift  e 15 and TRAIL-PUSH
-      rec cell+ @  TRAIL-N @ 1 - cells TRAIL-OLD + !
+      e 15 and 0 <> IF rec cell+ @  TRAIL-N @ 1 - cells TRAIL-OLD + ! THEN
       e TRAIL-RECORD? 0= IF rec 2 cells + @  e TRAIL-SLOT ! THEN
    loop ;
 : ;AT-PIN ( -- ) TRAIL-PIN @ 0= IF EXIT THEN  TRAIL-PIN @ 1 - ;AT-MARK ;
@@ -6660,10 +6672,11 @@ variable CALL-WANT   variable CALL-RET
    UNIFY-KIND @ UK-CALL <> IF RES-FALSE EXIT THEN
    v T-BOUND-VAR? 0= IF RES-FALSE EXIT THEN
    v T-RES ISVAR IF RES-FALSE EXIT THEN
-   v T-BIND-END PAY 16 * {: e:n :}
-   TRAIL-N @ CALL-MARK @ ?do
-      i cells TRAIL + @ e = IF RES-TRUE unloop EXIT THEN
-   loop RES-FALSE ;
+   v T-BIND-END PAY {: id:n :}
+   id cells TVT-AT + @ 1 - {: at:n :}
+   at 0<  at TRAIL-N @ >= or IF RES-FALSE EXIT THEN
+   at cells TRAIL + @  id 16 * <> IF RES-FALSE EXIT THEN
+   at CALL-MARK @ >= ;
 
 \ A wanted variable whose chain is provided demands nothing of a literal, unless
 \ this call can move it to the literal's type.
@@ -7271,6 +7284,7 @@ U-DRAIN-INSTALL
      dup cells TVO + TV-CELL-CLEAR
      dup cells TVI + TV-CELL-CLEAR
      dup cells TVS + TV-CELL-CLEAR
+     dup cells TVT-AT + TV-CELL-CLEAR
      1 +
    REPEAT drop ;
 

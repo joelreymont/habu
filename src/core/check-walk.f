@@ -3683,10 +3683,8 @@ PENDTKA-CELL RESERVED-PTR-U8-CELL SRC-NAME
    REJECTION:QUIET@ 0= IF DIAG-PRINT THEN
    EXIT-STATUS:REJECTED throw ;
 
-\ A step is a guest in the term pools: an event fires between the tokens of a
-\ declaration whose terms sit in the pools, on the stack and in its variables,
-\ so the step allocates above the pools' marks, where NEW would reset them, and
-\ releases back to the marks.
+\ A step allocates above the pools' marks, as NEW would reset the declaration
+\ around it, and releases back to them; its trail began empty and is emptied.
 SCRATCH{
 variable TG-FV     variable TG-SPN     variable TG-QEN     variable TG-PTRN
 variable TG-XEDGE-N
@@ -3707,7 +3705,8 @@ variable TG-GEN    variable TG-TERM-NAME
    TG-FV @ FV !  TG-SPN @ SPN !  TG-QEN @ QEN !  TG-PTRN @ PTRN !  TG-STLN @ STLN !
    TG-XEDGE-N @ XEDGE-N !
    TG-ATOMN @ ATOMN !  TG-TERM-NAME @ TERM-NAME-N !  TG-PARAMN @ PARAMN !  TG-PSCR @ PARAM-SCR-N !  TG-PARG @ PARG-N !
-   TG-RIGID @ RIGID-N !  TG-RGN @ RGN-N !  TG-EXT @ EXT-N !  TG-GEN @ GEN-N ! ;
+   TG-RIGID @ RIGID-N !  TG-RGN @ RGN-N !  TG-EXT @ EXT-N !  TG-GEN @ GEN-N !
+   TRAIL-RESET ;
 
 \ The flag is on while the step resolves and steps its token and its verdict is
 \ taken, so the judge resolves the token as the step did; a throw from either (a
@@ -4173,6 +4172,7 @@ SCRATCH{
 create GUEST-SAVED GUEST-CAP cells allot
 GUEST-PTRS-CAP ADDRESS-SLOTS GUEST-SAVED-PTRS
 variable GUEST-OPEN
+variable GUEST-TRAIL   \ the trail's height: READ-LEAVE drops the entries above it with their ids
 PTR-TABLE-BASE GUEST-FAM-A-P
 TABLE-BASE GUEST-FAM-U-P   variable GUEST-FAM-CAP
 TABLE-BASE GUEST-NMAP-P   variable GUEST-NMAP-CAP
@@ -4257,7 +4257,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 
 : READ-ENTER ( -- )
    GUEST-OPEN @ IF s" checker: a facts read inside another" EXIT-STATUS:INTERNAL die THEN
-   RES-TRUE GUEST-KEEP  -1 GUEST-OPEN !
+   RES-TRUE GUEST-KEEP  -1 GUEST-OPEN !  TRAIL-N @ GUEST-TRAIL !
    WRAP-CLEAR
    0 SIG-RAW-MODE ! ;
 
@@ -4265,7 +4265,7 @@ TABLE-BASE GUEST-ROWMAP-P   variable GUEST-ROWMAP-CAP
 \ check's scratch: the drop of the host's signature cache (SIG-EFF-DROP) stops
 \ above them, and the cache record stays, unnamed.
 : READ-LEAVE ( -- )
-   GUEST-SAVED @ TV-CLEAR-FROM
+   GUEST-SAVED @ TV-CLEAR-FROM  GUEST-TRAIL @ TRAIL-N !
    RES-FALSE GUEST-KEEP  0 GUEST-OPEN !
    RECEFF-ON? IF UEND @ RECEFF-UEND ! THEN ;
 
