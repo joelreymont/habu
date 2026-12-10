@@ -202,12 +202,17 @@ ENUM large DERIVE eq
 \ a spare or the backing allocator.
 : REUSE-ALLOC ( ^stack n n -- ^u8 )
    {: sk:^ n:n bytes:n :}
-   sk STACK-FILL @ MATCH nullable
-      none OF ENDOF
-      some OF
-         sk over bytes FITS? n CHUNK-BYTES < and
-         if sk swap bytes BUMP-FILL exit then drop
-      ENDOF
+   n CHUNK-BYTES < if
+      sk STACK-FILL @ MATCH nullable
+         none OF ENDOF
+         some OF
+            sk over bytes FITS? if sk swap bytes BUMP-FILL exit then drop
+         ENDOF
+      ;MATCH
+   then
+   sk STACK-SPARE @ @ MATCH nullable
+      none OF sk STACK-BACKING @ n ALLOC:BYTES drop exit ENDOF
+      some OF drop ENDOF
    ;MATCH
    n CHUNK-BYTES >= if
       sk STACK-SPARE @ bytes LARGE-CARVE TAKE-FIT MATCH nullable

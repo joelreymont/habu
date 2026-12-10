@@ -1,9 +1,9 @@
 ---
-title: Make a lasting request's cost independent of spares
+title: Cut the search of spares that do not fit
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-10T04:54:36.153630+01:00"
 ---
 
-Problem: REUSE-ALLOC (src/lib/sparql/region.f ~:205-221) takes a fill block only from the spare list; once its block runs out with no CHUNK-BYTES spare, every later request goes to the backing arena one by one, so a compile's cost turns on whether a spare happened to exist (bindc505 +294,107 instructions from 8 bytes more per syntax record; /home/joel/carl-briefs/zen-load/sizehunt-report.txt). Acceptance: a lasting request costs the same whether or not a spare exists; no corpus case slower than master; SQL and peaks unchanged or lower; no accepted limit lower (a CHUNK-BYTES block of its own on a miss lowers "around values" from 18 to 17). Depends: none.
+Problem: REUSE-ALLOC (src/lib/sparql/region.f) searches the spare list for each lasting request its fill block does not serve; LEAST-FIT walks every spare, a call each, also when none fits, and TAKE-FIT compares its `large` case by calls even where the size has decided. Acceptance: the allocation decisions, SQL and peaks stay the same; a request no spare serves does not cost a walk of every spare, or the walk's share of each corpus case is measured and below 1 in 1,000; no corpus case slower. Depends: none.
