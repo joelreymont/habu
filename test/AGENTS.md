@@ -14,7 +14,11 @@ A test of a change to a file baked into hb runs on a candidate engine built
 from the tree ([docs/bootstrap.md](../docs/bootstrap.md#what-the-engine-carries)
 "What the engine carries"): the installed hb runs its own copy of the file.
 The tests run on the checkout's `bin/hb`, whatever engine loads `test/run.f`:
-copy the candidate there first.
+copy the candidate there first. A test of a checker change runs on the engine
+the candidate builds (a second stage): the candidate's records of its own words
+come from the checker that built it, so a candidate built by another engine can
+accept what its own checker rejects (one built that way accepted diag-position's
+`parses: W 11`, which the tree's second stage rejects).
 
 - `compiler/` — compiler, capture and image tests; `wasm/`, `browser/` — Wasm
   and browser-host tests; `db/` — the private PostgreSQL cluster;
