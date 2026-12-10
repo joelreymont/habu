@@ -7,7 +7,8 @@
 \ two installs of B while the reader runs and goes at the next. FRESH reads a
 \ release installed before it starts, DEAD installs over every leftover a killed
 \ install can leave, and BOTH runs two installs at once. A is no jj workspace
-\ and holds a REVISION, which its installed tree keeps.
+\ and holds a REVISION, which its installed tree keeps; that tree also holds
+\ this checkout's language card byte for byte.
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fd.f
@@ -17,6 +18,8 @@ require src/lib/fs-list.f
 require src/lib/process.f
 require src/lib/spawn.f
 require src/lib/engine-candidate.f
+require src/lib/vector.f
+require src/lib/heap.f
 require src/core/include.f
 
 package INSTALL-E2E
@@ -82,6 +85,13 @@ variable TREES-N
    INTO$ s" bin/hb.map" TO FS:JOIN-PATH TO-U !
    PATH u >str TO$ FS:COPY-FILE-STREAM ;
 
+: CARD$ ( -- str ) s" docs/forth-card.md" ;
+
+: CARRY-CARD ( -- )
+   INTO$ s" docs" TO FS:JOIN-PATH TO-U ! TO$ FS:MAKE-DIRS
+   SOURCE-ROOT:CWD$ CARD$ PATH FS:JOIN-PATH {: u:n :}
+   PATH u >str CARRY ;
+
 : RACE! ( str str -- ) {: rel:str data:str :}
    INTO$ rel TO FS:JOIN-PATH TO-U !
    TO$ data FS:WRITE-ALL ;
@@ -91,6 +101,7 @@ variable TREES-N
    s" src" CARRY-DIR
    s" tools" CARRY-DIR
    s" test" CARRY-DIR
+   CARRY-CARD
    CARRY-BIN ;
 
 : REV-A ( -- str ) s" 0123456789abcdef0123456789abcdef01234567" ;
@@ -289,6 +300,25 @@ variable TREES-N
    PATH u >str OUT IO-CAP FS:READ-ALL {: got:n :}
    OUT got >str REV-A T$= ;
 
+\ The card under root r appended to v.
+: CARD+ ( str ^VEC:vector<u8> -- ) {: r:str v:^ :}
+   r CARD$ PATH FS:JOIN-PATH {: u:n :}
+   PATH u >str v FS:READ-FILE+ TTRUE ;
+
+: CARDS ( ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: want:^ got:^ :}
+   SOURCE-ROOT:CWD$ want CARD+
+   LINK$ got CARD+
+   got VEC:BYTES want VEC:BYTES T$= ;
+
+: CARD-GOT ( ^VEC:vector<u8> -- ) {: want:^ :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: got:^ :}
+   [: want got CARDS ;] [: got VEC:DELETE ;] finally ;
+
+: CARD-KEPT ( -- )
+   s" an installed tree holds the language card byte for byte" T-LABEL
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
+   [: want CARD-GOT ;] [: want VEC:DELETE ;] finally ;
+
 public
 
 : RUN ( -- )
@@ -297,6 +327,7 @@ public
    TREE-A$ INSTALL
    LAID-OUT
    REVISION-KEPT
+   CARD-KEPT
    IN-FLIGHT FRESH DEAD BOTH
    T-REPORT ;
 
