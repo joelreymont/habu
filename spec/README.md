@@ -356,8 +356,8 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPoolTwo.cfg spec/PgPoolF
 ```
 
 A pass ends "Model checking completed. No error has been found."
-`PgPool.cfg` finds 3,206,073 distinct states in about 36 minutes with four
-workers, and `PgPoolTwo.cfg` 297,264 in about 6 minutes.
+`PgPool.cfg` finds 3,025,902 distinct states, depth 53, in about 56 minutes
+with eight workers, and `PgPoolTwo.cfg` 297,264 in about 6 minutes.
 
 Three mutants must fail. A copy of `PgPool.tla` whose ServerEnds is never
 enabled, as a drain task that stops reading leaves its session blocked on its
