@@ -64,6 +64,10 @@
 \ logs it and goes on. It throws FS's code too for a dropped link's file it
 \ could not remove: one whose renewal was so answered, or a stale one with no
 \ refresh token.
+\ TOKEN-SERIAL ( str ^VEC:vector<u8> -- n link ) answers as TOKEN, n the
+\ serial of the link whose token it appended when linked, else 0, which no
+\ link has: a renewal keeps it; a new link, or a START, as at a restart,
+\ replaces it with one no link of the process had before.
 \ DROP ( str -- ) removes the key's link file, syncs the store and drops the
 \ link; it throws FS's code as WEB-SESSION:END does, and never runs during
 \ WEB-SESSION:START.
@@ -133,6 +137,7 @@ EXPORT WEB-SESSION:GUARDED
 EXPORT WEB-SESSION:GUARD-ANSWERED?
 EXPORT WEB-SESSION:GUARD-ADMITTED?
 EXPORT WEB-SESSION:GUARD-ABSENT?
+EXPORT WEB-SESSION:GUARD-SERIAL
 EXPORT WEB-SESSION:REVOKED
 EXPORT WEB-SESSION:AUTHORIZE-URL
 EXPORT WEB-SESSION:ATTEMPT-COOKIE
@@ -420,14 +425,17 @@ public
    key KEY-GIVEN  t TARGET-CHECKED
    [: key t asked answer AUTHORIZED ;] [: CUT ;] finally ;
 
-: TOKEN ( str ^VEC:vector<u8> -- link )
+: TOKEN-SERIAL ( str ^VEC:vector<u8> -- n link )
    {: key:str dest:^ :}
    key HASHED {: d :}
    LINK-KIND {: k :}
    k d dest [: HELD ;] TABLED k d dest GUARD-OF {: g :}
+   g GUARD-SERIAL
    g GUARD-ADMITTED? if construct link linked exit then
    g GUARD-ABSENT? if construct link absent exit then
    construct link unavailable ;
+
+: TOKEN ( str ^VEC:vector<u8> -- link ) TOKEN-SERIAL nip ;
 
 \ Defined last: inside this package it names DROP in place of `drop`.
 : DROP ( str -- ) HASHED LINK-KIND swap REVOKED ;

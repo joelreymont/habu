@@ -12,28 +12,31 @@
 \ and TOKEN answers linked with the access token of the account signed in at
 \ the server. The link's file is `link-` and the key's SHA-256 in hex, its
 \ owner's alone, and holds no token's bytes. A stale link is renewed once and
-\ its new token answered again without a refresh; two tasks asking an expired
-\ link while the refresh is held share one refresh and its token; a link made
-\ again while its old renewal is held keeps the new account's token after the
-\ release, and that renewal answered 503 leaves its asker and a task waiting
-\ on it to renew the new link once. A refresh the server answers invalid_grant
-\ or interaction_required is absent and removes the file; one answered 503 is
+\ its new token answered again without a refresh, and a renewal keeps the
+\ link's serial; two tasks asking an expired link while the refresh is held
+\ share one refresh and its token; a link made again while its old renewal is
+\ held answers a new serial and keeps the new account's token after the
+\ release, and that renewal answered 503 leaves its asker and a task waiting on
+\ it to renew the new link once. A refresh the server answers invalid_grant or
+\ interaction_required is absent and removes the file; one answered 503 is
 \ unavailable to the asker and to a task waiting on it, the link kept and
-\ renewed once the server answers; DROP makes the key absent and removes its
-\ file. At the callback a missing attempt cookie, a wrong verifier, a changed
-\ sealed part and another session are 400 no_link, no session 401 signed_out,
-\ the server's error 403 link_rejected after one log line, a code the server
-\ never made 400 link_failed and a token answer that is no JSON 502, each
-\ clearing the cookie, and a 503 keeps it and links once the server answers. A
-\ refresh answered 401 invalid_client is unavailable and keeps the link. The
-\ captured log of a link, its renewal, a code the server rejects, and a redeem
-\ and two refreshes answered with errors that echo the request holds no access
-\ or refresh token, code or verifier.
+\ renewed once the server answers; DROP makes the key absent, serial 0, and
+\ removes its file, and the key linked again answers a new serial. At the
+\ callback a missing attempt cookie, a wrong verifier, a changed sealed part
+\ and another session are 400 no_link, no session 401 signed_out, the server's
+\ error 403 link_rejected after one log line, a code the server never made 400
+\ link_failed and a token answer that is no JSON 502, each clearing the cookie,
+\ and a 503 keeps it and links once the server answers. A refresh answered 401
+\ invalid_client is unavailable and keeps the link. The captured log of a link,
+\ its renewal, a code the server rejects, and a redeem and two refreshes
+\ answered with errors that echo the request holds no access or refresh token,
+\ code or verifier.
 \ START before WEB-SESSION:START
 \ and while serving is E-HTTP-STATE, and a redirect URI of another origin, an
 \ empty client and an http token URL to a named host are E-OPERAND naming the
-\ value. START again, as a restart does, answers a link's token, and a renewed
-\ link is renewed after it by the refresh token its renewal was answered.
+\ value. START again, as a restart does, answers a link's token under a new
+\ serial, and a renewed link is renewed after it by the refresh token its
+\ renewal was answered.
 \ A renewal whose save fails throws FS's code; the next TOKEN saves the link
 \ again, logging a save that fails too, and a renewal saves a link behind
 \ before it asks, so a renewal after START presents the newest refresh token.
@@ -112,6 +115,7 @@ TYPED-VARIABLE HEADS ^VEC:vector<u8>
 TYPED-VARIABLE KEPT ^VEC:vector<u8>   \ what a case keeps across its requests
 TYPED-VARIABLE TEXT ^VEC:vector<u8>   \ a header line or URL a case composes
 TYPED-VARIABLE GOT ^VEC:vector<u8>    \ the main thread's TOKEN answer
+variable SERIAL                       \ the serial of its TOKEN-SERIAL answer
 TYPED-VARIABLE FILE-B ^VEC:vector<u8> \ a file's bytes, read back
 TYPED-VARIABLE NAMED ^VEC:vector<u8>  \ a link's file name
 CAP BUFFER: CLAIMS
@@ -429,6 +433,12 @@ variable ECHO-U
 \ TOKEN of the key from the main thread, the token in GOT.
 : TOKEN-OF ( str -- n ) GOT @ 0 VEC:RESIZE  GOT @ OAUTH-LINK:TOKEN LINK>N ;
 
+\ TOKEN-SERIAL of the key from the main thread, the token in GOT, the serial
+\ in SERIAL.
+: SERIAL-OF ( str -- n )
+   GOT @ 0 VEC:RESIZE  GOT @ OAUTH-LINK:TOKEN-SERIAL LINK>N
+   swap SERIAL ! ;
+
 \ The token's claims, decoded into CLAIMS.
 : TOKEN-CLAIMS ( str -- )
    {: t:str :}
@@ -715,17 +725,28 @@ variable REKEY
    s" user:gus" TOKEN-OF LINKED T=
    GOT$ EXP epoch-seconds - LEEWAY-S > TTRUE
    GOT$ OID$ s" sap-1" T$=
-   PRESENTED$ ROTATED-FROM COPY ROTATED-FROM-U !
    KEPT @ 0 VEC:RESIZE  GOT$ KEPT @ VEC:APPEND
    s" the renewed link's token is answered again without a refresh" T-LABEL
-   s" user:gus" TOKEN-OF LINKED T=
+   s" user:gus" SERIAL-OF LINKED T=
    GOT$ KEPT @ VEC:BYTES T$=
-   TEST-ISSUER:REFRESHES before 1+ T= ;
+   TEST-ISSUER:REFRESHES before 1+ T=
+   \ TEST-ISSUER answers the same access token within a second: the
+   \ refresh count shows the renewal.
+   s" a renewal keeps the link's serial" T-LABEL
+   SERIAL @ {: kept:n :}
+   s" user:uma" s" sap-1" LINKED-AS 302 T=
+   s" user:gus" 3600 OAUTH-LINK-TEST:AGED
+   s" user:gus" SERIAL-OF LINKED T=
+   SERIAL @ kept T=
+   PRESENTED$ ROTATED-FROM COPY ROTATED-FROM-U !
+   TEST-ISSUER:REFRESHES before 2 + T= ;
 
-\ ASKER and WAITER each ask TOKEN of ASK-KEY, their tokens apart from GOT.
+\ ASKER asks TOKEN-SERIAL and WAITER TOKEN of ASK-KEY, their tokens apart from
+\ GOT.
 URL-CAP BUFFER: ASK-KEY
 variable ASK-KEY-U
 TYPED-VARIABLE ASKED-B ^VEC:vector<u8>
+variable ASKED-SERIAL
 TASK:MIN-STACK TASK:TASK ASKER
 TYPED-VARIABLE WAITED-B ^VEC:vector<u8>
 TASK:MIN-STACK TASK:TASK WAITER
@@ -735,7 +756,8 @@ variable BEFORE                     \ the server's refresh count before a case
 
 : ASK ( -- )
    ASKED-B @ 0 VEC:RESIZE
-   ASK-KEY$ ASKED-B @ OAUTH-LINK:TOKEN LINK>N TASK:RETURN ;
+   ASK-KEY$ ASKED-B @ OAUTH-LINK:TOKEN-SERIAL LINK>N
+   swap ASKED-SERIAL !  TASK:RETURN ;
 
 : WAIT-ASK ( -- )
    WAITED-B @ 0 VEC:RESIZE
@@ -747,13 +769,18 @@ variable BEFORE                     \ the server's refresh count before a case
       err OF throw ENDOF
    ;MATCH ;
 
-\ The key linked as the account of the hint, its token asked for 3600 s, its
-\ expires_in, earlier, so that it has expired and its refresh token not.
+\ The key's link's token asked for 3600 s, its expires_in, earlier, so that it
+\ has expired and its refresh token not; the key put in ASK-KEY.
+: EXPIRED ( str -- )
+   {: key:str :}
+   key 3600 OAUTH-LINK-TEST:AGED
+   key ASK-KEY COPY ASK-KEY-U ! ;
+
+\ The key linked as the account of the hint, then EXPIRED.
 : EXPIRED-LINKED ( str str -- )
    {: key:str hint:str :}
    key hint LINKED-AS 302 T=
-   key 3600 OAUTH-LINK-TEST:AGED
-   key ASK-KEY COPY ASK-KEY-U ! ;
+   key EXPIRED ;
 
 \ WAITER asks once ASKER's renewal is in flight, and is counted a waiter
 \ before the renewal is let go.
@@ -781,20 +808,26 @@ variable BEFORE                     \ the server's refresh count before a case
 : RELINKED ( -- )
    s" a link made again while its old renewal is held answers the new account"
    T-LABEL
-   s" user:ivy" s" sap-1" EXPIRED-LINKED
+   s" user:ivy" s" sap-1" LINKED-AS 302 T=
+   s" user:ivy" SERIAL-OF LINKED T=
+   SERIAL @ {: old:n :}
+   s" user:ivy" EXPIRED
    TEST-ISSUER:REFRESHES BEFORE !
    TEST-ISSUER:HOLD-REFRESHES
    ['] ASK ASKER TASK:ACTIVATE
    [: TEST-ISSUER:REFRESHES BEFORE @ > ;] TEST-WAIT:POLL
    s" user:ivy" s" sap-2" LINKED-AS 302 T=
-   s" user:ivy" TOKEN-OF LINKED T=
+   s" user:ivy" SERIAL-OF LINKED T=
    GOT$ OID$ s" sap-2" T$=
+   s" the link made again answers a new serial" T-LABEL
+   SERIAL @ old T<>
    KEPT @ 0 VEC:RESIZE  GOT$ KEPT @ VEC:APPEND
    s" the old renewal's end leaves the new link's token" T-LABEL
    TEST-ISSUER:RELEASE-REFRESHES
    s" the old renewal's asker answers by the new link" T-LABEL
    ASKER JOINED LINKED T=
    ASKED-B @ VEC:BYTES KEPT @ VEC:BYTES T$=
+   ASKED-SERIAL @ SERIAL @ T=
    s" user:ivy" TOKEN-OF LINKED T=
    GOT$ KEPT @ VEC:BYTES T$= ;
 
@@ -843,10 +876,16 @@ variable BEFORE                     \ the server's refresh count before a case
 : DROPS ( -- )
    s" DROP makes the key absent and removes its file" T-LABEL
    s" user:kim" s" sap-1" LINKED-AS 302 T=
-   s" user:kim" TOKEN-OF LINKED T=
+   s" user:kim" SERIAL-OF LINKED T=
+   SERIAL @ {: old:n :}
    s" user:kim" OAUTH-LINK:DROP
-   s" user:kim" TOKEN-OF ABSENT T=
-   s" user:kim" LINK-FILE FS:FILE? TFALSE ;
+   s" user:kim" SERIAL-OF ABSENT T=
+   SERIAL @ 0 T=
+   s" user:kim" LINK-FILE FS:FILE? TFALSE
+   s" a key dropped and linked again answers a new serial" T-LABEL
+   s" user:kim" s" sap-1" LINKED-AS 302 T=
+   s" user:kim" SERIAL-OF LINKED T=
+   SERIAL @ old T<> ;
 
 : INTERACTED ( -- )
    s" a refresh answered interaction_required is absent and removes the file"
@@ -918,10 +957,13 @@ variable RENEWED-FROM-U
    PORT-KEPT @ SERVE-ON ;
 
 : RESTARTED ( -- )
-   s" START again answers a link's token" T-LABEL
+   s" START again answers a link's token under a new serial" T-LABEL
+   s" user:ana" SERIAL-OF LINKED T=
+   SERIAL @ {: old:n :}
    RESTART
-   s" user:ana" TOKEN-OF LINKED T=
+   s" user:ana" SERIAL-OF LINKED T=
    GOT$ FIRST-TOKEN$ T$=
+   SERIAL @ old T<>
    s" a renewed link is renewed after START by its renewal's refresh token"
    T-LABEL
    s" user:gus" 3600 OAUTH-LINK-TEST:AGED

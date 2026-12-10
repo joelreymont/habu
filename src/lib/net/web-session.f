@@ -30,9 +30,10 @@
 \ on the same path included. Each rejection leaves the previous config and its
 \ sessions in force; after HTTP:ROUTES-RESET a START adds the callback again.
 \ It drops every held session, remakes what its waiters wait on and rewrites
-\ the settings, so no task may be inside ADMIT?, ADMIT-PAGE?, OAUTH-LINK:TOKEN
-\ or OAUTH-LINK:DROP during START: HTTP:STOP ends the connection tasks'
-\ renewals and waits, and a host stops its other callers first.
+\ the settings, so no task may be inside ADMIT?, ADMIT-PAGE?, or
+\ OAUTH-LINK:TOKEN, TOKEN-SERIAL or DROP during START: HTTP:STOP ends the
+\ connection tasks' renewals and waits, and a host stops its other callers
+\ first.
 \ A sign-in's file that does not open under the key (another key, a changed
 \ byte, a moved name), or a file of either kind that does not parse, is
 \ removed, then logged in one line naming it and why, and START goes on; a
@@ -158,7 +159,7 @@
 \ the config's scope, in a vector its first write makes and the process keeps, written
 \ before HTTP serves; the sessions, a heap list read and changed under
 \ TABLE-LOCK, each session's renewal and round included, no pointer to one
-\ kept across its release; WAITERS and NEXT-SERIAL, under TABLE-LOCK, and WAKE,
+\ kept across its release; WAITERS and LAST-SERIAL, under TABLE-LOCK, and WAKE,
 \ made again by each START; the store, a directory of one file per session or
 \ link, written and removed under STORE-LOCK; under STORE-LOCK, whether its
 \ last sync failed, the sessions a sweep took out, until their files are
@@ -282,14 +283,15 @@ STRUCTURE session DERIVE addr
 
 TYPED-VARIABLE NEWEST nullable<session> SCRATCH-ONLY
 
-\ Under TABLE-LOCK: the serial the next record linked takes.
-TYPED-VARIABLE NEXT-SERIAL n SCRATCH-ONLY
+\ Under TABLE-LOCK: the serial the last record linked took, 0 before any, so
+\ no record's serial is 0.
+TYPED-VARIABLE LAST-SERIAL n SCRATCH-ONLY
 
 \ A look: its token given, its file current or behind; none held; one dropped,
 \ idle or with no refresh token; stale, claimed; another's ask; expired after.
 ENUM found
-   VARIANT fresh ;VARIANT
-   VARIANT behind ;VARIANT
+   VARIANT fresh FIELD serial n ;VARIANT
+   VARIANT behind FIELD serial n ;VARIANT
    VARIANT absent ;VARIANT
    VARIANT dropped ;VARIANT
    VARIANT stale FIELD serial n ;VARIANT
@@ -299,7 +301,12 @@ ENUM found
 
 \ A guard's answer: the session's token given; none held; the request's
 \ Origin rejected; or a stale session's renewal not done.
-ENUM guard DERIVE eq admitted absent rejected unavailable ;ENUM
+ENUM guard
+   VARIANT admitted FIELD serial n ;VARIANT
+   VARIANT absent ;VARIANT
+   VARIANT rejected ;VARIANT
+   VARIANT unavailable ;VARIANT
+;ENUM
 
 \ Held to find, link, drop or read a session, never across an ask.
 TASK:FACILITY TABLE-LOCK
@@ -457,10 +464,10 @@ TASK:+USER RENEWAL-CELL nullable<VEC:vector<u8>>
    p STR:LEN 0= if s" /" exit then
    p ;
 
-\ Under TABLE-LOCK: the session linked with the next serial.
+\ Under TABLE-LOCK: the session linked with a new serial.
 : LINKED ( ^session -- )
    {: session:^ :}
-   NEXT-SERIAL @ session SESSION-SERIAL !  1 NEXT-SERIAL +!
+   1 LAST-SERIAL +!  LAST-SERIAL @ session SESSION-SERIAL !
    NEWEST @ session SESSION-NEXT !
    session NULLABLE:SOME NEWEST ! ;
 
@@ -748,6 +755,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
 : GIVEN ( ^session ^VEC:vector<u8> -- found )
    {: session:^ dest:^ :}
    session dest USED
+   session SESSION-SERIAL @
    session SESSION-FILE @ MATCH file
       current OF construct found fresh ENDOF
       behind OF construct found behind ENDOF
@@ -860,7 +868,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    since session SESSION-SINCE !
    secs LEEWAY-S - session SESSION-LIFE !
    session dest USED
-   construct guard admitted ;
+   session SESSION-SERIAL @ construct guard admitted ;
 
 \ Under TABLE-LOCK: the record of the kind and digest dropped when it is held.
 : DROPPED ( kind SPAN:span<u8> -- )
@@ -920,7 +928,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
    {: code:n :}
    code 0= if
       dup MATCH guard
-         admitted OF k d SAVED ENDOF
+         admitted OF drop k d SAVED ENDOF
          absent OF ENDOF
          rejected OF ENDOF
          unavailable OF ENDOF
@@ -963,6 +971,22 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
       serial k d [: SETTLED ;] TABLED ;]
    finally ;
 
+: GUARD-ADMITTED? ( guard -- bool )
+   MATCH guard
+      admitted OF drop true ENDOF
+      rejected OF false ENDOF
+      absent OF false ENDOF
+      unavailable OF false ENDOF
+   ;MATCH ;
+
+: GUARD-SERIAL ( guard -- n )
+   MATCH guard
+      admitted OF ENDOF
+      rejected OF 0 ENDOF
+      absent OF 0 ENDOF
+      unavailable OF 0 ENDOF
+   ;MATCH ;
+
 \ The answer to a look: behind, admitted once RESAVED; renewing, AWAIT's look;
 \ stale, its renewal's answer, or a new look once the serial's record is gone.
 : GUARD-OF ( found kind SPAN:span<u8> ^VEC:vector<u8> -- guard )
@@ -974,7 +998,7 @@ TYPED-VARIABLE UNSYNCED bool SCRATCH-ONLY
       dropped OF k d FORGOTTEN construct guard absent ENDOF
       stale OF {: serial:n :}
          serial k d dest RENEWAL-OF
-         dup construct guard admitted GUARD-EQ 0= if
+         dup GUARD-ADMITTED? 0= if
             serial k d [: SERIAL-HELD? ;] TABLED 0= if
                drop k d dest [: HELD ;] TABLED k d dest RECURSE
             then
@@ -1694,7 +1718,7 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
 : GUARD-ANSWERED? ( guard HTTP:response -- bool )
    {: g:guard answer:HTTP:response :}
    g MATCH guard
-      admitted OF true ENDOF
+      admitted OF drop true ENDOF
       rejected OF false ENDOF
       absent OF
          answer 401 s" signed_out" s" no session is signed in" HTTP:ERROR!
@@ -1703,17 +1727,9 @@ TYPED-VARIABLE OUT nullable<session> SCRATCH-ONLY
       unavailable OF answer 503 HTTP:STATUS! false ENDOF
    ;MATCH ;
 
-: GUARD-ADMITTED? ( guard -- bool )
-   MATCH guard
-      admitted OF true ENDOF
-      rejected OF false ENDOF
-      absent OF false ENDOF
-      unavailable OF false ENDOF
-   ;MATCH ;
-
 : GUARD-ABSENT? ( guard -- bool )
    MATCH guard
-      admitted OF false ENDOF
+      admitted OF drop false ENDOF
       rejected OF false ENDOF
       absent OF true ENDOF
       unavailable OF false ENDOF
@@ -1758,8 +1774,9 @@ public
       REASON:OPEN
       s" WEB-SESSION:START while a renewal asks or a request waits on one; "
       REASON:APPEND
-      s" stop every task inside ADMIT?, ADMIT-PAGE? or OAUTH-LINK:TOKEN first"
+      s" stop every task inside ADMIT?, ADMIT-PAGE?, OAUTH-LINK:TOKEN "
       REASON:APPEND
+      s" or OAUTH-LINK:TOKEN-SERIAL first" REASON:APPEND
       E-HTTP-STATE REASON:STOP
    then
    REDEEMABLE
@@ -1793,7 +1810,7 @@ public
    {: asked:HTTP:request answer:HTTP:response dest:^ :}
    asked answer dest GUARDED
    MATCH guard
-      admitted OF asked answer dest TOKEN-CHECKED? ENDOF
+      admitted OF drop asked answer dest TOKEN-CHECKED? ENDOF
       rejected OF false ENDOF
       absent OF asked answer ATTEMPT false ENDOF
       unavailable OF answer 503 HTTP:STATUS! false ENDOF
