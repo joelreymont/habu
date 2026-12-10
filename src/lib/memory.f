@@ -3,11 +3,23 @@
 \ storage much smaller than STACK-ABI:PAGE-BYTES belongs on HEAP:ALLOCATOR or in
 \ an arena; MEM is for page-sized storage, allocator internals and storage below
 \ the FFI. A failed mmap throws E-MEM-MAP; a munmap that fails writes
-\ "memory: unmap failed" and exits 71, bypassing catch. STORAGE CLASS.
-\ CALLER-OWNED: the caller releases every mapping. WITH-BYTES's and
-\ WITH-RECORD's scopes are TASK-LOCAL: their chunks hang off one head cell in
-\ the MEM-ABI band (src/habu/layout.f), a halted task unwinds its scopes at
+\ "memory: unmap failed" and exits 71, bypassing catch.
+\ ALLOC-ALIGNED asks for its bytes at NEXT-ALIGNED, a hint that is not
+\ MAP_FIXED, while they end by ALIGNED-END, and takes an answer at a MEM-64K
+\ multiple wherever it is. Another answer is released, and the bytes are mapped
+\ again SLACK longer and trimmed to the first multiple; ALIGNED-END is that
+\ map's end. NEXT-ALIGNED then holds the chunk's end rounded up to MEM-64K.
+\ Linux's top-down layout places a map at the top of the highest free stretch
+\ that fits, so a 64 MiB SLACK puts a realigned chunk at the bottom of one, and
+\ the asks after it walk up through the rest; the bound stops the walk at that
+\ map's end in the bottom-up layout, whose free space reaches the stack. Other
+\ targets map without the hint, and SLACK is the MEM-64K - page a trim needs.
+\ STORAGE CLASS. CALLER-OWNED: the caller releases every mapping. WITH-BYTES's
+\ and WITH-RECORD's scopes are TASK-LOCAL: their chunks hang off one head cell
+\ in the MEM-ABI band (src/habu/layout.f), a halted task unwinds its scopes at
 \ TASK:PAUSE, and MEM:RELEASE-SCOPES unmaps a freed region's chunks.
+\ PROCESS-WIDE: NEXT-ALIGNED and ALIGNED-END, which every task reads and
+\ writes without a lock; a raced or stale value costs one realignment.
 
 s" src/lib/error.f" required
 require src/lib/num-arithmetic.f
@@ -92,22 +104,54 @@ public
 : RELEASE-BYTES ( ^u8 NUM:alloc-byte-len -- )
    ALLOC-BYTES>N RELEASE-RANGE ;
 
+private
+
+SCRATCH-VARIABLE NEXT-ALIGNED
+SCRATCH-VARIABLE ALIGNED-END
+
+HB-TARGET-LINUX? [if]
+\ A successful mmap's answer: the byte pointer of the mapping it just made.
+CAST: MAPPED>PTR ( n -- ^u8 )
+
+: ASK ( n n -- ^u8 )
+   {: at:n bytes:n :}
+   at bytes MEM-PROT-RW MEM-MAP-PRIVATE-ANON MEM-ANON-FD MEM-OFF-ZERO
+      mmap {: p:n :}
+   p 0 < if bytes s" " REJECTION:MAP-PASS then
+   p MAPPED>PTR ;
+
+: SLACK ( -- n ) $4000000 ;
+[then]
+
+HB-TARGET-LINUX? 0= [if]
+: ASK ( n n -- ^u8 ) nip MEM-ALLOC-PTR ;
+: SLACK ( -- n ) MEM-64K page-bytes - ;
+[then]
+
+public
+
 \ The bytes at a multiple of MEM-64K. A build host runs this for every target,
-\ so the address decides: one off it is mapped MEM-64K - page longer, trimmed.
+\ so the answer's address, not the target, decides whether it realigns.
 : ALLOC-ALIGNED ( NUM:alloc-byte-len -- ^u8 NUM:alloc-byte-len )
    {: len :}
    len ALLOC-BYTES>N {: bytes:n :}
-   bytes MEM-ALLOC-PTR {: p:^ :}
-   p PTR>N MEM-64K 1- and 0= if p len exit then
-   p bytes RELEASE-RANGE
-   bytes page-bytes 1- + page-bytes negate and {: whole:n :}
-   whole MEM-64K + page-bytes - {: total:n :}
-   total MEM-ALLOC-PTR {: q:^ :}
-   q PTR>N negate MEM-64K 1- and {: head:n :}
-   total head - whole - {: tail:n :}
-   head 0 > if q head RELEASE-RANGE then
-   tail 0 > if q head + whole + tail RELEASE-RANGE then
-   q head + len ;
+   NEXT-ALIGNED @ {: next:n :}
+   next bytes + ALIGNED-END @ <= if next else MEM-ADDR-ANY then
+   bytes ASK {: p:^ :}
+   p PTR>N MEM-64K 1- and 0= if p else
+      p bytes RELEASE-RANGE
+      bytes page-bytes 1- + page-bytes negate and {: whole:n :}
+      whole SLACK + {: total:n :}
+      total MEM-ALLOC-PTR {: q:^ :}
+      q PTR>N negate MEM-64K 1- and {: head:n :}
+      total head - whole - {: tail:n :}
+      head 0 > if q head RELEASE-RANGE then
+      tail 0 > if q head + whole + tail RELEASE-RANGE then
+      q PTR>N total + ALIGNED-END !
+      q head +
+   then {: at:^ :}
+   at PTR>N bytes MEM-64K-SPAN-BYTES + NEXT-ALIGNED !
+   at len ;
 
 \ Callers name a raw size as the positive alloc role before the allocation
 \ sink.
