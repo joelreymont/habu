@@ -9623,10 +9623,32 @@ CHECKER-OWNER-ABI:BINDING-NAMES constant CTL-NAMES
    f CTL-ENTRY = IF s" entry" EXIT THEN
    s" " ;
 
+\ The control bits CTL-BIT>TAG$ gives a tag, each beside its tag's length;
+\ a cell's 64 bits bound the tables.
+create CTL-TAGGED 64 cells allot
+create CTL-TAG-LENS 64 cells allot
+variable CTL-TAGGED-N
+: CTL-TAGGED@ ( n -- n ) cells CTL-TAGGED + @ ;
+: CTL-TAG-PUT ( n -- )
+   {: bit:n :}
+   bit CTL-BIT>TAG$ STR:LEN {: u:n :}
+   u 0 = IF EXIT THEN
+   CTL-TAGGED-N @ {: k:n :}
+   bit k cells CTL-TAGGED + !  u k cells CTL-TAG-LENS + !
+   k 1 + CTL-TAGGED-N ! ;
+: CTL-TAGS-FILL ( -- )
+   0 CTL-TAGGED-N !  64 0 ?do i CTL-TAG-PUT loop ;
+CTL-TAGS-FILL
+
+\ The control flag tag s names, 0 when it names none.
 : TAG>CTL-FLAG ( str -- n )
    {: s:str :}
-   64 0 ?do
-      i CTL-BIT>TAG$ s STR:= IF 1 i lshift unloop EXIT THEN
+   CTL-TAGGED-N @ 0 ?do
+      i cells CTL-TAG-LENS + @ s STR:LEN = IF
+         i CTL-TAGGED@ CTL-BIT>TAG$ s STR:= IF
+            1 i CTL-TAGGED@ lshift unloop EXIT
+         THEN
+      THEN
    loop
    0 ;
 \ The facts a quotation type keeps of facts n: the statable ones, and
