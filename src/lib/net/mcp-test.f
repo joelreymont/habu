@@ -10,7 +10,8 @@
 \ wrapper in its place, and ADD-TOOL's rejections of a bad descriptor or inputSchema. A
 \ tools/call whose arguments, given or absent, break the inputSchema is a tool error that
 \ runs no body, from HANDLE and from ANSWER, as is a day that does not exist against
-\ format date from HANDLE, and params that name a member twice are
+\ format date from HANDLE; a number at an integer member reaches the body as its
+\ digits; and params that name a member twice are
 \ 400 -32600 with no id. ui:// resources: the resources capability, resources/list and
 \ resources/read in both eras, a read's Mcp-Name, a read without _meta, an unknown uri
 \ and one that is no string, an empty resources/templates/list, and ADD-RESOURCE's
@@ -480,6 +481,14 @@ TASK:MIN-STACK TASK:TASK STALLER
    200 SB$ ANSWERED
    STRICT-RAN atomic@ 1 T= ;
 
+: WHOLE-DIGITS ( -- )
+   s" a number at an integer member reaches the body as its digits" T-LABEL
+   LEGACY
+   S\" {\"jsonrpc\":\"2.0\",\"id\":76,\"method\":\"tools/call\",\"params\":{\"name\":\"whole\",\"arguments\":{\"n\":56265.0}}}" POST
+   SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":76,\"result\":{\"content\":[]," SB-APPEND
+   S\" \"structuredContent\":{\"data\":{\"n\":56265}},\"isError\":false}}" SB-APPEND
+   200 SB$ ANSWERED ;
+
 : DATED-REJECTED ( -- )
    s" a day that does not exist against format date is a tool error and the body does not run" T-LABEL
    LEGACY
@@ -822,6 +831,9 @@ TASK:MIN-STACK TASK:TASK STALLER
    s" {}" OUTPUT s" true}},{" W+
    S\" \"name\":\"dated\",\"description\":\"Answer a day.\",\"inputSchema\":" W+
    S\" {\"type\":\"object\",\"properties\":{\"day\":{\"type\":\"string\",\"format\":\"date\"}}}," W+
+   s" {}" OUTPUT s" true}},{" W+
+   S\" \"name\":\"whole\",\"description\":\"Echo a whole number.\",\"inputSchema\":" W+
+   S\" {\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}}," W+
    s" {}" OUTPUT s" true}}" W+ ;
 
 \ Every tool the open phase registers, as tools/list answers them, before the
@@ -1168,6 +1180,11 @@ $4000000 constant HUGE-BYTES
 : ADD-DATED ( -- )
    S\" {\"name\":\"dated\",\"description\":\"Answer a day.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"day\":{\"type\":\"string\",\"format\":\"date\"}}},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
    [: drop 1 DATED-RAN atomic! S\" {\"ran\":true}" MCP:RESULT ;] MCP:ADD-TOOL ;
+
+\ A tool that echoes its arguments, one integer n.
+: ADD-WHOLE ( -- )
+   S\" {\"name\":\"whole\",\"description\":\"Echo a whole number.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"n\":{\"type\":\"integer\"}}},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
+   [: MCP:RESULT ;] MCP:ADD-TOOL ;
 
 : ADD-LATE ( -- )
    S\" {\"name\":\"late\",\"description\":\"Registered while serving.\",\"inputSchema\":{\"type\":\"object\"},\"outputSchema\":{},\"annotations\":{\"readOnlyHint\":true}}"
@@ -2552,7 +2569,7 @@ HB-TARGET-WINDOWS? [if]
    GUIDE$ MCP:INSTRUCTIONS!
    BIG-FILL
    ADD-ECHO ADD-REJECT ADD-RAW ADD-SILENT ADD-BIG ADD-HUGE ADD-STALL ADD-SHAPE ADD-WIDGET ADD-PICK
-   ADD-FRAMED ADD-PICTURED ADD-KEYED ADD-STRICT ADD-DATED ADD-METHODS
+   ADD-FRAMED ADD-PICTURED ADD-KEYED ADD-STRICT ADD-DATED ADD-WHOLE ADD-METHODS
    s" ADD-METHOD rejects a method Habu answers" T-LABEL
    [: s" tools/call" ADD-EMPTY ;] MCP:E-DUPLICATE TTHROWSQ
    s" ADD-METHOD rejects a registered method" T-LABEL
@@ -2630,7 +2647,7 @@ HB-TARGET-WINDOWS? [if]
    LEGACY-INITIALIZE LEGACY-INITIALIZED MODERN-DISCOVER UNSUPPORTED
    METHOD-MISMATCH UNACCEPTED UNKNOWN-METHOD ERA-METHODS METHOD-ANSWERED METHOD-FAILED
    METHOD-UNSHAPED METHOD-NOTIFIED UNKNOWN-TOOL LONG-UNKNOWN TOOL-ERROR
-   STRICT-REJECTED DATED-REJECTED
+   STRICT-REJECTED DATED-REJECTED WHOLE-DIGITS
    TOOL-RESULT SHAPE-RESULT SHAPE-NOT-OBJECT META-LEGACY META-MODERN META-EMPTY
    META-NOT-OBJECT META-REPEATED META-SERVER-INFO
    BLOCKS-LEGACY BLOCKS-MODERN BLOCKS-OWN-TEXT BLOCKS-EMPTY BLOCKS-REJECTIONS BAD-ENVELOPE NULL-ID RESPONSE-SENT

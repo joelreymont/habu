@@ -39,13 +39,14 @@
 \ METHOD-ERROR's JSON-RPC error; its throw is answered -32603 as a tool body's is,
 \ its message the code with its declared name and text,
 \ and a notification of one gets no reply.
-\ A tool body gets the arguments' object, borrowed for the call, and gives its
+\ A tool body gets the arguments' object, borrowed for the call, as sent but each number
+\ its inputSchema types integer and not number written as its digits, and gives its
 \ result once through RESULT, RESULT-META to give the result a _meta object, RESULT-CONTENT
 \ to give the result's content blocks, or RESULT-ERROR for a tool error, rejected arguments
 \ included; bodies may run at once on several connection tasks.
 \ ADD-TOOL compiles the inputSchema with JSON-SCHEMA:COMPILE-ASSERTING, its
 \ root typed "object", and a tools/call whose arguments break it is a tool
-\ error before the body runs, its text `arguments` and VALID?'s. A tool
+\ error before the body runs, its text `arguments` and the violation. A tool
 \ result's JSON goes only in structuredContent, as itself when its output
 \ schema's "type" is "object"; any other schema describes that JSON as
 \ structuredContent's "data", and tools/list shows that wrapper in the
@@ -275,8 +276,9 @@ STRUCTURE exchange DERIVE addr
    \ Where a method error's message is copied for its log line, written after
    \ the body returns.
    FIELD error-texts nullable<VEC:vector<u8>>
-   \ Where a tools/call's arguments' violation is written.
-   FIELD violations nullable<VEC:vector<u8>>
+   \ Where a tools/call's arguments are checked: `arguments`, then their
+   \ violation or the text ADMIT gives them, which the body borrows.
+   FIELD checked nullable<VEC:vector<u8>>
    \ Where a tool error's text is copied for LOG's debug line.
    FIELD tool-errors nullable<VEC:vector<u8>>
    \ A decoded Mcp-Name.
@@ -319,7 +321,7 @@ TASK:+USER OWN nullable<exchange>
    {: w:^ :}
    w EXCHANGE-FAULT-TEXTS DROP-VEC
    w EXCHANGE-ERROR-TEXTS DROP-VEC
-   w EXCHANGE-VIOLATIONS DROP-VEC
+   w EXCHANGE-CHECKED DROP-VEC
    w EXCHANGE-TOOL-ERRORS DROP-VEC
    w EXCHANGE-NAMES DROP-VEC ;
 
@@ -1303,16 +1305,16 @@ TASK:+USER OWN nullable<exchange>
    text RECORD EXCHANGE-TEXT !
    METHOD-REPLY GOOD SEND ;
 
-\ The message's violation vector.
-: VIOLATION ( -- ^VEC:vector<u8> ) RECORD EXCHANGE-VIOLATIONS MADE-VEC ;
+\ The message's vector its tools/call's arguments are checked in.
+: CHECKED ( -- ^VEC:vector<u8> ) RECORD EXCHANGE-CHECKED MADE-VEC ;
 
-\ Whether the arguments satisfy the tool's inputSchema; false gives the tool
-\ error `arguments` and the violation.
-: ADMITTED? ( str n -- bool )
+\ Whether the arguments satisfy the tool's inputSchema, with the text ADMIT
+\ gives them; false gives the tool error `arguments` and the violation.
+: ADMITTED? ( str n -- str bool )
    {: args:str idx:n :}
-   VIOLATION {: v:^ :}
+   CHECKED {: v:^ :}
    v 0 VEC:RESIZE  s" arguments" v VEC:APPEND
-   args JSON:PARSE idx TOOL-INPUT @ v JSON-SCHEMA:VALID?
+   args JSON:PARSE idx TOOL-INPUT @ v JSON-SCHEMA:ADMIT
    dup if exit then
    v VEC:BYTES TOOL-ERROR ;
 
@@ -1329,11 +1331,11 @@ TASK:+USER OWN nullable<exchange>
    TOOL-OF {: idx:n :}
    idx 0< if UNKNOWN-TOOL SEND exit then
    idx SHOWN? 0= if UNKNOWN-TOOL SEND exit then
-   ARGUMENTS {: args:str :}
+   ARGUMENTS {: sent:str :}
    idx RECORD EXCHANGE-CALLED !
    TURN-CALL MOVE-STAGE
-   args idx ADMITTED? 0= if exit then
-   args idx TOOL-BODY @ execute
+   sent idx ADMITTED? 0= if drop exit then
+   idx TOOL-BODY @ execute
    STAGE-CALLING STAGE? if E-STATE throw then ;
 
 

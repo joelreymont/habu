@@ -2,7 +2,8 @@
 \ consumers register and each rejected schema's text; through
 \ JSON-SCHEMA:COMPILE-ASSERTING: format date, and other formats read past;
 \ values through JSON-SCHEMA:VALID?, each violation's text, definitions by
-\ $ref among them.
+\ $ref among them; through JSON-SCHEMA:ADMIT, the text with each number an
+\ integer place takes written as its digits.
 \ Run: bin/hb --load src/lib/json-schema-test.f
 
 require src/lib/error.f
@@ -474,6 +475,45 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
    s" : expected a value exactly one schema of `oneOf` takes, found `0`, which schemas [0], [2] and [3] take; send a value only one of them takes"
    FAILS ;
 
+\ The value against the schema: ADMIT's verdict and text.
+: ADMITTED ( str str ^ARENA:arena -- str bool ) {: v:str s:str a:^ :}
+   v JSON:PARSE  s a PARSED  VIOLATION @ JSON-SCHEMA:ADMIT ;
+
+\ The value is admitted with exactly the text given.
+: ADMITS ( str str str -- ) {: s:str v:str w:str :}
+   VIOLATION @ 0 VEC:RESIZE
+   v s [: ADMITTED ;] ARENA:WITH TTRUE  w T$= ;
+
+\ The value is not admitted: no text, and VALID?'s violation.
+: UNADMITTED ( str str str -- ) {: s:str v:str w:str :}
+   VIOLATION @ 0 VEC:RESIZE
+   v s [: ADMITTED ;] ARENA:WITH TFALSE  s" " T$=  VIOLATION$ w T$= ;
+
+: DIGITS ( -- )
+   s" ADMIT writes an integer member as digits, a number member as sent" T-LABEL
+   s\" {\"properties\":{\"n\":{\"type\":\"integer\"},\"e\":{\"type\":\"integer\"},\"m\":{\"type\":\"integer\"},\"z\":{\"type\":\"integer\"},\"x\":{\"type\":\"number\"}}}"
+   s\" {\"n\": 56265.0, \"e\":1e3,\"m\":5.62650e4,\"z\":-0.0,\"x\":2.0}"
+   s\" {\"n\": 56265, \"e\":1000,\"m\":56265,\"z\":0,\"x\":2.0}"
+   ADMITS
+   s" ADMIT writes an integer element as digits" T-LABEL
+   s\" {\"type\":\"array\",\"items\":{\"type\":\"integer\"}}"
+   s" [56265.0, 7]" s" [56265, 7]" ADMITS
+   s" ADMIT writes a number of type integer or null as digits, null as sent" T-LABEL
+   s\" {\"type\":[\"integer\",\"null\"]}" s" 7.0" s" 7" ADMITS
+   s\" {\"type\":[\"integer\",\"null\"]}" s" null" s" null" ADMITS
+   s" ADMIT keeps a number an anyOf alternative types number" T-LABEL
+   s\" {\"anyOf\":[{\"type\":\"integer\"},{\"type\":\"number\"}]}"
+   s" 2.0" s" 2.0" ADMITS
+   s" ADMIT rejects a fraction at an integer place as VALID? does" T-LABEL
+   s\" {\"type\":\"integer\"}" s" 5.5"
+   s" : expected a value of type `integer`, found `5.5`; send a whole number"
+   UNADMITTED
+   s" ADMIT reads anyOf and oneOf by the alternatives that pass" T-LABEL
+   s\" {\"properties\":{\"c\":{\"type\":\"integer\",\"anyOf\":[{\"minimum\":0}]},\"d\":{\"oneOf\":[{\"type\":\"integer\"},{\"type\":\"string\"}]}},\"anyOf\":[{\"properties\":{\"a\":{\"type\":\"integer\"},\"b\":{\"type\":\"integer\"}}},{\"properties\":{\"b\":{\"type\":\"integer\"}}},{\"properties\":{\"b\":{\"type\":\"number\"}},\"required\":[\"z\"]}]}"
+   s\" {\"a\":1.0,\"b\":2.0,\"c\":3.0,\"d\":4.0}"
+   s\" {\"a\":1.0,\"b\":2,\"c\":3,\"d\":4}"
+   ADMITS ;
+
 \ Zen's drawing reply schema, its src/document/distill-pdf.f DS-SCHEMA$.
 : DRAWING$ ( -- str )
    S\" {\qtype\q:\qobject\q,\qadditionalProperties\q:false,\qrequired\q:[\qreadings\q],\qproperties\q:{\qreadings\q:{\qtype\q:\qarray\q,\qitems\q:{\qtype\q:\qobject\q,\qadditionalProperties\q:false,\qrequired\q:[\qn\q,\qmeasure\q,\qrange\q,\qof\q,\qat\q],\qproperties\q:{\qn\q:{\qtype\q:\qinteger\q},\qmeasure\q:{\qenum\q:[\qlength\q,\qwidth\q,\qheight\q,\qdepth\q,\qthickness\q,\qdistance\q,\qangle\q,\qdiameter\q,\qradius\q,\qtolerance\q,\qnumber\q]},\qrange\q:{\qanyOf\q:[{\qtype\q:\qnull\q},{\qtype\q:\qobject\q,\qadditionalProperties\q:false,\qrequired\q:[\qleast\q,\qgreatest\q],\qproperties\q:{\qleast\q:{\qtype\q:\qstring\q},\qgreatest\q:{\qtype\q:\qstring\q}}}]},\qof\q:{\qanyOf\q:[{\qtype\q:\qnull\q},{\q$ref\q:\q#/$defs/one_line\q}]},\qat\q:{\qanyOf\q:[{\qtype\q:\qnull\q},{\q$ref\q:\q#/$defs/one_line\q}]}}}}},\q$defs\q:{\qone_line\q:{\qtype\q:\qstring\q,\qpattern\q:\q^[^\\\\r\\\\n]*\\\\S[^\\\\r\\\\n]*$\q}}}" ;
@@ -541,7 +581,7 @@ TYPED-VARIABLE NESTED ^VEC:vector<u8>
    T-RESET
    TAKEN REJECTED
    VIOLATION MAKE
-   SAPD VALUES ARRAYS DEEP DEEP-CHOICES CHOICES REFS DATES
+   SAPD VALUES ARRAYS DEEP DEEP-CHOICES CHOICES DIGITS REFS DATES
    VIOLATION UNMAKE
    T-REPORT ;
 

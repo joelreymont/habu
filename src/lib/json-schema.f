@@ -1,6 +1,7 @@
 \ json-schema.f - JSON Schema, package JSON-SCHEMA: COMPILE and
 \ COMPILE-ASSERTING read a schema, a JSON:value, into nodes that state what a
-\ JSON value must be; VALID? checks a value against them.
+\ JSON value must be; VALID? checks a value against them, and ADMIT also
+\ gives the value's text with its integers written as digits.
 \
 \ CONTRACT. COMPILE takes one schema object of the 2020-12 dialect. Its
 \ keywords with a rule are type, enum, minimum, maximum, minLength,
@@ -43,6 +44,14 @@
 \ larger one is of type number only. A failed anyOf or oneOf lists each
 \ alternative's violation on a line of its own, `[i]` and the violation, its
 \ place below the value's.
+\ ADMIT judges as VALID? does, and when the value satisfies the schema it
+\ also gives the value's text with each whole number that a schema judging
+\ it types integer, and none types number, written as its digits, `-` and
+\ digits only: 56265.0, 5.62650e4 and 1e3 as 56265, 56265 and 1000, -0.0 as
+\ 0. An anyOf or a oneOf types a number integer when each alternative the
+\ value satisfies does, and number when one does. Every other byte is as
+\ sent, a number no schema types or one typed number included. False gives
+\ an empty text.
 \ VALID? makes no nested call per value: JSON:WALK gives the value's events
 \ in one pass, and each value being judged is a place on a lane, a stack in
 \ the scratch arena with its own violation text, so memory, not the machine
@@ -59,12 +68,19 @@
 \ failed lane's text into its own, the lane's pieces linked, not copied.
 \ A schema node is live once per value for each way `$ref`, `anyOf` and
 \ `oneOf` lead to it from the value's node, which COMPILE keeps finite, so
-\ memory bounds the live lanes.
+\ memory bounds the live lanes. A place notes on its lane, at its scalar, a
+\ whole number its node types integer or number and that is written other
+\ than as its digits. A place that passes merges into its lane's notes
+\ those of its passing alternatives' lanes, met: integer where each of
+\ those lanes notes it integer, number where one notes it number. ADMIT
+\ writes the root lane's notes after the walk.
 \ STORAGE CLASS. CALLER-OWNED: the nodes, their name maps, the decoded names
 \ and each pattern's decoded text and program lie in the arena COMPILE or
 \ COMPILE-ASSERTING was given, read-only after it; they borrow the schema
-\ text, which must outlive the schema. VALID?'s scratch is one ARENA:WITH, so
-\ calls on several threads at once are safe.
+\ text, which must outlive the schema. ADMIT appends its text to the
+\ caller's vector, after what it held, and gives it there: it stays valid
+\ until the vector changes. VALID?'s and ADMIT's scratch is one ARENA:WITH,
+\ so calls on several threads at once are safe.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -1018,7 +1034,7 @@ CAST: >DEFINITION ( n -- ^definition )
 ENUM judging value members member elements element pass skip mistyped
    any-of one-of close ;ENUM
 
-\ walk: one VALID? call. lanes to last chains the live lanes by next, each
+\ walk: one JUDGE call. lanes to last chains the live lanes by next, each
 \ after the lane whose place opened it; spare chains closed places by outer.
 \ idle chains ended lanes to reuse by next.
 \ lane: a stack of places and the text its pieces hold, first to last; before
@@ -1026,6 +1042,16 @@ ENUM judging value members member elements element pass skip mistyped
 \ piece: the first of lane's pieces, which ADD-LANE may link after another's.
 \ place: one value judged against node; a container's value and text are set
 \ at its close. Text counts: mark at the push, path-end after its path.
+\ note: a whole number a lane's place types integer or number, written other
+\ than as its digits: text as sent, whole its value; integer unless a judge
+\ of it types it number. A lane's notes come the latest in the text first.
+STRUCTURE note DERIVE addr
+   FIELD next nullable<note>
+   FIELD text str
+   FIELD whole n
+   FIELD integer bool
+;STRUCTURE
+
 MUTUAL walk lane piece place
 STRUCTURE walk DERIVE addr
    FIELD scratch ^ARENA:arena
@@ -1044,6 +1070,7 @@ STRUCTURE lane DERIVE addr
    FIELD next nullable<lane>
    FIELD prev nullable<lane>
    FIELD sibling nullable<lane>
+   FIELD notes nullable<note>
 ;STRUCTURE
 STRUCTURE piece DERIVE addr
    FIELD next nullable<piece>
@@ -1077,6 +1104,7 @@ ARENA WALKS walk
 ARENA LANES lane
 ARENA PIECES piece
 ARENA PLACES place
+ARENA NOTES note
 
 \ The vector the place's lane writes its text to.
 : OUT ( ^place -- ^VEC:vector<u8> ) PLACE-LANE @ LANE-LAST @ PIECE-TEXT @ ;
@@ -1156,7 +1184,8 @@ ARENA PLACES place
    p PIECE-NEXT @ begin IDLE-NEXT 0= until drop
    p PIECE-TEXT @ 0 VEC:RESIZE  NULLABLE:NONE p PIECE-NEXT !
    p ln LANE-LAST !  0 ln LANE-BEFORE !  false ln LANE-VERDICT !
-   NULLABLE:NONE ln LANE-TOP !  NULLABLE:NONE ln LANE-SIBLING ! ;
+   NULLABLE:NONE ln LANE-TOP !  NULLABLE:NONE ln LANE-SIBLING !
+   NULLABLE:NONE ln LANE-NOTES ! ;
 
 : REUSE-LANE ( ^lane ^walk -- ^lane ) {: ln:^ w:^ :}
    ln LANE-NEXT @ w WALK-IDLE !
@@ -1886,6 +1915,126 @@ ARENA TABLES table
    k pl PLACE-NODE @ BROKEN-BOUND {: lim:n most:bool bad:bool :}
    bad if pl PLACE-PATH-END @ pl BACK  lim k most pl COUNT-SAYS then ;
 
+\ ---- digits ----------------------------------------------------------------
+
+\ A whole number the node types integer or number, written other than as
+\ its digits, noted on the place's lane.
+: TAKE-NOTE ( JSON:value n ^node ^place -- ) {: v bits:n nd:^ pl:^ :}
+   bits INTEGER-BIT and 0= if exit then
+   nd NODE-TYPES @ INTEGER-BIT NUMBER-BIT or and {: t:n :}
+   t 0= if exit then
+   v JSON:>N {: k:n :}  v JSON:TEXT$ {: sent:str :}
+   sent k FMT:INT$ STR:= if exit then
+   pl PLACE-WALK @ WALK-SCRATCH @ NOTES-NEW {: r:^ :}
+   sent r NOTE-TEXT !  k r NOTE-WHOLE !
+   t INTEGER-BIT = r NOTE-INTEGER !
+   pl PLACE-LANE @ {: ln:^ :}
+   ln LANE-NOTES @ r NOTE-NEXT !  r NULLABLE:SOME ln LANE-NOTES ! ;
+
+\ merge: lists a and b, each the latest number first, joined into one after
+\ the tail, its last note. Under meet a number only one list notes is
+\ dropped when it is integer: meet keeps integer what each list does.
+STRUCTURE merge DERIVE addr
+   FIELD tail ^note
+   FIELD a nullable<note>
+   FIELD b nullable<note>
+   FIELD meet bool
+;STRUCTURE
+
+ARENA MERGES merge
+
+: LINK-TAIL ( ^note ^merge -- ) {: r:^ m:^ :}
+   r NULLABLE:SOME m MERGE-TAIL @ NOTE-NEXT !  r m MERGE-TAIL ! ;
+
+: SWAP-LISTS ( ^merge -- ) {: m:^ :}
+   m MERGE-A @  m MERGE-B @  m MERGE-A !  m MERGE-B ! ;
+
+\ b's head r, a number a does not note, taken.
+: TAKE-B ( ^note ^merge -- ) {: r:^ m:^ :}
+   r NOTE-NEXT @ m MERGE-B !
+   m MERGE-MEET @ r NOTE-INTEGER @ and if exit then
+   r m LINK-TAIL ;
+
+\ a's head r and b's q, one number: integer when both are.
+: TAKE-BOTH ( ^note ^note ^merge -- ) {: r:^ q:^ m:^ :}
+   r NOTE-NEXT @ m MERGE-A !  q NOTE-NEXT @ m MERGE-B !
+   r NOTE-INTEGER @ q NOTE-INTEGER @ and r NOTE-INTEGER !
+   r m LINK-TAIL ;
+
+\ a's head r and b's q: the later number taken, or both as one.
+: TAKE-LATER ( ^note ^note ^merge -- ) {: r:^ q:^ m:^ :}
+   r NOTE-TEXT @ STR:DATA  q NOTE-TEXT @ STR:DATA - {: d:n :}
+   d 0= if r q m TAKE-BOTH exit then
+   d 0 > if m SWAP-LISTS r m TAKE-B exit then
+   q m TAKE-B ;
+
+\ With a done, b linked whole, or taken note by note under meet; false
+\ once the merge is done.
+: B-ALONE ( ^merge -- bool ) {: m:^ :}
+   m MERGE-B @ {: rest :}
+   m MERGE-TAIL @ {: tail:^ :}
+   m MERGE-MEET @ 0= if rest tail NOTE-NEXT ! false exit then
+   rest MATCH nullable
+      none OF NULLABLE:NONE tail NOTE-NEXT ! false ENDOF
+      some OF m TAKE-B true ENDOF
+   ;MATCH ;
+
+: MERGE-STEP ( ^merge -- bool ) {: m:^ :}
+   m MERGE-A @ MATCH nullable
+      none OF m B-ALONE ENDOF
+      some OF {: r:^ :}
+         m MERGE-B @ MATCH nullable
+            none OF m SWAP-LISTS m B-ALONE ENDOF
+            some OF r swap m TAKE-LATER true ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+\ Lists a and b merged, s the scratch arena.
+: MERGE ( nullable<note> nullable<note> bool ^ARENA:arena -- nullable<note> )
+   {: a b meet:bool s:^ :}
+   s NOTES-NEW {: head:^ :}  s MERGES-NEW {: m:^ :}
+   head m MERGE-TAIL !  a m MERGE-A !  b m MERGE-B !
+   meet m MERGE-MEET !
+   begin m MERGE-STEP 0= until
+   head NOTE-NEXT @ ;
+
+\ Lane nx's notes met with acc when it passed, started once acc holds a
+\ passing lane's; the next lane and true, or false after the last.
+: MEET-NEXT ( nullable<note> bool nullable<lane> ^ARENA:arena
+   -- nullable<note> bool nullable<lane> bool )
+   {: acc started:bool nx s:^ :}
+   nx MATCH nullable
+      none OF acc started nx false ENDOF
+      some OF {: ln:^ :}
+         ln LANE-NOTES @ {: own :}  ln LANE-SIBLING @ {: up :}
+         ln LANE-VERDICT @ 0= if acc started up true exit then
+         NULLABLE:NONE ln LANE-NOTES !
+         started if acc own true s MERGE else own then  true up true
+      ENDOF
+   ;MATCH ;
+
+\ The notes of the lanes from ln on that passed, met.
+: MET ( ^lane ^ARENA:arena -- nullable<note> ) {: ln:^ s:^ :}
+   NULLABLE:NONE false ln NULLABLE:SOME
+   begin s MEET-NEXT 0= until drop drop ;
+
+\ The passing lanes' notes from nx on joined to the place's lane's.
+: JOIN-LANES ( nullable<lane> ^place -- ) {: nx pl:^ :}
+   nx MATCH nullable
+      none OF ENDOF
+      some OF {: ln:^ :}
+         pl PLACE-LANE @ {: own:^ :}
+         pl PLACE-WALK @ WALK-SCRATCH @ {: s:^ :}
+         own LANE-NOTES @  ln s MET  false s MERGE  own LANE-NOTES !
+      ENDOF
+   ;MATCH ;
+
+\ The place passes, its alternatives' notes on its lane.
+: PASS ( ^place -- ) {: pl:^ :}
+   pl PLACE-ANY-OF @ pl JOIN-LANES  pl PLACE-ONE-OF @ pl JOIN-LANES
+   true pl DECIDE ;
+
 \ ---- anyOf and oneOf --------------------------------------------------------
 
 : ANY-OF$ ( -- str ) s" one schema of `anyOf` takes" ;
@@ -2008,14 +2157,14 @@ ARENA TABLES table
 \ none lists their violations, more names them.
 : ONE-OF-LANES ( ^lane ^place -- ) {: ln:^ pl:^ :}
    ln PASSING {: k:n :}
-   k 1 = if true pl DECIDE exit then
+   k 1 = if pl PASS exit then
    k 0= if ONE-OF$ pl CHOICE-HEAD  ln pl SAY-ALTERNATIVES
    else ln pl AMBIGUOUS then
    false pl DECIDE ;
 
 : ONE-OF-STEP ( ^place -- ) {: pl:^ :}
    pl PLACE-ONE-OF @ MATCH nullable
-      none OF true pl DECIDE ENDOF
+      none OF pl PASS ENDOF
       some OF pl ONE-OF-LANES ENDOF
    ;MATCH ;
 
@@ -2027,13 +2176,14 @@ ARENA TABLES table
    bits STRING-BIT = if nd pl STRING-OK? exit then
    true ;
 
-\ A scalar's type, enum, then its kind's rules.
+\ A scalar's type, enum, then its kind's rules; then its note.
 : SCALAR-STEP ( JSON:value ^place -- ) {: v pl:^ :}
    pl PLACE-NODE @ {: nd:^ :}
    v pl KEEP  v SCALAR-TYPES {: bits:n :}  bits pl PLACE-KIND !
    bits nd TYPED? 0= if nd pl WRONG-TYPE false pl DECIDE exit then
    nd pl ENUM-OK? 0= if false pl DECIDE exit then
    bits nd pl KIND-OK? 0= if false pl DECIDE exit then
+   v bits nd pl TAKE-NOTE
    pl OPEN-LANES  JUDGING-ANY-OF pl PLACE-PHASE ! ;
 
 \ A container's `{` or `[`: a type the node does not name is written at
@@ -2211,15 +2361,67 @@ ARENA TABLES table
    ln LANE-FIRST @ {: p:^ :}
    p PIECE-NEXT @ begin p PIECE-TEXT @ APPEND-NEXT 0= until drop ;
 
-\ s is the scratch arena.
-: WALK-ROOT ( JSON:value schema ^VEC:vector<u8> ^ARENA:arena -- bool )
-   {: v sc buf:^ s:^ :}
+\ Note nx first of the notes done, its next and true, or false after the
+\ last.
+: REVERSE-STEP ( nullable<note> nullable<note>
+   -- nullable<note> nullable<note> bool )
+   {: done nx :}
+   nx MATCH nullable
+      none OF done nx false ENDOF
+      some OF {: r:^ :}
+         r NOTE-NEXT @ {: up :}
+         done r NOTE-NEXT !  r NULLABLE:SOME up true
+      ENDOF
+   ;MATCH ;
+
+\ The notes the other way round: the earliest number first.
+: REVERSED ( nullable<note> -- nullable<note> )
+   NULLABLE:NONE swap begin REVERSE-STEP 0= until drop ;
+
+\ The bytes from p to q appended.
+: BETWEEN ( ^u8 ^u8 ^VEC:vector<u8> -- ) {: p:^ q:^ buf:^ :}
+   p  q p -  >str buf VEC:APPEND ;
+
+\ From p, the text up to note nx's number and, when integer, its digits;
+\ where the text goes on, the next note and true, or false after the last.
+: WRITE-NEXT ( ^u8 nullable<note> ^VEC:vector<u8>
+   -- ^u8 nullable<note> bool )
+   {: p:^ nx buf:^ :}
+   nx MATCH nullable
+      none OF p nx false ENDOF
+      some OF {: r:^ :}
+         r NOTE-NEXT @ {: up :}  r NOTE-TEXT @ {: t:str :}
+         r NOTE-INTEGER @ 0= if p up true exit then
+         p t STR:DATA buf BETWEEN
+         r NOTE-WHOLE @ FMT:INT$ buf VEC:APPEND
+         t STR:DATA t STR:LEN +  up true
+      ENDOF
+   ;MATCH ;
+
+\ The value's text appended, each number noted integer as its digits.
+: WRITE ( JSON:value nullable<note> ^VEC:vector<u8> -- ) {: v nx buf:^ :}
+   v JSON:TEXT$ {: t:str :}
+   t STR:DATA nx REVERSED begin buf WRITE-NEXT 0= until drop {: p:^ :}
+   p  t STR:DATA t STR:LEN +  buf BETWEEN ;
+
+\ s is the scratch arena; admit appends the text ADMIT gives.
+: WALK-ROOT ( JSON:value schema ^VEC:vector<u8> bool ^ARENA:arena -- bool )
+   {: v sc buf:^ admit:bool s:^ :}
    s WALKS-NEW {: w:^ :}
    s w WALK-SCRATCH !
    buf w NEW-LANE {: ln:^ :}
    sc SCHEMA-UNMAKE ln OPEN-PLACE drop
    w v [: FEED ;] JSON:WALK drop
-   ln FLATTEN  ln LANE-VERDICT @ ;
+   ln FLATTEN  ln LANE-VERDICT @ {: ok:bool :}
+   ok admit and if v ln LANE-NOTES @ buf WRITE then  ok ;
+
+: JUDGE ( JSON:value schema ^VEC:vector<u8> bool -- bool )
+   {: v sc buf:^ admit:bool :}
+   buf VEC:COUNT {: at:n :}
+   false [: drop v sc buf admit [: WALK-ROOT ;] ARENA:WITH ;] catch
+   {: ok code:n :}
+   code 0= if ok exit then
+   buf at VEC:RESIZE  code throw ;
 
 : BUILT ( JSON:value ^ARENA:arena bool -- schema )
    {: v a:^ asserts:bool :}
@@ -2231,11 +2433,11 @@ public
 
 : COMPILE-ASSERTING ( JSON:value ^ARENA:arena -- schema ) true BUILT ;
 
-: VALID? ( JSON:value schema ^VEC:vector<u8> -- bool ) {: v sc buf:^ :}
+: VALID? ( JSON:value schema ^VEC:vector<u8> -- bool ) false JUDGE ;
+
+: ADMIT ( JSON:value schema ^VEC:vector<u8> -- str bool ) {: v sc buf:^ :}
    buf VEC:COUNT {: at:n :}
-   false [: drop v sc buf [: WALK-ROOT ;] ARENA:WITH ;] catch
-   {: ok code:n :}
-   code 0= if ok exit then
-   buf at VEC:RESIZE  code throw ;
+   v sc buf true JUDGE 0= if s" " false exit then
+   buf VEC:BYTES at  buf VEC:COUNT at -  STR:SLICE true ;
 
 ;package
