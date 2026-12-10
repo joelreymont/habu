@@ -1460,6 +1460,8 @@ TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXKA-P
 TABLE-BASE QXOG-P   \ the OCC-GEN of the walk that found nothing under each quotation
 TABLE-BASE QXCPG-P   \ the TWALK-GEN of the E-COPY that last copied each quotation term
 TABLE-BASE QXCPO-P   \ the node offset that copy answered
+TABLE-BASE QXWG-P   \ the TWALK-GEN of the walk that last passed each quotation term
+TABLE-BASE QXWC-P   \ the context that walk passed it with
 variable QE-CAP
 }SCRATCH
 : QEA ( -- ^n ) QEA-P @ ;
@@ -1477,6 +1479,8 @@ variable QE-CAP
 : QXOG ( -- ^n ) QXOG-P @ ;
 : QXCPG ( -- ^n ) QXCPG-P @ ;
 : QXCPO ( -- ^n ) QXCPO-P @ ;
+: QXWG ( -- ^n ) QXWG-P @ ;
+: QXWC ( -- ^n ) QXWC-P @ ;
 
 : QE-ENSURE ( n -- ) {: need:n :}
    need QE-CAP @ <= IF exit THEN
@@ -1490,6 +1494,8 @@ variable QE-CAP
    QXOG-P @ QE-CAP @ cells nc cells SR-GROW QXOG-P !
    QXCPG-P @ QE-CAP @ cells nc cells SR-GROW QXCPG-P !
    QXCPO-P @ QE-CAP @ cells nc cells SR-GROW QXCPO-P !
+   QXWG-P @ QE-CAP @ cells nc cells SR-GROW QXWG-P !
+   QXWC-P @ QE-CAP @ cells nc cells SR-GROW QXWC-P !
    nc QE-CAP ! ;
 
 \ Unification trail: one entry (id << 4 | tag) per binding, compression link, provenance,
@@ -3839,19 +3845,19 @@ variable TWALK-D
    THEN ;
 : TWALK-SHALLOWER ( -- ) TWALK-D @ 1 - TWALK-D ! ;
 
-\ A walk stamps a param term only after its arguments' visit finished without
+\ A walk stamps a param or quotation term only after its visit finished without
 \ an early exit, so a repeat visit in that context answers as that one did.
+: TWALK-CELLS ( n -- ^n ^n ) {: x:n :}
+   x PAY cells {: off:n :}
+   x TAG T-QUOT = IF off QXWG +  off QXWC + EXIT THEN
+   off PARAMWG +  off PARAMWC + ;
 : TWALK-PASSED? ( n n -- bool ) {: x:n ctx:n :}
-   x PAY {: pid:n :}
-   pid cells PARAMWG + @ TWALK-GEN @ =  pid cells PARAMWC + @ ctx =  and ;
+   x TWALK-CELLS @ ctx =  swap @ TWALK-GEN @ =  and ;
 : TWALK-PASS ( n n -- ) {: x:n ctx:n :}
-   x PAY {: pid:n :}
-   TWALK-GEN @ pid cells PARAMWG + !  ctx pid cells PARAMWC + ! ;
+   x TWALK-CELLS ctx swap !  TWALK-GEN @ swap ! ;
 \ The context this walk passed x with; -1 when it has not.
-: TWALK-CTX ( n -- n ) {: x:n :}
-   x PAY {: pid:n :}
-   pid cells PARAMWG + @ TWALK-GEN @ <> IF -1 EXIT THEN
-   pid cells PARAMWC + @ ;
+: TWALK-CTX ( n -- n )
+   TWALK-CELLS swap @ TWALK-GEN @ <> IF drop -1 EXIT THEN @ ;
 
 : E-RES ( n -- n ) {: x:n :}
    x TAG S-ROW = x TAG S-PUSH = or if x R-RES else x T-RES then ;
@@ -3874,30 +3880,30 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
       REPEAT 2drop EXIT
    THEN
    lvl 1 + {: in:n :}
-   x TAG T-QUOT = IF
-      x Q>DIN in RECURSE  x Q>DOUT in RECURSE
-      x Q>RIN in RECURSE  x Q>ROUT in RECURSE  EXIT
-   THEN
    x TAG T-PTR = IF x PTR>INNER in RECURSE EXIT THEN
    x TAG T-FORALL = IF
       x F>BODY in RECURSE  x F>PARENT in RECURSE  x F>SECOND in RECURSE  EXIT
    THEN
-   x TAG T-PARAM = IF
-      \ A param term's height answers a repeat visit only where the walk is not cut,
-      \ so a depth past EFFECT-DEPTH-MAX is counted as a fresh walk counts it.
-      x TWALK-CTX {: h:n :}
-      h 0 >=  lvl h + EFFECT-DEPTH-MAX <=  and IF
-         lvl h + TD-MAX @ max TD-MAX !  EXIT
-      THEN
-      TD-MAX @ {: outer:n :}  lvl TD-MAX !
+   x TAG T-QUOT = x TAG T-PARAM = or 0= IF EXIT THEN
+   \ A param or quotation term's height answers a repeat visit only where the
+   \ walk is not cut, so a depth past EFFECT-DEPTH-MAX is counted afresh.
+   x TWALK-CTX {: h:n :}
+   h 0 >=  lvl h + EFFECT-DEPTH-MAX <=  and IF
+      lvl h + TD-MAX @ max TD-MAX !  EXIT
+   THEN
+   TD-MAX @ {: outer:n :}  lvl TD-MAX !
+   x TAG T-QUOT = IF
+      x Q>DIN in RECURSE  x Q>DOUT in RECURSE
+      x Q>RIN in RECURSE  x Q>ROUT in RECURSE
+   ELSE
       0 BEGIN dup x PARAM>ARGC < WHILE  \ data-stack index (RECURSE-safe)
          x over PARAM>ARG in RECURSE
          1 +
       REPEAT drop
-      TD-MAX @ {: deep:n :}
-      deep EFFECT-DEPTH-MAX <= IF x deep lvl - TWALK-PASS THEN
-      deep outer max TD-MAX !
-   THEN ;
+   THEN
+   TD-MAX @ {: deep:n :}
+   deep EFFECT-DEPTH-MAX <= IF x deep lvl - TWALK-PASS THEN
+   deep outer max TD-MAX ! ;
 
 : TERM-DEPTH ( n -- n )
    TWALK-RESET  0 TD-MAX !  0 TERM-DEPTH*  TD-MAX @ ;
@@ -4116,11 +4122,13 @@ variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
+      x 0 TWALK-PASSED? IF EXIT THEN
       x Q>BLOCK T-RES dup ISVAR IF PAY QUOT-STATE @ NSCOPE-RAISE-TO ELSE drop THEN
       x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
       x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
       x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x 0 TWALK-PASS EXIT
    THEN
    x TAG T-PARAM = IF
       x 0 TWALK-PASSED? IF EXIT THEN
@@ -11746,10 +11754,14 @@ variable ROOT-SET-W
    x TAG T-STALE = IF x STALE>INNER RES-FALSE 0 TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER RES-FALSE 0 TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
+      \ Its data input is walked with `input`, so both make the context.
+      depth 2 *  input IF 1 + THEN {: ctx:n :}
+      x ctx TWALK-PASSED? IF RES-TRUE EXIT THEN
       x Q>DIN input depth TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
       x Q>DOUT RES-FALSE depth TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
       x Q>RIN RES-FALSE depth TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-      x Q>ROUT RES-FALSE depth TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      x Q>ROUT RES-FALSE depth TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+      x ctx TWALK-PASS RES-TRUE EXIT
    THEN
    x TAG T-PARAM = IF
       x depth TWALK-PASSED? IF RES-TRUE EXIT THEN
@@ -14084,10 +14096,12 @@ TABLE-BASE ELET-WAIT-P     variable ELET-WAIT-CAP   variable ELET-WAIT-N
       T-PTR of x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER endof
       T-STALE of x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER endof
       T-QUOT of
+         x 0 TWALK-PASSED? IF EXIT THEN
          x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
          x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
          x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
          x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         x 0 TWALK-PASS
       endof
       T-FORALL of
          x F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER
@@ -15144,23 +15158,24 @@ CUR-DEFAULT
    rec E-PTR E-REC-FINISH
    rec ;
 
-\ Whether a recorded effect mentions a wider-than-cell layout value (DNAME-WIDE).
-\ A pointer to a layout is one cell and stays unmarked; pointers are followed
-\ only to reach nested quotations.
-: ROW-WIDE? ( n -- bool ) {: s:n :}
+\ Whether a recorded effect mentions a wider-than-cell layout value (DNAME-WIDE);
+\ a pointer counts one cell and is followed only to reach nested quotations.
+: ROW-WIDE?* ( n -- bool ) {: s:n :}
    s                                     \ ( cur )
    BEGIN R-RES dup TAG S-PUSH = WHILE
      dup P>TYPE T-RES                    \ ( cur t )
      dup T-WIDTH 1 > IF 2drop RES-TRUE EXIT THEN
      BEGIN dup TAG T-PTR = WHILE PTR>INNER T-RES REPEAT
      BEGIN dup TAG T-FORALL = WHILE F>BODY T-RES REPEAT
-     dup TAG T-QUOT = IF
+     dup TAG T-QUOT = IF  dup 0 TWALK-PASSED? 0= IF
        dup Q>DIN RECURSE  over Q>DOUT RECURSE or
        over Q>RIN RECURSE or  over Q>ROUT RECURSE or
        IF 2drop RES-TRUE EXIT THEN
-     THEN
+       dup 0 TWALK-PASS
+     THEN THEN
      drop P>REST
    REPEAT drop RES-FALSE ;
+: ROW-WIDE? ( n -- bool ) TWALK-RESET ROW-WIDE?* ;
 
 \ True while a does> definer's head and clause are checked apart: a check
 \ ends at `does>` and writes no facts text.
