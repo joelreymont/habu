@@ -1,7 +1,7 @@
 \ regex.f - regular expressions, package REGEX, matched with no backtracking.
 \ COMPILE reads a UTF-8 pattern into a program; MATCH? answers whether the
-\ program matches anywhere in a UTF-8 text, in time the text's length times
-\ the program's size.
+\ program matches anywhere in a UTF-8 text, and WHOLE? whether it matches
+\ the whole text, in time the text's length times the program's size.
 \
 \ DIALECT. ECMA-262 with the u flag, as JSON Schema 2020-12's `pattern` asks,
 \ over code points: literal characters; `.`, any code point but U+000A,
@@ -32,11 +32,13 @@
 \ points alone. The layout runs on an explicit stack of work in the scratch
 \ arena, a node to lay out or a split or jump to put, so nothing recurses as
 \ deep as the pattern nests.
-\ MATCH? is a Pike VM: the threads at a text offset are a list of program
-\ counters, each added once per offset through a generation mark per
-\ instruction, and a new thread starts at every offset. The closure over
-\ split, jump and the assertions runs on an explicit stack the program's
-\ size bounds, so nothing recurses as deep as the text is long.
+\ MATCH? and WHOLE? are a Pike VM: the threads at a text offset are a list
+\ of program counters, each added once per offset through a generation mark
+\ per instruction. For MATCH? a new thread starts at every offset and any
+\ accept answers; for WHOLE? one starts at offset 0 alone, only an accept
+\ at the text's end answers, and the run ends once no thread lives. The
+\ closure over split, jump and the assertions runs on an explicit stack the
+\ program's size bounds, so nothing recurses as deep as the text is long.
 \
 \ CONTRACT. A rejected pattern throws E-PATTERN through REASON:THROW with the
 \ text `C: expected X, found Y; fix`, C the 1-based byte column of Y. Y is
@@ -44,10 +46,11 @@
 \ that is no UTF-8 character as `byte $HH`; or `the end of the pattern`. A text byte that
 \ starts no valid UTF-8 sequence reads as U+FFFD. A counted repetition
 \ repeats its operand's code, so a program's size is the product of its
-\ nested counts; memory COMPILE or MATCH? cannot have throws its code.
+\ nested counts; memory COMPILE, MATCH? or WHOLE? cannot have throws its
+\ code.
 \ STORAGE CLASS. CALLER-OWNED: a program lives in the arena COMPILE was
-\ given, read-only after COMPILE. MATCH? keeps no state; its scratch is one
-\ MEM:WITH-BYTES scope, freed on every path.
+\ given, read-only after COMPILE. MATCH? and WHOLE? keep no state; the
+\ scratch of each is one MEM:WITH-BYTES scope, freed on every path.
 
 require src/lib/error.f
 require src/lib/fmt.f
@@ -1138,12 +1141,14 @@ ARENA GENS gen
 
 \ ---- matching --------------------------------------------------------------
 
-\ One MATCH? run, at the start of its scratch. now and was list the threads
-\ at offset and the one before; marks holds a generation per instruction.
+\ One run, at the start of its scratch. now and was list the threads at
+\ offset and the one before; marks holds a generation per instruction.
 STRUCTURE vm DERIVE addr
    FIELD code ^inst
    FIELD text ^u8
    FIELD len n
+   FIELD last-start n
+   FIELD first-end n
    FIELD offset n
    FIELD now ^n
    FIELD now-count n
@@ -1171,7 +1176,7 @@ CAST: >VM ( ^u8 -- ^vm )
    pc v VM-NOW @ v VM-NOW-COUNT @ CELL!
    1 v VM-NOW-COUNT +! ;
 
-\ One instruction of the closure at offset at; true at accept.
+\ One instruction of the closure at offset at; true at an accept that answers.
 : FOLLOW ( ^vm n n -- bool ) {: v:^ pc:n at:n :}
    v VM-CODE @ pc INST-AT {: ins:^ :}
    at 1+ {: gen:n :}
@@ -1185,11 +1190,11 @@ CAST: >VM ( ^u8 -- ^vm )
          v ins INST-X @ gen REACH  v ins INST-Y @ gen REACH  false
       ENDOF
       jump OF v ins INST-X @ gen REACH false ENDOF
-      accept OF true ENDOF
+      accept OF at v VM-FIRST-END @ >= ENDOF
    ;MATCH ;
 
 \ Adds pc's closure at offset at to the list for at; true when it reaches
-\ accept.
+\ an accept that answers.
 : CLOSURE ( ^vm n n -- bool ) {: v:^ pc:n at:n :}
    v pc at 1+ REACH
    begin v VM-DEPTH @ 0 > while
@@ -1236,7 +1241,7 @@ CAST: >VM ( ^u8 -- ^vm )
    v pc 1+ next CLOSURE ;
 
 \ Moves the threads that take c to the list for offset next; true when one
-\ reaches accept.
+\ reaches an accept that answers.
 : STEP-THREADS ( ^vm n n -- bool ) {: v:^ c:n next:n :}
    v SWAP-LISTS
    v VM-WAS-COUNT @ 0 ?do
@@ -1253,32 +1258,52 @@ CAST: >VM ( ^u8 -- ^vm )
       raw-byte OF nip REPLACEMENT swap ENDOF
    ;MATCH ;
 
-\ One offset: a new thread starts, then the threads step over its code
+\ A new thread at offset at, if one starts there; true when it reaches an
+\ accept that answers.
+: START? ( ^vm n -- bool ) {: v:^ at:n :}
+   at v VM-LAST-START @ > if false exit then
+   v 0 at CLOSURE ;
+
+\ Whether no thread lives at the offset and none starts there or later.
+: DEAD? ( ^vm -- bool ) {: v:^ :}
+   v VM-NOW-COUNT @ 0=
+   v VM-OFFSET @ v VM-LAST-START @ > and ;
+
+\ One offset: a new thread may start, then the threads step over its code
 \ point. Answers whether the run is done, then the answer.
 : VISIT ( ^vm -- bool bool ) {: v:^ :}
    v VM-OFFSET @ {: at:n :}
-   v 0 at CLOSURE if true true exit then
+   v at START? if true true exit then
    at v VM-LEN @ >= if true false exit then
    v at POINT {: c:n next:n :}
    next v VM-OFFSET !
-   v c next STEP-THREADS dup ;
+   v c next STEP-THREADS if true true exit then
+   v DEAD? false ;
 
 : RUN ( ^vm -- bool ) {: v:^ :}
    begin v VISIT swap 0= while drop repeat ;
 
 \ The scratch: the vm record, then four arrays of a cell per instruction.
-: SCAN ( str regex ^u8 NUM:alloc-byte-len -- bool )
-   drop {: t:str re base:^ :}
+: SCAN ( str regex n n ^u8 NUM:alloc-byte-len -- bool )
+   drop {: t:str re last:n first:n base:^ :}
    re REGEX-UNMAKE {: code:^ size:n :}
    base >VM {: v:^ :}
    base VM-BYTES + CELL-VIEW {: arrays:^ :}
    code v VM-CODE !
    t STR:DATA v VM-TEXT !  t STR:LEN v VM-LEN !
+   last v VM-LAST-START !  first v VM-FIRST-END !
    arrays v VM-NOW !
    arrays size cells + v VM-WAS !
    arrays size 2 * cells + v VM-MARKS !
    arrays size 3 * cells + v VM-STACK !
    v RUN ;
+
+\ Runs the program with threads starting at offsets up to last and an
+\ accept answering at offset first or later.
+: RUN-OVER ( str regex n n -- bool ) {: s:str re last:n first:n :}
+   re REGEX-UNMAKE nip {: size:n :}
+   s re last first  VM-BYTES size 4 * cells + MEM:BYTES-ALLOC-LEN
+   [: SCAN ;] MEM:WITH-BYTES ;
 
 public
 
@@ -1290,8 +1315,11 @@ public
 
 \ Whether the program matches anywhere in the text.
 : MATCH? ( str regex -- bool ) {: s:str re :}
-   re REGEX-UNMAKE nip {: size:n :}
-   s re  VM-BYTES size 4 * cells + MEM:BYTES-ALLOC-LEN
-   [: SCAN ;] MEM:WITH-BYTES ;
+   s re  s STR:LEN 0 RUN-OVER ;
+
+\ Whether the program matches the whole text, from its first byte to its
+\ last.
+: WHOLE? ( str regex -- bool ) {: s:str re :}
+   s re  0 s STR:LEN RUN-OVER ;
 
 ;package

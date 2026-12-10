@@ -1,7 +1,8 @@
-\ regex-test.f - patterns through REGEX:COMPILE and REGEX:MATCH?: the ones
-\ consumers state, written as their JSON strings decode, the dialect's
-\ parts beyond ASCII, case ignored under `(?i:`, drawn patterns against a model, the time bound, a
-\ nesting too deep to recurse through and each rejected construct's text.
+\ regex-test.f - patterns through REGEX:COMPILE, REGEX:MATCH? and
+\ REGEX:WHOLE?: the ones consumers state, written as their JSON strings
+\ decode, the dialect's parts beyond ASCII, case ignored under `(?i:`, drawn
+\ patterns against a model, the time bound, a nesting too deep to recurse
+\ through, each rejected construct's text and matches of a whole text.
 \ Run: bin/hb --load src/lib/regex-test.f
 
 require src/lib/error.f
@@ -25,6 +26,17 @@ package REGEX-TEST
 
 : YES ( str str -- ) MATCHES? TTRUE ;
 : NO ( str str -- ) MATCHES? TFALSE ;
+
+: RUN-WHOLE ( str str ^ARENA:arena -- bool )
+   {: p:str t:str a:^ :}
+   p a REGEX:COMPILE {: re :}
+   t re REGEX:WHOLE? ;
+
+\ Whether the pattern matches the whole text.
+: WHOLE? ( str str -- bool ) [: RUN-WHOLE ;] ARENA:WITH ;
+
+: ALL ( str str -- ) WHOLE? TTRUE ;
+: PART ( str str -- ) WHOLE? TFALSE ;
 
 : COMPILE-ONLY ( str -- )
    [: REGEX:COMPILE drop ;] ARENA:WITH ;
@@ -79,8 +91,8 @@ package REGEX-TEST
    s" ^\uD83D\uDE00$" dup S\" \xF0\x9F\x98\x80" YES s" a" NO
    s" ^[α-ω]+$" dup s" λογος" YES s" Λ" NO ;
 
-\ The model maps the set of offsets a node may start at to the set it may
-\ end at, one bit per offset; a match is any end from any start.
+\ The model maps offsets a node may start at to those it may end at, a bit
+\ each; a match ends anywhere from any start, a whole one at the end from 0.
 0 constant CHAR-KIND
 1 constant ANY-KIND
 2 constant CLASS-KIND
@@ -272,7 +284,9 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    s" pattern " PROP:NOTE  p PROP:NOTE
    s"  text " PROP:NOTE  t PROP:NOTE
    root 1 TEXT-LEN @ 1+ lshift 1- ENDS 0<> bool>n
-   p t MATCHES? bool>n = ;
+   p t MATCHES? bool>n =
+   root 1 ENDS 1 TEXT-LEN @ lshift and 0<> bool>n
+   p t WHOLE? bool>n = and ;
 
 : MODEL ( -- )
    s" drawn patterns and texts against a model" T-LABEL
@@ -329,6 +343,9 @@ NESTED-LEN BUFFER: NESTED
    s" (ab"
    s" 4: expected `)` to close a group, found the end of the pattern; close each `(` with `)`"
    REJECTS
+   s" a)|(b"
+   s" 2: expected a character, class or group, found `)`; put `\` before it to match the character"
+   REJECTS
    s" *a"
    s" 1: expected a character, class or group before the quantifier, found `*`; put `\` before it to match the character"
    REJECTS
@@ -362,9 +379,19 @@ NESTED-LEN BUFFER: NESTED
    s" ^(?i:a(?:b|(c)))d$" dup s" ACd" YES s" ACD" NO
    s" ^(?:(?i:a)b)+$" dup s" Abab" YES s" AbaB" NO ;
 
+: WHOLE ( -- )
+   s" WHOLE? answers true only for a match from the text's start to its end"
+   T-LABEL
+   s" abc" s" abc" ALL
+   s" ab" s" abc" PART
+   s" bc" s" abc" PART
+   s" a|ab" s" ab" ALL
+   s" a*" dup s" aaa" ALL s" " ALL ;
+
 : RUN ( -- )
    T-RESET
    MAKI MAKI-NAME ZEN DIALECT IGNORING-CASE NESTED-CASE MODEL LINEAR DEEP EMPTY-COUNT REJECTED
+   WHOLE
    T-REPORT ;
 
 RUN
