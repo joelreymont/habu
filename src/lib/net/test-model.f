@@ -3,12 +3,14 @@
 \ does. COMPLETED!, WRITTEN!, INCOMPLETE!, REFUSAL! and OUTPUT! answer a
 \ POST /responses as it streams it, an event stream of response resp_1's
 \ created and in_progress events and then the terminal event carrying the
-\ reply; CUT! sends those two events alone. COMPLETED+, WRITTEN+,
-\ INCOMPLETE+, REFUSAL+, OUTPUT+ and CUT+ append the stream each sends to a
-\ vector, for a server other than Habu's. Each terminal reply carries
+\ reply; WRITTEN-OUTPUT! and LONG-OUTPUT! answer as OUTPUT! does with other
+\ usage; CUT! sends those two events alone. COMPLETED+, WRITTEN+,
+\ INCOMPLETE+, REFUSAL+, OUTPUT+, WRITTEN-OUTPUT+, LONG-OUTPUT+ and CUT+
+\ append the stream each sends to a vector, for a server other than Habu's. Each terminal reply carries
 \ fixed usage, input 11 tokens (4 cached), output 6 (2 reasoning), total 17,
-\ so a test may assert them; WRITTEN!'s adds 3 tokens written to the cache,
-\ 1 kept for 30 minutes and 2 for 12 hours. RATE-LIMIT! adds a rate-limit
+\ so a test may assert them; WRITTEN!'s and WRITTEN-OUTPUT!'s add 3 tokens
+\ written to the cache, 1 kept for 30 minutes and 2 for 12 hours, and
+\ LONG-OUTPUT!'s input is 300000 tokens in place of 11. RATE-LIMIT! adds a rate-limit
 \ meter's headers to a reply before one of them sends it. EMBEDDINGS! answers
 \ a POST /embeddings with one JSON object of each input's vector and 11
 \ prompt tokens.
@@ -104,6 +106,11 @@ TASK:+USER WRITER JSON:writer
    S\" },\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:17}" JSON:WRITE-RAW ;
 
 
+: LONG-USAGE ( ^JSON:writer -- ^JSON:writer )
+   S\" ,\qusage\q:{\qinput_tokens\q:300000,\qinput_tokens_details\q:{\qcached_tokens\q:4" JSON:WRITE-RAW
+   S\" },\qoutput_tokens\q:6,\qoutput_tokens_details\q:{\qreasoning_tokens\q:2},\qtotal_tokens\q:300006}" JSON:WRITE-RAW ;
+
+
 : USAGE ( ^JSON:writer -- ^JSON:writer ) USAGE-OPEN USAGE-CLOSE ;
 
 
@@ -159,12 +166,24 @@ TASK:+USER WRITER JSON:writer
    MESSAGE-CLOSE USAGE s" }" JSON:WRITE-RAW ;
 
 
-: OUTPUT-REPLY ( ^JSON:writer str -- ^JSON:writer )
+\ A completed reply whose output is the JSON array, up to its usage.
+: OUTPUT-HEAD ( ^JSON:writer str -- ^JSON:writer )
    {: items:str :}
    S\" {\qid\q:\qresp_1\q,\qobject\q:\qresponse\q,\qstatus\q:\qcompleted\q,\qoutput\q:" JSON:WRITE-RAW
    items JSON:WRITE-RAW
-   S\" ,\qincomplete_details\q:null,\qerror\q:null" JSON:WRITE-RAW USAGE
-   s" }" JSON:WRITE-RAW ;
+   S\" ,\qincomplete_details\q:null,\qerror\q:null" JSON:WRITE-RAW ;
+
+
+: OUTPUT-REPLY ( ^JSON:writer str -- ^JSON:writer )
+   OUTPUT-HEAD USAGE s" }" JSON:WRITE-RAW ;
+
+
+: WRITTEN-OUTPUT-REPLY ( ^JSON:writer str -- ^JSON:writer )
+   OUTPUT-HEAD WRITTEN-USAGE s" }" JSON:WRITE-RAW ;
+
+
+: LONG-OUTPUT-REPLY ( ^JSON:writer str -- ^JSON:writer )
+   OUTPUT-HEAD LONG-USAGE s" }" JSON:WRITE-RAW ;
 
 
 \ Empties the vector and writes into it the events before the terminal one.
@@ -317,6 +336,18 @@ public
    items [: OUTPUT-REPLY ;] s" response.completed" dest STREAMED+ ;
 
 
+\ Appends OUTPUT+'s stream, whose usage adds cache writes.
+: WRITTEN-OUTPUT+ ( str ^VEC:vector<u8> -- )
+   {: items:str dest:^ :}
+   items [: WRITTEN-OUTPUT-REPLY ;] s" response.completed" dest STREAMED+ ;
+
+
+\ Appends OUTPUT+'s stream, whose usage counts 300000 input tokens.
+: LONG-OUTPUT+ ( str ^VEC:vector<u8> -- )
+   {: items:str dest:^ :}
+   items [: LONG-OUTPUT-REPLY ;] s" response.completed" dest STREAMED+ ;
+
+
 : COMPLETED! ( HTTP:response str -- )
    {: text:str :} [: text swap COMPLETED+ ;] SENT ;
 
@@ -339,6 +370,14 @@ public
 
 : OUTPUT! ( HTTP:response str -- )
    {: items:str :} [: items swap OUTPUT+ ;] SENT ;
+
+
+: WRITTEN-OUTPUT! ( HTTP:response str -- )
+   {: items:str :} [: items swap WRITTEN-OUTPUT+ ;] SENT ;
+
+
+: LONG-OUTPUT! ( HTTP:response str -- )
+   {: items:str :} [: items swap LONG-OUTPUT+ ;] SENT ;
 
 
 \ A count of the request's input tokens, the reply OpenAI gives at

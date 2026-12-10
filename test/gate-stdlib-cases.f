@@ -702,6 +702,11 @@ SUITE test-model
    src/lib/net/test-model-test.f
 ;SUITE
 
+\ AGENT's runs against TEST-MODEL's replies on a loopback port.
+SUITE agent
+   src/lib/net/agent-test.f
+;SUITE
+
 \ The HTTP listener through an accept rejected for want of descriptors. Its own
 \ suite: it lowers RLIMIT_NOFILE and puts a pipe in place of stderr. Windows has
 \ no descriptor limit to starve.

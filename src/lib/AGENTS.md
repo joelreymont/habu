@@ -8,7 +8,7 @@ it as `<name>-test.f`.
 - `test/` holds the test framework: its assertions, suites, evaluated text,
   runner and fork helpers.
 - `net/` (TCP, UDP, TLS, HTTP, WebSocket, curl, event streams, model chat
-  and embeddings), `crypto/`, `json/` (the reader, writer, pointers, copy,
+  and embeddings, an agent loop on model chat), `crypto/`, `json/` (the reader, writer, pointers, copy,
   equality and values of `json.f`), `xml/`, `unicode/`, `encoding/` (the
   Encoding Standard's encodings, labels and index tables), `adt/` (option,
   result, nullable), `type/` (`deftype.f`), `secret/` (per-OS backends of
