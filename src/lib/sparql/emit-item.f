@@ -1695,7 +1695,7 @@ STRUCTURE leaf DERIVE addr
    0 items VEC:COUNT 0 ?do
       items i VEC:AT {: it:^ :}
       it ITEM-KIND @ KIND-NARROWING KIND-EQ 0= if
-         it BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY 1+
+         dup i <> if it BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY then 1+
       then
    loop items swap VEC:RESIZE ;
 

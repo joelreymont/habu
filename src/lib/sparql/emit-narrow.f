@@ -1137,8 +1137,9 @@ INSTALL-NARROW
    [type] item width>n {: w:n :}
    0 n 0 ?do
       drops i VEC:AT c@ 0= if
-         items i VEC:AT BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY
-         1+
+         dup i <> if
+            items i VEC:AT BYTE-VIEW over items swap VEC:AT BYTE-VIEW w BYTE-COPY
+         then 1+
       then
    loop items swap VEC:RESIZE ;
 
