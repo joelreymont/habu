@@ -162,40 +162,40 @@ CODEGEN:BUFFER OUTPUT
    s" \ each entry's UTF-8, one line per entry, in entry order." OUT-LINE
    s" " OUT-LINE
    s" require src/lib/prelude.f" OUT-LINE
+   s" require src/lib/unicode/table.f" OUT-LINE
    s" " OUT-LINE
    s" package UNICODE-DECOMPOSE-DATA" OUT-LINE
    s" " OUT-LINE
    s" private" OUT-LINE
-   s" " OUT-LINE
-   s" : D, ( ^n n n n n -- ^n )" OUT-LINE
-   s"    {: at:^ cp:n type:n off:n len:n :}" OUT-LINE
-   s"    cp at !  cp at cell+ !  type at 2 cells + !" OUT-LINE
-   s"    off at 3 cells + !  len at 4 cells + !" OUT-LINE
-   s"    at 5 cells + ;" OUT-LINE
    s" " OUT-LINE ;
 
 : OUT-MAPPINGS ( -- )
    MAPPING-N @ OUT-N s"  constant MAPPING-TABLE-COUNT" OUT-LINE
    MAPPING-N @ 5 * OUT-N s"  TYPED-BUFFER MAPPING-TABLE n" OUT-LINE
    s" 0 MAPPING-TABLE" OUT-LINE
+   s" UNICODE-TABLE:ENTRIES" OUT-LINE
    MAPPING-N @ 0 ?do
-      s"    " OUT$ i MAPPING-CP @ OUT-N
+      s"    " OUT$ i MAPPING-CP @ OUT-N s"  " OUT$ i MAPPING-CP @ OUT-N
       s"  " OUT$ i MAPPING-TYPE @ OUT-N s"  " OUT$ i MAPPING-OFF @ OUT-N
-      s"  " OUT$ i MAPPING-LEN @ OUT-N s"  D," OUT-LINE
+      s"  " OUT$ i MAPPING-LEN @ OUT-N s" " OUT-LINE
    loop
+   s" ;ENTRIES" OUT-LINE
    s" drop" OUT-LINE
    s" " OUT-LINE ;
 
 : OUT-POOL ( -- )
    POOL-N @ OUT-N s"  constant POOL-LENGTH" OUT-LINE
-   s" create POOL" OUT-LINE
+   s" create POOL POOL-LENGTH allot" OUT-LINE
+   s" POOL UNICODE-TABLE:BYTES" OUT-LINE
    MAPPING-N @ 0 ?do
       s"   " OUT$
       i MAPPING-OFF @ i MAPPING-LEN @ + i MAPPING-OFF @ ?do
-         s"  " OUT$ POOL i + c@ OUT-N s"  c," OUT$
+         s"  " OUT$ POOL i + c@ OUT-N
       loop
       s" " OUT-LINE
    loop
+   s" ;BYTES" OUT-LINE
+   s" drop" OUT-LINE
    s" " OUT-LINE ;
 
 : OUT-ACCESSORS ( -- )

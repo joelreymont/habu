@@ -219,6 +219,7 @@ CODEGEN:BUFFER OUTPUT
    s" \ are sorted by their first cell." OUT-LINE
    s" " OUT-LINE
    s" require src/lib/prelude.f" OUT-LINE
+   s" require src/lib/unicode/table.f" OUT-LINE
    s" " OUT-LINE
    s" package UNICODE-COMPOSE-DATA" OUT-LINE
    s" " OUT-LINE
@@ -229,27 +230,19 @@ CODEGEN:BUFFER OUTPUT
    s"    swap $110000 * + ;" OUT-LINE
    s" " OUT-LINE
    s" private" OUT-LINE
-   s" " OUT-LINE
-   s" : C, ( ^n n n n -- ^n )" OUT-LINE
-   s"    {: at:^ lo:n hi:n class:n :}" OUT-LINE
-   s"    lo at !  hi at cell+ !  class at 2 cells + !" OUT-LINE
-   s"    at 3 cells + ;" OUT-LINE
-   s" " OUT-LINE
-   s" : P, ( ^n n n n -- ^n )" OUT-LINE
-   s"    {: at:^ first:n second:n cp:n :}" OUT-LINE
-   s"    first second KEY at !  cp at cell+ !" OUT-LINE
-   s"    at 2 cells + ;" OUT-LINE
    s" " OUT-LINE ;
 
 : OUT-CLASSES ( -- )
    RANGE-N @ OUT-N s"  constant CLASS-TABLE-COUNT" OUT-LINE
    RANGE-N @ 3 * OUT-N s"  TYPED-BUFFER CLASS-TABLE n" OUT-LINE
    s" 0 CLASS-TABLE" OUT-LINE
+   s" UNICODE-TABLE:ENTRIES" OUT-LINE
    RANGE-N @ 0 ?do
       s"    " OUT$ i RANGE-LO @ OUT-N
       s"  " OUT$ i RANGE-HI @ OUT-N
-      s"  " OUT$ i RANGE-CLASS @ OUT-N s"  C," OUT-LINE
+      s"  " OUT$ i RANGE-CLASS @ OUT-N s" " OUT-LINE
    loop
+   s" ;ENTRIES" OUT-LINE
    s" drop" OUT-LINE
    s" " OUT-LINE ;
 
@@ -257,13 +250,13 @@ CODEGEN:BUFFER OUTPUT
    PACKED-N @ OUT-N s"  constant PAIR-TABLE-COUNT" OUT-LINE
    PACKED-N @ 2 * OUT-N s"  TYPED-BUFFER PAIR-TABLE n" OUT-LINE
    s" 0 PAIR-TABLE" OUT-LINE
+   s" UNICODE-TABLE:ENTRIES" OUT-LINE
    PACKED-N @ 0 ?do
       i PACKED @ {: packed:n :}
-      packed SCALAR-BITS rshift {: key:n :}
-      s"    " OUT$ key SCALAR-COUNT / OUT-N
-      s"  " OUT$ key SCALAR-COUNT mod OUT-N
-      s"  " OUT$ packed SCALAR-MASK and OUT-N s"  P," OUT-LINE
+      s"    " OUT$ packed SCALAR-BITS rshift OUT-N
+      s"  " OUT$ packed SCALAR-MASK and OUT-N s" " OUT-LINE
    loop
+   s" ;ENTRIES" OUT-LINE
    s" drop" OUT-LINE
    s" " OUT-LINE ;
 

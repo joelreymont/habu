@@ -1,9 +1,11 @@
 require src/lib/test/assert.f
+require src/lib/test/eval.f
 require src/lib/property.f
 require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/unicode.f
 require src/lib/unicode/class.f
+require src/lib/unicode/table.f
 require src/lib/utf8-scalar.f
 
 package UNICODE-TEST
@@ -80,6 +82,16 @@ TYPED-VARIABLE FOLD-RUN PROP:config
    $130 SIMPLE-LOWER-SCALAR $130 T=
    $D800 SIMPLE-UPPER-SCALAR $D800 T=
    $110000 SIMPLE-LOWER-SCALAR $110000 T= ;
+
+2 TYPED-BUFFER UT-CELLS n
+2 BUFFER: UT-BYTES
+
+\ A generated table whose entry is no decimal number fitting its storage.
+: TABLE-REFUSALS ( -- )
+   s" 0 UT-CELLS UNICODE-TABLE:ENTRIES 1 x2 ;ENTRIES drop"
+   TEST-EVAL:RC UNICODE-TABLE:E-ENTRY T=
+   s" UT-BYTES UNICODE-TABLE:BYTES 1 256 ;BYTES drop"
+   TEST-EVAL:RC UNICODE-TABLE:E-ENTRY T= ;
 
 : CANARY! ( -- )
    OUT @ 0 VEC:RESIZE s" ab" OUT @ VEC:APPEND ;
@@ -255,6 +267,7 @@ s" Straße" s" STRAßE" SIMPLE-UPPERED=
 s" ΑΣ ΟΔΟΣ Σ" s" ασ οδοσ σ" SIMPLE-LOWERED=
 SIMPLE-SCALARS
 SAME-SIMPLE-CASE
+TABLE-REFUSALS
 RANDOM-FOLDS
 DELETE-VECTORS
 T-REPORT

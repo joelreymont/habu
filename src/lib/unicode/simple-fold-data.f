@@ -4,36 +4,16 @@
 \ scalar.
 
 require src/lib/prelude.f
-require src/lib/string.f
+require src/lib/unicode/table.f
 
 package UNICODE-CASE-DATA
 
 private
 
-\ The value of a token of decimal digits.
-: >SCALAR ( str -- n )
-   {: s:str :}
-   0 s STR:LEN 0 ?do
-      10 * s STR:DATA i + c@ STR:DIGIT-VALUE +
-   loop ;
-
-\ Whether a token is neither the source's end nor `;FOLDS`.
-: MORE? ( str -- bool )
-   {: s:str :}
-   s STR:LEN 0<> s s" ;FOLDS" STR:= 0= and ;
-
-\ Stores each number before `;FOLDS`, read as a raw token, in the next
-\ cell from at.
-: FOLDS ( ^n -- ^n )
-   begin parse-name dup MORE? while
-      >SCALAR over ! cell+
-   repeat drop ;
-parses-through: FOLDS 0 ( ;FOLDS )
-
 1484 constant SIMPLE-FOLD-TABLE-COUNT
 2968 TYPED-BUFFER SIMPLE-FOLD-TABLE n
 0 SIMPLE-FOLD-TABLE
-FOLDS
+UNICODE-TABLE:ENTRIES
    65 97
    66 98
    67 99
@@ -1518,7 +1498,7 @@ FOLDS
    125215 125249
    125216 125250
    125217 125251
-;FOLDS
+;ENTRIES
 drop
 
 public

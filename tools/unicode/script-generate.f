@@ -175,30 +175,28 @@ CODEGEN:BUFFER OUTPUT
    s" \ tag of their script; touching ranges of one script are joined." OUT-LINE
    s" " OUT-LINE
    s" require src/lib/prelude.f" OUT-LINE
+   s" require src/lib/unicode/table.f" OUT-LINE
    s" " OUT-LINE
    s" package UNICODE-SCRIPT" OUT-LINE
    s" " OUT-LINE ;
 
-: OUT-WRITER ( -- )
+: OUT-PRIVATE ( -- )
    s" private" OUT-LINE
-   s" " OUT-LINE
-   s" : RANGE, ( ^n n n n -- ^n )" OUT-LINE
-   s"    {: at:^ lo:n hi:n tag:n :}" OUT-LINE
-   s"    lo at ! hi at cell+ ! tag at 2 cells + !" OUT-LINE
-   s"    at 3 cells + ;" OUT-LINE
    s" " OUT-LINE ;
 
 : OUT-RANGE ( n -- ) {: idx:n :}
    s"    " OUT$ idx RANGE-LO @ OUT-N
    s"  " OUT$ idx RANGE-HI @ OUT-N
    s"  " OUT$ idx RANGE-TAG @ OUT-N
-   s"  RANGE," OUT-LINE ;
+   s" " OUT-LINE ;
 
 : OUT-TABLE ( -- )
    RANGE-N @ OUT-N s"  constant RANGE-COUNT" OUT-LINE
    RANGE-N @ 3 * OUT-N s"  TYPED-BUFFER RANGE-TABLE n" OUT-LINE
    s" 0 RANGE-TABLE" OUT-LINE
+   s" UNICODE-TABLE:ENTRIES" OUT-LINE
    RANGE-N @ 0 ?do i OUT-RANGE loop
+   s" ;ENTRIES" OUT-LINE
    s" drop" OUT-LINE
    s" " OUT-LINE
    s" ;package" OUT-LINE ;
@@ -220,7 +218,7 @@ public
    OUTPUT CODEGEN:RESET
    OUT-PREAMBLE
    OUT-ENUM
-   OUT-WRITER
+   OUT-PRIVATE
    OUT-TABLE
    OUTPUT CODEGEN:CONTENTS ;
 

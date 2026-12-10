@@ -237,7 +237,8 @@ require src/os/env-base.f
 \ -9181 unassigned.
 \ -9182 unassigned: a FUNCTION: symbol that is missing is E-FFI-DLSYM.
 
-\ -9190..-9199 unassigned.
+\ Unicode table loads: -9190..-9199, minted in src/lib/unicode/table.f, which
+\ owns package UNICODE-TABLE.
 
 \ Generic I/O devices: -9220..-9229, declared at this file's end.
 -9220 constant E-GENIO-FIRST

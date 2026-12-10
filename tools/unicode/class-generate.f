@@ -94,7 +94,7 @@ create UC-FSHA-CTX SHA256-FILE-CTX-BYTES allot
    OUTPUT-LINE-FEED OUTPUT CODEGEN:APPEND-BYTE ;
 
 : OUT-RANGE ( n n -- ) {: lo:n hi:n :}
-   s"    " OUT$ lo OUT-N s"  " OUT$ hi OUT-N s"  R," OUT-LINE ;
+   s"    " OUT$ lo OUT-N s"  " OUT$ hi OUT-N s" " OUT-LINE ;
 
 : OUT-RANGES ( n [ n -- n n ] -- ) {: count:n getter :}
    0 begin dup count < while
@@ -108,22 +108,20 @@ create UC-FSHA-CTX SHA256-FILE-CTX-BYTES allot
    \ Empty logical tables still need a valid private typed buffer.
    count 2 * 1 max OUT-N s"  TYPED-BUFFER " OUT$ name OUT$ s" -TABLE n" OUT-LINE
    s" 0 " OUT$ name OUT$ s" -TABLE" OUT-LINE
+   s" UNICODE-TABLE:ENTRIES" OUT-LINE
    count getter OUT-RANGES
+   s" ;ENTRIES" OUT-LINE
    s" drop" OUT-LINE
    s" " OUT-LINE ;
 
 : OUT-PACKAGE ( str -- ) {: name:str :}
    s" " OUT-LINE
    s" require src/lib/prelude.f" OUT-LINE
+   s" require src/lib/unicode/table.f" OUT-LINE
    s" " OUT-LINE
    s" package " OUT$ name OUT-LINE
    s" " OUT-LINE
    s" private" OUT-LINE
-   s" " OUT-LINE
-   s" : R, ( ^n n n -- ^n )" OUT-LINE
-   s"    {: at:^ lo:n hi:n :}" OUT-LINE
-   s"    lo at ! hi at cell+ !" OUT-LINE
-   s"    at 2 cells + ;" OUT-LINE
    s" " OUT-LINE ;
 
 : OUT-PREAMBLE ( -- )
