@@ -200,7 +200,7 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" a caller compiled after prof-on is not (unknown)" GE-EXPECT-OUT-HAS
    S\" {\"word\":\"GDB-OVER\",\"caller\":\"(unknown)\""
    s" a caller only the report names has no caller line" GE-EXPECT-OUT-HAS
-   S\" {\"word\":\"GDB-LATE\",\"caller\":\"execute\""
+   S\" {\"word\":\"GDB-LATE\",\"caller\":\"GDBFFI:RUN\""
    s" a word compiled after prof-on lost its caller after a call" GE-EXPECT-OUT-HAS
    s" PASS: profiler charges an FFI call's samples up its caller chain" type cr ;
 
