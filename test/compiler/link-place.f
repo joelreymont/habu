@@ -14,10 +14,10 @@
 \ exits 70: test/compiler/link-place-unsafe-bad.f runs it in a child process.
 \ A stripped build of test/compiler/link-place-define-bad.f, whose MAIN calls
 \ `define-word`, exits 70 and writes no program. A stripped build of
-\ test/compiler/link-place-probe.f, whose MAIN reaches all four notes through
-\ GETENV, FS:EXISTS?, FS:TRY-LSTAT and COMPILE-READS:MISS, runs and its map
-\ holds no word of src/core/compile-reads.f. A stripped build of
-\ test/compiler/link-place-paths.f, whose path words' records call
+\ test/compiler/link-place-probe.f, whose MAIN reaches all five notes through
+\ GETENV, FS:EXISTS?, FS:TRY-LSTAT, COMPILE-READS:MISS and SOURCE-ROOT:NAMED,
+\ runs and its map holds no word of src/core/compile-reads.f. A stripped
+\ build of test/compiler/link-place-paths.f, whose path words' records call
 \ SRCLOC:SPELLED, a note that looks names up, builds and runs: the path words
 \ answer good paths, an empty path throws E-PATH-RANGE, and a canon's relative
 \ answer stops CWD$ with its E-SOURCE-ROOT record and status 70. A program
@@ -197,9 +197,10 @@ create PROG-BUF PATH-CAP allot
    CMD:RESET  s" probe" s" " RUN-PROG
    rc 0<> if exit then                 \ a failed build wrote no map
    \ A map keeps the namespace row of every package the build loaded.
-   s" probe: the map holds no word or alias of src/core/compile-reads.f" T-LABEL
-   s" probe.map" s"  word loaded src/core/compile-reads.f" ROW? TFALSE
-   s" probe.map" s"  alias loaded src/core/compile-reads.f" ROW? TFALSE ;
+   \ The map lists every name of kept code; an alias row names no code of its
+   \ file.
+   s" probe: the map holds no word of src/core/compile-reads.f" T-LABEL
+   s" probe.map" s"  word loaded src/core/compile-reads.f" ROW? TFALSE ;
 
 \ Its own build: CWD$ calls COMPILE-READS:ROOT+, which takes its inputs and is
 \ no note, so this map holds compile-reads.f words that probe's must not.
