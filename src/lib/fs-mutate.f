@@ -659,6 +659,17 @@ private
    s"  failed" SAY
    e SAY-END ;
 
+\ Throws the code, its FS:ERRNO the cause: "cannot VERB `PATH`: why", no why for
+\ a cause of 0.
+: CANNOT-STOP ( str str n n -- )
+   {: verb:str path:str cause:n code:n :}
+   cause CAUSE!
+   REASON:OPEN
+   s" cannot " REASON:APPEND  verb REASON:APPEND
+   s"  " REASON:APPEND  path false REASON:QUOTE
+   cause 0<> if s" : " REASON:APPEND  cause ERRNO$ REASON:APPEND then
+   code REASON:STOP ;
+
 \ Opened for search only: a directory the caller may write and search but not
 \ list still opens.
 : OPEN-DIR-SEARCH ( str -- n ) {: s:str :}
@@ -690,7 +701,7 @@ private
       OS-FILE:ERRNO EEXIST <> if path SIBLING-AT-FAIL then
       1+
    repeat drop
-   E-FS-IO ERRNO-FAIL ;
+   s" make a temporary file in" path OS-FILE:ERRNO E-FS-IO CANNOT-STOP ;
 
 : ATOMIC-SYNC ( n -- n ) dup OS-FILE:FULL-SYNC 0<> if E-FS-IO ERRNO-FAIL then ;
 
@@ -788,10 +799,16 @@ private
    dir pre SIBLING-Z nameu >str ATOMIC-DISCARD
    cause ;
 
+\ Runs after the rename, hence E-FS-SYNC: a throw leaves the new file in place.
+: ATOMIC-SYNC-RENAME ( n str -- ) {: dir dst:str :}
+   dir OS-FILE:DIR-SYNC 0= if exit then
+   s" sync the rename onto" dst OS-FILE:ERRNO E-FS-SYNC CANNOT-STOP ;
+
 \ Stack-preserving under `catch`; a throw after the publish leaves the new file.
 \ Answers whether it published; a claim on a taken name unlinks the sibling.
 : ATOMIC-IN-DIR ( n str str n n bool -- n str str n n bool )
-   {: dir pre:str src:str mode seed claim?:bool :}
+   {: dir dst:str src:str mode seed claim?:bool :}
+   dst STR:DATA dst ATOMIC-BASE-OFF >str {: pre:str :}
    mode 0 >= if MODE-PRIVATE-FILE else MODE-0644 then {: create-mode :}
    dir pre PREFIX-DIR seed create-mode false ATOMIC-RESERVE
    {: nameu fd :}
@@ -799,21 +816,26 @@ private
    2drop drop
    write-code 0<> if
       fd CLOSE-FD drop
-      dir pre nameu ATOMIC-ABANDON CAUSE!  write-code throw
+      s" write the temporary file for" dst dir pre nameu ATOMIC-ABANDON
+      write-code CANNOT-STOP
    then
    fd [: ATOMIC-CLOSE ;] catch {: close-code:n :}
    drop
-   close-code 0<> if dir pre nameu ATOMIC-ABANDON CAUSE!  close-code throw then
+   close-code 0<> if
+      s" close the temporary file for" dst dir pre nameu ATOMIC-ABANDON
+      close-code CANNOT-STOP
+   then
    dir pre STR:DATA pre STR:LEN + claim?
    [: if 2dup SIBLING-Z swap RENAME-NOREPLACE else ATOMIC-PUBLISH true then ;]
    catch {: publish-code:n :}
    publish-code 0<> if
-      dir pre nameu ATOMIC-ABANDON CAUSE!  publish-code throw
+      s" rename the temporary file onto" dst dir pre nameu ATOMIC-ABANDON
+      publish-code CANNOT-STOP
    then
    {: published:bool :}
    2drop
-   published if dir ATOMIC-SYNC-DIR drop else dir ATOMIC-UNLINK drop then
-   dir pre src mode seed published ;
+   published if dir dst ATOMIC-SYNC-RENAME else dir ATOMIC-UNLINK drop then
+   dir dst src mode seed published ;
 
 \ PATH-CAP bounds only dst: the sibling is named in dst's directory. Private is
 \ 0600, else the old regular mode or umasked 0644; false if claimed and taken.
@@ -825,8 +847,7 @@ private
    claim? if dst TRY-LSTAT if false exit then then
    private? if MODE-PRIVATE-FILE else dst ATOMIC-OLD-MODE then {: mode:n :}
    dst ATOMIC-OPEN-DIR {: dir :}
-   dir dst STR:DATA dst ATOMIC-BASE-OFF >str src mode seed claim?
-   [: ATOMIC-IN-DIR ;] catch {: code:n :}
+   dir dst src mode seed claim? [: ATOMIC-IN-DIR ;] catch {: code:n :}
    ERRNO {: cause :}
    dir CLOSE-FD drop
    code 0<> if cause CAUSE!  code throw then
@@ -858,9 +879,8 @@ public
    path STR:LEN 0 < if CAUSE-CLEAR E-FS-PATH throw then
    path STR:DATA path ATOMIC-BASE-OFF >str MODE-0644 RESERVE-IN ;
 
-\ Replace path's file with src's bytes; a reader or crash sees old or whole new,
-\ durable as ATOMIC-SYNC-DIR says. A throw sets FS:ERRNO; one from the
-\ directory sync after the rename is E-FS-SYNC, the new file in place.
+\ Replace path's file with src's bytes; a reader or crash sees old or whole new.
+\ A throw sets FS:ERRNO; E-FS-SYNC, after the rename, leaves the new file.
 : ATOMIC-WRITE-FILE ( str str -- )
    {: path:str src:str :}
    path src ATOMIC-SEED false false ATOMIC-WRITE-SEED drop ;
@@ -1273,17 +1293,6 @@ private
    else
       path REMOVE-FILE
    then then ;
-
-\ Throws the code, its FS:ERRNO the cause: "cannot VERB `PATH`: why", no why for
-\ a cause of 0.
-: CANNOT-STOP ( str str n n -- )
-   {: verb:str path:str cause:n code:n :}
-   cause CAUSE!
-   REASON:OPEN
-   s" cannot " REASON:APPEND  verb REASON:APPEND
-   s"  " REASON:APPEND  path false REASON:QUOTE
-   cause 0<> if s" : " REASON:APPEND  cause ERRNO$ REASON:APPEND then
-   code REASON:STOP ;
 
 \ Under the lock. Newest first, so a parent registered before its child goes
 \ after it. Every slot is tried; the first removal that threw is thrown again

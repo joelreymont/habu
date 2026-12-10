@@ -709,14 +709,18 @@ HB-TARGET-WINDOWS? [if]
    FMT-BROKEN-LINK FS:REMOVE-FILE
    FMT-LINK FS:REMOVE-FILE ;
 
-\ The text the last E-FS-STAT stated: head, the path in backquotes, then tail.
-: FMT-STAT-TEXT ( str str str -- ) {: head:str path:str tail:str :}
+\ The text the last throw of code stated: head, the path in backquotes, then
+\ tail.
+: FMT-REASON-TEXT ( str str str n -- )
+   {: head:str path:str tail:str code:n :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
    head want VEC:APPEND  s" `" want VEC:APPEND  path want VEC:APPEND
    s" `" want VEC:APPEND  tail want VEC:APPEND
-   E-FS-STAT REASON:TEXT$ want VEC:BYTES T$=
+   code REASON:TEXT$ want VEC:BYTES T$=
    REASON:RELEASE
    want VEC:DELETE ;
+
+: FMT-STAT-TEXT ( str str str -- )  E-FS-STAT FMT-REASON-TEXT ;
 
 : FMT-TEST-ATOMIC-DANGLING-LINK ( -- )
    s" no-such-link-target.txt" FMT-BROKEN-LINK FS:MAKE-SYMLINK
@@ -1125,13 +1129,19 @@ HB-TARGET-WINDOWS? [if]
    FMT-PARENT-A FS:REMOVE-DIR
    FMT-PARENT-B FS:REMOVE-DIR ;
 
-\ A directory at the destination rejects the rename: E-FS-IO, and the emptied
-\ parent's removal shows no sibling stayed.
+\ A directory at the destination rejects the rename; the emptied parent's
+\ removal shows no sibling stayed.
 : FMT-TEST-ATOMIC-FAILURE ( -- )
    FMT-MKDIR-PATH s" dest" FMT-COLLIDE-BUF FS:JOIN-PATH FMT-COLLIDE-U !
    FMT-MKDIR-PATH FS:MAKE-DIR
    FMT-COLLIDE FS:MAKE-DIR
+   FMT-COLLIDE FS:ATOMIC-TARGET
+   FMT-PARENT-BOUND-BUF FMT-PARENT-BOUND-U FMT-COPY!
+   s" an atomic write onto a directory states the target and EISDIR" T-LABEL
    [: FMT-COLLIDE s" replacement" FS:ATOMIC-WRITE-FILE ;] E-FS-IO TTHROWSQ
+   FS:ERRNO FS:EISDIR T=
+   s" cannot rename the temporary file onto " FMT-PARENT-BOUND
+   s" : Is a directory" E-FS-IO FMT-REASON-TEXT
    FMT-COLLIDE FS:DIR? TTRUE
    FMT-COLLIDE FS:REMOVE-DIR
    FMT-MKDIR-PATH FS:REMOVE-DIR ;
