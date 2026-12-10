@@ -200,11 +200,15 @@ SUITE link-run
 ;SUITE
 
 \ file-objects.f builds three files into a program, runs it and counts the
-\ files the build compiled. warm-engine.f builds an engine warm after an edit
-\ and compares it with a cold build's, and sees a primitive entry whose cells
-\ differ from hb's rejected.
+\ files the build compiled.
 SUITE file-objects
    test/file-objects.f
+;SUITE
+
+\ warm-engine.f builds an engine warm after an edit and compares it with a
+\ cold build's, and sees a primitive entry whose cells differ from hb's
+\ rejected.
+SUITE warm-engine
    test/warm-engine.f
 ;SUITE
 
