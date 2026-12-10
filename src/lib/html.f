@@ -78,7 +78,7 @@ public
    ERROR:CODE E-LABEL
 -10241 s" bytes their encoding cannot decode, or a control character or noncharacter in a page; HTML:OPEN-LOSSY reads a page's as U+FFFD"
    ERROR:CODE E-BYTES
--10242 s" a page libxml2 stopped reading at one of its limits"
+-10242 s" a page libxml2 stopped reading, at one of its limits or at a fault of its own"
    ERROR:CODE E-PARSE
 -10243 s" an XPath expression libxml2 cannot read, or one whose answer is no set of a page's nodes"
    ERROR:CODE E-PATH
@@ -138,6 +138,9 @@ $7FFFFFFF constant INT-MAX
 1 constant ELEMENT
 18 constant NAMESPACE
 
+\ xmlXPathContext's last error, the xmlError of its last evaluation.
+232 constant CONTEXT-ERROR
+
 \ xmlXPathObject's type and node set, and xmlNodeSet's count and nodes.
 1 constant NODE-SET
 8 constant OBJECT-SET
@@ -192,6 +195,9 @@ FUNCTION: C-SAVE-END xmlSaveFinish ( ^u8 -- i32 ) ;FUNCTION
       some OF dup ZLEN >str ENDOF
    ;MATCH ;
 
+\ Whether the xmlError is a failed allocation's.
+: STARVED? ( ^u8 -- bool ) ERROR-CODE + LE:U32@ NO-MEMORY = ;
+
 \ ---- selecting -----------------------------------------------------------
 
 \ xmlStructuredErrorFunc: without one libxml2 prints each error on stderr.
@@ -222,12 +228,16 @@ CALLBACK: UNPRINTED ( ^u8 ^u8 -- ) ;CALLBACK
    E-PATH REASON:STOP ;
 
 \ Runs the expression, ended by a NUL at z, with the node as its context.
+\ libxml2 answers NULL for a failed allocation as for a bad expression.
 : EVALUATE ( node str ^u8 ^u8 -- ^u8 )
    {: x:node path:str z:^ ctx:^ :}
    ctx UNPRINTED TASK:CALLER-CONTEXT FFI-CB:ENTRY NULLABLE:NONE
    C-XPATH-HANDLER
    x NODE> z ctx C-XPATH MATCH nullable
-      none OF path MALFORMED ENDOF
+      none OF
+         ctx CONTEXT-ERROR + STARVED? if E-MEMORY throw then
+         path MALFORMED
+      ENDOF
       some OF ENDOF
    ;MATCH ;
 
@@ -465,9 +475,7 @@ private
 : HALT-CODE ( ^u8 -- n )
    C-PARSE-ERROR MATCH nullable
       none OF E-PARSE ENDOF
-      some OF
-         ERROR-CODE + LE:U32@ NO-MEMORY = if E-MEMORY else E-PARSE then
-      ENDOF
+      some OF STARVED? if E-MEMORY else E-PARSE then ENDOF
    ;MATCH ;
 
 \ xmlStructuredErrorFunc of a parse: notes a form's end tag met while another

@@ -402,29 +402,43 @@ CALLBACK: SPARING-REALLOC ( n n -- n ) 0 FALLBACK ;CALLBACK
 : REALLOC-SPARED ( n n -- n ) FAILS? if 2drop 0 else MEM-REALLOC then ;
 ' REALLOC-SPARED SPARING-REALLOC-BODY !
 
-\ Opens a page with libxml2's allocation k from now failing, and answers
-\ whether one did: E-MEMORY then, else a document.
-: STARVED? ( n -- bool )
-   SPARED !
-   [: s" <p>a" s" utf-8" HTML:OPEN HTML:DELETE ;] catch {: code:n :}
+\ Runs the quotation with libxml2's allocation k from now failing, and
+\ answers whether one did: E-MEMORY then, else no error.
+: STARVED? ( n [ -- ] -- bool )
+   {: k:n body :}
+   k SPARED !
+   body catch {: code:n :}
    SPARED @ 0< {: failed:bool :}
    failed if code HTML:E-MEMORY T= else code 0 T= then
    failed ;
 
-: STARVE-EACH ( -- )
+\ Runs the quotation with each of its allocations failing in turn, then with
+\ none failing.
+: STARVE-EACH ( [ -- ] -- )
+   {: body :}
    SPARING-MALLOC TASK:CALLER-CONTEXT FFI-CB:ENTRY
    SPARING-REALLOC TASK:CALLER-CONTEXT FFI-CB:ENTRY ALLOCATORS
-   0 begin dup STARVED? while 1+ repeat drop ;
+   0 begin dup body STARVED? while 1+ repeat drop ;
 
 \ Every allocation of an open, the parser context's and the parse's, fails in
 \ turn.
 : STARVED ( -- )
    s" an open whose allocation libxml2 cannot make is E-MEMORY" T-LABEL
-   [: STARVE-EACH ;] [: COUNT-BLOCKS ;] finally ;
+   [: [: s" <p>a" s" utf-8" HTML:OPEN HTML:DELETE ;] STARVE-EACH ;]
+   [: COUNT-BLOCKS ;] finally ;
+
+\ Every allocation of a selection on an open page, the XPath context's and
+\ the evaluation's, fails in turn.
+: STARVED-PATH ( -- )
+   s" a selection whose allocation libxml2 cannot make is E-MEMORY" T-LABEL
+   s" <p>a" s" utf-8" HTML:OPEN {: d:HTML:document :}
+   [: [: d HTML:ROOT s" //p" HTML:FIND FOUND drop ;] STARVE-EACH ;]
+   [: COUNT-BLOCKS d HTML:DELETE ;] finally ;
 [then]
 HB-TARGET-LINUX? 0= [if]
 : COUNT-BLOCKS ( -- ) ;
 : STARVED ( -- ) ;
+: STARVED-PATH ( -- ) ;
 : BALANCED ( -- ) ;
 [then]
 
@@ -433,7 +447,7 @@ public
    T-RESET COUNT-BLOCKS
    INVITATION-CASES ATTRIBUTES UNCLOSED CONTEXT READING
    SERVED-LABELS META-LABELS LATE-LABELS UNDECODABLE DECODING HALTED LONG-DOCTYPE
-   FAILURES IN-TASKS STARVED BALANCED
+   FAILURES IN-TASKS STARVED STARVED-PATH BALANCED
    T-REPORT ;
 ;package
 
