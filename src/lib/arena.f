@@ -35,10 +35,14 @@
 \ change of a class in an epoch whose floor is above EMPTY bumps a record of
 \ the class's first span at the top, so a later MARK is above it; a take
 \ records its rest's class too before it changes any. The records of an
-\ epoch are the newest, one per class, so finding a class's walks 13 at most;
-\ a CUT's actions record a class anew above the records the CUT takes off. A
-\ chunk grown for a record leaves the old one's tail, under a record,
-\ unlisted, so making one changes no class.
+\ epoch are the newest, one per class. While `noted` is not UNKNOWN,
+\ `recorded` and `records` hold the classes and records of the newest run when
+\ it is born at `noted`, else none, so finding a class's is one load. Only a
+\ record made and RESTORE taking one off change the newest run: `noted` is
+\ UNKNOWN after START and after RESTORE takes a record off, and a lookup at a
+\ floor other than `noted` notes the floor anew. A CUT's actions record a class
+\ anew above the records the CUT takes off. A chunk grown for a record leaves
+\ the old one's tail, under a record, unlisted, so making one changes no class.
 \ A span listed when its class's record was made, an original, is first in
 \ its class only below every span listed since; it serves n bytes past its
 \ two cells, which keep linking the span recorded, so it must hold n and
@@ -148,6 +152,10 @@ STRUCTURE arena OPAQUE DERIVE addr
    BUFFER spans HEADS  \ each class's first span, if it has one
    FIELD listed n \ bit k - LOWEST set while class k has a span
    FIELD kept nullable<kept> \ the newest record
+   FIELD noted n \ the floor `recorded` and `records` describe, else UNKNOWN
+   FIELD recorded n \ bit k - LOWEST set while `noted`'s epoch records class k
+   \ SLOT reaches `records` from `recorded`, so it follows that field.
+   BUFFER records HEADS \ class k's record while its bit is set
    FIELD allocator ALLOC:allocator
 ;STRUCTURE
 
@@ -161,6 +169,7 @@ EXPORT BOOT:page-bytes
 : LARGEST ( -- n ) MEM-64K ;
 : ALONE-FROM ( -- n ) GRANULE LARGEST 2 / min ;
 ARENA-BYTES constant EMPTY         \ an empty arena's position
+0 constant UNKNOWN                 \ a `noted` no floor takes
 
 \ The records laid in chunk bytes.
 CAST: >ARENA ( ^u8 -- ^arena )
@@ -170,6 +179,7 @@ CAST: >ACTION ( ^u8 -- ^action )
 CAST: >FREE-SPAN ( ^u8 -- ^free-span )
 CAST: >HEAD ( ^u8 -- ^nullable<free-span> )
 CAST: >KEPT ( ^u8 -- ^kept )
+CAST: >RECORD ( ^u8 -- ^nullable<kept> )
 
 : FIRST-ERROR ( n n -- n ) over 0<> if drop else nip then ;
 
@@ -305,22 +315,56 @@ CAST: >KEPT ( ^u8 -- ^kept )
    tail left ;
 
 
-\ The record of the floor's epoch for class `k`, else none.
-: RECORDED ( ^arena n -- nullable<kept> )
-   {: a:^ k:n :}
-   a ARENA-KEPT @ begin dup MATCH nullable
+\ The cell holding class `k`'s record in `noted`'s epoch.
+: SLOT ( ^arena n -- ^nullable<kept> )
+   LOWEST 1- - cells swap ARENA-RECORDED BYTE-VIEW + >RECORD ;
+
+
+\ Makes record `r`, born at the floor and newest of its class there, its
+\ class's in the floor's epoch; `noted` must already be the floor.
+: NOTE-KEPT ( ^arena ^kept -- )
+   {: a:^ r:^kept :}
+   r KEPT-CLASS @ {: k:n :}
+   r NULLABLE:SOME a k SLOT !
+   a ARENA-RECORDED @ k BIT or a ARENA-RECORDED ! ;
+
+
+\ Notes the floor: its classes and records are the newest run's when it is
+\ born at the floor, which holds one record per class, else none.
+: NOTE-RUN ( ^arena -- )
+   {: a:^ :}
+   a ARENA-FLOOR @ a ARENA-NOTED !  0 a ARENA-RECORDED !
+   a ARENA-KEPT @ begin MATCH nullable
       none OF exit ENDOF
-      some OF
-         dup KEPT-BORN @ a ARENA-FLOOR @ <> if 2drop NULLABLE:NONE exit then
-         dup KEPT-CLASS @ k = if drop exit then
-         KEPT-OLDER @ nip ENDOF
+      some OF {: r:^ :}
+         r KEPT-BORN @ a ARENA-FLOOR @ <> if exit then
+         a r NOTE-KEPT
+         r KEPT-OLDER @ ENDOF
    ;MATCH again ;
+
+
+\ RECORDED after noting the floor.
+: NOTE-RECORDED ( ^arena n -- nullable<kept> )
+   over NOTE-RUN
+   over ARENA-RECORDED @ over BIT and 0= if 2drop NULLABLE:NONE exit then
+   SLOT @ ;
+
+
+\ The record of the floor's epoch for class `k`, else none. Where `noted` is
+\ the floor, NOTE-RECORDED's test is written out so that path calls nothing.
+: RECORDED ( ^arena n -- nullable<kept> )
+   over dup ARENA-NOTED @ swap ARENA-FLOOR @ = if
+      over ARENA-RECORDED @ over BIT and 0= if 2drop NULLABLE:NONE exit then
+      SLOT @ exit
+   then
+   NOTE-RECORDED ;
 
 
 \ Whether a change of class `k` must first record it.
 : FRESH? ( ^arena n -- bool )
-   {: a:^ k:n :}
-   a ARENA-FLOOR @ EMPTY <>  a k RECORDED NULLABLE:SOME? 0= and ;
+   over dup ARENA-NOTED @ swap ARENA-FLOOR @ <> if over NOTE-RUN then
+   over ARENA-FLOOR @ EMPTY = if 2drop false exit then
+   BIT swap ARENA-RECORDED @ and 0= ;
 
 
 \ Bumps the record of class `k`'s first span at the top, which has room.
@@ -335,7 +379,8 @@ CAST: >KEPT ( ^u8 -- ^kept )
    k r KEPT-CLASS !
    a ARENA-FLOOR @ r KEPT-BORN !
    a ARENA-KEPT @ r KEPT-OLDER !
-   r NULLABLE:SOME a ARENA-KEPT ! ;
+   r NULLABLE:SOME a ARENA-KEPT !
+   a r NOTE-KEPT ;
 
 
 \ Records class `k`'s first span before the class first changes in a fresh
@@ -434,6 +479,7 @@ CAST: >KEPT ( ^u8 -- ^kept )
 : RESTORE ( ^arena n -- )
    {: a:^ mark:n :}
    mark EMPTY = if
+      UNKNOWN a ARENA-NOTED !
       NULLABLE:NONE a ARENA-KEPT !
       PAST LOWEST do NULLABLE:NONE a i HEAD ! loop
       0 a ARENA-LISTED ! exit
@@ -443,7 +489,7 @@ CAST: >KEPT ( ^u8 -- ^kept )
       some OF {: r:^ :}
          r KEPT-BORN @ mark < if true else
             a r KEPT-CLASS @ r KEPT-HEAD @ HEAD!
-            r KEPT-OLDER @ a ARENA-KEPT !
+            r KEPT-OLDER @ a ARENA-KEPT !  UNKNOWN a ARENA-NOTED !
             false
          then
       ENDOF

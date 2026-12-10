@@ -44,11 +44,16 @@
 \ at a CUT to the second of two MARKs a span a request between them took,
 \ serves only the first of two spans listed at a MARK after it, lists a class
 \ at a CUT to the first of two MARKs other than as at that MARK, or keeps
-\ listed at a CUT a rest a take after its mark listed; or whose child takes
-\ bytes of its parent or maps more than its first chunk while its blocks fit
-\ in it; or that maps past its limit or its parent's, or is unusable
-\ after; or whose parent maps more for children it opens and releases one at a
-\ time than one first chunk; or that maps a chunk or a block alone off a
+\ listed at a CUT a rest a take after its mark listed, or whose CUT's action
+\ misses a record its mark's epoch made because an earlier request found none:
+\ one at a later MARK after a CUT to it, or one in an action that then CUTs to
+\ a later MARK and back; or whose CUT to a MARK a RESET brought the position
+\ back to keeps listed the old bytes of a block moved after it; or whose child
+\ takes bytes of its parent or maps more
+\ than its first chunk while its blocks fit in it; or that maps past its limit
+\ or its parent's, or is unusable after; or whose parent maps more for children
+\ it opens and releases one at a time than one first chunk; or that maps a
+\ chunk or a block alone off a
 \ multiple of LARGEST; or that, in random op lists checked against MODEL,
 \ changes a live block's bytes, a child's included across its parent's CUT,
 \ hands out or grows one with bytes not zeroed, not cell-aligned or shared with
@@ -1164,6 +1169,95 @@ TASK:MIN-STACK TASK:TASK HALT-TASK
    a ARENA:RELEASE ;
 
 
+TYPED-VARIABLE LOOK-ARENA ^ARENA:arena
+variable LOOK-AT                   \ where LOOK's block after its take lands
+variable LOOK-INNER                \ the mark CUT-TWICE cuts to first
+variable LOOK-OUTER                \ the mark CUT-TWICE cuts to next
+
+\ An action: takes a span's 1000 bytes past its two cells, then notes where a
+\ block after it lands.
+: LOOK ( ^u8 -- )
+   drop LOOK-ARENA @ {: a:^ :}
+   a 1000 LISTED - ARENA:ALLOC 2drop
+   a 16 ARENA:ALLOC drop PTR>N LOOK-AT ! ;
+
+
+\ An action: makes a request no listed span holds, then CUTs to LOOK-INNER
+\ and to LOOK-OUTER.
+: CUT-TWICE ( ^u8 -- )
+   drop LOOK-ARENA @ {: a:^ :}
+   a 384 ARENA:ALLOC 2drop
+   a LOOK-INNER @ ARENA:CUT
+   a LOOK-OUTER @ ARENA:CUT ;
+
+
+\ 22r. A CUT's action finds the record its mark's epoch made, though a
+\ request after a CUT to a later MARK looked for one there and found none:
+\ the take makes no record, so the block after it lands at the old top.
+: LOOK-AFTER-CUT ( -- )
+   s" look after cut" T-LABEL
+   0 LOOK-AT !
+   ARENA:NEW {: a:^ :}
+   a LOOK-ARENA !
+   a TWO-LISTED 2drop
+   a ARENA:MARK {: f:n :}
+   a 1000 LISTED - ARENA:ALLOC 2drop
+   a 8 [: LOOK ;] ARENA:ALLOC-DISPOSE 2drop
+   a ARENA:MARK {: g:n :}
+   a 1000 LISTED - ARENA:ALLOC 2drop
+   a g ARENA:CUT
+   a 1000 ARENA:ALLOC drop {: p:^ :}
+   a f ARENA:CUT
+   LOOK-AT @ p PTR>N 1000 + T=
+   a ARENA:RELEASE ;
+
+
+\ 22s. A CUT's action makes a request that finds no record, then CUTs to a
+\ later MARK, taking off its records, and back to the CUT's mark, which runs a
+\ second action: that one finds the record the mark's epoch made, so its take
+\ makes none and the block after it lands at the later MARK.
+: LOOK-AFTER-CUTS ( -- )
+   s" look after cuts" T-LABEL
+   0 LOOK-AT !
+   ARENA:NEW {: a:^ :}
+   a LOOK-ARENA !
+   a TWO-LISTED 2drop
+   a ARENA:MARK {: n:n :}
+   a 8 [: LOOK ;] ARENA:ALLOC-DISPOSE 2drop
+   a 1000 LISTED - ARENA:ALLOC 2drop
+   a ARENA:MARK {: x:n :}
+   a 2000 ARENA:ALLOC drop {: p:^ :}
+   a 600 ARENA:ALLOC 2drop
+   a 8 [: CUT-TWICE ;] ARENA:ALLOC-DISPOSE 2drop
+   x LOOK-INNER !  n LOOK-OUTER !
+   a n ARENA:CUT
+   LOOK-AT @ p PTR>N T=
+   a ARENA:RELEASE ;
+
+
+\ 22t. A CUT to a MARK a RESET brought the position back to, a class changed
+\ after each, unlists the old bytes a block moved after it listed: a request
+\ they would hold takes the top.
+: RESET-FORGETS ( -- )
+   s" reset forgets" T-LABEL
+   ARENA:NEW {: a:^ :}
+   a ARENA:ALLOCATOR {: al:^ :}
+   al 1000 ALLOC:BYTES drop {: one:^ :}
+   a 8 ARENA:ALLOC 2drop
+   a ARENA:MARK {: first:n :}
+   al one 1000 2000 ALLOC:RESIZE 2drop
+   a ARENA:RESET
+   al 1000 ALLOC:BYTES drop {: two:^ :}
+   a 8 ARENA:ALLOC 2drop
+   a ARENA:MARK {: mark:n :}
+   mark first T=
+   two one = TTRUE
+   al two 1000 2000 ALLOC:RESIZE drop {: moved:^ :}
+   a mark ARENA:CUT
+   a 1000 LISTED - ARENA:ALLOC drop moved = TTRUE
+   a ARENA:RELEASE ;
+
+
 \ The bytes `a` maps: the rise of PEAK as a held block alone of PEAK bytes
 \ lifts `mapped` past it. Its record must fit in the newest chunk.
 : MAPPED-NOW ( ^ARENA:arena -- n )
@@ -1988,8 +2082,8 @@ public
    KID-INSIDE KID-TURNS CUT-UNMAPS SPAN-REUSE MARK-KEEPS SPANS-LISTED
    SPAN-OLDER FLOOR-LISTS CUT-CLEARS SPAN-CARVES SPAN-CLASSES SPAN-FITS
    ACTION-BIRTH CUT-RESTORES RESTORED-ZERO MARKS-APART LENDS-BOTH
-   NESTED-KEPT REST-KEPT LONE-GROWS LONE-MOVES LONE-FREES LONE-CROSSES
-   ALIGNED-MAPS MODEL T-REPORT ;
+   NESTED-KEPT REST-KEPT LOOK-AFTER-CUT LOOK-AFTER-CUTS RESET-FORGETS
+   LONE-GROWS LONE-MOVES LONE-FREES LONE-CROSSES ALIGNED-MAPS MODEL T-REPORT ;
 
 RUN
 
