@@ -116,7 +116,13 @@
 \ or a term's value or one a filter computes once for the statement, or
 \ the column one of constants' values, and no key or pair match tests it,
 \ it also compares f(column) with f(v), so an index on f(column) finds the
-\ rows. A slot `{"cols": [e1, e2, ...]}` lists two or more
+\ rows. Its optional `"fragments": f`, f a SQL function name, holds where
+\ f(NULL, false) is NULL and f(x, false) @> f(l, true) is true for every text
+\ x that contains l, with or without lower or upper COLLATE "pg_unicode_fast"
+\ applied to either, a NULL f(l, true) saying nothing: a text match of the
+\ column with a literal l holding a byte above 0x7F also tests it, so an index
+\ on f(column, false) finds the rows.
+\ A slot `{"cols": [e1, e2, ...]}` lists two or more
 \ column slots without `carries` or `notnull`, its entries: at most
 \ one of them holds a value in a row, and it holds the slot's value; a row
 \ where none does holds no triple. An entry holds its column's value, NULL
@@ -288,6 +294,7 @@ STRUCTURE slot DERIVE addr
    FIELD unique bool
    FIELD notnull bool
    FIELD digest str  \ empty for none
+   FIELD fragments str  \ empty for none
    FIELD present str  \ empty for none
    FIELD carries nullable<carry>
    FIELD guard str  \ a `cols` entry's `guard`, empty for none
@@ -403,6 +410,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD unique bool
    FIELD notnull bool
    FIELD digest str
+   FIELD fragments str
    FIELD present str
    FIELD carries nullable<carry>
    FIELD guard str
@@ -419,6 +427,7 @@ STRUCTURE slot-read DERIVE addr
    FIELD present-at JSON:place
    FIELD carries-at JSON:place
    FIELD guard-at JSON:place
+   FIELD fragments-at JSON:place
 ;STRUCTURE
 
 \ A term while it is read; its `}`, where its type is known, checks
@@ -2074,6 +2083,7 @@ $2800000010000000 constant NOT-BARE-64-127
    name s" present" STR:= if 10 exit then
    name s" carries" STR:= if 11 exit then
    name s" guard" STR:= if 12 exit then
+   name s" fragments" STR:= if 13 exit then
    -1 ;
 
 : AT! ( JSON:place ^slot-read n -- ) {: at r:^ k:n :}
@@ -2089,15 +2099,16 @@ $2800000010000000 constant NOT-BARE-64-127
    k 9 = if at r SLOT-READ-DIGEST-AT ! exit then
    k 10 = if at r SLOT-READ-PRESENT-AT ! exit then
    k 11 = if at r SLOT-READ-CARRIES-AT ! exit then
-   k 12 = if at r SLOT-READ-GUARD-AT ! then ;
+   k 12 = if at r SLOT-READ-GUARD-AT ! exit then
+   k 13 = if at r SLOT-READ-FRAGMENTS-AT ! then ;
 
 : SLOT-UNKNOWN ( JSON:reader ^slot-read -- ) {: r:^ :}
    r SLOT-READ-ENTRY @ if
-      s" `col`, `shape`, `key`, `only`, `pair`, `unique`, `digest`, `present` or `guard`"
+      s" `col`, `shape`, `key`, `only`, `pair`, `unique`, `digest`, `fragments`, `present` or `guard`"
       s" remove the member: a column of `cols` has no other"
       JSON:READ-REJECT
    then
-   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `present`, `carries` or `guard`"
+   s" `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `fragments`, `present`, `carries` or `guard`"
    s" remove the member: a slot has no other" JSON:READ-REJECT ;
 
 \ A slot member's value, `cols` aside.
@@ -2119,6 +2130,11 @@ $2800000010000000 constant NOT-BARE-64-127
       rd s" a SQL function name"
       s" name the function the column is indexed through"
       HOST-TEXT-FUNCTION NAME$ r SLOT-READ-DIGEST ! exit
+   then
+   k 13 = if
+      rd s" a SQL function name"
+      s" name the function the column's text is indexed through"
+      HOST-TEXT-FUNCTION NAME$ r SLOT-READ-FRAGMENTS ! exit
    then
    k 10 = if
       rd s" a SQL column name"
@@ -2155,7 +2171,7 @@ $2800000010000000 constant NOT-BARE-64-127
    NULLABLE:NONE r SLOT-READ-PAIR !
    false r SLOT-READ-UNIQUE !
    false r SLOT-READ-NOTNULL !
-   s" " r SLOT-READ-DIGEST !
+   s" " r SLOT-READ-DIGEST !  s" " r SLOT-READ-FRAGMENTS !
    s" " r SLOT-READ-PRESENT !
    NULLABLE:NONE r SLOT-READ-CARRIES !
    s" " r SLOT-READ-GUARD ! ;
@@ -2167,6 +2183,7 @@ $2800000010000000 constant NOT-BARE-64-127
    r SLOT-READ-UNIQUE @ sl SLOT-UNIQUE !
    r SLOT-READ-NOTNULL @ sl SLOT-NOTNULL !
    r SLOT-READ-DIGEST @ sl SLOT-DIGEST !
+   r SLOT-READ-FRAGMENTS @ sl SLOT-FRAGMENTS !
    r SLOT-READ-PRESENT @ sl SLOT-PRESENT !
    r SLOT-READ-CARRIES @ sl SLOT-CARRIES !
    r SLOT-READ-GUARD @ sl SLOT-GUARD !  s" " sl SLOT-TEXT ! ;
@@ -2176,7 +2193,7 @@ $2800000010000000 constant NOT-BARE-64-127
    NULLABLE:NONE sl SLOT-KEY !  NULLABLE:NONE sl SLOT-ONLY !
    NULLABLE:NONE sl SLOT-PAIR !
    false sl SLOT-UNIQUE !  false sl SLOT-NOTNULL !
-   s" " sl SLOT-DIGEST !  s" " sl SLOT-PRESENT !
+   s" " sl SLOT-DIGEST !  s" " sl SLOT-FRAGMENTS !  s" " sl SLOT-PRESENT !
    NULLABLE:NONE sl SLOT-CARRIES !
    s" " sl SLOT-GUARD !  t sl SLOT-TEXT ! ;
 
@@ -2328,6 +2345,11 @@ $2800000010000000 constant NOT-BARE-64-127
       s" remove `digest`: it belongs on a column slot or a column of `cols`"
       JSON:REJECT-PLACE
    then
+   seen 13 BIT? if
+      r SLOT-READ-FRAGMENTS-AT @ s" no `fragments` beside `cols`"
+      s" remove `fragments`: it belongs on a column slot or a column of `cols`"
+      JSON:REJECT-PLACE
+   then
    seen 10 BIT? if
       r SLOT-READ-PRESENT-AT @ s" no `present` beside `cols`"
       s" move `present` into each column of `cols`: it tests that column's value"
@@ -2359,6 +2381,9 @@ $2800000010000000 constant NOT-BARE-64-127
    then
    seen 9 BIT? if
       r SLOT-READ-DIGEST-AT @ s" no `digest` on a term slot" TERM-ALONE
+   then
+   seen 13 BIT? if
+      r SLOT-READ-FRAGMENTS-AT @ s" no `fragments` on a term slot" TERM-ALONE
    then
    seen 10 BIT? if
       r SLOT-READ-PRESENT-AT @ s" no `present` on a term slot" TERM-ALONE
@@ -2604,6 +2629,7 @@ $2800000010000000 constant NOT-BARE-64-127
    a SLOT-UNIQUE @ b SLOT-UNIQUE @ BOOL= and
    a SLOT-NOTNULL @ b SLOT-NOTNULL @ BOOL= and
    a SLOT-DIGEST @ b SLOT-DIGEST @ STR:= and
+   a SLOT-FRAGMENTS @ b SLOT-FRAGMENTS @ STR:= and
    a SLOT-PRESENT @ b SLOT-PRESENT @ STR:= and
    a SLOT-CARRIES @ b SLOT-CARRIES @ CARRY= and
    a SLOT-GUARD @ b SLOT-GUARD @ STR:= and

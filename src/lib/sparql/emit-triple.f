@@ -128,11 +128,12 @@ private
       it JOINED-ITEM? it LIVE-COUNT 0= and if true unloop exit then
    loop false ;
 
-\ b's sql reads spread sp, or slot sl under alias; its column has digest d.
-: DESCRIBED ( ^binding nullable<spread> nullable<slot> str str -- )
-   {: b:^ sp sl alias:str d:str :}
+\ b's sql reads spread sp, or slot sl under alias; its column has digest d
+\ and fragments fr.
+: DESCRIBED ( ^binding nullable<spread> nullable<slot> str str str -- )
+   {: b:^ sp sl alias:str d:str fr:str :}
    sp b BINDING-SPREAD ! sl b BINDING-SLOT ! alias b BINDING-ALIAS !
-   d b BINDING-DIGEST ! ;
+   d b BINDING-DIGEST ! fr b BINDING-FRAGMENTS ! ;
 
 \ +MEETS of b and the substitution's u, adding its gate to the innermost
 \ EXISTS's while it takes them; not while the texts are a region's, which
@@ -151,12 +152,12 @@ private
 \ the bare slot, is a column; answers whether w must test the column, where
 \ it may hold NULL.
 : OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str nullable<spread>
-      nullable<slot> bool str str nullable<clause> -- bool )
+      nullable<slot> bool str str str nullable<clause> -- bool )
    {: plan occs:^ var:n shape:n sql:^ t:str sp sl column:bool al:str d:str
-      w:nullable<clause> :}
+      fr:str w:nullable<clause> :}
    plan plan PLAN-OUTER @ var LOOKUP {: o :}
    occs var shape sql t BIND occs LAST {: b:^ :}
-   b sp sl al d DESCRIBED
+   b sp sl al d fr DESCRIBED
    \ A term slot's sql is its literal.
    sl NULLABLE:SOME? shape KNOWN = and b BINDING-LITERAL!
    w MATCH nullable
@@ -446,7 +447,8 @@ private
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
       sl j COLUMN-SLOT? {: column:bool :}
       plan occs plan node VAR shape sql t NULLABLE:NONE held column alias
-      sl SLOT-DIGEST @ where OCCUR column occs LAST BINDING-COLUMN!
+      sl SLOT-DIGEST @ sl SLOT-FRAGMENTS @ where OCCUR
+      column occs LAST BINDING-COLUMN!
       null and if
          where MATCH nullable
             none OF ENDOF
@@ -644,7 +646,7 @@ STRUCTURE reader DERIVE addr
       form 0< if plan recs k alias NEW-SPREAD NULLABLE:SOME
       else NULLABLE:NONE then {: sp :}
       plan occs plan node VAR form sql s" " sp NULLABLE:NONE false s" " s" "
-      where OCCUR drop sp NULLABLE:SOME? occs LAST BINDING-COLUMN!
+      s" " where OCCUR drop sp NULLABLE:SOME? occs LAST BINDING-COLUMN!
    then
    plan node recs k alias where +ANY-COLUMN ;
 

@@ -128,6 +128,7 @@ STRUCTURE binding DERIVE addr
    FIELD slot nullable<slot>  \ the store's, its guard tested in sql
    FIELD alias str  \ the FROM item slot or data keys are read under, else empty
    FIELD digest str  \ sql's column's `digest`, empty with none
+   FIELD fragments str  \ sql's column's `fragments`, empty with none
    FIELD data nullable<data-keys>  \ sql's VALUES column's keys
 ;STRUCTURE
 ;MUTUAL

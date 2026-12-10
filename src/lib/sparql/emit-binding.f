@@ -388,11 +388,11 @@ private
    RELATION-OF ;
 
 \ b reads no slot or VALUES column's key and, unless kept, no column
-\ with a digest.
+\ with a digest or fragments.
 : UNKEYED ( ^binding bool -- )
    {: b:^ kept:bool :} NULLABLE:NONE b BINDING-SLOT ! s" " b BINDING-ALIAS !
    NULLABLE:NONE b BINDING-DATA !
-   kept 0= if s" " b BINDING-DIGEST ! then ;
+   kept 0= if s" " b BINDING-DIGEST ! s" " b BINDING-FRAGMENTS ! then ;
 
 \ b binds var in the shape to sql and the term, always, unmerged, no column,
 \ through no key.
@@ -947,7 +947,8 @@ private
    b BINDING-FLAGS @ c BINDING-FLAGS !
    b BINDING-SPREAD @ c BINDING-SPREAD !
    b BINDING-SLOT @ c BINDING-SLOT ! b BINDING-ALIAS @ c BINDING-ALIAS !
-   b BINDING-DIGEST @ c BINDING-DIGEST ! b BINDING-DATA @ c BINDING-DATA ! ;
+   b BINDING-DIGEST @ c BINDING-DIGEST ! b BINDING-DATA @ c BINDING-DATA !
+   b BINDING-FRAGMENTS @ c BINDING-FRAGMENTS ! ;
 
 : COPY-SCOPE ( ^ALLOC:allocator ^VEC:vector<binding> -- ^VEC:vector<binding> )
    {: al:^ scope:^ :}
@@ -1174,7 +1175,8 @@ private
    sl SLOT-COL @ p SLOT-COL !  sl SLOT-SHAPE @ p SLOT-SHAPE !
    e NULLABLE:SOME p SLOT-KEY !  NULLABLE:NONE p SLOT-ONLY !
    NULLABLE:NONE p SLOT-PAIR !  false p SLOT-UNIQUE !  false p SLOT-NOTNULL !
-   sl SLOT-DIGEST @ p SLOT-DIGEST !  s" " p SLOT-PRESENT !
+   sl SLOT-DIGEST @ p SLOT-DIGEST !  sl SLOT-FRAGMENTS @ p SLOT-FRAGMENTS !
+   s" " p SLOT-PRESENT !
    NULLABLE:NONE p SLOT-CARRIES !  s" " p SLOT-GUARD !  s" " p SLOT-TEXT !
    p e ;
 
@@ -1844,10 +1846,12 @@ private
    o BINDING-SPREAD @ s BINDING-SPREAD !
    o BINDING-TERM @ s BINDING-TERM !
    o BINDING-SLOT @ s BINDING-SLOT ! o BINDING-ALIAS @ s BINDING-ALIAS !
-   o BINDING-DIGEST @ s BINDING-DIGEST ! o BINDING-DATA @ s BINDING-DATA ! ;
+   o BINDING-DIGEST @ s BINDING-DIGEST ! o BINDING-DATA @ s BINDING-DATA !
+   o BINDING-FRAGMENTS @ s BINDING-FRAGMENTS ! ;
 
 \ b reads sql, no column, which its spread and slot do not describe; kept:
-\ sql reads b's column through a derived table, so its digest still holds.
+\ sql reads b's column through a derived table, so its digest and
+\ fragments still hold.
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
@@ -1880,7 +1884,8 @@ private
    several if v s" )" +SQL then ;
 
 \ b reads its variable's column of a derived table under alias by value
-\ alone: a leaf, its digest kept where b had no spread, and it has none now.
+\ alone: a leaf, its digest and fragments kept where b had no spread, and
+\ it has none now.
 : VALUE-READ ( ^plan ^binding str -- )
    {: plan b:^ alias:str :}
    plan PLAN-LEAVES @ NEW-REL {: v:^ :}

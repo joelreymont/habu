@@ -26,9 +26,9 @@
 \
 \ in, the part's shape's input function, is NULL for each term the shape
 \ does not hold, so equal terms land in one part. Else the column is a
-\ term. A native one has the digest every branch binding it has, so
-\ PostgreSQL can push a constant's compare through the digest into each
-\ branch.
+\ term. A native one has the digest and fragments every branch binding it
+\ has, so PostgreSQL can push a constant's compare or a text match through
+\ them into each branch.
 \
 \ The fold over the branches is a machine of the column's form: native
 \ (N), KNOWN (K), R's part and a term part (NK), parts without a term part
@@ -280,7 +280,9 @@ private
    sp TERM-PART? if exit then
    plan sp ROOT-PARTS {: rs:^ :} rs NULLABLE:SOME c BINDING-SPREAD !
    y BINDING-TYPED? c BINDING-TYPED!
-   rs PART-COUNT 1 > if s" " c BINDING-DIGEST ! then ;
+   rs PART-COUNT 1 > if
+      s" " c BINDING-DIGEST ! s" " c BINDING-FRAGMENTS !
+   then ;
 
 \ Whether column c is NK.
 : TERM-BESIDE? ( ^binding -- bool )
@@ -310,6 +312,9 @@ private
          c BINDING-SHAPE @ GENERIC =
          c BINDING-DIGEST @ y BINDING-DIGEST @ STR:= 0= or
          if s" " c BINDING-DIGEST ! then
+         c BINDING-SHAPE @ GENERIC =
+         c BINDING-FRAGMENTS @ y BINDING-FRAGMENTS @ STR:= 0= or
+         if s" " c BINDING-FRAGMENTS ! then
          c BINDING-SQL @ {: v:^ :} v REL-COPIES@ y COPIED max v REL-COPIES!
          v REL-COPIES@ c BINDING-SPREAD @ SET-PART-COPIES
       then
@@ -322,6 +327,7 @@ private
          first y BINDING-ALWAYS? and c BINDING-ALWAYS!
          first 0= c BINDING-SKIPPED!  y BINDING-RAISES? c BINDING-RAISES!
          y BINDING-DIGEST @ c BINDING-DIGEST !
+         y BINDING-FRAGMENTS @ c BINDING-FRAGMENTS !
          y COPIED {: copied:n :} copied c BINDING-SQL @ REL-COPIES!
          plan c y first FIRST-FORM
          copied c BINDING-SPREAD @ SET-PART-COPIES

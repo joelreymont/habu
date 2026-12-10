@@ -11,6 +11,10 @@
 \ literal COLLATE "pg_unicode_fast" or its lower or upper, as a trigram
 \ index on them is declared; else strpos, starts_with, and LIKE of the
 \ escaped text.
+\ Where the column's binding has `fragments` f and the literal a byte above
+\ 0x7F, that LIKE, and LCASE's or UCASE's `=` with such a literal, is CASE
+\ WHEN f(l,true) IS NULL THEN it ELSE (f(x,false) @> f(l,true) AND it
+\ without its upper(lower(...)) half) END.
 \ REGEX of a text column or such a STR with literal pattern and flags,
 \ the pattern ASCII, is `~` of it COLLATE "pg_unicode_fast" and
 \ sparql.regex_operand of them, which the planner computes once and a
@@ -1042,6 +1046,37 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan e f CASED+ plan op SQL+ right execute
    plan s" )" SQL+ ;
 
+\ x, CASED? e's argument else e, and its binding's `fragments` where text
+\ is not ASCII?, which pg_trgm drops under ctype C; else empty.
+: FRAGMENTED ( ^plan n ^form str -- n ^form str )
+   {: plan e:n f:^ text:str :}
+   plan e f CASED? if plan TREE e 0 ARGUMENT@ f 0 ARG-FORM else e f then
+   {: x:n fx:^ :} x fx
+   text ASCII?  fx LEAF? 0= or  fx FORM-TEXT@ 0< or  fx FORM-UNBOUND? or
+   if s" " exit then
+   plan x fx RESOLVED nip nip MATCH nullable
+      none OF s" " ENDOF
+      some OF BINDING-FRAGMENTS @ ENDOF
+   ;MATCH ;
+
+\ Appends `fr($L,true)`, $L text's parameter.
+: SOUGHT+ ( ^plan str str -- )
+   {: plan fr:str text:str :}
+   plan PLAN-OUT @ fr +OPEN-CALL plan text STRING+ plan s" ,true)" SQL+ ;
+
+\ Appends `CASE WHEN fr($L,true) IS NULL THEN ` unless fr is empty.
+: +FRAGMENTS-WHEN ( ^plan str str -- )
+   {: plan fr:str text:str :}
+   fr STR:LEN 0= if exit then
+   plan s" CASE WHEN " SQL+ plan fr text SOUGHT+
+   plan s"  IS NULL THEN " SQL+ ;
+
+\ Appends ` ELSE (fr(x,false) @> fr($L,true) AND `, x LEAF? text.
+: FRAGMENTS-ELSE+ ( ^plan str str n ^form -- )
+   {: plan fr:str text:str x:n fx:^ :}
+   plan s"  ELSE (" SQL+ plan PLAN-OUT @ fr +OPEN-CALL plan x fx LEAF+
+   plan s" ,false) @> " SQL+ plan fr text SOUGHT+ plan s"  AND " SQL+ ;
+
 \ The test with a literal second argument as a LIKE pattern.
 : LITERAL-LIKE+ ( ^plan n ^form -- )
    {: plan call:n f:^ :} plan TREE {: state :}
@@ -1050,12 +1085,20 @@ defer +IS-BOUND ( ^plan ^binding -- )
    state state call 1 ARGUMENT@ TEXT$ {: text:str :}
    plan text starts ends PATTERN$ {: pattern:str :}
    state call 0 ARGUMENT@ {: a:n :}  f 0 ARG-FORM {: fa:^ :}
-   plan a fa CASED? if
-      plan a fa s"  LIKE " [: plan pattern STRING+ ;] CASED-TEST+ exit
+   plan a fa text FRAGMENTED {: x:n fx:^ fr:str :}
+   plan fr text +FRAGMENTS-WHEN
+   plan a fa CASED? {: cased:bool :}
+   cased if
+      plan a fa s"  LIKE " [: plan pattern STRING+ ;] CASED-TEST+
+   else
+      plan s" (" SQL+
+      fa LEAF? if plan a fa COLLATED+ else plan a fa TEXT+ then
+      plan s"  LIKE " SQL+ plan pattern STRING+ plan s" )" SQL+
    then
-   plan s" (" SQL+
-   fa LEAF? if plan a fa COLLATED+ else plan a fa TEXT+ then
-   plan s"  LIKE " SQL+ plan pattern STRING+ plan s" )" SQL+ ;
+   fr STR:LEN 0= if exit then
+   plan fr text x fx FRAGMENTS-ELSE+
+   cased if plan a fa CASED+ else plan a fa COLLATED+ then
+   plan s"  LIKE " SQL+ plan pattern STRING+ plan s" ) END" SQL+ ;
 
 : POSITION+ ( ^plan n ^form n ^form bool -- )
    {: plan a:n fa:^ b:n fb:^ starts:bool :}
@@ -1319,13 +1362,20 @@ defer +IS-BOUND ( ^plan ^binding -- )
    then
    plan c y e fe NATIVE+ ;
 
-\ Appends CASED-TEST+ by `=` of CASED? e and constant o of form fo, and
-\ answers whether it did.
+\ Appends CASED-TEST+ by `=` of CASED? e and constant o of form fo, as the
+\ fragments CASE where o is a literal, and answers whether it did.
 : +CASED-EQUAL ( ^plan n n ^form n ^form -- bool )
-   {: plan y:n e:n fe:^ o:n fo:^ :}
-   plan TREE o CONSTANT? 0= if false exit then
+   {: plan y:n e:n fe:^ o:n fo:^ :} plan TREE {: state :}
+   state o CONSTANT? 0= if false exit then
    plan e fe CASED? 0= if false exit then
-   plan e fe s"  = " [: plan TEXTUAL y o fo NATIVE+ ;] CASED-TEST+ true ;
+   state o NODE-K N-LITERAL = if state o TEXT$ else s" " then {: text:str :}
+   plan e fe text FRAGMENTED {: x:n fx:^ fr:str :}
+   plan fr text +FRAGMENTS-WHEN
+   plan e fe s"  = " [: plan TEXTUAL y o fo NATIVE+ ;] CASED-TEST+
+   fr STR:LEN 0= if true exit then
+   plan fr text x fx FRAGMENTS-ELSE+
+   plan e fe CASED+ plan s"  = " SQL+ plan TEXTUAL y o fo NATIVE+
+   plan s" ) END" SQL+ true ;
 
 \ Only the left operand takes COLLATE "C": explicit, it decides the
 \ operator's collation over the right's implicit one.

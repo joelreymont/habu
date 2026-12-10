@@ -350,6 +350,22 @@ package SPARQL
    s\" 1:125: expected no `digest` beside `cols`, found `\"md5\"`; remove `digest`: it belongs on a column slot or a column of `cols`"
    arena ST-SOURCE-REJECTS ;
 
+: TEST-READ-FRAGMENTS ( ^ARENA:arena -- ) {: arena :}
+   s" a column's and a column of cols's fragments is read" T-LABEL
+   s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, \"sources\": [{\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"fragments\": \"g\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"id\", \"fragments\": \"h\"}, {\"col\": \"b\", \"shape\": \"id\"}]}}]}"
+   arena READ-STORE STORE-SOURCES @ {: list:^ :}
+   list 0 VEC:AT SOURCE-S @ SLOT-FRAGMENTS @ s" g" T$=
+   list 0 VEC:AT SOURCE-O @ SLOT-FRAGMENTS @ s" h" T$=
+   list 1 VEC:AT SOURCE-O @ SLOT-FRAGMENTS @ s" " T$=
+   s" a term slot has no fragments" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"fragments\": \"g\"}}"
+   s\" 1:155: expected no `fragments` on a term slot, found `\"g\"`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s" cols has no fragments beside it" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"fragments\": \"g\"}}"
+   s\" 1:128: expected no `fragments` beside `cols`, found `\"g\"`; remove `fragments`: it belongs on a column slot or a column of `cols`"
+   arena ST-SOURCE-REJECTS ;
+
 \ A column slot's and a column of cols's `present`, empty for none.
 : TEST-READ-PRESENT ( ^ARENA:arena -- ) {: arena :}
    s" a column's and a column of cols's present is read" T-LABEL
@@ -1129,7 +1145,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" an unknown slot member is rejected" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"uniq\": true}}"
-   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `present`, `carries` or `guard`, found `\"uniq\"`; remove the member: a slot has no other"
+   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `fragments`, `present`, `carries` or `guard`, found `\"uniq\"`; remove the member: a slot has no other"
    arena ST-SOURCE-REJECTS
    s" sources comes after shapes" T-LABEL
    s\" {\"bytes\": 1, \"sources\": [], \"shapes\": {}}"
@@ -1268,7 +1284,7 @@ package SPARQL
    [: TEST-SLOT-REJECTS ;] ARENA:WITH
    [: TEST-COLS-REJECTS ;] ARENA:WITH
    [: TEST-NOTNULL ;] ARENA:WITH
-   [: TEST-READ-DIGEST ;] ARENA:WITH
+   [: TEST-READ-DIGEST ;] ARENA:WITH [: TEST-READ-FRAGMENTS ;] ARENA:WITH
    [: TEST-READ-PRESENT ;] ARENA:WITH
    [: TEST-READ-ORDERED ;] ARENA:WITH
    [: TEST-READ-PARAMETERIZED ;] ARENA:WITH

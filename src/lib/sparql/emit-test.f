@@ -6782,6 +6782,49 @@ private
    s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(REGEX(?x, 'é', 'i')) }"
    TYPED-STORE al PAIR-SQL s" sparql.regex(" STR:COUNT-SUB 1 T= ;
 
+\ TYPED-STORE with `fragments` f on t.n's text column.
+: FRAGMENTS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: out:^ :}
+   TYPED-STORE s\" {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}"
+   s\" {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true, \"fragments\": \"f\"}"
+   out PAIR-REPLACE out VEC:BYTES ;
+
+\ A text match of a column with `fragments` f and a literal with a byte above
+\ 0x7F tests f of both beside the plain match; an ASCII literal, or a column
+\ without `fragments`, has the plain match alone.
+: TEST-TEXT-FRAGMENTS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al FRAGMENTS-STORE {: fs:str :}
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(CONTAINS(?x, '京都')) }"
+   {: qc:str :}
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(STRSTARTS(?x, 'ab')) }"
+   {: qs:str :}
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(LCASE(?x) = 'tür') }"
+   {: ql:str :}
+   s" SELECT ?s WHERE { ?s <urn:n> ?x FILTER(CONTAINS(LCASE(?x), 'tür')) }"
+   {: qk:str :}
+   s" CONTAINS of a non-ASCII literal tests the column's fragments" T-LABEL
+   qc fs al PAIR-SQL
+   s\" CASE WHEN f($1,true) IS NULL THEN (t1.o COLLATE \"pg_unicode_fast\" LIKE $2) ELSE (f(t1.o,false) @> f($1,true) AND t1.o COLLATE \"pg_unicode_fast\" LIKE $2) END"
+   STR:COUNT-SUB 1 T=
+   s" STRSTARTS of an ASCII literal is the plain LIKE" T-LABEL
+   qs fs al PAIR-SQL qs TYPED-STORE al PAIR-SQL T$=
+   s" LCASE = a non-ASCII literal tests the column's fragments" T-LABEL
+   ql fs al PAIR-SQL
+   s\" CASE WHEN f($1,true) IS NULL THEN (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) = upper(lower(t.txt($2) COLLATE \"pg_unicode_fast\")) AND lower(t1.o COLLATE \"pg_unicode_fast\") = t.txt($2)) ELSE (f(t1.o,false) @> f($1,true) AND lower(t1.o COLLATE \"pg_unicode_fast\") = t.txt($2)) END"
+   STR:COUNT-SUB 1 T=
+   s" CONTAINS of LCASE and a non-ASCII literal tests the column's fragments"
+   T-LABEL
+   qk fs al PAIR-SQL
+   s\" CASE WHEN f($1,true) IS NULL THEN (upper(lower(t1.o COLLATE \"pg_unicode_fast\")) LIKE upper(lower($2 COLLATE \"pg_unicode_fast\")) AND lower(t1.o COLLATE \"pg_unicode_fast\") LIKE $2) ELSE (f(t1.o,false) @> f($1,true) AND lower(t1.o COLLATE \"pg_unicode_fast\") LIKE $2) END"
+   STR:COUNT-SUB 1 T=
+   s" without fragments a text match is the plain one" T-LABEL
+   qc TYPED-STORE al PAIR-SQL
+   s\" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(48+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t2.v0)))::text AS b FROM (SELECT t1.s AS v0 FROM t.n AS t1 WHERE (t1.o COLLATE \"pg_unicode_fast\" LIKE $1) AND t1.s IS NOT NULL) AS t2 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   qs TYPED-STORE al PAIR-SQL s" CASE WHEN" STR:COUNT-SUB 0 T=
+   ql TYPED-STORE al PAIR-SQL s" CASE WHEN" STR:COUNT-SUB 0 T= ;
+
 \ Objects of t.a: a column whose shape may hold any term.
 : ANY-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"node\": {\"in\": \"t.node\", \"out\": \"t.node_term\"}}, \"sources\": [{\"from\": \"t.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"node\", \"notnull\": true}}]}" ;
@@ -10090,6 +10133,7 @@ private
    [: TEST-WIDE-CONSTANT ;] ARENA:WITH
    [: TEST-COMPARE-NEST ;] ARENA:WITH
    [: TEST-TEXT-NATIVE ;] ARENA:WITH [: TEST-TEXT-NEST ;] ARENA:WITH
+   [: TEST-TEXT-FRAGMENTS ;] ARENA:WITH
    [: TEST-SUBSTRS ;] ARENA:WITH [: TEST-CALL-ARGS ;] ARENA:WITH
    [: TEST-APART-EXISTS ;] ARENA:WITH
    [: TEST-STR-NEST ;] ARENA:WITH
