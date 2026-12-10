@@ -1,6 +1,7 @@
 # tools — commands, build drivers, checks
 
-Every tool is checked Habu run as `bin/hb --load tools/<name>.f -- <args>`.
+Every tool is a checked Habu run, `bin/hb --load tools/<name>.f -- <args>`,
+unless its header gives another form.
 `<name>.f` is the command; `<name>-main.f` is the entry where `<name>.f` is
 also a library; `-core.f` and `-lib.f` hold what tests and other tools reuse;
 `-test.f` is its focused test.
@@ -9,7 +10,12 @@ also a library; `-core.f` and `-lib.f` hold what tests and other tools reuse;
   `--target wasm`).
 - Recovery: `seed-main.f` (`docs/bootstrap.md` "Recovery").
 - Convergence: `chain-run-build.f`.
-- Profiling a build: `build-profile.f`.
+- Profiling: `build-profile.f` (hb's build, or a program's, under the sampling
+  profiler), `perf-map.f` (names the engine's words in `perf script` output),
+  `tier0-profile.f` (tier-0 compile time per definition, then a sampling
+  profile), `sparql-profile.f` (instructions, CPU time and peak arena bytes of
+  `SPARQL:PARSE` and `SPARQL:COMPILE` per query of a corpus, and the comparison
+  of two such reports).
 - Checks: `check.f`, `lsp.f` and `lsp-*.f`.
 - Inspection: `engine-size.f`, `imagedisasm.f`, `code-dump.f`.
 - `unicode/` generates and verifies the generated `src/lib/unicode/*-data.f`
