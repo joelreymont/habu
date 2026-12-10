@@ -12,7 +12,9 @@
 \ compact past the long-context line less a tool text's bound; a reply that
 \ compacted said on its turn's line, the next request sending the system
 \ text, the run's text, then the compaction item and what follows it, and
-\ the turn after only appending; RUN answering each run's outcome; a halt
+\ the turn after only appending; a tool's text past the bound sent as its
+\ head and its tail, cut on UTF-8 boundaries, with a note of the bytes cut
+\ between them; RUN answering each run's outcome; a halt
 \ of the run's task while its call rests leaving CLOSE nothing to throw;
 \ and OPEN's rejections.
 \ Every key item reads as one key from a store the test binds with
@@ -40,6 +42,8 @@ require src/lib/net/agent.f
 require src/lib/json.f
 require src/lib/json/value.f
 require src/lib/json/write.f
+require src/lib/string-option.f
+require src/lib/utf8-scalar.f
 
 package AGENT-TEST
 private
@@ -84,6 +88,8 @@ TYPED-VARIABLE LINES ^VEC:vector<u8>        \ the report's lines, each ended
 variable SEEN-CTX                   \ the context LOOK's body got
 TYPED-VARIABLE SEEN-ARGS ^VEC:vector<u8>    \ and its arguments
 TYPED-VARIABLE ABOUT ^VEC:vector<u8>        \ look's description, overwritten
+TYPED-VARIABLE SPILT ^VEC:vector<u8>        \ the text spill answers
+TYPED-VARIABLE GOT ^VEC:vector<u8>          \ a request's string, decoded
 
 : BYTES-NEW ( -- ^VEC:vector<u8> ) HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ;
 : EMPTIED ( ^VEC:vector<u8> -- ) 0 VEC:RESIZE ;
@@ -143,6 +149,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : STOP-CALL$ ( -- str ) s" stop" NO-ARGS$ OUT @ CALLED ;
 : NOSUCH-CALL$ ( -- str ) s" nosuch" NO-ARGS$ OUT @ CALLED ;
 : COMPACTED-LOOK$ ( -- str ) s" look" LOOK-ARGS$ OUT @ COMPACTED ;
+: SPILL-CALL$ ( -- str ) s" spill" NO-ARGS$ OUT @ CALLED ;
 
 \ look, then done with cache writes.
 : TWO ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
@@ -154,6 +161,12 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : ASTRAY ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
    STEP @ {: k:n :}  q SEEN
    k 0= if r NOSUCH-CALL$ TEST-MODEL:OUTPUT! exit then
+   r DONE-CALL$ TEST-MODEL:OUTPUT! ;
+
+\ spill, then done.
+: SPILLS ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
+   STEP @ {: k:n :}  q SEEN
+   k 0= if r SPILL-CALL$ TEST-MODEL:OUTPUT! exit then
    r DONE-CALL$ TEST-MODEL:OUTPUT! ;
 
 : LOOKS ( HTTP:request HTTP:response -- ) swap SEEN LOOK-CALL$ TEST-MODEL:OUTPUT! ;
@@ -183,7 +196,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /long/responses" [: LONG ;] HTTP:ROUTE
    s" POST" s" /fails/responses" [: FAILS ;] HTTP:ROUTE
    s" POST" s" /cuts/responses" [: CUTS ;] HTTP:ROUTE
-   s" POST" s" /squeezes/responses" [: SQUEEZES ;] HTTP:ROUTE ;
+   s" POST" s" /squeezes/responses" [: SQUEEZES ;] HTTP:ROUTE
+   s" POST" s" /spills/responses" [: SPILLS ;] HTTP:ROUTE ;
 
 
 \ ---- the agent ----
@@ -194,6 +208,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : DONE ( n str -- bool str ) drop drop true s" built" ;
 : STOP ( n str -- bool str ) drop drop true s" no account here" ;
+: SPILL ( n str -- bool str ) drop drop true SPILT @ VEC:BYTES ;
 
 : SCHEMA$ ( -- str )
    S\" {\qtype\q:\qobject\q,\qproperties\q:{},\qadditionalProperties\q:false}" ;
@@ -381,6 +396,49 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : SQUEEZED ( -- )
    s" /squeezes" LIMIT AGENT-OUTCOME:DONE [: SQUEEZE-CHECKED ;] RAN ;
 
+\ A text past the bound, 32000 bytes, that opens and closes with markers.
+\ Half of the bound less the note's 200 bytes is 15900: a three-byte
+\ character spans the head's cut, byte 15900, and another the tail's
+\ start, 15900 bytes from the end, 24100.
+40000 constant SPILT-LEN
+
+: FILLED ( n ^VEC:vector<u8> -- ) {: n:n v:^ :}
+   begin v VEC:COUNT n < while s" a" v VEC:APPEND repeat ;
+
+: SPILT-MADE ( -- ) SPILT @ {: v:^ :}
+   v EMPTIED  s" <head>" v VEC:APPEND
+   15899 v FILLED  s" €" v VEC:APPEND
+   24099 v FILLED  s" €" v VEC:APPEND
+   SPILT-LEN 6 - v FILLED  s" <tail>" v VEC:APPEND ;
+
+\ The string at the pointer in the request's JSON text, decoded.
+: STRING-AT ( ^VEC:vector<u8> str -- str ) {: q:^ ptr:str :}
+   GOT @ EMPTIED
+   q VEC:BYTES JSON:PARSE ptr JSON:AT MATCH option
+      none OF ENDOF
+      some OF GOT @ JSON:APPEND-STRING ENDOF
+   ;MATCH
+   GOT @ VEC:BYTES ;
+
+\ The head ends before the first character, at 15899, and the tail starts
+\ after the second, at 24102: 8203 bytes cut.
+: SPILL-CHECKED ( -- )
+   SECOND-SENT @ s" /input/4/output" STRING-AT {: t:str :}
+   s" a long tool text keeps its head and its tail" T-LABEL
+   t s" <head>" STR:STARTS-WITH? TTRUE
+   t s" <tail>" STR:ENDS-WITH? TTRUE
+   s" the note between them says how many bytes were cut" T-LABEL
+   t s\" \n[8203 bytes cut here]\n" STR:CONTAINS? TTRUE
+   s" the cut text is UTF-8 and within the bound" T-LABEL
+   t UTF8:VALID? TTRUE
+   t STR:LEN 32000 <= TTRUE ;
+
+: SPILLED ( -- )
+   FRESH  SPILT-MADE  s" /spills" LIMIT MADE {: a :}
+   s" spill" s" Spills." SCHEMA$ [: SPILL ;] AGENT-ENDING:MORE a AGENT:TOOL+
+   [: a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:DONE ANSWERED SPILL-CHECKED ;]
+   [: a AGENT:CLOSE ;] finally ;
+
 \ ---- a halt while the call rests ----
 
 $10000 TASK:TASK RUN-TASK
@@ -420,7 +478,8 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
 : MADE-ALL ( -- )
    BYTES-NEW FIRST-SENT !  BYTES-NEW SECOND-SENT !  BYTES-NEW LINES !
    BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT !
-   BYTES-NEW THIRD-SENT !  BYTES-NEW FOURTH-SENT ! ;
+   BYTES-NEW THIRD-SENT !  BYTES-NEW FOURTH-SENT !
+   BYTES-NEW SPILT !  BYTES-NEW GOT ! ;
 
 : CASES ( -- )
    MADE-ALL
@@ -428,7 +487,7 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    [: ROUTES
       SERVER-CONFIG HTTP:START
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
-      HALTED REFUSED
+      SPILLED HALTED REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

@@ -14,8 +14,9 @@
 \ sent so far, to which each turn appends. A turn sends the window with
 \ the tools, takes the reply's one function call, runs its tool's body with
 \ the context and the call's JSON arguments, and appends the call and the
-\ tool's text, cut to TEXT-CAP bytes. A tool answers whether it succeeded;
-\ its success leads to its ending: more turns, finished, or halted, whose
+\ tool's text, one past TEXT-CAP bytes cut to its head and its tail, where
+\ a failure's error usually is. A tool answers whether it succeeded; its
+\ success leads to its ending: more turns, finished, or halted, whose
 \ report carries the tool's text as its reason. A call naming no tool the
 \ agent has is answered with the tools' names, and the run goes on.
 \ The provider compacts a request whose input passes LONG-LINE less
@@ -195,6 +196,11 @@ HEAP CALL-MEM MODEL:call
    n s STR:LEN >= if s STR:LEN exit then
    n begin dup 0 > if s over CONTINUES? else false then while 1- repeat ;
 
+\ The first byte, at or after n, that starts a UTF-8 sequence, or the
+\ text's length.
+: NEXT-START ( str n -- n ) {: s:str n:n :}
+   n begin dup s STR:LEN < if s over CONTINUES? else false then while 1+ repeat ;
+
 
 \ ---- the tools ----
 
@@ -257,15 +263,26 @@ HEAP CALL-MEM MODEL:call
    k 0= if 0 else e k 1- VEC:AT @ then {: from:n :}
    a AGENT-ITEMS @ VEC:BYTES from e k VEC:AT @ from - STR:SLICE ;
 
-\ The tool's text, cut to TEXT-CAP on a UTF-8 boundary with a note saying
-\ so; one that is not UTF-8 is replaced by a text saying that.
+\ The note between a cut text's head and tail: n bytes left out.
+: NOTE+ ( n ^VEC:vector<u8> -- ) {: n:n v:^ :}
+   s\" \n[" v VEC:APPEND  n FMT:INT$ v VEC:APPEND
+   s\"  bytes cut here]\n" v VEC:APPEND ;
+
+\ The text's bytes before head and from tail on, the note between them.
+: HEAD-TAIL ( str n n ^VEC:vector<u8> -- ) {: s:str head:n tail:n v:^ :}
+   v EMPTIED  s 0 head STR:SLICE v VEC:APPEND
+   tail head - v NOTE+
+   s tail s STR:LEN tail - STR:SLICE v VEC:APPEND ;
+
+\ The tool's text, one past TEXT-CAP kept as its head and its tail, each
+\ half of what the note leaves and cut on a UTF-8 boundary, with the note
+\ between them; one that is not UTF-8 is replaced by a text saying that.
 : CAPPED ( str ^agent -- str ) {: s:str a :}
    s UTF8:VALID? 0= if s" the tool answered a text that is not UTF-8" exit then
    s STR:LEN TEXT-CAP <= if s exit then
+   TEXT-CAP BODY-ROOM - 2 / {: half:n :}
    a AGENT-CUT @ {: v:^ :}
-   v EMPTIED
-   s 0 s TEXT-CAP BODY-ROOM - BOUNDARY STR:SLICE v VEC:APPEND
-   s\" \n[the answer is cut here, at its bound]" v VEC:APPEND
+   s  s half BOUNDARY  s s STR:LEN half - NEXT-START  v HEAD-TAIL
    v VEC:BYTES ;
 
 \ The text kept as the last the window took.
