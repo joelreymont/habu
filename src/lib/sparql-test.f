@@ -3067,6 +3067,37 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:40'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:41'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:42'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:43'},'y':{'type':'uri','value':'urn:test:12'}}]}}"
    ON-NODES ;
 
+\ On the node sources, a MINUS sharing maybe bound values its group binds
+\ always splits by the first a row binds; rows bind each, both or none, and
+\ are removed or kept. One sharing an always, a maybe P or an outer value
+\ keeps an ELSE that reads its group.
+: MAYBE-MINUSES ( -- )
+   \ One shared ?y: Mill is of 10.
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } MINUS { ?w a ?y ; rdfs:label 'Mill' } }"
+   s" IS NULL OR" 0
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:20'}},{'x':{'type':'uri','value':'urn:test:30'}},{'x':{'type':'uri','value':'urn:test:40'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:41'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:42'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:43'},'y':{'type':'uri','value':'urn:test:12'}}]}}"
+   ON-NODES
+   s" SELECT ?y ?m WHERE { VALUES (?y ?m) { (t:10 'Lathe') (t:10 'Bolt') (t:11 UNDEF) (t:13 UNDEF) (UNDEF 'Bolt') (UNDEF 'Machine') (UNDEF UNDEF) } MINUS { ?w a ?y ; rdfs:label ?m } }"
+   s" IS NOT NULL THEN EXISTS (" 2
+   s" {'head':{'vars':['y','m']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'},'m':{'type':'literal','value':'Bolt'}},{'y':{'type':'uri','value':'urn:test:13'}},{'m':{'type':'literal','value':'Machine'}},{}]}}"
+   ON-NODES
+   \ ?x is bound always on both sides: Part is not in the group.
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } MINUS { ?x rdfs:label ?n . ?w a ?y ; rdfs:label 'Bolt' FILTER(?n != 'Part') } }"
+   s" ELSE EXISTS (" 1
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:40'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:41'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:42'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:43'},'y':{'type':'uri','value':'urn:test:12'}}]}}"
+   ON-NODES
+   \ The group binds ?y maybe: Machine, of no kind, meets the unbound row.
+   s" SELECT ?y ?m WHERE { VALUES (?y ?m) { (t:10 'Lathe') (t:10 'Bolt') (t:11 UNDEF) (t:13 UNDEF) (UNDEF 'Bolt') (UNDEF 'Machine') (UNDEF UNDEF) } MINUS { ?w rdfs:label ?m OPTIONAL { ?w a ?y } } }"
+   s" ELSE EXISTS (" 1
+   s" {'head':{'vars':['y','m']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'},'m':{'type':'literal','value':'Bolt'}},{'y':{'type':'uri','value':'urn:test:13'}},{}]}}"
+   ON-NODES
+   \ Inside an EXISTS the MINUS shares the outer ?y and takes no split; a
+   \ bound ?y is a constant there, so the MINUS removes nothing.
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } FILTER EXISTS { ?v a ?y MINUS { ?w a ?y ; rdfs:label 'Mill' } } }"
+   s" NOT (CASE" 0
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:20'}},{'x':{'type':'uri','value':'urn:test:30'}},{'x':{'type':'uri','value':'urn:test:40'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:41'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:42'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:43'},'y':{'type':'uri','value':'urn:test:12'}}]}}"
+   ON-NODES ;
+
 \ EXISTS substitutes the outer solution in its whole pattern.
 : SUBSTITUTIONS ( -- )
    \ A nested group's FILTER reads the outer ?w.
@@ -7279,7 +7310,7 @@ TYPED-VARIABLE DRAWS PROP:config
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS
-   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS MAYBE-MEETS
+   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS MAYBE-MEETS MAYBE-MINUSES
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS

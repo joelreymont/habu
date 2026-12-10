@@ -1026,6 +1026,55 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    plan NEW-SQL {: v:^ :}
    v s" (" +SQL v any +REL v s" )" +SQL plan where v +CONDITION ;
 
+\ Whether scope has a binding k, bound maybe, whose variable the outer layers
+\ do not bind: a variable MINUS-MEETS may gate.
+: INNER-MAYBE? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan scope:^ k:n :}
+   k 0< if false exit then
+   scope k VEC:AT {: s:^ :}
+   s BINDING-ALWAYS? if false exit then
+   plan plan PLAN-OUTER @ s BINDING-VAR @ BOUND-IN NULLABLE:SOME? 0= ;
+
+\ MEET-ALL of the MINUS item's occs into scope, its conditions to cond, but
+\ in a gated compile through +GATE-MEETS into gates for an occurrence
+\ INNER-MAYBE? and GATE-COLUMN? take; answers the occurrences scope shares
+\ that it did not take.
+: MINUS-MEETS ( ^plan ^item ^VEC:vector<binding> ^VEC:vector<binding>
+      ^clause ^VEC:vector<outer-gate> -- n )
+   {: plan it:^ scope:^ occs:^ cond:^ gates:^ :}
+   plan PLAN-GATING @ GATING-GATED GATING-EQ {: gated:bool :}
+   plan scope scope VEC:COUNT occs VEC:COUNT + LIST-FINDER {: f :}
+   0 occs VEC:COUNT 0 ?do
+      occs i VEC:AT {: o:^ :}
+      plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
+      gated if plan scope k INNER-MAYBE? else false then
+      if plan it scope o GATE-COLUMN? else false then
+      if
+         scope k VEC:AT {: s:^ :}
+         plan s o cond s gates +GATE-MEETS drop plan s o false MERGE
+      else
+         k -1 > if 1+ then
+         plan scope o k cond NULLABLE:SOME false MEET-AT
+      then
+   loop plan f END-FINDER ;
+
+\ Appends `EXISTS (SELECT 1 FROM ` from and +PIECE-WHERE's piece p of cond.
+: +MINUS-PIECE ( ^plan ^rel ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
+      ^VEC:vector<n> n -- )
+   {: plan v:^ from:^ cond:^ at:^ gs:^ ls:^ p:n :}
+   v s" EXISTS (SELECT 1 FROM " +SQL v from +REL
+   plan v cond at gs ls p +PIECE-WHERE v s" )" +SQL ;
+
+\ Whether MINUS-MEETS may gate an occurrence of the list's: a gated compile
+\ with an INNER-MAYBE? variable of the list's.
+: MINUS-GATES? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
+   {: plan scope:^ list:^ :}
+   plan PLAN-GATING @ GATING-GATED GATING-EQ 0= if false exit then
+   false list VEC:COUNT 0 ?do
+      plan scope plan scope list i VEC:AT BINDING-VAR @ FIND-PLACE INNER-MAYBE?
+      or
+   loop ;
+
 \ Minus: NOT EXISTS a row of P that meets the scope with a shared
 \ variable bound on both sides; nothing when no variable can be.
 : MINUS-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
@@ -1035,19 +1084,45 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    sharing 0= if exit then
    \ Cuts the item's own column list: nothing reads it after.
    plan scope cols KEEP-MET
+   plan scope cols MINUS-GATES? {: gating:bool :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan it ITEM-TABLE @ it ITEM-WHERE @ cols DERIVED-TABLE {: t:^ ts:^ :}
-   plan NEW-SQL {: v:^ :}
-   v s" NOT EXISTS (SELECT 1 FROM " +SQL
-   plan t ts v +TABLE {: occs:^ :}
+   \ Only a CASE writes the table more than once, so takes it apart; with
+   \ no gate it is written straight into the NOT EXISTS.
+   plan NEW-SQL {: from:^ :}
+   gating 0= if from s" NOT EXISTS (SELECT 1 FROM " +SQL then
+   plan t ts from +TABLE {: occs:^ :}
    work mark ARENA:CUT
    plan NEW-CLAUSE {: cond:^ :}
-   work ARENA:MARK {: at:n :}
-   plan plan WORK-AL scope COPY-SCOPE occs cond NULLABLE:SOME false MEET-ALL
-   work at ARENA:CUT
-   sharing 1 = if plan scope occs cond +BOUND-BOTH then
-   plan v cond +WHERE v s" )" +SQL
+   work ARENA:MARK {: start:n :}
+   plan WORK-AL 0 [type] outer-gate VEC:NEW {: recs:^ :}
+   plan it plan WORK-AL scope COPY-SCOPE occs cond recs MINUS-MEETS {: rest:n :}
+   \ Where every shared variable is gated, no row that binds none can share.
+   sharing 1 = rest 0= and {: sole:bool :}
+   sole 0= sharing 1 = and if plan scope occs cond +BOUND-BOTH then
+   plan cond recs MET-GATES {: at:^ gs:^ :} plan gs GATE-LEADERS {: ls:^ :}
+   0 gs VEC:COUNT 0 ?do ls i VEC:AT @ i = if 1+ then loop {: k:n :}
+   it ITEM-READS @ k sole if 1- then * {: more:n :}
+   gating if plan NEW-SQL else from then {: v:^ :}
+   k 0<> gating and plan cond HOLDS-FALSE? 0= and
+   plan PLAN-READS @ more + MOST <= and if
+      plan more COUNT-READS
+      v s" NOT " +SQL
+      \ A one-WHEN CASE whose ELSE is false is its THEN, a whole conjunct.
+      k 1 = sole and if plan v from cond at gs ls 0 +MINUS-PIECE
+      else
+         plan v gs ls [: dup gs VEC:COUNT = sole and
+            if drop v s" false" +SQL
+            else >r plan v from cond at gs ls r> +MINUS-PIECE then
+         ;] +GATE-CASE true plan PLAN-UNJOINED !
+      then
+   else
+      sole if plan scope occs cond +BOUND-BOTH then
+      gating if v s" NOT EXISTS (SELECT 1 FROM " +SQL v from +REL then
+      plan v cond +WHERE v s" )" +SQL
+   then
+   work start ARENA:CUT
    \ Its text names the alias made for its own subselect.
    plan r RELATION-WHERE @ v +NAMED ;
 

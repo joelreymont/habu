@@ -49,6 +49,7 @@
 \ l met twice leads one WHEN. A meeting in an ON, an arm or a derived table
 \ stays as it is. Where the k extra pieces' reads would take the reads
 \ counted so far past MOST, the EXISTS is written as it would be ungated.
+\ A MINUS splits so too, its ELSE false where each variable it shares is gated.
 \ A native COALESCE of two unmerged values stays as it is: the planner reads
 \ its columns, and the one merging it is named. Each condition but such an
 \ X's is written once, a volatile one (RAND, UUID, STRUUID) at each writing.

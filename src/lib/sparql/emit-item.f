@@ -1287,14 +1287,19 @@ STRUCTURE leaf DERIVE addr
    plan built MET?
    work mark ARENA:CUT ;
 
+\ The MINUS's group as an item whose ITEM-READS are the group's reads but the
+\ item's own, or 0 where the group's fold appended a CTE to a WITH.
 : MINUS-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan node MINUS-SHARES? 0= if exit then
+   plan TABLE-MARK {: reads:n added:n :}
    plan EDGE-MINUS node NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan plan TREE node NODE-A@ items NULLABLE:SOME CLOSED {: r:^ :}
    plan POP-LEVEL
    r RELATION-EMPTY? if exit then
-   plan items node r KIND-MINUS AS-IS-ITEM drop ;
+   plan items node r KIND-MINUS AS-IS-ITEM {: it:^ :}
+   plan ADDED-CTES added = if plan PLAN-READS @ 1- reads - else 0 then
+   it ITEM-READS ! ;
 
 \ BIND: an item whose place in the fold is its Extend.
 : BIND-ITEM ( ^plan ^VEC:vector<item> n -- )

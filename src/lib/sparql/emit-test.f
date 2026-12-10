@@ -8682,6 +8682,20 @@ private
    past s" WHERE EXISTS (SELECT 1 FROM t.held AS t3" STR:COUNT-SUB 1 T=
    past s" (t1.o_ref IS NULL OR t3.o_ref = t1.o_ref)" STR:COUNT-SUB 1 T= ;
 
+\ A MINUS whose group meets a value an OPTIONAL binds splits by whether the
+\ row binds it: one gated variable alone is a plain NOT EXISTS.
+: TEST-MINUS-SPLIT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a MINUS sharing only a value an OPTIONAL binds meets it by =" T-LABEL
+   s" SELECT ?s ?y WHERE { ?s <urn:q> ?m OPTIONAL { ?s <urn:p> ?y } MINUS { ?w <urn:p> ?y } }"
+   SLOTS-STORE al PAIR-SQL s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v2)))::text AS b FROM (SELECT t3.id AS v0, t1.o_ref AS v2 FROM t.prod AS t3 LEFT JOIN t.held AS t1 ON t3.id = t1.s AND t1.o_ref IS NOT NULL WHERE NOT EXISTS (SELECT 1 FROM (SELECT t2.o_ref AS v2 FROM t.held AS t2 WHERE t2.s IS NOT NULL AND t2.o_ref IS NOT NULL) AS t4 WHERE t1.o_ref = t4.v2) AND t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" T$=
+   s" a MINUS sharing two such values splits in a CASE" T-LABEL
+   s" SELECT ?s ?y ?z WHERE { ?s <urn:q> ?m OPTIONAL { ?s <urn:p> ?y } OPTIONAL { ?m <urn:p> ?z } MINUS { ?y <urn:p> ?z } }"
+   SLOTS-STORE al PAIR-SQL s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t6.v0),$3,t.term(t6.v2),$4,t.term(t6.v3)))::text AS b FROM (SELECT t4.id AS v0, t1.o_ref AS v2, t2.o_ref AS v3 FROM t.prod AS t4 LEFT JOIN t.held AS t1 ON t4.id = t1.s AND t1.o_ref IS NOT NULL LEFT JOIN t.held AS t2 ON t4.z = t2.s AND t2.o_ref IS NOT NULL WHERE NOT (CASE WHEN t1.o_ref IS NOT NULL THEN EXISTS (SELECT 1 FROM (SELECT t3.s AS v2, t3.o_ref AS v3 FROM t.held AS t3 WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) AS t5 WHERE t1.o_ref = t5.v2 AND (t2.o_ref IS NULL OR t2.o_ref = t5.v3)) WHEN t2.o_ref IS NOT NULL THEN EXISTS (SELECT 1 FROM (SELECT t3.s AS v2, t3.o_ref AS v3 FROM t.held AS t3 WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) AS t5 WHERE t2.o_ref = t5.v3) ELSE false END) AND t4.id IS NOT NULL AND t4.z IS NOT NULL) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" T$=
+   s" a MINUS sharing a value bound always too has a read ELSE" T-LABEL
+   s" SELECT ?s ?y WHERE { ?s <urn:q> ?m OPTIONAL { ?s <urn:p> ?y } MINUS { ?s <urn:p> ?y } }"
+   SLOTS-STORE al PAIR-SQL s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v2)))::text AS b FROM (SELECT t3.id AS v0, t1.o_ref AS v2 FROM t.prod AS t3 LEFT JOIN t.held AS t1 ON t3.id = t1.s AND t1.o_ref IS NOT NULL WHERE NOT (CASE WHEN t1.o_ref IS NOT NULL THEN EXISTS (SELECT 1 FROM (SELECT t2.s AS v0, t2.o_ref AS v2 FROM t.held AS t2 WHERE t2.s IS NOT NULL AND t2.o_ref IS NOT NULL) AS t4 WHERE t3.id = t4.v0 AND t1.o_ref = t4.v2) ELSE EXISTS (SELECT 1 FROM (SELECT t2.s AS v0, t2.o_ref AS v2 FROM t.held AS t2 WHERE t2.s IS NOT NULL AND t2.o_ref IS NOT NULL) AS t4 WHERE t3.id = t4.v0) END) AND t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" T$= ;
+
 \ A fenced group's reach, read by its by-branch or arms CTE and by a deeper
 \ reach's body, also of a key a sub-SELECT binds, whose one CTE the reach
 \ and the enclosing group read; five groups that join none.
@@ -9805,6 +9819,7 @@ private
    [: TEST-GATED ;] ARENA:WITH [: TEST-TABLE-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-EXISTS-SPLIT ;] ARENA:WITH
+   [: TEST-MINUS-SPLIT ;] ARENA:WITH
    [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
    [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH
