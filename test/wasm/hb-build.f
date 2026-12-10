@@ -68,6 +68,11 @@ variable MOD-U
 : BUILD ( str -- n )
    START  WASM+  SRC+  MOD+  DRIVER ;
 
+\ The fixture's module at the name, by `hb-build --target wasm`; answers its exit status.
+: FIXTURE-BUILD ( str str -- n )
+   {: src:str name:str :}
+   name START  WASM+  src ARG+  MOD+  DRIVER ;
+
 \ `hb-build --engine --target wasm`, and `--repl --target wasm` of the source,
 \ each writing to the name and answering its exit status.
 : BUILD-ENGINE ( str -- n )
@@ -624,6 +629,19 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" help: drop `--engine` / `--repl` to build a wasm program" ERR-HAS
    NO-MODULE ;
 
+\ A build exits 0 where a target word is only named and rejects one top level runs, a linked file's by its
+\ name: target-named.f's build wrote target-tail.f's object, which target-run.f's links. Two builds, since a
+\ rejected build ends its hb.
+: TARGET-CASE ( -- )
+   s" a build that names target words and runs none exits 0" T-LABEL
+   s" test/fixtures/file-objects/target-named.f" s" target-named.wasm" FIXTURE-BUILD 0 T=
+   s" a top-level run of linked FO-TAIL is rejected by name on target-run.f's line 8 with 70 and no module"
+      T-LABEL
+   s" test/fixtures/file-objects/target-run.f" s" target-run.wasm" FIXTURE-BUILD 70 T=
+   s" error[E-TARGET-WORD]: a build cannot run target word `FO-TAIL`" ERR-HAS
+   s" test/fixtures/file-objects/target-run.f:8:" ERR-HAS
+   NO-MODULE ;
+
 
 \ Package X in execute.f: execute of a named word's xt, of a quotation and of a
 \ quotation kept in a variable.
@@ -990,6 +1008,7 @@ public
    DEFER-CASE
    DOES-CASE
    REJECTION-CASES
+   TARGET-CASE
    THROW-CASES
    DIE-CASE
    BOUNDS-CASES

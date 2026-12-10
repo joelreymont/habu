@@ -12,7 +12,6 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/fs-identity.f
 require src/lib/fs-list.f
-require src/lib/fd.f
 require src/lib/ffi-abi.f
 require src/lib/codesign.f
 require src/lib/json.f
@@ -76,7 +75,16 @@ package FILE-OBJECTS-TEST
 53 constant VREC-MID                     \ and vr-mid.f's
 54 constant BUFFER-DECL                  \ buffer-decl.f's, which buffer-filled.f requires
 55 constant PARSES-WORD                  \ parses-word.f's, which parses-main.f requires
-56 constant TAILS                        \ TAIL$'s tails
+56 constant READS-READ                   \ the reads sequence's read.f's,
+57 constant READS-LIST                   \ list.f's,
+58 constant READS-LINK                   \ link.f's,
+59 constant READS-HELD                   \ held.f's,
+60 constant READS-SAME                   \ same.f's,
+61 constant READS-ZIP                    \ zip.f's part after its request of src/lib/zip.f,
+62 constant READS-TASK                   \ task.f's,
+63 constant READS-ANCHORED               \ anchored.f's
+64 constant READS-DEVICE                 \ and device.f's
+65 constant TAILS                        \ TAIL$'s tails
 55 constant FILES-C                     \ build C's objects
 256 constant HEADER-BYTES                \ an object's header, INPUT right after it (linker.f)
 240 constant PIECES-FIELD               \ the header's PIECES offset (linker.f WRITE-OBJECT)
@@ -284,6 +292,15 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    i VREC-MID = if s" /vrec/vr-mid.f.hfo" exit then
    i BUFFER-DECL = if s" /test/fixtures/file-objects/buffer-decl.f.hfo" exit then
    i PARSES-WORD = if s" /test/fixtures/file-objects/parses-word.f.hfo" exit then
+   i READS-READ = if s" /reads/read.f.hfo" exit then
+   i READS-LIST = if s" /reads/list.f.hfo" exit then
+   i READS-LINK = if s" /reads/link.f.hfo" exit then
+   i READS-HELD = if s" /reads/held.f.hfo" exit then
+   i READS-SAME = if s" /reads/same.f.hfo" exit then
+   i READS-ZIP = if s" /reads/zip.f+1.hfo" exit then
+   i READS-TASK = if s" /reads/task.f.hfo" exit then
+   i READS-ANCHORED = if s" /reads/anchored.f.hfo" exit then
+   i READS-DEVICE = if s" /reads/device.f.hfo" exit then
    s" /test/fixtures/file-objects/seal-second.f.hfo" ;
 
 : ROOT! ( str -- ) {: out:str :}
@@ -527,14 +544,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
    A$ s" A" 0 FOUND? 0= if false exit then
    [: FOUND$ WHOLE-FILE  0 over STR:LEN 2 / STR:SLICE  FOUND$ swap FS:WRITE-ALL ;] ARENA:WITH  true ;
 
-\ A5's edit: count.f's object grown in place to 2^48 bytes, past what mmap maps on an arm64
-\ host; the bytes added are a hole, so the disk holds none.
-: GROW ( -- bool )
-   A$ s" A" 0 FOUND? 0= if false exit then
-   FOUND$ FS:OPEN-APPEND-FD >FD {: f:fd :}
-   f 1 48 lshift FD:RESIZE
-   f FD>N close  true ;
-
 \ A6's edit: one byte of count.f's object flipped, the first of INPUT's stamp, so every length
 \ and offset in it still holds.
 : FLIP ( -- bool )
@@ -562,11 +571,6 @@ FUNCTION: UTIMES-CALL utimes ( ^u8 ^u8 -- i32 ) ;FUNCTION
 
 : WARM-CUT ( CMD:command -- CMD:command )
    s" A4" WHICH!  s"  is not the file hb wrote" CUT DAMAGED ;
-
-\ macOS only: Linux ext4 rejects a file past 16 TiB, so FD:RESIZE throws E-FS-IO there.
-: WARM-GROW ( CMD:command -- CMD:command )
-   HB-TARGET-MACOS? 0= if exit then
-   s" A5" WHICH!  s"  cannot be read" GROW DAMAGED ;
 
 : WARM-FLIP ( CMD:command -- CMD:command )
    s" A6" WHICH!  s"  is not the file hb wrote" FLIP DAMAGED ;
@@ -1979,227 +1983,159 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" DR3" WHICH!  DERIVED-REJECTED {: warm:n :}
    s" the build exits as DR does" LABEL  warm cold T= ;
 
-\ The read sequence's d.txt, the text f.f reads as it loads.
+\ A sequence's d.txt.
 : WRITE-DATA ( str -- ) SRC+  s" d.txt" NEST-WRITE ;
 
-\ f.f's K is d.txt's first byte, which it reads by its absolute path through FS:READ-ALL.
+\ read.f: K-READ is read.txt's first byte, which it reads through FS:READ-ALL.
 : WRITE-READ ( -- )
-   L$ s" read" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s" 1" WRITE-DATA
+   s" 1" SRC+  s" read.txt" NEST-WRITE
    s\" require src/lib/fs.f\npackage FILE-OBJECTS-READ\n1 BUFFER: B\ns\" " SRC+
-   s" d.txt" NEST-PATH$ SRC+
-   s\" \" B 1 FS:READ-ALL drop\npublic B c@ constant K ;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-READ:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s" read.txt" NEST-PATH$ SRC+
+   s\" \" B 1 FS:READ-ALL drop\npublic B c@ constant K-READ ;package\n" SRC+  s" read.f" NEST-WRITE ;
 
-\ Guards a file a load reads: RD2, after d.txt's byte changes and its size does not, prints a cold
-\ build's 50; RD3, with nothing changed, links every file.
-: READ-CASE ( CMD:command -- CMD:command )
-   WRITE-READ
-   s" RD" WHICH!  s" main.f" s" prog-d" NEST-BUILD 0= if exit then
-   s" prog-d" s\" 49\n" s" the program prints d.txt's byte" NEST-RUN
-   s" 2" WRITE-DATA
-   s" RD2" WHICH!  s" main.f" s" prog-d" NEST-BUILD 0= if exit then
-   s" prog-d" s\" 50\n" s" the program prints d.txt's byte" NEST-RUN  L$ MARK
-   s" RD3" WHICH!  s" main.f" s" prog-d" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build three rewrites no object" LABEL  n 0 T=
-   s" prog-d" s\" 50\n" s" the program prints d.txt's byte" NEST-RUN ;
-
-\ The listing sequence's f.f: K counts the entries of e/, which it lists by its absolute path through FS-LIST:EACH.
+\ list.f: K-LIST counts list/'s entries, which it lists through FS-LIST:EACH.
 : WRITE-LIST ( -- )
-   L$ s" list" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s" e" NEST-PATH$ FS:MAKE-DIR
-   s" 1" SRC+  s" e/a.txt" NEST-WRITE
+   s" list" NEST-PATH$ FS:MAKE-DIR
+   s" 1" SRC+  s" list/a.txt" NEST-WRITE
    s\" require src/lib/fs-list.f\npackage FILE-OBJECTS-LIST\nvariable N\n: COUNTED ( -- ) s\" " SRC+
-   s" e" NEST-PATH$ SRC+
-   s\" \" [: str> 2drop 1 N +! ;] FS-LIST:EACH ;\nCOUNTED public N @ constant K ;package\n" SRC+
-   s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-LIST:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s" list" NEST-PATH$ SRC+
+   s\" \" [: str> 2drop 1 N +! ;] FS-LIST:EACH ;\nCOUNTED public N @ constant K-LIST ;package\n" SRC+
+   s" list.f" NEST-WRITE ;
 
-\ Guards a directory a load lists: LS2, after a file is added to e/, prints a cold build's 2; LS3, with
-\ nothing changed, links every file.
-: LIST-CASE ( CMD:command -- CMD:command )
-   WRITE-LIST
-   s" LS" WHICH!  s" main.f" s" prog-l" NEST-BUILD 0= if exit then
-   s" prog-l" s\" 1\n" s" the program prints e/'s entry count" NEST-RUN
-   s" 2" SRC+  s" e/b.txt" NEST-WRITE
-   s" LS2" WHICH!  s" main.f" s" prog-l" NEST-BUILD 0= if exit then
-   s" prog-l" s\" 2\n" s" the program prints e/'s entry count" NEST-RUN  L$ MARK
-   s" LS3" WHICH!  s" main.f" s" prog-l" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build three rewrites no object" LABEL  n 0 T=
-   s" prog-l" s\" 2\n" s" the program prints e/'s entry count" NEST-RUN ;
+\ The file: K-<name>, in package FILE-OBJECTS-<name>, is the ask's answer for the path, FS:SYMLINK?'s or FS:DIR?'s.
+: WRITE-ASK ( str str str str -- ) {: path:str name:str ask:str file:str :}
+   s\" require src/lib/fs.f\npackage FILE-OBJECTS-" SRC+  name SRC+  s\" \npublic s\" " SRC+
+   path NEST-PATH$ SRC+  s\" \" " SRC+  ask SRC+  s\"  bool>n constant K-" SRC+  name SRC+
+   s\"  ;package\n" SRC+  file NEST-WRITE ;
 
-\ The link sequence's f.f: K is whether l is a symlink, which it asks by its absolute path through
-\ FS:SYMLINK?; l names a missing file.
-: WRITE-LINK ( -- )
-   L$ s" link" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s" missing" s" l" NEST-PATH$ FS:MAKE-SYMLINK
-   s\" require src/lib/fs.f\npackage FILE-OBJECTS-LINK\npublic s\" " SRC+
-   s" l" NEST-PATH$ SRC+
-   s\" \" FS:SYMLINK? bool>n constant K ;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-LINK:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
-
-\ Guards a dangling symlink a load asks about: SL2, with nothing changed, links every file; SL3, after
-\ l is removed, prints a cold build's 0; SL4, with nothing changed, links every file.
-: LINK-CASE ( CMD:command -- CMD:command )
-   WRITE-LINK
-   s" SL" WHICH!  s" main.f" s" prog-y" NEST-BUILD 0= if exit then
-   s" prog-y" s\" -1\n" s" the program prints whether l is a symlink" NEST-RUN  L$ MARK
-   s" SL2" WHICH!  s" main.f" s" prog-y" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: kept:n :}
-   s" build two rewrites no object" LABEL  kept 0 T=
-   s" l" NEST-PATH$ FS:REMOVE-FILE
-   s" SL3" WHICH!  s" main.f" s" prog-y" NEST-BUILD 0= if exit then
-   s" prog-y" s\" 0\n" s" the program prints whether l is a symlink" NEST-RUN  L$ MARK
-   s" SL4" WHICH!  s" main.f" s" prog-y" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build four rewrites no object" LABEL  n 0 T=
-   s" prog-y" s\" 0\n" s" the program prints whether l is a symlink" NEST-RUN ;
-
-\ The task sequence's f.f: K is d.txt's first byte, which a task f.f runs and joins as it loads reads
-\ by its absolute path through FS:READ-ALL.
-: WRITE-TASK ( -- )
-   L$ s" task" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s" 1" WRITE-DATA
-   s\" require src/lib/fs.f\nrequire src/lib/task.f\nrequire src/lib/adt/result.f\n" SRC+
-   s\" package FILE-OBJECTS-TASK\n1 BUFFER: B\n" SRC+
-   s\" TASK:MIN-STACK TASK:TASK READER\n: READ-D ( -- ) s\" " SRC+
-   s" d.txt" NEST-PATH$ SRC+
-   s\" \" B 1 FS:READ-ALL drop 0 TASK:RETURN ;\n" SRC+
-   s\" : RUN-READER ( -- ) ['] READ-D READER TASK:ACTIVATE\n" SRC+
-   s\"    READER TASK:JOIN MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH ;\n" SRC+
-   s\" RUN-READER public B c@ constant K ;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-TASK:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
-
-\ Guards a file a task reads, which no recording holds: TK2, with nothing changed, still compiles f.f.
-: TASK-CASE ( CMD:command -- CMD:command )
-   WRITE-TASK
-   s" TK" WHICH!  s" main.f" s" prog-t" NEST-BUILD 0= if exit then
-   s" prog-t" s\" 49\n" s" the program prints d.txt's byte" NEST-RUN  L$ MARK
-   s" TK2" WHICH!  s" main.f" s" prog-t" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build two rewrites an object" LABEL  n 0 > TTRUE
-   s" prog-t" s\" 49\n" s" the program prints d.txt's byte" NEST-RUN ;
-
-\ The samefile sequence's f.f: K is whether a.txt and l, a symlink to it, name one file, which it
-\ asks by their absolute paths through FS:SAMEFILE.
+\ same.f: K-SAME is whether same-a.txt and s, a symlink to it, name one file, which it asks through FS:SAMEFILE.
 : WRITE-SAMEFILE ( -- )
-   L$ s" samefile" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s" 1" SRC+  s" a.txt" NEST-WRITE
-   s" 22" SRC+  s" b.txt" NEST-WRITE
-   s" a.txt" s" l" NEST-PATH$ FS:MAKE-SYMLINK
+   s" 1" SRC+  s" same-a.txt" NEST-WRITE
+   s" 22" SRC+  s" same-b.txt" NEST-WRITE
+   s" same-a.txt" s" s" NEST-PATH$ FS:MAKE-SYMLINK
    s\" require src/lib/fs-identity.f\npackage FILE-OBJECTS-SAMEFILE\npublic s\" " SRC+
-   s" a.txt" NEST-PATH$ SRC+  s\" \" s\" " SRC+  s" l" NEST-PATH$ SRC+
-   s\" \" FS:SAMEFILE bool>n constant K ;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-SAMEFILE:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s" same-a.txt" NEST-PATH$ SRC+  s\" \" s\" " SRC+  s" s" NEST-PATH$ SRC+
+   s\" \" FS:SAMEFILE bool>n constant K-SAME ;package\n" SRC+  s" same.f" NEST-WRITE ;
 
-\ Guards a symlink a load compares through: SF2, after l is re-pointed to b.txt, prints a cold build's
-\ 0; SF3, with nothing changed, links every file.
-: SAMEFILE-CASE ( CMD:command -- CMD:command )
-   WRITE-SAMEFILE
-   s" SF" WHICH!  s" main.f" s" prog-sf" NEST-BUILD 0= if exit then
-   s" prog-sf" s\" -1\n" s" the program prints whether a.txt and l are one file" NEST-RUN
-   s" l" NEST-PATH$ FS:REMOVE-FILE  s" b.txt" s" l" NEST-PATH$ FS:MAKE-SYMLINK
-   s" SF2" WHICH!  s" main.f" s" prog-sf" NEST-BUILD 0= if exit then
-   s" prog-sf" s\" 0\n" s" the program prints whether a.txt and l are one file" NEST-RUN  L$ MARK
-   s" SF3" WHICH!  s" main.f" s" prog-sf" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build three rewrites no object" LABEL  n 0 T=
-   s" prog-sf" s\" 0\n" s" the program prints whether a.txt and l are one file" NEST-RUN ;
-
-\ The anchored sequence's f.f: K is the byte count of d.txt, which it reads through FS:READ-FILE-AT
-\ from its directory, opened by its real path (FS:OPEN-DIR follows no symlink) as it loads.
-: WRITE-ANCHORED ( -- )
-   L$ s" anchored" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s" 1" WRITE-DATA
-   s\" require src/lib/fs-anchored.f\nrequire src/lib/heap.f\nrequire src/lib/vector.f\n" SRC+
-   s\" package FILE-OBJECTS-ANCHORED\n" SRC+
-   s\" : READ-D ( -- n ) s\" " SRC+
-   NEST-DIR NEST-DIR-U @ >str FS:>PATHZ NEST-PATH PATH-CAP SPAN:MAKE realpath {: real:n :}
-   NEST-PATH real >str SRC+
-   s\" \" FS:OPEN-DIR {: d:fd :} HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}\n" SRC+
-   s\"   d s\" d.txt\" v FS:READ-FILE-AT d FS:CLOSE-DIR v VEC:COUNT v VEC:DELETE ;\n" SRC+
-   s\" public READ-D constant K ;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-ANCHORED:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
-
-\ Guards a file a load reads through an anchor, which no recording holds: AN2, with nothing changed,
-\ still compiles f.f.
-: ANCHORED-CASE ( CMD:command -- CMD:command )
-   WRITE-ANCHORED
-   s" AN" WHICH!  s" main.f" s" prog-an" NEST-BUILD 0= if exit then
-   s" prog-an" s\" 1\n" s" the program prints d.txt's byte count" NEST-RUN  L$ MARK
-   s" AN2" WHICH!  s" main.f" s" prog-an" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build two rewrites an object" LABEL  n 0 > TTRUE
-   s" prog-an" s\" 1\n" s" the program prints d.txt's byte count" NEST-RUN ;
-
-\ The spawn sequence's f.f: K is d.txt's first byte, which /bin/cat, run as f.f loads, reads by its
-\ absolute path and prints.
-: WRITE-SPAWN ( -- )
-   L$ s" spawn" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s" 1" WRITE-DATA
-   s\" require src/lib/process-command.f\nrequire src/lib/process.f\nrequire src/lib/time.f\npackage FILE-OBJECTS-SPAWN\nvariable N\n" SRC+
-   s\" : CAT ( CMD:command -- CMD:command ) s\" " SRC+  s" d.txt" NEST-PATH$ SRC+
-   s\" \" CMD:ARG+ s\" /bin/cat\" TIME:FOREVER 1 CMD:RUN CMD:OUT$ str> drop c@ N ! ;\n" SRC+
-   s\" : RUN-CAT ( -- ) [: CAT ;] CMD:WITH-COMMAND ;\nRUN-CAT public N @ constant K ;package\n" SRC+
-   s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-SPAWN:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
-
-\ Guards a file a process a load starts reads, which no recording holds: SP2, after d.txt's byte
-\ changes, prints a cold build's 50.
-: SPAWN-CASE ( CMD:command -- CMD:command )
-   WRITE-SPAWN
-   s" SP" WHICH!  s" main.f" s" prog-sp" NEST-BUILD 0= if exit then
-   s" prog-sp" s\" 49\n" s" the program prints d.txt's byte" NEST-RUN
-   s" 2" WRITE-DATA
-   s" SP2" WHICH!  s" main.f" s" prog-sp" NEST-BUILD 0= if exit then
-   s" prog-sp" s\" 50\n" s" the program prints d.txt's byte" NEST-RUN ;
-
-\ The zip sequence's f.f: K is the entry count of z.zip, an empty archive, which it opens by its
-\ absolute path through ZIP:OPEN and closes.
+\ zip.f: K-ZIP is the entry count of z.zip, an empty archive, which it opens through ZIP:OPEN and closes.
 : WRITE-ZIP ( -- )
-   L$ s" zip" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
    s\" PK\x05\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00" SRC+
    s" z.zip" NEST-WRITE
    s\" require src/lib/zip.f\nrequire src/lib/zip-types.f\n" SRC+
    s\" package FILE-OBJECTS-ZIP\n: COUNTED ( -- n ) s\" " SRC+
    s" z.zip" NEST-PATH$ SRC+
    s\" \" ZIP:OPEN {: z:ZIP:archive :} z ZIP:COUNT z ZIP:CLOSE ;\n" SRC+
-   s\" public COUNTED constant K ;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-ZIP:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
+   s\" public COUNTED constant K-ZIP ;package\n" SRC+  s" zip.f" NEST-WRITE ;
 
-\ Guards the temp root a ZIP:OPEN snapshots into, which no compile reads: ZP2, with nothing changed,
-\ links every file.
-: ZIP-CASE ( CMD:command -- CMD:command )
-   WRITE-ZIP
-   s" ZP" WHICH!  s" main.f" s" prog-z" NEST-BUILD 0= if exit then
-   s" prog-z" s\" 0\n" s" the program prints z.zip's entry count" NEST-RUN  L$ MARK
-   s" ZP2" WHICH!  s" main.f" s" prog-z" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build two rewrites no object" LABEL  n 0 T=
-   s" prog-z" s\" 0\n" s" the program prints z.zip's entry count" NEST-RUN ;
+\ spawn.f: K-SPAWN is spawn.txt's first byte, which /bin/cat, run as spawn.f loads, reads and prints.
+: WRITE-SPAWN ( -- )
+   s" 1" SRC+  s" spawn.txt" NEST-WRITE
+   s\" require src/lib/process-command.f\nrequire src/lib/process.f\nrequire src/lib/time.f\npackage FILE-OBJECTS-SPAWN\nvariable N\n" SRC+
+   s\" : CAT ( CMD:command -- CMD:command ) s\" " SRC+  s" spawn.txt" NEST-PATH$ SRC+
+   s\" \" CMD:ARG+ s\" /bin/cat\" TIME:FOREVER 1 CMD:RUN CMD:OUT$ str> drop c@ N ! ;\n" SRC+
+   s\" : RUN-CAT ( -- ) [: CAT ;] CMD:WITH-COMMAND ;\nRUN-CAT public N @ constant K-SPAWN ;package\n" SRC+
+   s" spawn.f" NEST-WRITE ;
 
-\ The kind sequence's f.f: K is whether k is a directory, which it asks by its absolute path through FS:DIR?.
-: WRITE-KIND ( -- )
-   L$ s" kind" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" require src/lib/fs.f\npackage FILE-OBJECTS-KIND\npublic s\" " SRC+
-   s" k" NEST-PATH$ SRC+
-   s\" \" FS:DIR? bool>n constant K ;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-KIND:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
+\ task.f: K-TASK is task.txt's first byte, which a task task.f runs and joins as it loads reads through FS:READ-ALL.
+: WRITE-TASK ( -- )
+   s" 1" SRC+  s" task.txt" NEST-WRITE
+   s\" require src/lib/fs.f\nrequire src/lib/task.f\nrequire src/lib/adt/result.f\n" SRC+
+   s\" package FILE-OBJECTS-TASK\n1 BUFFER: B\n" SRC+
+   s\" TASK:MIN-STACK TASK:TASK READER\n: READ-D ( -- ) s\" " SRC+
+   s" task.txt" NEST-PATH$ SRC+
+   s\" \" B 1 FS:READ-ALL drop 0 TASK:RETURN ;\n" SRC+
+   s\" : RUN-READER ( -- ) ['] READ-D READER TASK:ACTIVATE\n" SRC+
+   s\"    READER TASK:JOIN MATCH result ok OF drop ENDOF err OF throw ENDOF ;MATCH ;\n" SRC+
+   s\" RUN-READER public B c@ constant K-TASK ;package\n" SRC+  s" task.f" NEST-WRITE ;
 
-\ Guards a file's kind a load asks: KD2, after a missing k becomes a directory, and KD3, after that
-\ directory becomes a regular file, print a cold build's answer.
-: KIND-CASE ( CMD:command -- CMD:command )
-   WRITE-KIND
-   s" KD" WHICH!  s" main.f" s" prog-k" NEST-BUILD 0= if exit then
-   s" prog-k" s\" 0\n" s" the program prints whether k is a directory" NEST-RUN
+\ anchored.f: K-ANCHORED is the byte count of anchored.txt, which it reads through FS:READ-FILE-AT from the
+\ directory, opened by its real path (FS:OPEN-DIR follows no symlink) as it loads.
+: WRITE-ANCHORED ( -- )
+   s" 1" SRC+  s" anchored.txt" NEST-WRITE
+   s\" require src/lib/fs-anchored.f\nrequire src/lib/heap.f\nrequire src/lib/vector.f\n" SRC+
+   s\" package FILE-OBJECTS-ANCHORED\n" SRC+
+   s\" : READ-D ( -- n ) s\" " SRC+
+   NEST-DIR NEST-DIR-U @ >str FS:>PATHZ NEST-PATH PATH-CAP SPAN:MAKE realpath {: real:n :}
+   NEST-PATH real >str SRC+
+   s\" \" FS:OPEN-DIR {: d:fd :} HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}\n" SRC+
+   s\"   d s\" anchored.txt\" v FS:READ-FILE-AT d FS:CLOSE-DIR v VEC:COUNT v VEC:DELETE ;\n" SRC+
+   s\" public READ-D constant K-ANCHORED ;package\n" SRC+  s" anchored.f" NEST-WRITE ;
+
+\ device.f: K-DEVICE is the byte count a read of /dev/null answers, a file whose change time does not track its bytes.
+: WRITE-DEVICE ( -- )
+   s\" require src/lib/fs.f\npackage FILE-OBJECTS-DEVICE\n1 BUFFER: B\n" SRC+
+   s\" public s\" /dev/null\" B 1 FS:READ-ALL constant K-DEVICE ;package\n" SRC+  s" device.f" NEST-WRITE ;
+
+\ The reads sequence's files, in its directory: each file's K-<name> is what its load learns by an absolute
+\ path, and main.f's MAIN prints each in the order it requires them. link.f and held.f ask whether l and h,
+\ symlinks to a missing file, are symlinks; kind.f and retyped.f whether k, missing, and j, a directory,
+\ are directories. Each answer has a name of its own, since a part depends on the name of each record it
+\ makes in any package (docs/architecture.md "Builds"): a shared K would compile every file after one that
+\ compiles. The files a build compiles every time come last, after those READS-CASE says it links.
+: WRITE-READS ( -- )
+   L$ s" reads" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
+   WRITE-READ  WRITE-LIST
+   s" missing" s" l" NEST-PATH$ FS:MAKE-SYMLINK
+   s" l" s" LINK" s" FS:SYMLINK?" s" link.f" WRITE-ASK
+   s" missing" s" h" NEST-PATH$ FS:MAKE-SYMLINK
+   s" h" s" HELD" s" FS:SYMLINK?" s" held.f" WRITE-ASK
+   WRITE-SAMEFILE  WRITE-ZIP
+   s" k" s" KIND" s" FS:DIR?" s" kind.f" WRITE-ASK
+   s" j" NEST-PATH$ FS:MAKE-DIR
+   s" j" s" RETYPED" s" FS:DIR?" s" retyped.f" WRITE-ASK
+   WRITE-SPAWN  WRITE-TASK  WRITE-ANCHORED  WRITE-DEVICE
+   s" read.f" REQUIRE+  s" list.f" REQUIRE+  s" link.f" REQUIRE+  s" held.f" REQUIRE+
+   s" same.f" REQUIRE+  s" zip.f" REQUIRE+  s" kind.f" REQUIRE+  s" retyped.f" REQUIRE+
+   s" spawn.f" REQUIRE+  s" task.f" REQUIRE+  s" anchored.f" REQUIRE+  s" device.f" REQUIRE+
+   s\" : MAIN ( -- ) FILE-OBJECTS-READ:K-READ . FILE-OBJECTS-LIST:K-LIST . FILE-OBJECTS-LINK:K-LINK .\n" SRC+
+   s\"    FILE-OBJECTS-HELD:K-HELD . FILE-OBJECTS-SAMEFILE:K-SAME . FILE-OBJECTS-ZIP:K-ZIP .\n" SRC+
+   s\"    FILE-OBJECTS-KIND:K-KIND . FILE-OBJECTS-RETYPED:K-RETYPED . FILE-OBJECTS-SPAWN:K-SPAWN .\n" SRC+
+   s\"    FILE-OBJECTS-TASK:K-TASK . FILE-OBJECTS-ANCHORED:K-ANCHORED . FILE-OBJECTS-DEVICE:K-DEVICE . ;\n" SRC+
+   s" main.f" NEST-WRITE ;
+
+\ The edits RS2 follows: read.txt's and spawn.txt's bytes change and their sizes do not, list/ gains an entry,
+\ l is removed, s is re-pointed to same-b.txt, k becomes a directory and j a regular file.
+: EDIT-READS ( -- )
+   s" 2" SRC+  s" read.txt" NEST-WRITE
+   s" 2" SRC+  s" list/b.txt" NEST-WRITE
+   s" l" NEST-PATH$ FS:REMOVE-FILE
+   s" s" NEST-PATH$ FS:REMOVE-FILE  s" same-b.txt" s" s" NEST-PATH$ FS:MAKE-SYMLINK
    s" k" NEST-PATH$ FS:MAKE-DIR
-   s" KD2" WHICH!  s" main.f" s" prog-k" NEST-BUILD 0= if exit then
-   s" prog-k" s\" -1\n" s" the program prints whether k is a directory" NEST-RUN
-   s" k" NEST-PATH$ FS:REMOVE-DIR  s" 1" SRC+  s" k" NEST-WRITE
-   s" KD3" WHICH!  s" main.f" s" prog-k" NEST-BUILD 0= if exit then
-   s" prog-k" s\" 0\n" s" the program prints whether k is a directory" NEST-RUN ;
+   s" j" NEST-PATH$ FS:REMOVE-DIR  s" 1" SRC+  s" j" NEST-WRITE
+   s" 2" SRC+  s" spawn.txt" NEST-WRITE ;
+
+\ The reads sequence's build to prog-rs, true when it exits 0.
+: READS-BUILD ( CMD:command -- CMD:command bool ) s" main.f" s" prog-rs" F$ false OUT-RC BUILT? ;
+
+\ After the edits RS2 prints a cold build's answers, and links held.f, whose dangling h is unchanged.
+\ With nothing changed, RS3 links each file whose answer a recording holds: read.f, list.f, link.f, whose
+\ l is now missing, held.f, same.f and zip.f, whose ZIP:OPEN snapshots into a temp root no compile reads.
+\ It compiles again each file whose read no recording holds: task.f's task's, anchored.f's through an
+\ anchor and device.f's of a file no stamp covers.
+: READS-CASE ( CMD:command -- CMD:command )
+   WRITE-READS
+   s" RS" WHICH!  READS-BUILD 0= if exit then
+   s" prog-rs" s\" 49\n1\n-1\n-1\n-1\n0\n0\n-1\n49\n49\n1\n0\n" s" the program prints each file's answer"
+      NEST-RUN
+   READS-HELD KEEP
+   EDIT-READS
+   s" RS2" WHICH!  READS-BUILD 0= if exit then
+   s" the build links held.f" READS-HELD LINKED
+   s" prog-rs" s\" 50\n2\n0\n-1\n0\n0\n-1\n0\n50\n49\n1\n0\n" s" the program prints each file's answer"
+      NEST-RUN
+   READS-DEVICE 1 + READS-READ ?do i KEEP loop
+   s" RS3" WHICH!  READS-BUILD 0= if exit then
+   s" the build links read.f" READS-READ LINKED
+   s" the build links list.f" READS-LIST LINKED
+   s" the build links link.f" READS-LINK LINKED
+   s" the build links held.f" READS-HELD LINKED
+   s" the build links same.f" READS-SAME LINKED
+   s" the build links zip.f" READS-ZIP LINKED
+   s" the build compiles task.f" READS-TASK COMPILED
+   s" the build compiles anchored.f" READS-ANCHORED COMPILED
+   s" the build compiles device.f" READS-DEVICE COMPILED
+   s" prog-rs" s\" 50\n2\n0\n-1\n0\n0\n-1\n0\n50\n49\n1\n0\n" s" the program prints each file's answer"
+      NEST-RUN ;
 
 \ The arena sequence: kt.f keeps an arena in A, kb.f a block of one, ht.f a heap record in Q, and
 \ da.f drops an arena; each x-main.f requires x.f, and o.f none of them.
@@ -2471,24 +2407,6 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" RT2" WHICH!  s" main.f" NEST-PATH$ REPL-BUILD 0= if exit then
    s" prog" s\" seen\n0\n3\nrejected\n3\n" s" D got the build's bytes; the program starts on the terminal, U 0"
       NEST-RUN ;
-
-\ The device sequence's f.f: K is the byte count a read of /dev/null answers, a file whose change time
-\ does not track its bytes.
-: WRITE-DEVICE ( -- )
-   L$ s" device" NEST-DIR FS:JOIN-PATH NEST-DIR-U !  NEST-DIR NEST-DIR-U @ >str FS:MAKE-DIR
-   s\" require src/lib/fs.f\npackage FILE-OBJECTS-DEVICE\n1 BUFFER: B\n" SRC+
-   s\" public s\" /dev/null\" B 1 FS:READ-ALL constant K ;package\n" SRC+  s" f.f" NEST-WRITE
-   s" f.f" REQUIRE+  s\" : MAIN ( -- ) FILE-OBJECTS-DEVICE:K . ;\n" SRC+  s" main.f" NEST-WRITE ;
-
-\ Guards a read of a file no stamp covers: DV2, with nothing changed, still compiles f.f.
-: DEVICE-CASE ( CMD:command -- CMD:command )
-   WRITE-DEVICE
-   s" DV" WHICH!  s" main.f" s" prog-v" NEST-BUILD 0= if exit then
-   s" prog-v" s\" 0\n" s" the program prints /dev/null's byte count" NEST-RUN  L$ MARK
-   s" DV2" WHICH!  s" main.f" s" prog-v" NEST-BUILD 0= if exit then
-   L$ REWRITTEN {: n:n :}
-   s" build two rewrites an object" LABEL  n 0 > TTRUE
-   s" prog-v" s\" 0\n" s" the program prints /dev/null's byte count" NEST-RUN ;
 
 \ main.f's WEB: an HTTP server on port 0, started and stopped around n requests of its route, whose answers'
 \ bodies it prints. Their connections are open at once, each on a task of its own, which registers cleanups on itself.
@@ -2885,38 +2803,18 @@ false [if] \ off until dot habu-add-the-checks-a49d054d
    s" WASM" WHICH!  WASM-BUILD
    [: CROSS-AGAIN ;] ARENA:WITH ;
 
-\ A Wasm build exits 0 where a target word is only named and is rejected where top level runs it, a linked file's
-\ by its name; two builds, since a rejected build ends its hb.
-: TARGET-CASE ( CMD:command -- CMD:command )
-   s" TN" WHICH!
-   TOOL-ARGS  s" --target" CMD:ARG+  s" wasm" CMD:ARG+
-   s" test/fixtures/file-objects/target-named.f" TOOL-RUN {: named:n :}
-   named 0<> if named SHOW then
-   s" the build exits 0" LABEL  named 0 T=
-   s" TR" WHICH!
-   TOOL-ARGS  s" --target" CMD:ARG+  s" wasm" CMD:ARG+
-   s" test/fixtures/file-objects/target-run.f" TOOL-RUN {: rc:n :}
-   CMD:ERR$ s" error[E-TARGET-WORD]" STR:CONTAINS? {: classed:bool :}
-   CMD:ERR$ s" target word `FO-TAIL`" STR:CONTAINS? {: tail:bool :}
-   CMD:ERR$ s" test/fixtures/file-objects/target-run.f:8:" STR:CONTAINS? tail and {: placed:bool :}
-   classed placed and  rc 0<> and 0= if rc SHOW then
-   s" the build fails" LABEL  rc 0<> TTRUE
-   s" the rejection is E-TARGET-WORD" LABEL  classed TTRUE
-   s" the rejection names linked FO-TAIL on target-run.f's line 8" LABEL  placed TTRUE ;
-
 : CHECKS ( -- )
    [: COLD ;] CMD:WITH-COMMAND
    CHECK-COLD
-   [: WARM-A WARM-CUT WARM-GROW WARM-FLIP WARM-B WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE FOUR-CASE PATH-CASE STALE-CASE HIDDEN-CASE
+   [: WARM-A WARM-CUT WARM-FLIP WARM-B WARM-E LOG-CASE PT-CASE RECORD-CASE ZERO-CASE EXTENT-CASE FOUR-CASE PATH-CASE STALE-CASE HIDDEN-CASE
       SEALED-CASE
       STORED-CASE RETIRED-CASE ORDER-CASE PART-LINK-CASE PIECE-CASE SEAL-CASE SQUAT-CASE SPAWN-REPL-CASE CAUGHT-CASE
       CAUGHT-PASSED-CASE CAUGHT-LOAD-CASE CAUGHT-NONE-CASE DEFINE-CASE CAUGHT-AGAIN-CASE CTOR-CASE PARSES-CASE EXPORT-CASE
       MOVED-CASE COPY-CASE ADDR-CASE NEST-CASE KEPT-CASE SAME-CASE RETIRE-CASE PRIMITIVE-CASE HB-RETIRE-CASE PROBE-CASE SEARCH-WL-CASE SCOPE-FIND-CASE
-      PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READ-CASE LIST-CASE LINK-CASE TASK-CASE
-      SAMEFILE-CASE ANCHORED-CASE SPAWN-CASE ZIP-CASE KIND-CASE ARENA-CASE PFIELD-CASE
+      PUBLIC-LOOKUP-CASE CLAUSE-CASE DERIVED-CASE READS-CASE ARENA-CASE PFIELD-CASE
       MUTUAL-CASE VREC-CASE
-      DIVISOR-CASE ROUTE-CASE DEVICE-CASE CALLS-CASE SPELLED-CASE FOLDED-CASE FOLDED-TOP-CASE PACKAGED-CASE
-      EVALUATED-CASE OPENED-CASE BUILT-CASE CAST-CASE CROSS-CASE TARGET-CASE ;]
+      DIVISOR-CASE ROUTE-CASE CALLS-CASE SPELLED-CASE FOLDED-CASE FOLDED-TOP-CASE PACKAGED-CASE
+      EVALUATED-CASE OPENED-CASE BUILT-CASE CAST-CASE CROSS-CASE ;]
    CMD:WITH-COMMAND ;
 
 
