@@ -124,8 +124,8 @@ private
 \ least as early; set by PARSE, never on a term, whose node may be shared.
 16 constant F-REPEATED
 64 constant F-GENERATED
-\ On an N-SELECT: it or a sub-SELECT below it is sliced or reads an
-\ aggregate whose value can depend on read order; set by PARSE.
+\ An N-SELECT at the node, or in a part of it other than its next, is sliced
+\ or reads an aggregate whose value can depend on read order; set by PARSE.
 128 constant F-ORDERED
 
 \ A term (IRI, literal, variable, blank node, UNDEF) has no parts; its

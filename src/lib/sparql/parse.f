@@ -384,19 +384,24 @@ FILL-LIST-END
       state each NODE-B@
    repeat drop false ;
 
-\ Flags F-ORDERED where it holds at or below top; whether it flagged any.
+\ Flags F-ORDERED on each node at or below top where it holds; whether it
+\ flagged any.
 : FLAG-ORDERED ( ^syntax n -- bool )
    {: state top:n :}
    false top begin dup 0<> while
       {: node:n :}
+      state node NODE-K {: kind:n :}
+      kind N-IRI >= kind N-UNDEF <= and if exit then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
       state one RECURSE state two RECURSE or state three RECURSE or
-      state node NODE-K N-SELECT = if
+      kind N-SELECT = if
          \ The next, its trailing VALUES, holds no query.
          state node SLICED? or
          state state node QUERY-AGGREGATES ORDERED-IN? or
          dup if state node F-ORDERED +FLAG then or 0
-      else or next then
+      else
+         dup if state node F-ORDERED +FLAG then or next
+      then
    repeat drop ;
 
 \ Flags F-REPEATED each conjunct of e's `&&` chain one with a conjunct
@@ -465,7 +470,7 @@ FILL-LIST-END
    state READ-QUERY
    state SYNTAX-ROOT @ {: root:n :}
    state root QUERY-SCOPE drop
-   \ The nodes a compile adds call nothing.
+   \ The nodes a compile adds call nothing and hold no N-SELECT.
    state SYNTAX-FLAG-CALLS @ if state root FLAG-CALLS drop then
    state root FLAG-ORDERED drop
    state FLAG-REPEATS ;

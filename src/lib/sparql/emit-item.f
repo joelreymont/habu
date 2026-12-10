@@ -1756,20 +1756,13 @@ STRUCTURE leaf DERIVE addr
    state t name BINDS? 0= if false exit then
    state state t NODE-B@ WALKED? ;
 
-\ Whether an N-SELECT at or below node top, in an EXISTS's group too, has
-\ F-ORDERED; the walk goes below none.
+\ Whether an N-SELECT at or below top, in an EXISTS's group too, has
+\ F-ORDERED.
 : READ-ORDERED? ( ^syntax n -- bool )
    {: state top:n :}
    top begin dup 0<> while
-      {: node:n :}
-      state node NODE-K N-SELECT = if
-         state node NODE-FLAGS@ F-ORDERED and 0<> exit
-      then
-      state node NODE-PARTS {: one:n two:n three:n next:n :}
-      state one RECURSE if true exit then
-      state two RECURSE if true exit then
-      state three RECURSE if true exit then
-      next
+      state over NODE-FLAGS@ F-ORDERED and 0<> if drop true exit then
+      state swap NODE-PARTS nip nip nip
    repeat drop false ;
 
 \ Whether expression e is the same at each read and is no fence: it calls no
