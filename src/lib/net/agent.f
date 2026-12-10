@@ -62,6 +62,9 @@ ENUM ending more finished halted ;ENUM
 \ reached the limit.
 ENUM outcome done stopped limited ;ENUM
 
+\ A tool text of at most TEXT-CAP bytes enters the window whole; a longer one is cut.
+32000 constant TEXT-CAP
+
 private
 
 \ A spend is in pico-dollars: tokens times a price per million tokens.
@@ -70,8 +73,6 @@ private
 \ A request of more input tokens than this is billed at long-context rates.
 272000 constant LONG-LINE
 
-\ Every tool text that enters the window is at most TEXT-CAP bytes.
-32000 constant TEXT-CAP
 200 constant BODY-ROOM          \ the bytes kept free under TEXT-CAP for the note on a cut text
 
 \ asking: a turn is due; done, stopped and limited: the ending.
