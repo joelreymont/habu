@@ -56,59 +56,60 @@ TYPED-VARIABLE CFG HTTP:config
 
 : BUILD-CASES ( -- )
    s" an address is built of its parts" T-LABEL
-   SCRAPE:URL-RESET  s" https://h/a" SCRAPE:URL+  s" ?q=1" SCRAPE:URL+
-   SCRAPE:URL$ {: first:str :}
+   SCRAPE-URL:URL-RESET  s" https://h/a" SCRAPE-URL:URL+
+   s" ?q=1" SCRAPE-URL:URL+
+   SCRAPE-URL:URL$ {: first:str :}
    first s" https://h/a?q=1" T$=
    s" an address built stays as the next one is built" T-LABEL
-   SCRAPE:URL-RESET  s" https://h/b" SCRAPE:URL+  SCRAPE:URL$ drop
+   SCRAPE-URL:URL-RESET  s" https://h/b" SCRAPE-URL:URL+  SCRAPE-URL:URL$ drop
    first s" https://h/a?q=1" T$= ;
 
 
 \ ---- names -------------------------------------------------------------------
 
-: BAD-NAME ( -- )   s" https://h/d/a%2.pdf" SCRAPE:FILE-NAME$ drop ;
+: BAD-NAME ( -- )   s" https://h/d/a%2.pdf" SCRAPE-URL:FILE-NAME$ drop ;
 
 : NAME-CASES ( -- )
    s" a name is the last segment, decoded, up to the query" T-LABEL
-   s" https://h/d/a%20b.pdf?x=/c%20" SCRAPE:FILE-NAME$ s" a b.pdf" T$=
+   s" https://h/d/a%20b.pdf?x=/c%20" SCRAPE-URL:FILE-NAME$ s" a b.pdf" T$=
    s" a segment that does not decode is the feed's fault" T-LABEL
-   [: BAD-NAME ;] SCRAPE:E-FEED TTHROWSQ
+   [: BAD-NAME ;] SCRAPE-RUN:E-FEED TTHROWSQ
    s" a segment with a type is nameable" T-LABEL
-   s" https://h/d/a.pdf" SCRAPE:NAMEABLE? TTRUE
+   s" https://h/d/a.pdf" SCRAPE-URL:NAMEABLE? TTRUE
    s" an empty segment and a host alone are not" T-LABEL
-   s" https://h/d/" SCRAPE:NAMEABLE? TFALSE
-   s" https://h.pdf" SCRAPE:NAMEABLE? TFALSE ;
+   s" https://h/d/" SCRAPE-URL:NAMEABLE? TFALSE
+   s" https://h.pdf" SCRAPE-URL:NAMEABLE? TFALSE ;
 
 
 \ ---- references --------------------------------------------------------------
 
-: REFUSED ( -- )   s" mailto:a@b" SCRAPE:RESOLVE$ drop ;
+: REFUSED ( -- )   s" mailto:a@b" SCRAPE-URL:RESOLVE$ drop ;
 
 : RESOLVE-CASES ( -- )
    s" /moved" URL {: v:^ :}
-   v VEC:BYTES SCRAPE:GET$ s" page" T$=
+   v VEC:BYTES SCRAPE-RUN:GET$ s" page" T$=
    v VEC:DELETE
    s" a relative reference joins the directory the page came from" T-LABEL
-   s" b?q=1" SCRAPE:RESOLVE$  s" /dir/b?q=1" URL {: want:^ :}
+   s" b?q=1" SCRAPE-URL:RESOLVE$  s" /dir/b?q=1" URL {: want:^ :}
    want VEC:BYTES T$=  want VEC:DELETE
    s" ... its dot segments removed" T-LABEL
-   s" ../c" SCRAPE:RESOLVE$  s" /c" URL {: up:^ :}
+   s" ../c" SCRAPE-URL:RESOLVE$  s" /c" URL {: up:^ :}
    up VEC:BYTES T$=  up VEC:DELETE
    s" a reference that names no http address is the feed's fault" T-LABEL
-   [: REFUSED ;] SCRAPE:E-FEED TTHROWSQ ;
+   [: REFUSED ;] SCRAPE-RUN:E-FEED TTHROWSQ ;
 
 
 \ ---- forms -------------------------------------------------------------------
 
 : FORM-CASES ( -- )
    s" a form's values are encoded and its names given" T-LABEL
-   SCRAPE:FORM-RESET
-   s" a" s" x y&z" SCRAPE:FORM+FIELD  s" b" s" " SCRAPE:FORM+FIELD
-   SCRAPE:FORM$ s" a=x%20y%26z&b=" T$= ;
+   SCRAPE-URL:FORM-RESET
+   s" a" s" x y&z" SCRAPE-URL:FORM+FIELD  s" b" s" " SCRAPE-URL:FORM+FIELD
+   SCRAPE-URL:FORM$ s" a=x%20y%26z&b=" T$= ;
 
 
 : CASES ( -- )
-   0 SCRAPE:PACING!
+   0 SCRAPE-RUN:PACING!
    BUILD-CASES NAME-CASES RESOLVE-CASES FORM-CASES ;
 
 public
@@ -117,9 +118,9 @@ public
    T-RESET
    CURL:LOOP-START
    SERVE
-   SCRAPE:RUN-OPEN {: r :}
-   r [: CASES ;] SCRAPE:IN-RUN
-   r SCRAPE:RUN-CLOSE
+   SCRAPE-RUN:RUN-OPEN {: r :}
+   r [: CASES ;] SCRAPE-RUN:IN-RUN
+   r SCRAPE-RUN:RUN-CLOSE
    HTTP:STOP
    CURL:LOOP-STOP
    T-REPORT

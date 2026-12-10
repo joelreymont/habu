@@ -614,9 +614,9 @@ SUITE curl-http
    src/lib/net/curl-test.f
 ;SUITE
 
-\ Package SCRAPE's run and requests, its addresses, names, references and
-\ forms, against a loopback HTTP server in one process, through
-\ libcurl-impersonate's handles.
+\ Packages SCRAPE-RUN, SCRAPE-ADDRESS and SCRAPE-URL: a run and its requests,
+\ its addresses, names, references and forms, against a loopback HTTP server in
+\ one process, through libcurl-impersonate's handles.
 SUITE scrape-run
    src/lib/scrape/run-test.f
    src/lib/scrape/address-test.f

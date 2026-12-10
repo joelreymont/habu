@@ -59,15 +59,22 @@ require src/lib/scrape/address.f
 \ is the feed's fault (E-FEED). A status other than the one asked for is
 \ E-FETCH. Transfers ride the CURL loop (CURL:LOOP-START), which the program
 \ starts.
-package SCRAPE
+package SCRAPE-RUN
 
 private
+
+\ SCRAPE-ADDRESS's private cuts, so a run splits an address as it does.
+EXPORT SCRAPE-ADDRESS:COLON-BYTE
+EXPORT SCRAPE-ADDRESS:SLASH-BYTE
+EXPORT SCRAPE-ADDRESS:BEFORE-BYTE
+EXPORT SCRAPE-ADDRESS:HOST-AT
+
 -10250 constant E-FIRST
 -10269 constant E-LAST
 
 public
 
-\ SCRAPE's block, -10250..-10269 (src/lib/error.f).
+\ SCRAPE-RUN's block, -10250..-10269 (src/lib/error.f).
 -10250 s" an input exceeds the fixed capacity set for it" ERROR:CODE E-CAPACITY
 -10251 s" the platform answered a status other than the one asked for, or libcurl rejected its transfer" ERROR:CODE E-FETCH
 -10252 s" the run reached its deadline with requests left to make" ERROR:CODE E-DEADLINE
@@ -395,7 +402,7 @@ private
 \ a session or a key. It holds until the run's next PLACE$.
 : PLACE$ ( str -- str ) {: a:^ u:n :}
    a u HOST-AT {: from:n :}
-   a from + u from - PATH-BYTES {: len:n :}
+   a from + u from - SCRAPE-ADDRESS:PATH-BYTES {: len:n :}
    CUR RUN-PLACE NOTE-CAP HELD-VEC {: v:^ :}
    v 0 VEC:RESIZE
    a from + len SLASH-BYTE [: v SEGMENT+ ;] STR:EACH-SPLIT
@@ -829,7 +836,7 @@ private
    CUR RUN-NO-REDIRECT @ 0= if false exit then
    status 300 < status 400 >= or if false exit then
    TRY-HEADERS$ s" location" FIELD-OF$ 0= if 2drop false exit then
-   TARGET-PATH$ BUSY-PATH$ STR:= ;
+   SCRAPE-ADDRESS:TARGET-PATH$ BUSY-PATH$ STR:= ;
 
 public
 
@@ -1536,7 +1543,7 @@ private
 : REFERENCE-REFUSED ( n str -- ) {: code:n a:^ u:n :}
    s" fetch" FAULT-LINE
    s" the site gave a reference that names no http or https address: " SAID+
-   a  a u PATH-BYTES  SAID+
+   a  a u SCRAPE-ADDRESS:PATH-BYTES  SAID+
    s" , request " LOG:TEXT+  LAST-REQUEST$ LOG:TEXT+
    s" , refused with " LOG:TEXT+  code LOG:CODE+
    s" , so compare the platform's answer with the platform's note and update its fetcher: " LOG:TEXT+
@@ -1546,7 +1553,7 @@ private
 \ Appends the address the reference names on the address the last answer came
 \ from. The reference must not lie in the vector.
 : FOLLOWED+ ( str ^VEC:vector<u8> -- ) {: a:^ u:n v:^ :}
-   [: a u SERVED-V VEC:BYTES v JOINED+ ;] catch {: code:n :}
+   [: a u SERVED-V VEC:BYTES v SCRAPE-ADDRESS:JOINED+ ;] catch {: code:n :}
    code E-URI-HTTP =  code E-URI-HOST = or if code a u REFERENCE-REFUSED then
    code 0<> if code throw then ;
 

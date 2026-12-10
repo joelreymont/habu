@@ -21,18 +21,18 @@ require src/lib/net/http.f
 require src/lib/net/tcp4.f
 require src/lib/scrape/run.f
 
-package SCRAPE
-
-\ The quotation run while HANDLE-LOCK is held, as HALT's walk holds it.
-: SCRAPE-RUN-TEST:LOCKED ( [ -- ] -- ) {: x :}
-   HANDLE-LOCK TASK:GET
-   x [: HANDLE-LOCK TASK:RELEASE ;] finally ;
-
-;package
-
+using SCRAPE-RUN
 package SCRAPE-RUN-TEST
 
 private
+
+\ SCRAPE-RUN's lock HALT walks the open runs under.
+EXPORT SCRAPE-RUN:HANDLE-LOCK
+
+\ The quotation run while HANDLE-LOCK is held, as HALT's walk holds it.
+: LOCKED ( [ -- ] -- ) {: x :}
+   HANDLE-LOCK TASK:GET
+   x [: HANDLE-LOCK TASK:RELEASE ;] finally ;
 
 $7F000001 constant LOOPBACK
 -9973 s" the run test's FAIL case threw it" ERROR:CODE E-RUN-TEST
@@ -41,8 +41,8 @@ $7F000001 constant LOOPBACK
 TYPED-VARIABLE CFG HTTP:config
 TYPED-VARIABLE A-URL ^VEC:vector<u8>   \ the address each task asks for
 TYPED-VARIABLE B-URL ^VEC:vector<u8>
-TYPED-VARIABLE A-RUN ^SCRAPE:run
-TYPED-VARIABLE B-RUN ^SCRAPE:run
+TYPED-VARIABLE A-RUN ^run
+TYPED-VARIABLE B-RUN ^run
 variable STEP                  \ atomic: how far the two tasks have gone
 10000 constant STEP-MS         \ the longest a task waits for the other's step
 1000000 constant NS-PER-MS     \ nanoseconds in a millisecond
@@ -101,56 +101,56 @@ $100000 TASK:TASK TASK-B
 
 : GET-CASE ( -- )
    s" a GET answers the page" T-LABEL
-   A-URL @ VEC:BYTES SCRAPE:GET$ s" page a" T$=
+   A-URL @ VEC:BYTES GET$ s" page a" T$=
    s" a kept header is read by name in any case" T-LABEL
-   s" x-kept" SCRAPE:HEADER$ TTRUE s" yes" T$=
+   s" x-kept" HEADER$ TTRUE s" yes" T$=
    s" HEADERS$ is the whole block it is read from" T-LABEL
-   SCRAPE:HEADERS$ s" X-Kept: yes" STR:CONTAINS-CI? TTRUE
+   HEADERS$ s" X-Kept: yes" STR:CONTAINS-CI? TTRUE
    s" a field the block lacks is none" T-LABEL
-   s" x-absent" SCRAPE:HEADER$ TFALSE STR:LEN 0 T=
+   s" x-absent" HEADER$ TFALSE STR:LEN 0 T=
    s" the note names the host, the path and the status" T-LABEL
-   SCRAPE:LAST-REQUEST$ s" 127.0.0.1:" STR:STARTS-WITH? TTRUE
-   SCRAPE:LAST-REQUEST$ s" /dir/a (HTTP 200)" STR:ENDS-WITH? TTRUE ;
+   LAST-REQUEST$ s" 127.0.0.1:" STR:STARTS-WITH? TTRUE
+   LAST-REQUEST$ s" /dir/a (HTTP 200)" STR:ENDS-WITH? TTRUE ;
 
 : POST-CASE ( -- )
    s" a POST sends its body and answers the page" T-LABEL
    s" /echo" URL {: v:^ :}
-   v VEC:BYTES s" {}" SCRAPE:POST-JSON$ s" {}" T$=
+   v VEC:BYTES s" {}" POST-JSON$ s" {}" T$=
    v VEC:DELETE ;
 
 : REDIRECT-CASE ( -- )
    s" UNFOLLOWED$ answers the redirect's status" T-LABEL
    s" /dir/moved" URL {: v:^ :}
-   v VEC:BYTES SCRAPE:UNFOLLOWED$ 302 T= drop
+   v VEC:BYTES UNFOLLOWED$ 302 T= drop
    s" a relative Location is joined to the request's address" T-LABEL
-   SCRAPE:LOCATION$  s" /dir/b?q=1" URL {: want:^ :}  want VEC:BYTES T$=
+   LOCATION$  s" /dir/b?q=1" URL {: want:^ :}  want VEC:BYTES T$=
    want VEC:DELETE
    v VEC:DELETE ;
 
 : FAILING ( -- )
-   s" tag" s" the page names no tender" E-RUN-TEST SCRAPE:FAIL ;
+   s" tag" s" the page names no tender" E-RUN-TEST FAIL ;
 
 : FAIL-CASE ( -- )
    s" FAIL throws its code" T-LABEL
    [: FAILING ;] E-RUN-TEST TTHROWSQ
    s" FAIL's words are the run's last fault" T-LABEL
-   SCRAPE:LAST-FAULT$ s" tag: the page names no tender" T$= ;
+   LAST-FAULT$ s" tag: the page names no tender" T$= ;
 
 : KEPT-AT ( -- n )
-   s" kept text" SCRAPE:KEEP$ STR:DATA NULL-PTR - ;
+   s" kept text" KEEP$ STR:DATA NULL-PTR - ;
 
-: ARENA-CASE ( ^SCRAPE:run -- ) {: r :}
+: ARENA-CASE ( ^run -- ) {: r :}
    s" KEEP$ copies the text" T-LABEL
-   r [: s" kept" SCRAPE:KEEP$ s" kept" T$= ;] SCRAPE:IN-RUN
+   r [: s" kept" KEEP$ s" kept" T$= ;] IN-RUN
    s" a run's arena is freed as IN-RUN ends" T-LABEL
-   r [: KEPT-AT ;] SCRAPE:IN-RUN
-   r [: KEPT-AT ;] SCRAPE:IN-RUN T= ;
+   r [: KEPT-AT ;] IN-RUN
+   r [: KEPT-AT ;] IN-RUN T= ;
 
 : ONE-RUN ( -- )
-   SCRAPE:RUN-OPEN {: r :}
-   r [: 0 SCRAPE:PACING! GET-CASE POST-CASE REDIRECT-CASE FAIL-CASE ;] SCRAPE:IN-RUN
+   RUN-OPEN {: r :}
+   r [: 0 PACING! GET-CASE POST-CASE REDIRECT-CASE FAIL-CASE ;] IN-RUN
    r ARENA-CASE
-   r SCRAPE:RUN-CLOSE ;
+   r RUN-CLOSE ;
 
 
 \ ---- two runs in two tasks -------------------------------------------------------
@@ -174,36 +174,36 @@ $100000 TASK:TASK TASK-B
 \ note read: one buffer shared between the runs would hold B's page by then,
 \ and one current run shared between the tasks would name B's request.
 : A-STEPS ( -- )
-   A-URL @ VEC:BYTES SCRAPE:GET$ {: page:str :}
+   A-URL @ VEC:BYTES GET$ {: page:str :}
    1 STEP atomic!
    2 STEP-AT? 0= if 3 A-CODE ! then
    page s" page a" STR:= 0= if 1 A-CODE ! then
-   SCRAPE:LAST-REQUEST$ s" /dir/a (HTTP 200)" STR:ENDS-WITH? 0= if 2 A-CODE ! then
+   LAST-REQUEST$ s" /dir/a (HTTP 200)" STR:ENDS-WITH? 0= if 2 A-CODE ! then
    3 STEP atomic! ;
 
 : A-WORK ( -- )
-   A-RUN @ [: A-STEPS ;] SCRAPE:IN-RUN ;
+   A-RUN @ [: A-STEPS ;] IN-RUN ;
 
 : B-STEPS ( -- )
-   B-URL @ VEC:BYTES SCRAPE:GET$ s" page b" STR:= 0= if 1 B-CODE ! then
+   B-URL @ VEC:BYTES GET$ s" page b" STR:= 0= if 1 B-CODE ! then
    2 STEP atomic!
    3 STEP-AT? 0= if 2 B-CODE ! then ;
 
 : B-WORK ( -- )
    1 STEP-AT? 0= if 3 B-CODE ! exit then
-   B-RUN @ [: B-STEPS ;] SCRAPE:IN-RUN ;
+   B-RUN @ [: B-STEPS ;] IN-RUN ;
 
 : TWO-RUNS ( -- )
    s" two runs in two tasks keep their own pages and notes" T-LABEL
    0 STEP !  0 A-CODE !  0 B-CODE !
-   SCRAPE:RUN-OPEN A-RUN !  SCRAPE:RUN-OPEN B-RUN !
+   RUN-OPEN A-RUN !  RUN-OPEN B-RUN !
    s" /dir/a" URL A-URL !  s" /dir/b" URL B-URL !
    [: [: A-WORK ;] catch TASK:RETURN ;] TASK-A TASK:ACTIVATE
    [: [: B-WORK ;] catch TASK:RETURN ;] TASK-B TASK:ACTIVATE
    TASK-A JOINED 0 T=  TASK-B JOINED 0 T=
    A-CODE @ 0 T=  B-CODE @ 0 T=
    A-URL @ VEC:DELETE  B-URL @ VEC:DELETE
-   A-RUN @ SCRAPE:RUN-CLOSE  B-RUN @ SCRAPE:RUN-CLOSE ;
+   A-RUN @ RUN-CLOSE  B-RUN @ RUN-CLOSE ;
 
 
 \ ---- a stop ---------------------------------------------------------------------
@@ -213,7 +213,7 @@ $100000 TASK:TASK TASK-B
 \ nothing, asks the stop and times the join; the run's deadline bounds a
 \ request no stop reaches.
 $100000 TASK:TASK ASK-TASK
-TYPED-VARIABLE ASK-RUN ^SCRAPE:run
+TYPED-VARIABLE ASK-RUN ^run
 TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 10000 constant DEADLINE-MS          \ the run's deadline
 10000 constant ARRIVE-MS            \ the longest wait for a connection
@@ -259,35 +259,35 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
       failed OF drop E-FIXTURE throw ENDOF
    ;MATCH ;
 
-: HANG-READ ( -- )   HANG-URL @ VEC:BYTES SCRAPE:GET$ drop ;
+: HANG-READ ( -- )   HANG-URL @ VEC:BYTES GET$ drop ;
 
 : PAGE-READ ( -- )
    s" /dir/a" URL {: v:^ :}
-   v VEC:BYTES SCRAPE:GET$ drop
+   v VEC:BYTES GET$ drop
    v VEC:DELETE ;
 
 \ ASK-RUN opened with the spacing and DEADLINE-MS.
 : ASK-OPEN ( n -- )
-   SCRAPE:RUN-OPEN ASK-RUN !
-   ASK-RUN @ [: SCRAPE:PACING!  DEADLINE-MS SCRAPE:DEADLINE! ;] SCRAPE:IN-RUN ;
+   RUN-OPEN ASK-RUN !
+   ASK-RUN @ [: PACING!  DEADLINE-MS DEADLINE! ;] IN-RUN ;
 
 : ASK-CLOSE ( TCP4:listener -- )
    TCP4:CLOSE-LISTENER STATUS-OK
    HANG-URL @ VEC:DELETE
-   ASK-RUN @ SCRAPE:RUN-CLOSE ;
+   ASK-RUN @ RUN-CLOSE ;
 
 \ The task's body: one GET of the listener in ASK-RUN, its code returned.
 : ASKING ( -- )
-   [: ASK-RUN @ [: HANG-READ ;] SCRAPE:IN-RUN ;] catch TASK:RETURN ;
+   [: ASK-RUN @ [: HANG-READ ;] IN-RUN ;] catch TASK:RETURN ;
 
 \ The stop asked and the task joined: the code its request ended with and the
 \ milliseconds from the stop to the join. The stop is lifted after.
 : HALT-JOINED ( -- n n )
    TIME:MONO-NS {: at:n :}
-   SCRAPE:HALT
+   HALT
    ASK-TASK JOINED
    TIME:MONO-NS at - NS-PER-MS /
-   SCRAPE:RESUME ;
+   RESUME ;
 
 \ A host that took the connection and answers nothing: the stop gives the
 \ transfer up, with no second attempt.
@@ -300,7 +300,7 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    lis 0 ARRIVED? {: again:bool :}
    conn TCP4:CLOSE STATUS-OK  lis ASK-CLOSE
    s" a stop ends a request in its attempt stopped" T-LABEL
-   code SCRAPE:E-STOPPED T=
+   code E-STOPPED T=
    s" a stop ends a request in its attempt within 2 s" T-LABEL
    ms STOP-MS < TTRUE
    s" a request stopped in its attempt makes no other" T-LABEL
@@ -320,7 +320,7 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    lis 0 ARRIVED? {: again:bool :}
    lis ASK-CLOSE
    s" a stop ends a request in its pause stopped" T-LABEL
-   code SCRAPE:E-STOPPED T=
+   code E-STOPPED T=
    s" a stop ends a request in its pause within 2 s" T-LABEL
    ms STOP-MS < TTRUE
    s" a stop ends a pause before the pause would have ended" T-LABEL
@@ -335,14 +335,14 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 : STOP-PACE-CASE ( -- )
    LISTENER {: lis:TCP4:listener :}
    PACE-MS ASK-OPEN
-   ASK-RUN @ [: PAGE-READ ;] SCRAPE:IN-RUN
+   ASK-RUN @ [: PAGE-READ ;] IN-RUN
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
    lis QUIET-MS ARRIVED? {: early:bool :}
    HALT-JOINED {: code:n ms:n :}
    lis 0 ARRIVED? {: again:bool :}
    lis ASK-CLOSE
    s" a stop ends a request in its pace stopped" T-LABEL
-   code SCRAPE:E-STOPPED T=
+   code E-STOPPED T=
    s" a stop ends a request in its pace within 2 s" T-LABEL
    ms STOP-MS < TTRUE
    s" a request waiting out its pace makes no attempt" T-LABEL
@@ -352,15 +352,15 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 \ connection made, and once the stop is lifted the next request is made.
 : HALT-FIRST-CASE ( -- )
    LISTENER {: lis:TCP4:listener :}
-   SCRAPE:HALT
+   HALT
    0 ASK-OPEN
-   ASK-RUN @ [: [: HANG-READ ;] catch ;] SCRAPE:IN-RUN {: code:n :}
+   ASK-RUN @ [: [: HANG-READ ;] catch ;] IN-RUN {: code:n :}
    lis 0 ARRIVED? {: made:bool :}
-   SCRAPE:RESUME
-   ASK-RUN @ [: [: PAGE-READ ;] catch ;] SCRAPE:IN-RUN {: after:n :}
+   RESUME
+   ASK-RUN @ [: [: PAGE-READ ;] catch ;] IN-RUN {: after:n :}
    lis ASK-CLOSE
    s" a request after a stop ends stopped" T-LABEL
-   code SCRAPE:E-STOPPED T=
+   code E-STOPPED T=
    s" a request after a stop makes no connection" T-LABEL
    made TFALSE
    s" a request after RESUME is made" T-LABEL
@@ -372,7 +372,7 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 \ Whether the latch reads the flag within the milliseconds.
 : LATCH-WITHIN? ( bool n -- bool ) {: want:bool ms:n :}
    TIME:MONO-NS ms NS-PER-MS * + {: until:n :}
-   begin SCRAPE:HALTED? bool>n want bool>n <> while
+   begin HALTED? bool>n want bool>n <> while
       TIME:MONO-NS until > if false exit then
       1 >MS TASK:WAIT-MS drop
    repeat true ;
@@ -386,7 +386,7 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 
 \ The tasks' bodies, their codes returned.
 : HOLDER ( -- )    [: [: HOLDING ;] LOCKED ;] catch TASK:RETURN ;
-: HALTER ( -- )    [: SCRAPE:HALT ;] catch TASK:RETURN ;
+: HALTER ( -- )    [: HALT ;] catch TASK:RETURN ;
 
 \ A stop asked while another task holds the lock HALT walks under, RESUME
 \ asked, then a request begun: the walk gives up no transfer asked after
@@ -399,7 +399,7 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    [: HALTER ;] TASK-A TASK:ACTIVATE
    true STEP-MS LATCH-WITHIN? {: latched:bool :}
    2 STEP atomic!
-   SCRAPE:RESUME
+   RESUME
    [: ASKING ;] ASK-TASK TASK:ACTIVATE
    lis ARRIVE-MS ARRIVED? {: arrived:bool :}
    3 STEP atomic!
@@ -413,7 +413,7 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    s" a request asked after RESUME connects" T-LABEL
    arrived TTRUE
    s" a transfer asked after RESUME outlives the stop RESUME lifted" T-LABEL
-   code SCRAPE:E-STOPPED T= ;
+   code E-STOPPED T= ;
 
 
 public
@@ -437,5 +437,6 @@ public
    s" scrape-run-test: ok" type cr ;
 
 ;package
+;using
 
 SCRAPE-RUN-TEST:RUN

@@ -14,7 +14,7 @@ require src/lib/string.f
 require src/lib/vector.f
 require src/lib/uri.f
 
-package SCRAPE
+package SCRAPE-ADDRESS
 
 private
 

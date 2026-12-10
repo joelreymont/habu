@@ -9,72 +9,73 @@ require src/lib/heap.f
 require src/lib/test/assert.f
 require src/lib/scrape/address.f
 
+using SCRAPE-ADDRESS
 package SCRAPE-ADDRESS-TEST
 
 private
 
 : HOST-CASES ( -- )
    s" a host's final dot is dropped" T-LABEL
-   s" https://mpo-krakow.logintrade.net./x" SCRAPE:HOST$
+   s" https://mpo-krakow.logintrade.net./x" HOST$
    s" mpo-krakow.logintrade.net" T$=
    s" a host is read past user information and before its port" T-LABEL
-   s" https://u:p@h.org:8443/a?b=@c" SCRAPE:HOST$ s" h.org" T$= ;
+   s" https://u:p@h.org:8443/a?b=@c" HOST$ s" h.org" T$= ;
 
 : PATH-CASES ( -- )
    s" a path stops at `?`, a slash in the query left out" T-LABEL
-   s" https://h/a/b?x=/c/d" SCRAPE:PATH$ s" /a/b" T$=
+   s" https://h/a/b?x=/c/d" PATH$ s" /a/b" T$=
    s" ... and at `#`" T-LABEL
-   s" https://h/a/b#/c" SCRAPE:PATH$ s" /a/b" T$=
+   s" https://h/a/b#/c" PATH$ s" /a/b" T$=
    s" an address with no path has an empty one" T-LABEL
-   s" https://h?x=/c" SCRAPE:PATH$ STR:LEN 0 T=
+   s" https://h?x=/c" PATH$ STR:LEN 0 T=
    s" PATH-BYTES counts up to the query" T-LABEL
-   s" https://h/a?q=1" SCRAPE:PATH-BYTES 11 T= ;
+   s" https://h/a?q=1" PATH-BYTES 11 T= ;
 
 : TARGET-CASES ( -- )
    s" a relative Location's path is read from it alone" T-LABEL
-   s" /dir/b?q=1" SCRAPE:TARGET-PATH$ s" /dir/b" T$=
-   s" //o.org/p?x" SCRAPE:TARGET-PATH$ s" /p" T$=
-   s" https://h/p/q?x" SCRAPE:TARGET-PATH$ s" /p/q" T$=
+   s" /dir/b?q=1" TARGET-PATH$ s" /dir/b" T$=
+   s" //o.org/p?x" TARGET-PATH$ s" /p" T$=
+   s" https://h/p/q?x" TARGET-PATH$ s" /p/q" T$=
    s" a Location relative to the page names no path" T-LABEL
-   s" b?q=1" SCRAPE:TARGET-PATH$ STR:LEN 0 T= ;
+   s" b?q=1" TARGET-PATH$ STR:LEN 0 T= ;
 
 : NAME-CASES ( -- )
    s" the last segment starts after the path's last `/`" T-LABEL
    s" https://h/d/f.pdf?x=/y" {: a:str :}
-   a SCRAPE:PATH-BYTES {: p:n :}
-   a STR:DATA p >str SCRAPE:SEGMENT-AT 12 T=
+   a PATH-BYTES {: p:n :}
+   a STR:DATA p >str SEGMENT-AT 12 T=
    s" a host is never a file name" T-LABEL
-   s" https://h.pdf" SCRAPE:SEGMENT-AT 13 T=
+   s" https://h.pdf" SEGMENT-AT 13 T=
    s" a file's type follows its last dot" T-LABEL
-   s" a.b.pdf" SCRAPE:FILE-TYPE$ s" pdf" T$=
+   s" a.b.pdf" FILE-TYPE$ s" pdf" T$=
    s" a name with no dot has none" T-LABEL
-   s" readme" SCRAPE:FILE-TYPE$ STR:LEN 0 T= ;
+   s" readme" FILE-TYPE$ STR:LEN 0 T= ;
 
 : QUERY-CASES ( -- )
    s" a query field is found still encoded" T-LABEL
-   s" https://h/p?a=1&b=x%20y#c=2" s" b" SCRAPE:QUERY$ TTRUE s" x%20y" T$=
+   s" https://h/p?a=1&b=x%20y#c=2" s" b" QUERY$ TTRUE s" x%20y" T$=
    s" a field only a longer name starts with is absent" T-LABEL
-   s" https://h/p?ab=1" s" a" SCRAPE:QUERY$ TFALSE drop
+   s" https://h/p?ab=1" s" a" QUERY$ TFALSE drop
    s" a field in the fragment is absent" T-LABEL
-   s" https://h/p?a=1#c=2" s" c" SCRAPE:QUERY$ TFALSE drop
+   s" https://h/p?a=1#c=2" s" c" QUERY$ TFALSE drop
    s" an address with no query has no field" T-LABEL
-   s" https://h/p" s" a" SCRAPE:QUERY$ TFALSE drop ;
+   s" https://h/p" s" a" QUERY$ TFALSE drop ;
 
 : AFTER-CASES ( -- )
    s" the segment after a path prefix" T-LABEL
-   s" https://h/procurements/42/tab" s" /procurements/" SCRAPE:AFTER-PATH$
+   s" https://h/procurements/42/tab" s" /procurements/" AFTER-PATH$
    s" 42" T$=
    s" ... up to the query" T-LABEL
-   s" https://h/procurements/42?x=/y" s" /procurements/" SCRAPE:AFTER-PATH$
+   s" https://h/procurements/42?x=/y" s" /procurements/" AFTER-PATH$
    s" 42" T$=
    s" a path that does not start with the prefix has none" T-LABEL
-   s" https://h/a/procurements/42" s" /procurements/" SCRAPE:AFTER-PATH$
+   s" https://h/a/procurements/42" s" /procurements/" AFTER-PATH$
    STR:LEN 0 T= ;
 
 TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : JOINED$ ( str str -- str )
-   OUT @ 0 VEC:RESIZE  OUT @ SCRAPE:JOINED+  OUT @ VEC:BYTES ;
+   OUT @ 0 VEC:RESIZE  OUT @ JOINED+  OUT @ VEC:BYTES ;
 
 : JOIN-CASES ( -- )
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT !
@@ -82,10 +83,10 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" x" s" https://host" JOINED$ s" https://host/x" T$=
    s" a join is appended after what the vector holds" T-LABEL
    OUT @ 0 VEC:RESIZE  s" a " OUT @ VEC:APPEND
-   s" b" s" https://h/dir/a" OUT @ SCRAPE:JOINED+
+   s" b" s" https://h/dir/a" OUT @ JOINED+
    OUT @ VEC:BYTES s" a https://h/dir/b" T$=
    s" a refused join throws URI's code and leaves the vector as it was" T-LABEL
-   [: s" b" s\" https://b\xFC/" OUT @ SCRAPE:JOINED+ ;] E-URI-HOST TTHROWSQ
+   [: s" b" s\" https://b\xFC/" OUT @ JOINED+ ;] E-URI-HOST TTHROWSQ
    OUT @ VEC:BYTES s" a https://h/dir/b" T$=
    OUT @ VEC:DELETE ;
 
@@ -99,5 +100,6 @@ public
    s" scrape-address-test: ok" type cr ;
 
 ;package
+;using
 
 SCRAPE-ADDRESS-TEST:RUN

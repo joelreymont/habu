@@ -1,6 +1,6 @@
 ----------------------------- MODULE ScrapeHalt -----------------------------
-\* SCRAPE's HALT across the open runs (src/lib/scrape/run.f): tasks that each
-\* open a run, make one request in it and close it, and one HALT and one
+\* SCRAPE-RUN's HALT across the open runs (src/lib/scrape/run.f): tasks that
+\* each open a run, make one request in it and close it, and one HALT and one
 \* RESUME asked from outside them. The tasks and HALT share the HALT latch
 \* (HALTED), the list of open runs (OPEN-RUNS), each run's asker (the run
 \* record's `asker` field) and transfer handle (`handle`), and HANDLE-LOCK.

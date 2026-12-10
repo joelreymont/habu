@@ -1812,7 +1812,7 @@ of `DoesFrameTable.tla` moved to another state violates Follows.
 
 ## ScrapeHalt
 
-`ScrapeHalt.tla` models SCRAPE's HALT across the open runs
+`ScrapeHalt.tla` models SCRAPE-RUN's HALT across the open runs
 (`src/lib/scrape/run.f`): tasks that open a run, make one request in it and
 close it, and one HALT and one RESUME asked from outside them. A request
 publishes its asker, waits out its pace or pause (HALTED-BEFORE?), stores a
