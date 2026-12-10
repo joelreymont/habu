@@ -210,6 +210,7 @@ SUITE file-objects
 
 SUITE prop
    test/prop-test.f
+   test/quotation-facts-test.f
 ;SUITE
 
 \ Tests that compare with arm64 machine code live in test/gate-arm-cases.f;

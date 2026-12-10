@@ -91,7 +91,7 @@ STRUCTURE fed<a> FIELD f [ a -- ] ;STRUCTURE
 : FOLLOW {: c :} I64V c U8V PICK3 drop ;
 
 STRUCTURE ph<a> FIELD x n ;STRUCTURE
-STRUCTURE op<b> FIELD q [ ph<b> -- ] ;STRUCTURE
+STRUCTURE op<b> FIELD q [ by-value<b> -- ] ;STRUCTURE
 
 : KEEP-PTR ( ^a a -- ^a ) drop ;
 variable RAW-CELL
@@ -169,13 +169,14 @@ private
    s" PE-WIDEN-POINTEE-CELL ( ^cell -- n ) TAKE-CELL" REJECTS ;
 
 \ ---- family argument --------------------------------------------------------
-\ The checker cannot see what a NEWTYPE holds, so its argument pairs exactly.
+\ The checker cannot see what a NEWTYPE's or a phantom argument stands for: it pairs exactly.
 \ An argument no value fills yet takes a nominal type.
 : FAMILY-ARGUMENT ( -- )
    s" PE-HELD8 ( ^u8 -- n ) PTR--ELEM--TEST-HELD:MAKE TAKE-HELD" REJECTS
    s" PE-HELDN ( ^n -- n ) PTR--ELEM--TEST-HELD:MAKE TAKE-HELD" CERTIFIES
    s" PE-TAGGED8 ( ^u8 -- n ) >TAGGED TAKE-TAGGED" REJECTS
    s" PE-TAGGEDN ( ^n -- n ) >TAGGED TAKE-TAGGED" CERTIFIES
+   s" PE-PHANTOM ( ph<u8> -- ph<i64> )" REJECTS
    s" PE-BY-VALUE ( by-value<u8> -- by-value<n> )" CERTIFIES
    s" PE-RESULT ( result<u8,n> -- result<n,n> )" CERTIFIES
    s" PE-FEED ( -- ) MAKE-FEED RUN-FEED" REJECTS   \ RUN-FEED would hand -5 to a [ u8 -- ] quotation
@@ -196,9 +197,9 @@ private
    s" PE-PASS-FROM-N ( pass<n> -- pass<i64> )" CERTIFIES
    s" PE-PASS-FROM-N-DIRECT ( [ n -- n ] -- [ i64 -- i64 ] )" CERTIFIES
    s" PE-OP-WIDEN ( op<u8> -- op<i64> )" REJECTS
-   s" PE-OP-WIDEN-DIRECT ( [ ph<u8> -- ] -- [ ph<i64> -- ] )" REJECTS
+   s" PE-OP-WIDEN-DIRECT ( [ by-value<u8> -- ] -- [ by-value<i64> -- ] )" REJECTS
    s" PE-OP-NARROW ( op<i64> -- op<u8> )" CERTIFIES
-   s" PE-OP-NARROW-DIRECT ( [ ph<i64> -- ] -- [ ph<u8> -- ] )" CERTIFIES
+   s" PE-OP-NARROW-DIRECT ( [ by-value<i64> -- ] -- [ by-value<u8> -- ] )" CERTIFIES
    s" PE-NONE ( -- nullable<handle> ) NULLABLE:NONE" CERTIFIES ;
 
 \ ---- a variable a by-value family also names -------------------------------

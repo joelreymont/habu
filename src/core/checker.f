@@ -17,40 +17,56 @@
 \ before it restores. An unwind below the pin takes back bindings the pin saw,
 \ so the pin falls with it, and AT-PIN still takes back every binding made
 \ after the rejection. A unify that fails records the binds it made before its
-\ failing step, and the quotation facts that step wrote.
-\ AT-PIN puts the facts back on top of a view pinned at that unify's
+\ failing step, and the quotation facts and caps its failing judgment saw.
+\ AT-PIN puts the facts and caps back on top of a view pinned at that unify's
 \ height, and the binds too at a call's rejection, which PIN-BINDS marks.
 \
 \ Recursive calls: RECURSE instantiates the effect SIG-EFF-CACHE! built
 \ before the body ran, so the kind and restrictions the body later gives a
 \ declared quantifier reach no instance. RECUR-CHECK meets each instance with
-\ them after the body and pins a failure on the RECURSE that made it.
+\ them after the body and pins a failure on the RECURSE that made it. An instance
+\ shares the block parts of the signature's quotations, which say what the whole body
+\ keeps, leaves or returns. That limits each hand's block only at the end, and no hand
+\ limits the signature's: what a RECURSE is handed says nothing of what the body keeps.
 \
-\ Quotation pairs: each is one of five kinds, decided before its rows are paired.
-\ Invariant: demanded on both sides (a pointee, a store slot); both state the
-\ same facts. Kept: a demanded slot that keeps the quotation (a declared output,
-\ an input the callee returns, a block that keeps its scope); it states every
-\ fact the quotation has and every fact of a quotation the slot hands it to run,
-\ and the quotation is charged with them. A callee returns an input when an
+\ Quotation pairs: each is one of these kinds, decided before its rows are paired.
+\ Invariant: demanded on both sides (a pointee, a store slot). Kept: a demanded
+\ slot that keeps the quotation (a declared output, an input a word called by
+\ name returns, a block that keeps its scope). A word returns an input when an
 \ output that does not take the input's facts shares its block part; its scope
-\ passes with it, so the quotation may still read a local. Handed: an input the
-\ open kept pair's slot hands its quotation; its facts charge that quotation.
-\ Join: neither side demanded; each takes both sides' facts, except at a loop's
-\ back edge, where only the start takes the carried quotation's unstated facts.
-\ Run: the rest; the wanted side takes the quotation's facts, as a literal's
-\ input term is also its output, and a callee that only runs the quotation
-\ charges the caller.
+\ passes with it, so the quotation may still read a local. Handed: an input of
+\ the open kept or stored pair's slot. Join: neither side demanded. Back edge: a
+\ loop's edge meets its start. Run: the rest.
+\
+\ Flows: each quotation term has facts, what a quotation there may do, and a cap:
+\ KEEPS, a type keeps what stands there; RUN, code that does not keep it may run
+\ it; the lacked facts, the stated ones some keeper it reaches does not state. A
+\ flow from -> to says what stands at from may come to stand at to. A pair adds
+\ got -> want, w.in -> g.in with owner w for each input pair, g.out -> w.out for
+\ each output pair; a join and an invariant pair add both directions; a back edge
+\ adds what the pass carries -> the start, handed by the body, as the start may be
+\ its caller's; an own copy flows from its original where a value is given, back
+\ where it is taken. Where the original has an unbound variable, the own copy has a
+\ place that reads as the variable until it is bound and as its own copy of the bound
+\ term after (PLACES-OPEN), so no bind makes two places one term. A pair of two places
+\ of one variable adds flows that wait, and become their copies' once it is bound.
+\ FLOW-CLOSE applies, until nothing moves:
+\ F: to takes from's facts; where to KEEPS, they are judged by what to states.
+\ B: from's cap takes to's lacked facts and RUN; a term with a fact it lacks is rejected.
+\ C: once to has RUN, the owner takes from's facts, judged where it KEEPS; where
+\ the body handed from to a call, the body takes them.
+\ A call charges the body with each input that has RUN, and a run with what it runs,
+\ facts that reach it after the run included. Facts and caps only grow and flows are
+\ only added, so the closure is the same in any order.
 \
 \ Call restarts: a pass over a call's root rows that rebound a variable takes
 \ the unify back to its frame at CALL-MARK, binds the rebinds again and pairs
-\ from the start, so each earlier pair and mark meets the moved value; a pass
-\ that only moved facts of a quotation a variable this call bound pairs again
-\ without undo. The restarts end: a variable takes a strict side's value or its
-\ literal's at most once per call and otherwise moves only where it strictly
-\ rises. The passes between restarts end: each fact bit of such a quotation
-\ moves at most once since the frame, gained or lost, and a second move fails
-\ the pair (FACTS-MOVE); the quotations are finite, as each variable is bound
-\ once between restarts and its copy made at that bind.
+\ from the start, so each earlier pair and mark meets the moved value. The
+\ restarts end: a variable takes a strict side's value or its literal's at most
+\ once per call and otherwise moves only where it strictly rises. The passes
+\ between restarts end: facts and caps are only ever added; the quotations are
+\ finite, as each variable is bound once between restarts and its copy made at
+\ that bind.
 \
 \ Divisor inputs: a machine over the body's tokens learns which of the top
 \ NONZERO-INPUTS declared inputs that are one integer cell reach a divisor or
@@ -903,13 +919,13 @@ private
 global
 4 constant S-PUSH
 5 constant T-QUOT  6 constant T-ATOM  7 constant T-PARAM
-\ T-STALE wraps the type a cell had before a caught throw path may have
-\ overwritten it (`catch` restores stack depth, never contents). Twelve tags
-\ need a four-bit field: every term id is `payload << TAG-SHIFT | tag`, and
-\ TAG-SHIFT/TAG-MASK are the only places that width is written.
+\ T-STALE wraps the type a cell had before a caught throw path may have overwritten it.
+\ Fourteen tags need a four-bit field, whose width only TAG-SHIFT and TAG-MASK write.
 8 constant T-STALE
 private
 9 constant T-FORALL  10 constant T-BVAR  11 constant T-SCOPE
+\ An own term's place for a type or a row (MK-PLACE).
+12 constant T-PLACE  13 constant R-PLACE
 global
 4 constant TAG-SHIFT
 private
@@ -1051,7 +1067,7 @@ OPTION-CELL SR-CHUNK   variable SR-USED   variable SR-SIZE
 \ A saved program starts with none: the planes and TV-CAP are scratch, so
 \ TV-ENSURE maps the arena on first use.
 1280 constant MAXTV-INIT
-25 constant TV-PLANES
+27 constant TV-PLANES
 $7FFFFFFFFFFFFFFF TV-PLANES CELL * / constant TV-MAX-CAP
 variable TV-CAP   TV-CAP scratch-cell-mark   0 TV-CAP !
 : MAXTV ( -- n ) TV-CAP @ ;
@@ -1082,6 +1098,8 @@ TABLE-BASE EC-LET-P
 TABLE-BASE TVT-AT-P
 \ The OLDR-GEN of the latest REACH-OLD that reached the var or row id.
 TABLE-BASE OLDR-P
+\ A type or row var's newest place (MK-PLACE) plus one, 0 for none.
+TABLE-BASE TVL-P  TABLE-BASE RVL-P
 
 : TV-BYTES ( n -- n ) TV-PLANES * cells ;
 : TV-PLANE ( ^a n n -- ^a ) {: base:^ cap:n plane:n :}
@@ -1121,6 +1139,7 @@ TABLE-BASE OLDR-P
    base cap 22 TV-PLANE QCON-SEEN-P !
    base cap 23 TV-PLANE TVT-AT-P !
    base cap 24 TV-PLANE OLDR-P !
+   base cap 25 TV-PLANE TVL-P !      base cap 26 TV-PLANE RVL-P !
    cap TV-CAP ! ;
 
 
@@ -1161,6 +1180,7 @@ TABLE-BASE OLDR-P
 : TVK ( -- ^n ) TV-READY TVK-P @ ;
 : TVO ( -- ^n ) TV-READY TVO-P @ ;       : TVI ( -- ^n ) TV-READY TVI-P @ ;
 : TVS ( -- ^n ) TV-READY TVS-P @ ;       : EC-LET ( -- ^n ) TV-READY EC-LET-P @ ;
+: TVL ( -- ^n ) TV-READY TVL-P @ ;       : RVL ( -- ^n ) TV-READY RVL-P @ ;
 : NSCOPE ( -- ^n ) TV-READY NSCOPE-P @ ;
 : TVP ( -- ^n ) TV-READY TVP-P @ ;
 : TVT-AT ( -- ^n ) TV-READY TVT-AT-P @ ;
@@ -1170,10 +1190,11 @@ TABLE-BASE OLDR-P
 : QCON-RIDS ( -- ^n ) TV-READY QCON-RIDS-P @ ;
 : QCON-NLIN ( -- ^n ) TV-READY QCON-NLIN-P @ ;
 : QCON-SEEN ( -- ^n ) TV-READY QCON-SEEN-P @ ;
-\ A variable's NSCOPE cell: 0 takes any scope, NS-KEPT none; NS-LEFT is a block part
-\ only the run can judge.
+\ NSCOPE cell: 0 takes any scope; NS-KEPT none, on a block var a type keeping its quotation;
+\ NS-HELD what a word with no body takes (NO-SCOPE?*); NS-LEFT a block only the run judges.
 -1 constant NS-KEPT
 1 constant NS-LEFT
+2 constant NS-HELD
 : NSCOPE-OF ( n -- n ) cells NSCOPE + @ ;
 : NSCOPE-SET ( n n -- ) {: state:n id:n :} state id cells NSCOPE + ! ;
 : NSCOPE@ ( n -- bool ) NSCOPE-OF 0 <> ;
@@ -1460,7 +1481,8 @@ private
 SCRATCH{
 variable QEN
 TABLE-BASE QEA-P   TABLE-BASE QXDA-P   TABLE-BASE QXRA-P
-TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXKA-P
+TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXGA-P   TABLE-BASE QXKA-P
+TABLE-BASE QXCA-P   TABLE-BASE QXHA-P   TABLE-BASE QXOA-P
 TABLE-BASE QXOG-P   \ the OCC-GEN of the walk that found nothing under each quotation
 TABLE-BASE QXCPG-P   \ the TWALK-GEN of the E-COPY that last copied each quotation term
 TABLE-BASE QXCPO-P   \ the node offset that copy answered
@@ -1476,10 +1498,21 @@ variable QE-CAP
 \ QXFA: what running each quotation adds to its runner's facts, CTL-THROW if it may
 \ throw. A join or a call widens a copy; a keep or a back edge, the term itself.
 : QXFA ( -- ^n ) QXFA-P @ ;
+\ QXGA: the facts rule C charged each quotation term, the hands it makes when run;
+\ they reach whoever hands it a value, whatever the term states.
+: QXGA ( -- ^n ) QXGA-P @ ;
 \ QXKA: the window cells, as a throw mask names them, that still hold their inputs when a
 \ literal's body returns, or a ticked word's NORET.PASS leaves in place; a
 \ quotation known only by its type keeps none.
 : QXKA ( -- ^n ) QXKA-P @ ;
+\ QXCA: each quotation term's cap (QC-KEEPS).
+: QXCA ( -- ^n ) QXCA-P @ ;
+\ QXHA: three cells per quotation term, each a FLOWS index plus one, 0 for none: side 0
+\ its newest flow from it, 1 into it, 2 owned by it (FLOW-HEAD).
+: QXHA ( -- ^n ) QXHA-P @ ;
+\ QXOA: an own term's copy flow plus one, times 4, plus its polarity plus one, while its rows are
+\ its original's (Q-OPEN); that negated once opened; 0 for a term whose rows were always its own.
+: QXOA ( -- ^n ) QXOA-P @ ;
 : QXOG ( -- ^n ) QXOG-P @ ;
 : QXCPG ( -- ^n ) QXCPG-P @ ;
 : QXCPO ( -- ^n ) QXCPO-P @ ;
@@ -1494,7 +1527,11 @@ variable QE-CAP
    QXRA-P @ QE-CAP @ cells nc cells SR-GROW QXRA-P !
    QXBA-P @ QE-CAP @ cells nc cells SR-GROW QXBA-P !
    QXFA-P @ QE-CAP @ cells nc cells SR-GROW QXFA-P !
+   QXGA-P @ QE-CAP @ cells nc cells SR-GROW QXGA-P !
    QXKA-P @ QE-CAP @ cells nc cells SR-GROW QXKA-P !
+   QXCA-P @ QE-CAP @ cells nc cells SR-GROW QXCA-P !
+   QXHA-P @ QE-CAP @ 3 * cells nc 3 * cells SR-GROW QXHA-P !
+   QXOA-P @ QE-CAP @ cells nc cells SR-GROW QXOA-P !
    QXOG-P @ QE-CAP @ cells nc cells SR-GROW QXOG-P !
    QXCPG-P @ QE-CAP @ cells nc cells SR-GROW QXCPG-P !
    QXCPO-P @ QE-CAP @ cells nc cells SR-GROW QXCPO-P !
@@ -1522,9 +1559,18 @@ variable TAKES-LEFT  \ -1 once a token is left for DW-TAKES, though LEFT-CALL ho
 \ MD- reason (MD-FACT-EXTRA: both must match), token start, end, UNIFY-KIND, a kept rejection's term, KT- bits (0 none).
 10 constant DUE-WIDTH
 TABLE-BASE DUE-P   variable DUE-CAP   variable DUE-N
+\ The walk's flows run from FLOW-BASE to FLOW-N; FLOW-CLOSE has followed the trail below FLOW-DONE.
+\ BODY-LATE holds the facts a flow charged each body with while another was walked.
+11 constant FLOW-WIDTH
+TABLE-BASE FLOWS-P   variable FLOWS-CAP   variable FLOW-N   variable FLOW-BASE   variable FLOW-DONE
+TABLE-BASE BODY-LATE-P   variable BODY-LATE-CAP
 \ The rebinds of the unify running, in order: the variable, its TVT link and its TVP bits.
 3 constant REBIND-WIDTH
 TABLE-BASE REBINDS   variable REBIND-CAP   variable REBIND-N
+\ PLACE-WIDTH cells: origin, pol, term read plus one, next older plus one, owner, newest flow waiting here plus one,
+\ PLACE-FAR; a waiting flow: from, POL-FLOW, to, next older, owner, md, role, body, span (2), next older at its place.
+11 constant PLACE-WIDTH
+TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
 }SCRATCH
 : TRAIL ( -- ^n ) TRAIL-P @ ;
 : TRAIL-OLD ( -- ^n ) TRAIL-OLD-P @ ;
@@ -1543,9 +1589,8 @@ TABLE-BASE REBINDS   variable REBIND-CAP   variable REBIND-N
 \ throw mask computed at one stamp holds while the stamp stands.
 variable BIND-STAMP
 
-\ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 run record (TRAIL-RAN), 5 a run's
-\ first record, 6 LEFT-CALL, 7 keep record (TRAIL-KEPT), 8 NSCOPE, 9 a count (id 0
-\ DUE-N, 1 REBIND-N), 10 QXFA, 12 TVT link, 13 RVT link, 14 TVP, 15 TVS.
+\ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 TRAIL-RAN, 5 a run's first record, 6 LEFT-CALL, 7 TRAIL-KEPT, 8 NSCOPE,
+\ 9 a count or cell (0 DUE-N, 1 REBIND-N, 2 FLOW-N, 3 FLOW-DONE, else CELL-TRAIL-ID's), 10 QXFA, 11 QXCA, 12 TVT link, 13 RVT link, 14 TVP, 15 TVS.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
    1 BIND-STAMP +!
@@ -1563,6 +1608,15 @@ variable BIND-STAMP
    id tag TRAIL-PUSH
    old  TRAIL-N @ 1 - cells TRAIL-OLD + ! ;
 
+\ A tag 9 id for cell k of array c: 0 QXHA, 1 BODY-LATE, 2 PLACES, 3 TVL, 4 RVL, 5 QXGA,
+\ 6 an open's (OPEN-CELL).
+: CELL-TRAIL-ID ( n n -- n ) swap 7 * + 4 + ;
+\ Cell k of an open (Q-OPEN), five per quotation term: its rows, then its QXOA cell.
+: OPEN-CELL ( n -- ^n ) {: k:n :}
+   k 5 / {: q:n :}   k 5 mod {: j:n :}
+   j 4 = IF q cells QXOA + EXIT THEN
+   q 32 * j cells + QEA + ;
+
 \ Quotation term q was run or handed on at a copy of its tail var id.
 : TRAIL-RAN ( n n -- ) 4 TRAIL-LINK ;
 
@@ -1571,8 +1625,8 @@ variable BIND-STAMP
 
 \ Whether trail entry e is a record, which has no slot: a run or a keep.
 : TRAIL-RECORD? ( n -- bool ) 15 and {: tag:n :}  tag 4 =  tag 5 = or  tag 7 = or ;
-\ Whether trail entry e stores a quotation's facts.
-: TRAIL-QUOT? ( n -- bool ) 15 and 10 = ;
+\ Whether trail entry e stores a quotation's facts or cap.
+: TRAIL-QUOT? ( n -- bool ) 15 and {: tag:n :}  tag 10 =  tag 11 = or ;
 
 \ Retags the first run record at or above trail index mark as its run's first.
 : TRAIL-RAN-FIRST ( n -- )
@@ -1589,8 +1643,18 @@ variable BIND-STAMP
    tag 0=  tag 12 = or IF TVT off + EXIT THEN
    tag 1 =  tag 13 = or IF RVT off + EXIT THEN
    tag 8 = IF NSCOPE off + EXIT THEN
+   tag 11 = IF QXCA off + EXIT THEN
    tag 6 = IF LEFT-CALL EXIT THEN
-   tag 9 = IF off 0 <> IF REBIND-N ELSE DUE-N THEN EXIT THEN
+   e 4 rshift 4 - {: k:n :}
+   tag 9 = IF
+      k -4 = IF DUE-N EXIT THEN  k -3 = IF REBIND-N EXIT THEN
+      k -2 = IF FLOW-N EXIT THEN  k -1 = IF FLOW-DONE EXIT THEN
+      k 7 mod 6 = IF k 7 / OPEN-CELL EXIT THEN
+      k 7 / cells  k 7 mod
+      dup 0= IF drop QXHA + EXIT THEN  dup 1 = IF drop BODY-LATE-P @ + EXIT THEN
+      dup 2 = IF drop PLACES-P @ + EXIT THEN  dup 3 = IF drop TVL + EXIT THEN
+      4 = IF RVL + EXIT THEN  QXGA + EXIT
+   THEN
    tag 10 = IF QXFA off + EXIT THEN
    tag 3 = IF NLINEAR off + EXIT THEN
    tag 14 = IF TVP off + EXIT THEN
@@ -1605,7 +1669,7 @@ variable BIND-STAMP
    i cells TRAIL + @ {: e:n :}
    e TRAIL-RECORD? IF EXIT THEN
    e 15 and {: tag:n :}
-   tag 2 =  tag 3 = or  tag 8 = or  tag 9 = or  tag 10 = or  tag 12 = or  tag 13 = or  tag 14 = or  tag 15 = or IF
+   tag 2 =  tag 3 = or  tag 8 = or  tag 9 = or  tag 10 = or  tag 11 = or  tag 12 = or  tag 13 = or  tag 14 = or  tag 15 = or IF
       i cells TRAIL-OLD + @  e TRAIL-SLOT !  EXIT
    THEN
    0 e TRAIL-SLOT ! ;
@@ -1624,47 +1688,85 @@ variable BIND-STAMP
 
 SCRATCH{
 TABLE-BASE PIN-SAVE-P   variable PIN-SAVE-CAP   variable PIN-TOP
+TABLE-BASE PIN-ROWS-P   variable PIN-ROWS-CAP   variable PIN-ROWS-N   \ a stack of the entries MARK-UNDO exposed
 }SCRATCH
 : PIN-SAVE ( -- ^n ) PIN-SAVE-P @ ;
+\ Copies n cells from src to dst, the last first, so dst may overlap src above it.
+: CELLS-COPY ( ^n ^n n -- ) {: src:^ dst:^ n:n :}
+   n BEGIN dup 0 > WHILE  1 -  dup cells src + @  over cells dst + !  REPEAT drop ;
+\ Whether trail entry e keeps the count of DUE-P, REBINDS or FLOWS-P.
+: TRAIL-COUNT? ( n -- bool ) {: e:n :}  e 15 and 9 =  e 4 rshift 3 < and ;
+\ The entry at index k of the array whose count entry e keeps, and its width in cells.
+: COUNT-ROW ( n n -- ^n n ) {: k:n e:n :}
+   e 4 rshift {: id:n :}
+   id 0 = IF DUE-P @ k DUE-WIDTH * cells + DUE-WIDTH EXIT THEN
+   id 1 = IF REBINDS @ k REBIND-WIDTH * cells + REBIND-WIDTH EXIT THEN
+   FLOWS-P @ k FLOW-WIDTH * cells + FLOW-WIDTH ;
+: PIN-ROWS-PUSH ( ^n n -- ) {: row:^ w:n :}
+   PIN-ROWS-P PIN-ROWS-CAP PIN-ROWS-N @ w + 1 ARENA-ENTRIES-ENSURE
+   row  PIN-ROWS-N @ cells PIN-ROWS-P @ +  w CELLS-COPY
+   w PIN-ROWS-N +! ;
+: PIN-ROWS-POP ( ^n n -- ) {: row:^ w:n :}
+   w negate PIN-ROWS-N +!
+   PIN-ROWS-N @ cells PIN-ROWS-P @ +  row  w CELLS-COPY ;
 : PIN-SAVE-ENSURE ( n -- ) {: need:n :}
    need PIN-SAVE-CAP @ <= IF EXIT THEN
    need PIN-SAVE-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
    PIN-SAVE-P @ PIN-SAVE-CAP @ cells nc cells SR-GROW PIN-SAVE-P !
    nc PIN-SAVE-CAP ! ;
 
-\ A failed unify's trail entries, three cells each: the entry, its TRAIL-OLD
-\ cell and its slot's value when the failing step began (unused for a record).
+\ A failure record's entry, FAIL-WIDTH cells: a trail entry, its TRAIL-OLD cell,
+\ its slot's value (none for a record) and a count's array entry's index in FAIL-ROWS.
+4 constant FAIL-WIDTH
 SCRATCH{
 TABLE-BASE FAIL-REC-P   variable FAIL-REC-CAP   variable FAIL-N
-variable FAIL-QN   \ how many last FAIL-REC entries, the failing step's facts, AT-PIN puts back at any capture
+variable FAIL-QN   \ how many last FAIL-REC entries, the failing step's facts and caps, AT-PIN puts back at any capture
+TABLE-BASE FAIL-ROWS-P   variable FAIL-ROWS-CAP   variable FAIL-ROWS-N
+\ The facts and caps trials taken back saw when they set the failure record;
+\ U-UNFAIL drops a trial's with its record.
+TABLE-BASE FAIL-SEEN-P   variable FAIL-SEEN-CAP   variable FAIL-SEEN-N
 }SCRATCH
-: FAIL-REC-ENSURE ( n -- ) {: need:n :}
-   need FAIL-REC-CAP @ <= IF EXIT THEN
-   need FAIL-REC-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
-   FAIL-REC-P @ FAIL-REC-CAP @ 3 * cells nc 3 * cells SR-GROW FAIL-REC-P !
-   nc FAIL-REC-CAP ! ;
+: FAIL-REC-ENSURE ( n -- ) FAIL-REC-P FAIL-REC-CAP rot FAIL-WIDTH ARENA-ENTRIES-ENSURE ;
+: FAIL-REC-AT ( n -- ^n ) FAIL-WIDTH * cells FAIL-REC-P @ + ;
 
-: FAIL-REC! ( n n -- ) {: t:n i:n :}
+\ Writes the record entry of trail entry t at rec; a count's array entry goes to FAIL-ROWS.
+: REC-WRITE ( n ^n -- ) {: t:n rec:^ :}
    t cells TRAIL + @ {: e:n :}
-   i 3 * cells FAIL-REC-P @ + {: rec:^ :}
    e rec !
    t cells TRAIL-OLD + @  rec cell+ !
-   e TRAIL-RECORD? 0= IF e TRAIL-SLOT @  rec 2 cells + ! THEN ;
+   e TRAIL-RECORD? 0= IF e TRAIL-SLOT @  rec 2 cells + ! THEN
+   e TRAIL-COUNT? IF
+      rec cell+ @ e COUNT-ROW {: row:^ w:n :}
+      FAIL-ROWS-P FAIL-ROWS-CAP FAIL-ROWS-N @ w + 1 ARENA-ENTRIES-ENSURE
+      FAIL-ROWS-N @ rec 3 cells + !
+      row  FAIL-ROWS-N @ cells FAIL-ROWS-P @ +  w CELLS-COPY  w FAIL-ROWS-N +!
+   THEN ;
+: FAIL-REC! ( n n -- ) FAIL-REC-AT REC-WRITE ;
 
-\ Takes back the trail above mark; with no pin held it first records the
-\ entries from mark below top, as they stood at top, then the quotation facts
-\ stored above top. A held pin keeps its record.
+\ Takes back the trail above mark. With no pin held it first records the entries from mark below top, as
+\ they stood at top, then the facts and caps stored above top and those FAIL-SEEN holds.
 : FAIL-UNWIND ( n n -- ) {: mark:n top:n :}
    TRAIL-PIN @ IF 0 FAIL-MARK ! ELSE
-      0  TRAIL-N @ top ?do  i cells TRAIL + @ TRAIL-QUOT? IF 1 + THEN  loop {: nq:n :}
+      0  TRAIL-N @ top ?do  i cells TRAIL + @ TRAIL-QUOT? IF 1 + THEN  loop  FAIL-SEEN-N @ + {: nq:n :}
       top mark - {: n:n :}
-      n nq + FAIL-REC-ENSURE
-      n  TRAIL-N @ top ?do  i cells TRAIL + @ TRAIL-QUOT? IF i over FAIL-REC! 1 + THEN  loop drop
+      n nq + FAIL-REC-ENSURE  0 FAIL-ROWS-N !
+      n  TRAIL-N @ top ?do  i cells TRAIL + @ TRAIL-QUOT? IF i over FAIL-REC! 1 + THEN  loop
+      FAIL-REC-AT  FAIL-SEEN-P @ swap  FAIL-SEEN-N @ FAIL-WIDTH * CELLS-COPY
       top TRAIL-UNWIND
       n 0 ?do mark i + i FAIL-REC! loop
       n nq + FAIL-N !  nq FAIL-QN !  mark 1 + FAIL-MARK !
    THEN
-   mark TRAIL-UNWIND ;
+   0 FAIL-SEEN-N !  mark TRAIL-UNWIND ;
+
+\ Records the facts and caps stored at or above trail index mark at FAIL-SEEN
+\ index at, before those of the trials nested in this one, which were stored later.
+: FAIL-SEEN-KEEP ( n n -- ) {: mark:n at:n :}
+   0  TRAIL-N @ mark ?do  i cells TRAIL + @ TRAIL-QUOT? IF 1 + THEN  loop {: k:n :}
+   FAIL-SEEN-P FAIL-SEEN-CAP FAIL-SEEN-N @ k + FAIL-WIDTH ARENA-ENTRIES-ENSURE
+   at FAIL-WIDTH * cells FAIL-SEEN-P @ + {: dst:^ :}
+   dst  dst k FAIL-WIDTH * cells +  FAIL-SEEN-N @ at - FAIL-WIDTH * CELLS-COPY
+   dst  TRAIL-N @ mark ?do  i cells TRAIL + @ TRAIL-QUOT? IF i over REC-WRITE  FAIL-WIDTH cells + THEN  loop drop
+   k FAIL-SEEN-N +! ;
 
 : ROWS-PIN ( -- )
    TRAIL-N @ PIN-AT
@@ -1675,16 +1777,17 @@ variable FAIL-QN   \ how many last FAIL-REC entries, the failing step's facts, A
 : PIN-BINDS ( -- )
    FAIL-MARK @ TRAIL-PIN @ = IF FAIL-N @ PIN-FAIL-N !  0 PIN-FAIL-FROM ! THEN ;
 
-\ Undoes trail entry i of the view at mark, saving its slot in PIN-SAVE at
-\ i - mark; a record has no slot, so its cell keeps what KEEPS-HELD notes there.
+\ Undoes trail entry i of the view at mark, saving its slot in PIN-SAVE at i - mark and a count's array
+\ entry on PIN-ROWS; a record has no slot, so its cell keeps what KEEPS-HELD notes there.
 : MARK-UNDO ( n n -- )
    {: i:n mark:n :}
    i cells TRAIL + @ {: e:n :}
    e TRAIL-RECORD? 0= IF e TRAIL-SLOT @  i mark - cells PIN-SAVE + ! THEN
+   e TRAIL-COUNT? IF  i cells TRAIL-OLD + @ e COUNT-ROW PIN-ROWS-PUSH  THEN
    i TRAIL-UNDO ;
 
-\ A view of the bindings before trail index mark: undo the entries at or above
-\ it, saving their slots; ;AT-MARK drops the view's entries and puts them back.
+\ A view of the bindings before trail index mark, which ;AT-MARK puts back: the trail keeps a counted
+\ array's count, not its entries, so the view saves those its own adds overwrite.
 : AT-MARK ( n -- )
    {: mark:n :}
    TRAIL-N @ PIN-TOP !
@@ -1697,19 +1800,32 @@ variable FAIL-QN   \ how many last FAIL-REC entries, the failing step's facts, A
    mark BEGIN dup PIN-TOP @ < WHILE
       dup cells TRAIL + @ {: e:n :}
       e TRAIL-RECORD? 0= IF dup mark - cells PIN-SAVE + @  e TRAIL-SLOT ! THEN
+      e TRAIL-COUNT? IF  dup cells TRAIL-OLD + @ e COUNT-ROW PIN-ROWS-POP  THEN
       1 +
    REPEAT drop  1 BIND-STAMP +! ;
 
+\ A count's array entry the record puts back goes over the one there, which
+\ PIN-ROWS keeps for ;AT-PIN.
 : AT-PIN ( -- )
    TRAIL-PIN @ 0= IF EXIT THEN  TRAIL-PIN @ 1 - AT-MARK
    PIN-FAIL-N @ PIN-FAIL-FROM @ ?do
-      i 3 * cells FAIL-REC-P @ + {: rec:^ :}
+      i FAIL-REC-AT {: rec:^ :}
       rec @ {: e:n :}
       e 4 rshift  e 15 and TRAIL-PUSH
       e 15 and 0 <> IF rec cell+ @  TRAIL-N @ 1 - cells TRAIL-OLD + ! THEN
       e TRAIL-RECORD? 0= IF rec 2 cells + @  e TRAIL-SLOT ! THEN
+      e TRAIL-COUNT? IF
+         rec cell+ @ e COUNT-ROW {: row:^ w:n :}
+         row w PIN-ROWS-PUSH  rec 3 cells + @ cells FAIL-ROWS-P @ +  row  w CELLS-COPY
+      THEN
    loop ;
-: ;AT-PIN ( -- ) TRAIL-PIN @ 0= IF EXIT THEN  TRAIL-PIN @ 1 - ;AT-MARK ;
+: ;AT-PIN ( -- )
+   TRAIL-PIN @ 0= IF EXIT THEN
+   PIN-FAIL-FROM @  PIN-FAIL-N @ BEGIN 2dup < WHILE
+      1 -  dup FAIL-REC-AT {: rec:^ :}
+      rec @ TRAIL-COUNT? IF  rec cell+ @ rec @ COUNT-ROW PIN-ROWS-POP  THEN
+   REPEAT 2drop
+   TRAIL-PIN @ 1 - ;AT-MARK ;
 
 : TVK-RAISE-TO ( n n -- ) {: id:n kind:n :}
    id TVK@ kind TVK-MEET
@@ -1735,11 +1851,12 @@ variable FAIL-QN   \ how many last FAIL-REC entries, the failing step's facts, A
    id KIND-CELL @  id 2 TRAIL-LINK
    id RAW-CELL! ;
 
+\ A variable with no state takes state; two different states join to NS-KEPT.
 : NSCOPE-RAISE-TO ( n n -- ) {: id:n state:n :}
    id NSCOPE-OF {: old:n :}
    old NS-KEPT =  old state = or IF EXIT THEN
    old id 8 TRAIL-LINK
-   state id NSCOPE-SET ;
+   old 0= IF state ELSE NS-KEPT THEN id NSCOPE-SET ;
 : NSCOPE-RAISE ( n -- ) NS-KEPT NSCOPE-RAISE-TO ;
 
 \ Raises var id's NLINEAR with reason why; a stored reason replaces a taint
@@ -1749,6 +1866,14 @@ variable FAIL-QN   \ how many last FAIL-REC entries, the failing step's facts, A
    old why =  old MD-STORED-LINEAR =  or IF EXIT THEN
    old 0 <>  why MD-STORED-LINEAR <>  and IF EXIT THEN
    old id 3 TRAIL-LINK  why id NLINEAR! ;
+
+\ Fresh var id takes what restricts var x and the record and letter a message
+\ names x by; never x's binding, trail stamp or place.
+: TV-LIMITS-AS! ( n n -- ) {: id:n x:n :}
+   x KIND-CELL @  id KIND-CELL !
+   x NLINEAR-WHY id NLINEAR-RAISE
+   id  x NSCOPE-OF  NSCOPE-RAISE-TO
+   x TVO@ id TVO!  x TVI@ id TVI!  x TVS@ id TVS! ;
 
 \ --- linear/affine kind discipline ---------------------------------------------
 \ Set while the program's types wordlist may hold an entry the family registry or
@@ -1858,6 +1983,10 @@ CTL-CHARGED CTL-ACTS invert and constant CTL-CARRIED
    0 QEN @ cells QXRA + !
    0 QEN @ cells QXKA + !
    CTL-THROW QEN @ cells QXFA + !
+   0 QEN @ cells QXGA + !
+   0 QEN @ cells QXCA + !
+   0 QEN @ 3 * cells QXHA + !  0 QEN @ 3 * 1 + cells QXHA + !  0 QEN @ 3 * 2 + cells QXHA + !
+   0 QEN @ cells QXOA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
 \ A scheme owns one quotation term. Bound scope variables use lexical depth,
@@ -1883,15 +2012,54 @@ $10000 constant BVAR-REGION-BIT
 : B>DEPTH ( n -- n ) PAY BVAR-REGION-BIT invert and ;
 : B>DOMAIN ( n -- n ) PAY BVAR-REGION-BIT and 0= IF BIND-SCOPE EXIT THEN BIND-REGION ;
 : MK-SCOPE ( n -- n ) TAG-SHIFT lshift T-SCOPE or ;
-: Q>DIN  PAY 32 * QEA + @ ;
-: Q>DOUT PAY 32 * QEA + 8 + @ ;
-: Q>RIN  PAY 32 * QEA + 16 + @ ;
-: Q>ROUT PAY 32 * QEA + 24 + @ ;
+\ A quotation's rows as stored: an own term not yet opened holds its original's, of
+\ the copy's shape, so a walk that reads only shape may read them.
+: QS>DIN  PAY 32 * QEA + @ ;
+: QS>DOUT PAY 32 * QEA + 8 + @ ;
+: QS>RIN  PAY 32 * QEA + 16 + @ ;
+: QS>ROUT PAY 32 * QEA + 24 + @ ;
+defer Q-OPEN-XT ( n -- )
+\ Quotation term q, its rows made its own first (Q-OPEN).
+: Q-OPENED ( n -- n ) dup PAY cells QXOA + @ 0 > IF dup Q-OPEN-XT THEN ;
+: Q>DIN  Q-OPENED QS>DIN ;
+: Q>DOUT Q-OPENED QS>DOUT ;
+: Q>RIN  Q-OPENED QS>RIN ;
+: Q>ROUT Q-OPENED QS>ROUT ;
 : Q>BLOCK ( n -- n ) PAY cells QXBA + @ ;
 : Q-BLOCK! ( n n -- ) PAY cells QXBA + ! ;
 : Q>FACTS ( n -- n ) PAY cells QXFA + @ ;
 : Q-FACTS! ( n n -- ) PAY cells QXFA + ! ;
 : TRAIL-FACTS! ( n n -- ) {: f:n q:n :}   q Q>FACTS q PAY 10 TRAIL-LINK  f q Q-FACTS! ;
+: Q>GOT ( n -- n ) PAY cells QXGA + @ ;
+\ Term q's QXGA takes f; FLOW-CLOSE carries it on along q's flows.
+: GOT-RAISE ( n n -- ) {: f:n q:n :}
+   q PAY cells QXGA + {: at:^ :}
+   at @ f or at @ = IF EXIT THEN
+   at @  q PAY 5 CELL-TRAIL-ID  9 TRAIL-LINK  at @ f or at ! ;
+\ A quotation term's cap: these and the lacked facts.
+1 constant QC-RUN
+2 constant QC-KEEPS
+4 constant QC-SAVED   \ a record saved the cap
+8 constant QC-OWN     \ the term's facts are what reached it, not what a type states
+: Q>CAP ( n -- n ) PAY cells QXCA + @ ;
+: Q-CAP! ( n n -- ) PAY cells QXCA + ! ;
+\ Term q's cap takes bits; FLOW-CLOSE meets the trail entry and carries them
+\ back along q's flows.
+: CAP-RAISE ( n n -- ) {: bits:n q:n :}
+   q Q>CAP {: old:n :}
+   old bits or old = IF EXIT THEN
+   old q PAY 11 TRAIL-LINK  old bits or q Q-CAP! ;
+\ Term q's facts take f; FLOW-CLOSE carries them on along q's flows.
+: FACTS-RAISE ( n n -- ) {: f:n q:n :}
+   q Q>FACTS {: old:n :}
+   old f or old = IF EXIT THEN
+   old f or q TRAIL-FACTS! ;
+\ The cap a kept quotation's type gives it: the stated facts it does not state are lacked.
+: FACTS-CAP ( n -- n ) Q>FACTS invert CTL-STATABLE and QC-KEEPS or ;
+\ An own term's facts are what reached it, so it keeps only the lacked facts its flows gave it.
+: KEPT-CAP ( n -- n ) {: q:n :}
+   q Q>CAP QC-OWN and 0 <> IF QC-KEEPS EXIT THEN
+   q FACTS-CAP ;
 SCRATCH{
 \ The CTL-CHARGED facts of what the body calls or runs, sticky per body; an open
 \ literal's body has its own.
@@ -1923,8 +2091,6 @@ variable READN
 : INH-ADD ( n -- )
    dup CTL-READS and 0 <> IF -1 READN ! THEN
    INH-JOIN ;
-\ Running a quotation charges the runner with its facts.
-: INH-CHARGE ( n -- ) Q>FACTS INH-ADD ;
 \ The definition's facts: each call of itself runs all of its code again.
 : INH-FACTS ( -- n ) INHSET @ CTL-INHERITED and  RECURSED @ 0 <> IF FACTS-AGAIN THEN ;
 
@@ -2474,7 +2640,7 @@ variable VERIFY-FLOOR0
 2 constant UK-COERCE
 3 constant UK-JOIN     \ two branches' stacks meet: both sides are provided
 4 constant UK-CALL     \ a call's input: UK-INPUT's rules, and a row cycle is named (CALL-CYCLE?)
-5 constant UK-LOOP     \ a loop's back edge meets its start: UK-JOIN's rules, and no quotation does more than the start's
+5 constant UK-LOOP     \ a loop's back edge meets its start: UK-JOIN's rules, and what the edge carries may stand at the start
 variable UNIFY-KIND
 UK-EXACT UNIFY-KIND !
 : INPUT-KIND? ( -- bool ) UNIFY-KIND @ dup UK-INPUT = swap UK-CALL = or ;
@@ -2630,8 +2796,9 @@ variable FM-CUR  variable FM-ACC
 
 : ISROW TAG S-ROW = ;
 
+\ A row place reads as a row.
 : ROW-NODE? ( n -- bool )
-   TAG dup S-ROW = swap S-PUSH = or ;
+   TAG dup S-ROW =  over S-PUSH = or  swap R-PLACE = or ;
 
 global
 : RES-TRUE ( -- bool )
@@ -2755,6 +2922,19 @@ TFAM-QUERY-DEFAULTS
 : PTX-BARRIER-DEFAULT ( -- ) [: drop ;] is PTX-BARRIER-SET-XT ;
 PTX-BARRIER-DEFAULT
 
+\ A place waits while the variable its origin's chain ends at is unbound. POL-NONE: no flow
+\ joins it to its origin.
+: PLACE-AT ( n -- ^n ) PAY PLACE-WIDTH * cells PLACES-P @ + ;
+: PLACE-ORIGIN ( n -- n ) PLACE-AT @ ;
+: PLACE-POL ( n -- n ) PLACE-AT cell+ @ ;
+: PLACE-EXP ( n -- n ) PLACE-AT 2 cells + @ ;   \ plus one, 0 while waiting
+: PLACE-OWNER ( n -- n ) PLACE-AT 4 cells + @ ;
+\ A term further along the origin's chain, so that a read passes few of the places before it.
+: PLACE-FAR ( n -- ^n ) PLACE-AT 6 cells + ;
+2 constant POL-NONE   3 constant POL-FLOW
+: PLACE? ( n -- bool ) TAG dup T-PLACE =  swap R-PLACE = or ;
+: PLACE-READ ( n -- n ) dup PLACE-EXP dup 0 <> IF nip 1 - ELSE drop PLACE-FAR @ THEN ;
+
 : TV-NEXT? ( n -- n bool )
    dup ISVAR 0= IF RES-FALSE EXIT THEN
    dup PAY TV@ dup UNBOUND = IF
@@ -2772,24 +2952,40 @@ PTX-BARRIER-DEFAULT
    THEN ;
 
 : T-RES-WALK ( n -- n )
-   BEGIN TV-NEXT? WHILE REPEAT ;
+   BEGIN dup TAG T-PLACE = IF PLACE-READ RES-TRUE ELSE TV-NEXT? THEN WHILE REPEAT ;
 
 : T-BOUND-VAR? ( n -- bool ) {: v:n :}
    v ISVAR 0= IF RES-FALSE EXIT THEN
    v PAY TV@ UNBOUND <> ;
 
-\ A bound var's chain is provided as its last bound var is: the one bound to a
-\ term that is not a var, or to a var still unbound (TV-BIND).
-: T-BIND-END ( n -- n )
+\ The last var of bound var t's chain before a place or the chain's term.
+: T-VAR-END ( n -- n )
    BEGIN dup PAY TV@ dup T-BOUND-VAR? WHILE nip REPEAT drop ;
+\ A bound var's chain, a place on it read as its origin, is provided as its last bound
+\ var is: the one bound to a term that is not a var, or to a var still unbound (TV-BIND).
+: T-BIND-END ( n -- n )
+   BEGIN
+      dup PAY TV@  BEGIN dup TAG T-PLACE = WHILE PLACE-ORIGIN REPEAT
+      dup T-BOUND-VAR?
+   WHILE nip REPEAT drop ;
 : T-PROV? ( n -- bool ) T-BIND-END PAY TV-PROV? ;
 \ Variable id takes how t's variable was bound.
 : TV-HOW-AS! ( n n -- ) {: id:n t:n :}  t T-BIND-END PAY TV-HOW  id cells TVP + ARENA-CELL! ;
 
+\ Each place on t's chain, which ends at unbound variable e, reads e next, trailed.
+: PLACES-COMPRESS ( n n -- ) {: e:n :}
+   BEGIN dup e <> WHILE
+      dup PLACE? IF
+         dup PLACE-FAR {: far:^ :}   far @ {: nxt:n :}
+         nxt e <> IF nxt  over PAY PLACE-WIDTH * 6 + 2 CELL-TRAIL-ID  9 TRAIL-LINK  e far ! THEN
+         drop nxt
+      ELSE dup ISVAR IF PAY TV@ ELSE PAY RV@ THEN THEN
+   REPEAT drop ;
+
 \ Links each var of a chain to its last bound one, which alone holds the type and
 \ the provenance, so a move of it moves them all. Each link changed is trailed.
 : T-COMPRESS ( n -- )
-   dup T-BIND-END {: end:n :}
+   dup T-VAR-END {: end:n :}
    TCMP !
    BEGIN TCMP @ end <> WHILE
       TCMP @ PAY {: id:n :}
@@ -2802,15 +2998,20 @@ PTX-BARRIER-DEFAULT
 \ Most type var chains have at most one link, so only a longer one pays for
 \ the walk.
 : T-RES ( n -- n )
+   dup TAG T-PLACE = IF
+      dup T-RES-WALK  dup ISVAR COMPRESS? and IF 2dup PLACES-COMPRESS THEN nip EXIT
+   THEN
    dup TAG T-VAR <> IF EXIT THEN
    dup PAY TV-LINK dup 0= IF drop EXIT THEN
-   1- dup TAG T-VAR <> IF nip EXIT THEN
-   dup PAY TV-LINK 0= IF nip EXIT THEN
-   drop dup T-RES-WALK COMPRESS? IF over T-COMPRESS THEN nip ;
+   1- dup TAG T-VAR =  over TAG T-PLACE = or 0= IF nip EXIT THEN
+   dup TAG T-VAR = IF dup PAY TV-LINK 0= IF nip EXIT THEN THEN
+   drop dup T-RES-WALK COMPRESS? IF
+      over T-COMPRESS  dup ISVAR IF 2dup PLACES-COMPRESS THEN
+   THEN nip ;
 
 
 : R-RES-WALK ( n -- n )
-   BEGIN RV-NEXT? WHILE REPEAT ;
+   BEGIN dup TAG R-PLACE = IF PLACE-READ RES-TRUE ELSE RV-NEXT? THEN WHILE REPEAT ;
 
 : R-BOUND-VAR? ( n -- bool ) {: v:n :}
    v ISROW 0= IF RES-FALSE EXIT THEN
@@ -2829,13 +3030,51 @@ PTX-BARRIER-DEFAULT
    REPEAT ;
 
 
+\ The first term on row var chain n that is not a bound var: compression links no
+\ var past a place.
+: R-VAR-END ( n -- n ) BEGIN dup R-BOUND-VAR? WHILE PAY RV@ REPEAT ;
+
 \ Most chains have at most one link, so only a longer one pays for the walk.
 : R-RES ( n -- n )
+   dup TAG R-PLACE = IF
+      dup R-RES-WALK  dup ISROW COMPRESS? and IF 2dup PLACES-COMPRESS THEN nip EXIT
+   THEN
    dup TAG S-ROW <> IF EXIT THEN
    dup PAY RV-LINK dup 0= IF drop EXIT THEN
-   1- dup TAG S-ROW <> IF nip EXIT THEN
-   dup PAY RV-LINK 0= IF nip EXIT THEN
-   drop dup R-RES-WALK COMPRESS? IF 2dup R-COMPRESS THEN nip ;
+   1- dup TAG S-ROW =  over TAG R-PLACE = or 0= IF nip EXIT THEN
+   dup TAG S-ROW = IF dup PAY RV-LINK 0= IF nip EXIT THEN THEN
+   drop dup R-RES-WALK COMPRESS? IF
+      over dup R-VAR-END R-COMPRESS  dup ISROW IF 2dup PLACES-COMPRESS THEN
+   THEN nip ;
+
+\ The first waiting place on t's chain, 0 for none.
+: PLACE-OF ( n -- n )
+   BEGIN
+      dup PLACE? IF dup PLACE-EXP 0= IF EXIT THEN PLACE-READ RES-TRUE ELSE
+         dup ISVAR IF PAY TV@ ELSE dup ISROW IF PAY RV@ ELSE drop UNBOUND THEN THEN
+         dup UNBOUND <>
+      THEN
+   WHILE REPEAT drop 0 ;
+
+\ The end of t's chain, or the waiting place it passes first: the term t itself stands
+\ at while its type is unknown.
+: WAIT-NODE ( n -- n )
+   dup PLACE-OF dup 0 <> IF nip EXIT THEN drop
+   dup ROW-NODE? IF R-RES ELSE T-RES THEN ;
+
+\ A new place copied from term t at polarity pol, owner owning its flow back, the newest
+\ on the list of the variable t's chain ends at.
+: MK-PLACE ( n n n -- n ) {: t:n pol:n owner:n :}
+   t TAG T-VAR =  t TAG T-PLACE = or {: ty:bool :}
+   ty IF t T-RES TVL 3 ELSE t R-RES RVL 4 THEN {: v:n heads:^ cls:n :}
+   v PAY cells heads + {: head:^ :}
+   PLACES-P PLACES-CAP PLACES-N @ 1 + PLACE-WIDTH ARENA-ENTRIES-ENSURE
+   PLACES-N @ {: k:n :}   1 PLACES-N +!
+   k TAG-SHIFT lshift  ty IF T-PLACE ELSE R-PLACE THEN or {: p:n :}
+   p PLACE-AT {: e:^ :}
+   t e !  pol e cell+ !  0 e 2 cells + !  head @ e 3 cells + !  owner e 4 cells + !  0 e 5 cells + !  v e 6 cells + !
+   head @  v PAY cls CELL-TRAIL-ID  9 TRAIL-LINK  k 1 + head !
+   p ;
 
 
 : ROW-VIEW-AT ( n n -- n ) {: row:n facts:n :}
@@ -2943,7 +3182,7 @@ variable UF-POSN
 \ untouched stack. Keep this bit separate from diagnostic positions: layout
 \ expansion may lose a source slot while still descending the same input spine.
 variable CUR-CALL
-\ Entry cells 5 and 6.
+\ Entry cells 5 and 6. CUR-QUOT is 0 outside a quotation's rows, else PAIR-QUOT's owner.
 variable CUR-QUOT   variable CUR-ARG
 \ Entry cell 7, the pair's roles: bit 0 the first (actual) term's, bit 1 the
 \ second's; a set bit is demanded (a declaration), a clear one provided (a value).
@@ -3007,11 +3246,14 @@ CWIN-BOOT-DEFAULT
    USP @ 1 + USP ! ;
 
 
+\ The type whose input rows PAIR-QUOT pairs, 0 for none: the pairs within take it
+\ as CUR-QUOT, which is -1 within any other quotation's rows.
+variable PAIR-OWNER
 : PAIR-QUOT ( n n n -- )
    {: a:n b:n role:n :}
    CUR-QUOT @ {: q0:n :}   CUR-ARG @ {: g0:n :}   CUR-ROLE @ {: r0:n :}
    CUR-HOLD1 @ {: h1:n :}   CUR-HOLD2 @ {: h2:n :}
-   -1 CUR-QUOT !  0 CUR-ARG !  role CUR-ROLE !  0 CUR-HOLD1 !  0 CUR-HOLD2 !  a b PAIR
+   PAIR-OWNER @ dup 0= IF drop -1 THEN CUR-QUOT !  0 CUR-ARG !  role CUR-ROLE !  0 CUR-HOLD1 !  0 CUR-HOLD2 !  a b PAIR
    q0 CUR-QUOT !  g0 CUR-ARG !  r0 CUR-ROLE !  h1 CUR-HOLD1 !  h2 CUR-HOLD2 ! ;
 
 
@@ -3864,7 +4106,7 @@ variable TWALK-D
    TWALK-CELLS swap @ TWALK-GEN @ <> IF drop -1 EXIT THEN @ ;
 
 : E-RES ( n -- n ) {: x:n :}
-   x TAG S-ROW = x TAG S-PUSH = or if x R-RES else x T-RES then ;
+   x TAG S-ROW = x TAG S-PUSH = or x TAG R-PLACE = or if x R-RES else x T-RES then ;
 
 \ TERM-DEPTH: the depth EFFECT-DEPTH-MAX bounds for a recursive walk of a
 \ recorded term. A row of k plain entries is k deep.
@@ -3957,10 +4199,10 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
       rep IF RES-FALSE EXIT THEN
       x PAY cells QXOG + @ OCC-GEN @ = IF RES-FALSE EXIT THEN
       \ A block part is no type argument: an unbound one leaves the type closed.
-      v x Q>DIN any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      v x Q>DOUT any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      v x Q>RIN any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      v x Q>ROUT any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      v x QS>DIN any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      v x QS>DOUT any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      v x QS>RIN any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      v x QS>ROUT any rep TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       OCC-GEN @ x PAY cells QXOG + !
       RES-FALSE EXIT
    THEN
@@ -4067,11 +4309,13 @@ SCRATCH{
 variable SCOPE-HIT       \ 1 = scoped storage, 2 = scope used as a value type, 3 = a quotation's block part,
 \ 4 = a stored type may hold a linear value, 5 = it hands out an atom or a width
 variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotation's block part
+variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable to
 }SCRATCH
 
-\ Storage constrains the complete pointee, including unresolved quotation rows.
-\ The restriction survives generic helpers: each later binding must preserve it.
+\ Storage constrains the whole pointee, unresolved quotation rows and later bindings included.
+\ Held (NS-HELD) limits only quotations: each keeps its block, its rows unwalked.
 : NO-SCOPE?* ( n -- bool ) {: t:n :}
+   SCOPE-STATE @ NS-HELD = {: held:bool :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
          dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
@@ -4081,18 +4325,19 @@ variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotati
    dup ISROW IF PAY NSCOPE-RAISE RES-TRUE EXIT THEN drop
    t E-RES {: x:n :}
    x ISVAR IF
-      x PAY TVK@ TVK-SCOPE = IF RES-FALSE EXIT THEN
+      x PAY TVK@ TVK-SCOPE = IF held EXIT THEN
       \ A region names where an allocation lives, so memory may hold it.
       x PAY TVK@ TVK-REGION = IF RES-TRUE EXIT THEN
-      x PAY NSCOPE-RAISE RES-TRUE EXIT
+      x PAY SCOPE-STATE @ NSCOPE-RAISE-TO RES-TRUE EXIT
    THEN
-   x READ-VIEW? x MUT-VIEW? or IF RES-FALSE EXIT THEN
-   x TAG T-BVAR = x TAG T-SCOPE = or IF RES-FALSE EXIT THEN
-   x TAG T-FORALL = IF RES-FALSE EXIT THEN
+   held 0=  x READ-VIEW? x MUT-VIEW? or  and IF RES-FALSE EXIT THEN
+   x TAG T-BVAR = x TAG T-SCOPE = or IF held EXIT THEN
+   x TAG T-FORALL = IF held EXIT THEN
    x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
       x Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-RAISE ELSE drop -1 QUOT-HIT ! RES-FALSE EXIT THEN
+      held IF RES-TRUE EXIT THEN
       x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
       x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
       x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
@@ -4105,77 +4350,212 @@ variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotati
       REPEAT drop
    THEN
    RES-TRUE ;
-: NO-SCOPE? ( n -- bool ) TWALK-RESET 0 QUOT-HIT ! NO-SCOPE?* ;
+: NO-SCOPE? ( n n -- bool ) SCOPE-STATE !  TWALK-RESET 0 QUOT-HIT ! NO-SCOPE?* ;
 : STORE-HIT ( -- n ) QUOT-HIT @ IF 3 ELSE 1 THEN ;
 : NO-SCOPE-PTR? ( n -- bool )
    T-RES dup TAG T-PTR <> IF drop RES-TRUE EXIT THEN
-   PTR>INNER NO-SCOPE? ;
+   PTR>INNER NS-KEPT NO-SCOPE? ;
+
+variable FAILB  variable FAILE   \ the pin's span, the current token's while no failure is pinned
+
+\ A flow's owner, charged by rule C: a quotation, -1 the body, 0 none. A saved flow
+\ its own TO owns is that charge alone, already due.
+-2 constant FLOW-LIMIT   \ owns a flow that carries caps and no facts
+-3 constant FLOW-RAN     \ owns the flow from what a body ran to a term of the facts that run charged
+variable FLOW-MD     variable FLOW-ROLE   \ the flows a pair makes take these
+1024 constant FLOW-INV   \ in a flow's role: the flow joins an invariant pair's sides
+2048 constant FLOW-LEFT  \ in a flow's role: the flow hands to a slot only the run can judge, or is a `catch`'s run
+\ The bodies of the walk: 0 is the definition's, each literal's its own from CF-QUOT;
+\ BODY-UP holds the enclosing one, BODY-TERM a closed literal's term.
+SCRATCH{
+variable CUR-BODY   variable BODY-N
+TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable BODY-TERM-CAP
+}SCRATCH
+: FLOW-AT ( n -- ^n ) FLOW-WIDTH * cells FLOWS-P @ + ;
+: FLOW-FROM ( n -- n ) FLOW-AT @ ;
+: FLOW-TO ( n -- n ) FLOW-AT cell+ @ ;
+: FLOW-OWNER ( n -- n ) FLOW-AT 2 cells + @ ;
+: FLOW-ROLE@ ( n -- n ) FLOW-AT 4 cells + @ ;
+\ The term own term q was copied from, through its copy flow; 0 for a term whose rows
+\ were always its own.
+: Q-ORIGIN ( n -- n ) {: q:n :}
+   q PAY cells QXOA + @ abs {: held:n :}
+   held 0= IF 0 EXIT THEN
+   held 4 / 1 -  held 4 mod 1 - 0 < IF FLOW-TO ELSE FLOW-FROM THEN ;
+: FLOW-HEAD ( n n -- n ) swap PAY 3 * + cells QXHA + @ ;
+: FLOW-NEXT ( n n -- n ) 8 + cells swap FLOW-AT + @ ;
+: FLOW-HEAD! ( n n n -- ) {: v:n q:n side:n :}
+   q PAY 3 * side + {: c:n :}
+   c cells QXHA + @  c 0 CELL-TRAIL-ID  9 TRAIL-LINK  v c cells QXHA + ! ;
+: FLOW-DUP? ( n n n -- bool ) {: from:n to:n owner:n :}
+   FLOW-ROLE @ FLOW-INV FLOW-LEFT or and {: role:n :}
+   from 0 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+      1 -
+      dup FLOW-TO to =  over FLOW-OWNER owner = and  over FLOW-ROLE@ FLOW-INV FLOW-LEFT or and role = and IF
+         drop RES-TRUE EXIT
+      THEN
+      0 FLOW-NEXT
+   REPEAT drop RES-FALSE ;
+\ Records the flow; its trail entry has FLOW-CLOSE follow it.
+: FLOW-ADD ( n n n -- ) {: from:n to:n owner:n :}
+   from to =  IF EXIT THEN
+   from to owner FLOW-DUP? IF EXIT THEN
+   FLOWS-P FLOWS-CAP FLOW-N @ 1 + FLOW-WIDTH ARENA-ENTRIES-ENSURE
+   FLOW-N @ {: k:n :}
+   k FLOW-AT {: e:^ :}
+   from e !  to e cell+ !  owner e 2 cells + !  FLOW-MD @ e 3 cells + !  FLOW-ROLE @ e 4 cells + !
+   CUR-BODY @ e 5 cells + !  FAILB @ e 6 cells + !  FAILE @ e 7 cells + !
+   from 0 FLOW-HEAD e 8 cells + !  to 1 FLOW-HEAD e 9 cells + !
+   owner 0 > IF owner 2 FLOW-HEAD ELSE 0 THEN e 10 cells + !
+   k 2 9 TRAIL-LINK  k 1 + FLOW-N !
+   k 1 + from 0 FLOW-HEAD!  k 1 + to 1 FLOW-HEAD!  owner 0 > IF k 1 + owner 2 FLOW-HEAD! THEN ;
+\ Flows between original term orig and its copy: dir 1 orig to copy, -1 back, 0 both;
+\ owner owns the flow back.
+: COPY-FLOW ( n n n n -- ) {: orig:n copy:n dir:n owner:n :}
+   dir 0 >= IF orig copy 0 FLOW-ADD THEN
+   dir 0 <= IF copy orig owner FLOW-ADD THEN ;
+\ A flow a record saved with role inv (FLOW-INV or 0), made between an instance's terms
+\ as if the callee's body were walked at the call: its body is the current one, its span the call's.
+: SAVED-FLOW+ ( n n n n -- ) {: inv:n :}
+   FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}
+   0 FLOW-MD !  inv FLOW-ROLE !  FLOW-ADD  md FLOW-MD !  role FLOW-ROLE ! ;
+\ A term of the facts quotation q has now.
+: PAID-TERM ( n -- n ) {: q:n :}
+   FRESH MK-ROW dup 2dup MK-QUOT {: paid:n :}   q Q>FACTS paid Q-FACTS!  paid ;
+\ A record's word runs what stands at q: the current body takes the facts q gets later.
+: SAVED-RUN+ ( n -- ) dup PAID-TERM FLOW-RAN 0 SAVED-FLOW+ ;
+
+: BODY-ENSURE ( n -- ) {: id:n :}
+   BODY-UP-P BODY-UP-CAP id 1 + 1 ARENA-ENTRIES-ENSURE
+   BODY-TERM-P BODY-TERM-CAP id 1 + 1 ARENA-ENTRIES-ENSURE
+   BODY-LATE-P BODY-LATE-CAP id 1 + 1 ARENA-ENTRIES-ENSURE ;
+: BODY-LATE@ ( n -- n ) cells BODY-LATE-P @ + @ ;
+\ A walk starts with no flows and its own body current.
+: FLOWS-RESET ( -- )
+   FLOW-N @ FLOW-BASE !  TRAIL-N @ FLOW-DONE !  0 CUR-BODY !  0 BODY-N !
+   0 BODY-ENSURE  0 BODY-UP-P @ !  0 BODY-TERM-P @ !  0 BODY-LATE-P @ ! ;
+\ A literal's body opens inside the current one.
+: BODY-OPEN ( -- )
+   BODY-N @ 1 + {: id:n :}   id BODY-N !  id BODY-ENSURE
+   CUR-BODY @ id cells BODY-UP-P @ + !  0 id cells BODY-TERM-P @ + !  0 id cells BODY-LATE-P @ + !
+   id CUR-BODY ! ;
+\ Closed literal id's term; 0 for a body still open or the definition's.
+: BODY-QUOT ( n -- n ) dup 0= IF EXIT THEN  cells BODY-TERM-P @ + @ ;
+\ The current literal's body closed as term q; the enclosing body resumes with what
+\ flows charged it meanwhile (INHSET is its own again).
+: BODY-CLOSE ( n -- ) {: q:n :}
+   CUR-BODY @ {: id:n :}
+   q id cells BODY-TERM-P @ + !
+   id cells BODY-UP-P @ + @ {: up:n :}   up CUR-BODY !
+   up BODY-LATE@ {: late:n :}
+   late 0 <> IF
+      late INH-ADD  late  up 1 CELL-TRAIL-ID  9 TRAIL-LINK  0 up cells BODY-LATE-P @ + !
+   THEN ;
+
+\ The body runs quotation q.
+: INH-CHARGE ( n -- ) {: q:n :}
+   q Q>FACTS INH-ADD  q q PAID-TERM FLOW-RAN FLOW-ADD ;
+
+\ What stands at term q may be run by code that does not keep it.
+: RUN-MARK ( n -- ) QC-RUN swap CAP-RAISE ;
+\ A kept quotation q's type lacks each stated fact q does not state, an own term's only where stated
+\ is set; a cap a record saved stays as it is. ns is the scope q's block is kept by.
+: CEIL-SEED-IN ( n n bool -- ) {: q:n ns:n stated:bool :}
+   q Q>CAP QC-SAVED and 0 <> IF EXIT THEN
+   q Q>BLOCK T-RES ISVAR 0= IF EXIT THEN
+   ns NS-KEPT <> IF EXIT THEN
+   stated IF q FACTS-CAP ELSE q KEPT-CAP THEN q CAP-RAISE ;
+: CEIL-SEED-AS ( n bool -- ) {: q:n stated:bool :}
+   q  q Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-OF ELSE drop 0 THEN  stated CEIL-SEED-IN ;
+: CEIL-SEED ( n -- ) RES-FALSE CEIL-SEED-AS ;
+\ The type quotation q is in keeps it.
+: KEEP-QUOT ( n -- )
+   dup Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-RAISE ELSE drop THEN  CEIL-SEED ;
 
 SCRATCH{
 variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
+variable VARS-KEPT    \ whether KEEP-QUOTS* also marks each plain type variable NS-HELD
 }SCRATCH
-\ A kept quotation may outlive its caller, so its block reads no local.
-: KEEP-QUOTS* ( n -- ) {: t:n :}
+\ Where a walk meets a quotation term. A quotation's input rows flip QP-IN and QP-OUT; behind a
+\ pointer stays.
+0 constant QP-NONE   1 constant QP-IN   2 constant QP-OUT   3 constant QP-PTR
+: QP-FLIP ( n -- n ) dup QP-IN = IF drop QP-OUT EXIT THEN  dup QP-OUT = IF drop QP-IN THEN ;
+: QP-BEHIND ( n -- n ) QP-NONE = IF QP-NONE ELSE QP-PTR THEN ;
+\ A kept quotation may outlive its caller, so its block reads no local. An own term states what it
+\ gathered only behind a pointer: elsewhere what reaches it may grow along the record's flows.
+: KEEP-QUOTS* ( n n -- ) {: t:n pol:n :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         dup P>TYPE TWALK-DEEPER pol RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      REPEAT TWALK-DEEPER pol RECURSE TWALK-SHALLOWER EXIT
    THEN drop
    t E-RES {: x:n :}
-   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x ISVAR IF VARS-KEPT @ IF x PAY NS-HELD NSCOPE-RAISE-TO THEN EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER pol RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY TWALK-DEEPER pol RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER pol QP-BEHIND RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
-      x 0 TWALK-PASSED? IF EXIT THEN
+      x pol TWALK-PASSED? IF EXIT THEN
       x Q>BLOCK T-RES dup ISVAR IF PAY QUOT-STATE @ NSCOPE-RAISE-TO ELSE drop THEN
-      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x 0 TWALK-PASS EXIT
+      x  x Q>CAP QC-OWN and 0=  pol QP-OUT = and  pol QP-PTR = or  CEIL-SEED-AS
+      x Q>DIN TWALK-DEEPER pol QP-FLIP RECURSE TWALK-SHALLOWER
+      x Q>DOUT TWALK-DEEPER pol RECURSE TWALK-SHALLOWER
+      x Q>RIN TWALK-DEEPER pol QP-FLIP RECURSE TWALK-SHALLOWER
+      x Q>ROUT TWALK-DEEPER pol RECURSE TWALK-SHALLOWER
+      x pol TWALK-PASS EXIT
    THEN
    x TAG T-PARAM = IF
-      x 0 TWALK-PASSED? IF EXIT THEN
+      \ Contexts 0-3, the place: a term met at two places is walked at each.
+      x pol TWALK-PASSED? IF EXIT THEN
       0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         x over PARAM>ARG TWALK-DEEPER pol RECURSE TWALK-SHALLOWER
          1 +
       REPEAT drop
-      x 0 TWALK-PASS
+      x pol TWALK-PASS
    THEN ;
-: KEEP-QUOTS ( n -- ) NS-KEPT QUOT-STATE !  TWALK-RESET KEEP-QUOTS* ;
-: LEAVE-QUOTS ( n -- ) NS-LEFT QUOT-STATE !  TWALK-RESET KEEP-QUOTS* ;
+: KEEP-QUOTS ( n -- ) NS-KEPT QUOT-STATE !  TWALK-RESET QP-NONE KEEP-QUOTS* ;
+: LEAVE-QUOTS ( n -- ) NS-LEFT QUOT-STATE !  TWALK-RESET QP-NONE KEEP-QUOTS* ;
+\ Row t handed to a body no check reads, which may keep anything in it: its
+\ quotations at every depth are kept and its plain type variables held (NS-HELD).
+: KEEP-HANDED ( n -- ) RES-TRUE VARS-KEPT !  KEEP-QUOTS  RES-FALSE VARS-KEPT ! ;
 
-\ A quotation type written inside a quotation type is kept at every depth: only
-\ a word's own parameter and a literal's own input are judged by a body.
-: KEEP-INNER* ( n -- ) {: t:n :}
+\ Whether a quotation in argument slot of family fam is kept though the family's value is not.
+: SLOT-KEEPS? ( n n -- bool ) {: fam:n slot:n :}
+   fam slot TFAM-SLOT-REACH-XT REACH-QUOTED and 0 <>  fam slot TFAM-PAIR-SLOT-XT 0=  or ;
+\ Only a word's own parameter and a literal's own input are judged by a body; any other
+\ stated quotation type is kept at every depth.
+: KEEP-INNER* ( n n -- ) {: t:n pol:n :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+         dup P>TYPE TWALK-DEEPER pol RECURSE TWALK-SHALLOWER
          P>REST R-RES
-      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+      REPEAT TWALK-DEEPER pol RECURSE TWALK-SHALLOWER EXIT
    THEN drop
    t E-RES {: x:n :}
-   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER pol RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY TWALK-DEEPER pol RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER pol QP-BEHIND KEEP-QUOTS* TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
       TWALK-DEEPER
-      x Q>DIN KEEP-QUOTS*  x Q>DOUT KEEP-QUOTS*
-      x Q>RIN KEEP-QUOTS*  x Q>ROUT KEEP-QUOTS*
+      x Q>DIN pol QP-FLIP KEEP-QUOTS*  x Q>DOUT pol KEEP-QUOTS*
+      x Q>RIN pol QP-FLIP KEEP-QUOTS*  x Q>ROUT pol KEEP-QUOTS*
       TWALK-SHALLOWER EXIT
    THEN
    x TAG T-PARAM = IF
-      \ Context 1: KEEP-QUOTS* stamps 0 under this walk's TWALK-RESET.
-      x 1 TWALK-PASSED? IF EXIT THEN
+      \ Contexts 4-7: KEEP-QUOTS* stamps 0-3 under this walk's TWALK-RESET.
+      x pol 4 + TWALK-PASSED? IF EXIT THEN
       x PARAM>ARGC 0 ?do
          x i PARAM>ARG TWALK-DEEPER
-         x PARAM>FAM i TFAM-SLOT-REACH-XT REACH-QUOTED and 0 <> IF KEEP-QUOTS* ELSE RECURSE THEN
+         x PARAM>FAM i SLOT-KEEPS? IF pol KEEP-QUOTS* ELSE pol RECURSE THEN
          TWALK-SHALLOWER
       loop
-      x 1 TWALK-PASS
+      x pol 4 + TWALK-PASS
    THEN ;
-: KEEP-INNER ( n -- )
-   dup 0= IF drop EXIT THEN
-   NS-KEPT QUOT-STATE !  TWALK-RESET KEEP-INNER* ;
+\ Row t at place pol (QP-IN or QP-OUT).
+: KEEP-INNER ( n n -- ) {: t:n pol:n :}
+   t 0= IF EXIT THEN
+   NS-KEPT QUOT-STATE !  TWALK-RESET t pol KEEP-INNER* ;
 
 
 : E-AK-SAME? ( n n -- bool ) {: t1:n t2:n :}
@@ -4193,10 +4573,32 @@ EXPORT CHECKER-REG:}SCRATCH
 SCRATCH{
 TABLE-BASE LIST-P   variable LIST-CAP   variable LIST-N
 TABLE-BASE PAIR-P   variable PAIR-CAP   variable PAIR-N   \ one execution's (own, new) pairs
+variable PAIR-BASE   \ the first of the pairs the current execution made
 TABLE-BASE COPIES-P  variable COPIES-CAP  variable COPIES-N  \ (tail, quotation or var, copy) pairs
+\ Per payload (PAY) of a pair's old term, its newest pair plus one; per pair, the
+\ pair before it whose old term has its payload, plus one. 0 is none.
+TABLE-BASE COPY-HEAD-P   variable COPY-HEAD-CAP
+TABLE-BASE COPY-PREV-P   variable COPY-PREV-CAP
 variable COPY-BASE   \ the first of the pairs the walk made
-variable COPY-MODE   \ the quotations RENEW* copies: 0 none, or COPY-ONCE
+variable COPY-MODE   \ the quotations RENEW* copies: 0 none, or a COPY- mode
+variable COPY-POL    \ the flows RENEW* gives a copy at the term it walks, as COPY-FLOW's dir
+variable COPY-OWNER  \ the quotation whose input, outside its nested ones, holds that term; 0 for none
+variable BIND-TO     \ what RENEW* puts for the binder an instance of a scheme opens; 0 for none
+variable BIND-AT     \ that binder's depth at the term it walks
 }SCRATCH
+EXPORT CHECK:COPY-FLOW
+EXPORT CHECK:FLOW-LIMIT
+EXPORT CHECK:FLOW-DUP?
+EXPORT CHECK:Q>CAP
+EXPORT CHECK:TFAM-PAIR-SLOT-XT
+EXPORT CHECK:PAIRS-FORWARD
+EXPORT CHECK:ARENA-ENTRIES-ENSURE
+EXPORT CHECK:PAIRS-FLIPPED
+EXPORT CHECK:Q-CAP!
+EXPORT CHECK:QC-KEEPS
+EXPORT CHECK:QC-RUN
+EXPORT CHECK:QC-SAVED
+EXPORT CHECK:QC-OWN
 EXPORT CHECK:ATOM>K
 EXPORT CHECK:ATOMK
 EXPORT CHECK:ATOMN
@@ -4210,6 +4612,10 @@ EXPORT CHECK:F>PARENT
 EXPORT CHECK:F>SECOND
 EXPORT CHECK:FRESH
 EXPORT CHECK:MK-FORALL-IN
+EXPORT CHECK:B>DEPTH
+EXPORT CHECK:B>DOMAIN
+EXPORT CHECK:MK-BVAR-DOMAIN
+EXPORT CHECK:T-BVAR
 EXPORT CHECK:MK-PARAM
 EXPORT CHECK:MK-PTR
 EXPORT CHECK:MK-QUOT
@@ -4233,12 +4639,20 @@ EXPORT CHECK:PAY
 EXPORT CHECK:PTR>INNER
 EXPORT CHECK:Q-BLOCK!
 EXPORT CHECK:Q-FACTS!
+EXPORT CHECK:Q-ORIGIN
 EXPORT CHECK:Q>BLOCK
 EXPORT CHECK:Q>DIN
 EXPORT CHECK:Q>DOUT
 EXPORT CHECK:Q>FACTS
 EXPORT CHECK:Q>RIN
 EXPORT CHECK:Q>ROUT
+EXPORT CHECK:QS>DIN
+EXPORT CHECK:QS>DOUT
+EXPORT CHECK:QS>RIN
+EXPORT CHECK:QS>ROUT
+EXPORT CHECK:QXOA
+EXPORT CHECK:FLOW-N
+EXPORT CHECK:TWALK-D
 EXPORT CHECK:R-RES
 EXPORT CHECK:SR-GROW
 EXPORT CHECK:STALE-NEW
@@ -4254,6 +4668,12 @@ EXPORT CHECK:TAG
 EXPORT CHECK:TWALK-DEEPER
 EXPORT CHECK:TWALK-RESET
 EXPORT CHECK:TWALK-SHALLOWER
+EXPORT CHECK:TV-LIMITS-AS!
+EXPORT CHECK:T-VAR
+EXPORT CHECK:ISROW
+EXPORT CHECK:WAIT-NODE
+EXPORT CHECK:POL-NONE
+EXPORT CHECK:MK-PLACE
 : LIST+ ( n -- )
    LIST-N @ 1+ LIST-CAP @ > IF
       LIST-CAP @ 2 * 16 max {: nc:n :}
@@ -4348,7 +4768,7 @@ EXPORT CHECK:TWALK-SHALLOWER
 
 
 : NEW ( n -- n ) {: a:n :}
-   0 BEGIN dup PAIR-N @ < WHILE
+   PAIR-BASE @ BEGIN dup PAIR-N @ < WHILE
       dup 2 * cells PAIR-P @ + @ a E-AK-SAME? IF 2 * 1+ cells PAIR-P @ + @ EXIT THEN
       1 +
    REPEAT drop 0 ;
@@ -4448,10 +4868,21 @@ EXPORT CHECK:TWALK-SHALLOWER
    ty node P-TYPE!
    node ;
 
+1 constant COPY-ONCE    \ one copy of each quotation term: an input may be its output
+2 constant COPY-OWN     \ COPY-ONCE, each copy with no facts
+4 constant COPY-PLACE   \ COPY-OWN with no copy flows: the copy relates to the original
+                        \ only by the pair that made it
+
+\ Whether COPY-MODE makes own terms.
+: OWN-MODE? ( -- bool ) COPY-MODE @ COPY-OWN =  COPY-MODE @ COPY-PLACE = or ;
+
 : QUOT-COPY ( n n n n n -- n ) {: x:n din:n dout:n rin:n rout:n :}
    din dout rin rout MK-QUOT {: copy:n :}
    x Q>BLOCK copy Q-BLOCK!
-   x Q>FACTS copy Q-FACTS!
+   \ Under a copy mode the cap, and an own term's facts, come along COPY-FLOW's flows; a copy
+   \ of an own term is one.
+   OWN-MODE? IF 0 ELSE x Q>FACTS THEN copy Q-FACTS!
+   OWN-MODE? IF QC-OWN ELSE x Q>CAP  COPY-MODE @ 0 <> IF QC-OWN and THEN THEN copy Q-CAP!
    copy ;
 
 : REQUOT ( n n n n n n -- n ) {: t:n x:n din:n dout:n rin:n rout:n :}
@@ -4459,15 +4890,41 @@ EXPORT CHECK:TWALK-SHALLOWER
    x din dout rin rout QUOT-COPY ;
 
 
-1 constant COPY-ONCE    \ one copy of each quotation term: an input may be its output
-
+: COPY-OLD ( n -- n ) 2 * cells COPIES-P @ + @ ;
+: COPY-PREV ( n -- ^n ) cells COPY-PREV-P @ + ;
+: COPY-HEAD ( n -- ^n ) cells COPY-HEAD-P @ + ;
+\ The first pair from base up whose old term is t, -1 for none: the oldest at
+\ or above base on the chain of t's payload.
+: COPY-FIND ( n n -- n ) {: t:n base:n :}
+   t PAY COPY-HEAD-CAP @ < 0= IF -1 EXIT THEN
+   -1  t PAY COPY-HEAD @ 1 -  BEGIN dup base >= WHILE
+      dup COPY-OLD t = IF nip dup THEN
+      COPY-PREV @ 1 -
+   REPEAT drop ;
+\ Pair i onto the head of its old term's payload chain.
+: COPY-FILE ( n -- ) {: i:n :}
+   i COPY-OLD PAY {: pay:n :}
+   COPY-PREV-P COPY-PREV-CAP i 1 + 1 ARENA-ENTRIES-ENSURE
+   COPY-HEAD-P COPY-HEAD-CAP pay 1 + 1 ARENA-ENTRIES-ENSURE
+   pay COPY-HEAD @  i COPY-PREV !
+   i 1 + pay COPY-HEAD ! ;
+\ Pair i, the head of its chain, off it.
+: COPY-UNFILE ( n -- ) {: i:n :}
+   i COPY-PREV @  i COPY-OLD PAY COPY-HEAD ! ;
+\ COPIES-N down to k: each pair it drops leaves its chain, newest first.
+: COPIES-TO ( n -- ) {: k:n :}
+   BEGIN COPIES-N @ k > WHILE
+      COPIES-N @ 1 - dup COPY-UNFILE COPIES-N !
+   REPEAT ;
 \ t's copy, 0 when it has none.
 : COPY-OF ( n -- n ) {: t:n :}
-   COPY-BASE @ BEGIN dup COPIES-N @ < WHILE
-      dup 2 * cells COPIES-P @ + @ t = IF 2 * 1+ cells COPIES-P @ + @ EXIT THEN
-      1 +
-   REPEAT drop 0 ;
+   t COPY-BASE @ COPY-FIND
+   dup 0 < IF drop 0 EXIT THEN
+   2 * 1+ cells COPIES-P @ + @ ;
 : COPY-OF+ ( n n -- ) {: old:n new:n :}   \ map old to its copy new
+   \ An own term's walk maps nothing, so each place takes its own copy: a term two
+   \ places shared would say that every value met at either does what one does.
+   OWN-MODE? IF EXIT THEN
    COPIES-N @ 1+ COPIES-CAP @ > IF
       COPIES-CAP @ 2 * 8 max {: nc:n :}
       COPIES-P @ COPIES-CAP @ 2 * cells nc 2 * cells SR-GROW COPIES-P !
@@ -4475,6 +4932,7 @@ EXPORT CHECK:TWALK-SHALLOWER
    THEN
    old COPIES-N @ 2 * cells COPIES-P @ + !
    new COPIES-N @ 2 * 1+ cells COPIES-P @ + !
+   COPIES-N @ COPY-FILE
    COPIES-N @ 1+ COPIES-N ! ;
 : TAIL-COPY? ( n -- bool ) {: t:n :}   \ whether row t resolves to a copy
    0 BEGIN dup COPIES-N @ < WHILE
@@ -4495,23 +4953,154 @@ EXPORT CHECK:TWALK-SHALLOWER
    t named COPY-OF+
    named ;
 
-\ Type or row t with each paired identity, each mapped tail and each quotation
-\ COPY-MODE names renewed at every depth.
+\ Whether orig and copy have the flows COPY-FLOW adds.
+: COPY-FLOWED? ( n n n n -- bool ) {: orig:n copy:n dir:n owner:n :}
+   dir 0 >=  orig copy 0 FLOW-DUP? 0= and IF RES-FALSE EXIT THEN
+   dir 0 <=  copy orig owner FLOW-DUP? 0= and IF RES-FALSE EXIT THEN
+   RES-TRUE ;
+\ The polarity argument i of family term x at pol has: pol where its slot pairs
+\ forward, negated where flipped, 0 (both ways) where it pairs both or neither.
+: ARG-POL ( n n n -- n ) {: x:n i:n pol:n :}
+   x PARAM>FAM 0 < IF pol EXIT THEN
+   x PARAM>FAM i TFAM-PAIR-SLOT-XT {: pairs:n :}
+   pairs PAIRS-FORWARD = IF pol EXIT THEN
+   pairs PAIRS-FLIPPED = IF pol negate EXIT THEN
+   0 ;
+\ Type or row t, copied before, met again at polarity COPY-POL: each quotation it
+\ holds at any depth takes the flow of its own polarity there with its copy.
+: COPY-AGAIN* ( n -- ) {: t:n :}
+   t R-RES dup TAG S-PUSH = IF
+      dup P>REST RECURSE  P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   dup STALE-ROW? IF STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN drop
+   t T-RES {: x:n :}   COPY-POL @ {: pol:n :}
+   x TAG T-PTR = IF
+      0 COPY-POL !  x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER  pol COPY-POL ! EXIT
+   THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over pol ARG-POL COPY-POL !
+         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER  1 +
+      REPEAT drop
+      pol COPY-POL ! EXIT
+   THEN
+   x TAG T-QUOT <> IF EXIT THEN
+   x COPY-OF {: c:n :}
+   c 0=  IF EXIT THEN
+   COPY-OWNER @ {: own:n :}
+   x c pol own COPY-FLOWED? IF EXIT THEN
+   x c pol own COPY-FLOW
+   pol negate COPY-POL !  x COPY-OWNER !  x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   pol COPY-POL !  0 COPY-OWNER !  x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   pol negate COPY-POL !  x COPY-OWNER !  x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   pol COPY-POL !  0 COPY-OWNER !  x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   own COPY-OWNER ! ;
+: COPY-AGAIN ( n -- ) COPY-MODE @ IF COPY-AGAIN* ELSE drop THEN ;
+
+SCRATCH{
+variable RUNV-BASE   variable RUNV-LIST   variable RUNV-Q
+\ Each run's (var, copy) pairs RUN-RENEW made, kept apart from COPIES for RUN-SETTLE.
+TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
+}SCRATCH
+\ Whether quotation term x is run value q or an own copy of it, by the rows as stored, so
+\ the walk opens no copy; an opened copy's rows are its own, so it answers by its original.
+: RUNV-SAME? ( n n -- bool ) {: q:n x:n :}
+   q QS>DIN R-RES x QS>DIN R-RES =  q QS>DOUT R-RES x QS>DOUT R-RES = and
+   q QS>RIN R-RES x QS>RIN R-RES = and  q QS>ROUT R-RES x QS>ROUT R-RES = and IF RES-TRUE EXIT THEN
+   x Q-ORIGIN dup 0= IF drop RES-FALSE EXIT THEN
+   q swap RECURSE ;
+: RUNV-MEET ( n -- ) {: x:n :}
+   x RUNV-BASE @ COPY-FIND dup 0 >= IF
+      RUNV-LIST @ IF drop ELSE 0 swap 2 * 1+ cells COPIES-P @ + ! THEN EXIT
+   THEN drop
+   RUNV-LIST @ IF x x COPY-OF+ THEN ;
+: RUNV* ( n -- ) {: t:n :}
+   t R-RES dup TAG S-PUSH = IF
+      dup P>REST RECURSE  P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   dup STALE-ROW? IF STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN drop
+   t T-RES {: x:n :}
+   x TAG T-VAR = IF x RUNV-MEET EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER  1 +
+      REPEAT drop EXIT
+   THEN
+   x TAG T-QUOT <> IF EXIT THEN
+   RUNV-Q @ 0 <> IF RUNV-Q @ x RUNV-SAME? IF EXIT THEN THEN
+   x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER ;
+: RUN-LIST ( n -- ) {: q:n :}
+   COPIES-N @ RUNV-BASE !  0 RUNV-Q !  -1 RUNV-LIST !
+   TWALK-RESET q Q>DIN RUNV*  TWALK-RESET q Q>DOUT RUNV*
+   TWALK-RESET q Q>RIN RUNV*  TWALK-RESET q Q>ROUT RUNV*
+   0 RUNV-LIST ! ;
+: RUN-SHARE ( n n -- ) {: q:n t:n :}
+   t 0= IF EXIT THEN
+   q RUNV-Q !  TWALK-RESET t RUNV*  0 RUNV-Q ! ;
+: RUNC+ ( n n -- ) {: x:n c:n :}
+   RUNC-N @ 1+ RUNC-CAP @ > IF
+      RUNC-CAP @ 2 * 8 max {: nc:n :}
+      RUNC-P @ RUNC-CAP @ 2 * cells nc 2 * cells SR-GROW RUNC-P !
+      nc RUNC-CAP !
+   THEN
+   x RUNC-N @ 2 * cells RUNC-P @ + !
+   c RUNC-N @ 2 * 1+ cells RUNC-P @ + !
+   RUNC-N @ 1+ RUNC-N ! ;
+: RUN-RENEW ( -- )
+   RUNV-BASE @ BEGIN dup COPIES-N @ < WHILE
+      dup 2 * 1+ cells COPIES-P @ + @ {: x:n :}
+      x 0 <> IF
+         FRESH {: id:n :}
+         id x PAY TV-LIMITS-AS!
+         id x TV-HOW-AS!
+         id MK-VAR  over 2 * 1+ cells COPIES-P @ + !
+         x PAY id RUNC+
+      THEN
+      1 +
+   REPEAT drop ;
+
+\ An own term's unbound leaf at a polarity other than 0 is a place; a COPY-PLACE copy's
+\ has no flow to its origin.
+: PLACE-LEAF ( n -- n ) {: t:n :}
+   OWN-MODE? 0=  COPY-POL @ 0= or IF t EXIT THEN
+   t WAIT-NODE  COPY-MODE @ COPY-PLACE = IF POL-NONE 0 ELSE COPY-POL @ COPY-OWNER @ THEN MK-PLACE ;
+
+\ Bound reference t: the opened binder's scope, one level less outside that binder.
+: BOUND-RENEW ( n -- n ) {: t:n :}
+   BIND-TO @ 0=  t B>DEPTH BIND-AT @ < or IF t EXIT THEN
+   t B>DEPTH BIND-AT @ = IF BIND-TO @ EXIT THEN
+   t B>DEPTH 1 - t B>DOMAIN MK-BVAR-DOMAIN ;
+
+\ Type or row t with each paired identity, each mapped tail, the opened binder and each
+\ quotation COPY-MODE names renewed at every depth.
 : RENEW* ( n -- n ) {: t:n :}
    t R-RES dup TAG S-PUSH = IF
       t swap  dup P>REST RECURSE  over P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER
       REPUSH EXIT
    THEN
-   dup COPY-OF dup 0 <> IF nip EXIT THEN drop
+   dup COPY-OF dup 0 <> IF nip  t COPY-AGAIN EXIT THEN drop
    dup STALE-ROW? IF
       dup STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER
       over STALE>INNER over = IF 2drop t EXIT THEN
       over STALE-ROW-CATCH STALE-NEW  tuck COPY-OF+ EXIT
-   THEN drop
+   THEN
+   ISROW IF t PLACE-LEAF EXIT THEN
    t T-RES {: x:n :}
+   x TAG T-VAR = IF x COPY-OF dup 0 <> IF EXIT THEN drop  t PLACE-LEAF EXIT THEN
    x TAG T-ATOM = IF x NEW dup 0= IF drop t THEN EXIT THEN
    x TAG T-PTR = IF
+      \ A pointee is read and written: its copies flow both ways.
+      COPY-POL @ {: pol:n :}   0 COPY-POL !
       x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER {: in:n :}
+      pol COPY-POL !
       in x PTR>INNER = IF t EXIT THEN
       in MK-PTR EXIT
    THEN
@@ -4521,27 +5110,46 @@ EXPORT CHECK:TWALK-SHALLOWER
       in MK-STALE EXIT
    THEN
    x TAG T-QUOT = IF
-      x COPY-OF dup 0 <> IF t swap COPY-NAMED EXIT THEN drop
-      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: din:n :}
-      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: dout:n :}
-      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rin:n :}
-      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rout:n :}
+      x COPY-OF dup 0 <> IF  t COPY-AGAIN  t swap COPY-NAMED EXIT THEN drop
+      \ What a quotation is handed flows the other way to what it gives back.
+      COPY-POL @ {: pol:n :}   COPY-OWNER @ {: own:n :}
+      \ An own copy holds x's rows until a reader opens it (Q-OPEN).
+      COPY-MODE @ COPY-OWN = IF
+         x  x QS>DIN x QS>DOUT x QS>RIN x QS>ROUT  QUOT-COPY {: copy:n :}
+         FLOW-N @ 1 + 4 *  pol 1 + +  copy PAY cells QXOA + !
+         x copy pol own COPY-FLOW
+         t copy COPY-NAMED EXIT
+      THEN
+      pol negate COPY-POL !  x COPY-OWNER !  x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: din:n :}
+      pol COPY-POL !  0 COPY-OWNER !  x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: dout:n :}
+      pol negate COPY-POL !  x COPY-OWNER !  x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rin:n :}
+      pol COPY-POL !  0 COPY-OWNER !  x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rout:n :}
+      own COPY-OWNER !
       COPY-MODE @ 0= IF t x din dout rin rout REQUOT EXIT THEN
       x din dout rin rout QUOT-COPY {: copy:n :}
       x copy COPY-OF+
+      COPY-MODE @ COPY-PLACE <> IF x copy pol own COPY-FLOW THEN
       t copy COPY-NAMED EXIT
    THEN
+   x TAG T-BVAR = IF x BOUND-RENEW EXIT THEN
    x TAG T-FORALL =  COPY-MODE @ 0 <> and IF
-      x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER {: body:n :}
-      body x F>BODY = IF t EXIT THEN
-      x F>PARENT x F>SECOND x F>DOMAIN body MK-FORALL-IN EXIT
+      \ A scheme's bounds are exact: no place stands in them.
+      COPY-POL @ {: pol:n :}   0 COPY-POL !
+      x F>PARENT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: parent:n :}
+      x F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER {: second:n :}
+      pol COPY-POL !
+      1 BIND-AT +!  x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER {: body:n :}  -1 BIND-AT +!
+      body x F>BODY =  parent x F>PARENT = and  second x F>SECOND = and IF t EXIT THEN
+      parent second x F>DOMAIN body MK-FORALL-IN EXIT
    THEN
    x TAG T-PARAM <> IF t EXIT THEN
-   PARAM-SCR-N @ {: base:n :}
+   PARAM-SCR-N @ {: base:n :}   COPY-POL @ {: pol:n :}
    0 BEGIN dup x PARAM>ARGC < WHILE
+      x over pol ARG-POL COPY-POL !
       x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER PARAM-SCR+
       1 +
    REPEAT drop
+   pol COPY-POL !
    x base ARGS-SAME? IF base PARAM-SCR-N !  t EXIT THEN
    base x PARAM>NAME-A x PARAM>NAME-U >str x PARAM>FAM MK-PARAM {: copy:n :}
    x PARAM>HID copy PAY cells PARAMHID + !
@@ -4557,7 +5165,9 @@ EXPORT CHECK:TWALK-SHALLOWER
 : HELD ( n -- n ) {: t:n :}
    LIST-N @ 0= IF 0 EXIT THEN
    TWALK-RESET t HELD* ;
-: UNLIST ( -- ) 0 PAIR-N !  0 COPIES-N ! ;
+\ Empties an instance's lists; inside a copy walk (OWN-COPIES) only down to the
+\ walk's bases, so the walk's caller keeps the pairs and copies below them.
+: UNLIST ( -- ) PAIR-BASE @ PAIR-N !  COPY-BASE @ COPIES-TO ;
 : START ( n -- ) {: q:n :}
    UNLIST
    LIST-N @ 0= IF EXIT THEN
@@ -4566,15 +5176,30 @@ EXPORT CHECK:TWALK-SHALLOWER
    q Q>RIN RES-TRUE OWN*  q Q>ROUT RES-FALSE OWN* ;
 \ RENEW* of t; t itself when nothing is paired or copied.
 : RENEW ( n -- n ) {: t:n :}
-   PAIR-N @ 0=  COPIES-N @ 0= and  COPY-MODE @ 0= and IF t EXIT THEN
+   PAIR-N @ PAIR-BASE @ =  COPIES-N @ 0= and  COPY-MODE @ 0= and IF t EXIT THEN
    TWALK-RESET t RENEW* ;
-\ Type or row t with a copy of its own of each quotation term it holds; t itself
-\ when it holds none.
-: QUOTS-OWN ( n -- n ) {: t:n :}
+\ Type or row t with an own copy, made in copy mode mode, of each quotation term it holds and
+\ scope, 0 for none, for the binder around it; dir is COPY-FLOW's, owner the COPY-OWNER at t.
+: BOUND-COPIES ( n n n n n -- n ) {: t:n dir:n owner:n mode:n scope:n :}
    PAIR-N @ {: pairs:n :}   COPIES-N @ {: base:n :}
-   0 PAIR-N !  base COPY-BASE !  COPY-ONCE COPY-MODE !
+   \ An open (Q-OPEN) may run inside another copy walk, which goes on as it was.
+   COPY-MODE @ {: mode0:n :}   COPY-POL @ {: pol0:n :}   COPY-OWNER @ {: own0:n :}
+   COPY-BASE @ {: base0:n :}   TWALK-D @ {: depth:n :}   PAIR-BASE @ {: pbase0:n :}
+   BIND-TO @ {: to0:n :}   BIND-AT @ {: at0:n :}   scope BIND-TO !  0 BIND-AT !
+   pairs PAIR-BASE !  base COPY-BASE !  mode COPY-MODE !  dir COPY-POL !  owner COPY-OWNER !
    TWALK-RESET t RENEW*
-   0 COPY-MODE !  0 COPY-BASE !  base COPIES-N !  pairs PAIR-N ! ;
+   mode0 COPY-MODE !  pol0 COPY-POL !  own0 COPY-OWNER !  base0 COPY-BASE !  pbase0 PAIR-BASE !
+   to0 BIND-TO !  at0 BIND-AT !  depth TWALK-D !  base COPIES-TO  pairs PAIR-N ! ;
+: OWN-COPIES ( n n n n -- n ) 0 BOUND-COPIES ;
+\ An instance of a scheme's body with scope for its binder: dir 1 where it stands for the scheme's
+\ value, -1 where a value stands for the scheme.
+: SCOPE-INST ( n n n -- n ) {: body:n scope:n dir:n :} body dir 0 COPY-ONCE scope BOUND-COPIES ;
+: QUOTS-OWN-AS ( n n -- n ) 0 COPY-ONCE OWN-COPIES ;
+\ Own terms: copies at every depth with the original's block (their scope), no facts and
+\ no cap but QC-OWN, which take both along their flows.
+: OWN-TERM ( n n -- n ) 0 COPY-OWN OWN-COPIES ;
+\ OWN-TERM without its copy flows: a waiting place's copy of the term its variable meets.
+: PLACE-TERM ( n n -- n ) 0 COPY-PLACE OWN-COPIES ;
 \ List each identity a direct call minted that its rows hold only in quotations
 \ its execution leaves closed.
 : CALLED ( n n n n n -- ) {: mark:n din:n dout:n rin:n rout:n :}
@@ -4590,6 +5215,150 @@ EXPORT CHECK:TWALK-SHALLOWER
    a LISTED? 0= ;
 ;package
 package CHECK
+
+EXPORT CHECKER-QUOT-FRESH:OWN-TERM
+EXPORT CHECKER-QUOT-FRESH:OWN-COPIES
+EXPORT CHECKER-QUOT-FRESH:SCOPE-INST
+EXPORT CHECKER-QUOT-FRESH:COPY-OWN
+EXPORT CHECKER-QUOT-FRESH:PLACE-TERM
+EXPORT CHECKER-QUOT-FRESH:ARG-POL
+\ Place p reads as term c from now on, or waits again where c is -1, trailed.
+: PLACE-EXP! ( n n -- ) {: c:n p:n :}
+   p PLACE-EXP  p PAY PLACE-WIDTH * 2 + 2 CELL-TRAIL-ID  9 TRAIL-LINK
+   c 1 +  p PLACE-AT 2 cells + ! ;
+
+\ Once the type is known, from and to are own copies of it and the flow becomes their
+\ quotations' flows. One end at least is a place, at, where the flow is listed.
+: WAIT-DUP? ( n n n n -- bool ) {: at:n from:n to:n owner:n :}
+   at PLACE-AT 5 cells + @ BEGIN dup 0 <> WHILE
+      1 - PLACE-WIDTH * cells PLACES-P @ + {: e:^ :}
+      e @ from =  e 2 cells + @ to = and  e 4 cells + @ owner = and
+      e 6 cells + @ FLOW-ROLE @ = and IF RES-TRUE EXIT THEN
+      e 10 cells + @
+   REPEAT drop RES-FALSE ;
+: WAIT-ADD ( n n n -- ) {: from:n to:n owner:n :}
+   from to = IF EXIT THEN
+   from PLACE? IF from ELSE to THEN {: at:n :}
+   at from to owner WAIT-DUP? IF EXIT THEN
+   from POL-FLOW owner MK-PLACE {: f:n :}   f PLACE-AT {: e:^ :}
+   to e 2 cells + !  FLOW-MD @ e 5 cells + !  FLOW-ROLE @ e 6 cells + !
+   CUR-BODY @ e 7 cells + !  FAILB @ e 8 cells + !  FAILE @ e 9 cells + !
+   at PLACE-AT 5 cells + {: head:^ :}   head @ e 10 cells + !
+   head @  at PAY PLACE-WIDTH * 5 + 2 CELL-TRAIL-ID  9 TRAIL-LINK  f PAY 1 + head ! ;
+\ The flow between quotations, or between two terms of one unknown type.
+: FLOW+ ( n n n -- ) {: from:n to:n owner:n :}
+   from TAG T-QUOT = IF from to owner FLOW-ADD ELSE from WAIT-NODE to WAIT-NODE owner WAIT-ADD THEN ;
+: FLOW-TERMS* ( n n n -- ) {: from:n to:n owner:n :}
+   from ROW-NODE? IF
+      from R-RES to R-RES {: x:n y:n :}
+      x ISROW IF from to owner FLOW+ EXIT THEN
+      x y =  x TAG y TAG <> or IF EXIT THEN
+      x STALE-ROW? IF x STALE>INNER y STALE>INNER owner TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+      x TAG S-PUSH <> IF EXIT THEN
+      x P>TYPE y P>TYPE owner TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x P>REST y P>REST owner RECURSE EXIT
+   THEN
+   from T-RES to T-RES {: x:n y:n :}
+   x ISVAR IF from to owner FLOW+ EXIT THEN
+   x y =  x TAG y TAG <> or IF EXIT THEN
+   x TAG T-PTR = IF
+      x PTR>INNER y PTR>INNER owner TWALK-DEEPER RECURSE  y PTR>INNER x PTR>INNER 0 RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-STALE = IF x STALE>INNER y STALE>INNER owner TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-FORALL = IF x F>BODY y F>BODY owner TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PARAM = IF
+      TWALK-DEEPER  0 BEGIN dup x PARAM>ARGC < WHILE
+         x over 1 ARG-POL {: i:n pol:n :}
+         pol 0 >= IF x i PARAM>ARG y i PARAM>ARG owner RECURSE THEN
+         pol 0 <= IF y i PARAM>ARG x i PARAM>ARG  pol 0 < IF owner ELSE 0 THEN RECURSE THEN
+         i 1 +
+      REPEAT drop  TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-QUOT <> IF EXIT THEN
+   x y owner FLOW-ADD
+   TWALK-DEEPER
+   y Q>DIN x Q>DIN y RECURSE  x Q>DOUT y Q>DOUT 0 RECURSE
+   y Q>RIN x Q>RIN y RECURSE  x Q>ROUT y Q>ROUT 0 RECURSE
+   TWALK-SHALLOWER ;
+\ Opens waiting flow p, whose ends are open: its flows are made as at its pair.
+: WAIT-OPEN ( n -- ) PLACE-AT {: e:^ :}
+   FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}   CUR-BODY @ {: body:n :}
+   FAILB @ {: b0:n :}   FAILE @ {: e0:n :}   TWALK-D @ {: depth:n :}
+   e @  e 2 cells + @  e 4 cells + @ {: from:n to:n owner:n :}
+   e 5 cells + @ FLOW-MD !  e 6 cells + @ FLOW-ROLE !  e 7 cells + @ CUR-BODY !
+   e 8 cells + @ FAILB !  e 9 cells + @ FAILE !
+   TWALK-RESET from to owner FLOW-TERMS*
+   depth TWALK-D !
+   md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b0 FAILB !  e0 FAILE ! ;
+
+\ Opens entry p: a waiting flow, or a place after each waiting place its origin's chain
+\ passes, which then reads as its own copy, at its polarity, of what its origin reads as.
+: PLACE-OPEN ( n -- ) {: p:n :}
+   p PLACE-POL POL-FLOW = IF p WAIT-OPEN EXIT THEN
+   p PLACE-EXP 0 <> IF EXIT THEN
+   p PLACE-ORIGIN BEGIN
+      dup PLACE? IF dup PLACE-EXP 0= IF dup RECURSE THEN PLACE-READ RES-TRUE ELSE
+         dup ISVAR IF PAY TV@ ELSE dup ISROW IF PAY RV@ ELSE drop UNBOUND THEN THEN
+         dup UNBOUND <>
+      THEN
+   WHILE REPEAT drop
+   p PLACE-ORIGIN  p TAG T-PLACE = IF T-RES ELSE R-RES THEN
+   p PLACE-POL POL-NONE = IF 1 PLACE-TERM ELSE p PLACE-POL p PLACE-OWNER COPY-OWN OWN-COPIES THEN
+   p PLACE-EXP! ;
+
+\ Apart: at a waiting place, at a loop's start, or where both are unknown inside a
+\ quotation's rows, whose flow needs its owner.
+: BIND-APART? ( n n -- bool ) {: side:n t:n :}
+   side PLACE-OF 0 <>  UNIFY-KIND @ UK-LOOP = or IF RES-TRUE EXIT THEN
+   CUR-QUOT @ 0=  CUR-STRICT @ 0 <> or IF RES-FALSE EXIT THEN
+   t ROW-NODE? IF RES-FALSE ELSE t T-RES ISVAR THEN ;
+\ That copy; 0 where the variable takes t itself.
+: APART-COPY ( n n -- n ) {: side:n t:n :}
+   side t BIND-APART? 0= IF 0 EXIT THEN
+   t ROW-NODE? IF t R-RES ELSE t T-RES THEN {: x:n :}
+   x 1 PLACE-TERM  dup x = IF drop 0 THEN ;
+
+SCRATCH{
+variable JOIN-ID   \ PLACES-JOIN's cursor: a list cell's trail id
+TABLE-BASE OPEN-SCR-P   variable OPEN-SCR-CAP   variable OPEN-SCR-N
+}SCRATCH
+\ Writes list cell value n at the cursor, trailed.
+: JOIN-LINK ( n -- ) {: v:n :}
+   JOIN-ID @ 16 * 9 + TRAIL-SLOT {: at:^ :}
+   at @ v = IF EXIT THEN
+   at @  JOIN-ID @  9 TRAIL-LINK  v at ! ;
+\ Moves the cursor to the next cell of list entry n, a place plus one.
+: JOIN-STEP ( n -- ) 1 - PLACE-WIDTH * 3 + 2 CELL-TRAIL-ID JOIN-ID ! ;
+: PLACE-NEXT ( n -- n ) 1 - PLACE-WIDTH * 3 + cells PLACES-P @ + @ ;
+\ Var v, bound to var w, hands w its places; w's list stays newest first.
+: PLACES-JOIN ( n n -- ) {: v:n w:n :}
+   v ISVAR IF TVL 3 ELSE RVL 4 THEN {: heads:^ cls:n :}
+   v PAY cells heads + @ {: a:n :}
+   a 0= IF EXIT THEN
+   a  v PAY cls CELL-TRAIL-ID  9 TRAIL-LINK  0 v PAY cells heads + !
+   w PAY cls CELL-TRAIL-ID JOIN-ID !
+   a  w PAY cells heads + @
+   BEGIN 2dup 0 <> swap 0 <> and WHILE
+      2dup < IF swap THEN swap
+      dup JOIN-LINK  dup PLACE-NEXT  swap JOIN-STEP
+   REPEAT or JOIN-LINK ;
+\ After var v's bind: its places go to the variable v now reads as, else each opens,
+\ the oldest first.
+: PLACES-OPEN ( n -- ) {: v:n :}
+   v ISVAR {: ty:bool :}
+   ty IF TVL ELSE RVL THEN v PAY cells + @ {: head:n :}
+   head 0= IF EXIT THEN
+   ty IF v T-RES dup ISVAR ELSE v R-RES dup ISROW THEN IF v swap PLACES-JOIN EXIT THEN drop
+   OPEN-SCR-N @ {: base:n :}
+   head BEGIN dup 0 <> WHILE
+      OPEN-SCR-P OPEN-SCR-CAP OPEN-SCR-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+      dup OPEN-SCR-N @ cells OPEN-SCR-P @ + !  1 OPEN-SCR-N +!
+      PLACE-NEXT
+   REPEAT drop
+   BEGIN OPEN-SCR-N @ base > WHILE
+      -1 OPEN-SCR-N +!  OPEN-SCR-N @ cells OPEN-SCR-P @ + @
+      1 - TAG-SHIFT lshift  ty IF T-PLACE ELSE R-PLACE THEN or PLACE-OPEN
+   REPEAT ;
 
 
 \ A var that would bind or consume a layout cell outside a transport step fails
@@ -5018,7 +5787,6 @@ EXPORT CHECKER-QUOT-FRESH:HELD
 SCRATCH{
 variable FAILSET   \ a failure is pinned
 }SCRATCH
-variable FAILB  variable FAILE   \ the pin's span, the current token's while no failure is pinned
 
 \ The trail holds the record, so a trial taken back takes it back. A pinned
 \ failure decides the body, so a call after it records nothing. The record
@@ -5045,7 +5813,7 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
 : TV-HOLD! ( n n n -- )
    {: term:n id:n hold:n :}
    id NSCOPE-OF NS-LEFT = IF term LEFT-BIND ELSE
-      id NSCOPE@ IF term NO-SCOPE? 0= IF
+      id NSCOPE@ IF term  id NSCOPE-OF  NO-SCOPE? 0= IF
          STORE-HIT SCOPE-HIT ! term id MK-VAR U-FAIL EXIT
       THEN THEN
    THEN
@@ -5072,37 +5840,98 @@ variable FAILB  variable FAILE   \ the pin's span, the current token's while no 
    THEN
    term HELD {: held:n :}
    held 0 <> IF id FB-VAR? 0= IF held  held FB-MINT  U-FAIL EXIT THEN THEN
-   id 0 TRAIL-PUSH term 1+ id cells TVT + !  0 id cells TVP + ARENA-CELL! ;
+   id 0 TRAIL-PUSH term 1+ id cells TVT + !  0 id cells TVP + ARENA-CELL!
+   id MK-VAR PLACES-OPEN ;
 
 : TV! ( n n -- ) 0 TV-HOLD! ;
 
 
 : RV! ( n n -- ) {: row:n id:n :}
-   id NSCOPE@ IF row NO-SCOPE? 0= IF
+   id NSCOPE@ IF row  id NSCOPE-OF  NO-SCOPE? 0= IF
       STORE-HIT SCOPE-HIT ! row id MK-ROW U-FAIL EXIT
    THEN THEN
    row HELD {: held:n :}
    held 0 <> IF held  held FB-MINT  U-FAIL EXIT THEN
-   id 1 TRAIL-PUSH row 1+ id cells RVT + ! ;
+   id 1 TRAIL-PUSH row 1+ id cells RVT + !
+   id MK-ROW PLACES-OPEN ;
 
 
-EXPORT CHECKER-QUOT-FRESH:QUOTS-OWN
+EXPORT CHECKER-QUOT-FRESH:QUOTS-OWN-AS
 EXPORT CHECKER-QUOT-FRESH:COPY-ONCE
 EXPORT CHECKER-QUOT-FRESH:COPY-BASE
+EXPORT CHECKER-QUOT-FRESH:PAIR-BASE
 
-\ Provided when its side (CUR-ROLE mask) is. Outside a join it binds a copy that widens
-\ no other cell; in a pair, only a pointee's.
-: TV-BIND ( n n n -- )
+\ Var id takes term itself, provided when its side (CUR-ROLE mask) is.
+: TV-TAKE ( n n n -- )
    {: term:n id:n mask:n :}
    mask ROLE-D1 = IF CUR-HOLD1 @ ELSE mask ROLE-D2 = IF CUR-HOLD2 @ ELSE 0 THEN THEN
    {: hold:n :}
-   JOIN-KIND?  CUR-QUOT @ 0 <> POINTEE? 0= and  or IF term ELSE term QUOTS-OWN THEN
-   id hold TV-HOLD!
+   term id hold TV-HOLD!
    CUR-ROLE @ mask and 0= IF TVP-PROV ELSE 0 THEN
    mask ROLE-D2 = IF TVP-DOWN or THEN
    CUR-STRICT @ 0 <>  mask 0= or IF TVP-FIX or THEN
    mask ROLE-D1 =  CUR-LIT @ 0 <> and IF TVP-LIT or  CUR-LIT @ 65536 * or THEN
    id cells TVP + ARENA-CELL! ;
+
+\ The flow a pair would add between a value, own term own standing for it, and type type it meets:
+\ dir as COPY-FLOW's, type the original.
+: OWN-FLOW ( n n n -- ) {: own:n type:n dir:n :}
+   CUR-QUOT @ 0 > IF CUR-QUOT @ ELSE
+      CUR-QUOT @ 0=  UNIFY-KIND @ UK-CALL = and  CUR-ROLE @ ROLE-D2 and 0 <> and IF -1 ELSE 0 THEN
+   THEN {: owner:n :}
+   owner 0= IF EXIT THEN
+   dir 0 > IF type own owner FLOW-ADD THEN
+   dir 0 < IF own type owner FLOW-ADD THEN ;
+
+\ The latest call's expected row and its callee's output row.
+variable CALL-WANT   variable CALL-RET
+
+\ Whether var id stands behind a pointer in t.
+: PTR-VAR?* ( n n -- bool ) {: id:n t:n :}
+   t R-RES dup TAG S-PUSH = IF
+      BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE id swap TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+         P>REST R-RES
+      REPEAT drop RES-FALSE EXIT
+   THEN
+   ISROW IF RES-FALSE EXIT THEN
+   t E-RES {: x:n :}
+   x TAG T-PTR = IF id x PTR>INNER RES-FALSE TYPE-VAR?* EXIT THEN
+   x TAG T-STALE = IF id x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      id x QS>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      id x QS>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      id x QS>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      id x QS>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-PARAM <> IF RES-FALSE EXIT THEN
+   0 BEGIN dup x PARAM>ARGC < WHILE
+      x over PARAM>ARG id swap TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop RES-FALSE ;
+
+\ Whether this call's callee states var id behind a pointer: its pointers to id then
+\ meet as the handed values do.
+: CALL-PTR-VAR? ( n -- bool ) {: id:n :}
+   TWALK-RESET  id CALL-WANT @ PTR-VAR?* IF RES-TRUE EXIT THEN
+   CALL-RET @ 0= IF RES-FALSE EXIT THEN
+   TWALK-RESET  id CALL-RET @ PTR-VAR?* ;
+
+\ Outside a join id takes a copy that widens no other cell; a pointer the callee states
+\ keeps the term itself.
+: TV-BIND ( n n n -- ) {: term:n id:n mask:n :}
+   \ The value on the pair's first side is handed to its second. The copy flows that way,
+   \ and both ways in storage (a pointee, a stored family argument), read and written.
+   mask ROLE-D1 = IF 1 ELSE mask ROLE-D2 = IF -1 ELSE 0 THEN THEN {: side:n :}
+   CUR-ROLE @ ROLE-D1 ROLE-D2 or and  ROLE-D1 ROLE-D2 or =  POINTEE? or IF 0 ELSE side THEN {: dir:n :}
+   JOIN-KIND?  CUR-QUOT @ 0 <> POINTEE? 0= and  UNIFY-KIND @ UK-CALL <> and  or IF term ELSE
+      UNIFY-KIND @ UK-CALL = IF
+         id CALL-PTR-VAR? IF term ELSE
+            term dir OWN-TERM  dup T-RES TAG T-QUOT = IF dup T-RES term T-RES side OWN-FLOW THEN
+         THEN
+      ELSE term dir QUOTS-OWN-AS THEN
+   THEN
+   id mask TV-TAKE ;
 
 
 \ Every bit pattern is a valid value, so it lowers as a plain scalar cell;
@@ -5442,13 +6271,15 @@ variable FACT-HIT
 \ By FACT-KIND: the input type that lacks FACT-HIT's facts, a quotation its slot hands it to run,
 \ for MD-FACT-EXTRA the facts the quotation has and the type lacks, or 0.
 variable FACT-TERM
+\ The term the failing judgment judged at, and the facts of what that type hands a quotation to run,
+\ which no term may have (a keeper is judged, never widened); 0 for none.
+variable FACT-SUBJECT   variable FACT-HANDED
 \ The kinds of fact record FACT-KIND holds, numbered with the MD- block below.
 104 constant MD-FACT-UNSTATED \ a kept quotation has facts its slot's type does not state (FACT-HIT)
 105 constant MD-FACT-INPUT   \ a kept quotation is handed facts its input type does not state (FACT-HIT, FACT-TERM)
 106 constant MD-FACT-PASSED  \ a quotation is passed a quotation its input type does not state, with no type that keeps it (FACT-HIT, FACT-TERM)
 127 constant MD-FACT-EXTRA   \ a type that must match a quotation states facts it does not have (FACT-HIT, FACT-TERM)
 128 constant MD-LOOP-FACTS   \ a loop's back edge carries a quotation with facts its start's lacks (FACT-HIT)
-130 constant MD-LOOP-MEET    \ a loop's back edge carries a quotation whose input lacks facts its start's input takes (FACT-HIT)
 129 constant MD-FACT-ENTRY   \ a type that must match a quotation differs on running the stated entry (FACT-HIT; FACT-TERM nonzero when the quotation runs it)
 \ The fact record's kind, set with FACT-HIT.
 variable FACT-KIND
@@ -6016,7 +6847,7 @@ TABLE-BASE HOLD-KF-P   variable HOLD-KF-CAP
    1 HOLD-I-N +! ;
 
 
-EXPORT CHECKER-QUOT-FRESH:COPIES-N
+EXPORT CHECKER-QUOT-FRESH:COPIES-TO
 EXPORT CHECKER-QUOT-FRESH:COPY-OF
 EXPORT CHECKER-QUOT-FRESH:COPY-OF+
 EXPORT CHECKER-QUOT-FRESH:TAIL-COPY?
@@ -6035,6 +6866,9 @@ EXPORT CHECKER-QUOT-FRESH:TAIL-COPY?
 
 EXPORT CHECKER-QUOT-FRESH:RENEW
 EXPORT CHECKER-QUOT-FRESH:COPY-MODE
+EXPORT CHECKER-QUOT-FRESH:COPY-POL
+EXPORT CHECKER-QUOT-FRESH:COPY-OWNER
+EXPORT CHECKER-QUOT-FRESH:BIND-TO
 
 \ Row row's pushes copied over tail, each cell renewed.
 : QAPP-PUSHES ( n n -- n )
@@ -6082,22 +6916,62 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
    mark TRAIL-RAN-FIRST ;
 
 
+EXPORT CHECKER-QUOT-FRESH:RUN-LIST
+EXPORT CHECKER-QUOT-FRESH:RUN-SHARE
+EXPORT CHECKER-QUOT-FRESH:RUN-RENEW
+EXPORT CHECKER-QUOT-FRESH:RUNC-P
+EXPORT CHECKER-QUOT-FRESH:RUNC-N
+
+SCRATCH{
+variable SGIN   variable SGOUT
+\ (term, facts) of each declared quotation; a keep or a loop's back edge in the
+\ body widens a term, and the word is saved with the facts its signature states.
+TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
+}SCRATCH
+
+\ The statable facts the signature states for q, one of the definition's own input
+\ terms; 0 for any other term.
+: OWN-STATED ( n -- n ) {: q:n :}
+   SGIN @ 0= IF 0 EXIT THEN
+   q T-RES {: t:n :}
+   SGIN @ R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE T-RES t = IF
+         drop
+         0 BEGIN dup OWNQ-N @ < WHILE
+            dup 2 * cells OWNQ-P @ + {: rec:^ :}
+            rec @ t = IF drop rec CELL + @ CTL-STATABLE and EXIT THEN
+            1 +
+         REPEAT drop 0 EXIT
+      THEN
+      P>REST R-RES
+   REPEAT drop 0 ;
+
+\ What q passes along a flow or to an instance: its facts less an own input's stated
+\ ones, which callers pay for through rule B when a run reaches the input.
+: FLOW-FACTS ( n -- n ) dup Q>FACTS swap OWN-STATED invert and ;
+
 \ A copy of quotation q whose rows end in QAPP-TAIL's copies and whose cells
 \ name them; unless pair?, its cells also renew their identities (START, RENEW).
-: QUOT-INST ( n bool -- n )
-   {: q:n pair?:bool :}
+: QUOT-INST-OPEN ( n bool -- ) {: q:n pair?:bool :}
    pair? IF UNLIST ELSE q START THEN
-   q pair? QAPP-REG
+   q pair? QAPP-REG ;
+: QUOT-INST-ROWS ( n bool -- n ) {: q:n pair?:bool :}
    COPY-ONCE COPY-MODE !
-   q Q>DIN q pair? QAPP-ROW  q Q>DOUT q pair? QAPP-ROW
-   q Q>RIN q pair? QAPP-ROW  q Q>ROUT q pair? QAPP-ROW  MK-QUOT {: fresh:n :}
+   -1 COPY-POL !  q COPY-OWNER !  q Q>DIN q pair? QAPP-ROW
+   1 COPY-POL !  0 COPY-OWNER !  q Q>DOUT q pair? QAPP-ROW
+   -1 COPY-POL !  q COPY-OWNER !  q Q>RIN q pair? QAPP-ROW
+   1 COPY-POL !  0 COPY-OWNER !  q Q>ROUT q pair? QAPP-ROW  MK-QUOT {: fresh:n :}
    0 COPY-MODE !
    q Q>BLOCK fresh Q-BLOCK!
-   q Q>FACTS fresh Q-FACTS!
+   q FLOW-FACTS fresh Q-FACTS!
+   q Q>CAP fresh Q-CAP!
+   \ The instance stands where q may stand; its rows flow with q's (RENEW*).
+   q fresh 1 0 COPY-FLOW
    fresh ;
+: QUOT-INST ( n bool -- n ) {: q:n pair?:bool :}
+   q pair? QUOT-INST-OPEN  q pair? QUOT-INST-ROWS ;
 
 
-: QUOT-APPLY-INST ( n -- n ) RES-FALSE QUOT-INST ;
 : QUOT-PROV-INST ( n -- n ) RES-TRUE QUOT-INST ;
 
 
@@ -6224,12 +7098,24 @@ EXPORT CHECKER-QUOT-FRESH:UNLIST
 defer U-DRAIN-XT ( n -- )
 
 
-\ A block part that must read no local rejects a block's scope as a local's
-\ escape (SCOPE-HIT 3).
+\ A link: a RECURSE instance's input w, the signature input s whose block it shares, the call's
+\ token start and length, and w's kept cap before any hand. What s learns reaches w at the end.
+SCRATCH{
+TABLE-BASE SELF-LINK-P   variable SELF-LINK-CAP   variable SELF-LINK-N
+}SCRATCH
+5 constant SELF-LINK-WIDTH
+: SELF-LINK-AT ( n -- ^n ) SELF-LINK-WIDTH * cells SELF-LINK-P @ + ;
+: SELF-LINKED? ( n -- bool ) {: w:n :}
+   SELF-LINK-N @ 0 ?do
+      i SELF-LINK-AT @ w = IF RES-TRUE unloop EXIT THEN
+   loop RES-FALSE ;
+
+\ A hand must not limit the signature's block, which a link's input shares; LINK-BLOCKS
+\ limits the hand's at the end.
 : BLOCK-PAIR ( n n -- ) {: got:n want:n :}
    got Q>BLOCK T-RES {: a:n :}   want Q>BLOCK T-RES {: b:n :}
    a ISVAR b ISVAR and IF
-      a PAY b PAY <> IF a b PAY TV! THEN EXIT
+      a PAY b PAY <> IF want SELF-LINKED? 0= IF a b PAY TV! THEN THEN EXIT
    THEN
    a ISVAR IF
       a PAY NSCOPE-OF NS-KEPT = IF 3 SCOPE-HIT ! a b U-FAIL EXIT THEN
@@ -6242,9 +7128,8 @@ defer U-DRAIN-XT ( n -- )
    a b <> IF 3 SCOPE-HIT ! a b U-FAIL THEN ;
 
 
-\ The innermost open kept pair's role, 0 for none, and its wanted facts; the facts
-\ of the quotations its slot hands it to run; the last of those with a fact it lacks.
-variable KEPT-ROLE   variable KEPT-WANT   variable KEPT-RUN   variable KEPT-RUN-T
+\ The innermost open kept pair's role, 0 for none.
+variable KEPT-ROLE
 
 \ The callee whose inputs are being paired: its output row, 0 for none, the row
 \ it is given, its inputs' role, and whether it is a quotation.
@@ -6341,10 +7226,13 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 : DUE+ ( n n n -- ) {: q:n t:n md:n :}
    q t  q Q>FACTS  t Q>FACTS  md 0 0 DUE-PUT ;
 
-\ The reason a type that keeps a quotation at role, in a kept pair's role outer or
-\ 0, rejects its facts.
+\ The inputs of a join meet, so neither type hands the other anything; a loop's back edge hands
+\ on what its start's input is handed.
 : KEPT-MD ( n n -- n ) {: role:n outer:n :}
-   role ROLE-NEG and 0= IF MD-FACT-UNSTATED EXIT THEN
+   role ROLE-MEET and 0 <>  UNIFY-KIND @ UK-LOOP <> and {: meet:bool :}
+   role ROLE-NEG and 0=  meet or IF
+      UNIFY-KIND @ UK-LOOP = IF MD-LOOP-FACTS ELSE MD-FACT-UNSTATED THEN EXIT
+   THEN
    outer 0 <> IF MD-FACT-INPUT ELSE MD-FACT-PASSED THEN ;
 
 \ Row row below its top cnt terms.
@@ -6374,67 +7262,8 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
 : XMEET ( n n n n n n -- n ) {: w:n g:n to:n tf:n from:n ff:n :}
    XEDGE-MEET w g  to tf Q-XFIELD  from ff Q-XFIELD  0 XMASK-BITS 0 XEDGE-NEW XEDGES ;
 
-\ Whether a quotation a variable this call bound gained or lost facts in this
-\ pass over the call's rows.
-variable FACTS-MOVED
-\ While U-TYPE pairs a type a variable this call bound, that type; else 0.
-variable CALL-TYPE
 \ The trail height where the latest call's input unify began.
 variable CALL-MARK
-
-\ Whether term q is t or lies within it, bindings followed. A copy of q is
-\ another term; scope and block parts hold no quotation.
-: HOLDS-TERM?* ( n n -- bool ) {: q:n t:n :}
-   t E-RES {: x:n :}
-   x q = IF RES-TRUE EXIT THEN
-   x TAG S-PUSH = IF
-      x BEGIN dup TAG S-PUSH = WHILE
-         q over P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
-         P>REST R-RES
-      REPEAT drop RES-FALSE EXIT
-   THEN
-   x TAG T-STALE = IF q x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PTR = IF q x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-FORALL = IF q x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-QUOT = IF
-      q x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      q x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      q x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      q x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   x TAG T-PARAM = IF
-      0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG q swap TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
-         1 +
-      REPEAT drop
-   THEN
-   RES-FALSE ;
-: CALL-HOLDS? ( n -- bool ) TWALK-RESET CALL-TYPE @ HOLDS-TERM?* ;
-
-\ The fact bits of quotation q that differed at some time since CALL-MARK.
-: FACTS-CHANGED ( n -- n ) {: q:n :}
-   q PAY 16 * 10 + {: e:n :}
-   q Q>FACTS dup   \ any value's bits, every value's bits
-   TRAIL-N @ CALL-MARK @ ?do
-      i cells TRAIL + @ e = IF  i cells TRAIL-OLD + @  rot over or swap rot and  THEN
-   loop invert and ;
-
-\ TO takes facts f. A held quotation's bit moves at most once per call frame: a
-\ second move fails FROM against TO and writes nothing.
-: FACTS-MOVE ( n n n -- ) {: f:n from:n to:n :}
-   f to Q>FACTS <>  CALL-TYPE @ 0 <> and IF to CALL-HOLDS? IF
-      f to Q>FACTS xor  to FACTS-CHANGED and 0 <> IF from to U-FAIL EXIT THEN
-      -1 FACTS-MOVED !
-   THEN THEN
-   f to TRAIL-FACTS! ;
-
-\ TO takes FROM's facts.
-: WIDEN ( n n -- ) {: from:n to:n :}
-   from Q>FACTS to Q>FACTS or  from to FACTS-MOVE ;
-
-\ TO keeps only the facts FROM also has.
-: NARROW ( n n -- ) {: from:n to:n :}
-   from Q>FACTS to Q>FACTS and  from to FACTS-MOVE ;
 
 \ The trail height where the failing step began: the root-spine step being
 \ drained, or a rebind's bind past its unlink when U-BIND rejects it.
@@ -6442,7 +7271,7 @@ variable STEP-MARK
 
 \ A unify's failure record: the UF capture and every hit flag with its data.
 \ UREC-CELLS counts the cells UREC-COPY copies.
-23 constant UREC-CELLS
+26 constant UREC-CELLS
 : UREC-CELL ( ^n bool ^n -- ^n bool ) {: p:^ back:bool v:^ :}
    back IF p @ v ! ELSE v @ p ! THEN  p cell+ back ;
 \ Copies the record into the cells at p, or back from them.
@@ -6453,12 +7282,22 @@ variable STEP-MARK
    STALE-HIT UREC-CELL  STALE-SELF UREC-CELL  SCOPE-HIT UREC-CELL
    RAW-FENCE UREC-CELL  CELL-HIT UREC-CELL  CELL-HIT-TYPE UREC-CELL
    ONE-CELL-VAR UREC-CELL  CELL-HIT-MEM UREC-CELL  FACT-HIT UREC-CELL
-   FACT-TERM UREC-CELL  FACT-KIND UREC-CELL  BASE-PTR-HIT UREC-CELL
+   FACT-TERM UREC-CELL  FACT-KIND UREC-CELL  FACT-SUBJECT UREC-CELL
+   FACT-HANDED UREC-CELL  BASE-PTR-HIT UREC-CELL
    2drop ;
+SCRATCH{
+TABLE-BASE UREC-NOW-P   variable UREC-NOW-CAP
+}SCRATCH
+\ Whether the failure record differs from its copy at p.
+: UREC-MOVED? ( ^n -- bool ) {: p:^ :}
+   UREC-NOW-P UREC-NOW-CAP 1 UREC-CELLS ARENA-ENTRIES-ENSURE
+   UREC-NOW-P @ RES-FALSE UREC-COPY
+   UREC-CELLS 0 ?do  p i cells + @  UREC-NOW-P @ i cells + @ <> IF RES-TRUE unloop EXIT THEN  loop
+   RES-FALSE ;
 
 \ Open trials, innermost last: each saves the trail height, the failure record
 \ and what a drain changes off the trail; QUOT-PAIR-AS restores its frame, UNPAIR CUR- cells.
-10 UREC-CELLS + constant UTRY-WIDTH
+8 UREC-CELLS + constant UTRY-WIDTH
 SCRATCH{
 TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
 }SCRATCH
@@ -6468,33 +7307,28 @@ TABLE-BASE UTRY   variable UTRY-CAP   variable UTRY-N
    UTRY UTRY-CAP UTRY-N @ 1 + UTRY-WIDTH ARENA-ENTRIES-ENSURE
    UTRY-N @ UTRY-AT {: e:^ :}
    TRAIL-N @ e !  USP @ e cell+ !  HOLD-I-N @ e 2 cells + !
-   KEPT-RUN @ e 3 cells + !  KEPT-RUN-T @ e 4 cells + !  FACTS-MOVED @ e 5 cells + !
-   FORALL-OPEN-N @ e 6 cells + !  INHSET @ e 7 cells + !  STEP-MARK @ e 8 cells + !
-   READN @ e 9 cells + !
-   e 10 cells + RES-FALSE UREC-COPY
+   FORALL-OPEN-N @ e 3 cells + !  INHSET @ e 4 cells + !  STEP-MARK @ e 5 cells + !
+   READN @ e 6 cells + !  FAIL-SEEN-N @ e 7 cells + !
+   e 8 cells + RES-FALSE UREC-COPY
    1 UTRY-N +! ;
 
 : UTRY-TOP ( -- ^n ) UTRY-N @ 1 - UTRY-AT ;
 
-\ Takes back all the innermost trial changed but its failure record; it stays
-\ open. A new UNIFY-GEN drops the PARAM-REPEAT? stamps of binds taken back.
+\ Takes back all the innermost trial changed but its failure record, and leaves it open. A new
+\ UNIFY-GEN drops the PARAM-REPEAT? stamps of binds taken back.
 : U-UNDO ( -- )
    UTRY-TOP {: e:^ :}
+   e 8 cells + UREC-MOVED? IF  e @  e 7 cells + @ FAIL-SEEN-KEEP  THEN
    e cell+ @ USP !  e @ TRAIL-UNWIND  e 2 cells + @ HOLD-I-N !
-   e 3 cells + @ KEPT-RUN !  e 4 cells + @ KEPT-RUN-T !  e 5 cells + @ FACTS-MOVED !
-   e 6 cells + @ FORALL-OPEN-N !  e 7 cells + @ INHSET !  e 8 cells + @ STEP-MARK !
-   e 9 cells + @ READN !
+   e 3 cells + @ FORALL-OPEN-N !  e 4 cells + @ INHSET !  e 5 cells + @ STEP-MARK !
+   e 6 cells + @ READN !
    1 UNIFY-GEN +! ;
 
 \ Gives the failure record back what it held when the innermost trial opened.
-: U-UNFAIL ( -- ) UTRY-TOP 10 cells + RES-TRUE UREC-COPY ;
+: U-UNFAIL ( -- ) UTRY-TOP {: e:^ :}  e 8 cells + RES-TRUE UREC-COPY  e 7 cells + @ FAIL-SEEN-N ! ;
 
 \ Closes the innermost trial; false takes back all but its failure record.
 : ;U-TRIAL ( bool -- ) 0= IF U-UNDO THEN  -1 UTRY-N +! ;
-
-SCRATCH{
-variable SGIN   variable SGOUT
-}SCRATCH
 
 \ What a pair met before its slot is kept does as a kept pair: rejects a stated fact, leaves one
 \ only the run can tell, waits on the definition's facts, or leaves the word where the slot is left.
@@ -6518,125 +7352,519 @@ variable SGIN   variable SGOUT
    b ISVAR IF b PAY NSCOPE-OF NS-KEPT = IF RES-TRUE EXIT THEN THEN
    SGOUT @ b ROW-HOLDS-BLOCK? ;
 
-\ UNIFY-GEN moves on entry and exit: no stamp holds the facts, holds and kept roles a pair changes.
-\ As-kept pairs as if want's slot kept got; an own input not yet kept is also paired so, in a trial.
-\ A ROLE-VAR pair not strict joins: no callee runs or keeps a value it knows only as a variable.
-\ A meet on a loop's back edge is checked as the edge's join is.
-: QUOT-PAIR-AS ( n n bool -- n n n n )
-   {: got:n want:n as-kept:bool :}
-   CUR-ROLE @ ROLE-VAR and 0 <>  CUR-STRICT @ 0=  and {: tvar:bool :}
-   CUR-ROLE @  tvar IF ROLE-D1 ROLE-D2 or invert and THEN {: role:n :}   role ROLE-FLIP {: flip:n :}
-   USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
-   KEPT-ROLE @ {: kr0:n :}   KEPT-WANT @ {: kw0:n :}
-   KEPT-RUN @ {: kn0:n :}   KEPT-RUN-T @ {: kt0:n :}
-   RET-ROW @ {: rr0:n :}   RET-FROM @ {: rf0:n :}   RET-ROLE @ {: rl0:n :}   RET-QUOT @ {: rq0:n :}
-   1 UNIFY-GEN +!
+\ A pair's kind: one of these, with the QM- modifiers below. The flows it adds
+\ (QUOT-FLOWS) judge it.
+1 constant QK-RUN      \ a callee runs got where nothing keeps it
+2 constant QK-KEPT     \ want's slot keeps got: a type keeps what stands there
+3 constant QK-STORED   \ an invariant pair whose sides both hold the stored value itself
+4 constant QK-INV      \ an invariant pair in a quotation's inputs: a run is handed the stored value
+5 constant QK-HANDED   \ a pair under a kept pair's run, which is handed got
+6 constant QK-JOIN     \ neither side demanded: two branches' values, or a value known as a variable
+7 constant QK-BACK     \ a loop's back edge meets its start
+8 constant QK-MEET     \ a pair at a variable met without a keeper: the inputs of a join meet
+15 constant QK-PRIMARY
+64 constant QM-MAYBE   \ an own input not yet kept: also paired as kept, in a trial
+128 constant QM-LEFT   \ a kept pair whose slot is a block part only the run can judge
+256 constant QM-MET    \ a back edge whose pair is a QK-MEET one
+
+: QK? ( n n -- bool ) swap QK-PRIMARY and = ;
+: Q-INV? ( n -- bool ) dup QK-INV QK? swap QK-STORED QK? or ;
+
+\ A pair's kind but QM-MAYBE, from its role and keeps as QUOT-PAIR-AS takes them. hands: a pair at
+\ the opposite polarity under a kept pair (KEPT-ROLE).
+: PAIR-KIND ( n n bool -- n ) {: role:n keeps:n hands:bool :}
+   UNIFY-KIND @ UK-LOOP = {: loop:bool :}
    role ROLE-D1 ROLE-D2 or and {: dem:n :}
-   dem ROLE-D1 ROLE-D2 or = {: inv:bool :}
-   role ROLE-MEET and 0 <> {: meet:bool :}
-   want Q>BLOCK T-RES {: b:n :}
-   inv 0=  role ROLE-D2 and 0 <> and IF
-      role ROLE-NEG and 0= UNIFY-KIND @ UK-COERCE = and  as-kept or IF NS-KEPT ELSE
-         b ISVAR IF b PAY NSCOPE-OF ELSE 0 THEN
-         dup 0= IF want role RETURNED? IF drop NS-KEPT THEN THEN
-      THEN
-   ELSE 0 THEN {: keeps:n :}
-   keeps 0 <> {: kept:bool :}
-   inv kept or tvar or meet or 0=  kr0 0 <> and  role kr0 xor ROLE-NEG and 0 <> and {: handed:bool :}
-   inv kept or handed or meet or 0=  dem 0= and {: join:bool :}
-   join meet or  UNIFY-KIND @ UK-LOOP = and {: back:bool :}
-   inv kept or handed or join or meet or 0= {: runs:bool :}
-   \ Both hold the value itself: a stored one, not one a run is handed.
-   inv  role ROLE-NEG and 0= and {: stores:bool :}
-   \ An own input the body has not kept yet may be kept later in the walk.
-   as-kept inv or 0=  role ROLE-D2 and 0 <> and  keeps NS-KEPT <> and
-   dup IF b OWN-INPUT? and THEN {: maybe:bool :}
-   want Q>FACTS {: wf0:n :}
-   maybe IF
-      UOK @ {: uok:bool :}
-      got want PAIR  U-TRIAL
-      got want RES-TRUE RECURSE
-      U-UNFAIL  RES-FALSE ;U-TRIAL  UNPAIR 2drop  uok UOK !
-   ELSE 0 0 0 0 THEN {: kh:n khas:n kmd:n kterm:n :}
-   as-kept UOK @ and {: judged:bool :}
-   kept IF role KEPT-ROLE !  want Q>FACTS KEPT-WANT !  0 KEPT-RUN !  0 KEPT-RUN-T ! THEN
-   got want role HOLD-PUSH {: g:n w:n :}
-   g Q>DOUT RET-ROW !  w Q>DIN RET-FROM !  flip RET-ROLE !  -1 RET-QUOT !
-   w Q>DIN g Q>DIN flip PAIR-QUOT
-   g Q>DOUT w Q>DOUT role PAIR-QUOT
-   w Q>RIN g Q>RIN flip PAIR-QUOT
-   g Q>ROUT w Q>ROUT role PAIR-QUOT
-   g w BLOCK-PAIR   base U-DRAIN-XT
-   rr0 RET-ROW !  rf0 RET-FROM !  rl0 RET-ROLE !  rq0 RET-QUOT !
-   kept IF
-      KEPT-RUN @ KEPT-RUN-T @
-      kr0 KEPT-ROLE !  kw0 KEPT-WANT !  kn0 KEPT-RUN !  kt0 KEPT-RUN-T !
-   ELSE 0 0 THEN {: run-t:n :}
-   got Q>FACTS FACTS-JOIN {: has:n :}
-   UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
-   has want Q>FACTS FACTS-LACKED {: lack:n :}
-   has want Q>FACTS FACTS-DUE {: due:n :}
+   dem ROLE-D1 ROLE-D2 or = IF role ROLE-NEG and 0 <> IF QK-INV ELSE QK-STORED THEN EXIT THEN
+   \ ROLE-FLIP sets ROLE-MEET only where neither side is demanded.
+   dem 0= IF
+      role ROLE-MEET and 0 <> IF loop IF QK-BACK QM-MET or ELSE QK-MEET THEN EXIT THEN
+      hands IF QK-HANDED EXIT THEN
+      loop IF QK-BACK ELSE QK-JOIN THEN EXIT
+   THEN
+   keeps 0= IF hands IF QK-HANDED ELSE QK-RUN THEN EXIT THEN
+   QK-KEPT  keeps NS-LEFT = IF QM-LEFT or THEN ;
+
+\ Got, with facts has, judged at want, which admits wf. md names a rejected kept pair, fterm its term;
+\ 0 for none.
+: Q-JUDGE ( n n n n n n n -- n n n n bool bool bool bool bool bool n )
+   {: got:n want:n has:n wf:n kind:n fterm:n md:n :}
+   has wf FACTS-LACKED {: lack:n :}
+   has wf FACTS-DUE {: due:n :}
    lack due or 0 <>  has CTL-OPAQUE and 0 <>  or {: leaves:bool :}
-   keeps NS-LEFT =  leaves and {: left:bool :}
-   \ No type states the entry: a body keeping or carrying a quotation where it is
-   \ lacked is charged with it, as a call would be, and fails on other facts only.
-   kept left 0= and  back or  lack CTL-ENTRY and 0 <> and {: entry:bool :}
+   kind QM-LEFT and 0 <>  leaves and {: left:bool :}
+   \ No type states the entry: a body keeping a quotation where it is lacked is charged
+   \ with it, as a call would be, and fails on other facts only.
+   kind QK-KEPT QK? left 0= and  lack CTL-ENTRY and 0 <> and {: entry:bool :}
    lack CTL-ENTRY invert and {: stated:n :}
    \ Only the run can tell a fact of a body the check left.
-   has want Q>FACTS LACKED-LEFT? {: lacked:bool :}
-   kept back or  lacked and
-   inv  has want Q>FACTS FACTS-LEFT? and  or {: opaque:bool :}
-   inv  has want Q>FACTS FACTS-LATER? and {: later:bool :}
-   role ROLE-NEG and 0 <> IF want ELSE
-      got Q>FACTS stated and 0= IF run-t ELSE 0 THEN
-   THEN {: fterm:n :}
+   has wf LACKED-LEFT? {: lacked:bool :}
+   kind QK-KEPT QK?  lacked and
+   kind Q-INV?  has want Q>FACTS FACTS-LEFT? and  or {: opaque:bool :}
+   kind Q-INV?  has want Q>FACTS FACTS-LATER? and {: later:bool :}
    UOK @ IF
-      inv IF
+      kind Q-INV? IF
          \ A definition that runs the entry is charged with it, so only a side's own CTL-ENTRY counts.
          lack  want Q>FACTS has FACTS-LACKED  or
          later IF CTL-ENTRY and THEN {: diff:n :}
          \ No type prints CTL-ENTRY, so the record names it.
          diff CTL-ENTRY and 0 <> IF
-            CTL-ENTRY FACT-HIT !  MD-FACT-ENTRY FACT-KIND !
+            CTL-ENTRY FACT-HIT !  MD-FACT-ENTRY FACT-KIND !  want FACT-SUBJECT !  0 FACT-HANDED !
             lack CTL-ENTRY and FACT-TERM !
          THEN
          diff 0 <> IF got want U-FAIL THEN
       THEN
-      back  stated 0 <> and IF
-         stated FACT-HIT !  meet IF MD-LOOP-MEET ELSE MD-LOOP-FACTS THEN FACT-KIND !
-         0 FACT-TERM !  got want U-FAIL
-      THEN
-      kept left 0= and  stated 0 <> and IF
-         fterm FACT-TERM !  role kr0 KEPT-MD FACT-KIND !
-         has got TRAIL-FACTS!  stated FACT-HIT !  got want U-FAIL
+      kind QK-KEPT QK? left 0= and  stated 0 <> and IF
+         fterm FACT-TERM !  md FACT-KIND !  stated FACT-HIT !  want FACT-SUBJECT !  0 FACT-HANDED !
+         got want U-FAIL
       THEN
    THEN
-   UOK @ IF
-      maybe kh 0 <> and IF got want khas wf0 kmd kterm kh DUE-PUT THEN
-      left opaque or IF DW-QUOT LEFT-CALL! ELSE
-         kept IF has got TRAIL-FACTS!  due 0 <> IF got want role kr0 KEPT-MD DUE+ THEN THEN
-         back due 0 <> and IF got want  meet IF MD-LOOP-MEET ELSE MD-LOOP-FACTS THEN  DUE+ THEN
-         later IF has CTL-RECURSES and 0 <> IF got want ELSE want got THEN MD-FACT-EXTRA DUE+ THEN
+   has wf due stated lacked leaves left opaque later entry fterm ;
+
+\ A computed cap (an own term's, a saved one) admits every statable fact it does not lack.
+: Q-ADMITS ( n -- n ) {: x:n :}
+   x Q>FACTS  x Q>CAP QC-OWN QC-SAVED or and 0 <> IF CTL-STATABLE or THEN
+   x Q>CAP CTL-STATABLE and invert and ;
+\ Whether term x keeps by a stated cap, not a computed one.
+: STATED-KEEPS? ( n -- bool )
+   Q>CAP dup QC-KEEPS and 0 <>  swap QC-OWN QC-SAVED or and 0=  and ;
+
+: FLOW-MD@ ( n -- n ) FLOW-AT 3 cells + @ ;
+: FLOW-BODY ( n -- n ) FLOW-AT 5 cells + @ ;
+
+\ A closed literal's term takes body id's facts f on its flows; an enclosing body takes them on
+\ resuming (BODY-CLOSE).
+: BODY-CHARGE ( n n -- ) {: f:n id:n :}
+   id CUR-BODY @ = IF f INH-ADD EXIT THEN
+   id BODY-QUOT {: q:n :}
+   q 0 <> IF f q FACTS-RAISE EXIT THEN
+   id BODY-LATE@ {: old:n :}
+   old f or old = IF EXIT THEN
+   old  id 1 CELL-TRAIL-ID  9 TRAIL-LINK  old f or  id cells BODY-LATE-P @ + ! ;
+
+\ The call flow k was made at is left to the run for reason why.
+: FLOW-CALL-LEFT ( n n -- ) {: k:n why:n :}   k FLOW-AT {: e:^ :}
+   FAILB @ {: b0:n :}   FAILE @ {: e0:n :}
+   e 6 cells + @ FAILB !  e 7 cells + @ FAILE !  why LEFT-CALL!
+   b0 FAILB !  e0 FAILE ! ;
+
+\ A hand names the input it reaches, kept where the type that hands keeps: an own copy keeps
+\ nothing by its cap but shares the kept type's block.
+: FLOW-WHY ( n -- n n ) {: k:n :}
+   k FLOW-MD@ {: md:n :}
+   md MD-LOOP-FACTS = IF md 0 EXIT THEN
+   md MD-FACT-INPUT =  md MD-FACT-PASSED = or 0= IF MD-FACT-UNSTATED 0 EXIT THEN
+   k FLOW-OWNER {: o:n :}
+   o 0 > IF
+      o Q>CAP QC-KEEPS and 0 <>
+      o Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-OF NS-KEPT = ELSE drop RES-FALSE THEN  or
+   ELSE RES-FALSE THEN {: kept:bool :}
+   kept IF MD-FACT-INPUT ELSE md THEN  k FLOW-TO ;
+
+SCRATCH{
+variable FLOW-HIT     \ the flow whose judgement failed first, -1 for none
+TABLE-BASE ORIG-SEEN-P   variable ORIG-SEEN-CAP   variable ORIG-SEEN-N   \ the terms a walk along flows met
+TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the walk that last met each term
+}SCRATCH
+: ORIG-START ( -- ) 0 ORIG-SEEN-N !  1 ORIG-MARK +! ;
+: ORIG-MARK-AT ( n -- ^n ) PAY {: i:n :}
+   ORIG-MARK-P ORIG-MARK-CAP i 1 + 1 ARENA-ENTRIES-ENSURE  i cells ORIG-MARK-P @ + ;
+: ORIG-SEEN? ( n -- bool ) ORIG-MARK-AT @ ORIG-MARK @ = ;
+\ The walk meets q, once.
+: ORIG-SEEN+ ( n -- ) {: q:n :}
+   q ORIG-SEEN? IF EXIT THEN
+   ORIG-MARK @ q ORIG-MARK-AT !
+   ORIG-SEEN-P ORIG-SEEN-CAP ORIG-SEEN-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   q ORIG-SEEN-N @ cells ORIG-SEEN-P @ + !  1 ORIG-SEEN-N +! ;
+: ORIG-SEEN@ ( n -- n ) cells ORIG-SEEN-P @ + @ ;
+\ Whether flow k hands what stands at from on to its to: a limit carries caps alone, and one
+\ its to owns rule C alone.
+: FACTS-FLOW? ( n -- bool ) {: k:n :}
+   k FLOW-OWNER FLOW-LIMIT <>  k FLOW-OWNER k FLOW-TO <>  and ;
+\ The flow term x owns whose from's facts or to's QXGA hold bits, -1 for none.
+: ORIGIN-OWNED ( n n -- n ) {: x:n bits:n :}
+   x 2 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+      1 -
+      dup FLOW-FROM Q>FACTS  over FLOW-TO Q>GOT or  bits and 0 <> IF EXIT THEN
+      2 FLOW-NEXT
+   REPEAT drop -1 ;
+\ Which of bits term x does not admit.
+: TERM-LACKS ( n n -- n ) {: x:n bits:n :}
+   x STATED-KEEPS? IF x Q-ADMITS invert ELSE x Q>CAP THEN bits and ;
+\ The term flow k first leads to from one met: what stands there may come to a type that
+\ lacks bits. 0 for none.
+: STEP-ON ( n n -- n ) {: k:n bits:n :}
+   k FLOW-FROM ORIG-SEEN? 0=  k FLOW-OWNER FLOW-RAN =  or IF 0 EXIT THEN
+   k FLOW-TO {: to:n :}   k FLOW-OWNER {: o:n :}
+   to ORIG-SEEN? 0=  to bits TERM-LACKS 0 <>  and IF to EXIT THEN
+   o 0 >  to Q>CAP QC-RUN and 0 <>  and 0= IF 0 EXIT THEN
+   o ORIG-SEEN? 0=  o bits TERM-LACKS 0 <>  and IF o ELSE 0 THEN ;
+\ Whether term x lacks bits by its own type or a call's: the word called holds what is past one.
+: LACKS-HERE? ( n n -- bool ) {: x:n bits:n :}
+   x bits TERM-LACKS 0 <>
+   x STATED-KEEPS?  x Q>CAP QC-SAVED and 0 <> or  x SELF-LINKED? or  and ;
+\ The term flow k first leads back to from one met, which had bits before it; 0 for none.
+: STEP-BACK ( n n -- n ) {: k:n bits:n :}
+   k FLOW-TO ORIG-SEEN? 0=  k FACTS-FLOW? 0=  or IF 0 EXIT THEN
+   k FLOW-FROM {: from:n :}
+   from ORIG-SEEN? 0=  from Q>FACTS bits and 0 <>  and IF from ELSE 0 THEN ;
+\ Whether term q is a literal's.
+: LITERAL? ( n -- bool ) {: q:n :}
+   BODY-N @ 1 + 1 ?do  i BODY-QUOT q = IF RES-TRUE unloop EXIT THEN  loop  RES-FALSE ;
+\ Whether bits stood at term x before any flow brought them there.
+: HAD-FIRST? ( n n -- bool ) {: x:n bits:n :}
+   x Q>GOT bits and 0 <>  x STATED-KEEPS? or  x LITERAL? or IF RES-TRUE EXIT THEN
+   x 1 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+      1 -
+      dup FACTS-FLOW?  over FLOW-FROM Q>FACTS bits and 0 <>  and IF drop RES-FALSE EXIT THEN
+      1 FLOW-NEXT
+   REPEAT drop RES-TRUE ;
+\ The later of two flows by the place of their pairs, an own copy's flows being made where
+\ its rows are first read; -1 is before every flow.
+: LATER-FLOW ( n n -- n ) {: j:n k:n :}
+   j 0 < IF k EXIT THEN   k 0 < IF j EXIT THEN
+   j FLOW-AT 6 cells + @  k FLOW-AT 6 cells + @  > IF j ELSE k THEN ;
+\ The earliest flow step leads on by, and the term it leads to; -1 and 0 for none.
+: NEXT-STEP ( n [ n n -- n ] -- n n ) {: bits:n step :}
+   -1  FLOW-N @ FLOW-BASE @ ?do
+      i bits step execute 0 <> IF  dup 0 <  over i LATER-FLOW i <>  or IF drop i THEN  THEN
+   loop
+   dup 0 < IF 0 ELSE dup bits step execute THEN ;
+\ The flow that first joined term x to one that ends holds of, the latest of those on the
+\ way, and that term; -1 and x where none does or x itself does.
+: FIRST-JOIN ( n n [ n n -- n ] [ n n -- bool ] -- n n )
+   {: x:n bits:n step ends :}
+   ORIG-START  -1 x BEGIN
+      dup ORIG-SEEN+
+      dup bits ends execute 0=
+   WHILE
+      drop  bits step NEXT-STEP
+      dup 0= IF 2drop drop  -1 x EXIT THEN
+      -rot LATER-FLOW swap
+   REPEAT ;
+\ Names the flow that first joined what had bits to what lacks them, where a judgement at
+\ once would have failed.
+: FLOW-ORIGIN ( n n n -- n n n ) {: k:n x:n bits:n :}
+   x 0= IF k dup FLOW-WHY EXIT THEN
+   x bits [: STEP-BACK ;] [: HAD-FIRST? ;] FIRST-JOIN {: back:n had:n :}
+   had bits [: STEP-ON ;] [: LACKS-HERE? ;] FIRST-JOIN drop
+   dup 0 < IF drop back THEN  dup 0 < IF drop k THEN {: at:n :}
+   had Q>GOT bits and 0 <> IF
+      had bits ORIGIN-OWNED {: j:n :}
+      j 0 >= IF at j LATER-FLOW  MD-FACT-UNSTATED  j FLOW-FROM EXIT THEN
+   THEN
+   at dup FLOW-WHY ;
+
+\ Flow k brought has to want, which admits wf: judged as a kept pair where the flow was made,
+\ for reason md naming term named.
+: FLOW-JUDGE ( n n n n n n n -- ) {: k:n got:n want:n has:n wf:n md:n named:n :}
+   UOK @ {: was:bool :}
+   got want has wf QK-KEPT  named md Q-JUDGE
+   {: h:n w:n due:n stated:n lacked:bool leaves:bool left:bool opaque:bool later:bool entry:bool ft:n :}
+   UOK @ 0= IF was IF k FLOW-HIT ! THEN EXIT THEN
+   opaque IF k DW-QUOT FLOW-CALL-LEFT ELSE due 0 <> IF got want h w md 0 0 DUE-PUT THEN THEN
+   entry IF CTL-ENTRY k FLOW-BODY BODY-CHARGE THEN ;
+
+\ The flow from x whose run would charge an owner that lacks bits, -1 for none.
+: RUN-LACKED ( n n -- n ) {: x:n bits:n :}
+   x 0 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+      1 -
+      dup FLOW-OWNER 0 >  over FLOW-TO Q>CAP QC-RUN and 0 <>  and IF
+         dup FLOW-OWNER bits TERM-LACKS 0 <> IF EXIT THEN
       THEN
-      entry IF CTL-ENTRY INH-ADD THEN
-      handed IF
-         got Q>FACTS FACTS-AGAIN {: run:n :}
-         run KEPT-RUN @ FACTS-JOIN KEPT-RUN !
-         run CTL-STATABLE and KEPT-WANT @ invert and 0 <> IF got KEPT-RUN-T ! THEN
+      0 FLOW-NEXT
+   REPEAT drop -1 ;
+
+\ Judges x, unless a stated cap keeps it, by what its cap lacks; a fact only the end or the
+\ run settles, carried by flow k, makes a due check or leaves the call to the run.
+: FLOW-LACKS ( n n n n -- ) {: k:n x:n md:n named:n :}
+   x STATED-KEEPS? IF EXIT THEN
+   x Q>CAP CTL-STATABLE and {: lack:n :}   x Q>FACTS {: f:n :}
+   CTL-RECURSES CTL-OPAQUE or {: late:n :}
+   \ Only the late facts flow k carries count; x's others were judged where they reached it.
+   k FLOW-FROM Q>FACTS  x k FLOW-OWNER = IF k FLOW-TO Q>GOT or THEN  late and {: lf:n :}
+   lack 0=  f lack and 0=  lf 0= and  or IF EXIT THEN
+   k k FLOW-FROM k FLOW-TO  f late invert and lf or
+   f CTL-STATABLE or lack invert and late invert and  md named FLOW-JUDGE
+   UOK @ IF EXIT THEN
+   \ Where a run bounds x, its owner does more than it may, whichever came to x first.
+   x FACT-HIT @ RUN-LACKED {: j:n :}
+   j 0 < IF x FACT-SUBJECT ! EXIT THEN
+   MD-FACT-UNSTATED FACT-KIND !  x FACT-TERM !  f FACT-HANDED !  j FLOW-OWNER FACT-SUBJECT ! ;
+
+\ An own side takes the other's facts; two stated sides state the same. An own from may
+\ still lack facts the flow back brings.
+: FLOW-SAME ( n n n -- ) {: k:n from:n to:n :}
+   from Q>CAP QC-OWN and 0 <> {: own:bool :}
+   own  to Q>CAP QC-KEEPS and 0 <>  and IF k from to from Q>FACTS to Q-ADMITS k FLOW-WHY FLOW-JUDGE EXIT THEN
+   to Q>CAP QC-OWN and 0 <> IF from FLOW-FACTS to FACTS-RAISE  k to k FLOW-WHY FLOW-LACKS EXIT THEN
+   from to  from Q>FACTS  own IF to Q>FACTS or THEN  to Q>FACTS  QK-INV  0 0 Q-JUDGE
+   {: h:n w:n due:n stated:n lacked:bool leaves:bool left:bool opaque:bool later:bool entry:bool ft:n :}
+   UOK @ 0= IF EXIT THEN
+   opaque IF k DW-QUOT FLOW-CALL-LEFT EXIT THEN
+   later IF h CTL-RECURSES and 0 <> IF from to ELSE to from THEN MD-FACT-EXTRA DUE+ THEN ;
+
+\ The facts stated by the own inputs that may stand at term q, which FLOW-FACTS keeps
+\ off the flows.
+: OWN-REACH ( n -- n ) {: q:n :}
+   ORIG-START  q ORIG-SEEN+
+   0 0 BEGIN dup ORIG-SEEN-N @ < WHILE
+      dup ORIG-SEEN@ {: x:n :}
+      swap x OWN-STATED or swap
+      x STATED-KEEPS? 0= IF
+         x 1 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+            1 -
+            dup FACTS-FLOW?  over FLOW-ROLE@ FLOW-INV and 0= and IF
+               dup FLOW-FROM ORIG-SEEN+
+            THEN
+            1 FLOW-NEXT
+         REPEAT drop
       THEN
-      stores join or  UNIFY-KIND @ UK-LOOP <> and  runs or IF
-         g w WIDEN  UNIFY-KIND @ UK-JOIN = IF w g WIDEN THEN
+      1 +
+   REPEAT drop ;
+
+\ A fact to does not admit leaves the call to the run: the load rejects a left quotation its
+\ callee keeps, so one it accepts is run, and no effect says how often.
+: FLOW-LEFT-JUDGE ( n n n -- ) {: k:n from:n to:n :}
+   from to  from Q>FACTS  from OWN-REACH or  to Q>FACTS  QK-KEPT QM-LEFT or  0  k FLOW-MD@  Q-JUDGE
+   {: h:n w:n due:n stated:n lacked:bool leaves:bool left:bool opaque:bool later:bool entry:bool ft:n :}
+   UOK @ 0= IF EXIT THEN
+   left opaque or IF k DW-QUOT FLOW-CALL-LEFT  to RUN-MARK THEN ;
+
+\ C, once to may be run or where owner is to: owner takes what from handed and to's QXGA,
+\ never to's stated facts; a quotation owner's lack then bounds from.
+: FLOW-CHARGE ( n -- ) {: k:n :}
+   k FLOW-FROM {: from:n :}   k FLOW-TO {: to:n :}   k FLOW-OWNER {: owner:n :}
+   owner 0=  owner FLOW-LIMIT = or  to Q>CAP QC-RUN and 0=  owner to <> and  or IF EXIT THEN
+   owner -1 = IF from FLOW-FACTS to Q>GOT or FACTS-AGAIN k FLOW-BODY BODY-CHARGE EXIT THEN
+   from Q>FACTS to Q>GOT or FACTS-AGAIN {: f:n :}
+   f owner GOT-RAISE
+   owner Q>CAP QC-KEEPS and 0 <> IF k from owner f owner Q-ADMITS MD-FACT-UNSTATED from FLOW-JUDGE
+   ELSE f owner FACTS-RAISE  k owner MD-FACT-UNSTATED from FLOW-LACKS THEN
+   UOK @ 0= IF f FACT-HANDED ! EXIT THEN
+   owner Q>CAP CTL-STATABLE and  from CAP-RAISE  k from  k FLOW-WHY FLOW-LACKS ;
+
+\ The body of run flow k takes the facts its run has not charged. How often the run meets
+\ one is unknown.
+: FLOW-LATE ( n -- ) {: k:n :}
+   k FLOW-FROM Q>FACTS  k FLOW-TO Q>FACTS invert and {: late:n :}
+   late 0= IF EXIT THEN
+   late CTL-OPAQUE and 0 <>  k FLOW-ROLE@ FLOW-LEFT and 0 <>  and IF k DW-CATCH FLOW-CALL-LEFT THEN
+   late k FLOW-TO FACTS-RAISE  late FACTS-AGAIN k FLOW-BODY BODY-CHARGE ;
+
+\ The file header's rules F, B and C on flow k; only C on one its target owns.
+: FLOW-APPLY ( n -- ) {: k:n :}
+   k FLOW-FROM {: from:n :}   k FLOW-TO {: to:n :}   k FLOW-OWNER {: owner:n :}
+   owner FLOW-RAN = IF k FLOW-LATE EXIT THEN
+   owner to = IF k FLOW-CHARGE EXIT THEN
+   \ F: what stands at from may stand at to.
+   owner FLOW-LIMIT <> IF
+      k FLOW-ROLE@ FLOW-INV and 0 <> IF k from to FLOW-SAME ELSE
+         to STATED-KEEPS? IF k from to from Q>FACTS to Q-ADMITS k FLOW-WHY FLOW-JUDGE
+         ELSE
+            \ A left flow judges what arrives before to takes it.
+            k FLOW-ROLE@ FLOW-LEFT and 0 <> IF k from to FLOW-LEFT-JUDGE  UOK @ 0= IF EXIT THEN THEN
+            from FLOW-FACTS to FACTS-RAISE  k to  k FLOW-WHY FLOW-LACKS
+         THEN
       THEN
-      meet  UNIFY-KIND @ UK-LOOP <> and IF
-         w g NARROW  UNIFY-KIND @ UK-JOIN = IF g w NARROW THEN
+      UOK @ 0= IF EXIT THEN
+   THEN
+   \ B: what from may come to bounds it.
+   to Q>CAP CTL-STATABLE QC-RUN or and  from CAP-RAISE  k from  k FLOW-WHY FLOW-LACKS
+   UOK @ 0= IF EXIT THEN
+   k FLOW-CHARGE ;
+
+\ Every flow from or into term q, and rule C of every flow q owns: what q lacks bounds
+\ those flows whether its cap or their run arrives first.
+: FLOW-TERM ( n -- ) {: q:n :}
+   q 0 FLOW-HEAD BEGIN dup FLOW-BASE @ >  UOK @ and WHILE 1 - dup FLOW-APPLY 0 FLOW-NEXT REPEAT drop
+   q 1 FLOW-HEAD BEGIN dup FLOW-BASE @ >  UOK @ and WHILE 1 - dup FLOW-APPLY 1 FLOW-NEXT REPEAT drop
+   q 2 FLOW-HEAD BEGIN dup FLOW-BASE @ >  UOK @ and WHILE 1 - dup FLOW-CHARGE 2 FLOW-NEXT REPEAT drop ;
+
+\ Trail entry i: a term's facts, QXGA or cap rose, or a flow was added.
+: FLOW-ENTRY ( n -- ) {: i:n :}
+   i cells TRAIL + @ {: e:n :}   e 15 and {: tag:n :}
+   tag 10 =  tag 11 = or IF e 4 rshift TAG-SHIFT lshift T-QUOT or FLOW-TERM EXIT THEN
+   e 4 rshift 4 - {: c:n :}
+   tag 9 =  c 0 >= and  c 7 mod 5 = and IF c 7 / TAG-SHIFT lshift T-QUOT or FLOW-TERM EXIT THEN
+   tag 9 =  e 4 rshift 2 = and IF
+      i cells TRAIL-OLD + @ dup FLOW-BASE @ >= IF FLOW-APPLY ELSE drop THEN
+   THEN ;
+
+\ Until nothing moves or a judgement fails (UOK). A trial's undo takes FLOW-DONE back, as the
+\ trail records it.
+: FLOW-CLOSE ( -- )
+   FLOW-DONE @ TRAIL-N @ min {: i0:n :}
+   i0 TRAIL-N @ = IF i0 FLOW-DONE ! EXIT THEN
+   FLOW-DONE @ 3 9 TRAIL-LINK
+   i0 BEGIN dup TRAIL-N @ <  UOK @ and WHILE dup FLOW-ENTRY 1 + REPEAT
+   FLOW-DONE ! ;
+
+\ Cell k of q's open takes v, trailed.
+: OPEN-CELL! ( n n n -- ) {: v:n q:n j:n :}
+   q PAY 5 * j + {: k:n :}
+   k OPEN-CELL @  k 6 CELL-TRAIL-ID  9 TRAIL-LINK  v k OPEN-CELL ! ;
+
+\ Own copies of the original's rows, one level, replace them when first read. Their flows take the
+\ md, role, body and span of q's copy flow and are applied at once, as if made at its bind.
+: Q-OPEN ( n -- ) {: q:n :}
+   q PAY cells QXOA + @ {: held:n :}
+   held 1 < IF EXIT THEN
+   held 4 / 1 - {: k:n :}   held 4 mod 1 - {: pol:n :}
+   q Q-ORIGIN {: s:n :}
+   s Q>DIN {: sdin:n :}   s Q>DOUT {: sdout:n :}   s Q>RIN {: srin:n :}   s Q>ROUT {: srout:n :}
+   FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}   CUR-BODY @ {: body:n :}
+   FAILB @ {: b:n :}   FAILE @ {: e:n :}
+   k FLOW-MD@ FLOW-MD !  k FLOW-ROLE@ FLOW-ROLE !  k FLOW-BODY CUR-BODY !
+   k FLOW-AT 6 cells + @ FAILB !  k FLOW-AT 7 cells + @ FAILE !
+   FLOW-N @ {: k0:n :}
+   sdin pol negate s COPY-OWN OWN-COPIES {: din:n :}   sdout pol OWN-TERM {: dout:n :}
+   srin pol negate s COPY-OWN OWN-COPIES {: rin:n :}   srout pol OWN-TERM {: rout:n :}
+   din q 0 OPEN-CELL!  dout q 1 OPEN-CELL!  rin q 2 OPEN-CELL!  rout q 3 OPEN-CELL!  held negate q 4 OPEN-CELL!
+   k0 BEGIN dup FLOW-N @ <  UOK @ and WHILE dup FLOW-APPLY 1 + REPEAT drop
+   md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b FAILB !  e FAILE ! ;
+: Q-OPEN-INSTALL ( -- ) [: Q-OPEN ;] is Q-OPEN-XT ;
+Q-OPEN-INSTALL
+
+\ Flows from g to each quotation in type t with g's block.
+: RETURNS-FLOW* ( n n -- ) {: t:n g:n :}
+   t E-RES {: x:n :}
+   x TAG T-STALE = IF x STALE>INNER g TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER g TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      x Q>BLOCK T-RES  g Q>BLOCK T-RES = IF g x 0 FLOW-ADD THEN EXIT
+   THEN
+   x TAG T-PARAM <> IF EXIT THEN
+   x 0 TWALK-PASSED? IF EXIT THEN
+   0 BEGIN dup x PARAM>ARGC < WHILE
+      x over PARAM>ARG g TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      1 +
+   REPEAT drop
+   x 0 TWALK-PASS ;
+
+\ A callable value may return g, which it is handed: each of its outputs, up to the
+\ cells it was given, with g's block takes g, not the facts its input states.
+: RETURNS-FLOW ( n -- ) {: g:n :}
+   TWALK-RESET
+   RET-ROW @ BEGIN R-RES dup TAG S-PUSH = WHILE
+      dup RET-FROM @ ROW-NODE-IN? IF drop EXIT THEN
+      dup P>TYPE g RETURNS-FLOW*
+      P>REST
+   REPEAT drop ;
+
+\ A join's got is the meet (CELL-COPIES), so want flows into it. A meet hands nothing and
+\ takes no owner.
+: QUOT-FLOWS ( n n n n -- ) {: g:n w:n kind:n owner:n :}
+   \ What a loop's back edge carries the body hands to the start, which may be its caller's.
+   kind QK-BACK QK? IF g w  kind QM-MET and 0 <> IF 0 ELSE -1 THEN  FLOW+ EXIT THEN
+   kind QK-JOIN QK?  kind QK-MEET QK? or  UNIFY-KIND @ UK-JOIN = and IF w g 0 FLOW+ EXIT THEN
+   kind Q-INV? IF
+      FLOW-ROLE @ {: r:n :}   FLOW-MD @ {: md:n :}   r FLOW-INV or FLOW-ROLE !
+      g w owner FLOW+
+      \ What w's side stores through a pointer it is handed is kept there, not handed.
+      md MD-LOOP-FACTS <> IF MD-FACT-UNSTATED FLOW-MD ! THEN
+      w g 0 FLOW+  r FLOW-ROLE !  md FLOW-MD ! EXIT
+   THEN
+   g w  kind QK-MEET QK? IF 0 ELSE owner THEN  FLOW+ ;
+
+\ Whether a pair at role is at an input of a callable value, which a literal's body or a
+\ join may run or keep.
+: CALL-INPUT? ( n -- bool ) {: role:n :}
+   RET-QUOT @ 0 <>  RET-ROW @ 0 <> and  role RET-ROLE @ xor ROLE-NEG and 0= and ;
+
+\ The pair's role as a quotation pair takes it, and whether its second term is known only
+\ as a variable.
+: PAIR-ROLE ( -- n bool )
+   CUR-ROLE @ ROLE-VAR and 0 <>  CUR-STRICT @ 0=  and {: tvar:bool :}
+   CUR-ROLE @  tvar IF ROLE-D1 ROLE-D2 or invert and THEN  tvar ;
+\ The type whose input the pair's first term is (PAIR-OWNER); the body hands a call its inputs.
+: HAND-OWNER ( n -- n ) {: role:n :}
+   CUR-QUOT @ 0 > IF CUR-QUOT @ EXIT THEN
+   CUR-QUOT @ 0=  UNIFY-KIND @ UK-CALL = and  role ROLE-D2 and 0 <> and IF -1 ELSE 0 THEN ;
+: PAIR-HANDS? ( bool n n -- bool ) {: tvar:bool role:n kr:n :}
+   tvar  role ROLE-MEET and 0 <>  or 0=  kr 0 <> and  role kr xor ROLE-NEG and 0 <> and ;
+
+\ Terms a and b of one unknown type pair: the flows a quotation pair here adds wait
+\ until the type is known. The pair judges nothing, as neither side states a fact.
+: WAIT-PAIR ( n n -- ) {: a:n b:n :}
+   a PLACE-OF b PLACE-OF = IF EXIT THEN
+   PAIR-ROLE {: role:n tvar:bool :}
+   role KEPT-ROLE @ KEPT-MD FLOW-MD !  role FLOW-ROLE !
+   a b  role 0  tvar role KEPT-ROLE @ PAIR-HANDS?  PAIR-KIND  role HAND-OWNER  QUOT-FLOWS ;
+
+\ UNIFY-GEN moves on entry and exit, as no stamp holds what a pair changes. A ROLE-VAR pair
+\ joins: what holds the value bounds it.
+: QUOT-PAIR-AS ( n n bool -- n n n n )
+   {: got:n want:n as-kept:bool :}
+   PAIR-ROLE {: role:n tvar:bool :}   role ROLE-FLIP {: flip:n :}
+   USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
+   KEPT-ROLE @ {: kr0:n :}
+   RET-ROW @ {: rr0:n :}   RET-FROM @ {: rf0:n :}   RET-ROLE @ {: rl0:n :}   RET-QUOT @ {: rq0:n :}
+   role HAND-OWNER {: owner:n :}
+   1 UNIFY-GEN +!
+   role ROLE-D1 ROLE-D2 or and  ROLE-D1 ROLE-D2 or = {: inv:bool :}
+   want Q>BLOCK T-RES {: b:n :}
+   inv 0=  role ROLE-D2 and 0 <> and IF
+      role ROLE-NEG and 0= UNIFY-KIND @ UK-COERCE = and  as-kept or IF NS-KEPT ELSE
+         \ Keeping is want's cap; the block's scope says only whether its slot is left.
+         want Q>CAP QC-KEEPS and 0 <> IF NS-KEPT ELSE
+            b ISVAR IF b PAY NSCOPE-OF NS-LEFT = IF NS-LEFT ELSE 0 THEN ELSE 0 THEN
+         THEN
+         \ A named word's returned input is kept; a callable value's flows to its output.
+         dup 0= IF want role RETURNED?  rq0 0= and IF drop NS-KEPT THEN THEN
       THEN
-      back IF got Q>FACTS CTL-STATABLE invert and  want Q>FACTS or  want TRAIL-FACTS! THEN
-      \ The load rejects a left quotation its callee keeps, so one it accepts is
-      \ run. No effect says how often a callee runs its input.
-      runs left or  role ROLE-D2 and 0 <> and  INPUT-KIND? and IF
-         got Q>FACTS FACTS-AGAIN INH-ADD
+   ELSE 0 THEN {: keeps:n :}
+   role CALL-INPUT? {: cpos:bool :}
+   tvar role kr0 PAIR-HANDS? {: hands:bool :}
+   \ An own input the body has not kept yet may be kept later in the walk.
+   as-kept inv or 0=  role ROLE-D2 and 0 <> and  keeps NS-KEPT <> and
+   dup IF b OWN-INPUT? and THEN {: maybe:bool :}
+   role keeps hands PAIR-KIND
+   maybe IF QM-MAYBE or THEN {: kind:n :}
+   want Q>FACTS {: wf0:n :}
+   kind QM-MAYBE and 0 <> IF
+      UOK @ {: uok:bool :}
+      got want PAIR  U-TRIAL  0 FACT-HIT !
+      got want RES-TRUE RECURSE {: th:n thas:n tmd:n tterm:n :}
+      \ Keeping want is judged on the flows it moves too, a hand charged to want among them:
+      \ a fact any of them rejects is the trial's rejection.
+      UOK @ 0=  FACT-HIT @ 0 <> and IF
+         th KT-REJECT or  thas FACT-HIT @ or  FACT-KIND @  FACT-TERM @
+      ELSE th thas tmd tterm THEN
+      U-UNFAIL  RES-FALSE ;U-TRIAL  UNPAIR 2drop  uok UOK !
+   ELSE 0 0 0 0 THEN {: kh:n khas:n kmd:n kterm:n :}
+   as-kept UOK @ and {: judged:bool :}
+   role kr0 KEPT-MD {: md:n :}
+   kind QK-KEPT QK?  kind QK-STORED QK? or IF role KEPT-ROLE ! THEN
+   \ What stands at a kept want is judged by what its type states. What a keeper hands a
+   \ quotation's input flows there and is not judged by it.
+   as-kept IF QC-KEEPS want CAP-RAISE ELSE
+      kind QK-KEPT QK?  kind QM-LEFT and 0=  and  cpos 0= and  role ROLE-NEG and 0= and IF
+         want KEPT-CAP want CAP-RAISE
       THEN
    THEN
+   got want role HOLD-PUSH {: g:n w:n :}
+   g Q>DOUT RET-ROW !  w Q>DIN RET-FROM !  flip RET-ROLE !  -1 RET-QUOT !
+   w PAIR-OWNER !  w Q>DIN g Q>DIN flip PAIR-QUOT
+   0 PAIR-OWNER !  g Q>DOUT w Q>DOUT role PAIR-QUOT
+   w PAIR-OWNER !  w Q>RIN g Q>RIN flip PAIR-QUOT
+   0 PAIR-OWNER !  g Q>ROUT w Q>ROUT role PAIR-QUOT
+   md FLOW-MD !  role  kind QM-LEFT and 0 <> IF FLOW-LEFT or THEN  FLOW-ROLE !
+   g w kind owner QUOT-FLOWS  role FLOW-ROLE !
+   g w BLOCK-PAIR   base U-DRAIN-XT
+   rr0 RET-ROW !  rf0 RET-FROM !  rl0 RET-ROLE !  rq0 RET-QUOT !
+   kr0 KEPT-ROLE !
+   UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and IF
+      md FLOW-MD !  role FLOW-ROLE !  g RETURNS-FLOW
+   THEN
+   UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
+   \ The flows judge the pair; as kept it is judged here, for the trial's answer.
+   as-kept IF
+      got Q>FACTS {: has:n :}   want Q-ADMITS {: wf:n :}
+      got want has wf kind  md MD-FACT-UNSTATED <> IF want ELSE 0 THEN  md Q-JUDGE
+   ELSE got Q>FACTS want Q>FACTS 0 0 RES-FALSE RES-FALSE RES-FALSE RES-FALSE RES-FALSE RES-FALSE 0 THEN
+   {: has:n wf:n due:n stated:n lacked:bool leaves:bool left:bool opaque:bool later:bool entry:bool fterm:n :}
+   UOK @  kind QM-MAYBE and 0 <> and  kh 0 <> and IF got want khas wf0 kmd kterm kh DUE-PUT THEN
    HOLD-CLOSE
    1 UNIFY-GEN +!
    judged IF
@@ -6645,7 +7873,7 @@ variable SGIN   variable SGOUT
       due 0 <> IF KT-DUE or THEN
       leaves IF KT-LEFT or THEN
    ELSE 0 THEN
-   has  role kr0 KEPT-MD  fterm ;
+   has  md  fterm ;
 
 : QUOT-PAIR ( n n -- ) RES-FALSE QUOT-PAIR-AS 2drop 2drop ;
 
@@ -6659,7 +7887,8 @@ variable SGIN   variable SGOUT
    oka okb and ;
 
 
-\ CUR-ROLE takes bits 0-2, 8 (ROLE-VAR) and 9 (ROLE-MEET); bits 3-7 are the flags.
+\ CUR-ROLE takes bits 0-2, 8 (ROLE-VAR) and 9 (ROLE-MEET); bits 3-7
+\ are the flags.
 : U-CTX ( -- n )
    CUR-ROLE @
    POINTEE? IF 8 or THEN  CUR-QUOT @ IF 16 or THEN
@@ -6675,9 +7904,6 @@ variable SGIN   variable SGOUT
    UNIFY-GEN @ pid cells PARAMUG + !  b pid cells PARAMUB + !
    ctx pid cells PARAMUC + !  CUR-LIT @ pid cells PARAMUL + ARENA-CELL!
    RES-FALSE ;
-
-\ The latest call's expected row and its callee's output row.
-variable CALL-WANT   variable CALL-RET
 
 \ Whether this call's inputs bound variable v's chain to a type.
 : CALL-VAR? ( n -- bool ) {: v:n :}
@@ -6704,12 +7930,20 @@ variable CALL-WANT   variable CALL-RET
       b T-PROV? 0= IF EXIT THEN
       b T-RES ISVAR 0=  b CALL-VAR? 0=  and IF EXIT THEN
    THEN
-   CUR-ROLE @ ROLE-VAR or CUR-ROLE ! ;
+   CUR-ROLE @ ROLE-VAR or  CUR-ROLE ! ;
 
 \ Unbinds var id, trailing its link and its TVP bits.
 : TV-UNLINK ( n -- ) {: id:n :}
    id TV-LINK  id 12 TRAIL-LINK   id TV-HOW  id 14 TRAIL-LINK
    0 id cells TVT + ! ;
+\ Unbinds var id for a term of another type: its open places wait to open on that one.
+: TV-REOPEN ( n -- ) {: id:n :}
+   id TV-UNLINK
+   id cells TVL + @ BEGIN dup 0 <> WHILE
+      dup 1 - TAG-SHIFT lshift T-PLACE or {: p:n :}
+      p PLACE-POL POL-FLOW <>  p PLACE-EXP 0 <> and IF -1 p PLACE-EXP! THEN
+      PLACE-NEXT
+   REPEAT drop ;
 
 \ A rejection names a chain by its end's letter: end variable e takes the
 \ letter of var id when id is the older and has one, trailed.
@@ -6718,17 +7952,43 @@ variable CALL-WANT   variable CALL-RET
    id TVS@  e TVS@ = IF EXIT THEN
    e TVS@ e 15 TRAIL-LINK  id TVS@ e TVS! ;
 
-\ a's variable when first, else b's, takes the other term, or the chain end e this
-\ call bound, to follow its later moves; unbound meanwhile, e takes its limits.
+\ Whether the variable is a value of unknown type meeting quotation type t outside a
+\ join: the first term, or the second at an input position (ROLE-NEG), as pairs swap there.
+: OWN-BIND? ( n n -- bool ) {: t:n mask:n :}
+   CUR-ROLE @ ROLE-NEG and 0 <> IF ROLE-D1 ELSE ROLE-D2 THEN {: side:n :}
+   mask side <>  CUR-ROLE @ ROLE-D1 and 0 <>  or IF RES-FALSE EXIT THEN
+   JOIN-KIND? IF RES-FALSE EXIT THEN
+   t T-RES TAG T-QUOT = ;
+
+\ The variable takes chain end e, to follow its later moves; with a place before e, the
+\ variable bound to that place.
 : U-BIND ( n n bool -- ) {: a:n b:n first:bool :}
    a T-RES b T-RES {: x:n y:n :}
    first IF x PAY b ROLE-D2 ELSE y PAY a ROLE-D1 THEN {: id:n t:n mask:n :}
-   t CALL-VAR? {: end:bool :}
-   end IF t T-BIND-END ELSE t T-RES THEN {: u:n :}
+   first IF a ELSE b THEN {: side:n :}
+   side t APART-COPY {: c:n :}
+   c 0 <> IF
+      id c TY-OCC? IF x y U-FAIL EXIT THEN
+      id c RAW-BLOCK? IF x y U-FAIL EXIT THEN
+      c id mask TV-TAKE
+      UOK @ IF  t T-RES ISVAR IF id t T-RES PAY TVS-JOIN THEN  a b PAIR THEN EXIT
+   THEN
+   t mask OWN-BIND? IF
+      CUR-ROLE @ ROLE-NEG and 0 <> IF 1 ELSE -1 THEN {: dir:n :}
+      t T-RES dir OWN-TERM {: own:n :}
+      own t T-RES dir OWN-FLOW
+      id own TY-OCC? IF x y U-FAIL EXIT THEN
+      id own RAW-BLOCK? IF x y U-FAIL EXIT THEN
+      own id mask TV-TAKE EXIT
+   THEN
+   t CALL-VAR? {: moves:bool :}
+   moves IF t T-VAR-END ELSE t WAIT-NODE THEN {: u:n :}
+   moves IF u t T-BIND-END = ELSE RES-FALSE THEN {: end:bool :}
    t T-RES  end IF u PAY TV-HOW  u PAY TV-UNLINK ELSE 0 THEN {: ty:n how:n :}
    id u TY-OCC? IF x y U-FAIL ELSE
    id u RAW-BLOCK? IF x y U-FAIL ELSE
-      u id mask TV-BIND  u ISVAR IF id u PAY TVS-JOIN THEN THEN THEN
+      u id mask TV-BIND  t T-RES ISVAR IF id t T-RES PAY TVS-JOIN THEN
+   THEN THEN
    end 0= IF EXIT THEN
    u PAY {: e:n :}
    e ty TY-OCC? IF x y U-FAIL EXIT THEN
@@ -6747,7 +8007,7 @@ variable CALL-WANT   variable CALL-RET
    2dup {: a:n b:n :}
    T-RES swap T-RES swap
    2dup NO-SCOPE-PAIR? 0= IF STORE-HIT SCOPE-HIT ! U-FAIL EXIT THEN
-   2dup = IF 2drop EXIT THEN
+   2dup = IF drop ISVAR IF a b WAIT-PAIR THEN EXIT THEN
    2dup SCOPE-INTRO-READY? IF SCOPE-INTRO-PAIR-XT EXIT THEN
    2dup FORALL-OPEN-READY? IF FORALL-OPEN-XT EXIT THEN
    over TAG T-STALE =  over TAG T-STALE =  and IF
@@ -6809,7 +8069,7 @@ variable CALL-WANT   variable CALL-RET
 \ a rejected bind starts the failing step past the unlink: the view shows v unbound.
 : U-REBIND ( n n n -- ) PAY {: a:n b:n id:n :}
    id TV-HOW {: how:n :}
-   id TV-UNLINK  TRAIL-N @ {: moved:n :}  0 CUR-LIT !
+   id TV-REOPEN  TRAIL-N @ {: moved:n :}  0 CUR-LIT !
    a b  a T-RES id MK-VAR =  U-BIND
    UOK @ 0= IF moved STEP-MARK ! EXIT THEN
    how TVP-TURN-UP TVP-TURN-DOWN or and  id TV-HOW or  id cells TVP + ARENA-CELL!
@@ -6819,11 +8079,12 @@ variable CALL-WANT   variable CALL-RET
 \ judged again: the undo took back the mark and RAW-CELL it raised.
 : REBIND-AGAIN ( n -- ) REBIND-WIDTH * cells REBINDS @ + {: e:^ :}
    e @ {: id:n :}   e cell+ @ {: link:n :}
-   id TV-UNLINK
+   id TV-REOPEN
    id link 1 - RAW-BLOCK? IF id MK-VAR link 1 - U-FAIL THEN
    id 0 TRAIL-PUSH  link id cells TVT + !
    e 2 cells + @ id cells TVP + ARENA-CELL!
    link 1 - dup ISVAR IF id swap PAY TVS-JOIN ELSE drop THEN
+   id MK-VAR PLACES-OPEN
    id REBIND-NOTE ;
 
 \ Pairs a with b; where that fails, v, the variable one of them ends in, may
@@ -6831,11 +8092,15 @@ variable CALL-WANT   variable CALL-RET
 : U-MOVE ( n n n -- ) {: a:n b:n v:n :}
    a T-RES b T-RES  CUR-STRICT @ 0 <>  CUR-LIT @ {: x:n y:n fix:bool lit:n :}
    1 USP +!  USP @ {: base:n :}   U-TRIAL
+   FACT-HIT @ {: hit0:n :}  0 FACT-HIT !
    a b U-TERMS  base U-DRAIN-XT
+   FACT-HIT @ 0 <> {: facts:bool :}  facts 0= IF hit0 FACT-HIT ! THEN
    UOK @ IF RES-TRUE ;U-TRIAL  -1 USP +! EXIT THEN
-   \ A strict side's value is v's type: v takes it, fixed for the call. Another
-   \ move is made only where v strictly rises; one not made reports the try's failure.
-   U-UNDO  fix IF RES-TRUE ELSE  -1 USP +!  y x TERM-UNDER?  1 USP +!  THEN  dup UOK !
+   \ A strict side's value is v's type, fixed for the call; another move is made only where v strictly
+   \ rises. A fact failure moves nothing: v bound wider meets the same limit along the flows.
+   U-UNDO  facts IF RES-FALSE ELSE
+      fix IF RES-TRUE ELSE  -1 USP +!  y x TERM-UNDER?  1 USP +!  THEN
+   THEN  dup UOK !
    dup IF U-UNFAIL THEN  RES-TRUE ;U-TRIAL  0= IF EXIT THEN
    UNPAIR 2drop
    y v T-RES = 0= IF v y v U-REBIND EXIT THEN
@@ -6913,10 +8178,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 
 : U-TYPE ( n n -- ) {: a:n b:n :}
    MOVE-TRY @ IF a b U-TERMS EXIT THEN
-   b CALL-VAR? {: bound:bool :}
-   CALL-TYPE @ {: outer:n :}
-   bound IF b T-RES CALL-TYPE ! THEN
-   a b bound U-VAR-TYPE  outer CALL-TYPE ! ;
+   a b  b CALL-VAR? U-VAR-TYPE ;
 
 
 : LOGHID-FAMILY? ( n n -- bool ) {: th:n tl:n :}
@@ -7046,11 +8308,11 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    b STALE-ROW? IF b STALE>INNER R-RES a = IF b JOIN-FACTS @ ROW-VIEW-AT dup EXIT THEN THEN
    a b ;
 
-\ Cell types a and b, each with quotations of its own where they differ, which
-\ the join then widens.
+\ Values that meet, meet at a term of their own: each flows into it by polarity and none into
+\ another. The join meets b's at a's, the row it keeps.
 : CELL-COPIES ( n n -- n n ) {: a:n b:n :}
-   a T-RES b T-RES = IF a b EXIT THEN
-   a QUOTS-OWN  b QUOTS-OWN ;
+   a T-RES b T-RES = IF a PLACE-OF b PLACE-OF = IF a b EXIT THEN THEN
+   a 1 OWN-TERM  b 1 OWN-TERM ;
 
 \ The fact quotation facts pa and pb join to: an own term on pa's rows that throws
 \ if either does, keeps what both keep and may return; 0 unless both are CP-QUOT.
@@ -7102,13 +8364,49 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : UPOS-REST ( n -- n ) dup UPOS-SPINE? IF 1 - THEN ;
 : UPOS-TYPE ( n -- n ) dup UPOS-SPINE? IF negate 2 - THEN ;
 
-: U-ROW-DESCEND ( n n -- ) {: r1:n r2:n :}
-   CUR-UPOS @ {: e:n :}
-   0 CUR-LIT !
-   e UPOS-REST CUR-UPOS !  r1 P>REST r2 P>REST PAIR
+\ A call pairs its stack values of unknown type after its other cells, and MOVED-LATER layouts a move var
+\ does not take yet after those, so argument order does not change its answer. CELLS-LATER counts both.
+variable CELLS-LATER   variable MOVED-LATER
+
+: UWL-COPY ( n n -- ) {: from:n to:n :}
+   from UWL-AT {: src:^ :}   to UWL-AT {: dst:^ :}
+   UWL-WIDTH 0 ?do  src i cells + @  dst i cells + !  loop ;
+
+\ The top entry moves down to entry at, those from there one up.
+: UWL-SINK ( n -- ) {: at:n :}
+   USP @ 1 - {: top:n :}
+   UWL UWL-CAP USP @ 1 + UWL-WIDTH ARENA-ENTRIES-ENSURE
+   top USP @ UWL-COPY
+   top BEGIN dup at > WHILE dup 1 - over UWL-COPY 1 - REPEAT drop
+   USP @ at UWL-COPY ;
+
+\ Whether a pair just taken is of the call's spine: that of a quotation's rows lies above it.
+: CALL-SPINE? ( -- bool )
+   UNIFY-KIND @ UK-CALL =  CUR-QUOT @ 0= and  USP @ CELLS-LATER @ = and ;
+\ Whether move var v may take layout t once more of the call is paired: never one known to be wide.
+: MOVED-WAITS? ( n n -- bool ) {: t:n v:n :}
+   v ISVAR  t TAG T-PARAM =  and 0= IF RES-FALSE EXIT THEN
+   v PAY TVK@ MOVE-KIND?  v t MOVED-TAKES? 0=  and 0= IF RES-FALSE EXIT THEN
+   t LAYOUT-WIDTH-OPEN? IF RES-TRUE EXIT THEN
+   t T-WIDTH 1 = ;
+
+: U-CELL-PAIR ( n n n -- ) {: r1:n r2:n e:n :}
    0 CUR-CALL !
    r1 P>PROOF dup CP-LIT? 0= IF drop 0 THEN CUR-LIT !
    e UPOS-TYPE CUR-UPOS !  r1 P>TYPE r2 P>TYPE PAIR ;
+
+: U-ROW-DESCEND ( n n -- ) {: r1:n r2:n :}
+   CUR-UPOS @ {: e:n :}   CUR-CALL @ {: call:n :}
+   r1 P>TYPE T-RES {: t:n :}
+   CALL-SPINE? IF t ISVAR  t r2 P>TYPE T-RES MOVED-WAITS? ELSE RES-FALSE RES-FALSE THEN {: own:bool moved:bool :}
+   own moved or {: later:bool :}
+   later IF
+      r1 r2 e U-CELL-PAIR  moved IF 0  1 MOVED-LATER +! ELSE MOVED-LATER @ THEN UWL-SINK
+      1 CELLS-LATER +!  call CUR-CALL !
+   THEN
+   0 CUR-LIT !
+   e UPOS-REST CUR-UPOS !  r1 P>REST r2 P>REST PAIR
+   later 0= IF r1 r2 e U-CELL-PAIR THEN ;
 
 : U-CALL-TAIL ( n n -- ) {: r1:n r2:n :}
    CALL-ARMED @ CUR-CALL @ and 0= IF EXIT THEN
@@ -7157,7 +8455,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 variable PASS-REBINDS
 
 : ROOT-PAIR ( n n -- )
-   1 UNIFY-GEN +!  0 FACTS-MOVED !  REBIND-N @ PASS-REBINDS !
+   1 UNIFY-GEN +!  REBIND-N @ PASS-REBINDS !  0 CELLS-LATER !  0 MOVED-LATER !
    0 CUR-STRICT !  0 CUR-QUOT !  0 CUR-HOLD1 !  0 CUR-HOLD2 !  0 CUR-LIT !
    SCOPE-INTRO-ON @ INPUT-KIND? and CUR-ARG !
    CALL-ARMED @ CUR-CALL !
@@ -7168,29 +8466,48 @@ variable PASS-REBINDS
 : CALL-AGAIN ( -- ) REBIND-N @ {: n:n :}
    U-UNDO  U-UNFAIL  n 0 ?do i REBIND-AGAIN loop ;
 
-0 constant PASS-DONE   1 constant PASS-REPAIR   2 constant PASS-RESTART
+0 constant PASS-DONE   1 constant PASS-RESTART
 
-\ The pass's outcome at rows a b: a rebind restarts the call, a moved fact pairs
-\ again; the root rows lie at the worklist's foot.
+\ Whether rows a b end the spine: no cell on one side to pair.
+: SPINE-END? ( n n -- bool ) {: a:n b:n :}
+   a b =  a TAG S-PUSH <> or  b TAG S-PUSH <> or ;
+
+\ The pass's outcome at root rows a b. RESTART, once the pass rebound a variable, undoes it all to the
+\ call's frame, binds the rebinds again and pairs the call anew.
 : PASS-END ( n n -- n ) {: a:n b:n :}
-   USP @ 0 <>  a b <> a TAG S-PUSH = and b TAG S-PUSH = and  or IF PASS-DONE EXIT THEN
-   REBIND-N @ PASS-REBINDS @ <> IF PASS-RESTART EXIT THEN
-   FACTS-MOVED @ IF PASS-REPAIR ELSE PASS-DONE THEN ;
+   USP @ 0 <>  a b SPINE-END? 0= or IF PASS-DONE EXIT THEN
+   REBIND-N @ PASS-REBINDS @ <> IF PASS-RESTART ELSE PASS-DONE THEN ;
+
+\ Row var v on side side of pair a b meets the other side: v takes it, or a copy apart
+\ from it (BIND-APART?), and the pair runs again.
+: ROW-TAKE ( n n n n -- ) {: v:n side:n a:n b:n :}
+   side a = IF b ELSE a THEN {: t:n :}
+   side t APART-COPY {: c:n :}
+   c 0= IF t WAIT-NODE v PAY RV! EXIT THEN
+   c v PAY RV!
+   UOK @ IF a b PAIR THEN ;
+
+\ At the call's spine end the later cells pair, then the end, at the foot, again.
+: LATER-FLUSH? ( n n -- bool ) {: a:n b:n :}
+   CELLS-LATER @ 0=  USP @ CELLS-LATER @ <>  or IF RES-FALSE EXIT THEN
+   a b SPINE-END? 0= IF RES-FALSE EXIT THEN
+   a b PAIR  0 UWL-SINK  0 CELLS-LATER !  0 MOVED-LATER !  RES-TRUE ;
 
 : U-ROW ( n n -- )
+   2dup {: a:n b:n :}
    R-RES swap R-RES swap
-   2dup PASS-END {: end:n :}  end PASS-DONE <> IF 2drop
-      end PASS-RESTART = IF CALL-AGAIN THEN
-      FORALL-INPUT-ROOT @ CALL-WANT @ ROOT-PAIR EXIT THEN
+   2dup LATER-FLUSH? IF 2drop EXIT THEN
+   2dup PASS-END PASS-RESTART = IF 2drop
+      CALL-AGAIN  FORALL-INPUT-ROOT @ CALL-WANT @ ROOT-PAIR EXIT THEN
    2dup U-CALL-TAIL
-   2dup = IF 2drop EXIT THEN
-   2dup HOLD-SECOND? IF swap THEN
+   2dup = IF drop ISROW IF a b WAIT-PAIR THEN EXIT THEN
+   2dup HOLD-SECOND? dup {: swapped:bool :} IF swap THEN
    over ISROW IF
       dup ROW-VALUE? 0= IF U-FAIL EXIT THEN
       2dup QUOT-ROW-BLOCK? IF U-FAIL ELSE
          2dup ROW-OCC? IF
             2dup SELF-STALE? IF SELF-STALE-NOTE THEN  2drop RES-FALSE UOK !
-         ELSE swap PAY RV! THEN
+         ELSE drop  swapped IF b ELSE a THEN  a b ROW-TAKE THEN
       THEN EXIT
    THEN
    dup ISROW IF
@@ -7199,7 +8516,7 @@ variable PASS-REBINDS
          2dup swap ROW-OCC? IF
             2dup swap SELF-STALE? IF SELF-STALE-NOTE THEN
             2dup swap CALL-CYCLE? IF U-FAIL  -1 CYCLE-HIT ! ELSE 2drop RES-FALSE UOK ! THEN
-         ELSE PAY RV! THEN
+         ELSE nip  swapped IF a ELSE b THEN  a b ROW-TAKE THEN
       THEN EXIT
    THEN
    \ Taking a cell from a stale tail reads it.
@@ -7220,11 +8537,13 @@ variable PASS-REBINDS
 : STEP-NOTE ( -- ) CUR-UPOS @ -2 <= IF TRAIL-N @ STEP-MARK ! THEN ;
 
 \ Stops at the first failure, so STEP-MARK then holds the failing step's start.
+\ The flows close once the pairs are drained.
 : U-DRAIN ( n -- )
    {: base:n :}
    BEGIN USP @ base > UOK @ and WHILE
      UNPAIR STEP-NOTE  over ROW-NODE? over ROW-NODE? or IF U-ROW ELSE U-TYPE THEN
-   REPEAT ;
+   REPEAT
+   UOK @ IF FLOW-CLOSE THEN ;
 
 
 : U-DRAIN-INSTALL ( -- ) [: U-DRAIN ;] is U-DRAIN-XT ;
@@ -7241,10 +8560,10 @@ U-DRAIN-INSTALL
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
    \ A throw out of a comparison skips its pop and the load goes on, so each
    \ UNIFY starts with no comparison open and an empty HOLD-I.
-   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  0 CALL-TYPE !  -1 UF-POSN !  0 REBIND-N !
+   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  -1 UF-POSN !  0 REBIND-N !  0 FAIL-SEEN-N !
    \ The call's frame, which CALL-AGAIN takes the unify back to.
    U-TRIAL  ROOT-PAIR  0 U-DRAIN  RES-TRUE ;U-TRIAL
-   UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK ! THEN
+   UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK !  0 FAIL-SEEN-N ! THEN
    UOK @ ;
 
 
@@ -7263,8 +8582,25 @@ U-DRAIN-INSTALL
    UNIFY FORALL-OPEN-CHECK mark OPEN-UNWIND
    UK-EXACT UNIFY-KIND ! ;
 
+\ A word's input quotation not returned nor left (block scope) is run: a declared one neither kept
+\ nor linked, a record's whose saved cap runs; a value's own copies take RUN on their flows.
+: CALL-RUNS ( n -- ) {: din:n :}
+   RET-QUOT @ 0 <> IF EXIT THEN
+   din R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE T-RES {: t:n :}
+      t TAG T-QUOT = IF
+         t Q>BLOCK T-RES {: b:n :}   t Q>CAP {: cap:n :}
+         cap QC-SAVED and 0 <> IF cap QC-RUN and 0 <> ELSE cap QC-KEEPS and 0=  t SELF-LINKED? 0= and THEN
+         b ISVAR and IF
+            b PAY NSCOPE-OF NS-LEFT <>  RET-ROW @ b ROW-HOLDS-BLOCK? 0= and IF t RUN-MARK THEN
+         THEN
+      THEN
+      P>REST R-RES
+   REPEAT drop ;
+
 : UNIFY-CALL ( n n -- bool )
-   TRAIL-N @ {: mark:n :}
+   TRAIL-N @ {: mark:n :}   dup {: din:n :}
+   din CALL-RUNS
    UK-CALL UNIFY-KIND !
    UNIFY FORALL-OPEN-CHECK mark OPEN-UNWIND
    UK-EXACT UNIFY-KIND ! ;
@@ -7305,6 +8641,8 @@ U-DRAIN-INSTALL
      dup cells TVI + TV-CELL-CLEAR
      dup cells TVS + TV-CELL-CLEAR
      dup cells TVT-AT + TV-CELL-CLEAR
+     dup cells TVL + TV-CELL-CLEAR
+     dup cells RVL + TV-CELL-CLEAR
      1 +
    REPEAT drop ;
 
@@ -7364,8 +8702,8 @@ TABLE-BASE DEAD-STK   variable DEAD-STK-CAP   variable DEAD-STK-N
    0 CALL-ARMED !  0 CALL-HIT !
    -1 OK ! 0 UNCK ! 0 CATCH-PF-N ! 0 CATCH-N ! 0 FACTS ! 0 XFACT ! 0 USP !
    0 LAYOUT-XPORT !
-   0 COPY-MODE !  0 COPY-BASE !
-   TRAIL-RESET   0 UTRY-N !   0 TRIAL-DEPTH !   LIN-TAINT-RESET
+   0 COPY-MODE !  0 COPY-BASE !  0 PAIR-BASE !  0 BIND-TO !
+   TRAIL-RESET   FLOWS-RESET   0 UTRY-N !   0 TRIAL-DEPTH !   LIN-TAINT-RESET
    FRESH MK-ROW dup BROW ! DCUR !
    FRESH MK-ROW dup RBROW ! RCUR ! ;
 
@@ -7389,7 +8727,8 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    ROWMAP-P @ n cells + ;
 
 : NEW ( -- )
-   TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !
+   TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !
+   0 PLACES-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
    NMAP-RESET ROWMAP-RESET
@@ -7665,6 +9004,8 @@ variable MDIAG-OPEN   \ wide value: -1 when its width is open where it was met
 variable MDIAG-CELL   \ one-cell, step and moved-linear rules: the layout type a variable met; open width in memory: the layout `@` or `!` met; open width in a local: the value's layout; linear stored types: the layout holding the field; fact rules: FACT-HIT; stale reads: the stale term; `[type]`: the type found; a callable rejected at `is` or a back edge: the defer's symbol
 variable MDIAG-CELL-VAR   \ one-cell, step and moved-linear rules: that variable's id; open width in memory or a local: MEMBERS-OPEN's answer; a linear layout, stored or after `[type]`: MEMBERS-LINEAR's answer; any other `[type]`: TYPE-LIT-MEMBER's answer; fact rules: FACT-TERM; stale reads: STALE-SELF; a caller-typed install: 0 the word's caller (a does> clause's: its created word's) chose it, 1 a quotation's runner, 2 it is a parameter's named tail
 variable MDIAG-MEM   \ cell-narrow rule: the least bytes the variable's mark stores it in
+variable MDIAG-SUBJECT   \ fact rules: FACT-SUBJECT
+variable MDIAG-HANDED   \ fact rules: FACT-HANDED
 variable DEFER-WHY    \ the next deferral warning's cause (a DW- code; 0 = none)
 variable DEFER-STOP   \ -1 when the next deferral warning is where the check stops
 PTR-VARIABLE DEFER-NAME-A  variable DEFER-NAME-U   \ the call it names, empty for none
@@ -7731,6 +9072,16 @@ variable CUSING              \ the using rejection the walk raised at this token
 variable QDEPTH
 }SCRATCH
 
+\ Whether n is one of the definition's own input terms, whose run its caller pays for along its flow.
+: INH-OWN? ( n -- bool ) {: q:n :}
+   QDEPTH @ 0=  SGSEEN @ 0 <>  and IF SGIN @ ELSE BROW @ THEN
+   BEGIN R-RES dup TAG S-PUSH = WHILE
+      dup P>TYPE T-RES q T-RES = IF drop RES-TRUE EXIT THEN
+      P>REST
+   REPEAT drop RES-FALSE ;
+\ Whether the item on top of row r is one of them.
+: TOP-OWN? ( n -- bool ) R-RES dup TAG S-PUSH = IF P>TYPE INH-OWN? ELSE drop RES-FALSE THEN ;
+
 \ The offset of the text at S in the checked text, -1 when it lies outside.
 : CHECKED-OFF ( str -- n )
    {: s:str :}
@@ -7758,6 +9109,18 @@ variable QDEPTH
    LTNT-N @ LTNT-ENTRY {: e:^n :}
    id e !  tok CHECKED-OFF e 1 cells + !  tok STR:LEN e 2 cells + !  why e 3 cells + !
    LTNT-N @ 1 + LTNT-N ! ;
+
+\ Taints var c as each of var x's entries taints x.
+: LIN-TAINT-AS ( n n -- ) {: x:n c:n :}
+   LTNT-N @ 0 ?do
+      i LTNT-ENTRY @ x = IF
+         LTNT-N @ 1 + LTNT-WIDTH * LTNT-ENSURE
+         i LTNT-ENTRY  LTNT-N @ LTNT-ENTRY {: e:^n f:^n :}
+         c f !  e 1 cells + @ f 1 cells + !
+         e 2 cells + @ f 2 cells + !  e 3 cells + @ f 3 cells + !
+         LTNT-N @ 1 + LTNT-N !
+      THEN
+   loop ;
 
 \ Whether a tainted var now holds a linear value, itself or as a layout's member;
 \ latches the first with its entry's reason, pinned at its token.
@@ -7882,6 +9245,7 @@ TAIL-CAPTURE-DEFAULT
    FACT-HIT @ 0 <> IF   \ the facts copied only when this rejection latches the reason
       MDIAG @  FACT-KIND @ MDIAG!  MDIAG @ <> IF
          FACT-HIT @ MDIAG-CELL !  FACT-TERM @ MDIAG-CELL-VAR !
+         FACT-SUBJECT @ MDIAG-SUBJECT !  FACT-HANDED @ MDIAG-HANDED !
       THEN
    THEN
    BASE-PTR-HIT @ TVK-NULL  = IF MD-NULL-PTR  MDIAG! THEN
@@ -8323,8 +9687,10 @@ variable XO-USED   variable XO-MK   variable XO-EXTRA   \ a match's marks, known
 }SCRATCH
 
 \ An unbound value, or a layout whose width reads an unbound argument.
+\ A CELL or MOVED var is one cell in every binding, so its width is known.
 : OPEN-WIDTH? ( n -- bool )
-   dup T-UNSTALE ISVAR IF drop RES-TRUE EXIT THEN
+   dup T-UNSTALE {: v:n :}
+   v ISVAR IF drop  v PAY TVK@ dup TVK-CELL = swap TVK-MOVED = or 0= EXIT THEN
    WIDTH-OPEN-VALUE? ;
 
 \ Whether A and B are one term once bindings and stale wrappers resolve.
@@ -8805,9 +10171,15 @@ $10 constant LOST-INIT
    FAILSET @ 0= IF  rin RSR-EXP !  pre RSR-ACT !  mark PIN-AT  THEN
    RS-UNDERFLOW!
    UNJ-ARMED? IF -1 UNJ-SPLICED ! THEN ;
+
+\ The term atop row r, since a move between the stacks carries the term itself; a fresh
+\ variable on an open row.
+: MOVED-TERM ( n -- n ) R-RES dup TAG S-PUSH = IF P>TYPE ELSE drop FRESH MK-VAR THEN ;
+: BELOW-TOP ( n -- n ) R-RES dup TAG S-PUSH = IF P>REST THEN ;
+
 : RS->R
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
+   DCUR @ MOVED-TERM FRESH MK-ROW {: tv rest :}
    tv rest MK-PUSH {: din:n :}
    din STEP-BORROWS? {: borrows:bool :}
    DCUR @ {: pre:n :}
@@ -8826,7 +10198,7 @@ $10 constant LOST-INIT
 
 : RSR>
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
+   RCUR @ MOVED-TERM FRESH MK-ROW {: tv rest :}
    tv rest MK-PUSH {: rin:n :}
    rin RS-BORROWS? {: borrows:bool :}
    TRAIL-N @  RCUR @ {: mark:n pre:n :}
@@ -8846,7 +10218,7 @@ $10 constant LOST-INIT
 
 : RSR@
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
+   RCUR @ MOVED-TERM FRESH MK-ROW {: tv rest :}
    tv rest MK-PUSH {: rin:n :}
    rin RS-BORROWS? {: borrows:bool :}
    TRAIL-N @  RCUR @ {: mark:n pre:n :}
@@ -8858,7 +10230,7 @@ $10 constant LOST-INIT
 
 : RS2->R
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   FRESH MK-VAR FRESH MK-VAR FRESH MK-ROW {: t1 t2 rest :}
+   DCUR @ BELOW-TOP MOVED-TERM  DCUR @ MOVED-TERM  FRESH MK-ROW {: t1 t2 rest :}
    t2 t1 rest MK-PUSH MK-PUSH {: din:n :}
    din STEP-BORROWS? {: borrows:bool :}
    DCUR @ {: pre:n :}
@@ -8875,7 +10247,7 @@ $10 constant LOST-INIT
 
 : RS2R>
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   FRESH MK-VAR FRESH MK-VAR FRESH MK-ROW {: t1 t2 rest :}
+   RCUR @ BELOW-TOP MOVED-TERM  RCUR @ MOVED-TERM  FRESH MK-ROW {: t1 t2 rest :}
    t2 t1 rest MK-PUSH MK-PUSH {: rin:n :}
    rin RS-BORROWS? {: borrows:bool :}
    TRAIL-N @  RCUR @ {: mark:n pre:n :}
@@ -8887,7 +10259,7 @@ $10 constant LOST-INIT
 
 : RS2R@
    LIN-SNAPSHOT {: bef:n rbef:n :}
-   FRESH MK-VAR FRESH MK-VAR FRESH MK-ROW {: t1 t2 rest :}
+   RCUR @ BELOW-TOP MOVED-TERM  RCUR @ MOVED-TERM  FRESH MK-ROW {: t1 t2 rest :}
    t2 t1 rest MK-PUSH MK-PUSH {: rin:n :}
    rin RS-BORROWS? {: borrows:bool :}
    TRAIL-N @  RCUR @ {: mark:n pre:n :}
@@ -9416,342 +10788,6 @@ XEDGES-MASK-INSTALL
    row q Q>DIN ins cut CUT-KEPT nip  or {: keep:n :}
    row cut keep ROW-CUT-KEEP ;
 
-: RSEXEC
-   DCUR @ ROW-NORET? {: noret:bool :}
-   DCUR @ ROW-TOP-PROOF {: runpf:n :}
-   DCUR @ {: pre:n :}
-   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
-   tv rest MK-PUSH {: din:n :}
-   din STEP-BORROWS? {: borrows:bool :}
-   DCUR @ din UNIFY OK @ and OK !
-   rest DCUR !
-   OK @ borrows and IF STEP-UNDERFLOW! THEN
-   LIN-SNAPSHOT {: bef:n rbef:n :}       \ the post-pop rows (pre-apply)
-   tv T-RES QTT !
-   QTT @ TAG T-QUOT = IF
-     pre ROW-QUOT {: own:n :}   \ the unify held: pre's top is the cell popped
-     QTT @ QUOT-APPLY-INST QTT !
-     QTT @ Q>DIN QUOT-TAIL-OWN? {: dmine:bool :}
-     \ Below its window a run with its own tail reaches only through the quotation inputs
-     \ that tail names; one whose tail is not its own keeps only what its own term keeps.
-     dmine IF QTT @ Q>DIN ROW-TAIL  QTT @ Q>DIN 0 RUN-INPUTS ELSE 0 THEN {: ins:n :}
-     QTT @ INH-CHARGE
-     QUOT-WINDOW
-     \ Capture explicitness BEFORE UNIFY-CALL: once the quot's fresh vars unify
-     \ with the stack they resolve to linears and would look falsely explicit.
-     QTT @ RSEXEC-LIN-EXPLICIT? RSEXEC-EXP !
-     QTT @ QUOT-STEP-IN {: miss:bool :}
-     QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
-     own CWIN-LIVE
-     DCUR @ {: window:n :}
-     DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
-     RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
-     own Q>XHAS IF
-        dopen IF DCUR @ own QTT @ ins ROW-THROW-CUT ELSE DCUR @ THEN {: xrow:n :}
-        XEDGE-RUN-D xrow CWIN-DTERMS @ XBASE-D QTT @ own THDEDGES XEDGE-PUSH
-        XEDGE-RUN-R RCUR @ CWIN-RTERMS @ XBASE-R QTT @ own THREDGES XEDGE-PUSH  THROW-EDGE
-     THEN
-     noret IF
-        TOKEN-DEAD!
-     ELSE
-        QTT @ Q>DOUT DCUR !  QTT @ Q>ROUT RCUR !
-        miss IF QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE THEN
-        DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
-        dopen IF window DCUR @ runpf QTT @ ROW-RUN-CUT DCUR ! THEN
-        window CWIN-DOUT-TERMS @ CWIN-KEPT @ ARGS-RETURN
-        RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
-        OK @  RSEXEC-EXP @ 0=  and IF bef rbef LIN-CHECK THEN
-     THEN
-   ELSE QTT @ TAG T-VAR =  QTT @ OPAQUE-XT? or IF
-     \ Its effect is not statically known, so executing it in checked code
-     \ would launder whatever it does past the checker.
-     0 OK !  -1 EXEC-OPAQUE !
-   ELSE QTT @ XT-MISMATCH THEN THEN ;
-
-: ROW-FIRST-LOST ( n -- n )
-   dup 0= IF EXIT THEN
-   R-RES dup TAG S-PUSH = IF P>LOST ELSE drop 0 THEN ;
-
-: ROW-NORMAL-PROOF ( n n -- ) {: normal:n copy:n :}
-   normal 0= IF EXIT THEN
-   normal R-RES dup TAG S-PUSH <> IF drop EXIT THEN
-   P>TYPE copy P>TYPE CP-NORMAL CATCH-N @ 2swap CP-NEW copy P-PROOF! ;
-
-\ Rows a and b met as two paths' rows meet after an `if`: a join runs neither,
-\ and it widens copies of each side's quotations, never the paths' own.
-: CATCH-MEET ( n n -- n bool ) {: a:n b:n :}
-   FACTS @ JOIN-FACTS !
-   a b ROW-JOIN-PREP {: ca:n cb:n :}
-   ca  ca cb UNIFY-JOIN ;
-
-\ An `open` window's body can reach the row below its cnt fixed cells: on the exceptional
-\ edge each cell there is uncertain and its tail stale. The catch owns vars from IFLOOR, at IMARK.
-: ROW-STALE-FROM ( n n n n n n bool bool n n -- n )
-   {: row:n normal:n thrown:n cnt:n d:n mask:n exceptional:bool open:bool ifloor:n imark:n :}
-   cnt 0=  exceptional open and 0=  and IF row EXIT THEN
-   row R-RES {: r:n :}
-   r TAG S-PUSH <> IF
-      cnt 0=  r ISROW r STALE-ROW? or  and IF r CATCH-N @ MK-STALE-ROW EXIT THEN
-      row EXIT
-   THEN
-   normal 0= IF 0 ELSE
-      normal R-RES dup TAG S-PUSH <> IF drop 0 THEN
-   THEN {: body:n :}
-   thrown 0= IF 0 ELSE
-      thrown R-RES dup TAG S-PUSH <> IF drop 0 THEN
-   THEN {: th:n :}
-   r P>REST  body 0= IF 0 ELSE body P>REST THEN  th 0= IF 0 ELSE th P>REST THEN
-   cnt 0= IF 0 ELSE cnt 1 - THEN  d 1 + mask exceptional open ifloor imark RECURSE {: rest:n :}
-   exceptional IF
-      cnt 0=  d XMASK-BITS >= or IF RES-TRUE ELSE mask 1 d lshift and 0= THEN
-   ELSE RES-FALSE THEN {: uncertain:bool :}
-   \ left in place by a throw: either path's value, the body's where code is 0; stale where
-   \ the types meet not at all, or only by changing a var the catch does not own or one it reaches
-   exceptional  uncertain 0= and  body 0 <> and  th 0 <> and IF
-      ifloor imark REACH-OLD
-      TRAIL-N @ {: mark:n :}
-      U-TRIAL  th 0 P-COPY  body 0 P-COPY  CATCH-MEET
-      dup IF drop ifloor mark TRAIL-CHANGES-OLD? 0= THEN
-      dup 0= IF U-UNFAIL THEN  dup ;U-TRIAL
-   ELSE 0 RES-FALSE THEN {: met:n joined:bool :}
-   exceptional  body 0 <> and  joined 0= and  uncertain or {: stale:bool :}
-   stale IF r P>TYPE MK-STALE ELSE joined IF met P>TYPE
-   ELSE exceptional body 0= or IF r ELSE body THEN P>TYPE THEN THEN {: t:n :}
-   t rest MK-PUSH {: copy:n :}
-   r P>LOST normal ROW-FIRST-LOST or copy P-LOST!
-   stale IF -1 copy P-LOST! THEN
-   stale joined or IF normal copy ROW-NORMAL-PROOF THEN
-   copy ;
-
-: ROW-STALE-TOP ( n n n n n bool bool n n -- n )
-   {: row:n normal:n thrown:n cnt:n mask:n exceptional:bool open:bool ifloor:n imark:n :}
-   row normal thrown cnt 0 mask exceptional open ifloor imark ROW-STALE-FROM ;
-
-\ The fit as a trial: a meet that fails is taken back with its failure record,
-\ so a body that changes the stack is judged on rows the trial left alone.
-: CATCH-FITS? ( -- bool )
-   U-TRIAL
-   DCUR @ QTT @ Q>DOUT CATCH-MEET nip {: fit:bool :}
-   fit 0= IF U-UNFAIL THEN  fit ;U-TRIAL
-   fit ;
-
-: CATCH-ONE-TAIL? ( -- bool )
-   QTT @ Q>DIN ROW-TAIL  QTT @ Q>DOUT ROW-TAIL = ;
-
-\ The first of row's top cnt terms that may hold a linear value.
-: ROW-LINEAR-TERM ( n n -- n bool ) {: row:n cnt:n :}
-   row  cnt 0 ?do
-      R-RES dup TAG S-PUSH <> IF drop 0 RES-FALSE unloop EXIT THEN
-      dup P>TYPE LIN-TYPE-COUNT 0 <> IF P>TYPE RES-TRUE unloop EXIT THEN
-      P>REST
-   loop drop 0 RES-FALSE ;
-
-\ Whether a width among row's top cnt cells is open, or the row ends above them.
-: ROW-WIDTHS-OPEN? ( n n -- bool ) {: row:n cnt:n :}
-   row  cnt 0 ?do
-      R-RES dup TAG S-PUSH <> IF drop RES-TRUE unloop EXIT THEN
-      dup P>TYPE OPEN-WIDTH? IF drop RES-TRUE unloop EXIT THEN
-      P>REST
-   loop drop RES-FALSE ;
-
-\ Pins the live row as expected and the body's output row as found.
-: CATCH-SHAPE-REJECT ( n -- ) {: md:n :}
-   MDIAG @ 0 <> FAILSET @ 0 <> or IF 0 OK ! -1 FAILSET ! EXIT THEN
-   md MDIAG !
-   CAPTURE-CLEAR
-   DCUR @ QTT @ Q>DOUT ROWS-COVER DACT ! DEXP !  ROWS-PIN
-   0 OK !  -1 FAILSET ! ;
-
-: CATCH-RESHAPE-REJECT ( -- )
-   TOP-STEP @ 0 <>  QDEPTH @ 0= and IF MD-CATCH-TOP CATCH-SHAPE-REJECT EXIT THEN
-   DCUR @ CWIN-DTERMS @ ROW-LINEAR-TERM 0= IF drop EXIT THEN {: t:n :}
-   MDIAG @ 0=  FAILSET @ 0= and IF t MDIAG-CELL ! THEN
-   MD-CATCH-LINEAR CATCH-SHAPE-REJECT ;
-
-\ The literal the last `;]` closed, the floor of the vars it owns and its frame's trail mark,
-\ kept only through the token after that `;]`: no copy of the literal exists before it runs.
-variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variable CLOSED-LIT-MARK
-
-: RSCATCH
-   \ Catchable `throw` is not process no-return. `die` remains separate
-   \ no-return metadata because it cannot be recovered by a quotation catch.
-   DCUR @ ROW-NORET? {: noret:bool :}
-   DCUR @ {: pre:n :}
-   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
-   tv rest MK-PUSH {: din:n :}
-   din STEP-BORROWS? {: borrows:bool :}
-   DCUR @ din UNIFY OK @ and OK !
-   rest DCUR !
-   OK @ borrows and IF STEP-UNDERFLOW! THEN
-   tv T-RES QTT !
-   QTT @ TAG T-QUOT = IF pre ROW-QUOT ELSE 0 THEN {: own:n :}   \ the unify held: pre's top is the cell popped
-   \ A catch of the literal just closed is its only run, so the literal's vars are its own.
-   own 0 <>  own CLOSED-LIT @ = and IF CLOSED-LIT-FLOOR @ CLOSED-LIT-MARK @
-   ELSE FV @ TRAIL-N @ THEN {: ifloor:n imark:n :}
-   QTT @ TAG T-QUOT = IF
-     QTT @ QUOT-APPLY-INST QTT !
-     QTT @ Q>DIN QUOT-TAIL-OWN?  QTT @ Q>RIN QUOT-TAIL-OWN?
-     noret  own Q>XHAS 0=  and {: dead:bool :}
-     QTT @ Q>FACTS CTL-OPAQUE and 0 <> IF DW-CATCH LEFT-CALL! THEN
-     dead 0=
-   ELSE RES-FALSE RES-FALSE RES-TRUE THEN {: dmine:bool rmine:bool returns:bool :}
-   QTT @ TAG T-QUOT = IF
-     QTT @ INH-CHARGE
-     QUOT-WINDOW
-     CATCH-N @ 1 + CATCH-N !
-     QTT @ QUOT-STEP-IN  noret 0= and IF
-        QTT @ Q>DIN QTT @ Q>DOUT DCUR @ JUDGED-ROW drop
-     ELSE 0 THEN {: miss:n :}
-     QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
-     QTT @ QTT @ Q>RIN rmine QUOT-TAIL-REACH? {: ropen:bool :}
-     \ A body that leaves the stack it found is met with the live row; one that
-     \ changes it over the same tail is applied as `execute` applies it.
-     noret 0=  OK @ and IF CATCH-FITS? ELSE RES-FALSE THEN {: fit:bool :}
-     noret 0=  OK @ and  fit 0= and IF CATCH-ONE-TAIL? ELSE RES-FALSE THEN {: reshape:bool :}
-     \ A catch that does not reshape the stack gives back the depth it found,
-     \ a body that never returns included: its call record states equal counts.
-     reshape 0=  REC-ON @ and IF CALL-DIN @ CALL-DOUT ! THEN
-     \ One that reshapes it counts both rows above their one tail, after the step.
-     reshape  REC-ON @ and IF
-        QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !
-        CALL-FREEZE-XT
-     THEN
-     noret IF
-        returns 0= IF TOKEN-DEAD! THEN
-     ELSE reshape IF
-        CATCH-RESHAPE-REJECT
-     ELSE fit 0=  miss 0= and IF   \ this unify would type miss's outputs from the live row
-        DCUR @ QTT @ Q>DOUT  CATCH-MEET nip {: fits:bool :}
-        fits 0=  FAILSET @ 0=  and  OK @ and  IF DCUR @ QTT @ Q>DOUT UF-CAPTURE THEN
-        fits 0= IF 0 UNJ-SPLICED ! THEN   \ the rows did not apply: an unjudged scan splices
-        fits OK @ and OK !
-     THEN THEN THEN
-     \ the body's return output, no call's input: its view keeps no failed binds
-     noret 0= IF RCUR @ QTT @ Q>ROUT CATCH-MEET nip  QTT @ Q>ROUT 5 RSUNI-END THEN
-     own CWIN-LIVE
-     DCUR @ {: window:n :}
-     DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
-     RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
-     reshape IF QTT @ Q>DOUT ELSE miss THEN {: out:n :}
-     out 0= IF DCUR @ CWIN-DTERMS @ ELSE out CWIN-DOUT-TERMS @ THEN
-     QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
-     RCUR @ CWIN-RTERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
-     \ Normal output loss is per occurrence, including when this quotation
-     \ has no exceptional edge of its own. Only consumed-input loss is shared.
-     OK @ 0 <> returns and IF
-        noret IF 0 ELSE QTT @ Q>ROUT THEN {: nr:n :}
-        reshape IF
-           QTT @ Q>DOUT CWIN-DOUT-TERMS @ 0 0 0 CWIN-SPREAD drop {: outs:n :}
-           DCUR @ outs ROW-EXPAND-TERMS {: dout:n :}
-           \ a throw leaves the window's cells at the output's depth: the mask's places
-           \ are the output's only when both rows' cells are known and as many
-           outs CWIN-DTERMS @ =  window CWIN-DTERMS @ ROW-WIDTHS-OPEN? 0= and
-           dout outs ROW-WIDTHS-OPEN? 0= and IF
-              dout dout window outs CWIN-DMASK @ own Q>XHAS dopen ifloor imark ROW-STALE-TOP
-           ELSE DCUR @ DCUR @ DCUR @ outs 0 own Q>XHAS dopen ifloor imark ROW-STALE-TOP THEN DCUR !
-        ELSE
-           \ the normal row walks beside the live one, so it is expanded alike
-           noret IF 0 ELSE QTT @ Q>DOUT CWIN-DTERMS @ ROW-EXPAND-TERMS THEN {: nd:n :}
-           DCUR @ nd DCUR @ CWIN-DTERMS @ CWIN-DMASK @ own Q>XHAS dopen ifloor imark ROW-STALE-TOP DCUR !
-           window CWIN-DTERMS @  CWIN-KEPT @ own Q>XHAS IF CWIN-DMASK @ and THEN  ARGS-RETURN
-        THEN
-        RCUR @ nr RCUR @ CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ifloor imark ROW-STALE-TOP RCUR !
-     THEN
-     \ Only a throw the walk did not see gets past this catch; the catch's own
-     \ failure decides the body first.
-     returns 0=  QTT @ Q>FACTS CTL-OPAQUE and 0 <> and  OK @ and IF UNSEEN-RAISE THEN
-   ELSE QTT @ TAG T-VAR =  QTT @ OPAQUE-XT? or IF
-     \ Opaque xt, as RSEXEC judges it: catching it launders whatever the xt does
-     \ past the checker just as executing it would.
-     0 OK !  -1 CATCH-OPAQUE !
-   ELSE QTT @ XT-MISMATCH THEN THEN
-   returns IF
-      1 MK-CON DCUR @ MK-PUSH {: status:n :}
-      CP-CODE CATCH-N @ REC-IX @ 0 CP-NEW status P-PROOF!
-      QUOT-LOSS @ status P-LOST!
-      status DCUR !
-   THEN ;
-
-\ Cleanup cannot borrow from either the body's input or its result row. Its
-\ own data/return windows must be empty and neutral, unless it never returns.
-: CLEANUP-QUOT? ( n bool -- bool ) {: q:n noret:bool :}
-   q TAG T-QUOT <> IF RES-FALSE EXIT THEN
-   q Q>DIN ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
-   q Q>RIN ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
-   noret IF RES-TRUE EXIT THEN
-   q Q>DOUT ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
-   q Q>ROUT ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
-   q Q>DIN R-RES q Q>DOUT R-RES =
-   q Q>RIN R-RES q Q>ROUT R-RES = and ;
-
-: RSFINALLY ( -- )
-   STEP-AT-BASE? IF 2 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body and the cleanup
-   DCUR @ ROW-NORET? {: cdead:bool :}
-   DCUR @ {: cpre:n :}
-   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
-   FRESH MK-VAR tv rest MK-PUSH MK-PUSH STEP-BORROWS? {: borrows:bool :}
-   DCUR @ tv rest MK-PUSH UNIFY OK @ and OK !
-   rest DCUR !
-   OK @ borrows and IF STEP-UNDERFLOW! THEN
-   tv T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: cleanup:n :}
-   cleanup cdead CLEANUP-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
-   cleanup Q>DIN QUOT-TAIL-OWN? 0= {: copen:bool :}
-   cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
-   cpre ROW-TOP-PROOF {: cpf:n :}
-   cleanup INH-CHARGE
-   DCUR @ ROW-NORET? {: bdead:bool :}
-   DCUR @ {: bpre:n :}
-   RSEXEC
-   OK @ 0= IF EXIT THEN
-   bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
-   \ an open cleanup's row variable binds the whole row the body leaves
-   copen IF DCUR @ DCUR @ cpf cleanup ROW-RUN-CUT DCUR ! THEN
-   cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN   \ a cleanup borrows nothing: its own entry row
-   cdead IF TOKEN-DEAD! THEN ;
-
-: C2-FINISH-QUOT? ( n bool -- bool ) {: q:n noret:bool :}
-   q TAG T-QUOT <> IF RES-FALSE EXIT THEN
-   q Q>DIN ROW-CELLS 1 <> IF RES-FALSE EXIT THEN
-   q Q>DIN R-RES P>TYPE CC-N MK-CON UNIFY-EXACT 0= IF RES-FALSE EXIT THEN
-   q Q>RIN ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
-   noret IF RES-TRUE EXIT THEN
-   q Q>DOUT ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
-   q Q>ROUT ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
-   q Q>DIN R-RES P>REST R-RES q Q>DOUT R-RES =
-   q Q>RIN R-RES q Q>ROUT R-RES = and ;
-
-: RS-C2-INVOKE ( -- )
-   STEP-AT-BASE? IF 3 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body, the cleanup and the finish
-   DCUR @ ROW-NORET? {: fdead:bool :}
-   DCUR @ ROW-TOP-PROOF {: fpf:n :}
-   FRESH MK-VAR FRESH MK-ROW {: finish-term rest :}
-   DCUR @ finish-term rest MK-PUSH UNIFY OK @ and OK !
-   rest DCUR !
-   finish-term T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: finish:n :}
-   finish fdead C2-FINISH-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
-   finish Q>DIN QUOT-TAIL-OWN? 0= {: fopen:bool :}
-   DCUR @ ROW-NORET? {: cdead:bool :}
-   DCUR @ {: cpre:n :}
-   FRESH MK-VAR FRESH MK-ROW {: clean-term body-row :}
-   DCUR @ clean-term body-row MK-PUSH UNIFY OK @ and OK !
-   body-row DCUR !
-   clean-term T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: cleanup:n :}
-   cleanup cdead CLEANUP-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! EXIT THEN
-   cleanup Q>DIN QUOT-TAIL-OWN? 0= {: copen:bool :}
-   cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
-   cpre ROW-TOP-PROOF {: cpf:n :}
-   finish INH-CHARGE  cleanup INH-CHARGE
-   DCUR @ ROW-NORET? {: bdead:bool :}
-   DCUR @ {: bpre:n :}
-   RSEXEC
-   OK @ 0= IF EXIT THEN
-   bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
-   \ an open cleanup's or finish's row variable binds the whole row the body leaves
-   copen IF DCUR @ DCUR @ cpf cleanup ROW-RUN-CUT DCUR ! THEN
-   fopen IF DCUR @ DCUR @ fpf finish ROW-RUN-CUT DCUR ! THEN
-   cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN
-   cdead IF TOKEN-DEAD! THEN ;
-
 variable RSH
 
 0 constant VR-CON
@@ -10245,6 +11281,7 @@ defer VREC-READ-XT ( str n -- n nominal )
          MK-QUOT
          dup Q>FACTS node VN.E@ or over Q-FACTS!
          node VN.I@ RECURSE over Q-BLOCK!
+         dup CEIL-SEED
       endof
       VR-FORALL of
          node VN.B@ RECURSE
@@ -12172,13 +13209,40 @@ variable ROOT-SET-W
    lo SQUOT@ hi SQUOT@ BLOCK-PAIR ;
 
 
+\ `cap N C`: quotation N has saved cap C. It comes before N's `noblock`, which then seeds none, and
+\ before its flows; the term is fresh, so it is set untrailed.
+: SIG-CAP-TAG ( str -- )
+   {: ts:str :}
+   ts SIG-QUOT-NUM {: q:n :}  q 0 = IF EXIT THEN
+   NEXT-SIG-TOK {: c:str :}
+   c NUMERAL:READ drop {: v:n flt:bool ok:bool :}
+   ok 0=  flt or  v CTL-STATABLE QC-RUN or QC-KEEPS or QC-OWN or invert and 0 <> or IF c SGBAD-SYNTAX! EXIT THEN
+   v QC-SAVED or  q SQUOT@ Q-CAP! ;
+
+\ `runs N`: the word runs what stands at quotation N.
+: SIG-RUNS-TAG ( str -- ) SIG-QUOT-NUM dup 0 = IF drop EXIT THEN  SQUOT@ SAVED-RUN+ ;
+\ `flow N M O I`: what stands at quotation N may come to stand at M; O its owner, 0 for none or
+\ FLOW-LIMIT, I its role, FLOW-INV or 0.
+: SIG-FLOW-TAG ( str -- )
+   {: ts:str :}
+   ts SIG-QUOT-NUM {: f:n :}  f 0 = IF EXIT THEN
+   ts SIG-QUOT-NUM {: t:n :}  t 0 = IF EXIT THEN
+   NEXT-SIG-TOK {: c:str :}
+   c NUMERAL:READ drop {: o:n flt:bool ok:bool :}
+   ok 0=  flt or  o 0 <  o FLOW-LIMIT <> and  or  o SQUOT-N @ > or IF c SGBAD-SYNTAX! EXIT THEN
+   NEXT-SIG-TOK {: d:str :}
+   d NUMERAL:READ drop {: r:n rflt:bool rok:bool :}
+   rok 0=  rflt or  r 0 <>  r FLOW-INV <> and  or IF d SGBAD-SYNTAX! EXIT THEN
+   f SQUOT@  t SQUOT@  o 0 > IF o SQUOT@ ELSE o THEN  r SAVED-FLOW+ ;
+
 \ `noblock N`: quotation N's block part, a variable, must read no local.
 : SIG-NOBLOCK-TAG ( str -- )
    {: ts:str :}
    ts SIG-QUOT-NUM {: q:n :}  q 0 = IF EXIT THEN
    q SQUOT@ Q>BLOCK T-RES {: b:n :}
    b ISVAR 0= IF ts SGBAD-SYNTAX! EXIT THEN
-   b PAY NSCOPE! ;
+   b PAY NSCOPE!
+   q SQUOT@ CEIL-SEED ;
 
 \ `runs-entry N`: quotation N may run the stated entry.
 : SIG-ENTRY-TAG ( str -- )
@@ -12203,6 +13267,9 @@ variable ROOT-SET-W
       ts NEXT-SIG-TOK RES-TRUE SIG-PARSES-TAG EXIT
    THEN
    ts s" block" STR:= IF ts SIG-BLOCK-TAG EXIT THEN
+   ts s" cap" STR:= IF ts SIG-CAP-TAG EXIT THEN
+   ts s" flow" STR:= IF ts SIG-FLOW-TAG EXIT THEN
+   ts s" runs" STR:= IF ts SIG-RUNS-TAG EXIT THEN
    ts s" noblock" STR:= IF ts SIG-NOBLOCK-TAG EXIT THEN
    ts s" runs-entry" STR:= IF ts SIG-ENTRY-TAG EXIT THEN
    ts TAG>KIND {: kind:n :}
@@ -12210,11 +13277,13 @@ variable ROOT-SET-W
    ts s" mem-cell" STR:= IF CELL ELSE
    ts s" mem-4" STR:= IF 4 ELSE
    ts s" mem-2" STR:= IF 2 ELSE 0 THEN THEN THEN {: mb:n :}
-   \ `raw-cell`, RAW-CELL, is facts text's alone.
-   SIG-FACTS-MODE @ 0 <>  ts s" raw-cell" STR:= and {: rc:bool :}
+   \ `raw-cell` (RAW-CELL) and `noscope-held` (NS-HELD) are facts text's alone.
+   SIG-FACTS-MODE @ 0 <> {: fm:bool :}
+   fm  ts s" raw-cell" STR:= and {: rc:bool :}
+   fm  ts s" noscope-held" STR:= and {: nh:bool :}
    ts SIG-NOLINEAR-WHY {: nl:n :}
    kind RVK-QUOT =  kind RVK-INFERRED =  or {: rk:bool :}
-   kind TVK-ANY =  ns 0=  and  nl 0=  and  mb 0= and  rc 0= and IF
+   kind TVK-ANY =  ns 0=  and  nh 0= and  nl 0=  and  mb 0= and  rc 0= and IF
       ts SIG-CTL-TAG 0= IF ts SGBAD-SYNTAX! THEN EXIT
    THEN
    NEXT-SIG-TOK {: l:str :}
@@ -12222,6 +13291,7 @@ variable ROOT-SET-W
    l rk 0=  ns rk or  TAG-VAR {: id:n :}
    id 0 < IF l SGBAD-SYNTAX! EXIT THEN
    ns IF id NSCOPE! EXIT THEN
+   nh IF NS-HELD id NSCOPE-SET EXIT THEN
    mb 0 <> IF mb id MEM-SET EXIT THEN
    rc IF id RAW-CELL! EXIT THEN
    nl 0 <> IF nl id NLINEAR! EXIT THEN
@@ -12296,7 +13366,7 @@ variable ROOT-SET-W
    0 SI !
    SIG-FACTS-MODE @ IF PARSE-FACTS EXIT THEN
    PSIG {: din:n dout:n rin:n rout:n :}
-   din KEEP-INNER  dout KEEP-INNER  rin KEEP-INNER  rout KEEP-INNER
+   din QP-IN KEEP-INNER  dout QP-OUT KEEP-INNER  rin QP-IN KEEP-INNER  rout QP-OUT KEEP-INNER
    din dout rin rout ;
 
 \ Parses a quotation literal's declaration in the letters its definition holds,
@@ -12310,7 +13380,7 @@ variable ROOT-SET-W
    -1 QSIG-ON !  PSIG-IN-SCOPE  0 QSIG-ON !
    {: din:n dout:n rin:n rout:n :}
    PD-BASE @ {: base:n :}
-   din KEEP-INNER  dout KEEP-INNER  rin KEEP-INNER  rout KEEP-INNER
+   din QP-IN KEEP-INNER  dout QP-OUT KEEP-INNER  rin QP-IN KEEP-INNER  rout QP-OUT KEEP-INNER
    sb SB!  sl SL !  si SI !  hasr SGHASR !  rr RR-SHARED !  sq SQUOT-N !
    bd BIND-DEPTH !  lv SIG-LEVEL !
    pdi PD-IN !  pdo PD-OUT !  pri PR-IN !  pro PR-OUT !  pdb PD-BASE !
@@ -13857,6 +14927,9 @@ EXPORT POINTER-STORAGE:DATA-CELL
 8 constant EN-FORALL
 9 constant EN-BVAR
 10 constant EN-STALE                \ interpret-row buffers only (CHECKER-TOP-SAVE)
+\ A saved flow: EN.A from, EN.B to, 0 where the word runs what stands at from, and EN.C owner, 0 or FLOW-LIMIT
+\ for none, all EN.G numbers; EN.D the next flow's node, 0 for none; EN.E FLOW-INV or 0.
+11 constant EN-FLOW
 
 \ Bindings retain identity, authority and chronology; immutable contents share.
 \ NEXT is a positive record-relative cell span; zero is unfinished/terminator.
@@ -13886,8 +14959,8 @@ $48 constant EFF-REC
 : ER.NONZERO ( ^u8 -- ^n ) ER-NONZERO-OFF + CELL-VIEW ;
 : ER.PASS ( ^u8 -- ^n ) ER-PASS-OFF + CELL-VIEW ;
 
-7 constant EFF-CONTENT-CELLS
-$38 constant EFF-CONTENT
+8 constant EFF-CONTENT-CELLS
+$40 constant EFF-CONTENT
 : EC.DIN ( ^u8 -- ^n ) CELL-VIEW ;
 : EC.DOUT ( ^u8 -- ^n ) $8 + CELL-VIEW ;
 : EC.RIN ( ^u8 -- ^n ) $10 + CELL-VIEW ;
@@ -13895,6 +14968,8 @@ $38 constant EFF-CONTENT
 : EC.HASR ( ^u8 -- ^n ) $20 + CELL-VIEW ;
 : EC.TVN ( ^u8 -- ^n ) $28 + CELL-VIEW ;
 : EC.RVN ( ^u8 -- ^n ) $30 + CELL-VIEW ;
+\ The record's first EN-FLOW node, 0 for none.
+: EC.FLOWS ( ^u8 -- ^n ) $38 + CELL-VIEW ;
 
 : E-CONTENT ( ^u8 -- ^u8 ) ER.CONTENT @ USIGS + ;
 : E-DIN@ ( ^u8 -- n ) E-CONTENT EC.DIN @ ;
@@ -13904,6 +14979,7 @@ $38 constant EFF-CONTENT
 : E-HASR@ ( ^u8 -- n ) E-CONTENT EC.HASR @ ;
 : E-TVN@ ( ^u8 -- n ) E-CONTENT EC.TVN @ ;
 : E-RVN@ ( ^u8 -- n ) E-CONTENT EC.RVN @ ;
+: E-FLOWS@ ( ^u8 -- n ) E-CONTENT EC.FLOWS @ ;
 
 $0 constant EN-TAG-OFF
 $8 constant EN-A-OFF
@@ -13925,7 +15001,8 @@ $50 constant EFF-NODE
 : EN.F ( ^u8 -- ^n ) EN-F-OFF + CELL-VIEW ;
 : EN.G ( ^u8 -- ^n ) EN-G-OFF + CELL-VIEW ;
 : EN.H ( ^u8 -- ^n ) EN-H-OFF + CELL-VIEW ;
-\ EN.I: an EN-QUOT node's block part, a plain EN-VAR; 0 in every other node.
+\ An EN-QUOT's EN.F is its saved cap with QC-SAVED, 0 for none; EN.G its number in the saved flows, from 1
+\ in E-COPY* order, 0 where no cap is saved; EN.I its block part, a plain EN-VAR.
 : EN.I ( ^u8 -- ^n ) EN-I-OFF + CELL-VIEW ;
 
 \ EC-TV/EC-RV/EI-TV/EI-RV are var-id maps in the growable TV arena (top).
@@ -13936,8 +15013,19 @@ SCRATCH{
 TABLE-BASE EI-AK-P     variable EI-AK-CAP
 variable EI-AK-HW              \ E-I-AK-RESET clears only [0, EI-AK-HW), the span E-I-AK and E-AK-BIND wrote
 variable EI-REC                \ the record being instantiated: its offset + 1, 0 for the TOP row
+variable EI-FLOWS              \ its first EN-FLOW node, 0 for none
+variable EI-TOP                \ the instance is the interpret row's, its nodes in the read buffer
+\ Per EN.G number, the instance's term, 0 until made; EI-QN-HW is past the last set.
+TABLE-BASE EI-QN-P     variable EI-QN-CAP     variable EI-QN-HW
+\ Per EN.G number, its first and last filing (index + 1, 0 for none); EI-FK-HW is
+\ past the last set. Per filing, a flow node naming that number and the next filing.
+TABLE-BASE EI-FK-P     variable EI-FK-CAP     variable EI-FK-HW
+TABLE-BASE EI-FF-P     variable EI-FF-CAP     variable EI-FF-N
+variable EI-FILED              \ EI-FLOWS is filed by number for this instance
 }SCRATCH
 3 constant EI-AK-CELLS
+: EI-FK ( n -- ^n ) 2 * cells EI-FK-P @ + ;
+: EI-FF ( n -- ^n ) 2 * cells EI-FF-P @ + ;
 : EI-AK ( n -- ^n ) EI-AK-CELLS * cells EI-AK-P @ + ;
 : EI-AK-VAR ( n -- ^n ) EI-AK-CELLS * 1 + cells EI-AK-P @ + ;
 : EI-AK-NAME ( n -- ^n ) EI-AK-CELLS * 2 + cells EI-AK-P @ + ;
@@ -14021,19 +15109,19 @@ variable CHECKER-REC-SYM
 variable EC-TV-HW   variable EC-TV-LW
 variable EC-RV-HW   variable EC-RV-LW
 
-\ Capacities are in cells. TOP-ROW-CELLS is the saved row's cell count, 0 when
-\ TOP-ROW-OFF is. TOP-RROW-OFF is the saved return row; 0 is none.
+\ TOP-ROW-CELLS is the saved row's cell count, 0 when TOP-ROW-OFF is. TOP-RROW-OFF is the saved
+\ return row and TOP-ROW-FLOWS the first EN-FLOW node of both; 0 is none.
 SCRATCH{
 TABLE-BASE TOP-READ-P   variable TOP-READ-CAP
 TABLE-BASE TOP-WRITE-P  variable TOP-WRITE-CAP
 }SCRATCH
 variable TOP-WRITE-END    variable TOP-ROW-OFF
 variable TOP-READ-END     variable TOP-ROW-CELLS
-variable TOP-RROW-OFF
+variable TOP-RROW-OFF     variable TOP-ROW-FLOWS
 variable TOP-ROW-TV       variable TOP-ROW-RV
 variable TOP-COPYING      variable TOP-SCOPE-SEEN
 0 TOP-READ-CAP !  0 TOP-WRITE-CAP !
-0 TOP-WRITE-END !  0 TOP-ROW-OFF !  0 TOP-READ-END !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !
+0 TOP-WRITE-END !  0 TOP-ROW-OFF !  0 TOP-READ-END !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !
 0 TOP-COPYING !  0 TOP-SCOPE-SEEN !
 
 \ Whether pool is the interpret row's read store; at capacity 0 there is none.
@@ -14300,13 +15388,14 @@ UIX-RESET
 : E-KEY-N ( n -- n ) {: p:n :}
    p E-NODE-TAG {: tg:n :}
    tg EN-CON = IF 1 EXIT THEN
-   tg EN-VAR = IF 5 EXIT THEN
+   tg EN-VAR = IF 6 EXIT THEN
    tg EN-ROW = IF 3 EXIT THEN
    tg EN-PTR = IF 1 EXIT THEN
    tg EN-PUSH = IF 3 EXIT THEN
    tg EN-QUOT = IF 9 EXIT THEN
    tg EN-FORALL = IF 4 EXIT THEN
    tg EN-BVAR = IF 1 EXIT THEN
+   tg EN-FLOW = IF 5 EXIT THEN
    tg EN-ATOM = IF 2 EXIT THEN
    tg EN-PARAM = IF p E-PTR EN.C @ 4 + EXIT THEN
    0 ;
@@ -14533,6 +15622,245 @@ UIX-RESET
    noff b UIX-ADD
    noff ;
 
+\ The quotation caps a record saves: those QC-SAVED marks (a copied record's, a text's), none (a created clause's)
+\ or all (a definition's, a bodiless declaration's, the interpret row's). SAVE-MARKED is EC-SAVE's rest state.
+0 constant SAVE-MARKED   1 constant SAVE-NONE   2 constant SAVE-KEPT
+variable EC-SAVE   0 EC-SAVE !
+
+\ What the record saves of quotation q's cap, as EN.F holds it.
+: E-QUOT-CAP ( n -- n ) Q>CAP {: cap:n :}
+   EC-SAVE @ SAVE-KEPT =
+   EC-SAVE @ SAVE-MARKED =  cap QC-SAVED and 0 <> and  or IF cap QC-SAVED or ELSE 0 THEN ;
+
+\ The quotations whose caps a record saves, numbered from 1 as E-COPY* meets them
+\ (EN.G), a term met twice once per place.
+variable EC-NUMBER   0 EC-NUMBER !
+SCRATCH{
+TABLE-BASE EC-QN-P   variable EC-QN-CAP   variable EC-QN-N
+\ E-COPY*'s pointer depth, and per number its place's depth when numbered.
+variable EC-DEPTH   TABLE-BASE EC-QP-P   variable EC-QP-CAP
+\ Per term, three cells (EC-QT), and per number the next number of its term (EC-QX).
+TABLE-BASE EC-QT-P   variable EC-QT-CAP   variable EC-QT-STAMP
+TABLE-BASE EC-QX-P   variable EC-QX-CAP
+\ The saved flows, four cells each (ES-ADD), the merge sort's second table of that
+\ layout (ES-SORT), and a search's met terms and stack (ES-REACH).
+TABLE-BASE ES-FLOW-P   variable ES-FLOW-CAP   variable ES-FLOW-N
+TABLE-BASE ES-TMP-P   variable ES-TMP-CAP
+TABLE-BASE ES-SEEN-P   variable ES-SEEN-CAP   variable ES-STAMP
+TABLE-BASE ES-STACK-P   variable ES-STACK-CAP   variable ES-STACK-N
+\ A number's rule C tasks, four cells each (ES-TASK+), and the stand-ins one lists (ES-SI+).
+TABLE-BASE ES-TASK-P   variable ES-TASK-CAP   variable ES-TASK-N
+TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
+}SCRATCH
+: EC-QN@ ( n -- n ) 1 - cells EC-QN-P @ + @ ;
+\ Whether number k's place is a pointee.
+: EC-PTEE? ( n -- bool ) 1 - cells EC-QP-P @ + @ 0 <> ;
+\ Term q's entry by its PAY: a stamp, its first and its last number. It holds only while the
+\ stamp is EC-QT-STAMP, raised for each record.
+: EC-QT ( n -- ^n ) PAY {: k:n :}
+   EC-QT-P EC-QT-CAP k 1 + 3 ARENA-ENTRIES-ENSURE
+   k 3 * cells EC-QT-P @ + ;
+\ Number k's next number of the same term, 0 for none.
+: EC-QX ( n -- ^n ) 1 - cells EC-QX-P @ + ;
+\ Quotation q's number in the record being built, 0 where its cap is not saved; it
+\ ends its term's chain of numbers.
+: E-QUOT-NUM ( n -- n ) {: q:n :}
+   EC-NUMBER @ 0=  IF 0 EXIT THEN
+   q E-QUOT-CAP 0= IF 0 EXIT THEN
+   EC-QN-N @ 1 + {: k:n :}
+   EC-QN-P EC-QN-CAP k 1 ARENA-ENTRIES-ENSURE
+   EC-QP-P EC-QP-CAP k 1 ARENA-ENTRIES-ENSURE
+   EC-QX-P EC-QX-CAP k 1 ARENA-ENTRIES-ENSURE
+   q k 1 - cells EC-QN-P @ + !
+   EC-DEPTH @ k 1 - cells EC-QP-P @ + !
+   0 k EC-QX !
+   q EC-QT {: e:^ :}
+   e @ EC-QT-STAMP @ = IF k  e 2 cells + @ EC-QX ! ELSE EC-QT-STAMP @ e !  k e cell+ ! THEN
+   k e 2 cells + !
+   k EC-QN-N !  k ;
+\ Term q's first number, 0 for none.
+: E-NUM-OF ( n -- n ) EC-QT {: e:^ :}
+   e @ EC-QT-STAMP @ = IF e cell+ @ ELSE 0 THEN ;
+
+\ Entry k of a table of t's layout, four cells per flow.
+: ES-IN ( n ^n -- ^n ) {: k:n t:^ :} k 4 * cells t + ;
+: ES-AT ( n -- ^n ) ES-FLOW-P @ ES-IN ;
+\ Appends the flow from number f to number t, 0 where the word runs f, with owner number o and role r;
+\ E-FLOWS-SAVE drops repeats.
+: ES-ADD ( n n n n -- ) {: f:n t:n o:n r:n :}
+   f t = IF EXIT THEN
+   ES-FLOW-P ES-FLOW-CAP ES-FLOW-N @ 1 + 4 ARENA-ENTRIES-ENSURE
+   ES-FLOW-N @ ES-AT {: e:^ :}
+   f e !  t e cell+ !  o e 2 cells + !  r e 3 cells + !  1 ES-FLOW-N +! ;
+\ A search's saved owner but a number or FLOW-LIMIT: ES-CHARGE saves each number it
+\ meets as charged, owner itself; ES-COLLECT lists it as a stand-in instead.
+-3 constant ES-CHARGE   -4 constant ES-COLLECT
+: ES-SI+ ( n -- )
+   ES-SI-P ES-SI-CAP ES-SI-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   ES-SI-N @ cells ES-SI-P @ + !  1 ES-SI-N +! ;
+: ES-SI@ ( n -- n ) cells ES-SI-P @ + @ ;
+\ Flows from number f to each number of term t, owner number o, role r.
+: ES-ADD-TO ( n n n n -- ) {: f:n t:n o:n r:n :}
+   t E-NUM-OF BEGIN dup 0 <> WHILE
+      o ES-COLLECT = IF dup ES-SI+
+      ELSE o ES-CHARGE = IF f over dup 0 ES-ADD ELSE f over o r ES-ADD THEN THEN
+      EC-QX @
+   REPEAT drop ;
+
+\ Whether this search met term t on a path whose role is inv and whose saved owner
+\ is o already; it has now. Only whether o is FLOW-LIMIT varies within a search.
+: ES-SEEN? ( n n n -- bool ) {: t:n inv:n o:n :}
+   t PAY 4 *  inv 0 <> IF 1 + THEN  o FLOW-LIMIT = IF 2 + THEN {: i:n :}
+   ES-SEEN-P ES-SEEN-CAP i 1 + 1 ARENA-ENTRIES-ENSURE
+   i cells ES-SEEN-P @ + {: a:^ :}
+   a @ ES-STAMP @ = IF RES-TRUE EXIT THEN
+   ES-STAMP @ a !  RES-FALSE ;
+: ES-PUSH ( n -- )
+   ES-STACK-P ES-STACK-CAP ES-STACK-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   ES-STACK-N @ cells ES-STACK-P @ + !  1 ES-STACK-N +! ;
+: ES-POP ( -- n ) -1 ES-STACK-N +!  ES-STACK-N @ cells ES-STACK-P @ + @ ;
+: ES-TASK-AT ( n -- ^n ) ES-TASK-P @ ES-IN ;
+\ Rule C of a flow owned by o into v, met on a path of role inv, limited where a
+\ FLOW-LIMIT flow is on it, is the search's task, once.
+: ES-TASK+ ( n n n bool -- ) {: o:n v:n inv:n lim:bool :}
+   lim IF 1 ELSE 0 THEN {: l:n :}
+   0 BEGIN dup ES-TASK-N @ < WHILE
+      dup ES-TASK-AT {: e:^ :}
+      e @ o =  e cell+ @ v = and  e 2 cells + @ inv = and  e 3 cells + @ l = and IF drop EXIT THEN
+      1 +
+   REPEAT drop
+   ES-TASK-P ES-TASK-CAP ES-TASK-N @ 1 + 4 ARENA-ENTRIES-ENSURE
+   ES-TASK-N @ ES-TASK-AT {: e:^ :}
+   o e !  v e cell+ !  inv e 2 cells + !  l e 3 cells + !  1 ES-TASK-N +! ;
+\ Whether flow j charges its body: the body ran from, or handed it to what runs it.
+: ES-RUNS? ( n -- bool ) {: j:n :}
+   j FLOW-OWNER -1 =  j FLOW-TO Q>CAP QC-RUN and 0 <>  and  j FLOW-OWNER FLOW-RAN =  or ;
+\ A rule C charge is a task where no place of j's owner is numbered, where j's target owns it, or where j
+\ charges a body: the owner is then its literal's term, 0 the word itself.
+: ES-OWNED ( n n n -- ) {: j:n inv:n o:n :}
+   o ES-COLLECT = IF EXIT THEN
+   j ES-RUNS? IF
+      o FLOW-LIMIT <> IF j FLOW-BODY BODY-QUOT dup 0 RES-FALSE ES-TASK+ THEN EXIT
+   THEN
+   j FLOW-OWNER {: oj:n :}
+   oj 0 > 0= IF EXIT THEN
+   oj j FLOW-TO =  oj E-NUM-OF 0=  or 0= IF EXIT THEN
+   oj  j FLOW-TO  j FLOW-ROLE@ inv and  o FLOW-LIMIT =  ES-TASK+ ;
+\ Flow j met on a search of role inv and saved owner o: its task, and its target next.
+: ES-WALK ( n n n -- ) {: j:n inv:n o:n :}
+   j inv o ES-OWNED
+   j FLOW-OWNER {: oj:n :}
+   oj j FLOW-TO =  oj FLOW-LIMIT =  o ES-COLLECT = and  or IF EXIT THEN
+   j FLOW-TO ES-PUSH  j FLOW-ROLE@ inv and ES-PUSH
+   oj FLOW-LIMIT = IF FLOW-LIMIT ELSE o THEN ES-PUSH ;
+\ Term u met in number f's search: a numbered one takes the flow and ends the path, as f's
+\ own term does. A path is invariant only where each flow is, limited once one is.
+: ES-STEP ( n n n n -- ) {: f:n u:n inv:n o:n :}
+   u PAY  f EC-QN@ PAY = IF EXIT THEN
+   u inv o ES-SEEN? IF EXIT THEN
+   u E-NUM-OF 0 <> IF f u o inv ES-ADD-TO EXIT THEN
+   u 0 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE  1 -  dup inv o ES-WALK  0 FLOW-NEXT  REPEAT drop ;
+: ES-NEXT ( n -- ) {: f:n :}
+   ES-POP {: o:n :}   ES-POP {: inv:n :}   ES-POP {: u:n :}
+   f u inv o ES-STEP ;
+\ Number f's flows to the numbered terms the flows reach from term t, through
+\ terms not numbered, the first flow's role inv and saved owner o.
+: ES-REACH ( n n n n -- ) {: f:n t:n inv:n o:n :}
+   1 ES-STAMP +!  0 ES-STACK-N !  t ES-PUSH  inv ES-PUSH  o ES-PUSH
+   BEGIN ES-STACK-N @ 0 > WHILE f ES-NEXT REPEAT ;
+\ Flow i from number k's term starts a search, its owner's number, or FLOW-LIMIT,
+\ the saved owner.
+: ES-HOP ( n n -- ) {: k:n i:n :}
+   i FLOW-OWNER {: o:n :}   i FLOW-ROLE@ FLOW-INV and {: inv:n :}
+   i inv 0 ES-OWNED
+   o i FLOW-TO = IF EXIT THEN
+   o FLOW-LIMIT = IF FLOW-LIMIT ELSE o 0 > IF o E-NUM-OF ELSE 0 THEN THEN {: so:n :}
+   k  i FLOW-TO  inv  so ES-REACH ;
+\ Task t of number k: the numbered places its owner reaches stand for it. k's flow to each is
+\ the charge alone where the target runs or owns the flow; else each owns k's flows on from it.
+: ES-TASK ( n n -- ) {: k:n t:n :}
+   t ES-TASK-AT {: e:^ :}
+   \ What the interpret row's own steps ran is over.
+   e @ 0= IF TOP-COPYING @ 0= IF k 0 0 0 ES-ADD THEN EXIT THEN
+   e @ {: o:n :}   e cell+ @ {: v:n :}   e 2 cells + @ {: inv:n :}   e 3 cells + @ 0 <> {: lim:bool :}
+   o v =  v Q>CAP QC-RUN and 0 <>  or IF
+      k o 0  lim IF FLOW-LIMIT ELSE ES-CHARGE THEN  ES-REACH EXIT
+   THEN
+   lim IF EXIT THEN
+   ES-SI-N @ {: s0:n :}
+   k o 0 ES-COLLECT ES-REACH
+   ES-SI-N @ s0 ?do  k v inv i ES-SI@ ES-REACH  loop
+   s0 ES-SI-N ! ;
+\ The role of the flows between numbers k and j, places of one term.
+: ES-ROLE ( n n -- n ) EC-PTEE? swap EC-PTEE? and IF FLOW-INV ELSE 0 THEN ;
+\ Number k's flows, and both ways to every other number of its term, invariant
+\ where both places are pointees: each place is its own term in an instance.
+: ES-FROM ( n -- ) {: k:n :}
+   k EC-QN@ {: q:n :}
+   0 ES-TASK-N !
+   q E-NUM-OF BEGIN dup 0 <> WHILE
+      dup k <> IF k over  2dup ES-ROLE  0 swap ES-ADD THEN
+      EC-QX @
+   REPEAT drop
+   q 0 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+      1 - k over ES-HOP  0 FLOW-NEXT
+   REPEAT drop
+   0 BEGIN dup ES-TASK-N @ < WHILE  k over ES-TASK  1 +  REPEAT drop ;
+: ES-COPY ( ^n ^n -- ) {: s:^ d:^ :}  4 0 ?do  s i cells + @  d i cells + !  loop ;
+\ Whether flow entry a orders before entry b, by from, to, owner, then role.
+: ES-BEFORE? ( ^n ^n -- bool ) {: a:^ b:^ :}
+   a @ b @ <> IF a @ b @ < EXIT THEN
+   a cell+ @ b cell+ @ <> IF a cell+ @ b cell+ @ < EXIT THEN
+   a 2 cells + @ b 2 cells + @ <> IF a 2 cells + @ b 2 cells + @ < EXIT THEN
+   a 3 cells + @ b 3 cells + @ < ;
+\ Copies into dst's entry k src's entry a, of the run ending at mid, unless entry b,
+\ of the run ending at hi, orders before it; the cursor of the one copied steps on.
+: ES-TAKE ( n n ^n ^n n n n -- n n ) {: a:n b:n src:^ dst:^ k:n mid:n hi:n :}
+   a mid < IF b hi >= IF RES-TRUE ELSE b src ES-IN  a src ES-IN  ES-BEFORE? 0= THEN
+   ELSE RES-FALSE THEN
+   IF a src ES-IN  k dst ES-IN  ES-COPY  a 1 + b EXIT THEN
+   b src ES-IN  k dst ES-IN  ES-COPY  a b 1 + ;
+\ Merges src's sorted runs from lo and lo+w, each w long and cut at len, into dst;
+\ the next pair's start.
+: ES-MERGE ( n ^n ^n n n -- n ) {: lo:n src:^ dst:^ w:n len:n :}
+   lo w + len min {: mid:n :}   lo w 2 * + len min {: hi:n :}
+   lo mid  hi lo ?do  src dst i mid hi ES-TAKE  loop  2drop  hi ;
+\ One merge pass over runs w long: from the flows into ES-TMP-P where into is true,
+\ else back.
+: ES-PASS ( bool n -- ) {: into:bool w:n :}
+   into IF ES-FLOW-P @ ES-TMP-P @ ELSE ES-TMP-P @ ES-FLOW-P @ THEN {: src:^ dst:^ :}
+   0 BEGIN dup ES-FLOW-N @ < WHILE  src dst w ES-FLOW-N @ ES-MERGE  REPEAT drop ;
+\ Orders the saved flows by ES-BEFORE?: a bottom-up merge sort, its passes taking
+\ turns between the flows and ES-TMP-P.
+: ES-SORT ( -- )
+   ES-TMP-P ES-TMP-CAP ES-FLOW-N @ 4 ARENA-ENTRIES-ENSURE
+   RES-TRUE 1 BEGIN dup ES-FLOW-N @ < WHILE  2dup ES-PASS  2 *  swap 0= swap  REPEAT drop
+   IF EXIT THEN
+   ES-FLOW-N @ 0 ?do  i ES-TMP-P @ ES-IN  i ES-AT  ES-COPY  loop ;
+\ Drops each sorted saved flow equal to the one before it.
+: ES-DEDUP ( -- )
+   ES-FLOW-N @ 2 < IF EXIT THEN
+   1  ES-FLOW-N @ 1 ?do
+      dup 1 - ES-AT  i ES-AT  ES-BEFORE? IF  i ES-AT  over ES-AT  ES-COPY  1 +  THEN
+   loop  ES-FLOW-N ! ;
+\ The EN-FLOW node of saved flow i, next the node after it.
+: ES-NODE ( n n -- n ) {: next:n i:n :}
+   i ES-AT {: e:^ :}
+   EN-FLOW E-NODE-NEW E-WOFF {: off:n :}
+   e @ off E-WPTR EN.A !  e cell+ @ off E-WPTR EN.B !  e 2 cells + @ off E-WPTR EN.C !
+   next off E-WPTR EN.D !  e 3 cells + @ off E-WPTR EN.E !
+   off E-INTERN ;
+\ The record's flows, each once, ordered by from, to, owner and role, as its first EN-FLOW
+\ node, 0 for none. A path through unnumbered quotations is saved as its two ends joined.
+: E-FLOWS-SAVE ( -- n )
+   0 ES-FLOW-N !
+   1 BEGIN dup EC-QN-N @ <= WHILE dup ES-FROM 1 + REPEAT drop
+   ES-SORT  ES-DEDUP
+   0  ES-FLOW-N @ BEGIN dup 0 > WHILE 1 - tuck ES-NODE swap REPEAT drop ;
+\ The copies between these number the quotations whose caps mode save saves, and save their flows.
+: E-NUMBER ( n -- ) EC-SAVE !  0 EC-QN-N !  1 EC-QT-STAMP +!  0 EC-DEPTH !  RES-TRUE EC-NUMBER ! ;
+: ;E-NUMBER ( -- n ) 0 EC-NUMBER !  E-FLOWS-SAVE  SAVE-MARKED EC-SAVE ! ;
+
 : E-COPY* ( n -- n ) {: x:n :}
    x 0= if 0 exit then
    x E-RES TAG case
@@ -14560,7 +15888,9 @@ UIX-RESET
       endof
       T-PTR of
          EN-PTR E-NODE-NEW E-WOFF >r
+         1 EC-DEPTH +!
          x E-RES PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER r@ E-WPTR EN.A !
+         -1 EC-DEPTH +!
          r>
       endof
       S-PUSH of
@@ -14604,20 +15934,22 @@ UIX-RESET
          r>
       endof
       T-QUOT of
-         \ A repeat of a quotation term answers its first copy; a copy that met
-         \ a live scope is not kept, since each cell holding it must see the scope.
+         \ A copy that met a live scope is not kept, since each cell holding it must see the scope, nor
+         \ one that numbered a quotation, since each place takes its own number.
          x E-RES PAY {: qid:n :}
          qid cells QXCPG + @ TWALK-GEN @ = IF qid cells QXCPO + @ EXIT THEN
-         TOP-SCOPE-SEEN @ {: outer:n :}  0 TOP-SCOPE-SEEN !
+         TOP-SCOPE-SEEN @ {: outer:n :}  0 TOP-SCOPE-SEEN !  EC-QN-N @ {: qn:n :}
          EN-QUOT E-NODE-NEW E-WOFF {: noff:n :}
+         x E-RES E-QUOT-NUM noff E-WPTR EN.G !
          x E-RES Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.A !
          x E-RES Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.B !
          x E-RES Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.C !
          x E-RES Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.D !
          x E-RES Q>FACTS dup TYPE-FACTS swap CTL-OPAQUE CTL-ENTRY or and or noff E-WPTR EN.E !
+         x E-RES E-QUOT-CAP noff E-WPTR EN.F !
          x E-RES Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER noff E-WPTR EN.I !
          noff E-INTERN {: off:n :}
-         TOP-SCOPE-SEEN @ 0= IF
+         TOP-SCOPE-SEEN @ 0=  EC-QN-N @ qn =  and IF
             TWALK-GEN @ qid cells QXCPG + !  off qid cells QXCPO + !
          THEN
          TOP-SCOPE-SEEN @ outer or TOP-SCOPE-SEEN !
@@ -14649,10 +15981,11 @@ UIX-RESET
          r>
       endof
       T-PARAM of
-         \ A repeat of a param term answers its first copy; a copy that met a live
-         \ scope is not kept, since each cell holding it must see the scope.
+         \ A copy is kept for a repeat of the term unless it met a live scope or numbered a quotation, as in
+         \ the T-QUOT arm.
          x E-RES PAY {: pid:n :}
          pid cells PARAMCPG + @ TWALK-GEN @ = IF pid cells PARAMCPO + @ EXIT THEN
+         EC-QN-N @ {: qn:n :}
          TOP-SCOPE-SEEN @ {: outer:n :}  0 TOP-SCOPE-SEEN !
          EN-PARAM E-NODE-NEW E-WOFF {: noff:n :}      \ node offset (stable across USIGS grow)
          \ The resolved family owns the stored spelling, not CBIND:binding.
@@ -14671,7 +16004,7 @@ UIX-RESET
             REPEAT drop
          THEN
          noff E-INTERN {: off:n :}
-         TOP-SCOPE-SEEN @ 0= IF
+         TOP-SCOPE-SEEN @ 0=  EC-QN-N @ qn =  and IF
             TWALK-GEN @ pid cells PARAMCPG + !  off pid cells PARAMCPO + !
          THEN
          TOP-SCOPE-SEEN @ outer or TOP-SCOPE-SEEN !
@@ -14839,12 +16172,12 @@ CHX-RESET
    THEN
    off b CHX-ADD off ;
 
-: E-CONTENT-NEW ( n n n n n n n -- n )
-   {: din:n dout:n rin:n rout:n hasr:n tvn:n rvn:n :}
+: E-CONTENT-NEW ( n n n n n n n n -- n )
+   {: din:n dout:n rin:n rout:n hasr:n tvn:n rvn:n flows:n :}
    UEND @ EFF-CONTENT + CELL + USIGS-ENSURE
    UEND @ {: off:n :}
    din U!+ dout U!+ rin U!+ rout U!+
-   hasr U!+ tvn U!+ rvn U!+
+   hasr U!+ tvn U!+ rvn U!+ flows U!+
    off E-CONTENT-INTERN ;
 
 : USIG-NEXT ( ^u8 -- ^u8 )
@@ -15247,18 +16580,21 @@ CUR-DEFAULT
    UEND @ rec E-OFF - CELL / rec ER.NEXT !
    UTERM! ;
 
-: E-BUILD-EFFECT ( n n n n bool -- n ) {: din:n dout:n rin:n rout:n hasr:bool :}
+: E-BUILD-AS ( n n n n bool n -- n ) {: din:n dout:n rin:n rout:n hasr:bool save:n :}
    E-REC-START E-OFF {: rec:n :}
    E-COPY-MAPS-RESET
    din dout  hasr IF rin rout ELSE 0 0 THEN  E-LET-PLAN
    EFF-ACTIVE rec E-PTR ER.ACTIVE !
+   save E-NUMBER
    din E-COPY {: di:n :}
    dout E-COPY {: doff:n :}
    hasr IF rin E-COPY rout E-COPY ELSE 0 0 THEN {: ri:n ro:n :}
-   di doff ri ro hasr IF -1 ELSE 0 THEN EC-TVN @ EC-RVN @
+   ;E-NUMBER {: fl:n :}
+   di doff ri ro hasr IF -1 ELSE 0 THEN EC-TVN @ EC-RVN @ fl
    E-CONTENT-NEW rec E-PTR ER.CONTENT !
    rec E-PTR E-REC-FINISH
    rec ;
+: E-BUILD-EFFECT ( n n n n bool -- n ) SAVE-MARKED E-BUILD-AS ;
 
 \ Whether a recorded effect mentions a wider-than-cell layout value (DNAME-WIDE);
 \ a pointer counts one cell and is followed only to reach nested quotations.
@@ -15377,15 +16713,15 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    THEN
    row r rest r P>TYPE REPUSH ;
 
-: E-ADD-EFFECT ( n n n n bool bool -- )
-   {: din:n dout:n rin:n rout:n hasr:bool external:bool :}
+: E-ADD-AS ( n n n n bool bool n -- )
+   {: din:n dout:n rin:n rout:n hasr:bool external:bool save:n :}
    WRITE-WINDOW-CK                       \ before RECW moves
    din ROW-WIDE?  dout ROW-WIDE? or
    hasr IF rin ROW-WIDE? or  rout ROW-WIDE? or THEN
    RECW !
    hasr IF rin rout ELSE 0 0 THEN {: ri:n ro:n :}
    din din dout ri ro INPUTS-APART  dout  ri din dout ri ro INPUTS-APART  ro
-   hasr E-BUILD-EFFECT {: off:n :}
+   hasr save E-BUILD-AS {: off:n :}
    off 1 + DL-NEW !                     \ the record a registrar's DL-TAKE locates
    CHECKER-REC-SYM @ 0 <> HIDX-VALID @ and IF
       off 1 + CHECKER-REC-SYM @ HIDX-EFF!
@@ -15396,6 +16732,7 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
       CHECKER-REC-SYM @ PTX-BARRIER-SET-XT   \ flag the block collective (default no-op before armed)
    THEN
    CHECKER-REC-SYM @ external PUBLISH ;
+: E-ADD-EFFECT ( n n n n bool bool -- ) SAVE-MARKED E-ADD-AS ;
 
 : E-ADD-DELETED ( -- )
    WRITE-WINDOW-CK
@@ -15403,7 +16740,7 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    0 RECW !
    E-REC-START E-OFF >r
    EFF-DELETED r@ E-PTR ER.ACTIVE !
-   0 0 0 0 0 0 0 E-CONTENT-NEW r@ E-PTR ER.CONTENT !
+   0 0 0 0 0 0 0 0 E-CONTENT-NEW r@ E-PTR ER.CONTENT !
    r> E-PTR E-REC-FINISH
    CHECKER-REC-SYM @ 0 <> HIDX-VALID @ and IF
       0 CHECKER-REC-SYM @ HIDX-EFF!
@@ -16002,17 +17339,17 @@ package CHECK
    s" `: only a checked `:` definition binds a callback scope" REJECTION:EMIT-STR
    EXIT-STATUS:REJECTED REJECTION:STOP ;
 
-\ Records SS's rows, its quotations' blocks set to ns: NS-KEPT with no body,
-\ NS-LEFT for a body left to the run, 0 when facts tags state them or SS is rejected.
+\ ns is NS-KEPT with no body, which also keeps din's plain type variables, NS-LEFT for a body left to the
+\ run, whose seeded cap would read as kept, and 0 where facts tags state them or SS is rejected.
 : USIG-ADD-ROWS ( str str n n n n bool n -- n )
    {: ss:str at:str din dout rin rout external:bool ns:n :}
    SGBAD @ if ss at USIG-ADD-BAD CHECKER-DECL:REJECTED exit then
    SIG-UNRES @ IF CHECKER-DECL:QUIET EXIT THEN
    ss din dout rin rout SGBAD-UNFIT!
    SGBAD @ if ss at USIG-ADD-BAD CHECKER-DECL:REJECTED exit then
-   ns NS-KEPT = IF din KEEP-QUOTS  dout KEEP-QUOTS THEN
+   ns NS-KEPT = IF din KEEP-HANDED  dout KEEP-QUOTS THEN
    ns NS-LEFT = IF din LEAVE-QUOTS  dout LEAVE-QUOTS THEN
-   din dout rin rout SGHASR @ external E-ADD-EFFECT
+   din dout rin rout SGHASR @ external  ns NS-KEPT = IF SAVE-KEPT ELSE SAVE-MARKED THEN  E-ADD-AS
    CHECKER-DECL:KEPT ;
 
 \ AT is the declaring name as read. Answers the declaration's outcome,
@@ -16046,7 +17383,10 @@ package CHECK
    if rec FEP-SET then ;
 
 : E-INST-COUNTS ( n n -- ) {: tvn:n rvn:n :}
-   0 EI-REC !
+   0 EI-REC !  0 EI-FLOWS !  0 EI-TOP !
+   EI-QN-HW @ 0 ?do 0 i cells EI-QN-P @ + ! loop  0 EI-QN-HW !
+   EI-FK-HW @ 0 ?do 0 i EI-FK !  0 i EI-FK cell+ ! loop  0 EI-FK-HW !
+   0 EI-FF-N !  0 EI-FILED !
    EI-MEMO-GEN @ 1 + EI-MEMO-GEN !  0 EI-MEMO-N !
    E-I-AK-RESET
    tvn rvn TV-ENSURE-MAX
@@ -16061,7 +17401,51 @@ package CHECK
 
 : E-INST-RESET ( ^u8 -- ) {: h:^ :}
    h E-TVN@ h E-RVN@ E-INST-COUNTS
-   h E-OFF 1+ EI-REC ! ;
+   h E-OFF 1+ EI-REC !  h E-FLOWS@ EI-FLOWS ! ;
+
+: EI-PTR ( n -- ^u8 ) EI-TOP @ IF TOP-READ-P @ BYTE-VIEW + ELSE E-PTR THEN ;
+: EI-QN@ ( n -- n ) dup EI-QN-HW @ < IF cells EI-QN-P @ + @ ELSE drop 0 THEN ;
+\ Saved flow node off, filed under a number just made: made when its terms all are.
+: E-I-FLOW ( n -- ) {: off:n :}
+   off EI-PTR {: p:^ :}
+   p EN.A @ {: f:n :}   p EN.B @ {: t:n :}   p EN.C @ {: o:n :}   p EN.E @ {: r:n :}
+   f EI-QN@ {: fq:n :}   t EI-QN@ {: tq:n :}
+   t 0= IF fq SAVED-RUN+ EXIT THEN
+   o FLOW-LIMIT = IF FLOW-LIMIT ELSE o EI-QN@ THEN {: oq:n :}
+   fq 0=  tq 0= or  o 0 <>  oq 0= and  or IF EXIT THEN
+   fq tq oq r SAVED-FLOW+ ;
+\ Files flow node off under number k, after the flows already filed there.
+: EI-FILE ( n n -- ) {: off:n k:n :}
+   EI-FK-P EI-FK-CAP k 1 + 2 ARENA-ENTRIES-ENSURE
+   k EI-FK-HW @ >= IF
+      k 1 + EI-FK-HW @ ?do 0 i EI-FK !  0 i EI-FK cell+ ! loop  k 1 + EI-FK-HW !
+   THEN
+   EI-FF-P EI-FF-CAP EI-FF-N @ 1 + 2 ARENA-ENTRIES-ENSURE
+   EI-FF-N @ {: i:n :}
+   off i EI-FF !  0 i EI-FF cell+ !  i 1 + EI-FF-N !
+   k EI-FK cell+ @ dup 0 <> IF i 1 + swap 1 - EI-FF cell+ ! ELSE drop i 1 + k EI-FK ! THEN
+   i 1 + k EI-FK cell+ ! ;
+
+\ Files flow node off under each distinct number it names; 0 and FLOW-LIMIT name none.
+: EI-FILE-FLOW ( n -- ) {: off:n :}
+   off EI-PTR {: p:^ :}
+   p EN.A @ {: f:n :}   p EN.B @ {: t:n :}   p EN.C @ {: o:n :}
+   f 0 > IF off f EI-FILE THEN
+   t 0 >  t f <> and IF off t EI-FILE THEN
+   o 0 >  o f <> and  o t <> and IF off o EI-FILE THEN ;
+
+\ Files the record's flows in record order, the order a number's flows replay in.
+: EI-FLOWS-FILE ( -- )
+   1 EI-FILED !
+   EI-FLOWS @ BEGIN dup 0 <> WHILE dup EI-FILE-FLOW  EI-PTR EN.D @ REPEAT drop ;
+
+\ Instance term q stands for the record's quotation number k.
+: E-I-QUOT ( n n -- ) {: q:n k:n :}
+   EI-QN-P EI-QN-CAP k 1 + 1 ARENA-ENTRIES-ENSURE
+   q k cells EI-QN-P @ + !   k 1 + EI-QN-HW @ max EI-QN-HW !
+   EI-FILED @ 0= IF EI-FLOWS-FILE THEN
+   k EI-FK-HW @ >= IF EXIT THEN
+   k EI-FK @ BEGIN dup 0 <> WHILE 1 - dup EI-FF @ E-I-FLOW  EI-FF cell+ @ REPEAT drop ;
 
 \ FRESH may grow (relocate) the EI arena, so re-fetch the slot address after
 \ it: a base cached across FRESH would store into the freed buffer.
@@ -16139,6 +17523,12 @@ package CHECK
    THEN
    cell ;
 
+\ The scope the record node at off in pool states for a block variable, 0 for another block.
+: E-BLOCK-SCOPE ( n ^u8 -- n ) {: off:n pool:^ :}
+   off 0= IF 0 EXIT THEN
+   pool off + {: p:^ :}
+   p EN.TAG @ EN-VAR = IF p EN.C @ ELSE 0 THEN ;
+
 : E-INST-FROM ( n ^u8 -- n ) {: off:n pool:^ :}
    off 0= if 0 exit then
    pool off + >r
@@ -16203,6 +17593,12 @@ package CHECK
          MK-QUOT
          dup Q>FACTS r@ EN.E @ or over Q-FACTS!
          r@ EN.I @ pool RECURSE over Q-BLOCK!
+         \ A saved cap is closed and the term fresh, so it is set untrailed. Another is seeded by the
+         \ record's scope: a RECURSE instance shares the body's block, whose scope grows in the walk.
+         r@ EN.F @ dup 0 <> IF over Q-CAP! ELSE
+            drop dup  r@ EN.I @ pool E-BLOCK-SCOPE  RES-FALSE CEIL-SEED-IN
+         THEN
+         r@ EN.G @ dup 0 <> IF over swap E-I-QUOT ELSE drop THEN
          r> drop
       endof
       EN-FORALL of
@@ -16432,7 +17828,8 @@ create RECUR-MARK NP-CAP cells allot
    r TVK@ 4 lshift
    r NSCOPE@ IF 1 or THEN
    r NLINEAR@ IF 2 or THEN
-   r NLINEAR-WHY MD-STORED-LINEAR = IF 4 or THEN ;
+   r NLINEAR-WHY MD-STORED-LINEAR = IF 4 or THEN
+   r NSCOPE-OF NS-HELD = IF 8 or THEN ;
 
 : RECUR-MARKS! ( -- )
    NP-ORIG-N @ 0 ?do
@@ -16452,7 +17849,7 @@ create RECUR-MARK NP-CAP cells allot
    FRESH {: f:n :}
    r TVK@ f TVK!
    r MEM-BYTES f MEM-SET
-   r NSCOPE@ IF f NSCOPE! THEN
+   r NSCOPE@ IF  r NSCOPE-OF NS-HELD = IF NS-HELD ELSE NS-KEPT THEN  f NSCOPE-SET  THEN
    r NLINEAR-WHY f NLINEAR!
    f MK-VAR ;
 
@@ -20376,7 +21773,7 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
    0 CWIN-N !
    0 CALL-HIT !  0 CALL-ARMED !
    0 CALL-DIN !  0 CALL-DOUT !  0 QTT !
-   0 COPIES-N !
+   0 COPIES-TO  0 RUNC-N !
    0 CWIN-DTERMS !  0 CWIN-RTERMS !
    0 CWIN-DOUT-TERMS !  0 CWIN-ROUT-TERMS ! ;
 
@@ -20508,8 +21905,9 @@ $7FFFFFFFFFFFFFFF 4 cells / constant CWIN-SITE-MAX
 
 : CALL-QUOT-COPY ( n -- n ) {: t:n :}
    t T-RES dup TAG T-QUOT <> IF drop t EXIT THEN {: q:n :}
-   q Q>DIN CALL-SPINE-COPY q Q>DOUT CALL-SPINE-COPY
-   q Q>RIN q Q>ROUT MK-QUOT {: copy:n :}
+   \ The spines give widths only, which an own term's held rows give as its own would.
+   q QS>DIN CALL-SPINE-COPY q QS>DOUT CALL-SPINE-COPY
+   q QS>RIN q QS>ROUT MK-QUOT {: copy:n :}
    q Q>BLOCK copy Q-BLOCK!
    q Q>FACTS copy Q-FACTS!
    copy ;
@@ -21041,12 +22439,6 @@ EXPORT CHECKER-OVERLAY:OTHER-SHAPE?
 EXPORT CHECKER-EFFECT-AUTHORITY:CERTIFIED?
 EXPORT CHECKER-EFFECT-AUTHORITY:RECOVERY-USED?
 
-SCRATCH{
-\ (term, facts) of each declared quotation; a keep or a loop's back edge in the
-\ body widens a term, and the word is saved with the facts its signature states.
-TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
-}SCRATCH
-
 : OWNQ+ ( n -- ) {: q:n :}
    OWNQ-N @ 1+ OWNQ-CAP @ > IF
       OWNQ-CAP @ 2 * 8 max {: nc:n :}
@@ -21064,14 +22456,19 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
       1 +
    REPEAT drop ;
 
+\ Records a checked definition's rows under AT with each quotation term's cap and the
+\ flows between them: a declared signature never states what the body keeps.
+: PUBLISH-BODY ( n n n n bool str -- )
+   {: din:n dout:n rin:n rout:n hasr:bool at:str :}
+   din dout rin rout hasr CERTIFIED? SAVE-KEPT E-ADD-AS DL-TAKE
+   RECOVERY-USED? IF at RECOVERY-RECORD THEN ;
+
 \ The successful CHECK still owns width facts referring to its type terms.
 \ Publish its verified rows without resetting and reparsing that live arena.
 : CHECKER-PUBLISH-PARSED ( str -- )
    {: at:str :}
    OWNQ-RESTORE
-   SGWIN @ SGWOUT @ SGWRIN @ SGWROUT @ SGHASR @
-   CERTIFIED? E-ADD-EFFECT DL-TAKE
-   RECOVERY-USED? IF at RECOVERY-RECORD THEN ;
+   SGWIN @ SGWOUT @ SGWRIN @ SGWROUT @ SGHASR @ at PUBLISH-BODY ;
 
 \ Runs q, which records the walked rows, with each declared row published.
 : SG-ROWS-PUBLISHED ( R [ R -- S ] -- S ) {: q :}
@@ -21382,9 +22779,7 @@ TABLE-BASE SFX-GEN-A     variable SFX-GEN-U
    {: ns:str :}
    NMOFF @ TADDR ns STR:LEN >str {: at:str :}
    ns at CHECKER-REC-NAME-AT!
-   BROW @ DCUR @ 0 0 RES-FALSE
-   CERTIFIED? E-ADD-EFFECT DL-TAKE
-   RECOVERY-USED? IF at RECOVERY-RECORD THEN ;
+   BROW @ DCUR @ 0 0 RES-FALSE at PUBLISH-BODY ;
 
 \ 64 eight-cell entries. The boot holds the grammar a product starts with
 \ (KEYWORD-AXIOMS); a load grows it on demand.
@@ -22242,28 +23637,6 @@ variable NORET-FMEND
    loop ;
 
 EXPORT CHECKER-EFFECT-AUTHORITY:ENFORCED?
-
-\ `>r` `r>` `r@` are compile keywords the engine matches before any lookup, so
-\ their spelling is the word. Every other row is an engine word a package or a
-\ redefinition can shadow, asked only when `core` says the token binds the
-\ engine's own word (CTL-CORE-OP, TOK-CORE-OP?).
-: RS-TOK? {: s:str core :}
-   -1 RSH !
-   s s" >r" STR:= IF RS->R ELSE
-   s s" r>" STR:= IF RSR> ELSE
-   s s" r@" STR:= IF RSR@ ELSE
-   core IF
-      s s" 2>r" STR:= IF RS2->R ELSE
-      s s" 2r>" STR:= IF RS2R> ELSE
-      s s" 2r@" STR:= IF RS2R@ ELSE
-      s s" execute" STR:= IF RSEXEC ELSE
-      s s" catch" STR:= IF RSCATCH ELSE
-      s s" finally" STR:= IF RSFINALLY ELSE
-      s s" c2-invoke" STR:= IF RS-C2-INVOKE ELSE
-      0 RSH ! THEN THEN THEN THEN THEN THEN THEN
-   ELSE 0 RSH ! THEN
-   THEN THEN THEN
-   RSH @ ;
 
 : CTL-MASKS-SYM ( n -- n n ) CTL-WORD-SYM dup XFER-DMASK swap XFER-RMASK ;
 
@@ -23304,7 +24677,7 @@ variable SV-FV    variable SV-SPN   variable SV-PFN   variable SV-FACTS
 variable SV-QEN   variable SV-XEDGE-N   variable SV-PTRN  variable SV-STLN
 variable SV-OK    variable SV-DCUR  variable SV-RCUR  variable SV-UNCK
 variable SV-FSET  variable SV-DEXP  variable SV-DEND  variable SV-DACT  variable SV-DPRE  variable SV-RSBAD  variable SV-RSR-EXP  variable SV-RSR-ACT  variable SV-DF-ACT  variable SV-DF-EXP
-variable SV-DVAR  variable SV-DPOS  variable SV-MDIAG  variable SV-MCELL  variable SV-MCELL-VAR  variable SV-MMEM
+variable SV-DVAR  variable SV-DPOS  variable SV-MDIAG  variable SV-MCELL  variable SV-MCELL-VAR  variable SV-MMEM  variable SV-MSUBJECT  variable SV-MHANDED
 variable SV-SGBAD
 PTR-VARIABLE SV-SGBAD-A  variable SV-SGBAD-U  variable SV-SGBAD-KIND
 variable SV-SGBAD-AR-DECL  variable SV-SGBAD-AR-GOT
@@ -23331,6 +24704,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    DF-ACT @ SV-DF-ACT !  DF-EXP @ SV-DF-EXP !  DVAR @ SV-DVAR !  DPOS @ SV-DPOS !
    \ the reason and its cells are part of the cursor a trial may abandon
    MDIAG @ SV-MDIAG !  MDIAG-CELL @ SV-MCELL !  MDIAG-CELL-VAR @ SV-MCELL-VAR !  MDIAG-MEM @ SV-MMEM !
+   MDIAG-SUBJECT @ SV-MSUBJECT !  MDIAG-HANDED @ SV-MHANDED !
    SGBAD @ SV-SGBAD !  SGBAD-A @ SV-SGBAD-A !
    SGBAD-U @ SV-SGBAD-U !  SGBAD-KIND @ SV-SGBAD-KIND !
    SGBAD-AR-DECL @ SV-SGBAD-AR-DECL !  SGBAD-AR-GOT @ SV-SGBAD-AR-GOT !
@@ -23364,6 +24738,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-RSR-EXP @ RSR-EXP !  SV-RSR-ACT @ RSR-ACT !
    SV-DF-ACT @ DF-ACT !  SV-DF-EXP @ DF-EXP !  SV-DVAR @ DVAR !  SV-DPOS @ DPOS !
    SV-MDIAG @ MDIAG !  SV-MCELL @ MDIAG-CELL !  SV-MCELL-VAR @ MDIAG-CELL-VAR !  SV-MMEM @ MDIAG-MEM !
+   SV-MSUBJECT @ MDIAG-SUBJECT !  SV-MHANDED @ MDIAG-HANDED !
    SV-THDEDGES @ THDEDGES !  SV-THREDGES @ THREDGES !  SV-THSET @ THSET !
    TRIAL-REST-SG ;
 
@@ -24015,65 +25390,12 @@ private
    ;MATCH ;
 : SCOPE-AUTH-SYM? ( n -- bool ) SCOPE-KIND-SYM 2 >= ;
 
-\ Eliminate one lexical binder. A bound reference at this binder's depth
-\ becomes the fresh scope; references to outer binders shift down one level.
-: SCOPE-INST* ( n n n -- n ) {: t:n depth:n scope:n :}
-   t R-RES dup TAG S-PUSH = IF
-      dup P>TYPE depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      swap P>REST depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      MK-PUSH EXIT
-   THEN drop
-   t E-RES {: x:n :}
-   x TAG T-BVAR = IF
-      x B>DEPTH depth = IF scope EXIT THEN
-      x B>DEPTH depth > IF x B>DEPTH 1- x B>DOMAIN MK-BVAR-DOMAIN EXIT THEN
-      x EXIT
-   THEN
-   x TAG T-FORALL = IF
-      x F>PARENT depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x F>SECOND depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x F>DOMAIN
-      x F>BODY depth 1+ scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      MK-FORALL-IN EXIT
-   THEN
-   x TAG T-PTR = IF
-      x PTR>INNER depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER MK-PTR EXIT
-   THEN
-   x TAG T-STALE = IF
-      x STALE>INNER depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      dup x STALE>INNER = IF drop x EXIT THEN
-      x STALE-ROW? IF x STALE-ROW-CATCH MK-STALE-ROW ELSE MK-STALE THEN EXIT
-   THEN
-   x TAG T-QUOT = IF
-      x Q>DIN depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>DOUT depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>RIN depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>ROUT depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      MK-QUOT {: copy:n :}
-      x Q>BLOCK copy Q-BLOCK!
-      x Q>FACTS copy Q-FACTS!
-      copy EXIT
-   THEN
-   x TAG T-PARAM = IF
-      PARAM-SCR-N @ {: base:n :}
-      x PARAM>ARGC 0 ?do
-         x i PARAM>ARG depth scope TWALK-DEEPER RECURSE TWALK-SHALLOWER PARAM-SCR+
-      loop
-      base x PARAM>NAME-A x PARAM>NAME-U >str x PARAM>FAM MK-PARAM {: copy:n :}
-      x PARAM>HID copy PAY cells PARAMHID + !
-      copy EXIT
-   THEN
-   x ;
-
-: SCOPE-INST ( n n -- n ) {: body:n scope:n :}
-   TWALK-RESET body 0 scope SCOPE-INST* ;
-
 \ Open only the excess supplied binders; preserve the suffix and its rows.
 : FORALL-OPEN-ONE ( n -- n ) {: scheme:n :}
    FRESH dup scheme F>DOMAIN BIND-REGION = IF TVK-REGION! ELSE TVK-SCOPE! THEN
    MK-VAR {: var:n :}
    var scheme F>PARENT scheme F>SECOND scheme F>DOMAIN FORALL-OPEN-ADD
-   scheme F>BODY var SCOPE-INST ;
+   scheme F>BODY var 1 SCOPE-INST ;
 : FORALL-OPEN-QUOT ( n -- n )
    T-RES BEGIN dup TAG T-FORALL = WHILE F>BODY T-RES REPEAT ;
 : FORALL-OPEN-INPUT? ( n n -- bool ) {: first:n body:n :}
@@ -24108,7 +25430,7 @@ FORALL-OPEN-INSTALL
 
 : BINDER-OPEN ( n -- n )
    BEGIN T-RES dup TAG T-FORALL = WHILE
-      dup BINDER-FRESH >r F>BODY r> SCOPE-INST
+      dup BINDER-FRESH >r F>BODY r> -1 SCOPE-INST
    REPEAT ;
 
 : SCOPE-INTRO-PAIR ( n n -- ) {: actual:n required:n :}
@@ -24205,10 +25527,10 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
    supplied TAG T-FORALL <> IF supplied EXIT THEN
    supplied SCOPE-MUT-ROOT-SHAPE? 0= IF
       supplied MD-C2-ROOT-BINDER C2-REJECT supplied EXIT THEN
-   supplied F>BODY scope SCOPE-INST T-RES {: inner:n :}
+   supplied F>BODY scope 1 SCOPE-INST T-RES {: inner:n :}
    inner SCOPE-MUT-REGION-SHAPE? 0= IF
       supplied MD-C2-ROOT-BINDER C2-REJECT supplied EXIT THEN
-   inner F>BODY region SCOPE-INST ;
+   inner F>BODY region 1 SCOPE-INST ;
 
 : SCOPE-ROOT-REGION ( n -- n ) {: region:n :}
    PARAM-SCR-N @ {: base:n :}
@@ -24286,7 +25608,7 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
    \ parameter has no body that could prove it cannot throw.
    supplied TAG T-QUOT = IF DCUR @ ROW-QUOT Q>XHAS ELSE RES-TRUE THEN
    {: callback-throws:bool :}
-   supplied TAG T-QUOT = IF supplied INH-CHARGE THEN
+   supplied TAG T-QUOT =  supplied INH-OWN? 0= and IF supplied INH-CHARGE THEN
    P>REST R-RES dup TAG S-PUSH <> IF drop 3 C2-UNDERFLOW EXIT THEN
    dup P>TYPE T-RES {: parent-cell:n :}
    P>REST {: rest:n :}
@@ -24307,7 +25629,7 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
    THEN
    ceiling SCOPE-CHILD-FRESH {: scope:n :}
    supplied TAG T-FORALL = IF
-      supplied F>BODY scope SCOPE-INST
+      supplied F>BODY scope 1 SCOPE-INST
       parent-cell rest MK-PUSH MK-PUSH DCUR !
    THEN
    FRESH MK-ROW {: r:n :}
@@ -24433,13 +25755,13 @@ defer SCOPE-EXTERIOR-XT ( n -- bool )
    term T-RES dup TAG T-FORALL = IF
       dup SCOPE-FIELD-BINDER? 0= IF
          dup MD-C2-FIELD-BINDER C2-REJECT EXIT THEN
-      F>BODY projected SCOPE-INST
+      F>BODY projected 1 SCOPE-INST
    THEN ;
 
 : SCOPE-FIELD-OPEN ( n n n n -- )
    {: supplied:n ceiling:n child:n projected:n :}
    supplied TAG T-FORALL = IF
-      supplied F>BODY child SCOPE-INST
+      supplied F>BODY child 1 SCOPE-INST
       projected SCOPE-FIELD-REGION-OPEN
       DCUR @ P>REST MK-PUSH DCUR !
    THEN ;
@@ -26267,6 +27589,33 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    RECEFF-UEND @ USIGS-RESTORE-END
    0 RECEFF-ON ! ;
 
+: SELF-LINK+ ( n n -- ) {: w:n s:n :}
+   SELF-LINK-P SELF-LINK-CAP SELF-LINK-N @ 1 + SELF-LINK-WIDTH ARENA-ENTRIES-ENSURE
+   SELF-LINK-N @ SELF-LINK-AT {: r:^ :}
+   w r !  s r 1 cells + !  TSTART @ r 2 cells + !  TI @ TSTART @ - r 3 cells + !  w FACTS-CAP r 4 cells + !
+   SELF-LINK-N @ 1 + SELF-LINK-N ! ;
+\ Links each quotation in the instance's type t that its record does not keep to the one at
+\ its place in the signature's type u. In a quotation's own rows those places change sides.
+: SELF-LINK* ( n n -- ) {: t:n u:n :}
+   t T-UNSTALE {: w:n :}   u T-UNSTALE {: s:n :}
+   w TAG s TAG <> IF EXIT THEN
+   w TAG T-PTR = IF w PTR>INNER s PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   w TAG T-QUOT = IF w Q>CAP QC-KEEPS and 0= IF w s SELF-LINK+ THEN EXIT THEN
+   w TAG T-PARAM <> IF EXIT THEN
+   w 0 TWALK-PASSED? IF EXIT THEN
+   0 BEGIN dup w PARAM>ARGC < WHILE
+      w over PARAM>ARG  over s swap PARAM>ARG  TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      1 +
+   REPEAT drop
+   w 0 TWALK-PASS ;
+\ After the E-INST calls of one recursive call: links its data input row.
+: SELF-LINK-ROW ( n -- )
+   TWALK-RESET
+   R-RES  SGIN @ R-RES BEGIN over TAG S-PUSH =  over TAG S-PUSH =  and WHILE
+      over P>TYPE  over P>TYPE  SELF-LINK*
+      P>REST R-RES  swap P>REST R-RES  swap
+   REPEAT 2drop ;
+
 : CF-RECURSE-EFF ( ^u8 -- )
    {: h:^ :}
    DCUR @ {: pd:n :}  RCUR @ {: pr:n :}
@@ -26278,7 +27627,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    h E-DOUT@ E-INST SPLIT-MARKED {: dout:n :}
    hasr 0 <> IF h E-RIN@ E-INST SPLIT-MARKED h E-ROUT@ E-INST SPLIT-MARKED ELSE 0 0 THEN
    {: rin:n rout:n :}
-   RECUR-INST-KEEP
+   RECUR-INST-KEEP  din SELF-LINK-ROW
    mark din dout rin rout E-AK-LIST
    din dout RES-FALSE STEP-CALL 2drop
    OK @ IF OWNB-LOCAL? IF MD-LOCAL-ESCAPE CF-FAIL THEN THEN
@@ -26425,6 +27774,96 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    THEN
    why CF-FAIL ;
 
+\ A region's end closes the flows; a failed judgement is that end's rejection.
+: REGION-CLOSE ( -- )
+   UOK @ {: uok:bool :}   UF-SET @ {: set:n :}
+   RES-TRUE UOK !  0 UF-SET !  0 FACT-HIT !
+   FLOW-CLOSE
+   UOK @ 0= IF
+      MDIAG @ 0=  FAILSET @ 0=  and {: fresh:bool :}
+      FACT-HIT @ 0 <> IF FACT-KIND @ ELSE MD-FACT-UNSTATED THEN {: why:n :}
+      UF-EXP @ FRESH MK-ROW MK-PUSH  UF-ACT @ FRESH MK-ROW MK-PUSH  why CF-ROWS-FAIL
+      fresh  FACT-HIT @ 0 <> and IF
+         FACT-HIT @ MDIAG-CELL !  FACT-TERM @ MDIAG-CELL-VAR !
+         FACT-SUBJECT @ MDIAG-SUBJECT !  FACT-HANDED @ MDIAG-HANDED !
+      THEN
+   THEN
+   uok UOK !  set UF-SET ! ;
+
+\ Link i takes what the body settled for its signature input s: s's lack and run. A left s also
+\ has each hand into w judged as left, and a returned s keeps w.
+: SELF-LINK-SETTLE ( n -- ) {: i:n :}
+   i SELF-LINK-AT {: r:^ :}
+   r @ {: w:n :}   r 1 cells + @ {: s:n :}
+   FAILB @ {: b0:n :}   FAILE @ {: e0:n :}
+   r 2 cells + @ FAILB !  r 2 cells + @ r 3 cells + @ + FAILE !
+   w s FLOW-LIMIT FLOW-ADD
+   b0 FAILB !  e0 FAILE !
+   s Q>BLOCK T-RES {: b:n :}
+   b ISVAR IF b PAY NSCOPE-OF ELSE 0 THEN NS-LEFT = IF
+      w 1 FLOW-HEAD BEGIN dup FLOW-BASE @ >  UOK @ and WHILE
+         1 -
+         dup FACTS-FLOW? IF dup  dup FLOW-FROM  w FLOW-LEFT-JUDGE THEN
+         1 FLOW-NEXT
+      REPEAT drop EXIT
+   THEN
+   SGOUT @ b ROW-HOLDS-BLOCK? IF r 4 cells + @ w CAP-RAISE THEN ;
+
+: FLOW-PIN! ( n -- ) {: k:n :}
+   k FLOW-AT {: e:^ :}
+   e 6 cells + @ {: at:n :}   e 7 cells + @ {: end:n :}
+   end at > IF at TADDR  end at -  >str  RF-REASON PIN-REJECTED! THEN ;
+
+\ The block of what flow k hands a link's input is kept, left or returned where the
+\ signature's is. A hand in a loop may read a local only its back edge brings.
+: LINK-HAND ( n -- ) {: k:n :}
+   k FLOW-TO Q>BLOCK T-RES {: b:n :}   k FLOW-FROM Q>BLOCK T-RES {: a:n :}
+   b ISVAR 0=  a b = or IF EXIT THEN
+   b PAY NSCOPE-OF {: ns:n :}
+   SGOUT @ b ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ b ROW-HOLDS-BLOCK? or THEN {: ret:bool :}
+   ns 0=  ret 0=  and IF EXIT THEN
+   a ISVAR 0= IF
+      ns NS-LEFT =  ret 0=  and IF k DW-QUOT FLOW-CALL-LEFT EXIT THEN
+      MD-LOCAL-ESCAPE CF-FAIL  k FLOW-PIN! EXIT
+   THEN
+   \ A kept block reads no local, so it may be returned as any other.
+   ret  ns NS-KEPT <> and  a PAY NSCOPE-OF NS-KEPT <> and IF a b PAY TV! ELSE a PAY ns NSCOPE-RAISE-TO THEN ;
+\ Each hand to a link, until nothing moves: one hand's block may be another's signature's.
+: LINK-BLOCKS ( -- )
+   BEGIN
+      TRAIL-N @
+      SELF-LINK-N @ 0 ?do
+         i SELF-LINK-AT @ 1 FLOW-HEAD BEGIN dup FLOW-BASE @ >  OK @ 0 <> and WHILE
+            1 -  dup FACTS-FLOW? IF dup LINK-HAND THEN  1 FLOW-NEXT
+         REPEAT drop
+      loop
+   TRAIL-N @ =  OK @ 0= or UNTIL ;
+
+: RECUR-REJECT ( -- )
+   MDIAG @ 0=  FAILSET @ 0=  and {: fresh:bool :}
+   FLOW-HIT @ 0 >= IF FLOW-HIT @ FACT-SUBJECT @ FACT-HIT @ FLOW-ORIGIN ELSE
+      -1  FACT-HIT @ 0 <> IF FACT-KIND @ ELSE MD-FACT-UNSTATED THEN  FACT-TERM @
+   THEN {: k:n why:n named:n :}
+   UF-EXP @ FRESH MK-ROW MK-PUSH  UF-ACT @ FRESH MK-ROW MK-PUSH  why CF-ROWS-FAIL
+   fresh  FACT-HIT @ 0 <> and IF
+      FACT-HIT @ MDIAG-CELL !  named MDIAG-CELL-VAR !
+      FACT-SUBJECT @ MDIAG-SUBJECT !  FACT-HANDED @ MDIAG-HANDED !
+   THEN
+   fresh  k 0 >= and IF k FLOW-PIN! THEN ;
+
+\ The definition's end settles each RECURSE instance's links and closes the flows.
+: RECUR-SETTLE ( -- )
+   SELF-LINK-N @ 0=  OK @ 0=  or IF EXIT THEN
+   LINK-BLOCKS  OK @ 0= IF EXIT THEN
+   UOK @ {: uok:bool :}   UF-SET @ {: set:n :}
+   FLOW-MD @ {: md0:n :}   FLOW-ROLE @ {: role0:n :}
+   RES-TRUE UOK !  0 UF-SET !  0 FACT-HIT !  -1 FLOW-HIT !  0 FLOW-MD !  0 FLOW-ROLE !
+   SELF-LINK-N @ 0 ?do  UOK @ IF i SELF-LINK-SETTLE THEN  loop
+   md0 FLOW-MD !  role0 FLOW-ROLE !
+   UOK @ IF FLOW-CLOSE THEN
+   UOK @ 0= IF RECUR-REJECT THEN
+   uok UOK !  set UF-SET ! ;
+
 : IS-FAIL ( -- )
    0 OK !
    -1 FAILSET ! ;
@@ -26551,7 +27990,419 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : DEFER-QUOT ( n -- n ) {: sym:n :}
    FEP@ EFF-QUOT {: q:n :}
    sym CTL-WORD-SYM CTL-STATABLE and CTL-THROW or q Q-FACTS!
-   q ;
+   \ a defer keeps the callable `is` sets in it, as a typed cell keeps what `!` stores
+   q KEEP-QUOT  q ;
+
+: RUN-LIVE ( n -- ) {: q:n :}
+   q DCUR @ RUN-SHARE  q RCUR @ RUN-SHARE  q XROW @ RUN-SHARE  q XRROW @ RUN-SHARE
+   0 BROW @ RUN-SHARE  0 RBROW @ RUN-SHARE
+   0 SGIN @ RUN-SHARE  0 SGOUT @ RUN-SHARE  0 SGRIN @ RUN-SHARE  0 SGROUT @ RUN-SHARE
+   #CFC @ 0 ?do
+      q i CF-FRAME CF.SA @ RUN-SHARE  q i CF-FRAME CF.RA @ RUN-SHARE
+      i CF-FRAME CF.KND @ 6 = IF 0 ELSE q THEN i CF-FRAME CF.SB @ RUN-SHARE
+      i CF-FRAME CF.KND @ 6 = IF 0 ELSE q THEN i CF-FRAME CF.RB @ RUN-SHARE
+   loop
+   #LOC @ 0 ?do q i cells LOCTV + @ RUN-SHARE loop ;
+
+\ A run's instance renews each type variable of run value q's type that only q's own
+\ terms hold, inputs aside: it is the value's alone, so one run's binding reaches no other run.
+: RUN-VARS ( n -- ) {: q:n :}
+   q RUN-LIST  q RUN-LIVE  RUN-RENEW ;
+
+\ Whether type t is a value the end scan files no width or memory fact for.
+: PLAIN-CELL? ( n -- bool ) {: t:n :}
+   t T-UNSTALE {: r:n :}
+   r ISVAR IF r PAY TVK@ dup TVK-UNSIZED = swap ANY-KIND? or 0= EXIT THEN
+   r LAYOUT-PARAM? IF RES-FALSE EXIT THEN
+   r HIDDEN-PARAM? 0= ;
+
+\ Open-width body var x takes what its run copy c met: a plain cell makes x one cell,
+\ left unbound so each run keeps its own type; a wider or open value names x's type.
+: RUN-SETTLE-PAIR ( n n -- ) {: x:n c:n :}
+   x c LIN-TAINT-AS
+   x MK-VAR T-RES x MK-VAR <> IF EXIT THEN
+   x TVK@ TVK-UNSIZED <> IF EXIT THEN
+   c MK-VAR PLAIN-CELL? IF x TVK-MOVED TVK-LOWER-TO EXIT THEN
+   c MK-VAR x MK-VAR UNIFY-IN OK @ and OK ! ;
+
+\ Called once each listed run's instance met the stack.
+: RUN-SETTLE ( -- )
+   OK @ IF
+      0 BEGIN dup RUNC-N @ < WHILE
+         dup 2 * cells RUNC-P @ + @  over 2 * 1+ cells RUNC-P @ + @  RUN-SETTLE-PAIR
+         1 +
+      REPEAT drop
+   THEN
+   0 RUNC-N ! ;
+
+: QUOT-APPLY-INST ( n -- n ) {: q:n :}
+   q RUN-MARK  q RES-FALSE QUOT-INST-OPEN  q RUN-VARS  q RES-FALSE QUOT-INST-ROWS ;
+
+: RSEXEC
+   DCUR @ ROW-NORET? {: noret:bool :}
+   DCUR @ ROW-TOP-PROOF {: runpf:n :}
+   DCUR @ {: pre:n :}
+   pre TOP-OWN? {: mine:bool :}
+   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
+   tv rest MK-PUSH {: din:n :}
+   din STEP-BORROWS? {: borrows:bool :}
+   DCUR @ din UNIFY OK @ and OK !
+   rest DCUR !
+   OK @ borrows and IF STEP-UNDERFLOW! THEN
+   LIN-SNAPSHOT {: bef:n rbef:n :}       \ the post-pop rows (pre-apply)
+   tv T-RES QTT !
+   QTT @ TAG T-QUOT = IF
+     pre ROW-QUOT {: own:n :}   \ the unify held: pre's top is the cell popped
+     QTT @ QUOT-APPLY-INST QTT !
+     QTT @ Q>DIN QUOT-TAIL-OWN? {: dmine:bool :}
+     \ Below its window a run with its own tail reaches only through the quotation inputs
+     \ that tail names; one whose tail is not its own keeps only what its own term keeps.
+     dmine IF QTT @ Q>DIN ROW-TAIL  QTT @ Q>DIN 0 RUN-INPUTS ELSE 0 THEN {: ins:n :}
+     mine 0= IF QTT @ INH-CHARGE THEN
+     QUOT-WINDOW
+     \ Capture explicitness BEFORE UNIFY-CALL: once the quot's fresh vars unify
+     \ with the stack they resolve to linears and would look falsely explicit.
+     QTT @ RSEXEC-LIN-EXPLICIT? RSEXEC-EXP !
+     QTT @ QUOT-STEP-IN {: miss:bool :}
+     RUN-SETTLE
+     QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
+     own CWIN-LIVE
+     DCUR @ {: window:n :}
+     DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
+     RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
+     own Q>XHAS IF
+        dopen IF DCUR @ own QTT @ ins ROW-THROW-CUT ELSE DCUR @ THEN {: xrow:n :}
+        XEDGE-RUN-D xrow CWIN-DTERMS @ XBASE-D QTT @ own THDEDGES XEDGE-PUSH
+        XEDGE-RUN-R RCUR @ CWIN-RTERMS @ XBASE-R QTT @ own THREDGES XEDGE-PUSH  THROW-EDGE
+     THEN
+     noret IF
+        TOKEN-DEAD!
+     ELSE
+        QTT @ Q>DOUT DCUR !  QTT @ Q>ROUT RCUR !
+        miss IF QTT @ Q>DIN QTT @ Q>DOUT bef JUDGED-SPLICE THEN
+        DCUR @ CWIN-DOUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
+        dopen IF window DCUR @ runpf QTT @ ROW-RUN-CUT DCUR ! THEN
+        window CWIN-DOUT-TERMS @ CWIN-KEPT @ ARGS-RETURN
+        RCUR @ CWIN-ROUT-TERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
+        OK @  RSEXEC-EXP @ 0=  and IF bef rbef LIN-CHECK THEN
+     THEN
+   ELSE QTT @ TAG T-VAR =  QTT @ OPAQUE-XT? or IF
+     \ Its effect is not statically known, so executing it in checked code
+     \ would launder whatever it does past the checker.
+     0 OK !  -1 EXEC-OPAQUE !
+   ELSE QTT @ XT-MISMATCH THEN THEN ;
+
+: ROW-FIRST-LOST ( n -- n )
+   dup 0= IF EXIT THEN
+   R-RES dup TAG S-PUSH = IF P>LOST ELSE drop 0 THEN ;
+
+: ROW-NORMAL-PROOF ( n n -- ) {: normal:n copy:n :}
+   normal 0= IF EXIT THEN
+   normal R-RES dup TAG S-PUSH <> IF drop EXIT THEN
+   P>TYPE copy P>TYPE CP-NORMAL CATCH-N @ 2swap CP-NEW copy P-PROOF! ;
+
+\ Rows a and b met as two paths' rows meet after an `if`: a join runs neither,
+\ and it widens copies of each side's quotations, never the paths' own.
+: CATCH-MEET ( n n -- n bool ) {: a:n b:n :}
+   FACTS @ JOIN-FACTS !
+   a b ROW-JOIN-PREP {: ca:n cb:n :}
+   ca  ca cb UNIFY-JOIN ;
+
+\ An `open` window's body can reach the row below its cnt fixed cells: on the exceptional
+\ edge each cell there is uncertain and its tail stale. The catch owns vars from IFLOOR, at IMARK.
+: ROW-STALE-FROM ( n n n n n n bool bool n n -- n )
+   {: row:n normal:n thrown:n cnt:n d:n mask:n exceptional:bool open:bool ifloor:n imark:n :}
+   cnt 0=  exceptional open and 0=  and IF row EXIT THEN
+   row R-RES {: r:n :}
+   r TAG S-PUSH <> IF
+      cnt 0=  r ISROW r STALE-ROW? or  and IF r CATCH-N @ MK-STALE-ROW EXIT THEN
+      row EXIT
+   THEN
+   normal 0= IF 0 ELSE
+      normal R-RES dup TAG S-PUSH <> IF drop 0 THEN
+   THEN {: body:n :}
+   thrown 0= IF 0 ELSE
+      thrown R-RES dup TAG S-PUSH <> IF drop 0 THEN
+   THEN {: th:n :}
+   r P>REST  body 0= IF 0 ELSE body P>REST THEN  th 0= IF 0 ELSE th P>REST THEN
+   cnt 0= IF 0 ELSE cnt 1 - THEN  d 1 + mask exceptional open ifloor imark RECURSE {: rest:n :}
+   exceptional IF
+      cnt 0=  d XMASK-BITS >= or IF RES-TRUE ELSE mask 1 d lshift and 0= THEN
+   ELSE RES-FALSE THEN {: uncertain:bool :}
+   \ left in place by a throw: either path's value, the body's where code is 0; stale where
+   \ the types meet not at all, or only by changing a var the catch does not own or one it reaches
+   exceptional  uncertain 0= and  body 0 <> and  th 0 <> and IF
+      ifloor imark REACH-OLD
+      TRAIL-N @ {: mark:n :}
+      U-TRIAL  th 0 P-COPY  body 0 P-COPY  CATCH-MEET
+      dup IF drop ifloor mark TRAIL-CHANGES-OLD? 0= THEN
+      dup 0= IF U-UNFAIL THEN  dup ;U-TRIAL
+   ELSE 0 RES-FALSE THEN {: met:n joined:bool :}
+   exceptional  body 0 <> and  joined 0= and  uncertain or {: stale:bool :}
+   stale IF r P>TYPE MK-STALE ELSE joined IF met P>TYPE
+   ELSE exceptional body 0= or IF r ELSE body THEN P>TYPE THEN THEN {: t:n :}
+   t rest MK-PUSH {: copy:n :}
+   r P>LOST normal ROW-FIRST-LOST or copy P-LOST!
+   stale IF -1 copy P-LOST! THEN
+   stale joined or IF normal copy ROW-NORMAL-PROOF THEN
+   copy ;
+
+: ROW-STALE-TOP ( n n n n n bool bool n n -- n )
+   {: row:n normal:n thrown:n cnt:n mask:n exceptional:bool open:bool ifloor:n imark:n :}
+   row normal thrown cnt 0 mask exceptional open ifloor imark ROW-STALE-FROM ;
+
+\ The fit as a trial: a meet that fails is taken back with its failure record,
+\ so a body that changes the stack is judged on rows the trial left alone.
+: CATCH-FITS? ( -- bool )
+   U-TRIAL
+   DCUR @ QTT @ Q>DOUT CATCH-MEET nip {: fit:bool :}
+   fit 0= IF U-UNFAIL THEN  fit ;U-TRIAL
+   fit ;
+
+: CATCH-ONE-TAIL? ( -- bool )
+   QTT @ Q>DIN ROW-TAIL  QTT @ Q>DOUT ROW-TAIL = ;
+
+\ The first of row's top cnt terms that may hold a linear value.
+: ROW-LINEAR-TERM ( n n -- n bool ) {: row:n cnt:n :}
+   row  cnt 0 ?do
+      R-RES dup TAG S-PUSH <> IF drop 0 RES-FALSE unloop EXIT THEN
+      dup P>TYPE LIN-TYPE-COUNT 0 <> IF P>TYPE RES-TRUE unloop EXIT THEN
+      P>REST
+   loop drop 0 RES-FALSE ;
+
+\ Whether a width among row's top cnt cells is open, or the row ends above them.
+: ROW-WIDTHS-OPEN? ( n n -- bool ) {: row:n cnt:n :}
+   row  cnt 0 ?do
+      R-RES dup TAG S-PUSH <> IF drop RES-TRUE unloop EXIT THEN
+      dup P>TYPE OPEN-WIDTH? IF drop RES-TRUE unloop EXIT THEN
+      P>REST
+   loop drop RES-FALSE ;
+
+\ Pins the live row as expected and the body's output row as found.
+: CATCH-SHAPE-REJECT ( n -- ) {: md:n :}
+   MDIAG @ 0 <> FAILSET @ 0 <> or IF 0 OK ! -1 FAILSET ! EXIT THEN
+   md MDIAG !
+   CAPTURE-CLEAR
+   DCUR @ QTT @ Q>DOUT ROWS-COVER DACT ! DEXP !  ROWS-PIN
+   0 OK !  -1 FAILSET ! ;
+
+: CATCH-RESHAPE-REJECT ( -- )
+   TOP-STEP @ 0 <>  QDEPTH @ 0= and IF MD-CATCH-TOP CATCH-SHAPE-REJECT EXIT THEN
+   DCUR @ CWIN-DTERMS @ ROW-LINEAR-TERM 0= IF drop EXIT THEN {: t:n :}
+   MDIAG @ 0=  FAILSET @ 0= and IF t MDIAG-CELL ! THEN
+   MD-CATCH-LINEAR CATCH-SHAPE-REJECT ;
+
+\ The literal the last `;]` closed, the floor of the vars it owns and its frame's trail mark,
+\ kept only through the token after that `;]`: no copy of the literal exists before it runs.
+variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variable CLOSED-LIT-MARK
+
+: RSCATCH
+   \ Catchable `throw` is not process no-return. `die` remains separate
+   \ no-return metadata because it cannot be recovered by a quotation catch.
+   DCUR @ ROW-NORET? {: noret:bool :}
+   DCUR @ {: pre:n :}
+   pre TOP-OWN? {: mine:bool :}
+   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
+   tv rest MK-PUSH {: din:n :}
+   din STEP-BORROWS? {: borrows:bool :}
+   DCUR @ din UNIFY OK @ and OK !
+   rest DCUR !
+   OK @ borrows and IF STEP-UNDERFLOW! THEN
+   tv T-RES QTT !
+   QTT @ TAG T-QUOT = IF pre ROW-QUOT ELSE 0 THEN {: own:n :}   \ the unify held: pre's top is the cell popped
+   \ A catch of the literal just closed is its only run, so the literal's vars are its own.
+   own 0 <>  own CLOSED-LIT @ = and IF CLOSED-LIT-FLOOR @ CLOSED-LIT-MARK @
+   ELSE FV @ TRAIL-N @ THEN {: ifloor:n imark:n :}
+   QTT @ TAG T-QUOT = IF
+     QTT @ QUOT-APPLY-INST QTT !
+     QTT @ Q>DIN QUOT-TAIL-OWN?  QTT @ Q>RIN QUOT-TAIL-OWN?
+     noret  own Q>XHAS 0=  and {: dead:bool :}
+     QTT @ Q>FACTS CTL-OPAQUE and 0 <> IF DW-CATCH LEFT-CALL! THEN
+     dead 0=
+   ELSE RES-FALSE RES-FALSE RES-TRUE THEN {: dmine:bool rmine:bool returns:bool :}
+   QTT @ TAG T-QUOT = IF
+     mine 0= IF FLOW-LEFT FLOW-ROLE !  QTT @ INH-CHARGE  0 FLOW-ROLE ! THEN
+     QUOT-WINDOW
+     CATCH-N @ 1 + CATCH-N !
+     QTT @ QUOT-STEP-IN  noret 0= and IF
+        QTT @ Q>DIN QTT @ Q>DOUT DCUR @ JUDGED-ROW drop
+     ELSE 0 THEN {: miss:n :}
+     RUN-SETTLE
+     QTT @ QTT @ Q>DIN dmine QUOT-TAIL-REACH? {: dopen:bool :}
+     QTT @ QTT @ Q>RIN rmine QUOT-TAIL-REACH? {: ropen:bool :}
+     \ A body that leaves the stack it found is met with the live row; one that
+     \ changes it over the same tail is applied as `execute` applies it.
+     noret 0=  OK @ and IF CATCH-FITS? ELSE RES-FALSE THEN {: fit:bool :}
+     noret 0=  OK @ and  fit 0= and IF CATCH-ONE-TAIL? ELSE RES-FALSE THEN {: reshape:bool :}
+     \ A catch that does not reshape the stack gives back the depth it found,
+     \ a body that never returns included: its call record states equal counts.
+     reshape 0=  REC-ON @ and IF CALL-DIN @ CALL-DOUT ! THEN
+     \ One that reshapes it counts both rows above their one tail, after the step.
+     reshape  REC-ON @ and IF
+        QTT @ Q>DIN CALL-DIN !  QTT @ Q>DOUT CALL-DOUT !
+        CALL-FREEZE-XT
+     THEN
+     noret IF
+        returns 0= IF TOKEN-DEAD! THEN
+     ELSE reshape IF
+        CATCH-RESHAPE-REJECT
+     ELSE fit 0=  miss 0= and IF   \ this unify would type miss's outputs from the live row
+        DCUR @ QTT @ Q>DOUT  CATCH-MEET nip {: fits:bool :}
+        fits 0=  FAILSET @ 0=  and  OK @ and  IF DCUR @ QTT @ Q>DOUT UF-CAPTURE THEN
+        fits 0= IF 0 UNJ-SPLICED ! THEN   \ the rows did not apply: an unjudged scan splices
+        fits OK @ and OK !
+     THEN THEN THEN
+     \ the body's return output, no call's input: its view keeps no failed binds
+     noret 0= IF RCUR @ QTT @ Q>ROUT CATCH-MEET nip  QTT @ Q>ROUT 5 RSUNI-END THEN
+     own CWIN-LIVE
+     DCUR @ {: window:n :}
+     DCUR @ CWIN-DTERMS @ ROW-TOP-LOST
+     RCUR @ CWIN-RTERMS @ ROW-TOP-LOST or QUOT-LOSS !
+     reshape IF QTT @ Q>DOUT ELSE miss THEN {: out:n :}
+     out 0= IF DCUR @ CWIN-DTERMS @ ELSE out CWIN-DOUT-TERMS @ THEN
+     QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS DCUR !
+     RCUR @ CWIN-RTERMS @ QUOT-LOSS @ ROW-TOP-OUTPUT-LOSS RCUR !
+     \ Normal output loss is per occurrence, including when this quotation
+     \ has no exceptional edge of its own. Only consumed-input loss is shared.
+     OK @ 0 <> returns and IF
+        noret IF 0 ELSE QTT @ Q>ROUT THEN {: nr:n :}
+        reshape IF
+           QTT @ Q>DOUT CWIN-DOUT-TERMS @ 0 0 0 CWIN-SPREAD drop {: outs:n :}
+           DCUR @ outs ROW-EXPAND-TERMS {: dout:n :}
+           \ a throw leaves the window's cells at the output's depth: the mask's places
+           \ are the output's only when both rows' cells are known and as many
+           outs CWIN-DTERMS @ =  window CWIN-DTERMS @ ROW-WIDTHS-OPEN? 0= and
+           dout outs ROW-WIDTHS-OPEN? 0= and IF
+              dout dout window outs CWIN-DMASK @ own Q>XHAS dopen ifloor imark ROW-STALE-TOP
+           ELSE DCUR @ DCUR @ DCUR @ outs 0 own Q>XHAS dopen ifloor imark ROW-STALE-TOP THEN DCUR !
+        ELSE
+           \ the normal row walks beside the live one, so it is expanded alike
+           noret IF 0 ELSE QTT @ Q>DOUT CWIN-DTERMS @ ROW-EXPAND-TERMS THEN {: nd:n :}
+           DCUR @ nd DCUR @ CWIN-DTERMS @ CWIN-DMASK @ own Q>XHAS dopen ifloor imark ROW-STALE-TOP DCUR !
+           window CWIN-DTERMS @  CWIN-KEPT @ own Q>XHAS IF CWIN-DMASK @ and THEN  ARGS-RETURN
+        THEN
+        RCUR @ nr RCUR @ CWIN-RTERMS @ own Q>XRMASK own Q>XHAS ropen ifloor imark ROW-STALE-TOP RCUR !
+     THEN
+     \ Only a throw the walk did not see gets past this catch; the catch's own
+     \ failure decides the body first.
+     returns 0=  QTT @ Q>FACTS CTL-OPAQUE and 0 <> and  OK @ and IF UNSEEN-RAISE THEN
+   ELSE QTT @ TAG T-VAR =  QTT @ OPAQUE-XT? or IF
+     \ Opaque xt, as RSEXEC judges it: catching it launders whatever the xt does
+     \ past the checker just as executing it would.
+     0 OK !  -1 CATCH-OPAQUE !
+   ELSE QTT @ XT-MISMATCH THEN THEN
+   returns IF
+      1 MK-CON DCUR @ MK-PUSH {: status:n :}
+      CP-CODE CATCH-N @ REC-IX @ 0 CP-NEW status P-PROOF!
+      QUOT-LOSS @ status P-LOST!
+      status DCUR !
+   THEN ;
+
+\ Cleanup cannot borrow from either the body's input or its result row. Its
+\ own data/return windows must be empty and neutral, unless it never returns.
+: CLEANUP-QUOT? ( n bool -- bool ) {: q:n noret:bool :}
+   q TAG T-QUOT <> IF RES-FALSE EXIT THEN
+   q Q>DIN ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
+   q Q>RIN ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
+   noret IF RES-TRUE EXIT THEN
+   q Q>DOUT ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
+   q Q>ROUT ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
+   q Q>DIN R-RES q Q>DOUT R-RES =
+   q Q>RIN R-RES q Q>ROUT R-RES = and ;
+
+: RSFINALLY ( -- )
+   STEP-AT-BASE? IF 2 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body and the cleanup
+   DCUR @ ROW-NORET? {: cdead:bool :}
+   DCUR @ {: cpre:n :}
+   cpre TOP-OWN? {: cmine:bool :}
+   FRESH MK-VAR FRESH MK-ROW {: tv rest :}
+   FRESH MK-VAR tv rest MK-PUSH MK-PUSH STEP-BORROWS? {: borrows:bool :}
+   DCUR @ tv rest MK-PUSH UNIFY OK @ and OK !
+   rest DCUR !
+   OK @ borrows and IF STEP-UNDERFLOW! THEN
+   tv T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: cleanup:n :}
+   cleanup cdead CLEANUP-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! RUN-SETTLE EXIT THEN
+   RUN-SETTLE
+   cleanup Q>DIN QUOT-TAIL-OWN? 0= {: copen:bool :}
+   cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
+   cpre ROW-TOP-PROOF {: cpf:n :}
+   cmine 0= IF cleanup INH-CHARGE THEN
+   DCUR @ ROW-NORET? {: bdead:bool :}
+   DCUR @ {: bpre:n :}
+   RSEXEC
+   OK @ 0= IF EXIT THEN
+   bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
+   \ an open cleanup's row variable binds the whole row the body leaves
+   copen IF DCUR @ DCUR @ cpf cleanup ROW-RUN-CUT DCUR ! THEN
+   cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN   \ a cleanup borrows nothing: its own entry row
+   cdead IF TOKEN-DEAD! THEN ;
+
+: C2-FINISH-QUOT? ( n bool -- bool ) {: q:n noret:bool :}
+   q TAG T-QUOT <> IF RES-FALSE EXIT THEN
+   q Q>DIN ROW-CELLS 1 <> IF RES-FALSE EXIT THEN
+   q Q>DIN R-RES P>TYPE CC-N MK-CON UNIFY-EXACT 0= IF RES-FALSE EXIT THEN
+   q Q>RIN ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
+   noret IF RES-TRUE EXIT THEN
+   q Q>DOUT ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
+   q Q>ROUT ROW-CELLS 0 <> IF RES-FALSE EXIT THEN
+   q Q>DIN R-RES P>REST R-RES q Q>DOUT R-RES =
+   q Q>RIN R-RES q Q>ROUT R-RES = and ;
+
+: RS-C2-INVOKE ( -- )
+   STEP-AT-BASE? IF 3 UF-NEED !  UF-NEED @ UF-HAVE @ > IF STEP-UNDERFLOW! EXIT THEN THEN   \ the body, the cleanup and the finish
+   DCUR @ ROW-NORET? {: fdead:bool :}
+   DCUR @ ROW-TOP-PROOF {: fpf:n :}
+   DCUR @ TOP-OWN? {: fmine:bool :}
+   FRESH MK-VAR FRESH MK-ROW {: finish-term rest :}
+   DCUR @ finish-term rest MK-PUSH UNIFY OK @ and OK !
+   rest DCUR !
+   finish-term T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: finish:n :}
+   finish fdead C2-FINISH-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! RUN-SETTLE EXIT THEN
+   RUN-SETTLE
+   finish Q>DIN QUOT-TAIL-OWN? 0= {: fopen:bool :}
+   DCUR @ ROW-NORET? {: cdead:bool :}
+   DCUR @ {: cpre:n :}
+   cpre TOP-OWN? {: cmine:bool :}
+   FRESH MK-VAR FRESH MK-ROW {: clean-term body-row :}
+   DCUR @ clean-term body-row MK-PUSH UNIFY OK @ and OK !
+   body-row DCUR !
+   clean-term T-RES dup TAG T-QUOT = IF QUOT-APPLY-INST THEN {: cleanup:n :}
+   cleanup cdead CLEANUP-QUOT? 0= IF MD-FINALLY-CLEANUP MDIAG! 0 OK ! RUN-SETTLE EXIT THEN
+   RUN-SETTLE
+   cleanup Q>DIN QUOT-TAIL-OWN? 0= {: copen:bool :}
+   cpre ROW-QUOT {: cown:n :}   \ a cleanup quotation: the unify held
+   cpre ROW-TOP-PROOF {: cpf:n :}
+   fmine 0= IF finish INH-CHARGE THEN  cmine 0= IF cleanup INH-CHARGE THEN
+   DCUR @ ROW-NORET? {: bdead:bool :}
+   DCUR @ {: bpre:n :}
+   RSEXEC
+   OK @ 0= IF EXIT THEN
+   bdead bpre ROW-QUOT Q>XHAS 0= and IF EXIT THEN
+   \ an open cleanup's or finish's row variable binds the whole row the body leaves
+   copen IF DCUR @ DCUR @ cpf cleanup ROW-RUN-CUT DCUR ! THEN
+   fopen IF DCUR @ DCUR @ fpf finish ROW-RUN-CUT DCUR ! THEN
+   cown Q>XHAS IF DCUR @ RCUR @ THROW-EDGE-ROWS THEN
+   cdead IF TOKEN-DEAD! THEN ;
+
+\ `>r` `r>` `r@` are keywords the engine matches before any lookup. Every other row is an engine word a
+\ package can shadow, so it counts only when `core` says the token binds the engine's own.
+: RS-TOK? {: s:str core :}
+   -1 RSH !
+   s s" >r" STR:= IF RS->R ELSE
+   s s" r>" STR:= IF RSR> ELSE
+   s s" r@" STR:= IF RSR@ ELSE
+   core IF
+      s s" 2>r" STR:= IF RS2->R ELSE
+      s s" 2r>" STR:= IF RS2R> ELSE
+      s s" 2r@" STR:= IF RS2R@ ELSE
+      s s" execute" STR:= IF RSEXEC ELSE
+      s s" catch" STR:= IF RSCATCH ELSE
+      s s" finally" STR:= IF RSFINALLY ELSE
+      s s" c2-invoke" STR:= IF RS-C2-INVOKE ELSE
+      0 RSH ! THEN THEN THEN THEN THEN THEN THEN
+   ELSE 0 RSH ! THEN
+   THEN THEN THEN
+   RSH @ ;
 
 : RAN? ( n -- bool )
    cells TRAIL + @ 15 and {: tag:n :}
@@ -26586,11 +28437,13 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 \ then, else 0: a view of the bindings just after the record.
 : RAN-HELD ( n n n -- n )
    {: i:n data:n ret:n :}
+   RUNC-N @ {: runs:n :}   \ a view's copies meet no stack, so none is settled
    i 1 + AT-MARK
    i RAN-ID MK-ROW {: t:n :}
    t data ROW-OCC?  t ret ROW-OCC? or
    IF i RAN-Q QUOT-APPLY-INST ELSE 0 THEN
-   i 1 + ;AT-MARK ;
+   i 1 + ;AT-MARK
+   runs RUNC-N ! ;
 
 \ Rejects run record i's narrowing when the entry rows held its quotation at
 \ the run: expected is the quotation as run, found it now.
@@ -27122,7 +28975,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    THDEDGES @ CF-TOP CF.TXD !  THREDGES @ CF-TOP CF.TXR !  0 THDEDGES !  0 THREDGES !
    THSET @ CF-TOP CF.TXS !  INHSET @ CF-TOP CF.TXI !
    LOOP-EDGES @ CF-TOP CF.LED !  -1 LOOP-EDGES !
-   0 XSET !  0 XFACT !  PATH-LIVE PATH!  0 THSET !  0 INHSET !  0 FACTS !
+   0 XSET !  0 XFACT !  PATH-LIVE PATH!  0 THSET !  0 INHSET !  0 FACTS !  BODY-OPEN
    QDEPTH @ 1 + QDEPTH !
    TOKIX @ 1 + CF-TOP CF.QTK !  0 CF-TOP CF.QDO !  0 CF-TOP CF.QDU !
    FRESH MK-ROW dup BROW ! DCUR !  WIN-RESUME
@@ -27216,6 +29069,7 @@ variable QTMP
         BROW @ RBROW @ CF-TOP CF.TM @ RUNS-PROMOTE
      THEN
      QTMP @ thrown XEDGES THREDGES @ XEDGES QX!
+     REGION-CLOSE
      INHSET @ {: own:n :}
      own CTL-CARRIED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
      \ The cell's fact names QTMP, which keeps what the body was measured to
@@ -27230,6 +29084,7 @@ variable QTMP
      CF-TOP CF.TXS @ THSET !  CF-TOP CF.TXI @ INHSET !
      \ A check stops the literal's code where it is entered, so only its run acts.
      TOP-ASKED @ 0= IF own CTL-ACTS and INH-ADD THEN
+     ty BODY-CLOSE
      CF-TOP CF.LED @ LOOP-EDGES !
      CF@LA CF-LOOPS !
      qdo 0 <> IF
@@ -28635,7 +30490,7 @@ variable IS-PEND-U                   \ and its length
 
 : IS-APPLY ( n n -- )
    {: q:n sym:n :}
-   q NO-SCOPE? 0= IF
+   q NS-KEPT NO-SCOPE? 0= IF
       QUOT-HIT @ IF MD-LOCAL-ESCAPE ELSE MD-SCOPE-STORE THEN MDIAG! IS-FAIL EXIT
    THEN
    DCUR @ {: row:n :}
@@ -28719,9 +30574,16 @@ EXPORT CHECKER-TAPE:K-IS
    sym NORET-PASS@ q PASS-KEPT {: k:n :}
    q Q>DIN k q TICK-MASK ;
 
-\ ['] W writes W's carried facts and throw edge on q, which the cell's fact
-\ names; the cell's type is a copy of q, as at ;].
-: BTICK-EDGE ( n n -- ) {: q:n sym:n :}
+\ `[: W ;]` calls W, which runs the inputs of q it neither keeps nor returns.
+: TICK-RUNS ( n -- ) {: q:n :}
+   RET-ROW @ {: rr:n :}   RET-QUOT @ {: rq:n :}
+   q Q>DOUT RET-ROW !  0 RET-QUOT !  q Q>DIN CALL-RUNS
+   rr RET-ROW !  rq RET-QUOT ! ;
+
+\ ['] W is the literal `[: W ;]`, whose body W's run charges. The cell's fact names q; its type is a
+\ copy of q, as at ;].
+: BTICK-EDGE ( ^u8 -- ) {: h:^ :}
+   BODY-OPEN  h TICK-QUOT {: q:n :}   h USIG-SYM@ {: sym:n :}
    sym CTL-WORD-SYM {: ctl:n :}
    ctl XFER-FLAGS CTL-DEAD and 0 <> {: dead:bool :}
    dead IF XMASK-ALL XMASK ELSE q sym TICK-KEPT THEN q Q-KEPT!
@@ -28732,7 +30594,7 @@ EXPORT CHECKER-TAPE:K-IS
       q  q Q>DIN ctl XFER-DMASK q TICK-MASK  q Q>RIN ctl XFER-RMASK q TICK-MASK  QX!
    THEN
    q  q Q>DIN q Q>DOUT q Q>RIN q Q>ROUT  QUOT-COPY {: ty:n :}
-   ty Q>FACTS CTL-THROW or ty Q-FACTS!  ty BTICK-PUSH
+   ty Q>FACTS CTL-THROW or ty Q-FACTS!  ty BODY-CLOSE  ty BTICK-PUSH  q TICK-RUNS
    CP-QUOT 0 q dead IF QUOT-NORET ELSE 0 THEN CP-NEW DCUR @ P-PROOF! ;
 
 \ The walk bound a primitive's record (WL:PRIMITIVES) to no symbol: no entry
@@ -28819,7 +30681,7 @@ EXPORT XREF:SEAL-NDICT@
          FEP@ RECOVERY-RECORD? 0= IF -1 CAPREQ ! 0 OK ! -1 FAILSET ! EXIT THEN
          RES-TRUE RECOVERY-USED!
       THEN
-      FEP@ TICK-QUOT FEP@ USIG-SYM@ BTICK-EDGE
+      FEP@ BTICK-EDGE
       TICK-PIN  sym FEP@ LEFT-TYPES
    ELSE
       sym 0=  rec 0=  and IF TKF TKFU @ >str REJECT-UNDEFINED THEN
@@ -28962,25 +30824,26 @@ variable XPORT-TAIL
 \ rows only carry the pair to the diagnostic; the copy's tails are its own, so none shows.
 : DUE-REJECT ( str ^n n n n n -- ) {: cs:str e:^n f:n g:n lack:n extra:n :}
    e @ {: q:n :}   e 1 cells + @ {: t:n :}
+   \ QUOT-PROV-INST may open an own term, whose flows may add pairs and move e.
+   e 5 cells + @ {: at:n :}   e 6 cells + @ {: end:n :}   e 7 cells + @ {: uk:n :}
    extra 0 <> IF MD-FACT-EXTRA ELSE
       e 4 cells + @ dup MD-FACT-EXTRA = IF drop MD-FACT-UNSTATED THEN
    THEN {: md:n :}
    \ No type keeps a pair met at a join or a back edge: it is a plain mismatch, unless
-   \ the loop's start lacks the facts the pass has, or the start's input takes more.
-   e 7 cells + @ dup UK-JOIN = swap UK-LOOP = or
-   e 4 cells + @ dup MD-LOOP-FACTS <> swap MD-LOOP-MEET <> and  and {: join:bool :}
-   md FACT-KIND !  join IF 0 ELSE extra 0 <> IF extra ELSE lack THEN THEN FACT-HIT !
+   \ the loop's start lacks the facts the pass has.
+   uk UK-JOIN =  uk UK-LOOP = or
+   e 4 cells + @ MD-LOOP-FACTS <>  and {: join:bool :}
+   md FACT-KIND !  join IF 0 ELSE extra 0 <> IF extra ELSE lack THEN THEN FACT-HIT !  0 FACT-SUBJECT !  0 FACT-HANDED !
    md MD-FACT-EXTRA = IF lack ELSE
       md MD-FACT-UNSTATED = IF e 8 cells + @ ELSE md MD-LOOP-FACTS = IF 0 ELSE t THEN THEN
    THEN FACT-TERM !
    t QUOT-PROV-INST {: t2:n :}   f q Q-FACTS!  g t2 Q-FACTS!
    FRESH MK-ROW {: tail:n :}
-   e 7 cells + @ UK-COERCE = IF -1 DEND ! THEN
+   uk UK-COERCE = IF -1 DEND ! THEN
    0 UF-SET !  t2 tail MK-PUSH  q tail MK-PUSH  UF-CAPTURE
    join IF RF-MISMATCH ELSE RF-REASON THEN {: kind:n :}
-   e 5 cells + @ {: at:n :}
    at cs CLOSER-SPAN drop = IF cs CLOSER-PIN!  kind REJECTION !  -1 FAILSET ! ELSE
-      at TADDR  e 6 cells + @ at -  >str  kind PIN-REJECTED!
+      at TADDR  end at -  >str  kind PIN-REJECTED!
    THEN
    0 OK ! ;
 
@@ -29766,7 +31629,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    0 ZSHAPE !
    0 CHECKER-MATCH-MODE !  0 MPEND !  0 MREJ !  0 MF-DEPTH !  0 MSEEN-N !
    0 MDIAG !  0 MDIAG-FAM !  0 MDIAG-SEEN !  0 MDIAG-VCNT !  0 MDIAG-NEED !  0 MDIAG-HAVE !
-   0 MDIAG-LITV !  0 MDIAG-LITT !  0 MDIAG-LOCAL !  0 MDIAG-ZIN !  0 MDIAG-CELL !  0 MDIAG-CELL-VAR !
+   0 MDIAG-LITV !  0 MDIAG-LITT !  0 MDIAG-LOCAL !  0 MDIAG-ZIN !  0 MDIAG-CELL !  0 MDIAG-CELL-VAR !  0 MDIAG-SUBJECT !  0 MDIAG-HANDED !
    0 UNFIT !
    FENCE-OK RAW-FENCE !  0 CELL-HIT !  0 FACT-HIT !  0 BASE-PTR-HIT !  0 SCOPE-HIT !  0 XT-DECL !
    0 FAILSET !  0 DEXP !  0 DEND !  0 DACT !  0 DPRE !  0 DQIN !  UNPIN  0 RSBAD !  0 RSR-EXP !  0 DF-ACT !  0 DF-EXP !  -1 DVAR !  -1 CVLIVE !  -1 DPOS !  0 FAILTU !  0 SGSEEN !  0 SGDECL-BAD !  0 SGHASR !
@@ -29775,12 +31638,12 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    RBROW @ SGRBASE !   \ a definition with no signature reads only what it pushed too
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
-   0 FAILB !  0 FAILE !  0 XSET !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  0 DEAD-STK-N !  NULL-PTR DEADTA !  0 DEADTU !
+   0 FAILB !  0 FAILE !  0 XSET !  0 XROW !  0 XRROW !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  0 DEAD-STK-N !  NULL-PTR DEADTA !  0 DEADTU !
    0 THDEDGES !  0 THREDGES !  0 THSET !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 ACTS-FROM !  0 READN !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !
-   0 NP-ORIG-N !  0 CALL-MINT-N !  0 RECUR-MAP-N !  0 RECUR-INST-N !
+   0 NP-ORIG-N !  0 CALL-MINT-N !  0 RECUR-MAP-N !  0 RECUR-INST-N !  0 SELF-LINK-N !
    CLEAR  SG-ROWS-RESET
    0 NPBAD !  0 NPBAD-KIND !  0 NPBAD-Q1 !  0 NPBAD-Q2 !  0 NPBAD-TERM !
    0 LOCSEQ !

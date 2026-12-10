@@ -250,6 +250,7 @@ EXPORT CHECK:IDX-HEAD!
 EXPORT CHECK:IDX-HEAD@
 EXPORT CHECK:IDX-HEADS-CLEAR
 EXPORT CHECK:ISVAR
+EXPORT CHECK:KEEP-QUOT
 EXPORT CHECK:LAYOUT-PARAM?
 EXPORT CHECK:LAYOUT-WIDTH-OPEN?
 EXPORT CHECK:LOAN-FIELD-FAM
@@ -267,7 +268,6 @@ EXPORT CHECK:MK-VAR
 EXPORT CHECK:MWIN-CELLS!
 EXPORT CHECK:NEW
 EXPORT CHECK:NOMINAL-PROVIDER
-EXPORT CHECK:NSCOPE-RAISE
 EXPORT CHECK:NULLABLE-FAM
 EXPORT CHECK:OPAQUE-XT
 EXPORT CHECK:OWN-TYPE-N
@@ -306,6 +306,7 @@ EXPORT CHECK:REG-GROW1
 EXPORT CHECK:SEED-TERM?
 EXPORT CHECK:SIG-EXACT-MODE
 EXPORT CHECK:SIG-FACTS-MODE
+EXPORT CHECK:SLOT-KEEPS?
 EXPORT CHECK:SLOT>VAR
 EXPORT CHECK:SPAN-FAM
 EXPORT CHECK:STR-FAM
@@ -1842,12 +1843,12 @@ defer TFAM-HOLD-MASK-FWD ( n n -- n )   \ ( fam hold -- mask ) forward ref for a
    fam hold TFAM-HOLD-MASK-FWD  1 slot lshift and 0 <> ;
 
 
+\ An argument no member holds names the type of storage only unchecked words reach.
 : TFAM-PAIR-SLOT ( n n -- n )
    {: fam:n slot:n :}
    fam slot TFM-STORE TFAM-HOLDS? IF 0 EXIT THEN
-   fam slot TFM-NEG TFAM-HOLDS? {: neg:bool :}
-   fam slot TFM-POS TFAM-HOLDS?  neg 0= or IF PAIRS-FORWARD ELSE 0 THEN
-   neg IF PAIRS-FLIPPED or THEN ;
+   fam slot TFM-POS TFAM-HOLDS? IF PAIRS-FORWARD ELSE 0 THEN
+   fam slot TFM-NEG TFAM-HOLDS? IF PAIRS-FLIPPED or THEN ;
 
 
 \ A node's hold is 0 beneath storage, else the PAIRS- bits it is reached by.
@@ -4152,11 +4153,14 @@ variable TFC-I   variable TFC-J   variable TFC-ROW
       TFC-I @ 1 + TFC-I !
    REPEAT ;
 
-\ TFC-SCH-TERM's mode: a term for a value in use, for a value that is kept,
-\ or for a question about an instance, whose term is thrown away.
+\ TFC-SCH-TERM's mode: a term for a value an effect, MATCH or a layout's UNMAKE hands out, kept
+\ only as a signature's is, for any other member's, kept, or for a question, then thrown away.
 0 constant TFC-USE
 1 constant TFC-STORE
 2 constant TFC-ASK
+\ A quotation type behind a pointer, inside another or in stored type arguments is kept
+\ whatever the use.
+: TFC-INNER ( n -- n ) TFC-ASK = IF TFC-ASK ELSE TFC-STORE THEN ;
 
 \ Folds one quotation side (a SCH-ROW node) onto a base row, element 0 deepest,
 \ matching the checker's PSTACK/SIG-PARSE-QUOT fold. Deferred: the SCH-QUOT case
@@ -4168,12 +4172,14 @@ defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
    {: node:n mode:n :}
    node SCHEMA-PARAM? IF node SCHEMA-A@ cells TFC-VARS + @ EXIT THEN
    node SCHEMA-CON?   IF node SCHEMA-A@ MK-CON EXIT THEN
-   node SCHEMA-PTR?   IF node SCHEMA-A@ mode RECURSE MK-PTR EXIT THEN
+   node SCHEMA-PTR?   IF node SCHEMA-A@ mode TFC-INNER RECURSE MK-PTR EXIT THEN
    node SCHEMA-XT?    IF OPAQUE-XT EXIT THEN
    node SCHEMA-APP? IF
       PARAM-SCR-N @ {: base:n :}
       0 BEGIN dup node SCHEMA-C@ < WHILE
-         node SCHEMA-B@ over + SCHEMA-ROOT@ mode RECURSE PARAM-SCR+
+         node SCHEMA-B@ over + SCHEMA-ROOT@
+         over node SCHEMA-A@ swap SLOT-KEEPS? IF mode TFC-INNER ELSE mode THEN
+         RECURSE PARAM-SCR+
          1 +
       REPEAT drop
       node SCHEMA-A@ {: fam:n :}
@@ -4193,7 +4199,7 @@ defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
       THEN
       dup Q>FACTS node SCHEMA-QUOT-FACTS@ or over Q-FACTS!
       \ A kept quotation reads no local.
-      mode TFC-STORE = IF dup Q>BLOCK PAY NSCOPE-RAISE THEN EXIT
+      mode TFC-STORE = IF dup KEEP-QUOT THEN EXIT
    THEN
    s" tfam: unsupported construct payload schema" EXIT-STATUS:INTERNAL die ;
 
@@ -4201,9 +4207,7 @@ defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
 : TFC-QUOT-ROW-IMPL ( n n n -- n ) {: rownode:n base:n mode:n :}
    base 0
    BEGIN dup rownode SCHEMA-ROW-COUNT@ < WHILE
-      \ A quotation type inside a quotation type is kept whatever the use.
-      dup rownode swap SCHEMA-ROW-ELEM@
-      mode TFC-ASK = IF TFC-ASK ELSE TFC-STORE THEN TFC-SCH-TERM
+      dup rownode swap SCHEMA-ROW-ELEM@ mode TFC-INNER TFC-SCH-TERM
       swap >r
       \ A question's term is thrown away, so its row leaves the instance's
       \ arguments their kinds.
@@ -4370,7 +4374,7 @@ TFC-QUOT-ROW-INSTALL
    fam TFAM-FLD-START@ {: base:n :}
    fid base < fid base fam TFAM-FLD-COUNT@ + >= or IF INIT-NO-FIELD EXIT THEN
    record TFC-ARGS!
-   fid PF-SCH@ SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM
+   fid PF-SCH@ SCHEMA-ROOT@ TFC-STORE TFC-SCH-TERM
    fid PF-BYTE-OFF@ fid PF-CELLS@ fid PF-BYTES@ RES-TRUE ;
 
 : INIT-FIELD-NAME? ( n str -- n n n bool )
@@ -4670,7 +4674,7 @@ TFAM-MEMBERS-INSTALL
 : TFAM-FIELD-ROWS ( n -- n n n ) {: fid:n :}
    fid FIELD-IN {: din:n base:n term:n :}
    CHILD-ABI:FIELD fid term MEMBER-HOLD drop
-   fid PF-SCH@ SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM {: ft:n :}
+   fid PF-SCH@ SCHEMA-ROOT@ TFC-STORE TFC-SCH-TERM {: ft:n :}
    din  ft MK-PTR base MK-PUSH  fid PF-BYTE-OFF@ ;
 
 \ A BUFFER field's accessor's rows and field id, from the committed field id
@@ -4711,7 +4715,7 @@ TFAM-MEMBERS-INSTALL
    fid PF-FAM@ {: fam:n :}
    fam TFAM-FRESH-TERM {: term:n :}
    term TFC-ARGS!
-   fid PF-SCH@ SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM {: ft:n :}
+   fid PF-SCH@ SCHEMA-ROOT@ TFC-STORE TFC-SCH-TERM {: ft:n :}
    term fam TFAM-ARITY@ INIT-RECEIVER {: view:n :}
    view FRESH MK-ROW PUSH-LOGICAL {: bare:n :}
    ft bare PUSH-LOGICAL {: full:n :}
@@ -4775,12 +4779,11 @@ TFAM-MEMBERS-INSTALL
 \ A payload pushes as a signature's type does, so construct and MATCH share one
 \ representation.
 : TFC-PUSH-PAY ( n n -- n ) PUSH-LOGICAL ;
-: TFC-PAY-ROW ( n n bool -- n ) {: vid:n row0:n stored:bool :}
+: TFC-PAY-ROW ( n n n -- n ) {: vid:n row0:n mode:n :}
    row0 TFC-ROW !
    0 TFC-J !
    BEGIN TFC-J @ vid SUMV-PAY-N < WHILE
-      vid TFC-J @ SUMV-PAY-ROOT SCHEMA-ROOT@
-      stored IF TFC-STORE ELSE TFC-USE THEN TFC-SCH-TERM
+      vid TFC-J @ SUMV-PAY-ROOT SCHEMA-ROOT@ mode TFC-SCH-TERM
       TFC-ROW @ TFC-PUSH-PAY TFC-ROW !
       TFC-J @ 1 + TFC-J !
    REPEAT
@@ -4804,7 +4807,7 @@ TFAM-MEMBERS-INSTALL
    fam TFAM-VAR-START@
    shape CHILD-ABI:UNMAKE = IF 1 + THEN {: vid:n :}
    FRESH MK-ROW {: base:n :}
-   vid base RES-FALSE TFC-PAY-ROW {: pay:n :}
+   vid base TFC-STORE TFC-PAY-ROW {: pay:n :}
    term base PUSH-LOGICAL {: value:n :}
    shape CHILD-ABI:MAKE = IF pay value ELSE value pay THEN
    0 ;
@@ -4815,7 +4818,7 @@ TFAM-MEMBERS-INSTALL
 : NOMINAL-ROWS ( n n -- n n n ) {: shape:n fam:n :}
    FRESH MK-ROW {: base:n :}
    fam TFAM-FLD-COUNT@ 1 = IF
-      fam TFAM-FLD-START@ PF-SCH@ SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM
+      fam TFAM-FLD-START@ PF-SCH@ SCHEMA-ROOT@ TFC-STORE TFC-SCH-TERM
       base TFC-PUSH-PAY
    ELSE CC-N MK-CON base MK-PUSH THEN {: val:n :}
    fam TFAM-FRESH-TERM base PUSH-LOGICAL {: nom:n :}
@@ -5075,7 +5078,7 @@ TFAM-BARE-MASK-INSTALL
    seeded IF dt TFC-CONSUMER-OPEN? ELSE RES-FALSE THEN {: left:bool :}
    left IF fam TFC-UNSIZE-OPEN THEN
    FRESH MK-ROW {: base:n :}
-   vid base RES-TRUE TFC-PAY-ROW {: din:n :}
+   vid base TFC-STORE TFC-PAY-ROW {: din:n :}
    fam TFC-FAM-TERM {: famterm:n :}
    seeded IF
       dt LAYOUT-WIDTH-OPEN? 0= IF fam vid famterm TFC-CON-XPAD-RECORD THEN
@@ -5134,7 +5137,7 @@ TFAM-BARE-MASK-INSTALL
    dt TFC-ARGS!
    fam TFC-FAM-TERM {: famterm:n :}
    FRESH MK-ROW {: base:n :}
-   vid base RES-FALSE TFC-PAY-ROW {: dout:n :}
+   vid base TFC-USE TFC-PAY-ROW {: dout:n :}
    famterm base PUSH-LOGICAL {: din:n :}
    din dout RECORDED-STEP
    dt LAYOUT-WIDTH-OPEN? IF CONSTRUCT-WIDE-STAGED-REJECT THEN
@@ -5172,7 +5175,7 @@ TFAM-BARE-MASK-INSTALL
       CC-N MK-CON din MK-PUSH  term MK-PTR base MK-PUSH EXIT
    THEN
    shape CHILD-ABI:SPAN = IF din  SPAN-U8 base PUSH-LOGICAL EXIT THEN
-   param PF-SCH@ SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM {: ft:n :}
+   param PF-SCH@ SCHEMA-ROOT@ TFC-STORE TFC-SCH-TERM {: ft:n :}
    din  ft MK-PTR base MK-PUSH ;
 
 \ Files member SHAPE PARAM's number NUM on the token, which T0 adds in place of
@@ -5269,7 +5272,7 @@ TFAM-BARE-MASK-INSTALL
 : TFAM-MATCH-PAY ( n n n -- n ) {: vid:n term:n row:n :}   \ variant payload onto row
    term T-RES TFC-ARGS!
    vid term TFAM-MATCH-PADS-RECORD
-   vid row RES-FALSE TFC-PAY-ROW ;
+   vid row TFC-USE TFC-PAY-ROW ;
 
 \ Fixed storage walks a field's instantiated schema. A stored product lays its
 \ fields as its rows do, at the instance's offsets; a sum holds its stack image,
@@ -5285,7 +5288,7 @@ TFAM-BARE-MASK-INSTALL
    IF RES-TRUE ELSE drop 0 RES-FALSE THEN ;
 : TFAM-FIELD-TERM ( n n -- n ) {: term:n field:n :}
    term TFC-ARGS!
-   field PF-SCH@ SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM ;
+   field PF-SCH@ SCHEMA-ROOT@ TFC-STORE TFC-SCH-TERM ;
 \ A field's type, byte offset and storage bytes in a stored product term.
 : TFAM-STORAGE-FIELD ( n n -- n n n ) {: term:n field:n :}
    term T-RES field TFAM-INST-FIELD@ {: off:n bytes:n :}
@@ -5297,7 +5300,7 @@ TFAM-BARE-MASK-INSTALL
    dup T-WIDTH ;
 : TFAM-PAY-TERM ( n n n -- n ) {: term:n vid:n index:n :}
    term TFC-ARGS!
-   vid index SUMV-PAY-ROOT SCHEMA-ROOT@ TFC-USE TFC-SCH-TERM ;
+   vid index SUMV-PAY-ROOT SCHEMA-ROOT@ TFC-STORE TFC-SCH-TERM ;
 : TFAM-STORAGE-PAY ( n n n -- n n )
    TFAM-PAY-TERM dup T-WIDTH ;
 

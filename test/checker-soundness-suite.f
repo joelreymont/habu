@@ -353,7 +353,39 @@ public
       SUBJECT:EXITED? TTRUE
    \ Stored in a cell typed [ -- ], the rendering callable is still rejected.
    s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-KR [ -- renders ] TYPED-VARIABLE CS-K0 [ -- ] : CS-T2 ( [ -- renders ] -- ) drop ; : CS-P3 ( a a a -- a ) 2drop ; : CS-U1 ( -- ) [: dup CS-T2 ;] [: CS-K0 ! [: ;] ;] [: ;] CS-P3 [: CS-RW ;] swap execute CS-KR ! ;" 70
-      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE ;
+      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   \ The pair is judged by what the keeping cell admits, which the expected row shows.
+   SUBJECT:ERR$ s\" = expected: [ -- ]\n" STR:CONTAINS? TTRUE
+   s" quotations that met are judged by the types that keep them, and charged where one runs" T-LABEL
+   \ One literal of the join runs what it is handed, so the outer literal renders.
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-KR [ -- renders ] TYPED-VARIABLE CS-K0 [ -- ] : CS-T1E ( [ -- ] -- ) execute ; : CS-P2 ( a a -- a ) drop ; : CS-S3 ( -- ) [: [: dup CS-T1E ;] [: CS-KR ! [: ;] ;] CS-P2 [: CS-RW ;] swap execute CS-KR ! ;] CS-K0 ! ;" 70
+      s\" = found: [ -- renders ] ^[ -- ]\n" SUBJECT:REJECTED? TTRUE
+   \ The cell keeps both literals; the one that runs its input renders.
+   s" TYPED-VARIABLE CS-KR [ -- renders ] TYPED-VARIABLE CS-X [ [ -- renders ] -- [ -- ] ] : CS-T1E ( [ -- ] -- ) execute ; : CS-P2 ( a a -- a ) drop ; : CS-X8 ( -- ) [: CS-KR ! [: ;] ;] [: CS-T1E [: ;] ;] CS-P2 CS-X ! ;" 70
+      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   \ Stored through a generic pointee, the joined literal that runs its input runs what the cell hands it.
+   s" TYPED-VARIABLE CS-KR [ -- renders ] TYPED-VARIABLE CS-XR [ [ -- renders ] -- ] : CS-T1E ( [ -- ] -- ) execute ; : CS-P2 ( a a -- a ) drop ; : CS-PUT ( ^a a -- ) swap ! ; : CS-X1 ( -- ) CS-XR [: CS-T1E ;] [: CS-KR ! ;] CS-P2 CS-PUT ;" 70
+      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   s" TYPED-VARIABLE CS-KR [ -- renders ] TYPED-VARIABLE CS-XR [ [ -- renders ] -- ] : CS-T1E ( [ -- ] -- ) execute ; : CS-PUT2 ( ^a a a -- ) drop swap ! ; : CS-K2 ( -- ) CS-XR [: CS-T1E ;] [: CS-KR ! ;] CS-PUT2 ;" 70
+      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   \ A word input that keeps a quotation met with one that ran is not a run: `!` charges no hander.
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-K0 [ -- ] TYPED-VARIABLE CS-KR [ -- renders ] : CS-T1E ( [ -- ] -- ) execute ; : CS-S ( bool [ -- ] [ -- renders ] -- ) {: f q k :} q CS-T1E f if q else k then CS-KR ! ; : CS-Y1 ( -- ) [: true [: ;] [: CS-RW ;] CS-S ;] CS-K0 ! ;" 0
+      SUBJECT:EXITED? TTRUE
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-KR [ -- renders ] TYPED-VARIABLE CS-KB [ bool -- ] : CS-T1 ( [ -- ] -- ) drop ; : CS-Y3 ( -- ) [: [: ;] dup CS-T1 swap if drop [: CS-RW ;] then CS-KR ! ;] CS-KB ! ;" 0
+      SUBJECT:EXITED? TTRUE
+   \ CS-MK returns one of two literals keeping its input: its record saves its input's flows to both.
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-KR [ -- renders ] TYPED-VARIABLE CS-K0 [ -- ] : CS-P2 ( a a -- a ) drop ; : CS-MK [: dup CS-K0 ! ;] [: dup CS-KR ! ;] CS-P2 ; : CS-Z ( -- ) [: CS-RW ;] CS-MK execute drop ;" 70
+      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   \ The literal CS-MK4 returns may be the one it was handed, which then lands in CS-K0.
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-K0 [ -- ] : CS-P2 ( a a -- a ) drop ; : CS-MK4 [: drop [: CS-RW ;] ;] [: dup CS-K0 ! ;] CS-P2 ; : CS-Z4 ( -- ) [: ;] CS-MK4 execute CS-K0 ! ;" 70
+      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   \ A declared input's record states its declaration, not the quotations the body met it with.
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-K0 [ -- ] : CS-S1 ( bool [ -- renders ] [ -- ] -- ) {: f k q :} f if k else q then drop  q CS-K0 ! ; : CS-A1 ( -- ) true [: CS-RW ;] [: ;] CS-S1 ;" 0
+      SUBJECT:EXITED? TTRUE
+   \ A pair no keeper judged shows the declared input's own facts.
+   s" TYPED-VARIABLE CS-K0 [ -- ] : CS-T2K ( n [ -- renders ] -- ) 2drop ; : CS-R4 ( -- ) CS-K0 [: ;] dup CS-K0 ! CS-T2K ;" 70
+      s" error[E-MISMATCH]: `CS-T2K` takes n [ -- renders ]" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = expected: n [ -- renders ]\n" STR:CONTAINS? TTRUE ;
 
 
 : CALLABLE-SOUND ( -- )
@@ -604,6 +636,14 @@ public
    s" true REJECTION:JSON! DEFLINEAR cslt : CS-L10 ( cslt -- cslt cslt ) [: dup ;] execute ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
    SUBJECT:ERR$ s\" \"token\":\"dup\"" STR:CONTAINS? TTRUE
+   s" a literal that calls a word copying its input is rejected at its run" T-LABEL
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L33 dup drop ; : CS-L34 ( cslt -- cslt ) [: CS-L33 ;] execute ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"execute\"" STR:CONTAINS? TTRUE
+   s" and so is its run after one at a plain cell" T-LABEL
+   s" true REJECTION:JSON! DEFLINEAR cslt : CS-L38 dup drop ; : CS-L39 ( cslt -- cslt ) [: CS-L38 ;] dup >r 1 swap execute drop r> execute ;" 70
+   s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"column\":126" STR:CONTAINS? TTRUE
    s" a copy read off the return stack is a copy too" T-LABEL
    s" true REJECTION:JSON! DEFLINEAR cslt : CS-L11 ( -- option<cslt> option<cslt> ) OPTION:NONE >r r@ r> ;" 70
    s\" \"code\":\"E-LINEAR-COPY\"" SUBJECT:REJECTED? TTRUE
@@ -633,9 +673,36 @@ public
    s" and one that only moves it is accepted, leaving what it moved" T-LABEL
    S\" : CS-L21 ( option<csln> -- n option<csln> ) 3 [: swap ;] execute ; : CS-L22 ( -- ) 7 CSLN:SOME CS-L21 CSLN:TAKE 7 <> swap 3 <> or IF s\" CS-L21 did not leave 3 under the option it moved\" 1 die THEN ; CS-L22" SRC$ 0
       SUBJECT:EXITED? TTRUE
+   s" a literal run at a plain cell takes no wider value at a later run" T-LABEL
+   s\" true REJECTION:JSON! : CS-L25 ( -- n n n str ) [: swap ;] dup >r 1 2 rot execute r> s\" ab\" 3 rot execute ;" 70
+   s\" \"message\":\"`a` is one cell; `str` is 2 cells\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"column\":98" STR:CONTAINS? TTRUE
+   s\" true REJECTION:JSON! : CS-L27 ( ^n ^option<n> -- n option<n> ) swap [: @ ;] dup >r execute swap r> execute ;" 70
+   s\" \"message\":\"`a` is one cell; `option<n>` is 2 cells\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"column\":100" STR:CONTAINS? TTRUE
+   s" nor is it kept where a wider value would run it" T-LABEL
+   s" true REJECTION:JSON! TYPED-VARIABLE CS-SV [ str -- ] : CS-L28 ( -- ) [: drop ;] 1 over execute CS-SV ! ;" 70
+   s\" \"message\":\"`a` is one cell; `str` is 2 cells\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"token\":\"!\"" STR:CONTAINS? TTRUE
+   s" a run of a literal another word gives names that word's effect" T-LABEL
+   s\" true REJECTION:JSON! : CS-L36 [: swap ;] ; : CS-L37 ( -- ) s\" ab\" 3 CS-L36 execute type . cr ;" 70
+   s\" \"message\":\"`a` in `CS-L36`'s effect is one cell; `str` is 2 cells\"" SUBJECT:REJECTED? TTRUE
+   s" a literal run at a wider value takes no plain cell at a later run" T-LABEL
+   s\" true REJECTION:JSON! : CS-L26 ( -- n str n n ) [: swap ;] dup >r s\" ab\" 3 rot execute r> 1 2 rot execute ;" 70
+   s\" \"code\":\"E-MISMATCH\"" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" \"column\":98" STR:CONTAINS? TTRUE
+   s" a run at an unsigned definition's input moves the value the definition later names" T-LABEL
+   S\" : CS-OPT ( option<n> -- option<n> ) ; : CS-L29 3 [: swap ;] execute CS-OPT ; : CS-L30 ( -- ) 7 OPTION:SOME CS-L29 MATCH option none OF 0 ENDOF some OF ENDOF ;MATCH 7 <> swap 3 <> or IF s\" CS-L29 did not leave 3 under the option it moved\" 1 die THEN ; CS-L30" 0
+      SUBJECT:EXITED? TTRUE
    s" a literal moves an option whose quotation's effect is still open there" T-LABEL
    S\" : CS-L31 ( -- n option<[ -- n ]> ) [: 5 ;] OPTION:SOME 3 [: swap ;] execute ; : CS-L32 ( -- ) CS-L31 MATCH option none OF 0 ENDOF some OF execute ENDOF ;MATCH 5 <> swap 3 <> or IF s\" CS-L31 did not leave 3 under the option it moved\" 1 die THEN ; CS-L32" SRC$ 0
-      SUBJECT:EXITED? TTRUE ;
+      SUBJECT:EXITED? TTRUE
+   s" a literal run at two options keeps each one's quotation" T-LABEL
+   S\" : CS-L41 ( option<[ -- n ]> -- n ) MATCH option none OF 0 ENDOF some OF execute ENDOF ;MATCH ; : CS-L40 ( -- n n ) [: dup drop ;] dup [: 5 ;] OPTION:SOME swap execute swap [: 7 ;] OPTION:SOME swap execute CS-L41 swap CS-L41 ; : CS-L42 ( -- ) CS-L40 5 <> swap 7 <> or IF s\" CS-L40 did not keep each option's quotation\" 1 die THEN ; CS-L42" SRC$ 0
+      SUBJECT:EXITED? TTRUE
+   s" and judges what the later one's quotation does" T-LABEL
+   s\" true REJECTION:JSON! defer CS-RP ( -- parses ) TYPED-VARIABLE CS-KV [ -- ] : CS-L43 ( -- ) [: dup drop ;] dup [: ;] OPTION:SOME swap execute drop [: CS-RP ;] OPTION:SOME swap execute MATCH option none OF ENDOF some OF CS-KV ! ENDOF ;MATCH ;" 70
+   s\" \"message\":\"this quotation does more than the type that keeps it states\"" SUBJECT:REJECTED? TTRUE ;
 
 
 : RUN ( -- )

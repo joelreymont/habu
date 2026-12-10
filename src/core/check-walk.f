@@ -89,7 +89,7 @@ EXPORT TFAM:TFL-VPADS
    supplied parent ROOT-INIT-OK? 0= IF parent MD-C2-ROOT-INIT C2-REJECT EXIT THEN
    ceiling value SCOPE-DOUBLE-FRESH {: scope:n :}
    supplied TAG T-FORALL = IF
-      supplied F>BODY scope SCOPE-INST
+      supplied F>BODY scope 1 SCOPE-INST
       DCUR @ P>REST MK-PUSH DCUR !
    THEN
    FRESH MK-ROW {: r:n :}
@@ -146,7 +146,7 @@ EXPORT TFAM:TFL-VPADS
    THEN
    ceiling value SCOPE-DOUBLE-FRESH {: scope:n :}
    supplied TAG T-FORALL = IF
-      supplied F>BODY scope SCOPE-INST
+      supplied F>BODY scope 1 SCOPE-INST
       DCUR @ P>REST MK-PUSH DCUR !
    THEN
    FRESH MK-ROW {: r:n :}
@@ -191,7 +191,7 @@ EXPORT TFAM:TFL-VPADS
    THEN
    ceiling SCOPE-CHILD-FRESH {: scope:n :}
    supplied TAG T-FORALL = IF
-      supplied F>BODY scope SCOPE-INST
+      supplied F>BODY scope 1 SCOPE-INST
       DCUR @ P>REST MK-PUSH DCUR !
    THEN
    FRESH MK-ROW {: r:n :}
@@ -221,7 +221,7 @@ EXPORT TFAM:TFL-VPADS
    DCUR @ R-RES dup TAG S-PUSH <> IF drop 3 C2-UNDERFLOW EXIT THEN
    dup P>TYPE T-RES {: supplied:n :}
    DCUR @ SCOPE-FIELD-MAY-THROW? {: may-throw:bool :}
-   supplied TAG T-QUOT = IF supplied INH-CHARGE THEN
+   supplied TAG T-QUOT =  supplied INH-OWN? 0= and IF supplied INH-CHARGE THEN
    P>REST R-RES dup TAG S-PUSH <> IF drop 3 C2-UNDERFLOW EXIT THEN
    dup P>TYPE T-RES {: parent-cell:n :}
    P>REST {: rest:n :}
@@ -1782,6 +1782,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CHECK-NO-BORROW
    PATH-MAY? {: may:bool :}
    DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN MAY-END
+   REGION-CLOSE  RECUR-SETTLE
    CHECK-SIG? CHECK-RETURNS? and OK @ and IF PASS-FACT ELSE 0 THEN CTLPNEW !
    END-COERCES? {: coerces:bool :}
    CHECK-SIG? CHECK-RETURNS? and coerces and IF CHECK-FRESH-OUTPUT THEN
@@ -1801,6 +1802,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CHECK-RET-SIG? coerces and IF SGROUT @ RSUNI-COERCE THEN
    LIN-TAINT-RAISE                                    \ before RECUR-CHECK meets the recursive calls
    CHECK-SIG? OK @ and IF NP-CHECK THEN               \ declared quantifiers must stay parametric
+   LINK-BLOCKS                                        \ the declared outputs now tell what the body returns
    NPBAD @ 0= IF DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN DUE-RAISE THEN
    \ Only a body whose deferred pairs pass takes the declared rows: a rejection renders its own.
    OK @ IF
@@ -1810,6 +1812,11 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    OK @ BWIN-UNJUDGED @ or 0 <> IF TFC-PADS-SETTLE THEN
    LIN-TAINT-SCAN
    CHECK-DEPTH-FITS
+   \ The keepers an inferred record states are seeded, and the flows close on them,
+   \ before the verdict, so a rejection the closure raises is this body's.
+   CHECK-SIG? 0=  OK @ 0 <> and  NMU @ 0 > and IF
+      BROW @ QP-IN KEEP-INNER  DCUR @ QP-OUT KEEP-INNER  REGION-CLOSE
+   THEN
    CHECK-VERDICT
    dup DVERD !
    dup 0= IF RIGID-DIAG-CLASSIFY THEN
@@ -2593,7 +2600,7 @@ package CHECK
    OWNQ-RESTORE  DOES-RAW-SEAL
    CHECKER-REC-SYM @ {: was:n :}
    0 CHECKER-REC-SYM !
-   [: SGWIN @ SGWOUT @ SGWRIN @ SGWROUT @ SGHASR @ E-BUILD-EFFECT ;] SG-ROWS-PUBLISHED
+   [: SGWIN @ SGWOUT @ SGWRIN @ SGWROUT @ SGHASR @ SAVE-NONE E-BUILD-AS ;] SG-ROWS-PUBLISHED
    was CHECKER-REC-SYM ! ;
 
 \ A certified clause's created effect, its record's offset+1, else 0, the walk's
@@ -3373,8 +3380,8 @@ NAMED-OPERAND-INSTALL
 4 constant TS.WC     5 constant TS.OFF   6 constant TS.TV   7 constant TS.RV
 8 constant TS.ENTRY  9 constant TS.LEVEL  10 constant TS.END  11 constant TS.CELLS
 12 constant TS.ROFF
-13 constant TS.LEFT-A  14 constant TS.LEFT-U
-15 constant TS-REC
+13 constant TS.LEFT-A  14 constant TS.LEFT-U  15 constant TS.FLOWS
+16 constant TS-REC
 TABLE-BASE TOP-SEG-P   variable TOP-SEG-CAP   variable TOP-SEG-N
 variable TOP-BASE   variable TOP-ENTRY   variable TOP-EVAL-LEVEL   variable TOP-LIVE
 0 TOP-SEG-CAP !  0 TOP-SEG-N !  0 TOP-BASE !  0 TOP-LIVE !
@@ -3402,7 +3409,7 @@ EXPORT CHECKER-REG:TS-PTR
 : TOP-SEG-RELEASE ( -- )
    TOP-READ-P TOP-READ-CAP 1 ARENA-ENTRIES-RELEASE
    TOP-WRITE-P TOP-WRITE-CAP 1 ARENA-ENTRIES-RELEASE
-   0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  TOP-LEFT-CLEAR ;
+   0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-LEFT-CLEAR ;
 
 : TOP-SEG-PARK ( -- )
    TOP-SEG-P TOP-SEG-CAP TOP-SEG-N @ 1 + TS-REC ARENA-ENTRIES-ENSURE
@@ -3414,11 +3421,12 @@ EXPORT CHECKER-REG:TS-PTR
    TOP-ROW-OFF @ ix TS.OFF TS-AT !  TOP-RROW-OFF @ ix TS.ROFF TS-AT !
    TOP-ROW-TV @ ix TS.TV TS-AT !  TOP-ROW-RV @ ix TS.RV TS-AT !
    TOP-READ-END @ ix TS.END TS-AT !  TOP-ROW-CELLS @ ix TS.CELLS TS-AT !
+   TOP-ROW-FLOWS @ ix TS.FLOWS TS-AT !
    TOP-LEFT-A @ ix TS.LEFT-A TS-PTR !  TOP-LEFT-U @ ix TS.LEFT-U TS-AT !
    ix 1 + TOP-SEG-N !
    0 TOP-READ-CAP !
    0 TOP-WRITE-CAP !  0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !
-   0 TOP-RROW-OFF !  TOP-LEFT-CLEAR ;
+   0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-LEFT-CLEAR ;
 
 : TOP-SEG-UNPARK ( n -- ) {: at:n :}
    TOP-SEG-RELEASE
@@ -3430,6 +3438,7 @@ EXPORT CHECKER-REG:TS-PTR
    at TS.OFF TS-AT @ TOP-ROW-OFF !  at TS.ROFF TS-AT @ TOP-RROW-OFF !
    at TS.TV TS-AT @ TOP-ROW-TV !  at TS.RV TS-AT @ TOP-ROW-RV !
    at TS.END TS-AT @ TOP-READ-END !  at TS.CELLS TS-AT @ TOP-ROW-CELLS !
+   at TS.FLOWS TS-AT @ TOP-ROW-FLOWS !
    at TS.LEFT-A TS-PTR @ TOP-LEFT-A !  at TS.LEFT-U TS-AT @ TOP-LEFT-U !
    at TOP-SEG-N ! ;
 
@@ -3604,7 +3613,7 @@ variable STEP-RUNS
    hit IF sym DECLARATION-SYM? IF OPAQUE-XT TOP-PUSH EXIT THEN THEN
    FEP-CLEAR
    hit IF sym CHECKER-FIND-USIG-SYM drop THEN
-   FEP-HIT? IF FEP@ TICK-QUOT FEP@ USIG-SYM@ BTICK-EDGE ELSE OPAQUE-XT TOP-PUSH THEN ;
+   FEP-HIT? IF FEP@ BTICK-EDGE ELSE OPAQUE-XT TOP-PUSH THEN ;
 
 \ FILE-POS's last answer: a byte offset into the owned bytes, its line, its column.
 variable FPOS-OFF  variable FPOS-LN  variable FPOS-CL
@@ -3690,7 +3699,7 @@ variable TG-FV     variable TG-SPN     variable TG-QEN     variable TG-PTRN
 variable TG-XEDGE-N
 variable TG-STLN   variable TG-ATOMN   variable TG-PARAMN  variable TG-PSCR
 variable TG-PARG   variable TG-RIGID   variable TG-RGN     variable TG-EXT
-variable TG-GEN    variable TG-TERM-NAME
+variable TG-GEN    variable TG-TERM-NAME  variable TG-FLOW-N  variable TG-FLOW-BASE
 }SCRATCH
 
 : TOP-GUEST ( -- )
@@ -3698,6 +3707,7 @@ variable TG-GEN    variable TG-TERM-NAME
    XEDGE-N @ TG-XEDGE-N !
    ATOMN @ TG-ATOMN !  TERM-NAME-N @ TG-TERM-NAME !  PARAMN @ TG-PARAMN !  PARAM-SCR-N @ TG-PSCR !  PARG-N @ TG-PARG !
    RIGID-N @ TG-RIGID !  RGN-N @ TG-RGN !  EXT-N @ TG-EXT !  GEN-N @ TG-GEN !
+   FLOW-N @ TG-FLOW-N !  FLOW-BASE @ TG-FLOW-BASE !
    NEW-WALK ;
 
 : TOP-RELEASE ( -- )
@@ -3706,6 +3716,7 @@ variable TG-GEN    variable TG-TERM-NAME
    TG-XEDGE-N @ XEDGE-N !
    TG-ATOMN @ ATOMN !  TG-TERM-NAME @ TERM-NAME-N !  TG-PARAMN @ PARAMN !  TG-PSCR @ PARAM-SCR-N !  TG-PARG @ PARG-N !
    TG-RIGID @ RIGID-N !  TG-RGN @ RGN-N !  TG-EXT @ EXT-N !  TG-GEN @ GEN-N !
+   TG-FLOW-N @ FLOW-N !  TG-FLOW-BASE @ FLOW-BASE !
    TRAIL-RESET ;
 
 \ The flag is on while the step resolves and steps its token and its verdict is
@@ -3738,7 +3749,9 @@ variable TG-GEN    variable TG-TERM-NAME
 : CHECKER-TOP-LOAD ( n -- ) {: live:n :}
    TOP-GUEST  PE-N MK-STALE TOP-UNKNOWN !
    TOP-ROW-OFF @ 0=  TOP-RROW-OFF @ 0=  and IF BROW @ live TOP-ROW-PAD DCUR ! EXIT THEN
-   TOP-ROW-TV @ TOP-ROW-RV @ E-INST-COUNTS
+   \ A replayed flow's span is the step's token, which TOP-BEGIN puts at offset 0.
+   0 FAILB !  TOK-SPELL-U @ FAILE !
+   TOP-ROW-TV @ TOP-ROW-RV @ E-INST-COUNTS  TOP-ROW-FLOWS @ EI-FLOWS !  -1 EI-TOP !
    TOP-ROW-OFF @ 0= IF BROW @ live TOP-ROW-PAD DCUR ! ELSE
       TOP-ROW-OFF @ TOP-READ-P @ BYTE-VIEW E-INST-FROM
       BEGIN dup ROW-CELLS live > WHILE ROW-DROP-1 REPEAT {: row:n :}
@@ -3768,7 +3781,7 @@ variable TG-GEN    variable TG-TERM-NAME
 \ becomes the read buffer the next load instantiates; release the step's terms.
 : CHECKER-TOP-SAVE ( -- )
    DCUR @ ROW-TERMS 0=  RCUR @ ROW-TERMS 0=  and IF
-      0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  TOP-RELEASE EXIT
+      0 TOP-ROW-OFF !  0 TOP-ROW-CELLS !  0 TOP-RROW-OFF !  0 TOP-ROW-FLOWS !  TOP-RELEASE EXIT
    THEN
    -1 TOP-COPYING !
    CELL E-WEND!
@@ -3776,8 +3789,10 @@ variable TG-GEN    variable TG-TERM-NAME
    DCUR @ ROW-TERMS 0 <> IF DCUR @ ELSE 0 THEN {: d:n :}
    RCUR @ ROW-TERMS 0 <> IF RCUR @ ELSE 0 THEN {: r:n :}
    d 0 r 0 E-LET-PLAN
+   SAVE-KEPT E-NUMBER
    d 0 <> IF d E-COPY ELSE 0 THEN {: off:n :}
    r 0 <> IF r E-COPY ELSE 0 THEN TOP-RROW-OFF !
+   ;E-NUMBER TOP-ROW-FLOWS !
    0 TOP-COPYING !
    TOP-READ-P @ TOP-WRITE-P @ {: old:^ next:^ :}
    TOP-READ-CAP @ TOP-WRITE-CAP @ {: oldcap:n nextcap:n :}

@@ -3072,6 +3072,12 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 : PARSE-USE ( -- )
    s" : USE ( -- ) [: parse-name drop ;] RUN ;" SB-APPEND LF+ ;
 
+\ RUN, left to the run, keeps its quotation in a cell that states no fact.
+: LEFT-KEEPER ( -- )
+   MADE-LINES
+   s" TYPED-VARIABLE KEPT [ -- ]" SB-APPEND LF+
+   s" : RUN ( [ -- ] -- ) MADE drop KEPT ! ;" SB-APPEND LF+ ;
+
 \ USE keeps what GETQ's line returns in a cell that states no fact; its `!` is
 \ at byte BS.
 : GETQ-KEPT ( str n -- ) {: getq:str bs:n :}
@@ -3094,8 +3100,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : USE ( -- ) [: parse-name drop ;] 0 STOQ ;" SB-APPEND LF+
    s" fact-joined.f" FIXTURE!
    s" --verify-only" 0 CHECK-EXIT
-   GJA-LINE# @ 4 T=
-   3 s" STOQ" 6 38 bs bs 4 + LEFT-AT
+   GJA-LINE# @ 3 T=
    s" " 0 LOADED ;
 
 : TEST-QUOT-LEFT-FACT ( -- )
@@ -3109,15 +3114,47 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    2 s" RUN" 4 36 117 120 LEFT-AT
    s" " 0 LOADED
    s" a quotation that parses, kept by a body left to the run" T-LABEL
-   MADE-LINES
-   s" TYPED-VARIABLE KEPT [ -- ]" SB-APPEND LF+
-   s" : RUN ( [ -- ] -- ) MADE drop KEPT ! ;" SB-APPEND LF+
+   LEFT-KEEPER
    PARSE-USE
    s" fact-left-kept.f" FIXTURE!
    s" --verify-only" 0 CHECK-EXIT
    GJA-LINE# @ 3 T=
    2 s" RUN" 5 36 143 146 LEFT-AT
    s" error[E-MISMATCH]" 70 LOADED
+   s" a quotation that parses, kept by a body left to the run two calls down" T-LABEL
+   LEFT-KEEPER
+   s" : Q ( [ -- ] -- ) RUN ;" SB-APPEND LF+
+   s" : P ( [ -- ] -- ) Q ;" SB-APPEND LF+
+   s" : USE ( -- ) [: parse-name drop ;] P ;" SB-APPEND LF+
+   s" fact-left-hops.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 3 T=
+   2 s" P" 7 36 189 190 LEFT-AT
+   s" E-MISMATCH" s" :7:36" 70 LOADED-AT
+   s" an input that states `parses`, kept by a body left to the run" T-LABEL
+   LEFT-KEEPER
+   s" : P ( [ -- parses ] -- ) RUN ;" SB-APPEND LF+
+   s" fact-left-input.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 3 T=
+   2 s" RUN" 5 26 133 136 LEFT-AT
+   s" E-MISMATCH" s" :5:26" 70 LOADED-AT
+   s" an input that states `parses`, joined and kept by a body left to the run" T-LABEL
+   LEFT-KEEPER
+   s" : P ( [ -- parses ] n -- ) 0= if drop [: ;] then RUN ;" SB-APPEND LF+
+   s" fact-left-joined.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 3 T=
+   2 s" RUN" 5 50 157 160 LEFT-AT
+   s" E-MISMATCH" s" :5:50" 70 LOADED-AT
+   s" an input that states `parses`, kept through a literal by a body left to the run" T-LABEL
+   LEFT-KEEPER
+   s" : P ( [ -- parses ] -- ) [: RUN ;] execute ;" SB-APPEND LF+
+   s" fact-left-literal.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   GJA-LINE# @ 3 T=
+   2 s" execute" 5 36 143 150 LEFT-AT
+   s" E-MISMATCH" s" :5:36" 70 LOADED-AT
    \ MADE takes `parse-name` as its operand, so P does not parse: the check, which
    \ cannot follow MADE, judges no fact it read past it.
    s" a kept quotation whose body parses only as the check misreads it" T-LABEL
@@ -3756,6 +3793,13 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    3 5 27 171 176 CATCH-AT
    4 6 23 206 211 CATCH-AT
    s" " 0 LOADED
+   s" a catch of a literal that runs such a body only by a later RECURSE" T-LABEL
+   MADE-LINES
+   s" : X ( -- ) MADE drop ;" SB-APPEND LF+
+   s" : D ( [ -- ] n -- ) 0= IF execute ELSE drop [: [: X ;] 0 recurse ;] catch drop THEN ;" SB-APPEND LF+
+   s" catch-left-recurse.f" FIXTURE!
+   s" --verify-only" 0 CHECK-EXIT
+   2 4 69 133 138 CATCH-AT
    s" a catch after a token the check cannot follow keeps that token's cause" T-LABEL
    s" drop 7 throw" CATCH-LINES
    s" : R ( n -- n ) MADE [: LATE ;] catch drop ;" SB-APPEND LF+
@@ -5387,6 +5431,23 @@ HB-TARGET-LINUX? 0= [if]
    s" : SETH ( -- ) ['] RUN HV ! ;" SB-APPEND LF+
    s" definer-reads-handed.f" FIXTURE!
    s" found: [ [ -- ] -- parses creates ]" 70 LOADED
+   s" every line of a mismatch shows what a word's input admits" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KP [ -- parses ]" SB-APPEND LF+
+   s" : CT swap KP ! 1 + drop ;" SB-APPEND LF+
+   s" : V ( -- ) [: parse-name drop ;] dup CT ;" SB-APPEND LF+
+   s" admits-headline.f" FIXTURE!
+   s" `CT` takes [ -- parses ] n;" 70 LOADED
+   s" give `CT` [ -- parses ] n:" 70 LOADED
+   s" a type variable shows the same facts wherever it stands" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE KP [ -- parses ]" SB-APPEND LF+
+   s" : SETP ( [ -- parses ] -- ) KP ! ;" SB-APPEND LF+
+   s\" : PE ( -- ) parse-name drop s\" 1 drop\" evaluate-closed ;" SB-APPEND LF+
+   s" : APQ ( a [ a -- ] -- ) execute ;" SB-APPEND LF+
+   s" : V ( -- ) ['] PE ['] SETP APQ ;" SB-APPEND LF+
+   s" admits-variable.f" FIXTURE!
+   s" expected: [ -- parses ] [ [ -- parses ] -- ]" 70 LOADED
    s" a definer declared by generates: and then parses: creates once" T-LABEL
    SB-RESET
    s" : D: ( -- ) parse-name EFFECT:EMPTY define-word postpone ; ;" SB-APPEND LF+

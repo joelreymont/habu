@@ -1446,7 +1446,10 @@ and as `E-BAD-STORED-SIGNATURE` in a stored signature.
   reads a `str`. An input nothing names is one cell, and so is one a locals
   group binds after a stack word moved it (`: U dup {: s:str :} ... ;` is
   rejected), and so is a pointee reached through a pointer a locals group
-  binds (`: U {: p:^ :} p @ s" b" STR:= ;` is rejected). One that may be
+  binds (`: U {: p:^ :} p @ s" b" STR:= ;` is rejected). A literal's input
+  that a run hands a plain cell is one cell for every run, so a later run
+  that hands it a `str` is rejected, and one a run hands a wider value takes
+  that value's type. One that may be
   linear may be moved; a copy, drop or move through memory of it is rejected
   once it binds a linear type, and `[: dup + ;] execute` still rejects a
   `NEWTYPE`.
@@ -1514,8 +1517,9 @@ the wrong argument count) and `E-BAD-SIGNATURE` (a missing or misplaced `--`,
 Widening applies only to integer-class types, only
 at the top level of a stack cell or in a family argument held only by value
 (`result<u8,n>` into `result<n,n>`), and only in an input or coercion position —
-never inside a `^` pointee, never between roles, never between `bool` and an
-integer (`bool>n` converts a `bool` to -1 or 0), never between `r` and `f32`.
+never inside a `^` pointee or a phantom argument, never between roles, never
+between `bool` and an integer (`bool>n` converts a `bool` to -1 or 0), never
+between `r` and `f32`.
 Such an argument widens as the members holding it would written out: the other
 way in a quotation's input (`qv<i64>` passes as `qv<u8>` for
 `STRUCTURE qv<a> FIELD f [ a -- ] ;STRUCTURE`, `qv<u8>` not as `qv<i64>`), and
@@ -3240,22 +3244,20 @@ sections above.
   `[ -- ]` for it: `: T6 IF drop [: ;] THEN [: ;] swap execute execute ;`
   takes `[ -- ] bool`, so `5 [: drop 7 ;] false T6` is `E-MISMATCH`. A loop's
   back edge that carries a quotation with a fact (`creates`, `renders`) the one
-  the loop started with lacks, as in
-  `[: drop ;] begin dup XV ! drop [: create , ;] over 0 > until`, is
-  `E-LOOP-CARRIED`: start the loop with a quotation whose type states the facts.
-- **Quotations brought together are kept together.** Once two quotations meet,
-  storing one keeps the other, so a quotation that is only run is judged
-  against the type that keeps its partner. They meet in a join, in a join of
-  literals that return them, in one literal run on both, and in a recursive
-  call that hands a stored parameter on as another. With
-  `TYPED-VARIABLE FL bool`, `: R2 ( [ -- ] [ -- ] -- ) {: q k :} FL @ if k
-  else q then execute k KV ! ;` stores only k, yet `[: parse-name drop ;]
-  [: ;] R2` is `E-MISMATCH` at `R2`, `this quotation does more than the type
-  that keeps it states`. Run each where it is chosen (`FL @ if k execute else
-  q execute then k KV !`), give each quotation its own literal (`k [: dup
-  drop ;] execute KV !` and `q [: dup drop ;] execute execute`, not one local
-  run on both), and recurse through a word that takes only the stored one. A
-  store of the joined value itself, `FL @ if k else q then KV !`, keeps both.
+  the loop started with lacks is `E-LOOP-CARRIED` where that one is kept, as in
+  `[: drop ;] begin dup XV ! drop [: create , ;] over 0 > until`: start the loop
+  with a quotation whose type states the facts. One that is only run or dropped
+  may gain facts from pass to pass.
+- **A quotation is bounded by every type that keeps it, where it is handed or
+  wherever it is handed on.** Handing a quotation to a value hands it to every
+  quotation the value may be. With `TYPED-VARIABLE FL bool` and
+  `TYPED-VARIABLE KV [ -- ]`, `: R2 ( [ -- ] [ -- ] -- ) {: q k :} FL @ if k
+  else q then KV ! ;` keeps both, so `[: parse-name drop ;] [: ;] R2` is
+  `E-MISMATCH` at `R2`, `this quotation does more than the type that keeps it
+  states`. So it is at `R3`, which stores only k but hands q on as k:
+  `: R3 ( n [ -- ] [ -- ] -- ) {: a q k :} a 0 > if a 1- k q recurse else q
+  execute k KV ! then ;`. A quotation that meets a kept one and is only run
+  is not kept: `FL @ if k else q then execute k KV !` takes any q.
 - **A quotation type inside a quotation type counts as kept.** In
   `: W ( [ [ -- ] -- ] -- )` the inner `[ -- ]` takes only a quotation with no
   facts, though W only runs the outer one: `: W ( [ [ -- ] -- ] -- ) [:

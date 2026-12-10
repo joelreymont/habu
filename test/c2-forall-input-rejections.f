@@ -9,6 +9,15 @@ private
 : SRC$ ( str -- str )
    SB-RESET S\" require test/c2-forall-input.f\n" SB-APPEND SB-APPEND SB$ ;
 
+: KEEPER$ ( str str str -- str ) {: pre:str type:str post:str :}
+   SB-RESET S\" require src/lib/c2-memory.f\n: PN ( -- ) parse-name drop ;\n" SB-APPEND
+   pre SB-APPEND type SB-APPEND post SB-APPEND SB$ ;
+\ The program pre, a quotation type and post keeps PN or a word that runs it as that type.
+: KEEPS-STATED ( str str -- ) {: pre:str post:str :}
+   pre s" [ -- ]" post KEEPER$ 70
+   s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   pre s" [ -- parses ]" post KEEPER$ 0 SUBJECT:EXITED? TTRUE ;
+
 public
 : RUN ( -- )
    T-RESET
@@ -33,6 +42,18 @@ public
    s" an unbounded generic scope cannot satisfy a child ceiling" T-LABEL
    s" package C2-FORALL-INPUT public : BOUND-GENERIC ( read-view<p,p,u8> forall<q inside p,[ read-view<p,q,u8> -- read-view<p,q,u8> ]> -- read-view<p,p,u8> ) TAKE-SCOPE ; ;package" SRC$ 70
    s" error[E-MISMATCH]: `TAKE-SCOPE` takes read-view<p,p,u8> [ read-view<p,p,u8> -- read-view<p,p,u8> ]" SUBJECT:REJECTED? TTRUE
+   s" a caller pays for the callback a word hands to a loan" T-LABEL
+   s" : W ( mut-view<p,q,a,u8> forall<l inside q,[ mut-view<p,l,a,u8> -- mut-view<p,l,a,u8> ]> -- mut-view<p,q,a,u8> ) C2-MEM:WITH-MUT-LOAN ; : Z ( -- ) 8 MEM:BYTES-ALLOC-LEN [: [: PN ;] W ;] C2-MEM:WITH-MUT ; TYPED-VARIABLE K "
+   s"  : V ( -- ) ['] Z K ! ;" KEEPS-STATED
+   s" a callback returns only the facts its output states" T-LABEL
+   s" TYPED-VARIABLE K [ -- parses ] : W ( mut-view<p,q,a,u8> forall<l inside q,[ mut-view<p,l,a,u8> -- "
+   s"  mut-view<p,l,a,u8> ]> -- mut-view<p,q,a,u8> ) C2-MEM:WITH-MUT-LOAN swap K ! ; : Z ( mut-view<p,q,a,u8> -- mut-view<p,q,a,u8> ) [: ['] PN swap ;] W ;" KEEPS-STATED
+   s" a pointer the callback returns keeps only the facts its type states" T-LABEL
+   s" : W ( mut-view<p,q,a,u8> forall<l inside q,[ mut-view<p,l,a,u8> -- ^"
+   s"  mut-view<p,l,a,u8> ]> -- mut-view<p,q,a,u8> ) C2-MEM:WITH-MUT-LOAN swap ['] PN swap ! ;" KEEPS-STATED
+   s" the callback's input keeps only the facts its type states" T-LABEL
+   s" : W ( [ -- parses ] mut-view<p,q,a,u8> forall<l inside q,[ "
+   s"  mut-view<p,l,a,u8> -- mut-view<p,l,a,u8> ]> -- mut-view<p,q,a,u8> ) C2-MEM:WITH-MUT-LOAN ;" KEEPS-STATED
    T-REPORT
    s" c2-forall-input-rejections: ok" type cr ;
 ;package

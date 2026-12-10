@@ -399,17 +399,17 @@ create SPOT-BUF PATH-CAP allot
    s" mk6.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MK ( -- ) V @ if create else parse-name drop then ;\nFIX\n' MK execute FOO\nFOO drop\n" LOOSE-PROGRAM
    s" mk6.f:6:6" STOPS
    s" a word before it did not run: `FS:WRITE-ALL`" PROG$ GE-EXPECT-ERR-HAS
-   \ A loader hook holding the program's word or quotation stops a step in LOOSE,
-   \ and a run in which a skip leaves EXACT.
+   \ A loader hook that holds the program stops a step in LOOSE, and a run in which a skip leaves EXACT.
+   \ MYLOAD runs the loader's quotation from LQ: as its own input, its facts would be the loader's.
    s" hookbad.f" S\" : BAD ( -- n ) 1 2 ;\n" WRITE
    s" hookfix.f" S\" FIX\n" WRITE
-   s" hook1.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} V @ if 0 s STR:LEN q execute then ;\n' MYLOAD SOURCE-UNIT:USE\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
+   s" hook1.f" S\" require src/lib/fs.f\nvariable V  TYPED-VARIABLE LQ [ n n -- nominal ]\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} q LQ !  V @ if 0 s STR:LEN LQ @ execute then ;\n' MYLOAD SOURCE-UNIT:USE\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" hook1.f:8:1" STOPS
    s" which may run a loader hook's word `MYLOAD`, which may define a name" PROG$ GE-EXPECT-ERR-HAS
    s" hook2.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\nTYPED-VARIABLE NQ [ -- nominal ]\n: NOP ( -- ) ;\n' NOP NQ !\n: MYINT ( str n n -- ) {: s:str a:n b:n :} V @ if NQ @ execute then ;\n' MYINT SOURCE-ROOT:USE-INTERPRETER\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" hook2.f:11:1" STOPS
    s" a loader hook's word `MYINT`" PROG$ GE-EXPECT-ERR-HAS
-   s" hook3.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} V @ 0= if 0 s STR:LEN q execute then ;\n' MYLOAD SOURCE-UNIT:USE\ns\" %/hookfix.f\"\nincluded\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
+   s" hook3.f" S\" require src/lib/fs.f\nvariable V  TYPED-VARIABLE LQ [ n n -- nominal ]\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} q LQ !  V @ 0= if 0 s STR:LEN LQ @ execute then ;\n' MYLOAD SOURCE-UNIT:USE\ns\" %/hookfix.f\"\nincluded\n: BAD ( -- n ) 1 2 ;\n" PROGRAM
    s" E-CHECK-STOPPED" s" hook3.f:7:1" 1 CHECKS
    s" quot.f" S\" require src/lib/fs.f\nvariable V\n: FIX ( -- ) s\" %/x\" s\" a\" FS:WRITE-ALL  1 V ! ;\n: MYLOAD ( str str str [ n n -- nominal ] -- ) {: p:str r:str s:str q :} V @ if 0 s STR:LEN q execute then ;\n: INST ( -- ) [: MYLOAD ;] SOURCE-UNIT:USE ;\nINST\nFIX\ns\" %/hookbad.f\"\nincluded\n" LOOSE-PROGRAM
    s" quot.f:9:1" STOPS

@@ -597,9 +597,9 @@ STRUCTURE cspt
    \ meets the input's address by changing only the literal's vars
    s" B25 ( n n ^n -- n ) [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME CS-TICK ;] catch drop @ nip"
       CHECK-QUIET-CANDIDATE! -1 T=
-   \ a copy of the literal outlives the catch: the address it pushes is stale
+   \ and a copy of the literal has vars of its own
    s" B26 ( n n ^n -- n ) [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME CS-TICK ;] dup {: q :} catch drop @ nip"
-      CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END
+      CHECK-QUIET-CANDIDATE! -1 T=
    \ an older var the body binds to an address over the literal's var: the address is stale
    s" B27 ( n n ^n -- n ) CS-GEN {: g :} [: CS-TICK @ 0= if 7 throw then drop drop drop 5 OPTION:SOME g CS-P-ID ;] catch drop @ nip"
       CS-CODE<  CS-STALE?  s\" \"token\":\"@\"" CS-CODE?  CS-CODE-END

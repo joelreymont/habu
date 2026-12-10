@@ -45,6 +45,25 @@ variable RTAILS   0 RTAILS !
 variable RNAMES   0 RNAMES !
 variable RFACTS   0 RFACTS !   \ set while REND-EFFECT writes facts text
 : RFACTS? ( -- bool ) RFACTS @ 0 <> ;
+\ The side of the failing pair being written, and the polarity of what is written in it, 0 in storage.
+0 constant RS-NONE   1 constant RS-FOUND   2 constant RS-WANT
+variable RSIDE   RS-NONE RSIDE !   variable RPOL   1 RPOL !
+\ The found value DPOS names when a failed judgment judged it or the expected one there, 0 for none.
+variable RJUDGED   0 RJUDGED !
+\ The facts quotation r had before the failing step: facts only rise, and the view (AT-PIN) puts the
+\ step's raises on the trail.
+: FACTS-BEFORE ( n -- n ) {: r:n :}
+   r Q>FACTS  TRAIL-PIN @ 0= IF EXIT THEN
+   TRAIL-N @ PIN-TOP @ ?do
+      i cells TRAIL + @  r PAY 16 * 10 + = IF i cells TRAIL-OLD + @ and THEN
+   loop ;
+\ An expected value shows what it admits, where its word limits it; the judged one what it does there.
+: SHOWN-FACTS ( n -- n ) {: r:n :}
+   RSIDE @ RS-NONE = IF r Q>FACTS EXIT THEN
+   r RJUDGED @ = IF r FACTS-BEFORE  MDIAG-HANDED @ or  MDIAG-CELL @ or EXIT THEN
+   RSIDE @ RS-WANT =  RPOL @ 1 =  r Q>CAP QC-OWN and 0 <> or  and
+   r Q>CAP CTL-STATABLE and 0 <> and IF r Q-ADMITS EXIT THEN
+   r FACTS-BEFORE ;
 
 
 : EMIT-UNSAID ( -- ) UNSAID-GAP UNSAID  63 EMIT1 ;
@@ -698,7 +717,7 @@ variable RQ-ONCE   0 RQ-ONCE !
    r TAG case
       T-VAR of r PAY SEEN-IDX VAR-NAME endof
       T-CON of r PAY CON-OUT endof
-      T-PTR of s" ^" RSTR  r PTR>INNER d 0 RECURSE endof
+      T-PTR of s" ^" RSTR  RPOL @ 0 RPOL !  r PTR>INNER d 0 RECURSE  RPOL ! endof
       \ A cell a caught throw may have overwritten names the type it lost.
       \ `stale<...>` is not a declarable type, so it sets RQM: REC-SIG never
       \ records a row carrying one.
@@ -719,15 +738,15 @@ variable RQ-ONCE   0 RQ-ONCE !
               \ A later visit records no tails: RPOS-NAMED? would count them twice.
               RNAMES @ 1 =  owner RVISIT @ 2 * <>  and {: seen:bool :}
               91 EMIT1 32 EMIT1  named IF r Q>DIN QTAIL THEN
-              seen 0= IF r Q>DIN owner RROW-NAME THEN  r Q>DIN d 1+ 1 RECURSE
+              seen 0= IF r Q>DIN owner RROW-NAME THEN  RPOL @ negate RPOL !  r Q>DIN d 1+ 1 RECURSE  RPOL @ negate RPOL !
               45 EMIT1 45 EMIT1 32 EMIT1  named IF r Q>DOUT QTAIL THEN
               seen 0= IF r Q>DOUT owner RROW-NAME THEN  r Q>DOUT d 1+ 1 RECURSE
               r QRET? IF
                  RNAMES @ 0 <> IF UNSAID-RETURN UNSAID THEN
-                 124 EMIT1 32 EMIT1  r Q>RIN d 1+ 1 RECURSE
+                 124 EMIT1 32 EMIT1  RPOL @ negate RPOL !  r Q>RIN d 1+ 1 RECURSE  RPOL @ negate RPOL !
                  45 EMIT1 45 EMIT1 32 EMIT1  r Q>ROUT d 1+ 1 RECURSE
               ELSE RNAMES @ 0 <> seen 0= and IF r owner 1 + QRET-NAME THEN THEN
-              r Q>FACTS CTL-STATABLE and {: facts:n :}
+              r SHOWN-FACTS CTL-STATABLE and {: facts:n :}
               63 0 ?do
                  facts 1 i lshift and 0 <> IF i CTL-BIT>TAG$ RSTR 32 EMIT1 THEN
               loop
@@ -772,12 +791,12 @@ variable RQ-ONCE   0 RQ-ONCE !
         d QDEPTH-CAP < IF
            r PARAM-HEAD
            r PARAM>ARGC 0 > IF
-              60 EMIT1
+              60 EMIT1  RPOL @ {: pol:n :}
               0 BEGIN dup r PARAM>ARGC < WHILE
                 dup 0 > IF 44 EMIT1 THEN
-                r over PARAM>ARG d 1+ 0 RECURSE
+                r over pol ARG-POL RPOL !  r over PARAM>ARG d 1+ 0 RECURSE
                 1 +
-              REPEAT drop 62 EMIT1
+              REPEAT drop  pol RPOL !  62 EMIT1
            THEN
         ELSE EMIT-UNSAID THEN
       endof
@@ -882,12 +901,13 @@ LOCSHOW-INSTALL
    s STR:LEN 0 = IF EXIT THEN
    s idx VAR-FACT-TAG ;
 
-\ `nolinear` is the stored restriction; `nolinear-copy`, `-drop`, `-local` and
-\ `-memory` a taint's reason.
+\ `noscope-held` is NS-HELD, `noscope` any other scope state. `nolinear` is the
+\ stored restriction; `nolinear-copy`, `-drop`, `-local` and `-memory` a taint's reason.
 : VAR-SCOPE-TAG ( n -- ) {: idx:n :}
    idx SEEN-VAR {: id:n :}
    id 0 < IF EXIT THEN
-   id NSCOPE@ IF s" noscope" idx VAR-FACT-TAG THEN
+   id NSCOPE-OF NS-HELD = IF s" noscope-held" idx VAR-FACT-TAG
+   ELSE id NSCOPE@ IF s" noscope" idx VAR-FACT-TAG THEN THEN
    id NLINEAR-WHY case
       0 of endof
       MD-LINEAR-TAINT of s" nolinear-copy" idx VAR-FACT-TAG endof
@@ -923,6 +943,40 @@ LOCSHOW-INSTALL
    first q = IF EXIT THEN
    s" block " EMIT-STR  first RNUM  32 EMIT1  q RNUM  32 EMIT1 ;
 
+\ `cap q C` when a record saved quotation q's cap (QC-SAVED), C that cap without the mark.
+: QUOT-CAP-TAG ( n -- ) {: q:n :}
+   q RQUOT @ Q>CAP {: cap:n :}
+   cap QC-SAVED and 0= IF EXIT THEN
+   s" cap " EMIT-STR  q RNUM  32 EMIT1  cap QC-SAVED invert and RNUM  32 EMIT1 ;
+
+\ The first quotation written that is term t, below nq; 0 for none.
+: RQUOT-OF ( n n -- n ) {: t:n nq:n :}
+   1 BEGIN dup nq < WHILE
+      dup RQUOT @ PAY t PAY = IF EXIT THEN
+      1 +
+   REPEAT drop 0 ;
+\ `flow q r o i`: flow k from quotation q to r, both with saved caps, o its owner's number, 0 or FLOW-LIMIT,
+\ i its FLOW-INV bit; `runs q`: the word runs what stands at q.
+: FLOW-TAG ( n n n -- ) {: q:n k:n nq:n :}
+   k FLOW-OWNER FLOW-RAN = IF s" runs " EMIT-STR  q RNUM  32 EMIT1 EXIT THEN
+   k FLOW-TO nq RQUOT-OF {: r:n :}
+   r 0= IF EXIT THEN
+   r RQUOT @ Q>CAP QC-SAVED and 0= IF EXIT THEN
+   k FLOW-OWNER {: o:n :}
+   s" flow " EMIT-STR  q RNUM  32 EMIT1  r RNUM  32 EMIT1
+   o FLOW-LIMIT = IF 45 EMIT1  FLOW-LIMIT negate RNUM
+   ELSE o 0 > IF o nq RQUOT-OF ELSE 0 THEN RNUM THEN  32 EMIT1
+   k FLOW-ROLE@ FLOW-INV and RNUM  32 EMIT1 ;
+\ Each flow from quotation q, the first written of its term, whose cap a record
+\ saved.
+: QUOT-FLOW-TAGS ( n n -- ) {: q:n nq:n :}
+   q RQUOT @ {: t:n :}
+   t Q>CAP QC-SAVED and 0= IF EXIT THEN
+   t nq RQUOT-OF q <> IF EXIT THEN
+   t 0 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+      1 -  q over nq FLOW-TAG  0 FLOW-NEXT
+   REPEAT drop ;
+
 \ `noblock q` when quotation q's block part is a flagged variable no earlier one's is.
 : QUOT-NOBLOCK-TAG ( n -- ) {: q:n :}
    q RQUOT@ ISVAR 0= IF EXIT THEN
@@ -936,7 +990,7 @@ LOCSHOW-INSTALL
    q RQUOT @ Q>FACTS CTL-ENTRY and 0= IF EXIT THEN
    s" runs-entry " EMIT-STR  q RNUM  32 EMIT1 ;
 
-\ Facts text, `( E ) offset a mem-cell b noscope A nolinear a block 1 2 noblock 1 runs-entry 1 `,
+\ Facts text, `( E ) offset a mem-cell b noscope A nolinear a block 1 2 cap 1 130 flow 2 1 0 0 runs 1 noblock 1 runs-entry 1 `,
 \ written from the TEXT-LEN it is called with: set `0 TEXT-LEN !` first for a fresh one.
 : REND-FACTS ( n n n n bool -- str )
    {: din:n dout:n rin:n rout:n hasr:bool :}
@@ -949,6 +1003,8 @@ LOCSHOW-INSTALL
    0 BEGIN dup RROW-N @ < WHILE dup ROW-SCOPE-TAG 1 + REPEAT drop
    RVISIT @ 1 + {: nq:n :}
    2 BEGIN dup nq < WHILE dup QUOT-BLOCK-TAG 1 + REPEAT drop
+   1 BEGIN dup nq < WHILE dup QUOT-CAP-TAG 1 + REPEAT drop
+   1 BEGIN dup nq < WHILE dup nq QUOT-FLOW-TAGS 1 + REPEAT drop
    1 BEGIN dup nq < WHILE dup QUOT-NOBLOCK-TAG 1 + REPEAT drop
    1 BEGIN dup nq < WHILE dup QUOT-ENTRY-TAG 1 + REPEAT drop
    0 DEST !  TEXT TEXT-LEN @ >str ;
@@ -1399,7 +1455,6 @@ variable MDV-I   variable MDV-F
       MD-LOOP-NARROWED of s" E-LOOP-CARRIED" endof
       MD-KEEP-CARRIED of s" E-LOOP-CARRIED" endof
       MD-LOOP-FACTS of s" E-LOOP-CARRIED" endof
-      MD-LOOP-MEET of s" E-LOOP-CARRIED" endof
       MD-INPUT-NARROWED of s" E-MISMATCH" endof
       MD-CLOSES-NOTHING of s" E-CONTROL-ORPHAN" endof
       MD-NO-CASE      of s" E-CONTROL-ORPHAN" endof
@@ -1504,7 +1559,6 @@ variable MDV-I   variable MDV-F
       MD-LOOP-NARROWED of s" carry the quotation with the type it entered with, or give it the narrower type before the loop" endof
       MD-KEEP-CARRIED of s" install before the loop, or make the callable inside the pass" endof
       MD-LOOP-FACTS of s" start the loop with a quotation whose type states" endof
-      MD-LOOP-MEET of s" start the loop with a quotation whose input takes no" endof
       MD-INPUT-NARROWED of s" narrow the input before the body runs it, or state the word's effect in a signature" endof
       MD-NO-LOOP      of s" write this word only inside a `do` or `?do` loop this definition opened and has not closed" endof
       MD-NO-OUTER-LOOP of s" write `i` for a single loop's index, and `j` only inside a `do` loop nested in another" endof
@@ -1630,7 +1684,6 @@ variable MDV-I   variable MDV-F
       MD-LOOP-NARROWED of s" this pass narrows a quotation the body ran on any stack" endof
       MD-KEEP-CARRIED of s" the next pass installs in " endof
       MD-LOOP-FACTS of s" this pass leaves a quotation that does more than the one the loop started with" endof
-      MD-LOOP-MEET of s" this pass leaves a quotation whose input takes less than the one the loop started with" endof
       MD-INPUT-NARROWED of s" the body narrows an input quotation after running it on any stack" endof
       MD-NO-LOOP      of s" no loop is open here" endof
       MD-NO-OUTER-LOOP of s" no outer loop is open here" endof
@@ -1784,7 +1837,6 @@ variable MDV-I   variable MDV-F
       MD-LOOP-NARROWED of s" the next pass runs the narrower quotation" endof
       MD-KEEP-CARRIED of s" the next pass installs it" endof
       MD-LOOP-FACTS of s" the next pass takes it" endof
-      MD-LOOP-MEET of s" the next pass takes it" endof
       MD-INPUT-NARROWED of s" callers would pass the narrower quotation" endof
       MD-NO-LOOP      of s" no open `do` in this body" endof
       MD-NO-OUTER-LOOP of s" fewer than two loops open" endof
@@ -2153,6 +2205,8 @@ s" immediate" TOP-KEYWORD-ID constant KW-IMMEDIATE
    TEXT-LEN @ at = IF es EMIT-STR EXIT THEN
    TRIM-SPACE ;
 : ROW-WORD ( n -- ) s" nothing" ROW-OR ;
+: WANT-WORD ( n -- ) RS-WANT RSIDE !  ROW-WORD  RS-NONE RSIDE ! ;
+: FOUND-WORD ( n -- ) RS-FOUND RSIDE !  ROW-WORD  RS-NONE RSIDE ! ;
 : ROW-NOTE ( n -- ) s" (nothing)" ROW-OR ;
 
 \ Runs q, a rejection showing rows e and a, 0 for none, with their hits counted
@@ -2232,7 +2286,7 @@ TABLE-BASE TAKEN-P   variable TAKEN-CAP   variable TAKEN-N
 \ more than one effect, each effect's inputs in table order.
 : TAKES-WORD ( -- )
    PIN-TOK$ CHECKER-FIND-ACTIVE-SYM {: sym:n :}
-   sym SYM-EFFECTS 2 < IF DEXP @ ROW-WORD EXIT THEN
+   sym SYM-EFFECTS 2 < IF DEXP @ WANT-WORD EXIT THEN
    RECORD-NAMES
    0 TAKEN-N !
    sym PRIM-FIRST-IDX 1 - BEGIN dup #PE @ < WHILE
@@ -2263,12 +2317,12 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    s" the `does>` clause of " EMIT-STR
    DOES-NA @ DOES-NU @ >str EMIT-STR ;
 : END-MESSAGE ( -- )
-   [: END-SUBJECT  s"  ends with " EMIT-STR  DACT @ ROW-WORD
-      s"  on the stack; its signature promises " EMIT-STR  DEXP @ ROW-WORD ;] LINE ;
+   [: END-SUBJECT  s"  ends with " EMIT-STR  DACT @ FOUND-WORD
+      s"  on the stack; its signature promises " EMIT-STR  DEXP @ WANT-WORD ;] LINE ;
 : MISMATCH-MESSAGE ( -- )
    DEND @ 0 <> IF END-MESSAGE EXIT THEN
    [: TOK-SPAN  s"  takes " EMIT-STR  TAKES-WORD
-      s" ; the stack holds " EMIT-STR  DACT @ ROW-WORD ;] LINE ;
+      s" ; the stack holds " EMIT-STR  DACT @ FOUND-WORD ;] LINE ;
 
 : LOCAL-MESSAGE ( -- )
    LOCALBAD-GROUP? IF LOCALBAD-REASON$ EMIT-STR EXIT THEN
@@ -2534,7 +2588,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 \ A message naming the rows that failed to meet (RSBAD 5 to 8).
 : RS-MEET ( str str -- ) {: a:str b:str :}
    AT-PIN
-   [: a EMIT-STR  RSR-EXP @ ROW-WORD  b EMIT-STR  RSR-ACT @ ROW-WORD ;] LINE
+   [: a EMIT-STR  RSR-EXP @ WANT-WORD  b EMIT-STR  RSR-ACT @ FOUND-WORD ;] LINE
    ;AT-PIN ;
 : RS-MESSAGE ( -- )
    RSBAD @ 2 = IF s" return stack: this reads below the return-stack cells pushed here" EMIT-STR EXIT THEN
@@ -2579,7 +2633,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    DACT @ ROW-VALUES 0=  DACT @ ROW-TAIL STALE-ROW? 0=  and IF
       s" the stack is empty after this" EMIT-STR EXIT
    THEN
-   s" the stack holds " EMIT-STR  DACT @ ROW-WORD  s"  after this" EMIT-STR ;
+   s" the stack holds " EMIT-STR  DACT @ FOUND-WORD  s"  after this" EMIT-STR ;
 : MISMATCH-LABEL ( -- )
    DEND @ 0 <> IF END-LABEL EXIT THEN
    s" takes " EMIT-STR  TAKES-WORD ;
@@ -2634,9 +2688,20 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
 
 : TEXT-NOTE ( str str -- ) {: ks:str vs:str :}
    ks REJECTION:NOTE  vs SIG-RTRIM EMIT-STR ;
+\ The quotation at slot k from the top of row s, 0 for none.
+: ROW-QUOT-AT ( n n -- n ) {: s:n k:n :}
+   k 0 < IF 0 EXIT THEN
+   s R-RES  k 0 ?do dup TAG S-PUSH <> IF drop 0 unloop EXIT THEN P>REST R-RES loop
+   dup TAG S-PUSH <> IF drop 0 EXIT THEN
+   P>TYPE T-RES  dup TAG T-QUOT <> IF drop 0 THEN ;
 : PAIR-NOTES ( n n -- ) {: e:n a:n :}
-   s" expected" REJECTION:NOTE  e ROW-NOTE
-   s" found" REJECTION:NOTE  a ROW-NOTE ;
+   RS-WANT RSIDE !  s" expected" REJECTION:NOTE  e ROW-NOTE  RS-FOUND RSIDE !
+   s" found" REJECTION:NOTE
+   MDIAG-SUBJECT @ 0 <> IF
+      e DPOS @ ROW-QUOT-AT  a DPOS @ ROW-QUOT-AT {: want:n found:n :}
+      want MDIAG-SUBJECT @ =  found MDIAG-SUBJECT @ =  or IF found RJUDGED ! THEN
+   THEN
+   a ROW-NOTE  0 RJUDGED !  RS-NONE RSIDE ! ;
 
 \ Expected takes precedence over actual, so unrelated matched row cells cannot
 \ leak into the family; a scalar pair names none.
@@ -2832,7 +2897,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
    CLOSER-PINNED? IF s"  in the body" EMIT-STR EXIT THEN
    s"  after " EMIT-STR  TOK-SPAN ;
 : END-LEAVE ( -- )
-   s" leave " EMIT-STR  AT-PIN DEXP @ ROW-WORD ;AT-PIN  END-WHERE ;
+   s" leave " EMIT-STR  AT-PIN DEXP @ WANT-WORD ;AT-PIN  END-WHERE ;
 \ The leave part and the declaration are one line; a declaration that cannot spell
 \ the effect is cut, and the leave part written again as a line of its own.
 : END-DECLARE ( -- )
@@ -2871,7 +2936,7 @@ PTR-VARIABLE DOES-NA   variable DOES-NU
       s" `: give it to a word that takes that region with it, in place of " EMIT-STR
       TOK-SPAN EXIT
    THEN
-   s" give " EMIT-STR  TOK-SPAN  32 EMIT1  AT-PIN DEXP @ ROW-WORD ;AT-PIN
+   s" give " EMIT-STR  TOK-SPAN  32 EMIT1  AT-PIN DEXP @ WANT-WORD ;AT-PIN
    s" : convert or replace the value before it" EMIT-STR ;
 
 \ The package record at dictionary index i whose public wordlist holds the
@@ -3181,14 +3246,13 @@ OPTION-CELL HOLDER-FIRST
       s"  in the type that keeps it, or keep a word without " EMIT-STR
    ELSE MDIAG @ MD-LOOP-FACTS = IF
       s" , or carry one without " EMIT-STR
-   ELSE MDIAG @ MD-LOOP-MEET = IF
-      s" , or carry one whose input takes " EMIT-STR
    ELSE
-      s"  in the input `" EMIT-STR  AT-PIN  MDIAG-CELL-VAR @ REND-TYPE  ;AT-PIN
+      s"  in the input `" EMIT-STR
+      AT-PIN  RS-FOUND RSIDE !  MDIAG-CELL-VAR @ REND-TYPE  RS-NONE RSIDE !  ;AT-PIN
       s" ` of the quotation's type, or " EMIT-STR
       MDIAG @ MD-FACT-INPUT = IF s" keep it in" ELSE s" pass it as" THEN EMIT-STR
       s"  a type whose input states no " EMIT-STR
-   THEN THEN THEN
+   THEN THEN
    MDIAG-CELL @ FACTS-SPAN ;
 
 : FACT-EXTRA-HELP ( -- )
@@ -3311,7 +3375,7 @@ OPTION-CELL HOLDER-FIRST
       MDIAG @ MD-FACT-EXTRA = IF FACT-EXTRA-HELP EXIT THEN
       MDIAG @ MD-FACT-ENTRY = IF FACT-ENTRY-HELP EXIT THEN
       MDIAG @ MD-FACT-UNSTATED =  MDIAG @ MD-FACT-INPUT = or  MDIAG @ MD-FACT-PASSED = or
-      MDIAG @ MD-LOOP-FACTS = or  MDIAG @ MD-LOOP-MEET = or IF
+      MDIAG @ MD-LOOP-FACTS = or IF
          FACT-HELP EXIT
       THEN
       MDIAG @ MD-CALLABLE-CHOSEN = IF CHOSEN-HELP EXIT THEN
@@ -3422,7 +3486,6 @@ OPTION-CELL HOLDER-FIRST
    {: ns:str :}
    1 RQ-ONCE !  [: REND-SIG drop ;] [: 0 RQ-ONCE ! ;] finally
    RQM @ 0 = IF
-      BROW @ KEEP-INNER  DCUR @ KEEP-INNER
       ns CHECKER-USIG-CERT-CURRENT
       EXIT
    THEN
