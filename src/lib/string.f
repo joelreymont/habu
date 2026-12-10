@@ -167,6 +167,13 @@ create MIN-I64$ 57 c, 50 c, 50 c, 51 c, 51 c, 55 c, 50 c, 48 c, 51 c, 54 c, 56 c
    s STR:LEN t STR:LEN < if 0 0= 0= exit then
    s STR:DATA s STR:LEN t STR:LEN - + t STR:LEN >str t = ;
 
+\ Whether no byte of s is above 0x7F.
+: ASCII? ( str -- bool ) {: s:str :}
+   0 begin dup s STR:LEN < while
+      dup s STR:DATA + c@ $7F > if drop FALSE exit then
+      1+
+   repeat drop TRUE ;
+
 private
 EXPORT BOOT:cell-mark-room
 EXPORT POINTER-STORAGE:SCRATCH-CELLS
