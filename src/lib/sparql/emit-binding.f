@@ -38,6 +38,17 @@
 \ read more than once, is first a column,
 \ `CROSS JOIN LATERAL (SELECT COALESCE(..) AS vK OFFSET 0)`, so k meetings
 \ of a variable write k values, not k squared, and k reads one.
+\ An EXISTS whose WHERE holds, as whole conjuncts, `(l IS NULL OR e)` for
+\ maybe outer values l1..lk that its triples' bare columns meet, l always
+\ bound inside, splits by the first bound: `(CASE WHEN l1 IS NOT NULL THEN
+\ EXISTS (P1) .. ELSE EXISTS (P0) END)`, its NOT for NOT EXISTS. Pi drops
+\ the conditions of l1..l(i-1), true there, writes li's as e, which an index
+\ serves, and keeps the later ones; P0 drops all of them, so it reads
+\ nothing outside and PostgreSQL reads it once, where a row reaches the
+\ ELSE. Its e is not true where its l is NULL, so a row is in one piece; an
+\ l met twice leads one WHEN. A meeting in an ON, an arm or a derived table
+\ stays as it is. Where the k extra pieces' reads would take the reads
+\ counted so far past MOST, the EXISTS is written as it would be ungated.
 \ A native COALESCE of two unmerged values stays as it is: the planner reads
 \ its columns, and the one merging it is named. Each condition but such an
 \ X's is written once, a volatile one (RAND, UUID, STRUUID) at each writing.
@@ -1740,6 +1751,82 @@ private
    loop
    fence if out s"  OFFSET 0" +SQL then
    out s" ) AS " +SQL out alias +SQL ;
+
+\ The records whose test is a condition of c, each condition once, as gates
+\ in record order; and per condition, the place+1 of the gate it writes, 0
+\ for none. Both in the work arena.
+: MET-GATES ( ^plan ^clause ^VEC:vector<outer-gate>
+      -- ^VEC:vector<n> ^VEC:vector<gate> )
+   {: plan c:^ recs:^ :}
+   c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
+   plan WORK-AL k [type] n VEC:NEW {: at:^ :}
+   k 0 ?do 0 at i VEC:AT ! loop
+   plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
+   recs VEC:COUNT 0 ?do
+      recs i VEC:AT {: o:^ :} o OUTER-GATE-TEST @ {: a:^ :}
+      plan c a plan a REL-HASH CONDITION-ENTRY {: e:n :}
+      e 0<> if at e 1- VEC:AT @ 0= if
+         gates VEC:PUSH {: g:^ :}
+         o OUTER-GATE-LEFT @ g GATE-LEFT ! o OUTER-GATE-SAME @ g GATE-SAME !
+         gates VEC:COUNT at e 1- VEC:AT !
+      then then
+   loop at gates ;
+
+\ Per gate, the place of the first gate whose left writes its left's text.
+: GATE-LEADERS ( ^plan ^VEC:vector<gate> -- ^VEC:vector<n> )
+   {: plan gates:^ :}
+   gates VEC:COUNT {: k:n :}
+   plan WORK-AL k [type] n VEC:NEW {: ls:^ :}
+   k 0 ?do
+      i {: p:n :} gates p VEC:AT GATE-LEFT @ {: a:^ :}
+      p p 0 ?do
+         dup p = if
+            plan PLAN-CURSORS @ gates i VEC:AT GATE-LEFT @ a REL=
+            if drop i then
+         then
+      loop ls p VEC:AT !
+   loop ls ;
+
+\ Whether piece p writes condition e, from 1: not a gate's whose leader is
+\ before p.
+: PIECE-WRITES? ( ^VEC:vector<n> ^VEC:vector<n> n n -- bool )
+   {: at:^ leaders:^ e:n p:n :}
+   at e 1- VEC:AT @ {: g:n :}
+   g 0= if true exit then leaders g 1- VEC:AT @ p >= ;
+
+\ Appends ` WHERE ` and the clause as +CLAUSE writes it for piece p, but its
+\ gates' conditions: one whose leader is before p is dropped, one of p's
+\ written as its meeting alone; nothing where nothing is left.
+: +PIECE-WHERE ( ^plan ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
+      ^VEC:vector<n> n -- )
+   {: plan out:^ c:^ at:^ gates:^ leaders:^ p:n :}
+   c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
+   false c CLAUSE-COLS @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do cs i VEC:AT WRITES-NEED? or loop
+   k 1+ 1 ?do at leaders i p PIECE-WRITES? or loop
+   0= if exit then
+   out s"  WHERE " +TEXT true
+   k 1+ 1 ?do at leaders i p PIECE-WRITES? if
+      0= if out s"  AND " +SQL then
+      at i 1- VEC:AT @ {: g:n :}
+      g 0<> if leaders g 1- VEC:AT @ p = else false then
+      if out gates g 1- VEC:AT GATE-SAME @ +REL
+      else out c i CONDITION-OF CONDITION-SQL @ +REL then false
+   then loop
+   out c rot +NULL-TESTS ;
+
+\ Appends `(CASE`, ` WHEN left IS NOT NULL THEN ` and piece p for each gate
+\ p that leads, ` ELSE ` and piece count, ` END)`.
+: +GATE-CASE ( ^plan ^rel ^VEC:vector<gate> ^VEC:vector<n> [ n -- ] -- )
+   {: plan out:^ gates:^ leaders:^ piece :}
+   out s" (CASE" +SQL
+   gates VEC:COUNT 0 ?do
+      leaders i VEC:AT @ i = if
+         out s"  WHEN " +SQL out gates i VEC:AT GATE-LEFT @ +REL
+         out s"  IS NOT NULL THEN " +SQL i piece execute
+      then
+   loop
+   out s"  ELSE " +SQL gates VEC:COUNT piece execute out s"  END)" +SQL ;
 
 \ s takes o's sql and what describes it.
 : TAKE ( ^binding ^binding -- )

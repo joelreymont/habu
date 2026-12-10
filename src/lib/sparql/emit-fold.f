@@ -3304,6 +3304,13 @@ INSTALL-FOLD
    home plan PLAN-HOME !
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
+   plan PLAN-OUTER-GATES @ {: was-gates :}
+   plan PLAN-GATING @ GATING-GATED GATING-EQ if
+      \ The records grow in a's nested regions, so on the list's stack.
+      plan PLAN-STATEMENT @ TEXTS-AL @ 0 [type] outer-gate VEC:NEW
+      NULLABLE:SOME
+   else NULLABLE:NONE then plan PLAN-OUTER-GATES !
+   plan PLAN-READS @ {: reads:n :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan joined if EDGE-SEMI else EDGE-EXISTS then
    call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
@@ -3315,6 +3322,8 @@ INSTALL-FOLD
    {: r:^ rg:^ :}
    plan POP-LEVEL
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
+   plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
+   plan PLAN-READS @ reads - {: body:n :}
    plan PLAN-UNJOINED @ {: holds:bool :}
    \ PostgreSQL plans nothing of an EXISTS written as true or false.
    r RELATION-EMPTY? if
@@ -3323,23 +3332,44 @@ INSTALL-FOLD
    else
       held holds or plan PLAN-UNJOINED !
       negated if out s" NOT " +SQL then
-      out s" EXISTS (" +SQL
       home plan PLAN-CTES @ = if NULLABLE:NONE else home CTES-FIRST @ then
       {: first :}
-      first NULLABLE:SOME? if
-         plan NEW-SQL {: v:^ :} v first +WITH out v +REL
+      first NULLABLE:SOME? if plan NEW-SQL dup first +WITH else NULL-PTR then
+      {: with:^ :}
+      r RELATION-FROM @ {: from:^ :} r RELATION-WHERE @ {: where:^ :}
+      plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+      recs MATCH nullable
+         none OF plan WORK-AL 0 [type] outer-gate VEC:NEW ENDOF
+         some OF ENDOF
+      ;MATCH {: rs:^ :}
+      plan where rs MET-GATES {: at:^ gs:^ :} plan gs GATE-LEADERS {: ls:^ :}
+      0 gs VEC:COUNT 0 ?do ls i VEC:AT @ i = if 1+ then loop {: k:n :}
+      k 0<> plan where HOLDS-FALSE? 0= and
+      plan PLAN-READS @ body k * + MOST <= and if
+         plan body k * COUNT-READS
+         \ A piece under CASE is no whole conjunct.
+         first NULLABLE:SOME? 0= {: apart:bool :}
+         plan out gs ls [: >r out s" EXISTS (" +SQL
+            with NULL-PTR <> if out with +REL then out s" SELECT 1" +SQL
+            from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
+            plan out where at gs ls r> +PIECE-WHERE
+            apart holds and if out s"  OFFSET 0" +SQL then out s" )" +SQL
+         ;] +GATE-CASE
+         apart if true plan PLAN-UNJOINED ! then
+      else
+         out s" EXISTS (" +SQL
+         with NULL-PTR <> if out with +REL then
+         out s" SELECT 1" +SQL
+         from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
+         plan out where +WHERE
+         joined first NULLABLE:SOME? or 0= {: apart:bool :}
+         \ PostgreSQL plans an EXISTS it does not pull up twice, plain and
+         \ hashed, and so all it holds; OFFSET 0 rules out the hashed plan.
+         apart holds and if out s"  OFFSET 0" +SQL then
+         apart if true plan PLAN-UNJOINED ! then
+         out s" )" +SQL
       then
-      out s" SELECT 1" +SQL
-      r RELATION-FROM @ EMPTY? 0= if
-         out s"  FROM " +SQL out r RELATION-FROM @ +REL
-      then
-      plan out r RELATION-WHERE @ +WHERE
-      joined first NULLABLE:SOME? or 0= {: apart:bool :}
-      \ PostgreSQL plans an EXISTS it does not pull up twice, plain and hashed,
-      \ and so all it holds; OFFSET 0 rules out the hashed plan.
-      apart holds and if out s"  OFFSET 0" +SQL then
-      apart if true plan PLAN-UNJOINED ! then
-      out s" )" +SQL
+      work mark ARENA:CUT
    then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !

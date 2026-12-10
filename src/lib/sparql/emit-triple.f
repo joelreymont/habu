@@ -148,11 +148,11 @@ private
 
 \ Binds var into occs as DESCRIBED, so the group equates its later slots
 \ to it, and meets the substitution's binding, through +OUTER-MEETS where sl,
-\ the bare column, is; answers whether w must test the column, where it may
-\ hold NULL.
+\ the bare slot, is a column; answers whether w must test the column, where
+\ it may hold NULL.
 : OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str nullable<spread>
-      nullable<slot> str str nullable<clause> -- bool )
-   {: plan occs:^ var:n shape:n sql:^ t:str sp sl al:str d:str
+      nullable<slot> bool str str nullable<clause> -- bool )
+   {: plan occs:^ var:n shape:n sql:^ t:str sp sl column:bool al:str d:str
       w:nullable<clause> :}
    plan plan PLAN-OUTER @ var LOOKUP {: o :}
    occs var shape sql t BIND occs LAST {: b:^ :}
@@ -166,7 +166,7 @@ private
    o MATCH nullable
       none OF true ENDOF
       some OF {: u:^ :}
-         sl NULLABLE:SOME? if plan b u where +OUTER-MEETS
+         sl NULLABLE:SOME? column and if plan b u where +OUTER-MEETS
          else plan b u where +MEETS then 0=
          plan PLAN-CURSORS @ sql u BINDING-SQL @ REL= 0= and
       ENDOF
@@ -444,8 +444,9 @@ private
          ENDOF
       ;MATCH {: held :}
       shape -1 >  sl SLOT-NOTNULL? 0=  and {: null:bool :}
-      plan occs plan node VAR shape sql t NULLABLE:NONE held alias
-      sl SLOT-DIGEST @ where OCCUR sl j COLUMN-SLOT? occs LAST BINDING-COLUMN!
+      sl j COLUMN-SLOT? {: column:bool :}
+      plan occs plan node VAR shape sql t NULLABLE:NONE held column alias
+      sl SLOT-DIGEST @ where OCCUR column occs LAST BINDING-COLUMN!
       null and if
          where MATCH nullable
             none OF ENDOF
@@ -642,7 +643,7 @@ STRUCTURE reader DERIVE addr
       plan recs k alias COALESCE-COLUMNS {: form:n sql:^ :}
       form 0< if plan recs k alias NEW-SPREAD NULLABLE:SOME
       else NULLABLE:NONE then {: sp :}
-      plan occs plan node VAR form sql s" " sp NULLABLE:NONE s" " s" "
+      plan occs plan node VAR form sql s" " sp NULLABLE:NONE false s" " s" "
       where OCCUR drop sp NULLABLE:SOME? occs LAST BINDING-COLUMN!
    then
    plan node recs k alias where +ANY-COLUMN ;

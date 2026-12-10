@@ -1154,9 +1154,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" IS NOT NULL" 3
    s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}}]}}"
    ON-NODES
-   \ An EXISTS reading a maybe bound outer variable tests its column once.
+   \ An EXISTS reading a maybe bound outer variable tests its column once in
+   \ each piece of its split.
    s" SELECT ?s ?o WHERE { ?s rdfs:label ?l OPTIONAL { { SELECT ?s ?o WHERE { ?s t:94 ?o } } } FILTER EXISTS { ?o t:94 ?z } }"
-   s" t6.id IS NOT NULL" 1
+   s" t6.id IS NOT NULL" 2
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:20'}},{'s':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'}},{'s':{'type':'uri','value':'urn:test:43'}}]}}"
    SPELLED-TIMES
    \ The FILTER reads ?f, maybe bound outside, from the group's column: 1 keeps
@@ -3006,6 +3007,65 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s"  CROSS JOIN LATERAL (SELECT COALESCE("
    s" {'head':{'vars':['s','x']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'},'x':{'type':'uri','value':'urn:test:1'}}]}}"
    HOLDS ;
+
+\ On the node sources, an EXISTS or NOT EXISTS whose triple meets maybe
+\ bound outer values splits by the first a row binds; rows bind each, both
+\ or none, where it holds and where not. A meet in an ON or a derived table
+\ does not split.
+: MAYBE-MEETS ( -- )
+   s" SELECT ?y ?m WHERE { VALUES (?y ?m) { (t:10 'Lathe') (t:10 'Bolt') (t:11 UNDEF) (t:13 UNDEF) (UNDEF 'Bolt') (UNDEF 'Machine') (UNDEF UNDEF) } FILTER EXISTS { ?w a ?y ; rdfs:label ?m } }"
+   s" IS NOT NULL THEN EXISTS (" 2
+   s" {'head':{'vars':['y','m']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'},'m':{'type':'literal','value':'Lathe'}},{'y':{'type':'uri','value':'urn:test:11'}},{'m':{'type':'literal','value':'Bolt'}},{}]}}"
+   ON-NODES
+   s" SELECT ?y ?m WHERE { VALUES (?y ?m) { (t:10 'Lathe') (t:10 'Bolt') (t:11 UNDEF) (t:13 UNDEF) (UNDEF 'Bolt') (UNDEF 'Machine') (UNDEF UNDEF) } FILTER NOT EXISTS { ?w a ?y ; rdfs:label ?m } }"
+   s" IS NOT NULL THEN EXISTS (" 2
+   s" {'head':{'vars':['y','m']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'},'m':{'type':'literal','value':'Bolt'}},{'y':{'type':'uri','value':'urn:test:13'}},{'m':{'type':'literal','value':'Machine'}}]}}"
+   ON-NODES
+   \ One outer variable met twice: 11 and the unbound row meet Bolt's kind.
+   s" SELECT ?y WHERE { VALUES ?y { t:10 t:11 t:13 UNDEF } FILTER EXISTS { ?w a ?y . ?v a ?y ; rdfs:label 'Bolt' } }"
+   s" IS NOT NULL THEN EXISTS (" 1
+   s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:11'}},{}]}}"
+   ON-NODES
+   s" SELECT ?y WHERE { VALUES ?y { t:10 t:11 t:13 UNDEF } FILTER NOT EXISTS { ?w a ?y . ?v a ?y ; rdfs:label 'Bolt' } }"
+   s" IS NOT NULL THEN EXISTS (" 1
+   s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:13'}}]}}"
+   ON-NODES
+   \ A value two OPTIONALs bind, 10 or 12, merged outside the EXISTS.
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y FILTER(?y = t:10) } OPTIONAL { ?x a ?y FILTER(?y = t:12) } FILTER EXISTS { ?w a ?y ; rdfs:label 'b' } }"
+   s" IS NOT NULL THEN EXISTS (" 1
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'}},{'x':{'type':'uri','value':'urn:test:4'}},{'x':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:20'}},{'x':{'type':'uri','value':'urn:test:30'}},{'x':{'type':'uri','value':'urn:test:40'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:41'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:42'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:43'},'y':{'type':'uri','value':'urn:test:12'}}]}}"
+   ON-NODES
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y FILTER(?y = t:10) } OPTIONAL { ?x a ?y FILTER(?y = t:12) } FILTER NOT EXISTS { ?w a ?y ; rdfs:label 'b' } }"
+   s" IS NOT NULL THEN EXISTS (" 1
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:10'}}]}}"
+   ON-NODES
+   \ An EXISTS nested in an EXISTS meets the outermost ?y: Mill is of 10.
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } FILTER EXISTS { ?v rdfs:label 'Bolt' FILTER EXISTS { ?w a ?y ; rdfs:label 'Mill' } } }"
+   s" IS NOT NULL THEN EXISTS (" 1
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:20'}},{'x':{'type':'uri','value':'urn:test:30'}}]}}"
+   ON-NODES
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } FILTER EXISTS { ?v rdfs:label 'Bolt' FILTER NOT EXISTS { ?w a ?y ; rdfs:label 'Mill' } } }"
+   s" IS NOT NULL THEN EXISTS (" 1
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:40'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:41'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:42'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:43'},'y':{'type':'uri','value':'urn:test:12'}}]}}"
+   ON-NODES
+   \ A meet in an OPTIONAL's ON inside the EXISTS stays as it is.
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } FILTER EXISTS { ?v rdfs:label 'Bolt' OPTIONAL { ?w a ?y ; rdfs:label 'Mill' } FILTER(BOUND(?w)) } }"
+   s" (CASE WHEN" 0
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:20'}},{'x':{'type':'uri','value':'urn:test:30'}}]}}"
+   ON-NODES
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } FILTER NOT EXISTS { ?v rdfs:label 'Bolt' OPTIONAL { ?w a ?y ; rdfs:label 'Mill' } FILTER(BOUND(?w)) } }"
+   s" (CASE WHEN" 0
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:40'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:41'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:42'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:43'},'y':{'type':'uri','value':'urn:test:12'}}]}}"
+   ON-NODES
+   \ A meet of a derived table's column inside the EXISTS.
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } FILTER EXISTS { { SELECT ?w ?y WHERE { ?w a ?y } } ?w rdfs:label 'Mill' } }"
+   s" (CASE WHEN" 0
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:2'},'y':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:10'}},{'x':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:20'}},{'x':{'type':'uri','value':'urn:test:30'}}]}}"
+   ON-NODES
+   s" SELECT ?x ?y WHERE { ?x rdfs:label ?l OPTIONAL { ?x a ?y } FILTER NOT EXISTS { { SELECT ?w ?y WHERE { ?w a ?y } } ?w rdfs:label 'Mill' } }"
+   s" (CASE WHEN" 0
+   s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:3'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:4'},'y':{'type':'uri','value':'urn:test:11'}},{'x':{'type':'uri','value':'urn:test:40'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:41'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:42'},'y':{'type':'uri','value':'urn:test:12'}},{'x':{'type':'uri','value':'urn:test:43'},'y':{'type':'uri','value':'urn:test:12'}}]}}"
+   ON-NODES ;
 
 \ EXISTS substitutes the outer solution in its whole pattern.
 : SUBSTITUTIONS ( -- )
@@ -7219,7 +7279,7 @@ TYPED-VARIABLE DRAWS PROP:config
    DECIDED-SAMETERMS DECIDED-KINDS DECIDED-STRS DECIDED-STARTS DECIDED-ENDS
    DECIDED-CONTAINS DECIDED-LOGIC ID-KINDS TEXT-KINDS NUMBER-KINDS
    GRAPHS NAMED-GRAPHS PICKED-GRAPHS OPTIONALS GUARDED-CONSTANTS UNMET-ROWS
-   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS
+   UNIONS SPREAD-MEETS MINUSES FILTER-EXISTS MAYBE-MEETS
    SUBSTITUTIONS MANY BRANCHED DISTINCT-CONSTANTS WIDE FORMS
    PROJECTIONS GROUPING DECIDED-KEYS AGGREGATES ORDERED-CONCATS ONCE-CONCATS
    TYPED-AGGREGATES AGGREGATE-VALUES SPREAD-ORDERS UNBOUND-COLUMNS

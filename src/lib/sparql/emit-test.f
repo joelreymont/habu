@@ -7156,7 +7156,7 @@ private
    s" an EXISTS reading a variable an arm binds stays out of the CTE" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } { ?s <urn:w> ?t } UNION { ?s <urn:i> ?x } }"
    TYPED-STORE al PAIR-SQL
-   s\" WITH t4 AS NOT MATERIALIZED (SELECT t3.s AS v0 FROM t.n AS t3 WHERE t3.s IS NOT NULL) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.ts_term(t9.v3)))::text AS b FROM (SELECT t7.v0 AS v0, t7.v3 AS v3 FROM (SELECT t5.*, t1.o AS v2, NULL::timestamptz AS v3 FROM t4 AS t5 CROSS JOIN t.w AS t1 WHERE t5.v0 = t1.s UNION ALL SELECT t6.*, NULL::numeric, t2.o FROM t4 AS t6 CROSS JOIN t.i AS t2 WHERE t6.v0 = t2.s) AS t7 WHERE EXISTS (SELECT 1 FROM t.w AS t8 WHERE t8.s = t7.v0 AND (t7.v2 IS NULL OR t8.o = t7.v2))) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s\" WITH t4 AS NOT MATERIALIZED (SELECT t3.s AS v0 FROM t.n AS t3 WHERE t3.s IS NOT NULL) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.ts_term(t9.v3)))::text AS b FROM (SELECT t7.v0 AS v0, t7.v3 AS v3 FROM (SELECT t5.*, t1.o AS v2, NULL::timestamptz AS v3 FROM t4 AS t5 CROSS JOIN t.w AS t1 WHERE t5.v0 = t1.s UNION ALL SELECT t6.*, NULL::numeric, t2.o FROM t4 AS t6 CROSS JOIN t.i AS t2 WHERE t6.v0 = t2.s) AS t7 WHERE (CASE WHEN t7.v2 IS NOT NULL THEN EXISTS (SELECT 1 FROM t.w AS t8 WHERE t8.s = t7.v0 AND t8.o = t7.v2) ELSE EXISTS (SELECT 1 FROM t.w AS t8 WHERE t8.s = t7.v0) END)) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" an EXISTS of variables no arm binds goes into the arms' CTE" T-LABEL
    s" SELECT ?s ?x WHERE { ?s <urn:n> ?o FILTER EXISTS { ?s <urn:w> ?t } { ?s <urn:w> ?y } UNION { ?s <urn:i> ?x } }"
@@ -7920,7 +7920,7 @@ private
    s" an EXISTS level's ?x the substitution does not bind takes no lateral" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:p:2> ?y OPTIONAL { ?y <urn:p:1> ?x } FILTER EXISTS { ?y <urn:p:3> ?x } } }"
    src al PAIR-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM t.facts AS t3 LEFT JOIN t.facts AS t2 ON t3.o = t2.s AND t2.o IS NOT NULL WHERE t3.s = t1.o AND EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s = t3.o AND (t2.o IS NULL OR t4.o = t2.o) AND t4.o IS NOT NULL) AND t3.o IS NOT NULL) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t5.v0),$3,t.term(t5.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM t.facts AS t3 LEFT JOIN t.facts AS t2 ON t3.o = t2.s AND t2.o IS NOT NULL WHERE t3.s = t1.o AND (CASE WHEN t2.o IS NOT NULL THEN EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s = t3.o AND t4.o = t2.o AND t4.o IS NOT NULL) ELSE EXISTS (SELECT 1 FROM t.facts AS t4 WHERE t4.s = t3.o AND t4.o IS NOT NULL) END) AND t3.o IS NOT NULL) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t5 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
 \ k OPTIONALs of ?v beside one triple.
@@ -8642,8 +8642,45 @@ private
    b s" IS NULL OR" STR:COUNT-SUB 0 T=
    s" a variable only a nested OPTIONAL binds meets where it is NULL" T-LABEL
    s" SELECT ?s ?f WHERE { ?s <urn:q> ?m OPTIONAL { ?f <urn:p> ?s OPTIONAL { ?f <urn:q> ?x } FILTER NOT EXISTS { ?b <urn:p> ?x } } }"
-   SLOTS-STORE al PAIR-SQL s" NOT EXISTS (" TEXT-AFTER
-   s" IS NULL OR" STR:COUNT-SUB 1 T= ;
+   SLOTS-STORE al PAIR-SQL {: c:str :}
+   c s" NOT (CASE WHEN t1.z IS NOT NULL THEN EXISTS (" STR:COUNT-SUB 1 T=
+   c s" ELSE EXISTS (SELECT 1 FROM t.held AS t4 WHERE t4.s IS NOT NULL AND t4.o_ref IS NOT NULL) END)"
+   STR:COUNT-SUB 1 T= ;
+
+\ SELECT ?s of `?s <urn:q> ?m`, an OPTIONAL `?s <urn:p> ?y` and an EXISTS of
+\ `?w <urn:p> ?y` and n lines ` ?w <urn:q> ?aK .`.
+: SPLIT-LINES ( n ^VEC:vector<u8> -- str )
+   {: n:n q:^ :}
+   q 0 VEC:RESIZE
+   s\" SELECT ?s WHERE {\n ?s <urn:q> ?m OPTIONAL { ?s <urn:p> ?y }\n FILTER EXISTS { ?w <urn:p> ?y ."
+   q VEC:APPEND
+   n 0 ?do
+      s\" \n ?w <urn:q> ?a" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  ." q VEC:APPEND
+   loop  s\" \n }\n}" q VEC:APPEND  q VEC:BYTES ;
+
+\ An EXISTS whose triple meets a value an OPTIONAL binds outside it is split
+\ by whether the row binds it, NOT EXISTS too; where the pieces' reads would
+\ pass MOST, it is written as ungated.
+: TEST-EXISTS-SPLIT ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an EXISTS meeting a value an OPTIONAL binds splits by whether it is bound"
+   T-LABEL
+   s" SELECT ?s ?y WHERE { ?s <urn:q> ?m OPTIONAL { ?s <urn:p> ?y } FILTER EXISTS { ?w <urn:p> ?y } }"
+   SLOTS-STORE al PAIR-SQL s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t4.v0),$3,t.term(t4.v2)))::text AS b FROM (SELECT t2.id AS v0, t1.o_ref AS v2 FROM t.prod AS t2 LEFT JOIN t.held AS t1 ON t2.id = t1.s AND t1.o_ref IS NOT NULL WHERE (CASE WHEN t1.o_ref IS NOT NULL THEN EXISTS (SELECT 1 FROM t.held AS t3 WHERE t3.o_ref = t1.o_ref AND t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) ELSE EXISTS (SELECT 1 FROM t.held AS t3 WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) END) AND t2.id IS NOT NULL AND t2.z IS NOT NULL) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" T$=
+   s" and a NOT EXISTS is the NOT of the split" T-LABEL
+   s" SELECT ?s ?y WHERE { ?s <urn:q> ?m OPTIONAL { ?s <urn:p> ?y } FILTER NOT EXISTS { ?w <urn:p> ?y } }"
+   SLOTS-STORE al PAIR-SQL s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t4.v0),$3,t.term(t4.v2)))::text AS b FROM (SELECT t2.id AS v0, t1.o_ref AS v2 FROM t.prod AS t2 LEFT JOIN t.held AS t1 ON t2.id = t1.s AND t1.o_ref IS NOT NULL WHERE NOT (CASE WHEN t1.o_ref IS NOT NULL THEN EXISTS (SELECT 1 FROM t.held AS t3 WHERE t3.o_ref = t1.o_ref AND t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) ELSE EXISTS (SELECT 1 FROM t.held AS t3 WHERE t3.s IS NOT NULL AND t3.o_ref IS NOT NULL) END) AND t2.id IS NOT NULL AND t2.z IS NOT NULL) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL" T$=
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" an EXISTS whose pieces would read past MOST is written as ungated" T-LABEL
+   \ The body is read once more in the split: 82 lines fit MOST, 83 do not.
+   82 q SPLIT-LINES SLOTS-STORE al PAIR-SQL {: fits:str :}
+   fits s" (CASE WHEN " STR:COUNT-SUB 1 T=
+   fits s" IS NULL OR" STR:COUNT-SUB 0 T=
+   83 q SPLIT-LINES SLOTS-STORE al PAIR-SQL {: past:str :}
+   past s" (CASE WHEN " STR:COUNT-SUB 0 T=
+   past s" WHERE EXISTS (SELECT 1 FROM t.held AS t3" STR:COUNT-SUB 1 T=
+   past s" (t1.o_ref IS NULL OR t3.o_ref = t1.o_ref)" STR:COUNT-SUB 1 T= ;
 
 \ A fenced group's reach, read by its by-branch or arms CTE and by a deeper
 \ reach's body, also of a key a sub-SELECT binds, whose one CTE the reach
@@ -9767,7 +9804,8 @@ private
    [: TEST-BIND-ONCE ;] ARENA:WITH
    [: TEST-GATED ;] ARENA:WITH [: TEST-TABLE-GATED ;] ARENA:WITH
    [: TEST-OPTIONAL-GATED ;] ARENA:WITH
-   [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-REACH ;] ARENA:WITH
+   [: TEST-OPTIONAL-OWN ;] ARENA:WITH [: TEST-EXISTS-SPLIT ;] ARENA:WITH
+   [: TEST-REACH ;] ARENA:WITH
    [: TEST-DEAD-FILTERS ;] ARENA:WITH [: TEST-TWO-GRAPHS ;] ARENA:WITH
    [: TEST-SUBJECT-OBJECT-FITS ;] ARENA:WITH
    [: TEST-READ-PARAMETERS ;] ARENA:WITH [: TEST-REFERENCES ;] ARENA:WITH
