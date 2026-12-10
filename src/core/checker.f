@@ -5615,8 +5615,8 @@ CAST-ARG CAST-BOTH or 1 + constant CAST-SIGNS
 \ value, 5 when it hands out an atom or a width (SCOPE-HIT's codes).
 : STORED-TERM-HIT ( n -- n ) {: t:n :}
    t RES-TRUE CAST-MAY-LINEAR? IF 4 EXIT THEN
-   t CAST-BOTH [: ATOM-OUT? ;] CAST-INTRO? IF 5 EXIT THEN
-   t CAST-BOTH [: drop WIDTH-HIT? ;] CAST-INTRO? IF 5 EXIT THEN
+   t CAST-BOTH [: 2dup ATOM-OUT? IF 2drop RES-TRUE ELSE drop WIDTH-HIT? THEN ;]
+   CAST-INTRO? IF 5 EXIT THEN
    0 ;
 
 SCRATCH{
