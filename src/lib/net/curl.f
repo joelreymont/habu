@@ -634,11 +634,15 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
    errno state S.ERRNO-MARK STATE-FIELD LE:U64@ <> or if errno else 0 then
    state S.ERRNO STATE-FIELD LE:U64! ;
 
+\ libcurl 8.5 keeps a transfer's first message when it sends the request again
+\ on another connection; cleared here, it is never a later failure's cause.
 : CONNECTION-READ ( n -- ) {: easy:n :}
    INFO-CELL CELL-CLEAR
    easy INFO-CONNECTION INFO-CELL GETINFO-CELL
    CURLE-OK = if INFO-CELL LE:U64@ else -1 then
-   easy STATE-GET STATE-CONNECTION!
+   easy STATE-GET {: state:n :}
+   state STATE-CONNECTION!
+   0 state S.CAUSE STATE-FIELD c!
    easy ERRNO-MARK ;
 
 
@@ -2899,14 +2903,23 @@ public
    easy HANDLE-BUSY? if E-STATE throw then
    easy STATE-GET S.ERRNO STATE-FIELD LE:U64@ OS-SOCKET:>ERRNO ;
 
-\ libcurl's own message for an idle handle's last transfer, which says more
-\ than its code's ERROR$; empty when it gave none. Valid until the handle's
-\ next transfer, RESET or CLEANUP. A handle in flight is E-STATE.
+private
+
+\ A proxy libcurl cannot use is named whole in its message, user and password
+\ up to an @, which a message cut to the buffer may have lost.
+: CREDENTIAL? ( str -- bool ) {: cause:str :}
+   cause s" @" STR:CONTAINS?  cause STR:LEN CAUSE-BYTES 1- = or ;
+
+public
+
+\ libcurl's message for an idle handle's last transfer, until its next one, RESET
+\ or CLEANUP; empty when it gave none or one that may hold a credential.
 : CAUSE$ ( handle -- str )
    {: subject:handle :}
    subject HANDLE-CELL {: easy:n :}
    easy HANDLE-BUSY? if E-STATE throw then
-   easy STATE-GET S.CAUSE STATE-FIELD dup ZLEN >str ;
+   easy STATE-GET S.CAUSE STATE-FIELD dup ZLEN >str {: cause:str :}
+   cause CREDENTIAL? if s" " else cause then ;
 
 \ The request bytes an idle handle's last transfer sent, 0 when it sent
 \ none. libcurl 8.23 times a refused connect's pretransfer, so a time cannot

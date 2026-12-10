@@ -2469,9 +2469,9 @@ HB-TARGET-WINDOWS? [if]
    subject ;
 
 
-\ Whether libcurl's message says ` port <port> `.
+\ Whether libcurl's message names the port: 8.5 as ` port N `, 8.23 as `:N `.
 : NAMES-PORT? ( str n -- bool ) {: cause:str port:n :}
-   SB-RESET s"  port " SB-APPEND port FMT:SB-U s"  " SB-APPEND
+   SB-RESET port FMT:SB-U s"  " SB-APPEND
    cause SB$ STR:CONTAINS? ;
 
 
@@ -2520,6 +2520,18 @@ HB-TARGET-WINDOWS? [if]
    s" success is neither lost nor local" T-LABEL
    0 CURL:>CODE CURL:LOST? TFALSE
    0 CURL:>CODE CURL:LOCAL? TFALSE ;
+
+
+\ libcurl names a proxy it cannot read whole, its password included.
+: TEST-PROXY-CAUSE ( -- )
+   OPEN-HANDLE {: subject:CURL:handle :}
+   subject s" http://user:secret@proxy.invalid:99999999" CURL:PROXY! EXPECT-OK
+   subject s" http://origin.invalid/" CURL:URL! EXPECT-OK
+   subject BODY-CAP >LEN FETCH
+   s" an unreadable proxy's password is in no message" T-LABEL
+   LAST-CODE @ 5 T=
+   subject CURL:CAUSE$ s" " T$=
+   subject CURL:CLEANUP ;
 
 
 : RETHROW ( n -- ) dup 0= if drop exit then throw ;
@@ -5270,6 +5282,7 @@ public
    TEST-REJECTED
    TEST-OS-ERRNO
    TEST-MALFORMED
+   TEST-PROXY-CAUSE
    TEST-TLS-PLAIN
    TEST-PUBLIC-ADDRESS
    TEST-PUBLIC-ONLY

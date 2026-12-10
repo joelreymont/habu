@@ -597,7 +597,6 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    s SERVED-BY-TIER @ VEC:DELETE
    s SERVED-BY-MODEL @ VEC:DELETE ;
 
-\ The receipt's cause.
 : MAKE-CAUSE ( ^u8 -- )
    >RECEIPT {: r :}
    HEAP:ALLOCATOR VEC:NEW-BYTES r RECEIPT-CAUSE ! ;
@@ -4392,7 +4391,6 @@ ENUM head-poll none fed spoiled finished answered failed ;ENUM
    c MAKE-ROOM ;
 
 
-\ The text becomes the receipt's cause.
 : KEEP-CAUSE ( str ^receipt -- )
    RECEIPT-CAUSE @ {: s:str v:^ :}
    v 0 VEC:RESIZE
@@ -5469,18 +5467,23 @@ private
    code c FAILURE+
    c PLACE+ ;
 
-\ Whether fault n clears without a person: the provider away, a failed
-\ transfer, a key store that did not answer.
-: CLEARS? ( n -- bool )
-   {: code:n :}
-   code E-UNAVAILABLE = code E-TRANSPORT = or
-   code SECRET:E-UNAVAILABLE = or ;
+\ Whether the call's fault n clears without a person: the provider away but its
+\ quota not spent, a cut stream or lost transfer, a key store that did not answer.
+: CLEARS? ( n ^call -- bool )
+   {: code:n c :}
+   code SECRET:E-UNAVAILABLE = if true exit then
+   code E-UNAVAILABLE = if
+      c ERROR-CODE-BYTES VEC:BYTES s" insufficient_quota" STR:= 0= exit
+   then
+   code E-TRANSPORT <> if false exit then
+   c LEDGER LEDGER-TRANSPORT @ {: rc:n :}
+   rc 0= rc CURL:>CODE CURL:LOST? or ;
 
 \ One line for a failed call: a warning for a rejection or a fault that clears
 \ without a person, else an error.
 : REPORT ( n ^call -- )
    {: code:n c :}
-   code REJECTION? code CLEARS? or if LOG:WARN else LOG:ERROR then
+   code REJECTION? code c CLEARS? or if LOG:WARN else LOG:ERROR then
    s" model" LOG:LINE
    code c REPORT+
    LOG:;LINE
@@ -5513,7 +5516,7 @@ private
 \ fault that CLEARS?, an error for one a person must fix.
 : REST-REPORT ( n n ^call -- )
    {: ms:n code:n c :}
-   code CLEARS? if LOG:WARN else LOG:ERROR then s" model" LOG:LINE
+   code c CLEARS? if LOG:WARN else LOG:ERROR then s" model" LOG:LINE
    code c FAILURE+
    s" , " LOG:TEXT+ code c REST-CLASS$ LOG:TEXT+
    s" , rests " LOG:TEXT+ ms LOG:INT+ s"  ms before resend " LOG:TEXT+

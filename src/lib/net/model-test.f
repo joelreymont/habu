@@ -1046,6 +1046,11 @@ $20 constant EPIPE
       response [: S\" {\qerror\q:{\qmessage\q:\qrate limit\q}}" JSON:WRITE-RAW ;] HTTP:JSON!
       exit
    then
+   t s" http-quota" STR:= if
+      response 429 HTTP:STATUS!
+      response [: S\" {\qerror\q:{\qmessage\q:\qquota spent\q,\qcode\q:\qinsufficient_quota\q}}" JSON:WRITE-RAW ;] HTTP:JSON!
+      exit
+   then
    t s" http-busy" STR:= if
       response 503 HTTP:STATUS!
       response [: S\" {\qerror\q:{\qmessage\q:\qoverloaded\q}}" JSON:WRITE-RAW ;] HTTP:JSON!
@@ -1990,6 +1995,8 @@ variable NOTE-U
    s" warn" CHAT-ID-LINE
    s" MODEL:E-UNAVAILABLE status 200 code server_error: The server had an error. in # ms" SB-APPEND
    s" response.failed" STREAMED-LOGGED
+   s" http-quota" MODEL:E-UNAVAILABLE FAILS
+   s" error" s" MODEL:E-UNAVAILABLE status 429 code insufficient_quota: quota spent" CHAT-LOGGED
    s" failed-size" MODEL:E-CAPACITY FAILS
    s" failed-other" MODEL:E-HTTP FAILS
    M MODEL:ERROR$ s" bad prompt" STR:= ASSERT
@@ -2140,6 +2147,17 @@ variable NOTE-U
    fd fd PORT-OF ;
 
 
+\ Whether REJECTED's line was captured, sep between the address and its port:
+\ ` port ` in libcurl 8.5's message, `:` in 8.23's.
+: REJECTED-LOGGED? ( str -- bool )
+   {: sep:str :}
+   s" warn" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
+   s" MODEL:E-TRANSPORT in # ms curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
+   s"  (Failed to connect to 127.0.0.1" SB-APPEND sep SB-APPEND
+   s" # after # ms: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND s" )" SB-APPEND
+   s" ; connection #, request never sent" SB-APPEND PLACE+ SB$ LOGGED? ;
+
+
 \ A rejected connection is the transport's failure, logged with libcurl's code
 \ 7, its text and libcurl's message.
 : REJECTED ( -- )
@@ -2150,11 +2168,8 @@ variable NOTE-U
    REJECTED-BASE$ M MODEL:BASE-URL!
    s" valid" MODEL:E-TRANSPORT FAILS
    MODEL-PEER:BASE-URL$ M MODEL:BASE-URL!
-   s" warn" s" chat test-generation" REJECTED-BASE$ s" /responses" SB-LINE
-   s" MODEL:E-TRANSPORT in # ms curl 7: " SB-APPEND 7 CURL:>CODE CURL:ERROR$ SB-APPEND
-   s"  (Failed to connect to 127.0.0.1 port # after # ms: " SB-APPEND
-   7 CURL:>CODE CURL:ERROR$ SB-APPEND s" )" SB-APPEND
-   s" ; connection #, request never sent" SB-APPEND PLACE+ SB-LOGGED ;
+   s"  port " REJECTED-LOGGED? s" :" REJECTED-LOGGED? or
+   dup 0= if SB$ type cr LOG$ type then ASSERT ;
 
 
 : CHAT-WORK ( -- )
