@@ -1986,6 +1986,7 @@ HB-TARGET-WINDOWS? [if]
    PATH-ECHO$ GET-READY {: subject:CURL:handle :}
    subject s" X-Reset: 1" CURL:HEADER+ EXPECT-OK
    subject FORM$ CURL:BODY! EXPECT-OK
+   subject s" text/plain" CURL:TYPE! EXPECT-OK
    subject s" PUT" str> CURL:METHOD! EXPECT-OK
    subject ECHO-FETCH
    subject CURL:RESET EXPECT-OK
@@ -1993,7 +1994,7 @@ HB-TARGET-WINDOWS? [if]
    subject PATH-ECHO$ URL-FOR CURL:URL! EXPECT-OK
    subject s" X-After: 2" CURL:HEADER+ EXPECT-OK
    subject ECHO-FETCH
-   s" RESET drops the earlier header, method and body" T-LABEL
+   s" RESET drops the earlier header, method, body and type" T-LABEL
    s" GET /echo " ECHO-STARTS? TTRUE
    s" X-Reset:" ECHO-HAS? TFALSE
    s" X-After: 2" ECHO-HAS? TTRUE
@@ -4123,6 +4124,40 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
    true LIMIT-CASES ;
 
 
+: ECHO-MULTI ( CURL:handle -- ) {: subject:CURL:handle :}
+   subject BODY-CAP >LEN MULTI-FETCH
+   LAST-KIND @ KIND-RESPONSE T=
+   LAST-STATUS @ 200 T= ;
+
+
+\ One handle runs two typed POSTs, then a GET, so each echo shows what the
+\ requests before it left on the handle; the last two go through START, the
+\ path a multi transfer sends its headers on.
+: TEST-TYPED-POST ( -- )
+   PATH-ECHO$ GET-READY {: subject:CURL:handle :}
+   subject s" X-Kept: 1" CURL:HEADER+ EXPECT-OK
+   subject FORM$ CURL:BODY! EXPECT-OK
+   subject s" text/plain" CURL:TYPE! EXPECT-OK
+   subject ECHO-FETCH
+   s" a typed POST sends its one Content-Type beside the HEADER+ line" T-LABEL
+   s" POST /echo " ECHO-STARTS? TTRUE
+   s" Content-Type:" ECHO-COUNT 1 T=
+   S\" Content-Type: text/plain\r\n" ECHO-HAS? TTRUE
+   S\" X-Kept: 1\r\n" ECHO-HAS? TTRUE
+   subject s" application/json" CURL:TYPE! EXPECT-OK
+   subject ECHO-MULTI
+   s" a second typed POST sends only its own Content-Type" T-LABEL
+   s" Content-Type:" ECHO-COUNT 1 T=
+   S\" Content-Type: application/json\r\n" ECHO-HAS? TTRUE
+   subject CURL:GET! EXPECT-OK
+   subject ECHO-MULTI
+   s" GET! drops the type with the body and keeps the HEADER+ line" T-LABEL
+   s" GET /echo " ECHO-STARTS? TTRUE
+   NO-BODY-HEADERS
+   S\" X-Kept: 1\r\n" ECHO-HAS? TTRUE
+   subject CURL:CLEANUP ;
+
+
 : CASE-HEADER-REUSE ( -- )
    PATH-HEADERS$ GET-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN FETCH
@@ -5069,6 +5104,7 @@ TIGHT-FILL
    CASE-STREAM-TWO
    CASE-H2-SHARED
    CASE-HEADER-REUSE
+   TEST-TYPED-POST
    CASE-RETRY-NOW
    CASE-HEADER-INDEPENDENT
    CASE-MANY
@@ -5109,7 +5145,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   166 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   169 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then T= ;
 
 

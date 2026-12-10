@@ -576,7 +576,9 @@ CAST: >BYTES ( n -- ^u8 )
 56 constant S.ERRNO-MARK
 64 constant S.PUBLIC        \ 1 while the handle is under PUBLIC-ONLY!
 72 constant S.TARGET        \ an impersonating handle's browser target
-80 constant S.CAUSE         \ libcurl's message for the transfer, NUL-ended
+80 constant S.TYPE          \ TYPE!'s one-line list, 0 when unset
+88 constant S.SENT          \ the list a typed transfer sends, 0 when none
+96 constant S.CAUSE         \ libcurl's message for the transfer, NUL-ended
 256 constant CAUSE-BYTES    \ CURL_ERROR_SIZE
 S.CAUSE CAUSE-BYTES + constant STATE-BYTES
 1 constant VALID-WHOLE
@@ -606,10 +608,14 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
    state STATE-HEADERS@ 0 VEC:RESIZE
    0 state STATE-VALID! ;
 
-: STATE-CLEAR-LIST ( n -- )
-   {: state:n :}
-   state STATE-LIST@ dup 0 <> if SLIST-RELEASE else drop then
-   0 state S.LIST STATE-FIELD LE:U64! ;
+: FIELD-RELEASE ( n n -- ) {: state:n offset:n :}
+   state offset STATE-FIELD LE:U64@ dup 0 <> if SLIST-RELEASE else drop then
+   0 state offset STATE-FIELD LE:U64! ;
+
+: STATE-CLEAR-HEADERS ( n -- ) {: state:n :}
+   state S.LIST FIELD-RELEASE
+   state S.SENT FIELD-RELEASE
+   state S.TYPE FIELD-RELEASE ;
 
 : STATE-REJECTED! ( n n -- ) S.REJECTED STATE-FIELD LE:U64! ;
 : STATE-PUBLIC@ ( n -- n ) S.PUBLIC STATE-FIELD LE:U64@ ;
@@ -668,7 +674,7 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
 
 : STATE-DESTROY ( n -- )
    {: state:n :}
-   state STATE-CLEAR-LIST
+   state STATE-CLEAR-HEADERS
    state STATE-HEADERS@ VEC:DELETE
    state STATE-TARGET @ MATCH nullable
       none OF ENDOF
@@ -716,14 +722,61 @@ CAST: TEXT-SLOT ( ^n -- ^nullable<VEC:vector<u8>> )
    copy TEXT-WIPE ;
 
 
+: LINE-ADD ( n str -- n ) {: old:n text:str :}
+   old text text STR:LEN TEXT-ROOM
+   [: MEM:ALLOCATION>SPAN TEXT-APPEND ;] MEM:WITH-BYTES ;
+
+
 : HEADER-APPEND ( n str -- status )
    {: easy:n text:str :}
    easy STATE-GET {: state:n :}
    state STATE-LIST@ {: old:n :}
-   old text text STR:LEN TEXT-ROOM
-   [: MEM:ALLOCATION>SPAN TEXT-APPEND ;] MEM:WITH-BYTES {: list:n :}
+   old text LINE-ADD {: list:n :}
    list 0= if OUT-OF-MEMORY exit then
    easy state old list HEADER-STORE ;
+
+
+\ TYPE!'s line as a one-line list, 0 when memory runs out.
+: TYPE-JOIN ( str SPAN:span<u8> -- n ) {: media:str buf :}
+   s" Content-Type: " {: key:str :}
+   key buf SPAN:COPY
+   media buf key STR:LEN SPAN:SKIP SPAN:COPY
+   0  buf key STR:LEN media STR:LEN + SPAN:TAKE SPAN:$  LINE-ADD
+   buf TEXT-WIPE ;
+
+: TYPE-LINE ( str -- n ) {: media:str :}
+   media  s" Content-Type: " STR:LEN media STR:LEN + MEM:BYTES-ALLOC-LEN
+   [: MEM:ALLOCATION>SPAN TYPE-JOIN ;] MEM:WITH-BYTES ;
+
+
+\ Answers 0 when memory runs out, with new released.
+: LINES-COPY ( n n -- n ) {: new:n list:n :}
+   list 0= if new exit then
+   list >BYTES LE:U64@ >BYTES dup ZLEN >str {: text:str :}
+   [: new text LINE-ADD ;] catch 0<> if drop new SLIST-RELEASE 0 exit then
+   {: grown:n :}
+   grown 0= if new SLIST-RELEASE 0 exit then
+   grown  list >BYTES CELL-BYTES + LE:U64@  RECURSE ;
+
+
+\ A typed transfer sends TYPE!'s line, then the HEADER+ lines, as a new list;
+\ the list sent before is released only once libcurl holds the next.
+: HEADERS-SEND ( n n -- n ) {: easy:n state:n :}
+   state S.TYPE STATE-FIELD LE:U64@ {: line:n :}
+   state S.SENT STATE-FIELD LE:U64@ {: old:n :}
+   line 0= old 0= and if CURLE-OK exit then
+   line 0= if
+      state STATE-LIST@
+   else
+      0 line LINES-COPY dup 0= if drop CURLE-OUT-OF-MEMORY exit then
+      state STATE-LIST@ LINES-COPY dup 0= if drop CURLE-OUT-OF-MEMORY exit then
+   then {: list:n :}
+   easy OPT-HTTP-HEADER list SETOPT-NUM dup CURLE-OK <> if
+      line 0<> if list SLIST-RELEASE then exit
+   then drop
+   old 0<> if old SLIST-RELEASE then
+   line 0<> if list else 0 then state S.SENT STATE-FIELD LE:U64!
+   CURLE-OK ;
 
 
 \ libcurl sends a header line as it is: a CR or LF inside it would end the line
@@ -1092,10 +1145,10 @@ public
    subject OPT-METHOD text u >str SET-TEXT ;
 
 
-\ Plain GET again: no body, no Content-Length or form Content-Type, and no
-\ METHOD! override; a null CURLOPT_CUSTOMREQUEST is libcurl's way to drop one.
-\ The URL, headers, cookies and every other option stay.
+\ Plain GET again: drops the body, its Content-Length and type, and METHOD!'s
+\ verb (a null CURLOPT_CUSTOMREQUEST); HEADER+ lines and other options stay.
 : GET! ( handle -- status ) {: subject:handle :}
+   subject HANDLE-CELL STATE-GET S.TYPE FIELD-RELEASE
    subject OPT-HTTPGET 1 SET-NUM-RAW dup CURLE-OK <> if CODE>STATUS exit then drop
    subject OPT-METHOD 0 SET-NUM-RAW CODE>STATUS ;
 
@@ -1112,6 +1165,19 @@ public
    bytes STR:LEN 0 AT-LEAST
    subject bytes STR:LEN BODY-LEN! dup CURLE-OK <> if CODE>STATUS exit then drop
    subject HANDLE-CELL OPT-COPY-BODY bytes STR:DATA SETOPT-SPAN CODE>STATUS ;
+
+
+\ The Content-Type line of the body the handle's requests send, replacing
+\ libcurl's form type; a HEADER+ Content-Type line is sent beside it.
+: TYPE! ( handle str -- status ) {: subject:handle media:str :}
+   media STR:LEN 1 AT-LEAST
+   media ONE-LINE
+   subject HANDLE-CELL STATE-GET {: state:n :}
+   media TYPE-LINE {: line:n :}
+   line 0= if OUT-OF-MEMORY exit then
+   state S.TYPE FIELD-RELEASE
+   line state S.TYPE STATE-FIELD LE:U64!
+   CURL-STATUS:OK ;
 
 
 \ No copy: each transfer the handle runs before RESET or a new body reads these
@@ -1619,6 +1685,7 @@ CALLBACK: STREAM-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 : TRANSFER ( n ^record n -- n ) {: easy:n r:^ state:n :}
    easy r BODY-SINK dup CURLE-OK <> if exit then drop
    easy state TRANSFER-SINK dup CURLE-OK <> if exit then drop
+   easy state HEADERS-SEND dup CURLE-OK <> if exit then drop
    easy EASY-PERFORM ;
 
 
@@ -2479,7 +2546,8 @@ private
    idx easy mode REC-FILL
    state idx REC RECORD-PRIVATE !
    idx sink execute
-   [: easy state TRANSFER-SINK ;] OK-THEN dup CURLE-OK <> if
+   [: easy state TRANSFER-SINK ;] OK-THEN
+   [: easy state HEADERS-SEND ;] OK-THEN dup CURLE-OK <> if
       idx STREAM-DROP drop
       idx REC-RELEASE-LOCKED
       CODE>STATUS exit
@@ -2693,7 +2761,7 @@ public
    easy STATE-GET {: state:n :}
    easy EASY-RESET
    0 state STATE-PUBLIC!
-   state STATE-CLEAR-LIST
+   state STATE-CLEAR-HEADERS
    state STATE-CLEAR-RESPONSE
    easy state STATE-ATTACH dup CURLE-OK <> if
       CODE>STATUS exit
