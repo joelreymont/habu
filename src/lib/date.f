@@ -562,7 +562,7 @@ private
    s STR:LEN n min {: k:n :}
    s k s STR:LEN k - STR:SLICE ;
 
-: NUMBER ( str n -- n )
+: LEADING-NUMBER ( str n -- n )
    {: s:str width:n :}   \ the first width digits' number, or DATE-UNREAD
    s STR:LEN width < IF DATE-UNREAD exit THEN
    s STR:DATA 0 width N MATCH option
@@ -582,8 +582,8 @@ private
    {: s:str :}   \ SOME seconds of HH or HH:MM
    s STR:LEN DATE-PART-LEN = {: hours:bool :}
    hours  s 0 OFFSET-TEMPLATE TEMPLATE?  or 0= IF OPTION:NONE exit THEN
-   s DATE-PART-LEN NUMBER {: h:n :}
-   hours IF 0 ELSE s DATE-OFFSET-MINUTE AFTER DATE-PART-LEN NUMBER THEN {: mi:n :}
+   s DATE-PART-LEN LEADING-NUMBER {: h:n :}
+   hours IF 0 ELSE s DATE-OFFSET-MINUTE AFTER DATE-PART-LEN LEADING-NUMBER THEN {: mi:n :}
    h DATE-UNREAD =  mi DATE-UNREAD = or IF OPTION:NONE exit THEN
    h mi 0 DATE-SECOND-MAX HMS ;
 
@@ -640,10 +640,10 @@ private
    loop DATE-UNREAD 0 ;
 
 : DAY-WIDTH ( str -- n )   \ the digits a part D reads
-   1 AFTER 1 NUMBER DATE-UNREAD = IF 1 ELSE DATE-PART-LEN THEN ;
+   1 AFTER 1 LEADING-NUMBER DATE-UNREAD = IF 1 ELSE DATE-PART-LEN THEN ;
 
 : SHORT-YEAR ( str -- n )
-   DATE-PART-LEN NUMBER dup DATE-UNREAD <> IF DATE-SHORT-CENTURY + THEN ;
+   DATE-PART-LEN LEADING-NUMBER dup DATE-UNREAD <> IF DATE-SHORT-CENTURY + THEN ;
 
 \ The day of the text s by the pattern p, given the year, month and day read
 \ before them. A part that does not read leaves DATE-UNREAD, which no day has.
@@ -654,7 +654,7 @@ private
    THEN
    p s" YYYY" STR:STARTS-WITH? IF
       s DATE-YEAR-LEN AFTER  p DATE-YEAR-LEN AFTER
-      s DATE-YEAR-LEN NUMBER m d RECURSE exit
+      s DATE-YEAR-LEN LEADING-NUMBER m d RECURSE exit
    THEN
    p s" YY" STR:STARTS-WITH? IF
       s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
@@ -667,16 +667,16 @@ private
    THEN
    p s" MM" STR:STARTS-WITH? IF
       s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
-      y s DATE-PART-LEN NUMBER d RECURSE exit
+      y s DATE-PART-LEN LEADING-NUMBER d RECURSE exit
    THEN
    p s" DD" STR:STARTS-WITH? IF
       s DATE-PART-LEN AFTER  p DATE-PART-LEN AFTER
-      y m s DATE-PART-LEN NUMBER RECURSE exit
+      y m s DATE-PART-LEN LEADING-NUMBER RECURSE exit
    THEN
    p s" D" STR:STARTS-WITH? IF
       s DAY-WIDTH {: width:n :}
       s width AFTER  p 1 AFTER
-      y m s width NUMBER RECURSE exit
+      y m s width LEADING-NUMBER RECURSE exit
    THEN
    s p 0 1 STR:SLICE STR:STARTS-WITH? 0= IF OPTION:NONE exit THEN
    s 1 AFTER  p 1 AFTER  y m d RECURSE ;
