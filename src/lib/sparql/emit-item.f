@@ -975,7 +975,7 @@ STRUCTURE leaf DERIVE addr
    plan WORK-AL 0 [type] ^binding VEC:NEW {: picks:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :}
-      b KNOWN-ALWAYS? plan binds r i FROM-COLUMN? 0= and
+      b KNOWN-ALWAYS? if plan binds r i FROM-COLUMN? 0= else false then
       if b picks VEC:PUSH ! then
    loop
    binds VEC:COUNT 0 ?do

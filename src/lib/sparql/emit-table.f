@@ -495,6 +495,7 @@ private
 \ Forgets r's bindings of variables SUBSTITUTED?, once their slots have met.
 : UNSUBSTITUTE ( ^plan ^relation -- )
    {: plan r:^ :}
+   plan PLAN-SUBSTITUTION @ NULLABLE:SOME? 0= if exit then
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    r RELATION-BINDINGS @ {: bs:^ :}
@@ -1247,14 +1248,13 @@ STRUCTURE chain DERIVE addr
       plan scope list where NULLABLE:SOME true MEET-ALL exit
    then
    plan scope FINDER {: f :}
-   list VEC:COUNT 0 ?do
+   0 list VEC:COUNT 0 ?do
       list i VEC:AT {: o:^ :}
       plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          plan scope o k where NULLABLE:SOME true MEET-AT
-      else o MAY-MISS then
-   loop
-   plan scope list DROP-MET scope list SCOPE-FIRST
+      else o MAY-MISS list over VEC:AT o MOVE-BINDING 1+ then
+   loop list swap VEC:RESIZE scope list SCOPE-FIRST
    list r RELATION-BINDINGS ! ;
 
 \ The SELECT of a lateral table of the bindings' values, open for its

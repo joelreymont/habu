@@ -522,6 +522,7 @@ private
    plan WORK-AL 0 [type] ^binding VEC:NEW {: out:^ :}
    it ITEM-FILTERS @ MATCH nullable none OF out exit ENDOF some OF ENDOF ;MATCH
    {: fs:^ :}
+   fs VEC:COUNT 0= if out exit then
    plan WORK-AL 0 [type] ^binding VEC:NEW {: ms:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: ns:^ :}
    plan scope scope VEC:COUNT LIST-FINDER {: scope-f :}
