@@ -389,6 +389,12 @@ $5D constant CLOSE-BRACKET
 : HTTP-END ( str -- n )
    HTTP-AT {: s:n h:str p:n end:n :} end ;
 
+\ HTTP-END's answer for a host that may also hold well-formed non-ASCII UTF-8.
+: IDN-END ( str -- n )
+   [: IDN-HOST-LEN ;] HTTP-READ-WITH {: s:n h:str p:n end:n code:n :}
+   code 0<> if code throw then
+   end ;
+
 \ The offset of the last `/` below w, or 0.
 : LAST-SLASH ( str -- n )
    {: s:str :}
@@ -445,7 +451,7 @@ $5D constant CLOSE-BRACKET
 
 : ABSOLUTE ( str -- n n n n )
    {: r:str :}
-   r HTTP-END {: e:n :}
+   r IDN-END {: e:n :}
    0 0 e  r e PATH-END ;
 
 \ `//` and an authority: the base's scheme and `:`, then the reference.
@@ -453,7 +459,7 @@ $5D constant CLOSE-BRACKET
    {: b:str r:str :}
    b SCHEME-LEN 1+ {: al:n :}
    MARKER$ STR:LEN {: m:n :}
-   r STR:DATA m + r STR:LEN m - >str [: HOST-LEN ;] AUTHORITY {: h:str p:n end:n :}
+   r STR:DATA m + r STR:LEN m - >str [: IDN-HOST-LEN ;] AUTHORITY {: h:str p:n end:n :}
    p BAD-PORT = if E-URI-HOST throw then
    al 0  al m + end +  r m end + PATH-END al + ;
 
@@ -484,7 +490,7 @@ $5D constant CLOSE-BRACKET
 
 : PIECES ( str str -- n n n n )
    {: b:str r:str :}
-   b HTTP-END {: be:n :}
+   b IDN-END {: be:n :}
    r SCHEME? if r ABSOLUTE exit then
    r MARKER$ STR:STARTS-WITH? if b r NETWORK exit then
    r SLASH STARTS? if r be ABSOLUTE-PATH exit then
@@ -657,7 +663,8 @@ public
 \ Writes the URL a reference names against an http(s) base (RFC 3986 section
 \ 5.2.2, strict): a reference with a scheme must itself be an http(s) URL,
 \ and the target's path loses its dot segments; nothing else is normalised.
-\ A base or reference rejected as HTTP-AT rejects throws that, a span short
+\ A base or reference rejected as HTTP-AT rejects, but for a host's
+\ well-formed non-ASCII UTF-8, throws that, a span short
 \ of the target before dot-segment removal E-SPAN-CAPACITY, a negative
 \ reference length E-SPAN-LENGTH.
 : RESOLVE ( str str SPAN:span<u8> -- n )

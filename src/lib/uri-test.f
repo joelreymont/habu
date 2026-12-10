@@ -442,6 +442,16 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    [: s" //u@evil/x" RFC-DROP ;] E-URI-HOST TTHROWSQ
    [: s" https://h\@evil/x" RFC-DROP ;] E-URI-HOST TTHROWSQ ;
 
+\ A host's non-ASCII UTF-8 kept in the base, in an absolute reference and
+\ after `//`; a host byte that is not well-formed UTF-8 rejected.
+: IDN-HOSTS ( -- )
+   s" https://zakázky.example/a/b" s" c"
+   s" https://zakázky.example/a/c" RESOLVE=
+   s" https://h/a" s" https://zakázky.example/x"
+   s" https://zakázky.example/x" RESOLVE=
+   s" //zakázky.example/x" s" http://zakázky.example/x" RFC=
+   [: s\" https://b\xFCcher.example/x" BASE-DROP ;] E-URI-HOST TTHROWSQ ;
+
 \ A first segment whose bytes before its `:` do not form a scheme is a relative path.
 : COLON-PATHS ( -- )
    s" A(D=datetime'2020-01-01T00:00')?$skiptoken=1"
@@ -461,13 +471,15 @@ TYPED-VARIABLE PROPERTY-RUN PROP:config
    DST $ STR:DATA 14 >str s" http://a/b/c/g" T$= ;
 
 \ A reference resolved against an http(s) base: a server's pages, RFC 3986's
-\ examples, paths holding `:`, authorities rejected and a short span.
+\ examples, paths holding `:`, authorities rejected, hosts in UTF-8 and a
+\ short span.
 : RESOLVES ( -- )
    PAGES
    RFC-NORMAL
    RFC-ABNORMAL
    COLON-PATHS
    BAD-AUTHORITIES
+   IDN-HOSTS
    RESOLVE-ALL-OR-NOTHING ;
 
 \ The default port, scheme and host in any case, an empty port, a bracketed
