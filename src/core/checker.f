@@ -14552,24 +14552,30 @@ variable SYM-PKG-N   1 SYM-PKG-N !
    add SYM-STR-CAP-V @ SYM-STR-U @ - <= IF exit THEN
    SYM-STR-U @ add + SYM-STR-GROW ;
 
-\ Appends S folded and answers its offset and length. S may lie in the pool,
-\ which a growth moves, so such an S is read by its offset after the growth.
+\ Appends S, folded and outside the pool, and answers its offset and length.
 : SYM-STR-APPEND ( str -- n n ) {: s:str :}
-   s STR:DATA PTR>N SYM-STR PTR>N - {: at:n :}
-   at 0 >= at s STR:LEN + SYM-STR-U @ <= and {: own:bool :}
    s STR:LEN SYM-STR-ENSURE
-   own IF SYM-STR at + ELSE s STR:DATA THEN {: src:^ :}
    SYM-STR-U @ {: off:n :}
    SYM-STR off + {: dst:^ :}
-   s STR:LEN 0 ?do src i + c@ STR:ASCII-LOWER >U8 dst i + c! loop
+   s STR:LEN 0 ?do s STR:DATA i + c@ dst i + c! loop
    off s STR:LEN + SYM-STR-U !
    off s STR:LEN ;
 
-\ A span inside the store is a stored, folded name: a copy would keep it twice.
-: SYM-COPY-FOLD ( str -- n n ) {: s:str :}
-   s STR:DATA PTR>N SYM-STR PTR>N - {: at:n :}
-   s STR:LEN 0 > at 0 >= and at s STR:LEN + SYM-STR-U @ <= and IF at s STR:LEN EXIT THEN
-   s SYM-STR-APPEND ;
+\ The fold buffer holds a lookup's names folded, each once, until the next fold.
+SCRATCH{
+TABLE-BASE SYM-FOLD-P   variable SYM-FOLD-CAP
+}SCRATCH
+
+: SYM-FOLD-BUF ( -- ^u8 ) SYM-FOLD-P @ ;
+
+: SYM-FOLD-ROOM ( n -- )
+   SYM-FOLD-P SYM-FOLD-CAP rot ARENA-BYTES-ENSURE ;
+
+: SYM-FOLD ( str -- str ) {: s:str :}
+   s STR:LEN SYM-FOLD-ROOM
+   SYM-FOLD-BUF {: dst:^ :}
+   s STR:LEN 0 ?do s STR:DATA i + c@ STR:ASCII-LOWER >U8 dst i + c! loop
+   dst s STR:LEN >str ;
 
 ;package
 package CHECKER-REG
@@ -14578,11 +14584,12 @@ CAST: REG-PTR-CELLS ( ^u8 -- ^^u8 )
 ;package
 package CHECK
 
+\ PKG and NAME are folded, as stored names are.
 : SYM-MATCH? ( str n str n -- bool )
    {: pkg:str vis:n name:str id:n :}
    id SYM-ENTRY SYM.VIS @ vis <> IF RES-FALSE EXIT THEN
-   id SYM-PKG$ pkg STR:=CI 0= IF RES-FALSE EXIT THEN
-   id SYM-NAME$ name STR:=CI ;
+   id SYM-PKG$ pkg STR:= 0= IF RES-FALSE EXIT THEN
+   id SYM-NAME$ name STR:= ;
 
 \ --- symbol hash index and first-prim cache
 0 constant HT-BKT
@@ -14643,19 +14650,38 @@ HIDX-MEM-CLEAR
    tbl SYM-CAP * slot + cells HIDX-MEM@ + ;
 
 : HIDX-H+ ( n -- )
-   STR:ASCII-LOWER HIDX-H @ FNV:STEP HIDX-H ! ;
+   HIDX-H @ FNV:STEP HIDX-H ! ;
 
-: HIDX-H$ ( str -- ) {: s:str :}
-   0 begin dup s STR:LEN < while
-      dup s STR:DATA + c@ HIDX-H+
-      1 +
-   repeat drop ;
+\ S is folded, as stored names are: its bytes hash as they are.
+: HIDX-H$ ( str -- )
+   HIDX-H @ swap FNV:BYTES HIDX-H ! ;
+
+\ S folded at offset OFF of the fold buffer and into HIDX-H, a byte at a time.
+: HIDX-FOLD$ ( str n -- str ) {: s:str off:n :}
+   SYM-FOLD-BUF off + {: dst:^ :}
+   HIDX-H @
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ STR:ASCII-LOWER >U8
+      dup dst i + c!  FNV:STEP
+   loop HIDX-H !
+   dst s STR:LEN >str ;
 
 : HIDX-HASH ( str n str -- n ) {: pkg:str vis:n name:str :}
    FNV:BASIS HIDX-H !
    pkg HIDX-H$
    vis HIDX-H+
    name HIDX-H$
+   HIDX-H @ SYM-CAP 1 - and ;
+
+\ PKG and NAME folded into the fold buffer, each once, and the bucket their
+\ folded forms and VIS hash to.
+: HIDX-FOLD-KEY ( str n str -- str str n )
+   {: pkg:str vis:n name:str :}
+   pkg STR:LEN name STR:LEN + SYM-FOLD-ROOM
+   FNV:BASIS HIDX-H !
+   pkg 0 HIDX-FOLD$
+   vis HIDX-H+
+   name pkg STR:LEN HIDX-FOLD$
    HIDX-H @ SYM-CAP 1 - and ;
 
 : HIDX-BKT ( n -- ^n )
@@ -14669,9 +14695,9 @@ HIDX-MEM-CLEAR
 : SYM-PKG-OTHER? ( str n -- bool ) {: s:str slot:n :}
    slot SYM-PKG-SLOT @ {: p:n :}
    p 0= IF false EXIT THEN
-   p SYM-PKG-NAME$ s STR:=CI 0= ;
+   p SYM-PKG-NAME$ s STR:= 0= ;
 
-\ The slot that holds S's entry, or the empty slot where it goes.
+\ The slot that holds folded S's entry, or the empty slot where it goes.
 : SYM-PKG-PROBE ( str -- ^n ) {: s:str :}
    FNV:BASIS HIDX-H !  s HIDX-H$  HIDX-H @
    begin SYM-PKG-IX-CAP @ 1 - and  s over SYM-PKG-OTHER? while 1 + repeat
@@ -14711,6 +14737,7 @@ HIDX-MEM-CLEAR
    p SYM-PKG-IX+
    p ;
 
+\ Folded S's entry, made when S has none.
 : SYM-PKG-ID ( str -- n ) {: s:str :}
    s STR:LEN 0= IF 0 EXIT THEN
    SYM-PKG-IX-CAP @ 0= IF SYM-PKG-IX-BUILD THEN
@@ -14790,24 +14817,31 @@ HIDX-MEM-CLEAR
 : HIDX-PRM@ ( n -- n bool ) HT-PRM-V HT-PRM-E HIDX@ ;
 : HIDX-PRM! ( n n -- ) HT-PRM-V HT-PRM-E HIDX! ;
 
-: SYM-FIND ( str n str -- n bool ) {: pkg:str vis:n name:str :}
+\ The symbol folded PKG, VIS and NAME name in bucket BKT.
+: SYM-FIND-IN ( str n str n -- n bool )
+   {: pkg:str vis:n name:str bkt:n :}
    HIDX-ENSURE
-   pkg vis name HIDX-HASH HIDX-BKT @ HIDX-CUR !
+   bkt HIDX-BKT @ HIDX-CUR !
    begin HIDX-CUR @ 0 <> while
       pkg vis name HIDX-CUR @ SYM-MATCH? IF HIDX-CUR @ RES-TRUE EXIT THEN
       HIDX-CUR @ HT-NEXT HIDX-CELL @ HIDX-CUR !
    repeat
    0 RES-FALSE ;
 
+\ PKG and NAME fold once: symbol lookup is case-insensitive.
+: SYM-FIND ( str n str -- n bool ) {: pkg:str vis:n name:str :}
+   pkg vis name HIDX-FOLD-KEY {: fp:str fn:str bkt:n :}
+   fp vis fn bkt SYM-FIND-IN ;
+
 : SYM-PKG-INTERN ( str -- n n )
-   SYM-PKG-ID SYM-PKG-ENTRY {: e:^ :}
+   SYM-FOLD SYM-PKG-ID SYM-PKG-ENTRY {: e:^ :}
    e SYM-PKG.A @  e SYM-PKG.U @ ;
 
 : SYM-PKG! ( str n -- ) {: s:str id:n :}
    s SYM-PKG-ID id SYM-ENTRY SYM.PKG ! ;
 
 : SYM-NAME! ( str n -- ) {: s:str id:n :}
-   s SYM-COPY-FOLD {: off:n len:n :}
+   s SYM-STR-APPEND {: off:n len:n :}
    off id SYM-NAME-A-FIELD !
    len id SYM-ENTRY SYM.NAME-U ! ;
 
@@ -14927,10 +14961,11 @@ EXPORT POINTER-STORAGE:DATA-CELL
 
 : SYM-INTERN ( str n str -- n ) {: pkg:str vis:n name:str :}
    name STR:LEN 0= IF s" checker: empty symbol name" EXIT-STATUS:INTERNAL die THEN
-   pkg vis name SYM-FIND IF EXIT THEN drop
+   pkg vis name HIDX-FOLD-KEY {: fp:str fn:str bkt:n :}
+   fp vis fn bkt SYM-FIND-IN IF EXIT THEN drop
    SYM-ENSURE
    SYM-N @ SYM-ID !
-   pkg vis name SYM-ID @ SYM-SET
+   fp vis fn SYM-ID @ SYM-SET
    SYM-ID @ 1 + SYM-N !
    HIDX-VALID @ IF SYM-ID @ HIDX-SYM+ THEN
    SYM-ID @ ;

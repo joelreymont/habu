@@ -2694,6 +2694,12 @@ REJECTION:BUFFER$ s\"   = expected: n\n  = found: tdlrfamu\n" STR:CONTAINS? TTRU
 REJECTION:BUFFER$ s" found: tdlrpku:tdlrfamu" STR:CONTAINS? TFALSE
 ;package
 REJECTION:CAPTURE
+\ A word is found in any case: TDLR9 reads TDLRW's effect through `TdlrW`.
+: TDLRW ( n -- str ) drop s" w" ;
+REJECTION:CAPTURE
+s" TDLR9 ( -- n ) 1 TdlrW" CHECK-CANDIDATE! 0 T=
+REJECTION:BUFFER$ s" TDLR9 ends with str on the stack" STR:CONTAINS? TTRUE
+REJECTION:CAPTURE
 
 \ E-MISMATCH's `family` note carries the same interned qualified spelling as its
 \ `expected` and `found` notes: bare tail for a global-package sum family,
