@@ -1935,10 +1935,18 @@ private
 : BIOCTL ( -- )
    2 G-POP  1 G-POP  0 G-POP  NR-IOCTL SYS,  SYS-PUSH ;
 
+\ Darwin maps a length of 0 and then fails to unmap it; a length not above zero
+\ answers -1 before the call, as Linux's EINVAL does.
 : BMMAP ( -- )                     \ ( addr len prot flags fd off -- addr|-1 )
    5 G-POP  4 G-POP  3 G-POP  2 G-POP  1 G-POP  0 G-POP
    HB-TARGET-LINUX? IF OS-MMAP-FLAGS  NR-MMAP SYS,  SYS-PUSH  exit THEN
-   HB-TARGET-MACOS? IF NR-MMAP SYS,  SYS-PUSH  exit THEN
+   LBL LBL {: failed:label done:label :}
+   HB-TARGET-MACOS? IF
+      1 0 CMPI,  C-LE failed BCOND,
+      NR-MMAP SYS,  C-CS failed BCOND,  done B,
+      failed LBL,  0 0 MOVN,
+      done LBL,  0 G-PUSH  exit
+   THEN
    ENGINE-EMIT:TARGET-UNKNOWN ;
 
 \ Fresh anonymous storage has no prior element type. The caller chooses the
