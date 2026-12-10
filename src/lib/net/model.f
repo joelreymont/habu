@@ -3,12 +3,13 @@
 \ OpenAI-shaped provider or Ollama's native route. A chat call answers a
 \ schema with one JSON object (CONTENT$), with WEB-SEARCH! after the
 \ provider's web searches (SEARCHES, SOURCES), or offers tools and answers one
-\ tool call (OUTPUT$); COUNT-INPUT counts a chat request's input tokens without
-\ generating, and COMPACT replaces its input with the provider's compacted
-\ window; with COMPACT-AT! the provider compacts a chat's input inside its
-\ request, a compaction item opening the reply's output. The client's API
-\ key is read from the native credential store through SECRET, with a
-\ caller's journal and recorder and bounded inputs.
+\ tool call or, with TOOL-OPTIONAL!, one or a message (OUTPUT$); COUNT-INPUT
+\ counts a chat request's input tokens without generating, and COMPACT
+\ replaces its input with the provider's compacted window; with COMPACT-AT!
+\ the provider compacts a chat's input inside its request, a compaction item
+\ opening the reply's output. The client's API key is read from the native
+\ credential store through SECRET, with a caller's journal and recorder and
+\ bounded inputs.
 \ Each failure the provider, the transport or the key's store caused is logged
 \ through LOG (tag `model`) with the caller's LOG-NOTE!, never the request body
 \ nor, above debug, the reply's text. After MODEL:LOG each send that went out
@@ -160,8 +161,9 @@ ENUM receive-rest reading dropping heading ;ENUM
 \ finished).
 ENUM input-state none building broken finished ;ENUM
 \ What a call's reply answers: nothing set yet, its schema, its schema after
-\ the provider's web searches (WEB-SEARCH!) or its tools.
-ENUM reply-form none schema search tools ;ENUM
+\ the provider's web searches (WEB-SEARCH!), a call to one of its tools, or
+\ such a call or a message (TOOL-OPTIONAL!).
+ENUM reply-form none schema search tools offered ;ENUM
 public
 \ HTTP-STATUS keeps the status of a 404, 401 or 403. E-CONFIG's REASON:TEXT$
 \ is `expected <e>, found <f>; <fix>`, or `<argument> L:C: …` for JSON or base64.
@@ -1677,16 +1679,46 @@ public
       schema OF ENDOF
       search OF ENDOF
       tools OF s" TOOLS!'s tools" SEARCH-REJECT ENDOF
+      offered OF s" TOOLS!'s tools" SEARCH-REJECT ENDOF
    ;MATCH
    construct reply-form search c MODEL-CALL:FORM ! ;
 
 \ The tools a call offers, a JSON array of OpenAI function tools checked when
 \ the request is finished; the last of SCHEMA! and TOOLS! decides its form.
+\ The model must call one of them. One that would rather end with a message
+\ can then reason on until the provider cuts its reply, E-INCOMPLETE with the
+\ reason max_messages; TOOL-OPTIONAL! lets it.
 : TOOLS! ( str ^call -- )
    {: s:str c :}
    c UNPREPARE drop
    s s" TOOLS!'s tools" c FORM-BUF REPLACE-SOME
    construct reply-form tools c MODEL-CALL:FORM ! ;
+
+private
+
+\ Rejects TOOL-OPTIONAL! on a call whose form, named by the text, is no tools.
+: OPTIONAL-REJECT ( str -- )
+   {: fs:str :}
+   s" tools set by TOOLS!" fs
+   s" pass the call's tools to TOOLS! before TOOL-OPTIONAL!" CONFIG-REJECT ;
+
+public
+
+\ The TOOLS! call may be answered by a message in place of a tool call. Such
+\ a reply is whole: its OUTPUT$ holds the message and no function call, and
+\ its content is empty, as a tool call's is. The next SCHEMA! or TOOLS! sets
+\ the form without it. A call with no tools set is E-CONFIG.
+: TOOL-OPTIONAL! ( ^call -- )
+   {: c :}
+   c UNPREPARE drop
+   c MODEL-CALL:FORM @ MATCH reply-form
+      none OF s" " OPTIONAL-REJECT ENDOF
+      schema OF s" SCHEMA!'s schema" OPTIONAL-REJECT ENDOF
+      search OF s" SCHEMA!'s schema" OPTIONAL-REJECT ENDOF
+      tools OF ENDOF
+      offered OF ENDOF
+   ;MATCH
+   construct reply-form offered c MODEL-CALL:FORM ! ;
 
 \ Model settings a host files in the native credential store under one
 \ service of its choice, one generic-password item per fixed account:
@@ -2174,6 +2206,7 @@ private
       schema OF c FORM$ s" SCHEMA!'s schema" CHECK-OBJECT ENDOF
       search OF c FORM$ s" SCHEMA!'s schema" CHECK-OBJECT ENDOF
       tools OF c FORM$ s" TOOLS!'s tools" CHECK-TOOLS ENDOF
+      offered OF c FORM$ s" TOOLS!'s tools" CHECK-TOOLS ENDOF
    ;MATCH ;
 
 : BODY-OPEN ( ^call -- )
@@ -2203,13 +2236,29 @@ private
    JSON:WRITE-OBJECT-END
    JSON:WRITE-OBJECT-END ;
 
-\ The members after a tools call's input: one required call to one of its
-\ tools.
-: TOOL-MEMBERS ( ^JSON:writer ^call -- ^JSON:writer )
-   {: c :}
+\ The tool choices: one of the tools must be called, or may be.
+: REQUIRED$ ( -- str ) s" required" ;
+: AUTO$ ( -- str ) s" auto" ;
+
+: CHOICE-MEMBER ( ^JSON:writer str -- ^JSON:writer )
+   {: choice:str :}
+   JSON:WRITE-COMMA s" tool_choice" choice JSON:WRITE-FIELD-S ;
+
+\ The members after a tools call's input: its tools, the choice, and no more
+\ than one call.
+: TOOL-MEMBERS ( ^JSON:writer str ^call -- ^JSON:writer )
+   {: choice:str c :}
    JSON:WRITE-COMMA s" tools" c FORM$ JSON:WRITE-FIELD-RAW
-   JSON:WRITE-COMMA s" tool_choice" s" required" JSON:WRITE-FIELD-S
+   choice CHOICE-MEMBER
    JSON:WRITE-COMMA s" parallel_tool_calls" false JSON:WRITE-FIELD-BOOL ;
+
+\ TOOL-MEMBERS, and the reasoning items a later turn sends back asked for.
+: TOOL-TAIL ( ^JSON:writer str ^call -- ^JSON:writer )
+   TOOL-MEMBERS
+   JSON:WRITE-COMMA s" include" JSON:WRITE-KEY
+   JSON:WRITE-ARRAY-START
+   s" reasoning.encrypted_content" JSON:WRITE-STRING
+   JSON:WRITE-ARRAY-END ;
 
 \ The provider's hosted web search as the call's one tool.
 : SEARCH-TOOL ( ^JSON:writer -- ^JSON:writer )
@@ -2334,14 +2383,8 @@ private
       none OF NO-FORM ENDOF
       schema OF c SCHEMA-TAIL ENDOF
       search OF c SCHEMA-TAIL SEARCH-MEMBERS ENDOF
-      tools OF
-         \ The reasoning items a later turn sends back.
-         c TOOL-MEMBERS
-         JSON:WRITE-COMMA s" include" JSON:WRITE-KEY
-         JSON:WRITE-ARRAY-START
-         s" reasoning.encrypted_content" JSON:WRITE-STRING
-         JSON:WRITE-ARRAY-END
-      ENDOF
+      tools OF REQUIRED$ c TOOL-TAIL ENDOF
+      offered OF AUTO$ c TOOL-TAIL ENDOF
    ;MATCH
    JSON:WRITE-OBJECT-END drop
    c BODY-DONE ;
@@ -2362,7 +2405,8 @@ private
       none OF NO-FORM ENDOF
       schema OF c SCHEMA-TAIL ENDOF
       search OF c SCHEMA-TAIL SEARCH-TOOL ENDOF
-      tools OF c TOOL-MEMBERS ENDOF
+      tools OF REQUIRED$ c TOOL-MEMBERS ENDOF
+      offered OF AUTO$ c TOOL-MEMBERS ENDOF
    ;MATCH
    JSON:WRITE-OBJECT-END drop
    c BODY-DONE ;
@@ -2468,6 +2512,7 @@ private
       schema OF s" schema" ENDOF
       search OF s" schema" ENDOF
       tools OF s" tools" ENDOF
+      offered OF s" tools" ENDOF
    ;MATCH ;
 
 \ Whether the call's reply follows the provider's web searches.
@@ -2477,6 +2522,17 @@ private
       schema OF false ENDOF
       search OF true ENDOF
       tools OF false ENDOF
+      offered OF false ENDOF
+   ;MATCH ;
+
+\ Whether the call's reply may be a message in place of a tool call.
+: OPTIONAL? ( ^call -- bool )
+   MODEL-CALL:FORM @ MATCH reply-form
+      none OF false ENDOF
+      schema OF false ENDOF
+      search OF false ENDOF
+      tools OF false ENDOF
+      offered OF true ENDOF
    ;MATCH ;
 
 \ A generation kind's journal kind and its endpoint; an embedding's is
@@ -2514,6 +2570,7 @@ private
    shaped c SEARCHED? and if
       JSON:WRITE-COMMA s" web_search" true JSON:WRITE-FIELD-BOOL
    then
+   shaped c OPTIONAL? and if AUTO$ CHOICE-MEMBER then
    JSON:WRITE-COMMA s" parts" c JOURNAL-PARTS$ JSON:WRITE-FIELD-RAW
    c ITEMS$ STR:LEN 0<> if
       JSON:WRITE-COMMA s" items" JSON:WRITE-KEY
@@ -3607,33 +3664,36 @@ TASK:+USER CHARGES nullable<charge>
    v s" output" ARRAY-MEMBER [: c READ-ITEM ;] JSON:EACH
    c MODEL-CALL:CONTENT-SEEN @ 0= if E-RESPONSE throw then ;
 
-\ A message in a tools reply: E-REFUSED if a part is a refusal and E-RESPONSE
-\ if it is an answer (ANSWER?); commentary may stand beside the call.
-: TOOL-MESSAGE ( JSON:value -- )
-   {: v :}
+\ A message in a tools reply: E-REFUSED if a part is a refusal and, unless the
+\ call is optional, E-RESPONSE if it is an answer (ANSWER?); commentary may
+\ stand beside the call.
+: TOOL-MESSAGE ( JSON:value bool -- )
+   {: v optional:bool :}
    v s" content" ARRAY-MEMBER
    [: TYPE-OF s" refusal" JSON:STRING= if E-REFUSED throw then ;]
    JSON:EACH
-   v ANSWER? if E-RESPONSE throw then ;
+   v ANSWER? optional 0= and if E-RESPONSE throw then ;
 
-\ Counts a function call and skips reasoning, compaction and a message
-\ TOOL-MESSAGE admits; any other type is E-RESPONSE.
-: READ-TOOL ( n JSON:value -- n )
-   {: count:n v :}
+\ Counts the messages TOOL-MESSAGE admits and the function calls, and skips
+\ reasoning and compaction; any other type is E-RESPONSE.
+: READ-TOOL ( n n JSON:value bool -- n n )
+   {: messages:n calls:n v optional:bool :}
    v TYPE-OF {: t :}
-   t s" message" JSON:STRING= if v TOOL-MESSAGE count exit then
-   t s" function_call" JSON:STRING= if count 1+ exit then
-   t s" compaction" JSON:STRING= if count exit then
+   t s" message" JSON:STRING= if v optional TOOL-MESSAGE messages 1+ calls exit then
+   t s" function_call" JSON:STRING= if messages calls 1+ exit then
+   t s" compaction" JSON:STRING= if messages calls exit then
    t s" reasoning" JSON:STRING= 0= if E-RESPONSE throw then
-   count ;
+   messages calls ;
 
-\ A tools reply answers exactly one function call, read whole by OUTPUT$; it
-\ leaves no content.
-: READ-TOOLS ( JSON:value ^call -- )
-   {: v c :}
+\ A tools reply answers exactly one function call or, if the call is optional,
+\ a message without one, read whole by OUTPUT$; it leaves no content.
+: READ-TOOLS ( JSON:value bool ^call -- )
+   {: v optional:bool c :}
    0 c MODEL-CALL:CONTENT-U !
-   0 v s" output" ARRAY-MEMBER [: READ-TOOL ;] JSON:EACH
-   1 <> if E-RESPONSE throw then ;
+   0 0 v s" output" ARRAY-MEMBER [: optional READ-TOOL ;] JSON:EACH
+   {: messages:n calls:n :}
+   calls 1 = if exit then
+   optional calls 0= and messages 0 > and 0= if E-RESPONSE throw then ;
 
 \ An incomplete reply keeps its reason in the content buffer: it has no
 \ content.
@@ -3698,7 +3758,8 @@ TASK:+USER CHARGES nullable<charge>
       none OF E-RESPONSE throw ENDOF
       schema OF v c READ-ANSWER ENDOF
       search OF v c READ-ANSWER ENDOF
-      tools OF v c READ-TOOLS ENDOF
+      tools OF v false c READ-TOOLS ENDOF
+      offered OF v true c READ-TOOLS ENDOF
    ;MATCH ;
 
 : VECTORS-U ( ^call -- n ) VECTORS-BUF BUF:LEN@ BUF:BLEN>N ;

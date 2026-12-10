@@ -26,8 +26,11 @@
 \ the worker freed; a reply the provider cut asked again unchanged, in a
 \ lead and in its worker, its turn charged and its line naming the reason,
 \ and cuts ending a run at its limit; any other incomplete reply throwing;
-\ commentary beside a call sent back with it, in its place; and OPEN's and
-\ WORKER+'s rejections.
+\ commentary beside a call sent back with it, in its place; every request
+\ leaving the call to the model; a message that calls no tool sent back with
+\ an item asking for a call, charged, its line and entry saying so, once
+\ before a call and twice in a row, and messages ending a run at its limit;
+\ and OPEN's and WORKER+'s rejections.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -165,7 +168,16 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>          \ a request's string, decoded
    name args v CALL+  s" ]" v VEC:APPEND
    v VEC:BYTES ;
 
+: ANSWER$ ( -- str )
+   S\" {\qtype\q:\qmessage\q,\qid\q:\qmsg_2\q,\qstatus\q:\qcompleted\q,\qrole\q:\qassistant\q,\qphase\q:\qfinal_answer\q,\qcontent\q:[{\qtype\q:\qoutput_text\q,\qtext\q:\qNot done.\q,\qannotations\q:[]}]}" ;
+
 TYPED-VARIABLE OUT ^VEC:vector<u8>
+
+\ A reply's output of one answer message and no call.
+: ANSWER-ONLY$ ( -- str )
+   OUT @ EMPTIED
+   s" [" OUT @ VEC:APPEND  ANSWER$ OUT @ VEC:APPEND  s" ]" OUT @ VEC:APPEND
+   OUT @ VEC:BYTES ;
 
 : LOOK-ARGS$ ( -- str ) S\" \q{\\\qq\\\q:\\\qx\\\q}\q" ;
 : NO-ARGS$ ( -- str ) S\" \q{}\q" ;
@@ -209,7 +221,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  TEST-MODEL:CUT! ;
 
 \ The reply of a run's request k when the script's k-th letter is b for
-\ brief, l for look, m for look after commentary, d for done, s for stop,
+\ brief, l for look, m for look after commentary, a for an answer message
+\ and no call, d for done, s for stop,
 \ f for a reply out of output tokens, x for a filtered one and c for one cut
 \ at its messages.
 : SCRIPTED ( HTTP:request HTTP:response str -- )
@@ -219,6 +232,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    c [char] b = if r BRIEF-CALL$ TEST-MODEL:OUTPUT! then
    c [char] l = if r LOOK-CALL$ TEST-MODEL:OUTPUT! then
    c [char] m = if r SPOKEN-LOOK$ TEST-MODEL:OUTPUT! then
+   c [char] a = if r ANSWER-ONLY$ TEST-MODEL:OUTPUT! then
    c [char] d = if r DONE-CALL$ TEST-MODEL:OUTPUT! then
    c [char] s = if r STOP-CALL$ TEST-MODEL:OUTPUT! then
    c [char] f = if r s" max_output_tokens" TEST-MODEL:INCOMPLETE! then
@@ -262,6 +276,9 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /cut/responses" [: s" lcd" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /cut-tiers/responses" [: s" cbcdd" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /speaks/responses" [: s" md" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /tells/responses" [: s" ald" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /tells-twice/responses" [: s" aad" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /tells-on/responses" [: s" aaaa" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /filtered/responses" [: s" xd" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /cut-on/responses" [: s" cccc" SCRIPTED ;] HTTP:ROUTE ;
 
@@ -706,6 +723,58 @@ TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
    s" the worker of a failed call is freed" T-LABEL TTRUE ;
 
 
+\ ---- replies that call no tool ----
+
+: GO-ON$ ( -- str )
+   S\" {\qrole\q:\quser\q,\qcontent\q:\qNo tool was called. The work goes on until a tool ends it: call a tool.\q}" ;
+
+\ The request leaves it to the model whether to call a tool.
+: ASKS-AUTO ( ^VEC:vector<u8> -- )
+   VEC:BYTES s" /tool_choice" AT$ S\" \qauto\q" T$= ;
+
+: TELL-LINES$ ( -- str )
+   S\" turn 1, no tool called: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nturn 2 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nturn 3 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000111 spent\ndone after 3 turns: 33 input, 12 cached, 0 cache-write, 18 output tokens, $0.000111 spent\n" ;
+
+: TELL-ENTRIES$ ( -- str )
+   S\" {\qturn\q:1,\qmessage\q:\qNot done.\q}\n{\qturn\q:2,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n" ;
+
+: TELL-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" every request leaves the call to the model" T-LABEL
+   FIRST-SENT @ ASKS-AUTO  SECOND-SENT @ ASKS-AUTO  THIRD-SENT @ ASKS-AUTO
+   s" a message without a call goes back, then an item asking for a call" T-LABEL
+   FIRST-SENT @ SECOND-SENT @ APPENDED? TTRUE
+   SECOND-SENT @ VEC:BYTES s" /input/2" AT$ ANSWER$ T$=
+   SECOND-SENT @ VEC:BYTES s" /input/3" AT$ GO-ON$ T$=
+   SECOND-SENT @ VEC:BYTES s" /input/4" AT$ s" " T$=
+   s" the turn after the call only appends" T-LABEL
+   SECOND-SENT @ THIRD-SENT @ APPENDED? TTRUE
+   s" its turn is charged, its line and entry say so, and the run goes on" T-LABEL
+   LINES @ VEC:BYTES TELL-LINES$ T$=
+   ENTRIES @ VEC:BYTES TELL-ENTRIES$ STR:STARTS-WITH? TTRUE
+   a AGENT:TURNS 3 T=  a AGENT:SPEND TERRA-TURN 3 * T= ;
+
+: TELL-TWICE-CHECKED ( ^AGENT:agent -- ) drop
+   s" two messages in a row each go back, each with its item" T-LABEL
+   STEP @ 3 T=  SECOND-SENT @ THIRD-SENT @ APPENDED? TTRUE
+   THIRD-SENT @ VEC:BYTES s" /input/4" AT$ ANSWER$ T$=
+   THIRD-SENT @ VEC:BYTES s" /input/5" AT$ GO-ON$ T$= ;
+
+: TELL-ON-LINES$ ( -- str )
+   S\" turn 1, no tool called: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nturn 2, no tool called: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nlimited after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent of the $0.000050 limit\n" ;
+
+: TELL-ON-CHECKED ( ^AGENT:agent -- ) drop
+   s" messages until the limit end the run limited" T-LABEL
+   STEP @ 2 T=  LINES @ VEC:BYTES TELL-ON-LINES$ T$= ;
+
+: TOLD ( -- )
+   FRESH  s" /tells" LIMIT MADE {: a :}
+   [: [: ENTER ;] a AGENT:TRANSCRIPT!
+      a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:DONE ANSWERED  a TELL-CHECKED ;]
+   [: a AGENT:CLOSE ;] finally
+   s" /tells-twice" LIMIT AGENT-OUTCOME:DONE [: TELL-TWICE-CHECKED ;] RAN
+   s" /tells-on" 50 AGENT-OUTCOME:LIMITED [: TELL-ON-CHECKED ;] RAN ;
+
+
 \ ---- replies the provider cuts ----
 
 : CUT-LINES$ ( -- str )
@@ -817,7 +886,7 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
       SERVER-CONFIG HTTP:START
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
       SPILLED SPOKE WHOLE CUT-SHORT THROWN
-      TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED CUT-AGAIN FILTERED UNCHARGED
+      TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED TOLD CUT-AGAIN FILTERED UNCHARGED
       STATED HALTED REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 

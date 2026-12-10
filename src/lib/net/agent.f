@@ -19,10 +19,16 @@
 \ success leads to its ending: more turns, finished, or halted, whose
 \ report carries the tool's text as its reason. A call naming no tool the
 \ agent has is answered with the tools' names, and the run goes on.
+\ A reply may be a message that calls no tool (MODEL:TOOL-OPTIONAL!): made to
+\ call one, a model that wants to end there can reason on until the provider
+\ cuts its reply. A message ends nothing: the window takes the reply, then a
+\ user item saying that the work goes on until a tool ends it, and the next
+\ turn is asked. Its line says so, "turn 3, no tool called: ...".
 \ TRANSCRIPT! gives the caller the run's transcript, a JSON object a call:
 \ {"turn":N,"tool":"...","arguments":"..."} before the call's tool runs, the
 \ arguments the string the model wrote; {"turn":N,"answer":"..."} with the
-\ tool's text as the window took it; {"ended":"..."} with the ending's line.
+\ tool's text as the window took it; {"turn":N,"message":"..."} with the text
+\ of a reply that called no tool; {"ended":"..."} with the ending's line.
 \ WORKER+ adds a tool whose body is another agent, so that one model, the
 \ lead, can brief a second and judge its work. Each call of it opens a
 \ worker of the tool's own model and effort, with the lead's context and
@@ -100,8 +106,9 @@ private
 \ asking: a turn is due; done, stopped and limited: the ending.
 ENUM stage asking done stopped limited ;ENUM
 \ A turn's outcome: more turns, a finishing or halting tool, the spend at
-\ the limit after a tool, or a reply the provider cut short.
-ENUM turn-input more finished halted spent cut ;ENUM
+\ the limit after a tool, a reply that called no tool, or one the provider
+\ cut short.
+ENUM turn-input more finished halted spent message cut ;ENUM
 
 \ Micro-dollars per million tokens of input, cached input, input written to
 \ the cache for 30 minutes and for 12 hours, and output.
@@ -192,7 +199,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD tool ^VEC:vector<u8>       \ the last function call's name,
    FIELD call-id ^VEC:vector<u8>    \ its id
    FIELD args ^VEC:vector<u8>       \ and its arguments
-   FIELD text ^VEC:vector<u8>       \ an unknown tool's answer
+   FIELD text ^VEC:vector<u8>       \ an unknown tool's answer, or a message's text
    FIELD cut ^VEC:vector<u8>        \ a tool's text cut to TEXT-CAP
    FIELD said ^VEC:vector<u8>       \ the last tool text the window took
    FIELD line ^VEC:vector<u8>       \ a line for report
@@ -325,6 +332,11 @@ HEAP CALL-MEM MODEL:call
 : ANSWER-ENTERED ( ^agent -- ) {: a :}
    a TURN-ENTRY
    s" answer" a AGENT-SAID @ VEC:BYTES JSON:WRITE-FIELD-S
+   a ENTERED ;
+
+: MESSAGE-ENTERED ( ^agent -- ) {: a :}
+   a TURN-ENTRY
+   s" message" a TEXT$ JSON:WRITE-FIELD-S
    a ENTERED ;
 
 : ENDING-ENTERED ( ^agent -- ) {: a :}
@@ -514,6 +526,26 @@ HEAP CALL-MEM MODEL:call
    false a AGENT-CALL @ MODEL:OUTPUT$ JSON:PARSE
    [: ( bool JSON:value -- bool ) a ITEM-TAKEN or ;] JSON:EACH ;
 
+\ Whether the reply taken called a tool.
+: CALLED? ( ^agent -- bool ) AGENT-CALL-ID @ VEC:COUNT 0<> ;
+
+\ The texts of a message's parts appended to the agent's text.
+: MESSAGE-SAID ( JSON:value ^agent -- ) {: v a :}
+   v s" message" TYPED? 0= if exit then
+   v s" content" JSON:GET
+   [: s" text" JSON:GET a AGENT-TEXT @ JSON:APPEND-STRING ;] JSON:EACH ;
+
+: GO-ON$ ( -- str )
+   s\" {\"role\":\"user\",\"content\":\"No tool was called. The work goes on until a tool ends it: call a tool.\"}" ;
+
+\ The messages of a reply that called no tool entered in the transcript, and
+\ the user item that asks for a call appended to the window.
+: MESSAGE-TAKEN ( ^agent -- ) {: a :}
+   a AGENT-TEXT @ EMPTIED
+   a AGENT-CALL @ MODEL:OUTPUT$ JSON:PARSE [: a MESSAGE-SAID ;] JSON:EACH
+   a MESSAGE-ENTERED
+   GO-ON$ a WINDOW+ ;
+
 : UNKNOWN ( ^agent -- bool str ) {: a :}
    a AGENT-TEXT @ EMPTIED
    s" no tool is named " a SAID a AGENT-TOOL @ VEC:BYTES a SAID
@@ -579,10 +611,12 @@ defer WORKED ( ^agent n -- bool )
    a AGENT-LAST v TOKENS+  a AGENT-OWN v SPENT+
    a REPORTED ;
 
-\ The line of a turn that ran a tool, and whether its reply compacted.
+\ The line of a turn whose reply was whole: the tool it called, or that it
+\ called none, and whether it compacted.
 : TURN-REPORTED ( bool ^agent -- ) {: compacted:bool a :}
    a TURN-LINE {: v:^ :}
-   s"  " v VEC:APPEND a AGENT-TOOL @ VEC:BYTES v VEC:APPEND
+   a CALLED? if s"  " v VEC:APPEND a AGENT-TOOL @ VEC:BYTES
+   else s" , no tool called" then v VEC:APPEND
    compacted if s" , compacted" v VEC:APPEND then
    a LINE-ENDED ;
 
@@ -617,11 +651,15 @@ defer WORKED ( ^agent n -- bool )
 : TURN ( ^agent -- turn-input ) {: a :}
    a SENT 0= if construct turn-input cut exit then
    a TAKEN {: compacted:bool :}
+   a CALLED? 0= if
+      a MESSAGE-TAKEN  compacted a TURN-REPORTED
+      construct turn-input message exit
+   then
    a CALL-ENTERED
    a TOOL-RUN  compacted a TURN-REPORTED  a SENSED ;
 
-\ After a cut reply: the same asked again, until the spend is at the limit.
-: CUT-NEXT ( ^agent -- stage )
+\ After a turn that ran no tool: another, until the spend is at the limit.
+: NEXT-TURN ( ^agent -- stage )
    LIMITED? if construct stage limited else construct stage asking then ;
 
 \ The ending's line entered in the transcript and reported.
@@ -666,15 +704,16 @@ defer WORKED ( ^agent n -- bool )
 
 
 \ An agent asks turn after turn until a tool finishes or halts the run, or
-\ until the spend after a turn reaches the limit. A cut reply changes
-\ nothing it asks with.
+\ until the spend after a turn reaches the limit. A message ends nothing; a
+\ cut reply changes nothing it asks with.
 FSM:DEFINE TURNING ( ^agent ) stage turn-input
    IN asking  TURN
       more      -   >asking
       finished  -   >done
       halted    -   >stopped
       spent     -   >limited
-      cut       CUT-REPORTED  CUT-NEXT
+      message   -   NEXT-TURN
+      cut       CUT-REPORTED  NEXT-TURN
    FINAL done     DONE-ENDED
    FINAL stopped  STOP-ENDED
    FINAL limited  LIMIT-ENDED
@@ -757,7 +796,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    a AGENT-CALL @ {: c :}
    a AGENT-SYSTEM @ VEC:BYTES {: s:str :}
    s STR:LEN 0<> if s c MODEL:CACHE-SYSTEM! then
-   a TOOLS$ c MODEL:TOOLS! ;
+   a TOOLS$ c MODEL:TOOLS!  c MODEL:TOOL-OPTIONAL! ;
 
 \ The model's index in the rate table; one with no price is E-PRICE.
 : PRICED ( str -- n ) {: model:str :}

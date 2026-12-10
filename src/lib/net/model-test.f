@@ -751,6 +751,12 @@ $20 constant EPIPE
    s s" tool-only-commentary" STR:= if
       response [: TOOL-HEAD NOTE-MESSAGE REPLY-TAIL ;] COMPLETED$ STREAMED true exit
    then
+   s s" tool-only-answer" STR:= if
+      response [: TOOL-HEAD ANSWER-MESSAGE REPLY-TAIL ;] COMPLETED$ STREAMED true exit
+   then
+   s s" tool-only-refusal" STR:= if
+      response [: TOOL-HEAD REFUSAL-ITEM$ NEXT-ITEM REPLY-TAIL ;] COMPLETED$ STREAMED true exit
+   then
    s s" tool-answer" STR:= if
       response [: TOOL-HEAD ANSWER-MESSAGE FUNCTION-CALL$ NEXT-ITEM REPLY-TAIL ;]
       COMPLETED$ STREAMED true exit
@@ -5551,12 +5557,18 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
 : TOOLS ( -- ) TOOLS$ M MODEL:TOOLS! ;
 
 
-\ The body of a tools call of the part "tool-call", into SB.
-: TOOLS-REQUEST ( -- )
+\ The body of a tools call of the part "tool-call", its tool choice the text,
+\ into SB.
+: CHOICE-REQUEST ( str -- )
+   {: choice:str :}
    s" tool-call" REQUEST-HEAD
    S\" ],\qtools\q:" SB-APPEND TOOLS$ SB-APPEND
-   S\" ,\qtool_choice\q:\qrequired\q,\qparallel_tool_calls\q:false," SB-APPEND
+   S\" ,\qtool_choice\q:\q" SB-APPEND choice SB-APPEND
+   S\" \q,\qparallel_tool_calls\q:false," SB-APPEND
    S\" \qinclude\q:[\qreasoning.encrypted_content\q]}" SB-APPEND ;
+
+
+: TOOLS-REQUEST ( -- ) s" required" CHOICE-REQUEST ;
 
 
 \ The output array of the peer's reply to "tool-call", into SB.
@@ -5634,12 +5646,51 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    s" tool-message" MODEL:E-RESPONSE FAILS
    s" tool-answer" MODEL:E-RESPONSE FAILS
    s" tool-only-commentary" MODEL:E-RESPONSE FAILS
+   s" tool-only-answer" MODEL:E-RESPONSE FAILS
    s" tool-none" MODEL:E-RESPONSE FAILS
    s" tool-two" MODEL:E-RESPONSE FAILS
    s" tool-other" MODEL:E-RESPONSE FAILS
    s" tool-refusal" MODEL:E-REFUSED FAILS
    SCHEMA$ M MODEL:SCHEMA!
    s" tool-call" MODEL:E-RESPONSE FAILS ;
+
+
+: OPTIONAL-ON ( n -- n ) M MODEL:TOOL-OPTIONAL! ;
+
+
+\ Chats with the part and asserts a reply with no content and count items.
+: ITEMS-ARE ( str n -- )
+   {: s:str count:n :}
+   s PREP  M MODEL:CHAT STR:LEN 0= ASSERT
+   0 M MODEL:OUTPUT$ JSON:PARSE [: drop 1+ ;] JSON:EACH count = ASSERT ;
+
+
+\ TOOL-OPTIONAL! sends the tool choice auto, in a chat and in a count, and
+\ names it in the journal input. The reply is then one call, whatever message
+\ stands beside it, or a message and no call, OUTPUT$ holding its items; one
+\ with neither or with two calls is E-RESPONSE, a refusal E-REFUSED. The next
+\ TOOLS! requires a call again. Without tools it is E-CONFIG.
+: OPTIONAL-REPLIES ( -- )
+   TOOLS M MODEL:TOOL-OPTIONAL! s" tool-call" PREP
+   M MODEL:CHAT STR:LEN 0= ASSERT
+   s" auto" CHOICE-REQUEST MODEL-PEER:SENT$ SB$ STR:= ASSERT
+   s" tool-only-answer" 2 ITEMS-ARE
+   s" tool-only-commentary" 2 ITEMS-ARE
+   s" tool-answer" 3 ITEMS-ARE
+   s" tool-none" MODEL:E-RESPONSE FAILS
+   s" tool-two" MODEL:E-RESPONSE FAILS
+   s" tool-other" MODEL:E-RESPONSE FAILS
+   s" tool-only-refusal" MODEL:E-REFUSED FAILS
+   s" tool-call" PREP M MODEL:COUNT-INPUT drop
+   s" tool_choice" SENT s" auto" STR-IS
+   s" tool-call" PREP
+   M MODEL:JOURNAL-INPUT$ S\" ,\qtool_choice\q:\qauto\q,\qparts\q:" STR:CONTAINS? ASSERT
+   TOOLS s" tool-call" PREP M MODEL:CHAT drop
+   TOOLS-REQUEST MODEL-PEER:SENT$ SB$ STR:= ASSERT
+   SCHEMA$ M MODEL:SCHEMA!
+   0 [: OPTIONAL-ON ;]
+   s" expected tools set by TOOLS!, found `SCHEMA!'s schema`; pass the call's tools to TOOLS! before TOOL-OPTIONAL!"
+   CONFIG-SAYS ;
 
 
 \ A reply opened by the compaction its request asked for: a tools reply of
@@ -6748,7 +6799,7 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE
-   SETUP TOOLS-BODY FORM-LAST TOOLS-REJECTIONS TOOL-COMMENTARY TOOL-REPLIES COMPACTED-REPLIES
+   SETUP TOOLS-BODY FORM-LAST TOOLS-REJECTIONS TOOL-COMMENTARY TOOL-REPLIES OPTIONAL-REPLIES COMPACTED-REPLIES
    TOOLS-JOURNAL TOOLS-REPLAY
    SEARCH-BODY SEARCH-CLEARED SEARCH-UNSET SEARCH-RECORDED
    M MODEL:CLOSE
