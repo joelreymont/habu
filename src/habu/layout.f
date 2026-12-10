@@ -477,6 +477,23 @@ $38E8 constant LIMIT-CELL
 \ Before cp! sets CP or ndict falls, the kernel calls the word this cell holds
 \ with ( cp ndict ), the one not moving passed as it is; 0 calls nothing.
 $38F0 constant REWIND-CELL
+\ On Linux and macOS, after a successful map-anon, mmap, munmap, mremap,
+\ calloc, realloc or free the kernel calls the word this cell holds with
+\ ( kind a0 a1 a2 a3 a4 a5 answer ret fp ): the kind below; the call's
+\ arguments in order, 0 past the last; its answer: the address, mremap's new
+\ one, munmap's 0, free's 0; the return address into the calling word; and
+\ the calling word's frame record on arm64, its stack pointer on x86-64.
+\ calloc succeeds with an answer other than 0, realloc with one or a new size
+\ of 0, free always. The word's own calls of these primitives call it again,
+\ and a throw from it loses the call's answer. 0 calls nothing.
+$38F8 constant MEMORY-CELL
+0 constant MEM-MAP-ANON
+1 constant MEM-MMAP
+2 constant MEM-MUNMAP
+3 constant MEM-MREMAP
+4 constant MEM-CALLOC
+5 constant MEM-REALLOC
+6 constant MEM-FREE
 ;package
 
 \ A child word's shape: from it the engine makes the child's body and the effect

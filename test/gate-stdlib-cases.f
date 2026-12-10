@@ -921,6 +921,7 @@ SUITE date-zone
 SUITE memory
    src/lib/memory-test.f
    src/lib/arena-test.f
+   test/memory-hook.f
 ;SUITE
 
 SUITE tail-pure-fixtures

@@ -1981,6 +1981,45 @@ private
    failed LBL,  0 9 0 ADDI,  1 0 MOVN,
    done LBL,  0 G-PUSH  1 G-PUSH ;
 
+\ x12 = the answer of a memory primitive whose body just ran, its arguments
+\ in the frame HOOKED keeps at sp; a failed call branches to skip.
+: MEM-ANSWER ( n label -- ) {: kind:n skip:label :}
+   LBL {: hooked:label :}
+   kind PROVIDED-XT:MEM-FREE = if 12 0 MOVZ, exit then
+   kind PROVIDED-XT:MEM-MAP-ANON =  kind PROVIDED-XT:MEM-MREMAP = or if
+      10 XDS 16 SUBI,  11 10 8 LDR,  11 skip CBNZ,  12 10 0 LDR,  exit
+   then
+   10 XDS 8 SUBI,  12 10 0 LDR,
+   kind PROVIDED-XT:MEM-CALLOC = if 12 skip CBZ, exit then
+   kind PROVIDED-XT:MEM-REALLOC = if
+      12 hooked CBNZ,  11 SP 8 LDR,  11 skip CBNZ,  hooked LBL,  exit
+   then
+   11 0 MOVN,  12 11 CMP,  C-EQ skip BCOND, ;
+
+\ The body is emitted twice so an empty PROVIDED-XT:MEMORY-CELL costs only its
+\ test; the slow copy saves the arguments the body pops, for the cell's word.
+: HOOKED ( [ -- ] n n -- ) {: body nargs:n kind:n :}
+   LBL LBL {: slow:label skip:label :}
+   16 PROVIDED-XT:MEMORY-CELL ABI-WORD,  16 16 0 LDR,  16 slow CBNZ,
+   body execute
+   RECORD-CLOSE,  RET,
+   slow LBL,
+   SP SP 64 SUBI,  16 SP 48 STR,                    \ [0..40] the arguments, [48] the word
+   10 XDS nargs cells SUBI,
+   nargs 0 ?do  9 10 i cells LDR,  9 SP i cells STR,  loop
+   body execute
+   kind skip MEM-ANSWER
+   9 kind MOVZ,  9 G-PUSH
+   6 0 ?do
+      i nargs < if 9 SP i cells LDR, else 9 0 MOVZ, then  9 G-PUSH
+   loop
+   12 G-PUSH
+   9 ENGINE-GPR:A64-FRAME 8 LDR,  9 G-PUSH         \ the return address
+   9 ENGINE-GPR:A64-FRAME 0 LDR,  9 G-PUSH         \ the calling word's record
+   16 SP 48 LDR,  16 BLR,
+   skip LBL,
+   SP SP 64 ADDI, ;
+
 \ ( entry query -- n ): the value's offset when the entry starts with the
 \ query's bytes and `=` follows them, else -1. An empty query matches no
 \ entry: a name is never empty.
@@ -4030,10 +4069,10 @@ package ENGINE-EMIT
 package ENGINE-EMIT
 : EMIT-FS-PRIMS ( -- )
    s" open" ['] BOPEN FPRIM-L   s" write" ['] BWRITE FPRIM-L   s" read" ['] BREAD FPRIM   s" ioctl" ['] BIOCTL FPRIM
-   s" map-anon" ['] BMAPANON FPRIM
-   s" mmap" ['] BMMAP FPRIM
-   s" munmap" ['] BMUNMAP FPRIM
-   s" mremap" ['] BMREMAP FPRIM
+   s" map-anon" [: ['] BMAPANON 1 PROVIDED-XT:MEM-MAP-ANON HOOKED ;] FPRIM
+   s" mmap" [: ['] BMMAP 6 PROVIDED-XT:MEM-MMAP HOOKED ;] FPRIM
+   s" munmap" [: ['] BMUNMAP 2 PROVIDED-XT:MEM-MUNMAP HOOKED ;] FPRIM
+   s" mremap" [: ['] BMREMAP 3 PROVIDED-XT:MEM-MREMAP HOOKED ;] FPRIM
    s" env-match" ['] BENVMATCH FPRIM-L
    s" ffi-call" ['] BFFI-CALL FPRIM
    s" ffi-call-n" ['] BFFI-CALL FPRIM
@@ -4063,9 +4102,9 @@ package ENGINE-EMIT
    s" unlink" ['] BUNLINK FPRIM-L   s" rename" ['] BRENAME FPRIM-L   s" chmod" ['] BCHMOD FPRIM-L
    s" symlink" ['] BSYMLINK FPRIM-L   s" readlink" ['] BREADLINK FPRIM
    s" realpath" ['] LIBC-OS:REALPATH FPRIM
-   s" calloc" ['] LIBC-OS:CALLOC FPRIM
-   s" realloc" ['] LIBC-OS:REALLOC FPRIM
-   s" free" ['] LIBC-OS:FREE FPRIM
+   s" calloc" [: ['] LIBC-OS:CALLOC 2 PROVIDED-XT:MEM-CALLOC HOOKED ;] FPRIM
+   s" realloc" [: ['] LIBC-OS:REALLOC 2 PROVIDED-XT:MEM-REALLOC HOOKED ;] FPRIM
+   s" free" [: ['] LIBC-OS:FREE 1 PROVIDED-XT:MEM-FREE HOOKED ;] FPRIM
    s" mkdir" ['] BMKDIR FPRIM-L     s" rmdir" ['] BRMDIR FPRIM-L
    s" stat64" ['] BSTAT64 FPRIM   s" lstat64" ['] BLSTAT64 FPRIM
    s" getdirentries64" ['] BGETDIRENTRIES64 FPRIM

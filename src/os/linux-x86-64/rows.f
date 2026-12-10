@@ -673,6 +673,52 @@ SPN-ARGV0 constant SPN-LIFTED
    done X64CODE:LBL,
    RDX PUSH, ;
 
+\ rdx = the answer of a memory row whose body just ran, its arguments in the
+\ frame HOOKED keeps at rsp; a failed call jumps to skip.
+: MEM-ANSWER ( n label -- ) {: kind:n skip:label :}
+   X64CODE:LBL {: hooked:label :}
+   kind PROVIDED-XT:MEM-FREE = if RDX ZERO-REG, exit then
+   kind PROVIDED-XT:MEM-MAP-ANON =  kind PROVIDED-XT:MEM-MREMAP = or if
+      RCX 0 PEEK,  RCX RCX ASM-SINK ENC-TEST-RR  C-NE skip JCC,  RDX 1 PEEK,  exit
+   then
+   RDX 0 PEEK,
+   kind PROVIDED-XT:MEM-CALLOC = if
+      RDX RDX ASM-SINK ENC-TEST-RR  C-E skip JCC,  exit
+   then
+   kind PROVIDED-XT:MEM-REALLOC = if
+      RDX RDX ASM-SINK ENC-TEST-RR  C-NE hooked JCC,
+      RCX RSP CELL MOV-LOAD,  RCX RCX ASM-SINK ENC-TEST-RR  C-NE skip JCC,
+      hooked X64CODE:LBL,  exit
+   then
+   RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
+   RDX RCX ASM-SINK ENC-CMP-RR  C-E skip JCC, ;
+
+\ habu1.f HOOKED's twin.
+: HOOKED ( [ -- ] n n -- ) {: body nargs:n kind:n :}
+   X64CODE:LBL X64CODE:LBL {: slow:label skip:label :}
+   RAX SHARED-DATA,  RAX RAX PROVIDED-XT:MEMORY-CELL MOV-LOAD,
+   RAX RAX ASM-SINK ENC-TEST-RR  C-NE slow JCC,
+   body execute
+   RET,
+   slow X64CODE:LBL,
+   RSP 64 >IMM32 ASM-SINK ENC-SUB-RI32               \ [0..40] the arguments, [48] the word
+   RAX RSP 48 MOV-STORE,
+   nargs 0 ?do
+      RCX DSP i nargs - CELL * MEM-OFF ASM-SINK ENC-MOV-RM  RCX RSP i CELL * MOV-STORE,
+   loop
+   body execute
+   kind skip MEM-ANSWER
+   RCX kind IMM32,  RCX PUSH,
+   6 0 ?do
+      i nargs < if RCX RSP i CELL * MOV-LOAD, else RCX ZERO-REG, then  RCX PUSH,
+   loop
+   RDX PUSH,
+   RCX RSP 64 MOV-LOAD,  RCX PUSH,                    \ the return address
+   RCX RSP 72 MEM-OFF ASM-SINK ENC-LEA  RCX PUSH,     \ the calling word's stack pointer
+   RAX RSP 48 MOV-LOAD,  RAX ASM-SINK ENC-CALL-REG
+   skip X64CODE:LBL,
+   RSP 64 >IMM32 ASM-SINK ENC-ADD-RI32 ;
+
 public
 
 : SYSCALLS, ( -- )
@@ -682,11 +728,11 @@ public
    s" close" [: RDI POP,  NR-CLOSE SYS, ;] PRIM
    s" close-rc" [: RDI POP,  NR-CLOSE SYS-PUSH, ;] PRIM
    s" ioctl" [: RDX POP, RSI POP, RDI POP,  NR-IOCTL SYS-PUSH, ;] PRIM
-   s" map-anon" [: MAP-ANON-ROW ;] PRIM
+   s" map-anon" [: ['] MAP-ANON-ROW 1 PROVIDED-XT:MEM-MAP-ANON HOOKED ;] PRIM
    s" map-align" [: RAX 4096 IMM32,  RAX PUSH, ;] PRIM
-   s" mmap" [: MMAP-ROW ;] PRIM
-   s" munmap" [: MUNMAP-ROW ;] PRIM
-   s" mremap" [: MREMAP-ROW ;] PRIM
+   s" mmap" [: ['] MMAP-ROW 6 PROVIDED-XT:MEM-MMAP HOOKED ;] PRIM
+   s" munmap" [: ['] MUNMAP-ROW 2 PROVIDED-XT:MEM-MUNMAP HOOKED ;] PRIM
+   s" mremap" [: ['] MREMAP-ROW 3 PROVIDED-XT:MEM-MREMAP HOOKED ;] PRIM
    s" env-match" [: ENV-MATCH-ROW ;] PRIM
    s" open-rd" [: RDI POP,  RDI R64>N OS-OPEN-RD  FS-SYS-PUSH ;] PRIM
    s" access" [: RDX POP, RSI POP, RDI AT-FDCWD, R10 ZERO-REG,  NR-ACCESS FS-SYS-PUSH, ;] PRIM
@@ -696,9 +742,9 @@ public
    s" symlink" [: RDX POP, RDI POP, RSI AT-FDCWD,  NR-SYMLINKAT FS-SYS-PUSH, ;] PRIM
    s" readlink" [: R10 POP, RDX POP, RSI POP, RDI AT-FDCWD,  NR-READLINKAT FS-SYS-PUSH, ;] PRIM
    s" realpath" [: REALPATH-ROW ;] PRIM
-   s" calloc" [: CALLOC-ROW ;] PRIM
-   s" realloc" [: REALLOC-ROW ;] PRIM
-   s" free" [: FREE-ROW ;] PRIM
+   s" calloc" [: ['] CALLOC-ROW 2 PROVIDED-XT:MEM-CALLOC HOOKED ;] PRIM
+   s" realloc" [: ['] REALLOC-ROW 2 PROVIDED-XT:MEM-REALLOC HOOKED ;] PRIM
+   s" free" [: ['] FREE-ROW 1 PROVIDED-XT:MEM-FREE HOOKED ;] PRIM
    s" mkdir" [: RDX POP, RSI POP, RDI AT-FDCWD,  NR-MKDIR FS-SYS-PUSH, ;] PRIM
    s" rmdir" [: RSI POP, RDI AT-FDCWD, RDX AT-REMOVEDIR IMM32,  NR-RMDIR FS-SYS-PUSH, ;] PRIM
    s" stat64" [: NR-STAT64 0 STAT-ROW ;] PRIM

@@ -171,6 +171,7 @@ create TAB
    PROVIDED-XT:SAMPLE-CELL            1 cells                 CLAIM PROVIDED-XT-SAMPLE-CELL
    PROVIDED-XT:LIMIT-CELL             1 cells                 CLAIM PROVIDED-XT-LIMIT-CELL
    PROVIDED-XT:REWIND-CELL            1 cells                 CLAIM PROVIDED-XT-REWIND-CELL
+   PROVIDED-XT:MEMORY-CELL            1 cells                 CLAIM PROVIDED-XT-MEMORY-CELL
    HALT-UNWIND-CELL                   1 cells                 CLAIM HALT-UNWIND-CELL
    FFI-ABI:START                      FFI-ABI:BYTES           CLAIM FFI-ABI
    TASK-TCB-CELL                      1 cells                 CLAIM TASK-TCB-CELL
