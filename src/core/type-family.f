@@ -1538,7 +1538,10 @@ variable FVX-CAP     0 FVX-CAP !     \ PF-CAP the buckets were sized for
 1 constant TFM-STORE   \ the slots held beneath storage
 2 constant TFM-NEG     \ the slots reached through an odd number of quotation inputs, exact only outside TFM-STORE
 3 constant TFM-POS     \ the slots reached through an even number, exact only outside TFM-STORE
-8 cells constant TFM-REC                    \ (stamp, answer) per fact
+\ A parameterless family's owned linear cells, for both modes: with no argument
+\ read and every part non-negative, the maybe answer is nonzero exactly when it is.
+4 constant TFM-OWNS
+10 cells constant TFM-REC                   \ (stamp, answer) per fact
 create TFM-BOOT   TF-CAP-INIT TFM-REC * allot
 PERSISTED-TABLE-BASE TFM-P   TFM-BOOT TFM-P !
 variable TFM-CAP   TF-CAP-INIT TFM-CAP !   \ families TFM-P holds
@@ -2761,7 +2764,8 @@ TFAM-ADDR-FIND-INSTALL
 package TFAM
 private
 
-\ Conservative linearity for declaration and cast fences; exact counts instantiate fields.
+\ Conservative linearity for declaration and cast fences; FAMILY-OWNS counts an
+\ instance exactly.
 \ A pointer, a quotation and an argument its family holds only beneath `^` own nothing.
 defer TFCL-NODE-XT ( n -- bool )
 defer TFAM-BARE-MASK-FWD ( n -- n )   \ ( fam -- mask ) forward ref
@@ -4392,45 +4396,86 @@ TFC-QUOT-ROW-INSTALL
    field PARAM-SCR+
    base s" field" FIELD-FAM @ MK-PARAM off bytes RES-TRUE ;
 
-\ A value owns only the fields in its instantiated schema. Reconstruct a field
-\ term with the same substitution used by MAKE/UNMAKE and MATCH; this avoids
-\ charging a phantom view element or counting a repeated owning parameter once.
-: TFAM-SCH-LIN-N ( n n bool -- n ) {: root:n term:n maybe:bool :}
-   term TFC-ARGS!
-   root SCHEMA-ROOT@ TFC-ASK TFC-SCH-TERM maybe OWN-TYPE-N ;
+\ A parameter counts at each field that names it, never where only a view or `^`
+\ holds it; in maybe mode a node answers 1 when it may own, else 0.
+defer FAMILY-OWNS ( n n n bool -- n )   \ ( fam base top maybe -- count ) forward ref for a nested application
 
-: PRODUCT-LIN-N ( n bool -- n ) {: term:n maybe:bool :}
-   term PARAM>FAM {: fam:n :}
+\ An application's frame is the parent's base, then per argument -1 - its schema
+\ node until first read: an argument held only beneath `^` is never walked.
+: NODE-OWNS ( n n n bool -- n ) {: node:n base:n top:n maybe:bool :}
+   node SCHEMA-PARAM? IF
+      base node SCHEMA-A@ + {: idx:n :}
+      idx TFW@ {: own:n :}
+      own 0 >= IF own EXIT THEN
+      -1 own -  base 1 - TFW@  top maybe RECURSE
+      dup idx TFW! EXIT
+   THEN
+   node SCHEMA-CON? IF node SCHEMA-A@ CT-LINEAR? IF 1 ELSE 0 THEN EXIT THEN
+   node SCHEMA-APP? IF
+      node SCHEMA-A@ {: g:n :}
+      node SCHEMA-B@ {: start:n :}
+      node SCHEMA-C@ {: cnt:n :}
+      base top TFW!
+      cnt 0 ?do
+         -1 start i + SCHEMA-ROOT@ -  top 1 + i + TFW!
+      loop
+      g top 1 + top 1 + cnt + maybe FAMILY-OWNS
+      maybe IF 0<> IF 1 ELSE 0 THEN THEN EXIT
+   THEN
+   0 ;
+
+: VARIANT-OWNS ( n n n bool -- n ) {: vid:n base:n top:n maybe:bool :}
    0
-   0 BEGIN dup fam TFAM-FLD-COUNT@ < WHILE
-      fam TFAM-FLD-START@ over + PF-SCH@ term maybe TFAM-SCH-LIN-N
+   0 BEGIN dup vid SUMV-PAY-N < WHILE
+      vid over SUMV-PAY-ROOT SCHEMA-ROOT@ base top maybe NODE-OWNS
       rot + swap
       1 +
    REPEAT drop ;
 
-: SUMV-LIN-N ( n n bool -- n ) {: vid:n term:n maybe:bool :}
-   0 0 BEGIN dup vid SUMV-PAY-N < WHILE
-      {: acc:n idx:n :}
-      vid idx SUMV-PAY-ROOT term maybe TFAM-SCH-LIN-N acc +
-      idx 1 +
-   REPEAT drop ;
-
-: SUM-LIN-N ( n bool -- n ) {: term:n maybe:bool :}
-   term PARAM>FAM {: fam:n :}
-   0 0 BEGIN dup fam TFAM-VAR-COUNT@ < WHILE
-      {: acc:n idx:n :}
-      fam TFAM-VAR-START@ idx + term maybe SUMV-LIN-N acc max
-      idx 1 +
-   REPEAT drop ;
-
-: TFAM-INST-LIN-N ( n bool -- n ) {: term:n maybe:bool :}
-   term PARAM>FAM {: fam:n :}
+\ A buffer field's schema names its element, which counts once.
+: FAMILY-OWNS-WALK ( n n n bool -- n ) {: fam:n base:n top:n maybe:bool :}
    fam C2-READ-FAM @ = IF 0 EXIT THEN
    fam C2-MUT-FAM @ = IF 1 EXIT THEN
    fam C2-RECORDS-FAM @ = IF 1 EXIT THEN
-   fam TFAM-PRODUCT? IF term maybe PRODUCT-LIN-N EXIT THEN
-   fam TFAM-SUM? fam TFAM-ENUM? or IF term maybe SUM-LIN-N EXIT THEN
+   fam TFAM-PRODUCT? IF
+      0
+      0 BEGIN dup fam TFAM-FLD-COUNT@ < WHILE
+         fam TFAM-FLD-START@ over + PF-SCH@ SCHEMA-ROOT@ base top maybe NODE-OWNS
+         rot + swap
+         1 +
+      REPEAT drop EXIT
+   THEN
+   fam TFAM-SUM? fam TFAM-ENUM? or IF
+      0
+      0 BEGIN dup fam TFAM-VAR-COUNT@ < WHILE
+         fam TFAM-VAR-START@ over + base top maybe VARIANT-OWNS
+         rot max swap
+         1 +
+      REPEAT drop EXIT
+   THEN
    0 ;
+
+\ A family with no parameter answers from its memo; its walk writes no frame cell
+\ below top.
+: FAMILY-OWNS-IMPL ( n n n bool -- n ) {: fam:n base:n top:n maybe:bool :}
+   fam TFAM-ARITY@ 0 > IF fam base top maybe FAMILY-OWNS-WALK EXIT THEN
+   fam TFM-OWNS TFM@ IF EXIT THEN drop
+   fam top top RES-FALSE FAMILY-OWNS-WALK dup fam TFM-OWNS TFM! ;
+: FAMILY-OWNS-INSTALL ( -- ) [: FAMILY-OWNS-IMPL ;] is FAMILY-OWNS ;
+FAMILY-OWNS-INSTALL
+
+\ Every argument is answered before any frame cell is written: OWN-TYPE-N of an
+\ argument re-enters this walk at cell 0.
+: OWNS-FRAME ( n n n bool -- ) {: term:n idx:n count:n maybe:bool :}   \ frame cells [idx, count) := term's argument answers
+   idx count >= IF EXIT THEN
+   term idx PARAM>ARG maybe OWN-TYPE-N {: own:n :}
+   term idx 1 + count maybe RECURSE
+   own idx TFW! ;
+
+: TFAM-INST-LIN-N ( n bool -- n ) {: term:n maybe:bool :}
+   term PARAM>ARGC {: count:n :}
+   term 0 count maybe OWNS-FRAME
+   term PARAM>FAM 0 count maybe FAMILY-OWNS ;
 
 : TFAM-INST-LIN ( n -- n ) RES-FALSE TFAM-INST-LIN-N ;
 : TFAM-INST-MAY ( n -- bool ) RES-TRUE TFAM-INST-LIN-N 0= 0= ;
