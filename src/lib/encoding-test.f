@@ -1,7 +1,8 @@
 \ encoding-test.f - the Encoding Standard's labels, BOM sniff and decoders
 \ through src/lib/encoding.f: the rules the index files do not hold. Expected
-\ bytes are written from the Standard and the pinned indexes, not computed; a
-\ four-byte gb18030 sequence names its pointer,
+\ bytes are written from the Standard and the pinned indexes, not computed.
+\ `?` in what DECODE-LOSSY is to write stands for U+FFFD. A four-byte gb18030
+\ sequence names its pointer,
 \ (((b1-$81)*10+b2-$30)*126+b3-$81)*10+b4-$30.
 \ Run: bin/hb --load src/lib/encoding-test.f
 
@@ -54,6 +55,24 @@ TYPED-VARIABLE ENC-OUT ^VEC:vector<u8>
 : CUT ( str ENCODING:encoding str -- )
    {: s:str e want:str :}
    s e ENCODING:E-DECODE want REJECTS ;
+
+\ The text with each `?` as U+FFFD.
+: MARKED ( str ^VEC:vector<u8> -- )
+   {: s:str v:^ :}
+   s STR:LEN 0 ?do
+      s STR:DATA i + c@ {: b:n :}
+      b [char] ? = if s\" \xEF\xBF\xBD" v VEC:APPEND
+      else b >U8 v VEC:PUSH c! then
+   loop ;
+
+: REPLACES ( str ENCODING:encoding str -- )
+   {: s:str e want:str :}
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   want v MARKED
+   ENC-OUT @ 0 VEC:RESIZE
+   s e ENC-OUT @ ENCODING:DECODE-LOSSY
+   ENC-OUT @ VEC:BYTES v VEC:BYTES T$=
+   v VEC:DELETE ;
 
 : MULTI-BYTE-ASCII ( -- )
    s\" \x00a~\x7F" GBK s\" \x00a~\x7F" DECODES
@@ -171,6 +190,55 @@ TYPED-VARIABLE ENC-OUT ^VEC:vector<u8>
    s\" a\xB0\x40" EUC-KR s" a" CUT
    s\" a\xB0\xFF" EUC-KR s" a" CUT ;
 
+\ A maximal subpart is one error: a sequence cut short is one, an overlong
+\ one, a surrogate or a scalar past U+10FFFF one for each byte.
+: UTF-8-REPLACED ( -- )
+   s\" a\xE2\x82" UTF-8 s" a?" REPLACES
+   s\" \xE2\x82<\xF0\x9F\x98b" UTF-8 s" ?<?b" REPLACES
+   s\" \xC0\xAFa" UTF-8 s" ??a" REPLACES
+   s\" \xE0\x80\xAFa" UTF-8 s" ???a" REPLACES
+   s\" \xED\xA0\x80a" UTF-8 s" ???a" REPLACES
+   s\" \xF4\x90\x80\x80a" UTF-8 s" ????a" REPLACES
+   s\" \xEF\xBB\xBF\xFF\xC3\xA9" UTF-8 s\" ?\xC3\xA9" REPLACES ;
+
+\ The unit after an unpaired high surrogate is read again; the end cuts a high
+\ surrogate and what is left after it off as one error.
+: UTF-16-REPLACED ( -- )
+   s\" \x3D\xD8a\x00" UTF-16LE s" ?a" REPLACES
+   s\" \x3D\xD8\x3D\xD8\x00\xDE" UTF-16LE s\" ?\xF0\x9F\x98\x80" REPLACES
+   s\" \x00\xDEa\x00" UTF-16LE s" ?a" REPLACES
+   s\" a\x00b" UTF-16LE s" a?" REPLACES
+   s\" a\x00\x3D\xD8" UTF-16LE s" a?" REPLACES
+   s\" a\x00\x3D\xD8b" UTF-16LE s" a?" REPLACES
+   s\" a\x00\x00\xDEb" UTF-16LE s" a??" REPLACES
+   s\" \xFE\xFF\xDC\x00\x00a\xD8" UTF-16BE s" ?a?" REPLACES ;
+
+\ An ASCII trail byte is read again, another is not.
+: TRAILS-REPLACED ( -- )
+   s\" a\x93<b" SHIFT-JIS s" a?<b" REPLACES
+   s\" a\x85\x40\xA0b" SHIFT-JIS s" a?@?b" REPLACES
+   s\" a\x93\xFDb\x93" SHIFT-JIS s" a?b?" REPLACES
+   s\" a\x88\x22b\x88\xFFc\x80" BIG5 s\" a?\x22b?c?" REPLACES
+   s\" a\xB0 b\xB0\xFFc\xB0" EUC-KR s" a? b?c?" REPLACES
+   s\" a\xC6A\xC6\xA0b\x8E\xE0c\x8E" EUC-JP s" a?A?b?c?" REPLACES
+   s\" \x8FA\x8F\xA2B\x8F\xA2\xA0c\x8F\xA2" EUC-JP s" ?A?B?c?" REPLACES ;
+
+\ Four bytes that go wrong at the third or the fourth give back all but the
+\ lead; four in range with no code point are one error.
+: GB18030-REPLACED ( -- )
+   s\" a\x81<\x81\xFFb\xFFc\x81" GB18030 s" a?<?b?c?" REPLACES
+   s\" \x81\x30<" GB18030 s" ?0<" REPLACES
+   s\" \x81\x30\x81\x40" GB18030 s\" ?0\xE4\xB8\x82" REPLACES  \ 81 40, U+4E02
+   s\" \x84\x31\xA5\x30a" GB18030 s" ?a" REPLACES            \ 39420
+   s\" a\x81\x30" GB18030 s" a?" REPLACES
+   s\" a\x81\x30\x81" GB18030 s" a?" REPLACES ;
+
+: OTHERS-REPLACED ( -- )
+   s\" a\xDBb" W-874 s" a?b" REPLACES
+   s" abc" ENCODING-ENCODING:REPLACEMENT s" ?" REPLACES
+   s" " ENCODING-ENCODING:REPLACEMENT s" " REPLACES
+   s\" a\x80b" ENCODING-ENCODING:ISO-2022-JP s" a?b" REPLACES ;
+
 : SOME= ( option<ENCODING:encoding> ENCODING:encoding -- )
    {: want :}
    MATCH option
@@ -214,6 +282,11 @@ TYPED-VARIABLE ENC-OUT ^VEC:vector<u8>
    UTF16-ERRORS
    MARKS
    CUTS
+   UTF-8-REPLACED
+   UTF-16-REPLACED
+   TRAILS-REPLACED
+   GB18030-REPLACED
+   OTHERS-REPLACED
    RELEASE
    LABELS
    SNIFFS

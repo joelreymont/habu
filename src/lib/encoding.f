@@ -1,20 +1,27 @@
 \ encoding.f - package ENCODING: the WHATWG Encoding Standard's labels, BOM
-\ sniff and decoders, in fatal mode, writing UTF-8. DECODE appends to a
-\ vector without clearing it; the first decoder error throws E-DECODE
-\ (UTF16:E-UTF16 for UTF-16) and leaves what was appended before it. The
-\ input may not overlap the vector's storage, which an append may move. Each
-\ legacy multi-byte decoder but ISO-2022-JP's reads one whole sequence at a
-\ cursor and appends it or throws; UTF-8 is checked whole before it is
-\ appended. A sequence the input's end cuts off is an error. The indexes
-\ (src/lib/encoding/data.f) hold no surrogate, 0 or scalar past U+10FFFF, so
-\ the output is valid UTF-8.
+\ sniff and decoders, writing UTF-8. DECODE is the Standard's fatal mode and
+\ DECODE-LOSSY its replacement mode, over the same decoders. Both append to a
+\ vector without clearing it. DECODE throws E-DECODE at the first decoder error
+\ (UTF16:E-UTF16 for UTF-16) and leaves what was appended before it.
+\ DECODE-LOSSY writes U+FFFD for each error and goes on where the Standard does:
+\ a trail byte that makes no character with its lead is read again when it is
+\ ASCII, so a lead cannot take the `<` or the quote after it. The input may not
+\ overlap the vector's storage, which an append may move. Each legacy multi-byte
+\ decoder but ISO-2022-JP's reads one whole sequence at a cursor; UTF-8 is
+\ checked whole before it is appended. A sequence the input's end cuts off is
+\ one error. The indexes (src/lib/encoding/data.f) hold no surrogate, 0 or
+\ scalar past U+10FFFF, so the output is valid UTF-8.
 \ STORAGE CLASS. PROCESS-WIDE read-only tables; CALLER-OWNED output.
 
 require src/lib/adt/option.f
+require src/lib/arena.f
+require src/lib/be.f
 require src/lib/encoding/data.f
 require src/lib/encoding/fault.f
 require src/lib/encoding/iso-2022-jp.f
+require src/lib/le.f
 require src/lib/utf16.f
+require src/lib/utf8-lossy.f
 require src/lib/utf8-scalar.f
 require src/lib/vector.f
 
@@ -26,37 +33,36 @@ private
    {: at:n s:str :}
    s STR:DATA at + c@ ;
 
-\ The byte at a cursor past a sequence's lead; the input's end is E-DECODE.
+\ The byte at a cursor, -1 at the input's end.
 : TRAIL@ ( n str -- n )
    {: at:n s:str :}
-   at s STR:LEN >= if E-DECODE throw then
+   at s STR:LEN >= if -1 exit then
    at s BYTE@ ;
-
-\ TRAIL@ less lo, or E-DECODE for a byte outside lo..hi.
-: TRAIL-IN ( n str n n -- n )
-   {: at:n s:str lo:n hi:n :}
-   at s TRAIL@ {: b:n :}
-   b lo < b hi > or if E-DECODE throw then
-   b lo - ;
 
 : IN? ( n n n -- bool )
    {: b:n lo:n hi:n :}
    b lo >= b hi <= and ;
 
-: ASCII? ( n -- bool ) $80 < ;
+: ASCII? ( n -- bool ) 0 $7F IN? ;
 
-\ An index's code point, where 0 is a pointer the index has none for.
-: MAPPED ( n ^VEC:vector<u8> -- )
-   {: cp:n v:^ :}
-   cp 0= if E-DECODE throw then
-   cp v UTF8:APPEND-SCALAR ;
-
-\ Runs STEP from cursor 0 until it passes the input's end; STEP answers the
-\ cursor after the sequence it appended.
-: EACH ( str ^VEC:vector<u8> [ n str ^VEC:vector<u8> -- n ] -- )
-   {: s:str v:^ step :}
-   0 begin dup s STR:LEN < while s v step execute repeat
+\ A step is given a cursor below the input's length. It appends the character
+\ there and answers the cursor after it and true, or appends nothing and
+\ answers the cursor the Standard goes on from after its error, and false.
+: EACH ( str ^VEC:vector<u8> bool [ n str ^VEC:vector<u8> -- n bool ] -- )
+   {: s:str v:^ lossy:bool step :}
+   0 begin dup s STR:LEN < while
+      s v step execute 0= if v lossy UNDECODED then
+   repeat
    drop ;
+
+\ A step's answer for the code point of the sequence whose last byte is at the
+\ cursor, or is the end that cuts it off; 0 is no code point. The Standard
+\ reads that byte again after the error when it is ASCII.
+: MAPPED ( n n str ^VEC:vector<u8> -- n bool )
+   {: cp:n at:n s:str v:^ :}
+   cp 0<> if cp v UTF8:APPEND-SCALAR  at 1+ true exit then
+   at s STR:LEN >=  at s TRAIL@ ASCII?  or if at else at 1+ then
+   false ;
 
 \ The input after a leading mark, or the whole input without one.
 : UNMARKED ( str str -- str )
@@ -68,42 +74,92 @@ private
 : BE-MARK ( -- str ) s\" \xFE\xFF" ;
 : LE-MARK ( -- str ) s\" \xFF\xFE" ;
 
-: DECODE-UTF8 ( str ^VEC:vector<u8> -- )
-   {: s:str v:^ :}
+\ The Standard's errors are the maximal subparts REPAIR replaces.
+: DECODE-UTF8 ( str ^VEC:vector<u8> bool -- )
+   {: s:str v:^ lossy:bool :}
    s UTF8-MARK UNMARKED {: t:str :}
-   t UTF8:VALID? 0= if E-DECODE throw then
-   t v VEC:APPEND ;
+   t UTF8:VALID? if t v VEC:APPEND exit then
+   lossy 0= if E-DECODE throw then
+   [: t swap UTF8-LOSSY:REPAIR v VEC:APPEND ;] ARENA:WITH ;
 
-: DECODE-UTF16BE ( str ^VEC:vector<u8> -- )
-   {: s:str v:^ :}
-   s BE-MARK UNMARKED v UTF16:APPEND-BE>UTF8 ;
+\ The UTF-16 words below take READ, which answers the unit at a byte in the
+\ input's byte order, and DECODE, the strict decoder of that order.
 
-: DECODE-UTF16LE ( str ^VEC:vector<u8> -- )
-   {: s:str v:^ :}
-   s LE-MARK UNMARKED v UTF16:APPEND-LE>UTF8 ;
+: UNIT@ ( n str [ ^u8 -- n ] -- n )
+   {: at:n s:str read :}
+   at 2 + s STR:LEN > if -1 exit then
+   s STR:DATA at + read execute ;
 
-\ TABLE answers the cell of a pointer, the byte less $80.
-: SINGLE-BYTE ( n [ n -- ^n ] ^VEC:vector<u8> -- )
-   {: b:n table v:^ :}
+\ The bytes of the character at a cursor, 0 where there is none.
+: UTF16-WIDTH ( n str [ ^u8 -- n ] -- n )
+   {: at:n s:str read :}
+   at s read UNIT@ {: unit:n :}
+   unit 0< if 0 exit then
+   unit $D800 $DFFF IN? 0= if 2 exit then
+   unit UTF16:HIGH?  at 2 + s read UNIT@ $DC00 $DFFF IN?  and
+   if 4 else 0 then ;
+
+\ The end of the characters from a cursor on.
+: UTF16-RUN ( n str [ ^u8 -- n ] -- n )
+   {: s:str read :}
+   begin dup s read UTF16-WIDTH dup 0<> while + repeat drop ;
+
+\ The cursor after an error: past the unit, or at the input's end when that
+\ cuts off a unit or the one after a high surrogate.
+: UTF16-PAST ( n str [ ^u8 -- n ] -- n )
+   {: at:n s:str read :}
+   at s read UNIT@ UTF16:HIGH? if 4 else 2 then at + s STR:LEN >
+   if s STR:LEN else at 2 + then ;
+
+: UTF16-LOSSY
+   ( str ^VEC:vector<u8> [ ^u8 -- n ] [ str ^VEC:vector<u8> -- ] -- )
+   {: s:str v:^ read decode :}
+   0 begin dup s STR:LEN < while
+      {: at:n :}
+      at s read UTF16-RUN {: end:n :}
+      s STR:DATA at + end at - >str v decode execute
+      end s STR:LEN < if v true UNDECODED end s read UTF16-PAST else end then
+   repeat
+   drop ;
+
+: DECODE-UTF16BE ( str ^VEC:vector<u8> bool -- )
+   {: s:str v:^ lossy:bool :}
+   s BE-MARK UNMARKED v
+   lossy if [: BE:U16@ ;] [: UTF16:APPEND-BE>UTF8 ;] UTF16-LOSSY exit then
+   UTF16:APPEND-BE>UTF8 ;
+
+: DECODE-UTF16LE ( str ^VEC:vector<u8> bool -- )
+   {: s:str v:^ lossy:bool :}
+   s LE-MARK UNMARKED v
+   lossy if [: LE:U16@ ;] [: UTF16:APPEND-LE>UTF8 ;] UTF16-LOSSY exit then
+   UTF16:APPEND-LE>UTF8 ;
+
+\ TABLE answers the cell of a pointer, the byte less $80, 0 where the index has
+\ no code point.
+: SINGLE-BYTE ( n [ n -- ^n ] ^VEC:vector<u8> bool -- )
+   {: b:n table v:^ lossy:bool :}
    b ASCII? if b v UTF8:APPEND-SCALAR exit then
-   b $80 - table execute @ v MAPPED ;
+   b $80 - table execute @ {: cp:n :}
+   cp 0= if v lossy UNDECODED else cp v UTF8:APPEND-SCALAR then ;
 
-: DECODE-SINGLE ( str ^VEC:vector<u8> [ n -- ^n ] -- )
-   {: s:str v:^ table :}
-   s STR:LEN 0 ?do i s BYTE@ table v SINGLE-BYTE loop ;
+: DECODE-SINGLE ( str ^VEC:vector<u8> bool [ n -- ^n ] -- )
+   {: s:str v:^ lossy:bool table :}
+   s STR:LEN 0 ?do i s BYTE@ table v lossy SINGLE-BYTE loop ;
 
 : USER-DEFINED ( n ^VEC:vector<u8> -- )
    {: b:n v:^ :}
    b ASCII? if b v UTF8:APPEND-SCALAR exit then
    b $80 - $F780 + v UTF8:APPEND-SCALAR ;
 
-: DECODE-USER-DEFINED ( str ^VEC:vector<u8> -- )
-   {: s:str v:^ :}
+\ Every byte is a character.
+: DECODE-USER-DEFINED ( str ^VEC:vector<u8> bool -- )
+   drop {: s:str v:^ :}
    s STR:LEN 0 ?do i s BYTE@ v USER-DEFINED loop ;
 
-: DECODE-REPLACEMENT ( str ^VEC:vector<u8> -- )
-   {: s:str v:^ :}
-   s STR:LEN 0<> if E-DECODE throw then ;
+\ The whole input is one error.
+: DECODE-REPLACEMENT ( str ^VEC:vector<u8> bool -- )
+   {: s:str v:^ lossy:bool :}
+   s STR:LEN 0<> if v lossy UNDECODED then ;
 
 : RANGE-POINTER ( n -- n ) 2 * INDEX-GB18030-RANGES @ ;
 
@@ -117,114 +173,131 @@ private
    repeat
    drop ;
 
-\ The Standard's "index gb18030 ranges code point".
+\ The Standard's "index gb18030 ranges code point", 0 for none.
 : RANGES-SCALAR ( n -- n )
    {: p:n :}
-   p 39419 > p 189000 < and p 1237575 > or if E-DECODE throw then
+   p 39419 > p 189000 < and p 1237575 > or if 0 exit then
    p 7457 = if $E7C7 exit then
    p RANGE-AT {: r:n :}
    r 2 * 1+ INDEX-GB18030-RANGES @  p +  r RANGE-POINTER - ;
 
+\ The pointer of four bytes.
+: FOUR-POINTER ( n n n n -- n )
+   {: first:n second:n third:n fourth:n :}
+   first $81 - 10 * second $30 - + 126 * third $81 - + 10 * fourth $30 - + ;
+
+\ The answer of a step whose third or fourth byte, at the cursor i, is out of
+\ its range: every byte after the lead is read again, none when the input's end
+\ cut the sequence off.
+: LEAD-ONLY ( n n str -- n bool )
+   {: at:n i:n s:str :}
+   i s STR:LEN >= if i else at 1+ then false ;
+
 \ Four bytes from a lead at the cursor whose second byte is a digit.
-: GB18030-FOUR ( n str ^VEC:vector<u8> -- n )
+: GB18030-FOUR ( n str ^VEC:vector<u8> -- n bool )
    {: at:n s:str v:^ :}
-   at s BYTE@ $81 - 10 *
-   at 1+ s $30 $39 TRAIL-IN + 126 *
-   at 2 + s $81 $FE TRAIL-IN + 10 *
-   at 3 + s $30 $39 TRAIL-IN +
-   RANGES-SCALAR v UTF8:APPEND-SCALAR
-   at 4 + ;
+   at 2 + s TRAIL@ {: third:n :}
+   third $81 $FE IN? 0= if at at 2 + s LEAD-ONLY exit then
+   at 3 + s TRAIL@ {: fourth:n :}
+   fourth $30 $39 IN? 0= if at at 3 + s LEAD-ONLY exit then
+   at s BYTE@ at 1+ s BYTE@ third fourth FOUR-POINTER RANGES-SCALAR {: cp:n :}
+   cp 0= if at 4 + false exit then
+   cp v UTF8:APPEND-SCALAR  at 4 + true ;
 
-: GB18030-POINTER ( n n -- n )
+\ The -SCALAR words answer the code point of a lead in its range and a trail,
+\ 0 for none.
+
+: GB18030-SCALAR ( n n -- n )
    {: lead:n b:n :}
-   b $40 $7E IN? b $80 $FE IN? or 0= if E-DECODE throw then
-   lead $81 - 190 *  b +  b $7F < if $40 else $41 then - ;
+   b $40 $7E IN? b $80 $FE IN? or 0= if 0 exit then
+   lead $81 - 190 *  b +  b $7F < if $40 else $41 then -
+   INDEX-GB18030 @ ;
 
-: GB18030-STEP ( n str ^VEC:vector<u8> -- n )
+: GB18030-STEP ( n str ^VEC:vector<u8> -- n bool )
    {: at:n s:str v:^ :}
    at s BYTE@ {: b:n :}
-   b ASCII? if b v UTF8:APPEND-SCALAR at 1+ exit then
-   b $80 = if $20AC v UTF8:APPEND-SCALAR at 1+ exit then
-   b $FF = if E-DECODE throw then
-   at 1+ s TRAIL@ $30 $39 IN? if at s v GB18030-FOUR exit then
-   b at 1+ s BYTE@ GB18030-POINTER INDEX-GB18030 @ v MAPPED
-   at 2 + ;
+   b ASCII? if b v UTF8:APPEND-SCALAR at 1+ true exit then
+   b $80 = if $20AC v UTF8:APPEND-SCALAR at 1+ true exit then
+   b $FF = if at 1+ false exit then
+   at 1+ s TRAIL@ {: second:n :}
+   second $30 $39 IN? if at s v GB18030-FOUR exit then
+   b second GB18030-SCALAR at 1+ s v MAPPED ;
 
 : BIG5-POINTER ( n n -- n )
    {: lead:n b:n :}
-   b $40 $7E IN? b $A1 $FE IN? or 0= if E-DECODE throw then
    lead $81 - 157 *  b +  b $7F < if $40 else $62 then - ;
 
-: TWO ( n n ^VEC:vector<u8> -- )
-   {: first:n second:n v:^ :}
-   first v UTF8:APPEND-SCALAR  second v UTF8:APPEND-SCALAR ;
+\ The combining mark after the letter a pointer gives, 0 for none: four
+\ pointers the index has nothing for give two code points.
+: BIG5-MARK ( n -- n )
+   {: p:n :}
+   p 1133 = p 1164 = or if $304 exit then
+   p 1135 = p 1166 = or if $30C exit then
+   0 ;
 
-\ Four pointers give a letter and a combining mark.
-: BIG5-SCALARS ( n ^VEC:vector<u8> -- )
-   {: p:n v:^ :}
-   p 1133 = if $CA $304 v TWO exit then
-   p 1135 = if $CA $30C v TWO exit then
-   p 1164 = if $EA $304 v TWO exit then
-   p 1166 = if $EA $30C v TWO exit then
-   p INDEX-BIG5 @ v MAPPED ;
+: BIG5-PAIR ( n n ^VEC:vector<u8> -- )
+   {: p:n mark:n v:^ :}
+   p 1164 < if $CA else $EA then v UTF8:APPEND-SCALAR
+   mark v UTF8:APPEND-SCALAR ;
 
-: BIG5-STEP ( n str ^VEC:vector<u8> -- n )
+: BIG5-TRAIL? ( n -- bool )
+   {: b:n :} b $40 $7E IN? b $A1 $FE IN? or ;
+
+: BIG5-STEP ( n str ^VEC:vector<u8> -- n bool )
    {: at:n s:str v:^ :}
    at s BYTE@ {: b:n :}
-   b ASCII? if b v UTF8:APPEND-SCALAR at 1+ exit then
-   b $81 $FE IN? 0= if E-DECODE throw then
-   b at 1+ s TRAIL@ BIG5-POINTER v BIG5-SCALARS
-   at 2 + ;
+   b ASCII? if b v UTF8:APPEND-SCALAR at 1+ true exit then
+   b $81 $FE IN? 0= if at 1+ false exit then
+   at 1+ s TRAIL@ {: trail:n :}
+   trail BIG5-TRAIL? 0= if 0 at 1+ s v MAPPED exit then
+   b trail BIG5-POINTER {: p:n :}
+   p BIG5-MARK {: mark:n :}
+   mark 0<> if p mark v BIG5-PAIR at 2 + true exit then
+   p INDEX-BIG5 @ at 1+ s v MAPPED ;
 
-: EUC-KR-POINTER ( n n -- n )
+: EUC-KR-SCALAR ( n n -- n )
    {: lead:n b:n :}
-   b $41 $FE IN? 0= if E-DECODE throw then
-   lead $81 - 190 *  b $41 - + ;
+   b $41 $FE IN? 0= if 0 exit then
+   lead $81 - 190 *  b $41 - +  INDEX-EUC-KR @ ;
 
-: EUC-KR-STEP ( n str ^VEC:vector<u8> -- n )
+: EUC-KR-STEP ( n str ^VEC:vector<u8> -- n bool )
    {: at:n s:str v:^ :}
    at s BYTE@ {: b:n :}
-   b ASCII? if b v UTF8:APPEND-SCALAR at 1+ exit then
-   b $81 $FE IN? 0= if E-DECODE throw then
-   b at 1+ s TRAIL@ EUC-KR-POINTER INDEX-EUC-KR @ v MAPPED
-   at 2 + ;
+   b ASCII? if b v UTF8:APPEND-SCALAR at 1+ true exit then
+   b $81 $FE IN? 0= if at 1+ false exit then
+   b at 1+ s TRAIL@ EUC-KR-SCALAR at 1+ s v MAPPED ;
 
 \ The halfwidth katakana of a byte $A1-$DF.
 : JIS-KANA ( n -- n ) $FF61 $A1 - + ;
 
-\ The EUC-JP pointer of a lead and a trail, both $A1-$FE.
-: EUC-JP-POINTER ( n n -- n )
-   {: lead:n b:n :}
-   lead $A1 $FE IN? b $A1 $FE IN? and 0= if E-DECODE throw then
-   lead $A1 - 94 * b + $A1 - ;
+\ The code point TABLE gives a lead $A1-$FE and a trail, 0 for none.
+: EUC-JP-SCALAR ( n n [ n -- ^n ] -- n )
+   {: lead:n b:n table :}
+   b $A1 $FE IN? 0= if 0 exit then
+   lead $A1 - 94 * b + $A1 - table execute @ ;
 
-: EUC-JP-KANA ( n str ^VEC:vector<u8> -- n )
+: EUC-JP-KANA ( n str ^VEC:vector<u8> -- n bool )
    {: at:n s:str v:^ :}
    at 1+ s TRAIL@ {: b:n :}
-   b $A1 $DF IN? 0= if E-DECODE throw then
-   b JIS-KANA v UTF8:APPEND-SCALAR  at 2 + ;
+   b $A1 $DF IN? if b JIS-KANA else 0 then at 1+ s v MAPPED ;
 
 \ $8F then a pair of index jis0212.
-: EUC-JP-JIS0212 ( n str ^VEC:vector<u8> -- n )
+: EUC-JP-JIS0212 ( n str ^VEC:vector<u8> -- n bool )
    {: at:n s:str v:^ :}
-   at 1+ s TRAIL@  at 2 + s TRAIL@ EUC-JP-POINTER
-   INDEX-JIS0212 @ v MAPPED  at 3 + ;
+   at 1+ s TRAIL@ {: lead:n :}
+   lead $A1 $FE IN? 0= if 0 at 1+ s v MAPPED exit then
+   lead at 2 + s TRAIL@ [: INDEX-JIS0212 ;] EUC-JP-SCALAR
+   at 2 + s v MAPPED ;
 
-: EUC-JP-JIS0208 ( n str ^VEC:vector<u8> -- n )
-   {: at:n s:str v:^ :}
-   at s BYTE@  at 1+ s TRAIL@ EUC-JP-POINTER
-   INDEX-JIS0208 @ v MAPPED  at 2 + ;
-
-: EUC-JP-STEP ( n str ^VEC:vector<u8> -- n )
+: EUC-JP-STEP ( n str ^VEC:vector<u8> -- n bool )
    {: at:n s:str v:^ :}
    at s BYTE@ {: b:n :}
-   b ASCII? if b v UTF8:APPEND-SCALAR  at 1+ exit then
+   b ASCII? if b v UTF8:APPEND-SCALAR  at 1+ true exit then
    b $8E = if at s v EUC-JP-KANA exit then
    b $8F = if at s v EUC-JP-JIS0212 exit then
-   b $A1 $FE IN? if at s v EUC-JP-JIS0208 exit then
-   E-DECODE throw ;
-
-: DECODE-EUC-JP ( str ^VEC:vector<u8> -- ) ['] EUC-JP-STEP EACH ;
+   b $A1 $FE IN? 0= if at 1+ false exit then
+   b at 1+ s TRAIL@ [: INDEX-JIS0208 ;] EUC-JP-SCALAR
+   at 1+ s v MAPPED ;
 
 : SHIFT-JIS-TRAIL? ( n -- bool )
    {: b:n :}
@@ -232,33 +305,25 @@ private
 
 : SHIFT-JIS-POINTER ( n n -- n )
    {: lead:n b:n :}
-   b SHIFT-JIS-TRAIL? 0= if E-DECODE throw then
    lead $A0 < if $81 else $C1 then {: lead-off:n :}
    b $7F < if $40 else $41 then {: off:n :}
    lead lead-off - 188 * b + off - ;
 
 \ Pointers 8836-10715 are Windows' user-defined characters from U+E000.
-: SHIFT-JIS-SCALAR ( n -- n )
-   {: p:n :}
+: SHIFT-JIS-SCALAR ( n n -- n )
+   {: lead:n b:n :}
+   b SHIFT-JIS-TRAIL? 0= if 0 exit then
+   lead b SHIFT-JIS-POINTER {: p:n :}
    p 8836 10715 IN? if p 8836 - $E000 + exit then
    p INDEX-JIS0208 @ ;
 
-: SHIFT-JIS-PAIR ( n str ^VEC:vector<u8> -- n )
-   {: at:n s:str v:^ :}
-   at s BYTE@  at 1+ s TRAIL@ SHIFT-JIS-POINTER
-   SHIFT-JIS-SCALAR v MAPPED  at 2 + ;
-
-: SHIFT-JIS-STEP ( n str ^VEC:vector<u8> -- n )
+: SHIFT-JIS-STEP ( n str ^VEC:vector<u8> -- n bool )
    {: at:n s:str v:^ :}
    at s BYTE@ {: b:n :}
-   b $80 <= if b v UTF8:APPEND-SCALAR  at 1+ exit then
-   b $A1 $DF IN? if b JIS-KANA v UTF8:APPEND-SCALAR  at 1+ exit then
-   b $81 $9F IN? b $E0 $FC IN? or
-   if at s v SHIFT-JIS-PAIR exit then
-   E-DECODE throw ;
-
-: DECODE-SHIFT-JIS ( str ^VEC:vector<u8> -- )
-   ['] SHIFT-JIS-STEP EACH ;
+   b $80 <= if b v UTF8:APPEND-SCALAR  at 1+ true exit then
+   b $A1 $DF IN? if b JIS-KANA v UTF8:APPEND-SCALAR  at 1+ true exit then
+   b $81 $9F IN? b $E0 $FC IN? or 0= if at 1+ false exit then
+   b at 1+ s TRAIL@ SHIFT-JIS-SCALAR at 1+ s v MAPPED ;
 
 \ ASCII whitespace: TAB, LF, FF, CR and SPACE.
 : WHITE? ( n -- bool )
@@ -301,11 +366,13 @@ public
    s LE-MARK STR:STARTS-WITH? if ENCODING-ENCODING:UTF-16LE OPTION:SOME exit then
    OPTION:NONE ;
 
-\ One leading byte-order mark of UTF-8, UTF-16BE or UTF-16LE is dropped, as
-\ TextDecoder does by default; another encoding's mark is text.
-: DECODE ( str ENCODING:encoding ^VEC:vector<u8> -- )
-   {: s:str e:encoding v:^ :}
-   s v e MATCH encoding
+private
+
+\ Decodes in the Standard's replacement mode when the flag is true, else in its
+\ fatal mode.
+: DECODE-IN ( str encoding ^VEC:vector<u8> bool -- )
+   {: s:str e:encoding v:^ lossy:bool :}
+   s v lossy e MATCH encoding
       utf-8 OF DECODE-UTF8 ENDOF
       ibm866 OF [: INDEX-IBM866 ;] DECODE-SINGLE ENDOF
       iso-8859-2 OF [: INDEX-ISO-8859-2 ;] DECODE-SINGLE ENDOF
@@ -338,14 +405,23 @@ public
       gbk OF [: GB18030-STEP ;] EACH ENDOF
       gb18030 OF [: GB18030-STEP ;] EACH ENDOF
       big5 OF [: BIG5-STEP ;] EACH ENDOF
-      euc-jp OF DECODE-EUC-JP ENDOF
+      euc-jp OF [: EUC-JP-STEP ;] EACH ENDOF
       iso-2022-jp OF DECODE-ISO-2022-JP ENDOF
-      shift-jis OF DECODE-SHIFT-JIS ENDOF
+      shift-jis OF [: SHIFT-JIS-STEP ;] EACH ENDOF
       euc-kr OF [: EUC-KR-STEP ;] EACH ENDOF
       replacement OF DECODE-REPLACEMENT ENDOF
       utf-16be OF DECODE-UTF16BE ENDOF
       utf-16le OF DECODE-UTF16LE ENDOF
       x-user-defined OF DECODE-USER-DEFINED ENDOF
    ;MATCH ;
+
+public
+
+\ One leading byte-order mark of UTF-8, UTF-16BE or UTF-16LE is dropped, as
+\ TextDecoder does by default; another encoding's mark is text.
+: DECODE ( str ENCODING:encoding ^VEC:vector<u8> -- ) false DECODE-IN ;
+
+\ DECODE, writing U+FFFD for each of the errors DECODE throws at the first of.
+: DECODE-LOSSY ( str ENCODING:encoding ^VEC:vector<u8> -- ) true DECODE-IN ;
 
 ;package

@@ -1,5 +1,5 @@
 \ iso-2022-jp-test.f - the ISO-2022-JP decoder of
-\ src/lib/encoding/iso-2022-jp.f, in fatal mode.
+\ src/lib/encoding/iso-2022-jp.f, in fatal mode and then in replacement mode.
 \ Run: bin/hb --load src/lib/encoding/iso-2022-jp-test.f
 \ A property decodes drawn characters in each mode against a model; the cases'
 \ expected bytes are written from the Standard and the pinned
@@ -24,14 +24,14 @@ TYPED-VARIABLE IJT-OUT ^VEC:vector<u8>
 : IJT= ( str str -- )
    {: in:str want:str :}
    IJT-OUT @ 0 VEC:RESIZE
-   in IJT-OUT @ DECODE-ISO-2022-JP
+   in IJT-OUT @ false DECODE-ISO-2022-JP
    IJT-OUT @ VEC:BYTES want T$= ;
 
 \ The decoder throws E-DECODE, leaving the bytes appended before.
 : IJT-REJECTS ( str str -- )
    {: in:str want:str :}
    IJT-OUT @ 0 VEC:RESIZE
-   [: in IJT-OUT @ DECODE-ISO-2022-JP ;] E-DECODE TTHROWSQ
+   [: in IJT-OUT @ false DECODE-ISO-2022-JP ;] E-DECODE TTHROWSQ
    IJT-OUT @ VEC:BYTES want T$= ;
 
 \ ---- the decoder against a model of characters ----------------------------
@@ -139,7 +139,7 @@ TYPED-VARIABLE IJT-NOTE ^VEC:vector<u8>
    IJT-IN @ VEC:BYTES {: in:str :}
    in IJT-NOTE-INPUT
    IJT-OUT @ 0 VEC:RESIZE
-   in IJT-OUT @ DECODE-ISO-2022-JP
+   in IJT-OUT @ false DECODE-ISO-2022-JP
    IJT-OUT @ VEC:BYTES IJT-WANT @ VEC:BYTES STR:= ;
 
 : IJT-MODEL ( -- )
@@ -183,6 +183,43 @@ TYPED-VARIABLE IJT-NOTE ^VEC:vector<u8>
    s\" a\x1B(" s" a" IJT-REJECTS                           \ Escape
    s\" a\x1B$" s" a" IJT-REJECTS ;
 
+\ The input in replacement mode, `?` standing for U+FFFD.
+: IJT-REPLACES ( str str -- )
+   {: in:str want:str :}
+   IJT-WANT @ 0 VEC:RESIZE  IJT-OUT @ 0 VEC:RESIZE
+   want STR:LEN 0 ?do
+      want STR:DATA i + c@ {: b:n :}
+      b [char] ? = if $FFFD IJT-S+ else b IJT-WANT @ IJT-C+ then
+   loop
+   in IJT-OUT @ true DECODE-ISO-2022-JP
+   IJT-OUT @ VEC:BYTES IJT-WANT @ VEC:BYTES T$= ;
+
+\ Each state after an error in it. 46 7C is U+65E5.
+: IJT-GOES-ON ( -- )
+   s\" a\x0Eb\x80c" s" a?b?c" IJT-REPLACES                  \ ASCII
+   s\" \x1B(Ja\x0F\x5C" s\" a?\xC2\xA5" IJT-REPLACES       \ Roman
+   s\" \x1B(I\x60\x31" s\" ?\xEF\xBD\xB1" IJT-REPLACES     \ katakana
+   s\" \x1B$B\x20\x46\x7C" s\" ?\xE6\x97\xA5" IJT-REPLACES \ Lead byte
+   s\" \x1B$B\x46\x20\x46\x7C" s\" ?\xE6\x97\xA5" IJT-REPLACES \ Trail byte
+   s\" \x1B$B\x29\x21\x46\x7C" s\" ?\xE6\x97\xA5" IJT-REPLACES
+   s\" \x1B$B\x46\x1B(Ba" s" ?a" IJT-REPLACES
+   s\" \x1B$B\x46" s" ?" IJT-REPLACES ;
+
+\ An escape that selects nothing is read again after its ESC, in the state the
+\ last one selected; a second escape in a row is an error and selects.
+: IJT-ESCAPES-GO-ON ( -- )
+   s\" a\x1BAb" s" a?Ab" IJT-REPLACES                       \ Escape start
+   s\" a\x1B\x1B(J\x5C" s\" a?\xC2\xA5" IJT-REPLACES
+   s\" a\x1B" s" a?" IJT-REPLACES
+   s\" a\x1B(Ab" s" a?(Ab" IJT-REPLACES                     \ Escape
+   s\" a\x1B(\x1B(J\x5C" s\" a?(\xC2\xA5" IJT-REPLACES
+   s\" a\x1B$" s" a?$" IJT-REPLACES
+   s\" \x1B(J\x1BA\x5C" s\" ?A\xC2\xA5" IJT-REPLACES
+   s\" \x1B$B\x1B\x46\x7C" s\" ?\xE6\x97\xA5" IJT-REPLACES
+   s\" \x1B(B\x1B(J\x5C" s\" ?\xC2\xA5" IJT-REPLACES
+   s\" \x1B(B\x1B(J\x1B(Ba" s" ??a" IJT-REPLACES
+   s\" \x1B(J\x80\x1B(Ba" s" ?a" IJT-REPLACES ;
+
 : IJT-MAIN ( -- )
    T-RESET
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW IJT-OUT !
@@ -196,6 +233,8 @@ TYPED-VARIABLE IJT-NOTE ^VEC:vector<u8>
    IJT-DOUBLE-ESCAPES
    IJT-BAD-BYTES
    IJT-CUT-OFF
+   IJT-GOES-ON
+   IJT-ESCAPES-GO-ON
    IJT-NOTE @ VEC:DELETE  IJT-WANT @ VEC:DELETE  IJT-IN @ VEC:DELETE
    IJT-OUT @ VEC:DELETE  NULL-PTR IJT-OUT !
    T-REPORT

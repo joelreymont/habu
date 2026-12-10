@@ -1,13 +1,17 @@
 \ iso-2022-jp.f - the Encoding Standard's ISO-2022-JP decoder, a part of
-\ package ENCODING (src/lib/encoding.f), in fatal mode, as the ISO-2022-JP
-\ table. Its states are the Standard's decoder states, `ended` its finished
-\ and `failed` its first error, whose row throws E-DECODE and leaves what was
-\ appended before. Each IN row's SENSE takes the next byte, as the Standard's
-\ handler is given it, and answers the case the Standard's step switches on;
-\ a line holds that case's effect. Fatal mode returns at an error, so the
-\ Standard's output state, read only after an escape's error, is not kept.
+\ package ENCODING (src/lib/encoding.f), as the ISO-2022-JP table. Its states
+\ are the Standard's decoder states, `ended` its finished, and `resume`, which
+\ takes no byte and goes to the state the Standard's output state names: an
+\ escape selects that state, and an error in one goes back to it. Each other IN
+\ row's SENSE takes the next byte, as the Standard's handler is given it, and
+\ answers the case the Standard's step switches on; a line holds that case's
+\ effect. An error's line runs UNDECODED (src/lib/encoding/fault.f), which
+\ throws E-DECODE in fatal mode, leaving what was appended before, and in
+\ replacement mode writes U+FFFD; its action then gives back the bytes the
+\ Standard restores to its queue.
 \ STORAGE CLASS. CALLER-OWNED: the decoder's record lives for one call.
 
+require src/lib/adt/option.f
 require src/lib/encoding/data.f
 require src/lib/encoding/fault.f
 require src/lib/fsm.f
@@ -17,20 +21,27 @@ require src/lib/vector.f
 package ENCODING
 private
 
+\ What an escape selects, the Standard's decoder output state.
+ENUM jp-set ascii roman katakana jis0208 ;ENUM
+
 \ The input, the cursor, the byte a SENSE took last, the Standard's
-\ ISO-2022-JP leading and output, and the destination.
+\ ISO-2022-JP leading, output and output state, the destination, and whether
+\ the mode is replacement.
 STRUCTURE jp-decoder DERIVE addr
    FIELD text str
    FIELD cursor n
    FIELD byte n
    FIELD lead n
    FIELD output bool
+   FIELD set jp-set
    FIELD out ^VEC:vector<u8>
+   FIELD lossy bool
 ;STRUCTURE
 
 : JP-BYTE@ ( ^jp-decoder -- n ) JP-DECODER-BYTE @ ;
 : JP-LEAD@ ( ^jp-decoder -- n ) JP-DECODER-LEAD @ ;
 : JP-OUTPUT@ ( ^jp-decoder -- bool ) JP-DECODER-OUTPUT @ ;
+: JP-SET@ ( ^jp-decoder -- jp-set ) JP-DECODER-SET @ ;
 
 \ Takes the next byte; false at the input's end.
 : JP-TAKE? ( ^jp-decoder -- bool )
@@ -50,15 +61,15 @@ STRUCTURE jp-decoder DERIVE addr
    {: d :}
    d JP-LEAD@ $21 - 94 * d JP-BYTE@ + $21 - INDEX-JIS0208 @ ;
 
-ENUM jp-state ascii roman katakana lead trail escape-start escape
-   ended failed ;ENUM
+ENUM jp-state ascii roman katakana lead trail escape-start escape resume
+   ended ;ENUM
 ENUM ascii-byte escape text end other ;ENUM
 ENUM roman-byte escape yen overline text end other ;ENUM
 ENUM kana-byte escape kana end other ;ENUM
 ENUM lead-byte escape lead end other ;ENUM
 ENUM trail-byte escape mapped unmapped end other ;ENUM
 ENUM escape-byte intermediate end other ;ENUM
-ENUM designation ascii roman katakana jis0208 repeated end other ;ENUM
+ENUM designation selected repeated end other ;ENUM
 
 \ The senses, one per IN row.
 
@@ -109,26 +120,31 @@ ENUM designation ascii roman katakana jis0208 repeated end other ;ENUM
    b $24 = b $28 = or if construct escape-byte intermediate exit then
    construct escape-byte other ;
 
-\ An escape right after another, with no output between, is `repeated`.
-: JP-SELECTION ( ^jp-decoder designation -- designation )
-   {: d e:designation :}
-   d JP-OUTPUT@ if construct designation repeated else e then ;
+\ What the escape's lead and byte select.
+: JP-SELECTION ( ^jp-decoder -- option<jp-set> )
+   {: d :}
+   d JP-LEAD@ {: lead:n :}
+   d JP-BYTE@ {: b:n :}
+   lead $28 = b $42 = and if construct jp-set ascii OPTION:SOME exit then
+   lead $28 = b $4A = and if construct jp-set roman OPTION:SOME exit then
+   lead $28 = b $49 = and if construct jp-set katakana OPTION:SOME exit then
+   lead $24 = b $40 = b $42 = or and
+   if construct jp-set jis0208 OPTION:SOME exit then
+   OPTION:NONE ;
 
-\ The state the escape's lead and byte select.
+\ Keeps what the escape selects. One right after another, with no output
+\ between, is `repeated`.
 : JP-ESCAPE ( ^jp-decoder -- designation )
    {: d :}
    d JP-TAKE? 0= if construct designation end exit then
-   d JP-LEAD@ {: lead:n :}
-   d JP-BYTE@ {: b:n :}
-   lead $28 = b $42 = and
-   if d construct designation ascii JP-SELECTION exit then
-   lead $28 = b $4A = and
-   if d construct designation roman JP-SELECTION exit then
-   lead $28 = b $49 = and
-   if d construct designation katakana JP-SELECTION exit then
-   lead $24 = b $40 = b $42 = or and
-   if d construct designation jis0208 JP-SELECTION exit then
-   construct designation other ;
+   d JP-SELECTION MATCH option
+      none OF construct designation other ENDOF
+      some OF
+         d JP-DECODER-SET !
+         d JP-OUTPUT@ if construct designation repeated
+         else construct designation selected then
+      ENDOF
+   ;MATCH ;
 
 \ The actions.
 
@@ -157,59 +173,73 @@ ENUM designation ascii roman katakana jis0208 repeated end other ;ENUM
 
 : JP-SELECT ( ^jp-decoder -- ) true swap JP-DECODER-OUTPUT ! ;
 
-: JP-REJECT ( ^jp-decoder -- ) drop E-DECODE throw ;
+\ An error that leaves the output flag, as the second of two escapes does: it
+\ selects all the same.
+: JP-REPEATED ( ^jp-decoder -- )
+   {: d :} d JP-DECODER-OUT @ d JP-DECODER-LOSSY @ UNDECODED ;
+
+: JP-ERROR ( ^jp-decoder -- )
+   {: d :} d JP-REPEATED  false d JP-DECODER-OUTPUT ! ;
+
+\ JP-ERROR with the last byte, or the last two, to be read again.
+: JP-BACK ( ^jp-decoder -- )
+   {: d :} d JP-ERROR  -1 d JP-DECODER-CURSOR +! ;
+: JP-BACK-TWO ( ^jp-decoder -- )
+   {: d :} d JP-ERROR  -2 d JP-DECODER-CURSOR +! ;
 
 FSM:DEFINE ISO-2022-JP ( ^jp-decoder ) jp-state ascii-byte
    IN ascii  JP-ASCII ( ascii-byte )
-      escape  -        >escape-start
-      text    JP-TEXT  >ascii
-      end     -        >ended
-      other   -        >failed
+      escape  -         >escape-start
+      text    JP-TEXT   >ascii
+      end     -         >ended
+      other   JP-ERROR  >ascii
    IN roman  JP-ROMAN ( roman-byte )
       escape    -            >escape-start
       yen       JP-YEN       >roman
       overline  JP-OVERLINE  >roman
       text      JP-TEXT      >roman
       end       -            >ended
-      other     -            >failed
+      other     JP-ERROR     >roman
    IN katakana  JP-KATAKANA ( kana-byte )
-      escape  -        >escape-start
-      kana    JP-KANA  >katakana
-      end     -        >ended
-      other   -        >failed
+      escape  -         >escape-start
+      kana    JP-KANA   >katakana
+      end     -         >ended
+      other   JP-ERROR  >katakana
    IN lead  JP-LEAD ( lead-byte )
       escape  -             >escape-start
       lead    JP-KEEP-LEAD  >trail
       end     -             >ended
-      other   -             >failed
+      other   JP-ERROR      >lead
    IN trail  JP-TRAIL ( trail-byte )
-      escape    -           >failed
+      escape    JP-ERROR    >escape-start
       mapped    JP-JIS0208  >lead
-      unmapped  -           >failed
-      end       -           >failed
-      other     -           >failed
+      unmapped  JP-ERROR    >lead
+      end       JP-ERROR    >lead
+      other     JP-ERROR    >lead
    IN escape-start  JP-ESCAPE-START ( escape-byte )
       intermediate  JP-INTERMEDIATE  >escape
-      end           -                >failed
-      other         -                >failed
+      end           JP-ERROR         >resume
+      other         JP-BACK          >resume
    IN escape  JP-ESCAPE ( designation )
-      ascii     JP-SELECT  >ascii
-      roman     JP-SELECT  >roman
-      katakana  JP-SELECT  >katakana
-      jis0208   JP-SELECT  >lead
-      repeated  -          >failed
-      end       -          >failed
-      other     -          >failed
-   FINAL ended   -
-   FINAL failed  JP-REJECT
+      selected  JP-SELECT    >resume
+      repeated  JP-REPEATED  >resume
+      end       JP-BACK      >resume
+      other     JP-BACK-TWO  >resume
+   IN resume  JP-SET@ ( jp-set )
+      ascii     -  >ascii
+      roman     -  >roman
+      katakana  -  >katakana
+      jis0208   -  >lead
+   FINAL ended  -
 ;DEFINE
 
-: JP-RUN ( str ^VEC:vector<u8> ^jp-decoder -- )
-   {: s:str v:^ d :}
-   s d JP-DECODER-TEXT !  v d JP-DECODER-OUT !
+: JP-RUN ( str ^VEC:vector<u8> bool ^jp-decoder -- )
+   {: s:str v:^ lossy:bool d :}
+   s d JP-DECODER-TEXT !  v d JP-DECODER-OUT !  lossy d JP-DECODER-LOSSY !
+   construct jp-set ascii d JP-DECODER-SET !
    d construct jp-state ascii ISO-2022-JP ;
 
-: DECODE-ISO-2022-JP ( str ^VEC:vector<u8> -- )
+: DECODE-ISO-2022-JP ( str ^VEC:vector<u8> bool -- )
    [type] jp-decoder [: JP-RUN ;] MEM:WITH-RECORD ;
 
 ;package
