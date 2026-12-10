@@ -399,7 +399,9 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" the tokens and spend count every class, cache writes included" T-LABEL
    a AGENT:TURNS 2 T=  a AGENT:INPUT-TOKENS 22 T=
    a AGENT:CACHED-TOKENS 8 T=  a AGENT:OUTPUT-TOKENS 12 T=
-   a AGENT:CACHE-WRITE-TOKENS 3 T=  a AGENT:SPEND TWO-SPEND T= ;
+   a AGENT:CACHE-WRITE-TOKENS 3 T=  a AGENT:SPEND TWO-SPEND T=
+   s" a run that never compacted names no compacting turn" T-LABEL
+   a AGENT:COMPACTED-TURN 0 T= ;
 
 : TWICE ( -- ) s" /two" LIMIT AGENT-OUTCOME:DONE [: TWO-CHECKED ;] RAN ;
 
@@ -470,6 +472,8 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" a turn whose reply compacted says so on its line" T-LABEL
    LINES @ VEC:BYTES SQUEEZE-LINES$ T$=
    a AGENT:TURNS 4 T=
+   s" the agent names the turn whose reply compacted" T-LABEL
+   a AGENT:COMPACTED-TURN 2 T=
    s" the next request sends the system and run texts, then the window from the compaction" T-LABEL
    s" /input/0/content/0/text" THIRD$ S\" \qYou build fetchers.\q" T$=
    s" /input/1/content/0/text" THIRD$ S\" \qPlatform name: Example\q" T$=

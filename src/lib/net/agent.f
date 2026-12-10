@@ -190,6 +190,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD rated n                    \ the short-context rates' index
    FIELD last tally                 \ the last turn
    FIELD own tally                  \ the agent's own turns
+   FIELD compacted n                \ the own turn whose reply last compacted the window, 0 for none
    FIELD workers tally              \ its workers' turns, and their workers'
    FIELD system ^VEC:vector<u8>     \ the text every run of a kind shares
    FIELD part ^VEC:vector<u8>       \ this run's own text
@@ -662,6 +663,7 @@ defer WORKED ( ^agent n -- bool )
 : TURN ( ^agent -- turn-input ) {: a :}
    a SENT 0= if construct turn-input cut exit then
    a TAKEN {: compacted:bool :}
+   compacted if a AGENT-OWN AGENT-TALLY:TURNS @ a AGENT-COMPACTED ! then
    a CALLED? 0= if
       a MESSAGE-TAKEN  compacted a TURN-REPORTED
       construct turn-input message exit
@@ -819,6 +821,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    model PRICED {: k:n :}
    AGENT-MEM-NEW {: a :}
    k a AGENT-RATED !  ctx a AGENT-CTX !  limit a AGENT-LIMIT !
+   0 a AGENT-COMPACTED !
    [: ( str -- ) drop ;] a AGENT-TRANSCRIPT !
    [: a VECTORS-MADE  model effort a CALL-MADE ;] catch {: code:n :}
    code 0<> if a FREED code throw then
@@ -976,6 +979,10 @@ public
 : OUTPUT-TOKENS ( ^agent -- n ) AGENT-OWN AGENT-TALLY:OUTPUT @ ;
 \ The spend so far, in pico-dollars.
 : SPEND ( ^agent -- n ) AGENT-OWN AGENT-TALLY:SPEND @ ;
+
+\ The agent's own turn whose reply last compacted its window, 0 where none
+\ has: from that turn on, the window holds no tool text of a turn before it.
+: COMPACTED-TURN ( ^agent -- n ) AGENT-COMPACTED @ ;
 
 \ What its workers' turns used so far, all together, read until CLOSE.
 : WORKERS ( ^agent -- ^tally ) AGENT-WORKERS ;
