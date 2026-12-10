@@ -18,7 +18,12 @@
 \ a run's calls, answers and ending in order, the last answer of a run its
 \ limit ends and the call of a tool that throws among them; a halt
 \ of the run's task while its call rests leaving CLOSE nothing to throw;
-\ and OPEN's rejections.
+\ a lead and its worker on two models at two efforts, their lines, entries,
+\ tokens and spend told apart; a worker that stops, its reason the lead's
+\ answer, and a second call that succeeds; arguments setup refuses; a limit
+\ the worker reaches, and one the lead's own turn reaches, ending the lead
+\ with no further request; a worker's failed call charged to the lead and
+\ the worker freed; and OPEN's and WORKER+'s rejections.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -153,6 +158,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : DONE-CALL$ ( -- str ) s" done" NO-ARGS$ OUT @ CALLED ;
 : STOP-CALL$ ( -- str ) s" stop" NO-ARGS$ OUT @ CALLED ;
 : NOSUCH-CALL$ ( -- str ) s" nosuch" NO-ARGS$ OUT @ CALLED ;
+: BRIEF-CALL$ ( -- str ) s" brief" LOOK-ARGS$ OUT @ CALLED ;
 : COMPACTED-LOOK$ ( -- str ) s" look" LOOK-ARGS$ OUT @ COMPACTED ;
 : SPILL-CALL$ ( -- str ) s" spill" NO-ARGS$ OUT @ CALLED ;
 
@@ -185,6 +191,18 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : CUTS ( HTTP:request HTTP:response -- )
    swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  TEST-MODEL:CUT! ;
 
+\ The reply of a run's request k when the script's k-th letter is b for
+\ brief, l for look, d for done, s for stop and f for a failed reply.
+: SCRIPTED ( HTTP:request HTTP:response str -- )
+   {: q:HTTP:request r:HTTP:response script:str :}
+   STEP @ {: k:n :}  q SEEN
+   script STR:DATA k + c@ {: c:n :}
+   c [char] b = if r BRIEF-CALL$ TEST-MODEL:OUTPUT! then
+   c [char] l = if r LOOK-CALL$ TEST-MODEL:OUTPUT! then
+   c [char] d = if r DONE-CALL$ TEST-MODEL:OUTPUT! then
+   c [char] s = if r STOP-CALL$ TEST-MODEL:OUTPUT! then
+   c [char] f = if r s" max_output_tokens" TEST-MODEL:INCOMPLETE! then ;
+
 \ look, look in a reply that compacted, look, then done.
 : SQUEEZES ( HTTP:request HTTP:response -- ) {: q:HTTP:request r:HTTP:response :}
    STEP @ {: k:n :}  q SEEN
@@ -202,7 +220,12 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /fails/responses" [: FAILS ;] HTTP:ROUTE
    s" POST" s" /cuts/responses" [: CUTS ;] HTTP:ROUTE
    s" POST" s" /squeezes/responses" [: SQUEEZES ;] HTTP:ROUTE
-   s" POST" s" /spills/responses" [: SPILLS ;] HTTP:ROUTE ;
+   s" POST" s" /spills/responses" [: SPILLS ;] HTTP:ROUTE
+   s" POST" s" /tiers/responses" [: s" bldd" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /again/responses" [: s" bsbdd" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /unfit/responses" [: s" bd" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /broke/responses" [: s" bldd" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /breaks/responses" [: s" bf" SCRIPTED ;] HTTP:ROUTE ;
 
 
 \ ---- the agent ----
@@ -232,15 +255,19 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" done" s" Ends." SCHEMA$ [: DONE ;] AGENT-ENDING:FINISHED a AGENT:TOOL+
    s" stop" s" Halts." SCHEMA$ [: STOP ;] AGENT-ENDING:HALTED a AGENT:TOOL+ ;
 
-\ An agent on gpt-6.1-terra whose calls go to the path on the server.
-: MADE ( str n -- ^AGENT:agent ) {: path:str limit:n :}
-   s" gpt-6.1-terra" s" low" limit CTX AGENT:OPEN {: a :}
+\ The agent's calls sent to the path on the server, and its texts and tools.
+: FITTED ( str ^AGENT:agent -- ) {: path:str a :}
    SB-RESET s" http://127.0.0.1:" SB-APPEND HTTP:PORT FMT:SB-U path SB-APPEND
    SB$ a AGENT:CALL MODEL:BASE-URL!
    s" agent-test" s" key" a AGENT:CALL MODEL:API-KEY!
    s" agent test" a AGENT:PURPOSE!
    SYSTEM$ a AGENT:SYSTEM+  PART$ a AGENT:PART+
-   a TOOLED
+   a TOOLED ;
+
+\ An agent on gpt-6.1-terra whose calls go to the path on the server.
+: MADE ( str n -- ^AGENT:agent ) {: path:str limit:n :}
+   s" gpt-6.1-terra" s" low" limit CTX AGENT:OPEN {: a :}
+   path a FITTED
    a ;
 
 \ The outcome's place in AGENT:outcome, for T=.
@@ -489,6 +516,150 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    [: a AGENT:CLOSE ;] finally ;
 
 
+\ ---- a lead and its worker ----
+
+TYPED-VARIABLE SHARED str           \ the path both agents' calls go to
+variable BRIEF-CTX                  \ the context setup got
+TYPED-VARIABLE BRIEF ^VEC:vector<u8>     \ and its arguments
+TYPED-VARIABLE UNFIT bool           \ whether setup refuses them
+TYPED-VARIABLE WORKER ^AGENT:agent  \ the last worker setup got, for its address
+
+: SETUP ( n str ^AGENT:agent -- bool str ) {: ctx:n args:str w :}
+   w WORKER !  ctx BRIEF-CTX !  BRIEF @ EMPTIED  args BRIEF @ VEC:APPEND
+   UNFIT @ if false s" the brief names no site" exit then
+   SHARED @ w FITTED
+   true s" " ;
+
+\ The worker's own last text, which must reach the lead before it closes.
+: JUDGED ( n AGENT:outcome ^AGENT:agent -- bool str ) {: ctx:n ended w :}
+   ended MATCH AGENT:outcome
+      done OF true w AGENT:LAST-ANSWER ENDOF
+      stopped OF false w AGENT:LAST-ANSWER ENDOF
+      limited OF false s" out of money" ENDOF
+   ;MATCH ;
+
+\ A lead on gpt-6-sol at high whose brief tool runs a gpt-6.1-terra at low.
+: LEAD ( str n bool -- ^AGENT:agent ) {: path:str limit:n unfit:bool :}
+   FRESH  path SHARED !  unfit UNFIT !
+   s" gpt-6-sol" s" high" limit CTX AGENT:OPEN {: a :}
+   path a FITTED
+   s" brief" s" Briefs." SCHEMA$ s" gpt-6.1-terra" s" low"
+   [: SETUP ;] [: JUDGED ;] a AGENT:WORKER+
+   [: ENTER ;] a AGENT:TRANSCRIPT!
+   a ;
+
+: LED ( str n bool AGENT:outcome [ ^AGENT:agent -- ] -- )
+   {: path:str limit:n unfit:bool want check :}
+   path limit unfit LEAD {: a :}
+   [: a [: REPORT ;] AGENT:RUN want ANSWERED  a check execute ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+\ The request's model and effort are those wanted.
+: ASKED ( ^VEC:vector<u8> str str -- ) {: q:^ model:str effort:str :}
+   q VEC:BYTES s" /model" AT$ model T$=
+   q VEC:BYTES s" /reasoning/effort" AT$ effort T$= ;
+
+: SOL-ASKED ( ^VEC:vector<u8> -- ) S\" \qgpt-6-sol\q" S\" \qhigh\q" ASKED ;
+: TERRA-ASKED ( ^VEC:vector<u8> -- )
+   S\" \qgpt-6.1-terra\q" S\" \qlow\q" ASKED ;
+
+\ 7 input, 4 cached and 6 output tokens, in pico-dollars.
+74800000 constant SOL-TURN
+37200000 constant TERRA-TURN
+
+: TIER-LINES$ ( -- str )
+   S\" brief: turn 1 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nbrief: turn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nbrief: done after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\nturn 1 brief: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nturn 2 done: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000149 spent\ndone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000149 spent; its workers 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent; $0.000224 in all\n" ;
+
+: TIER-ENTRIES$ ( -- str )
+   S\" {\qturn\q:1,\qtool\q:\qbrief\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qworker\q:\qbrief\q,\qturn\q:1,\qtool\q:\qlook\q,\qarguments\q:\q{\\\qq\\\q:\\\qx\\\q}\q}\n{\qworker\q:\qbrief\q,\qturn\q:1,\qanswer\q:\qseen x\q}\n{\qworker\q:\qbrief\q,\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qworker\q:\qbrief\q,\qturn\q:2,\qanswer\q:\qbuilt\q}\n{\qworker\q:\qbrief\q,\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent\q}\n{\qturn\q:1,\qanswer\q:\qbuilt\q}\n{\qturn\q:2,\qtool\q:\qdone\q,\qarguments\q:\q{}\q}\n{\qturn\q:2,\qanswer\q:\qbuilt\q}\n{\qended\q:\qdone after 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000149 spent; its workers 2 turns: 22 input, 8 cached, 0 cache-write, 12 output tokens, $0.000074 spent; $0.000224 in all\q}\n" ;
+
+: TIERS-COUNTED ( ^AGENT:agent -- ) {: a :}
+   s" the agent's words count its own turns" T-LABEL
+   a AGENT:TURNS 2 T=  a AGENT:INPUT-TOKENS 22 T=
+   a AGENT:SPEND SOL-TURN 2 * T=
+   s" WORKERS counts the workers'" T-LABEL
+   a AGENT:WORKERS {: t :}
+   t AGENT-TALLY:TURNS @ 2 T=  t AGENT-TALLY:INPUT @ 22 T=
+   t AGENT-TALLY:CACHED @ 8 T=  t AGENT-TALLY:WRITTEN @ 0 T=
+   t AGENT-TALLY:OUTPUT @ 12 T=  t AGENT-TALLY:SPEND @ TERRA-TURN 2 * T= ;
+
+: TIERS-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" each request carries its own agent's model and effort" T-LABEL
+   FIRST-SENT @ SOL-ASKED  SECOND-SENT @ TERRA-ASKED
+   THIRD-SENT @ TERRA-ASKED  FOURTH-SENT @ SOL-ASKED
+   s" setup and the worker's tools see the lead's context" T-LABEL
+   BRIEF-CTX @ CTX T=  SEEN-CTX @ CTX T=
+   s" setup sees the call's arguments" T-LABEL
+   BRIEF @ VEC:BYTES S\" {\qq\q:\qx\q}" T$=
+   s" the worker's answer is the lead's call's output" T-LABEL
+   FOURTH-SENT @ s" /input/4/output" STRING-AT s" built" T$=
+   s" a worker's lines name its tool" T-LABEL
+   LINES @ VEC:BYTES TIER-LINES$ T$=
+   s" a worker's entries stand between its call and the answer" T-LABEL
+   ENTRIES @ VEC:BYTES TIER-ENTRIES$ T$=
+   a TIERS-COUNTED ;
+
+: TIERED ( -- )
+   s" /tiers" LIMIT false AGENT-OUTCOME:DONE [: TIERS-CHECKED ;] LED ;
+
+: AGAIN-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" a stopped worker's reason reaches the lead" T-LABEL
+   THIRD-SENT @ s" /input/4/output" STRING-AT s" no account here" T$=
+   s" a second call runs a new worker, and its success goes on" T-LABEL
+   FOURTH-SENT @ TERRA-ASKED
+   FOURTH-SENT @ s" /input/2" STRING-AT s" " T$=
+   ENTRIES @ VEC:BYTES S\" {\qturn\q:2,\qanswer\q:\qbuilt\q}\n" STR:CONTAINS? TTRUE
+   STEP @ 5 T=  a AGENT:TURNS 3 T=
+   a AGENT:WORKERS AGENT-TALLY:TURNS @ 2 T= ;
+
+: REBRIEFED ( -- )
+   s" /again" LIMIT false AGENT-OUTCOME:DONE [: AGAIN-CHECKED ;] LED ;
+
+: UNFIT-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" arguments setup refuses are answered with its text" T-LABEL
+   SECOND-SENT @ s" /input/4/output" STRING-AT s" the brief names no site" T$=
+   s" and no worker runs" T-LABEL
+   SECOND-SENT @ SOL-ASKED  STEP @ 2 T=
+   a AGENT:WORKERS AGENT-TALLY:TURNS @ 0 T= ;
+
+: UNFITTED ( -- )
+   s" /unfit" LIMIT true AGENT-OUTCOME:DONE [: UNFIT-CHECKED ;] LED ;
+
+: BROKE-LINES$ ( -- str )
+   S\" brief: turn 1 look: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent\nbrief: limited after 1 turns: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent of the $0.000025 limit\nturn 1 brief: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent\nlimited after 1 turns: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000074 spent; its workers 1 turns: 11 input, 4 cached, 0 cache-write, 6 output tokens, $0.000037 spent; $0.000112 in all of the $0.000100 limit\n" ;
+
+: BROKE-CHECKED ( ^AGENT:agent -- ) drop
+   s" a limit the worker reaches ends the lead with no further request" T-LABEL
+   STEP @ 2 T=
+   LINES @ VEC:BYTES BROKE-LINES$ T$=
+   ENTRIES @ VEC:BYTES S\" {\qturn\q:1,\qanswer\q:\qout of money\q}\n"
+   STR:CONTAINS? TTRUE ;
+
+: SPENT-CHECKED ( ^AGENT:agent -- ) {: a :}
+   s" a lead whose own turn reaches the limit runs no worker" T-LABEL
+   STEP @ 1 T=  a AGENT:WORKERS AGENT-TALLY:TURNS @ 0 T= ;
+
+: BROKE ( -- )
+   s" /broke" 100 false AGENT-OUTCOME:LIMITED [: BROKE-CHECKED ;] LED
+   s" /broke" 1 false AGENT-OUTCOME:LIMITED [: SPENT-CHECKED ;] LED ;
+
+: BREAKS ( -- )
+   s" a worker's failed call throws from the lead's RUN, charged" T-LABEL
+   s" /breaks" LIMIT false LEAD {: a :}
+   [: [: a [: REPORT ;] AGENT:RUN drop ;] MODEL:E-INCOMPLETE TTHROWSQ
+      a AGENT:SPEND SOL-TURN T=
+      a AGENT:WORKERS AGENT-TALLY:INPUT @ 11 T=
+      a AGENT:WORKERS AGENT-TALLY:SPEND @ TERRA-TURN T= ;]
+   [: a AGENT:CLOSE ;] finally ;
+
+\ The heap gives an address out again only once it was freed, so a later
+\ worker at the first one's shows that one freed, its call before it.
+: BREAKS-FREED ( -- )
+   BREAKS  WORKER @ {: first :}
+   false 8 0 ?do BREAKS  WORKER @ first = or loop
+   s" the worker of a failed call is freed" T-LABEL TTRUE ;
+
+
 \ ---- a halt while the call rests ----
 
 $10000 TASK:TASK RUN-TASK
@@ -523,13 +694,19 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
 : REFUSED ( -- )
    s" OPEN rejects a model with no price and a limit not above zero" T-LABEL
    [: s" gpt-x" s" low" LIMIT CTX AGENT:OPEN AGENT:CLOSE ;] AGENT:E-PRICE TTHROWSQ
-   [: s" gpt-6-sol" s" low" 0 CTX AGENT:OPEN AGENT:CLOSE ;] AGENT:E-LIMIT TTHROWSQ ;
+   [: s" gpt-6-sol" s" low" 0 CTX AGENT:OPEN AGENT:CLOSE ;] AGENT:E-LIMIT TTHROWSQ
+   s" WORKER+ rejects a model with no price" T-LABEL
+   s" /tiers" LIMIT false LEAD {: a :}
+   [: [: s" more" s" Briefs." SCHEMA$ s" gpt-x" s" low"
+         [: SETUP ;] [: JUDGED ;] a AGENT:WORKER+ ;] AGENT:E-PRICE TTHROWSQ ;]
+   [: a AGENT:CLOSE ;] finally ;
 
 : MADE-ALL ( -- )
    BYTES-NEW FIRST-SENT !  BYTES-NEW SECOND-SENT !  BYTES-NEW LINES !
    BYTES-NEW SEEN-ARGS !  BYTES-NEW OUT !  BYTES-NEW ABOUT !
    BYTES-NEW THIRD-SENT !  BYTES-NEW FOURTH-SENT !
-   BYTES-NEW SPILT !  BYTES-NEW GOT !  BYTES-NEW ENTRIES ! ;
+   BYTES-NEW SPILT !  BYTES-NEW GOT !  BYTES-NEW ENTRIES !
+   BYTES-NEW BRIEF ! ;
 
 : CASES ( -- )
    MADE-ALL
@@ -537,7 +714,8 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    [: ROUTES
       SERVER-CONFIG HTTP:START
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
-      SPILLED WHOLE CUT-SHORT THROWN HALTED REFUSED
+      SPILLED WHOLE CUT-SHORT THROWN
+      TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED HALTED REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

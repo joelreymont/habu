@@ -23,6 +23,16 @@
 \ {"turn":N,"tool":"...","arguments":"..."} before the call's tool runs, the
 \ arguments the string the model wrote; {"turn":N,"answer":"..."} with the
 \ tool's text as the window took it; {"ended":"..."} with the ending's line.
+\ WORKER+ adds a tool whose body is another agent, so that one model, the
+\ lead, can brief a second and judge its work. Each call of it opens a
+\ worker of the tool's own model and effort, with the lead's context and
+\ what is left of its limit, has the caller's setup give it its texts,
+\ tools and call settings, runs it to its outcome, has the caller's answer
+\ turn that into the call's answer, and closes it. A worker's lines go to
+\ the lead's report word after the tool's name, "NAME: turn 1 ...", and its
+\ entries to the lead's transcript word, opening with "worker":"NAME". Its
+\ turns and tokens are charged to the lead's WORKERS as they are spent, and
+\ the limit holds the lead's own spend and theirs together.
 \ The provider compacts a request whose input passes LONG-LINE less
 \ TEXT-CAP: its reply opens with a compaction item, which carries the
 \ window before it, so the window keeps that item and what follows it, the
@@ -36,7 +46,7 @@
 \ Test: src/lib/net/agent-test.f.
 \ STORAGE CLASS. CALLER-OWNED: an agent and everything it holds, its call,
 \ texts and tools copied in, from OPEN to CLOSE. PROCESS-WIDE: the rate
-\ table, written at load.
+\ table and the word a worker's call runs, written at load.
 require src/lib/error.f
 require src/lib/string.f
 require src/lib/fmt.f
@@ -120,37 +130,49 @@ STRUCTURE rates DERIVE addr
    m s" gpt-6-astra" STR:= if 4 exit then
    -1 ;
 
-\ A tool: where its name, description and argument schema end in the agent's
-\ texts, each from where the one before ends; its body; its success's ending.
-STRUCTURE tool DERIVE addr
+public
+
+\ What some turns used.
+STRUCTURE tally DERIVE addr
+   FIELD turns n
+   FIELD input n                    \ tokens
+   FIELD cached n                   \ input tokens read from the cache
+   FIELD written n                  \ input tokens written to it
+   FIELD output n                   \ tokens
+   FIELD spend n                    \ pico-dollars
+;STRUCTURE
+
+MUTUAL tool agent
+\ A tool: where its name, description and argument schema, and a worker
+\ tool's model and effort, end in the agent's texts, each from where the one
+\ before ends; then its body and its success's ending, or for a worker tool,
+\ whose success leads to more turns, its setup and answer.
+STRUCTURE tool OPAQUE DERIVE addr
    FIELD from n
    FIELD name-end n
    FIELD about-end n
    FIELD schema-end n
+   FIELD model-end n
+   FIELD effort-end n
+   FIELD works bool                 \ whether it is a worker tool
    FIELD body [ n str -- bool str ]
    FIELD ends ending
+   FIELD setup [ n str ^agent -- bool str ]
+   FIELD answer [ n outcome ^agent -- bool str ]
 ;STRUCTURE
-
-public
-
 STRUCTURE agent OPAQUE DERIVE addr
    FIELD call ^MODEL:call
    FIELD ctx n                      \ the caller's, given to each tool body
    FIELD report [ str -- ]          \ RUN's caller's, given each line
    FIELD transcript [ str -- ]      \ the caller's, given each entry
    FIELD ended outcome              \ the run's, set by its ending
-   FIELD turns n
+   FIELD lead nullable<agent>       \ the agent a worker works for
+   FIELD mark ^VEC:vector<u8>       \ a worker's tool's name, empty for no worker
    FIELD limit n                    \ pico-dollars
    FIELD rated n                    \ the short-context rates' index
-   FIELD input n                    \ the turns' tokens of each class
-   FIELD cached n
-   FIELD written n
-   FIELD output n
-   FIELD spend n                    \ pico-dollars
-   FIELD last-input n               \ the last turn's tokens
-   FIELD last-cached n
-   FIELD last-written n
-   FIELD last-output n
+   FIELD last tally                 \ the last turn
+   FIELD own tally                  \ the agent's own turns
+   FIELD workers tally              \ its workers' turns, and their workers'
    FIELD system ^VEC:vector<u8>     \ the text every run of a kind shares
    FIELD part ^VEC:vector<u8>       \ this run's own text
    FIELD purpose ^VEC:vector<u8>    \ what each send is for
@@ -158,7 +180,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD tools ^VEC:vector<tool>
    FIELD items ^VEC:vector<u8>      \ the window's items, end to end
    FIELD ends ^VEC:vector<n>        \ each item's end in items
-   FIELD item ^VEC:vector<u8>       \ an item, the tools or an entry being written
+   FIELD item ^VEC:vector<u8>       \ an item, the tools, an entry or a worker's line
    FIELD tool ^VEC:vector<u8>       \ the last function call's name,
    FIELD call-id ^VEC:vector<u8>    \ its id
    FIELD args ^VEC:vector<u8>       \ and its arguments
@@ -168,6 +190,7 @@ STRUCTURE agent OPAQUE DERIVE addr
    FIELD line ^VEC:vector<u8>       \ a line for report
    FIELD jw JSON:writer
 ;STRUCTURE
+;MUTUAL
 
 private
 
@@ -229,6 +252,14 @@ HEAP CALL-MEM MODEL:call
    a k TOOL-OF {: t :}
    a t TOOL-ABOUT-END @ t TOOL-SCHEMA-END @ TEXT-AT ;
 
+: MODEL$ ( ^agent n -- str ) {: a k:n :}
+   a k TOOL-OF {: t :}
+   a t TOOL-SCHEMA-END @ t TOOL-MODEL-END @ TEXT-AT ;
+
+: EFFORT$ ( ^agent n -- str ) {: a k:n :}
+   a k TOOL-OF {: t :}
+   a t TOOL-MODEL-END @ t TOOL-EFFORT-END @ TEXT-AT ;
+
 \ The index of the agent's tool so named, -1 for none.
 : TOOL-INDEX ( str ^agent -- n ) {: s:str a :}
    a TOOL-COUNT 0 ?do
@@ -259,9 +290,14 @@ HEAP CALL-MEM MODEL:call
 
 \ ---- the transcript ----
 
-\ An entry of the transcript, one JSON object, opened in the item vector.
+: MARK$ ( ^agent -- str ) AGENT-MARK @ VEC:BYTES ;
+
+\ An entry of the transcript, one JSON object, opened in the item vector,
+\ a worker's with its mark.
 : ENTRY ( ^agent -- ^JSON:writer ) {: a :}
-   a AGENT-JW a AGENT-ITEM @ JSON:OPEN JSON:WRITE-OBJECT-START ;
+   a AGENT-JW a AGENT-ITEM @ JSON:OPEN JSON:WRITE-OBJECT-START
+   a MARK$ STR:LEN 0= if exit then
+   s" worker" a MARK$ JSON:WRITE-FIELD-S JSON:WRITE-COMMA ;
 
 \ The entry ended and handed to the transcript's word.
 : ENTERED ( ^JSON:writer ^agent -- ) {: a :}
@@ -269,7 +305,7 @@ HEAP CALL-MEM MODEL:call
    a AGENT-ITEM @ VEC:BYTES a AGENT-TRANSCRIPT @ execute ;
 
 : TURN-ENTRY ( ^agent -- ^JSON:writer ) {: a :}
-   a ENTRY s" turn" a AGENT-TURNS @ JSON:WRITE-FIELD-U JSON:WRITE-COMMA ;
+   a ENTRY s" turn" a AGENT-OWN AGENT-TALLY:TURNS @ JSON:WRITE-FIELD-U JSON:WRITE-COMMA ;
 
 : CALL-ENTERED ( ^agent -- ) {: a :}
    a TURN-ENTRY
@@ -358,23 +394,45 @@ HEAP CALL-MEM MODEL:call
    w30 r RATES-WRITE-30M @ * +  w12 r RATES-WRITE-12H @ * +
    out r RATES-OUTPUT @ * + ;
 
-: TALLIED ( n n n n ^agent -- ) {: in:n ca:n w:n out:n a :}
-   in a AGENT-LAST-INPUT !  ca a AGENT-LAST-CACHED !
-   w a AGENT-LAST-WRITTEN !  out a AGENT-LAST-OUTPUT !
-   in a AGENT-INPUT +!  ca a AGENT-CACHED +!
-   w a AGENT-WRITTEN +!  out a AGENT-OUTPUT +! ;
-
-\ The last turn's tokens added to the agent's and their price to its spend.
-: CHARGED ( ^agent -- ) {: a :}
+\ The last reply's turn, its tokens and their price, as the last tally.
+: METERED ( ^agent -- ) {: a :}
    a AGENT-CALL @ {: c :}
    c MODEL:INPUT-TOKENS {: in:n :}
    c MODEL:CACHED-TOKENS {: ca:n :}
    c MODEL:CACHE-WRITE-30M-TOKENS WRITES {: w30:n :}
    c MODEL:CACHE-WRITE-12H-TOKENS WRITES {: w12:n :}
    c MODEL:OUTPUT-TOKENS {: out:n :}
-   in ca w30 w12 + out a TALLIED
+   a AGENT-LAST {: t :}
+   1 t AGENT-TALLY:TURNS !
+   in t AGENT-TALLY:INPUT !  ca t AGENT-TALLY:CACHED !
+   w30 w12 + t AGENT-TALLY:WRITTEN !  out t AGENT-TALLY:OUTPUT !
    in ca - w30 - w12 - ca w30 w12 out a in BILLED PRICE
-   a AGENT-SPEND +! ;
+   t AGENT-TALLY:SPEND ! ;
+
+\ The first tally added to the second.
+: TALLIED ( ^tally ^tally -- ) {: t sum :}
+   t AGENT-TALLY:TURNS @ sum AGENT-TALLY:TURNS +!
+   t AGENT-TALLY:INPUT @ sum AGENT-TALLY:INPUT +!
+   t AGENT-TALLY:CACHED @ sum AGENT-TALLY:CACHED +!
+   t AGENT-TALLY:WRITTEN @ sum AGENT-TALLY:WRITTEN +!
+   t AGENT-TALLY:OUTPUT @ sum AGENT-TALLY:OUTPUT +!
+   t AGENT-TALLY:SPEND @ sum AGENT-TALLY:SPEND +! ;
+
+\ A worker's turn added to its lead's workers, and on to that one's lead.
+: LEAD-CHARGED ( ^tally nullable<agent> -- )
+   MATCH nullable
+      none OF drop ENDOF
+      some OF {: t lead :}
+         t lead AGENT-WORKERS TALLIED
+         t lead AGENT-LEAD @ RECURSE
+      ENDOF
+   ;MATCH ;
+
+\ The last turn added to the agent's own and to the leads' above it.
+: CHARGED ( ^agent -- ) {: a :}
+   a METERED
+   a AGENT-LAST a AGENT-OWN TALLIED
+   a AGENT-LAST a AGENT-LEAD @ LEAD-CHARGED ;
 
 \ The purpose set for the call's next request.
 : PURPOSED ( ^agent -- ) {: a :}
@@ -441,44 +499,66 @@ HEAP CALL-MEM MODEL:call
    a TOOL-COUNT 0 ?do s"  " a SAID a i NAME$ a SAID loop
    false a TEXT$ ;
 
+\ Tool k's worker opened, run and closed, and its answer appended as the
+\ call's; answers whether the call succeeded. A worker runs the turns that
+\ call this, so it is defined after them.
+defer WORKED ( ^agent n -- bool )
+
+\ Tool k run and its text appended; answers whether it succeeded.
+: BODY-RUN ( ^agent n -- bool ) {: a k:n :}
+   a k TOOL-OF TOOL-WORKS @ if a k WORKED exit then
+   a AGENT-CTX @ a AGENT-ARGS @ VEC:BYTES
+   a k TOOL-OF TOOL-BODY @ execute  a ANSWERED ;
+
 \ The call's tool run and its text appended: the tool's ending when it
 \ succeeds, else more.
 : TOOL-RUN ( ^agent -- ending ) {: a :}
    a AGENT-TOOL @ VEC:BYTES a TOOL-INDEX {: k:n :}
    k 0< if a UNKNOWN a ANSWERED drop construct ending more exit then
-   a AGENT-CTX @ a AGENT-ARGS @ VEC:BYTES
-   a k TOOL-OF TOOL-BODY @ execute
-   a ANSWERED if a k TOOL-OF TOOL-ENDS @ else construct ending more then ;
+   a k BODY-RUN if a k TOOL-OF TOOL-ENDS @ else construct ending more then ;
 
 : LINE-NEW ( ^agent -- ^VEC:vector<u8> ) AGENT-LINE @ dup EMPTIED ;
-: REPORTED ( ^agent -- ) {: a :}
-   a AGENT-LINE @ VEC:BYTES a AGENT-REPORT @ execute ;
 
-\ Tokens of input, cached input, input written to the cache and output.
-: TOKENS+ ( n n n n ^VEC:vector<u8> -- )
-   {: in:n ca:n w:n out:n v:^ :}
-   in FMT:INT$ v VEC:APPEND s"  input, " v VEC:APPEND
-   ca FMT:INT$ v VEC:APPEND s"  cached, " v VEC:APPEND
-   w FMT:INT$ v VEC:APPEND s"  cache-write, " v VEC:APPEND
-   out FMT:INT$ v VEC:APPEND s"  output tokens, " v VEC:APPEND ;
+\ The line, a worker's after its mark.
+: LINE$ ( ^agent -- str ) {: a :}
+   a MARK$ STR:LEN 0= if a AGENT-LINE @ VEC:BYTES exit then
+   a AGENT-ITEM @ {: v:^ :}
+   v EMPTIED  a MARK$ v VEC:APPEND  s" : " v VEC:APPEND
+   a AGENT-LINE @ VEC:BYTES v VEC:APPEND
+   v VEC:BYTES ;
 
-\ The last call's tokens and the spend so far.
-: LAST-SPENT+ ( ^agent ^VEC:vector<u8> -- ) {: a v:^ :}
-   a AGENT-LAST-INPUT @ a AGENT-LAST-CACHED @
-   a AGENT-LAST-WRITTEN @ a AGENT-LAST-OUTPUT @ v TOKENS+
-   a AGENT-SPEND @ v DOLLARS+ s"  spent" v VEC:APPEND ;
+: REPORTED ( ^agent -- ) dup LINE$ swap AGENT-REPORT @ execute ;
 
-\ The turn's line, which says whether its reply compacted.
+\ The tally's tokens of input, cached input, input written to the cache and
+\ output.
+: TOKENS+ ( ^tally ^VEC:vector<u8> -- ) {: t v:^ :}
+   t AGENT-TALLY:INPUT @ FMT:INT$ v VEC:APPEND s"  input, " v VEC:APPEND
+   t AGENT-TALLY:CACHED @ FMT:INT$ v VEC:APPEND s"  cached, " v VEC:APPEND
+   t AGENT-TALLY:WRITTEN @ FMT:INT$ v VEC:APPEND
+   s"  cache-write, " v VEC:APPEND
+   t AGENT-TALLY:OUTPUT @ FMT:INT$ v VEC:APPEND
+   s"  output tokens, " v VEC:APPEND ;
+
+: SPENT+ ( ^tally ^VEC:vector<u8> -- ) {: t v:^ :}
+   t AGENT-TALLY:SPEND @ v DOLLARS+  s"  spent" v VEC:APPEND ;
+
+\ The turn's line: its tokens, the agent's own spend so far and whether the
+\ reply compacted.
 : TURN-REPORTED ( bool ^agent -- ) {: compacted:bool a :}
    a LINE-NEW {: v:^ :}
-   s" turn " v VEC:APPEND a AGENT-TURNS @ FMT:INT$ v VEC:APPEND
+   s" turn " v VEC:APPEND a AGENT-OWN AGENT-TALLY:TURNS @ FMT:INT$ v VEC:APPEND
    s"  " v VEC:APPEND a AGENT-TOOL @ VEC:BYTES v VEC:APPEND
    compacted if s" , compacted" v VEC:APPEND then
    s" : " v VEC:APPEND
-   a v LAST-SPENT+
+   a AGENT-LAST v TOKENS+  a AGENT-OWN v SPENT+
    a REPORTED ;
 
-: LIMITED? ( ^agent -- bool ) dup AGENT-SPEND @ swap AGENT-LIMIT @ >= ;
+\ The agent's own spend and its workers', which the limit holds together.
+: WHOLE-SPEND ( ^agent -- n ) {: a :}
+   a AGENT-OWN AGENT-TALLY:SPEND @  a AGENT-WORKERS AGENT-TALLY:SPEND @ + ;
+
+: LEFT ( ^agent -- n ) dup AGENT-LIMIT @ swap WHOLE-SPEND - ;
+: LIMITED? ( ^agent -- bool ) LEFT 0 <= ;
 
 \ More turns, spent once the spend reaches the limit.
 : GOING ( ^agent -- turn-input ) {: a :}
@@ -494,7 +574,6 @@ HEAP CALL-MEM MODEL:call
    ;MATCH ;
 
 : TURN ( ^agent -- turn-input ) {: a :}
-   1 a AGENT-TURNS +!
    a SENT  a TAKEN {: compacted:bool :}
    a CALL-ENTERED
    a TOOL-RUN  compacted a TURN-REPORTED  a SENSED ;
@@ -502,15 +581,23 @@ HEAP CALL-MEM MODEL:call
 \ The ending's line entered in the transcript and reported.
 : END-REPORTED ( ^agent -- ) dup ENDING-ENTERED REPORTED ;
 
-\ The ending's line: what ended the run, then its turns, tokens and spend.
+\ The tally's turns, tokens and spend.
+: TALLY+ ( ^tally ^VEC:vector<u8> -- ) {: t v:^ :}
+   t AGENT-TALLY:TURNS @ FMT:INT$ v VEC:APPEND  s"  turns: " v VEC:APPEND
+   t v TOKENS+  t v SPENT+ ;
+
+\ The workers' tally and the whole spend, when a worker took a turn.
+: WORKERS+ ( ^agent ^VEC:vector<u8> -- ) {: a v:^ :}
+   a AGENT-WORKERS AGENT-TALLY:TURNS @ 0= if exit then
+   s" ; its workers " v VEC:APPEND  a AGENT-WORKERS v TALLY+
+   s" ; " v VEC:APPEND  a WHOLE-SPEND v DOLLARS+  s"  in all" v VEC:APPEND ;
+
+\ The ending's line: what ended the run, then its turns, tokens and spend,
+\ and its workers'.
 : ENDED ( str ^agent -- ) {: what:str a :}
    a LINE-NEW {: v:^ :}
    what v VEC:APPEND s"  after " v VEC:APPEND
-   a AGENT-TURNS @ FMT:INT$ v VEC:APPEND
-   s"  turns: " v VEC:APPEND
-   a AGENT-INPUT @ a AGENT-CACHED @
-   a AGENT-WRITTEN @ a AGENT-OUTPUT @ v TOKENS+
-   a AGENT-SPEND @ v DOLLARS+ s"  spent" v VEC:APPEND ;
+   a AGENT-OWN v TALLY+  a v WORKERS+ ;
 
 : DONE-ENDED ( ^agent -- ) {: a :}
    construct outcome done a AGENT-ENDED !
@@ -560,6 +647,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    E-LIMIT REASON:STOP ;
 
 : VECTORS-MADE ( ^agent -- ) {: a :}
+   BYTES-NEW a AGENT-MARK !
    BYTES-NEW a AGENT-SYSTEM !  BYTES-NEW a AGENT-PART !
    BYTES-NEW a AGENT-PURPOSE !  BYTES-NEW a AGENT-TEXTS !
    TOOLS-NEW a AGENT-TOOLS !
@@ -584,6 +672,7 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
 
 \ The agent's vectors freed.
 : VECTORS-FREED ( ^agent -- ) {: a :}
+   a AGENT-MARK @ GONE
    a AGENT-SYSTEM @ GONE  a AGENT-PART @ GONE
    a AGENT-PURPOSE @ GONE  a AGENT-TEXTS @ GONE
    a AGENT-TOOLS @ GONE
@@ -622,24 +711,97 @@ FSM:DEFINE TURNING ( ^agent ) stage turn-input
    s STR:LEN 0<> if s c MODEL:CACHE-SYSTEM! then
    a TOOLS$ c MODEL:TOOLS! ;
 
+\ The model's index in the rate table; one with no price is E-PRICE.
+: PRICED ( str -- n ) {: model:str :}
+   model RATED  dup 0< if model PRICE-REFUSED then ;
+
+\ An agent of the model, effort, limit in pico-dollars and context.
+: MADE ( str str n n -- ^agent )
+   {: model:str effort:str limit:n ctx:n :}
+   model PRICED {: k:n :}
+   AGENT-MEM-NEW {: a :}
+   k a AGENT-RATED !  ctx a AGENT-CTX !  limit a AGENT-LIMIT !
+   [: ( str -- ) drop ;] a AGENT-TRANSCRIPT !
+   [: a VECTORS-MADE  model effort a CALL-MADE ;] catch {: code:n :}
+   code 0<> if a FREED code throw then
+   a ;
+
+\ The agent's turns run to their outcome.
+: RAN ( ^agent -- outcome ) {: a :}
+   a PREPARED
+   a construct stage asking TURNING
+   a AGENT-ENDED @ ;
+
+
+\ ---- a worker ----
+
+\ The worker's mark: tool k's name, after the lead's own mark if it has one.
+: MARKED ( ^agent n ^agent -- ) {: a k:n w :}
+   w AGENT-MARK @ {: v:^ :}
+   a MARK$ STR:LEN 0<> if a MARK$ v VEC:APPEND s" : " v VEC:APPEND then
+   a k NAME$ v VEC:APPEND ;
+
+\ The worker of tool k put under the lead, which its turns, lines and
+\ entries go to.
+: JOINED ( ^agent n ^agent -- ) {: a k:n w :}
+   a NULLABLE:SOME w AGENT-LEAD !
+   a AGENT-REPORT @ w AGENT-REPORT !
+   a AGENT-TRANSCRIPT @ w AGENT-TRANSCRIPT !
+   a k w MARKED ;
+
+\ The worker given what the call asks by tool k's setup, which answers
+\ false and a text when it refuses the arguments.
+: SET-UP ( ^agent n ^agent -- bool str ) {: a k:n w :}
+   a AGENT-CTX @ a AGENT-ARGS @ VEC:BYTES w
+   a k TOOL-OF TOOL-SETUP @ execute ;
+
+\ The worker set up, joined to the lead and run, and tool k's answer of its
+\ outcome, or setup's refusal.
+: WORKER-RUN ( ^agent n ^agent -- bool str ) {: a k:n w :}
+   a k w SET-UP {: ok:bool why:str :}
+   ok 0= if false why exit then
+   a k w JOINED
+   a AGENT-CTX @ w RAN w
+   a k TOOL-OF TOOL-ANSWER @ execute ;
+
+\ WORKED's body. The answer is appended before the worker closes, as its
+\ text may be the worker's. A lead whose own turn reached the limit has
+\ nothing to give a worker.
+: WORKER-CALLED ( ^agent n -- bool ) {: a k:n :}
+   a LIMITED? if
+      false s" the spending limit is reached; no worker ran" a ANSWERED exit
+   then
+   a k MODEL$ a k EFFORT$ a LEFT a AGENT-CTX @ MADE {: w :}
+   [: a k w WORKER-RUN a ANSWERED ;] [: w FREED ;] finally ;
+
+: WORKED! ( -- ) [: WORKER-CALLED ;] is WORKED ;
+WORKED!
+
+
+\ ---- adding a tool ----
+
+\ A tool of the name, description and schema, copied, pushed on the agent's.
+: TOOL-NEW ( str str str ^agent -- ^tool )
+   {: name:str about:str schema:str a :}
+   a AGENT-TEXTS @ {: v:^ :}
+   a AGENT-TOOLS @ VEC:PUSH {: t :}
+   v VEC:COUNT t TOOL-FROM !
+   name v VEC:APPEND  v VEC:COUNT t TOOL-NAME-END !
+   about v VEC:APPEND  v VEC:COUNT t TOOL-ABOUT-END !
+   schema v VEC:APPEND  v VEC:COUNT t TOOL-SCHEMA-END !
+   t ;
+
 public
 
 \ An agent of the model at the effort, whose run ends once a turn brings its
-\ spend to the limit, in micro-dollars, and whose tools each get the context.
+\ spend, its workers' included, to the limit, in micro-dollars, and whose
+\ tools each get the context.
 \ A limit not above zero is E-LIMIT and a model with no price E-PRICE, each
 \ stating what it refused; nothing is left made after a throw.
 : OPEN ( str str n n -- ^agent )
    {: model:str effort:str limit:n ctx:n :}
    limit 0 <= if limit LIMIT-REFUSED then
-   model RATED {: k:n :}
-   k 0< if model PRICE-REFUSED then
-   AGENT-MEM-NEW {: a :}
-   k a AGENT-RATED !  ctx a AGENT-CTX !
-   [: ( str -- ) drop ;] a AGENT-TRANSCRIPT !
-   limit PICO-PER-MICRO * a AGENT-LIMIT !
-   [: a VECTORS-MADE  model effort a CALL-MADE ;] catch {: code:n :}
-   code 0<> if a FREED code throw then
-   a ;
+   model effort limit PICO-PER-MICRO * ctx MADE ;
 
 \ The agent's MODEL call, for the caller's settings before RUN.
 : CALL ( ^agent -- ^MODEL:call ) AGENT-CALL @ ;
@@ -662,13 +824,33 @@ public
 \ texts are copied.
 : TOOL+ ( str str str [ n str -- bool str ] ending ^agent -- )
    {: name:str about:str schema:str body ends a :}
-   a AGENT-TEXTS @ {: v:^ :}
-   a AGENT-TOOLS @ VEC:PUSH {: t :}
-   v VEC:COUNT t TOOL-FROM !
-   name v VEC:APPEND  v VEC:COUNT t TOOL-NAME-END !
-   about v VEC:APPEND  v VEC:COUNT t TOOL-ABOUT-END !
-   schema v VEC:APPEND  v VEC:COUNT t TOOL-SCHEMA-END !
+   name about schema a TOOL-NEW {: t :}
+   false t TOOL-WORKS !
    body t TOOL-BODY !  ends t TOOL-ENDS ! ;
+
+\ A tool of the name, description and JSON schema of its arguments, whose body
+\ is a worker of the agent, its lead: an agent of the model at the effort,
+\ opened at each call with the lead's context and what is left of its limit,
+\ and closed however the call ends. A call whose own turn reached the limit
+\ opens none and runs neither setup nor answer. setup takes the context, the
+\ call's JSON arguments and the worker, gives it its call settings, texts and
+\ tools, and answers true and a text nobody reads, or false and the text that
+\ refuses the arguments: that text is the failed call's answer, and no worker
+\ runs. answer takes the context, the worker's outcome and the worker, whose
+\ LAST-ANSWER is its reason when it stopped, and answers whether the call
+\ succeeded and its text. Either way the lead goes on, unless the spend has
+\ reached the limit. The texts are copied; a model with no price is E-PRICE.
+: WORKER+
+   ( str str str str str [ n str ^agent -- bool str ]
+     [ n outcome ^agent -- bool str ] ^agent -- )
+   {: name:str about:str schema:str model:str effort:str setup answer a :}
+   model PRICED drop
+   name about schema a TOOL-NEW {: t :}
+   a AGENT-TEXTS @ {: v:^ :}
+   model v VEC:APPEND  v VEC:COUNT t TOOL-MODEL-END !
+   effort v VEC:APPEND  v VEC:COUNT t TOOL-EFFORT-END !
+   true t TOOL-WORKS !  construct ending more t TOOL-ENDS !
+   setup t TOOL-SETUP !  answer t TOOL-ANSWER ! ;
 
 \ The word that gets the run's transcript, set before RUN: each call hands it
 \ one JSON object with no line end, valid until the word returns.
@@ -676,23 +858,29 @@ public
 
 \ The agent's turns run to their outcome, which RUN answers: done, stopped or
 \ limited; each turn's line, then the ending's, is handed to the word. A
-\ MODEL failure throws, its tokens charged. An agent runs once: after RUN
-\ returns or throws, CLOSE it. A task that may be halted CLOSEs it in a
-\ finally around RUN: only RUN's task can settle the call a halt left started.
+\ MODEL failure, a worker's too, throws, its tokens charged. An agent runs
+\ once: after RUN returns or throws, CLOSE it. A task that may be halted
+\ CLOSEs it in a finally around RUN: only RUN's task can settle the call a
+\ halt left started.
 : RUN ( ^agent [ str -- ] -- outcome ) {: a report :}
-   report a AGENT-REPORT !
-   a PREPARED
-   a construct stage asking TURNING
-   a AGENT-ENDED @ ;
+   report a AGENT-REPORT !  a RAN ;
 
-: TURNS ( ^agent -- n ) AGENT-TURNS @ ;
-: INPUT-TOKENS ( ^agent -- n ) AGENT-INPUT @ ;
-: CACHED-TOKENS ( ^agent -- n ) AGENT-CACHED @ ;
+\ The last tool's text as the window took it: after a run a tool ended, that
+\ tool's, so a stopped run's reason. It lasts until the next turn or CLOSE.
+: LAST-ANSWER ( ^agent -- str ) AGENT-SAID @ VEC:BYTES ;
+
+\ The agent's own turns, their tokens and their spend, no worker's among them.
+: TURNS ( ^agent -- n ) AGENT-OWN AGENT-TALLY:TURNS @ ;
+: INPUT-TOKENS ( ^agent -- n ) AGENT-OWN AGENT-TALLY:INPUT @ ;
+: CACHED-TOKENS ( ^agent -- n ) AGENT-OWN AGENT-TALLY:CACHED @ ;
 \ The input tokens written to the cache, for either lifetime.
-: CACHE-WRITE-TOKENS ( ^agent -- n ) AGENT-WRITTEN @ ;
-: OUTPUT-TOKENS ( ^agent -- n ) AGENT-OUTPUT @ ;
+: CACHE-WRITE-TOKENS ( ^agent -- n ) AGENT-OWN AGENT-TALLY:WRITTEN @ ;
+: OUTPUT-TOKENS ( ^agent -- n ) AGENT-OWN AGENT-TALLY:OUTPUT @ ;
 \ The spend so far, in pico-dollars.
-: SPEND ( ^agent -- n ) AGENT-SPEND @ ;
+: SPEND ( ^agent -- n ) AGENT-OWN AGENT-TALLY:SPEND @ ;
+
+\ What its workers' turns used so far, all together, read until CLOSE.
+: WORKERS ( ^agent -- ^tally ) AGENT-WORKERS ;
 
 : CLOSE ( ^agent -- ) FREED ;
 
