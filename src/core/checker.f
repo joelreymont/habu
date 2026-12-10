@@ -15407,6 +15407,8 @@ UIX-RESET
 : EH0 ( -- ) FNV:BASIS UIX-H ! ;
 : EH+ ( n -- ) UIX-H @ FNV:STEP UIX-H ! ;
 
+\ FNV's multiply carries only upward, so the masked low bits see only the
+\ cells' low bits: fold, multiply and fold spread every bit into them.
 : E-NODE-HASH ( n -- n ) {: p:n :}
    EH0
    p E-NODE-TAG EH+
@@ -15420,7 +15422,8 @@ UIX-RESET
       p E-KEY-STR {: t:str :}
       UIX-H @ t FNV:BYTES UIX-H !
    THEN
-   UIX-H @ ;
+   UIX-H @ dup 32 rshift xor
+   $9E3779B97F4A7C15 * dup 32 rshift xor ;
 
 : E-NODE-KEYS= ( n n -- bool ) {: a:n b:n :}
    a E-KEY-N {: kn:n :}
