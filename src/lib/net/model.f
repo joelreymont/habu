@@ -5,7 +5,9 @@
 \ provider's web searches (SEARCHES, SOURCES), or offers tools and answers one
 \ tool call (OUTPUT$); COUNT-INPUT counts a chat request's input tokens without
 \ generating, and COMPACT replaces its input with the provider's compacted
-\ window, whose items OUTPUT$ answers. The client's API key is read from the native credential store
+\ window, whose items OUTPUT$ answers; with COMPACT-AT! the provider compacts a
+\ chat's input inside its request, a compaction item opening the reply's
+\ output. The client's API key is read from the native credential store
 \ through SECRET, with a caller's journal and recorder and bounded inputs.
 \ Each failure the provider, the transport or the key's store caused is logged
 \ through LOG (tag `model`) with the caller's LOG-NOTE!, never the request body
@@ -563,11 +565,12 @@ REPLY-AT SERVED-BY-BYTES + constant HASH-AT
 \ An event type entry: the offset and length in the event text of an event type, and
 \ how many events of it the stream carried.
 3 cells constant EVENT-TYPE-BYTES
-\ The purpose entry the call in progress uses, plus one, the chat output limit, then an
-\ entry being added.
+\ The purpose entry the call in progress uses, plus one, the chat output limit,
+\ the chat compaction threshold, then an entry being added.
 HASH-AT SHA256-CTX-BYTES + 96 + 7 + 7 invert and constant PICK-AT
 PICK-AT 1 cells + constant MAX-OUTPUT-AT
-MAX-OUTPUT-AT 1 cells + constant PURPOSE-NEW-AT
+MAX-OUTPUT-AT 1 cells + constant THRESHOLD-AT
+THRESHOLD-AT 1 cells + constant PURPOSE-NEW-AT
 PURPOSE-NEW-AT PURPOSE-BYTES + constant INPUT-OFF-AT
 INPUT-OFF-AT INPUT-MAX cells + constant INPUT-LEN-AT
 INPUT-LEN-AT INPUT-MAX cells + constant VECTOR-OFF-AT
@@ -861,6 +864,10 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
 \ The most output tokens a chat request asks for; 0 asks for no limit.
 : MAX-OUTPUT-CELL ( ^call -- ^n )
    MAX-OUTPUT-AT 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
+\ The input tokens past which a chat request asks the provider to compact; 0
+\ asks for none.
+: THRESHOLD-CELL ( ^call -- ^n )
+   THRESHOLD-AT 1 cells REGION SPAN:$ STR:DATA CELL-VIEW ;
 \ Cell k of the purpose entry being added.
 : PURPOSE-NEW ( n ^call -- ^n )
    {: k:n c :}
@@ -1005,7 +1012,8 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
       compaction OF false ENDOF
    ;MATCH ;
 
-\ Whether a kind's journal input names the output limit: a chat's alone.
+\ Whether a kind's journal input names the output limit and the compaction
+\ threshold: a chat's alone.
 : LIMITED? ( call-kind -- bool )
    MATCH call-kind
       chat OF true ENDOF
@@ -1271,6 +1279,7 @@ CAST: >VEC-CELL ( ^u8 -- ^^VEC:vector<u8> )
    OPTION:NONE c MODEL-CALL:REPLAY-KIND !
    0 c PICK-CELL !
    0 c MAX-OUTPUT-CELL !
+   0 c THRESHOLD-CELL !
    c CLEAR-COUNTS
    c ;
 
@@ -1492,6 +1501,22 @@ public
       CONFIG-REJECT
    then
    n c MAX-OUTPUT-CELL ! ;
+
+\ The input tokens past which each later chat request asks the provider to
+\ compact its input before inference, a compaction item, which carries the
+\ earlier context, then opening the reply's output; 0, OPEN's, asks for none.
+\ A count, compaction or embedding request carries none. Any other below
+\ 1000, the provider's least threshold, is E-CONFIG.
+: COMPACT-AT! ( n ^call -- )
+   {: n:n c :}
+   c UNPREPARE drop
+   n 0<> n 1000 < and if
+      s" COMPACT-AT!'s count of 0, or of at least 1000, the provider's least"
+      n FMT:INT$
+      s" pass the input tokens to compact past, at least 1000, or 0 for none"
+      CONFIG-REJECT
+   then
+   n c THRESHOLD-CELL ! ;
 
 \ The service tier every generation request without a purpose entry names,
 \ such as flex; empty sends none, so the provider serves its default.
@@ -2232,6 +2257,18 @@ private
       JSON:WRITE-COMMA s" max_output_tokens" c MAX-OUTPUT-CELL @ JSON:WRITE-FIELD-U
    then ;
 
+\ The compaction member, when the call sets a threshold.
+: COMPACTION-MEMBER ( ^JSON:writer ^call -- ^JSON:writer )
+   {: c :}
+   c THRESHOLD-CELL @ 0 > if
+      JSON:WRITE-COMMA s" context_management" JSON:WRITE-KEY
+      JSON:WRITE-ARRAY-START JSON:WRITE-OBJECT-START
+      s" type" s" compaction" JSON:WRITE-FIELD-S
+      JSON:WRITE-COMMA
+      s" compact_threshold" c THRESHOLD-CELL @ JSON:WRITE-FIELD-U
+      JSON:WRITE-OBJECT-END JSON:WRITE-ARRAY-END
+   then ;
+
 \ The instructions marked by CACHE-SYSTEM! as a developer message whose one
 \ part carries the breakpoint.
 : DEVELOPER-MESSAGE ( ^JSON:writer ^call -- ^JSON:writer )
@@ -2283,6 +2320,7 @@ private
    c SERVICE-MEMBERS
    c CACHE-MODE-MEMBER
    c OUTPUT-MEMBER
+   c COMPACTION-MEMBER
    c INPUT-MEMBERS
    c MODEL-CALL:FORM @ MATCH reply-form
       none OF NO-FORM ENDOF
@@ -2301,8 +2339,9 @@ private
    c BODY-DONE ;
 
 \ A count's body: the chat body's members the count endpoint takes, without
-\ store, stream, include, prompt_cache_key, prompt_cache_options, service_tier
-\ or max_output_tokens; a search call's tool is counted with its schema.
+\ store, stream, include, prompt_cache_key, prompt_cache_options, service_tier,
+\ max_output_tokens or context_management; a search call's tool is counted
+\ with its schema.
 : COUNT-BODY ( ^call -- )
    {: c :}
    c BODY-OPEN
@@ -2460,7 +2499,7 @@ private
    shaped c EFFORT$ STR:LEN 0<> and if
       JSON:WRITE-COMMA s" effort" c EFFORT$ JSON:WRITE-FIELD-S
    then
-   k LIMITED? if c OUTPUT-MEMBER then
+   k LIMITED? if c OUTPUT-MEMBER c COMPACTION-MEMBER then
    JSON:WRITE-COMMA s" endpoint" url JSON:WRITE-FIELD-S
    JSON:WRITE-OBJECT-END
    JSON:WRITE-COMMA s" instructions" c SYSTEM$ JSON:WRITE-FIELD-S
@@ -3568,13 +3607,14 @@ TASK:+USER CHARGES nullable<charge>
    JSON:EACH
    E-RESPONSE throw ;
 
-\ Counts a function call and skips reasoning; a message is TOOL-MESSAGE's,
-\ any other type E-RESPONSE.
+\ Counts a function call and skips reasoning and compaction; a message is
+\ TOOL-MESSAGE's, any other type E-RESPONSE.
 : READ-TOOL ( n JSON:value -- n )
    {: count:n v :}
    v TYPE-OF {: t :}
    t s" message" JSON:STRING= if v TOOL-MESSAGE then
    t s" function_call" JSON:STRING= if count 1+ exit then
+   t s" compaction" JSON:STRING= if count exit then
    t s" reasoning" JSON:STRING= 0= if E-RESPONSE throw then
    count ;
 
@@ -7122,9 +7162,10 @@ public
 \ for it. Until then a call that changes the chat request (PARTS-RESET, TEXT+,
 \ CACHE-TEXT+, IMAGE+, ITEM+, PURPOSE!, PURPOSE-MODEL! and the generation
 \ model, base URL, system, schema, web search, tools, effort, service tier,
-\ cache key, cache mode and output limit setters) or EMBED or START-EMBED discards it,
-\ and it is built again from PARTS-RESET. Once CHAT, START or REPLAY takes it,
-\ one that faults leaves it finished and only PARTS-RESET discards it:
+\ cache key, cache mode, output limit and compaction threshold setters) or
+\ EMBED or START-EMBED discards it, and it is built again from PARTS-RESET.
+\ Once CHAT, START or REPLAY takes it, one that faults leaves it finished and
+\ only PARTS-RESET discards it:
 \ PURPOSE! then JOURNAL-INPUT$, CHAT or START answer or send it again under
 \ the settings then in force, the same input when none changed.
 : JOURNAL-INPUT$ ( ^call -- str )

@@ -641,6 +641,9 @@ $20 constant EPIPE
    S\" {\qtype\q:\qmessage\q,\qid\q:\qmsg_1\q,\qrole\q:\qassistant\q,\qcontent\q:[{\qtype\q:\qrefusal\q,\qrefusal\q:\qcannot comply\q}]}" ;
 : OTHER-ITEM$ ( -- str )
    S\" {\qtype\q:\qweb_search_call\q,\qid\q:\qws_1\q,\qstatus\q:\qcompleted\q}" ;
+\ The compaction item a chat request's own compaction opens its output with.
+: COMPACTED$ ( -- str )
+   S\" {\qtype\q:\qcompaction\q,\qid\q:\qcmp_1\q,\qencrypted_content\q:\qgAAAAC\q}" ;
 \ Two web search calls with the sources they consulted, the second repeating
 \ one of the first's and the first naming one by no URL.
 : SEARCH-1$ ( -- str )
@@ -714,9 +717,25 @@ $20 constant EPIPE
    response swap STREAM! ;
 
 
+\ Answers a completed reply whose output is COMPACTED$, then the item.
+: COMPACTED-OUTPUT! ( HTTP:response str -- )
+   {: response:HTTP:response item:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: v:^ :}
+   [: s" [" v VEC:APPEND COMPACTED$ v VEC:APPEND s" ," v VEC:APPEND
+      item v VEC:APPEND s" ]" v VEC:APPEND
+      response v VEC:BYTES TEST-MODEL:OUTPUT! ;]
+   [: v VEC:DELETE ;] finally ;
+
+
 \ Answers a tool scenario by its name, or answers false.
 : TOOL-REPLY? ( HTTP:response str -- bool )
    {: response:HTTP:response s:str :}
+   s s" compact-call" STR:= if
+      response FUNCTION-CALL$ COMPACTED-OUTPUT! true exit
+   then
+   s s" compact-answer" STR:= if
+      response TEXT-ITEM$ COMPACTED-OUTPUT! true exit
+   then
    s s" tool-call" STR:= if
       response [: TOOL-HEAD FUNCTION-CALL$ NEXT-ITEM REPLY-TAIL ;] COMPLETED$ STREAMED
       true exit
@@ -1384,6 +1403,7 @@ EXPORT CUT$
 EXPORT BAD-CONTENT$
 EXPORT REASONING$
 EXPORT FUNCTION-CALL$
+EXPORT COMPACTED$
 EXPORT BIG$
 EXPORT PLAIN$
 EXPORT BAD-TYPE$
@@ -3379,6 +3399,41 @@ variable KEYLESS-U
    CONFIG-SAYS
    PURPOSE CHAT
    NO-MAX-OUTPUT ;
+
+
+\ Neither the last request nor its journal input names compaction.
+: NO-COMPACTION ( -- )
+   MODEL-PEER:SENT$ JSON:PARSE OBJECT s" context_management" HAS? 0= ASSERT
+   INPUT$ s" configuration" MEMBER s" context_management" HAS? 0= ASSERT ;
+\ The compaction member naming a threshold of 5000.
+: COMPACT-5000$ ( -- str )
+   S\" [{\qtype\q:\qcompaction\q,\qcompact_threshold\q:5000}]" ;
+: SHORT-COMPACT ( n -- n ) 999 M MODEL:COMPACT-AT! ;
+
+
+\ A compaction threshold reaches every chat request and its journal input
+\ while set and no embedding request, so the same chat request journals
+\ differently with and without one. 0 sends none and one below the
+\ provider's least, 1000, is rejected.
+: COMPACT-ATS ( -- )
+   CAPTURE
+   PURPOSE CHAT
+   NO-COMPACTION
+   5000 M MODEL:COMPACT-AT!
+   PURPOSE CHAT
+   s" context_management" SENT JSON:TEXT$ COMPACT-5000$ STR:= ASSERT
+   s" context_management" CONFIG JSON:TEXT$ COMPACT-5000$ STR:= ASSERT
+   s" embed" M MODEL:PURPOSE!
+   s" one" INPUTS s" two" M MODEL:INPUT+ M MODEL:EMBED
+   NO-COMPACTION
+   0 M MODEL:COMPACT-AT!
+   PURPOSE CHAT
+   NO-COMPACTION
+   0 [: SHORT-COMPACT ;]
+   s" expected COMPACT-AT!'s count of 0, or of at least 1000, the provider's least, found `999`; pass the input tokens to compact past, at least 1000, or 0 for none"
+   CONFIG-SAYS
+   PURPOSE CHAT
+   NO-COMPACTION ;
 
 
 \ The last chat request names no service tier.
@@ -5535,6 +5590,20 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    s" tool-call" MODEL:E-RESPONSE FAILS ;
 
 
+\ A reply opened by the compaction its request asked for: a tools reply of
+\ the compaction and one call is that call, OUTPUT$ holding both in order,
+\ and a schema reply's content is its message's.
+: COMPACTED-REPLIES ( -- )
+   TOOLS s" compact-call" PREP
+   M MODEL:CHAT STR:LEN 0= ASSERT
+   SB-RESET s" [" SB-APPEND MODEL-PEER:COMPACTED$ SB-APPEND
+   s" ," SB-APPEND MODEL-PEER:FUNCTION-CALL$ SB-APPEND s" ]" SB-APPEND
+   M MODEL:OUTPUT$ SB$ STR:= ASSERT
+   SCHEMA$ M MODEL:SCHEMA!
+   s" compact-answer" PREP
+   M MODEL:CHAT TRUE-CONTENT$ STR:= ASSERT ;
+
+
 \ A tools call's journal input names its tools where a schema call's names its
 \ schema, then its parts and items.
 : TOOLS-JOURNAL ( -- )
@@ -5644,15 +5713,15 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
 
 \ A count sends the members the count endpoint accepts in the chat body's
 \ order, with no store, stream, include, service_tier, prompt_cache_key,
-\ prompt_cache_options or max_output_tokens: a tools call its tools, one
-\ required call and no parallel calls, a schema call its text format, a
-\ search call its text format and the web search tool. It answers the peer's
-\ count, the body's length.
+\ prompt_cache_options, max_output_tokens or context_management: a tools
+\ call its tools, one required call and no parallel calls, a schema call its
+\ text format, a search call its text format and the web search tool. It
+\ answers the peer's count, the body's length.
 : COUNT-BODY ( -- )
    TOOLS s" high" M MODEL:EFFORT!
    s" test:count" M MODEL:CACHE-KEY! s" flex" M MODEL:SERVICE-TIER!
    s" explicit" M MODEL:CACHE-MODE!
-   9200 M MODEL:MAX-OUTPUT!
+   9200 M MODEL:MAX-OUTPUT! 5000 M MODEL:COMPACT-AT!
    s" tool-call" PREP CALLED$ ITEM
    M MODEL:COUNT-INPUT {: tools-n:n :}
    s" tool-call" COUNT-HEAD s" ," SB-APPEND CALLED$ SB-APPEND
@@ -5676,7 +5745,7 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    SCHEMA$ M MODEL:SCHEMA!
    s" " M MODEL:EFFORT! s" " M MODEL:CACHE-KEY! s" " M MODEL:SERVICE-TIER!
    s" " M MODEL:CACHE-MODE!
-   0 M MODEL:MAX-OUTPUT! ;
+   0 M MODEL:MAX-OUTPUT! 0 M MODEL:COMPACT-AT! ;
 
 
 create COUNTED 32768 allot    \ the input member of the last count body kept
@@ -6637,7 +6706,8 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE
-   SETUP TOOLS-BODY FORM-LAST TOOLS-REJECTIONS TOOL-REPLIES TOOLS-JOURNAL TOOLS-REPLAY
+   SETUP TOOLS-BODY FORM-LAST TOOLS-REJECTIONS TOOL-REPLIES COMPACTED-REPLIES
+   TOOLS-JOURNAL TOOLS-REPLAY
    SEARCH-BODY SEARCH-CLEARED SEARCH-UNSET SEARCH-RECORDED
    M MODEL:CLOSE
    SETUP COUNT-BODY COUNT-THEN-CHAT COUNT-JOURNAL COUNT-PREPARED COUNT-TOO-LARGE COUNT-RESENT COUNT-RESULT
@@ -6646,7 +6716,7 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP PURPOSE-EFFORTS
    M MODEL:CLOSE
-   SETUP EFFORTS CACHE-KEYS CACHE-MODES MAX-OUTPUTS MAX-OUTPUT-KINDS
+   SETUP EFFORTS CACHE-KEYS CACHE-MODES MAX-OUTPUTS MAX-OUTPUT-KINDS COMPACT-ATS
    M MODEL:CLOSE
    SETUP TIERS LANDED-TIER-CANCEL TIER-REST REST-TIER TIER-HALT TIER-PUT-FAULT
    TIER-LAST REPLAY-LAST FIRST-LAST-UNSENT
