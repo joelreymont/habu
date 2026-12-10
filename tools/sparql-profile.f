@@ -38,10 +38,12 @@
 \ store is read and again before each case's PARSE, so a case's counts
 \ repeat and depend on the case alone, not on the cases before it. Under
 \ other keys a compile's cost can differ.
-\ The counter is perf_event_open(2)'s PERF_COUNT_HW_INSTRUCTIONS on each
-\ CPU PMU, a directory under /sys/bus/event_source/devices holding `cpus`
-\ or named `cpu`, summed: where there are two core types, each PMU counts
-\ only while the thread runs on its cores.
+\ The counter is perf_event_open(2)'s PERF_COUNT_HW_INSTRUCTIONS on one
+\ CPU PMU, the first directory under /sys/bus/event_source/devices holding
+\ `cpus` or named `cpu`, with the thread pinned to the CPUs its `cpus`
+\ lists: where there are two core types a PMU counts only while the thread
+\ runs on its cores, so pinned, the one counter counts every instruction
+\ and no window depends on where the thread ran.
 
 HB-TARGET-LINUX? ?TARGET
 require src/core/exit-status.f
@@ -55,7 +57,6 @@ require src/lib/ffi-abi.f
 require src/lib/le.f
 require src/lib/arena.f
 require src/lib/allocator.f
-require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/adt/option.f
 require src/lib/crypto/sha256.f
@@ -82,6 +83,7 @@ private
 PROCESS-SYMBOLS
 FUNCTION: PERF-OPEN syscall ( n ^u8 n n n n -- n ) 1 VARIADIC ;FUNCTION
 FUNCTION: READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
+FUNCTION: SETAFFINITY-CALL sched_setaffinity ( n n ^u8 -- i32 ) ;FUNCTION
 
 64 constant ATTR-BYTES          \ PERF_ATTR_SIZE_VER0: perf_event_attr to config1
 1 constant HW-INSTRUCTIONS      \ PERF_COUNT_HW_INSTRUCTIONS, of type 0
@@ -96,8 +98,10 @@ ATTR-BYTES BUFFER: ATTR
 COUNT-BYTES BUFFER: COUNTED
 16 constant TYPE-BYTES          \ a PMU's type file: a u32 in decimal and LF
 TYPE-BYTES BUFFER: TYPE-TEXT
+4096 constant CPUS-BYTES        \ a sysfs file's page: a PMU's `cpus` list
+CPUS-BYTES BUFFER: CPUS-TEXT
 
-TYPED-VARIABLE FDS ^VEC:vector<n>
+TYPED-VARIABLE COUNTER n        \ the counter's fd, below 0 until one opens
 $40000 constant ADDR-NO-RANDOMIZE  \ personality(2): fixed mapping addresses
 16 constant PERSONALITY-BYTES   \ /proc/self/personality: 8 hex digits and LF
 PERSONALITY-BYTES BUFFER: PERSONALITY-TEXT
@@ -125,7 +129,7 @@ TYPED-VARIABLE UNCOUNTED bool
    ATTR!
    NR-PERF-OPEN ATTR 0 -1 -1 FLAG-CLOEXEC PERF-OPEN {: fd:n :}
    fd 0 < if FFI:ERRNO OPEN-FAIL exit then
-   fd FDS @ VEC:PUSH ! ;
+   fd COUNTER ! ;
 
 \ The path of the device's file.
 : DEVICE ( str str ^ARENA:arena -- str )
@@ -142,15 +146,51 @@ TYPED-VARIABLE UNCOUNTED bool
       some OF ENDOF
    ;MATCH ;
 
-: CORE-PMU? ( str ^ARENA:arena -- bool )
-   {: name:str a:^ :}
-   name s" cpu" STR:= if true exit then
-   name s" /cpus" a DEVICE FS:EXISTS? ;
+: CPU-NUMBER ( str -- n )
+   STR:PARSE-POS MATCH option
+      none OF s" no CPU list" EXIT-STATUS:SYSTEM FAIL ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ Sets the CPU's bit in the mask, a cpu_set_t grown to hold it.
+: CPU-BIT! ( n ^VEC:vector<u8> -- )
+   {: cpu:n mask:^ :}
+   cpu 3 rshift {: at:n :}
+   begin mask VEC:COUNT at <= while 0 mask VEC:PUSH c! repeat
+   mask at VEC:AT dup c@ 1 cpu 7 and lshift or swap c! ;
+
+\ Sets the bits of a `cpus` entry, `N` or `N-M`, in the mask.
+: RANGE! ( str ^VEC:vector<u8> -- )
+   {: entry:str mask:^ :}
+   entry [char] - STR:CUT {: lo:str hi:str dash:bool :}
+   lo CPU-NUMBER {: first:n :}
+   dash if hi CPU-NUMBER else first then
+   1+ first ?do i mask CPU-BIT! loop ;
+
+\ The mask of the CPUs a PMU's `cpus` lists, as `0-4,10-14`.
+: CPU-MASK ( str ^ARENA:arena -- ^VEC:vector<u8> )
+   {: path:str a:^ :}
+   path CPUS-TEXT CPUS-BYTES FS:READ-ALL {: len:n :}
+   a ARENA:ALLOCATOR VEC:NEW-BYTES {: mask:^ :}
+   CPUS-TEXT len >str STR:TRIM [char] , [: mask RANGE! ;] STR:EACH-SPLIT
+   mask ;
+
+\ Pins this thread (pid 0) to the mask's CPUs.
+: PIN ( ^VEC:vector<u8> -- )
+   {: mask:^ :}
+   0 mask VEC:COUNT mask VEC:BYTES STR:DATA SETAFFINITY-CALL FFI:ERRNO
+   {: got err:n :}
+   got 0= if exit then
+   s" sched_setaffinity: " type err FS:ERRNO$ type cr
+   s" no pin" EXIT-STATUS:SYSTEM FAIL ;
 
 : VISIT ( str ^ARENA:arena -- )
    {: name:str a:^ :}
-   UNCOUNTED @ if exit then
-   name a CORE-PMU? 0= if exit then
+   UNCOUNTED @ COUNTER @ 0 >= or if exit then
+   name s" /cpus" a DEVICE {: cpus:str :}
+   cpus FS:EXISTS? {: listed:bool :}
+   listed name s" cpu" STR:= or 0= if exit then
+   listed if cpus a CPU-MASK PIN then
    name a PMU-TYPE OPEN-PMU ;
 
 \ Whether the personality turns off address randomization, as setarch -R
@@ -164,11 +204,11 @@ TYPED-VARIABLE UNCOUNTED bool
    ;MATCH ;
 
 : COUNTER-OPEN ( -- )
-   HEAP:ALLOCATOR 0 [type] n VEC:NEW FDS !
+   -1 COUNTER !
    FIXED-ADDRESSES? 0= if true UNCOUNTED ! exit then
    DEVICES$ [: [: VISIT ;] ARENA:WITH ;] FS-LIST:EACH
    UNCOUNTED @ if exit then
-   FDS @ VEC:COUNT 0= if s" no CPU PMU" EXIT-STATUS:SYSTEM FAIL then ;
+   COUNTER @ 0 < if s" no CPU PMU" EXIT-STATUS:SYSTEM FAIL then ;
 
 : READ-FD ( n -- n )
    COUNTED COUNT-BYTES READ-CALL COUNT-BYTES <> if
@@ -178,7 +218,8 @@ TYPED-VARIABLE UNCOUNTED bool
 
 \ The instructions counted so far, 0 where nothing is counted.
 : COUNTED@ ( -- n )
-   0 FDS @ VEC:COUNT 0 ?do FDS @ i VEC:AT @ READ-FD + loop ;
+   UNCOUNTED @ if 0 exit then
+   COUNTER @ READ-FD ;
 
 \ ---- the server
 
