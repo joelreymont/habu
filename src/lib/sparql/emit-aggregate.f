@@ -199,6 +199,21 @@ private
    plan k STRINGS? if v s\"  COLLATE \"C\") COLLATE \"default\"" +SQL v exit then
    v s" )" +SQL v ;
 
+: NATIVE-EXTREME? ( ^syntax n n -- bool )
+   {: state call:n k:n :}
+   k -1 > state call NODE-OP@ OP-MIN OP-MAX BETWEEN? and ;
+
+\ Whether each aggregate is a native MIN or MAX PostgreSQL may answer from an
+\ index's end; text's COLLATE "C" leaves it no index of the default collation.
+: EXTREMES? ( ^plan -- bool )
+   {: plan :}
+   plan TREE {: state :} plan PLAN-AGGREGATES @ {: as:^ :}
+   as VEC:COUNT 0 ?do
+      as i VEC:AT {: a:^ :} a AGGREGATE-NATIVE @ {: k:n :}
+      state a AGGREGATE-NODE @ k NATIVE-EXTREME? 0= if false unloop exit then
+      plan k STRINGS? if false unloop exit then
+   loop true ;
+
 : NATIVE-SQL ( ^plan n n ^rel -- ^rel )
    {: plan call:n k:n c:^ :}
    plan TREE {: state :}
@@ -743,8 +758,7 @@ STRUCTURE order-key DERIVE addr
    plan alias RENAME-AGGREGATES ;
 
 \ u, or where its FROM begins with a rows read of an origin with a `scan` and
-\ it is WHOLE?, a copy reading F through a scan slot: the statement's
-\ reader fills it with S where no level written over it narrows it.
+\ it is WHOLE?, a copy whose FROM reads F through a scan slot.
 : SCAN-READ ( ^plan ^relation -- ^relation )
    {: plan u:^ :}
    u RELATION-READ @ {: rd:^ :}
@@ -775,13 +789,16 @@ STRUCTURE order-key DERIVE addr
    keys EMPTY? 0= if out s"  GROUP BY " +TEXT out keys +REL exit then
    some if out s"  HAVING count(*)>0" +TEXT then ;
 
-\ Closes the derived table in from under a new alias, whose columns then
-\ bind g's variables and hold the aggregates.
+\ Closes the derived table in from under a new alias, whose columns then bind
+\ g's variables and hold the aggregates, marked where from holds a scan slot.
 : CLOSE-GROUPS ( ^plan ^rel ^relation -- )
    {: plan from:^ g:^ :}
    plan NEXT-ALIAS {: alias:str :}
    from s" ) AS " +TEXT from alias +TEXT
-   plan alias g RENAME ;
+   plan alias g RENAME
+   from OPENS? 0= if exit then
+   plan PLAN-AGGREGATES @ {: as:^ :}
+   as VEC:COUNT 0 ?do as i VEC:AT AGGREGATE-SQL @ +READS-AGGREGATE loop ;
 
 \ Whether the expression's text is `true` or `false`, in any parentheses.
 : BOOLEAN-LITERAL? ( ^plan ^rel -- bool )

@@ -4232,14 +4232,23 @@ private
 : SCAN-LOOKUP ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"o_ref\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
 
-\ Checks that the query over SCAN-APART reads t.r_scan once and t.r nowhere.
-: SCAN-ONLY ( str ^ALLOC:allocator -- ) {: text:str al:^ :}
-   text SCAN-APART al PAIR-SQL {: sql:str :}
+\ SCAN-APART with urn:p:1's object a number, of native order.
+: SCAN-NUMBERS ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ Source urn:p:2 of `rows` t.q, scoped, scan t.q_scan, its object keyed on k
+\ in set ks.
+: SCAN-KEYED ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"ks\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scope\": \"d\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"key\": {\"col\": \"k\", \"set\": \"ks\"}}}]}" ;
+
+\ Checks that the query over store reads t.r_scan once and t.r nowhere.
+: SCAN-ONLY ( str str ^ALLOC:allocator -- ) {: text:str store:str al:^ :}
+   text store al PAIR-SQL {: sql:str :}
    sql s"  t.r_scan AS u" STR:COUNT-SUB 1 T=  sql s"  t.r AS" STR:COUNT-SUB 0 T= ;
 
-\ Checks that the query over SCAN-APART reads t.r once and no scan.
-: F-ONLY ( str ^ALLOC:allocator -- ) {: text:str al:^ :}
-   text SCAN-APART al PAIR-SQL {: sql:str :}
+\ Checks that the query over store reads t.r once and no scan.
+: F-ONLY ( str str ^ALLOC:allocator -- ) {: text:str store:str al:^ :}
+   text store al PAIR-SQL {: sql:str :}
    sql s"  t.r AS u" STR:COUNT-SUB 1 T=  sql s" _scan" STR:COUNT-SUB 0 T= ;
 
 \ Checks that the query over SCAN-APART reads each scan once and no F.
@@ -4264,6 +4273,11 @@ private
    SCAN-STORE al PAIR-SQL {: lone:str :}
    lone s" FROM t.q_scan AS u WHERE u.c2 AND u.d GROUP BY" STR:COUNT-SUB 1 T=
    lone s" u.c2" STR:COUNT-SUB 1 T=  lone s" u.d" STR:COUNT-SUB 1 T=
+   s" a scoped read a key pins tests no d, so its match keeps it on F" T-LABEL
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s <urn:p:2> <urn:x:1> }" SCAN-KEYED
+   s\" {\"ks\": {\"urn:x:1\": \"{1}\"}}" al PAIR-KEYED-SQL {: pinned:str :}
+   pinned s" FROM t.q AS u WHERE u.c2) AS t1 WHERE t1.c2 = " STR:COUNT-SUB 1 T=
+   pinned s" _scan" STR:COUNT-SUB 0 T=
    s" each branch grouped alone reads its scan" T-LABEL
    s" SELECT ?p (COUNT(*) AS ?n) WHERE { ?s ?p ?o } GROUP BY ?p"
    SCAN-APART al PAIR-SQL {: each:str :}
@@ -4301,15 +4315,21 @@ private
    joined s" FROM t.r_scan AS u WHERE u.ok) AS t1 GROUP BY" STR:COUNT-SUB 1 T=
    s" groups and distinct solutions read every row of F through its scan"
    T-LABEL
-   s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o" al SCAN-ONLY
+   s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o" SCAN-APART al SCAN-ONLY
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(COUNT(?s) > 1)"
+   SCAN-APART al SCAN-ONLY
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(?s = <urn:x:1> || COUNT(*) > 1)"
+   SCAN-APART al SCAN-ONLY
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(COUNT(*) = 1)"
+   SCAN-APART al SCAN-ONLY
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o ORDER BY ?o LIMIT 3"
-   al SCAN-ONLY
+   SCAN-APART al SCAN-ONLY
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o ORDER BY DESC(?n) LIMIT 3"
-   al SCAN-ONLY
-   s" SELECT (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } LIMIT 1" al SCAN-ONLY
-   s" SELECT DISTINCT ?o WHERE { ?s <urn:p:1> ?o }" al SCAN-ONLY
+   SCAN-APART al SCAN-ONLY
+   s" SELECT (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } LIMIT 1" SCAN-APART al SCAN-ONLY
+   s" SELECT DISTINCT ?o WHERE { ?s <urn:p:1> ?o }" SCAN-APART al SCAN-ONLY
    s" SELECT ?o (GROUP_CONCAT(STR(?s)) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o"
-   al SCAN-ONLY
+   SCAN-APART al SCAN-ONLY
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { { ?s <urn:p:1> ?o } UNION { ?s <urn:p:2> ?o } } GROUP BY ?o"
    al SCANS-ONLY
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { { ?s <urn:p:1> ?o } UNION { ?s <urn:p:2> ?o } } GROUP BY ?o ORDER BY DESC(?n) LIMIT 3"
@@ -4317,44 +4337,84 @@ private
    s" groups or distinct solutions below the query's own level read F"
    T-LABEL
    s" SELECT ?n WHERE { { SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s } FILTER(?s = <urn:x:1>) }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?n WHERE { BIND(<urn:x:1> AS ?s) { SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s } }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?n WHERE { VALUES ?s { <urn:x:1> } { SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s } }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?s WHERE { { SELECT DISTINCT ?s WHERE { ?s <urn:p:1> ?o } } FILTER(?s = <urn:x:1>) }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?s WHERE { ?s <urn:p:2> ?x FILTER EXISTS { SELECT ?y WHERE { ?y <urn:p:1> ?o } GROUP BY ?y } }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?s WHERE { ?s <urn:p:2> ?x FILTER EXISTS { SELECT ?x (COUNT(*) AS ?n) WHERE { ?x <urn:p:1> ?o } GROUP BY ?x } }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?s WHERE { ?s <urn:p:2> ?x MINUS { SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s } }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?s WHERE { ?s <urn:p:2> ?x FILTER EXISTS { SELECT ?s WHERE { ?s <urn:p:1> ?o } GROUP BY ?s } }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?n WHERE { { SELECT ?o (COUNT(*) AS ?n) WHERE { { ?s <urn:p:1> ?o } UNION { ?s <urn:p:2> ?o } } GROUP BY ?o } }"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" groups a condition of the query narrows above read F" T-LABEL
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(?s = <urn:x:1>)"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?k (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY (?s AS ?k) HAVING(?k = <urn:x:1>)"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(?s = <urn:x:1> && COUNT(*) > 1)"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" groups or distinct solutions trailing VALUES join read F" T-LABEL
    s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s VALUES ?s { <urn:x:1> }"
-   al F-ONLY
-   s" SELECT DISTINCT ?s WHERE { ?s <urn:p:1> ?o } VALUES ?s { <urn:x:1> }" al F-ONLY
+   SCAN-APART al F-ONLY
+   s" SELECT DISTINCT ?s WHERE { ?s <urn:p:1> ?o } VALUES ?s { <urn:x:1> }" SCAN-APART al F-ONLY
    s" groups or distinct solutions read until a slice or ASK stops read F"
    T-LABEL
-   s" SELECT DISTINCT ?o WHERE { ?s <urn:p:1> ?o } LIMIT 3" al F-ONLY
-   s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o LIMIT 3" al F-ONLY
-   s" ASK { ?s <urn:p:1> ?o } GROUP BY ?o" al F-ONLY
-   s" ASK { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(COUNT(*) > 1)" al F-ONLY
+   s" SELECT DISTINCT ?o WHERE { ?s <urn:p:1> ?o } LIMIT 3" SCAN-APART al F-ONLY
+   s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o LIMIT 3" SCAN-APART al F-ONLY
+   s" ASK { ?s <urn:p:1> ?o } GROUP BY ?o" SCAN-APART al F-ONLY
+   s" ASK { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(COUNT(*) > 1)" SCAN-APART al F-ONLY
    s" SELECT ?o (COUNT(*) AS ?n) WHERE { { ?s <urn:p:1> ?o } UNION { ?s <urn:p:2> ?o } } GROUP BY ?o LIMIT 3"
-   al F-ONLY
+   SCAN-APART al F-ONLY
    s" SELECT ?g (COUNT(*) AS ?n) WHERE { GRAPH ?g { ?s ?p ?o } } GROUP BY ?g LIMIT 3"
-   SCAN-GRAPHS al PAIR-SQL s" _scan" STR:COUNT-SUB 0 T= ;
+   SCAN-GRAPHS al PAIR-SQL s" _scan" STR:COUNT-SUB 0 T=
+   s" SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o ORDER BY ?o LIMIT 3"
+   SCAN-NUMBERS al F-ONLY
+   s" SELECT DISTINCT ?o WHERE { ?s <urn:p:1> ?o } ORDER BY ?o LIMIT 3"
+   SCAN-NUMBERS al F-ONLY
+   s" one group read to its last row reads the scan" T-LABEL
+   s" ASK { ?s <urn:p:1> ?o } HAVING(COUNT(*) > 5)" SCAN-APART al SCAN-ONLY
+   s" SELECT (COUNT(*) AS ?n) (MAX(?o) AS ?m) WHERE { ?s <urn:p:1> ?o }"
+   SCAN-NUMBERS al SCAN-ONLY
+   s" one group of native MIN or MAX alone reads F, which ends at an index end"
+   T-LABEL
+   s" SELECT (MAX(?o) AS ?m) WHERE { ?s <urn:p:1> ?o }" SCAN-NUMBERS al F-ONLY
+   s" SELECT (MIN(?o) AS ?m) WHERE { ?s <urn:p:1> ?o }" SCAN-NUMBERS al F-ONLY
+   s" ASK { ?s <urn:p:1> ?o } HAVING(MAX(?o) > 1)" SCAN-NUMBERS al F-ONLY
+   s" a union's one group of native MIN or MAX reads F, each partial uncounted"
+   T-LABEL
+   al 0 [type] u8 VEC:NEW {: nums:^ :}
+   SCAN-NUMBERS
+   s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"" s\" \"o\": {\"col\": \"o\", \"shape\": \"num\""
+   nums PAIR-REPLACE
+   s" SELECT (MAX(?o) AS ?m) WHERE { { ?s <urn:p:1> ?o } UNION { ?s <urn:p:2> ?o } }"
+   {: um:str :}
+   um nums VEC:BYTES al F-ONLY
+   um nums VEC:BYTES al PAIR-SQL s"  HAVING count(*)>0" STR:COUNT-SUB 0 T=
+   s" ASK { { ?s <urn:p:1> ?o } UNION { ?s <urn:p:2> ?o } } HAVING(MAX(?o) > 1)"
+   {: ua:str :}
+   ua nums VEC:BYTES al F-ONLY
+   ua nums VEC:BYTES al PAIR-SQL s"  HAVING count(*)>0" STR:COUNT-SUB 0 T=
+   s" one group of text MIN or MAX, of no index's collation, reads the scan"
+   T-LABEL
+   al 0 [type] u8 VEC:NEW {: texts:^ :}
+   SCAN-NUMBERS
+   s\" [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\""
+   s\" [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\""
+   texts PAIR-REPLACE
+   s" SELECT (MAX(?o) AS ?m) WHERE { ?s <urn:p:1> ?o }" texts VEC:BYTES al SCAN-ONLY
+   s\" ASK { ?s <urn:p:1> ?o } HAVING(MAX(?o) > \"a\")" texts VEC:BYTES al SCAN-ONLY
+   s" groups below groups that read the scan read F" T-LABEL
+   s" SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(COUNT(*) > 1 || EXISTS { SELECT ?y WHERE { ?y <urn:p:1> ?s } GROUP BY ?y })"
+   SCAN-APART al PAIR-SQL {: below:str :}
+   below s"  t.r_scan AS u" STR:COUNT-SUB 1 T=  below s"  t.r AS u" STR:COUNT-SUB 1 T= ;
 
 \ src with the sources of urn:p:1 and urn:p:2 reading their predicate from
 \ column p.

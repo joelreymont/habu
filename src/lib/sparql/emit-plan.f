@@ -274,7 +274,7 @@ STRUCTURE rows-read DERIVE addr
 ;STRUCTURE
 
 \ A scan slot: a lasting child of a FROM, holding a read of origin's F
-\ until FILL-SCANS refills it with origin's `scan` S.
+\ until the statement's reader refills it with origin's `scan` S.
 STRUCTURE scan-slot DERIVE addr
    FIELD rel ^rel
    FIELD origin ^origin

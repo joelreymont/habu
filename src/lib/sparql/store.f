@@ -68,9 +68,13 @@
 \ the subject column of a row of a source with `scope`, its c and d true,
 \ holds; a statement reads such rows without testing d.
 \ `rows`' optional `"scan": S` is a SQL FROM item with F's columns whose rows
-\ where c is true are F's, each column F's value; a count no term of the query
-\ narrows reads S in place of F. Every source reading F, by `from` or `rows`,
-\ names one S, or none does.
+\ where c is true, and d where given, are F's rows where they are true, each
+\ column F's value; a statement reads S of a source with `scope` only where it
+\ tests d. The statement's own groups and distinct solutions read S in place
+\ of F where every row of the source's `from` reaches them, no test above them
+\ but one reading an aggregate narrows their rows, and no reader stops before
+\ the last.
+\ Every source reading F, by `from` or `rows`, names one S, or none does.
 \ A source's optional `"table"`, a string that is not empty, names the table
 \ its rows come from, a name no statement holds. Two sources of one table
 \ whose `s` slots are one column, `unique` in each, read for one subject the

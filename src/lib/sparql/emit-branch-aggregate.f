@@ -219,15 +219,17 @@ STRUCTURE keyed DERIVE addr
    {: plan out:^ u:^ gb:^ first:bool :}
    plan out gb first +SELECT-AS plan out u +ANY-ROW ;
 
-\ Appends the groups of keys over u, gb's columns and the aggregates' SQL,
-\ none where u is empty, semi as +GROUPED-SELECT; all-constant keys with no
-\ aggregate probe u, not S.
+\ Appends the groups of keys over u, gb's columns and the aggregates' SQL, semi
+\ as +GROUPED-SELECT; all-constant keys with no aggregate probe u, not S.
 : +KEYED-GROUPS ( ^plan ^rel ^relation ^relation ^rel bool bool bool -- )
    {: plan from:^ u:^ gb:^ keys:^ semi:bool constant:bool first:bool :}
    constant plan PLAN-AGGREGATES @ VEC:COUNT 0= and if
       plan from u gb first +PROBE exit
    then
-   plan from u gb keys true first semi +GROUPED-SELECT ;
+   \ Keyless MIN or MAX of an empty u is one NULL row, which their combine
+   \ skips; a count(*) test would keep PostgreSQL from an index's end.
+   gb RELATION-BINDINGS @ VEC:COUNT 0<> plan EXTREMES? 0= or {: some:bool :}
+   plan from u gb keys some first semi +GROUPED-SELECT ;
 
 \ Appends branch b's groups, b as the union of r's columns presents it.
 : +GROUPED-BRANCH ( ^plan n ^rel ^relation ^relation bool bool -- )
@@ -840,8 +842,8 @@ STRUCTURE grouping DERIVE addr
    loop ;
 
 \ A fence computes an inlined source's columns once a row; only the tests
-\ every leaf writes go inside it. With no term of the query in a condition,
-\ it reads any LEAVES-SCAN S.
+\ every leaf writes go inside it. Where every leaf is WHOLE? it reads any
+\ LEAVES-SCAN.
 : FENCE? ( ^scan ^grouping -- bool )
    {: s:^ g:^ :}
    s SCAN-JOINED @ s SCAN-REL @ EMPTY? or if false exit then
@@ -858,8 +860,9 @@ STRUCTURE grouping DERIVE addr
    else rd ROWS-READ-ORIGIN @ rd ROWS-READ-TEST @ rd ROWS-READ-NUMBER @ then
    rg END-FORM work mark ARENA:CUT ;
 
-\ The FROM item of ks's leaves at ns reading S where each has a LEAF-READ,
-\ else NULL-PTR; the leaves share one F, so the first's S is every leaf's.
+\ The FROM item of ks's leaves at ns read through a scan slot where each has
+\ a LEAF-READ, else NULL-PTR; the leaves share one F, so the first's S is
+\ every leaf's.
 : LEAVES-SCAN ( ^plan ^keyed ^VEC:vector<n> -- ^rel )
    {: plan ks:^ ns:^ :}
    ks KEYED-LEAVES @ {: ls:^ :}
@@ -1084,7 +1087,7 @@ STRUCTURE grouping DERIVE addr
       k 0< if v s" ,'integer')" +SQL else v s" ::numeric" +SQL then
       v exit
    then
-   k -1 > state call NODE-OP@ OP-MIN OP-MAX BETWEEN? and if
+   state call k NATIVE-EXTREME? if
       plan call k c EXTREME-SQL exit
    then
    v state call FOLD$ +SQL v c +REL v s" )" +SQL v ;

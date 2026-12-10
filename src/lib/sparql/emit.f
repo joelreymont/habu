@@ -306,8 +306,7 @@ private
    t s" )" +SQL  plan NEW-SQL {: v:^ :}
    v s" (SELECT x.* FROM " +SQL v t +REL v s"  AS x" +SQL v keys +ORDER v ;
 
-\ Whether the query's aggregates group every solution as one: a read of its
-\ one group ends at no row before the last.
+\ Whether the query's aggregates group every solution as one.
 : KEYLESS? ( ^syntax n -- bool )
    {: state query:n :}
    state query QUERY-AGGREGATES 0<> state query GROUP-BY-NODE 0= and ;
@@ -333,11 +332,12 @@ private
    plan d late cols v +CARRIED-COLUMNS
    read grouped or if plan cols keys v +SORT-COLUMNS then
    plan v d +FROM-WHERE v keys +ORDER
-   \ With a scan slot open, a slice ends the read early unless the query has
-   \ one group or sorts on other than the groups' order, reading every group.
+   \ With a scan slot open, one group's read stops early where each aggregate
+   \ does; many groups' where a slice ends it and any sort is the groups' own.
    read plan PLAN-SCANS @ NULLABLE:SOME? and if
-      plan TREE query SLICED? plan TREE query KEYLESS? 0= and
-      keys VEC:COUNT 0= grouped or and {: stop:bool :}
+      plan TREE query KEYLESS? if plan EXTREMES? else
+         plan TREE query SLICED? keys VEC:COUNT 0= grouped or and
+      then {: stop:bool :}
       plan d stop FILL-SCANS
    then
    grouped if plan v keys ABOVE-SORT else v then {: t:^ :}
@@ -418,7 +418,7 @@ private
    plan v s +FROM-WHERE
    \ EXISTS stops at its first row.
    plan PLAN-SCANS @ NULLABLE:SOME? if
-      plan s plan TREE query KEYLESS? 0= FILL-SCANS
+      plan s plan TREE query KEYLESS? 0= plan EXTREMES? or FILL-SCANS
    then
    plan query v SLICE-SQL
    v s" ) THEN 'true}' ELSE 'false}' END AS d) AS a" +SQL

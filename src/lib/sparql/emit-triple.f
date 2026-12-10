@@ -1011,8 +1011,8 @@ STRUCTURE reader DERIVE addr
 \ Appends o's read under the alias to r, tested as t says, by +ROWS-SOURCE
 \ inside any head, call or rows read's list; item stays r's table. own: r's
 \ FROM is this read alone, so a `rows` F read whole is written bare, its
-\ tests in r's WHERE, and NOTE-READ notes it untested. scan: a read of S,
-\ which nothing notes.
+\ tests in r's WHERE, and NOTE-READ notes it untested. scan: a read through a
+\ scan slot, which nothing notes.
 : +ROWS-READ ( ^plan ^relation ^origin row-test str bool bool -- )
    {: plan r:^ o:^ t:row-test alias:str own:bool scan:bool :}
    t MATCH row-test
@@ -1062,7 +1062,7 @@ STRUCTURE reader DERIVE addr
    plan r src SOURCE-ORIGIN @ t alias own false +ROWS-READ ;
 
 \ The FROM of a read of origin o, tested as t says, under the alias of
-\ number k, `u` for -1, with o's `scan` S in place of F.
+\ number k, `u` for -1, as a read through +ROWS-SOURCE's scan slot writes it.
 : SCAN-FROM ( ^plan ^origin row-test n -- ^rel )
    {: plan o:^ t:row-test k:n :}
    k 0< if s" u" else plan k ALIAS-AT then {: alias:str :}

@@ -522,7 +522,8 @@ private
 
 \ Appends ` FROM ` and ` WHERE ` with r's FROM and WHERE as they are
 \ now, since either may grow. Where the FROM holds an open scan slot and r
-\ is not WHOLE?, every open slot keeps F: this is the one writer of a level.
+\ is not WHOLE?, every open slot keeps F: every level over the statement's
+\ groups is written here.
 : +FROM-WHERE ( ^plan ^rel ^relation -- )
    {: plan out:^ r:^ :}
    plan PLAN-SCANS @ MATCH nullable
