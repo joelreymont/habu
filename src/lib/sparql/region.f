@@ -108,48 +108,65 @@ CAST: >STACK ( ^u8 -- ^stack )
    b BLOCK-SIZE @ [type] block width>n + {: whole:n :}
    whole c <= whole c 1 rshift > and ;
 
-\ The least spare of at least n payload bytes on the list from cell on,
-\ else best, with the cell linking it, else at.
-: LEAST-FIT ( ^nullable<block> n ^nullable<block> nullable<block> --
-              ^nullable<block> nullable<block> )
-   {: cell:^ n:n at:^ best :}
-   cell @ MATCH nullable
-      none OF at best exit ENDOF
-      some OF ENDOF
-   ;MATCH {: b:^ :}
-   b BLOCK-SIZE @ {: size:n :}
-   size n = if cell b NULLABLE:SOME exit then
-   best MATCH nullable
-      none OF size n > ENDOF
-      some OF size n > swap BLOCK-SIZE @ size > and ENDOF
-   ;MATCH
-   if cell b NULLABLE:SOME else at best then {: next:^ least :}
-   b BLOCK-NEXT n next least RECURSE ;
-
 \ What TAKE-FIT does with a spare of more than twice the request.
-ENUM large DERIVE eq
+ENUM large
    carve  \ a lasting record's
    pass  \ a record's own block, or a region's first
    whole  \ a block a region fills after its first
 ;ENUM
 
-\ A zeroed block of at least n payload bytes, else none: the least spare
-\ holding n, whole where it holds at most 2n, else as use says.
-: TAKE-FIT ( ^nullable<block> n large -- nullable<block> )
-   {: cell:^ n:n use:large :}
-   cell n cell NULLABLE:NONE LEAST-FIT MATCH nullable
-      none OF drop NULLABLE:NONE exit ENDOF
-      some OF ENDOF
-   ;MATCH {: at:^ b:^ :}
-   b BLOCK-SIZE @ {: size:n :}
-   size n 2 * <= use LARGE-WHOLE LARGE-EQ or if
-      b BLOCK-NEXT @ at ! b NULLABLE:SOME exit
-   then
-   use LARGE-PASS LARGE-EQ if NULLABLE:NONE exit then
-   size n - [type] block width>n - {: rest:n :}
+\ Takes b off the list, where at links it.
+: TAKE-SPARE ( ^nullable<block> ^block -- nullable<block> )
+   {: at:^ b:^ :} b BLOCK-NEXT @ at ! b NULLABLE:SOME ;
+
+\ A block of n payload bytes cut from the end of b.
+: CARVE-SPARE ( ^block n -- nullable<block> )
+   {: b:^ n:n :}
+   b BLOCK-SIZE @ n - [type] block width>n - {: rest:n :}
    rest b BLOCK-SIZE !
    b PAYLOAD rest + >BLOCK {: nb:^ :}
    n nb BLOCK-SIZE ! nb NULLABLE:SOME ;
+
+\ TAKE-FIT's answer where b, which at links, is the least spare holding n.
+: TAKE-LARGER ( ^nullable<block> ^block n large -- nullable<block> )
+   {: at:^ b:^ n:n use:large :}
+   b BLOCK-SIZE @ n 2 * <= if at b TAKE-SPARE exit then
+   use MATCH large
+      carve OF b n CARVE-SPARE ENDOF
+      pass OF NULLABLE:NONE ENDOF
+      whole OF at b TAKE-SPARE ENDOF
+   ;MATCH ;
+
+\ Whether best is none or holds more than size bytes.
+: ABOVE? ( nullable<block> n -- bool )
+   {: best size:n :}
+   best MATCH nullable
+      none OF true ENDOF
+      some OF BLOCK-SIZE @ size > ENDOF
+   ;MATCH ;
+
+\ A zeroed block of at least n payload bytes, else none: the least spare
+\ holding n, whole where it holds at most 2n, else as use says.
+: TAKE-FIT ( ^nullable<block> n large -- nullable<block> )
+   {: list:^ n:n use:large :}
+   \ The cell linking the least spare so far, that spare, the next cell.
+   list NULLABLE:NONE list begin
+      dup @ MATCH nullable
+         none OF
+            drop MATCH nullable
+               none OF drop NULLABLE:NONE ENDOF
+               some OF n use TAKE-LARGER ENDOF
+            ;MATCH exit
+         ENDOF
+         some OF ENDOF
+      ;MATCH {: b:^ :}
+      b BLOCK-SIZE @ {: size:n :}
+      size n >= if
+         size n = if nip nip b TAKE-SPARE exit then
+         over size ABOVE? if nip nip b NULLABLE:SOME over then
+      then
+      drop b BLOCK-NEXT
+   again ;
 
 \ Whether a spare from b on is of class c.
 : CLASS-SPARE? ( nullable<block> n -- bool )
