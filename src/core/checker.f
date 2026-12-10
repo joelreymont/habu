@@ -4360,15 +4360,16 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
 : FLOW-HEAD! ( n n n -- ) {: v:n q:n side:n :}
    q PAY 3 * side + {: c:n :}
    c cells QXHA + @  c 0 CELL-TRAIL-ID  9 TRAIL-LINK  v c cells QXHA + ! ;
+: FLOW-IS? ( n n n n n -- bool ) {: k:n from:n to:n owner:n role:n :}
+   k FLOW-FROM from =  k FLOW-TO to = and  k FLOW-OWNER owner = and  k FLOW-ROLE@ FLOW-INV FLOW-LEFT or and role = and ;
+\ A duplicate is on from's list and on to's, so walking both at once ends with the shorter.
 : FLOW-DUP? ( n n n -- bool ) {: from:n to:n owner:n :}
    FLOW-ROLE @ FLOW-INV FLOW-LEFT or and {: role:n :}
-   from 0 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
-      1 -
-      dup FLOW-TO to =  over FLOW-OWNER owner = and  over FLOW-ROLE@ FLOW-INV FLOW-LEFT or and role = and IF
-         drop RES-TRUE EXIT
-      THEN
-      0 FLOW-NEXT
-   REPEAT drop RES-FALSE ;
+   from 0 FLOW-HEAD  to 1 FLOW-HEAD
+   BEGIN over FLOW-BASE @ >  over FLOW-BASE @ > and WHILE
+      swap 1 - dup from to owner role FLOW-IS? IF 2drop RES-TRUE EXIT THEN 0 FLOW-NEXT
+      swap 1 - dup from to owner role FLOW-IS? IF 2drop RES-TRUE EXIT THEN 1 FLOW-NEXT
+   REPEAT 2drop RES-FALSE ;
 \ Records the flow; its trail entry has FLOW-CLOSE follow it.
 : FLOW-ADD ( n n n -- ) {: from:n to:n owner:n :}
    from to =  IF EXIT THEN
