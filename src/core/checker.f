@@ -424,12 +424,11 @@
 \ (pkg,vis,name) to a symbol id and mirror SYMS exactly: SYM-INTERN pushes new
 \ symbols front, scope exit retires symbols newest-first (each retired symbol is
 \ at its bucket head), anything else rebuilds from SYMS. The table is sized and
-\ masked by SYM-CAP and is rehashed at a new cap on the next lookup. Per-symbol
-\ cells memoize the current effect record offset, control flags, defer flag and
-\ first prim slot, valid only while their epoch cell equals HIDX-EPOCH; the sync
-\ words catch every store rewind or swap (UEND/USIGS-P, NORET-END) and bump the
-\ epoch, invalidating the whole cache at once. Snapshot prepare drops the
-\ mapping; a restored image rebuilds lazily.
+\ masked by SYM-CAP and is rehashed at a new cap on the next lookup. A
+\ per-symbol cell memoizes the first prim slot, valid only while its epoch cell
+\ equals HIDX-EPOCH: a PES truncation or a dropped mapping bumps the epoch,
+\ invalidating every answer at once, and a new entry invalidates its symbol's.
+\ Snapshot prepare drops the mapping; a restored image rebuilds lazily.
 \
 \ The interpret row: CHECKER-TOP-SAVE and CHECKER-TOP-LOAD copy it with the
 \ same node copier as stored effects, but into two process-owned buffers instead
@@ -14200,8 +14199,6 @@ OPTION-CELL NRX-BASE
 \ verbatim relocation changes only the address.
 OPTION-CELL UIX-BASE
 OPTION-CELL CHX-BASE
-\ The effect-cache owner: the store its memo cells were read against.
-OPTION-CELL HIDX-EFF-BASE
 variable CHX-HI
 }SCRATCH
 
@@ -14213,8 +14210,6 @@ variable CHX-HI
 : CHX-BASE! ( nullable<u8> -- ) CHX-BASE ! ;
 : USX-BASE@ ( -- nullable<u8> ) USX-BASE @ ;
 : USX-BASE! ( nullable<u8> -- ) USX-BASE ! ;
-: HIDX-EFF-BASE@ ( -- nullable<u8> ) HIDX-EFF-BASE @ ;
-: HIDX-EFF-BASE! ( nullable<u8> -- ) HIDX-EFF-BASE ! ;
 
 \ USIGS is a byte-addressed store (^u8), but its head cell holds a real cell
 \ value the checker metadata writes with `!`.
@@ -14386,7 +14381,7 @@ USIGS-CLEAR
    \ stamp is dropped: the abandoned address may be mapped again.
    old NULLABLE:SOME CHX-BASE@ = IF next NULLABLE:SOME ELSE NULLABLE:NONE THEN CHX-BASE!
    old NULLABLE:SOME UIX-BASE@ = IF next NULLABLE:SOME ELSE NULLABLE:NONE THEN UIX-BASE!
-   NULLABLE:NONE USX-BASE!   NULLABLE:NONE HIDX-EFF-BASE!
+   NULLABLE:NONE USX-BASE!
    cap USIGS-CAP-U ! ;
 
 : USIGS-ENSURE {: need :}
@@ -14506,54 +14501,43 @@ package CHECK
    id SYM-PKG$ pkg STR:=CI 0= IF RES-FALSE EXIT THEN
    id SYM-NAME$ name STR:=CI ;
 
-\ --- symbol hash index and current-state cache
+\ --- symbol hash index and first-prim cache
 0 constant HT-BKT
 1 constant HT-NEXT
-2 constant HT-EFF-V
-3 constant HT-EFF-E
-4 constant HT-CTL-V
-5 constant HT-CTL-E
-6 constant HT-DFR-V
-7 constant HT-DFR-E
-8 constant HT-PRM-V
-9 constant HT-PRM-E
+2 constant HT-PRM-V
+3 constant HT-PRM-E
 \ HT-USX is no epoch-memoized answer: it is the per-symbol head of the USIGS
 \ user region (offset+1 of the newest effect record, 0 for none).
-10 constant HT-USX
+4 constant HT-USX
 \ HT-NRX is the same kind of head for the no-return/control-flag store: offset+1
 \ of the newest NORETS entry for the symbol, 0 when it has none.
-11 constant HT-NRX
+5 constant HT-NRX
 global
 \ HT-SVX belongs to the variant store: the FIRST variant id (+1) whose
 \ generated constructor is that symbol.
-12 constant HT-SVX
+6 constant HT-SVX
 \ HT-MBX belongs to the family and field stores: the generic member whose
 \ generated word is that symbol.
-13 constant HT-MBX
+7 constant HT-MBX
 private
 \ The package-only chains share spellings across visibility and name keys.
 \ They contain every live symbol, so the same LIFO retirement removes them.
-14 constant HT-PKG-BKT
-15 constant HT-PKG-NEXT
+8 constant HT-PKG-BKT
+9 constant HT-PKG-NEXT
 \ The name-only chains reuse folded name bytes across package and visibility
 \ keys. Every symbol is linked so a scope can retire its symbols newest-first.
-16 constant HT-NAME-BKT
-17 constant HT-NAME-NEXT
-18 constant HIDX-TABLES
+10 constant HT-NAME-BKT
+11 constant HT-NAME-NEXT
+12 constant HIDX-TABLES
 TABLE-BASE HIDX-MEM
 \ HIDX-GEN counts the times this mapping was dropped or re-laid-out. Starts at 1
 \ so a never-built index recorded as 0 can never look current.
 variable HIDX-GEN
-\ The index rests invalid in an image. The effect owner rests unbound, so an
-\ image bakes no store address through it.
+\ The index rests invalid in an image.
 SCRATCH{
 variable HIDX-MEM-U    \ the mapping's bytes: SYM-GROW changes SYM-CAP before it drops it
 variable HIDX-VALID
 variable HIDX-EPOCH
-variable HIDX-EFF-HI
-variable HIDX-CTL-HI
-variable HIDX-DFR-HI    \ max DFER-END a cached defer answer depends on (rollback sync)
-variable HIDX-DFR-FULL  \ the epoch whose defer answers cover every symbol (DFER-FILL)
 variable HIDX-H
 variable HIDX-I
 variable HIDX-CUR
@@ -14611,9 +14595,6 @@ HIDX-MEM-CLEAR
    id SYM-PKG$ id SYM-ENTRY SYM.VIS @ id SYM-NAME$ HIDX-HASH ;
 
 : HIDX-EP0 ( n -- ) {: id:n :}
-   0 id HT-EFF-E HIDX-CELL ARENA-CELL!
-   0 id HT-CTL-E HIDX-CELL ARENA-CELL!
-   0 id HT-DFR-E HIDX-CELL ARENA-CELL!
    0 id HT-PRM-E HIDX-CELL ARENA-CELL! ;
 
 : HIDX-SYM+ ( n -- ) {: id:n :}
@@ -14649,17 +14630,7 @@ HIDX-MEM-CLEAR
    repeat drop ;
 
 : HIDX-EPOCH+ ( -- )
-   HIDX-EPOCH @ 1 + HIDX-EPOCH !
-   0 HIDX-EFF-HI !
-   0 HIDX-CTL-HI !
-   0 HIDX-DFR-HI ! ;
-
-: HIDX-EFF-SYNC
-   UEND @ HIDX-EFF-HI @ <
-   USIGS NULLABLE:SOME HIDX-EFF-BASE@ <> or IF
-      HIDX-EPOCH+
-      USIGS NULLABLE:SOME HIDX-EFF-BASE!
-   THEN ;
+   HIDX-EPOCH @ 1 + HIDX-EPOCH ! ;
 
 : HIDX-ALLOC ( -- )
    SYM-CAP HIDX-TABLES * cells {: u:n :}
@@ -14688,31 +14659,8 @@ HIDX-MEM-CLEAR
    v id vt HIDX-CELL ARENA-CELL!
    HIDX-EPOCH @ id et HIDX-CELL ! ;
 
-: HIDX-B@ ( n n n -- bool bool ) {: id:n vt:n et:n :}
-   id et HIDX-CELL @ HIDX-EPOCH @ = 0= IF RES-FALSE RES-FALSE EXIT THEN
-   id vt HIDX-CELL @ 0 <> RES-TRUE ;
-
-: HIDX-B! ( bool n n n -- ) {: v:bool id:n vt:n et:n :}
-   v IF -1 ELSE 0 THEN id vt HIDX-CELL !
-   HIDX-EPOCH @ id et HIDX-CELL ! ;
-
-: HIDX-EFF@ ( n -- n bool ) HT-EFF-V HT-EFF-E HIDX@ ;
-: HIDX-EFF! ( n n -- ) HT-EFF-V HT-EFF-E HIDX! ;
-: HIDX-CTL@ ( n -- n bool ) HT-CTL-V HT-CTL-E HIDX@ ;
-: HIDX-CTL! ( n n -- ) HT-CTL-V HT-CTL-E HIDX! ;
-: HIDX-DFR@ ( n -- bool bool ) HT-DFR-V HT-DFR-E HIDX-B@ ;
-: HIDX-DFR! ( bool n -- ) HT-DFR-V HT-DFR-E HIDX-B! ;
 : HIDX-PRM@ ( n -- n bool ) HT-PRM-V HT-PRM-E HIDX@ ;
 : HIDX-PRM! ( n n -- ) HT-PRM-V HT-PRM-E HIDX! ;
-
-: HIDX-EFF-DEP+ ( n -- )
-   HIDX-EFF-HI @ max HIDX-EFF-HI ! ;
-
-: HIDX-CTL-DEP+ ( n -- )
-   HIDX-CTL-HI @ max HIDX-CTL-HI ! ;
-
-: HIDX-DFR-DEP+ ( n -- )
-   HIDX-DFR-HI @ max HIDX-DFR-HI ! ;
 
 : SYM-FIND ( str n str -- n bool ) {: pkg:str vis:n name:str :}
    HIDX-ENSURE
@@ -16517,9 +16465,9 @@ CUR-DEFAULT
    sym 0= IF RES-FALSE EXIT THEN
    sym SYM-VISIBLE 0= ;
 
-\ E-REC-START runs the effect-cache sync first: it is the single choke point
-\ for USIGS appends, so a rewind flushes the cache BEFORE new records can reuse
-\ the truncated offsets.
+\ E-REC-START is the single choke point for USIGS appends: its index syncs run
+\ first, so a rewind is caught BEFORE new records can reuse the truncated
+\ offsets.
 : E-REC-INIT ( ^u8 -- ) {: p :}
    0 p ER.NEXT !  0 p ER.ACTIVE !
    0 p ER.CONTENT !
@@ -16530,7 +16478,6 @@ CUR-DEFAULT
 
 : E-REC-START ( -- ^u8 )
    WRITE-WINDOW-CK
-   HIDX-EFF-SYNC
    CHX-EXACT
    UIX-EXACT                             \ same discipline: UEND is the store's true top
                                          \ HERE, so an entry at or above it is dead and a
@@ -16693,10 +16640,6 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    din din dout ri ro INPUTS-APART  dout  ri din dout ri ro INPUTS-APART  ro
    hasr save E-BUILD-AS {: off:n :}
    off 1 + DL-NEW !                     \ the record a registrar's DL-TAKE locates
-   CHECKER-REC-SYM @ 0 <> HIDX-VALID @ and IF
-      off 1 + CHECKER-REC-SYM @ HIDX-EFF!
-      UEND @ HIDX-EFF-DEP+
-   THEN
    CHECKER-REC-SYM @ 0 <>
    din dout PTX-BARRIER-ROWS? and IF
       CHECKER-REC-SYM @ PTX-BARRIER-SET-XT   \ flag the block collective (default no-op before armed)
@@ -16711,11 +16654,7 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    E-REC-START E-OFF >r
    EFF-DELETED r@ E-PTR ER.ACTIVE !
    0 0 0 0 0 0 0 0 E-CONTENT-NEW r@ E-PTR ER.CONTENT !
-   r> E-PTR E-REC-FINISH
-   CHECKER-REC-SYM @ 0 <> HIDX-VALID @ and IF
-      0 CHECKER-REC-SYM @ HIDX-EFF!
-      UEND @ HIDX-EFF-DEP+
-   THEN ;
+   r> E-PTR E-REC-FINISH ;
 
 \ --- stored-signature intake (USIG-ADD-AS).
 
@@ -17340,15 +17279,13 @@ package CHECK
 : USIG-SYM@ ( ^u8 -- n )
    ER.SYM @ ;
 
-\ FEP = the NEWEST record for sym when that record is active, cleared when it
-\ is deleted or there is none; the returned record end is the cache dependency,
-\ since a rewind below it can change the answer.
-: SCAN-USIGS-SYM ( n -- n )
+\ FEP = the NEWEST visible record for sym when that record is active, cleared
+\ when it is deleted or there is none.
+: SCAN-USIGS-SYM ( n -- )
    {: sym:n :}
    FEP-CLEAR
-   sym USIG-NEWEST-VISIBLE dup 0= if exit then
+   sym USIG-NEWEST-VISIBLE dup 0= if drop exit then
    1 - E-PTR {: rec:^ :}
-   rec E-NEXT@
    rec ER.ACTIVE @ EFF-DELETED <>
    if rec FEP-SET then ;
 
@@ -18592,10 +18529,8 @@ variable PE-EFF-ID
    E-BUILD-EFFECT PE-EFF-ID !
    PE-SYM-ID @ PE-EFF-ID @ PE-ACTIVE PRIM-ADD
    \ A post-table entry replaces a user declaration too. Forget the symbol's old
-   \ effect and first-entry answers; a user hit kept would hide initial
-   \ overloads.
+   \ first-entry answer; a user hit kept would hide initial overloads.
    HIDX-VALID @ IF
-      HIDX-EPOCH @ 1- PE-SYM-ID @ HT-EFF-E HIDX-CELL !
       HIDX-EPOCH @ 1- PE-SYM-ID @ HT-PRM-E HIDX-CELL !
    THEN ;
 
@@ -21421,23 +21356,9 @@ SCRATCH-VARIABLE MARK-NAME-CAP  \ MARK-NAME-P's room, in bytes
 : CHECKER-TYPE-MARK-COVERS? ( str -- bool )
    TYPE-MARK$ TYPE-MARK-EACH$ SIG-SCOPE$ MARK-COVERS? ;
 
-\ Cache value: record offset+1, 0 for none or deleted.
 : CHECKER-FIND-USIG-SYM ( n -- bool ) {: sym:n :}
    sym 0= IF RES-FALSE EXIT THEN
-   BIND-HORIZON @ 0 <> IF
-      sym SCAN-USIGS-SYM drop FEP-HIT? EXIT
-   THEN
-   HIDX-ENSURE
-   HIDX-EFF-SYNC
-   sym HIDX-EFF@ {: cached:n hit:bool :}
-   hit IF
-      cached 0 <> IF cached 1 - E-PTR FEP-SET ELSE FEP-CLEAR THEN
-   ELSE
-      sym SCAN-USIGS-SYM
-      FEP-OFF@ sym HIDX-EFF!
-      HIDX-EFF-DEP+
-   THEN
-   FEP-HIT? ;
+   sym SCAN-USIGS-SYM FEP-HIT? ;
 
 : CHECKER-FIND-USIG ( str -- bool ) {: s:str :}
    s CHECKER-RECORD-SYM CHECKER-FIND-USIG-SYM ;
@@ -22076,11 +21997,6 @@ private
 : EFFECT-MATCH-CELLS ( n -- n )
    CW-MATCH-CELLS CWIN-FIND drop ;
 
-\ Rollback frames restore DFER-END: a cached defer answer whose scan reached a
-\ retired tail is dropped before it masks the rewind.
-: HIDX-DFR-SYNC
-   DFER-END @ HIDX-DFR-HI @ < IF HIDX-EPOCH+ THEN ;
-
 : DFER-ENSURE ( n -- ) {: need:n :}
    need DFER-CAP-V @ <= IF EXIT THEN
    need DFER-CAP-V @ 2 * max {: nc:n :}
@@ -22109,25 +22025,15 @@ private
 : DFER-SYM@ ( ^n -- n )
    DFER.SYM @ ;
 
-\ Answers every symbol the table holds for this epoch in one pass, newest entry
-\ last, so a lookup that then finds no answer has no entry.
-: DFER-FILL ( -- )
-   DFER-END @ DFER-REC / 0 ?do
-      DFERS i DFER-REC * + {: rec:^ :}
-      rec DFER-FLAG@ rec DFER-SYM@ HIDX-DFR!
-   loop
-   DFER-END @ HIDX-DFR-DEP+
-   HIDX-EPOCH @ HIDX-DFR-FULL ! ;
-
+\ The newest entry for sym decides; a symbol with none is not deferred.
 : DFER-FIND-SYM ( n -- bool ) {: sym:n :}
    sym 0= IF RES-FALSE EXIT THEN
-   HIDX-ENSURE
-   HIDX-DFR-SYNC
-   sym HIDX-DFR@ {: cached:bool hit:bool :}
-   hit IF cached EXIT THEN
-   HIDX-DFR-FULL @ HIDX-EPOCH @ = IF RES-FALSE EXIT THEN
-   DFER-FILL
-   sym HIDX-DFR@ drop ;
+   DFER-END @
+   BEGIN dup 0 > WHILE
+      DFER-REC -
+      DFERS over + DFER-SYM@ sym = IF DFERS swap + DFER-FLAG@ EXIT THEN
+   REPEAT
+   drop RES-FALSE ;
 
 \ Only a change of defer state needs rollback history. Ordinary undefine and
 \ owner transfer also publish false for symbols that have never been deferred.
@@ -22138,11 +22044,7 @@ private
    sym DFER-CUR DFER.SYM !
    flag IF -1 ELSE 0 THEN DFER-CUR DFER.FLAG !
    DFER-END @ DFER-REC + DFER-END !
-   DFER-TERM
-   sym 0 <> HIDX-VALID @ and IF
-      flag sym HIDX-DFR!
-      DFER-END @ HIDX-DFR-DEP+
-   THEN ;
+   DFER-TERM ;
 
 : DFER-ADD ( str -- )
    CHECKER-RECORD-SYM RES-TRUE DFER-ADD-SYM ;
@@ -22756,7 +22658,7 @@ $1000 constant NORET-INIT-CAP
 \            The masks mean something only when the flags carry CTL-THROW; a
 \            word with no throw edge records 0 0, which is what a caller's edge
 \            already assumes.
-\   SYMPREV  the per-symbol back-link that makes NORET-SCAN-SYM sublinear.
+\   SYMPREV  the per-symbol back-link a truncation restores the head from.
 \   CREATES  the effect a `create … does>` definer gives every word it creates,
 \            as an effect-record offset+1, 0 when the symbol is not a definer.
 \   SOURCE   for an export, the symbol of the word it is, through any
@@ -22792,9 +22694,6 @@ $40 constant NORET-ENTRY
 create NORETS-BOOT NORET-INIT-CAP allot
 PERSISTED-TABLE-BASE NORET-P     variable NORET-CAP-U   variable NORET-END
 NORETS-BOOT NORET-P !   NORET-INIT-CAP NORET-CAP-U !   0 NORET-END !
-SCRATCH{
-variable NORET-CTL      \ the packed control word NORET-SCAN-SYM last read
-}SCRATCH
 
 \ Even an empty store has a readable zero-symbol terminator: the boot's zeroed
 \ first cell.
@@ -22905,8 +22804,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    1 - off + NORET-CELL @ ;
 
 \ Read from the newest entry, so a redefinition publishing no created effect
-\ retires the old one. Not cached in HIDX (the packed control word): the
-\ per-symbol head answers in one load.
+\ retires the old one.
 : NORET-CREATES@ ( n -- n ) NORET-CREATES-OFF NORET-NEWEST@ ;
 
 \ Read from the newest entry, so the entry an `undefine` appends retires it.
@@ -22922,12 +22820,8 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
 : CHECKER-SYM-SOURCE ( n -- n ) {: sym:n :}
    sym NORET-SOURCE@ dup 0= IF drop sym THEN ;
 
-\ The store swap paths (persist/reset) keep values or rewind END.
-: HIDX-CTL-SYNC
-   NORET-END @ HIDX-CTL-HI @ < IF HIDX-EPOCH+ THEN ;
-
-\ The only NORETS appender; it syncs first, as E-REC-START does, so stale flags
-\ are flushed before a new entry over a rewound tail masks the rewind.
+\ The only NORETS appender; NRX-ENSURE runs first, as E-REC-START's syncs do,
+\ so a new entry over a rewound tail cannot mask the rewind.
 \ A 0 symbol records nothing: CTL-FLAGS-SYM answers 0 for it without reading the
 \ store, and its SYM cell would terminate the store.
 \ Every appender carries forward the facts it has nothing to say about: the
@@ -22937,8 +22831,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    WRITE-WINDOW-CK
    sym 0= IF EXIT THEN
    flag dmask rmask XFER-PACK {: ctl:n :}
-   HIDX-CTL-SYNC
-   NRX-ENSURE                    \ NRX-LINK writes into the mapping: same precondition
+   NRX-ENSURE                    \ NRX-LINK writes into the mapping too
    NORET-END @ NORET-ENTRY + CELL + NORET-ENSURE
    sym NORET-REC NORET.SYM !
    ctl NORET-REC NORET.FLAG !
@@ -22951,11 +22844,7 @@ variable NRX-POS                        \ byte offset cursor over the entry arra
    NORET-END @ sym NRX-LINK
    NORET-END @ NORET-ENTRY + NORET-END !
    NORET-TERM
-   NRX-STAMP                     \ NORET-ENSURE may have moved the store
-   HIDX-VALID @ IF
-      ctl sym HIDX-CTL!
-      NORET-END @ HIDX-CTL-DEP+
-   THEN ;
+   NRX-STAMP ;                   \ NORET-ENSURE may have moved the store
 
 : NORET-ADD-READS ( n n n n n n n n -- )
    {: sym:n flag:n dmask:n rmask:n creates:n nonzero:n pass:n reads:n :}
@@ -23544,31 +23433,8 @@ private
 : CHECKER-DEFLINEAR ( str -- )
    CHECKER-AUTH-PACKAGE$ CT-ADD-LINEAR ;
 
-SCRATCH{
-variable NORET-FMEND
-}SCRATCH
-
-\ NORET-CTL = sym's newest packed control word (0 with no entry); NORET-FMEND =
-\ that entry's end offset (the cache dependency). The per-symbol head answers
-\ both in one load.
-: NORET-SCAN-SYM {: sym:n :}
-   0 NORET-CTL !
-   0 NORET-FMEND !
-   sym NORET-NEWEST dup 0= IF drop EXIT THEN
-   1 - {: off:n :}
-   off NORET-CELL NORET-CTL@ NORET-CTL !
-   off NORET-ENTRY + NORET-FMEND ! ;
-
-: CTL-WORD-SYM {: sym:n :}
-   sym 0= IF 0 EXIT THEN
-   HIDX-ENSURE
-   HIDX-CTL-SYNC
-   sym HIDX-CTL@ IF EXIT THEN
-   drop
-   sym NORET-SCAN-SYM
-   NORET-CTL @ sym HIDX-CTL!
-   NORET-FMEND @ HIDX-CTL-DEP+
-   NORET-CTL @ ;
+\ sym's newest packed control word, 0 with no entry.
+: CTL-WORD-SYM ( n -- n ) NORET-FLAG-OFF NORET-NEWEST@ ;
 
 : CTL-FLAGS-SYM ( n -- n ) CTL-WORD-SYM XFER-FLAGS ;
 
@@ -30097,8 +29963,7 @@ defer VIS-VISIT ( str n n n -- )
    CHECKER-QA @ CHECKER-QU @ CHECKER-TA @ CHECKER-TU @ {: s-qa:^ s-qu:n s-ta:^ s-tu:n :}
    USING-UNBOUND @ WALK-REC @ WALK-USED @ {: s-ub:n s-wr:n s-wu:n :}
    HIDX-H @ HIDX-I @ HIDX-CUR @ USX-BP @ USX-BN @ {: s-hh:n s-hi:n s-hc:n s-xp:n s-xn:n :}
-   PRM-FIRST @ PE-I @ NORET-CTL @ NORET-FMEND @ NRX-POS @
-   {: s-pf:n s-pe:n s-nc:n s-nf:n s-np:n :}
+   PRM-FIRST @ PE-I @ NRX-POS @ {: s-pf:n s-pe:n s-np:n :}
    kind CHECKER-OWNER-ABI:VISIBLE-TOP = IF s VIS-TOP-PICK ELSE s VIS-BODY-PICK THEN
    {: sym:n rec1:n drec:nullable<n> ok:bool rejected:bool :}
    controls IF
@@ -30124,7 +29989,7 @@ defer VIS-VISIT ( str n n n -- )
    s-qa CHECKER-QA !  s-qu CHECKER-QU !  s-ta CHECKER-TA !  s-tu CHECKER-TU !
    s-ub USING-UNBOUND !  s-wr WALK-REC !  s-wu WALK-USED !
    s-hh HIDX-H !  s-hi HIDX-I !  s-hc HIDX-CUR !  s-xp USX-BP !  s-xn USX-BN !
-   s-pf PRM-FIRST !  s-pe PE-I !  s-nc NORET-CTL !  s-nf NORET-FMEND !  s-np NRX-POS !
+   s-pf PRM-FIRST !  s-pe PE-I !  s-np NRX-POS !
    rejected IF
       0 0 NULLABLE:NONE CHECKER-OWNER-ABI:BINDING-REJECTED RES-FALSE EXIT
    THEN
