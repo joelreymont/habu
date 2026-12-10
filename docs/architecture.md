@@ -225,8 +225,9 @@ each is in the build with the time the part's object recorded:
   reaches, every stretch of data it reaches and what every part stored into
   that data, which carries its own time, those parts loading in the order they
   did then;
-- the source root it starts in, each root its compile looked up and each
-  environment variable it read, which must answer as they did.
+- the source root it starts in, each root its compile looked up, each
+  environment variable it read and each name it asked `hb --root` for, which
+  must answer as they did.
 
 **hb's identity is its own stamp.** Objects are saved under `<out>/obj/<hb's
 stamp>/`, so a new hb compiles every file once. hb-build replaces its output

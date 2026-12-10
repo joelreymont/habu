@@ -3541,6 +3541,12 @@ variable RD-AT
    ENV-INPUT:CURRENT$ {: e:str set:bool :}
    set 0= ;
 
+\ Whether `--root` now gives the name a the directory b, or, set false, gives a none.
+: NAMED-HOLDS? ( str str bool -- bool )
+   {: a:str b:str set:bool :}
+   a SOURCE-ROOT:NAMED {: d:str has:bool :}
+   set if has if d b STR:= else false then else has 0= then ;
+
 : NUL-FREE? ( str -- bool )
    {: s:str :}
    s STR:LEN 0 ?do  s STR:DATA i + c@ 0= if unloop false exit then  loop
@@ -3573,6 +3579,8 @@ variable RD-AT
    kind COMPILE-READS:ROOT-READ = if a b ROOT-HOLDS? exit then
    kind COMPILE-READS:ENV-READ = if a b ENV-HOLDS? exit then
    kind COMPILE-READS:ENV-ABSENT = if a ENV-ABSENT? exit then
+   kind COMPILE-READS:NAMED-READ = if a b true NAMED-HOLDS? exit then
+   kind COMPILE-READS:NAMED-ABSENT = if a b false NAMED-HOLDS? exit then
    kind COMPILE-READS:FILE-READ = if a b STR:DATA false FILE-HOLDS? exit then
    a b STR:DATA true FILE-HOLDS? ;
 

@@ -96,6 +96,7 @@ create TAB
    SRCLOC:OWNEDLEN-CELL               1 cells                 CLAIM SRCLOC-OWNEDLEN
    SRCLOC:SOURCE-CELL                 1 cells                 CLAIM SRCLOC-SOURCE
    SRCLOC:READS-CELL                  1 cells                 CLAIM SRCLOC-READS
+   SRCLOC:ROOTS-CELL                  1 cells                 CLAIM SRCLOC-ROOTS
    TOKBODY-CELL                       1 cells                 CLAIM TOKBODY-CELL
    TOKLOCN-CELL                       1 cells                 CLAIM TOKLOCN-CELL
    TOKCP-CELL                         1 cells                 CLAIM TOKCP-CELL

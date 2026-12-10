@@ -782,6 +782,9 @@ forth.md: **Errors**, **Integer arithmetic**.
 - Multi-file packages reopen `package NAME` per file; reopening shares scope and
   loads nothing. Run tools as `bin/hb --load src/lib/a.f tool.f -- args`;
   `SCRIPT-ARGV$` starts after `--`; a listed file still requires what it calls.
+  `bin/hb --root NAME=DIR` (repeatable, before the command line) names a root
+  `SOURCE-ROOT:NAMED ( str -- str bool )` answers at load time, a hb-build
+  entry's compile included; a built program takes none.
   `bin/hb --check` before those arguments loads the program without running
   what acts outside the process; naming or storing the program's acting code
   runs, and a run that enters it is skipped there, or after a rejected

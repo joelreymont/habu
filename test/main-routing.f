@@ -1,13 +1,15 @@
 \ main-routing.f - exercise the emitted engine's stdin and argv routing,
-\ `--check` before a route included.
+\ `--check` and `--root` before a route included.
 \ Needs HABU_UNDER_TEST set to the emitted candidate.
 
 require src/lib/test/assert.f
 require src/lib/test/runner.f
 require src/lib/string.f
+require src/lib/string-option.f
 require test/gate-common.f
 require src/core/bytes.f
 require src/lib/fs.f
+require src/lib/fs-mutate.f
 
 package MAIN-ROUTING-TEST
 
@@ -38,6 +40,18 @@ create PATH-BUF PATH-CAP allot
 
 : APP$ ( -- str )
    s" app" PATH-BUF GT-PATH PATH-BUF swap >str ;
+
+: ROOTS$ ( -- str )
+   s" roots.f" PATH-BUF GT-PATH PATH-BUF swap >str ;
+
+: ROOTS-APP-SRC$ ( -- str )
+   s" roots-app.f" PATH-BUF GT-PATH PATH-BUF swap >str ;
+
+: ROOTS-APP$ ( -- str )
+   s" roots-app" PATH-BUF GT-PATH PATH-BUF swap >str ;
+
+\ A directory a root names, holding a seen.f.
+: ZEN-DIR$ ( str -- str ) PATH-BUF GT-PATH PATH-BUF swap >str ;
 
 \ A stdin program of several MiB, which the stream grows many times to hold.
 $480000 constant LONG-SIZE
@@ -127,7 +141,71 @@ DYNAMIC-BUFFER PADDED u8
    s" " [: s" --check" GE-ARG+ s" --zork" GE-ARG+ ;] RUN
    64 s" check rejects an unknown flag as a usage error" GE-EXPECT-RC
    s" " [: s" --check" GE-ARG+ s" --load" GE-ARG+ ;] RUN
-   64 s" check rejects a load of no file as a usage error" GE-EXPECT-RC ;
+   64 s" check rejects a load of no file as a usage error" GE-EXPECT-RC
+   s" " [: s" --check" GE-ARG+ s" --check" GE-ARG+ ;] RUN
+   s" check rejects a second `--check` as a usage error" {: label:str :}
+   64 label GE-EXPECT-RC
+   s" error[E-HB-USAGE]: unknown flag `--check`" label GE-EXPECT-ERR-HAS ;
+
+\ roots.f shows the roots zen, none and a, then its first argument.
+: ROOTS-LOAD ( -- )
+   s" " [: s" --root" GE-ARG+ s" zen=/z" GE-ARG+ s" --root" GE-ARG+ s" a=b=c" GE-ARG+
+      s" --load" GE-ARG+ ROOTS$ GE-ARG+ s" --" GE-ARG+ s" q" GE-ARG+ ;] RUN
+   S\" /z\n-\nb=c\nq\n" s" --root names roots a loaded program reads, an absent name none" PASS
+   s" " [: s" --root" GE-ARG+ s" zen=rel" GE-ARG+ ROOTS$ GE-ARG+ s" q" GE-ARG+ ;] RUN
+   S\" rel\n-\n-\nq\n" s" --root keeps its directory as given before a program file" PASS
+   s" " [: s" --root" GE-ARG+ s" zen=/z" GE-ARG+ s" --check" GE-ARG+ ROOTS$ GE-ARG+ s" q" GE-ARG+ ;] RUN
+   s" " s" --root and --check share the leading flags" PASS ;
+
+: BAD-ROOT ( str str -- ) {: want:str label:str :}
+   64 label GE-EXPECT-RC
+   s" error[E-HB-USAGE]: " label GE-EXPECT-ERR-HAS
+   want label GE-EXPECT-ERR-HAS
+   s" = help: give `--root NAME=DIR`" label GE-EXPECT-ERR-HAS
+   s" " label GE-EXPECT-OUT ;
+
+: ROOTS-USAGE ( -- )
+   s" " [: s" --root" GE-ARG+ ;] RUN
+   s" `--root` has no NAME=DIR after it" s" --root needs a NAME=DIR" BAD-ROOT
+   s" " [: s" --root" GE-ARG+ s" zen" GE-ARG+ ROOTS$ GE-ARG+ ;] RUN
+   s" `--root` takes NAME=DIR, not `zen`" s" --root rejects a value with no =" BAD-ROOT
+   s" " [: s" --root" GE-ARG+ s" =/z" GE-ARG+ ROOTS$ GE-ARG+ ;] RUN
+   s" not `=/z`" s" --root rejects an empty name" BAD-ROOT
+   s" " [: s" --root" GE-ARG+ s" zen=" GE-ARG+ ROOTS$ GE-ARG+ ;] RUN
+   s" not `zen=`" s" --root rejects an empty directory" BAD-ROOT
+   s" " [: s" --root" GE-ARG+ s" zen=/a" GE-ARG+ s" --root" GE-ARG+ s" zen=/b" GE-ARG+
+      ROOTS$ GE-ARG+ ;] RUN
+   s" `--root` names `zen` twice" s" --root rejects a name given twice" BAD-ROOT ;
+
+\ hb-build compiles roots-app.f, which requires seen.f from the directory zen
+\ names, or zen-a's when no `--root` names zen, inside hb: built under
+\ zen=<dir>, the program runs that dir's SEEN. An empty dir gives no `--root`.
+: ROOTS-BUILD ( str -- ) {: dir:str :}
+   GE-HB-RESET
+   dir STR:LEN 0 > if
+      s" --root" GE-ARG+  SB-RESET s" zen=" SB-APPEND dir SB-APPEND SB$ GE-ARG+
+   then
+   s" --load" GE-ARG+ s" tools/hb-build.f" GE-ARG+ s" --" GE-ARG+
+   ROOTS-APP-SRC$ GE-ARG+ s" -o" GE-ARG+ ROOTS-APP$ GE-ARG+
+   GE-HB$ GE-RUN-ENV
+   s" an entry builds with or without --root" GE-EXPECT-OK ;
+
+\ The builds after the first are warm: roots-app.f's part read zen, so it
+\ compiles again when zen's directory changes, when zen goes and when it comes
+\ back.
+: ROOTS-BUILT ( -- )
+   s" zen-a" ZEN-DIR$ ROOTS-BUILD
+   GE-HB-RESET  s" --root" GE-ARG+ s" zen=/z" GE-ARG+  ROOTS-APP$ GE-RUN-ENV
+   S\" A\n--root\n" s" an entry sees the builder's root as it compiles; the built program takes none" PASS
+   s" zen-b" ZEN-DIR$ ROOTS-BUILD
+   GE-HB-RESET  s" x" GE-ARG+  ROOTS-APP$ GE-RUN-ENV
+   S\" B\nx\n" s" a warm build under another root compiles the entry again" PASS
+   s" " ROOTS-BUILD
+   GE-HB-RESET  s" x" GE-ARG+  ROOTS-APP$ GE-RUN-ENV
+   S\" A\nx\n" s" a warm build without the root compiles the entry again" PASS
+   s" zen-b" ZEN-DIR$ ROOTS-BUILD
+   GE-HB-RESET  s" x" GE-ARG+  ROOTS-APP$ GE-RUN-ENV
+   S\" B\nx\n" s" a warm build once the root is back compiles the entry again" PASS ;
 
 : CHECK-BUILT ( -- )
    GE-HB-RESET
@@ -150,8 +228,17 @@ public
    CHECK-A$ S\" : AW ( -- n ) 2 ;\n" FS:WRITE-ALL
    CHECK-B$ S\" require check-a.f\nSCRIPT-ARGC AW = [if] : BAD ( -- n ) 1 2 ; [then]\n" FS:WRITE-ALL
    APP-SRC$ S\" : MAIN ( -- ) 0 SCRIPT-ARGV$ type cr ;\n" FS:WRITE-ALL
+   ROOTS$ S\" : SHOW ( str -- ) SOURCE-ROOT:NAMED if type else drop s\" -\" type then cr ;\ns\" zen\" SHOW  s\" none\" SHOW  s\" a\" SHOW  0 SCRIPT-ARGV$ type cr\n" FS:WRITE-ALL
+   SB-RESET
+   S\" : ZEN ( -- str ) s\" zen\" SOURCE-ROOT:NAMED 0= if drop s\" " SB-APPEND
+   s" zen-a" ZEN-DIR$ SB-APPEND
+   S\" \" then ;\nZEN SOURCE-ROOT:ROOT!\nrequire seen.f\n: MAIN ( -- ) SEEN  0 SCRIPT-ARGV$ type cr ;\n" SB-APPEND
+   ROOTS-APP-SRC$ SB$ FS:WRITE-ALL
+   s" zen-a" ZEN-DIR$ FS:MAKE-DIRS  s" zen-a/seen.f" ZEN-DIR$ S\" : SEEN ( -- ) s\" A\" type cr ;\n" FS:WRITE-ALL
+   s" zen-b" ZEN-DIR$ FS:MAKE-DIRS  s" zen-b/seen.f" ZEN-DIR$ S\" : SEEN ( -- ) s\" B\" type cr ;\n" FS:WRITE-ALL
    PLAIN LOAD-ROUTE ODD-LOAD NO-ARGS STACK-SCOPE LONG-STDIN
    CHECK-STDIN CHECK-LOAD CHECK-USAGE CHECK-BUILT
+   ROOTS-LOAD ROOTS-USAGE ROOTS-BUILT
    GT-CLEANUP
    T-REPORT ;
 

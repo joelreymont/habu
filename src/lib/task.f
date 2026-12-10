@@ -1066,6 +1066,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    data-base reg SRCLOC:SOURCE-CELL TASK-COPY-CELL
    \ So is the compile-reads record.
    data-base reg SRCLOC:READS-CELL TASK-COPY-CELL
+   \ And the named roots.
+   data-base reg SRCLOC:ROOTS-CELL TASK-COPY-CELL
    \ SCRIPT-ARGV picks the application convention from this cell; a task left
    \ at the region's zero reads the engine's and loses argument 0.
    data-base reg APP-ENTRY:XT-CELL TASK-COPY-CELL

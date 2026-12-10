@@ -300,6 +300,10 @@ $2C48 constant SOURCE-CELL
 \ READS-CELL: the process's compile-reads record (src/core/compile-reads.f), as
 \ SOURCE-CELL holds its own: a cross-build's copy of that file uses hb's record.
 $2C50 constant READS-CELL
+\ ROOTS-CELL: the process's named roots, `hb --root NAME=DIR`
+\ (src/core/include.f SOURCE-ROOT:NAMED), as SOURCE-CELL holds its record: an
+\ entry a cross-build compiles reads hb's roots as it compiles.
+$2C58 constant ROOTS-CELL
 ;package
 
 $27B0 constant DOESB-CELL

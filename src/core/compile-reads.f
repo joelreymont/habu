@@ -1,6 +1,6 @@
 \ compile-reads.f - what a compile reads besides its source: the roots it looked
-\ up and what they resolved to, the environment variables it read, the texts it
-\ spells, the names it looked up and the files it read.
+\ up and what they resolved to, the environment variables and named roots it
+\ read, the texts it spells, the names it looked up and the files it read.
 \ A recording is one mapping of reads. Each read is three cells (kind, first
 \ length, second length), the first bytes, the second bytes, then zero bytes to
 \ the next cell boundary: ROOT-READ holds an absolute spelling and its canonical
@@ -9,10 +9,12 @@
 \ three cells of its file's STAMP, FILE-LREAD a path and the three cells of its
 \ LSTAMP, NAME-READ a name and the wordlist cell it was looked up in, CALL-READ
 \ the index of a record the require check judged and the count of requires made
-\ by then, each a cell. A hash of each read indexes a recording, so a repeated
-\ read is found without a scan.
-\ FILE+, LFILE+, ENV+ and MISS, which a library calls at a read, leave the
-\ stack as they found it, so a program that records nothing may skip the call.
+\ by then, each a cell, NAMED-READ a root's name and the directory `--root` gave
+\ it, NAMED-ABSENT a name no `--root` gave and no bytes. A hash of each read
+\ indexes a recording, so a repeated read is found without a scan.
+\ FILE+, LFILE+, ENV+, NAMED+ and MISS, which a library calls at a read, leave
+\ the stack as they found it, so a program that records nothing may skip the
+\ call.
 package COMPILE-READS
 public
 
@@ -24,6 +26,8 @@ public
 6 constant FILE-LREAD
 7 constant NAME-READ
 8 constant CALL-READ
+9 constant NAMED-READ
+10 constant NAMED-ABSENT
 
 private
 
@@ -255,6 +259,15 @@ public
       s" COMPILE-READS:ENV+" ENV-READ as bs APPEND
    else
       s" COMPILE-READS:ENV+" ENV-ABSENT as s" " APPEND
+   then  as bs set ;
+
+\ A named root's name, its directory and whether `--root` gave it.
+: NAMED+ ( str str bool -- str str bool )
+   {: as:str bs:str set:bool :}
+   set if
+      s" COMPILE-READS:NAMED+" NAMED-READ as bs APPEND
+   else
+      s" COMPILE-READS:NAMED+" NAMED-ABSENT as s" " APPEND
    then  as bs set ;
 
 \ A text whose names the part depends on as if its source spelled them. One of

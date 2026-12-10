@@ -3118,6 +3118,57 @@ public
    prior prior-base ROOT-LEAVE
    rc 0= 0= if rc throw then ;
 
+\ ---- named roots ----------------------------------------------------------------
+
+private
+
+\ The roots `hb --root NAME=DIR` named, by SRCLOC:ROOTS-CELL (the running hb's
+\ in a build, so an entry a cross-build compiles reads hb's roots): the address
+\ of a vector of their NUL-terminated `NAME=DIR` strings, the first slots of
+\ the process's argument vector, which it holds for its life, then their
+\ count. A saved program starts with none.
+0 constant NAMED-VEC
+1 cells constant NAMED-N
+2 cells constant NAMED-BYTES
+create NAMED-REC NAMED-BYTES SCRATCH-ALLOT
+SRCLOC:ROOTS-CELL RESERVED-PTR-U8-CELL ROOTS-CELL
+NAMED-REC ROOTS-CELL ptr-cell!            \ a build's store goes to its image
+CAST: >NAMED-VEC ( ^u8 -- ^^^u8 )
+: NAMED-ARGS ( -- ^^^u8 ) ROOTS-CELL @ NAMED-VEC + >NAMED-VEC ;
+: NAMED-COUNT ( -- ^n ) ROOTS-CELL @ NAMED-N + CELL-VIEW ;
+
+\ The bytes of z before its first `=` and those after it.
+: NAMED-SPLIT ( ^u8 -- str str ) {: z:^ :}
+   z ZLEN {: len:n :}
+   0 begin dup len < if z over + c@ $3D <> else false then while 1+ repeat
+   {: at:n :}
+   z at >str  z at + 1+  len at - 1- 0 max >str ;
+
+: NAMED-FIND ( str -- str bool ) {: name:str :}
+   NAMED-ARGS @ {: v:^ :}
+   NAMED-COUNT @ 0 ?do
+      v i ptr-field @ NAMED-SPLIT {: k:str d:str :}
+      k name STR:= if d true unloop exit then
+   loop
+   s" " false ;
+
+public
+
+\ The directory `hb --root NAME=DIR` gave the name, as given, and true; an
+\ empty text and false for a name no `--root` gave, as in a built program,
+\ which takes no roots. A compile records the read (COMPILE-READS:NAMED+), so a
+\ warm build compiles the part that read it again once its root changes.
+: NAMED ( str -- str bool ) {: name:str :}
+   name name NAMED-FIND COMPILE-READS:NAMED+ {: n:str d:str set:bool :}
+   d set ;
+
+private
+
+\ Keeps the n `NAME=DIR` strings at v that hb's command line took
+\ (src/habu/main.f), each name once.
+: NAMED! ( ^^u8 n -- ) {: v:^ n:n :}
+   v NAMED-ARGS !  n NAMED-COUNT ! ;
+
 ;package
 
 \ A restricted discovery pass sees a fresh require/provided registry, so a tool's

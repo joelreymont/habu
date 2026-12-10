@@ -3,7 +3,8 @@
 \ SOURCE-ROOT:RUN-ROOT; the program file of `hb prog.f` is a loaded file the
 \ loader reads and runs (SOURCE-ROOT:RUN-PROGRAM). MAIN reads the
 \ process's argv and stdin. `--check` before any of these loads the same program
-\ without running what acts outside the process (src/habu/check-run.f).
+\ without running what acts outside the process (src/habu/check-run.f), and
+\ `--root NAME=DIR` names a root the program reads (SOURCE-ROOT:NAMED).
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -31,6 +32,8 @@ EXPORT BOOT:xt!
 EXPORT INTERPRETER:REPL
 EXPORT FD:STD!
 EXPORT SOURCE-ROOT:RUN-ROOT
+EXPORT SOURCE-ROOT:NAMED!
+EXPORT SOURCE-ROOT:NAMED-SPLIT
 EXPORT CHECK-RUN:START
 EXPORT CHECK-RUN:FINISH
 
@@ -47,6 +50,7 @@ ENUM route load plain ;ENUM
 : LOAD$ ( -- str ) s" --load" ;
 : SEP$ ( -- str ) s" --" ;
 : CHECK$ ( -- str ) s" --check" ;
+: ROOT$ ( -- str ) s" --root" ;
 
 \ Argument idx of an argv vector, a NUL-terminated string.
 : ARG ( ^^u8 n -- str )
@@ -59,7 +63,7 @@ ENUM route load plain ;ENUM
 \ The usage help lists the routes ROUTE knows.
 : USAGE-HELP ( -- )
    REJECTION:HELP
-   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process"
+   s" usage: hb file.f [args ...], hb --load file.f ... [-- args ...], or hb with the program on stdin; hb --check before any of these checks the program without running what acts outside the process; hb --root NAME=DIR, repeatable, before any of these names a source root the program reads with SOURCE-ROOT:NAMED"
    REJECTION:EMIT-STR ;
 
 : USAGE ( str -- ) {: flag:str :}
@@ -212,17 +216,76 @@ CAST: APP-ACTION ( n -- [ -- ] )
    argv argc ROUTE-FILES {: r:route first:n end:n :}
    argv r first end LOAD-FILES ;
 
-\ ---- --check ---------------------------------------------------------------------
+\ ---- --check and --root ------------------------------------------------------------
 
-\ Whether the first argument is `--check`, which comes off the vector, so every
-\ reader of it sees the command without it.
-: TAKE-CHECK ( -- bool )
+: ROOT-HELP ( -- )
+   REJECTION:HELP
+   s" give `--root NAME=DIR` before `--load` or the program: a name holding no `=`, then `=`, then a directory, each name once"
+   REJECTION:EMIT-STR ;
+
+\ `--root` without a NAME=DIR after it: arg, or nothing when given is false.
+: BAD-ROOT ( str bool -- ) {: arg:str given:bool :}
+   s" E-HB-USAGE" REJECTION:OPEN
+   given if
+      s" `--root` takes NAME=DIR, not `" REJECTION:EMIT-STR
+      arg REJECTION:EMIT-STR  96 REJECTION:EMIT1
+   else
+      s" `--root` has no NAME=DIR after it" REJECTION:EMIT-STR
+   then
+   ROOT-HELP  EXIT-STATUS:USAGE REJECT ;
+
+: ROOT-TWICE ( str -- ) {: name:str :}
+   s" E-HB-USAGE" REJECTION:OPEN
+   s" `--root` names `" REJECTION:EMIT-STR  name REJECTION:EMIT-STR
+   s" ` twice" REJECTION:EMIT-STR
+   ROOT-HELP  EXIT-STATUS:USAGE REJECT ;
+
+\ The vector index the flags TAKE-FLAGS reads have reached, the roots it has
+\ taken and the `--check` flags among them.
+variable FLAG-AT
+variable ROOT-N
+variable CHECK-N
+
+\ Whether argv[FLAG-AT] is `--root` or the first `--check`; ROUTE rejects a
+\ second `--check` as an unknown flag.
+: FLAG? ( -- bool )
+   FLAG-AT @ ARGC < 0= if false exit then
+   ARGV-BASE FLAG-AT @ ARG {: a:str :}
+   a CHECK$ STR:=  CHECK-N @ 0=  and  a ROOT$ STR:=  or ;
+
+\ Takes the `--root` at FLAG-AT and the NAME=DIR after it, which moves to the
+\ vector's slot ROOT-N: argv[0] was kept and every slot below FLAG-AT was read.
+: TAKE-ROOT ( -- )
+   FLAG-AT @ 1+ ARGC < 0= if s" " false BAD-ROOT then
+   ARGV-BASE FLAG-AT @ 1+ ptr-field @ {: z:^ :}
+   z NAMED-SPLIT {: name:str dir:str :}
+   name STR:LEN 0=  dir STR:LEN 0=  or if z dup ZLEN >str true BAD-ROOT then
+   ROOT-N @ 0 ?do
+      ARGV-BASE i ptr-field @ NAMED-SPLIT drop name STR:= if name ROOT-TWICE then
+   loop
+   z ARGV-BASE ROOT-N @ ptr-field !
+   1 ROOT-N +!  2 FLAG-AT +! ;
+
+\ Takes the leading `--check` and `--root NAME=DIR` flags, in any order, off
+\ the vector, so every reader of it sees the command without them: argv[0]
+\ moves up to the first argument left, and the roots' strings to the vector's
+\ start, where SOURCE-ROOT:NAMED reads them. Whether `--check` was among them.
+: TAKE-FLAGS ( -- bool )
    ARGC 2 < if false exit then
-   ARGV-BASE 1 ARG CHECK$ STR:= 0= if false exit then
-   ARGV-BASE @  ARGV-BASE 1 ptr-field !
-   ARGV-BASE 1 ptr-field  data-base ARGV-CELL CELL / ptr-field !
-   ARGC 1 - data-base ARGC-CELL + !
-   true ;
+   ARGV-BASE {: argv:^ :}
+   argv @ {: prog:^ :}
+   1 FLAG-AT !  0 ROOT-N !  0 CHECK-N !
+   begin FLAG? while
+      argv FLAG-AT @ ARG CHECK$ STR:= if 1 CHECK-N +!  1 FLAG-AT +! else TAKE-ROOT then
+   repeat
+   argv ROOT-N @ NAMED!
+   FLAG-AT @ 1- {: gone:n :}
+   gone 0 > if
+      prog  argv gone ptr-field !
+      argv gone ptr-field  data-base ARGV-CELL CELL / ptr-field !
+      ARGC gone - data-base ARGC-CELL + !
+   then
+   CHECK-N @ 0 > ;
 
 \ Standard input and output become the null device; a check's records go to
 \ standard error.
@@ -265,7 +328,7 @@ CAST: APP-ACTION ( n -- [ -- ] )
    APP? if
       [: APP-RUN ;] ERROR:TOP-LEVEL
    else
-      TAKE-CHECK if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
+      TAKE-FLAGS if [: CHECK-ROUTED ;] ERROR:TOP-LEVEL exit then
       ARGC 1 > if [: ARGV-BASE ARGC RUN ;] ERROR:TOP-LEVEL exit then
    then
    [: LINE-EDITOR:TTY? if REPL else STDIN true RUN-ROOT then ;] ERROR:TOP-LEVEL ;
