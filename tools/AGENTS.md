@@ -17,6 +17,9 @@ also a library; `-core.f` and `-lib.f` hold what tests and other tools reuse;
   `SPARQL:PARSE` and `SPARQL:COMPILE` per query of a corpus, and the comparison
   of two such reports).
 - Checks: `check.f`, `lsp.f` and `lsp-*.f`.
-- Inspection: `engine-size.f`, `imagedisasm.f`, `code-dump.f`.
+- Inspection: `engine-size.f`, `imagedisasm.f`, `code-dump.f`; `locate.f`
+  (each definition of a word, with the comment above it and the lines after
+  it) and `where.f` (its definition lines and every line using it), both
+  `-- NAME` or `-- PKG:NAME`.
 - `unicode/` generates and verifies the generated `src/lib/unicode/*-data.f`
   tables.

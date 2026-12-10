@@ -250,6 +250,7 @@ TYPED-VARIABLE RECORD-CELL nullable<VEC:vector<u8>>   \ an inputs file's bytes w
    s" src/habu/debug.f" REQUIRE-FILE
    s" src/habu/link-data.f" REQUIRE-FILE
    s" src/habu/verify-source.f" REQUIRE-FILE
+   s" src/habu/source-search.f" REQUIRE-FILE
    s" src/habu/runtime.f" REQUIRE-FILE ;
 
 

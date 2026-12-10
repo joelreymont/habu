@@ -534,11 +534,11 @@ private
 : LOCALS-SYNC ( -- )
    COUNT LOCALS-TO ;
 
+public
+
 \ Token k sits inside a definition, where only `[char]` and `[']` parse.
 : BODY-AT? ( n -- bool )
    LOCALS-TO IN-BODY @ ;
-
-public
 
 \ Name a u is a live local at token k: declared in the tokens before k, so a
 \ group's own name is live from the token after it.

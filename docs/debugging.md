@@ -182,6 +182,14 @@ Semantic dictionary inspection is a live-image Forth surface, not external text
 search. `src/habu/xref.f` is baked into `bin/hb`; use `XREF`, `SEE` and
 `WORDS` before source search when debugging dictionary ownership.
 
+Source navigation uses LOCATE and WHERE, not slices and text searches:
+`hb --load tools/locate.f -- NAME`, or `LOCATE NAME` in hb's REPL, prints each
+definition of NAME with the comment above it and the lines after it, and
+`hb --load tools/where.f -- NAME`, or `WHERE NAME`, its definition lines and
+every line of the working tree that uses it, each `PATH:LINE:TEXT`.
+`PKG:NAME` finds only that package's word; comments and strings are not
+searched.
+
 ## External disassembly — last resort
 
 Use external disassemblers only when the native disassembler lacks an encoding.

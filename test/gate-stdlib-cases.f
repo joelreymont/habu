@@ -1061,6 +1061,10 @@ SUITE source-lex
    src/lib/word-docs-test.f
 ;SUITE
 
+SUITE locate
+   test/locate-test.f
+;SUITE
+
 SUITE stdlib-process-fixtures
    tools/hb-cli-contracts-test.f
    src/lib/process-test.f

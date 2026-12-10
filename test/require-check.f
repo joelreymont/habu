@@ -823,8 +823,10 @@ PATH-CAP BUFFER: FOUND   variable FOUND-U
    s" test/fixtures/require-check/if-comment.f"
    s" require-check/if-comment.f:2"
    s" and passes one a false [if] skips" VERIFY-SKIPS
-   s" test/fixtures/require-check/if-escape.f"
-   s" require-check/if-escape.f:2"
+   s" if-escape.f" IN-DIR
+   s\" \\ if-escape.f - a bad escape a false `[if]` skips.\nfalse [if] s\\\" \\xZZ\" [then]\n1 drop\n"
+   FS:WRITE-ALL
+   s" if-escape.f" IN-DIR  s" if-escape.f:2"
    s" and a bad escape a false [if] skips" VERIFY-SKIPS
    s" and a learned definer at top level" T-LABEL
    s" test/fixtures/require-check/definer-bad.f" DEFINER-HEAD
@@ -1034,7 +1036,10 @@ public
    DIR$ s" program" PROG FS:JOIN-PATH PROG-U !
    [: [: PROGRAM-CASES ;] CMD:WITH-COMMAND ;] ['] REMOVE finally ;
 
-: VERIFY-CASE ( -- ) [: VERIFY-CASES ;] CMD:WITH-COMMAND ;
+: VERIFY-CASE ( -- )
+   s" habu-require-verify" FS:MKTEMP-DIR {: d:str :}
+   d STR:DATA DIR d STR:LEN BYTE-COPY  d STR:LEN DIR-U !
+   [: [: VERIFY-CASES ;] CMD:WITH-COMMAND ;] ['] REMOVE finally ;
 
 : LOAD-USE-CASE ( -- )
    s" a top-level call of such a word is rejected" T-LABEL

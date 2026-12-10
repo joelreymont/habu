@@ -289,6 +289,12 @@ records the event. Each fact is an entry its owner records as it works:
 A definition's location is the tool's fact: the tool keeps it, and the record
 does not.
 
+Source navigation is the exception: LOCATE and WHERE
+(`src/habu/source-search.f`) read the working tree's text with the shared lexer
+(`src/lib/source-lex.f`), not through the interpreter. A check covers one
+program's closure and cannot load hb's own engine files, and the record keeps
+no location, so neither can say where every word of a tree is defined and used.
+
 **Loading checks and runs; a check runs nothing that acts.** Loading a file is
 the checker's regular use: the checker checks each definition at `;`, and the
 interpreter runs everything else, effects included. A check, the editor's or
