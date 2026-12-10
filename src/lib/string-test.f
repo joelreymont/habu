@@ -438,6 +438,10 @@ variable STR-TEST-SEED
    s" abcdefghijka" s" abcdefghijkb" STR:< STR-ASSERT
    s" abcdefgb" s" abcdefha" STR:< STR-ASSERT
    s" abcdefghijkl" s" abcdefghijk" STR:< 0= STR-ASSERT
+   s" abzzzzzz1" s" acaaaaaa1" STR:< STR-ASSERT
+   s" acaaaaaa1" s" abzzzzzz1" STR:< 0= STR-ASSERT
+   s" abcdefgh" s" abcdefgh1" STR:< STR-ASSERT
+   s" abcdefgh1" s" abcdefgh" STR:< 0= STR-ASSERT
    STR-TEST-ORDER-LOW 2 >str STR-TEST-ORDER-HIGH 2 >str STR:< STR-ASSERT
    STR-TEST-ORDER-HIGH 2 >str STR-TEST-ORDER-LOW 2 >str STR:< 0= STR-ASSERT ;
 

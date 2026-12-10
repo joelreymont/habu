@@ -292,10 +292,17 @@ public
    s STR:LEN t STR:LEN min {: common:n :}
    common CELL - {: last:n :}
    0
-   \ Skips the prefix's equal complete cells; bytes, then lengths, decide.
+   \ Skips the prefix's equal complete cells. An unequal cell's first unequal
+   \ byte decides; past the last complete cell, bytes, then lengths, decide.
    begin
       dup last <= if
-         dup s STR:DATA + CELL-VIEW @ over t STR:DATA + CELL-VIEW @ <> 0=
+         dup s STR:DATA + CELL-VIEW @ over t STR:DATA + CELL-VIEW @ xor
+         dup 0<> if
+            \ Every target is little-endian: the lowest set bit's byte
+            \ is the first unequal one.
+            trailing-zeros 3 rshift +
+            dup s STR:DATA + c@ swap t STR:DATA + c@ < exit
+         then drop 0 0=
       else 0 0= 0= then
    while CELL + repeat
    begin dup common < while
