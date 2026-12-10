@@ -2520,9 +2520,8 @@ runtime or analysis layer.
 
 - **Native debugging**: [debugging.md](debugging.md) covers the stack display,
   breakpoints and the dump tools; `using DEBUG` opens the baked debugger.
-- **Semantic xref is in-image**: ownership, references and call RCA use
-  `XREF`/`SEE`/`USES`/`USED-BY` in the live image, with CLIs as thin wrappers;
-  source search where it answers, native inspection where runtime state matters.
+- **Dictionary inspection is in-image**: `XREF`, `SEE` and `WORDS` read the
+  live image's records; native inspection where runtime state matters.
 - **`DYNAMIC-BUFFER NAME Type` for growing typed tables**: the stored types of
   `TYPED-BUFFER`, closed non-linear layouts included, **and `u8`, `u16`,
   `u32` and `char` at their own width**, the growable arrays of sub-cell integers; it
