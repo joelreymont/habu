@@ -605,7 +605,12 @@ STRUCTURE level DERIVE addr
    \ A sub-SELECT's: whether the frame around reads each name it projects, in
    \ projection order; none until a scan first stops at the level.
    FIELD around nullable<VEC:vector<bool>>
+   FIELD marker n  \ a group level's marker once walked, else UNKNOWN-MARKER
 ;STRUCTURE
+
+\ A level keeps its pushed kind until popped, and only the top pops, so an
+\ answer walked at a group level holds while that level stands.
+-2 constant UNKNOWN-MARKER
 
 \ What a CTE point reads after it: by syntax number, non-zero where the frame
 \ reads a name, and its count; by variable whether a blank is read.
@@ -1102,18 +1107,39 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    then
    kind EDGE-STEPS EDGE-EQ if 1 plan PLAN-STEPS +! then
    ls VEC:PUSH {: l:^ :}
+   UNKNOWN-MARKER l LEVEL-MARKER !
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
    NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE !
    NULLABLE:NONE l LEVEL-AROUND ! ;
 
+\ Level k's marker where a walk down stops at it, else UNKNOWN-MARKER.
+: LEVEL-MARK ( ^VEC:vector<level> n -- n )
+   {: ls:^ k:n :}
+   k 0< if -1 exit then
+   ls k VEC:AT {: l:^ :}
+   l LEVEL-MARKER @ dup UNKNOWN-MARKER <> if exit then drop
+   l LEVEL-KIND @ EDGE-GROUP EDGE-EQ if UNKNOWN-MARKER else k then ;
+
+\ Group level top's marker when it keeps none: walk down until a level answers,
+\ then keep the answer in each level above that one.
+: WALK-MARKER ( ^VEC:vector<level> n -- n )
+   {: ls:^ top:n :}
+   top begin 1- ls over LEVEL-MARK dup UNKNOWN-MARKER = while drop repeat
+   {: at:n mark:n :}
+   top 1+ at 1+ ?do mark ls i VEC:AT LEVEL-MARKER ! loop
+   mark ;
+
 \ The index of the innermost level that is not a group's, -1 when all are.
 : MARKER ( ^plan -- n )
    PLAN-LEVELS @ {: ls:^ :}
-   ls VEC:COUNT begin 1- dup 0< if exit then
-      ls over VEC:AT LEVEL-KIND @ EDGE-GROUP EDGE-EQ
-   while repeat ;
+   ls VEC:COUNT 1- {: top:n :}
+   top 0< if -1 exit then
+   ls top VEC:AT {: l:^ :}
+   l LEVEL-KIND @ EDGE-GROUP EDGE-EQ 0= if top exit then
+   l LEVEL-MARKER @ dup UNKNOWN-MARKER <> if exit then drop
+   ls top WALK-MARKER ;
 
 : LOWER-POPPED ( nullable<lower-marks> n -- )
    {: kept left:n :}
