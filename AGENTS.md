@@ -28,6 +28,8 @@ Application-specific policy and model workflows stay out of the language core.
   changes only when nothing that keeps it will do, and those that remain
   reach consumers in one install, never one at a time. No language feature
   is removed without Joel's consent.
+- Production systems run on Habu: a change that breaks a consumer goes in
+  only if necessary, and is justified to Joel before it lands.
 - A candidate that rejects code the installed engine accepts (a new check,
   error or removed word) is installed only once Tender's and Zen's suites
   load and pass with it; a consumer it breaks is fixed on its main first.
