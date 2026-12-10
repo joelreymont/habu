@@ -33,6 +33,10 @@ DYNAMIC-BUFFER DUMP-DB n
    {: a b :} b a ;
 : W-N ( r n -- n r ) W ;
 : W-R ( r r -- r r ) W ;
+: ADVANCE ( ^n n -- n )
+   {: a:^ bytes:n :}
+   a @ {: at:n :} at bytes + a ! at ;
+: ADVANCE-CALL ( ^n n -- n ) ADVANCE ;
 : LZ ( n -- n ) leading-zeros ;
 : TZ ( n -- n ) trailing-zeros ;
 : ATOMICS ( ^n ^u8 -- n )
@@ -107,6 +111,21 @@ private
    s" ldur x" s" generic local at n in x" GE-EXPECT-OUT-HAS
    s" CODE-DUMP-ARM64-TEST:W-R" s" generic local at r" NO-MOVE
    s" ldur x" s" generic local at r in d" GE-EXPECT-OUT-LACKS ;
+
+\ The code of the word named s keeps no frame and copies no register.
+: IN-PLACE ( str str -- ) {: s:str what:str :}
+   [: s START-OF CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   what GE-EXPECT-OK
+   s" sp," what GE-EXPECT-OUT-LACKS
+   s" mov x" what GE-EXPECT-OUT-LACKS ;
+
+\ A local read again after `local other +` keeps its register: the sum goes
+\ over the other operand, replayed too.
+: CHECK-READ-AGAIN ( -- )
+   s" CODE-DUMP-ARM64-TEST:ADVANCE" s" local read again" IN-PLACE
+   s" CODE-DUMP-ARM64-TEST:ADVANCE-CALL" s" replayed local read again"
+   IN-PLACE
+   s" add x" s" replayed local read again, copied in" GE-EXPECT-OUT-HAS ;
 
 \ The code of the word named s loads a d register and moves none.
 : FLOAT-LOAD ( str str -- ) {: s:str what:str :}
@@ -197,6 +216,7 @@ public
    CHECK-ZERO-COUNTS
    CHECK-ATOMICS
    CHECK-FLOAT-BIND
+   CHECK-READ-AGAIN
    CHECK-FLOAT-FETCH
    CHECK-RECORDS
    GT-CLEANUP

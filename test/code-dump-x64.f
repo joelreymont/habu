@@ -80,6 +80,10 @@ DYNAMIC-BUFFER DUMP-DB n
    {: a b :} b a ;
 : W-N ( r n -- n r ) W ;
 : W-R ( r r -- r r ) W ;
+: ADVANCE ( ^n n -- n )
+   {: a:^ bytes:n :}
+   a @ {: at:n :} at bytes + a ! at ;
+: ADVANCE-CALL ( ^n n -- n ) ADVANCE ;
 private
 
 : CHECK-MEM ( -- )
@@ -192,6 +196,22 @@ private
    what GE-EXPECT-OK
    s" movq" what GE-EXPECT-OUT-LACKS ;
 
+variable REG-MOVES
+
+\ A line that moves one general register into another, `mov r.., r..`.
+: COUNT-MOVE ( str -- ) {: l:str :}
+   l s" mov r" STR:CONTAINS?  l s" , r" STR:CONTAINS?  and
+   if 1 REG-MOVES +! then ;
+
+\ The code of the word named s keeps no frame and copies no register.
+: IN-PLACE ( str str -- ) {: s:str what:str :}
+   [: s CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   what GE-EXPECT-OK
+   s" rsp" what GE-EXPECT-OUT-LACKS
+   0 REG-MOVES !
+   GT-OUT$ 10 [: COUNT-MOVE ;] STR:EACH-SPLIT
+   REG-MOVES @ 0 <> if what GE-FAIL then ;
+
 \ The code of the word named s, which the test defines.
 : START-OF ( str -- n )
    XREF-FIND MATCH nullable
@@ -221,7 +241,12 @@ private
    s" W-N" s" generic local at n" NO-MOVE
    s" qword ptr" s" generic local at n in a general register" GE-EXPECT-OUT-HAS
    s" W-R" s" generic local at r" NO-MOVE
-   s" qword ptr" s" generic local at r in xmm" GE-EXPECT-OUT-LACKS ;
+   s" qword ptr" s" generic local at r in xmm" GE-EXPECT-OUT-LACKS
+   \ A local read again after `local other +` keeps its register: the
+   \ sum goes over the other operand, replayed too.
+   s" ADVANCE" s" local read again" IN-PLACE
+   s" ADVANCE-CALL" s" replayed local read again" IN-PLACE
+   s" add r" s" replayed local read again, copied in" GE-EXPECT-OUT-HAS ;
 
 \ A kernel record lies in the engine's text, below dbase@.
 : KERNEL-REC? ( ^n -- bool ) {: rec:^ :}

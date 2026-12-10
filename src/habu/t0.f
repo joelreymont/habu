@@ -427,7 +427,8 @@ variable FREE                       \ bit k set: no entry holds vreg k
    m SPARE dup 0= if drop m then {: pick:n :}
    0 begin 1 over lshift pick and 0= while 1+ repeat CLAIM ;
 
-\ Whether r holds a cell and a free vreg of r's class holds none.
+\ Whether r holds a cell, which a local's last read forgets, and a free vreg
+\ of r's class holds none.
 : KEEP-CELL? ( vreg -- bool ) {: r:vreg :}
    1 r VREG>N lshift CACHED @ and 0<>
    FREE @ r FLOAT? CLASS-MASK and SPARE 0<>  and ;
@@ -491,6 +492,11 @@ variable FREE                       \ bit k set: no entry holds vreg k
 : PUSH-REG ( vreg -- ) {: r:vreg :}
    K-REG r VREG>N VS-N @ ENTRY!
    VS-N @ 1+ VS-N ! ;
+
+\ Vreg r pushed for a local's read: unknown unless the local is read again.
+: PUSH-READ ( vreg bool -- ) {: r:vreg again:bool :}
+   r PUSH-REG
+   again 0= if r CACHE-DROP then ;
 
 : PUSH-KIND ( n n -- ) {: kind:n v:n :}
    ROOM
@@ -639,15 +645,22 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
    K-REG d VREG>N k ENTRY!
    d ;
 
+\ Whether entry k, written in place while entry x is consumed, is in a vreg
+\ shared with a third entry or one whose cell KEEP-CELL? keeps.
+: COPIES? ( n n -- bool ) {: k:n x:n :}
+   k REG? 0= if false exit then
+   k x SHARED?  k VREG@ KEEP-CELL?  or ;
+
 \ Entry k in a vreg of class fl no entry other than k and x holds, for an
 \ operation that writes it in place (d op= s) and consumes entry x, NO-ENTRY
-\ when it consumes none: a vreg shared with a third entry is copied into a
-\ fresh one first.
+\ when it consumes none: a vreg COPIES? names is copied into a fresh one
+\ first.
 : OWN-AS ( n n bool -- vreg ) {: k:n x:n fl:bool :}
    k fl MAT-AS {: r:vreg :}
-   k x SHARED? 0= if r exit then
+   k x COPIES? 0= if r exit then
    k r FLOAT? RELABEL {: d:vreg :}
    d r EMIT-MOV
+   r RELEASE
    d ;
 
 : OWN ( n n -- vreg ) false OWN-AS ;
@@ -689,6 +702,15 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
 : INTO-SECOND ( -- vreg vreg )
    TOP 1- TOP OWN  TOP MAT ;
 
+\ INTO-SECOND for an operation that commutes: the top entry holds the result
+\ when the second's vreg would be copied and the top's, a vreg, would not.
+: INTO-EITHER ( -- vreg vreg )
+   TOP 1- TOP COPIES?  TOP REG? and
+   TOP TOP 1- COPIES? 0= and if
+      TOP 1- TOP SWAP-AT
+   then
+   INTO-SECOND ;
+
 \ Entry k, in a vreg, plus v as an offset: false, and k unchanged, when the sum is
 \ no immediate of the target.
 : OFF+? ( n n -- bool ) {: k:n v:n :}
@@ -720,7 +742,7 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
       TOP NO-ENTRY OWN TOP 1- VS-VAL @ o EMIT-OP-LIT
       TOP 1- REMOVE exit
    then
-   INTO-SECOND {: d:vreg s:vreg :}
+   comm if INTO-EITHER else INTO-SECOND then {: d:vreg s:vreg :}
    d s o EMIT-OP
    TOP REMOVE ;
 
@@ -765,7 +787,7 @@ variable SLOT-FL-N                   \ the slots SLOT-FL holds
       TOP 1- NO-ENTRY OWN TOP VS-VAL @ EMIT-MUL-LIT
       TOP REMOVE exit
    then
-   INTO-SECOND {: d:vreg s:vreg :}
+   INTO-EITHER {: d:vreg s:vreg :}
    d s EMIT-MULX
    TOP REMOVE ;
 
@@ -2297,17 +2319,32 @@ variable THROW-REC                   \ throw's
    code 46 = if 1 exit then
    -1 ;
 
+\ Whether a read of local seq follows token j in the text of j's unit, inside a
+\ quotation there too; the unit ends at its `;]`, the split or its last token.
+: READ-AGAIN? ( n n -- bool ) {: seq:n j:n :}
+   j 1+ SPAN-END  j SPLIT @ < if SPLIT @ min then {: end:n :}
+   end 1+ j 1+ ?do
+      i TOKEN-KIND @ K-LOCAL-REF =  i TOKEN-A0 @ seq =  and if
+         true unloop exit
+      then
+   loop
+   false ;
+
 \ A two-cell local before `data` or `len` loads only the cell the token keeps; a
 \ constant stands for the other, which the token's DROP1 or NIP1 removes. That
 \ entry holds no register and lives only until then.
 : DO-LOCAL ( n -- ) {: k:n :}
-   ORD @ 1- TOKEN-OFF @ {: at:n :}
+   ORD @ 1- {: j:n :}
+   j TOKEN-OFF @ {: at:n :}
    k at LOCAL-CELLS {: c:n :}
+   k j READ-AGAIN? {: again:bool :}
    c 2 = if ORD @ STR-HALF else -1 then {: h:n :}
-   h 0< if c 0 ?do ROOM k i at LOCAL-CELL PUSH-REG loop exit then
+   h 0< if
+      c 0 ?do ROOM k i at LOCAL-CELL again PUSH-READ loop exit
+   then
    ROOM
    2 0 ?do
-      i h = if k i at LOCAL-CELL PUSH-REG
+      i h = if k i at LOCAL-CELL again PUSH-READ
       else K-CONST 0 VS-N @ ENTRY!  1 VS-N +! then
    loop ;
 
@@ -2787,8 +2824,18 @@ DYNAMIC-BUFFER GIVEN-VAL n
    GIVEN-N @ 1- GIVEN-OP @ COMPARED 0<> ;
 
 variable REPLAY-BASE                 \ the frame slot of the replay's local 0
-: LOWER-LOCAL ( n -- ) {: i:n :}
-   ROOM  REPLAY-BASE @ i + KEY-CELL PUSH-REG ;
+: LOWER-LOCAL ( n bool -- ) {: i:n again:bool :}
+   ROOM  REPLAY-BASE @ i + KEY-CELL again PUSH-READ ;
+
+\ Whether a step after step k reads the local step k reads: a replay is
+\ straight-line, and its locals die at its end.
+: GIVEN-AGAIN? ( n -- bool ) {: k:n :}
+   GIVEN-N @ k 1+ ?do
+      i GIVEN-OP @ NDICT:STEP-LOCAL =  i GIVEN-VAL @ k GIVEN-VAL @ =  and if
+         true unloop exit
+      then
+   loop
+   false ;
 
 \ Whether a mention of record r lowers its steps, then in GIVEN-OP and
 \ GIVEN-VAL.
@@ -2813,7 +2860,9 @@ variable REPLAY-BASE                 \ the frame slot of the replay's local 0
       loop
       n BIND-GROUP exit
    then
-   op NDICT:STEP-LOCAL = if k GIVEN-VAL @ LOWER-LOCAL exit then
+   op NDICT:STEP-LOCAL = if
+      k GIVEN-VAL @  k GIVEN-AGAIN?  LOWER-LOCAL exit
+   then
    op NDICT:STEP-OPEN = if exit then
    TXT$ op INLINE drop ;
 

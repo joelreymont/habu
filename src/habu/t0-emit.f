@@ -195,8 +195,10 @@ ARCHES TYPED-BUFFER EMIT-IREGS-N n
 \ k, or cell n of the record the unit was called with, whose key is n invert.
 \ EMIT-SLOT-STORE, EMIT-SLOT-LOAD and EMIT-ENV-LOAD: the vreg holds the cell, and
 \ the vreg that held it is unknown. Any other EMIT- word that writes a vreg makes
-\ it unknown. A call, a tail, a return, a loop's head, a counted loop's exit and a
-\ unit's start: every vreg is unknown; a branch's fallthrough changes none.
+\ it unknown, and so does a local's last read, in its unit's text or a replay's
+\ steps, for the vreg the read pushes. A call, a tail, a return, a loop's head,
+\ a counted loop's exit and a unit's start: every vreg is unknown; a branch's
+\ fallthrough changes none.
 \
 \ These are the facts. Any other label's facts are those all its live arrivals
 \ share: a branch's are the facts where it leaves, which an entry keeps, and
