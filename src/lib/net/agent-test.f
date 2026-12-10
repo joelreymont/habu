@@ -26,7 +26,8 @@
 \ the worker freed; a reply the provider cut asked again unchanged, in a
 \ lead and in its worker, its turn charged and its line naming the reason,
 \ and cuts ending a run at its limit; any other incomplete reply throwing;
-\ and OPEN's and WORKER+'s rejections.
+\ commentary beside a call sent back with it, in its place; and OPEN's and
+\ WORKER+'s rejections.
 \ Every key item reads as one key from a store the test binds with
 \ SECRET:STORE!, so none reaches the desktop store.
 \ Run: bin/hb --load src/lib/net/agent-test.f
@@ -153,6 +154,17 @@ TYPED-VARIABLE GOT ^VEC:vector<u8>          \ a request's string, decoded
    name args v CALL+  s" ]" v VEC:APPEND
    v VEC:BYTES ;
 
+: COMMENTARY$ ( -- str )
+   S\" {\qtype\q:\qmessage\q,\qid\q:\qmsg_1\q,\qstatus\q:\qcompleted\q,\qrole\q:\qassistant\q,\qphase\q:\qcommentary\q,\qcontent\q:[{\qtype\q:\qoutput_text\q,\qtext\q:\qLooking.\q,\qannotations\q:[]}]}" ;
+
+\ A reply's output of commentary, then one call of the named tool, with the
+\ arguments.
+: SPOKEN ( str str ^VEC:vector<u8> -- str ) {: name:str args:str v:^ :}
+   v EMPTIED
+   s" [" v VEC:APPEND  COMMENTARY$ v VEC:APPEND  s" ," v VEC:APPEND
+   name args v CALL+  s" ]" v VEC:APPEND
+   v VEC:BYTES ;
+
 TYPED-VARIABLE OUT ^VEC:vector<u8>
 
 : LOOK-ARGS$ ( -- str ) S\" \q{\\\qq\\\q:\\\qx\\\q}\q" ;
@@ -164,6 +176,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
 : NOSUCH-CALL$ ( -- str ) s" nosuch" NO-ARGS$ OUT @ CALLED ;
 : BRIEF-CALL$ ( -- str ) s" brief" LOOK-ARGS$ OUT @ CALLED ;
 : COMPACTED-LOOK$ ( -- str ) s" look" LOOK-ARGS$ OUT @ COMPACTED ;
+: SPOKEN-LOOK$ ( -- str ) s" look" LOOK-ARGS$ OUT @ SPOKEN ;
 : SPILL-CALL$ ( -- str ) s" spill" NO-ARGS$ OUT @ CALLED ;
 
 \ look, then done with cache writes.
@@ -196,14 +209,16 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    swap SEEN  dup s" Retry-After" s" 60" HTTP:HEADER!  TEST-MODEL:CUT! ;
 
 \ The reply of a run's request k when the script's k-th letter is b for
-\ brief, l for look, d for done, s for stop, f for a reply out of
-\ output tokens, x for a filtered one and c for one cut at its messages.
+\ brief, l for look, m for look after commentary, d for done, s for stop,
+\ f for a reply out of output tokens, x for a filtered one and c for one cut
+\ at its messages.
 : SCRIPTED ( HTTP:request HTTP:response str -- )
    {: q:HTTP:request r:HTTP:response script:str :}
    STEP @ {: k:n :}  q SEEN
    script STR:DATA k + c@ {: c:n :}
    c [char] b = if r BRIEF-CALL$ TEST-MODEL:OUTPUT! then
    c [char] l = if r LOOK-CALL$ TEST-MODEL:OUTPUT! then
+   c [char] m = if r SPOKEN-LOOK$ TEST-MODEL:OUTPUT! then
    c [char] d = if r DONE-CALL$ TEST-MODEL:OUTPUT! then
    c [char] s = if r STOP-CALL$ TEST-MODEL:OUTPUT! then
    c [char] f = if r s" max_output_tokens" TEST-MODEL:INCOMPLETE! then
@@ -246,6 +261,7 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" POST" s" /breaks/responses" [: s" bf" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /cut/responses" [: s" lcd" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /cut-tiers/responses" [: s" cbcdd" SCRIPTED ;] HTTP:ROUTE
+   s" POST" s" /speaks/responses" [: s" md" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /filtered/responses" [: s" xd" SCRIPTED ;] HTTP:ROUTE
    s" POST" s" /cut-on/responses" [: s" cccc" SCRIPTED ;] HTTP:ROUTE ;
 
@@ -492,6 +508,14 @@ TYPED-VARIABLE OUT ^VEC:vector<u8>
    s" spill" s" Spills." SCHEMA$ [: SPILL ;] AGENT-ENDING:MORE a AGENT:TOOL+
    [: a [: REPORT ;] AGENT:RUN AGENT-OUTCOME:DONE ANSWERED SPILL-CHECKED ;]
    [: a AGENT:CLOSE ;] finally ;
+
+: SPEAK-CHECKED ( ^AGENT:agent -- ) drop
+   s" commentary beside a call goes back unchanged, before the call" T-LABEL
+   SECOND-SENT @ VEC:BYTES s" /input/2" AT$ COMMENTARY$ T$=
+   SECOND-SENT @ VEC:BYTES s" /input/3/name" AT$ S\" \qlook\q" T$=
+   SECOND-SENT @ VEC:BYTES s" /input/4/output" AT$ S\" \qseen x\q" T$= ;
+
+: SPOKE ( -- ) s" /speaks" LIMIT AGENT-OUTCOME:DONE [: SPEAK-CHECKED ;] RAN ;
 
 
 \ ---- the transcript ----
@@ -792,8 +816,9 @@ variable CLOSE-CODE                 \ what its CLOSE threw, 0 for nothing
    [: ROUTES
       SERVER-CONFIG HTTP:START
       TWICE ASTRAYED LIMITED STOPPED LENGTHY FAILED SQUEEZED
-      SPILLED WHOLE CUT-SHORT THROWN
-      TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED CUT-AGAIN FILTERED UNCHARGED STATED HALTED REFUSED
+      SPILLED SPOKE WHOLE CUT-SHORT THROWN
+      TIERED REBRIEFED UNFITTED BROKE BREAKS-FREED CUT-AGAIN FILTERED UNCHARGED
+      STATED HALTED REFUSED
       HTTP:STOP ;] CURL:WITH-LOOP ;
 
 T-RESET

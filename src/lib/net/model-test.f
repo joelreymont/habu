@@ -744,6 +744,17 @@ $20 constant EPIPE
       response [: TOOL-HEAD TEXT-ITEM$ NEXT-ITEM FUNCTION-CALL$ NEXT-ITEM REPLY-TAIL ;]
       COMPLETED$ STREAMED true exit
    then
+   s s" tool-commentary" STR:= if
+      response [: TOOL-HEAD NOTE-MESSAGE FUNCTION-CALL$ NEXT-ITEM REPLY-TAIL ;]
+      COMPLETED$ STREAMED true exit
+   then
+   s s" tool-only-commentary" STR:= if
+      response [: TOOL-HEAD NOTE-MESSAGE REPLY-TAIL ;] COMPLETED$ STREAMED true exit
+   then
+   s s" tool-answer" STR:= if
+      response [: TOOL-HEAD ANSWER-MESSAGE FUNCTION-CALL$ NEXT-ITEM REPLY-TAIL ;]
+      COMPLETED$ STREAMED true exit
+   then
    s s" tool-none" STR:= if
       response [: TOOL-HEAD REPLY-TAIL ;] COMPLETED$ STREAMED true exit
    then
@@ -5585,11 +5596,29 @@ variable GATE-OPENED   \ whether the gate let call 1's reply go
    MODEL-PEER:CALLS@ before = ASSERT ;
 
 
-\ A tools reply of anything but one function call is E-RESPONSE, a rejection
-\ E-REFUSED; a schema call's reply of one call has no answer: E-RESPONSE.
+\ A tools reply of commentary and one call is that call, OUTPUT$ holding the
+\ message before it, its phase included.
+: TOOL-COMMENTARY ( -- )
+   TOOLS s" tool-commentary" PREP
+   M MODEL:CHAT STR:LEN 0= ASSERT
+   M MODEL:OUTPUT$ JSON:PARSE {: v :}
+   v s" /1/phase" JSON:AT MATCH option
+      none OF false ENDOF
+      some OF s" commentary" JSON:STRING= ENDOF
+   ;MATCH ASSERT
+   v s" /2" JSON:AT MATCH option
+      none OF false ENDOF
+      some OF JSON:TEXT$ MODEL-PEER:FUNCTION-CALL$ STR:= ENDOF
+   ;MATCH ASSERT ;
+
+
+\ A tools reply of anything but one function call, beside commentary at most,
+\ is E-RESPONSE, a rejection E-REFUSED; a schema call's reply of one call has no answer: E-RESPONSE.
 : TOOL-REPLIES ( -- )
    TOOLS
    s" tool-message" MODEL:E-RESPONSE FAILS
+   s" tool-answer" MODEL:E-RESPONSE FAILS
+   s" tool-only-commentary" MODEL:E-RESPONSE FAILS
    s" tool-none" MODEL:E-RESPONSE FAILS
    s" tool-two" MODEL:E-RESPONSE FAILS
    s" tool-other" MODEL:E-RESPONSE FAILS
@@ -6704,7 +6733,7 @@ $2000000 constant STALL-U
    M MODEL:CLOSE
    SETUP ITEM-TURNS ITEM-ORDER ITEMS-ONLY ITEM-REJECTIONS PINNED
    M MODEL:CLOSE
-   SETUP TOOLS-BODY FORM-LAST TOOLS-REJECTIONS TOOL-REPLIES COMPACTED-REPLIES
+   SETUP TOOLS-BODY FORM-LAST TOOLS-REJECTIONS TOOL-COMMENTARY TOOL-REPLIES COMPACTED-REPLIES
    TOOLS-JOURNAL TOOLS-REPLAY
    SEARCH-BODY SEARCH-CLEARED SEARCH-UNSET SEARCH-RECORDED
    M MODEL:CLOSE

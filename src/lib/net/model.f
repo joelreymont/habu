@@ -3608,19 +3608,21 @@ TASK:+USER CHARGES nullable<charge>
    v s" output" ARRAY-MEMBER [: c READ-ITEM ;] JSON:EACH
    c MODEL-CALL:CONTENT-SEEN @ 0= if E-RESPONSE throw then ;
 
-\ A message in a tools reply: E-REFUSED if a part is a refusal, else E-RESPONSE.
+\ A message in a tools reply: E-REFUSED if a part is a refusal and E-RESPONSE
+\ if it is an answer (ANSWER?); commentary may stand beside the call.
 : TOOL-MESSAGE ( JSON:value -- )
-   s" content" ARRAY-MEMBER
+   {: v :}
+   v s" content" ARRAY-MEMBER
    [: TYPE-OF s" refusal" JSON:STRING= if E-REFUSED throw then ;]
    JSON:EACH
-   E-RESPONSE throw ;
+   v ANSWER? if E-RESPONSE throw then ;
 
-\ Counts a function call and skips reasoning and compaction; a message is
-\ TOOL-MESSAGE's, any other type E-RESPONSE.
+\ Counts a function call and skips reasoning, compaction and a message
+\ TOOL-MESSAGE admits; any other type is E-RESPONSE.
 : READ-TOOL ( n JSON:value -- n )
    {: count:n v :}
    v TYPE-OF {: t :}
-   t s" message" JSON:STRING= if v TOOL-MESSAGE then
+   t s" message" JSON:STRING= if v TOOL-MESSAGE count exit then
    t s" function_call" JSON:STRING= if count 1+ exit then
    t s" compaction" JSON:STRING= if count exit then
    t s" reasoning" JSON:STRING= 0= if E-RESPONSE throw then
