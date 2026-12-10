@@ -8,7 +8,7 @@
 \ release installed before it starts, DEAD installs over every leftover a killed
 \ install can leave, and BOTH runs two installs at once. A is no jj workspace
 \ and holds a REVISION, which its installed tree keeps; that tree also holds
-\ this checkout's language card byte for byte.
+\ this checkout's language card and forth.md byte for byte.
 require src/lib/string.f
 require src/lib/test/assert.f
 require src/lib/fd.f
@@ -86,11 +86,15 @@ variable TREES-N
    PATH u >str TO$ FS:COPY-FILE-STREAM ;
 
 : CARD$ ( -- str ) s" docs/forth-card.md" ;
+: REF$ ( -- str ) s" docs/forth.md" ;
 
-: CARRY-CARD ( -- )
-   INTO$ s" docs" TO FS:JOIN-PATH TO-U ! TO$ FS:MAKE-DIRS
-   SOURCE-ROOT:CWD$ CARD$ PATH FS:JOIN-PATH {: u:n :}
+: CARRY-DOC ( str -- )
+   SOURCE-ROOT:CWD$ swap PATH FS:JOIN-PATH {: u:n :}
    PATH u >str CARRY ;
+
+: CARRY-DOCS ( -- )
+   INTO$ s" docs" TO FS:JOIN-PATH TO-U ! TO$ FS:MAKE-DIRS
+   CARD$ CARRY-DOC  REF$ CARRY-DOC ;
 
 : RACE! ( str str -- ) {: rel:str data:str :}
    INTO$ rel TO FS:JOIN-PATH TO-U !
@@ -101,7 +105,7 @@ variable TREES-N
    s" src" CARRY-DIR
    s" tools" CARRY-DIR
    s" test" CARRY-DIR
-   CARRY-CARD
+   CARRY-DOCS
    CARRY-BIN ;
 
 : REV-A ( -- str ) s" 0123456789abcdef0123456789abcdef01234567" ;
@@ -300,24 +304,31 @@ variable TREES-N
    PATH u >str OUT IO-CAP FS:READ-ALL {: got:n :}
    OUT got >str REV-A T$= ;
 
-\ The card under root r appended to v.
-: CARD+ ( str ^VEC:vector<u8> -- ) {: r:str v:^ :}
-   r CARD$ PATH FS:JOIN-PATH {: u:n :}
+\ The doc at path d under root r appended to v.
+: DOC+ ( str str ^VEC:vector<u8> -- ) {: r:str d:str v:^ :}
+   r d PATH FS:JOIN-PATH {: u:n :}
    PATH u >str v FS:READ-FILE+ TTRUE ;
 
-: CARDS ( ^VEC:vector<u8> ^VEC:vector<u8> -- ) {: want:^ got:^ :}
-   SOURCE-ROOT:CWD$ want CARD+
-   LINK$ got CARD+
+: DOCS ( str ^VEC:vector<u8> ^VEC:vector<u8> -- )
+   {: d:str want:^ got:^ :}
+   SOURCE-ROOT:CWD$ d want DOC+
+   LINK$ d got DOC+
    got VEC:BYTES want VEC:BYTES T$= ;
 
-: CARD-GOT ( ^VEC:vector<u8> -- ) {: want:^ :}
+: DOC-GOT ( str ^VEC:vector<u8> -- ) {: d:str want:^ :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: got:^ :}
-   [: want got CARDS ;] [: got VEC:DELETE ;] finally ;
+   [: d want got DOCS ;] [: got VEC:DELETE ;] finally ;
 
-: CARD-KEPT ( -- )
-   s" an installed tree holds the language card byte for byte" T-LABEL
+\ The installed tree holds the checkout's doc at path d byte for byte.
+: DOC-KEPT ( str -- ) {: d:str :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: want:^ :}
-   [: want CARD-GOT ;] [: want VEC:DELETE ;] finally ;
+   [: d want DOC-GOT ;] [: want VEC:DELETE ;] finally ;
+
+: DOCS-KEPT ( -- )
+   s" an installed tree holds the language card byte for byte" T-LABEL
+   CARD$ DOC-KEPT
+   s" an installed tree holds forth.md byte for byte" T-LABEL
+   REF$ DOC-KEPT ;
 
 public
 
@@ -327,7 +338,7 @@ public
    TREE-A$ INSTALL
    LAID-OUT
    REVISION-KEPT
-   CARD-KEPT
+   DOCS-KEPT
    IN-FLIGHT FRESH DEAD BOTH
    T-REPORT ;
 

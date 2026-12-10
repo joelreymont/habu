@@ -2,10 +2,10 @@
 \ Run from the root of a tree with its own bin/hb and bin/hb.map:
 \ bin/hb --load tools/install.f
 \ It copies the tree's bin/hb, bin/hb.map, src/, tools/ and test/, without
-\ their symlinks, and docs/forth-card.md, the card of the language this engine
-\ accepts, with no other file of docs/, into a new tree in
-\ $HOME/.local/lib/habu-trees, then renames a fresh link, habu.next, over
-\ $HOME/.local/lib/habu to name it.
+\ their symlinks, docs/forth-card.md, the card of the language this engine
+\ accepts, and docs/forth.md, the reference the card names, with no other file
+\ of docs/, into a new tree in $HOME/.local/lib/habu-trees, then renames a
+\ fresh link, habu.next, over $HOME/.local/lib/habu to name it.
 \ The new tree is synced to disk before the link moves and the link's directory
 \ after, so a crash leaves the link naming the old tree or the new one, whole.
 \ An hb whose working directory is no Habu tree reads the tree its executable's
@@ -119,6 +119,7 @@ create MSG 64 allot
    s" tools" NEED-DIR
    s" test" NEED-DIR
    s" docs/forth-card.md" NEED-FILE
+   s" docs/forth.md" NEED-FILE
    LINK$ FS:TRY-LSTAT if LINK$ FS:SYMLINK? 0= if
       s" install: ~/.local/lib/habu is not a link; make ~/.local/lib/habu-trees, move habu to habu-trees/tree-0 and link habu to habu-trees/tree-0"
       EXIT-STATUS:SYSTEM die
@@ -243,6 +244,7 @@ create MSG 64 allot
    s" src" CARRY-TREE  s" tools" CARRY-TREE  s" test" CARRY-TREE
    s" docs" TO! TO$ FS:MAKE-DIRS
    s" docs/forth-card.md" FROM! FROM$ CARRY
+   s" docs/forth.md" FROM! FROM$ CARRY
    s" bin" TO! TO$ FS:MAKE-DIRS
    s" bin/hb.map" FROM! FROM$ CARRY
    s" bin/hb" FROM! FROM$ CARRY  TO$ FS:CHMOD-X
