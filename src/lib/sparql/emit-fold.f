@@ -76,6 +76,20 @@
 \ LIMIT below a join. Those that share a row join after the slice only
 \ where each of them may, and share it there.
 \
+\ An OPTIONAL whose group is triples, no path and no source union, then
+\ OPTIONALs, and nothing else, is a chain, by the same identity with A
+\ strict on T: it holds where each name of B, the names the items before
+\ it bind but those an EXISTS's substitution fixes, that a part reads, T
+\ reads too, and T reads some name neither B nor an EXISTS's substitution
+\ fixes; where the compile gates, T reads no name B binds on some rows only,
+\ which a step would meet by an OR. Its group folds T alone, and the level
+\ that joins it walks its trail in pre-order: T, then each part, a part that
+\ is a chain from its own T on.
+\ A part meets its T's variables marked always for its step, so strictly,
+\ and ON also its T's first variable new to the level bound, an unspread
+\ one first, unless it binds one of them always. Its steps are placed by
+\ a fence machine of the chain's own, as sibling OPTIONALs are by theirs.
+\
 \ The items up to the next OPTIONAL, MINUS or BIND, a run, are joined and fold
 \ in connected order, next the first written of those that bind always a
 \ variable the bindings so far bind and have a given end, a derived table
@@ -204,7 +218,7 @@
 \ the slice skipped, until one would pass FENCE-TABLES or joins branch by
 \ branch; closed, the fence joins r. Its machine: shut, an OPTIONAL
 \ FENCED-OPTIONAL? opens it and joins it, any other joins r; open, one
-\ JOINS-FENCE? joins it, any other closes it and is answered none. An
+\ JOINS-FENCE? joins it, any other closes it and is placed as when shut. An
 \ OPTIONAL whose table PostgreSQL scans whole for each row a lateral gives
 \ it, a subquery it plans apart (it groups, is distinct, sorts or slices),
 \ a VALUES list, a CTE the statement holds or a join of one, joins r, never
@@ -906,14 +920,11 @@ private
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then ;
 
-\ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
-\ unless it joins branch by branch. An empty FROM is one empty row. The ON
-\ also tests that the guard's value is bound, where there is one.
-: OPTIONAL-STEP ( ^plan ^item ^VEC:vector<binding> ^relation
+\ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope, P's FILTERs and
+\ the guard bound, where there is one. An empty FROM is one empty row.
+: OPTIONAL-LEFT ( ^plan ^item ^VEC:vector<binding> ^relation
       nullable<binding> -- )
    {: plan it:^ cols:^ r:^ guard:nullable<binding> :}
-   plan it r RELATION-BINDINGS @ BY-BRANCH?
-   if plan it cols r BY-BRANCH exit then
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if
       plan plan TEXTS s" (SELECT)" TEXT-REL from +AS drop 1 r +TABLES
@@ -932,6 +943,13 @@ private
       ENDOF
       some OF drop plan it cols r from plan AL guard +ON ENDOF
    ;MATCH ;
+
+\ LeftJoin: OPTIONAL-LEFT, unless P joins branch by branch.
+: OPTIONAL-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
+   {: plan it:^ cols:^ r:^ :}
+   plan it r RELATION-BINDINGS @ BY-BRANCH?
+   if plan it cols r BY-BRANCH exit then
+   plan it cols r NULLABLE:NONE OPTIONAL-LEFT ;
 
 \ Whether record rec reads p at a term and o at a column slot with no `key`,
 \ a `lookup` key or a guard: that column, or the lookup's, is o, NULL for none.
@@ -1114,7 +1132,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
          plan rd 0 alias NULL-PTR g RELATION-BINDINGS @ g RELATION-WHERE @
          NULLABLE:SOME +PART-SQL
          plan g UNSUBSTITUTE
-         g it AS-IS! {: cols:^ :}  plan it cols r NULLABLE:NONE OPTIONAL-STEP
+         g it AS-IS! {: cols:^ :}  plan it cols r OPTIONAL-STEP
          plan rd alias r KEEP-ROW {: row:^ :}  true row SUBJECT-ROW-MAYBE !
          plan rd r row +ROW-OBJECT true
       ENDOF
@@ -1137,7 +1155,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
             ENDOF
          ;MATCH
       ENDOF
-   ;MATCH plan it cols r NULLABLE:NONE OPTIONAL-STEP ;
+   ;MATCH plan it cols r OPTIONAL-STEP ;
 
 \ How the scope shares a variable with the list: 0 never, 1 on some rows, 2
 \ on every row; 1 for one the outer layers bind, which bind it maybe.
@@ -3340,11 +3358,13 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan it r RELATION-BINDINGS @ BY-BRANCH? if false exit then
    r RELATION-TABLES @ 1+ WIDEST-WINDOW > ;
 
-\ Whether item x, placed as one table, joins OPTIONALs' fence g.
+\ Whether item x, placed as one table, joins OPTIONALs' fence g; never a
+\ carrier, whose steps the machine places one by one.
 : JOINS-FENCE? ( ^plan ^item ^relation -- bool )
    {: plan x:^ g:^ :}
    x ITEM-KIND @ KIND-OPTIONAL KIND-EQ 0= if false exit then
    x ITEM-WHOLE @ if false exit then
+   x ITEM-TRAIL @ NULLABLE:SOME? if false exit then
    x ITEM-COLUMNS @ NULLABLE:SOME? 0= if false exit then
    plan x g RELATION-BINDINGS @ BY-BRANCH? if false exit then
    g RELATION-TABLES @ 1+ FENCE-TABLES > 0= ;
@@ -3359,31 +3379,131 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    rs VEC:COUNT 0 ?do rs i VEC:AT gs COPY-BINDING loop
    plan TEXTS s" (SELECT)" TEXT-REL g RELATION-FROM @ plan NAMING-ALIAS +AS-OF g ;
 
-\ The relation OPTIONAL it joins, r or f's fence by the header's machine;
-\ none where it closed the fence.
-: OPTIONAL-FENCE ( ^plan ^item ^fence ^relation -- nullable<relation> )
+\ The relation OPTIONAL it joins, r or f's fence by the header's machine.
+: OPTIONAL-FENCE ( ^plan ^item ^fence ^relation -- ^relation )
    {: plan it:^ f:^ r:^ :}
    f FENCE-OPEN @ MATCH nullable
-      none OF
-         plan it r FENCED-OPTIONAL? if plan f r OPTIONALS-FENCE else r then
-         NULLABLE:SOME
-      ENDOF
+      none OF ENDOF
       some OF OPEN-FENCE-REL @ {: g:^ :}
-         plan it g JOINS-FENCE? if g NULLABLE:SOME exit then
-         plan f r CLOSE-FENCE NULLABLE:NONE
+         plan it g JOINS-FENCE? if g exit then
+         plan f r CLOSE-FENCE
       ENDOF
-   ;MATCH ;
+   ;MATCH
+   plan it r FENCED-OPTIONAL? if plan f r OPTIONALS-FENCE else r then ;
+
+\ Marks always each binding of bs of a variable of us, its head's columns,
+\ that bs binds maybe; answers their variables, in the work arena.
+: MARK-ALWAYS ( ^plan ^VEC:vector<n> ^VEC:vector<binding> -- ^VEC:vector<n> )
+   {: plan us:^ bs:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: vs:^ :}
+   us VEC:COUNT 0 ?do
+      us i VEC:AT @ {: var:n :} bs var FIND-VAR {: k:n :}
+      k -1 > if
+         bs k VEC:AT {: b:^ :}
+         b BINDING-ALWAYS? 0= if
+            true b BINDING-ALWAYS!  var vs VEC:PUSH !
+         then
+      then
+   loop vs ;
+
+\ A copy of bs's binding of variable g, which the step's columns grow bs
+\ past, in the work arena; none for -1 or where bs binds none.
+: GUARD-OF ( ^plan ^VEC:vector<binding> n -- nullable<binding> )
+   {: plan bs:^ g:n :}
+   g 0< if NULLABLE:NONE exit then
+   bs g FIND-VAR {: k:n :}
+   k 0< if NULLABLE:NONE exit then
+   plan WORK-AL 1 BINDINGS-IN {: one:^ :}
+   bs k VEC:AT one COPY-BINDING  one 0 VEC:AT NULLABLE:SOME ;
+
+\ Pushes to vs the variable of each column of cols bs lacks, spread or
+\ unspread as spread says.
+: +NEW-VARS ( ^VEC:vector<binding> ^VEC:vector<binding> bool ^VEC:vector<n>
+      -- )
+   {: cols:^ bs:^ spread:bool vs:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :}
+      bs c BINDING-VAR @ FIND-VAR 0<
+      c BINDING-SPREAD @ NULLABLE:SOME? spread xor 0= and
+      if c BINDING-VAR @ vs VEC:PUSH ! then
+   loop ;
+
+\ Joins step x where the machine places it, ON also guard g (-1: none) bound,
+\ us marked always; answers, in work, x's column variables and those s lacked.
+: CHAIN-STEP ( ^plan ^item ^VEC:vector<n> n ^fence ^relation
+      -- ^VEC:vector<n> ^VEC:vector<n> )
+   {: plan x:^ us:^ g:n f:^ r:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: xs:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: new:^ :}
+   x ITEM-COLUMNS @ MATCH nullable
+      \ An OPTIONAL that binds nothing joins nothing, as in FOLD.
+      none OF xs new exit ENDOF
+      some OF ENDOF
+   ;MATCH {: cols:^ :}
+   plan x f r OPTIONAL-FENCE {: s:^ :}
+   s RELATION-BINDINGS @ {: bs:^ :}
+   \ OPTIONAL-LEFT may consume cols and replace s's bindings, so the variables
+   \ are read before it and the marks cleared on s's bindings after it.
+   cols VEC:COUNT 0 ?do cols i VEC:AT BINDING-VAR @ xs VEC:PUSH ! loop
+   cols bs false new +NEW-VARS  cols bs true new +NEW-VARS
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan us bs MARK-ALWAYS {: vs:^ :}
+   plan x cols s  plan bs g GUARD-OF  OPTIONAL-LEFT
+   s RELATION-BINDINGS @ {: after:^ :}
+   vs VEC:COUNT 0 ?do
+      after dup vs i VEC:AT @ FIND-VAR VEC:AT false swap BINDING-ALWAYS!
+   loop
+   work mark ARENA:CUT
+   x NULLABLE:SOME f FENCE-LAST !  xs new ;
+
+\ Part p's guard among new, its head's new variables, unspread first: -1
+\ where p binds one always or there is none, else the first.
+: PART-GUARD ( ^plan ^item ^VEC:vector<n> -- n )
+   {: plan p:^ new:^ :}
+   new VEC:COUNT 0= if -1 exit then
+   p ITEM-COLUMNS @ MATCH nullable
+      none OF -1 exit ENDOF
+      some OF {: ps:^ :}
+         new VEC:COUNT 0 ?do
+            plan ps new i VEC:AT @ BINDS-ALWAYS? if -1 unloop exit then
+         loop
+      ENDOF
+   ;MATCH
+   new 0 VEC:AT @ ;
+
+\ Joins it, a carrier or a plain part under head variables us and guard g
+\ (-1: none), to r a step at a time in the file header's pre-order.
+: CHAIN-JOIN ( ^plan ^item ^VEC:vector<n> n ^fence ^relation -- )
+   {: plan it:^ us:^ g:n f:^ r:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   it ITEM-TRAIL @ MATCH nullable
+      none OF plan it us g f r CHAIN-STEP 2drop ENDOF
+      some OF {: xs:^ :}
+         plan xs 0 VEC:AT us g f r CHAIN-STEP {: hs:^ new:^ :}
+         xs VEC:COUNT 1 ?do
+            xs i VEC:AT {: p:^ :}
+            plan p hs plan p new PART-GUARD f r RECURSE
+         loop
+      ENDOF
+   ;MATCH work mark ARENA:CUT ;
+
+\ LeftJoin of carrier it, its steps placed by a fence machine of their own.
+: FOLD-CHAIN ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan NEW-FENCE {: f:^ :}
+   plan it  plan WORK-AL 0 [type] n VEC:NEW  -1 f r CHAIN-JOIN
+   true it ITEM-FOLDED !  plan f r CLOSE-FENCE  work mark ARENA:CUT ;
 
 \ Whether r joined the OPTIONAL at; one set aside, where slice and none of
 \ those that share its row is ANY-TRAIL?, joins after the slice, with them.
-\ One that opens a fence joins it, as does each item after it until the
-\ machine answers none, marked folded, before the fence joins r.
 : FOLD-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding> ^relation
       bool -- bool )
    {: plan items:^ at:n cols:^ r:^ slice:bool :}
    items at VEC:AT {: it:^ :}
    it ITEM-FOLDED @ if true exit then
    plan it SET-ASIDE? if false exit then
+   it ITEM-TRAIL @ NULLABLE:SOME? if plan it r FOLD-CHAIN true exit then
    it ITEM-UNFOLDED @ {: unfolded:nullable<relation> :}
    it UNFOLDED-TRIPLE MATCH nullable
       none OF ENDOF
@@ -3405,15 +3525,13 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    late if false exit then
    work ARENA:MARK {: kept:n :}
    plan NEW-FENCE {: f:^ :}
-   \ A shut fence answers some: the none arm is never met.
-   plan it f r OPTIONAL-FENCE MATCH nullable none OF r ENDOF some OF ENDOF ;MATCH
-   {: g:^ :}
+   plan it f r OPTIONAL-FENCE {: g:^ :}
    g r = if work kept ARENA:CUT  plan it joined r OPTIONAL-JOIN true exit then
    plan it joined g OPTIONAL-JOIN
    true it ITEM-FOLDED !  it NULLABLE:SOME f FENCE-LAST !
    items VEC:COUNT at 1+ ?do
       items i VEC:AT {: x:^ :}
-      plan x f r OPTIONAL-FENCE NULLABLE:SOME? 0= if leave then
+      plan x g JOINS-FENCE? 0= if leave then
       x ITEM-COLUMNS @ MATCH nullable
          none OF false ENDOF
          some OF {: xs:^ :} plan items i xs g slice RECURSE ENDOF
@@ -3831,6 +3949,84 @@ INSTALL-FOLD
    ;MATCH work mark ARENA:CUT 0= if NULLABLE:NONE exit then
    plan x items OBJECT-MET? if x NULLABLE:SOME else NULLABLE:NONE then ;
 
+\ How many of the items lead as triples.
+: LEAD-TRIPLES ( ^VEC:vector<item> -- n )
+   {: items:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if i unloop exit then
+   loop items VEC:COUNT ;
+
+\ Marks the names the level's items bind on every row: a walk's ends, the
+\ always columns of the others but an OPTIONAL, MINUS or BIND.
+: +ALWAYS-BUILT ( ^plan ^level -- )
+   {: plan l:^ :}
+   l LEVEL-ITEMS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: items:^ :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: x:^ :} x ITEM-KIND @ {: k:kind :}
+      k KIND-PATH KIND-EQ if plan x ITEM-NODE @ +ENDS-READ then
+      k KIND-OPTIONAL KIND-EQ k KIND-MINUS KIND-EQ or k KIND-BIND KIND-EQ or
+      k KIND-PATH KIND-EQ or 0= if
+         x ITEM-COLUMNS @ MATCH nullable
+            none OF ENDOF
+            some OF {: cs:^ :}
+               cs VEC:COUNT 0 ?do
+                  cs i VEC:AT {: c:^ :}
+                  c BINDING-ALWAYS? if plan c BINDING-VAR @ +VAR-READ then
+               loop
+            ENDOF
+         ;MATCH
+      then
+   loop ;
+
+\ Whether the group's names hold a chain to B by the file header's terms.
+: CHAIN-NAMES? ( ^plan n -- bool )
+   {: plan group:n :}
+   plan TREE {: state :} plan PLAN-MARKS @ {: was:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT {: l:^ :}
+   plan NEW-MARKS plan PLAN-MARKS @ {: built:^ :}
+   plan l +ITEMS-BUILT  plan -SUBSTITUTED
+   plan NEW-MARKS plan PLAN-MARKS @ {: sub:^ :}
+   plan sub MARKS-NAMES @ 1 SUBSTITUTED-NAMES!
+   plan NEW-MARKS plan PLAN-MARKS @ {: always:^ :}
+   plan l +ALWAYS-BUILT
+   plan PLAN-GATING @ GATING-UNGATED GATING-EQ {: ungated:bool :}
+   plan NEW-MARKS plan PLAN-MARKS @ {: head:^ :}
+   plan NEW-MARKS plan PLAN-MARKS @ {: parts:^ :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K N-OPTIONAL = if parts else head then plan PLAN-MARKS !
+      plan part +NODE-READS
+      state list NODE-B@
+   repeat drop
+   true false state VAR-COUNT 1+ 0 ?do
+      {: ok:bool found:bool :}
+      built i NAME-MARKED? {: in:bool :} head i NAME-MARKED? {: read:bool :}
+      always i NAME-MARKED? ungated or {: strict:bool :}
+      ok  parts i NAME-MARKED? in and read 0= and 0= and
+      in read and strict 0= and 0= and
+      found  read in 0= and sub i NAME-MARKED? 0= and  or
+   loop and
+   work mark ARENA:CUT  was plan PLAN-MARKS ! ;
+
+\ Whether the OPTIONAL's group is a chain the file header describes; RUN,
+\ which folds its head, folds no source union.
+: CHAIN-TRAIL? ( ^plan n ^VEC:vector<item> -- bool )
+   {: plan group:n items:^ :}
+   plan PLAN-OPTIONAL @ group <> if false exit then
+   plan TREE group CHAIN-SHAPE? 0= if false exit then
+   items LEAD-TRIPLES {: lead:n :}
+   lead 0= lead items VEC:COUNT = or if false exit then
+   lead 0 ?do plan items i VEC:AT UNION? if false unloop exit then loop
+   items VEC:COUNT lead ?do
+      items i VEC:AT {: a:^ :}
+      plan a KEEPS-ROWS? 0= if false unloop exit then
+      a ITEM-UNFOLDED @ NULLABLE:SOME? a ITEM-BRANCHES @ NULLABLE:SOME? or
+      if false unloop exit then
+   loop
+   plan group CHAIN-NAMES? ;
+
 \ PLAN-COLLECTED of the top level's group, whose FILTERs the fold drops.
 : COLLECTED ( ^plan ^VEC:vector<n> -- ^VEC:vector<n> )
    {: plan filters:^ :}
@@ -3859,15 +4055,26 @@ INSTALL-FOLD
    r RELATION-EMPTY? 0= if
       plan group items ROW-TRIPLE MATCH nullable
          none OF
-            plan items +REACH
-            filters VEC:COUNT 0= {: bare:bool :}
-            plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
-            plan items r filters FOLD-ALL items r KEEP-BRANCHES
-            bare if
-               items LONE-TRIPLE MATCH nullable
-                  none OF HELD-TRIPLE-NONE ENDOF
-                  some OF HELD-TRIPLE-LONE ENDOF
-               ;MATCH r RELATION-TRIPLE !
+            plan group items CHAIN-TRAIL? if
+               \ The head folds alone; the parts join where the carrier does.
+               items LEAD-TRIPLES {: lead:n :}
+               plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
+               plan items 0 lead r RUN
+               plan AL items VEC:COUNT lead - [type] item VEC:NEW {: parts:^ :}
+               items VEC:COUNT lead ?do
+                  items i VEC:AT parts i lead - VEC:AT COPY-ITEM
+               loop parts NULLABLE:SOME r RELATION-TRAIL !
+            else
+               plan items +REACH
+               filters VEC:COUNT 0= {: bare:bool :}
+               plan filters COLLECTED NULLABLE:SOME plan PLAN-COLLECTED !
+               plan items r filters FOLD-ALL items r KEEP-BRANCHES
+               bare if
+                  items LONE-TRIPLE MATCH nullable
+                     none OF HELD-TRIPLE-NONE ENDOF
+                     some OF HELD-TRIPLE-LONE ENDOF
+                  ;MATCH r RELATION-TRIPLE !
+               then
             then
          ENDOF
          some OF

@@ -6031,14 +6031,14 @@ private
    loop
    n 0 ?do s"  }" q VEC:APPEND loop  s"  }" q VEC:APPEND  q VEC:BYTES ;
 
-\ An OPTIONAL counts one table however many its group joins, and its group,
-\ folded where it compiles, where it was unfolded or as a trail, opens no
-\ fence.
+\ An OPTIONAL's group opens no fence where it folds; a chain's steps join
+\ the level that joins it, fenced past the window.
 : TEST-NESTED-FENCES ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
-   s" a chain of OPTIONALs past the window opens no fence" T-LABEL
+   s" a chain of OPTIONALs past the window joins its steps through fences"
+   T-LABEL
    20 al CHAIN-QUERY STAR-STORE al PAIR-SQL {: a:str :}
-   a s" LATERAL" STR:COUNT-SUB 0 T=
+   a s" LATERAL" STR:COUNT-SUB 4 T=
    s" OPTIONALs past the window in an unfolded OPTIONAL's group open no fence"
    T-LABEL
    s" SELECT * WHERE { ?x <urn:name> ?s OPTIONAL { ?s <urn:name> ?n OPTIONAL { ?n <urn:label> ?a1 . ?a1 <urn:name> ?b1 } OPTIONAL { ?n <urn:label> ?a2 . ?a2 <urn:name> ?b2 } OPTIONAL { ?n <urn:label> ?a3 . ?a3 <urn:name> ?b3 } OPTIONAL { ?n <urn:label> ?a4 . ?a4 <urn:name> ?b4 } OPTIONAL { ?n <urn:label> ?a5 . ?a5 <urn:name> ?b5 } } }"
@@ -6046,16 +6046,58 @@ private
    b s" LATERAL" STR:COUNT-SUB 0 T=
    b s" t8.name IS NOT NULL LEFT JOIN (t.node AS t9 CROSS JOIN t.node AS t10) ON t12.name = t9.id"
    STR:COUNT-SUB 1 T=
-   s" an OPTIONAL past the window in an OPTIONAL's group opens no fence"
+   s" a chain whose head passes the window joins its level through one fence"
    T-LABEL
    s" SELECT * WHERE { ?x <urn:p0> ?o0 OPTIONAL { ?x <urn:q> ?y . ?y <urn:p1> ?a1 . ?y <urn:p2> ?a2 . ?y <urn:p3> ?a3 . ?y <urn:p4> ?a4 . ?y <urn:p5> ?a5 . ?y <urn:p6> ?a6 . ?y <urn:p7> ?a7 . ?y <urn:p8> ?a8 OPTIONAL { ?y <urn:r> ?z } } }"
    STAR-STORE al PAIR-SQL {: c:str :}
-   c s" FROM (SELECT) AS" STR:COUNT-SUB 0 T=
+   c s" FROM (SELECT) AS" STR:COUNT-SUB 1 T=
    s" an OPTIONAL in an OPTIONAL's trail past the window opens no fence"
    T-LABEL
    s" SELECT * WHERE { ?y0 <urn:name> ?c0 . ?y1 <urn:name> ?c1 . ?y2 <urn:name> ?c2 . ?y3 <urn:name> ?c3 . ?y4 <urn:name> ?c4 . ?y5 <urn:name> ?c5 . ?y6 <urn:name> ?c6 . ?x <urn:name> ?n OPTIONAL { ?x <urn:label> ?l OPTIONAL { ?l <urn:name> ?m } } }"
    ROW-STORE al PAIR-SQL {: d:str :}
    d s" LATERAL" STR:COUNT-SUB 0 T= ;
+
+\ A group of triples then OPTIONALs joins as one level, each part ON its
+\ head bound; the labels name the chains that stay nested.
+: TEST-CHAIN-LEVEL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" OPTIONALs nested 8 deep join as one level, each ON the one before bound"
+   T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> ?o0 OPTIONAL { ?s <urn:p> ?o1 OPTIONAL { ?s <urn:p> ?o2 OPTIONAL { ?s <urn:p> ?o3 OPTIONAL { ?s <urn:p> ?o4 OPTIONAL { ?s <urn:p> ?o5 OPTIONAL { ?s <urn:p> ?o6 OPTIONAL { ?s <urn:p> ?o7 OPTIONAL { ?s <urn:p> ?o8 } } } } } } } } }"
+   STAR-STORE al PAIR-SQL {: a:str :}
+   a s" LEFT JOIN (" STR:COUNT-SUB 0 T=
+   a s" AND (t8.o IS NOT NULL) AND t7.o IS NOT NULL" STR:COUNT-SUB 1 T=
+   s" a part reading a variable bound before the chain stays nested" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> ?a OPTIONAL { ?a <urn:p> ?b OPTIONAL { ?b <urn:p> ?s } } }"
+   STAR-STORE al PAIR-SQL s" LEFT JOIN (" STR:COUNT-SUB 1 T=
+   s" so does W3C nested-opt-1" T-LABEL
+   s" SELECT * WHERE { <urn:x1> <urn:p> ?v . OPTIONAL { <urn:x3> <urn:p> ?w . OPTIONAL { <urn:x2> <urn:p> ?v } } }"
+   STAR-STORE al PAIR-SQL s" LEFT JOIN (" STR:COUNT-SUB 1 T=
+   s" so does a chain's group with a FILTER of its own" T-LABEL
+   s" SELECT * WHERE { ?s <urn:p> ?a OPTIONAL { ?a <urn:p> ?b OPTIONAL { ?b <urn:p> ?c } FILTER(?c != ?a) } }"
+   STAR-STORE al PAIR-SQL s" LEFT JOIN (" STR:COUNT-SUB 1 T=
+   s" so does a chain whose head is a source union" T-LABEL
+   s" SELECT * WHERE { ?x <urn:a> ?y OPTIONAL { ?y <urn:a> ?z OPTIONAL { ?z <urn:z> ?w } } }"
+   REVIEW-STORE al PAIR-SQL s" LEFT JOIN ((SELECT" STR:COUNT-SUB 1 T=
+   s" a part's ON guards on its head's column, not one bound before" T-LABEL
+   s" SELECT * WHERE { ?x <urn:p> ?o0 OPTIONAL { ?x <urn:q> ?y . ?y <urn:p1> ?a1 OPTIONAL { ?x <urn:r> ?z } } }"
+   STAR-STORE al PAIR-SQL s" AND (t2.o IS NOT NULL) AND t1.o IS NOT NULL"
+   STR:COUNT-SUB 1 T=
+   s" a second part meets a variable the first binds maybe" T-LABEL
+   s" SELECT * WHERE { ?x <urn:p> ?o0 OPTIONAL { ?x <urn:q> ?y . ?y <urn:p1> ?a1 OPTIONAL { ?y <urn:r> ?u } OPTIONAL { ?y <urn:r2> ?u } } }"
+   STAR-STORE al PAIR-SQL {: u:str :}
+   u s" ON t3.o = t6.v2 AND (t1.o IS NULL OR t1.o = t6.v4)" STR:COUNT-SUB 1 T=
+   u s" COALESCE(t1.o,t6.v4) AS v4" STR:COUNT-SUB 1 T=
+   s" an OPTIONAL after a chain whose step outgrows the scope meets ?y maybe"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:p> ?o0 OPTIONAL { ?x <urn:q> ?y . ?y <urn:p1> ?a1 OPTIONAL { ?y <urn:r> ?b . ?b <urn:s> ?c . ?c <urn:t> ?d . ?d <urn:w> ?f OPTIONAL { ?d <urn:u> ?e } } } OPTIONAL { ?x <urn:v> ?y } }"
+   STAR-STORE al PAIR-SQL {: w:str :}
+   w s" ON t9.s = t11.v0 AND (t6.o IS NULL OR t6.o = t11.v2)" STR:COUNT-SUB 1 T=
+   w s" COALESCE(t6.o,t11.v2) AS v2" STR:COUNT-SUB 1 T=
+   s" an EXISTS's chain whose head reads only substituted names stays nested"
+   T-LABEL
+   s" SELECT * WHERE { ?a <urn:p> ?x FILTER EXISTS { ?a <urn:q> ?o OPTIONAL { ?a <urn:r> ?x OPTIONAL { ?a <urn:s> ?y } } FILTER(!bound(?y)) } }"
+   STAR-STORE al PAIR-SQL s" LEFT JOIN (" STR:COUNT-SUB 1 T= ;
 
 \ An OPTIONAL holding a grouped sub-SELECT past the window joins its level:
 \ a fence's lateral would group again for each row.
@@ -10662,7 +10704,7 @@ private
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
    [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH
    [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
-   [: TEST-FENCE-SPREAD ;] ARENA:WITH
+   [: TEST-FENCE-SPREAD ;] ARENA:WITH [: TEST-CHAIN-LEVEL ;] ARENA:WITH
    [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
    [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH

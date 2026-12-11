@@ -383,8 +383,8 @@ STRUCTURE relation DERIVE addr
    \ groups by; 0 where a term leads them or from reads none directly.
    FIELD grouped u32
    FIELD triple held-triple<item>
-   \ An unfolded group's items where OPTIONALs follow its triple: the triple,
-   \ then those OPTIONALs; else none.
+   \ An unfolded group's triple, then the OPTIONALs after it; a chain's
+   \ OPTIONALs, its head folded alone; else none.
    FIELD trail nullable<VEC:vector<item>>
    \ The rows read of an origin with a `scan` that began from; else NULL-PTR.
    FIELD read ^rows-read

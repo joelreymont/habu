@@ -251,11 +251,8 @@ STRUCTURE leaf DERIVE addr
       some OF 0 VEC:AT ITEM-COLUMNS @ ENDOF
    ;MATCH ;
 
-\ to gets from's table and subject, and copies in the allocator of its
-\ WHERE, FILTERs and trail, with cols as its columns; from may be to. The
-\ columns keep their room, so a scope that adopts them grows in place. Each
-\ item of the trail's copy gets its kind and node, a carrier only its head's
-\ columns, so a chain's copy grows linearly with its depth.
+\ to, maybe from, gets from's table, subject and lasting trail, and copies in
+\ al its WHERE, FILTERs and cols, with room kept for a scope that adopts them.
 : COPY-FIELDS ( ^ALLOC:allocator ^item nullable<VEC:vector<binding>> ^item
       -- )
    {: al:^ from:^ cols:nullable<VEC:vector<binding>> to:^ :}
@@ -274,17 +271,21 @@ STRUCTURE leaf DERIVE addr
    from ITEM-TABLE @ to ITEM-TABLE ! from ITEM-SUBJECT @ to ITEM-SUBJECT !
    from ITEM-TABLES @ to ITEM-TABLES !
    from ITEM-WHOLE @ to ITEM-WHOLE !
+   from ITEM-TRAIL @ to ITEM-TRAIL ! ;
+
+\ to gets every field of from, its WHERE, FILTERs, choices and columns
+\ copied in al; a carrier's columns are its head's, already lasting.
+: LASTING-STEP ( ^ALLOC:allocator ^item ^item -- )
+   {: al:^ from:^ to:^ :}
+   from @ to !
    from ITEM-TRAIL @ MATCH nullable
-      none OF NULLABLE:NONE ENDOF
-      some OF {: xs:^ :}
-         al xs VEC:COUNT [type] item VEC:NEW {: ys:^ :}
-         xs VEC:COUNT 0 ?do
-            xs i VEC:AT {: x:^ :} ys i VEC:AT {: y:^ :}
-            x ITEM-NODE @ y ITEM-NODE ! x ITEM-KIND @ y ITEM-KIND !
-            al x x HEAD-COLUMNS y RECURSE
-         loop ys NULLABLE:SOME
+      none OF al from from ITEM-COLUMNS @ to COPY-FIELDS ENDOF
+      some OF
+         0 VEC:AT ITEM-COLUMNS @ {: head :}
+         al from NULLABLE:NONE to COPY-FIELDS  head to ITEM-COLUMNS !
       ENDOF
-   ;MATCH to ITEM-TRAIL ! ;
+   ;MATCH
+   al from ITEM-CHOICES @ [type] choice COPY-VEC to ITEM-CHOICES ! ;
 
 \ COPY-FIELDS with from's columns.
 : COPY-OPTIONAL ( ^ALLOC:allocator ^item ^item -- )
@@ -1158,6 +1159,19 @@ STRUCTURE leaf DERIVE addr
       state rest NODE-B@
    repeat drop true ;
 
+\ Whether the group's parts are one or more triples whose verb is no path,
+\ then one or more OPTIONALs, and nothing else.
+: CHAIN-SHAPE? ( ^syntax n -- bool )
+   {: state group:n :}
+   0 0 state group NODE-A@ begin dup 0<> while
+      {: triples:n optionals:n list:n :} state list NODE-A@ {: part:n :}
+      state part NODE-K N-OPTIONAL = if triples optionals 1+ else
+         state part NODE-K N-TRIPLE <> optionals 0<> or if false exit then
+         state state part NODE-B@ NODE-K N-PATH = if false exit then
+         triples 1+ optionals
+      then state list NODE-B@
+   repeat drop 0<> swap 0<> and ;
+
 \ Whether the group is SOLE-UNION?, or SOLE-TRIPLE?, whose triple may stay
 \ unfolded and be read after its item is made.
 : UNFRAMED? ( ^syntax n -- bool )
@@ -1179,7 +1193,7 @@ STRUCTURE leaf DERIVE addr
 \ The OPTIONAL's item fields of its group r and the FILTERs r has not
 \ applied: r as it is where r keeps a union's branches or joins AS-IS?,
 \ else a derived table.
-: OPTIONAL-FIELDS ( ^plan n ^relation ^VEC:vector<n> bool ^item -- )
+: PLAIN-FIELDS ( ^plan n ^relation ^VEC:vector<n> bool ^item -- )
    {: plan group:n r:^ filters:^ as-is:bool it:^ :}
    r RELATION-BRANCHES @ NULLABLE:SOME? if r it AS-IS! drop
    else as-is if
@@ -1194,6 +1208,41 @@ STRUCTURE leaf DERIVE addr
    filters NULLABLE:SOME it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
+
+\ The carrier of a chain whose head r folded alone: its trail the head, then
+\ the parts, in the statement's lasting allocator, which no frame copies out.
+: CARRIER-FIELDS
+   ( ^plan n ^relation ^VEC:vector<n> bool ^VEC:vector<item> ^item -- )
+   {: plan group:n r:^ filters:^ as-is:bool parts:^ it:^ :}
+   plan AL 0 [type] item VEC:NEW {: xs:^ :}
+   xs parts VEC:COUNT 1+ VEC:RESERVE
+   plan xs group KIND-OPTIONAL PUSH-ITEM {: h:^ :}
+   plan group r filters as-is h PLAIN-FIELDS
+   h ITEM-TABLES @
+   parts VEC:COUNT 0 ?do
+      parts i VEC:AT {: x:^ :} x ITEM-TABLES @ +  x @ xs VEC:PUSH !
+   loop 65535 min it ITEM-TABLES !
+   h ITEM-COLUMNS @ MATCH nullable
+      none OF plan 0 NEW-BINDINGS ENDOF
+      some OF {: hs:^ :} hs plan AL hs VEC:CAP COPY-BINDINGS ENDOF
+   ;MATCH {: cols:^ :}
+   cols xs +TRAIL-COLUMNS cols NULLABLE:SOME it ITEM-COLUMNS !
+   h ITEM-TABLE @ it ITEM-TABLE !  NULLABLE:NONE it ITEM-WHERE !
+   false it ITEM-WHOLE !  filters NULLABLE:SOME it ITEM-FILTERS !
+   NULLABLE:NONE it ITEM-BRANCHES !  0 it ITEM-SUBJECT !
+   plan PLAN-STATEMENT @ TEXTS-AL @ {: lasting:^ :}
+   lasting xs VEC:COUNT [type] item VEC:NEW {: ys:^ :}
+   xs VEC:COUNT 0 ?do lasting xs i VEC:AT ys i VEC:AT LASTING-STEP loop
+   ys NULLABLE:SOME it ITEM-TRAIL ! ;
+
+\ PLAIN-FIELDS, or CARRIER-FIELDS where r holds a chain's parts.
+: OPTIONAL-FIELDS ( ^plan n ^relation ^VEC:vector<n> bool ^item -- )
+   {: plan group:n r:^ filters:^ as-is:bool it:^ :}
+   r RELATION-TRAIL @ MATCH nullable
+      none OF plan group r filters as-is it PLAIN-FIELDS ENDOF
+      some OF {: parts:^ :} plan group r filters as-is parts it CARRIER-FIELDS
+      ENDOF
+   ;MATCH ;
 
 \ A framed P's region ends once its item's fields are copied out, but never
 \ where r keeps a union's branches or stays unfolded: both are read later.
