@@ -163,7 +163,7 @@ $10 constant SI-ADDR                    \ siginfo_t._sifields._sigfault.si_addr
    \ rsp + 8.
    RSP CELL >IMM8 ASM-SINK ENC-ADD-RI8  NR-SIGRETURN SYS,
    \ Reached only if rt_sigreturn fails.
-   RDI EXIT-STATUS:SYSTEM IMM64,  NR-EXIT-GROUP SYS, ;
+   RDI EXIT-STATUS:SYSTEM IMM64,  OS-EXIT, ;
 
 \ A signal that is not a memory fault, a fault not Habu code's, or one while a
 \ fault is delivered, takes the dump.

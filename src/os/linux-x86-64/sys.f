@@ -141,8 +141,8 @@ $200 constant AT-REMOVEDIR
 : OS-WRITE, ( -- )  NR-WRITE SYS, ;
 
 \ Ends the process with status rdi: exit_group, so every thread ends with it.
-\ Never returns.
-: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS, ;
+\ Never returns: the ud2 tells a link's reach walk that control ends there.
+: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS,  UD2, ;
 
 \ Blocks the calling thread for good: a ppoll of no descriptors and no timeout,
 \ entered again whenever a signal handler returns. Clobbers rax, rcx, rdx, rsi,

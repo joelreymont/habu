@@ -133,10 +133,11 @@ $8000 constant MEM-RELEASE
    RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32
    RCX RAX ASM-SINK ENC-CMP-RR ;
 
-\ Ends the process with status edi. Never returns.
+\ Ends the process with status edi. Never returns: the ud2 tells a link's reach
+\ walk that control ends there.
 : OS-EXIT, ( -- )
    RDI ASM-SINK ENC-PUSH
-   s" ExitProcess" 1 WIN-CALL, ;
+   s" ExitProcess" 1 WIN-CALL,  UD2, ;
 
 \ Blocks the calling thread for good: Sleep(INFINITE), entered again if it ever
 \ returns.

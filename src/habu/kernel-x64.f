@@ -1799,8 +1799,6 @@ public
    else
       X64CODE:LBL FLOORREC-ENTRY !
    then
-   X64CODE:LBL {: after-floor:label :}
-   after-floor JMP,
    \ An access below the data stack faults before touching a cell. Empty the
    \ stack before throwing; a catch restores its own cursor.
    FLOORREC-LBL X64CODE:LBL,
@@ -1809,7 +1807,6 @@ public
    \ The fault entry, the twin of habu1.f EMIT-FAULT-REC: the crash handler
    \ resumes a faulting thread here with the code in rax.
    X64BOOT:LFAULTREC @ >LABEL X64CODE:LBL,  THROW,
-   after-floor X64CODE:LBL,
    s" execute" [: RAX POP,  0 INVOKE, ;] PRIM
    s" execute-floor" [: EXECUTE-FLOOR, ;] PRIM
    s" 2>r" [: 2>R, ;] PRIM
