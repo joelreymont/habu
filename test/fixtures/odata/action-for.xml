@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="1.0" xmlns:edmx="http://schemas.microsoft.com/ado/2007/06/edmx" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" xmlns:sap="http://www.sap.com/Protocols/SAPData">
+  <edmx:DataServices m:DataServiceVersion="2.0">
+    <Schema Namespace="API_INBOUND_DELIVERY_SRV" xml:lang="en" sap:schema-version="2" xmlns="http://schemas.microsoft.com/ado/2008/09/edm">
+      <EntityType Name="A_InbDeliveryHeaderType" sap:label="Inbound Delivery Headers" sap:content-version="2">
+        <Key><PropertyRef Name="DeliveryDocument"/></Key>
+        <Property Name="DeliveryDocument" Type="Edm.String" Nullable="false" MaxLength="10" sap:label="Delivery"/>
+      </EntityType>
+      <EntityType Name="A_InbDeliveryItemType" sap:label="Inbound Delivery Items" sap:content-version="2">
+        <Key><PropertyRef Name="DeliveryDocument"/><PropertyRef Name="DeliveryDocumentItem"/></Key>
+        <Property Name="DeliveryDocument" Type="Edm.String" Nullable="false" MaxLength="10" sap:label="Delivery"/>
+        <Property Name="DeliveryDocumentItem" Type="Edm.String" Nullable="false" MaxLength="6" sap:label="Item"/>
+      </EntityType>
+      <ComplexType Name="PutawayReport">
+        <Property Name="SystemMessageIdentification" Type="Edm.String" MaxLength="20" sap:label="Message ID" sap:creatable="false" sap:updatable="false" sap:sortable="false" sap:filterable="false"/>
+      </ComplexType>
+      <EntityContainer Name="API_INBOUND_DELIVERY_SRV_Entities" m:IsDefaultEntityContainer="true" sap:supported-formats="atom json xlsx">
+        <EntitySet Name="A_InbDeliveryHeader" EntityType="API_INBOUND_DELIVERY_SRV.A_InbDeliveryHeaderType" sap:searchable="true" sap:content-version="2"/>
+        <EntitySet Name="A_InbDeliveryItem" EntityType="API_INBOUND_DELIVERY_SRV.A_InbDeliveryItemType" sap:creatable="false" sap:searchable="true" sap:content-version="2"/>
+        <FunctionImport Name="PostGoodsReceipt" ReturnType="Collection(API_INBOUND_DELIVERY_SRV.PutawayReport)" m:HttpMethod="POST" sap:action-for="API_INBOUND_DELIVERY_SRV.A_InbDeliveryHeaderType">
+          <Parameter Name="ActualGoodsMovementDate" Type="Edm.DateTime" Mode="In" Precision="7" Nullable="true" sap:label="Time Stamp"/>
+          <Parameter Name="DeliveryDocument" Type="Edm.String" Mode="In" MaxLength="10" sap:label="Delivery"/>
+        </FunctionImport>
+        <FunctionImport Name="PutawayOneItem" ReturnType="Collection(API_INBOUND_DELIVERY_SRV.PutawayReport)" m:HttpMethod="POST" sap:action-for="API_INBOUND_DELIVERY_SRV.A_InbDeliveryItemType">
+          <Parameter Name="DeliveryDocumentItem" Type="Edm.String" Mode="In" MaxLength="6" sap:label="Item"/>
+          <Parameter Name="DeliveryDocument" Type="Edm.String" Mode="In" MaxLength="10" sap:label="Delivery"/>
+        </FunctionImport>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

@@ -191,6 +191,12 @@
 \ document does not declare, to no type either is given.
 \ OPERATION-METHOD$ answers its HTTP method: V2 its m:HttpMethod, GET when
 \ absent; V4 POST for an action, GET for a function.
+\ ACTION-FOR answers the entity type a V2 function import's sap:action-for
+\ names, resolved as an entity set's EntityType is: the type of the one
+\ record the import acts on, whose key its parameters give. It answers none
+\ for an import without the attribute or with it empty, and for a V4
+\ operation, whose binding is its first parameter. A sap:action-for naming
+\ no entity type the document declares, or a complex type, is rejected.
 \ EACH-PARAMETER calls a quotation with each parameter but the binding one,
 \ in declared order; PARAMETER-NAME$, PARAMETER-TYPE$ and
 \ PARAMETER-NULLABLE? answer its Name, Type and Nullable; absent, Nullable is
@@ -258,7 +264,8 @@
 \ most 16 cells for each set and member and 9 more, and a map of navigation
 \ targets sized once by its bindings and association set Ends, and for each
 \ operation a complex type record no Schema declares, which owns its
-\ parameters' property records. The model is
+\ parameters' property records, and a V2 import's sap:action-for text;
+\ ACTION-FOR takes no scratch. The model is
 \ read-only once METADATA returns, so tasks may read it together; the arena's
 \ one-task rule covers METADATA. The source bytes are not kept.
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;

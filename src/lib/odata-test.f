@@ -35,13 +35,15 @@
 \ overload, left out and a nullable parameter written null, and
 \ CALL-BODY's, an action's Core.OptionalParameter left out; and each of
 \ their rejections' reason texts, a V2 parameter with no Nullable among
-\ them, a rejected CALL-ARGS leaving its vector as it was; and a $batch
-\ request's body, a bodyless part and a boundary starting with `c` among
-\ them, and its rejections, and the responses read from a changeset, out of
-\ Content-ID order and a 204 among them, a part with no Content-ID numbered 0,
-\ a failed changeset, and a malformed status line, header line and
-\ Content-ID, a Content-ID above the parts sent and one two parts share, each
-\ rejected before any call.
+\ them, a rejected CALL-ARGS leaving its vector as it was; the entity type
+\ an SAP function import's sap:action-for names, over action-for.xml, shown
+\ by its key, and none for an import without one and for a V4 action; and a
+\ $batch request's body, a bodyless part and a boundary starting with `c`
+\ among them, and its rejections, and the responses read from a changeset,
+\ out of Content-ID order and a 204 among them, a part with no Content-ID
+\ numbered 0, a failed changeset, and a malformed status line, header line
+\ and Content-ID, a Content-ID above the parts sent and one two parts share,
+\ each rejected before any call.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -318,6 +320,9 @@ TYPED-VARIABLE LINK ^VEC:vector<u8>  \ and this one
    ODATA:E-METADATA SOURCE-REJECTS
    s\" <edmx:Edmx Version=\"4.0\" xmlns:edmx=\"http://docs.oasis-open.org/odata/ns/edmx\">\n<edmx:DataServices>\n<Schema Namespace=\"N\" xmlns=\"http://x\xE2\x80\xAEy\">\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
    s" 3:1: expected `Schema` in the CSDL namespace of OData V4, found `http://xU+202Ey`; put the `Schema` in that namespace"
+   ODATA:E-METADATA SOURCE-REJECTS
+   s\" <edmx:Edmx Version=\"1.0\" xmlns:edmx=\"http://schemas.microsoft.com/ado/2007/06/edmx\" xmlns:m=\"http://schemas.microsoft.com/ado/2007/08/dataservices/metadata\" xmlns:sap=\"http://www.sap.com/Protocols/SAPData\">\n<edmx:DataServices m:DataServiceVersion=\"2.0\">\n<Schema Namespace=\"N\" xmlns=\"http://schemas.microsoft.com/ado/2008/09/edm\">\n<EntityContainer Name=\"C\" m:IsDefaultEntityContainer=\"true\">\n<FunctionImport Name=\"Post\" m:HttpMethod=\"POST\" sap:action-for=\"N.Missing\"/>\n</EntityContainer>\n</Schema>\n</edmx:DataServices>\n</edmx:Edmx>\n"
+   s" 5:1: expected `sap:action-for` of `FunctionImport` `Post` to name an entity type the document declares, found `N.Missing`; declare that entity type, or name one the document declares"
    ODATA:E-METADATA SOURCE-REJECTS
    s" test/fixtures/odata/unrelated-target.xml"
    s" 26:11: expected `Target` of `NavigationPropertyBinding` `B` to name an entity set of a type in the inheritance tree of `N.B`, found `Cs` of `EntityType` `N.C`; name an entity set of a type in that tree"
@@ -2012,6 +2017,32 @@ variable PARTS
    m4 V4-OPTIONAL-BODY m4 V4-OVERLOAD-TARGET m4 V4-CALL-REJECTIONS
    a ARENA:RELEASE ;
 
+\ `key` and the key of the type the operation acts for, `none` for none.
+: ACTION-FOR$ ( ^ODATA:operation -- str )
+   0 DESC-LEN !
+   ODATA:ACTION-FOR MATCH nullable
+      none OF s" none" ADD ENDOF
+      some OF
+         s" key" ADD [: s"  " ADD ODATA:PROPERTY-NAME$ ADD ;] ODATA:EACH-KEY
+      ENDOF
+   ;MATCH DESC$ ;
+
+\ PostGoodsReceipt acts for a delivery's header and PutawayOneItem for one of
+\ its items; v2.xml's Schedule, with no sap:action-for, and wire-v4.xml's
+\ Ship, an action bound to Item, act for none.
+: TEST-ACTION-FOR ( -- )
+   ARENA:NEW {: a:^ :}
+   a s" test/fixtures/odata/action-for.xml" MODEL {: m:^ :}
+   m s" PostGoodsReceipt" NULLABLE:NONE OPERATION-NAMED ACTION-FOR$
+   s" key DeliveryDocument" T$=
+   m s" PutawayOneItem" NULLABLE:NONE OPERATION-NAMED ACTION-FOR$
+   s" key DeliveryDocument DeliveryDocumentItem" T$=
+   a V2$ MODEL s" Schedule" NULLABLE:NONE OPERATION-NAMED ACTION-FOR$
+   s" none" T$=
+   a WIRE-V4$ MODEL {: m4:^ :}
+   m4 s" Ship" m4 s" Items" BOUND OPERATION-NAMED ACTION-FOR$ s" none" T$=
+   a ARENA:RELEASE ;
+
 : PART ( ^VEC:vector<ODATA:part> str str str str -- )
    {: v:^ m:str p:str b:str i:str :}
    m p b i ODATA-PART:MAKE v VEC:PUSH ! ;
@@ -2158,6 +2189,7 @@ variable PARTS
    TEST-DEEP-WIRE
    TEST-WIRE-REJECTIONS
    TEST-OPERATIONS
+   TEST-ACTION-FOR
    TEST-BATCH-BODY
    TEST-BATCH-RESPONSES
    OUT @ VEC:DELETE

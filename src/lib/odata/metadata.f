@@ -262,8 +262,8 @@ STRUCTURE key-ref OPAQUE DERIVE addr
    FIELD offset n
    FIELD next nullable<key-ref>
 ;STRUCTURE
-\ `alias` is its Schema's Alias, empty for none; `method` V2's
-\ m:HttpMethod, empty when absent.
+\ `alias` is its Schema's Alias, empty for none; `method` and
+\ `action-for-name` V2's m:HttpMethod and sap:action-for, empty when absent.
 STRUCTURE operation OPAQUE DERIVE addr
    FIELD name str
    FIELD namespace str
@@ -274,8 +274,11 @@ STRUCTURE operation OPAQUE DERIVE addr
    FIELD binding-type str
    FIELD binding nullable<entity-type>
    FIELD many bool
+   FIELD action-for-name str
+   FIELD action-for nullable<entity-type>
    FIELD parameters nullable<parameter>
    FIELD holder ^entity-type
+   FIELD offset n
    FIELD next nullable<operation>
 ;STRUCTURE
 STRUCTURE parameter OPAQUE DERIVE addr
@@ -1670,6 +1673,7 @@ CAST: >RECORD ( n -- ^t )
    d DOC-NAMESPACE @ o OPERATION-NAMESPACE !
    d DOC-ALIAS @ o OPERATION-ALIAS !
    action o OPERATION-ACTION !
+   d DOC-OFFSET @ o OPERATION-OFFSET !
    d name PARAMETER-HOLDER o OPERATION-HOLDER !
    d o ADD-OPERATION
    o d DOC-OPERATION !
@@ -1681,14 +1685,16 @@ CAST: >RECORD ( n -- ^t )
 : DATA-SERVICES-METADATA$ ( -- str )
    s" http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" ;
 
-\ The V2 attribute m:HttpMethod, kept; empty when absent.
-: HTTP-METHOD ( XML:reader ^doc -- XML:reader str )
-   {: d:^ :}
+: SAP-DATA$ ( -- str ) s" http://www.sap.com/Protocols/SAPData" ;
+
+\ The V2 attribute LOCAL in the namespace URI, kept; empty when absent.
+: V2-ATTR ( XML:reader ^doc str str -- XML:reader str )
+   {: d:^ uri:str local:str :}
    XML:ATTR-RESET
    begin XML:ATTR-NEXT while
-      XML:ATTR-LOCAL$ s" HttpMethod" STR:= if
+      XML:ATTR-LOCAL$ local STR:= if
          d CLEARED XML:ATTR-URI
-         d SCRATCH$ DATA-SERVICES-METADATA$ STR:= if
+         d SCRATCH$ uri STR:= if
             d ATTR-TEXT$ {: v:str :} d v KEEP exit
          then
       then
@@ -1701,7 +1707,8 @@ CAST: >RECORD ( n -- ^t )
    d s" Name" NEED {: name:str :}
    d name ADD-NAMED
    d name false NEW-OPERATION {: o:^ :}
-   d HTTP-METHOD o OPERATION-METHOD ! ;
+   d DATA-SERVICES-METADATA$ s" HttpMethod" V2-ATTR o OPERATION-METHOD !
+   d SAP-DATA$ s" action-for" V2-ATTR o OPERATION-ACTION-FOR-NAME ! ;
 
 \ A V4 Action, when ACTION, or Function.
 : OPERATION-START ( XML:reader ^doc bool -- XML:reader )
@@ -2802,9 +2809,22 @@ CAST: >RECORD ( n -- ^t )
       ENDOF
    ;MATCH ;
 
+\ O's action-for: the entity type its sap:action-for names, none when absent.
+: ACTION-FOR-TYPE ( ^doc ^operation -- )
+   {: d:^ o:^ :}
+   o OPERATION-ACTION-FOR-NAME @ {: name:str :}
+   name STR:LEN 0= if exit then
+   d name name [:
+      d o OPERATION-OFFSET @ PLACE
+      s" `sap:action-for` of `FunctionImport` " REASON:APPEND
+      o OPERATION-NAME @ QUOTE
+      s"  to name an entity type the document declares" REASON:APPEND
+   ;] ENTITY-NAMED NULLABLE:SOME o OPERATION-ACTION-FOR ! ;
+
 : OPERATION-TYPES ( ^doc ^operation -- )
    {: d:^ o:^ :}
    o OPERATION-BOUND @ if d o BIND-OPERATION then
+   d o ACTION-FOR-TYPE
    o OPERATION-PARAMETERS @
    [: PARAMETER-PROPERTY @ d swap VALUE-TYPE ;] WALK-PARAMETERS ;
 
@@ -3630,7 +3650,7 @@ CAST: >RECORD ( n -- ^t )
 \ Whether LIST holds the sap: attribute NAME with the text TEXT exactly.
 : SAP? ( nullable<annotation> str str -- bool )
    {: list name:str text:str :}
-   list s" http://www.sap.com/Protocols/SAPData" name ANNOTATION
+   list SAP-DATA$ name ANNOTATION
    if text STR:= else drop false then ;
 
 \ Whether P's sap: attribute NAME and R, unless none, allow P.
@@ -3889,6 +3909,10 @@ public
       verb exit
    then
    o OPERATION-ACTION @ if s" POST" else s" GET" then ;
+
+\ The entity type whose one record a V2 function import acts on, named by its
+\ sap:action-for; none without one, and for a V4 operation.
+: ACTION-FOR ( ^operation -- nullable<entity-type> ) OPERATION-ACTION-FOR @ ;
 
 : EACH-PARAMETER ( ^operation [ ^parameter -- ] -- )
    {: o:^ q :}
