@@ -50,13 +50,16 @@ variable RFACTS   0 RFACTS !   \ set while REND-EFFECT writes facts text
 variable RSIDE   RS-NONE RSIDE !   variable RPOL   1 RPOL !
 \ The found value DPOS names when a failed judgment judged it or the expected one there, 0 for none.
 variable RJUDGED   0 RJUDGED !
-\ The facts quotation r had before the failing step: facts only rise, and the view (AT-PIN) puts the
-\ step's raises on the trail above PIN-TOP. A copy rendering opens (Q-OPEN) trails its origin's
-\ facts above those; they are what the copy held, not the step's raises.
+\ The facts quotation r had before the failing step, whose raises the view (AT-PIN) puts above PIN-TOP;
+\ what an open of a copy made before the step applied there (TRAIL-OPEN) stays.
 : FACTS-BEFORE ( n -- n ) {: r:n :}
    r Q>FACTS  TRAIL-PIN @ 0= IF EXIT THEN
+   TRAIL-PIN @ 1 - {: mark:n :}
    PIN-TOP @ PIN-FAIL-N @ + PIN-FAIL-FROM @ -  PIN-TOP @ ?do
-      i cells TRAIL + @  r PAY 16 * 10 + = IF i cells TRAIL-OLD + @ and THEN
+      i cells TRAIL-OPEN + @ {: at:n :}
+      i cells TRAIL + @  r PAY 16 * 10 + =  at 0=  at 1 - mark >= or  and IF
+         i cells TRAIL-OLD + @ and
+      THEN
    loop ;
 \ An expected value shows what it admits, where its word limits it; the judged one what it does there.
 \ A found own term in an input holds only what reached it, so it shows what it admits too.

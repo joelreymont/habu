@@ -3675,6 +3675,19 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" render-open.f" FIXTURE!
    34 178 RENDER-OPEN-NOTES ;
 
+\ A copy an open in the failing step makes held its origin's facts before that step, only
+\ not yet opened, so the found type shows them.
+: TEST-STEP-OPEN ( -- )
+   s" a copy opened in the failing step shows the facts it held before that step" T-LABEL
+   SB-RESET
+   s" STRUCTURE qfbox<a> FIELD v a ;STRUCTURE" SB-APPEND LF+
+   s" TYPED-VARIABLE QF-KP [ -- parses ]" SB-APPEND LF+
+   s" TYPED-VARIABLE QF-XP0 [ [ -- parses ] -- ]" SB-APPEND LF+
+   s" : H ( qfbox<[ [ [ -- renders parses ] -- parses ] -- parses ]> [ [ [ -- renders parses ] -- parses ] -- parses ] -- ) drop QFBOX:UNMAKE [: dup QF-XP0 ! QF-KP @ swap execute ;] QFBOX:MAKE swap RECURSE ;" SB-APPEND LF+
+   s" step-open.f" FIXTURE!
+   s" E-MISMATCH" s" RECURSE" 4 193 310 317 REJECTED-AT
+   0 s" found" s" qfbox<[ [ [ -- parses ] -- ] -- ]> [ [ [ -- renders parses ] -- parses ] -- ]" NOTE= ;
+
 \ An own copy in an input holds only what reached it, so the found type shows what it
 \ admits, as it shows the uncopied cell's stated facts.
 : TEST-RENDER-PATH ( -- )
@@ -6902,6 +6915,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-RECORD-DROPPED
    TEST-JOINED-QUOT
    TEST-RENDER-OPEN
+   TEST-STEP-OPEN
    TEST-RENDER-PATH
    TEST-VAR-QUOT
    TEST-CATCH-LEFT

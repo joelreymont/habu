@@ -1458,7 +1458,7 @@ SCRATCH{
 variable QEN
 TABLE-BASE QEA-P   TABLE-BASE QXDA-P   TABLE-BASE QXRA-P
 TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXGA-P   TABLE-BASE QXKA-P
-TABLE-BASE QXCA-P   TABLE-BASE QXHA-P   TABLE-BASE QXOA-P
+TABLE-BASE QXCA-P   TABLE-BASE QXHA-P   TABLE-BASE QXOA-P   TABLE-BASE QXTH-P
 TABLE-BASE QXTA-P   TABLE-BASE QXMA-P   TABLE-BASE QXPA-P
 TABLE-BASE QXOG-P   \ the OCC-GEN of the walk that found nothing under each quotation
 TABLE-BASE QXCPG-P   \ the TWALK-GEN of the E-COPY that last copied each quotation term
@@ -1490,6 +1490,9 @@ variable QE-CAP
 \ QXOA: an own term's copy flow plus one, times 4, plus its polarity plus one, while its rows are
 \ its original's (Q-OPEN); that negated once opened; 0 for a term whose rows were always its own.
 : QXOA ( -- ^n ) QXOA-P @ ;
+\ QXTH: the trail height at which an own term was copied, or, for one an open made, the opened term's
+\ (Q-OPEN, TRAIL-OPEN): it stood there unopened.
+: QXTH ( -- ^n ) QXTH-P @ ;
 \ QXTA: an own term's waiting pairs (TWINS-WAIT), QXMA: the made pairs whose got side's source
 \ (Q-SOURCE) is this term (MADE+); each the TWINS index of its newest entry plus one, 0 for none.
 : QXTA ( -- ^n ) QXTA-P @ ;
@@ -1515,6 +1518,7 @@ variable QE-CAP
    QXCA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCA-P !
    QXHA-P @ QE-CAP @ 3 * cells nc 3 * cells ARENA-BYTES-GROW QXHA-P !
    QXOA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXOA-P !
+   QXTH-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXTH-P !
    QXTA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXTA-P !
    QXMA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXMA-P !
    QXPA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXPA-P !
@@ -1531,6 +1535,7 @@ variable QE-CAP
 SCRATCH{
 TABLE-BASE TRAIL-P   variable TRAIL-CAP   variable TRAIL-N
 TABLE-BASE TRAIL-OLD-P   \ by trail index: the value a kind, scope, link or provenance entry replaced; for a TVT entry, the TVT-AT stamp it replaced
+TABLE-BASE TRAIL-OPEN-P   \ by trail index: for an entry an open (Q-OPEN) made applying its flows, the trail height its term was copied at plus one, else 0
 variable TRAIL-PIN   \ trail height + 1 where the rejection's rows were pinned (ROWS-PIN), 0 none
 variable FAIL-MARK   \ 1 + the height the latest failed unify unwound to, 0 none
 variable PIN-FAIL-N  \ AT-PIN puts back FAIL-REC entries below this index on top of the view
@@ -1564,6 +1569,7 @@ TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
 }SCRATCH
 : TRAIL ( -- ^n ) TRAIL-P @ ;
 : TRAIL-OLD ( -- ^n ) TRAIL-OLD-P @ ;
+: TRAIL-OPEN ( -- ^n ) TRAIL-OPEN-P @ ;
 : PIN-AT ( n -- ) 1 + TRAIL-PIN !  0 PIN-FAIL-N !  0 PIN-FAIL-FROM ! ;
 : UNPIN ( -- ) 0 TRAIL-PIN !  0 PIN-FAIL-N !  0 PIN-FAIL-FROM ! ;
 : TRAIL-RESET ( -- ) 0 TRAIL-N !  UNPIN  0 FAIL-MARK ! ;
@@ -1572,12 +1578,14 @@ TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
    need TRAIL-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
    TRAIL-P @ TRAIL-CAP @ cells nc cells ARENA-BYTES-GROW TRAIL-P !
    TRAIL-OLD-P @ TRAIL-CAP @ cells nc cells ARENA-BYTES-GROW TRAIL-OLD-P !
+   TRAIL-OPEN-P @ TRAIL-CAP @ cells nc cells ARENA-BYTES-GROW TRAIL-OPEN-P !
    nc TRAIL-CAP ! ;
 
 
 \ Advances on every trailed write, undo, proof write, loss mark and RECUR-KEEP!: a
 \ throw mask computed at one stamp holds while the stamp stands.
 variable BIND-STAMP
+variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's QXTH plus one, else 0
 
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 TRAIL-RAN, 5 a run's first record, 6 LEFT-CALL, 7 TRAIL-KEPT, 8 NSCOPE,
 \ 9 a count or cell (0 DUE-N, 1 REBIND-N, 2 FLOW-N, 3 FLOW-DONE, else CELL-TRAIL-ID's), 10 QXFA, 11 QXCA, 12 TVT link, 13 RVT link, 14 TVP, 15 TVS.
@@ -1590,6 +1598,7 @@ variable BIND-STAMP
       TRAIL-N @ 1 + id cells TVT-AT + !
    THEN
    id 16 * tag +  TRAIL-N @ cells TRAIL + !
+   OPEN-AT @  TRAIL-N @ cells TRAIL-OPEN + !
    TRAIL-N @ 1 + TRAIL-N ! ;
 
 
@@ -1709,8 +1718,8 @@ TABLE-BASE PIN-ROWS-P   variable PIN-ROWS-CAP   variable PIN-ROWS-N   \ a stack 
    PIN-SAVE-P @ PIN-SAVE-CAP @ cells nc cells ARENA-BYTES-GROW PIN-SAVE-P !
    nc PIN-SAVE-CAP ! ;
 
-\ A failure record's entry, FAIL-WIDTH cells: a trail entry, its TRAIL-OLD cell,
-\ its slot's value (none for a record) and a count's array entry's index in FAIL-ROWS.
+\ A failure record's entry, FAIL-WIDTH cells: a trail entry, its TRAIL-OLD cell, its slot's value (none
+\ for a record), and a count's array entry's index in FAIL-ROWS or a facts or cap entry's TRAIL-OPEN.
 4 constant FAIL-WIDTH
 SCRATCH{
 TABLE-BASE FAIL-REC-P   variable FAIL-REC-CAP   variable FAIL-N
@@ -1729,6 +1738,7 @@ TABLE-BASE FAIL-SEEN-P   variable FAIL-SEEN-CAP   variable FAIL-SEEN-N
    e rec !
    t cells TRAIL-OLD + @  rec cell+ !
    e TRAIL-RECORD? 0= IF e TRAIL-SLOT @  rec 2 cells + ! THEN
+   e TRAIL-QUOT? IF t cells TRAIL-OPEN + @  rec 3 cells + ! THEN
    e TRAIL-COUNT? IF
       rec cell+ @ e COUNT-ROW {: row:^ w:n :}
       FAIL-ROWS-P FAIL-ROWS-CAP FAIL-ROWS-N @ w + 1 ARENA-ENTRIES-ENSURE
@@ -1808,6 +1818,7 @@ TABLE-BASE FAIL-SEEN-P   variable FAIL-SEEN-CAP   variable FAIL-SEEN-N
       e 4 rshift  e 15 and TRAIL-PUSH
       e 15 and 0 <> IF rec cell+ @  TRAIL-N @ 1 - cells TRAIL-OLD + ! THEN
       e TRAIL-RECORD? 0= IF rec 2 cells + @  e TRAIL-SLOT ! THEN
+      e TRAIL-QUOT? IF rec 3 cells + @  TRAIL-N @ 1 - cells TRAIL-OPEN + ! THEN
       e TRAIL-COUNT? IF
          rec cell+ @ e COUNT-ROW {: row:^ w:n :}
          row w PIN-ROWS-PUSH  rec 3 cells + @ cells FAIL-ROWS-P @ +  row  w CELLS-COPY
@@ -1981,7 +1992,7 @@ CTL-CHARGED CTL-ACTS invert and constant CTL-CARRIED
    0 QEN @ cells QXGA + !
    0 QEN @ cells QXCA + !
    0 QEN @ 3 * cells QXHA + !  0 QEN @ 3 * 1 + cells QXHA + !  0 QEN @ 3 * 2 + cells QXHA + !
-   0 QEN @ cells QXOA + !
+   0 QEN @ cells QXOA + !  0 QEN @ cells QXTH + !
    0 QEN @ cells QXTA + !  0 QEN @ cells QXMA + !  0 QEN @ cells QXPA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
@@ -4707,6 +4718,9 @@ EXPORT CHECK:QS>DOUT
 EXPORT CHECK:QS>RIN
 EXPORT CHECK:QS>ROUT
 EXPORT CHECK:QXOA
+EXPORT CHECK:QXTH
+EXPORT CHECK:OPEN-AT
+EXPORT CHECK:TRAIL-N
 EXPORT CHECK:FLOW-N
 EXPORT CHECK:TWALK-D
 EXPORT CHECK:R-RES
@@ -4722,6 +4736,8 @@ EXPORT CHECK:T-RES
 EXPORT CHECK:TVT
 EXPORT CHECK:TAG
 EXPORT CHECK:TWALK-DEEPER
+EXPORT CHECK:TWALK-PASS
+EXPORT CHECK:TWALK-PASSED?
 EXPORT CHECK:TWALK-RESET
 EXPORT CHECK:TWALK-SHALLOWER
 EXPORT CHECK:TV-LIMITS-AS!
@@ -5072,6 +5088,8 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
       RUNV-LIST @ IF drop ELSE 0 swap 2 * 1+ cells COPIES-P @ + ! THEN EXIT
    THEN drop
    RUNV-LIST @ IF x x COPY-OF+ THEN ;
+\ Rows are read as stored: an unopened own copy's leaves resolve to its origin's variables,
+\ so the walk opens no copy; a term the rows share is walked once.
 : RUNV* ( n -- ) {: t:n :}
    t R-RES dup TAG S-PUSH = IF
       dup P>REST RECURSE  P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
@@ -5088,11 +5106,13 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
       REPEAT drop EXIT
    THEN
    x TAG T-QUOT <> IF EXIT THEN
+   x 0 TWALK-PASSED? IF EXIT THEN
    RUNV-Q @ 0 <> IF RUNV-Q @ x RUNV-SAME? IF EXIT THEN THEN
-   x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-   x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
-   x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
-   x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER ;
+   x QS>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   x QS>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   x QS>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   x QS>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER
+   x 0 TWALK-PASS ;
 : RUN-LIST ( n -- ) {: q:n :}
    COPIES-N @ RUNV-BASE !  0 RUNV-Q !  -1 RUNV-LIST !
    TWALK-RESET q Q>DIN RUNV*  TWALK-RESET q Q>DOUT RUNV*
@@ -5172,7 +5192,7 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
       \ An own copy holds x's rows until a reader opens it (Q-OPEN).
       COPY-MODE @ COPY-OWN = IF
          x  x QS>DIN x QS>DOUT x QS>RIN x QS>ROUT  QUOT-COPY {: copy:n :}
-         FLOW-N @ 1 + 4 *  pol 1 + +  copy PAY cells QXOA + !
+         FLOW-N @ 1 + 4 *  pol 1 + +  copy PAY cells QXOA + !  OPEN-AT @ 0 <> IF OPEN-AT @ 1 - ELSE TRAIL-N @ THEN  copy PAY cells QXTH + !
          x copy pol own COPY-FLOW
          t copy COPY-NAMED EXIT
       THEN
@@ -7887,6 +7907,7 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    k FLOW-MD@ FLOW-MD !  k FLOW-ROLE@ FLOW-ROLE !  k FLOW-BODY CUR-BODY !
    k FLOW-AT 6 cells + @ FAILB !  k FLOW-AT 7 cells + @ FAILE !
    FLOW-N @ {: k0:n :}
+   OPEN-AT @ {: at0:n :}   q PAY cells QXTH + @ 1 + OPEN-AT !
    sdin pol negate s COPY-OWN OWN-COPIES {: din:n :}   sdout pol OWN-TERM {: dout:n :}
    srin pol negate s COPY-OWN OWN-COPIES {: rin:n :}   srout pol OWN-TERM {: rout:n :}
    din q 0 OPEN-CELL!  dout q 1 OPEN-CELL!  rin q 2 OPEN-CELL!  rout q 3 OPEN-CELL!  held negate q 4 OPEN-CELL!
@@ -7894,6 +7915,7 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    \ rejection's rendering opens copies with UOK clear.
    UOK @ {: ok:bool :}   RES-TRUE UOK !
    k0 BEGIN dup FLOW-N @ <  UOK @ and WHILE dup FLOW-APPLY 1 + REPEAT drop
+   at0 OPEN-AT !
    UOK @ ok and UOK !
    md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b FAILB !  e FAILE ! ;
 
