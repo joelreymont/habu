@@ -4458,7 +4458,53 @@ private
    s" a seed of two forms walks no step per seed" T-LABEL
    s" SELECT * WHERE { ?s <urn:b> ?o FILTER EXISTS { ?o <urn:a> ?y . ?y <urn:e> ?m . ?m ^<urn:e>+ ?z FILTER(?z != ?o) } }"
    store sql HEAVY-COMPILE drop TTRUE
-   sql VEC:BYTES s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 0 T= ;
+   sql VEC:BYTES s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 0 T=
+   s" an EXISTS met only at a walk's end is one LEFT JOIN" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?x FILTER EXISTS { ?x <urn:a>+ <urn:n:1> } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: met:str :}
+   met s"  LEFT JOIN " STR:COUNT-SUB 1 T=  met s" EXISTS" STR:COUNT-SUB 0 T=
+   s" so is such a NOT EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?x FILTER NOT EXISTS { ?x <urn:a>+ <urn:n:1> } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: unmet:str :}
+   unmet s"  LEFT JOIN " STR:COUNT-SUB 1 T=  unmet s" EXISTS" STR:COUNT-SUB 0 T=
+   s" an EXISTS whose triple reads the outer row keeps its EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?x FILTER EXISTS { ?x <urn:a> ?y . ?y <urn:a>+ <urn:n:1> } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: probed:str :}
+   probed s"  LEFT JOIN " STR:COUNT-SUB 0 T=  probed s" EXISTS (" STR:COUNT-SUB 0 T<>
+   s" a walk whose far end is a VALUES variable keeps its EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?x FILTER EXISTS { VALUES ?v { <urn:n:1> } ?x <urn:a>+ ?v } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: valued:str :}
+   valued s"  LEFT JOIN " STR:COUNT-SUB 0 T=  valued s" EXISTS (" STR:COUNT-SUB 0 T<>
+   s" walks met at two outer variables keep their EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?x FILTER EXISTS { ?x <urn:a>+ <urn:n:1> . ?s <urn:a>+ <urn:n:2> } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: paired:str :}
+   paired s"  LEFT JOIN " STR:COUNT-SUB 0 T=  paired s" EXISTS (" STR:COUNT-SUB 0 T<>
+   s" a walk beside a triple that reads no outer variable keeps its EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?x FILTER EXISTS { ?x <urn:a>+ <urn:n:1> . ?p <urn:b> ?q } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: loose:str :}
+   loose s"  LEFT JOIN " STR:COUNT-SUB 0 T=  loose s" EXISTS (" STR:COUNT-SUB 0 T<>
+   s" a walk met at a variable an enclosing EXISTS binds keeps its EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?x FILTER EXISTS { ?s <urn:b> ?z FILTER EXISTS { ?x <urn:a>+ <urn:n:1> } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: nested:str :}
+   nested s"  LEFT JOIN " STR:COUNT-SUB 0 T=  nested s" EXISTS (" STR:COUNT-SUB 2 T=
+   s" a walk met at a key an enclosing row binds too meets the inner level's" T-LABEL
+   TWO-TABLE-STORE s" {}" arena SCOPED-READ {: plain:^ :}
+   s" SELECT * WHERE { ?s <urn:b> ?x FILTER EXISTS { ?s <urn:b> ?z . ?z <urn:a>+ ?w . ?w <urn:b> ?v FILTER EXISTS { ?s <urn:a>+ <urn:n:1> } } }"
+   plain sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: inner:str :}
+   inner s"  ON t2.s = t10.v0 " STR:COUNT-SUB 1 T=
+   s" such an EXISTS in an OPTIONAL's ON keeps its EXISTS" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?x OPTIONAL { ?x <urn:b> ?y FILTER EXISTS { ?x <urn:a>+ <urn:n:1> } } }"
+   plain sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: side:str :}
+   side s"  LEFT JOIN " STR:COUNT-SUB 1 T=  side s" EXISTS (" STR:COUNT-SUB 1 T= ;
 
 \ Whether sql holds alias tN followed by no digit.
 : NAMES-ALIAS? ( str n ^ALLOC:allocator -- bool )

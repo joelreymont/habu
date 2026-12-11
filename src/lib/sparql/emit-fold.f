@@ -287,6 +287,18 @@
 \ the first item's that is no FILTER. PostgreSQL runs a part reading no
 \ enclosing row once per statement, as an InitPlan, while a correlated EXISTS
 \ it does not pull up is a SubPlan run again for each outer row.
+\
+\ An EXISTS written in the WHERE of a relation below WIDEST-WINDOW tables,
+\ of a group that calls nothing volatile, whose members but its FILTERs are
+\ each a walk with a constant at one end and at the other the same variable,
+\ which the relation binds always, and whose FILTERs read no other variable
+\ the scope binds, is answered once: the relation LEFT JOINs a materialized
+\ CTE of SELECT DISTINCT that variable WHERE the group, compiled under no
+\ substitution, ON it meeting the relation's, and the EXISTS is whether it
+\ matched. Such a walk is seeded from its constant whatever the row;
+\ correlated in a FROM subquery, its EXISTS is a SubPlan PostgreSQL runs for
+\ each outer row, hashed only while its estimate fits hash memory, which a
+\ join need not.
 
 require src/lib/sparql/store.f
 require src/lib/map.f
@@ -5209,12 +5221,146 @@ STRUCTURE split DERIVE addr
       some OF {: parts:^ :} plan call conjunct parts free PARTS+ true ENDOF
    ;MATCH ;
 
-\ Appends call's EXISTS as the file header says: of its parts where it
-\ splits, else whole.
+\ A key of an EXISTS answered once: the variable node its SELECT projects
+\ and the scope's variable it meets.
+STRUCTURE once-key DERIVE addr
+   FIELD own n  FIELD outer n
+;STRUCTURE
+
+: SCOPE-BOUND? ( ^plan n -- bool )
+   {: plan var:n :}
+   plan plan PLAN-SCOPE @ var BOUND-IN NULLABLE:SOME? ;
+
+\ The variable node at an end of triple x, a walk whose other end is a
+\ constant; 0 for any other node.
+: WALK-END-VAR ( ^syntax n -- n )
+   {: state x:n :}
+   state x NODE-K N-TRIPLE <> if 0 exit then
+   state x NODE-B@ {: verb:n :}
+   state verb NODE-K N-PATH <> if 0 exit then
+   state verb WALK? 0= if 0 exit then
+   state x NODE-A@ {: s:n :} state x NODE-C@ {: o:n :}
+   state s VARIABLE? state o VARIABLE? xor 0= if 0 exit then
+   state s VARIABLE? if s else o then {: v:n :}
+   state v NODE-K N-VAR = if v else 0 then ;
+
+: MEETS-KEY? ( ^once-key n -- bool )
+   {: k:^ var:n :}
+   k ONCE-KEY-OUTER @ var = ;
+
+\ Sets k, unless set, to member x's key: its WALK-END-VAR where the scope's
+\ own layer binds it always; false where x has none or k holds another.
+: +ONCE-KEY ( ^plan ^once-key n -- bool )
+   {: plan k:^ x:n :}
+   plan TREE x WALK-END-VAR {: v:n :}
+   v 0= if false exit then
+   plan v FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   plan PLAN-SCOPE @ MATCH nullable
+      none OF false exit ENDOF
+      some OF LAYER-BINDINGS @ {: bs:^ :}
+         bs var FIND-VAR {: at:n :}
+         at 0< if false exit then
+         bs at VEC:AT BINDING-ALWAYS? 0= if false exit then
+      ENDOF
+   ;MATCH
+   k var MEETS-KEY? if true exit then
+   k ONCE-KEY-OUTER @ 0< 0= if false exit then
+   v k ONCE-KEY-OWN !  var k ONCE-KEY-OUTER ! true ;
+
+\ Whether the scope binds var and k does not meet it.
+: UNKEYED? ( ^plan ^once-key n -- bool )
+   {: plan k:^ var:n :}
+   plan var SCOPE-BOUND? k var MEETS-KEY? 0= and ;
+
+\ The key of the group's EXISTS where it is answered once, as the file
+\ header says; none where it is not.
+: ONCE-KEY ( ^plan n -- nullable<once-key> )
+   {: plan group:n :}
+   plan TREE {: state :}
+   state group VOLATILE? if NULLABLE:NONE exit then
+   plan AL [type] once-key ALLOC:NEW {: k:^ :}
+   -1 k ONCE-KEY-OUTER !
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER <> if
+         plan k x +ONCE-KEY 0= if NULLABLE:NONE exit then
+      then state list NODE-B@
+   repeat drop
+   k ONCE-KEY-OUTER @ 0< if NULLABLE:NONE exit then
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER = if
+         plan x [: plan k rot UNKEYED? ;] READS-ANY?
+         if NULLABLE:NONE exit then
+      then state list NODE-B@
+   repeat drop
+   k NULLABLE:SOME ;
+
+\ A SELECT DISTINCT of the key's own variable over the group, at its token.
+: ONCE-SELECT ( ^plan n ^once-key -- n )
+   {: plan group:n k:^ :}
+   plan TREE {: state :}
+   state k ONCE-KEY-OWN @ 0 CONS {: names:n :}
+   state N-SELECT NEW-QUERY {: query:n :}
+   state query state group NODE-TOKEN@ NODE-TOKEN!
+   state query F-DISTINCT NODE-FLAGS!
+   state query names NODE-A!  state query names QUERY-NAMES!
+   state query group NODE-B! query ;
+
+\ Whether a join on r's FROM reaches the scope's own layer: r has a FROM,
+\ the layer is r's bindings, no OPTIONAL's copy, and no volatile EXISTS's row.
+: ROW-SCOPE? ( ^plan ^relation -- bool )
+   {: plan r:^ :}
+   r RELATION-FROM @ EMPTY? if false exit then
+   plan PLAN-ROW @ STR:LEN 0<> if false exit then
+   plan PLAN-SCOPE @ MATCH nullable
+      none OF false ENDOF
+      some OF LAYER-BINDINGS @ r RELATION-BINDINGS @ = ENDOF
+   ;MATCH ;
+
+\ Compiles query, ONCE-SELECT's, under no substitution, LEFT JOINs r to its
+\ CTE ON the key meeting r's own binding of it, and appends whether it matched.
+: ONCE+ ( ^plan n ^relation bool -- )
+   {: plan query:n r:^ negated:bool :}
+   plan PLAN-OUTER @ {: outer :}  NULLABLE:NONE plan PLAN-OUTER !
+   plan AL 0 [type] item VEC:NEW {: items:^ :}
+   plan items query SUBQUERY-ITEM  outer plan PLAN-OUTER !
+   items 0 VEC:AT {: it:^ :}
+   it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   plan it ITEM-TABLE @ THROUGH-CTE {: body:^ :}
+   plan NEXT-ALIAS {: alias:str :}
+   plan alias cols ALIASED 0 VEC:AT {: g:^ :}
+   r RELATION-FROM @ {: from:^ :}
+   r s"  LEFT JOIN " +JOIN  body from alias +AS-OF
+   plan NEW-CLAUSE {: on:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan bs bs g BINDING-VAR @ FIND-VAR VEC:AT g on +MEETS drop
+   from s"  ON " +TEXT  plan from on +CLAUSE  1 r +TABLES
+   plan PLAN-OUT @ {: out:^ :}
+   negated if out s" NOT " +SQL then  plan g +IS-BOUND ;
+
+\ Appends call's EXISTS as the file header says: answered once where it
+\ may be, else of its parts where it splits, else whole.
 : EXISTS+ ( ^plan n -- )
    {: plan call:n :}
    plan TREE {: state :}
    state call NODE-A@ {: group:n :}
+   plan group ONCE-KEY MATCH nullable
+      none OF ENDOF
+      some OF {: k:^ :}
+         plan PLAN-FILTERING @ MATCH nullable
+            none OF ENDOF
+            some OF {: r:^ :}
+               plan r ROW-SCOPE? r RELATION-TABLES @ WIDEST-WINDOW < and if
+                  plan plan group k ONCE-SELECT r
+                  state call OP-NOT-EXISTS OP? ONCE+ exit
+               then
+            ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH
    plan PLAN-CONJUNCT @ {: c:n :}
    c 0<> if state c WHOLE-EXISTS else 0 false then
    {: whole:n empty:bool :}

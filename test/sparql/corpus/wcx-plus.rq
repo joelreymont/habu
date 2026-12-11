@@ -1,0 +1,1 @@
+SELECT * WHERE { ?s <urn:b> ?x FILTER(EXISTS { ?x <urn:a>+ <urn:n:1> } || ?s = <urn:n:2>) }

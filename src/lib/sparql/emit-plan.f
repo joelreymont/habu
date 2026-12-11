@@ -1041,8 +1041,9 @@ STRUCTURE plan DERIVE addr
    FIELD finders nullable<finder>  \ those given back, newest first
    \ The finder of the list the innermost +FILTERS tests, where it has one.
    FIELD testing nullable<finder>
-   \ The relation whose WHERE the FILTERs being written go to; none outside
-   \ such a write and while an EXISTS compiles its group.
+   \ The relation the FILTERs being written test, in its WHERE or, from +ON,
+   \ in the ON of its LEFT JOIN; none outside such a write and while an
+   \ EXISTS compiles its group.
    FIELD filtering nullable<relation>
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.

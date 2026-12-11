@@ -6435,6 +6435,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { t:60 t:26+ ?x } }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}}]}}"
    EXPECT
+   \ Met only at the walk's far end, the EXISTS is answered once, by a join.
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?y t:26+ t:62 } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER NOT EXISTS { ?y t:26+ t:62 } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}}]}}"
+   EXPECT
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER(EXISTS { ?y t:26+ t:62 } || ?x = t:61) }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}},{'x':{'type':'uri','value':'urn:test:61'}}]}}"
+   EXPECT
    \ The EXISTS's walk equals the outer one: both read its CTEs, written once.
    s" SELECT ?x WHERE { t:60 t:26+ ?x FILTER EXISTS { t:60 t:26+ ?x } }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:62'}}]}}"
