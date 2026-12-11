@@ -9292,6 +9292,7 @@ private
 101 constant MD-MEMBER-TOP   \ a generic member's word at top level runs with its declared number, which the receiver's instance moves (TFAM-MEMBER-STEP?)
 112 constant MD-CATCH-TOP    \ a top-level `catch` of a body that changes the stack (CATCH-RESHAPE-REJECT)
 113 constant MD-CATCH-LINEAR \ a `catch` of a body that changes the stack takes a cell that may be linear (CATCH-RESHAPE-REJECT)
+132 constant MD-CATCH-ROWS   \ a `catch` of a body whose output row ends in another declared row than its input row (CATCH-SPLIT?)
 114 constant MD-TYPE-LINEAR  \ a body's `[type]` names a type that may hold a linear value (TYPE-LIT-WHY)
 115 constant MD-TYPE-QUOT    \ it spells a quotation, open in its rows
 116 constant MD-TYPE-WIDTH   \ its width is open
@@ -28659,6 +28660,13 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : CATCH-ONE-TAIL? ( -- bool )
    QTT @ Q>DIN ROW-TAIL  QTT @ Q>DOUT ROW-TAIL = ;
 
+\ Rows that end in two tails the check cannot extend, two declared rows or one
+\ and the base: a fit would make them one row, which the signature forbids.
+: CATCH-SPLIT? ( -- bool )
+   QTT @ Q>DIN ROW-TAIL  QTT @ Q>DOUT ROW-TAIL {: a:n b:n :}
+   a b =  a ISROW 0= or  b ISROW 0= or IF RES-FALSE EXIT THEN
+   a TAIL-OPEN? 0=  b TAIL-OPEN? 0= and ;
+
 \ The first of row's top cnt terms that may hold a linear value.
 : ROW-LINEAR-TERM ( n n -- n bool ) {: row:n cnt:n :}
    row  cnt 0 ?do
@@ -28729,7 +28737,8 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      QTT @ QTT @ Q>RIN rmine QUOT-TAIL-REACH? {: ropen:bool :}
      \ A body that leaves the stack it found is met with the live row; one that
      \ changes it over the same tail is applied as `execute` applies it.
-     noret 0=  OK @ and IF CATCH-FITS? ELSE RES-FALSE THEN {: fit:bool :}
+     noret 0=  OK @ and IF CATCH-SPLIT? ELSE RES-FALSE THEN {: split:bool :}
+     noret 0=  OK @ and  split 0= and IF CATCH-FITS? ELSE RES-FALSE THEN {: fit:bool :}
      noret 0=  OK @ and  fit 0= and IF CATCH-ONE-TAIL? ELSE RES-FALSE THEN {: reshape:bool :}
      \ A catch that does not reshape the stack gives back the depth it found,
      \ a body that never returns included: its call record states equal counts.
@@ -28741,6 +28750,8 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
      THEN
      noret IF
         returns 0= IF TOKEN-DEAD! THEN
+     ELSE split IF
+        MD-CATCH-ROWS CATCH-SHAPE-REJECT
      ELSE reshape IF
         CATCH-RESHAPE-REJECT
      ELSE fit 0=  miss 0= and IF   \ this unify would type miss's outputs from the live row
@@ -28748,7 +28759,7 @@ variable CLOSED-LIT  variable CLOSED-LIT-TOK  variable CLOSED-LIT-FLOOR  variabl
         fits 0=  FAILSET @ 0=  and  OK @ and  IF DCUR @ QTT @ Q>DOUT UF-CAPTURE THEN
         fits 0= IF 0 UNJ-SPLICED ! THEN   \ the rows did not apply: an unjudged scan splices
         fits OK @ and OK !
-     THEN THEN THEN
+     THEN THEN THEN THEN
      \ the body's return output, no call's input: its view keeps no failed binds
      noret 0= IF RCUR @ QTT @ Q>ROUT CATCH-MEET nip  QTT @ Q>ROUT 5 RSUNI-END THEN
      own CWIN-LIVE

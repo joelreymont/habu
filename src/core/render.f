@@ -834,15 +834,17 @@ variable RSHOW-DST
 LOCSHOW-INSTALL
 
 \ Only the expected and found rows show their tails, when either ends in a stale
-\ tail: `R n` against `stale<R> n`. RNAMES passes name rows by their own rule.
-: PAIR-STALE? ( n -- bool ) {: s:n :}
+\ tail: `R n` against `stale<R> n`, or when the tails are what a `catch` met:
+\ `R` against `S`. RNAMES passes name rows by their own rule.
+: PAIR-TAILS? ( n -- bool ) {: s:n :}
    RNAMES @ 0 <> IF RES-FALSE EXIT THEN
    DEXP @ 0=  DACT @ 0=  or IF RES-FALSE EXIT THEN
    s DEXP @ =  s DACT @ =  or 0= IF RES-FALSE EXIT THEN
+   MDIAG @ MD-CATCH-ROWS = IF RES-TRUE EXIT THEN
    DEXP @ ROW-TAIL STALE-ROW?  DACT @ ROW-TAIL STALE-ROW?  or ;
 
 : DROW-TEXT ( n -- ) {: s :}  s REND-COLLECT  RBUF-TAIL @ {: t:n :}
-   s PAIR-STALE? {: pair:bool :}  RTAILS @ {: tails:n :}
+   s PAIR-TAILS? {: pair:bool :}  RTAILS @ {: tails:n :}
    pair  t ISROW  and IF t RROW-INDEX ROW-NAME 32 EMIT1 THEN
    pair  tails 0=  and IF 1 RTAILS ! THEN
    RBN @ BEGIN dup 0 > WHILE 1 - dup cells RBUF-P @ + @ REND-TYPE 32 EMIT1 REPEAT drop
@@ -1291,8 +1293,8 @@ variable TCAP-INF   variable TCAP-EXP   variable TCAP-ACT   variable TCAP-HELD
 : TCAP-ROW ( n -- )   \ a row: its tail's letter and cells
    {: x:n :}
    x ISVAR IF x REND-TYPE EXIT THEN
-   \ DROW letters a stale pair's side
-   x PAIR-STALE? 0= IF x QTAIL THEN
+   \ DROW letters a side of a pair that shows its tails
+   x PAIR-TAILS? 0= IF x QTAIL THEN
    x DROW ;
 
 
@@ -1433,6 +1435,7 @@ variable MDV-I   variable MDV-F
       MD-MEMBER-TOP of s" E-LAYOUT-VALUE" endof
       MD-CATCH-TOP  of s" E-LAYOUT-VALUE" endof
       MD-CATCH-LINEAR of s" E-LINEAR-DROP" endof
+      MD-CATCH-ROWS of s" E-MISMATCH" endof
       MD-ONE-CELL   of s" E-MISMATCH" endof
       MD-OFF-STEP   of s" E-MISMATCH" endof
       MD-CELL-NARROW of s" E-MISMATCH" endof
@@ -1585,6 +1588,7 @@ variable MDV-I   variable MDV-F
       MD-MEMBER-TOP of s" move the call inside a definition, which uses the receiver's layout" endof
       MD-CATCH-TOP  of s" move the catch inside a definition" endof
       MD-CATCH-LINEAR of s" open the handle inside the caught body" endof
+      MD-CATCH-ROWS of s" catch a body whose outputs sit on the row it took, as `[ R -- R ]` or `[ R str -- R n ]`" endof
       MD-ONE-CELL   of s" call it with a plain one-cell type (`n`, a pointer), or do the work in a word whose effect names" endof
       MD-MEMORY-OPEN of s" reach the fields through their accessors, or give its type variables concrete types" endof
       MD-LOCAL-OPEN of s" give its type variables concrete types in the effect, or take the value apart before binding it" endof
@@ -1710,6 +1714,7 @@ variable MDV-I   variable MDV-F
       MD-MEMBER-TOP of s" at top level the word runs with its declared layout, and the receiver's instance moves this member" endof
       MD-CATCH-TOP  of s" at top level a throw gives back the stack the caught body took, and this body leaves another" endof
       MD-CATCH-LINEAR of s" a throw out of the caught body loses the cells it took, and this body changes the stack" endof
+      MD-CATCH-ROWS of s" a throw out of the caught body gives back the row it took, and this body's output row ends in another" endof
       MD-ONE-CELL   of s"  is one cell" endof
       MD-OFF-STEP   of s"  is stepped by an offset" endof
       MD-CELL-NARROW of s"  is stored as one cell, because the word moves it through memory or places a member by its width" endof
@@ -1809,6 +1814,7 @@ variable MDV-I   variable MDV-F
       MD-MEMBER-TOP of s" runs with its declared layout" endof
       MD-CATCH-TOP  of s" changes the stack at top level" endof
       MD-CATCH-LINEAR of s" may lose a linear value" endof
+      MD-CATCH-ROWS of s" body leaves another row than it took" endof
       MD-ONE-CELL   of s" takes one cell" endof
       MD-OFF-STEP   of s" steps by an offset" endof
       MD-CELL-NARROW of s" stores it as one cell" endof

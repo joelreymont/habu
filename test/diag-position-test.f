@@ -6390,6 +6390,37 @@ HB-TARGET-LINUX? 0= [if]
    GT-ERR$ s" E-PROBE" STR:CONTAINS? TFALSE
    GT-ERR$ s" error[" STR:COUNT-SUB 1 T= ;
 
+\ A catch of a body over `[ R -- S ]` is rejected at `catch`, naming both rows,
+\ whether a throw is passed on after it (a, b) or not (c).
+: CATCH-ROWS-AT ( str n n n -- ) {: name:str line:n col:n bs:n :}
+   name FIXTURE!
+   s" " CHECK
+   0 s" catch" line col bs bs 5 + AT
+   0 s" code" s" E-MISMATCH" FIELD=
+   0 s" message" s" a throw out of the caught body gives back the row it took, and this body's output row ends in another" FIELD=
+   0 s" expected" s" R" NOTE=
+   0 s" found" s" S" NOTE=
+   0 s" help" s" catch a body whose outputs sit on the row it took, as `[ R -- R ]` or `[ R str -- R n ]`" FIELD= ;
+
+: TEST-CATCH-ROWS ( -- )
+   s" a catch of a body that ends in another row is rejected at catch" T-LABEL
+   SB-RESET
+   s" : FAIL ( n -- ) throw ;" SB-APPEND LF+
+   s" : HELD ( R [ R -- S ] -- S ) {: x :}" SB-APPEND LF+
+   s"    [: x [: ;] finally ;] catch {: code:n :}" SB-APPEND LF+
+   s"    code 0= if exit then" SB-APPEND LF+
+   s"    code FAIL ;" SB-APPEND LF+
+   s" catch-rows-a.f" 3 26 86 CATCH-ROWS-AT
+   SB-RESET
+   s" : HELD ( R [ R -- S ] -- S ) {: x :}" SB-APPEND LF+
+   s"    [: x execute ;] catch {: code:n :}" SB-APPEND LF+
+   s"    code 0<> if code throw then ;" SB-APPEND LF+
+   s" catch-rows-b.f" 2 20 56 CATCH-ROWS-AT
+   SB-RESET
+   s" : HELD ( R [ R -- S ] -- S ) {: x :}" SB-APPEND LF+
+   s"    [: x execute ;] catch drop ;" SB-APPEND LF+
+   s" catch-rows-c.f" 2 20 56 CATCH-ROWS-AT ;
+
 \ A nested require's throw the program caught prints nothing, even when the
 \ same code later goes uncaught.
 : TEST-CAUGHT-STAYS ( -- )
@@ -6903,6 +6934,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-RETHROW-TWO
    TEST-RETHROW-QUOT
    TEST-CAUGHT-STAYS
+   TEST-CATCH-ROWS
    TEST-USING-ORDER
    TEST-TOP-MISMATCH
    TEST-SEALED-DEFINE
