@@ -1,11 +1,13 @@
 \ source-search.f - package SOURCE-SEARCH: where a word is defined and where
 \ it is used, read from the source text on disk with the shared lexer
 \ (src/lib/source-lex.f), so the answer follows every edit.
-\ A search walks every *.f below the working directory, skipping files and
-\ directories whose name starts with `.` and links, reads the files in
-\ bytewise path order and each in one pass over its tokens. At top level the
-\ pass keeps the open package, part and section and whether a `using` of the
-\ asked package is open; each file starts outside them all. A mention is a
+\ A search walks every *.f of the repository that holds the working
+\ directory, the nearest directory, itself included, holding `.jj` or
+\ `.git`, skipping files and directories whose name starts with `.` and
+\ links, and prints their paths from the working directory. It reads the
+\ files in bytewise path order and each in one pass over its tokens. At top
+\ level the pass keeps the open package, part and section and whether a
+\ `using` of the asked package is open; each file starts outside them all. A mention is a
 \ word token, not a string literal, a live local, a locals group's name or
 \ the operand of `char` or `[char]`, or a name in a definition's stack effect
 \ or a locals group's types, whose name, or tail after its one inner `:`,
@@ -21,9 +23,10 @@
 \ declares, is of no package: `PKG:NAME` asks for none of its definitions,
 \ nor for a bare mention in a region of PKG when PKG's only definitions of
 \ NAME are global.
-\ Definitions come from the working tree, else from the engine's tree;
-\ with none in either, the top-level mentions stand for one, as a word a
-\ library definer makes has no other. A file the lexer stops in is
+\ Definitions come from the repository, else from the engine's tree, which
+\ alone answers outside a repository, where WHERE answers only that none
+\ holds the directory; with none in either, the top-level mentions stand
+\ for one, as a word a library definer makes has no other. A file the lexer stops in is
 \ answered up to the stop, with a note naming the line; a file or
 \ directory that cannot be read is noted and skipped.
 \ STORAGE CLASS. PROCESS-WIDE: one search at a time; a search releases
@@ -103,6 +106,8 @@ TYPED-VARIABLE ENGINE-TREE tree SCRATCH-ONLY
 TYPED-VARIABLE ASKED str SCRATCH-ONLY   \ the name as asked
 TYPED-VARIABLE QUAL str SCRATCH-ONLY    \ its package, empty when bare
 TYPED-VARIABLE TAIL str SCRATCH-ONLY
+\ The repository that holds the working directory, empty when none does.
+TYPED-VARIABLE REPO str SCRATCH-ONLY
 
 \ The file being read, and its line starts while it is printed.
 TYPED-VARIABLE TEXT nullable<VEC:vector<u8>> SCRATCH-ONLY
@@ -177,7 +182,8 @@ TYPED-VARIABLE PREV-TOP bool SCRATCH-ONLY
 : FORGET ( -- )
    WORKING FORGET-TREE  ENGINE-TREE FORGET-TREE
    TEXT DROP-VEC  LINES DROP-VEC  USINGS DROP-VEC
-   s" " ASKED !  s" " QUAL !  s" " TAIL !  s" " PKG !  s" " PART !
+   s" " ASKED !  s" " QUAL !  s" " TAIL !  s" " REPO !
+   s" " PKG !  s" " PART !
    LINT-LEX:RELEASE ;
 
 \ ---- names
@@ -207,6 +213,28 @@ TYPED-VARIABLE PREV-TOP bool SCRATCH-ONLY
 
 \ ---- paths
 
+PATH-CAP 1 + BUFFER: MARK-BUF
+
+: HOLDS? ( str str -- bool ) {: d:str name:str :}
+   d name MARK-BUF FS:JOIN-PATH {: u:n :}
+   MARK-BUF u >str FS:EXISTS? ;
+
+\ Directory d is a repository's: it holds `.jj` or `.git`, of any kind, as
+\ a git worktree's `.git` is a file.
+: MARKED? ( str -- bool ) {: d:str :}
+   d s" .jj" HOLDS? if true exit then
+   d s" .git" HOLDS? ;
+
+\ The nearest directory, d itself included, that is a repository's;
+\ empty when none is.
+: REPO-OF ( str -- str ) {: d:str :}
+   d MARKED? if d exit then
+   d SOURCE-ROOT:DIRNAME {: p:str :}
+   p STR:LEN d STR:LEN = if s" " exit then
+   p RECURSE ;
+
+: IN-REPO? ( -- bool ) REPO @ STR:LEN 0 > ;
+
 : PATHS ( ^tree -- n ) STARTS VEC:COUNT 2 / ;
 
 : PATH ( ^tree n -- str ) {: t:^ p:n :}
@@ -214,13 +242,19 @@ TYPED-VARIABLE PREV-TOP bool SCRATCH-ONLY
    t STARTS p 2 * 1+ VEC:AT @ {: b:n :}
    t NAMES VEC:BYTES a b a - STR:SLICE ;
 
-\ A path as printed: from the root, or whole for the engine's tree.
-: SHOWN$ ( ^tree str -- str ) {: t:^ s:str :}
-   t TREE-REL @ 0= if s exit then
-   t TREE-ROOT @ STR:LEN 1+ {: k:n :}
-   s k s STR:LEN k - STR:SLICE ;
+\ The nearest directory, d itself included, above path s, and how many
+\ directories up from d it lies.
+: ABOVE ( str str -- str n ) {: s:str d:str :}
+   s d SOURCE-ROOT:BELOW? if d 0 exit then
+   s d SOURCE-ROOT:DIRNAME RECURSE 1+ ;
 
-: SHOWN ( ^tree n -- str ) {: t:^ p:n :} t t p PATH SHOWN$ ;
+\ Path s as printed: from the working directory, or whole for the
+\ engine's tree.
+: .SHOWN ( ^tree str -- ) {: t:^ s:str :}
+   t TREE-REL @ 0= if s type exit then
+   s SOURCE-ROOT:CWD$ ABOVE {: d:str ups:n :}
+   ups 0 ?do s" ../" type loop
+   s d SOURCE-ROOT:RELATIVE type ;
 
 \ The names' bytes from a to b, a path not read.
 : UNREAD+ ( ^tree n n -- ) {: t:^ a:n b:n :}
@@ -693,7 +727,7 @@ variable SEEN-FILE
 variable SEEN-LINE
 
 : .PLACE ( ^tree n n -- ) {: t:^ p:n l:n :}
-   t p SHOWN type  s" :" type  l FMT:.INT ;
+   t t p PATH .SHOWN  s" :" type  l FMT:.INT ;
 
 : .LINE ( ^tree n n -- ) {: t:^ p:n l:n :}
    t p l .PLACE  s" :" type  l LINE-COUNT <= if l LINE$ type then cr ;
@@ -747,23 +781,27 @@ variable SEEN-LINE
    t UNREAD VEC:COUNT 0 ?do
       t UNREAD i VEC:AT @ {: a:n :}
       t NAMES VEC:BYTES a t UNREAD i 1+ VEC:AT @ a - STR:SLICE
-      t swap SHOWN$ type  s" : not read" type cr
+      t swap .SHOWN  s" : not read" type cr
    2 +loop ;
 
-\ The engine's tree is searched as well when it is not the working one.
+\ The engine's tree is searched as well when it is not the repository's.
 : ENGINE? ( -- bool )
-   SOURCE-ROOT:ENGINE$ SOURCE-ROOT:CWD$ STR:= 0= ;
+   IN-REPO? 0= if true exit then
+   SOURCE-ROOT:ENGINE$ REPO @ STR:= 0= ;
 
 : .NONE ( str bool -- ) {: what:str engine:bool :}
-   ASKED @ type  what type  SOURCE-ROOT:CWD$ type
-   engine if s"  or " type SOURCE-ROOT:ENGINE$ type then
+   ASKED @ type  what type
+   IN-REPO? if REPO @ type  engine if s"  or " type then then
+   engine if SOURCE-ROOT:ENGINE$ type then
    cr ;
 
-\ The tree whose definitions answer and whether it has one: the working
-\ tree's, else the engine's.
+\ The tree whose definitions answer and whether it has one: the
+\ repository's, else the engine's.
 : DEF-TREE ( -- ^tree bool )
-   WORKING SOURCE-ROOT:CWD$ true SCAN
-   WORKING DEF-COUNT 0 > if WORKING true exit then
+   IN-REPO? if
+      WORKING REPO @ true SCAN
+      WORKING DEF-COUNT 0 > if WORKING true exit then
+   then
    ENGINE? 0= if WORKING false exit then
    ENGINE-TREE SOURCE-ROOT:ENGINE$ false SCAN
    ENGINE-TREE ENGINE-TREE DEF-COUNT 0 > ;
@@ -817,9 +855,15 @@ variable SEEN-LINE
    found t TREE-REL @ 0= and ;
 
 : LOCATE-ALL ( -- )
+   SOURCE-ROOT:CWD$ REPO-OF REPO !
    LOCATE-ANSWER  WORKING .NOTES  if ENGINE-TREE .NOTES then ;
 
 : WHERE-ALL ( -- )
+   SOURCE-ROOT:CWD$ REPO-OF REPO !
+   IN-REPO? 0= if
+      ASKED @ type  s" : no repository holds " type
+      SOURCE-ROOT:CWD$ type cr exit
+   then
    WHERE-ANSWER  WORKING .NOTES  if ENGINE-TREE .NOTES then ;
 
 public
@@ -830,7 +874,7 @@ public
    ASK  [: LOCATE-ALL ;] [: FORGET ;] finally ;
 
 \ Prints the word s names' definition lines, a blank line, then each other
-\ line of the working tree that mentions it, once, as `PATH:LINE:TEXT`.
+\ line of the repository that mentions it, once, as `PATH:LINE:TEXT`.
 : WHERE-NAME ( str -- )
    ASK  [: WHERE-ALL ;] [: FORGET ;] finally ;
 

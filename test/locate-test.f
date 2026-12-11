@@ -1,14 +1,15 @@
-\ locate-test.f - tools/locate.f and tools/where.f in the fixture tree
+\ locate-test.f - tools/locate.f and tools/where.f on the files of
 \ test/fixtures/locate: a qualified and a bare name, a private homonym in
 \ another package, a word a library definer makes, a use in a comment and in
 \ a string, which are none, a `using` its package's `;package` ends, a word
 \ a package's `global` section defines, an EXPORT, a part, a type in stack
 \ effects and a locals group, a primitive entry and a qualified definition
-\ in another package, and a wrong argument count; the REPL's words; and, in
-\ a tree of its own under TMPDIR, so no search of the Habu tree meets it, a
-\ file the lexer stops in, a file and a directory that cannot be read and a
-\ link to its own directory. Each command reads its argv, so each case
-\ spawns hb.
+\ in another package, and a wrong argument count; the REPL's words; a file
+\ the lexer stops in, a file and a directory that cannot be read and a
+\ link to its own directory, a search from a repository's subdirectory, and
+\ one from a directory in no repository. Each group runs in a tree of its
+\ own under TMPDIR, so no case searches or depends on the checkout. Each
+\ command reads its argv, so each case spawns hb.
 \ Run: bin/hb --load test/locate-test.f
 
 require src/lib/string.f
@@ -30,6 +31,20 @@ PATH-CAP 1 + BUFFER: AT-BUF
 : AT$ ( str -- str )
    SOURCE-ROOT:CWD$ swap AT-BUF FS:JOIN-PATH AT-BUF swap >str ;
 
+PATH-CAP BUFFER: TREE-DIR  variable TREE-DIR-U
+PATH-CAP BUFFER: TREE-FILE
+: TREE-DIR$ ( -- str ) TREE-DIR TREE-DIR-U @ >str ;
+
+\ A new directory under TMPDIR, by its canonical path, as hb names its
+\ working directory.
+: NEW-TREE ( -- )
+   s" habu-locate" FS:MKTEMP-DIR SOURCE-ROOT:CANONICAL drop {: d:str :}
+   d STR:DATA TREE-DIR d STR:LEN BYTE-COPY  d STR:LEN TREE-DIR-U ! ;
+
+\ Name s in the tree's directory, valid until the next.
+: TREE-AT$ ( str -- str )
+   TREE-DIR$ swap TREE-FILE FS:JOIN-PATH TREE-FILE swap >str ;
+
 : STATUS ( PROCESS:ending -- n )
    MATCH PROCESS:ending
       exited OF ENDOF
@@ -48,9 +63,8 @@ PATH-CAP 1 + BUFFER: AT-BUF
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME STATUS rc T=
    CMD:OUT$ want T$= ;
 
-\ The same in the fixture tree.
-: SAYS ( str str n str -- )
-   s" test/fixtures/locate" AT$ [: SAYS-IN ;] CMD:WITH-COMMAND ;
+\ The same in the tree.
+: SAYS ( str str n str -- ) TREE-DIR$ [: SAYS-IN ;] CMD:WITH-COMMAND ;
 
 : LOCATES ( str str -- ) {: name:str want:str :}
    s" tools/locate.f" name 0 want SAYS ;
@@ -102,8 +116,7 @@ PATH-CAP 1 + BUFFER: AT-BUF
 
 : GLOBAL-QUALIFIED ( -- )
    SB-RESET
-   s" LCF-ZETA:LCF-WIDE: no use in " SB-APPEND
-   s" test/fixtures/locate" AT$ SB-APPEND
+   s" LCF-ZETA:LCF-WIDE: no use in " SB-APPEND  TREE-DIR$ SB-APPEND
    s\" \n" SB-APPEND
    s" tools/where.f" s" LCF-ZETA:LCF-WIDE" 0 SB$ SAYS ;
 
@@ -152,7 +165,7 @@ PATH-CAP 1 + BUFFER: AT-BUF
 \ The REPL's words: LOCATE answers, and WHERE with no name is rejected.
 : REPL-IN ( CMD:command -- CMD:command )
    s" LOCATE and WHERE in the REPL" T-LABEL
-   s" test/fixtures/locate" AT$ CMD:CWD!
+   TREE-DIR$ CMD:CWD!
    s\" LOCATE LCF-CELL\nWHERE\n" CMD:IN!
    ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME STATUS
    EXIT-STATUS:REJECTED T=
@@ -163,33 +176,44 @@ PATH-CAP 1 + BUFFER: AT-BUF
 
 : REPL ( -- ) [: REPL-IN ;] CMD:WITH-COMMAND ;
 
-PATH-CAP BUFFER: STOP-DIR  variable STOP-DIR-U
-PATH-CAP BUFFER: STOP-FILE
-: STOP-DIR$ ( -- str ) STOP-DIR STOP-DIR-U @ >str ;
+: USAGE ( -- )
+   s" tools/where.f" s" " EXIT-STATUS:USAGE s" " SAYS ;
 
-\ Name s in the tree's directory, valid until the next.
-: STOP-AT$ ( str -- str )
-   STOP-DIR$ swap STOP-FILE FS:JOIN-PATH STOP-FILE swap >str ;
+: COPY-FIXTURE ( str -- ) {: s:str :}
+   s s" .f" STR:ENDS-WITH? if
+      s s FS:BASENAME TREE-AT$ FS:COPY-FILE-STREAM
+   then ;
 
-\ The tree: stop.f, shut.f and the directory shut, which cannot be read,
-\ and the link again to the tree itself.
+\ The fixture cases run in a repository by its `.jj` that holds
+\ test/fixtures/locate's files, so none depends on the checkout being one.
+: FIXTURES ( -- )
+   NEW-TREE
+   [:
+      s" .jj" TREE-AT$ FS:MAKE-DIRS
+      s" test/fixtures/locate" AT$ [: COPY-FIXTURE ;] FS:WALK-FILES
+      BARE QUALIFIED MADE USES GLOBAL-BARE GLOBAL-QUALIFIED EXPORTED PARTS
+      TYPES LABELS REPL USAGE
+   ;] [: TREE-DIR$ FS:REMOVE-TREE ;] finally ;
+
+\ The tree, a repository by its `.jj`: stop.f, shut.f and the directory
+\ shut, which cannot be read, and the link again to the tree itself.
 : MAKE-TREE ( -- )
-   s" stop.f" STOP-AT$
+   s" .jj" TREE-AT$ FS:MAKE-DIRS
+   s" stop.f" TREE-AT$
    s\" : LCS-EARLY ( -- ) 4 LCS-WORD ;\nfalse [if] s\\\" \\xZZ\" [then]\n: LCS-LATE ( -- ) 5 LCS-WORD ;\n"
    FS:WRITE-ALL
-   s" shut" STOP-AT$ FS:MAKE-DIRS
-   s" shut/in.f" STOP-AT$ s\" : LCS-IN ( -- ) 6 LCS-WORD ;\n" FS:WRITE-ALL
-   s" shut.f" STOP-AT$ s\" : LCS-SHUT ( -- ) 7 LCS-WORD ;\n" FS:WRITE-ALL
-   s" shut.f" STOP-AT$ 0 FS:CHMOD-MODE
-   s" shut" STOP-AT$ 0 FS:CHMOD-MODE
-   s" ." s" again" STOP-AT$ FS:MAKE-SYMLINK ;
+   s" shut" TREE-AT$ FS:MAKE-DIRS
+   s" shut/in.f" TREE-AT$ s\" : LCS-IN ( -- ) 6 LCS-WORD ;\n" FS:WRITE-ALL
+   s" shut.f" TREE-AT$ s\" : LCS-SHUT ( -- ) 7 LCS-WORD ;\n" FS:WRITE-ALL
+   s" shut.f" TREE-AT$ 0 FS:CHMOD-MODE
+   s" shut" TREE-AT$ 0 FS:CHMOD-MODE
+   s" ." s" again" TREE-AT$ FS:MAKE-SYMLINK ;
 
 \ The lexer stops at the bad escape on line 2: the use before it is
 \ answered, the one after it is not, and a note names the line. What
 \ cannot be read is noted, and the link is not followed.
 : STOPPED ( -- )
-   s" habu-locate" FS:MKTEMP-DIR {: d:str :}
-   d STR:DATA STOP-DIR d STR:LEN BYTE-COPY  d STR:LEN STOP-DIR-U !
+   NEW-TREE
    [:
       MAKE-TREE
       SB-RESET
@@ -197,20 +221,67 @@ PATH-CAP BUFFER: STOP-FILE
       s\" stop.f:2: not scanned past here\n" SB-APPEND
       s\" shut: not read\nshut.f: not read\n" SB-APPEND
       s" tools/where.f" s" LCS-WORD" 0 SB$
-      STOP-DIR$ [: SAYS-IN ;] CMD:WITH-COMMAND
+      TREE-DIR$ [: SAYS-IN ;] CMD:WITH-COMMAND
    ;] [:
-      s" shut" STOP-AT$ 448 FS:CHMOD-MODE
-      STOP-DIR$ FS:REMOVE-TREE
+      s" shut" TREE-AT$ 448 FS:CHMOD-MODE
+      TREE-DIR$ FS:REMOVE-TREE
    ;] finally ;
 
-: USAGE ( -- )
-   s" tools/where.f" s" " EXIT-STATUS:USAGE s" " SAYS ;
+\ A repository by its `.git`: lib/one.f defines LCR-ONE, app/two.f uses it.
+: MAKE-REPO ( -- )
+   s" .git" TREE-AT$ FS:MAKE-DIRS
+   s" lib" TREE-AT$ FS:MAKE-DIRS
+   s" lib/one.f" TREE-AT$ s\" : LCR-ONE ( -- ) ;\n" FS:WRITE-ALL
+   s" app" TREE-AT$ FS:MAKE-DIRS
+   s" app/two.f" TREE-AT$ s\" : LCR-TWO ( -- ) LCR-ONE ;\n" FS:WRITE-ALL ;
+
+: IN-APP ( str str str -- )
+   0 swap s" app" TREE-AT$ [: SAYS-IN ;] CMD:WITH-COMMAND ;
+
+\ From a subdirectory the search covers the whole repository, and paths
+\ print from the working directory.
+: SIBLING ( -- )
+   NEW-TREE
+   [:
+      MAKE-REPO
+      SB-RESET
+      s\" ../lib/one.f:1 global\n" SB-APPEND
+      s\" ../lib/one.f:1:: LCR-ONE ( -- ) ;\n" SB-APPEND
+      s" tools/locate.f" s" LCR-ONE" SB$ IN-APP
+      SB-RESET
+      s\" ../lib/one.f:1:: LCR-ONE ( -- ) ;\n\n" SB-APPEND
+      s\" two.f:1:: LCR-TWO ( -- ) LCR-ONE ;\n" SB-APPEND
+      s" tools/where.f" s" LCR-ONE" SB$ IN-APP
+   ;] [: TREE-DIR$ FS:REMOVE-TREE ;] finally ;
+
+\ Outside any repository LOCATE answers from the engine's tree, whose paths
+\ print whole.
+: ENGINE-IN ( CMD:command -- CMD:command )
+   s" LOCATE outside a repository" T-LABEL
+   TREE-DIR$ CMD:CWD!
+   s" --load" CMD:ARG+  s" tools/locate.f" AT$ CMD:ARG+  s" --" CMD:ARG+
+   s" LCF-CELL" CMD:ARG+
+   ENGINE-CANDIDATE:PATH$ TIME:FOREVER CMD:RUN-OUTCOME STATUS 0 T=
+   CMD:OUT$ s" /test/fixtures/locate/delta.f:3:TYPED-VARIABLE LCF-CELL n"
+   STR:CONTAINS? TTRUE ;
+
+\ WHERE lists uses in a repository only, so it says none holds the
+\ directory.
+: OUTSIDE ( -- )
+   NEW-TREE
+   [:
+      [: ENGINE-IN ;] CMD:WITH-COMMAND
+      SB-RESET
+      s" LCF-CELL: no repository holds " SB-APPEND  TREE-DIR$ SB-APPEND
+      s\" \n" SB-APPEND
+      s" tools/where.f" s" LCF-CELL" 0 SB$ TREE-DIR$
+      [: SAYS-IN ;] CMD:WITH-COMMAND
+   ;] [: TREE-DIR$ FS:REMOVE-TREE ;] finally ;
 
 public
 
 : RUN ( -- )
-   BARE QUALIFIED MADE USES GLOBAL-BARE GLOBAL-QUALIFIED EXPORTED PARTS
-   TYPES LABELS REPL STOPPED USAGE ;
+   FIXTURES STOPPED SIBLING OUTSIDE ;
 
 ;package
 
