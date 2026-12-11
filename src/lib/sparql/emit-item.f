@@ -1136,14 +1136,6 @@ STRUCTURE leaf DERIVE addr
       then state list NODE-B@
    repeat drop 1 = ;
 
-\ Whether the group's only part is a triple whose verb is no path.
-: SOLE-TRIPLE? ( ^syntax n -- bool )
-   {: state group:n :}
-   state group SOLE-PART {: part:n :}
-   part 0= if false exit then
-   state part NODE-K N-TRIPLE <> if false exit then
-   state state part NODE-B@ NODE-K N-PATH <> ;
-
 \ Whether the group's first part is a triple whose verb is no path and the
 \ rest OPTIONALs.
 : TRIPLE-FIRST? ( ^syntax n -- bool )
@@ -1171,12 +1163,6 @@ STRUCTURE leaf DERIVE addr
          triples 1+ optionals
       then state list NODE-B@
    repeat drop 0<> swap 0<> and ;
-
-\ Whether the group is SOLE-UNION?, or SOLE-TRIPLE?, whose triple may stay
-\ unfolded and be read after its item is made.
-: UNFRAMED? ( ^syntax n -- bool )
-   {: state group:n :}
-   state group SOLE-TRIPLE? state group SOLE-UNION? or ;
 
 \ The subject of the OPTIONAL's group r when the group is ONE-TRIPLE? and
 \ r keeps one row, read by a unique subject slot, of a variable; else 0.
@@ -1244,14 +1230,31 @@ STRUCTURE leaf DERIVE addr
       ENDOF
    ;MATCH ;
 
-\ A framed P's region ends once its item's fields are copied out, but never
-\ where r keeps a union's branches or stays unfolded: both are read later.
+\ A copy in al of r, whose lone triple x stays unfolded, and of x with its
+\ columns; r's FROM is of the leaves, which outlast the frame.
+: COPY-UNFOLDED ( ^plan ^ALLOC:allocator ^relation ^item
+      -- ^relation ^item )
+   {: plan al:^ r:^ x:^ :}
+   al [type] relation ALLOC:NEW {: c:^ :} r @ c !
+   HELD-TRIPLE-NONE c RELATION-TRIPLE !  plan al c COPY-PARTS
+   al x COPY-SOURCES {: y:^ :}
+   x ITEM-COLUMNS @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: bs:^ :}
+         bs al bs VEC:COUNT COPY-BINDINGS NULLABLE:SOME
+      ENDOF
+   ;MATCH y ITEM-COLUMNS !
+   y HELD-TRIPLE-UNFOLDED c RELATION-TRIPLE !  c y ;
+
+\ The OPTIONAL's group, unless a SOLE-UNION?, folds in a region that ends
+\ once what its item keeps is copied out, but never where r keeps a
+\ union's branches or an unfolded triple's trail: both are read later.
 : OPTIONAL-ITEM ( ^plan ^VEC:vector<item> n -- )
    {: plan items:^ node:n :}
    plan PLAN-OPTIONAL @ {: outer:n :}
    plan TREE node NODE-A@ {: group:n :}
    plan AL {: al:^ :} plan PLAN-REGION @ {: enclosing :}
-   plan TREE group UNFRAMED? if NULLABLE:NONE else
+   plan TREE group SOLE-UNION? if NULLABLE:NONE else
       plan NESTED-REGION dup REGION-ALLOCATOR plan PLAN-AL !
       NULLABLE:SOME dup plan PLAN-REGION !
    then {: nested :}
@@ -1262,13 +1265,6 @@ STRUCTURE leaf DERIVE addr
    nested MATCH nullable
       none OF
          r RELATION-EMPTY? if exit then
-         r RELATION-TRIPLE @ MATCH held-triple
-            none OF ENDOF
-            lone OF drop ENDOF
-            unfolded OF {: x:^ :}
-               plan items node r x filters UNFOLDED-ITEM exit
-            ENDOF
-         ;MATCH
          plan items node KIND-OPTIONAL NEW-ITEM {: it:^ :}
          plan group r filters as-is it OPTIONAL-FIELDS exit
       ENDOF
@@ -1287,7 +1283,18 @@ STRUCTURE leaf DERIVE addr
       lone OF drop ENDOF
       unfolded OF {: x:^ :}
          al plan PLAN-AL ! enclosing plan PLAN-REGION !
-         plan items node r x filters UNFOLDED-ITEM exit
+         r RELATION-TRAIL @ NULLABLE:SOME? if
+            plan items node r x filters UNFOLDED-ITEM exit
+         then
+         plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+         plan WORK-AL {: wal:^ :}
+         plan wal r x COPY-UNFOLDED {: w:^ wx:^ :}
+         wal filters [type] n COPY-VEC {: wf:^ :}
+         rg END-REGION
+         plan al w wx COPY-UNFOLDED {: c:^ cx:^ :}
+         al wf [type] n COPY-VEC {: cf:^ :}
+         plan items node c cx cf UNFOLDED-ITEM
+         work mark ARENA:CUT exit
       ENDOF
    ;MATCH
    enclosing MATCH nullable
