@@ -35,10 +35,18 @@
 \ overload, left out and a nullable parameter written null, and
 \ CALL-BODY's, an action's Core.OptionalParameter left out; and each of
 \ their rejections' reason texts, a V2 parameter with no Nullable among
-\ them, a rejected CALL-ARGS leaving its vector as it was.
+\ them, a rejected CALL-ARGS leaving its vector as it was; and a $batch
+\ request's body, a bodyless part and a boundary starting with `c` among
+\ them, and its rejections, and the responses read from a changeset, out of
+\ Content-ID order and a 204 among them, a part with no Content-ID numbered 0,
+\ a failed changeset, and a malformed status line, header line and
+\ Content-ID, a Content-ID above the parts sent and one two parts share, each
+\ rejected before any call.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
+require src/lib/string-option.f
+require src/lib/fmt.f
 require src/lib/fs.f
 require src/lib/arena.f
 require src/lib/reason.f
@@ -2004,6 +2012,110 @@ variable PARTS
    m4 V4-OPTIONAL-BODY m4 V4-OVERLOAD-TARGET m4 V4-CALL-REJECTIONS
    a ARENA:RELEASE ;
 
+: PART ( ^VEC:vector<ODATA:part> str str str str -- )
+   {: v:^ m:str p:str b:str i:str :}
+   m p b i ODATA-PART:MAKE v VEC:PUSH ! ;
+
+: BATCH$ ( ^VEC:vector<ODATA:part> -- str )
+   OUT @ 0 VEC:RESIZE s" batch_t" OUT @ ODATA:BATCH-BODY OUT @ VEC:BYTES ;
+
+: BATCH-REJECTS ( ^VEC:vector<ODATA:part> str -- )
+   {: v:^ want:str :}
+   [: v BATCH$ drop ;] ODATA:E-BODY TTHROWSQ
+   ODATA:E-BODY REASON:TEXT$ want T$=
+   REASON:RELEASE ;
+
+: TEST-BATCH-BODY ( -- )
+   HEAP:ALLOCATOR 0 [type] ODATA:part VEC:NEW {: v:^ :}
+   v s" expected a part for BATCH-BODY, found none; give BATCH-BODY one part at least"
+   BATCH-REJECTS
+   v s" POST" s" A_X" s\" {\"Id\":\"1\"}" s" " PART
+   v s" PATCH" s" A_X('2')" s\" {\"Name\":\"B\"}" s\" W/\"'2'\"" PART
+   v s" DELETE" s" A_X('3')" s" " s\" W/\"'3'\"" PART
+   v BATCH$ s" test/fixtures/odata/batch-request.txt" WANT READ T$=
+   OUT @ 0 VEC:RESIZE v s" c" OUT @ ODATA:BATCH-BODY
+   OUT @ VEC:BYTES s\" boundary=_changeset_c\r\n" STR:CONTAINS? TTRUE
+   v s" GET" s" A_X('4')" s" " s" " PART
+   v s" expected the method `POST`, `PATCH`, `MERGE`, `PUT` or `DELETE` for part 4, found `GET`; give part 4 one of those methods"
+   BATCH-REJECTS
+   v VEC:DELETE ;
+
+: SHOW-RESPONSE ( n n str str -- )
+   {: id:n status:n etag:str body:str :}
+   id FMT:INT$ OUT @ VEC:APPEND s"  " OUT @ VEC:APPEND
+   status FMT:INT$ OUT @ VEC:APPEND s"  [" OUT @ VEC:APPEND
+   etag OUT @ VEC:APPEND s" ] " OUT @ VEC:APPEND
+   body OUT @ VEC:APPEND s\" \n" OUT @ VEC:APPEND ;
+
+: RESPONSES$ ( n str str -- str )
+   OUT @ 0 VEC:RESIZE
+   [: ( n n str str -- ) SHOW-RESPONSE ;] ODATA:EACH-BATCH-RESPONSE
+   OUT @ VEC:BYTES ;
+
+: BATCH-TYPE$ ( -- str ) s" multipart/mixed; boundary=batch_6d0e2c1a" ;
+
+\ The response rejected with the text, before any call.
+: RESPONSE-REJECTS ( [ -- ] str -- )
+   {: q want:str :}
+   q ODATA:E-RESPONSE TTHROWSQ
+   ODATA:E-RESPONSE REASON:TEXT$ want T$=
+   REASON:RELEASE
+   OUT @ VEC:COUNT 0 T= ;
+
+: MALFORMED-RESPONSE ( -- )
+   2 BATCH-TYPE$ s" test/fixtures/odata/batch-malformed.txt" SRC READ
+   RESPONSES$ drop ;
+
+\ A response whose body follows its headers with no blank line.
+: UNHEADED-RESPONSE ( -- )
+   1 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 200 OK\r\nX: y\r\n{\"a\":1}\r\n--batch_6d0e2c1a--\r\n"
+   RESPONSES$ drop ;
+
+\ A changeset response whose Content-ID is not digits.
+: UNNUMBERED-RESPONSE ( -- )
+   1 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: multipart/mixed; boundary=changeset_6d0e2c1b\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: x\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b--\r\n\r\n--batch_6d0e2c1a--\r\n"
+   RESPONSES$ drop ;
+
+\ A response to a request of one part whose Content-ID is 2.
+: ABOVE-SENT-RESPONSE ( -- )
+   1 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: multipart/mixed; boundary=changeset_6d0e2c1b\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 2\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b--\r\n\r\n--batch_6d0e2c1a--\r\n"
+   RESPONSES$ drop ;
+
+\ A response to a request of two parts whose two parts give Content-ID 1.
+: REPEATED-RESPONSE ( -- )
+   2 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: multipart/mixed; boundary=changeset_6d0e2c1b\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 1\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\nContent-ID: 1\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b--\r\n\r\n--batch_6d0e2c1a--\r\n"
+   RESPONSES$ drop ;
+
+: TEST-BATCH-RESPONSES ( -- )
+   3 BATCH-TYPE$ s" test/fixtures/odata/batch-created.txt" SRC READ RESPONSES$
+   s\" 2 201 [W/\"'1'\"] {\"d\":{\"Id\":\"1\"}}\n1 201 [] {\"d\":{\"Id\":\"2\"}}\n3 204 [] \n"
+   T$=
+   3 BATCH-TYPE$ s" test/fixtures/odata/batch-failed.txt" SRC READ RESPONSES$
+   s\" 0 400 [] {\"error\":{\"code\":\"SY/530\",\"message\":{\"lang\":\"en\",\"value\":\"Maintenance plan category is not valid\"},\"innererror\":{\"transactionid\":\"0\",\"errordetails\":[]}}}\n"
+   T$=
+   1 BATCH-TYPE$
+   s\" --batch_6d0e2c1a\r\nContent-Type: multipart/mixed; boundary=changeset_6d0e2c1b\r\n\r\n--changeset_6d0e2c1b\r\nContent-Type: application/http\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n--changeset_6d0e2c1b--\r\n\r\n--batch_6d0e2c1a--\r\n"
+   RESPONSES$ s\" 0 204 [] \n" T$=
+   [: MALFORMED-RESPONSE ;]
+   s" 19:1: expected a status line such as `HTTP/1.1 201 Created`, found `HTTP/1.1 Created`; start each response with its status line"
+   RESPONSE-REJECTS
+   [: UNHEADED-RESPONSE ;]
+   s\" 6:1: expected a header line `name: value`, found `{\"a\":1}`; give each header line a name of ASCII letters, digits and !#$%&'*+-.^_`|~, then `:` and its value"
+   RESPONSE-REJECTS
+   [: UNNUMBERED-RESPONSE ;]
+   s" 5:1: expected a part whose `Content-ID` is digits for a number from 1 to 1, found `x`; give each response the Content-ID of its request"
+   RESPONSE-REJECTS
+   [: ABOVE-SENT-RESPONSE ;]
+   s" 5:1: expected a part whose `Content-ID` is digits for a number from 1 to 1, found `2`; give each response the Content-ID of its request"
+   RESPONSE-REJECTS
+   [: REPEATED-RESPONSE ;]
+   s" 11:1: expected one part for each `Content-ID`, found a second part for `1`; each response answers one request: give it that request's Content-ID"
+   RESPONSE-REJECTS ;
+
 : TEST-MAIN ( -- )
    T-RESET
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT !
@@ -2046,6 +2158,8 @@ variable PARTS
    TEST-DEEP-WIRE
    TEST-WIRE-REJECTIONS
    TEST-OPERATIONS
+   TEST-BATCH-BODY
+   TEST-BATCH-RESPONSES
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
    T-REPORT

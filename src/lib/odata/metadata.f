@@ -54,7 +54,7 @@ public
    ERROR:CODE E-KEY
 -9933 s" a $filter the library cannot read: correct it as its reason text says"
    ERROR:CODE E-FILTER
--9934 s" a record WIRE-ENTITY cannot write: correct it as its reason text says"
+-9934 s" a request body the library cannot write: correct it as its reason text says"
    ERROR:CODE E-BODY
 
 private

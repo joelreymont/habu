@@ -1,0 +1,38 @@
+--batch_t
+Content-Type: multipart/mixed; boundary=changeset_batch_t
+
+--changeset_batch_t
+Content-Type: application/http
+Content-Transfer-Encoding: binary
+Content-ID: 1
+
+POST A_X HTTP/1.1
+Accept: application/json
+Content-Type: application/json
+Content-Length: 10
+
+{"Id":"1"}
+--changeset_batch_t
+Content-Type: application/http
+Content-Transfer-Encoding: binary
+Content-ID: 2
+
+PATCH A_X('2') HTTP/1.1
+Accept: application/json
+Content-Type: application/json
+Content-Length: 12
+If-Match: W/"'2'"
+
+{"Name":"B"}
+--changeset_batch_t
+Content-Type: application/http
+Content-Transfer-Encoding: binary
+Content-ID: 3
+
+DELETE A_X('3') HTTP/1.1
+Accept: application/json
+If-Match: W/"'3'"
+
+
+--changeset_batch_t--
+--batch_t--

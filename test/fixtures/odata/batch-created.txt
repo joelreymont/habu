@@ -1,0 +1,37 @@
+--batch_6d0e2c1a
+Content-Type: multipart/mixed; boundary=changeset_6d0e2c1b
+
+--changeset_6d0e2c1b
+Content-Type: application/http
+content-transfer-encoding: binary
+Content-ID: 2
+
+HTTP/1.1 201 Created
+content-type: application/json
+location: A_X('1')
+dataserviceversion: 2.0
+etag: W/"'1'"
+
+{"d":{"Id":"1"}}
+--changeset_6d0e2c1b
+Content-Type: application/http
+content-transfer-encoding: binary
+Content-ID: 1
+
+HTTP/1.1 201 Created
+content-type: application/json
+location: A_X('2')
+dataserviceversion: 2.0
+
+{"d":{"Id":"2"}}
+--changeset_6d0e2c1b
+Content-Type: application/http
+content-transfer-encoding: binary
+Content-ID: 3
+
+HTTP/1.1 204 No Content
+dataserviceversion: 1.0
+
+--changeset_6d0e2c1b--
+
+--batch_6d0e2c1a--

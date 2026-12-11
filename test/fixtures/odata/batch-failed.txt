@@ -1,0 +1,10 @@
+--batch_6d0e2c1a
+Content-Type: application/http
+content-transfer-encoding: binary
+
+HTTP/1.1 400 Bad Request
+content-type: application/json
+dataserviceversion: 1.0
+
+{"error":{"code":"SY/530","message":{"lang":"en","value":"Maintenance plan category is not valid"},"innererror":{"transactionid":"0","errordetails":[]}}}
+--batch_6d0e2c1a--

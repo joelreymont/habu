@@ -1,7 +1,7 @@
 \ response.f - PAGE, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY, WIRE-ENTITY,
-\ CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY, DATE-TIME>MS and
-\ MS>DATE-TIME; part of package ODATA (src/lib/odata.f), which states the
-\ contract.
+\ CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY, DATE-TIME>MS,
+\ MS>DATE-TIME, part, BATCH-BODY and EACH-BATCH-RESPONSE; part of package
+\ ODATA (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
 \ call's scratch and doubles into a mapping. A name sets the innermost frame's
@@ -50,6 +50,7 @@ require src/lib/uuid.f
 require src/lib/base64.f
 require src/lib/adt/option.f
 require src/lib/reason.f
+require src/core/rejection.f
 require src/lib/json.f
 require src/lib/odata/metadata.f
 require src/lib/odata/key.f
@@ -2257,5 +2258,505 @@ public
    w JSON:WRITE-OBJECT-START
    o OPERATION-HOLDER @ [: v o rot BODY-PARTS ;] WITH-WIRE
    JSON:WRITE-OBJECT-END ;
+
+\ BATCH-BODY and EACH-BATCH-RESPONSE, a $batch request's body and its
+\ response's, in the multipart/mixed form of RFC 2046 section 5.1 that OData
+\ V2 Batch Processing sections 2.2 and 4.2 and OData 4.01 Part 1 section
+\ 11.7.7 both take: a delimiter line is `--` and the boundary, the CRLF before
+\ it the delimiter's own; a part's headers end at a blank line, and so does
+\ an embedded HTTP message's head, or at the part's end, as a 204's does
+\ when its blank line's CRLF is the delimiter's.
+
+public
+
+\ One request of a batch: its method, its path relative to the service
+\ root, its JSON body, empty for none, and its If-Match value, empty for
+\ none.
+STRUCTURE part DERIVE addr
+   FIELD method str
+   FIELD path str
+   FIELD body str
+   FIELD if-match str
+;STRUCTURE
+
+private
+
+: CRLF$ ( -- str ) s\" \r\n" ;
+
+: PUT ( ^VEC:vector<u8> str -- ^VEC:vector<u8> )
+   {: out:^ s:str :}
+   s out VEC:APPEND out ;
+
+: CRLF ( ^VEC:vector<u8> -- ^VEC:vector<u8> ) CRLF$ PUT ;
+
+: HEADER ( ^VEC:vector<u8> str str -- ^VEC:vector<u8> )
+   {: out:^ name:str value:str :}
+   out name PUT s" : " PUT value PUT CRLF ;
+
+\ The header, left out when its value is empty.
+: GIVEN-HEADER ( ^VEC:vector<u8> str str -- ^VEC:vector<u8> )
+   {: out:^ name:str value:str :}
+   value STR:LEN 0= if out exit then
+   out name value HEADER ;
+
+\ What goes before the given boundary to make the changeset's. Its first
+\ byte is not the given one's, so neither boundary starts the other: RFC
+\ 2046 lets a reader take a line that starts with a boundary for its
+\ delimiter.
+: CHANGESET$ ( str -- str )
+   s" c" STR:STARTS-WITH? if s" _changeset_" else s" changeset_" then ;
+
+: DELIMIT ( ^VEC:vector<u8> str str -- ^VEC:vector<u8> )
+   {: out:^ pre:str g:str :}
+   out s" --" PUT pre PUT g PUT ;
+
+\ Part i, from 0, as an application/http request; the CRLF after its body
+\ is the next delimiter's.
+: REQUEST ( ^VEC:vector<u8> ^part n -- ^VEC:vector<u8> )
+   {: out:^ p:^ i:n :}
+   out s" Content-Type" s" application/http" HEADER
+   s" Content-Transfer-Encoding" s" binary" HEADER
+   s" Content-ID" i 1+ FMT:INT$ HEADER CRLF
+   p ODATA-PART:METHOD @ PUT s"  " PUT p ODATA-PART:PATH @ PUT
+   s"  HTTP/1.1" PUT CRLF
+   s" Accept" s" application/json" HEADER
+   p ODATA-PART:BODY @ STR:LEN 0<> if
+      s" Content-Type" s" application/json" HEADER
+      s" Content-Length" p ODATA-PART:BODY @ STR:LEN FMT:INT$ HEADER
+   then
+   s" If-Match" p ODATA-PART:IF-MATCH @ GIVEN-HEADER CRLF
+   p ODATA-PART:BODY @ PUT ;
+
+: METHOD? ( str -- bool )
+   {: m:str :}
+   m s" POST" STR:= m s" PATCH" STR:= or m s" MERGE" STR:= or
+   m s" PUT" STR:= or m s" DELETE" STR:= or ;
+
+: FOUND-TEXT ( str -- )
+   {: s:str :}
+   REASON:FOUND s STR:LEN 0= if s" none" SAY exit then
+   s QUOTE ;
+
+: NO-PARTS ( -- )
+   [: s" expected a part for BATCH-BODY" SAY REASON:FOUND s" none" SAY
+      REASON:FIX s" give BATCH-BODY one part at least" SAY ;] BODY-REJECT ;
+
+\ Part i, from 0, has method M, which BATCH-BODY does not send.
+: BAD-METHOD ( str n -- )
+   {: m:str i:n :}
+   [: s" expected the method `POST`, `PATCH`, `MERGE`, `PUT` or `DELETE` for part "
+      SAY i 1+ FMT:INT$ SAY
+      m FOUND-TEXT
+      REASON:FIX s" give part " SAY i 1+ FMT:INT$ SAY
+      s"  one of those methods" SAY ;] BODY-REJECT ;
+
+: CHECK-PARTS ( ^VEC:vector<part> -- )
+   {: v:^ :}
+   v VEC:COUNT 0= if NO-PARTS then
+   v VEC:COUNT 0 ?do
+      v i VEC:AT ODATA-PART:METHOD @ {: m:str :}
+      m METHOD? 0= if m i BAD-METHOD then
+   loop ;
+
+\ The batch's body text from FROM to TO.
+: BETWEEN ( str n n -- str )
+   {: b:str from:n to:n :}
+   b STR:DATA from + to from - >str ;
+
+: FOUND-AT ( option<idx> -- n )
+   MATCH option
+      none OF -1 ENDOF
+      some OF IDX>N ENDOF
+   ;MATCH ;
+
+\ The offset of the first CRLF from FROM before TO, else TO.
+: LINE-END ( str n n -- n )
+   {: b:str from:n to:n :}
+   b STR:DATA to >str CRLF$ from STR:FIND-SUB-FROM FOUND-AT
+   dup 0< if drop to then ;
+
+: LINE-AT ( str n n -- str )
+   {: b:str from:n to:n :}
+   b from b from to LINE-END BETWEEN ;
+
+\ Rejections of a response. Each throws E-RESPONSE with the text `L:C:
+\ expected X, found Y; fix`, L:C the place in the body, the Content-Type's
+\ without it.
+
+: RESPONSE-FIX ( str -- ) REASON:FIX SAY E-RESPONSE REASON:STOP ;
+
+\ Opens the text at byte AT of the body, up to its expected part.
+: PLACE-AT ( str n -- )
+   {: b:str at:n :}
+   REASON:OPEN
+   b STR:DATA dup at + 1 1 0 REJECTION:POSITION drop REASON:AT
+   REASON:EXPECTED ;
+
+: FOUND-LINE ( str n n -- )
+   {: b:str from:n to:n :}
+   from to >= if s" " FOUND-TEXT exit then
+   b from to LINE-AT FOUND-TEXT ;
+
+: OF-BOUNDARY ( str -- ) s"  of boundary " SAY QUOTE ;
+
+: TYPE-REJECT ( str -- )
+   {: ct:str :}
+   REASON:OPEN REASON:EXPECTED
+   s" a Content-Type " SAY s" multipart/mixed" SAY-QUOTED
+   s"  with a " SAY s" boundary" SAY-QUOTED s"  parameter" SAY
+   ct FOUND-TEXT
+   s" answer the batch as multipart/mixed with its boundary" RESPONSE-FIX ;
+
+: NO-OPENING ( str n str -- )
+   {: b:str at:n g:str :}
+   b at PLACE-AT s" a delimiter line" SAY g OF-BOUNDARY
+   s"  opening the parts" SAY s" " FOUND-TEXT
+   s" open the parts with a line of `--` and the boundary" RESPONSE-FIX ;
+
+: NO-PART ( str n n str -- )
+   {: b:str at:n to:n g:str :}
+   b at PLACE-AT s" a part after the first delimiter" SAY g OF-BOUNDARY
+   b at to FOUND-LINE
+   s" give the multipart one part at least" RESPONSE-FIX ;
+
+: LINE-REJECT ( str n n str -- )
+   {: b:str at:n to:n g:str :}
+   b at PLACE-AT s" CRLF ending the delimiter line" SAY g OF-BOUNDARY
+   b at to FOUND-LINE
+   s" end the delimiter line with CRLF after the boundary" RESPONSE-FIX ;
+
+: UNENDED ( str n str -- )
+   {: b:str at:n g:str :}
+   b at PLACE-AT s" a delimiter line" SAY g OF-BOUNDARY
+   s"  after the part" SAY s" " FOUND-TEXT
+   s" end each part with a delimiter line, the last with `--` after the boundary"
+   RESPONSE-FIX ;
+
+: SECOND-PART ( str n -- )
+   {: b:str at:n :}
+   b at PLACE-AT
+   s" one changeset or one error response in the batch" SAY
+   REASON:FOUND s" a second part" SAY
+   s" answer the batch's one changeset in one part" RESPONSE-FIX ;
+
+: PART-REJECT ( str n str -- )
+   {: b:str at:n t:str :}
+   b at PLACE-AT s" a part of Content-Type " SAY
+   s" multipart/mixed" SAY-QUOTED s"  or " SAY
+   s" application/http" SAY-QUOTED t FOUND-TEXT
+   s" answer the changeset as one of those" RESPONSE-FIX ;
+
+: CHANGESET-REJECT ( str n str -- )
+   {: b:str at:n t:str :}
+   b at PLACE-AT s" a " SAY s" boundary" SAY-QUOTED
+   s"  parameter in the changeset's Content-Type" SAY t FOUND-TEXT
+   s" give the changeset's Content-Type its boundary" RESPONSE-FIX ;
+
+: HTTP-REJECT ( str n str -- )
+   {: b:str at:n t:str :}
+   b at PLACE-AT s" a part of Content-Type " SAY
+   s" application/http" SAY-QUOTED s"  in the changeset" SAY t FOUND-TEXT
+   s" answer each request of the changeset in an `application/http` part"
+   RESPONSE-FIX ;
+
+\ The part at AT has the Content-ID ID, which is not digits for a number
+\ from 1 to SENT, the number of parts the request sent.
+: ID-REJECT ( str n str n -- )
+   {: b:str at:n id:str sent:n :}
+   b at PLACE-AT s" a part whose " SAY s" Content-ID" SAY-QUOTED
+   s"  is digits for a number from 1 to " SAY sent FMT:INT$ SAY
+   REASON:FOUND id STR:LEN 0= if s" an empty value" SAY else id QUOTE then
+   s" give each response the Content-ID of its request" RESPONSE-FIX ;
+
+\ The part at AT has the Content-ID ID, which an earlier part has.
+: REPEAT-REJECT ( str n n -- )
+   {: b:str at:n id:n :}
+   b at PLACE-AT s" one part for each " SAY s" Content-ID" SAY-QUOTED
+   REASON:FOUND s" a second part for " SAY id FMT:INT$ QUOTE
+   s" each response answers one request: give it that request's Content-ID"
+   RESPONSE-FIX ;
+
+: HEADER-REJECT ( str n n -- )
+   {: b:str at:n to:n :}
+   b at PLACE-AT s" a header line " SAY s" name: value" SAY-QUOTED
+   b at to FOUND-LINE
+   s" give each header line a name of ASCII letters, digits and !#$%&'*+-.^_`|~, then `:` and its value"
+   RESPONSE-FIX ;
+
+: STATUS-REJECT ( str n n -- )
+   {: b:str at:n to:n :}
+   b at PLACE-AT s" a status line such as " SAY
+   s" HTTP/1.1 201 Created" SAY-QUOTED b at to FOUND-LINE
+   s" start each response with its status line" RESPONSE-FIX ;
+
+\ A Content-Type's media type, trimmed, and its parameters.
+: MEDIA ( str -- str str )
+   [char] ; STR:CUT drop {: media:str params:str :}
+   media STR:TRIM params ;
+
+\ A value's text between its double quotes, or the value when unquoted.
+: UNQUOTED ( str -- str )
+   {: s:str :}
+   s STR:LEN 2 < if s exit then
+   s STR:DATA c@ [char] " <> if s exit then
+   s STR:DATA s STR:LEN 1- + c@ [char] " <> if s exit then
+   s 1 s STR:LEN 2 - STR:SLICE ;
+
+\ The unquoted value of a `name=value` parameter, and whether its name is
+\ `boundary`.
+: BOUNDARY-PARAM ( str -- str bool )
+   [char] = STR:CUT {: name:str value:str has:bool :}
+   value STR:TRIM UNQUOTED
+   has name STR:TRIM s" boundary" STR:=CI and ;
+
+\ The value of the parameter `boundary` among `;`-separated parameters,
+\ and whether one is given that is not empty.
+: BOUNDARY-OF ( str -- str bool )
+   begin dup STR:LEN 0 > while
+      [char] ; STR:CUT drop swap BOUNDARY-PARAM if
+         nip dup STR:LEN 0 > exit
+      then drop
+   repeat false ;
+
+: BATCH-BOUNDARY ( str -- str )
+   {: ct:str :}
+   ct MEDIA BOUNDARY-OF {: media:str g:str has:bool :}
+   media s" multipart/mixed" STR:=CI has and 0= if ct TYPE-REJECT then
+   g ;
+
+\ Whether the text T stands at AT in S.
+: TEXT-AT? ( n str str -- bool )
+   {: at:n s:str t:str :}
+   at t STR:LEN + s STR:LEN > if false exit then
+   s STR:DATA at + t STR:LEN >str t STR:= ;
+
+: DELIMITER? ( n str str -- bool )
+   {: at:n s:str g:str :}
+   at s s" --" TEXT-AT? at 2 + s g TEXT-AT? and ;
+
+: DASHES-FROM ( n str -- n )
+   {: at:n s:str :}
+   s s\" \r\n--" at STR:FIND-SUB-FROM FOUND-AT ;
+
+\ The offset of the first CRLF, `--` and boundary from FROM before TO, else
+\ -1.
+: DELIMITER-AT ( str n n str -- n )
+   {: b:str from:n to:n g:str :}
+   b STR:DATA to >str {: s:str :}
+   from begin
+      s DASHES-FROM
+      dup 0< if false else dup 4 + s g TEXT-AT? 0= then
+   while 1+ repeat ;
+
+\ The offset of the first byte from AT that is no space or tab.
+: PADDED ( n str -- n )
+   {: at:n s:str :}
+   at begin
+      dup s STR:LEN < if
+         s STR:DATA over + c@ dup 32 = swap 9 = or
+      else false then
+   while 1+ repeat ;
+
+\ The offset past the delimiter line at AT, and whether it closes the
+\ parts; transport padding, spaces and tabs, may stand before its CRLF.
+: PAST-DELIMITER ( str n n str -- n bool )
+   {: b:str at:n to:n g:str :}
+   b STR:DATA to >str {: s:str :}
+   at 2 + g STR:LEN + {: end:n :}
+   end s s" --" TEXT-AT? if end 2 + true exit then
+   end s PADDED {: pad:n :}
+   pad s CRLF$ TEXT-AT? 0= if b at to g LINE-REJECT then
+   pad 2 + false ;
+
+\ The offset of the first part: past the first delimiter line, at FROM or
+\ after the preamble's CRLF.
+: OPENING ( str n n str -- n )
+   {: b:str from:n to:n g:str :}
+   from b STR:DATA to >str g DELIMITER? if from else
+      b from to g DELIMITER-AT dup 0 >= if 2 + then
+   then {: at:n :}
+   at 0< if b from g NO-OPENING then
+   b at to g PAST-DELIMITER {: next:n closed:bool :}
+   closed if b at to g NO-PART then
+   next ;
+
+\ The end of the part at AT, the offset past the delimiter line after it,
+\ and whether that line closes the parts.
+: PART-END ( str n n str -- n n bool )
+   {: b:str at:n to:n g:str :}
+   b at to g DELIMITER-AT {: end:n :}
+   end 0< if b at g UNENDED then
+   end b end 2 + to g PAST-DELIMITER ;
+
+\ The end of the head at FROM, at its blank line or at TO, and the offset
+\ of the body after it.
+: HEAD-END ( str n n -- n n )
+   {: b:str from:n to:n :}
+   from begin dup to < while
+      b over to LINE-END
+      2dup = if nip dup 2 + exit then
+      nip 2 +
+   repeat drop to to ;
+
+\ Whether the byte is no RFC 9110 tchar: no visible ASCII, or a delimiter.
+: NON-TCHAR? ( n -- bool )
+   {: c:n :}
+   c 33 < c 126 > or if true exit then
+   s\" \"(),/:;<=>?@[\\]{}" c STR:INDEX-OF MATCH option
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH ;
+
+\ Whether the text is an RFC 9110 token: one tchar at least.
+: TOKEN? ( str -- bool )
+   {: s:str :}
+   0 begin
+      dup s STR:LEN < if s STR:DATA over + c@ NON-TCHAR? 0= else false then
+   while 1+ repeat
+   dup s STR:LEN = swap 0 > and ;
+
+\ The offset of the line after the header line at FROM; a line that is no
+\ `name: value` header is rejected.
+: HEADER-NEXT ( str n n -- n )
+   {: b:str from:n to:n :}
+   b from to LINE-END {: end:n :}
+   b from end BETWEEN [char] : STR:CUT {: key:str value:str has:bool :}
+   has key STR:TRIM TOKEN? and 0= if b from to HEADER-REJECT then
+   end 2 + ;
+
+\ The name and the trimmed value of the header line at FROM.
+: HEADER-AT ( str n n -- str str )
+   LINE-AT [char] : STR:CUT drop {: key:str value:str :}
+   key STR:TRIM value STR:TRIM ;
+
+: HEADER-NAMED? ( str n n str -- bool )
+   {: b:str at:n to:n name:str :}
+   b at to HEADER-AT drop name STR:=CI ;
+
+\ The trimmed value of the first header NAME in the lines FROM to TO, and
+\ whether one is there; a line that is no `name: value` header is rejected.
+: HEADER-VALUE ( str n n str -- str bool )
+   {: b:str from:n to:n name:str :}
+   from begin dup to < while b over to HEADER-NEXT nip repeat drop
+   from begin
+      dup to < if b over to name HEADER-NAMED? 0= else false then
+   while b over to LINE-END 2 + nip repeat {: at:n :}
+   at to >= if b STR:DATA 0 >str false exit then
+   b at to HEADER-AT nip true ;
+
+\ The number the Content-ID header in the head lines FROM to TO holds, 0
+\ for none; one that is not digits for a number from 1 to SENT, the number
+\ of parts the request sent, is rejected at FROM.
+: CONTENT-ID ( str n n n -- n )
+   {: b:str from:n to:n sent:n :}
+   b from to s" Content-ID" HEADER-VALUE {: id:str has:bool :}
+   has 0= if 0 exit then
+   id STR:PARSE-POS MATCH option
+      none OF 0 ENDOF
+      some OF ENDOF
+   ;MATCH {: num:n :}
+   num 1 < num sent > or if b from id sent ID-REJECT then
+   num ;
+
+\ Marks the request number ID answered in SEEN, a flag for each part sent,
+\ rejecting at FROM a number an earlier part has; 0, none, is not marked.
+: ANSWERED ( str n n ^VEC:vector<bool> -- )
+   {: b:str from:n id:n seen:^ :}
+   id 0= if exit then
+   seen id 1- VEC:AT {: p:^ :}
+   p @ if b from id REPEAT-REJECT then
+   true p ! ;
+
+\ The code of a status line `HTTP/x.y nnn reason`, and whether the line is
+\ one.
+: STATUS-OF ( str -- n bool )
+   {: line:str :}
+   line s" HTTP/" STR:STARTS-WITH? 0= if 0 false exit then
+   line 32 STR:CUT {: version:str rest:str has:bool :}
+   rest STR:LEN 3 < if 0 false exit then
+   rest STR:LEN 3 > if
+      rest STR:DATA 3 + c@ 32 <> if 0 false exit then
+   then
+   rest STR:DATA 3 >str STR:PARSE-POS MATCH option
+      none OF 0 false ENDOF
+      some OF true ENDOF
+   ;MATCH ;
+
+\ Calls the quotation with the request number ID, then the status, ETag and
+\ body of the HTTP response FROM to TO.
+: RESPONSE ( n str n n [ n n str str -- ] -- )
+   {: id:n b:str from:n to:n q :}
+   b from to HEAD-END {: head:n start:n :}
+   b from head LINE-END {: end:n :}
+   b from end BETWEEN STATUS-OF {: status:n ok:bool :}
+   ok 0= if b from to STATUS-REJECT then
+   b end 2 + head min head s" ETag" HEADER-VALUE drop {: etag:str :}
+   id status etag b start to BETWEEN q execute ;
+
+\ The Content-Type of the part FROM to TO, the end of its head, and the
+\ offset of its body.
+: PART-TYPE ( str n n -- str n n )
+   {: b:str from:n to:n :}
+   b from to HEAD-END {: head:n start:n :}
+   b from head s" Content-Type" HEADER-VALUE drop head start ;
+
+: CHANGESET-PART ( n n str ^VEC:vector<bool> [ n n str str -- ] -- )
+   {: from:n to:n b:str seen:^ q :}
+   b from to PART-TYPE {: t:str head:n start:n :}
+   t MEDIA drop s" application/http" STR:=CI 0= if b from t HTTP-REJECT then
+   b from head seen VEC:COUNT CONTENT-ID {: id:n :}
+   b from id seen ANSWERED
+   id b start to q RESPONSE ;
+
+\ Calls the quotation with each response of the changeset FROM to TO.
+: CHANGESET ( str n n str ^VEC:vector<bool> [ n n str str -- ] -- )
+   {: b:str from:n to:n d:str seen:^ q :}
+   b from to d OPENING
+   begin
+      b over to d PART-END >r >r
+      b seen q CHANGESET-PART
+      r> r>
+   until drop ;
+
+: READ-PARTS ( ^VEC:vector<bool> str str [ n n str str -- ] -- )
+   {: seen:^ ct:str b:str q :}
+   ct BATCH-BOUNDARY {: g:str :}
+   b STR:LEN {: len:n :}
+   b 0 len g OPENING {: from:n :}
+   b from len g PART-END {: to:n next:n closed:bool :}
+   closed 0= if b next SECOND-PART then
+   b from to PART-TYPE nip {: t:str start:n :}
+   t MEDIA BOUNDARY-OF {: media:str d:str has:bool :}
+   media s" application/http" STR:=CI if 0 b start to q RESPONSE exit then
+   media s" multipart/mixed" STR:=CI 0= if b from t PART-REJECT then
+   has 0= if b from t CHANGESET-REJECT then
+   b start to d seen q CHANGESET ;
+
+\ Reads the response to a request of SENT parts, with a flag for each.
+: READ-BATCH ( n str str [ n n str str -- ] -- )
+   {: sent:n ct:str b:str q :}
+   HEAP:ALLOCATOR sent [type] bool VEC:NEW {: seen:^ :}
+   [: seen ct b q READ-PARTS ;] [: seen VEC:DELETE ;] finally ;
+
+public
+
+\ Appends a $batch request body of one changeset holding the parts, in
+\ order, for the boundary.
+: BATCH-BODY ( ^VEC:vector<part> str ^VEC:vector<u8> -- )
+   {: v:^ g:str out:^ :}
+   v CHECK-PARTS
+   g CHANGESET$ {: pre:str :}
+   out s" --" PUT g PUT CRLF
+   s" Content-Type: multipart/mixed; boundary=" PUT pre PUT g PUT CRLF CRLF
+   v VEC:COUNT 0 ?do pre g DELIMIT CRLF v i VEC:AT i REQUEST CRLF loop
+   pre g DELIMIT s" --" PUT CRLF s" --" PUT g PUT s" --" PUT CRLF drop ;
+
+\ Calls the quotation with the request number, status, ETag and body of
+\ each response of a $batch response, given the number of parts its request
+\ sent, its Content-Type and body, in the body's order.
+: EACH-BATCH-RESPONSE ( n str str [ n n str str -- ] -- )
+   {: sent:n ct:str b:str q :}
+   sent ct b [: ( n n str str -- ) drop drop drop drop ;] READ-BATCH
+   sent ct b q READ-BATCH ;
 
 ;package

@@ -1,7 +1,8 @@
 \ odata.f - package ODATA: an OData V2 or V4 service's $metadata document read
 \ into a model of its entity sets, entity types, properties, keys, navigation
 \ properties, annotations, and operations and their parameters, and its JSON
-\ responses read by that model.
+\ responses read by that model, its $batch requests written and their
+\ responses read.
 \ METADATA reads the document once and resolves every name it gives to the
 \ record it names, so the accessors answer without checking. The version comes
 \ from the Edmx namespace: V2 takes the CSDL 1.0, 1.1 and 2.0 namespaces, V4
@@ -47,8 +48,9 @@
 \ parameter's type that resolve to nothing load, and OPERATION finds nothing
 \ by them; a parameter of a type the document does not declare loads, and
 \ CALL-ARGS and CALL-BODY reject any value for it. A body the XML reader rejects
-\ throws the reader's code with its text. A rejected response is E-RESPONSE
-\ with text of the same form, L:C counted in the text JSON:PARSE was given.
+\ throws the reader's code with its text. A rejected JSON response is
+\ E-RESPONSE with text of the same form, L:C counted in the text JSON:PARSE
+\ was given.
 \ No count, size or depth is limited but by memory, a count past 18 digits
 \ aside.
 \ A navigation's target depends on the source set: NAVIGATION-TARGET takes a
@@ -218,6 +220,33 @@
 \ the vector as it was;
 \ CALL-BODY rejects all but a value before writing, and a value as
 \ WIRE-ENTITY does.
+\ BATCH-BODY appends a $batch request body of one changeset holding a
+\ vector's parts in order, each a `part` of a method, a path relative to the
+\ service root, a JSON body and an If-Match value, the last two empty for
+\ none: each an `application/http` request with `Content-Transfer-Encoding:
+\ binary` and a Content-ID of its index from 1, sending `Accept:
+\ application/json`, `Content-Type: application/json` and its Content-Length
+\ with a body, and If-Match where given, in the multipart/mixed form V2 and
+\ V4 share. The caller sends `Content-Type: multipart/mixed; boundary=` and
+\ the boundary it gave, which must be 1 to 59 ASCII letters, digits and
+\ `'+-._`, so that it and the changeset's stand unquoted within RFC 2046's
+\ 70 bytes, and stand in no part's path or body; nothing checks it. The
+\ changeset's boundary is the given one with `changeset_` before it,
+\ `_changeset_` for one starting with `c`. An empty vector, and a method but
+\ POST, PATCH, MERGE, PUT and DELETE, are E-BODY with text of WIRE-ENTITY's
+\ form, thrown before anything is written.
+\ EACH-BATCH-RESPONSE reads a $batch response from the number of parts its
+\ request sent, its Content-Type and body, and calls a quotation with each
+\ response's request number, HTTP status, ETag, empty for none, and body, in
+\ the body's order, which a V4 service need not keep: one call per part of
+\ its one changeset, numbered by the Content-ID header in the part's own
+\ head, 0 for none, or one, numbered 0, for the single response a failed
+\ changeset is answered with. A Content-ID in an embedded HTTP response's
+\ head is not read, and nothing checks that every part has one. It reads the
+\ whole response before the first call; one of another form, a changeset
+\ part's Content-ID that is not digits for a number from 1 to the number of
+\ parts sent, or that two parts share, among them, is E-RESPONSE, L:C
+\ counted in the body, and none for the Content-Type.
 \ STORAGE CLASS. CALLER-OWNED: the model lives in the arena METADATA is given
 \ and is freed with it; a rejection leaves partial records there until the
 \ caller resets or releases it. METADATA's scratch, as large as the document,
@@ -242,7 +271,10 @@
 \ byte and a cell for each open parenthesis and one cell more, each open
 \ lambda's variable, `:` and path, and the path being given, which lives
 \ until the quotation returns, is freed before it returns on every path, the
-\ quotation's throw included. No module state.
+\ quotation's throw included. BATCH-BODY takes no scratch.
+\ EACH-BATCH-RESPONSE takes a byte for each part sent from the heap, freed
+\ before it returns on every path, the quotation's throw included; the ETag
+\ and body it gives borrow its body's text. No module state.
 require src/lib/odata/metadata.f
 require src/lib/odata/response.f
 require src/lib/odata/key.f
