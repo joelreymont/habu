@@ -103,6 +103,16 @@ EXPORT OS-FILE:ENODATA
 : ERRNO ( -- n )
    data-base FS-ABI:ERRNO-OFF + @ ;
 
+\ Whether throw code n is one an FS or FS-LIST word throws when a host call
+\ fails, so ERRNO holds its errno (0 where the word's own rule rejected):
+\ E-FS-OPEN, E-FS-STAT, E-FS-DIR, E-FS-IO, E-FS-SYNC, E-FS-LIST-OPEN or
+\ E-FS-LIST-READ.
+: FAILED? ( n -- bool )
+   {: code:n :}
+   code E-FS-OPEN =  code E-FS-STAT = or  code E-FS-DIR = or
+   code E-FS-IO = or  code E-FS-SYNC = or
+   code E-FS-LIST-OPEN = or  code E-FS-LIST-READ = or ;
+
 \ Sets the errno ERRNO answers.
 : CAUSE! ( n -- )
    data-base FS-ABI:ERRNO-OFF + ! ;
