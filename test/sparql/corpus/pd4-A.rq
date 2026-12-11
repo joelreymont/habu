@@ -1,0 +1,1 @@
+SELECT * WHERE { ?s <urn:b> ?o FILTER EXISTS { { ?o <urn:a> ?m } UNION { ?o <urn:d> ?m } ?z (<urn:a>|<urn:d>)* ?m . ?s <urn:a> ?z } }

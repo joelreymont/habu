@@ -1,0 +1,1 @@
+SELECT ?s ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s ?o HAVING(?s = ?o && COUNT(*) > 1)

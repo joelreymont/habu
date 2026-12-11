@@ -1,0 +1,1 @@
+SELECT * WHERE { ?s <urn:a> ?o . BIND(EXISTS { { SELECT ?m WHERE { ?o <urn:b> ?m } } ?m <urn:b>+ ?z FILTER(?m != <urn:n:5>) FILTER(?z = ?o) } AS ?t) }

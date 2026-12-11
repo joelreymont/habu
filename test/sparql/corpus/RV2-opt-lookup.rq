@@ -1,0 +1,1 @@
+SELECT * WHERE { VALUES ?s { <urn:n:123> <urn:n:1091> <urn:n:1625> <urn:n:1909> } FILTER(EXISTS { ?o <urn:a>+ ?v1 . FILTER NOT EXISTS { ?v2 <urn:a> ?o . { ?v11 <urn:a> ?v9 . OPTIONAL { ?v12 <urn:e> ?v11 . } } FILTER NOT EXISTS { ?v13 <urn:v> ?v2 . ?s <urn:a>* ?v14 . } } } || ?s = <urn:n:21>) }

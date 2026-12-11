@@ -1,0 +1,1 @@
+SELECT ?o WHERE { GRAPH <urn:g1> { ?s ?p ?o } } GROUP BY ?o

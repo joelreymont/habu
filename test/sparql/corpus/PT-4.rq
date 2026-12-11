@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { SELECT ?m (COUNT(?x) AS ?c) WHERE { ?m <urn:a> ?x } GROUP BY ?m } FILTER (?c > 1) } || ?o0 = <urn:n:1>) }

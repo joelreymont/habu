@@ -1,0 +1,1 @@
+SELECT ?o (COUNT(*) AS ?n) (STR(?o) AS ?t) (?n + 1 AS ?m) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o

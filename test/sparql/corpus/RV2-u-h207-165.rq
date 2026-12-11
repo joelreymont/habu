@@ -1,0 +1,1 @@
+SELECT * WHERE { VALUES ?s { <urn:n:1434> <urn:n:1354> <urn:n:444> <urn:n:1385> } ?s <urn:b> ?o . MINUS { FILTER(?o IN (<urn:n:3>, <urn:n:21>)) ?o <urn:b> ?v2 . { ?v3 <urn:a> ?s } UNION { ?v2 <urn:a> ?v5 . ?v3 <urn:a> ?v5 } FILTER(EXISTS { ?v6 <urn:b> ?s . { SELECT ?v3 ?v7 WHERE { ?v3 <urn:b> ?v7 } } ?v8 <urn:b> ?v3 . } = true) } }

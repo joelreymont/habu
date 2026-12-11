@@ -1,0 +1,1 @@
+SELECT ?o (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?o HAVING(?o > 5 && COUNT(*) > 1 && STRLEN(STR(?o)) > 2)

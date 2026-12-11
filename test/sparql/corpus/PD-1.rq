@@ -1,0 +1,1 @@
+SELECT ?o0 WHERE { <urn:n:5> <urn:a> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?w1 . { ?w1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?w1 } } }

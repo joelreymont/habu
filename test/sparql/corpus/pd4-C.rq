@@ -1,0 +1,1 @@
+SELECT * WHERE { ?s <urn:c> ?o FILTER NOT EXISTS { VALUES ?m { <urn:n:4> <urn:n:3> <urn:n:1> } ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z } }

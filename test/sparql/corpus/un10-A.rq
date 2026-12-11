@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { SELECT (MIN(?x) AS ?m) WHERE { ?k <urn:a> ?j . ?j <urn:b> ?x } GROUP BY ?k } } || ?o0 = <urn:n:1>) }

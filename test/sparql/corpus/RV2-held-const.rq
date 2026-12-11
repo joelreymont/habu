@@ -1,0 +1,1 @@
+SELECT * WHERE { BIND(EXISTS { { ?v1 <urn:b> ?v3 . FILTER EXISTS { FILTER(EXISTS { FILTER(STRLEN(STR(?v5)) > 8) } || ?s = <urn:n:5>) ?o <urn:a> ?v7 . ?v12 <urn:a> ?v3 . } } } AS ?t) }

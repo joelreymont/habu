@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { GRAPH ?g1 { ?o0 <urn:a> ?o1 } FILTER NOT EXISTS { GRAPH ?g2 { ?o1 <urn:a> ?o2 } } } }

@@ -1,0 +1,1 @@
+SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?o <urn:a> ?m FILTER EXISTS { ?z <urn:y> ?x FILTER(?z = ?m) } } || ?o = <urn:n:1>) }

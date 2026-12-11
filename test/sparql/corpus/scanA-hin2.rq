@@ -1,0 +1,1 @@
+SELECT ?s (COUNT(*) AS ?n) WHERE { ?s <urn:p:1> ?o } GROUP BY ?s HAVING(?s IN (<urn:n:1>, <urn:n:2>) && COUNT(*) > 1)

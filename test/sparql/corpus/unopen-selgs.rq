@@ -1,0 +1,1 @@
+SELECT ?s ?o WHERE { ?s <urn:b> ?o FILTER(EXISTS { ?x <urn:a> ?k . { ?x <urn:b> <urn:n:3> } UNION { SELECT ?x WHERE { ?x <urn:b> <urn:n:4> } GROUP BY ?x } FILTER(STRLEN(CONCAT(STR(?k), STR(?o))) > 100) } || ?o = <urn:n:1>) }

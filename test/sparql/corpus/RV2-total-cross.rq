@@ -1,0 +1,1 @@
+SELECT * WHERE { VALUES ?s { <urn:n:1822> <urn:n:1782> } ?s <urn:b> ?o . FILTER(EXISTS { { ?s <urn:b> ?v1 . } MINUS { OPTIONAL { ?v3 <urn:b> ?v1 . } { BIND(?v2 AS ?v4) } UNION { ?v1 <urn:b> ?v4 . } GRAPH <urn:n:2> { ?v8 <urn:a> ?o . } } } || ?s = <urn:n:4>) }

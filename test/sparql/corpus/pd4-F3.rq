@@ -1,0 +1,1 @@
+SELECT * WHERE { ?s <urn:c> ?o FILTER(?s IN (<urn:n:1>, <urn:n:2>, <urn:n:3>, <urn:n:4>)) FILTER EXISTS { ?o ^<urn:c> ?y . ?y <urn:d> ?m . ?m ^<urn:d>? ?z FILTER(?z = <urn:n:9999>) } }

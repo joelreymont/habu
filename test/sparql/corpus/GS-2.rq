@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { OPTIONAL { ?o0 <urn:b> ?m1 } { SELECT ?m1 ?o1 WHERE { ?m1 <urn:a> ?o1 } } FILTER (EXISTS { OPTIONAL { ?o1 <urn:b> ?m2 } { SELECT ?m2 ?o2 WHERE { ?m2 <urn:a> ?o2 } } } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }

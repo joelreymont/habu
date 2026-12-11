@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { SELECT ?m (SUM(?x) AS ?c) WHERE { ?m <urn:a> ?k . ?k <urn:b> ?x } GROUP BY ?m } } || ?o0 = <urn:n:1>) }

@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { ?o0 <urn:a> ?p1 MINUS { ?p1 <urn:a> ?o1 FILTER NOT EXISTS { ?o1 <urn:a> ?p2 MINUS { ?p2 <urn:a> ?o2 FILTER NOT EXISTS { ?o2 <urn:a> ?p3 MINUS { ?p3 <urn:a> ?o3 } } } } } } }

@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { SELECT DISTINCT ?m WHERE { ?m <urn:a> ?x . ?x <urn:b> ?y } } } || ?o0 = <urn:n:1>) }

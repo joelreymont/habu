@@ -1,0 +1,1 @@
+SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { OPTIONAL { ?o0 <urn:b> ?m1 } GRAPH <urn:n:1> { ?m1 <urn:a> ?o1 } FILTER (EXISTS { OPTIONAL { ?o1 <urn:b> ?m2 } GRAPH <urn:n:1> { ?m2 <urn:a> ?o2 } FILTER (EXISTS { OPTIONAL { ?o2 <urn:b> ?m3 } GRAPH <urn:n:1> { ?m3 <urn:a> ?o3 } } || ?o2 = <urn:n:1>) } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }

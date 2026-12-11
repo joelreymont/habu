@@ -1,0 +1,1 @@
+SELECT * WHERE { GRAPH <urn:n:1> { ?s <urn:a> ?o } FILTER NOT EXISTS { VALUES ?m { <urn:n:5> <urn:n:1> <urn:n:2> } ?o <urn:c> ?x . ?m (^<urn:a>/<urn:a>)+ ?z . ?s <urn:c> ?z } }

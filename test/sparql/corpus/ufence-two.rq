@@ -1,0 +1,1 @@
+SELECT ?s WHERE { VALUES ?s { <urn:n:164> <urn:n:578> } ?s <urn:b> ?o0 FILTER EXISTS { ?o0 <urn:a> ?x FILTER EXISTS { ?x <urn:a> ?y } } }
