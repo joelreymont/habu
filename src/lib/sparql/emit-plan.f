@@ -662,6 +662,11 @@ STRUCTURE level DERIVE addr
    FIELD arms bool
    FIELD others others
    FIELD object n  \ the object of a triple's object list compiled, else 0
+   \ The cell the next two were found for, else -1: the cell's part, and a
+   \ triple part's object else 0.
+   FIELD found n
+   FIELD part n
+   FIELD triple-object n
    \ A joined nested group's are its enclosing group's.
    FIELD items nullable<VEC:vector<item>>
    FIELD filters nullable<VEC:vector<n>>
@@ -1103,6 +1108,9 @@ STRUCTURE plan DERIVE addr
    \ The patterns enclosing the one compiling, outermost first.
    FIELD levels ^VEC:vector<level>
    FIELD steps n  \ how many of levels are a walk's steps
+   \ By level depth, the parts after the cell the level there last found, in
+   \ order; none until a level there first finds one.
+   FIELD afters ^VEC:vector<nullable<VEC:vector<n>>>
    FIELD marks ^marks  \ in the work arena until the CTE point cuts it
    \ Kept by a full walk, below the group under the top; none until kept.
    FIELD lower nullable<lower-marks>
@@ -1265,7 +1273,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    then
    kind EDGE-STEPS EDGE-EQ if 1 plan PLAN-STEPS +! then
    ls VEC:PUSH {: l:^ :}
-   UNKNOWN-MARKER l LEVEL-MARKER !
+   UNKNOWN-MARKER l LEVEL-MARKER !  -1 l LEVEL-FOUND !
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !

@@ -393,34 +393,64 @@ private
       seen o object = or state cell NODE-B@
    repeat 2drop ;
 
+\ Finds, once per cell of level l at depth k, what the reads around it read
+\ of the cell: its part, a triple part's object and, in k's vector, the parts
+\ after it. Only the level standing at k refills k's vector.
+: FIND-PARTS ( ^plan ^level n -- )
+   {: plan l:^ k:n :}
+   l LEVEL-CELL @ {: cell:n :}
+   l LEVEL-FOUND @ cell = if exit then
+   plan TREE {: state :}
+   state cell NODE-A@ {: part:n :}
+   part l LEVEL-PART !
+   state part NODE-K N-TRIPLE = if state part NODE-C@ else 0 then
+   l LEVEL-TRIPLE-OBJECT !
+   plan PLAN-AFTERS @ {: afters:^ :}
+   afters VEC:COUNT k <= if afters k 1+ VEC:RESIZE then
+   afters k VEC:AT {: at:^ :}
+   at @ MATCH nullable
+      none OF
+         afters VEC:ALLOCATOR 0 [type] n VEC:NEW dup NULLABLE:SOME at !
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: after:^ :}
+   after 0 VEC:RESIZE
+   state cell NODE-B@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ after VEC:PUSH !
+      state list NODE-B@
+   repeat drop
+   cell l LEVEL-FOUND ! ;
+
 \ Marks the later reads of the part a level compiles: an object list's,
 \ a path triple's object that is its subject.
 : +PART-AHEAD ( ^plan ^level -- )
    {: plan l:^ :}
-   plan TREE {: state :}
-   state l LEVEL-CELL @ NODE-A@ {: part:n :}
-   state part NODE-K {: kind:n :}
-   kind N-TRIPLE = if plan part state part NODE-C@ +PATH-AHEAD exit then
+   l LEVEL-PART @ {: part:n :}
+   plan TREE part NODE-K {: kind:n :}
+   kind N-TRIPLE = if plan part l LEVEL-TRIPLE-OBJECT @ +PATH-AHEAD exit then
    kind N-OBJECTS <> if exit then
    l LEVEL-OBJECT @ {: o:n :}
    plan part o +OBJECTS-AHEAD plan part o +PATH-AHEAD ;
 
-\ Marks what the parts after the one compiling read, the last first.
-: +PARTS-AFTER ( ^plan ^level -- )
-   {: plan l:^ :}
-   plan TREE {: state :}
+\ Marks what the parts after the one compiling at depth k read, the last
+\ first.
+: +PARTS-AFTER ( ^plan n -- )
+   {: plan k:n :}
+   plan PLAN-AFTERS @ k VEC:AT @ MATCH nullable
+      none OF exit ENDOF some OF ENDOF
+   ;MATCH {: after:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan state l LEVEL-CELL @ NODE-B@ LIST-CELLS {: cells:^ :}
-   cells VEC:COUNT 0 ?do
-      plan state cells cells VEC:COUNT 1- i - VEC:AT @ NODE-A@ +PART-READS
+   after VEC:COUNT 0 ?do
+      plan after after VEC:COUNT 1- i - VEC:AT @ +PART-READS
    loop work mark ARENA:CUT ;
 
-\ Marks what a group around the pattern compiling reads of it.
-: +AROUND-READS ( ^plan ^level -- )
-   {: plan l:^ :}
+\ Marks what a group around the pattern compiling, at depth k, reads of it.
+: +AROUND-READS ( ^plan n -- )
+   {: plan k:n :}
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    plan l +ITEMS-BUILT
    plan l LEVEL-FILTERS @ +FILTER-READS
-   plan l +PARTS-AFTER plan l +PART-AHEAD ;
+   plan l k FIND-PARTS plan k +PARTS-AFTER plan l +PART-AHEAD ;
 
 \ The reads marked so far read a table's column, which it writes once: they
 \ count once together.
@@ -573,11 +603,12 @@ private
    ;MATCH ;
 
 \ Marks what a level above the scan's last reads, the innermost folding.
-: +LEVEL-READS ( ^plan ^level bool ^item -- )
-   {: plan l:^ inner:bool it:^ :}
+: +LEVEL-READS ( ^plan n bool ^item -- )
+   {: plan k:n inner:bool it:^ :}
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
    l LEVEL-KIND @ MATCH edge
       group OF
-         inner if plan l it +FOLD-READS else plan l +AROUND-READS then
+         inner if plan l it +FOLD-READS else plan k +AROUND-READS then
       ENDOF
       minus OF ENDOF
       exists OF ENDOF
@@ -595,17 +626,15 @@ private
    plan x GRAPH-VAR-UNDER @ low top RECURSE {: from:n :}
    x GRAPH-VAR-LEVEL @ {: k:n :}
    k low > k top < and 0= if from exit then
-   plan PLAN-LEVELS @ {: ls:^ :}
-   k 1+ from ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop
+   k 1+ from ?do plan i false NULL-PTR +LEVEL-READS loop
    plan x GRAPH-VAR-NODE @ +TERM-READ k 1+ ;
 
 \ Marks what the levels between a and b read, the variables of their GRAPHs
 \ around the branch compiling included.
 : +SPAN-READS ( ^plan n n -- )
    {: plan a:n b:n :}
-   plan PLAN-LEVELS @ {: ls:^ :}
    plan plan PLAN-GRAPHS @ a b +GRAPH-LEVELS {: from:n :}
-   b from ?do plan ls i VEC:AT false NULL-PTR +LEVEL-READS loop ;
+   b from ?do plan i false NULL-PTR +LEVEL-READS loop ;
 
 \ Sub-SELECT level s's names read around it; a base's are found first, so
 \ no two of these scans' marks are live at once.
@@ -739,10 +768,9 @@ private
    plan lm u x GRAPH-VAR-UNDER @ low top RECURSE {: from:n :}
    x GRAPH-VAR-LEVEL @ {: k:n :}
    k low > k top < and 0= if from exit then
-   plan PLAN-LEVELS @ {: ls:^ :}
    k 1+ from ?do
       u UNDO-OLD @ VEC:COUNT >U32 u UNDO-TOPS @ VEC:PUSH !
-      plan ls i VEC:AT false NULL-PTR +LEVEL-READS
+      plan i false NULL-PTR +LEVEL-READS
       i k < if plan lm u CATCH-UP then
    loop
    plan x GRAPH-VAR-NODE @ +TERM-READ  plan lm u CATCH-UP  k 1+ ;
@@ -754,12 +782,11 @@ private
    lm LOWER-MARKS-BLANKS @ {: bs:^ :}
    bs plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
    bs 0 VEC:AT lm LOWER-MARKS-MARKS @ MARKS-BLANKS !
-   plan PLAN-LEVELS @ {: ls:^ :}
    plan lm u plan PLAN-GRAPHS @ lm LOWER-MARKS-UNDER @ top 1+
    +CARRY-GRAPHS {: from:n :}
    top 1+ from ?do
       u UNDO-OLD @ VEC:COUNT >U32 u UNDO-TOPS @ VEC:PUSH !
-      plan ls i VEC:AT false NULL-PTR +LEVEL-READS  plan lm u CATCH-UP
+      plan i false NULL-PTR +LEVEL-READS  plan lm u CATCH-UP
    loop
    top lm LOWER-MARKS-UNDER ! ;
 
@@ -833,7 +860,7 @@ private
    low top = if plan NEW-MARKS plan low +LOW-READS exit then
    ls top ITEMS-LEVEL 1- {: under:n :}
    plan low under LOWER-NEEDED  plan under top +SPAN-READS
-   plan +FENCE  plan ls top VEC:AT true it +LEVEL-READS ;
+   plan +FENCE  plan top true it +LEVEL-READS ;
 
 \ Whether the variable is read after the CTE point NEEDED marked; a
 \ fresh one is until it is settled.
