@@ -84,6 +84,11 @@ DYNAMIC-BUFFER DUMP-DB n
    {: a:^ bytes:n :}
    a @ {: at:n :} at bytes + a ! at ;
 : ADVANCE-CALL ( ^n n -- n ) ADVANCE ;
+: ATOMICS ( ^n ^u8 -- n )
+   dup atomic-u32@ over atomic-u32!  fence
+   drop dup atomic@ over atomic!
+   1 over atomic-add drop
+   0 1 rot atomic-cas ;
 private
 
 : CHECK-MEM ( -- )
@@ -182,6 +187,18 @@ private
    s" movable element access" GE-EXPECT-OK
    s" shl rcx, 0x3" s" movable element stride" GE-EXPECT-OUT-HAS
    s" call" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
+
+\ The atomics lower in their caller, as the kernel's bodies: no call. A plain
+\ mov loads, so only the stores, the locked updates and the fence show.
+: CHECK-ATOMICS ( -- )
+   [: s" ATOMICS" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
+   s" atomics" GE-EXPECT-OK
+   s" xchg qword ptr" s" atomic! in xchg" GE-EXPECT-OUT-HAS
+   s" xchg dword ptr" s" atomic-u32! in xchg" GE-EXPECT-OUT-HAS
+   s" lock xadd" s" atomic-add in lock xadd" GE-EXPECT-OUT-HAS
+   s" lock cmpxchg" s" atomic-cas in lock cmpxchg" GE-EXPECT-OUT-HAS
+   s" mfence" s" fence in mfence" GE-EXPECT-OUT-HAS
+   s" call" s" atomics without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The code of the word named s loads an xmm register and moves none into one.
 : FLOAT-LOAD ( str str -- ) {: s:str what:str :}
@@ -301,7 +318,7 @@ public
    s" code-dump-x64" GT-START
    GE-HB-RESET
    CHECK-MEM CHECK-MEM-WIDTH CHECK-FP CHECK-PREFIX CHECK-IMM CHECK-CONTROL
-   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-RECORDS
+   CHECK-REJECTIONS CHECK-LIVE CHECK-ELEMENTS CHECK-ATOMICS CHECK-RECORDS
    GT-CLEANUP
    T-REPORT ;
 ;package
