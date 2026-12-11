@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { devtoolsPort, launch } from "./chrome.mjs";
+import { devtoolsPort, launch } from "../../src/lib/browser/chrome.mjs";
 
 const LINE = "FATAL:platform_channel.cc Socket path too long";
 const dir = mkdtempSync(join(tmpdir(), "habu-chrome-exit-"));

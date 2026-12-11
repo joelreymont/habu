@@ -4,7 +4,8 @@
 \ It copies the tree's bin/hb, bin/hb.map, src/ and tools/, without their
 \ symlinks, docs/forth-card.md, the card of the language this engine accepts,
 \ and docs/forth.md, the reference the card names, with no other file of docs/
-\ and no test/ (only Habu's own tests load it, and they run in a checkout),
+\ and no test/ (only Habu's own tests load it, in a checkout: a module other
+\ repositories import, such as src/lib/browser/chrome.mjs, lives in src/),
 \ into a new tree in $HOME/.local/lib/habu-trees, then renames a
 \ fresh link, habu.next, over $HOME/.local/lib/habu to name it.
 \ The new tree is synced to disk before the link moves and the link's directory

@@ -23,7 +23,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { devtoolsPort, launch, stopGroup, until } from "./chrome.mjs";
+import { devtoolsPort, launch, stopGroup, until } from "../../src/lib/browser/chrome.mjs";
 
 const [dir, pageId, title, uri, relayUrl, tool, argsText, flag, chrome] = process.argv.slice(2);
 if (!chrome || flag !== "--chrome")

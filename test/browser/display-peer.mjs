@@ -10,7 +10,7 @@ import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { Module } from "../../src/lib/browser/turn.js";
 import { LIGHT } from "../../src/lib/browser/viewport.js";
-import { devtoolsPort, launch, stopGroup, until } from "./chrome.mjs";
+import { devtoolsPort, launch, stopGroup, until } from "../../src/lib/browser/chrome.mjs";
 
 const [file, output, flag, chrome] = process.argv.slice(2);
 if (!file || !output || (flag && (flag !== "--chrome" || !chrome)))

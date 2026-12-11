@@ -66,7 +66,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { devtoolsPort, launch, stopGroup, until } from "./chrome.mjs";
+import { devtoolsPort, launch, stopGroup, until } from "../../src/lib/browser/chrome.mjs";
 
 const [file, output, title, flag, chrome] = process.argv.slice(2);
 if (!file || !output || !title || flag !== "--chrome" || !chrome)
