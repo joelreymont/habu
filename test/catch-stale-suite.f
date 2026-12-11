@@ -88,6 +88,14 @@ defer CS-GEN ( -- a )
    dup 0 > if 1- dup 1 > if [: RECURSE ;] else [: ;] then execute 1+ then ;
 : WRECUR-THROW ( n -- n )
    dup 0 > if 1- dup 1 > if [: RECURSE ;] else [: 5 throw ;] then execute 1+ then ;
+\ Walked twice: its literal throws only by its recursive call, which its own
+\ throw makes a throw.
+: WRECUR-TWICE ( n -- n )
+   dup 0< if E-CS-BOOM throw then
+   dup 0 > if [: 1 - RECURSE ;] catch 2drop 0 then ;
+\ Its catch goes on only by a throw, which its recursive call never makes.
+: WRECUR-HANGS ( n -- n )
+   dup 0 > if [: 1 - RECURSE begin again ;] catch 2drop 0 then ;
 : WKEEPACT ( n n [ n n -- ] -- n n [ n n -- ] )
    {: c s action :}
    c s action c s action execute ;
@@ -405,7 +413,14 @@ variable CS-CHILD-ERR-U
    s" R15 ( n -- ) 0 > if 5 [: drop 0 RECURSE CS-TICK ;] catch 2drop then"
       CHECK-QUIET-CANDIDATE! -1 T=
    \ a word that throws only by its own recursive call never throws
-   s" R16 ( -- n ) 3 ['] WRECUR catch drop" CHECK-QUIET-CANDIDATE! -1 T= ;
+   s" R16 ( -- n ) 3 ['] WRECUR catch drop" CHECK-QUIET-CANDIDATE! -1 T=
+   \ so a catch of its recursive call leaves no cell stale ...
+   s" V ( n -- n ) {: x:n :} x 0 > IF x [: 1 - RECURSE ;] catch drop ELSE x THEN"
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ ... until the word throws too
+   s" W ( n -- n ) {: x:n :} x 0 > IF x [: 1 - RECURSE ;] catch drop x 0< IF 5 throw THEN ELSE x THEN"
+      CS-CODE< CS-STALE? CS-CODE-END
+   3 WRECUR-TWICE 0 T= ;
 
 \ The evidence is per declared input, folded with AND over every throw path of
 \ the callee's body and measured as a quotation's is: the cell at that position

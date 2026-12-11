@@ -3319,6 +3319,7 @@ variable SCAN-LO                     \ the ordinal of its first token
    STR:DATA {: a:^ :}
    a SRC$ STR:DATA - {: base:n :}
    base SCAN-BASE !
+   \ A definition's walk may scan from its start again: the tape is laid anew.
    base 0= if
       0 TOKENS !  0 BODIES-N !  -1 SPLIT !
       0 MEASURES !  0 BIND-COUNT !  0 HEAD-BINDS !

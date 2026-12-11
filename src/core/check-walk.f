@@ -1742,7 +1742,9 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CTLRNEW !  CTLDNEW !
    sig IF NZ-FACT ELSE 0 THEN CTLZNEW ! ;
 
-: CHECK   \ ( a u -- -1=certified | 0=rejected | 1=uncheckable | 2=deferred )
+\ One walk to the verdict: the verdict, PATH-MAY? before MAY-END and whether
+\ the walk reached the verdict; a walk stopped short answers 2.
+: CHECK-JUDGE ( str -- n bool bool )
    {: s:str :}
    CELLS-NONE UNREC-DIN !  CELLS-NONE UNREC-DOUT !
    WRITE-WINDOW-CK
@@ -1754,7 +1756,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    SIG-UNRES @ SGBAD @ 0= and IF
       0 LAYOUT-XPORT !  0 BIND-HORIZON !  CK-CLOSE-CLEAR
       NMA @ NMU @ >str CHECKER-UNSEEN-NAME
-      2 EXIT
+      2 RES-FALSE RES-FALSE EXIT
    THEN
    \ A parent-order pass checks a definer's head before its does> clause; the
    \ parent's closing pass checks it again once the clause is checked and
@@ -1762,13 +1764,13 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    TORDER-ACTIVE @ TORDER-PARENT-GATE >=
    RCOMPILE @ 0= REJECTION @ USING-KIND? 0= and and IF
       0 LAYOUT-XPORT !  0 BIND-HORIZON !  CK-CLOSE-CLEAR
-      2 EXIT
+      2 RES-FALSE RES-FALSE EXIT
    THEN
    \ Unknown order cannot certify or even publish a declared recovery row.
    \ Its selected trusted tick is already pinned for the verifier's warning.
    TORDER-SCAN-UNKNOWN @ IF
       0 LAYOUT-XPORT !  0 BIND-HORIZON !  CK-CLOSE-CLEAR
-      2 EXIT
+      2 RES-FALSE RES-FALSE EXIT
    THEN
    \ A body that walked no token past its name is pinned at its closer.
    FAILSET @ 0=  FAILTU @ 0=  NAME-PINNED? or  and IF
@@ -1817,7 +1819,34 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CHECK-SIG? 0=  OK @ 0 <> and  NMU @ 0 > and IF
       BROW @ QP-IN KEEP-INNER  DCUR @ QP-OUT KEEP-INNER  REGION-CLOSE
    THEN
-   CHECK-VERDICT
+   CHECK-VERDICT  may  RES-TRUE ;
+
+: RECUR-AGAIN? ( n -- bool )
+   VERDICT-CHECKED <>  THDEDGES @ XEDGES-OTHER? or  RECUR-ASSUMED @ 0 <> and ;
+
+\ The tape, the pending uses and the completion candidates a walk of the body
+\ appends to, and whether it reached the cursor.
+: WALK-MARK ( -- n n n n n n n )
+   REC-MARK  PU-N @  CUR-RN @  CB-N @  CUR-DONE @ ;
+
+: WALK-CUT ( n n n n n n n -- )
+   CUR-DONE !  CB-N !  CUR-RN !  PU-N !  REC-CUT ;
+
+\ States: WALK-NONE, self-calls throw nothing; WALK-ALL once RECUR-AGAIN?, every self-call
+\ throws and none is assumed, so no third walk; DONE publishes the last walk.
+: CHECK   \ ( a u -- -1=certified | 0=rejected | 1=uncheckable | 2=deferred )
+   {: s:str :}
+   WALK-MARK {: ix:n cw:n bw:n pu:n rn:n cb:n done:n :}
+   -1 RECUR-ASSUME !  [: s CHECK-JUDGE ;] [: 0 RECUR-ASSUME ! ;] finally
+   {: v0:n may0:bool reached0:bool :}
+   reached0 IF v0 RECUR-AGAIN? ELSE RES-FALSE THEN IF
+      SIG-EFF-DROP
+      ix cw bw pu rn cb done WALK-CUT
+      s CHECK-JUDGE
+   ELSE v0 may0 reached0 THEN
+   \ The declared effect's record SIG-EFF-CACHE! made goes with a walk that stops.
+   0= IF 2drop SIG-EFF-DROP 2 EXIT THEN
+   {: may:bool :}
    dup DVERD !
    dup 0= IF RIGID-DIAG-CLASSIFY THEN
    dup VERDICT-REJECTED =  over VERDICT-UNCHECKABLE =  or

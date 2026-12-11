@@ -580,6 +580,32 @@ variable USE-N   variable USE-SUM
    dup s" CMPB ;" 2 CURSOR-AT OBSERVED
    s" the rejected body is rejected" T-LABEL 0 T<> ;
 
+16 constant STARTS-CAP
+create USE-STARTS STARTS-CAP cells allot
+variable USE-DUPS
+
+\ Count a use, and one at a start an earlier use published.
+: NOTE-USE ( n n str n n n n -- )
+   {: s:n e:n p:str ds:n de:n sym:n v:n :}
+   USE-N @ STARTS-CAP min 0 ?do  USE-STARTS i cells + @ s = IF 1 USE-DUPS +! THEN  loop
+   USE-N @ STARTS-CAP < IF  s USE-STARTS USE-N @ cells + !  THEN
+   1 USE-N +! ;
+
+\ CMPT is walked twice: once taking its RECURSE to throw nothing, again once
+\ its other throw breaks that. Its uses and candidates are published once.
+: CASE-TWICE ( -- )
+   s" cmp" KEPT-RESET
+   ['] NOTE-USE is VERIFY:ON-USE
+   0 USE-N !  0 USE-DUPS !
+   s" : CMPT ( n -- n ) dup 0< if CMPA throw then dup 0 > if [: 1 - RECURSE ;] catch 2drop CMPB then ;"
+   SUBJECT-OF  dup s" CMPB then" 2 CURSOR-AT COMPOSE-AT
+   ['] USE-DROPS is VERIFY:ON-USE
+   s" the body walked twice certifies" T-LABEL 0 T=
+   s" publishes its uses" T-LABEL  USE-N @ 0 T<>
+   s" each once" T-LABEL  USE-DUPS @ 0 T=
+   KEPT-ALL
+   s" CMPA" PLACED ;
+
 \ 6. The selection spells what it binds.
 \ A global dscitem, the open package's DSCITEM and a body's local dscitem: the
 \ local and the package's word are offered, each as written, and the global
@@ -895,6 +921,7 @@ DEP-CAP BUFFER: DEP-BUF
    CASE-OUTLIVE
    CASE-NESTED
    CASE-OBSERVER
+   CASE-TWICE
    CASE-DISCRIMINATOR
    CASE-HIDDEN
    CASE-REDECLARED

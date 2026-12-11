@@ -28,6 +28,11 @@
 \ shares the block parts of the signature's quotations, which say what the whole body
 \ keeps, leaves or returns. That limits each hand's block only at the end, and no hand
 \ limits the signature's: what a RECURSE is handed says nothing of what the body keeps.
+\ A literal whose only throws are its definition's own calls throws nothing on
+\ CHECK's first walk, which assumes those calls throw nothing. The assumption
+\ holds, by induction on the call's depth, when that walk certifies the body and
+\ finds no other throw; where a literal relied on it and either fails, CHECK
+\ walks the body again with every such call throwing.
 \
 \ Quotation pairs: each is one of these kinds, decided before its rows are paired.
 \ Invariant: demanded on both sides (a pointee, a store slot). Kept: a demanded
@@ -8717,6 +8722,9 @@ U-DRAIN-INSTALL
 SCRATCH{
 variable THDEDGES  variable THREDGES  variable THSET  variable LOOP-EDGES
 variable RECUR-DKEEP  variable RECUR-RKEEP   \ what the recursive calls keep: none while the body is walked
+\ RECUR-ASSUME: whether the walk takes the definition's own calls to throw nothing;
+\ RECUR-ASSUMED: a literal closed whose only throws are such calls, taken as none.
+variable RECUR-ASSUME  variable RECUR-ASSUMED
 variable XIN  variable WIN-N  variable WIN-TAIL
 }SCRATCH
 variable XROW  variable XRROW
@@ -22201,6 +22209,14 @@ private
    0 REC-IX !  -1 REC-ON !
    CWIN-RESET  MWIN-RESET  BWIN-RESET ;
 
+\ The tape's ordinal and the ends of its call and bound windows, which a walk
+\ of the body appends to; a walk again from REC-CUT files from the same ordinal.
+: REC-MARK ( -- n n n )
+   REC-IX @  CWIN-N @  BWIN-N @ ;
+
+: REC-CUT ( n n n -- )
+   BWIN-N !  CWIN-N !  REC-IX ! ;
+
 : REC-OFF ( -- )
    0 REC-ON ! ;
 
@@ -29219,7 +29235,10 @@ variable QTMP
      QTMP @ thrown XEDGES THREDGES @ XEDGES QX!
      REGION-CLOSE
      INHSET @ {: own:n :}
-     own CTL-CARRIED and  THSET @ IF CTL-THROW or THEN  QTMP @ Q-FACTS!
+     THSET @ 0 <>  thrown XEDGES-OTHER?  {: thr:bool other:bool :}
+     thr  other 0= and  RECUR-ASSUME @ 0<> and {: assumed:bool :}
+     assumed IF -1 RECUR-ASSUMED ! THEN
+     own CTL-CARRIED and  thr assumed 0= and IF CTL-THROW or THEN  QTMP @ Q-FACTS!
      \ The cell's fact names QTMP, which keeps what the body was measured to
      \ do; the cell's type is a copy that may throw and keeps nothing.
      QTMP @  QTMP @ Q>DIN QTMP @ Q>DOUT QTMP @ Q>RIN QTMP @ Q>ROUT  QUOT-COPY {: ty:n :}
@@ -31786,7 +31805,7 @@ EXPORT CHECKER-QUOT-FRESH:CLEAR
    NULL-PTR SGA !  0 SGU !
    0 TOKIX !  0 FAILIX !  VERDICT-NONE DVERD !  0 BIND-HORIZON !
    0 FAILB !  0 FAILE !  0 XSET !  0 XROW !  0 XRROW !  0 DEF-LSC !  0 XFACT !  PATH-LIVE PATH!  0 DEADERR !  DEAD-NONE DEAD-FORM !  0 DEAD-STK-N !  NULL-PTR DEADTA !  0 DEADTU !
-   0 THDEDGES !  0 THREDGES !  0 THSET !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 ACTS-FROM !  0 READN !  0 LOOPED !  0 RECURSED !  0 DUE-N !
+   0 THDEDGES !  0 THREDGES !  0 THSET !  0 RECUR-ASSUMED !  -1 LOOP-EDGES !  0 0 RECUR-KEEP!  0 XIN !  0 INHSET !  0 ACTS-FROM !  0 READN !  0 LOOPED !  0 RECURSED !  0 DUE-N !
    0 REJECTION !  0 CREJECT !  0 CRTGT !  0 RCOMPILE !  0 CUSING !  0 PIN-BODY-CALL !
    SGBAD-CLEAR  SIG-UNRES-CLEAR
    0 UNSAFE !  0 RETIRED !  0 IMMERR !  0 LOCALBAD !  0 LOCALBAD-KIND !  0 LINLOCBAD !  0 UNDEFERR !  0 UNSEEN !  0 LEFT-CALL !  0 TAKES-LEFT !  0 QUALBAD !  0 CAPREQ !
