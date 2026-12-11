@@ -64,6 +64,14 @@
 \ time, a quotation input above its bool, which its `if` may join with a
 \ reader.
 \
+\ LOOPS. A definition's body may draw a loop, `2 0 do … loop`, `2 0 ?do …
+\ loop`, `begin … QF-F @ until` or `begin QF-F @ while … repeat`, over one or
+\ two quotations of a cell's shape it pushes first, half of those of level 0 a
+\ literal that does drawn facts and may read x. A start may be kept in a cell
+\ before the loop. Each pass keeps or runs, in either order, each value it
+\ starts on, may drop it for another of its shape, and may keep or run that;
+\ after the loop the top value may be kept or run.
+\
 \ THE MODEL. A quotation value is a literal or an opaque value of a type. An
 \ opaque value of `[ ins -- F ]` run with hands does F and requires each hand to
 \ fit its input; a literal run does what its body does with the hands it is
@@ -77,7 +85,8 @@
 \ type's input, then runs the value with it. A record is the value it holds. A
 \ recursive helper runs the arm its count picks, and RECURSE runs its body again
 \ with the hands and the count it is given. Every path runs: both arms of the
-\ `if` and both answers of each QF-PICK2. A program is unsafe when a path stores
+\ `if` and both answers of each QF-PICK2, and each loop one or two passes,
+\ `?do` and `while` none too. A program is unsafe when a path stores
 \ a value into a cell it does not fit or hands a quotation to an opaque value's
 \ input it does not fit; a helper is also unsafe when its body is unsafe run
 \ alone, with do-nothing inputs of its shapes when unsigned and opaque inputs of
@@ -102,7 +111,9 @@
 \ a stale value, and one it rejects E-LOCAL-ESCAPE lets a reader escape,
 \ unless it may join a reader with a body's input at a branch's join while
 \ BRANCH-JOINS is false, or at a type-variable join (QF-PICK2) while
-\ PICK-JOINS is false. P2: a program and its reordered
+\ PICK-JOINS is false, and one it rejects E-LOOP-CARRIED has a loop's pass that
+\ keeps the value it starts on and carries another, or that keeps or hands on a
+\ value that does not fit. P2: a program and its reordered
 \ form get one answer: `if A else B then` against `0= if B else A then`;
 \ `x y QF-PICK2` against `y x swap QF-PICK2`; two stores of values on the stack
 \ made in the other order; a helper's two inputs passed the other way, its body
@@ -283,6 +294,7 @@ variable SHAPES-N
 24 constant K-NEST     \ a: its tail (NT-); b: QF-W's count; c: the twins (TWINS-OF)
 25 constant K-READ     \ a: 0 reads the local x with `x drop`, 1 with `x .`
 26 constant K-CATCH    \ a: the caught body, or a runner's type; b: what follows (CF-); c: what is caught (CK-)
+27 constant K-LOOP     \ a: a pass's body; b: its form (LOOP+) plus 4 times the values it carries
 
 0 constant CK-KEEP     \ a literal that keeps the stack's shape
 1 constant CK-RESHAPE  \ one that leaves a value
@@ -406,6 +418,8 @@ TYPED-VARIABLE LOCALS-ON bool     \ the definition being drawn declares x
 TYPED-VARIABLE NEXT-LIT bool      \ the next body drawn is a literal's
 TYPED-VARIABLE JOIN-INPUT bool    \ a reader may be joined with a body's input at a branch's join
 TYPED-VARIABLE PICK-INPUT bool    \ a reader may be joined with a body's input at QF-PICK2
+TYPED-VARIABLE LOOP-DRAWN bool    \ the program has a loop
+TYPED-VARIABLE PASS-KEEPS bool    \ a loop's pass keeps the value it starts on, then carries another
 
 : AS-SHAPE ( n n -- n ) {: h:n x:n :}
    x 0< if -1 exit then
@@ -855,6 +869,7 @@ defer GEN-BODY ( n n n n n n n -- n )
    k K-IF =  k K-ZERO = or if a BODY-THROWS?  b BODY-THROWS? or exit then
    k K-NEST = if a NT-RUN2 =  a NT-EXEC = or  a NT-ONE-EXEC = or  a NT-ONE-RUN2 = or exit then
    k K-CATCH = if b 3 and CF-RETHROW = exit then
+   k K-LOOP = if a BODY-THROWS? exit then
    k K-RECUR = if b CF-RETHROW 1+ = exit then
    false ;
 
@@ -897,9 +912,74 @@ THROWS-INSTALL
    k 2 = 0 GS-PICK CELL-SHAPE? 0= and if lvl G-PUSH exit then
    k lvl G-ON-STACK ;
 
+\ Pushes a literal of shape 0 that does the facts f and, in a definition that
+\ declares x, half the time reads it first.
+: FACT-LIT ( n -- ) {: f:n :}
+   CUR-BODY @ {: outer:n :}
+   BODY-NEW {: b:n :}
+   true b B-LIT !  b CUR-BODY !
+   LOCALS-ON @ if 2 PROP:RND% 0= if K-READ 2 PROP:RND% 0 OP+ then then
+   f RENDERS and 0<> if K-RW OP0+ then
+   f PARSES and 0<> if K-RP OP0+ then
+   b BODY-READS b B-READS !  outer CUR-BODY !
+   b 0 LIT-PUSHED ;
+
+\ A value a loop carries: of shape 0, half the time a literal that does drawn facts.
+: LOOP-VALUE ( n -- ) {: s:n :}
+   s 0=  2 PROP:RND% 0<> and if 4 PROP:RND% FACT-LIT exit then
+   s 0 PUSH-SHAPE ;
+
+: KEEP-COPY ( -- ) K-DUP OP0+  0 GS-COPY  G-STORE ;
+: RUN-COPY ( -- ) K-DUP OP0+  0 GS-COPY  0 G-EXEC ;
+: SWAP-TOP ( -- ) K-SWAP OP0+  GS-SWAP ;
+
+\ A pass's work on the value on top.
+: SLOT-PASS ( -- )
+   0 GS-PICK {: s:n :}
+   2 PROP:RND% 0<>  2 PROP:RND% 0<> {: keep:bool run:bool :}
+   2 PROP:RND% 0<> if
+      keep if KEEP-COPY then  run if RUN-COPY then
+   else
+      run if RUN-COPY then  keep if KEEP-COPY then
+   then
+   3 PROP:RND% 0= if exit then
+   keep if true PASS-KEEPS ! then
+   DROP-TOP  s LOOP-VALUE
+   4 PROP:RND% 0= if KEEP-COPY then
+   4 PROP:RND% 0= if RUN-COPY then ;
+
+\ Pushes a loop's start, kept in a cell one time in three.
+: LOOP-START ( -- )
+   2 PROP:RND% 0= if 0 else 3 PROP:RND% then LOOP-VALUE
+   3 PROP:RND% 0= if KEEP-COPY then ;
+
+\ The checker knows a value a loop carries as any quotation, which may throw.
+: CARRIED-SLOTS ( n -- ) 0 ?do true i GS-AT GT !  -1 i GS-AT GO ! loop ;
+
+: G-LOOP ( -- )
+   true LOOP-DRAWN !
+   3 PROP:RND% 0= if 2 else 1 then {: slots:n :}
+   slots 0 ?do LOOP-START loop
+   0 GV-PICK  slots 2 = if 1 GV-PICK else -1 then {: v0:n v1:n :}
+   slots CARRIED-SLOTS
+   CUR-BODY @ {: outer:n :}
+   BODY-NEW CUR-BODY !
+   slots 1 = if SLOT-PASS else
+      2 PROP:RND% 0<> if SLOT-PASS SWAP-TOP SLOT-PASS SWAP-TOP
+      else SWAP-TOP SLOT-PASS SWAP-TOP SLOT-PASS then
+   then
+   CUR-BODY @ {: b:n :}  outer CUR-BODY !
+   K-LOOP b  4 PROP:RND% slots 2 lshift or  OP+
+   v0 0 GV-PICK false UNION  GS-N @ 1- GV !
+   slots 2 = if v1 1 GV-PICK false UNION  GS-N @ 2 - GV ! then
+   slots CARRIED-SLOTS
+   3 PROP:RND% {: k:n :}
+   k 0= if G-STORE then  k 1 = if 0 G-EXEC then ;
+
 : GEN-OP ( n -- ) {: lvl:n :}
    GS-DEPTH 5 >= if lvl CONSUME-TOP exit then
    lvl IF-OK? if 3 PROP:RND% 0= if lvl G-IF exit then then
+   lvl 0=  GS-DEPTH 3 < and if 6 PROP:RND% 0= if G-LOOP exit then then
    21 PROP:RND% {: k:n :}
    k 20 = if lvl G-CATCH exit then
    k 19 = if lvl G-NEST exit then
@@ -1221,6 +1301,7 @@ GEN-INSTALL
 : GEN-PROGRAM ( -- )
    AST-RESET  0 VARS-N !  0 GS-N !  0 GS-BASE !  false BOOL-LIVE !
    false LOCALS-ON !  false NEXT-LIT !  false JOIN-INPUT !  false PICK-INPUT !  false Z-LOCALS !  -1 Z-IN !
+   false LOOP-DRAWN !  false PASS-KEEPS !
    0 HELPERS-N !  NO-LEAD LEAD !  1 PROGRAMS +!
    begin
       HELPERS-N @ 0= REC-FIRST @ and if true else
@@ -1256,6 +1337,7 @@ variable FACTS-USED
 TYPED-VARIABLE PICK-USED bool
 TYPED-VARIABLE W-USED bool
 TYPED-VARIABLE RUN2-USED bool
+TYPED-VARIABLE FLAG-USED bool     \ QF-F, the flag of `until` and `while`
 variable WIDTHS-USED              \ bit 3 * family + width
 
 \ The type of level lvl that every value of its shape fits: an input does no
@@ -1293,6 +1375,7 @@ variable WIDTHS-USED              \ bit 3 * family + width
    then
    k K-RUN = if op OP-A @ USE-RUNNER then
    k K-APPLY = if true op OP-A @ APPLY-USED ! then
+   k K-LOOP =  op OP-B @ 3 and 2 >= and if true FLAG-USED ! then
    k K-CATCH = if
       op OP-C @ CK-RUNNER = if op OP-A @ USE-RUNNER then
       op OP-B @ 3 and CF-STORE = if true op OP-B @ 2 rshift CELL-USED ! then
@@ -1306,7 +1389,7 @@ variable WIDTHS-USED              \ bit 3 * family + width
       false i CELL-USED !  false i FIELD-USED !  false i RUNNER-USED !  false i APPLY-USED !
    loop
    3 0 ?do false i EX-USED ! loop
-   0 FACTS-USED !  false PICK-USED !  false W-USED !  false RUN2-USED !  0 WIDTHS-USED !
+   0 FACTS-USED !  false PICK-USED !  false W-USED !  false RUN2-USED !  false FLAG-USED !  0 WIDTHS-USED !
    OPS-N @ DRAWN-OPS @ ?do i MARK-OP loop ;
 
 : FACT-LIT+ ( n -- ) {: f:n :}
@@ -1370,6 +1453,7 @@ variable WIDTHS-USED              \ bit 3 * family + width
    ANY-BOX? if s" STRUCTURE qfbox<a> FIELD v a ;STRUCTURE" T+ SEP+ then
    ANY-FIELD? if s" STRUCTURE qfrec<a> DERIVE addr FIELD v a ;STRUCTURE" T+ SEP+ then
    RUN-FORM @ BY-HELPER = if s" : QF-ID ;" T+ SEP+ then
+   FLAG-USED @ if s" TYPED-VARIABLE QF-F bool" T+ SEP+ then
    256 0 ?do i CELL-USED @ if i CELL-DECL+ then loop
    256 0 ?do i FIELD-USED @ if i FIELD-DECL+ then loop
    256 0 ?do i RUNNER-USED @ if i RUNNER-DECL+ then loop
@@ -1526,6 +1610,18 @@ defer BODY+ ( n -- )
    tail NT-RUN2 = if s" over QF-W QF-RUN2 " T+ then
    tail NT-EXEC = if s" over QF-W " T+ 0 EXEC+ then ;
 
+\ Forms 0 to 3: `do`, `?do`, `begin until` and `begin while repeat`.
+: LOOP+ ( n -- ) {: op:n :}
+   op OP-B @ 3 and {: form:n :}
+   form 0= if s" 2 0 do " T+ then
+   form 1 = if s" 2 0 ?do " T+ then
+   form 2 = if s" begin " T+ then
+   form 3 = if s" begin QF-F @ while " T+ then
+   op OP-A @ BODY+
+   form 2 < if s" loop " T+ then
+   form 2 = if s" QF-F @ until " T+ then
+   form 3 = if s" repeat " T+ then ;
+
 : OP-TEXT+ ( n -- ) {: op:n :}
    op OP-A @ {: a:n :}
    op OP-KIND @ case
@@ -1557,6 +1653,7 @@ defer BODY+ ( n -- )
       K-UNBOX of a s" QFBOX:UNMAKE " UNDER-OF+ endof
       K-NEST of op NEST+ endof
       K-READ of a 0= if s" x drop " else s" x . " then T+ endof
+      K-LOOP of op LOOP+ endof
       s" drop " T+
    endcase ;
 
@@ -1660,6 +1757,8 @@ TYPED-VARIABLE ESC-ONLY bool      \ judge escapes only: a literal runs alone
 TYPED-VARIABLE QUIET bool         \ note an escape in ESCAPED only: a probe runs
 variable ACTS                     \ definition runs so far
 variable CUR-ACT                  \ the running definition's run
+variable PASS                     \ the running loop's pass from 1, 0 none
+TYPED-VARIABLE CARRIED bool       \ a loop's pass keeps or hands on a value that does not fit
 
 \ A literal's value is its body plus 1024 times the run of the definition
 \ that made it.
@@ -1729,12 +1828,14 @@ variable WHY-N
 
 : DID-WHY ( n n n -- ) {: ctx:n t:n eff:n :}
    ESC-ONLY @ QUIET @ or if exit then
+   PASS @ 0 > if true CARRIED ! then
    BROKE? 0= if exit then
    TEXT-N @  ctx t CONTEXT+  s" , a quotation that does" T+ eff FACTS+
    WHY-CLOSE ;
 
 : GOT-WHY ( n n n -- ) {: ctx:n t:n got:n :}
    ESC-ONLY @ QUIET @ or if exit then
+   PASS @ 0 > if true CARRIED ! then
    BROKE? 0= if exit then
    TEXT-N @  ctx t CONTEXT+  s" , one of type " T+ got TYPE+  WHY-CLOSE ;
 
@@ -1893,6 +1994,14 @@ defer RUN-BODY ( n -- )
    f CF-EXEC = if MPOP RUN-VALUE then
    f CF-STORE = if MPOP b 2 rshift 0 FITS then ;
 
+\ Runs a loop of body b one or two passes; a `?do` or `while` (an odd form) may
+\ run none.
+: M-LOOP ( n n -- ) {: b:n form:n :}
+   PASS @ {: outer:n :}  0 PASS !
+   form 1 and 0= if true else CHOOSE 0= then if 1 PASS !  b RUN-BODY then
+   PASS @ 0 > if CHOOSE if 2 PASS !  b RUN-BODY then then
+   outer PASS ! ;
+
 : RUN-OP ( n -- ) {: op:n :}
    op OP-A @ op OP-B @ {: a:n b:n :}
    op OP-KIND @ case
@@ -1919,6 +2028,7 @@ defer RUN-BODY ( n -- )
       K-RECUR of a M-RECUR endof
       K-NEST of a NT-ONE-EXEC >= if MPOP 2drop then endof
       K-CATCH of op M-CATCH endof
+      K-LOOP of a b 3 and M-LOOP endof
    endcase ;
 
 : RUN-BODY-NOW ( n -- )
@@ -1986,7 +2096,7 @@ variable ALONE-LIT
 
 : MODEL-RESET ( -- )
    false STALE !  false UNSAFE !  false TOO-MANY !  0 WHY-N !  false ESCAPED !  0 ACTS !  0 CUR-ACT !
-   false ESC-ONLY !  false QUIET !  -1 PROBE-AT ! ;
+   false ESC-ONLY !  false QUIET !  -1 PROBE-AT !  0 PASS !  false CARRIED ! ;
 
 \ Runs helper h alone, after finding which inputs it may keep.
 : HELPER-RUNS ( n -- ) {: h:n :}
@@ -2216,11 +2326,21 @@ true constant PICK-JOINS
    s" the checker rejected a stale read; the model finds none: " T+ DIAG$ T+
    TEXT from + TEXT-N @ from - >str PROP:FAIL ;
 
-\ P1: an accepted program is safe, and one rejected for an escape or a stale read has one.
+\ P1, for a rejection that names a value a loop carries.
+: LOOP-JUDGED? ( -- bool )
+   ACCEPTED @  CARRIED @ or  PASS-KEEPS @ or if true exit then
+   DIAG$ s" error[E-LOOP-CARRIED]" STR:STARTS-WITH? 0= if true exit then
+   TEXT-N @ {: from:n :}
+   s" the checker rejected a value a loop carries; no pass keeps the value it starts on, and none keeps or hands on one that does not fit: " T+ DIAG$ T+
+   TEXT from + TEXT-N @ from - >str PROP:FAIL ;
+
+\ P1: an accepted program is safe, and one rejected for an escape, a stale read or a
+\ loop's carried value has one.
 : SOUND? ( -- bool )
    GEN-PROGRAM  false RENDER  TEXT$ PROP:NOTE
    MODEL  TOO-MANY @ if true exit then
-   s" P1" ANNOUNCE  ACCEPTS? drop  SAFE-IF-ACCEPTED? drop  ESCAPE-JUDGED? drop  STALE-JUDGED? ;
+   s" P1" ANNOUNCE  ACCEPTS? drop  SAFE-IF-ACCEPTED? drop  ESCAPE-JUDGED? drop  STALE-JUDGED? drop
+   LOOP-JUDGED? ;
 
 \ P2: the program and its variant get one answer.
 : ONE-ANSWER? ( -- bool )
@@ -2328,6 +2448,7 @@ false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
 variable LOCAL-PROGRAMS
 variable ESCAPE-PROGRAMS
 variable CATCH-PROGRAMS
+variable LOOP-PROGRAMS
 
 : ANY-CATCH? ( -- bool )
    OPS-N @ DRAWN-OPS @ ?do
@@ -2344,6 +2465,7 @@ variable CATCH-PROGRAMS
    ANY-LOCALS? if 1 LOCAL-PROGRAMS +! then
    ESCAPED @  TOO-MANY @ 0= and if 1 ESCAPE-PROGRAMS +! then
    ANY-CATCH? if 1 CATCH-PROGRAMS +! then
+   LOOP-DRAWN @ if 1 LOOP-PROGRAMS +! then
    0 TEXT-N !  ANSWER+  false VARIANT !  PROGRAM+
    TEXT-N @ {: len:n :}
    dir T+ s" /q" T+  at 100000 + FMT:INT$ {: d:str :}
@@ -2352,12 +2474,12 @@ variable CATCH-PROGRAMS
 
 : DUMP ( str n n -- ) {: dir:str count:n seed:n :}
    dir FS:MAKE-DIRS  seed PROP:SEED!  true LINES !
-   0 LOCAL-PROGRAMS !  0 ESCAPE-PROGRAMS !  0 CATCH-PROGRAMS !
+   0 LOCAL-PROGRAMS !  0 ESCAPE-PROGRAMS !  0 CATCH-PROGRAMS !  0 LOOP-PROGRAMS !
    count 0 ?do dir i DUMP-ONE loop
    false LINES !
    s" quot-facts: " type count FMT:.INT  s"  programs, " type  LOCAL-PROGRAMS @ FMT:.INT
    s"  declare a local, " type  ESCAPE-PROGRAMS @ FMT:.INT  s"  let a reader escape, " type
-   CATCH-PROGRAMS @ FMT:.INT  s"  catch" type cr ;
+   CATCH-PROGRAMS @ FMT:.INT  s"  catch, " type  LOOP-PROGRAMS @ FMT:.INT  s"  draw a loop" type cr ;
 
 : ARG-N ( n -- n ) {: at:n :}
    at SCRIPT-ARGC >= if
