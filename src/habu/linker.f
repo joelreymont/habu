@@ -5930,6 +5930,7 @@ EXPORT CHECK:DROP-FACTS
 : FORGET-SPACE ( -- )
    FIRST-REC @ RETIRE-IF-TASKS IF EXIT THEN
    FIRST-REC @ CODE-RECLAIM:FLOOR-FROM {: floor:n :}
+   \ UNDO's next step closes the shadow, before any record reuses a cut slot.
    FIRST-REC @ ndict!
    floor TRUNCATE ;
 

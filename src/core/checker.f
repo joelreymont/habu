@@ -20592,6 +20592,7 @@ EXPORT CHECKER-USE:SOURCE-FLOOR
 : CLOSE ( -- )
    0 UNDO
    MARK @ RETIRE-IF-TASKS 0= IF
+      \ The shadow files no routine at MARK or above: nothing is defined while open.
       MARK @ ndict!  REPLAY-SCOPE:CP DATA@ cp!
    THEN
    replay-close
@@ -20779,6 +20780,7 @@ EXPORT CHECKER-RESYNC:MIRROR
    ON @ 0=  nd MARK @ <  or IF EXIT THEN
    logn UNDO
    ndict@ nd > IF nd RETIRE-IF-TASKS ELSE 0 0= 0= THEN {: kept:bool :}
+   \ nd is at least MARK, so as in CLOSE the shadow files no routine past it.
    kept 0= ndict@ nd > and IF nd ndict! THEN
    nd UNPAIR
    kept 0= cp@ cp > and IF cp cp! THEN

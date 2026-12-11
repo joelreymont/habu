@@ -119,3 +119,13 @@ EXPORT KD-LEAF
 EXPORT KD-CALLER
 EXPORT KD-TAIL
 ;package
+
+\ == EXPORT alias filed at a record a checker scope's close cut
+require src/habu/verify-source.f
+package KINDS-FIXTURE
+: KD-SCOPE ( -- )
+   [: s" : KD-SCOPED ( -- n ) 4 ;" VERIFY:SOURCE-BUF-IN-SCOPE ;] CHECK:SCOPED ;
+KD-SCOPE
+public
+EXPORT KD-READ
+;package
