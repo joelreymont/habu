@@ -5,7 +5,8 @@
 \ the MCP Tool object tools/list shows, annotations and _meta included, each
 \ resource, such as an app's ui:// page, with ADD-RESOURCE, each method of its own
 \ with ADD-METHOD and each capability member beside tools and resources with
-\ ADD-CAPABILITY. It authenticates each
+\ ADD-CAPABILITY. RESET forgets all of these, LOG, VISIBLE!'s hook and ORIGIN!'s
+\ origins, so a host that stopped HTTP states them anew before it starts again. It authenticates each
 \ request, validates its Origin (403 when one is present and not allowed) and passes it
 \ to HANDLE; a route guarded by bearer tokens is ROUTES, in mcp-routes.f. HANDLE logs
 \ each message it dispatches, a notification included, as one LOG:INFO line
@@ -56,7 +57,8 @@
 \ and REQUEST-STOP stops the client from another task.
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
 \ method and capability registries, the input schemas each compiled into an arena of
-\ its own kept for the process, and the visibility hook, written before HTTP serves;
+\ its own kept until RESET, the visibility hook and ORIGIN!'s origins, written
+\ before HTTP serves;
 \ and the client table, an entry per open client, read and written under its own lock.
 \ TASK-LOCAL: the record of the message a task answers, made for the
 \ message and given back when it ends.
@@ -118,7 +120,7 @@ package MCP
 public
 -9420 constant E-FIRST
 -9439 constant E-LAST
--9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
+-9421 s" an MCP word ran out of turn: SERVER-INFO!, INSTRUCTIONS!, LOG, ADD-TOOL, ADD-RESOURCE, VISIBLE!, ADD-METHOD, ADD-CAPABILITY, RESET, ORIGIN! or ROUTES while HTTP serves, HANDLE or ANSWER before SERVER-INFO!, a body that does not give its result exactly once, METHOD-PARAMS or METHOD-ERROR outside a method's body before its result, RESULT-META, RESULT-CONTENT or RESULT-ERROR in one, or a client word given a closed client"
    ERROR:FAULT E-STATE
 -9422 s" ADD-TOOL was given a registered name or ADD-RESOURCE a registered uri, compared decoded, ADD-METHOD a method Habu answers or one registered, or ADD-CAPABILITY a member Habu writes or one added"
    ERROR:CODE E-DUPLICATE
@@ -210,6 +212,7 @@ DYNAMIC-BUFFER TOOL-TEXT str                \ the descriptor
 DYNAMIC-BUFFER TOOL-OUTPUT str              \ the descriptor's outputSchema
 DYNAMIC-BUFFER TOOL-WHOLE bool              \ TOOL-OUTPUT's "type" is "object"
 DYNAMIC-BUFFER TOOL-INPUT JSON-SCHEMA:schema \ the descriptor's inputSchema
+DYNAMIC-BUFFER TOOL-ARENA ^ARENA:arena      \ TOOL-INPUT's
 DYNAMIC-BUFFER TOOL-BODY [ str -- ]
 
 \ An entry to each resource, in ADD-RESOURCE order.
@@ -233,6 +236,10 @@ TYPED-VARIABLE VISIBILITY [ str -- bool ]   \ VISIBLE!'s hook
 ' EVERY VISIBILITY !
 
 variable LOGGING                              \ LOG's: nonzero once it ran
+
+\ The origins ORIGIN! (mcp-routes.f) lists, one space apart; made at the first
+\ ORIGIN!, so a built program keeps none.
+TYPED-VARIABLE ORIGINS nullable<VEC:vector<u8>> SCRATCH-ONLY
 
 \ ADD-TOOL's and ADD-RESOURCE's: both run before HTTP serves.
 TYPED-VARIABLE SCHEMA-READER JSON:cursor SCRATCH-ONLY
@@ -985,6 +992,7 @@ TASK:+USER OWN nullable<exchange>
    n TOOL-OUTPUT-RESERVE
    n TOOL-WHOLE-RESERVE
    n TOOL-INPUT-RESERVE
+   n TOOL-ARENA-RESERVE
    n TOOL-BODY-RESERVE ;
 
 : RESOURCES-RESERVE ( n -- )
@@ -1196,7 +1204,7 @@ TASK:+USER OWN nullable<exchange>
    s STR:LEN MEM:BYTES-ALLOC-LEN MEM:ALLOC-SPAN {: name :}
    s name SPAN:COPY  name ;
 
-\ The storage is kept for the process, as the registry is; the descriptor passed SHAPE.
+\ The storage is kept until RESET, as the registry is; the descriptor passed SHAPE.
 : DECODED-MEMBER ( str str [ str -- bool ] -- SPAN:span<u8> )
    {: text:str key:str registered? :}
    text key STRING-AT JSON:READ-SPAN$ STR:LEN {: ru:n :}
@@ -1208,6 +1216,10 @@ TASK:+USER OWN nullable<exchange>
    JSON:READ-CLOSE
    name SPAN:$ registered? execute if name MEM:FREE-SPAN E-DUPLICATE throw then
    name ;
+
+\ A name or uri DECODED-MEMBER gave, given back.
+: FREE-DECODED ( str -- ) {: s:str :}
+   s STR:DATA s STR:LEN SPAN:MAKE MEM:FREE-SPAN ;
 
 
 \ On a content block's open: E-SCHEMA unless it has a string "type" and no
@@ -1670,7 +1682,7 @@ public
 
 
 \ From the next HTTP:START on each message answered writes its LOG lines; it lasts
-\ across STOP. E-STATE while HTTP serves.
+\ across STOP, until RESET. E-STATE while HTTP serves.
 : LOG ( -- )
    HTTP:RUNNING? if E-STATE throw then
    1 LOGGING ! ;
@@ -1706,6 +1718,7 @@ public
       desc idx TOOL-TEXT !
       output idx TOOL-OUTPUT !
       whole idx TOOL-WHOLE !
+      ar idx TOOL-ARENA !
       body idx TOOL-BODY !
       idx 1+ TOOL-COUNT ! ;]
    \ A throw or a halt before the count leaves entry idx on the released
@@ -1806,6 +1819,23 @@ public
    name idx CAPABILITY-NAME !
    value idx CAPABILITY-TEXT !
    idx 1+ CAPABILITY-COUNT ! ;
+
+
+\ Forgets what the host stated: the server info, the instructions, LOG, the
+\ visibility hook, every tool, resource, method and capability member and
+\ ORIGIN!'s origins, giving back what ADD-TOOL, ADD-RESOURCE and ORIGIN! took,
+\ so a host that stopped HTTP states them again, as at load, and starts it
+\ anew. No HANDLE or ANSWER may run meanwhile. E-STATE while HTTP serves.
+: RESET ( -- )
+   HTTP:RUNNING? if E-STATE throw then
+   TOOL-COUNT @ 0 ?do
+      i TOOL-NAME @ FREE-DECODED  i TOOL-ARENA @ ARENA:RELEASE
+   loop
+   RESOURCE-COUNT @ 0 ?do i RESOURCE-URI @ FREE-DECODED loop
+   0 TOOL-COUNT !  0 RESOURCE-COUNT !  0 METHOD-COUNT !  0 CAPABILITY-COUNT !
+   s" " SERVER-NAME !  s" " SERVER-VERSION !  s" " INSTRUCTIONS !
+   0 LOGGING !  ['] EVERY VISIBILITY !
+   ORIGINS DROP-VEC ;
 
 
 \ Answers one MCP request whose authentication and Origin the host has checked.

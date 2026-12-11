@@ -3,8 +3,9 @@
 \ of no token, the 403s of a token of neither kind and of an Origin unlisted,
 \ null, several, or spelled past, short of or across listed ones, with a token
 \ and without, a listed Origin's call, the metadata answered at METADATA!'s
-\ path and at the well-known one, GET of /mcp, what ORIGIN! and ROUTES reject,
-\ and, started again, the metadata of a resource with no path.
+\ path and at the well-known one, GET of /mcp, what ORIGIN!, ROUTES and RESET
+\ reject, started again, the metadata of a resource with no path, and, after
+\ RESET, its tool added again and an origin not stated again rejected.
 \ Run: bin/hb --load src/lib/net/mcp-routes-test.f
 
 require src/lib/test/assert.f
@@ -254,7 +255,9 @@ variable CALLS                      \ requests the quotation was given
    s" ORIGIN! while HTTP serves throws E-STATE" T-LABEL
    [: s" https://late.example" MCP:ORIGIN! ;] MCP:E-STATE TTHROWSQ
    s" ROUTES while HTTP serves throws E-STATE" T-LABEL
-   ['] ADD-ROUTES MCP:E-STATE TTHROWSQ ;
+   ['] ADD-ROUTES MCP:E-STATE TTHROWSQ
+   s" RESET while HTTP serves throws E-STATE" T-LABEL
+   ['] MCP:RESET MCP:E-STATE TTHROWSQ ;
 
 \ Learns a port, which the key set's URL then names: ISSUER! is rejected while
 \ HTTP serves.
@@ -290,8 +293,25 @@ variable CALLS                      \ requests the quotation was given
    SERVING-CASES CALLERS ORIGIN-CASES GETS
    HTTP:STOP ;
 
+\ Stopped, the host forgets what it stated and states it again, one origin
+\ fewer, as a host that starts again in the same process does.
+: RESET-CASES ( -- )
+   MCP:RESET
+   s" mcp-routes-test" s" 1.0" MCP:SERVER-INFO!
+   s" after RESET a tool added before is added again" T-LABEL
+   ['] ADD-WHO catch 0 T=
+   s" https://chat.example" MCP:ORIGIN!
+   s" https://mcp.example/.well-known/oauth-protected-resource/mcp" STATE
+   s" after RESET the origin stated again is answered" T-LABEL
+   FRESH PERSON
+   MCP-OPEN BEARING s" Origin: https://chat.example" ADD POST CALLED
+   s" after RESET an origin not stated again is 403 origin_rejected" T-LABEL
+   [: s" Origin: https://app.example:8443" ADD ;] ORIGIN-REJECTED
+   HTTP:STOP ;
+
 T-RESET
 SERVE-CASES
+RESET-CASES
 T-REPORT
 
 ;package

@@ -4,8 +4,8 @@
 \ BEARER:APP! for each app that may call as itself and ORIGIN! for each origin
 \ whose pages may call, then gives ROUTES the quotation that calls HANDLE in
 \ the host's own context.
-\ STORAGE CLASS. PROCESS-WIDE: the origins and the quotation, written before
-\ HTTP serves.
+\ STORAGE CLASS. PROCESS-WIDE: the quotation, written before HTTP serves; the
+\ origins ORIGIN! lists are mcp.f's, which RESET forgets.
 
 require src/lib/string.f
 require src/lib/heap.f
@@ -25,24 +25,12 @@ private
 EXPORT BEARER:WORD-FROM?
 EXPORT BEARER:WORD+
 
-\ The origins ORIGIN! lists, one space apart; made at the first ORIGIN!, so a
-\ built program keeps none.
-TYPED-VARIABLE ORIGINS nullable<VEC:vector<u8>> SCRATCH-ONLY
-
 TYPED-VARIABLE ROUTE-BODY [ HTTP:request HTTP:response -- ] SCRATCH-ONLY
 
 : ORIGINS$ ( -- str )
    ORIGINS @ MATCH nullable
       none OF s" " ENDOF
       some OF VEC:BYTES ENDOF
-   ;MATCH ;
-
-: ORIGINS-VEC ( -- ^VEC:vector<u8> )
-   ORIGINS @ MATCH nullable
-      none OF
-         HEAP:ALLOCATOR 0 [type] u8 VEC:NEW dup NULLABLE:SOME ORIGINS !
-      ENDOF
-      some OF ENDOF
    ;MATCH ;
 
 : ORIGIN-ERROR ( str -- )
@@ -87,7 +75,7 @@ public
    {: origin:str :}
    HTTP:RUNNING? if E-STATE throw then
    origin URI:ORIGIN? 0= if origin ORIGIN-ERROR then
-   origin ORIGINS-VEC WORD+ ;
+   origin ORIGINS MADE-VEC WORD+ ;
 
 
 \ Adds the POST route of /mcp and BEARER:METADATA-ROUTES. A request with no
