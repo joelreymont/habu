@@ -3572,55 +3572,6 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    then
    work mark ARENA:CUT to count - ;
 
-\ Appends key b's value, facing o: by +NATIVE-OF where o is native and b
-\ generic, else as it is.
-: +MEMBER-KEY ( ^plan ^rel ^binding ^binding -- )
-   {: plan v:^ b:^ o:^ :}
-   plan b o MEET-FORM MATCH meet-case
-      none OF ENDOF
-      one OF ENDOF
-      keyed OF 2drop 2drop ENDOF
-      spreads OF 2drop ENDOF
-      native OF {: x:^ y:^ :}
-         b y = if plan v x BINDING-SHAPE @ b +NATIVE-OF exit then
-      ENDOF
-      plain OF 2drop ENDOF
-   ;MATCH v b +BINDING ;
-
-\ Appends, comma-separated, the keys of g's aliased columns gs, those r's
-\ bindings bs bind: r's values, or with own gs's.
-: +MEMBER-KEYS ( ^plan ^rel ^VEC:vector<binding> ^VEC:vector<binding> bool
-      -- )
-   {: plan v:^ bs:^ gs:^ own:bool :}
-   true gs VEC:COUNT 0 ?do
-      gs i VEC:AT {: o:^ :}
-      bs o BINDING-VAR @ FIND-VAR {: k:n :}
-      k -1 > if
-         0= if v s" , " +SQL then false
-         bs k VEC:AT {: b:^ :}
-         own if plan v o b +MEMBER-KEY else plan v b o +MEMBER-KEY then
-      then
-   loop drop ;
-
-\ Whether each key's pair, r's binding in bs and g's column in gs, meets as
-\ two values.
-: KEYS-PLAIN? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
-   {: plan bs:^ gs:^ :}
-   gs VEC:COUNT 0 ?do
-      gs i VEC:AT {: o:^ :}
-      bs o BINDING-VAR @ FIND-VAR {: k:n :}
-      k -1 > if
-         plan bs k VEC:AT o MEET-FORM MATCH meet-case
-            none OF false ENDOF
-            one OF false ENDOF
-            keyed OF 2drop 2drop false ENDOF
-            spreads OF 2drop false ENDOF
-            native OF 2drop true ENDOF
-            plain OF 2drop true ENDOF
-         ;MATCH 0= if false unloop exit then
-      then
-   loop true ;
-
 \ The group FILTERs reading a column of gs that bs does not bind, in the
 \ work arena, taken out of GROUP-FILTERS.
 : MOVED-FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>

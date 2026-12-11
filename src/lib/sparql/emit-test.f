@@ -4384,7 +4384,7 @@ private
    s" a walk in an EXISTS reading no outer binding writes its WITH at the statement's" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER NOT EXISTS { <urn:c> <urn:p:1>+ ?z . ?o <urn:p:2> ?z } }"
    src al PAIR-SQL
-   s" WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t5.o AS b FROM t.facts AS t5 WHERE t5.s = t.id($1) AND t5.o IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t7.v0),$4,t.term(t7.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE NOT EXISTS (SELECT 1 FROM t.facts AS t2 CROSS JOIN (SELECT e AS v2 FROM t3w) AS t6 WHERE t2.s = t1.o AND t2.o = t6.v2 OFFSET 0) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t5.o AS b FROM t.facts AS t5 WHERE t5.s = t.id($1) AND t5.o IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t7.v0),$4,t.term(t7.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE NOT EXISTS (SELECT 1 FROM t.facts AS t2 WHERE t2.s = t1.o AND (t2.o) IN (SELECT t6.v2 FROM (SELECT e AS v2 FROM t3w) AS t6) IS TRUE AND t2.o IS NOT NULL OFFSET 0) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a rest walk in an EXISTS whose rest reads no outer row writes its WITH at the statement's" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z FILTER(?z = ?o) } }"
@@ -4423,6 +4423,15 @@ private
    sql VEC:BYTES {: once:str :}
    once s" WITH RECURSIVE" STR:COUNT-SUB 1 T=
    once s" (WITH RECURSIVE" STR:COUNT-SUB 0 T=
+   s" that walk is tested by one IN, which takes its VALUES in" T-LABEL
+   once s" ) IS TRUE" STR:COUNT-SUB 1 T=
+   once s" (VALUES" STR:COUNT-SUB 1 T=
+   s" a walk from a VALUES whose seed is read after it is joined" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { VALUES ?m { <urn:n:4> <urn:n:3> } ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z FILTER(?z != ?m) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: read:str :}
+   read s"  IS TRUE" STR:COUNT-SUB 0 T=
+   read s" (VALUES" STR:COUNT-SUB 2 T=
    s" a walk from each seed is fenced" T-LABEL
    s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z } }"
    store sql HEAVY-COMPILE drop TTRUE

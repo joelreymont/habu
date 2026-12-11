@@ -1781,6 +1781,97 @@ STRUCTURE term-list DERIVE addr
    plan NEW-SQL {: t:^ :} t s" (" +TEXT plan t r +SELECT t s"  OFFSET 0)" +TEXT
    plan t r RELATION-BINDINGS @ r next RETABLED  was plan PLAN-TEXTS ! ;
 
+\ The walk's VALUES item where it is not folded yet, else NULL-PTR.
+: SEED-ITEM ( ^VEC:vector<item> ^walk -- ^item )
+   {: items:^ w:^ :}
+   w WALK-VALUES @ {: node:n :}
+   node 0= if NULL-PTR exit then
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: x:^ :}
+      x ITEM-NODE @ node = x ITEM-FOLDED @ 0= and if x unloop exit then
+   loop NULL-PTR ;
+
+\ Whether r binds always each variable of cols it binds, one at least.
+: KEYED? ( ^plan ^VEC:vector<binding> ^relation -- bool )
+   {: plan cols:^ r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   false cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      bs var FIND-VAR -1 > if
+         plan bs var BINDS-ALWAYS? 0= if drop false unloop exit then
+         drop true
+      then
+   loop ;
+
+\ Whether a variable of cols that r does not bind is LIVE?.
+: READ-NEW? ( ^plan ^VEC:vector<binding> ^relation -- bool )
+   {: plan cols:^ r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      bs var FIND-VAR 0< if plan var LIVE? if true unloop exit then then
+   loop false ;
+
+\ Whether a column of VALUES item x but the seed's is bound in r or LIVE?.
+: VALUES-HELD? ( ^plan ^item ^relation n -- bool )
+   {: plan x:^ r:^ seed:n :}
+   x ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: xs:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   xs VEC:COUNT 0 ?do
+      xs i VEC:AT BINDING-VAR @ {: var:n :}
+      var seed <> if
+         bs var FIND-VAR -1 > plan var LIVE? or if true unloop exit then
+      then
+   loop false ;
+
+\ Whether, once walk item it folds, nothing reads a variable of cols that r
+\ does not bind, nor VALUES-HELD? holds of x, the walk's unfolded VALUES item
+\ or NULL-PTR. x holds every seed the walk answers, so the test stands for
+\ x, which is folded while this is asked and stays folded where it holds.
+: UNREAD? ( ^plan ^item ^VEC:vector<binding> ^relation ^item n -- bool )
+   {: plan it:^ cols:^ r:^ x:^ seed:n :}
+   x NULL-PTR <> {: absorb:bool :}
+   absorb if true x ITEM-FOLDED ! then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it NEEDED
+   plan cols r READ-NEW?  absorb if plan x r seed VALUES-HELD? or then 0=
+   work mark ARENA:CUT
+   dup 0= absorb and if false x ITEM-FOLDED ! then ;
+
+\ Whether TEST-ANSWER tests the walk's answer, of columns cols: in an EXISTS
+\ or MINUS, seeded by constants or a VALUES, and reading no outer variable,
+\ so it answers alike for each outer row; each column a KEYED? one that
+\ KEYS-PLAIN? holds of, or UNREAD?.
+: TESTED? ( ^plan ^VEC:vector<item> ^item ^walk ^VEC:vector<binding>
+      ^relation -- bool )
+   {: plan items:^ it:^ w:^ cols:^ r:^ :}
+   plan EXISTS-ONLY? 0= if false exit then
+   w WALK-VALUES @ 0= plan TREE w WALK-SEED @ VARIABLE? and
+   if false exit then
+   plan cols OUTER-BINDS? if false exit then
+   plan r RELATION-BINDINGS @ cols KEYS-PLAIN? 0= if false exit then
+   plan cols r KEYED? 0= if false exit then
+   plan w WALK-SEED @ FOUND-VAR {: seed:n :}
+   plan it cols r items w SEED-ITEM seed UNREAD? ;
+
+\ Tests the walk's answer t, of columns cols, in r's WHERE by `(keys) IN
+\ (SELECT keys FROM t) IS TRUE`. Joined, each outer row scans the closure
+\ to its first match; the IN reads it once, hashed where PostgreSQL's
+\ estimate of it fits its hash memory. IS TRUE keeps PostgreSQL from
+\ pulling the IN up into a join that scans it per row again.
+: TEST-ANSWER ( ^plan ^rel ^VEC:vector<binding> ^relation -- )
+   {: plan t:^ cols:^ r:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan NEXT-ALIAS {: alias:str :} plan alias cols ALIASED {: gs:^ :}
+   plan NEW-SQL {: body:^ :}
+   body s" (SELECT " +SQL plan body bs gs true +MEMBER-KEYS
+   body s"  FROM " +SQL t body alias +AS-OF body s" )" +SQL
+   plan NEW-SQL {: v:^ :}
+   v s" (" +SQL plan v bs gs false +MEMBER-KEYS v s" ) IN " +SQL
+   v body +REL v s"  IS TRUE" +SQL plan r RELATION-WHERE @ v +CONDITION
+   plan r plan bs cols SETTLED FORGET-ALL ;
+
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables it settles.
 : JOIN-WALK ( ^plan ^VEC:vector<item> n n ^relation ^region -- ^region )
@@ -1823,6 +1914,7 @@ STRUCTURE term-list DERIVE addr
    own w WALK-SHARED @ and if plan w KEEP-WALK then
    outer plan PLAN-GRAPH !
    plan w ANSWER {: t:^ cols:^ :}
+   plan items it w cols r TESTED? if plan t cols r TEST-ANSWER next exit then
    plan t cols SUBSTITUTED {: a:^ :}
    plan a false cols 1 r 0 NULL-PTR JOIN-TABLE drop next ;
 
