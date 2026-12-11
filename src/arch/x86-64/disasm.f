@@ -555,6 +555,9 @@ variable DQUIET  variable DSEG
    DOP @ $1AE = if
       PLAIN-PREFIX MODRM DREG @ 6 <> DRM @ 0 <> or DMOD @ 3 <> or if UNKNOWN then
       s" mfence" OUT true exit then
+   DOP @ $11F = if
+      INT-PREFIX MODRM DREG @ 0<> if UNKNOWN then
+      s" nop" OUT GAP WIDTH RM. true exit then
    DOP @ $180 >= DOP @ $18F <= and if COND-BRANCH true exit then
    DOP @ $190 >= DOP @ $19F <= and if
       INT-PREFIX MODRM DREG @ 0<> if UNKNOWN then

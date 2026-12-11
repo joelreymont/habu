@@ -172,15 +172,15 @@ private
    [: FS-ADD 9 >str $6000 X64DIS:DIS1 drop ;] X64DIS:E-UNKNOWN TTHROWSQ
    [: FS-REG 4 >str $6000 X64DIS:DIS1 drop ;] X64DIS:E-UNKNOWN TTHROWSQ ;
 
-\ A buffer element access lowers in its caller: the stride's multiply, no call.
+\ A buffer element access lowers in its caller: the stride's shift, no call.
 : CHECK-ELEMENTS ( -- )
    [: s" DUMP-TB@" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    s" typed element access" GE-EXPECT-OK
-   s" imul" s" typed element stride" GE-EXPECT-OUT-HAS
+   s" shl rcx, 0x3" s" typed element stride" GE-EXPECT-OUT-HAS
    s" call" s" typed element without a call" GE-EXPECT-OUT-LACKS
    [: s" DUMP-DB@" CODE-DUMP:FIND-XT CODE-DUMP:DECODE ;] GE-CAPTURE-ACTION
    s" movable element access" GE-EXPECT-OK
-   s" imul" s" movable element stride" GE-EXPECT-OUT-HAS
+   s" shl rcx, 0x3" s" movable element stride" GE-EXPECT-OUT-HAS
    s" call" s" movable element without a call" GE-EXPECT-OUT-LACKS ;
 
 \ The code of the word named s loads an xmm register and moves none into one.
