@@ -312,8 +312,8 @@ private
    state query QUERY-AGGREGATES 0<> state query GROUP-BY-NODE 0= and ;
 
 \ r's solutions projected to names, a derived table in frame into, sorted and
-\ sliced, with its tables, whether it is a subquery and its keys, its columns
-\ where read; native where native.
+\ sliced, with its tables, whether PostgreSQL scans it whole and its keys,
+\ its columns where read; native where native.
 : SELECTED ( ^plan n ^relation n nullable<VEC:vector<^item>> ^VEC:vector<n>
       bool -- ^rel ^VEC:vector<binding> n bool ^VEC:vector<order-key> )
    {: plan query:n r:^ into:n late names:^ read:bool :}
@@ -345,12 +345,11 @@ private
    plan query t SLICE-SQL
    t s" )" +SQL
    \ PostgreSQL pulls the table up unless it is distinct, sorts or slices;
-   \ pulled up, a group or subquery that is d's one FROM item stays one.
+   \ pulled up, a group or a FROM item of d it scans whole stays so.
    keys VEC:COUNT 0<> distinct or plan TREE query SLICED? or {: apart:bool :}
    apart if 1 else d RELATION-TABLES @ then {: tables:n :}
-   plan query GROUPS? d RELATION-SUBQUERY? or d RELATION-JOINED? 0= and
-   apart or {: subquery:bool :}
-   t cols tables subquery keys ;
+   apart plan query GROUPS? or d RELATION-WHOLE? or {: whole:bool :}
+   t cols tables whole keys ;
 
 \ Each binding of cols becomes, in place, its column of the projection under
 \ alias: its value alone where no late item joins it after the slice.
@@ -496,13 +495,13 @@ private
    1 plan PLAN-SERIAL +! plan PLAN-SERIAL @ plan PLAN-FRAME !
    plan EDGE-SELECT query NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
    plan query plan query SOLUTIONS outer NULLABLE:NONE plan query NAMES false
-      SELECTED drop {: t:^ cols:^ tables:n subquery:bool :}
+      SELECTED drop {: t:^ cols:^ tables:n entire:bool :}
    plan TREE query SLICED? if plan t cols SLICE-TABLE else t then {: table:^ :}
    plan POP-LEVEL  whole plan PLAN-WHOLE !
    outer plan PLAN-FRAME ! scope plan PLAN-SCOPE !
    out plan PLAN-OUT ! as plan PLAN-AGGREGATES !
    plan items query plan table cols SUBSTITUTED cols tables false
-   CHILD-ITEM  subquery items dup VEC:COUNT 1- VEC:AT ITEM-SUBQUERY !
+   CHILD-ITEM  entire items dup VEC:COUNT 1- VEC:AT ITEM-WHOLE !
    plan items was added plan query PLAIN-SELECT? +TABLE-READS ;
 
 \ The query's text, which the statement writes after the plan's CTEs.

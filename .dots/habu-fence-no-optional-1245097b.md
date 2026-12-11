@@ -1,9 +1,9 @@
 ---
-title: Fence no OPTIONAL PostgreSQL plans apart
+title: Fence no union OPTIONAL probed per row
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-11T06:03:19.429892+01:00"
 ---
 
-Problem: d5feadfa keeps only sub-SELECT OPTIONALs (grouped, distinct, sorted, sliced; ITEM-SUBQUERY, emit-fold.f FENCED-OPTIONAL?) out of a fence. PostgreSQL also plans apart an OPTIONAL whose table is a union with WHERE arms (prepjointree.c is_safe_append_member), a VALUES list, a walk's CTE read or a hoisted CTE read; inside a fence's CROSS JOIN LATERAL such a table may run again for each outer row, as the grouped one did (Tender's whole-project query, 1 s to past 60 s). Acceptance: for each form, an OPTIONAL past WIDEST-WINDOW reads (xs.sh exact counts, uf10) no more rows fenced than joined at its level, or it joins its level; answers equal. Depends: none.
+Problem: an OPTIONAL holding a union past WIDEST-WINDOW is fenced (emit-fold.f FENCED-OPTIONAL?), and inside the fence's CROSS JOIN LATERAL PostgreSQL probes each arm once per outer row. Hunt fapart's ya6 on uf10 (/tmp/carl-fapart/bc on spark) reads 2,000 + 18,622 index fetches in 369 ms fenced against 14,228 + 15 in 216 ms joined at its level, equal answers; ya3 reads equal rows either way. Acceptance: an OPTIONAL holding a union past WIDEST-WINDOW reads (xs.sh exact counts, uf10) no more rows fenced than joined at its level, or it joins its level; answers equal; union families' plan memory not above master's. Depends: none.

@@ -5865,6 +5865,24 @@ private
    a s" t7.o IS NOT NULL LEFT JOIN (SELECT t10.v9 AS v0, (t10.a0) AS v12 FROM (SELECT t9.s AS v9,"
    STR:COUNT-SUB 1 T= ;
 
+\ An OPTIONAL holding a VALUES list or a path whose CTE the statement holds,
+\ past the window, joins its level: a fence's lateral would scan it whole
+\ for each row.
+: TEST-WHOLE-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a VALUES OPTIONAL past the window joins its level" T-LABEL
+   s" SELECT * WHERE { ?x <urn:p0> ?o0 OPTIONAL { ?x <urn:p1> ?o1 } OPTIONAL { ?x <urn:p2> ?o2 } OPTIONAL { ?x <urn:p3> ?o3 } OPTIONAL { ?x <urn:p4> ?o4 } OPTIONAL { ?x <urn:p5> ?o5 } OPTIONAL { ?x <urn:p6> ?o6 } OPTIONAL { ?x <urn:p7> ?o7 } OPTIONAL { VALUES (?x ?k) { (<urn:a> 1) (<urn:b> 2) } } }"
+   STAR-STORE al PAIR-SQL {: a:str :}
+   a s" FROM (SELECT) AS" STR:COUNT-SUB 0 T=
+   a s" t7.o IS NOT NULL LEFT JOIN (SELECT * FROM (VALUES ($8,$9),($10,$11)) AS d(v0,v9)) AS t8 ON"
+   STR:COUNT-SUB 1 T=
+   s" a statement-level path OPTIONAL past the window joins its level" T-LABEL
+   s" SELECT * WHERE { ?x <urn:p0> ?o0 OPTIONAL { ?x <urn:p1> ?o1 } OPTIONAL { ?x <urn:p2> ?o2 } OPTIONAL { ?x <urn:p3> ?o3 } OPTIONAL { ?x <urn:p4> ?o4 } OPTIONAL { ?x <urn:p5> ?o5 } OPTIONAL { ?x <urn:p6> ?o6 } OPTIONAL { ?x <urn:p7> ?o7 } OPTIONAL { ?x <urn:q>+ ?w } }"
+   STAR-STORE al PAIR-SQL {: b:str :}
+   b s" FROM (SELECT) AS" STR:COUNT-SUB 0 T=
+   b s" t7.o IS NOT NULL LEFT JOIN (SELECT k AS v0,e AS v9 FROM t8w) AS t10 ON"
+   STR:COUNT-SUB 1 T= ;
+
 \ By a unique subject: urn:a of t.f, o t.ol's label by oid; urn:t and urn:na
 \ of k.n, urn:na's o t.al's a by aid.
 : KEPT-LOOKUP-STORE ( -- str )
@@ -10422,7 +10440,7 @@ private
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
    [: TEST-STAR-FENCES ;] ARENA:WITH
    [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
-   [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH
+   [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
    [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH
    [: TEST-UNION-NINTH ;] ARENA:WITH [: TEST-KEY-NINTH ;] ARENA:WITH

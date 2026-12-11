@@ -1424,8 +1424,10 @@ STRUCTURE term-list DERIVE addr
    plan PLAN-GRAPH @ {: outer:str :} it ITEM-GRAPH @ plan PLAN-GRAPH !
    plan w SHAREABLE? w WALK-SHARED !
    \ A rest walk's CTEs read the outer row only through nameR, r's text.
+   \ Those the statement's WITH holds a lateral scans whole for each row.
    w WALK-SHARED @ if false
    else w WALK-REST @ if plan items HELD-OUTER? else true then then
+   dup 0= if true r RELATION-WHOLE! then
    if plan PLAN-HOME @ else plan PLAN-CTES @ then w WALK-CTES !
    w WALK-SHARED @ if plan w SHARE else false then 0= if
       plan NEXT-ALIAS w WALK-NAME !

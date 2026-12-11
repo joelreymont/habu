@@ -264,7 +264,7 @@ STRUCTURE leaf DERIVE addr
    ;MATCH to ITEM-FILTERS !
    from ITEM-TABLE @ to ITEM-TABLE ! from ITEM-SUBJECT @ to ITEM-SUBJECT !
    from ITEM-TABLES @ to ITEM-TABLES !
-   from ITEM-SUBQUERY @ to ITEM-SUBQUERY ! ;
+   from ITEM-WHOLE @ to ITEM-WHOLE ! ;
 
 \ A nested group as a derived table, its columns, tables and emptiness, in a
 \ frame ended once the columns are copied out via the work arena.
@@ -1168,7 +1168,7 @@ STRUCTURE leaf DERIVE addr
    then then
    \ PostgreSQL pulls a plain subselect up as it does r's FROM.
    r RELATION-TABLES @ it ITEM-TABLES !
-   r RELATION-SUBQUERY? r RELATION-JOINED? 0= and it ITEM-SUBQUERY !
+   r RELATION-WHOLE? it ITEM-WHOLE !
    filters NULLABLE:SOME it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
@@ -1647,7 +1647,7 @@ STRUCTURE leaf DERIVE addr
       plan items node t cols 1 false CHILD-ITEM
    then work mark ARENA:CUT
    items dup VEC:COUNT 1- VEC:AT {: it:^ :}
-   KIND-VALUES it ITEM-KIND ! ;
+   KIND-VALUES it ITEM-KIND !  true it ITEM-WHOLE ! ;
 
 \ Runs q on x, a variable and its term for each cell of a VALUES in query's
 \ WHERE that PROJECTED-CELLS marks, no UNDEF, whose variable bs lacks.

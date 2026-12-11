@@ -368,9 +368,9 @@ STRUCTURE relation DERIVE addr
    FIELD inside nullable<VEC:vector<inside>>
    FIELD branches nullable<branches>
    \ Bits: 0 empty, 1 joined (from holds more than one FROM item), 2 parens
-   \ (from holds a join no `lookup` made), 3 subquery (from's first FROM item
-   \ is a table PostgreSQL never pulls up); flags, tables and grouped share
-   \ a cell.
+   \ (from holds a join no `lookup` made), 3 whole (from holds a FROM item
+   \ PostgreSQL scans whole for each row a lateral gives it); flags, tables
+   \ and grouped share a cell.
    FIELD flags u8
    \ The FROM items it brings to the level PostgreSQL plans it in, each
    \ piece PostgreSQL pulls up counted by its own, at most 65535.
@@ -438,9 +438,10 @@ STRUCTURE item DERIVE addr
    FIELD fetch u16
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
-   \ A sub-SELECT's or an OPTIONAL's: its table is one PostgreSQL never pulls
-   \ up, a subquery it plans apart.
-   FIELD subquery bool
+   \ Its table is one PostgreSQL scans whole for each row a lateral gives
+   \ it: a subquery it plans apart, a VALUES list, a CTE the statement holds,
+   \ or a join of one.
+   FIELD whole bool
    \ The reads a gate would copy: a derived table's text's, an OPTIONAL's or
    \ a MINUS's group's but the item's own; 0 where the item takes no gate.
    FIELD reads n
@@ -479,8 +480,8 @@ STRUCTURE own-join DERIVE addr
 : RELATION-JOINED! ( bool ^relation -- ) RELATION-FLAGS 2 BYTE-FLAG! ;
 : RELATION-PARENS? ( ^relation -- bool ) RELATION-FLAGS 4 BYTE-FLAG? ;
 : RELATION-PARENS! ( bool ^relation -- ) RELATION-FLAGS 4 BYTE-FLAG! ;
-: RELATION-SUBQUERY? ( ^relation -- bool ) RELATION-FLAGS 8 BYTE-FLAG? ;
-: RELATION-SUBQUERY! ( bool ^relation -- ) RELATION-FLAGS 8 BYTE-FLAG! ;
+: RELATION-WHOLE? ( ^relation -- bool ) RELATION-FLAGS 8 BYTE-FLAG? ;
+: RELATION-WHOLE! ( bool ^relation -- ) RELATION-FLAGS 8 BYTE-FLAG! ;
 
 \ The relation's triple item, lone or unfolded.
 : HELD-ITEM ( ^relation -- nullable<item> )
