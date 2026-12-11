@@ -1231,19 +1231,16 @@ STRUCTURE from-run DERIVE addr
    joined 0= if EDGE-EXISTS EDGE-EQ exit then
    dup EDGE-SEMI EDGE-EQ swap EDGE-MINUS EDGE-EQ or ;
 
-\ Whether the kept EXISTS whose level holds level k, past the semi joins
-\ between, has FACT-BOUND; true where no kept EXISTS holds it.
+\ Whether the nearest kept EXISTS whose level holds level k has FACT-BOUND;
+\ true where none holds it.
 : KEPT-BOUND? ( ^plan n -- bool )
    {: plan k:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
    k 1- begin
       dup 0< if drop true exit then
-      ls over VEC:AT LEVEL-KIND @ {: kind:edge :}
-      kind EDGE-GROUP EDGE-EQ kind EDGE-SEMI EDGE-EQ or
+      ls over VEC:AT LEVEL-KIND @ EDGE-EXISTS EDGE-EQ 0=
    while 1- repeat
-   ls swap VEC:AT {: l:^ :}
-   l LEVEL-KIND @ EDGE-EXISTS EDGE-EQ 0= if true exit then
-   l LEVEL-FACTS @ FACT-BOUND and 0<> ;
+   ls swap VEC:AT LEVEL-FACTS @ FACT-BOUND and 0<> ;
 
 \ A layer over the substitution of the group's always bindings of cols'
 \ variables: a kept level's union folded late meets them in its arms, inside
@@ -1336,12 +1333,14 @@ STRUCTURE from-run DERIVE addr
    \ An arm meeting the outer row stops PostgreSQL joining an EXISTS and is
    \ scanned per row under a MINUS: joined, t's branches meet no substitution.
    plan true EXISTS-LEVEL? {: joined:bool :}
-   \ A semi join scans an arm with a WHERE whole per row, so flat writes its
-   \ WHERE as ok, unless a kept EXISTS lacking FACT-BOUND reprobes it per run.
+   \ A semi join scans an arm with a WHERE whole per row; a kept EXISTS
+   \ lacking FACT-BOUND would reprobe its ok arms per run.
    plan MARKER {: k:n :}
    joined k plan PLAN-LEVELS @ VEC:COUNT 2 - = and if
-      plan TREE dup plan PLAN-LEVELS @ k VEC:AT LEVEL-NODE @ NODE-A@
-      FILTER-CALLS-EXISTS? 0= plan it FUSES? 0= and  plan k KEPT-BOUND? and
+      plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+      l LEVEL-KIND @ EDGE-SEMI EDGE-EQ
+      plan TREE dup l LEVEL-NODE @ NODE-A@ FILTER-CALLS-EXISTS? 0= and
+      plan it FUSES? 0= and  plan k KEPT-BOUND? and
    else false then {: flat:bool :}
    rows flat or {: ok:bool :}
    \ PostgreSQL copies a kept EXISTS's qual into each arm of a union it pulls

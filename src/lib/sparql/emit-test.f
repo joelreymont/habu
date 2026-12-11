@@ -1576,6 +1576,25 @@ private
    text s" FROM f.q AS u) AS t2 WHERE t2.v1 = t1.v1 AND t2.ok)" STR:COUNT-SUB 1 T= ;
 
 \ Under a kept EXISTS whose patterns read no outer binding, a semi join's
+\ union arms keep their WHERE through a sub-SELECT between them.
+: TEST-EXISTS-SEMI-SUBSELECT ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists semi subselect" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s ?o WHERE { ?s <urn:a> ?o FILTER(EXISTS { { SELECT ?m WHERE { ?m <urn:a> ?v FILTER EXISTS { ?m <urn:b> ?v } } } FILTER(?m != ?o) } || ?o = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS ok " STR:COUNT-SUB 0 T= ;
+
+\ A MINUS's union arms keep their WHERE.
+: TEST-MINUS-NO-OK ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" minus no ok" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:b> ?o MINUS { ?o <urn:a> ?z } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS ok " STR:COUNT-SUB 0 T= ;
+
+\ Under a kept EXISTS whose patterns read no outer binding, a semi join's
 \ union arms keep their WHERE; under one reading an outer binding, they test ok.
 : TEST-EXISTS-SEMI-KEPT ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
@@ -2301,6 +2320,8 @@ private
    arena sql TEST-EXISTS-PARTS
    arena sql TEST-EXISTS-ONE-PART
    arena sql TEST-EXISTS-SEMI-OK
+   arena sql TEST-EXISTS-SEMI-SUBSELECT
+   arena sql TEST-MINUS-NO-OK
    arena sql TEST-EXISTS-SEMI-KEPT
    arena sql TEST-EXISTS-PART-KEPT
    arena sql TEST-EXISTS-UNPLACED-KEPT

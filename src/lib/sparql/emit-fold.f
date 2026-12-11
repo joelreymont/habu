@@ -255,11 +255,13 @@
 \ solutions (not in the FILTER of a kept EXISTS, OPTIONAL, unmerged group, UNION
 \ branch, MINUS or walk), its group calls nothing volatile, and its facts
 \ hold: shaped, own, and where it is tested under a semi join, not far. Else
-\ it is kept. A source union of a semi join's own group writes its arms'
-\ WHERE as ok, as a rows union does, where it does not fuse (a fused union
-\ has no ok) and no FILTER of the group calls EXISTS (each pulled-up arm
-\ would copy that test); a nested group's branch testing ok is no append
-\ member. EXISTS-FACTS finds them in one walk of the statement that binds
+\ it is kept. A source union of a semi join's own group, never a MINUS's,
+\ writes its arms' WHERE as ok, as a rows union does, where it does not fuse
+\ (a fused union has no ok), no FILTER of the group calls EXISTS (each
+\ pulled-up arm would copy that test) and the nearest kept EXISTS whose level
+\ holds the semi join's, if any, has a pattern reading a variable bound
+\ outside it; a nested group's branch testing ok is no append member.
+\ EXISTS-FACTS finds them in one walk of the statement that binds
 \ each variable by SPARQL's scope at the depth of the context that binds it
 \ first: the root, a sub-SELECT body, which hides those around it, or an
 \ EXISTS group; past grouping, a query's keys alone are bound, but its
