@@ -521,13 +521,15 @@ STRUCTURE extension DERIVE addr
 : SELECT-RAISES? ( ^plan ^relation -- bool )
    {: plan r:^ :}
    plan TREE {: state :}
-   plan TOP-LEVEL LEVEL-CELL @ begin dup 0<> while
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL plan r RELATION-BINDINGS @ SEEN {: scope:^ :}
+   false plan TOP-LEVEL LEVEL-CELL @ begin over 0= over 0<> and while
       {: list:n :} state list NODE-A@ {: e:n :}
       state e NODE-K N-ALIAS = if
-         plan r state e NODE-A@ RAISES-OVER? if true exit then
+         drop plan scope state e NODE-A@ RAISES?
       then
       state list NODE-B@
-   repeat drop false ;
+   repeat drop work mark ARENA:CUT ;
 
 \ The bindings r has once the unfolded joined items of items before at but
 \ index but (-1 for none) join it, var's always with sure; in the work arena.
@@ -620,8 +622,9 @@ STRUCTURE extension DERIVE addr
    plan TREE {: state :}
    plan TOP-LEVEL LEVEL-ITEMS @ MATCH nullable
       none OF
-         table r twice STAND-AHEAD? plan r SELECT-RAISES? 0= and or
-         if 0 else -1 then INDEXES exit
+         table if 0 INDEXES exit then
+         r twice STAND-AHEAD? 0= if -1 INDEXES exit then
+         plan r SELECT-RAISES? if -1 else 0 then INDEXES exit
       ENDOF
       some OF ENDOF
    ;MATCH {: items:^ :}
