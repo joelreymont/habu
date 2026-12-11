@@ -1197,6 +1197,8 @@ STRUCTURE leaf DERIVE addr
 
 \ The carrier of a chain whose head r folded alone: its trail the head, then
 \ the parts, in the statement's lasting allocator, which no frame copies out.
+\ Its columns, which the enclosing group reads, copy their spreads: a fence
+\ over the chain renames the trail's spreads in place.
 : CARRIER-FIELDS
    ( ^plan n ^relation ^VEC:vector<n> bool ^VEC:vector<item> ^item -- )
    {: plan group:n r:^ filters:^ as-is:bool parts:^ it:^ :}
