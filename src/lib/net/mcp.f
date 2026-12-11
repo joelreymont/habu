@@ -27,8 +27,13 @@
 \ other internals no caller is shown. A tools/call with
 \ params.arguments then writes `req <id> arguments <arguments>` at debug, as sent, and a
 \ tool error and an unread body write `req <id> tool error: <text>` and
-\ `req <id> error <code>: <text>` there: all may hold what an info line must not. A text
-\ past 4096 bytes is cut at a character boundary and followed by ` [<n> B]`, n its length.
+\ `req <id> error <code>: <text>` there: all may hold what an info line must not. A
+\ -32020 reply writes, before its line, `req <id> header mismatch: <header> <sent> vs
+\ <member> <text>` at warn: sent is the header's value between quotes, `absent` or
+\ `given <n> times`; member is the body member the header must match, or method for
+\ an MCP-Protocol-Version repeated, or absent on a method other than initialize; text
+\ is that member's JSON text. A text past 4096 bytes is cut at a character boundary
+\ and followed by ` [<n> B]`, n its length.
 \ ANSWER answers one JSON-RPC message that came by another transport into a vector, as
 \ HANDLE answers a 2026-07-28 request with no transport headers, its log lines included.
 \ VISIBLE! hides a tool from a caller its hook rejects; it does not apply to resources,
@@ -839,6 +844,51 @@ TASK:+USER OWN nullable<exchange>
    ;MATCH ;
 
 
+4096 constant TEXT-MAX    \ the most bytes of one text on a LOG line
+
+\ The text, or its first bytes up to TEXT-MAX cut at a character's start and
+\ then ` [<n> B]`, n its length.
+: TEXT-CUT+ ( str -- )
+   {: s:str :}
+   s STR:LEN TEXT-MAX <= if s LOG:TEXT+ exit then
+   s TEXT-MAX UTF8:FIT {: cut:n :}
+   s STR:DATA cut >str LOG:TEXT+
+   s"  [" LOG:TEXT+  s STR:LEN LOG:INT+  s"  B]" LOG:TEXT+ ;
+
+
+\ `req <id> `, which opens each line under LOG.
+: REQ+ ( str -- )
+   {: id:str :}
+   s" req " LOG:TEXT+  id LOG:TEXT+  s"  " LOG:TEXT+ ;
+
+
+\ The header's value between quotes when the request carries it once, else
+\ `absent` or `given <n> times`.
+: SENT+ ( str -- )
+   {: name:str :}
+   RECORD EXCHANGE-FROM @ {: asked:HTTP:request :}
+   asked name HTTP:HEADER-COUNT-OF {: n:n :}
+   n 0= if s" absent" LOG:TEXT+ exit then
+   n 1 > if
+      s" given " LOG:TEXT+  n LOG:INT+  s"  times" LOG:TEXT+ exit
+   then
+   asked name HTTP:HEADER-OF$ drop
+   S\" \"" LOG:TEXT+  TEXT-CUT+  S\" \"" LOG:TEXT+ ;
+
+\ MISMATCH of the header and the body member's JSON text, and its warn line.
+: MISMATCHED ( str str str -- )
+   {: header:str member:str text:str :}
+   MISMATCH
+   LOGGING @ 0= if exit then
+   LOG:WARN s" mcp" LOG:LINE
+   RECORD EXCHANGE-TO @ HTTP:REQUEST-ID$ REQ+
+   s" header mismatch: " LOG:TEXT+  header LOG:TEXT+
+   s"  " LOG:TEXT+  header SENT+
+   s"  vs " LOG:TEXT+  member LOG:TEXT+
+   s"  " LOG:TEXT+  text TEXT-CUT+
+   LOG:;LINE ;
+
+
 \ A member of params._meta, and whether it is there.
 : META ( str -- str bool )
    {: key:str :}
@@ -855,7 +905,11 @@ TASK:+USER OWN nullable<exchange>
    s" io.modelcontextprotocol/protocolVersion" META 0= if
       drop 400 -32602 s" Protocol version required" BAD false exit
    then
-   version STRING= 0= if MISMATCH false exit then
+   {: given:str :}
+   given version STRING= 0= if
+      s" MCP-Protocol-Version" s" io.modelcontextprotocol/protocolVersion"
+      given MISMATCHED false exit
+   then
    s" io.modelcontextprotocol/clientCapabilities" META
    if OBJECT? else drop false then
    0= if 400 -32602 s" Client capabilities required" BAD false exit then
@@ -872,16 +926,24 @@ TASK:+USER OWN nullable<exchange>
    400 UNSUPPORTED-VERSION s" Unsupported protocol version" BAD false ;
 
 
+\ MISMATCH of an MCP-Protocol-Version repeated, or absent on a method other
+\ than initialize.
+: VERSION-MISMATCH ( -- )
+   s" MCP-Protocol-Version" s" method" METHOD$ MISMATCHED ;
+
+
 \ The era from one MCP-Protocol-Version: 2026-07-28 also requires MODERN?;
 \ 2025-11-25, or no header on initialize, is the legacy lifecycle
 \ (https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle).
 : VERSION? ( HTTP:request -- bool )
    {: asked:HTTP:request :}
-   asked s" MCP-Protocol-Version" HTTP:HEADER-COUNT-OF 1 > if MISMATCH false exit then
+   asked s" MCP-Protocol-Version" HTTP:HEADER-COUNT-OF 1 > if
+      VERSION-MISMATCH false exit
+   then
    asked s" MCP-Protocol-Version" HEADER$ if ERA? exit then
    drop
    s" initialize" METHOD= if LEGACY RECORD EXCHANGE-ERA ! true exit then
-   MISMATCH false ;
+   VERSION-MISMATCH false ;
 
 
 \ An Mcp-Name value, decoded into the message's record when it is =?base64?...?=.
@@ -914,22 +976,26 @@ TASK:+USER OWN nullable<exchange>
    then
    {: name:str :}
    name KIND JSON:T-STR <> if 400 -32602 invalid BAD false exit then
-   asked s" Mcp-Name" HEADER$ 0= if drop MISMATCH false exit then
+   asked s" Mcp-Name" HEADER$ 0= if
+      drop s" Mcp-Name" key name MISMATCHED false exit
+   then
    [: DECODED-NAME$ ;] catch {: code:n :}
    code 0<> if
       code NAME-FAULT? 0= if code throw then
-      drop MISMATCH false exit
+      drop s" Mcp-Name" key name MISMATCHED false exit
    then
-   name swap STRING= dup 0= if MISMATCH then ;
+   name swap STRING= dup 0= if s" Mcp-Name" key name MISMATCHED then ;
 
+
+: METHOD-MISMATCH ( -- ) s" Mcp-Method" s" method" METHOD$ MISMATCHED ;
 
 \ The modern era's Mcp-Method names the body's method, -32020 otherwise; a
 \ tools/call's Mcp-Name names params.name, a resources/read's params.uri.
 : HEADERS? ( HTTP:request -- bool )
    {: asked:HTTP:request :}
    LEGACY? if true exit then
-   asked s" Mcp-Method" HEADER$ 0= if drop MISMATCH false exit then
-   METHOD$ swap STRING= 0= if MISMATCH false exit then
+   asked s" Mcp-Method" HEADER$ 0= if drop METHOD-MISMATCH false exit then
+   METHOD$ swap STRING= 0= if METHOD-MISMATCH false exit then
    s" tools/call" METHOD= if
       asked s" name" s" Tool name required" s" Invalid tool name" NAME-HEADER? exit
    then
@@ -1393,18 +1459,6 @@ TASK:+USER OWN nullable<exchange>
    ;MATCH ;
 
 
-4096 constant TEXT-MAX    \ the most bytes of one text on a LOG line
-
-\ The text, or its first bytes up to TEXT-MAX cut at a character's start and
-\ then ` [<n> B]`, n its length.
-: TEXT-CUT+ ( str -- )
-   {: s:str :}
-   s STR:LEN TEXT-MAX <= if s LOG:TEXT+ exit then
-   s TEXT-MAX UTF8:FIT {: cut:n :}
-   s STR:DATA cut >str LOG:TEXT+
-   s"  [" LOG:TEXT+  s STR:LEN LOG:INT+  s"  B]" LOG:TEXT+ ;
-
-
 \ The params member that names what the method acts on; empty for none.
 : TARGET-KEY$ ( -- str )
    s" tools/call" METHOD= if s" name" exit then
@@ -1491,11 +1545,6 @@ TASK:+USER OWN nullable<exchange>
       REPLY+  ERROR? QUOTES? 0= and if WHY+ then exit
    then
    s" notified" LOG:TEXT+ ;
-
-\ `req <id> `, which opens each line under LOG.
-: REQ+ ( str -- )
-   {: id:str :}
-   s" req " LOG:TEXT+  id LOG:TEXT+  s"  " LOG:TEXT+ ;
 
 \ A tools/call's params.arguments as sent, when params is an object that has
 \ them, under the id text.

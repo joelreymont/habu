@@ -24,7 +24,9 @@
 \ tools/call and a resources/read log, without arguments, and, after MCP:LOG, each
 \ message's line after its answer with its outcome and no arguments, a method's error
 \ with its message, a body's throw with the reason it stated, a path, which its -32603
-\ message, the code with its declared name and text, does not hold; this file run as
+\ message, the code with its declared name and text, does not hold, the warn line
+\ of an Mcp-Method, Mcp-Name or protocolVersion mismatch with both values, and of
+\ a request with no MCP-Protocol-Version; this file run as
 \ `-- debug` at HABU_LOG_LEVEL=debug, in a child engine, logs a tools/call's
 \ arguments under its id, cut past 4096 bytes, and a tool error's text.
 \ A chunked body past the route's cap is HTTP's 413, its line logged at info.
@@ -331,11 +333,15 @@ TASK:MIN-STACK TASK:TASK STALLER
    400 SB$ ANSWERED ;
 
 
-: METHOD-MISMATCH ( -- )
-   s" a modern Mcp-Method naming another method is -32020" T-LABEL
+\ A modern server/discover, id 3, under Mcp-Method tools/list; its status.
+: METHOD-POST ( -- n )
    MODERN s" Mcp-Method: tools/list" ADD
    SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"server/discover\",\"params\":{" SB-APPEND
-   META S\" }}" SB-APPEND SB$ POST
+   META S\" }}" SB-APPEND SB$ POST ;
+
+: METHOD-MISMATCH ( -- )
+   s" a modern Mcp-Method naming another method is -32020" T-LABEL
+   METHOD-POST
    400 S\" {\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32020,\"message\":\"Header mismatch\"}}"
    ANSWERED ;
 
@@ -870,10 +876,14 @@ TASK:MIN-STACK TASK:TASK STALLER
    META S\" }}" SB-APPEND SB$ ;
 
 
+\ A modern tools/call of echo, id 13, under Mcp-Name reject; its status.
+: NAME-POST ( -- n )
+   13 ECHO-CALL {: h:CURL:handle s:str :}
+   h s" Mcp-Name: reject" ADD s POST ;
+
 : NAME-MISMATCH ( -- )
    s" a modern Mcp-Name naming another tool is -32020" T-LABEL
-   13 ECHO-CALL {: h:CURL:handle s:str :}
-   h s" Mcp-Name: reject" ADD s POST
+   NAME-POST
    400 S\" {\"jsonrpc\":\"2.0\",\"id\":13,\"error\":{\"code\":-32020,\"message\":\"Header mismatch\"}}"
    ANSWERED ;
 
@@ -922,12 +932,17 @@ TASK:MIN-STACK TASK:TASK STALLER
    ANSWERED ;
 
 
-: META-MISMATCH ( -- )
-   s" a _meta protocolVersion other than the header's is -32020" T-LABEL
+\ A modern tools/list, id 15, whose _meta protocolVersion is 2025-11-25; its
+\ status.
+: META-POST ( -- n )
    MODERN s" Mcp-Method: tools/list" ADD
    SB-RESET S\" {\"jsonrpc\":\"2.0\",\"id\":15,\"method\":\"tools/list\",\"params\":{" SB-APPEND
    S\" \"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2025-11-25\"," SB-APPEND
-   S\" \"io.modelcontextprotocol/clientCapabilities\":{}}}}" SB-APPEND SB$ POST
+   S\" \"io.modelcontextprotocol/clientCapabilities\":{}}}}" SB-APPEND SB$ POST ;
+
+: META-MISMATCH ( -- )
+   s" a _meta protocolVersion other than the header's is -32020" T-LABEL
+   META-POST
    400 S\" {\"jsonrpc\":\"2.0\",\"id\":15,\"error\":{\"code\":-32020,\"message\":\"Header mismatch\"}}"
    ANSWERED ;
 
@@ -2416,6 +2431,41 @@ TYPED-VARIABLE REPLIES ^VEC:vector<u8>   \ SERVE-CASES makes and deletes it
    BODY$ s" body_too_large" STR:CONTAINS? TTRUE
    s"  - -> rejected 413" REQ-LOGGED ;
 
+: WARN-HEAD ( -- str ) s" Z warn mcp: req " ;
+
+\ The capture holds one line but info ones: a warn line holding the rest
+\ under a request's id.
+: WARNED ( str -- )
+   {: rest:str :}
+   LINES 1 T=
+   LOG$ WARN-HEAD rest LINE-ID$ drop ;
+
+: LOGGED-METHOD-MISMATCH ( -- )
+   s" MCP:LOG warns of an Mcp-Method other than the method, with both" T-LABEL
+   [: METHOD-POST 400 T= ;] CAPTURED
+   W-RESET S\"  header mismatch: Mcp-Method \"tools/list\" vs method " W+
+   S\" \"server/discover\"\n" W+ W$ WARNED ;
+
+: LOGGED-NAME-MISMATCH ( -- )
+   s" MCP:LOG warns of an Mcp-Name other than params.name, with both" T-LABEL
+   [: NAME-POST 400 T= ;] CAPTURED
+   S\"  header mismatch: Mcp-Name \"reject\" vs name \"echo\"\n" WARNED ;
+
+: LOGGED-META-MISMATCH ( -- )
+   s" MCP:LOG warns of a _meta protocolVersion other than the header's, with both" T-LABEL
+   [: META-POST 400 T= ;] CAPTURED
+   W-RESET S\"  header mismatch: MCP-Protocol-Version \"2026-07-28\" vs " W+
+   S\" io.modelcontextprotocol/protocolVersion \"2025-11-25\"\n" W+ W$ WARNED ;
+
+\ A tools/list, id 27, with no MCP-Protocol-Version; its status.
+: UNVERSIONED-POST ( -- n )
+   OPEN S\" {\"jsonrpc\":\"2.0\",\"id\":27,\"method\":\"tools/list\"}" POST ;
+
+: LOGGED-VERSION-ABSENT ( -- )
+   s" MCP:LOG warns of a request other than initialize with no MCP-Protocol-Version" T-LABEL
+   [: UNVERSIONED-POST 400 T= ;] CAPTURED
+   S\"  header mismatch: MCP-Protocol-Version absent vs method \"tools/list\"\n" WARNED ;
+
 : LOGGED-ANSWER ( -- )
    s" MCP:LOG logs ANSWER's message under the id its host gives" T-LABEL
    [: ANSWER-OPEN ECHO-A1 POST 200 T= ;] CAPTURED
@@ -2491,6 +2541,7 @@ create CHILD-ERR CHILD-CAP allot
    DEBUG-ERR$ {: e:str :}
    LOGGED-ECHO  e LOGGED-STRICT  LOGGED-UNKNOWN LOGGED-METHOD LOGGED-TWICE LOGGED-NOTIFIED
    e LOGGED-FREED  LOGGED-LATE LOGGED-STATED LOGGED-CAPPED LOGGED-ANSWER
+   LOGGED-METHOD-MISMATCH LOGGED-NAME-MISMATCH LOGGED-META-MISMATCH LOGGED-VERSION-ABSENT
    e LOGGED-DEBUG ;
 
 
