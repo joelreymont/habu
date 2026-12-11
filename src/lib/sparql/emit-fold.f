@@ -170,10 +170,12 @@
 \ The group's other FILTERs read the folded bindings.
 \
 \ Fences. A level holds at most WIDEST-WINDOW tables, counting each item's
-\ ITEM-MOST and the `lookup` joins its step writes. The first inner item that
-\ would pass it opens a fence, which every later inner item of the stretch
-\ joins until it would pass FENCE-TABLES, when the next opens with it
-\ whatever its size. An item that brings no table joins r, unless a fence is
+\ ITEM-MOST, the `lookup` joins its step writes and each EXISTS conjunct
+\ PostgreSQL pulls up from its WHERE or an OPTIONAL's ON, counted as it is
+\ written; one past it is written apart, closed by OFFSET 0. The first inner
+\ item that would pass it opens a fence, which every later inner item of the
+\ stretch joins until it would pass FENCE-TABLES, when the next opens with
+\ it whatever its size. An item that brings no table joins r, unless a fence is
 \ open and it binds a variable the fence binds or reads a `lookup` it joined.
 \ A fence's items meet r through copies of r's bindings and read copies of
 \ r's kept rows, and of the `lookup` joins on them, through r's aliases; a
@@ -820,7 +822,9 @@ private
    plan al CLAUSE-IN {: on:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it cols r on +OPTIONAL-TABLE {: seen:^ :}
+   plan PLAN-FILTERING @ {: was :}  r NULLABLE:SOME plan PLAN-FILTERING !
    plan seen it ITEM-FILTERS @ s" " on +FILTERS
+   was plan PLAN-FILTERING !
    work mark ARENA:CUT
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then ;
@@ -3808,6 +3812,7 @@ STRUCTURE scope-walk DERIVE addr
    whole call = anti 0= and {: conjunct:bool :}
    plan call conjunct JOINED-EXISTS? {: edge :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
+   plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
@@ -3833,7 +3838,7 @@ STRUCTURE scope-walk DERIVE addr
       else 2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY then
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
-   plan POP-LEVEL
+   plan POP-LEVEL  level plan PLAN-FILTERING !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
    plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
    plan PLAN-READS @ reads - {: body:n :}
@@ -3878,9 +3883,18 @@ STRUCTURE scope-walk DERIVE addr
          from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
          plan out where +WHERE
          conjunct first NULLABLE:SOME? or 0= {: apart:bool :}
+         false conjunct first NULLABLE:SOME? 0= and if
+            level MATCH nullable
+               none OF ENDOF
+               some OF {: lr:^ :}
+                  lr RELATION-TABLES @ WIDEST-WINDOW <
+                  if 1 lr +TABLES else drop true then
+               ENDOF
+            ;MATCH
+         then {: past:bool :}
          \ PostgreSQL plans an EXISTS not pulled up twice, plain and hashed, so
          \ all it holds; OFFSET 0 rules out a pull-up and the hashed plan.
-         apart holds anti or and if out s"  OFFSET 0" +SQL then
+         apart holds anti or and past or if out s"  OFFSET 0" +SQL then
          apart anti 0= and if true plan PLAN-UNJOINED ! then
          out s" )" +SQL
       then

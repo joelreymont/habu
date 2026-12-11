@@ -178,11 +178,13 @@ STRUCTURE leaf DERIVE addr
    NULLABLE:NONE PUSH-LEVEL
    plan NULL-PTR r filters NAME-REREAD  plan POP-LEVEL
    filters NULLABLE:SOME {: fs :}
+   plan PLAN-FILTERING @ {: was :}  r NULLABLE:SOME plan PLAN-FILTERING !
    plan r RELATION-BINDINGS @ fs s" " r RELATION-WHERE @ +FILTERS
-   plan TREE fs ANY-VOLATILE? 0= if exit then
-   plan r filters DROP-OUTSIDE  plan r grouped AS-STAND {: row:str :}
-   plan r RELATION-BINDINGS @ fs row r RELATION-WHERE @ +FILTERS
-   plan JOINS-MORE? if plan r grouped MATERIALIZED then ;
+   plan TREE fs ANY-VOLATILE? if
+      plan r filters DROP-OUTSIDE  plan r grouped AS-STAND {: row:str :}
+      plan r RELATION-BINDINGS @ fs row r RELATION-WHERE @ +FILTERS
+      plan JOINS-MORE? if plan r grouped MATERIALIZED then
+   then was plan PLAN-FILTERING ! ;
 
 \ The group with its FILTERs on all its bindings. An empty group compiles no
 \ FILTER: its SQL holds none.

@@ -5625,6 +5625,15 @@ private
    FENCE-ROW-STORE al PAIR-SQL {: a:str :}
    a s" t.f AS" STR:COUNT-SUB 2 T=  a s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T= ;
 
+\ A pulled-up EXISTS conjunct is a table of its level: ?x's row and seven
+\ EXISTS make eight, the eighth and ninth EXISTS are written apart.
+: TEST-EXISTS-PAST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an EXISTS conjunct past a level's eighth table is written apart" T-LABEL
+   s" SELECT * WHERE { ?x <urn:t> ?k FILTER EXISTS { ?x <urn:na> ?n0 } FILTER EXISTS { ?x <urn:na> ?n1 } FILTER EXISTS { ?x <urn:na> ?n2 } FILTER EXISTS { ?x <urn:na> ?n3 } FILTER EXISTS { ?x <urn:na> ?n4 } FILTER EXISTS { ?x <urn:na> ?n5 } FILTER EXISTS { ?x <urn:na> ?n6 } FILTER EXISTS { ?x <urn:na> ?n7 } FILTER EXISTS { ?x <urn:na> ?n8 } }"
+   FENCE-ROW-STORE al PAIR-SQL {: a:str :}
+   a s" EXISTS (" STR:COUNT-SUB 9 T=  a s" OFFSET 0)" STR:COUNT-SUB 3 T= ;
+
 \ A kept row's reader joins the level while a fence is open: ?x's row and
 \ seven subjects make eight, ?y7 starts a fence; ?x's urn:na adds no k.n join.
 : TEST-FENCE-KEPT ( ^ARENA:arena -- ) {: arena:^ :}
@@ -10222,7 +10231,8 @@ private
    [: TEST-LOOKUP-OPTIONAL ;] ARENA:WITH [: TEST-LOOKUP-JOIN ;] ARENA:WITH
    [: TEST-LOOKUP-SEMI ;] ARENA:WITH [: TEST-LOOKUP-UNREAD ;] ARENA:WITH
    [: TEST-LOOKUP-FENCE ;] ARENA:WITH [: TEST-ROW-NINTH ;] ARENA:WITH
-   [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-STAR-FENCES ;] ARENA:WITH
+   [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
+   [: TEST-STAR-FENCES ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
    [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH
    [: TEST-UNION-NINTH ;] ARENA:WITH [: TEST-KEY-NINTH ;] ARENA:WITH

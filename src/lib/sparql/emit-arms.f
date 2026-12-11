@@ -331,6 +331,7 @@ private
    pending 0 ?do
       plan r names filters i VEC:AT @ EARLY? early i VEC:AT !
    loop work inner ARENA:CUT
+   plan PLAN-FILTERING @ {: was :}  r NULLABLE:SOME plan PLAN-FILTERING !
    plan PLAN-EXISTS @ if
       0 pending 0 ?do
          filters i VEC:AT @ {: f:n :}
@@ -346,6 +347,7 @@ private
          else f over filters swap VEC:AT ! 1+ then
       loop
    then filters swap VEC:RESIZE
+   was plan PLAN-FILTERING !
    work mark ARENA:CUT ;
 
 \ What a LATE loop's last union left r's FROM as: arms, its arms table of count
@@ -918,9 +920,11 @@ ENUM last-union
    added VEC:COUNT 0 ?do
       plan occs VEC:PUSH a added i VEC:AT SET-COLUMN
    loop work mark ARENA:CUT
-   plan NEW-CLAUSE {: where:^ :}
-   plan occs it ITEM-FILTERS @ s" " where +FILTERS
-   plan from where occs RELATION-OF {: g:^ :} 1 g +TABLES plan arms g +RELATION
+   plan from plan NEW-CLAUSE occs RELATION-OF {: g:^ :} 1 g +TABLES
+   plan PLAN-FILTERING @ {: was :}  g NULLABLE:SOME plan PLAN-FILTERING !
+   plan occs it ITEM-FILTERS @ s" " g RELATION-WHERE @ +FILTERS
+   was plan PLAN-FILTERING !
+   plan arms g +RELATION
    plan TREE a s" .rn" JOIN$ nums VEC:PUSH ! ;
 
 \ The OPTIONAL's group, of columns cols and no union's, becomes a union of it
