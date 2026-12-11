@@ -35,14 +35,16 @@
 \ which answer it at length zero. Other first steps join the seeds plainly to
 \ each base relation of the steps, a union's branch by branch, so PostgreSQL
 \ estimates them from the seeds. Where each pair is one read of a predicate,
-\ a further step, and a first step over a source union the steps read whole
-\ with two sources in a row of one `from`, which read apart would scan that
-\ table once each, is a LATERAL subquery ending OFFSET 0, one read per row
-\ from the step's start: PostgreSQL takes the work table at ten times the
-\ first steps and would hash-join all the pairs. Other steps, a sequence's
-\ among them, may read a materialized CTE or a join that no read from the
-\ start serves: they join plainly, read once per iteration, where a LATERAL
-\ would read them once per row.
+\ or an index finds each of the steps' reads from their start, a further
+\ step, and a first step over a source union the steps read whole with two
+\ sources in a row of one `from`, which read apart would scan that table once
+\ each, is a LATERAL subquery ending OFFSET 0, one read per row from the
+\ step's start, its unions met in their arms, since a join clause probes no
+\ arm with a WHERE: PostgreSQL takes the work table at ten times the first
+\ steps and would hash-join all the pairs. Other steps may read a
+\ materialized CTE or a join that no index serves from their start: they
+\ join plainly, read once per iteration, where a LATERAL would read them
+\ once per row.
 \ `*` and `?` add each seed as its own end: by UNION ALL in a walk from each
 \ seed, whose rows are only tested and may repeat; else by UNION, except that
 \ `*` from no given end, unless spent, adds it by UNION ALL beside the walk's
@@ -98,11 +100,6 @@ require src/lib/sparql/emit-arms.f
 
 package SPARQL
 private
-
-: SEED! ( ^walk n n bool bool -- )
-   {: w:^ seed:n far:n inverse:bool rest:bool :}
-   seed w WALK-SEED ! far w WALK-FAR !
-   inverse w WALK-INVERSE ! rest w WALK-REST ! ;
 
 \ The term c where x is the variable var and c an UNTYPED? constant, whose
 \ `=` is term equality; else 0.
@@ -181,10 +178,46 @@ private
    state path OP-ALTERNATIVE OP? 0= if false exit then
    state state path NODE-A@ RECURSE state state path NODE-B@ RECURSE and ;
 
+\ Whether each source in the active graph whose p can hold the IRI at
+\ node has a term or an `indexed` column at its s, its o where back.
+: INDEXED-IRI? ( ^plan n bool -- bool )
+   {: plan node:n back:bool :}
+   back if 2 else 0 then {: end:n :}
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      plan i SOURCE@ {: src:^ :}
+      plan src GRAPH-FITS? plan node src SOURCE-P @ TERM-FITS? and if
+         src end SOURCE-SLOT {: sl:^ :}
+         sl SLOT-TERM? sl SLOT-INDEXED? or 0= if false unloop exit then
+      then
+   loop true ;
+
+\ Whether an index finds each row path n's steps read from their start, the
+\ object where back: none serves a walk's pairs, a CTE, or a negated set.
+: INDEXED-STEPS? ( ^plan n bool -- bool )
+   {: plan path:n back:bool :}
+   plan TREE {: state :}
+   state path NODE-K N-PATH <> if plan path back INDEXED-IRI? exit then
+   state path WALK? state path NEGATED? or if false exit then
+   state path OP-INVERSE OP? if
+      plan state path NODE-A@ back 0= RECURSE exit
+   then
+   plan state path NODE-A@ back RECURSE 0= if false exit then
+   plan state path NODE-B@ back RECURSE ;
+
 \ Whether a step from the walk's ends is a LATERAL subquery: HOP? of its
-\ operand.
+\ operand, or INDEXED-STEPS? of it from the walk's start.
 : PROBED? ( ^plan ^walk -- bool )
-   {: plan w:^ :} plan TREE w WALK-OPERAND @ HOP? ;
+   {: plan w:^ :} plan TREE w WALK-OPERAND @ HOP? if true exit then
+   plan w WALK-OPERAND @ w WALK-INVERSE @ INDEXED-STEPS? ;
+
+\ Sets the walk's seed, far end and direction, and its probed by PROBED?
+\ in graph g, its item's.
+: SEED! ( ^plan str ^walk n n bool bool -- )
+   {: plan g:str w:^ seed:n far:n inverse:bool rest:bool :}
+   seed w WALK-SEED ! far w WALK-FAR !
+   inverse w WALK-INVERSE ! rest w WALK-REST !
+   plan PLAN-GRAPH @ {: around:str :} g plan PLAN-GRAPH !
+   plan w PROBED? w WALK-PROBED !  around plan PLAN-GRAPH ! ;
 
 : WALK-CTE-NAME ( ^plan ^walk str -- str )
    {: plan w:^ s:str :} plan TREE w WALK-NAME @ s JOIN$ ;
@@ -1085,6 +1118,7 @@ STRUCTURE term-list DERIVE addr
 : NEW-WALK ( ^plan ^VEC:vector<item> n n n ^relation -- ^walk )
    {: plan items:^ at:n to:n triple:n r:^ :}
    plan TREE {: state :}
+   items at VEC:AT ITEM-GRAPH @ {: g:str :}
    plan AL [type] walk ALLOC:NEW {: w:^ :}
    triple w WALK-NODE !
    state triple NODE-B@ {: path:n :}
@@ -1098,15 +1132,15 @@ STRUCTURE term-list DERIVE addr
    plan o CONSTANT-END dup 0<> state o VARIABLE? and zero and if
       plan items plan o VAR at to NODE? 0= if drop 0 then
    then {: co:n :}
-   cs 0<> if w cs o false false SEED! w exit then
-   co 0<> if w co s true false SEED! w exit then
-   plan items s w VALUES-SEED? if w s o false false SEED! w exit then
-   plan items o w VALUES-SEED? if w o s true false SEED! w exit then
-   plan s GIVEN? if w s o false false SEED! w exit then
-   plan o GIVEN? if w o s true false SEED! w exit then
-   plan r s BOUND? if w s o false true SEED! w exit then
-   plan r o BOUND? if w o s true true SEED! w exit then
-   w s o false false SEED! w ;
+   cs 0<> if plan g w cs o false false SEED! w exit then
+   co 0<> if plan g w co s true false SEED! w exit then
+   plan items s w VALUES-SEED? if plan g w s o false false SEED! w exit then
+   plan items o w VALUES-SEED? if plan g w o s true false SEED! w exit then
+   plan s GIVEN? if plan g w s o false false SEED! w exit then
+   plan o GIVEN? if plan g w o s true false SEED! w exit then
+   plan r s BOUND? if plan g w s o false true SEED! w exit then
+   plan r o BOUND? if plan g w o s true true SEED! w exit then
+   plan g w s o false false SEED! w ;
 
 \ Ends in out the seeds opened by `k FROM (SELECT `: the graph's nodes alone.
 : +NODES-ONLY ( ^plan ^walk ^rel -- )
@@ -1374,7 +1408,7 @@ STRUCTURE term-list DERIVE addr
          top 0= if
             q s" (" +SQL 0 sr plan w q +PAIRS q s" )" +TEXT
          then
-         q sr RELATION-TABLE @ STR:LEN 0= plan w PROBED? and
+         q sr RELATION-TABLE @ STR:LEN 0= w WALK-PROBED @ and
       ENDOF
    ;MATCH {: p:^ lateral:bool :}
    v p lateral 0= c +STEP
@@ -1424,7 +1458,7 @@ STRUCTURE term-list DERIVE addr
       v s"  UNION SELECT " +SQL k if v s" w.k," +SQL then
       v s" p.b" +SQL w KEY? if plan v w +KEY then
       v s"  FROM " +SQL v c +CTE-NAME v s"  AS w" +SQL
-      plan w PROBED? 0= {: plain:bool :}
+      w WALK-PROBED @ 0= {: plain:bool :}
       v w WALK-PAIRS @ plain plan w plan w NEXT-AT STEP-FROM +STEP
    then v s" )" +TEXT
    w WALK-CTES @ c LIST-CTE ;
@@ -1721,32 +1755,6 @@ STRUCTURE term-list DERIVE addr
 : READS-REST? ( ^plan n ^relation n -- bool )
    {: plan f:n r:^ seed:n :}
    plan plan TREE f NODE-A@ [: plan r rot seed REST-VAR? ;] READS-ANY? ;
-
-\ Whether each source in the active graph whose p can hold the IRI at
-\ node has a term or an `indexed` column at its s, its o where back.
-: INDEXED-IRI? ( ^plan n bool -- bool )
-   {: plan node:n back:bool :}
-   back if 2 else 0 then {: end:n :}
-   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
-      plan i SOURCE@ {: src:^ :}
-      plan src GRAPH-FITS? plan node src SOURCE-P @ TERM-FITS? and if
-         src end SOURCE-SLOT {: sl:^ :}
-         sl SLOT-TERM? sl SLOT-INDEXED? or 0= if false unloop exit then
-      then
-   loop true ;
-
-\ Whether an index finds each row path n's steps read from their start, the
-\ object where back: none serves a walk's pairs, a CTE, or a negated set.
-: INDEXED-STEPS? ( ^plan n bool -- bool )
-   {: plan path:n back:bool :}
-   plan TREE {: state :}
-   state path NODE-K N-PATH <> if plan path back INDEXED-IRI? exit then
-   state path WALK? state path NEGATED? or if false exit then
-   state path OP-INVERSE OP? if
-      plan state path NODE-A@ back 0= RECURSE exit
-   then
-   plan state path NODE-A@ back RECURSE 0= if false exit then
-   plan state path NODE-B@ back RECURSE ;
 
 \ Whether JOIN-EACH takes the walk at index at in items: r binds its seed,
 \ natively, and else only substituted variables; HELD-VARIES?; INDEXED-STEPS?.

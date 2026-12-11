@@ -596,6 +596,7 @@ STRUCTURE walk DERIVE addr
    FIELD each bool  \ it starts from each rest seed alone, its WITH its own
    FIELD op n
    FIELD operand n
+   FIELD probed bool  \ a step from its ends may be a LATERAL probe
    FIELD name str
    FIELD pairs ^rel  \ the steps' table
    FIELD steps nullable<relation>  \ the steps' relation, none when empty

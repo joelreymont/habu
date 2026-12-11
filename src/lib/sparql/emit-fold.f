@@ -498,7 +498,7 @@ private
    plan b cols r IN-ARMS? {: in:bool :}
    plan ADDED-CTES {: added:n :}
    plan NEW-SQL {: t:^ :}
-   plan cols r false in false [: plan b WRITE-KEPT
+   plan cols r false in in [: plan b WRITE-KEPT
       b BRANCHES-SOURCE @ MATCH branch-source
          kept OF plan t rot cols false +UNION-TEXT ENDOF
          item OF plan t rot cols false false +UNION-OF drop ENDOF

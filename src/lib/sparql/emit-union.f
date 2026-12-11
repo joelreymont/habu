@@ -1279,9 +1279,10 @@ STRUCTURE from-run DERIVE addr
    ls swap VEC:AT LEVEL-FACTS @ FACT-BOUND and 0<> ;
 
 \ A layer over the substitution of the group's always bindings of cols'
-\ variables: a kept level's union folded late meets them in its arms, inside
-\ any fence, and nowhere else; one folded early, before an unlinked driver,
-\ in the group's WHERE, as a lateral would read it once per row so far.
+\ variables: a union folded late in a kept level or a probed walk's further
+\ steps meets them in its arms, inside any fence, and nowhere else; one
+\ folded early, before an unlinked driver, in the group's WHERE, as a
+\ lateral would read it once per row so far.
 : MET-LAYER ( ^plan ^VEC:vector<binding> ^relation -- nullable<layer> )
    {: plan cols:^ group:^ :}
    cols VEC:COUNT 0= if NULLABLE:NONE exit then
@@ -1527,13 +1528,14 @@ STRUCTURE from-run DERIVE addr
    loop false ;
 
 \ Runs w, writing a union's arms of cols under the layer they meet: none
-\ where joined, else met and held; answers w's flag, met, held and ARMS-MEET?.
+\ where joined, else met if meets and held if kept; answers w's flag, met,
+\ held and ARMS-MEET?.
 : WRITE-ARMS ( ^plan ^VEC:vector<binding> ^relation bool bool
       bool [ -- bool ] -- bool nullable<layer>
       nullable<VEC:vector<binding>> bool )
-   {: plan cols:^ group:^ joined:bool kept:bool early:bool
+   {: plan cols:^ group:^ joined:bool kept:bool meets:bool
       w :}
-   kept early 0= and if plan cols group MET-LAYER
+   meets if plan cols group MET-LAYER
    else NULLABLE:NONE then {: met :}
    kept if plan cols group HELD else NULLABLE:NONE then
    {: held :}
@@ -1546,6 +1548,20 @@ STRUCTURE from-run DERIVE addr
    plan cols ARMS-MEET? {: probed:bool :}
    w execute
    moved if plan outer binders base POP-OUTER then met held probed ;
+
+\ Whether a level below the top compiles the further steps of a walk whose
+\ steps are probed.
+: STEPS-PROBED? ( ^plan -- bool )
+   {: plan :} plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- 0 ?do
+      ls i VEC:AT {: l:^ :}
+      l LEVEL-KIND @ EDGE-STEPS EDGE-EQ if
+         l LEVEL-WALK @ MATCH nullable
+            none OF ENDOF
+            some OF WALK-PROBED @ if true unloop exit then ENDOF
+         ;MATCH
+      then
+   loop false ;
 
 \ Joins a union item of union columns cols, or leaves it unjoined where
 \ UNION-START gave it branches, which keep its JOINED-VARS; early where it
@@ -1580,7 +1596,8 @@ STRUCTURE from-run DERIVE addr
    \ up, doubling the plan per nested level: a fence keeps the union whole.
    plan false EXISTS-LEVEL? {: kept:bool :}
    plan NEW-SQL {: t:^ :}
-   plan cols group joined kept early
+   kept plan STEPS-PROBED? or early 0= and {: meets:bool :}
+   plan cols group joined kept meets
    [: plan t it cols rows ok +UNION-OF ;] WRITE-ARMS
    {: many:bool met held probed:bool :}
    it ITEM-READS @ {: reads:n :}

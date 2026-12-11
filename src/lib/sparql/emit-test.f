@@ -1496,6 +1496,25 @@ private
    flat s" LATERAL" STR:COUNT-SUB 0 T=
    flat s" CROSS JOIN f.a AS u WHERE t3.v1 = u.s AND " STR:COUNT-SUB 1 T= ;
 
+\ A walk over a sequence whose every read an index finds from its start is a
+\ LATERAL per row, in an EXISTS or not, its second union met in its arms.
+: TEST-WALK-PROBED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" walk probed" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { ?s <urn:a> ?o FILTER NOT EXISTS { VALUES ?m { <urn:n:5> <urn:n:1> } ?m (^<urn:a>/<urn:a>)+ ?o } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.v4 AS a," STR:COUNT-SUB 1 T=
+   text s" AS t3 CROSS JOIN LATERAL (SELECT u.s AS v3, u.o AS v5 FROM f.a AS u WHERE u.s = t3.v3 AND " STR:COUNT-SUB 2 T=
+   text s" FROM f.q AS u WHERE u.s = t3.v3 AND " STR:COUNT-SUB 2 T=
+   s" SELECT ?m ?z WHERE { VALUES ?m { <urn:n:5> <urn:n:1> <urn:n:2> } ?m (^<urn:a>/<urn:a>)+ ?z }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: walk:str :}
+   walk s" AS MATERIALIZED" STR:COUNT-SUB 0 T=
+   walk s" AS t3 CROSS JOIN LATERAL (SELECT u.s AS v2, u.o AS v4 FROM f.a AS u WHERE u.s = t3.v2 AND " STR:COUNT-SUB 2 T=
+   walk s" FROM f.q AS u WHERE u.s = t3.v2 AND " STR:COUNT-SUB 2 T= ;
+
 \ A nest of positive EXISTS, each of a triple and a FILTER, compiles as one
 \ EXISTS of the same triples and FILTERs, the innermost level's an EXISTS
 \ in it.
@@ -2452,6 +2471,7 @@ private
    store sql TEST-ONE-SCAN
    arena sql TEST-SHARED-ROWS
    arena sql TEST-EXISTS-LATERAL
+   arena sql TEST-WALK-PROBED
    arena sql TEST-SELECT-BOUND
    arena sql TEST-SELECT-UNHELD
    arena sql TEST-SELECT-INDEXED

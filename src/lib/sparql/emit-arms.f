@@ -742,9 +742,11 @@ ENUM last-union
       then
    loop false ;
 
-\ Whether the item joins r by arms.
+\ Whether the item joins r by arms: never in a probed walk's steps, where
+\ each row would read the arms' tables whole.
 : DISTRIBUTED? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
+   plan STEPS-PROBED? if false exit then
    plan it DISTRIBUTABLE? 0= if false exit then
    plan it r RELATION-BINDINGS @ PROBED-ALWAYS? ;
 
