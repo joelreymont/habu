@@ -533,7 +533,27 @@ create XE-EMPTY 1 allot
    SB$ XE-FACT-ACCEPTED
    SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
    s" : Z ( n -- ) {: x:n :} [: ;] dup 3 0 do drop [: x drop ;] loop K0 ! drop ;" XE-LINE
-   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED ;
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   s" what a pass hands its head reaches the input of the quotation it carries" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XJ [ -- ]" XE-LINE
+   s" : Z ( n -- ) {: x:n :} [: drop ;] 3 0 do [: x drop ;] over execute drop [: XJ ! ;] loop drop ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   XE-ERR$ s" cand.f:2:84" STR:CONTAINS? TTRUE
+   SB-RESET  s" TYPED-VARIABLE XJ [ -- ]" XE-LINE
+   s" : Z ( n -- ) {: x:n :} [: drop ;] begin [: x drop ;] over execute drop [: XJ ! ;] x 0 > until drop ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   XE-ERR$ s" cand.f:2:89" STR:CONTAINS? TTRUE
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( -- ) [: drop ;] 3 0 do [: parse-name drop ;] over execute drop [: K0 ! ;] loop drop ;" XE-LINE
+   SB$ s" hands it a quotation its input type does not allow" XE-FACT-REJECTED
+   XE-ERR$ s" cand.f:2:81" STR:CONTAINS? TTRUE
+   s" a pass hands its head a reader the carried quotation drops or runs" T-LABEL
+   SB-RESET
+   s" : Z ( n -- ) {: x:n :} [: drop ;] 3 0 do [: x drop ;] over execute drop [: drop ;] loop drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   SB-RESET  s" : RUN0 ( [ -- ] -- ) execute ;" XE-LINE
+   s" : Z ( n -- ) {: x:n :} [: drop ;] 3 0 do [: x drop ;] over execute drop [: RUN0 ;] loop drop ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED ;
 
 \ T in line calls F at pos with one `a` that parses or holds a quotation that
 \ does; kv declares KV. `a` widens to it, so `[: KV ! ;]` no longer fits.

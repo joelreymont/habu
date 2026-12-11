@@ -28701,12 +28701,16 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    \ a defer keeps the callable `is` sets in it, as a typed cell keeps what `!` stores
    q KEEP-QUOT  q ;
 
+\ Whether frame idx is a loop's (begin, begin while, do), whose entry rows hold its head.
+: LOOP-FRAME? ( n -- bool ) CF-FRAME CF.KND @ dup 3 >= swap 5 <= and ;
+
 : RUN-LIVE ( n -- ) {: q:n :}
    q DCUR @ RUN-SHARE  q RCUR @ RUN-SHARE  q XROW @ RUN-SHARE  q XRROW @ RUN-SHARE
    0 BROW @ RUN-SHARE  0 RBROW @ RUN-SHARE
    0 SGIN @ RUN-SHARE  0 SGOUT @ RUN-SHARE  0 SGRIN @ RUN-SHARE  0 SGROUT @ RUN-SHARE
    #CFC @ 0 ?do
-      q i CF-FRAME CF.SA @ RUN-SHARE  q i CF-FRAME CF.RA @ RUN-SHARE
+      i LOOP-FRAME? IF 0 ELSE q THEN i CF-FRAME CF.SA @ RUN-SHARE
+      i LOOP-FRAME? IF 0 ELSE q THEN i CF-FRAME CF.RA @ RUN-SHARE
       i CF-FRAME CF.KND @ 6 = IF 0 ELSE q THEN i CF-FRAME CF.SB @ RUN-SHARE
       i CF-FRAME CF.KND @ 6 = IF 0 ELSE q THEN i CF-FRAME CF.RB @ RUN-SHARE
    loop
@@ -28714,6 +28718,8 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 
 \ A run's instance renews each type variable of run value q's type that only q's own
 \ terms hold, inputs aside: it is the value's alone, so one run's binding reaches no other run.
+\ A loop's head is not: the back edge binds its variables to what later passes carry, so a run
+\ in the body binds them and what it is handed meets the carried value's inputs.
 : RUN-VARS ( n -- ) {: q:n :}
    q RUN-LIST  q RUN-LIVE  RUN-RENEW ;
 
