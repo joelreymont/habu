@@ -16,8 +16,9 @@ also a library; `-core.f` and `-lib.f` hold what tests and other tools reuse;
   profile), `sparql-profile.f` (instructions, CPU time and peak arena bytes of
   `SPARQL:PARSE` and `SPARQL:COMPILE` per query of a corpus, and the comparison
   of two such reports), `sparql-corpus.f` (the SPARQL corpus compiled into
-  one JSONL set), `memory-report.f` (the file `hb --memory-profile FILE`
-  wrote, by allocating word and by table).
+  one JSONL set, and what a tree changes against such a set on a server),
+  `memory-report.f` (the file `hb --memory-profile FILE` wrote, by
+  allocating word and by table).
 - Checks: `check.f`, `lsp.f` and `lsp-*.f`.
 - Inspection: `engine-size.f`, `imagedisasm.f`, `code-dump.f`; `locate.f`
   (each definition of a word, with the comment above it and the lines after

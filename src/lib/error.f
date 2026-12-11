@@ -420,6 +420,8 @@ require src/os/env-base.f
 \ and src/lib/html/form.f.
 \ Scraping runs (package SCRAPE-RUN): -10250..-10269, minted in
 \ src/lib/scrape/run.f.
+\ Instruction counters (package PERF): -10270..-10279, minted in
+\ src/lib/perf.f.
 
 \ T0 (src/habu/t0.f): -9600..-9609, declared at this file's end.
 -9600 constant E-T0-FIRST

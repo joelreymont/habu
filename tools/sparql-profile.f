@@ -39,12 +39,6 @@
 \ store is read and again before each case's PARSE, so a case's counts
 \ repeat and depend on the case alone, not on the cases before it. Under
 \ other keys a compile's cost can differ.
-\ The counter is perf_event_open(2)'s PERF_COUNT_HW_INSTRUCTIONS on one
-\ CPU PMU, the first directory under /sys/bus/event_source/devices holding
-\ `cpus` or named `cpu`, with the thread pinned to the CPUs its `cpus`
-\ lists: where there are two core types a PMU counts only while the thread
-\ runs on its cores, so pinned, the one counter counts every instruction
-\ and no window depends on where the thread ran.
 
 HB-TARGET-LINUX? ?TARGET
 require src/core/exit-status.f
@@ -53,9 +47,6 @@ require src/lib/string.f
 require src/lib/string-option.f
 require src/lib/fmt.f
 require src/lib/fs.f
-require src/lib/fs-list.f
-require src/lib/ffi-abi.f
-require src/lib/le.f
 require src/lib/arena.f
 require src/lib/allocator.f
 require src/lib/vector.f
@@ -67,6 +58,7 @@ require src/lib/sparql.f
 require src/lib/sparql/store.f
 require src/lib/map.f
 require src/lib/time-cpu.f
+require src/lib/perf.f
 
 package SPARQL-PROFILE
 private
@@ -81,118 +73,12 @@ private
 
 \ ---- the instruction counter
 
-PROCESS-SYMBOLS
-FUNCTION: PERF-OPEN syscall ( n ^u8 n n n n -- n ) 1 VARIADIC ;FUNCTION
-FUNCTION: READ-CALL read ( n ^u8 n -- n ) ;FUNCTION
-FUNCTION: SETAFFINITY-CALL sched_setaffinity ( n n ^u8 -- i32 ) ;FUNCTION
-
-64 constant ATTR-BYTES          \ PERF_ATTR_SIZE_VER0: perf_event_attr to config1
-1 constant HW-INSTRUCTIONS      \ PERF_COUNT_HW_INSTRUCTIONS, of type 0
-32 constant PMU-SHIFT           \ PERF_PMU_TYPE_SHIFT: the PMU's type in config
-$60 constant USER-ONLY          \ exclude_kernel and exclude_hv
-8 constant FLAG-CLOEXEC         \ PERF_FLAG_FD_CLOEXEC
-1 constant EPERM
-13 constant EACCES
-8 constant COUNT-BYTES          \ a count read with read_format 0
-
-ATTR-BYTES BUFFER: ATTR
-COUNT-BYTES BUFFER: COUNTED
-16 constant TYPE-BYTES          \ a PMU's type file: a u32 in decimal and LF
-TYPE-BYTES BUFFER: TYPE-TEXT
-4096 constant CPUS-BYTES        \ a sysfs file's page: a PMU's `cpus` list
-CPUS-BYTES BUFFER: CPUS-TEXT
-
 TYPED-VARIABLE COUNTER n        \ the counter's fd, below 0 until one opens
 $40000 constant ADDR-NO-RANDOMIZE  \ personality(2): fixed mapping addresses
 16 constant PERSONALITY-BYTES   \ /proc/self/personality: 8 hex digits and LF
 PERSONALITY-BYTES BUFFER: PERSONALITY-TEXT
 
 TYPED-VARIABLE UNCOUNTED bool
-
-: NR-PERF-OPEN ( -- n ) HB-TARGET-X86-64? if 298 else 241 then ;
-: DEVICES$ ( -- str ) s" /sys/bus/event_source/devices/" ;
-
-: ATTR! ( n -- )
-   {: pmu:n :}
-   0 ATTR LE:U32!
-   ATTR-BYTES ATTR 4 + LE:U32!
-   pmu PMU-SHIFT lshift HW-INSTRUCTIONS or ATTR 8 + LE:U64!
-   USER-ONLY ATTR 40 + LE:U64! ;
-
-: OPEN-FAIL ( n -- )
-   {: errno:n :}
-   errno EACCES = errno EPERM = or if true UNCOUNTED ! exit then
-   s" perf_event_open: " type errno FS:ERRNO$ type cr
-   s" no counter" EXIT-STATUS:SYSTEM FAIL ;
-
-\ Opens this thread's user-mode instructions event on the PMU of the type.
-: OPEN-PMU ( n -- )
-   ATTR!
-   NR-PERF-OPEN ATTR 0 -1 -1 FLAG-CLOEXEC PERF-OPEN {: fd:n :}
-   fd 0 < if FFI:ERRNO OPEN-FAIL exit then
-   fd COUNTER ! ;
-
-\ The path of the device's file.
-: DEVICE ( str str ^ARENA:arena -- str )
-   {: name:str leaf:str a:^ :}
-   a ARENA:ALLOCATOR VEC:NEW-BYTES {: out:^ :}
-   DEVICES$ out VEC:APPEND name out VEC:APPEND
-   leaf out VEC:APPEND out VEC:BYTES ;
-
-: PMU-TYPE ( str ^ARENA:arena -- n )
-   {: name:str a:^ :}
-   name s" /type" a DEVICE TYPE-TEXT TYPE-BYTES FS:READ-ALL {: len:n :}
-   TYPE-TEXT len >str STR:TRIM STR:>NUMBER? MATCH option
-      none OF s" no PMU type" EXIT-STATUS:SYSTEM FAIL ENDOF
-      some OF ENDOF
-   ;MATCH ;
-
-: CPU-NUMBER ( str -- n )
-   STR:PARSE-POS MATCH option
-      none OF s" no CPU list" EXIT-STATUS:SYSTEM FAIL ENDOF
-      some OF ENDOF
-   ;MATCH ;
-
-\ Sets the CPU's bit in the mask, a cpu_set_t grown to hold it.
-: CPU-BIT! ( n ^VEC:vector<u8> -- )
-   {: cpu:n mask:^ :}
-   cpu 3 rshift {: at:n :}
-   begin mask VEC:COUNT at <= while 0 mask VEC:PUSH c! repeat
-   mask at VEC:AT dup c@ 1 cpu 7 and lshift or swap c! ;
-
-\ Sets the bits of a `cpus` entry, `N` or `N-M`, in the mask.
-: RANGE! ( str ^VEC:vector<u8> -- )
-   {: entry:str mask:^ :}
-   entry [char] - STR:CUT {: lo:str hi:str dash:bool :}
-   lo CPU-NUMBER {: first:n :}
-   dash if hi CPU-NUMBER else first then
-   1+ first ?do i mask CPU-BIT! loop ;
-
-\ The mask of the CPUs a PMU's `cpus` lists, as `0-4,10-14`.
-: CPU-MASK ( str ^ARENA:arena -- ^VEC:vector<u8> )
-   {: path:str a:^ :}
-   path CPUS-TEXT CPUS-BYTES FS:READ-ALL {: len:n :}
-   a ARENA:ALLOCATOR VEC:NEW-BYTES {: mask:^ :}
-   CPUS-TEXT len >str STR:TRIM [char] , [: mask RANGE! ;] STR:EACH-SPLIT
-   mask ;
-
-\ Pins this thread (pid 0) to the mask's CPUs.
-: PIN ( ^VEC:vector<u8> -- )
-   {: mask:^ :}
-   0 mask VEC:COUNT mask VEC:BYTES STR:DATA SETAFFINITY-CALL FFI:ERRNO
-   {: got err:n :}
-   got 0= if exit then
-   s" sched_setaffinity: " type err FS:ERRNO$ type cr
-   s" no pin" EXIT-STATUS:SYSTEM FAIL ;
-
-: VISIT ( str ^ARENA:arena -- )
-   {: name:str a:^ :}
-   UNCOUNTED @ COUNTER @ 0 >= or if exit then
-   name s" /cpus" a DEVICE {: cpus:str :}
-   cpus FS:EXISTS? {: listed:bool :}
-   listed name s" cpu" STR:= or 0= if exit then
-   listed if cpus a CPU-MASK PIN then
-   name a PMU-TYPE OPEN-PMU ;
 
 \ Whether the personality turns off address randomization, as setarch -R
 \ does; false where randomize_va_space 0 alone keeps addresses fixed.
@@ -207,20 +93,27 @@ TYPED-VARIABLE UNCOUNTED bool
 : COUNTER-OPEN ( -- )
    -1 COUNTER !
    FIXED-ADDRESSES? 0= if true UNCOUNTED ! exit then
-   DEVICES$ [: [: VISIT ;] ARENA:WITH ;] FS-LIST:EACH
-   UNCOUNTED @ if exit then
-   COUNTER @ 0 < if s" no CPU PMU" EXIT-STATUS:SYSTEM FAIL then ;
+   [: [: 0 swap PERF:PIN-COUNTER ;] ARENA:WITH ;] catch {: code:n :}
+   code PERF:E-DENIED = if drop true UNCOUNTED ! exit then
+   code 0<> if drop code throw then
+   COUNTER ! ;
 
-: READ-FD ( n -- n )
-   COUNTED COUNT-BYTES READ-CALL COUNT-BYTES <> if
-      s" a counter read failed" EXIT-STATUS:SYSTEM FAIL
-   then
-   COUNTED LE:U64@ ;
+\ The run's message and exit for a counter failure; another code throws on.
+: COUNTER-FAILED ( n -- )
+   {: code:n :}
+   code PERF:E-LIST = if s" no CPU list" EXIT-STATUS:SYSTEM FAIL then
+   code PERF:E-PIN = if s" no pin" EXIT-STATUS:SYSTEM FAIL then
+   code PERF:E-PMU = if s" no CPU PMU" EXIT-STATUS:SYSTEM FAIL then
+   code PERF:E-TYPE = if s" no PMU type" EXIT-STATUS:SYSTEM FAIL then
+   code PERF:E-COUNTER = if s" no counter" EXIT-STATUS:SYSTEM FAIL then
+   code PERF:E-READ = if s" a counter read failed" EXIT-STATUS:SYSTEM FAIL then
+   code throw ;
 
 \ The instructions counted so far, 0 where nothing is counted.
-: COUNTED@ ( -- n )
+: COUNTED@ ( ^ARENA:arena -- n )
+   {: a:^ :}
    UNCOUNTED @ if 0 exit then
-   COUNTER @ READ-FD ;
+   COUNTER @ a PERF:COUNTED ;
 
 \ ---- the server
 
@@ -292,23 +185,26 @@ STRUCTURE window DERIVE addr
 ;STRUCTURE
 
 : MEASURED ( ^SPARQL:query ^window ^VEC:vector<u8>
-      ^VEC:vector<PG:parameter> -- )
-   {: q:^ w:^ sql:^ params:^ :}
+      ^VEC:vector<PG:parameter> ^ARENA:arena -- )
+   {: q:^ w:^ sql:^ params:^ reads:^ :}
    THE-SETUP @ {: st:^ :}
-   COUNTED@ w WINDOW-PARSED !  TIME:THREAD-CPU-NS w WINDOW-PARSED-CPU !
+   reads COUNTED@ w WINDOW-PARSED !  TIME:THREAD-CPU-NS w WINDOW-PARSED-CPU !
    q SPARQL:PEAK w WINDOW-PARSE-PEAK !
    q st SETUP-STORE @ st SETUP-KEYS @ sql params
    TIME:THREAD-CPU-NS w WINDOW-COMPILING-CPU !
-   COUNTED@ w WINDOW-COMPILING !  SPARQL:COMPILE
-   COUNTED@ w WINDOW-DONE !  TIME:THREAD-CPU-NS w WINDOW-DONE-CPU !
+   reads COUNTED@ w WINDOW-COMPILING !  SPARQL:COMPILE
+   reads COUNTED@ w WINDOW-DONE !  TIME:THREAD-CPU-NS w WINDOW-DONE-CPU !
    q SPARQL:PEAK w WINDOW-PEAK !
    w WINDOW-OK ! ;
 
-: COMPILED ( str ^window ^VEC:vector<u8> ^VEC:vector<PG:parameter> -- )
-   {: query:str w:^ sql:^ params:^ :}
+\ The counter's reads come from an arena of their own, so each window's
+\ reads cost the same instructions in every case.
+: COMPILED ( ^ARENA:arena str ^window ^VEC:vector<u8>
+      ^VEC:vector<PG:parameter> -- )
+   {: reads:^ query:str w:^ sql:^ params:^ :}
    KEY-SEED MAP:SEED
-   TIME:THREAD-CPU-NS w WINDOW-START-CPU !  COUNTED@ w WINDOW-START !
-   query sql [: drop ;] [: w sql params MEASURED ;] SPARQL:PARSE
+   TIME:THREAD-CPU-NS w WINDOW-START-CPU !  reads COUNTED@ w WINDOW-START !
+   query sql [: drop ;] [: w sql params reads MEASURED ;] SPARQL:PARSE
    0= if false w WINDOW-OK ! then ;
 
 : FIELD+ ( str str ^VEC:vector<u8> -- )
@@ -378,7 +274,7 @@ STRUCTURE window DERIVE addr
    a ARENA:ALLOCATOR VEC:NEW-BYTES {: sql:^ :}
    a ARENA:ALLOCATOR 0 [type] PG:parameter VEC:NEW {: params:^ :}
    a ARENA:ALLOCATOR [type] window ALLOC:NEW {: w:^ :}
-   query w sql params COMPILED
+   [: query w sql params COMPILED ;] ARENA:WITH
    w WINDOW-OK @ 0= if name sql REJECTED then
    name w sql params a REPORT-LINE ;
 
@@ -563,12 +459,16 @@ STRUCTURE window DERIVE addr
    s" select sparql_test.keys()::text" a SELECTED st SETUP-KEYS !
    st THE-SETUP ! ;
 
+: COUNTED-RUN ( -- )
+   COUNTER-OPEN
+   [: SETUP CORPUS ;] ARENA:WITH ;
+
 : MEASURE ( -- )
    CONNECT
    [: s" src/lib/sparql/runtime.sql" SCRIPT ;] ARENA:WITH
    [: s" test/sparql/host.sql" SCRIPT ;] ARENA:WITH
-   COUNTER-OPEN
-   [: SETUP CORPUS ;] ARENA:WITH
+   [: COUNTED-RUN ;] catch {: code:n :}
+   code 0<> if code COUNTER-FAILED then
    CONN @ PG:CLOSE ;
 
 \ ---- compare
