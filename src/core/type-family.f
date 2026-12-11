@@ -4915,15 +4915,13 @@ TFAM-MEMBERS-INSTALL
    shape COMPANION? IF shape COMPANION-ROWS EXIT THEN
    shape param OFFSET-ROWS ;
 
-\ A nested instance needs no pads of its own here: each width recurses through
-\ its arguments, an open var one cell.
-: TFC-VAR-PAYCELLS ( n -- n ) {: vid:n :}   \ sum of instantiated payload cell widths for a variant
-   0
-   0 TFC-J !
-   BEGIN TFC-J @ vid SUMV-PAY-N < WHILE
-      vid TFC-J @ SUMV-PAY-ROOT SCHEMA-ROOT@ TFC-ASK TFC-SCH-TERM T-WIDTH +
-      TFC-J @ 1 + TFC-J !
-   REPEAT ;
+\ Variant VID's payload cells at family term TERM's arguments, as TFW-SUM
+\ measures a variant. A nested instance needs no pads of its own here: each
+\ width recurses through its arguments, an open var one cell.
+: TFC-VAR-PAYCELLS ( n n -- n ) {: vid:n term:n :}
+   term PARAM>ARGC {: count:n :}
+   term 0 count TERM-FRAME
+   vid 0 count  vid SUMV-NAMED-PAYLOAD? IF TFW-SUMV-NAMED ELSE TFW-SUMV THEN ;
 
 EXPORT CHECK:MD-CONSTRUCT-WIDE
 EXPORT CHECK:MD-FAM-AMBIG
@@ -4962,7 +4960,7 @@ EXPORT CHECK:OK
 \ bundle, so a construct of either variant adds nothing.
 : TFC-CON-XPAD ( n n n -- n ) {: fam:n vid:n famterm:n :}
    fam famterm TFC-BUNDLE-CELLS fam TFC-TAG-CELLS -
-   vid TFC-VAR-PAYCELLS -
+   vid famterm TFC-VAR-PAYCELLS -
    fam TFAM-SLOTS@ vid SUMV-PAYCELLS@ - - ;
 
 : TFC-CON-XPAD-RECORD ( n n n -- )
@@ -4975,7 +4973,7 @@ EXPORT CHECK:OK
 : TFAM-MATCH-PADS-RECORD ( n n -- ) {: vid:n term:n :}
    term T-RES {: rt:n :}
    vid SUMV-FAM@ rt TFC-BUNDLE-CELLS 1 -
-   vid TFC-VAR-PAYCELLS -
+   vid rt TFC-VAR-PAYCELLS -
    MWIN-CELLS! ;
 
 : TFAM-ACTIVE-PKG$ ( -- str )        \ authenticated package ("" at top level)
