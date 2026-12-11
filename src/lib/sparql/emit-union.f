@@ -1230,7 +1230,8 @@ STRUCTURE from-run DERIVE addr
    joined if EDGE-SEMI else EDGE-EXISTS then EDGE-EQ ;
 
 \ A layer over the substitution of the group's always bindings of cols'
-\ variables, which a kept level's union meets in its arms, inside any fence.
+\ variables: a kept level's union meets them in its arms, inside any fence,
+\ and nowhere else.
 : MET-LAYER ( ^plan ^VEC:vector<binding> ^relation -- nullable<layer> )
    {: plan cols:^ group:^ :}
    cols VEC:COUNT 0= if NULLABLE:NONE exit then
@@ -1248,6 +1249,57 @@ STRUCTURE from-run DERIVE addr
    bs VEC:COUNT 0= if NULLABLE:NONE exit then
    plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
    bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l NULLABLE:SOME ;
+
+\ The substitution's maybe bindings of cols' variables the group does not
+\ bind, which a kept level's arms leave to JOIN-LATERAL; none where none is.
+: HELD ( ^plan ^VEC:vector<binding> ^relation
+      -- nullable<VEC:vector<binding>> )
+   {: plan cols:^ group:^ :}
+   group RELATION-BINDINGS @ {: scope:^ :}
+   plan scope FINDER {: f :}
+   plan WORK-AL 0 BINDINGS-IN {: bs:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      plan f scope var FIND-BY 0< if
+         plan plan PLAN-OUTER @ var LOOKUP MATCH nullable
+            none OF ENDOF
+            some OF {: u:^ :}
+               u BINDING-ALWAYS? 0= if u bs COPY-BINDING then
+            ENDOF
+         ;MATCH
+      then
+   loop
+   bs VEC:COUNT 0= if NULLABLE:NONE else bs NULLABLE:SOME then ;
+
+\ The layer a kept level's arms meet: met where nothing is held, else met's
+\ bindings over the substitution's others of cols' variables, over nothing.
+: ARMS-LAYER ( ^plan ^VEC:vector<binding> nullable<layer>
+      nullable<VEC:vector<binding>> -- nullable<layer> )
+   {: plan cols:^ met held :}
+   held MATCH nullable
+      none OF met exit ENDOF
+      some OF ENDOF
+   ;MATCH {: hs:^ :}
+   plan WORK-AL 0 BINDINGS-IN {: bs:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      hs var FIND-VAR 0< if
+         plan plan PLAN-OUTER @ var LOOKUP MATCH nullable
+            none OF ENDOF
+            some OF bs COPY-BINDING ENDOF
+         ;MATCH
+      then
+   loop
+   plan WORK-AL [type] layer ALLOC:NEW {: sub:^ :}
+   bs sub LAYER-BINDINGS ! NULLABLE:NONE sub LAYER-UNDER !
+   met MATCH nullable
+      none OF sub NULLABLE:SOME ENDOF
+      some OF LAYER-BINDINGS @ {: ms:^ :}
+         plan WORK-AL [type] layer ALLOC:NEW {: l:^ :}
+         ms l LAYER-BINDINGS ! sub NULLABLE:SOME l LAYER-UNDER !
+         l NULLABLE:SOME
+      ENDOF
+   ;MATCH ;
 
 \ Joins a union item of union columns cols, or leaves it unjoined where
 \ UNION-START gave it branches, which keep its JOINED-VARS.
@@ -1270,15 +1322,17 @@ STRUCTURE from-run DERIVE addr
    \ up, doubling the plan per nested level: a fence keeps the union whole.
    plan false EXISTS-LEVEL? {: kept:bool :}
    kept if plan cols group MET-LAYER else NULLABLE:NONE then {: met :}
+   kept if plan cols group HELD else NULLABLE:NONE then {: held :}
+   plan cols met held ARMS-LAYER {: arms :}
    plan PLAN-OUTER @ {: outer :}
-   joined met NULLABLE:SOME? or {: moved:bool :}
-   moved if plan joined if NULLABLE:NONE else met then PUSH-OUTER else 0 0 then
+   joined arms NULLABLE:SOME? or {: moved:bool :}
+   moved if plan joined if NULLABLE:NONE else arms then PUSH-OUTER else 0 0 then
    {: binders:n base:n :}
    plan NEW-SQL {: t:^ :}
    plan t it cols rows +UNION-OF {: many:bool :}
    it ITEM-READS @ {: reads:n :}
    moved if plan outer binders base POP-OUTER then
-   plan t false cols 1 group reads plan cols reads ALL-INDEXED met joined
-   kept many rows JOIN-LATERAL drop ;
+   plan t false cols 1 group reads plan cols reads ALL-INDEXED met held
+   joined kept many rows JOIN-LATERAL drop ;
 
 ;package

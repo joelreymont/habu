@@ -1340,42 +1340,62 @@ STRUCTURE chain DERIVE addr
    {: o:^ :} o BINDING-SHAPE @ -1 > o GUARDED? 0= and ;
 
 \ How many BARE-COLUMN?s of cols that ix marks and the table binds always the
-\ scope (f its FINDER) binds maybe: the most gates the table can have.
+\ list bs (f its FINDER) binds maybe: the most gates the table can have.
 : MAYBE-INDEXED ( ^plan ^VEC:vector<binding> nullable<finder>
       ^VEC:vector<binding> ^VEC:vector<bool> -- n )
-   {: plan scope:^ f cols:^ ix:^ :}
+   {: plan bs:^ f cols:^ ix:^ :}
    0 cols VEC:COUNT 0 ?do
       ix i VEC:AT @ cols i VEC:AT BARE-COLUMN? and if
          cols i VEC:AT {: o:^ :}
-         plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
+         plan f bs o BINDING-VAR @ FIND-BY {: k:n :}
          k -1 > o BINDING-ALWAYS? and if
-            scope k VEC:AT BINDING-ALWAYS? 0= if 1+ then
+            bs k VEC:AT BINDING-ALWAYS? 0= if 1+ then
          then
       then
    loop ;
 
-\ The gates of cols under the alias, their meetings in strict and met; none in
-\ an ungated compile, without a maybe column, or where copies would pass MOST.
-: TABLE-GATES ( ^plan str ^VEC:vector<binding> ^relation n ^VEC:vector<bool>
-      ^clause ^VEC:vector<bool> -- ^VEC:vector<gate> )
-   {: plan alias:str cols:^ r:^ reads:n ix:^ strict:^ met:^ :}
-   r RELATION-BINDINGS @ {: scope:^ :}
+\ The gates of cols under the alias against the bindings bs, their meetings
+\ in strict and met; none in an ungated compile, without a maybe column, or
+\ where copies would pass MOST.
+: TABLE-GATES ( ^plan str ^VEC:vector<binding> ^VEC:vector<binding> n
+      ^VEC:vector<bool> ^clause ^VEC:vector<bool> -- ^VEC:vector<gate> )
+   {: plan alias:str cols:^ bs:^ reads:n ix:^ strict:^ met:^ :}
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
    reads 0= if gates exit then
    plan PLAN-GATING @ GATING-UNGATED GATING-EQ if gates exit then
    cols VEC:COUNT 0= if gates exit then
-   plan scope FINDER {: f :}
-   plan scope f cols ix MAYBE-INDEXED {: most:n :}
+   plan bs FINDER {: f :}
+   plan bs f cols ix MAYBE-INDEXED {: most:n :}
    most 0= plan PLAN-READS @ reads most * + MOST > or if gates exit then
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do
-      plan f scope cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
+      plan f bs cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
       ix i VEC:AT @ k -1 > and cols i VEC:AT BARE-COLUMN? and if
          plan b alias cols i VEC:AT SET-COLUMN
-         plan scope k VEC:AT b strict gates INSIDE
+         plan bs k VEC:AT b strict gates INSIDE
       else false then met VEC:PUSH !
    loop
    gates VEC:COUNT 0= if met 0 VEC:RESIZE then gates ;
+
+\ The scope's bindings, and held's after them in a list of the work arena.
+: GATED-BY ( ^plan ^VEC:vector<binding> nullable<VEC:vector<binding>>
+      -- ^VEC:vector<binding> )
+   {: plan scope:^ held :}
+   held MATCH nullable
+      none OF scope exit ENDOF
+      some OF ENDOF
+   ;MATCH {: hs:^ :}
+   plan WORK-AL scope VEC:COUNT hs VEC:COUNT + BINDINGS-IN {: bs:^ :}
+   scope VEC:COUNT 0 ?do scope i VEC:AT bs COPY-BINDING loop
+   hs VEC:COUNT 0 ?do hs i VEC:AT bs COPY-BINDING loop bs ;
+
+\ Whether held binds the variable.
+: IN-HELD? ( nullable<VEC:vector<binding>> n -- bool )
+   {: held var:n :}
+   held MATCH nullable
+      none OF false ENDOF
+      some OF var FIND-VAR -1 > ENDOF
+   ;MATCH ;
 
 \ Marks each of cols, in the work arena; NULL-PTR where reads is 0.
 : ALL-INDEXED ( ^plan ^VEC:vector<binding> n -- ^VEC:vector<bool> )
@@ -1397,12 +1417,15 @@ STRUCTURE chain DERIVE addr
    ok if out s"  WHERE " +SQL out plan a OK-TEST +REL then
    out s"  OFFSET 0)" +SQL out ;
 
-\ Joins t, its branches met by layer met, into r as JOIN-TABLE does; outer: r's
-\ WHERE meets the substitution; kept: fenced where gated or many, ok inside it.
+\ Joins t, its branches met by layer met, into r as JOIN-TABLE does, gated
+\ against held too, the substitution's bindings its branches leave; r's WHERE
+\ meets the substitution where outer, held's where ungated; kept: fenced
+\ where gated or many, ok inside it.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
-      ^VEC:vector<bool> nullable<layer> bool bool bool bool -- str )
-   {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met outer:bool kept:bool
-      many:bool ok:bool :}
+      ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
+      bool bool -- str )
+   {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met held outer:bool
+      kept:bool many:bool ok:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
@@ -1413,7 +1436,8 @@ STRUCTURE chain DERIVE addr
    plan NEXT-ALIAS {: alias:str :}
    plan plan WORK-AL CLAUSE-IN {: strict:^ :}
    plan WORK-AL 0 [type] bool VEC:NEW {: gated:^ :}
-   plan alias cols r reads ix strict gated TABLE-GATES {: gates:^ :}
+   plan alias cols plan scope held GATED-BY reads ix strict gated TABLE-GATES
+   {: gates:^ :}
    kept gates VEC:COUNT 0<> many or and {: fence:bool :}
    gates VEC:COUNT 0= if
       fence if plan t ok FENCED else t then {: f:^ :}
@@ -1437,12 +1461,12 @@ STRUCTURE chain DERIVE addr
       plan b alias c SET-COLUMN
       c BINDING-VAR @ {: var:n :}
       plan f scope var FIND-BY {: k:n :}
-      outer k 0< and if
+      i gated VEC:COUNT < if gated i VEC:AT @ else false then {: g:bool :}
+      k 0< outer held var IN-HELD? g 0= and or and if
          plan b where reads 0<> if ix i VEC:AT @ else false then
          c BARE-COLUMN? and +OUTER
       then
-      i gated VEC:COUNT < if gated i VEC:AT @ else false then
-      met MATCH nullable
+      g met MATCH nullable
          none OF false ENDOF
          some OF LAYER-BINDINGS @ var FIND-VAR -1 > ENDOF
       ;MATCH or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
@@ -1456,7 +1480,7 @@ STRUCTURE chain DERIVE addr
 \ item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> -- str )
-   NULLABLE:NONE false false false false JOIN-LATERAL ;
+   NULLABLE:NONE NULLABLE:NONE false false false false JOIN-LATERAL ;
 
 \ Whether the substitution binds the variable of one of cols.
 : OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )

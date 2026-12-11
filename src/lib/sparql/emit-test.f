@@ -1534,6 +1534,20 @@ private
    text s" IS NOT NULL) AS t5 WHERE t4.v2 = t5.v2 UNION ALL " STR:COUNT-SUB 1 T=
    text s" (t4.v2 IS NULL OR t4.v2 = t5.v2) OFFSET 0) AS t5)" STR:COUNT-SUB 1 T= ;
 
+\ A kept EXISTS's source union meets a maybe outer value not in its arms but
+\ in its gates, where an index serves a row that binds it.
+: TEST-EXISTS-KEPT-HELD ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists kept held" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?p1 OPTIONAL { { ?p1 <urn:a> ?o1 } UNION { ?o1 <urn:b> ?z1 } } FILTER (EXISTS { ?o1 <urn:a> ?p2 OPTIONAL { { ?p2 <urn:a> ?o2 } UNION { ?o2 <urn:b> ?z2 } } } || ?o1 = <urn:n:1>) } || ?o0 = <urn:n:1>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" IS NULL OR u." STR:COUNT-SUB 0 T=
+   text s" AS t8 WHERE t7.v3 = t8.v3 UNION ALL " STR:COUNT-SUB 1 T=
+   text s" AS t8 WHERE t7.v3 IS NULL AND (t7.v3 IS NULL OR t7.v3 = t8.v3) OFFSET 0) AS t8 "
+   STR:COUNT-SUB 1 T= ;
+
 \ A union under a kept EXISTS of a fused VALUES arm and others is fenced.
 : TEST-EXISTS-KEPT-FUSED ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
@@ -1986,6 +2000,7 @@ private
    arena sql TEST-EXISTS-NEST
    arena sql TEST-EXISTS-KEPT-NEST
    arena sql TEST-EXISTS-KEPT-GATED
+   arena sql TEST-EXISTS-KEPT-HELD
    arena sql TEST-EXISTS-KEPT-FUSED
    arena sql TEST-SIBLING-NEST
    arena sql TEST-MINUS-MEET

@@ -46,9 +46,12 @@
 \ serves, and keeps the later ones; P0 drops all of them, so it reads
 \ nothing outside and PostgreSQL reads it once, where a row reaches the
 \ ELSE. Its e is not true where its l is NULL, so a row is in one piece; an
-\ l met twice leads one WHEN. A meeting in an ON, an arm or a derived table
-\ stays as it is. Where the k extra pieces' reads would take the reads
-\ counted so far past MOST, the EXISTS is written as it would be ungated.
+\ l met twice leads one WHEN. A meeting in an ON or a derived table stays as
+\ it is. A source union at a kept level meets the maybe outer values its
+\ group leaves unbound not in its arms but as a FROM item X above, or in the
+\ group's WHERE where X joins ungated. Where the k extra pieces' reads would
+\ take the reads counted so far past MOST, the EXISTS is written as it would
+\ be ungated.
 \ A MINUS splits so too, its ELSE false where each variable it shares is gated.
 \ A native COALESCE of two unmerged values stays as it is: the planner reads
 \ its columns, and the one merging it is named. Each condition but such an
