@@ -1817,28 +1817,32 @@ variable TDPLAN-SYM-HI        \ the largest symbol an entry of this plan holds
       ELSE fam kind TDECL-KIND-EFFECT THEN ;]
    [: TRANSIENT-OFF ;] finally ;
 
-\ Each entry registers the effect its kind gives.
-: TDPLAN-PREFLIGHT-ENTRIES ( -- )
-   TDPLAN-N @ 0 ?do
-      i TDPLAN-CHILD? IF
-         i TDPLAN-CHILD-REG
-      ELSE
-         i TDPLAN-NAME$  i TDECL-DRV-EFFECT EFFECT-ROWS 2drop
-         i TDPLAN-SYM@ SUMV-FROM-CTOR-SYM nip  CHECKER-CHILD-ROWS drop
-      THEN
-   loop ;
+\ Registers entry N's effect, the one its kind gives.
+: TDPLAN-ENTRY-REG ( n -- ) {: entry:n :}
+   entry TDPLAN-CHILD? IF entry TDPLAN-CHILD-REG EXIT THEN
+   entry TDPLAN-NAME$  entry TDECL-DRV-EFFECT EFFECT-ROWS 2drop
+   entry TDPLAN-SYM@ SUMV-FROM-CTOR-SYM nip  CHECKER-CHILD-ROWS drop ;
+
+: TDPLAN-ALL-ENTRIES ( -- )
+   TDPLAN-N @ 0 ?do i TDPLAN-ENTRY-REG loop ;
+
+\ Children lead every plan (TDECL-PROD-PLAN, TDECL-GEN-PLAN) and CHILD checks a
+\ child's rows as it makes it, before any other entry is made: the preflight
+\ registers the other entries alone.
+: TDPLAN-BUILT-ENTRIES ( -- )
+   TDPLAN-N @ 0 ?do i TDPLAN-CHILD? 0= IF i TDPLAN-ENTRY-REG THEN loop ;
 
 \ A generated definition takes no declaration location: its rows are registered
 \ with the declaring registrar's latch paused (NAV-PAUSE).
-: TDPLAN-PREFLIGHT-DEFINITIONS ( -- )
+: TDPLAN-PREFLIGHT-DEFINITIONS ( [ -- ] -- ) {: entries :}
    NAV-PAUSE {: on:n new:n :}
-   [: TDPLAN-PREFLIGHT-ENTRIES ;] catch {: rc:n :}
+   entries catch {: rc:n :}
    on new NAV-RESUME
    rc 0 <> IF rc throw THEN ;
 
 : TDPLAN-PREFLIGHT-CHECKER ( -- )
    CHECKER-CANDIDATE-SCOPE-START
-   [: TDPLAN-PREFLIGHT-DEFINITIONS ;] catch {: rc:n :}
+   [: [: TDPLAN-BUILT-ENTRIES ;] TDPLAN-PREFLIGHT-DEFINITIONS ;] catch {: rc:n :}
    CHECKER-CANDIDATE-SCOPE-DONE
    rc 0 <> IF rc throw THEN ;
 
@@ -2396,7 +2400,8 @@ EXPORT CHECKER-RESOLVE:PUBLIC-SECTION
 \ Replay publishes checked effects from the same constructor bodies as a live
 \ declaration. It emits no code and creates no runtime dictionary entries.
 : TDECL-REPLAY-PLAN ( n -- n )
-   TDECL-GEN-PLAN TDPLAN-PREFLIGHT-NAMES TDPLAN-PREFLIGHT-DEFINITIONS ;
+   TDECL-GEN-PLAN TDPLAN-PREFLIGHT-NAMES
+   [: TDPLAN-ALL-ENTRIES ;] TDPLAN-PREFLIGHT-DEFINITIONS ;
 
 
 : TDECL-CTOR-REPLAY ( n -- )
