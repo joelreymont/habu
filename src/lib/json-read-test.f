@@ -301,10 +301,11 @@ create JRT-DEEP-BUF JRT-DEEP-CAP allot
 : JRT-DIGIT-PUT ( n n n -- n ) {: at:n idx:n unit:n :}
    at  idx unit / 10 mod JRT-DIGIT-1 1- +  JRT-PUT ;
 
-\ Member idx, "k" and four digits of idx as its key and 1 as its value.
+\ Member idx, "k" and five digits of idx as its key and 1 as its value.
 : JRT-MEMBER-AT ( n n -- n ) {: at:n idx:n :}
    at JRT-DQ JRT-PUT JRT-K JRT-PUT
-   idx 1000 JRT-DIGIT-PUT  idx 100 JRT-DIGIT-PUT  idx 10 JRT-DIGIT-PUT  idx 1 JRT-DIGIT-PUT
+   idx 10000 JRT-DIGIT-PUT  idx 1000 JRT-DIGIT-PUT  idx 100 JRT-DIGIT-PUT
+   idx 10 JRT-DIGIT-PUT  idx 1 JRT-DIGIT-PUT
    JRT-DQ JRT-PUT JRT-COLON JRT-PUT JRT-DIGIT-1 JRT-PUT ;
 
 \ One object of count members at offset at, in order or reversed.
@@ -1279,21 +1280,24 @@ HB-TARGET-LINUX? 0= [if]
 : JRT-EQ-LEASTS ( str str str str -- n n )  JRT-EQ-ROUNDS ;
 [then]
 
-\ Objects 4000 and 8000 deep against copies: the bound is 3 because a walk n log n in the bytes
-\ grows under 2.2 times, and one that rereads each enclosing object for every level quadruples it.
-: JRT-TEST-VALUE-EQ-DEPTH-TIME ( -- )
-   s" VALUE= on objects twice as deep takes under three times the time" T-LABEL
-   200000 4000 JRT-NEST-AT$  300000 4000 JRT-NEST-AT$
-   0 8000 JRT-NEST-AT$  100000 8000 JRT-NEST-AT$  JRT-EQ-LEASTS {: t4:n t8:n :}
-   t8  t4 3 *  < TTRUE ;
+\ The size steps 8 times because a VM's thread CPU clock moves a linear ratio up to 2 times:
+\ n log n predicts about 10 and quadratic 64, so the bound 25 is 2.5 times from each.
 
-\ One object of 4000 and of 8000 members against a reversed copy: the bound is 3 because a walk
-\ n log n in the members grows under 2.2 times; one that rescans b's object per key quadruples it.
+\ Objects 4000 and 32000 deep against copies: a walk n log n in the bytes grows about 10 times;
+\ one that rereads each enclosing object for every level grows 64 times.
+: JRT-TEST-VALUE-EQ-DEPTH-TIME ( -- )
+   s" VALUE= on objects 8 times as deep takes under 25 times the time" T-LABEL
+   400000 4000 JRT-NEST-AT$  500000 4000 JRT-NEST-AT$
+   0 32000 JRT-NEST-AT$  200000 32000 JRT-NEST-AT$  JRT-EQ-LEASTS {: t4:n t32:n :}
+   t32  t4 25 *  < TTRUE ;
+
+\ One object of 4000 and of 32000 members against a reversed copy: a walk n log n in the
+\ members grows about 10 times; one that rescans b's object per key grows 64 times.
 : JRT-TEST-VALUE-EQ-MEMBERS-TIME ( -- )
-   s" VALUE= on twice the members takes under three times the time" T-LABEL
-   200000 4000 false JRT-FLAT-AT$  300000 4000 true JRT-FLAT-AT$
-   0 8000 false JRT-FLAT-AT$  100000 8000 true JRT-FLAT-AT$  JRT-EQ-LEASTS {: t4:n t8:n :}
-   t8  t4 3 *  < TTRUE ;
+   s" VALUE= on 8 times the members takes under 25 times the time" T-LABEL
+   800000 4000 false JRT-FLAT-AT$  900000 4000 true JRT-FLAT-AT$
+   0 32000 false JRT-FLAT-AT$  400000 32000 true JRT-FLAT-AT$  JRT-EQ-LEASTS {: t4:n t32:n :}
+   t32  t4 25 *  < TTRUE ;
 
 \ Whether a one-string document decodes to the given bytes; the cursor must
 \ still be on the string, so the document ends at the next token.
