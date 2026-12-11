@@ -381,6 +381,7 @@ variable DQUIET  variable DSEG
 
 : DECODE-ONE ( -- bool )
    DOP @ $C3 = if PLAIN-PREFIX s" ret" OUT true exit then
+   DOP @ $C9 = if PLAIN-PREFIX s" leave" OUT true exit then
    DOP @ $A4 = if
       DPFX @ $F3 <> DLOCK @ 0<> or D-HASREX @ 0<> or if UNKNOWN then
       s" rep movsb" OUT true exit then

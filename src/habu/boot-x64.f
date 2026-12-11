@@ -172,6 +172,8 @@ variable LEXITHOOK
 \ A full engine's MAIN runs a saved application before routing stdin or the
 \ terminal. An image without MAIN can run APP-ENTRY directly. A word that
 \ returns exits successfully, while an image with neither entry is broken.
+\ The frame record chain starts at the entry's call, at rbp 0, whatever the
+\ loader left in rbp.
 : ENTRY, ( -- )
    X64CODE:LBL X64CODE:LBL {: go:label none:label :}
    RAX RBASE-REG ENGINE-MAIN:XT-CELL MEM-OFF ASM-SINK ENC-MOV-RM
@@ -179,6 +181,7 @@ variable LEXITHOOK
    RAX RBASE-REG APP-ENTRY:XT-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E none JCC,
    go X64CODE:LBL,
+   ENGINE-GPR:X64-FRAME >R64 ZERO-REG,
    RAX ASM-SINK ENC-CALL-REG
    RDI ZERO-REG,  LEXITHOOK @ >LABEL CALL,
    OS-EXIT,

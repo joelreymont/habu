@@ -26,6 +26,7 @@ using X64CODE
 
 : DSP ( -- r64 )  ENGINE-GPR:X64-DSTACK >R64 ;
 : DATA-REG ( -- r64 )  ENGINE-GPR:X64-RBASE >R64 ;
+: FRAME-REG ( -- r64 )  ENGINE-GPR:X64-FRAME >R64 ;
 
 : PUT-BYTE, ( r64 -- ) {: r:r64 :}
    RSI ASM-SINK ENC-DEC
@@ -48,6 +49,14 @@ public
 : G-POP ( n -- ) {: r:n :}
    DSP  CELL >IMM8  ASM-SINK ENC-SUB-RI8
    r >R64  DSP MEM-AT  ASM-SINK ENC-MOV-RM ;
+
+\ A frame record is the caller's rbp then the return address, rbp pointing at
+\ it. Opened where
+\ [rsp] is the return address, at a primitive's entry, it moves rsp down a cell.
+: RECORD-OPEN, ( -- )
+   FRAME-REG ASM-SINK ENC-PUSH  FRAME-REG RSP ASM-SINK ENC-MOV-RR ;
+
+: RECORD-CLOSE, ( -- )  FRAME-REG ASM-SINK ENC-POP ;
 
 \ The label of the output routine (GENIO-OUT), the twin of habu2.f's LGENIOOUT;
 \ X64KERNEL:HELPERS, makes it and emits the routine (src/habu/kernel-x64.f).

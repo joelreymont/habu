@@ -7,7 +7,11 @@
 \ CTARGET-ARCH:X86-64.
 \
 \ PLACE (src/habu/t0-place.f) places the units, and a `ret` and a tail `jmp`
-\ take an epilogue.
+\ take an epilogue. LINKED adds the frame record, rbp pushed and pointing at
+\ it, to the frame of a unit that calls, as on arm64, so a debugger, a profiler
+\ or `perf --call-graph fp` follows the chain; its slots stay addressed from
+\ rsp. The record's cell and the frame, rounded to 16, keep rsp 16-byte
+\ aligned at a call when the body was entered by an aligned call.
 \
 \ FLAGS says whether the condition codes hold a compare no word has read yet.
 \ CMP and CMP-LIT set it; FWD-CC and BACK-CC, which read the codes, clear it,
@@ -93,6 +97,7 @@ variable FLAGS                        \ nonzero while the condition codes are he
 variable AHEAD
 variable STEPPED                      \ nonzero when the last access moved rbx
 variable GONE                         \ nonzero while the code emitted next is unreachable
+variable LINKED                       \ nonzero once this unit calls
 DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 0 constant FORM-JMP
@@ -101,15 +106,17 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : SINK ( -- ^VEC:vector<u8> ) RAW ;
 
 \ A body's contract: r13 is DATA, rbx the data stack pointer, r12 the loop
-\ index and rbp, r14 and r15 the other engine registers; compiled code writes
-\ rbx as the stack and r12 as the loop words do, and none of the others. The
-\ integer vregs are rcx rdx rsi rdi r8-r11 and the float vregs xmm1-xmm15; rax
-\ is this file's temporary, and xmm0 its float one, and neither holds a value
-\ between two of its words. A body is entered by `call`, leaves by `ret` and
-\ saves nothing; its frame on the machine stack is its own cells rounded to 16.
+\ index, rbp the frame record link and r14 and r15 the other engine registers;
+\ compiled code writes rbx as the stack, r12 as the loop words do and rbp as
+\ its record does, and none of the others. The integer vregs are rcx rdx rsi
+\ rdi r8-r11 and the float vregs xmm1-xmm15; rax is this file's temporary, and
+\ xmm0 its float one, and neither holds a value between two of its words. A
+\ body is entered by `call` and leaves by `ret`; its frame on the machine stack
+\ is its own cells rounded to 16, below its record when it calls.
 : DSP ( -- r64 ) ENGINE-GPR:X64-DSTACK >R64 ;
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
 : IDX ( -- r64 ) ENGINE-GPR:X64-INDEX >R64 ;
+: FRAME-REG ( -- r64 ) ENGINE-GPR:X64-FRAME >R64 ;
 
 : REG ( vreg -- r64 )
    {: v:vreg :}
@@ -208,14 +215,17 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    DSP AHEAD @ k + CELL * MEM-OFF ;
 
 \ ---- PLACE's hooks -----------------------------------------------------------
-: UNIT-RESET ( -- ) 0 FLAGS !  0 AHEAD !  0 STEPPED !  0 GONE ! ;
+: UNIT-RESET ( -- ) 0 FLAGS !  0 AHEAD !  0 STEPPED !  0 GONE !  0 LINKED ! ;
 
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
+   LINKED @ if  FRAME-REG buf ENC-PUSH  FRAME-REG RSP buf ENC-MOV-RR  then
    bytes 0= if exit then
    bytes SHORT? if RSP bytes >IMM8 buf ENC-SUB-RI8 exit then
    RSP bytes >IMM32 buf ENC-SUB-RI32 ;
 
+\ A record's `leave` drops the frame with it.
 : EPILOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
+   LINKED @ if  bytes 0= if FRAME-REG buf ENC-POP exit then  buf ENC-LEAVE exit  then
    bytes 0= if exit then
    bytes SHORT? if RSP bytes >IMM8 buf ENC-ADD-RI8 exit then
    RSP bytes >IMM32 buf ENC-ADD-RI32 ;
@@ -775,6 +785,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ ---- calls -------------------------------------------------------------------
 : CALL ( n n -- ) {: to:n loc:n :}
    SETTLE
+   1 LINKED !
    HERE-OFF NEMIT:CALL to loc PCALL+
    0 >REL SINK ENC-CALL-REL32 ;
 
@@ -786,6 +797,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 : CALL-SELF ( -- )
    SETTLE
+   1 LINKED !
    HERE-OFF SELF+
    0 >REL SINK ENC-CALL-REL32 ;
 
@@ -797,6 +809,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ Bit 63 set: the record to rdi and its cell 0, the code, to rax; at or above CP (r15) a
 \ serialize. No mark: a fetch's return point, or a #GP's ff d0 at `call rax`, names this word.
 : XT-CALL ( vreg -- ) {: x:vreg :}
+   1 LINKED !
    RAX x REG SINK ENC-MOV-RR
    RAX RAX SINK ENC-TEST-RR
    C-NS FWD8 {: plain:n :}

@@ -693,7 +693,8 @@ SPN-ARGV0 constant SPN-LIFTED
    RCX -1 >IMM32 ASM-SINK ENC-MOV-RI32
    RDX RCX ASM-SINK ENC-CMP-RR  C-E skip JCC, ;
 
-\ habu1.f HOOKED's twin.
+\ habu1.f HOOKED's twin; the slow path, which calls the word, opens a frame
+\ record.
 : HOOKED ( [ -- ] n n -- ) {: body nargs:n kind:n :}
    X64CODE:LBL X64CODE:LBL {: slow:label skip:label :}
    RAX SHARED-DATA,  RAX RAX PROVIDED-XT:MEMORY-CELL MOV-LOAD,
@@ -701,6 +702,7 @@ SPN-ARGV0 constant SPN-LIFTED
    body execute
    RET,
    slow X64CODE:LBL,
+   RECORD-OPEN,
    RSP 64 >IMM32 ASM-SINK ENC-SUB-RI32               \ [0..40] the arguments, [48] the word
    RAX RSP 48 MOV-STORE,
    nargs 0 ?do
@@ -713,11 +715,12 @@ SPN-ARGV0 constant SPN-LIFTED
       i nargs < if RCX RSP i CELL * MOV-LOAD, else RCX ZERO-REG, then  RCX PUSH,
    loop
    RDX PUSH,
-   RCX RSP 64 MOV-LOAD,  RCX PUSH,                    \ the return address
-   RCX RSP 72 MEM-OFF ASM-SINK ENC-LEA  RCX PUSH,     \ the calling word's stack pointer
+   RCX RSP 72 MOV-LOAD,  RCX PUSH,                    \ the return address
+   RCX RSP 80 MEM-OFF ASM-SINK ENC-LEA  RCX PUSH,     \ the calling word's stack pointer
    RAX RSP 48 MOV-LOAD,  RAX ASM-SINK ENC-CALL-REG
    skip X64CODE:LBL,
-   RSP 64 >IMM32 ASM-SINK ENC-ADD-RI32 ;
+   RSP 64 >IMM32 ASM-SINK ENC-ADD-RI32
+   RECORD-CLOSE, ;
 
 public
 
@@ -996,11 +999,11 @@ private
    DSP ASM-SINK ENC-POP  RBP ASM-SINK ENC-POP  INDEX-REG ASM-SINK ENC-POP ;
 
 \ The entry. The xt is called as execute calls one, and the body keeps r13, so
-\ the TCB is read back through the region. The six pushes leave rsp 8 off the
-\ 16-byte alignment at that call, which Habu code does not need: SYSV-CALL,
-\ aligns rsp itself before any C call.
+\ the TCB is read back through the region. A pad cell after the six pushes
+\ aligns that call, as a compiled body's prologue expects; the frame record
+\ chain starts there, at rbp 0.
 : TASK-ENTRY, ( -- )
-   SAVE-VM,
+   SAVE-VM,  RSP CELL >IMM8 ASM-SINK ENC-SUB-RI8
    INDEX-REG RDI ASM-SINK ENC-MOV-RR           \ the descriptor across the registration
    X64BOOT:SIGNAL-STACK,                       \ this thread's own, below the pushes
    RDI INDEX-REG ASM-SINK ENC-MOV-RR
@@ -1010,6 +1013,7 @@ private
    CP-REG RDI TASK-ABI:CP-OFF MOV-LOAD,
    RDI DATA-REG TASK-TCB-CELL MOV-STORE,
    RAX RDI TASK-ABI:XT-OFF MOV-LOAD,
+   FRAME-REG ZERO-REG,
    ASM-SINK ENC-CODE-SYNC  RAX ASM-SINK ENC-CALL-REG
    X64BOOT:SIGNAL-STACK-OFF,
    RSP STACK-ABI:SIGNAL-BYTES >IMM32 ASM-SINK ENC-ADD-RI32      \ the band back
@@ -1017,6 +1021,7 @@ private
    RAX TASK-ABI:DONE IMM32,
    RAX RCX TASK-ABI:STATUS-OFF MEM-OFF ASM-SINK ENC-XCHG-MR
    RAX ZERO-REG,
+   RSP CELL >IMM8 ASM-SINK ENC-ADD-RI8
    RESTORE-VM,
    RET, ;
 
@@ -1169,6 +1174,7 @@ CBT-BYTES 6 cells + constant CBT-LR  \ above the six saved VM registers
    RAX 1 IMM32,
    signal-had X64CODE:LBL,
    RSP 16 >IMM8 ASM-SINK ENC-SUB-RI8  RAX RSP MEM-AT ASM-SINK ENC-MOV-MR
+   FRAME-REG ZERO-REG,                               \ the frame record chain starts here
    ASM-SINK ENC-CODE-SYNC  R8 ASM-SINK ENC-CALL-REG
    RAX RSP MEM-AT ASM-SINK ENC-MOV-RM  RSP 16 >IMM8 ASM-SINK ENC-ADD-RI8
    RAX RAX ASM-SINK ENC-TEST-RR  C-E signal-kept JCC,

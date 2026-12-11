@@ -1032,11 +1032,11 @@ private
    XMM-KEPT-N 0 ?do  i XMM-SLOT ASM-SINK ENC-MOVDQU-RM  loop
    RSP XMM-KEPT-N XMM-BYTES * >IMM32 ASM-SINK ENC-ADD-RI32 ;
 
-\ The eight pushes and the ten saved xmm registers leave rsp 8 off the 16-byte
-\ alignment, as Linux's six pushes do; WIN-FRAME, aligns rsp before any call
-\ out.
+\ A pad cell after the eight pushes and the ten saved xmm registers aligns the
+\ call of the xt, as Linux's does; the frame record chain starts there, at
+\ rbp 0.
 : TASK-ENTRY, ( -- )
-   SAVE-VM,  SAVE-XMM,
+   SAVE-VM,  SAVE-XMM,  RSP CELL >IMM8 ASM-SINK ENC-SUB-RI8
    INDEX-REG RCX ASM-SINK ENC-MOV-RR           \ the descriptor across the call
    X64BOOT:SIGNAL-STACK,
    RCX INDEX-REG ASM-SINK ENC-MOV-RR
@@ -1046,11 +1046,13 @@ private
    CP-REG RCX TASK-ABI:CP-OFF MOV-LOAD,
    RCX DATA-REG TASK-TCB-CELL MOV-STORE,
    RAX RCX TASK-ABI:XT-OFF MOV-LOAD,
+   FRAME-REG ZERO-REG,
    ASM-SINK ENC-CODE-SYNC  RAX ASM-SINK ENC-CALL-REG
    RCX DATA-REG TASK-TCB-CELL MOV-LOAD,
    RAX TASK-ABI:DONE IMM32,
    RAX RCX TASK-ABI:STATUS-OFF MEM-OFF ASM-SINK ENC-XCHG-MR
    RAX ZERO-REG,
+   RSP CELL >IMM8 ASM-SINK ENC-ADD-RI8
    RESTORE-XMM,  RESTORE-VM,
    RET, ;
 
@@ -1230,6 +1232,7 @@ CBT-BYTES XMM-KEPT-N XMM-BYTES * + 8 cells + constant CBT-LR
    DATA-REG R11 ASM-SINK ENC-MOV-RR
    NDICT-REG R11 CB-NDICT MEM-OFF ASM-SINK ENC-MOV-RM
    CP-REG R11 CB-CP MEM-OFF ASM-SINK ENC-MOV-RM
+   FRAME-REG ZERO-REG,                               \ the frame record chain starts here
    ASM-SINK ENC-CODE-SYNC  R8 ASM-SINK ENC-CALL-REG
    R11 RSP CBT-REGION MEM-OFF ASM-SINK ENC-MOV-RM
    R10 R11 CB-NDICT MEM-OFF ASM-SINK ENC-MOV-RM

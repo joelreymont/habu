@@ -841,6 +841,9 @@ public
    0 0 0 n 3 rshift 0 s EMIT-REX
    $58 n 7 and + s EMIT-B ;
 
+\ leave: rsp becomes rbp, then rbp is popped.
+: ENC-LEAVE ( ^VEC:vector<u8> -- ) {: s:^ :}  $C9 s EMIT-B ;
+
 : ENC-PUSHFQ ( ^VEC:vector<u8> -- ) {: s:^ :}  $9C s EMIT-B ;
 
 \ iretq pops rip, cs, rflags, rsp and ss, a cell each.
