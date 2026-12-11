@@ -270,19 +270,6 @@ private
    k 0< if NULLABLE:NONE exit then
    bs k VEC:AT BINDING-SPREAD @ ;
 
-: SPREAD-OVER ( ^plan ^rel ^relation n -- nullable<spread> )
-   {: plan v:^ r:^ e:n :}
-   plan TREE e VARIABLE? if plan r e VAR-SPREAD exit then
-   plan PLAN-SCOPE @ {: outer :}
-   v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
-   NULLABLE:SOME plan PLAN-SCOPE !
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan e FORM-OF {: f:^ :}
-   f FORM-ROOTS @ NULLABLE:SOME? if
-      plan e f WORK-VALUE nip {: b:^ m1:n :}
-      b BINDING-SPREAD @ plan mark m1 DROP-FORMS
-   else work mark ARENA:CUT NULLABLE:NONE then outer plan PLAN-SCOPE ! ;
-
 : +PART-FIELD ( ^plan ^rel ^spread-part str str -- )
    {: plan v:^ p:^ alias:str name:str :}
    v s" (" +SQL plan v p alias +PART-TERM
@@ -366,6 +353,30 @@ private
       plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-WHEN
    loop v s"  END" +SQL ;
 
+\ Appends the key of the spread, if any, to v; whether it did.
+: +KEY-OF ( ^plan ^rel nullable<spread> -- bool )
+   {: plan v:^ s :}
+   s MATCH nullable
+      none OF false ENDOF
+      some OF plan v rot +SPREAD-KEY true ENDOF
+   ;MATCH ;
+
+\ Appends the key of e's spread over r to v, a choice's from a work binding
+\ cut once it is written; whether e has a spread.
+: +SPREAD-OVER ( ^plan ^rel ^relation n -- bool )
+   {: plan v:^ r:^ e:n :}
+   plan TREE e VARIABLE? if plan v plan r e VAR-SPREAD +KEY-OF exit then
+   plan PLAN-SCOPE @ {: outer :}
+   v REL-TEXTS @ TEXTS-AL @ plan r RELATION-BINDINGS @ SEEN
+   NULLABLE:SOME plan PLAN-SCOPE !
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan e FORM-OF {: f:^ :}
+   f FORM-ROOTS @ NULLABLE:SOME? 0= if
+      work mark ARENA:CUT outer plan PLAN-SCOPE ! false exit
+   then
+   plan e f WORK-VALUE nip {: b:^ rg:^ m1:n :} outer plan PLAN-SCOPE !
+   plan v b BINDING-SPREAD @ +KEY-OF plan rg mark m1 END-WORK ;
+
 \ Appends condition m's key over r, NULL exactly where its value is unbound.
 : +ORDER-TERM ( ^plan ^rel ^relation n -- )
    {: plan v:^ r:^ m:n :}
@@ -379,10 +390,7 @@ private
       plan v r e +VALUE-OVER
       plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then exit
    then
-   plan v r e SPREAD-OVER MATCH nullable
-      none OF ENDOF
-      some OF {: sp:^ :} plan v sp +SPREAD-KEY exit ENDOF
-   ;MATCH
+   plan v r e +SPREAD-OVER if exit then
    v s" sparql.order(" +SQL
    plan v r e +EXPRESSION v s" )" +SQL ;
 

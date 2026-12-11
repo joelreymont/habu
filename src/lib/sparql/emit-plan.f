@@ -1015,8 +1015,9 @@ STRUCTURE plan DERIVE addr
    FIELD merges ^VEC:vector<merged>
    \ merges' entry numbers, from 1, by key; none while there are none.
    FIELD merge-index nullable<VEC:vector<u32>>
-   \ The statement's texts, or while a union's branches or an argument
-   \ written apart build in a region, that region's transient texts.
+   \ The statement's texts, or while a union's branches, an argument
+   \ written apart or a work binding's value build in a region, that
+   \ region's transient texts.
    FIELD texts ^texts
    \ The texts of a column's rels and a new relation's FROM: the statement's,
    \ the innermost frame's framed, or while a walk relabels, scratch texts.
@@ -1330,15 +1331,6 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 \ returns; that word, or one around it, cuts the work arena back.
 : WORK-AL ( ^plan -- ^ALLOC:allocator ) WORK-ARENA ARENA:ALLOCATOR ;
 
-\ A binding in the work arena, and the marks DROP-FORMS cuts it by.
-: WORK-BINDING ( ^plan -- ^binding n n )
-   {: plan :} plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
-   plan WORK-AL [type] binding ALLOC:NEW m0 work ARENA:MARK ;
-
-: WORK-VALUE ( ^plan n ^form -- ^binding n n )
-   {: plan e:n f:^ :} plan WORK-BINDING {: b:^ m0:n m1:n :}
-   plan e f b VALUE-AT b m0 m1 ;
-
 : TEXTS ( ^plan -- ^texts ) PLAN-TEXTS @ ;
 
 \ TEXTS's allocator: a CTE list lives until its WITH is written.
@@ -1365,6 +1357,27 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    plan AL {: al:^ :} plan TEXTS {: was:^ :}
    ts TEXTS-AL @ plan PLAN-AL ! ts plan PLAN-TEXTS !
    q execute al plan PLAN-AL ! was plan PLAN-TEXTS ! ;
+
+\ A binding in the work arena, the region of its own stack its value's
+\ records and SQL are made in, and the marks the binding is cut by.
+: WORK-BINDING ( ^plan -- ^binding ^region n n )
+   {: plan :} plan WORK-ARENA {: work:^ :} work ARENA:MARK {: m0:n :}
+   plan WORK-AL [type] binding ALLOC:NEW plan OWN-REGION
+   m0 work ARENA:MARK ;
+
+\ Runs q with TEXTS scratch texts of a work binding's region rg and AL
+\ its allocator.
+: IN-WORK ( ^plan ^region [ -- ] -- )
+   {: plan rg:^ q :}
+   plan rg REGION-ALLOCATOR NEW-TRANSIENT q IN-TEXTS ;
+
+: WORK-VALUE ( ^plan n ^form -- ^binding ^region n n )
+   {: plan e:n f:^ :} plan WORK-BINDING {: b:^ rg:^ m0:n m1:n :}
+   plan rg [: plan e f b VALUE-AT ;] IN-WORK b rg m0 m1 ;
+
+\ Ends a work binding: its region, then DROP-FORMS by its marks.
+: END-WORK ( ^plan ^region n n -- )
+   {: plan rg:^ m0:n m1:n :} rg END-REGION plan m0 m1 DROP-FORMS ;
 
 \ Runs q with AL and TEXTS the statement's, for what the plan reads after
 \ the region q may run in ends.

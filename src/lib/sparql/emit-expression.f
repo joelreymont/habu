@@ -690,7 +690,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    loop plan s" )" SQL+ ;
 
 \ q's text is copied to PLAN-OUT before its region ends, so the region has
-\ its own stack: nothing q makes is read once q returns.
+\ its own stack: nothing q makes is read once q returns. It holds the
+\ bindings STR-SPREAD+ makes per part.
 : APART+ ( ^plan [ -- ] -- )
    {: plan q :}
    plan PLAN-OUT @ {: out:^ :} plan OWN-REGION {: rg:^ :}
@@ -699,8 +700,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
    out plan PLAN-OUT ! out v +REL rg END-REGION ;
 
 : STR-OF+ ( ^plan n ^form -- )
-   {: plan e:n f:^ :} plan e f WORK-VALUE {: b:^ m0:n m1:n :}
-   plan b STR-VALUE+ plan m0 m1 DROP-FORMS ;
+   {: plan e:n f:^ :} plan e f WORK-VALUE {: b:^ rg:^ m0:n m1:n :}
+   plan b STR-VALUE+ plan rg m0 m1 END-WORK ;
 
 \ LEAF? text e, each text it builds with a bound of its own, or a choice's
 \ operand, which may be unbound or a literal a settled IF selects.
@@ -862,9 +863,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
          then
       then
    then
-   plan e f WORK-VALUE {: b:^ m0:n m1:n :}
+   plan e f WORK-VALUE {: b:^ rg:^ m0:n m1:n :}
    plan s" coalesce(octet_length(" SQL+ plan b STR-VALUE+
-   plan s" ),0)" SQL+ plan m0 m1 DROP-FORMS ;
+   plan s" ),0)" SQL+ plan rg m0 m1 END-WORK ;
 
 \ The size of native text e, at least the bytes of every text its build
 \ makes; LCASE's and UCASE's is cut so no depth overflows a bigint.
@@ -1162,14 +1163,14 @@ defer +IS-BOUND ( ^plan ^binding -- )
 \ a condition as a join meets them, which is empty for one column twice.
 : SAME-IRIS+ ( ^plan n n ^form n ^form -- )
    {: plan e:n a:n fa:^ b:n fb:^ :} plan PLAN-OUT @ {: out:^ :}
-   plan a fa WORK-VALUE {: x:^ m0:n m1:n :}
-   plan b fb WORK-VALUE {: y:^ m2:n m3:n :}
+   plan a fa WORK-VALUE {: x:^ rx:^ m0:n m1:n :}
+   plan b fb WORK-VALUE {: y:^ ry:^ m2:n m3:n :}
    plan e CONDITION? if plan x y SAME-SQL else plan PLAN-EMPTY @ then
    {: eq:^ :}
    plan s" (" SQL+
    eq EMPTY? if out x +BINDING plan s"  = " SQL+ out y +BINDING
    else out eq +REL then plan s" )" SQL+
-   plan m2 m3 DROP-FORMS plan m0 m1 DROP-FORMS ;
+   plan ry m2 m3 END-WORK plan rx m0 m1 END-WORK ;
 
 \ Whether `=`, `!=` or sameTerm e compares native operands of shapes x
 \ and y that hold no one term, IRIs alone but for sameTerm.
@@ -1201,15 +1202,15 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan TREE e OP-NE OP? {: negated:bool :}
    plan e CONDITION? {: held:bool :}
    negated 0= held and if plan s" false" SQL+ true exit then
-   plan a f 0 ARG-FORM WORK-VALUE {: va:^ m0:n m1:n :}
-   plan b f 1 ARG-FORM WORK-VALUE {: vb:^ m2:n m3:n :}
+   plan a f 0 ARG-FORM WORK-VALUE {: va:^ ra:^ m0:n m1:n :}
+   plan b f 1 ARG-FORM WORK-VALUE {: vb:^ rb:^ m2:n m3:n :}
    va BINDING-ALWAYS? vb BINDING-ALWAYS? and if
       plan negated BOOL>SQL SQL+
    else held if plan va vb +BOUND-TESTS else
       plan s" (CASE WHEN " SQL+ plan va vb +BOUND-TESTS plan s"  THEN " SQL+
       plan negated BOOL>SQL SQL+ plan s"  END)" SQL+
    then then
-   plan m2 m3 DROP-FORMS plan m0 m1 DROP-FORMS true ;
+   plan rb m2 m3 END-WORK plan ra m0 m1 END-WORK true ;
 
 \ +DISJOINT-EQUAL of comparison e of form f; whether it appended. Most
 \ pairs it meets are not both native, so their shapes are tested first.
@@ -1287,8 +1288,9 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : NATIVE+ ( ^plan n n n ^form -- )
    {: plan c:n y:n e:n fe:^ :}
    fe FORM-SHAPE@ 0< if plan plan PLAN-OUT @ c y e NULLABLE:NONE +NATIVE exit then
-   plan e fe WORK-VALUE {: b:^ m0:n m1:n :}
-   plan plan PLAN-OUT @ c y e b NULLABLE:SOME +NATIVE plan m0 m1 DROP-FORMS ;
+   plan e fe WORK-VALUE {: b:^ rg:^ m0:n m1:n :}
+   plan plan PLAN-OUT @ c y e b NULLABLE:SOME +NATIVE
+   plan rg m0 m1 END-WORK ;
 
 \ Appends `x <= e AND x <> o`, `>=` for op `>` or `>=`, of the edges of
 \ `x op d`, x a number of form fx and d a float or double literal, y the
@@ -2365,19 +2367,12 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan s"  WHEN false THEN " SQL+ plan bs 1 VEC:AT r +ROOT-VALUE
    plan s"  END)" SQL+ ;
 
-\ Argument e of form f's value in root r, in a work binding cut after.
-: +ARM-ROOT ( ^plan n ^form n -- )
-   {: plan e:n f:^ r:n :} plan WORK-BINDING {: b:^ m0:n m1:n :}
-   plan e f b SET-CHOICE plan b r +ROOT-VALUE plan m0 m1 DROP-FORMS ;
-
-\ A variable with no spread is written as its scope binding's SQL; any other
-\ arm is written apart, so no rel its value or its columns make outlasts it.
+\ Argument e of form f's value in root r, from a work binding whose region
+\ holds the rels its value and its columns make.
 : +ARG-ROOT ( ^plan n ^form n -- )
-   {: plan e:n f:^ r:n :}
-   plan TREE e VARIABLE? f FORM-ROOTS @ NULLABLE:SOME? 0= and if
-      plan e f r +ARM-ROOT exit
-   then
-   plan [: plan e f r +ARM-ROOT ;] APART+ ;
+   {: plan e:n f:^ r:n :} plan WORK-BINDING {: b:^ rg:^ m0:n m1:n :}
+   plan rg [: plan e f b SET-CHOICE plan b r +ROOT-VALUE ;] IN-WORK
+   plan rg m0 m1 END-WORK ;
 
 \ The COALESCE's coalesce in root r, each argument written as it is made.
 : COALESCE-SQL ( ^plan n ^form n -- ^rel )
@@ -2504,21 +2499,23 @@ defer +IS-BOUND ( ^plan ^binding -- )
    v plan PLAN-OUT ! plan e f VALUE-SQL+ out plan PLAN-OUT !
    b -1 f FORM-SHAPE@ v s" " SET-BINDING false b BINDING-ALWAYS! ;
 
-\ Whether MADE-VALUE makes e's value by SELECT-VALUE.
-: CHOICE? ( ^plan n ^form -- bool )
-   {: plan e:n f:^ :} plan plan e f RESOLVED drop SELECTED? ;
+\ Writes the value q makes of e of form f in a work binding.
+: WORK+ ( ^plan n ^form [ ^plan n ^form ^binding -- ] -- )
+   {: plan e:n f:^ q :} plan WORK-BINDING {: b:^ rg:^ m0:n m1:n :}
+   plan rg [: plan e f b q execute ;] IN-WORK
+   plan PLAN-OUT @ b +BINDING plan rg m0 m1 END-WORK ;
 
-: MADE+ ( ^plan n ^form -- )
-   {: plan e0:n f0:^ :} plan WORK-BINDING {: b:^ m0:n m1:n :}
-   plan e0 f0 b MADE-VALUE {: e:n f:^ made:bool :}
-   made if plan PLAN-OUT @ b +BINDING then plan m0 m1 DROP-FORMS
-   made 0= if plan e f VALUE-SQL+ then ;
-
-\ What SELECT-VALUE makes for a choice is read only here.
+\ Operand e0 of form f0's value, as MADE-VALUE makes it: a constant's or a
+\ choice's from a work binding.
 : WRITE-VALUE ( ^plan n ^form -- )
-   {: plan e:n f:^ :}
-   plan e f CHOICE? 0= if plan e f MADE+ exit then
-   plan [: plan e f MADE+ ;] APART+ ;
+   {: plan e0:n f0:^ :} plan e0 f0 RESOLVED {: e:n f:^ o :}
+   o MATCH nullable
+      none OF ENDOF
+      some OF plan PLAN-OUT @ swap +BINDING exit ENDOF
+   ;MATCH
+   plan TREE e CONSTANT? if plan e f [: nip SET-CONSTANT ;] WORK+ exit then
+   plan e f SELECTED? if plan e f [: SELECT-VALUE ;] WORK+ exit then
+   plan e f VALUE-SQL+ ;
 
 : VALUE+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
@@ -2546,8 +2543,8 @@ defer +IS-BOUND ( ^plan ^binding -- )
 : +WHOLE-VALUE ( ^plan ^rel n -- )
    {: plan v:^ e:n :} plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: m0:n :} plan e FORM-OF {: f:^ :}
-   plan e f WORK-VALUE nip {: b:^ m1:n :}
-   v b +BINDING plan m0 m1 DROP-FORMS ;
+   plan e f WORK-VALUE nip {: b:^ rg:^ m1:n :}
+   v b +BINDING plan rg m0 m1 END-WORK ;
 
 : INSTALL-FORMS ( -- )
    ['] EXPRESSION+ is TERM-OF+ ['] TEST+ is TEST-OF+

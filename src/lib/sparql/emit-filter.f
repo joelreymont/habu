@@ -610,8 +610,8 @@ private
 : +COMPUTED ( ^plan n ^form n ^binding ^clause -- )
    {: plan e:n f:^ i:n k:^ where:^ :} plan TREE {: state :}
    state e i PAIR-OPERAND {: x:n :} plan e f PAIR-CLASS {: c:n :}
-   plan x f i ARG-FORM WORK-VALUE {: b:^ m0:n m1:n :}
-   plan k c x b where +ROW-EQUAL plan m0 m1 DROP-FORMS ;
+   plan x f i ARG-FORM WORK-VALUE {: b:^ rg:^ m0:n m1:n :}
+   plan k c x b where +ROW-EQUAL plan rg m0 m1 END-WORK ;
 
 \ Whether a read's pair holds operand x's native binding, by its sql, to
 \ conjunct e's list: e names the one FILTER and group that list came from.
@@ -657,8 +657,9 @@ private
    c 0= c DAY = or state x CONSTANT? 0= or plan d c x DIGEST-READ? 0= or
    if exit then
    f FIRST-NATIVE {: i:n :}
-   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE {: k:^ m0:n m1:n :}
-   plan k c x where +VALUE-DIGEST plan m0 m1 DROP-FORMS ;
+   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE
+   {: k:^ rg:^ m0:n m1:n :}
+   plan k c x where +VALUE-DIGEST plan rg m0 m1 END-WORK ;
 
 : +SAME-FIXED ( ^plan n ^clause -- )
    {: plan call:n where:^ :}
@@ -894,12 +895,13 @@ private
    c NUMERIC <> c INSTANT <> and c TIME <> and plan d ORDERED-DIGEST? 0= or
    if exit then
    f FIRST-NATIVE {: i:n :}
-   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE {: k:^ m0:n m1:n :}
+   plan state e i PAIR-OPERAND f i ARG-FORM WORK-VALUE
+   {: k:^ rg:^ m0:n m1:n :}
    state e NODE-A@ state e NODE-B@ state e TEXT$ {: a:n b:n text:str :}
    op OP-EQ = {: equal:bool :}
    i 0= if plan k c b text equal where +BOUNDS-OF
    else plan k c a text MIRRORED equal where +BOUNDS-OF then
-   plan m0 m1 DROP-FORMS ;
+   plan rg m0 m1 END-WORK ;
 
 : +OPERAND-READ ( ^plan n ^clause -- )
    {: plan e:n where:^ :}
