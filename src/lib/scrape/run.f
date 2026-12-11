@@ -48,17 +48,17 @@ require src/lib/scrape/address.f
 \ at. A request that follows no redirect is "not now" too when its host
 \ redirects it to the busy page the run declared (BUSY-AT!). Each request is
 \ one machine (REQUEST): it waits out the pace, makes an attempt and pauses
-\ before the next, and ends answered, or with the host unavailable
-\ (E-UNAVAILABLE) when it still answers "not now", or the network or the host
-\ still loses the transfer, after RETRY-MAX attempts, at the run's deadline
-\ (E-DEADLINE), or stopped (E-STOPPED) once HALT is asked. A request made once
-\ (PERFORM-ONCE) is never made again: any status is its answer, and a transfer
-\ it lost is unavailable. A transfer this side failed or ended is this side's
-\ fault (E-TRANSFER), one libcurl rejected for any other reason the site's
-\ (E-FETCH). An address the URL escaper refuses never enters the machine and
-\ is the feed's fault (E-FEED). A status other than the one asked for is
-\ E-FETCH. Transfers ride the CURL loop (CURL:LOOP-START), which the program
-\ starts.
+\ before the next, a pause the run's deadline cuts short, and ends answered,
+\ or with the host unavailable (E-UNAVAILABLE) when it still answers "not
+\ now", or the network or the host still loses the transfer, after RETRY-MAX
+\ attempts, at the run's deadline (E-DEADLINE), or stopped (E-STOPPED) once
+\ HALT is asked. A request made once (PERFORM-ONCE) is never made again: any
+\ status is its answer, and a transfer it lost is unavailable. A transfer this
+\ side failed or ended is this side's fault (E-TRANSFER), one libcurl rejected
+\ for any other reason the site's (E-FETCH). An address the URL escaper
+\ refuses never enters the machine and is the feed's fault (E-FEED). A status
+\ other than the one asked for is E-FETCH. Transfers ride the CURL loop
+\ (CURL:LOOP-START), which the program starts.
 package SCRAPE-RUN
 
 private
@@ -1011,8 +1011,18 @@ ENUM pause-end go stop ;ENUM
    r REQUEST-BUSY @ if construct try-end not-now exit then
    construct try-end answered ;
 
+\ The instant a pause of that many milliseconds ends, or the run's deadline
+\ when that comes first.
+: PAUSE-END ( n -- n ) {: ms:n :}
+   TIME:MONO-NS ms NS-PER-MS * + {: at:n :}
+   CUR RUN-HAS-DEADLINE @ 0= if at exit then
+   CUR RUN-DEADLINE-AT @ at min ;
+
+\ The pause waited out unless a HALT ends it, and never past the run's
+\ deadline: a pause the deadline cuts short goes on to the pace, whose
+\ deadline read (PACED) ends the request late.
 : ONWARD ( ^request -- pause-end )
-   REQUEST-WAIT @ NS-PER-MS * TIME:MONO-NS + HALTED-BEFORE? if
+   REQUEST-WAIT @ PAUSE-END HALTED-BEFORE? if
       construct pause-end stop exit
    then
    construct pause-end go ;

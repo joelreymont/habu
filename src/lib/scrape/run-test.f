@@ -28,6 +28,8 @@ private
 
 \ SCRAPE-RUN's lock HALT walks the open runs under.
 EXPORT SCRAPE-RUN:HANDLE-LOCK
+\ SCRAPE-RUN's first pause, which a case lengthens past its run's deadline.
+EXPORT SCRAPE-RUN:FIRST-PAUSE-MS
 
 \ The quotation run while HANDLE-LOCK is held, as HALT's walk holds it.
 : LOCKED ( [ -- ] -- ) {: x :}
@@ -221,6 +223,8 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 5000 constant PACE-MS               \ the run's spacing in the pace case
 2000 constant STOP-MS               \ the most a stop may take to end a request
 1000 constant PAUSE-MS              \ the request's first pause
+1000 constant LATE-MS               \ the run's deadline in the late pause case
+600000 constant LONG-PAUSE-MS       \ its first pause, far past that deadline
 
 : STATUS-OK ( TCP4:status -- )
    MATCH TCP4:status
@@ -330,6 +334,30 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    s" a request stopped in its pause makes no second attempt" T-LABEL
    again TFALSE ;
 
+\ ASK-RUN, with LATE-MS for its deadline, asking a host that closes the
+\ connection at once: the code its request ended with and whether a second
+\ attempt arrived.
+: LATE-PAUSE ( -- n bool )
+   LISTENER {: lis:TCP4:listener :}
+   RUN-OPEN ASK-RUN !
+   ASK-RUN @ [: 0 PACING!  LATE-MS DEADLINE! ;] IN-RUN
+   [: ASKING ;] ASK-TASK TASK:ACTIVATE
+   lis TAKEN TCP4:CLOSE STATUS-OK
+   ASK-TASK JOINED {: code:n :}
+   lis 0 ARRIVED? {: again:bool :}
+   lis ASK-CLOSE
+   code again ;
+
+\ A host that closes the connection at once, under a first pause far past the
+\ run's deadline: the deadline ends the pause, and the request ends late.
+: LATE-PAUSE-CASE ( -- )
+   LONG-PAUSE-MS FIRST-PAUSE-MS !
+   [: LATE-PAUSE ;] [: PAUSE-MS FIRST-PAUSE-MS ! ;] finally {: code:n again:bool :}
+   s" a deadline ends a request in its pause late" T-LABEL
+   code E-DEADLINE T=
+   s" a request ended late in its pause makes no second attempt" T-LABEL
+   again TFALSE ;
+
 \ A run that has just made a request: the next waits out the run's spacing,
 \ and the stop ends the wait with no attempt.
 : STOP-PACE-CASE ( -- )
@@ -428,6 +456,7 @@ public
    TWO-RUNS
    STOP-ATTEMPT-CASE
    STOP-PAUSE-CASE
+   LATE-PAUSE-CASE
    STOP-PACE-CASE
    HALT-FIRST-CASE
    RESUME-WALK-CASE
