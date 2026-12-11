@@ -3792,6 +3792,17 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
       s"  != 2)" q VEC:APPEND
    loop s"  } }" q VEC:APPEND ;
 
+\ EXISTS-FILTERS's chain, each step in a FILTER EXISTS of the one before.
+: EXISTS-NEST ( ^VEC:vector<u8> n -- )
+   {: q:^ n:n :}
+   s" SELECT * WHERE { ?s <zen:has> ?o0" q VEC:APPEND
+   n 0 ?do
+      q s"  FILTER EXISTS { ?o" i +N q s"  <zen:has> ?o" i 1+ +N
+      q s"  . FILTER(?o" i 1+ +N q s"  != 1 && ?o" i 1+ +N
+      s"  != 2)" q VEC:APPEND
+   loop
+   n 0 ?do s"  }" q VEC:APPEND loop  s"  }" q VEC:APPEND ;
+
 \ n MINUSes of one column, each of nine FILTERs.
 : MINUS-FILTERS ( ^VEC:vector<u8> n -- )
    {: q:^ n:n :}
@@ -3845,6 +3856,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" begin" a SETTING
    a ZEN-TABLES a ZEN-STORE {: st:^ :}
    s" an EXISTS of filters" [: EXISTS-FILTERS ;] st a LARGEST-PLANS
+   s" a nest of EXISTS" [: EXISTS-NEST ;] st a LARGEST-PLANS
    s" MINUSes of filters" [: MINUS-FILTERS ;] st a LARGEST-PLANS
    s" a star of one column" [: s" <urn:zen:choice>" STAR ;]
    st a LARGEST-PLANS

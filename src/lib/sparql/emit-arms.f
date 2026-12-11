@@ -293,16 +293,24 @@ private
       next
    repeat drop true ;
 
+\ +SCOPE-READS of level l's group and of each group ITEMS added to its
+\ items.
+: +LEVEL-SCOPE ( ^plan ^level -- )
+   {: plan l:^ :}
+   plan l LEVEL-NODE @ +SCOPE-READS
+   l [: plan swap +SCOPE-READS false ;] SOME-MERGED? drop ;
+
 \ A byte per syntax name, in the work arena, nonzero for each a pattern
-\ of the folding group, or of the group holding it as an OPTIONAL,
-\ binds and no substitution fixes; replaces the plan's marks.
+\ of the folding group, or of the group holding it as an OPTIONAL, or of
+\ a group ITEMS added to that group's items, binds and no substitution
+\ fixes; replaces the plan's marks.
 : SCOPE-NAMES ( ^plan -- ^u8 )
    {: plan :}
-   plan TOP-LEVEL LEVEL-NODE @ {: node:n :}
-   node plan PLAN-OPTIONAL @ = if
-      plan PLAN-LEVELS @ dup VEC:COUNT 2 - VEC:AT LEVEL-NODE @
-   else node then {: root:n :}
-   plan NEW-MARKS plan root +SCOPE-READS plan -SUBSTITUTED
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls VEC:COUNT 1- {: top:n :}
+   ls top VEC:AT LEVEL-NODE @ plan PLAN-OPTIONAL @ = if top 1- else top then
+   ls swap VEC:AT {: l:^ :}
+   plan NEW-MARKS plan l +LEVEL-SCOPE plan -SUBSTITUTED
    plan PLAN-MARKS @ MARKS-NAMES @ ;
 
 \ Whether filter f applied now, over bs, keeps the rows it keeps at the end:

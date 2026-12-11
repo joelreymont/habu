@@ -675,6 +675,8 @@ STRUCTURE level DERIVE addr
    \ A joined nested group's are its enclosing group's.
    FIELD items nullable<VEC:vector<item>>
    FIELD filters nullable<VEC:vector<n>>
+   \ A group's: the EXISTS groups ITEMS added to its items, none until one.
+   FIELD merged nullable<VEC:vector<n>>
    FIELD walk nullable<walk>  \ the walk whose pairs it compiles
    \ A group's: the enclosing items so far it was compiled with.
    FIELD given nullable<VEC:vector<item>>
@@ -1045,6 +1047,9 @@ STRUCTURE plan DERIVE addr
    \ in the ON of its LEFT JOIN; none outside such a write and while an
    \ EXISTS compiles its group.
    FIELD filtering nullable<relation>
+   \ The group whose FILTERs ITEMS may merge as EXISTS-MERGED? says: the
+   \ innermost EXISTS call's, or one merged into it; 0 outside an EXISTS.
+   FIELD merging n
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.
    FIELD row str
@@ -1314,6 +1319,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    UNKNOWN-MARKER l LEVEL-MARKER !  -1 l LEVEL-FOUND !
    kind l LEVEL-KIND ! node l LEVEL-NODE !
    items l LEVEL-ITEMS ! filters l LEVEL-FILTERS !
+   NULLABLE:NONE l LEVEL-MERGED !
    NULLABLE:NONE l LEVEL-WALK ! NULLABLE:NONE l LEVEL-GIVEN !
    NULLABLE:NONE l LEVEL-REACH ! NULLABLE:NONE l LEVEL-REACH-CTE !
    NULLABLE:NONE l LEVEL-AROUND ! ;

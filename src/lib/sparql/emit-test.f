@@ -1496,6 +1496,78 @@ private
    flat s" LATERAL" STR:COUNT-SUB 0 T=
    flat s" CROSS JOIN f.a AS u WHERE t3.v1 = u.s AND " STR:COUNT-SUB 1 T= ;
 
+\ A nest of positive EXISTS, each of a triple and a FILTER, compiles as one
+\ EXISTS of the same triples and FILTERs, the innermost level's an EXISTS
+\ in it.
+: TEST-EXISTS-FLATTENED ( ^scoped ^VEC:vector<u8> ^VEC:vector<u8> ^ARENA:arena
+      -- )
+   {: store:^ q:^ sql:^ arena:^ :}
+   s" exists-filtered as one EXISTS" T-LABEL
+   s" PREFIX zen: <zen:> SELECT * WHERE { ?s zen:has ?o0 FILTER EXISTS { ?o0 zen:has ?o1 . FILTER(?o1 != 1 && ?o1 != 2) ?o1 zen:has ?o2 . FILTER(?o2 != 1 && ?o2 != 2) ?o2 zen:has ?o3 . FILTER(?o3 != 1 && ?o3 != 2) FILTER EXISTS { ?o3 zen:has ?o4 FILTER(?o4 != 1 && ?o4 != 2) } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: one:^ :}
+   sql VEC:BYTES one VEC:APPEND
+   4 q [: HEAVY-FILTERED-NEST ;] HEAVY-TEXT store sql HEAVY-COMPILE drop
+   TTRUE
+   sql VEC:BYTES one VEC:BYTES T$= ;
+
+\ Labels the query and asserts that it compiles on store with n `EXISTS (`.
+: EXISTS-COUNT ( str str n ^scoped ^VEC:vector<u8> -- )
+   {: label:str query:str n:n store:^ sql:^ :}
+   label T-LABEL
+   query store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" EXISTS (" STR:COUNT-SUB n T= ;
+
+\ An EXISTS in an EXISTS stays apart where its group's own EXISTS is a
+\ leaf or under `||` or `!`, or where the group around it calls something
+\ volatile. An EXISTS whose triples name a variable an OPTIONAL of the
+\ group around it binds stays apart, though its group nests an EXISTS.
+: TEST-EXISTS-APART ( ^scoped ^ARENA:arena ^VEC:vector<u8> -- )
+   {: heavy:^ arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" exists apart: leaf"
+   s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?m <urn:v> ?v FILTER(?m != ?o) FILTER EXISTS { ?m <urn:e> ?v } } || ?o = <urn:n:1>) }"
+   2 store sql EXISTS-COUNT
+   s" exists apart: under or"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 FILTER EXISTS { ?o2 <urn:a> ?o3 FILTER(EXISTS { ?o3 <urn:a> ?o4 } || ?o3 = <urn:n:1>) } } }"
+   3 store sql EXISTS-COUNT
+   s" exists apart: under not"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 FILTER EXISTS { ?o2 <urn:a> ?o3 FILTER(!EXISTS { ?o3 <urn:a> ?o4 }) } } }"
+   3 store sql EXISTS-COUNT
+   s" exists apart: name kept"
+   s" PREFIX zen: <zen:> SELECT * WHERE { ?s zen:has ?a FILTER EXISTS { OPTIONAL { ?a zen:has ?x } FILTER(!bound(?x)) FILTER EXISTS { ?a zen:of ?x FILTER EXISTS { ?x zen:has ?y } } } }"
+   3 heavy sql EXISTS-COUNT
+   s" exists apart: volatile"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 FILTER(RAND() < 0.5) FILTER EXISTS { ?o2 <urn:a> ?o3 FILTER EXISTS { ?o3 <urn:a> ?o4 } } } }"
+   3 store sql EXISTS-COUNT ;
+
+\ An EXISTS merged after an OPTIONAL of the group around it compiles as
+\ its flattened form: the innermost EXISTS meets the merged triple's ?o3.
+: TEST-EXISTS-MERGED-LATE ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists merged after an OPTIONAL" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 OPTIONAL { ?o2 <urn:b> ?q } ?o2 <urn:a> ?o3 FILTER EXISTS { ?o3 <urn:a> ?o4 } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: flat:^ :}
+   sql VEC:BYTES flat VEC:APPEND
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 OPTIONAL { ?o2 <urn:b> ?q } FILTER EXISTS { ?o2 <urn:a> ?o3 FILTER EXISTS { ?o3 <urn:a> ?o4 } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS t15 WHERE t15.v4 = t13.v4 AND t15.ok)" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES flat VEC:BYTES T$= ;
+
+\ An EXISTS answered once, its group a walk to a constant end, merges the
+\ EXISTS its group nests: one `EXISTS (` is left, the innermost's.
+: TEST-EXISTS-MERGED-ONCE ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists merged in an EXISTS answered once" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a>+ <urn:n:1> FILTER EXISTS { ?o1 <urn:b> ?x FILTER EXISTS { ?x <urn:b> ?y } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" EXISTS (" STR:COUNT-SUB 1 T=
+   text s"  LEFT JOIN (WITH " STR:COUNT-SUB 1 T= ;
+
 \ Two UNIONs sharing ?v6, which the row leaves unbound, a triple reading
 \ ?s and a path reading ?o.
 : PARTS-QUERY ( -- str )
@@ -1796,13 +1868,13 @@ private
    {: arena:^ sql:^ :}
    s" exists nest" T-LABEL
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
-   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 FILTER EXISTS { ?o2 <urn:a> ?o3 } } } }"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 } } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
    text s" WHERE u.s = t" STR:COUNT-SUB 0 T=
    text s" LATERAL" STR:COUNT-SUB 0 T=
    text s" AS t2 WHERE t2.v1 = t1.v1 AND EXISTS" STR:COUNT-SUB 1 T=
-   text s" AS t4 WHERE t4.v3 = t3.v3)" STR:COUNT-SUB 1 T=
+   text s" AS t3 WHERE t3.v2 = t2.v2)" STR:COUNT-SUB 1 T=
    text s"  OFFSET 0) AS t" STR:COUNT-SUB 0 T= ;
 
 \ A value an EXISTS merges from its substitution, read only in an EXISTS
@@ -2349,6 +2421,8 @@ private
    arena sql TEST-EXISTS-EARLY
    arena sql TEST-EXISTS-UNION-EARLY
    arena sql TEST-EXISTS-NEST
+   arena sql TEST-EXISTS-MERGED-LATE
+   arena sql TEST-EXISTS-MERGED-ONCE
    arena sql TEST-EXISTS-KEPT-NEST
    arena sql TEST-EXISTS-KEPT-GATED
    arena sql TEST-EXISTS-KEPT-HELD
@@ -2466,6 +2540,8 @@ private
    169 s" exists-filtered" store q sql [: HEAVY-FILTERED-NEST ;] HEAVY-FAMILY
    72 s" exists-early" store q sql [: HEAVY-EARLY-NEST ;] HEAVY-FAMILY
    169 s" exists-filters" store q sql [: HEAVY-FILTERS-IN ;] HEAVY-FAMILY
+   store q sql arena TEST-EXISTS-FLATTENED
+   store arena sql TEST-EXISTS-APART
    83 s" exists-optional" store q sql [: HEAVY-OPTIONAL-NEST ;] HEAVY-FAMILY
    4 s" exists-optional grows linearly" store q sql
    [: HEAVY-OPTIONAL-NEST ;] HEAVY-LINEAR

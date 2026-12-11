@@ -4585,7 +4585,8 @@ STRUCTURE scope-walk DERIVE addr
    node w SCOPE-WALK-TARGET @ = if w SCOPE-WALK-PARTS @
    else NULLABLE:NONE then ;
 
-\ Walks node, an item of the level where mode is 1, its group where 2.
+\ Walks node, an item of the level where mode is 1, its group where 2, a
+\ group merged into that one's items where 3 and its FILTERs where 4.
 : FACT-WALK ( ^plan ^scope-walk n n -- )
    {: plan w:^ node:n mode:n :}
    node 0= if exit then
@@ -4641,17 +4642,32 @@ STRUCTURE scope-walk DERIVE addr
       endof
       N-GROUP of
          inner 0<> if 1 else 0 then {: m:n :}
+         \ As ITEMS, the level's EXISTS group and those merged into it walk
+         \ the group of a FILTER EXISTS-MERGED? admits in its place.
+         mode 2 = node w SCOPE-WALK-TOP @ = and mode 2 > or {: joins:bool :}
          \ A FILTER reads what its whole group binds.
-         state node NODE-A@ begin dup 0<> while
-            {: list:n :} state list NODE-A@ {: p:n :}
-            state p NODE-K N-FILTER <> if plan w p m RECURSE then
-            state list NODE-B@
-         repeat drop
-         state node NODE-A@ begin dup 0<> while
-            {: list:n :} state list NODE-A@ {: p:n :}
-            state p NODE-K N-FILTER = if plan w state p NODE-A@ 0 RECURSE then
-            state list NODE-B@
-         repeat drop true
+         mode 4 <> if
+            state node NODE-A@ begin dup 0<> while
+               {: list:n :} state list NODE-A@ {: p:n :}
+               state p NODE-K N-FILTER <> if plan w p m RECURSE
+               else
+                  joins if plan node p EXISTS-MERGED? else false then
+                  if plan w state p EXISTS-GROUP 3 RECURSE then
+               then
+               state list NODE-B@
+            repeat drop
+         then
+         mode 3 <> if
+            state node NODE-A@ begin dup 0<> while
+               {: list:n :} state list NODE-A@ {: p:n :}
+               state p NODE-K N-FILTER = if
+                  joins if plan node p EXISTS-MERGED? else false then
+                  if plan w state p EXISTS-GROUP 4 RECURSE
+                  else plan w state p NODE-A@ 0 RECURSE then
+               then
+               state list NODE-B@
+            repeat drop
+         then true
       endof
       N-OPTIONAL of plan w state node NODE-A@ 0 RECURSE true endof
       N-ALIAS of
@@ -5072,6 +5088,7 @@ STRUCTURE split DERIVE addr
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
+   plan PLAN-MERGING @ {: merging:n :}  group plan PLAN-MERGING !
    plan NESTED-REGION {: a:^ :}
    a NULLABLE:SOME plan PLAN-REGION !
    plan plan PLAN-SCOPE @ PUSH-OUTER {: binders:n base:n :}
@@ -5097,7 +5114,7 @@ STRUCTURE split DERIVE addr
       else 2dup plan -rot NAME-SUBSTITUTED a enclosing FILTER-COPY then
    else plan group NULLABLE:NONE CLOSED a then
    {: r:^ rg:^ :}
-   plan POP-LEVEL  level plan PLAN-FILTERING !
+   plan POP-LEVEL  level plan PLAN-FILTERING !  merging plan PLAN-MERGING !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
    plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
    plan PLAN-READS @ {: compiled:n :} compiled reads - {: body:n :}
@@ -5319,13 +5336,16 @@ STRUCTURE once-key DERIVE addr
       some OF LAYER-BINDINGS @ r RELATION-BINDINGS @ = ENDOF
    ;MATCH ;
 
-\ Compiles query, ONCE-SELECT's, under no substitution, LEFT JOINs r to its
-\ CTE ON the key meeting r's own binding of it, and appends whether it matched.
+\ Compiles query, ONCE-SELECT's, unsubstituted, merging its group's EXISTS
+\ as an EXISTS call's does; LEFT JOINs r to it ON the key; appends if matched.
 : ONCE+ ( ^plan n ^relation bool -- )
    {: plan query:n r:^ negated:bool :}
    plan PLAN-OUTER @ {: outer :}  NULLABLE:NONE plan PLAN-OUTER !
+   plan PLAN-MERGING @ {: merging:n :}
+   plan TREE query NODE-B@ plan PLAN-MERGING !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    plan items query SUBQUERY-ITEM  outer plan PLAN-OUTER !
+   merging plan PLAN-MERGING !
    items 0 VEC:AT {: it:^ :}
    it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}

@@ -1644,25 +1644,36 @@ STRUCTURE term-list DERIVE addr
    plan TREE n VOLATILE? if true exit then
    plan n [: plan plan PLAN-OUTER @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY? ;
 
+\ Whether FILTER node's EXISTS group is one ITEMS added to level l's items.
+: MERGED-FILTER? ( ^plan ^level n -- bool )
+   {: plan l:^ node:n :}
+   plan TREE node EXISTS-GROUP {: g:n :}
+   g 0= if false exit then
+   l [: g = ;] SOME-MERGED? ;
+
 \ Whether a FILTER of group g, or of a group or GRAPH in it, that the fold
-\ applied VARIES?; GROUP-FILTERS holds those still pending.
-: FILTERS-VARY? ( ^plan n -- bool )
-   {: plan g:n :}
+\ applied VARIES?, but one whose group ITEMS added to level l's items;
+\ GROUP-FILTERS holds those still pending.
+: FILTERS-VARY? ( ^plan ^level n -- bool )
+   {: plan l:^ g:n :}
    plan TREE {: state :}
    state g NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
       state node NODE-K {: k:n :}
       k N-FILTER = if
-         plan GROUP-FILTERS node NUMBER-LISTED? 0= plan node VARIES? and
-      else k N-GROUP = if plan node RECURSE
-      else k N-GRAPH = if plan state node NODE-B@ RECURSE
+         plan l node MERGED-FILTER? if false else
+            plan GROUP-FILTERS node NUMBER-LISTED? 0=
+            plan node VARIES? and
+         then
+      else k N-GROUP = if plan l node RECURSE
+      else k N-GRAPH = if plan l state node NODE-B@ RECURSE
       else false then then then
       if true exit then
       state list NODE-B@
    repeat drop false ;
 
 \ Whether an item folded into the group's relation or a FILTER applied to
-\ it VARIES?.
+\ it VARIES?, those of the groups ITEMS added to its items included.
 : HELD-VARIES? ( ^plan ^VEC:vector<item> -- bool )
    {: plan items:^ :}
    items VEC:COUNT 0 ?do
@@ -1671,7 +1682,9 @@ STRUCTURE term-list DERIVE addr
          plan x ITEM-NODE @ VARIES? if true unloop exit then
       then
    loop
-   plan plan TOP-LEVEL LEVEL-NODE @ FILTERS-VARY? ;
+   plan TOP-LEVEL {: l:^ :}
+   plan l l LEVEL-NODE @ FILTERS-VARY? if true exit then
+   l [: plan l rot FILTERS-VARY? ;] SOME-MERGED? ;
 
 \ Whether the walk's CTEs answer alike wherever read, so the statement's
 \ WITH holds them once: of a rest walk, HELD-VARIES? fails of items; else

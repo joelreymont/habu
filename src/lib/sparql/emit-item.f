@@ -11,6 +11,21 @@
 \ Filter(F2, Join(Z, Filter(F1, P))) is Filter(F1 && F2, P). Any other
 \ nested group is a derived table.
 \
+\ In the group an EXISTS call compiles, a FILTER that is one positive EXISTS
+\ adds that call's group's items and FILTERs in its place, and so does such
+\ a FILTER of a group added, where neither group calls anything volatile,
+\ the call's group holds only triples of no path and FILTERs, each variable
+\ its triples or those of such FILTERs in it name is bound by a triple of
+\ the parent or named nowhere else in it, and each such blank node is named
+\ nowhere else in it. Only existence is read, so
+\ EXISTS{A FILTER EXISTS{B}} is EXISTS{A B}, and no other part of A reads a
+\ value B alone binds. PostgreSQL plans a nest of sub-SELECTs in memory that
+\ grows with the square of its depth; one group it plans in linear memory.
+\ B merges only where a FILTER of its own holds an EXISTS as a conjunct, not
+\ under `||` or `!`: merging B then removes a level PostgreSQL would plan.
+\ A B holding none stays an EXISTS, which PostgreSQL probes once per row of
+\ A and stops at the first match, where joined it would read every match.
+\
 \ UNION being associative, a branch of a chain of UNIONs that is itself only
 \ a UNION, a path that is one or a GRAPH, alone in its group or in nested
 \ groups, adds its branches to the chain in its place: a GRAPH those of its
@@ -1995,6 +2010,18 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
+\ Whether test holds of some part of triple t, a list's objects included.
+: SOME-PART? ( ^syntax n [ n -- bool ] -- bool )
+   {: state t:n test :}
+   3 0 do
+      state t i PART test execute if true unloop exit then
+   loop
+   state t NODE-K N-OBJECTS <> if false exit then
+   state t NODE-D@ begin dup 0<> while
+      {: cell:n :} state cell NODE-A@ test execute if true exit then
+      state cell NODE-B@
+   repeat drop false ;
+
 \ Whether a triple of the group names the variable numbered k.
 : TRIPLE-NAMES? ( ^syntax n n -- bool )
    {: state group:n k:n :}
@@ -2002,12 +2029,8 @@ STRUCTURE leaf DERIVE addr
       {: list:n :} state list NODE-A@ {: node:n :}
       state node NODE-K {: kind:n :}
       kind N-TRIPLE = kind N-OBJECTS = or if
-         3 0 do
-            state state node i PART k NUMBER-NAMED? if true unloop exit then
-         loop
-         kind N-OBJECTS = if
-            state state node NODE-D@ k LIST-NAMED? if true exit then
-         then
+         state node [: state swap k NUMBER-NAMED? ;] SOME-PART?
+         if true exit then
       then
       state list NODE-B@
    repeat drop false ;
@@ -2050,6 +2073,88 @@ STRUCTURE leaf DERIVE addr
    top begin state swap SOLE-GROUP dup 0<> while
       dup node = if drop true exit then
    repeat drop false ;
+
+\ The group of the call where FILTER node is one positive EXISTS, that
+\ group of triples of no path and FILTERs, else 0.
+: EXISTS-GROUP ( ^syntax n -- n )
+   {: state node:n :}
+   state node NODE-K N-FILTER <> if 0 exit then
+   state node NODE-A@ {: e:n :}
+   state e NODE-K N-CALL <> if 0 exit then
+   state e OP-EXISTS OP? 0= if 0 exit then
+   state e NODE-A@ {: g:n :}
+   state g NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K {: k:n :}
+      k N-TRIPLE = k N-OBJECTS = or if
+         state state x NODE-B@ NODE-K N-PATH = if 0 exit then
+      else k N-FILTER <> if 0 exit then then
+      state list NODE-B@
+   repeat drop g ;
+
+\ Whether e is a positive EXISTS call or a conjunct of e's `&&` chain is.
+: EXISTS-CONJUNCT? ( ^syntax n -- bool )
+   {: state e:n :}
+   state e OP-AND OP? if
+      state state e NODE-A@ RECURSE if true exit then
+      state state e NODE-B@ RECURSE exit
+   then
+   state e OP-EXISTS OP? ;
+
+\ Whether a FILTER of group holds EXISTS-CONJUNCT?.
+: NESTS-EXISTS? ( ^syntax n -- bool )
+   {: state group:n :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER = if
+         state state x NODE-A@ EXISTS-CONJUNCT? if true exit then
+      then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether x is no variable or blank node, a variable a triple of top names,
+\ or named by no item of top but node.
+: NAME-KEPT? ( n ^plan n n -- bool )
+   {: x:n plan top:n node:n :}
+   plan TREE {: state :}
+   state x VARIABLE? 0= if true exit then
+   state x VARIABLE-NUMBER {: k:n :}
+   k 0<> if state top k TRIPLE-NAMES? if true exit then then
+   state top NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: y:n :}
+      y node <> if plan y x HOLDS-VAR? if false exit then then
+      state list NODE-B@
+   repeat drop true ;
+
+\ Whether NAME-KEPT? holds of each part of the triples of g, an
+\ EXISTS-GROUP, and of those of each EXISTS-GROUP of its FILTERs that
+\ NESTS-EXISTS?, which ITEMS may add too.
+: NAMES-KEPT? ( ^plan n n n -- bool )
+   {: plan top:n node:n g:n :}
+   plan TREE {: state :}
+   state g NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER = if
+         state x EXISTS-GROUP {: inner:n :}
+         inner 0<> if state inner NESTS-EXISTS? else false then if
+            plan top node inner RECURSE 0= if false exit then
+         then
+      else
+         state x [: plan top node NAME-KEPT? 0= ;] SOME-PART?
+         if false exit then
+      then
+      state list NODE-B@
+   repeat drop true ;
+
+\ Whether ITEMS adds the group of FILTER node's EXISTS to top's, top the
+\ group of an EXISTS call or of one merged into it, as the header says.
+: EXISTS-MERGED? ( ^plan n n -- bool )
+   {: plan top:n node:n :}
+   plan TREE top VOLATILE? if false exit then
+   plan TREE node EXISTS-GROUP {: g:n :}
+   g 0= if false exit then
+   plan TREE g NESTS-EXISTS? 0= if false exit then
+   plan top node g NAMES-KEPT? ;
 
 \ The index of the source whose named graph a GRAPH <iri> of a joined
 \ group makes active, else -1.
@@ -2644,8 +2749,34 @@ STRUCTURE leaf DERIVE addr
       then
    repeat 2drop ;
 
+\ Records group g on the level that made the items ITEMS adds to.
+: +MERGED ( ^plan n -- )
+   {: plan g:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   ls ls ls VEC:COUNT 1- ITEMS-LEVEL VEC:AT {: l:^ :}
+   l LEVEL-MERGED @ MATCH nullable
+      none OF
+         plan AL 0 [type] n VEC:NEW dup NULLABLE:SOME l LEVEL-MERGED !
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: gs:^ :}
+   g gs VEC:PUSH ! ;
+
+\ Whether test holds of some group ITEMS added to level l's items.
+: SOME-MERGED? ( ^level [ n -- bool ] -- bool )
+   {: l:^ test :}
+   l LEVEL-MERGED @ MATCH nullable
+      none OF false ENDOF
+      some OF {: gs:^ :}
+         gs VEC:COUNT 0 ?do
+            gs i VEC:AT @ test execute if true unloop exit then
+         loop false
+      ENDOF
+   ;MATCH ;
+
 \ The group's items and FILTERs up to an item that leaves it empty, and
-\ whether one did; a joined group or GRAPH group in it adds its own to top's.
+\ whether one did; a joined group, GRAPH group or merged EXISTS group in it
+\ adds its own to top's.
 : ITEMS ( ^plan n n ^VEC:vector<item> ^VEC:vector<n> -- bool )
    {: plan top:n group:n items:^ filters:^ :}
    plan TREE {: state :}
@@ -2696,8 +2827,20 @@ STRUCTURE leaf DERIVE addr
          N-BIND of plan items node BIND-ITEM endof
          N-VALUES of plan top group list node items filters +VALUES endof
          N-SELECT of plan items node SUBQUERY-ITEM endof
-         \ N-FILTER: a group holds no other pattern.
-         node filters VEC:PUSH !
+         N-FILTER of
+            group plan PLAN-MERGING @ = if
+               plan group node EXISTS-MERGED?
+            else false then
+            if
+               2drop  plan TREE node EXISTS-GROUP {: g:n :}
+               plan g +MERGED
+               plan EDGE-GROUP g items NULLABLE:SOME
+               filters NULLABLE:SOME PUSH-LEVEL
+               g plan PLAN-MERGING !
+               plan top g items filters RECURSE items VEC:COUNT
+               group plan PLAN-MERGING !  plan POP-LEVEL
+            else node filters VEC:PUSH ! then
+         endof
       endcase
       items EMPTIED drop
       state list NODE-B@
