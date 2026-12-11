@@ -230,8 +230,9 @@
 \ JOINS-FENCE? joins it, any other closes it and is placed as when shut. An
 \ OPTIONAL whose table PostgreSQL scans whole for each row a lateral gives
 \ it, a subquery it plans apart (it groups, is distinct, sorts or slices),
-\ a VALUES list, a CTE the statement holds or a join of one, joins r, never
-\ a fence.
+\ a VALUES list, a CTE the statement holds, a join of one or a group
+\ holding a UNION, whose branches it runs again per row, joins r, never a
+\ fence.
 \ Joined, a group written as is adds its tables to what it joined, since
 \ PostgreSQL pulls a plain subselect up, so a later OPTIONAL past the window
 \ fences; a derived table adds one. An OPTIONAL's group, folded where it
@@ -3600,12 +3601,30 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       ss i VEC:AT @ UNFOLDED-TRAIL NULLABLE:SOME? if true unloop exit then
    loop false ;
 
+\ Whether the group at node top holds a node of the kind at its own level:
+\ in its groups, UNIONs and OPTIONALs, not under an EXISTS or a MINUS.
+: GROUP-HOLDS? ( ^syntax n n -- bool )
+   {: state top:n kind:n :}
+   top begin dup 0<> while
+      {: e:n :}
+      state e NODE-K {: k:n :}
+      k kind = if true exit then
+      k N-LIST = k N-GROUP = or k N-OPTIONAL = or k N-UNION = or
+      0= if false exit then
+      state e NODE-PARTS {: one:n two:n three:n next:n :}
+      state one kind RECURSE if true exit then
+      state two kind RECURSE if true exit then
+      state three kind RECURSE if true exit then
+      next
+   repeat drop false ;
+
 \ Whether the OPTIONAL, placed as one table, opens a fence of r's; never
-\ for one PostgreSQL scans whole, nor in an OPTIONAL's group folded where
-\ it compiles, unfolded or as a trail.
+\ for one PostgreSQL scans whole or whose group holds a UNION, nor in an
+\ OPTIONAL's group folded where it compiles, unfolded or as a trail.
 : FENCED-OPTIONAL? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    it ITEM-WHOLE @ if false exit then
+   plan TREE it ITEM-NODE @ N-UNION GROUP-HOLDS? if false exit then
    plan TOP-LEVEL LEVEL-NODE @ plan PLAN-OPTIONAL @ = if false exit then
    plan PLAN-UNFOLDING @ MATCH nullable
       none OF ENDOF
@@ -3620,6 +3639,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    {: plan x:^ g:^ :}
    x ITEM-KIND @ KIND-OPTIONAL KIND-EQ 0= if false exit then
    x ITEM-WHOLE @ if false exit then
+   plan TREE x ITEM-NODE @ N-UNION GROUP-HOLDS? if false exit then
    x ITEM-TRAIL @ NULLABLE:SOME? if false exit then
    x ITEM-COLUMNS @ NULLABLE:SOME? 0= if false exit then
    plan x g RELATION-BINDINGS @ BY-BRANCH? if false exit then

@@ -6146,9 +6146,9 @@ private
    a s" t7.o IS NOT NULL LEFT JOIN (SELECT t10.v9 AS v0, (t10.a0) AS v12 FROM (SELECT t9.s AS v9,"
    STR:COUNT-SUB 1 T= ;
 
-\ An OPTIONAL holding a VALUES list or a path whose CTE the statement holds,
-\ past the window, joins its level: a fence's lateral would scan it whole
-\ for each row.
+\ An OPTIONAL holding a VALUES list, a path whose CTE the statement holds or
+\ a UNION, past the window, joins its level: a fence's lateral would scan it
+\ whole, or run each branch, for each row.
 : TEST-WHOLE-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a VALUES OPTIONAL past the window joins its level" T-LABEL
@@ -6162,6 +6162,17 @@ private
    STAR-STORE al PAIR-SQL {: b:str :}
    b s" FROM (SELECT) AS" STR:COUNT-SUB 0 T=
    b s" t7.o IS NOT NULL LEFT JOIN (SELECT k AS v0,e AS v9 FROM t8w) AS t10 ON"
+   STR:COUNT-SUB 1 T=
+   s" an OPTIONAL holding a UNION beside a triple past the window joins its level" T-LABEL
+   s" SELECT * WHERE { ?x <urn:b> ?y OPTIONAL { ?x <urn:a> ?a1 FILTER(?a1 = <urn:n:11>) } OPTIONAL { ?x <urn:a> ?a2 FILTER(?a2 = <urn:n:12>) } OPTIONAL { ?x <urn:a> ?a3 FILTER(?a3 = <urn:n:13>) } OPTIONAL { ?x <urn:a> ?a4 FILTER(?a4 = <urn:n:14>) } OPTIONAL { ?x <urn:a> ?a5 FILTER(?a5 = <urn:n:15>) } OPTIONAL { ?x <urn:a> ?a6 FILTER(?a6 = <urn:n:16>) } OPTIONAL { ?x <urn:a> ?a7 FILTER(?a7 = <urn:n:17>) }  OPTIONAL { ?x <urn:a> ?m { ?m <urn:a> ?u FILTER(?u != <urn:n:1>) } UNION { ?u <urn:a> ?m FILTER(?u != <urn:n:2>) } } }"
+   STAR-STORE al PAIR-SQL {: c:str :}
+   c s" FROM (SELECT) AS" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL holding a UNION after a fence opened joins its level, not the fence" T-LABEL
+   s" SELECT * WHERE { ?x <urn:b> ?y OPTIONAL { ?x <urn:a> ?a1 FILTER(?a1 = <urn:n:11>) } OPTIONAL { ?x <urn:a> ?a2 FILTER(?a2 = <urn:n:12>) } OPTIONAL { ?x <urn:a> ?a3 FILTER(?a3 = <urn:n:13>) } OPTIONAL { ?x <urn:a> ?a4 FILTER(?a4 = <urn:n:14>) } OPTIONAL { ?x <urn:a> ?a5 FILTER(?a5 = <urn:n:15>) } OPTIONAL { ?x <urn:a> ?a6 FILTER(?a6 = <urn:n:16>) } OPTIONAL { ?x <urn:a> ?a7 FILTER(?a7 = <urn:n:17>) } OPTIONAL { ?x <urn:c> ?z } OPTIONAL { ?x <urn:a> ?m { ?m <urn:a> ?u FILTER(?u != <urn:n:1>) } UNION { ?u <urn:a> ?m FILTER(?u != <urn:n:2>) } } }"
+   STAR-STORE al PAIR-SQL {: d:str :}
+   d s" FROM (SELECT) AS t18 LEFT JOIN t.f AS t8 ON"
+   STR:COUNT-SUB 1 T=
+   d s" t8.o IS NOT NULL OFFSET 0) AS t19 LEFT JOIN (SELECT t13.*"
    STR:COUNT-SUB 1 T= ;
 
 \ By a unique subject: urn:a of t.f, o t.ol's label by oid; urn:t and urn:na
