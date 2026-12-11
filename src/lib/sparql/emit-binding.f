@@ -1489,16 +1489,19 @@ private
    ch CHOSEN-TEST @ cc CHOSEN-TEST ! copy cc CHOSEN-ARMS !
    cc NULLABLE:SOME c SPREAD-CHOSEN ! c ;
 
-\ Appends ` AND d(x) = d(y)` for x's digest d, nothing for none: description
-\ constant y in the type of x's shape where it keeps y, else f(y).
-: +DIGEST-OF ( ^plan ^rel ^binding ^binding str -- )
-   {: plan v:^ x:^ y:^ f:str :}
+\ Appends y as native shape k's: typed where k keeps it, else k's input of y.
+: +NATIVE-OF ( ^plan ^rel n ^binding -- )
+   {: plan v:^ k:n y:^ :}
+   plan v k y +OWN-TYPED? if exit then
+   v plan k SHAPE@ SHAPE-IN @ y +CALL-OF ;
+
+\ Appends ` AND d(x) = d(y)` for x's digest d, nothing for none.
+: +DIGEST-OF ( ^plan ^rel ^binding ^binding -- )
+   {: plan v:^ x:^ y:^ :}
    x BINDING-DIGEST @ {: d:str :}
    d STR:LEN 0= if exit then
    v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
-   v d +OPEN-CALL
-   plan v x BINDING-SHAPE @ y +OWN-TYPED? 0= if v f y +CALL-OF then
-   v s" )" +SQL ;
+   v d +OPEN-CALL plan v x BINDING-SHAPE @ y +NATIVE-OF v s" )" +SQL ;
 
 \ The term in column k of the data block's row.
 : ROW-CELL ( ^syntax n n -- n )
@@ -1601,46 +1604,78 @@ private
    else v cs +REL then
    v x +CLOSE-GUARD v ;
 
-\ The condition that bindings a and o, higher-ranked first, hold one term:
-\ the plan's empty rel if one, its `false` if none fits, which nothing
-\ appends to; native meets generic by its root.
-: SAME-SQL ( ^plan ^binding ^binding -- ^rel )
+\ How SAME-SQL writes that two bindings hold one term, with what its writer
+\ reads; x is the higher-ranked.
+ENUM meet-case
+   VARIANT none ;VARIANT
+   VARIANT one ;VARIANT
+   VARIANT keyed FIELD x ^binding FIELD k ^key FIELD y ^binding
+      FIELD e ^data-key
+   ;VARIANT
+   VARIANT spreads FIELD x ^binding FIELD sp ^spread ;VARIANT
+   VARIANT native FIELD x ^binding FIELD y ^binding ;VARIANT
+   VARIANT plain FIELD x ^binding FIELD y ^binding ;VARIANT
+;ENUM
+
+: MEET-FORM ( ^plan ^binding ^binding -- meet-case )
    {: plan a:^ o:^ :}
-   plan a o COMPATIBLE? 0= if
-      plan PLAN-FALSE @ CONDITION-SQL @ exit
-   then
-   plan PLAN-CURSORS @ a BINDING-SQL @ o BINDING-SQL @ REL= if
-      plan PLAN-EMPTY @ exit
-   then
-   a BINDING-SHAPE @ KNOWN = o BINDING-SHAPE @ KNOWN = and if
-      plan PLAN-EMPTY @ exit
-   then
+   plan a o COMPATIBLE? 0= if MEET-CASE-NONE exit then
+   plan PLAN-CURSORS @ a BINDING-SQL @ o BINDING-SQL @ REL=
+   if MEET-CASE-ONE exit then
+   a BINDING-SHAPE @ KNOWN = o BINDING-SHAPE @ KNOWN = and
+   if MEET-CASE-ONE exit then
    a RANK o RANK < if o a else a o then {: x:^ y:^ :}
    x BINDING-KEY@ MATCH nullable
       none OF ENDOF
       some OF {: k:^ :}
          plan x k y DATA-KEY-OF MATCH nullable
             none OF ENDOF
-            some OF {: e:^ :} plan x k y e KEY-SAME exit ENDOF
+            some OF {: e:^ :} x k y e MEET-CASE-KEYED exit ENDOF
          ;MATCH
       ENDOF
    ;MATCH
-   x BINDING-SHAPE @ {: shape:n :}
-   shape -1 > y BINDING-SHAPE @ 0< and if
-      y BINDING-SPREAD @ MATCH nullable
-         none OF ENDOF
-         some OF {: sp:^ :} plan x sp SPREAD-SAME exit ENDOF
-      ;MATCH
-      plan shape SHAPE@ SHAPE-IN @ {: f:str :}
-      plan NEW-SQL {: v:^ :}
-      plan v x +OPEN-GUARD plan v x +BARE v s"  = " +SQL
-      plan v shape y +OWN-TYPED? 0= if v f y +CALL-OF then
-      plan v x y f +DIGEST-OF v x +CLOSE-GUARD v exit
+   x BINDING-SHAPE @ -1 > y BINDING-SHAPE @ 0< and 0= if
+      x y MEET-CASE-PLAIN exit
    then
-   plan NEW-SQL {: v:^ :}
-   plan v x +OPEN-GUARD plan v y +OPEN-GUARD
-   plan v x +BARE v s"  = " +SQL plan v y +BARE
-   v y +CLOSE-GUARD v x +CLOSE-GUARD v ;
+   y BINDING-SPREAD @ MATCH nullable
+      none OF x y MEET-CASE-NATIVE ENDOF
+      some OF {: sp:^ :} x sp MEET-CASE-SPREADS ENDOF
+   ;MATCH ;
+
+\ Whether SAME-SQL meets a and o as values: by +NATIVE-OF, or `x = y`.
+: SAME-PLAIN? ( ^plan ^binding ^binding -- bool )
+   MEET-FORM MATCH meet-case
+      none OF false ENDOF
+      one OF false ENDOF
+      keyed OF 2drop 2drop false ENDOF
+      spreads OF 2drop false ENDOF
+      native OF 2drop true ENDOF
+      plain OF 2drop true ENDOF
+   ;MATCH ;
+
+\ The condition that bindings a and o, higher-ranked first, hold one term:
+\ the plan's empty rel if one, its `false` if none fits, which nothing
+\ appends to; native meets generic by its root.
+: SAME-SQL ( ^plan ^binding ^binding -- ^rel )
+   {: plan a:^ o:^ :}
+   plan a o MEET-FORM MATCH meet-case
+      none OF plan PLAN-FALSE @ CONDITION-SQL @ ENDOF
+      one OF plan PLAN-EMPTY @ ENDOF
+      keyed OF {: x:^ k:^ y:^ e:^ :} plan x k y e KEY-SAME ENDOF
+      spreads OF {: x:^ sp:^ :} plan x sp SPREAD-SAME ENDOF
+      native OF {: x:^ y:^ :}
+         plan NEW-SQL {: v:^ :}
+         plan v x +OPEN-GUARD plan v x +BARE v s"  = " +SQL
+         plan v x BINDING-SHAPE @ y +NATIVE-OF
+         plan v x y +DIGEST-OF v x +CLOSE-GUARD v
+      ENDOF
+      plain OF {: x:^ y:^ :}
+         plan NEW-SQL {: v:^ :}
+         plan v x +OPEN-GUARD plan v y +OPEN-GUARD
+         plan v x +BARE v s"  = " +SQL plan v y +BARE
+         v y +CLOSE-GUARD v x +CLOSE-GUARD v
+      ENDOF
+   ;MATCH ;
 
 \ b becomes the constant's value, a binding outside any scope.
 : SET-CONSTANT ( ^plan n ^binding -- )
