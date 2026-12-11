@@ -6672,7 +6672,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    HOLDS
    \ One before it reads nothing after it.
    s" SELECT ?o WHERE { ?s a ?k MINUS { ?k rdfs:label 'Part' } ?s t:21+ ?o }"
-   s" t4r AS (SELECT t2.v0 AS v0 FROM" s" t2.v1 AS v1"
+   s" t3r AS (SELECT t2.v0 AS v0 FROM" s" t2.v1 AS v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ A later group's FILTER reads its own ?k, not the outer one.

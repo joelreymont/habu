@@ -1195,6 +1195,23 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       or
    loop ;
 
+\ Appends the item's FROM items to from, or its solutions as a derived
+\ table where it has none; answers its columns and the WHERE for the meets.
+: +MINUS-FROM ( ^plan ^item ^VEC:vector<binding> ^rel
+      -- ^VEC:vector<binding> ^clause )
+   {: plan it:^ cols:^ from:^ :}
+   it ITEM-TABLE @ {: t:^ :} it ITEM-WHERE @ {: where:nullable<clause> :}
+   t EMPTY? 0= if
+      from t +REL cols
+      where MATCH nullable
+         none OF plan NEW-CLAUSE ENDOF
+         some OF ENDOF
+      ;MATCH exit
+   then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan t where cols DERIVED-TABLE {: d:^ ds:^ :}
+   plan d ds from +TABLE work mark ARENA:CUT plan NEW-CLAUSE ;
+
 \ Minus: NOT EXISTS a row of P that meets the scope with a shared variable
 \ bound on both sides, apart as a negated EXISTS; nothing when none can be.
 : MINUS-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
@@ -1205,16 +1222,12 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
    \ Cuts the item's own column list: nothing reads it after.
    plan scope cols KEEP-MET
    plan scope cols MINUS-GATES? it ITEM-READS @ 0<> and {: gating:bool :}
-   plan WORK-ARENA {: work:^ :}
-   work ARENA:MARK {: mark:n :}
-   plan it ITEM-TABLE @ it ITEM-WHERE @ cols DERIVED-TABLE {: t:^ ts:^ :}
    \ Only a CASE writes the table more than once, so takes it apart; with
    \ no gate it is written straight into the NOT EXISTS.
    plan NEW-SQL {: from:^ :}
    gating 0= if from s" NOT EXISTS (SELECT 1 FROM " +SQL then
-   plan t ts from +TABLE {: occs:^ :}
-   work mark ARENA:CUT
-   plan NEW-CLAUSE {: cond:^ :}
+   plan it cols from +MINUS-FROM {: occs:^ cond:^ :}
+   plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: start:n :}
    plan WORK-AL 0 [type] outer-gate VEC:NEW {: recs:^ :}
    plan it plan WORK-AL scope COPY-SCOPE occs cond recs MINUS-MEETS {: rest:n :}
@@ -1246,7 +1259,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       plan v cond +WHERE v s"  OFFSET 0)" +SQL
    then
    work start ARENA:CUT
-   \ Its text names the alias made for its own subselect.
+   \ Its text names aliases made for it alone.
    plan r RELATION-WHERE @ v +NAMED ;
 
 \ Whether the query is a SELECT with LIMIT or OFFSET that neither groups
