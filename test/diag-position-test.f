@@ -3610,18 +3610,40 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" joined-unsigned.f" FIXTURE!
    0 s" E-MISMATCH" s" U" s" :5:21" 5 21 143 144 REJECTED-BOTH ;
 
-\ A copy the rejection's rendering opens still holds the facts of its origin's flows.
-: TEST-RENDER-OPEN ( -- )
-   s" a cell's copy kept where its input states another effect" T-LABEL
+\ Lines 1-3: YRR0 keeps a quotation whose input renders, which Y0PR's type does not allow.
+: RENDER-OPEN-LINES ( -- )
    SB-RESET
    s" TYPED-VARIABLE KP [ -- parses ]" SB-APPEND LF+
    s" TYPED-VARIABLE Y0PR [ [ [ -- ] -- parses ] -- renders ]" SB-APPEND LF+
-   s" TYPED-VARIABLE YRR0 [ [ [ -- renders ] -- renders ] -- ]" SB-APPEND LF+
+   s" TYPED-VARIABLE YRR0 [ [ [ -- renders ] -- renders ] -- ]" SB-APPEND LF+ ;
+
+\ Storing YRR0's quotation into Y0PR at byte b of line 4, column col.
+: RENDER-OPEN-NOTES ( n n -- ) {: col:n b:n :}
+   s" E-MISMATCH" s" !" 4 col b b 1 + REJECTED-AT
+   0 s" expected" s" [ [ [ -- ] -- parses ] -- renders ] ^[ [ [ -- ] -- parses ] -- renders ]" NOTE=
+   0 s" found" s" [ [ [ -- renders ] -- renders ] -- ] ^[ [ [ -- ] -- parses ] -- renders ]" NOTE=
+   0 s" help" s" state `parses` in the input `[ [ -- renders ] -- renders ]` of the quotation's type, or keep it in a type whose input states no `parses`" FIELD= ;
+
+\ A copy the rejection's rendering opens still holds the facts of its origin's flows.
+: TEST-RENDER-OPEN ( -- )
+   s" a cell's copy kept where its input states another effect" T-LABEL
+   RENDER-OPEN-LINES
    s" : X ( -- ) YRR0 @ KP @ swap Y0PR ! ;" SB-APPEND LF+
    s" render-open.f" FIXTURE!
-   s" E-MISMATCH" s" !" 4 34 178 179 REJECTED-AT
-   0 s" expected" s" [ [ [ -- ] -- parses ] -- renders ] ^[ [ [ -- ] -- parses ] -- renders ]" NOTE=
-   0 s" found" s" [ [ [ -- renders ] -- ] -- ] ^[ [ [ -- ] -- parses ] -- renders ]" NOTE= ;
+   34 178 RENDER-OPEN-NOTES ;
+
+\ An own copy in an input holds only what reached it, so the found type shows what it
+\ admits, as it shows the uncopied cell's stated facts.
+: TEST-RENDER-PATH ( -- )
+   s" a kept quotation's found type does not depend on the stack words it passed" T-LABEL
+   RENDER-OPEN-LINES
+   s" : X ( -- ) YRR0 @ Y0PR ! 0 ;" SB-APPEND LF+
+   s" render-direct.f" FIXTURE!
+   24 168 RENDER-OPEN-NOTES
+   RENDER-OPEN-LINES
+   s" : X ( -- ) YRR0 @ dup drop Y0PR ! ;" SB-APPEND LF+
+   s" render-dup.f" FIXTURE!
+   33 177 RENDER-OPEN-NOTES ;
 
 \ Lines 1-4: the entry is MAIN while the fixture loads, and pr<a,b> holds two values.
 : VAR-ENTRY-LINES ( -- )
@@ -6806,6 +6828,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-RECORD-DROPPED
    TEST-JOINED-QUOT
    TEST-RENDER-OPEN
+   TEST-RENDER-PATH
    TEST-VAR-QUOT
    TEST-CATCH-LEFT
    TEST-MAYDIE-LEFT

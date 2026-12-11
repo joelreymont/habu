@@ -59,10 +59,12 @@ variable RJUDGED   0 RJUDGED !
       i cells TRAIL + @  r PAY 16 * 10 + = IF i cells TRAIL-OLD + @ and THEN
    loop ;
 \ An expected value shows what it admits, where its word limits it; the judged one what it does there.
+\ A found own term in an input holds only what reached it, so it shows what it admits too.
 : SHOWN-FACTS ( n -- n ) {: r:n :}
    RSIDE @ RS-NONE = IF r Q>FACTS EXIT THEN
    r RJUDGED @ = IF r FACTS-BEFORE  MDIAG-HANDED @ or  MDIAG-CELL @ or EXIT THEN
-   RSIDE @ RS-WANT =  RPOL @ 1 =  r Q>CAP QC-OWN and 0 <> or  and
+   r Q>CAP QC-OWN and 0 <> {: own:bool :}
+   RSIDE @ RS-WANT = IF RPOL @ 1 = own or ELSE RPOL @ -1 = own and THEN
    r Q>CAP CTL-STATABLE and 0 <> and IF r Q-ADMITS EXIT THEN
    r FACTS-BEFORE ;
 
@@ -3255,7 +3257,7 @@ OPTION-CELL HOLDER-FIRST
       s" , or carry one without " EMIT-STR
    ELSE
       s"  in the input `" EMIT-STR
-      AT-PIN  RS-FOUND RSIDE !  MDIAG-CELL-VAR @ REND-TYPE  RS-NONE RSIDE !  ;AT-PIN
+      AT-PIN  RS-FOUND RSIDE !  -1 RPOL !  MDIAG-CELL-VAR @ REND-TYPE  1 RPOL !  RS-NONE RSIDE !  ;AT-PIN
       s" ` of the quotation's type, or " EMIT-STR
       MDIAG @ MD-FACT-INPUT = IF s" keep it in" ELSE s" pass it as" THEN EMIT-STR
       s"  a type whose input states no " EMIT-STR
