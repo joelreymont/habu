@@ -3289,10 +3289,13 @@ sections above.
   `[ -- ]` for it: `: T6 IF drop [: ;] THEN [: ;] swap execute execute ;`
   takes `[ -- ] bool`, so `5 [: drop 7 ;] false T6` is `E-MISMATCH`. A loop's
   back edge that carries a quotation with a fact (`creates`, `renders`) the one
-  the loop started with lacks is `E-LOOP-CARRIED` where that one is kept, as in
-  `[: drop ;] begin dup XV ! drop [: create , ;] over 0 > until`: start the loop
-  with a quotation whose type states the facts. One that is only run or dropped
-  may gain facts from pass to pass.
+  the loop started with lacks is `E-LOOP-CARRIED` where a pass keeps the
+  quotation it starts on, as in `[: drop ;] begin dup XV ! drop [: create , ;]
+  over 0 > until`: start the loop with a quotation whose type states the
+  facts. A later pass starts on another value than the first, so a quotation
+  kept before the loop, as in `[: drop ;] dup XV ! begin drop [: create , ;]
+  over 0 > until`, or one only run or dropped, lets the carried one gain facts
+  from pass to pass.
 - **A quotation is bounded by every type that keeps it, where it is handed or
   wherever it is handed on.** Handing a quotation to a value hands it to every
   quotation the value may be. With `TYPED-VARIABLE FL bool` and

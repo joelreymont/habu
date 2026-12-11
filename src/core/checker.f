@@ -49,13 +49,14 @@
 \ flow from -> to says what stands at from may come to stand at to. A pair adds
 \ got -> want, w.in -> g.in with owner w for each input pair, g.out -> w.out for
 \ each output pair; a branch join adds only want -> got, its got the meet of both
-\ sides; an invariant pair adds both directions; a back edge
-\ adds what the pass carries -> the start, handed by the body, as the start may be
-\ its caller's; an own copy flows from its original where a value is given, back
-\ where it is taken. Where the original has an unbound variable, the own copy has a
-\ place that reads as the variable until it is bound and as its own copy of the bound
-\ term after (PLACES-OPEN), so no bind makes two places one term. A pair of two places
-\ of one variable adds flows that wait, and become their copies' once it is bound.
+\ sides; an invariant pair adds both directions; a back edge adds what the pass
+\ carries -> the head the body starts on (ROW-ENTRY), handed by the body, as the
+\ start may be its caller's; an own copy flows from its original where a value is
+\ given, back where it is taken. Where the original has
+\ an unbound variable, the own copy has a place that reads as the variable until it
+\ is bound and as its own copy of the bound term after (PLACES-OPEN), so no bind
+\ makes two places one term. A pair of two places of one variable adds flows that
+\ wait, and become their copies' once it is bound.
 \ An own copy holds its origin's rows until a reader opens it (Q-OPEN), which opens an
 \ unopened origin first and copies the rows as they are then; they differ from the origin's
 \ only where a pair binds them. A copy's source is its nearest origin no pair but a waiting one
@@ -3113,14 +3114,6 @@ PTX-BARRIER-DEFAULT
    ARG-NOW {: now:n :}
    now 0= IF 0 EXIT THEN
    CP-ARG now CP-ID now 0 CP-NEW ;
-: ROW-ENTRY ( n -- n )
-   R-RES {: node:n :}
-   node TAG S-PUSH <> IF node EXIT THEN
-   node P>REST RECURSE {: rest:n :}
-   node P>PROOF CP-VALUE? 0=  rest node P>REST R-RES =  and IF node EXIT THEN
-   node rest P-COPY {: copy:n :}
-   node P>PROOF dup CP-VALUE? IF PF-ENTRY copy P-PROOF! ELSE drop THEN
-   copy ;
 
 SCRATCH{
 variable JOIN-FACTS
@@ -7930,15 +7923,15 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
       P>REST
    REPEAT drop ;
 
-\ Whether a pair of kind joins two values, a branch join's or a call's at a type variable, whose
-\ sides keep their blocks apart.
+\ Whether a pair of kind joins two values, a branch join's, a call's at a type variable or a
+\ loop's back edge's, whose sides keep their blocks apart.
 : JOIN-PAIR? ( n -- bool ) {: kind:n :}
+   kind QK-BACK QK? IF RES-TRUE EXIT THEN
    kind QK-JOIN QK?  kind QK-MEET QK? or
    UNIFY-KIND @ dup UK-JOIN =  swap UK-CALL = or  and ;
 
 \ A meet hands nothing and takes no owner.
 : QUOT-FLOWS ( n n n n -- ) {: g:n w:n kind:n owner:n :}
-   \ What a loop's back edge carries the body hands to the start, which may be its caller's.
    kind QK-BACK QK? IF g w  kind QM-MET and 0 <> IF 0 ELSE -1 THEN  FLOW+ EXIT THEN
    kind JOIN-PAIR?  UNIFY-KIND @ UK-JOIN = and IF w g 0 FLOW+ EXIT THEN
    kind Q-INV? IF
@@ -8668,6 +8661,20 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : CELL-COPIES ( n n -- n n ) {: a:n b:n :}
    a T-RES b T-RES = IF a PLACE-OF b PLACE-OF = IF a b EXIT THEN THEN
    a 1 OWN-TERM  b 1 OWN-TERM ;
+
+\ A loop's entry row: a cell whose type is a quotation starts on an own term of the start's, as
+\ a later pass brings another value, which the back edge flows into it and not into the start.
+: ROW-ENTRY ( n -- n )
+   R-RES {: node:n :}
+   node TAG S-PUSH <> IF node EXIT THEN
+   node P>REST RECURSE {: rest:n :}
+   node P>TYPE {: t:n :}
+   t T-RES TAG T-QUOT = IF t 1 OWN-TERM ELSE t THEN {: head:n :}
+   node P>PROOF CP-VALUE? 0=  rest node P>REST R-RES = and  head t = and IF node EXIT THEN
+   node rest P-COPY {: copy:n :}
+   head copy P-TYPE!
+   node P>PROOF dup CP-VALUE? IF PF-ENTRY copy P-PROOF! ELSE drop THEN
+   copy ;
 
 \ The fact quotation facts pa and pb join to: an own term on pa's rows that throws
 \ if either does, keeps what both keep and may return; 0 unless both are CP-QUOT.

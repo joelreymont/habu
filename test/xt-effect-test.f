@@ -494,8 +494,46 @@ create XE-EMPTY 1 allot
    s" TYPED-VARIABLE FL bool" XE-LINE  s" defer RW ( -- renders )" XE-LINE
    s" : R ( -- ) [: T2 ;] begin FL @ while drop [: T1 ;] repeat ['] RW swap execute ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
-   XE-ERR$ s" hands it a quotation its input type does not allow" STR:CONTAINS? TTRUE
-   XE-ERR$ s" cand.f:7:52" STR:CONTAINS? TTRUE ;
+   XE-ERR$ s" does more than the type that keeps it states" STR:CONTAINS? TTRUE
+   XE-ERR$ s" cand.f:7:71" STR:CONTAINS? TTRUE
+   s" a loop's carried quotation takes no more than its head is handed" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE K1 [ -- ]" XE-LINE  s" TYPED-VARIABLE K2 [ -- renders ]" XE-LINE
+   s" : T1 ( [ -- ] -- ) K1 ! ;" XE-LINE  s" : T2 ( [ -- renders ] -- ) K2 ! ;" XE-LINE
+   s" TYPED-VARIABLE FL bool" XE-LINE
+   s" : R ( -- ) [: T2 ;] begin FL @ while drop [: T1 ;] repeat [: ;] swap execute ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a loop whose start is kept before it carries a quotation that does more" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KP [ -- parses ]  TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z1 ( -- ) [: ;] dup K0 ! 3 0 do drop [: parse-name drop ;] loop KP ! ;" XE-LINE
+   s" : Z2 ( n -- ) [: ;] dup K0 ! swap 0 ?do drop [: parse-name drop ;] loop KP ! ;" XE-LINE
+   s" : Z3 ( n -- ) [: ;] dup K0 ! swap begin swap drop [: parse-name drop ;] swap 1- dup 0= until" XE-LINE
+   s"    drop KP ! ;" XE-LINE
+   s" : Z4 ( n -- ) [: ;] dup K0 ! swap begin dup 0 > while swap drop [: parse-name drop ;] swap 1-" XE-LINE
+   s"    repeat drop KP ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a pass keeps no carried quotation that does more than the start kept before the loop" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( -- ) [: ;] dup K0 ! 3 0 do dup K0 ! drop [: parse-name drop ;] loop drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( n -- ) [: ;] dup K0 ! swap 0 ?do dup K0 ! drop [: parse-name drop ;] loop drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( n -- ) [: ;] dup K0 ! swap begin swap dup K0 ! drop [: parse-name drop ;] swap 1-" XE-LINE
+   s"    dup 0= until 2drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( n -- ) [: ;] dup K0 ! swap begin dup 0 > while swap dup K0 ! drop [: parse-name drop ;]" XE-LINE
+   s"    swap 1- repeat 2drop ;" XE-LINE
+   SB$ s" does more than the one the loop started with" XE-FACT-REJECTED
+   s" a loop's back edge leaves a carried reader's block apart from its start's" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( n -- ) {: x:n :} [: ;] dup 3 0 do drop [: x drop ;] loop drop K0 ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   SB-RESET  s" TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( n -- ) {: x:n :} [: ;] dup 3 0 do drop [: x drop ;] loop K0 ! drop ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED ;
 
 \ T in line calls F at pos with one `a` that parses or holds a quotation that
 \ does; kv declares KV. `a` widens to it, so `[: KV ! ;]` no longer fits.
