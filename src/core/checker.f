@@ -4287,57 +4287,6 @@ variable TD-MAX                         \ the deepest level TERM-DEPTH* reached
    din SCHEME-TYPE? dout SCHEME-TYPE? or
    rin SCHEME-TYPE? or rout SCHEME-TYPE? or ;
 
-SCRATCH{
-variable SCOPE-HIT       \ 1 = scoped storage, 2 = scope used as a value type, 3 = a quotation's block part,
-\ 4 = a stored type may hold a linear value, 5 = it hands out an atom or a width
-variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotation's block part
-variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable to
-}SCRATCH
-
-\ Storage constrains the whole pointee, unresolved quotation rows and later bindings included.
-\ Held (NS-HELD) limits only quotations: each keeps its block, its rows unwalked.
-: NO-SCOPE?* ( n -- bool ) {: t:n :}
-   SCOPE-STATE @ NS-HELD = {: held:bool :}
-   t R-RES dup TAG S-PUSH = IF
-      BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
-         P>REST R-RES
-      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   dup ISROW IF PAY NSCOPE-RAISE RES-TRUE EXIT THEN drop
-   t E-RES {: x:n :}
-   x ISVAR IF
-      x PAY TVK@ TVK-SCOPE = IF held EXIT THEN
-      \ A region names where an allocation lives, so memory may hold it.
-      x PAY TVK@ TVK-REGION = IF RES-TRUE EXIT THEN
-      x PAY SCOPE-STATE @ NSCOPE-RAISE-TO RES-TRUE EXIT
-   THEN
-   held 0=  x READ-VIEW? x MUT-VIEW? or  and IF RES-FALSE EXIT THEN
-   x TAG T-BVAR = x TAG T-SCOPE = or IF held EXIT THEN
-   x TAG T-FORALL = IF held EXIT THEN
-   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-QUOT = IF
-      x Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-RAISE ELSE drop -1 QUOT-HIT ! RES-FALSE EXIT THEN
-      held IF RES-TRUE EXIT THEN
-      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
-      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   x TAG T-PARAM = IF
-      0 BEGIN dup x PARAM>ARGC < WHILE
-         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
-         1 +
-      REPEAT drop
-   THEN
-   RES-TRUE ;
-: NO-SCOPE? ( n n -- bool ) SCOPE-STATE !  TWALK-RESET 0 QUOT-HIT ! NO-SCOPE?* ;
-: STORE-HIT ( -- n ) QUOT-HIT @ IF 3 ELSE 1 THEN ;
-: NO-SCOPE-PTR? ( n -- bool )
-   T-RES dup TAG T-PTR <> IF drop RES-TRUE EXIT THEN
-   PTR>INNER NS-KEPT NO-SCOPE? ;
-
 variable FAILB  variable FAILE   \ the pin's span, the current token's while no failure is pinned
 
 \ A flow's owner, charged by rule C: a quotation, -1 the body, 0 none. A saved flow
@@ -4369,6 +4318,106 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
 : FLOW-HEAD! ( n n n -- ) {: v:n q:n side:n :}
    q PAY 3 * side + {: c:n :}
    c cells QXHA + @  c 0 CELL-TRAIL-ID  9 TRAIL-LINK  v c cells QXHA + ! ;
+\ Whether flow k hands what stands at from on to its to: a limit carries caps alone, and one
+\ its to owns rule C alone.
+: FACTS-FLOW? ( n -- bool ) {: k:n :}
+   k FLOW-OWNER FLOW-LIMIT <>  k FLOW-OWNER k FLOW-TO <>  and ;
+
+\ A quotation's block is read off the flows: what may come to stand at a term is the term and
+\ every term reaching it along flows that carry facts, so each block question asks all of them.
+SCRATCH{
+TABLE-BASE INFLOW-P   variable INFLOW-CAP   variable INFLOW-N   \ the terms of the open walks, innermost on top
+TABLE-BASE INFLOW-MARK-P   variable INFLOW-MARK-CAP   variable INFLOW-MARK   \ the walk that last met each term
+}SCRATCH
+: INFLOW-MARK-AT ( n -- ^n ) PAY {: i:n :}
+   INFLOW-MARK-P INFLOW-MARK-CAP i 1 + 1 ARENA-ENTRIES-ENSURE  i cells INFLOW-MARK-P @ + ;
+: INFLOW@ ( n -- n ) cells INFLOW-P @ + @ ;
+\ The walk meets q, once.
+: INFLOW+ ( n -- ) {: q:n :}
+   q INFLOW-MARK-AT {: m:^ :}
+   m @ INFLOW-MARK @ = IF EXIT THEN
+   INFLOW-MARK @ m !
+   INFLOW-P INFLOW-CAP INFLOW-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+   q INFLOW-N @ cells INFLOW-P @ + !  1 INFLOW-N +! ;
+\ Term x and the terms flowing into it, at INFLOW@ i0 up to i1. The walk ends before its terms
+\ are read, so one opened while they are stacks its own above them; INFLOWS-END drops them.
+: INFLOWS ( n -- n n ) {: x:n :}
+   INFLOW-N @ {: i0:n :}   1 INFLOW-MARK +!  x INFLOW+
+   i0 BEGIN dup INFLOW-N @ < WHILE
+      dup INFLOW@ 1 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+         1 -  dup FACTS-FLOW? IF dup FLOW-FROM INFLOW+ THEN  1 FLOW-NEXT
+      REPEAT drop
+      1 +
+   REPEAT drop
+   i0 INFLOW-N @ ;
+: INFLOWS-END ( n -- ) INFLOW-N ! ;
+\ Whether b is the block of term x or of a term flowing into x.
+: INFLOW-BLOCK? ( n n -- bool ) {: x:n b:n :}
+   x INFLOWS {: i0:n i1:n :}
+   RES-FALSE  i1 i0 ?do  i INFLOW@ Q>BLOCK T-RES b = IF drop RES-TRUE leave THEN  loop
+   i0 INFLOWS-END ;
+\ The block of term x and of each term flowing into x takes state ns where it is a variable;
+\ the first of those terms whose block is not one, 0 for none.
+: INFLOW-RAISE ( n n -- n ) {: x:n ns:n :}
+   x INFLOWS {: i0:n i1:n :}
+   0  i1 i0 ?do
+      i INFLOW@ dup Q>BLOCK T-RES dup ISVAR IF
+         PAY ns NSCOPE-RAISE-TO drop
+      ELSE drop  over 0= IF nip ELSE drop THEN THEN
+   loop
+   i0 INFLOWS-END ;
+
+SCRATCH{
+variable SCOPE-HIT       \ 1 = scoped storage, 2 = scope used as a value type, 3 = a quotation's block part,
+\ 4 = a stored type may hold a linear value, 5 = it hands out an atom or a width
+variable QUOT-HIT        \ true when the last NO-SCOPE? walk failed at a quotation's block part
+variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable to
+}SCRATCH
+
+\ Storage constrains the whole pointee, unresolved quotation rows and later bindings included.
+\ Held (NS-HELD) limits only quotations: each keeps its block, its rows unwalked.
+: NO-SCOPE?* ( n -- bool ) {: t:n :}
+   SCOPE-STATE @ NS-HELD = {: held:bool :}
+   t R-RES dup TAG S-PUSH = IF
+      BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
+         P>REST R-RES
+      REPEAT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   dup ISROW IF PAY NSCOPE-RAISE RES-TRUE EXIT THEN drop
+   t E-RES {: x:n :}
+   x ISVAR IF
+      x PAY TVK@ TVK-SCOPE = IF held EXIT THEN
+      \ A region names where an allocation lives, so memory may hold it.
+      x PAY TVK@ TVK-REGION = IF RES-TRUE EXIT THEN
+      x PAY SCOPE-STATE @ NSCOPE-RAISE-TO RES-TRUE EXIT
+   THEN
+   held 0=  x READ-VIEW? x MUT-VIEW? or  and IF RES-FALSE EXIT THEN
+   x TAG T-BVAR = x TAG T-SCOPE = or IF held EXIT THEN
+   x TAG T-FORALL = IF held EXIT THEN
+   x TAG T-STALE = IF x STALE>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      x NS-KEPT INFLOW-RAISE 0 <> IF -1 QUOT-HIT ! RES-FALSE EXIT THEN
+      held IF RES-TRUE EXIT THEN
+      x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+      x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+      x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF RES-FALSE EXIT THEN
+      x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-PARAM = IF
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG TWALK-DEEPER RECURSE TWALK-SHALLOWER 0= IF drop RES-FALSE EXIT THEN
+         1 +
+      REPEAT drop
+   THEN
+   RES-TRUE ;
+: NO-SCOPE? ( n n -- bool ) SCOPE-STATE !  TWALK-RESET 0 QUOT-HIT ! NO-SCOPE?* ;
+: STORE-HIT ( -- n ) QUOT-HIT @ IF 3 ELSE 1 THEN ;
+: NO-SCOPE-PTR? ( n -- bool )
+   T-RES dup TAG T-PTR <> IF drop RES-TRUE EXIT THEN
+   PTR>INNER NS-KEPT NO-SCOPE? ;
+
 : FLOW-IS? ( n n n n n -- bool ) {: k:n from:n to:n owner:n role:n :}
    k FLOW-FROM from =  k FLOW-TO to = and  k FLOW-OWNER owner = and  k FLOW-ROLE@ FLOW-INV FLOW-LEFT or and role = and ;
 \ A duplicate is on from's list and on to's, so walking both at once ends with the shorter.
@@ -4452,8 +4501,7 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
    q  q Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-OF ELSE drop 0 THEN  stated CEIL-SEED-IN ;
 : CEIL-SEED ( n -- ) RES-FALSE CEIL-SEED-AS ;
 \ The type quotation q is in keeps it.
-: KEEP-QUOT ( n -- )
-   dup Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-RAISE ELSE drop THEN  CEIL-SEED ;
+: KEEP-QUOT ( n -- ) dup NS-KEPT INFLOW-RAISE drop  CEIL-SEED ;
 
 SCRATCH{
 variable QUOT-STATE   \ the NSCOPE state KEEP-QUOTS* gives each block
@@ -4480,7 +4528,7 @@ variable VARS-KEPT    \ whether KEEP-QUOTS* also marks each plain type variable 
    x TAG T-PTR = IF x PTR>INNER TWALK-DEEPER pol QP-BEHIND RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
       x pol TWALK-PASSED? IF EXIT THEN
-      x Q>BLOCK T-RES dup ISVAR IF PAY QUOT-STATE @ NSCOPE-RAISE-TO ELSE drop THEN
+      x QUOT-STATE @ INFLOW-RAISE drop
       x  x Q>CAP QC-OWN and 0=  pol QP-OUT = and  pol QP-PTR = or  CEIL-SEED-AS
       x Q>DIN TWALK-DEEPER pol QP-FLIP RECURSE TWALK-SHALLOWER
       x Q>DOUT TWALK-DEEPER pol RECURSE TWALK-SHALLOWER
@@ -7176,12 +7224,25 @@ TABLE-BASE SELF-LINK-P   variable SELF-LINK-CAP   variable SELF-LINK-N
       i SELF-LINK-AT @ w = IF RES-TRUE unloop EXIT THEN
    loop RES-FALSE ;
 
+\ Each term flowing into q takes the state of block variable v; one whose block is not a
+\ variable is a reader, rejected where v keeps and left to the run where v leaves.
+: INFLOW-HOLD ( n n -- ) {: q:n v:n :}
+   v PAY NSCOPE-OF {: ns:n :}
+   ns 0= IF EXIT THEN
+   q ns INFLOW-RAISE {: y:n :}
+   y 0= IF EXIT THEN
+   ns NS-KEPT = IF 3 SCOPE-HIT !  y Q>BLOCK T-RES v U-FAIL EXIT THEN
+   ns NS-LEFT = IF DW-QUOT LEFT-CALL! THEN ;
+
 \ A hand must not limit the signature's block, which a link's input shares; LINK-BLOCKS
 \ limits the hand's at the end.
 : BLOCK-PAIR ( n n -- ) {: got:n want:n :}
    got Q>BLOCK T-RES {: a:n :}   want Q>BLOCK T-RES {: b:n :}
    a ISVAR b ISVAR and IF
-      a PAY b PAY <> IF want SELF-LINKED? 0= IF a b PAY TV! THEN THEN EXIT
+      a PAY b PAY =  want SELF-LINKED? or IF EXIT THEN
+      a b PAY TV!
+      UOK @ 0=  a T-RES ISVAR 0= or IF EXIT THEN
+      got a T-RES INFLOW-HOLD  UOK @ IF want a T-RES INFLOW-HOLD THEN EXIT
    THEN
    a ISVAR IF
       a PAY NSCOPE-OF NS-KEPT = IF 3 SCOPE-HIT ! a b U-FAIL EXIT THEN
@@ -7210,7 +7271,7 @@ variable RET-ROW   variable RET-FROM   variable RET-ROLE   variable RET-QUOT
    x TAG T-PTR = IF x PTR>INNER b skip own TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
       x skip = own and IF RES-FALSE EXIT THEN
-      x Q>BLOCK T-RES b = EXIT
+      x b INFLOW-BLOCK? EXIT
    THEN
    x TAG T-PARAM <> IF RES-FALSE EXIT THEN
    own Q-FLAG>N {: ctx:n :}
@@ -7543,10 +7604,6 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    ORIG-SEEN-P ORIG-SEEN-CAP ORIG-SEEN-N @ 1 + 1 ARENA-ENTRIES-ENSURE
    q ORIG-SEEN-N @ cells ORIG-SEEN-P @ + !  1 ORIG-SEEN-N +! ;
 : ORIG-SEEN@ ( n -- n ) cells ORIG-SEEN-P @ + @ ;
-\ Whether flow k hands what stands at from on to its to: a limit carries caps alone, and one
-\ its to owns rule C alone.
-: FACTS-FLOW? ( n -- bool ) {: k:n :}
-   k FLOW-OWNER FLOW-LIMIT <>  k FLOW-OWNER k FLOW-TO <>  and ;
 \ The flow term x owns whose from's facts or to's QXGA hold bits, -1 for none.
 : ORIGIN-OWNED ( n n -- n ) {: x:n bits:n :}
    x 2 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
@@ -25538,7 +25595,11 @@ SCOPE-INTRO-PAIR-INSTALL
       scope x F>SECOND TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       scope x F>BODY TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
-      scope x Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x INFLOWS {: i0:n i1:n :}
+      RES-FALSE  i1 i0 ?do
+         scope i INFLOW@ Q>BLOCK TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE leave THEN
+      loop
+      i0 INFLOWS-END  IF RES-TRUE EXIT THEN
       scope x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       scope x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       scope x Q>RIN TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
@@ -27678,13 +27739,31 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       1 +
    REPEAT drop ;
 
+\ Whether a signature block variable is bound to block b.
+: OWNB-IS? ( n -- bool ) {: b:n :}
+   0 BEGIN dup OWNB-N @ < WHILE
+      dup 2 * 1+ cells OWNB-P @ + @ T-RES b = IF drop RES-TRUE EXIT THEN
+      1 +
+   REPEAT drop RES-FALSE ;
 \ Whether a signature block variable is bound to a local's block, by this call's
-\ argument or by the body before it.
-: OWNB-LOCAL? ( -- bool )
+\ argument or by the body before it, or a reader flows into an input of this call that shares
+\ a signature's block and is no link; the call's flows start at k0.
+: OWNB-LOCAL? ( n -- bool ) {: k0:n :}
    0 BEGIN dup OWNB-N @ < WHILE
       dup 2 * 1+ cells OWNB-P @ + @ T-RES TAG T-SCOPE = IF drop RES-TRUE EXIT THEN
       1 +
-   REPEAT drop RES-FALSE ;
+   REPEAT drop
+   FLOW-N @ k0 ?do
+      i FACTS-FLOW? IF
+         i FLOW-TO {: w:n :}
+         w SELF-LINKED? 0=  w Q>BLOCK T-RES OWNB-IS?  and IF
+            w INFLOWS {: i0:n i1:n :}
+            RES-FALSE  i1 i0 ?do  i INFLOW@ Q>BLOCK T-RES TAG T-SCOPE = IF drop RES-TRUE leave THEN  loop
+            i0 INFLOWS-END
+            IF RES-TRUE unloop EXIT THEN
+         THEN
+      THEN
+   loop RES-FALSE ;
 
 \ The record carries sym 0 so signature lookup never sees it. The declared rows
 \ are measured here, before the body binds their tails.
@@ -27784,9 +27863,10 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    THEN
    mark din dout rin rout E-AK-LIST
    SCOPE-INTRO-OPEN {: scopes:n regions:n :}
+   FLOW-N @ {: k0:n :}
    din dout RES-FALSE STEP-CALL 2drop
    0 SCOPE-INTRO-ON !
-   OK @ IF OWNB-LOCAL? IF MD-LOCAL-ESCAPE CF-FAIL THEN THEN
+   OK @ IF k0 OWNB-LOCAL? IF MD-LOCAL-ESCAPE CF-FAIL THEN THEN
    dout DCUR !
    hasr 0 <> IF rin RSUNI-IN  rout RCUR ! THEN
    E-AK-CLAIM
@@ -27972,12 +28052,6 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    e 6 cells + @ {: at:n :}   e 7 cells + @ {: end:n :}
    end at > IF at TADDR  end at -  >str  RF-REASON PIN-REJECTED! THEN ;
 
-\ Whether a signature block variable is bound to block b.
-: OWNB-IS? ( n -- bool ) {: b:n :}
-   0 BEGIN dup OWNB-N @ < WHILE
-      dup 2 * 1+ cells OWNB-P @ + @ T-RES b = IF drop RES-TRUE EXIT THEN
-      1 +
-   REPEAT drop RES-FALSE ;
 \ Out link j's signature output takes the block its caller gave the output where that is a
 \ signature's, as the block they shared would have, so a hand to a link sees it returned; else
 \ the output's scope state.
@@ -27992,7 +28066,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
 : OUT-LINK-OF? ( n n n -- bool ) {: j:n link:n b:n :}
    j OUT-LINK-AT {: r:^ :}
    r 2 cells + @ link <=  link r 3 cells + @ <  and 0= IF RES-FALSE EXIT THEN
-   r 1 cells + @ Q>BLOCK T-RES b = ;
+   r 1 cells + @ b INFLOW-BLOCK? ;
 \ Whether the caller returns out link j's output, keeps it past a's block, or binds its block to
 \ a signature's or to one other than a.
 : OUT-LINK-RET? ( n n -- bool ) {: j:n a:n :}
@@ -28011,11 +28085,11 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       THEN
    loop 0= ;
 
-\ What flow k hands link is kept or left where the signature's is, and returned where the call's
-\ output is returned or outlives the hand's block. A hand in a loop may read a local only its back
-\ edge brings.
-: LINK-HAND ( n n -- ) {: k:n link:n :}
-   k FLOW-TO Q>BLOCK T-RES {: b:n :}   k FLOW-FROM Q>BLOCK T-RES {: a:n :}
+\ What term y hands link through flow k is kept or left where the signature's is, and returned
+\ where the call's output is returned or outlives y's block. A hand in a loop may read a local
+\ only its back edge brings.
+: LINK-HAND ( n n n -- ) {: k:n link:n y:n :}
+   k FLOW-TO Q>BLOCK T-RES {: b:n :}   y Q>BLOCK T-RES {: a:n :}
    b ISVAR 0=  a b = or IF EXIT THEN
    b PAY NSCOPE-OF {: ns:n :}
    SGOUT @ b ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ b ROW-HOLDS-BLOCK? or THEN
@@ -28027,6 +28101,11 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    THEN
    \ A kept block reads no local, so it may be returned as any other.
    ret  ns NS-KEPT <> and  a PAY NSCOPE-OF NS-KEPT <> and IF a b PAY TV! ELSE a PAY ns NSCOPE-RAISE-TO THEN ;
+\ Hand k's from and each term flowing into it hand link what may stand there.
+: LINK-HANDS ( n n -- ) {: k:n link:n :}
+   k FLOW-FROM INFLOWS {: i0:n i1:n :}
+   i1 i0 ?do  OK @ IF k link i INFLOW@ LINK-HAND THEN  loop
+   i0 INFLOWS-END ;
 \ Each out link and hand to a link, until nothing moves: one hand's block may be another's
 \ signature's.
 : LINK-BLOCKS ( -- )
@@ -28035,7 +28114,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       OUT-LINK-N @ 0 ?do  i OUT-LINK-RAISE  loop
       SELF-LINK-N @ 0 ?do
          i SELF-LINK-AT @ 1 FLOW-HEAD BEGIN dup FLOW-BASE @ >  OK @ 0 <> and WHILE
-            1 -  dup FACTS-FLOW? IF dup i LINK-HAND THEN  1 FLOW-NEXT
+            1 -  dup FACTS-FLOW? IF dup i LINK-HANDS THEN  1 FLOW-NEXT
          REPEAT drop
       loop
    TRAIL-N @ =  OK @ 0= or UNTIL ;
