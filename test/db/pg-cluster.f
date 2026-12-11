@@ -10,10 +10,20 @@
 \ of each role a case makes. Each case file runs in a child engine given that
 \ database's conninfo; the first to fail ends the run. Every way out - a pass, a
 \ failure, a throw, a caught SIGTERM, SIGINT or SIGHUP - ends on that session
-\ under one advisory lock: it drops each habu_test_ database and each role under
-\ a habu_test_ prefix that no other session's application_name marks, its own
-\ and those of killed runs, then closes. A SIGKILLed run's database and roles go
-\ at the next run's end.
+\ (END): it drops its own database and roles, then sweeps those of dead runs,
+\ databases before the roles that may own what is in them, then closes. A run
+\ is dead once no session marks it, or only a session that began over a day
+\ ago: a SIGKILLed run's database and roles go at the next run's end. END takes
+\ no lock: a drop is `if exists`, so of two ends that pick the same name one
+\ drops it and the other finds it gone or names it left.
+\
+\ Every drop runs under the session's lock_timeout and statement_timeout, so no
+\ end waits without bound on a session another run or the server holds. Each
+\ drop ends one of drop-end's states: dropped; left, named on stdout for a
+\ later sweep, when the server rejected it (a lock outlasting the lock bound
+\ among them); or stopped, when the server cancelled it at the statement bound,
+\ which may leave the database invalid for a later drop. A stopped drop ends
+\ END's drops, so a server that finishes none costs one bound.
 require src/core/exit-status.f
 require src/lib/error.f
 require src/lib/string.f
@@ -99,22 +109,92 @@ TYPED-VARIABLE CONN PG:connection
    s"  template template0 encoding 'UTF8' locale 'C'" STMT+
    STMT$ ON-CONN ;
 
-: STMT! ( PG:result -- bool PG:result )
+\ The name of the target a drop removes, which a drop left names.
+TEXT-CAP BUFFER: CUR            variable CUR-U
+: CUR$ ( -- str )   CUR CUR-U @ >str ;
+
+ENUM drop-end dropped left stopped ;ENUM
+
+: STOPPED? ( drop-end -- bool )
+   MATCH drop-end
+      dropped OF false ENDOF
+      left OF false ENDOF
+      stopped OF true ENDOF
+   ;MATCH ;
+
+\ 57014 is the server's cancel at the statement bound.
+: SAY-LEFT ( str str -- drop-end ) {: state:str msg:str :}
+   s" pg-cluster: left " type CUR$ type s"  for a later sweep: " type
+   state type s" : " type msg type cr
+   state s" 57014" STR:= if construct drop-end stopped exit then
+   construct drop-end left ;
+
+: DROP-END ( PG:result -- drop-end PG:result )
+   PG:OUTCOME MATCH PG:outcome
+      ok OF construct drop-end dropped ENDOF
+      rows OF PG:E-QUERY throw ENDOF
+      failed OF SAY-LEFT ENDOF
+   ;MATCH swap ;
+
+\ Whether END may go on: false once STMT's drop of CUR was stopped.
+: DROP-ON ( -- bool )
+   CONN @ PG:PARAMS
+   CONN @ STMT$ [: DROP-END ;] PG:WITH-RESULT STOPPED? 0= ;
+
+: CUR! ( str -- ) {: s:str :}
+   CUR-U BUF-RESET
+   s CUR TEXT-CAP CUR-U BUF-APPEND ;
+
+\ The target the query answers after CUR, to CUR and its drop to STMT.
+: NEXT! ( PG:result -- bool PG:result )
    0 0 PG:AT?$ {: s:str some:bool :}
-   some if STMT-U BUF-RESET s STMT+ then
-   some swap ;
+   some 0= if false swap exit then
+   s CUR!
+   STMT-U BUF-RESET 0 1 PG:AT$ STMT+
+   true swap ;
 
-\ The next drop, databases before the roles that may own what is in them.
-: NEXT-DROP ( -- bool )
+\ The query answers one row: the first target named after $1 in name order and
+\ its drop, or nulls.
+: NEXT ( str -- bool ) {: sql:str :}
    CONN @ PG:PARAMS
-   CONN @ s" select coalesce((select format('drop database %I with (force)', d.datname) from pg_database d where d.datname ~ '^habu_test_[0-9]+$' and not exists (select from pg_stat_activity a where a.pid <> pg_backend_pid() and a.application_name = d.datname) limit 1), (select format('drop role %I', r.rolname) from pg_roles r where r.rolname ~ '^habu_test_[0-9]+_' and not exists (select from pg_stat_activity a where a.pid <> pg_backend_pid() and a.application_name = substring(r.rolname from '^habu_test_[0-9]+')) limit 1))"
-   [: STMT! ;] PG:QUERY ;
+   CONN @ CUR$ PG:TEXT+
+   CONN @ sql [: NEXT! ;] PG:QUERY ;
 
-\ The lock keeps two ends from dropping the same name; it goes with the session.
+\ Drops each target the query names in turn; false once one was stopped.
+: DROPS ( str -- bool ) {: sql:str :}
+   CUR-U BUF-RESET
+   begin sql NEXT while
+      DROP-ON 0= if false exit then
+   repeat
+   true ;
+
+: OWN-DB ( -- bool )
+   NAME$ CUR!
+   STMT-U BUF-RESET
+   s" drop database if exists " STMT+ NAME$ STMT+ s"  with (force)" STMT+
+   DROP-ON ;
+
+: OWN-ROLES ( -- str )
+   s" select t.n, t.s from (select) one left join lateral (select r.rolname::text n, format('drop role if exists %I', r.rolname) s from pg_roles r where starts_with(r.rolname, current_setting('application_name') || '_') and r.rolname > $1::name order by r.rolname limit 1) t on true" ;
+
+: DEAD-DBS ( -- str )
+   s" select t.n, t.s from (select) one left join lateral (select d.datname::text n, format('drop database if exists %I with (force)', d.datname) s from pg_database d where d.datname ~ '^habu_test_[0-9]+$' and d.datname > $1::name and not exists (select from pg_stat_activity a where a.application_name = d.datname and a.backend_start > now() - interval '1 day') order by d.datname limit 1) t on true" ;
+
+: DEAD-ROLES ( -- str )
+   s" select t.n, t.s from (select) one left join lateral (select r.rolname::text n, format('drop role if exists %I', r.rolname) s from pg_roles r where r.rolname ~ '^habu_test_[0-9]+_' and r.rolname > $1::name and not exists (select from pg_stat_activity a where a.application_name = substring(r.rolname from '^habu_test_[0-9]+') and a.backend_start > now() - interval '1 day') order by r.rolname limit 1) t on true" ;
+
+: BOUND ( -- )
+   s" set lock_timeout = '5s'" ON-CONN
+   s" set statement_timeout = '30s'" ON-CONN ;
+
+: SWEEP ( -- )
+   OWN-DB 0= if exit then
+   OWN-ROLES DROPS 0= if exit then
+   DEAD-DBS DROPS 0= if exit then
+   DEAD-ROLES DROPS drop ;
+
 : END ( -- )
-   CONN @ PG:PARAMS
-   CONN @ s" select pg_advisory_lock(hashtext('habu_test'), 0)" [: ;] PG:QUERY
-   begin NEXT-DROP while STMT$ ON-CONN repeat
+   BOUND SWEEP
    CONN @ PG:CLOSE ;
 
 

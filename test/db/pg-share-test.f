@@ -1,13 +1,17 @@
 \ pg-share-test.f - runs of test/db/pg-cluster.f side by side on the host's one
 \ server: a run's end leaves the database and roles of a run whose session still
 \ marks it, and drops a SIGKILLed run's database and its own, and every role
-\ under their prefixes.
+\ under their prefixes. A drop target in use, and a session holding the lock
+\ every end once shared, hold no end past its bounds: the end names the
+\ database it left and a later end drops it.
 \
 \ Harness A runs a case that makes a role under its run's prefix and then waits
 \ on an advisory lock this test holds in the `postgres` database; harness B runs
 \ a case that passes. A's database outlives B's end. Once A's harness and case
-\ engine are SIGKILLed and the lock is released, B's next run's end drops A's
-\ database and role.
+\ engine are SIGKILLed and the lock is released, B's next run, with this test
+\ holding the old shared lock and, in a transaction, a lock on A's database,
+\ drops A's role and names A's database left; B's run after the transaction
+\ drops A's database.
 
 require src/core/exit-status.f
 require src/lib/error.f
@@ -20,6 +24,7 @@ require src/lib/spawn.f
 require src/lib/engine-candidate.f
 require src/lib/test/assert.f
 require src/lib/test/wait.f
+require src/lib/time.f
 require src/lib/pg.f
 require src/lib/pg-rows.f
 
@@ -141,6 +146,22 @@ TEXT-CAP BUFFER: TEXT           variable TEXT-U
    PROCESS-STDIO:NULL PROCESS-STDIO:INHERIT PROCESS-STDIO:INHERIT PROCESS:RUN
    nip nip PROCESS:STATUS>RC RC>N ;
 
+\ B's run with its stdout kept in OUT and then shown, and how long it took.
+$4000 constant OUT-CAP
+OUT-CAP BUFFER: OUT             variable OUT-U
+: OUT$ ( -- str )  OUT OUT-U @ >str ;
+variable B-MS
+
+: RUN-B-OUT ( -- n )
+   TIME:MONO-NS {: start:n :}
+   PASS$ HARNESS
+   PROCESS-STDIO:NULL OUT OUT-CAP SPAN:MAKE PROCESS-STDIO:PIPE PROCESS-STDIO:INHERIT
+   PROCESS:RUN
+   start TIME:ELAPSED-MS B-MS !
+   nip swap LEN>N OUT-U !
+   OUT$ type
+   PROCESS:STATUS>RC RC>N ;
+
 \ A's case engine is not this process's child; init reaps it.
 : KILL-A ( -- )
    A-PID @ >PID PROCESS:SIGKILL PROCESS:KILL-RAW drop
@@ -195,6 +216,48 @@ TEXT-CAP BUFFER: TEXT           variable TEXT-U
    s" select count(*) from pg_stat_activity where application_name = $1" NAME-COUNT ;
 
 
+\ The lock every run's end took before each drop until ends took none.
+: OLD-HELD? ( -- bool )
+   CONN @ PG:PARAMS
+   CONN @ s" select pg_try_advisory_lock(hashtext('habu_test'), 0)::int" PG:ONE-INT 0<> ;
+
+: OLD-RELEASE ( -- )
+   CONN @ PG:PARAMS
+   CONN @ s" select pg_advisory_unlock(hashtext('habu_test'), 0)::int" PG:ONE-INT drop ;
+
+\ In this session's transaction, the lock a comment takes on A's database
+\ until the transaction ends, which a drop of it waits for.
+: IN-USE ( -- )
+   TEXT-U BUF-RESET
+   s" comment on database " TEXT+ NAME$ TEXT+ s"  is null" TEXT+
+   CONN @ PG:PARAMS
+   CONN @ TEXT TEXT-U @ >str PG:EXEC ;
+
+: NAMES-A-LEFT ( -- n )
+   TEXT-U BUF-RESET
+   s" pg-cluster: left " TEXT+ NAME$ TEXT+ s"  for a later sweep" TEXT+
+   OUT$ TEXT TEXT-U @ >str STR:COUNT-SUB ;
+
+\ A's database a drop waits on, and the old shared lock held: B's end waits
+\ out its 5 s lock bound once, well within its 30 s statement bound.
+: BOUNDED ( -- )
+   IN-USE
+   KILL-A
+   UNLOCK
+   [: SESSIONS 0= ;] TEST-WAIT:POLL
+   s" harness B passes with A's database in use and the old lock held" T-LABEL
+   RUN-B-OUT 0 T=
+   s" B's run ends within its end's statement bound" T-LABEL
+   B-MS @ 30000 < TTRUE
+   s" B's end names A's database left for a later sweep" T-LABEL
+   NAMES-A-LEFT 1 T=
+   s" B's end drops its own database and role" T-LABEL
+   B-LEFT 0 T=
+   s" B's end leaves A's database in use" T-LABEL
+   DATABASES 1 T=
+   s" B's end drops every role under the killed run's prefix" T-LABEL
+   ROLES 0 T= ;
+
 : BODY ( -- )
    START-A
    [: HOLD-WAITS? ;] TEST-WAIT:POLL
@@ -209,10 +272,10 @@ TEXT-CAP BUFFER: TEXT           variable TEXT-U
    DATABASES 1 T=
    s" B's end leaves the role A's case made" T-LABEL
    ROLES 1 T=
-   KILL-A
-   UNLOCK
-   [: SESSIONS 0= ;] TEST-WAIT:POLL
-   s" harness B passes once A is killed" T-LABEL
+   [: OLD-HELD? ;] TEST-WAIT:POLL
+   CONN @ [: BOUNDED ;] PG:WITH-TRANSACTION
+   OLD-RELEASE
+   s" harness B passes once A's database is free" T-LABEL
    RUN-B 0 T=
    s" B's end drops its own database and role" T-LABEL
    B-LEFT 0 T=
