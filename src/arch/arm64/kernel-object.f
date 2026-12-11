@@ -36,6 +36,17 @@ variable K0                          \ the kernel's first word position
 : TEXT-VA ( -- n ) IMAGE-VA CODE-OFF + ;
 
 
+\ The call of the entry the build stored, which the start-up branches to:
+\ (ENTRY), a record of its own at the kernel's start, as x86-64's, holds the
+\ return address of the entry's word.
+: ENTRY, ( label bool -- )
+   {: entry:label engine:bool :}
+   A64ICODE:LBL {: end:label :}
+   s" (ENTRY)" entry LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   entry A64ICODE:LBL,
+   engine if ENGINE-MAIN:XT-CELL else APP-ENTRY:XT-CELL then A64BOOT:CALL-EXIT,
+   end A64ICODE:LBL, ;
+
 \ The start-up at code offset 0, then the kernel. The tail's labels stay unbound
 \ for the link to bind.
 : EMIT ( bool -- )
@@ -43,13 +54,15 @@ variable K0                          \ the kernel's first word position
    ENGINE-EMIT:OPEN
    engine if ENGINE-EMIT:LINK-SCOPE-ENTRIES then
    engine if 8 else 4 then 0 ?do A64ICODE:LBL i TAIL A64ICODE:LABEL! loop
+   A64ICODE:LBL {: entry:label :}
    engine if
-      TEXT-VA  0 TAIL@ 1 TAIL@ 2 TAIL@ 3 TAIL@ 4 TAIL@ 5 TAIL@ 6 TAIL@ 7 TAIL@
+      TEXT-VA  0 TAIL@ 1 TAIL@ 2 TAIL@ 3 TAIL@ 4 TAIL@ 5 TAIL@ 6 TAIL@ 7 TAIL@  entry
       A64BOOT:ENGINE-START,
    else
-      TEXT-VA  0 TAIL@ 1 TAIL@ 2 TAIL@ 3 TAIL@  A64BOOT:START,
+      TEXT-VA  0 TAIL@ 1 TAIL@ 2 TAIL@ 3 TAIL@  entry A64BOOT:START,
    then
    A64ICODE:ASM-CP @ K0 !
+   entry engine ENTRY,
    ENGINE-EMIT:KERNEL
    A64ICODE:?DATA-LAID ;
 

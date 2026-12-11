@@ -2,11 +2,12 @@
 \ stacks and DATA and places the DATA image in it: on Linux it stores the
 \ carrier's cell runs, then moves the carrier's bytes to each page run the
 \ table names; on macOS it stores the table's cell runs. It adds the load
-\ offset to each cell the DATA list names, writes the run-time cells and calls
-\ the entry the build stored. ENGINE-START, first maps the code region, copies
-\ the record image into its dictionary band and slides the record list, then
-\ builds the name index and enters the engine's main. Its caller binds the
-\ tail's labels.
+\ offset to each cell the DATA list names, writes the run-time cells and
+\ branches to the kernel's CALL-EXIT,, which calls the entry the build stored.
+\ ENGINE-START, first maps the code region, copies the record image into its
+\ dictionary band and slides the record list, then builds the name index and
+\ branches there to enter the engine's main. Its caller binds the tail's
+\ labels.
 HB-TARGET-ARM64? HB-TARGET-LINUX? HB-TARGET-MACOS? or and ?TARGET
 require src/core/exit-status.f
 require src/lib/le.f
@@ -180,19 +181,22 @@ HB-TARGET-MACOS? [if]
    BREAKPOINT:BYTES 0 ?do 10 11 i STR, 8 +loop
    CP CP BREAKPOINT:BYTES ADDI, ;
 
+
+public
+
+\ Calls the entry the build stored in the cell, then exits through the exit
+\ hook. The kernel holds it, where the start-up's last branch goes.
 : CALL-EXIT, ( n -- )
    {: cell:n :}
    9 XREG-RBASE cell LDR,  9 BLR,
    0 0 MOVZ,  LEXITHOOK LABEL@ BL,  OS-EXIT, ;
 
-
-public
-
 \ A stripped program's start-up: the code's linked address, then the DATA
-\ image's and list's start and end labels. It has no records and an empty code
-\ region at the text's end, so every xt is below CP and needs no ISB.
-: START, ( n label label label label -- )
-   {: linked:n image:label image-end:label list:label list-end:label :}
+\ image's and list's start and end labels, and the kernel's CALL-EXIT, it
+\ branches to. It has no records and an empty code region at the text's end,
+\ so every xt is below CP and needs no ISB.
+: START, ( n label label label label label -- )
+   {: linked:n image:label image-end:label list:label list-end:label entry:label :}
    LBL {: text0:label :}
    text0 ENTRY,
    NDICT 0 MOVZ,
@@ -200,13 +204,14 @@ public
    DBASE XREG-RBASE RBASE-CELL LDR,  9 XREG-RBASE TEXT-SIZE-CELL LDR,
    DBASE DBASE 9 ADD,  CP DBASE 0 ADDI,
    text0 STACKS,
-   APP-ENTRY:XT-CELL CALL-EXIT,  A64ICODE:DATA-AFTER, ;
+   entry B,  A64ICODE:DATA-AFTER, ;
 
-\ An engine's start-up: START,'s labels, then the record image's and the record
-\ list's start and end; x17 keeps alias - base for REGION-ALIAS:DELTA-CELL.
-: ENGINE-START, ( n label label label label label label label label -- )
+\ An engine's start-up: START,'s labels but the last, then the record image's
+\ and the record list's start and end and the kernel's CALL-EXIT, it branches
+\ to; x17 keeps alias - base for REGION-ALIAS:DELTA-CELL.
+: ENGINE-START, ( n label label label label label label label label label -- )
    {: linked:n image:label image-end:label list:label list-end:label
-      recs:label recs-end:label rlist:label rlist-end:label :}
+      recs:label recs-end:label rlist:label rlist-end:label entry:label :}
    LBL {: text0:label :}
    text0 ENTRY,
    text0 TEXT-BASE,  XREG-RBASE 9 0 ADDI,
@@ -225,7 +230,7 @@ public
    EM-DEF-OCC:LINIT LABEL@ BL,
    text0 STACKS,  text0 TRAP,
    ENGINE-EMIT:LHIDXBUILD A64ICODE:LABEL@ A64ICODE:BL,                    \ Maps the index, keys [0, NDICT)
-   ENGINE-MAIN:XT-CELL CALL-EXIT,  A64ICODE:DATA-AFTER, ;
+   entry B,  A64ICODE:DATA-AFTER, ;
 
 ;using
 ;using

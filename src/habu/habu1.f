@@ -3072,7 +3072,11 @@ public
 
 \ The fault entry: the crash handler resumes a faulting thread here with the
 \ code in x9, reaching it with ADR, so it sits next to the handler.
-: EMIT-FAULT-REC ( -- )  LFAULTREC LABEL@ LBL,  BTHROW-COUNT  BTHROW-UNWIND ;
+: EMIT-FAULT-REC ( -- )
+   LBL {: end:label :}
+   s" (LFAULTREC)" LFAULTREC LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   LFAULTREC LABEL@ LBL,  BTHROW-COUNT  BTHROW-UNWIND
+   end LBL, ;
 
 private
 \ The `throw` primitive: a code of 0 throws -9854, E-THROW-ZERO, so a catch
@@ -3184,7 +3188,10 @@ private
 \ LREWIND-CP: x9 = the CP being set. LREWIND-NDICT: x9 = the ndict being set,
 \ below NDICT. Each keeps x0-x17 and x30; a zero REWIND-CELL calls nothing.
 : EMIT-REWIND ( -- )
-   LBL LBL {: tail:label out:label :}
+   LBL LBL LBL {: tail:label out:label end:label :}
+   s" (REWIND-CP)" EM-DEF-OCC:LREWIND-CP LABEL@ LABEL>N EM-DEF-OCC:LREWIND-NDICT LABEL@ LABEL>N
+      ENGINE-PRIMS:HELPER-REGISTER
+   s" (REWIND-NDICT)" EM-DEF-OCC:LREWIND-NDICT LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    EM-DEF-OCC:LREWIND-CP LABEL@ LBL,
    REWIND-SAVE
    10 NDICT 0 ADDI,  tail B,
@@ -3197,13 +3204,16 @@ private
    9 G-PUSH  10 G-PUSH  11 BLR,
    out LBL,
    18 0 ?do i SP i cells LDR, loop
-   SP SP 144 ADDI,  RECORD-CLOSE,  RET, ;
+   SP SP 144 ADDI,  RECORD-CLOSE,  RET,
+   end LBL, ;
 
 \ A permitted CP rewind can release the tail of a still published code span.
 \ Retire each affected slot before those bytes are reusable. Namespace records
 \ contain WIDs in their first two cells and have no code span.
 : EMIT-DEF-OCC-RECLAIM ( -- )
    LBL LBL LBL LBL {: loop:label next:label span:label done:label :}
+   LBL {: end:label :}
+   s" (DEF-OCC-RECLAIM)" EM-DEF-OCC:LRECLAIM LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    EM-DEF-OCC:LRECLAIM LABEL@ LBL,
    RECORD-OPEN,
    EM-DEF-OCC:LREWIND-CP LABEL@ BL,
@@ -3225,7 +3235,8 @@ private
       14 0 MOVZ,  14 12 8 STR,
    next LBL,
       10 10 1 ADDI,  loop B,
-   done LBL,  RET, ;
+   done LBL,  RET,
+   end LBL, ;
 
 \ Pop B-EVAL-CLOSED's frame: the text's stack (x11) back to the pool, the
 \ caller's extent and cursor back in force.
@@ -3849,6 +3860,9 @@ public
    LBL SWL-MATCH !
    LBL LBL LBL LBL LBL LBL LBL LBL
    {: body:label plin:label ploop:label pnext:label pinl:label pmatch:label pend:label sinl:label :}
+   LBL {: end:label :}
+   s" (FIND-PAIR)" LPAIR LABEL@ LABEL>N LENTRY LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (FIND)" LENTRY LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LPAIR LABEL@ LBL,
    10 10 1 ADDI,  body B,
    LENTRY LABEL@ LBL,
@@ -3895,7 +3909,8 @@ public
       SWL-MATCH LABEL@ LBL,  11 5 0 LDR,  12 5 0 ADDI,  SWL-NEXT LABEL@ B,
       SWL-NEXT LABEL@ LBL,  5 5 DREC ADDI,  6 6 1 SUBI,  SWL-LOOP LABEL@ B,
    SWL-END LABEL@ LBL,
-   pend LBL,  body RETRY, ;
+   pend LBL,  body RETRY,
+   end LBL, ;
 ;package
 
 package ENGINE-EMIT
@@ -4338,7 +4353,8 @@ package ENGINE-EMIT
 \ LBGROWFAIL before anything is stored.
 : EMIT-BCAP ( -- )
    LBL LBL LBL LBL LBL LBL {: pop put seed none src rowed :}
-   LBL LBL {: grow:label gsub:label :}
+   LBL LBL LBL {: grow:label gsub:label end:label :}
+   s" (BCS)" LBCS LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LBCS LABEL@ LBL,
    LBL BCAP-OK !
    LBL BCAP-CP !
@@ -4383,9 +4399,12 @@ package ENGINE-EMIT
    BCAP-CD LABEL@ LBL,  13 32 MOVZ,  13 15 0 STRB,
    14 14 17 ADD,  14 14 1 ADDI,  14 XREG-RBASE BODYLEN-CELL STR,
    RET,
-   gsub BCAP-GROW ;
+   gsub BCAP-GROW
+   end LBL, ;
 
 : EMIT-TOK ( -- )
+   LBL {: end:label :}
+   s" (TOK)" LTOK LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LTOK LABEL@ LBL,
    LBL TOK-SKIP !
    LBL TOK-HAS !
@@ -4405,7 +4424,8 @@ package ENGINE-EMIT
    TOK-GOT LABEL@ LBL,  9 XREG-RBASE TKA-CELL LDR,  9 11 9 SUB,  9 XREG-RBASE TKL-CELL STR,
       9 XREG-RBASE TOKENS-CELL LDR,  9 9 1 ADDI,  9 XREG-RBASE TOKENS-CELL STR,
       11 XREG-RBASE INP-CELL STR,  0 1 MOVZ,  RET,
-   TOK-NONE LABEL@ LBL,  11 XREG-RBASE INP-CELL STR,  0 0 MOVZ,  RET, ;
+   TOK-NONE LABEL@ LBL,  11 XREG-RBASE INP-CELL STR,  0 0 MOVZ,  RET,
+   end LBL, ;
 ;package
 
 package ENGINE-EMIT
@@ -4417,6 +4437,7 @@ package ENGINE-EMIT
 \ primitive's Linux child branches to it directly.
 : EMIT-FLUSH ( -- )
    LBL {: end:label :}
+   s" (FLUSH)" LFLUSH LABEL@ LABEL>N LFLUSHTO LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (FLUSHTO)" LFLUSHTO LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LFLUSH LABEL@ LBL,
    11 CP 0 ADDI,
@@ -4515,7 +4536,11 @@ private
    LBL LBL LBL LBL LBL LBL LBL
    {: aret:label bfail:label floop:label fdone:label rret:label zloop:label
       zdone:label :}
-   LBL LBL {: bhave:label ains:label :}
+   LBL LBL LBL {: bhave:label ains:label end:label :}
+   s" (ADD)" LHIDXADD LABEL@ LABEL>N HIDX-EMIT:LREKEY LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (REKEY)" HIDX-EMIT:LREKEY LABEL@ LABEL>N LHIDXBUILD LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (BUILD)" LHIDXBUILD LABEL@ LABEL>N HIDX-EMIT:LREBUILD LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (REBUILD)" HIDX-EMIT:LREBUILD LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LHIDXADD LABEL@ LBL,
       HIDX-SAVE,
       14 XREG-RBASE HIDXP-CELL LDR,  14 aret CBZ,
@@ -4587,7 +4612,8 @@ private
       15 A64ICODE:SP 80 A64ICODE:LDR,  16 A64ICODE:SP 88 A64ICODE:LDR, 17 A64ICODE:SP 96 A64ICODE:LDR,
       A64ICODE:SP A64ICODE:SP 160 A64ICODE:ADDI,  A64ICODE:RET,
    HIDX-EMIT:LFULL A64ICODE:LABEL@ A64ICODE:LBL,
-      s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL CRASH:DIE-LINE,  A64ICODE:DATA-AFTER, ;
+      s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL CRASH:DIE-LINE,
+   end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 
 \ A dictionary slot's occurrence is owned by one anonymous mapping. The first
 \ cell is the last issued number; the remaining DICT-CAP cells are indexed by
@@ -4597,8 +4623,12 @@ private
    LBL LBL LBL LBL LBL LBL
    {: lower:label raise:label loop:label raised:label
       done:label clear-loop:label :}
-   LBL LBL
-   {: init-bad:label append-done:label :}
+   LBL LBL LBL
+   {: init-bad:label append-done:label end:label :}
+   s" (DEF-OCC-ISSUE)" EM-DEF-OCC:LISSUE LABEL@ LABEL>N EM-DEF-OCC:LCOUNT LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DEF-OCC-COUNT)" EM-DEF-OCC:LCOUNT LABEL@ LABEL>N EM-DEF-OCC:LAPPEND LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DEF-OCC-APPEND)" EM-DEF-OCC:LAPPEND LABEL@ LABEL>N EM-DEF-OCC:LINIT LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DEF-OCC-INIT)" EM-DEF-OCC:LINIT LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    EM-DEF-OCC:LISSUE LABEL@ LBL,
       SP SP 32 SUBI,
       9 SP 0 STR,  10 SP 8 STR,  11 SP 16 STR,  12 SP 24 STR,
@@ -4673,14 +4703,18 @@ private
    init-bad LBL,
       3 DEF-OCC:STATE-BYTES LIT64,
       s" hb: mapping the definition occurrence table failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-      EXIT-STATUS:SYSTEM 3 CRASH:DIE-LINE-VALUE,  A64ICODE:DATA-AFTER, ;
+      EXIT-STATUS:SYSTEM 3 CRASH:DIE-LINE-VALUE,
+   end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 
 \ x9 names the four-byte patch (zero for an effect-only change); x10 names the
 \ created record. Every record covering changed bytes is replaced separately.
 : EMIT-DEF-OCC-OVERLAP ( -- )
-   LBL LBL LBL {: hit:label miss:label span:label :}
+   LBL LBL LBL LBL {: hit:label miss:label span:label end:label :}
    LBL LBL LBL LBL LBL LBL {: clear-loop:label clear-next:label cleared:label
       issue-loop:label issue-next:label issued:label :}
+   s" (DEF-OCC-MATCH)" EM-DEF-OCC:LMATCH LABEL@ LABEL>N EM-DEF-OCC:LBEFORE LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DEF-OCC-BEFORE)" EM-DEF-OCC:LBEFORE LABEL@ LABEL>N EM-DEF-OCC:LAFTER LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DEF-OCC-AFTER)" EM-DEF-OCC:LAFTER LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    EM-DEF-OCC:LMATCH LABEL@ LBL,
       12 0 MOVZ,
       11 10 CMP,  C-EQ hit BCOND,
@@ -4736,7 +4770,8 @@ private
       9 SP 0 LDR,  10 SP 8 LDR,  11 SP 16 LDR,
       12 SP 24 LDR,  13 SP 32 LDR,  14 SP 40 LDR,  15 SP 48 LDR,
       16 SP 56 LDR,  17 SP 64 LDR,
-      SP SP 80 ADDI,  RECORD-CLOSE,  RET, ;
+      SP SP 80 ADDI,  RECORD-CLOSE,  RET,
+   end LBL, ;
 
 variable FIND-LINEAR
 variable FIND-HLOOP
@@ -4754,8 +4789,9 @@ public
 variable LHEADREC
 private
 : EMIT-HEAD-REC ( -- )
-   LBL LBL LBL LBL
-   {: top:label inline:label bare:label done:label :}
+   LBL LBL LBL LBL LBL
+   {: top:label inline:label bare:label done:label end:label :}
+   s" (HEAD-ROW)" LHEADREC LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LHEADREC LABEL@ LBL,
    RECORD-OPEN,  SP SP 48 SUBI,
    0 SP 0 STR,  1 SP 8 STR,  9 SP 16 STR,
@@ -4777,7 +4813,8 @@ private
    done LBL,
    0 SP 0 LDR,  1 SP 8 LDR,  9 SP 16 LDR,
    10 SP 24 LDR,  13 SP 32 LDR,  17 SP 40 LDR,
-   SP SP 48 ADDI,  RECORD-CLOSE,  RET, ;
+   SP SP 48 ADDI,  RECORD-CLOSE,  RET,
+   end LBL, ;
 
 \ LFIND's register ABI. In: x9 = name address, x10 = name length. Out:
 \ x13 = 0 when the name is not in scope, else 1 | the folded record flags
@@ -4791,6 +4828,8 @@ private
 : EMIT-FIND ( -- )
    LBL LBL LBL LBL LBL
    {: open-pub:label enclosing-pri:label enclosing-pub:label global:label primitives:label :}
+   LBL {: end:label :}
+   s" (LFIND)" LFIND LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LFIND LABEL@ LBL,
    LBL FIND-QSCAN !
    LBL FIND-QNONE !
@@ -4940,7 +4979,8 @@ private
       \ Only the LINEAR scan can arrive here with x13 set - the hash probe's own
       \ match returns from FIND-HMATCH - so the parked pointer is this call's.
       FIND-FOUND LABEL@ LBL,  5 17 0 ADDI,  RET,
-      FIND-MISS LABEL@ LBL,   5 0 MOVZ,  RET, ;
+      FIND-MISS LABEL@ LBL,   5 0 MOVZ,  RET,
+   end LBL, ;
 ;package
 
 package ENGINE-EMIT

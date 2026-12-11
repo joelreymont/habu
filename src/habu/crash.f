@@ -31,6 +31,7 @@ require src/habu/stack-abi.f
 require src/arch/arm64/icode.f
 require src/habu/fault-record.f
 require src/habu/prof-abi.f
+require src/habu/primitive-registry.f
 require src/arch/arm64/asm.f
 require src/arch/arm64/mnem.f
 HB-TARGET-LINUX? [if]
@@ -147,13 +148,16 @@ public
 \ LHEX ( x9=val ): write 16 hex digits + newline to fd 2. Leaf; clobbers
 \ x9..x15 and x0-x2/x16 (write syscall).
 : EMIT-HEX ( -- )
+   LBL {: end:label :}
+   s" (CRASH-HEX)" LHEX LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LHEX LABEL@ LBL,
    SP SP $20 SUBI,
    14 SP 0 ADDI,
    C-HEX-DIGITS
    12 $A MOVZ,  12 14 $10 STRB,
    0 2 MOVZ,  1 14 0 ADDI,  2 $11 MOVZ,  NR-WRITE SYS,
-   SP SP $20 ADDI,  RET, ;
+   SP SP $20 ADDI,  RET,
+   end LBL, ;
 
 private
 256 constant DIE-LINE-FRAME
@@ -175,7 +179,8 @@ public
 \ each `0x` and 16 hex digits, and a newline to fd 2 in one write, then exits x0.
 \ x1/x2 = the text, 1 to DIE-LINE-ROOM bytes; x3 prints when x4 is nonzero.
 : EMIT-DIE-LINE ( -- )
-   LBL LBL {: copy:label bare:label :}
+   LBL LBL LBL {: copy:label bare:label end:label :}
+   s" (DIE-LINE)" LDIE-LINE LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LDIE-LINE LABEL@ LBL,
    5 0 0 ADDI,
    SP SP DIE-LINE-FRAME SUBI,
@@ -190,7 +195,8 @@ public
    30 DIE-LINE-HEX,
    $A DIE-LINE-BYTE,
    0 2 MOVZ,  1 SP 0 ADDI,  2 14 1 SUB,  NR-WRITE SYS,
-   0 5 0 ADDI,  OS-EXIT, ;
+   0 5 0 ADDI,  OS-EXIT,
+   end LBL, ;
 
 private
 : BAD-DIE-TEXT ( str -- )
@@ -394,9 +400,14 @@ public
    PIECE,  FLUSH,
    SP SP FAULT-FRAME ADDI, ;
 
-\ The fault records' routines, beside LDIE-LINE.
+\ The fault records' routines, beside LDIE-LINE, each a record of its own.
 : EMIT-FAULT-RECORD ( -- )
-   EMIT-FAULT-PUT  EMIT-FAULT-OWNER  EMIT-FAULT-DEC ;
+   LBL {: end:label :}
+   s" (FAULT-PUT)" LFAULT-PUT LABEL@ LABEL>N LFAULT-OWNER LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (FAULT-OWNER)" LFAULT-OWNER LABEL@ LABEL>N LFAULT-DEC LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (FAULT-DEC)" LFAULT-DEC LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   EMIT-FAULT-PUT  EMIT-FAULT-OWNER  EMIT-FAULT-DEC
+   end LBL, ;
 
 \ x30 = the caller's lr, from the frame record FPRIM opens, for a site whose
 \ own BL or BLR replaced x30; LDIE-LINE prints it.
@@ -825,6 +836,8 @@ private
 
 public
 : EMIT-CRASH-HANDLER ( -- )
+   LBL {: end:label :}
+   s" (CRASH-HANDLER)" LCRASHH LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LCRASHH LABEL@ LBL,
    LBL CR-L1 !  LBL CR-L2 !  LBL CR-RERAISE !
       C-CRASH-ENTRY
@@ -848,6 +861,7 @@ public
       C-CRASH-PC0
       C-CRASH-PC+4
       C-CRASH-RERAISE
+   end LBL,
    LHDR A64ICODE:LABEL@  CRH CRHL @ >str A64ICODE:DATA-AFTER
    A64ICODE:DATA-AFTER, ;
 
@@ -949,6 +963,8 @@ public
 \ non-blocking: a blocking write into a full pipe would stall the thread the
 \ signal landed on.
 : EMIT-SIGNAL-HANDLER ( -- )
+   A64ICODE:LBL {: end:label :}
+   s" (SIGNAL-STUB)" LSIGH A64ICODE:LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LSIGH A64ICODE:LABEL@ A64ICODE:LBL,
    A64ICODE:LBL A64ICODE:LBL {: resend:label done:label :}
    A64ICODE:SP A64ICODE:SP $10 A64ICODE:SUBI,
@@ -969,7 +985,8 @@ public
    done A64ICODE:LBL,
    2 SIGNAL-ABI:FLIGHT-CELL ABI-WORD,
    1 0 A64ICODE:MOVN,  1 1 2 A64ICODE:LDADDAL,
-   A64ICODE:SP A64ICODE:SP $10 A64ICODE:ADDI,  A64ICODE:RET, ;
+   A64ICODE:SP A64ICODE:SP $10 A64ICODE:ADDI,  A64ICODE:RET,
+   end A64ICODE:LBL, ;
 
 private
 \ The sample entry's frame: the mcontext, then on macOS the trampoline's
@@ -1003,8 +1020,9 @@ public
 \ region read faults; its true must mean the saved x20 is DATA, for the limit
 \ word.
 : EMIT-SAMPLE-ENTRY ( -- )
+   LBL LBL LBL {: leave:label limit:label end:label :}
+   s" (SAMPLE-ENTRY)" LSAMPLEH LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LSAMPLEH LABEL@ LBL,
-   LBL LBL {: leave:label limit:label :}
    SP SP SAMPLE-FRAME SUBI,
    C-SAMPLE-SAVE
    XDS SP SAMPLE-SAVE ADDI,
@@ -1024,7 +1042,8 @@ public
    limit LBL,
    21 SP 0 LDR,  XREG-RBASE XREG-RBASE C-SAMPLE-CTX-X>R
    9 PROVIDED-XT:LIMIT-CELL ABI-WORD,  9 9 0 LDR,
-   9 BLR,  BRK, ;
+   9 BLR,  BRK,
+   end LBL, ;
 
 : BSAMPLE-SIGNAL ( -- )
    9 LSAMPLEH LABEL@ ADR,

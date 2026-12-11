@@ -227,6 +227,8 @@ package ENGINE-EMIT
 \ and every hit is resumed; any other trap falls through to the crash dump with
 \ x2/x4 untouched.
 : EMIT-TRAPH ( -- )
+   LBL {: end:label :}
+   s" (BP-HANDLER)" LTRAPH LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LTRAPH LABEL@ LBL,
    LBL {: tno :}
    C-TRAP-MCTX>R9
@@ -249,6 +251,7 @@ package ENGINE-EMIT
    SYSCALL:NR-SIGRETURN SYSCALL:SYS,                                 \ sigreturn(uctx, infostyle, token)
    tno A64ICODE:LBL,
    CRASH:LCRASHH A64ICODE:LABEL@ A64ICODE:B,
+   end A64ICODE:LBL,
    LBPH A64ICODE:LABEL@  BPH-KW BPH-LEN >str A64ICODE:DATA-AFTER
    BP-CALLER:LBPLH A64ICODE:LABEL@  BP-CALLER:BPL-KW BP-CALLER:BPL-LEN >str A64ICODE:DATA-AFTER
    LBPSH A64ICODE:LABEL@  BPS-KW BPS-LEN >str A64ICODE:DATA-AFTER
@@ -574,6 +577,8 @@ public
    LBL LBL LBL LBL LBL LBL
    {: nocr:label declared:label write:label flush:label
       have:label before:label :}
+   LBL {: end:label :}
+   s" (DOESPATCH)" LDOESPATCH LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LDOESPATCH LABEL@ LBL,
    have EMIT-NONE
    have LBL,
@@ -630,7 +635,7 @@ public
    \ The source observer sees the final effect.
    NOTIFY-PUBLICATION
    A64ICODE:SP A64ICODE:SP 32 A64ICODE:ADDI,  RT:RECORD-CLOSE,  A64ICODE:RET,
-   A64ICODE:DATA-AFTER, ;
+   end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 
 ;package
 
@@ -874,8 +879,11 @@ public
 variable LREPLAYTRAP
 
 : EMIT-REPLAY-TRAP ( -- )
+   A64ICODE:LBL {: end:label :}
+   s" (REPLAY-TRAP)" LREPLAYTRAP A64ICODE:LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LREPLAYTRAP A64ICODE:LABEL@ A64ICODE:LBL,
-   s" E-REPLAY-RECORD habu: replay record executed" EXIT-STATUS:INTERNAL CRASH:DIE-LINE,  A64ICODE:DATA-AFTER, ;
+   s" E-REPLAY-RECORD habu: replay record executed" EXIT-STATUS:INTERNAL CRASH:DIE-LINE,
+   end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 
 \ namespace-record ( ^u8 n bool -- n )
 \ A name holds at most one colon, never at an edge: a part's path `A:B`.
@@ -1945,6 +1953,8 @@ private
       ninl:label ncmp:label nmatch:label unext:label udone:label
       lscan:label kloop:label knext:label ploop:label pnext:label pinl:label
       pcmp:label pmatch:label pamb:label :}
+   LBL {: end:label :}
+   s" (FINDUSED-CORE)" LFINDUSED-CORE LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LFINDUSED-CORE LABEL@ LBL,
    13 0 MOVZ,
    17 0 MOVZ,
@@ -2047,7 +2057,8 @@ private
    13 1 MOVZ,  13 13 14 ORR,
    RET,                                                            \ hit: x5 is the matched record, LFIND's own output shape
    ret LBL,  5 0 MOVZ,  RET,                                       \ every miss leaves x5 = 0, including the two that never wrote it
-   pamb LBL,  13 0 MOVZ,  5 0 MOVZ,  RET, ;
+   pamb LBL,  13 0 MOVZ,  5 0 MOVZ,  RET,
+   end LBL, ;
 ;package
 
 package ENGINE-EMIT
@@ -2065,7 +2076,8 @@ package ENGINE-EMIT
 \ operator declaration may claim its token only when the lookup bound that
 \ primitive's own record.
 : EMIT-SCOPE-REC ( -- )
-   LBL LBL LBL {: two:label have:label notseed:label :}
+   LBL LBL LBL LBL {: two:label have:label notseed:label end:label :}
+   s" (SCOPEREC)" LSCOPEREC LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LSCOPEREC LABEL@ LBL,
    RECORD-OPEN,  SP SP 32 SUBI,  9 SP 0 STR,  10 SP 8 STR,
    LFIND LABEL@ BL,                                       \ x5 = the record, 0 on a miss
@@ -2087,7 +2099,8 @@ package ENGINE-EMIT
    notseed LBL,
    9 SP 0 LDR,  10 SP 8 LDR,
    SP SP 32 ADDI,  RECORD-CLOSE,
-   RET, ;
+   RET,
+   end LBL, ;
 
 ;package
 
@@ -2097,6 +2110,8 @@ private
 \ The uncaught-throw exit, x9 = code: one in [1,255] exits as itself; any other prints
 \ "hb: uncaught throw code <n>" on fd 2 and exits EXIT-STATUS:UNCAUGHT. No RET: leaf-safe.
 : EM-UNCAUGHT ( -- )
+   LBL {: end:label :}
+   s" (UNCAUGHT)" LUNCAUGHT LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LUNCAUGHT LABEL@ LBL,
    LBL LUNCRPT !  LBL LUNCPOS !  LBL LUNCLOOP !  LBL LUNCDONE !
    0 9 0 ADDI,
@@ -2126,7 +2141,8 @@ private
    0 2 MOVZ,  1 12 0 ADDI,  2 SP $20 ADDI,  2 2 12 SUB,
    NR-WRITE SYS,                                       \ write(2, digits, len)
    0 EXIT-STATUS:UNCAUGHT MOVZ,
-   OS-EXIT, ;
+   OS-EXIT,
+   end LBL, ;
 
 : EM-RECOVER-EXITS ( -- )
    \ LFLOORREC: C-CRASH-DATA-RECOVER resumes a thread here, every other register
@@ -2136,14 +2152,19 @@ private
    \ anything runs on it (a catch restores XDS from its frame; the uncaught exit
    \ runs the exit hook on the empty stack). It throws -9851, E-UNDERFLOW: the
    \ fault is inside running code, maybe under a catch, which receives the throw.
+   LBL {: end:label :}
+   s" (FLOORREC)" LFLOORREC LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LFLOORREC LABEL@ LBL,
    XDS XREG-RBASE STACK-ABI:BASE-CELL LDR,
-   9 -9851 LIT64,  LFAULTREC LABEL@ B, ;                \ -9851 = E-UNDERFLOW
+   9 -9851 LIT64,  LFAULTREC LABEL@ B,                  \ -9851 = E-UNDERFLOW
+   end LBL, ;
 
 \ LPLACE, a leaf (x0-x2, x9-x14 and SYS,'s registers; x15 kept), writes
 \ `<path>:<line>: `, or `<path>: ` off the file's bytes, or nothing outside one.
 : EM-SOURCE-PLACE ( -- )
    LBL LBL LBL LBL LBL {: noline:label nlloop:label nldone:label digloop:label done:label :}
+   LBL {: end:label :}
+   s" (PLACE)" LPLACE LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LPLACE LABEL@ LBL,
    9 XREG-RBASE SRCLOC:PATHLEN-CELL LDR,  9 done CBZ,             \ no open source file -> nothing
    2 XREG-RBASE SRCLOC:PATHLEN-CELL LDR,  1 XREG-RBASE SRCLOC:PATH-CELL LDR,  0 2 MOVZ,  NR-WRITE SYS,
@@ -2172,12 +2193,16 @@ private
    noline LBL,
    0 2 MOVZ,  1 LPLACEEND LABEL@ ADR,  2 PLACEEND-LEN MOVZ,  NR-WRITE SYS,
    done LBL,
-   RET, ;
+   RET,
+   end LBL, ;
 
 \ In x0 = the exit or throw code, the diagnostic written without its newline.
 : EM-COMPILE-DIE ( -- )
    LBL {: ldie:label :}
-   LBL {: dpbad-end:label :}
+   LBL LBL {: dpbad-end:label end:label :}
+   s" (COMPILEDIE)" LCOMPILEDIE LABEL@ LABEL>N LPLACE LABEL@ LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DPBAD)" LDPBAD LABEL@ LABEL>N dpbad-end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (OVERLAY-DIE)" OVERLAY-EMIT:LDIE LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LCOMPILEDIE LABEL@ LBL,
    15 0 0 ADDI,                                             \ x15 = code across the write
    0 2 MOVZ,  1 LOPENNL LABEL@ ADR,  2 NL-LEN MOVZ,  NR-WRITE SYS,
@@ -2191,18 +2216,21 @@ private
    LDPBAD LABEL@ LBL,
    9 -9850 LIT64,  LFAULTREC LABEL@ B,                    \ -9850 = E-DATA-SPACE
    dpbad-end LBL,
-   s" (LDPBAD)" LDPBAD LABEL@ LABEL>N dpbad-end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    \ A writer of a record or a wid ran while a checker overlay was open, before
    \ it wrote anything: it throws -9852, E-OVERLAY-OPEN. Each code here is a
    \ literal so a host without src/lib/error.f's word still builds.
    OVERLAY-EMIT:LDIE LABEL@ LBL,
-   9 -9852 LIT64,  LFAULTREC LABEL@ B, ;                  \ -9852 = E-OVERLAY-OPEN
+   9 -9852 LIT64,  LFAULTREC LABEL@ B,                    \ -9852 = E-OVERLAY-OPEN
+   end LBL, ;
 
 \ Growing the body text block failed: it throws -9853, E-BODY-TEXT.
 \ Nothing is stored before the grow fails, so the throw is safe to catch.
 : EM-BODY-GROW-DIE ( -- )
+   LBL {: end:label :}
+   s" (BGROWFAIL)" LBGROWFAIL LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LBGROWFAIL LABEL@ LBL,
-   9 -9853 LIT64,  LFAULTREC LABEL@ B, ;                  \ -9853 = E-BODY-TEXT
+   9 -9853 LIT64,  LFAULTREC LABEL@ B,                    \ -9853 = E-BODY-TEXT
+   end LBL, ;
 
 ;package
 
