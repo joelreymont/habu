@@ -194,18 +194,20 @@ private
    S\" : NDB-ROLLBACK ( -- n ) 71 ; using NDICT s\q NDB-ROLLBACK\q str> SPELL-START 0<> TTRUE ;using NDICT-BINDING-TEST:CAPTURE-ROLLBACK 73 throw" EV ;
 
 
-: ROLLBACK-KEPT ( -- )
+: ROLL-REF ( -- ) ROLL-SLOT @ ROLL-OCC @ REF-VALUE drop ;
+
+: ROLLBACK-CUT ( -- )
    ndict@ {: before:n :}
-   \ The whole source frame, the successful definition included, keeps its record.
+   \ The whole source frame, the successful definition included, gives back its record.
    ['] FAIL-EVALUATION 73 TTHROWS
-   ndict@ before 1+ T=
+   ndict@ before T=
    ROLL-SLOT @ before T=
    s" NDB-ROLLBACK" str> SPELL-START 0 T=
    s" 74 constant NDB-AFTER-ROLLBACK" EV
-   s" NDB-AFTER-ROLLBACK" 0 RECORD before 1+ XREF-REC = TTRUE
+   s" NDB-AFTER-ROLLBACK" 0 RECORD before XREF-REC = TTRUE
    s" NDB-AFTER-ROLLBACK" str> FIXED-VALUE 74 T=
-   \ The occurrence the failed text selected still reaches its word.
-   ROLL-SLOT @ ROLL-OCC @ REF-VALUE 71 T= ;
+   \ The occurrence the failed text selected is stale once its slot is reissued.
+   ['] ROLL-REF DEF-OCC:E-STALE TTHROWS ;
 
 
 : RUN ( -- )
@@ -216,7 +218,7 @@ private
    s" a checker replay inside a definition leaves it pending" T-LABEL REPLAY-PENDING T-NEXT
    s" compiled calls retain the binding they captured" T-LABEL REDECLARATION T-NEXT
    s" the retired wordlist returns the latest matching record" T-LABEL RETIRED-LATEST T-NEXT
-   s" failed source evaluation keeps its records and occurrences" T-LABEL ROLLBACK-KEPT T-NEXT
+   s" failed source evaluation gives back its records and occurrences" T-LABEL ROLLBACK-CUT T-NEXT
    T-REPORT ;
 
 ' RUN

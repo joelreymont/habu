@@ -451,9 +451,10 @@ cannot reach them: `' F execute` with F's input under the floor is
 `E-INPUT-UNDERFLOW` at `execute`. A text that ends inside a definition it
 opened is rejected as every source is, `E-VS-UNTERMINATED-DEFINITION` (`source
 ended inside definition: NAME`), and the definition is aborted (forth.md **Checked code and primitive boundaries** states what `evaluate-closed` checks).
-A caught failed text begun outside a definition keeps its storage and its
-words lose their names: an entry it linked into older data stays valid, and a
-later `require` of a file it required loads the file again.
+A caught failed text begun outside a definition keeps its code and data and
+gives back its words' names and dictionary records (while a task runs, only
+their names): code or data it linked into older data stays valid, and a later
+`require` of a file it required loads the file again.
 
 forth.md: **Checker & type model**, **Native Forth Gotchas …**.
 

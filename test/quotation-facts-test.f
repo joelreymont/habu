@@ -113,7 +113,6 @@
 \ is named by the last line.
 \
 \ Run: bin/hb --load test/quotation-facts-test.f [-- --count N --seed S]
-\ `-- --property P` checks only property P, 0 for P1 to 5 for P6, in this image.
 \ `-- --dump DIR N SEED` writes N programs as DIR/qNNNNN.f, the model's answer
 \ in each first line, and runs no property.
 
@@ -126,11 +125,6 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/test/assert.f
 require src/lib/property.f
-require src/lib/adt/result.f
-require src/lib/process.f
-require src/lib/process-argv.f
-require src/lib/process-env.f
-require src/lib/engine-candidate.f
 
 package QUOTATION-FACTS-TEST
 private
@@ -1895,7 +1889,6 @@ false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
 variable COUNT-ARG
 variable SEED-ARG
 variable DUMP-AT
-variable PROPERTY-AT              \ the property this run checks, -1 for all
 TYPED-VARIABLE SOUND-RUN PROP:config
 TYPED-VARIABLE ORDER-RUN PROP:config
 TYPED-VARIABLE FORM-RUN PROP:config
@@ -1904,13 +1897,12 @@ TYPED-VARIABLE UNROLL-RUN PROP:config
 TYPED-VARIABLE STORES-RUN PROP:config
 
 : READ-ARGS ( -- )
-   CASES COUNT-ARG !  PROP:DEFAULT-SEED SEED-ARG !  -1 DUMP-AT !  -1 PROPERTY-AT !
+   CASES COUNT-ARG !  PROP:DEFAULT-SEED SEED-ARG !  -1 DUMP-AT !
    SCRIPT-ARGC 0 ?do
       i SCRIPT-ARGV$ {: a:str :}
       a s" --count" STR:= if i 1+ ARG-N COUNT-ARG ! then
       a s" --seed" STR:= if i 1+ ARG-N SEED-ARG ! then
       a s" --dump" STR:= if i DUMP-AT ! then
-      a s" --property" STR:= if i 1+ ARG-N PROPERTY-AT ! then
    loop ;
 
 : CONFIGURE ( -- )
@@ -1935,47 +1927,23 @@ TYPED-VARIABLE STORES-RUN PROP:config
    s" , return " type  PAIR-RETURN PAIR-COUNT @ FMT:.INT
    s" , call " type  PAIR-CALL PAIR-COUNT @ FMT:.INT  cr ;
 
-: PROPERTY ( n -- ) {: p:n :}
+: PROPERTIES ( -- )
    T-RESET  CONFIGURE  false REC-FIRST !
    PAIRS 0 ?do 0 i PAIR-COUNT ! loop  0 PROGRAMS !
-   p case
-      0 of s" quotation facts: an accepted program is safe" T-LABEL
-         SOUND-RUN [: SOUND? ;] PROP:CHECK TTRUE endof
-      1 of s" quotation facts: reordered programs get one answer" T-LABEL
-         ORDER-RUN [: ONE-ANSWER? ;] PROP:CHECK TTRUE endof
-      2 of s" quotation facts: a run gets one answer whatever reaches it" T-LABEL
-         FORM-RUN [: RUNS-AGREE? ;] PROP:CHECK TTRUE endof
-      3 of s" quotation facts: an unsigned helper's call and its body get one answer" T-LABEL
-         INLINE-RUN [: INLINE-AGREES? ;] PROP:CHECK TTRUE endof
-      4 of s" quotation facts: RECURSE is accepted only where a call of a copy is" T-LABEL
-         true REC-FIRST !
-         UNROLL-RUN [: UNROLLED-AGREES? ;] PROP:CHECK TTRUE endof
-      s" quotation facts: a store through a member is accepted only where its type allows it" T-LABEL
-      STORES-RUN [: STORES-JUDGED? ;] PROP:CHECK TTRUE
-   endcase
-   T-LABEL-CLEAR  PROGRAMS @ 0 > if PAIRS. then  T-REPORT ;
-
-\ Each property runs in a child hb of its own: a checked program's definitions keep their
-\ dictionary records though the engine undoes their text, and the six properties' programs
-\ hold more records than one image has (E-DICTIONARY-FULL).
-6 constant PROPERTIES-N
-
-: PROPERTY-PASSES? ( n -- bool ) {: p:n :}
-   PROC-ARGV-ENV-RESET
-   s" --load" PROC-ARGV+  s" test/quotation-facts-test.f" PROC-ARGV+  s" --" PROC-ARGV+
-   s" --property" PROC-ARGV+  p FMT:INT$ PROC-ARGV+
-   s" --count" PROC-ARGV+  COUNT-ARG @ FMT:INT$ PROC-ARGV+
-   s" --seed" PROC-ARGV+  SEED-ARG @ FMT:INT$ PROC-ARGV+
-   PROC-ENV-INHERIT-MISSING
-   ENGINE-CANDIDATE:PATH$ -1 >FD -1 >FD -1 >FD PROC-RUN-ARGV-ENV-IO-RC MATCH result
-      ok OF drop true ENDOF
-      err OF drop false ENDOF
-   ;MATCH ;
-
-: PROPERTIES ( -- )
-   T-RESET  s" quotation facts: a property's child passes" T-LABEL
-   PROPERTIES-N 0 ?do i PROPERTY-PASSES? TTRUE loop
-   T-LABEL-CLEAR  T-REPORT ;
+   s" quotation facts: an accepted program is safe" T-LABEL
+   SOUND-RUN [: SOUND? ;] PROP:CHECK TTRUE
+   s" quotation facts: reordered programs get one answer" T-LABEL
+   ORDER-RUN [: ONE-ANSWER? ;] PROP:CHECK TTRUE
+   s" quotation facts: a run gets one answer whatever reaches it" T-LABEL
+   FORM-RUN [: RUNS-AGREE? ;] PROP:CHECK TTRUE
+   s" quotation facts: an unsigned helper's call and its body get one answer" T-LABEL
+   INLINE-RUN [: INLINE-AGREES? ;] PROP:CHECK TTRUE
+   s" quotation facts: RECURSE is accepted only where a call of a copy is" T-LABEL
+   true REC-FIRST !
+   UNROLL-RUN [: UNROLLED-AGREES? ;] PROP:CHECK TTRUE
+   s" quotation facts: a store through a member is accepted only where its type allows it" T-LABEL
+   STORES-RUN [: STORES-JUDGED? ;] PROP:CHECK TTRUE
+   T-LABEL-CLEAR  PAIRS.  T-REPORT ;
 
 public
 
@@ -1983,10 +1951,8 @@ public
 \ take the package's name.
 : MAIN ( -- )
    false LINES !  READ-ARGS
-   DUMP-AT @ 0< 0= if
-      DUMP-AT @ 1+ SCRIPT-ARGV$  DUMP-AT @ 2 + ARG-N  DUMP-AT @ 3 + ARG-N DUMP exit
-   then
-   PROPERTY-AT @ 0< if PROPERTIES else PROPERTY-AT @ PROPERTY then ;
+   DUMP-AT @ 0< if PROPERTIES exit then
+   DUMP-AT @ 1+ SCRIPT-ARGV$  DUMP-AT @ 2 + ARG-N  DUMP-AT @ 3 + ARG-N DUMP ;
 
 ;package
 

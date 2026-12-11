@@ -34,7 +34,7 @@ private
 
 \ The arena, mapped once per process: every table sits at a build-time offset
 \ from PROF-ARENA. A dictionary walk cost 240,021 instructions per tick at ndict 15,835.
-200 constant ARN-HDR        \ arena header bytes, then the index
+208 constant ARN-HDR        \ arena header bytes, then the index
 0  constant ARN-COUNT       \ index entries
 8  constant ARN-LO          \ lowest code address in the index
 16 constant ARN-HI          \ one past the highest
@@ -63,6 +63,7 @@ private
 \ this, not by DATA-VA.
 184 constant ARN-OWNER-DATA  \ the owner's DATA (x20 on aarch64, r13 on x86-64)
 192 constant ARN-TIMER       \ the owner's timer id, held while ARN-OWNER-TID is non-zero
+200 constant ARN-FREE        \ the newest free ID plus one, 0 for none (ORD-RETIRE)
 32 constant PROF-ENT        \ index entry bytes
 0  constant ENT-START
 8  constant ENT-END
@@ -337,7 +338,7 @@ target
    c N>CELL  c CHUNK-LEN CHUNK-CELL @  munmap 0< if NAME-FREE$ DIE then ;
 
 : SESSION-START ( -- )
-   0 ARN-IDS ARENA!
+   0 ARN-IDS ARENA!  0 ARN-FREE ARENA!
    begin ARN-CHUNKS ARENA@ dup 0<> while CHUNK-DROP repeat drop
    DICT-CAP 0 ?do -1 i LIVE ! loop ;
 
@@ -431,14 +432,24 @@ target
    rec  q dst QUAL-COPY  NAME-COPY drop
    dst len ;
 
-: ID-NEW ( n -- )
-   {: ord:n :}
+: ID-TAKE ( -- n )
+   ARN-FREE ARENA@ {: free:n :}
+   free 0<> if
+      free 1- {: id:n :}
+      id RID-END ID-CELL @ ARN-FREE ARENA!
+      id exit
+   then
    ARN-IDS ARENA@ {: id:n :}
    id DICT-CAP >= if IDS-FULL$ DIE then
+   1 ARN-IDS ARENA+!  id ;
+
+: ID-NEW ( n -- )
+   {: ord:n :}
+   ID-TAKE {: id:n :}
    ord NAME-SAVE  id RID-LEN ID-CELL !  id RID-NAME ID-CELL !
    ord id RID-OWNER ID-CELL !
    0 id RID-START ID-CELL !  0 id RID-END ID-CELL !
-   id ord LIVE !  1 ARN-IDS ARENA+! ;
+   id ord LIVE ! ;
 
 \ The first ordinal below ndict with no ID, else ndict.
 : PENDING ( -- n )
@@ -615,11 +626,16 @@ target
    -1 id RID-OWNER ID-CELL !
    0 id RID-START ID-CELL !  0 id RID-END ID-CELL ! ;
 
+\ An ID no sample counted is free again, its RID-END linking the next free one:
+\ RETIRE runs after a sync folded every count, a retired ID takes no more, and
+\ every caller edge's two IDs each took its weight.
 : ORD-RETIRE ( n -- )
    {: ord:n :}
    ord LIVE @ {: id:n :}
    id 0< if exit then
-   -1 ord LIVE !  id ID-RETIRE ;
+   -1 ord LIVE !  id ID-RETIRE
+   id CNT-CELL @  id cells ARN-INCL + ARENA@  or 0<> if exit then
+   ARN-FREE ARENA@ id RID-END ID-CELL !  id 1+ ARN-FREE ARENA! ;
 
 \ The ordinal keeps its ID, so SNAPSHOT does not name the stale span again
 \ before the ordinal itself is retired.

@@ -147,6 +147,8 @@ EXPORT CHECK:UNDEFINED-RECORD
 EXPORT CHECK:KEYWORD-RECORD
 EXPORT CHECKER-TAPE:COUNTED-MAX
 EXPORT XREF:RETIRE-ABOVE
+EXPORT XREF:RETIRE-IF-TASKS
+EXPORT REQUIRES:STAMP-SYNC
 EXPORT XREF:XREF-ADDR>INDEX
 EXPORT XREF:XREF-ADDR>REC
 EXPORT XREF:XREF-REC-ADDR
@@ -3433,15 +3435,24 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
    s" let the failure end the build, or keep a text that can fail from defining, allotting or undefining" SAY
    f REMAINS? REJECTION:PEND ;
 
-\ A failed text keeps its code, records and data, which older data may point
-\ into: its records lose their names, the source owner takes back what it
-\ declared and its files leave the require registry.
+\ Code runs without its record, so the records from n up are cut; a live task
+\ may read them and an open overlay owns NDICT, so then they only lose names.
+: RECORDS-CUT ( n -- ) {: mark:n :}
+   ndict@ mark > 0= if exit then
+   REPLAY-SCOPE:LATCH CELL@ 0<> if mark RETIRE-ABOVE exit then
+   mark RETIRE-IF-TASKS if exit then
+   mark ndict!
+   STAMP-SYNC
+   POLICY-NDICT-CELL CELL@ mark > if mark POLICY-NDICT-CELL CELL! then ;
+
+\ A failed text keeps its code and data, which older data may point into; the
+\ source owner takes back what it declared and its files leave the registry.
 : FRAME-ROLLBACK-CODE ( n ^u8 -- )
    {: c:n f:^ :}
    DEF-ABORT
    f OWNER-CUT
    BUILDING? if c f FAILED-PEND then
-   f EVAL-FRAME:NDICT FR@ RETIRE-ABOVE
+   f EVAL-FRAME:NDICT FR@ RECORDS-CUT
    0 COMMA-RUN-CELL CELL!
    f EVAL-FRAME:REQUIRES FR@ REQUIRE-REG:TRUNCATE ;
 

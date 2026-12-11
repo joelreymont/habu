@@ -2819,9 +2819,10 @@ sections above.
   (`E-UNTERMINATED-COMMENT`).
   The first includes its stack comment, locals and quotations; a caught
   `evaluate` aborts the definition. A caught failed text begun outside a
-  definition keeps its storage and its words lose their names: older data
-  that points into it stays valid, no name finds its words, and a later
-  `require` of a file it required loads the file again. Text evaluated while a definition is open
+  definition keeps its code and data and gives back its words' names and
+  dictionary records (while a task runs, only their names): code or data it
+  linked into older data stays valid, and a later `require` of a file it
+  required loads the file again. Text evaluated while a definition is open
   may not close it with `;` (`E-VS-UNTERMINATED-DEFINITION`). Completed tokens in nested evaluations stay compiled in the
   outer definition after a caught rejection. The open-definition diagnostic
   locates the name (or `def-open` caller), the open-comment diagnostic its `(`,

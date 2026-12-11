@@ -1,6 +1,7 @@
-\ A word defined after a caught failed text gets its own ordinal, code and
-\ profiler counters, and the failed text's words keep their samples; the child
-\ emits JSON as the artifact.
+\ A word defined after a caught failed text gets fresh profiler counters and
+\ code of its own though it takes the failed text's ordinal, and the failed
+\ text's words keep the samples taken before the cut; the child emits JSON as
+\ the artifact.
 
 require src/lib/test/assert.f
 require src/lib/string.f

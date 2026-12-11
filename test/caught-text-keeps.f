@@ -61,10 +61,8 @@ variable U-NDICT
    s" : CR-REUSE-CALL ( n -- n ) CR-REUSE ;" evaluate-closed
    s" 5 CR-REUSE-CALL" TEST-EVAL:N 15 T= ;
 
-\ LASTC-CELL names the record the last create, variable or constant wrote, and
-\ a definer's does> gives that record its action. A failed text retires the
-\ records it made and an undefine retires one, so a definer run after either
-\ must act on its own word, not a retired one. Each program runs in a child.
+\ A definer run after a failed text or an undefine acts on its own word, never
+\ on a cut or retired one. Each program runs in a child.
 : LC-EXITS ( str n -- str str ) {: src:str want:n :}
    src TIME:FOREVER SUBJECT:RUN {: out:str err:str oc :}
    src out err oc want T-ENDING-EXITED=
@@ -99,6 +97,22 @@ variable U-NDICT
    S\" create CR-LC-GONE 7 ,\n: CR-LC-USE ( -- n ) CR-LC-GONE @ ;\nundefine CR-LC-GONE\n: CR-LC-BEHAVE ( -- ) create 8 , does> ( -- n ) @ 1 + ;\nCR-LC-BEHAVE CR-LC-NEW CR-LC-NEW . CR-LC-USE .\n"
    S\" 9\n7\n" LC-PRINTS ;
 
+\ A word made in a slot a failed text gave back is its own file's, though the
+\ text's file required another before it threw; and it is the sealed source's
+\ own, though the text sealed above it.
+: CUT-SLOT-CASE ( -- )
+   s" a word in a given-back slot is its own file's" T-LABEL
+   S\" require test/fixtures/caught-text-keeps/later.f\nrequire test/fixtures/caught-text-keeps/user.f\nCTK-USE .\n"
+   S\" 6\n" LC-PRINTS
+
+   \ After the seal the text's `throw` is outside the vocabulary: its rejection
+   \ is the failure the catch takes.
+   s" a word in a given-back slot is the sealed source's own" T-LABEL
+   S\" require src/lib/vocabulary.f\n: CTK-TRY ( -- ) [: s\" : CTK-A ( -- n ) 1 ; : CTK-B ( -- n ) 2 ; VOCABULARY:RESTRICT 73 throw\" evaluate-closed ;] catch drop ;\nCTK-TRY\n: CTK-NEW ( -- n ) 3 ;\n: CTK-USE ( -- n ) CTK-NEW ;\n"
+   0 LC-EXITS {: out:str err:str :}
+   out STR:LEN 0 T=
+   err s" `CTK-NEW`" STR:CONTAINS? TFALSE ;
+
 public
 
 : RUN ( -- )
@@ -106,6 +120,7 @@ public
    PLAIN-CASE
    REDEFINE-CASE
    LASTC-CASE
+   CUT-SLOT-CASE
    T-REPORT ;
 
 ;package
