@@ -1458,7 +1458,7 @@ SCRATCH{
 variable QEN
 TABLE-BASE QEA-P   TABLE-BASE QXDA-P   TABLE-BASE QXRA-P
 TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXGA-P   TABLE-BASE QXKA-P
-TABLE-BASE QXCA-P   TABLE-BASE QXHA-P   TABLE-BASE QXOA-P   TABLE-BASE QXTH-P
+TABLE-BASE QXCA-P   TABLE-BASE QXHA-P   TABLE-BASE QXOA-P   TABLE-BASE QXOR-P
 TABLE-BASE QXTA-P   TABLE-BASE QXMA-P   TABLE-BASE QXPA-P
 TABLE-BASE QXOG-P   \ the OCC-GEN of the walk that found nothing under each quotation
 TABLE-BASE QXCPG-P   \ the TWALK-GEN of the E-COPY that last copied each quotation term
@@ -1487,12 +1487,11 @@ variable QE-CAP
 \ QXHA: three cells per quotation term, each a FLOWS index plus one, 0 for none: side 0
 \ its newest flow from it, 1 into it, 2 owned by it (FLOW-HEAD).
 : QXHA ( -- ^n ) QXHA-P @ ;
-\ QXOA: an own term's copy flow plus one, times 4, plus its polarity plus one, while its rows are
-\ its original's (Q-OPEN); that negated once opened; 0 for a term whose rows were always its own.
+\ QXOA: an own term's HELD-MAKE cell while its rows are not its own yet (Q-OPEN), that negated
+\ once they are; 0 for a term whose rows were always its own.
 : QXOA ( -- ^n ) QXOA-P @ ;
-\ QXTH: the trail height at which an own term was copied, or, for one an open made, the opened term's
-\ (Q-OPEN, TRAIL-OPEN): it stood there unopened.
-: QXTH ( -- ^n ) QXTH-P @ ;
+\ QXOR: an own term's open record (COPY-REC!) plus one, 0 for none.
+: QXOR ( -- ^n ) QXOR-P @ ;
 \ QXTA: an own term's waiting pairs (TWINS-WAIT), QXMA: the made pairs whose got side's source
 \ (Q-SOURCE) is this term (MADE+); each the TWINS index of its newest entry plus one, 0 for none.
 : QXTA ( -- ^n ) QXTA-P @ ;
@@ -1518,7 +1517,7 @@ variable QE-CAP
    QXCA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCA-P !
    QXHA-P @ QE-CAP @ 3 * cells nc 3 * cells ARENA-BYTES-GROW QXHA-P !
    QXOA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXOA-P !
-   QXTH-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXTH-P !
+   QXOR-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXOR-P !
    QXTA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXTA-P !
    QXMA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXMA-P !
    QXPA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXPA-P !
@@ -1559,8 +1558,8 @@ TABLE-BASE BODY-LATE-P   variable BODY-LATE-CAP
 \ flows its bind made: their first REBIND-FLOWS entry and their count.
 5 constant REBIND-WIDTH
 TABLE-BASE REBINDS   variable REBIND-CAP   variable REBIND-N
-\ A rebind's flow: the flow's first eight cells, then the FLOWS index it had.
-9 constant REBIND-FLOW-WIDTH
+\ A rebind's flow: the flow's first eight cells.
+8 constant REBIND-FLOW-WIDTH
 TABLE-BASE REBIND-FLOWS   variable REBIND-FLOW-CAP   variable REBIND-FLOW-N
 \ PLACE-WIDTH cells: origin, pol, term read plus one, next older plus one, owner, newest flow waiting here plus one,
 \ PLACE-FAR; a waiting flow: from, POL-FLOW, to, next older, owner, md, role, body, span (2), next older at its place.
@@ -1585,13 +1584,15 @@ TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
 \ Advances on every trailed write, undo, proof write, loss mark and RECUR-KEEP!: a
 \ throw mask computed at one stamp holds while the stamp stands.
 variable BIND-STAMP
-variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's QXTH plus one, else 0
+variable BIND-GEN   \ moves on each bind and each undo, and as terms are given back: RENEWS? answers kept at one value hold while it stands
+variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy height (OPEN-REC) plus one, else 0
 
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 TRAIL-RAN, 5 a run's first record, 6 LEFT-CALL, 7 TRAIL-KEPT, 8 NSCOPE,
 \ 9 a count or cell (0 DUE-N, 1 REBIND-N, 2 FLOW-N, 3 FLOW-DONE, else CELL-TRAIL-ID's), 10 QXFA, 11 QXCA, 12 TVT link, 13 RVT link, 14 TVP, 15 TVS.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
    1 BIND-STAMP +!
+   tag 2 < IF 1 BIND-GEN +! THEN
    TRAIL-N @ 1 + TRAIL-ENSURE
    tag 0= IF   \ TRAIL-UNWIND puts back the stamp this one replaces
       id cells TVT-AT + @  TRAIL-N @ cells TRAIL-OLD + !
@@ -1668,7 +1669,7 @@ variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's QXTH 
 \ Restores a raise's old kind, not ANY, so fences survive.
 : TRAIL-UNDO ( n -- )
    {: i:n :}
-   1 BIND-STAMP +!
+   1 BIND-STAMP +!  1 BIND-GEN +!
    i cells TRAIL + @ {: e:n :}
    e TRAIL-RECORD? IF EXIT THEN
    e 15 and {: tag:n :}
@@ -1992,7 +1993,7 @@ CTL-CHARGED CTL-ACTS invert and constant CTL-CARRIED
    0 QEN @ cells QXGA + !
    0 QEN @ cells QXCA + !
    0 QEN @ 3 * cells QXHA + !  0 QEN @ 3 * 1 + cells QXHA + !  0 QEN @ 3 * 2 + cells QXHA + !
-   0 QEN @ cells QXOA + !  0 QEN @ cells QXTH + !
+   0 QEN @ cells QXOA + !  0 QEN @ cells QXOR + !
    0 QEN @ cells QXTA + !  0 QEN @ cells QXMA + !  0 QEN @ cells QXPA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
@@ -4336,12 +4337,29 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
 : FLOW-TO ( n -- n ) FLOW-AT cell+ @ ;
 : FLOW-OWNER ( n -- n ) FLOW-AT 2 cells + @ ;
 : FLOW-ROLE@ ( n -- n ) FLOW-AT 4 cells + @ ;
-\ The term own term q was copied from, through its copy flow; 0 for a term whose rows
-\ were always its own.
-: Q-ORIGIN ( n -- n ) {: q:n :}
-   q PAY cells QXOA + @ abs {: held:n :}
-   held 0= IF 0 EXIT THEN
-   held 4 / 1 -  held 4 mod 1 - 0 < IF FLOW-TO ELSE FLOW-FROM THEN ;
+\ The kinds of own term: a copy (OWN-TERM) and an instance copy (RENEW*).
+0 constant HELD-OWN   1 constant HELD-INST
+\ A QXOA cell: kind times 4, plus polarity pol plus two, so never 0.
+: HELD-MAKE ( n n -- n ) {: pol:n kind:n :}  kind 4 *  pol 2 + + ;
+: HELD-POL ( n -- n ) abs 4 mod 2 - ;
+: HELD-KIND ( n -- n ) abs 4 / ;
+\ What an open needs of own term copy, kept as its copy flow was made: a render's view (AT-MARK)
+\ takes flows back, and the flows the view adds reuse their entries. Entries are only appended.
+SCRATCH{
+TABLE-BASE OPEN-RECS-P   variable OPEN-RECS-CAP   variable OPEN-RECS-N
+}SCRATCH
+7 constant OPEN-REC-WIDTH
+: OPEN-REC ( n -- ^n ) PAY cells QXOR + @ 1 - OPEN-REC-WIDTH * cells OPEN-RECS-P @ + ;
+\ Own term copy of x records x, the md, role, body and span its copy flow takes, and the trail height
+\ it stands from unopened: now, or for a copy an open makes, the opened term's (TRAIL-OPEN).
+: COPY-REC! ( n n -- ) {: x:n copy:n :}
+   OPEN-RECS-P OPEN-RECS-CAP OPEN-RECS-N @ 1 + OPEN-REC-WIDTH ARENA-ENTRIES-ENSURE
+   1 OPEN-RECS-N +!  OPEN-RECS-N @ copy PAY cells QXOR + !
+   copy OPEN-REC {: e:^ :}
+   x e !  FLOW-MD @ e cell+ !  FLOW-ROLE @ e 2 cells + !  CUR-BODY @ e 3 cells + !
+   FAILB @ e 4 cells + !  FAILE @ e 5 cells + !
+   OPEN-AT @ 0 <> IF OPEN-AT @ 1 - ELSE TRAIL-N @ THEN  e 6 cells + ! ;
+: Q-ORIGIN ( n -- n ) dup PAY cells QXOR + @ 0= IF drop 0 EXIT THEN  OPEN-REC @ ;
 : FLOW-HEAD ( n n -- n ) swap PAY 3 * + cells QXHA + @ ;
 : FLOW-NEXT ( n n -- n ) 8 + cells swap FLOW-AT + @ ;
 : FLOW-HEAD! ( n n n -- ) {: v:n q:n side:n :}
@@ -4652,6 +4670,8 @@ variable COPY-POL    \ the flows RENEW* gives a copy at the term it walks, as CO
 variable COPY-OWNER  \ the quotation whose input, outside its nested ones, holds that term; 0 for none
 variable BIND-TO     \ what RENEW* puts for the binder an instance of a scheme opens; 0 for none
 variable BIND-AT     \ that binder's depth at the term it walks
+variable REL-GEN     \ moves when a copy pair RENEWS* reads is made, dropped or changed (KEY-TERM-RENEWS?)
+variable PAIR-GEN    \ moves when a pair is made (PAIR+)
 }SCRATCH
 EXPORT CHECK:COPY-FLOW
 EXPORT CHECK:FLOW-LIMIT
@@ -4718,11 +4738,15 @@ EXPORT CHECK:QS>DOUT
 EXPORT CHECK:QS>RIN
 EXPORT CHECK:QS>ROUT
 EXPORT CHECK:QXOA
-EXPORT CHECK:QXTH
-EXPORT CHECK:OPEN-AT
-EXPORT CHECK:TRAIL-N
+EXPORT CHECK:HELD-MAKE
+EXPORT CHECK:HELD-OWN
+EXPORT CHECK:HELD-INST
+EXPORT CHECK:COPY-REC!
 EXPORT CHECK:FLOW-N
 EXPORT CHECK:TWALK-D
+EXPORT CHECK:TWALK-GEN
+EXPORT CHECK:TWALK-CELLS
+EXPORT CHECK:BIND-GEN
 EXPORT CHECK:R-RES
 EXPORT ARENA-PAGES:ARENA-BYTES-GROW
 EXPORT CHECK:STALE-NEW
@@ -4852,11 +4876,11 @@ EXPORT CHECK:MK-PLACE
    THEN
    a PAIR-N @ 2 * cells PAIR-P @ + !
    a FB-MINT PAIR-N @ 2 * 1+ cells PAIR-P @ + !
-   PAIR-N @ 1+ PAIR-N ! ;
+   PAIR-N @ 1+ PAIR-N !  1 PAIR-GEN +! ;
 
 
-\ Pair each listed identity in type or row t, and one level into a quotation's
-\ rows when deep; one renewed on an input is a new identity no value holds.
+\ Pair each listed identity in type or row t, and one level into a quotation's stored rows when
+\ deep, where an unopened copy holds its origin's; one renewed on an input is a new identity no value holds.
 : OWN* ( n bool -- ) {: t:n deep:bool :}
    t R-RES dup TAG S-PUSH = IF
       BEGIN dup TAG S-PUSH = WHILE
@@ -4870,10 +4894,10 @@ EXPORT CHECK:MK-PLACE
    THEN
    x TAG T-QUOT = IF
       deep 0= IF EXIT THEN
-      x Q>DIN RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>DOUT RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>RIN RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
-      x Q>ROUT RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>DIN RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>DOUT RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>RIN RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      x QS>ROUT RES-FALSE TWALK-DEEPER RECURSE TWALK-SHALLOWER
       EXIT
    THEN
    x TAG T-PTR = IF x PTR>INNER deep TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
@@ -4983,10 +5007,16 @@ EXPORT CHECK:MK-PLACE
 \ Pair i, the head of its chain, off it.
 : COPY-UNFILE ( n -- ) {: i:n :}
    i COPY-PREV @  i COPY-OLD PAY COPY-HEAD ! ;
+\ Whether a copy of old can change what RENEW* makes of a stored shape: not a quotation's or a bound
+\ variable's, as an open makes its own of both.
+: KEY-TERM-RENEWS? ( n -- bool ) {: old:n :}
+   old TAG T-QUOT = IF RES-FALSE EXIT THEN
+   old T-BOUND-VAR? 0= ;
 \ COPIES-N down to k: each pair it drops leaves its chain, newest first.
 : COPIES-TO ( n -- ) {: k:n :}
    BEGIN COPIES-N @ k > WHILE
-      COPIES-N @ 1 - dup COPY-UNFILE COPIES-N !
+      COPIES-N @ 1 - dup COPY-OLD KEY-TERM-RENEWS? IF 1 REL-GEN +! THEN
+      dup COPY-UNFILE COPIES-N !
    REPEAT ;
 \ t's copy, 0 when it has none.
 : COPY-OF ( n -- n ) {: t:n :}
@@ -4997,6 +5027,7 @@ EXPORT CHECK:MK-PLACE
    \ An own term's walk maps nothing, so each place takes its own copy: a term two
    \ places shared would say that every value met at either does what one does.
    OWN-MODE? IF EXIT THEN
+   old KEY-TERM-RENEWS? IF 1 REL-GEN +! THEN
    COPIES-N @ 1+ COPIES-CAP @ > IF
       COPIES-CAP @ 2 * 8 max {: nc:n :}
       COPIES-P @ COPIES-CAP @ 2 * cells nc 2 * cells ARENA-BYTES-GROW COPIES-P !
@@ -5085,7 +5116,7 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
    q swap RECURSE ;
 : RUNV-MEET ( n -- ) {: x:n :}
    x RUNV-BASE @ COPY-FIND dup 0 >= IF
-      RUNV-LIST @ IF drop ELSE 0 swap 2 * 1+ cells COPIES-P @ + ! THEN EXIT
+      RUNV-LIST @ IF drop ELSE 0 swap 2 * 1+ cells COPIES-P @ + !  1 REL-GEN +! THEN EXIT
    THEN drop
    RUNV-LIST @ IF x x COPY-OF+ THEN ;
 \ Rows are read as stored: an unopened own copy's leaves resolve to its origin's variables,
@@ -5137,7 +5168,7 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
          FRESH {: id:n :}
          id x PAY TV-LIMITS-AS!
          id x TV-HOW-AS!
-         id MK-VAR  over 2 * 1+ cells COPIES-P @ + !
+         id MK-VAR  over 2 * 1+ cells COPIES-P @ + !  1 REL-GEN +!
          x PAY id RUNC+
       THEN
       1 +
@@ -5154,6 +5185,92 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
    BIND-TO @ 0=  t B>DEPTH BIND-AT @ < or IF t EXIT THEN
    t B>DEPTH BIND-AT @ = IF BIND-TO @ EXIT THEN
    t B>DEPTH 1 - t B>DOMAIN MK-BVAR-DOMAIN ;
+
+SCRATCH{
+variable RN-GEN   variable RN-CBASE   variable RN-REL   variable RN-PBASE   variable RN-PAIRS
+variable RN-PGEN   variable RN-BTO   variable RN-BINDS
+}SCRATCH
+: RENEWS-PASSED? ( n n -- bool ) {: x:n ctx:n :}
+   x TWALK-CELLS @ ctx =  swap @ RN-GEN @ =  and ;
+: RENEWS-PASS ( n n -- ) {: x:n ctx:n :}
+   x TWALK-CELLS ctx swap !  RN-GEN @ swap ! ;
+\ Whether RENEW* renews anything in t read as stored, d binders inside the walk's term: a mapped tail
+\ or variable, a paired identity or the opened binder; not a quotation's copy, as an open makes its own.
+: RENEWS* ( n n -- bool ) {: t:n d:n :}
+   t R-RES dup TAG S-PUSH = IF
+      dup P>REST d RECURSE IF drop RES-TRUE EXIT THEN
+      P>TYPE d TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   dup STALE-ROW? IF
+      dup COPY-OF 0 <> IF drop RES-TRUE EXIT THEN
+      STALE>INNER d TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   dup ISROW IF COPY-OF 0 <> EXIT THEN drop
+   t T-RES {: x:n :}
+   x TAG T-VAR = IF x COPY-OF 0 <> EXIT THEN
+   x TAG T-ATOM = IF x NEW 0 <> EXIT THEN
+   x TAG T-BVAR = IF BIND-TO @ 0 <>  x B>DEPTH BIND-AT @ d + >= and EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER d TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-STALE = IF
+      x COPY-OF 0 <> IF RES-TRUE EXIT THEN
+      x STALE>INNER d TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-FORALL = IF
+      x F>PARENT d TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x F>SECOND d TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x F>BODY d 1 + TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
+   THEN
+   x TAG T-QUOT =  x TAG T-PARAM = or 0= IF RES-FALSE EXIT THEN
+   x BIND-AT @ d + RENEWS-PASSED? IF RES-FALSE EXIT THEN
+   x TAG T-QUOT = IF
+      x QS>DIN d TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x QS>DOUT d TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x QS>RIN d TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+      x QS>ROUT d TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
+   ELSE
+      0 BEGIN dup x PARAM>ARGC < WHILE
+         x over PARAM>ARG d TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
+         1 +
+      REPEAT drop
+   THEN
+   x BIND-AT @ d + RENEWS-PASS  RES-FALSE ;
+: KEY-RENEWS? ( n -- bool ) COPY-OLD KEY-TERM-RENEWS? ;
+\ How many of this walk's copy pairs KEY-RENEWS? keeps.
+: WALK-KEYS ( -- n )
+   0  COPY-BASE @ BEGIN dup COPIES-N @ < WHILE
+      dup KEY-RENEWS? IF swap 1 + swap THEN
+      1 +
+   REPEAT drop ;
+\ RENEWS* of quotation x's stored rows. An open's walk (Q-OPEN) mostly renews nothing at all and
+\ reads none. A term found to renew nothing (RN-GEN) holds while all RENEWS* reads stands: the copy
+\ pairs from COPY-BASE on (REL-GEN), the pairs (PAIR-BASE, PAIR-N, PAIR-GEN), the opened binder
+\ (BIND-TO; the stamp holds BIND-AT plus d) and what each term resolves to (BIND-GEN).
+: RENEWS? ( n -- bool ) {: x:n :}
+   WALK-KEYS {: keys:n :}
+   keys 0=  PAIR-N @ PAIR-BASE @ = and  BIND-TO @ 0= and IF RES-FALSE EXIT THEN
+   TWALK-D @ {: depth:n :}
+   RN-CBASE @ COPY-BASE @ =  RN-REL @ REL-GEN @ = and  RN-PBASE @ PAIR-BASE @ = and
+   RN-PAIRS @ PAIR-N @ = and  RN-PGEN @ PAIR-GEN @ = and  RN-BTO @ BIND-TO @ = and
+   RN-BINDS @ BIND-GEN @ = and 0= IF
+      TWALK-RESET  TWALK-GEN @ RN-GEN !
+      COPY-BASE @ RN-CBASE !  REL-GEN @ RN-REL !  PAIR-BASE @ RN-PBASE !  PAIR-N @ RN-PAIRS !
+      PAIR-GEN @ RN-PGEN !  BIND-TO @ RN-BTO !  BIND-GEN @ RN-BINDS !
+   THEN
+   0 TWALK-D !
+   x QS>DIN 0 RENEWS*
+   dup 0= IF drop x QS>DOUT 0 RENEWS* THEN
+   dup 0= IF drop x QS>RIN 0 RENEWS* THEN
+   dup 0= IF drop x QS>ROUT 0 RENEWS* THEN
+   \ A walk RENEW* runs inside reads none of these stamps.
+   TWALK-RESET  depth TWALK-D ! ;
+
+\ Copy, made by RENEW* of quotation x where t stood, at polarity pol under owner own.
+: COPY-DONE ( n n n n n -- n ) {: t:n x:n copy:n pol:n own:n :}
+   \ An own term's facts are only what reached it: a copy where its value is taken has none.
+   COPY-MODE @ COPY-ONCE =  x Q>CAP QC-OWN and 0 <> and  pol 0 < and IF 0 copy Q-FACTS! THEN
+   x copy COPY-OF+
+   COPY-MODE @ COPY-PLACE <> IF x copy pol own COPY-FLOW THEN
+   t copy COPY-NAMED ;
 
 \ Type or row t with each paired identity, each mapped tail, the opened binder and each
 \ quotation COPY-MODE names renewed at every depth.
@@ -5192,9 +5309,18 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
       \ An own copy holds x's rows until a reader opens it (Q-OPEN).
       COPY-MODE @ COPY-OWN = IF
          x  x QS>DIN x QS>DOUT x QS>RIN x QS>ROUT  QUOT-COPY {: copy:n :}
-         FLOW-N @ 1 + 4 *  pol 1 + +  copy PAY cells QXOA + !  OPEN-AT @ 0 <> IF OPEN-AT @ 1 - ELSE TRAIL-N @ THEN  copy PAY cells QXTH + !
+         pol HELD-OWN HELD-MAKE  copy PAY cells QXOA + !  x copy COPY-REC!
          x copy pol own COPY-FLOW
          t copy COPY-NAMED EXIT
+      THEN
+      \ An instance of an unopened copy whose shape holds nothing the walk renews holds x's rows
+      \ until a reader opens it (Q-OPEN), one level at a time.
+      COPY-MODE @ COPY-ONCE =  x PAY cells QXOA + @ 0 > and IF
+         x RENEWS? 0= IF
+            x  x QS>DIN x QS>DOUT x QS>RIN x QS>ROUT  QUOT-COPY {: copy:n :}
+            pol HELD-INST HELD-MAKE  copy PAY cells QXOA + !  x copy COPY-REC!
+            t x copy pol own COPY-DONE EXIT
+         THEN
       THEN
       pol negate COPY-POL !  x COPY-OWNER !  x Q>DIN TWALK-DEEPER RECURSE TWALK-SHALLOWER {: din:n :}
       pol COPY-POL !  0 COPY-OWNER !  x Q>DOUT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: dout:n :}
@@ -5202,12 +5328,7 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
       pol COPY-POL !  0 COPY-OWNER !  x Q>ROUT TWALK-DEEPER RECURSE TWALK-SHALLOWER {: rout:n :}
       own COPY-OWNER !
       COPY-MODE @ 0= IF t x din dout rin rout REQUOT EXIT THEN
-      x din dout rin rout QUOT-COPY {: copy:n :}
-      \ An own term's facts are only what reached it: a copy where its value is taken has none.
-      COPY-MODE @ COPY-ONCE =  x Q>CAP QC-OWN and 0 <> and  pol 0 < and IF 0 copy Q-FACTS! THEN
-      x copy COPY-OF+
-      COPY-MODE @ COPY-PLACE <> IF x copy pol own COPY-FLOW THEN
-      t copy COPY-NAMED EXIT
+      t x  x din dout rin rout QUOT-COPY  pol own COPY-DONE EXIT
    THEN
    x TAG T-BVAR = IF x BOUND-RENEW EXIT THEN
    x TAG T-FORALL =  COPY-MODE @ 0 <> and IF
@@ -7889,27 +8010,29 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    i0 BEGIN dup TRAIL-N @ <  UOK @ and WHILE dup FLOW-ENTRY 1 + REPEAT
    FLOW-DONE ! ;
 
-\ Cell k of q's open takes v, trailed.
+\ Cell j of q's open takes v, trailed.
 : OPEN-CELL! ( n n n -- ) {: v:n q:n j:n :}
    q PAY 8 * j + {: k:n :}
    k OPEN-CELL @  k 6 CELL-TRAIL-ID  9 TRAIL-LINK  v k OPEN-CELL ! ;
 
-\ Own copies of the original's rows, one level, replace them when first read. Their flows take the
-\ md, role, body and span of q's copy flow and are applied at once, as if made at its bind.
+\ Copies of the origin's rows, one level, replace them when first read (COPY-ONCE for an instance
+\ copy); their flows take the md, role, body and span q's copy flow took (OPEN-REC) and apply at once.
 : Q-OPEN ( n -- ) {: q:n :}
    q PAY cells QXOA + @ {: held:n :}
    held 1 < IF EXIT THEN
-   held 4 / 1 - {: k:n :}   held 4 mod 1 - {: pol:n :}
-   q Q-ORIGIN {: s:n :}
+   held HELD-POL {: pol:n :}
+   held HELD-KIND HELD-INST = IF COPY-ONCE ELSE COPY-OWN THEN {: mode:n :}
+   \ Opening s may append records, which moves their table: q's is read first.
+   q OPEN-REC {: r:^ :}   r @ {: s:n :}   r cell+ @ {: rmd:n :}   r 2 cells + @ {: rrole:n :}
+   r 3 cells + @ {: rbody:n :}   r 4 cells + @ {: rb:n :}   r 5 cells + @ {: re:n :}   r 6 cells + @ {: rth:n :}
    s Q>DIN {: sdin:n :}   s Q>DOUT {: sdout:n :}   s Q>RIN {: srin:n :}   s Q>ROUT {: srout:n :}
    FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}   CUR-BODY @ {: body:n :}
    FAILB @ {: b:n :}   FAILE @ {: e:n :}
-   k FLOW-MD@ FLOW-MD !  k FLOW-ROLE@ FLOW-ROLE !  k FLOW-BODY CUR-BODY !
-   k FLOW-AT 6 cells + @ FAILB !  k FLOW-AT 7 cells + @ FAILE !
+   rmd FLOW-MD !  rrole FLOW-ROLE !  rbody CUR-BODY !  rb FAILB !  re FAILE !
    FLOW-N @ {: k0:n :}
-   OPEN-AT @ {: at0:n :}   q PAY cells QXTH + @ 1 + OPEN-AT !
-   sdin pol negate s COPY-OWN OWN-COPIES {: din:n :}   sdout pol OWN-TERM {: dout:n :}
-   srin pol negate s COPY-OWN OWN-COPIES {: rin:n :}   srout pol OWN-TERM {: rout:n :}
+   OPEN-AT @ {: at0:n :}   rth 1 + OPEN-AT !
+   sdin pol negate s mode OWN-COPIES {: din:n :}   sdout pol 0 mode OWN-COPIES {: dout:n :}
+   srin pol negate s mode OWN-COPIES {: rin:n :}   srout pol 0 mode OWN-COPIES {: rout:n :}
    din q 0 OPEN-CELL!  dout q 1 OPEN-CELL!  rin q 2 OPEN-CELL!  rout q 3 OPEN-CELL!  held negate q 4 OPEN-CELL!
    \ The copy holds what these flows carry from its bind on, though a failure came since: a
    \ rejection's rendering opens copies with UOK clear.
@@ -8410,26 +8533,17 @@ Q-OPEN-INSTALL
    REBIND-FLOWS REBIND-FLOW-CAP first n + REBIND-FLOW-WIDTH ARENA-ENTRIES-ENSURE
    n 0 ?do
       k0 i + FLOW-AT  first i + REBIND-FLOW-AT  8 CELLS-COPY
-      k0 i +  first i + REBIND-FLOW-AT 8 cells + !
    loop
    first n + REBIND-FLOW-N !  first n ;
-\ An end q of flow old, now made again as flow k: where q is the own copy that flow made,
-\ its QXOA names k.
-: COPY-RENAME ( n n n -- ) {: q:n old:n k:n :}
-   q TAG T-QUOT <> IF EXIT THEN
-   q PAY cells QXOA + @ {: held:n :}
-   held abs 4 / 1 - old <> IF EXIT THEN
-   k 1 + 4 *  held abs 4 mod +  held 0 < IF negate THEN  q 4 OPEN-CELL! ;
 \ Makes n kept flows from entry first on again, each with the md, role, body and span it had.
 : FLOWS-AGAIN ( n n -- ) {: first:n n:n :}
    FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}   CUR-BODY @ {: body:n :}
    FAILB @ {: b:n :}   FAILE @ {: e:n :}
    n 0 ?do
-      first i + REBIND-FLOW-AT {: f:^ :}   f 8 cells + @ {: old:n :}   FLOW-N @ {: k:n :}
+      first i + REBIND-FLOW-AT {: f:^ :}
       f 3 cells + @ FLOW-MD !  f 4 cells + @ FLOW-ROLE !  f 5 cells + @ CUR-BODY !
       f 6 cells + @ FAILB !  f 7 cells + @ FAILE !
       f @  f cell+ @  f 2 cells + @ FLOW-ADD
-      FLOW-N @ k > IF  f @ old k COPY-RENAME  f cell+ @ old k COPY-RENAME  THEN
    loop
    md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b FAILB !  e FAILE ! ;
 
@@ -9110,7 +9224,7 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    ROWMAP-P @ n cells + ;
 
 : NEW ( -- )
-   TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !
+   TV-RESET 0 FV ! 0 SPN ! 0 QEN ! 0 XEDGE-N ! 0 PTRN !  0 STLN !  0 FLOW-N !  0 FLOW-BASE !  1 BIND-GEN +!
    0 PLACES-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
@@ -25118,7 +25232,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-FV @ TV-CLEAR-FROM         \ new-var backstop (cells never bound via TV!/RV!)
    SV-FV @ FV !
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
-   SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !
+   SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !  1 BIND-GEN +!
    SV-MEMBERS @ MEMBERS-CUT  SV-TWINS @ TWINS-CUT
    SV-OK @ OK !  SV-DCUR @ DCUR !  SV-RCUR @ RCUR !  SV-UNCK @ UNCK !
    SV-FSET @ FAILSET !  SV-DEXP @ DEXP !  SV-DEND @ DEND !  SV-DACT @ DACT !  SV-DPRE @ DPRE !  SV-RSBAD @ RSBAD !
