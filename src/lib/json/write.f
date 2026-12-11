@@ -116,11 +116,9 @@ create JW-ESC-W
 \ span outside the output's room.
 : JW-ALIAS ( ^writer str -- n ) {: w s:str :}
    w JW-OUT {: v:^ :}
-   v VEC:BYTES STR:DATA {: base:^ :}
-   s STR:DATA base < if -1 exit then
-   s STR:DATA base - {: off:n :}
-   off v VEC:CAP >= if -1 exit then
-   off ;
+   s STR:DATA v VEC:BYTES STR:DATA - {: off:n :}
+   off v VEC:CAP U< if off exit then
+   -1 ;
 
 \ The source span where it lies now, given JW-ALIAS's answer for it.
 : JW-REBASE ( ^writer str n -- str ) {: w s:str off:n :}

@@ -30,6 +30,10 @@ TYPED-VARIABLE JWT-GROW-W JSON:writer
 TYPED-VARIABLE JWT-MOVER ALLOC:allocator
 variable JWT-MOVES   \ the blocks JWT-MOVE-RESIZE moved since JWT-GROW-OPEN
 1024 BUFFER: JWT-LARGE-CHUNK
+\ A source span's bytes, the output's first block and another source span's,
+\ eight bytes each.
+24 BUFFER: JWT-PLACE
+TYPED-VARIABLE JWT-PLACER ALLOC:allocator
 
 \ The text property's storage: its writer and output, what JSON.stringify
 \ writes for the drawn text, the whole output expected, and the offsets the
@@ -178,23 +182,37 @@ create JWT-RUN-KEY-WANT
    {: st:^ len:n :}
    HEAP:ALLOCATOR len ALLOC:BYTES drop ;
 
+\ JWT-PLACE's middle eight bytes are no heap block.
+: JWT-MOVE-FREE ( ^u8 ^u8 -- )
+   {: st:^ p:^ :}
+   p JWT-PLACE 8 + = if exit then
+   HEAP:ALLOCATOR p ALLOC:FREE ;
+
 : JWT-MOVE-RESIZE ( ^u8 ^u8 n n -- ^u8 )
    {: st:^ block:^ old:n new:n :}
    HEAP:ALLOCATOR new ALLOC:BYTES drop {: moved:^ :}
    block moved old new min BYTE-COPY
    $EE block old SPAN:MAKE SPAN:FILL
-   HEAP:ALLOCATOR block ALLOC:FREE
+   st block JWT-MOVE-FREE
    1 JWT-MOVES +!
    moved ;
-
-: JWT-MOVE-FREE ( ^u8 ^u8 -- )
-   {: st:^ p:^ :}
-   HEAP:ALLOCATOR p ALLOC:FREE ;
 
 : JWT-MOVER-FILL ( -- )
    JWT-MOVER BYTE-VIEW
    [: JWT-MOVE-ALLOC ;] [: JWT-MOVE-RESIZE ;] [: JWT-MOVE-FREE ;]
    JWT-MOVER ALLOC:INIT ;
+
+\ JWT-PLACER: JWT-MOVER, but a request for eight bytes, the output's first
+\ block, gets JWT-PLACE's middle ones.
+: JWT-PLACE-ALLOC ( ^u8 n -- ^u8 )
+   {: st:^ len:n :}
+   len 8 = if JWT-PLACE 8 + exit then
+   st len JWT-MOVE-ALLOC ;
+
+: JWT-PLACER-FILL ( -- )
+   JWT-PLACER BYTE-VIEW
+   [: JWT-PLACE-ALLOC ;] [: JWT-MOVE-RESIZE ;] [: JWT-MOVE-FREE ;]
+   JWT-PLACER ALLOC:INIT ;
 
 \ A vector on JWT-MOVER with room for eight bytes, so the cases outgrow it
 \ and each growth moves the block.
@@ -325,6 +343,29 @@ $80 constant JWT-EVERY-N
    JSON:WRITTEN$ s" abcdefghi" T$=
    JWT-GROW-OUT @ VEC:CAP 16 T=
    JWT-GROW-DONE ;
+
+\ The output holds "AB" in JWT-PLACE's middle bytes, with "abcdefgh" just
+\ below them and "stuvwxyz" just above.
+: JWT-PLACE-OPEN ( -- ^JSON:writer )
+   s" abcdefgh" STR:DATA JWT-PLACE 8 BYTE-COPY
+   s" stuvwxyz" STR:DATA JWT-PLACE 16 + 8 BYTE-COPY
+   JWT-PLACER 0 [type] u8 VEC:NEW {: v:^ :}
+   v 8 VEC:RESERVE
+   v JWT-GROW-OUT !
+   0 JWT-MOVES !
+   JWT-GROW-W v JSON:OPEN s" AB" JSON:WRITE-RAW ;
+
+\ A span outside the output is read where it lies, though the write moves
+\ the output's block: one ending at the block, one starting at its end.
+: JWT-TEST-SPAN-BELOW ( -- )
+   JWT-PLACE-OPEN JWT-PLACE 8 >str JSON:WRITE-RAW
+   JSON:WRITTEN$ s" ABabcdefgh" T$=
+   JWT-GROW-MOVED JWT-GROW-DONE ;
+
+: JWT-TEST-SPAN-ABOVE ( -- )
+   JWT-PLACE-OPEN JWT-PLACE 16 + 8 >str JSON:WRITE-RAW
+   JSON:WRITTEN$ s" ABstuvwxyz" T$=
+   JWT-GROW-MOVED JWT-GROW-DONE ;
 
 : JWT-FILL-A ( -- )
    JWT-OPEN-A
@@ -723,6 +764,7 @@ $EE constant JWT-FENCE
 : JWT-MAIN ( -- )
    T-RESET
    JWT-MOVER-FILL
+   JWT-PLACER-FILL
    JWT-NEW JWT-OUT-A !  JWT-NEW JWT-OUT-B !  JWT-NEW JWT-STR-OUT !
    JWT-NEW JWT-STR-WANT !  JWT-NEW JWT-STR-EXPECT !
    HEAP:ALLOCATOR 0 [type] n VEC:NEW JWT-STR-CUTS !
@@ -742,6 +784,8 @@ $EE constant JWT-FENCE
    JWT-TEST-GROW-LARGE
    JWT-TEST-GROW-EVERY-BYTE
    JWT-TEST-GROW-ROOM
+   JWT-TEST-SPAN-BELOW
+   JWT-TEST-SPAN-ABOVE
    JWT-TEST-SELF-RAW
    JWT-TEST-SELF-STRING
    JWT-TEST-ERRORS
