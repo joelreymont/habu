@@ -4371,7 +4371,7 @@ private
    s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t10.v0),$3,t.term(t10.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t4.v2 AS v2, t8.v3 AS v3 FROM (SELECT DISTINCT t2.o AS v2 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL) AS t4 CROSS JOIN LATERAL (WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t7.o AS b FROM t.facts AS t7 WHERE t7.s = t4.v2 AND t7.o IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v3 FROM t3w) AS t8 WHERE EXISTS (SELECT 1 FROM t.facts AS t5 WHERE t5.s = t4.v2 AND t5.o = t1.o) OFFSET 0) AS t9 WHERE (t9.v3 <> t1.o)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
-\ Over the review's sources, where urn:a is a union and urn:e's object has two
+\ Over REVIEW-STORE, where urn:a is a union and urn:e's object has two
 \ forms, a walk JOIN-EACH takes or leaves.
 : TEST-WALK-EACH ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
@@ -4382,6 +4382,10 @@ private
    sql VEC:BYTES {: fenced:str :}
    fenced s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 1 T=
    fenced s" FROM t6w) AS t10 OFFSET 0) AS t11 CROSS JOIN" STR:COUNT-SUB 1 T=
+   s" a FILTER on another of the rest's variables leaves it its seed alone" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?x . ?x <urn:a> ?o2 . ?o2 <urn:a>+ ?w1 FILTER (?x != <urn:n:1>) FILTER (?w1 != <urn:n:1>) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 1 T=
    s" a sub-SELECT's own variable of an outer name seeds no walk per row" T-LABEL
    s" SELECT * WHERE { ?s <urn:a> ?o . BIND(EXISTS { { SELECT ?m WHERE { ?o <urn:b> ?m } } ?m <urn:b>* ?z FILTER(?m != <urn:n:5>) FILTER(?z = ?o) } AS ?t) }"
    store sql HEAVY-COMPILE drop TTRUE

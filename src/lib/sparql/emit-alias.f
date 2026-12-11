@@ -926,7 +926,7 @@ STRUCTURE extension DERIVE addr
    then
    volatile builds or rereads or if
       filters VEC:COUNT {: pending:n :}
-      pending 0<> if plan r filters NULLABLE:SOME +EARLY-FILTERS then
+      plan r filters NULLABLE:SOME +EARLY-FILTERS
       builds if
          ext SETTLED? 0= r RELATION-WHERE @ CLAUSE-EMPTY? 0= or
          filters VEC:COUNT pending <> or

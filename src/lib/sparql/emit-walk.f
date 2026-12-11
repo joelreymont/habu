@@ -1562,7 +1562,19 @@ STRUCTURE term-list DERIVE addr
    plan w WALK-SEED @ VAR {: var:n :} var w WALK-VAR !
    w PLUS? plan items var at to NODE? or w WALK-NODED ! ;
 
-\ Whether JOIN-EACH takes the walk: HELD-VARIES? holds of r, else made once is
+\ Whether var is one of r's that keeps EACH-SEED? from holding.
+: REST-VAR? ( ^plan ^relation n n -- bool )
+   {: plan r:^ var:n seed:n :}
+   var seed = if false exit then
+   plan var SUBSTITUTED? if false exit then
+   r RELATION-BINDINGS @ var FIND-VAR -1 > ;
+
+\ Whether FILTER f reads a REST-VAR? of r.
+: READS-REST? ( ^plan n ^relation n -- bool )
+   {: plan f:n r:^ seed:n :}
+   plan plan TREE f NODE-A@ [: plan r rot seed REST-VAR? ;] READS-ANY? ;
+
+\ Whether JOIN-EACH takes the walk: HELD-VARIES? holds, else made once is
 \ cheaper, and its seed has a native form: no index serves a step met by a term.
 : EACH-SEED? ( ^plan ^VEC:vector<item> ^walk ^relation -- bool )
    {: plan items:^ w:^ r:^ :}
@@ -1630,13 +1642,16 @@ STRUCTURE term-list DERIVE addr
    plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
    \ A meet records r's columns in r's WHERE, which outlasts held.
    w WALK-REST @ if
-      plan ROW-FREE? 0= if plan EXISTS-ONLY? if
-         \ A FILTER waits: one reading another of r's variables keeps it.
-         plan it r DROP-BEFORE
+      plan ROW-FREE? 0= plan EXISTS-ONLY? and if
+         \ A pending FILTER keeps the variables it reads from DROP-BEFORE, so
+         \ one reading a REST-VAR? applies first.
+         plan w WALK-SEED @ VAR {: seed:n :}
+         plan r plan GROUP-FILTERS [: plan swap r seed READS-REST? ;]
+         +EARLY-FILTERS-IF  plan it r DROP-BEFORE
          plan items w r EACH-SEED? if
             plan items at to w r held JOIN-EACH exit
          then
-      then then
+      then
       plan r plan GROUP-FILTERS +EARLY-FILTERS
       plan it r DROP-BEFORE plan items at to w REST-SEED
    else plan r held KEEP-COLUMNS then
