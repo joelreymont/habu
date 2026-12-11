@@ -696,13 +696,14 @@ STRUCTURE marks DERIVE addr
    FIELD all bool  \ the frame reads every variable
 ;STRUCTURE
 
-\ What carrying lower marks up changed, so that a pop steps them back.
+\ What carrying marks up changed, step by step, so that they step back: a
+\ step is a level, or for a SELECT's marks one of its expressions.
 STRUCTURE undo DERIVE addr
-   FIELD base n  \ the lowest level they step back to
+   FIELD base n  \ the lowest step they step back to
    \ Per byte changed, oldest first: index * 16 + array * 4 + old byte, the
    \ arrays names, counts, blanks and the all flag; no byte passes 2.
    FIELD old ^VEC:vector<u32>
-   \ Per level from base + 1 up, old's count before it.
+   \ Per step from base + 1 up, old's count before it.
    FIELD tops ^VEC:vector<u32>
 ;STRUCTURE
 
@@ -1112,9 +1113,20 @@ STRUCTURE plan DERIVE addr
    \ order; none until a level there first finds one.
    FIELD afters ^VEC:vector<nullable<VEC:vector<n>>>
    FIELD marks ^marks  \ in the work arena until the CTE point cuts it
+   \ The marks a carry writes in place, each change logged in undo;
+   \ NULL-PTR outside a carry.
+   FIELD tracked ^marks
+   FIELD undo ^undo
    \ Kept by a full walk, below the group under the top; none until kept.
    FIELD lower nullable<lower-marks>
    FIELD upper nullable<lower-marks>  \ the newest kept, none until kept
+   \ Kept by a SELECT level at its cell, none until kept: under counts the
+   \ expressions after the cell they hold, logged one step each.
+   FIELD select nullable<lower-marks>
+   FIELD select-cell n  \ the cell they are at
+   FIELD select-frame n  \ the level's
+   \ Whether the reads before the expressions count once.
+   FIELD select-once bool
    FIELD read-index nullable<read-index>  \ none until a scan needs one
    FIELD loop nullable<loop-reads>  \ none until a union joins by arms
    \ The highest level whose group is whole, else lower: a query's WHERE, or
@@ -1327,11 +1339,25 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       else false then
    while 1- repeat ;
 
-\ Steps tracked marks back for a pop, the bytes logged restored newest first so
-\ a byte logged twice takes its oldest value.
-: STEP-BACK ( ^lower-marks ^undo ^VEC:vector<level> -- )
-   {: lm:^ u:^ ls:^ :}
-   ls ls VEC:COUNT 1- ITEMS-LEVEL 1- {: new:n :}
+\ Array arr of marks m, as an undo numbers them.
+: MARKS-ARRAY ( ^marks n -- ^u8 )
+   {: m:^ arr:n :}
+   arr 0= if m MARKS-NAMES @ exit then
+   arr 1 = if m MARKS-COUNTS @ exit then
+   m MARKS-BLANKS @ ;
+
+\ The undo entry that logs byte k of marks array arr holding was.
+: UNDO-ENTRY ( n n n -- n )
+   {: was:n arr:n k:n :} k 16 * arr 4 * + was + ;
+
+\ The byte of marks m that undo entry e logs, unless e logs the all flag.
+: ENTRY-BYTE ( ^marks n -- ^u8 )
+   {: m:^ e:n :} m e 2 rshift 3 and MARKS-ARRAY e 4 rshift + ;
+
+\ Steps tracked marks back to step new, below their under, the bytes logged
+\ restored newest first so a byte logged twice takes its oldest value.
+: UNDO-TO ( ^lower-marks ^undo n -- )
+   {: lm:^ u:^ new:n :}
    new u UNDO-BASE @ - {: idx:n :}
    idx 0< if -1 lm LOWER-MARKS-UNDER ! exit then
    u UNDO-OLD @ {: old:^ :}  u UNDO-TOPS @ {: tops:^ :}
@@ -1341,13 +1367,15 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    end mark ?do
       old end 1- i - mark + VEC:AT @ {: e:n :}
       e 3 and {: was:n :}  e 2 rshift 3 and {: arr:n :}
-      arr 3 = if was 0<> m MARKS-ALL ! else
-         arr 0= if m MARKS-NAMES @ else
-            arr 1 = if m MARKS-COUNTS @ else m MARKS-BLANKS @ then
-         then e 4 rshift + {: b:^ :}  was >U8 b c!
-      then
+      arr 3 = if was 0<> m MARKS-ALL !
+      else was >U8 m e ENTRY-BYTE c! then
    loop
    old mark VEC:RESIZE  tops idx VEC:RESIZE  new lm LOWER-MARKS-UNDER ! ;
+
+\ Steps tracked marks back for a pop.
+: STEP-BACK ( ^lower-marks ^undo ^VEC:vector<level> -- )
+   {: lm:^ u:^ ls:^ :}
+   lm u ls ls VEC:COUNT 1- ITEMS-LEVEL 1- UNDO-TO ;
 
 \ Ends lower marks whose level above is popped, or steps tracked ones back.
 : LOWER-BACK ( nullable<lower-marks> ^VEC:vector<level> -- )

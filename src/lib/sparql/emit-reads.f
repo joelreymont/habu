@@ -21,11 +21,12 @@
 \ or ended. A pop of the level above plain marks ends them. A miss that finds
 \ the lower marks ended with levels to keep above the scan's last, or a hit
 \ on them more than two levels below under with levels to carry, tracks
-\ them: each level then carried into them logs the bytes it changes, and a
-\ pop of the level above them steps them back to the level below the top's
-\ items group, where they hold what a fresh walk finds; a step below where
-\ tracking began ends them. A miss on tracked marks tracks them afresh. A hit
-\ nearer under walks on at most two levels, so a nest's walks stay linear.
+\ them: each level then carried into them writes them in place, logging each
+\ byte it changes, and a pop of the level above them steps them back to the
+\ level below the top's items group, where they hold what a fresh walk finds;
+\ a step below where tracking began ends them. A miss on tracked marks tracks
+\ them afresh. A hit nearer under walks on at most two levels, so a nest's
+\ walks stay linear.
 \
 \ A sub-SELECT's level stops the scan too, so no scan crosses a frame: what
 \ the frame around reads of its names is found once, by a scan of the levels
@@ -101,16 +102,50 @@ private
    a MARKS-BLANKS @ b MARKS-BLANKS @ blanks BYTE-COPY
    a MARKS-ALL @ b MARKS-ALL ! ;
 
-\ Marks the name numbered k read, its count saturating at 2.
+\ Logs entry e in the plan's undo.
+: LOGGED ( ^plan n -- )
+   {: plan e:n :} e >U32 plan PLAN-UNDO @ UNDO-OLD @ VEC:PUSH ! ;
+
+\ Stores new at byte k of array arr, at a, of tracked marks, logging a
+\ change.
+: LOGGED! ( ^plan ^u8 n n n -- )
+   {: plan a:^ new:n arr:n k:n :}
+   a k + c@ {: was:n :}
+   was new = if exit then
+   plan was arr k UNDO-ENTRY LOGGED  new >U8 a k + c! ;
+
+\ Stores new at byte k of array arr, at a, of the plan's marks.
+: MARK! ( ^plan ^u8 n n n -- )
+   {: plan a:^ new:n arr:n k:n :}
+   plan PLAN-MARKS @ plan PLAN-TRACKED @ =
+   if plan a new arr k LOGGED! exit then  new >U8 a k + c! ;
+
+\ Marks every variable read.
+: ALL-READ ( ^plan -- )
+   {: plan :}
+   plan PLAN-MARKS @ {: m:^ :}
+   m MARKS-ALL @ if exit then
+   m plan PLAN-TRACKED @ = if plan 0 3 0 UNDO-ENTRY LOGGED then
+   true m MARKS-ALL ! ;
+
+\ Marks the name numbered k read, its count saturating at 2. The most
+\ frequent write, it stores in place, not through MARK!'s call.
 : +NUMBER-READ ( ^plan n -- )
    {: plan k:n :}
    plan PLAN-MARKS @ {: m:^ :}
    m MARKS-COUNTS @ k + {: c:^ :}
-   c c@ m MARKS-ADDS @ + 2 min >U8 c c!
-   1 m MARKS-NAMES @ k + c! ;
+   c c@ m MARKS-ADDS @ + 2 min
+   m plan PLAN-TRACKED @ = if
+      plan m MARKS-COUNTS @ rot 1 k LOGGED!
+      plan m MARKS-NAMES @ 1 0 k LOGGED! exit
+   then >U8 c c!  1 m MARKS-NAMES @ k + c! ;
 
 : +BLANK-READ ( ^plan n -- )
-   {: plan var:n :} 1 plan PLAN-MARKS @ MARKS-BLANKS @ var + c! ;
+   {: plan var:n :}
+   plan PLAN-MARKS @ {: m:^ :}
+   m plan PLAN-TRACKED @ = if
+      plan m MARKS-BLANKS @ 1 2 var LOGGED! exit
+   then 1 m MARKS-BLANKS @ var + c! ;
 
 : BLANK-VAR? ( ^plan n -- bool )
    {: plan var:n :}
@@ -167,7 +202,7 @@ private
       state node REPEATED? uncounted node NUMBER-LISTED? or
       if 0 m MARKS-ADDS ! then
       plan node +TERM-READ
-      state node ALL-COUNTED? if true m MARKS-ALL ! then
+      state node ALL-COUNTED? if plan ALL-READ then
       state node NODE-K {: kind:n :}
       kind N-SELECT = if plan node +NAMES-READ then
       state node NODE-PARTS {: one:n two:n three:n next:n :}
@@ -458,8 +493,9 @@ private
    {: plan :}
    plan PLAN-MARKS @ {: m:^ :}
    m MARKS-ALL @ if 0 else 1 then {: most:n :}
+   m MARKS-COUNTS @ {: cs:^ :}
    plan TREE VAR-COUNT 1+ 0 ?do
-      m MARKS-COUNTS @ i + {: c:^ :} c c@ most min >U8 c c!
+      cs i + c@ most > if plan cs most 1 i MARK! then
    loop ;
 
 \ Marks the folding group's reads after item it, last first: FILTERs but early
@@ -491,15 +527,20 @@ private
       ENDOF
    ;MATCH ;
 
+\ Marks what the SELECT expression at cell c reads.
+: +CELL-READS ( ^plan n -- )
+   {: plan c:n :}
+   plan TREE {: state :}
+   state c NODE-A@ {: e:n :}
+   state e NODE-K N-ALIAS = if plan e state e NODE-B@ +BOUND-READS then ;
+
 \ Marks what the SELECT expressions from cell list on read, the last first.
 : +PROJECTION-READS ( ^plan n -- )
    {: plan list:n :}
-   plan TREE {: state :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan list LIST-CELLS {: cells:^ :}
    cells VEC:COUNT 0 ?do
-      state cells cells VEC:COUNT 1- i - VEC:AT @ NODE-A@ {: e:n :}
-      state e NODE-K N-ALIAS = if plan e state e NODE-B@ +BOUND-READS then
+      plan cells cells VEC:COUNT 1- i - VEC:AT @ +CELL-READS
    loop work mark ARENA:CUT ;
 
 \ Marks what the modifiers read: ORDER BY's, uncounted over DISTINCT's
@@ -521,11 +562,17 @@ private
       state list NODE-B@
    repeat drop ;
 
+\ Whether a LATER count fences the top level at 0, the SELECT's stand.
+: STAND-FENCED? ( ^plan -- bool )
+   PLAN-LATER @ MATCH nullable
+      none OF false ENDOF
+      some OF LATER-FENCE @ 0= ENDOF
+   ;MATCH ;
+
 \ Marks what a query reads after the pattern compiling: its expressions,
-\ modifiers and trailing VALUES, or at a projection ORDER BY, then the later
-\ ones; at the top level, a fence of 0, the SELECT's stand, between them makes
-\ the reads before it count once.
-: +QUERY-READS ( ^plan ^level -- )
+\ modifiers and trailing VALUES, or at a projection ORDER BY's but not the
+\ later expressions'; at the top level, STAND-FENCED? makes them count once.
+: +QUERY-HEAD ( ^plan ^level -- )
    {: plan l:^ :}
    plan TREE {: state :}
    l LEVEL-NODE @ {: query:n :}
@@ -538,14 +585,21 @@ private
       plan state query NODE-A@ +PROJECTION-READS exit
    then
    plan query false +MODIFIER-READS
-   plan PLAN-LATER @ MATCH nullable
-      none OF false ENDOF
-      some OF LATER-FENCE @ 0= ENDOF
-   ;MATCH l plan TOP-LEVEL = and if plan ONCE-READS then
-   plan state cell NODE-B@ +PROJECTION-READS ;
+   plan STAND-FENCED? l plan TOP-LEVEL = and if plan ONCE-READS then ;
+
+\ Marks what a SELECT level's expressions after its cell read, the last first.
+: +LATER-CELLS ( ^plan ^level -- )
+   {: plan l:^ :}
+   l LEVEL-KIND @ EDGE-SELECT EDGE-EQ 0= if exit then
+   l LEVEL-CELL @ {: cell:n :}
+   cell 0<> if plan plan TREE cell NODE-B@ +PROJECTION-READS then ;
+
+\ Marks what a query reads after the pattern compiling.
+: +QUERY-READS ( ^plan ^level -- )
+   {: plan l:^ :} plan l +QUERY-HEAD  plan l +LATER-CELLS ;
 
 \ Marks, on fresh marks, sub-SELECT level s's reads: each projected name
-\ counted once and read where around holds; then the query's own reads.
+\ counted once and read where around holds; then the query's +QUERY-HEAD.
 : +SUBQUERY-READS ( ^plan n ^VEC:vector<bool> -- )
    {: plan s:n around:^ :}
    plan TREE {: state :}
@@ -553,10 +607,10 @@ private
    plan PLAN-LEVELS @ s VEC:AT {: l:^ :}
    0 state l LEVEL-NODE @ QUERY-NAMES begin dup 0<> while
       {: j:n list:n :} state state list NODE-A@ NODE-VALUE@ {: k:n :}
-      around j VEC:AT @ if 1 m MARKS-NAMES @ k + c! then
-      1 m MARKS-COUNTS @ k + c!
+      around j VEC:AT @ if plan m MARKS-NAMES @ 1 0 k MARK! then
+      plan m MARKS-COUNTS @ 1 1 k MARK!
       j 1+ state list NODE-B@
-   repeat 2drop  plan l +QUERY-READS ;
+   repeat 2drop  plan l +QUERY-HEAD ;
 
 \ Whether a level of the kind stops the scan for those around it: a marker of
 \ what a CTE point there has already met, or a subquery's frame.
@@ -585,7 +639,8 @@ private
    late VEC:COUNT 0 ?do plan late i VEC:AT @ +ITEM-READS loop ;
 
 \ Marks what the scan's last level, no sub-SELECT's, reads: steps their ends, a
-\ MINUS the items before it, the statement what joins after slicing, its reads.
+\ MINUS the items before it, the statement what joins after slicing, its
+\ +QUERY-HEAD.
 : +BASE-READS ( ^plan n -- )
    {: plan low:n :}
    plan PLAN-LEVELS @ {: ls:^ :}
@@ -598,7 +653,7 @@ private
       steps OF plan l LEVEL-NODE @ +ENDS-READ ENDOF
       select OF
          plan l LEVEL-NODE @ +NAMES-READ
-         plan plan PLAN-AFTER-SLICE @ +AFTER-SLICE-READS plan l +QUERY-READS
+         plan plan PLAN-AFTER-SLICE @ +AFTER-SLICE-READS plan l +QUERY-HEAD
       ENDOF
    ;MATCH ;
 
@@ -652,6 +707,7 @@ private
    plan PLAN-MARKS @ {: was:^ :}
    sub if plan base plan base RECURSE plan NEW-MARKS +SUBQUERY-READS
    else plan NEW-MARKS plan base +BASE-READS then
+   plan plan PLAN-LEVELS @ base VEC:AT +LATER-CELLS
    plan base s +SPAN-READS
    plan PLAN-MARKS @ {: m:^ :}
    plan PLAN-LEVELS @ s VEC:AT {: l:^ :}
@@ -669,13 +725,18 @@ private
    around NULLABLE:SOME l LEVEL-AROUND !
    was plan PLAN-MARKS !  work mark ARENA:CUT  around ;
 
-\ Marks what the scan's last level reads, a sub-SELECT's from what the frame
-\ around reads of its names.
-: +LOW-READS ( ^plan n -- )
+\ Marks what the scan's last level reads but a SELECT's later expressions, a
+\ sub-SELECT's from what the frame around reads of its names.
+: +LOW-HEAD ( ^plan n -- )
    {: plan low:n :}
    low 0 > plan PLAN-LEVELS @ low VEC:AT LEVEL-KIND @ EDGE-SELECT EDGE-EQ and if
       plan low plan low AROUND-NAMES +SUBQUERY-READS exit
    then plan low +BASE-READS ;
+
+\ Marks what the scan's last level reads.
+: +LOW-READS ( ^plan n -- )
+   {: plan low:n :}
+   plan low +LOW-HEAD  plan plan PLAN-LEVELS @ low VEC:AT +LATER-CELLS ;
 
 \ The levels below a group that is a table of the group under it read its
 \ columns.
@@ -695,14 +756,19 @@ private
    at low < at under > or if false exit then
    lm LOWER-MARKS-SET-ASIDE @ plan PLAN-AFTER-SLICE @ VEC:COUNT = ;
 
-\ Keeps the plan's marks as the lower marks of the levels up to under in
-\ role, made at the first keep.
-: KEEP-LOWER ( ^plan ^nullable<lower-marks> n -- )
-   {: plan role:^ under:n :}
+\ The lower marks in role, made at the first ask.
+: ROLE-MARKS ( ^plan ^nullable<lower-marks> -- ^lower-marks )
+   {: plan role:^ :}
    role @ MATCH nullable
       none OF plan NEW-LOWER-MARKS dup NULLABLE:SOME role ! ENDOF
       some OF ENDOF
-   ;MATCH {: lm:^ :}
+   ;MATCH ;
+
+\ Keeps the plan's marks as the lower marks of the levels up to under in
+\ role.
+: KEEP-LOWER ( ^plan ^nullable<lower-marks> n -- )
+   {: plan role:^ under:n :}
+   plan role ROLE-MARKS {: lm:^ :}
    lm LOWER-MARKS-MARKS @ {: kept:^ :}
    lm LOWER-MARKS-BLANKS @ {: bs:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: vars:n :}
@@ -728,67 +794,59 @@ private
    ;MATCH {: u:^ :}
    base u UNDO-BASE !  u ;
 
-\ Logs each byte in which tracked marks differ from the scan's, then takes the
-\ scan's.
-: CATCH-UP ( ^plan ^lower-marks ^undo -- )
+\ Makes tracked marks lm the plan's, each change to them logged in u; gives
+\ the plan's marks, which equal them, for UNTRACK.
+: TRACK ( ^plan ^lower-marks ^undo -- ^marks )
    {: plan lm:^ u:^ :}
-   plan PLAN-MARKS @ {: m:^ :}  lm LOWER-MARKS-MARKS @ {: kept:^ :}
-   u UNDO-OLD @ {: old:^ :}  plan TREE VAR-COUNT 1+ {: names:n :}
-   3 0 ?do
-      i {: arr:n :}
-      arr 0= if m MARKS-NAMES @ kept MARKS-NAMES @ names else
-         arr 1 = if m MARKS-COUNTS @ kept MARKS-COUNTS @ names else
-            m MARKS-BLANKS @ kept MARKS-BLANKS @
-            lm LOWER-MARKS-BLANKS @ VEC:COUNT
-         then
-      then {: a:^ b:^ len:n :}
-      0 begin dup len < while {: k:n :}
-         k 1 cells + len <= if
-            a k + CELL-VIEW @ b k + CELL-VIEW @ =
-         else false then
-         if k 1 cells + else
-            a k + c@ {: now:n :}  b k + c@ {: was:n :}
-            now was <> if
-               k 16 * arr 4 * + was + >U32 old VEC:PUSH !  now >U8 b k + c!
-            then k 1+
-         then
-      repeat drop
-   loop
-   m MARKS-ALL @ kept MARKS-ALL @ xor if
-      kept MARKS-ALL @ if 13 else 12 then >U32 old VEC:PUSH !
-      m MARKS-ALL @ kept MARKS-ALL !
-   then ;
+   lm LOWER-MARKS-MARKS @ {: kept:^ :}
+   kept plan PLAN-TRACKED !  u plan PLAN-UNDO !
+   plan PLAN-MARKS @  kept plan PLAN-MARKS ! ;
 
-\ +GRAPH-LEVELS with each level carried: a GRAPH's variable is read on its
-\ own level, before that level's changes are logged.
-: +CARRY-GRAPHS ( ^plan ^lower-marks ^undo nullable<graph-var> n n -- n )
-   {: plan lm:^ u:^ around low:n top:n :}
+\ Ends tracking: marks m become the plan's again and take lm's bytes that u
+\ logged from entry start on, the only ones that changed.
+: UNTRACK ( ^plan ^lower-marks ^undo ^marks n -- )
+   {: plan lm:^ u:^ m:^ start:n :}
+   NULL-PTR plan PLAN-TRACKED !  m plan PLAN-MARKS !
+   lm LOWER-MARKS-MARKS @ {: kept:^ :}
+   kept MARKS-ALL @ m MARKS-ALL !
+   u UNDO-OLD @ {: old:^ :}
+   old VEC:COUNT start ?do
+      old i VEC:AT @ {: e:n :}
+      e 2 rshift 3 and 3 <> if
+         kept e ENTRY-BYTE c@ m e ENTRY-BYTE c!
+      then
+   loop ;
+
+\ +GRAPH-LEVELS with each level a step: a GRAPH's variable is read in its own
+\ level's step.
+: +CARRY-GRAPHS ( ^plan ^undo nullable<graph-var> n n -- n )
+   {: plan u:^ around low:n top:n :}
    around MATCH nullable none OF low 1+ exit ENDOF some OF ENDOF ;MATCH
    {: x:^ :}
-   plan lm u x GRAPH-VAR-UNDER @ low top RECURSE {: from:n :}
+   plan u x GRAPH-VAR-UNDER @ low top RECURSE {: from:n :}
    x GRAPH-VAR-LEVEL @ {: k:n :}
    k low > k top < and 0= if from exit then
    k 1+ from ?do
       u UNDO-OLD @ VEC:COUNT >U32 u UNDO-TOPS @ VEC:PUSH !
       plan i false NULL-PTR +LEVEL-READS
-      i k < if plan lm u CATCH-UP then
    loop
-   plan x GRAPH-VAR-NODE @ +TERM-READ  plan lm u CATCH-UP  k 1+ ;
+   plan x GRAPH-VAR-NODE @ +TERM-READ  k 1+ ;
 
 \ Carries tracked marks up to level top: walks the levels above theirs
-\ into the scan's marks, logging what each changes in them.
+\ into them, each level a step.
 : CARRY ( ^plan ^lower-marks ^undo n -- )
    {: plan lm:^ u:^ top:n :}
    lm LOWER-MARKS-BLANKS @ {: bs:^ :}
    bs plan PLAN-VARIABLES @ VEC:COUNT VEC:RESIZE
    bs 0 VEC:AT lm LOWER-MARKS-MARKS @ MARKS-BLANKS !
-   plan lm u plan PLAN-GRAPHS @ lm LOWER-MARKS-UNDER @ top 1+
+   u UNDO-OLD @ VEC:COUNT {: start:n :}  plan lm u TRACK {: m:^ :}
+   plan u plan PLAN-GRAPHS @ lm LOWER-MARKS-UNDER @ top 1+
    +CARRY-GRAPHS {: from:n :}
    top 1+ from ?do
       u UNDO-OLD @ VEC:COUNT >U32 u UNDO-TOPS @ VEC:PUSH !
-      plan i false NULL-PTR +LEVEL-READS  plan lm u CATCH-UP
+      plan i false NULL-PTR +LEVEL-READS
    loop
-   top lm LOWER-MARKS-UNDER ! ;
+   plan lm u m start UNTRACK  top lm LOWER-MARKS-UNDER ! ;
 
 \ The level a hit on the plan's lower marks at level at walks on from: at, or
 \ the one below under's items group, the marks carried there and tracked.
@@ -850,6 +908,80 @@ private
    then
    plan plan PLAN-UPPER under KEEP-LOWER ;
 
+\ Keeps the plan's marks, SELECT level l's +LOW-HEAD, as the select marks,
+\ then carries them over the expressions after l's cell, the last first,
+\ logging each one's changes as a step.
+: KEEP-SELECT ( ^plan ^level -- )
+   {: plan l:^ :}
+   plan plan PLAN-SELECT 0 KEEP-LOWER
+   plan plan PLAN-SELECT ROLE-MARKS {: lm:^ :}
+   plan lm 0 NEW-UNDO {: u:^ :}
+   plan lm u TRACK {: m:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan plan TREE l LEVEL-CELL @ NODE-B@ LIST-CELLS {: cells:^ :}
+   u UNDO-TOPS @ cells VEC:COUNT VEC:RESERVE
+   cells VEC:COUNT 0 ?do
+      u UNDO-OLD @ VEC:COUNT >U32 u UNDO-TOPS @ VEC:PUSH !
+      plan cells cells VEC:COUNT 1- i - VEC:AT @ +CELL-READS
+   loop
+   plan lm u m 0 UNTRACK
+   cells VEC:COUNT lm LOWER-MARKS-UNDER !  work mark ARENA:CUT
+   l LEVEL-CELL @ plan PLAN-SELECT-CELL !
+   plan PLAN-FRAME @ plan PLAN-SELECT-FRAME !
+   plan STAND-FENCED? plan PLAN-SELECT-ONCE ! ;
+
+\ How many cells on from list cell a cell b lies, at most most, else -1.
+: CELLS-TO ( ^syntax n n n -- n )
+   {: state a:n b:n most:n :}
+   a most 1+ 0 ?do
+      dup b = if drop i unloop exit then
+      state swap NODE-B@
+   loop drop -1 ;
+
+\ Whether the select marks hold for SELECT level l at its cell: kept for its
+\ frame at a cell at or before it, with STAND-FENCED? and the set-aside count
+\ as then. If so they step back to the cell and the plan's marks become theirs.
+: SELECT-KEPT? ( ^plan ^level -- bool )
+   {: plan l:^ :}
+   plan PLAN-SELECT @ MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: lm:^ :}
+   plan PLAN-SELECT-FRAME @ plan PLAN-FRAME @ <> if false exit then
+   plan PLAN-SELECT-ONCE @ plan STAND-FENCED? xor if false exit then
+   lm LOWER-MARKS-SET-ASIDE @ plan PLAN-AFTER-SLICE @ VEC:COUNT <>
+   if false exit then
+   lm LOWER-MARKS-UNDER @ {: held:n :}
+   plan TREE plan PLAN-SELECT-CELL @ l LEVEL-CELL @ held CELLS-TO {: on:n :}
+   on 0< if false exit then
+   on 0 > if
+      lm LOWER-MARKS-UNDO @ MATCH nullable
+         none OF ENDOF
+         some OF lm swap held on - UNDO-TO ENDOF
+      ;MATCH
+   then
+   l LEVEL-CELL @ plan PLAN-SELECT-CELL !
+   plan lm LOWER-MARKS-MARKS @ plan PLAN-MARKS @
+   lm LOWER-MARKS-BLANKS @ VEC:COUNT COPY-MARKS  true ;
+
+\ Whether a LATER count leaves reads in FILTERs uncounted.
+: UNCOUNTED? ( ^plan -- bool )
+   PLAN-LATER @ MATCH nullable
+      none OF false ENDOF
+      some OF LATER-UNCOUNTED @ NULLABLE:SOME? ENDOF
+   ;MATCH ;
+
+\ Marks what level low, the top, reads: a SELECT's at a cell from its select
+\ marks where they hold, else by a walk that keeps them.
+: TOP-NEEDED ( ^plan n -- )
+   {: plan low:n :}
+   plan NEW-MARKS
+   plan PLAN-LEVELS @ low VEC:AT {: l:^ :}
+   l LEVEL-KIND @ EDGE-SELECT EDGE-EQ l LEVEL-CELL @ 0<> and
+   plan UNCOUNTED? 0= and 0= if plan low +LOW-READS exit then
+   plan l SELECT-KEPT? if exit then
+   plan low +LOW-HEAD  plan l KEEP-SELECT ;
+
 \ Marks what is read once the item, NULL-PTR for an Extend step, has
 \ folded: the levels down to the scan's last, outermost first.
 : NEEDED ( ^plan ^item -- )
@@ -857,7 +989,7 @@ private
    plan PLAN-LEVELS @ {: ls:^ :}
    ls VEC:COUNT 1- {: top:n :}
    plan top STOP-LEVEL {: low:n :}
-   low top = if plan NEW-MARKS plan low +LOW-READS exit then
+   low top = if plan low TOP-NEEDED exit then
    ls top ITEMS-LEVEL 1- {: under:n :}
    plan low under LOWER-NEEDED  plan under top +SPAN-READS
    plan +FENCE  plan top true it +LEVEL-READS ;
