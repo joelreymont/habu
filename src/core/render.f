@@ -521,11 +521,15 @@ variable RROWS-QB   0 RROWS-QB !   variable RROWS-QN   0 RROWS-QN !
 : HIT-AT ( n -- n ) RHIT-BASE @ RHIT-N @ HIT-IN ;
 \ The hits of RHIT entry k, 0 for none.
 : HITS-OF ( n -- n ) dup 0 < IF drop 0 EXIT THEN RHIT cell+ @ ;
-\ Whether q, or a quotation with q's block, is in RLQ from k below n: a join's
-\ copy keeps its original's block and tails, so the two show one quotation's rows.
+\ The quotation own copy q was first copied from (Q-ORIGIN), q when it is none.
+: Q-FIRST ( n -- n ) BEGIN dup Q-ORIGIN dup 0 <> WHILE nip REPEAT drop ;
+\ Whether q, or a quotation whose first original has the block q's has, is in RLQ
+\ from k below n: a copy keeps its original's tails, though an own copy may take a
+\ block of its own, so the two show one quotation's rows.
 : QUOT-IN? ( n n n -- bool ) {: q:n k:n n:n :}
+   q Q-FIRST Q>BLOCK {: b:n :}
    k BEGIN dup n < WHILE
-      dup RLQ @ Q>BLOCK q Q>BLOCK = IF drop RES-TRUE EXIT THEN
+      dup RLQ @ Q-FIRST Q>BLOCK b = IF drop RES-TRUE EXIT THEN
       1 +
    REPEAT drop RES-FALSE ;
 
