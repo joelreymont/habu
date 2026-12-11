@@ -675,17 +675,22 @@ variable CRS-THROW
    C-CRASH-MARK>R9  10 FOREIGN-MARK LIT64,  9 10 CMP,  C-EQ CRS-SKIP LABEL@ BCOND,
    run LBL, ;
 
-\ The thread resumes at a throw entry as if the faulting instruction had
-\ opened a frame record and called it: the saved sp drops the record of the
-\ saved fp and lr, fp is that record and lr the faulting pc + 4, so a walk
-\ names the faulting word, then the caller its own lr or record holds. A
-\ fetch's (pc = x25, the fault address) is left alone: lr is its jumping
-\ call's return already. A store that faults is case 0's: the stack had no
-\ room. Clobbers x9..x11.
+\ Branch to the label when gettimeofday cannot write the 16 bytes below the
+\ interrupted sp. Writes x0, x2, x9 and SYS,'s registers; keeps macOS's x1.
+: C-CRASH-NO-ROOM ( label -- ) {: none:label :}
+   SP SP 16 SUBI,  1 SP 0 STR,
+   C-CRASH-SP>R9  0 9 16 SUBI,  1 0 MOVZ,  2 0 MOVZ,
+   NR-GETTIMEOFDAY SYS,
+   1 SP 0 LDR,  SP SP 16 ADDI,                   \ ADD, not ADDS: the flags are the call's
+   C-CS none BCOND, ;
+
+\ Leaves the saved sp a record of the saved fp and lr, fp it and lr pc + 4, as
+\ a call would; a fetch or no room gets none. Clobbers x9..x11 and NO-ROOM's.
 : C-CRASH-CALLED ( -- )
    LBL {: fetch:label :}
    C-CRASH-PC>R9  9 25 CMP,  C-EQ fetch BCOND,
-   9 9 4 ADDI,
+   fetch C-CRASH-NO-ROOM
+   C-CRASH-PC>R9  9 9 4 ADDI,
    HB-TARGET-LINUX? IF
       10 21 LINUX-MCTX-FP-OFF LDR,  11 21 LINUX-MCTX-LR-OFF LDR,
       9 21 LINUX-MCTX-LR-OFF STR,  9 21 LINUX-MCTX-SP-OFF LDR,

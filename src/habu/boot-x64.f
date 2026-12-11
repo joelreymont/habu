@@ -150,6 +150,9 @@ public
 \ X64KERNEL:CONTROL, binds it to a THROW,.
 variable LFAULTREC
 
+\ The length of a throw entry's record opening, push rbp then mov rbp, rsp.
+4 constant ENTRY-OPEN-BYTES
+
 private
 
 \ The persistent breakpoints' trampolines, int3 at the live code's start, their

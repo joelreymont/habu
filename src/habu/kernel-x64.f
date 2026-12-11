@@ -1905,6 +1905,15 @@ variable TEXT-ARM-CELL
    RECORD-OPEN,  ROW$ TASK-GUARD,
    RAX DATA-REG rot MOV-LOAD,  RECORD-CLOSE,  RAX JMP-REG, ;
 
+\ The crash handler may resume a thread past the opening, so its length is
+\ X64BOOT:ENTRY-OPEN-BYTES.
+: ENTRY-OPEN, ( -- )
+   X64CODE:ASM-LEN  RECORD-OPEN,  X64CODE:ASM-LEN swap -
+   X64BOOT:ENTRY-OPEN-BYTES <> if
+      s" x64kernel: a throw entry's record opening is not ENTRY-OPEN-BYTES long"
+      EXIT-STATUS:INTERNAL die
+   then ;
+
 \ An access below the data stack faults before touching a cell. Empty the
 \ stack before throwing; a catch restores its own cursor. The crash handler
 \ resumes a faulting thread at the fault entry with the code in rax. At
@@ -1914,10 +1923,10 @@ variable TEXT-ARM-CELL
    X64BOOT:LFAULTREC @ >LABEL X64CODE:LBL {: fault:label end:label :}
    s" (FLOORREC)" FLOORREC-LBL LABEL>N fault LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    s" (LFAULTREC)" fault LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
-   FLOORREC-LBL X64CODE:LBL,  RECORD-OPEN,
+   FLOORREC-LBL X64CODE:LBL,  ENTRY-OPEN,
    DSP DATA-REG STACK-ABI:BASE-CELL MOV-LOAD,
    RAX -9851 IMM64,  THROW,                      \ E-UNDERFLOW
-   fault X64CODE:LBL,  RECORD-OPEN,  THROW,
+   fault X64CODE:LBL,  ENTRY-OPEN,  THROW,
    end X64CODE:LBL, ;
 
 public

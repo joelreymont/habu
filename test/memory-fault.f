@@ -161,6 +161,22 @@ private
    s" a jump to an address holding no code" s" a jump near the machine sp" GE-EXPECT-ERR-HAS
    s" PASS: a jump near the machine sp throws 110" type cr ;
 
+\ Loads at the machine stack's end, under a limit above the depth in use (macOS
+\ rejects a lower one): one read finds no room; each catch that returns prints a c.
+: STACK-END ( -- )
+   s" loads at the machine stack's end" {: label:str :}
+   GE-SRC-RESET
+   s" require src/lib/os-limit.f" GE-SRC-LINE
+   S\" : R ( n -- n ) [: NULL-PTR BYTE-VIEW c@ drop ;] catch drop  s\" c\" type  1+ recurse 1- ;" GE-SRC-LINE
+   s" 262144 OS-LIMIT:STACK OS-LIMIT:GET nip OS-LIMIT:STACK OS-LIMIT:SET" GE-SRC-LINE
+   s" 0 R" GE-SRC-LINE
+   RUN-BUF
+   102 label GE-EXPECT-RC
+   s" the machine stack ran past its bounds" label GE-EXPECT-ERR-HAS
+   GT-ERR$ s" error[E-MEMORY-FAULT]" STR:COUNT-SUB {: faults:n :}
+   faults 0=  GT-OUT$ STR:LEN faults <>  or if label GE-FAIL then
+   s" PASS: a load at the machine stack's end throws 110" type cr ;
+
 \ An execution token that is no canonical address: x86-64 raises a #GP at the
 \ call, with no fault address, and the record still names the jump's target.
 : FAR-JUMP ( -- )
@@ -197,6 +213,8 @@ FOREIGN-JUMP
 WILD-JUMP
 CATCH-JUMP
 STACK-JUMP
+\ Windows has no stack limit to cut.
+HB-TARGET-WINDOWS? 0= [if] STACK-END [then]
 FAR-JUMP
 \ Windows has no debug breakpoints yet.
 HB-TARGET-WINDOWS? 0= [if] TRAP-FAULT [then]

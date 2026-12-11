@@ -37,6 +37,9 @@ UC-GREGS 16 CELL * + constant UC-RIP
 \ A vectored handler runs on the faulting stack: no signal stack to test.
 : ON-SIGNAL-STACK, ( label -- ) drop ;
 
+\ A vectored handler runs below the saved rsp, so the 16 bytes there are mapped.
+: NO-ROOM, ( label -- ) drop ;
+
 \ The Win64 callee-saved registers the handler uses; WIN-CALL, aligns rsp for
 \ each call the rows make.
 : FRAME-PUSH, ( -- )
