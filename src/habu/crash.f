@@ -675,18 +675,45 @@ variable CRS-THROW
    C-CRASH-MARK>R9  10 FOREIGN-MARK LIT64,  9 10 CMP,  C-EQ CRS-SKIP LABEL@ BCOND,
    run LBL, ;
 
+\ The thread resumes at a throw entry as if the faulting instruction had
+\ opened a frame record and called it: the saved sp drops the record of the
+\ saved fp and lr, fp is that record and lr the faulting pc + 4, so a walk
+\ names the faulting word, then the caller its own lr or record holds. A
+\ fetch's (pc = x25, the fault address) is left alone: lr is its jumping
+\ call's return already. A store that faults is case 0's: the stack had no
+\ room. Clobbers x9..x11.
+: C-CRASH-CALLED ( -- )
+   LBL {: fetch:label :}
+   C-CRASH-PC>R9  9 25 CMP,  C-EQ fetch BCOND,
+   9 9 4 ADDI,
+   HB-TARGET-LINUX? IF
+      10 21 LINUX-MCTX-FP-OFF LDR,  11 21 LINUX-MCTX-LR-OFF LDR,
+      9 21 LINUX-MCTX-LR-OFF STR,  9 21 LINUX-MCTX-SP-OFF LDR,
+   ELSE
+      10 21 MACOS-MCTX-FP-OFF LDR,  11 21 MACOS-MCTX-LR-OFF LDR,
+      9 21 MACOS-MCTX-LR-OFF STR,  9 21 MACOS-MCTX-SP-OFF LDR,
+   THEN
+   9 9 16 SUBI,  10 9 0 STR,  11 9 8 STR,
+   HB-TARGET-LINUX? IF
+      9 21 LINUX-MCTX-SP-OFF STR,  9 21 LINUX-MCTX-FP-OFF STR,
+   ELSE
+      9 21 MACOS-MCTX-SP-OFF STR,  9 21 MACOS-MCTX-FP-OFF STR,
+   THEN
+   fetch LBL, ;
+
 \ Case 4: a word reached below the data stack's base -- `dup` on an empty
 \ stack, `1 ' W execute` handing a two-cell word one cell, a closed text's xt
 \ reaching under its floor. The thread resumes at FLOORREC-CELL's entry, the
-\ underdepth throw. A zero entry and a sigreturn that comes back take the named
-\ data exit emitted right after this.
+\ underdepth throw, as C-CRASH-CALLED leaves it. A zero entry and a sigreturn
+\ that comes back take the named data exit emitted right after this.
 : C-CRASH-DATA-RECOVER ( -- )
    CRS-DATA-LOW-H LABEL@ LBL,
    14 24 FLOORREC-CELL LDR,  14 CRS-DATA-H LABEL@ CBZ,
-   C-CRASH-RESUME ;
+   C-CRASH-CALLED  C-CRASH-RESUME ;
 
 \ Case 6, x24 = DATA and x25 = the fault address: set the mark, write the
-\ record, store the code in the saved x9 and resume at the fault entry. x26
+\ record, store the code in the saved x9 and resume at the fault entry as
+\ C-CRASH-CALLED leaves it. x26
 \ keeps macOS's infostyle across the write, and the record keeps x5, its token.
 : C-CRASH-THROW ( -- )
    LBL LBL LBL LBL {: rw:label jump:label put:label own:label :}
@@ -714,6 +741,7 @@ variable CRS-THROW
    ELSE
       10 21 SS-OFF 9 8 * + STR,
    THEN
+   C-CRASH-CALLED
    14 LFAULTREC LABEL@ ADR,
    HB-TARGET-LINUX? 0= IF 1 26 0 ADDI, THEN
    C-CRASH-RESUME ;
