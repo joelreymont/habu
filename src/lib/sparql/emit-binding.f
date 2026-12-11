@@ -1101,6 +1101,9 @@ private
    j LATE-JOIN-DIGEST @ h <> if false exit then
    plan PLAN-CURSORS @ j LATE-JOIN-TEXT @ t REL= ;
 
+\ Past 4 late joins an index costs least, measured at 8 to 192 of them.
+4 constant LATE-SCAN-MOST
+
 \ The plan's late join of the join text t, made with t at its first ask.
 : LATE-JOIN-OF ( ^plan ^rel -- ^late-join )
    {: plan t:^ :}
@@ -1111,8 +1114,10 @@ private
    at 0<> if lates at LATE-OF exit then
    plan PLAN-STATEMENT @ t h NEW-LATE-JOIN {: lj:^ :}
    lj lates VEC:PUSH !
-   plan PLAN-LATE-INDEX plan PLAN-STATEMENT @ TEXTS-AL @ lates VEC:COUNT h
-   [: lates swap LATE-OF LATE-JOIN-DIGEST @ ;] +INDEXED lj ;
+   lates VEC:COUNT LATE-SCAN-MOST > if
+      plan PLAN-LATE-INDEX plan PLAN-STATEMENT @ TEXTS-AL @ lates VEC:COUNT h
+      [: lates swap LATE-OF LATE-JOIN-DIGEST @ ;] INDEX-NEWEST
+   then lj ;
 
 \ Files in j under key e the late join of k's `lookup` aliased a, with `AND
 \ a.c IS NOT NULL` where c is not empty, linked into j's FROM where it stands;
@@ -2009,15 +2014,19 @@ private
    e MERGED-RIGHT @ o BINDING-SQL @ = and
    e MERGED-RIGHT-SHAPE @ o BINDING-SHAPE @ = and ;
 
-\ Keeps the plan's first n merges: no index where it keeps none, else the
-\ dropped ones' slots emptied newest first, as if never indexed.
+\ Past 4 merges an index costs least, measured at 8 to 96 of them.
+4 constant MERGE-SCAN-MOST
+
+\ Keeps the plan's first n merges: no index where it keeps MERGE-SCAN-MOST
+\ or fewer, else the dropped ones' slots emptied newest first, as if never
+\ indexed.
 : CUT-MERGES ( ^plan n -- )
    {: plan n:n :}
    plan PLAN-MERGES @ {: ms:^ :} plan PLAN-MERGE-INDEX {: cell:^ :}
    cell @ MATCH nullable
       none OF ENDOF
       some OF {: x:^ :}
-         n 0= if
+         n MERGE-SCAN-MOST <= if
             x VEC:DELETE NULLABLE:NONE cell !
          else
             ms VEC:COUNT begin dup n > while {: k:n :}
@@ -2047,8 +2056,10 @@ private
    b BINDING-VAR @ e MERGED-VAR !
    b BINDING-SQL @ e MERGED-LEFT ! b BINDING-SHAPE @ e MERGED-LEFT-SHAPE !
    o BINDING-SQL @ e MERGED-RIGHT ! o BINDING-SHAPE @ e MERGED-RIGHT-SHAPE !
-   plan PLAN-MERGE-INDEX ms VEC:ALLOCATOR ms VEC:COUNT h
-   [: ms swap ENTRY-DIGEST ;] INDEX-NEWEST
+   ms VEC:COUNT MERGE-SCAN-MOST > if
+      plan PLAN-MERGE-INDEX ms VEC:ALLOCATOR ms VEC:COUNT h
+      [: ms swap ENTRY-DIGEST ;] INDEX-NEWEST
+   then
    plan [: plan b o COALESCED-COPY e MERGED-BINDING ! ;] IN-STATEMENT
    e MERGED-BINDING @ ;
 

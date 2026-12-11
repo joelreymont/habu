@@ -965,6 +965,9 @@ private
    al 0 [type] u32 VEC:NEW x READ-INDEX-PLACES !
    x NULLABLE:SOME plan PLAN-READ-INDEX !  x ;
 
+\ Past 6 spans an index costs least, measured at 2 to 97 of them.
+6 constant SPAN-SCAN-MOST
+
 \ Numbers afresh the reads at and below FILTERs fs, then the sub-SELECTs'
 \ parts they meet, and sorts the numbers by slot.
 : INDEX-READS ( ^plan ^VEC:vector<n> -- )
@@ -993,6 +996,9 @@ private
       starts slots i VEC:AT @ 1+ VEC:AT {: c:^ :}
       i >U32 places c @ VEC:AT !  c @ 1+ >U32 c !
    loop work mark ARENA:CUT
+   spans VEC:COUNT SPAN-SCAN-MOST <= if
+      x READ-INDEX-BY-NODE UNINDEX exit
+   then
    x READ-INDEX-BY-NODE plan SYNTAX-AL spans VEC:COUNT
    [: spans swap 1- VEC:AT FILTER-SPAN-NODE @ ;] REINDEX ;
 

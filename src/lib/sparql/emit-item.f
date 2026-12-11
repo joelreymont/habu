@@ -1949,6 +1949,9 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop ;
 
+\ Past 4 groups an index costs least, measured at 8 to 64 of them.
+4 constant GATHERED-SCAN-MOST
+
 \ The group's +GROUP-VALUES, made at its first ask: MERGED? tests PLAN-OPTIONAL
 \ against it, equal at each ask or none, as +JOINED-VALUES stops at an OPTIONAL.
 : GATHERED@ ( ^plan n -- nullable<VEC:vector<n>> )
@@ -1972,8 +1975,10 @@ STRUCTURE leaf DERIVE addr
    work mark ARENA:CUT
    all VEC:PUSH {: g:^ :}
    group g GATHERED-GROUP !  vs g GATHERED-VALUES !
-   plan PLAN-GATHERED-INDEX plan SYNTAX-AL all VEC:COUNT group
-   [: all swap 1- VEC:AT GATHERED-GROUP @ ;] +INDEXED vs ;
+   all VEC:COUNT GATHERED-SCAN-MOST > if
+      plan PLAN-GATHERED-INDEX plan SYNTAX-AL all VEC:COUNT group
+      [: all swap 1- VEC:AT GATHERED-GROUP @ ;] INDEX-NEWEST
+   then vs ;
 
 : +LEVEL-VALUES ( ^plan ^level ^VEC:vector<n> -- )
    {: plan o:^ vs:^ :}

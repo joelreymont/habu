@@ -206,7 +206,7 @@ STRUCTURE condition DERIVE addr
 ;STRUCTURE
 
 \ A WHERE or ON. An index holds entry numbers, from 1, by digest, and is
-\ none to SCAN-MOST entries.
+\ none while a scan of the entries costs less.
 STRUCTURE clause DERIVE addr
    FIELD conditions ^VEC:vector<condition>  \ oldest first
    FIELD index nullable<VEC:vector<u32>>  \ its conditions'
@@ -1033,7 +1033,7 @@ STRUCTURE plan DERIVE addr
    FIELD writer ^JSON:writer
    FIELD datatype-members ^VEC:vector<datatype-member>  \ one per datatype met
    \ One per group whose VALUES were asked, none before the first, and their
-   \ index by group node, none up to SCAN-MOST.
+   \ index by group node, none while a scan costs less.
    FIELD gathered nullable<VEC:vector<gathered>>
    FIELD gathered-index nullable<VEC:vector<u32>>
    \ By variable, the stamp of the LINKED-END pass that last marked it.
@@ -1074,8 +1074,8 @@ STRUCTURE plan DERIVE addr
    \ those that share a row, which follow the first of them.
    FIELD after-slice ^VEC:vector<^item>
    \ The `lookup` joins' late joins, one per text, and their index by the
-   \ text's digest, none up to SCAN-MOST; by the statement's allocator, as
-   \ they outlive a region.
+   \ text's digest, none while a scan costs less; by the statement's
+   \ allocator, as they outlive a region.
    FIELD late-joins ^VEC:vector<^late-join>
    FIELD late-index nullable<VEC:vector<u32>>
    \ The OPTIONALs' own `lookup` joins, none until the first; by the
@@ -1460,19 +1460,21 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : CONDITION-OF ( ^clause n -- ^condition )
    1- swap CLAUSE-CONDITIONS @ swap VEC:AT ;
 
-\ Past this many entries an index finds one faster than a scan of them
-\ does.
-32 constant SCAN-MOST
-
 \ Puts entry k, whose digest is h, in the index.
 : INDEX-ENTRY ( ^VEC:vector<u32> n n -- )
    {: x:^ k:n h:n :} k >U32 x x h EMPTY-SLOT VEC:AT ! ;
+
+\ Deletes the cell's index, leaving none.
+: UNINDEX ( ^nullable<VEC:vector<u32>> -- )
+   {: cell:^ :}
+   cell @ MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH
+   NULLABLE:NONE cell ! ;
 
 \ Replaces the cell's index by one of al that holds entries 1 to k; digest
 \ answers entry j's digest, whose low bits place it.
 : REINDEX ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n [ n -- n ] -- )
    {: cell:^ al:^ k:n digest :}
-   cell @ MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH
+   cell UNINDEX
    1 begin dup k 2 * <= while 2 * repeat {: size:n :}
    al size [type] u32 VEC:NEW {: x:^ :} x NULLABLE:SOME cell !
    k 1+ 1 ?do x i i digest execute INDEX-ENTRY loop ;
@@ -1487,11 +1489,6 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
          x k h INDEX-ENTRY
       ENDOF
    ;MATCH ;
-
-: +INDEXED ( ^nullable<VEC:vector<u32>> ^ALLOC:allocator n n [ n -- n ] -- )
-   {: cell:^ al:^ k:n h:n digest :}
-   k SCAN-MOST <= if exit then
-   cell al k h digest INDEX-NEWEST ;
 
 \ An entry of 1 to k with digest h that same answers true for, else 0;
 \ the index, where there is one, holds them.
@@ -1508,6 +1505,9 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
       x swap NEXT-SLOT
    repeat drop drop 0 ;
 
+\ Past 8 conditions an index costs least, measured at 8 to 96 of them.
+8 constant CONDITION-SCAN-MOST
+
 \ Adds the condition, whose digest is h and CONDITION-TERM term, to the
 \ clause.
 : +LISTED ( ^plan ^clause ^rel n bool -- )
@@ -1516,8 +1516,9 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    c a CLAUSE-REL {: k:^ :} h a k RECORDED-DIGEST {: hk:n :}
    v VEC:PUSH {: e:^ :} k e CONDITION-SQL ! hk e CONDITION-DIGEST !
    term e CONDITION-TERM !
+   v VEC:COUNT CONDITION-SCAN-MOST <= if exit then
    c CLAUSE-INDEX c CLAUSE-AL @ v VEC:COUNT hk
-   [: c swap CONDITION-OF CONDITION-DIGEST @ ;] +INDEXED ;
+   [: c swap CONDITION-OF CONDITION-DIGEST @ ;] INDEX-NEWEST ;
 
 \ Whether condition k of the clause has digest h and writes the rel's
 \ text.
@@ -1643,6 +1644,9 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    [: plan c rot COL-OF sql h COL-WRITES? ;] FIND-ENTRY {: k:n :}
    k 0= if NULLABLE:NONE exit then c k COL-OF NULLABLE:SOME ;
 
+\ Past 8 columns an index costs least, measured at 4 to 24 of them.
+8 constant COL-SCAN-MOST
+
 \ The clause's col that writes sql's text, whose digest is h, appended
 \ with neither need nor read where it has none.
 : CLAUSE-COL ( ^plan ^clause ^rel n -- ^col )
@@ -1653,8 +1657,10 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    ;MATCH
    c CLAUSE-COLS @ {: v:^ :}
    v VEC:PUSH {: e:^ :} e c sql CLAUSE-REL h SET-COL
-   c CLAUSE-COL-INDEX c CLAUSE-AL @ v VEC:COUNT h
-   [: c swap COL-OF COL-DIGEST @ ;] +INDEXED e ;
+   v VEC:COUNT COL-SCAN-MOST > if
+      c CLAUSE-COL-INDEX c CLAUSE-AL @ v VEC:COUNT h
+      [: c swap COL-OF COL-DIGEST @ ;] INDEX-NEWEST
+   then e ;
 
 \ Records that a strict condition of the clause reads the column sql,
 \ whose digest is h.
