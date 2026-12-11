@@ -934,6 +934,7 @@ STRUCTURE leaf DERIVE addr
    plan TREE node NODE-A@ {: g:n :}
    plan PLAN-GRAPH @ {: outer:str :}
    plan PLAN-GRAPHS @ {: under :}
+   plan PLAN-GRAPH-STAMP @ {: stamp:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan TREE g VARIABLE? if
       plan WORK-AL [type] graph-var ALLOC:NEW NULLABLE:SOME
@@ -944,6 +945,7 @@ STRUCTURE leaf DERIVE addr
          g gv GRAPH-VAR-NODE ! under gv GRAPH-VAR-UNDER !
          plan PLAN-LEVELS @ VEC:COUNT 1- gv GRAPH-VAR-LEVEL !
          x plan PLAN-GRAPHS !
+         1 plan PLAN-STAMP +! plan PLAN-STAMP @ plan PLAN-GRAPH-STAMP !
       ENDOF
    ;MATCH
    plan PLAN-STORE @ STORE-GRAPHS @ {: firsts:^ :}
@@ -955,6 +957,7 @@ STRUCTURE leaf DERIVE addr
       then
    loop
    outer plan PLAN-GRAPH ! under plan PLAN-GRAPHS !
+   stamp plan PLAN-GRAPH-STAMP !
    work mark ARENA:CUT ;
 
 : AS-IS? ( ^relation -- bool )
@@ -2578,6 +2581,29 @@ STRUCTURE leaf DERIVE addr
       false swap
    endcase l LEVEL-ARMS ! ;
 
+\ Before an arm of a chain: popped upper marks end, so UPPER-ARM after it
+\ revives only those the arm popped.
+: UPPER-START ( ^plan -- )
+   {: plan :}
+   plan PLAN-UPPER @ MATCH nullable
+      none OF ENDOF
+      some OF {: lm:^ :}
+         lm LOWER-MARKS-UNDER @ 0< if -1 lm LOWER-MARKS-UNDER ! then
+      ENDOF
+   ;MATCH ;
+
+\ Between two arms of a chain at level top: upper marks up to top popped in
+\ the arm hold again, as only the GRAPHs around change there.
+: UPPER-ARM ( ^plan -- )
+   {: plan :}
+   plan PLAN-LEVELS @ VEC:COUNT 1- {: top:n :}
+   plan PLAN-UPPER @ MATCH nullable
+      none OF ENDOF
+      some OF {: lm:^ :}
+         lm LOWER-MARKS-UNDER @ -2 top - = if top lm LOWER-MARKS-UNDER ! then
+      ENDOF
+   ;MATCH ;
+
 \ Adds the branches of the chain of UNIONs, or the lone group, at node; it
 \ recurses once per group the parser nests and once for a path's alternatives.
 : +CHAIN ( ^plan ^VEC:vector<relation> n ^VEC:vector<item> bool -- )
@@ -2593,6 +2619,7 @@ STRUCTURE leaf DERIVE addr
       state group tables WHOLE-UNION {: part:n :}
       \ WHOLE-UNION answers a SOLE-UNION?'s UNION, so a group it answers 0
       \ for takes a region of its own.
+      plan UPPER-START
       part 0= if plan branches group given NULLABLE:SOME +REGION-GROUP else
          part plan PLAN-NODE !
          state part NODE-K case
@@ -2607,8 +2634,12 @@ STRUCTURE leaf DERIVE addr
          was plan PLAN-NODE !
       then
       next NEXT-LINK while
+      plan UPPER-ARM
       {: rest node:n :} state node NODE-B@ rest
    repeat 2drop
+   \ A GRAPH arm reading no graph pushes no level to pop the marks revived
+   \ before it.
+   plan PLAN-UPPER @ plan PLAN-LEVELS @ VEC:COUNT LOWER-POPPED
    work mark ARENA:CUT ;
 
 \ A stack of its own: what the group takes from the enclosing region while

@@ -723,11 +723,12 @@ STRUCTURE undo DERIVE addr
 ;STRUCTURE
 
 \ The marks of the levels from the scan's last to under, which hold while
-\ the level above under stands, with no more set aside.
+\ the level above under stands, with no more set aside and the same GRAPHs.
 STRUCTURE lower-marks DERIVE addr
-   FIELD under n  \ -1 once a pop ends them
+   FIELD under n  \ -1 once ended, -2 - under once popped
    FIELD undo nullable<undo>  \ some once tracked: a pop steps them back
    FIELD set-aside n
+   FIELD graph-stamp n
    FIELD marks ^marks  \ its blanks point into blanks
    \ A blank's mark for each variable made when they were found.
    FIELD blanks ^VEC:vector<u8>
@@ -1034,6 +1035,9 @@ STRUCTURE plan DERIVE addr
    FIELD graph str  \ the active graph's text, empty for the default graph
    \ The GRAPHs of a variable around the branch compiling, innermost first.
    FIELD graphs nullable<graph-var>
+   \ Fresh each time graphs gains a GRAPH, whose record a later one's may
+   \ reuse.
+   FIELD graph-stamp n
    FIELD out ^rel
    \ The test node a condition's root reaches through `&&` and `||` alone, 0
    \ outside a condition.
@@ -1122,7 +1126,7 @@ STRUCTURE plan DERIVE addr
    FIELD gathered-index nullable<VEC:vector<u32>>
    \ By variable, the stamp of the LINKED-END pass that last marked it.
    FIELD links ^VEC:vector<n>
-   FIELD stamp n  \ the last stamp NEW-LINKS gave
+   FIELD stamp n  \ the last fresh stamp given
    FIELD empty ^rel  \ shared by every placeholder binding
    \ The condition `false`, with its digest.
    FIELD false ^condition
@@ -1369,7 +1373,8 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    kept MATCH nullable
       none OF ENDOF
       some OF {: lm:^ :}
-         lm LOWER-MARKS-UNDER @ 1+ left >= if -1 lm LOWER-MARKS-UNDER ! then
+         lm LOWER-MARKS-UNDER @ {: at:n :}
+         at 1+ left >= if -2 at - lm LOWER-MARKS-UNDER ! then
       ENDOF
    ;MATCH ;
 

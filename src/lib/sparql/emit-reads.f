@@ -17,16 +17,19 @@
 \ a HAVING becomes and stops being the plan's node only while its query's
 \ level is the top.
 \
-\ The plan's lower marks are plain, ended or tracked; its upper marks plain
-\ or ended. A pop of the level above plain marks ends them. A miss that finds
-\ the lower marks ended with levels to keep above the scan's last, or a hit
-\ on them more than two levels below under with levels to carry, tracks
-\ them: each level then carried into them writes them in place, logging each
-\ byte it changes, and a pop of the level above them steps them back to the
-\ level below the top's items group, where they hold what a fresh walk finds;
-\ a step below where tracking began ends them. A miss on tracked marks tracks
-\ them afresh. A hit nearer under walks on at most two levels, so a nest's
-\ walks stay linear.
+\ The plan's lower marks are plain, ended or tracked; its upper marks plain,
+\ ended or popped. A pop of the level above plain marks ends lower ones and
+\ pops upper ones, noting their level, as does a chain's end for those up to
+\ its level; before a chain's arm popped upper marks end, and between two of
+\ its arms those popped at its level become plain. Marks hold only under the
+\ GRAPHs they were made under. A miss that finds the lower marks ended with
+\ levels to keep above the scan's last, or a hit on them more than two levels
+\ below under with levels to carry, tracks them: each level then carried into
+\ them writes them in place, logging each byte it changes, and a pop of the
+\ level above them steps them back to the level below the top's items group,
+\ where they hold what a fresh walk finds; a step below where tracking began
+\ ends them. A miss on tracked marks tracks them afresh. A hit nearer under
+\ walks on at most two levels, so a nest's walks stay linear.
 \
 \ A sub-SELECT's level stops the scan too, so no scan crosses a frame: what
 \ the frame around reads of its names is found once, by a scan of the levels
@@ -754,6 +757,7 @@ private
    {: plan lm:^ low:n under:n :}
    lm LOWER-MARKS-UNDER @ {: at:n :}
    at low < at under > or if false exit then
+   lm LOWER-MARKS-GRAPH-STAMP @ plan PLAN-GRAPH-STAMP @ <> if false exit then
    lm LOWER-MARKS-SET-ASIDE @ plan PLAN-AFTER-SLICE @ VEC:COUNT = ;
 
 \ The lower marks in role, made at the first ask.
@@ -775,6 +779,7 @@ private
    bs vars VEC:RESIZE  bs 0 VEC:AT kept MARKS-BLANKS !
    plan plan PLAN-MARKS @ kept vars COPY-MARKS
    under lm LOWER-MARKS-UNDER !
+   plan PLAN-GRAPH-STAMP @ lm LOWER-MARKS-GRAPH-STAMP !
    plan PLAN-AFTER-SLICE @ VEC:COUNT lm LOWER-MARKS-SET-ASIDE ! ;
 
 \ The undo of lower marks, made at their first track, emptied, with base n.

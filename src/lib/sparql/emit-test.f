@@ -4882,6 +4882,22 @@ private
    s" SELECT ?s WHERE { ?s <urn:e> ?f OPTIONAL { ?s <urn:a> ?o . ?s <urn:b> ?g FILTER(sameTerm(?o, <urn:n:7>)) } }"
    st VEC:BYTES al PAIR-SQL s" = f.id($3)" STR:COUNT-SUB 1 T= ;
 
+\ After a union of walks, whatever its last arm, the next item at its level
+\ drops its group's unread BIND: the reads kept for the arms end with it.
+: TEST-UNION-READS-END ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: st:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   s" a union after a union of walks drops an unread BIND" T-LABEL
+   s" SELECT ?s ?z WHERE { { ?s <urn:a> ?o . ?o <urn:a>+ ?x } UNION { ?s <urn:b> ?o . ?o <urn:b>+ ?x } { ?s <urn:e> ?m . ?m <urn:a>+ ?z BIND(RAND() AS ?r) } UNION { ?s <urn:e> ?z } }"
+   st VEC:BYTES al PAIR-SQL s" sparql.rand()" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL after a union of walks drops an unread BIND" T-LABEL
+   s" SELECT ?s ?z WHERE { { ?s <urn:a> ?o . ?o <urn:a>+ ?x } UNION { ?s <urn:b> ?o . ?o <urn:b>+ ?x } OPTIONAL { ?s <urn:e> ?m . ?m <urn:a>+ ?z BIND(RAND() AS ?r) } }"
+   st VEC:BYTES al PAIR-SQL s" sparql.rand()" STR:COUNT-SUB 0 T=
+   s" a union after a union whose last arm reads no graph drops an unread BIND" T-LABEL
+   s" SELECT ?s ?z WHERE { { ?s <urn:a> ?o . ?o <urn:a>+ ?x } UNION { GRAPH <urn:none> { ?s <urn:b> ?o } } { ?s <urn:e> ?m . ?m <urn:a>+ ?z BIND(RAND() AS ?r) } UNION { ?s <urn:e> ?z } }"
+   st VEC:BYTES al PAIR-SQL s" sparql.rand()" STR:COUNT-SUB 0 T= ;
+
 \ A walk that takes the rest as a CTE, and the walk after the BIND, each
 \ meet ?d on the column the rest gave it: the WHERE finds it, not freed.
 : TEST-REST-MET ( ^ARENA:arena -- ) {: arena:^ :}
@@ -11266,6 +11282,7 @@ private
    [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
    [: TEST-ONE-STEP ;] ARENA:WITH [: TEST-SPENT-WALK ;] ARENA:WITH
    [: TEST-SAME-ONCE ;] ARENA:WITH
+   [: TEST-UNION-READS-END ;] ARENA:WITH
    [: TEST-EXISTS-FENCE ;] ARENA:WITH
    [: TEST-REST-MET ;] ARENA:WITH
    [: TEST-FIXED ;] ARENA:WITH
