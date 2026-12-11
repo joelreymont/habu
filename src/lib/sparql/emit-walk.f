@@ -1806,7 +1806,7 @@ STRUCTURE term-list DERIVE addr
    plan outer binders base POP-OUTER
    was plan PLAN-TEXTS !  around plan PLAN-GRAPH !
    plan a false cols 1 r 0 NULL-PTR l NULLABLE:SOME NULLABLE:NONE false false
-   false false false false JOIN-LATERAL drop
+   false false false false false JOIN-LATERAL drop
    \ Behind OFFSET 0 a test reads each seed's walk as it comes, to its first
    \ match; else PostgreSQL may hash it once as if no seed changed it.
    plan PLAN-STATEMENT @ plan PLAN-TEXTS !

@@ -1596,7 +1596,8 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { FILTER(?v9 = <urn:a>) ?v6 <urn:b> ?v9 . ?v11 <urn:a> ?s } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: first:str :}
-   first s" WHERE t2.v3 = f.id($1)) AND EXISTS (" STR:COUNT-SUB 1 T=
+   first s" AS t3 WHERE t3.v3 = f.id($1) OFFSET 0) AS t2) AND EXISTS ("
+   STR:COUNT-SUB 1 T=
    first s"  AND EXISTS (" STR:COUNT-SUB 1 T=
    store sql
    s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { \"x\" <urn:b> ?y . ?o <urn:b> ?z } }"
@@ -1975,6 +1976,22 @@ private
    sql VEC:BYTES {: text:str :}
    text s" CROSS JOIN LATERAL (VALUES " STR:COUNT-SUB 1 T=
    text s" u.v IS NOT NULL) AS t6 OFFSET 0) AS t5)" STR:COUNT-SUB 1 T= ;
+
+\ A kept EXISTS's fenced union takes the group's FILTER on an indexed column
+\ inside the fence, unless its arms meet the outer row by an index.
+: TEST-EXISTS-KEPT-INSIDE ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists kept inside" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER (EXISTS { ?x <urn:a> ?o1 . ?x <urn:e> ?f1 FILTER (?o1 = <urn:n:0>) } || ?o0 = <urn:n:0>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: inside:str :}
+   inside s" AS t3 WHERE t3.v3 = f.id($3) OFFSET 0) AS t2 " STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?o1 . ?o0 <urn:e> ?f1 FILTER (?o1 = <urn:n:0>) } || ?o0 = <urn:n:0>) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: outside:str :}
+   outside s" AS t3 OFFSET 0) AS t2 " STR:COUNT-SUB 1 T=
+   outside s"  AND t2.v2 = f.id($4)) OR " STR:COUNT-SUB 1 T= ;
 
 \ An OPTIONAL two deep in a sibling after an OPTIONAL with a BIND: lower marks
 \ carried to the sibling hold the outer BIND's read of ?x7: its scans keep it.
@@ -2464,6 +2481,7 @@ private
    arena sql TEST-EXISTS-KEPT-GATED
    arena sql TEST-EXISTS-KEPT-HELD
    arena sql TEST-EXISTS-KEPT-FUSED
+   arena sql TEST-EXISTS-KEPT-INSIDE
    arena sql TEST-SIBLING-NEST
    arena sql TEST-MINUS-MEET
    arena sql TEST-MINUS-WALK

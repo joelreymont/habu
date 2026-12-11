@@ -72,6 +72,9 @@
 
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
+require src/lib/sparql/parse.f
+require src/lib/sparql/validate.f
+require src/lib/sparql/expression.f
 require src/lib/vector.f
 require src/lib/sparql/statement.f
 require src/lib/sparql/write.f
@@ -80,6 +83,7 @@ require src/lib/sparql/emit-binding.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-triple.f
 require src/lib/sparql/emit-filter.f
+require src/lib/sparql/emit-narrow.f
 
 package SPARQL
 private
@@ -1441,17 +1445,118 @@ STRUCTURE chain DERIVE addr
    plan WORK-AL cols VEC:COUNT [type] bool VEC:NEW {: ix:^ :}
    cols VEC:COUNT 0 ?do true ix i VEC:AT ! loop ix ;
 
+\ Whether the list binds variable n always.
+: BINDS-ALWAYS? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan bs:^ var:n :}
+   plan bs var FIND-PLACE {: k:n :}
+   k 0< if false exit then bs k VEC:AT BINDING-ALWAYS? ;
+
+\ Whether the node is a variable bs binds always.
+: BINDS-NODE? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan bs:^ node:n :}
+   plan node FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   plan bs var BINDS-ALWAYS? ;
+
+\ Whether each variable at or below node n is one bs binds always or, names
+\ given, one whose byte is 0 or a blank node, its EXISTS group's own.
+: ALL-BOUND? ( ^plan ^VEC:vector<binding> ^u8 n -- bool )
+   {: plan bs:^ names:^ top:n :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      state node VARIABLE? if
+         names NULL-PTR = if false
+         else state node NODE-K N-BNODE = if true
+         else names state node NODE-VALUE@ + c@ 0= then then
+         0= if plan bs node BINDS-NODE? 0= if false exit then then
+      then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan bs names one RECURSE 0= if false exit then
+      plan bs names two RECURSE 0= if false exit then
+      plan bs names three RECURSE 0= if false exit then
+      next
+   repeat drop true ;
+
+\ Whether filter f applied now, over bs, keeps the rows it keeps at the end:
+\ each variable keeps its value, or stays unbound, through the items after.
+: EARLY-OVER? ( ^plan ^VEC:vector<binding> ^u8 n -- bool )
+   {: plan bs:^ names:^ f:n :}
+   plan TREE {: state :}
+   state f NODE-A@ {: x:n :}
+   state x VOLATILE? 0= plan bs names x ALL-BOUND? and ;
+
+\ The operands of `=` or sameTerm e, else 0 0.
+: EQUAL-OPERANDS ( ^syntax n -- n n )
+   {: state e:n :}
+   state e OP-EQ OP? if state e NODE-A@ state e NODE-B@ exit then
+   state e OP-SAMETERM OP? 0= if 0 0 exit then
+   state e 0 ARGUMENT@ state e 1 ARGUMENT@ ;
+
+\ Whether node e is a variable a column of cols an index serves binds.
+: INDEXED-VAR? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan cols:^ e:n :}
+   plan e FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   cols var FIND-VAR {: k:n :}
+   k 0< if false exit then
+   cols k VEC:AT BARE-COLUMN? ;
+
+\ Whether test e has an `&&` conjunct equating an INDEXED-VAR? of cols with an
+\ UNTYPED? constant c, written as the column's equality with c, which an index answers.
+: CONSTANT-PROBES? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan cols:^ e:n :}
+   plan TREE {: state :}
+   state e OP-AND OP? if
+      plan cols state e NODE-A@ RECURSE if true exit then
+      plan cols state e NODE-B@ RECURSE exit
+   then
+   state e EQUAL-OPERANDS {: a:n b:n :}
+   a 0= if false exit then
+   plan cols a INDEXED-VAR? plan b UNTYPED? and
+   plan cols b INDEXED-VAR? plan a UNTYPED? and or ;
+
+\ Whether FILTER f calls nothing volatile nor EXISTS, reads only variables
+\ cols binds always and CONSTANT-PROBES? cols.
+: INSIDE? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan cols:^ f:n :}
+   plan cols NULL-PTR f EARLY-OVER? 0= if false exit then
+   plan TREE {: state :}
+   state f NODE-A@ {: x:n :}
+   false state x [: EXISTS-LEAF ;] WALK if false exit then
+   plan cols x CONSTANT-PROBES? ;
+
+\ Adds to where, over cols under alias, the group's FILTERs INSIDE? cols, and
+\ drops them from the group's.
+: +INSIDE-FILTERS ( ^plan ^VEC:vector<binding> str ^clause -- )
+   {: plan cols:^ alias:str where:^ :}
+   plan GROUP-FILTERS MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] n VEC:NEW {: in:^ :}
+   0 fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      plan cols f INSIDE? if f in VEC:PUSH ! else f over fs swap VEC:AT ! 1+ then
+   loop fs swap VEC:RESIZE
+   in VEC:COUNT 0<> if
+      plan plan alias cols ALIASED in NULLABLE:SOME s" " where +FILTERS
+   then
+   work mark ARENA:CUT ;
+
 : OK-TEST ( ^plan str -- ^rel )
    {: plan alias:str :}
    plan NEW-SQL {: ok:^ :} ok alias +SQL ok s" .ok" +SQL ok ;
 
-\ t under a new alias, its ok tested inside where ok holds: PostgreSQL plans it
-\ alone and pushes no condition into it.
-: FENCED ( ^plan ^rel bool -- ^rel )
-   {: plan t:^ ok:bool :}
+\ t under a new alias, which PostgreSQL plans alone, testing inside it its ok
+\ where ok holds and, unless probed, the group's FILTERs INSIDE? cols.
+: FENCED ( ^plan ^rel bool ^VEC:vector<binding> bool -- ^rel )
+   {: plan t:^ ok:bool cols:^ probed:bool :}
    plan NAMING-ALIAS {: a:str :}
    plan NEW-SQL {: out:^ :} out s" (SELECT * FROM " +SQL t out a +AS-OF
-   ok if out s"  WHERE " +SQL out plan a OK-TEST +REL then
+   plan NEW-CLAUSE {: where:^ :}
+   ok if plan where plan a OK-TEST +NAMED then
+   probed 0= if plan cols a where +INSIDE-FILTERS then
+   plan out where +WHERE
    out s"  OFFSET 0)" +SQL out ;
 
 : WHERE-WRAPPED ( ^plan ^rel ^rel ^clause bool -- ^rel )
@@ -1491,12 +1596,13 @@ STRUCTURE chain DERIVE addr
 \ against held too, the substitution's bindings its branches leave; r's WHERE
 \ meets the substitution where outer, held's where ungated; kept: fenced
 \ where gated or many, ok inside it; select: t is a sub-SELECT, met inside
-\ by BOUND-INSIDE where ungated; nests: its body holds a sub-SELECT.
+\ by BOUND-INSIDE where ungated; nests: its body holds a sub-SELECT; probed:
+\ its arms read by index already, so FENCED keeps the group's FILTERs out.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
-      bool bool bool bool -- str )
+      bool bool bool bool bool -- str )
    {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met held outer:bool
-      kept:bool many:bool ok:bool select:bool nests:bool :}
+      kept:bool many:bool ok:bool select:bool nests:bool probed:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
@@ -1513,7 +1619,7 @@ STRUCTURE chain DERIVE addr
    {: gates:^ :}
    kept gates VEC:COUNT 0<> many or and {: fence:bool :}
    gates VEC:COUNT 0= if
-      fence if plan t ok FENCED else t then {: f:^ :}
+      fence if plan t ok cols probed FENCED else t then {: f:^ :}
       select if plan f cols scope ix inside nests BOUND-INSIDE else f then
       {: g:^ :}
       once if plan g name ONCE-NAMED else g then {: from:^ :}
@@ -1558,7 +1664,7 @@ STRUCTURE chain DERIVE addr
 \ item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> -- str )
-   NULLABLE:NONE NULLABLE:NONE false false false false false false
+   NULLABLE:NONE NULLABLE:NONE false false false false false false false
    JOIN-LATERAL ;
 
 \ Whether the substitution binds the variable of one of cols.

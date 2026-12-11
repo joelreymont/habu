@@ -1385,28 +1385,12 @@ STRUCTURE from-run DERIVE addr
       ENDOF
    ;MATCH plan swap cols OVER-LAYER ;
 
-\ The operands of `=` or sameTerm e, else 0 0.
-: EQUAL-OPERANDS ( ^syntax n -- n n )
-   {: state e:n :}
-   state e OP-EQ OP? if state e NODE-A@ state e NODE-B@ exit then
-   state e OP-SAMETERM OP? 0= if 0 0 exit then
-   state e 0 ARGUMENT@ state e 1 ARGUMENT@ ;
-
 \ Whether `=` or sameTerm e of form f compares the columns of IRIs of one
 \ root.
 : IRIS-EQUAL? ( ^plan n ^form -- bool )
    {: plan e:n f:^ :}
    plan TREE e OP-EQ OP? if plan e f PAIR-CLASS IRIS >= exit then
    plan e f SAME-IRIS? ;
-
-\ Whether node e is a variable a column of cols an index serves binds.
-: INDEXED-VAR? ( ^plan ^VEC:vector<binding> n -- bool )
-   {: plan cols:^ e:n :}
-   plan e FOUND-VAR {: var:n :}
-   var 0< if false exit then
-   cols var FIND-VAR {: k:n :}
-   k 0< if false exit then
-   cols k VEC:AT BARE-COLUMN? ;
 
 \ Whether node e is a variable bound outside the union.
 : OUTSIDE-VAR? ( ^plan ^item ^relation n -- bool )
@@ -1530,11 +1514,23 @@ STRUCTURE from-run DERIVE addr
          met swap LATE-MET? 0= or ;] ANY-OF 0=
    then work mark ARENA:CUT ;
 
-\ Runs w, writing a union's arms of columns cols under the layer they meet:
-\ none where joined, else met and held; answers w's flag, met and held.
+\ Whether the substitution meets a column of cols an index serves: the arms read
+\ by it, and FILTERs inside their fence would only cut their row estimates.
+: ARMS-MEET? ( ^plan ^VEC:vector<binding> -- bool )
+   {: plan cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :}
+      c BARE-COLUMN? if
+         plan plan PLAN-OUTER @ c BINDING-VAR @ BOUND-IN NULLABLE:SOME?
+         if true unloop exit then
+      then
+   loop false ;
+
+\ Runs w, writing a union's arms of cols under the layer they meet: none
+\ where joined, else met and held; answers w's flag, met, held and ARMS-MEET?.
 : WRITE-ARMS ( ^plan ^VEC:vector<binding> ^relation bool bool
       bool [ -- bool ] -- bool nullable<layer>
-      nullable<VEC:vector<binding>> )
+      nullable<VEC:vector<binding>> bool )
    {: plan cols:^ group:^ joined:bool kept:bool early:bool
       w :}
    kept early 0= and if plan cols group MET-LAYER
@@ -1547,8 +1543,9 @@ STRUCTURE from-run DERIVE addr
    joined if NULLABLE:NONE else arms then {: pushed :}
    moved if plan pushed PUSH-OUTER else 0 0 then
    {: binders:n base:n :}
+   plan cols ARMS-MEET? {: probed:bool :}
    w execute
-   moved if plan outer binders base POP-OUTER then met held ;
+   moved if plan outer binders base POP-OUTER then met held probed ;
 
 \ Joins a union item of union columns cols, or leaves it unjoined where
 \ UNION-START gave it branches, which keep its JOINED-VARS; early where it
@@ -1585,9 +1582,9 @@ STRUCTURE from-run DERIVE addr
    plan NEW-SQL {: t:^ :}
    plan cols group joined kept early
    [: plan t it cols rows ok +UNION-OF ;] WRITE-ARMS
-   {: many:bool met held :}
+   {: many:bool met held probed:bool :}
    it ITEM-READS @ {: reads:n :}
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met held
-   joined kept many ok false false JOIN-LATERAL drop ;
+   joined kept many ok false false probed JOIN-LATERAL drop ;
 
 ;package

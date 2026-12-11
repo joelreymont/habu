@@ -255,42 +255,9 @@ private
    plan from plan NEW-CLAUSE plan c cols ALIASED RELATION-OF {: ur:^ :}
    1 ur +TABLES ur ;
 
-\ Whether the list binds variable n always.
-: BINDS-ALWAYS? ( ^plan ^VEC:vector<binding> n -- bool )
-   {: plan bs:^ var:n :}
-   plan bs var FIND-PLACE {: k:n :}
-   k 0< if false exit then bs k VEC:AT BINDING-ALWAYS? ;
-
-\ Whether the node is a variable bs binds always.
-: BINDS-NODE? ( ^plan ^VEC:vector<binding> n -- bool )
-   {: plan bs:^ node:n :}
-   plan node FOUND-VAR {: var:n :}
-   var 0< if false exit then
-   plan bs var BINDS-ALWAYS? ;
-
 \ Whether the node is a variable r binds always.
 : BOUND? ( ^plan ^relation n -- bool )
    {: plan r:^ node:n :} plan r RELATION-BINDINGS @ node BINDS-NODE? ;
-
-\ Whether each variable at or below node n is one bs binds always or, names
-\ given, one whose byte is 0 or a blank node, its EXISTS group's own.
-: ALL-BOUND? ( ^plan ^VEC:vector<binding> ^u8 n -- bool )
-   {: plan bs:^ names:^ top:n :}
-   plan TREE {: state :}
-   top begin dup 0<> while
-      {: node:n :}
-      state node VARIABLE? if
-         names NULL-PTR = if false
-         else state node NODE-K N-BNODE = if true
-         else names state node NODE-VALUE@ + c@ 0= then then
-         0= if plan bs node BINDS-NODE? 0= if false exit then then
-      then
-      state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan bs names one RECURSE 0= if false exit then
-      plan bs names two RECURSE 0= if false exit then
-      plan bs names three RECURSE 0= if false exit then
-      next
-   repeat drop true ;
 
 \ +SCOPE-READS of level l's group and of each group ITEMS added to its
 \ items.
@@ -311,14 +278,6 @@ private
    ls swap VEC:AT {: l:^ :}
    plan NEW-MARKS plan l +LEVEL-SCOPE plan -SUBSTITUTED
    plan PLAN-MARKS @ MARKS-NAMES @ ;
-
-\ Whether filter f applied now, over bs, keeps the rows it keeps at the end:
-\ each variable keeps its value, or stays unbound, through the items after.
-: EARLY-OVER? ( ^plan ^VEC:vector<binding> ^u8 n -- bool )
-   {: plan bs:^ names:^ f:n :}
-   plan TREE {: state :}
-   state f NODE-A@ {: x:n :}
-   state x VOLATILE? 0= plan bs names x ALL-BOUND? and ;
 
 : EARLY? ( ^plan ^relation ^u8 n -- bool )
    {: plan r:^ names:^ f:n :} plan r RELATION-BINDINGS @ names f EARLY-OVER? ;
