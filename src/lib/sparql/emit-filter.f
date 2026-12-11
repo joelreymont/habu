@@ -929,13 +929,6 @@ private
    state state e 0 ARGUMENT@ VARIABLE?
    f 0 ARG-FORM FORM-ROOTS @ NULLABLE:SOME? 0= and ;
 
-\ Whether no byte of text is above 0x7F.
-: ASCII? ( str -- bool )
-   {: text:str :}
-   text STR:LEN 0 ?do
-      text STR:DATA i + c@ $7F > if false unloop exit then
-   loop true ;
-
 \ Whether it is REGEX of a VAR-TEXT? and literals, the pattern ASCII.
 : REGEX-TEST? ( ^plan n ^form -- bool )
    {: plan call:n f:^ :} plan TREE {: state :}
@@ -946,7 +939,7 @@ private
    state call CALL-COUNT 3 = if
       plan state call 2 ARGUMENT@ LITERAL-CLASS TEXTUAL <> if false exit then
    then
-   state p TEXT$ ASCII? ;
+   state p TEXT$ STR:ASCII? ;
 
 \ Whether the call of form f is a text or regex test written on its first
 \ argument's column itself, so NULL where the column is.

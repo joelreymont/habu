@@ -1052,7 +1052,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan e:n f:^ text:str :}
    plan e f CASED? if plan TREE e 0 ARGUMENT@ f 0 ARG-FORM else e f then
    {: x:n fx:^ :} x fx
-   text ASCII?  fx LEAF? 0= or  fx FORM-TEXT@ 0< or  fx FORM-UNBOUND? or
+   text STR:ASCII?  fx LEAF? 0= or  fx FORM-TEXT@ 0< or  fx FORM-UNBOUND? or
    if s" " exit then
    plan x fx RESOLVED nip nip MATCH nullable
       none OF s" " ENDOF

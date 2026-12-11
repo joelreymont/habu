@@ -696,13 +696,8 @@ $5455 constant TIMESTAMP-TAG
    member REPLACED? if node member REBUILD-CENTRAL exit then
    node member KEPT-CENTRAL ;
 
-: ASCII? ( str -- bool ) {: name:str :}
-   name STR:LEN 0 ?do
-      name STR:DATA i + c@ $80 >= if false unloop exit then
-   loop true ;
-
 \ Flag bit 11 (APPNOTE 4.4.4) declares a name UTF-8.
-: NAME-FLAGS ( ^n -- n ) ADDED-NAME ASCII? if 0 else $800 then ;
+: NAME-FLAGS ( ^n -- n ) ADDED-NAME STR:ASCII? if 0 else $800 then ;
 
 \ 1980-01-01, the first DOS date.
 $21 constant FIRST-DATE
