@@ -1911,6 +1911,26 @@ private
    plan alias b BINDING-VAR @ sp COLUMN-SPREAD NULLABLE:SOME
    b BINDING-SPREAD ! ;
 
+\ Before an item that would write b, r's binding, more than once, in a gate's
+\ branches or a triple's arms: where b is a value no column holds and that
+\ cannot raise, r's FROM gains the stand `CROSS JOIN LATERAL (SELECT value AS
+\ vK OFFSET 0) AS tK` and b reads tK.vK, so each row evaluates the value once.
+: +VALUE-STAND ( ^plan ^relation ^binding -- )
+   {: plan r:^ b:^ :}
+   b BINDING-COLUMN? b BINDING-LITERAL? or b BINDING-WITNESSED? or
+   b BINDING-RAISES? or if exit then
+   b BINDING-SHAPE @ KNOWN = if exit then
+   b BINDING-SPREAD @ NULLABLE:SOME? if exit then
+   r RELATION-FROM @ {: from:^ :}
+   from EMPTY? if exit then
+   plan NEW-SQL {: t:^ :}
+   t s" (SELECT " +SQL t b +BINDING t s"  AS " +SQL t b BINDING-VAR @ +NAME
+   t s"  OFFSET 0)" +SQL
+   plan NEXT-ALIAS {: alias:str :}
+   r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
+   from t +REL from s"  AS " +TEXT from alias +TEXT
+   plan b alias COLUMN-READ  0 b BINDING-SQL @ REL-COPIES! ;
+
 \ Appends b's value, or each part's of its spread, `,` between two.
 : +PART-VALUES ( ^plan ^rel ^binding -- )
    {: plan v:^ b:^ :}

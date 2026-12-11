@@ -1377,6 +1377,22 @@ STRUCTURE chain DERIVE addr
    loop
    gates VEC:COUNT 0= if met 0 VEC:RESIZE then gates ;
 
+\ Each maybe value of r that a gate of cols would write in its branches
+\ becomes a stand first.
+: GATE-STANDS ( ^plan ^relation ^VEC:vector<binding> n -- )
+   {: plan r:^ cols:^ reads:n :}
+   reads 0= if exit then
+   plan PLAN-GATING @ GATING-UNGATED GATING-EQ if exit then
+   r RELATION-BINDINGS @ {: bs:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :}
+      bs c BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > c BARE-COLUMN? and c BINDING-ALWAYS? and if
+         bs k VEC:AT {: s:^ :}
+         s BINDING-ALWAYS? 0= if plan r s +VALUE-STAND then
+      then
+   loop ;
+
 \ The scope's bindings, and held's after them in a list of the work arena.
 : GATED-BY ( ^plan ^VEC:vector<binding> nullable<VEC:vector<binding>>
       -- ^VEC:vector<binding> )
@@ -1436,6 +1452,7 @@ STRUCTURE chain DERIVE addr
    plan NEXT-ALIAS {: alias:str :}
    plan plan WORK-AL CLAUSE-IN {: strict:^ :}
    plan WORK-AL 0 [type] bool VEC:NEW {: gated:^ :}
+   plan r cols reads GATE-STANDS
    plan alias cols plan scope held GATED-BY reads ix strict gated TABLE-GATES
    {: gates:^ :}
    kept gates VEC:COUNT 0<> many or and {: fence:bool :}

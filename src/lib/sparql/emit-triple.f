@@ -1999,8 +1999,9 @@ STRUCTURE reader DERIVE addr
    loop false ;
 
 \ INSIDE of each occurrence under the alias, from part first on, that r
-\ binds already, noting in r each it takes. No clause or join is open yet: a
-\ value tests its own guard and reads its `lookup` by a subquery.
+\ binds already, noting in r each it takes; a gate's maybe value is a stand.
+\ No clause or join is open yet: a value tests its own guard and reads its
+\ `lookup` by a subquery.
 : READ-INSIDE ( ^plan ^reader str n ^relation ^clause ^VEC:vector<gate> -- )
    {: plan rd:^ alias:str first:n r:^ strict:^ gates:^ :}
    plan WORK-AL rd first OCCURRENCES BINDINGS-IN {: occs:^ :}
@@ -2013,6 +2014,7 @@ STRUCTURE reader DERIVE addr
       plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          scope k VEC:AT {: s:^ :}
+         s BINDING-ALWAYS? 0= o BINDING-ALWAYS? and if plan r s +VALUE-STAND then
          plan s o strict gates INSIDE if
             plan r rd i s BINDING-SQL @ NOTE-INSIDE
          then

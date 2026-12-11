@@ -431,12 +431,26 @@ private
       plan scope o k met if NULLABLE:NONE else where then false MEET-AT
    loop ;
 
+\ Each value of r that the item's arms, one per description source, would
+\ each write becomes a stand first.
+: ARM-STANDS ( ^plan ^item ^relation -- )
+   {: plan it:^ r:^ :}
+   plan it ORIGIN-COUNT 2 < if exit then
+   it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: cols:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   cols VEC:COUNT 0 ?do
+      bs cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if plan r bs k VEC:AT +VALUE-STAND then
+   loop ;
+
 \ Joins item at, a triple of one description source, a group union or
 \ another derived table, into r less settled variables; the drivers after
 \ it before index to join this r.
 : JOIN-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ at:n to:n r:^ :}
    items at VEC:AT {: it:^ :}
+   plan it r ARM-STANDS
    r RELATION-BINDINGS @ {: scope:^ :}
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ if
       plan WORK-ARENA {: work:^ :}
@@ -734,12 +748,12 @@ private
    plan own v +OWN-TEST ;
 
 \ The OPTIONAL's table t under the alias as a lateral testing what cols meet of
-\ the scope, gated on the scope's value or on a GATE-COLUMN? the scope binds
-\ always; its last branch reads one copy of t, cut by +OWN-FILTERS and each
-\ such column's `IS NULL`.
-: GATED-SIDE ( ^plan ^item ^rel str ^VEC:vector<binding> ^VEC:vector<binding>
-      -- ^rel )
-   {: plan it:^ t:^ alias:str cols:^ scope:^ :}
+\ r, gated on r's value, made a stand first where r binds it maybe and the
+\ column always, or on a GATE-COLUMN? r binds always; its last branch reads
+\ one copy of t, cut by +OWN-FILTERS and each such column's `IS NULL`.
+: GATED-SIDE ( ^plan ^item ^rel str ^VEC:vector<binding> ^relation -- ^rel )
+   {: plan it:^ t:^ alias:str cols:^ r:^ :}
+   r RELATION-BINDINGS @ {: scope:^ :}
    plan plan WORK-AL CLAUSE-IN {: strict:^ :}
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
    plan NEW-CLAUSE {: own:^ :}
@@ -752,7 +766,12 @@ private
             plan it scope o GATE-COLUMN? if plan s o gates own +COLUMN-GATE then
          else
             s BINDING-ALWAYS? if true else plan it scope o GATE-COLUMN? then
-            if plan s o strict gates INSIDE drop then
+            if
+               s BINDING-ALWAYS? 0= o BINDING-ALWAYS? and if
+                  plan r s +VALUE-STAND
+               then
+               plan s o strict gates INSIDE drop
+            then
          then
       then
    loop
@@ -767,8 +786,9 @@ private
    out s" LATERAL " +SQL
    plan out x last alias strict gates false +GATED out ;
 
-\ Appends the OPTIONAL's table to r's FROM, its meetings in on: a lateral where
-\ GATED-OPTIONAL?, else the group's FROM, its WHERE in on, or a derived table.
+\ Appends `LEFT JOIN` and the OPTIONAL's table to r's FROM, its meetings in on:
+\ a lateral where GATED-OPTIONAL?, its stands before the join, else the group's
+\ FROM, its WHERE in on, or a derived table.
 : +OPTIONAL-TABLE ( ^plan ^item ^VEC:vector<binding> ^relation ^clause
       -- ^VEC:vector<binding> )
    {: plan it:^ cols:^ r:^ on:^ :}
@@ -785,7 +805,7 @@ private
       none OF
          plan it cols SIDE-TABLE plan NEXT-ALIAS {: side:^ named:str :}
          plan named cols RELABEL
-         gated if plan it side named cols bs GATED-SIDE s" " else side named then
+         gated if plan it side named cols r GATED-SIDE s" " else side named then
       ENDOF
       some OF drop it ITEM-TABLE @ s" " ENDOF
    ;MATCH {: t:^ alias:str :}
@@ -797,6 +817,7 @@ private
    plan it cols bs FILTER-SCOPE {: seen:^ :}
    plan it cols t alias own plan it cols bs seen false SEEN-MERGES MET-FROM
    {: u :}
+   r s"  LEFT JOIN " +JOIN
    u MATCH nullable
       none OF
          alias STR:LEN 0= if from t +REL else t from alias +AS-OF then
@@ -844,7 +865,6 @@ private
       none OF ENDOF
       some OF {: fs:^ :} plan it r fs NAME-REREAD ENDOF
    ;MATCH
-   r s"  LEFT JOIN " +JOIN
    \ on is read only until the ON is written: outside any region it goes in
    \ one of its own, inside one in AL, as r's bindings grow while on is live.
    plan PLAN-REGION @ MATCH nullable
@@ -1889,6 +1909,7 @@ STRUCTURE lookups DERIVE addr
       ^relation last-union bool -- last-union )
    {: plan it:^ b:nullable<branches> cols:^ f:^ r:^ last:last-union
       early:bool :}
+   plan it r ARM-STANDS
    plan it r DISTRIBUTED? if
       plan f r CLOSE-FENCE  r NULLABLE:SOME it ITEM-GROUP !
       plan it b cols r last ARMS-STEP  NULLABLE:NONE it ITEM-GROUP ! exit

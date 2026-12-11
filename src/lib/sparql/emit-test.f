@@ -5110,6 +5110,19 @@ private
    wide s" AS MATERIALIZED (SELECT t5.v0 AS v0, t5.v1 AS v1, t5.v5_0 AS v5_0, t5.v5_1 AS v5_1 FROM" STR:COUNT-SUB 1 T=
    wide s" AS MATERIALIZED (SELECT t5.v0 AS v0, t5.v1 AS v1, t5.v8_0 AS v8_0, t5.v8_1 AS v8_1 FROM" STR:COUNT-SUB 1 T= ;
 
+\ A value no column holds that each arm of a source union meets is a stand
+\ first, written once: urn:d's two sources, of k.d1 and k.d2, in LATE-STORE
+\ with ids for objects.
+: TEST-ARM-STANDS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: ids:^ :}
+   LATE-STORE s\" \"o\": {\"col\": \"d\", \"shape\": \"name\"}"
+   s\" \"o\": {\"col\": \"d\", \"shape\": \"id\"}" ids PAIR-REPLACE
+   s" a value each arm of a source union meets is written once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:d> ?k FILTER EXISTS { ?k <urn:d> ?o BIND(COALESCE(EXISTS { ?o <urn:d> ?x }, true) AS ?b) ?o <urn:d> ?b } }"
+   ids VEC:BYTES al PAIR-SQL {: arms:str :}
+   arms s" EXISTS (" STR:COUNT-SUB 2 T= ;
+
 \ A path alternative joins by arms as the written union of its triples does.
 : TEST-PATH-ARMS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -9001,11 +9014,12 @@ private
    s" OPTIONAL { ?x <urn:p> ?other } OPTIONAL { ?shown <urn:q> ?other }" al MAYBE-SQL
    s" t.prod AS t1 ON t4.s = t1.id AND t1.z IS NOT NULL LEFT JOIN t.held AS t2 ON t4.s = t2.s AND t2.o_ref IS NOT NULL LEFT JOIN LATERAL (SELECT * FROM (SELECT t3.id AS v2, t3.z AS v3 FROM t.prod AS t3 WHERE t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 WHERE t1.z = t5.v2 AND (t2.o_ref IS NULL OR t2.o_ref = t5.v3) UNION ALL SELECT * FROM (SELECT t3.id AS v2, t3.z AS v3 FROM t.prod AS t3 WHERE t3.id IS NOT NULL AND t3.z IS NOT NULL) AS t5 WHERE t1.z IS NULL AND t2.o_ref = t5.v3 UNION ALL SELECT * FROM (WITH t6 AS MATERIALIZED (SELECT t3.id AS v2, t3.z AS v3 FROM t.prod AS t3 WHERE t3.id IS NOT NULL AND t3.z IS NOT NULL) SELECT * FROM t6) AS t5 WHERE t1.z IS NULL AND t2.o_ref IS NULL AND (t1.z IS NULL OR t1.z = t5.v2) AND (t2.o_ref IS NULL OR t2.o_ref = t5.v3)) AS t5 ON (t1.z IS NULL OR t1.z = t5.v2) AND (t2.o_ref IS NULL OR t2.o_ref = t5.v3) WHERE t4.s IS NOT NULL AND t4.o_ref IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
-   s" two OPTIONALs in turn each meet the maybe variable" T-LABEL
+   s" two OPTIONALs in turn each meet the maybe variable, the second through a stand" T-LABEL
    s" OPTIONAL { ?shown <urn:q> ?z } OPTIONAL { ?shown <urn:p> ?y }" al MAYBE-SQL
    {: turn:str :}
    turn s" LEFT JOIN LATERAL (" STR:COUNT-SUB 2 T=
-   turn s" WHERE COALESCE(t1.z,t5.v2) = t7.v2 UNION ALL" STR:COUNT-SUB 1 T=
+   turn s" COALESCE(t1.z,t5.v2)" STR:COUNT-SUB 1 T=
+   turn s" WHERE t8.v2 = t7.v2 UNION ALL" STR:COUNT-SUB 1 T=
    s" a group union's branches meet it in one lateral" T-LABEL
    s" OPTIONAL { { ?shown <urn:q> ?z } UNION { ?shown <urn:p> ?z } }" al MAYBE-SQL
    {: union:str :}
@@ -10244,7 +10258,7 @@ private
    [: TEST-GRAPH-ARMED-EARLY ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
    [: TEST-GRAPH-CHAIN ;] ARENA:WITH [: TEST-GRAPH-NEST-ARMS ;] ARENA:WITH
-   [: TEST-STAR-ARMS ;] ARENA:WITH
+   [: TEST-STAR-ARMS ;] ARENA:WITH [: TEST-ARM-STANDS ;] ARENA:WITH
    [: TEST-PATH-ARMS ;] ARENA:WITH [: TEST-PATH-FUSED ;] ARENA:WITH
    [: TEST-FORGOTTEN-FOUND ;] ARENA:WITH
    [: TEST-WALK-FUSED ;] ARENA:WITH [: TEST-STEP-SHAPES ;] ARENA:WITH

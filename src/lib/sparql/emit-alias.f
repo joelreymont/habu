@@ -826,10 +826,25 @@ STRUCTURE extension DERIVE addr
    ext EXTENSION-TWICE @ v NUMBER-LISTED? 0= if false exit then
    plan r RELATION-BINDINGS @ e false r RELATION-WHERE @ +TEST true ;
 
-\ At a run's end r becomes a stand of the copied EXISTS values read twice,
-\ unless a copy can raise; item it, NULL-PTR for an Extend step, folded last.
+\ The variables of the list whose values no column of r holds.
+: UNHELD ( ^plan ^relation nullable<VEC:vector<n>> -- nullable<VEC:vector<n>> )
+   {: plan r:^ list :}
+   list MATCH nullable none OF INDEXES exit ENDOF some OF ENDOF ;MATCH
+   {: vars:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   INDEXES vars VEC:COUNT 0 ?do
+      vars i VEC:AT @ {: v:n :}
+      bs v FIND-VAR {: k:n :}
+      k -1 > if bs k VEC:AT BINDING-COLUMN? else false then
+      0= if plan swap v +INDEX then
+   loop ;
+
+\ At a run's end r becomes a stand of the copied EXISTS values read twice
+\ that no column holds, unless a copy can raise; item it, NULL-PTR for an
+\ Extend step, folded last.
 : CLOSE-ASKED ( ^plan ^item ^relation ^VEC:vector<n> ^extension -- )
    {: plan it:^ r:^ filters:^ ext:^ :}
+   plan r ext EXTENSION-TWICE @ UNHELD ext EXTENSION-TWICE !
    r ext EXTENSION-TWICE @ LEN 0<> STAND-AHEAD? 0= if
       INDEXES ext EXTENSION-TWICE ! exit
    then
