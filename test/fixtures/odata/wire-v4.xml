@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:DataServices>
+    <Schema Namespace="wire" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+      <EnumType Name="Color">
+        <Member Name="Red"/>
+        <Member Name="Blue"/>
+      </EnumType>
+      <EnumType Name="Access" IsFlags="true">
+        <Member Name="Read" Value="1"/>
+        <Member Name="Write" Value="2"/>
+      </EnumType>
+      <TypeDefinition Name="Amount" UnderlyingType="Edm.Decimal"/>
+      <ComplexType Name="Address">
+        <Property Name="City" Type="Edm.String"/>
+        <Property Name="Since" Type="Edm.Date"/>
+      </ComplexType>
+      <EntityType Name="Item">
+        <Key>
+          <PropertyRef Name="ID"/>
+        </Key>
+        <Property Name="ID" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Name" Type="Edm.String" Nullable="false"/>
+        <Property Name="Note" Type="Edm.String"/>
+        <Property Name="Flag" Type="Edm.Boolean"/>
+        <Property Name="Small" Type="Edm.Byte"/>
+        <Property Name="Signed" Type="Edm.SByte"/>
+        <Property Name="Short" Type="Edm.Int16"/>
+        <Property Name="Count" Type="Edm.Int64"/>
+        <Property Name="Price" Type="Edm.Decimal"/>
+        <Property Name="Ratio" Type="Edm.Double"/>
+        <Property Name="Weight" Type="Edm.Single"/>
+        <Property Name="Ref" Type="Edm.Guid"/>
+        <Property Name="Data" Type="Edm.Binary"/>
+        <Property Name="Day" Type="Edm.Date"/>
+        <Property Name="At" Type="Edm.DateTimeOffset"/>
+        <Property Name="Clock" Type="Edm.TimeOfDay"/>
+        <Property Name="Span" Type="Edm.Duration"/>
+        <Property Name="Color" Type="wire.Color"/>
+        <Property Name="Access" Type="wire.Access"/>
+        <Property Name="Total" Type="wire.Amount"/>
+        <Property Name="Tags" Type="Collection(Edm.String)"/>
+        <Property Name="Codes" Type="Collection(wire.Color)" Nullable="false"/>
+        <Property Name="Home" Type="wire.Address"/>
+        <Property Name="Office" Type="wire.Address" Nullable="false"/>
+        <Property Name="Branches" Type="Collection(wire.Address)"/>
+        <Property Name="Photo" Type="Edm.Stream"/>
+        <Property Name="Spot" Type="Edm.GeographyPoint"/>
+        <Property Name="Odd" Type="other.Thing"/>
+        <NavigationProperty Name="Parent" Type="wire.Item"/>
+        <NavigationProperty Name="Lines" Type="Collection(wire.Line)"/>
+      </EntityType>
+      <EntityType Name="Line">
+        <Key>
+          <PropertyRef Name="LineID"/>
+        </Key>
+        <Property Name="LineID" Type="Edm.Int32" Nullable="false"/>
+        <Property Name="Qty" Type="Edm.Decimal"/>
+      </EntityType>
+      <EntityContainer Name="Wire">
+        <EntitySet Name="Items" EntityType="wire.Item">
+          <NavigationPropertyBinding Path="Parent" Target="Items"/>
+          <NavigationPropertyBinding Path="Lines" Target="Lines"/>
+        </EntitySet>
+        <EntitySet Name="Lines" EntityType="wire.Line"/>
+      </EntityContainer>
+    </Schema>
+  </edmx:DataServices>
+</edmx:Edmx>

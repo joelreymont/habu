@@ -1,6 +1,6 @@
-\ response.f - PAGE, COUNT-OPTION$, V2?, EACH-EXPANDED, RECORD, COPY-ENTITY,
-\ COPY-KEY, DATE-TIME>MS and MS>DATE-TIME; part of package ODATA
-\ (src/lib/odata.f), which states the contract.
+\ response.f - PAGE, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY, WIRE-ENTITY,
+\ EACH-EXPANDED, COPY-KEY, DATE-TIME>MS and MS>DATE-TIME; part of package
+\ ODATA (src/lib/odata.f), which states the contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
 \ call's scratch and doubles into a mapping. A name sets the innermost frame's
@@ -10,6 +10,31 @@
 \ complex value by frames of its complex type, and other values are copied.
 \ A container a slot rejects is read past in a frame that rejects it at its
 \ close, the first event that carries the container's value.
+\ WIRE-ENTITY uses no recursion, as COPY-ENTITY does: JSON:WALK gives the
+\ record's events in text order, and each open container is a frame on a
+\ vector of frames. A name sets the innermost record frame's slot by the
+\ property or navigation it names; a value is written by the slot it fills.
+\ A container its slot rejects is read past in a frame that rejects it at its
+\ close, the first event that carries the container's value.
+\ Each wire form follows the version's JSON format: V2 the OData V2 JSON
+\ Format (odata.org), section 4 "Primitive Types", which writes Edm.Byte,
+\ Edm.SByte, Edm.Int64, Edm.Decimal, Edm.Double, Edm.Single, Edm.Guid and
+\ Edm.Time as JSON strings of their literal forms, Edm.Int16 and Edm.Int32
+\ as JSON numbers, Edm.Binary as a base64 string and Edm.DateTime as
+\ `/Date(ms)/`; Edm.DateTimeOffset, which the section gives the URI literal
+\ form, is written `/Date(ms)/` too, the UTC instant SAP writes as
+\ `/Date(ms+0000)/`; V4 the OData JSON Format 4.01, section 7.1 "Primitive
+\ Value", which writes every integer, decimal and floating type as a JSON
+\ number but INF, -INF and NaN as strings, and Edm.Binary, Edm.Date,
+\ Edm.DateTimeOffset, Edm.Duration, Edm.Guid, Edm.TimeOfDay and an
+\ enumeration as strings of the OData ABNF's binaryValue (base64url),
+\ dateValue, dateTimeOffsetValue, durationValue, guidValue, timeOfDayValue
+\ and enumValue. A complex value is an object of its members (V2 section 13,
+\ V4 section 7.2), a collection an array (V4 sections 7.3 and 7.4), and a
+\ deep insert writes a navigation as its expanded form (V4 section 8.4): an
+\ object for a to-one one and an array of objects for a to-many one, V2's an
+\ array as its section 9 "Inline Representation of Associated Entries"
+\ writes it, in no `results` object.
 
 require src/lib/error.f
 require src/lib/string.f
@@ -20,10 +45,13 @@ require src/lib/heap.f
 require src/lib/vector.f
 require src/lib/date.f
 require src/lib/fmt.f
+require src/lib/uuid.f
+require src/lib/base64.f
 require src/lib/adt/option.f
 require src/lib/reason.f
 require src/lib/json.f
 require src/lib/odata/metadata.f
+require src/lib/odata/key.f
 require src/lib/json/value.f
 require src/lib/json/read.f
 require src/lib/json/write.f
@@ -1051,6 +1079,755 @@ private
    t [: w swap v t out KEY-MEMBER drop ;] EACH-KEY
    w JSON:WRITE-OBJECT-END ;
 
+\ Rejections. Each throws E-BODY with the text `expected X, found Y; fix`.
+
+: BODY-REJECT ( [ -- ] -- ) REASON:OPEN execute E-BODY REASON:STOP ;
+
+: SAY ( str -- ) REASON:APPEND ;
+
+: SAY-QUOTED ( str -- ) false REASON:QUOTE ;
+
+: FOUND-VALUE ( JSON:value -- ) REASON:FOUND JSON:TEXT$ QUOTE ;
+
+: OBJECT-FIX ( ^entity-type -- )
+   s" an object of members of " SAY ENTITY-TYPE-NAME @ SAY-QUOTED ;
+
+: OBJECTS-FIX ( ^entity-type -- )
+   s" an array of objects of members of " SAY
+   ENTITY-TYPE-NAME @ SAY-QUOTED ;
+
+: FLOATING-FORM ( -- )
+   s" a number with an optional sign, fraction and exponent, such as `1.5e3`, or `INF`, `-INF` or `NaN`"
+   SAY ;
+
+: STAMP-FORM ( -- )
+   s" an ISO 8601 UTC timestamp `yyyy-mm-ddThh:mm:ss[.fff]Z` or a date `yyyy-mm-dd`, such as `2026-12-01T00:00:00Z`"
+   SAY ;
+
+: ZONED-FORM ( -- )
+   s" an ISO 8601 timestamp `yyyy-mm-ddThh:mm[:ss[.f]]` ending in `Z` or an offset `+hh:mm` or `-hh:mm`, such as `2026-12-01T00:00:00+01:00`"
+   SAY ;
+
+\ The form a value of kind K takes, in V2 when the flag is true.
+: KIND-FORM ( ^property key-kind bool -- )
+   {: p:^ k:key-kind v2:bool :}
+   k MATCH key-kind
+      string OF s\" a string, such as `\"A-1\"`" SAY ENDOF
+      boolean OF s" `true` or `false`" SAY ENDOF
+      byte OF BYTE-RANGE RANGE-FORM ENDOF
+      sbyte OF SBYTE-RANGE RANGE-FORM ENDOF
+      int16 OF INT16-RANGE RANGE-FORM ENDOF
+      int32 OF INT32-RANGE RANGE-FORM ENDOF
+      int64 OF INT64-RANGE RANGE-FORM ENDOF
+      decimal OF
+         s" a number with an optional sign and fraction, such as `-1.50`" SAY
+      ENDOF
+      double OF FLOATING-FORM ENDOF
+      single OF FLOATING-FORM ENDOF
+      guid OF
+         s" a GUID, 8-4-4-4-12 hex digits joined by `-`, such as `0050568d-393c-1ed4-9d97-e2a6e1c5e8a1`"
+         SAY
+      ENDOF
+      binary OF v2 BINARY-FORM ENDOF
+      date-time OF STAMP-FORM ENDOF
+      date-time-offset OF v2 if STAMP-FORM else ZONED-FORM then ENDOF
+      time OF
+         s" a time of day `hh:mm:ss[.f]`, `24:00:00` the end of the day, such as `10:30:00`"
+         SAY
+      ENDOF
+      date OF
+         s" an ISO 8601 date `yyyy-mm-dd`, such as `2026-12-01`" SAY
+      ENDOF
+      time-of-day OF CLOCK-FORM ENDOF
+      duration OF
+         s" an ISO 8601 duration `[-]P[nD][T[nH][nM][n[.f]S]]` with one part at least, such as `P1DT2H`"
+         SAY
+      ENDOF
+      enumeration OF
+         p PROPERTY-ENUM-TYPE @ MATCH nullable
+            none OF ENDOF
+            some OF ENUM-FORM ENDOF
+         ;MATCH
+      ENDOF
+      undeclared OF s" response.f: a written property's type is undeclared" EXIT-STATUS:INTERNAL die ENDOF
+   ;MATCH ;
+
+: FORM ( ^property -- )
+   {: p:^ :}
+   p PROPERTY-KIND @ MATCH option
+      none OF s" response.f: a written property has no kind" EXIT-STATUS:INTERNAL die ENDOF
+      some OF p swap p PROPERTY-OWNER @ TYPE-V2? KIND-FORM ENDOF
+   ;MATCH ;
+
+\ `expected a `TYPE` value WHERE `NAME`, found `V`; give `.
+: VALUE-START ( JSON:value str str str -- )
+   {: v type:str where:str name:str :}
+   s" expected a " SAY type SAY-QUOTED
+   where SAY name SAY-QUOTED
+   v FOUND-VALUE
+   REASON:FIX s" give " SAY ;
+
+\ V does not fit P's type, or is null where P is declared Nullable="false";
+\ an element of P's collection when EACH is true.
+: VALUE-WRONG ( JSON:value ^property bool -- )
+   {: v p:^ each:bool :}
+   p PROPERTY-NAME @ {: name:str :}
+   [: each if
+         v p PROPERTY-TYPE @ COLLECTION drop s"  value in member " name
+         VALUE-START s" each element of " SAY
+      else
+         v p PROPERTY-TYPE @ s"  value for member " name VALUE-START
+      then
+      name SAY-QUOTED s"  " SAY p FORM ;] BODY-REJECT ;
+
+: COMPLEX-WRONG ( JSON:value ^property -- )
+   {: v p:^ :}
+   p PROPERTY-NAME @ {: name:str :}
+   [: v p PROPERTY-TYPE @ s"  value for member " name VALUE-START
+      name SAY-QUOTED s"  " SAY p COMPLEX-TYPE OBJECT-FIX ;] BODY-REJECT ;
+
+\ A collection's array: of objects of a complex type, or of values of a
+\ primitive one.
+: MANY-WRONG ( JSON:value ^property -- )
+   {: v p:^ :}
+   p PROPERTY-NAME @ {: name:str :}
+   [: v p PROPERTY-TYPE @ s"  value for member " name VALUE-START
+      name SAY-QUOTED s"  " SAY
+      p COMPLEX? if p COMPLEX-TYPE OBJECTS-FIX
+      else s" an array of values, each " SAY p FORM then ;] BODY-REJECT ;
+
+: NAV-WRONG ( JSON:value ^navigation -- )
+   {: v n:^ :}
+   n NAVIGATION-NAME @ {: name:str :}
+   n NAVIGATION-TARGET-TYPE @ {: t:^ :}
+   [: s" expected " SAY
+      n TO-MANY? if s" an array of records of " else s" a record of " then
+      SAY t ENTITY-TYPE-NAME @ SAY-QUOTED
+      s"  for navigation " SAY name SAY-QUOTED
+      v FOUND-VALUE
+      REASON:FIX s" give " SAY name SAY-QUOTED s"  " SAY
+      n TO-MANY? if t OBJECTS-FIX else t OBJECT-FIX then ;] BODY-REJECT ;
+
+\ An element of the array of records member NAME holds.
+: RECORD-WRONG ( JSON:value str ^entity-type -- )
+   {: v name:str t:^ :}
+   [: s" expected a record of " SAY t ENTITY-TYPE-NAME @ SAY-QUOTED
+      s"  in member " SAY name SAY-QUOTED
+      v FOUND-VALUE
+      REASON:FIX s" give each element of " SAY name SAY-QUOTED s"  " SAY
+      t OBJECT-FIX ;] BODY-REJECT ;
+
+: NOT-RECORD ( JSON:value ^entity-type -- )
+   {: v t:^ :}
+   [: s" expected a record of " SAY t ENTITY-TYPE-NAME @ SAY-QUOTED
+      v FOUND-VALUE
+      REASON:FIX s" give WIRE-ENTITY " SAY t OBJECT-FIX ;] BODY-REJECT ;
+
+: LACKED ( str ^entity-type -- )
+   {: name:str t:^ :}
+   [: s" expected a property or navigation property of " SAY
+      t ENTITY-TYPE-NAME @ SAY-QUOTED
+      REASON:FOUND s" member " SAY name QUOTE
+      REASON:FIX s" remove " SAY name QUOTE
+      s" , or name a member " SAY t ENTITY-TYPE-NAME @ SAY-QUOTED
+      s"  declares or inherits" SAY ;] BODY-REJECT ;
+
+: UNWRITTEN ( ^property -- )
+   {: p:^ :}
+   [: s" expected a type WIRE-ENTITY writes for member " SAY
+      p PROPERTY-NAME @ SAY-QUOTED
+      REASON:FOUND p PROPERTY-TYPE @ SAY-QUOTED
+      REASON:FIX s" leave " SAY p PROPERTY-NAME @ SAY-QUOTED
+      s"  out: WIRE-ENTITY does not write that type" SAY ;] BODY-REJECT ;
+
+: UNDECLARED ( ^property -- )
+   {: p:^ :}
+   [: s" expected a type the document declares for member " SAY
+      p PROPERTY-NAME @ SAY-QUOTED
+      REASON:FOUND p PROPERTY-TYPE @ SAY-QUOTED
+      REASON:FIX s" give METADATA a document that declares " SAY
+      p PROPERTY-TYPE @ SAY-QUOTED ;] BODY-REJECT ;
+
+\ Text checks. A chain of key.f's scanners throws E-KEY where the text does
+\ not fit; FITS? answers whether it fits.
+
+: FITS? ( str [ str -- ] -- bool )
+   {: s:str q :}
+   [: s q execute ;] catch {: code:n :}
+   code E-KEY = if false exit then
+   code 0<> if code throw then
+   true ;
+
+\ The value of LEN digits at AT, which a scanner has read.
+: DIGITS@ ( str n n -- n )
+   {: s:str at:n len:n :}
+   0 len 0 ?do 10 * s STR:DATA at + i + c@ [char] 0 - + loop ;
+
+\ Two digits at AT, their value at most MOST.
+: UPTO ( str n n -- str n )
+   {: s:str at:n most:n :}
+   s at s" dd" SHAPE {: t:str next:n :}
+   s at 2 DIGITS@ most <= FITS
+   t next ;
+
+\ A Gregorian date `yyyy-mm-dd` at AT.
+: YMD ( str n -- str n )
+   {: s:str at:n :}
+   s at s" dddd-dd-dd" SHAPE {: t:str next:n :}
+   s STR:DATA at + DATE:LEN >str DATE:PARSE-YMD MATCH option
+      none OF false ENDOF
+      some OF drop true ENDOF
+   ;MATCH FITS
+   t next ;
+
+\ The ABNF's timeOfDayValue `hh:mm[:ss[.f]]`, a second 60 included.
+: DAYTIME ( str n -- str n )
+   23 UPTO [char] : PAST 59 UPTO {: s:str at:n :}
+   s at [char] : PEEK? 0= if s at exit then
+   s at 1+ 60 UPTO FRACTION ;
+
+\ `Z`, or `+hh:mm` or `-hh:mm`.
+: UTC-OFFSET ( str n -- str n )
+   {: s:str at:n :}
+   s at [char] Z PEEK? if s at 1+ exit then
+   s at [char] - PEEK? s at [char] + PEEK? or FITS
+   s at 1+ 23 UPTO [char] : PAST 59 UPTO ;
+
+\ An optional `.` and one to three digits.
+: MILLIS ( str n -- str n )
+   {: s:str at:n :}
+   s at [char] . PEEK? 0= if s at exit then
+   s at 1+ DIGIT-RUN {: t:str end:n :}
+   end at - 4 <= FITS
+   t end ;
+
+: V4-DATE? ( str -- bool ) [: 0 YMD WHOLE ;] FITS? ;
+: V4-CLOCK? ( str -- bool ) [: 0 DAYTIME WHOLE ;] FITS? ;
+: V4-STAMP? ( str -- bool )
+   [: 0 YMD [char] T PAST DAYTIME UTC-OFFSET WHOLE ;] FITS? ;
+: V4-DURATION? ( str -- bool ) [: DURATION ;] FITS? ;
+
+\ The epoch day of Y M D in the reform calendar: Gregorian from 1582-10-15,
+\ Julian before it, whose day is the Gregorian day of the same numbers plus
+\ the calendars' difference in the year from March on.
+: REFORM-DAYS ( n n n -- n )
+   {: y:n m:n d:n :}
+   y m d DATE:YMD>DAYS {: g:n :}
+   y 10000 * m 100 * + d + 15821015 >= if g exit then
+   m 2 <= if y 1- else y then {: yy:n :}
+   yy 100 FLOORED drop yy 400 FLOORED drop - 2 - g + ;
+
+\ The milliseconds of the date at the text's start, MS into the day; none
+\ for a month, day or date the reform calendar does not have, found by
+\ writing the day back.
+: REFORM-MS ( str n ^VEC:vector<u8> -- option<n> )
+   {: s:str ms:n out:^ :}
+   s 5 2 DIGITS@ {: m:n :}  s 8 2 DIGITS@ {: d:n :}
+   m 1 < m 12 > or d 1 < or d 31 > or if OPTION:NONE exit then
+   s 0 4 DIGITS@ m d REFORM-DAYS {: day:n :}
+   out DATE:LEN VEC:RESIZE
+   day out VEC:BYTES STR:DATA DATE:LEN DATE:FORMAT-REFORM-YMD
+   s STR:DATA DATE:LEN >str STR:= 0= if OPTION:NONE exit then
+   day MS-DAY * ms + OPTION:SOME ;
+
+\ The milliseconds into the day of `yyyy-mm-ddThh:mm:ss[.fff]Z`.
+: CLOCK-MS ( str -- n )
+   {: s:str :}
+   s 11 2 DIGITS@ 3600 *  s 14 2 DIGITS@ 60 * +  s 17 2 DIGITS@ +
+   1000 * {: ms:n :}
+   s STR:LEN 20 = if ms exit then
+   s STR:LEN 21 - {: k:n :}
+   s 20 k DIGITS@ 3 k - 0 ?do 10 * loop ms + ;
+
+\ The UTC milliseconds of `yyyy-mm-dd`, at midnight, or of
+\ `yyyy-mm-ddThh:mm:ss[.fff]Z`, in the reform calendar; none for any other.
+: UTC-MS ( str ^VEC:vector<u8> -- option<n> )
+   {: s:str out:^ :}
+   s [: 0 s" dddd-dd-dd" SHAPE WHOLE ;] FITS? if s 0 out REFORM-MS exit then
+   s [: 0 s" dddd-dd-ddT" SHAPE 23 UPTO [char] : PAST 59 UPTO
+      [char] : PAST 59 UPTO MILLIS [char] Z PAST WHOLE ;] FITS? 0= if
+      OPTION:NONE exit
+   then
+   s s CLOCK-MS out REFORM-MS ;
+
+\ V2's time of day `hh:mm:ss[.f]`, or `24:00:00` and a fraction of zeros.
+: V2-CLOCK? ( str -- bool )
+   {: s:str :}
+   s [: 0 s" dd:dd:dd" SHAPE FRACTION WHOLE ;] FITS? 0= if false exit then
+   s 0 2 DIGITS@ {: h:n :}  s 3 2 DIGITS@ {: m:n :}  s 6 2 DIGITS@ {: sec:n :}
+   h 24 = if
+      m 0= sec 0= and s STR:DATA 8 + s STR:LEN 8 - >str ZEROS? and exit
+   then
+   h 24 < m 60 < and sec 60 < and ;
+
+\ Standard base64 with its padding, V2's Edm.Binary.
+: STANDARD-CHECK ( str ^u8 NUM:alloc-byte-len -- )
+   MEM:ALLOCATION>SPAN [: BASE64:DECODE ;] DECODED-LEN drop ;
+
+: BASE64? ( str -- bool )
+   [: dup STR:LEN DECODE-ROOM [: STANDARD-CHECK ;] MEM:WITH-BYTES ;] FITS? ;
+
+\ base64url, its `=` padding optional, V4's Edm.Binary.
+: URL-TEXT ( str -- )
+   {: s:str :}
+   s s STR:LEN 3 and 0= s STR:LEN 0 > and if UNPAD UNPAD then
+   dup STR:LEN DECODE-ROOM [: URL-CHECK ;] MEM:WITH-BYTES ;
+
+: BASE64URL? ( str -- bool ) [: URL-TEXT ;] FITS? ;
+
+\ One member name of E, or a flags type's names joined by `,`.
+: MEMBERS? ( ^enum-type str -- bool )
+   {: e:^ s:str :}
+   e ENUM-TYPE-FLAGS @ if s [: e swap FLAGS ;] FITS? exit then
+   e s MEMBER-OF? ;
+
+: SPECIAL? ( str -- bool )
+   {: s:str :}
+   s s" INF" STR:= s s" -INF" STR:= or s s" NaN" STR:= or ;
+
+\ The index past the zeros from AT on that a digit follows.
+: LEAD-END ( str n -- n )
+   {: s:str at:n :}
+   at begin
+      dup 1+ s STR:LEN < if
+         dup s STR:DATA + c@ [char] 0 =
+         over 1+ s STR:DATA + c@ STR:DIGIT? and
+      else false then
+   while 1+ repeat ;
+
+\ A number's text as a JSON number: no `+` and no zero leading a digit.
+: NUMBER-RAW ( ^JSON:writer str ^VEC:vector<u8> -- ^JSON:writer )
+   {: s:str out:^ :}
+   out 0 VEC:RESIZE
+   s 0 [char] - PEEK? if s" -" out VEC:APPEND then
+   s 0 [char] - PEEK? s 0 [char] + PEEK? or if 1 else 0 then {: at:n :}
+   s at LEAD-END {: from:n :}
+   s STR:DATA from + s STR:LEN from - >str out VEC:APPEND
+   out VEC:BYTES JSON:WRITE-RAW ;
+
+\ The frames.
+
+\ An open container: a record, an array of records, a primitive
+\ collection's array, one read past inside a rejected one, or one rejected.
+ENUM wire-nest record list values skip wrong ;ENUM
+
+\ What a value is read as: a primitive property's value, a complex one's, a
+\ collection's, a navigation's, an element of an array of records or of a
+\ primitive collection, or nothing, read past.
+ENUM wire-slot DERIVE eq
+   value complex many nav record element skipped
+;ENUM
+
+\ A frame holds the member being read, its name and its property or
+\ navigation; a record or records frame has the records' type; a wrong
+\ frame rejects its container as its `fault`.
+STRUCTURE wire-frame DERIVE addr
+   FIELD nest wire-nest
+   FIELD type ^entity-type
+   FIELD slot wire-slot
+   FIELD fault wire-slot
+   FIELD name str
+   FIELD property ^property
+   FIELD navigation ^navigation
+;STRUCTURE
+
+STRUCTURE wire DERIVE addr
+   FIELD frames ^VEC:vector<wire-frame>
+   FIELD type ^entity-type
+   FIELD text ^VEC:vector<u8>
+;STRUCTURE
+
+CAST: >WIRE ( ^u8 -- ^wire )
+
+: DEPTH ( ^wire -- n ) WIRE-FRAMES @ VEC:COUNT ;
+
+: INNER ( ^wire -- ^wire-frame )
+   WIRE-FRAMES @ {: v:^ :} v v VEC:COUNT 1- VEC:AT ;
+
+\ A new innermost frame, a copy of the one around it; frames read before it
+\ are read afresh, as it may move them.
+: PUSH-FRAME ( ^wire -- ^wire-frame )
+   WIRE-FRAMES @ {: v:^ :}
+   v VEC:PUSH {: f:^ :}
+   v VEC:COUNT 1 > if v v VEC:COUNT 2 - VEC:AT @ f ! then
+   f ;
+
+: DESCEND ( ^wire wire-nest ^entity-type wire-slot -- )
+   {: c:^ kind:wire-nest t:^ s:wire-slot :}
+   c PUSH-FRAME {: f:^ :}
+   kind f WIRE-FRAME-NEST !  t f WIRE-FRAME-TYPE !  s f WIRE-FRAME-SLOT ! ;
+
+: READ-PAST ( ^wire wire-nest wire-slot -- )
+   {: c:^ kind:wire-nest fault:wire-slot :}
+   c PUSH-FRAME {: f:^ :}
+   kind f WIRE-FRAME-NEST !  fault f WIRE-FRAME-FAULT !
+   WIRE-SLOT-SKIPPED f WIRE-FRAME-SLOT ! ;
+
+: READ-WRONG ( ^wire wire-slot -- ) WIRE-NEST-WRONG swap READ-PAST ;
+: READ-SKIP ( ^wire -- ) WIRE-NEST-SKIP WIRE-SLOT-SKIPPED READ-PAST ;
+
+\ Rejects V, read as the slot S of the frame's member.
+: FAULT ( JSON:value ^wire-frame wire-slot -- )
+   {: v f:^ s:wire-slot :}
+   f WIRE-FRAME-PROPERTY @ {: p:^ :}
+   s MATCH wire-slot
+      value OF v p false VALUE-WRONG ENDOF
+      element OF v p true VALUE-WRONG ENDOF
+      complex OF v p COMPLEX-WRONG ENDOF
+      many OF v p MANY-WRONG ENDOF
+      nav OF v f WIRE-FRAME-NAVIGATION @ NAV-WRONG ENDOF
+      record OF
+         v f WIRE-FRAME-NAME @ f WIRE-FRAME-TYPE @ RECORD-WRONG
+      ENDOF
+      skipped OF ENDOF
+   ;MATCH ;
+
+\ Rejects V as the frame's slot.
+: WRONG-IN ( JSON:value ^wire-frame -- )
+   {: v f:^ :}
+   v f f WIRE-FRAME-SLOT @ FAULT ;
+
+: MEMBER-KEY ( ^JSON:writer ^wire-frame -- ^JSON:writer )
+   {: f:^ :}
+   JSON:WRITE-COMMA f WIRE-FRAME-NAME @ JSON:WRITE-KEY ;
+
+: V2-FRAME? ( ^wire-frame -- bool )
+   WIRE-FRAME-PROPERTY @ PROPERTY-OWNER @ TYPE-V2? ;
+
+\ Values.
+
+\ Runs BODY on the value's text: a string's decoded, another's as written.
+: WITH-TEXT ( R JSON:value [ R str -- S ] -- S )
+   {: v body :}
+   v JSON:STRING? if v body JSON:WITH-STRING exit then
+   v JSON:TEXT$ body execute ;
+
+: NUMERIC? ( JSON:value -- bool )
+   {: v :}
+   v JSON:STRING? v JSON:NUMBER? or ;
+
+\ A string whose decoded text OK? takes, written as given.
+: GIVEN ( ^JSON:writer JSON:value ^wire-frame [ str -- bool ] -- ^JSON:writer )
+   {: v f:^ ok? :}
+   v JSON:STRING? 0= if v f WRONG-IN then
+   v [: ok? execute ;] JSON:WITH-STRING {: good:bool :}
+   good 0= if v f WRONG-IN then
+   v COPIED ;
+
+: BOOLEAN-VALUE ( ^JSON:writer JSON:value ^wire-frame -- ^JSON:writer )
+   {: v f:^ :}
+   v JSON:BOOL? 0= if v f WRONG-IN then
+   v COPIED ;
+
+\ An integer from LO to HI, none for other text.
+: IN-RANGE ( str n n -- option<n> )
+   {: s:str lo:n hi:n :}
+   s STR:>NUMBER? MATCH option
+      none OF OPTION:NONE ENDOF
+      some OF
+         {: n:n :}
+         n lo >= n hi <= and if n OPTION:SOME else OPTION:NONE then
+      ENDOF
+   ;MATCH ;
+
+\ An integer from LO to HI, a JSON number or a string of its digits,
+\ written as a JSON string when QUOTED, else as a number.
+: INTEGER-VALUE ( ^JSON:writer JSON:value ^wire-frame n n bool -- ^JSON:writer )
+   {: v f:^ lo:n hi:n quoted:bool :}
+   v NUMERIC? 0= if v f WRONG-IN then
+   v [: lo hi IN-RANGE ;] WITH-TEXT MATCH option
+      none OF v f WRONG-IN ENDOF
+      some OF
+         {: n:n :}
+         quoted if n FMT:INT$ JSON:WRITE-STRING else n JSON:WRITE-INT then
+      ENDOF
+   ;MATCH ;
+
+\ A number SCAN reads, `INF`, `-INF` or `NaN` too when SPECIAL: V2 writes
+\ its text as a string, V4 as a JSON number, the three as strings.
+: NUMERAL-TEXT ( ^JSON:writer str JSON:value ^wire-frame ^wire [ str -- ] bool -- ^JSON:writer )
+   {: s:str v f:^ c:^ scan special:bool :}
+   v JSON:STRING? s SPECIAL? and special and if s JSON:WRITE-STRING exit then
+   s scan FITS? 0= if v f WRONG-IN then
+   f V2-FRAME? if s JSON:WRITE-STRING exit then
+   s c WIRE-TEXT @ NUMBER-RAW ;
+
+: NUMERAL ( ^JSON:writer JSON:value ^wire-frame ^wire [ str -- ] bool -- ^JSON:writer )
+   {: v f:^ c:^ scan special:bool :}
+   v NUMERIC? 0= if v f WRONG-IN then
+   v [: v f c scan special NUMERAL-TEXT ;] WITH-TEXT ;
+
+: STAMP-WRITTEN ( ^JSON:writer n ^VEC:vector<u8> -- ^JSON:writer )
+   {: ms:n out:^ :}
+   out 0 VEC:RESIZE  ms out MS>DATE-TIME
+   out VEC:BYTES JSON:WRITE-STRING ;
+
+\ V2's Edm.DateTime or Edm.DateTimeOffset, written `/Date(ms)/`.
+: STAMP-VALUE ( ^JSON:writer JSON:value ^wire-frame ^wire -- ^JSON:writer )
+   {: v f:^ c:^ :}
+   v JSON:STRING? 0= if v f WRONG-IN then
+   v [: c WIRE-TEXT @ UTC-MS ;] JSON:WITH-STRING MATCH option
+      none OF v f WRONG-IN ENDOF
+      some OF c WIRE-TEXT @ STAMP-WRITTEN ENDOF
+   ;MATCH ;
+
+: PART ( ^JSON:writer str n n -- ^JSON:writer )
+   {: s:str at:n len:n :}
+   s STR:DATA at + len >str JSON:WRITE-STRING-PART ;
+
+\ V2's Edm.Time `hh:mm:ss[.f]`, written `PThhHmmMss[.f]S`.
+: DURATION-TEXT ( ^JSON:writer str JSON:value ^wire-frame -- ^JSON:writer )
+   {: s:str v f:^ :}
+   s V2-CLOCK? 0= if v f WRONG-IN then
+   JSON:WRITE-STRING-START s" PT" JSON:WRITE-STRING-PART
+   s 0 2 PART s" H" JSON:WRITE-STRING-PART
+   s 3 2 PART s" M" JSON:WRITE-STRING-PART
+   s 6 s STR:LEN 6 - PART s" S" JSON:WRITE-STRING-PART
+   JSON:WRITE-STRING-END ;
+
+: TIME-VALUE ( ^JSON:writer JSON:value ^wire-frame -- ^JSON:writer )
+   {: v f:^ :}
+   v JSON:STRING? 0= if v f WRONG-IN then
+   v [: v f DURATION-TEXT ;] JSON:WITH-STRING ;
+
+: ENUM-VALUE ( ^JSON:writer JSON:value ^wire-frame -- ^JSON:writer )
+   {: v f:^ :}
+   f WIRE-FRAME-PROPERTY @ PROPERTY-ENUM-TYPE @ MATCH nullable
+      none OF s" response.f: an enumeration property has no enumeration type" EXIT-STATUS:INTERNAL die ENDOF
+      some OF {: e:^ :} v f [: e swap MEMBERS? ;] GIVEN ENDOF
+   ;MATCH ;
+
+\ V4's Edm.DateTimeOffset as given, V2's as `/Date(ms)/`.
+: OFFSET-VALUE ( ^JSON:writer JSON:value ^wire-frame ^wire -- ^JSON:writer )
+   {: v f:^ c:^ :}
+   f V2-FRAME? if v f c STAMP-VALUE exit then
+   v f [: V4-STAMP? ;] GIVEN ;
+
+: BINARY-VALUE ( ^JSON:writer JSON:value ^wire-frame -- ^JSON:writer )
+   {: v f:^ :}
+   f V2-FRAME? if v f [: BASE64? ;] GIVEN exit then
+   v f [: BASE64URL? ;] GIVEN ;
+
+\ A value of the frame's property, no null, of the kind K.
+: KIND-VALUE ( ^JSON:writer JSON:value ^wire-frame ^wire key-kind -- ^JSON:writer )
+   {: v f:^ c:^ k:key-kind :}
+   f V2-FRAME? {: v2:bool :}
+   k MATCH key-kind
+      string OF v f [: drop true ;] GIVEN ENDOF
+      boolean OF v f BOOLEAN-VALUE ENDOF
+      byte OF v f BYTE-RANGE v2 INTEGER-VALUE ENDOF
+      sbyte OF v f SBYTE-RANGE v2 INTEGER-VALUE ENDOF
+      int16 OF v f INT16-RANGE false INTEGER-VALUE ENDOF
+      int32 OF v f INT32-RANGE false INTEGER-VALUE ENDOF
+      int64 OF v f INT64-RANGE v2 INTEGER-VALUE ENDOF
+      decimal OF v f c [: DECIMAL ;] false NUMERAL ENDOF
+      double OF v f c [: FLOAT ;] true NUMERAL ENDOF
+      single OF v f c [: FLOAT ;] true NUMERAL ENDOF
+      guid OF v f [: UUID:TEXT? ;] GIVEN ENDOF
+      binary OF v f BINARY-VALUE ENDOF
+      date-time OF v f c STAMP-VALUE ENDOF
+      date-time-offset OF v f c OFFSET-VALUE ENDOF
+      time OF v f TIME-VALUE ENDOF
+      date OF v f [: V4-DATE? ;] GIVEN ENDOF
+      time-of-day OF v f [: V4-CLOCK? ;] GIVEN ENDOF
+      duration OF v f [: V4-DURATION? ;] GIVEN ENDOF
+      enumeration OF v f ENUM-VALUE ENDOF
+      undeclared OF s" response.f: a written property's type is undeclared" EXIT-STATUS:INTERNAL die ENDOF
+   ;MATCH ;
+
+\ A value of the frame's primitive property, or an element of its
+\ collection: null where the property is not declared Nullable="false".
+: SCALAR-VALUE ( ^JSON:writer JSON:value ^wire-frame ^wire -- ^JSON:writer )
+   {: v f:^ c:^ :}
+   f WIRE-FRAME-PROPERTY @ {: p:^ :}
+   v JSON:NULL? if
+      p PROPERTY-NULLABLE @ 0= if v f WRONG-IN then
+      JSON:WRITE-NULL exit
+   then
+   p PROPERTY-KIND @ MATCH option
+      none OF s" response.f: a written property has no kind" EXIT-STATUS:INTERNAL die ENDOF
+      some OF {: k:key-kind :} v f c k KIND-VALUE ENDOF
+   ;MATCH ;
+
+\ A complex property's scalar: null where it is not declared Nullable="false".
+: NULL-ONLY ( ^JSON:writer JSON:value ^wire-frame -- ^JSON:writer )
+   {: v f:^ :}
+   v JSON:NULL? f WIRE-FRAME-PROPERTY @ PROPERTY-NULLABLE @ and 0= if
+      v f WRONG-IN
+   then
+   f MEMBER-KEY JSON:WRITE-NULL ;
+
+\ Members.
+
+\ Rejects a property of a type WIRE-ENTITY does not write or the document
+\ does not declare.
+: WRITTEN ( ^property -- )
+   {: p:^ :}
+   p PROPERTY-KIND @ MATCH option
+      none OF p UNWRITTEN ENDOF
+      some OF KEY-KIND-UNDECLARED KEY-KIND-EQ if p UNDECLARED then ENDOF
+   ;MATCH ;
+
+: VALUE-SLOT ( ^property -- wire-slot )
+   {: p:^ :}
+   p COMPLEX? 0= if p WRITTEN then
+   p PROPERTY-MANY @ if WIRE-SLOT-MANY exit then
+   p COMPLEX? if WIRE-SLOT-COMPLEX exit then
+   WIRE-SLOT-VALUE ;
+
+: PROPERTY-SLOT ( ^property ^wire-frame -- )
+   {: p:^ f:^ :}
+   p f WIRE-FRAME-PROPERTY !
+   p PROPERTY-NAME @ f WIRE-FRAME-NAME !
+   p VALUE-SLOT f WIRE-FRAME-SLOT ! ;
+
+: NAVIGATION-SLOT ( str ^wire-frame -- )
+   {: name:str f:^ :}
+   f WIRE-FRAME-TYPE @ {: t:^ :}
+   t name FIND-NAVIGATION MATCH nullable
+      none OF name t LACKED ENDOF
+      some OF
+         {: n:^ :}
+         n f WIRE-FRAME-NAVIGATION !
+         n NAVIGATION-NAME @ f WIRE-FRAME-NAME !
+         WIRE-SLOT-NAV f WIRE-FRAME-SLOT !
+      ENDOF
+   ;MATCH ;
+
+\ The member NAME of a record of the frame's type.
+: BODY-MEMBER ( str ^wire-frame -- )
+   {: name:str f:^ :}
+   f WIRE-FRAME-TYPE @ name FIND-PROPERTY MATCH nullable
+      none OF name f NAVIGATION-SLOT ENDOF
+      some OF f PROPERTY-SLOT ENDOF
+   ;MATCH ;
+
+\ Events.
+
+: OPEN-NAV ( ^JSON:writer ^wire ^wire-frame -- ^JSON:writer )
+   {: c:^ f:^ :}
+   f WIRE-FRAME-NAVIGATION @ {: n:^ :}
+   n TO-MANY? if c WIRE-SLOT-NAV READ-WRONG exit then
+   f MEMBER-KEY JSON:WRITE-OBJECT-START
+   c WIRE-NEST-RECORD n NAVIGATION-TARGET-TYPE @ WIRE-SLOT-SKIPPED DESCEND ;
+
+: OPEN-NAVS ( ^JSON:writer ^wire ^wire-frame -- ^JSON:writer )
+   {: c:^ f:^ :}
+   f WIRE-FRAME-NAVIGATION @ {: n:^ :}
+   n TO-MANY? 0= if c WIRE-SLOT-NAV READ-WRONG exit then
+   f MEMBER-KEY JSON:WRITE-ARRAY-START
+   c WIRE-NEST-LIST n NAVIGATION-TARGET-TYPE @ WIRE-SLOT-RECORD DESCEND ;
+
+\ A collection property's array: records of its complex type, or values.
+: OPEN-MANY ( ^JSON:writer ^wire ^wire-frame -- ^JSON:writer )
+   {: c:^ f:^ :}
+   f WIRE-FRAME-PROPERTY @ {: p:^ :}
+   f MEMBER-KEY JSON:WRITE-ARRAY-START
+   p COMPLEX? if
+      c WIRE-NEST-LIST p COMPLEX-TYPE WIRE-SLOT-RECORD DESCEND exit
+   then
+   c WIRE-NEST-VALUES f WIRE-FRAME-TYPE @ WIRE-SLOT-ELEMENT DESCEND ;
+
+: OPEN-COMPLEX ( ^JSON:writer ^wire ^wire-frame -- ^JSON:writer )
+   {: c:^ f:^ :}
+   f MEMBER-KEY JSON:WRITE-OBJECT-START
+   c WIRE-NEST-RECORD f WIRE-FRAME-PROPERTY @ COMPLEX-TYPE
+   WIRE-SLOT-SKIPPED DESCEND ;
+
+: OPEN-RECORD-IN ( ^JSON:writer ^wire ^wire-frame -- ^JSON:writer )
+   {: c:^ f:^ :}
+   JSON:WRITE-COMMA JSON:WRITE-OBJECT-START
+   c WIRE-NEST-RECORD f WIRE-FRAME-TYPE @ WIRE-SLOT-SKIPPED DESCEND ;
+
+\ An object opened as the innermost frame's slot, the record at the root.
+: OBJECT-IN ( ^JSON:writer ^wire -- ^JSON:writer )
+   {: c:^ :}
+   c DEPTH 0= if
+      JSON:WRITE-OBJECT-START
+      c WIRE-NEST-RECORD c WIRE-TYPE @ WIRE-SLOT-SKIPPED DESCEND exit
+   then
+   c INNER {: f:^ :}
+   f WIRE-FRAME-SLOT @ MATCH wire-slot
+      value OF c WIRE-SLOT-VALUE READ-WRONG ENDOF
+      complex OF c f OPEN-COMPLEX ENDOF
+      many OF c WIRE-SLOT-MANY READ-WRONG ENDOF
+      nav OF c f OPEN-NAV ENDOF
+      record OF c f OPEN-RECORD-IN ENDOF
+      element OF c WIRE-SLOT-ELEMENT READ-WRONG ENDOF
+      skipped OF c READ-SKIP ENDOF
+   ;MATCH ;
+
+\ An array opened as the innermost frame's slot; the root is an object.
+: ARRAY-IN ( ^JSON:writer ^wire -- ^JSON:writer )
+   {: c:^ :}
+   c INNER {: f:^ :}
+   f WIRE-FRAME-SLOT @ MATCH wire-slot
+      value OF c WIRE-SLOT-VALUE READ-WRONG ENDOF
+      complex OF c WIRE-SLOT-COMPLEX READ-WRONG ENDOF
+      many OF c f OPEN-MANY ENDOF
+      nav OF c f OPEN-NAVS ENDOF
+      record OF c WIRE-SLOT-RECORD READ-WRONG ENDOF
+      element OF c WIRE-SLOT-ELEMENT READ-WRONG ENDOF
+      skipped OF c READ-SKIP ENDOF
+   ;MATCH ;
+
+: NAME-IN ( ^JSON:writer JSON:value ^wire -- ^JSON:writer )
+   {: v c:^ :}
+   c INNER {: f:^ :}
+   f WIRE-FRAME-NEST @ MATCH wire-nest
+      record OF v [: f BODY-MEMBER ;] JSON:WITH-STRING ENDOF
+      list OF ENDOF
+      values OF ENDOF
+      skip OF ENDOF
+      wrong OF ENDOF
+   ;MATCH ;
+
+: SCALAR-IN ( ^JSON:writer JSON:value ^wire -- ^JSON:writer )
+   {: v c:^ :}
+   c INNER {: f:^ :}
+   f WIRE-FRAME-SLOT @ MATCH wire-slot
+      value OF f MEMBER-KEY v f c SCALAR-VALUE ENDOF
+      element OF JSON:WRITE-COMMA v f c SCALAR-VALUE ENDOF
+      complex OF v f NULL-ONLY ENDOF
+      many OF v f WRONG-IN ENDOF
+      nav OF v f WRONG-IN ENDOF
+      record OF v f WRONG-IN ENDOF
+      skipped OF ENDOF
+   ;MATCH ;
+
+\ The innermost frame's container, whose value is V, closes.
+: CLOSE-IN ( ^JSON:writer JSON:value ^wire -- ^JSON:writer )
+   {: v c:^ :}
+   c INNER {: f:^ :}
+   f WIRE-FRAME-NEST @ MATCH wire-nest
+      record OF JSON:WRITE-OBJECT-END ENDOF
+      list OF JSON:WRITE-ARRAY-END ENDOF
+      values OF JSON:WRITE-ARRAY-END ENDOF
+      skip OF ENDOF
+      wrong OF v f f WIRE-FRAME-FAULT @ FAULT ENDOF
+   ;MATCH
+   c WIRE-FRAMES @ {: v:^ :} v v VEC:COUNT 1- VEC:RESIZE ;
+
+: WIRE-EVENT ( ^JSON:writer JSON:event ^wire -- ^JSON:writer bool )
+   {: e c:^ :}
+   e MATCH JSON:event
+      open-object OF c OBJECT-IN ENDOF
+      open-array OF c ARRAY-IN ENDOF
+      name OF c NAME-IN ENDOF
+      scalar OF c SCALAR-IN ENDOF
+      close OF c CLOSE-IN ENDOF
+   ;MATCH
+   true ;
+
+: WIRE-IN ( ^JSON:writer ^u8 JSON:value ^entity-type ^VEC:vector<u8> -- ^JSON:writer )
+   {: room:^ v t:^ text:^ :}
+   room >WIRE {: c:^ :}
+   HEAP:ALLOCATOR 0 [type] wire-frame VEC:NEW c WIRE-FRAMES !
+   t c WIRE-TYPE !
+   text c WIRE-TEXT !
+   [: v [: c WIRE-EVENT ;] JSON:WALK ;]
+   [: c WIRE-FRAMES @ VEC:DELETE ;] finally ;
+
 public
 
 \ The records array of a collection response, the decoded next link written
@@ -1100,5 +1877,14 @@ public
    {: v w t:^ :}
    w ISO-BYTES MEM:BYTES-ALLOC-LEN
    [: drop v t KEYS-IN ;] MEM:WITH-BYTES ;
+
+\ Writes the wire form of the record, a plain record of the type, as a
+\ request body.
+: WIRE-ENTITY ( JSON:value ^JSON:writer ^entity-type -- ^JSON:writer )
+   {: v w t:^ :}
+   v JSON:OBJECT? 0= if v t NOT-RECORD then
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   [: w WIRE-CELLS cells MEM:BYTES-ALLOC-LEN [: drop v t text WIRE-IN ;] MEM:WITH-BYTES ;]
+   [: text VEC:DELETE ;] finally ;
 
 ;package

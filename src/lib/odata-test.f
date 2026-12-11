@@ -18,8 +18,15 @@
 \ read as UTC, and ones out of range or malformed read as none; each set's
 \ read rules, V2 and V4, a set's restrictions of one term read as one, and a
 \ member given twice rejected; the property
-\ paths $filter values name, or their rejections; and the sets and
-\ navigations leading to a set.
+\ paths $filter values name, or their rejections; the sets and
+\ navigations leading to a set; and records written by WIRE-ENTITY: the V2
+\ record written plain and a V4 one of wire-v4.xml's Items, a property of
+\ each type, every value, nested complex values, collections and deep
+\ inserts included, written and read back plain by COPY-ENTITY byte for
+\ byte; each V2 type's wire form over keys-v2.xml, a V2 date alone among
+\ them, and over keys-v4.xml the V4 forms the round trip does not show; a V2
+\ deep insert; a record nested 100000 levels deep; and each rejection's
+\ reason text.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -1552,9 +1559,13 @@ variable PARTS
 \ it stands: COPY-ENTITY holds a level in a frame, not on the machine stack.
 100000 constant FAR
 
-: NEST$ ( -- ^VEC:vector<u8> )
+\ A record whose navigation NAME holds a record FAR levels deep.
+: NEST$ ( str -- ^VEC:vector<u8> )
+   {: name:str :}
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: buf:^ :}
-   FAR 0 ?do s\" {\"Referrer\":" buf VEC:APPEND loop
+   FAR 0 ?do
+      s\" {\"" buf VEC:APPEND name buf VEC:APPEND s\" \":" buf VEC:APPEND
+   loop
    s" {}" buf VEC:APPEND
    FAR 0 ?do [char] } buf VEC:PUSH c! loop
    buf ;
@@ -1562,11 +1573,217 @@ variable PARTS
 : TEST-DEEP-RECORD ( -- )
    ARENA:NEW {: a:^ :}
    a V4$ MODEL s" Customers" SET-TYPE {: t:^ :}
-   NEST$ {: buf:^ :}
+   s" Referrer" NEST$ {: buf:^ :}
    buf VEC:BYTES JSON:PARSE
    WRITER OUT @ JSON:OPEN t ODATA:COPY-ENTITY JSON:WRITTEN$
    buf VEC:BYTES T$=
    buf VEC:DELETE
+   a ARENA:RELEASE ;
+
+\ WIRE-ENTITY's text for BODY, a plain record of SET's type.
+: WIRED$ ( ^ODATA:metadata str str -- str )
+   {: m:^ set:str body:str :}
+   m set SET-TYPE {: t:^ :}
+   body JSON:PARSE WRITER OUT @ JSON:OPEN t ODATA:WIRE-ENTITY JSON:WRITTEN$ ;
+
+: WIRES ( ^ODATA:metadata str str str -- )
+   {: m:^ set:str body:str want:str :}
+   m set body WIRED$ want T$= ;
+
+: WIRE-REJECTS ( ^ODATA:metadata str str str -- )
+   {: m:^ set:str body:str want:str :}
+   [: m set body WIRED$ drop ;] ODATA:E-BODY TTHROWSQ
+   ODATA:E-BODY REASON:TEXT$ want T$=
+   REASON:RELEASE ;
+
+\ WIRE-ENTITY of PLAIN, a record of SET's type, writes WANT, and
+\ COPY-ENTITY of that gives PLAIN back, byte for byte.
+: ROUND-TRIP ( ^ODATA:metadata str str str -- )
+   {: m:^ set:str plain:str want:str :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: wired:^ :}
+   m set plain WIRED$ wired VEC:APPEND
+   wired VEC:BYTES want T$=
+   m set SET-TYPE {: t:^ :}
+   wired VEC:BYTES JSON:PARSE WRITER OUT @ JSON:OPEN t ODATA:COPY-ENTITY
+   JSON:WRITTEN$ plain T$=
+   wired VEC:DELETE ;
+
+: WIRE-V4$ ( -- str ) s" test/fixtures/odata/wire-v4.xml" ;
+
+\ record.txt is the V2 record written plain; wire-v4-record.json a V4 one,
+\ every value in its wire form, so its wire form is itself.
+: TEST-WIRE-ROUND-TRIP ( -- )
+   ARENA:NEW {: a:^ :}
+   a V2$ MODEL s" Orders" s" test/fixtures/odata/record.txt" WANT READ
+   s\" {\"OrderID\":\"1001\",\"Year\":2023,\"Amount\":\"12.50\",\"Placed\":\"/Date(1699996400000)/\",\"Shipped\":\"/Date(1700003600123)/\"}"
+   ROUND-TRIP
+   a WIRE-V4$ MODEL {: m:^ :}
+   s" test/fixtures/odata/wire-v4-record.json" WANT READ {: r:str :}
+   m s" Items" r r ROUND-TRIP
+   a ARENA:RELEASE ;
+
+\ Each V2 type's wire form, over keys-v2.xml's set of its name.
+: V2-WIRES ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Byte" s\" {\"K\":5}" s\" {\"K\":\"5\"}" WIRES
+   m s" SByte" s\" {\"K\":\"-5\"}" s\" {\"K\":\"-5\"}" WIRES
+   m s" Int16" s\" {\"K\":\"12\"}" s\" {\"K\":12}" WIRES
+   m s" Int32" s\" {\"K\":-7}" s\" {\"K\":-7}" WIRES
+   m s" Int64" s\" {\"K\":9007199254740993}" s\" {\"K\":\"9007199254740993\"}" WIRES
+   m s" Decimal" s\" {\"K\":12.5}" s\" {\"K\":\"12.5\"}" WIRES
+   m s" Double" s\" {\"K\":1.5e3}" s\" {\"K\":\"1.5e3\"}" WIRES
+   m s" Single" s\" {\"K\":\"NaN\"}" s\" {\"K\":\"NaN\"}" WIRES
+   m s" Guid" s\" {\"K\":\"0050568d-393c-1ed4-9d97-e2a6e1c5e8a1\"}"
+   s\" {\"K\":\"0050568d-393c-1ed4-9d97-e2a6e1c5e8a1\"}" WIRES
+   m s" Binary" s\" {\"K\":\"AQL/\"}" s\" {\"K\":\"AQL/\"}" WIRES
+   m s" DateTime" s\" {\"K\":\"2024-03-05T10:30:00.5Z\"}"
+   s\" {\"K\":\"/Date(1709634600500)/\"}" WIRES
+   m s" DateTimeOffset" s\" {\"K\":\"1582-10-04T00:00:00Z\"}"
+   s\" {\"K\":\"/Date(-12219379200000)/\"}" WIRES
+   m s" Time" s\" {\"K\":\"10:29:27\"}" s\" {\"K\":\"PT10H29M27S\"}" WIRES
+   m s" Time" s\" {\"K\":\"10:29:27.25\"}" s\" {\"K\":\"PT10H29M27.25S\"}" WIRES
+   m s" Time" s\" {\"K\":\"24:00:00\"}" s\" {\"K\":\"PT24H00M00S\"}" WIRES ;
+
+\ A V2 date alone is midnight UTC, in the reform calendar: Julian
+\ 0100-02-29 is epoch day -682946.
+: V2-DATES ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" DateTime" s\" {\"K\":\"2024-03-05\"}"
+   s\" {\"K\":\"/Date(1709596800000)/\"}" WIRES
+   m s" DateTime" s\" {\"K\":\"0100-02-29\"}"
+   s\" {\"K\":\"/Date(-59006534400000)/\"}" WIRES ;
+
+\ V4 writes numbers for strings of them; the other types as given.
+: V4-WIRES ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Byte" s\" {\"K\":\"7\"}" s\" {\"K\":7}" WIRES
+   m s" Int64" s\" {\"K\":\"-9007199254740993\"}"
+   s\" {\"K\":-9007199254740993}" WIRES
+   m s" Decimal" s\" {\"K\":\"+001.50\"}" s\" {\"K\":1.50}" WIRES
+   m s" Double" s\" {\"K\":\"-0.5e-3\"}" s\" {\"K\":-0.5e-3}" WIRES
+   m s" Single" s\" {\"K\":\"-INF\"}" s\" {\"K\":\"-INF\"}" WIRES
+   m s" DateTimeOffset" s\" {\"K\":\"2026-12-01T10:30Z\"}"
+   s\" {\"K\":\"2026-12-01T10:30Z\"}" WIRES
+   m s" TimeOfDay" s\" {\"K\":\"23:59\"}" s\" {\"K\":\"23:59\"}" WIRES
+   m s" Duration" s\" {\"K\":\"-P1D\"}" s\" {\"K\":\"-P1D\"}" WIRES
+   m s" Binary" s\" {\"K\":\"AQL_\"}" s\" {\"K\":\"AQL_\"}" WIRES
+   m s" ByAccess" s\" {\"K\":\"Write\"}" s\" {\"K\":\"Write\"}" WIRES
+   m s" BySku" s\" {\"K\":\"A-1\"}" s\" {\"K\":\"A-1\"}" WIRES ;
+
+\ A deep insert in V2: a to-many navigation's array, a to-one's object.
+: V2-DEEP ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Customers"
+   s\" {\"PartyID\":\"C9\",\"Home\":{\"City\":\"Y\",\"Since\":\"1970-01-02\"},\"Branches\":[{\"City\":\"Z\",\"Since\":null}],\"Orders\":[{\"OrderID\":\"1\",\"Year\":2024,\"Placed\":\"2024-03-05\",\"Buyer\":{\"PartyID\":\"C9\"}}]}"
+   s\" {\"PartyID\":\"C9\",\"Home\":{\"City\":\"Y\",\"Since\":\"/Date(86400000)/\"},\"Branches\":[{\"City\":\"Z\",\"Since\":null}],\"Orders\":[{\"OrderID\":\"1\",\"Year\":2024,\"Placed\":\"/Date(1709596800000)/\",\"Buyer\":{\"PartyID\":\"C9\"}}]}"
+   WIRES ;
+
+: TEST-WIRE-FORMS ( -- )
+   ARENA:NEW {: a:^ :}
+   a s" test/fixtures/odata/keys-v2.xml" MODEL dup V2-WIRES V2-DATES
+   a s" test/fixtures/odata/keys-v4.xml" MODEL V4-WIRES
+   a V2$ MODEL V2-DEEP
+   a ARENA:RELEASE ;
+
+: V2-WIRE-REJECTIONS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Orders" s\" {\"Nope\":1}"
+   s" expected a property or navigation property of `Order`, found member `Nope`; remove `Nope`, or name a member `Order` declares or inherits"
+   WIRE-REJECTS
+   m s" Orders" s\" {\"Year\":true}"
+   s" expected a `Edm.Int16` value for member `Year`, found `true`; give `Year` an integer from -32768 to 32767, such as `42`"
+   WIRE-REJECTS
+   m s" Orders" s\" {\"OrderID\":null}"
+   s\" expected a `Edm.String` value for member `OrderID`, found `null`; give `OrderID` a string, such as `\"A-1\"`"
+   WIRE-REJECTS
+   m s" Orders" s\" {\"Shipped\":\"2023-02-29\"}"
+   s\" expected a `Edm.DateTime` value for member `Shipped`, found `\"2023-02-29\"`; give `Shipped` an ISO 8601 UTC timestamp `yyyy-mm-ddThh:mm:ss[.fff]Z` or a date `yyyy-mm-dd`, such as `2026-12-01T00:00:00Z`"
+   WIRE-REJECTS
+   m s" Orders" s\" {\"Shipped\":\"1582-10-10\"}"
+   s\" expected a `Edm.DateTime` value for member `Shipped`, found `\"1582-10-10\"`; give `Shipped` an ISO 8601 UTC timestamp `yyyy-mm-ddThh:mm:ss[.fff]Z` or a date `yyyy-mm-dd`, such as `2026-12-01T00:00:00Z`"
+   WIRE-REJECTS
+   m s" Orders" s\" {\"Buyer\":[{\"Home\":{}}]}"
+   s\" expected a record of `Customer` for navigation `Buyer`, found `[{\"Home\":{}}]`; give `Buyer` an object of members of `Customer`"
+   WIRE-REJECTS
+   m s" Customers" s\" {\"Orders\":null}"
+   s" expected an array of records of `Order` for navigation `Orders`, found `null`; give `Orders` an array of objects of members of `Order`"
+   WIRE-REJECTS
+   m s" Orders" s" [1]"
+   s" expected a record of `Order`, found `[1]`; give WIRE-ENTITY an object of members of `Order`"
+   WIRE-REJECTS ;
+
+: V4-WIRE-REJECTIONS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Items" s\" {\"Photo\":\"x\"}"
+   s" expected a type WIRE-ENTITY writes for member `Photo`, found `Edm.Stream`; leave `Photo` out: WIRE-ENTITY does not write that type"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Spot\":{\"type\":\"Point\"}}"
+   s" expected a type WIRE-ENTITY writes for member `Spot`, found `Edm.GeographyPoint`; leave `Spot` out: WIRE-ENTITY does not write that type"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Odd\":1}"
+   s" expected a type the document declares for member `Odd`, found `other.Thing`; give METADATA a document that declares `other.Thing`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Home\":5}"
+   s" expected a `wire.Address` value for member `Home`, found `5`; give `Home` an object of members of `Address`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Office\":null}"
+   s" expected a `wire.Address` value for member `Office`, found `null`; give `Office` an object of members of `Address`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Tags\":null}"
+   s\" expected a `Collection(Edm.String)` value for member `Tags`, found `null`; give `Tags` an array of values, each a string, such as `\"A-1\"`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Branches\":{}}"
+   s" expected a `Collection(wire.Address)` value for member `Branches`, found `{}`; give `Branches` an array of objects of members of `Address`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Tags\":[5]}"
+   s\" expected a `Edm.String` value in member `Tags`, found `5`; give each element of `Tags` a string, such as `\"A-1\"`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Codes\":[null]}"
+   s" expected a `wire.Color` value in member `Codes`, found `null`; give each element of `Codes` a member name of that type, such as `Blue`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Lines\":[5]}"
+   s" expected a record of `Line` in member `Lines`, found `5`; give each element of `Lines` an object of members of `Line`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Lines\":{}}"
+   s" expected an array of records of `Line` for navigation `Lines`, found `{}`; give `Lines` an array of objects of members of `Line`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Parent\":{\"Lines\":[{\"Qty\":\"1x\"}]}}"
+   s\" expected a `Edm.Decimal` value for member `Qty`, found `\"1x\"`; give `Qty` a number with an optional sign and fraction, such as `-1.50`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Small\":256}"
+   s" expected a `Edm.Byte` value for member `Small`, found `256`; give `Small` an integer from 0 to 255, such as `42`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Day\":\"2023-13-01\"}"
+   s\" expected a `Edm.Date` value for member `Day`, found `\"2023-13-01\"`; give `Day` an ISO 8601 date `yyyy-mm-dd`, such as `2026-12-01`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"At\":\"2026-12-01T24:00Z\"}"
+   s\" expected a `Edm.DateTimeOffset` value for member `At`, found `\"2026-12-01T24:00Z\"`; give `At` an ISO 8601 timestamp `yyyy-mm-ddThh:mm[:ss[.f]]` ending in `Z` or an offset `+hh:mm` or `-hh:mm`, such as `2026-12-01T00:00:00+01:00`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Access\":\"Read,Exec\"}"
+   s\" expected a `wire.Access` value for member `Access`, found `\"Read,Exec\"`; give `Access` one or more member names of that type joined by `,`, such as `Write`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Data\":\"A\"}"
+   s\" expected a `Edm.Binary` value for member `Data`, found `\"A\"`; give `Data` base64url, its `=` padding optional, such as `AQL_`"
+   WIRE-REJECTS
+   m s" Items" s\" {\"Total\":\"x\"}"
+   s\" expected a `wire.Amount` value for member `Total`, found `\"x\"`; give `Total` a number with an optional sign and fraction, such as `-1.50`"
+   WIRE-REJECTS ;
+
+\ WIRE-ENTITY holds a level in a frame, as COPY-ENTITY does.
+: TEST-DEEP-WIRE ( -- )
+   ARENA:NEW {: a:^ :}
+   a WIRE-V4$ MODEL s" Items" SET-TYPE {: t:^ :}
+   s" Parent" NEST$ {: buf:^ :}
+   buf VEC:BYTES JSON:PARSE
+   WRITER OUT @ JSON:OPEN t ODATA:WIRE-ENTITY JSON:WRITTEN$
+   buf VEC:BYTES T$=
+   buf VEC:DELETE
+   a ARENA:RELEASE ;
+
+: TEST-WIRE-REJECTIONS ( -- )
+   ARENA:NEW {: a:^ :}
+   a V2$ MODEL V2-WIRE-REJECTIONS
+   a WIRE-V4$ MODEL V4-WIRE-REJECTIONS
    a ARENA:RELEASE ;
 
 : TEST-MAIN ( -- )
@@ -1606,6 +1823,10 @@ variable PARTS
    TEST-UNREACHED-PAIR
    TEST-SOURCES
    TEST-LOOKUPS
+   TEST-WIRE-ROUND-TRIP
+   TEST-WIRE-FORMS
+   TEST-DEEP-WIRE
+   TEST-WIRE-REJECTIONS
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
    T-REPORT

@@ -108,6 +108,37 @@
 \ text naming the property, its type and, for a type the document declares,
 \ the value, thrown straight after the callback that gave it; a rejection
 \ leaves the vector as it was.
+\ WIRE-ENTITY writes the wire form of one plain record of a type, a request
+\ body in the form the type's version writes each value (response.f cites
+\ the JSON formats): V2 Edm.Byte, Edm.SByte, Edm.Int64, Edm.Decimal,
+\ Edm.Double, Edm.Single, Edm.Guid and Edm.Time as strings, Edm.Int16 and
+\ Edm.Int32 as numbers, `YYYY-MM-DDThh:mm:ss[.fff]Z` or a date alone,
+\ midnight UTC, of an Edm.DateTime or Edm.DateTimeOffset member as
+\ `/Date(ms)/` in the reform calendar, and `hh:mm:ss[.f]` of an Edm.Time one
+\ as `PThhHmmMss[.f]S`; V4 every integer, decimal and floating type as a
+\ number (the body of a request that does not set IEEE754Compatible=true),
+\ INF, -INF and NaN as strings. An integer is taken as a number or a string
+\ of its digits, a decimal or floating value as a number or a string of one;
+\ other values are written as given once checked: Edm.String and
+\ Edm.Boolean, Edm.Binary as standard base64 in V2 and base64url in V4,
+\ Edm.Guid, and V4 Edm.Date, Edm.DateTimeOffset, Edm.TimeOfDay, Edm.Duration
+\ and an enumeration's member name, a flags type's names joined by `,`. A
+\ type definition's value is its underlying type's. A complex value is
+\ written by its complex type, a collection's array element by element, and
+\ a navigation's object, or a to-many one's array of objects, as a deep
+\ insert of its target type, in V2 too as an array. Null is written for a
+\ single-valued property not declared Nullable="false", and for an element
+\ of a primitive collection whose property is not declared so. A member the
+\ type lacks; a property of Edm.Stream, a geography or geometry type or
+\ another type the version has no kind for here, or of a type the document
+\ does not declare; null for a collection, for a property declared
+\ Nullable="false", for a navigation and for an element of an array of
+\ records; a value of the wrong JSON kind or one that does not parse as its
+\ type; a navigation holding anything but what its multiplicity allows; and
+\ a record that is no object are E-BODY, with REASON text `expected X, found
+\ Y; fix` naming the member, its type and, for a value read, the value's
+\ JSON text, cut at 32 bytes. A rejection leaves in the writer the
+\ unfinished text written before it.
 \ DATE-TIME>MS answers the UTC milliseconds of a V2 Edm.DateTime or
 \ Edm.DateTimeOffset JSON text, `/Date(ms)/`, `/Date(ms+mmmm)/` or
 \ `/Date(ms-mmmm)/`, the offset's minutes taken off, and none for any other
@@ -144,7 +175,8 @@
 \ one-task rule covers METADATA. The source bytes are not kept.
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;
 \ PAGE's scratch, COPY-ENTITY's and COPY-KEY's are freed before they return
-\ on every path. EXPAND takes no scratch; its work grows with the square of
+\ on every path, and so are WIRE-ENTITY's, its frames and a vector for the
+\ texts it writes. EXPAND takes no scratch; its work grows with the square of
 \ the paths' count times their depth and length. FILTER-PATHS's scratch, a
 \ byte and a cell for each open parenthesis and one cell more, each open
 \ lambda's variable, `:` and path, and the path being given, which lives

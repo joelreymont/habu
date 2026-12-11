@@ -54,6 +54,8 @@ public
    ERROR:CODE E-KEY
 -9933 s" a $filter the library cannot read: correct it as its reason text says"
    ERROR:CODE E-FILTER
+-9934 s" a record WIRE-ENTITY cannot write: correct it as its reason text says"
+   ERROR:CODE E-BODY
 
 private
 -9930 constant E-FIRST
@@ -117,8 +119,9 @@ STRUCTURE association DERIVE addr
    FIELD next nullable<association>
 ;STRUCTURE
 
-\ A key property's type: an Edm type V2, V4 or both write in a key, a V4
-\ enumeration type, or `undeclared`, a V4 type the document does not declare.
+\ The kind of a property's values, a key's included: an Edm type V2, V4 or
+\ both have, a V4 enumeration type, or `undeclared`, a type the document does
+\ not declare.
 ENUM key-kind DERIVE eq
    string boolean guid binary byte sbyte int16 int32 int64 decimal double
    single date-time date-time-offset time date time-of-day duration
@@ -148,8 +151,13 @@ STRUCTURE type-definition DERIVE addr
 \ A key-ref's `enum-type` is set when its `kind` is `enumeration`.
 \ An entity type's `rank-end` is 0 until the walk of the base types leaves it.
 \ `types` heads the ENTITY-TYPE-NEXT chain of every type.
-\ A property's `complex-type` is the complex type its Type names, or names in
-\ `Collection(...)` with `many` set; none for any other.
+\ A property's `many` is set when its Type is `Collection(...)`, and
+\ `complex-type` is the complex type its Type names, alone or in
+\ `Collection(...)`, none for any other. Any other type's values are of
+\ `kind`: an Edm type's or a type definition's underlying Edm type's kind,
+\ `enumeration` with `enum-type` set, `undeclared` for a name the document
+\ does not declare, none for an entity type or an Edm type the version has
+\ no kind for.
 public
 MUTUAL metadata entity-set entity-type property navigation key-ref
 STRUCTURE metadata OPAQUE DERIVE addr
@@ -206,6 +214,8 @@ STRUCTURE property OPAQUE DERIVE addr
    FIELD nullable bool
    FIELD complex-type nullable<entity-type>
    FIELD many bool
+   FIELD kind option<key-kind>
+   FIELD enum-type nullable<enum-type>
    FIELD owner ^entity-type
    FIELD annotations nullable<annotation>
    FIELD offset n
@@ -2054,8 +2064,8 @@ CAST: >RECORD ( n -- ^t )
    s STR:LEN 4 < if false exit then
    s STR:DATA 4 >str s" Edm." STR:= ;
 
-\ The kind of key the type TYPE is in VERSION's key predicate, none for a
-\ type that version writes in no key.
+\ The kind of the Edm type TYPE's values in VERSION, none for a type of no
+\ kind: one the version lacks, Edm.Stream, a geography or geometry type.
 : TYPE-KIND ( str version -- option<key-kind> )
    {: s:str v:version :}
    s PRIMITIVE? 0= if OPTION:NONE exit then
@@ -2500,16 +2510,41 @@ CAST: >RECORD ( n -- ^t )
       s"  to name an entity type the document declares" REASON:APPEND
    ;] ENTITY-NAMED n NAVIGATION-TARGET-TYPE ! ;
 
+\ An enumeration type NAME names, else `undeclared`.
+: ENUM-VALUE-KIND ( ^doc ^property str -- )
+   {: d:^ p:^ tn:str :}
+   d tn FIND-ENUM MATCH nullable
+      none OF KEY-KIND-UNDECLARED OPTION:SOME p PROPERTY-KIND ! ENDOF
+      some OF
+         NULLABLE:SOME p PROPERTY-ENUM-TYPE !
+         KEY-KIND-ENUMERATION OPTION:SOME p PROPERTY-KIND !
+      ENDOF
+   ;MATCH ;
+
+\ The kind of the values of the type NAME, which names no complex type.
+: VALUE-KIND ( ^doc ^property str -- )
+   {: d:^ p:^ tn:str :}
+   d DOC-MODEL @ METADATA-VERSION @ {: v:version :}
+   tn PRIMITIVE? if tn v TYPE-KIND p PROPERTY-KIND ! exit then
+   d tn FIND-DEFINITION MATCH nullable
+      none OF d p tn ENUM-VALUE-KIND ENDOF
+      some OF
+         TYPE-DEFINITION-UNDERLYING @ v TYPE-KIND p PROPERTY-KIND !
+      ENDOF
+   ;MATCH ;
+
+\ An entity type named as a property's type has no kind.
 : VALUE-TYPE ( ^doc ^property -- )
    {: d:^ p:^ :}
    p PROPERTY-TYPE @ COLLECTION {: tn:str many:bool :}
+   many p PROPERTY-MANY !
+   OPTION:NONE p PROPERTY-KIND !
    d tn FIND-TYPE MATCH nullable
-      none OF ENDOF
+      none OF d p tn VALUE-KIND ENDOF
       some OF
          {: t:^ :}
          t ENTITY-TYPE-COMPLEX @ if
             t NULLABLE:SOME p PROPERTY-COMPLEX-TYPE !
-            many p PROPERTY-MANY !
          then
       ENDOF
    ;MATCH ;
