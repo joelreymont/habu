@@ -441,6 +441,9 @@ private
    CWD-INIT
    s" ." CWD-BUF CWD-U @ >str COMPILE-READS:ROOT+ ;
 
+\ The working directory with no read recorded, for an answer that records itself.
+: CWD-BARE$ ( -- str ) CWD-INIT CWD-BUF CWD-U @ >str ;
+
 public
 
 : CWD$ ( -- str ) CWD-RECORD CWD-BUF CWD-U @ >str ;
@@ -1433,7 +1436,7 @@ private
 \ The root's length in CANON-BUF, 0 for the working directory.
 : ENGINE-FIND-FOR ( str -- n )
    REQUIRE-BOOT-LIMIT 0= if drop 0 exit then
-   CWD$ TREE? if drop 0 exit then
+   CWD-BARE$ TREE? if drop 0 exit then
    EXE-ROOT {: n:n :}
    n 0= if 0 exit then
    CANON-BUF n >str TREE? 0= if 0 exit then
@@ -1458,12 +1461,12 @@ private
 
 public
 
-\ The root is derived once, from whether the working directory is a Habu tree, so every answer
-\ records that read: a part's reads do not depend on which part asked first.
+\ The working directory if it is a Habu tree or hb lies in none, else hb's tree; derived once.
+\ Each answer is recorded as itself, so its read holds wherever the root answers the same.
 : ENGINE$ ( -- str )
    ENGINE-INIT
-   ENGINE-U @ 0= if CWD$ exit then
-   CWD-RECORD ENGINE-BUF ENGINE-U @ >str ;
+   ENGINE-U @ 0= if CWD-BARE$ else ENGINE-BUF ENGINE-U @ >str then {: s:str :}
+   s COMPILE-READS:ENGINE+  s ;
 
 \ Override the fallback root; the caller restores the old one after its load.
 : ENGINE! ( str -- ) {: s:str :}

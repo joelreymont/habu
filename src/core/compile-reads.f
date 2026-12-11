@@ -10,8 +10,9 @@
 \ LSTAMP, NAME-READ a name and the wordlist cell it was looked up in, CALL-READ
 \ the index of a record the require check judged and the count of requires made
 \ by then, each a cell, NAMED-READ a root's name and the directory `--root` gave
-\ it, NAMED-ABSENT a name no `--root` gave and no bytes. A hash of each read
-\ indexes a recording, so a repeated read is found without a scan.
+\ it, NAMED-ABSENT a name no `--root` gave and no bytes, ENGINE-READ the engine
+\ root a compile looked up and no bytes. A hash of each read indexes a
+\ recording, so a repeated read is found without a scan.
 \ FILE+, LFILE+, ENV+, NAMED+ and MISS, which a library calls at a read, leave
 \ the stack as they found it, so a program that records nothing may skip the
 \ call.
@@ -28,6 +29,7 @@ public
 8 constant CALL-READ
 9 constant NAMED-READ
 10 constant NAMED-ABSENT
+11 constant ENGINE-READ
 
 private
 
@@ -269,6 +271,10 @@ public
    else
       s" COMPILE-READS:NAMED+" NAMED-ABSENT as s" " APPEND
    then  as bs set ;
+
+\ The engine root, as a compile looked it up.
+: ENGINE+ ( str -- ) {: s:str :}
+   s" COMPILE-READS:ENGINE+" ENGINE-READ s s STR:DATA 0 >str APPEND ;
 
 \ A text whose names the part depends on as if its source spelled them. One of
 \ length 0 or less records nothing.

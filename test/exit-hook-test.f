@@ -24,6 +24,10 @@ require src/lib/fmt.f
 require tools/chain-run.f
 require src/lib/build-out.f
 require src/lib/time.f
+require src/lib/engine-id.f
+require src/core/include.f
+require src/habu/linker.f
+require tools/hb-build-core.f
 
 package EXIT-HOOK-TEST
 
@@ -660,6 +664,26 @@ variable AWAY-KERNELS
    path FS:BASENAME s" kernel-" STR:STARTS-WITH?
    path ROOT$ FS:BASENAME STR:CONTAINS? and if 1 AWAY-KERNELS +! then ;
 
+create OBJ-BUF PATH-CAP allot
+DYNAMIC-BUFFER AWAY-LOG u8
+variable AWAY-LOGS
+variable AWAY-HELD
+
+\ An engine kernel's inputs log, counted, and counted again when it holds.
+: AWAY-HOLDS ( str -- ) {: path:str :}
+   path FS:BASENAME s" kernel-engine.inputs" STR:= 0= if exit then
+   path SOURCE-ROOT:CWD$ STR:CONTAINS? 0= if exit then
+   1 AWAY-LOGS +!
+   path FS:FILE-SIZE HB-BUILD-CORE:INPUTS-HEAD-LEN - {: u:n :}
+   u AWAY-LOG-RESERVE  path HB-BUILD-CORE:INPUTS-HEAD-LEN 0 AWAY-LOG u FS:READ-AT
+   0 AWAY-LOG u >str LINKER:INPUTS-HOLD? if 1 AWAY-HELD +! then ;
+
+\ The kernel logs the builds' engine left under this tree's root.
+: AWAY-WALK ( -- )
+   BUILD-OUT:BASE$ s" obj" HOME-BUF FS:JOIN-PATH {: u:n :}
+   HOME-BUF u >str ENGINE-CANDIDATE:PATH$ ENGINE-ID:PATH-KEY$ OBJ-BUF FS:JOIN-PATH {: v:n :}
+   OBJ-BUF v >str [: AWAY-HOLDS ;] FS:WALK-FILES ;
+
 \ A third build, run in the fixture's root outside the tree, since the build's
 \ directory is the boundary: it names hb's files under the tree as a build run
 \ in the tree does, so it writes the same program and adopts its kernel object.
@@ -678,7 +702,11 @@ variable AWAY-KERNELS
    0 AWAY-KERNELS !
    BUILD-OUT:BASE$ s" obj" HOME-BUF FS:JOIN-PATH {: ou:n :}
    HOME-BUF ou >str [: AWAY-KERNEL ;] FS:WALK-FILES
-   AWAY-KERNELS @ 0 T= ;
+   AWAY-KERNELS @ 0 T=
+   s" every engine kernel's inputs log it leaves holds read from the tree's root" T-LABEL
+   0 AWAY-LOGS !  0 AWAY-HELD !
+   SOURCE-ROOT:CWD$ [: AWAY-WALK ;] SOURCE-ROOT:WITH
+   AWAY-LOGS @ 0 > TTRUE  AWAY-HELD @ AWAY-LOGS @ T= ;
 
 \ A second build: a --repl program runs MAIN from hb's own command line, not from
 \ the entry a plain build gives it.

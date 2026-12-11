@@ -199,7 +199,6 @@ HB-TARGET-LINUX? 0= [if]
 \ LINKER:INPUTS-HOLD? over the log the kernel build wrote or adopted, from the root
 \ it ran from: stamps are change times, so only a log made on this host holds.
 \ The log past the inputs file's head, and a copy with one record edited.
-64 constant HEAD-LR
 DYNAMIC-BUFFER LOG-LR u8
 variable LOG-LR-U
 DYNAMIC-BUFFER EDIT-LR u8
@@ -294,10 +293,10 @@ variable DEPTH-LR                    \ the scan's open loads
 
 : READ-LR ( -- )
    HB-BUILD-CORE:KERNEL-INPUTS$ {: p:str :}
-   p FS:FILE-SIZE HEAD-LR - {: u:n :}
+   p FS:FILE-SIZE HB-BUILD-CORE:INPUTS-HEAD-LEN - {: u:n :}
    u LOG-LR-U !
    u LOG-LR-RESERVE  u PATH-CAP + 8 + EDIT-LR-RESERVE
-   p HEAD-LR  0 LOG-LR u  FS:READ-AT ;
+   p HB-BUILD-CORE:INPUTS-HEAD-LEN  0 LOG-LR u  FS:READ-AT ;
 
 \ The inputs log records the tree's root, so it replays from there.
 : CHECK-LR ( -- )

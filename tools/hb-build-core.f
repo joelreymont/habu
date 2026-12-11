@@ -538,7 +538,14 @@ TYPED-VARIABLE PRIMS-LOADED? bool       \ PRIMS-BODY's walk has loaded src/habu/
 \ log that follows, then the kernel build's LINKER:INPUTS$; numbers are u64s
 \ low byte first.
 32 constant SUM-U
-SUM-U 32 + constant HEAD-U
+
+public
+
+\ The length of an inputs file's head, the bytes before its log.
+SUM-U 32 + constant INPUTS-HEAD-LEN
+
+private
+
 \ A real kernel build's inputs file is far below INPUTS-CAP; one over it is
 \ damaged, and ADOPT? allocates no buffer of its size.
 16 1024 * 1024 * constant INPUTS-CAP
@@ -596,13 +603,13 @@ SUM-U 32 + constant HEAD-U
    {: size:n ms:n mns:n cs:n cns:n :}
    LINKER:INPUTS$ {: l:str :}
    l STR:LEN {: lu:n :}
-   RECORD-VEC HEAD-U lu + VEC:RESIZE
+   RECORD-VEC INPUTS-HEAD-LEN lu + VEC:RESIZE
    s STR:DATA 8 +  0 RECORD  SUM-U BYTE-COPY
    cs  SUM-U RECORD LE:U64!
    cns  SUM-U 8 + RECORD LE:U64!
    size  SUM-U 16 + RECORD LE:U64!
    lu  SUM-U 24 + RECORD LE:U64!
-   l STR:DATA  HEAD-U RECORD  lu BYTE-COPY
+   l STR:DATA  INPUTS-HEAD-LEN RECORD  lu BYTE-COPY
    INPUTS-PATH INPUTS-U @ >str  RECORD-VEC VEC:BYTES STAGED-WRITE
    RECORD-CELL CELL-DELETE ;
 
@@ -612,7 +619,7 @@ SUM-U 32 + constant HEAD-U
    RECORD-VEC 0 VEC:RESIZE
    INPUTS-PATH INPUTS-U @ >str FS:OPEN-SIZED {: file:fd n:n found:bool :}
    found 0= if false exit then
-   n HEAD-U <  n INPUTS-CAP > or if file FD>N OS-FILE:CLOSE false exit then
+   n INPUTS-HEAD-LEN <  n INPUTS-CAP > or if file FD>N OS-FILE:CLOSE false exit then
    file RECORD-VEC n FS:READ-SIZED
    true ;
 
@@ -630,7 +637,7 @@ SUM-U 32 + constant HEAD-U
 \ Whether the log runs exactly to the file's end, and the object the checksum
 \ names has the recorded stamp.
 : HEAD-HOLDS? ( -- bool )
-   RECORD-VEC VEC:COUNT HEAD-U -  SUM-U 24 + RECORD LE:U64@  <> if false exit then
+   RECORD-VEC VEC:COUNT INPUTS-HEAD-LEN -  SUM-U 24 + RECORD LE:U64@  <> if false exit then
    0 RECORD OBJECT-PATH!
    KERNEL-PATH KERNEL-U @ >str FS:TRY-FILE-META
    0= if 2drop 2drop drop false exit then
@@ -641,7 +648,7 @@ SUM-U 32 + constant HEAD-U
 : RECORD-HOLDS? ( -- bool )
    INPUTS-READ? 0= if false exit then
    HEAD-HOLDS? 0= if false exit then
-   HEAD-U RECORD  RECORD-VEC VEC:COUNT HEAD-U - >str  LINKER:INPUTS-HOLD? ;
+   INPUTS-HEAD-LEN RECORD  RECORD-VEC VEC:COUNT INPUTS-HEAD-LEN - >str  LINKER:INPUTS-HOLD? ;
 
 \ Whether the inputs file reads whole, its object stands as it records, and the
 \ inputs it logs hold now; KERNEL-PATH then names that object. RECORD-VEC is

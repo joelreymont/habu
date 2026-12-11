@@ -3577,6 +3577,7 @@ variable RD-AT
    {: kind:n a:str b:str :}
    a NUL-FREE? 0= if false exit then
    kind COMPILE-READS:ROOT-READ = if a b ROOT-HOLDS? exit then
+   kind COMPILE-READS:ENGINE-READ = if a SOURCE-ROOT:ENGINE$ STR:= exit then
    kind COMPILE-READS:ENV-READ = if a b ENV-HOLDS? exit then
    kind COMPILE-READS:ENV-ABSENT = if a ENV-ABSENT? exit then
    kind COMPILE-READS:NAMED-READ = if a b true NAMED-HOLDS? exit then
