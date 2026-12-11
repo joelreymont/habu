@@ -1866,7 +1866,7 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan KNOWN BLANK-FORM {: f:^ :} true f FORM-ATOMIC!
    plan e NODE-KNOWN {: term:^ :}
    plan TREE e NODE-K N-LITERAL = if
-      plan e term KNOWN-TERM-DATATYPE @ DATATYPE-CLASS TEXTUAL = if
+      plan e DATATYPE-CLASS TEXTUAL = if
          1 f FORM-TEXT!
       then
    then

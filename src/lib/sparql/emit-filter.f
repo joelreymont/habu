@@ -204,26 +204,41 @@ private
    plan TREE e NODE-K N-LITERAL <> if false exit then
    plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ FLOAT-TYPE? ;
 
-\ The class of literal e of datatype d, 0 for none.
-: DATATYPE-CLASS ( ^plan n str -- n )
-   {: plan e:n d:str :}
+\ The class datatype IRI d gives a literal before its text is read.
+: IRI-CLASS ( str -- n )
+   {: d:str :}
    d NUMERIC-TYPE? if NUMERIC exit then
-   d XSD-STRING$ STR:=
-   if TEXTUAL exit then
-   d XSD-DATETIME$ STR:=
-   if INSTANT exit then
-   d XSD-DATE$ STR:=
-   if DAY exit then
-   d XSD-BOOLEAN$ STR:=
-   plan TREE e TEXT$ BOOLEAN-TEXT? and if BOOLEAN exit then
-   d XSD-TIME$ STR:=
-   plan TREE e TEXT$ UTC-TIME? and if TIME else 0 then ;
+   d XSD-STRING$ STR:= if TEXTUAL exit then
+   d XSD-DATETIME$ STR:= if INSTANT exit then
+   d XSD-DATE$ STR:= if DAY exit then
+   d XSD-BOOLEAN$ STR:= if BOOLEAN exit then
+   d XSD-TIME$ STR:= if TIME else 0 then ;
+
+\ The class literal e's datatype gives it, worked out once per datatype.
+: KEPT-CLASS ( ^plan n -- n )
+   {: plan e:n :} plan TREE {: state :}
+   state e NODE-B@ 0<> if 0 exit then
+   state e NODE-A@ {: dtype:n :}
+   dtype 0= if TEXTUAL exit then
+   plan dtype DATATYPE@ {: m:^ :}
+   m DATATYPE-MEMBER-CLASS @ 0= if
+      m DATATYPE-MEMBER-IRI @ IRI-CLASS 1+ m DATATYPE-MEMBER-CLASS !
+   then m DATATYPE-MEMBER-CLASS @ 1- ;
+
+\ The class of literal e, 0 for none.
+: DATATYPE-CLASS ( ^plan n -- n )
+   {: plan e:n :}
+   plan e KEPT-CLASS {: c:n :}
+   c BOOLEAN <> c TIME <> and if c exit then
+   plan TREE e TEXT$ {: t:str :}
+   c BOOLEAN = if t BOOLEAN-TEXT? else t UTC-TIME? then
+   if c else 0 then ;
 
 \ The literal's class, 0 for none.
 : LITERAL-CLASS ( ^plan n -- n )
    {: plan e:n :}
    plan TREE e NODE-K N-LITERAL <> if 0 exit then
-   plan e plan e NODE-KNOWN KNOWN-TERM-DATATYPE @ DATATYPE-CLASS ;
+   plan e DATATYPE-CLASS ;
 
 \ The class of operand e, whose form has shape y.
 : OPERAND-CLASS ( ^plan n n -- n )

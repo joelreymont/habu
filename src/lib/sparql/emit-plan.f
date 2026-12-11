@@ -55,7 +55,9 @@ STRUCTURE argument DERIVE addr FIELD node n FIELD text str ;STRUCTURE
 \ texts end with, its comma first; the member is empty for xsd:string and
 \ until a literal of the datatype is written.
 STRUCTURE datatype-member DERIVE addr
-   FIELD node n FIELD iri str FIELD text str ;STRUCTURE
+   FIELD node n FIELD iri str FIELD text str
+   FIELD class n  \ the class its IRI gives a literal, plus 1; 0 until asked
+;STRUCTURE
 
 \ A group node and its VALUES, merged groups' included, in the syntax arena;
 \ none where it has none.
