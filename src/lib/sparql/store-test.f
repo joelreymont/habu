@@ -201,6 +201,10 @@ package SPARQL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"unique\": 1}}"
    s" 1:140: expected true or false, found `1`; write the value as a JSON boolean"
    arena ST-SOURCE-REJECTS
+   s" a slot's indexed is a boolean" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"indexed\": 1}}"
+   s" 1:141: expected true or false, found `1`; write the value as a JSON boolean"
+   arena ST-SOURCE-REJECTS
    s" a slot's notnull is a boolean" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"notnull\": 1}}"
    s" 1:141: expected true or false, found `1`; write the value as a JSON boolean"
@@ -222,6 +226,13 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"unique\": true, \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}"
    s" 1:113: expected no `unique` on a term slot, found `true`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s" a term slot has no indexed, in either order" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"indexed\": true}}"
+   s" 1:153: expected no `indexed` on a term slot, found `true`; remove it: a term slot holds its `term` alone"
+   arena ST-SOURCE-REJECTS
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"indexed\": true, \"term\": {\"type\": \"uri\", \"value\": \"v\"}}}"
+   s" 1:114: expected no `indexed` on a term slot, found `true`; remove it: a term slot holds its `term` alone"
    arena ST-SOURCE-REJECTS
    s" a term slot has no notnull, in either order" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"v\"}, \"notnull\": true}}"
@@ -260,6 +271,10 @@ package SPARQL
    s" cols has no unique beside it" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"unique\": true}}"
    s" 1:125: expected no `unique` beside `cols`, found `true`; remove `unique`: it belongs on a column slot or a column of `cols`"
+   arena ST-SOURCE-REJECTS
+   s" cols has no indexed beside it" T-LABEL
+   s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"indexed\": true}}"
+   s" 1:126: expected no `indexed` beside `cols`, found `true`; remove `indexed`: it belongs on a column slot or a column of `cols`"
    arena ST-SOURCE-REJECTS
    s" cols has no shape beside it, in either order" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"cols\": [], \"shape\": \"id\"}}"
@@ -1169,7 +1184,7 @@ package SPARQL
    arena ST-SOURCE-REJECTS
    s" an unknown slot member is rejected" T-LABEL
    s\" {\"from\": \"f\", \"graph\": null, \"s\": {\"col\": \"c\", \"shape\": \"id\", \"uniq\": true}}"
-   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `notnull`, `digest`, `fragments`, `present`, `carries` or `guard`, found `\"uniq\"`; remove the member: a slot has no other"
+   s\" 1:130: expected `col`, `shape`, `term`, `cols`, `key`, `only`, `pair`, `unique`, `indexed`, `notnull`, `digest`, `fragments`, `present`, `carries` or `guard`, found `\"uniq\"`; remove the member: a slot has no other"
    arena ST-SOURCE-REJECTS
    s" sources comes after shapes" T-LABEL
    s\" {\"bytes\": 1, \"sources\": [], \"shapes\": {}}"
