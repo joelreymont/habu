@@ -4337,8 +4337,9 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
 : FLOW-TO ( n -- n ) FLOW-AT cell+ @ ;
 : FLOW-OWNER ( n -- n ) FLOW-AT 2 cells + @ ;
 : FLOW-ROLE@ ( n -- n ) FLOW-AT 4 cells + @ ;
-\ The kinds of own term: a copy (OWN-TERM) and an instance copy (RENEW*).
-0 constant HELD-OWN   1 constant HELD-INST
+\ The kinds of own term: a copy (OWN-TERM), an instance copy (RENEW*) and a waiting pair's provided
+\ side (QUOT-INST-WAIT).
+0 constant HELD-OWN   1 constant HELD-INST   2 constant HELD-PROV
 \ A QXOA cell: kind times 4, plus polarity pol plus two, so never 0.
 : HELD-MAKE ( n n -- n ) {: pol:n kind:n :}  kind 4 *  pol 2 + + ;
 : HELD-POL ( n -- n ) abs 4 mod 2 - ;
@@ -5377,18 +5378,32 @@ variable RN-PGEN   variable RN-BTO   variable RN-BINDS
 : RENEW ( n -- n ) {: t:n :}
    PAIR-N @ PAIR-BASE @ =  COPIES-N @ 0= and  COPY-MODE @ 0= and IF t EXIT THEN
    TWALK-RESET t RENEW* ;
+\ A copy walk (an open's, a pair's make) inside another starts its own lists with no copy mode or
+\ opened binder; COPY-WALK-RESTORE drops them and puts the outer walk's state back.
+SCRATCH{
+TABLE-BASE WALKS-P   variable WALKS-CAP   variable WALKS-N
+}SCRATCH
+10 constant WALK-WIDTH
+: COPY-WALK-SAVE ( -- )
+   WALKS-P WALKS-CAP WALKS-N @ 1 + WALK-WIDTH ARENA-ENTRIES-ENSURE
+   WALKS-N @ WALK-WIDTH * cells WALKS-P @ + {: e:^ :}   1 WALKS-N +!
+   COPY-MODE @ e !  COPY-POL @ e cell+ !  COPY-OWNER @ e 2 cells + !  COPY-BASE @ e 3 cells + !
+   PAIR-BASE @ e 4 cells + !  BIND-TO @ e 5 cells + !  BIND-AT @ e 6 cells + !
+   PAIR-N @ e 7 cells + !  COPIES-N @ e 8 cells + !  TWALK-D @ e 9 cells + !
+   PAIR-N @ PAIR-BASE !  COPIES-N @ COPY-BASE !
+   0 COPY-MODE !  0 COPY-POL !  0 COPY-OWNER !  0 BIND-TO !  0 BIND-AT ! ;
+: COPY-WALK-RESTORE ( -- )
+   -1 WALKS-N +!  WALKS-N @ WALK-WIDTH * cells WALKS-P @ + {: e:^ :}
+   e 8 cells + @ COPIES-TO  e 7 cells + @ PAIR-N !
+   e @ COPY-MODE !  e cell+ @ COPY-POL !  e 2 cells + @ COPY-OWNER !  e 3 cells + @ COPY-BASE !
+   e 4 cells + @ PAIR-BASE !  e 5 cells + @ BIND-TO !  e 6 cells + @ BIND-AT !  e 9 cells + @ TWALK-D ! ;
 \ Type or row t with an own copy, made in copy mode mode, of each quotation term it holds and
 \ scope, 0 for none, for the binder around it; dir is COPY-FLOW's, owner the COPY-OWNER at t.
 : BOUND-COPIES ( n n n n n -- n ) {: t:n dir:n owner:n mode:n scope:n :}
-   PAIR-N @ {: pairs:n :}   COPIES-N @ {: base:n :}
-   \ An open (Q-OPEN) may run inside another copy walk, which goes on as it was.
-   COPY-MODE @ {: mode0:n :}   COPY-POL @ {: pol0:n :}   COPY-OWNER @ {: own0:n :}
-   COPY-BASE @ {: base0:n :}   TWALK-D @ {: depth:n :}   PAIR-BASE @ {: pbase0:n :}
-   BIND-TO @ {: to0:n :}   BIND-AT @ {: at0:n :}   scope BIND-TO !  0 BIND-AT !
-   pairs PAIR-BASE !  base COPY-BASE !  mode COPY-MODE !  dir COPY-POL !  owner COPY-OWNER !
+   COPY-WALK-SAVE
+   scope BIND-TO !  mode COPY-MODE !  dir COPY-POL !  owner COPY-OWNER !
    TWALK-RESET t RENEW*
-   mode0 COPY-MODE !  pol0 COPY-POL !  own0 COPY-OWNER !  base0 COPY-BASE !  pbase0 PAIR-BASE !
-   to0 BIND-TO !  at0 BIND-AT !  depth TWALK-D !  base COPIES-TO  pairs PAIR-N ! ;
+   COPY-WALK-RESTORE ;
 : OWN-COPIES ( n n n n -- n ) 0 BOUND-COPIES ;
 \ An instance of a scheme's body with scope for its binder: dir 1 where it stands for the scheme's
 \ value, -1 where a value stands for the scheme.
@@ -7150,6 +7165,8 @@ EXPORT CHECKER-QUOT-FRESH:COPY-MODE
 EXPORT CHECKER-QUOT-FRESH:COPY-POL
 EXPORT CHECKER-QUOT-FRESH:COPY-OWNER
 EXPORT CHECKER-QUOT-FRESH:BIND-TO
+EXPORT CHECKER-QUOT-FRESH:COPY-WALK-SAVE
+EXPORT CHECKER-QUOT-FRESH:COPY-WALK-RESTORE
 
 \ Row row's pushes copied over tail, each cell renewed.
 : QAPP-PUSHES ( n n -- n )
@@ -7244,29 +7261,51 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
 \ ones, which callers pay for through rule B when a run reaches the input.
 : FLOW-FACTS ( n -- n ) dup Q>FACTS swap OWN-STATED invert and ;
 
+\ Cell j of q's open takes v, trailed.
+: OPEN-CELL! ( n n n -- ) {: v:n q:n j:n :}
+   q PAY 8 * j + {: k:n :}
+   k OPEN-CELL @  k 6 CELL-TRAIL-ID  9 TRAIL-LINK  v k OPEN-CELL ! ;
+
 \ A copy of quotation q whose rows end in QAPP-TAIL's copies and whose cells
 \ name them; unless pair?, its cells also renew their identities (START, RENEW).
 : QUOT-INST-OPEN ( n bool -- ) {: q:n pair?:bool :}
    pair? IF UNLIST ELSE q START THEN
    q pair? QAPP-REG ;
-: QUOT-INST-ROWS ( n bool -- n ) {: q:n pair?:bool :}
-   COPY-ONCE COPY-MODE !
-   -1 COPY-POL !  q COPY-OWNER !  q Q>DIN q pair? QAPP-ROW
-   1 COPY-POL !  0 COPY-OWNER !  q Q>DOUT q pair? QAPP-ROW
-   -1 COPY-POL !  q COPY-OWNER !  q Q>RIN q pair? QAPP-ROW
-   1 COPY-POL !  0 COPY-OWNER !  q Q>ROUT q pair? QAPP-ROW  MK-QUOT {: fresh:n :}
-   0 COPY-MODE !
+: QUOT-INST-TERM ( n n n n n -- n ) {: q:n din:n dout:n rin:n rout:n :}
+   din dout rin rout MK-QUOT {: fresh:n :}
    q Q>BLOCK fresh Q-BLOCK!
    q FLOW-FACTS fresh Q-FACTS!
    q Q>CAP fresh Q-CAP!
    \ The instance stands where q may stand; its rows flow with q's (RENEW*).
    q fresh 1 0 COPY-FLOW
    fresh ;
+: QUOT-INST-ROWS ( n bool -- n ) {: q:n pair?:bool :}
+   COPY-ONCE COPY-MODE !
+   -1 COPY-POL !  q COPY-OWNER !  q Q>DIN q pair? QAPP-ROW {: din:n :}
+   1 COPY-POL !  0 COPY-OWNER !  q Q>DOUT q pair? QAPP-ROW {: dout:n :}
+   -1 COPY-POL !  q COPY-OWNER !  q Q>RIN q pair? QAPP-ROW {: rin:n :}
+   1 COPY-POL !  0 COPY-OWNER !  q Q>ROUT q pair? QAPP-ROW {: rout:n :}
+   0 COPY-MODE !
+   q din dout rin rout QUOT-INST-TERM ;
 : QUOT-INST ( n bool -- n ) {: q:n pair?:bool :}
    q pair? QUOT-INST-OPEN  q pair? QUOT-INST-ROWS ;
 
 
 : QUOT-PROV-INST ( n -- n ) RES-TRUE QUOT-INST ;
+
+\ An open or a pair's make met a provided side's instance a waiting pair keeps (QUOT-INST-WAIT).
+: WAIT-UNMADE ( -- ) s" checker: a waiting instance opened unmade" EXIT-STATUS:INTERNAL die ;
+\ Provided side q's instance for a pair that waits (HOLD-WAIT): q's term, facts, cap, block and flow,
+\ its rows only their tails; it stays unfilled, as no pair waiting on it is made (WAIT-UNMADE).
+: QUOT-INST-WAIT ( n -- n ) {: q:n :}
+   q RES-TRUE QUOT-INST-OPEN
+   q Q>DIN ROW-TAIL q RES-TRUE QAPP-TAIL {: din:n :}
+   q Q>DOUT ROW-TAIL q RES-TRUE QAPP-TAIL {: dout:n :}
+   q Q>RIN ROW-TAIL q RES-TRUE QAPP-TAIL {: rin:n :}
+   q Q>ROUT ROW-TAIL q RES-TRUE QAPP-TAIL {: rout:n :}
+   q din dout rin rout QUOT-INST-TERM {: g:n :}
+   1 HELD-PROV HELD-MAKE g PAY cells QXOA + !  q g COPY-REC!
+   g ;
 
 
 : HOLD-TAIL ( n bool bool -- )
@@ -7299,6 +7338,7 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    d1 0= IF g RES-FALSE join HOLD-SIDE THEN
    d2 0= IF w RES-FALSE join HOLD-SIDE THEN
    g w ;
+
 
 
 \ Which var of an unbound var-to-var row pair binds while frames hold. Any other
@@ -7387,6 +7427,23 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
       ELSE w THEN
    loop
    HOLD-I-N ! ;
+
+\ The sides of a waiting pair (TWINS-WAIT) where one side alone is demanded: its stored rows' tails
+\ are held as HOLD-PUSH holds them, and the provided side is QUOT-INST-WAIT's instance.
+: HOLD-WAIT ( n n n -- n n ) {: got:n want:n role:n :}
+   role ROLE-D1 ROLE-D2 or and {: dem:n :}
+   dem ROLE-D1 =  dem ROLE-D2 = or 0= IF got want EXIT THEN
+   HOLD-N @ 1 + HOLD-FRAME * HOLD-ENSURE
+   HOLD-N @ {: f:n :}   1 HOLD-N +!
+   TRAIL-N @ f 0 HF !   FV @ f 1 HF !   0 f HF-NK HF !   HOLD-I-N @ f HF-IS HF !
+   dem ROLE-D1 = IF
+      got QS>DIN RES-TRUE RES-FALSE HOLD-TAIL  got QS>DOUT RES-TRUE RES-FALSE HOLD-TAIL
+      got  want QUOT-INST-WAIT
+   ELSE
+      want QS>DIN RES-TRUE RES-FALSE HOLD-TAIL  want QS>DOUT RES-TRUE RES-FALSE HOLD-TAIL
+      got QUOT-INST-WAIT  want
+   THEN
+   HOLD-CLOSE ;
 
 
 defer U-DRAIN-XT ( n -- )
@@ -8010,10 +8067,6 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    i0 BEGIN dup TRAIL-N @ <  UOK @ and WHILE dup FLOW-ENTRY 1 + REPEAT
    FLOW-DONE ! ;
 
-\ Cell j of q's open takes v, trailed.
-: OPEN-CELL! ( n n n -- ) {: v:n q:n j:n :}
-   q PAY 8 * j + {: k:n :}
-   k OPEN-CELL @  k 6 CELL-TRAIL-ID  9 TRAIL-LINK  v k OPEN-CELL ! ;
 
 \ Copies of the origin's rows, one level, replace them when first read (COPY-ONCE for an instance
 \ copy); their flows take the md, role, body and span q's copy flow took (OPEN-REC) and apply at once.
@@ -8021,6 +8074,7 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    q PAY cells QXOA + @ {: held:n :}
    held 1 < IF EXIT THEN
    held HELD-POL {: pol:n :}
+   held HELD-KIND HELD-PROV = IF WAIT-UNMADE THEN
    held HELD-KIND HELD-INST = IF COPY-ONCE ELSE COPY-OWN THEN {: mode:n :}
    \ Opening s may append records, which moves their table: q's is read first.
    q OPEN-REC {: r:^ :}   r @ {: s:n :}   r cell+ @ {: rmd:n :}   r 2 cells + @ {: rrole:n :}
@@ -8251,19 +8305,19 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    ELSE 0 0 0 0 THEN {: kh:n khas:n kmd:n kterm:n :}
    as-kept UOK @ and {: judged:bool :}
    role kr0 KEPT-MD {: md:n :}
-   \ Twins: neither side is copied for the pair (HOLD-PUSH) where both or neither is demanded.
-   role ROLE-D1 ROLE-D2 or and {: dem:n :}
-   again 0=  as-kept 0= and  UOK @ and  dem 0=  dem ROLE-D1 ROLE-D2 or = or  and
+   \ A pair whose sources a pair made already waits (TWINS-WAIT) until either side opens.
+   again 0=  as-kept 0= and  UOK @ and
    dup IF got Q-UNOPENED? and THEN  dup IF want Q-UNOPENED? and THEN IF
       got want role MADE? IF
+         got want role HOLD-WAIT {: wg:n ww:n :}
          md FLOW-MD !  role FLOW-ROLE !
-         got want kind owner QUOT-FLOWS  role FLOW-ROLE !
+         wg ww kind owner QUOT-FLOWS  role FLOW-ROLE !
          base U-DRAIN-XT
          UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and IF
-            md FLOW-MD !  role FLOW-ROLE !  got RETURNS-FLOW
+            md FLOW-MD !  role FLOW-ROLE !  wg RETURNS-FLOW
          THEN
          md0 FLOW-MD !  fr0 FLOW-ROLE !
-         got want TWINS-WAIT
+         wg ww TWINS-WAIT
          1 UNIFY-GEN +!
          0 got Q>FACTS md 0 EXIT
       THEN
@@ -8320,7 +8374,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
 : TWINS-MAKE ( n -- ) {: i:n :}
    TWINS-NEW {: s:n :}   s 1 - TWINS-AT 4 cells + TWINS-CTX!
    FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}   UOK @ {: uok:bool :}
-   USP @ {: sp:n :}   TWALK-D @ {: depth:n :}
+   USP @ {: sp:n :}
    HOLD-BASE @ {: hb:n :}   HOLD-I-BASE @ {: hib:n :}
    CELLS-LATER @ {: cl:n :}   MOVED-LATER @ {: ml:n :}
    i 1 - TWINS-AT {: e:^ :}   e @ {: g:n :}   e cell+ @ {: w:n :}
@@ -8328,8 +8382,10 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    HOLD-N @ HOLD-BASE !  HOLD-I-N @ HOLD-I-BASE !  1 USP +!
    0 CELLS-LATER !  0 MOVED-LATER !
    RES-TRUE UOK !
+   COPY-WALK-SAVE
    g w RES-FALSE RES-TRUE QUOT-PAIR-AS 2drop 2drop
-   UOK @ uok and UOK !  sp USP !  depth TWALK-D !  md FLOW-MD !  role FLOW-ROLE !
+   COPY-WALK-RESTORE
+   UOK @ uok and UOK !  sp USP !  md FLOW-MD !  role FLOW-ROLE !
    hb HOLD-BASE !  hib HOLD-I-BASE !  cl CELLS-LATER !  ml MOVED-LATER !
    s 1 - TWINS-AT 4 cells + TWINS-CTX@ ;
 
