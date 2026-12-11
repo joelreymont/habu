@@ -7,11 +7,22 @@
 \ CTARGET-ARCH:X86-64.
 \
 \ PLACE (src/habu/t0-place.f) places the units, and a `ret` and a tail `jmp`
-\ take an epilogue. LINKED adds the frame record, rbp pushed and pointing at
-\ it, to the frame of a unit that calls, as on arm64, so a debugger, a profiler
-\ or `perf --call-graph fp` follows the chain; its slots stay addressed from
-\ rsp. The record's cell and the frame, rounded to 16, keep rsp 16-byte
-\ aligned at a call when the body was entered by an aligned call.
+\ take an epilogue. THE FRAME-RECORD RULE holds for every x86-64 unit, emitted
+\ here or written by hand: one that moves rsp or calls opens a frame record at
+\ its first instruction, push rbp then mov rbp, rsp, and closes it, leave or
+\ pop rbp, directly before each ret or jump that leaves it; under SysV one
+\ without a record never moves rsp, so its return address stays at [rsp]. A C
+\ or signal entry starts the chain at rbp 0. So a debugger, the profilers and
+\ `perf --call-graph fp` follow every caller exactly, for about 3% of the Zen
+\ load's CPU on x86-64; arm64's records cost it nothing new. A leaf's frame
+\ lies in the SysV red zone, the 128 bytes below rsp that no signal frame
+\ writes, when it fits there; a larger one is made below a record, and a
+\ Windows x64 leaf's, which has no red zone, by `sub rsp` alone. The cells are
+\ addressed from rsp, and whether a unit calls is known only at its close, so
+\ each access whose offset could be a red-zone one keeps a disp8, even of 0;
+\ PROLOGUE rewrites it, or drops a 0 the unit's form keeps above rsp. The
+\ record's cell and the frame, rounded to 16, keep rsp 16-byte aligned at a
+\ call when the body was entered by an aligned call.
 \
 \ FLAGS says whether the condition codes hold a compare no word has read yet.
 \ CMP and CMP-LIT set it; FWD-CC and BACK-CC, which read the codes, clear it,
@@ -98,6 +109,12 @@ variable AHEAD
 variable STEPPED                      \ nonzero when the last access moved rbx
 variable GONE                         \ nonzero while the code emitted next is unreachable
 variable LINKED                       \ nonzero once this unit calls
+variable RECORDED                     \ nonzero when this unit keeps a frame record
+variable RED                          \ nonzero when this leaf's frame lies in the red zone
+variable NFRAME
+DYNAMIC-BUFFER FRAME-AT n             \ each frame access's disp8, at its raw offset,
+DYNAMIC-BUFFER FRAME-CUT n            \ the cut that can drop a disp8 of 0, else -1,
+DYNAMIC-BUFFER FRAME-STORE n          \ and the slot a store writes, else -1
 DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 0 constant FORM-JMP
@@ -112,7 +129,8 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 \ rdi r8-r11 and the float vregs xmm1-xmm15; rax is this file's temporary, and
 \ xmm0 its float one, and neither holds a value between two of its words. A
 \ body is entered by `call` and leaves by `ret`; its frame on the machine stack
-\ is its own cells rounded to 16, below its record when it calls.
+\ is its own cells rounded to 16, below its record when it has one and in the
+\ red zone when a leaf's lies there.
 : DSP ( -- r64 ) ENGINE-GPR:X64-DSTACK >R64 ;
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
 : IDX ( -- r64 ) ENGINE-GPR:X64-INDEX >R64 ;
@@ -214,18 +232,70 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    AHEAD @ k + REACH
    DSP AHEAD @ k + CELL * MEM-OFF ;
 
-\ ---- PLACE's hooks -----------------------------------------------------------
-: UNIT-RESET ( -- ) 0 FLAGS !  0 AHEAD !  0 STEPPED !  0 GONE !  0 LINKED ! ;
+\ ---- the frame ---------------------------------------------------------------
+128 constant RED-ZONE-BYTES
 
+: RED-ZONE? ( -- bool ) EMIT-ABI CTARGET-ABI:SYSV-AMD64 CTARGET-ABI:EQ ;
+
+\ The frame cell at byte offset n from the frame's base. An offset below the
+\ red zone's size keeps a disp8, whose raw offset FRAMED files.
+: FRAME-MEM ( n -- mem ) {: off:n :}
+   off RED-ZONE-BYTES < if RSP off MEM-OFF8 exit then
+   RSP off MEM-OFF ;
+
+\ After the access FRAME-MEM spelled for offset n, a store of slot k or -1: its
+\ disp8 is the instruction's last byte, after the ModRM and the SIB byte rsp
+\ needs.
+: FRAMED ( n n -- ) {: off:n k:n :}
+   off RED-ZONE-BYTES < 0= if exit then
+   NFRAME @ {: i:n :}
+   i 1 + FRAME-AT-RESERVE  i 1 + FRAME-CUT-RESERVE  i 1 + FRAME-STORE-RESERVE
+   HERE-OFF 1 - i FRAME-AT !
+   off 0= if HERE-OFF RELAX:CUT+ else -1 then i FRAME-CUT !
+   k i FRAME-STORE !
+   i 1 + NFRAME ! ;
+
+\ A red-zone frame's base is rsp less its n bytes.
+: RED-PATCH ( n -- ) {: bytes:n :}
+   NFRAME @ 0 ?do
+      RAW i FRAME-AT @ VEC:AT {: p:^ :}
+      p c@ bytes - >U8 p c!
+   loop ;
+
+\ A frame above rsp: each disp8 of 0 goes, and its ModRM's mod becomes 00. A
+\ store CLOSE cuts goes whole, its disp8 with it.
+: ZERO-CUT ( -- )
+   NFRAME @ 0 ?do
+      i FRAME-CUT @ {: c:n :}
+      i FRAME-STORE @ {: k:n :}
+      c 0 >=  k 0< if true else k READ? then  and if
+         RAW i FRAME-AT @ 2 - VEC:AT {: p:^ :}
+         p c@ $BF and >U8 p c!
+         1 c RELAX:CUT!
+      then
+   loop ;
+
+\ ---- PLACE's hooks -----------------------------------------------------------
+: UNIT-RESET ( -- )
+   0 FLAGS !  0 AHEAD !  0 STEPPED !  0 GONE !  0 LINKED !  0 NFRAME ! ;
+
+\ The unit's form: a record when it calls or its frame is past the red zone, a
+\ red-zone frame when a SysV leaf's fits there, else `sub rsp` alone.
 : PROLOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
-   LINKED @ if  FRAME-REG buf ENC-PUSH  FRAME-REG RSP buf ENC-MOV-RR  then
+   RED-ZONE? {: red:bool :}
+   LINKED @ 0<>  bytes RED-ZONE-BYTES > red and  or  if 1 else 0 then RECORDED !
+   RECORDED @ 0=  red and  if 1 else 0 then RED !
+   RED @ if bytes RED-PATCH exit then
+   ZERO-CUT
+   RECORDED @ if  FRAME-REG buf ENC-PUSH  FRAME-REG RSP buf ENC-MOV-RR  then
    bytes 0= if exit then
    bytes SHORT? if RSP bytes >IMM8 buf ENC-SUB-RI8 exit then
    RSP bytes >IMM32 buf ENC-SUB-RI32 ;
 
 \ A record's `leave` drops the frame with it.
 : EPILOGUE ( n ^VEC:vector<u8> -- ) {: bytes:n buf:^ :}
-   LINKED @ if  bytes 0= if FRAME-REG buf ENC-POP exit then  buf ENC-LEAVE exit  then
+   RED @ if exit then
+   RECORDED @ if  bytes 0= if FRAME-REG buf ENC-POP exit then  buf ENC-LEAVE exit  then
    bytes 0= if exit then
    bytes SHORT? if RSP bytes >IMM8 buf ENC-ADD-RI8 exit then
    RSP bytes >IMM32 buf ENC-ADD-RI32 ;
@@ -370,25 +440,29 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : SLOT-STORE ( vreg n -- )
    {: s:vreg k:n :}
    HERE-OFF {: at:n :}
-   s RSP k SLOT-OFF MEM-OFF true VXFER
+   k SLOT-OFF {: off:n :}
+   s off FRAME-MEM true VXFER  off k FRAMED
    k at STORE-SITE ;
 
 : SLOT-LOAD ( vreg n -- )
    {: d:vreg k:n :}
    k LOAD-SITE
-   d RSP k SLOT-OFF MEM-OFF false VXFER ;
+   k SLOT-OFF {: off:n :}
+   d off FRAME-MEM false VXFER  off -1 FRAMED ;
 
 : ENV-OPEN ( -- )
    BODY-EMPTY 1 ENV !
-   RDI RSP MEM-AT SINK ENC-MOV-MR ;
+   RDI 0 FRAME-MEM SINK ENC-MOV-MR  0 -1 FRAMED ;
 
 : REC-STORE ( vreg n -- )
    {: s:vreg n:n :}
-   s RSP n REC-OFF MEM-OFF true VXFER ;
+   n REC-OFF {: off:n :}
+   s off FRAME-MEM true VXFER  off -1 FRAMED ;
 
 : REC-QUOT ( n vreg -- )
    {: n:n d:vreg :}
-   d REG RSP n REC-OFF MEM-OFF SINK ENC-LEA
+   n REC-OFF {: off:n :}
+   d REG off FRAME-MEM SINK ENC-LEA  off -1 FRAMED
    $8000000000000000 RAX LIT-R
    d REG RAX SINK ENC-OR-RR ;
 
@@ -396,7 +470,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    {: d:vreg n:n :}
    ENV @ 0= if E-T0-UNIT throw then
    d REG {: r:r64 :}
-   r RSP MEM-AT SINK ENC-MOV-RM
+   r 0 FRAME-MEM SINK ENC-MOV-RM  0 -1 FRAMED
    r r n CELL * MEM-OFF SINK ENC-MOV-RM ;
 
 \ ---- arithmetic --------------------------------------------------------------
@@ -479,9 +553,9 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
    d REG v MUL-R ;
 
 \ idiv and the one-operand imul write rax and rdx, and rdx is a vreg, so it is
-\ saved on the machine stack unless d is rdx; then rcx stands in for d and is
-\ saved instead. The saved register is the only one restored, so every vreg
-\ but d keeps its value.
+\ kept in xmm0, the float temporary, unless d is rdx; then rcx stands in for d
+\ and is kept instead. The kept register is the only one restored, so every
+\ vreg but d keeps its value, and rsp never moves.
 : IN-RDX? ( r64 -- bool ) R64>N RDX R64>N = ;
 : STAND-IN ( r64 -- r64 ) dup IN-RDX? if drop RCX then ;
 : SAVED ( r64 -- r64 ) IN-RDX? if RCX else RDX then ;
@@ -495,13 +569,13 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : DIVIDE ( r64 n bool -- )
    {: r:r64 v:n rem:bool :}
    r STAND-IN {: w:r64 :}
-   r SAVED SINK ENC-PUSH
+   XMM0 r SAVED SINK ENC-MOVQ-XR
    RAX r SINK ENC-MOV-RR
    v w LIT-R
    SINK ENC-CQO
    w SINK ENC-IDIV
    r rem if RDX else RAX then MOV-R
-   r SAVED SINK ENC-POP ;
+   r SAVED XMM0 SINK ENC-MOVQ-RX ;
 
 \ rax becomes what makes dropping the low k bits of r + rax round toward zero,
 \ 2^k - 1 when r is negative, else 0, and is added to r; k is 1 to 62.
@@ -566,7 +640,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 : RECIP-DIV ( r64 n bool -- )
    {: r:r64 v:n rem:bool :}
    r STAND-IN {: w:r64 :}
-   r SAVED SINK ENC-PUSH
+   XMM0 r SAVED SINK ENC-MOVQ-XR
    w r MOV-R
    w v RECIPROCAL HIGH-MUL
    rem if
@@ -578,7 +652,7 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
       w RECIP-QUOT
    then
    r w MOV-R
-   r SAVED SINK ENC-POP ;
+   r SAVED XMM0 SINK ENC-MOVQ-RX ;
 
 : DIVIDE-LIT ( vreg n bool -- )
    {: d:vreg v:n rem:bool :}

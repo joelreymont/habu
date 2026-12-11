@@ -185,11 +185,12 @@ variable REC-CELLS                    \ the unit's record cells
    then
    1 k READ ! ;
 
-private
-
+\ Whether a load reads slot k: CLOSE cuts the stores of a slot none reads.
 : READ? ( n -- bool ) {: k:n :}
    k NREAD @ < if k READ @ 0 <> exit then
    false ;
+
+private
 
 : CUT-UNREAD ( -- )
    NSTORE @ 0 ?do

@@ -115,7 +115,8 @@ private
 \ ---- the packed memory operand -----------------------------------------------
 \ A memory operand is one cell so it can be bound to a local like every other
 \ operand: disp32 in bits 0..31, base in 32..36, index in 37..41, the scale
-\ logarithm in 42..43 and the rip-relative bit in 44. MEM-NONE is the absent
+\ logarithm in 42..43, the rip-relative bit in 44 and in 45 the bit that keeps a
+\ disp8 however small the displacement. MEM-NONE is the absent
 \ register. The public constructors below are the only way to build one.
 CAST: >MEM ( n -- mem )
 CAST: MEM>N ( mem -- n )
@@ -125,6 +126,7 @@ CAST: MEM>N ( mem -- n )
 37 constant MEM-INDEX-SHIFT
 42 constant MEM-SCALE-SHIFT
 44 constant MEM-RIP-SHIFT
+45 constant MEM-D8-SHIFT
 
 : DISP32 ( n -- n ) {: v:n :}
    v $FFFFFFFF and {: d:n :}
@@ -160,9 +162,10 @@ CAST: MEM>N ( mem -- n )
    r 3 rshift ;
 
 \ mod 00 has no displacement, but rm 101 in mod 00 means rip-relative, so a base
-\ of rbp or r13 spells its zero displacement as a disp8 of zero.
-: MEM-MOD ( n n -- n ) {: b:n d:n :}
-   d 0= b 7 and 5 <> and if 0 exit then
+\ of rbp or r13 spells its zero displacement as a disp8 of zero, as a kept disp8
+\ does.
+: MEM-MOD ( n n bool -- n ) {: b:n d:n d8:bool :}
+   d 0= b 7 and 5 <> and d8 0= and if 0 exit then
    d -128 >= d 127 <= and if 1 exit then
    2 ;
 
@@ -186,8 +189,8 @@ CAST: MEM>N ( mem -- n )
    d s EMIT-D ;
 
 \ The ModRM, optional SIB and displacement of a base-relative operand.
-: EMIT-BASED ( n n n n n ^VEC:vector<u8> -- ) {: reg:n b:n ix:n ss:n d:n s:^ :}
-   b d MEM-MOD {: mod:n :}
+: EMIT-BASED ( n n n n n bool ^VEC:vector<u8> -- ) {: reg:n b:n ix:n ss:n d:n d8:bool s:^ :}
+   b d d8 MEM-MOD {: mod:n :}
    b ix MEM-SIB? if
       mod reg 4 MODRM s EMIT-B
       ss ix MEM-SIB-INDEX b SIB s EMIT-B
@@ -213,7 +216,7 @@ CAST: MEM>N ( mem -- n )
    wd WIDTH-W  reg 3 rshift  ix REX-BIT  b REX-BIT  force s EMIT-REX
    op s EMIT-OP
    rip if reg d s EMIT-RIP exit then
-   reg b ix ss d s EMIT-BASED ;
+   reg b ix ss d  m MEM>N MEM-D8-SHIFT rshift 1 and 0<>  s EMIT-BASED ;
 
 \ ---- the group-1 arithmetic/logic family -------------------------------------
 \ One opcode family parameterised by a base: add 00, or 08, adc 10, sbb 18,
@@ -371,6 +374,12 @@ public
 
 : MEM-OFF ( r64 n -- mem ) {: b:r64 d:n :}
    b R64>N REG-NUM MEM-NONE 0 d ?SIMM32 0 MEM-PACK ;
+
+\ MEM-OFF spelled with a disp8 even at 0, so its last byte can be rewritten in
+\ place with another displacement in [-128, 127].
+: MEM-OFF8 ( r64 n -- mem ) {: b:r64 d:n :}
+   d -128 < d 127 > or if E-OPERAND throw then
+   b d MEM-OFF MEM>N  1 MEM-D8-SHIFT lshift or >MEM ;
 
 : MEM-IDX ( r64 r64 n n -- mem ) {: b:r64 ix:r64 sc:n d:n :}
    ix R64>N REG-NUM {: ixn:n :}
