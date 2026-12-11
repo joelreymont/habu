@@ -2467,7 +2467,7 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" package NTOP" SB-APPEND LF+
    s" CAST: >GEN ( ^n -- ^t )" SB-APPEND LF+
    s" TYPED-VARIABLE CV n" SB-APPEND LF+
-   s" : MARKP ( ^a -- ^a ) dup @ drop ;" SB-APPEND LF+
+   s" : MARKP ( b ^a b -- ^a ) drop nip dup @ drop ;" SB-APPEND LF+
    s" : SET-FALSE ( ^bool -- ) false swap ! ;" SB-APPEND LF+
    text SB-APPEND LF+
    s" ;package" SB-APPEND LF+
@@ -2476,9 +2476,9 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
 \ At top level as in a word, the message names the word whose effect made the
 \ variable, though each token's step saves the stack's types for the next.
 : TEST-NARROW-TOP ( -- )
-   s" CV >GEN MARKP SET-FALSE" T-LABEL
-   s" CV >GEN MARKP SET-FALSE" NARROW-TOP-FIXTURE
-   s" error[E-MISMATCH]: `t` in `MARKP`'s effect is stored as one cell" 70 LOADED ;
+   s" 5 CV >GEN 6 MARKP SET-FALSE" T-LABEL
+   s" 5 CV >GEN 6 MARKP SET-FALSE" NARROW-TOP-FIXTURE
+   s" error[E-MISMATCH]: `a` in `MARKP`'s effect is stored as one cell" 70 LOADED ;
 
 \ The load rejects the fixture's second NAME at AT, the first being private.
 : LOADED-TWIN ( str str -- )
@@ -6720,6 +6720,36 @@ HB-TARGET-LINUX? 0= [if]
    0 s" expected" s" ^a n" NOTE=
    0 s" note" s" `+` takes n n or ^b n or n ^b" NOTE= ;
 
+\ A two-cell value moved through a one-cell variable is rejected at the call
+\ that takes it whole, naming the variable in the effect that made it one cell.
+: MOVE-WIDE ( str str str n n n -- ) {: label:str body:str msg:str col:n bs:n be:n :}
+   label T-LABEL
+   SB-RESET
+   s" : CS-OPT ( option<n> -- option<n> ) ;" SB-APPEND LF+
+   s" : ID ( a -- a ) ;" SB-APPEND LF+
+   s" : ID2 ( b -- b ) ;" SB-APPEND LF+
+   body SB-APPEND LF+
+   s" move-wide.f" FIXTURE!
+   s" --verify-only" CHECK
+   GJA-LINE# @ 1 T=
+   0 s" message" msg FIELD=
+   0 s" CS-OPT" 4 col bs be AT ;
+
+: TEST-MOVE-WIDE ( -- )
+   s" `a` in `ID`'s effect is one cell; `option<n>` is 2 cells" {: in-id:str :}
+   s" `b` in `ID2`'s effect is one cell; `option<n>` is 2 cells" {: in-id2:str :}
+   s" a wide value through ID" s" : L3 ID CS-OPT ;" in-id 9 83 89 MOVE-WIDE
+   s" a wide value through ID, then swapped" s" : L2 ID 3 swap CS-OPT ;" in-id 16 90 96 MOVE-WIDE
+   s" a wide value through ID, then a quotation's swap"
+   s" : L1 ID 3 [: swap ;] execute CS-OPT ;" in-id 30 104 110 MOVE-WIDE
+   s" a wide value through ID and ID2" s" : L4 ID ID2 CS-OPT ;" in-id2 13 87 93 MOVE-WIDE
+   s" a wide value through ID and ID2, then swapped"
+   s" : L5 ID ID2 3 swap CS-OPT ;" in-id2 20 94 100 MOVE-WIDE
+   s" a wide value through ID and ID2, then a quotation's swap"
+   s" : L6 ID ID2 3 [: swap ;] execute CS-OPT ;" in-id2 34 108 114 MOVE-WIDE
+   s" a wide value through ID2, a quotation's swap, then ID"
+   s" : L7 ID2 3 [: swap ;] execute ID CS-OPT ;" in-id 34 108 114 MOVE-WIDE ;
+
 \ The top-level dp-held, after DP-HOLD's public dp-held, is rejected in
 \ each check mode, and the last run names DP-HOLD in its help.
 : TEST-UNDEF-HOLDER ( -- )
@@ -6959,6 +6989,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-SHOW-LAYOUT-LOCAL
    TEST-OPEN-WIDTH
    TEST-STEP-LETTER
+   TEST-MOVE-WIDE
    TEST-LITERAL-FIT
    TEST-NARROW-POINTEE
    TEST-NARROW-TOP

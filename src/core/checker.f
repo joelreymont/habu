@@ -454,8 +454,9 @@
 \ whose atom and family names still borrow the read buffer, then the two swap.
 \ A literal event appends to the read buffer at TOP-READ-END. While TOP-COPYING,
 \ a cell's lost flag and literal value ride in its push node's EN.D, EN.E and EN.F,
-\ and a var's origin record (TVO) in its var node's EN.F, so a message names the
-\ word whose effect made the var as it does inside a word.
+\ and a var's origin record (TVO) and slot in it (TVI) in its var node's EN.F and
+\ EN.G, so a message names the var and the word whose effect made it as it does
+\ inside a word.
 \
 \ Node interning: when E-COPY* finishes a subterm at the top of the arena, an
 \ identical node below wins: UEND rewinds over the fresh copy and the older
@@ -1635,8 +1636,8 @@ variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy 
    old  TRAIL-N @ 1 - cells TRAIL-OLD + ! ;
 
 \ A tag 9 id for cell k of array c: 0 QXHA, 1 BODY-LATE, 2 PLACES, 3 TVL, 4 RVL, 5 QXGA,
-\ 6 an open's (OPEN-CELL).
-: CELL-TRAIL-ID ( n n -- n ) swap 7 * + 4 + ;
+\ 6 an open's (OPEN-CELL), 7 TVO, 8 TVI.
+: CELL-TRAIL-ID ( n n -- n ) swap 9 * + 4 + ;
 \ Cell k of a quotation term's trailed cells, eight per term: its rows and QXOA (Q-OPEN), then
 \ QXTA, QXMA and QXPA.
 : OPEN-CELL ( n -- ^n ) {: k:n :}
@@ -1679,11 +1680,12 @@ variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy 
    tag 9 = IF
       k -4 = IF DUE-N EXIT THEN  k -3 = IF REBIND-N EXIT THEN
       k -2 = IF FLOW-N EXIT THEN  k -1 = IF FLOW-DONE EXIT THEN
-      k 7 mod 6 = IF k 7 / OPEN-CELL EXIT THEN
-      k 7 / cells  k 7 mod
+      k 9 mod 6 = IF k 9 / OPEN-CELL EXIT THEN
+      k 9 / cells  k 9 mod
       dup 0= IF drop QXHA + EXIT THEN  dup 1 = IF drop BODY-LATE-P @ + EXIT THEN
       dup 2 = IF drop PLACES-P @ + EXIT THEN  dup 3 = IF drop TVL + EXIT THEN
-      4 = IF RVL + EXIT THEN  QXGA + EXIT
+      dup 4 = IF drop RVL + EXIT THEN  dup 7 = IF drop TVO + EXIT THEN
+      8 = IF TVI + EXIT THEN  QXGA + EXIT
    THEN
    tag 10 = IF QXFA off + EXIT THEN
    tag 3 = IF NLINEAR off + EXIT THEN
@@ -6904,6 +6906,13 @@ variable XT-DECL
    t ISVAR 0= IF EXIT THEN
    t PAY TVK@ TVK-RANK kind TVK-RANK < IF t PAY kind TVK-RAISE-TO THEN ;
 
+\ UNSIZED var id, which recorded MOVED var x makes one cell, takes x's record and
+\ slot, trailed, so a rejection of the cell names x in its word's effect.
+: MOVED-NAME ( n n -- ) {: id:n x:n :}
+   x TVO@ 0= IF EXIT THEN
+   x TVO@  id TVO@ <> IF id TVO@  id 7 CELL-TRAIL-ID 9 TRAIL-LINK  x TVO@ id TVO! THEN
+   x TVI@  id TVI@ <> IF id TVI@  id 8 CELL-TRAIL-ID 9 TRAIL-LINK  x TVI@ id TVI! THEN ;
+
 \ True for a move: a move var meets its own kind, the other move kind (both
 \ become MOVED), a plain var in a step, or, UNSIZED, what MOVED-TAKES? admits.
 \ An UNSIZED var met by an ANY, STORED or ADDR var takes that kind, not CELL.
@@ -6914,6 +6923,8 @@ variable XT-DECL
    vk MOVE-KIND? 0= tk MOVE-KIND? 0= and IF RES-FALSE EXIT THEN
    vk tk = IF RES-TRUE EXIT THEN
    vk MOVE-KIND? tk MOVE-KIND? and IF
+      vk TVK-UNSIZED = IF vid t PAY MOVED-NAME THEN
+      tk TVK-UNSIZED = IF t PAY vid MOVED-NAME THEN
       vid TVK-MOVED TVK-RAISE-TO  t PAY TVK-MOVED TVK-RAISE-TO  RES-TRUE EXIT
    THEN
    LAYOUT-XPORT @ 0 <> t ISVAR and IF
@@ -8182,7 +8193,7 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    i cells TRAIL + @ {: e:n :}   e 15 and {: tag:n :}
    tag 10 =  tag 11 = or IF e 4 rshift TAG-SHIFT lshift T-QUOT or FLOW-TERM EXIT THEN
    e 4 rshift 4 - {: c:n :}
-   tag 9 =  c 0 >= and  c 7 mod 5 = and IF c 7 / TAG-SHIFT lshift T-QUOT or FLOW-TERM EXIT THEN
+   tag 9 =  c 0 >= and  c 9 mod 5 = and IF c 9 / TAG-SHIFT lshift T-QUOT or FLOW-TERM EXIT THEN
    tag 9 =  e 4 rshift 2 = and IF
       i cells TRAIL-OLD + @ dup FLOW-BASE @ >= IF FLOW-APPLY ELSE drop THEN
    THEN ;
@@ -8899,20 +8910,34 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : LOGHID-EXPAND ( n n -- ) LOGHID-WIDTH LOGHID-ROWS PAIR ;
 : LOGHID-EXPAND-REV ( n n -- ) LOGHID-WIDTH LOGHID-ROWS swap PAIR ;
 
+\ The var atop rv and the hidden group's tag atop rh it faces, true when both
+\ are there.
+: MOVE-VAR-FACING ( n n -- n n bool ) {: rh:n rv:n :}
+   LAYOUT-XPORT @ 0 <> IF 0 0 RES-FALSE EXIT THEN
+   rv P>TYPE T-RES {: v:n :}
+   v ISVAR 0= IF 0 0 RES-FALSE EXIT THEN
+   rh P>TYPE T-RES {: th:n :}
+   th TAG T-STALE = IF 0 0 RES-FALSE EXIT THEN
+   th HIDDEN-PARAM? 0= IF 0 0 RES-FALSE EXIT THEN
+   v th RES-TRUE ;
 \ An open move var atop rv takes whole the group whose tag is atop rh: UNSIZED
 \ one whose layout is closed, linear too, MOVED a one-cell one. LOGHID-EXPAND
 \ pairs its fields.
-: MOVE-VAR-AT? ( n n -- bool ) {: rh:n rv:n :}
-   LAYOUT-XPORT @ 0 <> IF RES-FALSE EXIT THEN
-   rv P>TYPE T-RES {: v:n :}
-   v ISVAR 0= IF RES-FALSE EXIT THEN
-   rh P>TYPE T-RES {: th:n :}
-   th TAG T-STALE = IF RES-FALSE EXIT THEN
-   th HIDDEN-PARAM? 0= IF RES-FALSE EXIT THEN
+: MOVE-VAR-AT? ( n n -- bool )
+   MOVE-VAR-FACING {: v:n th:n ok:bool :}
+   ok 0= IF RES-FALSE EXIT THEN
    v PAY TVK@ TVK-UNSIZED <> IF v th MOVED-TAKES? EXIT THEN
    th T-WIDTH {: w:n :}
    th HIDDEN-SLOT@ w 1 - <> IF RES-FALSE EXIT THEN
    th TYPE-REP-CLOSED? ;
+\ A MOVED var atop rv facing the tag of a group wider than one cell atop rh:
+\ MOVED-TAKES? never admits it, so its pair fails with ONE-CELL-MET's reason.
+: MOVE-VAR-WIDE? ( n n -- bool )
+   MOVE-VAR-FACING {: v:n th:n ok:bool :}
+   ok 0= IF RES-FALSE EXIT THEN
+   v PAY TVK@ TVK-MOVED <> IF RES-FALSE EXIT THEN
+   th T-WIDTH {: w:n :}
+   w 1 >  th HIDDEN-SLOT@ w 1 - =  and ;
 : MOVE-VAR-BIND ( n n n -- ) {: rh:n rv:n mask:n :}
    rh P>TYPE T-RES MK-LOGICAL  rv P>TYPE T-RES PAY  mask TV-BIND ;
 
@@ -9079,10 +9104,14 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    r1 P>PROOF dup CP-LIT? 0= IF drop 0 THEN CUR-LIT !
    e UPOS-TYPE CUR-UPOS !  r1 P>TYPE r2 P>TYPE PAIR ;
 
+\ A caller's var on the call's spine pairs after the rest, unless its pair is
+\ bound to fail (MOVE-VAR-WIDE?): then it pairs first, so the rejection names it.
 : U-ROW-DESCEND ( n n -- ) {: r1:n r2:n :}
    CUR-UPOS @ {: e:n :}   CUR-CALL @ {: call:n :}
    r1 P>TYPE T-RES {: t:n :}
-   CALL-SPINE? IF t ISVAR  t r2 P>TYPE T-RES MOVED-WAITS? ELSE RES-FALSE RES-FALSE THEN {: own:bool moved:bool :}
+   CALL-SPINE? IF
+      t ISVAR  r2 r1 MOVE-VAR-WIDE? 0= and  t r2 P>TYPE T-RES MOVED-WAITS?
+   ELSE RES-FALSE RES-FALSE THEN {: own:bool moved:bool :}
    own moved or {: later:bool :}
    later IF
       r1 r2 e U-CELL-PAIR  moved IF 0  1 MOVED-LATER +! ELSE MOVED-LATER @ THEN UWL-SINK
@@ -16099,6 +16128,39 @@ TABLE-BASE ELET-WAIT-P     variable ELET-WAIT-CAP   variable ELET-WAIT-N
 \ The letter E-COPY* stores for var v, 0 for none.
 : E-VAR-LETTER ( n -- n ) cells EC-LET + @ 1 - 0 max ;
 
+\ How many nodes stored node off holds; E-NODE-KID gives each.
+: E-NODE-KIDS ( n -- n ) E-PTR {: p:^ :}
+   p EN.TAG @ {: tg:n :}
+   tg EN-PTR = IF 1 EXIT THEN  tg EN-PUSH = IF 2 EXIT THEN
+   tg EN-FORALL = IF 3 EXIT THEN  tg EN-QUOT = IF 5 EXIT THEN
+   tg EN-PARAM = IF p EN.C @ EXIT THEN
+   0 ;
+\ Node k of stored node off: EN.A on, a quotation's fifth its block, a param's its args.
+: E-NODE-KID ( n n -- n ) {: off:n k:n :}
+   off E-PTR {: p:^ :}
+   p EN.TAG @ EN-PARAM = IF p EN.D @ k cells + E-PTR CELL-VIEW @ EXIT THEN
+   k 4 = IF p EN.I @ EXIT THEN
+   p EN-A-OFF + k cells + CELL-VIEW @ ;
+
+\ The letter var slot id has in stored node off and the nodes it holds, 0 for none.
+: E-SLOT-LETTER ( n n -- n ) {: off:n id:n :}
+   off 0= IF 0 EXIT THEN
+   off E-PTR {: p:^ :}
+   p EN.TAG @ EN-VAR = IF p EN.A @ id = IF p EN.E @ ELSE 0 THEN EXIT THEN
+   0 BEGIN dup off E-NODE-KIDS < WHILE              \ data-stack index (RECURSE-safe)
+      off over E-NODE-KID id RECURSE  dup 0 <> IF nip EXIT THEN drop
+      1 +
+   REPEAT drop 0 ;
+
+\ The letter var slot id has in the effect of the record at org - 1, 0 for none.
+: E-REC-LETTER ( n n -- n ) {: org:n id:n :}
+   org 1 - E-PTR {: rec:^ :}
+   rec ER.CONTENT @ 0= IF 0 EXIT THEN
+   rec E-DIN@ id E-SLOT-LETTER  dup 0 <> IF EXIT THEN drop
+   rec E-DOUT@ id E-SLOT-LETTER  dup 0 <> IF EXIT THEN drop
+   rec E-RIN@ id E-SLOT-LETTER  dup 0 <> IF EXIT THEN drop
+   rec E-ROUT@ id E-SLOT-LETTER ;
+
 \ --- node interning ------------------------------------------------------------
 $1000 constant UIX-BKT-INIT       \ buckets; a power of two
 $400 constant UIX-ENT-INIT        \ entries; grows geometrically
@@ -16321,31 +16383,10 @@ UIX-RESET
    off UIX-OWN? 0= IF EXIT THEN           \ 0, or a node an older record already gave the index
    off E-KEY-N 0= IF EXIT THEN
    off dup UIX-BUCKET UIX-CHAIN-FIND 0 <> IF EXIT THEN   \ named twice inside this record
-   off E-NODE-TAG {: tg:n :}
-   tg EN-PTR = IF off E-PTR EN.A @ RECURSE THEN
-   tg EN-PUSH = IF
-      off E-PTR EN.A @ RECURSE
-      off E-PTR EN.B @ RECURSE
-   THEN
-   tg EN-QUOT = IF
-      off E-PTR EN.A @ RECURSE
-      off E-PTR EN.B @ RECURSE
-      off E-PTR EN.C @ RECURSE
-      off E-PTR EN.D @ RECURSE
-      off E-PTR EN.I @ RECURSE
-   THEN
-   tg EN-FORALL = IF
-      off E-PTR EN.A @ RECURSE
-      off E-PTR EN.B @ RECURSE
-      off E-PTR EN.C @ RECURSE
-   THEN
-   tg EN-PARAM = IF
-      off E-PTR EN.C @ {: argc:n :}
-      0 BEGIN dup argc < WHILE            \ data-stack index (RECURSE-safe)
-         off E-PTR EN.D @ over cells + E-PTR CELL-VIEW @ RECURSE
-         1 +
-      REPEAT drop
-   THEN
+   0 BEGIN dup off E-NODE-KIDS < WHILE
+      off over E-NODE-KID RECURSE
+      1 +
+   REPEAT drop
    off dup UIX-BUCKET UIX-ADD ;           \ the bucket AFTER the children: a child's add
                                           \ may have re-sized the buckets, and an entry
                                           \ chained by a stale mask is invisible for good
@@ -16659,7 +16700,9 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
          x E-RES PAY NSCOPE-OF r@ E-WPTR EN.C !
          x E-RES PAY NLINEAR-WHY r@ E-WPTR EN.D !
          x E-RES PAY E-VAR-LETTER r@ E-WPTR EN.E !
-         TOP-COPYING @ IF x E-RES PAY TVO@ r@ E-WPTR EN.F ! THEN
+         TOP-COPYING @ IF
+            x E-RES PAY TVO@ r@ E-WPTR EN.F !  x E-RES PAY TVI@ r@ E-WPTR EN.G !
+         THEN
          r>
       endof
       S-ROW of
@@ -18289,7 +18332,7 @@ package CHECK
          r@ EN.B @ RAW-CELL and 0 <> IF dup PAY RAW-CELL! THEN
          r@ EN.C @ 0 <> IF dup PAY r@ EN.C @ NSCOPE-RAISE-TO THEN   \ a RECURSE instance shares the live one
          r@ EN.D @ 0 <> IF r@ EN.D @ over PAY NLINEAR! THEN
-         pool TOP-READ-POOL? IF r@ EN.F @ over PAY TVO! THEN
+         pool TOP-READ-POOL? IF r@ EN.F @ over PAY TVO!  r@ EN.G @ over PAY TVI! THEN
          r> drop
       endof
       EN-ROW of

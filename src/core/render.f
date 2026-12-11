@@ -1951,11 +1951,16 @@ variable MDV-I   variable MDV-F
    org 0=  DVERD @ VERDICT-DEFERRED =  or IF 0 EXIT THEN
    org 1 - E-PTR ER.SYM @ ;
 
-\ The variable and that word, before the reason's prose.
+\ The variable and that word, before the reason's prose. With the word, the
+\ variable is named by its own slot's letter in the word's effect.
 : ONE-CELL-LEAD ( -- )
-   AT-PIN  s" `" EMIT-STR  MDIAG-CELL-VAR @ MK-VAR REND-TYPE  s" `" EMIT-STR  ;AT-PIN
+   MDIAG-CELL-VAR @ {: v:n :}
    CELL-VAR-SYM {: sym:n :}
-   sym 0= IF EXIT THEN
+   sym 0 <> IF v TVO@ v TVI@ E-REC-LETTER ELSE 0 THEN {: c:n :}
+   s" `" EMIT-STR
+   c 0 <> IF c >U8 EMIT1 ELSE AT-PIN  v MK-VAR REND-TYPE  ;AT-PIN THEN
+   s" `" EMIT-STR
+   c 0= IF EXIT THEN
    s"  in `" EMIT-STR  sym SYM-SPELLING$ EMIT-STR  s" `'s effect" EMIT-STR ;
 
 \ The declared type a one-cell variable met, after the reason's prose: its
