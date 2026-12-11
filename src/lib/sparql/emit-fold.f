@@ -202,10 +202,13 @@
 \ branch: then it opens a fence of copies of r's bindings, whose FROM is one
 \ empty row, which each OPTIONAL right after it joins too, one set aside past
 \ the slice skipped, until one would pass FENCE-TABLES or joins branch by
-\ branch; closed, the fence joins r. An OPTIONAL whose table PostgreSQL
-\ scans whole for each row a lateral gives it, a subquery it plans apart
-\ (it groups, is distinct, sorts or slices), a VALUES list, a CTE the
-\ statement holds or a join of one, joins r, never a fence.
+\ branch; closed, the fence joins r. Its machine: shut, an OPTIONAL
+\ FENCED-OPTIONAL? opens it and joins it, any other joins r; open, one
+\ JOINS-FENCE? joins it, any other closes it and is answered none. An
+\ OPTIONAL whose table PostgreSQL scans whole for each row a lateral gives
+\ it, a subquery it plans apart (it groups, is distinct, sorts or slices),
+\ a VALUES list, a CTE the statement holds or a join of one, joins r, never
+\ a fence.
 \ Joined, a group written as is adds its tables to what it joined, since
 \ PostgreSQL pulls a plain subselect up, so a later OPTIONAL past the window
 \ fences; a derived table adds one. An OPTIONAL's group, folded where it
@@ -3343,10 +3346,25 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    rs VEC:COUNT 0 ?do rs i VEC:AT gs COPY-BINDING loop
    plan TEXTS s" (SELECT)" TEXT-REL g RELATION-FROM @ plan NAMING-ALIAS +AS-OF g ;
 
+\ The relation OPTIONAL it joins, r or f's fence by the header's machine;
+\ none where it closed the fence.
+: OPTIONAL-FENCE ( ^plan ^item ^fence ^relation -- nullable<relation> )
+   {: plan it:^ f:^ r:^ :}
+   f FENCE-OPEN @ MATCH nullable
+      none OF
+         plan it r FENCED-OPTIONAL? if plan f r OPTIONALS-FENCE else r then
+         NULLABLE:SOME
+      ENDOF
+      some OF OPEN-FENCE-REL @ {: g:^ :}
+         plan it g JOINS-FENCE? if g NULLABLE:SOME exit then
+         plan f r CLOSE-FENCE NULLABLE:NONE
+      ENDOF
+   ;MATCH ;
+
 \ Whether r joined the OPTIONAL at; one set aside, where slice and none of
 \ those that share its row is ANY-TRAIL?, joins after the slice, with them.
-\ One FENCED-OPTIONAL? joins its fence, which each JOINS-FENCE? item after
-\ it joins too, marked folded, before the fence joins r.
+\ One that opens a fence joins it, as does each item after it until the
+\ machine answers none, marked folded, before the fence joins r.
 : FOLD-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding> ^relation
       bool -- bool )
    {: plan items:^ at:n cols:^ r:^ slice:bool :}
@@ -3372,14 +3390,17 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    late if plan ss SET-ASIDE then
    work mark ARENA:CUT
    late if false exit then
-   plan it r FENCED-OPTIONAL? 0= if plan it joined r OPTIONAL-JOIN true exit then
    work ARENA:MARK {: kept:n :}
-   plan NEW-FENCE {: f:^ :}  plan f r OPTIONALS-FENCE {: g:^ :}
+   plan NEW-FENCE {: f:^ :}
+   \ A shut fence answers some: the none arm is never met.
+   plan it f r OPTIONAL-FENCE MATCH nullable none OF r ENDOF some OF ENDOF ;MATCH
+   {: g:^ :}
+   g r = if work kept ARENA:CUT  plan it joined r OPTIONAL-JOIN true exit then
    plan it joined g OPTIONAL-JOIN
    true it ITEM-FOLDED !  it NULLABLE:SOME f FENCE-LAST !
    items VEC:COUNT at 1+ ?do
       items i VEC:AT {: x:^ :}
-      plan x g JOINS-FENCE? 0= if leave then
+      plan x f r OPTIONAL-FENCE NULLABLE:SOME? 0= if leave then
       x ITEM-COLUMNS @ MATCH nullable
          none OF false ENDOF
          some OF {: xs:^ :} plan items i xs g slice RECURSE ENDOF
