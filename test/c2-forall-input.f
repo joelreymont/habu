@@ -45,6 +45,11 @@ TRUSTED: SEED ( mut-view<p,l,a,u8> -- mut-view<p,l,a,u8> state<p> ) 0 0 ;
    ( read-view<p,p,u8> forall<q,[ read-view<q,q,u8> -- read-view<q,q,u8> ]> -- read-view<p,p,u8> )
    TAKE-SCOPE ;
 
+\ The comparison leaves the stack as its output row, bound to the input before it.
+: GENERIC-SCOPE-ARM
+   ( read-view<p,p,u8> forall<q,[ read-view<q,q,u8> -- read-view<q,q,u8> ]> n -- read-view<p,p,u8> )
+   0 <= IF TAKE-SCOPE ELSE drop THEN ;
+
 : TAKE-REGION
    ( mut-view<p,p,a,u8> [ mut-view<p,p,a,u8> -- mut-view<p,p,a,u8> ] -- mut-view<p,p,a,u8> )
    drop ;

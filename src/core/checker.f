@@ -6695,7 +6695,7 @@ variable FORALL-OPEN-ON
 
 SCRATCH{
 TABLE-BASE FORALL-OPEN-RECS   variable FORALL-OPEN-CAP
-variable FORALL-INPUT-ROOT
+variable FORALL-INPUT-ROOT   variable FORALL-INPUT-MARK
 }SCRATCH
 : FORALL-OPEN-REC ( n -- ^n ) 4 * cells FORALL-OPEN-RECS @ + ;
 : FORALL-OPEN-ADD ( n n n n -- ) {: var:n parent:n second:n domain:n :}
@@ -6719,9 +6719,24 @@ variable FORALL-INPUT-ROOT
       a i PARAM>ARG b i PARAM>ARG RECURSE 0= IF RES-FALSE unloop EXIT THEN
    loop
    RES-TRUE ;
-\ Read the source terms without resolving their nodes: a callback's own binder
-\ and a variable created only while matching its quotation are not authority.
-: FORALL-INPUT-VAR* ( n n -- bool ) {: scope:n term:n :}
+\ Whether v still holds the link it held when the unify began: a bind or compression
+\ link of v on the trail above FORALL-INPUT-MARK was made since.
+: FORALL-PRIOR? ( n -- bool ) {: v:n :}
+   v PAY 16 *  v ISROW IF 1 + THEN {: e:n :}
+   TRAIL-N @ FORALL-INPUT-MARK @ ?do
+      i cells TRAIL + @ dup e =  swap e 12 + = or IF RES-FALSE unloop EXIT THEN
+   loop RES-TRUE ;
+\ Steps t along a link made before the unify; a place stands for the origin it copies,
+\ whose scope identities it reads. False at a term with no such link.
+: FORALL-PRIOR-STEP? ( n -- n bool )
+   dup PLACE? IF PLACE-ORIGIN RES-TRUE EXIT THEN
+   dup T-BOUND-VAR? over R-BOUND-VAR? or 0= IF RES-FALSE EXIT THEN
+   dup FORALL-PRIOR? 0= IF RES-FALSE EXIT THEN
+   dup ISVAR IF PAY TV@ ELSE PAY RV@ THEN RES-TRUE ;
+\ Reads the input only through links made before the call's unify: a callback's own
+\ binder and a variable made while matching its quotation are not authority.
+: FORALL-INPUT-VAR* ( n n -- bool ) {: scope:n t0:n :}
+   t0 BEGIN FORALL-PRIOR-STEP? WHILE REPEAT {: term:n :}
    term TAG S-PUSH = IF
       scope term P>TYPE TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       scope term P>REST TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
@@ -8596,7 +8611,7 @@ U-DRAIN-INSTALL
 \ failing step for the view of a call's rejection.
 : UNIFY ( n n -- bool )
    TRAIL-N @ {: mark:n :}
-   over FORALL-INPUT-ROOT !
+   over FORALL-INPUT-ROOT !  mark FORALL-INPUT-MARK !
    mark CALL-MARK !  dup CALL-WANT !  RET-ROW @ CALL-RET !  0 MOVE-TRY !
    0 USP !  RES-TRUE UOK !  0 FORALL-OPEN-N !
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
