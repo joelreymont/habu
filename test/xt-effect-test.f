@@ -400,6 +400,31 @@ create XE-EMPTY 1 allot
    s" : W XF @ IF rot THEN RUN1 RUN1 XV ! ;" XE-LINE
    s" : T ( n -- ) {: x:n :} [: x drop ;] [: ;] [: ;] W ;" XE-LINE
    SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   s" a back edge or a call meeting type variables keeps its inputs' blocks apart: a reader only run loads" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ -- ]  : RUN1 ( [ -- ] -- ) execute ;" XE-LINE
+   s" : SAME2 ( a a -- a a ) ;  : SAME1 ( a a -- a ) drop ;" XE-LINE
+   s" : W1 3 0 DO swap LOOP RUN1 RUN1 ;  : W2 SAME2 RUN1 RUN1 ;  : W3 2dup SAME1 drop RUN1 RUN1 ;" XE-LINE
+   s" : T1 ( [ -- ] n -- ) {: own x :} [: x . ;] own W1 own XV ! ;" XE-LINE
+   s" : T2 ( [ -- ] n -- ) {: own x :} [: x . ;] own W2 own XV ! ;" XE-LINE
+   s" : T3 ( [ -- ] n -- ) {: own x :} [: x . ;] own W3 own XV ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" each stores a reader that may stand at the stored cell" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ -- ]  : RUN1 ( [ -- ] -- ) execute ;" XE-LINE
+   s" : W 3 0 DO swap LOOP XV ! RUN1 ;" XE-LINE
+   s" : T ( n -- ) {: x:n :} [: x . ;] [: ;] W ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET
+   s" TYPED-VARIABLE XV [ -- ]  : RUN1 ( [ -- ] -- ) execute ;  : SAME2 ( a a -- a a ) ;" XE-LINE
+   s" : W SAME2 XV ! RUN1 ;" XE-LINE
+   s" : T ( n -- ) {: x:n :} [: x . ;] [: ;] W ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET
+   s" TYPED-VARIABLE XV [ -- ]  : SAME1 ( a a -- a ) drop ;" XE-LINE
+   s" : W 2dup SAME1 XV ! drop drop ;" XE-LINE
+   s" : T ( n -- ) {: x:n :} [: x . ;] [: ;] W ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
    s" a reader a callee joins with a forall parameter is dropped or run" T-LABEL
    SB-RESET  s" require src/lib/c2-memory.f" XE-LINE
    s" : HOLDQ ( read-view<p,p,u8> [ read-view<p,p,u8> -- read-view<p,p,u8> ] -- read-view<p,p,u8> [ read-view<p,p,u8> -- read-view<p,p,u8> ] ) ;" XE-LINE

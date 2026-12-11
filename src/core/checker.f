@@ -1562,7 +1562,7 @@ TABLE-BASE REBINDS   variable REBIND-CAP   variable REBIND-N
 8 constant REBIND-FLOW-WIDTH
 TABLE-BASE REBIND-FLOWS   variable REBIND-FLOW-CAP   variable REBIND-FLOW-N
 \ PLACE-WIDTH cells: origin, pol, term read plus one, next older plus one, owner, newest flow waiting here plus one,
-\ PLACE-FAR; a waiting flow: from, POL-FLOW, to, next older, owner, md, role, body, span (2), next older at its place.
+\ PLACE-FAR, PLACE-APART; a waiting flow: from, POL-FLOW, to, next older, owner, md, role, body, span (2), next older at its place.
 11 constant PLACE-WIDTH
 TABLE-BASE PLACES-P   variable PLACES-CAP   variable PLACES-N
 }SCRATCH
@@ -2944,6 +2944,8 @@ PTX-BARRIER-DEFAULT
 : PLACE-OWNER ( n -- n ) PLACE-AT 4 cells + @ ;
 \ A term further along the origin's chain, so that a read passes few of the places before it.
 : PLACE-FAR ( n -- ^n ) PLACE-AT 6 cells + ;
+\ Nonzero where the own copy the place opens on takes a block of its own (TV-BIND).
+: PLACE-APART ( n -- ^n ) PLACE-AT 7 cells + ;
 2 constant POL-NONE   3 constant POL-FLOW   4 constant POL-JOIN
 : PLACE? ( n -- bool ) TAG dup T-PLACE =  swap R-PLACE = or ;
 : PLACE-READ ( n -- n ) dup PLACE-EXP dup 0 <> IF nip 1 - ELSE drop PLACE-FAR @ THEN ;
@@ -3086,6 +3088,7 @@ PTX-BARRIER-DEFAULT
    k TAG-SHIFT lshift  ty IF T-PLACE ELSE R-PLACE THEN or {: p:n :}
    p PLACE-AT {: e:^ :}
    t e !  pol e cell+ !  0 e 2 cells + !  head @ e 3 cells + !  owner e 4 cells + !  0 e 5 cells + !  v e 6 cells + !
+   0 p PLACE-APART !
    head @  v PAY cls CELL-TRAIL-ID  9 TRAIL-LINK  k 1 + head !
    p ;
 
@@ -5509,11 +5512,12 @@ EXPORT CHECKER-QUOT-FRESH:ARG-POL
 \ Own term q stands for other values too, so it takes a fresh block nothing demands: a demand
 \ on its origin stays there, one on q reaches the origin along its flow. A reader's scope stays.
 : BLOCK-OWN ( n -- ) T-RES {: q:n :}
+   q TAG T-QUOT <> IF EXIT THEN
    q Q>BLOCK T-RES ISVAR 0= IF EXIT THEN
    FRESH MK-VAR q Q-BLOCK! ;
 
-\ Quotation t, a POL-JOIN place's copy, takes a block of its own with its origin's scope state:
-\ a join's two sides are two values. A block that is a reader's scope stays.
+\ Quotation t, a POL-JOIN or PLACE-APART place's copy, takes a block of its own with its origin's
+\ scope state: two cells one variable stands for hold two values. A reader's scope stays.
 : BLOCK-APART ( n -- ) T-RES {: q:n :}
    q TAG T-QUOT <> IF EXIT THEN
    q Q>BLOCK T-RES {: b:n :}
@@ -5534,7 +5538,8 @@ EXPORT CHECKER-QUOT-FRESH:ARG-POL
    WHILE REPEAT drop
    p PLACE-ORIGIN  p TAG T-PLACE = IF T-RES ELSE R-RES THEN
    p PLACE-POL POL-JOIN = IF 1 PLACE-TERM dup BLOCK-APART ELSE
-   p PLACE-POL POL-NONE = IF 1 PLACE-TERM ELSE p PLACE-POL p PLACE-OWNER COPY-OWN OWN-COPIES THEN THEN
+   p PLACE-POL POL-NONE = IF 1 PLACE-TERM ELSE p PLACE-POL p PLACE-OWNER COPY-OWN OWN-COPIES
+      p PLACE-APART @ 0 <> IF dup BLOCK-APART THEN THEN THEN
    p PLACE-EXP! ;
 
 \ Apart: at a waiting place, at a loop's start, or where both are unknown inside a
@@ -5543,13 +5548,24 @@ EXPORT CHECKER-QUOT-FRESH:ARG-POL
    side PLACE-OF 0 <>  UNIFY-KIND @ UK-LOOP = or IF RES-TRUE EXIT THEN
    CUR-QUOT @ 0=  CUR-STRICT @ 0 <> or IF RES-FALSE EXIT THEN
    t ROW-NODE? IF RES-FALSE ELSE t T-RES ISVAR THEN ;
-\ That copy; 0 where the variable takes t itself. A branch join's copy of a variable is a
-\ POL-JOIN place.
+\ Whether a POL-JOIN place waits on t's chain: the variable it ends at is another value than t.
+: JOIN-WAITS? ( n -- bool )
+   BEGIN
+      dup PLACE? IF
+         dup PLACE-EXP 0= IF dup PLACE-POL POL-JOIN = IF drop RES-TRUE EXIT THEN PLACE-ORIGIN ELSE PLACE-READ THEN
+         RES-TRUE
+      ELSE
+         dup ISVAR IF PAY TV@ ELSE dup ISROW IF PAY RV@ ELSE drop UNBOUND THEN THEN
+         dup UNBOUND <>
+      THEN
+   WHILE REPEAT drop RES-FALSE ;
+\ That copy; 0 where the variable takes t itself. A branch join's or a back edge's copy of a
+\ variable is a POL-JOIN place.
 : APART-COPY ( n n -- n ) {: side:n t:n :}
    side t BIND-APART? 0= IF 0 EXIT THEN
    t ROW-NODE? IF t R-RES ELSE t T-RES THEN {: x:n :}
    x 1 PLACE-TERM  dup x = IF drop 0 EXIT THEN
-   UNIFY-KIND @ UK-JOIN =  over TAG T-PLACE = and IF POL-JOIN over PLACE-AT cell+ ! THEN ;
+   JOIN-KIND?  over TAG T-PLACE = and IF POL-JOIN over PLACE-AT cell+ ! THEN ;
 
 SCRATCH{
 variable JOIN-ID   \ PLACES-JOIN's cursor: a list cell's trail id
@@ -6213,6 +6229,7 @@ variable CALL-WANT   variable CALL-RET
       UNIFY-KIND @ UK-CALL = IF
          id CALL-PTR-VAR? IF term ELSE
             term dir OWN-TERM  dup T-RES TAG T-QUOT = IF dup T-RES term T-RES side OWN-FLOW THEN
+            dup TAG T-PLACE =  over term <> and IF -1 over PLACE-APART ! THEN
          THEN
       ELSE term dir QUOTS-OWN-AS THEN
    THEN
@@ -8494,6 +8511,8 @@ Q-OPEN-INSTALL
    first IF a ELSE b THEN {: side:n :}
    side t APART-COPY {: c:n :}
    c 0 <> IF
+      \ Through a POL-JOIN place the variable is the join's other value: no block the pair ties.
+      side JOIN-WAITS? IF c BLOCK-OWN THEN
       id c TY-OCC? IF x y U-FAIL EXIT THEN
       id c RAW-BLOCK? IF x y U-FAIL EXIT THEN
       c id mask TV-TAKE
@@ -9038,13 +9057,34 @@ variable PASS-REBINDS
    USP @ 0 <>  a b SPINE-END? 0= or IF PASS-DONE EXIT THEN
    REBIND-N @ PASS-REBINDS @ <> IF PASS-RESTART ELSE PASS-DONE THEN ;
 
-\ Row var v on side side of pair a b meets the other side: v takes it, or a copy apart
-\ from it (BIND-APART?), and the pair runs again.
+\ How many cells of row r hold variable v.
+: CELLS-HOLDING ( n n -- n ) {: r:n v:n :}
+   0  r R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE T-RES v = IF swap 1 + swap THEN
+      P>REST R-RES
+   REPEAT drop ;
+\ Callee row t, below node, with a variable of its own at each cell holding an unbound variable
+\ another cell of t holds: the values a caller's row takes there meet it as two values do.
+: CALL-CELLS* ( n n -- n ) {: t:n node:n :}
+   node R-RES {: x:n :}
+   x TAG S-PUSH <> IF x EXIT THEN
+   t x P>REST RECURSE {: rest:n :}
+   x P>TYPE T-RES {: v:n :}
+   v ISVAR IF t v CELLS-HOLDING 1 > ELSE RES-FALSE THEN {: fresh:bool :}
+   fresh 0=  rest x P>REST R-RES = and IF x EXIT THEN
+   x rest P-COPY {: copy:n :}
+   fresh IF FRESH MK-VAR copy P-TYPE! THEN
+   copy ;
+: CALL-CELLS ( n -- n ) dup CALL-CELLS* ;
+
+\ Row var v on side side of pair a b meets the other side: v takes it, a copy apart from it
+\ (BIND-APART?) or, at a call, CALL-CELLS of it, and the pair runs again.
 : ROW-TAKE ( n n n n -- ) {: v:n side:n a:n b:n :}
    side a = IF b ELSE a THEN {: t:n :}
    side t APART-COPY {: c:n :}
-   c 0= IF t WAIT-NODE v PAY RV! EXIT THEN
-   c v PAY RV!
+   c 0=  UNIFY-KIND @ UK-CALL = and  side a = and IF t CALL-CELLS ELSE c THEN {: u:n :}
+   u 0=  u t R-RES = or IF t WAIT-NODE v PAY RV! EXIT THEN
+   u v PAY RV!
    UOK @ IF a b PAIR THEN ;
 
 \ At the call's spine end the later cells pair, then the end, at the foot, again.
@@ -17287,55 +17327,6 @@ variable RECW   0 RECW !
 EXPORT CHECKER-EFFECT-AUTHORITY:PUBLISH
 EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
 
-\ Whether type or row t has a quotation with block b, or a term flowing into it with b, at any
-\ depth, inside quotations' rows too.
-: BLOCK-IN?* ( n n -- bool ) {: t:n b:n :}
-   t 0= IF RES-FALSE EXIT THEN
-   t E-RES {: x:n :}
-   x TAG S-PUSH = IF
-      x BEGIN dup TAG S-PUSH = WHILE
-         dup P>TYPE b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
-         P>REST R-RES
-      REPEAT drop RES-FALSE EXIT
-   THEN
-   x TAG T-PTR = IF x PTR>INNER b TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-FORALL = IF x F>BODY b TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
-   x TAG T-QUOT = IF
-      x b INFLOW-BLOCK? IF RES-TRUE EXIT THEN
-      x Q>DIN b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      x Q>DOUT b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      x Q>RIN b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
-      x Q>ROUT b TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT
-   THEN
-   x TAG T-PARAM <> IF RES-FALSE EXIT THEN
-   x 0 TWALK-PASSED? IF RES-FALSE EXIT THEN
-   0 BEGIN dup x PARAM>ARGC < WHILE
-      x over PARAM>ARG b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF drop RES-TRUE EXIT THEN
-      1 +
-   REPEAT drop
-   x 0 TWALK-PASS
-   RES-FALSE ;
-: BLOCK-IN? ( n n -- bool ) TWALK-RESET BLOCK-IN?* ;
-
-\ Whether input row row has block b other than as an input quotation's own.
-: BLOCK-IN-INPUT? ( n n -- bool ) {: row:n b:n :}
-   row 0= IF RES-FALSE EXIT THEN
-   row R-RES BEGIN dup TAG S-PUSH = WHILE
-      dup P>TYPE T-RES dup TAG T-QUOT = IF
-         dup Q>DIN b BLOCK-IN?  over Q>DOUT b BLOCK-IN? or
-         over Q>RIN b BLOCK-IN? or  swap Q>ROUT b BLOCK-IN? or
-      ELSE b BLOCK-IN? THEN IF drop RES-TRUE EXIT THEN
-      P>REST R-RES
-   REPEAT drop RES-FALSE ;
-
-\ Whether the callee only runs input quotations with block b. An output, a type's argument or
-\ a quotation's row with b types a place the callee may put the input, which the caller judges by b.
-: BLOCK-RUN? ( n n n n n -- bool ) {: b:n din:n dout:n rin:n rout:n :}
-   b ISVAR 0= IF RES-FALSE EXIT THEN
-   b PAY NSCOPE@ IF RES-FALSE EXIT THEN
-   dout b BLOCK-IN?  rout b BLOCK-IN? or
-   din b BLOCK-IN-INPUT? or  rin b BLOCK-IN-INPUT? or 0= ;
-
 \ Flows from input quotation q to each quotation in type or row t holding q's block, itself or
 \ through an inflow, that q does not flow into yet: a record keeps no tie to a body's own terms.
 : INPUT-FLOWS* ( n n -- ) {: t:n q:n :}
@@ -17369,21 +17360,6 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
       P>REST R-RES
    REPEAT drop ;
 
-\ Input row row of an effect, each quotation the callee only runs under a block of its own: a back
-\ edge or a call meeting two type variables gives two one block, though the call stores neither.
-: INPUTS-APART ( n n n n n -- n ) {: row:n din:n dout:n rin:n rout:n :}
-   row 0= IF 0 EXIT THEN
-   row R-RES {: r:n :}
-   r TAG S-PUSH <> IF row EXIT THEN
-   r P>REST din dout rin rout RECURSE {: rest:n :}
-   r P>TYPE T-RES {: x:n :}
-   x TAG T-QUOT = IF x Q>BLOCK T-RES din dout rin rout BLOCK-RUN? ELSE RES-FALSE THEN IF
-      x x Q>DIN x Q>DOUT x Q>RIN x Q>ROUT QUOT-COPY {: copy:n :}
-      FRESH MK-VAR copy Q-BLOCK!
-      row r rest copy REPUSH EXIT
-   THEN
-   row r rest r P>TYPE REPUSH ;
-
 : E-ADD-AS ( n n n n bool bool n -- )
    {: din:n dout:n rin:n rout:n hasr:bool external:bool save:n :}
    WRITE-WINDOW-CK                       \ before RECW moves
@@ -17392,7 +17368,7 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    RECW !
    hasr IF rin rout ELSE 0 0 THEN {: ri:n ro:n :}
    din dout ro INPUT-FLOWS  ri dout ro INPUT-FLOWS
-   din din dout ri ro INPUTS-APART  dout  ri din dout ri ro INPUTS-APART  ro
+   din dout ri ro
    hasr save E-BUILD-AS {: off:n :}
    off 1 + DL-NEW !                     \ the record a registrar's DL-TAKE locates
    CHECKER-REC-SYM @ 0 <>
