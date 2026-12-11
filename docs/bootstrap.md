@@ -85,8 +85,9 @@ libxml2's libxml2.16.dylib) on the loader path (Ubuntu 24.04 ships 2.9).
 On Linux the TLS and HTTPC tests need mbedTLS 4 on the loader path
 (libmbedtls.so.23, libmbedx509.so.9 and libtfpsacrypto.so.2) and openssl
 on PATH for their loopback server; where the distribution ships an older
-mbedTLS, build 4.x from source. The curl test needs the same openssl, and
-on Linux libcurl-impersonate 2.4.2 (libcurl-impersonate.so.4, from
+mbedTLS, build 4.x from source. The curl test needs the same openssl. The
+curl and scrape-run tests need on Linux libcurl-impersonate 2.4.2
+(libcurl-impersonate.so.4, from
 lexiforest/curl-impersonate's release
 `libcurl-impersonate-v2.4.2.<arch>-linux-gnu.tar.gz`, whose sha256 is
 41ef1eabf946270ba55056f5e1505ce28728fc736371a6d1c8810ad6ad2c8dba on x86_64
