@@ -3310,7 +3310,13 @@ sections above.
   `: W ( [ [ -- ] -- ] -- )` the inner `[ -- ]` takes only a quotation with no
   facts, though W only runs the outer one: `: W ( [ [ -- ] -- ] -- ) [:
   parse-name type ;] swap execute ;` is `E-MISMATCH` at `execute`, `this
-  quotation does more than the type that keeps it states`.
+  quotation does more than the type that keeps it states`. A literal a cell
+  keeps is still judged by its own body where the program hands it a value:
+  with `TYPED-VARIABLE XK [ [ -- ] -- ]`, `[: drop ;] dup XK ! [: x drop ;]
+  swap execute` loads, as does running it first, or storing it in one arm of
+  an `if` and running it in the other, since it drops what it is handed;
+  `XK @ [: x drop ;] swap execute` is `E-LOCAL-ESCAPE`, as the cell's
+  quotation may keep its input.
 - **A family argument a field puts inside a quotation type counts as kept
   wherever it appears.** With `STRUCTURE two<a> FIELD x a FIELD y [ a -- ]
   ;STRUCTURE`, OPAQUE or not, the `[ -- ]` a `two<[ -- ]>`'s `y` takes accepts

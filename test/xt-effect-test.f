@@ -1092,6 +1092,33 @@ create XE-EMPTY 1 allot
    s" : C7 ( -- ) [: KV ! ;] [: EVC ;] W2R ;" XE-LINE
    SB$ s" E-MISMATCH" XE-FACT-REJECTED
    XE-ERR$ s" : C7 ( -- ) [: KV ! ;] [: EVC ;] W2R ;" STR:CONTAINS? TTRUE
+   s" a literal a cell keeps is handed what its own body takes, in any order" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XK [ [ -- ] -- ]" XE-LINE
+   s" : Z1 ( -- ) 5 {: x:n :} [: drop ;] dup XK ! [: x drop ;] swap execute ;" XE-LINE
+   s" : Z2 ( -- ) 5 {: x:n :} [: drop ;] dup [: x drop ;] swap execute XK ! ;" XE-LINE
+   s" : Z3 ( bool -- ) 5 {: f x:n :} [: drop ;] f if XK ! else [: x drop ;] swap execute then ;" XE-LINE
+   s" : Z4 ( bool -- ) 5 {: f x:n :} [: drop ;] f 0= if [: x drop ;] swap execute else XK ! then ;" XE-LINE
+   s" : Z5 ( -- ) 5 {: x:n :} [: drop ;] dup XK ! dup XK ! [: x drop ;] swap execute ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a quotation whose own body may keep its input is not handed a reader, stored or not" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XK [ [ -- ] -- ]" XE-LINE
+   s" : Z ( -- ) 5 {: x:n :} XK @ [: x drop ;] swap execute ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE XK [ [ -- ] -- ]" XE-LINE
+   s" : W ( [ [ -- ] -- ] -- ) 5 {: c x:n :} c XK ! [: x drop ;] c execute ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE XK [ [ -- ] -- ]  TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" : Z ( -- ) 5 {: x:n :} [: K0 ! ;] dup [: x drop ;] swap execute XK ! ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE XK [ [ -- ] -- ]" XE-LINE
+   s" : Z ( bool -- ) 5 {: f x:n :} [: XK @ execute ;] f if XK ! else [: x drop ;] swap execute then ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE XK [ [ -- ] -- ]" XE-LINE
+   s" : Z ( bool -- ) 5 {: f x:n :} [: XK @ execute ;] f 0= if [: x drop ;] swap execute else XK ! then ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
+   SB-RESET  s" TYPED-VARIABLE XK [ [ -- ] -- ]" XE-LINE
+   s" : Z ( -- ) 5 {: x:n :} [: drop ;] dup XK ! drop XK @ [: x drop ;] swap execute ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
    s" a quotation kept twice is charged at each keeping" T-LABEL
    SB-RESET  XE-RUN-LINE
    s" TYPED-VARIABLE SV [ [ -- renders ] -- renders ]" XE-LINE

@@ -5506,6 +5506,12 @@ EXPORT CHECKER-QUOT-FRESH:ARG-POL
    depth TWALK-D !
    md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b0 FAILB !  e0 FAILE ! ;
 
+\ Own term q stands for other values too, so it takes a fresh block nothing demands: a demand
+\ on its origin stays there, one on q reaches the origin along its flow. A reader's scope stays.
+: BLOCK-OWN ( n -- ) T-RES {: q:n :}
+   q Q>BLOCK T-RES ISVAR 0= IF EXIT THEN
+   FRESH MK-VAR q Q-BLOCK! ;
+
 \ Quotation t, a POL-JOIN place's copy, takes a block of its own with its origin's scope state:
 \ a join's two sides are two values. A block that is a reader's scope stays.
 : BLOCK-APART ( n -- ) T-RES {: q:n :}
@@ -8341,7 +8347,9 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    0 PAIR-OWNER !  g Q>ROUT w Q>ROUT role PAIR-QUOT
    md FLOW-MD !  role  kind QM-LEFT and 0 <> IF FLOW-LEFT or THEN  FLOW-ROLE !
    again 0= IF g w kind owner QUOT-FLOWS THEN  role FLOW-ROLE !
-   kind JOIN-PAIR? IF
+   \ At an input position the blocks stay apart: what a type hands the quotation does not bound
+   \ what the program hands the quotation itself.
+   kind JOIN-PAIR?  role ROLE-NEG and 0 <> or IF
       UNIFY-KIND @ UK-JOIN = IF w g ELSE g w THEN role JOIN-HOLD
    ELSE g w BLOCK-PAIR THEN   base U-DRAIN-XT
    rr0 RET-ROW !  rf0 RET-FROM !  rl0 RET-ROLE !  rq0 RET-QUOT !
@@ -8494,6 +8502,7 @@ Q-OPEN-INSTALL
    t mask OWN-BIND? IF
       CUR-ROLE @ ROLE-NEG and 0 <> IF 1 ELSE -1 THEN {: dir:n :}
       t T-RES dir OWN-TERM {: own:n :}
+      dir 1 = IF own BLOCK-OWN THEN
       own t T-RES dir OWN-FLOW
       id own TY-OCC? IF x y U-FAIL EXIT THEN
       id own RAW-BLOCK? IF x y U-FAIL EXIT THEN
@@ -8855,13 +8864,6 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    a T-RES b T-RES = IF a PLACE-OF b PLACE-OF = IF a b EXIT THEN THEN
    a 1 OWN-TERM  b 1 OWN-TERM ;
 
-\ Loop head q, an own term of the start's, takes a block of its own that nothing demands yet:
-\ a later pass brings another value, so a demand made on the start before the loop stays on the
-\ start, and one made on the head reaches the start along its flow. A reader's scope stays.
-: HEAD-APART ( n -- ) T-RES {: q:n :}
-   q Q>BLOCK T-RES ISVAR 0= IF EXIT THEN
-   FRESH MK-VAR q Q-BLOCK! ;
-
 \ A loop's entry row: a cell whose type is a quotation starts on an own term of the start's, as
 \ a later pass brings another value, which the back edge flows into it and not into the start.
 : ROW-ENTRY ( n -- n )
@@ -8869,7 +8871,7 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
    node TAG S-PUSH <> IF node EXIT THEN
    node P>REST RECURSE {: rest:n :}
    node P>TYPE {: t:n :}
-   t T-RES TAG T-QUOT = IF t 1 OWN-TERM dup HEAD-APART ELSE t THEN {: head:n :}
+   t T-RES TAG T-QUOT = IF t 1 OWN-TERM dup BLOCK-OWN ELSE t THEN {: head:n :}
    node P>PROOF CP-VALUE? 0=  rest node P>REST R-RES = and  head t = and IF node EXIT THEN
    node rest P-COPY {: copy:n :}
    head copy P-TYPE!
