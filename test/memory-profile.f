@@ -65,13 +65,12 @@ variable BUF
 : NEXT ( n -- n ) dup AT 1 = if 32 + else dup 8 + AT 16 + 7 + -8 and + then ;
 
 \ The asked bytes live under the word named name: the sum over the nodes whose
-\ chain holds it, or, for leaf, whose leaf it is.
-: LIVE ( str bool -- n ) {: name:str leaf:bool :}
+\ chain holds it.
+: LIVE ( str -- n ) {: name:str :}
    0 RECORDS begin dup 8 AT < while
       dup AT 1 = if
          dup 24 + AT 0<> if
-            dup name leaf if LEAF? else HOLDS? then
-            if dup 24 + AT rot + swap then
+            dup name HOLDS? if dup 24 + AT rot + swap then
          then
       then
       NEXT
@@ -85,11 +84,7 @@ variable BUF
    repeat drop false ;
 
 : SEES ( str n -- ) {: name:str want:n :}
-   name T-LABEL  name false LIVE want T= ;
-
-\ x86-64's callers may include stale return addresses; a leaf is exact.
-: LEAF-SEES ( str n -- ) {: name:str want:n :}
-   name T-LABEL  name true LIVE want T= ;
+   name T-LABEL  name LIVE want T= ;
 
 \ The asked bytes live under the nodes whose leaf is the word named leaf and
 \ whose chain holds the word named name are want.
@@ -140,12 +135,12 @@ variable BUF
    s" MEMORY-PROFILE-TAKES:TAKE-HEAP" 0 SEES
    s" MEMORY-PROFILE-TAKES:RESIZE-HEAP" 0 SEES
    s" MEMORY-PROFILE-TAKES:KEEP-PAGES" 0 SEES
-   s" MEMORY-PROFILE-TAKES:GROW-PAGES" 8192 LEAF-SEES
+   s" MEMORY-PROFILE-TAKES:GROW-PAGES" 8192 SEES
    s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 SEES
    s" HEAP:ALLOC-BYTES" s" MEMORY-PROFILE-TAKES:KEEP-HEAP" 500 LEAF-HOLDS
-   s" MEMORY-PROFILE-TAKES:MAP-A" 0 LEAF-SEES
-   s" MEMORY-PROFILE-TAKES:MAP-B" 0 LEAF-SEES
-   s" MEMORY-PROFILE-TAKES:MAP-C" 0 LEAF-SEES ;
+   s" MEMORY-PROFILE-TAKES:MAP-A" 0 SEES
+   s" MEMORY-PROFILE-TAKES:MAP-B" 0 SEES
+   s" MEMORY-PROFILE-TAKES:MAP-C" 0 SEES ;
 
 \ A SIGKILL mid-run: the file holds what was live when it came.
 : KILLED ( str -- ) {: dir:str :}

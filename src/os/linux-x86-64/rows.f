@@ -694,7 +694,8 @@ SPN-ARGV0 constant SPN-LIFTED
    RDX RCX ASM-SINK ENC-CMP-RR  C-E skip JCC, ;
 
 \ habu1.f HOOKED's twin; the slow path, which calls the word, opens a frame
-\ record.
+\ record, whose cells are the return address into the calling word and that
+\ word's own record, the hook's ret and fp.
 : HOOKED ( [ -- ] n n -- ) {: body nargs:n kind:n :}
    X64CODE:LBL X64CODE:LBL {: slow:label skip:label :}
    RAX SHARED-DATA,  RAX RAX PROVIDED-XT:MEMORY-CELL MOV-LOAD,
@@ -715,8 +716,8 @@ SPN-ARGV0 constant SPN-LIFTED
       i nargs < if RCX RSP i CELL * MOV-LOAD, else RCX ZERO-REG, then  RCX PUSH,
    loop
    RDX PUSH,
-   RCX RSP 72 MOV-LOAD,  RCX PUSH,                    \ the return address
-   RCX RSP 80 MEM-OFF ASM-SINK ENC-LEA  RCX PUSH,     \ the calling word's stack pointer
+   RCX FRAME-REG CELL MOV-LOAD,  RCX PUSH,            \ the return address
+   RCX FRAME-REG 0 MOV-LOAD,  RCX PUSH,               \ the calling word's record
    RAX RSP 48 MOV-LOAD,  RAX ASM-SINK ENC-CALL-REG
    skip X64CODE:LBL,
    RSP 64 >IMM32 ASM-SINK ENC-ADD-RI32

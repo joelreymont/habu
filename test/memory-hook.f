@@ -19,12 +19,10 @@ CAST: >PTR ( n -- ^u8 )
 variable CALLS  variable KIND  variable ARG0  variable ARG1  variable ARG2
 variable ANSWER  variable RET  variable AT-FP
 
-\ The return address fp leads to, read while the caller's frame lives: on
-\ arm64 fp is the calling word's frame record, whose return address is into
-\ that word's caller; on x86-64 it is the calling word's stack pointer, just
-\ above ret.
-HB-TARGET-ARM64? [if] : FP-RET ( n -- n ) 1 cells + >CELL @ ; [then]
-HB-TARGET-X86-64? [if] : FP-RET ( n -- n ) 1 cells - >CELL @ ; [then]
+\ The return address fp leads to, read while the caller's frame lives: fp is
+\ the calling word's frame record, whose return address is into that word's
+\ caller.
+: FP-RET ( n -- n ) 1 cells + >CELL @ ;
 
 \ ( kind a0 a1 a2 a3 a4 a5 answer ret fp -- )
 : HOOK ( n n n n n n n n n n -- )
@@ -83,12 +81,7 @@ $4000000000000000 constant HUGE
 
 : NONE ( str -- ) T-LABEL  CALLS @ 0 T= ;
 
-HB-TARGET-ARM64? [if]
 : FP-SEEN ( -- ) s" fp" T-LABEL  AT-FP @ OWNER$ s" RUN" T$= ;
-[then]
-HB-TARGET-X86-64? [if]
-: FP-SEEN ( -- ) s" fp" T-LABEL  AT-FP @ RET @ T= ;
-[then]
 
 : HEAP-CASES ( -- )
    CALLOC-CALLER 40 T= {: c:^ :}

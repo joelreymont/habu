@@ -40,10 +40,10 @@
 \ the kernel cuts mappings, by munmap, mremap's source, and any new mapping laid
 \ over them. A realloc or mremap is a release and a new take by its caller.
 \
-\ Callers: on arm64 the frame records' chain; on x86-64 a scan of the stack
-\ for cells that can be return addresses, which may include stale ones. The
-\ leaf, the allocating word, is exact on both: every hooked primitive, the
-\ heap's included, passes the return address into it.
+\ Callers: the frame records' chain, on both machines. Every hooked primitive,
+\ the heap's included, passes the return address into the allocating word,
+\ the leaf, and that word's record, which holds the return address into its
+\ caller and its caller's record.
 \
 \ A snapshot, taken by the hook when the live asked bytes pass 9/8 of their
 \ value at the last one and by the exit action, reads /proc/self/smaps and
@@ -406,7 +406,6 @@ $9E3779B97F4A7C15 constant MIX     \ 2^64 over the golden ratio, odd
    w 0=  w last =  or if node last exit then
    node w INTERN  w ;
 
-HB-TARGET-ARM64? [if]
 \ A frame record: [fp] the caller's record, [fp + 8] the return address into
 \ the caller. The walk ends at a return address into no Habu word or a record
 \ not above the last one.
@@ -420,37 +419,6 @@ HB-TARGET-ARM64? [if]
    n2 l2 next true ;
 
 : WALK ( n n n -- n ) begin FRAME 0= until drop drop ;
-[then]
-
-HB-TARGET-X86-64? [if]
-\ Whether c lies in the len bytes at lo past a call rel32's 5 bytes.
-: IN? ( n n n -- bool ) {: c:n lo:n len:n :}
-   c lo 5 + >=  c lo len + <  and ;
-
-\ Whether a cell can be a return address: in the code region or the engine's
-\ text, which holds the words hb carries, and after a call rel32 or a call
-\ through a register.
-: RET? ( n -- bool ) {: c:n :}
-   c dbase@ CODE-CEILING IN?
-   c  DATA-VA RBASE-CELL + >CELL @  DATA-VA TEXT-SIZE-CELL + >CELL @  IN?  or
-   0= if false exit then
-   c 5 - >BYTES c@ $E8 = if true exit then
-   c 2 - >BYTES c@ $FF =  c 1- >BYTES c@ $F8 and $D0 =  and ;
-
-\ The scan's end: the main stack's top for a place on it, else the end of
-\ sp's 4 KiB block, as the sampling profiler scans.
-: SCAN-END ( n -- n ) {: sp:n :}
-   DATA-VA MAIN-STACK-TOP-CELL + >CELL @ {: top:n :}
-   sp top <  top sp - $800000 <  and if top exit then
-   sp $FFF or 1+ ;
-
-\ fp is the calling word's stack pointer; every cell above it that can be a
-\ return address names a caller, stale ones included.
-: WALK ( n n n -- n ) {: node:n last:n fp:n :}
-   node last
-   fp SCAN-END fp ?do i >CELL @ dup RET? if WORD-OF LINK else drop then CELL +loop
-   drop ;
-[then]
 
 \ The node of the chain from ret, in the calling word, out through fp.
 : CHAIN ( n n -- n ) {: ret:n fp:n :}
