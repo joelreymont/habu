@@ -826,6 +826,7 @@ private
    {: plan s:^ o:^ gates:^ own:^ :}
    gates VEC:PUSH {: g:^ :}
    o BINDING-SQL @ g GATE-LEFT ! plan s o SAME-SQL g GATE-SAME !
+   s BINDING-SQL @ g GATE-RIGHT !
    plan NEW-SQL {: v:^ :} v o +BINDING v s"  IS NULL" +SQL
    plan own v +OWN-TEST ;
 
@@ -1263,12 +1264,12 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
 
 \ Appends `EXISTS (`, with where it is no NULL-PTR, `SELECT 1 FROM `, from
 \ and +PIECE-WHERE's piece p of cond, ending in ` OFFSET 0` when once.
-: +MINUS-PIECE ( ^rel ^rel ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
-      ^VEC:vector<n> n bool -- )
-   {: v:^ from:^ with:^ cond:^ at:^ gs:^ ls:^ p:n once:bool :}
+: +MINUS-PIECE ( ^plan ^rel ^rel ^rel ^clause ^VEC:vector<n>
+      ^VEC:vector<gate> ^VEC:vector<n> n bool -- )
+   {: plan v:^ from:^ with:^ cond:^ at:^ gs:^ ls:^ p:n once:bool :}
    v s" EXISTS (" +SQL with NULL-PTR <> if v with +REL then
    v s" SELECT 1 FROM " +SQL v from +REL
-   v cond at gs ls p +PIECE-WHERE
+   plan v cond at gs ls p +PIECE-WHERE
    once if v s"  OFFSET 0" +SQL then v s" )" +SQL ;
 
 \ Whether MINUS-MEETS may gate an occurrence of the list's: a gated compile
@@ -1431,12 +1432,12 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
       plan more COUNT-READS
       v s" NOT " +SQL
       \ A one-WHEN CASE whose ELSE is false is its THEN, a whole conjunct.
-      k 1 = sole and if v from with cond ats gs ls 0 true +MINUS-PIECE
+      k 1 = sole and if plan v from with cond ats gs ls 0 true +MINUS-PIECE
       else
          \ PostgreSQL plans a piece under CASE twice, and so all it holds.
          plan v gs ls [: dup gs VEC:COUNT = sole and
             if drop v s" false" +SQL
-            else >r v from with cond ats gs ls r> it ITEM-UNJOINED @
+            else >r plan v from with cond ats gs ls r> it ITEM-UNJOINED @
                +MINUS-PIECE
             then
          ;] +GATE-CASE true plan PLAN-UNJOINED !
@@ -5177,7 +5178,7 @@ STRUCTURE split DERIVE addr
          plan out gs ls [: >r out s" EXISTS (" +SQL
             with NULL-PTR <> if out with +REL then out s" SELECT 1" +SQL
             from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
-            out where at gs ls r> +PIECE-WHERE
+            plan out where at gs ls r> +PIECE-WHERE
             apart holds and if out s"  OFFSET 0" +SQL then out s" )" +SQL
          ;] +GATE-CASE
          apart if true plan PLAN-UNJOINED ! then

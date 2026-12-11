@@ -1813,7 +1813,7 @@ ENUM meet-case
    x BINDING-ALWAYS? 0= y BINDING-ALWAYS? and plan eq TESTABLE? and if
       gates VEC:PUSH {: g:^ :}
       x BINDING-SQL @ g OUTER-GATE-LEFT ! eq g OUTER-GATE-SAME !
-      test g OUTER-GATE-TEST !
+      y BINDING-SQL @ g OUTER-GATE-RIGHT ! test g OUTER-GATE-TEST !
    then false ;
 
 \ Whether a FROM item that binds o can test that it meets the scope's s: adds
@@ -1829,7 +1829,8 @@ ENUM meet-case
       +STRICT true exit
    then
    gates VEC:PUSH {: g:^ :}
-   s BINDING-SQL @ g GATE-LEFT ! eq g GATE-SAME ! true ;
+   s BINDING-SQL @ g GATE-LEFT ! eq g GATE-SAME !
+   o BINDING-SQL @ g GATE-RIGHT ! true ;
 
 \ Appends the gate's condition in the branch n before its own: its meeting
 \ in its own, that it is unbound in a later one, either in an earlier one.
@@ -1884,6 +1885,7 @@ ENUM meet-case
       e 0<> if at e 1- VEC:AT @ 0= if
          gates VEC:PUSH {: g:^ :}
          o OUTER-GATE-LEFT @ g GATE-LEFT ! o OUTER-GATE-SAME @ g GATE-SAME !
+         o OUTER-GATE-RIGHT @ g GATE-RIGHT !
          gates VEC:COUNT at e 1- VEC:AT !
       then then
    loop at gates ;
@@ -1921,18 +1923,39 @@ ENUM meet-case
    if gates g 1- VEC:AT GATE-SAME @ else c e CONDITION-OF CONDITION-SQL @ then
    NULLABLE:SOME ;
 
-\ Appends ` WHERE ` and piece p's clause, a row's CASE in place and any other
-\ condition as PIECE-SQL answers; nothing if none.
-: +PIECE-WHERE ( ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
+\ Whether the gate's same reads the column sql.
+: GATE-READS? ( ^cursors ^rel ^gate -- bool )
+   {: cs:^ sql:^ g:^ :}
+   cs sql g GATE-LEFT @ REL= cs sql g GATE-RIGHT @ REL= or ;
+
+\ Whether piece p writes the col's null test: not where the `=` of a gate
+\ p leads reads the column, as that `=` drops its NULL.
+: PIECE-NEED? ( ^plan ^col ^VEC:vector<gate> ^VEC:vector<n> n -- bool )
+   {: plan n:^ gates:^ leaders:^ p:n :}
+   n WRITES-NEED? 0= if false exit then
+   plan PLAN-CURSORS @ {: cs:^ :} n COL-SQL @ {: sql:^ :}
+   gates VEC:COUNT 0 ?do
+      leaders i VEC:AT @ p = if
+         cs sql gates i VEC:AT GATE-READS? if false unloop exit then
+      then
+   loop true ;
+
+\ Appends ` WHERE ` and piece p's clause, a row's CASE in place, any other
+\ condition as PIECE-SQL answers and each null test PIECE-NEED? keeps;
+\ nothing if none.
+: +PIECE-WHERE ( ^plan ^rel ^clause ^VEC:vector<n> ^VEC:vector<gate>
       ^VEC:vector<n> n -- )
-   {: out:^ c:^ at:^ gates:^ leaders:^ p:n :}
+   {: plan out:^ c:^ at:^ gates:^ leaders:^ p:n :}
    c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
    false c CLAUSE-COLS @ {: cs:^ :}
-   cs VEC:COUNT 0 ?do cs i VEC:AT WRITES-NEED? or loop
+   cs VEC:COUNT 0 ?do
+      plan cs i VEC:AT gates leaders p PIECE-NEED? or
+   loop
    k 1+ 1 ?do at leaders i p PIECE-WRITES? or loop
    0= if exit then
    out s"  WHERE " +TEXT
-   out c 1 [: c at gates leaders p PIECE-SQL ;] +CONDITIONS ;
+   out c 1 [: c at gates leaders p PIECE-SQL ;]
+   [: plan swap gates leaders p PIECE-NEED? ;] +CONDITIONS ;
 
 \ Appends `(CASE`, ` WHEN left IS NOT NULL THEN ` and piece p for each gate
 \ p that leads, ` ELSE ` and piece count, ` END)`.

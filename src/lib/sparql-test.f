@@ -1155,10 +1155,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" IS NOT NULL" 3
    s" {'head':{'vars':['y']},'results':{'bindings':[{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:10'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}},{'y':{'type':'uri','value':'urn:test:11'}}]}}"
    ON-NODES
-   \ An EXISTS reading a maybe bound outer variable tests its column once in
-   \ each piece of its split.
+   \ An EXISTS reading a maybe bound outer variable tests its column in the
+   \ ELSE piece of its split alone: the other's gate `=` reads it.
    s" SELECT ?s ?o WHERE { ?s rdfs:label ?l OPTIONAL { { SELECT ?s ?o WHERE { ?s t:94 ?o } } } FILTER EXISTS { ?o t:94 ?z } }"
-   s" t6.id IS NOT NULL" 2
+   s" t6.id IS NOT NULL" 1
    s" {'head':{'vars':['s','o']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}},{'s':{'type':'uri','value':'urn:test:2'}},{'s':{'type':'uri','value':'urn:test:3'}},{'s':{'type':'uri','value':'urn:test:4'}},{'s':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:20'}},{'s':{'type':'uri','value':'urn:test:30'}},{'s':{'type':'uri','value':'urn:test:40'}},{'s':{'type':'uri','value':'urn:test:41'}},{'s':{'type':'uri','value':'urn:test:42'}},{'s':{'type':'uri','value':'urn:test:43'}}]}}"
    SPELLED-TIMES
    \ The FILTER reads ?f, maybe bound outside, from the group's column: 1 keeps

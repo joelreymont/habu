@@ -332,13 +332,15 @@ ENUM held-triple<a>
 
 \ One meeting of a FROM item and a binding outside it, one of them maybe,
 \ whose value is left: the outside value or the item's own column. same is
-\ that the two hold one term, true of no NULL left.
-STRUCTURE gate DERIVE addr FIELD left ^rel FIELD same ^rel ;STRUCTURE
+\ that the two hold one term, true of no NULL left; it reads left and right.
+STRUCTURE gate DERIVE addr
+   FIELD left ^rel FIELD same ^rel FIELD right ^rel
+;STRUCTURE
 
 \ A sublink's gate on a maybe binding from outside it, and test, the
 \ condition written for the meeting.
 STRUCTURE outer-gate DERIVE addr
-   FIELD left ^rel FIELD same ^rel FIELD test ^rel
+   FIELD left ^rel FIELD same ^rel FIELD right ^rel FIELD test ^rel
 ;STRUCTURE
 
 \ An occurrence whose meeting with the value left its FROM item tests: its
@@ -1827,14 +1829,14 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    p NULL-PTR <> if out p +REL exit then
    out n COL-SQL @ +REL out s"  IS NOT NULL" +SQL ;
 
-\ Appends to out the null test of each need the clause writes, each after
-\ ` AND ` but the first where first.
-: +NULL-TESTS ( ^rel ^clause bool -- )
-   {: out:^ c:^ first:bool :}
+\ Appends to out the null test of each col of the clause writes answers
+\ true for, each after ` AND ` but the first where first.
+: +NULL-TESTS ( ^rel ^clause bool [ ^col -- bool ] -- )
+   {: out:^ c:^ first:bool writes :}
    first c CLAUSE-COLS @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: n:^ :}
-      n WRITES-NEED? if
+      n writes execute if
          0= if out s"  AND " +SQL then
          out n +NULL-TEST false
       then
@@ -1875,9 +1877,10 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    loop drop ;
 
 \ Appends to out the clause's conditions from k by ` AND `, a row's CASE in
-\ place, any other as sql answers for its index if at all, then its null tests.
-: +CONDITIONS ( ^rel ^clause n [ n -- nullable<rel> ] -- )
-   {: out:^ c:^ k:n sql :}
+\ place, any other as sql answers for its index if at all, then the null
+\ test of each col writes answers true for.
+: +CONDITIONS ( ^rel ^clause n [ n -- nullable<rel> ] [ ^col -- bool ] -- )
+   {: out:^ c:^ k:n sql writes :}
    true c CLAUSE-CONDITIONS @ VEC:COUNT 1+ k ?do
       c i CONDITION-OF CONDITION-ROW @ {: r:n :}
       c k r CASE-AT {: at:n :}
@@ -1892,7 +1895,7 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
          out s"  THEN " +SQL out c k r true +ROW-MEMBERS
          out s"  ELSE false END" +SQL false
       then then
-   loop {: first:bool :} out c first +NULL-TESTS ;
+   loop {: first:bool :} out c first writes +NULL-TESTS ;
 
 \ Appends to out `false` alone where the clause holds it, else its
 \ conditions so far, each after ` AND ` but the first, then the null test
@@ -1903,13 +1906,13 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    plan c HOLDS-FALSE? if out s" false" +TEXT exit then
    plan PLAN-ROWED @ if
       out c 1 [: c swap CONDITION-OF CONDITION-SQL @ NULLABLE:SOME ;]
-      +CONDITIONS exit
+      [: WRITES-NEED? ;] +CONDITIONS exit
    then
    c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
    k 1+ 1 ?do
       i 1 > if out s"  AND " +SQL then
       out c i CONDITION-OF CONDITION-SQL @ +REL
-   loop out c k 0= +NULL-TESTS ;
+   loop out c k 0= [: WRITES-NEED? ;] +NULL-TESTS ;
 
 \ Appends to out the clause's conditions from its second on, then its
 \ null tests, as +CLAUSE writes them.
@@ -1917,13 +1920,13 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
    {: plan out:^ c:^ :}
    plan PLAN-ROWED @ if
       out c 2 [: c swap CONDITION-OF CONDITION-SQL @ NULLABLE:SOME ;]
-      +CONDITIONS exit
+      [: WRITES-NEED? ;] +CONDITIONS exit
    then
    c CLAUSE-CONDITIONS @ VEC:COUNT {: k:n :}
    k 1+ 2 ?do
       i 2 > if out s"  AND " +SQL then
       out c i CONDITION-OF CONDITION-SQL @ +REL
-   loop out c k 2 < +NULL-TESTS ;
+   loop out c k 2 < [: WRITES-NEED? ;] +NULL-TESTS ;
 
 \ Appends ` WHERE ` and the clause as it is now, unless it is empty.
 : +WHERE ( ^plan ^rel ^clause -- )
