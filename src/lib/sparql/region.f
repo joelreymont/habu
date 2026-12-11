@@ -36,11 +36,13 @@
 \ after its first block: the region fills that payload before it takes
 \ another, so a larger spare is not bytes lost. Else it is one the backing
 \ allocator makes with that payload or, above CHUNK-BYTES and once a spare
-\ of its class is too small, its class's whole bytes. A resize stays in
-\ place when it shrinks, or when the record is the newest in the block being
-\ filled and the new size, below CHUNK-BYTES, fits there; else it allocates
-\ and copies, and a record of CHUNK-BYTES or more gives its block back as
-\ END-REGION does. Free does nothing.
+\ of its class is too small, its class's whole bytes. Which spare a
+\ request should take turns on later requests: taking only one of its class,
+\ or carving a larger one, lowered some statements' peaks and raised
+\ others'. A resize stays in place when it shrinks, or when the record is
+\ the newest in the block being filled and the new size, below CHUNK-BYTES,
+\ fits there; else it allocates and copies, and a record of CHUNK-BYTES or
+\ more gives its block back as END-REGION does. Free does nothing.
 \ END-REGION gives back the blocks the stack added since the region began,
 \ zeroed where they go on the spare list, zeroes what the region took of
 \ the block then being filled and leaves the stack where it stood: nothing
