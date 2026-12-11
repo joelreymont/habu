@@ -1230,8 +1230,9 @@ STRUCTURE from-run DERIVE addr
    joined if EDGE-SEMI else EDGE-EXISTS then EDGE-EQ ;
 
 \ A layer over the substitution of the group's always bindings of cols'
-\ variables: a kept level's union meets them in its arms, inside any fence,
-\ and nowhere else.
+\ variables: a kept level's union folded late meets them in its arms, inside
+\ any fence, and nowhere else; one folded early, before an unlinked driver,
+\ in the group's WHERE, as a lateral would read it once per row so far.
 : MET-LAYER ( ^plan ^VEC:vector<binding> ^relation -- nullable<layer> )
    {: plan cols:^ group:^ :}
    cols VEC:COUNT 0= if NULLABLE:NONE exit then
@@ -1302,9 +1303,10 @@ STRUCTURE from-run DERIVE addr
    ;MATCH ;
 
 \ Joins a union item of union columns cols, or leaves it unjoined where
-\ UNION-START gave it branches, which keep its JOINED-VARS.
-: UNION-SQL ( ^plan ^item ^VEC:vector<binding> bool ^relation -- )
-   {: plan it:^ cols:^ rows:bool group:^ :}
+\ UNION-START gave it branches, which keep its JOINED-VARS; early where it
+\ folds before an unlinked driver.
+: UNION-SQL ( ^plan ^item ^VEC:vector<binding> bool bool ^relation -- )
+   {: plan it:^ cols:^ rows:bool early:bool group:^ :}
    it ITEM-BRANCHES @ MATCH nullable
       none OF ENDOF
       some OF {: b:^ :}
@@ -1321,7 +1323,8 @@ STRUCTURE from-run DERIVE addr
    \ PostgreSQL copies a kept EXISTS's qual into each arm of a union it pulls
    \ up, doubling the plan per nested level: a fence keeps the union whole.
    plan false EXISTS-LEVEL? {: kept:bool :}
-   kept if plan cols group MET-LAYER else NULLABLE:NONE then {: met :}
+   kept early 0= and if plan cols group MET-LAYER else NULLABLE:NONE then
+   {: met :}
    kept if plan cols group HELD else NULLABLE:NONE then {: held :}
    plan cols met held ARMS-LAYER {: arms :}
    plan PLAN-OUTER @ {: outer :}

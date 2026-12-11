@@ -117,7 +117,7 @@
 \ or is volatile, as a CTE at the WITH reads no enclosing row and that row
 \ already cuts r, and it has no given subject or object, which PostgreSQL
 \ pushes into each branch itself; any other union is one derived table. Each
-\ union that meets the first three conditions, joined by arms or not, folds
+\ union that meets the first two conditions, joined by arms or not, folds
 \ before the first joined item, in connected order, that shares no variable
 \ with the solutions so far, whose rows would multiply the arms' CTE; any
 \ other union folds after the joined items up to the next walk or the run's
@@ -1879,10 +1879,12 @@ STRUCTURE lookups DERIVE addr
    plan it f r plan it LOOKUPS-OF FENCE-JOIN  work mark ARENA:CUT ;
 
 \ Joins union item it by arms into r where DISTRIBUTED? holds, f's fence closed
-\ first, else as one table into FENCE-FOR's relation, its group for the step.
+\ first, else as one table into FENCE-FOR's relation, its group for the step;
+\ early where it folds before an unlinked driver.
 : JOIN-UNION ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^fence
-      ^relation last-union -- last-union )
-   {: plan it:^ b:nullable<branches> cols:^ f:^ r:^ last:last-union :}
+      ^relation last-union bool -- last-union )
+   {: plan it:^ b:nullable<branches> cols:^ f:^ r:^ last:last-union
+      early:bool :}
    plan it r DISTRIBUTED? if
       plan f r CLOSE-FENCE  r NULLABLE:SOME it ITEM-GROUP !
       plan it b cols r last ARMS-STEP  NULLABLE:NONE it ITEM-GROUP ! exit
@@ -1895,7 +1897,8 @@ STRUCTURE lookups DERIVE addr
             none OF ENDOF
             some OF {: ucols:^ :}
                plan it ROWS-UNION? {: rows:bool :}
-               rows 0= if plan it +BESIDE then plan it ucols rows u UNION-SQL
+               rows 0= if plan it +BESIDE then
+               plan it ucols rows early u UNION-SQL
             ENDOF
          ;MATCH
       ENDOF
@@ -1907,10 +1910,10 @@ STRUCTURE lookups DERIVE addr
 ENUM fold-on unlinked end ;ENUM
 
 \ Whether the union item, by arms or not, folds before an unlinked driver:
-\ the header's first three conditions.
+\ the header's first two conditions. The third binds only arms, which no
+\ union under an EXISTS substituting a binding or volatile joins by.
 : UNION-EARLY? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
-   plan PLAN-OUTER @ BINDS-ANY? if false exit then
    plan it r RELATION-BINDINGS @ PROBED-ALWAYS? ;
 
 \ The one place a waiting union's fold is decided: at end every one; at
@@ -1954,7 +1957,11 @@ ENUM fold-on unlinked end ;ENUM
                plan it input r READY? if
                   {: last:last-union :}
                   plan it AT-ITEM
-                  plan it it GROUP-BRANCHES cols f r last JOIN-UNION
+                  input MATCH fold-on
+                     unlinked OF true ENDOF
+                     end OF false ENDOF
+                  ;MATCH {: early:bool :}
+                  plan it it GROUP-BRANCHES cols f r last early JOIN-UNION
                   it NULLABLE:SOME f FENCE-LAST !  true it ITEM-FOLDED !
                then
             then
@@ -2784,7 +2791,8 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
             none OF ENDOF
             some OF {: cols:^ :}
                c LATE-UNION? if
-                  plan c c GROUP-BRANCHES cols f r LAST-UNION-OTHER JOIN-UNION drop
+                  plan c c GROUP-BRANCHES cols f r LAST-UNION-OTHER false
+                  JOIN-UNION drop
                else plan items i end plan c f r FENCE-FOR JOIN-STEP then
             ENDOF
          ;MATCH

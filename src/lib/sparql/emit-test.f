@@ -1482,6 +1482,19 @@ private
    text s" AS t2 WHERE t2.v1 = t1.v1)" STR:COUNT-SUB 1 T=
    text s" u.s = t1.v1" STR:COUNT-SUB 0 T= ;
 
+\ In a kept EXISTS, a source union that folds before an unlinked union of
+\ groups joins in the WHERE where connected order places it, between the
+\ two unions, not as a lateral probe after both.
+: TEST-EXISTS-UNION-EARLY ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists union early" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER(EXISTS { { ?x <urn:e> <urn:n:21> } UNION { ?y <urn:a> ?x FILTER(?y != ?o) } ?z <urn:a> ?x { ?w <urn:e> ?z } UNION { { SELECT ?z WHERE { <urn:n:1> <urn:b> ?z } } } } = true) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" LATERAL" STR:COUNT-SUB 0 T=
+   text s" WHERE t11.v2 = t12.v2 AND t12.v4 = t14.v4)" STR:COUNT-SUB 1 T= ;
+
 \ A nest of EXISTS each of one union meets the enclosing level in its WHERE,
 \ never inside a branch, so PostgreSQL joins each.
 : TEST-EXISTS-NEST ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -1997,6 +2010,7 @@ private
    arena sql TEST-EXISTS-HAVING
    arena sql TEST-EXISTS-HAVING-HIDDEN
    arena sql TEST-EXISTS-EARLY
+   arena sql TEST-EXISTS-UNION-EARLY
    arena sql TEST-EXISTS-NEST
    arena sql TEST-EXISTS-KEPT-NEST
    arena sql TEST-EXISTS-KEPT-GATED
