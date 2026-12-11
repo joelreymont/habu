@@ -255,6 +255,8 @@ EXPORT CHECK:LAYOUT-PARAM?
 EXPORT CHECK:LAYOUT-WIDTH-OPEN?
 EXPORT CHECK:LOAN-FIELD-FAM
 EXPORT CHECK:MDIAG-COMPILE!
+EXPORT CHECK:MEMBERS-FIND
+EXPORT CHECK:MEMBERS-KEEP
 EXPORT CHECK:MK-ATOM
 EXPORT CHECK:MK-CON
 EXPORT CHECK:MK-LOGICAL
@@ -4158,7 +4160,7 @@ variable TFC-I   variable TFC-J   variable TFC-ROW
    REPEAT ;
 
 \ TFC-SCH-TERM's mode: a term for a value an effect, MATCH or a layout's UNMAKE hands out, kept
-\ only as a signature's is, for any other member's, kept, or for a question, then thrown away.
+\ only as a signature's is, for any other member's, kept, or for a question (TFAM-MEMBERS).
 0 constant TFC-USE
 1 constant TFC-STORE
 2 constant TFC-ASK
@@ -4213,7 +4215,7 @@ defer TFC-QUOT-ROW ( n n n -- n )   \ ( rownode base mode -- row )
    BEGIN dup rownode SCHEMA-ROW-COUNT@ < WHILE
       dup rownode swap SCHEMA-ROW-ELEM@ mode TFC-INNER TFC-SCH-TERM
       swap >r
-      \ A question's term is thrown away, so its row leaves the instance's
+      \ A question's term only answers it, so its row leaves the instance's
       \ arguments their kinds.
       swap mode TFC-ASK = IF PUSH-TERM ELSE PUSH-LOGICAL THEN
       r> 1 +
@@ -4592,14 +4594,31 @@ TFAM-INST-LIN-INSTALL
 : VARIANT-MEMBERS ( n n n -- n ) {: term:n vid:n row:n :}
    row
    vid SUMV-PAY-N 0 ?do term vid i SUMV-PAY-ROOT rot MEMBER+ loop ;
+: MEMBERS-BUILD ( n n -- n ) {: term:n fam:n :}
+   fam TFAM-PRODUCT? IF term fam FRESH MK-ROW FIELD-MEMBERS EXIT THEN
+   FRESH MK-ROW
+   fam TFAM-VAR-COUNT@ 0 ?do term fam TFAM-VAR-START@ i + rot VARIANT-MEMBERS loop ;
+\ The parameters a quotation in schema NODE names, one bit each: a question
+\ lays such a quotation's cells out by the bindings of the moment.
+: QUOT-PARAM-MASK ( n -- n ) {: node:n :}
+   node SCHEMA-QUOT? IF node SCH-PARAM-MASK EXIT THEN
+   node SCHEMA-PTR? IF node SCHEMA-A@ RECURSE EXIT THEN
+   node SCHEMA-APP? IF
+      0  node SCHEMA-C@ 0 ?do node SCHEMA-B@ i + SCHEMA-ROOT@ RECURSE or loop
+      EXIT
+   THEN
+   0 ;
+\ A row is built once per instance under one TFM-EPOCH and kept for the
+\ definition, unless a quotation in it names a parameter.
 : TFAM-MEMBERS ( n -- n ) {: term0:n :}
    term0 T-UNSTALE {: term:n :}
    term PARAM>FAM {: fam:n :}
    term PARAM>ARGC fam TFAM-ARITY@ <> IF
       s" tfam: layout members need the family's arity" EXIT-STATUS:INTERNAL die THEN
-   fam TFAM-PRODUCT? IF term fam FRESH MK-ROW FIELD-MEMBERS EXIT THEN
-   FRESH MK-ROW
-   fam TFAM-VAR-COUNT@ 0 ?do term fam TFAM-VAR-START@ i + rot VARIANT-MEMBERS loop ;
+   term MEMBERS-FIND IF TFM-EPOCH @ = IF EXIT THEN ELSE drop THEN drop
+   term fam MEMBERS-BUILD {: row:n :}
+   fam 0 [: QUOT-PARAM-MASK ;] DECL-ROOTS-OR 0= IF term row TFM-EPOCH @ MEMBERS-KEEP THEN
+   row ;
 : TFAM-MEMBERS-INSTALL ( -- ) [: TFAM-MEMBERS ;] is TFAM-MEMBERS-XT ;
 TFAM-MEMBERS-INSTALL
 

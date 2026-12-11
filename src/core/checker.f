@@ -5447,6 +5447,55 @@ CAST-ARG CAST-BOTH or 1 + constant CAST-SIGNS
    i 1 + CAST-SEEN-N !
    CAST-SEEN-CAP @ cap = IF i CAST-SEEN-LINK EXIT THEN
    CAST-SEEN-REHASH ;
+\ Kept member rows, one per layout instance. A row lies in the term pools, so
+\ whatever rolls the pools back cuts this table to the mark it saved with them.
+SCRATCH{
+TABLE-BASE MEMBERS-P   variable MEMBERS-CAP   variable MEMBERS-N
+}SCRATCH
+6 constant MEMBERS-WIDTH
+: MEMBERS-CELL ( n n -- ^n )
+   swap MEMBERS-WIDTH * + cells MEMBERS-P @ + ;
+: MEMBERS-TERM ( n -- ^n ) 0 MEMBERS-CELL ;
+: MEMBERS-HASH ( n -- ^n ) 1 MEMBERS-CELL ;
+: MEMBERS-NEXT ( n -- ^n ) 2 MEMBERS-CELL ;
+: MEMBERS-HEAD ( n -- ^n ) 3 MEMBERS-CELL ;
+: MEMBERS-ROW ( n -- ^n ) 4 MEMBERS-CELL ;
+: MEMBERS-STAMP ( n -- ^n ) 5 MEMBERS-CELL ;
+: MEMBERS-BKT ( n -- ^n ) MEMBERS-CAP @ 1 - and MEMBERS-HEAD ;
+: MEMBERS-KEY ( n -- n ) CAST-NEG CAST-INST-HASH ;
+: MEMBERS-LINK ( n -- ) {: i:n :}
+   i MEMBERS-HASH @ MEMBERS-BKT {: b:^ :}
+   b @ i MEMBERS-NEXT !
+   i 1 + b ! ;
+: MEMBERS-REHASH ( -- )
+   MEMBERS-CAP @ 0 ?do 0 i MEMBERS-HEAD ! loop
+   MEMBERS-N @ 0 ?do i MEMBERS-LINK loop ;
+\ The newest row kept for instance t and the epoch it was built under.
+: MEMBERS-FIND ( n -- n n bool ) {: t:n :}
+   MEMBERS-N @ 0= IF 0 0 RES-FALSE EXIT THEN
+   t MEMBERS-KEY MEMBERS-BKT @
+   BEGIN dup 0 <> WHILE
+      1 - dup MEMBERS-TERM @ t CAST-SAME-INSTANCE? IF
+         dup MEMBERS-ROW @  swap MEMBERS-STAMP @  RES-TRUE EXIT
+      THEN
+      MEMBERS-NEXT @
+   REPEAT drop 0 0 RES-FALSE ;
+: MEMBERS-KEEP ( n n n -- ) {: t:n row:n stamp:n :}
+   MEMBERS-N @ {: i:n :}
+   MEMBERS-CAP @ {: cap:n :}
+   MEMBERS-P MEMBERS-CAP i 1 + MEMBERS-WIDTH ARENA-ENTRIES-ENSURE
+   t i MEMBERS-TERM !  row i MEMBERS-ROW !  stamp i MEMBERS-STAMP !
+   t MEMBERS-KEY i MEMBERS-HASH !
+   i 1 + MEMBERS-N !
+   MEMBERS-CAP @ cap = IF i MEMBERS-LINK EXIT THEN
+   MEMBERS-REHASH ;
+\ Drops the newest entry, the head of its bucket.
+: MEMBERS-DROP ( -- )
+   MEMBERS-N @ 1 - {: i:n :}
+   i MEMBERS-NEXT @  i MEMBERS-HASH @ MEMBERS-BKT !
+   i MEMBERS-N ! ;
+: MEMBERS-CUT ( n -- ) {: n:n :}
+   BEGIN MEMBERS-N @ n > WHILE MEMBERS-DROP REPEAT ;
 \ A destination position introduces unless negative; consumed rows flip the sign
 \ and a pointee counts at both. Cell-family arguments and row bases yield none.
 \ A layout argument is walked with CAST-ARG set.
@@ -8724,7 +8773,7 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    0 PLACES-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
-   NMAP-RESET ROWMAP-RESET
+   NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT
    NEW-WALK ;
 variable VSIG
 SCRATCH{
@@ -24634,6 +24683,7 @@ variable SV-SGRIN   variable SV-SGROUT
 variable SV-SGWIN  variable SV-SGWOUT  variable SV-SGWRIN  variable SV-SGWROUT
 variable SV-THDEDGES  variable SV-THREDGES  variable SV-THSET
 variable SV-PIN   variable SV-PIN-FAIL   variable SV-PIN-FROM
+variable SV-MEMBERS
 variable TSEEN  variable TSOK
 \ The closest failed row's effect, how far it got, and the last trial's reach.
 variable TCLOSE  variable TBEST  variable TREACH
@@ -24644,6 +24694,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    PIN-FAIL-FROM @ SV-PIN-FROM !
    SPN @ SV-SPN !  CATCH-PF-N @ SV-PFN !  FACTS @ SV-FACTS !
    QEN @ SV-QEN !  XEDGE-N @ SV-XEDGE-N !  PTRN @ SV-PTRN !  STLN @ SV-STLN !
+   MEMBERS-N @ SV-MEMBERS !
    OK @ SV-OK !  DCUR @ SV-DCUR !  RCUR @ SV-RCUR !  UNCK @ SV-UNCK !
    FAILSET @ SV-FSET !  DEXP @ SV-DEXP !  DEND @ SV-DEND !  DACT @ SV-DACT !  DPRE @ SV-DPRE !  RSBAD @ SV-RSBAD !
    RSR-EXP @ SV-RSR-EXP !  RSR-ACT @ SV-RSR-ACT !
@@ -24679,6 +24730,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-FV @ FV !
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
    SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !
+   SV-MEMBERS @ MEMBERS-CUT
    SV-OK @ OK !  SV-DCUR @ DCUR !  SV-RCUR @ RCUR !  SV-UNCK @ UNCK !
    SV-FSET @ FAILSET !  SV-DEXP @ DEXP !  SV-DEND @ DEND !  SV-DACT @ DACT !  SV-DPRE @ DPRE !  SV-RSBAD @ RSBAD !
    SV-RSR-EXP @ RSR-EXP !  SV-RSR-ACT @ RSR-ACT !
