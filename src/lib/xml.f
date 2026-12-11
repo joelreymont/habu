@@ -22,7 +22,12 @@ require src/lib/xml/write.f
 \ delimiters, a PI's past its target and the white space after it, else the
 \ whole text span. `<a/>` gives a start, then a zero-length end at the byte
 \ after the tag; an end keeps its depth and scope until the next advance; empty
-\ CDATA is emitted. Offsets are zero-based source
+\ CDATA is emitted. HTML-VOIDS, which every constructor leaves off, sets a
+\ reader to read a start tag ended by `>` of an element with no namespace that
+\ HTML calls void, such as `<br>`, as `<br/>` is read, unless its own end
+\ tag follows at once, as in `<br></br>`, and skips, with no event, such an
+\ element's end tag that does not close the open element, for HTML inside XML
+\ such as an Office VML text box. Offsets are zero-based source
 \ bytes, a BOM included. Tables grow with the document, so depth, attributes
 \ and bindings are bounded only by memory. A failed NEXT poisons the reader:
 \ later reads are E-STATE and CLOSE still consumes it. An input code

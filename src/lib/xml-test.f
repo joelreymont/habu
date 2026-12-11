@@ -931,6 +931,103 @@ variable SEEN
    ['] NEXT-ONE catch E-STATE T=
    XML:CLOSE ;
 
+\ HTML inside XML, as an Office VML text box holds it: `<br>` has no end tag.
+: VOID-DOC ( -- str )
+   s\" <r><div><font>a<br>\n</font><font>b</font></div></r>" ;
+
+: VOID-BAD ( str n -- )
+   {: expected:n :}
+   [: dup OPEN HTML-VOIDS ['] DRAIN catch swap XML:CLOSE throw ;]
+   catch expected T=
+   drop ;
+
+: VOID-OPENS ( XML:reader -- XML:reader )
+   XML-KIND:START NEXT= s" r" NAME=
+   XML-KIND:START NEXT= s" div" NAME=
+   XML-KIND:START NEXT= s" font" NAME=
+   XML-KIND:TEXT NEXT= s" a" TEXT= ;
+
+: VOID-CLOSES ( XML:reader -- XML:reader )
+   XML-KIND:TEXT NEXT= s\" \n" TEXT=
+   XML-KIND:END NEXT= 20 7 RAW= s" font" NAME=
+   XML-KIND:START NEXT= s" font" NAME=
+   XML-KIND:TEXT NEXT= s" b" TEXT=
+   XML-KIND:END NEXT= s" font" NAME=
+   XML-KIND:END NEXT= s" div" NAME=
+   XML-KIND:END NEXT= s" r" NAME=
+   XML-KIND:EOF NEXT= ;
+
+: VOID-OWN-END ( -- )
+   s" <r><br></br><br>x</r>" OPEN HTML-VOIDS
+   XML-KIND:START NEXT= s" r" NAME=
+   XML-KIND:START NEXT= 3 4 RAW= s" br" NAME=
+   XML-KIND:END NEXT= 7 5 RAW= s" br" NAME=
+   XML-KIND:START NEXT= 12 4 RAW= s" br" NAME=
+   XML-KIND:END NEXT= 16 0 RAW= s" br" NAME=
+   XML-KIND:TEXT NEXT= s" x" TEXT=
+   XML-KIND:END NEXT= s" r" NAME=
+   XML-KIND:EOF NEXT= XML:CLOSE ;
+
+: VOID-STRAY ( -- )
+   s" <r><br> </br><br><!-- --></br><br>x</br></r>" OPEN HTML-VOIDS
+   XML-KIND:START NEXT= s" r" NAME=
+   XML-KIND:START NEXT= s" br" NAME= XML-KIND:END NEXT= s" br" NAME=
+   XML-KIND:TEXT NEXT= s"  " TEXT=
+   XML-KIND:START NEXT= s" br" NAME= XML-KIND:END NEXT= s" br" NAME=
+   XML-KIND:COMMENT NEXT=
+   XML-KIND:START NEXT= s" br" NAME= XML-KIND:END NEXT= s" br" NAME=
+   XML-KIND:TEXT NEXT= s" x" TEXT=
+   XML-KIND:END NEXT= 40 4 RAW= s" r" NAME=
+   XML-KIND:EOF NEXT= XML:CLOSE
+   s" <r></br></r>" OPEN HTML-VOIDS
+   XML-KIND:START NEXT= s" r" NAME=
+   XML-KIND:END NEXT= 8 4 RAW= s" r" NAME=
+   XML-KIND:EOF NEXT= XML:CLOSE ;
+
+: VOID-AHEAD-DOC ( -- str ) s" <r><br></br ><BR>x<b>y</b></r>" ;
+
+: VOID-AHEAD ( XML:reader -- )
+   XML-KIND:START NEXT= s" r" NAME=
+   XML-KIND:START NEXT= 3 4 RAW= s" br" NAME=
+   XML-KIND:END NEXT= 7 6 RAW= s" br" NAME=
+   XML-KIND:START NEXT= 13 4 RAW= s" BR" NAME=
+   XML-KIND:END NEXT= 17 0 RAW= s" BR" NAME=
+   XML-KIND:TEXT NEXT= s" x" TEXT=
+   XML-KIND:START NEXT= s" b" NAME=
+   XML-KIND:TEXT NEXT= s" y" TEXT=
+   XML-KIND:END NEXT= s" b" NAME=
+   XML-KIND:END NEXT= s" r" NAME=
+   XML-KIND:EOF NEXT= XML:CLOSE ;
+
+: HTML-VOID-ELEMENTS ( -- )
+   s" a reader set to read HTML's void elements reads `<br>` as empty" T-LABEL
+   VOID-DOC OPEN HTML-VOIDS VOID-OPENS
+   XML-KIND:START NEXT= 15 4 RAW= s" br" NAME= XML:DEPTH 4 T=
+   XML-KIND:END NEXT= 19 0 RAW= s" br" NAME= XML:DEPTH 4 T=
+   VOID-CLOSES XML:CLOSE
+   s" a `<br>` followed at once by `</br>` ends there" T-LABEL
+   VOID-OWN-END
+   s" a `</br>` that closes no open element is skipped" T-LABEL
+   VOID-STRAY
+   s" `</br >` ends `<br>`, `<BR>` is void, `<b>` is not, at every refill" T-LABEL
+   VOID-AHEAD-DOC OPEN HTML-VOIDS VOID-AHEAD
+   VOID-AHEAD-DOC 1 $7FFFFFFFFFFFFFFF INPUT-SET INPUT-OPEN HTML-VOIDS VOID-AHEAD
+   s" a `<br>` in a namespace still needs its end tag" T-LABEL
+   s\" <r xmlns='urn:x'><f><br>\n</f></r>" E-MALFORMED VOID-BAD
+   E-MALFORMED s" 2:3: expected `</br>`, found `f`; close elements in the reverse of the order they were opened" SAID
+   s\" <r xmlns:x='urn:x'><f><x:br>\n</f></r>" E-MALFORMED VOID-BAD
+   E-MALFORMED s" 2:3: expected `</x:br>`, found `f`; close elements in the reverse of the order they were opened" SAID
+   s" <r xmlns='urn:x'></br></r>" E-MALFORMED VOID-BAD
+   E-MALFORMED s" 1:20: expected `</r>`, found `br`; close elements in the reverse of the order they were opened" SAID
+   s" <r/></br>" E-MALFORMED VOID-BAD
+   E-MALFORMED s" 1:5: expected an end tag only after its start tag, found `<`; remove the end tag, or write its start tag before it" SAID
+   s" a reader not set so reads `<br>` as XML" T-LABEL
+   VOID-DOC E-MALFORMED BAD
+   E-MALFORMED s" 2:3: expected `</br>`, found `font`; close elements in the reverse of the order they were opened" SAID
+   s" <r></br></r>" E-MALFORMED BAD
+   E-MALFORMED s" 1:6: expected `</r>`, found `br`; close elements in the reverse of the order they were opened" SAID
+   T-LABEL-CLEAR ;
+
 : MARKUP-TEXTS ( -- )
    s" a start tag with no space between attributes" T-LABEL
    s" <a q='x'v='y'/>" E-MALFORMED BAD
@@ -1460,6 +1557,7 @@ INPUT-NAMESPACE-SCOPES
 INPUT-DEEP-CHAIN
 INPUT-FAILURES
 REJECTION-TEXTS
+HTML-VOID-ELEMENTS
 MARKUP-TEXTS
 PROLOG-TEXTS
 NAME-TEXTS

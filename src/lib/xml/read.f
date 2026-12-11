@@ -1,7 +1,8 @@
-\ read.f - the XML event scanner: NEXT, CONTENT and TEXT.
+\ read.f - the XML event scanner: NEXT, CONTENT, TEXT and HTML-VOIDS.
 
 require src/lib/xml/names.f
 require src/lib/reason.f
+require src/lib/string.f
 require src/lib/vector.f
 require src/lib/xml/reject.f
 require src/lib/xml/scalar.f
@@ -88,6 +89,70 @@ private
    state CURSOR-URI-LEN @ frame FRAME-URI-U !
    1 state CURSOR-OPEN-DEPTH +! ;
 
+\ HTML's void elements, separated by spaces.
+: VOIDS$ ( -- str )
+   s" area base br col embed hr img input link meta source track wbr" ;
+
+\ Whether name, its ASCII letters folded as HTML's are, is a void element's.
+: VOID-NAME? ( str -- bool )
+   {: name:str :}
+   VOIDS$ begin {: list:str :}
+      list $20 STR:CUT {: entry:str rest:str more:bool :}
+      entry name FOLD-EQUAL? if true exit then
+      more 0= if false exit then
+      rest
+   again ;
+
+\ The byte at off of the window, or -1 past the input's end.
+: BYTE-AHEAD ( ^cursor n -- n )
+   {: state off:n :}
+   state INPUT? if state off 1+ INPUT-ENSURE drop then
+   off state CURSOR-SOURCE-LEN @ >= if -1 exit then
+   state CURSOR-SOURCE @ off + c@ ;
+
+\ Whether the element name just read lies again at off of the window.
+\ A refill may move the window, so each byte is fetched after it.
+: NAME-AHEAD? ( ^cursor n -- bool )
+   {: state off:n :}
+   state CURSOR-NAME-LEN @ 0 ?do
+      state off i + BYTE-AHEAD
+      state CURSOR-SOURCE @ state CURSOR-NAME-OFF @ + i + c@
+      <> if false unloop exit then
+   loop
+   true ;
+
+\ The offset of the first byte from off of the window that is not white space.
+: WHITE-AHEAD ( ^cursor n -- n )
+   {: state off:n :}
+   off begin dup state swap BYTE-AHEAD XML-SPACE? while 1+ repeat ;
+
+\ Whether the start tag just read is followed at once by its own end tag,
+\ `</`, the same name, optional white space and `>`.
+: OWN-END? ( ^cursor -- bool )
+   {: state :}
+   state s" </" MATCH$ 0= if false exit then
+   state CURSOR-POSITION @ 2 + {: at:n :}
+   state at NAME-AHEAD? 0= if false exit then
+   state at state CURSOR-NAME-LEN @ + WHITE-AHEAD {: past:n :}
+   state past BYTE-AHEAD $3E = ;
+
+\ Whether the element name just read, its namespace URI at off for len,
+\ is a void element's of HTML.
+: VOID-NAMED? ( ^cursor n n -- bool )
+   {: state off:n len:n :}
+   state off len URI$ STR:LEN 0<> if false exit then
+   state state CURSOR-NAME-OFF @ state CURSOR-NAME-LEN @ SPAN$
+   VOID-NAME? ;
+
+\ Whether a reader set by HTML-VOIDS reads the start tag just read as empty:
+\ one followed at once by its own end tag is read as XML reads it.
+: VOID? ( ^cursor -- bool )
+   {: state :}
+   state CURSOR-HTML-VOIDS @ 0= if false exit then
+   state state CURSOR-URI-OFF @ state CURSOR-URI-LEN @ VOID-NAMED?
+   0= if false exit then
+   state OWN-END? 0= ;
+
 : READ-START ( ^cursor -- )
    {: state :}
    state PUSH-CHECK
@@ -97,7 +162,7 @@ private
    state SAVE-FRAME
    state RESOLVE-ELEMENT
    state PUSH-FRAME
-   empty if PENDING-EMPTY-END state CURSOR-PENDING ! then
+   empty state VOID? or if PENDING-EMPTY-END state CURSOR-PENDING ! then
    state XML-KIND:START EVENT-FINISH ;
 
 \ Rejects the reader at off, expecting the open element's end tag.
@@ -114,11 +179,17 @@ private
    s" >`" REASON:APPEND
    state off fs code REJECT-TAIL ;
 
-: MATCH-END-NAME ( ^cursor -- )
+\ Whether the end tag just read names the open element.
+: CLOSES-OPEN? ( ^cursor -- bool )
    {: state :}
    state CURRENT-FRAME {: frame :}
    state frame FRAME-NAME @ frame FRAME-NAME-U @ SPAN$
-   state state CURSOR-NAME-OFF @ state CURSOR-NAME-LEN @ SPAN$ BYTES= 0= if
+   state state CURSOR-NAME-OFF @ state CURSOR-NAME-LEN @ SPAN$ BYTES= ;
+
+: MATCH-END-NAME ( ^cursor -- )
+   {: state :}
+   state CURRENT-FRAME {: frame :}
+   state CLOSES-OPEN? 0= if
       state state CURSOR-NAME-OFF @
       s" close elements in the reverse of the order they were opened"
       E-MALFORMED END-TAG-REJECT
@@ -126,7 +197,17 @@ private
    frame FRAME-URI @ state CURSOR-URI-OFF !
    frame FRAME-URI-U @ state CURSOR-URI-LEN ! ;
 
-: READ-END ( ^cursor -- )
+\ Whether a reader set by HTML-VOIDS skips the end tag just read: one of a
+\ void element with no namespace that does not close the open element.
+: STRAY-VOID? ( ^cursor -- bool )
+   {: state :}
+   state CURSOR-HTML-VOIDS @ 0= if false exit then
+   state CLOSES-OPEN? if false exit then
+   state state CURSOR-NAME-OFF @ 0 LOOKUP-URI drop {: off:n len:n :}
+   state off len VOID-NAMED? ;
+
+\ Reads an end tag; false when a reader set by HTML-VOIDS skipped it.
+: READ-END ( ^cursor -- bool )
    {: state :}
    state CURSOR-OPEN-DEPTH @ 0= if
       state state CURSOR-POSITION @ s" an end tag only after its start tag"
@@ -135,11 +216,14 @@ private
    then
    state 2 ADVANCE-N
    state SCAN-ELEMENT-NAME
-   state MATCH-END-NAME
+   state STRAY-VOID? 0= {: closes:bool :}
+   closes if state MATCH-END-NAME then
    state SKIP-WHITE
    state $3E REQUIRE-BYTE
+   closes 0= if false exit then
    PENDING-POP-NEXT state CURSOR-PENDING !
-   state XML-KIND:END EVENT-FINISH ;
+   state XML-KIND:END EVENT-FINISH
+   true ;
 
 : POP-FRAME ( ^cursor -- )
    {: state :}
@@ -468,7 +552,6 @@ private
 
 : READ-MARKUP ( ^cursor -- )
    {: state :}
-   state s" </" MATCH$ if state READ-END exit then
    state s" <!--" MATCH$ if state READ-COMMENT exit then
    state s" <![CDATA[" MATCH$ if state READ-CDATA exit then
    state s" <?" MATCH$ if state READ-PI exit then
@@ -498,26 +581,36 @@ private
    then
    state XML-KIND:EOF EVENT-FINISH ;
 
+: INPUT-PREPARE ( ^cursor -- )
+   {: state :}
+   state INPUT? 0= if exit then
+   state INPUT-STREAM {: stream :}
+   stream STREAM-STARTED @ 0= if
+      state BOM
+      state CURSOR-POSITION @ 1+ stream STREAM-STARTED !
+   then
+   state INPUT-REBASE ;
+
+\ Reads the next item; false when it skipped an end tag, which gives no event.
+: READ-ITEM ( ^cursor -- bool )
+   {: state :}
+   state INPUT-PREPARE
+   state EVENT-RESET
+   state BOMLESS-DECLARATION
+   state CURSOR-PENDING @ PENDING-EMPTY-END PENDING-EQ if
+      state READ-EMPTY-END true exit
+   then
+   state EOF? if state READ-EOF true exit then
+   state PEEK $3C <> if state READ-TEXT true exit then
+   state s" </" MATCH$ if state READ-END exit then
+   state READ-MARKUP true ;
+
 : READ-EVENT ( ^cursor -- )
    {: state :}
    state CURSOR-PENDING @ PENDING-POP-NEXT PENDING-EQ if
       state POP-FRAME
    then
-   state INPUT? if
-      state INPUT-STREAM {: stream :}
-      stream STREAM-STARTED @ 0= if
-         state BOM
-         state CURSOR-POSITION @ 1+ stream STREAM-STARTED !
-      then
-      state INPUT-REBASE
-   then
-   state EVENT-RESET
-   state BOMLESS-DECLARATION
-   state CURSOR-PENDING @ PENDING-EMPTY-END PENDING-EQ if
-      state READ-EMPTY-END exit
-   then
-   state EOF? if state READ-EOF exit then
-   state PEEK $3C = if state READ-MARKUP else state READ-TEXT then ;
+   begin state READ-ITEM until ;
 
 : NEXT-STATE ( ^cursor -- kind )
    {: state :}
@@ -560,5 +653,8 @@ public
 
 : TEXT ( XML:reader ^VEC:vector<u8> -- XML:reader )
    DECODE-ARGS TEXT-STATE ;
+
+: HTML-VOIDS ( XML:reader -- XML:reader )
+   STATE true swap CURSOR-HTML-VOIDS ! ;
 
 ;package
