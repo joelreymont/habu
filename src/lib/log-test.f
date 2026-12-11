@@ -762,19 +762,20 @@ HB-TARGET-WINDOWS? [if]
 
 : MASK-LINES ( -- )
    [: SECRET-MASK ;] OPTION:SOME LOG:MASK!
-   LOG:ERROR s" t" LOG:LINE s" a secret b" LOG:TEXT+ LOG:;LINE
+   s" k=secret"
+   [: LOG:ERROR s" t" LOG:LINE s" a secret b" LOG:TEXT+ LOG:;LINE ;] LOG:WITH
    LOG:ERROR s" t" LOG:LINE S\" {\"k\":\"secret\"}" LOG:JSON+ LOG:;LINE
    OPTION:NONE LOG:MASK!
    LOG:ERROR s" t" LOG:LINE s" a secret b" LOG:TEXT+ LOG:;LINE ;
 
 
-: MASKED-REST$ ( -- str )  S\"  error t: a {s} b\n" ;
+: MASKED-REST$ ( -- str )  S\"  error t: a {s} b k={s}\n" ;
 : MASKED-JSON-REST$ ( -- str )  S\"  error t: {\"k\":\"{s}\"}\n" ;
 : UNMASKED-REST$ ( -- str )  S\"  error t: a secret b\n" ;
 
 
 : MASK-CASE ( -- )
-   s" a task's mask replaces its secrets in TEXT+ and JSON+ until cleared" T-LABEL
+   s" a task's mask replaces its secrets in TEXT+, JSON+ and contexts until cleared" T-LABEL
    [: MASK-LINES ;] CAPTURED
    FILE$ {: at:str :}
    at STR:LEN DATE:TIME-LEN 3 * MASKED-REST$ STR:LEN +
@@ -897,6 +898,48 @@ HB-TARGET-WINDOWS? [if]
    CHILD-ERR$ LOUD-REST$ LINE-OK TO-INFO-OK ;
 
 
+: CTX-LINE ( str -- )
+   {: s:str :}
+   LOG:WARN s" t" LOG:LINE s LOG:TEXT+ LOG:;LINE ;
+
+
+: INNER-WITH ( -- )
+   s" in" CTX-LINE
+   E-LOG-CODE throw ;
+
+
+\ The inner WITH's throw restores the outer context alone.
+: OUTER-WITH ( -- )
+   s" mid" CTX-LINE
+   [: S\" body=a\n" [: INNER-WITH ;] LOG:WITH ;] catch CODE-A !
+   s" back" CTX-LINE ;
+
+
+: WITH-LINES ( -- )
+   s" before" CTX-LINE
+   s" job=7" [: OUTER-WITH ;] LOG:WITH
+   s" after" CTX-LINE ;
+
+
+: BEFORE-REST$ ( -- str )  S\"  warn t: before\n" ;
+: MID-REST$ ( -- str )  S\"  warn t: mid job=7\n" ;
+: IN-REST$ ( -- str )  S\"  warn t: in job=7 body=a\\x0a\n" ;
+: BACK-REST$ ( -- str )  S\"  warn t: back job=7\n" ;
+: AFTER-REST$ ( -- str )  S\"  warn t: after\n" ;
+
+
+: WITH-CASE ( -- )
+   s" lines inside nested WITHs end with their contexts until xt ends or throws" T-LABEL
+   -1 CODE-A !
+   [: WITH-LINES ;] CAPTURED
+   FILE$ {: at:str :}
+   at STR:LEN DATE:TIME-LEN 5 * BEFORE-REST$ STR:LEN + MID-REST$ STR:LEN +
+   IN-REST$ STR:LEN + BACK-REST$ STR:LEN + AFTER-REST$ STR:LEN + T=
+   at BEFORE-REST$ LINE-OK MID-REST$ LINE-OK IN-REST$ LINE-OK
+   BACK-REST$ LINE-OK AFTER-REST$ LINE-OK STR:LEN 0 T=
+   CODE-A @ E-LOG-CODE T= ;
+
+
 : THRESHOLD-CASES ( -- )
    CHILD-MAKE
    UNSET-CASE EMPTY-CASE DEBUG-CASE WARN-CASE LOUD-CASE ;
@@ -927,6 +970,7 @@ HB-TARGET-WINDOWS? [if]
    KEPT-CASE
    MASK-CASE
    MASK-THROW-CASE
+   WITH-CASE
    THRESHOLD-CASES
    BIG-B @ VEC:DELETE
    FILE-B @ VEC:DELETE ;

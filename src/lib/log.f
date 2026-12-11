@@ -30,6 +30,13 @@
 \ abandons the open line, and its own TEXT+ and JSON+ run the mask again. A
 \ stated throw in the mask, even one it catches, ends the bytes of the
 \ REASON:TEXT$ that CODE+ is writing.
+\ WITH runs xt with a context, a text its caller keeps until xt ends: each line
+\ the calling task closes with ;LINE while xt runs ends with a space and the
+\ context, as TEXT+ writes it. A WITH inside another appends both, outer first.
+\ xt's end, or its throw, rethrown, restores the contexts held before WITH. A
+\ context whose allocation is rejected loses each line closed while xt runs,
+\ which ;LINE replaces with NOTICE. NOTICE and the warn line for a bad
+\ HABU_LOG_LEVEL carry no context.
 \ A line fd 2 takes only in part is cut: a lone LF ends it, at once or before
 \ the next line, which is lost while fd 2 rejects that LF.
 \ A log call never throws for LOG's own failure: a line fd 2 rejects is lost,
@@ -39,9 +46,11 @@
 \ STORAGE CLASS. TASK-LOCAL: the line, a per-task vector kept across lines and
 \ released once a line grows it past START-CAP; MASK, the task's mask;
 \ SCRATCH, the vector the mask writes, kept and released as the line's is;
-\ ARMED, set once this run has run REGISTER; PHASE, whether a line is closed,
-\ open or lost. A line logged from a TASK:AT-EXIT cleanup releases its vectors
-\ too: the release LINE registers then runs in the same ending.
+\ CTX, the task's contexts, innermost last, kept until the task ends; DROPPED,
+\ how many running WITHs hold no context; ARMED, set once this run has run
+\ REGISTER; PHASE, whether a line is closed, open or lost. A line logged, or a
+\ WITH run, from a TASK:AT-EXIT cleanup releases its vectors too: the release
+\ LINE or WITH registers then runs in the same ending.
 \ PROCESS-WIDE: LOCK, held for each line's write, which keeps this process's
 \ lines whole (another process writing the same fd can still split a line
 \ longer than PIPE_BUF); NOTICE, written under it; TAIL, whether fd 2's last
@@ -92,6 +101,9 @@ TASK:+USER MASK option<[ str ^VEC:vector<u8> -- ]>
 \ None until a masked text makes it, while the mask writes it, and once it is
 \ released.
 TASK:+USER SCRATCH nullable<VEC:vector<u8>>
+\ None until a WITH makes it, and again once it is released.
+TASK:+USER CTX nullable<VEC:vector<str>>
+TASK:+USER DROPPED n
 TASK:+USER ARMED n
 TASK:+USER PHASE n
 TASK:FACILITY LOCK
@@ -120,9 +132,10 @@ TYPED-VARIABLE THRESHOLD n SCRATCH-ONLY
 \   CLOSED   opens: OPENED     CLOSED                    nothing           nothing: CLOSED   -
 \   OPENED   abandons: OPENED  abandons: CLOSED          appends           writes: CLOSED    LOST
 \   LOST     abandons: OPENED  abandons: CLOSED          nothing           NOTICE: CLOSED    LOST
-\ LINE leaves LOST when the buffer's block is rejected; ;LINE leaves CLOSED
-\ also when its write throws. An abandoned line is never written. The buffer's
-\ release leaves CLOSED.
+\ LINE leaves LOST when the buffer's block is rejected; ;LINE writes NOTICE
+\ for an OPENED line while DROPPED is not 0, and leaves CLOSED also when its
+\ write throws. An abandoned line is never written. The buffer's release
+\ leaves CLOSED.
 0 constant CLOSED
 1 constant OPENED
 2 constant LOST
@@ -136,7 +149,7 @@ NOTICE-TEXT$ STR:DATA NOTICE DATE:TIME-LEN +
 NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 
-: VEC-FREE ( ^nullable<VEC:vector<u8>> -- )
+: VEC-FREE ( ^nullable<VEC:vector<t>> -- )
    {: at:^ :}
    at @  NULLABLE:NONE at !
    MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH ;
@@ -146,7 +159,8 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    0 ARMED !
    CLOSED PHASE !
    BUF VEC-FREE
-   SCRATCH VEC-FREE ;
+   SCRATCH VEC-FREE
+   CTX VEC-FREE ;
 
 
 \ A task's buffer is released at its exit; the main task has no exit chain, and
@@ -399,6 +413,45 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    [: mask s add MASKED-IN ;] catch MAP-REJECTED ;
 
 
+\ The task's contexts, made at a WITH's first push.
+: CTX-VEC ( -- ^VEC:vector<str> )
+   CTX @ MATCH nullable
+      none OF ENDOF
+      some OF exit ENDOF
+   ;MATCH
+   HEAP:ALLOCATOR 0 [type] str VEC:NEW {: v:^ :}
+   v NULLABLE:SOME CTX !
+   v ;
+
+
+: CTX-COUNT ( -- n )
+   CTX @ MATCH nullable
+      none OF 0 ENDOF
+      some OF VEC:COUNT ENDOF
+   ;MATCH ;
+
+
+\ Pushes the context; false, with DROPPED counting it, when its allocation is
+\ rejected.
+: HELD? ( str -- bool )
+   {: s:str :}
+   [: ARM  s CTX-VEC VEC:PUSH ! ;] catch {: code:n :}
+   code 0= if true exit then
+   code E-MEM-MAP <> if code throw then
+   1 DROPPED +!
+   false ;
+
+
+\ Back to the n contexts held before a WITH.
+: RESTORE ( n bool -- )
+   {: n:n held:bool :}
+   held 0= if -1 DROPPED +! exit then
+   CTX @ MATCH nullable
+      none OF ENDOF
+      some OF n VEC:RESIZE ENDOF
+   ;MATCH ;
+
+
 \ The text appended by add, through the task's mask when one is set.
 : MASKED+ ( str [ str -- ] -- )
    {: s:str add :}
@@ -429,6 +482,13 @@ public
 : INT+ ( n -- )  FMT:INT$ TEXT+ ;
 
 
+: WITH ( str [ -- ] -- )
+   {: s:str run :}
+   CTX-COUNT {: n:n :}
+   s HELD? {: held:bool :}
+   run [: n held RESTORE ;] finally ;
+
+
 \ A code, its declared name and the given text, else its declared text:
 \ `-9701 MODEL:E-KEY: the provider rejected the key`, the number alone when
 \ unnamed. The text may be one REASON:KEEP kept, logged after later throws.
@@ -453,6 +513,18 @@ private
    [: OPEN  OPENED PHASE ! ;] catch MAP-REJECTED
    s"  " PLAIN+  level LEVEL$ PLAIN+  s"  " PLAIN+
    tag PLAIN+  s" : " PLAIN+ ;
+
+
+\ Each context, outer first, on an open line; a context not held loses it.
+: CONTEXTS+ ( -- )
+   PHASE @ OPENED <> if exit then
+   DROPPED @ 0<> if LOST PHASE ! exit then
+   CTX @ MATCH nullable
+      none OF ENDOF
+      some OF {: v:^ :}
+         v VEC:COUNT 0 ?do s"  " PLAIN+  v i VEC:AT @ TEXT+ loop
+      ENDOF
+   ;MATCH ;
 
 
 \ The setting's count of levels written; UNREAD for a bad one.
@@ -499,6 +571,6 @@ public
 
 
 : ;LINE ( -- )
-   [: FINISH ;] [: CLOSED PHASE !  SHED ;] finally ;
+   [: CONTEXTS+  FINISH ;] [: CLOSED PHASE !  SHED ;] finally ;
 
 ;package
