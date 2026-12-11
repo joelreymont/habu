@@ -1584,10 +1584,11 @@ private
    v s"  AND " +SQL plan v d x +APPLY-BARE v s"  = " +SQL
    v d +OPEN-CALL plan v x BINDING-SHAPE @ y +NATIVE-OF v s" )" +SQL ;
 
-\ The term in column k of the data block's row.
+\ The term in column k of the data block's row, whose list cells the
+\ parser made as consecutive nodes in column order.
 : ROW-CELL ( ^syntax n n -- n )
    {: state row:n k:n :}
-   row k 0 ?do state swap NODE-B@ loop state swap NODE-A@ ;
+   state row k + NODE-A@ ;
 
 \ Whether q holds of each term but UNDEF in column k of the data block's
 \ rows.

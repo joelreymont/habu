@@ -616,15 +616,19 @@ FILL-ROW-BREAK
    state ROW-BREAK? 0= if state s" )" s" remove it" REJECT then ;
 
 \ The values of a row in ( ) from its first, as many as width: rejected
-\ past them as FULL-ROW says or at a ) before them.
+\ past them as FULL-ROW says or at a ) before them. The row's width list
+\ cells are made before its values, so cell k is node k past the first.
 : ROW-VALUES ( ^syntax n -- n )
    {: state width:n :}
-   0 0 begin state [char] ) IS? 0= while
-      dup width = if state FULL-ROW then
-      1+ swap  state ROW-VALUE state swap rot CONS  swap
+   width 0<> if state N-LIST ADD-NODE else 0 then {: row:n :}
+   width 1 ?do state row i + 1- state N-LIST ADD-NODE NODE-B! loop
+   row width + {: end:n :}
+   row begin state [char] ) IS? 0= while
+      dup end = if state FULL-ROW then
+      {: cell:n :} state cell state ROW-VALUE NODE-A! cell 1+
    repeat
-   width < if state ROW-WIDTH then
-   state NEXT-TOKEN  state swap REVERSE ;
+   end < if state ROW-WIDTH then
+   state NEXT-TOKEN  row ;
 
 \ One value when the flag holds, else width values in ( ); the quotation
 \ tests whether the current token may follow the block.
