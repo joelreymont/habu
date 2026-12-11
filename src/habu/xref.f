@@ -379,6 +379,8 @@ public
 
 : MARK-COPY ( ^n -- ) DNAME-COPY FLAG-SET ;
 
+: MARK-UNITS ( ^n -- ) DNAME-UNITS FLAG-SET ;
+
 : SEALED? ( ^n -- bool ) XREF-FLAGS DNAME-SEALED and 0= 0= ;
 
 private

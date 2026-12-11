@@ -1198,6 +1198,10 @@ SUITE ndict-binding
    test/ndict-binding.f
 ;SUITE
 
+SUITE ndict-units
+   test/ndict-units.f
+;SUITE
+
 SUITE engine-span-end
    test/engine-span-end.f
 ;SUITE

@@ -106,6 +106,9 @@ CREATED-BODY-ABI:DNAME-ALLOC constant DNAME-ALLOC
 $0001000000000000 constant DNAME-CELL
 \ DNAME-COPY (bit 49): a copy word, whose encoded steps follow its code.
 $0002000000000000 constant DNAME-COPY
+\ DNAME-UNITS (bit 52): code of more than one unit, a definition's and its
+\ quotations' or clauses', whose unit starts follow it.
+$0010000000000000 constant DNAME-UNITS
 \ DNAME-BUFFER (bit 46): a DYNAMIC-BUFFER word; its body's first data address is its buffer's head.
 $0000400000000000 constant DNAME-BUFFER
 \ DNAME-SEALED (bit 45): set on a package's namespace record by seal-package,

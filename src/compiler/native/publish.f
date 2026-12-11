@@ -113,6 +113,46 @@ create TRAILER TRAILER-BYTES allot
    s  idx fn TRAILED  CODE-WINDOW
    idx XREF-REC XREF:MARK-COPY ;
 
+\ ---- the units trailer ---------------------------------------------------------
+\ Units past an emission's first are passed as a string of u32 offsets from its
+\ start, empty for an emission of one unit.
+DYNAMIC-BUFFER OFFS-BUF u8
+DYNAMIC-BUFFER UNIT-BUF u8
+
+\ A `does>` clause's companion record k shares its definer's units trailer.
+: COMPANION-UNITS ( str n -- ) {: offs:str k:n :}
+   offs STR:LEN 0= if exit then
+   k XREF-REC XREF:MARK-UNITS ;
+
+public
+\ NEMIT's sealed functions past the first, as such a string, which holds until
+\ the next NEMIT-UNITS.
+: NEMIT-UNITS ( -- str )
+   NEMIT:FUNCTIONS 1 - 0 max {: k:n :}
+   k 1 + 4 * OFFS-BUF-RESERVE
+   k 0 ?do  i 1 + NEMIT:FUNCTION-OFFSET@  i 4 * OFFS-BUF LE:U32!  loop
+   0 OFFS-BUF k 4 * >str ;
+private
+
+\ The code bytes a units trailer for offsets offs takes.
+: UNITS-BYTES ( str -- n ) {: offs:str :}
+   offs STR:LEN 0= if 0 exit then
+   offs STR:LEN 4 + CODE-SPACE:SLOTS ;
+
+\ Record idx's units trailer for offs, at CP, the code slot past its code at fn
+\ and any other trailer.
+: UNITS-TRAILER ( n n str -- ) {: idx:n fn:n offs:str :}
+   offs STR:LEN 0= if exit then
+   cp@ {: u:n :}
+   offs STR:LEN 4 / {: k:n :}
+   k 1 + 4 * UNIT-BUF-RESERVE
+   k 0 UNIT-BUF LE:U32!
+   k 0 ?do
+      u  fn offs STR:DATA i 4 * + LE:U32@ +  -  i 1 + 4 * UNIT-BUF LE:U32!
+   loop
+   0 UNIT-BUF k 1 + 4 * >str u CODE-WINDOW
+   idx XREF-REC XREF:MARK-UNITS ;
+
 : COMMIT-DEFER ( n n n n -- ) {: idx:n fn:n size:n cell:n :}
    fn size PLACE
    idx fn cell DEFER-TRAILER ;
@@ -171,11 +211,12 @@ create TRAILER TRAILER-BYTES allot
    XREF-REC XREF-NAME$ STR:LEN
    DOES-CLAUSE:SUFFIX$ STR:LEN + CODE-SPACE:SLOTS ;
 
-\ The definer's `does>` rejected a clause with no record left.
-: DOES-PROVE ( n -- n n n n ) {: fun:n :}
+\ The definer's `does>` rejected a clause with no record left. offs are the
+\ emission's units past its first.
+: DOES-PROVE ( n str -- n n n n ) {: fun:n offs:str :}
    PENDING-PROVE {: idx:n fn:n size:n :}
    idx DOES-NAME-PAD {: pad:n :}
-   size CODE-SPACE:SLOTS pad + CODE-ROOM
+   size CODE-SPACE:SLOTS pad + offs UNITS-BYTES + CODE-ROOM
    fun NEMIT:FUNCTION-OFFSET@ {: off:n :}
    off 0 <= if E-NPUB-OFFSET throw then
    idx fn size off ;
@@ -184,9 +225,11 @@ create TRAILER TRAILER-BYTES allot
 \ word's steps, whole instructions; an empty s is none.
 : PUBLISH-CODE ( str -- ) {: s:str :}
    PENDING-PROVE {: idx:n fn:n size:n :}
-   size s STR:LEN TRAILED-SIZE CODE-ROOM
+   NEMIT-UNITS {: offs:str :}
+   size s STR:LEN TRAILED-SIZE offs UNITS-BYTES + CODE-ROOM
    fn NSHADOW:SOURCE-FUNS
    idx fn size 0 s COMMIT-OWNED
+   idx fn offs UNITS-TRAILER
    idx NSHADOW:PUBLISH
    idx APPEND-PENDING ;
 
@@ -207,9 +250,11 @@ public
 
 : PUBLISH-PENDING-DEFER ( n -- ) {: cell:n :}
    PENDING-PROVE {: idx:n fn:n size:n :}
-   size TRAILER-BYTES TRAILED-SIZE CODE-ROOM
+   NEMIT-UNITS {: offs:str :}
+   size TRAILER-BYTES TRAILED-SIZE offs UNITS-BYTES + CODE-ROOM
    fn NSHADOW:SOURCE-FUNS
    idx fn size cell s" " COMMIT-OWNED
+   idx fn offs UNITS-TRAILER
    idx NSHADOW:PUBLISH
    idx APPEND-PENDING
    REC-WIDE-PUBLISH ;
@@ -218,11 +263,14 @@ public
    PUBLISH-CODE  REC-WIDE-PUBLISH ;
 
 : PUBLISH-PENDING-DOES ( n -- ) {: fun:n :}
-   fun DOES-PROVE {: idx:n fn:n size:n off:n :}
+   NEMIT-UNITS {: offs:str :}
+   fun offs DOES-PROVE {: idx:n fn:n size:n off:n :}
    fn NSHADOW:SOURCE-FUNS
    idx fn size 0 s" " COMMIT-OWNED
+   idx fn offs UNITS-TRAILER
    idx NSHADOW:PUBLISH
    fn off + size off - does-record
+   offs idx 1+ COMPANION-UNITS
    idx APPEND-PENDING
    DOES--FRAME-INPUT:PUBLISH DOES-FRAME:MOVE
    REC-WIDE-PUBLISH
@@ -246,7 +294,7 @@ private
    HOST-X64? if drop true else 3 and 0= then ;
 
 \ Place a prepared body after the pending record's checks; `pad` is room the
-\ caller writes past the body.
+\ caller writes past the body, its units trailer's included.
 : IMPORT-CODE ( str n -- n n ) {: code:str pad:n :}
    code STR:LEN {: size:n :}
    PENDING-IDX {: idx:n :}
@@ -264,10 +312,12 @@ public
 
 \ A prepared definition reuses the interpreter's pending record, whose name and
 \ wordlist the source definition wrote. All references are prepared before
-\ this call.
-: IMPORT-PENDING ( str bool -- n )
-   {: code:str wide:bool :}
-   code 0 IMPORT-CODE drop {: idx:n :}
+\ this call. Each import takes the body's units past its first as offs, as
+\ NEMIT-UNITS states them, and lays their trailer as a fresh publication does.
+: IMPORT-PENDING ( str bool str -- n )
+   {: code:str wide:bool offs:str :}
+   code offs UNITS-BYTES IMPORT-CODE {: idx:n fn:n :}
+   idx fn offs UNITS-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;
@@ -276,32 +326,36 @@ public
 \ body and publishes as the next record, as PUBLISH-PENDING-DOES lays it out.
 \ The checker slice installed beside it carries the clause's checker facts.
 \ PART-FRESH? links a part only when its records fit, so the clause has its record.
-: IMPORT-PENDING-DOES ( str bool n -- n )
-   {: code:str wide:bool off:n :}
+: IMPORT-PENDING-DOES ( str bool n str -- n )
+   {: code:str wide:bool off:n offs:str :}
    off 0 <= off code STR:LEN >= or off IMPORT-ALIGNED? 0= or
    if E-NPUB-RELOC throw then
    PENDING-IDX {: idx:n :}
-   code idx DOES-NAME-PAD IMPORT-CODE {: at:n fn:n :}
+   code idx DOES-NAME-PAD offs UNITS-BYTES + IMPORT-CODE {: at:n fn:n :}
+   at fn offs UNITS-TRAILER
    fn off + code STR:LEN off - does-record
+   offs at 1+ COMPANION-UNITS
    at APPEND-PENDING
    wide IMPORT-MARKS
    at 1+ APPEND-PENDING
    at ;
 
 \ The trailer follows the host's aligned code slot, as for a fresh defer.
-: IMPORT-PENDING-DEFER ( str bool n -- n )
-   {: code:str wide:bool cell:n :}
-   code TRAILER-BYTES IMPORT-CODE {: idx:n fn:n :}
+: IMPORT-PENDING-DEFER ( str bool n str -- n )
+   {: code:str wide:bool cell:n offs:str :}
+   code TRAILER-BYTES offs UNITS-BYTES + IMPORT-CODE {: idx:n fn:n :}
    idx fn cell DEFER-TRAILER
+   idx fn offs UNITS-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;
 
 \ The steps' trailer follows the host's code slot, as for a fresh copy word.
-: IMPORT-PENDING-COPY ( str bool str -- n )
-   {: code:str wide:bool s:str :}
-   code s STR:LEN IMPORT-CODE {: idx:n fn:n :}
+: IMPORT-PENDING-COPY ( str bool str str -- n )
+   {: code:str wide:bool s:str offs:str :}
+   code s STR:LEN CODE-SPACE:SLOTS offs UNITS-BYTES + IMPORT-CODE {: idx:n fn:n :}
    idx fn s STEPS-TRAILER
+   idx fn offs UNITS-TRAILER
    idx APPEND-PENDING
    wide IMPORT-MARKS
    idx ;

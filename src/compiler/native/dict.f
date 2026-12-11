@@ -379,6 +379,29 @@ public
 
 : COPY-STEPS ( ^n -- str ) COPY-TRAILER TRAILER-STEPS ;
 
+\ ---- and where a record's units start ------------------------------------------
+\ A DNAME-UNITS record's code, with its defer or copy trailer if it has one, is
+\ followed at the next code slot U by a u32 k, its units past the first, then k
+\ u32 distances back from U to each one's start, in code order. A `does>`
+\ definer and its clause's companion end at the same U and share the trailer.
+\ UNITS-AT answers U, 0 for a record with one unit.
+: UNITS-AT ( ^n -- n ) {: rec:^ :}
+   rec XREF-FLAGS DNAME-UNITS and 0= if 0 exit then
+   rec XREF-START  rec XREF-LEN +
+   rec TRAILER-CELL 0<> if 2 cells + then
+   rec XREF-FLAGS DNAME-COPY and 0<> if rec COPY-TRAILER STR:LEN + then
+   CODE-SPACE:SLOTS ;
+
+private
+: U32-AT ( n -- n ) >TRAILER-CELL BYTE-VIEW LE:U32@ ;
+public
+
+\ The count of units after the first whose starts trailer U holds.
+: UNITS-MORE ( n -- n ) U32-AT ;
+
+\ Where unit j + 1 starts, j from 0, by trailer U.
+: UNIT-START ( n n -- n ) {: u:n j:n :}  u  u 4 + j 4 * + U32-AT - ;
+
 \ A step is its code, then its value. An operation's code, from 1 and below
 \ STEP-OPEN, has none. STEP-LIT, STEP-BIND (BIND-VALUE), STEP-LOCAL, a local's
 \ number in bind order from 0, and STEP-OPEN (OPEN-VALUE) take a signed

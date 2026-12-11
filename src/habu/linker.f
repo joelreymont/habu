@@ -4638,11 +4638,13 @@ variable LINK-OWNER                  \ the record that emission makes, -1 for no
 
 
 \ The saved flags into record idx's cell, which keeps its own name length and EXT:
-\ RECORD+ saves the flags without them.
+\ RECORD+ saves the flags without them. It keeps its own DNAME-UNITS too, which
+\ the import set with the units trailer it laid.
 : SET-FLAGS ( n n -- )
    {: saved:n idx:n :}
    idx REC-FLAGS {: at:^ :}
-   at @  DNAME-LEN-MASK DNAME-EXT or  and  saved or  at ! ;
+   at @  DNAME-LEN-MASK DNAME-EXT or DNAME-UNITS or  and
+   saved DNAME-UNITS invert and  or  at ! ;
 
 
 \ The wordlist a role names (WORDLIST+); roles 3 and 4 are then the package's reference (file,
@@ -4826,6 +4828,7 @@ EXPORT TFAM:TFAM-N@
    h LINK-EM !
    EDGES-N @ {: em-start:n :}
    h NEMIT-FILL {: patch:n :}
+   NPUB:NEMIT-UNITS {: offs:str :}
    FILE-EM @ h +  em-start EM-EDGES!
    EDGES-N @ {: start:n :}
    does if j NSHADOW:TAKE-HOST-DOES else NSHADOW:TAKE-HOST then
@@ -4841,14 +4844,14 @@ EXPORT TFAM:TFAM-N@
    h EM-OFFS @ {: at:n :}
    at OBJ@ {: s:n :}
    does if
-      copy s >str false hoff NPUB:IMPORT-PENDING-DOES
+      copy s >str false hoff offs NPUB:IMPORT-PENDING-DOES
    else
       tag 5 <> if
-         copy s >str false  tag x y z w RESOLVE  NPUB:IMPORT-PENDING-DEFER
+         copy s >str false  tag x y z w RESOLVE  offs NPUB:IMPORT-PENDING-DEFER
       else steps STR:LEN 0<> if
-         copy s >str false  refs steps RESOLVED-STEPS  NPUB:IMPORT-PENDING-COPY
+         copy s >str false  refs steps RESOLVED-STEPS  offs NPUB:IMPORT-PENDING-COPY
       else
-         copy s >str false NPUB:IMPORT-PENDING
+         copy s >str false offs NPUB:IMPORT-PENDING
       then then
    then drop
    INTERPRETER:DEF-RESET

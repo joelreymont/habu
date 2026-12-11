@@ -309,6 +309,20 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
    rec XREF-LEN ;
 
 
+\ Build record r's flags, DNAME-UNITS as its target emission has more than one
+\ unit, whose trailer the band lays.
+: BUILD-FLAGS ( n -- n )
+   {: r:n :}
+   r XREF-REC {: rec:^ :}
+   rec XREF-FLAGS DNAME-UNITS invert and {: f:n :}
+   rec XREF-START {: a:n :}
+   a 0= if f exit then
+   a NATIVE:KERNEL-PRIM 0 >= if f exit then
+   a LINK-REC {: s:n :}
+   s 0< if f exit then
+   s NSHADOW:EMISSION@ NSHADOW:FUNCTIONS 1 > if f DNAME-UNITS or exit then
+   f ;
+
 \ Build record r's entry at the target's link address.
 : ENTRY-ADDRESS ( n -- n )
    {: r:n :}
@@ -356,7 +370,7 @@ DYNAMIC-BUFFER PRIM-FACTS-AT n
       entry 0<> if entry at CODE-CELL, else 0 NATIVE:U64, then
       r BUILD-LEN NATIVE:U64,
    then
-   rec XREF-FLAGS NATIVE:U64,
+   wid XREF:PACKAGE-WL? if rec XREF-FLAGS else r BUILD-FLAGS then NATIVE:U64,
    rec XREF-EXT? if
       NATIVE:TEXT-VA  r FIRST-REC @ - NAME-AT @ +  at 24 + CODE-CELL,
    else

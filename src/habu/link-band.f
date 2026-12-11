@@ -37,6 +37,11 @@ DYNAMIC-BUFFER STEPPED n
 \ A copy word's steps trailer, its addresses mapped (MAPPED-STEPS).
 DYNAMIC-BUFFER STEPS-OUT u8
 
+\ Emission e's units past its first, whose trailer follows its code and other
+\ trailer, 0 for none (LAYOUT); the trailer's bytes (PLACE-UNITS).
+DYNAMIC-BUFFER UNITS-K n
+DYNAMIC-BUFFER UNITS-OUT u8
+
 \ The band's first byte, where the kernel ends, and the byte after its last (LAYOUT).
 variable BAND-AT
 variable BAND-END
@@ -504,16 +509,21 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
       REC-NEXT @
    repeat ;
 
+\ The first target code slot at or past offset n: the running image's reader
+\ rounds the address, and TEXT-VA is a page.
+: SLOT-UP ( n -- n ) NATIVE:X64? if 15 + -16 and exit then  3 + -4 and ;
+
 \ Each placed emission from NATIVE:SIZE on, in emission order, a defer's or a
-\ copy word's with room for its trailer when the output keeps a dictionary,
-\ the only reader of either.
+\ copy word's with room for its trailer, and one of more than one unit with
+\ room for its units trailer, when the output keeps a dictionary, the only
+\ reader of each.
 : LAYOUT ( bool -- )
    {: dict:bool :}
    NSHADOW:EMISSIONS OFFSETS-RESERVE  NSHADOW:EMISSIONS TRAILERS-RESERVE
-   NSHADOW:EMISSIONS STEPPED-RESERVE
+   NSHADOW:EMISSIONS STEPPED-RESERVE  NSHADOW:EMISSIONS UNITS-K-RESERVE
    NATIVE:SIZE  dup BAND-AT !
    NSHADOW:EMISSIONS 0 ?do
-      0 i TRAILERS !  -1 i STEPPED !
+      0 i TRAILERS !  -1 i STEPPED !  0 i UNITS-K !
       i PLACED @ 0= if
          -1 i OFFSETS !
       else
@@ -524,6 +534,9 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
          dict if i EM-STEPS else -1 then {: r:n :}
          r i STEPPED !
          r 0 >= if r XREF-REC NDICT:COPY-TRAILER STR:LEN + then
+         dict if i NSHADOW:FUNCTIONS 1 - 0 max else 0 then {: k:n :}
+         k i UNITS-K !
+         k 0<> if SLOT-UP  k 1 + 4 * + then
       then
    loop
    BAND-END ! ;
@@ -606,8 +619,28 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    {: rec:^ data :}
    rec NDICT:COPY-TRAILER data MAPPED-STEPS NATIVE:BYTES, ;
 
+\ Emission e's units trailer, at the first code slot past what PLACE-ONE laid:
+\ the count past the first, then each one's distance back from the trailer.
+: PLACE-UNITS ( n -- )
+   {: e:n :}
+   e UNITS-K @ {: k:n :}
+   k 0= if exit then
+   NATIVE:SIZE {: at:n :}
+   at SLOT-UP {: u:n :}
+   u at - {: pad:n :}
+   pad k 1 + 4 * + {: len:n :}
+   len UNITS-OUT-RESERVE
+   pad 0 ?do 0 >U8 i UNITS-OUT c! loop
+   k  pad UNITS-OUT LE:U32!
+   k 0 ?do
+      u  e OFFSET@ e i 1 + NSHADOW:FUNCTION-OFFSET@ +  -
+      pad i 1 + 4 * + UNITS-OUT LE:U32!
+   loop
+   0 UNITS-OUT len >str NATIVE:BYTES, ;
+
 \ Emission e's code, then a defer's trailer, DEFER-MAGIC and its dispatch cell
-\ through data, or a copy word's, its host record's steps (PLACE-STEPS).
+\ through data, or a copy word's, its host record's steps (PLACE-STEPS), then
+\ its units trailer.
 : PLACE-ONE ( n [ n -- n ] -- )
    {: e:n data :}
    e NSHADOW:SIZE NATIVE:SPACE {: dst:^ :}
@@ -617,7 +650,8 @@ NOTES TYPED-BUFFER NOTE-ENTRY n
    e TRAILERS @ {: cell:n :}
    cell 0<> if DEFER-MAGIC NATIVE:U64,  cell data execute NATIVE:U64, then
    e STEPPED @ {: r:n :}
-   r 0 >= if r XREF-REC data PLACE-STEPS then ;
+   r 0 >= if r XREF-REC data PLACE-STEPS then
+   e PLACE-UNITS ;
 
 
 \ Each placed emission at the offset LAYOUT gave it, its data addresses
