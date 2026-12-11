@@ -214,6 +214,7 @@ require src/lib/map-core.f
 require src/lib/sort.f
 require src/lib/sparql/lex.f
 require src/lib/sparql/iri.f
+require src/lib/sparql/write.f
 
 package SPARQL
 
@@ -378,6 +379,7 @@ STRUCTURE store OPAQUE DERIVE addr
    FIELD runs ^VEC:vector<n>
    FIELD calls ^VEC:vector<rows-call>  \ each `rows` F that is one, once
    FIELD heads ^VEC:vector<str>  \ each FROM item the statement writes once at its head, once
+   FIELD names bool  \ whether WRITES-NAME? holds of a SQL text of the description
 ;STRUCTURE
 
 private
@@ -949,6 +951,7 @@ ENUM host-text column function type item ;ENUM
 : NAME$ ( JSON:reader ^reading str str host-text -- JSON:reader str )
    {: rd:^ what:str fix:str kind:host-text :}
    REQUIRE-STRING rd SAVED$ {: name:str :}
+   name WRITES-NAME? if true rd READING-STORE @ STORE-NAMES ! then
    name ZERO? if JSON:READ-PLACE ZERO-REJECT then
    name STR:LEN 0= if JSON:READ-PLACE what fix JSON:REJECT-PLACE then
    kind MATCH host-text

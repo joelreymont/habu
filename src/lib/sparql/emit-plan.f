@@ -593,6 +593,12 @@ STRUCTURE walk DERIVE addr
    FIELD w ^cte  \ nameW
    FIELD shared bool  \ its CTEs are the statement's
    FIELD graph str  \ a shared walk's active graph
+   \ A rest walk's: its seed's variable, and whether its seeds are r's
+   \ alone, unfiltered by the node test.
+   FIELD var n
+   FIELD noded bool
+   FIELD digest n  \ a rest walk's nameR's digest, names aside; 0 until asked
+   FIELD key n  \ a shared walk's digest, equal for walks that share
 ;STRUCTURE
 
 \ A level is a group or marks a MINUS's group, an EXISTS's (semi where written
@@ -1020,8 +1026,13 @@ STRUCTURE plan DERIVE addr
    FIELD sets ^VEC:vector<node-set>  \ the node CTEs written, one per graph
    FIELD tests ^VEC:vector<node-test>  \ built, one per graph and key kind
    \ The shared walks written, none equal to another: a walk read several
-   \ times, or on each outer row of a subquery, is computed once.
+   \ times, or on each outer row of a subquery, is computed once. Their
+   \ index by key, none while a scan costs less, and the renaming that pairs
+   \ a rest walk's columns with one written before, none until two rests
+   \ compare.
    FIELD walks ^VEC:vector<^walk>
+   FIELD walk-index nullable<VEC:vector<u32>>
+   FIELD renaming nullable<renaming>
    \ The merged bindings of maybe binding pairs; a frame's close drops those
    \ made in it, since a cut rel's address may be reused.
    FIELD merges ^VEC:vector<merged>

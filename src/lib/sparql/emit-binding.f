@@ -208,16 +208,8 @@ private
 : ALIAS-AT ( ^plan n -- str )
    {: plan k:n :} plan TREE s" t" k FMT:INT$ JOIN$ ;
 
-\ K of an alias `tK`, -1 for any other text and for over 18 digits, which no
-\ alias has and which may wrap.
-: ALIAS-NUMBER ( str -- n )
-   {: alias:str :}
-   alias STR:LEN 2 < alias STR:LEN 19 > or if -1 exit then
-   alias STR:DATA c@ [char] t <> if -1 exit then
-   0 alias STR:LEN 1 ?do
-      alias i BYTE-AT [char] 0 - dup 10 u< 0= if 2drop -1 unloop exit then
-      swap 10 * +
-   loop ;
+\ K of an alias `tK`, -1 for any other text.
+: ALIAS-NUMBER ( str -- n ) [char] t LETTER-NUMBER ;
 
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 

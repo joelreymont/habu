@@ -49,10 +49,12 @@
 require src/lib/sparql/store.f
 require src/lib/sparql/syntax.f
 require src/lib/vector.f
+require src/lib/hashmap.f
 require src/lib/sparql/iri.f
 require src/lib/sparql/pattern.f
 require src/lib/sparql/expression.f
 require src/lib/sparql/statement.f
+require src/lib/sparql/write.f
 require src/lib/sparql/region.f
 require src/lib/sort.f
 require src/lib/sparql/emit-plan.f
@@ -385,21 +387,48 @@ private
    plan PLAN-LEAVES @ {: leaves:^ :} ts plan PLAN-LEAVES !
    plan alias cols RELABEL leaves plan PLAN-LEAVES ! ;
 
-\ r's solutions, less the bindings unread once the walk item folds, become
-\ CTE nameR, which r then reads; answers the region holding r's columns.
-: REST ( ^plan ^item ^walk ^relation ^region -- ^region )
-   {: plan it:^ w:^ r:^ held:^ :}
-   plan it r DROP-BEFORE
-   plan r SUBSELECT {: t:^ cols:^ :}
-   plan w s" r" WALK-CTE-NAME {: n:str :}
-   plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN t +CTE {: c:^ :}
-   c w WALK-R !
+\ The plan's renaming, made at the first ask by the statement's allocator,
+\ as it outlives a region.
+: RENAMING-OF ( ^plan -- ^renaming )
+   {: plan :}
+   plan PLAN-RENAMING @ MATCH nullable
+      none OF
+         plan PLAN-STATEMENT @ TEXTS-AL @ NEW-RENAMING
+         dup NULLABLE:SOME plan PLAN-RENAMING !
+      ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ Each binding's variable K becomes the one the renaming pairs vK with at
+\ place s, 0 a's or 1 b's.
+: RENAME-VARS ( ^renaming n ^VEC:vector<binding> -- )
+   {: rn:^ s:n cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR {: v:^ :}
+      rn s v @ 2 * 1+ PAIRED 2 / v !
+   loop ;
+
+\ r's solutions, derived table t, become CTE nameR, else e's nameR, whose
+\ columns the plan's renaming pairs with r's; r then reads it. Answers
+\ r's columns' region.
+: REST ( ^plan ^walk ^relation ^region ^rel nullable<walk> -- ^region )
+   {: plan w:^ r:^ held:^ t:^ e :}
+   r RELATION-BINDINGS @ {: cols:^ :}
+   e NULLABLE:SOME? 0= if
+      plan w s" r" WALK-CTE-NAME {: n:str :}
+      plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN t +CTE w WALK-R !
+   then
+   w WALK-R @ {: c:^ :}
    plan OWN-REGION {: next:^ :}
    \ r's new WHERE and relabelled bindings outlive the walk's region.
    plan AL {: al:^ :} r RELATION-WHERE @ CLAUSE-AL @ plan PLAN-AL !
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan plan TEXTS c NAME-REL from +AS {: alias:str :}
+   \ A column of e's nameR is named by e's variable.
+   e NULLABLE:SOME? {: shared:bool :}
+   shared if plan RENAMING-OF 1 cols RENAME-VARS then
    plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
+   shared if plan RENAMING-OF 0 cols RENAME-VARS then
    \ nameR's text and the relabel read r's column rels out of held.
    held NULL-PTR <> if held END-REGION then
    al plan PLAN-AL !
@@ -957,14 +986,14 @@ STRUCTURE term-list DERIVE addr
       then
    loop false ;
 
-\ Appends to out the values r binds the seed to; for `*` and `?`, unless
-\ NODE? holds, only the graph's nodes: a seed answers itself at length zero.
-: REST-SEEDS ( ^plan ^VEC:vector<item> n n ^walk ^relation ^rel -- )
-   {: plan items:^ at:n to:n w:^ r:^ out:^ :}
-   plan w WALK-SEED @ VAR {: var:n :}
+\ Appends to out the values r binds the seed to; unless they are r's alone,
+\ only the graph's nodes: a seed answers itself at length zero.
+: REST-SEEDS ( ^plan ^walk ^relation ^rel -- )
+   {: plan w:^ r:^ out:^ :}
+   w WALK-VAR @ {: var:n :}
    plan r RELATION-BINDINGS @ var SHAPE-OF w WALK-KIND !
    w WALK-R @ {: c:^ :} c CTE-NAME @ {: n:str :}
-   w PLUS? plan items var at to NODE? or if
+   w WALK-NODED @ if
       plan out n r RELATION-BINDINGS @ var +VAR-COLUMN
       out s"  AS k FROM " +TEXT out c +CTE-NAME exit
    then
@@ -982,15 +1011,15 @@ STRUCTURE term-list DERIVE addr
       some OF {: c:^ :} v s" k FROM " +SQL v c +CTE-NAME ENDOF
    ;MATCH ;
 
-\ Adds to the walk's CTEs nameS, the distinct seeds k of the walk at index at
-\ in items, of a run ending before index to; for `+`, only where nameW joins it.
-: SEEDS ( ^plan ^VEC:vector<item> n n ^walk ^relation -- )
-   {: plan items:^ at:n to:n w:^ r:^ :}
+\ Adds to the walk's CTEs nameS, the distinct seeds k of the walk; for `+`,
+\ only where nameW joins it.
+: SEEDS ( ^plan ^walk ^relation -- )
+   {: plan w:^ r:^ :}
    w PLUS? plan w PAIR-SEEDED? and if w WALK-START @ w WALK-KIND ! exit then
    w PLUS? plan w GIVEN-START? and if plan w GIVEN-KIND drop exit then
    plan TEXTS s" (SELECT DISTINCT " TEXT-REL {: body:^ :}
    plan w WALK-SEED @ GIVEN? if plan w body GIVEN-SEEDS
-   else w WALK-REST @ if plan items at to w r body REST-SEEDS
+   else w WALK-REST @ if plan w r body REST-SEEDS
    else plan w body NODE-SEEDS then then
    body s" )" +TEXT
    plan w s" s" WALK-CTE-NAME {: n:str :}
@@ -1308,13 +1337,6 @@ STRUCTURE term-list DERIVE addr
    then
    plan v PARENS cols ;
 
-\ Whether the walk's CTEs read no outer binding, so the statement's WITH
-\ holds them once: no nameR, and a seed the substitution does not give.
-: SHAREABLE? ( ^plan ^walk -- bool )
-   {: plan w:^ :}
-   w WALK-REST @ if false exit then
-   plan w WALK-SEED @ OUTER-ALWAYS NULLABLE:SOME? 0= ;
-
 \ Whether paths a and b are one path: one operator over equal operands, or
 \ one term, which the query holds once.
 : SAME-PATH? ( ^syntax n n -- bool )
@@ -1329,33 +1351,92 @@ STRUCTURE term-list DERIVE addr
    state state a NODE-A@ state b NODE-A@ RECURSE 0= if false exit then
    state state a NODE-B@ state b NODE-B@ RECURSE ;
 
-\ Whether shared walks a and b write one nameP, nameS and nameW, names
-\ aside: one walk from one seed, a constant or none, in one graph.
-: SAME-WALK? ( ^plan ^walk ^walk -- bool )
-   {: plan a:^ b:^ :}
+\ A bound over the keys of the names tK and vK the plan has written.
+: KEY-CAP ( ^plan -- n )
+   {: plan :} plan PLAN-SERIAL @ plan PLAN-VARIABLES @ VEC:COUNT max 1+ 2 * ;
+
+\ The walk's digest, of t, its nameR's text, taken at the first ask.
+: DIGEST-OF ( ^plan ^walk ^rel -- n )
+   {: plan w:^ t:^ :}
+   w WALK-DIGEST @ {: d:n :} d 0<> if d exit then
+   plan PLAN-CURSORS @ t NAMELESS-DIGEST dup w WALK-DIGEST ! ;
+
+\ Whether rest walk b's nameR, of text t, is a's but for names, the
+\ renaming taking a's seed's column to b's, in a store that writes no name
+\ the renaming would take.
+: ONE-REST? ( ^plan ^walk ^walk ^rel -- bool )
+   {: plan a:^ b:^ t:^ :}
+   plan PLAN-STORE @ STORE-NAMES @ if false exit then
+   plan a a WALK-R @ CTE-BODY @ DIGEST-OF plan b t DIGEST-OF <>
+   if false exit then
+   plan RENAMING-OF {: rn:^ :}
+   plan PLAN-CURSORS @ rn plan KEY-CAP a WALK-R @ CTE-BODY @ t RENAMED=
+   0= if false exit then
+   rn 0 a WALK-VAR @ 2 * 1+ PAIRED b WALK-VAR @ 2 * 1+ = ;
+
+\ Whether shared walks a and b write one nameR, nameP, nameS and nameW,
+\ names aside: one key, and one walk from one constant, rest or none, in
+\ one graph; t is b's rest.
+: SAME-WALK? ( ^plan ^walk ^walk ^rel -- bool )
+   {: plan a:^ b:^ t:^ :}
+   a WALK-KEY @ b WALK-KEY @ <> if false exit then
    plan TREE {: state :}
    a WALK-OP @ b WALK-OP @ <> if false exit then
    a WALK-INVERSE @ b WALK-INVERSE @ xor if false exit then
+   a WALK-REST @ b WALK-REST @ xor if false exit then
+   a WALK-NODED @ b WALK-NODED @ xor if false exit then
    a WALK-GRAPH @ b WALK-GRAPH @ STR:= 0= if false exit then
    a WALK-SEED @ {: x:n :} b WALK-SEED @ {: y:n :}
    x y = state x VARIABLE? state y VARIABLE? and or 0= if false exit then
-   state a WALK-OPERAND @ b WALK-OPERAND @ SAME-PATH? ;
+   state a WALK-OPERAND @ b WALK-OPERAND @ SAME-PATH? 0= if false exit then
+   a WALK-REST @ 0= if true exit then
+   plan a b t ONE-REST? ;
 
-\ Whether the shared walk is equal to one written before; if so, it takes
-\ that one's CTEs and the forms its answer reads.
-: SHARE ( ^plan ^walk -- bool )
-   {: plan w:^ :}
+\ h with n taken in.
+: KEY-MIX ( n n -- n ) xor HM:HASH64 ;
+
+\ h with path p taken in as SAME-PATH? compares it: its operators and
+\ lists in order, and each other node, which the query holds once.
+: PATH-KEY ( ^syntax n n -- n )
+   {: state h:n p:n :}
+   p 0= if h exit then
+   state p NODE-K {: k:n :}
+   k N-PATH = k N-LIST = or 0= if h p KEY-MIX exit then
+   h k KEY-MIX k N-PATH = if state p NODE-OP@ KEY-MIX then
+   state swap state p NODE-A@ RECURSE
+   state swap state p NODE-B@ RECURSE ;
+
+\ A digest of what SAME-WALK? compares of the shared walk but its rest's
+\ text, and of that rest's k columns.
+: WALK-KEY-OF ( ^plan ^walk n -- n )
+   {: plan w:^ k:n :}
+   plan TREE {: state :}
+   w WALK-OP @ 3 lshift
+   w WALK-INVERSE @ if 1 or then
+   w WALK-REST @ if 2 or then
+   w WALK-NODED @ if 4 or then
+   HM:HASH64 k KEY-MIX
+   w WALK-SEED @ {: x:n :} state x VARIABLE? if -1 else x then KEY-MIX
+   w WALK-GRAPH @ FNV
+   state swap w WALK-OPERAND @ PATH-KEY ;
+
+\ The walk written before that the shared walk equals, whose CTEs and
+\ answer's forms it takes, else none; t, of k columns, would be its nameR,
+\ whose columns the plan's renaming then pairs with that walk's.
+: SHARE ( ^plan ^walk ^rel n -- nullable<walk> )
+   {: plan w:^ t:^ k:n :}
    plan PLAN-GRAPH @ w WALK-GRAPH !
+   plan w k WALK-KEY-OF w WALK-KEY !
    plan PLAN-WALKS @ {: ws:^ :}
-   ws VEC:COUNT 0 ?do
-      ws i VEC:AT @ {: e:^ :}
-      plan e w SAME-WALK? if
-         w PLUS? 0= if e WALK-S @ w WALK-S ! then
-         e WALK-W @ w WALK-W ! e WALK-KIND @ w WALK-KIND !
-         e WALK-START @ w WALK-START ! e WALK-END @ w WALK-END !
-         true unloop exit
-      then
-   loop false ;
+   plan PLAN-WALK-INDEX @ ws VEC:COUNT w WALK-KEY @
+   [: ws swap 1- VEC:AT @ plan swap w t SAME-WALK? ;] FIND-ENTRY {: at:n :}
+   at 0= if NULLABLE:NONE exit then
+   ws at 1- VEC:AT @ {: e:^ :}
+   w PLUS? 0= if e WALK-S @ w WALK-S ! then
+   w WALK-REST @ if e WALK-R @ w WALK-R ! then
+   e WALK-W @ w WALK-W ! e WALK-KIND @ w WALK-KIND !
+   e WALK-START @ w WALK-START ! e WALK-END @ w WALK-END !
+   e NULLABLE:SOME ;
 
 \ A copy of the walk in the plan's allocator, which SHARE reads after a
 \ region the walk is in ends.
@@ -1363,6 +1444,20 @@ STRUCTURE term-list DERIVE addr
    {: plan w:^ :}
    plan AL [type] walk ALLOC:NEW {: c:^ :}
    w BYTE-VIEW c BYTE-VIEW [type] walk width>n BYTE-COPY c ;
+
+\ Past 8 walks an index costs least, measured at 4 to 48 of them: within
+\ 2 in 10,000 of the fewest instructions and at the least peak at each.
+8 constant WALK-SCAN-MOST
+
+\ Lists a copy of the shared walk among those SHARE finds.
+: KEEP-WALK ( ^plan ^walk -- )
+   {: plan w:^ :}
+   plan PLAN-WALKS @ {: ws:^ :}
+   plan [: plan w KEPT-WALK ws VEC:PUSH ! ;] IN-STATEMENT
+   ws VEC:COUNT WALK-SCAN-MOST > if
+      plan PLAN-WALK-INDEX plan PLAN-STATEMENT @ TEXTS-AL @ ws VEC:COUNT
+      w WALK-KEY @ [: ws swap 1- VEC:AT @ WALK-KEY @ ;] INDEX-NEWEST
+   then ;
 
 \ r's column rels, which only r holds, copied out of held into the
 \ leaves, and held ended.
@@ -1375,23 +1470,23 @@ STRUCTURE term-list DERIVE addr
       v b BINDING-SQL @ +REL v b BINDING-SQL !
    loop held END-REGION ;
 
-\ Whether node n names a variable the substitution binds, or calls something
-\ volatile while an enclosing row is tested.
-: MENTIONS-OUTER? ( ^plan n -- bool )
+\ Whether node n may answer apart where its text is read twice: it calls
+\ something volatile or names a variable the substitution binds.
+: VARIES? ( ^plan n -- bool )
    {: plan n:n :}
-   plan PLAN-ROW @ STR:LEN 0<> plan TREE n VOLATILE? and if true exit then
+   plan TREE n VOLATILE? if true exit then
    plan n [: plan plan PLAN-OUTER @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY? ;
 
 \ Whether a FILTER of group g, or of a group or GRAPH in it, that the fold
-\ applied MENTIONS-OUTER?; GROUP-FILTERS holds those still pending.
-: FILTERS-OUTER? ( ^plan n -- bool )
+\ applied VARIES?; GROUP-FILTERS holds those still pending.
+: FILTERS-VARY? ( ^plan n -- bool )
    {: plan g:n :}
    plan TREE {: state :}
    state g NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: node:n :}
       state node NODE-K {: k:n :}
       k N-FILTER = if
-         plan GROUP-FILTERS node NUMBER-LISTED? 0= plan node MENTIONS-OUTER? and
+         plan GROUP-FILTERS node NUMBER-LISTED? 0= plan node VARIES? and
       else k N-GROUP = if plan node RECURSE
       else k N-GRAPH = if plan state node NODE-B@ RECURSE
       else false then then then
@@ -1399,17 +1494,32 @@ STRUCTURE term-list DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
-\ Whether the group's relation may read an enclosing row: an item folded into
-\ it or a FILTER applied to it MENTIONS-OUTER?.
-: HELD-OUTER? ( ^plan ^VEC:vector<item> -- bool )
+\ Whether an item folded into the group's relation or a FILTER applied to
+\ it VARIES?.
+: HELD-VARIES? ( ^plan ^VEC:vector<item> -- bool )
    {: plan items:^ :}
    items VEC:COUNT 0 ?do
       items i VEC:AT {: x:^ :}
       x ITEM-FOLDED @ if
-         plan x ITEM-NODE @ MENTIONS-OUTER? if true unloop exit then
+         plan x ITEM-NODE @ VARIES? if true unloop exit then
       then
    loop
-   plan plan TOP-LEVEL LEVEL-NODE @ FILTERS-OUTER? ;
+   plan plan TOP-LEVEL LEVEL-NODE @ FILTERS-VARY? ;
+
+\ Whether the walk's CTEs answer alike wherever read, so the statement's
+\ WITH holds them once: of a rest walk, HELD-VARIES? fails of items; else
+\ the substitution gives no seed.
+: SHAREABLE? ( ^plan ^walk ^VEC:vector<item> -- bool )
+   {: plan w:^ items:^ :}
+   w WALK-REST @ if plan items HELD-VARIES? 0= exit then
+   plan w WALK-SEED @ OUTER-ALWAYS NULLABLE:SOME? 0= ;
+
+\ Notes the rest walk's seed variable and whether its seeds are r's alone:
+\ for `+`, or where NODE? holds of item at, of a run ending before to.
+: REST-SEED ( ^plan ^VEC:vector<item> n n ^walk -- )
+   {: plan items:^ at:n to:n w:^ :}
+   plan w WALK-SEED @ VAR {: var:n :} var w WALK-VAR !
+   w PLUS? plan items var at to NODE? or w WALK-NODED ! ;
 
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables it settles.
@@ -1418,32 +1528,29 @@ STRUCTURE term-list DERIVE addr
    items at VEC:AT {: it:^ :}
    plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
    \ A meet records r's columns in r's WHERE, which outlasts held.
-   w WALK-REST @ if plan r plan GROUP-FILTERS +EARLY-FILTERS
+   w WALK-REST @ if
+      plan r plan GROUP-FILTERS +EARLY-FILTERS
+      plan it r DROP-BEFORE plan items at to w REST-SEED
    else plan r held KEEP-COLUMNS then
    \ The group's FILTERs compile in its graph, the walk in its item's.
    plan PLAN-GRAPH @ {: outer:str :} it ITEM-GRAPH @ plan PLAN-GRAPH !
-   plan w SHAREABLE? w WALK-SHARED !
-   \ A rest walk's CTEs read the outer row only through nameR, r's text.
-   \ Those the statement's WITH holds a lateral scans whole for each row.
-   w WALK-SHARED @ if false
-   else w WALK-REST @ if plan items HELD-OUTER? else true then then
-   dup 0= if true r RELATION-WHOLE! then
-   if plan PLAN-HOME @ else plan PLAN-CTES @ then w WALK-CTES !
-   w WALK-SHARED @ if plan w SHARE else false then 0= if
-      plan NEXT-ALIAS w WALK-NAME !
-      \ The WITH is written after the regions around the walk end.
-      plan TEXTS {: was:^ :} plan PLAN-STATEMENT @ plan PLAN-TEXTS !
-      plan w STEPS
-      plan w PAIRS-CTE
-      w WALK-REST @ if plan it w r held REST else NULL-PTR then
-      plan items at to w r SEEDS
-      plan w WRITE-STEPS
-      plan w WALK-CTE
-      was plan PLAN-TEXTS !
-      w WALK-SHARED @ if
-         plan [: plan w KEPT-WALK plan PLAN-WALKS @ VEC:PUSH ! ;] IN-STATEMENT
-      then
+   plan w items SHAREABLE? w WALK-SHARED !
+   \ The statement's WITH holds a shared walk's CTEs, which a lateral scans
+   \ whole for each row.
+   w WALK-SHARED @ if true r RELATION-WHOLE! plan PLAN-CTES @
+   else plan PLAN-HOME @ then w WALK-CTES !
+   \ The WITH is written after the regions around the walk end.
+   plan TEXTS {: was:^ :} plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   w WALK-REST @ if plan r SUBSELECT VEC:COUNT else NULL-PTR 0 then
+   {: body:^ cols:n :}
+   w WALK-SHARED @ if plan w body cols SHARE else NULLABLE:NONE then {: e :}
+   e NULLABLE:SOME? 0= {: own:bool :}
+   own if plan NEXT-ALIAS w WALK-NAME ! plan w STEPS plan w PAIRS-CTE then
+   w WALK-REST @ if plan w r held body e REST
    else NULL-PTR then {: next:^ :}
+   own if plan w r SEEDS plan w WRITE-STEPS plan w WALK-CTE then
+   was plan PLAN-TEXTS !
+   own w WALK-SHARED @ and if plan w KEEP-WALK then
    outer plan PLAN-GRAPH !
    plan w ANSWER {: t:^ cols:^ :}
    plan t cols SUBSTITUTED {: a:^ :}

@@ -777,6 +777,30 @@ package SPARQL
    s\" \"type\": \"numeric(10,2)[]\"" arena ST-SHAPE arena READ-STORE
    STORE-SHAPES @ 0 VEC:AT SHAPE-TYPE @ s" numeric(10,2)[]" T$= ;
 
+\ Whether WRITES-NAME? holds of a SQL text of a description whose one source
+\ reads `from`, its `s` from column col and its `p` the IRI, each a JSON string.
+: ST-NAMES? ( str str str ^ARENA:arena -- bool )
+   {: from:str col:str iri:str arena :}
+   arena ST-NEW {: out:^ :}
+   out s\" {\"bytes\": 1, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\"}}, " ST-PART
+   out s\" \"sources\": [{\"from\": " ST-PART  out from ST-PART
+   out s\" , \"graph\": null, \"s\": {\"col\": " ST-PART  out col ST-PART
+   out s\" , \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": " ST-PART
+   out iri ST-PART
+   out s\" }}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ST-PART
+   out ST-TEXT arena READ-STORE STORE-NAMES @ ;
+
+: TEST-WRITES-NAMES ( ^ARENA:arena -- ) {: arena :}
+   s" a store notes a SQL text that writes a name of the plan's form" T-LABEL
+   s\" \"f.t1\"" s\" \"s\"" s\" \"urn:p\"" arena ST-NAMES? TTRUE
+   s\" \"f\"" s\" \"\\\"t1\\\"\"" s\" \"urn:p\"" arena ST-NAMES? TTRUE
+   s" a store notes no quoted literal, other name or IRI" T-LABEL
+   s\" \"f('t1')\"" s\" \"s\"" s\" \"urn:p\"" arena ST-NAMES? TFALSE
+   s\" \"f\"" s\" \"t01\"" s\" \"urn:p\"" arena ST-NAMES? TFALSE
+   s\" \"f\"" s\" \"s\"" s\" \"urn:v1\"" arena ST-NAMES? TFALSE
+   s" a store notes a SQL text that ends inside quotes" T-LABEL
+   s\" \"f\"" s\" \"\\\"a'b\\\"\"" s\" \"urn:p\"" arena ST-NAMES? TTRUE ;
+
 \ The head of record k's origin.
 : ST-HEAD ( ^store n -- n ) {: store:^ k:n :}
    store STORE-SOURCES @ k VEC:AT SOURCE-ORIGIN @ ORIGIN-HEAD @ ;
@@ -1301,6 +1325,7 @@ package SPARQL
    [: TEST-HOST-UNCLOSED ;] ARENA:WITH
    [: TEST-HOST-HIDDEN ;] ARENA:WITH
    [: TEST-HOST-FORMS ;] ARENA:WITH
+   [: TEST-WRITES-NAMES ;] ARENA:WITH
    [: TEST-HEADS ;] ARENA:WITH
    [: TEST-TERM-REJECTS ;] ARENA:WITH
    [: TEST-ESCAPED-TERMS ;] ARENA:WITH

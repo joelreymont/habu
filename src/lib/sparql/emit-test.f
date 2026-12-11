@@ -3367,6 +3367,55 @@ private
    graphed VEC:BYTES al PAIR-SQL
    s" WHERE EXISTS (SELECT 1 FROM t.facts AS " STR:COUNT-SUB 1 T= ;
 
+\ A store whose urn:p:1 and urn:p:2 read tables f.t1 and f.t6, named as
+\ the plan names aliases, and urn:seed reads t.facts.
+: ALIAS-NAMED-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.t1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.t6\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ A store whose urn:p:K reads table f.pK, K 1 to 3, and urn:seed reads
+\ t.facts.
+: TABLES-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.p1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.p2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.p3\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+
+\ Checks that u writes k each of nameR, nameS and nameW.
+: WALK-SETS ( str n -- ) {: u:str k:n :}
+   u s" r AS (SELECT " STR:COUNT-SUB k T=
+   u s" s AS (SELECT DISTINCT " STR:COUNT-SUB k T=
+   u s" w AS (SELECT " STR:COUNT-SUB k T= ;
+
+\ Walks seeded from the solutions so far write one nameR, nameS and nameW
+\ where their rests are one, and two where the rests or walks differ.
+: TEST-SHARED-REST ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
+   s" walks with one rest share their CTEs" T-LABEL
+   s" SELECT * WHERE { { ?s <urn:p:1> <urn:c> . ?s <urn:seed>+ ?o } UNION { ?t <urn:p:1> <urn:c> . ?t <urn:seed>+ ?u } }"
+   src al PAIR-SQL
+   s" WITH RECURSIVE t2r AS (SELECT t1.s AS v0 FROM t.facts AS t1 WHERE t1.o = t.id($1) AND t1.s IS NOT NULL),t2s AS (SELECT DISTINCT t2r.v0 AS k FROM t2r),t2w AS (SELECT s.k AS k,p.b AS e FROM t2s AS s JOIN (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t2w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t3.s AS a,t3.o AS b FROM t.facts AS t3 WHERE t3.s IS NOT NULL AND t3.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p),t9 AS MATERIALIZED (SELECT t4.v0 AS v0, t5.v1 AS v1, t.id(NULL::jsonb) AS v4, t.id(NULL::jsonb) AS v5 FROM t2r AS t4 CROSS JOIN (SELECT k AS v0,e AS v1 FROM t2w) AS t5 WHERE t4.v0 = t5.v0 UNION ALL SELECT t.id(NULL::jsonb), t.id(NULL::jsonb), t7.v0, t8.v5 FROM t2r AS t7 CROSS JOIN (SELECT k AS v4,e AS v5 FROM t2w) AS t8 WHERE t7.v0 = t8.v4) SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(60+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($3,t.term(t11.v0),$4,t.term(t11.v1),$5,t.term(t11.v4),$6,t.term(t11.v5)))::text AS b FROM (SELECT t10.v0 AS v0, t10.v1 AS v1, t10.v4 AS v4, t10.v5 AS v5 FROM t9 AS t10) AS t11 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" walks whose rests differ by a constant write their own CTEs" T-LABEL
+   s" SELECT * WHERE { { ?s <urn:p:1> <urn:c> . ?s <urn:seed>+ ?o } UNION { ?t <urn:p:1> <urn:d> . ?t <urn:seed>+ ?u } }"
+   src al PAIR-SQL 2 WALK-SETS
+   s" walks whose rests hold gated copies, one but for names, share their CTEs" T-LABEL
+   s" SELECT * WHERE { { ?x <urn:p> ?m OPTIONAL { ?x <urn:q> ?a } OPTIONAL { ?a <urn:q> ?z } ?x <urn:p>+ ?o } UNION { ?y <urn:p> ?n OPTIONAL { ?y <urn:q> ?b } OPTIONAL { ?b <urn:q> ?w } ?y <urn:p>+ ?u } }"
+   SLOTS-STORE al PAIR-SQL {: gated:str :}
+   gated s" (WITH t" STR:COUNT-SUB 1 T=  gated 1 WALK-SETS
+   s" walks whose rests read tables named as aliases write their own CTEs" T-LABEL
+   s" SELECT * WHERE { { ?s <urn:p:1> ?x . ?s <urn:seed>+ ?o } UNION { ?t <urn:p:2> ?y . ?t <urn:seed>+ ?u } }"
+   ALIAS-NAMED-STORE al PAIR-SQL 2 WALK-SETS
+   s" walks whose rests read the statement's CTEs apart write their own CTEs" T-LABEL
+   s" SELECT * WHERE { { { { ?s <urn:p:1> ?x } UNION { ?s <urn:p:2> ?x } } ?s <urn:seed>+ ?o } UNION { { { ?t <urn:p:1> ?y } UNION { ?t <urn:p:3> ?y } } ?t <urn:seed>+ ?u } }"
+   TABLES-STORE al PAIR-SQL 2 WALK-SETS
+   s" walks whose rests bind a volatile call write their own CTEs" T-LABEL
+   s" SELECT * WHERE { { ?s <urn:p:1> ?x . BIND(STRUUID() AS ?r) ?s <urn:seed>+ ?o } UNION { ?t <urn:p:1> ?y . BIND(STRUUID() AS ?r) ?t <urn:seed>+ ?u } }"
+   src al PAIR-SQL 2 WALK-SETS
+   s" walks seeded from a rest's subject and its object write their own CTEs" T-LABEL
+   s" SELECT * WHERE { { ?s <urn:p:1> ?x . ?s <urn:seed>+ ?o } UNION { ?t <urn:p:1> ?y . ?y <urn:seed>+ ?u } }"
+   src al PAIR-SQL 2 WALK-SETS
+   s" star walks of one rest whose seeds only one tests as nodes write their own CTEs" T-LABEL
+   s" SELECT ?s ?k ?o ?t ?y ?u WHERE { { ?s <urn:p:1> ?x . BIND(?x AS ?k) ?k <urn:seed>* ?o } UNION { ?t <urn:p:1> ?y . ?y <urn:seed>* ?u } }"
+   src al PAIR-SQL 2 WALK-SETS ;
+
 \ The query on IN-ROW-STORE reads k.fact_rows where ok once, as t1, its key
 \ match once.
 : ONE-WIDE-ROW ( str ^ALLOC:allocator -- )
@@ -3994,6 +4043,11 @@ private
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z FILTER(?z = ?o) } }"
    src al PAIR-SQL
    s" WITH RECURSIVE t3r AS (SELECT t2.o AS v3 FROM t.facts AS t2 WHERE t2.s IS NOT NULL AND t2.o IS NOT NULL),t3s AS (SELECT DISTINCT t3r.v3 AS k FROM t3r),t3w AS (SELECT s.k AS k,p.b AS e FROM t3s AS s JOIN (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t7.v0),$3,t.term(t7.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM t3r AS t5 CROSS JOIN (SELECT k AS v3,e AS v4 FROM t3w) AS t6 WHERE t5.v3 = t6.v3 AND (t6.v4 = t1.o)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" a rest walk in an EXISTS whose rest calls something volatile writes its WITH in the EXISTS" T-LABEL
+   s\" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . BIND(STRUUID() AS ?r) ?n <urn:p:1>+ ?z FILTER(?z = ?o && ?r != \q\q) } }"
+   src al PAIR-SQL
+   s" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t10.v0),$4,t.term(t10.v1)))::text AS b FROM (SELECT t2.v0 AS v0, t2.v1 AS v1 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE t1.s IS NOT NULL AND t1.o IS NOT NULL OFFSET 0) AS t2 WHERE EXISTS (WITH RECURSIVE t6r AS (SELECT t5.v3 AS v3, t5.v4 AS v4 FROM (WITH t4 AS MATERIALIZED (SELECT t3.o AS v3, sparql.struuid() AS v4 FROM t.facts AS t3 WHERE num_nulls(t2.*)>=0 AND t3.s IS NOT NULL AND t3.o IS NOT NULL) SELECT * FROM t4) AS t5),t6s AS (SELECT DISTINCT t6r.v3 AS k FROM t6r),t6w AS (SELECT s.k AS k,p.b AS e FROM t6s AS s JOIN (SELECT t7.s AS a,t7.o AS b FROM t.facts AS t7 WHERE t7.s IS NOT NULL AND t7.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t6w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t7.s AS a,t7.o AS b FROM t.facts AS t7 WHERE t7.s IS NOT NULL AND t7.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT 1 FROM t6r AS t8 CROSS JOIN (SELECT k AS v3,e AS v5 FROM t6w) AS t9 WHERE t8.v3 = t9.v3 AND (t9.v5 = t2.v1) AND (NOT sparql.equal(t8.v4,$1)))) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a rest walk whose rest meets an outer binding writes its WITH in the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z . ?o <urn:p:2> ?z } }"
@@ -10366,6 +10420,7 @@ private
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-STAR-WALK ;] ARENA:WITH
    [: TEST-BRANCH-WALK ;] ARENA:WITH [: TEST-WALK-SEEDS ;] ARENA:WITH
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH
+   [: TEST-SHARED-REST ;] ARENA:WITH
    [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
    [: TEST-FETCH ;] ARENA:WITH
