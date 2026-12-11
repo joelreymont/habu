@@ -144,6 +144,7 @@ require src/lib/sparql/segs.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/emit.f
 require src/lib/sparql/store.f
+require src/lib/sparql/write.f
 require src/lib/sparql/emit-candidate.f
 require src/lib/sparql/emit-parameter.f
 require src/lib/sparql/emit-expression.f
@@ -3056,6 +3057,290 @@ private
    out VEC:BYTES
    s\" 2:17: expected at most 512 patterns, sources they match and variables, found `?f`; split the query, or state predicates so that fewer sources match\n2 | SELECT DISTINCT ?f ?o WHERE {\n                    ^"
    T$= ;
+
+\ A store of n shapes dK, each holding datatype urn:dt:K: urn:p:1's object
+\ is a `cols` of one column of each, n parts; urn:seed's one column, of a
+\ text shape holding xsd:string where text, else of id.
+: SEEDED-STORE ( ^VEC:vector<u8> n bool -- str )
+   {: d:^ n:n text:bool :}
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", "
+   d VEC:APPEND  s\" \"out\": \"t.term\", \"holds\": \"uri\"}" d VEC:APPEND
+   n 0 ?do
+      i FMT:INT$ {: k:str :}
+      s\" , \"d" d VEC:APPEND  k d VEC:APPEND
+      s\" \": {\"in\": \"t.d\", \"out\": \"t.d_term\", \"holds\": "
+      d VEC:APPEND
+      s\" [\"urn:dt:" d VEC:APPEND  k d VEC:APPEND
+      s\" \"], \"type\": \"text\"}" d VEC:APPEND
+   loop
+   text if
+      s\" , \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": "
+      d VEC:APPEND
+      s\" [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}"
+      d VEC:APPEND
+   then
+   s\" }, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": "
+   d VEC:APPEND
+   s\" {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": "
+   d VEC:APPEND
+   s\" \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", " d VEC:APPEND
+   text if s\" \"shape\": \"str\"}}" else s\" \"shape\": \"id\"}}" then
+   d VEC:APPEND
+   s\" , {\"from\": \"t.f\", \"graph\": null, \"s\": " d VEC:APPEND
+   s\" {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": "
+   d VEC:APPEND
+   s\" \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"cols\": [" d VEC:APPEND
+   n 0 ?do
+      i FMT:INT$ {: k:str :}
+      i 0<> if s" , " d VEC:APPEND then
+      s\" {\"col\": \"o" d VEC:APPEND  k d VEC:APPEND
+      s\" \", \"shape\": \"d" d VEC:APPEND  k d VEC:APPEND  s\" \"}" d VEC:APPEND
+   loop  s" ]}}]}" d VEC:APPEND  d VEC:BYTES ;
+
+: PARTS-STORE ( ^VEC:vector<u8> n -- str ) false SEEDED-STORE ;
+
+\ Appends `<head>K<tail>` for each K below n.
+: +INDEXED ( n str str ^VEC:vector<u8> -- )
+   {: n:n head:str tail:str q:^ :}
+   n 0 ?do head q VEC:APPEND  i FMT:INT$ q VEC:APPEND  tail q VEC:APPEND loop ;
+
+\ Appends n objects `?oK` of urn:p:1 of ?s, then m `?mK` of urn:seed.
+: +STAR ( n n ^VEC:vector<u8> -- )
+   {: n:n m:n q:^ :}
+   n s"  ?s <urn:p:1> ?o" s"  ." q +INDEXED
+   m s"  ?s <urn:seed> ?m" s"  ." q +INDEXED ;
+
+\ SELECT * of +STAR's star.
+: STAR-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   q 0 VEC:RESIZE  s" SELECT * WHERE {" q VEC:APPEND
+   n m q +STAR  s"  }" q VEC:APPEND  q VEC:BYTES ;
+
+\ SELECT ?s of +STAR's star, a union of ?a or ?c, and a FILTER that reads
+\ every variable: each arm lists the star's CTE, then ?a and ?c.
+: ARM-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   q 0 VEC:RESIZE  s" SELECT ?s WHERE {" q VEC:APPEND  n m q +STAR
+   s"  { ?s <urn:p:1> ?a } UNION { ?s <urn:p:1> ?c }" q VEC:APPEND
+   s"  FILTER(COALESCE(?a, ?c" q VEC:APPEND
+   n s" , ?o" s" " q +INDEXED  m s" , ?m" s" " q +INDEXED
+   s" ) != <urn:z>) }" q VEC:APPEND  q VEC:BYTES ;
+
+\ PostgreSQL takes 1,664 entries in a SELECT list: a star whose widest list
+\ holds them compiles, and one more variable is rejected at SELECT.
+: TEST-WIDTH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
+   al 0 [type] u8 VEC:NEW 16 PARTS-STORE s" {}" arena SCOPED-READ
+   {: parts:^ :}
+   s" a star of 1,664 columns compiles" T-LABEL
+   \ ?s, 103 objects of 16 parts and 15 of one: 1 + 1,648 + 15.
+   103 15 q STAR-LINES parts out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES s" SELECT " STR:STARTS-WITH? TTRUE
+   s" a star of 1,665 columns is rejected at SELECT" T-LABEL
+   103 16 q STAR-LINES parts out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 1:1: expected at most 1,664 columns in one SQL list, found `SELECT`; bind fewer variables in one group, or split the query\n1 | SELECT * WHERE { ?s <urn:p:1> ?o0 . ?s <...\n    ^"
+   T$= ;
+
+\ A union's arm lists its CTE's columns, which its own bindings may not
+\ reach: an arm of a CTE of 1,662 columns and two of its own compiles, and
+\ one of 1,663 and two is rejected.
+: TEST-ARM-WIDTH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
+   al 0 [type] u8 VEC:NEW 16 PARTS-STORE s" {}" arena SCOPED-READ
+   {: parts:^ :}
+   s" an arm of 1,664 columns compiles" T-LABEL
+   \ ?s, 103 objects of 16 parts and 13 of one: 1 + 1,648 + 13, then 2.
+   103 13 q ARM-LINES parts out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES s" WITH " STR:STARTS-WITH? TTRUE
+   s" an arm of 1,665 columns is rejected" T-LABEL
+   103 14 q ARM-LINES parts out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES
+   s\" 1:2356: expected at most 1,664 columns in one SQL list, found `{`; bind fewer variables in one group, or split the query\n1 | ... <urn:seed> ?m12 . ?s <urn:seed> ?m13 . { ?s <urn:p:1> ?a } UNION { ?s <urn:p:1>...\n                                               ^"
+   T$= ;
+
+\ SELECT * of a sub-SELECT of +STAR's star sorted by STR(?m0), a key its
+\ list holds as a hidden entry.
+: SUB-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   q 0 VEC:RESIZE  s" SELECT * WHERE { { SELECT * WHERE {" q VEC:APPEND
+   n m q +STAR  s"  } ORDER BY STR(?m0) LIMIT 10 } }" q VEC:APPEND
+   q VEC:BYTES ;
+
+\ SELECT DISTINCT ?s, n ?oK and m ?mK of +STAR's star with one ?m more, sorted
+\ by that one: the window numbering the rows holds it as a hidden entry.
+: DISTINCT-ORDER-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   q 0 VEC:RESIZE  s" SELECT DISTINCT ?s" q VEC:APPEND
+   n s"  ?o" s" " q +INDEXED  m s"  ?m" s" " q +INDEXED
+   s"  WHERE {" q VEC:APPEND  n m 1+ q +STAR
+   s"  } ORDER BY ?m" q VEC:APPEND  m FMT:INT$ q VEC:APPEND  q VEC:BYTES ;
+
+\ Appends ` (GROUP_CONCAT(DISTINCT STR(?vK)) AS ?gvK)` for each K below n.
+: +FIRST-CALLS ( n str ^VEC:vector<u8> -- )
+   {: n:n v:str q:^ :}
+   n 0 ?do
+      i FMT:INT$ {: k:str :}
+      s"  (GROUP_CONCAT(DISTINCT STR(?" q VEC:APPEND  v q VEC:APPEND
+      k q VEC:APPEND  s" )) AS ?g" q VEC:APPEND  v q VEC:APPEND
+      k q VEC:APPEND  s" )" q VEC:APPEND
+   loop ;
+
+\ COUNT(*) of +STAR's star and the pattern, grouped by ?s, each ?oK and
+\ ?mK, then keys.
+: GROUP-LINES ( n n str str ^VEC:vector<u8> -- str )
+   {: n:n m:n pattern:str keys:str q:^ :}
+   q 0 VEC:RESIZE  s" SELECT (COUNT(*) AS ?c) WHERE {" q VEC:APPEND
+   n m q +STAR  pattern q VEC:APPEND  s"  } GROUP BY ?s" q VEC:APPEND
+   n s"  ?o" s" " q +INDEXED  m s"  ?m" s" " q +INDEXED
+   keys q VEC:APPEND  q VEC:BYTES ;
+
+\ GROUP-LINES by STR(?m0), a key no column writes.
+: GROUP-STR-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   n m s" " s"  (STR(?m0))" q GROUP-LINES ;
+
+\ GROUP-LINES by isIRI(?m0) and isIRI(?m1), tests the store decides alike:
+\ both keys write one text, which PostgreSQL adds as one hidden entry.
+: GROUP-DECIDED-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   n m s" " s"  (isIRI(?m0)) (isIRI(?m1))" q GROUP-LINES ;
+
+\ GROUP-LINES by ?k, bound to STR(?m0), and by STR(?m0): ?k's column
+\ writes that key in brackets, which PostgreSQL adds no entry for.
+: GROUP-BIND-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   n m s"  BIND(STR(?m0) AS ?k)" s"  ?k (STR(?m0))" q GROUP-LINES ;
+
+\ GROUP-LINES by UCASE(?k), ?k bound to STR(?m0), and by UCASE(STR(?m0)):
+\ keys alike but for inner brackets, which PostgreSQL adds one entry for.
+: GROUP-INNER-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   n m s"  BIND(STR(?m0) AS ?k)" s"  (UCASE(?k)) (UCASE(STR(?m0)))" q
+   GROUP-LINES ;
+
+\ SELECT * of a sub-SELECT of ?s, n ?oK and m ?mK of +STAR's star sorted by
+\ ?k, bound to STR(?m0), and by STR(?m0), which PostgreSQL hides as one.
+: SUB-INNER-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   q 0 VEC:RESIZE  s" SELECT * WHERE { { SELECT ?s" q VEC:APPEND
+   n s"  ?o" s" " q +INDEXED  m s"  ?m" s" " q +INDEXED
+   s"  WHERE {" q VEC:APPEND  n m q +STAR
+   s"  BIND(STR(?m0) AS ?k) } ORDER BY ?k STR(?m0) LIMIT 10 } }" q
+   VEC:APPEND  q VEC:BYTES ;
+
+\ GROUP-STR-LINES grouped by (STR(?m0) AS ?k) too, after the key STR(?m0)
+\ that ?k's column writes.
+: GROUP-ALIAS-LINES ( n n ^VEC:vector<u8> -- str )
+   {: n:n m:n q:^ :}
+   n m q GROUP-STR-LINES drop
+   s"  (STR(?m0) AS ?k)" q VEC:APPEND  q VEC:BYTES ;
+
+\ +FIRST-CALLS of +STAR's objects, where x with a SAMPLE of one more; each
+\ call's window partitions by sparql.normalize of its operand, a hidden entry.
+: FIRST-LINES ( n n bool ^VEC:vector<u8> -- str )
+   {: n:n m:n x:bool q:^ :}
+   q 0 VEC:RESIZE  s" SELECT" q VEC:APPEND
+   n s" o" q +FIRST-CALLS  m s" m" q +FIRST-CALLS
+   x if s"  (SAMPLE(?x) AS ?y)" q VEC:APPEND then
+   s"  WHERE {" q VEC:APPEND  n m q +STAR
+   x if s"  ?s <urn:seed> ?x ." q VEC:APPEND then
+   s"  }" q VEC:APPEND  q VEC:BYTES ;
+
+\ The query compiles on store sc, its statement written to out.
+: WIDTH-ACCEPTED ( str ^scoped ^VEC:vector<u8> -- )
+   {: query:str sc:^ out:^ :}
+   query sc out [: REJECTION-IN ;] ARENA:WITH
+   out VEC:BYTES s" SELECT " STR:STARTS-WITH? TTRUE ;
+
+\ The query is rejected on store sc with the text, written to out.
+: WIDTH-REJECTED ( str ^scoped ^VEC:vector<u8> str -- )
+   {: query:str sc:^ out:^ want:str :}
+   query sc out [: REJECTION-IN ;] ARENA:WITH  out VEC:BYTES want T$= ;
+
+\ PostgreSQL adds a hidden entry per sort, group or window key no entry or
+\ earlier key writes: a widest list of 1,664 so counted compiles, 1,665 not.
+: TEST-KEY-WIDTH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}  al 0 [type] u8 VEC:NEW {: out:^ :}
+   al 0 [type] u8 VEC:NEW 16 PARTS-STORE s" {}" arena SCOPED-READ
+   {: sc:^ :}
+   s" a sub-SELECT of 1,664 columns, its sort key one, compiles" T-LABEL
+   \ ?s, 103 objects of 16 parts, 14 of one, STR(?m0): 1 + 1,648 + 14 + 1.
+   103 14 q SUB-LINES sc out WIDTH-ACCEPTED
+   s" a sub-SELECT of 1,665 columns, its sort key one, is rejected" T-LABEL
+   103 15 q SUB-LINES sc out
+   s\" 1:20: expected at most 1,664 columns in one SQL list, found `SELECT`; bind fewer variables in one group, or split the query\n1 | SELECT * WHERE { { SELECT * WHERE { ?s <urn:p:1> ?o0 . ?s <...\n                       ^" WIDTH-REJECTED
+   s" a DISTINCT of 1,664 columns, its sort key one, compiles" T-LABEL
+   \ ?s, 103 objects, 13 of one, i and the window's key: 1 + 1,648 + 13 + 2.
+   103 13 q DISTINCT-ORDER-LINES sc out WIDTH-ACCEPTED
+   s" a DISTINCT of 1,665 columns, its sort key one, is rejected" T-LABEL
+   103 14 q DISTINCT-ORDER-LINES sc out
+   s\" 1:1: expected at most 1,664 columns in one SQL list, found `SELECT`; bind fewer variables in one group, or split the query\n1 | SELECT DISTINCT ?s ?o0 ?o1 ?o2 ?o3 ?o4 ?...\n    ^" WIDTH-REJECTED
+   s" groups of 1,664 columns, a key among them, compile" T-LABEL
+   \ ?s, 103 objects, 13 of one, the count and STR(?m0): 1 + 1,648 + 13 + 2.
+   103 13 q GROUP-STR-LINES sc out WIDTH-ACCEPTED
+   s" groups of 1,665 columns, a key among them, are rejected" T-LABEL
+   103 14 q GROUP-STR-LINES sc out
+   s\" 1:2372: expected at most 1,664 columns in one SQL list, found `GROUP`; bind fewer variables in one group, or split the query\n1 | ...urn:seed> ?m12 . ?s <urn:seed> ?m13 . } GROUP BY ?s ?o0 ?o1 ?o2 ?o3 ?o4 ?o5 ?o6 ...\n                                               ^" WIDTH-REJECTED
+   s" groups of 1,664 columns, a key an alias's column writes, compile"
+   T-LABEL
+   \ ?s, 103 objects, 13 of one, the count and ?k: 1 + 1,648 + 13 + 2.
+   103 13 q GROUP-ALIAS-LINES sc out WIDTH-ACCEPTED
+   s" groups of 1,665 columns, a key an alias's column writes, are rejected"
+   T-LABEL
+   103 14 q GROUP-ALIAS-LINES sc out
+   s\" 1:2372: expected at most 1,664 columns in one SQL list, found `GROUP`; bind fewer variables in one group, or split the query\n1 | ...urn:seed> ?m12 . ?s <urn:seed> ?m13 . } GROUP BY ?s ?o0 ?o1 ?o2 ?o3 ?o4 ?o5 ?o6 ...\n                                               ^" WIDTH-REJECTED
+   s" groups of 1,664 columns, two keys of one text, compile" T-LABEL
+   \ ?s, 103 objects, 13 of one, the count and the tests' text: 1 + 1,648 +
+   \ 13 + 2.
+   103 13 q GROUP-DECIDED-LINES sc out WIDTH-ACCEPTED
+   s" groups of 1,665 columns, two keys of one text, are rejected" T-LABEL
+   103 14 q GROUP-DECIDED-LINES sc out
+   s\" 1:2372: expected at most 1,664 columns in one SQL list, found `GROUP`; bind fewer variables in one group, or split the query\n1 | ...urn:seed> ?m12 . ?s <urn:seed> ?m13 . } GROUP BY ?s ?o0 ?o1 ?o2 ?o3 ?o4 ?o5 ?o6 ...\n                                               ^" WIDTH-REJECTED
+   s" groups of 1,664 columns, a key a column writes in brackets, compile"
+   T-LABEL
+   \ ?s, 103 objects, 13 of one, ?k and the count: 1 + 1,648 + 13 + 2.
+   103 13 q GROUP-BIND-LINES sc out WIDTH-ACCEPTED
+   s" groups of 1,665 columns, a key a column writes in brackets, are rejected"
+   T-LABEL
+   103 14 q GROUP-BIND-LINES sc out
+   s\" 1:2393: expected at most 1,664 columns in one SQL list, found `GROUP`; bind fewer variables in one group, or split the query\n1 | ...urn:seed> ?m13 . BIND(STR(?m0) AS ?k) } GROUP BY ?s ?o0 ?o1 ?o2 ?o3 ?o4 ?o5 ?o6 ...\n                                               ^" WIDTH-REJECTED
+   s" groups of 1,664 columns, two keys alike but for brackets, compile"
+   T-LABEL
+   \ ?s, 103 objects, 13 of one, the count and the keys' entry: 1 + 1,648 + 13 + 2.
+   103 13 q GROUP-INNER-LINES sc out WIDTH-ACCEPTED
+   s" groups of 1,665 columns, two keys alike but for brackets, are rejected"
+   T-LABEL
+   103 14 q GROUP-INNER-LINES sc out
+   s\" 1:2393: expected at most 1,664 columns in one SQL list, found `GROUP`; bind fewer variables in one group, or split the query\n1 | ...urn:seed> ?m13 . BIND(STR(?m0) AS ?k) } GROUP BY ?s ?o0 ?o1 ?o2 ?o3 ?o4 ?o5 ?o6 ...\n                                               ^" WIDTH-REJECTED
+   s" a sub-SELECT of 1,664 columns, two keys alike but for brackets, compiles"
+   T-LABEL
+   \ ?s, 103 objects, 14 of one and the keys' entry: 1 + 1,648 + 14 + 1.
+   103 14 q SUB-INNER-LINES sc out WIDTH-ACCEPTED
+   s" a sub-SELECT of 1,665 columns, two keys alike but for brackets, is rejected"
+   T-LABEL
+   103 15 q SUB-INNER-LINES sc out
+   s\" 1:20: expected at most 1,664 columns in one SQL list, found `SELECT`; bind fewer variables in one group, or split the query\n1 | SELECT * WHERE { { SELECT ?s ?o0 ?o1 ?o2 ?o3 ?o4 ?o5 ?o6 ?o...\n                       ^" WIDTH-REJECTED
+   al 0 [type] u8 VEC:NEW 16 true SEEDED-STORE s" {}" arena SCOPED-READ
+   {: st:^ :}
+   s" a sub-SELECT of 1,664 columns, two text keys alike but for brackets, compiles"
+   T-LABEL
+   103 14 q SUB-INNER-LINES st out WIDTH-ACCEPTED
+   s" a sub-SELECT of 1,665 columns, two text keys alike but for brackets, is rejected"
+   T-LABEL
+   103 15 q SUB-INNER-LINES st out
+   s\" 1:20: expected at most 1,664 columns in one SQL list, found `SELECT`; bind fewer variables in one group, or split the query\n1 | SELECT * WHERE { { SELECT ?s ?o0 ?o1 ?o2 ?o3 ?o4 ?o5 ?o6 ?o...\n                       ^" WIDTH-REJECTED
+   s" first rows of 1,664 columns, window keys among them, compile" T-LABEL
+   \ ?s, then per call of 85 of 16 parts and 12 of one its operand's
+   \ columns, its own, its window's and that window's key: 1 + 85 * 19 + 12 * 4.
+   85 12 false q FIRST-LINES sc out WIDTH-ACCEPTED
+   s" first rows of 1,665 columns, window keys among them, are rejected"
+   T-LABEL
+   85 12 true q FIRST-LINES sc out
+   s\" 1:9: expected at most 1,664 columns in one SQL list, found `GROUP_CONCAT`; bind fewer variables in one group, or split the query\n1 | SELECT (GROUP_CONCAT(DISTINCT STR(?o0)) AS ?go0)...\n            ^" WIDTH-REJECTED ;
 
 \ text with each `from` replaced by `to`, appended to out.
 : PAIR-REPLACE ( str str str ^VEC:vector<u8> -- )
@@ -7510,7 +7795,7 @@ private
    s" SELECT ?s ?x WHERE { ?s <urn:n> ?x } ORDER BY ?x LIMIT 10"
    TYPED-STORE al PAIR-SQL {: txt:str :}
    txt s" sparql.order(" STR:COUNT-SUB 0 T=
-   txt s\" t1.o COLLATE \"C\" AS o0" STR:COUNT-SUB 1 T=
+   txt s\" (t1.o) COLLATE \"C\" AS o0" STR:COUNT-SUB 1 T=
    txt s" COLLATE" STR:COUNT-SUB 1 T=
    txt s" ORDER BY o0" STR:COUNT-SUB 4 T=
    s" an instant variable orders by its column" T-LABEL
@@ -11250,7 +11535,8 @@ private
 
 : TEST-EMIT ( -- )
    [: TEST-HEAVY ;] ARENA:WITH [: TEST-MAPPED ;] ARENA:WITH
-   [: TEST-MOST ;] ARENA:WITH
+   [: TEST-MOST ;] ARENA:WITH [: TEST-WIDTH ;] ARENA:WITH
+   [: TEST-ARM-WIDTH ;] ARENA:WITH [: TEST-KEY-WIDTH ;] ARENA:WITH
    [: TEST-LIST-PAIR ;] ARENA:WITH
    [: TEST-PAIR ;] ARENA:WITH [: TEST-ROW-PAIR ;] ARENA:WITH
    [: TEST-OUTER-PAIR ;] ARENA:WITH

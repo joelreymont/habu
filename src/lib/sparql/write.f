@@ -20,6 +20,11 @@
 \ after it, so a store where WRITES-NAME? holds of one shares no rest. The
 \ pairs are a renaming record's, indexed by the names' keys, which the
 \ caller bounds.
+\ DROP-BRACKETS rewrites a text in place in one pass, reading at i and
+\ writing at w, never past i. Quoted texts are copied whole. A stack holds,
+\ per open bracket, where its `(` was written if the pair may drop, else -1,
+\ which a `,` inside it sets; a `)` that ends a whole expression drops with
+\ its `(` where that is set.
 \ STORAGE CLASS. CALLER-OWNED: the vector written to, the arena a digest's
 \ states are made in, and the cursors and renaming read and written.
 
@@ -262,17 +267,27 @@ STRUCTURE cursors DERIVE addr
    x m PASS y m PASS
    m s m STR-TAKE t m STR-TAKE STR:= ;
 
-\ Whether b, n bytes long, writes the first n bytes of a.
-: HEAD= ( ^cursors ^rel n ^rel -- bool )
-   {: cs:^ a:^ k:n b:^ :}
+\ cs's two cursors, moved to the first bytes of a and of b.
+: ENTER-BOTH ( ^cursors ^rel ^rel
+      -- ^VEC:vector<frame> ^VEC:vector<frame> )
+   {: cs:^ a:^ b:^ :}
    cs CURSORS-A @ {: x:^ :} cs CURSORS-B @ {: y:^ :}
    x 0 VEC:RESIZE x a ENTER-REL
-   y 0 VEC:RESIZE y b ENTER-REL
+   y 0 VEC:RESIZE y b ENTER-REL x y ;
+
+\ Whether the next n bytes at the two cursors are the same; both move.
+: STRETCH= ( ^VEC:vector<frame> ^VEC:vector<frame> n -- bool )
+   {: x:^ y:^ k:n :}
    k begin dup 0<> while
       {: left:n :} x y left SAME-STRETCH {: m:n same:bool :}
       same 0= if false exit then
       left m -
    repeat drop true ;
+
+\ Whether b, n bytes long, writes the first n bytes of a.
+: HEAD= ( ^cursors ^rel n ^rel -- bool )
+   {: cs:^ a:^ k:n b:^ :}
+   cs a b ENTER-BOTH k STRETCH= ;
 
 \ Whether the rels write one text.
 : REL= ( ^cursors ^rel ^rel -- bool )
@@ -285,6 +300,99 @@ STRUCTURE cursors DERIVE addr
 \ The byte at the cursor, -1 past the text's end.
 : CURSOR-BYTE ( ^VEC:vector<frame> -- n )
    LEFT$ {: s:str :} s STR:LEN 0= if -1 exit then s STR:DATA c@ ;
+
+\ The byte at k of s, -1 outside it.
+: BYTE-AT ( str n -- n )
+   {: s:str k:n :}
+   k 0< k s STR:LEN >= or if -1 exit then s STR:DATA k + c@ ;
+
+\ Past the text quoted by q from the offset on, a doubled q inside it, and
+\ where escapes is true a backslash's next byte too; length + 1 if unclosed.
+: PAST-QUOTED ( str n n bool -- n )
+   {: t:str at:n q:n escapes:bool :}
+   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
+   at begin dup len < while
+      {: p:n :} d p + c@ {: b:n :}
+      b q = if
+         t p 1+ BYTE-AT q = if p 2 + else p 1+ exit then
+      else b [char] \ = escapes and if p 2 + else p 1+ then then
+   repeat drop len 1+ ;
+
+\ Whether a `'` written at w of s opens `E'…'`: E before it ends no name.
+: ESCAPES? ( str n -- bool )
+   {: s:str w:n :}
+   s w 1- BYTE-AT [char] E =
+   s w 2 - BYTE-AT {: c:n :} c STR:ALNUM? c [char] _ = or 0= and ;
+
+\ Moves k bytes of v from i to w, w not past i.
+: MOVE-BYTES ( ^VEC:vector<u8> n n n -- )
+   {: v:^ i:n w:n k:n :} v i VEC:AT v w VEC:AT k BYTE-COPY ;
+
+\ Past the quoted text at i of v, written to w.
+: COPY-QUOTED ( ^VEC:vector<u8> n n -- n n )
+   {: v:^ i:n w:n :}
+   v VEC:BYTES {: s:str :}  s i BYTE-AT {: q:n :}
+   q [char] ' = s w ESCAPES? and {: esc:bool :}
+   s i 1+ q esc PAST-QUOTED s STR:LEN min {: e:n :}
+   v i w e i - MOVE-BYTES e w e + i - ;
+
+\ The last open bracket's entry, taken off; -1 for none.
+: POP-OPEN ( ^VEC:vector<n> -- n )
+   {: opens:^ :}
+   opens VEC:COUNT {: k:n :} k 0= if -1 exit then
+   opens k 1- VEC:AT @  opens k 1- VEC:RESIZE ;
+
+\ Whether the byte, -1 for the text's edge, may stand before a whole
+\ expression's `(`; after its `)`.
+: STARTS-GROUP? ( n -- bool )
+   {: c:n :} c 0< c [char] ( = or c [char] , = or c [char] [ = or ;
+: ENDS-GROUP? ( n -- bool )
+   {: c:n :} c 0< c [char] ) = or c [char] , = or c [char] ] = or ;
+
+\ Pushes for the `(` at i of v, written to w, w where it opens a whole
+\ expression and no SELECT, else -1, which never drops.
+: OPEN-GROUP ( ^VEC:vector<u8> ^VEC:vector<n> n n -- )
+   {: v:^ opens:^ i:n w:n :}
+   v VEC:BYTES {: s:str :}
+   s w 1- BYTE-AT STARTS-GROUP?
+   s i 1+ STR-SKIP s" SELECT" STR:STARTS-WITH? 0= and
+   if w else -1 then opens VEC:PUSH ! ;
+
+\ Notes on opens the bracket or comma c at i of v, written to w: a `,`
+\ keeps the bracket it stands in.
+: NOTE-BYTE ( ^VEC:vector<u8> ^VEC:vector<n> n n n -- )
+   {: v:^ opens:^ i:n w:n c:n :}
+   c [char] ( = if v opens i w OPEN-GROUP exit then
+   c [char] [ = if -1 opens VEC:PUSH ! exit then
+   c [char] ] = if opens POP-OPEN drop exit then
+   c [char] , = opens VEC:COUNT 0<> and if
+      -1 opens dup VEC:COUNT 1- VEC:AT !
+   then ;
+
+\ Past the `)` at i of v, written to w: dropped, with its `(`, where that
+\ opens a whole expression and the `)` ends one.
+: CLOSE-GROUP ( ^VEC:vector<u8> ^VEC:vector<n> n n -- n n )
+   {: v:^ opens:^ i:n w:n :}
+   opens POP-OPEN {: p:n :}
+   p 0< p 1+ w = or v VEC:BYTES i 1+ BYTE-AT ENDS-GROUP? 0= or if
+      v i w 1 MOVE-BYTES i 1+ w 1+ exit
+   then v p 1+ p w p - 1- MOVE-BYTES i 1+ w 1- ;
+
+\ Past the byte or quoted text at i of v, written to w.
+: DROP-STEP ( ^VEC:vector<u8> ^VEC:vector<n> n n -- n n )
+   {: v:^ opens:^ i:n w:n :}
+   v VEC:BYTES i BYTE-AT {: c:n :}
+   c [char] ' = c [char] " = or if v i w COPY-QUOTED exit then
+   c [char] ) = if v opens i w CLOSE-GROUP exit then
+   v opens i w c NOTE-BYTE  v i w 1 MOVE-BYTES i 1+ w 1+ ;
+
+\ Removes each bracket pair that is the whole text, an argument or an element,
+\ but one opening SELECT: PostgreSQL's parser keeps no trace of them.
+: DROP-BRACKETS ( ^VEC:vector<u8> ^ALLOC:allocator -- )
+   {: v:^ al:^ :}
+   al 0 [type] n VEC:NEW {: opens:^ :}
+   0 0 begin over v VEC:COUNT < while v opens 2swap DROP-STEP repeat
+   nip v swap VEC:RESIZE ;
 
 \ The length of the run of letters and digits the string starts with.
 : ALNUM-LEN ( str -- n )

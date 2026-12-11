@@ -585,6 +585,52 @@ private
 
 : +COLUMN ( ^plan ^rel ^binding n -- ) true +COLUMN-AS ;
 
+\ The entries +COLUMN-AS writes for b: a spread's parts, else one.
+: COLUMN-ENTRIES ( ^binding -- n )
+   BINDING-SPREAD @ MATCH nullable
+      none OF 1 ENDOF
+      some OF PART-COUNT ENDOF
+   ;MATCH ;
+
+\ The SQL columns of bindings bs.
+: SQL-WIDTH ( ^VEC:vector<binding> -- n )
+   {: bs:^ :}
+   0 bs VEC:COUNT 0 ?do bs i VEC:AT COLUMN-ENTRIES + loop ;
+
+\ The rel's text as PostgreSQL's parser reads it, in the work arena.
+: PLAIN-TEXT ( ^plan ^rel -- str )
+   {: plan r:^ :}
+   plan WORK-AL {: al:^ :} al VEC:NEW-BYTES {: v:^ :}
+   v r SQL-LEN VEC:RESERVE v r WRITE-REL v al DROP-BRACKETS v VEC:BYTES ;
+
+\ Whether an entry +COLUMN writes for b writes key, so PostgreSQL sorts,
+\ groups or partitions by it and adds no entry.
+: HOLDS-KEY? ( ^plan ^binding str -- bool )
+   {: plan b:^ key:str :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   b BINDING-SPREAD @ MATCH nullable
+      none OF
+         plan b BINDING-SQL @ PLAIN-TEXT key STR:=
+         work mark ARENA:CUT exit
+      ENDOF
+      some OF ENDOF
+   ;MATCH {: sp:^ :}
+   work ARENA:ALLOCATOR NEW-TEXTS {: ts:^ :}
+   sp PART-COUNT 0 ?do
+      ts NEW-REL {: v:^ :}
+      plan v sp i PART-AT sp SPREAD-ALIAS @ +PART-UNDER
+      plan v PLAIN-TEXT key STR:= if
+         work mark ARENA:CUT true unloop exit
+      then
+   loop work mark ARENA:CUT false ;
+
+\ Whether an entry of bs's columns writes key.
+: LISTS-KEY? ( ^plan ^VEC:vector<binding> str -- bool )
+   {: plan bs:^ key:str :}
+   bs VEC:COUNT 0 ?do
+      plan bs i VEC:AT key HOLDS-KEY? if true unloop exit then
+   loop false ;
+
 \ Appends NULL typed as form shape: of the type the shape states, else
 \ through its `in`, which PostgreSQL inlines while it plans.
 : +NULL ( ^plan ^rel n -- )
@@ -611,6 +657,7 @@ private
 \ columns by its first branch, so only that one's are named.
 : +SELECT-COLUMNS ( ^plan ^rel ^VEC:vector<binding> bool -- )
    {: plan out:^ bs:^ named:bool :}
+   plan bs SQL-WIDTH CHECK-WIDTH
    out s" SELECT" +SQL
    bs VEC:COUNT 0 ?do
       i 0<> if out s" ," +SQL then
@@ -630,14 +677,16 @@ private
    {: plan out:^ r:^ :}
    plan out r +SELECT-LIST plan out r +FROM-WHERE ;
 
-\ The same with x, their row number, as a last column rn. No variable's
-\ column takes the name rn.
-: +NUMBERED ( ^plan ^rel ^relation str -- )
+\ The same with x, their row number, as a last column rn; answers its SQL
+\ columns. No variable's column takes the name rn.
+: +NUMBERED ( ^plan ^rel ^relation str -- n )
    {: plan out:^ r:^ x:str :}
+   r RELATION-BINDINGS @ SQL-WIDTH 1+ {: width:n :}
+   plan width CHECK-WIDTH
    plan out r +SELECT-LIST
    r RELATION-BINDINGS @ VEC:COUNT 0<> if out s" ," +SQL then
    out s"  " +SQL out x +SQL out s"  AS rn" +SQL
-   plan out r +FROM-WHERE ;
+   plan out r +FROM-WHERE width ;
 
 \ Appends constant y in a part of shape x: in x's type where y is a
 \ description constant x keeps, else in(y) where x holds it, else x's NULL.
@@ -912,6 +961,13 @@ STRUCTURE chain DERIVE addr
       out u RELATION-FROM @ +FROM-OF
    else plan out u +FROM-WHERE then ;
 
+\ The entries of a branch's list: u's columns, rn where x is not empty, ok
+\ where ok holds.
+: BRANCH-WIDTH ( ^relation str bool -- n )
+   {: u:^ x:str ok:bool :}
+   u RELATION-BINDINGS @ SQL-WIDTH
+   x STR:LEN 0<> if 1+ then ok if 1+ then ;
+
 \ Appends branch k of a union: `SELECT <cols> FROM ... WHERE ...` of r as
 \ cols presents it, x as rn unless empty, the WHERE as ok where ok holds;
 \ answers the NULL chain.
@@ -922,20 +978,22 @@ STRUCTURE chain DERIVE addr
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan r cols PRESENTED {: u:^ :}
+   k 0= if plan u x ok BRANCH-WIDTH CHECK-WIDTH then
    out s" SELECT" +SQL
    plan out r u 0 k 0= ch +PRESENTED-LIST {: nc:^ :}
    plan out u cols VEC:COUNT x ok k 0= +TAIL
    work mark ARENA:CUT nc ;
 
-\ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's columns,
-\ then arm a's as cols presents them; answers the NULL chain.
-: +ARM ( ^plan ^rel ^relation str ^VEC:vector<binding> bool ^chain
+\ Appends `SELECT alias.*, <cols> FROM ... WHERE ...`: the CTE's width SQL
+\ columns, then arm a's as cols presents them; answers the NULL chain.
+: +ARM ( ^plan ^rel ^relation str n ^VEC:vector<binding> bool ^chain
       -- ^chain )
-   {: plan out:^ a:^ alias:str cols:^ first:bool ch:^ :}
+   {: plan out:^ a:^ alias:str width:n cols:^ first:bool ch:^ :}
    plan WORK-ARENA {: work:^ :}
    work ARENA:MARK {: mark:n :}
    plan a cols PRESENTED {: u:^ :}
    u RELATION-BINDINGS @ {: bs:^ :}
+   plan width bs SQL-WIDTH + CHECK-WIDTH
    out s" SELECT " +SQL out alias +SQL out s" .*" +SQL
    bs VEC:COUNT 0<> if
       out s" ," +SQL
@@ -975,8 +1033,9 @@ STRUCTURE chain DERIVE addr
    work mark ARENA:CUT out s" )" +SQL ;
 
 \ Appends ` AS x(ok, <cols' names>)`, with no ok where ok is false.
-: +VALUES-NAMES ( ^rel str ^VEC:vector<binding> bool -- )
-   {: out:^ x:str cols:^ ok:bool :}
+: +VALUES-NAMES ( ^plan ^rel str ^VEC:vector<binding> bool -- )
+   {: plan out:^ x:str cols:^ ok:bool :}
+   plan cols SQL-WIDTH ok if 1+ then CHECK-WIDTH
    out s"  AS " +TEXT out x +TEXT out s" (" +SQL
    ok if out s" ok" +SQL then
    cols VEC:COUNT 0 ?do
@@ -1080,17 +1139,19 @@ STRUCTURE chain DERIVE addr
       if true unloop exit then
    loop false ;
 
-\ +SELECT-LIST less the columns of the bindings REPEATS? finds.
-: +SELECT-ONCE ( ^plan ^rel ^relation -- )
+\ +SELECT-LIST less the columns of the bindings REPEATS? finds; answers
+\ its entries.
+: +SELECT-ONCE ( ^plan ^rel ^relation -- n )
    {: plan out:^ r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    out s" SELECT" +SQL
-   bs VEC:COUNT 0 ?do
+   0 bs VEC:COUNT 0 ?do
       bs i REPEATS? 0= if
          i 0<> if out s" ," +SQL then
          bs i VEC:AT {: b:^ :} plan out b b BINDING-SHAPE @ +COLUMN
+         b COLUMN-ENTRIES +
       then
-   loop ;
+   loop dup plan swap CHECK-WIDTH ;
 
 \ RELABEL for a table +SELECT-ONCE wrote: a binding REPEATS? finds takes
 \ the column of the earlier binding it repeats.
@@ -1166,8 +1227,9 @@ STRUCTURE chain DERIVE addr
 \ aggregates, then r's FROM and WHERE.
 : +ROWS ( ^plan ^rel ^relation bool -- )
    {: plan out:^ r:^ grouped:bool :}
-   plan out r +SELECT-ONCE
+   plan out r +SELECT-ONCE {: once:n :}
    grouped if
+      plan once plan PLAN-AGGREGATES @ VEC:COUNT + CHECK-WIDTH
       plan out r RELATION-BINDINGS @ VEC:COUNT 0<> true +AGGREGATE-COLUMNS
    then
    plan out r +FROM-WHERE ;
@@ -1223,7 +1285,7 @@ STRUCTURE chain DERIVE addr
       -- ^relation )
    {: plan from:^ where:^ cols:^ ok:bool :}
    from s" )" +SQL
-   plan NEXT-ALIAS {: x:str :} from x cols ok +VALUES-NAMES
+   plan NEXT-ALIAS {: x:str :} plan from x cols ok +VALUES-NAMES
    ok if
       plan NEW-SQL {: a:^ :} a x +SQL a s" .ok" +SQL plan where a +NAMED
    then
@@ -1296,15 +1358,17 @@ STRUCTURE chain DERIVE addr
    list r RELATION-BINDINGS ! ;
 
 \ The SELECT of a lateral table of the bindings' values, open for its
-\ caller to close.
-: LATERAL-SELECT ( ^plan ^VEC:vector<^binding> -- ^rel )
+\ caller to close, and its entries.
+: LATERAL-SELECT ( ^plan ^VEC:vector<^binding> -- ^rel n )
    {: plan list:^ :}
+   0 list VEC:COUNT 0 ?do list i VEC:AT @ COLUMN-ENTRIES + loop
+   {: n:n :} plan n CHECK-WIDTH
    plan NEW-SQL {: t:^ :}
    t s" (SELECT" +SQL
    list VEC:COUNT 0 ?do
       i 0<> if t s" ," +SQL then
       list i VEC:AT @ {: b:^ :} plan t b b BINDING-SHAPE @ +COLUMN
-   loop t ;
+   loop t n ;
 
 \ r's FROM gains t, LATERAL-SELECT of the bindings closed, under the alias,
 \ and each binding becomes its column; the first n own their spreads.
@@ -1321,7 +1385,7 @@ STRUCTURE chain DERIVE addr
 \ by end, and each binding becomes its column under the alias.
 : +LATERAL-COLUMNS ( ^plan ^relation ^VEC:vector<^binding> str str -- )
    {: plan r:^ list:^ end:str alias:str :}
-   plan list LATERAL-SELECT {: t:^ :} t end +SQL
+   plan list LATERAL-SELECT drop {: t:^ :} t end +SQL
    plan r list 0 t alias +LATERAL-SELECT ;
 
 \ Each merged value of the list becomes a column on r's FROM, which its
@@ -1705,15 +1769,15 @@ STRUCTURE chain DERIVE addr
 : +MEMBER-KEYS ( ^plan ^rel ^VEC:vector<binding> ^VEC:vector<binding> bool
       -- )
    {: plan v:^ bs:^ gs:^ own:bool :}
-   true gs VEC:COUNT 0 ?do
+   0 gs VEC:COUNT 0 ?do
       gs i VEC:AT {: o:^ :}
       bs o BINDING-VAR @ FIND-VAR {: k:n :}
       k -1 > if
-         0= if v s" , " +SQL then false
+         dup 0<> if v s" , " +SQL then 1+
          bs k VEC:AT {: b:^ :}
          own if plan v o b +MEMBER-KEY else plan v b o +MEMBER-KEY then
       then
-   loop drop ;
+   loop plan swap CHECK-WIDTH ;
 
 \ Adds to r's WHERE `(keys) IN body IS TRUE`, the keys +MEMBER-KEYS writes.
 : +KEYS-IN ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> ^rel

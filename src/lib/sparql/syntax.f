@@ -73,6 +73,16 @@ private
 \ What a rejection past MOST-MAPPED expects.
 : MAPPED-TEXT ( -- str ) s" a query that compiles in at most 1 MiB" ;
 
+\ The entries PostgreSQL takes in one SELECT list or VALUES row, the hidden
+\ ones its ORDER BY, GROUP BY and window keys add included; it rejects a
+\ wider one at no position.
+1664 constant MOST-COLUMNS
+
+\ What a rejection past MOST-COLUMNS expects, and its fix.
+: COLUMNS-TEXT ( -- str str )
+   s" at most 1,664 columns in one SQL list"
+   s" bind fewer variables in one group, or split the query" ;
+
 \ Answers the first quotation's n, or the second's where an arena's limit
 \ stops the first.
 : UNDER-LIMIT ( [ -- n ] [ -- n ] -- n )

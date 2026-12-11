@@ -328,43 +328,54 @@ ENUM last-union
    VARIANT arms FIELD alias str FIELD count n ;VARIANT
 ;ENUM
 
-\ The SQL columns of bindings bs: a spread's parts, else one each.
-: SQL-WIDTH ( ^VEC:vector<binding> -- n )
-   {: bs:^ :}
-   0 bs VEC:COUNT 0 ?do
-      bs i VEC:AT BINDING-SPREAD @ MATCH nullable
-         none OF 1+ ENDOF
-         some OF PART-COUNT + ENDOF
-      ;MATCH
-   loop ;
-
 \ Whether the CTE that reads an arms table of count SQL columns names those
 \ of a relation width SQL columns wide.
 : WIDE-ARMS? ( n n -- bool ) {: count:n width:n :} count width 2 * > ;
 
-\ r's solutions as a derived table: `alias.*` where r reads the last union's
-\ arms table alone and WIDE-ARMS? does not hold of it, else SUBSELECT's.
+\ Whether HOISTED writes `alias.*`: last is an arms table WIDE-ARMS? does
+\ not hold of.
+: ARMS-STAR? ( ^plan last-union -- bool )
+   {: plan last:last-union :}
+   last MATCH last-union
+      other OF false ENDOF
+      arms OF {: alias:str count:n :}
+         count plan LOOP-READS LOOP-READS-WIDTH @ WIDE-ARMS? 0=
+      ENDOF
+   ;MATCH ;
+
+\ r's solutions as a derived table: `alias.*` of the last union's arms
+\ table where ARMS-STAR?, else SUBSELECT's.
 : HOISTED ( ^plan ^relation last-union -- ^rel )
    {: plan r:^ last:last-union :}
    last MATCH last-union
       other OF plan r SUBSELECT drop ENDOF
       arms OF {: alias:str count:n :}
-         count plan LOOP-READS LOOP-READS-WIDTH @ WIDE-ARMS? if
-            plan r SUBSELECT drop
-         else
+         plan last ARMS-STAR? if
             plan NEW-SQL dup s" (SELECT " +TEXT dup alias +SQL dup s" .*" +SQL
             dup plan swap r +FROM-WHERE dup s" )" +TEXT
-         then
+         else plan r SUBSELECT drop then
+      ENDOF
+   ;MATCH ;
+
+\ The SQL columns of HOISTED's table of r.
+: HOISTED-WIDTH ( ^plan ^relation last-union -- n )
+   {: plan r:^ last:last-union :}
+   r RELATION-BINDINGS @ SQL-WIDTH {: width:n :}
+   last MATCH last-union
+      other OF width ENDOF
+      arms OF {: alias:str count:n :}
+         plan last ARMS-STAR? if count else width then
       ENDOF
    ;MATCH ;
 
 \ Appends to the plan's ctes r's solutions as a CTE written as given;
-\ answers it.
-: HOIST ( ^plan ^relation cte-as last-union -- ^cte )
+\ answers it and its SQL columns.
+: HOIST ( ^plan ^relation cte-as last-union -- ^cte n )
    {: plan r:^ as:cte-as last:last-union :}
    plan NEXT-ALIAS {: name:str :}
+   plan r last HOISTED-WIDTH {: width:n :}
    plan plan PLAN-STATEMENT @ [: plan r last HOISTED ;] IN-TEXTS-REL
-   {: body:^ :} plan name as body +STATEMENT-CTE ;
+   {: body:^ :} plan name as body +STATEMENT-CTE width ;
 
 \ Appends to the plan's ctes r's distinct solutions as a materialized CTE;
 \ answers it.
@@ -501,10 +512,11 @@ ENUM last-union
    else plan bs lead k cte c shared cols GROUP-ARM then ;
 
 \ The arms' UNION ALL as a derived table, one group's ARM built, written and
-\ cut at a time: each arm every column of the CTE under its alias, then cols.
-: ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<n> ^cte
+\ cut at a time: each arm every column of the CTE, width SQL columns, under
+\ its alias, then cols.
+: ARMS-TABLE ( ^plan ^VEC:vector<relation> ^VEC:vector<n> ^cte n
       ^VEC:vector<binding> ^VEC:vector<binding> -- ^rel )
-   {: plan bs:^ lead:^ cte:^ shared:^ cols:^ :}
+   {: plan bs:^ lead:^ cte:^ width:n shared:^ cols:^ :}
    plan lead GROUP-COUNT TAKE-ALIASES {: first:n :}
    plan WORK-ARENA {: work:^ :}
    plan NEW-SQL {: out:^ :}
@@ -516,7 +528,7 @@ ENUM last-union
          plan g ALIAS-AT {: c:str :}
          work ARENA:MARK {: mark:n :}
          plan bs lead i cte c shared cols ARM {: a:^ :}
-         plan out a c cols g first = ch +ARM {: nc:^ :}
+         plan out a c width cols g first = ch +ARM {: nc:^ :}
          work mark ARENA:CUT nc g 1+
       then
    loop drop drop out s" )" +TEXT out ;
@@ -666,7 +678,7 @@ ENUM last-union
    ;MATCH
    plan LONE-SCAN? if CTE-AS-INLINED else CTE-AS-MATERIALIZED then
    {: as:cte-as :}
-   plan r as last HOIST {: cte:^ :}
+   plan r as last HOIST {: cte:^ hoisted:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan cols r SHARED {: shared:^ :}
    plan bs shared LEADERS {: lead:^ :}
@@ -678,19 +690,17 @@ ENUM last-union
    plan x it added LOOP-UNREAD
    plan scope added SETTLED {: done :}
    plan scope added DROP-MET
-   plan bs lead cte shared added ARMS-TABLE {: t:^ :}
+   plan bs lead cte hoisted shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
-   \ The CTE's columns: the last arms table's where HOISTED wrote `alias.*`,
-   \ else r's; and r's width before the arms' columns join.
+   \ r's width before the arms' columns join.
    last MATCH last-union
       other OF
-         plan t from +AS dup plan swap scope RELABEL scope SQL-WIDTH dup
+         plan t from +AS dup plan swap scope RELABEL scope SQL-WIDTH
       ENDOF
-      arms OF {: was:str count:n :} plan +READ t from was +AS-OF was
-         x LOOP-READS-WIDTH @ {: width:n :}
-         count width WIDE-ARMS? if width else count then width
+      arms OF drop {: was:str :} plan +READ t from was +AS-OF was
+         x LOOP-READS-WIDTH @
       ENDOF
-   ;MATCH {: alias:str ctes:n before:n :}
+   ;MATCH {: alias:str before:n :}
    added VEC:COUNT 0 ?do
       plan scope VEC:PUSH alias added i VEC:AT SET-COLUMN
    loop
@@ -701,7 +711,7 @@ ENUM last-union
       none OF before aw + ENDOF
       some OF drop r RELATION-BINDINGS @ SQL-WIDTH ENDOF
    ;MATCH x LOOP-READS-WIDTH !  cols x LOOP-READS-COLS !
-   alias ctes aw + LAST-UNION-ARMS work mark ARENA:CUT ;
+   alias hoisted aw + LAST-UNION-ARMS work mark ARENA:CUT ;
 
 \ Whether bs binds always each variable it shares with columns cols.
 : SHARES-ALWAYS? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
@@ -875,11 +885,12 @@ ENUM last-union
    plan out ucols from +TABLE {: bound:^ :}
    from plan NEW-CLAUSE bound r INIT-RELATION 1 r +TABLES ;
 
-\ Adds to arms the ARMS-TABLE of the union's branches bs over the CTE
-\ under an alias, its WHERE the OPTIONAL's FILTERs, and to nums its rn.
+\ Adds to arms the ARMS-TABLE of the union's branches bs over the CTE of
+\ width SQL columns under an alias, its WHERE the OPTIONAL's FILTERs, and to
+\ nums its rn.
 : +GROUPED-ARMS ( ^plan ^item ^VEC:vector<binding> ^relation
-      ^VEC:vector<relation> ^cte ^VEC:vector<relation> ^VEC:vector<str> -- )
-   {: plan it:^ cols:^ r:^ bs:^ cte:^ arms:^ nums:^ :}
+      ^VEC:vector<relation> ^cte n ^VEC:vector<relation> ^VEC:vector<str> -- )
+   {: plan it:^ cols:^ r:^ bs:^ cte:^ width:n arms:^ nums:^ :}
    r RELATION-BINDINGS @ {: scope:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan cols r SHARED {: shared:^ :}
@@ -888,7 +899,7 @@ ENUM last-union
    {: added:^ :}
    plan it added DROP-UNREAD
    plan scope added DROP-MET
-   plan bs lead cte shared added ARMS-TABLE {: t:^ :}
+   plan bs lead cte width shared added ARMS-TABLE {: t:^ :}
    plan NEW-SQL {: from:^ :}
    plan t from +AS {: a:str :}
    plan plan AL a scope added VEC:COUNT ALIASED-IN {: occs:^ :}
@@ -930,7 +941,8 @@ ENUM last-union
    plan r plan GROUP-FILTERS +EARLY-FILTERS
    plan it r DROP-BEFORE
    plan NEW-SQL {: t:^ :}
-   t s" (" +TEXT plan t r s" row_number() OVER ()" +NUMBERED t s" )" +TEXT
+   t s" (" +TEXT plan t r s" row_number() OVER ()" +NUMBERED {: width:n :}
+   t s" )" +TEXT
    r RELATION-BINDINGS @ {: cols:^ :}
    plan plan NEXT-ALIAS MET-CTE {: all:^ :}
    plan plan NAMING-ALIAS MET-CTE {: met:^ :}
@@ -951,7 +963,7 @@ ENUM last-union
    bs VEC:COUNT 0 ?do plan bs i VEC:AT UNSUBSTITUTE loop
    plan ics r RELATION-BINDINGS @ SHARES-ALWAYS? {: grouped:bool :}
    grouped if
-      plan it ics r bs all arms nums +GROUPED-ARMS
+      plan it ics r bs all width arms nums +GROUPED-ARMS
    else
       bs VEC:COUNT 0 ?do
          plan NEXT-ALIAS {: c:str :}

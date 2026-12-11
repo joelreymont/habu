@@ -106,6 +106,11 @@ private
       plan MOST-TEXT TOO-MANY
    then ;
 
+\ Rejects the query where a list of n entries passes MOST-COLUMNS. A gated
+\ compile writes no list wider than its ungated one, so it never throws.
+: CHECK-WIDTH ( ^plan n -- )
+   {: plan n:n :} n MOST-COLUMNS > if plan COLUMNS-TEXT TOO-MANY then ;
+
 \ Counts n more reads.
 : COUNT-READS ( ^plan n -- )
    {: plan more:n :} plan more CHECK-READS more plan PLAN-READS +! ;
@@ -969,9 +974,11 @@ private
    sl SLOT-TERM? if KNOWN sl SLOT-TEXT @ exit then
    sl SLOT-SHAPE @ s" " ;
 
-\ Appends col to the rows read's columns at place n, which it answers.
-: +READ-COLUMN ( ^plan ^rows-read str n -- n )
-   {: plan r:^ col:str n:n :}
+\ Appends col to the rows read's columns at place n, which it answers,
+\ after own entries of their list.
+: +READ-COLUMN ( ^plan ^rows-read str n n -- n )
+   {: plan r:^ col:str n:n own:n :}
+   plan own n + CHECK-WIDTH
    plan PLAN-STATEMENT @ TEXTS-AL @ [type] read-column ALLOC:NEW {: c:^ :}
    NULLABLE:NONE c READ-COLUMN-NEXT !  col c READ-COLUMN-NAME !
    r ROWS-READ-LAST @ MATCH nullable
@@ -995,7 +1002,8 @@ private
 \ col's place in the rows read, appended where it has none.
 : READ-PLACE ( ^plan ^rows-read str -- n )
    {: plan r:^ col:str :}
-   r col COLUMN-PLACE if exit then {: n:n :} plan r col n +READ-COLUMN ;
+   r col COLUMN-PLACE if exit then {: n:n :}
+   plan r col n 0 +READ-COLUMN ;
 
 \ The name `vK` of variable K, in the allocator.
 : VAR-NAME ( ^ALLOC:allocator n -- str )
@@ -1030,7 +1038,8 @@ private
    g KEPT-FENCE-READS @ {: r:^ :}
    r name COLUMN-PLACE if work mark ARENA:CUT col swap exit then {: k:n :}
    plan TREE name COPY$ {: kept:str :}
-   work mark ARENA:CUT  col plan r kept k +READ-COLUMN ;
+   work mark ARENA:CUT
+   col plan r kept k g KEPT-FENCE-OWN @ +READ-COLUMN ;
 
 \ Where col of the row is read under the read alias, found by what holds the
 \ row's alias: the read alias, col and 0; col's place in the row's rows read

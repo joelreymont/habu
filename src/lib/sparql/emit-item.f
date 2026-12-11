@@ -1723,17 +1723,18 @@ STRUCTURE leaf DERIVE addr
       k 1+ state list NODE-B@
    repeat 2drop drop plan v row idx cols places +KEY-CELLS v s" )" +SQL ;
 
-\ Appends `,` and the name of each key column of cols.
-: +KEY-NAMES ( ^rel ^VEC:vector<binding> -- )
+\ Appends `,` and the name of each key column of cols; answers their
+\ count.
+: +KEY-NAMES ( ^rel ^VEC:vector<binding> -- n )
    {: v:^ cols:^ :}
-   cols VEC:COUNT 0 ?do
+   0 cols VEC:COUNT 0 ?do
       cols i VEC:AT BINDING-DATA @ MATCH nullable
          none OF ENDOF
          some OF
             DATA-KEYS-KEYS @ {: ks:^ :}
             ks VEC:COUNT 0 ?do
                v s" ," +SQL v ks i VEC:AT DATA-KEY-KEY @ KEY-COL @ +SQL
-            loop
+            loop ks VEC:COUNT +
          ENDOF
       ;MATCH
    loop ;
@@ -1763,7 +1764,8 @@ STRUCTURE leaf DERIVE addr
    cols VEC:COUNT 0 ?do
       i 0<> if v s" ," +SQL then
       v cols i VEC:AT BINDING-VAR @ +NAME
-   loop v cols +KEY-NAMES v s" ))" +SQL v ;
+   loop v cols +KEY-NAMES cols VEC:COUNT + plan swap CHECK-WIDTH
+   v s" ))" +SQL v ;
 
 \ VALUES: its data block as a joined derived table, without the columns
 \ the projection writes; one with no rows is statically empty, and one row

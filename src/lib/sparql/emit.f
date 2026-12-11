@@ -125,6 +125,19 @@ private
    keys VEC:COUNT 0= if exit then
    v s"  ORDER BY " +SQL v keys +KEY-LIST ;
 
+\ The keys PostgreSQL adds as hidden entries to cols' list sorted or windowed
+\ by them: each no earlier key and no column writes, as its parser reads them.
+: HIDDEN-KEYS ( ^plan ^VEC:vector<binding> ^VEC:vector<order-key> -- n )
+   {: plan cols:^ keys:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   work ARENA:ALLOCATOR 0 [type] str VEC:NEW {: ts:^ :}
+   0 keys VEC:COUNT 0 ?do
+      plan keys i VEC:AT ORDER-KEY-SQL @ PLAIN-TEXT {: t:str :}
+      ts t LISTS-NAME? 0= if
+         t ts VEC:PUSH !  plan cols t LISTS-KEY? 0= if 1+ then
+      then
+   loop work mark ARENA:CUT ;
+
 \ Appends ` x AS oJ` after cols for each key, x its value, which the keys
 \ name oJ from there on.
 : +SORT-COLUMNS ( ^plan ^VEC:vector<binding> ^VEC:vector<order-key> ^rel -- )
@@ -228,9 +241,13 @@ private
          bs k VEC:AT {: b:^ :}
          inner s" ," +SEP plan inner b b BINDING-SHAPE @ +COLUMN
          cols s" ," +SEP cols s" p." b +COLUMN-NAMES
-         b ds COPY-BINDING plan ds LAST alias false COLUMN-READ
+         b ds COPY-BINDING
       then
-   loop work mark ARENA:CUT
+   loop
+   plan ds SQL-WIDTH
+   keys VEC:COUNT 0<> if 1+ plan ds keys HIDDEN-KEYS + then CHECK-WIDTH
+   ds VEC:COUNT 0 ?do plan ds i VEC:AT alias false COLUMN-READ loop
+   work mark ARENA:CUT
    ds VEC:COUNT d RELATION-GROUPED !
    d RELATION-FROM @ {: from:^ :}
    from s" (SELECT " +TEXT from cols +REL
@@ -338,6 +355,8 @@ private
    v s" (SELECT" +SQL
    plan d names into v +PROJECTED {: cols:^ :}
    plan d late cols v +CARRIED-COLUMNS
+   plan cols SQL-WIDTH read grouped or
+   if keys VEC:COUNT else plan cols keys HIDDEN-KEYS then + CHECK-WIDTH
    read grouped or if plan cols keys v +SORT-COLUMNS then
    plan v d +FROM-WHERE v keys +ORDER
    \ With a scan slot open, one group's read stops early where each aggregate

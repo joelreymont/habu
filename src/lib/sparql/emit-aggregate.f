@@ -387,8 +387,10 @@ private
          v s" ((" +SQL plan v r e +EXPRESSION
          v s\" )->>'value') COLLATE \"C\"" +SQL exit
       then
-      plan v r e +VALUE-OVER
-      plan k STRINGS? if v s\"  COLLATE \"C\"" +SQL then exit
+      plan k STRINGS? if
+         v s" (" +SQL plan v r e +VALUE-OVER v s\" ) COLLATE \"C\"" +SQL exit
+      then
+      plan v r e +VALUE-OVER exit
    then
    plan v r e +SPREAD-OVER if exit then
    v s" sparql.order(" +SQL
@@ -714,20 +716,22 @@ STRUCTURE order-key DERIVE addr
    state e NODE-K N-VAR = if 0 exit then
    state seen e SEEN? if 0 else e then ;
 
-: KEY-TERM ( ^plan ^relation n bool -- ^rel )
-   {: plan r:^ x:n concat:bool :}
-   concat 0= if plan r x EXPRESSION-SQL exit then
-   plan NEW-SQL {: v:^ :} v s" k" x +NODE-COLUMN v ;
+: KEY-TERM ( ^plan ^texts ^relation n bool -- ^rel )
+   {: plan ts:^ r:^ x:n concat:bool :}
+   ts NEW-REL {: v:^ :}
+   concat if v s" k" x +NODE-COLUMN else plan v r x +EXPRESSION then v ;
 
+\ Binds GROUP BY key e in gs, or pushes its term, a work rel, to terms.
 : GROUP-KEY ( ^plan ^relation ^VEC:vector<binding> ^VEC:vector<hashed> n
-      ^rel bool -- )
-   {: plan r:^ gs:^ seen:^ e:n keys:^ concat:bool :}
+      ^VEC:vector<^rel> bool -- )
+   {: plan r:^ gs:^ seen:^ e:n terms:^ concat:bool :}
    plan TREE {: state :}
    plan seen e KEY-NODE {: x:n :}
    state e NODE-K N-ALIAS = if
       plan state e NODE-B@ VAR {: var:n :}
       concat if
-         gs var plan r x FORM-OVER plan r x true KEY-TERM s" " BIND
+         gs var plan r x FORM-OVER plan plan TEXTS r x true KEY-TERM
+         s" " BIND
       else
          plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
          plan r x VALUE-OVER {: o:^ :}
@@ -738,23 +742,38 @@ STRUCTURE order-key DERIVE addr
    then
    state e NODE-K N-VAR <> if
       x 0= if exit then
-      keys s" ," +SEP keys plan r x concat KEY-TERM +REL exit
+      plan plan WORK-AL NEW-TRANSIENT r x concat KEY-TERM
+      terms VEC:PUSH ! exit
    then
    r RELATION-BINDINGS @ {: bs:^ :}
    bs plan e VAR FIND-VAR {: k:n :}
    k 0< gs plan e VAR FIND-VAR -1 > or if exit then
    bs k VEC:AT gs COPY-BINDING gs LAST true UNKEYED ;
 
-: GROUP-KEYS ( ^plan n ^relation ^VEC:vector<binding> ^rel bool -- )
-   {: plan exprs:n r:^ gs:^ keys:^ concat:bool :}
+: GROUP-KEYS ( ^plan n ^relation ^VEC:vector<binding> ^VEC:vector<^rel>
+      bool -- )
+   {: plan exprs:n r:^ gs:^ terms:^ concat:bool :}
    plan TREE {: state :}
    plan exprs NEW-SEEN {: seen:^ :}
    plan PLAN-NODE @ {: was:n :}
    exprs begin dup 0<> while
       {: list:n :} state list NODE-A@ {: e:n :}
-      e plan PLAN-NODE !  plan r gs seen e keys concat GROUP-KEY
+      e plan PLAN-NODE !  plan r gs seen e terms concat GROUP-KEY
       state list NODE-B@
    repeat drop  was plan PLAN-NODE ! ;
+
+\ The keys of ks PostgreSQL adds as hidden: each no earlier key and no
+\ entry of gs writes, compared as PostgreSQL's parser reads them.
+: UNLISTED ( ^plan ^VEC:vector<binding> ^VEC:vector<^rel> -- n )
+   {: plan gs:^ ks:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   work ARENA:ALLOCATOR 0 [type] str VEC:NEW {: ts:^ :}
+   0 ks VEC:COUNT 0 ?do
+      plan ks i VEC:AT @ PLAIN-TEXT {: t:str :}
+      ts t LISTS-NAME? 0= if
+         t ts VEC:PUSH !  plan gs t LISTS-KEY? 0= if 1+ then
+      then
+   loop work mark ARENA:CUT ;
 
 \ Points g's bindings and the plan's aggregates at their columns under
 \ the alias.
@@ -778,15 +797,17 @@ STRUCTURE order-key DERIVE addr
    plan rd ROWS-READ-ORIGIN @ rd ROWS-READ-TEST @ rd ROWS-READ-NUMBER @
    SCAN-FROM c RELATION-FROM ! c ;
 
-\ Appends `SELECT` g's columns and the aggregates `FROM` r, grouped by
-\ keys; without one, no solution is one group, or none where some is true.
-\ Where semi, +BRANCH-KEYS' semi key, keys are empty and g's FROM holds the
-\ rows, those where EXISTS finds a row of r that meets g's WHERE.
+\ Appends `SELECT` g's columns and aggregates `FROM` r grouped by keys, hidden
+\ of them no entry; with none, no solution is one group unless some.
 : +GROUPED-SELECT ( ^plan ^rel ^relation ^relation
-      ^rel bool bool bool -- )
-   {: plan out:^ r:^ g:^ keys:^ some:bool named:bool semi:bool :}
+      ^rel n bool bool bool -- )
+   {: plan out:^ r:^ g:^ keys:^ hidden:n some:bool named:bool semi:bool :}
+   g RELATION-BINDINGS @ {: gs:^ :}
+   plan gs SQL-WIDTH plan PLAN-AGGREGATES @ VEC:COUNT + hidden +
+   CHECK-WIDTH
    plan out g named +SELECT-AS
-   plan out g RELATION-BINDINGS @ VEC:COUNT 0<> named +AGGREGATE-COLUMNS
+   plan out gs VEC:COUNT 0<> named +AGGREGATE-COLUMNS
+   \ Semi: no keys; g's FROM holds the rows a row of r meets under g's WHERE.
    semi if
       out g RELATION-FROM @ +FROM-OF
       out s"  WHERE EXISTS (SELECT" +TEXT out r RELATION-FROM @ +FROM-OF
@@ -822,12 +843,16 @@ STRUCTURE order-key DERIVE addr
    t s" false" STR:STARTS-WITH? if x SQL-LEN deep 2 * 5 + = exit then
    false ;
 
-\ Appends b's values as GROUP BY's expressions, `::boolean` after a test
-\ decided while compiling: PostgreSQL rejects a bare literal there.
+\ Appends `::boolean` to b's GROUP BY key where b is a test decided while
+\ compiling: PostgreSQL rejects a bare literal, and equates the cast to it.
+: +KEY-CAST ( ^plan ^rel ^binding -- )
+   {: plan keys:^ b:^ :}
+   plan b BINDING-SQL @ BOOLEAN-LITERAL? if keys s" ::boolean" +SQL then ;
+
+\ Appends b's values as GROUP BY's expressions, cast by +KEY-CAST.
 : +KEY-VALUES ( ^plan ^rel ^binding -- )
    {: plan keys:^ b:^ :}
-   plan keys b +PART-VALUES
-   plan b BINDING-SQL @ BOOLEAN-LITERAL? if keys s" ::boolean" +SQL then ;
+   plan keys b +PART-VALUES plan keys b +KEY-CAST ;
 
 : +KEY-COLUMNS ( ^plan ^rel ^VEC:vector<binding> -- )
    {: plan keys:^ gs:^ :}
@@ -844,57 +869,69 @@ STRUCTURE order-key DERIVE addr
       state each NODE-B@
    repeat drop false ;
 
-\ GROUP BY's keys over r: the group's bindings gs, the other keys' terms to
-\ keys; each term KEY-TERM's, concat where the query has a GROUP_CONCAT.
-: KEYS-OF ( ^plan n ^relation ^VEC:vector<binding> ^rel -- )
+\ GROUP BY's keys over r: the group's bindings to gs, other keys' KEY-TERMs
+\ to keys, concat with a GROUP_CONCAT; answers those terms.
+: KEY-TERMS ( ^plan n ^relation ^VEC:vector<binding> ^rel
+      -- ^VEC:vector<^rel> )
    {: plan query:n r:^ gs:^ keys:^ :}
    plan TREE {: state :}
+   plan WORK-AL 0 [type] ^rel VEC:NEW {: terms:^ :}
    state query GROUP-BY-NODE {: grouping:n :}
-   grouping 0= if exit then
+   grouping 0= if terms exit then
    state state query QUERY-AGGREGATES CONCATS-IN? {: concat:bool :}
-   plan state grouping NODE-A@ r gs keys concat GROUP-KEYS ;
+   plan state grouping NODE-A@ r gs terms concat GROUP-KEYS
+   terms VEC:COUNT 0 ?do keys s" ," +SEP keys terms i VEC:AT @ +REL loop
+   terms ;
+
+\ As KEY-TERMS; answers the terms PostgreSQL adds as hidden to gs's list.
+: KEYS-OF ( ^plan n ^relation ^VEC:vector<binding> ^rel -- n )
+   {: plan query:n r:^ gs:^ keys:^ :}
+   plan query r gs keys KEY-TERMS {: terms:^ :} plan gs terms UNLISTED ;
 
 \ Appends `,` x `AS` the column of prefix and node k to terms, and `,`
-\ that column to names.
+\ that column to names: one entry each.
 : +DERIVED ( ^rel ^rel ^rel str n -- )
    {: terms:^ names:^ x:^ prefix:str k:n :}
    terms s" ," +SEP terms x +REL
    terms s"  AS " +SQL terms prefix k +NODE-COLUMN
    names s" ," +SEP names prefix k +NODE-COLUMN ;
 
-: +KEY-TERMS ( ^plan n ^relation ^rel ^rel -- )
+\ Appends the query's GROUP BY key terms over r; answers their entries.
+: +KEY-TERMS ( ^plan n ^relation ^rel ^rel -- n )
    {: plan query:n r:^ terms:^ names:^ :}
    plan TREE {: state :}
    state query GROUP-BY-NODE {: grouping:n :}
-   grouping 0= if exit then
+   grouping 0= if 0 exit then
    state grouping NODE-A@ {: exprs:n :}
    plan exprs NEW-SEEN {: seen:^ :}
-   exprs begin dup 0<> while
+   0 exprs begin dup 0<> while
       {: list:n :} plan seen state list NODE-A@ KEY-NODE {: x:n :}
       x 0<> if
-         terms names plan r x FORM-SQL s" k" x +DERIVED
+         terms names plan r x FORM-SQL s" k" x +DERIVED 1+
       then state list NODE-B@
    repeat drop ;
 
-\ Appends list n's ORDER BY keys over r as ORDER-COLUMNS reads them.
-: +ORDER-TERMS ( ^plan ^relation n ^rel ^rel -- )
+\ Appends list n's ORDER BY keys over r as ORDER-COLUMNS reads them;
+\ answers their entries.
+: +ORDER-TERMS ( ^plan ^relation n ^rel ^rel -- n )
    {: plan r:^ list:n terms:^ names:^ :}
    plan TREE {: state :}
    plan list NEW-SEEN {: seen:^ :}
-   list begin dup 0<> while
+   0 list begin dup 0<> while
       {: each:n :} state each NODE-A@ {: m:n :}
       plan seen m NEW-KEY? if
          plan NEW-SQL {: x:^ :} plan x r m +ORDER-TERM
-         terms names x s" o" m +DERIVED
+         terms names x s" o" m +DERIVED 1+
       then state each NODE-B@
    repeat drop ;
 
-: +CONCAT-TERM ( ^plan ^relation n ^rel ^rel -- )
+\ Appends the call's term and its ORDER BY keys; answers their entries.
+: +CONCAT-TERM ( ^plan ^relation n ^rel ^rel -- n )
    {: plan r:^ call:n terms:^ names:^ :}
    plan TREE {: state :}
    state state call NODE-A@ NODE-A@ {: e:n :}
    terms names plan r e FORM-SQL s" c" call +DERIVED
-   plan r state call NODE-C@ terms names +ORDER-TERMS ;
+   plan r state call NODE-C@ terms names +ORDER-TERMS 1+ ;
 
 \ Whether the call is a GROUP_CONCAT no call of seen is one with; it
 \ joins seen.
@@ -904,15 +941,15 @@ STRUCTURE order-key DERIVE addr
    plan TREE call OP-GROUP-CONCAT OP? and ;
 
 \ Appends the terms over r of the list's GROUP_CONCAT calls, one for
-\ calls that are one, as AGGREGATES keeps them.
-: +CONCAT-TERMS ( ^plan n ^relation ^rel ^rel -- )
+\ calls that are one, as AGGREGATES keeps them; answers their entries.
+: +CONCAT-TERMS ( ^plan n ^relation ^rel ^rel -- n )
    {: plan calls:n r:^ terms:^ names:^ :}
    plan TREE {: state :}
    plan calls NEW-SEEN {: seen:^ :}
-   calls begin dup 0<> while
+   0 calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
       plan seen call NEW-CONCAT? if
-         plan r call terms names +CONCAT-TERM
+         plan r call terms names +CONCAT-TERM +
       then state list NODE-B@
    repeat drop ;
 
@@ -924,7 +961,9 @@ STRUCTURE order-key DERIVE addr
       state each NODE-B@
    repeat drop false ;
 
-: +FIRST ( ^plan ^rel ^rel ^relation n -- )
+\ Appends the call's first-row column over s; answers its window's hidden keys:
+\ the operand under sparql.normalize, as parts and ORDER BY are s's columns.
+: +FIRST ( ^plan ^rel ^rel ^relation n -- n )
    {: plan v:^ parts:^ s:^ call:n :}
    plan TREE call NODE-C@ {: conditions:n :}
    plan s call OPERAND-FORM 0< {: term:bool :}
@@ -934,29 +973,31 @@ STRUCTURE order-key DERIVE addr
    v s" c" call +NODE-COLUMN term if v s" )" +SQL then
    conditions 0<> if
       v s"  ORDER BY " +SQL v plan s conditions ORDER-COLUMNS +REL
-   then v s" ) AS " +SQL v s" f" call +NODE-COLUMN ;
+   then v s" ) AS " +SQL v s" f" call +NODE-COLUMN
+   term if 1 else 0 then ;
 
-\ Appends `,` and the column of each FIRSTS? call of the query over s,
-\ CONCAT-ROWS's, one for calls that are one, to v.
-: +FIRST-COLUMNS ( ^plan n ^relation ^rel -- )
+\ Appends `,` and the column of each FIRSTS? call over s, one per alike call,
+\ to v; answers its entries and the hidden keys their windows add.
+: +FIRST-COLUMNS ( ^plan n ^relation ^rel -- n )
    {: plan query:n s:^ v:^ :}
    plan TREE {: state :}
    state query QUERY-AGGREGATES {: calls:n :}
    plan 0 NEW-BINDINGS {: gs:^ :}
    plan NEW-SQL {: parts:^ :}
-   plan query s gs parts KEYS-OF plan parts gs +KEY-COLUMNS
+   plan query s gs parts KEY-TERMS drop plan parts gs +KEY-COLUMNS
    plan calls NEW-SEEN {: seen:^ :}
-   calls begin dup 0<> while
+   0 calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
       plan seen call NEW-CONCAT? state call FIRSTS? and if
-         v s" ," +SQL plan v parts s call +FIRST
+         v s" ," +SQL plan v parts s call +FIRST + 1+
       then state list NODE-B@
    repeat drop ;
 
-\ r's solutions beside cols, `,`-joined `x AS name` items, a derived
-\ table. OFFSET 0 keeps PostgreSQL from copying the items into readers.
-: DERIVED ( ^plan ^relation ^rel -- ^relation )
-   {: plan r:^ cols:^ :}
+\ r's solutions beside cols, `x AS name` items adding n entries, a derived
+\ table; OFFSET 0 keeps PostgreSQL from copying the items into readers.
+: DERIVED ( ^plan ^relation ^rel n -- ^relation )
+   {: plan r:^ cols:^ n:n :}
+   plan r RELATION-BINDINGS @ SQL-WIDTH n + CHECK-WIDTH
    plan NEW-SQL {: t:^ :}
    t s" (" +TEXT plan t r +SELECT-LIST
    r RELATION-BINDINGS @ VEC:COUNT 0<> if t s" ," +SQL then
@@ -975,22 +1016,22 @@ STRUCTURE order-key DERIVE addr
    plan TREE calls CONCATS-IN? 0= if r exit then
    plan NEW-SQL {: terms:^ :} plan NEW-SQL {: names:^ :}
    plan query r terms names +KEY-TERMS
-   plan calls r terms names +CONCAT-TERMS
-   plan r terms DERIVED {: s:^ :}
+   plan calls r terms names +CONCAT-TERMS + {: n:n :}
+   plan r terms n DERIVED {: s:^ :}
    plan TREE calls FIRSTS-IN? 0= if s exit then
-   plan query s names +FIRST-COLUMNS
-   plan s names DERIVED ;
+   plan query s names +FIRST-COLUMNS {: m:n :}
+   plan s names n m + DERIVED ;
 
-\ g's FROM item over r. A GROUP BY that leaves no key still answers no
-\ group for no solution.
-: GROUPS-OF ( ^plan n ^relation ^relation ^rel -- )
-   {: plan query:n r:^ g:^ keys:^ :}
+\ g's FROM item over r, grouped by keys, hidden of them no column writes. A
+\ GROUP BY that leaves no key still answers no group for no solution.
+: GROUPS-OF ( ^plan n ^relation ^relation ^rel n -- )
+   {: plan query:n r:^ g:^ keys:^ hidden:n :}
    keys EMPTY? if g RELATION-BINDINGS @ VEC:COUNT else 0 then
    g RELATION-GROUPED !
    plan keys g RELATION-BINDINGS @ +KEY-COLUMNS
    g RELATION-FROM @ {: from:^ :}
    from s" (" +TEXT
-   plan from r g keys plan TREE query GROUP-BY-NODE 0<> true false
+   plan from r g keys hidden plan TREE query GROUP-BY-NODE 0<> true false
    +GROUPED-SELECT
    plan from g CLOSE-GROUPS 1 g +TABLES ;
 

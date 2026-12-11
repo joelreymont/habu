@@ -2105,8 +2105,9 @@ STRUCTURE fence DERIVE addr
    plan r RELATION-WHERE @ cols lift LIFT-NEEDS
    plan WORK-AL 0 [type] ^col VEC:NEW {: moved:^ :}
    plan r RELATION-WHERE @ rows live moved MOVE-NEEDS
-   plan NEW-SQL {: t:^ :} t s" (" +TEXT plan t r +SELECT-ONCE
-   plan rows cols VEC:COUNT HEAD-KEPT {: kept :}
+   plan NEW-SQL {: t:^ :}
+   t s" (" +TEXT plan t r +SELECT-ONCE {: own:n :}
+   plan rows own HEAD-KEPT {: kept :}
    t kept +KEPT-LIST  plan t r +FROM-WHERE t s" )" +TEXT
    plan NAMING-ALIAS {: alias:str :}
    plan NEW-SQL {: from:^ :} t from alias +AS-OF
@@ -2217,8 +2218,8 @@ STRUCTURE fence DERIVE addr
          then
       then
    loop
-   plan own LATERAL-SELECT {: t:^ :}
-   plan g RELATION-ROWS @ r own VEC:COUNT KEEP-FENCE-ROWS {: kept :}
+   plan own LATERAL-SELECT {: t:^ width:n :}
+   plan g RELATION-ROWS @ r width KEEP-FENCE-ROWS {: kept :}
    t kept +KEPT-LIST  plan g r SHARED-NEEDS
    plan t g +FROM-WHERE t s"  OFFSET 0)" +SQL
    plan NAMING-ALIAS {: alias:str :}

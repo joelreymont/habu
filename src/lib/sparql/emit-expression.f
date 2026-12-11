@@ -972,7 +972,7 @@ defer VALUE-OF+ ( ^plan n ^form -- )
    then
    plan e f 0 [: invert swap FORM-TEXT! 2drop ;] EACH-NESTED drop
    plan s" (SELECT " SQL+ plan e f BOUNDED+ plan s"  FROM (SELECT " SQL+
-   plan e f 0 [: ONCE-VALUE+ ;] EACH-NESTED drop
+   plan e f 0 [: ONCE-VALUE+ ;] EACH-NESTED plan swap CHECK-WIDTH
    plan s"  OFFSET 0) AS a)" SQL+ ;
 
 \ Whether native text e's MOST-BYTES is at most the share.

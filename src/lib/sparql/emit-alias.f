@@ -98,6 +98,7 @@ ENUM run-state idle lateral open open-lateral volatile both ;ENUM
 STRUCTURE extension DERIVE addr
    FIELD state run-state
    FIELD lateral ^rel FIELD alias str FIELD inside nullable<VEC:vector<n>>
+   FIELD width n  \ the open lateral's entries
    FIELD volatile nullable<VEC:vector<n>> FIELD asked nullable<VEC:vector<n>>
    FIELD twice nullable<VEC:vector<n>>
 ;STRUCTURE
@@ -783,9 +784,12 @@ STRUCTURE extension DERIVE addr
    else
       plan NEW-SQL {: t:^ :} t s" (SELECT" +SQL t ext EXTENSION-LATERAL !
       plan NEXT-ALIAS ext EXTENSION-ALIAS !  ext LATERAL-OPENED
+      0 ext EXTENSION-WIDTH !
    then
    r RELATION-BINDINGS @ {: cols:^ :}
    cols var o o BINDING-SQL @ BIND-VALUE  cols LAST {: b:^ :}
+   ext EXTENSION-WIDTH @ b COLUMN-ENTRIES + {: n:n :}
+   plan n CHECK-WIDTH  n ext EXTENSION-WIDTH !
    plan ext EXTENSION-LATERAL @ b b BINDING-SHAPE @ +COLUMN
    plan b ext EXTENSION-ALIAS @ b SET-COLUMN
    0 b BINDING-SQL @ REL-COPIES!  0 b BINDING-SPREAD @ SET-PART-COPIES

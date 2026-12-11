@@ -664,26 +664,9 @@ create SQL-CLASSES
    at 0< if false exit then
    t at t STR:LEN at - STR:SLICE s STR:STARTS-WITH? ;
 
-\ The text's byte at the offset, -1 past its end.
-: BYTE-AT ( str n -- n )
-   {: t:str at:n :}
-   at t STR:LEN < if t STR:DATA at + c@ else -1 then ;
-
 \ Whether the byte, -1 for none, may start an unquoted identifier.
 : IDENT-START? ( n -- bool )
    {: b:n :} b 0< if false else b SQL-CLASS SQL-LETTER >= then ;
-
-\ Past the text quoted by q from the offset on, a doubled q inside it, and
-\ where escapes is true a backslash's next byte too; length + 1 if unclosed.
-: PAST-QUOTED ( str n n bool -- n )
-   {: t:str at:n q:n escapes:bool :}
-   t STR:DATA {: d:^ :}  t STR:LEN {: len:n :}
-   at begin dup len < while
-      {: p:n :} d p + c@ {: b:n :}
-      b q = if
-         t p 1+ BYTE-AT q = if p 2 + else p 1+ exit then
-      else b [char] \ = escapes and if p 2 + else p 1+ then then
-   repeat drop len 1+ ;
 
 \ Past a name part here: an identifier or a non-empty closed "…"; else -1.
 : PAST-PART ( str n -- n )
