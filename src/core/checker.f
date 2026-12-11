@@ -4977,8 +4977,8 @@ EXPORT CHECK:MK-PLACE
    din dout rin rout MK-QUOT {: copy:n :}
    x Q>BLOCK copy Q-BLOCK!
    \ Under a copy mode the cap, and an own term's facts, come along COPY-FLOW's flows; a copy
-   \ of an own term is one.
-   OWN-MODE? IF 0 ELSE x Q>FACTS THEN copy Q-FACTS!
+   \ of an own term is one. Its value is any that reaches it, so it may throw.
+   OWN-MODE? IF CTL-THROW ELSE x Q>FACTS THEN copy Q-FACTS!
    OWN-MODE? IF QC-OWN ELSE x Q>CAP  COPY-MODE @ 0 <> IF QC-OWN and THEN THEN copy Q-CAP!
    copy ;
 
@@ -5267,8 +5267,9 @@ variable RN-PGEN   variable RN-BTO   variable RN-BINDS
 
 \ Copy, made by RENEW* of quotation x where t stood, at polarity pol under owner own.
 : COPY-DONE ( n n n n n -- n ) {: t:n x:n copy:n pol:n own:n :}
-   \ An own term's facts are only what reached it: a copy where its value is taken has none.
-   COPY-MODE @ COPY-ONCE =  x Q>CAP QC-OWN and 0 <> and  pol 0 < and IF 0 copy Q-FACTS! THEN
+   \ An own term's facts are only what reached it: a copy where its value is taken has none,
+   \ but may throw.
+   COPY-MODE @ COPY-ONCE =  x Q>CAP QC-OWN and 0 <> and  pol 0 < and IF CTL-THROW copy Q-FACTS! THEN
    x copy COPY-OF+
    COPY-MODE @ COPY-PLACE <> IF x copy pol own COPY-FLOW THEN
    t copy COPY-NAMED ;

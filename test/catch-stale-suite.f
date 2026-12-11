@@ -1084,6 +1084,7 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
 : CS-KEEPRUN ( n -- n ) {: x:n :} x [: ;] CS-APPLY-THROW ;
 : CS-HOLDRUN ( n -- n ) {: x:n :} x [: >r 7 CS-TICK @ if E-CS-BOOM throw then drop r> ;] CS-APPLY ;
 : CS-RUN-PASS ( R [ R -- R ] [ R -- S ] -- S ) >r execute r> execute ;
+: CS-KEPT-RUN dup CS-KEEP ! execute ;
 \ An input's quotation, and one a loop's back edge brings, may throw and leaves
 \ no cell intact whatever literal it is bound to; a literal the body pushes
 \ keeps what is known of it wherever the cell is proven to hold that value.
@@ -1146,7 +1147,15 @@ SUMTYPE csopt<a> VARIANT none ;VARIANT VARIANT some a ;VARIANT ;SUMTYPE
    s" I24 {: g :} [: ;] g [: ;] CS-RUN-PASS {: q :} 5 [: drop q execute CS-TICK ;] catch drop @" CS-CODE<
    CS-STALE?  CS-CODE-END
    s" I25 ( -- n ) [: ;] [: ;] [: ;] CS-RUN-PASS {: q :} 5 [: drop q execute CS-TICK ;] catch drop @"
-      CHECK-QUIET-CANDIDATE! -1 T= ;
+      CHECK-QUIET-CANDIDATE! -1 T=
+   \ an unsigned helper runs an input its cell types, which may throw
+   s" I26 ( -- n ) [: [: E-CS-BOOM throw ;] CS-KEPT-RUN 1 ;] catch drop" CS-CODE<
+   CS-STALE?  CS-CODE-END
+   \ so a word running its input through the helper throws as one running it itself
+   s" I27 ( [ -- ] n -- [ -- ] ) dup 0= if drop execute [: ;] else 1- >r r> [: RECURSE ;] catch drop then"
+      CS-CODE< CS-STALE? CS-CODE-END
+   s" I28 ( [ -- ] n -- [ -- ] ) dup 0= if drop CS-KEPT-RUN [: ;] else 1- >r r> [: RECURSE ;] catch drop then"
+      CS-CODE< CS-STALE? CS-CODE-END ;
 
 : RUN ( -- )
    T-RESET
