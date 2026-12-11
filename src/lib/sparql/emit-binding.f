@@ -2079,9 +2079,8 @@ ENUM meet-case
    plan [: plan b o COALESCED-COPY e MERGED-BINDING ! ;] IN-STATEMENT
    e MERGED-BINDING @ ;
 
-\ b's variable's binding once o joins it, as MERGE would leave b: o where
-\ b would take it, b where b stays, else COALESCED-PAIR's where merges,
-\ b where not.
+\ b's variable's binding once o joins it: o where MERGE takes o, b where b
+\ stays, though MERGE may narrow its shape, else COALESCED-PAIR's if merges.
 : JOINED ( ^plan ^binding ^binding bool -- ^binding )
    {: plan b:^ o:^ merges:bool :}
    o BINDING-ALWAYS? if
