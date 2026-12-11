@@ -206,6 +206,10 @@ private
 
 \ The projected columns, native where native, made distinct by GROUP BY; with
 \ keys each keeps its first place under them, column i, the key answered.
+\ The query's own keyless p ends OFFSET 0: pulled up, its columns span many
+\ relations, and PostgreSQL's group estimate compares each pair of them, cubic
+\ in the columns; a sub-SELECT's p stays open, so an outer restriction or meet
+\ reaches the star's tables. With keys, row_number() keeps p apart already.
 : DISTINCT-SQL ( ^plan ^relation ^VEC:vector<n> ^VEC:vector<order-key>
       -- ^relation ^VEC:vector<order-key> )
    {: plan r:^ names:^ keys:^ :}
@@ -237,7 +241,10 @@ private
       inner keys +KEY-LIST inner s" ) AS i" +SQL
    then
    from s"  FROM (SELECT" +TEXT from inner +REL
-   plan from plan r SCAN-READ +FROM-WHERE from s" ) AS p" +TEXT
+   plan from plan r SCAN-READ +FROM-WHERE
+   plan PLAN-SELECTING @ 0= keys VEC:COUNT 0= and if
+      from s"  OFFSET 0" +TEXT
+   then from s" ) AS p" +TEXT
    cols EMPTY? 0= if
       from s"  GROUP BY " +TEXT from cols +REL
    else from s"  HAVING count(*)>0" +TEXT then

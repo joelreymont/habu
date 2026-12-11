@@ -7116,6 +7116,16 @@ private
    s" SELECT DISTINCT ?x ?c WHERE { { SELECT ?x (COUNT(?y) AS ?c) WHERE { ?x <urn:w> ?y } GROUP BY ?x } ?x <urn:n> ?z }"
    TYPED-STORE al PAIR-SQL s" GROUP BY" STR:COUNT-SUB 2 T= ;
 
+\ The query's keyless DISTINCT closes its rows' derived table; a sub-SELECT's
+\ stays open.
+: TEST-DISTINCT-CLOSED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" the query's DISTINCT alone closes its rows by OFFSET 0" T-LABEL
+   s" SELECT DISTINCT * WHERE { ?x <urn:w> ?y { SELECT DISTINCT * WHERE { ?x <urn:n> ?z } } }"
+   TYPED-STORE al PAIR-SQL {: got:str :}
+   got s" t5.s OFFSET 0) AS p GROUP BY p.v0,p.v1,p.v4)" STR:COUNT-SUB 1 T=
+   got s" t2.s IS NOT NULL) AS p GROUP BY p.v2,p.v3)" STR:COUNT-SUB 1 T= ;
+
 \ Objects of t.b: a boolean column.
 : BOOLEAN-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}}, \"sources\": [{\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\"}}]}" ;
@@ -10839,6 +10849,7 @@ private
    [: TEST-AFTER-SLICE ;] ARENA:WITH [: TEST-SLICED-SUBQUERY ;] ARENA:WITH
    [: TEST-DOCUMENT-ORDER ;] ARENA:WITH [: TEST-SLICED-ORDER ;] ARENA:WITH
    [: TEST-DISTINCT-GROUPED ;] ARENA:WITH
+   [: TEST-DISTINCT-CLOSED ;] ARENA:WITH
    [: TEST-UNION-ARMS ;] ARENA:WITH [: TEST-GRAPH-ARMS ;] ARENA:WITH
    [: TEST-GRAPH-ARMED-EARLY ;] ARENA:WITH
    [: TEST-GRAPH-BRANCH-ARMS ;] ARENA:WITH [: TEST-UNION-ONCE ;] ARENA:WITH
