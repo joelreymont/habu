@@ -1530,9 +1530,13 @@ TABLE-BASE DUE-P   variable DUE-CAP   variable DUE-N
 11 constant FLOW-WIDTH
 TABLE-BASE FLOWS-P   variable FLOWS-CAP   variable FLOW-N   variable FLOW-BASE   variable FLOW-DONE
 TABLE-BASE BODY-LATE-P   variable BODY-LATE-CAP
-\ The rebinds of the unify running, in order: the variable, its TVT link and its TVP bits.
-3 constant REBIND-WIDTH
+\ The rebinds of the unify running, in order: the variable, its TVT link, its TVP bits, and the
+\ flows its bind made: their first REBIND-FLOWS entry and their count.
+5 constant REBIND-WIDTH
 TABLE-BASE REBINDS   variable REBIND-CAP   variable REBIND-N
+\ A rebind's flow: the flow's first eight cells, then the FLOWS index it had.
+9 constant REBIND-FLOW-WIDTH
+TABLE-BASE REBIND-FLOWS   variable REBIND-FLOW-CAP   variable REBIND-FLOW-N
 \ PLACE-WIDTH cells: origin, pol, term read plus one, next older plus one, owner, newest flow waiting here plus one,
 \ PLACE-FAR; a waiting flow: from, POL-FLOW, to, next older, owner, md, role, body, span (2), next older at its place.
 11 constant PLACE-WIDTH
@@ -8122,35 +8126,67 @@ Q-OPEN-INSTALL
 : TERM-UNDER? ( n n -- bool ) {: a:n b:n :}
    1 USP +!  a b MOVE-FITS?  b a MOVE-FITS? 0= and  UNPAIR 2drop  RES-TRUE UOK ! ;
 
-\ Records var id's binding and TVP bits as the unify's next rebind, trailed, so
-\ a rebind a trial takes back leaves none.
-: REBIND-NOTE ( n -- ) {: id:n :}
+\ Records var id's binding and TVP bits, with n flows its bind made from REBIND-FLOWS entry
+\ first on, as the unify's next rebind, trailed, so a rebind a trial takes back leaves none.
+: REBIND-NOTE ( n n n -- ) {: id:n first:n n:n :}
    REBINDS REBIND-CAP REBIND-N @ 1 + REBIND-WIDTH ARENA-ENTRIES-ENSURE
    REBIND-N @ REBIND-WIDTH * cells REBINDS @ + {: e:^ :}
-   id e !  id TV-LINK e cell+ !  id TV-HOW e 2 cells + !
+   id e !  id TV-LINK e cell+ !  id TV-HOW e 2 cells + !  first e 3 cells + !  n e 4 cells + !
    REBIND-N @ 1 9 TRAIL-LINK  1 REBIND-N +! ;
+
+: REBIND-FLOW-AT ( n -- ^n ) REBIND-FLOW-WIDTH * cells REBIND-FLOWS @ + ;
+\ Keeps the flows from index k0 on, a bind's, for its rebind: their first entry and count.
+: FLOWS-KEEP ( n -- n n ) {: k0:n :}
+   REBIND-FLOW-N @ {: first:n :}   FLOW-N @ k0 - {: n:n :}
+   REBIND-FLOWS REBIND-FLOW-CAP first n + REBIND-FLOW-WIDTH ARENA-ENTRIES-ENSURE
+   n 0 ?do
+      k0 i + FLOW-AT  first i + REBIND-FLOW-AT  8 CELLS-COPY
+      k0 i +  first i + REBIND-FLOW-AT 8 cells + !
+   loop
+   first n + REBIND-FLOW-N !  first n ;
+\ An end q of flow old, now made again as flow k: where q is the own copy that flow made,
+\ its QXOA names k.
+: COPY-RENAME ( n n n -- ) {: q:n old:n k:n :}
+   q TAG T-QUOT <> IF EXIT THEN
+   q PAY cells QXOA + @ {: held:n :}
+   held abs 4 / 1 - old <> IF EXIT THEN
+   k 1 + 4 *  held abs 4 mod +  held 0 < IF negate THEN  q 4 OPEN-CELL! ;
+\ Makes n kept flows from entry first on again, each with the md, role, body and span it had.
+: FLOWS-AGAIN ( n n -- ) {: first:n n:n :}
+   FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}   CUR-BODY @ {: body:n :}
+   FAILB @ {: b:n :}   FAILE @ {: e:n :}
+   n 0 ?do
+      first i + REBIND-FLOW-AT {: f:^ :}   f 8 cells + @ {: old:n :}   FLOW-N @ {: k:n :}
+      f 3 cells + @ FLOW-MD !  f 4 cells + @ FLOW-ROLE !  f 5 cells + @ CUR-BODY !
+      f 6 cells + @ FAILB !  f 7 cells + @ FAILE !
+      f @  f cell+ @  f 2 cells + @ FLOW-ADD
+      FLOW-N @ k > IF  f @ old k COPY-RENAME  f cell+ @ old k COPY-RENAME  THEN
+   loop
+   md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b FAILB !  e FAILE ! ;
 
 \ v takes the pair's other term, even a variable, keeping its turns but not TVP-LIT;
 \ a rejected bind starts the failing step past the unlink: the view shows v unbound.
 : U-REBIND ( n n n -- ) PAY {: a:n b:n id:n :}
    id TV-HOW {: how:n :}
-   id TV-REOPEN  TRAIL-N @ {: moved:n :}  0 CUR-LIT !
+   id TV-REOPEN  TRAIL-N @ {: moved:n :}  FLOW-N @ {: k0:n :}  0 CUR-LIT !
    a b  a T-RES id MK-VAR =  U-BIND
    UOK @ 0= IF moved STEP-MARK ! EXIT THEN
    how TVP-TURN-UP TVP-TURN-DOWN or and  id TV-HOW or  id cells TVP + ARENA-CELL!
-   id REBIND-NOTE ;
+   id  k0 FLOWS-KEEP  REBIND-NOTE ;
 
-\ Binds rebind i again as it was recorded, and records it again. The bind is
+\ Binds rebind i again as it was recorded, with the flows its bind made, and records it again:
+\ an own copy it holds keeps its copy flow, so its origin and facts. The bind is
 \ judged again: the undo took back the mark and RAW-CELL it raised.
 : REBIND-AGAIN ( n -- ) REBIND-WIDTH * cells REBINDS @ + {: e:^ :}
-   e @ {: id:n :}   e cell+ @ {: link:n :}
+   e @ {: id:n :}   e cell+ @ {: link:n :}   e 3 cells + @ {: first:n :}   e 4 cells + @ {: n:n :}
    id TV-REOPEN
+   first n FLOWS-AGAIN
    id link 1 - RAW-BLOCK? IF id MK-VAR link 1 - U-FAIL THEN
    id 0 TRAIL-PUSH  link id cells TVT + !
    e 2 cells + @ id cells TVP + ARENA-CELL!
    link 1 - dup ISVAR IF id swap PAY TVS-JOIN ELSE drop THEN
    id MK-VAR PLACES-OPEN
-   id REBIND-NOTE ;
+   id first n REBIND-NOTE ;
 
 \ Pairs a with b; where that fails, v, the variable one of them ends in, may
 \ take the other's type. The pair stays on the worklist for its context.
@@ -8625,7 +8661,7 @@ U-DRAIN-INSTALL
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
    \ A throw out of a comparison skips its pop and the load goes on, so each
    \ UNIFY starts with no comparison open and an empty HOLD-I.
-   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  -1 UF-POSN !  0 REBIND-N !  0 FAIL-SEEN-N !
+   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  -1 UF-POSN !  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
    \ The call's frame, which CALL-AGAIN takes the unify back to.
    U-TRIAL  ROOT-PAIR  0 U-DRAIN  RES-TRUE ;U-TRIAL
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK !  0 FAIL-SEEN-N ! THEN
