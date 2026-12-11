@@ -1,9 +1,9 @@
 ---
-title: Fence a lone union in an EXISTS level once
+title: Run a plain-group EXISTS nest as fast as its sub-SELECT form
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-11T02:01:48.414333+01:00"
 ---
 
-Problem: a group whose only item is a union triple joined on a bound variable, inside a kept EXISTS level, compiles to two fences: SELECT 1 FROM (SELECT * FROM (arm WHERE u.s = t1.v1 UNION ALL arm ...) AS t3 OFFSET 0) AS t2 OFFSET 0 (master f9d2ccb4; /tmp/carl-unre/q/nsp1.rq). PostgreSQL plans the inner fence as a set-operation query, a Subquery Scan over each arm, and the outer as one more Subquery Scan, once per outer row; the same group written as a sub-SELECT (nss1.rq) has no fence and its arms are scanned directly. On uf10 NS-6 and NS-8 written that way read the same rows and buffers but run ~5% slower (NS-8 median 866 ms -> 917 ms, 485,892 loops), which blocks commit uurmyqrw (Splice a sub-SELECT that only hides variables). Acceptance: such a level writes at most one fence and its arms scan without a Subquery Scan; NS-4..8 spliced run no slower than master's sub-SELECT form with equal rows; no corpus statement reads more rows or answers differently. Depends: none. Claim: unassigned.
+Problem: a NOT EXISTS nest written as plain groups (/tmp/carl-unre/q/nsp4.rq, nsp6, nsp8) runs about 10% slower than the same nest written as sub-SELECTs (master's NS-4/6/8): each level's union is fenced by JOIN-LATERAL (src/lib/sparql/emit-table.f:1442) because the level has a qual of its own, and a lone union is fenced again by EXISTS+ (emit-fold.f:3883), while the sub-SELECT form writes every level's union unfenced with the nested NOT EXISTS beside it. On uf10, minimum of 12 runs, NS-8: 795 ms as sub-SELECTs, 875 ms as plain groups, 855 ms with only the inner duplicate fence removed; rows and buffers equal (/home/joel/carl-briefs/zen-load/fence1-report.txt). Deciding the inner fence in the union writer alone needs a flag set in EXISTS+ and tested in UNION-SQL. This blocks commit uurmyqrw (Splice a sub-SELECT that only hides variables), which turns NS into the plain form. Acceptance: NS-4..8 written as plain groups run no slower than master's sub-SELECT form with equal rows; a level writes at most one fence; no corpus statement reads more rows or answers differently. Depends: none. Claim: unassigned.
