@@ -559,6 +559,9 @@ STRUCTURE own-join DERIVE addr
 \ may pull up to one.
 : BINDING-RAISES? ( ^binding -- bool ) BINDING-FLAGS 256 FLAG? ;
 : BINDING-RAISES! ( bool ^binding -- ) BINDING-FLAGS 256 FLAG! ;
+\ Whether an index serves `=` on sql, as on a bare column its store indexes.
+: BINDING-INDEXED? ( ^binding -- bool ) BINDING-FLAGS 512 FLAG? ;
+: BINDING-INDEXED! ( bool ^binding -- ) BINDING-FLAGS 512 FLAG! ;
 \ Whether b's value may be named where read twice: a lateral evaluates it on
 \ every row, so one that can raise is not.
 : NAMEABLE? ( ^binding -- bool )

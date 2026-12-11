@@ -529,7 +529,7 @@ private
 : HEAVY-UNION ( ^VEC:vector<u8> n -- ) s" SELECT * WHERE{" HEAVY-CHAIN ;
 
 : HEAVY-COLUMN ( ^VEC:vector<u8> n -- ) drop {: d:^ :}
-   s\" {\"col\": \"o\", \"shape\": \"id\"}" d VEC:APPEND ;
+   s\" {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}" d VEC:APPEND ;
 
 \ A `cols` of seven columns, o1 to o7, each entry's members after `col`
 \ and `shape` in more.
@@ -539,7 +539,7 @@ private
       i 0<> if s" , " d VEC:APPEND then
       s\" {\"col\": \"o" d VEC:APPEND  i 1+ FMT:INT$ d VEC:APPEND
       s\" \", \"shape\": \"id\"" d VEC:APPEND  more d VEC:APPEND
-      s" }" d VEC:APPEND
+      s\" , \"indexed\": true}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND ;
 
 : HEAVY-COLS ( ^VEC:vector<u8> n -- ) drop s" " HEAVY-COLS-WITH ;
@@ -571,7 +571,7 @@ private
       i 0<> if s" , " d VEC:APPEND then
       s\" {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": "
       d VEC:APPEND
-      s\" \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": "
+      s\" \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": "
       d VEC:APPEND
       s\" \"uri\", \"value\": \"urn:" d VEC:APPEND
       i 0= if s" seed" d VEC:APPEND
@@ -604,10 +604,10 @@ private
       s\" {\"rows\": {\"from\": \"t.rows_" d VEC:APPEND  n d VEC:APPEND
       s\" \", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", "
       d VEC:APPEND  s\" \"shape\": \"s" d VEC:APPEND  n d VEC:APPEND
-      s\" \", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", "
+      s\" \", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", "
       d VEC:APPEND  s\" \"value\": \"urn:p:" d VEC:APPEND  n d VEC:APPEND
       s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"s" d VEC:APPEND
-      n d VEC:APPEND  s\" \"}}" d VEC:APPEND
+      n d VEC:APPEND  s\" \", \"indexed\": true}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
 \ n sources, the i-th of predicate urn:p:<i> and `rows` t.r, c c1 and d
@@ -623,12 +623,12 @@ private
       i 0<> if s" , " d VEC:APPEND then
       s\" {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d"
       d VEC:APPEND  n d VEC:APPEND  s\" \"}, " d VEC:APPEND
-      s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, "
+      s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, "
       d VEC:APPEND
       s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:"
       d VEC:APPEND  n d VEC:APPEND
       s\" \"}}, \"o\": {\"col\": \"object_value_" d VEC:APPEND
-      n d VEC:APPEND  s\" \", \"shape\": \"id\"}}" d VEC:APPEND
+      n d VEC:APPEND  s\" \", \"shape\": \"id\", \"indexed\": true}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
 : HEAVY-COUNT-STR ( ^VEC:vector<u8> n -- ) drop {: q:^ :}
@@ -658,12 +658,12 @@ private
       i 0<> if s" , " d VEC:APPEND then
       s\" {\"from\": \"t.facts\", \"graph\": {\"type\": \"uri\", "
       d VEC:APPEND  s\" \"value\": \"urn:g" d VEC:APPEND  n d VEC:APPEND
-      s\" \"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, " d VEC:APPEND
+      s\" \"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, " d VEC:APPEND
       s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:"
       d VEC:APPEND  n d VEC:APPEND
-      s\" \"}}, \"o\": {\"cols\": [{\"col\": \"oa\", \"shape\": \"id\"}, "
+      s\" \"}}, \"o\": {\"cols\": [{\"col\": \"oa\", \"shape\": \"id\", \"indexed\": true}, "
       d VEC:APPEND
-      s\" {\"col\": \"oc\", \"shape\": \"str\"}]}}" d VEC:APPEND
+      s\" {\"col\": \"oc\", \"shape\": \"str\", \"indexed\": true}]}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
 \ k triples <subject> ?p<i> ?o<i>.
@@ -782,11 +782,11 @@ private
    loop  s" }" v VEC:APPEND
    s\" }, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, "
    d VEC:APPEND
-   s\" \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", "
+   s\" \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"p\", "
    d VEC:APPEND
    s\" \"shape\": \"id\", \"key\": {\"col\": \"k\", \"set\": \"c\"}}, "
    d VEC:APPEND
-   s\" \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" d VEC:APPEND
+   s\" \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" d VEC:APPEND
    d VEC:BYTES v VEC:BYTES ;
 
 \ The predicate one of urn:c:0 up to urn:c:<k>, matched through its keys.
@@ -1362,7 +1362,7 @@ private
 \ Sources of predicates urn:a and urn:b, both with `rows` F t.r, each its
 \ own c.
 : SHARED-ROWS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ A count over sources of two FROM items and one `rows` F scans F once, its
 \ WHERE the OR of each source's c.
@@ -1406,7 +1406,7 @@ private
 
 \ Each of its two predicates read from one table, by no union.
 : TWO-TABLE-STORE ( -- str )
-   s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"}},\"sources\":[{\"from\":\"f.a\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}}]}" ;
+   s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"}},\"sources\":[{\"from\":\"f.a\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}}]}" ;
 
 \ A sub-SELECT joins after the triple binding its variable ?a an index
 \ reaches, met by it inside, though another binds its ?b first, each triple
@@ -2131,7 +2131,7 @@ private
 \ Sources of predicates urn:a, urn:b and urn:c, each with `rows` F t.r and
 \ c c1, d d1 for urn:a and urn:b, d2 for urn:c; urn:c's o may be NULL.
 : ONE-WHERE-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scope\": \"d2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A count over sources whose conditions start alike tests that condition
 \ once, in the WHERE, and the rest of each in the sum per row.
@@ -2171,7 +2171,7 @@ private
 
 \ Sources of predicates urn:a and urn:b, both with `rows` F t.r where c1.
 : ONE-FROM-ROWS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ A count over sources of one `rows` FROM item scans it once; its sum tests
 \ per row only what the WHERE does not hold.
@@ -2289,7 +2289,7 @@ private
 \ Sources: urn:p:1 to urn:p:5 in t.f1 to t.f5, whose objects are IRIs but
 \ those of urn:p:3 and urn:p:4, plain strings.
 : MIXED-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"t.text\", \"out\": \"t.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.f2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.f3\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\"}}, \"o\": {\"col\": \"o\", \"shape\": \"text\"}}, {\"from\": \"t.f4\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:4\"}}, \"o\": {\"col\": \"o\", \"shape\": \"text\"}}, {\"from\": \"t.f5\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:5\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"t.text\", \"out\": \"t.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.f2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.f3\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\"}}, \"o\": {\"col\": \"o\", \"shape\": \"text\", \"indexed\": true}}, {\"from\": \"t.f4\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:4\"}}, \"o\": {\"col\": \"o\", \"shape\": \"text\", \"indexed\": true}}, {\"from\": \"t.f5\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:5\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A by-branch OPTIONAL union leaves out each branch whose shapes or constant
 \ fail its FILTER, and with none left joins nothing.
@@ -2424,7 +2424,7 @@ private
 \ Appends member x, column x of shape id, not null.
 : NOTNULL-ID ( ^VEC:vector<u8> str -- ) {: d:^ x:str :}
    s\" \"" d VEC:APPEND  x d VEC:APPEND  s\" \": {\"col\": \"" d VEC:APPEND
-   x d VEC:APPEND  s\" \", \"shape\": \"id\", \"notnull\": true}" d VEC:APPEND ;
+   x d VEC:APPEND  s\" \", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}" d VEC:APPEND ;
 
 \ Appends a source of t.facts in graph urn:g4 of predicate p.
 : FACTS-IN-G4 ( ^VEC:vector<u8> str -- ) {: d:^ p:str :}
@@ -2494,12 +2494,12 @@ private
 
 \ Sources: urn:p to a `cols` of a text and an integer entry.
 : EQUAL-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"k.num\", \"out\": \"k.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"k.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"text\"}, {\"col\": \"o_num\", \"shape\": \"num\"}]}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"k.num\", \"out\": \"k.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"k.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"text\", \"indexed\": true}, {\"col\": \"o_num\", \"shape\": \"num\", \"indexed\": true}]}}]}" ;
 
 \ Sources: urn:p from t.held's s to its o_ref, urn:q from t.prod's id to
 \ its z.
 : SLOTS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ Whether the query is accepted in an arena holding its parse, big bytes
 \ and then n 64-byte blocks, and the laterals of its statement.
@@ -3115,20 +3115,22 @@ private
    then
    s\" }, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": "
    d VEC:APPEND
-   s\" {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": "
-   d VEC:APPEND
+   s\" {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, " d VEC:APPEND
+   s\" \"p\": {\"term\": {\"type\": " d VEC:APPEND
    s\" \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", " d VEC:APPEND
-   text if s\" \"shape\": \"str\"}}" else s\" \"shape\": \"id\"}}" then
+   text if s\" \"shape\": \"str\", " else s\" \"shape\": \"id\", " then
+   d VEC:APPEND  s\" \"indexed\": true}}"
    d VEC:APPEND
    s\" , {\"from\": \"t.f\", \"graph\": null, \"s\": " d VEC:APPEND
-   s\" {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": "
-   d VEC:APPEND
+   s\" {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, " d VEC:APPEND
+   s\" \"p\": {\"term\": {\"type\": " d VEC:APPEND
    s\" \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"cols\": [" d VEC:APPEND
    n 0 ?do
       i FMT:INT$ {: k:str :}
       i 0<> if s" , " d VEC:APPEND then
       s\" {\"col\": \"o" d VEC:APPEND  k d VEC:APPEND
-      s\" \", \"shape\": \"d" d VEC:APPEND  k d VEC:APPEND  s\" \"}" d VEC:APPEND
+      s\" \", \"shape\": \"d" d VEC:APPEND  k d VEC:APPEND
+      s\" \", \"indexed\": true}" d VEC:APPEND
    loop  s" ]}}]}" d VEC:APPEND  d VEC:BYTES ;
 
 : PARTS-STORE ( ^VEC:vector<u8> n -- str ) false SEEDED-STORE ;
@@ -3407,11 +3409,11 @@ private
 : PAIR-STORE ( str ^ALLOC:allocator -- str ) {: store:str al:^ :}
    al 0 [type] u8 VEC:NEW {: half:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
-   store s\" {\"col\": \"o_number\", \"shape\": \"number\"}"
-   s\" {\"col\": \"o_number\", \"shape\": \"number\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_number\"}}"
+   store s\" {\"col\": \"o_number\", \"shape\": \"number\", \"indexed\": true}"
+   s\" {\"col\": \"o_number\", \"shape\": \"number\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_number\"}, \"indexed\": true}"
    half PAIR-REPLACE
-   half VEC:BYTES s\" {\"col\": \"o_ref\", \"shape\": \"id\"}"
-   s\" {\"col\": \"o_ref\", \"shape\": \"id\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_ref\"}}"
+   half VEC:BYTES s\" {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}"
+   s\" {\"col\": \"o_ref\", \"shape\": \"id\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_ref\"}, \"indexed\": true}"
    out PAIR-REPLACE out VEC:BYTES ;
 
 : TEST-PAIR ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3525,7 +3527,7 @@ private
 \ t.f's unique s: urn:a's `cols` o_name under object_ok and o_measure under
 \ measure_ok keyed on k in measures; urn:b's o_text paired on k, and o_ref.
 : PAIR-GUARD-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"measures\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"cols\": [{\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"object_ok\"}, {\"col\": \"o_measure\", \"shape\": \"id\", \"guard\": \"measure_ok\", \"key\": {\"col\": \"k\", \"set\": \"measures\"}}]}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\", \"pair\": {\"col\": \"k\", \"call\": \"t.pair_txt\"}}, {\"col\": \"o_ref\", \"shape\": \"id\"}]}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"measures\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"cols\": [{\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"object_ok\", \"indexed\": true}, {\"col\": \"o_measure\", \"shape\": \"id\", \"guard\": \"measure_ok\", \"key\": {\"col\": \"k\", \"set\": \"measures\"}, \"indexed\": true}]}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\", \"pair\": {\"col\": \"k\", \"call\": \"t.pair_txt\"}, \"indexed\": true}, {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}]}}]}" ;
 
 : TEST-PAIR-GUARD ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
@@ -3542,8 +3544,8 @@ private
 \ The store text with a `pair` on the key column p on o_text.
 : TEXT-PAIR-STORE ( str ^ALLOC:allocator -- str ) {: store:str al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
-   store s\" {\"col\": \"o_text\", \"shape\": \"string\"}"
-   s\" {\"col\": \"o_text\", \"shape\": \"string\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_text\"}}"
+   store s\" {\"col\": \"o_text\", \"shape\": \"string\", \"indexed\": true}"
+   s\" {\"col\": \"o_text\", \"shape\": \"string\", \"pair\": {\"col\": \"p\", \"call\": \"knowledge.pair_text\"}, \"indexed\": true}"
    out PAIR-REPLACE out VEC:BYTES ;
 
 \ The statement has one pair match in list form, with the arrays of the
@@ -3615,7 +3617,7 @@ private
    s" a union branch pairs its FILTER list, a source with no pair keeps it" T-LABEL
    al 0 [type] u8 VEC:NEW {: two-src:^ :}
    paired s\" \"sources\": ["
-   s\" \"sources\": [{\"o\":{\"col\":\"note\",\"shape\":\"string\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"sized:note\"}},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"from\":\"knowledge.sparql_note\",\"graph\":null}, "
+   s\" \"sources\": [{\"o\":{\"col\":\"note\",\"shape\":\"string\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"sized:note\"}},\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"from\":\"knowledge.sparql_note\",\"graph\":null}, "
    two-src PAIR-REPLACE
    s\" SELECT ?m WHERE { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\")) }"
    two-src VEC:BYTES keys al PAIR-KEYED-SQL {: u:str :}
@@ -3625,8 +3627,8 @@ private
    u s" t1.v1 IN (" STR:COUNT-SUB 1 T=
    s" a branch's pair holds no other branch's FILTER list" T-LABEL
    al 0 [type] u8 VEC:NEW {: two-dig:^ :}
-   two-src VEC:BYTES s\" {\"col\":\"note\",\"shape\":\"string\"}"
-   s\" {\"col\":\"note\",\"shape\":\"string\",\"digest\":\"md5\"}"
+   two-src VEC:BYTES s\" {\"col\":\"note\",\"shape\":\"string\",\"indexed\":true}"
+   s\" {\"col\":\"note\",\"shape\":\"string\",\"digest\":\"md5\",\"indexed\":true}"
    two-dig PAIR-REPLACE
    s\" SELECT ?m WHERE { ?m <sized:weight> ?w OPTIONAL { ?m <sized:code> ?n } OPTIONAL { ?m <sized:note> ?n FILTER(?n IN (\"a\", \"b\")) } }"
    two-dig VEC:BYTES keys al PAIR-KEYED-SQL {: d:str :}
@@ -3702,7 +3704,7 @@ private
 
 \ A store whose sources keyed on their predicate or object have `scope`.
 : IN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.direct_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.word_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"predicates\": \"bigint[]\", \"words\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}}, {\"rows\": {\"from\": \"k.direct_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"pred\", \"shape\": \"name\", \"key\": {\"col\": \"q\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"v\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.word_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:word\"}}, \"o\": {\"col\": \"word\", \"shape\": \"text\", \"key\": {\"col\": \"w\", \"set\": \"words\"}, \"indexed\": true}}]}" ;
 
 \ IN-STORE's keys text.
 : IN-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}, \"words\": {\"x\": \"{7}\"}}" ;
@@ -3814,7 +3816,7 @@ private
 \ Sources of urn:a: fa's object a column whose shape holds xsd:integer and
 \ rdf:langString, fb's one whose shape holds xsd:string.
 : TAGGED-STORE ( -- str )
-   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}, \"n\": {\"in\": \"ni\", \"out\": \"no\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}, \"str\": {\"in\": \"si\", \"out\": \"so\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"fa\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"n\"}}, {\"from\": \"fb\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\"}}]}" ;
+   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}, \"n\": {\"in\": \"ni\", \"out\": \"no\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}, \"str\": {\"in\": \"si\", \"out\": \"so\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"fa\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"n\", \"indexed\": true}}, {\"from\": \"fb\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\", \"indexed\": true}}]}" ;
 
 \ Each FILTER `=` and IN of a variable narrows, whichever comes first.
 : TEST-EVERY-FIX ( ^ARENA:arena -- ) {: arena:^ :}
@@ -3832,12 +3834,12 @@ private
 
 \ Two Fs by `rows`, each read by a keyed rdf:predicate and by rdf:subject.
 : IN-JOIN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"f1\": {\"within\": \"id\"}, \"f2\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"f1\": {\"within\": \"id\"}, \"f2\": {\"within\": \"id\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}}, {\"rows\": {\"from\": \"k.f1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f1\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}}, {\"rows\": {\"from\": \"k.f2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"f2\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ k.fact's source of IN-STORE and one of the same `rows` and subject slot
 \ for rdf:subject.
 : IN-ROW-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#predicate\"}}, \"o\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ IN-ROW-STORE's keys text.
 : IN-ROW-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\"}}" ;
@@ -3845,14 +3847,14 @@ private
 \ Sources on which a row opened past an unlinked driver keeps its key
 \ match: k.fact keyed and for rdf:subject, two for urn:e, one for urn:t.
 : IN-LATE-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"from\": \"k.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"v\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"k.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"k.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ IN-LATE-STORE's and ROWS-STORE's keys text.
 : IN-LATE-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\"}}" ;
 
 \ Two sources keyed on their predicate, the first with `scope`.
 : IN-BRANCH-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.d1_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.d1_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ IN-BRANCH-STORE's keys text.
 : IN-BRANCH-KEYS ( -- str ) s\" {\"predicates\": {\"urn:a\": \"{1}\", \"urn:b\": \"{2,3}\", \"urn:anchor\": \"{4}\", \"urn:maybe\": \"{5}\"}}" ;
@@ -4198,8 +4200,10 @@ private
    u s"  AS s JOIN (SELECT t" STR:COUNT-SUB 0 T=
    s" a walk steps plainly where no index finds its start, else by a LATERAL"
    T-LABEL
+   al 0 [type] u8 VEC:NEW {: unindexed:^ :}
+   IN-BRANCH-STORE s\" , \"indexed\": true" s" " unindexed PAIR-REPLACE
    s" SELECT * WHERE { ?x <urn:anchor> ?y . ?x (<urn:a>/<urn:a>)+ ?o }"
-   IN-BRANCH-STORE IN-BRANCH-KEYS al PAIR-KEYED-SQL {: q:str :}
+   unindexed VEC:BYTES IN-BRANCH-KEYS al PAIR-KEYED-SQL {: q:str :}
    q s" s AS s JOIN (" STR:COUNT-SUB 1 T=
    q s" w AS w JOIN (" STR:COUNT-SUB 1 T=
    q s" CROSS JOIN LATERAL (SELECT * FROM" STR:COUNT-SUB 0 T=
@@ -4357,7 +4361,7 @@ private
 \ urn:test:901 from a column subject and from the constant subject
 \ urn:test:2, urn:test:902 from a column subject, all of one root.
 : CONST-START-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"sparql_test.id\", \"out\": \"sparql_test.id_term\", \"type\": \"bigint\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"rv.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:901\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"rv.e2\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:2\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:901\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"rv.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:902\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"sparql_test.id\", \"out\": \"sparql_test.id_term\", \"type\": \"bigint\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"rv.e1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:901\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"rv.e2\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:2\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:901\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"rv.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:902\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 : TEST-CONST-WALK ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -4380,8 +4384,8 @@ private
    u s" t.id(" STR:COUNT-SUB 1 T=
    s" a FILTER on the seeds of a walk in a GRAPH reads the group's graph" T-LABEL
    al 0 [type] u8 VEC:NEW {: graphed:^ :}
-   src s\" null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
-   s\" {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
+   src s\" null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
+   s\" {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
    graphed PAIR-REPLACE
    s" SELECT ?o WHERE { ?s <urn:p:1> ?v GRAPH <urn:g> { ?s <urn:seed>+ ?o } FILTER EXISTS { ?v <urn:p:1> ?s } }"
    graphed VEC:BYTES al PAIR-SQL
@@ -4390,12 +4394,12 @@ private
 \ A store whose urn:p:1 and urn:p:2 read tables f.t1 and f.t6, named as
 \ the plan names aliases, and urn:seed reads t.facts.
 : ALIAS-NAMED-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.t1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.t6\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"f.t1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"f.t6\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A store whose urn:p:K reads table f.pK, K 1 to 3, and urn:seed reads
 \ t.facts.
 : TABLES-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.p1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.p2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"f.p3\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"f.p1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"f.p2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"f.p3\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ Checks that u writes k each of nameR, nameS and nameW.
 : WALK-SETS ( str n -- ) {: u:str k:n :}
@@ -4485,7 +4489,7 @@ private
 \ k.fact_rows id, urn:label of the unique k.label_rows id, and k.direct_rows
 \ keyed on its predicate; urn:plain of k.plain, without `scope`.
 : JOIN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.label_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.direct_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.plain\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:plain\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.label_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.direct_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"k.plain\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:plain\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ JOIN-STORE's keys text.
 : JOIN-KEYS ( -- str ) s\" {\"predicates\": {\"urn:p\": \"{1}\"}}" ;
@@ -4536,7 +4540,7 @@ private
 
 \ One source k.quad, its predicate keyed on set predicates.
 : FETCH-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.quad\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.quad\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ urn:a multi-valued, urn:f and urn:g single-valued, urn:o with no fan.
 : FETCH-KEYS ( -- str )
@@ -4645,7 +4649,7 @@ private
 \ one `rows` F, k.fact_rows: rdf:subject where ok, of the unique id, and
 \ the direct triples where direct_ok, keyed on their predicate.
 : HELD-UNION-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"direct_ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"predicates\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"direct_ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A branch of a union whose subject an in-scope read of the union's group
 \ holds reads its rows without d; one whose subject no read of its group
@@ -4677,7 +4681,7 @@ private
 \ Two sources with `scope`: urn:a of k.a_rows, its subject the constant urn:s,
 \ and urn:b of k.b_rows, its subject column s.
 : TERM-SUBJECT-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.a_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:s\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.b_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.a_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:s\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.b_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ The query on TERM-SUBJECT-STORE tests both sources' scope.
 : BOTH-SCOPED ( str ^ALLOC:allocator -- )
@@ -4702,7 +4706,7 @@ private
 \ urn:a of k.t, `rows` with `scope` d, and urn:b of its `from` written as
 \ a FROM item, its object keyed; both on the unique subject column id.
 : SHARED-ROW-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"keys\": {\"objects\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.t\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM k.t AS u WHERE u.ok AND u.d)\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\", \"key\": {\"col\": \"kv\", \"set\": \"objects\"}}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"keys\": {\"objects\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"k.t\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"(SELECT * FROM k.t AS u WHERE u.ok AND u.d)\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"v\", \"shape\": \"id\", \"key\": {\"col\": \"kv\", \"set\": \"objects\"}, \"indexed\": true}}]}" ;
 
 \ A row two sources' reads share keeps the scope test of the one with
 \ `scope` where only the other's key holds a constant.
@@ -4718,7 +4722,7 @@ private
 \ Sources with `scope`: rdf:type urn:T of k.node_rows, and two whose `follows`
 \ lists their object column: rdf:subject of k.fact_rows, k.pair_rows in urn:g.
 : FOLLOWS-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.pair_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"a\"]}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"b\", \"shape\": \"id\"}, \"o\": {\"col\": \"a\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.pair_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"a\"]}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"col\": \"b\", \"shape\": \"id\", \"indexed\": true}, \"o\": {\"col\": \"a\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ The query's statement on FOLLOWS-STORE.
 : FOLLOWS-SQL ( str ^ALLOC:allocator -- str ) FOLLOWS-STORE swap PAIR-SQL ;
@@ -4756,7 +4760,7 @@ private
 \ which its `follows` lists; and urn:link of k.link_rows, its object column
 \ t, which no `follows` lists.
 : FOLLOWS-UNION-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"k.link_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"t\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:T\"}}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\", \"scope\": \"scope\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.link_rows\", \"where\": \"ok\", \"scope\": \"scope\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"t\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A union branch whose variable at a column its `follows` lists an
 \ in-scope read of the union's group holds as a subject reads F where c is
@@ -4782,7 +4786,7 @@ private
 
 \ urn:a of k.t, `rows`, its subject column id and its object column ID.
 : TWO-SPELLINGS-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.t\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"ID\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.t\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"ID\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A rows read lists each spelling its fields give a column, each by its place.
 : TEST-TWO-SPELLINGS ( ^ARENA:arena -- ) {: arena:^ :}
@@ -4805,7 +4809,7 @@ private
 \ Sources: rdf:type to a keyed kind and to rdf:Statement, urn:label, urn:b
 \ to a name, and a predicate column keyed on urn:a alone.
 : FIXED-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": \"bigint[]\", \"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.type\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"k.fact\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"text\"}}, {\"from\": \"k.b\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\"}}, {\"from\": \"k.direct\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}, \"text\": {\"in\": \"k.text\", \"out\": \"k.text_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": \"bigint[]\", \"predicates\": \"bigint[]\"}, \"sources\": [{\"from\": \"k.type\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"from\": \"k.fact\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.label\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"text\", \"indexed\": true}}, {\"from\": \"k.b\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.direct\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ FIXED-STORE's keys text.
 : FIXED-KEYS ( -- str ) s\" {\"kinds\": {\"urn:kind\": \"{1}\"}, \"predicates\": {\"urn:a\": \"{2}\"}}" ;
@@ -4981,13 +4985,13 @@ private
 \ Sources: urn:p from shape a to a and from b to c, urn:r from a and from b
 \ to a, urn:q from a to a; no shape is within another.
 : LOST-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"a\": {\"in\": \"k.a\", \"out\": \"k.a_term\", \"holds\": \"uri\"}, \"b\": {\"in\": \"k.b\", \"out\": \"k.b_term\", \"holds\": \"uri\"}, \"c\": {\"in\": \"k.c\", \"out\": \"k.c_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.p1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.p2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"b\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"c\"}}, {\"from\": \"k.r1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.r2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"b\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}, {\"from\": \"k.q1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"a\": {\"in\": \"k.a\", \"out\": \"k.a_term\", \"holds\": \"uri\"}, \"b\": {\"in\": \"k.b\", \"out\": \"k.b_term\", \"holds\": \"uri\"}, \"c\": {\"in\": \"k.c\", \"out\": \"k.c_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.p1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\", \"indexed\": true}}, {\"from\": \"k.p2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"b\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"c\", \"indexed\": true}}, {\"from\": \"k.r1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\", \"indexed\": true}}, {\"from\": \"k.r2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"b\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\", \"indexed\": true}}, {\"from\": \"k.q1\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"a\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"a\", \"indexed\": true}}]}" ;
 
 \ Sources: rdf:type from an id to a kind name and from a fact to
 \ rdf:Statement, urn:fp from a fact, and a predicate column from an id;
 \ neither id nor fact is within the other.
 : FACT-KIND-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"fact\": {\"in\": \"k.fact_id\", \"out\": \"k.fact_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.type\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.fact\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.fp\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:fp\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\"}}, {\"from\": \"k.direct\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"fact\": {\"in\": \"k.fact_id\", \"out\": \"k.fact_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.type\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.fact\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"from\": \"k.fp\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:fp\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.direct\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"predicate\", \"shape\": \"name\", \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A FILTER on a kind's text kills the rdf:Statement candidate, so the
 \ subject is no fact and no fact-keyed source is read.
@@ -5024,9 +5028,6 @@ private
    al 0 [type] u8 VEC:NEW {: one:^ :}
    src s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}"
    one PAIR-REPLACE one VEC:BYTES {: graphed:str :}
-   al 0 [type] u8 VEC:NEW {: two:^ :}
-   src s\" \"shape\": \"id\"}" s\" \"shape\": \"id\", \"indexed\": true}"
-   two PAIR-REPLACE two VEC:BYTES {: indexed:str :}
    src s" {}" arena SCOPED-READ {: srcs:^ :}
    graphed s" {}" arena SCOPED-READ {: graphs:^ :}
    s" an OPTIONAL not joined by branch writes its union" srcs sql
@@ -5074,7 +5075,7 @@ private
    T$=
    s" a rest walk in an EXISTS starts from each distinct seed of a rest that meets the outer row" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z . ?o <urn:p:2> ?z } }"
-   indexed al PAIR-SQL
+   src al PAIR-SQL
    s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t10.v0),$3,t.term(t10.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t4.v4 AS v4, t7.v3 AS v3 FROM (SELECT DISTINCT t2.o AS v4 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL) AS t4 CROSS JOIN LATERAL (WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t6.s AS b FROM t.facts AS t6 WHERE t6.o = t4.v4 AND t6.s IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t5.o AS a,t5.s AS b FROM t.facts AS t5 WHERE t5.s IS NOT NULL AND t5.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v3 FROM t3w) AS t7 OFFSET 0) AS t8 CROSS JOIN t.facts AS t9 WHERE t8.v3 = t9.o AND t9.s IS NOT NULL) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" where another column of the rest is read after the walk, its WITH in the EXISTS holds the rest" T-LABEL
@@ -5084,7 +5085,7 @@ private
    T$=
    s" an EXISTS that reads only the seed and the outer row tests each distinct seed before its walk" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:p:2> ?n . ?n <urn:p:1>+ ?z FILTER(?z != ?o) FILTER EXISTS { ?n <urn:p:3> ?o } } }"
-   indexed al PAIR-SQL
+   src al PAIR-SQL
    s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t10.v0),$3,t.term(t10.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t4.v2 AS v2, t8.v3 AS v3 FROM (SELECT DISTINCT t2.o AS v2 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL) AS t4 CROSS JOIN LATERAL (WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t7.o AS b FROM t.facts AS t7 WHERE t7.s = t4.v2 AND t7.o IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v3 FROM t3w) AS t8 WHERE EXISTS (SELECT 1 FROM t.facts AS t5 WHERE t5.s = t4.v2 AND t5.o = t1.o) OFFSET 0) AS t9 WHERE (t9.v3 <> t1.o)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
@@ -5191,16 +5192,120 @@ private
    sql VEC:BYTES {: nested:str :}
    nested s"  LEFT JOIN " STR:COUNT-SUB 0 T=  nested s" EXISTS (" STR:COUNT-SUB 2 T=
    s" a walk met at a key an enclosing row binds too meets the inner level's" T-LABEL
-   TWO-TABLE-STORE s" {}" arena SCOPED-READ {: plain:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: unindexed:^ :}
+   TWO-TABLE-STORE s\" ,\"indexed\":true" s" " unindexed PAIR-REPLACE
+   unindexed VEC:BYTES s" {}" arena SCOPED-READ {: undeclared:^ :}
    s" SELECT * WHERE { ?s <urn:b> ?x FILTER EXISTS { ?s <urn:b> ?z . ?z <urn:a>+ ?w . ?w <urn:b> ?v FILTER EXISTS { ?s <urn:a>+ <urn:n:1> } } }"
-   plain sql HEAVY-COMPILE drop TTRUE
+   undeclared sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: inner:str :}
    inner s"  ON t2.s = t10.v0 " STR:COUNT-SUB 1 T=
    s" such an EXISTS in an OPTIONAL's ON keeps its EXISTS" T-LABEL
+   TWO-TABLE-STORE s" {}" arena SCOPED-READ {: plain:^ :}
    s" SELECT * WHERE { ?s <urn:b> ?x OPTIONAL { ?x <urn:b> ?y FILTER EXISTS { ?x <urn:a>+ <urn:n:1> } } }"
    plain sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: side:str :}
    side s"  LEFT JOIN " STR:COUNT-SUB 1 T=  side s" EXISTS (" STR:COUNT-SUB 1 T= ;
+
+\ Over REVIEW-STORE, where urn:e's object column oi and urn:q's o make one
+\ union column, which meets the outer binding again in the probed arm only
+\ where an index serves both.
+: TEST-MEET-INDEXED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   s" SELECT * WHERE { VALUES ?s { <urn:n:1616> <urn:n:1550> <urn:n:1929> <urn:n:963> } ?s <urn:a> ?o . FILTER(!EXISTS { { ?v1 <urn:b> ?o . ?v2 <urn:e> ?v1 } { VALUES ?v3 { <urn:n:911> <urn:n:28> } } UNION { ?v5 <urn:a> ?v2 . ?v5 <urn:a> ?v3 } } || ?s = <urn:n:1768>) }"
+   {: q:str :}
+   s" a union column an index serves in each branch meets the outer binding" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   q store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" t12.v2 = t14.v2" STR:COUNT-SUB 2 T=
+   s" one whose store declares no index on a branch's column does not" T-LABEL
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: bare:^ :}
+   REVIEW-STORE
+   s\" {\"col\":\"oi\",\"shape\":\"id\",\"indexed\":true}"
+   s\" {\"col\":\"oi\",\"shape\":\"id\"}"
+   bare PAIR-REPLACE  bare VEC:BYTES s" {}" arena SCOPED-READ {: plain:^ :}
+   q plain sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" t12.v2 = t14.v2" STR:COUNT-SUB 0 T= ;
+
+\ Over TWO-TABLE-STORE, the OPTIONAL's lateral gate, a FROM item's gate and
+\ its stand for a maybe value appear only where the store declares an index.
+: TEST-INDEX-GATES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   TWO-TABLE-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: unindexed:^ :}
+   TWO-TABLE-STORE s\" ,\"indexed\":true" s" " unindexed PAIR-REPLACE
+   unindexed VEC:BYTES s" {}" arena SCOPED-READ {: undeclared:^ :}
+   s" SELECT * WHERE { ?s <urn:a> ?x OPTIONAL { ?x <urn:b> ?v } ?v <urn:a> ?w }"
+   {: gated:str :}
+   s" an indexed column a FROM item meets a maybe value on is gated" T-LABEL
+   gated store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" UNION ALL" STR:COUNT-SUB 1 T=
+   s" one whose store declares no index is not" T-LABEL
+   gated undeclared sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" UNION ALL" STR:COUNT-SUB 0 T=
+   s" SELECT * WHERE { ?s <urn:a> ?x OPTIONAL { { ?x <urn:b> ?v FILTER NOT EXISTS { ?v <urn:a> ?z } } UNION { ?y <urn:b> ?v FILTER NOT EXISTS { ?y <urn:a> ?z } } } }"
+   {: lateral:str :}
+   s" an OPTIONAL whose group binds maybe what the scope binds always, on an indexed column, is a lateral" T-LABEL
+   lateral store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LEFT JOIN LATERAL" STR:COUNT-SUB 1 T=
+   s" one doing so on a column no index serves is not" T-LABEL
+   lateral undeclared sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LEFT JOIN LATERAL" STR:COUNT-SUB 0 T=
+   s" SELECT * WHERE { ?s <urn:a> ?x OPTIONAL { ?s <urn:b> ?v } OPTIONAL { ?x <urn:b> ?v } ?v <urn:a> ?w }"
+   {: stood:str :}
+   s" a FROM item reading a maybe value on an indexed column stands for it" T-LABEL
+   stood store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (SELECT COALESCE" STR:COUNT-SUB 1 T=
+   s" one reading it on a column no index serves does not" T-LABEL
+   stood undeclared sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (SELECT COALESCE" STR:COUNT-SUB 0 T= ;
+
+\ Over TWO-TABLE-STORE with urn:b's object a digest slot's or a `lookup`'s
+\ column, which no index serves for a bare `=`, no gate.
+: TEST-INDEX-ITSELF ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   s\" {\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}}]}" {: tail:str :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: dg:^ :}
+   TWO-TABLE-STORE tail
+   s\" {\"col\":\"o\",\"shape\":\"id\",\"indexed\":true,\"digest\":\"f.dg\"}}]}"
+   dg PAIR-REPLACE  dg VEC:BYTES s" {}" arena SCOPED-READ {: digested:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: lk:^ :}
+   TWO-TABLE-STORE tail
+   s\" {\"col\":\"v\",\"shape\":\"id\",\"indexed\":true,\"key\":{\"col\":\"k\",\"set\":\"ks\",\"lookup\":{\"from\":\"f.lk\",\"on\":\"k\"}}}}]}"
+   lk PAIR-REPLACE
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: keyed:^ :}
+   lk VEC:BYTES s\" ,\"sources\":" s\" ,\"keys\":{\"ks\":\"bigint[]\"},\"sources\":"
+   keyed PAIR-REPLACE  keyed VEC:BYTES s" {}" arena SCOPED-READ {: looked:^ :}
+   s" a FROM item meeting a maybe value on a digested column is not gated" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?x OPTIONAL { ?x <urn:a> ?v } ?w <urn:b> ?v }"
+   digested sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" UNION ALL" STR:COUNT-SUB 0 T=
+   s" an EXISTS meeting a maybe outer value on a digested column is not" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?y OPTIONAL { ?y <urn:a> ?x } FILTER EXISTS { ?w <urn:b> ?x } }"
+   digested sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CASE WHEN" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL meeting one on a lookup's column is not" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?x OPTIONAL { ?x <urn:a> ?v } OPTIONAL { ?w <urn:b> ?v } }"
+   looked sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" UNION ALL" STR:COUNT-SUB 0 T= ;
+
+\ A maybe id value met where no gate can test it, by a number column `=`
+\ cannot equal or a computed column no index serves, has no stand.
+: TEST-UNTESTABLE-STAND ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"},\"num\":{\"in\":\"f.number\",\"out\":\"f.number_term\",\"holds\":[\"http://www.w3.org/2001/XMLSchema#integer\",\"http://www.w3.org/2001/XMLSchema#decimal\"],\"type\":\"numeric\"}},\"sources\":[{\"from\":\"f.a\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"f.c\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"num\",\"indexed\":true}}]}"
+   s" {}" arena SCOPED-READ {: store:^ :}
+   s" a maybe value meeting a column it cannot equal has no stand" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?x OPTIONAL { ?s <urn:b> ?v } OPTIONAL { ?x <urn:b> ?v } ?w <urn:c> ?v }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (SELECT COALESCE" STR:COUNT-SUB 0 T=
+   s" a sub-SELECT's column doing so has none either" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?x OPTIONAL { ?s <urn:b> ?v } OPTIONAL { ?x <urn:b> ?v } { SELECT ?w ?v WHERE { ?w <urn:c> ?v } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (SELECT COALESCE" STR:COUNT-SUB 0 T=
+   s" a sub-SELECT's computed column, which no gate tests, has none" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?x OPTIONAL { ?s <urn:b> ?v } OPTIONAL { ?x <urn:b> ?v } { SELECT ?w (?u AS ?v) WHERE { ?w <urn:b> ?u } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" (SELECT COALESCE" STR:COUNT-SUB 0 T= ;
 
 \ Whether sql holds alias tN followed by no digit.
 : NAMES-ALIAS? ( str n ^ALLOC:allocator -- bool )
@@ -5223,7 +5328,7 @@ private
 \ A source whose p slot is keyed on column pid, its value column label of
 \ t.pl's row whose id is pid.
 : LOOKUP-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 : TEST-EXISTS-FENCE ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -5465,7 +5570,7 @@ private
 \ Role graphs urn:g0 and urn:g1 of `rows` F t.r: urn:g0's object a `cols`
 \ of no `present`, urn:g1's read through its key's `lookup`.
 : PRESENCE-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"unit\", \"shape\": \"id\"}]}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"o_ref\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"unit\", \"shape\": \"id\", \"indexed\": true}]}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"o_ref\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}]}" ;
 
 \ Role graphs of one source each, whose `from`s differ and whose `rows` F
 \ is one: a count per graph reads F once where the graphs share its scan.
@@ -5531,31 +5636,31 @@ private
 \ Sources urn:p:0 and urn:p:1 of `rows` t.r, scan t.r_scan, and urn:p:2 of
 \ t.q, scoped, scan t.q_scan.
 : SCAN-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:0\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scope\": \"d\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:0\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scope\": \"d\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ Sources urn:p:1 of `rows` t.r, scan t.r_scan, and urn:p:2 of t.q, scan
 \ t.q_scan: no two share F.
 : SCAN-APART ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ Sources of graphs urn:g0 and urn:g1 of `rows` t.r, scan t.r_scan, and of
 \ urn:g2 of t.q, scan t.q_scan, each reading its predicate from column p.
 : SCAN-GRAPHS ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scan\": \"t.q_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"c0\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c1\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scan\": \"t.q_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ Sources of graph urn:g0 of `rows` t.r, scan t.r_scan, and of urn:g1 of
 \ t.q, scan t.q_scan, urn:g1's object read through its key's `lookup`.
 : SCAN-LOOKUP ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"o_ref\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g0\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"o_ref\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}]}" ;
 
 \ SCAN-APART with urn:p:1's object a number, of native order.
 : SCAN-NUMBERS ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}}, \"sources\": [{\"rows\": {\"from\": \"t.r\", \"where\": \"ok\", \"scan\": \"t.r_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.q\", \"where\": \"ok\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ Source urn:p:2 of `rows` t.q, scoped, scan t.q_scan, its object keyed on k
 \ in set ks.
 : SCAN-KEYED ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"ks\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scope\": \"d\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"key\": {\"col\": \"k\", \"set\": \"ks\"}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"ks\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.q\", \"where\": \"c2\", \"scope\": \"d\", \"scan\": \"t.q_scan\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"key\": {\"col\": \"k\", \"set\": \"ks\"}, \"indexed\": true}}]}" ;
 
 \ Checks that the query over store reads t.r_scan once and t.r nowhere.
 : SCAN-ONLY ( str str ^ALLOC:allocator -- ) {: text:str store:str al:^ :}
@@ -5738,9 +5843,9 @@ private
    al 0 [type] u8 VEC:NEW {: half:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
    src s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\"}}"
-   s\" \"p\": {\"col\": \"p\", \"shape\": \"id\"}" half PAIR-REPLACE
+   s\" \"p\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}" half PAIR-REPLACE
    half VEC:BYTES s\" \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:2\"}}"
-   s\" \"p\": {\"col\": \"p\", \"shape\": \"id\"}" out PAIR-REPLACE
+   s\" \"p\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}" out PAIR-REPLACE
    out VEC:BYTES ;
 
 \ Sources of `rows` t.r, one per two digits p w of spec, of predicate
@@ -5752,9 +5857,9 @@ private
       i 0<> if s" , " d VEC:APPEND then
       s\" {\"rows\": {\"from\": \"t.r\", \"where\": \"c" d VEC:APPEND
       spec STR:DATA i 2 * 1+ + 1 >str d VEC:APPEND
-      s\" \"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:" d VEC:APPEND
+      s\" \"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:" d VEC:APPEND
       spec STR:DATA i 2 * + 1 >str d VEC:APPEND
-      s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}" d VEC:APPEND
+      s\" \"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}" d VEC:APPEND
    loop  s" ]}" d VEC:APPEND  d VEC:BYTES ;
 
 \ A branch or source binding a DISTINCT variable to a constant probes for
@@ -5806,11 +5911,11 @@ private
 : SPLIT-SUBJECTS ( str ^ALLOC:allocator -- str ) {: src:str al:^ :}
    al 0 [type] u8 VEC:NEW {: half:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
-   src s\" \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\""
-   s\" \"s2\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\""
+   src s\" \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\""
+   s\" \"s2\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:1\""
    half PAIR-REPLACE
-   half VEC:BYTES s\" \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\""
-   s\" \"s2\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\""
+   half VEC:BYTES s\" \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\""
+   s\" \"s2\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p:3\""
    out PAIR-REPLACE out VEC:BYTES ;
 
 \ Source 1's object the constant urn:c:1, the others' column o.
@@ -5841,7 +5946,7 @@ private
 
 : HEAVY-OWN-COLUMN ( ^VEC:vector<u8> n -- ) {: d:^ k:n :}
    s\" {\"col\": \"o" d VEC:APPEND  k FMT:INT$ d VEC:APPEND
-   s\" \", \"shape\": \"id\"}" d VEC:APPEND ;
+   s\" \", \"shape\": \"id\", \"indexed\": true}" d VEC:APPEND ;
 
 \ Four sources, the k-th of object column o<k>: urn:seed's on t.other, the
 \ others on `rows` t.facts_rows where ok, so their union is no rows union.
@@ -5853,8 +5958,8 @@ private
    src s\" \"from\": \"t.facts\""
    s\" \"rows\": {\"from\": \"t.facts_rows\", \"where\": \"ok\"}" half PAIR-REPLACE
    half VEC:BYTES
-   s\" \"rows\": {\"from\": \"t.facts_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
-   s\" \"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
+   s\" \"rows\": {\"from\": \"t.facts_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
+   s\" \"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\""
    out PAIR-REPLACE out VEC:BYTES ;
 
 \ A source on t.other, then three of `rows` F t.r: one under the first tests,
@@ -5862,11 +5967,11 @@ private
 : WHERES-STORE ( str str ^ALLOC:allocator -- str )
    {: first:str tests:str al:^ :}
    al 0 [type] u8 VEC:NEW {: d:^ :}
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.r\", " d VEC:APPEND
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:seed\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", " d VEC:APPEND
    first d VEC:APPEND
-   s\" }, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.r\", " d VEC:APPEND
+   s\" }, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", " d VEC:APPEND
    tests d VEC:APPEND
-   s\" }, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" d VEC:APPEND
+   s\" }, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.r\", \"where\": \"c2\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" d VEC:APPEND
    d VEC:BYTES ;
 
 \ Sources of one `rows` F under other tests are one read of F, but share one
@@ -5966,7 +6071,7 @@ private
    src s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}"
    g PAIR-REPLACE
    g VEC:BYTES s" ]}"
-   s\" , {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}"
+   s\" , {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}"
    gq PAIR-REPLACE
    s" SELECT * WHERE { GRAPH <urn:g> { ?s ?p ?o FILTER(?o != <urn:x>) } ?s <urn:q> ?z }"
    gq VEC:BYTES al PAIR-SQL {: graph:str :}
@@ -6071,7 +6176,7 @@ private
 \ rdf:type of node, fact and other, urn:label of node and fact, each by its rows
 \ F, subjects unique; node, fact, other within id; other's subject two below it.
 : ROW-JOIN-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"other\": {\"within\": \"id\"}, \"mid\": {\"within\": \"other\"}, \"leaf\": {\"within\": \"mid\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\"}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\"}}, {\"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"leaf\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:Other\"}}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"node\": {\"within\": \"id\"}, \"fact\": {\"within\": \"id\"}, \"other\": {\"within\": \"id\"}, \"mid\": {\"within\": \"other\"}, \"leaf\": {\"within\": \"mid\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"rows\": {\"from\": \"k.node_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#Statement\"}}}, {\"rows\": {\"from\": \"k.node_rows\", \"where\": \"labelled\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"name\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"fact\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"flabel\", \"shape\": \"name\", \"indexed\": true}}, {\"rows\": {\"from\": \"k.other_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"leaf\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:Other\"}}}]}" ;
 
 \ The statement of the query on ROW-JOIN-STORE with each `from` replaced
 \ by `to`.
@@ -6099,33 +6204,33 @@ private
    s" a rows source no other union holds has no branch in the fold" T-LABEL
    got s" k.other_rows AS u" STR:COUNT-SUB 0 T=
    s" a subject slot that is not unique keeps two unions" T-LABEL
-   q s\" \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   q s\" \"node\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
    s\" \"node\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
    al ROW-JOIN-SQL {: loose:str :}
    loose s"  UNION ALL " STR:COUNT-SUB 2 T=
    loose s" k.node_rows AS u" STR:COUNT-SUB 2 T=
    s" two sources of one F in a union keep two unions" T-LABEL
    q s" ]}"
-   s\" , {\"rows\": {\"from\": \"k.node_rows\", \"where\": \"aliased\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"alias\", \"shape\": \"name\"}}]}"
+   s\" , {\"rows\": {\"from\": \"k.node_rows\", \"where\": \"aliased\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"node\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"alias\", \"shape\": \"name\", \"indexed\": true}}]}"
    al ROW-JOIN-SQL {: twice:str :}
    twice s"  UNION ALL " STR:COUNT-SUB 3 T=
    twice s" k.node_rows AS u" STR:COUNT-SUB 3 T=
    s" a label subject within a type's of another F keeps two unions" T-LABEL
-   q s\" \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
-   s\" \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   q s\" \"fact\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   s\" \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
    al ROW-JOIN-SQL {: label:str :}
    label s" k.node_rows AS u" STR:COUNT-SUB 2 T=
    label s" k.fact_rows AS u" STR:COUNT-SUB 2 T=
    s" a type subject within a label's of another F keeps two unions" T-LABEL
-   q s\" \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\""
-   s\" \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\""
+   q s\" \"fact\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\""
+   s\" \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\""
    al ROW-JOIN-SQL {: kind:str :}
    kind s" k.node_rows AS u" STR:COUNT-SUB 2 T=
    kind s" k.fact_rows AS u" STR:COUNT-SUB 2 T=
    s" a type subject two shapes below a label's of another F keeps two unions"
    T-LABEL
-   q s\" \"fact\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
-   s\" \"other\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   q s\" \"fact\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
+   s\" \"other\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\""
    al ROW-JOIN-SQL {: deep:str :}
    deep s" k.node_rows AS u" STR:COUNT-SUB 2 T= ;
 
@@ -6160,15 +6265,15 @@ private
 \ Sources of k.n by a unique subject: urn:t, urn:a and urn:b; urn:c of
 \ k.m by a subject that is not unique; urn:d of k.d1 and of k.d2.
 : LATE-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"b\", \"shape\": \"name\"}}, {\"from\": \"k.m\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"c\", \"shape\": \"id\"}}, {\"from\": \"k.d1\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\"}}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"b\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.m\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"c\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"k.d1\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.d2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"d\", \"shape\": \"name\", \"indexed\": true}}]}" ;
 
 \ LATE-STORE with urn:a's source of k.a, so no row of k.n holds urn:a.
 : SLICE-STORE ( ^ALLOC:allocator -- str )
    {: al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
    LATE-STORE
-   s\" \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\""
-   s\" \"k.a\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\""
+   s\" \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\""
+   s\" \"k.a\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\""
    out PAIR-REPLACE out VEC:BYTES ;
 
 \ The query's statement on SLICE-STORE after its LIMIT.
@@ -6385,8 +6490,8 @@ private
    \ columns four, and the arms tables before the fifth and eighth CTEs ten.
    al 0 [type] u8 VEC:NEW {: parts:^ :}
    IN-LATE-STORE
-   s\" \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}"
-   s\" \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:z\"}}"
+   s\" \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}"
+   s\" \"k.e2\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:z\"}}"
    parts PAIR-REPLACE
    s" SELECT * WHERE { ?s <urn:t> ?k . ?s <urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e>/<urn:e> ?o }"
    parts VEC:BYTES IN-LATE-KEYS al PAIR-KEYED-SQL {: wide:str :}
@@ -6399,8 +6504,8 @@ private
 : TEST-ARM-STANDS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW {: ids:^ :}
-   LATE-STORE s\" \"o\": {\"col\": \"d\", \"shape\": \"name\"}"
-   s\" \"o\": {\"col\": \"d\", \"shape\": \"id\"}" ids PAIR-REPLACE
+   LATE-STORE s\" \"o\": {\"col\": \"d\", \"shape\": \"name\", \"indexed\": true}"
+   s\" \"o\": {\"col\": \"d\", \"shape\": \"id\", \"indexed\": true}" ids PAIR-REPLACE
    s" a value each arm of a source union meets is written once" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:d> ?k FILTER EXISTS { ?k <urn:d> ?o BIND(COALESCE(EXISTS { ?o <urn:d> ?x }, true) AS ?b) ?o <urn:d> ?b } }"
    ids VEC:BYTES al PAIR-SQL {: arms:str :}
@@ -6444,7 +6549,7 @@ private
 \ urn:p1's two sources read columns o1 and o2 of t.facts; urn:p2's and
 \ urn:q's read tables of their own.
 : PATH-FUSED-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o1\", \"shape\": \"id\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o2\", \"shape\": \"id\"}}, {\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.qs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o1\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o2\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p2\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.qs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A path alternative's arm of sources sharing one FROM keeps outside VALUES
 \ what a later pattern binds, as the written union of its triples does.
@@ -6461,12 +6566,12 @@ private
 \ urn:p1's three sources read t.facts, their subjects column s, then the
 \ constants urn:c and urn:d.
 : MIXED-START-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ urn:p1's two sources read t.facts, their subjects column s of shape id,
 \ then column n of shape name, each its own root.
 : TWO-ROOT-START-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"t.name\", \"out\": \"t.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"n\", \"shape\": \"name\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"t.name\", \"out\": \"t.name_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"n\", \"shape\": \"name\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p1\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ Steps fused over one FROM write the walk's start once, outside the VALUES
 \ rows, so the join of a step to its start probes an index on it; a start
@@ -6505,7 +6610,7 @@ private
 \ Objects: t.ids's an id column, t.strs's a string column, t.names's a name
 \ column.
 : STEP-SHAPES-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"t.name\", \"out\": \"t.name_term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.ids\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.strs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:s\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\"}}, {\"from\": \"t.names\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"t.name\", \"out\": \"t.name_term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.ids\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.strs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:s\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\", \"indexed\": true}}, {\"from\": \"t.names\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"name\", \"indexed\": true}}]}" ;
 
 \ A walk's first steps from a constant end meet it in each source's own
 \ column and leave out a source whose column cannot hold it.
@@ -6558,8 +6663,8 @@ private
 : SHARED-GRAPH-STORE ( ^ALLOC:allocator -- str )
    {: al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
-   LATE-STORE s\" \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\""
-   s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\""
+   LATE-STORE s\" \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\""
+   s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\""
    out PAIR-REPLACE out VEC:BYTES ;
 
 \ A GRAPH joins by arms, one per graph and source, as a union of groups does.
@@ -6856,12 +6961,12 @@ private
 \ LOOKUP-STORE with a unique subject and its o slot keyed on column oid,
 \ its value column label of t.ol's row whose id is oid.
 : LOOKUP-BOTH-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}, \"indexed\": true}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}]}" ;
 
 \ Sources of t.f by a unique subject: urn:a's o the label of t.ol's row
 \ whose id is oid, urn:b's o the label of t.ol2's row whose id is oid2.
 : LOOKUP-TWO-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid2\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol2\", \"on\": \"id\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid2\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol2\", \"on\": \"id\"}}, \"indexed\": true}}]}" ;
 
 \ Counted `lookup` joins: ?x's row's urn:b and four subjects' urn:a make the
 \ fourth subject's join the ninth table, starting a fence; unread ones add none.
@@ -6890,7 +6995,7 @@ private
 \ One source of t.f whose subject is not unique, so each triple of a star
 \ is a table of its own.
 : STAR-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ The star `?x <urn:pK> ?oK` for K under n, selecting the projection.
 : STAR-QUERY ( str n ^ALLOC:allocator -- str ) {: head:str n:n al:^ :}
@@ -7020,7 +7125,7 @@ private
 \ t.f by unique subject, urn:a's o the label of t.ol's row by oid; k.n by
 \ unique id, urn:t's o its kind and urn:na's its a.
 : FENCE-ROW-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:na\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:na\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\", \"indexed\": true}}]}" ;
 
 \ An item that brings no table joins r past WIDEST-WINDOW: six subjects,
 \ ?x's row and its join make eight, the OPTIONAL's row and join a fence of
@@ -7152,7 +7257,7 @@ private
 \ Sources of urn:t and, with `rows`, of urn:e, whose o slot is keyed on
 \ column oid with the label of t.ol's row whose id is oid.
 : LOOKUP-ROWS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.e1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"rows\": {\"from\": \"t.e2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.t\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.e1_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}, {\"rows\": {\"from\": \"t.e2_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:e\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}]}" ;
 
 \ A lookup slot is read through one LEFT JOIN per alias and key where a
 \ variable or !(...) reads it, none for a key match, a scalar in a rows branch.
@@ -7196,7 +7301,7 @@ private
 \ Sources of t.node by a unique subject: urn:name to its column name,
 \ urn:label to its column label, `present` labelled.
 : ROW-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"name\", \"shape\": \"id\"}}, {\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"present\": \"labelled\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"name\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"present\": \"labelled\", \"indexed\": true}}]}" ;
 
 \ `?x <urn:p> ?o0`, then n OPTIONALs, each inside the one before it, the
 \ Kth `?oK <urn:p> ?oK+1`.
@@ -7320,7 +7425,7 @@ private
 \ By a unique subject: urn:a of t.f, o t.ol's label by oid; urn:t and urn:na
 \ of k.n, urn:na's o t.al's a by aid.
 : KEPT-LOOKUP-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:na\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\", \"key\": {\"col\": \"aid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.al\", \"on\": \"id\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\", \"indexed\": true}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:na\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\", \"key\": {\"col\": \"aid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.al\", \"on\": \"id\"}}, \"indexed\": true}}]}" ;
 
 \ A `lookup` a fence joins on r's kept row is the fence's alone: <urn:x>'s
 \ row and seven subjects make eight; past the OPTIONAL <urn:x>'s urn:na for
@@ -7445,7 +7550,7 @@ private
 \ Sources of t.f: urn:a to its column label, urn:b to the label of t.ol's
 \ row whose id is oid, and a predicate the label of t.pl's row by pid.
 : LABEL-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}, \"indexed\": true}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.pl\", \"on\": \"id\"}}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ LOOKUP-STORE with `present` has_p on its p slot.
 : LOOKUP-PRESENT-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
@@ -7476,7 +7581,7 @@ private
 \ Sources: urn:a from a head, urn:b of `rows` from a head, urn:c from the name
 \ t.g with a lookup from a head, urn:d from a call of a string literal.
 : HEADS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"(SELECT * FROM t.f)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"(SELECT * FROM t.r)\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"(SELECT id, label FROM t.l)\", \"on\": \"id\"}}}}, {\"from\": \"t.fn('x')\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"(SELECT * FROM t.f)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"(SELECT * FROM t.r)\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"(SELECT id, label FROM t.l)\", \"on\": \"id\"}}, \"indexed\": true}}, {\"from\": \"t.fn('x')\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ The offset of t in the text, its length where it holds none.
 : AT-OF ( str str -- n )
@@ -7534,8 +7639,8 @@ private
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a walk names no head for a lookup it does not read" T-LABEL
    al VEC:NEW-BYTES {: other:^ :}  al VEC:NEW-BYTES {: named:^ :}
-   HEADS-STORE s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}"
-   s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}"
+   HEADS-STORE s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}"
+   s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}"
    other PAIR-REPLACE
    other VEC:BYTES s" (SELECT id, label FROM t.l)" s" t.l" named PAIR-REPLACE
    s" SELECT * WHERE { ?x <urn:d>* ?y }" {: q:str :}
@@ -7544,19 +7649,19 @@ private
 \ Sources: urn:a to column o, urn:b to `cols` o_text and o_name, all of
 \ shape str, and predicate column p to column v.
 : DIGEST-BASE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.one\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\"}}, {\"from\": \"t.many\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\"}, {\"col\": \"o_name\", \"shape\": \"str\"}]}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"v\", \"shape\": \"str\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.one\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\", \"indexed\": true}}, {\"from\": \"t.many\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"indexed\": true}]}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}, \"o\": {\"col\": \"v\", \"shape\": \"str\", \"indexed\": true}}]}" ;
 
 \ DIGEST-BASE with `digest` md5 on o, o_text and p.
 : DIGEST-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
    al 0 [type] u8 VEC:NEW {: a:^ :}
    al 0 [type] u8 VEC:NEW {: b:^ :}
    al 0 [type] u8 VEC:NEW {: c:^ :}
-   DIGEST-BASE s\" {\"col\": \"o\", \"shape\": \"str\"}"
-   s\" {\"col\": \"o\", \"shape\": \"str\", \"digest\": \"md5\"}" a PAIR-REPLACE
-   a VEC:BYTES s\" {\"col\": \"o_text\", \"shape\": \"str\"}"
-   s\" {\"col\": \"o_text\", \"shape\": \"str\", \"digest\": \"md5\"}" b PAIR-REPLACE
-   b VEC:BYTES s\" {\"col\": \"p\", \"shape\": \"id\"}"
-   s\" {\"col\": \"p\", \"shape\": \"id\", \"digest\": \"md5\"}" c PAIR-REPLACE c VEC:BYTES ;
+   DIGEST-BASE s\" {\"col\": \"o\", \"shape\": \"str\", \"indexed\": true}"
+   s\" {\"col\": \"o\", \"shape\": \"str\", \"digest\": \"md5\", \"indexed\": true}" a PAIR-REPLACE
+   a VEC:BYTES s\" {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}"
+   s\" {\"col\": \"o_text\", \"shape\": \"str\", \"digest\": \"md5\", \"indexed\": true}" b PAIR-REPLACE
+   b VEC:BYTES s\" {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}"
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"digest\": \"md5\", \"indexed\": true}" c PAIR-REPLACE c VEC:BYTES ;
 
 : TEST-DIGEST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -7590,8 +7695,8 @@ private
    al 0 [type] u8 VEC:NEW {: to:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
    s\" {\"col\": \"v\", \"shape\": \"str\", \"digest\": \"" to VEC:APPEND
-   d to VEC:APPEND s\" \"}" to VEC:APPEND
-   al DIGEST-STORE s\" {\"col\": \"v\", \"shape\": \"str\"}" to VEC:BYTES
+   d to VEC:APPEND s\" \", \"indexed\": true}" to VEC:APPEND
+   al DIGEST-STORE s\" {\"col\": \"v\", \"shape\": \"str\", \"indexed\": true}" to VEC:BYTES
    out PAIR-REPLACE out VEC:BYTES ;
 
 : TEST-UNION-DIGEST ( ^ARENA:arena -- ) {: arena:^ :}
@@ -7612,7 +7717,7 @@ private
 \ t.one alone.
 : DIGEST-ONE-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
    al 0 [type] u8 VEC:NEW {: a:^ :}
-   al DIGEST-STORE s\" {\"col\": \"p\", \"shape\": \"id\", \"digest\": \"md5\"}"
+   al DIGEST-STORE s\" {\"col\": \"p\", \"shape\": \"id\", \"digest\": \"md5\", \"indexed\": true}"
    s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:f\"}}" a PAIR-REPLACE
    a VEC:BYTES ;
 
@@ -7628,7 +7733,7 @@ private
    s\" \"shapes\": {\"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, "
    b PAIR-REPLACE
    b VEC:BYTES s\" \"sources\": ["
-   s\" \"sources\": [{\"from\": \"t.nums\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"n\", \"shape\": \"num\", \"digest\": \"hash_numeric\"}}, "
+   s\" \"sources\": [{\"from\": \"t.nums\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"n\", \"shape\": \"num\", \"digest\": \"hash_numeric\", \"indexed\": true}}, "
    c PAIR-REPLACE c VEC:BYTES ;
 
 \ head, k repeats of item, then tail.
@@ -7685,7 +7790,7 @@ private
 : OFFER-STORE ( str ^ALLOC:allocator -- str ) {: store:str al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
    store s\" \"sources\": ["
-   s\" \"sources\": [{\"rows\": {\"from\": \"knowledge.sparql_said_rows('{1}'::integer[], '{2,3,4,5}'::bigint[])\", \"where\": \"offer_ok\", \"scope\": \"scope\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:zen:offer\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"label\", \"shape\": \"name\", \"notnull\": true, \"key\": {\"col\": \"p\", \"set\": \"predicates\", \"lookup\": {\"on\": \"id\", \"from\": \"(SELECT id, label FROM knowledge.node WHERE base = ANY('{1}'::integer[]) AND kind IN ('zen:predicate','zen:label'))\"}}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"string\"}, {\"col\": \"o_number\", \"shape\": \"number\"}, {\"col\": \"o_bool\", \"shape\": \"boolean\"}, {\"col\": \"o_date\", \"shape\": \"date\"}, {\"col\": \"o_instant\", \"shape\": \"instant\"}, {\"col\": \"o_json\", \"shape\": \"json\"}], \"notnull\": true}}, "
+   s\" \"sources\": [{\"rows\": {\"from\": \"knowledge.sparql_said_rows('{1}'::integer[], '{2,3,4,5}'::bigint[])\", \"where\": \"offer_ok\", \"scope\": \"scope\"}, \"graph\": {\"type\": \"uri\", \"value\": \"urn:zen:offer\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"label\", \"shape\": \"name\", \"notnull\": true, \"key\": {\"col\": \"p\", \"set\": \"predicates\", \"lookup\": {\"on\": \"id\", \"from\": \"(SELECT id, label FROM knowledge.node WHERE base = ANY('{1}'::integer[]) AND kind IN ('zen:predicate','zen:label'))\"}}, \"indexed\": true}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"string\", \"indexed\": true}, {\"col\": \"o_number\", \"shape\": \"number\", \"indexed\": true}, {\"col\": \"o_bool\", \"shape\": \"boolean\", \"indexed\": true}, {\"col\": \"o_date\", \"shape\": \"date\", \"indexed\": true}, {\"col\": \"o_instant\", \"shape\": \"instant\", \"indexed\": true}, {\"col\": \"o_json\", \"shape\": \"json\", \"indexed\": true}], \"notnull\": true}}, "
    out PAIR-REPLACE out VEC:BYTES ;
 
 : HEAVY-GRAPH-COUNT ( ^VEC:vector<u8> n -- )
@@ -7813,8 +7918,8 @@ private
    STR:COUNT-SUB 1 T=
    s" a settled IF's chosen variable meets a column through its digest" T-LABEL
    al 0 [type] u8 VEC:NEW {: held:^ :}
-   typed s\" \"digest\": \"hash_numeric\"}"
-   s\" \"digest\": \"hash_numeric\", \"notnull\": true}" held PAIR-REPLACE
+   typed s\" \"digest\": \"hash_numeric\", \"indexed\": true}"
+   s\" \"digest\": \"hash_numeric\", \"notnull\": true, \"indexed\": true}" held PAIR-REPLACE
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(IF(ISLITERAL(?n), ?n, 0) = 5) }"
    held VEC:BYTES al PAIR-SQL
    s" hash_numeric(t1.n) = hash_numeric(sparql.numeric($1))" STR:COUNT-SUB 1 T=
@@ -7874,8 +7979,8 @@ private
    low STR:COUNT-SUB 1 T=
    s" a settled IF's chosen variable meets a column through its bound" T-LABEL
    al 0 [type] u8 VEC:NEW {: held:^ :}
-   ord s\" \"digest\": \"hash_numeric\"}"
-   s\" \"digest\": \"hash_numeric\", \"notnull\": true}" held PAIR-REPLACE
+   ord s\" \"digest\": \"hash_numeric\", \"indexed\": true}"
+   s\" \"digest\": \"hash_numeric\", \"notnull\": true, \"indexed\": true}" held PAIR-REPLACE
    s" SELECT ?s WHERE { ?s <urn:n> ?n FILTER(IF(ISLITERAL(?n), ?n, 0) > 5) }"
    held VEC:BYTES al PAIR-SQL low STR:COUNT-SUB 1 T=
    s" a double's bound is its edge, both edges' for `=`" T-LABEL
@@ -7897,7 +8002,7 @@ private
 \ Sources: fa's object a column whose shape holds xsd:integer and
 \ rdf:langString; fb's, fc's and fd's an integer, an @en and a plain literal.
 : HELD-STORE ( -- str )
-   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}, \"n\": {\"in\": \"ni\", \"out\": \"no\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"sources\": [{\"from\": \"fa\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"n\"}}, {\"from\": \"fb\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"1\", \"datatype\": \"http://www.w3.org/2001/XMLSchema#integer\"}}}, {\"from\": \"fc\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"x\", \"xml:lang\": \"en\"}}}, {\"from\": \"fd\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"y\"}}}]}" ;
+   s\" {\"bytes\": 1000, \"shapes\": {\"id\": {\"in\": \"i\", \"out\": \"o\", \"holds\": \"uri\"}, \"n\": {\"in\": \"ni\", \"out\": \"no\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/1999/02/22-rdf-syntax-ns#langString\"]}}, \"sources\": [{\"from\": \"fa\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"n\", \"indexed\": true}}, {\"from\": \"fb\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"1\", \"datatype\": \"http://www.w3.org/2001/XMLSchema#integer\"}}}, {\"from\": \"fc\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"x\", \"xml:lang\": \"en\"}}}, {\"from\": \"fd\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"y\"}}}]}" ;
 
 : TEST-HELD-KNOWN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -7911,7 +8016,7 @@ private
 \ Objects: t.facts's, t.more's and t.other's an id or a text column, t.nat's
 \ an id column; t.other holds urn:q, the others urn:p.
 : ROOTED-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.more\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]}}, {\"from\": \"t.nat\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}]}}, {\"from\": \"t.other\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}]}}, {\"from\": \"t.more\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}]}}, {\"from\": \"t.nat\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A walk from a constant end meets it in each source's id column, and its
 \ further steps join on that column.
@@ -8044,7 +8149,7 @@ private
 
 \ Objects: t.w's a numeric column, t.n's a text column, t.i's an instant one.
 : TYPED-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ ORDER BY a variable of a numeric, text or instant shape sorts its
 \ column, one of IRIs its term's text; an unbound one sorts lowest.
@@ -8167,7 +8272,7 @@ private
 
 \ Objects of t.b: a boolean column.
 : BOOLEAN-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}}, \"sources\": [{\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}}, \"sources\": [{\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\", \"indexed\": true}}]}" ;
 
 \ A FILTER compares or tests a boolean variable's column; `=` of it and a
 \ boolean literal written `1` stays generic.
@@ -8221,7 +8326,7 @@ private
 \ TYPED-STORE's id, num and txt shapes; urn:x's object is the plain string
 \ `a`, urn:p's a text column or `a`.
 : TERM-SLOT-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}}, \"sources\": [{\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.x\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:x\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\"}}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\"}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}}, \"sources\": [{\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.x\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:x\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\"}}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.v\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\"}}}]}" ;
 
 \ A description text a column's shape keeps meets the column and its digest,
 \ or is in it, as its text cast to the column's type, adding no parameter.
@@ -8246,8 +8351,8 @@ private
    s" a slot's kept string meets a text column's digest as its text cast"
    T-LABEL
    al 0 [type] u8 VEC:NEW {: dg:^ :}
-   TERM-SLOT-STORE s\" \"shape\": \"txt\", \"notnull\": true}"
-   s\" \"shape\": \"txt\", \"notnull\": true, \"digest\": \"md5\"}"
+   TERM-SLOT-STORE s\" \"shape\": \"txt\", \"notnull\": true, \"indexed\": true}"
+   s\" \"shape\": \"txt\", \"notnull\": true, \"digest\": \"md5\", \"indexed\": true}"
    dg PAIR-REPLACE
    s" SELECT ?s WHERE { ?t <urn:x> ?o . ?s <urn:n> ?o }"
    dg VEC:BYTES al PAIR-SQL {: dig:str :}
@@ -8285,7 +8390,7 @@ private
    wide s" ::numeric" STR:COUNT-SUB 0 T= ;
 
 : SPREAD-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\", \"notnull\": true}}, {\"from\": \"t.d\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"day\", \"notnull\": true}}, {\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.k\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\", \"xml:lang\": \"en\"}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"txt\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}}, \"sources\": [{\"from\": \"t.w\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:w\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.i\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:i\"}}, \"o\": {\"col\": \"o\", \"shape\": \"ts\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"flag\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.d\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}, \"o\": {\"col\": \"o\", \"shape\": \"day\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.k\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"term\": {\"type\": \"literal\", \"value\": \"a\", \"xml:lang\": \"en\"}}}]}" ;
 
 \ k comparisons, each the left operand of the one around it: inner, then
 \ outer k-1 times.
@@ -8427,8 +8532,8 @@ private
 \ TYPED-STORE with `fragments` f on t.n's text column.
 : FRAGMENTS-STORE ( ^ALLOC:allocator -- str ) {: al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
-   TYPED-STORE s\" {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true}"
-   s\" {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true, \"fragments\": \"f\"}"
+   TYPED-STORE s\" {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true, \"indexed\": true}"
+   s\" {\"col\": \"o\", \"shape\": \"txt\", \"notnull\": true, \"fragments\": \"f\", \"indexed\": true}"
    out PAIR-REPLACE out VEC:BYTES ;
 
 \ A text match of a column with `fragments` f and a literal with a byte above
@@ -8469,7 +8574,7 @@ private
 
 \ Objects of t.a: a column whose shape may hold any term.
 : ANY-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"node\": {\"in\": \"t.node\", \"out\": \"t.node_term\"}}, \"sources\": [{\"from\": \"t.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"node\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"node\": {\"in\": \"t.node\", \"out\": \"t.node_term\"}}, \"sources\": [{\"from\": \"t.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"node\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ STR of a variable whose shape holds IRIs alone or literals alone is
 \ native text: its term's `value`, or a text column itself.
@@ -8595,7 +8700,7 @@ private
 \ Objects: t.f's a `cols` of six roots, t.l's and t.p's an IRI column, t.u's
 \ a text column.
 : CHOICE-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:v\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}, {\"col\": \"o_num\", \"shape\": \"num\"}, {\"col\": \"o_bool\", \"shape\": \"flag\"}, {\"col\": \"o_day\", \"shape\": \"day\"}, {\"col\": \"o_ts\", \"shape\": \"ts\"}], \"notnull\": true}}, {\"from\": \"t.l\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:line\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:un\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\", \"notnull\": true}}, {\"from\": \"t.p\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\", \"http://www.w3.org/2001/XMLSchema#decimal\"], \"type\": \"numeric\"}, \"flag\": {\"in\": \"t.flag\", \"out\": \"t.flag_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#boolean\"], \"type\": \"boolean\"}, \"day\": {\"in\": \"t.day\", \"out\": \"t.day_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#date\"], \"day\": \"t.day_of\"}, \"ts\": {\"in\": \"t.ts\", \"out\": \"t.ts_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#dateTime\"], \"type\": \"timestamptz\"}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:v\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}, {\"col\": \"o_num\", \"shape\": \"num\", \"indexed\": true}, {\"col\": \"o_bool\", \"shape\": \"flag\", \"indexed\": true}, {\"col\": \"o_day\", \"shape\": \"day\", \"indexed\": true}, {\"col\": \"o_ts\", \"shape\": \"ts\", \"indexed\": true}], \"notnull\": true}}, {\"from\": \"t.l\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:line\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:un\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.p\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ Each expression's form is decided once: the census's queries on which
 \ the classifiers disagreed each write the one native form.
@@ -9370,7 +9475,7 @@ private
 \ Objects: t.c's a `cols` of an id and a text column, then the tail.
 : COLS-STORE ( str ^ALLOC:allocator -- str ) {: tail:str al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}]"
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.c\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}]"
    out VEC:APPEND tail out VEC:APPEND
    s" }}]}" out VEC:APPEND out VEC:BYTES ;
 
@@ -9381,7 +9486,7 @@ private
 \ Objects of t.u: urn:p's an id, a fact or a text column, urn:p2's an id,
 \ a fact or a number column, each `cols` declared `notnull`.
 : TWO-COLS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"fact\": {\"within\": \"id\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_fact\", \"shape\": \"fact\"}, {\"col\": \"o_text\", \"shape\": \"str\"}], \"notnull\": true}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p2\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_fact\", \"shape\": \"fact\"}, {\"col\": \"o_num\", \"shape\": \"num\"}], \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"fact\": {\"within\": \"id\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_fact\", \"shape\": \"fact\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}], \"notnull\": true}}, {\"from\": \"t.u\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p2\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_fact\", \"shape\": \"fact\", \"indexed\": true}, {\"col\": \"o_num\", \"shape\": \"num\", \"indexed\": true}], \"notnull\": true}}]}" ;
 
 : TEST-COLS-NOTNULL ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -9454,7 +9559,7 @@ private
 \ Appends a source of urn:p on table t, its subject an id and its object o.
 : +OBJECT-SOURCE ( str str ^VEC:vector<u8> -- ) {: t:str o:str out:^ :}
    s\" {\"from\": \"" out VEC:APPEND t out VEC:APPEND
-   s\" \", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": " out VEC:APPEND
+   s\" \", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": " out VEC:APPEND
    o out VEC:APPEND s" }" out VEC:APPEND ;
 
 \ A store of two sources of urn:p, on k.f and k.e, their objects a and b.
@@ -9464,7 +9569,7 @@ private
    s" k.f" a out +OBJECT-SOURCE s" , " out VEC:APPEND
    s" k.e" b out +OBJECT-SOURCE s" ]}" out VEC:APPEND out VEC:BYTES ;
 
-: NATIVE-OBJECT ( -- str ) s\" {\"col\": \"o\", \"shape\": \"id\"}" ;
+: NATIVE-OBJECT ( -- str ) s\" {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}" ;
 
 : IRI-OBJECT ( -- str )
    s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}" ;
@@ -9500,7 +9605,7 @@ private
    s" constants alone, or beside a spread, stay a term" T-LABEL
    IRI-OBJECT s\" {\"term\": {\"type\": \"uri\", \"value\": \"urn:d\"}}"
    al OBJECTS-SQL s" v1_" STR:COUNT-SUB 0 T=
-   s\" {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"text\"}]}"
+   s\" {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"text\", \"indexed\": true}]}"
    IRI-OBJECT al OBJECTS-SQL s" v1_" STR:COUNT-SUB 0 T= ;
 
 \ The statement of query q on OBJECTS-STORE of NATIVE-OBJECT and b.
@@ -9572,7 +9677,7 @@ private
 \ Subjects: t.b's and t.r's, t.r's in shape id2, whose IRIs shape id holds
 \ none of.
 : DISJOINT-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"id2\": {\"in\": \"t.id2\", \"out\": \"t.term2\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"], \"type\": \"numeric\"}}, \"sources\": [{\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:v\"}}, \"o\": {\"col\": \"n\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.r\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id2\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"id2\": {\"in\": \"t.id2\", \"out\": \"t.term2\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"], \"type\": \"numeric\"}}, \"sources\": [{\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:v\"}}, \"o\": {\"col\": \"n\", \"shape\": \"num\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.r\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id2\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ The query's statement on DISJOINT-STORE holds want once and calls no
 \ sparql function to compare.
@@ -9831,14 +9936,14 @@ private
 \ lists "known", "unknown" and `a"b`; urn:text's a column of str;
 \ urn:link's a column of the part link of id, which lists urn:y.
 : VALUES-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"state\": {\"within\": \"str\", \"values\": [\"known\", \"unknown\", \"a\\\"b\"]}, \"link\": {\"within\": \"id\", \"values\": [\"urn:y\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:state\"}}, \"o\": {\"col\": \"st\", \"shape\": \"state\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:text\"}}, \"o\": {\"col\": \"tx\", \"shape\": \"str\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"ln\", \"shape\": \"link\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}, \"state\": {\"within\": \"str\", \"values\": [\"known\", \"unknown\", \"a\\\"b\"]}, \"link\": {\"within\": \"id\", \"values\": [\"urn:y\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:state\"}}, \"o\": {\"col\": \"st\", \"shape\": \"state\", \"indexed\": true}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:text\"}}, \"o\": {\"col\": \"tx\", \"shape\": \"str\", \"indexed\": true}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:link\"}}, \"o\": {\"col\": \"ln\", \"shape\": \"link\", \"indexed\": true}}]}" ;
 
 \ VALUES-STORE with a source of t.g whose urn:fixed object is term t.
 : TERM-VALUES-STORE ( str ^ALLOC:allocator -- str ) {: t:str al:^ :}
    al 0 [type] u8 VEC:NEW {: out:^ :}
    VALUES-STORE {: store:str :}
    store 0 store STR:LEN 2 - STR:SLICE out VEC:APPEND
-   s\" , {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:fixed\"}}, \"o\": {\"term\": "
+   s\" , {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:fixed\"}}, \"o\": {\"term\": "
    out VEC:APPEND  t out VEC:APPEND  s" }}]}" out VEC:APPEND
    out VEC:BYTES ;
 
@@ -9892,7 +9997,7 @@ private
 
 \ Sources of urn:p: t.a in graph urn:g1, t.b in graph urn:g2.
 : TWO-GRAPHS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"t.b\", \"graph\": {\"type\": \"uri\", \"value\": \"urn:g2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.a\", \"graph\": {\"type\": \"uri\", \"value\": \"urn:g1\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.b\", \"graph\": {\"type\": \"uri\", \"value\": \"urn:g2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ One constant triple in two named graphs reads in each the sources it
 \ reads there alone.
@@ -9909,7 +10014,7 @@ private
 
 \ Sources of urn:p: t.a of any subject and a number, t.b of urn:z and an IRI.
 : SUBJECT-OBJECT-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"t.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\"}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:z\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"]}}, \"sources\": [{\"from\": \"t.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"num\", \"indexed\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:z\"}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ Two triples of one predicate whose constants differ only in the object, or
 \ only in the subject, each read the sources they fit.
@@ -10397,11 +10502,11 @@ private
 \ SLOTS-STORE's sources beside `rows` facts, one row of which, by its unique
 \ subject, urn:live, urn:of, urn:kind and urn:value read.
 : GATE-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:live\"}}, \"o\": {\"col\": \"live\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:of\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:kind\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:value\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"t.prod\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:live\"}}, \"o\": {\"col\": \"live\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:of\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:kind\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.fact_rows\", \"where\": \"ok\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:value\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ GATE-STORE's sources of urn:p and urn:q, urn:q's FROM item a head.
 : GATE-HEAD-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM t.prod)\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.held\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"(SELECT * FROM t.prod)\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"z\", \"shape\": \"id\", \"indexed\": true}}]}" ;
 
 \ A query joining the pattern to ?x and the maybe ?shown and ?other.
 : GATE-QUERY ( str ^ALLOC:allocator -- str )
@@ -10912,7 +11017,7 @@ private
 \ by its predicate column p; urn:b in t.many's `cols`; t.pairs by its
 \ predicate `cols`.
 : PRESENT-BASE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\"}}, {\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\"}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.many\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\"}, {\"col\": \"o_name\", \"shape\": \"str\"}]}}, {\"from\": \"t.pairs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"cols\": [{\"col\": \"p1\", \"shape\": \"id\"}, {\"col\": \"p2\", \"shape\": \"id\"}]}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\", \"indexed\": true}}, {\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\", \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.many\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"cols\": [{\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"indexed\": true}]}}, {\"from\": \"t.pairs\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"cols\": [{\"col\": \"p1\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"p2\", \"shape\": \"id\", \"indexed\": true}]}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ PRESENT-BASE with `present` labelled on label, has_p on p, has_text on
 \ o_text and has_p1 on p1.
@@ -10921,17 +11026,17 @@ private
    al 0 [type] u8 VEC:NEW {: b:^ :}
    al 0 [type] u8 VEC:NEW {: c:^ :}
    al 0 [type] u8 VEC:NEW {: d:^ :}
-   PRESENT-BASE s\" {\"col\": \"label\", \"shape\": \"str\"}"
-   s\" {\"col\": \"label\", \"shape\": \"str\", \"present\": \"labelled\"}"
+   PRESENT-BASE s\" {\"col\": \"label\", \"shape\": \"str\", \"indexed\": true}"
+   s\" {\"col\": \"label\", \"shape\": \"str\", \"present\": \"labelled\", \"indexed\": true}"
    a PAIR-REPLACE
-   a VEC:BYTES s\" {\"col\": \"p\", \"shape\": \"id\"}"
-   s\" {\"col\": \"p\", \"shape\": \"id\", \"present\": \"has_p\"}"
+   a VEC:BYTES s\" {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}"
+   s\" {\"col\": \"p\", \"shape\": \"id\", \"present\": \"has_p\", \"indexed\": true}"
    b PAIR-REPLACE
-   b VEC:BYTES s\" {\"col\": \"o_text\", \"shape\": \"str\"}"
-   s\" {\"col\": \"o_text\", \"shape\": \"str\", \"present\": \"has_text\"}"
+   b VEC:BYTES s\" {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}"
+   s\" {\"col\": \"o_text\", \"shape\": \"str\", \"present\": \"has_text\", \"indexed\": true}"
    c PAIR-REPLACE
-   c VEC:BYTES s\" {\"col\": \"p1\", \"shape\": \"id\"}"
-   s\" {\"col\": \"p1\", \"shape\": \"id\", \"present\": \"has_p1\"}"
+   c VEC:BYTES s\" {\"col\": \"p1\", \"shape\": \"id\", \"indexed\": true}"
+   s\" {\"col\": \"p1\", \"shape\": \"id\", \"present\": \"has_p1\", \"indexed\": true}"
    d PAIR-REPLACE d VEC:BYTES ;
 
 \ text with each null test of a column PRESENT-STORE gives `present`
@@ -10987,15 +11092,15 @@ private
 : GUARD-STORE ( n -- str )
    {: kind:n :}
    kind 0= if
-      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\"}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\"}]}}]}" exit
+      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\", \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\", \"indexed\": true}]}}]}" exit
    then
    kind 3 = if
-      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\"}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\"}]}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]}" exit
+      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"object_ok\", \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"guard\": \"measure_ok\", \"indexed\": true}]}}, {\"from\": \"t.g\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]}" exit
    then
    kind 1 = if
-      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}]}" exit
+      s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}}]}" exit
    then
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"rows\": {\"from\": \"t.f\", \"where\": \"object_ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\"}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"measure_ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_name\", \"shape\": \"str\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"sources\": [{\"rows\": {\"from\": \"t.f\", \"where\": \"object_ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_ref\", \"shape\": \"id\", \"indexed\": true}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"measure_ok\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o_name\", \"shape\": \"str\", \"indexed\": true}}]}" ;
 
 \ k triples of urn:p, each of its own subject and object.
 : GUARD-TRIPLES ( ^VEC:vector<u8> n -- ) {: q:^ k:n :}
@@ -11069,14 +11174,14 @@ private
 \ measures where keyed; out holds the text.
 : GUARD-KEYED ( bool bool ^VEC:vector<u8> -- str )
    {: named:bool keyed:bool out:^ :}
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"measures\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": "
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"measures\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": "
    out VEC:APPEND
    named if s\" \"o_name\", \"shape\": \"str\"" else s\" \"o_ref\", \"shape\": \"id\"" then
    out VEC:APPEND
-   s\" , \"guard\": \"object_ok\"}, {\"col\": \"o_measure\", \"shape\": \"id\", \"guard\": \"measure_ok\""
+   s\" , \"guard\": \"object_ok\", \"indexed\": true}, {\"col\": \"o_measure\", \"shape\": \"id\", \"guard\": \"measure_ok\""
    out VEC:APPEND
    keyed if s\" , \"key\": {\"col\": \"o_key\", \"set\": \"measures\"}" out VEC:APPEND then
-   s" }]}}]}" out VEC:APPEND out VEC:BYTES ;
+   s\" , \"indexed\": true}]}}]}" out VEC:APPEND out VEC:BYTES ;
 
 \ The query's statement on GUARD-KEYED's store, urn:m's key 7 in measures.
 : GUARD-KEYED-SQL ( str bool bool ^ARENA:arena -- str )
@@ -11118,7 +11223,7 @@ private
 : GUARD-ROW-SQL ( str ^ARENA:arena -- str )
    {: q:str arena:^ :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
-   q s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:obj\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"valued\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}}, {\"col\": \"o_name\", \"shape\": \"str\", \"only\": {\"col\": \"p\", \"set\": \"names\"}}]}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\"}}]}"
+   q s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}, \"indexed\": true}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:obj\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"guard\": \"valued\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}, \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"only\": {\"col\": \"p\", \"set\": \"names\"}, \"indexed\": true}]}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"str\", \"indexed\": true}}]}"
    s\" {\"P\": {\"urn:cites\": \"{7}\", \"urn:names\": \"{8}\"}, \"refs\": {\"urn:cites\": \"{7}\"}, \"names\": {\"urn:names\": \"{8}\"}}"
    arena SCOPED-READ sql HEAVY-COMPILE drop TTRUE sql VEC:BYTES ;
 
@@ -11174,11 +11279,11 @@ private
    table if s\" \"table\": \"t.q\", " else s" " then {: t:str :}
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.latest\", \"where\": \"ok\"}, "
    d VEC:APPEND  t d VEC:APPEND
-   s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}}}, {\"rows\": {\"from\": \"t.all\", \"where\": \"ok\"}, "
+   s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}, \"indexed\": true}}, {\"rows\": {\"from\": \"t.all\", \"where\": \"ok\"}, "
    d VEC:APPEND  t d VEC:APPEND
    s\" \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"" d VEC:APPEND
    uniq if s\" , \"unique\": true" d VEC:APPEND then
-   s\" }, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:obj\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}}, {\"col\": \"o_name\", \"shape\": \"str\", \"only\": {\"col\": \"p\", \"set\": \"names\"}}]}}]}"
+   s\" , \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:obj\"}}, \"o\": {\"cols\": [{\"col\": \"o_ref\", \"shape\": \"id\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}, \"indexed\": true}, {\"col\": \"o_name\", \"shape\": \"str\", \"only\": {\"col\": \"p\", \"set\": \"names\"}, \"indexed\": true}]}}]}"
    d VEC:APPEND
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
    q d VEC:BYTES
@@ -11204,7 +11309,7 @@ private
 \ t.f's unique s, keyed urn:pred on p, urn:n's title and urn:g's `cols`, its
 \ text entry under a guard, both names longer than a text piece; t.n's urn:m.
 : LONG-GUARD-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"title\", \"shape\": \"str\"}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:g\"}}, \"o\": {\"cols\": [{\"col\": \"the_name_of_the_object_this_row_states\", \"shape\": \"str\", \"guard\": \"whether_the_object_of_this_row_is_a_name\", \"only\": {\"col\": \"p\", \"set\": \"names\"}}, {\"col\": \"o_iri\", \"shape\": \"id\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}}]}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:m\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\"}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"], \"type\": \"text\"}}, \"keys\": {\"P\": \"bigint[]\", \"refs\": \"bigint[]\", \"names\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:pred\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"P\"}, \"indexed\": true}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:n\"}}, \"o\": {\"col\": \"title\", \"shape\": \"str\", \"indexed\": true}}, {\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:g\"}}, \"o\": {\"cols\": [{\"col\": \"the_name_of_the_object_this_row_states\", \"shape\": \"str\", \"guard\": \"whether_the_object_of_this_row_is_a_name\", \"only\": {\"col\": \"p\", \"set\": \"names\"}, \"indexed\": true}, {\"col\": \"o_iri\", \"shape\": \"id\", \"only\": {\"col\": \"p\", \"set\": \"refs\"}, \"indexed\": true}]}}, {\"from\": \"t.n\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:m\"}}, \"o\": {\"col\": \"o\", \"shape\": \"str\", \"indexed\": true}}]}" ;
 
 \ ?s whose urn:n ?t upper-cased, else its OPTIONAL urn:g ?g, upper-cased is
 \ longer than 2, after k triples ?s <urn:m> ?xK.
@@ -11235,7 +11340,7 @@ private
 
 \ urn:a of k.a, any predicate of k.q, urn:c of k.hc in graph urn:n:2.
 : ARMED-GRAPH-STORE ( -- str )
-   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"k.q\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\"}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"graph\": {\"type\": \"uri\", \"value\": \"urn:n:2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}, \"from\": \"k.hc\"}]}" ;
+   s\" {\"bytes\": 1000000, \"shapes\": {\"id\": {\"in\": \"k.id\", \"out\": \"k.id_term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"k.a\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"k.q\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"graph\": {\"type\": \"uri\", \"value\": \"urn:n:2\"}, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:c\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}, \"from\": \"k.hc\"}]}" ;
 
 \ A GRAPH, or a union, joined by arms before a later driver is joined once.
 : TEST-GRAPH-ARMED-EARLY ( ^ARENA:arena -- ) {: arena:^ :}
@@ -11253,7 +11358,7 @@ private
 \ holding urn:a and urn:b, under ga, and m under g keyed on mk in set M;
 \ and t.h's o keyed on ok in M.
 : GUARD-IN-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"ab\": {\"within\": \"id\", \"values\": [\"urn:a\", \"urn:b\"]}}, \"keys\": {\"M\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.f\", \"where\": \"c\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"ab\", \"guard\": \"ga\"}, {\"col\": \"m\", \"shape\": \"id\", \"guard\": \"g\", \"key\": {\"col\": \"mk\", \"set\": \"M\"}}]}}, {\"rows\": {\"from\": \"t.h\", \"where\": \"c\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"key\": {\"col\": \"ok\", \"set\": \"M\"}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"ab\": {\"within\": \"id\", \"values\": [\"urn:a\", \"urn:b\"]}}, \"keys\": {\"M\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.f\", \"where\": \"c\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"cols\": [{\"col\": \"a\", \"shape\": \"ab\", \"guard\": \"ga\", \"indexed\": true}, {\"col\": \"m\", \"shape\": \"id\", \"guard\": \"g\", \"key\": {\"col\": \"mk\", \"set\": \"M\"}, \"indexed\": true}]}}, {\"rows\": {\"from\": \"t.h\", \"where\": \"c\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"key\": {\"col\": \"ok\", \"set\": \"M\"}, \"indexed\": true}}]}" ;
 
 \ A keyed IN list narrows a lone keyed entry's rows under its guard.
 : TEST-GUARD-IN ( ^ARENA:arena -- ) {: arena:^ :}
@@ -11291,11 +11396,11 @@ private
 \ t.node's kinds by rdf:type through key set kinds; t.facts keyed on p
 \ through preds, stating `carries` rdf:type on s by s_kind, on o by o_kind.
 : KIND-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}, \"indexed\": true}}]}" ;
 
 \ KIND-STORE with a second type source t.node2 of rdf:type, keyed by kinds.
 : KIND-TWO-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.node2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"from\": \"t.node2\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}, \"indexed\": true}}]}" ;
 
 \ KIND-STORE's keys text, listing urn:p in preds.
 : KIND-KEYS ( -- str )
@@ -11308,7 +11413,7 @@ private
 \ KIND-STORE whose t.facts states `carries` rdf:type by o_kind beside its o,
 \ a `cols` of a node column o and a text column o_text.
 : KIND-COLS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\"}, {\"col\": \"o_text\", \"shape\": \"str\"}], \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"str\": {\"in\": \"t.txt\", \"out\": \"t.txt_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#string\"]}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}, \"indexed\": true}, \"o\": {\"cols\": [{\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}, {\"col\": \"o_text\", \"shape\": \"str\", \"indexed\": true}], \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
 
 \ The statement reads t.facts f times and t.node t times, and matches s_kind
 \ s times and o_kind o times to urn:k's keys and neither otherwise.
@@ -11336,7 +11441,7 @@ private
 : +GRAPH-KINDS ( str str ^VEC:vector<u8> -- ) {: table:str graph:str out:^ :}
    s\" {\"from\": \"" out VEC:APPEND  table out VEC:APPEND
    s\" \", \"graph\": " out VEC:APPEND  graph out VEC:APPEND
-   s\" , \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, " out VEC:APPEND ;
+   s\" , \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, " out VEC:APPEND ;
 
 \ Appends t.facts in the graph to out, its s and o stating `carries` of
 \ rdf:type after the member given.
@@ -11344,9 +11449,9 @@ private
    s\" {\"from\": \"t.facts\", \"graph\": " out VEC:APPEND  graph out VEC:APPEND
    s\" , \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {" out VEC:APPEND
    member out VEC:APPEND
-   s\" \"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {" out VEC:APPEND
+   s\" \"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {" out VEC:APPEND
    member out VEC:APPEND
-   s\" \"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}" out VEC:APPEND ;
+   s\" \"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}, \"indexed\": true}}" out VEC:APPEND ;
 
 : G1 ( -- str ) s\" {\"type\": \"uri\", \"value\": \"urn:g1\"}" ;
 : G2 ( -- str ) s\" {\"type\": \"uri\", \"value\": \"urn:g2\"}" ;
@@ -11437,7 +11542,7 @@ private
 \ Appends an rdf:type source on `rows` rows, keyed by kinds, to out.
 : +TYPE-SOURCE ( str ^VEC:vector<u8> -- ) {: rows:str out:^ :}
    s\" {\"rows\": " out VEC:APPEND  rows out VEC:APPEND
-   s\" , \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, " out VEC:APPEND ;
+   s\" , \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, " out VEC:APPEND ;
 
 \ Type sources on `rows` rows and on more unless empty, urn:label on `rows`
 \ node, and t.facts, whose s carries the type; urn:object, which carries it by
@@ -11449,9 +11554,9 @@ private
    out VEC:APPEND  rows out +TYPE-SOURCE
    more STR:LEN 0<> if more out +TYPE-SOURCE then
    s\" {\"rows\": " out VEC:APPEND  node out VEC:APPEND
-   s\" , \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, "
+   s\" , \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, "
    out VEC:APPEND
-   s\" {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:object\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:predicate\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\"}}]}"
+   s\" {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:object\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}, \"indexed\": true}}, {\"from\": \"t.facts\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:predicate\"}}, \"o\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true}}]}"
    out VEC:APPEND out VEC:BYTES ;
 
 \ The query's statement on IMPLIES-STORE of rows and more, urn:label on t.n's
@@ -11527,7 +11632,7 @@ private
 \ t.n under m1, which implies m2, with rdf:type and urn:name, and under m2,
 \ which implies m1, with the keyed urn:status and urn:label.
 : MUTUAL-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.n\", \"where\": \"m1\", \"implies\": [\"m2\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"rows\": {\"from\": \"t.n\", \"where\": \"m1\", \"implies\": [\"m2\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"name\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.n\", \"where\": \"m2\", \"implies\": [\"m1\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:status\"}}, \"o\": {\"col\": \"status\", \"shape\": \"id\", \"key\": {\"col\": \"status\", \"set\": \"kinds\"}}}, {\"rows\": {\"from\": \"t.n\", \"where\": \"m2\", \"implies\": [\"m1\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\"}, \"sources\": [{\"rows\": {\"from\": \"t.n\", \"where\": \"m1\", \"implies\": [\"m2\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"rows\": {\"from\": \"t.n\", \"where\": \"m1\", \"implies\": [\"m2\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"name\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.n\", \"where\": \"m2\", \"implies\": [\"m1\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:status\"}}, \"o\": {\"col\": \"status\", \"shape\": \"id\", \"key\": {\"col\": \"status\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"rows\": {\"from\": \"t.n\", \"where\": \"m2\", \"implies\": [\"m1\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 : TEST-TYPE-UNPROVEN ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -11570,7 +11675,7 @@ private
 \ for urn:subject, urn:subject's o carrying it by s_kind and urn:object's by
 \ o_kind; t.e of urn:q, with `scope` d, its s carrying none.
 : CARRY-SCOPE-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"rows\": {\"from\": \"t.d\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:object\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}, {\"rows\": {\"from\": \"t.e\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"rows\": {\"from\": \"t.d\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:p\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\", \"follows\": [\"s\"]}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:subject\"}}, \"o\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}, \"indexed\": true}}, {\"rows\": {\"from\": \"t.f\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:object\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}, \"indexed\": true}}, {\"rows\": {\"from\": \"t.e\", \"where\": \"ok\", \"scope\": \"d\"}, \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:q\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true, \"indexed\": true}}]}" ;
 
 \ The query's statement on CARRY-SCOPE-STORE, urn:k's kinds {10}.
 : CARRY-SCOPE-SQL ( str ^ALLOC:allocator -- str )
@@ -11664,7 +11769,7 @@ private
 \ KIND-STORE whose t.facts is a FROM item holding `$1`, `$2` and `$3` where
 \ PostgreSQL's lexer reads no reference.
 : FORMS-STORE ( -- str )
-   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}}}, {\"from\": \"(SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\\n'\\\\'$3' AS e, X'$1', U&'$2', 0 AS \\\"$3\\\" /* /* $1 */ $2 */ FROM t.facts -- $3\\r)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}}}]}" ;
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"keys\": {\"kinds\": \"bigint[]\", \"preds\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true, \"notnull\": true, \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"id\", \"key\": {\"col\": \"kind\", \"set\": \"kinds\"}, \"indexed\": true}}, {\"from\": \"(SELECT *, $$a$$x$1, $q$ $1 $q$y$2, E'a'\\n'\\\\'$3' AS e, X'$1', U&'$2', 0 AS \\\"$3\\\" /* /* $1 */ $2 */ FROM t.facts -- $3\\r)\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"notnull\": true, \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"s_kind\", \"set\": \"kinds\"}}, \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"preds\"}, \"indexed\": true}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"carries\": {\"p\": {\"type\": \"uri\", \"value\": \"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}, \"key\": {\"col\": \"o_kind\", \"set\": \"kinds\"}}, \"indexed\": true}}]}" ;
 
 \ FORMS-STORE's t.facts FROM item.
 : FORMS-SQL ( -- str )
@@ -11833,6 +11938,9 @@ private
    [: TEST-SCOPE-FOLLOWS-UNION ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-EACH ;] ARENA:WITH
+   [: TEST-MEET-INDEXED ;] ARENA:WITH [: TEST-INDEX-GATES ;] ARENA:WITH
+   [: TEST-INDEX-ITSELF ;] ARENA:WITH
+   [: TEST-UNTESTABLE-STAND ;] ARENA:WITH
    [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
    [: TEST-ONE-STEP ;] ARENA:WITH [: TEST-SPENT-WALK ;] ARENA:WITH
    [: TEST-SEMI-WALK ;] ARENA:WITH

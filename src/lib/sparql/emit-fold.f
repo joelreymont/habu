@@ -19,12 +19,13 @@
 \ its own FROM item, an OPTIONAL is a LEFT JOIN whose
 \ ON holds the meeting and the
 \ OPTIONAL's FILTERs, a MINUS is a correlated NOT EXISTS. Where the bindings
-\ so far bind maybe a variable the OPTIONAL's group binds always, and `=` on
-\ it reaches a read of the group in each of its solutions, the LEFT JOIN is
-\ to a lateral of the group's derived table that meets it as a triple's FROM
-\ item does (emit-binding.f), so a row that binds it finds the group's rows
-\ by index; the ON tests the meeting again with the FILTERs on the rows the
-\ lateral found, so a row on the left it found none for keeps its one row.
+\ so far bind maybe a variable the OPTIONAL's group binds always, in a column
+\ an index serves, and `=` on it reaches a read of the group in each of its
+\ solutions, the LEFT JOIN is to a lateral of the group's derived table that
+\ meets it as a triple's FROM item does (emit-binding.f), so a row that binds
+\ it finds the group's rows by index; the ON tests the meeting again with the
+\ FILTERs on the rows the lateral found, so a row on the left it found none
+\ for keeps its one row.
 \ `=` reaches the read of a triple, one or several, that binds the variable
 \ by no walk, beside a nested OPTIONAL or a FILTER, every branch's of a
 \ union, then written in the lateral rather than as a CTE, and a
@@ -369,10 +370,17 @@ package SPARQL
 private
 
 \ Whether `=` on the table item's column of var reaches an index of its
-\ text: it has reads, is no hoisted read, and NAMES? var projected plain.
+\ text: it has reads, is no hoisted read, its column of var is indexed, and
+\ NAMES? var projected plain.
 : INDEXED-COLUMN? ( ^plan ^item n -- bool )
    {: plan it:^ var:n :}
    it ITEM-READS @ 0= it ITEM-HOISTED @ or if false exit then
+   it ITEM-COLUMNS @ MATCH nullable
+      none OF ENDOF
+      some OF {: cs:^ :} cs var FIND-VAR {: k:n :}
+         k 0< if false exit then cs k VEC:AT BINDING-INDEXED? 0= if false exit then
+      ENDOF
+   ;MATCH
    plan it ITEM-NODE @ var NAMES? ;
 
 \ INDEXED-COLUMN? of each of the table item's columns cols, in the work
@@ -816,19 +824,22 @@ private
    plan part var BINDS-NONE? if true exit then
    plan part var false REACHED? ;
 
-\ Whether the OPTIONAL can gate its meeting of column o with the scope's
-\ binding of the variable: one binds it always, the other maybe, and `=`
-\ reaches the group's reads where the maybe one is bound: REACHED? where
-\ the scope's is, else BOUND-REACHED?.
+\ Whether the OPTIONAL gates its meeting of column o with the scope's binding:
+\ one always, one maybe, an index serving o, `=` reaching the group's reads.
 : GATE-COLUMN? ( ^plan ^item ^VEC:vector<binding> ^binding -- bool )
    {: plan it:^ scope:^ o:^ :}
    plan scope o BINDING-VAR @ FIND-PLACE {: k:n :}
    k 0< if false exit then
    scope k VEC:AT {: s:^ :}
-   s BINDING-ALWAYS? o BINDING-ALWAYS? xor 0= if false exit then
+   plan TREE it ITEM-NODE @ NODE-A@ {: part:n :}
+   o BINDING-ALWAYS? if
+      plan s o GATE-MEETING NULLABLE:SOME? 0= if false exit then
+      plan part o BINDING-VAR @ true REACHED? exit
+   then
+   \ The scope's always s against the maybe o: the gate +COLUMN-GATE writes.
+   s BINDING-ALWAYS? 0= o INDEX-SERVES? 0= or if false exit then
    plan plan s o SAME-SQL TESTABLE? 0= if false exit then
-   plan plan TREE it ITEM-NODE @ NODE-A@ o BINDING-VAR @ true
-   o BINDING-ALWAYS? if REACHED? else BOUND-REACHED? then ;
+   plan part o BINDING-VAR @ true BOUND-REACHED? ;
 
 \ Whether the OPTIONAL's table tests its meetings itself: a gated compile, its
 \ group no CTE nor order-dependent sub-SELECT, a GATE-COLUMN?, reads in MOST.

@@ -129,14 +129,14 @@ STRUCTURE texts DERIVE addr
 \ `lookup`.
 : LOOKUP-OBJECT-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}',(select jsonb_agg(jsonb_set(jsonb_set(s#>'{sources,6}','{p}',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:9'||n))),'{o}','{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}')) from generate_series(0,3) n))::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}',(select jsonb_agg(jsonb_set(jsonb_set(s#>'{sources,6}','{p}',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:9'||n))),'{o}','{\"col\":\"p\",\"shape\":\"id\",\"indexed\":true,\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}')) from generate_series(0,3) n))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ Two sources of the fact table by its subject, unique: urn:a's object the
 \ p of predicate's row by pid, urn:b's the label of node's row by o.
 : TWO-LOOKUP-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(jsonb_set(s,'{keys,nodes}','\"bigint[]\"'),'{sources}','[{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}},{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"key\":{\"col\":\"o\",\"set\":\"nodes\",\"lookup\":{\"from\":\"sparql_test.node\",\"on\":\"id\"}}}}]')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(jsonb_set(s,'{keys,nodes}','\"bigint[]\"'),'{sources}','[{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"p\",\"shape\":\"id\",\"indexed\":true,\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}},{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"indexed\":true,\"key\":{\"col\":\"o\",\"set\":\"nodes\",\"lookup\":{\"from\":\"sparql_test.node\",\"on\":\"id\"}}}}]')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The store's description with two parts within `thing`: `machine`, which
@@ -247,13 +247,13 @@ STRUCTURE texts DERIVE addr
    {: type:str a:^ :}
    a TEXT-VEC {: sql:^ :}
    s" select jsonb_set(s,'{sources}',format($j$[" sql VEC:APPEND
-   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node)\",\"where\":\"ok\"}},"
+   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"indexed\":true},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node)\",\"where\":\"ok\"}},"
    sql VEC:APPEND
-   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}},"
+   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/2000/01/rdf-schema#label\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"indexed\":true},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}},"
    sql VEC:APPEND
-   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\"},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node%1$s)\",\"where\":\"ok\"}},"
+   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"class\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\",\"indexed\":true},\"rows\":{\"from\":\"(SELECT *, id IN (10,11) AS ok FROM sparql_test.node%1$s)\",\"where\":\"ok\"}},"
    sql VEC:APPEND
-   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\"},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node%1$s UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}}"
+   s\" {\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"thing\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"http://www.w3.org/1999/02/22-rdf-syntax-ns#type\"}},\"o\":{\"col\":\"kind\",\"shape\":\"class\",\"indexed\":true},\"rows\":{\"from\":\"(SELECT *, id NOT IN (10,11) AS ok FROM sparql_test.node%1$s UNION ALL VALUES (6,'Ghost',1,false))\",\"where\":\"ok\"}}"
    sql VEC:APPEND
    s" ]$j$,$t$" sql VEC:APPEND  type sql VEC:APPEND
    s" $t$)::jsonb)::text from sparql_test.store($1::bigint) s" sql VEC:APPEND
@@ -272,7 +272,7 @@ STRUCTURE texts DERIVE addr
 \ 1's label.
 : SCOPE-TERM-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_insert(jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (3,9,true,false))','where','ok','scope','scope'))),'{sources,-1}',jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node WHERE id = 1)','where','ok','scope','scope'),'graph',jsonb_build_object('type','uri','value','urn:test:7'),'s',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:3')),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:24')),'o',jsonb_build_object('col','label','shape','string')),true)::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_insert(jsonb_set(s,'{sources,5}',((s#>'{sources,5}')-'from')||jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.mark UNION ALL VALUES (3,9,true,false))','where','ok','scope','scope'))),'{sources,-1}',jsonb_build_object('rows',jsonb_build_object('from','(SELECT *, true AS ok, true AS scope FROM sparql_test.node WHERE id = 1)','where','ok','scope','scope'),'graph',jsonb_build_object('type','uri','value','urn:test:7'),'s',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:3')),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:24')),'o',jsonb_build_object('col','label','shape','string','indexed',true)),true)::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The store's two node sources, the first's `from` of 5,032 bytes, more than
@@ -585,7 +585,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ class to its members: its subject is node's kind.
 : MEMBER-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" select jsonb_set(s,'{sources}',(s->'sources')||jsonb_build_array(jsonb_build_object('from','sparql_test.node','graph',null,'s',jsonb_build_object('col','kind','shape','class'),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:90')),'o',jsonb_build_object('col','id','shape','id'))))::text from sparql_test.store($1::bigint) s"
+   s" select jsonb_set(s,'{sources}',(s->'sources')||jsonb_build_array(jsonb_build_object('from','sparql_test.node','graph',null,'s',jsonb_build_object('col','kind','shape','class','indexed',true),'p',jsonb_build_object('term',jsonb_build_object('type','uri','value','urn:test:90')),'o',jsonb_build_object('col','id','shape','id','indexed',true))))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : ON-MEMBERS-IN ( str str n str ^ARENA:arena -- )
@@ -849,38 +849,38 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 
 \ A FROM with an escape; its subject column is never NULL.
 : SPELLED-LABELS ( -- str )
-   s" {'from':'\'sparql_test\'.node','graph':null,'s':{'col':'id','shape':'id','notnull':true},'p':{'term':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'}},'o':{'col':'label','shape':'text'}}" ;
+   s" {'from':'\'sparql_test\'.node','graph':null,'s':{'col':'id','shape':'id','indexed':true,'notnull':true},'p':{'term':{'type':'uri','value':'http://www.w3.org/2000/01/rdf-schema#label'}},'o':{'col':'label','shape':'text','indexed':true}}" ;
 
 : SPELLED-FACTS ( -- str )
-   s" {'from':'sparql_test.fact','graph':null,'s':{'col':'s','shape':'id'},'p':{'col':'p','shape':'id','key':{'col':'pid','set':'facts'}},'o':{'col':'o','shape':'id'}}" ;
+   s" {'from':'sparql_test.fact','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'col':'p','shape':'id','indexed':true,'key':{'col':'pid','set':'facts'}},'o':{'col':'o','shape':'id','indexed':true}}" ;
 
 \ Two columns of a subject and two of an object.
 : SPELLED-PAIRS ( -- str )
-   s" {'from':'(SELECT * FROM (VALUES (1::bigint,NULL::bigint,2::bigint,NULL::numeric),(1,NULL,NULL,5),(NULL,10,2,NULL),(NULL,10,NULL,5)) t(sa,sb,oa,ob))','graph':null,'s':{'cols':[{'col':'sa','shape':'id'},{'col':'sb','shape':'class'}]},'p':{'term':{'type':'uri','value':'urn:test:90'}},'o':{'cols':[{'col':'oa','shape':'id'},{'col':'ob','shape':'number'}]}}" ;
+   s" {'from':'(SELECT * FROM (VALUES (1::bigint,NULL::bigint,2::bigint,NULL::numeric),(1,NULL,NULL,5),(NULL,10,2,NULL),(NULL,10,NULL,5)) t(sa,sb,oa,ob))','graph':null,'s':{'cols':[{'col':'sa','shape':'id','indexed':true},{'col':'sb','shape':'class','indexed':true}]},'p':{'term':{'type':'uri','value':'urn:test:90'}},'o':{'cols':[{'col':'oa','shape':'id','indexed':true},{'col':'ob','shape':'number','indexed':true}]}}" ;
 
 \ A constant literal, its members in another order and one with an escape.
 : SPELLED-CONSTANT ( -- str )
-   s" {'from':'(SELECT 1::bigint AS id)','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:91'}},'o':{'term':{'datatype':'http://www.w3.org/2001/XMLSchema#integer','value':'\u0035','type':'literal'}}}" ;
+   s" {'from':'(SELECT 1::bigint AS id)','graph':null,'s':{'col':'id','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:91'}},'o':{'term':{'datatype':'http://www.w3.org/2001/XMLSchema#integer','value':'\u0035','type':'literal'}}}" ;
 
 \ A named graph and a constant literal holding `'` and `\`.
 : SPELLED-QUOTED ( -- str )
-   s" {'from':'(SELECT 1::bigint AS id)','graph':{'type':'uri','value':'urn:test:o\u0027k'},'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:92'}},'o':{'term':{'type':'literal','value':'it\u0027s \\ here'}}}" ;
+   s" {'from':'(SELECT 1::bigint AS id)','graph':{'type':'uri','value':'urn:test:o\u0027k'},'s':{'col':'id','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:92'}},'o':{'term':{'type':'literal','value':'it\u0027s \\ here'}}}" ;
 
 \ A constant literal that spells a call of RAND's SQL.
 : SPELLED-CALL ( -- str )
-   s" {'from':'(SELECT 1::bigint AS id)','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:93'}},'o':{'term':{'type':'literal','value':'sparql.rand('}}}" ;
+   s" {'from':'(SELECT 1::bigint AS id)','graph':null,'s':{'col':'id','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:93'}},'o':{'term':{'type':'literal','value':'sparql.rand('}}}" ;
 
 \ A subject and object on one column that may hold NULL.
 : SPELLED-SHARED ( -- str )
-   s" {'from':'(SELECT * FROM (VALUES (601::bigint),(602),(NULL)) t(id))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:94'}},'o':{'col':'id','shape':'id'}}" ;
+   s" {'from':'(SELECT * FROM (VALUES (601::bigint),(602),(NULL)) t(id))','graph':null,'s':{'col':'id','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:94'}},'o':{'col':'id','shape':'id','indexed':true}}" ;
 
 \ The node table again, its triple reading no column that may hold NULL.
 : SPELLED-IDS ( -- str )
-   s" {'from':'\'sparql_test\'.node','graph':null,'s':{'col':'id','shape':'id','notnull':true},'p':{'term':{'type':'uri','value':'urn:test:95'}},'o':{'col':'id','shape':'id','notnull':true}}" ;
+   s" {'from':'\'sparql_test\'.node','graph':null,'s':{'col':'id','shape':'id','indexed':true,'notnull':true},'p':{'term':{'type':'uri','value':'urn:test:95'}},'o':{'col':'id','shape':'id','indexed':true,'notnull':true}}" ;
 
 \ One column read as part `class` and as its root `id`.
 : SPELLED-ROOTED ( -- str )
-   s" {'from':'(SELECT 7::bigint AS id)','graph':null,'s':{'col':'id','shape':'class'},'p':{'term':{'type':'uri','value':'urn:test:96'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}},{'from':'(SELECT 7::bigint AS id)','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:97'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}}" ;
+   s" {'from':'(SELECT 7::bigint AS id)','graph':null,'s':{'col':'id','shape':'class','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:96'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}},{'from':'(SELECT 7::bigint AS id)','graph':null,'s':{'col':'id','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:97'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}}" ;
 
 : SPELLED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
@@ -930,7 +930,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ by a source whose subject column `gone` is NULL in every row; and, in
 \ graph t:g, subjects 810, 812 and 813.
 : LISTED-SOURCES ( -- str )
-   s" {'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:810'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:811'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:97'}},'o':{'term':{'type':'uri','value':'urn:test:810'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'gone','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:812'}}},{'from':'(SELECT * FROM (VALUES (810::bigint),(812),(813)) t(v))','graph':{'type':'uri','value':'urn:test:g'},'s':{'col':'v','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:96'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}}" ;
+   s" {'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:810'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:811'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'id','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:97'}},'o':{'term':{'type':'uri','value':'urn:test:810'}}},{'from':'(SELECT * FROM (VALUES (801::bigint,NULL::bigint),(802,NULL)) t(id,gone))','graph':null,'s':{'col':'gone','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:98'}},'o':{'term':{'type':'uri','value':'urn:test:812'}}},{'from':'(SELECT * FROM (VALUES (810::bigint),(812),(813)) t(v))','graph':{'type':'uri','value':'urn:test:g'},'s':{'col':'v','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:96'}},'o':{'term':{'type':'uri','value':'urn:test:1'}}}" ;
 
 : LISTED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
@@ -954,7 +954,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ other row, and urn:na's is a, NULL for row 1.
 : FENCE-MAYBE-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT * FROM (VALUES (1::bigint,2::bigint,NULL::bigint),(2,1,1)) t(id,kind,a))','graph':null,'s':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'urn:t'}},'o':{'col':'kind','shape':'id'}},{'from':'(SELECT * FROM (VALUES (1::bigint,2::bigint,NULL::bigint),(2,1,1)) t(id,kind,a))','graph':null,'s':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'urn:na'}},'o':{'col':'a','shape':'id'}}]}"
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT * FROM (VALUES (1::bigint,2::bigint,NULL::bigint),(2,1,1)) t(id,kind,a))','graph':null,'s':{'col':'id','shape':'id','indexed':true,'unique':true},'p':{'term':{'type':'uri','value':'urn:t'}},'o':{'col':'kind','shape':'id','indexed':true}},{'from':'(SELECT * FROM (VALUES (1::bigint,2::bigint,NULL::bigint),(2,1,1)) t(id,kind,a))','graph':null,'s':{'col':'id','shape':'id','indexed':true,'unique':true},'p':{'term':{'type':'uri','value':'urn:na'}},'o':{'col':'a','shape':'id','indexed':true}}]}"
    a UNQUOTE s" {}" a UNQUOTE a STORE-TEXTS ;
 
 : FENCE-MAYBE-IN ( ^ARENA:arena -- )
@@ -994,7 +994,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ predicate: s*10 and s*10+1, or s*100 and s*100+1 for 113.
 : FENCE-STAR-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT s::bigint, p::bigint, (CASE WHEN p = 113 THEN s * 100 ELSE s * 10 END + k)::bigint AS o FROM generate_series(1,2) AS g(s), generate_series(101,113) AS h(p), generate_series(0,1) AS i(k))','graph':null,'s':{'col':'s','shape':'id'},'p':{'col':'p','shape':'id'},'o':{'col':'o','shape':'id'}}]}"
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT s::bigint, p::bigint, (CASE WHEN p = 113 THEN s * 100 ELSE s * 10 END + k)::bigint AS o FROM generate_series(1,2) AS g(s), generate_series(101,113) AS h(p), generate_series(0,1) AS i(k))','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'col':'p','shape':'id','indexed':true},'o':{'col':'o','shape':'id','indexed':true}}]}"
    a UNQUOTE s" {}" a UNQUOTE a STORE-TEXTS ;
 
 : FENCE-STAR-IN ( ^ARENA:arena -- )
@@ -1012,7 +1012,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ predicate: s*10 and s*10+1, or s*100 and s*100+1 for 137.
 : GROUP-STAR-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT s::bigint, p::bigint, (CASE WHEN p = 137 THEN s * 100 ELSE s * 10 END + k)::bigint AS o FROM generate_series(1,2) AS g(s), generate_series(101,137) AS h(p), generate_series(0,1) AS i(k))','graph':null,'s':{'col':'s','shape':'id'},'p':{'col':'p','shape':'id'},'o':{'col':'o','shape':'id'}}]}"
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT s::bigint, p::bigint, (CASE WHEN p = 137 THEN s * 100 ELSE s * 10 END + k)::bigint AS o FROM generate_series(1,2) AS g(s), generate_series(101,137) AS h(p), generate_series(0,1) AS i(k))','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'col':'p','shape':'id','indexed':true},'o':{'col':'o','shape':'id','indexed':true}}]}"
    a UNQUOTE s" {}" a UNQUOTE a STORE-TEXTS ;
 
 : GROUP-STAR-IN ( ^ARENA:arena -- )
@@ -1504,7 +1504,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ predicate's row by pid; of node 1, urn:t's its kind and urn:na's its label.
 : FENCE-LOOKUP-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}','[{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:t\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\"}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:na\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"}}]')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}','[{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"p\",\"shape\":\"id\",\"indexed\":true,\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:t\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:na\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"indexed\":true}}]')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The query on MISSING-STORE names t and answers as w on LOOKUP-STORE.
@@ -1539,7 +1539,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ lid: t:70 for 851, NULL for 852, no row for 853, a NULL lid for 854.
 : KEPT-LOOKUP-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{'facts':'bigint[]'},'sources':[{'from':'(SELECT * FROM (VALUES (851::bigint,1::bigint,700::bigint),(852,1,701),(853,1,702),(854,1,NULL)) t(id,k,lid))','graph':null,'s':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'urn:test:85'}},'o':{'col':'k','shape':'id'}},{'from':'(SELECT * FROM (VALUES (851::bigint,1::bigint,700::bigint),(852,1,701),(853,1,702),(854,1,NULL)) t(id,k,lid))','graph':null,'s':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'urn:test:86'}},'o':{'col':'p','shape':'id','key':{'col':'lid','set':'facts','lookup':{'from':'(SELECT * FROM (VALUES (700::bigint,70::bigint),(701,NULL)) t(pid,p))','on':'pid'}}}}]}"
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{'facts':'bigint[]'},'sources':[{'from':'(SELECT * FROM (VALUES (851::bigint,1::bigint,700::bigint),(852,1,701),(853,1,702),(854,1,NULL)) t(id,k,lid))','graph':null,'s':{'col':'id','shape':'id','indexed':true,'unique':true},'p':{'term':{'type':'uri','value':'urn:test:85'}},'o':{'col':'k','shape':'id','indexed':true}},{'from':'(SELECT * FROM (VALUES (851::bigint,1::bigint,700::bigint),(852,1,701),(853,1,702),(854,1,NULL)) t(id,k,lid))','graph':null,'s':{'col':'id','shape':'id','indexed':true,'unique':true},'p':{'term':{'type':'uri','value':'urn:test:86'}},'o':{'col':'p','shape':'id','indexed':true,'key':{'col':'lid','set':'facts','lookup':{'from':'(SELECT * FROM (VALUES (700::bigint,70::bigint),(701,NULL)) t(pid,p))','on':'pid'}}}}]}"
    a UNQUOTE s" {'facts':{'urn:test:70':'{700}','urn:test:72':'{799}'}}" a UNQUOTE
    a STORE-TEXTS ;
 
@@ -1581,7 +1581,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ label; of the fact table, p predicate's p by pid and o node's label by o.
 : FENCE-ROOM-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(jsonb_set(s,'{keys,nodes}','\"bigint[]\"'),'{sources}','[{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:t\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\"}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:na\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\"}},{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"col\":\"p\",\"shape\":\"id\",\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"key\":{\"col\":\"o\",\"set\":\"nodes\",\"lookup\":{\"from\":\"sparql_test.node\",\"on\":\"id\"}}}}]')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(jsonb_set(s,'{keys,nodes}','\"bigint[]\"'),'{sources}','[{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:t\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"(SELECT * FROM sparql_test.node WHERE id = 1)\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:na\"}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"indexed\":true}},{\"from\":\"sparql_test.fact\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"col\":\"p\",\"shape\":\"id\",\"indexed\":true,\"key\":{\"col\":\"pid\",\"set\":\"predicates\",\"lookup\":{\"from\":\"sparql_test.predicate\",\"on\":\"pid\"}}},\"o\":{\"col\":\"label\",\"shape\":\"string\",\"indexed\":true,\"key\":{\"col\":\"o\",\"set\":\"nodes\",\"lookup\":{\"from\":\"sparql_test.node\",\"on\":\"id\"}}}}]')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ Six subjects and ?x's row and two joins make nine, so a fence; past the
@@ -1986,7 +1986,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ object `notnull`.
 : SELF-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||jsonb_set(jsonb_set(s#>'{sources,0}','{p,term,value}','\"urn:test:95\"'),'{o}','{\"col\":\"id\",\"shape\":\"id\",\"notnull\":true}'))::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||jsonb_set(jsonb_set(s#>'{sources,0}','{p,term,value}','\"urn:test:95\"'),'{o}','{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true,\"notnull\":true}'))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : ON-SELF-IN ( str str n str ^ARENA:arena -- )
@@ -2042,7 +2042,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ mark's object.
 : SIBLING-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}','[{\"from\":\"sparql_test.node\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:90\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\"}},{\"from\":\"sparql_test.node\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:91\"}},\"o\":{\"col\":\"id\",\"shape\":\"id\",\"notnull\":true}},{\"from\":\"sparql_test.mark\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:92\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"notnull\":true}}]')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}','[{\"from\":\"sparql_test.node\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:90\"}},\"o\":{\"col\":\"kind\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"sparql_test.node\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true,\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:91\"}},\"o\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true,\"notnull\":true}},{\"from\":\"sparql_test.mark\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:92\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true,\"notnull\":true}}]')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : ON-SIBLINGS-IN ( str str n str ^ARENA:arena -- )
@@ -2924,20 +2924,20 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ sparql_test.event's instants as t:89's objects, a root of their own.
 : EVENT-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,7}','{\"from\":\"sparql_test.event\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:89\"}},\"o\":{\"col\":\"at\",\"shape\":\"instant\"}}'::jsonb))::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,7}','{\"from\":\"sparql_test.event\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:89\"}},\"o\":{\"col\":\"at\",\"shape\":\"instant\",\"indexed\":true}}'::jsonb))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ EVENT-STORE whose number shape states no `type`.
 : UNTYPED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select (jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,7}','{\"from\":\"sparql_test.event\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:89\"}},\"o\":{\"col\":\"at\",\"shape\":\"instant\"}}'::jsonb)) #- '{shapes,number,type}')::text from sparql_test.store($1::bigint) s"
+   s\" select (jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,1}',s#>'{sources,7}','{\"from\":\"sparql_test.event\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:89\"}},\"o\":{\"col\":\"at\",\"shape\":\"instant\",\"indexed\":true}}'::jsonb)) #- '{shapes,number,type}')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The typed objects, t:80, beside held's statements of t:84, a number or a
 \ text.
 : HELD-TYPED-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,7}','{\"from\":\"sparql_test.held\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"thing\"},\"p\":{\"col\":\"p\",\"shape\":\"id\"},\"o\":{\"cols\":[{\"col\":\"o_num\",\"shape\":\"number\"},{\"col\":\"o_text\",\"shape\":\"string\"}]}}'::jsonb))::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}',jsonb_build_array(s#>'{sources,7}','{\"from\":\"sparql_test.held\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"thing\",\"indexed\":true},\"p\":{\"col\":\"p\",\"shape\":\"id\",\"indexed\":true},\"o\":{\"cols\":[{\"col\":\"o_num\",\"shape\":\"number\",\"indexed\":true},{\"col\":\"o_text\",\"shape\":\"string\",\"indexed\":true}]}}'::jsonb))::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ On the store the quotation describes the query answers the expected
@@ -3699,7 +3699,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: f:str a:^ :}
    a TEXT-VEC {: out:^ :}
    s\" {\"from\": \"" out VEC:APPEND  f out VEC:APPEND
-   s\" \", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:90\"}}, \"o\": {\"col\": \"label\", \"shape\": \"string\"}}"
+   s\" \", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:90\"}}, \"o\": {\"col\": \"label\", \"shape\": \"string\", \"indexed\": true}}"
    out VEC:APPEND  out $ ;
 
 \ A source of urn:test:91 from F, its subject column s, its object o.
@@ -3707,7 +3707,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: f:str a:^ :}
    a TEXT-VEC {: out:^ :}
    s\" {\"from\": \"" out VEC:APPEND  f out VEC:APPEND
-   s\" \", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:91\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}"
+   s\" \", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:91\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}"
    out VEC:APPEND  out $ ;
 
 \ On HOST-STORE of the source the query's statement reads F through its
@@ -4270,9 +4270,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : +EDGE ( str str str ^VEC:vector<u8> -- )
    {: from:str n:str shape:str out:^ :}
    s" {'from':'" out VEC:APPEND from out VEC:APPEND
-   s" ','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:" out VEC:APPEND
+   s" ','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:" out VEC:APPEND
    n out VEC:APPEND s" '}},'o':{'col':'x','shape':'" out VEC:APPEND
-   shape out VEC:APPEND s" '}}" out VEC:APPEND ;
+   shape out VEC:APPEND s" ','indexed':true}}" out VEC:APPEND ;
 
 : +EDGE-SOURCES ( ^VEC:vector<u8> -- )
    {: out:^ :}
@@ -4286,13 +4286,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    MORE-STRINGS s" 98" s" string" out +EDGE s" ," out VEC:APPEND
    LONG-STRINGS s" 86" s" string" out +EDGE s" ," out VEC:APPEND
    INTEGER-STRINGS s" 78" s" string" out +EDGE s" ," out VEC:APPEND
-   s" {'from':'sparql_test.event','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:89'}},'o':{'col':'at','shape':'instant'}},"
+   s" {'from':'sparql_test.event','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:89'}},'o':{'col':'at','shape':'instant','indexed':true}},"
    out VEC:APPEND
-   s" {'from':'sparql_test.dated','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:88'}},'o':{'col':'days','shape':'date'}},"
+   s" {'from':'sparql_test.dated','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:88'}},'o':{'col':'days','shape':'date','indexed':true}},"
    out VEC:APPEND
-   s" {'from':'sparql_test.timed','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:87'}},'o':{'col':'at','shape':'time'}},"
+   s" {'from':'sparql_test.timed','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:87'}},'o':{'col':'at','shape':'time','indexed':true}},"
    out VEC:APPEND
-   s" {'from':'sparql_test.flagged','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:79'}},'o':{'col':'on_hand','shape':'boolean'}}"
+   s" {'from':'sparql_test.flagged','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:79'}},'o':{'col':'on_hand','shape':'boolean','indexed':true}}"
    out VEC:APPEND ;
 
 : EDGE-SOURCES ( ^ARENA:arena -- ^VEC:vector<u8> )
@@ -4304,7 +4304,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : +CONSTANT-EDGE ( str str str ^VEC:vector<u8> -- )
    {: s:str n:str term:str out:^ :}
    s" ,{'from':'(SELECT " out VEC:APPEND s out VEC:APPEND
-   s" ::bigint AS s)','graph':null,'s':{'col':'s','shape':'id'},'p':{'term':{'type':'uri','value':'urn:test:" out VEC:APPEND
+   s" ::bigint AS s)','graph':null,'s':{'col':'s','shape':'id','indexed':true},'p':{'term':{'type':'uri','value':'urn:test:" out VEC:APPEND
    n out VEC:APPEND s" '}},'o':{'term':" out VEC:APPEND
    term out VEC:APPEND s" }}" out VEC:APPEND ;
 
@@ -5314,7 +5314,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    {: col:str shape:str set:str only:bool out:^ :}
    s" {'col':'" out VEC:APPEND col out VEC:APPEND
    s" ','shape':'" out VEC:APPEND shape out VEC:APPEND
-   s" '" out VEC:APPEND
+   s" ','indexed':true" out VEC:APPEND
    only if
       s" ,'only':{'col':'pid','set':'" out VEC:APPEND
       set out VEC:APPEND s" '}" out VEC:APPEND
@@ -5341,14 +5341,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" ]},'p':" out VEC:APPEND ;
 
 : HELD-P ( -- str )
-   s" {'col':'p','shape':'id','key':{'col':'pid','set':'predicates'}}" ;
+   s" {'col':'p','shape':'id','indexed':true,'key':{'col':'pid','set':'predicates'}}" ;
 
 \ A source on held whose subject is the statement and predicate
 \ rdf:name, up to its object.
 : +HELD-OF ( str ^VEC:vector<u8> -- )
    {: name:str out:^ :}
    HELD-FROM out VEC:APPEND
-   s" 's':{'col':'id','shape':'id','unique':true},'p':{'term':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+   s" 's':{'col':'id','shape':'id','indexed':true,'unique':true},'p':{'term':{'type':'uri','value':'http://www.w3.org/1999/02/22-rdf-syntax-ns#"
    out VEC:APPEND name out VEC:APPEND s" '}},'o':" out VEC:APPEND ;
 
 \ sparql_test.held's direct, predicate and object sources, the value's
@@ -5359,7 +5359,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    a TEXT-VEC {: out:^ :}
    s" [" out VEC:APPEND HELD-FROM out VEC:APPEND
    subj if out +HELD-SUBJECT
-   else s" 's':{'col':'s','shape':'thing'},'p':" out VEC:APPEND then
+   else s" 's':{'col':'s','shape':'thing','indexed':true},'p':" out VEC:APPEND then
    HELD-P out VEC:APPEND s" ,'o':" out VEC:APPEND
    only out +HELD-VALUE s" }," out VEC:APPEND
    s" predicate" out +HELD-OF HELD-P out VEC:APPEND s" }," out VEC:APPEND
@@ -5592,10 +5592,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 : +NAMED-EDGE ( str str str ^VEC:vector<u8> -- )
    {: from:str p:str shape:str out:^ :}
    s" {'from':'" out VEC:APPEND from out VEC:APPEND
-   s" ','graph':null,'s':{'col':'s','shape':'id'}," out VEC:APPEND
+   s" ','graph':null,'s':{'col':'s','shape':'id','indexed':true}," out VEC:APPEND
    s" 'p':{'term':{'type':'uri','value':'" out VEC:APPEND p out VEC:APPEND
    s" '}},'o':{'col':'x','shape':'" out VEC:APPEND
-   shape out VEC:APPEND s" '}}" out VEC:APPEND ;
+   shape out VEC:APPEND s" ','indexed':true}}" out VEC:APPEND ;
 
 \ <urn:n>, <urn:w> and <urn:c> of urn:test:1 "x", 1 and 2, of urn:test:2
 \ "y", 3 and 3, and of urn:test:3 "z" alone.
@@ -5856,7 +5856,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ to the constant t:2, and urn:r from mark's o to its s.
 : LISTED-PART-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(jsonb_set(s,'{shapes,st}','{\"within\":\"id\",\"values\":[\"urn:test:1\",\"urn:test:3\"]}'),'{sources}','[{\"from\":\"sparql_test.note\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:p\"}},\"o\":{\"col\":\"id\",\"shape\":\"st\"}},{\"from\":\"sparql_test.note\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:p\"}},\"o\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:2\"}}},{\"from\":\"sparql_test.mark\",\"graph\":null,\"s\":{\"col\":\"o\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:r\"}},\"o\":{\"col\":\"s\",\"shape\":\"id\"}}]')::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(jsonb_set(s,'{shapes,st}','{\"within\":\"id\",\"values\":[\"urn:test:1\",\"urn:test:3\"]}'),'{sources}','[{\"from\":\"sparql_test.note\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:p\"}},\"o\":{\"col\":\"id\",\"shape\":\"st\",\"indexed\":true}},{\"from\":\"sparql_test.note\",\"graph\":null,\"s\":{\"col\":\"id\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:p\"}},\"o\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:test:2\"}}},{\"from\":\"sparql_test.mark\",\"graph\":null,\"s\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:r\"}},\"o\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true}}]')::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : CARRIED-CONSTANTS-IN ( ^ARENA:arena -- )
@@ -7422,7 +7422,7 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
 \ measure_ok; 42 holds o_id 1 outside its guard, 43 holds no value.
 : GUARD-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||'[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,2::bigint,NULL::text,true,false),(42,1,''weight'',false,true),(43,2,''x'',false,false)) v(s,o_id,o_name,object_ok,measure_ok))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:86\"}}, \"o\": {\"cols\": [{\"col\": \"o_id\", \"shape\": \"thing\", \"guard\": \"object_ok\"}, {\"col\": \"o_name\", \"shape\": \"string\", \"guard\": \"measure_ok\"}]}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||'[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,2::bigint,NULL::text,true,false),(42,1,''weight'',false,true),(43,2,''x'',false,false)) v(s,o_id,o_name,object_ok,measure_ok))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:86\"}}, \"o\": {\"cols\": [{\"col\": \"o_id\", \"shape\": \"thing\", \"indexed\": true, \"guard\": \"object_ok\"}, {\"col\": \"o_name\", \"shape\": \"string\", \"indexed\": true, \"guard\": \"measure_ok\"}]}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : GUARDED-IN ( str str ^ARENA:arena -- )
@@ -7466,7 +7466,7 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
 \ t:70's o_id under valued, which is false in 41, which holds o_id 1.
 : GUARD-ROW-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||'[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,70::bigint,700::bigint,2::bigint,NULL::text,true),(41,70,700,1,NULL,false),(42,71,710,3,NULL,true),(43,70,701,NULL,NULL,true)) v(s,pn,p,o_id,o_name,valued))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:87\"}}, \"o\": {\"col\": \"pn\", \"shape\": \"id\", \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,70::bigint,700::bigint,2::bigint,NULL::text,true),(41,70,700,1,NULL,false),(42,71,710,3,NULL,true),(43,70,701,NULL,NULL,true)) v(s,pn,p,o_id,o_name,valued))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:88\"}}, \"o\": {\"cols\": [{\"col\": \"o_id\", \"shape\": \"thing\", \"guard\": \"valued\", \"only\": {\"col\": \"p\", \"set\": \"predicates\"}}, {\"col\": \"o_name\", \"shape\": \"string\", \"only\": {\"col\": \"p\", \"set\": \"kinds\"}}]}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}',jsonb_path_query_array(s,'$.sources[0 to 1]')||'[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,70::bigint,700::bigint,2::bigint,NULL::text,true),(41,70,700,1,NULL,false),(42,71,710,3,NULL,true),(43,70,701,NULL,NULL,true)) v(s,pn,p,o_id,o_name,valued))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true, \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:87\"}}, \"o\": {\"col\": \"pn\", \"shape\": \"id\", \"indexed\": true, \"key\": {\"col\": \"p\", \"set\": \"predicates\"}}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,70::bigint,700::bigint,2::bigint,NULL::text,true),(41,70,700,1,NULL,false),(42,71,710,3,NULL,true),(43,70,701,NULL,NULL,true)) v(s,pn,p,o_id,o_name,valued))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true, \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:88\"}}, \"o\": {\"cols\": [{\"col\": \"o_id\", \"shape\": \"thing\", \"indexed\": true, \"guard\": \"valued\", \"only\": {\"col\": \"p\", \"set\": \"predicates\"}}, {\"col\": \"o_name\", \"shape\": \"string\", \"indexed\": true, \"only\": {\"col\": \"p\", \"set\": \"kinds\"}}]}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 : GUARD-ROW-IN ( str str ^ARENA:arena -- )
@@ -7497,7 +7497,7 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
 \ 72, t:93 40 42 to 80 81, t:94 70 72 to 80 82, t:95 40 43 to 80 84.
 : MAYBE-MET-STORE ( ^ARENA:arena -- ^texts )
    {: a:^ :}
-   s\" select jsonb_set(s,'{sources}','[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,50::bigint),(41,51),(42,52),(43,53)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:90\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,60::bigint),(41,61),(42,62)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:91\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (61::bigint,70::bigint),(61,71),(62,72)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:92\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,80::bigint),(42,81)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:93\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (70::bigint,80::bigint),(72,82)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:94\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,80::bigint),(43,84)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:95\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}','[{\"from\": \"(SELECT * FROM (VALUES (40::bigint,50::bigint),(41,51),(42,52),(43,53)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:90\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,60::bigint),(41,61),(42,62)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:91\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"(SELECT * FROM (VALUES (61::bigint,70::bigint),(61,71),(62,72)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:92\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,80::bigint),(42,81)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:93\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"(SELECT * FROM (VALUES (70::bigint,80::bigint),(72,82)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:94\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}, {\"from\": \"(SELECT * FROM (VALUES (40::bigint,80::bigint),(43,84)) v(s,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:test:95\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
    s" 1048576" a KEYED-STORE ;
 
 \ The query answers the expected document on MAYBE-MET-STORE, and its
@@ -7524,7 +7524,7 @@ REWRITE-KINDS TYPED-BUFFER SITE-COUNTS n
 \ 21 and 22, 13 to NULL and 14 to 23.
 : FETCH-ROW-STORE ( str ^ARENA:arena -- ^texts )
    {: keys:str a:^ :}
-   s\" select jsonb_set(s,'{sources}','[{\"from\": \"(SELECT * FROM (VALUES (1::bigint,72::bigint,720::bigint,9::bigint),(2,72,720,9),(3,72,720,9),(1,73,730,11),(1,73,730,12),(2,73,730,13),(3,73,730,14),(11,74,740,21),(11,74,740,22),(13,74,740,NULL),(14,74,740,23)) v(s,p,pid,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\"}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"key\": {\"col\": \"pid\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\"}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
+   s\" select jsonb_set(s,'{sources}','[{\"from\": \"(SELECT * FROM (VALUES (1::bigint,72::bigint,720::bigint,9::bigint),(2,72,720,9),(3,72,720,9),(1,73,730,11),(1,73,730,12),(2,73,730,13),(3,73,730,14),(11,74,740,21),(11,74,740,22),(13,74,740,NULL),(14,74,740,23)) v(s,p,pid,o))\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"indexed\": true}, \"p\": {\"col\": \"p\", \"shape\": \"id\", \"indexed\": true, \"key\": {\"col\": \"pid\", \"set\": \"predicates\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"indexed\": true}}]'::jsonb)::text from sparql_test.store($1::bigint) s"
    s" 1048576" a DESCRIBED
    a TEXT-VEC {: k:^ :}  keys k VEC:APPEND  k a STORE-TEXTS ;
 

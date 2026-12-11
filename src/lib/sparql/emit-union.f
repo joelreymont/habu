@@ -830,7 +830,7 @@ STRUCTURE from-run DERIVE addr
    list o BINDING-VAR @ o BINDING-SHAPE @ ts o BINDING-SQL @ COPY-REL
    s" " BIND list LAST {: c:^ :}
    o BINDING-ALWAYS? c BINDING-ALWAYS! o BINDING-COLUMN? c BINDING-COLUMN!
-   o BINDING-RAISES? c BINDING-RAISES! ;
+   o BINDING-RAISES? c BINDING-RAISES! o BINDING-INDEXED? c BINDING-INDEXED! ;
 
 \ Branch b's bindings of the variables of shared with no spread, copied
 \ into the texts: a spread is its branch's own, so no other branch's
@@ -1439,14 +1439,14 @@ STRUCTURE from-run DERIVE addr
    {: plan it:^ cols:^ group:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
-      c BARE-COLUMN? if
+      c INDEX-SERVES? if
          plan it group c BINDING-VAR @ BOUND-OUTSIDE?
          if true unloop exit then
       then
    loop plan it cols group FILTER-PROBED? ;
 
-\ Whether bindings bs meet one of scope's bare: a native unguarded column
-\ against a native value, which an index probes.
+\ Whether bindings bs meet one of scope's bare: a column an index serves
+\ against a native value.
 : MEETS-BARE? ( ^plan nullable<layer> ^VEC:vector<binding> -- bool )
    {: plan scope bs:^ :}
    bs VEC:COUNT 0 ?do
@@ -1454,7 +1454,7 @@ STRUCTURE from-run DERIVE addr
       plan scope b BINDING-VAR @ BOUND-IN MATCH nullable
          none OF false ENDOF
          some OF BINDING-SHAPE @ -1 > ENDOF
-      ;MATCH b BARE-COLUMN? and if true unloop exit then
+      ;MATCH b INDEX-SERVES? and if true unloop exit then
    loop false ;
 
 \ The columns of the source union r leaves unjoined; none where it has none.
@@ -1537,7 +1537,7 @@ STRUCTURE from-run DERIVE addr
    {: plan cols:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
-      c BARE-COLUMN? if
+      c INDEX-SERVES? if
          plan plan PLAN-OUTER @ c BINDING-VAR @ BOUND-IN NULLABLE:SOME?
          if true unloop exit then
       then

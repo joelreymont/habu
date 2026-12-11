@@ -149,10 +149,8 @@ private
    plan TEXTS plan PLAN-STATEMENT @ <> if plan b u where +MEETS exit then
    plan b u where u gates +GATE-MEETS ;
 
-\ Binds var into occs as DESCRIBED, so the group equates its later slots
-\ to it, and meets the substitution's binding, through +OUTER-MEETS where sl,
-\ the bare slot, is a column; answers whether w must test the column, where
-\ it may hold NULL.
+\ Binds var into occs, so the group equates its later slots to it, and meets
+\ the substitution's binding; answers whether w must test the column for NULL.
 : OCCUR ( ^plan ^VEC:vector<binding> n n ^rel str nullable<spread>
       nullable<slot> bool str str str nullable<clause> -- bool )
    {: plan occs:^ var:n shape:n sql:^ t:str sp sl column:bool al:str d:str
@@ -169,7 +167,8 @@ private
    o MATCH nullable
       none OF true ENDOF
       some OF {: u:^ :}
-         sl NULLABLE:SOME? column and if plan b u where +OUTER-MEETS
+         sl MATCH nullable none OF false ENDOF some OF BARE-INDEXED? ENDOF ;MATCH
+         column and if plan b u where +OUTER-MEETS
          else plan b u where +MEETS then 0=
          plan PLAN-CURSORS @ sql u BINDING-SQL @ REL= 0= and
       ENDOF
@@ -451,6 +450,7 @@ private
       plan occs plan node VAR shape sql t NULLABLE:NONE held column alias
       sl SLOT-DIGEST @ sl SLOT-FRAGMENTS @ where OCCUR
       column occs LAST BINDING-COLUMN!
+      column sl BARE-INDEXED? and occs LAST BINDING-INDEXED!
       null and if
          where MATCH nullable
             none OF ENDOF
@@ -638,6 +638,14 @@ STRUCTURE reader DERIVE addr
    alias sp SPREAD-ALIAS ! ps sp SPREAD-PARTS !
    NULLABLE:NONE sp SPREAD-CHOSEN ! sp ;
 
+\ Whether an index serves `=` on each record's slot k bare.
+: SLOTS-INDEXED? ( ^plan ^VEC:vector<n> n -- bool )
+   {: plan recs:^ k:n :}
+   recs VEC:COUNT 0 ?do
+      plan recs i VEC:AT @ SOURCE@ k SOURCE-SLOT BARE-INDEXED? 0=
+      if false unloop exit then
+   loop true ;
+
 \ Slot k over several columns: a variable binds their COALESCE, or one holds
 \ the constant.
 : +COLUMNS ( ^plan n ^VEC:vector<n> n str ^VEC:vector<binding>
@@ -649,6 +657,7 @@ STRUCTURE reader DERIVE addr
       else NULLABLE:NONE then {: sp :}
       plan occs plan node VAR form sql s" " sp NULLABLE:NONE false s" " s" "
       s" " where OCCUR drop sp NULLABLE:SOME? occs LAST BINDING-COLUMN!
+      sp NULLABLE:SOME? plan recs k SLOTS-INDEXED? and occs LAST BINDING-INDEXED!
    then
    plan node recs k alias where +ANY-COLUMN ;
 
@@ -2091,7 +2100,7 @@ STRUCTURE reader DERIVE addr
       plan f scope o BINDING-VAR @ FIND-BY {: k:n :}
       k -1 > if
          scope k VEC:AT {: s:^ :}
-         s BINDING-ALWAYS? 0= o BINDING-ALWAYS? and if plan r s +VALUE-STAND then
+         plan s o GATE-MEETING NULLABLE:SOME? if plan r s +VALUE-STAND then
          plan s o strict gates INSIDE if
             plan r rd i s BINDING-SQL @ NOTE-INSIDE
          then

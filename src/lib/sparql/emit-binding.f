@@ -10,27 +10,28 @@
 \ bound of the two, their COALESCE: a merged value. PostgreSQL tests
 \ `IS NULL OR` row by row, so a triple's FROM item X, or an OPTIONAL's derived
 \ table under its LEFT JOIN (emit-fold.f), that meets maybe bindings
-\ k1..kn of the items on its left by e1..en tests those meetings itself, as
-\ `LATERAL (SELECT * FROM X WHERE M AND e1 UNION ALL SELECT * FROM X WHERE M
-\ AND k1 IS NULL AND (k1 IS NULL OR e1))`, M its meetings with always ones: a
-\ row that binds k1 finds X's rows by index. So does a derived table X on
-\ each native unguarded column that a triple of each branch names, where X
-\ is triples without walks, FILTERs, BINDs, groups, UNIONs and GRAPHs, or a
-\ sub-SELECT of such projecting the column plain or grouping by it, with no
-\ ORDER BY, slice or aggregate but COUNT, no volatile or built value and no
-\ EXISTS in a value or CTE of its own, so each read gives the same rows; X
-\ is read once per branch, the last through one materialized copy of it, so
-\ rows that leave every k unbound read X's rows once per statement. Where
-\ those reads would take the reads counted so far past MOST, X joins as it
-\ would ungated. An OPTIONAL's copy also holds its FILTERs on what X binds
-\ always that call no EXISTS, so such a row reads back only rows they keep;
-\ a triple's X, read by index, is read in the last branch through a copy of
-\ its own tests and the non-volatile conjuncts of the group's such FILTERs,
-\ only where those add a condition to its tests.
-\ An OPTIONAL's X whose own column binds maybe a variable the items on its
-\ left bind always gates that meeting so, its k that column: PostgreSQL tests
-\ e without a read in a union's branch that leaves k unbound, and the copy
-\ holds only X's rows with k NULL, which meet every row on the left.
+\ k1..kn of the items on its left by e1..en, on its columns an index serves,
+\ tests those meetings itself, as `LATERAL (SELECT * FROM X WHERE M AND e1
+\ UNION ALL SELECT * FROM X WHERE M AND k1 IS NULL AND (k1 IS NULL OR e1))`, M
+\ its meetings with always ones: a row that binds k1 finds X's rows by index.
+\ So does a derived table X on each column an index serves that a triple of
+\ each branch names, where X is triples without walks, FILTERs, BINDs, groups,
+\ UNIONs and GRAPHs, or a sub-SELECT of such projecting the column plain or
+\ grouping by it, with no ORDER BY, slice or aggregate but COUNT, no volatile
+\ or built value and no EXISTS in a value or CTE of its own, so each read
+\ gives the same rows; X is read once per branch, the last through one
+\ materialized copy of it, so rows that leave every k unbound read X's rows
+\ once per statement. Where those reads would take the reads counted so far
+\ past MOST, X joins as it would ungated. An OPTIONAL's copy also holds its
+\ FILTERs on what X binds always that call no EXISTS, so such a row reads back
+\ only rows they keep; a triple's X, read by index, is read in the last branch
+\ through a copy of its own tests and the non-volatile conjuncts of the
+\ group's such FILTERs, only where those add a condition to its tests.
+\ An OPTIONAL's X whose own column, one an index serves, binds maybe a
+\ variable the items on its left bind always gates that meeting so, its k that
+\ column: PostgreSQL tests e without a read in a union's branch that leaves k
+\ unbound, and the copy holds only X's rows with k NULL, which meet every row
+\ on the left.
 \ Of n, branch i holds k1..k(i-1) IS NULL, ei and `(kj IS NULL OR ej)` for
 \ each later j, and the last each k IS NULL, so a pair of rows is in one
 \ branch. The last repeats the meetings, true there, since PostgreSQL
@@ -43,7 +44,7 @@
 \ `CROSS JOIN LATERAL (SELECT COALESCE(..) AS vK OFFSET 0)`, so k meetings
 \ of a variable write k values, not k squared, and k reads one.
 \ An EXISTS whose WHERE holds, as whole conjuncts, `(l IS NULL OR e)` for
-\ maybe outer values l1..lk that its triples' bare columns meet, l always
+\ maybe outer values l1..lk that its triples' indexed columns meet, l always
 \ bound inside, splits by the first bound: `(CASE WHEN l1 IS NOT NULL THEN
 \ EXISTS (P1) .. ELSE EXISTS (P0) END)`, its NOT for NOT EXISTS. Pi drops
 \ the conditions of l1..l(i-1), true there, writes li's as e, which an index
@@ -1400,6 +1401,11 @@ private
 \ Whether b's value is a guarded slot's.
 : GUARDED? ( ^binding -- bool ) GUARD-SLOT NULLABLE:SOME? ;
 
+\ Whether an index serves `=` on column o: one on the bare column, and `=`
+\ reads it native and unguarded, not through a generic shape's `in` call.
+: INDEX-SERVES? ( ^binding -- bool )
+   {: o:^ :} o BINDING-SHAPE @ -1 > o GUARDED? 0= and o BINDING-INDEXED? and ;
+
 \ b's slot's key, none for a guarded slot.
 : BINDING-KEY@ ( ^binding -- nullable<key> )
    {: b:^ :} b GUARDED? if NULLABLE:NONE exit then
@@ -1840,18 +1846,30 @@ ENUM meet-case
       y BINDING-SQL @ g OUTER-GATE-RIGHT ! test g OUTER-GATE-TEST !
    then false ;
 
-\ Whether a FROM item that binds o can test that it meets the scope's s: adds
-\ the test to strict where s is always bound, else to the gates. Not where o
-\ may be unbound, no test is needed or none holds.
+\ The meeting a FROM item that always binds o tests as a gate against the
+\ scope's maybe s: none where no index serves o or `=` cannot test it.
+: GATE-MEETING ( ^plan ^binding ^binding -- nullable<rel> )
+   {: plan s:^ o:^ :}
+   s BINDING-ALWAYS? o BINDING-ALWAYS? 0= or if NULLABLE:NONE exit then
+   o INDEX-SERVES? 0= if NULLABLE:NONE exit then
+   plan s o SAME-SQL {: eq:^ :}
+   plan eq TESTABLE? if eq NULLABLE:SOME else NULLABLE:NONE then ;
+
+\ Whether a FROM item that always binds o tests its meeting with the scope's
+\ s: in strict where s is always bound, else as a gate where an index serves o.
 : INSIDE ( ^plan ^binding ^binding ^clause ^VEC:vector<gate> -- bool )
    {: plan s:^ o:^ strict:^ gates:^ :}
    o BINDING-ALWAYS? 0= if false exit then
-   plan s o SAME-SQL {: eq:^ :}
-   plan eq TESTABLE? 0= if false exit then
    s BINDING-ALWAYS? if
+      plan s o SAME-SQL {: eq:^ :}
+      plan eq TESTABLE? 0= if false exit then
       plan strict eq s BINDING-SQL @ NULLABLE:SOME o BINDING-SQL @ NULLABLE:SOME
       +STRICT true exit
    then
+   plan s o GATE-MEETING MATCH nullable
+      none OF false exit ENDOF
+      some OF ENDOF
+   ;MATCH {: eq:^ :}
    gates VEC:PUSH {: g:^ :}
    s BINDING-SQL @ g GATE-LEFT ! eq g GATE-SAME !
    o BINDING-SQL @ g GATE-RIGHT ! true ;
@@ -2010,13 +2028,13 @@ ENUM meet-case
    o BINDING-FRAGMENTS @ s BINDING-FRAGMENTS ! ;
 
 \ b reads sql, no column, which its spread and slot do not describe; kept:
-\ sql reads b's column through a derived table, so its digest and
-\ fragments still hold.
+\ sql reads b's column through a derived table, so its digest, fragments
+\ and index still hold.
 : SET-SQL ( ^rel ^binding bool -- )
    {: sql:^ b:^ kept:bool :}
    sql b BINDING-SQL ! false b BINDING-MERGED! false b BINDING-PAIR!
    false b BINDING-COLUMN! false b BINDING-LITERAL! false b BINDING-WITNESSED!
-   false b BINDING-RAISES!
+   false b BINDING-RAISES! kept 0= if false b BINDING-INDEXED! then
    NULLABLE:NONE b BINDING-SPREAD ! b kept UNKEYED ;
 
 \ Appends part i of variable K's column of a derived table under alias, as a
@@ -2053,11 +2071,11 @@ ENUM meet-case
    v b b BINDING-SPREAD @ NULLABLE:SOME? 0= SET-SQL ;
 
 \ VALUE-READ, b's spread now its parts' columns `alias.vK_i`: rewritten
-\ in place where own, b owning it, else a copy.
+\ in place where own, b owning it, else a copy; b's index still serves them.
 : COLUMN-READ ( ^plan ^binding str bool -- )
    {: plan b:^ alias:str own:bool :}
-   b BINDING-SPREAD @ {: s :}
-   plan b alias VALUE-READ true b BINDING-COLUMN!
+   b BINDING-SPREAD @ {: s :} b BINDING-INDEXED? {: ix:bool :}
+   plan b alias VALUE-READ true b BINDING-COLUMN! ix b BINDING-INDEXED!
    s MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: sp:^ :}
    GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
    own if plan alias b BINDING-VAR @ sp NAME-COLUMNS s else

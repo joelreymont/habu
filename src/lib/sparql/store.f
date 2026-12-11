@@ -2236,6 +2236,10 @@ $2800000010000000 constant NOT-BARE-64-127
 
 : SLOT-LOOKUP? ( ^slot -- bool ) SLOT-KEY @ KEY-LOOKUP? ;
 
+\ `indexed` reaches rows through a digest, and a `lookup`'s column is outside `from`.
+: BARE-INDEXED? ( ^slot -- bool ) {: sl:^ :}
+   sl SLOT-INDEXED? sl SLOT-DIGEST @ STR:LEN 0= and sl SLOT-LOOKUP? 0= and ;
+
 \ At a column of `cols`'s `}`; iri: the column holds an s or p.
 : ENTRY-END ( JSON:reader ^reading ^slot-read ^VEC:vector<slot> bool
       -- JSON:reader )

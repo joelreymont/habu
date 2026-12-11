@@ -300,6 +300,11 @@ private
       some OF TERM-PART? ENDOF
    ;MATCH ;
 
+\ Whether an index serves `=` on branch binding y: an indexed column, a
+\ literal or a constant.
+: BRANCH-INDEXED? ( ^binding -- bool )
+   {: y:^ :} y BINDING-INDEXED? y BINDING-LITERAL? or y BINDING-TERM @ STR:LEN 0<> or ;
+
 \ Folds branch bindings bs, the first where first holds, into the union's
 \ columns; a new column's rel, of ts, is never written: it holds the
 \ column's copies.
@@ -317,6 +322,7 @@ private
          bs k VEC:AT {: y:^ :}
          y BINDING-ALWAYS? 0= if false c BINDING-ALWAYS! then
          y BINDING-RAISES? if true c BINDING-RAISES! then
+         y BRANCH-INDEXED? 0= if false c BINDING-INDEXED! then
          plan c y meet +BRANCH-FORM
          c BINDING-SHAPE @ GENERIC =
          c BINDING-DIGEST @ y BINDING-DIGEST @ STR:= 0= or
@@ -335,6 +341,7 @@ private
          cols LAST {: c:^ :}
          first y BINDING-ALWAYS? and c BINDING-ALWAYS!
          first 0= c BINDING-SKIPPED!  y BINDING-RAISES? c BINDING-RAISES!
+         y BRANCH-INDEXED? c BINDING-INDEXED!
          y BINDING-DIGEST @ c BINDING-DIGEST !
          y BINDING-FRAGMENTS @ c BINDING-FRAGMENTS !
          y COPIED {: copied:n :} copied c BINDING-SQL @ REL-COPIES!
@@ -445,7 +452,7 @@ private
       bs var FIND-VAR {: k:n :}
       k -1 > if
          bs k VEC:AT BINDING-SHAPE @ {: t:n :}
-         t 0< 0= if
+         t 0< 0= bs k VEC:AT BINDING-INDEXED? and if
             plan xs var PROBE-OF PROBE-ROOTS @ plan t ROOT +BIT
          then
       then
@@ -808,8 +815,9 @@ private
    sp NULLABLE:SOME? if true exit then
    y BINDING-SHAPE @ 0< if c BINDING-SHAPE @ 0< else c BINDING-SHAPE @ -1 > then ;
 
-\ Binds c's variable to branch b's value in c's form, NULL where b binds none,
-\ in ts; a spread column, which every branch binds, to it in each part.
+\ Binds c's variable to branch b's value in c's form, NULL, a constant an
+\ index serves, where b binds none, in ts; a spread column, which every branch
+\ binds, to it in each part.
 : +PRESENTED ( ^plan ^texts ^VEC:vector<binding> ^relation ^binding -- )
    {: plan ts:^ list:^ b:^ c:^ :}
    c BINDING-VAR @ {: var:n :} c BINDING-SHAPE @ {: shape:n :}
@@ -819,7 +827,8 @@ private
    k 0< if
       ts NEW-REL {: v:^ :}
       plan v shape +NULL list var shape v s" " BIND
-      false list LAST BINDING-ALWAYS! true list LAST BINDING-COLUMN! exit
+      false list LAST BINDING-ALWAYS! true list LAST BINDING-COLUMN!
+      true list LAST BINDING-INDEXED! exit
    then
    bs k VEC:AT {: y:^ :}
    sp MATCH nullable
@@ -833,7 +842,8 @@ private
    list var shape v s" " BIND list LAST {: o:^ :}
    y BINDING-ALWAYS? o BINDING-ALWAYS! p o BINDING-SPREAD !
    y BINDING-RAISES? o BINDING-RAISES!
-   plan y c KEPT-COLUMN? o BINDING-COLUMN! ;
+   plan y c KEPT-COLUMN? dup o BINDING-COLUMN! y BRANCH-INDEXED? and
+   o BINDING-INDEXED! ;
 
 \ Branch b as the union of columns cols presents it, u and its values
 \ in the work arena: the values are of transient texts.
@@ -1423,18 +1433,14 @@ STRUCTURE chain DERIVE addr
    plan r  plan r RELATION-BINDINGS @ cols optional MERGED-AGAIN  NAME-MERGES
    work mark ARENA:CUT ;
 
-\ Whether `=` on column o reads it bare, as an index holds it: native and
-\ unguarded, not through a generic shape's input function.
-: BARE-COLUMN? ( ^binding -- bool )
-   {: o:^ :} o BINDING-SHAPE @ -1 > o GUARDED? 0= and ;
-
-\ How many BARE-COLUMN?s of cols that ix marks and the table binds always the
-\ list bs (f its FINDER) binds maybe: the most gates the table can have.
+\ How many columns of cols an index serves that ix marks and the table binds
+\ always the list bs (f its FINDER) binds maybe: the most gates the table can
+\ have.
 : MAYBE-INDEXED ( ^plan ^VEC:vector<binding> nullable<finder>
       ^VEC:vector<binding> ^VEC:vector<bool> -- n )
    {: plan bs:^ f cols:^ ix:^ :}
    0 cols VEC:COUNT 0 ?do
-      ix i VEC:AT @ cols i VEC:AT BARE-COLUMN? and if
+      ix i VEC:AT @ cols i VEC:AT INDEX-SERVES? and if
          cols i VEC:AT {: o:^ :}
          plan f bs o BINDING-VAR @ FIND-BY {: k:n :}
          k -1 > o BINDING-ALWAYS? and if
@@ -1443,42 +1449,48 @@ STRUCTURE chain DERIVE addr
       then
    loop ;
 
+\ Whether cols, read reads times, may be gated against the bindings bs: not
+\ in an ungated compile, without a maybe column, or past MOST in copies.
+: TABLE-GATED? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> n
+      ^VEC:vector<bool> -- bool )
+   {: plan cols:^ bs:^ reads:n ix:^ :}
+   reads 0= if false exit then
+   plan PLAN-GATING @ GATING-UNGATED GATING-EQ if false exit then
+   cols VEC:COUNT 0= if false exit then
+   plan bs plan bs FINDER cols ix MAYBE-INDEXED {: most:n :}
+   most 0<> plan PLAN-READS @ reads most * + MOST <= and ;
+
 \ The gates of cols under the alias against the bindings bs, their meetings
-\ in strict and met; none in an ungated compile, without a maybe column, or
-\ where copies would pass MOST.
-: TABLE-GATES ( ^plan str ^VEC:vector<binding> ^VEC:vector<binding> n
+\ in strict and met; none where TABLE-GATED? did not hold.
+: TABLE-GATES ( ^plan str ^VEC:vector<binding> ^VEC:vector<binding> bool
       ^VEC:vector<bool> ^clause ^VEC:vector<bool> -- ^VEC:vector<gate> )
-   {: plan alias:str cols:^ bs:^ reads:n ix:^ strict:^ met:^ :}
+   {: plan alias:str cols:^ bs:^ gated:bool ix:^ strict:^ met:^ :}
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
-   reads 0= if gates exit then
-   plan PLAN-GATING @ GATING-UNGATED GATING-EQ if gates exit then
-   cols VEC:COUNT 0= if gates exit then
+   gated 0= if gates exit then
    plan bs FINDER {: f :}
-   plan bs f cols ix MAYBE-INDEXED {: most:n :}
-   most 0= plan PLAN-READS @ reads most * + MOST > or if gates exit then
    plan PLAN-COLUMN @ {: b:^ :}
    cols VEC:COUNT 0 ?do
       plan f bs cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
-      ix i VEC:AT @ k -1 > and cols i VEC:AT BARE-COLUMN? and if
+      ix i VEC:AT @ k -1 > and cols i VEC:AT INDEX-SERVES? and if
          plan b alias cols i VEC:AT SET-COLUMN
          plan bs k VEC:AT b strict gates INSIDE
       else false then met VEC:PUSH !
    loop
    gates VEC:COUNT 0= if met 0 VEC:RESIZE then gates ;
 
-\ Each maybe value of r that a gate of cols would write in its branches
-\ becomes a stand first.
-: GATE-STANDS ( ^plan ^relation ^VEC:vector<binding> n -- )
-   {: plan r:^ cols:^ reads:n :}
-   reads 0= if exit then
-   plan PLAN-GATING @ GATING-UNGATED GATING-EQ if exit then
+\ Each maybe value of r that a gate of cols, those ix marks, writes in its
+\ branches where TABLE-GATED? held becomes a stand first.
+: GATE-STANDS ( ^plan ^relation ^VEC:vector<binding> ^VEC:vector<bool> bool
+      -- )
+   {: plan r:^ cols:^ ix:^ gated:bool :}
+   gated 0= if exit then
    r RELATION-BINDINGS @ {: bs:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: c:^ :}
       bs c BINDING-VAR @ FIND-VAR {: k:n :}
-      k -1 > c BARE-COLUMN? and c BINDING-ALWAYS? and if
+      k -1 > ix i VEC:AT @ and if
          bs k VEC:AT {: s:^ :}
-         s BINDING-ALWAYS? 0= if plan r s +VALUE-STAND then
+         plan s c GATE-MEETING NULLABLE:SOME? if plan r s +VALUE-STAND then
       then
    loop ;
 
@@ -1557,7 +1569,7 @@ STRUCTURE chain DERIVE addr
    var 0< if false exit then
    cols var FIND-VAR {: k:n :}
    k 0< if false exit then
-   cols k VEC:AT BARE-COLUMN? ;
+   cols k VEC:AT INDEX-SERVES? ;
 
 \ Whether test e has an `&&` conjunct equating an INDEXED-VAR? of cols with an
 \ UNTYPED? constant c, written as the column's equality with c, which an index answers.
@@ -1671,8 +1683,11 @@ STRUCTURE chain DERIVE addr
    plan plan WORK-AL CLAUSE-IN {: strict:^ :}
    plan WORK-AL 0 [type] bool VEC:NEW {: gated:^ :}
    plan WORK-AL 0 [type] bool VEC:NEW {: inside:^ :}
-   plan r cols reads GATE-STANDS
-   plan alias cols plan scope held GATED-BY reads ix strict gated TABLE-GATES
+   \ Where held is some, GATED-BY copies the scope's bindings, which a stand
+   \ then rewrites: TABLE-GATES reads a list made after the stands.
+   plan cols plan scope held GATED-BY reads ix TABLE-GATED? {: gating:bool :}
+   plan r cols ix gating GATE-STANDS
+   plan alias cols plan scope held GATED-BY gating ix strict gated TABLE-GATES
    {: gates:^ :}
    kept gates VEC:COUNT 0<> many or and {: fence:bool :}
    gates VEC:COUNT 0= if
@@ -1705,7 +1720,7 @@ STRUCTURE chain DERIVE addr
       {: g:bool in:bool :}
       k 0< outer held var IN-HELD? g 0= and or and if
          plan b where reads 0<> if ix i VEC:AT @ else false then
-         c BARE-COLUMN? and +OUTER
+         c INDEX-SERVES? and +OUTER
       then
       g met MATCH nullable
          none OF false ENDOF
