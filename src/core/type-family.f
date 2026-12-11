@@ -3716,6 +3716,8 @@ PTR-VARIABLE ER-P   variable ER-U          \ the rest of the text being read
    c 67 = IF ER-TOKEN CT-FIND SCHEMA-CON EXIT THEN
    c 42 = IF recurse SCHEMA-PTR EXIT THEN
    c 65 = IF
+      \ k is the family's arity: an image saves its families together, and a part
+      \ links only while each family it names keeps the entry it compiled against.
       ER-FAM {: fam:n :}
       ER-NUM {: k:n :}
       ES-N @ {: mark:n :}
@@ -4512,7 +4514,8 @@ TFAM-INST-LIN-INSTALL
 : EFFECT-VAR ( n -- n ) {: i:n :}
    i TFAM-DECL-PARAM>CHAR drop 97 - SLOT>VAR ;
 
-\ The arguments EFFECT-ROWS-ON reads parameters 0 to SPAN - 1 from.
+\ The arguments EFFECT-ROWS-ON reads parameters 0 to SPAN - 1 from. The owner,
+\ of family -1, stays in its caller: a term built from it holds only its arguments.
 : EFFECT-OWNER ( n -- n ) {: span:n :}
    PARAM-SCR-N @ {: base:n :}
    0 BEGIN dup span < WHILE dup EFFECT-VAR PARAM-SCR+ 1 + REPEAT drop

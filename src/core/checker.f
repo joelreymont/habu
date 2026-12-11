@@ -16106,6 +16106,8 @@ TABLE-BASE ES-SI-P   variable ES-SI-CAP   variable ES-SI-N
          EN-PARAM E-NODE-NEW E-WOFF {: noff:n :}      \ node offset (stable across USIGS grow)
          \ The resolved family owns the stored spelling, not CBIND:binding.
          x E-RES PARAM>FAM REG-EXT-AOT-FAMILY-NAME-XT noff E-WPTR E-COPY-STR
+         \ argc is the family's arity, as on every term; the store is saved only in an
+         \ image, beside the families its ids name.
          x E-RES PARAM>ARGC {: argc:n :}
          argc noff E-WPTR EN.C !
          x E-RES PARAM>FAM noff E-WPTR EN.H !         \ resolved family-id (identity)
