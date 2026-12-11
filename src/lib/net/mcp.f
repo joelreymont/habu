@@ -63,8 +63,8 @@
 \ result's JSON goes only in structuredContent, as itself when its output
 \ schema's "type" is "object"; any other schema describes that JSON as
 \ structuredContent's "data", and tools/list shows that wrapper in the
-\ schema's place. The client side, OPEN, TOOLS, CALL, CALL-STRUCTURED, READ
-\ and CLOSE, speaks the 2026-07-28 era to one server over CURL and takes a
+\ schema's place. The client side, OPEN, TOOLS, CALL, CALL-STRUCTURED, READ,
+\ REQUEST and CLOSE, speaks the 2026-07-28 era to one server over CURL and takes a
 \ JSON or an event-stream reply. TOKEN! sets the bearer token a client sends,
 \ and REQUEST-STOP stops the client from another task.
 \ STORAGE CLASS. PROCESS-WIDE: the server info and instructions, tool, resource,
@@ -2385,6 +2385,15 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    s" uri" uri JSON:WRITE-FIELD-S JSON:WRITE-COMMA
    REQUEST-END JSON:CLOSE ;
 
+\ The method's request with the params object's members, then the _meta every
+\ request carries.
+: METHOD-REQUEST ( n str str -- )
+   {: idx:n method:str params:str :}
+   idx WRITER method REQUEST-START
+   params MEMBERS {: inner:str :}
+   inner STR:LEN 0<> if inner JSON:WRITE-RAW JSON:WRITE-COMMA then
+   REQUEST-END JSON:CLOSE ;
+
 
 : PLAIN-NAME? ( str -- bool )
    {: s:str :}
@@ -2415,12 +2424,22 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    idx TOKEN-BUF BUF$ v VEC:APPEND
    v VEC$ ;
 
+\ The Mcp-Method line naming the method, built in the request vector.
+: METHOD-LINE ( n str -- str )
+   {: idx:n method:str :}
+   idx REQUEST-VEC {: v:^ :}
+   v 0 VEC:RESIZE
+   s" Mcp-Method: " v VEC:APPEND
+   method v VEC:APPEND
+   v VEC$ ;
 
-\ A fresh handle, held by the entry, posting the request vector to the URL; a
-\ handle a halt left is retired first. E-TRANSFER, sending nothing, once
-\ REQUEST-STOP stopped the entry or for a limit of 0 or less, which has passed.
+
+\ A fresh handle, held by the entry, posting the request vector to the URL with
+\ the method's Mcp-Method line; a handle a halt left is retired first.
+\ E-TRANSFER, sending nothing, once REQUEST-STOP stopped the entry or for a
+\ limit of 0 or less, which has passed.
 : PREPARE ( n str ms -- CURL:handle )
-   {: idx:n line:str limit:ms :}
+   {: idx:n method:str limit:ms :}
    idx RETIRE
    idx STOP@ if E-TRANSFER throw then
    limit MS>N 0 <= if E-TRANSFER throw then
@@ -2437,7 +2456,7 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    h s" Content-Type: application/json" CURL:HEADER+ idx CHECK
    h s" Accept: application/json, text/event-stream" CURL:HEADER+ idx CHECK
    h s" MCP-Protocol-Version: 2026-07-28" CURL:HEADER+ idx CHECK
-   h line CURL:HEADER+ idx CHECK
+   h idx method METHOD-LINE CURL:HEADER+ idx CHECK
    h ;
 
 
@@ -2503,19 +2522,20 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
    until
    h STREAM? idx PEER-OF PEER-STREAM ! ;
 
-: LIST-EXCHANGE ( n ms -- n ms )
-   {: idx:n limit:ms :}
-   idx idx s" Mcp-Method: tools/list" limit PREPARE TRANSFER
-   idx limit ;
+\ The exchange of a request of the method with no Mcp-Name; answers its operands.
+: METHOD-EXCHANGE ( n str ms -- n str ms )
+   {: idx:n method:str limit:ms :}
+   idx idx method limit PREPARE TRANSFER
+   idx method limit ;
 
-\ The exchange of a request whose Mcp-Name names its target, a tools/call's
-\ tool or a resources/read's uri, given its Mcp-Method line.
+\ The exchange of a request of the method whose Mcp-Name names its target, a
+\ tools/call's tool or a resources/read's uri.
 : NAMED-EXCHANGE ( n str str ms -- n str str ms )
-   {: idx:n line:str name:str limit:ms :}
-   idx line limit PREPARE {: h:CURL:handle :}
+   {: idx:n method:str name:str limit:ms :}
+   idx method limit PREPARE {: h:CURL:handle :}
    h idx name NAME-LINE CURL:HEADER+ idx CHECK
    idx h TRANSFER
-   idx line name limit ;
+   idx method name limit ;
 
 \ A guarded exchange's code: the entry's exchange is let go whether or not it
 \ threw, and a throw passes on, so the client serves its next call. A halt
@@ -2742,7 +2762,7 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
 : PAGE ( n str ms -- str bool )
    {: idx:n next:str limit:ms :}
    idx next LIST-REQUEST
-   idx limit [: LIST-EXCHANGE ;] catch {: code:n :} 2drop
+   idx s" tools/list" limit [: METHOD-EXCHANGE ;] catch {: code:n :} drop 2drop
    idx code SETTLE
    idx RESULT$ {: result:str :}
    idx result s" tools" MEMBER 0= if
@@ -2774,11 +2794,11 @@ DYNAMIC-BUFFER ENTRY-GEN n          \ an open entry's generation, 0 for a free o
 public
 
 \ A client of the MCP endpoint at the URL, which is copied. Each exchange, a
-\ CALL, a READ or one page of TOOLS, runs on a fresh CURL handle; connections
+\ CALL, a READ, a REQUEST or one page of TOOLS, runs on a fresh CURL handle; connections
 \ are reused through the CURL loop, which the caller has started
 \ (CURL:LOOP-START) and keeps running while the client is used. Answers borrow
-\ the client's buffers until its next TOOLS, CALL, CALL-STRUCTURED, READ or
-\ CLOSE. A throw leaves the client ready for the next call. OPEN that throws
+\ the client's buffers until its next TOOLS, CALL, CALL-STRUCTURED, READ,
+\ REQUEST or CLOSE. A throw leaves the client ready for the next call. OPEN that throws
 \ holds nothing.
 : OPEN ( str -- client )
    {: url:str :}
@@ -2857,7 +2877,7 @@ public
    who LIVE {: idx:n :}
    idx REJECT-STOPPED
    idx name args CALL-REQUEST
-   idx s" Mcp-Method: tools/call" name limit [: NAMED-EXCHANGE ;] catch {: code:n :}
+   idx s" tools/call" name limit [: NAMED-EXCHANGE ;] catch {: code:n :}
    drop drop drop drop
    idx code SETTLE
    idx RESULT$ {: result:str :}
@@ -2896,15 +2916,32 @@ public
    who LIVE {: idx:n :}
    idx REJECT-STOPPED
    idx uri READ-REQUEST
-   idx s" Mcp-Method: resources/read" uri limit [: NAMED-EXCHANGE ;] catch {: code:n :}
+   idx s" resources/read" uri limit [: NAMED-EXCHANGE ;] catch {: code:n :}
    drop drop drop drop
    idx code SETTLE
    idx RESULT$ ;
 
 
-\ From any task, stops the client until CLOSE: a TOOLS, CALL or READ whose transfer
-\ has not ended throws E-TRANSFER, a later one at once, sending nothing. E-STATE once
-\ closed.
+\ The JSON-RPC request of the method with the params' JSON object, which holds
+\ no _meta of its own since REQUEST adds the one every request carries, within
+\ ms for the whole transfer (TIME:FOREVER: no limit): the result's JSON text,
+\ borrowed as CALL's result is. It sends Mcp-Method and no Mcp-Name, which a
+\ tools/call or resources/read needs: those are CALL's and READ's. A method
+\ holding CR or LF throws CURL:E-OPERAND.
+: REQUEST ( client str str ms -- str )
+   {: who:client method:str params:str limit:ms :}
+   who LIVE {: idx:n :}
+   idx REJECT-STOPPED
+   idx method params METHOD-REQUEST
+   idx method limit [: METHOD-EXCHANGE ;] catch {: code:n :}
+   drop drop drop
+   idx code SETTLE
+   idx RESULT$ ;
+
+
+\ From any task, stops the client until CLOSE: a TOOLS, CALL, READ or REQUEST
+\ whose transfer has not ended throws E-TRANSFER, a later one at once, sending
+\ nothing. E-STATE once closed.
 : REQUEST-STOP ( client -- )
    HELD-ENTRY {: idx:n :}
    construct run stopped idx ENTRY-RUN !

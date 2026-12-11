@@ -10,7 +10,7 @@
 (* up. A CLAIM finds a free entry or GROWs one; the model has one entry,   *)
 (* which an owner may open only while it is free, since other entries      *)
 (* coordinate nothing with it. An owner OPENs (CLAIM, then FILL-ENTRY,     *)
-(* whose failure RELEASEs the entry), asks (TOOLS, CALL or READ:           *)
+(* whose failure RELEASEs the entry), asks (TOOLS, CALL, READ or REQUEST:  *)
 (* REJECT-STOPPED, then each exchange's PREPARE, QUEUE, TRANSFER and       *)
 (* SETTLE, TOOLS' next page straight from SETTLE to PREPARE), and CLOSEs.  *)
 (* A halt is served at CURL:NEXT, which gives the transfer up and leaves   *)
@@ -124,7 +124,8 @@ Made(o) ==
           /\ UNCHANGED <<handle, xfer>>
     /\ UNCHANGED <<gen, drawn, run, cut, mine, halt, gives>>
 
-(* A CHECK of PREPARE's or NAMED-EXCHANGE's settings threw.                *)
+(* A setting of PREPARE's or NAMED-EXCHANGE's threw: a CHECK, or HEADER+'s *)
+(* E-OPERAND for a header line holding CR or LF.                           *)
 Unset(o) ==
     /\ Go(o, "prepared", "settling")
     /\ UNCHANGED <<gen, drawn, run, handle, xfer, cut, mine, halt, gives>>

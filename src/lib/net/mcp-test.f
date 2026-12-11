@@ -43,7 +43,9 @@
 \ an object structuredContent, CALL's E-BAD-REQUEST stating the server's JSON-RPC
 \ error for an unknown tool and its E-SERVER-ERROR for a tool body's throw (-32603,
 \ status 500), READ's result holding the widget's page and its logged E-BAD-REQUEST
-\ for an unknown uri, rejections, a reply past the first buffer, timeouts of CALL
+\ for an unknown uri, REQUEST's result for a registered method, the params it was
+\ given beside the _meta it adds, and its logged E-SERVER-ERROR stating a method's
+\ JSON-RPC error, rejections, a reply past the first buffer, timeouts of CALL
 \ and TOOLS, TOOLS's over
 \ all its pages, the Mcp-Name encoding, event-stream replies, one that is not UTF-8 and
 \ one whose event is a JSON-RPC error with the null id or MCP's -32020 (E-BAD-REQUEST),
@@ -1615,6 +1617,23 @@ $A constant LF
    REPLY-LOGGED
    s" echo" s" {}" ASK TFALSE drop ;
 
+: CLIENT-REQUEST ( -- )
+   s" REQUEST answers a registered method's result, the params it sent beside its _meta" T-LABEL
+   CLIENT @ s" events/list" S\" {\"a\":1}" TIME:FOREVER MCP:REQUEST
+   W-RESET S\" {\"a\":1,\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"," W+
+   S\" \"io.modelcontextprotocol/clientCapabilities\":{}}}" W+ W$ T$= ;
+
+: CLIENT-REQUEST-ERROR ( -- )
+   s" REQUEST of a method answering a JSON-RPC error is E-SERVER-ERROR stating it, logged, and the client serves the next call"
+   T-LABEL
+   [: [: CLIENT @ s" events/subscribe" s" {}" TIME:FOREVER MCP:REQUEST drop ;]
+      MCP:E-SERVER-ERROR TTHROWSQ ;] CAPTURED
+   MCP:E-SERVER-ERROR REASON:TEXT$ s" JSON-RPC error -32015: Callback endpoint error" T$=
+   REASON:RELEASE
+   s" is a JSON-RPC error: JSON-RPC error -32015: Callback endpoint error: status 200"
+   REPLY-LOGGED
+   s" echo" s" {}" ASK TFALSE drop ;
+
 : CLIENT-TOOL-ERROR ( -- )
    s" CALL-STRUCTURED of an error result is E-TOOL-ERROR stating content[0].text, logged" T-LABEL
    [: [: CLIENT @ s" reject" s" {}" TIME:FOREVER MCP:CALL-STRUCTURED drop ;]
@@ -1919,7 +1938,8 @@ TYPED-VARIABLE NEVER MCP:client
    CURL:LOOP-START LOG-INIT SERVER-LOGGED
    s" /mcp" URL MCP:OPEN CLIENT !
    CLIENT-LIST CLIENT-RESULT CLIENT-BLOCKS CLIENT-FAULT CLIENT-STRUCTURED CLIENT-READ
-   CLIENT-UNKNOWN CLIENT-INTERNAL CLIENT-READ-UNKNOWN CLIENT-TOOL-ERROR
+   CLIENT-UNKNOWN CLIENT-INTERNAL CLIENT-READ-UNKNOWN CLIENT-REQUEST CLIENT-REQUEST-ERROR
+   CLIENT-TOOL-ERROR
    CLIENT-BIG CLIENT-TIMEOUT CLIENT-SECRET CLIENT-LONG CLIENT-PAGES
    CLIENT-NAMES CLIENT-EVENTS CLIENT-TWICE CLIENT-EVENT-TWICE CLIENT-LIST-TIMEOUT CLIENT-LIST-PAGES-TIMEOUT
    CLIENT-LIST-LATE-PAGE
