@@ -1806,7 +1806,7 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CHECK-RET-SIG? coerces and IF SGROUT @ RSUNI-COERCE THEN
    LIN-TAINT-RAISE                                    \ before RECUR-CHECK meets the recursive calls
    CHECK-SIG? OK @ and IF NP-CHECK THEN               \ declared quantifiers must stay parametric
-   LINK-BLOCKS                                        \ the declared outputs now tell what the body returns
+   LINK-BLOCKS  LINK-OUTS                             \ the declared outputs now tell what the body returns
    NPBAD @ 0= IF DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN DUE-RAISE THEN
    \ Only a body whose deferred pairs pass takes the declared rows: a rejection renders its own.
    OK @ IF

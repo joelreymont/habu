@@ -28529,10 +28529,19 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       THEN
    loop 0= ;
 
+\ Hand y may stand at each output of link's call out-linked to block b, as the call's record
+\ says of the signature input it takes; the flows carry the call's span.
+: HAND-OUTS ( n n n -- ) {: y:n link:n b:n :}
+   link SELF-LINK-AT {: r:^ :}
+   FAILB @ {: b0:n :}   FAILE @ {: e0:n :}
+   r 2 cells + @ FAILB !  r 2 cells + @ r 3 cells + @ + FAILE !
+   OUT-LINK-N @ 0 ?do  i link b OUT-LINK-OF? IF y i OUT-LINK-AT @ 0 0 SAVED-FLOW+ THEN  loop
+   b0 FAILB !  e0 FAILE ! ;
 \ What term y hands link through flow k is kept or left where the signature's is, and returned
-\ where the call's output is returned or outlives y's block. A hand in a loop may read a local
-\ only its back edge brings.
-: LINK-HAND ( n n n -- ) {: k:n link:n y:n :}
+\ where the call's output is returned or outlives y's block; with out, a returned y flows to the
+\ call's outputs. A tie of y's block to the signature's would give the record flows y never takes.
+\ A hand in a loop may read a local only its back edge brings.
+: LINK-HAND ( n n n bool -- ) {: k:n link:n y:n out:bool :}
    k FLOW-TO Q>BLOCK T-RES {: b:n :}   y Q>BLOCK T-RES {: a:n :}
    b ISVAR 0=  a b = or IF EXIT THEN
    b PAY NSCOPE-OF {: ns:n :}
@@ -28544,24 +28553,31 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
       MD-LOCAL-ESCAPE CF-FAIL  k FLOW-PIN! EXIT
    THEN
    \ A kept block reads no local, so it may be returned as any other.
-   ret  ns NS-KEPT <> and  a PAY NSCOPE-OF NS-KEPT <> and IF a b PAY TV! ELSE a PAY ns NSCOPE-RAISE-TO THEN ;
+   ret  ns NS-KEPT <> and  a PAY NSCOPE-OF NS-KEPT <> and {: returned:bool :}
+   a PAY ns NSCOPE-RAISE-TO
+   returned out and IF y link b HAND-OUTS THEN ;
 \ Hand k's from and each term flowing into it hand link what may stand there.
-: LINK-HANDS ( n n -- ) {: k:n link:n :}
+: LINK-HANDS ( n n bool -- ) {: k:n link:n out:bool :}
    k FLOW-FROM INFLOWS {: i0:n i1:n :}
-   i1 i0 ?do  OK @ IF k link i INFLOW@ LINK-HAND THEN  loop
+   i1 i0 ?do  OK @ IF k link i INFLOW@ out LINK-HAND THEN  loop
    i0 INFLOWS-END ;
+: LINK-WALK ( bool -- ) {: out:bool :}
+   SELF-LINK-N @ 0 ?do
+      i SELF-LINK-AT @ 1 FLOW-HEAD BEGIN dup FLOW-BASE @ >  OK @ 0 <> and WHILE
+         1 -  dup FACTS-FLOW? IF dup i out LINK-HANDS THEN  1 FLOW-NEXT
+      REPEAT drop
+   loop ;
 \ Each out link and hand to a link, until nothing moves: one hand's block may be another's
 \ signature's.
 : LINK-BLOCKS ( -- )
    BEGIN
       TRAIL-N @
       OUT-LINK-N @ 0 ?do  i OUT-LINK-RAISE  loop
-      SELF-LINK-N @ 0 ?do
-         i SELF-LINK-AT @ 1 FLOW-HEAD BEGIN dup FLOW-BASE @ >  OK @ 0 <> and WHILE
-            1 -  dup FACTS-FLOW? IF dup i LINK-HANDS THEN  1 FLOW-NEXT
-         REPEAT drop
-      loop
+      RES-FALSE LINK-WALK
    TRAIL-N @ =  OK @ 0= or UNTIL ;
+\ Each settled hand a call returns flows to the call's outputs. After the links' own judgements,
+\ so a hand the signature's input rejects is named at the call.
+: LINK-OUTS ( -- ) RES-TRUE LINK-WALK ;
 
 : RECUR-REJECT ( -- )
    MDIAG @ 0=  FAILSET @ 0=  and {: fresh:bool :}
@@ -28585,6 +28601,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    FLOW-MD @ {: md0:n :}   FLOW-ROLE @ {: role0:n :}
    RES-TRUE UOK !  0 UF-SET !  0 FACT-HIT !  -1 FLOW-HIT !  0 FLOW-MD !  0 FLOW-ROLE !
    SELF-LINK-N @ 0 ?do  UOK @ IF i SELF-LINK-SETTLE THEN  loop
+   UOK @ IF LINK-OUTS THEN
    md0 FLOW-MD !  role0 FLOW-ROLE !
    UOK @ IF FLOW-CLOSE THEN
    UOK @ 0= IF RECUR-REJECT THEN
