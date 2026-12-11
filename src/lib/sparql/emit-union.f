@@ -1355,7 +1355,7 @@ STRUCTURE from-run DERIVE addr
 \ scope or another item.
 : BOUND-OUTSIDE? ( ^plan ^item ^relation n -- bool )
    {: plan it:^ group:^ var:n :}
-   plan plan PLAN-OUTER @ var LOOKUP NULLABLE:SOME? if true exit then
+   plan plan PLAN-OUTER @ var BOUND-IN NULLABLE:SOME? if true exit then
    group RELATION-BINDINGS @ var FIND-VAR -1 > if true exit then
    plan TOP-LEVEL LEVEL-ITEMS @ it var BOUND-ELSEWHERE? ;
 
