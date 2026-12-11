@@ -146,7 +146,7 @@ private
 \   IRI: c d value              literal: a value b
 \   variable, blank node, prefix: value
 \   call, triple: a b c         list: a b value d
-\   unary, binary, path: a b    SELECT, ASK: a b d value
+\   unary, binary, path: a b    SELECT, ASK: a b d
 \   query info: a b c value     every other kind: a b c d value
 STRUCTURE node DERIVE addr
    FIELD packed n
@@ -206,8 +206,8 @@ N-QUERY-INFO 1+ TYPED-BUFFER LAYOUTS n
    N-UNARY IN-A IN-B IN-NONE IN-NONE IN-NONE LAYOUT!
    N-BINARY IN-A IN-B IN-NONE IN-NONE IN-NONE LAYOUT!
    N-PATH IN-A IN-B IN-NONE IN-NONE IN-NONE LAYOUT!
-   N-SELECT IN-A IN-B IN-NONE IN-X1 IN-X2 LAYOUT!
-   N-ASK IN-A IN-B IN-NONE IN-X1 IN-X2 LAYOUT!
+   N-SELECT IN-A IN-B IN-NONE IN-X1 IN-NONE LAYOUT!
+   N-ASK IN-A IN-B IN-NONE IN-X1 IN-NONE LAYOUT!
    N-QUERY-INFO IN-A IN-B IN-X1 IN-NONE IN-X2 LAYOUT! ;
 
 INSTALL-LAYOUTS
@@ -659,13 +659,13 @@ STRUCTURE syntax DERIVE addr
 \ Only query forms carry this node: trailing VALUES, aggregates and projected
 \ names, read by validation and emission; the offset of a projection's `*`
 \ token places its rejection.
-: QUERY-INFO ( ^syntax n -- n ) NODE-VALUE@ ;
+: QUERY-INFO ( ^syntax n -- n ) nip 1+ ;
 
+\ The info node is added right after the query, where QUERY-INFO finds it.
 : NEW-QUERY ( ^syntax n -- n )
    {: state kind:n :}
    state kind ADD-NODE {: query:n :}
-   state N-QUERY-INFO ADD-NODE {: info:n :}
-   state query info NODE-VALUE! query ;
+   state N-QUERY-INFO ADD-NODE drop query ;
 
 : QUERY-VALUES@ ( ^syntax n -- n ) over swap QUERY-INFO NODE-A@ ;
 : QUERY-AGGREGATES ( ^syntax n -- n ) over swap QUERY-INFO NODE-B@ ;
