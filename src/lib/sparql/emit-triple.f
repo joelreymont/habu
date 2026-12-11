@@ -1516,7 +1516,9 @@ STRUCTURE reader DERIVE addr
 : ROW! ( ^plan ^reader str ^subject-row -- )
    {: plan rd:^ alias:str row:^ :}
    plan rd READER-RECS @ 0 VEC:AT @ SOURCE@ {: src:^ :}
-   rd 0 READER-PART row SUBJECT-ROW-NODE !
+   rd 0 READER-PART {: node:n :}
+   node row SUBJECT-ROW-NODE !
+   plan TREE node VARIABLE-NUMBER row SUBJECT-ROW-NUMBER !
    src SOURCE-ORIGIN @ ORIGIN-FROM @ row SUBJECT-ROW-FROM !
    src SOURCE-S @ row SUBJECT-ROW-SLOT !
    alias row SUBJECT-ROW-ALIAS !  false row SUBJECT-ROW-MAYBE !
@@ -1529,6 +1531,13 @@ STRUCTURE reader DERIVE addr
    row SUBJECT-ROW-FROM @ src SOURCE-ORIGIN @ ORIGIN-FROM @ ONE-SQL?
    0= if false exit then
    row SUBJECT-ROW-SLOT @ src SOURCE-S @ SAME-SLOT? ;
+
+\ Whether the row is the node's, given the node's VARIABLE-NUMBER.
+: ROW-FOR? ( ^syntax n n ^subject-row -- bool )
+   {: state node:n number:n row:^ :}
+   row SUBJECT-ROW-NUMBER @ number <> if false exit then
+   number 0<> if true exit then
+   state node row SUBJECT-ROW-NODE @ SAME-NODE? ;
 
 \ The group's row the reader's records read for its subject, else -1; a
 \ maybe row only where maybe: a joined triple tests no `notnull` slot for
@@ -1544,7 +1553,7 @@ STRUCTURE reader DERIVE addr
    rows VEC:COUNT 0 ?do
       rows i VEC:AT {: row:^ :}
       row SUBJECT-ROW-MAYBE @ 0= maybe or if
-         state node number row SUBJECT-ROW-NODE @ SAME-AS? if
+         state node number row ROW-FOR? if
             row src ROW-SOURCE? if i unloop exit then
          then
       then

@@ -179,6 +179,7 @@ STRUCTURE row-pair DERIVE addr
 \ a unique column slot, for the subject node.
 STRUCTURE subject-row DERIVE addr
    FIELD node n
+   FIELD number n  \ the node's VARIABLE-NUMBER
    FIELD from str  \ its source's origin's `from`, in the store
    FIELD slot ^slot  \ its source's s, in the store
    FIELD alias str

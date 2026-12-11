@@ -1844,6 +1844,7 @@ STRUCTURE fence DERIVE addr
    rows VEC:COUNT had ?do
       rows i VEC:AT {: x:^ :} kept VEC:PUSH {: y:^ :}
       x SUBJECT-ROW-NODE @ y SUBJECT-ROW-NODE !
+      x SUBJECT-ROW-NUMBER @ y SUBJECT-ROW-NUMBER !
       x SUBJECT-ROW-FROM @ y SUBJECT-ROW-FROM !
       x SUBJECT-ROW-SLOT @ y SUBJECT-ROW-SLOT !
       x SUBJECT-ROW-ALIAS @ y SUBJECT-ROW-ALIAS !
