@@ -6505,6 +6505,20 @@ private
    s" ((t1.o_ref = ANY(ARRAY(SELECT t.id(t2.column1) FROM t2))) OR (t1.o_text = ANY(ARRAY(SELECT t.txt(t2.column1) FROM t2))))"
    STR:COUNT-SUB 1 T= ;
 
+\ A union arm tests a joined one-term VALUES column against its term, which
+\ PostgreSQL merges with the term it derives from the join; two terms are a set.
+: TEST-VALUES-ONE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an arm tests a one-term VALUES column against its term" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:q> ?o FILTER (EXISTS { VALUES ?v { <urn:c> } { ?o <urn:q> ?v } UNION { ?v <urn:q> ?o } } || ?o = <urn:z>) }"
+   ROOTED-STORE al PAIR-SQL {: one:str :}
+   one s"  AND t2.o_ref = t.id($1) UNION ALL " STR:COUNT-SUB 1 T=
+   one s" ANY(ARRAY(" STR:COUNT-SUB 0 T=
+   s" an arm tests a two-term VALUES column against their set" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:q> ?o FILTER (EXISTS { VALUES ?v { <urn:c> <urn:d> } { ?o <urn:q> ?v } UNION { ?v <urn:q> ?o } } || ?o = <urn:z>) }"
+   ROOTED-STORE al PAIR-SQL
+   s"  AND t2.o_ref = ANY(ARRAY(SELECT t.id(" STR:COUNT-SUB 1 T= ;
+
 \ A group's IN list limits a variable of several columns only where it
 \ limits the variable at each column's shape.
 : TEST-SHAPE-LISTS ( ^ARENA:arena -- ) {: arena:^ :}
@@ -10252,7 +10266,8 @@ private
    [: TEST-OPTIONAL-FRAME ;] ARENA:WITH
    [: TEST-IN-SETTLED ;] ARENA:WITH [: TEST-SETTLED-NEST ;] ARENA:WITH
    [: TEST-IN-ONCE ;] ARENA:WITH [: TEST-VALUES-KEYS ;] ARENA:WITH
-   [: TEST-VALUES-BRANCHES ;] ARENA:WITH [: TEST-SHAPE-LISTS ;] ARENA:WITH
+   [: TEST-VALUES-BRANCHES ;] ARENA:WITH [: TEST-VALUES-ONE ;] ARENA:WITH
+   [: TEST-SHAPE-LISTS ;] ARENA:WITH
    [: TEST-UNION-WALK ;] ARENA:WITH [: TEST-STAR-WALK ;] ARENA:WITH
    [: TEST-BRANCH-WALK ;] ARENA:WITH [: TEST-WALK-SEEDS ;] ARENA:WITH
    [: TEST-CONST-WALK ;] ARENA:WITH [: TEST-FILTERED-WALK ;] ARENA:WITH

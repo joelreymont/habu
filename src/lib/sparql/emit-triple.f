@@ -17,9 +17,10 @@
 \ materialized CTE. So where a VALUES column without UNDEF is joined around
 \ the folding group past a UNION or GRAPH, or beside a triple read as one UNION
 \ ALL table, each read that binds its variable always tests it by the join's
-\ own comparison: by the terms' keys, else `column = ANY(ARRAY(SELECT in(term)
-\ FROM set))` and the same of its digest, set being the one CTE of the column's
-\ terms.
+\ own comparison: by the terms' keys, else `column = in(term)` for one term,
+\ which PostgreSQL merges with the `=` it derives from the join, else
+\ `column = ANY(ARRAY(SELECT in(term) FROM set))`, and the same of its digest,
+\ set being the one CTE of the column's terms.
 \ Where the candidates read one guarded entry alone, its guard is a condition
 \ of the WHERE or ON its row is read under and the value is the bare column,
 \ whose statistics PostgreSQL then reads.
@@ -1275,16 +1276,25 @@ STRUCTURE reader DERIVE addr
    c NULLABLE:SOME d DATA-SET-CTE ! c ;
 
 \ Appends that the value before it, the column slot's or its digest f's
-\ unless f is empty, is one of the list's: IN it, or = ANY of set d's CTE.
+\ unless f is empty, is one of the list's: IN it, else of set d's terms: =
+\ its one term, or = ANY of its CTE.
 : +ONE-OF ( ^plan ^slot n ^data-set str ^rel -- )
    {: plan sl:^ list:n d:^ f:str v:^ :}
    d NULL-PTR = if
       v s"  IN (" +SQL v plan sl list f TAKEN-SQL +REL v s" )" +SQL exit
    then
+   plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ {: in:str :}
+   d DATA-SET-TERMS @ {: terms:n :}
+   plan TREE terms NODE-B@ 0= if
+      v s"  = " +SQL
+      f STR:LEN 0<> if v f +OPEN-CALL then
+      v in +OPEN-CALL plan v plan TREE terms NODE-A@ +TERM-ARG v s" )" +SQL
+      f STR:LEN 0<> if v s" )" +SQL then exit
+   then
    plan d SET-CTE {: c:^ :}
    v +SELECTS v s"  = ANY(ARRAY(SELECT " +SQL
    f STR:LEN 0<> if v f +OPEN-CALL then
-   v plan sl SLOT-KIND drop SHAPE@ SHAPE-IN @ +OPEN-CALL
+   v in +OPEN-CALL
    v c CTE-NAME @ +SQL v s" .column1)" +SQL
    f STR:LEN 0<> if v s" )" +SQL then
    v s"  FROM " +SQL v c +CTE-NAME v s" ))" +SQL ;
