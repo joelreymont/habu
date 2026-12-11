@@ -27964,7 +27964,8 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
          1 FLOW-NEXT
       REPEAT drop EXIT
    THEN
-   SGOUT @ b ROW-HOLDS-BLOCK? IF r 4 cells + @ w CAP-RAISE THEN ;
+   SGOUT @ b ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ b ROW-HOLDS-BLOCK? or THEN
+   IF r 4 cells + @ w CAP-RAISE THEN ;
 
 : FLOW-PIN! ( n -- ) {: k:n :}
    k FLOW-AT {: e:^ :}

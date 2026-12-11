@@ -3420,6 +3420,23 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" rec-kept-returned2.f" FIXTURE!
    0 s" recurse" 2 63 87 94 KEPT-AT
    s" E-MISMATCH" s" :2:63" 70 LOADED-AT
+   s" the same with the parameter returned past the call's dropped result" T-LABEL
+   KV-LINE
+   s" : P ( [ -- ] n -- [ -- ] ) dup 0= IF [: parse-name drop ;] 1 recurse drop THEN drop ;" SB-APPEND LF+
+   s" : USE ( -- ) [: ;] 1 P KV ! ;" SB-APPEND LF+
+   s" rec-kept-returned3.f" FIXTURE!
+   0 s" recurse" 2 62 86 93 KEPT-AT
+   0 s" expected" s" [ A -- A ]" NOTE=
+   0 s" found" s" [ A -- A parses ]" NOTE=
+   s" E-MISMATCH" s" :2:62" 70 LOADED-AT
+   KV-LINE
+   s" : P ( [ -- ] n -- [ -- ] ) 0= IF [: parse-name drop ;] 1 recurse drop THEN ;" SB-APPEND LF+
+   s" : USE ( -- ) [: ;] 1 P KV ! ;" SB-APPEND LF+
+   s" rec-kept-returned4.f" FIXTURE!
+   0 s" recurse" 2 58 82 89 KEPT-AT
+   0 s" expected" s" [ A -- A ]" NOTE=
+   0 s" found" s" [ A -- A parses ]" NOTE=
+   s" E-MISMATCH" s" :2:58" 70 LOADED-AT
    s" a quotation that runs one its keeper hands it, handed by RECURSE" T-LABEL
    SB-RESET
    s" : RUN ( [ -- ] -- ) execute ;" SB-APPEND LF+

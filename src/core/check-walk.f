@@ -1784,10 +1784,12 @@ EXPORT CHECKER-QUOT-FRESH:FITS?
    CHECK-NO-BORROW
    PATH-MAY? {: may:bool :}
    DOES-HELD @ 0 <> IF s" does>" ELSE s" ;" THEN MAY-END
-   REGION-CLOSE  RECUR-SETTLE
+   REGION-CLOSE
    CHECK-SIG? CHECK-RETURNS? and OK @ and IF PASS-FACT ELSE 0 THEN CTLPNEW !
    END-COERCES? {: coerces:bool :}
    CHECK-SIG? CHECK-RETURNS? and coerces and IF CHECK-FRESH-OUTPUT THEN
+   \ After the declared outputs, which say whether a RECURSE's input is returned.
+   RECUR-SETTLE
    CHECK-SIG? CHECK-RETURNS? 0= and IF FRESH-CLAIM THEN   \ a body that never returns resolves its fresh names too
    \ An inferred effect records its data rows only (CHECKER-USIG-CERT-CURRENT);
    \ they hold a binder only where a declared one may (PSIG).
