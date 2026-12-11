@@ -19,6 +19,15 @@
 \ space; $7F, which it holds raw only inside a string, as `\u007f`; and any
 \ other byte below $20, which it never holds raw, as `\u00HH`, visible in an
 \ invalid text. `\` and every other byte pass as written.
+\ MASK! sets the calling task's mask, a word that appends a text to a vector
+\ with each secret replaced; OPTION:NONE clears it, and none is set at first.
+\ TEXT+ and JSON+, and so INT+, CODE+ and CODE-TEXT+, pass each text through it,
+\ in the caller's task outside LOCK, and escape what it appended. The mask sees
+\ one text at a time: a value split across two TEXT+ or JSON+ calls is not
+\ masked. The stamp, level and tag, and the warn line for a bad HABU_LOG_LEVEL,
+\ are LOG's own and not masked. A throw from the mask loses the line, as a
+\ rejected allocation does; the unmasked text is never written. A mask that
+\ logs abandons the open line, and its own TEXT+ and JSON+ run the mask again.
 \ A line fd 2 takes only in part is cut: a lone LF ends it, at once or before
 \ the next line, which is lost while fd 2 rejects that LF.
 \ A log call never throws for LOG's own failure: a line fd 2 rejects is lost,
@@ -26,10 +35,11 @@
 \ LINE while a line is open abandons that line, as a throw does: once the new
 \ line is closed, the abandoned line's remaining TEXT+ and ;LINE write nothing.
 \ STORAGE CLASS. TASK-LOCAL: the line, a per-task vector kept across lines and
-\ released once a line grows it past START-CAP; ARMED, set once this run
-\ has run REGISTER; PHASE, whether a line is closed, open or lost. A line
-\ logged from a TASK:AT-EXIT cleanup releases its buffer too: the release LINE
-\ registers then runs in the same ending.
+\ released once a line grows it past START-CAP; MASK, the task's mask;
+\ SCRATCH, the vector the mask writes, kept and released as the line's is;
+\ ARMED, set once this run has run REGISTER; PHASE, whether a line is closed,
+\ open or lost. A line logged from a TASK:AT-EXIT cleanup releases its vectors
+\ too: the release LINE registers then runs in the same ending.
 \ PROCESS-WIDE: LOCK, held for each line's write, which keeps this process's
 \ lines whole (another process writing the same fd can still split a line
 \ longer than PIPE_BUF); NOTICE, written under it; TAIL, whether fd 2's last
@@ -44,6 +54,7 @@ require src/lib/type/deftype.f
 require src/lib/task.f
 require src/lib/heap.f
 require src/lib/vector.f
+require src/lib/adt/option.f
 require src/lib/span.f
 require src/lib/date.f
 require src/lib/fmt.f
@@ -67,7 +78,7 @@ $9 constant TAB-B
 $A constant LF
 $D constant CR-B
 \ The bytes each logging task keeps between lines: the buffer's starting
-\ capacity and the most SHED leaves it.
+\ capacity and the most SHED leaves it or SCRATCH.
 $1000 constant START-CAP
 $20 constant SPACE-B
 $7F constant DEL-B
@@ -75,6 +86,10 @@ $5C constant BACKSLASH
 
 \ None until a line makes the buffer, and again once it is released.
 TASK:+USER BUF nullable<VEC:vector<u8>>
+TASK:+USER MASK option<[ str ^VEC:vector<u8> -- ]>
+\ None until a masked text makes it, while the mask writes it, and once it is
+\ released.
+TASK:+USER SCRATCH nullable<VEC:vector<u8>>
 TASK:+USER ARMED n
 TASK:+USER PHASE n
 TASK:FACILITY LOCK
@@ -99,7 +114,7 @@ TYPED-VARIABLE THRESHOLD n SCRATCH-ONLY
 
 \ PHASE's states; a fresh task's is CLOSED. Each input in each state, and the
 \ state it leaves:
-\   state    LINE              LINE above the threshold  TEXT+ INT+ CODE+  ;LINE             rejected block
+\   state    LINE              LINE above the threshold  TEXT+ INT+ CODE+  ;LINE             rejected block, mask throw
 \   CLOSED   opens: OPENED     CLOSED                    nothing           nothing: CLOSED   -
 \   OPENED   abandons: OPENED  abandons: CLOSED          appends           writes: CLOSED    LOST
 \   LOST     abandons: OPENED  abandons: CLOSED          nothing           NOTICE: CLOSED    LOST
@@ -119,15 +134,17 @@ NOTICE-TEXT$ STR:DATA NOTICE DATE:TIME-LEN +
 NOTICE-TEXT$ STR:LEN BYTE-COPY
 
 
-: BUF-FREE ( -- )
-   BUF @  NULLABLE:NONE BUF !
+: VEC-FREE ( ^nullable<VEC:vector<u8>> -- )
+   {: at:^ :}
+   at @  NULLABLE:NONE at !
    MATCH nullable none OF ENDOF some OF VEC:DELETE ENDOF ;MATCH ;
 
 
 : BUF-RELEASE ( -- )
    0 ARMED !
    CLOSED PHASE !
-   BUF-FREE ;
+   BUF VEC-FREE
+   SCRATCH VEC-FREE ;
 
 
 \ A task's buffer is released at its exit; the main task has no exit chain, and
@@ -321,10 +338,73 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    [: SENT ;] LOCKED ;
 
 
-: SHED ( -- )
-   BUF @ MATCH nullable
+: VEC-SHED ( ^nullable<VEC:vector<u8>> -- )
+   {: at:^ :}
+   at @ MATCH nullable
       none OF ENDOF
-      some OF VEC:CAP START-CAP > if BUF-FREE then ENDOF
+      some OF VEC:CAP START-CAP > if at VEC-FREE then ENDOF
+   ;MATCH ;
+
+
+: SHED ( -- )
+   BUF VEC-SHED
+   SCRATCH VEC-SHED ;
+
+
+\ TEXT+ without the mask.
+: PLAIN+ ( str -- )
+   {: s:str :}
+   PHASE @ OPENED <> if exit then
+   [: s [: ESCAPE? ;] [: ESCAPE+ ;] ESCAPED+ ;] catch MAP-REJECTED ;
+
+
+\ JSON+ without the mask.
+: JSON-PLAIN+ ( str -- )
+   {: s:str :}
+   PHASE @ OPENED <> if exit then
+   [: s [: CONTROL? ;] [: JSON-ESCAPE+ ;] ESCAPED+ ;] catch MAP-REJECTED ;
+
+
+\ SCRATCH emptied and taken out while the mask writes it, so a mask that logs
+\ makes its own and its line's SHED cannot free this one.
+: SCRATCH-TAKE ( -- ^VEC:vector<u8> )
+   SCRATCH @  NULLABLE:NONE SCRATCH !
+   MATCH nullable
+      none OF HEAP:ALLOCATOR 0 [type] u8 VEC:NEW ENDOF
+      some OF dup 0 VEC:RESIZE ENDOF
+   ;MATCH ;
+
+
+: SCRATCH-PUT ( ^VEC:vector<u8> -- )
+   SCRATCH VEC-FREE
+   NULLABLE:SOME SCRATCH ! ;
+
+
+\ The text masked into the vector; a throw from the mask loses the line.
+: MASK-INTO ( [ str ^VEC:vector<u8> -- ] str ^VEC:vector<u8> -- )
+   {: mask s:str v:^ :}
+   [: s v mask execute ;] catch 0<> if LOST PHASE ! then ;
+
+
+: MASKED-IN ( [ str ^VEC:vector<u8> -- ] str [ str -- ] -- )
+   {: mask s:str add :}
+   SCRATCH-TAKE {: v:^ :}
+   [: mask s v MASK-INTO  v VEC:BYTES add execute ;]
+   [: v SCRATCH-PUT ;] finally ;
+
+
+: MASKED-WITH ( [ str ^VEC:vector<u8> -- ] str [ str -- ] -- )
+   {: mask s:str add :}
+   [: mask s add MASKED-IN ;] catch MAP-REJECTED ;
+
+
+\ The text appended by add, through the task's mask when one is set.
+: MASKED+ ( str [ str -- ] -- )
+   {: s:str add :}
+   PHASE @ OPENED <> if exit then
+   MASK @ MATCH option
+      none OF s add execute ENDOF
+      some OF s add MASKED-WITH ENDOF
    ;MATCH ;
 
 public
@@ -335,17 +415,14 @@ public
 : DEBUG ( -- level )  DEBUG-N >LEVEL ;
 
 
-: TEXT+ ( str -- )
-   {: s:str :}
-   PHASE @ OPENED <> if exit then
-   [: s [: ESCAPE? ;] [: ESCAPE+ ;] ESCAPED+ ;] catch MAP-REJECTED ;
+: MASK! ( option<[ str ^VEC:vector<u8> -- ]> -- )  MASK ! ;
+
+
+: TEXT+ ( str -- )  [: PLAIN+ ;] MASKED+ ;
 
 
 \ Appends a JSON text on one line of printable bytes.
-: JSON+ ( str -- )
-   {: s:str :}
-   PHASE @ OPENED <> if exit then
-   [: s [: CONTROL? ;] [: JSON-ESCAPE+ ;] ESCAPED+ ;] catch MAP-REJECTED ;
+: JSON+ ( str -- )  [: JSON-PLAIN+ ;] MASKED+ ;
 
 
 : INT+ ( n -- )  FMT:INT$ TEXT+ ;
@@ -373,8 +450,8 @@ private
 : HEAD ( level str -- )
    {: level:level tag:str :}
    [: OPEN  OPENED PHASE ! ;] catch MAP-REJECTED
-   s"  " TEXT+  level LEVEL$ TEXT+  s"  " TEXT+
-   tag TEXT+  s" : " TEXT+ ;
+   s"  " PLAIN+  level LEVEL$ PLAIN+  s"  " PLAIN+
+   tag PLAIN+  s" : " PLAIN+ ;
 
 
 \ The setting's count of levels written; UNREAD for a bad one.
@@ -386,12 +463,12 @@ private
    loop UNREAD ;
 
 
-\ Under LOCK, so it must not take LOCK again.
+\ Under LOCK, so it must not take LOCK again, nor run the mask.
 : BAD-SETTING ( str -- )
    {: v:str :}
    WARN-N >LEVEL s" log" HEAD
-   s" HABU_LOG_LEVEL is " TEXT+  v TEXT+
-   s" , not error, warn, info or debug: using info" TEXT+
+   s" HABU_LOG_LEVEL is " PLAIN+  v PLAIN+
+   s" , not error, warn, info or debug: using info" PLAIN+
    SENT
    CLOSED PHASE ! ;
 

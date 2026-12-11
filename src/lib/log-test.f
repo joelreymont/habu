@@ -741,6 +741,67 @@ HB-TARGET-WINDOWS? [if]
    CODE-REST$ LINE-OK STR:LEN 0 T= ;
 
 
+: SECRET$ ( -- str )  s" secret" ;
+
+
+\ Appends the text with each `secret` written as `{s}`.
+: SECRET-MASK ( str ^VEC:vector<u8> -- )
+   {: s:str v:^ :}
+   s STR:LEN 0= if exit then
+   SECRET$ STR:LEN {: k:n :}
+   s SECRET$ STR:STARTS-WITH? if
+      s" {s}" v VEC:APPEND
+      s STR:DATA k + s STR:LEN k - >str v RECURSE exit
+   then
+   s STR:DATA 1 >str v VEC:APPEND
+   s STR:DATA 1+ s STR:LEN 1- >str v RECURSE ;
+
+
+: THROWING-MASK ( str ^VEC:vector<u8> -- )  drop drop E-LOG-CODE throw ;
+
+
+: MASK-LINES ( -- )
+   [: SECRET-MASK ;] OPTION:SOME LOG:MASK!
+   LOG:ERROR s" t" LOG:LINE s" a secret b" LOG:TEXT+ LOG:;LINE
+   LOG:ERROR s" t" LOG:LINE S\" {\"k\":\"secret\"}" LOG:JSON+ LOG:;LINE
+   OPTION:NONE LOG:MASK!
+   LOG:ERROR s" t" LOG:LINE s" a secret b" LOG:TEXT+ LOG:;LINE ;
+
+
+: MASKED-REST$ ( -- str )  S\"  error t: a {s} b\n" ;
+: MASKED-JSON-REST$ ( -- str )  S\"  error t: {\"k\":\"{s}\"}\n" ;
+: UNMASKED-REST$ ( -- str )  S\"  error t: a secret b\n" ;
+
+
+: MASK-CASE ( -- )
+   s" a task's mask replaces its secrets in TEXT+ and JSON+ until cleared" T-LABEL
+   [: MASK-LINES ;] CAPTURED
+   FILE$ {: at:str :}
+   at STR:LEN DATE:TIME-LEN 3 * MASKED-REST$ STR:LEN +
+   MASKED-JSON-REST$ STR:LEN + UNMASKED-REST$ STR:LEN + T=
+   at MASKED-REST$ LINE-OK MASKED-JSON-REST$ LINE-OK
+   UNMASKED-REST$ LINE-OK STR:LEN 0 T= ;
+
+
+: THROWN-LINE ( -- )
+   [: THROWING-MASK ;] OPTION:SOME LOG:MASK!
+   [: LOG:ERROR s" t" LOG:LINE s" a secret b" LOG:TEXT+ LOG:;LINE ;]
+   [: OPTION:NONE LOG:MASK! ;] finally ;
+
+
+: THROWN-LINES ( -- )
+   [: THROWN-LINE ;] catch CODE-A !
+   [: KEPT-LINE ;] catch CODE-B ! ;
+
+
+: MASK-THROW-CASE ( -- )
+   s" a mask's throw loses the line, written as the notice" T-LABEL
+   [: THROWN-LINES ;] CAPTURED
+   NOTICE-THEN-KEPT
+   CODE-A @ 0 T=
+   CODE-B @ 0 T= ;
+
+
 : C+ ( str -- )
    CHILD CODEGEN:APPEND-STRING
    LF CHILD CODEGEN:APPEND-BYTE ;
@@ -864,6 +925,8 @@ HB-TARGET-WINDOWS? [if]
    CODE-CASE
    STATED-CASE
    KEPT-CASE
+   MASK-CASE
+   MASK-THROW-CASE
    THRESHOLD-CASES
    BIG-B @ VEC:DELETE
    FILE-B @ VEC:DELETE ;
