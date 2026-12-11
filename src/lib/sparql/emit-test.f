@@ -4791,6 +4791,22 @@ private
    sql s" w AS (SELECT p.b AS e FROM" STR:COUNT-SUB 1 T=
    sql s" SELECT k AS v" STR:COUNT-SUB 0 T= ;
 
+\ On the corpus store, where $3 is <urn:n:7>, sameTerm of ?o and it, either
+\ way round and in an OPTIONAL, writes ?o's compare once, as `=` does.
+: TEST-SAME-ONCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: st:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   s" sameTerm of a variable and an IRI writes it once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o . ?s <urn:e> ?f FILTER(sameTerm(?o, <urn:n:7>)) }"
+   st VEC:BYTES al PAIR-SQL s" = f.id($3)" STR:COUNT-SUB 1 T=
+   s" sameTerm of an IRI and a variable writes it once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:a> ?o . ?s <urn:e> ?f FILTER(sameTerm(<urn:n:7>, ?o)) }"
+   st VEC:BYTES al PAIR-SQL s" = f.id($3)" STR:COUNT-SUB 1 T=
+   s" sameTerm in an OPTIONAL writes it once" T-LABEL
+   s" SELECT ?s WHERE { ?s <urn:e> ?f OPTIONAL { ?s <urn:a> ?o . ?s <urn:b> ?g FILTER(sameTerm(?o, <urn:n:7>)) } }"
+   st VEC:BYTES al PAIR-SQL s" = f.id($3)" STR:COUNT-SUB 1 T= ;
+
 \ Two walks after a walk that takes the rest of its group as a CTE each
 \ meet ?d on the column the rest gave it: the WHERE finds it, not freed.
 : TEST-REST-MET ( ^ARENA:arena -- ) {: arena:^ :}
@@ -11174,6 +11190,7 @@ private
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-EACH ;] ARENA:WITH
    [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
    [: TEST-ONE-STEP ;] ARENA:WITH [: TEST-SPENT-WALK ;] ARENA:WITH
+   [: TEST-SAME-ONCE ;] ARENA:WITH
    [: TEST-EXISTS-FENCE ;] ARENA:WITH
    [: TEST-REST-MET ;] ARENA:WITH
    [: TEST-FIXED ;] ARENA:WITH

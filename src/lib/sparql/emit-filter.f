@@ -714,12 +714,13 @@ private
    {: k:^ rg:^ m0:n m1:n :}
    plan k c x where +VALUE-DIGEST plan rg m0 m1 END-WORK ;
 
-: +SAME-FIXED ( ^plan n ^clause -- )
-   {: plan call:n where:^ :}
+: +SAME-FIXED ( ^plan n bool ^clause -- )
+   {: plan call:n holds:bool where:^ :}
    plan TREE {: state :}
    state call NODE-A@ {: list:n :}
-   plan state list NODE-A@ state state list NODE-B@ NODE-A@
-      false where +FIXED-EITHER ;
+   state list NODE-A@ state state list NODE-B@ NODE-A@ {: a:n b:n :}
+   plan a b IRI-PAIR drop NULLABLE:SOME? holds and {: lowered:bool :}
+   plan a b lowered where +FIXED-EITHER ;
 
 \ Adds `d(k) IN (` ins `)` for native k's digest d, a condition on k.
 : +IN-DIGEST ( ^plan ^binding str ^rel ^clause -- )
@@ -1134,7 +1135,7 @@ private
    then
    state e OP-IN OP? if plan e reads where +IN-FIXED exit then
    state e NODE-K N-CALL <> if exit then
-   state e OP-SAMETERM OP? if plan e where +SAME-FIXED then ;
+   state e OP-SAMETERM OP? if plan e reads where +SAME-FIXED then ;
 
 \ Whether node n, evaluated in place, makes a call whose value can outgrow its
 \ arguments; its query's aggregate calls are columns of the grouped SELECT.
