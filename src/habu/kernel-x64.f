@@ -2619,7 +2619,10 @@ variable ROOM-CELL
 \ (MARK)'s frame: the key (the cell's offset), its kind, a new mapping, its cells
 \ and bytes, the index replaced, the rows indexed, the bucket, the table's base,
 \ the rows the table must hold on return (a request's count until the rows are
-\ read), and nonzero for a request for room.
+\ read), nonzero for a request for room, the rdx it was entered with, the notes'
+\ count, the one being given, and the notes.
+\ A call builds the index at most once and grows the rows at most once, each a
+\ mapping and a release, so four 32-byte notes hold all it makes.
 0 constant MARK-KEY
 8 constant MARK-KIND
 16 constant MARK-NEW
@@ -2631,7 +2634,11 @@ variable ROOM-CELL
 64 constant MARK-BASE
 72 constant MARK-NEED
 80 constant MARK-ROOM
-88 constant MARK-FRAME
+88 constant MARK-CALLER
+96 constant MARK-NOTED
+104 constant MARK-GIVEN
+112 constant MARK-NOTES
+MARK-NOTES 4 4 * CELL * + constant MARK-FRAME
 
 \ r11 = the table's header; a syscall clobbers r11.
 : MARK-HEADER, ( -- )
@@ -2662,6 +2669,54 @@ variable ROOM-CELL
    R11 RSP MARK-BASE MOV-LOAD,
    RAX R11 ADDRESS-CELLS:LOCK-CELL MOV-STORE, ;
 
+\ r9 = the next note, its kind written; r10 = 0.
+: NOTE-AT, ( n -- ) {: kind:n :}
+   R9 RSP MARK-NOTED MOV-LOAD,
+   R9 5 >IMM8 ASM-SINK ENC-SHL-RI8
+   R9 RSP R9 1 MARK-NOTES MEM-IDX ASM-SINK ENC-LEA
+   R10 kind IMM32,  R10 R9 0 MOV-STORE,
+   R10 ZERO-REG, ;
+
+: NOTE+, ( -- )
+   R9 RSP MARK-NOTED MOV-LOAD,  R9 ASM-SINK ENC-INC  R9 RSP MARK-NOTED MOV-STORE, ;
+
+\ The mapping of rsi bytes at rax, noted and counted. Clobbers r9 and r10.
+: MAP-NOTED, ( -- )
+   PROVIDED-XT:MEM-MAP-ANON NOTE-AT,
+   RSI R9 CELL MOV-STORE,  R10 R9 2 CELL * MOV-STORE,  RAX R9 3 CELL * MOV-STORE,
+   NOTE+, ;
+
+\ The release of rsi bytes at rdi, noted before its call: NOTE+, counts it once
+\ it succeeds. Clobbers r9 and r10.
+: UNMAP-NOTE, ( -- )
+   PROVIDED-XT:MEM-MUNMAP NOTE-AT,
+   RDI R9 CELL MOV-STORE,  RSI R9 2 CELL * MOV-STORE,  R10 R9 3 CELL * MOV-STORE, ;
+
+\ Gives each note to PROVIDED-XT:MEMORY-CELL's word, ret and fp from the rdx the
+\ calling row passed, with the lock let go: the word may mark cells.
+: MARK-REPORT, ( -- )
+   X64CODE:LBL X64CODE:LBL {: next:label given:label :}
+   RAX ZERO-REG,  RAX RSP MARK-GIVEN MOV-STORE,
+   next X64CODE:LBL,
+      RCX RSP MARK-GIVEN MOV-LOAD,
+      RCX RSP MARK-NOTED MEM-OFF ASM-SINK ENC-CMP-RM  C-AE given JCC,
+      RAX SHARED-DATA,  RAX RAX PROVIDED-XT:MEMORY-CELL MOV-LOAD,
+      RAX RAX ASM-SINK ENC-TEST-RR  C-E given JCC,
+      RDX RCX 1 MEM-OFF ASM-SINK ENC-LEA  RDX RSP MARK-GIVEN MOV-STORE,
+      RCX 5 >IMM8 ASM-SINK ENC-SHL-RI8
+      RCX RSP RCX 1 MARK-NOTES MEM-IDX ASM-SINK ENC-LEA
+      RDX RCX 0 MOV-LOAD,  RDX PUSH,
+      RDX RCX CELL MOV-LOAD,  RDX PUSH,
+      RDX RCX 2 CELL * MOV-LOAD,  RDX PUSH,
+      RDX ZERO-REG,  RDX PUSH,  RDX PUSH,  RDX PUSH,  RDX PUSH,
+      RDX RCX 3 CELL * MOV-LOAD,  RDX PUSH,
+      RCX RSP MARK-CALLER MOV-LOAD,
+      RDX RCX 0 MOV-LOAD,  RDX PUSH,
+      RCX RCX CELL MEM-OFF ASM-SINK ENC-LEA  RCX PUSH,
+      RAX ASM-SINK ENC-CALL-REG
+      next JMP,
+   given X64CODE:LBL, ;
+
 \ r cells become the bytes of them and of a header of `head` bytes.
 : CELL-BYTES, ( r64 n -- ) {: r:r64 head:n :}
    r 3 >IMM8 ASM-SINK ENC-SHL-RI8
@@ -2673,7 +2728,8 @@ variable ROOM-CELL
    RSI head CELL-BYTES,
    RSI RSP MARK-LEN MOV-STORE,
    MAP-ANON,  C-B full JCC,
-   RAX RSP MARK-NEW MOV-STORE, ;
+   RAX RSP MARK-NEW MOV-STORE,
+   MAP-NOTED, ;
 
 \ rsi = the index: its address and slot count are checked, not that it is mapped.
 : INDEX-SHAPE, ( label -- ) {: bad:label :}
@@ -2770,7 +2826,8 @@ variable ROOM-CELL
    RDI RDI ASM-SINK ENC-TEST-RR  C-E publish JCC,
    RSI RDI ADDRESS-CELLS:INDEX-SLOTS MOV-LOAD,
    RSI ADDRESS-CELLS:INDEX-HEADER CELL-BYTES,
-   UNMAP,  C-B discard JCC,
+   UNMAP-NOTE,  UNMAP,  C-B discard JCC,
+   NOTE+,
    publish X64CODE:LBL,
    RSI RSP MARK-NEW MOV-LOAD,
    R11 RSP MARK-BASE MOV-LOAD,
@@ -2805,8 +2862,8 @@ variable ROOM-CELL
    RDI RDX ASM-SINK ENC-MOV-RR
    RSI R11 ADDRESS-CELLS:CAP-FIELD MOV-LOAD,
    RSI 3 >IMM8 ASM-SINK ENC-SHL-RI8
-   UNMAP,  C-B discard JCC,
-   MARK-HEADER,
+   UNMAP-NOTE,  UNMAP,  C-B discard JCC,
+   NOTE+,  MARK-HEADER,
    moved X64CODE:LBL, ;
 
 \ Doubles the rows' r9 cells until they hold MARK-NEED rows and moves the rows
@@ -2831,9 +2888,10 @@ variable ROOM-CELL
    RAX 1 IMM32,  RAX R11 ADDRESS-CELLS:MODE-FIELD MOV-STORE,
    grown JMP, ;
 
-\ rdi = the cell, rsi = its kind. A rejected cell is never written: xt! and
-\ ptr-cell! store after it returns. At ROOM-LBL rdi = a cell of the table and
-\ rsi = the rows to make room for.
+\ rdi = the cell, rsi = its kind, rdx = the stack pointer at the calling row's
+\ entry. A rejected cell is never written: xt! and ptr-cell! store after it
+\ returns. At ROOM-LBL rdi = a cell of the table and rsi = the rows to make
+\ room for.
 : MARK-BODY, ( -- )
    X64CODE:LBL {: start:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
@@ -2851,14 +2909,16 @@ variable ROOM-CELL
    s" (MARK)" start LABEL>N finish LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    request LABEL>N ROOM-CELL !
    start X64CODE:LBL,
-   RSP MARK-FRAME >IMM8 ASM-SINK ENC-SUB-RI8
+   RSP MARK-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    RAX ZERO-REG,  RAX RSP MARK-ROOM MOV-STORE,
    enter JMP,
    request X64CODE:LBL,
-   RSP MARK-FRAME >IMM8 ASM-SINK ENC-SUB-RI8
+   RSP MARK-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    RSI RSP MARK-NEED MOV-STORE,
    RAX 1 IMM32,  RAX RSP MARK-ROOM MOV-STORE,
    enter X64CODE:LBL,
+   RDX RSP MARK-CALLER MOV-STORE,
+   RAX ZERO-REG,  RAX RSP MARK-NOTED MOV-STORE,
    X64CODE:LBL {: selected:label :}
    RAX SHARED-DATA,
    RCX BOOT:IMAGE-BASE-CELL CELL@,
@@ -2990,25 +3050,28 @@ variable ROOM-CELL
    RAX RAX ASM-SINK ENC-TEST-RR  C-E store JCC,
    room JMP,
    release X64CODE:LBL,
-   MARK-UNLOCK,
+   MARK-UNLOCK,  MARK-REPORT,
    none X64CODE:LBL,
-   RSP MARK-FRAME >IMM8 ASM-SINK ENC-ADD-RI8
+   RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
    RET,
    discard X64CODE:LBL,
-   RDI RSP MARK-NEW MOV-LOAD,  RSI RSP MARK-LEN MOV-LOAD,  UNMAP,
+   X64CODE:LBL {: kept:label :}
+   RDI RSP MARK-NEW MOV-LOAD,  RSI RSP MARK-LEN MOV-LOAD,
+   UNMAP-NOTE,  UNMAP,  C-B kept JCC,  NOTE+,
+   kept X64CODE:LBL,
    full X64CODE:LBL,
    \ Every branch here leaves the header, rows and index whole, so the throw is
    \ safe to catch.
-   MARK-UNLOCK,
+   MARK-UNLOCK,  MARK-REPORT,
    RAX -9855 IMM64,  THROW,                      \ E-XTCELL-GROW
    \ The die line's lr is the return into the row that called (MARK).
-   shape X64CODE:LBL,  RSP MARK-FRAME >IMM8 ASM-SINK ENC-ADD-RI8
+   shape X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
    s" E-XTCELL habu: invalid address-cell storage header" EXIT-STATUS:ADDRESS-CELL
    X64CRASH:DIE-LINE,
-   band X64CODE:LBL,  RSP MARK-FRAME >IMM8 ASM-SINK ENC-ADD-RI8
+   band X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
    s" E-XTBAND habu: address cell out of range" EXIT-STATUS:ADDRESS-CELL
    X64CRASH:DIE-LINE,
-   kind X64CODE:LBL,  RSP MARK-FRAME >IMM8 ASM-SINK ENC-ADD-RI8
+   kind X64CODE:LBL,  RSP MARK-FRAME >IMM32 ASM-SINK ENC-ADD-RI32
    s" E-XTKIND habu: address cell kind mismatch" EXIT-STATUS:ADDRESS-CELL
    X64CRASH:DIE-LINE,
    finish X64CODE:LBL,  X64CODE:DATA-AFTER, ;
@@ -3187,21 +3250,23 @@ SHA256-TABLE-FILL
    MARK-BODY,
    s" xt!" [:
       ROUTE-HEADER, RCX POP, RAX POP,
+      RDX RSP ASM-SINK ENC-MOV-RR
       RAX ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
       RDI RCX ASM-SINK ENC-MOV-RR  RSI ZERO-REG,  MARK-LBL CALL,
       RCX ASM-SINK ENC-POP  RAX ASM-SINK ENC-POP
       RAX RCX MEM-AT ASM-SINK ENC-MOV-MR ;] PRIM
    s" ptr-cell-mark" [:
-      RDI POP,
+      RDI POP,  RDX RSP ASM-SINK ENC-MOV-RR
       RSI RELOC:XTCELL-DATA-TAG IMM64,  MARK-LBL CALL, ;] PRIM
    s" scratch-cell-mark" [:
-      RDI POP,
+      RDI POP,  RDX RSP ASM-SINK ENC-MOV-RR
       RSI RELOC:XTCELL-DATA-TAG RELOC:XTCELL-SCRATCH-TAG or IMM64,
       MARK-LBL CALL, ;] PRIM
    s" cell-mark-room" [:
-      RSI POP,  RDI POP,  ROOM-LBL CALL, ;] PRIM
+      RSI POP,  RDI POP,  RDX RSP ASM-SINK ENC-MOV-RR  ROOM-LBL CALL, ;] PRIM
    s" ptr-cell!" [:
       ROUTE-HEADER, RCX POP, RAX POP,
+      RDX RSP ASM-SINK ENC-MOV-RR
       RAX ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
       RDI RCX ASM-SINK ENC-MOV-RR  RSI RELOC:XTCELL-DATA-TAG IMM64,  MARK-LBL CALL,
       RCX ASM-SINK ENC-POP  RAX ASM-SINK ENC-POP

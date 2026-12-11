@@ -1494,18 +1494,68 @@ public
 package RELOC-EMIT
 public
 
-\ Saves x0-x17, all MARK writes: its callers are mid-handler or mid-word.
+\ A call builds the index at most once and grows the entries at most once, each a
+\ mapping and a release, so four 32-byte notes hold all it makes.
+208 constant MARK-NOTED
+216 constant MARK-GIVEN
+224 constant MARK-LR
+240 constant MARK-NOTES
+MARK-NOTES 16 cells + constant MARK-FRAME-BYTES
+
+\ Saves x0-x17: its callers, framed primitives, are mid-word. The hook's word
+\ MARK-REPORT calls may write any register a call may.
 \ SP+192 holds the entries the table must hold on return; SP+200 is zero for a
 \ declaration and nonzero for a request for room, whose count is the saved x10.
 : MARK-SAVE ( -- )
-   SP SP 208 SUBI,
+   SP SP MARK-FRAME-BYTES SUBI,
    18 0 ?do i SP i cells STR, loop
-   31 SP 200 STR,
+   31 SP 200 STR,  31 SP MARK-NOTED STR,
    16 DATA-VA LIT64,  16 SP 184 STR, ;
 
 : MARK-RESTORE ( -- )
    18 0 ?do i SP i cells LDR, loop
-   SP SP 208 ADDI, RET, ;
+   SP SP MARK-FRAME-BYTES ADDI, RET, ;
+
+\ Writes the next note, kind, x(a0), x(a1) and x(ans), 31 for 0; MARK-NOTE+
+\ counts it, so a release is noted before its call. Clobbers x6, x7 and x9.
+: MARK-NOTE ( n n n n -- ) {: kind:n a0:n a1:n ans:n :}
+   6 SP MARK-NOTED LDR,  6 6 5 LSLI,  7 SP 0 ADDI,  6 7 6 ADD,
+   6 6 MARK-NOTES ADDI,
+   9 kind MOVZ,  9 6 0 STR,
+   a0 6 8 STR,  a1 6 16 STR,  ans 6 24 STR, ;
+
+: MARK-NOTE+ ( -- )
+   7 SP MARK-NOTED LDR,  7 7 1 ADDI,  7 SP MARK-NOTED STR, ;
+
+\ The old mapping stayed: releases the new one at x0, x1 bytes, in its note,
+\ and goes to full.
+: MARK-DISCARD ( label -- ) {: full:label :}
+   PROVIDED-XT:MEM-MUNMAP 0 1 31 MARK-NOTE
+   NR-MUNMAP SYS,  0 full CBNZ,  MARK-NOTE+  full B, ;
+
+\ Gives each note to PROVIDED-XT:MEMORY-CELL's word, ret and fp from the calling
+\ primitive's frame record, with the lock let go: the word may mark cells.
+: MARK-REPORT ( -- )
+   LBL LBL LBL {: next:label given:label none:label :}
+   7 SP MARK-NOTED LDR,  7 none CBZ,
+   30 SP MARK-LR STR,  31 SP MARK-GIVEN STR,
+   next LBL,
+      6 SP MARK-GIVEN LDR,  7 SP MARK-NOTED LDR,  6 7 CMP,  C-CS given BCOND,
+      16 PROVIDED-XT:MEMORY-CELL ABI-WORD,  16 16 0 LDR,  16 given CBZ,
+      7 6 1 ADDI,  7 SP MARK-GIVEN STR,
+      6 6 5 LSLI,  7 SP 0 ADDI,  6 7 6 ADD,  6 6 MARK-NOTES ADDI,
+      9 6 0 LDR,  9 G-PUSH
+      9 6 8 LDR,  9 G-PUSH
+      9 6 16 LDR,  9 G-PUSH
+      9 0 MOVZ,  9 G-PUSH  9 G-PUSH  9 G-PUSH  9 G-PUSH
+      9 6 24 LDR,  9 G-PUSH
+      9 ENGINE-GPR:A64-FRAME 8 LDR,  9 G-PUSH
+      9 ENGINE-GPR:A64-FRAME 0 LDR,  9 G-PUSH
+      16 BLR,
+      next B,
+   given LBL,
+   30 SP MARK-LR LDR,
+   none LBL, ;
 
 \ x16 = the table's base from SP+184: DATA-VA, never a task's x20, or the open
 \ image's base for a cell inside it. SYS, clobbers x16: reload after each.
@@ -1598,6 +1648,8 @@ public
       1 SP 144 LDR, 1 1 3 LSLI, 1 1 ADDRESS-CELLS:INDEX-HEADER ADDI,
       NR-MUNMAP SYS, full B,
    mapped LBL,
+   1 SP 144 LDR, 1 1 3 LSLI, 1 1 ADDRESS-CELLS:INDEX-HEADER ADDI,
+   PROVIDED-XT:MEM-MAP-ANON 1 31 0 MARK-NOTE  MARK-NOTE+
    0 SP 152 STR, 8 0 0 ADDI,
    MARK-HEADER MARK-ENTRIES
    10 SP 144 LDR,
@@ -1614,12 +1666,13 @@ public
    0 SP 168 LDR, 0 publish CBZ,
    1 0 ADDRESS-CELLS:INDEX-SLOTS LDR,
    1 1 3 LSLI, 1 1 ADDRESS-CELLS:INDEX-HEADER ADDI,
+   PROVIDED-XT:MEM-MUNMAP 0 1 31 MARK-NOTE
    NR-MUNMAP SYS, 0 released CBZ,
       0 SP 152 LDR, 1 SP 144 LDR,
       1 1 3 LSLI, 1 1 ADDRESS-CELLS:INDEX-HEADER ADDI,
-      NR-MUNMAP SYS, full B,
+      full MARK-DISCARD
    released LBL,
-   MARK-HEADER
+   MARK-NOTE+  MARK-HEADER
    publish LBL,
    8 SP 152 LDR, 8 16 ADDRESS-CELLS:INDEX-CELL STR,
    12 SP 160 LDR,
@@ -1758,6 +1811,8 @@ public
       0 copied CBNZ,
       10 SP 144 LDR, 1 10 3 LSLI, NR-MUNMAP SYS, full B,
    copied LBL,
+      1 SP 144 LDR, 1 1 3 LSLI,
+      PROVIDED-XT:MEM-MAP-ANON 1 31 0 MARK-NOTE  MARK-NOTE+
       0 SP 152 STR, 17 0 0 ADDI,
       MARK-HEADER
       5 4 ADDRESS-CELLS:BASE-FIELD LDR,
@@ -1774,11 +1829,12 @@ public
       LBL LBL {: commit:label released:label :}
       11 commit CBZ,
       0 5 0 ADDI, 1 4 ADDRESS-CELLS:CAP-FIELD LDR, 1 1 3 LSLI,
+      PROVIDED-XT:MEM-MUNMAP 0 1 31 MARK-NOTE
       NR-MUNMAP SYS, 0 released CBZ,
       0 SP 152 LDR, 1 SP 144 LDR, 1 1 3 LSLI,
-      NR-MUNMAP SYS, full B,
+      full MARK-DISCARD
    released LBL,
-      MARK-HEADER
+      MARK-NOTE+  MARK-HEADER
    commit LBL,
       5 SP 152 LDR, 10 SP 144 LDR,
       5 4 ADDRESS-CELLS:BASE-FIELD STR,
@@ -1788,7 +1844,7 @@ public
    full LBL,
       \ Every branch here leaves the header, entries and index whole, so the throw is
       \ safe to catch.
-      MARK-HEADER MARK-UNLOCK
+      MARK-HEADER MARK-UNLOCK  MARK-REPORT
       9 -9855 A64ICODE:LIT64,  CRASH:LFAULTREC A64ICODE:LABEL@ A64ICODE:B,
    shape A64ICODE:LBL,
       s" E-XTCELL habu: invalid address-cell storage header" EXIT-STATUS:ADDRESS-CELL CRASH:DIE-LINE,
@@ -1796,7 +1852,7 @@ public
       s" E-XTBAND habu: address cell out of range" EXIT-STATUS:ADDRESS-CELL CRASH:DIE-LINE,
    kind A64ICODE:LBL,
       s" E-XTKIND habu: address cell kind mismatch" EXIT-STATUS:ADDRESS-CELL CRASH:DIE-LINE,
-   ret A64ICODE:LBL, MARK-UNLOCK
+   ret A64ICODE:LBL, MARK-UNLOCK  MARK-REPORT
    done A64ICODE:LBL, MARK-RESTORE
    end A64ICODE:LBL,  A64ICODE:DATA-AFTER, ;
 

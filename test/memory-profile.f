@@ -6,7 +6,9 @@
 \ named again for the word laid over it (test/fixtures/memory-profile/rewind.f).
 \ A snapshot gives a word the pages it wrote, a table those its cell's mapping
 \ holds, and a forked child's shared pages their own container
-\ (test/fixtures/memory-profile/shared.f). tools/memory-report.f prints the
+\ (test/fixtures/memory-profile/shared.f). The address-cell index and entries
+\ that marking cells maps are the marking word's until a later word's marks
+\ replace them (test/fixtures/memory-profile/index.f). tools/memory-report.f prints the
 \ ended and the killed run's files, and rejects one whose container no longer
 \ sums to Rss, corrupted on disk.
 \ Each case starts a fresh hb: the flag is read at its start.
@@ -274,11 +276,40 @@ variable ERR-U
    s" the rejection says why" T-LABEL
    ERR ERR-U @ >str s" containers do not sum to its Rss" STR:CONTAINS? TTRUE ;
 
+\ Runs fixture under --memory-profile into dir's file name, then reads that
+\ file into BUF: the number the fixture prints last.
+: PRINTED ( str str str -- n ) {: dir:str name:str fixture:str :}
+   dir name PATH-BUF FS:JOIN-PATH PATH-BUF swap >str {: prof:str :}
+   PROC-ARGV-RESET
+   s" --memory-profile" PROC-ARGV+  prof PROC-ARGV+
+   s" --load" PROC-ARGV+  fixture PROC-ARGV+
+   ENGINE-CANDIDATE:PATH$ OUT OUT-CAP >LEN ERR ERR-CAP >LEN TIME:FOREVER
+   RUN-ARGV-CAPTURE PCAP-RESULT:>N {: outu:n erru:n rc:n :}
+   outu OUT-U !  erru ERR-U !
+   fixture T-LABEL  rc 0 T=
+   prof BUF @ >BYTES CAP FS:READ-ALL drop
+   0 0  outu 0 ?do                         \ ( n last ): the number read, the last whole one
+      OUT i + c@ dup STR:DIGIT? if
+         STR:DIGIT-VALUE rot 10 * + nip dup
+      else drop nip 0 swap then
+   loop nip ;
+
+\ (MARK)'s mappings of the address-cell index and its entries are recorded
+\ under the word whose marks made them, and leave it when a later word's
+\ marks replace them.
+: INDEXED ( str -- ) {: dir:str :}
+   dir s" index-release.prof" s" test/fixtures/memory-profile/index-release.f" PRINTED
+   {: held:n :}
+   s" RELEASE's mappings" T-LABEL  held 0 T<>
+   s" MEMORY-PROFILE-INDEX:BUILD" 0 SEES
+   s" MEMORY-PROFILE-INDEX:RELEASE" held SEES ;
+
 : RUN ( -- )
    T-RESET
    CAP MEM-ALLOC-PTR >N BUF !
    s" memory-profile" FS:MKTEMP-DIR {: dir:str :}
    dir ENDS  dir KILLED  dir FORKED  dir REWOUND  dir TILED  dir SHARED  dir REPORTED
+   dir INDEXED
    dir FS:REMOVE-TREE
    T-REPORT ;
 
