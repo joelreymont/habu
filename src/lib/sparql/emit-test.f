@@ -1587,6 +1587,41 @@ private
    text s" EXISTS (" STR:COUNT-SUB 1 T=
    text s"  LEFT JOIN (WITH " STR:COUNT-SUB 1 T= ;
 
+\ Labels a depth-3 nest of walks, the innermost's to a constant, and asserts
+\ that it is answered once: every level merges into the group LEFT JOINed
+\ on the key, so no `EXISTS (` is tested per outer row and each level's walk
+\ recurses once.
+: WALK-NEST-ONCE ( str str ^scoped ^VEC:vector<u8> -- )
+   {: label:str query:str store:^ sql:^ :}
+   label T-LABEL
+   query store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" EXISTS (" STR:COUNT-SUB 0 T=
+   text s"  LEFT JOIN (WITH " STR:COUNT-SUB 1 T=
+   text s"  AS w CROSS JOIN LATERAL " STR:COUNT-SUB 3 T= ;
+
+: TEST-WALK-NEST-ONCE ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" walk nest answered once under EXISTS"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER EXISTS { ?o2 <urn:a>+ <urn:n:1> } } } }"
+   store sql WALK-NEST-ONCE
+   s" walk nest answered once under NOT EXISTS"
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER NOT EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER EXISTS { ?o2 <urn:a>+ <urn:n:1> } } } }"
+   store sql WALK-NEST-ONCE ;
+
+\ A nest of walks under a substitution, its last walk's end the row's ?s,
+\ stays an `EXISTS (` per level, each tested per row of the one around it.
+: TEST-WALK-NEST-ROW ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" walk nest under a substitution" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER EXISTS { ?o0 <urn:a>+ ?o1 FILTER EXISTS { ?o1 <urn:a>+ ?o2 FILTER EXISTS { ?o2 <urn:a>+ ?s } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" EXISTS (" STR:COUNT-SUB 3 T=
+   text s"  LEFT JOIN (WITH " STR:COUNT-SUB 0 T= ;
+
 \ Two UNIONs sharing ?v6, which the row leaves unbound, a triple reading
 \ ?s and a path reading ?o.
 : PARTS-QUERY ( -- str )
@@ -2497,6 +2532,8 @@ private
    arena sql TEST-EXISTS-NEST
    arena sql TEST-EXISTS-MERGED-LATE
    arena sql TEST-EXISTS-MERGED-ONCE
+   arena sql TEST-WALK-NEST-ONCE
+   arena sql TEST-WALK-NEST-ROW
    arena sql TEST-EXISTS-KEPT-NEST
    arena sql TEST-EXISTS-KEPT-GATED
    arena sql TEST-EXISTS-KEPT-HELD
@@ -4845,12 +4882,12 @@ private
    s" SELECT ?s WHERE { ?s <urn:e> ?f OPTIONAL { ?s <urn:a> ?o . ?s <urn:b> ?g FILTER(sameTerm(?o, <urn:n:7>)) } }"
    st VEC:BYTES al PAIR-SQL s" = f.id($3)" STR:COUNT-SUB 1 T= ;
 
-\ Two walks after a walk that takes the rest of its group as a CTE each
+\ A walk that takes the rest as a CTE, and the walk after the BIND, each
 \ meet ?d on the column the rest gave it: the WHERE finds it, not freed.
 : TEST-REST-MET ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" a walk meets a column of the rest in its WHERE" T-LABEL
-   s" SELECT * { ?d <urn:b>+ ?d . <urn:x1> <urn:b>? ?d . ?b <urn:b> ?d }"
+   s" SELECT * { ?d <urn:b>+ ?d . ?b <urn:b> ?d BIND(1 AS ?z) <urn:x1> <urn:b>? ?d }"
    ONE-FROM-ROWS-STORE al PAIR-SQL
    s" WHERE t4.v1 = t5.v1 AND t4.v1 = t.id(t9.v1)) AS t10 " STR:COUNT-SUB 1 T= ;
 

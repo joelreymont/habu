@@ -6277,6 +6277,22 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:3'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:4'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:41'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:42'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:43'},'k':{'type':'uri','value':'urn:test:12'}}]}}"
    EXPECT ;
 
+: NEST-ONCE-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?x t:26+ ?a FILTER EXISTS { ?a t:26+ t:62 } } }"
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?x t:26+ ?a FILTER(BOUND(?y)) FILTER EXISTS { ?a t:26+ t:62 } } }"
+   s" 1048576" a STORE a ANSWER-ALIKE {: once:^ each:^ :}
+   once $ s" EXISTS (" STR:CONTAINS? TFALSE
+   each $ s" EXISTS (" STR:CONTAINS? TTRUE ;
+
+\ A nest of walks to a constant, answered once, answers as the nest tested
+\ per row does, which its FILTER reading the row's ?y keeps.
+: NEST-ONCE ( -- )
+   [: NEST-ONCE-IN ;] ARENA:WITH
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?x t:26+ ?a FILTER EXISTS { ?a t:26+ t:62 } } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}}]}}"
+   EXPECT ;
+
 : PATHS ( -- )
    \ ^p swaps the ends; p/q joins on a hidden variable; p|q is a UNION.
    s" SELECT ?s WHERE { t:1 ^t:20 ?s }"
@@ -7538,7 +7554,8 @@ TYPED-VARIABLE DRAWS PROP:config
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
    VOLATILE-VALUES VOLATILE-CHOICE FENCES FENCE-MAYBE FENCE-MERGED FENCE-UNION
    FENCE-STAR GROUP-STAR EARLY-EXISTS
-   DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS
+   DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NEST-ONCE
+   NODE-READS NODE-LISTS
    CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS MAYBE-MET-ROWS FETCHED-ROWS
    HOST-NAMES
    REWRITES UNBALANCED ;

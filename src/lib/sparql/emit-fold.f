@@ -96,13 +96,14 @@
 \ variable the bindings so far bind and have a given end, a derived table
 \ having one, else bind one, else have a given end, else of all, as
 \ PostgreSQL plans together only join_collapse_limit FROM items, in written
-\ order. A walk comes after the items that bind always a variable the
-\ bindings so far bind and before the others where they bind an end of it,
-\ else after all. Of the others, one that variables the items bind always
-\ lead from to a walk with no given end comes before one they lead to none;
-\ then, after the given end, one on a walk's subject's side before one on its
-\ object's, as such a walk is seeded from its subject where both are bound. So
-\ the solutions a walk is seeded from, a CTE, hold no item of the run that
+\ order. A walk with a given end ranks as a triple of its ends. Another
+\ comes after the items that bind always a variable the bindings so far
+\ bind and before the others where they bind an end of it, else after all.
+\ Of the others, one that variables the items bind always lead from to a
+\ walk with no given end comes before one they lead to none; then, after the
+\ given end, one on a walk's subject's side before one on its object's, as
+\ such a walk is seeded from its subject where both are bound. So the
+\ solutions a walk is seeded from, a CTE, hold no item of the run that
 \ variables the items bind always do not lead to from its seed, whose rows
 \ would multiply them, unless that item's own walk folds first. A sub-SELECT
 \ one of whose variables an item of the run, not a sub-SELECT, binds always,
@@ -302,16 +303,22 @@
 \ it does not pull up is a SubPlan run again for each outer row.
 \
 \ An EXISTS written in the WHERE of a relation below WIDEST-WINDOW tables,
-\ of a group that calls nothing volatile, whose members but its FILTERs are
-\ each a walk with a constant at one end and at the other the same variable,
-\ which the relation binds always, and whose FILTERs read no other variable
-\ the scope binds, is answered once: the relation LEFT JOINs a materialized
-\ CTE of SELECT DISTINCT that variable WHERE the group, compiled under no
+\ of a group that calls nothing volatile, whose FILTERs read no variable the
+\ scope binds but the key, is answered once where the key is a variable the
+\ relation binds always and either the group's members but its FILTERs are
+\ each a walk with a constant at one end and the key at the other, or they
+\ and those of the EXISTS FILTERs merged into the group compiled are walks
+\ forming one chain from the key: each other variable is named by exactly
+\ two of them and otherwise only by FILTERs, and the scope binds none; a
+\ walk between two variables is a `+`; the chain ends at a constant or at a
+\ `+`'s object no other node names. The relation LEFT JOINs a materialized
+\ CTE of SELECT DISTINCT the key WHERE the group, compiled under no
 \ substitution, ON it meeting the relation's, and the EXISTS is whether it
-\ matched. Such a walk is seeded from its constant whatever the row;
-\ correlated in a FROM subquery, its EXISTS is a SubPlan PostgreSQL runs for
-\ each outer row, hashed only while its estimate fits hash memory, which a
-\ join need not.
+\ matched. A walk to a constant is seeded from it whatever the row, and the
+\ walks of a chain fold from that end, each above it a spent rest walk, so
+\ each is walked once; correlated in a FROM subquery, an EXISTS is a SubPlan
+\ PostgreSQL runs for each outer row, hashed only while its estimate fits
+\ hash memory, which a join need not.
 
 require src/lib/sparql/store.f
 require src/lib/map.f
@@ -2552,6 +2559,15 @@ ENUM fold-on
 
 : WALK-ITEM? ( ^item -- bool ) ITEM-KIND @ KIND-PATH KIND-EQ ;
 
+\ Whether ENDS ranks the run item as a joined triple: it is not a walk, or
+\ is one with a given end, ranked as a triple of its ends.
+: TRIPLE-RANKED? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it WALK-ITEM? 0= if true exit then
+   plan TREE it ITEM-NODE @ {: state triple:n :}
+   plan state triple NODE-A@ GIVEN? if true exit then
+   plan state triple NODE-C@ GIVEN? ;
+
 \ Runs act on the walk's end node where it is a variable, always bound.
 : END-VAR ( ^plan n [ n bool -- ] -- )
    {: plan end:n act :}
@@ -2587,8 +2603,8 @@ ENUM fold-on
 \ to it.
 STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
 
-\ The run's forest: the plan's variables, then the run's items, each joined
-\ one linked to the variables it binds always.
+\ The run's forest: the plan's variables, then the run's items, each
+\ TRIPLE-RANKED? one linked to the variables it binds always.
 : FOREST ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
    {: plan run:^ :}
    plan PLAN-VARIABLES @ VEC:COUNT {: vars:n :}
@@ -2596,7 +2612,7 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
    up VEC:COUNT 0 ?do i up i VEC:AT ! loop
    run VEC:COUNT 0 ?do
       vars i + {: x:n :} run i VEC:AT PLACE-ITEM @ {: it:^ :}
-      it WALK-ITEM? 0= if
+      plan it TRIPLE-RANKED? if
          plan it [: if up x rot JOIN-ROOTS else drop then ;] EACH-VAR
       then
    loop up ;
@@ -2617,13 +2633,14 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
       then
    loop ;
 
-\ Adds more to the rank of each joined item whose root's mark is want.
-: +MARKED ( ^VEC:vector<place> ^VEC:vector<n> ^VEC:vector<n>
+\ Adds more to the rank of each TRIPLE-RANKED? item whose root's mark is
+\ want.
+: +MARKED ( ^plan ^VEC:vector<place> ^VEC:vector<n> ^VEC:vector<n>
       ^VEC:vector<bool> bool n -- )
-   {: run:^ up:^ es:^ marks:^ want:bool more:n :}
+   {: plan run:^ up:^ es:^ marks:^ want:bool more:n :}
    up VEC:COUNT run VEC:COUNT - {: vars:n :}
    run VEC:COUNT 0 ?do
-      run i VEC:AT PLACE-ITEM @ WALK-ITEM? 0= if
+      plan run i VEC:AT PLACE-ITEM @ TRIPLE-RANKED? if
          marks up vars i + FOREST-ROOT VEC:AT @ want xor 0=
          if more es i VEC:AT +! then
       then
@@ -2635,34 +2652,39 @@ STRUCTURE place DERIVE addr FIELD item ^item FIELD source n ;STRUCTURE
    up o FOREST-ROOT {: root:n :}
    up s FOREST-ROOT root <> if true far root VEC:AT ! then ;
 
-\ Ranks joined items by walks with no given end: 1 higher unless items lead to
-\ one's object, not subject; 4 higher where items, such walks too, lead to one.
+\ Ranks TRIPLE-RANKED? items by walks with no given end: 1 higher unless
+\ items lead to one's object, not subject; 4 higher where items, such walks
+\ too, lead to one.
 : +WALKED ( ^plan ^VEC:vector<place> ^VEC:vector<n> -- )
    {: plan run:^ es:^ :}
    plan WORK-AL {: al:^ :}
    plan run FOREST {: up:^ :}
    al up VEC:COUNT [type] bool VEC:NEW {: far:^ :}
    plan run [: up far 2swap +FAR ;] EACH-OPEN-WALK
-   run up es far false 1 +MARKED
+   plan run up es far false 1 +MARKED
    plan run [: up -rot JOIN-ROOTS ;] EACH-OPEN-WALK
    al up VEC:COUNT [type] bool VEC:NEW {: walked:^ :}
    plan run [: drop up swap FOREST-ROOT walked swap VEC:AT true swap ! ;]
    EACH-OPEN-WALK
-   run up es walked true 4 +MARKED ;
+   plan run up es walked true 4 +MARKED ;
 
-\ Each item's rank while it shares no bound variable: 0 for a walk, 1 for a
-\ joined item, 2 more with a given end, and what +WALKED adds.
+\ Each item's rank while it shares no bound variable: 0 for a walk with no
+\ given end; for a TRIPLE-RANKED? item 1, 2 more with a given end, and what
+\ +WALKED adds.
 : ENDS ( ^plan ^VEC:vector<place> -- ^VEC:vector<n> )
    {: plan run:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: es:^ :}
    false run VEC:COUNT 0 ?do
       run i VEC:AT PLACE-ITEM @ {: it:^ :}
-      it WALK-ITEM? dup if 0 else plan it GIVEN-END? if 3 else 1 then then
-      es VEC:PUSH ! or
+      plan it TRIPLE-RANKED? if
+         plan it GIVEN-END? if 3 else 1 then
+      else 0 then
+      es VEC:PUSH !  it WALK-ITEM? or
    loop if plan run es +WALKED then es ;
 
 \ Added to the rank of an item that shares a bound variable: such a walk
-\ comes after such joined items and before every other item.
+\ with no given end comes after such TRIPLE-RANKED? items and before every
+\ other item.
 9 constant LINKED
 LINKED 2 * constant RANK-COUNT
 
@@ -4721,7 +4743,8 @@ STRUCTURE scope-walk DERIVE addr
       N-GROUP of
          inner 0<> if 1 else 0 then {: m:n :}
          \ As ITEMS, the level's EXISTS group and those merged into it walk
-         \ the group of a FILTER EXISTS-MERGED? admits in its place.
+         \ the group of a FILTER EXISTS-MERGED? admits in its place; the
+         \ facts are of a call written whole, so outside ONCE+.
          mode 2 = node w SCOPE-WALK-TOP @ = and mode 2 > or {: joins:bool :}
          \ A FILTER reads what its whole group binds.
          mode 4 <> if
@@ -4729,7 +4752,7 @@ STRUCTURE scope-walk DERIVE addr
                {: list:n :} state list NODE-A@ {: p:n :}
                state p NODE-K N-FILTER <> if plan w p m RECURSE
                else
-                  joins if plan node p EXISTS-MERGED? else false then
+                  joins if plan node p false EXISTS-MERGED? else false then
                   if plan w state p EXISTS-GROUP 3 RECURSE then
                then
                state list NODE-B@
@@ -4739,7 +4762,7 @@ STRUCTURE scope-walk DERIVE addr
             state node NODE-A@ begin dup 0<> while
                {: list:n :} state list NODE-A@ {: p:n :}
                state p NODE-K N-FILTER = if
-                  joins if plan node p EXISTS-MERGED? else false then
+                  joins if plan node p false EXISTS-MERGED? else false then
                   if plan w state p EXISTS-GROUP 4 RECURSE
                   else plan w state p NODE-A@ 0 RECURSE then
                then
@@ -5326,14 +5349,19 @@ STRUCTURE once-key DERIVE addr
    {: plan var:n :}
    plan plan PLAN-SCOPE @ var BOUND-IN NULLABLE:SOME? ;
 
+\ Whether member x is a triple of a walk.
+: WALK-TRIPLE? ( ^syntax n -- bool )
+   {: state x:n :}
+   state x NODE-K N-TRIPLE <> if false exit then
+   state x NODE-B@ {: verb:n :}
+   state verb NODE-K N-PATH <> if false exit then
+   state verb WALK? ;
+
 \ The variable node at an end of triple x, a walk whose other end is a
 \ constant; 0 for any other node.
 : WALK-END-VAR ( ^syntax n -- n )
    {: state x:n :}
-   state x NODE-K N-TRIPLE <> if 0 exit then
-   state x NODE-B@ {: verb:n :}
-   state verb NODE-K N-PATH <> if 0 exit then
-   state verb WALK? 0= if 0 exit then
+   state x WALK-TRIPLE? 0= if 0 exit then
    state x NODE-A@ {: s:n :} state x NODE-C@ {: o:n :}
    state s VARIABLE? state o VARIABLE? xor 0= if 0 exit then
    state s VARIABLE? if s else o then {: v:n :}
@@ -5343,30 +5371,136 @@ STRUCTURE once-key DERIVE addr
    {: k:^ var:n :}
    k ONCE-KEY-OUTER @ var = ;
 
-\ Sets k, unless set, to member x's key: its WALK-END-VAR where the scope's
-\ own layer binds it always; false where x has none or k holds another.
+\ The scope's variable of variable node v where the scope's own layer
+\ binds it always, else -1.
+: KEY-VAR ( ^plan n -- n )
+   {: plan v:n :}
+   plan v FOUND-VAR {: var:n :}
+   var 0< if -1 exit then
+   plan PLAN-SCOPE @ MATCH nullable
+      none OF -1 ENDOF
+      some OF LAYER-BINDINGS @ {: bs:^ :}
+         bs var FIND-VAR {: at:n :}
+         at 0< if -1 exit then
+         bs at VEC:AT BINDING-ALWAYS? if var else -1 then
+      ENDOF
+   ;MATCH ;
+
+\ Sets k, unless set, to node v where v is a variable KEY-VAR finds; false
+\ where k holds another.
+: +END-KEY ( ^plan ^once-key n -- bool )
+   {: plan k:^ v:n :}
+   plan TREE v NODE-K N-VAR <> if true exit then
+   plan v KEY-VAR {: var:n :}
+   var 0< if true exit then
+   k var MEETS-KEY? if true exit then
+   k ONCE-KEY-OUTER @ 0< 0= if false exit then
+   v k ONCE-KEY-OWN !  var k ONCE-KEY-OUTER ! true ;
+
+\ Sets k, unless set, to member x's key: its WALK-END-VAR where KEY-VAR
+\ finds it; false where x has none or k holds another.
 : +ONCE-KEY ( ^plan ^once-key n -- bool )
    {: plan k:^ x:n :}
    plan TREE x WALK-END-VAR {: v:n :}
    v 0= if false exit then
-   plan v FOUND-VAR {: var:n :}
-   var 0< if false exit then
-   plan PLAN-SCOPE @ MATCH nullable
-      none OF false exit ENDOF
-      some OF LAYER-BINDINGS @ {: bs:^ :}
-         bs var FIND-VAR {: at:n :}
-         at 0< if false exit then
-         bs at VEC:AT BINDING-ALWAYS? 0= if false exit then
-      ENDOF
-   ;MATCH
-   k var MEETS-KEY? if true exit then
-   k ONCE-KEY-OUTER @ 0< 0= if false exit then
-   v k ONCE-KEY-OWN !  var k ONCE-KEY-OUTER ! true ;
+   plan v KEY-VAR 0< if false exit then
+   plan k v +END-KEY ;
 
 \ Whether the scope binds var and k does not meet it.
 : UNKEYED? ( ^plan ^once-key n -- bool )
    {: plan k:^ var:n :}
    plan var SCOPE-BOUND? k var MEETS-KEY? 0= and ;
+
+\ Pushes to links the members of group but its FILTERs, and those of the
+\ group of each FILTER EXISTS-MERGED? admits where ONCE+ compiles; false
+\ where one is no WALK-TRIPLE?.
+: +CHAIN-LINKS ( ^plan n ^VEC:vector<n> -- bool )
+   {: plan group:n links:^ :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER = if
+         plan group x true EXISTS-MERGED? if
+            plan state x EXISTS-GROUP links RECURSE 0= if false exit then
+         then
+      else
+         state x WALK-TRIPLE? 0= if false exit then
+         x links VEC:PUSH !
+      then state list NODE-B@
+   repeat drop true ;
+
+\ Of the links but the one at index at, how many name variable number v
+\ at an end, and the index of the last.
+: NAMING ( ^syntax ^VEC:vector<n> n n -- n n )
+   {: state links:^ v:n at:n :}
+   0 -1 links VEC:COUNT 0 ?do
+      links i VEC:AT @ {: x:n :}
+      i at <> state state x NODE-A@ v NUMBER-NAMED?
+      state state x NODE-C@ v NUMBER-NAMED? or and
+      if drop 1+ i then
+   loop ;
+
+\ The end of triple x other than the one naming variable number v; 0
+\ where both name it.
+: FAR-END ( ^syntax n n -- n )
+   {: state x:n v:n :}
+   state x NODE-A@ {: s:n :} state x NODE-C@ {: o:n :}
+   state s v NUMBER-NAMED? 0= if s exit then
+   state o v NUMBER-NAMED? if 0 else o then ;
+
+\ Whether, from variable number v reached by the link at index at, -1 for
+\ none, the left links not yet taken go on as one chain, as the file
+\ header says.
+: LINKS-CHAIN? ( ^plan ^VEC:vector<n> n n n -- bool )
+   {: plan links:^ v:n at:n left:n :}
+   plan TREE {: state :}
+   state links v at NAMING {: count:n next:n :}
+   count 1 <> if false exit then
+   links next VEC:AT @ {: x:n :}
+   state x v FAR-END {: o:n :}
+   o 0= if false exit then
+   state o VARIABLE? 0= if left 1 = exit then
+   state o NODE-K N-VAR <> if false exit then
+   state state x NODE-B@ OP-ONE-OR-MORE OP? 0= if false exit then
+   state o NODE-VALUE@ {: w:n :}
+   state links w next NAMING drop 0= if
+      left 1 = state x NODE-C@ o = and state o ALONE? and exit
+   then
+   plan o FOUND-VAR {: var:n :}
+   var 0< 0= if plan var SCOPE-BOUND? if false exit then then
+   plan links w next left 1- RECURSE ;
+
+\ Sets k to the key of a chain the group's links form; whether they do.
+: CHAIN-KEY? ( ^plan ^once-key n -- bool )
+   {: plan k:^ group:n :}
+   plan TREE {: state :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL 0 [type] n VEC:NEW {: links:^ :}
+   plan group links +CHAIN-LINKS
+   links VEC:COUNT 0 ?do
+      links i VEC:AT @ {: x:n :}
+      plan k state x NODE-A@ +END-KEY and
+      plan k state x NODE-C@ +END-KEY and
+   loop
+   k ONCE-KEY-OUTER @ 0< 0= and
+   dup if
+      drop plan links state k ONCE-KEY-OWN @ NODE-VALUE@ -1
+      links VEC:COUNT LINKS-CHAIN?
+   then
+   work mark ARENA:CUT ;
+
+\ Whether the group's members but its FILTERs are each a walk WALK-END-VAR
+\ keys alike; sets k to that key.
+: ENDS-KEY? ( ^plan ^once-key n -- bool )
+   {: plan k:^ group:n :}
+   plan TREE {: state :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      state x NODE-K N-FILTER <> if
+         plan k x +ONCE-KEY 0= if false exit then
+      then state list NODE-B@
+   repeat drop
+   k ONCE-KEY-OUTER @ 0< 0= ;
 
 \ The key of the group's EXISTS where it is answered once, as the file
 \ header says; none where it is not.
@@ -5376,13 +5510,10 @@ STRUCTURE once-key DERIVE addr
    state group VOLATILE? if NULLABLE:NONE exit then
    plan AL [type] once-key ALLOC:NEW {: k:^ :}
    -1 k ONCE-KEY-OUTER !
-   state group NODE-A@ begin dup 0<> while
-      {: list:n :} state list NODE-A@ {: x:n :}
-      state x NODE-K N-FILTER <> if
-         plan k x +ONCE-KEY 0= if NULLABLE:NONE exit then
-      then state list NODE-B@
-   repeat drop
-   k ONCE-KEY-OUTER @ 0< if NULLABLE:NONE exit then
+   plan k group ENDS-KEY? 0= if
+      -1 k ONCE-KEY-OUTER !
+      plan k group CHAIN-KEY? 0= if NULLABLE:NONE exit then
+   then
    state group NODE-A@ begin dup 0<> while
       {: list:n :} state list NODE-A@ {: x:n :}
       state x NODE-K N-FILTER = if
@@ -5415,15 +5546,16 @@ STRUCTURE once-key DERIVE addr
    ;MATCH ;
 
 \ Compiles query, ONCE-SELECT's, unsubstituted, merging its group's EXISTS
-\ as an EXISTS call's does; LEFT JOINs r to it ON the key; appends if matched.
+\ as an EXISTS call's does and those holding a walk too; LEFT JOINs r to it
+\ ON the key; appends if matched.
 : ONCE+ ( ^plan n ^relation bool -- )
    {: plan query:n r:^ negated:bool :}
    plan PLAN-OUTER @ {: outer :}  NULLABLE:NONE plan PLAN-OUTER !
-   plan PLAN-MERGING @ {: merging:n :}
-   plan TREE query NODE-B@ plan PLAN-MERGING !
+   plan PLAN-MERGING @ {: merging:n :}  plan PLAN-ONCE @ {: once:n :}
+   plan TREE query NODE-B@ dup plan PLAN-MERGING !  plan PLAN-ONCE !
    plan AL 0 [type] item VEC:NEW {: items:^ :}
    plan items query SUBQUERY-ITEM  outer plan PLAN-OUTER !
-   merging plan PLAN-MERGING !
+   merging plan PLAN-MERGING !  once plan PLAN-ONCE !
    items 0 VEC:AT {: it:^ :}
    it ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}

@@ -1061,6 +1061,8 @@ STRUCTURE plan DERIVE addr
    \ The group whose FILTERs ITEMS may merge as EXISTS-MERGED? says: the
    \ innermost EXISTS call's, or one merged into it; 0 outside an EXISTS.
    FIELD merging n
+   \ The group ONCE+ compiles, unsubstituted; 0 outside.
+   FIELD once n
    \ An alias of the solution a volatile EXISTS is tested over, set while its
    \ test or value is written; empty outside.
    FIELD row str
