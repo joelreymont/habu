@@ -379,6 +379,10 @@ public
    \ The literal CS-MK4 returns may be the one it was handed, which then lands in CS-K0.
    s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-K0 [ -- ] : CS-P2 ( a a -- a ) drop ; : CS-MK4 [: drop [: CS-RW ;] ;] [: dup CS-K0 ! ;] CS-P2 ; : CS-Z4 ( -- ) [: ;] CS-MK4 execute CS-K0 ! ;" 70
       s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   \ A rejection names its rule by its own pairs: CS-PR's stores leave no rule to CS-H's flows.
+   s" TYPED-VARIABLE CS-XPR [ [ -- parses ] -- renders ] TYPED-VARIABLE CS-YR [ [ [ -- renders ] -- ] -- ] : CS-PR ( -- ) CS-YR @ CS-YR ! ; : CS-H ( [ [ [ -- ] -- ] -- parses ] -- [ -- renders parses ] ) dup CS-YR ! CS-XPR @ swap execute [: ;] ;" 70
+      s" error[E-MISMATCH]: this quotation does more than the type that keeps it states" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s" ^ kept here" STR:CONTAINS? TTRUE
    \ A declared input's record states its declaration, not the quotations the body met it with.
    s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-K0 [ -- ] : CS-S1 ( bool [ -- renders ] [ -- ] -- ) {: f k q :} f if k else q then drop  q CS-K0 ! ; : CS-A1 ( -- ) true [: CS-RW ;] [: ;] CS-S1 ;" 0
       SUBJECT:EXITED? TTRUE

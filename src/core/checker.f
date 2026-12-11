@@ -4404,9 +4404,9 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
    BODY-TERM-P BODY-TERM-CAP id 1 + 1 ARENA-ENTRIES-ENSURE
    BODY-LATE-P BODY-LATE-CAP id 1 + 1 ARENA-ENTRIES-ENSURE ;
 : BODY-LATE@ ( n -- n ) cells BODY-LATE-P @ + @ ;
-\ A walk starts with no flows and its own body current.
+\ A walk starts with no flows, no pair's diagnostic or role, and its own body current.
 : FLOWS-RESET ( -- )
-   FLOW-N @ FLOW-BASE !  TRAIL-N @ FLOW-DONE !  0 CUR-BODY !  0 BODY-N !
+   FLOW-N @ FLOW-BASE !  TRAIL-N @ FLOW-DONE !  0 CUR-BODY !  0 BODY-N !  0 FLOW-MD !  0 FLOW-ROLE !
    0 BODY-ENSURE  0 BODY-UP-P @ !  0 BODY-TERM-P @ !  0 BODY-LATE-P @ ! ;
 \ A literal's body opens inside the current one.
 : BODY-OPEN ( -- )
@@ -7846,8 +7846,10 @@ Q-OPEN-INSTALL
 : WAIT-PAIR ( n n -- ) {: a:n b:n :}
    a PLACE-OF b PLACE-OF = IF EXIT THEN
    PAIR-ROLE {: role:n tvar:bool :}
+   FLOW-MD @ {: md0:n :}   FLOW-ROLE @ {: role0:n :}
    role KEPT-ROLE @ KEPT-MD FLOW-MD !  role FLOW-ROLE !
-   a b  role 0  tvar role KEPT-ROLE @ PAIR-HANDS?  PAIR-KIND  role HAND-OWNER  QUOT-FLOWS ;
+   a b  role 0  tvar role KEPT-ROLE @ PAIR-HANDS?  PAIR-KIND  role HAND-OWNER  QUOT-FLOWS
+   md0 FLOW-MD !  role0 FLOW-ROLE ! ;
 
 \ UNIFY-GEN moves on entry and exit, as no stamp holds what a pair changes. A ROLE-VAR pair
 \ joins: what holds the value bounds it.
@@ -7855,7 +7857,7 @@ Q-OPEN-INSTALL
    {: got:n want:n as-kept:bool :}
    PAIR-ROLE {: role:n tvar:bool :}   role ROLE-FLIP {: flip:n :}
    USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
-   KEPT-ROLE @ {: kr0:n :}
+   KEPT-ROLE @ {: kr0:n :}   FLOW-MD @ {: md0:n :}   FLOW-ROLE @ {: fr0:n :}
    RET-ROW @ {: rr0:n :}   RET-FROM @ {: rf0:n :}   RET-ROLE @ {: rl0:n :}   RET-QUOT @ {: rq0:n :}
    role HAND-OWNER {: owner:n :}
    1 UNIFY-GEN +!
@@ -7915,6 +7917,7 @@ Q-OPEN-INSTALL
       md FLOW-MD !  role FLOW-ROLE !  g RETURNS-FLOW
    THEN
    UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
+   md0 FLOW-MD !  fr0 FLOW-ROLE !
    \ The flows judge the pair; as kept it is judged here, for the trial's answer.
    as-kept IF
       got Q>FACTS {: has:n :}   want Q-ADMITS {: wf:n :}
