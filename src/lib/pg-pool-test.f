@@ -80,7 +80,7 @@ TASK:MIN-STACK TASK:TASK SETTING-UP
 : SQL ( PG:connection str -- ) [: ;] WITH-RESULT ;
 
 \ A role is the server's, so the run's database names the roles it makes:
-\ <database>_one, _two, _full and _halted.
+\ <database>_one, _two, _full, _halted and _waiting.
 TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
 
 : DB-NAME! ( PG:connection -- ) {: c :}
@@ -107,6 +107,7 @@ TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
    c s" create role " s" _two login connection limit 1" ROLE-SQL
    c s" create role " s" _full login connection limit 1" ROLE-SQL
    c s" create role " s" _halted login connection limit 1" ROLE-SQL
+   c s" create role " s" _waiting login connection limit 1" ROLE-SQL
    c s" create table habu_pool_lock (id int)" SQL
    c s" insert into habu_pool_lock values (1)" SQL
    c s" grant select, update on habu_pool_lock to " s" _one" ROLE-SQL
@@ -603,6 +604,42 @@ TASK:MIN-STACK TASK:TASK CROWDED-NEXT
    UNCROWD ;
 
 
+\ A connection kept outside any pool; SEEN-PID is its backend.
+TASK:MIN-STACK TASK:TASK ROOM-WAITER
+
+: ROOM-WAITING ( -- )
+   [: FULL-CONNECT ;] CONNECT-WAITING MATCH PG:connect-result
+      connected OF dup PID SEEN-PID ! PG:CLOSE ENDOF
+      rejected OF drop ENDOF
+   ;MATCH
+   0 TASK:RETURN ;
+
+: ROOM-CASES ( -- )
+   s" a connect outside a pool waits for room and connects once it frees" T-LABEL
+   RESET
+   s" _waiting" CROWD {: c :}
+   [: ROOM-WAITING ;] ROOM-WAITER TASK:ACTIVATE
+   AWAIT-REFUSAL
+   c PG:CLOSE
+   ROOM-WAITER JOINED
+   SEEN-PID @ 0 > TTRUE
+   ATTEMPTS @ REFUSALS @ 1 + T=
+   FULL-INFO @ VEC:DELETE ;
+
+\ A rejection other than 53300, a role the server lacks, is the answer.
+: ROOM-REJECTED-CASES ( -- )
+   s" a connect outside a pool answers another rejection at once" T-LABEL
+   RESET
+   s" _absent" ROLE-INFO FULL-INFO !
+   [: FULL-CONNECT ;] CONNECT-WAITING MATCH PG:connect-result
+      connected OF PG:CLOSE false TTRUE ENDOF
+      rejected OF drop ENDOF
+   ;MATCH
+   ATTEMPTS @ 1 T=
+   REFUSALS @ 1 T=
+   FULL-INFO @ VEC:DELETE ;
+
+
 \ A borrower of a turn case: the name its body writes down, its task and
 \ whether the case halted it.
 STRUCTURE asker DERIVE addr
@@ -735,6 +772,8 @@ TYPED-VARIABLE PARTY-B PG:party
    FAIL-CASES
    CROWDED-CASES
    CROWDED-HALT-CASES
+   ROOM-CASES
+   ROOM-REJECTED-CASES
    s" application_name=habu_pool_slow" INFO SLOW-INFO !
    [: SLOW-CONNECT ;] [: SLOW-SET-UP ;] 0 POOL-OPEN SLOW !
    SETUP-CASES

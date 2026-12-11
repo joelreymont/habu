@@ -18,7 +18,8 @@
 \ connect, so later borrowers queue behind it rather than ask a full server,
 \ and waits a backoff doubling from ROOM-FIRST-MS to ROOM-MAX-MS before it
 \ connects again, until a connect is not refused 53300 or its task halts: the
-\ caller owns deadlines. Any other rejection is E-CONNECT.
+\ caller owns deadlines. Any other rejection is E-CONNECT. CONNECT-WAITING
+\ waits the same way for a connection kept outside any pool.
 \ While anyone waits, a new borrower joins the queue. At the body's end the
 \ connection goes to the head waiter, else to the idle list. One left
 \ mid-session (not IDLE?, or marked) goes to the head waiter marked, so the
@@ -652,14 +653,25 @@ SINK-LEN SCRATCH-BUFFER: SINK
    dup 0= if drop ROOM-FIRST-MS exit then
    2 * ROOM-MAX-MS min ;
 
-\ A halt ends the wait and the borrow, whose HEIR-ENDS passes the connect on.
-: WAIT-ROOM ( ^borrow -- ) {: b:^ :}
-   b BORROW-BACKOFF @ BACKOFF dup b BORROW-BACKOFF !
-   >MS TIME:DEADLINE {: due:n :}
+\ The wait for room after one of the given ms, 0 before the first, waited,
+\ and its ms. A halt ends it, unwinding.
+: ROOM-WAIT ( n -- n )
+   BACKOFF dup >MS TIME:DEADLINE {: due:n :}
    begin
       0 TASK:HALT-UNWIND
       due TASK:WAIT-UNTIL 0=
    until ;
+
+\ A connect's first refusal 53300 with the server's text, so a caller a
+\ full server holds long shows why.
+: ROOMLESS ( str -- )
+   LOG:WARN s" pg" LOG:LINE
+   s" the server has no room for a connect, waiting: " LOG:TEXT+
+   LOG:TEXT+ LOG:;LINE ;
+
+\ A halt ends the wait and the borrow, whose HEIR-ENDS passes the connect on.
+: WAIT-ROOM ( ^borrow -- ) {: b:^ :}
+   b BORROW-BACKOFF @ ROOM-WAIT b BORROW-BACKOFF ! ;
 
 : WAITED ( ^borrow -- wait-input ) {: b:^ :}
    begin
@@ -908,6 +920,23 @@ public
    {: pl:pool body :}
    pl PARTY-OPEN {: y:party :}
    [: y body WITH-CONNECTION-OF ;] [: y PARTY-CLOSE ;] finally ;
+
+\ The quotation's connect, made again after each 53300 as a crowded
+\ borrow's is; any other rejection is the answer.
+: CONNECT-WAITING ( [ -- connect-result ] -- connect-result )
+   {: make :}
+   0 begin
+      make execute MATCH connect-result
+         connected OF nip PG-CONNECT--RESULT:CONNECTED exit ENDOF
+         rejected OF
+            REJECTED-STATE @ TOO-MANY <> if
+               nip PG-CONNECT--RESULT:REJECTED exit
+            then
+            over 0= if dup ROOMLESS then
+            drop ROOM-WAIT
+         ENDOF
+      ;MATCH
+   again ;
 
 \ Called once no borrow runs, which would use the record, facility and
 \ lists. The reaper ends before the idle connections close, and each drain
