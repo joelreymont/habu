@@ -5927,6 +5927,27 @@ private
    FENCE-ROW-STORE al PAIR-SQL {: b:str :}
    b s" k.n AS" STR:COUNT-SUB 9 T= ;
 
+\ A need the closed head writes on a kept row's column (?n) or a held
+\ `lookup`'s (?a) is tested once past it, where ?m or ?a2 reads the column.
+: TEST-HEAD-NEEDS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a closed head's needs are tested once past it" T-LABEL
+   s" SELECT ?m WHERE { ?x <urn:t> ?k . ?x <urn:na> ?n . ?y0 <urn:t> ?k . ?y1 <urn:t> ?k . ?y2 <urn:t> ?k . ?y3 <urn:t> ?k . ?y4 <urn:t> ?k . ?y5 <urn:t> ?k . ?y6 <urn:t> ?k . ?y7 <urn:t> ?k . ?x <urn:na> ?m }"
+   FENCE-ROW-STORE al PAIR-SQL {: a:str :}
+   a s" t1.a IS NOT NULL" STR:COUNT-SUB 0 T=
+   a s" t9.c1 IS NOT NULL" STR:COUNT-SUB 1 T=
+   a s" t2.id IS NOT NULL" STR:COUNT-SUB 1 T=
+   s" SELECT ?a2 WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?x <urn:a> ?a OPTIONAL { ?y0 <urn:a> ?b } ?x <urn:a> ?a2 }"
+   FENCE-ROW-STORE al PAIR-SQL {: b:str :}
+   b s" t1.kind IS NOT NULL" STR:COUNT-SUB 0 T=
+   b s" t7o.label IS NOT NULL" STR:COUNT-SUB 0 T=
+   b s" t9.c1 IS NOT NULL" STR:COUNT-SUB 1 T=
+   b s" t9.c2 IS NOT NULL" STR:COUNT-SUB 1 T=
+   b s" t2.kind IS NOT NULL" STR:COUNT-SUB 1 T=
+   s" SELECT ?m ?a2 WHERE { ?x <urn:t> ?k . ?x <urn:na> ?n . ?y0 <urn:t> ?k . ?y1 <urn:t> ?k . ?y2 <urn:t> ?k . ?y3 <urn:t> ?k . ?y4 <urn:t> ?k . ?y5 <urn:t> ?k . ?y6 <urn:t> ?k . OPTIONAL { ?y0 <urn:a> ?b } ?x <urn:a> ?a2 . ?x <urn:na> ?m }"
+   FENCE-ROW-STORE al PAIR-SQL {: c:str :}
+   c s" t10.c1 IS NOT NULL" STR:COUNT-SUB 1 T= ;
+
 \ A fence's kept row is read past it by the fence's alias: four subjects and
 \ joins make eight, ?y3's k.n row starts a fence, the OPTIONAL reads its a.
 : TEST-FENCE-ROW ( ^ARENA:arena -- ) {: arena:^ :}
@@ -10716,6 +10737,7 @@ private
    [: TEST-FENCE-SPREAD ;] ARENA:WITH [: TEST-CHAIN-LEVEL ;] ARENA:WITH
    [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
+   [: TEST-HEAD-NEEDS ;] ARENA:WITH
    [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH
    [: TEST-HEAD-FIRST-FENCE ;] ARENA:WITH
    [: TEST-UNION-NINTH ;] ARENA:WITH [: TEST-KEY-NINTH ;] ARENA:WITH

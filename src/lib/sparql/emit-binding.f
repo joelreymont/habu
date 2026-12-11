@@ -996,21 +996,23 @@ private
    {: plan r:^ col:str :}
    r col COLUMN-PLACE if exit then {: n:n :} plan r col n +READ-COLUMN ;
 
-\ The K of the `vK` under which closed head g selects the column written
-\ name, else -1.
-: HEAD-VAR ( ^plan ^kept-fence str -- n )
-   {: plan g:^ name:str :}
+\ The name `vK` of variable K, in the allocator.
+: VAR-NAME ( ^ALLOC:allocator n -- str )
+   {: al:^ k:n :} al s" v" k FMT:INT$ JOIN-IN$ ;
+
+\ The `vK` under which closed head g selects the column written name, and
+\ whether it selects it.
+: HEAD-VAR ( ^kept-fence str -- str bool )
+   {: g:^ name:str :}
    g KEPT-FENCE-HEADS @ MATCH nullable
-      none OF -1 exit ENDOF some OF ENDOF
+      none OF name false exit ENDOF some OF ENDOF
    ;MATCH {: hs:^ :}
-   plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}
    hs VEC:COUNT 0 ?do
-      hs i VEC:AT {: h:^ :} h HEAD-COLUMN-SQL @ {: sql:^ :}
-      sql SQL-LEN name STR:LEN = if
-         v 0 VEC:RESIZE v sql WRITE-REL
-         v VEC:BYTES name STR:= if h HEAD-COLUMN-VAR @ unloop exit then
+      hs i VEC:AT {: h:^ :}
+      h HEAD-COLUMN-SQL @ name STR:= if
+         h HEAD-COLUMN-NAME @ true unloop exit
       then
-   loop -1 ;
+   loop name false ;
 
 \ The column of fence g that holds `at.col`, or `at.c<n>` for n not 0: the
 \ closed head's own `vK` and 0 where it selects it, else its place in g's
@@ -1023,11 +1025,7 @@ private
    al at s" ." JOIN-IN$ {: dot:str :}
    n 0= if al dot col JOIN-IN$ else al  al dot s" c" JOIN-IN$  n FMT:INT$
    JOIN-IN$ then {: name:str :}
-   plan g name HEAD-VAR {: var:n :}
-   var 0< 0= if
-      plan TREE  al s" v" var FMT:INT$ JOIN-IN$  COPY$ {: own:str :}
-      work mark ARENA:CUT own 0 exit
-   then
+   g name HEAD-VAR if work mark ARENA:CUT 0 exit then drop
    g KEPT-FENCE-READS @ {: r:^ :}
    r name COLUMN-PLACE if work mark ARENA:CUT col swap exit then {: k:n :}
    plan TREE name COPY$ {: kept:str :}
@@ -1066,14 +1064,18 @@ private
       ENDOF
    ;MATCH ;
 
-\ Appends `at.c`, or `at.c<n>` where COL-PLACE answers at, c and n for the
-\ row's alias, exact whatever the store's spelling; col must live as long as
-\ the plan.
+\ Appends `at.c`, or `at.c<n>` for n not 0.
+: +AT-COL ( ^rel str str n -- )
+   {: v:^ at:str c:str n:n :}
+   v at +SQL v s" ." +SQL
+   n 0= if v c +SQL else v s" c" +SQL v n +INT then ;
+
+\ Appends +AT-COL's text for COL-PLACE's at, c and n of the row's alias,
+\ exact whatever the store's spelling; col must live as long as the plan.
 : +PLACED-COL ( ^plan ^rel str str str -- )
    {: plan v:^ row:str read:str col:str :}
    plan row read col plan PLAN-FENCES @ COL-PLACE {: at:str c:str n:n :}
-   v at +SQL v s" ." +SQL
-   n 0= if v c +SQL else v s" c" +SQL v n +INT then ;
+   v at c n +AT-COL ;
 
 \ Appends col under the alias as +PLACED-COL does, which v then needs where
 \ the alias is an OPTIONAL's own join.
@@ -1105,6 +1107,38 @@ private
    {: al:^ k:^ alias:str idx:n :}
    al alias k KEY-PART @ 1 = if s" p" else s" o" then JOIN-IN$
    idx 0 > if al swap idx 1+ FMT:INT$ JOIN-IN$ then ;
+
+\ How many joins of keys before join n are of its part.
+: PART-INDEX ( ^VEC:vector<key-join> n -- n )
+   {: keys:^ n:n :}
+   keys n VEC:AT KEY-JOIN-KEY @ KEY-PART @ {: part:n :}
+   0 n 0 ?do keys i VEC:AT KEY-JOIN-KEY @ KEY-PART @ part = if 1+ then loop ;
+
+\ Whether at is the alias of a `lookup` join of keys on the row under the
+\ alias, in the work arena.
+: JOINED-AS? ( ^plan ^VEC:vector<key-join> str str -- bool )
+   {: plan keys:^ alias:str at:str :}
+   keys VEC:COUNT 0 ?do
+      plan WORK-AL keys i VEC:AT KEY-JOIN-KEY @ alias keys i PART-INDEX
+      JOIN-ALIAS at STR:= if true unloop exit then
+   loop false ;
+
+\ Whether a read past a closing head of a column of the row, or of a
+\ `lookup` joined on it, qualifies it with at: by the newest fence holding
+\ the row, else by the row's alias or the join's.
+: ROW-READ-AT? ( ^plan ^subject-row str -- bool )
+   {: plan row:^ at:str :}
+   row SUBJECT-ROW-ALIAS @ {: a:str :}
+   plan plan PLAN-FENCES @ a READ-HOLDING MATCH read-holder
+      fence OF KEPT-FENCE-ALIAS @ at STR:= exit ENDOF
+      rows OF drop ENDOF
+      none OF ENDOF
+   ;MATCH
+   a at STR:= if true exit then
+   row SUBJECT-ROW-KEYS @ MATCH nullable
+      none OF false ENDOF
+      some OF {: keys:^ :} plan keys a at JOINED-AS? ENDOF
+   ;MATCH ;
 
 \ The number of key k's join among its part's in keys, from 0, and its
 \ entry, none where keys has no k.

@@ -214,8 +214,11 @@
 \ there, so the first fence that takes r past WIDEST-WINDOW first closes
 \ r's head, its FROM so far, into one plain `(SELECT …) AS tK` it pulls up
 \ once: r's kept rows, and the `lookup` joins the head holds on them, are
-\ read past it through tK; a `lookup` joined later is read where it is
-\ joined. A level whose WHERE holds an outer gate's test keeps its head.
+\ read past it through tK; a need the head writes on a column it does not
+\ pass up, of a kept row or a `lookup` it holds, moves to r's WHERE as that
+\ column of tK where a later item reads the row's subject; a `lookup` joined
+\ later is read where it is joined. A level whose WHERE holds an outer gate's
+\ test keeps its head at every later fence: no condition leaves a WHERE.
 \ An OPTIONAL is placed as one table, its group one table reference however
 \ many it joins: a fence around one derived table only adds a plan level.
 \ It joins r, unless it would pass WIDEST-WINDOW and joins not branch by
@@ -1786,6 +1789,24 @@ STRUCTURE fence DERIVE addr
    WORK-AL [type] fence ALLOC:NEW {: f:^ :}
    NULLABLE:NONE f FENCE-OPEN ! NULLABLE:NONE f FENCE-LAST ! f ;
 
+\ The record of a fence that keeps the rows from had on, its list after own
+\ columns: its aliases from the lowest of theirs on, its columns none yet.
+: NEW-KEPT-FENCE ( ^plan ^VEC:vector<subject-row> n n -- ^kept-fence )
+   {: plan rows:^ had:n own:n :}
+   rows had VEC:AT SUBJECT-ROW-ALIAS @ ALIAS-NUMBER
+   rows VEC:COUNT had ?do
+      rows i VEC:AT SUBJECT-ROW-ALIAS @ ALIAS-NUMBER min
+   loop {: low:n :}
+   plan PLAN-STATEMENT @ {: ts:^ :}
+   ts TEXTS-AL @ {: al:^ :}
+   al [type] rows-read ALLOC:NEW {: rd:^ :}
+   NULLABLE:NONE rd ROWS-READ-NEXT !  -1 rd ROWS-READ-NUMBER !
+   NULLABLE:NONE rd ROWS-READ-FIRST !  NULLABLE:NONE rd ROWS-READ-LAST !
+   ts NEW-REL rd ROWS-READ-LIST !
+   al [type] kept-fence ALLOC:NEW {: kf:^ :}
+   low kf KEPT-FENCE-LOW !  own kf KEPT-FENCE-OWN !  rd kf KEPT-FENCE-READS !
+   NULLABLE:NONE kf KEPT-FENCE-HEADS !  kf ;
+
 \ r keeps each of a fence's rows past the rows r kept; answers the fence's
 \ record of its aliases from the lowest kept on, its list after own columns,
 \ none where it keeps none. The `lookup` joins on those rows are out of r's
@@ -1802,27 +1823,19 @@ STRUCTURE fence DERIVE addr
       some OF VEC:COUNT ENDOF
    ;MATCH {: had:n :}
    rows VEC:COUNT had = if NULLABLE:NONE exit then
-   plan r ROWS {: kept:^ :}  rows had VEC:AT SUBJECT-ROW-ALIAS @ ALIAS-NUMBER
+   plan r ROWS {: kept:^ :}
    rows VEC:COUNT had ?do
       rows i VEC:AT {: x:^ :} kept VEC:PUSH {: y:^ :}
       x SUBJECT-ROW-NODE @ y SUBJECT-ROW-NODE !
       x SUBJECT-ROW-FROM @ y SUBJECT-ROW-FROM !
       x SUBJECT-ROW-SLOT @ y SUBJECT-ROW-SLOT !
-      x SUBJECT-ROW-ALIAS @ dup y SUBJECT-ROW-ALIAS ! ALIAS-NUMBER min
+      x SUBJECT-ROW-ALIAS @ y SUBJECT-ROW-ALIAS !
       x SUBJECT-ROW-MAYBE @ y SUBJECT-ROW-MAYBE !
       NULLABLE:NONE y SUBJECT-ROW-KEYS !
       x SUBJECT-ROW-PAIRS @ y SUBJECT-ROW-PAIRS !
       x SUBJECT-ROW-OUTER @ y SUBJECT-ROW-OUTER !
-   loop {: low:n :}
-   plan PLAN-STATEMENT @ {: ts:^ :}
-   ts TEXTS-AL @ {: al:^ :}
-   al [type] rows-read ALLOC:NEW {: rd:^ :}
-   NULLABLE:NONE rd ROWS-READ-NEXT !  -1 rd ROWS-READ-NUMBER !
-   NULLABLE:NONE rd ROWS-READ-FIRST !  NULLABLE:NONE rd ROWS-READ-LAST !
-   ts NEW-REL rd ROWS-READ-LIST !
-   al [type] kept-fence ALLOC:NEW {: kf:^ :}
-   low kf KEPT-FENCE-LOW !  own kf KEPT-FENCE-OWN !  rd kf KEPT-FENCE-READS !
-   NULLABLE:NONE kf KEPT-FENCE-HEADS !  kf NULLABLE:SOME ;
+   loop
+   plan rows had own NEW-KEPT-FENCE NULLABLE:SOME ;
 
 \ t, a fence's SELECT, lists after its own columns those the kept fence's
 \ readers read past it.
@@ -1928,33 +1941,123 @@ STRUCTURE fence DERIVE addr
       cols i VEC:AT {: b:^ :}
       b AS-READ? cols i REPEATS? 0= and if
          hs VEC:PUSH {: h:^ :}
-         b BINDING-SQL @ h HEAD-COLUMN-SQL !
-         b BINDING-VAR @ h HEAD-COLUMN-VAR !
+         al VEC:NEW-BYTES {: v:^ :}  b BINDING-SQL @ {: sql:^ :}
+         v sql SQL-LEN VEC:RESERVE v sql WRITE-REL v VEC:BYTES
+         h HEAD-COLUMN-SQL !
+         al b BINDING-VAR @ VAR-NAME h HEAD-COLUMN-NAME !
       then
    loop hs NULLABLE:SOME kf KEPT-FENCE-HEADS ! ;
 
+\ The text of the column sql, `at.col`, in the work arena, as at and col,
+\ and whether it has that form.
+: COL-PARTS ( ^plan ^rel -- str str bool )
+   {: plan sql:^ :}
+   plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}  v sql WRITE-REL
+   v VEC:BYTES [char] . STR:CUT ;
+
+\ Whether a read past a closing head of a column of one of rows, live where
+\ a later item reads its subject, writes the column sql as a column of the
+\ head.
+: HEAD-READ? ( ^plan ^VEC:vector<subject-row> ^VEC:vector<bool> ^rel -- bool )
+   {: plan rows:^ live:^ sql:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan sql COL-PARTS {: at:str col:str dot:bool :}
+   false dot if
+      rows VEC:COUNT 0 ?do
+         live i VEC:AT @ if plan rows i VEC:AT at ROW-READ-AT? or then
+      loop
+   then work mark ARENA:CUT ;
+
+\ r drops the bindings unread once item it has folded; answers, for each of
+\ r's rows, whether an item from it on reads the row's subject.
+: DROP-ROWS-READ ( ^plan ^item ^relation -- ^VEC:vector<bool> )
+   {: plan it:^ r:^ :}
+   r RELATION-ROWS @ {: rows :}
+   rows MATCH nullable none OF 0 ENDOF some OF VEC:COUNT ENDOF ;MATCH {: k:n :}
+   plan WORK-AL k [type] bool VEC:NEW {: live:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it NEEDED plan it +ITEM-READS
+   rows MATCH nullable
+      none OF ENDOF
+      some OF {: kept:^ :}
+         k 0 ?do
+            plan kept i VEC:AT SUBJECT-ROW-NODE @ FOUND-VAR {: var:n :}
+            var -1 > if plan var READ-LATER? else false then live i VEC:AT !
+         loop
+      ENDOF
+   ;MATCH
+   plan r DROP-DEAD work mark ARENA:CUT live ;
+
+\ Unsets each need clause c writes where HEAD-READ? holds of its column and
+\ of its `present` column where it has one, pushing it to out.
+: MOVE-NEEDS ( ^plan ^clause nullable<VEC:vector<subject-row>>
+      ^VEC:vector<bool> ^VEC:vector<^col> -- )
+   {: plan c:^ rows live:^ out:^ :}
+   rows MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: kept:^ :}
+   c CLAUSE-COLS @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: e:^ :} e COL-PRESENT @ {: p:^ :}
+      e WRITES-NEED? if
+         plan kept live e COL-SQL @ HEAD-READ?
+         p NULL-PTR = if true else plan kept live p HEAD-READ? then and if
+            false e COL-NEED !  -1 c CLAUSE-NEEDS +!  e out VEC:PUSH !
+         then
+      then
+   loop ;
+
+\ Closed head g's column, under the alias, that holds the column sql: a new
+\ text.
+: HEAD-COL ( ^plan ^kept-fence str ^rel -- ^rel )
+   {: plan g:^ alias:str sql:^ :}
+   plan sql COL-PARTS drop {: at:str col:str :}
+   plan g at col 0 FENCE-PLACE {: c:str n:n :}
+   plan NEW-SQL {: v:^ :} v alias c n +AT-COL v ;
+
+\ Needs in clause c, through closed head kept under the alias, each column
+\ MOVE-NEEDS pushed to moved, by its `present` column where it has one.
+: +MOVED ( ^plan ^clause nullable<kept-fence> str ^VEC:vector<^col> -- )
+   {: plan c:^ kept alias:str moved:^ :}
+   kept MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: g:^ :}
+   moved VEC:COUNT 0 ?do
+      moved i VEC:AT @ {: e:^ :} e COL-PRESENT @ {: p:^ :}
+      plan g alias e COL-SQL @ HEAD-COL {: sql:^ :}
+      p NULL-PTR = if NULL-PTR else plan g alias p HEAD-COL then {: pres:^ :}
+      plan c sql plan sql REL-HASH pres +NEED
+   loop ;
+
+\ The record of a closing head that keeps rows, its list after own columns;
+\ none where it keeps none.
+: HEAD-KEPT ( ^plan nullable<VEC:vector<subject-row>> n
+      -- nullable<kept-fence> )
+   {: plan rows own:n :}
+   rows MATCH nullable none OF NULLABLE:NONE exit ENDOF some OF ENDOF
+   ;MATCH {: v:^ :}
+   v VEC:COUNT 0= if NULLABLE:NONE exit then
+   plan v 0 own NEW-KEPT-FENCE NULLABLE:SOME ;
+
 \ r's FROM so far becomes the head `(SELECT …) AS tK` of the columns read
-\ from item it on. r keeps its rows, subjects and count of tables, so the
-\ items after it fence as they would; a need on columns tK passes up moves
-\ to r's new clause, where a read after the head meets it.
+\ from item it on; r keeps its rows, subjects and count of tables.
 : CLOSE-HEAD ( ^plan ^item ^relation -- )
    {: plan it:^ r:^ :}
    r RELATION-FROM @ EMPTY? if true r RELATION-CLOSED! exit then
-   plan r GATE-TESTED? if exit then
-   plan it r DROP-BEFORE
-   r RELATION-ROWS @ {: rows :}  NULLABLE:NONE r RELATION-ROWS !
+   plan r GATE-TESTED? if true r RELATION-CLOSED! exit then
+   plan it r DROP-ROWS-READ {: live:^ :}
+   r RELATION-ROWS @ {: rows :}
    r RELATION-SUBJECTS @ {: subjects :}  r RELATION-TABLES @ {: tables:n :}
    r RELATION-BINDINGS @ {: cols:^ :}
    plan WORK-AL 0 [type] n VEC:NEW {: lift:^ :}
    plan r RELATION-WHERE @ cols lift LIFT-NEEDS
+   plan WORK-AL 0 [type] ^col VEC:NEW {: moved:^ :}
+   plan r RELATION-WHERE @ rows live moved MOVE-NEEDS
    plan NEW-SQL {: t:^ :} t s" (" +TEXT plan t r +SELECT-ONCE
-   plan rows r cols VEC:COUNT KEEP-FENCE-ROWS {: kept :}
+   plan rows cols VEC:COUNT HEAD-KEPT {: kept :}
    t kept +KEPT-LIST  plan t r +FROM-WHERE t s" )" +TEXT
    plan NAMING-ALIAS {: alias:str :}
    plan NEW-SQL {: from:^ :} t from alias +AS-OF
    plan kept cols +HEAD-COLUMNS  plan alias cols RELABEL-ONCE
    from plan NEW-CLAUSE cols r INIT-RELATION
    plan r RELATION-WHERE @ cols lift +LIFTED
+   plan r RELATION-WHERE @ kept alias moved +MOVED
    rows dup HOLD-JOINS r RELATION-ROWS !  subjects r RELATION-SUBJECTS !
    tables r RELATION-TABLES !  true r RELATION-CLOSED!
    plan kept alias +KEPT-FENCE ;
@@ -1992,6 +2095,21 @@ STRUCTURE fence DERIVE addr
    al [type] open-fence ALLOC:NEW {: o:^ :}
    g o OPEN-FENCE-REL !  rg o OPEN-FENCE-REGION !
    o NULLABLE:SOME f FENCE-OPEN ! g ;
+
+\ Unsets each need g's WHERE writes that r's WHERE tests: r's WHERE filters
+\ each row of r's FROM, which joins g, so the test is written once, in r's.
+: SHARED-NEEDS ( ^plan ^relation ^relation -- )
+   {: plan g:^ r:^ :}
+   g RELATION-WHERE @ {: c:^ :}  r RELATION-WHERE @ {: w:^ :}
+   c CLAUSE-COLS @ {: cs:^ :}
+   cs VEC:COUNT 0 ?do
+      cs i VEC:AT {: e:^ :}
+      e WRITES-NEED? if
+         plan w e COL-SQL @ e COL-DIGEST @ NEEDS? if
+            false e COL-NEED !  -1 c CLAUSE-NEEDS +!
+         then
+      then
+   loop ;
 
 \ r joins f's open fence g, ending its region, as a LATERAL, OFFSET 0, of g's
 \ columns r binds otherwise, or lacks and reads later, then its kept rows'.
@@ -2037,7 +2155,7 @@ STRUCTURE fence DERIVE addr
    loop
    plan own LATERAL-SELECT {: t:^ :}
    plan g RELATION-ROWS @ r own VEC:COUNT KEEP-FENCE-ROWS {: kept :}
-   t kept +KEPT-LIST
+   t kept +KEPT-LIST  plan g r SHARED-NEEDS
    plan t g +FROM-WHERE t s"  OFFSET 0)" +SQL
    plan NAMING-ALIAS {: alias:str :}
    plan kept alias +KEPT-FENCE

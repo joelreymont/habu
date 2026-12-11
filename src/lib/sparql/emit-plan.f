@@ -287,11 +287,11 @@ STRUCTURE scan-slot DERIVE addr
    FIELD next nullable<scan-slot>  \ the slot opened before it
 ;STRUCTURE
 
-\ A column a closed head selects as it reads, sql, under the name `vK`, K
-\ var.
+\ A column a closed head selects as it reads, its text sql, under its name
+\ `vK`.
 STRUCTURE head-column DERIVE addr
-   FIELD sql ^rel
-   FIELD var n
+   FIELD sql str
+   FIELD name str
 ;STRUCTURE
 
 \ A closed fence that kept rows, under its alias, holding aliases low..number:
@@ -382,9 +382,9 @@ STRUCTURE relation DERIVE addr
    FIELD branches nullable<branches>
    \ Bits: 0 empty, 1 joined (from holds more than one FROM item), 2 parens
    \ (from holds a join no `lookup` made), 3 whole (from holds a FROM item
-   \ PostgreSQL scans whole for each row a lateral gives it), 4 closed (from
-   \ begins with its head as one table); flags, tables and grouped share a
-   \ cell.
+   \ PostgreSQL scans whole for each row a lateral gives it), 4 closed (no
+   \ fence closes its head: from begins with it as one table, was empty or
+   \ keeps it); flags, tables and grouped share a cell.
    FIELD flags u8
    \ The FROM items it brings to the level PostgreSQL plans it in, each
    \ piece PostgreSQL pulls up counted by its own, at most 65535.
