@@ -132,6 +132,8 @@
 \ - a stored signature that does not parse, of a TRUSTED: that replaces a
 \   colon definition `undefine` removed, not published as
 \   E-BAD-STORED-SIGNATURE at its bad type ................. replaced-signature
+\ - a signature note over two lines not published as its lines, the second
+\   without the note's key ...................................... split-signature
 \ - a name with two qualifiers, in a defer or in a definition rejected for an
 \   undefined word, given no E-BAD-QUALIFIED-RECORD at it after the body's
 \   packet, or the statement's stop not published
@@ -1720,12 +1722,24 @@ variable PACKET-NEXT                     \ where the check's next packet starts
    k JSON:READ-FIND-KEY 0= if JSON:READ-CLOSE s" " false exit then
    JSON:READ-TOKEN >r JSON:READ-SPAN$ swap JSON:READ-CLOSE r> JSON:T-STR = ;
 
-\ A note with a string value as the server writes its line; any other value
-\ is passed over.
+\ The line of note k with the value v.
+: KEY-LINE+ ( str str -- ) {: k:str v:str :}
+   s" \n" EXP+ k EXP+ s" : " EXP+ v EXP+ ;
+
+\ An array note k's string items as the server writes their lines; other
+\ items are passed over.
+: ITEM-LINES+ ( JSON:reader str -- JSON:reader ) {: k:str :}
+   begin JSON:READ-NEXT dup JSON:T-ARR-END <> while
+      JSON:T-STR = if JSON:READ-SPAN$ k swap KEY-LINE+ else JSON:READ-SKIP-VALUE then
+   repeat drop ;
+
+\ A note with a string value, or an array of strings, as the server writes its
+\ lines; any other value is passed over.
 : NOTE+ ( JSON:reader -- JSON:reader )
    JSON:READ-SPAN$ {: k:str :}
-   JSON:READ-NEXT JSON:T-STR <> if JSON:READ-SKIP-VALUE exit then
-   s" \n" EXP+ k EXP+ s" : " EXP+ JSON:READ-SPAN$ EXP+ ;
+   JSON:READ-NEXT dup JSON:T-ARR = if drop k ITEM-LINES+ exit then
+   JSON:T-STR <> if JSON:READ-SKIP-VALUE exit then
+   JSON:READ-SPAN$ {: v:str :}  k v KEY-LINE+ ;
 
 : NOTES+ ( str -- )
    {: s:str :}
@@ -7061,6 +7075,18 @@ false constant ENGINE-ORIGINS?
    A-PATH s" rejected" COMPLETED
    A-PATH 1 EXPECT 2 16 2 18 1 s" E-BAD-STORED-SIGNATURE" DIAG+ PUBLISHES ;
 
+: SPLIT-SIGNATURE ( -- str )  s\" : X ( -- ) ;\nundefine X\nTRUSTED: X ( --\n   zz ) ;\n" ;
+
+: SPLIT-SIGNATURE-TURNS ( -- )
+   SESSION-INITIALIZE
+   A-PATH SPLIT-SIGNATURE 1 OPENS
+   SAY
+   SESSION-CAPABILITIES
+   SPLIT-SIGNATURE A-PATH CHECKS
+   A-PATH s" rejected" COMPLETED
+   A-PATH 1 EXPECT 3 3 3 5 1 s" E-BAD-STORED-SIGNATURE" DIAG+ PUBLISHES
+   LABEL$ T-LABEL  EXP$ s\" \\nsignature: --\\n   zz\\nhelp: " STR:CONTAINS? TTRUE ;
+
 : MALFORMED-DEFER ( -- str )  s\" defer DIAG:MAL:NAME ( -- )\n" ;
 
 : MALFORMED-RECORD-TURNS ( -- )
@@ -7150,6 +7176,7 @@ false constant ENGINE-ORIGINS?
    s" duplicate-of-required" [: DUP-REQUIRED-TURNS ;] TALK
    s" top-level" [: TOP-LEVEL-TURNS ;] TALK
    s" replaced-signature" [: REPLACED-SIGNATURE-TURNS ;] TALK
+   s" split-signature" [: SPLIT-SIGNATURE-TURNS ;] TALK
    s" malformed-record" [: MALFORMED-RECORD-TURNS ;] TALK
    s" malformed-rejected" [: MALFORMED-REJECTED-TURNS ;] TALK
    s" deferred-definition" [: DEFINITION-TURNS ;] TALK

@@ -99,8 +99,9 @@ variable ITEMS                           \ and the diagnostics in it so far
 \ start; the packet's numbers stay in data. severity: 1 for an error, 2 for a
 \ warning, else the client's. code, and source "habu". message: the packet's,
 \ then `evaluated: ` and the evaluated place's source line when the packet has
-\ one, then a `key: value` line for each string note in the packet's order, then
-\ `help: ` and its help when non-empty. data: the whole packet.
+\ one, then a `key: value` line for each string note in the packet's order, a
+\ line for each string item of an array note, then `help: ` and its help when
+\ non-empty. data: the whole packet.
 
 : QUOTE ( ^JSON:writer -- ^JSON:writer )  s\" \"" WRITE-RAW ;
 
@@ -124,14 +125,25 @@ variable ITEMS                           \ and the diagnostics in it so far
    {: s:str :}
    s" \nhelp: " WRITE-RAW s WRITE-RAW ;
 
-\ A note with a string value as its line; any other value is passed over.
+\ The line of note k with the value v.
+: KEY-LINE ( ^JSON:writer str str -- ^JSON:writer ) {: k:str v:str :}
+   s" \n" WRITE-RAW k WRITE-RAW s" : " WRITE-RAW v WRITE-RAW ;
+
+\ An array note k's string items, each as its line; other items are passed over.
+: ITEM-LINES ( JSON:reader ^JSON:writer str -- JSON:reader ) {: w k:str :}
+   begin READ-NEXT dup T-ARR-END <> while
+      T-STR = if READ-SPAN$ w k rot KEY-LINE drop else READ-SKIP-VALUE then
+   repeat drop ;
+
+\ A note with a string value as its line, an array of strings as a line each;
+\ any other value is passed over.
 : NOTE-LINE ( JSON:reader ^JSON:writer -- JSON:reader )
    {: w :}
    READ-SPAN$ {: k:str :}
-   READ-NEXT T-STR <> if READ-SKIP-VALUE exit then
+   READ-NEXT dup T-ARR = if drop w k ITEM-LINES exit then
+   T-STR <> if READ-SKIP-VALUE exit then
    READ-SPAN$ {: v:str :}
-   w s" \n" WRITE-RAW k WRITE-RAW s" : " WRITE-RAW
-   v WRITE-RAW drop ;
+   w k v KEY-LINE drop ;
 
 : NOTES ( ^JSON:writer str -- ^JSON:writer )
    {: w s:str :}

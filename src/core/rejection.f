@@ -74,6 +74,7 @@ dup constant CLOSER-A-OFF  1 cells +
 dup constant CLOSER-U-OFF  1 cells +
 dup constant CLOSER-BASE-OFF  1 cells +
 dup constant NOTES-OFF  1 cells +
+dup constant KEY-AT-OFF  1 cells +
 dup constant GUTTER-OFF  1 cells +
 dup constant PLACED-OFF  1 cells +
 dup constant PLACE-FILE-A-OFF  1 cells +
@@ -651,7 +652,15 @@ private
 \ The file a top-level step names; empty when no file or label names it.
 : LOAD-FILE$ ( -- str )   PATH$ FILE-NAME$ ;
 
-: NOTES ( -- ^n ) NOTES-OFF CELL-AT ;              \ the JSON notes object is open
+: KEY-AT ( -- ^n ) KEY-AT-OFF CELL-AT ;            \ TEXT offset of the newest note's key
+\ The JSON notes object's state. NO-NOTES: none is open. SINGLE-NOTE: open,
+\ the newest key's value a string. ARRAY-NOTE: open, the newest key's value an
+\ array still open, its label repeated. Each label is one key: its value is a
+\ string when it appears once, an array of strings when it repeats.
+0 constant NO-NOTES
+1 constant SINGLE-NOTE
+2 constant ARRAY-NOTE
+: NOTES ( -- ^n ) NOTES-OFF CELL-AT ;
 : GUTTER ( -- ^n ) GUTTER-OFF CELL-AT ;            \ digits of AT's line, 1 unplaced
 : OWNED ( -- ^nullable<u8> ) SRCLOC:OWNED-CELL OPTION-AT ;
 SRCLOC:INB-CELL RESERVED-PTR-U8-CELL INPUT-START
@@ -1184,11 +1193,45 @@ private
    MARGIN s" | " EMIT-STR
    LINE-A @ LINE-U @ >str LEAD-U @ t STR:LEN SHOW-CARETS ;
 
+\ Whether k is the newest note's key.
+: LAST-KEY? ( str -- bool ) {: k:str :}
+   KEY-AT @ 1 + {: a:n :}
+   a k STR:LEN + TEXT-LEN @ < 0= IF 0 0= 0= EXIT THEN
+   TEXT a + k STR:LEN >str  k STR:=
+   TEXT a + k STR:LEN + c@ 34 =  and ;
+\ Puts byte c at offset at in TEXT, the bytes from there one later.
+: TEXT-INSERT ( n n -- ) {: c:n at:n :}
+   0 EMIT-RAW  TEXT {: t:^ :}
+   TEXT-LEN @ 1 - BEGIN dup at > WHILE
+      dup t + 1 - c@  over t + c!  1 -
+   REPEAT drop
+   c >U8 t at + c! ;
+\ Ends the newest key's value: an array's `]`.
+: NOTE-END ( -- )
+   NOTES @ ARRAY-NOTE = IF 93 EMIT1 THEN ;
+\ Closes the notes object, if one is open.
+: NOTES-CLOSE ( -- )
+   NOTES @ NO-NOTES = IF EXIT THEN
+   NOTE-END  125 EMIT1  NO-NOTES NOTES ! ;
+\ The newest key's label repeats: its string becomes an array's first item,
+\ `[` put before its opening quote, after `"k":`; the next item opens.
+: NOTE-REPEAT ( str -- ) {: k:str :}
+   NOTES @ SINGLE-NOTE = IF
+      91 KEY-AT @ k STR:LEN + 3 + TEXT-INSERT  ARRAY-NOTE NOTES !
+   THEN
+   44 EMIT1  JSON-OPEN ;
+\ Only adjacent notes repeat a label (GJA-RECORD-FORM rejects a repeated key).
+: JSON-NOTE-KEY ( str -- ) {: k:str :}
+   NOTES @ NO-NOTES = IF  s" notes" FIELD  123 EMIT1
+   ELSE
+      k LAST-KEY? IF  k NOTE-REPEAT  EXIT  THEN
+      NOTE-END  44 EMIT1
+   THEN
+   SINGLE-NOTE NOTES !  TEXT-LEN @ KEY-AT !  k JSON-KEY  JSON-OPEN ;
 \ A note's key; its value follows.
 : NOTE-KEY ( str -- ) {: k:str :}
    JSON @ IF
-      NOTES @ 0= 0= IF 44 EMIT1 ELSE s" notes" FIELD  123 EMIT1  -1 NOTES ! THEN
-      k JSON-KEY  JSON-OPEN
+      k JSON-NOTE-KEY
    ELSE
       MARGIN  s" = " EMIT-STR  k EMIT-STR  s" : " EMIT-STR
    THEN
@@ -1218,7 +1261,7 @@ private
 \ Closes a notes object no HELP closed, then the record.
 : CLOSE-RECORD ( -- )
    CLOSE-PART
-   JSON @ IF  NOTES @ 0= 0= IF 125 EMIT1 THEN  125 EMIT1  THEN  10 EMIT1
+   JSON @ IF  NOTES-CLOSE  125 EMIT1  THEN  10 EMIT1
    NO-PART PART ! ;
 
 \ Ends the record and sends it, or drops it under QUIET.
@@ -1228,7 +1271,7 @@ private
 
 : WARNING ( -- ^n ) WARNING-OFF CELL-AT ;           \ the open record is a warning
 : BEGIN-RECORD ( str str -- ) {: sev:str code:str :}
-   1 DEST !  0 TEXT-LEN !  0 NOTES !  1 GUTTER !  0 EVALUATED !  0 WORD-U !
+   1 DEST !  0 TEXT-LEN !  NO-NOTES NOTES !  1 GUTTER !  0 EVALUATED !  0 WORD-U !
    0 LAST-U !  0 LAST-AT !
    NO-PART PART !
    JSON @ IF
@@ -1293,7 +1336,7 @@ public
 : HELP ( -- )
    CLOSE-PART
    JSON @ IF
-      NOTES @ 0= 0= IF 125 EMIT1  0 NOTES ! THEN
+      NOTES-CLOSE
       s" help" FIELD  JSON-OPEN
    ELSE
       MARGIN  s" = help: " EMIT-STR

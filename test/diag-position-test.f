@@ -4822,6 +4822,47 @@ HB-TARGET-LINUX? 0= [if]
    s" --> <input>:1:31" 70 PIPED
    GT-ERR$ s" = word:" STR:CONTAINS? TFALSE ;
 
+\ The canonical path of NAME under the test's root ends the string builder.
+: NAMED+ ( str -- )   CANON-NAMED SB-APPEND ;
+
+\ A build's caught failed text that registered two files, a line each.
+: REGISTERED-FIXTURE ( -- )
+   SB-RESET  s" : FRG-ONE ( -- n ) 1 ;" SB-APPEND LF+  s" registered-one.f" FIXTURE!
+   SB-RESET  s" : FRG-TWO ( -- n ) 2 ;" SB-APPEND LF+  s" registered-two.f" FIXTURE!
+   SB-RESET
+   s\" : FRG-TRY ( -- ) [: s\" require " SB-APPEND  s" registered-one.f" NAMED+
+   s"  require " SB-APPEND  s" registered-two.f" NAMED+
+   s\"  70 throw\" evaluate-closed ;] catch drop ;" SB-APPEND LF+
+   s" FRG-TRY" SB-APPEND LF+
+   s" registered.f" FIXTURE! ;
+
+\ hb-build on the fixture, with FLAG unless empty, exits 85 with TEXT in its
+\ stderr.
+: REGISTERED-BUILD ( str str -- ) {: flag:str text:str :}
+   PROC-ARGV-RESET
+   s" --load" PROC-ARGV+  s" tools/hb-build.f" PROC-ARGV+  s" --" PROC-ARGV+
+   flag STR:LEN 0 > IF flag PROC-ARGV+ THEN
+   FX-PATH$ PROC-ARGV+  s" -o" PROC-ARGV+  s" registered.out" CANON-NAMED PROC-ARGV+
+   text EXIT-STATUS:UNCAUGHT LAUNCHED ;
+
+\ E-FAILED notes each file the text registered: its JSON holds the label
+\ once, its value an array of the paths, and its prose a `= registered:` line
+\ for each.
+: TEST-REGISTERED-NOTES ( -- )
+   s" a label two notes repeat is one JSON key, an array of their values" T-LABEL
+   REGISTERED-FIXTURE
+   s" --json-errors" s\" \"code\":\"E-FAILED\"" REGISTERED-BUILD
+   GT-ERR$ GJA-SPLIT-LINES
+   GJA-LINE# @ 1 T=
+   SB-RESET  s\" \"registered\":[\"" SB-APPEND  s" registered-one.f" NAMED+
+   s\" \",\"" SB-APPEND  s" registered-two.f" NAMED+  s\" \"]" SB-APPEND
+   GT-ERR$ SB$ STR:CONTAINS? TTRUE
+   GJA-LINE# @ 0 > IF 0 GJA-LINE$ GJA-PARSE GJA-RECORD-FORM THEN
+   SB-RESET
+   s"   = registered: " SB-APPEND  s" registered-one.f" NAMED+ LF+
+   s"   = registered: " SB-APPEND  s" registered-two.f" NAMED+ LF+
+   s" " SB$ REGISTERED-BUILD ;
+
 \ The loader rejects a VALUE-RECORD field where the source wrote it.
 : TEST-VALUE-RECORD-LOAD ( -- )
    s" a duplicate VALUE-RECORD field under the loader, at the second field" T-LABEL
@@ -6877,6 +6918,7 @@ HB-TARGET-LINUX? 0= [if]
    TEST-PREPASS-NOMINAL
    TEST-PREPASS-VALUE-RECORD-DEEP
    TEST-STDIN-DECLARATION
+   TEST-REGISTERED-NOTES
    TEST-VALUE-RECORD-LOAD
    TEST-VALUE-RECORD-NO-TYPE
    TEST-VALUE-RECORD-BAD-TYPE
