@@ -850,6 +850,27 @@ variable SEEN-U
    {: c pid:n :}
    [: c pid LOCKED? ;] TEST-WAIT:POLL ;
 
+\ The held statement returned while its case waited on its backend: the case
+\ fails with the server's text.
+: HELD-RETURNED ( PG:result -- )
+   T-NEXT T-FAIL
+   s" assert: the held statement returned before its backend waited: " type
+   OUTCOME-TAG TAG-FAILED = if FAILED-MESSAGE$ else s" it succeeded" then type cr
+   CLEAR ;
+
+\ Waits until q answers that the backend of held, which this task owns, waits as
+\ its case needs; held's statement returning first ends the case with E-EXEC.
+: AWAIT-HELD ( PG:connection [ -- bool ] -- ) {: held q :}
+   [: held POLL-ONCE MATCH PG:progress
+         waiting OF 2drop q execute ENDOF
+         completed OF HELD-RETURNED E-EXEC throw ENDOF
+         connected OF drop E-EXEC throw ENDOF
+         rejected OF drop E-EXEC throw ENDOF
+      ;MATCH ;] TEST-WAIT:POLL ;
+
+: AWAIT-HELD-LOCK ( PG:connection PG:connection n -- ) {: held c pid:n :}
+   held [: c pid LOCKED? ;] AWAIT-HELD ;
+
 : AWAIT-GONE ( PG:connection n -- )
    {: c pid:n :}
    [: c pid s" select count(*) from pg_stat_activity where pid=$1" BACKEND-COUNT 0= ;]
@@ -931,7 +952,7 @@ variable SEEN-U
    \ A backend waiting on a lock never notices its client gone, so only CLOSE's
    \ one cancel ends the insert; one still reading its command would drop it.
    s" the owner's CLOSE cancels the statement an expiry left" T-LABEL
-   g c-pid AWAIT-LOCK
+   c g c-pid AWAIT-HELD-LOCK
    c PG:CLOSE
    g c-pid AWAIT-GONE
    w s" rollback" EXEC-OK
@@ -950,7 +971,7 @@ variable SEEN-U
    t [: TX-EXPIRY ;] catch {: stale-tx tx-code:n :}
    tx-code E-DEADLINE T=
    t PG:LIVE? TTRUE
-   g tx-pid AWAIT-LOCK
+   t g tx-pid AWAIT-HELD-LOCK
    t PG:CLOSE
    g tx-pid AWAIT-GONE
    g PG:CLOSE
@@ -1682,7 +1703,7 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
    holder s" begin" EXEC-OK
    holder s" select * from pqtcancel for update" [: ;] WITH-RESULT
    peer s" update pqtcancel set value=1 where id=2" SEND
-   c peer-pid AWAIT-LOCK
+   peer c peer-pid AWAIT-HELD-LOCK
    0 EXIT-STARTED !
    ['] EXIT-HALT EXIT-WORKER TASK:ACTIVATE
    AWAIT-STARTED
@@ -1718,7 +1739,7 @@ TASK:MIN-STACK TASK:TASK EXIT-WORKER
    peer s" rollback" EXEC-OK
    s" direct close cancels a pending blocked write" T-LABEL
    peer s" update pqtcancel set value=2 where id=1" SEND
-   c peer-pid AWAIT-LOCK
+   peer c peer-pid AWAIT-HELD-LOCK
    peer PG:CLOSE
    c peer-pid AWAIT-GONE
    holder s" rollback" EXEC-OK
@@ -2423,9 +2444,11 @@ WAKE-REPEAT-MS 2 / constant WAKE-MS
 : OWN-WAKE-CASE ( -- )
    s" the owner's own CANCEL returns once its socket brings the result" T-LABEL
    OPEN {: c :}
-   c BACKEND CROSS-BACKEND atomic!
+   c BACKEND {: pid:n :}
    c HELD-SLEEP$ SEND
-   OPEN ['] OWNER-SLEEPS? TEST-WAIT:POLL PG:CLOSE
+   OPEN {: w :}
+   c [: w pid SLEEPING? ;] AWAIT-HELD
+   w PG:CLOSE
    mono-ns {: began:n :}
    c TIME:FOREVER PG:CANCEL
    began ELAPSED-MS WAKE-MS < TTRUE
@@ -2952,7 +2975,7 @@ variable WARN-LINES
    OPEN {: c :}
    c BACKEND {: backend:n :}
    c s" insert into pqtabandon values (1)" SEND
-   w backend AWAIT-LOCK
+   c w backend AWAIT-HELD-LOCK
    c PG:ABANDON
    c PG:LIVE? TFALSE
    w s" rollback" EXEC-OK
