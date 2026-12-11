@@ -6,4 +6,4 @@ issue-type: task
 created-at: "2026-12-10T11:14:02.226333+01:00"
 ---
 
-Problem: the public hb is 4ba3dfeb, so Tender's builder cannot use AGENT:TRANSCRIPT! or AGENT:TEXT-CAP, and its fetchers cannot use DATE:PARSE-INSTANT or DATE:PARSE-FORMAT. Acceptance: master, qualified once by the convergence check and Habu's, Tender's and Zen's suites, is the public hb on spark and on neubau. Depends: none. Claim: agent=stuart workspace=.jj-ws.noindex/stuart-install4.
+Problem: the public hb, 3d035a69, lacks the process gate's wait for every killed member (37ea4dc6) and LOG:MASK! (8d932988), which Tender's builds and signed fetchers need to mask an account out of their log lines. Acceptance: Habu master's head, qualified by the convergence check and Habu's full suite, is spark's public hb (neubau's runs copy it by its REVISION). Depends: none. Claim: agent=stuart workspace=.jj-ws.noindex/hb-install2.
