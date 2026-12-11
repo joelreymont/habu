@@ -386,6 +386,20 @@ create XE-EMPTY 1 allot
    s" : W1 ( [ -- ] n -- ) {: c x:n :} x 0 > IF [: x drop ;] ELSE c THEN drop ;" XE-LINE
    s" : W2 ( [ -- ] n -- ) {: c x:n :} x 0 > IF [: x drop ;] ELSE c THEN execute ;" XE-LINE
    SB$ XE-FACT-ACCEPTED
+   s" a branch join of type variables keeps its inputs' blocks apart: a reader only run loads" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ -- ]  TYPED-VARIABLE XF bool" XE-LINE
+   s" : RUN1 ( [ -- ] -- ) execute ;" XE-LINE
+   s" : W XF @ IF rot THEN RUN1 RUN1 XV ! ;" XE-LINE
+   s" : T ( n -- ) {: x:n :} [: ;] [: ;] [: x drop ;] W ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" the same join stores a reader rot may move to the stored input" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XV [ -- ]  TYPED-VARIABLE XF bool" XE-LINE
+   s" : RUN1 ( [ -- ] -- ) execute ;" XE-LINE
+   s" : W XF @ IF rot THEN RUN1 RUN1 XV ! ;" XE-LINE
+   s" : T ( n -- ) {: x:n :} [: x drop ;] [: ;] [: ;] W ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED
    s" a reader a callee joins with a forall parameter is dropped or run" T-LABEL
    SB-RESET  s" require src/lib/c2-memory.f" XE-LINE
    s" : HOLDQ ( read-view<p,p,u8> [ read-view<p,p,u8> -- read-view<p,p,u8> ] -- read-view<p,p,u8> [ read-view<p,p,u8> -- read-view<p,p,u8> ] ) ;" XE-LINE

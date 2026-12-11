@@ -48,8 +48,8 @@
 \ it; the lacked facts, the stated ones some keeper it reaches does not state. A
 \ flow from -> to says what stands at from may come to stand at to. A pair adds
 \ got -> want, w.in -> g.in with owner w for each input pair, g.out -> w.out for
-\ each output pair; a join adds only want -> got, its got the meet of both sides;
-\ an invariant pair adds both directions; a back edge
+\ each output pair; a branch join adds only want -> got, its got the meet of both
+\ sides; an invariant pair adds both directions; a back edge
 \ adds what the pass carries -> the start, handed by the body, as the start may be
 \ its caller's; an own copy flows from its original where a value is given, back
 \ where it is taken. Where the original has an unbound variable, the own copy has a
@@ -2923,7 +2923,7 @@ TFAM-QUERY-DEFAULTS
 PTX-BARRIER-DEFAULT
 
 \ A place waits while the variable its origin's chain ends at is unbound. POL-NONE: no flow
-\ joins it to its origin.
+\ joins it to its origin. POL-JOIN: as POL-NONE, but the quotation it opens on has its own block.
 : PLACE-AT ( n -- ^n ) PAY PLACE-WIDTH * cells PLACES-P @ + ;
 : PLACE-ORIGIN ( n -- n ) PLACE-AT @ ;
 : PLACE-POL ( n -- n ) PLACE-AT cell+ @ ;
@@ -2931,7 +2931,7 @@ PTX-BARRIER-DEFAULT
 : PLACE-OWNER ( n -- n ) PLACE-AT 4 cells + @ ;
 \ A term further along the origin's chain, so that a read passes few of the places before it.
 : PLACE-FAR ( n -- ^n ) PLACE-AT 6 cells + ;
-2 constant POL-NONE   3 constant POL-FLOW
+2 constant POL-NONE   3 constant POL-FLOW   4 constant POL-JOIN
 : PLACE? ( n -- bool ) TAG dup T-PLACE =  swap R-PLACE = or ;
 : PLACE-READ ( n -- n ) dup PLACE-EXP dup 0 <> IF nip 1 - ELSE drop PLACE-FAR @ THEN ;
 
@@ -5356,6 +5356,15 @@ EXPORT CHECKER-QUOT-FRESH:ARG-POL
    depth TWALK-D !
    md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b0 FAILB !  e0 FAILE ! ;
 
+\ Quotation t, a POL-JOIN place's copy, takes a block of its own with its origin's scope state:
+\ a join's two sides are two values. A block that is a reader's scope stays.
+: BLOCK-APART ( n -- ) T-RES {: q:n :}
+   q TAG T-QUOT <> IF EXIT THEN
+   q Q>BLOCK T-RES {: b:n :}
+   b ISVAR 0= IF EXIT THEN
+   FRESH {: id:n :}   b PAY NSCOPE-OF id NSCOPE-SET
+   id MK-VAR q Q-BLOCK! ;
+
 \ Opens entry p: a waiting flow, or a place after each waiting place its origin's chain
 \ passes, which then reads as its own copy, at its polarity, of what its origin reads as.
 : PLACE-OPEN ( n -- ) {: p:n :}
@@ -5368,7 +5377,8 @@ EXPORT CHECKER-QUOT-FRESH:ARG-POL
       THEN
    WHILE REPEAT drop
    p PLACE-ORIGIN  p TAG T-PLACE = IF T-RES ELSE R-RES THEN
-   p PLACE-POL POL-NONE = IF 1 PLACE-TERM ELSE p PLACE-POL p PLACE-OWNER COPY-OWN OWN-COPIES THEN
+   p PLACE-POL POL-JOIN = IF 1 PLACE-TERM dup BLOCK-APART ELSE
+   p PLACE-POL POL-NONE = IF 1 PLACE-TERM ELSE p PLACE-POL p PLACE-OWNER COPY-OWN OWN-COPIES THEN THEN
    p PLACE-EXP! ;
 
 \ Apart: at a waiting place, at a loop's start, or where both are unknown inside a
@@ -5377,11 +5387,13 @@ EXPORT CHECKER-QUOT-FRESH:ARG-POL
    side PLACE-OF 0 <>  UNIFY-KIND @ UK-LOOP = or IF RES-TRUE EXIT THEN
    CUR-QUOT @ 0=  CUR-STRICT @ 0 <> or IF RES-FALSE EXIT THEN
    t ROW-NODE? IF RES-FALSE ELSE t T-RES ISVAR THEN ;
-\ That copy; 0 where the variable takes t itself.
+\ That copy; 0 where the variable takes t itself. A branch join's copy of a variable is a
+\ POL-JOIN place.
 : APART-COPY ( n n -- n ) {: side:n t:n :}
    side t BIND-APART? 0= IF 0 EXIT THEN
    t ROW-NODE? IF t R-RES ELSE t T-RES THEN {: x:n :}
-   x 1 PLACE-TERM  dup x = IF drop 0 THEN ;
+   x 1 PLACE-TERM  dup x = IF drop 0 EXIT THEN
+   UNIFY-KIND @ UK-JOIN =  over TAG T-PLACE = and IF POL-JOIN over PLACE-AT cell+ ! THEN ;
 
 SCRATCH{
 variable JOIN-ID   \ PLACES-JOIN's cursor: a list cell's trail id
@@ -7268,16 +7280,12 @@ TABLE-BASE SELF-LINK-P   variable SELF-LINK-CAP   variable SELF-LINK-N
    ns NS-KEPT = IF 3 SCOPE-HIT !  y Q>BLOCK T-RES v U-FAIL EXIT THEN
    ns NS-LEFT = IF DW-QUOT LEFT-CALL! THEN ;
 
-\ A join ties no blocks. At an input (ROLE-NEG) the meet's term w flows into side g, which
-\ may keep what the runner hands it: what g's block already demands reaches w and what flows
-\ into it, as a later demand would. Elsewhere g is the meet, which shares a side's block: a
-\ demand on the meet itself reaches w when it is raised. FLOW-ADD holds nothing: the meet, and
-\ an output a record saves from it, has its first side's block, whose state is that side's
-\ demand and not one on every term with the block.
-: JOIN-HOLD ( n n n -- ) {: w:n g:n role:n :}
-   role ROLE-NEG and 0= IF EXIT THEN
-   g Q>BLOCK T-RES {: b:n :}
-   b ISVAR IF w b INFLOW-HOLD THEN ;
+\ What to's block already demands reaches from and its inflows, as a later demand would. A branch
+\ join's output skips this: to is the meet, whose block state is its first side's, not its own.
+: JOIN-HOLD ( n n n -- ) {: from:n to:n role:n :}
+   role ROLE-NEG and 0=  UNIFY-KIND @ UK-JOIN = and IF EXIT THEN
+   to Q>BLOCK T-RES {: b:n :}
+   b ISVAR IF from b INFLOW-HOLD THEN ;
 
 \ A hand must not limit the signature's block, which a link's input shares; LINK-BLOCKS
 \ limits the hand's at the end.
@@ -7922,15 +7930,17 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
       P>REST
    REPEAT drop ;
 
-\ Whether a pair of kind is a join's, whose two sides keep their blocks apart.
+\ Whether a pair of kind joins two values, a branch join's or a call's at a type variable, whose
+\ sides keep their blocks apart.
 : JOIN-PAIR? ( n -- bool ) {: kind:n :}
-   kind QK-JOIN QK?  kind QK-MEET QK? or  UNIFY-KIND @ UK-JOIN = and ;
+   kind QK-JOIN QK?  kind QK-MEET QK? or
+   UNIFY-KIND @ dup UK-JOIN =  swap UK-CALL = or  and ;
 
 \ A meet hands nothing and takes no owner.
 : QUOT-FLOWS ( n n n n -- ) {: g:n w:n kind:n owner:n :}
    \ What a loop's back edge carries the body hands to the start, which may be its caller's.
    kind QK-BACK QK? IF g w  kind QM-MET and 0 <> IF 0 ELSE -1 THEN  FLOW+ EXIT THEN
-   kind JOIN-PAIR? IF w g 0 FLOW+ EXIT THEN
+   kind JOIN-PAIR?  UNIFY-KIND @ UK-JOIN = and IF w g 0 FLOW+ EXIT THEN
    kind Q-INV? IF
       FLOW-ROLE @ {: r:n :}   FLOW-MD @ {: md:n :}   r FLOW-INV or FLOW-ROLE !
       g w owner FLOW+
@@ -8138,7 +8148,9 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    0 PAIR-OWNER !  g Q>ROUT w Q>ROUT role PAIR-QUOT
    md FLOW-MD !  role  kind QM-LEFT and 0 <> IF FLOW-LEFT or THEN  FLOW-ROLE !
    again 0= IF g w kind owner QUOT-FLOWS THEN  role FLOW-ROLE !
-   kind JOIN-PAIR? IF w g role JOIN-HOLD ELSE g w BLOCK-PAIR THEN   base U-DRAIN-XT
+   kind JOIN-PAIR? IF
+      UNIFY-KIND @ UK-JOIN = IF w g ELSE g w THEN role JOIN-HOLD
+   ELSE g w BLOCK-PAIR THEN   base U-DRAIN-XT
    rr0 RET-ROW !  rf0 RET-FROM !  rl0 RET-ROLE !  rq0 RET-QUOT !
    kr0 KEPT-ROLE !
    UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and  again 0= and IF
@@ -17148,9 +17160,8 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
       P>REST R-RES
    REPEAT drop ;
 
-\ Input row row of an effect, each quotation the callee only runs under a block of its
-\ own: a join of two type variables in the body gives two one block, though the call
-\ stores neither.
+\ Input row row of an effect, each quotation the callee only runs under a block of its own: a back
+\ edge or a call meeting two type variables gives two one block, though the call stores neither.
 : INPUTS-APART ( n n n n n -- n ) {: row:n din:n dout:n rin:n rout:n :}
    row 0= IF 0 EXIT THEN
    row R-RES {: r:n :}

@@ -2018,9 +2018,9 @@ variable CALLS
 \ A reader a branch joins with a body's input loads where it is only run or dropped:
 \ `f if drop [: x drop ;] then drop` with a quotation input.
 true constant BRANCH-JOINS
-\ The checker rejects a reader joined with a body's input at a type variable, though it
-\ is only run or dropped: `: QF-H1 ( [ -- ] -- ) 5 {: x:n :} [: x drop ;] QF-PICK2 drop ;`.
-false constant PICK-JOINS \ true once that program loads
+\ A reader a type variable joins with a body's input loads where it is only run or dropped:
+\ `: QF-H1 ( [ -- ] -- ) 5 {: x:n :} [: x drop ;] QF-PICK2 drop ;`.
+true constant PICK-JOINS
 
 \ P1, for a rejection that names a reader's escape.
 : ESCAPE-JUDGED? ( -- bool )
