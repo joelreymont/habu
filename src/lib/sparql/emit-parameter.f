@@ -106,16 +106,10 @@ private
    datatype 0= if XSD-STRING$ exit then
    plan datatype DATATYPE@ DATATYPE-MEMBER-IRI @ ;
 
-\ Whether the literal node is a plain string: no language tag and no
-\ datatype but xsd:string, the datatype's head and text compared in place.
+\ Whether the literal node is a plain string.
 : PLAIN? ( ^syntax n -- bool )
    {: state term:n :}
-   state term NODE-B@ 0<> if false exit then
-   state term NODE-A@ {: datatype:n :}
-   datatype 0= if true exit then
-   state datatype HEAD$ {: head:str :}
-   XSD-STRING$ head STR:STARTS-WITH? 0= if false exit then
-   state datatype TEXT$ XSD-STRING$ head STR:LEN STR-SKIP STR:= ;
+   state term NODE-B@ 0= state term NODE-A@ 0= and ;
 
 \ The IRI or literal node's JSON text, valid until the plan's writer is
 \ next used.

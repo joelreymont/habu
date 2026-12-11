@@ -600,12 +600,12 @@ S-CLOSES S-NONTRIPLE or constant AFTER-OBJECT-SETS
       state T-NAME s" an IRI or prefixed name" follows REQUIRE-KIND
    then state IRI-TERM ;
 
-\ Makes the datatype whole, perhaps a prefixed name the query wrote: a compile
-\ only reads the parse's nodes.
+\ Makes the datatype whole, as a compile only reads the parse's nodes; an
+\ xsd:string literal keeps none, as RDF makes it the plain string's term.
 : LITERAL-NODE ( ^syntax str n -- n )
    {: state text:str datatype:n :}
-   state datatype IRI$ drop
-   state N-LITERAL 0 0 text datatype s" " SHARED-TERM ;
+   state datatype IRI$ XSD-STRING$ STR:= if 0 else datatype then {: kept:n :}
+   state N-LITERAL 0 0 text kept s" " SHARED-TERM ;
 
 \ The literal of the text and the language tag at the cursor.
 : READ-LANGUAGE ( ^syntax str -- n )
