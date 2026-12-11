@@ -5853,6 +5853,17 @@ private
    ROW-STORE al PAIR-SQL {: d:str :}
    d s" LATERAL" STR:COUNT-SUB 0 T= ;
 
+\ An OPTIONAL holding a grouped sub-SELECT past the window joins its level:
+\ a fence's lateral would group again for each row.
+: TEST-SUBQUERY-OPTIONAL ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a grouped sub-SELECT OPTIONAL past the window joins its level" T-LABEL
+   s" SELECT * WHERE { ?x <urn:p0> ?o0 OPTIONAL { ?x <urn:p1> ?o1 } OPTIONAL { ?x <urn:p2> ?o2 } OPTIONAL { ?x <urn:p3> ?o3 } OPTIONAL { ?x <urn:p4> ?o4 } OPTIONAL { ?x <urn:p5> ?o5 } OPTIONAL { ?x <urn:p6> ?o6 } OPTIONAL { ?x <urn:p7> ?o7 } OPTIONAL { { SELECT ?x (COUNT(?y) AS ?n) WHERE { ?x <urn:q> ?y } GROUP BY ?x } } }"
+   STAR-STORE al PAIR-SQL {: a:str :}
+   a s" LATERAL" STR:COUNT-SUB 0 T=
+   a s" t7.o IS NOT NULL LEFT JOIN (SELECT t10.v9 AS v0, (t10.a0) AS v12 FROM (SELECT t9.s AS v9,"
+   STR:COUNT-SUB 1 T= ;
+
 \ By a unique subject: urn:a of t.f, o t.ol's label by oid; urn:t and urn:na
 \ of k.n, urn:na's o t.al's a by aid.
 : KEPT-LOOKUP-STORE ( -- str )
@@ -10409,6 +10420,7 @@ private
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
    [: TEST-STAR-FENCES ;] ARENA:WITH
    [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
+   [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
    [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH
    [: TEST-UNION-NINTH ;] ARENA:WITH [: TEST-KEY-NINTH ;] ARENA:WITH

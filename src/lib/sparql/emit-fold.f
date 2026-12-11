@@ -189,7 +189,9 @@
 \ branch: then it opens a fence of copies of r's bindings, whose FROM is one
 \ empty row, which each OPTIONAL right after it joins too, one set aside past
 \ the slice skipped, until one would pass FENCE-TABLES or joins branch by
-\ branch; closed, the fence joins r.
+\ branch; closed, the fence joins r. An OPTIONAL whose table PostgreSQL
+\ never pulls up (it groups, is distinct, sorts or slices) joins r, never a
+\ fence: a lateral runs such a subquery again for each row it is given.
 \ Joined, a group written as is adds its tables to what it joined, since
 \ PostgreSQL pulls a plain subselect up, so a later OPTIONAL past the window
 \ fences; a derived table adds one. An OPTIONAL's group, folded where it
@@ -300,6 +302,7 @@ private
 : TABLE-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
    {: plan it:^ cols:^ r:^ :}
    it ITEM-READS @ {: reads:n :}
+   r RELATION-FROM @ EMPTY? if it ITEM-SUBQUERY @ r RELATION-SUBQUERY! then
    plan it ITEM-TABLE @ false cols plan it r ITEM-MOST r reads
    plan it cols reads INDEXED JOIN-TABLE drop ;
 
@@ -2941,9 +2944,11 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    loop false ;
 
 \ Whether the OPTIONAL, placed as one table, opens a fence of r's; never
-\ in an OPTIONAL's group folded where it compiles, unfolded or as a trail.
+\ for a subquery, nor in an OPTIONAL's group folded where it compiles,
+\ unfolded or as a trail.
 : FENCED-OPTIONAL? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
+   it ITEM-SUBQUERY @ if false exit then
    plan TOP-LEVEL LEVEL-NODE @ plan PLAN-OPTIONAL @ = if false exit then
    plan PLAN-UNFOLDING @ MATCH nullable
       none OF ENDOF
@@ -2956,6 +2961,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
 : JOINS-FENCE? ( ^plan ^item ^relation -- bool )
    {: plan x:^ g:^ :}
    x ITEM-KIND @ KIND-OPTIONAL KIND-EQ 0= if false exit then
+   x ITEM-SUBQUERY @ if false exit then
    x ITEM-COLUMNS @ NULLABLE:SOME? 0= if false exit then
    plan x g RELATION-BINDINGS @ BY-BRANCH? if false exit then
    g RELATION-TABLES @ 1+ FENCE-TABLES > 0= ;

@@ -263,7 +263,8 @@ STRUCTURE leaf DERIVE addr
       some OF al swap [type] n COPY-VEC NULLABLE:SOME ENDOF
    ;MATCH to ITEM-FILTERS !
    from ITEM-TABLE @ to ITEM-TABLE ! from ITEM-SUBJECT @ to ITEM-SUBJECT !
-   from ITEM-TABLES @ to ITEM-TABLES ! ;
+   from ITEM-TABLES @ to ITEM-TABLES !
+   from ITEM-SUBQUERY @ to ITEM-SUBQUERY ! ;
 
 \ A nested group as a derived table, its columns, tables and emptiness, in a
 \ frame ended once the columns are copied out via the work arena.
@@ -1167,6 +1168,7 @@ STRUCTURE leaf DERIVE addr
    then then
    \ PostgreSQL pulls a plain subselect up as it does r's FROM.
    r RELATION-TABLES @ it ITEM-TABLES !
+   r RELATION-SUBQUERY? r RELATION-JOINED? 0= and it ITEM-SUBQUERY !
    filters NULLABLE:SOME it ITEM-FILTERS !
    r RELATION-BRANCHES @ it ITEM-BRANCHES !
    plan group r ROW-SUBJECT it ITEM-SUBJECT ! ;
