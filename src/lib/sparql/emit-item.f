@@ -2040,20 +2040,6 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop true ;
 
-\ The nested group that is the group's only pattern, the rest FILTERs,
-\ else 0.
-: SOLE-GROUP ( ^syntax n -- n )
-   {: state group:n :}
-   0 state group NODE-A@ begin dup 0<> while
-      {: found:n list:n :} state list NODE-A@ {: node:n :}
-      state node NODE-K {: k:n :}
-      k N-FILTER = if found else
-         k N-GROUP = found 0= and 0= if 0 exit then
-         node
-      then
-      state list NODE-B@
-   repeat drop ;
-
 \ Whether ITEMS adds the nested group's items to top's: JOINED? admits
 \ it, or it ends a chain of SOLE-GROUPs from top, no OPTIONAL's group.
 : MERGED? ( ^plan n n -- bool )

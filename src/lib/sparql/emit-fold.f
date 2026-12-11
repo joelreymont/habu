@@ -5,12 +5,13 @@
 \ step after its fold reads, has each branch read the
 \ source's `rows` F alone, with no WHERE: its conditions, the `rows` column
 \ first, are its column ok, which the group tests beside the meets on the
-\ union's columns. PostgreSQL pulls into a union's append only a branch of
-\ one table with no WHERE, so it can probe or hash such a union; it has no
-\ arms. Two rows unions of one run on one subject variable read one row of
-\ each F, as one union with a branch per F, where each source's subject
-\ slot is a unique column, neither reads two sources of one F, and any two
-\ sources across them share F and subject slot or hold no subject in common.
+\ union's columns; an arm of more than one FROM item keeps its WHERE, its ok
+\ true. PostgreSQL pulls into a union's append only a branch of one table
+\ with no WHERE, so it can probe or hash such a union; it has no arms. Two
+\ rows unions of one run on one subject variable read one row of each F, as
+\ one union with a branch per F, where each source's subject slot is a
+\ unique column, neither reads two sources of one F, and any two sources
+\ across them share F and subject slot or hold no subject in common.
 \
 \ A group folds its items in order (SPARQL 1.1 section 18.2.2.6) into one
 \ FROM of CROSS JOINs: a joined item meets the bindings so far in the
@@ -254,7 +255,11 @@
 \ solutions (not in the FILTER of a kept EXISTS, OPTIONAL, unmerged group, UNION
 \ branch, MINUS or walk), its group calls nothing volatile, and its facts
 \ hold: shaped, own, and where it is tested under a semi join, not far. Else
-\ it is kept. EXISTS-FACTS finds them in one walk of the statement that binds
+\ it is kept. A source union of a semi join's own group writes its arms'
+\ WHERE as ok, as a rows union does, where it does not fuse (a fused union
+\ has no ok) and no FILTER of the group calls EXISTS (each pulled-up arm
+\ would copy that test); a nested group's branch testing ok is no append
+\ member. EXISTS-FACTS finds them in one walk of the statement that binds
 \ each variable by SPARQL's scope at the depth of the context that binds it
 \ first: the root, a sub-SELECT body, which hides those around it, or an
 \ EXISTS group; past grouping, a query's keys alone are bound, but its
@@ -466,7 +471,7 @@ private
    plan NEW-SQL {: t:^ :}
    b BRANCHES-SOURCE @ MATCH branch-source
       kept OF {: bs:^ :} plan t bs cols false +UNION-TEXT ENDOF
-      item OF {: u:^ :} plan t u cols false +UNION-OF drop ENDOF
+      item OF {: u:^ :} plan t u cols false false +UNION-OF drop ENDOF
    ;MATCH
    \ A CTE the branches made is no index: no gate copies them.
    plan ADDED-CTES added = if it ITEM-READS @ else 0 then {: reads:n :}
@@ -4469,22 +4474,6 @@ INSTALL-FOLD
    outer plan PLAN-COLLECTED !  was plan PLAN-NODE !  unions plan PLAN-UNIONS !
    plan POP-LEVEL r filters ;
 
-\ Whether a FILTER calls EXISTS in the group or in the groups below it,
-\ each the only pattern but FILTERs of the one before.
-: FILTER-CALLS-EXISTS? ( ^syntax n -- bool )
-   {: state group:n :}
-   group begin dup 0<> while
-      {: g:n :} state g NODE-A@ begin dup 0<> while
-         {: list:n :} state list NODE-A@ {: part:n :}
-         state part NODE-K N-FILTER = if
-            false state state part NODE-A@ [: EXISTS-LEAF ;] WALK
-            if true exit then
-         then
-         state list NODE-B@
-      repeat drop
-      state g SOLE-GROUP
-   repeat drop false ;
-
 \ The FILTERs compiled over r's copy in b, made in a's place once a ends,
 \ so r and the filters reach b through the work arena. No rel of wr is in a:
 \ each is lasting, in leaves opened before a, or copied out of a's texts by
@@ -4526,18 +4515,13 @@ INSTALL-FOLD
    loop drop work mark ARENA:CUT
    plan r ms NAME-MERGES ;
 
-\ EXISTS-FACTS' bits of a call.
-1 constant FACT-SHAPED
-2 constant FACT-OWN
-4 constant FACT-FAR
-
 \ EXISTS-FACTS' walk. By variable number, depths holds 0 where unbound, else
 \ the depth it is bound at, from 1.
 STRUCTURE scope-walk DERIVE addr
    FIELD depths ^VEC:vector<n>
    FIELD log ^VEC:vector<n>  \ number and former depths pairs, to restore
    FIELD hits ^VEC:vector<n>  \ by depth, the tick of the newest read there
-   FIELD found ^VEC:vector<n>  \ shaped and own EXISTS call and bits pairs
+   FIELD found ^VEC:vector<n>  \ EXISTS call and bits pairs, bits not 0
    FIELD tick n
    FIELD low n  \ the least depth read since the innermost reset
    FIELD walks n  FIELD calls n
@@ -4677,7 +4661,9 @@ STRUCTURE scope-walk DERIVE addr
                w SCOPE-WALK-HITS @ e VEC:AT @ tick > and if
                   FACT-SHAPED FACT-OWN or
                   w SCOPE-WALK-LOW @ e < if FACT-FAR or then
-                  {: bits:n :}
+               else 0 then
+               w SCOPE-WALK-BOUND @ if FACT-BOUND or then {: bits:n :}
+               bits 0<> if
                   w SCOPE-WALK-FOUND @ {: found:^ :}
                   call found VEC:PUSH !  bits found VEC:PUSH !
                then
@@ -4803,7 +4789,7 @@ STRUCTURE scope-walk DERIVE addr
    then
    w SCOPE-WALK-LOW @ low min w SCOPE-WALK-LOW ! ;
 
-\ The shaped and own EXISTS calls and their bits, in pairs, by a walk of the
+\ The EXISTS calls and their bits, in pairs, bits not 0, by a walk of the
 \ statement in the work arena that takes target's parts in its place.
 : FACTS-WALK ( ^plan n nullable<VEC:vector<n>> -- ^VEC:vector<n> )
    {: plan target:n parts :}
@@ -4822,8 +4808,8 @@ STRUCTURE scope-walk DERIVE addr
    plan w state SYNTAX-ROOT @ 0 FACT-WALK
    w SCOPE-WALK-FOUND @ ;
 
-\ The facts of each EXISTS call both shaped and own, found in one walk of the
-\ statement, as PLAN-FACTS; a call it lacks is not both.
+\ The facts of each EXISTS call, found in one walk of the statement, as
+\ PLAN-FACTS; a call it lacks has none.
 : EXISTS-FACTS ( ^plan -- )
    {: plan :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -4891,6 +4877,12 @@ STRUCTURE scope-walk DERIVE addr
    semi 0= bits FACT-FAR and 0= or and
    if EDGE-SEMI else EDGE-EXISTS then ;
 
+\ The bits of the call written whole, running EXISTS-FACTS first if none ran.
+: CALL-FACTS ( ^plan n -- n )
+   {: plan call:n :}
+   plan PLAN-FACTS @ NULLABLE:SOME? 0= if plan EXISTS-FACTS then
+   plan call FACT-BITS ;
+
 \ EDGE-SEMI where PostgreSQL surely pulls up the call's EXISTS written whole,
 \ conjunct if it is a whole WHERE conjunct, not negated; else EDGE-EXISTS.
 : JOINED-EXISTS? ( ^plan n bool -- edge )
@@ -4899,13 +4891,7 @@ STRUCTURE scope-walk DERIVE addr
    conjunct 0= state state call NODE-A@ VOLATILE? or if EDGE-EXISTS exit then
    plan EXISTS-PLACE {: placed:bool semi:bool :}
    placed 0= if EDGE-EXISTS exit then
-   plan PLAN-FACTS @ MATCH nullable
-      none OF plan EXISTS-FACTS plan call conjunct RECURSE ENDOF
-      some OF {: m:^ :}
-         m MAP-KEYS @ m MAP-VALUES @ m MAP-CAP @ call HM:PROBE cells
-         m MAP-VALUES @ + @ semi FACTS-EDGE
-      ENDOF
-   ;MATCH ;
+   plan call CALL-FACTS semi FACTS-EDGE ;
 
 \ The bits of each of the parts' calls, by a walk that takes them in the
 \ split call's place, into bits.
@@ -5109,10 +5095,10 @@ STRUCTURE split DERIVE addr
 \ scope its substitution; the group's rels but the leaves are the statement's.
 \ Conjunct and anti say whether it is a whole WHERE conjunct, not negated or
 \ negated; row whether such a conjunct reads the enclosing row; edge is its
-\ level's kind. Answers the reads counted in writing it and whether its
-\ group has no solution.
-: +EXISTS-CALL ( ^plan n n bool bool bool edge -- n bool )
-   {: plan call:n group:n conjunct:bool anti:bool row:bool edge :}
+\ level's kind and facts the bits it was judged by, its level's. Answers the
+\ reads counted in writing it and whether its group has no solution.
+: +EXISTS-CALL ( ^plan n n bool bool bool edge n -- n bool )
+   {: plan call:n group:n conjunct:bool anti:bool row:bool edge facts:n :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer :}
    plan PLAN-REGION @ {: enclosing :}
@@ -5139,6 +5125,7 @@ STRUCTURE split DERIVE addr
    plan PLAN-READS @ {: reads:n :}
    a REGION-ALLOCATOR plan PLAN-AL ! plan PLAN-STATEMENT @ plan PLAN-TEXTS !
    plan edge call NULLABLE:NONE NULLABLE:NONE PUSH-LEVEL
+   facts plan TOP-LEVEL LEVEL-FACTS !
    copy if
       plan plan group NULLABLE:NONE FILTERED-GROUP
       over RELATION-EMPTY? if drop nip a
@@ -5235,7 +5222,7 @@ STRUCTURE split DERIVE addr
    plan AL parts VEC:COUNT [type] n VEC:NEW {: bits:^ :}
    conjunct if plan EXISTS-PLACE else false false then
    {: placed:bool semi:bool :}
-   placed if plan call parts bits PART-FACTS then
+   plan call parts bits PART-FACTS
    plan PLAN-UNJOINED @ plan PLAN-SUBPLANS @ {: held:bool counted:n :}
    plan FILTERING-TABLES {: tables:n :}
    plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :} v plan PLAN-OUT !
@@ -5247,7 +5234,7 @@ STRUCTURE split DERIVE addr
       {: edge :}
       parts i VEC:AT @ {: part:n :}
       plan part plan TREE part NODE-A@ conjunct false i free < 0= edge
-      +EXISTS-CALL
+      bits i VEC:AT @ +EXISTS-CALL
       {: more:n none:bool :} written more + empty none or
    loop {: written:n empty:bool :}
    out plan PLAN-OUT !
@@ -5289,6 +5276,7 @@ STRUCTURE split DERIVE addr
    conjunct dup if
       drop plan group [: plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY?
    then {: row:bool :}
-   plan call group conjunct anti row edge +EXISTS-CALL 2drop ;
+   plan call group conjunct anti row edge plan call CALL-FACTS +EXISTS-CALL
+   2drop ;
 
 ;package

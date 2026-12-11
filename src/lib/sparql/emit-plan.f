@@ -681,6 +681,8 @@ STRUCTURE level DERIVE addr
    \ projection order; none until a scan first stops at the level.
    FIELD around nullable<VEC:vector<bool>>
    FIELD marker n  \ a group level's marker once walked, else UNKNOWN-MARKER
+   \ An EXISTS call's: the fact bits its call was judged by, else 0.
+   FIELD facts n
 ;STRUCTURE
 
 \ A level keeps its pushed kind until popped, and only the top pops, so an
@@ -1161,6 +1163,24 @@ STRUCTURE plan DERIVE addr
    \ first.
    FIELD type-matches nullable<VEC:vector<type-match>>
 ;STRUCTURE
+
+\ PLAN-FACTS' bits of an EXISTS call; FACT-BOUND: a pattern of its level reads
+\ a variable bound outside it, so each of its runs reads about one row.
+1 constant FACT-SHAPED
+2 constant FACT-OWN
+4 constant FACT-FAR
+8 constant FACT-BOUND
+
+\ The bits PLAN-FACTS holds for the EXISTS call, 0 for a call it lacks.
+: FACT-BITS ( ^plan n -- n )
+   {: plan call:n :}
+   plan PLAN-FACTS @ MATCH nullable
+      none OF 0 ENDOF
+      some OF {: m:^ :}
+         m MAP-KEYS @ m MAP-VALUES @ m MAP-CAP @ call HM:PROBE cells
+         m MAP-VALUES @ + @
+      ENDOF
+   ;MATCH ;
 
 \ The expression as an SQL condition by its form, FORM-OF's: true where its
 \ effective boolean value is, else false or NULL, which WHERE and ON drop alike.

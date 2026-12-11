@@ -1078,9 +1078,10 @@ STRUCTURE from-run DERIVE addr
    arms @ 1 > rg END-REGION work mark ARENA:CUT ;
 
 \ Appends the item's union of columns cols, fused where FUSES? holds and ok
-\ not; ok: each arm's WHERE is its column ok. Answers whether two arms or more.
-: +UNION-OF ( ^plan ^rel ^item ^VEC:vector<binding> bool -- bool )
-   {: plan out:^ it:^ cols:^ ok:bool :}
+\ not; rows: its arms read the source's rows; ok: each arm's WHERE is its
+\ column ok. Answers whether two arms or more.
+: +UNION-OF ( ^plan ^rel ^item ^VEC:vector<binding> bool bool -- bool )
+   {: plan out:^ it:^ cols:^ rows:bool ok:bool :}
    ok 0= if plan it FUSES? if plan out it cols +FUSED-UNION exit then then
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL 1 [type] ^chain VEC:NEW 0 VEC:AT {: ch:^ :}
@@ -1088,7 +1089,7 @@ STRUCTURE from-run DERIVE addr
    plan WORK-AL 1 [type] bool VEC:NEW 0 VEC:AT {: many:^ :}
    false many !
    out s" (" +TEXT
-   plan it ok [: over 0<> many @ or many !
+   plan it rows [: over 0<> many @ or many !
       plan out cols ok ch +UNION-BRANCH false ;]
    ANY-BRANCH drop
    out s" )" +TEXT
@@ -1151,7 +1152,7 @@ STRUCTURE from-run DERIVE addr
          plan t bs cols false +UNION-TEXT plan t b cols scope WHOLE-FROM
       ENDOF
       item OF {: u:^ :}
-         plan NEW-SQL {: t:^ :} plan t u cols false +UNION-OF drop t
+         plan NEW-SQL {: t:^ :} plan t u cols false false +UNION-OF drop t
       ENDOF
    ;MATCH {: whole:^ :}
    plan whole from +AS {: alias:str :}
@@ -1229,6 +1230,20 @@ STRUCTURE from-run DERIVE addr
    plan PLAN-LEVELS @ k VEC:AT LEVEL-KIND @
    joined 0= if EDGE-EXISTS EDGE-EQ exit then
    dup EDGE-SEMI EDGE-EQ swap EDGE-MINUS EDGE-EQ or ;
+
+\ Whether the kept EXISTS whose level holds level k, past the semi joins
+\ between, has FACT-BOUND; true where no kept EXISTS holds it.
+: KEPT-BOUND? ( ^plan n -- bool )
+   {: plan k:n :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   k 1- begin
+      dup 0< if drop true exit then
+      ls over VEC:AT LEVEL-KIND @ {: kind:edge :}
+      kind EDGE-GROUP EDGE-EQ kind EDGE-SEMI EDGE-EQ or
+   while 1- repeat
+   ls swap VEC:AT {: l:^ :}
+   l LEVEL-KIND @ EDGE-EXISTS EDGE-EQ 0= if true exit then
+   l LEVEL-FACTS @ FACT-BOUND and 0<> ;
 
 \ A layer over the substitution of the group's always bindings of cols'
 \ variables: a kept level's union folded late meets them in its arms, inside
@@ -1321,6 +1336,14 @@ STRUCTURE from-run DERIVE addr
    \ An arm meeting the outer row stops PostgreSQL joining an EXISTS and is
    \ scanned per row under a MINUS: joined, t's branches meet no substitution.
    plan true EXISTS-LEVEL? {: joined:bool :}
+   \ A semi join scans an arm with a WHERE whole per row, so flat writes its
+   \ WHERE as ok, unless a kept EXISTS lacking FACT-BOUND reprobes it per run.
+   plan MARKER {: k:n :}
+   joined k plan PLAN-LEVELS @ VEC:COUNT 2 - = and if
+      plan TREE dup plan PLAN-LEVELS @ k VEC:AT LEVEL-NODE @ NODE-A@
+      FILTER-CALLS-EXISTS? 0= plan it FUSES? 0= and  plan k KEPT-BOUND? and
+   else false then {: flat:bool :}
+   rows flat or {: ok:bool :}
    \ PostgreSQL copies a kept EXISTS's qual into each arm of a union it pulls
    \ up, doubling the plan per nested level: a fence keeps the union whole.
    plan false EXISTS-LEVEL? {: kept:bool :}
@@ -1333,10 +1356,10 @@ STRUCTURE from-run DERIVE addr
    moved if plan joined if NULLABLE:NONE else arms then PUSH-OUTER else 0 0 then
    {: binders:n base:n :}
    plan NEW-SQL {: t:^ :}
-   plan t it cols rows +UNION-OF {: many:bool :}
+   plan t it cols rows ok +UNION-OF {: many:bool :}
    it ITEM-READS @ {: reads:n :}
    moved if plan outer binders base POP-OUTER then
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met held
-   joined kept many rows false false JOIN-LATERAL drop ;
+   joined kept many ok false false JOIN-LATERAL drop ;
 
 ;package

@@ -547,6 +547,36 @@ private
       state leaf EXISTS-CALL? if true 0 exit then
    then found state leaf OPERAND ;
 
+\ The nested group that is the group's only pattern, the rest FILTERs,
+\ else 0.
+: SOLE-GROUP ( ^syntax n -- n )
+   {: state group:n :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: found:n list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K {: k:n :}
+      k N-FILTER = if found else
+         k N-GROUP = found 0= and 0= if 0 exit then
+         node
+      then
+      state list NODE-B@
+   repeat drop ;
+
+\ Whether a FILTER calls EXISTS in the group or in the groups below it,
+\ each the only pattern but FILTERs of the one before.
+: FILTER-CALLS-EXISTS? ( ^syntax n -- bool )
+   {: state group:n :}
+   group begin dup 0<> while
+      {: g:n :} state g NODE-A@ begin dup 0<> while
+         {: list:n :} state list NODE-A@ {: part:n :}
+         state part NODE-K N-FILTER = if
+            false state state part NODE-A@ [: EXISTS-LEAF ;] WALK
+            if true exit then
+         then
+         state list NODE-B@
+      repeat drop
+      state g SOLE-GROUP
+   repeat drop false ;
+
 \ Whether found or the leaf is an aggregate call; what WALK walks next.
 : AGGREGATE-FOUND ( bool ^syntax n -- bool n )
    {: found:bool state leaf:n :}

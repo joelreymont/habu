@@ -889,7 +889,9 @@ STRUCTURE chain DERIVE addr
    repeat drop ;
 
 \ Appends what follows a branch's cols columns: x as rn unless empty, then
-\ u's FROM and WHERE, the WHERE as ok where ok holds.
+\ u's FROM and WHERE, the WHERE as ok where ok holds and the FROM is one
+\ item; a join keeps its WHERE, which may hold its condition, and an empty
+\ WHERE is ok true.
 : +TAIL ( ^plan ^rel ^relation n str bool bool -- )
    {: plan out:^ u:^ cols:n x:str ok:bool first:bool :}
    x STR:LEN 0<> if
@@ -898,6 +900,10 @@ STRUCTURE chain DERIVE addr
    then
    ok if
       cols 0<> x STR:LEN 0<> or if out s" ," +SQL then
+      u RELATION-JOINED? u RELATION-WHERE @ CLAUSE-EMPTY? or if
+         out s"  true" +SQL first if out s"  AS ok" +SQL then
+         plan out u +FROM-WHERE exit
+      then
       out s"  (" +SQL plan out u RELATION-WHERE @ +CLAUSE
       out s" )" +SQL first if out s"  AS ok" +SQL then
       out u RELATION-FROM @ +FROM-OF
