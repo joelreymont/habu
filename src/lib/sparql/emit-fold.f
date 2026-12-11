@@ -586,15 +586,50 @@ private
       state list NODE-B@
    repeat drop ;
 
-\ Whether the scope binds maybe what the OPTIONAL's column o binds always and
-\ its group is REACHED? by.
+\ Whether no solution of pattern n, a group's part, binds the variable: a
+\ BIND of another, or a pattern that PATTERN-BINDS? it not.
+: BINDS-NONE? ( ^plan n n -- bool )
+   {: plan part:n var:n :} plan TREE {: state :}
+   state part NODE-K N-BIND = if
+      state state part NODE-B@ plan var NAME-NUMBER NUMBER-NAMED? 0= exit
+   then
+   plan part var PATTERN-BINDS? 0= ;
+
+\ Whether `=` on the variable reaches a triple's read in each solution of
+\ pattern n that binds it, top the OPTIONAL's group: of a union, in each
+\ branch; of a group, in each part that binds it, none stopping it as in
+\ REACHED?; of any other pattern, by REACHED?.
+: BOUND-REACHED? ( ^plan n n bool -- bool )
+   {: plan part:n var:n top:bool :}
+   plan TREE {: state :} state part NODE-K {: kind:n :}
+   kind N-UNION = if
+      plan state part NODE-A@ var false RECURSE 0= if false exit then
+      plan state part NODE-B@ var false RECURSE exit
+   then
+   kind N-GROUP = if
+      state part NODE-A@ begin dup 0<> while
+         {: list:n :} state list NODE-A@ {: x:n :}
+         plan x top STOPS-EQ? if false exit then
+         plan x var false RECURSE 0= if false exit then
+         state list NODE-B@
+      repeat drop true exit
+   then
+   plan part var BINDS-NONE? if true exit then
+   plan part var false REACHED? ;
+
+\ Whether the OPTIONAL can gate its meeting of column o with the scope's
+\ binding of the variable: one binds it always, the other maybe, and `=`
+\ reaches the group's reads where the maybe one is bound: REACHED? where
+\ the scope's is, else BOUND-REACHED?.
 : GATE-COLUMN? ( ^plan ^item ^VEC:vector<binding> ^binding -- bool )
    {: plan it:^ scope:^ o:^ :}
    plan scope o BINDING-VAR @ FIND-PLACE {: k:n :}
-   k 0< o BINDING-ALWAYS? 0= or if false exit then
-   scope k VEC:AT BINDING-ALWAYS? if false exit then
-   plan plan scope k VEC:AT o SAME-SQL TESTABLE? 0= if false exit then
-   plan plan TREE it ITEM-NODE @ NODE-A@ o BINDING-VAR @ true REACHED? ;
+   k 0< if false exit then
+   scope k VEC:AT {: s:^ :}
+   s BINDING-ALWAYS? o BINDING-ALWAYS? xor 0= if false exit then
+   plan plan s o SAME-SQL TESTABLE? 0= if false exit then
+   plan plan TREE it ITEM-NODE @ NODE-A@ o BINDING-VAR @ true
+   o BINDING-ALWAYS? if REACHED? else BOUND-REACHED? then ;
 
 \ Whether the OPTIONAL's table tests its meetings itself: a gated compile, its
 \ group no CTE nor order-dependent sub-SELECT, a GATE-COLUMN?, reads in MOST.
@@ -686,28 +721,45 @@ private
    0= if item exit then
    plan plan item own COPY-BODY alias GATE-COPY ;
 
+\ Gates column o, which the scope's s binds always and o maybe, on o: its
+\ value is the gate's left, and own gains `o IS NULL`, true in the last
+\ branch, so its copy holds only the rows that meet every outer row.
+: +COLUMN-GATE ( ^plan ^binding ^binding ^VEC:vector<gate> ^clause -- )
+   {: plan s:^ o:^ gates:^ own:^ :}
+   gates VEC:PUSH {: g:^ :}
+   o BINDING-SQL @ g GATE-LEFT ! plan s o SAME-SQL g GATE-SAME !
+   plan NEW-SQL {: v:^ :} v o +BINDING v s"  IS NULL" +SQL
+   plan own v +OWN-TEST ;
+
 \ The OPTIONAL's table t under the alias as a lateral testing what cols meet of
-\ the scope; its last branch reads one copy of t, cut by +OWN-FILTERS.
+\ the scope, gated on the scope's value or on a GATE-COLUMN? the scope binds
+\ always; its last branch reads one copy of t, cut by +OWN-FILTERS and each
+\ such column's `IS NULL`.
 : GATED-SIDE ( ^plan ^item ^rel str ^VEC:vector<binding> ^VEC:vector<binding>
       -- ^rel )
    {: plan it:^ t:^ alias:str cols:^ scope:^ :}
    plan plan WORK-AL CLAUSE-IN {: strict:^ :}
    plan WORK-AL 0 [type] gate VEC:NEW {: gates:^ :}
+   plan NEW-CLAUSE {: own:^ :}
    cols VEC:COUNT 0 ?do
       cols i VEC:AT {: o:^ :}
       plan scope o BINDING-VAR @ FIND-PLACE {: k:n :}
       k -1 > if
          scope k VEC:AT {: s:^ :}
-         s BINDING-ALWAYS? if true else plan it scope o GATE-COLUMN? then
-         if plan s o strict gates INSIDE drop then
+         s BINDING-ALWAYS? o BINDING-ALWAYS? 0= and if
+            plan it scope o GATE-COLUMN? if plan s o gates own +COLUMN-GATE then
+         else
+            s BINDING-ALWAYS? if true else plan it scope o GATE-COLUMN? then
+            if plan s o strict gates INSIDE drop then
+         then
       then
    loop
    plan NEW-SQL {: x:^ :} t x alias +AS-OF
    gates VEC:COUNT 0= if x exit then
    \ +GATED writes the group once more for each gate.
    plan it ITEM-READS @ gates VEC:COUNT * COUNT-READS
-   plan NEW-CLAUSE {: own:^ :}
-   plan  plan cols it ITEM-FILTERS @ own +OWN-FILTERS
+   own CLAUSE-CONDITIONS @ VEC:COUNT {: nulls:n :}
+   plan  plan cols it ITEM-FILTERS @ own +OWN-FILTERS  nulls +
    0= if t else plan x own COPY-BODY then  alias GATE-COPY {: last:^ :}
    plan NEW-SQL {: out:^ :}
    out s" LATERAL " +SQL

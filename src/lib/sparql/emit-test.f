@@ -1544,8 +1544,8 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
    text s" IS NULL OR u." STR:COUNT-SUB 0 T=
-   text s" AS t8 WHERE t7.v3 = t8.v3 UNION ALL " STR:COUNT-SUB 1 T=
-   text s" AS t8 WHERE t7.v3 IS NULL AND (t7.v3 IS NULL OR t7.v3 = t8.v3) OFFSET 0) AS t8 "
+   text s" AS t9 WHERE t7.v3 = t9.v3 UNION ALL " STR:COUNT-SUB 1 T=
+   text s" AS t9 WHERE t7.v3 IS NULL AND (t7.v3 IS NULL OR t7.v3 = t9.v3) OFFSET 0) AS t9 "
    STR:COUNT-SUB 1 T= ;
 
 \ A union under a kept EXISTS of a fused VALUES arm and others is fenced.
@@ -4958,9 +4958,13 @@ private
    s" one reading the row an EXISTS substitutes stays a derived table" T-LABEL
    s" SELECT ?p WHERE { ?p <urn:t> ?k FILTER EXISTS { { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } } }"
    LATE-STORE al PAIR-SQL ONE-TABLE
-   s" one an OPTIONAL's group reads whole is one CTE" T-LABEL
+   s" one an OPTIONAL's group binds maybe is gated, its copy the one CTE" T-LABEL
    s" SELECT ?p ?o WHERE { ?p <urn:t> <urn:k> OPTIONAL { { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?q <urn:b> ?o FILTER NOT EXISTS { ?q <urn:c> ?z } } } }"
-   LATE-STORE al PAIR-SQL ONE-CTE
+   LATE-STORE al PAIR-SQL {: gated:str :}
+   gated s" AS MATERIALIZED (SELECT * FROM " STR:COUNT-SUB 1 T=
+   gated s" LEFT JOIN LATERAL (" STR:COUNT-SUB 1 T=
+   gated s" WHERE t4.id = t6.v0 UNION ALL " STR:COUNT-SUB 1 T=
+   gated s" AS t6 WHERE t6.v0 IS NULL) SELECT * FROM t7) AS t6 WHERE t6.v0 IS NULL AND " STR:COUNT-SUB 1 T=
    s" one whose column a VALUES of two rows gives is one CTE" T-LABEL
    s" SELECT ?p ?o WHERE { VALUES (?p ?k) { (<urn:x> <urn:y>) (<urn:z> <urn:w>) } { ?p <urn:a> ?o FILTER NOT EXISTS { ?o <urn:c> ?z } } UNION { ?p <urn:b> ?o FILTER NOT EXISTS { ?p <urn:c> ?z } } }"
    LATE-STORE al PAIR-SQL ONE-CTE
@@ -8925,8 +8929,9 @@ private
 : OPTIONAL-UNGATED ( str ^ALLOC:allocator -- )
    MAYBE-STATEMENT s" LEFT JOIN LATERAL" STR:COUNT-SUB 0 T= ;
 
-\ An OPTIONAL binding always a maybe variable of the rows before meets it in a
-\ lateral by `=`, unless something in its group stops the gate.
+\ An OPTIONAL binding always a maybe variable of the rows before, or maybe an
+\ always one, meets it in a lateral by `=`, unless something in its group
+\ stops the gate.
 : TEST-OPTIONAL-GATED ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an OPTIONAL's one triple meets a maybe variable in a lateral" T-LABEL
@@ -8965,6 +8970,15 @@ private
    union s" WHERE t1.z = t6.v2 UNION ALL" STR:COUNT-SUB 1 T=
    \ The last branch's copy is the one CTE: the union is none.
    union s" MATERIALIZED" STR:COUNT-SUB 1 T=
+   s" a union with a branch leaving a variable of the rows before unbound meets it on its column" T-LABEL
+   s" OPTIONAL { { ?x <urn:q> ?z } UNION { ?z <urn:p> ?w } }" al MAYBE-SQL
+   {: side:str :}
+   side s" LEFT JOIN LATERAL (" STR:COUNT-SUB 1 T=
+   side s" AS t6 WHERE t4.s = t6.v0 UNION ALL " STR:COUNT-SUB 1 T=
+   \ The last branch reads a copy of the rows that leave it unbound alone.
+   side s" AS t6 WHERE t6.v0 IS NULL) SELECT * FROM t7) AS t6 WHERE t6.v0 IS NULL AND (t6.v0 IS NULL OR t4.s = t6.v0))" STR:COUNT-SUB 1 T=
+   s" one whose other branch BINDs it keeps the meeting in the ON" T-LABEL
+   s" OPTIONAL { { ?x <urn:q> ?z } UNION { ?z <urn:p> ?w BIND(?w AS ?x) } }" al OPTIONAL-UNGATED
    s" a grouped sub-SELECT meets it by its key" T-LABEL
    s" OPTIONAL { SELECT ?shown (COUNT(?z) AS ?k) WHERE { ?shown <urn:q> ?z } GROUP BY ?shown }"
    al MAYBE-SQL {: sub:str :}

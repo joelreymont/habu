@@ -27,6 +27,10 @@
 \ a triple's X, read by index, is read in the last branch through a copy of
 \ its own tests and the non-volatile conjuncts of the group's such FILTERs,
 \ only where those add a condition to its tests.
+\ An OPTIONAL's X whose own column binds maybe a variable the items on its
+\ left bind always gates that meeting so, its k that column: PostgreSQL tests
+\ e without a read in a union's branch that leaves k unbound, and the copy
+\ holds only X's rows with k NULL, which meet every row on the left.
 \ Of n, branch i holds k1..k(i-1) IS NULL, ei and `(kj IS NULL OR ej)` for
 \ each later j, and the last each k IS NULL, so a pair of rows is in one
 \ branch. The last repeats the meetings, true there, since PostgreSQL
@@ -1746,7 +1750,9 @@ private
    gates VEC:COUNT 0 ?do out s"  AND " +SQL out gates i VEC:AT 1 +GATE loop ;
 
 \ Appends under the alias item's rows that strict holds of and that meet the
-\ gates; the last branch reads last: item's rows the enclosing query keeps.
+\ gates; the last branch reads last: item's rows the enclosing query keeps,
+\ which a copy cut on a gate's `left IS NULL` keeps where left is the item's
+\ own column: those rows meet every outer value.
 : +GATED ( ^plan ^rel ^rel ^rel str ^clause ^VEC:vector<gate> bool -- )
    {: plan out:^ item:^ last:^ alias:str strict:^ gates:^ fence:bool :}
    out s" (" +SQL

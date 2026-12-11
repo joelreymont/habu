@@ -317,8 +317,9 @@ ENUM held-triple<a>
    VARIANT unfolded FIELD item ^a ;VARIANT
 ;ENUM
 
-\ One meeting of a FROM item with a maybe binding, whose value is left: same
-\ is that it and the item's hold one term, true of no NULL left.
+\ One meeting of a FROM item and a binding outside it, one of them maybe,
+\ whose value is left: the outside value or the item's own column. same is
+\ that the two hold one term, true of no NULL left.
 STRUCTURE gate DERIVE addr FIELD left ^rel FIELD same ^rel ;STRUCTURE
 
 \ A sublink's gate on a maybe binding from outside it, and test, the
