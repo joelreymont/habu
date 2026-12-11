@@ -259,7 +259,7 @@
 \ writes its arms' WHERE as ok, as a rows union does, where it does not fuse
 \ (a fused union has no ok), no FILTER of the group calls EXISTS (each
 \ pulled-up arm would copy that test), a column of it an index serves meets
-\ a binding outside it, and the nearest kept EXISTS whose level holds the
+\ a binding outside it, or a FILTER of the group equates it with one, and the nearest kept EXISTS whose level holds the
 \ semi join's has a pattern reading a variable bound outside it, or, where
 \ none does, a constant or VALUES list binds the query's solutions; a nested
 \ group's branch testing ok is no append member.
@@ -3609,9 +3609,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    g ITEM-TABLE @ t alias +AS-OF plan t where +WHERE t s" )" +SQL
    g ITEM-HOISTED @ plan TREE g ITEM-NODE @ SLICED? or
    if t else plan t THROUGH-CTE then {: body:^ :}
-   plan NEW-SQL {: v:^ :}
-   v s" (" +SQL plan v bs gs false +MEMBER-KEYS v s" ) IN " +SQL v body +REL
-   v s"  IS TRUE" +SQL plan r RELATION-WHERE @ v +CONDITION ;
+   plan bs gs body r +KEYS-IN ;
 
 \ Folds the run from..to in connected order once its rows unions are joined
 \ and its unions started, its MEMBERSHIP? items last.

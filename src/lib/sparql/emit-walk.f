@@ -16,6 +16,12 @@
 \ needs an index that finds each step's rows from the seed, the distinct
 \ solutions join instead, by LATERAL, a walk that holds its own WITH and starts
 \ from their seed, a given end: a test stops at its first row.
+\ A walk from constants or a VALUES in an EXISTS or MINUS, reading no outer
+\ variable, answers alike for each outer row. Joined, each row scans the
+\ closure to its first match; tested by `(keys) IN (SELECT keys FROM t) IS
+\ TRUE` it is read once, hashed where PostgreSQL's estimate of it fits its
+\ hash memory, the VALUES it stands for folded with it. IS TRUE keeps
+\ PostgreSQL from pulling the IN up into a join that scans it per row again.
 \ From a given end, unless the steps are a CTE, the first steps are the steps
 \ compiled from that end: each source meets it in its own column, and one
 \ whose column cannot hold it is left out. Only `*` and `?` write its seeds,
@@ -152,10 +158,8 @@ private
       then
    loop false ;
 
-\ The walk of the triple, its name left to JOIN-WALK: from a CONSTANT-END,
-\ else from the terms of a VALUES of items, so it reads no outer row; else
-\ from a given end, else from an end r binds always, the subject first;
-\ else from every node.
+\ The walk of the triple, its name left to JOIN-WALK, from the first seed
+\ the header lists that it has, the subject's before the object's.
 : NEW-WALK ( ^plan ^VEC:vector<item> n ^relation -- ^walk )
    {: plan items:^ triple:n r:^ :}
    plan TREE {: state :}
@@ -1675,7 +1679,7 @@ STRUCTURE term-list DERIVE addr
    plan w WALK-SEED @ VAR {: var:n :} var w WALK-VAR !
    w PLUS? plan items var at to NODE? or w WALK-NODED ! ;
 
-\ Whether var is one of r's that keeps EACH-SEED? from holding.
+\ Whether r binds var, neither the seed nor substituted: EACH-SEED? fails.
 : REST-VAR? ( ^plan ^relation n n -- bool )
    {: plan r:^ var:n seed:n :}
    var seed = if false exit then
@@ -1700,9 +1704,8 @@ STRUCTURE term-list DERIVE addr
       then
    loop true ;
 
-\ Whether an index finds each row path n's steps read by the end they start
-\ from, the object end where back. A walk's pairs are a CTE no index serves,
-\ and a negated set reads every other predicate.
+\ Whether an index finds each row path n's steps read from their start, the
+\ object where back: none serves a walk's pairs, a CTE, or a negated set.
 : INDEXED-STEPS? ( ^plan n bool -- bool )
    {: plan path:n back:bool :}
    plan TREE {: state :}
@@ -1714,10 +1717,8 @@ STRUCTURE term-list DERIVE addr
    plan state path NODE-A@ back RECURSE 0= if false exit then
    plan state path NODE-B@ back RECURSE ;
 
-\ Whether JOIN-EACH takes the walk at index at in items: HELD-VARIES? holds,
-\ else made once is cheaper; its seed has a native form: no index serves a
-\ step met by a term; and INDEXED-STEPS? holds in the item's graph: without
-\ an index each seed scans the rows the set walk joins to every seed at once.
+\ Whether JOIN-EACH takes the walk at index at in items: r binds its seed,
+\ natively, and else only substituted variables; HELD-VARIES?; INDEXED-STEPS?.
 : EACH-SEED? ( ^plan ^VEC:vector<item> n ^walk ^relation -- bool )
    {: plan items:^ at:n w:^ r:^ :}
    plan w WALK-SEED @ VAR {: seed:n :}
@@ -1825,10 +1826,8 @@ STRUCTURE term-list DERIVE addr
       then
    loop false ;
 
-\ Whether, once walk item it folds, nothing reads a variable of cols that r
-\ does not bind, nor VALUES-HELD? holds of x, the walk's unfolded VALUES item
-\ or NULL-PTR. x holds every seed the walk answers, so the test stands for
-\ x, which is folded while this is asked and stays folded where it holds.
+\ Whether, walk item it and x, its VALUES item or NULL-PTR, folded, nothing
+\ reads a variable of cols r lacks nor VALUES-HELD? holds; x stays folded so.
 : UNREAD? ( ^plan ^item ^VEC:vector<binding> ^relation ^item n -- bool )
    {: plan it:^ cols:^ r:^ x:^ seed:n :}
    x NULL-PTR <> {: absorb:bool :}
@@ -1839,10 +1838,8 @@ STRUCTURE term-list DERIVE addr
    work mark ARENA:CUT
    dup 0= absorb and if false x ITEM-FOLDED ! then ;
 
-\ Whether TEST-ANSWER tests the walk's answer, of columns cols: in an EXISTS
-\ or MINUS, seeded by constants or a VALUES, and reading no outer variable,
-\ so it answers alike for each outer row; each column a KEYED? one that
-\ KEYS-PLAIN? holds of, or UNREAD?.
+\ Whether TEST-ANSWER tests the walk's answer, of columns cols: each column
+\ a KEYED? one that KEYS-PLAIN? holds of, or UNREAD?.
 : TESTED? ( ^plan ^VEC:vector<item> ^item ^walk ^VEC:vector<binding>
       ^relation -- bool )
    {: plan items:^ it:^ w:^ cols:^ r:^ :}
@@ -1855,11 +1852,7 @@ STRUCTURE term-list DERIVE addr
    plan w WALK-SEED @ FOUND-VAR {: seed:n :}
    plan it cols r items w SEED-ITEM seed UNREAD? ;
 
-\ Tests the walk's answer t, of columns cols, in r's WHERE by `(keys) IN
-\ (SELECT keys FROM t) IS TRUE`. Joined, each outer row scans the closure
-\ to its first match; the IN reads it once, hashed where PostgreSQL's
-\ estimate of it fits its hash memory. IS TRUE keeps PostgreSQL from
-\ pulling the IN up into a join that scans it per row again.
+\ Tests the walk's answer t, of columns cols, in r's WHERE by the hashed IN.
 : TEST-ANSWER ( ^plan ^rel ^VEC:vector<binding> ^relation -- )
    {: plan t:^ cols:^ r:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
@@ -1867,10 +1860,7 @@ STRUCTURE term-list DERIVE addr
    plan NEW-SQL {: body:^ :}
    body s" (SELECT " +SQL plan body bs gs true +MEMBER-KEYS
    body s"  FROM " +SQL t body alias +AS-OF body s" )" +SQL
-   plan NEW-SQL {: v:^ :}
-   v s" (" +SQL plan v bs gs false +MEMBER-KEYS v s" ) IN " +SQL
-   v body +REL v s"  IS TRUE" +SQL plan r RELATION-WHERE @ v +CONDITION
-   plan r plan bs cols SETTLED FORGET-ALL ;
+   plan bs gs body r +KEYS-IN  plan r plan bs cols SETTLED FORGET-ALL ;
 
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables it settles.

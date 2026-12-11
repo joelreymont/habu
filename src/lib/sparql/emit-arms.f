@@ -316,9 +316,8 @@ private
 : EARLY? ( ^plan ^relation ^u8 n -- bool )
    {: plan r:^ names:^ f:n :} plan r RELATION-BINDINGS @ names f EARLY-OVER? ;
 
-\ Applies to r's WHERE each of the filters EARLY? and test hold for; keeps
-\ the others. Decides all first, so a nested EXISTS compiles without this
-\ level's names in the work arena.
+\ Applies to r's WHERE the filters EARLY? and test hold for. Decides all
+\ first: a nested EXISTS compiles without this level's names in the arena.
 : +EARLY-FILTERS-IF ( ^plan ^relation nullable<VEC:vector<n>> [ n -- bool ]
       -- )
    {: plan r:^ list test :}

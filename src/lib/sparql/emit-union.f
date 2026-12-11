@@ -1444,16 +1444,12 @@ STRUCTURE from-run DERIVE addr
    plan it cols group JOINED-SCOPE NULLABLE:SOME plan PLAN-SCOPE !
    false fs VEC:COUNT 0 ?do
       fs i VEC:AT @ {: f:n :}
-      state f NODE-K N-FILTER = if
-         plan it cols group state f NODE-A@ PROBES?
-         if drop true leave then
-      then
+      plan it cols group state f NODE-A@ PROBES?
+      if drop true leave then
    loop outer plan PLAN-SCOPE ! work mark ARENA:CUT ;
 
-\ Whether a column of cols an index serves meets, in the WHERE of the group
-\ compiling, a binding outside the union: the substitution's, the group's
-\ or another item's, or a FILTER of the group equates it with one, the
-\ columns of IRIs of one root compared.
+\ Whether a column of cols an index serves meets a binding outside the union
+\ (the substitution's, the group's, another item's), or FILTER-PROBED? holds.
 : ARM-PROBED? ( ^plan ^item ^VEC:vector<binding> ^relation -- bool )
    {: plan it:^ cols:^ group:^ :}
    cols VEC:COUNT 0 ?do

@@ -889,9 +889,8 @@ STRUCTURE chain DERIVE addr
    repeat drop ;
 
 \ Appends what follows a branch's cols columns: x as rn unless empty, then
-\ u's FROM and WHERE, the WHERE as ok where ok holds and the FROM is one
-\ item; a join keeps its WHERE, which may hold its condition, and an empty
-\ WHERE is ok true.
+\ u's FROM and WHERE; where ok, a one-item FROM's WHERE is the column ok. A
+\ join's WHERE may hold its condition: it stays, ok true as with no WHERE.
 : +TAIL ( ^plan ^rel ^relation n str bool bool -- )
    {: plan out:^ u:^ cols:n x:str ok:bool first:bool :}
    x STR:LEN 0<> if
@@ -1609,6 +1608,14 @@ STRUCTURE chain DERIVE addr
          own if plan v o b +MEMBER-KEY else plan v b o +MEMBER-KEY then
       then
    loop drop ;
+
+\ Adds to r's WHERE `(keys) IN body IS TRUE`, the keys +MEMBER-KEYS writes.
+: +KEYS-IN ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> ^rel
+      ^relation -- )
+   {: plan bs:^ gs:^ body:^ r:^ :}
+   plan NEW-SQL {: v:^ :}
+   v s" (" +SQL plan v bs gs false +MEMBER-KEYS v s" ) IN " +SQL
+   v body +REL v s"  IS TRUE" +SQL plan r RELATION-WHERE @ v +CONDITION ;
 
 \ Whether each key's pair, r's binding in bs and a table's column in gs,
 \ meets as two values.

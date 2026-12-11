@@ -517,9 +517,8 @@ private
 \ Whether PARSE marked node n volatile.
 : VOLATILE? ( ^syntax n -- bool ) NODE-FLAGS@ F-VOLATILE and 0<> ;
 
-\ Whether test holds of a variable at or below node top, of a sub-SELECT only
-\ the names it projects: its other variables are its own. An EXISTS group's
-\ SQL reads each one the scope binds, its substitution.
+\ Whether test holds of a variable at or below node top; of a sub-SELECT,
+\ only of a name it projects. An EXISTS group reads each the scope binds.
 : READS-ANY? ( ^plan n [ n -- bool ] -- bool )
    {: plan top:n test :} plan TREE {: state :}
    top begin dup 0<> while
