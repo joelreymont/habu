@@ -1429,6 +1429,16 @@ private
    i FMT:INT$ str> drop out vl + 2 + il BYTE-COPY
    out size >str ;
 
+\ sp's parts become, in place, variable var's columns vK_i of a derived
+\ table under alias; their shapes stay.
+: NAME-COLUMNS ( ^plan str n ^spread -- )
+   {: plan alias:str var:n sp:^ :}
+   sp PART-COUNT 0 ?do
+      plan var i PART-NAME$ 0 PART-SOURCE-NAMED
+      sp i PART-AT SPREAD-PART-SOURCE !
+   loop
+   alias sp SPREAD-ALIAS ! NULLABLE:NONE sp SPREAD-CHOSEN ! ;
+
 \ The spread of sp's parts as columns vK_i of a derived table under alias,
 \ in the syntax arena.
 : COLUMN-SPREAD ( ^plan str n ^spread -- ^spread )
@@ -1436,13 +1446,10 @@ private
    plan SYNTAX-AL {: al:^ :}
    al sp PART-COUNT [type] spread-part VEC:NEW {: ps:^ :}
    sp PART-COUNT 0 ?do
-      ps i VEC:AT {: c:^ :}
-      sp i PART-AT SPREAD-PART-SHAPE @ c SPREAD-PART-SHAPE !
-      plan var i PART-NAME$ 0 PART-SOURCE-NAMED c SPREAD-PART-SOURCE !
+      sp i PART-AT SPREAD-PART-SHAPE @ ps i VEC:AT SPREAD-PART-SHAPE !
    loop
-   al [type] spread ALLOC:NEW {: c:^ :}
-   alias c SPREAD-ALIAS ! ps c SPREAD-PARTS !
-   NULLABLE:NONE c SPREAD-CHOSEN ! c ;
+   al [type] spread ALLOC:NEW {: c:^ :} ps c SPREAD-PARTS !
+   plan alias var c NAME-COLUMNS c ;
 
 \ A copy of the data keys, their vector and their key records in the
 \ allocator.
@@ -1924,15 +1931,17 @@ ENUM meet-case
    plan v alias b +COLUMN-READ
    v b b BINDING-SPREAD @ NULLABLE:SOME? 0= SET-SQL ;
 
-\ VALUE-READ, b's spread now its parts' columns `alias.vK_i`.
-: COLUMN-READ ( ^plan ^binding str -- )
-   {: plan b:^ alias:str :}
+\ VALUE-READ, b's spread now its parts' columns `alias.vK_i`: rewritten
+\ in place where own, b owning it, else a copy.
+: COLUMN-READ ( ^plan ^binding str bool -- )
+   {: plan b:^ alias:str own:bool :}
    b BINDING-SPREAD @ {: s :}
    plan b alias VALUE-READ true b BINDING-COLUMN!
    s MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: sp:^ :}
    GENERIC b BINDING-SHAPE ! s" " b BINDING-TERM !
-   plan alias b BINDING-VAR @ sp COLUMN-SPREAD NULLABLE:SOME
-   b BINDING-SPREAD ! ;
+   own if plan alias b BINDING-VAR @ sp NAME-COLUMNS s else
+      plan alias b BINDING-VAR @ sp COLUMN-SPREAD NULLABLE:SOME
+   then b BINDING-SPREAD ! ;
 
 \ Before an item that would write b, r's binding, more than once, in a gate's
 \ branches or a triple's arms: where b is a value no column holds and that
@@ -1952,7 +1961,7 @@ ENUM meet-case
    plan NEXT-ALIAS {: alias:str :}
    r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
    from t +REL from s"  AS " +TEXT from alias +TEXT
-   plan b alias COLUMN-READ  0 b BINDING-SQL @ REL-COPIES! ;
+   plan b alias false COLUMN-READ  0 b BINDING-SQL @ REL-COPIES! ;
 
 \ Appends b's value, or each part's of its spread, `,` between two.
 : +PART-VALUES ( ^plan ^rel ^binding -- )

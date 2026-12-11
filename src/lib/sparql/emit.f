@@ -224,7 +224,7 @@ private
          bs k VEC:AT {: b:^ :}
          inner s" ," +SEP plan inner b b BINDING-SHAPE @ +COLUMN
          cols s" ," +SEP cols s" p." b +COLUMN-NAMES
-         b ds COPY-BINDING plan ds LAST alias COLUMN-READ
+         b ds COPY-BINDING plan ds LAST alias false COLUMN-READ
       then
    loop work mark ARENA:CUT
    ds VEC:COUNT d RELATION-GROUPED !

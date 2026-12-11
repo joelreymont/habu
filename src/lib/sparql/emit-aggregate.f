@@ -763,7 +763,7 @@ STRUCTURE order-key DERIVE addr
    g RELATION-BINDINGS @ {: gs:^ :}
    gs VEC:COUNT 0 ?do
       gs i VEC:AT {: b:^ :}
-      plan b alias COLUMN-READ
+      plan b alias false COLUMN-READ
    loop
    plan alias RENAME-AGGREGATES ;
 

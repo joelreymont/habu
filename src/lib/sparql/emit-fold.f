@@ -1701,6 +1701,8 @@ STRUCTURE fence DERIVE addr
 
 \ r joins f's open fence g, ending its region, as a LATERAL, OFFSET 0, of g's
 \ columns r binds otherwise, or lacks and reads later, then its kept rows'.
+\ g and the items folded into it end here, so the bindings r gains own what
+\ they borrowed from them and become their columns in place.
 : CLOSE-FENCE ( ^plan ^fence ^relation -- )
    {: plan f:^ r:^ :}
    f FENCE-OPEN @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
@@ -1756,7 +1758,7 @@ STRUCTURE fence DERIVE addr
          plan PLAN-FENCES @ kf KEPT-FENCE-NEXT !  kept plan PLAN-FENCES !
       ENDOF
    ;MATCH
-   plan r own t alias +LATERAL-SELECT
+   plan r own scope VEC:COUNT base - t alias +LATERAL-SELECT
    work mark ARENA:CUT rg END-REGION ;
 
 \ Fence g, given a copy of r's binding of each of the item's columns g lacks.

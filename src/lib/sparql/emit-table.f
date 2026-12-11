@@ -1018,20 +1018,26 @@ STRUCTURE chain DERIVE addr
 \ b binds column c of the derived table under alias, or its parts; its
 \ term and each part copy what c copies, set after the term is made from
 \ the parts so it counts them once; b may be c, which takes nothing.
-: SET-COLUMN ( ^plan ^binding str ^binding -- )
-   {: plan b:^ alias:str c:^ :}
+\ Where own, b owns its spread, which becomes its columns in place.
+: COLUMN-FROM ( ^plan ^binding str ^binding bool -- )
+   {: plan b:^ alias:str c:^ own:bool :}
    c BINDING-VAR @ {: var:n :}
    c BINDING-ALWAYS? {: always:bool :} c COPIED {: copied:n :}
    c BINDING-RAISES? {: raises:bool :}
    c BINDING-DATA @ {: data :} c BINDING-ALIAS @ {: was:str :}
    var b BINDING-VAR ! always b BINDING-ALWAYS! b c <> if b c TAKE then
-   plan b alias COLUMN-READ  raises b BINDING-RAISES!
+   plan b alias own COLUMN-READ  raises b BINDING-RAISES!
    \ Only the first table c is read under selects c's key columns.
    data NULLABLE:SOME? was STR:LEN 0= and if
       data b BINDING-DATA ! alias b BINDING-ALIAS !
    then
    copied b BINDING-SQL @ REL-COPIES!
    copied b BINDING-SPREAD @ SET-PART-COPIES ;
+
+: SET-COLUMN ( ^plan ^binding str ^binding -- ) false COLUMN-FROM ;
+
+\ b, owning its spread, binds its own column under alias.
+: SET-OWN-COLUMN ( ^plan ^binding str -- ) over true COLUMN-FROM ;
 
 \ Each binding of cols becomes, in place, its column of the derived table
 \ under alias.
@@ -1285,19 +1291,22 @@ STRUCTURE chain DERIVE addr
    loop t ;
 
 \ r's FROM gains t, LATERAL-SELECT of the bindings closed, under the alias,
-\ and each binding becomes its column.
-: +LATERAL-SELECT ( ^plan ^relation ^VEC:vector<^binding> ^rel str -- )
-   {: plan r:^ list:^ t:^ alias:str :}
+\ and each binding becomes its column; the first n own their spreads.
+: +LATERAL-SELECT ( ^plan ^relation ^VEC:vector<^binding> n ^rel str -- )
+   {: plan r:^ list:^ n:n t:^ alias:str :}
    r s"  CROSS JOIN LATERAL " +JOIN 1 r +TABLES
    t r RELATION-FROM @ alias +AS-OF
-   list VEC:COUNT 0 ?do list i VEC:AT @ {: b:^ :} plan b alias b SET-COLUMN loop ;
+   list VEC:COUNT 0 ?do
+      list i VEC:AT @ {: b:^ :}
+      i n < if plan b alias SET-OWN-COLUMN else plan b alias b SET-COLUMN then
+   loop ;
 
 \ r's FROM gains a lateral table of the bindings' values, its SELECT closed
 \ by end, and each binding becomes its column under the alias.
 : +LATERAL-COLUMNS ( ^plan ^relation ^VEC:vector<^binding> str str -- )
    {: plan r:^ list:^ end:str alias:str :}
    plan list LATERAL-SELECT {: t:^ :} t end +SQL
-   plan r list t alias +LATERAL-SELECT ;
+   plan r list 0 t alias +LATERAL-SELECT ;
 
 \ Each merged value of the list becomes a column on r's FROM, which its
 \ reads do not copy: OFFSET 0 keeps PostgreSQL from pulling the lateral up.

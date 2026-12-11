@@ -8131,6 +8131,14 @@ private
    s" SELECT ?s ?o WHERE { ?s <urn:p> ?o . ?s <urn:p2> ?o }"
    TWO-COLS-STORE al EITHER-SET 1 T= ;
 
+\ The level reads a fenced variable's spread by the part columns the fence selects.
+: TEST-FENCE-SPREAD ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an OPTIONAL past a level's eighth table reads its spread's parts" T-LABEL
+   s" SELECT * WHERE { ?x <urn:p> ?o0 . ?x <urn:p> ?o1 . ?x <urn:p> ?o2 . ?x <urn:p> ?o3 . ?x <urn:p> ?o4 . ?x <urn:p> ?o5 . ?x <urn:p> ?o6 . ?x <urn:p> ?o7 OPTIONAL { ?x <urn:p> ?o8 } }"
+   s" " al COLS-STORE al PAIR-SQL
+   s" COALESCE(t.term(t12.v9_0),t.txt_term(t12.v9_1))" STR:COUNT-SUB 1 T= ;
+
 : TEST-NODE-COLS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s\" , \"notnull\": true" al COLS-STORE {: held:str :}
@@ -10629,6 +10637,7 @@ private
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
    [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH
    [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
+   [: TEST-FENCE-SPREAD ;] ARENA:WITH
    [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
    [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH

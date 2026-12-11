@@ -118,6 +118,8 @@ STRUCTURE chosen DERIVE addr
 
 \ Nothing appends to sql once it is stored, and copies are set only on a
 \ rel no other binding holds.
+\ A spread is the binding's it was made for; a copy (COPY-BINDING, TAKE)
+\ shares it to read; only its owner writes it.
 STRUCTURE binding DERIVE addr
    FIELD var n
    FIELD shape n  \ a native column's shape, else GENERIC or KNOWN
@@ -394,6 +396,8 @@ STRUCTURE item DERIVE addr
    FIELD node n  \ the node of the construct it stands for
    FIELD kind kind
    FIELD table ^rel  \ a narrowing item's is never set or read
+   \ An OPTIONAL's are its fold's; ADOPT-ALL may take the list and
+   \ CLOSE-FENCE the spreads.
    FIELD columns nullable<VEC:vector<binding>>
    FIELD filters nullable<VEC:vector<n>>  \ an OPTIONAL's
    FIELD choices ^VEC:vector<choice>  \ in record order
