@@ -106,14 +106,19 @@ private
 public
 $100 constant AT-SYMLINK-NOFOLLOW
 
-: SYS, ( n -- )
+private
+: SYS-CALL, ( n -- )
    dup 0 < if s" hb: sys: a macOS-only syscall number" EXIT-STATUS:INTERNAL die then
-   8 swap MOVZ,  0 SVC,
-   16 -4095 LIT64,  0 16 CMP, ;
+   8 swap MOVZ,  0 SVC, ;
+
+: SYS-CARRY, ( -- )  16 -4095 LIT64,  0 16 CMP, ;
+public
+
+: SYS, ( n -- )  SYS-CALL,  SYS-CARRY, ;
 
 \ Ends the process with status x0: exit_group, so every thread ends with it.
 \ Never returns: the brk tells a link's reach walk that control ends there.
-: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS,  BRK, ;
+: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS-CALL,  BRK, ;
 
 : OS-OPEN-RD ( n -- )
    {: pathreg :}

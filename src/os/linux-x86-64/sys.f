@@ -129,11 +129,15 @@ $200 constant AT-REMOVEDIR
 \ rcx is free for the comparison constant: `syscall` architecturally clobbers rcx
 \ (it holds the return rip) and r11 (the saved rflags), so nothing live can be
 \ sitting in either one after the trap.
-: SYS, ( n -- )
+: SYS-CALL, ( n -- )
    RAX swap IMM32,                               \ mov eax, #NR (zero-extends into rax)
-   ASM-SINK ENC-SYSCALL                          \ syscall
+   ASM-SINK ENC-SYSCALL ;                        \ syscall
+
+: SYS-CARRY, ( -- )
    RCX -4096 >IMM32 ASM-SINK ENC-MOV-RI32        \ mov rcx, -4096
    RCX RAX ASM-SINK ENC-CMP-RR ;                 \ cmp rcx, rax -> CF = error
+
+: SYS, ( n -- )  SYS-CALL,  SYS-CARRY, ;
 
 \ ---- the runtime's OS calls ----------------------------------------------------
 \ write(2): rdi the descriptor, rsi the address, rdx the length; rax and CF
@@ -142,7 +146,7 @@ $200 constant AT-REMOVEDIR
 
 \ Ends the process with status rdi: exit_group, so every thread ends with it.
 \ Never returns: the ud2 tells a link's reach walk that control ends there.
-: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS,  UD2, ;
+: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS-CALL,  UD2, ;
 
 \ Blocks the calling thread for good: a ppoll of no descriptors and no timeout,
 \ entered again whenever a signal handler returns. Clobbers rax, rcx, rdx, rsi,
