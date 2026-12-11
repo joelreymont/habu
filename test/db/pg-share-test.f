@@ -211,8 +211,12 @@ variable B-MS
    CONN @ s" select (select count(*) from pg_database d where shobj_description(d.oid, 'pg_database') = 'pg_share_' || $1::text) + (select count(*) from pg_roles r where shobj_description(r.oid, 'pg_authid') = 'pg_share_' || $1::text)"
    PG:ONE-INT ;
 
-\ A's harness session, which marks A's run.
+\ A's harness session, which marks A's run. A transaction keeps the
+\ pg_stat_activity it read first, and BOUNDED polls inside IN-USE's: the
+\ snapshot is cleared before each count.
 : SESSIONS ( -- n )
+   CONN @ PG:PARAMS
+   CONN @ s" select 0 from pg_stat_clear_snapshot()" PG:ONE-INT drop
    s" select count(*) from pg_stat_activity where application_name = $1" NAME-COUNT ;
 
 
