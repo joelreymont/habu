@@ -1,19 +1,29 @@
 \ odata.f - package ODATA: an OData V2 or V4 service's $metadata document read
 \ into a model of its entity sets, entity types, properties, keys, navigation
-\ properties and annotations, and its JSON responses read by that model.
+\ properties, annotations, and operations and their parameters, and its JSON
+\ responses read by that model.
 \ METADATA reads the document once and resolves every name it gives to the
 \ record it names, so the accessors answer without checking. The version comes
 \ from the Edmx namespace: V2 takes the CSDL 1.0, 1.1 and 2.0 namespaces, V4
 \ Edmx Version 4.0 and 4.01; V3 is rejected. Complex types are kept as types
-\ no set names; function and action imports, singletons, actions and functions
-\ are read past, but for a singleton's name and type, so ENTITY-SET answers none
-\ for their names. An annotation is a namespace, a name and a text, kept on
+\ no set names; a singleton is read past but for its name and type, a V4
+\ ActionImport or FunctionImport but for its name and target, and a V2
+\ FunctionImport and a V4 Action or Function are kept as operations, so
+\ ENTITY-SET answers none for a singleton's or an import's name. An
+\ annotation is a namespace, a name and a text, kept on
 \ entity types and properties, and on entity sets for a V2 attribute: a V2
 \ attribute outside the CSDL namespaces, or a V4 Annotation whose value is one
 \ constant or path attribute, inline or in an `<Annotations Target>` block,
 \ its term's alias resolved through edmx:Include or a Schema's Alias. An
 \ annotation with a Qualifier is not kept, nor one whose value is a Record, a
-\ Collection or an element. An entity set's Capabilities.FilterRestrictions,
+\ Collection or an element, but for a V4 Parameter's Core.OptionalParameter
+\ (Org.OData.Core.V1) with no value attribute, inline or in an
+\ `<Annotations>` block whose Target is the operation's qualified name, `/`
+\ and the parameter's: for every overload, or with an overload's types in
+\ parentheses after the name, aliases resolved, for that one, a bound
+\ action's binding type, none for an unbound action and for a function each
+\ parameter's in order, the binding one first; types no overload has
+\ match none. An entity set's Capabilities.FilterRestrictions,
 \ SortRestrictions and ReadRestrictions with no Qualifier, inline or in an
 \ `<Annotations>` block whose Target is the container and the set, a V2
 \ document's included, are read for FILTERABLE?, SORTABLE?, READABLE?,
@@ -33,7 +43,10 @@
 \ a type it holds. A binding or an association set End naming a set whose
 \ type is outside the inheritance tree of the navigation's or the End's type
 \ is rejected. A V4 key property whose type the document does not declare
-\ loads, and KEY rejects any value for it. A body the XML reader rejects
+\ loads, and KEY rejects any value for it. An import's target and a binding
+\ parameter's type that resolve to nothing load, and OPERATION finds nothing
+\ by them; a parameter of a type the document does not declare loads, and
+\ CALL-ARGS and CALL-BODY reject any value for it. A body the XML reader rejects
 \ throws the reader's code with its text. A rejected response is E-RESPONSE
 \ with text of the same form, L:C counted in the text JSON:PARSE was given.
 \ No count, size or depth is limited but by memory, a count past 18 digits
@@ -161,6 +174,50 @@
 \ those rules do not read are E-FILTER, with REASON text
 \ `1:C: expected X, found Y; fix`, C the byte column from 1, after the paths
 \ before it were given.
+\ OPERATION answers an operation by its name: V2 the function import, given
+\ no type; V4 the action or function, its name simple or qualified by its
+\ Schema's namespace or alias, bound to the given entity type or else to its
+\ nearest base type that has one, or, given none, the one the import of that
+\ name targets, else the unbound one of that name; none when no operation,
+\ or more than one, has that name and binding, as overloads of an unbound
+\ function do, asked for by their own name or an import's.
+\ COLLECTION-OPERATION answers, by the same names and rules, the operation
+\ bound to a collection of the given entity type or else of its nearest base
+\ type that has one. A V4 bound operation's first parameter binds it: one of
+\ a collection to the collection's element type, which only
+\ COLLECTION-OPERATION finds it by; one of a complex type, or of a type the
+\ document does not declare, to no type either is given.
+\ OPERATION-METHOD$ answers its HTTP method: V2 its m:HttpMethod, GET when
+\ absent; V4 POST for an action, GET for a function.
+\ EACH-PARAMETER calls a quotation with each parameter but the binding one,
+\ in declared order; PARAMETER-NAME$, PARAMETER-TYPE$ and
+\ PARAMETER-NULLABLE? answer its Name, Type and Nullable; absent, Nullable is
+\ true in V4 and false in V2, whose CSDL gives a Parameter none and whose SAP
+\ services mark an optional one Nullable="true".
+\ CALL-ARGS appends a V2 function import's arguments as a query
+\ `Name=literal&...`, or a V4 function's as `(Name=literal,...)`, from an
+\ object of parameter names to plain values as WIRE-ENTITY takes them: each
+\ value given, in the parameters' order, and for a V4 function `null` for
+\ each parameter not given but one annotated Core.OptionalParameter, which
+\ OData 4.01 alone lets a call leave out, and which is left out; each value
+\ in its type's URI literal form as KEY writes it, percent-encoded, an
+\ integer in its shortest form, a V2 Edm.DateTime or Edm.DateTimeOffset date
+\ alone as its midnight, and null as `null`. A V2 function import's nullable
+\ parameter not given is left out. CALL-BODY writes a V4 action's body, an
+\ object of the values given in the parameters' order, each as WIRE-ENTITY
+\ writes a property of its parameter's type; a parameter not given that is
+\ nullable or annotated Core.OptionalParameter is left out. A value not of
+\ its type is rejected with WIRE-ENTITY's text;
+\ so are, with E-BODY and text of the same form, a value that is no object,
+\ a member naming no parameter, a missing parameter that is not nullable or
+\ is a V4 function's of a collection type, unless a V4 one annotated
+\ Core.OptionalParameter, CALL-ARGS of a V4 action or of a value of a
+\ complex, collection, entity, Edm.Stream, geography or geometry type, and
+\ CALL-BODY of anything but a V4 action or of a value of an entity,
+\ Edm.Stream, geography or geometry type. A rejection by CALL-ARGS leaves
+\ the vector as it was;
+\ CALL-BODY rejects all but a value before writing, and a value as
+\ WIRE-ENTITY does.
 \ STORAGE CLASS. CALLER-OWNED: the model lives in the arena METADATA is given
 \ and is freed with it; a rejection leaves partial records there until the
 \ caller resets or releases it. METADATA's scratch, as large as the document,
@@ -170,13 +227,17 @@
 \ return on every path, the callback's throw included. The model also holds,
 \ in the caller's arena, an index of the names of its sets and members, at
 \ most 16 cells for each set and member and 9 more, and a map of navigation
-\ targets sized once by its bindings and association set Ends. The model is
+\ targets sized once by its bindings and association set Ends, and for each
+\ operation a complex type record no Schema declares, which owns its
+\ parameters' property records. The model is
 \ read-only once METADATA returns, so tasks may read it together; the arena's
 \ one-task rule covers METADATA. The source bytes are not kept.
 \ PAGE and RECORD answer values of the caller's body, which borrow its text;
 \ PAGE's scratch, COPY-ENTITY's and COPY-KEY's are freed before they return
 \ on every path, and so are WIRE-ENTITY's, its frames and a vector for the
-\ texts it writes. EXPAND takes no scratch; its work grows with the square of
+\ texts it writes, CALL-BODY's, the same as WIRE-ENTITY's, and
+\ CALL-ARGS's, the key predicate's record and a vector for the texts it
+\ reads. EXPAND takes no scratch; its work grows with the square of
 \ the paths' count times their depth and length. FILTER-PATHS's scratch, a
 \ byte and a cell for each open parenthesis and one cell more, each open
 \ lambda's variable, `:` and path, and the path being given, which lives

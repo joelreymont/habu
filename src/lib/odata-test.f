@@ -25,8 +25,17 @@
 \ inserts included, written and read back plain by COPY-ENTITY byte for
 \ byte; each V2 type's wire form over keys-v2.xml, a V2 date alone among
 \ them, and over keys-v4.xml the V4 forms the round trip does not show; a V2
-\ deep insert; a record nested 100000 levels deep; and each rejection's
-\ reason text.
+\ deep insert; a record nested 100000 levels deep; each rejection's reason
+\ text; and operations over v2.xml and wire-v4.xml: V2 function imports and
+\ V4 actions and functions found by name and binding type, overloads on two
+\ types, a base type's binding, a collection's and an import's name among
+\ them, and an overloaded unbound function found by none, with their
+\ methods and parameters; CALL-ARGS's text in both versions, a V4
+\ function's Core.OptionalParameter, inline, targeted and targeted at one
+\ overload, left out and a nullable parameter written null, and
+\ CALL-BODY's, an action's Core.OptionalParameter left out; and each of
+\ their rejections' reason texts, a V2 parameter with no Nullable among
+\ them, a rejected CALL-ARGS leaving its vector as it was.
 \ Run: bin/hb --load src/lib/odata-test.f
 
 require src/lib/string.f
@@ -1786,6 +1795,215 @@ variable PARTS
    a WIRE-V4$ MODEL V4-WIRE-REJECTIONS
    a ARENA:RELEASE ;
 
+\ Operations, over v2.xml's function imports and wire-v4.xml's actions,
+\ functions and imports.
+
+\ ` NAME:TYPE`, `!` after it when the parameter is not nullable.
+: SHOW-PARAMETER ( ^ODATA:parameter -- )
+   {: r:^ :}
+   s"  " ADD r ODATA:PARAMETER-NAME$ ADD s" :" ADD
+   r ODATA:PARAMETER-TYPE$ ADD
+   r ODATA:PARAMETER-NULLABLE? 0= if s" !" ADD then ;
+
+\ The operation's method and its parameters, `none` for no operation.
+: SHOW-OPERATION ( nullable<ODATA:operation> -- str )
+   0 DESC-LEN !
+   MATCH nullable
+      none OF s" none" ADD ENDOF
+      some OF
+         {: o:^ :}
+         o ODATA:OPERATION-METHOD$ ADD o [: SHOW-PARAMETER ;] ODATA:EACH-PARAMETER
+      ENDOF
+   ;MATCH DESC$ ;
+
+: OPERATION$ ( ^ODATA:metadata str nullable<ODATA:entity-type> -- str )
+   ODATA:OPERATION SHOW-OPERATION ;
+
+\ The operation bound to a collection of the set's type.
+: COLLECTION$ ( ^ODATA:metadata str str -- str )
+   {: m:^ name:str set:str :}
+   m name m set SET-TYPE ODATA:COLLECTION-OPERATION SHOW-OPERATION ;
+
+: BOUND ( ^ODATA:metadata str -- nullable<ODATA:entity-type> )
+   SET-TYPE NULLABLE:SOME ;
+
+: OPERATION-NAMED ( ^ODATA:metadata str nullable<ODATA:entity-type> -- ^ODATA:operation )
+   ODATA:OPERATION MATCH nullable
+      none OF s" odata-test: no such operation" 1 die ENDOF
+      some OF ENDOF
+   ;MATCH ;
+
+\ CALL-ARGS's text for ARGS, a JSON text.
+: ARGS$ ( str ^ODATA:operation -- str )
+   {: args:str o:^ :}
+   OUT @ 0 VEC:RESIZE
+   args JSON:PARSE o OUT @ ODATA:CALL-ARGS
+   OUT @ VEC:BYTES ;
+
+: BODY$ ( str ^ODATA:operation -- str )
+   {: args:str o:^ :}
+   args JSON:PARSE o WRITER OUT @ JSON:OPEN ODATA:CALL-BODY JSON:WRITTEN$ ;
+
+: CALL-REJECTS ( [ -- ] str -- )
+   {: q want:str :}
+   q ODATA:E-BODY TTHROWSQ
+   ODATA:E-BODY REASON:TEXT$ want T$=
+   REASON:RELEASE ;
+
+: V2-OPERATIONS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Schedule" NULLABLE:NONE OPERATION$
+   s" POST Note:Edm.String Due:Edm.DateTime Amount:Edm.Decimal! Ref:Edm.Guid Count:Edm.Int64 At:Edm.DateTimeOffset"
+   T$=
+   m s" Ping" NULLABLE:NONE OPERATION$ s" GET" T$=
+   m s" Schedule" m s" Orders" BOUND OPERATION$ s" none" T$=
+   m s" Nope" NULLABLE:NONE OPERATION$ s" none" T$= ;
+
+\ Ship has an overload bound to Item, found for Kit, which derives from it,
+\ and one bound to Line; Price is reached by its import PriceOf too.
+: V4-OPERATIONS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   s" POST When:Edm.DateTimeOffset! Home:wire.Address Count:Edm.Int64" {: item:str :}
+   m s" Ship" m s" Items" BOUND OPERATION$ item T$=
+   m s" wire.Ship" m s" Kits" BOUND OPERATION$ item T$=
+   m s" w.Ship" m s" Lines" BOUND OPERATION$ s" POST Qty:Edm.Decimal! From:wire.Item!" T$=
+   m s" Ship" NULLABLE:NONE OPERATION$ s" none" T$=
+   m s" other.Ship" m s" Items" BOUND OPERATION$ s" none" T$=
+   m s" Reset" m s" Items" BOUND OPERATION$ s" none" T$=
+   m s" ResetAll" NULLABLE:NONE OPERATION$ s" POST" T$=
+   s" GET Sku:Edm.String! Day:Edm.Date! Color:wire.Color Where:wire.Address!"
+   {: price:str :}
+   m s" Price" NULLABLE:NONE OPERATION$ price T$=
+   m s" PriceOf" NULLABLE:NONE OPERATION$ price T$=
+   m s" Rate" NULLABLE:NONE OPERATION$ s" none" T$=
+   m s" RateOf" NULLABLE:NONE OPERATION$ s" none" T$= ;
+
+\ Restock is bound to a collection of Item, which Kit derives from; Ship to
+\ one Item.
+: V4-COLLECTION-OPERATIONS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Restock" s" Items" COLLECTION$ s" POST Qty:Edm.Int32" T$=
+   m s" w.Restock" s" Kits" COLLECTION$ s" POST Qty:Edm.Int32" T$=
+   m s" Restock" m s" Items" BOUND OPERATION$ s" none" T$=
+   m s" Ship" s" Items" COLLECTION$ s" none" T$= ;
+
+: V2-ARGS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Schedule" NULLABLE:NONE OPERATION-NAMED {: o:^ :}
+   s\" {\"Ref\":\"0050568d-393c-1ed4-9d97-e2a6e1c5e8a1\",\"Note\":\"a b&c\",\"Due\":\"2026-12-01T10:30:00Z\",\"Amount\":12.5}"
+   o ARGS$
+   s" Note='a%20b%26c'&Due=datetime'2026-12-01T10%3A30%3A00'&Amount=12.5M&Ref=guid'0050568d-393c-1ed4-9d97-e2a6e1c5e8a1'"
+   T$=
+   s\" {\"Due\":\"2026-12-01\",\"Amount\":\"-3\",\"Note\":null,\"Count\":\"007\",\"At\":\"2026-12-01\"}"
+   o ARGS$
+   s" Note=null&Due=datetime'2026-12-01T00%3A00%3A00'&Amount=-3M&Count=7L&At=datetimeoffset'2026-12-01T00%3A00%3A00Z'"
+   T$= ;
+
+: V4-ARGS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" PriceOf" NULLABLE:NONE OPERATION-NAMED {: o:^ :}
+   s\" {\"Color\":\"Blue\",\"Sku\":\"A'1\",\"Day\":\"2026-12-01\"}" o ARGS$
+   s" (Sku='A%27%271',Day=2026-12-01,Color=wire.Color'Blue')" T$=
+   s\" {\"Sku\":\"B\"}" o ARGS$ s" (Sku='B',Color=null)" T$= ;
+
+\ The body's members in the parameters' order.
+: V4-BODY ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Ship" m s" Items" BOUND OPERATION-NAMED {: o:^ :}
+   s\" {\"Count\":\"5\",\"When\":\"2026-12-01T10:30Z\",\"Home\":{\"City\":\"Y\",\"Since\":\"2026-01-02\"}}"
+   o BODY$
+   s\" {\"When\":\"2026-12-01T10:30Z\",\"Home\":{\"City\":\"Y\",\"Since\":\"2026-01-02\"},\"Count\":5}"
+   T$= ;
+
+\ Ship's When, bound to Item, is not nullable but Core.OptionalParameter, so
+\ a body may leave it out; Ship's Qty, bound to Line, is neither.
+: V4-OPTIONAL-BODY ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Ship" m s" Items" BOUND OPERATION-NAMED {: item:^ :}
+   m s" Ship" m s" Lines" BOUND OPERATION-NAMED {: line:^ :}
+   s\" {\"Count\":1}" item BODY$ s\" {\"Count\":1}" T$=
+   [: s\" {\"From\":{\"ID\":1}}" line BODY$ drop ;]
+   s" expected a value for parameter `Qty` of `Ship`, found none; give `Qty` a value: it is not nullable"
+   CALL-REJECTS ;
+
+\ A rejected CALL-ARGS leaves the vector as it was, the arguments before the
+\ rejected one written into it included.
+: V2-CALL-REJECTIONS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Schedule" NULLABLE:NONE OPERATION-NAMED {: o:^ :}
+   [: s\" {\"Amount\":1,\"Nope\":1}" o ARGS$ drop ;]
+   s" expected a parameter of `Schedule`, found member `Nope`; remove `Nope`, or name a parameter `Schedule` declares"
+   CALL-REJECTS
+   [: s" {}" o ARGS$ drop ;]
+   s" expected a value for parameter `Amount` of `Schedule`, found none; give `Amount` a value: it is not nullable"
+   CALL-REJECTS
+   m s" ReleaseOrder" NULLABLE:NONE OPERATION-NAMED {: release:^ :}
+   [: s" {}" release ARGS$ drop ;]
+   s" expected a value for parameter `OrderID` of `ReleaseOrder`, found none; give `OrderID` a value: it is not nullable"
+   CALL-REJECTS
+   OUT @ 0 VEC:RESIZE s" /Schedule?" OUT @ VEC:APPEND
+   [: s\" {\"Note\":\"a\",\"Amount\":\"x\"}" JSON:PARSE o OUT @ ODATA:CALL-ARGS ;]
+   s\" expected a `Edm.Decimal` value for member `Amount`, found `\"x\"`; give `Amount` a number with an optional sign and fraction, such as `-1.50`"
+   CALL-REJECTS
+   OUT @ VEC:BYTES s" /Schedule?" T$=
+   [: s\" {\"Amount\":null}" o ARGS$ drop ;]
+   s" expected a `Edm.Decimal` value for member `Amount`, found `null`; give `Amount` a number with an optional sign and fraction, such as `-1.50`"
+   CALL-REJECTS
+   [: s" [1]" o ARGS$ drop ;]
+   s" expected an object of parameters of `Schedule`, found `[1]`; give CALL-ARGS an object of parameters of `Schedule`"
+   CALL-REJECTS
+   [: s\" {\"Amount\":1}" o BODY$ drop ;]
+   s" expected a V4 action for CALL-BODY, found function import `Schedule`; give its parameters to CALL-ARGS"
+   CALL-REJECTS ;
+
+\ An annotation targeted at Cost's overload bound to Item makes its Qty
+\ optional; one naming Line with other parameter types leaves Line's required.
+: V4-OVERLOAD-TARGET ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Cost" m s" Items" BOUND OPERATION-NAMED {: item:^ :}
+   m s" Cost" m s" Lines" BOUND OPERATION-NAMED {: line:^ :}
+   s" {}" item ARGS$ s" ()" T$=
+   [: s" {}" line ARGS$ drop ;]
+   s" expected a value for parameter `Qty` of `Cost`, found none; give `Qty` a value: it is not nullable"
+   CALL-REJECTS ;
+
+: V4-CALL-REJECTIONS ( ^ODATA:metadata -- )
+   {: m:^ :}
+   m s" Ship" m s" Items" BOUND OPERATION-NAMED {: ship:^ :}
+   m s" Price" NULLABLE:NONE OPERATION-NAMED {: price:^ :}
+   m s" Tally" NULLABLE:NONE OPERATION-NAMED {: tally:^ :}
+   [: s\" {\"When\":\"2026-12-01T10:30Z\"}" ship ARGS$ drop ;]
+   s" expected a V2 function import or a V4 function for CALL-ARGS, found action `Ship`; give its parameters to CALL-BODY"
+   CALL-REJECTS
+   [: s\" {\"Sku\":\"a\"}" price BODY$ drop ;]
+   s" expected a V4 action for CALL-BODY, found function `Price`; give its parameters to CALL-ARGS"
+   CALL-REJECTS
+   [: s\" {\"Sku\":\"a\",\"Where\":{}}" price ARGS$ drop ;]
+   s" expected a type CALL-ARGS writes for parameter `Where`, found `wire.Address`; leave `Where` out: CALL-ARGS does not write that type"
+   CALL-REJECTS
+   [: s\" {\"When\":\"x\"}" ship BODY$ drop ;]
+   s\" expected a `Edm.DateTimeOffset` value for member `When`, found `\"x\"`; give `When` an ISO 8601 timestamp `yyyy-mm-ddThh:mm[:ss[.f]]` ending in `Z` or an offset `+hh:mm` or `-hh:mm`, such as `2026-12-01T00:00:00+01:00`"
+   CALL-REJECTS
+   [: s\" {\"Qty\":1}" ship BODY$ drop ;]
+   s" expected a parameter of `Ship`, found member `Qty`; remove `Qty`, or name a parameter `Ship` declares"
+   CALL-REJECTS
+   m s" Ship" m s" Lines" BOUND OPERATION-NAMED {: line:^ :}
+   [: s\" {\"Qty\":1,\"From\":{\"ID\":1}}" line BODY$ drop ;]
+   s" expected a type CALL-BODY writes for parameter `From`, found `wire.Item`; CALL-BODY does not write that type"
+   CALL-REJECTS
+   [: s" {}" tally ARGS$ drop ;]
+   s" expected a value for parameter `Tags` of `Tally`, found none; give `Tags` a value: a collection is never null"
+   CALL-REJECTS ;
+
+: TEST-OPERATIONS ( -- )
+   ARENA:NEW {: a:^ :}
+   a V2$ MODEL {: m2:^ :}
+   m2 V2-OPERATIONS m2 V2-ARGS m2 V2-CALL-REJECTIONS
+   a WIRE-V4$ MODEL {: m4:^ :}
+   m4 V4-OPERATIONS m4 V4-COLLECTION-OPERATIONS m4 V4-ARGS m4 V4-BODY
+   m4 V4-OPTIONAL-BODY m4 V4-OVERLOAD-TARGET m4 V4-CALL-REJECTIONS
+   a ARENA:RELEASE ;
+
 : TEST-MAIN ( -- )
    T-RESET
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW OUT !
@@ -1827,6 +2045,7 @@ variable PARTS
    TEST-WIRE-FORMS
    TEST-DEEP-WIRE
    TEST-WIRE-REJECTIONS
+   TEST-OPERATIONS
    OUT @ VEC:DELETE
    LINK @ VEC:DELETE
    T-REPORT

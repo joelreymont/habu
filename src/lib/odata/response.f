@@ -1,6 +1,7 @@
 \ response.f - PAGE, COUNT-OPTION$, V2?, RECORD, COPY-ENTITY, WIRE-ENTITY,
-\ EACH-EXPANDED, COPY-KEY, DATE-TIME>MS and MS>DATE-TIME; part of package
-\ ODATA (src/lib/odata.f), which states the contract.
+\ CALL-ARGS, CALL-BODY, EACH-EXPANDED, COPY-KEY, DATE-TIME>MS and
+\ MS>DATE-TIME; part of package ODATA (src/lib/odata.f), which states the
+\ contract.
 \ COPY-ENTITY uses no recursion: JSON:WALK gives the record's events in text
 \ order, and each open container is a frame on a stack that starts in the
 \ call's scratch and doubles into a mapping. A name sets the innermost frame's
@@ -1167,8 +1168,8 @@ private
    v FOUND-VALUE
    REASON:FIX s" give " SAY ;
 
-\ V does not fit P's type, or is null where P is declared Nullable="false";
-\ an element of P's collection when EACH is true.
+\ V does not fit P's type, or is null where P is not nullable; an element of
+\ P's collection when EACH is true.
 : VALUE-WRONG ( JSON:value ^property bool -- )
    {: v p:^ each:bool :}
    p PROPERTY-NAME @ {: name:str :}
@@ -1819,14 +1820,40 @@ CAST: >WIRE ( ^u8 -- ^wire )
    ;MATCH
    true ;
 
-: WIRE-IN ( ^JSON:writer ^u8 JSON:value ^entity-type ^VEC:vector<u8> -- ^JSON:writer )
-   {: room:^ v t:^ text:^ :}
+: NEW-WIRE ( ^u8 ^entity-type ^VEC:vector<u8> -- ^wire )
+   {: room:^ t:^ text:^ :}
    room >WIRE {: c:^ :}
    HEAP:ALLOCATOR 0 [type] wire-frame VEC:NEW c WIRE-FRAMES !
    t c WIRE-TYPE !
    text c WIRE-TEXT !
-   [: v [: c WIRE-EVENT ;] JSON:WALK ;]
-   [: c WIRE-FRAMES @ VEC:DELETE ;] finally ;
+   c ;
+
+: WIRE-WALK ( ^JSON:writer JSON:value ^wire -- ^JSON:writer )
+   {: v c:^ :}
+   v [: c WIRE-EVENT ;] JSON:WALK ;
+
+: WIRE-RUN ( ^JSON:writer ^u8 ^entity-type ^VEC:vector<u8> [ ^JSON:writer ^wire -- ^JSON:writer ] -- ^JSON:writer )
+   {: room:^ t:^ text:^ body :}
+   room t text NEW-WIRE {: c:^ :}
+   [: c body execute ;] [: c WIRE-FRAMES @ VEC:DELETE ;] finally ;
+
+\ Runs BODY with a wire state whose root records are of T, in the call's
+\ scratch, its frames and a vector for the texts it writes freed on every
+\ path.
+: WITH-WIRE ( ^JSON:writer ^entity-type [ ^JSON:writer ^wire -- ^JSON:writer ] -- ^JSON:writer )
+   {: w t:^ body :}
+   HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
+   [: w WIRE-CELLS cells MEM:BYTES-ALLOC-LEN
+      [: drop t text body WIRE-RUN ;] MEM:WITH-BYTES ;]
+   [: text VEC:DELETE ;] finally ;
+
+\ V is the member P names in a record of P's owner, whose frame is the
+\ first.
+: MEMBER-IN ( ^JSON:writer JSON:value ^property ^wire -- ^JSON:writer )
+   {: v p:^ c:^ :}
+   c WIRE-NEST-RECORD p PROPERTY-OWNER @ WIRE-SLOT-SKIPPED DESCEND
+   p c INNER PROPERTY-SLOT
+   v c WIRE-WALK ;
 
 public
 
@@ -1883,8 +1910,352 @@ public
 : WIRE-ENTITY ( JSON:value ^JSON:writer ^entity-type -- ^JSON:writer )
    {: v w t:^ :}
    v JSON:OBJECT? 0= if v t NOT-RECORD then
+   w t [: v swap WIRE-WALK ;] WITH-WIRE ;
+
+\ CALL-ARGS and CALL-BODY, an operation's arguments in its call's URL or
+\ body. A parameter's value is checked as WIRE-ENTITY checks a property of
+\ its type, with the checks and rejections above; CALL-ARGS then writes it
+\ with key.f's literal writers, CALL-BODY as WIRE-ENTITY writes it.
+
+private
+
+: OPERATION-KIND$ ( ^operation -- str )
+   {: o:^ :}
+   o OPERATION-V2? if s" function import" exit then
+   o OPERATION-ACTION @ if s" action" else s" function" then ;
+
+\ O called by the word that does not take it; OTHER takes it.
+: MISCALLED ( ^operation str str -- )
+   {: o:^ want:str other:str :}
+   [: s" expected " SAY want SAY
+      REASON:FOUND o OPERATION-KIND$ SAY s"  " SAY o OPERATION-NAME @ QUOTE
+      REASON:FIX s" give its parameters to " SAY other SAY ;] BODY-REJECT ;
+
+: PARAMETERS-FIX ( ^operation -- )
+   s" an object of parameters of " SAY OPERATION-NAME @ QUOTE ;
+
+: NOT-ARGS ( JSON:value ^operation str -- )
+   {: v o:^ word:str :}
+   [: s" expected " SAY o PARAMETERS-FIX
+      v FOUND-VALUE
+      REASON:FIX s" give " SAY word SAY s"  " SAY o PARAMETERS-FIX ;]
+   BODY-REJECT ;
+
+: NO-PARAMETER ( str ^operation -- )
+   {: name:str o:^ :}
+   [: s" expected a parameter of " SAY o OPERATION-NAME @ QUOTE
+      REASON:FOUND s" member " SAY name QUOTE
+      REASON:FIX s" remove " SAY name QUOTE
+      s" , or name a parameter " SAY o OPERATION-NAME @ QUOTE
+      s"  declares" SAY ;] BODY-REJECT ;
+
+\ A nullable P missing is a collection, whose Nullable is its items': the
+\ collection itself is never null.
+: MISSING ( ^property ^operation -- )
+   {: p:^ o:^ :}
+   [: s" expected a value for parameter " SAY p PROPERTY-NAME @ QUOTE
+      s"  of " SAY o OPERATION-NAME @ QUOTE
+      REASON:FOUND NONE$ SAY
+      REASON:FIX s" give " SAY p PROPERTY-NAME @ QUOTE s"  a value: " SAY
+      p PROPERTY-NULLABLE @ if s" a collection is never null"
+      else s" it is not nullable" then SAY ;] BODY-REJECT ;
+
+\ WORD does not write P's type; leaving P out is the fix when OUT, the call
+\ may leave P out.
+: ARG-UNWRITTEN ( ^property str bool -- )
+   {: p:^ word:str out:bool :}
+   [: s" expected a type " SAY word SAY s"  writes for parameter " SAY
+      p PROPERTY-NAME @ QUOTE
+      REASON:FOUND p PROPERTY-TYPE @ QUOTE
+      REASON:FIX out if
+         s" leave " SAY p PROPERTY-NAME @ QUOTE s"  out: " SAY
+      then
+      word SAY s"  does not write that type" SAY ;] BODY-REJECT ;
+
+\ Arguments' checks: each answers when the call may go on.
+
+: FIND-PARAMETER? ( ^operation str -- bool )
+   {: o:^ name:str :}
+   false o OPERATION-PARAMETERS @
+   [: PARAMETER-NAME$ name STR:= or ;] WALK-PARAMETERS ;
+
+: PARAMETER-NAMED ( str ^operation -- )
+   {: name:str o:^ :}
+   o name FIND-PARAMETER? 0= if name o NO-PARAMETER then ;
+
+\ NAME, a member's name as written, names a parameter of O.
+: NAMES-PARAMETER ( JSON:value ^operation -- )
+   {: name o:^ :}
+   name [: o PARAMETER-NAMED ;] JSON:WITH-STRING ;
+
+\ Whether O's call may go without R: V2's if nullable; V4's if optional, an
+\ action's if nullable, a function's if nullable and single, as `NAME=null`.
+: OMITTABLE? ( ^parameter ^operation -- bool )
+   {: r:^ o:^ :}
+   o OPERATION-V2? if r PARAMETER-NULLABLE? exit then
+   r PARAMETER-OPTIONAL? if true exit then
+   o OPERATION-ACTION @ if r PARAMETER-NULLABLE? exit then
+   r PARAMETER-NULLABLE? r PARAMETER-PROPERTY @ PROPERTY-MANY @ 0= and ;
+
+\ R may be left out, or V gives it.
+: GIVEN-PARAMETER ( ^parameter ^operation JSON:value -- )
+   {: r:^ o:^ v :}
+   r o OMITTABLE? if exit then
+   r PARAMETER-PROPERTY @ {: p:^ :}
+   v p PROPERTY-NAME @ JSON:MEMBER? if exit then
+   p o MISSING ;
+
+\ V is an object of O's parameters, each given that may not be left out; WORD
+\ is the word called.
+: CHECK-ARGS ( JSON:value ^operation str -- )
+   {: v o:^ word:str :}
+   v JSON:OBJECT? 0= if v o word NOT-ARGS then
+   v [: drop o NAMES-PARAMETER ;] JSON:EACH-MEMBER
+   o [: o v GIVEN-PARAMETER ;] EACH-PARAMETER ;
+
+\ URI literals. Each kind's value is checked as WIRE-ENTITY checks it,
+\ then written as key.f writes a key value of that kind.
+
+: ARG-WRONG ( JSON:value ^property -- ) false VALUE-WRONG ;
+
+: GUID-LITERAL ( ^predicate str -- )
+   {: pr:^ s:str :} pr s" guid" s V2-TAGGED ;
+
+: DURATION-LITERAL ( ^predicate str -- )
+   {: pr:^ s:str :} pr s" duration" s TAGGED ;
+
+\ The text OK? takes of the string V, written by WRITE.
+: GIVEN-TEXT ( str ^predicate JSON:value ^property [ str -- bool ] [ ^predicate str -- ] -- )
+   {: s:str pr:^ v p:^ ok? write :}
+   s ok? execute 0= if v p ARG-WRONG then
+   pr s write execute ;
+
+: GIVEN-ARG ( ^predicate JSON:value ^property [ str -- bool ] [ ^predicate str -- ] -- )
+   {: pr:^ v p:^ ok? write :}
+   v JSON:STRING? 0= if v p ARG-WRONG then
+   v [: pr v p ok? write GIVEN-TEXT ;] JSON:WITH-STRING ;
+
+: BOOLEAN-ARG ( ^predicate JSON:value ^property -- )
+   {: pr:^ v p:^ :}
+   v JSON:BOOL? 0= if v p ARG-WRONG then
+   pr v JSON:TEXT$ ESCAPED ;
+
+\ An integer from LO to HI, a number or a string of its digits, written in
+\ its shortest form, SUFFIX after it in V2.
+: INTEGER-ARG ( ^predicate JSON:value ^property n n str -- )
+   {: pr:^ v p:^ lo:n hi:n suffix:str :}
+   v NUMERIC? 0= if v p ARG-WRONG then
+   v [: lo hi IN-RANGE ;] WITH-TEXT MATCH option
+      none OF v p ARG-WRONG ENDOF
+      some OF {: n:n :} pr n FMT:INT$ suffix V2-SUFFIXED ENDOF
+   ;MATCH ;
+
+\ A number SCAN reads, `INF`, `-INF` or `NaN` too when SPECIAL, SUFFIX
+\ after it in V2.
+: NUMERAL-ARG-TEXT ( str ^predicate JSON:value ^property [ str -- ] bool str -- )
+   {: s:str pr:^ v p:^ scan special:bool suffix:str :}
+   v JSON:STRING? s SPECIAL? and special and 0= if
+      s scan FITS? 0= if v p ARG-WRONG then
+   then
+   pr s suffix V2-SUFFIXED ;
+
+: NUMERAL-ARG ( ^predicate JSON:value ^property [ str -- ] bool str -- )
+   {: pr:^ v p:^ scan special:bool suffix:str :}
+   v NUMERIC? 0= if v p ARG-WRONG then
+   v [: pr v p scan special suffix NUMERAL-ARG-TEXT ;] WITH-TEXT ;
+
+\ V2's TAG'yyyy-mm-ddThh:mm:ss[.f]', its `Z` kept when ZONE, of a stamp
+\ UTC-MS reads: a date alone is its midnight.
+: STAMP-TEXT ( ^predicate str str bool -- )
+   {: pr:^ tag:str s:str zone:bool :}
+   s STR:LEN DATE:LEN = {: alone:bool :}
+   alone if s else s STR:DATA s STR:LEN 1- >str then {: day:str :}
+   pr tag RAW pr s" '" RAW pr day ESCAPED
+   alone if pr s" T00:00:00" ESCAPED then
+   zone if pr s" Z" RAW then
+   pr s" '" RAW ;
+
+: STAMP-ARG-TEXT ( str ^predicate ^VEC:vector<u8> JSON:value ^property str bool -- )
+   {: s:str pr:^ text:^ v p:^ tag:str zone:bool :}
+   s text UTC-MS MATCH option
+      none OF v p ARG-WRONG ENDOF
+      some OF drop ENDOF
+   ;MATCH
+   pr tag s zone STAMP-TEXT ;
+
+: STAMP-ARG ( ^predicate ^VEC:vector<u8> JSON:value ^property str bool -- )
+   {: pr:^ text:^ v p:^ tag:str zone:bool :}
+   v JSON:STRING? 0= if v p ARG-WRONG then
+   v [: pr text v p tag zone STAMP-ARG-TEXT ;] JSON:WITH-STRING ;
+
+: OFFSET-ARG ( ^predicate ^VEC:vector<u8> JSON:value ^property -- )
+   {: pr:^ text:^ v p:^ :}
+   pr PREDICATE-V2 @ if pr text v p s" datetimeoffset" true STAMP-ARG exit then
+   pr v p [: V4-STAMP? ;] [: ESCAPED ;] GIVEN-ARG ;
+
+: BINARY-ARG ( ^predicate JSON:value ^property -- )
+   {: pr:^ v p:^ :}
+   pr PREDICATE-V2 @ if pr v p [: BASE64? ;] [: BINARY ;] GIVEN-ARG exit then
+   pr v p [: BASE64URL? ;] [: BINARY ;] GIVEN-ARG ;
+
+: ENUM-ARG ( ^predicate JSON:value ^property -- )
+   {: pr:^ v p:^ :}
+   p PROPERTY-ENUM-TYPE @ MATCH nullable
+      none OF s" response.f: an enumeration property has no enumeration type" EXIT-STATUS:INTERNAL die ENDOF
+      some OF
+         {: e:^ :}
+         pr v p [: e swap MEMBERS? ;] [: e swap ENUM-LITERAL ;] GIVEN-ARG
+      ENDOF
+   ;MATCH ;
+
+\ A value, no null, of the kind K.
+: KIND-ARG ( ^predicate ^VEC:vector<u8> JSON:value ^property key-kind -- )
+   {: pr:^ text:^ v p:^ k:key-kind :}
+   k MATCH key-kind
+      string OF pr v p [: drop true ;] [: QUOTED ;] GIVEN-ARG ENDOF
+      boolean OF pr v p BOOLEAN-ARG ENDOF
+      byte OF pr v p BYTE-RANGE s" " INTEGER-ARG ENDOF
+      sbyte OF pr v p SBYTE-RANGE s" " INTEGER-ARG ENDOF
+      int16 OF pr v p INT16-RANGE s" " INTEGER-ARG ENDOF
+      int32 OF pr v p INT32-RANGE s" " INTEGER-ARG ENDOF
+      int64 OF pr v p INT64-RANGE s" L" INTEGER-ARG ENDOF
+      decimal OF pr v p [: DECIMAL ;] false s" M" NUMERAL-ARG ENDOF
+      double OF pr v p [: FLOAT ;] true s" d" NUMERAL-ARG ENDOF
+      single OF pr v p [: FLOAT ;] true s" f" NUMERAL-ARG ENDOF
+      guid OF pr v p [: UUID:TEXT? ;] [: GUID-LITERAL ;] GIVEN-ARG ENDOF
+      binary OF pr v p BINARY-ARG ENDOF
+      date-time OF pr text v p s" datetime" false STAMP-ARG ENDOF
+      date-time-offset OF pr text v p OFFSET-ARG ENDOF
+      time OF pr v p [: V2-CLOCK? ;] [: TIME ;] GIVEN-ARG ENDOF
+      date OF pr v p [: V4-DATE? ;] [: ESCAPED ;] GIVEN-ARG ENDOF
+      time-of-day OF pr v p [: V4-CLOCK? ;] [: ESCAPED ;] GIVEN-ARG ENDOF
+      duration OF
+         pr v p [: V4-DURATION? ;] [: DURATION-LITERAL ;] GIVEN-ARG
+      ENDOF
+      enumeration OF pr v p ENUM-ARG ENDOF
+      undeclared OF s" response.f: a written property's type is undeclared" EXIT-STATUS:INTERNAL die ENDOF
+   ;MATCH ;
+
+\ V, of the kind K, as a URI literal: null only where P is nullable.
+: KIND-OR-NULL ( ^predicate ^VEC:vector<u8> JSON:value ^property key-kind -- )
+   {: pr:^ text:^ v p:^ k:key-kind :}
+   k KEY-KIND-UNDECLARED KEY-KIND-EQ if p UNDECLARED then
+   v JSON:NULL? if
+      p PROPERTY-NULLABLE @ 0= if v p ARG-WRONG then
+      pr s" null" RAW exit
+   then
+   pr text v p k KIND-ARG ;
+
+\ V, the value of the parameter whose property is P, as a URI literal; a
+\ complex or collection type, or one with no kind, has none here.
+: LITERAL-ARG ( ^predicate ^VEC:vector<u8> JSON:value ^property bool -- )
+   {: pr:^ text:^ v p:^ out:bool :}
+   p PROPERTY-MANY @ p COMPLEX? or if p s" CALL-ARGS" out ARG-UNWRITTEN then
+   p PROPERTY-KIND @ MATCH option
+      none OF p s" CALL-ARGS" out ARG-UNWRITTEN ENDOF
+      some OF {: k:key-kind :} pr text v p k KIND-OR-NULL ENDOF
+   ;MATCH ;
+
+\ `&` (V2) or `,` (V4) before every `NAME=` but the first.
+: ARG-NAME ( ^predicate ^property -- )
+   {: pr:^ p:^ :}
+   pr PREDICATE-WRITTEN @ 0 > if
+      pr pr PREDICATE-V2 @ if s" &" else s" ," then RAW
+   then
+   pr p PROPERTY-NAME @ ESCAPED pr s" =" RAW
+   1 pr PREDICATE-WRITTEN +! ;
+
+\ `NAME=literal` for a parameter V gives; else a V4 function's is `NAME=null`
+\ unless Core.OptionalParameter, which alone OData 4.01 lets a call omit.
+: ARGS-PART ( ^parameter ^operation ^predicate ^VEC:vector<u8> JSON:value -- )
+   {: r:^ o:^ pr:^ text:^ v :}
+   r PARAMETER-PROPERTY @ {: p:^ :}
+   v p PROPERTY-NAME @ JSON:FIND MATCH option
+      none OF
+         pr PREDICATE-V2 @ r PARAMETER-OPTIONAL? or 0= if
+            pr p ARG-NAME pr s" null" RAW
+         then
+      ENDOF
+      some OF
+         {: a :} pr p ARG-NAME pr text a p r o OMITTABLE? LITERAL-ARG
+      ENDOF
+   ;MATCH ;
+
+: ARGS-WITH ( JSON:value ^operation ^predicate ^VEC:vector<u8> -- )
+   {: v o:^ pr:^ text:^ :}
+   pr PREDICATE-V2 @ 0= if pr s" (" RAW then
+   o [: o pr text v ARGS-PART ;] EACH-PARAMETER
+   pr PREDICATE-V2 @ 0= if pr s" )" RAW then ;
+
+: WRITE-ARGS ( JSON:value ^operation ^VEC:vector<u8> ^u8 NUM:alloc-byte-len -- )
+   drop {: v o:^ out:^ at:^ :}
+   at >PREDICATE {: pr:^ :}
+   out pr PREDICATE-OUT !
+   o OPERATION-V2? pr PREDICATE-V2 !
+   0 pr PREDICATE-WRITTEN !
    HEAP:ALLOCATOR 0 [type] u8 VEC:NEW {: text:^ :}
-   [: w WIRE-CELLS cells MEM:BYTES-ALLOC-LEN [: drop v t text WIRE-IN ;] MEM:WITH-BYTES ;]
-   [: text VEC:DELETE ;] finally ;
+   [: v o pr text ARGS-WITH ;] [: text VEC:DELETE ;] finally ;
+
+\ Rejects a value for R, O's parameter, of an entity type or of another type
+\ WIRE-ENTITY does not write.
+: BODY-WRITES ( ^parameter ^operation -- )
+   {: r:^ o:^ :}
+   r PARAMETER-PROPERTY @ {: p:^ :}
+   p COMPLEX? if exit then
+   p PROPERTY-KIND @ MATCH option
+      none OF p s" CALL-BODY" r o OMITTABLE? ARG-UNWRITTEN ENDOF
+      some OF drop ENDOF
+   ;MATCH ;
+
+\ R's type is one CALL-BODY writes, when V gives R.
+: BODY-TYPE ( ^parameter ^operation JSON:value -- )
+   {: r:^ o:^ v :}
+   r PARAMETER-PROPERTY @ {: p:^ :}
+   v p PROPERTY-NAME @ JSON:MEMBER? if r o BODY-WRITES then ;
+
+\ The value R's member of V holds, when V has one, after the members before
+\ it, read by C with its frames cleared.
+: BODY-PART ( ^JSON:writer ^parameter JSON:value ^wire -- ^JSON:writer )
+   {: r:^ v c:^ :}
+   r PARAMETER-PROPERTY @ {: p:^ :}
+   v p PROPERTY-NAME @ JSON:FIND MATCH option
+      none OF ENDOF
+      some OF
+         c WIRE-FRAMES @ 0 VEC:RESIZE
+         p c MEMBER-IN
+      ENDOF
+   ;MATCH ;
+
+: BODY-PARTS ( ^JSON:writer JSON:value ^operation ^wire -- ^JSON:writer )
+   {: v o:^ c:^ :}
+   o OPERATION-PARAMETERS @ [: v c BODY-PART ;] WALK-PARAMETERS ;
+
+public
+
+\ Appends the arguments of a V2 function import, `Name=literal&...`, or of a
+\ V4 function, `(Name=literal,...)`, from an object of their plain values.
+: CALL-ARGS ( JSON:value ^operation ^VEC:vector<u8> -- )
+   {: v o:^ out:^ :}
+   o OPERATION-ACTION @ if
+      o s" a V2 function import or a V4 function for CALL-ARGS" s" CALL-BODY"
+      MISCALLED
+   then
+   v o s" CALL-ARGS" CHECK-ARGS
+   out VEC:COUNT {: n:n :}
+   [: v o out PREDICATE-BYTES MEM:BYTES-ALLOC-LEN
+      [: WRITE-ARGS ;] MEM:WITH-BYTES ;] catch {: code:n :}
+   code 0<> if out n VEC:RESIZE code throw then ;
+
+\ Writes a V4 action's body from an object of its parameters' plain values.
+: CALL-BODY ( JSON:value ^operation ^JSON:writer -- ^JSON:writer )
+   {: v o:^ w :}
+   o OPERATION-ACTION @ 0= if
+      o s" a V4 action for CALL-BODY" s" CALL-ARGS" MISCALLED
+   then
+   v o s" CALL-BODY" CHECK-ARGS
+   o [: o v BODY-TYPE ;] EACH-PARAMETER
+   w JSON:WRITE-OBJECT-START
+   o OPERATION-HOLDER @ [: v o rot BODY-PARTS ;] WITH-WIRE
+   JSON:WRITE-OBJECT-END ;
 
 ;package

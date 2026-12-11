@@ -146,6 +146,14 @@ STRUCTURE type-definition DERIVE addr
    FIELD underlying str
 ;STRUCTURE
 
+\ A V4 ActionImport or FunctionImport: its Name and its Action or Function,
+\ a qualified name as written.
+STRUCTURE operation-import DERIVE addr
+   FIELD name str
+   FIELD target str
+   FIELD next nullable<operation-import>
+;STRUCTURE
+
 \ `names` maps the name of a set or a type's member to its
 \ `named`; `targets` maps to a binding's target (V4) or an association set (V2).
 \ A key-ref's `enum-type` is set when its `kind` is `enumeration`.
@@ -158,14 +166,24 @@ STRUCTURE type-definition DERIVE addr
 \ `enumeration` with `enum-type` set, `undeclared` for a name the document
 \ does not declare, none for an entity type or an Edm type the version has
 \ no kind for.
+\ An operation is a V2 FunctionImport or a V4 Action or Function; its
+\ `holder` is a complex type no Schema declares and no walk ranks, named
+\ after it, which owns its parameters' properties, so a parameter's value
+\ is typed as a property of its type is. A V4 bound operation's first
+\ Parameter is its binding parameter: its Type is `binding-type`, and
+\ `binding` the entity type it names, alone or in `Collection(...)`, `many`
+\ set for a collection, none for a complex type or a type the document does
+\ not declare; `parameters` holds the others, in order.
 public
-MUTUAL metadata entity-set entity-type property navigation key-ref
+MUTUAL metadata entity-set entity-type property navigation key-ref operation parameter
 STRUCTURE metadata OPAQUE DERIVE addr
    FIELD version version
    FIELD sets nullable<entity-set>
    FIELD names ^n
    FIELD targets ^n
    FIELD types nullable<entity-type>
+   FIELD operations nullable<operation>
+   FIELD imports nullable<operation-import>
 ;STRUCTURE
 \ A set's `restrictions` are the restriction terms read for it, `filter`,
 \ `sort` and `read` each term's restrictions combined, none without one.
@@ -244,6 +262,26 @@ STRUCTURE key-ref OPAQUE DERIVE addr
    FIELD offset n
    FIELD next nullable<key-ref>
 ;STRUCTURE
+\ `alias` is its Schema's Alias, empty for none; `method` V2's
+\ m:HttpMethod, empty when absent.
+STRUCTURE operation OPAQUE DERIVE addr
+   FIELD name str
+   FIELD namespace str
+   FIELD alias str
+   FIELD action bool
+   FIELD bound bool
+   FIELD method str
+   FIELD binding-type str
+   FIELD binding nullable<entity-type>
+   FIELD many bool
+   FIELD parameters nullable<parameter>
+   FIELD holder ^entity-type
+   FIELD next nullable<operation>
+;STRUCTURE
+STRUCTURE parameter OPAQUE DERIVE addr
+   FIELD property ^property
+   FIELD next nullable<parameter>
+;STRUCTURE
 ;MUTUAL
 
 private
@@ -291,10 +329,12 @@ STRUCTURE binding DERIVE addr
    FIELD next nullable<binding>
 ;STRUCTURE
 
-\ An `<Annotations Target>` block, attached at the end of the read.
+\ An `<Annotations Target>` block, attached at the end of the read;
+\ `optional` holds its Annotations of a term named OptionalParameter.
 STRUCTURE block DERIVE addr
    FIELD target str
    FIELD annotations nullable<annotation>
+   FIELD optional nullable<annotation>
    FIELD restrictions nullable<restriction>
    FIELD next nullable<block>
 ;STRUCTURE
@@ -316,7 +356,8 @@ ENUM kind DERIVE tag
 ENUM phase DERIVE eq
    document edmx reference data-services schema type-body key property-body
    container set-body association-body set-pairs annotations enum-body
-   restriction-body record paths-value paths path-text bool-value bool-text skip
+   restriction-body record paths-value paths path-text bool-value bool-text
+   operation-body parameter-body skip
 ;ENUM
 
 \ An element's namespace: EDMX of V2 or V4, CSDL of V2 (1.0, 1.1, 2.0) or
@@ -336,6 +377,7 @@ STRUCTURE doc DERIVE addr
    FIELD resume phase
    FIELD offset n
    FIELD namespace str
+   FIELD alias str
    FIELD container str
    FIELD container-namespace str
    FIELD containers n
@@ -349,6 +391,10 @@ STRUCTURE doc DERIVE addr
    FIELD home phase
    FIELD member member
    FIELD enum-type ^enum-type
+   FIELD operation ^operation
+   FIELD operation-last nullable<operation>
+   FIELD parameter-last nullable<parameter>
+   FIELD parameter-count n
    FIELD set-last nullable<entity-set>
    FIELD property-last nullable<property>
    FIELD navigation-last nullable<navigation>
@@ -393,6 +439,9 @@ ARENA ENUM-TYPES enum-type
 ARENA ENUM-MEMBERS enum-member
 ARENA DEFINITIONS type-definition
 ARENA NAMEDS named
+ARENA OPERATIONS operation
+ARENA PARAMETERS parameter
+ARENA IMPORTS operation-import
 
 CAST: >PROPS ( ^u8 -- ^^property )
 CAST: >NAVS ( ^u8 -- ^^navigation )
@@ -526,6 +575,24 @@ CAST: >RECORD ( n -- ^t )
       MATCH nullable
          none OF NULLABLE:NONE false ENDOF
          some OF dup {: x:^ :} q execute x BLOCK-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-OPERATIONS ( R nullable<operation> [ R ^operation -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x OPERATION-NEXT @ true ENDOF
+      ;MATCH
+   while repeat drop ;
+
+: WALK-PARAMETERS ( R nullable<parameter> [ R ^parameter -- R ] -- R )
+   {: q :}
+   begin
+      MATCH nullable
+         none OF NULLABLE:NONE false ENDOF
+         some OF dup {: x:^ :} q execute x PARAMETER-NEXT @ true ENDOF
       ;MATCH
    while repeat drop ;
 
@@ -716,6 +783,10 @@ CAST: >RECORD ( n -- ^t )
       path-text OF PHASE-PATHS ENDOF
       bool-value OF PHASE-RECORD ENDOF
       bool-text OF PHASE-BOOL-VALUE ENDOF
+      operation-body OF
+         d DOC-V2? if PHASE-CONTAINER else PHASE-SCHEMA then
+      ENDOF
+      parameter-body OF PHASE-OPERATION-BODY ENDOF
       skip OF PHASE-SKIP ENDOF
    ;MATCH ;
 
@@ -1049,6 +1120,25 @@ CAST: >RECORD ( n -- ^t )
    then
    d SKIP-START ;
 
+\ Whether the Annotation is of a term named OptionalParameter, with no
+\ Qualifier and no value attribute: Core's term is of a structured type.
+: OPTIONAL-TERM? ( XML:reader ^doc -- XML:reader bool )
+   {: d:^ :}
+   s" Qualifier" FIND-ATTR if false exit then
+   FIND-VALUE if false exit then
+   d s" Term" ATTR$ 0= if drop false exit then
+   QUALIFIER nip s" OptionalParameter" STR:= ;
+
+\ An Annotation OPTIONAL-TERM? accepts onto LIST, its term's alias resolved
+\ at the end of the read and its value read past; any other is read past.
+: OPTIONAL-START ( XML:reader ^doc ^nullable<annotation> -- XML:reader )
+   {: d:^ list:^ :}
+   d OPTIONAL-TERM? if
+      d TERM-OF {: q:str tail:str :}
+      d list q tail s" " ADD-ANNOTATION
+   then
+   d SKIP-START ;
+
 \ The document's root fixes the version.
 : VERSION-OK? ( ^doc str -- bool )
    {: d:^ s:str :}
@@ -1122,6 +1212,7 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d s" Namespace" NEED {: ns:str :}
    ns d DOC-NAMESPACE !
+   d s" Alias" OPTIONAL d DOC-ALIAS !
    d ns ADD-ALIAS
    d PHASE-SCHEMA ENTER ;
 
@@ -1524,13 +1615,143 @@ CAST: >RECORD ( n -- ^t )
    d DOC-SINGLETONS @ s SINGLETON-NEXT !
    s NULLABLE:SOME d DOC-SINGLETONS ! ;
 
-: MEMBER-START ( XML:reader ^doc bool -- XML:reader )
-   {: d:^ singleton:bool :}
-   d s" Name" NEED {: name:str :}
-   singleton if d name IDENTIFIER then
+\ Indexes NAME, a container child's but a set's, rejecting it when a set or
+\ another child holds it.
+: ADD-NAMED ( XML:reader ^doc str -- XML:reader )
+   {: d:^ name:str :}
    d name NAME-TAKEN? if d name REPEATED then
-   d name ADD-MEMBER
-   singleton if d name ADD-SINGLETON then
+   d name ADD-MEMBER ;
+
+: SINGLETON-START ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d s" Name" NEED {: name:str :}
+   d name IDENTIFIER
+   d name ADD-NAMED
+   d name ADD-SINGLETON
+   d SKIP-START ;
+
+\ A V4 import's target is its attribute ATTR, Action or Function.
+: IMPORT-START ( XML:reader ^doc str -- XML:reader )
+   {: d:^ attr:str :}
+   d s" Name" NEED {: name:str :}
+   d name ADD-NAMED
+   d DOC-ARENA @ IMPORTS-NEW {: i:^ :}
+   name i OPERATION-IMPORT-NAME !
+   d attr NEED i OPERATION-IMPORT-TARGET !
+   d DOC-MODEL @ METADATA-IMPORTS {: list:^ :}
+   list @ i OPERATION-IMPORT-NEXT !  i NULLABLE:SOME list !
+   d SKIP-START ;
+
+\ The holder of an operation NAME's parameters.
+: PARAMETER-HOLDER ( ^doc str -- ^entity-type )
+   {: d:^ name:str :}
+   d DOC-ARENA @ TYPES-NEW {: t:^ :}
+   name t ENTITY-TYPE-NAME !
+   d DOC-NAMESPACE @ t ENTITY-TYPE-NAMESPACE !
+   true t ENTITY-TYPE-COMPLEX !
+   d DOC-MODEL @ METADATA-VERSION @ t ENTITY-TYPE-VERSION !
+   d DOC-MODEL @ t ENTITY-TYPE-MODEL !
+   t ;
+
+: ADD-OPERATION ( ^doc ^operation -- )
+   {: d:^ o:^ :}
+   o NULLABLE:SOME {: it :}
+   d DOC-OPERATION-LAST @ MATCH nullable
+      none OF it d DOC-MODEL @ METADATA-OPERATIONS ! ENDOF
+      some OF it swap OPERATION-NEXT ! ENDOF
+   ;MATCH
+   it d DOC-OPERATION-LAST ! ;
+
+\ The operation NAME, an action when ACTION, made the open one and entered.
+: NEW-OPERATION ( XML:reader ^doc str bool -- XML:reader ^operation )
+   {: d:^ name:str action:bool :}
+   d DOC-ARENA @ OPERATIONS-NEW {: o:^ :}
+   name o OPERATION-NAME !
+   d DOC-NAMESPACE @ o OPERATION-NAMESPACE !
+   d DOC-ALIAS @ o OPERATION-ALIAS !
+   action o OPERATION-ACTION !
+   d name PARAMETER-HOLDER o OPERATION-HOLDER !
+   d o ADD-OPERATION
+   o d DOC-OPERATION !
+   NULLABLE:NONE d DOC-PARAMETER-LAST !
+   0 d DOC-PARAMETER-COUNT !
+   d PHASE-OPERATION-BODY ENTER
+   o ;
+
+: DATA-SERVICES-METADATA$ ( -- str )
+   s" http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" ;
+
+\ The V2 attribute m:HttpMethod, kept; empty when absent.
+: HTTP-METHOD ( XML:reader ^doc -- XML:reader str )
+   {: d:^ :}
+   XML:ATTR-RESET
+   begin XML:ATTR-NEXT while
+      XML:ATTR-LOCAL$ s" HttpMethod" STR:= if
+         d CLEARED XML:ATTR-URI
+         d SCRATCH$ DATA-SERVICES-METADATA$ STR:= if
+            d ATTR-TEXT$ {: v:str :} d v KEEP exit
+         then
+      then
+   repeat
+   d d SCRATCH$ STR:DATA 0 >str KEEP ;
+
+\ A V2 FunctionImport, a container child and an operation.
+: FUNCTION-IMPORT-START ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d s" Name" NEED {: name:str :}
+   d name ADD-NAMED
+   d name false NEW-OPERATION {: o:^ :}
+   d HTTP-METHOD o OPERATION-METHOD ! ;
+
+\ A V4 Action, when ACTION, or Function.
+: OPERATION-START ( XML:reader ^doc bool -- XML:reader )
+   {: d:^ action:bool :}
+   d s" Name" NEED {: name:str :}
+   d name action NEW-OPERATION {: o:^ :}
+   d s" IsBound" false BOOL-ATTR o OPERATION-BOUND ! ;
+
+: ADD-PARAMETER ( ^doc ^parameter -- )
+   {: d:^ r:^ :}
+   r NULLABLE:SOME {: it :}
+   d DOC-PARAMETER-LAST @ MATCH nullable
+      none OF it d DOC-OPERATION @ OPERATION-PARAMETERS ! ENDOF
+      some OF it swap PARAMETER-NEXT ! ENDOF
+   ;MATCH
+   it d DOC-PARAMETER-LAST ! ;
+
+\ A bound operation's first Parameter gives its binding type; another is a
+\ property of its holder.
+: PARAMETER-START ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d DOC-OPERATION @ {: o:^ :}
+   d s" Name" NEED {: name:str :}
+   d s" Type" NEED {: type:str :}
+   1 d DOC-PARAMETER-COUNT +!
+   o OPERATION-BOUND @ d DOC-PARAMETER-COUNT @ 1 = and if
+      type o OPERATION-BINDING-TYPE ! d SKIP-START exit
+   then
+   d DOC-ARENA @ PROPERTIES-NEW {: p:^ :}
+   name p PROPERTY-NAME !
+   type p PROPERTY-TYPE !
+   d s" Nullable" d DOC-V2? 0= BOOL-ATTR p PROPERTY-NULLABLE !
+   o OPERATION-HOLDER @ p PROPERTY-OWNER !
+   d DOC-OFFSET @ p PROPERTY-OFFSET !
+   d DOC-ARENA @ PARAMETERS-NEW {: r:^ :}
+   p r PARAMETER-PROPERTY !
+   d r ADD-PARAMETER
+   p d DOC-PROPERTY !
+   d PHASE-PARAMETER-BODY ENTER ;
+
+: IN-OPERATION ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d d CSDL s" Parameter" IS? if d PARAMETER-START exit then
+   d SKIP-START ;
+
+: IN-PARAMETER ( XML:reader ^doc -- XML:reader )
+   {: d:^ :}
+   d SPACE-EDM4 s" Annotation" IS? if
+      d d DOC-PROPERTY @ PROPERTY-ANNOTATIONS OPTIONAL-START exit
+   then
    d SKIP-START ;
 
 : ADD-SET ( ^doc ^entity-set -- )
@@ -1591,9 +1812,12 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d d CSDL s" EntitySet" IS? if d SET-START exit then
    d d CSDL s" AssociationSet" IS? if d ASSOCIATION-SET-START exit then
-   d d CSDL s" FunctionImport" IS? if d false MEMBER-START exit then
-   d d CSDL s" ActionImport" IS? if d false MEMBER-START exit then
-   d d CSDL s" Singleton" IS? if d true MEMBER-START exit then
+   d d CSDL s" FunctionImport" IS? if
+      d DOC-V2? if d FUNCTION-IMPORT-START else d s" Function" IMPORT-START then
+      exit
+   then
+   d d CSDL s" ActionImport" IS? if d s" Action" IMPORT-START exit then
+   d d CSDL s" Singleton" IS? if d SINGLETON-START exit then
    d SKIP-START ;
 
 \ The set's binding of a path under `binding-path` is the newest, under
@@ -1706,6 +1930,9 @@ CAST: >RECORD ( n -- ^t )
 : IN-ANNOTATIONS ( XML:reader ^doc -- XML:reader )
    {: d:^ :}
    d SPACE-EDM4 s" Annotation" IS? if
+      d OPTIONAL-TERM? if
+         d d DOC-BLOCK @ BLOCK-OPTIONAL OPTIONAL-START exit
+      then
       FIND-VALUE 0= if d RESTRICTION-TERM? if
          d d DOC-BLOCK @ BLOCK-RESTRICTIONS RESTRICTION-START exit
       then then
@@ -1756,6 +1983,8 @@ CAST: >RECORD ( n -- ^t )
    d SPACE-EDM4 s" Annotations" IS? if d BLOCK-START exit then
    d SPACE-EDM4 s" EnumType" IS? if d ENUM-START exit then
    d SPACE-EDM4 s" TypeDefinition" IS? if d DEFINITION-START exit then
+   d SPACE-EDM4 s" Action" IS? if d true OPERATION-START exit then
+   d SPACE-EDM4 s" Function" IS? if d false OPERATION-START exit then
    d SKIP-START ;
 
 : IN-RESTRICTION ( XML:reader ^doc -- XML:reader )
@@ -1896,6 +2125,8 @@ CAST: >RECORD ( n -- ^t )
       path-text OF d s" PropertyPath" NOT-TEXT ENDOF
       bool-value OF d IN-BOOL-VALUE ENDOF
       bool-text OF d s" Bool" NOT-TEXT ENDOF
+      operation-body OF d IN-OPERATION ENDOF
+      parameter-body OF d IN-PARAMETER ENDOF
       skip OF d DEEPER ENDOF
    ;MATCH ;
 
@@ -2557,6 +2788,41 @@ CAST: >RECORD ( n -- ^t )
    {: d:^ :}
    d DOC-TYPES @ [: d swap TYPE-VALUE-TYPES ;] WALK-TYPES ;
 
+\ O's binding: the entity type its binding parameter's Type names, alone or
+\ in `Collection(...)`, setting `many`; none for a complex or undeclared type.
+: BIND-OPERATION ( ^doc ^operation -- )
+   {: d:^ o:^ :}
+   o OPERATION-BINDING-TYPE @ COLLECTION o OPERATION-MANY !
+   {: tn:str :}
+   d tn FIND-TYPE MATCH nullable
+      none OF ENDOF
+      some OF
+         {: t:^ :}
+         t ENTITY-TYPE-COMPLEX @ 0= if t NULLABLE:SOME o OPERATION-BINDING ! then
+      ENDOF
+   ;MATCH ;
+
+: OPERATION-TYPES ( ^doc ^operation -- )
+   {: d:^ o:^ :}
+   o OPERATION-BOUND @ if d o BIND-OPERATION then
+   o OPERATION-PARAMETERS @
+   [: PARAMETER-PROPERTY @ d swap VALUE-TYPE ;] WALK-PARAMETERS ;
+
+: RESOLVE-OPERATIONS ( ^doc -- )
+   {: d:^ :}
+   d DOC-MODEL @ METADATA-OPERATIONS @
+   [: d swap OPERATION-TYPES ;] WALK-OPERATIONS ;
+
+\ Whether O is named NAME: simple, or qualified by its Schema's namespace or
+\ alias.
+: NAMED? ( ^operation str -- bool )
+   {: o:^ name:str :}
+   name QUALIFIER {: q:str tail:str :}
+   tail STR:LEN 0= if name o OPERATION-NAME @ STR:= exit then
+   tail o OPERATION-NAME @ STR:= 0= if false exit then
+   q o OPERATION-NAMESPACE @ STR:= if true exit then
+   q STR:LEN 0 > q o OPERATION-ALIAS @ STR:= and ;
+
 : RESOLVE-NAVIGATION ( ^doc ^navigation -- )
    {: d:^ n:^ :}
    d DOC-V2? if d n V2-NAVIGATION else d n V4-NAVIGATION then ;
@@ -2927,8 +3193,90 @@ CAST: >RECORD ( n -- ^t )
       ENDOF
    ;MATCH ;
 
-\ A Target naming a type or property takes the block's annotations, a set of
-\ the container its restrictions; others, as SAP's navigations, are read past.
+\ A copy of A onto P's annotations.
+: COPY-ANNOTATION ( ^doc ^property ^annotation -- )
+   {: d:^ p:^ a:^ :}
+   d DOC-ARENA @ ANNOTATIONS-NEW {: c:^ :}
+   a ANNOTATION-NAMESPACE @ c ANNOTATION-NAMESPACE !
+   a ANNOTATION-NAME @ c ANNOTATION-NAME !
+   a ANNOTATION-TEXT @ c ANNOTATION-TEXT !
+   a ANNOTATION-OFFSET @ c ANNOTATION-OFFSET !
+   p PROPERTY-ANNOTATIONS @ c ANNOTATION-NEXT !
+   c NULLABLE:SOME p PROPERTY-ANNOTATIONS ! ;
+
+\ P, when it is named NAME, takes copies of the block's `optional`.
+: PARAMETER-TAKES ( ^property ^doc ^block str -- )
+   {: p:^ d:^ b:^ name:str :}
+   p PROPERTY-NAME @ name STR:= 0= if exit then
+   b BLOCK-OPTIONAL @ [: d p rot COPY-ANNOTATION ;] WALK-ANNOTATIONS ;
+
+\ Whether the type names A and B, alone or in `Collection(...)`, name one
+\ type, their qualifiers' aliases resolved.
+: SAME-TYPE? ( ^doc str str -- bool )
+   {: d:^ a:str b:str :}
+   a COLLECTION {: x:str x-many:bool :}
+   b COLLECTION {: y:str y-many:bool :}
+   x-many if y-many else y-many 0= then 0= if false exit then
+   x QUALIFIER {: x-q:str x-tail:str :}
+   y QUALIFIER {: y-q:str y-tail:str :}
+   x-tail y-tail STR:= 0= if false exit then
+   d x-q ALIAS d y-q ALIAS STR:= ;
+
+\ A signature's next type, TYPE, taken from the list REST, which holds an
+\ item while LEFT: OK stays true while each item names its type.
+: TAKE-TYPE ( str bool bool ^doc str -- str bool bool )
+   {: rest:str left:bool ok:bool d:^ type:str :}
+   ok left and 0= if rest false false exit then
+   rest [char] , STR:CUT {: item:str after:str more:bool :}
+   after more d item type SAME-TYPE? ;
+
+: TAKE-PARAMETER ( str bool bool ^parameter ^doc -- str bool bool )
+   {: rest:str left:bool ok:bool r:^ d:^ :}
+   rest left ok d r PARAMETER-PROPERTY @ PROPERTY-TYPE @ TAKE-TYPE ;
+
+\ Whether LIST, the types between a Target's parentheses, is O's overload:
+\ a bound operation's binding type, then a function's parameters' types.
+: SIGNATURE? ( ^doc ^operation str -- bool )
+   {: d:^ o:^ list:str :}
+   list list STR:LEN 0 > true
+   o OPERATION-BOUND @ if d o OPERATION-BINDING-TYPE @ TAKE-TYPE then
+   o OPERATION-ACTION @ 0= if
+      o OPERATION-PARAMETERS @ [: d TAKE-PARAMETER ;] WALK-PARAMETERS
+   then
+   {: rest:str left:bool ok:bool :}
+   ok left 0= and ;
+
+\ A Target's operation HEAD: its name and, true, the types between its
+\ parentheses; HEAD, none and false without them.
+: OVERLOAD ( str -- str str bool )
+   {: head:str :}
+   head [char] ( STR:CUT {: name:str rest:str open:bool :}
+   open rest s" )" STR:ENDS-WITH? and 0= if
+      head head STR:DATA 0 >str false exit
+   then
+   name rest STR:DATA rest STR:LEN 1- >str true ;
+
+\ O, when it is NAME and, when LISTED, its overload's types are LIST, has
+\ its parameter TAIL take the block's `optional`.
+: OPERATION-BLOCK ( ^operation ^doc ^block str str bool str -- )
+   {: o:^ d:^ b:^ name:str list:str listed:bool tail:str :}
+   o name NAMED? 0= if exit then
+   listed if d o list SIGNATURE? 0= if exit then then
+   o OPERATION-PARAMETERS @
+   [: PARAMETER-PROPERTY @ d b tail PARAMETER-TAKES ;] WALK-PARAMETERS ;
+
+\ The parameter TAIL takes the block's `optional` in each overload HEAD
+\ names: an operation's qualified name, with or without an overload's types.
+: PARAMETER-BLOCK ( ^doc ^block str str -- )
+   {: d:^ b:^ head:str tail:str :}
+   b BLOCK-OPTIONAL @ NULLABLE:SOME? 0= if exit then
+   head OVERLOAD {: name:str list:str listed:bool :}
+   name QUALIFIER nip STR:LEN 0= if exit then
+   d DOC-MODEL @ METADATA-OPERATIONS @
+   [: d b name list listed tail OPERATION-BLOCK ;] WALK-OPERATIONS ;
+
+\ A type or property Target takes the block's annotations, a container's set
+\ its restrictions, a parameter its `optional`; others are read past.
 : BLOCK ( ^doc ^block -- )
    {: d:^ b:^ :}
    b BLOCK-TARGET @ {: text:str :}
@@ -2948,7 +3296,8 @@ CAST: >RECORD ( n -- ^t )
          ENDOF
       ;MATCH exit
    then
-   d b head tail PROPERTY-BLOCK ;
+   d b head tail PROPERTY-BLOCK
+   d b head tail PARAMETER-BLOCK ;
 
 : RESOLVE-BLOCKS ( ^doc -- )
    {: d:^ :}
@@ -3039,9 +3388,17 @@ CAST: >RECORD ( n -- ^t )
    d t ENTITY-TYPE-ANNOTATIONS @ TERMS
    t ENTITY-TYPE-PROPERTIES @ [: PROPERTY-ANNOTATIONS @ d swap TERMS ;] WALK-PROPERTIES ;
 
+: OPERATION-TERMS ( ^doc ^operation -- )
+   {: d:^ o:^ :}
+   o OPERATION-PARAMETERS @
+   [: PARAMETER-PROPERTY @ PROPERTY-ANNOTATIONS @ d swap TERMS ;]
+   WALK-PARAMETERS ;
+
 : RESOLVE-TERMS ( ^doc -- )
    {: d:^ :}
-   d DOC-TYPES @ [: d swap TYPE-TERMS ;] WALK-TYPES ;
+   d DOC-TYPES @ [: d swap TYPE-TERMS ;] WALK-TYPES
+   d DOC-MODEL @ METADATA-OPERATIONS @
+   [: d swap OPERATION-TERMS ;] WALK-OPERATIONS ;
 
 : CAPABILITIES$ ( -- str ) s" Org.OData.Capabilities.V1" ;
 
@@ -3138,6 +3495,7 @@ CAST: >RECORD ( n -- ^t )
    d RESOLVE-ENDS
    d RESOLVE-NAVIGATIONS
    d RESOLVE-VALUE-TYPES
+   d RESOLVE-OPERATIONS
    d TARGETS-NEW
    d RESOLVE-ASSOCIATION-SETS
    d RESOLVE-BINDINGS
@@ -3284,6 +3642,102 @@ CAST: >RECORD ( n -- ^t )
       some OF p RESTRICTS? 0= ENDOF
    ;MATCH ;
 
+: OPERATION-V2? ( ^operation -- bool ) OPERATION-HOLDER @ TYPE-V2? ;
+
+\ Whether O's binding is a collection exactly when MANY.
+: SAME-MANY? ( ^operation bool -- bool )
+   {: o:^ many:bool :}
+   o OPERATION-MANY @ if many else many 0= then ;
+
+\ Whether O is bound to T, to a collection of T when MANY, or unbound for
+\ none.
+: BOUND-TO? ( ^operation nullable<entity-type> bool -- bool )
+   {: o:^ t many:bool :}
+   t MATCH nullable
+      none OF o OPERATION-BOUND @ 0= ENDOF
+      some OF
+         {: u:^ :}
+         o OPERATION-BINDING @ MATCH nullable
+            none OF false ENDOF
+            some OF u = o many SAME-MANY? and ENDOF
+         ;MATCH
+      ENDOF
+   ;MATCH ;
+
+\ LAST and COUNT, after O when O is NAME bound as BOUND-TO? asks.
+: COUNT-MATCH ( nullable<operation> n ^operation str nullable<entity-type> bool -- nullable<operation> n )
+   {: last count:n o:^ name:str t many:bool :}
+   o name NAMED? o t many BOUND-TO? and 0= if last count exit then
+   o NULLABLE:SOME count 1+ ;
+
+\ The operations NAME bound to T, to a collection of T when MANY, or
+\ unbound for none: the last of them, none for none, and their count.
+: OPERATIONS-OF ( ^metadata str nullable<entity-type> bool -- nullable<operation> n )
+   {: m:^ name:str t many:bool :}
+   NULLABLE:NONE 0 m METADATA-OPERATIONS @
+   [: name t many COUNT-MATCH ;] WALK-OPERATIONS ;
+
+\ The one operation OPERATIONS-OF finds; none for none or more than one.
+: SOLE-OPERATION ( ^metadata str nullable<entity-type> bool -- nullable<operation> )
+   OPERATIONS-OF 1 = if exit then drop NULLABLE:NONE ;
+
+\ T or its nearest base type to which an operation NAME is bound, alone or,
+\ when MANY, as a collection; none for none.
+: BINDING-OF ( ^metadata str ^entity-type bool -- nullable<entity-type> )
+   {: m:^ name:str t:^ many:bool :}
+   t NULLABLE:SOME begin
+      dup MATCH nullable
+         none OF false ENDOF
+         some OF
+            {: u:^ :}
+            m name u NULLABLE:SOME many OPERATIONS-OF nip 0=
+         ENDOF
+      ;MATCH
+   while
+      MATCH nullable
+         none OF NULLABLE:NONE ENDOF
+         some OF ENTITY-TYPE-BASE @ ENDOF
+      ;MATCH
+   repeat ;
+
+\ The import NAME, none for none.
+: IMPORT-OF ( ^metadata str -- nullable<operation-import> )
+   {: m:^ name:str :}
+   m METADATA-IMPORTS @ begin dup MATCH nullable
+      none OF false ENDOF
+      some OF
+         dup OPERATION-IMPORT-NAME @ name STR:= if drop false
+         else nip OPERATION-IMPORT-NEXT @ true then
+      ENDOF
+   ;MATCH while repeat ;
+
+\ The operation the import NAME leads to, else the unbound operation NAME.
+: UNBOUND-OPERATION ( ^metadata str -- nullable<operation> )
+   {: m:^ name:str :}
+   m name IMPORT-OF MATCH nullable
+      none OF m name NULLABLE:NONE false SOLE-OPERATION ENDOF
+      some OF
+         OPERATION-IMPORT-TARGET @ {: target:str :}
+         m target NULLABLE:NONE false SOLE-OPERATION
+      ENDOF
+   ;MATCH ;
+
+\ The operation NAME bound to T, or to its nearest base type that has one,
+\ as a collection when MANY.
+: BOUND-OPERATION ( ^metadata str ^entity-type bool -- nullable<operation> )
+   {: m:^ name:str t:^ many:bool :}
+   m name t many BINDING-OF MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: b:^ :} m name b NULLABLE:SOME many SOLE-OPERATION ENDOF
+   ;MATCH ;
+
+: CORE$ ( -- str ) s" Org.OData.Core.V1" ;
+
+\ Whether R carries Core.OptionalParameter.
+: PARAMETER-OPTIONAL? ( ^parameter -- bool )
+   PARAMETER-PROPERTY @ PROPERTY-ANNOTATIONS @
+   CORE$ s" OptionalParameter" ANNOTATION-OF NULLABLE:SOME? ;
+
 public
 
 : METADATA ( ^ARENA:arena str -- ^metadata )
@@ -3414,5 +3868,35 @@ public
       none OF false ENDOF
       some OF RESTRICTION-REQUIRED-PATHS @ p LISTS? ENDOF
    ;MATCH ;
+
+\ The operation NAME bound to TYPE, or unbound for none.
+: OPERATION ( ^metadata str nullable<entity-type> -- nullable<operation> )
+   {: m:^ name:str t :}
+   t MATCH nullable
+      none OF m name UNBOUND-OPERATION ENDOF
+      some OF {: u:^ :} m name u false BOUND-OPERATION ENDOF
+   ;MATCH ;
+
+\ The operation NAME bound to a collection of TYPE.
+: COLLECTION-OPERATION ( ^metadata str ^entity-type -- nullable<operation> )
+   true BOUND-OPERATION ;
+
+: OPERATION-METHOD$ ( ^operation -- str )
+   {: o:^ :}
+   o OPERATION-V2? if
+      o OPERATION-METHOD @ {: verb:str :}
+      verb STR:LEN 0= if s" GET" exit then
+      verb exit
+   then
+   o OPERATION-ACTION @ if s" POST" else s" GET" then ;
+
+: EACH-PARAMETER ( ^operation [ ^parameter -- ] -- )
+   {: o:^ q :}
+   o OPERATION-PARAMETERS @ [: q execute ;] WALK-PARAMETERS ;
+
+: PARAMETER-NAME$ ( ^parameter -- str ) PARAMETER-PROPERTY @ PROPERTY-NAME @ ;
+: PARAMETER-TYPE$ ( ^parameter -- str ) PARAMETER-PROPERTY @ PROPERTY-TYPE @ ;
+: PARAMETER-NULLABLE? ( ^parameter -- bool )
+   PARAMETER-PROPERTY @ PROPERTY-NULLABLE @ ;
 
 ;package

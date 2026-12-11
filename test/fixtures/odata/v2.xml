@@ -54,6 +54,15 @@
         <FunctionImport Name="ReleaseOrder" ReturnType="SHOP.Order" EntitySet="Orders" m:HttpMethod="POST">
           <Parameter Name="OrderID" Type="Edm.String" Mode="In"/>
         </FunctionImport>
+        <FunctionImport Name="Schedule" ReturnType="Edm.Boolean" m:HttpMethod="POST">
+          <Parameter Name="Note" Type="Edm.String" Mode="In" Nullable="true"/>
+          <Parameter Name="Due" Type="Edm.DateTime" Mode="In" Nullable="true"/>
+          <Parameter Name="Amount" Type="Edm.Decimal" Mode="In" Nullable="false"/>
+          <Parameter Name="Ref" Type="Edm.Guid" Mode="In" Nullable="true"/>
+          <Parameter Name="Count" Type="Edm.Int64" Mode="In" Nullable="true"/>
+          <Parameter Name="At" Type="Edm.DateTimeOffset" Mode="In" Nullable="true"/>
+        </FunctionImport>
+        <FunctionImport Name="Ping" ReturnType="Edm.Boolean"/>
       </EntityContainer>
       <Annotations Target="SHOP.Order/Amount" xmlns="http://docs.oasis-open.org/odata/ns/edm">
         <Annotation Term="Common.Label" String="Net Amount"/>

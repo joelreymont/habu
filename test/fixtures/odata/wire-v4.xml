@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <edmx:Edmx Version="4.0" xmlns:edmx="http://docs.oasis-open.org/odata/ns/edmx">
+  <edmx:Reference Uri="/vocabularies/core">
+    <edmx:Include Namespace="Org.OData.Core.V1" Alias="Core"/>
+  </edmx:Reference>
   <edmx:DataServices>
-    <Schema Namespace="wire" xmlns="http://docs.oasis-open.org/odata/ns/edm">
+    <Schema Namespace="wire" Alias="w" xmlns="http://docs.oasis-open.org/odata/ns/edm">
       <EnumType Name="Color">
         <Member Name="Red"/>
         <Member Name="Blue"/>
@@ -57,12 +60,81 @@
         <Property Name="LineID" Type="Edm.Int32" Nullable="false"/>
         <Property Name="Qty" Type="Edm.Decimal"/>
       </EntityType>
+      <EntityType Name="Kit" BaseType="wire.Item"/>
+      <Action Name="Ship" IsBound="true">
+        <Parameter Name="it" Type="wire.Item" Nullable="false"/>
+        <Parameter Name="When" Type="Edm.DateTimeOffset" Nullable="false">
+          <Annotation Term="Core.OptionalParameter"/>
+        </Parameter>
+        <Parameter Name="Home" Type="wire.Address"/>
+        <Parameter Name="Count" Type="Edm.Int64"/>
+      </Action>
+      <Action Name="Ship" IsBound="true">
+        <Parameter Name="it" Type="wire.Line" Nullable="false"/>
+        <Parameter Name="Qty" Type="Edm.Decimal" Nullable="false"/>
+        <Parameter Name="From" Type="wire.Item" Nullable="false"/>
+        <ReturnType Type="wire.Line"/>
+      </Action>
+      <Action Name="Restock" IsBound="true">
+        <Parameter Name="them" Type="Collection(wire.Item)" Nullable="false"/>
+        <Parameter Name="Qty" Type="Edm.Int32"/>
+      </Action>
+      <Action Name="Reset"/>
+      <Function Name="Price">
+        <Parameter Name="Sku" Type="Edm.String" Nullable="false"/>
+        <Parameter Name="Day" Type="Edm.Date" Nullable="false">
+          <Annotation Term="Core.OptionalParameter">
+            <Record>
+              <PropertyValue Property="DefaultValue" String="today"/>
+            </Record>
+          </Annotation>
+        </Parameter>
+        <Parameter Name="Color" Type="wire.Color"/>
+        <Parameter Name="Where" Type="wire.Address" Nullable="false"/>
+        <ReturnType Type="Edm.Decimal"/>
+      </Function>
+      <Function Name="Tally">
+        <Parameter Name="Tags" Type="Collection(Edm.String)"/>
+        <ReturnType Type="Edm.Int32"/>
+      </Function>
+      <Function Name="Rate">
+        <Parameter Name="Sku" Type="Edm.String"/>
+        <ReturnType Type="Edm.Decimal"/>
+      </Function>
+      <Function Name="Rate">
+        <Parameter Name="Sku" Type="Edm.String"/>
+        <Parameter Name="Day" Type="Edm.Date"/>
+        <ReturnType Type="Edm.Decimal"/>
+      </Function>
+      <Function Name="Cost" IsBound="true">
+        <Parameter Name="it" Type="wire.Item" Nullable="false"/>
+        <Parameter Name="Qty" Type="Edm.Decimal" Nullable="false"/>
+        <ReturnType Type="Edm.Decimal"/>
+      </Function>
+      <Function Name="Cost" IsBound="true">
+        <Parameter Name="it" Type="wire.Line" Nullable="false"/>
+        <Parameter Name="Qty" Type="Edm.Decimal" Nullable="false"/>
+        <ReturnType Type="Edm.Decimal"/>
+      </Function>
+      <Annotations Target="wire.Cost(w.Item,Edm.Decimal)/Qty">
+        <Annotation Term="Core.OptionalParameter"/>
+      </Annotations>
+      <Annotations Target="wire.Cost(w.Line,Edm.String)/Qty">
+        <Annotation Term="Core.OptionalParameter"/>
+      </Annotations>
+      <Annotations Target="wire.Price/Where">
+        <Annotation Term="Org.OData.Core.V1.OptionalParameter"/>
+      </Annotations>
       <EntityContainer Name="Wire">
         <EntitySet Name="Items" EntityType="wire.Item">
           <NavigationPropertyBinding Path="Parent" Target="Items"/>
           <NavigationPropertyBinding Path="Lines" Target="Lines"/>
         </EntitySet>
         <EntitySet Name="Lines" EntityType="wire.Line"/>
+        <EntitySet Name="Kits" EntityType="wire.Kit"/>
+        <ActionImport Name="ResetAll" Action="w.Reset"/>
+        <FunctionImport Name="PriceOf" Function="wire.Price"/>
+        <FunctionImport Name="RateOf" Function="wire.Rate"/>
       </EntityContainer>
     </Schema>
   </edmx:DataServices>
