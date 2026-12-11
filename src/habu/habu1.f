@@ -319,7 +319,7 @@ variable FIND-FOUND
    0 swap 0 ADDI,
    15 1 MOVZ,  15 SP LINUX-SPAWN-ERR-OFF STRB,
    1 SP LINUX-SPAWN-ERR-OFF ADDI,  2 1 MOVZ,  NR-WRITE SYS,
-   0 EXIT-STATUS:EXEC MOVZ,  NR-EXIT-GROUP SYS, ;
+   0 EXIT-STATUS:EXEC MOVZ,  OS-EXIT, ;
 
 : LINUX-SPAWN-FAIL ( reg -- )
    REG>N LINUX-SPAWN-FAIL-N ;
@@ -619,7 +619,7 @@ private
    9 31 0 SUB,  9 SP LINUX-SPAWN-ERR-OFF STRW,
    0 SP LINUX-SPAWN-PIPE-W-OFF LDRW,  1 SP LINUX-SPAWN-ERR-OFF ADDI,
    2 SPAWN-ABI:ERRNO-BYTES MOVZ,  NR-WRITE SYS,
-   0 EXIT-STATUS:EXEC MOVZ,  NR-EXIT-GROUP SYS, ;
+   0 EXIT-STATUS:EXEC MOVZ,  OS-EXIT, ;
 
 \ The parent: x9 the child's pid and x10 the request, which close keeps; the
 \ read end goes in REPORT.
@@ -1817,8 +1817,8 @@ private
    LBL {: lfixed:label :}
    7 0 CMPI,    C-LT lfixed BCOND,
    7 255 CMPI,  C-GT lfixed BCOND,
-   NR-EXIT-GROUP SYS,
-   lfixed LBL,  0 EXIT-STATUS:UNCAUGHT MOVZ,  NR-EXIT-GROUP SYS, ;
+   OS-EXIT,
+   lfixed LBL,  0 EXIT-STATUS:UNCAUGHT MOVZ,  OS-EXIT, ;
 
 : BDIE ( -- )
    DIE-TEXT,
@@ -2726,7 +2726,7 @@ public
       0 0 MOVZ,  done B,
       dead LBL,
          S\" hb: fork: cannot map the child's own region\n" ERR-TEXT,
-         0 EXIT-STATUS:SYSTEM MOVZ,  NR-EXIT-GROUP SYS,
+         0 EXIT-STATUS:SYSTEM MOVZ,  OS-EXIT,
       parent LBL,                       \ the copy is unmapped whatever munmap answers
          9 0 0 ADDI,  0 SP 0 LDR,  1 REGION LIT64,  NR-MUNMAP SYS,
          0 SP 8 LDR,  1 REGION LIT64,  NR-MUNMAP SYS,  0 9 0 ADDI,  done B,
@@ -2762,7 +2762,7 @@ public
       0 0 MOVZ,  done B,
       dead LBL,
          S\" hb: fork: cannot map the child's region alias\n" ERR-TEXT,
-         0 EXIT-STATUS:SYSTEM MOVZ,  NR-EXIT-GROUP SYS,
+         0 EXIT-STATUS:SYSTEM MOVZ,  OS-EXIT,
       done LBL,
       0 out CBNZ,  9 DATA-VA LIT64,  0 9 EXIT-OWNER-CELL STR,
       out LBL,
@@ -3058,8 +3058,8 @@ private
    0 9 0 ADDI,                                            \ code in [1,255] is kernel-representable: exit(code)
    9 1 CMPI,    C-LT THROW-NOREC-FB2 LABEL@ BCOND,
    9 255 CMPI,  C-GT THROW-NOREC-FB2 LABEL@ BCOND,
-   NR-EXIT-GROUP SYS,
-   THROW-NOREC-FB2 LABEL@ LBL,  0 EXIT-STATUS:UNCAUGHT MOVZ,  NR-EXIT-GROUP SYS, ;
+   OS-EXIT,
+   THROW-NOREC-FB2 LABEL@ LBL,  0 EXIT-STATUS:UNCAUGHT MOVZ,  OS-EXIT, ;
 
 \ Adds 1 to THROWS-CELL, at each entry that begins a throw. It leaves the new
 \ count in x10.
@@ -3519,7 +3519,7 @@ private
       done A64ICODE:B,
    bad A64ICODE:LBL,
       0 2 A64ICODE:MOVZ,  1 msg A64ICODE:ADR,  2 text STR:LEN A64ICODE:MOVZ,  SYSCALL:NR-WRITE SYSCALL:SYS,
-      0 EXIT-STATUS:REJECTED A64ICODE:MOVZ,  SYSCALL:NR-EXIT-GROUP SYSCALL:SYS,
+      0 EXIT-STATUS:REJECTED A64ICODE:MOVZ,  SYSCALL:OS-EXIT,
    msg text A64ICODE:DATA-AFTER
    done A64ICODE:LBL, ;
 
@@ -3597,7 +3597,7 @@ private
       1 invalid-msg A64ICODE:ADR,  2 invalid-text STR:LEN A64ICODE:MOVZ,
    emit A64ICODE:LBL,
       0 2 A64ICODE:MOVZ,  SYSCALL:NR-WRITE SYSCALL:SYS,
-      0 EXIT-STATUS:REJECTED A64ICODE:MOVZ,  SYSCALL:NR-EXIT-GROUP SYSCALL:SYS,
+      0 EXIT-STATUS:REJECTED A64ICODE:MOVZ,  SYSCALL:OS-EXIT,
    msg text A64ICODE:DATA-AFTER  invalid-msg invalid-text A64ICODE:DATA-AFTER
    done A64ICODE:LBL, ;
 ;package

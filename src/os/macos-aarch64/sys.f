@@ -104,6 +104,10 @@ $20 constant AT-SYMLINK-NOFOLLOW   \ sys/fcntl.h AT_SYMLINK_NOFOLLOW
    dup 0 < if s" hb: sys: a Linux-only syscall number" EXIT-STATUS:INTERNAL die then
    16 swap MOVZ,  $80 SVC, ;
 
+\ Ends the process with status x0. Never returns: the brk tells a link's reach
+\ walk that control ends there.
+: OS-EXIT, ( -- )  NR-EXIT-GROUP SYS,  BRK, ;
+
 : OS-OPEN-RD ( n -- )
    0 swap 0 ADDI,  1 0 MOVZ,  2 0 MOVZ,  NR-OPEN SYS, ;
 

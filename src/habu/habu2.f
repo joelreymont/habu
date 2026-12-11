@@ -337,7 +337,7 @@ public
 : C-EXIT-LABEL ( ^n n -- ) {: msg:^ len:n :}
    0 2 MOVZ,  1 msg LABEL@ ADR,  2 len MOVZ,  NR-WRITE SYS,
    0 2 MOVZ,  1 LOPENNL LABEL@ ADR,  2 NL-LEN MOVZ,  NR-WRITE SYS,
-   0 EXIT-STATUS:INTERNAL MOVZ,  NR-EXIT-GROUP SYS, ;
+   0 EXIT-STATUS:INTERNAL MOVZ,  OS-EXIT, ;
 
 \ Push the pending definition's name, the body text's first token (DEF-TKA
 \ is stale once a multi-line body refills the reader); x11 is left alone.
@@ -452,7 +452,7 @@ public
    11 11 off A64ICODE:LDR,  11 ready A64ICODE:CBNZ,
    absent A64ICODE:LBL,
       0 2 A64ICODE:MOVZ,  1 msg A64ICODE:ADR,  2 text STR:LEN A64ICODE:MOVZ,  SYSCALL:NR-WRITE SYSCALL:SYS,
-      0 EXIT-STATUS:INTERNAL A64ICODE:MOVZ,  SYSCALL:NR-EXIT-GROUP SYSCALL:SYS,
+      0 EXIT-STATUS:INTERNAL A64ICODE:MOVZ,  SYSCALL:OS-EXIT,
    msg text A64ICODE:DATA-AFTER
    ready A64ICODE:LBL, ;
 
@@ -2105,7 +2105,7 @@ private
    RECORD-OPEN,  LEXITHOOK LABEL@ BL,  9 0 0 ADDI,  15 0 0 ADDI,
    9 1 CMPI,    C-LT LUNCRPT LABEL@ BCOND,
    9 255 CMPI,  C-GT LUNCRPT LABEL@ BCOND,
-   NR-EXIT-GROUP SYS,
+   OS-EXIT,
    LUNCRPT LABEL@ LBL,
    1 LUNCMSG LABEL@ ADR,  0 2 MOVZ,  2 UNCMSG-LEN MOVZ,  NR-WRITE SYS,   \ "hb: uncaught throw code "
    9 15 0 ADDI,
@@ -2126,7 +2126,7 @@ private
    0 2 MOVZ,  1 12 0 ADDI,  2 SP $20 ADDI,  2 2 12 SUB,
    NR-WRITE SYS,                                       \ write(2, digits, len)
    0 EXIT-STATUS:UNCAUGHT MOVZ,
-   NR-EXIT-GROUP SYS, ;
+   OS-EXIT, ;
 
 : EM-RECOVER-EXITS ( -- )
    \ LFLOORREC: C-CRASH-DATA-RECOVER resumes a thread here, every other register
@@ -2185,7 +2185,7 @@ private
       9 15 0 ADDI,  LFAULTREC LABEL@ B,
    ldie LBL,
    0 15 0 ADDI,
-   NR-EXIT-GROUP SYS,
+   OS-EXIT,
    EM-SOURCE-PLACE
    \ DP-CHECK found the DP outside the data space: it throws -9850, E-DATA-SPACE.
    LDPBAD LABEL@ LBL,
@@ -2399,8 +2399,7 @@ package ENGINE-EMIT
    RELOC-EMIT:EMIT-MARK
    KWDATA:EMIT ;
 
-\ [LCRASHH, LHANDLERS-END) holds the signal handlers and no code Habu code calls. Where an
-\ emitter here runs into the next, that next is code a stripped program keeps anyway.
+\ [LCRASHH, LHANDLERS-END) holds the signal handlers and no code Habu code calls.
 : EMIT-RUNTIME-SECTIONS ( -- )
    EMIT-GENIO-OUT
    EMIT-FAULT-REC

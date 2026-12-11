@@ -182,7 +182,7 @@ HB-TARGET-MACOS? [if]
 : CALL-EXIT, ( n -- )
    {: cell:n :}
    9 XREG-RBASE cell LDR,  9 BLR,
-   0 0 MOVZ,  LEXITHOOK LABEL@ BL,  NR-EXIT-GROUP SYS, ;
+   0 0 MOVZ,  LEXITHOOK LABEL@ BL,  OS-EXIT, ;
 
 
 public

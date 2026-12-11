@@ -190,7 +190,7 @@ public
    30 DIE-LINE-HEX,
    $A DIE-LINE-BYTE,
    0 2 MOVZ,  1 SP 0 ADDI,  2 14 1 SUB,  NR-WRITE SYS,
-   0 5 0 ADDI,  NR-EXIT-GROUP SYS, ;
+   0 5 0 ADDI,  OS-EXIT, ;
 
 private
 : BAD-DIE-TEXT ( str -- )
@@ -385,7 +385,7 @@ public
    {: h:str status:n :}
    h FAULT-RECORD:FAULT-STOP
    PIECE,  FLUSH,
-   0 status MOVZ,  NR-EXIT-GROUP SYS, ;
+   0 status MOVZ,  OS-EXIT, ;
 
 \ Ends the record with its help, none for an empty text, and returns, sp as
 \ FAULT-OPEN, found it.
