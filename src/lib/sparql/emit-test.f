@@ -3534,9 +3534,11 @@ private
    s" an object a pattern after its group joins on makes no fetch" T-LABEL
    s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . { ?x <urn:a> ?y . ?y <urn:f> ?f FILTER(?y != <urn:z>) } ?f <urn:o> ?w . ?w <urn:o> <urn:C> }"
    al FETCH-SQL T$=
-   s" an object a pattern before its group joins on makes no fetch" T-LABEL
+   s" a group a pattern before joins on fetches as its flat run" T-LABEL
    s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . ?f <urn:o> ?w . { ?x <urn:a> ?y . ?y <urn:f> ?f FILTER(?y != <urn:z>) } }"
-   al FETCH-SQL T$=
+   al FETCH-SQL drop
+   s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . ?f <urn:o> ?w . ?x <urn:a> ?y . ?y <urn:f> ?f FILTER(?y != <urn:z>) }"
+   al FETCH-SQL drop T$=
    s" a carried variable a later run joins on makes no fetch" T-LABEL
    s" SELECT ?w WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:f> ?f . ?f <urn:o> ?w BIND(1 AS ?one) ?w <urn:o> <urn:C> }"
    al FETCH-SQL T$=
@@ -3550,6 +3552,24 @@ private
    s" SELECT ?f WHERE { ?x <urn:k> <urn:K> . ?x <urn:a> ?y . ?y <urn:g> ?f }"
    {: q:str :}  q FETCH-STORE TWICE-KEYS al PAIR-KEYED-SQL
    q FETCH-STORE STRING-KEYS al PAIR-KEYED-SQL T$= ;
+
+\ A nested group whose FILTER reads only variables its triples name joins
+\ its parent; one that reads another, or calls EXISTS, stays a sub-SELECT.
+: TEST-GROUP-FILTER-JOINED ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a group whose FILTER reads its triples' variables joins" T-LABEL
+   s" SELECT * WHERE { ?x <urn:k> ?y { ?y <urn:a> ?f FILTER(?f != <urn:z>) { ?f <urn:o> ?w } } }"
+   FETCH-STORE STRING-KEYS al PAIR-KEYED-SQL
+   s" (SELECT t" STR:COUNT-SUB 1 T=
+   s" a group whose FILTER reads a variable outside it stays a sub-SELECT"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:k> ?y { ?y <urn:a> ?f FILTER(?f != ?x) } }"
+   FETCH-STORE STRING-KEYS al PAIR-KEYED-SQL
+   s" (SELECT t" STR:COUNT-SUB 2 T=
+   s" a group whose FILTER calls EXISTS stays a sub-SELECT" T-LABEL
+   s" SELECT * WHERE { ?x <urn:k> ?y { ?y <urn:a> ?f FILTER EXISTS { ?f <urn:o> ?y } } }"
+   FETCH-STORE STRING-KEYS al PAIR-KEYED-SQL
+   s" (SELECT t" STR:COUNT-SUB 2 T= ;
 
 \ Sources with `scope`: urn:label of the unique k.node_rows id, and two of
 \ one `rows` F, k.fact_rows: rdf:subject where ok, of the unique id, and
@@ -3957,7 +3977,7 @@ private
    s" nested groups beside a VALUES keep their columns" T-LABEL
    s" SELECT * WHERE { VALUES ?s { <urn:a> <urn:b> } { ?s <urn:p:1> ?o FILTER(?o != <urn:c>) } { ?s <urn:p:2> ?x FILTER(?x != <urn:c>) } }"
    src al PAIR-SQL
-   s" SELECT $4||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t6.v0),$6,t.term(t6.v1),$7,t.term(t6.v2)))::text AS b FROM (SELECT t4.v0 AS v0, t4.v1 AS v1, t5.v2 AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t3 CROSS JOIN (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE coalesce(t1.o <> t.id($3),true) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t4 CROSS JOIN (SELECT t2.s AS v0, t2.o AS v2 FROM t.facts AS t2 WHERE coalesce(t2.o <> t.id($3),true) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t5 WHERE t4.v0 = t.id(t3.v0) AND t4.v0 = t5.v0) AS t6 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $4||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($5,t.term(t4.v0),$6,t.term(t4.v1),$7,t.term(t4.v2)))::text AS b FROM (SELECT t2.s AS v0, t2.o AS v1, t3.o AS v2 FROM (SELECT * FROM (VALUES ($1),($2)) AS d(v0)) AS t1 CROSS JOIN t.facts AS t2 CROSS JOIN t.facts AS t3 WHERE t2.s = t.id(t1.v0) AND t2.s = t3.s AND coalesce(t2.o <> t.id($3),true) AND coalesce(t3.o <> t.id($3),true) AND t2.o IS NOT NULL AND t3.o IS NOT NULL) AS t4 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a walk in an EXISTS writes its WITH in the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?s <urn:seed>+ ?x FILTER(BOUND(?x)) } }"
@@ -4652,7 +4672,7 @@ private
    src al PAIR-SQL {: nested:str :}
    nested s" VALUES" STR:COUNT-SUB 1 T=
    nested s" , u.s, " STR:COUNT-SUB 0 T=
-   nested s" SELECT u.s, t1." STR:COUNT-SUB 1 T=
+   nested s" (SELECT t1.c1 AS v0, t1.c2 AS v3 FROM" STR:COUNT-SUB 1 T=
    s" a variable a pattern after a UNION binds is outside VALUES" T-LABEL
    s" SELECT * WHERE { { { ?s ?p ?o } } UNION { ?s <urn:seed> ?w } ?s <urn:p:1> ?z }"
    src al PAIR-SQL {: after:str :}
@@ -5400,7 +5420,7 @@ private
    s" SELECT * WHERE { ?p <urn:t> <urn:k> . { ?p <urn:a> ?o } UNION { ?p <urn:b> ?k . GRAPH <urn:g1> { GRAPH <urn:g2> { ?p <urn:d> ?o } FILTER(?o != <urn:z>) } } }"
    src al PAIR-SQL {: sibling:str :}
    sibling s" AS MATERIALIZED" STR:COUNT-SUB 0 T=
-   sibling own T$= ;
+   sibling s" CROSS JOIN k.d2 AS t" STR:COUNT-SUB 1 T= ;
 
 \ before, the group and after as one query, on src.
 : AROUND-SQL ( str str str str ^ALLOC:allocator -- str )
@@ -10156,6 +10176,7 @@ private
    [: TEST-IN-ROW ;] ARENA:WITH
    [: TEST-SCOPE-JOIN ;] ARENA:WITH [: TEST-SCOPE-TERM ;] ARENA:WITH
    [: TEST-FETCH ;] ARENA:WITH
+   [: TEST-GROUP-FILTER-JOINED ;] ARENA:WITH
    [: TEST-SCOPE-UNION ;] ARENA:WITH
    [: TEST-SCOPE-SHARED ;] ARENA:WITH [: TEST-TWO-SPELLINGS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS ;] ARENA:WITH

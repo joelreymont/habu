@@ -1,13 +1,15 @@
 \ A group's members as items: closed groups, union flattening, GRAPH,
 \ OPTIONAL, MINUS, BIND, VALUES and path expansion.
 \
-\ A nested group, and a GRAPH of a named graph's IRI, with no OPTIONAL, MINUS,
-\ BIND or FILTER directly in it adds its items to its
-\ parent's, join being associative. So does a nested group that is the
-\ only pattern of the group being folded (not an OPTIONAL's) or of such a
-\ nested group, its FILTERs joining the parent's: Filter(F2, Join(Z,
-\ Filter(F1, P))) is Filter(F1 && F2, P). Any other nested group is a
-\ derived table.
+\ A nested group, and a GRAPH of a named graph's IRI, with no OPTIONAL, MINUS
+\ or BIND directly in it, and no FILTER there but one over variables its
+\ triples name with no EXISTS or volatile call, adds its items to its
+\ parent's and its FILTERs to the parent's level, join being associative:
+\ such a FILTER holds of a joined row as of the group's row in it. So does a
+\ nested group that is the only pattern of the group being folded (not an
+\ OPTIONAL's) or of such a nested group, its FILTERs joining the parent's:
+\ Filter(F2, Join(Z, Filter(F1, P))) is Filter(F1 && F2, P). Any other
+\ nested group is a derived table.
 \
 \ UNION being associative, a branch of a chain of UNIONs that is itself only
 \ a UNION, a path that is one or a GRAPH, alone in its group or in nested
@@ -1821,14 +1823,48 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop false ;
 
-\ Whether the group's patterns are all joined.
+\ Whether a triple of the group names the variable numbered k.
+: TRIPLE-NAMES? ( ^syntax n n -- bool )
+   {: state group:n k:n :}
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K {: kind:n :}
+      kind N-TRIPLE = kind N-OBJECTS = or if
+         3 0 do
+            state state node i PART k NUMBER-NAMED? if true unloop exit then
+         loop
+         kind N-OBJECTS = if
+            state state node NODE-D@ k LIST-NAMED? if true exit then
+         then
+      then
+      state list NODE-B@
+   repeat drop false ;
+
+\ Whether ok and the leaf is no EXISTS call, nor a variable no triple of
+\ the group names; what WALK walks next.
+: NAMED-LEAF ( bool ^syntax n n -- bool n )
+   {: ok:bool state leaf:n group:n :}
+   state leaf NODE-K {: k:n :}
+   k N-CALL = if state leaf EXISTS-CALL? if false 0 exit then then
+   k N-VAR = if state group state leaf NODE-VALUE@ TRIPLE-NAMES? ok and
+   else ok then
+   state leaf OPERAND ;
+
+\ Whether the group's patterns are all joined, as the header says. A FILTER
+\ with an EXISTS keeps the group apart, as the EXISTS reads the group's
+\ active graph, and so does one with a volatile call, which draws once per
+\ row it tests.
 : JOINED? ( ^syntax n -- bool )
    {: state group:n :}
    state group NODE-A@ begin dup 0<> while
-      {: list:n :}
-      state state list NODE-A@ NODE-K {: k:n :}
-      k N-OPTIONAL = k N-MINUS = or k N-BIND = or k N-FILTER = or
-      if false exit then
+      {: list:n :} state list NODE-A@ {: node:n :}
+      state node NODE-K {: k:n :}
+      k N-OPTIONAL = k N-MINUS = or k N-BIND = or if false exit then
+      k N-FILTER = if
+         state node NODE-A@ {: e:n :}
+         state e VOLATILE? if false exit then
+         true state e [: group NAMED-LEAF ;] WALK 0= if false exit then
+      then
       state list NODE-B@
    repeat drop true ;
 

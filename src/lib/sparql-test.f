@@ -6665,7 +6665,7 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    ALONE
    \ A later group's FILTER reads its own ?k, not the outer one.
    s" SELECT ?o WHERE { { ?s a ?k . ?s t:21+ ?o FILTER(true) } { ?o rdfs:label ?m FILTER(!BOUND(?k)) } }"
-   s" t2r AS (SELECT t1.v0 AS v0 FROM" s" t1.v1 AS v1"
+   s" t3r AS (SELECT t2.v2 AS v2 FROM" s" t1.v1 AS v1"
    s" {'head':{'vars':['o']},'results':{'bindings':[{'o':{'type':'uri','value':'urn:test:2'}}]}}"
    ALONE
    \ A later OPTIONAL's FILTER reads the outer ?k.
