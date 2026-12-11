@@ -347,7 +347,7 @@ private
    false r RELATION-JOINED! false r RELATION-PARENS!
    false r RELATION-WHOLE! false r RELATION-CLOSED!
    HELD-TRIPLE-NONE r RELATION-TRIPLE ! 0 r RELATION-GROUPED !
-   NULL-PTR r RELATION-READ ! 0 r RELATION-TABLES ! ;
+   NULL-PTR r RELATION-READ ! 0 r RELATION-TABLES ! 0 r RELATION-JOINS c! ;
 
 \ r becomes the FROM, the WHERE and the bindings, as RESET-RELATION leaves
 \ the rest.
@@ -362,6 +362,7 @@ private
    {: r:^ t:str :}
    r RELATION-FROM @ {: from:^ :}
    from EMPTY? if exit then
+   r RELATION-JOINS c@ 1+ 255 min r RELATION-JOINS c!
    from t +SQL true r RELATION-JOINED! true r RELATION-PARENS! ;
 
 : RELATION-IN ( ^ALLOC:allocator ^rel ^clause ^VEC:vector<binding>

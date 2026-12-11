@@ -6233,6 +6233,37 @@ private
    c s" OFFSET 0) AS t19 CROSS JOIN LATERAL (SELECT t20.o AS v17 FROM t.f AS t20 WHERE t20.p = t.id($17) AND t9.v0 = t20.s AND t20.o IS NOT NULL OFFSET 0) AS t21)"
    STR:COUNT-SUB 1 T= ;
 
+\ A star's level holds its head of eight triples and seven fences of four;
+\ the fence of its 37th triple, the level's ninth item, opens in a group,
+\ which closes after eight fences, the 69th triple's opening a second.
+: TEST-STAR-GROUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a star's 69th triple opens a second lateral group" T-LABEL
+   s" *" 69 al STAR-QUERY STAR-STORE al PAIR-SQL {: a:str :}
+   a s" OFFSET 0) AS t84 OFFSET 0) AS t85 CROSS JOIN LATERAL (SELECT t87.v69 AS v69 FROM (SELECT t86.o AS v69"
+   STR:COUNT-SUB 1 T=
+   s" the fence of a star's 37th triple opens in a lateral group" T-LABEL
+   s" *" 37 al STAR-QUERY STAR-STORE al PAIR-SQL {: b:str :}
+   b s" CROSS JOIN LATERAL" STR:COUNT-SUB 8 T=
+   b s" OFFSET 0) AS t44 CROSS JOIN LATERAL (SELECT t46.v37 AS v37 FROM (SELECT t45.o AS v37 FROM t.f AS t45 WHERE t45.p = t.id($37) AND t9.v0 = t45.s AND t45.o IS NOT NULL OFFSET 0) AS t46 OFFSET 0) AS t47 WHERE"
+   STR:COUNT-SUB 1 T= ;
+
+\ A level's items from two runs: 24 triples of a star make its head and
+\ four fences, the OPTIONAL its sixth item, and the 16 triples after it
+\ four fences, two to its eighth item, the other two in a group.
+: TEST-RUNS-GROUP ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a fence past a level's items of two runs opens in a lateral group" T-LABEL
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE {" q VEC:APPEND
+   40 0 ?do
+      i 24 = if s"  OPTIONAL { ?x <urn:q> ?a }" q VEC:APPEND then
+      s"  ?x <urn:p" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" > ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  ." q VEC:APPEND
+   loop  s"  }" q VEC:APPEND
+   q VEC:BYTES STAR-STORE al PAIR-SQL {: a:str :}
+   a s" OFFSET 0) AS t42 CROSS JOIN LATERAL (SELECT t47.v34 AS v34" STR:COUNT-SUB 1 T= ;
+
 \ A level of seven tables holds an EXISTS conjunct reading its row beside
 \ one reading none, which PostgreSQL runs apart and so is not counted.
 : TEST-EXISTS-PARTS-WINDOW ( ^ARENA:arena -- ) {: arena:^ :}
@@ -6342,6 +6373,23 @@ private
    a s" CROSS JOIN LATERAL (SELECT t6.kind AS v8, t6.a AS c1 FROM k.n AS t6 WHERE"
    STR:COUNT-SUB 1 T=
    a s" t7.c1 AS v9" STR:COUNT-SUB 1 T= ;
+
+\ A row a fence in a group keeps is read past the group through its alias:
+\ ?x's row and seven subjects make the head, 28 more seven fences, and
+\ ?y35's k.n row the group's fence; the OPTIONAL reads its a.
+: TEST-GROUP-ROW ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a row a grouped fence keeps is read past the group" T-LABEL
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE { ?x <urn:t> ?k ." q VEC:APPEND
+   36 0 ?do
+      s"  ?y" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  <urn:t> ?k ." q VEC:APPEND
+   loop  s"  OPTIONAL { ?y35 <urn:na> ?a } }" q VEC:APPEND
+   q VEC:BYTES FENCE-ROW-STORE al PAIR-SQL {: a:str :}
+   a s" CROSS JOIN LATERAL (SELECT t46.v37 AS v37, t46.c1 AS c1 FROM (SELECT t45.id AS v37, t45.a AS c1 FROM k.n AS t45 WHERE t9.v1 = t45.kind AND t45.id IS NOT NULL OFFSET 0) AS t46 OFFSET 0) AS t47"
+   STR:COUNT-SUB 1 T=
+   a s" t47.c1 AS v38" STR:COUNT-SUB 1 T= ;
 
 \ A fence's `lookup` join is out of scope past it: ?x's urn:a read after the
 \ OPTIONAL reads ?x's row through the fence's alias and joins that lookup
@@ -11139,6 +11187,8 @@ private
    [: TEST-LOOKUP-FENCE ;] ARENA:WITH [: TEST-ROW-NINTH ;] ARENA:WITH
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
    [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH
+   [: TEST-STAR-GROUP ;] ARENA:WITH [: TEST-GROUP-ROW ;] ARENA:WITH
+   [: TEST-RUNS-GROUP ;] ARENA:WITH
    [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
    [: TEST-FENCE-SPREAD ;] ARENA:WITH [: TEST-CHAIN-LEVEL ;] ARENA:WITH
    [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH

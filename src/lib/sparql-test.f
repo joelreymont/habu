@@ -1008,6 +1008,31 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ answers the rows its triples join to.
 : FENCE-STAR ( -- ) [: FENCE-STAR-IN ;] ARENA:WITH ;
 
+\ Subjects 1 and 2, each with predicates 101 to 137 and two objects per
+\ predicate: s*10 and s*10+1, or s*100 and s*100+1 for 137.
+: GROUP-STAR-STORE ( ^ARENA:arena -- ^texts )
+   {: a:^ :}
+   s" {'bytes':1048576,'shapes':{'id':{'in':'sparql_test.id','out':'sparql_test.id_term','holds':'uri'}},'keys':{},'sources':[{'from':'(SELECT s::bigint, p::bigint, (CASE WHEN p = 137 THEN s * 100 ELSE s * 10 END + k)::bigint AS o FROM generate_series(1,2) AS g(s), generate_series(101,137) AS h(p), generate_series(0,1) AS i(k))','graph':null,'s':{'col':'s','shape':'id'},'p':{'col':'p','shape':'id'},'o':{'col':'o','shape':'id'}}]}"
+   a UNQUOTE s" {}" a UNQUOTE a STORE-TEXTS ;
+
+: GROUP-STAR-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a TEXT-VEC {: q:^ :}
+   s" SELECT ?x ?o ?z WHERE {" q VEC:APPEND
+   36 0 ?do
+      s"  ?x <urn:test:" q VEC:APPEND  101 i + FMT:INT$ q VEC:APPEND
+      s" > ?o ." q VEC:APPEND
+   loop
+   s"  ?x <urn:test:137> ?z }" q VEC:APPEND
+   q $ a GROUP-STAR-STORE a ANSWER-ON {: sql:^ doc:^ :}
+   sql $ s" OFFSET 0) AS t47 OFFSET 0) AS t48" STR:COUNT-SUB 1 T=
+   doc $ s" {'head':{'vars':['x','o','z']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:10'},'z':{'type':'uri','value':'urn:test:100'}},{'x':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:10'},'z':{'type':'uri','value':'urn:test:101'}},{'x':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:11'},'z':{'type':'uri','value':'urn:test:100'}},{'x':{'type':'uri','value':'urn:test:1'},'o':{'type':'uri','value':'urn:test:11'},'z':{'type':'uri','value':'urn:test:101'}},{'x':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:20'},'z':{'type':'uri','value':'urn:test:200'}},{'x':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:20'},'z':{'type':'uri','value':'urn:test:201'}},{'x':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:21'},'z':{'type':'uri','value':'urn:test:200'}},{'x':{'type':'uri','value':'urn:test:2'},'o':{'type':'uri','value':'urn:test:21'},'z':{'type':'uri','value':'urn:test:201'}}]}}"
+   a UNQUOTE $ a false SAME? dup TTRUE 0= if doc $ type cr then ;
+
+\ A star of 37 triples, the fence of its 37th in a lateral group past its
+\ level's head and seven fences, answers the rows its triples join to.
+: GROUP-STAR ( -- ) [: GROUP-STAR-IN ;] ARENA:WITH ;
+
 \ The query's document on a limit of so many bytes.
 : ANSWER-WITHIN ( str n ^ARENA:arena -- ^VEC:vector<u8> )
    {: q:str bytes:n a:^ :}
@@ -7494,7 +7519,7 @@ TYPED-VARIABLE DRAWS PROP:config
    LEVELS UUIDS
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
    VOLATILE-VALUES VOLATILE-CHOICE FENCES FENCE-MAYBE FENCE-MERGED FENCE-UNION
-   FENCE-STAR EARLY-EXISTS
+   FENCE-STAR GROUP-STAR EARLY-EXISTS
    DATA-BLOCKS BRANCH-SETS RESTRICTING-VALUES PATHS NODE-READS NODE-LISTS
    CTE-COLUMNS TYPE-CARRIES GUARDED-COLS GUARDED-ROWS MAYBE-MET-ROWS FETCHED-ROWS
    HOST-NAMES

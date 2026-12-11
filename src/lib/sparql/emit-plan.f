@@ -387,8 +387,11 @@ STRUCTURE relation DERIVE addr
    \ (from holds a join no `lookup` made), 3 whole (from holds a FROM item
    \ PostgreSQL scans whole for each row a lateral gives it), 4 closed (no
    \ fence closes its head: from begins with it as one table, was empty or
-   \ keeps it); flags, tables and grouped share a cell.
+   \ keeps it); flags, joins, tables and grouped share a cell.
    FIELD flags u8
+   \ The joins +JOIN appends to from, at most 255: its FROM items but the
+   \ first and each `lookup`'s LEFT JOIN.
+   FIELD joins u8
    \ The FROM items it brings to the level PostgreSQL plans it in, each
    \ piece PostgreSQL pulls up counted by its own, at most 65535.
    FIELD tables u16
@@ -1569,9 +1572,11 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 : +TABLES ( n ^relation -- )
    {: n:n r:^ :} r RELATION-TABLES @ n + 65535 min r RELATION-TABLES ! ;
 
-\ to takes from's tables.
+\ to takes from's tables and joins.
 : TABLES-TO ( ^relation ^relation -- )
-   swap RELATION-TABLES @ swap RELATION-TABLES ! ;
+   {: from:^ to:^ :}
+   from RELATION-TABLES @ to RELATION-TABLES !
+   from RELATION-JOINS c@ to RELATION-JOINS c! ;
 
 : CLAUSE-EMPTY? ( ^clause -- bool )
    {: c:^ :}

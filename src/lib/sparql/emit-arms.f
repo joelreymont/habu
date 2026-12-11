@@ -180,14 +180,13 @@ private
    {: plan b:^ cte:^ c:str shared:^ ok:^ :}
    plan NEW-SQL {: from:^ :}
    plan TEXTS cte NAME-REL from c +AS-OF
-   from s"  CROSS JOIN " +TEXT from b RELATION-FROM @ +VIEW
    plan plan WORK-AL CLAUSE-IN {: where:^ :}
    plan plan WORK-AL c shared 0 ALIASED-IN {: head:^ :}
    plan b head ok where NULLABLE:SOME MET {: scope:^ :}
    plan ok where +READS
    plan WORK-AL from where scope RELATION-IN {: r:^ :}
    b r TABLES-TO 1 r +TABLES
-   true r RELATION-JOINED! true r RELATION-PARENS! r head ;
+   r s"  CROSS JOIN " +JOIN from b RELATION-FROM @ +VIEW r head ;
 
 \ Branch b MET in the work arena with head, leader MET m's shared columns,
 \ over m's FROM and WHERE, whose reads ok takes: by ONE-MEET? b's meet is m's.

@@ -229,6 +229,19 @@
 \ column of tK where a later item reads the row's subject; a `lookup` joined
 \ later is read where it is joined. A level whose WHERE holds an outer gate's
 \ test keeps its head at every later fence: no condition leaves a WHERE.
+\ Each join of a chain of laterals carries every column joined below it,
+\ so planning memory grows with the square of a level's items. An inner
+\ item's fence machine: shut, an item that fits joins r; grouped, the open
+\ lateral group, a fence of r whose FROM starts empty, which it joins in r's
+\ place; in r or in a group, the open fence. One past WIDEST-WINDOW when shut
+\ or grouped, or past FENCE-TABLES when a fence is open, closes that fence
+\ into r or its group and opens one: in the open group while it holds fewer
+\ than WIDEST-WINDOW tables, else, that group closed into r, in r while r's
+\ FROM holds fewer than WIDEST-WINDOW items, whatever joined them but a
+\ `lookup`, a closed head one, else in a new group. A fetch's end closes its
+\ fence only; a stretch's end or an arms union closes the fence, then the
+\ group, into r. Groups do not nest: a query of MOST-CHARS makes a
+\ few dozen at most.
 \ An OPTIONAL is placed as one table, its group one table reference however
 \ many it joins: a fence around one derived table only adds a plan level.
 \ It joins r, unless it would pass WIDEST-WINDOW and joins not branch by
@@ -1817,15 +1830,18 @@ STRUCTURE open-fence DERIVE addr FIELD rel ^relation FIELD region ^region
 ;STRUCTURE
 
 \ The fence past WIDEST-WINDOW a level's inner items join, none while none
-\ is open, and the fold's last item, none before one.
+\ is open; the lateral group it opens in, none while none is; and the
+\ fold's last item, none before one.
 STRUCTURE fence DERIVE addr
-   FIELD open nullable<open-fence> FIELD last nullable<item>
+   FIELD open nullable<open-fence> FIELD group nullable<open-fence>
+   FIELD last nullable<item>
 ;STRUCTURE
 
 \ In the work arena, below the marks the fold's steps cut back to.
 : NEW-FENCE ( ^plan -- ^fence )
    WORK-AL [type] fence ALLOC:NEW {: f:^ :}
-   NULLABLE:NONE f FENCE-OPEN ! NULLABLE:NONE f FENCE-LAST ! f ;
+   NULLABLE:NONE f FENCE-OPEN !  NULLABLE:NONE f FENCE-GROUP !
+   NULLABLE:NONE f FENCE-LAST ! f ;
 
 \ The record of a fence that keeps the rows from had on, its list after own
 \ columns: its aliases from the lowest of theirs on, its columns none yet.
@@ -2101,16 +2117,20 @@ STRUCTURE fence DERIVE addr
    tables r RELATION-TABLES !  true r RELATION-CLOSED!
    plan kept alias +KEPT-FENCE ;
 
-\ An empty fence of r, binding nothing, holding copies of r's kept rows and
-\ their `lookup` joins, in a region of its own: its items take from AL,
-\ whose stack would end with the fence what they took. r's head closes
-\ first where more, the tables the opening item counts, takes r past
-\ WIDEST-WINDOW.
-: OPEN-FENCE ( ^plan ^item ^fence ^relation n -- ^relation )
-   {: plan it:^ f:^ r:^ more:n :}
+\ Closes r's head where more, the tables the item opening a fence counts,
+\ takes r past WIDEST-WINDOW.
+: CLOSE-FULL-HEAD ( ^plan ^item ^relation n -- )
+   {: plan it:^ r:^ more:n :}
    r RELATION-CLOSED? 0= r RELATION-TABLES @ more + WIDEST-WINDOW > and if
       plan it r CLOSE-HEAD
-   then
+   then ;
+
+\ An empty fence of r, binding nothing, holding copies of r's kept rows and
+\ their `lookup` joins, in a region of its own: its items take from AL,
+\ whose stack would end with the fence what they took.
+: NEW-OPEN ( ^plan ^item ^relation n -- ^open-fence )
+   {: plan it:^ r:^ more:n :}
+   plan it r more CLOSE-FULL-HEAD
    plan OWN-REGION {: rg:^ :}
    rg REGION-ALLOCATOR {: al:^ :}
    al r RELATION-FROM @ REL-TEXTS @ NEW-REL plan al CLAUSE-IN
@@ -2132,8 +2152,13 @@ STRUCTURE fence DERIVE addr
       ENDOF
    ;MATCH
    al [type] open-fence ALLOC:NEW {: o:^ :}
-   g o OPEN-FENCE-REL !  rg o OPEN-FENCE-REGION !
-   o NULLABLE:SOME f FENCE-OPEN ! g ;
+   g o OPEN-FENCE-REL !  rg o OPEN-FENCE-REGION ! o ;
+
+\ NEW-OPEN's fence, f's open one.
+: OPEN-FENCE ( ^plan ^item ^fence ^relation n -- ^relation )
+   {: plan it:^ f:^ r:^ more:n :}
+   plan it r more NEW-OPEN {: o:^ :}
+   o NULLABLE:SOME f FENCE-OPEN !  o OPEN-FENCE-REL @ ;
 
 \ Unsets each need g's WHERE writes that r's WHERE tests: r's WHERE filters
 \ each row of r's FROM, which joins g, so the test is written once, in r's.
@@ -2150,15 +2175,14 @@ STRUCTURE fence DERIVE addr
       then
    loop ;
 
-\ r joins f's open fence g, ending its region, as a LATERAL, OFFSET 0, of g's
-\ columns r binds otherwise, or lacks and reads later, then its kept rows'.
-\ g and the items folded into it end here, so the bindings r gains own what
-\ they borrowed from them and become their columns in place.
-: CLOSE-FENCE ( ^plan ^fence ^relation -- )
-   {: plan f:^ r:^ :}
-   f FENCE-OPEN @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
-   {: o:^ :} o OPEN-FENCE-REL @ {: g:^ :} o OPEN-FENCE-REGION @ {: rg:^ :}
-   NULLABLE:NONE f FENCE-OPEN !
+\ r joins o's fence g, ending its region, as a LATERAL, OFFSET 0, of g's
+\ columns r binds otherwise, or lacks and reads later, then its kept rows';
+\ last is the fold's last item. g and the items folded into it end here, so
+\ the bindings r gains own what they borrowed from them and become their
+\ columns in place.
+: JOIN-OPEN ( ^plan ^open-fence nullable<item> ^relation -- )
+   {: plan o:^ last r:^ :}
+   o OPEN-FENCE-REL @ {: g:^ :} o OPEN-FENCE-REGION @ {: rg:^ :}
    r RELATION-BINDINGS @ {: scope:^ :} scope VEC:COUNT {: base:n :}
    g RELATION-BINDINGS @ {: bs:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -2169,7 +2193,7 @@ STRUCTURE fence DERIVE addr
    loop
    \ g binds only after an item folds: the type's none arm is never met.
    miss VEC:COUNT 0 > if
-      f FENCE-LAST @ MATCH nullable
+      last MATCH nullable
          none OF plan NEW-MARKS ENDOF some OF plan swap NEEDED ENDOF
       ;MATCH
    then
@@ -2201,6 +2225,26 @@ STRUCTURE fence DERIVE addr
    plan r own scope VEC:COUNT base - t alias +LATERAL-SELECT
    work mark ARENA:CUT rg END-REGION ;
 
+\ f's open fence joins its group, or r where none is open.
+: CLOSE-INNER ( ^plan ^fence ^relation -- )
+   {: plan f:^ r:^ :}
+   f FENCE-OPEN @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: o:^ :} NULLABLE:NONE f FENCE-OPEN !
+   f FENCE-GROUP @ MATCH nullable
+      none OF plan o f FENCE-LAST @ r JOIN-OPEN ENDOF
+      some OF {: p:^ :} plan o f FENCE-LAST @ p OPEN-FENCE-REL @ JOIN-OPEN
+      ENDOF
+   ;MATCH ;
+
+\ f's open fence joins its group, or r where none is open; then the group
+\ joins r.
+: CLOSE-FENCE ( ^plan ^fence ^relation -- )
+   {: plan f:^ r:^ :}
+   plan f r CLOSE-INNER
+   f FENCE-GROUP @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
+   {: p:^ :} NULLABLE:NONE f FENCE-GROUP !
+   plan p f FENCE-LAST @ r JOIN-OPEN ;
+
 \ Fence g, given a copy of r's binding of each of the item's columns g lacks.
 : FENCE-SHARE ( ^item ^relation ^relation -- ^relation )
    {: it:^ g:^ r:^ :}
@@ -2214,6 +2258,34 @@ STRUCTURE fence DERIVE addr
          k 0< 0= if rs k VEC:AT gs COPY-BINDING then
       then
    loop g ;
+
+\ The relation f's items join outside a fence: f's open group, given r's
+\ bindings of item it's columns, else r.
+: BASE-FOR ( ^item ^fence ^relation -- ^relation )
+   {: it:^ f:^ r:^ :}
+   f FENCE-GROUP @ MATCH nullable
+      none OF r ENDOF
+      some OF OPEN-FENCE-REL @ it swap r FENCE-SHARE ENDOF
+   ;MATCH ;
+
+\ Where f's next fence opens, item it counting more tables: in r while r's
+\ FROM, its head closed, holds fewer than WIDEST-WINDOW
+\ items, its joins and its first, else in f's group, a new one where none
+\ is open or the open one holds WIDEST-WINDOW fences.
+: GROUP-FOR ( ^plan ^item ^fence ^relation n -- ^relation )
+   {: plan it:^ f:^ r:^ more:n :}
+   f FENCE-GROUP @ MATCH nullable
+      none OF ENDOF
+      some OF OPEN-FENCE-REL @ RELATION-TABLES @ WIDEST-WINDOW < if
+            it f r BASE-FOR exit
+         then plan f r CLOSE-FENCE
+      ENDOF
+   ;MATCH
+   plan it r more CLOSE-FULL-HEAD
+   r RELATION-JOINS c@ 1+ WIDEST-WINDOW < if r exit then
+   plan it r more NEW-OPEN {: o:^ :}  o NULLABLE:SOME f FENCE-GROUP !
+   \ Its FROM starts empty: no fence closes its head.
+   true o OPEN-FENCE-REL @ RELATION-CLOSED!  it f r BASE-FOR ;
 
 \ Whether part k's read of slot sl's `lookup` turns on its variable being
 \ read after item it: a constant's is its negation, a nullable slot's always.
@@ -2350,44 +2422,47 @@ STRUCTURE lookups DERIVE addr
       some OF {: sl:^ :} plan it 2 sl r g LOOKUP-READ? if 1+ then ENDOF
    ;MATCH ;
 
-\ A new fence of r's that item it opens in f, counting more tables against
-\ r, its lookup joins l counted there.
+\ A new fence that item it opens in f where GROUP-FOR places it, counting
+\ more tables against r, its lookup joins l counted there.
 : OPEN-FOR ( ^plan ^item ^fence ^relation nullable<lookups> n -- ^relation )
    {: plan it:^ f:^ r:^ l:nullable<lookups> more:n :}
-   it  plan it f r more OPEN-FENCE  r FENCE-SHARE {: n:^ :}
-   plan it l r n NULLABLE:SOME ITEM-LOOKUPS n +TABLES n ;
+   plan it f r more GROUP-FOR {: p:^ :}
+   it  plan it f p more OPEN-FENCE  p FENCE-SHARE {: n:^ :}
+   plan it l p n NULLABLE:SOME ITEM-LOOKUPS n +TABLES n ;
 
-\ The relation inner item it joins, r or f's fence by the header's Fences,
-\ closing and opening fences; it counts the item's lookup joins.
+\ The relation inner item it joins, r, f's group or f's fence by the
+\ header's Fences, closing and opening fences; it counts the item's lookup
+\ joins. Where a group is open, it joins in r's place.
 : FENCE-JOIN ( ^plan ^item ^fence ^relation nullable<lookups> -- ^relation )
    {: plan it:^ f:^ r:^ l:nullable<lookups> :}
+   it f r BASE-FOR {: b:^ :}
    f FENCE-OPEN @ MATCH nullable
       none OF
-         plan it l r NULLABLE:NONE ITEM-LOOKUPS {: m:n :}
-         plan it r ITEM-MOST m + {: add:n :}
-         add 0= r RELATION-TABLES @ add + WIDEST-WINDOW > 0= or if
-            m r +TABLES r exit
+         plan it l b NULLABLE:NONE ITEM-LOOKUPS {: m:n :}
+         plan it b ITEM-MOST m + {: add:n :}
+         add 0= b RELATION-TABLES @ add + WIDEST-WINDOW > 0= or if
+            m b +TABLES b exit
          then add
       ENDOF
       some OF OPEN-FENCE-REL @ {: g:^ :}
-         plan it r ITEM-MOST 0= if plan it l r NULLABLE:NONE ITEM-LOOKUPS 0= if
+         plan it b ITEM-MOST 0= if plan it l b NULLABLE:NONE ITEM-LOOKUPS 0= if
             it ITEM-COLUMNS @ MATCH nullable
-               none OF r exit ENDOF
+               none OF b exit ENDOF
                some OF {: cols:^ :}
-                  r RELATION-BINDINGS @ {: rs:^ :}  g RELATION-BINDINGS @ {: gs:^ :}
+                  g RELATION-BINDINGS @ {: gs:^ :}
                   true cols VEC:COUNT 0 ?do
                      cols i VEC:AT BINDING-VAR @ {: var:n :}
                      gs var FIND-VAR -1 > if drop false leave then
-                  loop if r exit then
+                  loop if b exit then
                ENDOF
             ;MATCH
          then then
-         plan it l r g NULLABLE:SOME ITEM-LOOKUPS {: m:n :}
+         plan it l b g NULLABLE:SOME ITEM-LOOKUPS {: m:n :}
          g RELATION-TABLES @ {: k:n :}
          k 0= k plan it g ITEM-MOST + m + FENCE-TABLES > 0= or if
-            m g +TABLES it g r FENCE-SHARE exit
+            m g +TABLES it g b FENCE-SHARE exit
          then
-         plan f r CLOSE-FENCE 1
+         plan f r CLOSE-INNER 1
       ENDOF
    ;MATCH {: more:n :}
    plan it f r l more OPEN-FOR ;
@@ -2398,9 +2473,9 @@ STRUCTURE lookups DERIVE addr
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it f r plan it LOOKUPS-OF FENCE-JOIN  work mark ARENA:CUT ;
 
-\ Joins union item it by arms into r where DISTRIBUTED? holds, f's fence closed
-\ first, else as one table into FENCE-FOR's relation, its group for the step;
-\ early where it folds before an unlinked driver.
+\ Joins union item it by arms into r where DISTRIBUTED? holds, f's fence and
+\ group closed first, else as one table into FENCE-FOR's relation, its group
+\ for the step; early where it folds before an unlinked driver.
 : JOIN-UNION ( ^plan ^item nullable<branches> ^VEC:vector<binding> ^fence
       ^relation last-union bool -- last-union )
    {: plan it:^ b:nullable<branches> cols:^ f:^ r:^ last:last-union
@@ -3406,11 +3481,12 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    plan it cols UNION-COLUMNS ;
 
 \ Joins fetch item at, the drivers before index end joining this r, into a
-\ fence of f's of its own, then the items it carries not yet folded.
+\ fence of f's of its own, then the items it carries not yet folded; f's
+\ group stays open.
 : FETCH-STEP ( ^plan ^VEC:vector<item> n n ^fence ^relation -- )
    {: plan items:^ at:n end:n f:^ r:^ :}
    items at VEC:AT {: it:^ :}
-   plan f r CLOSE-FENCE
+   plan f r CLOSE-INNER
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan it f r plan it LOOKUPS-OF 1 OPEN-FOR {: g:^ :}
    work mark ARENA:CUT
@@ -3432,7 +3508,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          c NULLABLE:SOME f FENCE-LAST !  true c ITEM-FOLDED !
       then
    loop
-   plan f r CLOSE-FENCE ;
+   plan f r CLOSE-INNER ;
 
 \ Folds the joined items from..to: LATE before each driver that starts a
 \ stretch, one UNLINKED? or a sub-SELECT a waiting union binds, and at end; a
