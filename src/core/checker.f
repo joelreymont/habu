@@ -60,11 +60,13 @@
 \ An own copy holds its origin's rows until a reader opens it (Q-OPEN), which opens an
 \ unopened origin first and copies the rows as they are then; they differ from the origin's
 \ only where a pair binds them. A copy's source is its nearest origin no pair but a waiting one
-\ met (Q-SOURCE). A pair of two unopened own copies (twins) whose sources a pair of the same
-\ role, kept role, unify kind and context has paired adds only its own flows and waits: that
-\ pair paired copies of the same rows and rejected any shape they meet. It is made, in the
-\ context it was met in, when either term opens; a reader that does not open a copy reads its
-\ origin's rows.
+\ met (Q-SOURCE). A pair of two unopened own copies (twins) of one source, or whose sources a
+\ pair of the same role, kept role, unify kind and context has paired, adds only its own flows
+\ and waits. Two unopened copies of one source that no pair has met hold copies of the source's
+\ rows: pairing them meets one shape and binds nothing. Copies of sources a pair made hold copies
+\ of the rows that pair met, and it rejected any shape they meet. The flows between their
+\ nested terms are made when either copy opens (TWINS-OPEN), in the context the pair was met
+\ in, as for every waiting pair; a reader that does not open a copy reads its origin's rows.
 \ FLOW-CLOSE applies, until nothing moves:
 \ F: to takes from's facts; where to KEEPS, they are judged by what to states.
 \ B: from's cap takes to's lacked facts and RUN; a term with a fact it lacks is rejected.
@@ -4376,7 +4378,7 @@ TABLE-BASE BODY-UP-P   variable BODY-UP-CAP   TABLE-BASE BODY-TERM-P   variable 
 : FLOW-OWNER ( n -- n ) FLOW-AT 2 cells + @ ;
 : FLOW-ROLE@ ( n -- n ) FLOW-AT 4 cells + @ ;
 \ The kinds of own term: a copy (OWN-TERM), an instance copy (RENEW*) and a waiting pair's provided
-\ side (QUOT-INST-WAIT).
+\ side's instance (QUOT-INST-WAIT), filled when its pair is made (PROV-ROWS).
 0 constant HELD-OWN   1 constant HELD-INST   2 constant HELD-PROV
 \ A QXOA cell: kind times 4, plus polarity pol plus two, so never 0.
 : HELD-MAKE ( n n -- n ) {: pol:n kind:n :}  kind 4 *  pol 2 + + ;
@@ -7424,24 +7426,25 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    \ The instance stands where q may stand; its rows flow with q's (RENEW*).
    q fresh 1 0 COPY-FLOW
    fresh ;
-: QUOT-INST-ROWS ( n bool -- n ) {: q:n pair?:bool :}
+\ Copies of q's four rows, one level, as din dout rin rout.
+: QUOT-COPY-ROWS ( n bool -- n n n n ) {: q:n pair?:bool :}
    COPY-ONCE COPY-MODE !
    -1 COPY-POL !  q COPY-OWNER !  q Q>DIN q pair? QAPP-ROW {: din:n :}
    1 COPY-POL !  0 COPY-OWNER !  q Q>DOUT q pair? QAPP-ROW {: dout:n :}
    -1 COPY-POL !  q COPY-OWNER !  q Q>RIN q pair? QAPP-ROW {: rin:n :}
    1 COPY-POL !  0 COPY-OWNER !  q Q>ROUT q pair? QAPP-ROW {: rout:n :}
    0 COPY-MODE !
-   q din dout rin rout QUOT-INST-TERM ;
+   din dout rin rout ;
+: QUOT-INST-ROWS ( n bool -- n ) {: q:n pair?:bool :}
+   q  q pair? QUOT-COPY-ROWS  QUOT-INST-TERM ;
 : QUOT-INST ( n bool -- n ) {: q:n pair?:bool :}
    q pair? QUOT-INST-OPEN  q pair? QUOT-INST-ROWS ;
 
 
 : QUOT-PROV-INST ( n -- n ) RES-TRUE QUOT-INST ;
 
-\ An open or a pair's make met a provided side's instance a waiting pair keeps (QUOT-INST-WAIT).
-: WAIT-UNMADE ( -- ) s" checker: a waiting instance opened unmade" EXIT-STATUS:INTERNAL die ;
 \ Provided side q's instance for a pair that waits (HOLD-WAIT): q's term, facts, cap, block and flow,
-\ its rows only their tails; it stays unfilled, as no pair waiting on it is made (WAIT-UNMADE).
+\ its rows only their tails until its pair is made and opens it (PROV-ROWS).
 : QUOT-INST-WAIT ( n -- n ) {: q:n :}
    q RES-TRUE QUOT-INST-OPEN
    q Q>DIN ROW-TAIL q RES-TRUE QAPP-TAIL {: din:n :}
@@ -7451,6 +7454,14 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    q din dout rin rout QUOT-INST-TERM {: g:n :}
    1 HELD-PROV HELD-MAKE g PAY cells QXOA + !  q g COPY-REC!
    g ;
+\ Waiting instance g's rows, copied from its origin q as QUOT-INST-ROWS copies them; each of q's
+\ tails maps to the one g was given at the wait, which QAPP-TAIL returns and records no new run for.
+: PROV-ROWS ( n n -- n n n n ) {: g:n q:n :}
+   COPY-WALK-SAVE
+   q Q>DIN ROW-TAIL  g QS>DIN ROW-TAIL COPY-OF+   q Q>DOUT ROW-TAIL  g QS>DOUT ROW-TAIL COPY-OF+
+   q Q>RIN ROW-TAIL  g QS>RIN ROW-TAIL COPY-OF+   q Q>ROUT ROW-TAIL  g QS>ROUT ROW-TAIL COPY-OF+
+   q RES-TRUE QUOT-COPY-ROWS
+   COPY-WALK-RESTORE ;
 
 
 : HOLD-TAIL ( n bool bool -- )
@@ -7478,8 +7489,11 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    \ demanded sides first, so a tail both sides share is held rigid
    d1 IF got RES-TRUE join HOLD-SIDE THEN
    d2 IF want RES-TRUE join HOLD-SIDE THEN
-   d1 join or IF got ELSE got QUOT-PROV-INST THEN {: g:n :}
-   d2 join or IF want ELSE want QUOT-PROV-INST THEN {: w:n :}
+   \ A waiting pair's provided side (QUOT-INST-WAIT) is its own instance.
+   got PAY cells QXOA + @ HELD-KIND HELD-PROV = {: gi:bool :}
+   want PAY cells QXOA + @ HELD-KIND HELD-PROV = {: wi:bool :}
+   d1 join or gi or IF got ELSE got QUOT-PROV-INST THEN {: g:n :}
+   d2 join or wi or IF want ELSE want QUOT-PROV-INST THEN {: w:n :}
    d1 0= IF g RES-FALSE join HOLD-SIDE THEN
    d2 0= IF w RES-FALSE join HOLD-SIDE THEN
    g w ;
@@ -8208,13 +8222,12 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    FLOW-DONE ! ;
 
 
-\ Copies of the origin's rows, one level, replace them when first read (COPY-ONCE for an instance
-\ copy); their flows take the md, role, body and span q's copy flow took (OPEN-REC) and apply at once.
+\ Copies of the origin's rows, one level (COPY-ONCE for an instance, PROV-ROWS for a waiting one),
+\ replace them when first read; their flows take q's OPEN-REC md, role, body and span, applied at once.
 : Q-OPEN ( n -- ) {: q:n :}
    q PAY cells QXOA + @ {: held:n :}
    held 1 < IF EXIT THEN
    held HELD-POL {: pol:n :}
-   held HELD-KIND HELD-PROV = IF WAIT-UNMADE THEN
    held HELD-KIND HELD-INST = IF COPY-ONCE ELSE COPY-OWN THEN {: mode:n :}
    \ Opening s may append records, which moves their table: q's is read first.
    q OPEN-REC {: r:^ :}   r @ {: s:n :}   r cell+ @ {: rmd:n :}   r 2 cells + @ {: rrole:n :}
@@ -8225,8 +8238,10 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    rmd FLOW-MD !  rrole FLOW-ROLE !  rbody CUR-BODY !  rb FAILB !  re FAILE !
    FLOW-N @ {: k0:n :}
    OPEN-AT @ {: at0:n :}   rth 1 + OPEN-AT !
-   sdin pol negate s mode OWN-COPIES {: din:n :}   sdout pol 0 mode OWN-COPIES {: dout:n :}
-   srin pol negate s mode OWN-COPIES {: rin:n :}   srout pol 0 mode OWN-COPIES {: rout:n :}
+   held HELD-KIND HELD-PROV = IF q s PROV-ROWS ELSE
+      sdin pol negate s mode OWN-COPIES   sdout pol 0 mode OWN-COPIES
+      srin pol negate s mode OWN-COPIES   srout pol 0 mode OWN-COPIES
+   THEN {: din:n dout:n rin:n rout:n :}
    din q 0 OPEN-CELL!  dout q 1 OPEN-CELL!  rin q 2 OPEN-CELL!  rout q 3 OPEN-CELL!  held negate q 4 OPEN-CELL!
    \ The copy holds what these flows carry from its bind on, though a failure came since: a
    \ rejection's rendering opens copies with UOK clear.
@@ -8346,17 +8361,17 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
 : MADE-AS? ( ^n n n n n n -- bool ) {: e:^ rw:n role:n uk:n ctx:n kr:n :}
    e @ rw =  e cell+ @ role = and  e 3 cells + @ uk = and  e 4 cells + @ ctx = and
    e 5 cells + @ kr = and ;
-: MADE? ( n n n -- bool ) {: g:n w:n role:n :}
-   w Q-SOURCE {: rw:n :}   UNIFY-KIND @ {: uk:n :}   U-CTX {: ctx:n :}   KEPT-ROLE @ {: kr:n :}
-   g Q-SOURCE PAY cells QXMA + @
+\ Whether a pair made already joins sources rg and rw in role role; MADE+ records one.
+: MADE? ( n n n -- bool ) {: rg:n rw:n role:n :}
+   UNIFY-KIND @ {: uk:n :}   U-CTX {: ctx:n :}   KEPT-ROLE @ {: kr:n :}
+   rg PAY cells QXMA + @
    BEGIN dup 0 <> WHILE
       1 - TWINS-AT  dup rw role uk ctx kr MADE-AS? IF drop RES-TRUE EXIT THEN
       2 cells + @
    REPEAT drop RES-FALSE ;
-: MADE+ ( n n n -- ) {: g:n w:n role:n :}
-   g Q-SOURCE {: rg:n :}
+: MADE+ ( n n n -- ) {: rg:n rw:n role:n :}
    TWINS-NEW {: i:n :}   i 1 - TWINS-AT {: e:^ :}
-   w Q-SOURCE e !  role e cell+ !  rg PAY cells QXMA + @  e 2 cells + !
+   rw e !  role e cell+ !  rg PAY cells QXMA + @  e 2 cells + !
    UNIFY-KIND @ e 3 cells + !  U-CTX e 4 cells + !  KEPT-ROLE @ e 5 cells + !
    i rg 6 OPEN-CELL! ;
 
@@ -8445,10 +8460,12 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    ELSE 0 0 0 0 THEN {: kh:n khas:n kmd:n kterm:n :}
    as-kept UOK @ and {: judged:bool :}
    role kr0 KEPT-MD {: md:n :}
-   \ A pair whose sources a pair made already waits (TWINS-WAIT) until either side opens.
+   \ A pair of copies of one source, or of sources a pair made already, waits (TWINS-WAIT) until
+   \ either side opens.
    again 0=  as-kept 0= and  UOK @ and
    dup IF got Q-UNOPENED? and THEN  dup IF want Q-UNOPENED? and THEN IF
-      got want role MADE? IF
+      got Q-SOURCE {: rg:n :}   want Q-SOURCE {: rw:n :}
+      rg rw = IF RES-TRUE ELSE rg rw role MADE? THEN IF
          got want role HOLD-WAIT {: wg:n ww:n :}
          md FLOW-MD !  role FLOW-ROLE !
          wg ww kind owner QUOT-FLOWS  role FLOW-ROLE !
@@ -8461,7 +8478,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
          1 UNIFY-GEN +!
          0 got Q>FACTS md 0 EXIT
       THEN
-      got want role MADE+
+      rg rw role MADE+
    THEN
    kind QK-KEPT QK?  kind QK-STORED QK? or IF role KEPT-ROLE ! THEN
    \ What stands at a kept want is judged by what its type states. What a keeper hands a

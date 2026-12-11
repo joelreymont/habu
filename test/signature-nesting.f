@@ -15,8 +15,8 @@
 \ it would take, so it is a type fault too, while one over a row the signature
 \ declares is a missing value. The tokens after a rejection check in time
 \ linear in their count, and a body over a quotation type that holds another
-\ twice at each of n levels in under 8 times as long at twice the levels (16
-\ against 32); such a type joined with one
+\ twice at each of n levels in under 6 times as long at four times the levels
+\ (16 against 64); such a type joined with one
 \ apart only in an integer width checks. A rejection ends the load, so
 \ each rejected text runs in a child; the deepest are stored rows (`defer`). A
 \ packet is read in this process. An effect split by line breaks and tabs
@@ -386,12 +386,11 @@ public
    \ cost is bounded, and up to 64 when it grows with the tokens before it.
    1000 STRAY-NS {: small:n :}   8000 STRAY-NS {: big:n :}
    big  small 24 *  < TTRUE
-   s" a body over a quotation type twice at each level checks 32 levels within 8 times 16" T-LABEL
-   \ Twice the levels takes about 4 times as long when the work grows with their square, as the
-   \ opens of the twins a call or run meets do; 8 fails work that grows with their cube or
-   \ faster, and doubling per level fails at 32 levels at once (2^16 as long).
-   16 TWINS-NS {: few:n :}   32 TWINS-NS {: many:n :}
-   many  few 8 *  < TTRUE
+   s" a body over a quotation type twice at each level checks 64 levels within 6 times 16" T-LABEL
+   \ Linear work takes about 4 times as long at four times the levels, as a call or run pairs
+   \ copies of one source without making the pair; 6 fails work that grows with their square.
+   16 TWINS-NS {: few:n :}   64 TWINS-NS {: many:n :}
+   many  few 6 *  < TTRUE
    s" a quotation type twice at each level joined with one apart only in an integer width checks" T-LABEL
    s"  SIGNATURE-NESTING:SN-O8" s"  SIGNATURE-NESTING:SN-OC" WIDTH-TWINS-CHECK
    s"  SIGNATURE-NESTING:SN-OC" s"  SIGNATURE-NESTING:SN-O8" WIDTH-TWINS-CHECK
