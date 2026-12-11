@@ -225,10 +225,13 @@
 \ the comparison may come to equal the tail or hold it. Each comparison
 \ pushes a hold frame (HOLD-PUSH): its trail mark, its var floor (a var at or
 \ above it was made by the comparison) and K, the unbound implicit tails of
-\ the data input and output it holds rigid. Instantiable tails are kept on
-\ the shared list HOLD-I, not in a frame; a closing frame passes on only the
-\ ones its pairs bound, so a frame that merely compared a tail never owns it
-\ and the order frames meet a tail in does not decide its owner. By side role, a
+\ the data input and output it holds rigid. Its check (HOLD-ESCAPE?) reads
+\ only the binds HOLD-B lists: a closing frame drops those the frame below owns
+\ by its floor, so a bind is read again only by a frame that may not own it.
+\ Instantiable tails are kept on the shared list HOLD-I, not in a frame; a
+\ closing frame passes on only the ones its pairs bound, so a frame that merely
+\ compared a tail never owns it and the order frames meet a tail in does not
+\ decide its owner. By side role, a
 \ demanded side's declared tails are rigid; a value's own tails (a literal's
 \ or a tick's) are instantiable on either side, since the value runs on any
 \ stack; a provided side's tails, declared or inferred, are instantiated on a
@@ -1538,6 +1541,9 @@ SCRATCH{
 TABLE-BASE TRAIL-P   variable TRAIL-CAP   variable TRAIL-N
 TABLE-BASE TRAIL-OLD-P   \ by trail index: the value a kind, scope, link or provenance entry replaced; for a TVT entry, the TVT-AT stamp it replaced
 TABLE-BASE TRAIL-OPEN-P   \ by trail index: for an entry an open (Q-OPEN) made applying its flows, the trail height its term was copied at plus one, else 0
+variable HOLD-N   \ the open QUOT-PAIR comparisons (hold frames, HOLD-PUSH)
+\ HOLD-B: ascending, the trail indices of the binds made while a frame is open, each below TRAIL-N.
+TABLE-BASE HOLD-B-P   variable HOLD-B-CAP   variable HOLD-B-N
 variable TRAIL-PIN   \ trail height + 1 where the rejection's rows were pinned (ROWS-PIN), 0 none
 variable FAIL-MARK   \ 1 + the height the latest failed unify unwound to, 0 none
 variable PIN-FAIL-N  \ AT-PIN puts back FAIL-REC entries below this index on top of the view
@@ -1581,7 +1587,7 @@ variable LINK-GEN
 : TRAIL-OPEN ( -- ^n ) TRAIL-OPEN-P @ ;
 : PIN-AT ( n -- ) 1 + TRAIL-PIN !  0 PIN-FAIL-N !  0 PIN-FAIL-FROM ! ;
 : UNPIN ( -- ) 0 TRAIL-PIN !  0 PIN-FAIL-N !  0 PIN-FAIL-FROM ! ;
-: TRAIL-RESET ( -- ) 0 TRAIL-N !  UNPIN  0 FAIL-MARK !  LINKS-MOVED ;
+: TRAIL-RESET ( -- ) 0 TRAIL-N !  0 HOLD-B-N !  UNPIN  0 FAIL-MARK !  LINKS-MOVED ;
 : TRAIL-ENSURE ( n -- ) {: need:n :}
    need TRAIL-CAP @ <= IF exit THEN
    need TRAIL-CAP @ 2 * max TRAIL-INIT max {: nc:n :}
@@ -1593,12 +1599,26 @@ variable LINK-GEN
 
 variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy height (OPEN-REC) plus one, else 0
 
+: HOLD-B ( -- ^n ) HOLD-B-P @ ;
+\ The first HOLD-B index whose trail index is mark or above.
+: HOLD-B-FROM ( n -- n ) {: mark:n :}
+   HOLD-B-N @ BEGIN dup 0 > WHILE
+      dup 1 - cells HOLD-B + @ mark < IF EXIT THEN
+      1 -
+   REPEAT ;
+
 \ Tags: 0 TVT, 1 RVT, 2 kind, 3 NLINEAR, 4 TRAIL-RAN, 5 a run's first record, 6 LEFT-CALL, 7 TRAIL-KEPT, 8 NSCOPE,
 \ 9 a count or cell (0 DUE-N, 1 REBIND-N, 2 FLOW-N, 3 FLOW-DONE, else CELL-TRAIL-ID's), 10 QXFA, 11 QXCA, 12 TVT link, 13 RVT link, 14 TVP, 15 TVS.
 : TRAIL-PUSH ( n n -- )
    {: id:n tag:n :}
    1 BIND-STAMP +!
-   tag 2 < IF 1 BIND-GEN +! THEN
+   tag 2 < IF
+      1 BIND-GEN +!
+      HOLD-N @ 0 > IF
+         HOLD-B-P HOLD-B-CAP HOLD-B-N @ 1 + 1 ARENA-ENTRIES-ENSURE
+         TRAIL-N @ HOLD-B-N @ cells HOLD-B + !  1 HOLD-B-N +!
+      THEN
+   THEN
    TRAIL-N @ 1 + TRAIL-ENSURE
    tag 0= IF   \ TRAIL-UNWIND puts back the stamp this one replaces
       id cells TVT-AT + @  TRAIL-N @ cells TRAIL-OLD + !
@@ -1693,7 +1713,11 @@ variable OPEN-AT   0 OPEN-AT !   \ while an open (Q-OPEN) runs, its term's copy 
       TRAIL-N @ cells TRAIL + @ dup 15 and 0= IF
          4 rshift cells TVT-AT +  TRAIL-N @ cells TRAIL-OLD + @  swap !
       ELSE drop THEN
-   REPEAT ;
+   REPEAT
+   mark HOLD-B-FROM HOLD-B-N ! ;
+
+\ Drops the trail above mark without undoing it.
+: TRAIL-DROP ( n -- ) {: mark:n :}  mark HOLD-B-FROM HOLD-B-N !  mark TRAIL-N ! ;
 
 
 SCRATCH{
@@ -1908,11 +1932,11 @@ TABLE-BASE LTNT-P   variable LTNT-CAP   variable LTNT-N
    LTNT-P @ LTNT-CAP @ cells nc cells ARENA-BYTES-GROW LTNT-P !
    nc LTNT-CAP ! ;
 
-\ TRIAL-DEPTH counts open trials, HOLD-N open QUOT-PAIR comparisons; HOLD-BASE and HOLD-I-BASE
-\ the first frame and HOLD-I entry they see, above the opener's in a late make (TWINS-MAKE).
+\ TRIAL-DEPTH counts open trials; HOLD-BASE and HOLD-I-BASE are the first hold frame and HOLD-I
+\ entry the open comparisons see, above the opener's in a late make (TWINS-MAKE).
 variable TRIAL-DEPTH   0 TRIAL-DEPTH !
 SCRATCH{
-variable HOLD-N   variable HOLD-BASE   variable HOLD-I-BASE
+variable HOLD-BASE   variable HOLD-I-BASE
 }SCRATCH
 \ Cost only: every compression store is trailed, but the unwind that ends a failed
 \ trial or rejected comparison undoes it, so compression waits until both close.
@@ -7486,12 +7510,11 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
          k TAIL-SKOLEM !  kr TAIL-ROW !  RES-TRUE unloop EXIT
       THEN
    loop
-   f 0 HF @ {: mark:n :}
-   TRAIL-N @ mark ?do
-      i cells TRAIL + @ {: e:n :}
-      e 15 and {: tag:n :}   e 4 rshift {: id:n :}
-      tag 2 <  f id HF-OWN? 0= and IF
-         tag 1 = {: row?:bool :}
+   HOLD-B-N @  f 0 HF @ HOLD-B-FROM ?do
+      i cells HOLD-B + @ cells TRAIL + @ {: e:n :}
+      e 4 rshift {: id:n :}
+      f id HF-OWN? 0= IF
+         e 15 and 1 = {: row?:bool :}
          row? IF id MK-ROW ELSE id MK-VAR THEN {: x:n :}
          f HF-NK HF @ 0 ?do
             f HF-NK 1 + i + HF @ MK-ROW {: k:n :}
@@ -7505,34 +7528,30 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    RES-FALSE ;
 
 
-\ Marks row's tail bound if it is instantiable at list index from or later: its
-\ cell holds -1-id, which HOLD-I-FROM? no longer matches.
-: HOLD-I-MARK ( n n -- ) {: from:n row:n :}
-   row ISROW 0= IF EXIT THEN
-   row PAY {: id:n :}
-   from id HOLD-I-FROM? 0= IF EXIT THEN
-   -1 id -  id cells HOLD-IX + @ cells HOLD-I + ! ;
+\ Drops from HOLD-B the binds since frame f's mark that the frame below owns by
+\ its floor; no lower frame's floor is higher, so none reads them. f 0 drops all.
+: HOLD-B-PASS ( n -- ) {: f:n :}
+   f 0 HF @ HOLD-B-FROM {: from:n :}
+   f 0= IF from HOLD-B-N ! EXIT THEN
+   f 1 - 1 HF @ {: floor:n :}
+   from  HOLD-B-N @ from ?do
+      i cells HOLD-B + @ {: w:n ix:n :}
+      ix cells TRAIL + @ 4 rshift floor < IF ix w cells HOLD-B + !  w 1 + ELSE w THEN
+   loop
+   HOLD-B-N ! ;
 
 
-\ Pops the top frame. Its instantiable tails pass to an open parent only where
-\ its pairs bound them: a row the trail since its mark binds. A tail a row was
-\ bound to was only compared; a later frame that meets it holds it anew.
+\ Pops the top frame. An open parent takes its instantiable tails bound now: each
+\ was unbound when put, so its pairs bound it; one a row was bound to was only compared.
 : HOLD-CLOSE ( -- )
    HOLD-N @ 1 - {: f:n :}
    f HF-IS HF @ {: from:n :}
+   f HOLD-B-PASS
    -1 HOLD-N +!
    f HOLD-BASE @ = IF from HOLD-I-N ! EXIT THEN
-   TRAIL-N @  f 0 HF @ ?do
-      i cells TRAIL + @ {: e:n :}
-      e 15 and 1 = IF
-         e 4 rshift MK-ROW {: r:n :}
-         from r HOLD-I-MARK
-      THEN
-   loop
    from  HOLD-I-N @ from ?do
-      i cells HOLD-I + @ {: w:n v:n :}
-      v 0< IF
-         -1 v - {: id:n :}
+      i cells HOLD-I + @ {: w:n id:n :}
+      id RV@ UNBOUND <>  id cells HOLD-IX + @ i = and IF
          id w cells HOLD-I + !  w id cells HOLD-IX + !  w 1 +
       ELSE w THEN
    loop
@@ -9246,7 +9265,7 @@ U-DRAIN-INSTALL
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
    \ A throw out of a comparison skips its pop and the load goes on, so each
    \ UNIFY starts with no comparison open and an empty HOLD-I.
-   0 HOLD-N !  0 HOLD-I-N !  0 HOLD-BASE !  0 HOLD-I-BASE !  0 KEPT-ROLE !  -1 UF-POSN !  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
+   0 HOLD-N !  0 HOLD-B-N !  0 HOLD-I-N !  0 HOLD-BASE !  0 HOLD-I-BASE !  0 KEPT-ROLE !  -1 UF-POSN !  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
    \ The call's frame, which CALL-AGAIN takes the unify back to.
    U-TRIAL  ROOT-PAIR  0 U-DRAIN  RES-TRUE ;U-TRIAL
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK !  0 FAIL-SEEN-N ! THEN
