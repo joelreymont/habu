@@ -1,9 +1,9 @@
 ---
-title: "Read a SELECT's names and cells once"
+title: "Read a carrier's subject once per item pair"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-11T16:37:27.343509+01:00"
 ---
 
-Problem: ONE-NAME? (src/lib/sparql/syntax.f:892) compares names through NODE-NAME (4.6-6.5 PART@ calls per distinct); QUERY-INFO (syntax.f:662) is read by every QUERY-AGGREGATES/NAMES/VALUES@ call (5-23 per distinct); VALUES cells are read again by ROW-CELL from UNDEF-AT?, COLUMN-KEYS, ALL-CELLS? and +DATA-CELLS (emit-binding; q953 8 per distinct) and by EACH-CELL (emit-item, 2.0) (/home/joel/carl-briefs/zen-load/prd-table.txt). Acceptance: each read once per compile where its answer cannot change; statements identical; compile instructions not up. Depends: none. Claim: unassigned.
+Problem: CARRIES-AT? (src/lib/sparql/emit-narrow.f:947), from CARRIER-PART (:1045) looping over item pairs and parts 0-2, re-reads item a's subject through ONE-NAME? (syntax.f:892) on each turn: 618 of q1388's 674 ONE-NAME? PART@ calls, 520 of q1274's 576, all 462 of q347's (hunt rd7, /tmp/carl-rd7). Acceptance: a's subject read once per CARRIES-AT? call, as SAME-AS? (expression.f:934) reads its subject; ONE-NAME? at most 1.1 PART@ calls per distinct on those cases; statements identical; no case's instructions up. Depends: none.
