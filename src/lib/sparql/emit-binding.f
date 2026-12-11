@@ -345,7 +345,7 @@ private
    NULLABLE:NONE r RELATION-ROWS ! NULLABLE:NONE r RELATION-SUBJECTS !
    NULLABLE:NONE r RELATION-INSIDE ! NULLABLE:NONE r RELATION-BRANCHES !
    false r RELATION-JOINED! false r RELATION-PARENS!
-   false r RELATION-WHOLE!
+   false r RELATION-WHOLE! false r RELATION-CLOSED!
    HELD-TRIPLE-NONE r RELATION-TRIPLE ! 0 r RELATION-GROUPED !
    NULL-PTR r RELATION-READ ! 0 r RELATION-TABLES ! ;
 
@@ -996,30 +996,58 @@ private
    {: plan r:^ col:str :}
    r col COLUMN-PLACE if exit then {: n:n :} plan r col n +READ-COLUMN ;
 
-\ The place in fence g's columns of `at.col`, or of `at.c<n>` for n not 0,
-\ appended where it has none, its text copied from the work arena only then.
-: FENCE-PLACE ( ^plan ^kept-fence str str n -- n )
+\ The K of the `vK` under which closed head g selects the column written
+\ name, else -1.
+: HEAD-VAR ( ^plan ^kept-fence str -- n )
+   {: plan g:^ name:str :}
+   g KEPT-FENCE-HEADS @ MATCH nullable
+      none OF -1 exit ENDOF some OF ENDOF
+   ;MATCH {: hs:^ :}
+   plan WORK-AL 0 [type] u8 VEC:NEW {: v:^ :}
+   hs VEC:COUNT 0 ?do
+      hs i VEC:AT {: h:^ :} h HEAD-COLUMN-SQL @ {: sql:^ :}
+      sql SQL-LEN name STR:LEN = if
+         v 0 VEC:RESIZE v sql WRITE-REL
+         v VEC:BYTES name STR:= if h HEAD-COLUMN-VAR @ unloop exit then
+      then
+   loop -1 ;
+
+\ The column of fence g that holds `at.col`, or `at.c<n>` for n not 0: the
+\ closed head's own `vK` and 0 where it selects it, else its place in g's
+\ columns, appended where it has none, its text copied from the work arena
+\ only then.
+: FENCE-PLACE ( ^plan ^kept-fence str str n -- str n )
    {: plan g:^ at:str col:str n:n :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL {: al:^ :}
    al at s" ." JOIN-IN$ {: dot:str :}
    n 0= if al dot col JOIN-IN$ else al  al dot s" c" JOIN-IN$  n FMT:INT$
    JOIN-IN$ then {: name:str :}
+   plan g name HEAD-VAR {: var:n :}
+   var 0< 0= if
+      plan TREE  al s" v" var FMT:INT$ JOIN-IN$  COPY$ {: own:str :}
+      work mark ARENA:CUT own 0 exit
+   then
    g KEPT-FENCE-READS @ {: r:^ :}
-   r name COLUMN-PLACE if work mark ARENA:CUT exit then {: k:n :}
+   r name COLUMN-PLACE if work mark ARENA:CUT col swap exit then {: k:n :}
    plan TREE name COPY$ {: kept:str :}
-   work mark ARENA:CUT  plan r kept k +READ-COLUMN ;
+   work mark ARENA:CUT  col plan r kept k +READ-COLUMN ;
 
-\ Where col under the alias is read: the alias and 0, the alias and col's place
-\ in its rows read, or past a closed fence, its alias and col's place there.
-: COL-PLACE ( ^plan str str nullable<kept-fence> -- str n )
-   {: plan alias:str col:str first :}
-   plan first alias READ-HOLDING MATCH read-holder
-      none OF alias 0 ENDOF
-      rows OF {: r:^ :} alias plan r col READ-PLACE ENDOF
+\ Where col of the row is read under the read alias, found by what holds the
+\ row's alias: the read alias, col and 0; col's place in the row's rows read
+\ where read is the row's alias; or past a closed fence, its alias and what
+\ FENCE-PLACE answers there.
+: COL-PLACE ( ^plan str str str nullable<kept-fence> -- str str n )
+   {: plan row:str read:str col:str first :}
+   plan first row READ-HOLDING MATCH read-holder
+      none OF read col 0 ENDOF
+      rows OF {: r:^ :}
+         read col
+         read row STR:= if plan r col READ-PLACE else 0 then
+      ENDOF
       fence OF {: g:^ :}
-         plan alias col g KEPT-FENCE-NEXT @ RECURSE {: at:str n:n :}
-         g KEPT-FENCE-ALIAS @ plan g at col n FENCE-PLACE
+         plan row read col g KEPT-FENCE-NEXT @ RECURSE {: at:str c:str n:n :}
+         g KEPT-FENCE-ALIAS @ plan g at c n FENCE-PLACE
       ENDOF
    ;MATCH ;
 
@@ -1038,17 +1066,24 @@ private
       ENDOF
    ;MATCH ;
 
-\ Appends `alias.col`, or `<at>.c<n>` where COL-PLACE answers at and n, exact
-\ whatever the store's spelling; col must live as long as the plan.
+\ Appends `at.c`, or `at.c<n>` where COL-PLACE answers at, c and n for the
+\ row's alias, exact whatever the store's spelling; col must live as long as
+\ the plan.
+: +PLACED-COL ( ^plan ^rel str str str -- )
+   {: plan v:^ row:str read:str col:str :}
+   plan row read col plan PLAN-FENCES @ COL-PLACE {: at:str c:str n:n :}
+   v at +SQL v s" ." +SQL
+   n 0= if v c +SQL else v s" c" +SQL v n +INT then ;
+
+\ Appends col under the alias as +PLACED-COL does, which v then needs where
+\ the alias is an OPTIONAL's own join.
 : +COL ( ^plan ^rel str str -- )
    {: plan v:^ alias:str col:str :}
    plan alias OWN-JOIN-OF MATCH nullable
       none OF ENDOF
       some OF v swap +JOIN-NEED ENDOF
    ;MATCH
-   plan alias col plan PLAN-FENCES @ COL-PLACE {: at:str n:n :}
-   v at +SQL v s" ." +SQL
-   n 0= if v col +SQL else v s" c" +SQL v n +INT then ;
+   plan v alias alias col +PLACED-COL ;
 
 : +KEY-COL ( ^plan ^rel ^key str -- )
    {: plan where:^ k:^ alias:str :}
@@ -1136,19 +1171,20 @@ private
    plan t LATE-JOIN-OF {: lj:^ :}
    first if on lj +JOIN-NEED plan r RELATION-WHERE @ on +OWN-TEST then
    j JOINS-KEYS @ VEC:PUSH {: x:^ :} e x KEY-JOIN-KEY ! lj x KEY-JOIN-LATE !
+   false x KEY-JOIN-HELD !
    from lj LATE-JOIN-SLOT @ NULLABLE:SOME END-OPEN lj ;
 
-\ Key k's join number among its part's under j, from 0, and its late join,
-\ FILE-LOOKUP's under k at its first ask.
-: +LOOKUP-JOIN ( ^plan ^joins ^key str -- n ^late-join )
+\ Key k's join number among its part's under j, from 0, its late join,
+\ FILE-LOOKUP's under k at its first ask, and whether a closed head holds it.
+: +LOOKUP-JOIN ( ^plan ^joins ^key str -- n ^late-join bool )
    {: plan j:^ k:^ alias:str :}
    j JOINS-KEYS @ k KEY-INDEX {: idx:n had :}
    had MATCH nullable
       none OF ENDOF
-      some OF idx swap KEY-JOIN-LATE @ exit ENDOF
+      some OF {: e:^ :} idx e KEY-JOIN-LATE @ e KEY-JOIN-HELD @ exit ENDOF
    ;MATCH
    plan WORK-AL k alias idx JOIN-ALIAS {: a:str :}
-   idx plan j k alias a k s" " FILE-LOOKUP ;
+   idx plan j k alias a k s" " FILE-LOOKUP false ;
 
 \ The alias, in the statement's allocator, of an OPTIONAL's own join of k's
 \ `lookup` into j, FILE-LOOKUP's under e with value c.
@@ -1196,15 +1232,19 @@ private
    ;MATCH ;
 
 \ Appends column c under the alias, else the `lookup` of k: through j's
-\ join, which v then needs, or by +LOOKUP-SQL where j is NULL-PTR.
+\ join, which v then needs, read past the closed head that holds it, or by
+\ +LOOKUP-SQL where j is NULL-PTR.
 : +COLUMN-SQL ( ^plan ^rel str nullable<key> str ^joins -- )
    {: plan v:^ c:str k alias:str j:^ :}
    k MATCH nullable
       none OF plan v alias c +COL ENDOF
       some OF {: key:^ :}
          j NULL-PTR = if plan v key alias +LOOKUP-SQL exit then
-         plan j key alias +LOOKUP-JOIN {: idx:n lj:^ :} v lj +JOIN-NEED
-         v plan WORK-AL key alias idx JOIN-ALIAS +SQL v s" ." +SQL v c +SQL
+         plan j key alias +LOOKUP-JOIN {: idx:n lj:^ held:bool :}
+         v lj +JOIN-NEED
+         plan WORK-AL key alias idx JOIN-ALIAS {: a:str :}
+         held if plan v alias a c +PLACED-COL exit then
+         v a +SQL v s" ." +SQL v c +SQL
       ENDOF
    ;MATCH ;
 

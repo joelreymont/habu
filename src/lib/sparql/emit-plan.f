@@ -160,6 +160,7 @@ STRUCTURE merged DERIVE addr
 STRUCTURE key-join DERIVE addr
    FIELD key ^key
    FIELD late ^late-join
+   FIELD held bool  \ joined in a closed head: read past it through its alias
 ;STRUCTURE
 
 \ One pair match of a row, which writes no key match: value-triple's object
@@ -286,6 +287,13 @@ STRUCTURE scan-slot DERIVE addr
    FIELD next nullable<scan-slot>  \ the slot opened before it
 ;STRUCTURE
 
+\ A column a closed head selects as it reads, sql, under the name `vK`, K
+\ var.
+STRUCTURE head-column DERIVE addr
+   FIELD sql ^rel
+   FIELD var n
+;STRUCTURE
+
 \ A closed fence that kept rows, under its alias, holding aliases low..number:
 \ reads lists, after its own columns, theirs read past it, named as inside it.
 STRUCTURE kept-fence DERIVE addr
@@ -295,6 +303,7 @@ STRUCTURE kept-fence DERIVE addr
    FIELD alias str
    FIELD own n
    FIELD reads ^rows-read
+   FIELD heads nullable<VEC:vector<head-column>>  \ a closed head's columns
 ;STRUCTURE
 
 \ What holds an alias for a read past it: its rows read, a closed fence, or
@@ -373,8 +382,9 @@ STRUCTURE relation DERIVE addr
    FIELD branches nullable<branches>
    \ Bits: 0 empty, 1 joined (from holds more than one FROM item), 2 parens
    \ (from holds a join no `lookup` made), 3 whole (from holds a FROM item
-   \ PostgreSQL scans whole for each row a lateral gives it); flags, tables
-   \ and grouped share a cell.
+   \ PostgreSQL scans whole for each row a lateral gives it), 4 closed (from
+   \ begins with its head as one table); flags, tables and grouped share a
+   \ cell.
    FIELD flags u8
    \ The FROM items it brings to the level PostgreSQL plans it in, each
    \ piece PostgreSQL pulls up counted by its own, at most 65535.
@@ -492,6 +502,8 @@ STRUCTURE own-join DERIVE addr
 : RELATION-PARENS! ( bool ^relation -- ) RELATION-FLAGS 4 BYTE-FLAG! ;
 : RELATION-WHOLE? ( ^relation -- bool ) RELATION-FLAGS 8 BYTE-FLAG? ;
 : RELATION-WHOLE! ( bool ^relation -- ) RELATION-FLAGS 8 BYTE-FLAG! ;
+: RELATION-CLOSED? ( ^relation -- bool ) RELATION-FLAGS 16 BYTE-FLAG? ;
+: RELATION-CLOSED! ( bool ^relation -- ) RELATION-FLAGS 16 BYTE-FLAG! ;
 
 \ The relation's triple item, lone or unfolded.
 : HELD-ITEM ( ^relation -- nullable<item> )
@@ -1474,7 +1486,6 @@ defer GROUP-SQL ( ^plan n nullable<VEC:vector<item>>
 \ PostgreSQL's default join_collapse_limit and from_collapse_limit: the tables
 \ a level holds before its inner items join fences of FENCE-TABLES.
 8 constant WIDEST-WINDOW
-\ A star of 254 triples plans in 11 MB in fences of 4, 63 MB in fences of 8.
 4 constant FENCE-TABLES
 
 : +TABLES ( n ^relation -- )

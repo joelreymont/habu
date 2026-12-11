@@ -5795,7 +5795,7 @@ private
    s" SELECT * WHERE { ?x <urn:a> ?a . ?y0 <urn:a> ?c0 . ?y1 <urn:a> ?c1 . ?y2 <urn:a> ?c2 . ?x <urn:b> ?b }"
    LOOKUP-TWO-STORE al PAIR-SQL {: a:str :}
    a s" CROSS JOIN LATERAL" STR:COUNT-SUB 1 T=
-   a s" CROSS JOIN LATERAL (SELECT t4.s AS v6, t4o.label AS v7 FROM t.f AS t4 LEFT JOIN t.ol AS t4o ON t4o.id = t4.oid WHERE"
+   a s" CROSS JOIN LATERAL (SELECT t5.s AS v6, t5o.label AS v7 FROM t.f AS t5 LEFT JOIN t.ol AS t5o ON t5o.id = t5.oid WHERE"
    STR:COUNT-SUB 1 T=
    s" lookup joins no column reads start no fence" T-LABEL
    s" SELECT ?s0 ?o0 ?s1 ?o1 ?s2 ?o2 ?s3 ?o3 ?s4 ?o4 WHERE { ?s0 ?p0 ?o0 . ?s1 ?p1 ?o1 . ?s2 ?p2 ?o2 . ?s3 ?p3 ?o3 . ?s4 ?p4 ?o4 }"
@@ -5836,18 +5836,18 @@ private
    s" a star's ninth triple is a fence of its own" T-LABEL
    s" *" 9 al STAR-QUERY STAR-STORE al PAIR-SQL {: b:str :}
    b s" LATERAL" STR:COUNT-SUB 1 T=
-   b s" CROSS JOIN t.f AS t8 CROSS JOIN LATERAL (SELECT t9.o AS v9 FROM t.f AS t9 WHERE t9.p = t.id($9) AND t1.s = t9.s AND t9.o IS NOT NULL OFFSET 0) AS t10 WHERE"
+   b s" t1.s = t8.s) AS t9 CROSS JOIN LATERAL (SELECT t10.o AS v9 FROM t.f AS t10 WHERE t10.p = t.id($9) AND t9.v0 = t10.s AND t10.o IS NOT NULL OFFSET 0) AS t11 WHERE t9.v1 IS NOT NULL"
    STR:COUNT-SUB 1 T=
    s" a star of seventeen triples joins fences of 4, 4 and 1 side by side" T-LABEL
    s" ?x ?o8 ?o15 ?o16" 17 al STAR-QUERY STAR-STORE al PAIR-SQL {: c:str :}
    c s" LATERAL" STR:COUNT-SUB 3 T=
-   c s" SELECT t1.s AS v0, t13.v9 AS v9, t18.v16 AS v16, t20.v17 AS v17 FROM"
+   c s" SELECT t9.v0 AS v0, t14.v9 AS v9, t19.v16 AS v16, t21.v17 AS v17 FROM"
    STR:COUNT-SUB 1 T=
-   c s" CROSS JOIN t.f AS t8 CROSS JOIN LATERAL (SELECT t9.o AS v9 FROM t.f AS t9 CROSS JOIN t.f AS t10 CROSS JOIN t.f AS t11 CROSS JOIN t.f AS t12 WHERE"
+   c s" ) AS t9 CROSS JOIN LATERAL (SELECT t10.o AS v9 FROM t.f AS t10 CROSS JOIN t.f AS t11 CROSS JOIN t.f AS t12 CROSS JOIN t.f AS t13 WHERE"
    STR:COUNT-SUB 1 T=
-   c s" OFFSET 0) AS t13 CROSS JOIN LATERAL (SELECT t17.o AS v16 FROM t.f AS t14 CROSS JOIN t.f AS t15 CROSS JOIN t.f AS t16 CROSS JOIN t.f AS t17 WHERE"
+   c s" OFFSET 0) AS t14 CROSS JOIN LATERAL (SELECT t18.o AS v16 FROM t.f AS t15 CROSS JOIN t.f AS t16 CROSS JOIN t.f AS t17 CROSS JOIN t.f AS t18 WHERE"
    STR:COUNT-SUB 1 T=
-   c s" OFFSET 0) AS t18 CROSS JOIN LATERAL (SELECT t19.o AS v17 FROM t.f AS t19 WHERE t19.p = t.id($17) AND t1.s = t19.s AND t19.o IS NOT NULL OFFSET 0) AS t20 WHERE"
+   c s" OFFSET 0) AS t19 CROSS JOIN LATERAL (SELECT t20.o AS v17 FROM t.f AS t20 WHERE t20.p = t.id($17) AND t9.v0 = t20.s AND t20.o IS NOT NULL OFFSET 0) AS t21)"
    STR:COUNT-SUB 1 T= ;
 
 \ A level of seven tables holds an EXISTS conjunct reading its row beside
@@ -5879,11 +5879,11 @@ private
    s" OPTIONALs past a level's eighth table join fences of 4 and 2" T-LABEL
    13 al OPTIONALS-QUERY STAR-STORE al PAIR-SQL {: b:str :}
    b s" LATERAL" STR:COUNT-SUB 2 T=
-   b s" t16.v12 AS v12, t18.v13 AS v13, t18.v14 AS v14 FROM t.f AS t14 LEFT JOIN"
+   b s" t17.v12 AS v12, t19.v13 AS v13, t19.v14 AS v14 FROM (SELECT t14.s AS v0,"
    STR:COUNT-SUB 1 T=
-   b s" t7.o IS NOT NULL CROSS JOIN LATERAL (SELECT t8.o AS v9, t9.o AS v10, t10.o AS v11, t11.o AS v12 FROM (SELECT) AS t15 LEFT JOIN t.f AS t8 ON t14.s = t8.s"
+   b s" t.id($14)) AS t15 CROSS JOIN LATERAL (SELECT t8.o AS v9, t9.o AS v10, t10.o AS v11, t11.o AS v12 FROM (SELECT) AS t16 LEFT JOIN t.f AS t8 ON t15.v0 = t8.s"
    STR:COUNT-SUB 1 T=
-   b s" OFFSET 0) AS t16 CROSS JOIN LATERAL (SELECT t12.o AS v13, t13.o AS v14 FROM (SELECT) AS t17 LEFT JOIN t.f AS t12 ON t14.s = t12.s"
+   b s" OFFSET 0) AS t17 CROSS JOIN LATERAL (SELECT t12.o AS v13, t13.o AS v14 FROM (SELECT) AS t18 LEFT JOIN t.f AS t12 ON t15.v0 = t12.s"
    STR:COUNT-SUB 1 T= ;
 
 \ t.f by unique subject, urn:a's o the label of t.ol's row by oid; k.n by
@@ -5901,7 +5901,7 @@ private
    s" SELECT * WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?x <urn:a> ?a OPTIONAL { ?y0 <urn:a> ?b } ?x <urn:a> ?a2 }"
    FENCE-ROW-STORE al PAIR-SQL {: a:str :}
    a s" t.f AS" STR:COUNT-SUB 2 T=  a s" CROSS JOIN LATERAL" STR:COUNT-SUB 1 T=
-   a s" t7o.label AS v15 FROM" STR:COUNT-SUB 1 T= ;
+   a s" t9.v13 AS v15 FROM" STR:COUNT-SUB 1 T= ;
 
 \ A pulled-up EXISTS conjunct is a table of its level: ?x's row and seven
 \ EXISTS make eight, the eighth and ninth EXISTS are written apart.
@@ -5919,8 +5919,8 @@ private
    s" a kept row's reader joins the level while a fence is open" T-LABEL
    s" SELECT * WHERE { ?x <urn:t> ?k . ?y0 <urn:t> ?k . ?y1 <urn:t> ?k . ?y2 <urn:t> ?k . ?y3 <urn:t> ?k . ?y4 <urn:t> ?k . ?y5 <urn:t> ?k . ?y6 <urn:t> ?k . ?y7 <urn:t> ?k . ?x <urn:na> ?n }"
    FENCE-ROW-STORE al PAIR-SQL {: a:str :}
-   a s" k.n AS" STR:COUNT-SUB 9 T=  a s" t1.a AS v10" STR:COUNT-SUB 1 T=
-   a s" CROSS JOIN LATERAL (SELECT t9.id AS v9 FROM k.n AS t9 WHERE t1.kind = t9.kind AND t9.id IS NOT NULL OFFSET 0) AS t10"
+   a s" k.n AS" STR:COUNT-SUB 9 T=  a s" t9.c1 AS v10" STR:COUNT-SUB 1 T=
+   a s" CROSS JOIN LATERAL (SELECT t10.id AS v9 FROM k.n AS t10 WHERE t9.v1 = t10.kind AND t10.id IS NOT NULL OFFSET 0) AS t11"
    STR:COUNT-SUB 1 T=
    s" a kept row's reader in a fence reads the row r keeps" T-LABEL
    s" SELECT * WHERE { ?x <urn:t> ?k . ?y0 <urn:t> ?k . ?y1 <urn:t> ?k . ?y2 <urn:t> ?k . ?y3 <urn:t> ?k . ?y4 <urn:t> ?k . ?y5 <urn:t> ?k . ?y6 <urn:t> ?k . ?y7 <urn:t> ?k . ?x <urn:na> ?k }"
@@ -5935,9 +5935,9 @@ private
    s" SELECT * WHERE { ?y0 <urn:a> ?c0 . ?y1 <urn:a> ?c1 . ?y2 <urn:a> ?c2 . ?y3 <urn:a> ?c3 . ?y3 <urn:t> ?k OPTIONAL { ?y3 <urn:na> ?a } }"
    FENCE-ROW-STORE al PAIR-SQL {: a:str :}
    a s" k.n AS" STR:COUNT-SUB 1 T=
-   a s" CROSS JOIN LATERAL (SELECT t5.kind AS v8, t5.a AS c1 FROM k.n AS t5 WHERE"
+   a s" CROSS JOIN LATERAL (SELECT t6.kind AS v8, t6.a AS c1 FROM k.n AS t6 WHERE"
    STR:COUNT-SUB 1 T=
-   a s" t6.c1 AS v9" STR:COUNT-SUB 1 T= ;
+   a s" t7.c1 AS v9" STR:COUNT-SUB 1 T= ;
 
 \ A fence's `lookup` join is out of scope past it: ?x's urn:a read after the
 \ OPTIONAL reads ?x's row through the fence's alias and joins that lookup
@@ -5948,8 +5948,17 @@ private
    s" SELECT * WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?y6 <urn:t> ?c6 . ?x <urn:a> ?a OPTIONAL { ?y0 <urn:na> ?n } ?x <urn:a> ?a2 }"
    FENCE-ROW-STORE al PAIR-SQL {: a:str :}
    a s" t.f AS" STR:COUNT-SUB 1 T=
-   a s" CROSS JOIN LATERAL (SELECT t8o.label AS v17 FROM t.ol AS t8o WHERE t8o.id = t9.c1 AND t8o.label IS NOT NULL OFFSET 0) AS t10"
+   a s" CROSS JOIN LATERAL (SELECT t9o.label AS v17 FROM t.ol AS t9o WHERE t9o.id = t10.c1 AND t9o.label IS NOT NULL OFFSET 0) AS t11"
    STR:COUNT-SUB 1 T= ;
+
+\ An item of two tables at a level's seventh first closes its head: ?x's
+\ urn:a row and its `lookup` join make the first fence, placed past it.
+: TEST-HEAD-FIRST-FENCE ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" the first fence past the window closes the level's head" T-LABEL
+   s" SELECT ?a2 WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?y6 <urn:t> ?c6 . ?x <urn:a> ?a OPTIONAL { ?y0 <urn:na> ?b } ?y7 <urn:t> ?c7 . ?x <urn:a> ?a2 }"
+   FENCE-ROW-STORE al PAIR-SQL
+   s" ) AS t8 CROSS JOIN LATERAL (SELECT t9.s AS v14," STR:COUNT-SUB 1 T= ;
 
 \ A union joined after a level's eight tables, four subjects and their
 \ `lookup` joins, is its ninth and starts a fence.
@@ -5959,7 +5968,7 @@ private
    s" SELECT * WHERE { ?x ?p ?o . ?y0 <urn:a> ?c0 . ?y1 <urn:a> ?c1 . ?y2 <urn:a> ?c2 . ?y3 <urn:a> ?c3 }"
    LOOKUP-TWO-STORE al PAIR-SQL {: a:str :}
    a s" CROSS JOIN LATERAL" STR:COUNT-SUB 1 T=
-   a s" CROSS JOIN LATERAL (SELECT t5.v0 AS v0, t5.v1 AS v1, t5.v2 AS v2 FROM (SELECT u.s"
+   a s" CROSS JOIN LATERAL (SELECT t6.v0 AS v0, t6.v1 AS v1, t6.v2 AS v2 FROM (SELECT u.s"
    STR:COUNT-SUB 1 T= ;
 
 \ A `lookup` the kept row joined adds none: ?x's row and three subjects with
@@ -6092,8 +6101,8 @@ private
    T-LABEL
    s" SELECT * WHERE { ?x <urn:p> ?o0 OPTIONAL { ?x <urn:q> ?y . ?y <urn:p1> ?a1 OPTIONAL { ?y <urn:r> ?b . ?b <urn:s> ?c . ?c <urn:t> ?d . ?d <urn:w> ?f OPTIONAL { ?d <urn:u> ?e } } } OPTIONAL { ?x <urn:v> ?y } }"
    STAR-STORE al PAIR-SQL {: w:str :}
-   w s" ON t9.s = t11.v0 AND (t6.o IS NULL OR t6.o = t11.v2)" STR:COUNT-SUB 1 T=
-   w s" COALESCE(t6.o,t11.v2) AS v2" STR:COUNT-SUB 1 T=
+   w s" ON t10.v0 = t12.v0 AND (t10.v2 IS NULL OR t10.v2 = t12.v2)" STR:COUNT-SUB 1 T=
+   w s" COALESCE(t10.v2,t12.v2) AS v2" STR:COUNT-SUB 1 T=
    s" an EXISTS's chain whose head reads only substituted names stays nested"
    T-LABEL
    s" SELECT * WHERE { ?a <urn:p> ?x FILTER EXISTS { ?a <urn:q> ?o OPTIONAL { ?a <urn:r> ?x OPTIONAL { ?a <urn:s> ?y } } FILTER(!bound(?y)) } }"
@@ -6143,7 +6152,7 @@ private
    s" SELECT * WHERE { <urn:x> <urn:t> ?k . ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?y6 <urn:t> ?c6 OPTIONAL { ?y0 <urn:t> ?z } <urn:x> <urn:na> ?c1 . <urn:x> <urn:na> ?c0 }"
    KEPT-LOOKUP-STORE al PAIR-SQL {: a:str :}
    a s" t1o." STR:COUNT-SUB 3 T=
-   a s" CROSS JOIN LATERAL (SELECT FROM t.al AS t1o WHERE t1o.id = t1.aid AND t3.kind = t1o.a AND t2.kind = t1o.a OFFSET 0) AS t9 WHERE"
+   a s" CROSS JOIN LATERAL (SELECT FROM t.al AS t1o WHERE t1o.id = t9.c1 AND t9.v4 = t1o.a AND t9.v2 = t1o.a OFFSET 0) AS t10 WHERE"
    STR:COUNT-SUB 1 T= ;
 
 \ Which OPTIONALs of one triple read their object from the row the group
@@ -8204,7 +8213,7 @@ private
    s" an OPTIONAL past a level's eighth table reads its spread's parts" T-LABEL
    s" SELECT * WHERE { ?x <urn:p> ?o0 . ?x <urn:p> ?o1 . ?x <urn:p> ?o2 . ?x <urn:p> ?o3 . ?x <urn:p> ?o4 . ?x <urn:p> ?o5 . ?x <urn:p> ?o6 . ?x <urn:p> ?o7 OPTIONAL { ?x <urn:p> ?o8 } }"
    s" " al COLS-STORE al PAIR-SQL
-   s" COALESCE(t.term(t12.v9_0),t.txt_term(t12.v9_1))" STR:COUNT-SUB 1 T= ;
+   s" COALESCE(t.term(t13.v9_0),t.txt_term(t13.v9_1))" STR:COUNT-SUB 1 T= ;
 
 : TEST-NODE-COLS ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
@@ -10708,6 +10717,7 @@ private
    [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
    [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH
+   [: TEST-HEAD-FIRST-FENCE ;] ARENA:WITH
    [: TEST-UNION-NINTH ;] ARENA:WITH [: TEST-KEY-NINTH ;] ARENA:WITH
    [: TEST-ROW-OPTIONAL ;] ARENA:WITH [: TEST-ROW-STEP-LOOKUP ;] ARENA:WITH
    [: TEST-ROW-PATTERN ;] ARENA:WITH
