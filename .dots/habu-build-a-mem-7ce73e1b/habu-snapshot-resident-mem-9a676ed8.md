@@ -1,9 +1,10 @@
 ---
 title: Snapshot resident memory into the profile
-status: open
+status: closed
 priority: 2
 issue-type: task
 created-at: "2026-12-10T20:55:09.512498+01:00"
+closed-at: "2026-12-11T07:19:37.258043+01:00"
 blocks:
   - habu-record-mem-by-950142f9
 ---
