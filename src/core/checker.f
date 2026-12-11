@@ -5158,6 +5158,8 @@ TABLE-BASE RUNC-P   variable RUNC-CAP   variable RUNC-N
       own COPY-OWNER !
       COPY-MODE @ 0= IF t x din dout rin rout REQUOT EXIT THEN
       x din dout rin rout QUOT-COPY {: copy:n :}
+      \ An own term's facts are only what reached it: a copy where its value is taken has none.
+      COPY-MODE @ COPY-ONCE =  x Q>CAP QC-OWN and 0 <> and  pol 0 < and IF 0 copy Q-FACTS! THEN
       x copy COPY-OF+
       COPY-MODE @ COPY-PLACE <> IF x copy pol own COPY-FLOW THEN
       t copy COPY-NAMED EXIT

@@ -389,7 +389,14 @@ public
    \ A pair no keeper judged shows the declared input's own facts.
    s" TYPED-VARIABLE CS-K0 [ -- ] : CS-T2K ( n [ -- renders ] -- ) 2drop ; : CS-R4 ( -- ) CS-K0 [: ;] dup CS-K0 ! CS-T2K ;" 70
       s" error[E-MISMATCH]: `CS-T2K` takes n [ -- renders ]" SUBJECT:REJECTED? TTRUE
-   SUBJECT:ERR$ s\" = expected: n [ -- renders ]\n" STR:CONTAINS? TTRUE ;
+   SUBJECT:ERR$ s\" = expected: n [ -- renders ]\n" STR:CONTAINS? TTRUE
+   s" the help for a cell's quotation reads the same whether its copy was passed on or dropped" T-LABEL
+   s" TYPED-VARIABLE CS-XPP [ [ -- parses ] -- parses ] : CS-RP ( [ [ -- parses ] -- parses ] -- ) drop ; : CS-RR ( [ [ -- renders ] -- renders ] -- ) drop ; : CS-Z7 ( -- ) CS-XPP @ dup CS-RP CS-RR ;" 70
+      s" error[E-MISMATCH]: the type this quotation is passed as hands it a quotation its input type does not allow" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = help: state `renders` in the input `[ -- ]` of the quotation's type, or pass it as a type whose input states no `renders`\n" STR:CONTAINS? TTRUE
+   s" defer CS-RW ( -- renders ) TYPED-VARIABLE CS-XPP [ [ -- parses ] -- parses ] : CS-RR ( [ [ -- renders ] -- renders ] -- ) [: CS-RW ;] swap execute ; : CS-Z8 ( -- ) CS-XPP @ dup drop CS-RR ;" 70
+      s" error[E-MISMATCH]: the type this quotation is passed as hands it a quotation its input type does not allow" SUBJECT:REJECTED? TTRUE
+   SUBJECT:ERR$ s\" = help: state `renders` in the input `[ -- ]` of the quotation's type, or pass it as a type whose input states no `renders`\n" STR:CONTAINS? TTRUE ;
 
 
 : CALLABLE-SOUND ( -- )
