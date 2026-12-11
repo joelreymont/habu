@@ -992,7 +992,9 @@ STRUCTURE chain DERIVE addr
    out s" (" +TEXT plan out branches cols ok +UNION-ALL out s" )" +TEXT ;
 
 \ The solutions of columns bs over from under where, none for no
-\ conditions, as a derived table, and its columns.
+\ conditions, as a derived table, and its columns. Each binding has its own
+\ column, even one reading the column another reads, as two variables bound
+\ to one column of one row do: its callers read each column by its var.
 : DERIVED-TABLE ( ^plan ^rel nullable<clause> ^VEC:vector<binding>
       -- ^rel ^VEC:vector<binding> )
    {: plan from:^ where:nullable<clause> bs:^ :}
