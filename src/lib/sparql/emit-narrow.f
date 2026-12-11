@@ -942,14 +942,13 @@ INSTALL-NARROW
       ENDOF
    ;MATCH ;
 
-\ Whether every live choice of b holds type triple a's subject at part j in
-\ a slot whose `carries` answers a.
-: CARRIES-AT? ( ^plan ^item ^item n -- bool )
-   {: plan a:^ b:^ j:n :}
+\ Whether every live choice of b holds type triple a's subject, whose
+\ VARIABLE-NUMBER is number, at part j in a slot whose `carries` answers a.
+: CARRIES-AT? ( ^plan ^item n ^item n -- bool )
+   {: plan a:^ number:n b:^ j:n :}
    plan TREE {: state :}
    b j PART-CLASS PART-VAR <> if false exit then
-   b j ITEM-PART {: w:n :}
-   state a 0 ITEM-PART w ONE-NAME? 0= if false exit then
+   state a 0 ITEM-PART number b j ITEM-PART SAME-AS? 0= if false exit then
    b ITEM-CHOICES @ {: cs:^ :}
    cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
@@ -1047,7 +1046,8 @@ INSTALL-NARROW
    asks ka kb FOUND-STAYING? if -1 exit then
    items ka VEC:AT items kb VEC:AT {: a:^ b:^ :}
    ka kb =  b JOINED-TRIPLE? 0=  or  b FIRST-LIVE 0<  or if -1 exit then
-   -1 3 0 do plan a b i CARRIES-AT? if drop i leave then loop {: j:n :}
+   plan TREE a 0 ITEM-PART VARIABLE-NUMBER {: number:n :}
+   -1 3 0 do plan a number b i CARRIES-AT? if drop i leave then loop {: j:n :}
    j 0< if -1 exit then
    plan items asks ka kb TYPE-STAYS? if -1 else j then ;
 
