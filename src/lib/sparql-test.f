@@ -6368,6 +6368,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?v WHERE { VALUES ?v { t:1 t:999 } ?v t:25? ?v }"
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}}]}}"
    EXPECT
+   \ So does one a FILTER pins the seed to.
+   s" SELECT * WHERE { VALUES ?z { t:999 } ?v t:25* ?z FILTER(?v = t:999) }"
+   s" {'head':{'vars':['z','v']},'results':{'bindings':[]}}"
+   EXPECT
+   s" SELECT * WHERE { VALUES ?z { t:999 } ?v t:25? ?z FILTER(?v = t:999) }"
+   s" {'head':{'vars':['z','v']},'results':{'bindings':[]}}"
+   EXPECT
    \ A walk from a VALUES' variable keeps the VALUES' table, though a
    \ triple reads the variable at one slot.
    s" SELECT ?y WHERE { VALUES ?s { t:3 } ?s t:30 12 . ?s t:25* ?y }"
