@@ -1263,7 +1263,13 @@ public
    s" callback-entry" [: CALLBACK-ENTRY-BODY ;] PRIM
    CB-THUNK-HELPER, ;
 
+\ The SIGALRM entry and its restorer, which HELPERS, emits through this seam's
+\ boot.f, are records of their own; the restorer keeps no frame.
 : PROFILER, ( -- )
+   s" (SAMPLE-ENTRY)" SAMPLE-ENTRY-LBL LABEL>N SAMPLE-RESTORER-LBL LABEL>N
+      ENGINE-PRIMS:HELPER-REGISTER
+   s" (SAMPLE-RESTORER)" SAMPLE-RESTORER-LBL LABEL>N SAMPLE-END-LBL LABEL>N
+      ENGINE-PRIMS:HELPER-REGISTER
    s" sample-signal" [:
       PROF-ABI:SIGALRM PROF-ABI:LINUX-SA-PROF-FLAGS SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL
       X64BOOT:SIGACTION, ;] FPRIM

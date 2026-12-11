@@ -32,6 +32,7 @@ require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/stack-abi.f
 require src/habu/crash-x64.f
+require src/habu/primitive-registry.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/os/windows-x86-64/sys.f
@@ -217,8 +218,11 @@ variable COMMIT-BAD
 
 \ The vectored handler: a fault inside DATA commits its page and resumes, or dies
 \ if the commit fails; any other goes to crash.f's rows with rcx unchanged.
+\ Each entry below is a record of its own, the crash handler's printer and the
+\ die lines too.
 : FAULT-STUBS, ( label label label label -- ) {: crash:label rest:label stub:label last:label :}
    LBL LBL LBL {: failed:label dump:label end:label :}
+   LBL {: stop:label :}
    DATA-FAULT @ >LABEL LBL,
    RAX RCX MEM-AT ASM-SINK ENC-MOV-RM                  \ the EXCEPTION_RECORD
    8 >R32 RAX MEM-AT ASM-SINK ENC-MOV32-RM             \ its code
@@ -272,7 +276,18 @@ variable COMMIT-BAD
    ARGS-BAD$ EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
    IMAGE-BAD @ >LABEL LBL,
    IMAGE-BAD$ EXIT-STATUS:SYSTEM X64CRASH:DIE-LINE,
-   stub last SIGNAL-STUB, ;
+   stub last SIGNAL-STUB,
+   stop LBL,
+   s" (DATA-FAULT)" DATA-FAULT @ crash LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (CRASH-HANDLER)" crash LABEL>N HEX-AT @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (CRASH-HEX)" HEX-AT @ CRASH-FILTER @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (CRASH-FILTER)" CRASH-FILTER @ FRAME-HANDLER @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (FRAME-HANDLER)" FRAME-HANDLER @ rest LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DATA-FAULT-FAILED)" failed LABEL>N COMMIT-BAD @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (COMMIT-BAD)" COMMIT-BAD @ ARGS-BAD @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (ARGS-BAD)" ARGS-BAD @ IMAGE-BAD @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (IMAGE-BAD)" IMAGE-BAD @ stub LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (SIGNAL-STUB)" stub LABEL>N stop LABEL>N ENGINE-PRIMS:HELPER-REGISTER ;
 
 \ TEXT-SIZE-CELL = .text's VirtualSize at the fixed image base. Clobbers rax.
 : TEXT-SIZE, ( -- )

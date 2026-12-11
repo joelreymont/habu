@@ -12,6 +12,7 @@ require src/habu/layout.f
 require src/habu/stack-abi.f
 require src/habu/fault-record.f
 require src/habu/crash-x64.f
+require src/habu/primitive-registry.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/os/linux-x86-64/sys.f
@@ -391,10 +392,13 @@ private
    RAX RBX UC-RIP MEM-OFF ASM-SINK ENC-MOV-MR
    done X64CODE:LBL, ;
 
-\ Bind the handler at the first label; the second is the crash handler's.
+\ Bind the handler at the first label; the second is the crash handler's. A C
+\ entry, it opens no frame record.
 : BP-HANDLER, ( label label -- ) {: at:label crash:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: resume:label head:label lr:label stack:label watch:label :}
+   X64CODE:LBL {: end:label :}
+   s" (BP-HANDLER)" at LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    at X64CODE:LBL,
    RAX RDX UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  RAX ASM-SINK ENC-DEC
    R8 TEXT-BASE,  R8 R8 REGION-FROM-TEXT MEM-OFF ASM-SINK ENC-LEA
@@ -411,6 +415,7 @@ private
    resume X64CODE:LBL,
    BP-RESUME,
    X64CODE:RET,
+   end X64CODE:LBL,
    head BP-HEAD$ X64CODE:DATA-AFTER  lr BP-LR$ X64CODE:DATA-AFTER
    stack BP-STACK$ X64CODE:DATA-AFTER  watch BP-WATCH$ X64CODE:DATA-AFTER
    X64CODE:DATA-AFTER, ;
@@ -434,10 +439,18 @@ private
 
 \ Bind the crash handler at crash, its restorer at rest and the signal stub at
 \ stub, laid out together and ending at last, so GUARDS, tells them by one band.
+\ Each is a record of its own, the crash handler's printer too; of them only
+\ the printer, which is called, opens a frame record.
 : FAULT-STUBS, ( label label label label -- ) {: crash:label rest:label stub:label last:label :}
+   X64CODE:LBL {: end:label :}
    crash rest last CRASH-HANDLER,
    rest RESTORER,
-   stub last SIGNAL-STUB, ;
+   stub last SIGNAL-STUB,
+   end X64CODE:LBL,
+   s" (CRASH-HANDLER)" crash LABEL>N HEX-AT @ ENGINE-PRIMS:HELPER-REGISTER
+   s" (CRASH-HEX)" HEX-AT @ rest LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (CRASH-RESTORER)" rest LABEL>N stub LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (SIGNAL-STUB)" stub LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER ;
 
 public
 

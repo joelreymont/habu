@@ -173,8 +173,8 @@ variable LEXITHOOK
 \ terminal. An image without MAIN can run APP-ENTRY directly. A word that
 \ returns exits successfully, while an image with neither entry is broken.
 \ The frame record chain starts at the entry's call, at rbp 0, whatever the
-\ loader left in rbp.
-: ENTRY, ( -- )
+\ loader left in rbp. The label ends the code, before its text.
+: ENTRY, ( label -- ) {: end:label :}
    X64CODE:LBL X64CODE:LBL {: go:label none:label :}
    RAX RBASE-REG ENGINE-MAIN:XT-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE go JCC,
@@ -186,7 +186,7 @@ variable LEXITHOOK
    RDI ZERO-REG,  LEXITHOOK @ >LABEL CALL,
    OS-EXIT,
    none S\" hb: no entry\n" EXIT-STATUS:DISPATCH-UNSET FAIL,
-   X64CODE:DATA-AFTER, ;
+   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 ;using
 ;using

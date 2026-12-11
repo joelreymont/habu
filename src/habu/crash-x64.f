@@ -12,6 +12,7 @@ require src/core/exit-status.f
 require src/habu/layout.f
 require src/habu/wl.f
 require src/habu/fault-record.f
+require src/habu/primitive-registry.f
 require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/arch/x86-64/rt.f
@@ -316,9 +317,16 @@ public
 : LABELS ( -- )
    LBL PUT-CELL !  LBL OWNER-CELL !  LBL DEC-CELL !  LBL DIE-CELL ! ;
 
-\ Emits the routines, the die line's included, where no control falls in.
+\ Emits the routines, the die line's included, where no control falls in:
+\ each a record of its own, named after its crash.f twin's label.
 : EMIT-FAULT-RECORD ( -- )
-   EMIT-FAULT-PUT  EMIT-FAULT-OWNER  EMIT-FAULT-DEC  EMIT-DIE-LINE ;
+   LBL {: end:label :}
+   s" (FAULT-PUT)" PUT-LBL LABEL>N OWNER-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (FAULT-OWNER)" OWNER-LBL LABEL>N DEC-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (FAULT-DEC)" DEC-LBL LABEL>N DIE-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DIE-LINE)" DIE-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   EMIT-FAULT-PUT  EMIT-FAULT-OWNER  EMIT-FAULT-DEC  EMIT-DIE-LINE
+   end LBL, ;
 
 ;using   \ FIXED-LAYOUT
 ;using

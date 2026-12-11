@@ -100,6 +100,7 @@ variable SCOPE-SEED-END-CELL
 variable SCOPE-KIND-CELL
 variable SAMPLE-ENTRY-CELL
 variable SAMPLE-RESTORER-CELL
+variable SAMPLE-END-CELL
 variable REWIND-CP-CELL
 variable REWIND-NDICT-CELL
 : DPBAD-LBL ( -- label ) DPBAD-CELL @ >LABEL ;
@@ -109,6 +110,7 @@ variable REWIND-NDICT-CELL
 : SCOPE-KIND-LBL ( -- label ) SCOPE-KIND-CELL @ >LABEL ;
 : SAMPLE-ENTRY-LBL ( -- label ) SAMPLE-ENTRY-CELL @ >LABEL ;
 : SAMPLE-RESTORER-LBL ( -- label ) SAMPLE-RESTORER-CELL @ >LABEL ;
+: SAMPLE-END-LBL ( -- label ) SAMPLE-END-CELL @ >LABEL ;
 : REWIND-CP-LBL ( -- label ) REWIND-CP-CELL @ >LABEL ;
 : REWIND-NDICT-LBL ( -- label ) REWIND-NDICT-CELL @ >LABEL ;
 : EXIT-HOOK-LBL ( -- label ) X64BOOT:LEXITHOOK @ >LABEL ;
@@ -499,10 +501,12 @@ variable HEAD-ROW-CELL
 
 \ The scan: the last matching row, kept at [rsp] while rcx walks the records.
 \ The probe branches to FIND-SCAN-LBL inside its frame record; the retry calls
-\ `entry`, which opens one.
-: SCAN, ( -- )
+\ `entry`, which opens one. FIND-SCAN-LBL lies in the record (SCAN) `entry`
+\ starts, never at a record's start.
+: SCAN, ( label -- ) {: entry:label :}
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: row:label skip:label done:label :}
-   X64CODE:LBL {: entry:label :}
+   X64CODE:LBL {: end:label :}
+   s" (SCAN)" entry LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    entry X64CODE:LBL,  RECORD-OPEN,
    FIND-SCAN-LBL X64CODE:LBL,
    RAX ZERO-REG,  RAX ASM-SINK ENC-PUSH
@@ -519,22 +523,28 @@ variable HEAD-ROW-CELL
    row JMP,
    done X64CODE:LBL,
    RAX ASM-SINK ENC-POP
-   entry RETRY, ;
+   entry RETRY,
+   end X64CODE:LBL, ;
 
 \ WLFIND:LENTRY's twin, by its rules: in rdi = name, rsi = length, rdx = wid;
 \ out rax = the record, code cell first, or 0. FIND-PAIR-LBL is
 \ WLFIND:LPAIR's twin: the name `first:second` without composing it, r8 =
 \ first, r9 = its length (not 0), rdi/rsi = second. Both keep rdi, rsi, rdx
 \ and r8, and clobber rcx, r10 and r11; FIND-LBL zeroes r9, the pair keeps it.
-\ The probe and the scan push, inside the frame record the pair opens.
+\ Each opens its frame record first; FIND-LBL then joins the pair's search.
+\ The probe and the scan push, inside that record.
 : FIND-HELPER, ( -- )
-   FIND-LBL X64CODE:LBL,
-   R9 ZERO-REG,
+   X64CODE:LBL X64CODE:LBL {: search:label scan:label :}
+   s" (FIND)" FIND-LBL LABEL>N FIND-PAIR-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (FIND-PAIR)" FIND-PAIR-LBL LABEL>N scan LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   FIND-LBL X64CODE:LBL,  RECORD-OPEN,
+   R9 ZERO-REG,  search JMP,
    FIND-PAIR-LBL X64CODE:LBL,  RECORD-OPEN,
+   search X64CODE:LBL,
    RDX WL:RETIRED >IMM8 ASM-SINK ENC-CMP-RI8  C-E FIND-SCAN-LBL JCC,
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E FIND-SCAN-LBL JCC,
-   HASH-PROBE,  SCAN, ;
+   HASH-PROBE,  scan SCAN, ;
 
 \ LHEADREC's twin ( rdi = head, rsi = its length ): rax = the namespace row
 \ the head names, or 0. Inside package A, or a part of it, that is A's part
@@ -542,6 +552,8 @@ variable HEAD-ROW-CELL
 \ rcx, rdx and r8-r11. Its frame record closes before the tail jump.
 : HEAD-ROW-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: top:label bare:label done:label :}
+   X64CODE:LBL {: end:label :}
+   s" (HEAD-ROW)" HEAD-ROW-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    HEAD-ROW-LBL X64CODE:LBL,  RECORD-OPEN,
    RDX BOOT:NAMESPACE-WL-CELL CELL@,
    RAX DATA-REG ENCLOSING:REC MEM-OFF ASM-SINK ENC-MOV-RM
@@ -556,7 +568,8 @@ variable HEAD-ROW-CELL
    bare X64CODE:LBL,  RECORD-CLOSE,
    FIND-LBL JMP,                                       \ its ret is this one's
    done X64CODE:LBL,
-   RECORD-CLOSE,  RET, ;
+   RECORD-CLOSE,  RET,
+   end X64CODE:LBL, ;
 
 \ r8 = the first slot of record rdi's chain, r9 = the most slots a walk of it
 \ visits. It keeps rdi and clobbers rax rcx rdx rsi r10 r11.
@@ -611,7 +624,8 @@ variable HEAD-ROW-CELL
 \ HIDX-EMIT:LREBUILD's twin: zero the table and HIDX:CLAIMS, then index the live
 \ records [0, r14). With no table it returns at once. NDICT <= DICT-CAP <
 \ HIDX:LOAD-MAX, so the rebuilt table stays under the bound. Like ADD-LBL and
-\ REKEY-LBL it opens a frame record, which FULL-LBL closes.
+\ REKEY-LBL it opens a frame record, in which FULL-LBL dies; its record
+\ (REBUILD) holds FULL-LBL's code.
 : REBUILD-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: zero:label fill:label done:label :}
    REBUILD-LBL X64CODE:LBL,  RECORD-OPEN,
@@ -636,7 +650,9 @@ variable HEAD-ROW-CELL
 \ ADD-LBL indexes the record just published, r14 - 1; REKEY-LBL indexes record
 \ rdi after a store to its wid cell.
 : ADD-HELPER, ( -- )
-   X64CODE:LBL X64CODE:LBL {: insert:label done:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: insert:label done:label end:label :}
+   s" (ADD)" ADD-LBL LABEL>N REKEY-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (REKEY)" REKEY-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    ADD-LBL X64CODE:LBL,  RECORD-OPEN,
    RDI NDICT-REG -1 MEM-OFF ASM-SINK ENC-LEA
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
@@ -652,13 +668,15 @@ variable HEAD-ROW-CELL
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E done JCC,
    done HELD,
-   insert JMP, ;
+   insert JMP,
+   end X64CODE:LBL, ;
 
 \ LHIDXBUILD's twin: map the table once, HIDX-BYTES of fresh zero pages with no
 \ claims, then rebuild it; a table already mapped is refilled in place. The
 \ mapping runs inside a frame record, since Windows maps by a call.
 : BUILD-HELPER, ( -- )
-   X64CODE:LBL X64CODE:LBL {: have:label fail:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: have:label fail:label end:label :}
+   s" (BUILD)" BUILD-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    BUILD-LBL X64CODE:LBL,  RECORD-OPEN,
    RAX DATA-REG HIDXP-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE have JCC,
@@ -670,16 +688,17 @@ variable HEAD-ROW-CELL
    REBUILD-LBL JMP,                                    \ its ret is this one's
    fail X64CODE:LBL,  RECORD-CLOSE,
    s" hb: mapping the dictionary index failed; raise the address-space limit (ulimit -v) above its size in bytes:"
-   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,  X64CODE:DATA-AFTER, ;
+   EXIT-STATUS:SYSTEM RSI X64CRASH:DIE-LINE-VALUE,
+   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 \ HIDX-EMIT:LFULL's twin: the index cannot be kept, which is loud, never a quiet
-\ fall back to the scan. An insert reaches it inside the frame record of
-\ ADD-LBL, REKEY-LBL or REBUILD-LBL, which it closes: the die line's lr is
-\ their return address.
+\ fall back to the scan. An insert reaches it by a jump inside the frame
+\ record of ADD-LBL, REKEY-LBL or REBUILD-LBL, which stays open to the exit:
+\ the die line's lr is their return address, [rbp+8], pushed for it.
 : FULL-HELPER, ( -- )
-   FULL-LBL X64CODE:LBL,  RECORD-CLOSE,
-   s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE,
-   X64CODE:DATA-AFTER, ;
+   FULL-LBL X64CODE:LBL,
+   RAX RBP CELL MEM-OFF ASM-SINK ENC-MOV-RM  RAX ASM-SINK ENC-PUSH
+   s" E-DICT-INDEX habu: dictionary index exhausted" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE, ;
 
 : INDEX-HELPERS, ( -- )
    X64CODE:LBL FIND-CELL !  X64CODE:LBL FIND-PAIR-CELL !
@@ -687,7 +706,11 @@ variable HEAD-ROW-CELL
    X64CODE:LBL BUILD-CELL !  X64CODE:LBL ADD-CELL !  X64CODE:LBL REBUILD-CELL !
    X64CODE:LBL REKEY-CELL !
    X64CODE:LBL FULL-CELL !  X64CODE:LBL HEAD-ROW-CELL !
-   FIND-HELPER,  HEAD-ROW-HELPER,  BUILD-HELPER,  ADD-HELPER,  REBUILD-HELPER,  FULL-HELPER, ;
+   FIND-HELPER,  HEAD-ROW-HELPER,  BUILD-HELPER,  ADD-HELPER,
+   X64CODE:LBL {: end:label :}
+   s" (REBUILD)" REBUILD-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   REBUILD-HELPER,  FULL-HELPER,
+   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
 
 public
 
@@ -1000,10 +1023,14 @@ private
 
 \ The default UNCGH hook consumes the code and returns. Ordinary exit codes
 \ are quiet; a wider code is printed intact before UNCAUGHT, maps its status.
+\ Its writes move rsp, inside the frame record it opens at entry.
 : UNCAUGHT-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: done:label number:label head:label minus:label nl:label :}
-   X64CODE:LBL dup LABEL>N UNCAUGHT-ENTRY ! X64CODE:LBL,
+   X64CODE:LBL {: end:label :}
+   X64CODE:LBL LABEL>N UNCAUGHT-ENTRY !
+   s" (UNCAUGHT)" UNCAUGHT-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   UNCAUGHT-LBL X64CODE:LBL,  RECORD-OPEN,
    X64ASM:RAX POP,
    X64ASM:RCX X64ASM:RAX -1 X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
    X64ASM:RCX 254 X64ASM:>IMM32 X64CODE:ASM-SINK X64ASM:ENC-CMP-RI32  X64ASM:C-BE done X64CODE:JCC,
@@ -1015,7 +1042,8 @@ private
    number X64CODE:LBL,
    RAX R8 ASM-SINK ENC-MOV-RR  DIAG-U,
    nl 1 STDERR-WRITE,
-   done X64CODE:LBL,  X64CODE:RET,
+   done X64CODE:LBL,  RECORD-CLOSE,  X64CODE:RET,
+   end X64CODE:LBL,
    head s" hb: uncaught throw code " X64CODE:DATA-AFTER
    minus s" -" X64CODE:DATA-AFTER  nl s\" \n" X64CODE:DATA-AFTER
    X64CODE:DATA-AFTER, ;
@@ -1090,12 +1118,17 @@ private
 : CAUGHT-HELD, ( n -- )  CATCH-RUN, X64CODE:LBL, ;
 
 \ The record writers reject before their first store. Literal codes let a
-\ host without src/lib/error.f's words build these entries.
+\ host without src/lib/error.f's words build these entries. A row reaches each
+\ by a jump and it opens no frame record: it throws in the row's.
 : DPBAD-HELPER, ( -- )
+   X64CODE:LBL {: end:label :}
+   s" (OVERLAY-DIE)" OVERLAY-DIE-LBL LABEL>N DPBAD-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (DPBAD)" DPBAD-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    OVERLAY-DIE-LBL X64CODE:LBL,
    RAX -9852 IMM64,  THROW,                      \ E-OVERLAY-OPEN
    DPBAD-LBL X64CODE:LBL,
-   RAX -9850 IMM64,  THROW, ;                    \ E-DATA-SPACE
+   RAX -9850 IMM64,  THROW,                      \ E-DATA-SPACE
+   end X64CODE:LBL, ;
 
 \ Write the span rsi, rdx to fd 1: the twin of habu2.f TERMINAL-OUT,.
 \ OS-WRITE, keeps rdi, rsi and rdx.
@@ -1196,7 +1229,9 @@ private
 \ At REWIND-CP-LBL rdi is the new CP; at REWIND-NDICT-LBL rax is the new ndict.
 \ Both keep rax rcx rdx rsi rdi and r8-r11; a zero REWIND-CELL calls nothing.
 : REWIND-HELPER, ( -- )
-   X64CODE:LBL X64CODE:LBL {: tail:label none:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: tail:label none:label end:label :}
+   s" (REWIND-CP)" REWIND-CP-LBL LABEL>N REWIND-NDICT-LBL LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (REWIND-NDICT)" REWIND-NDICT-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    REWIND-CP-LBL X64CODE:LBL,
    REWIND-OPEN,
    RSI RDI ASM-SINK ENC-MOV-RR  RDI NDICT-REG ASM-SINK ENC-MOV-RR
@@ -1213,19 +1248,24 @@ private
    R9 ASM-SINK ENC-POP  R8 ASM-SINK ENC-POP
    RDI ASM-SINK ENC-POP  RSI ASM-SINK ENC-POP
    RDX ASM-SINK ENC-POP  RCX ASM-SINK ENC-POP  RAX ASM-SINK ENC-POP
-   ASM-SINK ENC-LEAVE  RET, ;
+   ASM-SINK ENC-LEAVE  RET,
+   end X64CODE:LBL, ;
 
-\ Make helper labels before the sections that branch to them.
+\ Make helper labels before the sections that branch to them. Each helper is
+\ an INT record of its own, named after its entry label; the seam's rows
+\ register the sample entry's, which ends at SAMPLE-END-LBL.
 : HELPERS, ( -- )
    X64CODE:LBL DPBAD-CELL !  X64CODE:LBL LGENIOOUT !
    X64CODE:LBL OVERLAY-DIE-CELL !
    X64CODE:LBL X64BOOT:LEXITHOOK !
    X64CODE:LBL SAMPLE-ENTRY-CELL !  X64CODE:LBL SAMPLE-RESTORER-CELL !
+   X64CODE:LBL SAMPLE-END-CELL !
    X64CODE:LBL REWIND-CP-CELL !  X64CODE:LBL REWIND-NDICT-CELL !
    INDEX-HELPERS,
    DPBAD-HELPER,  GENIO-HELPER,  EXIT-HOOK-HELPER,
    REWIND-HELPER,
-   SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL X64BOOT:SAMPLE-ENTRY, ;
+   SAMPLE-ENTRY-LBL SAMPLE-RESTORER-LBL X64BOOT:SAMPLE-ENTRY,
+   SAMPLE-END-LBL X64CODE:LBL, ;
 
 \ Begins the selected code's new throw and moves to it each stamp that is RDX,
 \ the count when that code landed. RAX keeps the code; writes RCX and R8.
@@ -1845,6 +1885,21 @@ STACK-ABI:CATCH-BYTES CELL + CELL + constant CLOSED-ARM-OFF
    RECORD-OPEN,  ROW$ TASK-GUARD,  RECORD-CLOSE,
    CELL-JUMP, ;
 
+\ An access below the data stack faults before touching a cell. Empty the
+\ stack before throwing; a catch restores its own cursor. The fault entry,
+\ the twin of habu1.f EMIT-FAULT-REC: the crash handler resumes a faulting
+\ thread there with the code in rax. Neither opens a frame record: each
+\ throws in the frame of the code a jump or the fault left.
+: THROW-ENTRIES, ( -- )
+   X64BOOT:LFAULTREC @ >LABEL X64CODE:LBL {: fault:label end:label :}
+   s" (FLOORREC)" FLOORREC-LBL LABEL>N fault LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   s" (LFAULTREC)" fault LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   FLOORREC-LBL X64CODE:LBL,
+   DSP DATA-REG STACK-ABI:BASE-CELL MOV-LOAD,
+   RAX -9851 IMM64,  THROW,                      \ E-UNDERFLOW
+   fault X64CODE:LBL,  THROW,
+   end X64CODE:LBL, ;
+
 public
 
 : CONTROL, ( -- )
@@ -1853,14 +1908,7 @@ public
    else
       X64CODE:LBL FLOORREC-ENTRY !
    then
-   \ An access below the data stack faults before touching a cell. Empty the
-   \ stack before throwing; a catch restores its own cursor.
-   FLOORREC-LBL X64CODE:LBL,
-   DSP DATA-REG STACK-ABI:BASE-CELL MOV-LOAD,
-   RAX -9851 IMM64,  THROW,                      \ E-UNDERFLOW
-   \ The fault entry, the twin of habu1.f EMIT-FAULT-REC: the crash handler
-   \ resumes a faulting thread here with the code in rax.
-   X64BOOT:LFAULTREC @ >LABEL X64CODE:LBL,  THROW,
+   THROW-ENTRIES,
    s" execute" [: RAX POP,  0 INVOKE, ;] FPRIM
    s" execute-floor" [: EXECUTE-FLOOR, ;] FPRIM
    s" 2>r" [: 2>R, ;] PRIM
@@ -3732,6 +3780,14 @@ $3A constant NAME-COLON                \ a qualified name's separator
 variable REPLAY-TRAP-CELL
 : REPLAY-TRAP-LBL ( -- label ) REPLAY-TRAP-CELL @ >LABEL ;
 
+\ An executed replay record calls the trap, whose die line prints [rsp].
+: REPLAY-TRAP-HELPER, ( -- )
+   X64CODE:LBL {: end:label :}
+   s" (REPLAY-TRAP)" REPLAY-TRAP-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   REPLAY-TRAP-LBL X64CODE:LBL,
+   s" E-REPLAY-RECORD habu: replay record executed" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE,
+   end X64CODE:LBL,  X64CODE:DATA-AFTER, ;
+
 : REPLAY-REQUIRED, ( -- )
    RAX REPLAY-SCOPE:LATCH CELL@,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC, ;
@@ -3911,7 +3967,8 @@ variable GROW-CELL
 : GROW-HELPER, ( -- )
    X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
    {: size:label sized:label kept:label fresh:label :}
-   X64CODE:LBL {: fail:label :}
+   X64CODE:LBL X64CODE:LBL {: fail:label end:label :}
+   s" (GROW)" GROW-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    GROW-LBL X64CODE:LBL,  RECORD-OPEN,
    RAX ASM-SINK ENC-PUSH  RCX ASM-SINK ENC-PUSH
    RDX ASM-SINK ENC-PUSH  RSI ASM-SINK ENC-PUSH
@@ -3954,7 +4011,8 @@ variable GROW-CELL
    RCX ASM-SINK ENC-POP  RAX ASM-SINK ENC-POP
    RECORD-CLOSE,  RET,
    fail X64CODE:LBL,
-   RAX -9853 IMM64,  THROW, ;                    \ E-BODY-TEXT
+   RAX -9853 IMM64,  THROW,                      \ E-BODY-TEXT
+   end X64CODE:LBL, ;
 
 \ body-capture ( ^u8 n -- ): habu2.f BODY-APPEND's twin, with BODY-ROW,.
 \ BODYLEN past the capacity and a length that wraps exit SEAL-VIOLATION; with
@@ -4247,10 +4305,7 @@ public
 \ GROW-LBL, which body-capture calls, comes first.
 : DEFINITION, ( -- )
    X64CODE:LBL GROW-CELL !  GROW-HELPER,
-   X64CODE:LBL REPLAY-TRAP-CELL !
-   REPLAY-TRAP-LBL X64CODE:LBL,
-   s" E-REPLAY-RECORD habu: replay record executed" EXIT-STATUS:INTERNAL X64CRASH:DIE-LINE,
-   X64CODE:DATA-AFTER,
+   X64CODE:LBL REPLAY-TRAP-CELL !  REPLAY-TRAP-HELPER,
    s" namespace-record" [: NAMESPACE-RECORD-BODY ;] FPRIM
    s" namespace-private" [: NAMESPACE-PRIVATE-BODY ;] FPRIM
    s" alias-record" [: ALIAS-RECORD-BODY ;] FPRIM
@@ -4589,7 +4644,10 @@ public
 
 \ The linker fills the immediate of each ten-byte movabs after placement.
 \ These are plain bytes, not assembler references that FIXUPS! could replace.
+\ One leaf, no frame: rax against each site, the match's kind in rax, else 0.
 : SCOPE-OBJECT, ( -- )
+   X64CODE:LBL {: end:label :}
+   s" (SCOPE-KIND)" SCOPE-KIND-LBL LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    SCOPE-KIND-LBL X64CODE:LBL,
    9 2 ?do
       X64CODE:LBL {: next:label :}
@@ -4600,7 +4658,8 @@ public
       RAX i IMM32,  RET,
       next X64CODE:LBL,
    loop
-   RAX ZERO-REG,  RET, ;
+   RAX ZERO-REG,  RET,
+   end X64CODE:LBL, ;
 
 ;using   \ FIXED-LAYOUT
 ;using

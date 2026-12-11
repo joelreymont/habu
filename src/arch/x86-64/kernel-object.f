@@ -76,9 +76,18 @@ DYNAMIC-BUFFER NAME-OFF n
    X64KERNEL:KERNEL,
    X64KERNEL:SCOPE-OBJECT,
    engine if X64KERNEL:PRIMS-COMPLETE then
+   \ The start path the boot jumps to: an engine's runtime start (GO), then
+   \ ENTRY,'s record, which a program keeps as long as the engine's. Neither
+   \ opens a frame record; ENTRY, starts the chain at 0.
+   X64CODE:LBL X64CODE:LBL {: entry:label started:label :}
+   engine if
+      s" (GO)" GO-L LABEL@ LABEL>N entry LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   then
+   s" (ENTRY)" entry LABEL>N started LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    GO-L LABEL@ X64CODE:LBL,
    engine if X64KERNEL:START-RUNTIME, X64KERNEL:HIDX-BUILD, then
-   X64BOOT:ENTRY,
+   entry X64CODE:LBL,
+   started X64BOOT:ENTRY,
    crash rest STUB-L LABEL@ trap engine X64BOOT:HANDLERS,
    X64CODE:?DATA-LAID
    X64CODE:PLACE-BRANCHES

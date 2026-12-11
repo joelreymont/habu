@@ -9,6 +9,7 @@ require src/habu/boot-cells.f
 require src/habu/wl.f
 require src/habu/stack-abi.f
 require src/habu/address-cells.f
+require src/habu/primitive-registry.f
 require src/os/fixed-layout.f
 require src/habu/boot-x64.f
 HB-TARGET-LINUX? [if]
@@ -78,6 +79,13 @@ using X64CODE
    FRAME-STACKS,
    crash rest INSTALL-CRASH, ;
 
+\ Places the label where a boot failure's die line starts, a record of its own
+\ up to the end label the caller places: the boot jumps there and it opens no
+\ frame record.
+: BAD-LINE, ( str label label -- ) {: name:str start:label end:label :}
+   name start LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
+   start X64CODE:LBL, ;
+
 \ The fault record and the boot's failure lines, then the seam's fault stubs,
 \ after the routines Habu code calls.
 : STUBS, ( label label label bool -- )
@@ -86,17 +94,26 @@ using X64CODE
    \ the order they are made.
    X64CODE:LBL {: last:label :}
    X64CRASH:EMIT-FAULT-RECORD
-   STACK-BAD @ >LABEL X64CODE:LBL,
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL X64CODE:LBL
+   {: stack-end:label occ-end:label data-end:label region-end:label :}
+   s" (STACK-BAD)" STACK-BAD @ >LABEL stack-end BAD-LINE,
    STACK-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   stack-end X64CODE:LBL,
    engine if
-      OCC-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI DEF-OCC:STATE-BYTES IMM64,
+      s" (OCC-BAD)" OCC-BAD @ >LABEL occ-end BAD-LINE,
+      X64ASM:RSI DEF-OCC:STATE-BYTES IMM64,
       OCC-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+      occ-end X64CODE:LBL,
    then
-   DATA-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI FIXED-LAYOUT:DATA-SIZE IMM64,
+   s" (DATA-BAD)" DATA-BAD @ >LABEL data-end BAD-LINE,
+   X64ASM:RSI FIXED-LAYOUT:DATA-SIZE IMM64,
    DATA-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+   data-end X64CODE:LBL,
    engine if
-      REGION-BAD @ >LABEL X64CODE:LBL,  X64ASM:RSI REGION IMM64,
+      s" (REGION-BAD)" REGION-BAD @ >LABEL region-end BAD-LINE,
+      X64ASM:RSI REGION IMM64,
       REGION-BAD$ EXIT-STATUS:SYSTEM X64ASM:RSI X64CRASH:DIE-LINE-VALUE,
+      region-end X64CODE:LBL,
    then
    crash rest stub last FAULT-STUBS,
    X64CODE:DATA-AFTER, ;
