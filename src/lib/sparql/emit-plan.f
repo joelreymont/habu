@@ -1066,6 +1066,8 @@ STRUCTURE plan DERIVE addr
    FIELD data-sets ^VEC:vector<^data-set>
    FIELD eq-lists ^VEC:vector<n>
    FIELD optional n  \ the OPTIONAL's group being compiled, else 0
+   \ The relation an OPTIONAL's trail folds into, none outside that fold.
+   FIELD unfolding nullable<relation>
    \ The node whose compile runs.
    FIELD node n
    \ The OPTIONALs set aside to join after the slice, in fold order but for

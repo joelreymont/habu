@@ -222,7 +222,8 @@ private
 : NEXT-ALIAS ( ^plan -- str ) dup 1 TAKE-ALIASES ALIAS-AT ;
 
 \ The next alias, uncounted by MOST, of a FROM item's values or of a CTE, a
-\ level's fence or a fenced item, whose readers, items or fence count their own.
+\ level's fence or a fenced item, whose readers, items or fence count their
+\ own, or of a fence's empty row: a fence lowers the planner's memory.
 : NAMING-ALIAS ( ^plan -- str )
    {: plan :} 1 plan PLAN-SERIAL +! plan plan PLAN-SERIAL @ ALIAS-AT ;
 

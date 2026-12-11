@@ -5643,20 +5643,48 @@ private
    c s" OFFSET 0) AS t18 CROSS JOIN LATERAL (SELECT t19.o AS v17 FROM t.f AS t19 WHERE t19.p = t.id($17) AND t1.s = t19.s AND t19.o IS NOT NULL OFFSET 0) AS t20 WHERE"
    STR:COUNT-SUB 1 T= ;
 
+\ `?x <urn:p0> ?o0`, then an OPTIONAL `?x <urn:pK> ?oK` for K from 1 to n.
+: OPTIONALS-QUERY ( n ^ALLOC:allocator -- str ) {: n:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE { ?x <urn:p0> ?o0" q VEC:APPEND
+   n 1+ 1 ?do
+      s"  OPTIONAL { ?x <urn:p" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s" > ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND  s"  }" q VEC:APPEND
+   loop  s"  }" q VEC:APPEND  q VEC:BYTES ;
+
+\ A level's first seven OPTIONALs join it; the rest join fences of four,
+\ each an empty row they LEFT JOIN, one after another.
+: TEST-OPTIONAL-FENCES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a level's first seven OPTIONALs start no fence" T-LABEL
+   7 al OPTIONALS-QUERY STAR-STORE al PAIR-SQL {: a:str :}
+   a s" LATERAL" STR:COUNT-SUB 0 T=
+   s" OPTIONALs past a level's eighth table join fences of 4 and 2" T-LABEL
+   13 al OPTIONALS-QUERY STAR-STORE al PAIR-SQL {: b:str :}
+   b s" LATERAL" STR:COUNT-SUB 2 T=
+   b s" t16.v12 AS v12, t18.v13 AS v13, t18.v14 AS v14 FROM t.f AS t14 LEFT JOIN"
+   STR:COUNT-SUB 1 T=
+   b s" t7.o IS NOT NULL CROSS JOIN LATERAL (SELECT t8.o AS v9, t9.o AS v10, t10.o AS v11, t11.o AS v12 FROM (SELECT) AS t15 LEFT JOIN t.f AS t8 ON t14.s = t8.s"
+   STR:COUNT-SUB 1 T=
+   b s" OFFSET 0) AS t16 CROSS JOIN LATERAL (SELECT t12.o AS v13, t13.o AS v14 FROM (SELECT) AS t17 LEFT JOIN t.f AS t12 ON t14.s = t12.s"
+   STR:COUNT-SUB 1 T= ;
+
 \ t.f by unique subject, urn:a's o the label of t.ol's row by oid; k.n by
 \ unique id, urn:t's o its kind and urn:na's its a.
 : FENCE-ROW-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"name\": {\"in\": \"k.name\", \"out\": \"k.name_term\", \"holds\": \"uri\"}}, \"keys\": {\"k\": \"bigint[]\"}, \"sources\": [{\"from\": \"t.f\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:a\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"key\": {\"col\": \"oid\", \"set\": \"k\", \"lookup\": {\"from\": \"t.ol\", \"on\": \"id\"}}}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:t\"}}, \"o\": {\"col\": \"kind\", \"shape\": \"name\"}}, {\"from\": \"k.n\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:na\"}}, \"o\": {\"col\": \"a\", \"shape\": \"name\"}}]}" ;
 
 \ An item that brings no table joins r past WIDEST-WINDOW: six subjects,
-\ ?x's row and its join make eight, the OPTIONAL's row and join ten, and ?x's
-\ urn:a, read from the kept row and its join, starts no fence.
+\ ?x's row and its join make eight, the OPTIONAL's row and join a fence of
+\ their own, and ?x's urn:a, read from the kept row and its join, starts no
+\ fence.
 : TEST-TABLELESS-PAST ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    s" an item that brings no table past a level's eighth joins the level" T-LABEL
    s" SELECT * WHERE { ?y0 <urn:t> ?c0 . ?y1 <urn:t> ?c1 . ?y2 <urn:t> ?c2 . ?y3 <urn:t> ?c3 . ?y4 <urn:t> ?c4 . ?y5 <urn:t> ?c5 . ?x <urn:a> ?a OPTIONAL { ?y0 <urn:a> ?b } ?x <urn:a> ?a2 }"
    FENCE-ROW-STORE al PAIR-SQL {: a:str :}
-   a s" t.f AS" STR:COUNT-SUB 2 T=  a s" CROSS JOIN LATERAL" STR:COUNT-SUB 0 T= ;
+   a s" t.f AS" STR:COUNT-SUB 2 T=  a s" CROSS JOIN LATERAL" STR:COUNT-SUB 1 T=
+   a s" t7o.label AS v15 FROM" STR:COUNT-SUB 1 T= ;
 
 \ A pulled-up EXISTS conjunct is a table of its level: ?x's row and seven
 \ EXISTS make eight, the eighth and ninth EXISTS are written apart.
@@ -5774,6 +5802,43 @@ private
 \ urn:label to its column label, `present` labelled.
 : ROW-STORE ( -- str )
    s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}}, \"sources\": [{\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:name\"}}, \"o\": {\"col\": \"name\", \"shape\": \"id\"}}, {\"from\": \"t.node\", \"graph\": null, \"s\": {\"col\": \"id\", \"shape\": \"id\", \"unique\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:label\"}}, \"o\": {\"col\": \"label\", \"shape\": \"id\", \"present\": \"labelled\"}}]}" ;
+
+\ `?x <urn:p> ?o0`, then n OPTIONALs, each inside the one before it, the
+\ Kth `?oK <urn:p> ?oK+1`.
+: CHAIN-QUERY ( n ^ALLOC:allocator -- str ) {: n:n al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" SELECT * WHERE { ?x <urn:p> ?o0" q VEC:APPEND
+   n 0 ?do
+      s"  OPTIONAL { ?o" q VEC:APPEND  i FMT:INT$ q VEC:APPEND
+      s"  <urn:p> ?o" q VEC:APPEND  i 1+ FMT:INT$ q VEC:APPEND
+   loop
+   n 0 ?do s"  }" q VEC:APPEND loop  s"  }" q VEC:APPEND  q VEC:BYTES ;
+
+\ An OPTIONAL counts one table however many its group joins, and its group,
+\ folded where it compiles, where it was unfolded or as a trail, opens no
+\ fence.
+: TEST-NESTED-FENCES ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" a chain of OPTIONALs past the window opens no fence" T-LABEL
+   20 al CHAIN-QUERY STAR-STORE al PAIR-SQL {: a:str :}
+   a s" LATERAL" STR:COUNT-SUB 0 T=
+   s" OPTIONALs past the window in an unfolded OPTIONAL's group open no fence"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:name> ?s OPTIONAL { ?s <urn:name> ?n OPTIONAL { ?n <urn:label> ?a1 . ?a1 <urn:name> ?b1 } OPTIONAL { ?n <urn:label> ?a2 . ?a2 <urn:name> ?b2 } OPTIONAL { ?n <urn:label> ?a3 . ?a3 <urn:name> ?b3 } OPTIONAL { ?n <urn:label> ?a4 . ?a4 <urn:name> ?b4 } OPTIONAL { ?n <urn:label> ?a5 . ?a5 <urn:name> ?b5 } } }"
+   ROW-STORE al PAIR-SQL {: b:str :}
+   b s" LATERAL" STR:COUNT-SUB 0 T=
+   b s" t8.name IS NOT NULL LEFT JOIN (t.node AS t9 CROSS JOIN t.node AS t10) ON t12.name = t9.id"
+   STR:COUNT-SUB 1 T=
+   s" an OPTIONAL past the window in an OPTIONAL's group opens no fence"
+   T-LABEL
+   s" SELECT * WHERE { ?x <urn:p0> ?o0 OPTIONAL { ?x <urn:q> ?y . ?y <urn:p1> ?a1 . ?y <urn:p2> ?a2 . ?y <urn:p3> ?a3 . ?y <urn:p4> ?a4 . ?y <urn:p5> ?a5 . ?y <urn:p6> ?a6 . ?y <urn:p7> ?a7 . ?y <urn:p8> ?a8 OPTIONAL { ?y <urn:r> ?z } } }"
+   STAR-STORE al PAIR-SQL {: c:str :}
+   c s" FROM (SELECT) AS" STR:COUNT-SUB 0 T=
+   s" an OPTIONAL in an OPTIONAL's trail past the window opens no fence"
+   T-LABEL
+   s" SELECT * WHERE { ?y0 <urn:name> ?c0 . ?y1 <urn:name> ?c1 . ?y2 <urn:name> ?c2 . ?y3 <urn:name> ?c3 . ?y4 <urn:name> ?c4 . ?y5 <urn:name> ?c5 . ?y6 <urn:name> ?c6 . ?x <urn:name> ?n OPTIONAL { ?x <urn:label> ?l OPTIONAL { ?l <urn:name> ?m } } }"
+   ROW-STORE al PAIR-SQL {: d:str :}
+   d s" LATERAL" STR:COUNT-SUB 0 T= ;
 
 \ By a unique subject: urn:a of t.f, o t.ol's label by oid; urn:t and urn:na
 \ of k.n, urn:na's o t.al's a by aid.
@@ -10268,6 +10333,7 @@ private
    [: TEST-LOOKUP-FENCE ;] ARENA:WITH [: TEST-ROW-NINTH ;] ARENA:WITH
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
    [: TEST-STAR-FENCES ;] ARENA:WITH
+   [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
    [: TEST-FENCE-LOOKUP ;] ARENA:WITH [: TEST-FENCE-KEYS ;] ARENA:WITH
    [: TEST-UNION-NINTH ;] ARENA:WITH [: TEST-KEY-NINTH ;] ARENA:WITH

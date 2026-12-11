@@ -182,7 +182,20 @@
 \ `lookup` the fence joins on such a row is in its copy alone. Closed, it
 \ joins r as `CROSS JOIN LATERAL (SELECT … OFFSET 0) AS tK` of the columns
 \ read after it, and the rows it keeps are read past it through tK. A fence
-\ closes at each stretch's end; walks, arms unions, BINDs and OPTIONALs join r.
+\ closes at each stretch's end; walks, arms unions and BINDs join r.
+\ An OPTIONAL is placed as one table, its group one table reference however
+\ many it joins: a fence around one derived table only adds a plan level.
+\ It joins r, unless it would pass WIDEST-WINDOW and joins not branch by
+\ branch: then it opens a fence of copies of r's bindings, whose FROM is one
+\ empty row, which each OPTIONAL right after it joins too, one set aside past
+\ the slice skipped, until one would pass FENCE-TABLES or joins branch by
+\ branch; closed, the fence joins r.
+\ Joined, a group written as is adds its tables to what it joined, since
+\ PostgreSQL pulls a plain subselect up, so a later OPTIONAL past the window
+\ fences; a derived table adds one. An OPTIONAL's group, folded where it
+\ compiles, where it was unfolded or as a trail read from a kept row,
+\ opens no such fence: a chain's would nest, each listing every variable
+\ bound beneath it.
 \
 \ An EXISTS that is a whole WHERE conjunct, not negated, is a semi join, one
 \ PostgreSQL pulls up, where it is tested under a semi join, an EXISTS or a
@@ -987,12 +1000,14 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
 
 : FOLD-TRAIL ( ^plan ^VEC:vector<item> ^relation -- )
    {: plan items:^ r:^ :}
+   plan PLAN-UNFOLDING @ {: was :}  r NULLABLE:SOME plan PLAN-UNFOLDING !
    items VEC:COUNT 1 ?do
       items i VEC:AT ITEM-COLUMNS @ MATCH nullable
          none OF ENDOF
          some OF {: cols:^ :} plan items i cols r false TRAIL-OPTIONAL drop ENDOF
       ;MATCH
-   loop ;
+   loop
+   was plan PLAN-UNFOLDING ! ;
 
 \ Folds the OPTIONALs after triple x into r, x's object bound always until
 \ they have; the rows they keep go, as no maybe subject may read a row.
@@ -2925,12 +2940,45 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       ss i VEC:AT @ UNFOLDED-TRAIL NULLABLE:SOME? if true unloop exit then
    loop false ;
 
+\ Whether the OPTIONAL, placed as one table, opens a fence of r's; never
+\ in an OPTIONAL's group folded where it compiles, unfolded or as a trail.
+: FENCED-OPTIONAL? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan TOP-LEVEL LEVEL-NODE @ plan PLAN-OPTIONAL @ = if false exit then
+   plan PLAN-UNFOLDING @ MATCH nullable
+      none OF ENDOF
+      some OF r = if false exit then ENDOF
+   ;MATCH
+   plan it r RELATION-BINDINGS @ BY-BRANCH? if false exit then
+   r RELATION-TABLES @ 1+ WIDEST-WINDOW > ;
+
+\ Whether item x, placed as one table, joins OPTIONALs' fence g.
+: JOINS-FENCE? ( ^plan ^item ^relation -- bool )
+   {: plan x:^ g:^ :}
+   x ITEM-KIND @ KIND-OPTIONAL KIND-EQ 0= if false exit then
+   x ITEM-COLUMNS @ NULLABLE:SOME? 0= if false exit then
+   plan x g RELATION-BINDINGS @ BY-BRANCH? if false exit then
+   g RELATION-TABLES @ 1+ FENCE-TABLES > 0= ;
+
+\ An OPTIONALs' fence of r, OPEN-FENCE's with copies of r's bindings, which
+\ an OPTIONAL's ON and FILTERs read, and one empty row as its FROM, no table
+\ and no read.
+: OPTIONALS-FENCE ( ^plan ^fence ^relation -- ^relation )
+   {: plan f:^ r:^ :}
+   plan f r OPEN-FENCE {: g:^ :}
+   r RELATION-BINDINGS @ {: rs:^ :}  g RELATION-BINDINGS @ {: gs:^ :}
+   rs VEC:COUNT 0 ?do rs i VEC:AT gs COPY-BINDING loop
+   plan TEXTS s" (SELECT)" TEXT-REL g RELATION-FROM @ plan NAMING-ALIAS +AS-OF g ;
+
 \ Whether r joined the OPTIONAL at; one set aside, where slice and none of
 \ those that share its row is ANY-TRAIL?, joins after the slice, with them.
+\ One FENCED-OPTIONAL? joins its fence, which each JOINS-FENCE? item after
+\ it joins too, marked folded, before the fence joins r.
 : FOLD-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding> ^relation
       bool -- bool )
    {: plan items:^ at:n cols:^ r:^ slice:bool :}
    items at VEC:AT {: it:^ :}
+   it ITEM-FOLDED @ if true exit then
    plan it SET-ASIDE? if false exit then
    it ITEM-UNFOLDED @ {: unfolded:nullable<relation> :}
    it UNFOLDED-TRIPLE MATCH nullable
@@ -2951,7 +2999,20 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    late if plan ss SET-ASIDE then
    work mark ARENA:CUT
    late if false exit then
-   plan it joined r OPTIONAL-JOIN true ;
+   plan it r FENCED-OPTIONAL? 0= if plan it joined r OPTIONAL-JOIN true exit then
+   work ARENA:MARK {: kept:n :}
+   plan NEW-FENCE {: f:^ :}  plan f r OPTIONALS-FENCE {: g:^ :}
+   plan it joined g OPTIONAL-JOIN
+   true it ITEM-FOLDED !  it NULLABLE:SOME f FENCE-LAST !
+   items VEC:COUNT at 1+ ?do
+      items i VEC:AT {: x:^ :}
+      plan x g JOINS-FENCE? 0= if leave then
+      x ITEM-COLUMNS @ MATCH nullable
+         none OF false ENDOF
+         some OF {: xs:^ :} plan items i xs g slice RECURSE ENDOF
+      ;MATCH if true x ITEM-FOLDED !  x NULLABLE:SOME f FENCE-LAST ! then
+   loop
+   plan f r CLOSE-FENCE  work kept ARENA:CUT true ;
 
 : INSTALL-FOLD ( -- )
    ['] FOLD-OPTIONAL is TRAIL-OPTIONAL ['] FILTERED-COPY is ROW-LAST ;
