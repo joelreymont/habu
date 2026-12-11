@@ -1823,8 +1823,9 @@ private
    {: store:^ q:^ sql:^ :}
    s" rest walks keep copy counts" T-LABEL
    q 0 VEC:RESIZE  s" SELECT * WHERE{?s <urn:p:0> ?z BIND(" q VEC:APPEND
-   40 0 ?do s" STRLEN(STR(?z))+" q VEC:APPEND loop
-   s" 0 AS ?b) ?s <urn:p:1>* ?o1 . ?s <urn:p:2>* ?o2 . " q VEC:APPEND
+   40 0 ?do s" STRLEN(STR(?z))+(" q VEC:APPEND loop
+   s" 0" q VEC:APPEND  40 0 ?do s" )" q VEC:APPEND loop
+   s"  AS ?b) ?s <urn:p:1>* ?o1 . ?s <urn:p:2>* ?o2 . " q VEC:APPEND
    s" BIND(?b+?b AS ?c) }" q VEC:APPEND
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" CROSS JOIN LATERAL (SELECT sparql.arithmetic("
@@ -8665,11 +8666,12 @@ private
    q VEC:BYTES store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s" COALESCE(COALESCE(" STR:COUNT-SUB 33 T= ;
 
-\ ?o0 + 1000000 + ... + 1000069: a value copied into each read, but two
-\ summed are too wide to copy.
+\ ?o0 + (1000000 + (... + (1000069))): a value copied into each read, but
+\ two summed are too wide to copy.
 : BIND-ONCE-SUM ( ^VEC:vector<u8> -- ) {: q:^ :}
    s" ?o0" q VEC:APPEND
-   70 0 ?do s"  + " q VEC:APPEND  1000000 i + FMT:INT$ q VEC:APPEND loop ;
+   70 0 ?do s"  + (" q VEC:APPEND  1000000 i + FMT:INT$ q VEC:APPEND loop
+   70 0 ?do s" )" q VEC:APPEND loop ;
 
 \ A BIND read twice or more after it that can raise no error is written once.
 : TEST-BIND-ONCE ( ^ARENA:arena -- ) {: arena:^ :}

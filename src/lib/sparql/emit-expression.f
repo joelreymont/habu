@@ -1,6 +1,8 @@
 \ Expression errors are SQL NULL in value and test forms.
 \ FILTER and HAVING consume effective boolean values.
 \ CASE and COALESCE keep SPARQL's selected terms and short-circuiting.
+\ A left run of three or more arithmetic operators is one call: PostgreSQL's
+\ parser bounds how deep calls nest, and from three on one call is shorter.
 \
 \ CONTAINS, STRSTARTS and STRENDS of two native texts, each a string
 \ operand that compares natively, STR of a natively bound variable whose
@@ -1502,8 +1504,34 @@ defer +IS-BOUND ( ^plan ^binding -- )
    plan s" '," SQL+ plan node f OPERANDS+ ;
 
 : ARITHMETIC? ( ^plan n -- bool )
-   {: plan node:n :}
-   plan TREE node NODE-OP@ {: op:n :} op OP-ADD OP-DIVIDE BETWEEN? ;
+   {: plan node:n :} plan TREE {: state :}
+   state node NODE-K N-BINARY <> if false exit then
+   state node NODE-OP@ OP-ADD OP-DIVIDE BETWEEN? ;
+
+\ Whether the node heads a left run of three or more arithmetic operators.
+: CHAIN? ( ^plan n -- bool )
+   {: plan node:n :} plan TREE node NODE-A@ {: a:n :}
+   plan a ARITHMETIC? 0= if false exit then
+   plan plan TREE a NODE-A@ ARITHMETIC? ;
+
+\ The run's operators from the deepest, comma-separated.
+: CHAIN-OPS+ ( ^plan n -- )
+   {: plan node:n :} plan TREE {: state :}
+   state node NODE-A@ {: a:n :}
+   plan a ARITHMETIC? if plan a RECURSE plan s" ," SQL+ then
+   state node NODE-OP@ {: op:n :}
+   op OP-ADD = if plan s" +" SQL+ then
+   op OP-SUBTRACT = if plan s" -" SQL+ then
+   op OP-MULTIPLY = if plan s" *" SQL+ then
+   op OP-DIVIDE = if plan s" /" SQL+ then ;
+
+\ The run's deepest left operand, then each operator's right one,
+\ comma-separated, each of the form the nested calls give it.
+: CHAIN-TERMS+ ( ^plan n ^form -- )
+   {: plan node:n f:^ :} plan TREE {: state :}
+   state node NODE-A@ {: a:n :} f 0 ARG-FORM {: fa:^ :}
+   plan a ARITHMETIC? if plan a fa RECURSE else plan a fa TERM-OF+ then
+   plan s" ," SQL+ plan state node NODE-B@ f 1 ARG-FORM TERM-OF+ ;
 
 : BINARY-TEST+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
@@ -1515,6 +1543,11 @@ defer +IS-BOUND ( ^plan ^binding -- )
 
 : BINARY-TERM+ ( ^plan n ^form -- )
    {: plan node:n f:^ :}
+   plan node CHAIN? if
+      plan s" sparql.arithmetic_chain('{" SQL+ plan node CHAIN-OPS+
+      plan s" }'::text[],ARRAY[" SQL+ plan node f CHAIN-TERMS+
+      plan s" ]::jsonb[])" SQL+ exit
+   then
    plan s" sparql.arithmetic(" SQL+
    plan plan TREE node TEXT$ STRING+ plan s" ," SQL+
    plan node f OPERANDS+ ;

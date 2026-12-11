@@ -3738,6 +3738,19 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
 \ A chain of BINDs each reading the one before it twice.
 : CHAINS ( -- ) [: CHAINS-IN ;] ARENA:WITH ;
 
+\ The query answers ?v -1493, its 3,003 operators taken left to right.
+: OPERATOR-RUN-IN ( ^ARENA:arena -- )
+   {: a:^ :}
+   a TEXT-VEC {: q:^ :}
+   s" SELECT ?v WHERE { VALUES ?w { 7 } BIND(?w * 6 / 3 / 2" q VEC:APPEND
+   1500 0 do s"  - 2 + 1" q VEC:APPEND loop
+   s"  AS ?v) }" q VEC:APPEND
+   q $ s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'literal','value':'-1493','datatype':'http://www.w3.org/2001/XMLSchema#decimal'}}]}}"
+   a false EXPECT-IN ;
+
+\ A run of more operators than PostgreSQL's parser nests calls.
+: OPERATOR-RUN ( -- ) [: OPERATOR-RUN-IN ;] ARENA:WITH ;
+
 : FILE-TEXT ( str ^ARENA:arena -- ^VEC:vector<u8> )
    {: path:str a:^ :}
    a TEXT-VEC {: text:^ :} path text FS:READ-FILE+ TTRUE text ;
@@ -7430,7 +7443,8 @@ TYPED-VARIABLE DRAWS PROP:config
    BRANCH-GROUPING
    UNHASHED-GROUPS ONE-SORT ORDERS DISTINCTS GROUPED-DISTINCTS
    STAR-COUNTS SUBQUERIES
-   BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS LARGEST-SHAPES
+   BINDS GROWTHS SHARES BUILT-ONCE EXISTS-KEYS CHAINS OPERATOR-RUN
+   LARGEST-SHAPES
    LEVELS UUIDS
    VOLATILE-BINDS VOLATILE-SCANS VOLATILE-EXISTS VOLATILE-JOINS
    VOLATILE-VALUES VOLATILE-CHOICE FENCES FENCE-MAYBE FENCE-MERGED FENCE-UNION

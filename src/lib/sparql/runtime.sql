@@ -563,6 +563,16 @@ BEGIN
                                    OR bkind='http://www.w3.org/2001/XMLSchema#decimal' THEN 'decimal' ELSE 'integer' END);
 END $$;
 
+CREATE FUNCTION sparql.arithmetic_chain(ops text[],terms jsonb[]) RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS $$
+DECLARE value jsonb := terms[1];
+BEGIN
+    FOR i IN 1..cardinality(ops) LOOP
+        value := sparql.arithmetic(ops[i],value,terms[i+1]);
+    END LOOP;
+    RETURN value;
+END $$;
+
 -- A term's ORDER BY key (SPARQL 1.1 section 15.1), separate from expression
 -- comparison: blank, IRI, then literals: numbers by value, booleans, dates by
 -- instant, times by their instant on 1972-12-31, then the rest by lexical
