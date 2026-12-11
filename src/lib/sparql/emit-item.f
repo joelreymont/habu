@@ -2677,11 +2677,26 @@ STRUCTURE leaf DERIVE addr
       select OF false ENDOF
    ;MATCH ;
 
-\ Whether only existence is read and the triple's object is a variable no
-\ other node names, so x p+ ?y holds exactly where x p ?y does.
+\ Whether only the set of solutions is read, not how often each comes; a
+\ volatile call would give each repeat its own value, so its own row.
+: SET-ONLY? ( ^plan -- bool )
+   {: plan :}
+   plan EXISTS-ONLY? if true exit then
+   plan MARKER {: k:n :}
+   k 0< if false exit then
+   plan PLAN-LEVELS @ k VEC:AT {: l:^ :}
+   l LEVEL-KIND @ EDGE-SELECT EDGE-EQ 0= if false exit then
+   l LEVEL-NODE @ {: query:n :}
+   plan TREE query NODE-FLAGS@ {: flags:n :}
+   flags F-VOLATILE and 0<> if false exit then
+   plan query GROUPS? if plan TREE query QUERY-AGGREGATES 0= exit then
+   flags F-DISTINCT and 0<> flags F-STAR and 0= and ;
+
+\ Whether only the set of solutions is read and the triple's object is a
+\ variable no other node names, so x p+ ?y holds exactly where x p ?y does.
 : ONE-STEP? ( ^plan n -- bool )
    {: plan triple:n :}
-   plan EXISTS-ONLY? 0= if false exit then
+   plan SET-ONLY? 0= if false exit then
    plan TREE {: state :}
    state triple NODE-C@ {: o:n :}
    state o NODE-K N-VAR <> if false exit then

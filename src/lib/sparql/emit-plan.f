@@ -628,6 +628,8 @@ STRUCTURE walk DERIVE addr
    \ alone, unfiltered by the node test.
    FIELD var n
    FIELD noded bool
+   \ The solutions are the seed set alone, and nothing reads the pairing.
+   FIELD spent bool
    FIELD digest n  \ a rest walk's nameR's digest, names aside; 0 until asked
    FIELD key n  \ a shared walk's digest, equal for walks that share
 ;STRUCTURE

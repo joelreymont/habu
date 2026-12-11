@@ -6377,6 +6377,13 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?m ?y WHERE { t:60 t:26 ?m . ?m t:26* ?y }"
    s" {'head':{'vars':['m','y']},'results':{'bindings':[{'m':{'type':'uri','value':'urn:test:61'},'y':{'type':'uri','value':'urn:test:61'}},{'m':{'type':'uri','value':'urn:test:61'},'y':{'type':'uri','value':'urn:test:62'}}]}}"
    ALIKE
+   \ Under a DISTINCT that reads only its far end, the walk carries no seed.
+   s" SELECT DISTINCT ?z WHERE { ?a t:26 ?m . ?m t:26+ ?z }" s" w.k"
+   s" {'head':{'vars':['z']},'results':{'bindings':[{'z':{'type':'uri','value':'urn:test:62'}}]}}"
+   WITHOUT
+   s" SELECT DISTINCT ?z WHERE { ?a t:26 ?m . ?m t:26* ?z }" s" w.k"
+   s" {'head':{'vars':['z']},'results':{'bindings':[{'z':{'type':'uri','value':'urn:test:61'}},{'z':{'type':'uri','value':'urn:test:62'}}]}}"
+   WITHOUT
    \ A walk folds before the patterns only its far end connects to its seed,
    \ and before a pattern nothing connects, and a FILTER may read both sides.
    s" SELECT ?m ?y WHERE { ?z t:31 ?y . ?o rdfs:label ?m . ?s a t:10 . ?s t:21* ?o }"
@@ -6494,6 +6501,16 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?x t:26 ?m . ?m t:26+ ?z FILTER(?z != t:61) FILTER EXISTS { ?m t:26 ?w } } }"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}}]}}"
    EXPECT
+   \ Seeded from ?m, which nothing reads after it, the walk is spent: it
+   \ carries no seed, and `*` answers each seed itself too.
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?a t:26 ?m . ?m t:26+ ?z FILTER(?z = ?y) } }"
+   s" w.k"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'}}]}}"
+   WITHOUT
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?a t:26 ?m . ?m t:26* ?z FILTER(?z = ?y) } }"
+   s" w.k"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}},{'x':{'type':'uri','value':'urn:test:61'}}]}}"
+   WITHOUT
    \ t:25, in no triple's subject or object, seeds no path of length zero.
    s" SELECT ?x WHERE { ?x t:25 t:51 FILTER EXISTS { ?x ?p t:51 . ?p t:26* ?z FILTER(BOUND(?z)) } }"
    s" {'head':{'vars':['x']},'results':{'bindings':[]}}"
@@ -6731,8 +6748,9 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" t3r AS (SELECT t2.v2 AS v2 FROM" s" t2.v3 AS v3"
    s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
    ALONE
-   \ A DISTINCT subquery reads every name it projects.
-   s" SELECT ?s WHERE { { SELECT DISTINCT ?s ?k WHERE { ?s a ?k . ?s t:21+ ?o } } }"
+   \ A DISTINCT subquery reads every name it projects; its FILTER names ?o,
+   \ so the walk is no one step.
+   s" SELECT ?s WHERE { { SELECT DISTINCT ?s ?k WHERE { ?s a ?k . ?s t:21+ ?o FILTER(BOUND(?o)) } } }"
    s" t3r AS (SELECT t2.v0 AS v0, t2.v1 AS v1 FROM"
    s" {'head':{'vars':['s']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'}}]}}"
    HOLDS

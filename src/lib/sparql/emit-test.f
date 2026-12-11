@@ -4465,7 +4465,7 @@ private
    s" a rest walk in an EXISTS whose rest reads no outer row writes its WITH at the statement's" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z FILTER(?z = ?o) } }"
    src al PAIR-SQL
-   s" WITH RECURSIVE t3r AS (SELECT t2.o AS v3 FROM t.facts AS t2 WHERE t2.s IS NOT NULL AND t2.o IS NOT NULL),t3s AS (SELECT DISTINCT t3r.v3 AS k FROM t3r),t3w AS (SELECT s.k AS k,p.b AS e FROM t3s AS s JOIN (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t7.v0),$3,t.term(t7.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM t3r AS t5 CROSS JOIN (SELECT k AS v3,e AS v4 FROM t3w) AS t6 WHERE t5.v3 = t6.v3 AND (t6.v4 = t1.o)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" WITH RECURSIVE t3r AS (SELECT t2.o AS v3 FROM t.facts AS t2 WHERE t2.s IS NOT NULL AND t2.o IS NOT NULL),t3s AS (SELECT DISTINCT t3r.v3 AS k FROM t3r),t3w AS (SELECT p.b AS e FROM t3s AS s JOIN (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.s AS a,t4.o AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t7.v0),$3,t.term(t7.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT e AS v4 FROM t3w) AS t6 WHERE (t6.v4 = t1.o)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t7 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" a rest walk in an EXISTS whose rest calls something volatile writes its WITH in the EXISTS" T-LABEL
    s\" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . BIND(STRUUID() AS ?r) ?n <urn:p:1>+ ?z FILTER(?z = ?o && ?r != \q\q) } }"
@@ -4698,8 +4698,8 @@ private
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:seed>+ ?s } }"
    src al PAIR-SQL s" WHERE t5.v0 = t1.s)" STR:COUNT-SUB 1 T= ;
 
-\ A `+` whose object nothing else names, where only existence is read, is one
-\ step: no WITH, one triple beside the outer one; a read end keeps the walk.
+\ Where only the set of solutions is read, a `+` whose object nothing else
+\ names is one step; a read end, or a volatile call under a SELECT, walks.
 : TEST-ONE-STEP ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR {: al:^ :}
    al 0 [type] u8 VEC:NEW 4 [: HEAVY-COLUMN ;] HEAVY-SOURCES {: src:str :}
@@ -4729,7 +4729,30 @@ private
    src al PAIR-SQL s" WITH RECURSIVE" STR:COUNT-SUB 1 T=
    s" a + whose end is an outer variable walks" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?y FILTER EXISTS { ?s <urn:p:1>+ ?y } }"
+   src al PAIR-SQL s" WITH RECURSIVE" STR:COUNT-SUB 1 T=
+   s" a + under SELECT DISTINCT is one step" T-LABEL
+   s" SELECT DISTINCT ?s WHERE { ?s <urn:p:1>+ ?free }"
+   src al PAIR-SQL s" WITH RECURSIVE" STR:COUNT-SUB 0 T=
+   s" a + under an ungrouped SELECT DISTINCT is one step" T-LABEL
+   s" SELECT DISTINCT ?s (STR(?s) AS ?t) WHERE { ?s <urn:p:1>+ ?free }"
+   src al PAIR-SQL {: ud:str :}
+   ud s" WITH RECURSIVE" STR:COUNT-SUB 0 T=  ud s" t.facts AS" STR:COUNT-SUB 1 T=
+   s" a + under a SELECT DISTINCT that calls STRUUID walks" T-LABEL
+   s" SELECT DISTINCT ?s ?u WHERE { ?s <urn:p:1>+ ?free BIND(STRUUID() AS ?u) }"
    src al PAIR-SQL s" WITH RECURSIVE" STR:COUNT-SUB 1 T= ;
+
+\ pd4-F2's walk is spent: its seeds are a sub-SELECT's ?m, which nothing
+\ reads after it, so its CTE holds no k and its answer meets nothing on k.
+: TEST-SPENT-WALK ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al 0 [type] u8 VEC:NEW {: q:^ :}
+   s" test/sparql/corpus/pd4-F2.rq" q FS:READ-FILE+ TTRUE
+   al 0 [type] u8 VEC:NEW {: st:^ :}
+   s" test/sparql/corpus/store.json" st FS:READ-FILE+ TTRUE
+   s" a spent walk carries no seed" T-LABEL
+   q VEC:BYTES st VEC:BYTES al PAIR-SQL {: sql:str :}
+   sql s" w AS (SELECT p.b AS e FROM" STR:COUNT-SUB 1 T=
+   sql s" SELECT k AS v" STR:COUNT-SUB 0 T= ;
 
 \ Two walks after a walk that takes the rest of its group as a CTE each
 \ meet ?d on the column the rest gave it: the WHERE finds it, not freed.
@@ -11113,7 +11136,7 @@ private
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
    [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-EACH ;] ARENA:WITH
    [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
-   [: TEST-ONE-STEP ;] ARENA:WITH
+   [: TEST-ONE-STEP ;] ARENA:WITH [: TEST-SPENT-WALK ;] ARENA:WITH
    [: TEST-EXISTS-FENCE ;] ARENA:WITH
    [: TEST-REST-MET ;] ARENA:WITH
    [: TEST-FIXED ;] ARENA:WITH

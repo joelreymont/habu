@@ -13,6 +13,11 @@
 \ from none of these the first steps of `+` and `*` are all of p's, and `*`'s
 \ seeds answer only at length zero. From the object end the walk steps
 \ backwards.
+\ A rest walk is spent where only the set of solutions is read, they bind
+\ the seed's variable alone, and neither the far end nor anything after the
+\ walk reads it: its rows carry no seed, its CTE of the solutions is read by
+\ its seeds alone, and its answer, the far ends, replaces the solutions, so
+\ the walk holds each end once, not each pair.
 \ In an EXISTS that CTE is read whole for each outer row, with every EXISTS in
 \ it, so a nest's work multiplies by level. Where EACH-SEED? holds, which
 \ needs an index that finds each step's rows from the seed, the distinct
@@ -40,9 +45,10 @@
 \ would read them once per row.
 \ `*` and `?` add each seed as its own end: by UNION ALL in a walk from each
 \ seed, whose rows are only tested and may repeat; else by UNION, except that
-\ `*` from no given end adds it by UNION ALL beside the walk's rows whose end
-\ is not their seed, so that a LIMIT need not wait for the whole walk; `?`'s
-\ rows, not recursive, would need a DISTINCT, which reads them all.
+\ `*` from no given end, unless spent, adds it by UNION ALL beside the walk's
+\ rows whose end is not their seed, so that a LIMIT need not wait for the
+\ whole walk; `?`'s rows, not recursive, would need a DISTINCT, which reads
+\ them all.
 \ A walk's steps, when its operand has a walk in it, are a CTE at the
 \ statement's WITH, which reads no scope, so a nested path writes each walk
 \ once; the active graph's subjects and objects are one CTE there, which the
@@ -1305,9 +1311,11 @@ STRUCTURE term-list DERIVE addr
       ENDOF
    ;MATCH v s" )" +TEXT ;
 
-\ Whether nameW carries the seed k, which a part reads: it is not given.
+\ Whether nameW carries the seed k, which a part reads: it is not given
+\ and the walk is not spent.
 : SEED-READ? ( ^plan ^walk -- bool )
-   {: plan w:^ :} plan w WALK-SEED @ GIVEN? 0= ;
+   {: plan w:^ :}
+   plan w WALK-SEED @ GIVEN? 0= w WALK-SPENT @ 0= and ;
 
 \ Appends `SELECT [k,]e[,n] FROM ` and its item: the start, p.a where all, else
 \ s.k where SEED-READ?, the end p.b, then the pairs AS p where all, else nameS
@@ -1478,8 +1486,8 @@ STRUCTURE term-list DERIVE addr
    plan TEXTS s" (" TEXT-REL {: out:^ :}
    out r +REL out s" )" +TEXT out ;
 
-\ The walk's answer as a derived table and its columns; an end is native
-\ where the seeds and the steps' ends share a shape.
+\ The walk's answer and its columns; a spent walk's holds its far ends alone;
+\ an end is native where the seeds and the steps' ends share a shape.
 : ANSWER ( ^plan ^walk -- ^rel ^VEC:vector<binding> )
    {: plan w:^ :}
    w WALK-KIND @ {: kind:n :} w WALK-END @ {: end:n :}
@@ -1539,8 +1547,7 @@ STRUCTURE term-list DERIVE addr
    rn 0 a WALK-VAR @ 2 * 1+ PAIRED b WALK-VAR @ 2 * 1+ = ;
 
 \ Whether shared walks a and b write one nameR, nameP, nameS and nameW,
-\ names aside: one key, and one walk from one constant, VALUES column, rest
-\ or none, in one graph; t is b's rest.
+\ names aside; t is b's rest.
 : SAME-WALK? ( ^plan ^walk ^walk ^rel -- bool )
    {: plan a:^ b:^ t:^ :}
    a WALK-KEY @ b WALK-KEY @ <> if false exit then
@@ -1549,6 +1556,7 @@ STRUCTURE term-list DERIVE addr
    a WALK-INVERSE @ b WALK-INVERSE @ xor if false exit then
    a WALK-REST @ b WALK-REST @ xor if false exit then
    a WALK-NODED @ b WALK-NODED @ xor if false exit then
+   a WALK-SPENT @ b WALK-SPENT @ xor if false exit then
    a WALK-VALUES @ b WALK-VALUES @ <> if false exit then
    a WALK-COLUMN @ b WALK-COLUMN @ <> if false exit then
    a WALK-GRAPH @ b WALK-GRAPH @ STR:= 0= if false exit then
@@ -1577,10 +1585,11 @@ STRUCTURE term-list DERIVE addr
 : WALK-KEY-OF ( ^plan ^walk n -- n )
    {: plan w:^ k:n :}
    plan TREE {: state :}
-   w WALK-OP @ 3 lshift
+   w WALK-OP @ 4 lshift
    w WALK-INVERSE @ if 1 or then
    w WALK-REST @ if 2 or then
    w WALK-NODED @ if 4 or then
+   w WALK-SPENT @ if 8 or then
    HM:HASH64 k KEY-MIX
    w WALK-SEED @ {: x:n :} state x VARIABLE? if -1 else x then KEY-MIX
    w WALK-VALUES @ KEY-MIX w WALK-COLUMN @ KEY-MIX
@@ -1884,8 +1893,24 @@ STRUCTURE term-list DERIVE addr
    body s"  FROM " +SQL t body alias +AS-OF body s" )" +SQL
    plan bs gs body r +KEYS-IN  plan r plan bs cols SETTLED FORGET-ALL ;
 
+\ Whether rest walk w of item it is spent: SET-ONLY?, r binds the seed's
+\ variable alone, and nothing reads it once the item has folded, the far
+\ end included.
+: SPENT? ( ^plan ^item ^walk ^relation -- bool )
+   {: plan it:^ w:^ r:^ :}
+   plan SET-ONLY? 0= if false exit then
+   w WALK-VAR @ {: var:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs VEC:COUNT 1 <> if false exit then
+   bs 0 VEC:AT BINDING-VAR @ var <> if false exit then
+   plan w WALK-FAR @ var VAR-IS? if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it NEEDED  plan var LIVE? 0=
+   work mark ARENA:CUT ;
+
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables it settles.
+\ A spent walk's answer replaces r's solutions instead.
 : JOIN-WALK ( ^plan ^VEC:vector<item> n n ^relation ^region -- ^region )
    {: plan items:^ at:n to:n r:^ held:^ :}
    items at VEC:AT {: it:^ :}
@@ -1904,6 +1929,7 @@ STRUCTURE term-list DERIVE addr
       then
       plan r plan GROUP-FILTERS +EARLY-FILTERS
       plan it r DROP-BEFORE plan items at to w REST-SEED
+      plan it w r SPENT? w WALK-SPENT !
    else plan r held KEEP-COLUMNS then
    \ The group's FILTERs compile in its graph, the walk in its item's.
    plan PLAN-GRAPH @ {: outer:str :} it ITEM-GRAPH @ plan PLAN-GRAPH !
@@ -1928,6 +1954,12 @@ STRUCTURE term-list DERIVE addr
    plan w ANSWER {: t:^ cols:^ :}
    plan items it w cols r TESTED? if plan t cols r TEST-ANSWER next exit then
    plan t cols SUBSTITUTED {: a:^ :}
+   w WALK-SPENT @ if
+      \ r's FROM and columns outlive the walk's region.
+      r RELATION-WHERE @ CLAUSE-AL @ cols COPY-SCOPE {: kept:^ :}
+      plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+      plan a kept r next RETABLED  was plan PLAN-TEXTS ! exit
+   then
    plan a false cols 1 r 0 NULL-PTR JOIN-TABLE drop next ;
 
 \ Joins the walk at index at in items to r, planned in a region of its own;
