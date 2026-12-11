@@ -1379,9 +1379,9 @@ private
    text s" t.r AS u" STR:COUNT-SUB 1 T= ;
 
 \ Sources of urn:a f.a and f.q, whose p column holds any predicate, among
-\ others.
+\ others, each s and o column `indexed`.
 : REVIEW-STORE ( -- str )
-   s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"},\"num\":{\"in\":\"f.number\",\"out\":\"f.number_term\",\"holds\":[\"http://www.w3.org/2001/XMLSchema#integer\",\"http://www.w3.org/2001/XMLSchema#decimal\"],\"type\":\"numeric\"}},\"keys\":{\"ks\":\"bigint[]\"},\"sources\":[{\"from\":\"f.a\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:v\"}},\"o\":{\"col\":\"n\",\"shape\":\"num\"}},{\"from\":\"f.e\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:e\"}},\"o\":{\"cols\":[{\"col\":\"oi\",\"shape\":\"id\"},{\"col\":\"onum\",\"shape\":\"num\"}]}},{\"from\":\"f.q\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"col\":\"p\",\"shape\":\"id\"},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.ga\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:1\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.gb\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:1\"},\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.ha\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:2\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"},\"from\":\"(SELECT * FROM f.c WHERE ok AND sc)\"},{\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:2\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"},\"from\":\"(SELECT * FROM f.hc WHERE ok AND sc)\"},{\"from\":\"(SELECT d.s, l.v FROM f.d d JOIN f.lk l USING (k))\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:d\"}},\"o\":{\"col\":\"v\",\"shape\":\"id\"}}]}" ;
+   s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"},\"num\":{\"in\":\"f.number\",\"out\":\"f.number_term\",\"holds\":[\"http://www.w3.org/2001/XMLSchema#integer\",\"http://www.w3.org/2001/XMLSchema#decimal\"],\"type\":\"numeric\"}},\"keys\":{\"ks\":\"bigint[]\"},\"sources\":[{\"from\":\"f.a\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true,\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true,\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:v\"}},\"o\":{\"col\":\"n\",\"shape\":\"num\",\"indexed\":true}},{\"from\":\"f.e\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:e\"}},\"o\":{\"cols\":[{\"col\":\"oi\",\"shape\":\"id\",\"indexed\":true},{\"col\":\"onum\",\"shape\":\"num\",\"indexed\":true}]}},{\"from\":\"f.q\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"col\":\"p\",\"shape\":\"id\"},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"f.ga\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:1\"},\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"f.gb\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:1\"},\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true,\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"from\":\"f.ha\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:2\"},\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}},{\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true},\"from\":\"(SELECT * FROM f.c WHERE ok AND sc)\"},{\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:2\"},\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true},\"from\":\"(SELECT * FROM f.hc WHERE ok AND sc)\"},{\"from\":\"(SELECT d.s, l.v FROM f.d d JOIN f.lk l USING (k))\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"indexed\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:d\"}},\"o\":{\"col\":\"v\",\"shape\":\"id\",\"indexed\":true}}]}" ;
 
 \ A plain sub-SELECT whose column an earlier triple with a given end binds
 \ joins LATERAL, that column met inside it, unfenced: its body holds no
@@ -4331,6 +4331,9 @@ private
    al 0 [type] u8 VEC:NEW {: one:^ :}
    src s\" \"graph\": null" s\" \"graph\": {\"type\": \"uri\", \"value\": \"urn:g\"}"
    one PAIR-REPLACE one VEC:BYTES {: graphed:str :}
+   al 0 [type] u8 VEC:NEW {: two:^ :}
+   src s\" \"shape\": \"id\"}" s\" \"shape\": \"id\", \"indexed\": true}"
+   two PAIR-REPLACE two VEC:BYTES {: indexed:str :}
    src s" {}" arena SCOPED-READ {: srcs:^ :}
    graphed s" {}" arena SCOPED-READ {: graphs:^ :}
    s" an OPTIONAL not joined by branch writes its union" srcs sql
@@ -4378,7 +4381,7 @@ private
    T$=
    s" a rest walk in an EXISTS starts from each distinct seed of a rest that meets the outer row" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z . ?o <urn:p:2> ?z } }"
-   src al PAIR-SQL
+   indexed al PAIR-SQL
    s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t10.v0),$3,t.term(t10.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t4.v4 AS v4, t7.v3 AS v3 FROM (SELECT DISTINCT t2.o AS v4 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL) AS t4 CROSS JOIN LATERAL (WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t6.s AS b FROM t.facts AS t6 WHERE t6.o = t4.v4 AND t6.s IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t5.o AS a,t5.s AS b FROM t.facts AS t5 WHERE t5.s IS NOT NULL AND t5.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v3 FROM t3w) AS t7 OFFSET 0) AS t8 CROSS JOIN t.facts AS t9 WHERE t8.v3 = t9.o AND t9.s IS NOT NULL) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
    s" where another column of the rest is read after the walk, its WITH in the EXISTS holds the rest" T-LABEL
@@ -4388,7 +4391,7 @@ private
    T$=
    s" an EXISTS that reads only the seed and the outer row tests each distinct seed before its walk" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:p:2> ?n . ?n <urn:p:1>+ ?z FILTER(?z != ?o) FILTER EXISTS { ?n <urn:p:3> ?o } } }"
-   src al PAIR-SQL
+   indexed al PAIR-SQL
    s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t10.v0),$3,t.term(t10.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t4.v2 AS v2, t8.v3 AS v3 FROM (SELECT DISTINCT t2.o AS v2 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL) AS t4 CROSS JOIN LATERAL (WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t7.o AS b FROM t.facts AS t7 WHERE t7.s = t4.v2 AND t7.o IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v3 FROM t3w) AS t8 WHERE EXISTS (SELECT 1 FROM t.facts AS t5 WHERE t5.s = t4.v2 AND t5.o = t1.o) OFFSET 0) AS t9 WHERE (t9.v3 <> t1.o)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
 
@@ -4409,6 +4412,15 @@ private
    sql VEC:BYTES {: fenced:str :}
    fenced s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 1 T=
    fenced s" FROM t6w) AS t10 OFFSET 0) AS t11 OFFSET 0)" STR:COUNT-SUB 1 T=
+   s" a walk entering a column no index finds is the set walk" T-LABEL
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: bare:^ :}
+   REVIEW-STORE
+   s\" \"p\":{\"col\":\"p\",\"shape\":\"id\"},\"o\":{\"col\":\"o\",\"shape\":\"id\",\"indexed\":true}"
+   s\" \"p\":{\"col\":\"p\",\"shape\":\"id\"},\"o\":{\"col\":\"o\",\"shape\":\"id\"}"
+   bare PAIR-REPLACE  bare VEC:BYTES s" {}" arena SCOPED-READ {: plain:^ :}
+   s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z } }"
+   plain sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 0 T=
    s" a FILTER on another of the rest's variables leaves it its seed alone" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?x . ?x <urn:a> ?o2 . ?o2 <urn:a>+ ?w1 FILTER (?x != <urn:n:1>) FILTER (?w1 != <urn:n:1>) } }"
    store sql HEAVY-COMPILE drop TTRUE

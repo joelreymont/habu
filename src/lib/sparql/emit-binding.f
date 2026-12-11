@@ -1250,7 +1250,8 @@ private
    al [type] slot ALLOC:NEW {: p:^ :}
    sl SLOT-COL @ p SLOT-COL !  sl SLOT-SHAPE @ p SLOT-SHAPE !
    e NULLABLE:SOME p SLOT-KEY !  NULLABLE:NONE p SLOT-ONLY !
-   NULLABLE:NONE p SLOT-PAIR !  false p SLOT-UNIQUE !  false p SLOT-NOTNULL !
+   NULLABLE:NONE p SLOT-PAIR !  false p SLOT-UNIQUE !
+   false p SLOT-INDEXED !  false p SLOT-NOTNULL !
    sl SLOT-DIGEST @ p SLOT-DIGEST !  sl SLOT-FRAGMENTS @ p SLOT-FRAGMENTS !
    s" " p SLOT-PRESENT !
    NULLABLE:NONE p SLOT-CARRIES !  s" " p SLOT-GUARD !  s" " p SLOT-TEXT !

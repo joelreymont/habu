@@ -12,7 +12,8 @@
 \ these the first steps of `+` and `*` are all of p's, and `*`'s seeds answer
 \ only at length zero. From the object end the walk steps backwards.
 \ In an EXISTS that CTE is read whole for each outer row, with every EXISTS in
-\ it, so a nest's work multiplies by level. Where EACH-SEED? holds, the distinct
+\ it, so a nest's work multiplies by level. Where EACH-SEED? holds, which
+\ needs an index that finds each step's rows from the seed, the distinct
 \ solutions join instead, by LATERAL, a walk that holds its own WITH and starts
 \ from their seed, a given end: a test stops at its first row.
 \ From a given end, unless the steps are a CTE, the first steps are the steps
@@ -1686,17 +1687,51 @@ STRUCTURE term-list DERIVE addr
    {: plan f:n r:^ seed:n :}
    plan plan TREE f NODE-A@ [: plan r rot seed REST-VAR? ;] READS-ANY? ;
 
-\ Whether JOIN-EACH takes the walk: HELD-VARIES? holds, else made once is
-\ cheaper, and its seed has a native form: no index serves a step met by a term.
-: EACH-SEED? ( ^plan ^VEC:vector<item> ^walk ^relation -- bool )
-   {: plan items:^ w:^ r:^ :}
+\ Whether each source in the active graph whose p can hold the IRI at
+\ node has a term or an `indexed` column at its s, its o where back.
+: INDEXED-IRI? ( ^plan n bool -- bool )
+   {: plan node:n back:bool :}
+   back if 2 else 0 then {: end:n :}
+   plan PLAN-STORE @ STORE-SOURCES @ VEC:COUNT 0 ?do
+      plan i SOURCE@ {: src:^ :}
+      plan src GRAPH-FITS? plan node src SOURCE-P @ TERM-FITS? and if
+         src end SOURCE-SLOT {: sl:^ :}
+         sl SLOT-TERM? sl SLOT-INDEXED? or 0= if false unloop exit then
+      then
+   loop true ;
+
+\ Whether an index finds each row path n's steps read by the end they start
+\ from, the object end where back. A walk's pairs are a CTE no index serves,
+\ and a negated set reads every other predicate.
+: INDEXED-STEPS? ( ^plan n bool -- bool )
+   {: plan path:n back:bool :}
+   plan TREE {: state :}
+   state path NODE-K N-PATH <> if plan path back INDEXED-IRI? exit then
+   state path WALK? state path NEGATED? or if false exit then
+   state path OP-INVERSE OP? if
+      plan state path NODE-A@ back 0= RECURSE exit
+   then
+   plan state path NODE-A@ back RECURSE 0= if false exit then
+   plan state path NODE-B@ back RECURSE ;
+
+\ Whether JOIN-EACH takes the walk at index at in items: HELD-VARIES? holds,
+\ else made once is cheaper; its seed has a native form: no index serves a
+\ step met by a term; and INDEXED-STEPS? holds in the item's graph: without
+\ an index each seed scans the rows the set walk joins to every seed at once.
+: EACH-SEED? ( ^plan ^VEC:vector<item> n ^walk ^relation -- bool )
+   {: plan items:^ at:n w:^ r:^ :}
    plan w WALK-SEED @ VAR {: seed:n :}
    r RELATION-BINDINGS @ {: bs:^ :}
    bs VEC:COUNT 0 ?do
       bs i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
       var seed = if b BINDING-SHAPE @ GENERIC = else plan var SUBSTITUTED? 0= then
       if false unloop exit then
-   loop plan items HELD-VARIES? ;
+   loop
+   plan items HELD-VARIES? 0= if false exit then
+   plan PLAN-GRAPH @ {: around:str :}
+   items at VEC:AT ITEM-GRAPH @ plan PLAN-GRAPH !
+   plan w WALK-OPERAND @ w WALK-INVERSE @ INDEXED-STEPS?
+   around plan PLAN-GRAPH ! ;
 
 \ The distinct values of r's one binding, the walk's seed, as a derived table.
 : SEED-TABLE ( ^plan ^relation -- ^rel )
@@ -1760,7 +1795,7 @@ STRUCTURE term-list DERIVE addr
          plan w WALK-SEED @ VAR {: seed:n :}
          plan r plan GROUP-FILTERS [: plan swap r seed READS-REST? ;]
          +EARLY-FILTERS-IF  plan it r DROP-BEFORE
-         plan items w r EACH-SEED? if
+         plan items at w r EACH-SEED? if
             plan items at to w r held JOIN-EACH exit
          then
       then
