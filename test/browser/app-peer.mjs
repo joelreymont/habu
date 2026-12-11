@@ -58,7 +58,11 @@
 // call. A tenth frame's host context lists only the inline display mode and
 // its view_socket is answered with a tool error: its view asks for no display
 // mode, its module's tools/call is answered -32000 with that error's text,
-// and it makes no socket. In a tab of its own, under virtual time, a frame
+// and it makes no socket. An eleventh frame, not displayed, so its entries
+// are laid out at 0 px as in a hidden tab, is sent the last ten entries of
+// the tree; once displayed 900 by 700 px, its resized tree asks for the
+// entries it shows, and the module's answer fills them from the first. In a
+// tab of its own, under virtual time, a frame
 // whose parent answers nothing shows its ui/initialize's rejection once the
 // request's 60 s deadline has passed. DIR holds
 // data.bin, the file dropped, and receives chrome.log;
@@ -830,6 +834,24 @@ try {
     "a view whose host lists its modes without fullscreen asks for no display mode");
   console.log("Headless Chrome: a host whose context lists only the inline display mode is asked for none");
   console.log(`Headless Chrome: socket: view_socket answered with a tool error answers the module's tools/call ${JSON.stringify(failed)}, and the view makes no socket`);
+
+  // A tree drawn while its frame is not displayed measures its line as 0
+  // px; the resize that gives #side its size measures it and asks for the
+  // entries #side shows, which the module answers from the first.
+  await evaluate(`(addLive("unseen", ${JSON.stringify(SOCKET_ERROR)}), unseen.frame.style.display = "none")`);
+  await until(() => evaluate("unseen.frame.contentDocument?.querySelector('form input')?.disabled === false"));
+  const unseenLabels = `[...unseen.frame.contentDocument.querySelectorAll('#tree li .tree-label')].map((b) => b.textContent)`;
+  await evaluate(`(() => { const f = unseen.frame.contentDocument.querySelector('form input');
+    f.value = "tree"; f.form.requestSubmit(); })()`);
+  await until(async () => (await evaluate(unseenLabels)).length === 10);
+  assert.equal(await evaluate("unseen.frame.contentDocument.querySelector('#tree li').offsetHeight"), 0,
+    "an entry drawn in a frame that is not displayed is 0 px tall");
+  await evaluate(`Object.assign(unseen.frame.style, { display: "", width: "900px", height: "700px" })`);
+  await until(async () => (await evaluate(unseenLabels))[0] === "1").catch(async (error) => {
+    throw new Error(`the shown tree holds ${JSON.stringify(await evaluate(unseenLabels))}, not the entries from 1`, { cause: error });
+  });
+  await evaluate("unseen.frame.remove()");
+  console.log("Headless Chrome: a tree drawn while its frame was not displayed asks for the entries it shows once displayed");
 
   // Virtual time runs the silent tab's timers as soon as it is idle, so its
   // frame's 60 s deadline passes without a 60 s wait.

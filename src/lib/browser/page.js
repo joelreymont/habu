@@ -73,7 +73,10 @@ export function sceneTree(onControl, onScrolled, signal) {
   const offset = () =>
     tree.getBoundingClientRect().top - side.getBoundingClientRect().top - side.clientTop + side.scrollTop;
 
+  // A tree drawn while #side had no layout, as in a hidden tab, measured 0;
+  // the first scroll or resize after it has a size measures the line here.
   const ask = () => {
+    line ||= tree.querySelector("li")?.offsetHeight || 0;
     if (!line) return;
     const { count, first, entries } = held;
     const top = side.scrollTop - offset(), height = side.clientHeight;
