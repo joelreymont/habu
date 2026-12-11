@@ -1987,9 +1987,8 @@ ENUM meet-case
    raises s BINDING-RAISES!
    pair s BINDING-PAIR! pair 0= s BINDING-MERGED! ;
 
-\ s becomes its variable's value once o joins it; under an OPTIONAL o's
-\ side may be missing; an always bound s takes a sure o that ranks higher or
-\ whose native shape is within s's.
+\ s becomes its variable's value once o joins it, maybe under an OPTIONAL; an
+\ always bound s takes a sure o ranking higher, or a narrower native shape.
 : MERGE ( ^plan ^binding ^binding bool -- )
    {: plan s:^ o:^ optional:bool :}
    o BINDING-ALWAYS? optional 0= and {: sure:bool :}
@@ -1998,7 +1997,7 @@ ENUM meet-case
       o BINDING-SHAPE @ s BINDING-SHAPE @ {: x:n y:n :}
       x y = if exit then
       o RANK s RANK > if s o TAKE exit then
-      x -1 > if plan x y WITHIN? if s o TAKE then then exit
+      x -1 > if plan x y WITHIN? if x s BINDING-SHAPE ! then then exit
    then
    sure if s o TAKE true s BINDING-ALWAYS! exit then
    plan s o COALESCED ;
