@@ -18,6 +18,7 @@ Walks(b, l) ==
       [] l = <<"setting-up", "ready", "holding">> -> SetUp(b)
       [] l = <<"waiting", "handed", "resetting">> -> Handed(b)
       [] l = <<"waiting", "vacated", "connecting">> -> Vacated(b)
+      [] l = <<"waiting", "due", "waiting">> -> HeadDue(b)
       [] l = <<"waiting", "halted", "ended">> -> QuitQueue(b)
       [] l = <<"holding", "clean", "ended">> -> ReturnClean(b)
       [] l = <<"resetting", "ready", "holding">> -> ResetReady(b)

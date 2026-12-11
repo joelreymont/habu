@@ -276,13 +276,18 @@ connections and other clients take and leave and a server restart ends
 without the pool knowing. Each borrower is of a party, which the constant
 Parties, a partition of the borrowers, gives; the queue is a line of the
 parties that have waiters, each with its own line of waiters. A borrower
-takes an idle connection, connects when none is idle, nobody waits and no
-connect is in flight, and joins the pool's own queue behind a connect in
-flight. When the server rejects its connect 53300 it connects again where a
+takes an idle connection, connects when none is idle, nobody waits, no
+connect is in flight and the room is not known full, and joins the pool's own
+queue behind a connect in flight or a room known full. When the server rejects its connect 53300 it connects again where a
 session's count ended since its connect began, else waits at its party's
 head, its party at the line's head, while the pool has a live connection,
 else, other clients holding the room, keeps the pool's one connect and
-connects again after a wait the model leaves out. A borrower that joins the queue joins its party's line
+connects again after a wait the model leaves out. A `full` rejection keeps
+the room known full until a session's count ends or Due, ROOM-MAX-MS passing,
+which the model leaves untimed. While waiters queue with no connect in
+flight, the head waiter alone waits on that deadline, and once the room is no
+longer known full it is told to connect (HeadDue), so room other clients freed
+reaches the queue without a return of the pool's. A borrower that joins the queue joins its party's line
 at its end, and a party joins the line at its end with its first waiter. The
 head waiter is the head party's first; once it is served its party goes to
 the line's end if it still has waiters, else leaves the line, and a halted
@@ -315,7 +320,8 @@ does a hand to a borrower waiting at the head after `full`, so a told
 borrower that ends `full` was granted nothing and one connecting when a
 waiter joined passes it by none; and that a connection is idle only while nobody waits; that at most one
 connect is in flight, held by a borrower that passes it on, and that the
-pool's `dialing` says whether one is (OneConnect); that a connect ending
+pool's `dialing` says whether one is (OneConnect); that no connect starts
+while the room is known full (KnownWaits); that a connect ending
 connected while borrowers wait tells the head waiter to connect
 (ConnectPassed); that a connect rejected after a session's count ended
 connects again (FreedRetried) and one that ends `full` waits at its party's
@@ -356,8 +362,9 @@ tlc -workers auto -metadir /tmp/habu-tlc -config spec/PgPoolTwo.cfg spec/PgPoolF
 ```
 
 A pass ends "Model checking completed. No error has been found."
-`PgPool.cfg` finds 3,025,902 distinct states, depth 53, in about 56 minutes
-with eight workers, and `PgPoolTwo.cfg` 297,264 in about 6 minutes.
+`PgPool.cfg` finds 4,313,457 distinct states, depth 54, in 23 minutes with
+twelve workers, and `PgPoolTwo.cfg` 504,159, depth 44, in 1 minute 45
+seconds.
 
 Three mutants must fail. A copy of `PgPool.tla` whose ServerEnds is never
 enabled, as a drain task that stops reading leaves its session blocked on its
@@ -386,6 +393,23 @@ first served does, violates InTurn: with all three borrowers waiting on a
 closing connection's room, the party of two is told to connect, connects and
 tells its second waiter to connect, which ends `full` and is then handed the
 first's return, passing the party of one twice.
+
+Five more mutants must fail under `PgPoolTwo.cfg`. A copy whose AskNone
+drops its `~known` guard, as an ASKED that connects past a room known full
+does, violates KnownWaits. A copy whose Freeing keeps `known' = known` in
+place of `known' = FALSE`, as an UNCOUNT that leaves the room known full
+does, violates KnownWaits: other clients take the room, the waiter's connect
+ends `full`, a server restart ends the holder's connection, and its loss
+tells the waiter to connect while the room is known full. A copy whose Lose
+is `IF dialing \/ known THEN UNCHANGED <<line, waits, given, dialing>> ELSE
+Vacate`, as a LOSE that leaves the queue to the room's deadline does,
+violates NoStrandedWaiter: the loss of the pool's one connection leaves the
+waiter at the head waiting only on the room's deadline, though the loss
+freed the room. A copy whose HeadDue drops its `~known` guard, as a WAITED
+that answers `due` without ROOM-FULL? does, violates KnownWaits. A copy
+whose HeadDue drops its `~dialing` guard, as a WAITED without the dialing
+check does, violates OneConnect: a waiter that asked behind another's
+connect is told to connect too.
 
 ## PgPoolReaper
 

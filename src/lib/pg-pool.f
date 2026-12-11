@@ -6,20 +6,30 @@
 \
 \ A borrow is one run of BORROW-MACHINE, which spec/PgPool.tla models. An idle
 \ connection is lent first, after ENDED? says it lives; one that ended is
-\ closed and the next tried. With none idle, nobody waiting and no connect
-\ in flight the borrower connects; with a connect in flight it joins the
-\ queue, and a connect that ends connected while anyone waits tells the head
-\ to connect next, so the pool grows by one connection per connect while
-\ borrowers wait. PostgreSQL's rejection 53300, too many connections for the
-\ server, the database or the role, is the limit: the borrower then connects
-\ again where a session's count ended since its connect began, else waits
-\ in the pool's own queue for the next return while the pool holds a live
-\ connection, else, other clients holding the room, it keeps the pool's one
-\ connect, so later borrowers queue behind it rather than ask a full server,
-\ and waits a backoff doubling from ROOM-FIRST-MS to ROOM-MAX-MS before it
-\ connects again, until a connect is not refused 53300 or its task halts: the
-\ caller owns deadlines. Any other rejection is E-CONNECT. CONNECT-WAITING
-\ waits the same way for a connection kept outside any pool.
+\ closed and the next tried. With none idle, nobody waiting, no connect in
+\ flight and the room not known full the borrower connects; else it joins
+\ the queue, and a connect that ends connected while anyone waits tells the
+\ head to connect next, so the pool grows by one connection per connect
+\ while borrowers wait. PostgreSQL's rejection 53300, too many connections
+\ for the server, the database or the role, is the limit: the borrower then
+\ connects again where a session's count ended since its connect began,
+\ else waits in the pool's own queue, for the next return or the room's
+\ ROOM-MAX-MS (below), while the pool holds a live connection, the pool
+\ keeping the refused room known full until a connection of the pool ends
+\ or ROOM-MAX-MS passes, borrowers queuing meanwhile, so a full room is
+\ asked again at most once per ROOM-MAX-MS while it stays full; else, other
+\ clients holding the room, it keeps the pool's one connect, so later
+\ borrowers queue behind it rather than ask a full server, and waits a
+\ backoff doubling from ROOM-FIRST-MS to ROOM-MAX-MS before it connects
+\ again, until a connect is not refused 53300
+\ or its task halts: the caller owns deadlines. Any other rejection is
+\ E-CONNECT. CONNECT-WAITING waits the same way for a connection kept
+\ outside any pool.
+\ While waiters queue with no connect in flight, the head waiter alone waits
+\ on a deadline, the room's ROOM-MAX-MS, and a waiter that becomes the head
+\ is woken to take it up; once the room is no longer known full the head
+\ connects itself, so room that other clients freed reaches the queue
+\ without a return of the pool's.
 \ While anyone waits, a new borrower joins the queue. At the body's end the
 \ connection goes to the head waiter, else to the idle list. One left
 \ mid-session (not IDLE?, or marked) goes to the head waiter marked, so the
@@ -123,7 +133,8 @@ $3030333335 constant TOO-MANY
 1 constant GOT-HANDED
 2 constant GOT-VACATED
 
-\ A crowded borrow's first wait for room, and the most its doubling reaches.
+\ A crowded borrow's first wait for room, and the most its doubling reaches,
+\ which is also how long a `full` refusal keeps the room known full.
 10 constant ROOM-FIRST-MS
 1000 constant ROOM-MAX-MS
 
@@ -132,7 +143,7 @@ ENUM borrow-state DERIVE eq
 ENUM ask-input idle none behind ;ENUM
 ENUM connect-input connected full freed crowded failed ;ENUM
 ENUM setup-input ready ;ENUM
-ENUM wait-input handed vacated halted ;ENUM
+ENUM wait-input handed vacated due halted ;ENUM
 ENUM reset-input ready failed ;ENUM
 ENUM return-input clean dirty broken ;ENUM
 
@@ -156,6 +167,8 @@ STRUCTURE pool-rec DERIVE addr
    FIELD live n                   \ idle, lent or closing
    FIELD freed n                  \ times live fell
    FIELD dialing bool             \ a connect in flight
+   FIELD room-freed n             \ `freed` at the last `full` refusal
+   FIELD room-due n               \ that refusal's TIME:DEADLINE, 0 for none
 ;STRUCTURE
 \ A party. last: its last waiter; next: the party after it in the queue,
 \ read only while it has waiters.
@@ -325,15 +338,31 @@ CAST: >PARTY ( n -- party )
    id >CONNECTION NAMED-SLOT {: slot:n :}
    owner slot CONN-OWNER! ;
 
+\ Called only while some party waits.
+: HEAD-WAITER ( ^pool-rec -- ^borrow )
+   HEAD-PARTY LAST-WAITER BORROW-NEXT @ ;
+
+: HEAD? ( ^borrow ^pool-rec -- bool ) {: b:^ p:^ :}
+   p WAITING? 0= if false exit then
+   p HEAD-WAITER b = ;
+
+\ A new head with no connect in flight is woken: it waits with no deadline
+\ until it finds it is the head (WAITED).
+: WAKE-HEAD ( ^pool-rec -- ) {: p:^ :}
+   p WAITING? 0= if exit then
+   p POOL-REC-DIALING @ if exit then
+   p HEAD-WAITER BORROW-TASK @ TASK:WAKE ;
+
 \ The head waiter takes connection id, owned by its task before it wakes.
 : HAND-ON ( n ^pool-rec -- ) {: id:n p:^ :}
    p DEQUEUE {: w:^ :}
    id w BORROW-OWNER @ ADOPT
    id w BORROW-CONN !
-   GOT-HANDED w WAKE-WITH ;
+   GOT-HANDED w WAKE-WITH
+   p WAKE-HEAD ;
 
-\ The pool's one connect goes to the head waiter, which connects itself;
-\ with nobody waiting no connect is in flight.
+\ The pool's one connect goes to the head waiter, which connects itself, the
+\ rest waiting on it unwoken; with nobody waiting no connect is in flight.
 : VACATE ( ^pool-rec -- ) {: p:^ :}
    p WAITING? p POOL-REC-DIALING !
    p WAITING? if GOT-VACATED p DEQUEUE WAKE-WITH then ;
@@ -588,8 +617,14 @@ SINK-LEN SCRATCH-BUFFER: SINK
 : POOL-OF ( ^borrow -- ^pool-rec ) BORROW-POOL @ ;
 : HELD ( ^borrow -- connection ) BORROW-CONN @ >CONNECTION ;
 
-\ An idle connection, adopted; `behind`, also behind a connect in flight,
-\ holds the facility for JOIN-TAIL; `none` takes the pool's one connect.
+\ The room is known full: a `full` refusal came less than ROOM-MAX-MS ago
+\ and no connection of the pool ended since. A room-due of 0 has passed.
+: ROOM-FULL? ( ^pool-rec -- bool ) {: p:^ :}
+   p POOL-REC-ROOM-DUE @ TIME:MONO-NS >
+   p POOL-REC-FREED @ p POOL-REC-ROOM-FREED @ = and ;
+
+\ An idle connection, adopted; `behind`, also behind a connect in flight or a
+\ room known full, holds the facility for JOIN-TAIL; `none` takes the connect.
 : ASKED ( ^borrow -- ask-input ) {: b:^ :}
    b POOL-OF {: p:^ :}
    p LOCK
@@ -597,7 +632,7 @@ SINK-LEN SCRATCH-BUFFER: SINK
    id 0<> if
       id b BORROW-CONN !  p UNLOCK  construct ask-input idle exit
    then
-   p WAITING? p POOL-REC-DIALING @ or if
+   p WAITING? p POOL-REC-DIALING @ or p ROOM-FULL? or if
       construct ask-input behind exit
    then
    true p POOL-REC-DIALING !  true b BORROW-HEIR !
@@ -638,8 +673,12 @@ SINK-LEN SCRATCH-BUFFER: SINK
       rejected OF drop b REFUSED ENDOF
    ;MATCH ;
 
+\ Keeps the refusal before SERVE-IDLE, so its LOSE of an idle connection that
+\ ended ends the room's known-full state at once.
 : JOIN-FULL ( ^borrow -- ) {: b:^ :}
    b POOL-OF {: p:^ :}
+   p POOL-REC-FREED @ p POOL-REC-ROOM-FREED !
+   ROOM-MAX-MS >MS TIME:DEADLINE p POOL-REC-ROOM-DUE !
    false p POOL-REC-DIALING !
    NOTHING b BORROW-GIVEN atomic!
    b p JOIN-HEAD
@@ -673,18 +712,29 @@ SINK-LEN SCRATCH-BUFFER: SINK
 : WAIT-ROOM ( ^borrow -- ) {: b:^ :}
    b BORROW-BACKOFF @ ROOM-WAIT b BORROW-BACKOFF ! ;
 
+\ Only the head, with no connect in flight, waits on the room's deadline; it
+\ is then `due`, which holds the facility for PASS-ON.
 : WAITED ( ^borrow -- wait-input ) {: b:^ :}
+   b POOL-OF {: p:^ :}
    begin
       b BORROW-GIVEN atomic@ {: g:n :}
       g GOT-HANDED = if construct wait-input handed exit then
       g GOT-VACATED = if construct wait-input vacated exit then
       TASK:HALT-DUE? if construct wait-input halted exit then
-      TASK:WAIT
+      p LOCK
+      b p HEAD? p POOL-REC-DIALING @ 0= and if
+         p ROOM-FULL? 0= if construct wait-input due exit then
+         p POOL-REC-ROOM-DUE @  p UNLOCK
+         TASK:WAIT-UNTIL drop
+      else
+         p UNLOCK  TASK:WAIT
+      then
    again ;
 
 : INHERIT ( ^borrow -- ) true swap BORROW-HEIR ! ;
 
-\ Nothing is idle while anyone waits, so the head waiter connects next.
+\ Nothing is idle while anyone waits, so the head waiter connects next: after
+\ a connect that ended connected, or when `due`.
 : PASS-ON ( ^borrow -- ) POOL-OF dup VACATE UNLOCK ;
 
 \ A live connection is clean unless marked or not IDLE?; `clean` and `dirty`
@@ -759,12 +809,17 @@ SINK-LEN SCRATCH-BUFFER: SINK
    PREPARE construct setup-input ready ;
 
 \ A waiter that a hand reached meanwhile holds a connection, which goes back;
-\ one a vacancy reached tells the next head.
+\ one a vacancy reached tells the next head; a head that leaves with no
+\ connect in flight wakes the next.
 : QUIT-QUEUE ( ^borrow -- ) {: b:^ :}
    b POOL-OF {: p:^ :}
    p LOCK
    b BORROW-GIVEN atomic@ {: g:n :}
-   g NOTHING = if b p UNLINK then
+   g NOTHING = if
+      b p HEAD? {: head:bool :}
+      b p UNLINK
+      head if p WAKE-HEAD then
+   then
    g GOT-VACATED = if p VACATE then
    p UNLOCK
    g GOT-HANDED = if
@@ -808,6 +863,7 @@ FSM:DEFINE BORROW-MACHINE ( ^borrow ) borrow-state ask-input
    IN waiting  WAITED ( wait-input )
       handed     -            >resetting
       vacated    INHERIT      >connecting
+      due        PASS-ON      >waiting
       halted     QUIT-QUEUE   >ended
    IN resetting  RESET ( reset-input )
       ready      -            >holding

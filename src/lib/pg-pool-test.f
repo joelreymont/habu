@@ -8,6 +8,7 @@ require src/lib/test/assert.f
 require src/lib/test/wait.f
 require src/lib/string.f
 require src/lib/task.f
+require src/lib/time.f
 require src/lib/heap.f
 require src/lib/allocator.f
 require src/lib/vector.f
@@ -38,14 +39,14 @@ global
 : PG-POOL-TEST-QUEUED? ( pool -- bool ) REC WAITING? ;
 : PG-POOL-TEST-WAITERS ( pool -- n )
    REC dup LOCK dup ALL-WAITERS swap UNLOCK ;
+: PG-POOL-TEST-ROOM-MS ( -- n ) ROOM-MAX-MS ;
 ;package
 
 package PG-POOL-TEST
 
 using PG
 
-TYPED-VARIABLE ONE-INFO ^VEC:vector<u8>   \ conninfo of a role limited to 1
-TYPED-VARIABLE ONE PG:pool
+TYPED-VARIABLE ONE-INFO ^VEC:vector<u8>   \ conninfo of the case's role, limited to 1
 TYPED-VARIABLE SLOW-INFO ^VEC:vector<u8>  \ conninfo naming SLOW's sessions
 TYPED-VARIABLE SLOW PG:pool               \ its setup sleeps while SLOWING is 1
 variable SLOWING
@@ -79,8 +80,8 @@ TASK:MIN-STACK TASK:TASK SETTING-UP
 
 : SQL ( PG:connection str -- ) [: ;] WITH-RESULT ;
 
-\ A role is the server's, so the run's database names the roles it makes:
-\ <database>_one, _two, _full, _halted and _waiting.
+\ Role names start with the run's database, roles being the server's. A
+\ session holds its role's room past its close: each limited case has its own.
 TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
 
 : DB-NAME! ( PG:connection -- ) {: c :}
@@ -103,14 +104,26 @@ TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
 : ROLES ( -- )
    SUPER {: c :}
    c DB-NAME!
-   c s" create role " s" _one login connection limit 1" ROLE-SQL
+   c s" create role " s" _served login connection limit 1" ROLE-SQL
+   c s" create role " s" _known login connection limit 1" ROLE-SQL
+   c s" create role " s" _dirty login connection limit 1" ROLE-SQL
+   c s" create role " s" _sleep login connection limit 1" ROLE-SQL
+   c s" create role " s" _quit login connection limit 1" ROLE-SQL
+   c s" create role " s" _turn login connection limit 1" ROLE-SQL
+   c s" create role " s" _turnhalt login connection limit 1" ROLE-SQL
+   c s" create role " s" _haltidle login connection limit 1" ROLE-SQL
+   c s" create role " s" _lock login connection limit 1" ROLE-SQL
+   c s" create role " s" _lone login connection limit 1" ROLE-SQL
+   c s" create role " s" _kept login connection limit 1" ROLE-SQL
    c s" create role " s" _two login connection limit 1" ROLE-SQL
    c s" create role " s" _full login connection limit 1" ROLE-SQL
    c s" create role " s" _halted login connection limit 1" ROLE-SQL
    c s" create role " s" _waiting login connection limit 1" ROLE-SQL
+   c s" create role " s" _freed login connection limit 2" ROLE-SQL
+   c s" create role " s" _freedhalt login connection limit 2" ROLE-SQL
    c s" create table habu_pool_lock (id int)" SQL
    c s" insert into habu_pool_lock values (1)" SQL
-   c s" grant select, update on habu_pool_lock to " s" _one" ROLE-SQL
+   c s" grant select, update on habu_pool_lock to " s" _lock" ROLE-SQL
    c PG:CLOSE ;
 
 : INFO ( str -- ^VEC:vector<u8> ) {: more:str :}
@@ -142,6 +155,17 @@ TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
    0 ATTEMPTS ! 0 REFUSALS ! 0 SETUPS ! 0 FIRST-PID ! 0 SEEN-PID !
    false SEEN-IDLE ! ;
 
+\ Opens a fresh pool, CASE-POOL, of the case's role, named by its
+\ tail.
+: CASE-OPEN ( str -- )
+   ROLE-INFO ONE-INFO !
+   [: ONE-CONNECT ;] [: SET-UP ;] 0 POOL-OPEN CASE-POOL ! ;
+
+\ Closes the case's pool, with nothing lent.
+: CASE-CLOSE ( -- )
+   CASE-POOL @ POOL-CLOSE
+   ONE-INFO @ VEC:DELETE ;
+
 : QUEUED ( ^n -- ) {: t:^ :}
    [: CASE-POOL @ PG-POOL-TEST-QUEUED? t TASK:DONE? or ;]
    TEST-WAIT:POLL ;
@@ -163,8 +187,8 @@ TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
    ;MATCH ;
 
 
-\ The waiter is rejected 53300 while the first borrow holds the role's one
-\ connection, and runs on that connection once it returns.
+\ The waiter, refused 53300 while the first borrow holds the role's one
+\ connection, runs on it once it returns: two connects, one refused, one setup.
 : SERVED-BODY ( PG:connection -- )
    PID FIRST-PID !
    [: WAITER ;] SERVED-WAITER TASK:ACTIVATE
@@ -172,18 +196,83 @@ TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
 
 : SERVED-CASES ( -- )
    s" a refused borrower waits and is served at the first's return" T-LABEL
-   RESET ONE @ CASE-POOL !
-   ONE @ [: SERVED-BODY ;] WITH-CONNECTION
+   RESET s" _served" CASE-OPEN
+   CASE-POOL @ [: SERVED-BODY ;] WITH-CONNECTION
    SERVED-WAITER JOINED
    SEEN-PID @ FIRST-PID @ T=
    ATTEMPTS @ 2 T=
    REFUSALS @ 1 T=
-   SETUPS @ 1 T= ;
+   SETUPS @ 1 T=
+   CASE-CLOSE ;
 
 
-\ The connection goes back inside its transaction, so the waiter resets it
-\ and runs on the same backend: the role's one connection is never closed.
+\ Borrowers come one at a time, nobody queued, each served by the last's
+\ return, the pool holding the role's room: a refusal per ROOM-MAX-MS at most.
+20 constant ROOM-K
+
+STRUCTURE holder DERIVE addr
+   FIELD task ^n
+   FIELD go n                               \ atomic, 1 once it may return
+   FIELD held n                             \ atomic, 1 once its body runs
+;STRUCTURE
+
+: HOLDS? ( ^holder -- bool ) HOLDER-HELD atomic@ 0<> ;
+
+: HOLDER-BODY ( ^holder -- ) {: h:^ :}
+   CASE-POOL @ [: drop 1 h HOLDER-HELD atomic!
+      [: h HOLDER-GO atomic@ 0<> ;] TEST-WAIT:POLL ;] WITH-CONNECTION
+   0 TASK:RETURN ;
+
+\ Starts a borrower of CASE-POOL whose body holds the connection until its go.
+: HOLDER-START ( -- ^holder )
+   HEAP:ALLOCATOR [type] holder ALLOC:NEW {: h:^ :}
+   0 h HOLDER-GO !  0 h HOLDER-HELD !
+   TASK:MIN-STACK TASK:NEW h HOLDER-TASK !
+   h [: HOLDER-BODY ;] h HOLDER-TASK @ TASK:ACTIVATE-WITH
+   h ;
+
+: HOLDER-END ( ^holder -- ) {: h:^ :}
+   1 h HOLDER-GO atomic!
+   h HOLDER-TASK @ JOINED
+   h HOLDER-TASK @ TASK:FREE
+   HEAP:ALLOCATOR h ALLOC:DELETE ;
+
+\ Waits until the borrower holds the connection or its task ended.
+: SETTLED ( ^holder -- ) {: h:^ :}
+   [: h HOLDS? h HOLDER-TASK @ TASK:DONE? or ;] TEST-WAIT:POLL
+   h HOLDS? TTRUE ;
+
+\ The next borrower queues, refused or not, before the holder returns.
+: NEXT-HOLDER ( ^holder -- ^holder ) {: prev:^ :}
+   HOLDER-START {: h:^ :}
+   [: CASE-POOL @ PG-POOL-TEST-WAITERS 1 = h HOLDER-TASK @ TASK:DONE? or ;]
+   TEST-WAIT:POLL
+   prev HOLDER-END
+   h SETTLED
+   h ;
+
+\ A REFUSALS over the bound fails as `expected <bound> got <REFUSALS>`.
+: KNOWN-FULL-CASES ( -- )
+   s" a pool holding its role's whole room asks it again at most once a second" T-LABEL
+   RESET s" _known" CASE-OPEN
+   TIME:MONO-NS {: t0:n :}
+   HOLDER-START dup SETTLED
+   ROOM-K 0 ?do NEXT-HOLDER loop
+   1 t0 TIME:ELAPSED-MS PG-POOL-TEST-ROOM-MS / + {: bound:n :}
+   REFUSALS @ dup bound min T=
+   TIME:MONO-NS {: t1:n :}
+   [: t1 TIME:ELAPSED-MS PG-POOL-TEST-ROOM-MS > ;] TEST-WAIT:POLL
+   REFUSALS @ {: n:n :}
+   NEXT-HOLDER
+   REFUSALS @ n 1 + T=
+   HOLDER-END
+   CASE-CLOSE ;
+
+
+\ The connection goes back inside its transaction, so the waiter, refused
+\ once, resets it and runs on the same backend, never closed: one setup.
 : DIRTY-BODY ( PG:connection -- ) {: c :}
+   RESET
    c PID FIRST-PID !
    c s" begin" SQL
    [: WAITER ;] DIRTY-WAITER TASK:ACTIVATE
@@ -191,27 +280,26 @@ TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
 
 : DIRTY-CASES ( -- )
    s" a return inside a transaction is reset for the waiter" T-LABEL
-   RESET ONE @ CASE-POOL !
-   ONE @ [: DIRTY-BODY ;] WITH-CONNECTION
+   s" _dirty" CASE-OPEN
+   CASE-POOL @ [: DIRTY-BODY ;] WITH-CONNECTION
    DIRTY-WAITER JOINED
    SEEN-PID @ FIRST-PID @ T=
    SEEN-IDLE @ TTRUE
    ATTEMPTS @ 1 T=
    REFUSALS @ 1 T=
-   SETUPS @ 1 T= ;
+   SETUPS @ 1 T=
+   CASE-CLOSE ;
 
 
-\ The holder's task is halted in its statement's wait, so its connection goes
-\ back with the statement in flight. The waiter cancels it, resets the session
-\ and runs on the same backend; reconnecting would meet 53300 while the old
-\ backend still runs its statement, with no connection left to wait for.
-\ Only the cancel ends the sleep.
+\ The halted holder's connection goes back mid-statement; the waiter cancels
+\ and resets it on the same backend, as a reconnect meets 53300 while it runs.
 : SLEEPER-BODY ( PG:connection -- ) {: c :}
+   RESET
    c PID FIRST-PID !
    c s" select pg_sleep(3600)" SQL ;
 
 : SLEEPING ( -- )
-   ONE @ [: SLEEPER-BODY ;] WITH-CONNECTION 0 TASK:RETURN ;
+   CASE-POOL @ [: SLEEPER-BODY ;] WITH-CONNECTION 0 TASK:RETURN ;
 
 \ 0 while FIRST-PID is unset, so the wait covers the sleeper's start too.
 : SLEEPS? ( PG:connection -- bool ) {: c :}
@@ -224,7 +312,7 @@ TYPED-VARIABLE DB-NAME ^VEC:vector<u8>
    [: c SLEEPS? ;] TEST-WAIT:POLL
    c PG:CLOSE ;
 
-TYPED-VARIABLE TWO-INFO ^VEC:vector<u8>   \ conninfo of a second role limited to 1
+TYPED-VARIABLE TWO-INFO ^VEC:vector<u8>   \ conninfo of SETUP-HALT-CASES' role
 variable SETUP-SLEEPS                     \ 1 while the next setup sleeps
 TASK:MIN-STACK TASK:TASK SETUP-SLEEPER
 TASK:MIN-STACK TASK:TASK SETUP-WAITER
@@ -248,6 +336,7 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
 : SETUP-HALT-CASES ( -- )
    s" a borrower halted in its setup gives the connection back marked" T-LABEL
    RESET 1 SETUP-SLEEPS !
+   s" _two" ROLE-INFO TWO-INFO !
    [: TWO-CONNECT ;] [: SLEEPY-SET-UP ;] 0 POOL-OPEN CASE-POOL !
    [: SETUP-SLEEPING ;] SETUP-SLEEPER TASK:ACTIVATE
    AWAIT-SLEEP
@@ -259,11 +348,12 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    SEEN-PID @ FIRST-PID @ T=
    ATTEMPTS @ 2 T=
    SETUPS @ 2 T=
-   CASE-POOL @ POOL-CLOSE ;
+   CASE-POOL @ POOL-CLOSE
+   TWO-INFO @ VEC:DELETE ;
 
 : SLEEP-CASES ( -- )
    s" a halted holder's connection is cancelled and reset" T-LABEL
-   RESET ONE @ CASE-POOL !
+   s" _sleep" CASE-OPEN
    [: SLEEPING ;] SLEEPER TASK:ACTIVATE
    AWAIT-SLEEP
    [: WAITER ;] SLEEP-WAITER TASK:ACTIVATE
@@ -275,10 +365,14 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    SEEN-IDLE @ TTRUE
    ATTEMPTS @ 1 T=
    REFUSALS @ 1 T=
-   SETUPS @ 1 T= ;
+   SETUPS @ 1 T=
+   CASE-CLOSE ;
 
 
+\ It counts from the first borrow's hold: the halted waiter's refused
+\ connect; the next borrow takes the idle connection.
 : HALTED-BODY ( PG:connection -- )
+   RESET
    PID FIRST-PID !
    [: WAITER ;] HALTED-WAITER TASK:ACTIVATE
    HALTED-WAITER QUEUED
@@ -288,11 +382,12 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
 
 : HALTED-CASES ( -- )
    s" a halted waiter leaves the queue" T-LABEL
-   RESET ONE @ CASE-POOL !
-   ONE @ [: HALTED-BODY ;] WITH-CONNECTION
+   s" _quit" CASE-OPEN
+   CASE-POOL @ [: HALTED-BODY ;] WITH-CONNECTION
    SEEN-PID @ 0 T=
-   ONE @ [: PID ;] WITH-CONNECTION FIRST-PID @ T=
-   ATTEMPTS @ 1 T= ;
+   CASE-POOL @ [: PID ;] WITH-CONNECTION FIRST-PID @ T=
+   ATTEMPTS @ 1 T=
+   CASE-CLOSE ;
 
 
 \ The body ends inside its transaction, holding the row's lock, with nobody
@@ -303,39 +398,40 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
 
 : LOCK-CASES ( -- )
    s" a borrow ended in a transaction, nobody waiting, frees its locks" T-LABEL
-   RESET
-   ONE @ [: LOCK-BODY ;] WITH-CONNECTION
+   RESET s" _lock" CASE-OPEN
+   CASE-POOL @ [: LOCK-BODY ;] WITH-CONNECTION
    SUPER {: c :}
    c s" update habu_pool_lock set id = 2" SQL
    c s" select id from habu_pool_lock" [: 0 >ROW 0 >COL INT swap ;] WITH-RESULT
    2 T=
-   c PG:CLOSE ;
+   c PG:CLOSE
+   CASE-CLOSE ;
 
 
-\ The taker borrows the idle connection with its halt pending, which no PAUSE
-\ has served: a halt under the pool's facility would hang the next borrow.
-\ The halt's request wakes its WAIT, which serves no halt.
+\ The taker borrows the idle connection with its halt pending, unserved: a
+\ halt under the pool's facility would hang the next borrow; WAIT serves none.
 : TAKER ( -- )
    begin TASK:HALTED? 0= while TASK:WAIT repeat
-   ONE @ [: drop ;] WITH-CONNECTION
+   CASE-POOL @ [: drop ;] WITH-CONNECTION
    TASK:PAUSE
    0 TASK:RETURN ;
 
 : HALT-IDLE-CASES ( -- )
    s" a borrow with a halt pending leaves the pool usable" T-LABEL
-   RESET
-   ONE @ [: PID FIRST-PID ! ;] WITH-CONNECTION
+   s" _haltidle" CASE-OPEN
+   CASE-POOL @ [: RESET PID FIRST-PID ! ;] WITH-CONNECTION
    [: TAKER ;] HALT-TAKER TASK:ACTIVATE
    HALT-TAKER TASK:HALT
    HALT-TAKER E-TASK-NO-RESULT JOINED-ERR
-   ONE @ [: PID ;] WITH-CONNECTION FIRST-PID @ T=
-   ATTEMPTS @ 0 T= ;
+   CASE-POOL @ [: PID ;] WITH-CONNECTION FIRST-PID @ T=
+   ATTEMPTS @ 0 T=
+   CASE-CLOSE ;
 
 
 \ The holder is halted in its statement, nobody waiting, so the pool drops
 \ it; the next borrower, refused 53300 meanwhile, waits for the drain's end.
 : LONE-SLEEPING ( -- )
-   ONE @ [: dup PID FIRST-PID ! s" select pg_sleep(3600)" SQL ;]
+   CASE-POOL @ [: dup PID FIRST-PID ! s" select pg_sleep(3600)" SQL ;]
    WITH-CONNECTION
    0 TASK:RETURN ;
 
@@ -343,12 +439,13 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
 
 : LONE-CASES ( -- )
    s" a halted holder's room, nobody waiting, goes to the next borrower" T-LABEL
-   RESET
+   RESET s" _lone" CASE-OPEN
    [: LONE-SLEEPING ;] LONE-SLEEPER TASK:ACTIVATE
    AWAIT-SLEEP
    LONE-SLEEPER TASK:HALT
    LONE-SLEEPER E-TASK-NO-RESULT JOINED-ERR
-   ONE @ BORROWED 0 T= ;
+   CASE-POOL @ BORROWED 0 T=
+   CASE-CLOSE ;
 
 
 : PID-GONE? ( PG:connection -- bool ) {: c :}
@@ -384,6 +481,8 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
 : SETUP-CASES ( -- )
    s" a borrower halted in its setup, nobody waiting, leaves no session" T-LABEL
    RESET 1 SLOWING !
+   s" application_name=habu_pool_slow" INFO SLOW-INFO !
+   [: SLOW-CONNECT ;] [: SLOW-SET-UP ;] 0 POOL-OPEN SLOW !
    [: SLOW @ [: drop ;] WITH-CONNECTION 0 TASK:RETURN ;]
    SETTING-UP TASK:ACTIVATE
    AWAIT-SLEEP
@@ -391,7 +490,9 @@ TASK:MIN-STACK TASK:TASK SETUP-WAITER
    SETTING-UP E-TASK-NO-RESULT JOINED-ERR
    0 SLOWING !
    AWAIT-GONE
-   SLOW-ALONE? TTRUE ;
+   SLOW-ALONE? TTRUE
+   SLOW @ POOL-CLOSE
+   SLOW-INFO @ VEC:DELETE ;
 
 
 \ The holder reads none of its large result, so it is halted with the session
@@ -442,9 +543,11 @@ TASK:MIN-STACK TASK:TASK STREAMER
 \ throws, and the pool lends it again.
 : KEPT-CASES ( -- )
    s" a connection kept past its borrow cannot be closed by its body" T-LABEL
-   ONE @ [: KEPT ! ;] WITH-CONNECTION
+   s" _kept" CASE-OPEN
+   CASE-POOL @ [: KEPT ! ;] WITH-CONNECTION
    [: KEPT @ PG:CLOSE ;] PG:E-HANDLE TTHROWSQ
-   ONE @ [: PID ;] WITH-CONNECTION 0 > TTRUE ;
+   CASE-POOL @ [: PID ;] WITH-CONNECTION 0 > TTRUE
+   CASE-CLOSE ;
 
 
 500 constant IDLE-MS                      \ the idle bound a case waits out
@@ -561,9 +664,7 @@ TASK:MIN-STACK TASK:TASK CROWDED-NEXT
 
 : AWAIT-REFUSAL ( -- ) [: REFUSALS atomic@ 0 > ;] TEST-WAIT:POLL ;
 
-\ The client holding the role's one connection. Each case has a role of its
-\ own: the server counts a closed session against its role until its backend
-\ exits, after the client's close has returned.
+\ The client holding the role's one connection.
 : CROWD ( str -- PG:connection )
    ROLE-INFO FULL-INFO !
    FULL-INFO @ VEC:BYTES CLIENT ;
@@ -601,6 +702,68 @@ TASK:MIN-STACK TASK:TASK CROWDED-NEXT
    c PG:CLOSE
    CROWDED-NEXT JOINED
    SEEN-PID @ 0 > TTRUE
+   UNCROWD ;
+
+
+\ The pool holds one of the role's two connections and another client the
+\ other, so a borrower's connect is refused `full` and the room is known full.
+TASK:MIN-STACK TASK:TASK FREED-WAITER
+TASK:MIN-STACK TASK:TASK FREED-HEAD
+TASK:MIN-STACK TASK:TASK FREED-NEXT
+
+: WAITERS= ( n -- ) {: n:n :}
+   [: CASE-POOL @ PG-POOL-TEST-WAITERS n = ;] TEST-WAIT:POLL ;
+
+\ The bound, three ROOM-MAX-MS, allows the server one more `full`.
+: SERVED-SOON ( ^n -- ) {: t:^ :}
+   TIME:MONO-NS {: t0:n :}
+   [: t TASK:DONE? t0 TIME:ELAPSED-MS PG-POOL-TEST-ROOM-MS 3 * > or ;]
+   TEST-WAIT:POLL
+   t TASK:DONE? TTRUE ;
+
+\ A, refused `full`, takes h1's return; room another client frees then reaches
+\ FREED-WAITER, the new head, while A holds.
+: FREED-CASES ( -- )
+   s" a waiter behind a room known full is served by room another client frees" T-LABEL
+   RESET
+   s" _freed" CROWD {: c :}
+   FULL-POOL CASE-POOL !
+   HOLDER-START {: h1:^ :}
+   h1 SETTLED
+   HOLDER-START {: a:^ :}
+   AWAIT-REFUSAL
+   1 WAITERS=
+   [: WAITER ;] FREED-WAITER TASK:ACTIVATE
+   2 WAITERS=
+   h1 HOLDER-END
+   a SETTLED
+   c PG:CLOSE
+   FREED-WAITER SERVED-SOON
+   a HOLDER-END
+   FREED-WAITER JOINED
+   SEEN-PID @ 0 > TTRUE
+   UNCROWD ;
+
+\ The head waiter leaves halted; room another client frees reaches the next,
+\ FREED-NEXT, while h1 holds.
+: FREED-HALT-CASES ( -- )
+   s" a waiter behind a halted head is served by room another client frees" T-LABEL
+   RESET
+   s" _freedhalt" CROWD {: c :}
+   FULL-POOL CASE-POOL !
+   HOLDER-START {: h1:^ :}
+   h1 SETTLED
+   [: WAITER ;] FREED-HEAD TASK:ACTIVATE
+   AWAIT-REFUSAL
+   1 WAITERS=
+   [: WAITER ;] FREED-NEXT TASK:ACTIVATE
+   2 WAITERS=
+   FREED-HEAD TASK:HALT
+   FREED-HEAD E-TASK-NO-RESULT JOINED-ERR
+   c PG:CLOSE
+   FREED-NEXT SERVED-SOON
+   h1 HOLDER-END
+   FREED-NEXT JOINED
    UNCROWD ;
 
 
@@ -661,7 +824,7 @@ TYPED-VARIABLE PARTY-B PG:party
 : ASK-B ( ^asker -- ) {: w:^ :}
    PARTY-B @ [: drop w NOTED ;] WITH-CONNECTION-OF 0 TASK:RETURN ;
 : ASK-ALONE ( ^asker -- ) {: w:^ :}
-   ONE @ [: drop w NOTED ;] WITH-CONNECTION 0 TASK:RETURN ;
+   CASE-POOL @ [: drop w NOTED ;] WITH-CONNECTION 0 TASK:RETURN ;
 
 : ASKER-NEW ( str -- ^asker ) {: name:str :}
    HEAP:ALLOCATOR [type] asker ALLOC:NEW {: w:^ :}
@@ -673,9 +836,9 @@ TYPED-VARIABLE PARTY-B PG:party
 \ Starts a borrower and waits until it is queued.
 : ASKS ( str [ ^asker -- ] -- ) {: name:str body :}
    name ASKER-NEW {: w:^ :}
-   ONE @ PG-POOL-TEST-WAITERS {: n:n :}
+   CASE-POOL @ PG-POOL-TEST-WAITERS {: n:n :}
    w body w ASKER-TASK @ TASK:ACTIVATE-WITH
-   [: ONE @ PG-POOL-TEST-WAITERS n > w ASKER-TASK @ TASK:DONE? or ;]
+   [: CASE-POOL @ PG-POOL-TEST-WAITERS n > w ASKER-TASK @ TASK:DONE? or ;]
    TEST-WAIT:POLL ;
 
 \ Halts the case's nth borrower, from 0, and waits until it ended.
@@ -691,10 +854,10 @@ TYPED-VARIABLE PARTY-B PG:party
    t TASK:FREE
    HEAP:ALLOCATOR w ALLOC:DELETE ;
 
-: TURNS-OPEN ( -- )
-   RESET
-   ONE @ PARTY-OPEN PARTY-A !
-   ONE @ PARTY-OPEN PARTY-B !
+: TURNS-OPEN ( str -- )
+   RESET CASE-OPEN
+   CASE-POOL @ PARTY-OPEN PARTY-A !
+   CASE-POOL @ PARTY-OPEN PARTY-B !
    HEAP:ALLOCATOR VEC:NEW-BYTES ORDER !
    HEAP:ALLOCATOR 0 [type] ^asker VEC:NEW ASKERS ! ;
 
@@ -706,7 +869,8 @@ TYPED-VARIABLE PARTY-B PG:party
    ORDER @ VEC:BYTES T$=
    ORDER @ VEC:DELETE
    PARTY-A @ PARTY-CLOSE
-   PARTY-B @ PARTY-CLOSE ;
+   PARTY-B @ PARTY-CLOSE
+   CASE-CLOSE ;
 
 : TURNS-ASK ( -- )
    s" a1 " [: ASK-A ;] ASKS
@@ -718,8 +882,8 @@ TYPED-VARIABLE PARTY-B PG:party
 
 : TURN-CASES ( -- )
    s" waiting parties are served one borrow each in turn" T-LABEL
-   TURNS-OPEN
-   ONE @ [: drop TURNS-ASK ;] WITH-CONNECTION
+   s" _turn" TURNS-OPEN
+   CASE-POOL @ [: drop TURNS-ASK ;] WITH-CONNECTION
    s" a1 w b1 a2 b2 a3 " TURNS-CLOSE ;
 
 \ The halts take waiters inside, first and last in a party, emptying the
@@ -733,8 +897,8 @@ TYPED-VARIABLE PARTY-B PG:party
 
 : TURN-HALT-CASES ( -- )
    s" halted waiters leave the rest served in turn" T-LABEL
-   TURNS-OPEN
-   ONE @ [: drop TURNS-HALT ;] WITH-CONNECTION
+   s" _turnhalt" TURNS-OPEN
+   CASE-POOL @ [: drop TURNS-HALT ;] WITH-CONNECTION
    s" b1 v b3 " TURNS-CLOSE ;
 
 
@@ -751,10 +915,8 @@ TYPED-VARIABLE PARTY-B PG:party
    then
    TABLE-CASES
    ROLES
-   s" _one" ROLE-INFO ONE-INFO !
-   s" _two" ROLE-INFO TWO-INFO !
-   [: ONE-CONNECT ;] [: SET-UP ;] 0 POOL-OPEN ONE !
    SERVED-CASES
+   KNOWN-FULL-CASES
    DIRTY-CASES
    SLEEP-CASES
    HALTED-CASES
@@ -772,13 +934,11 @@ TYPED-VARIABLE PARTY-B PG:party
    FAIL-CASES
    CROWDED-CASES
    CROWDED-HALT-CASES
+   FREED-CASES
+   FREED-HALT-CASES
    ROOM-CASES
    ROOM-REJECTED-CASES
-   s" application_name=habu_pool_slow" INFO SLOW-INFO !
-   [: SLOW-CONNECT ;] [: SLOW-SET-UP ;] 0 POOL-OPEN SLOW !
-   SETUP-CASES
-   SLOW @ POOL-CLOSE
-   ONE @ POOL-CLOSE ;
+   SETUP-CASES ;
 
 T-RESET
 MAIN
