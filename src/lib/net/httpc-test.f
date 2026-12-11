@@ -461,8 +461,25 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
    HTTPC-FAULT:SEND true FAULT-IS
    LINK HTTPC-TEST:FD -1 T= ;
 
-\ Blocks until a byte or the server's FIN reaches the conn's socket.
+\ After a SEND whose answer the case awaits by other means than NEXT: false,
+\ the case failed with the fault NEXT reads, when the conn holds no socket.
+: SENT? ( -- bool )
+   LINK HTTPC-TEST:FD 0< 0= if true exit then
+   ANSWER-RESET
+   LINK SPAN-BUF WIDE-SPAN >LEN HTTPC:NEXT ANSWERED? drop
+   SB-RESET s" SEND to " SB-APPEND ORIGIN$ SB-APPEND
+   s"  failed: " SB-APPEND LAST-FAULT @ HTTPC:FAULT$ SB-APPEND
+   s"  (cause " SB-APPEND LINK HTTPC:CAUSE FMT:SB-INT s" )" SB-APPEND
+   SB$ T-LABEL  s" SEND failed" T-FAIL-AS  false ;
+
+\ Blocks until a byte or the server's FIN reaches the conn's socket; false at
+\ once when it holds none: poll(2) skips a negative descriptor and would
+\ block for ever.
 : AWAIT-INPUT ( -- bool )
+   LINK HTTPC-TEST:FD 0< if
+      s" httpc-test: the conn holds no socket to wait on" type cr
+      false exit
+   then
    LINK HTTPC-TEST:FD INPUT-PFD LE:U32!
    POLLIN INPUT-PFD 4 + LE:U16!  0 INPUT-PFD 6 + LE:U16!
    INPUT-PFD 1 -1 poll 1 = ;
@@ -665,7 +682,9 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
 : TEST-WOKEN ( -- )
    construct script held BEGIN-CASE
    FD:PIPE-PAIR {: r:fd w:fd :}
-   ASK  WRITTEN 1 SERVER-TASK TEST-WAIT:FOR-CELL
+   ASK
+   SENT? 0= if w r SHUT-PIPE END-CASE exit then
+   WRITTEN 1 SERVER-TASK TEST-WAIT:FOR-CELL
    w STIR  WIDE-SPAN r READ-UNLESS
    s" a readable descriptor ends a held answer `woken`, hanging up" T-LABEL
    HTTPC-FAULT:WOKEN true FAULT-IS
@@ -737,6 +756,7 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
    LINK s" GET" s" /case" HTTPC:REQUEST
    LINK PAST-MS TIME:FOREVER MS>N HTTPC:DEADLINES!
    LINK s" " HTTPC:SEND
+   SENT? 0= if END-CASE exit then
    WRITTEN 1 SERVER-TASK TEST-WAIT:FOR-CELL
    s" the whole answer reaches the client" T-LABEL
    AWAIT-INPUT TTRUE
@@ -762,6 +782,7 @@ TASK:MIN-STACK TASK:TASK SERVER-TASK
    construct script reuse BEGIN-CASE
    ASK WIDE-SPAN READ-ALL
    ASK-PASSED
+   SENT? 0= if END-CASE exit then
    [: SECOND-HELD? ;] TEST-WAIT:POLL
    WIDE-SPAN READ-ALL
    s" an answer already held is taken at a total of 0" T-LABEL
@@ -1033,6 +1054,7 @@ variable TRUST-U
    LINK s" GET" s" /" HTTPC:REQUEST
    LINK TIME:FOREVER MS>N SHORT-STALL-MS HTTPC:DEADLINES!
    LINK s" " HTTPC:SEND
+   SENT? 0= if w r SHUT-PIPE END-CASE exit then
    s" TLS 1.3 session tickets reach the socket before any answer" T-LABEL
    AWAIT-INPUT TTRUE
    TIME:MONO-NS {: started:n :}
@@ -1041,6 +1063,7 @@ variable TRUST-U
    HTTPC-FAULT:TIMEOUT true FAULT-IS
    started TIME:ELAPSED-MS SHORT-STALL-MS >= TTRUE
    ASK-ROOT
+   SENT? 0= if w r SHUT-PIPE END-CASE exit then
    s" the next session's tickets reach the socket" T-LABEL
    AWAIT-INPUT TTRUE
    w STIR  WIDE-SPAN r READ-UNLESS
@@ -1075,7 +1098,9 @@ variable TRUST-U
 : TEST-HTTPS-SERVED ( -- )
    s" localhost" s" ca.pem" BEGIN-HTTPS
    FD:PIPE-PAIR {: r:fd w:fd :}
-   ASK-ROOT  FIRST$ TEST-TLS-PEER:SCRIPTED
+   ASK-ROOT
+   SENT? 0= if w r SHUT-PIPE END-CASE exit then
+   FIRST$ TEST-TLS-PEER:SCRIPTED
    [: TICKETED? ;] TEST-WAIT:POLL
    w STIR  WIDE-SPAN r READ-UNLESS
    s" a socket holding the answer is served before `woken`" T-LABEL
