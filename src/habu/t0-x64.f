@@ -100,9 +100,9 @@ DYNAMIC-BUFFER BR-AHEAD n             \ the AHEAD each forward branch carries
 
 : SINK ( -- ^VEC:vector<u8> ) RAW ;
 
-\ A body's contract: rbp is DATA, rbx the data stack pointer, r12 the loop
-\ index and r13-r15 the other engine registers; compiled code writes rbx as
-\ the stack and r12 as the loop words do, and none of the others. The
+\ A body's contract: r13 is DATA, rbx the data stack pointer, r12 the loop
+\ index and rbp, r14 and r15 the other engine registers; compiled code writes
+\ rbx as the stack and r12 as the loop words do, and none of the others. The
 \ integer vregs are rcx rdx rsi rdi r8-r11 and the float vregs xmm1-xmm15; rax
 \ is this file's temporary, and xmm0 its float one, and neither holds a value
 \ between two of its words. A body is entered by `call`, leaves by `ret` and

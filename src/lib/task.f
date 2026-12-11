@@ -1083,6 +1083,8 @@ CAST: TCB>ENTRY ( ^n -- ^tcb-entry )
    0 reg GENIO-ABI:ACTIVE-CELL + !
    rbase reg RBASE-CELL + !
    data-base reg REGION-ALIAS:DELTA-CELL TASK-COPY-CELL
+   \ x86-64 code reads DBASE from the thread's DATA.
+   data-base reg DBASE-CELL TASK-COPY-CELL
    tcb TCB.STACK @ reg STACK-ABI:BASE-CELL TASK-PTR!
    tcb TCB.STACK-U @ reg STACK-ABI:CAP-CELL + !
    tcb TCB.RSTACK @ reg STACK-ABI:RETURN-BASE-CELL TASK-PTR!

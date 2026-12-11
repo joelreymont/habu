@@ -65,7 +65,7 @@ QSORT-FN CELL + constant THUNK
    RSI name MOVABS,  X64HARNESS:DLSYM,  0 G-PUSH ;
 
 \ Leave in rax slot 0's C entry: mov r10, 0 and a jump to the thunk. C keeps its
-\ own rbp, so the stub names the thunk's cell by its absolute address.
+\ own r13, so the stub names the thunk's cell by its absolute address.
 : STUB, ( -- )
    s" callback-entry" ROW  0 G-POP
    RAX DATA-REG THUNK MEM-OFF ASM-SINK ENC-MOV-MR

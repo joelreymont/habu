@@ -32,7 +32,7 @@ private
 using X64ASM
 using X64CODE
 
-\ The twin of EM-DATA-INIT: publish the text base, then rbp becomes DATA; then
+\ The twin of EM-DATA-INIT: publish the text base, then r13 becomes DATA; then
 \ the global and package wid cells, the data stack's extent and the argument
 \ vector.
 : DATA-INIT, ( -- )
@@ -105,7 +105,8 @@ using X64CODE
    {: first:label last:label :}
    LBL LBL {: more:label done:label :}
    R8 first MOVABS, R9 last MOVABS,
-   R10 DBASE-REG ASM-SINK ENC-MOV-RR  R10 DELTA-REG ASM-SINK ENC-ADD-RR
+   R10 ENGINE-GPR:X64-CP >R64 DICT-SIZE negate MEM-OFF ASM-SINK ENC-LEA
+   R10 DELTA-REG ASM-SINK ENC-ADD-RR
    more LBL,
    R8 R9 ASM-SINK ENC-CMP-RR C-AE done JCC,
    DREC 0 ?do
@@ -130,7 +131,7 @@ public
    image end DATA-FILL,
    engine if records records-end COPY-RECORDS, then
    RAX FIXED-LAYOUT:DATA-VA IMM64,
-   DATA-INIT,  engine 0= if NO-CODE-REGION, then  ALIAS-DELTA,
+   DATA-INIT,  engine if REGION-DBASE, else NO-CODE-REGION, then  ALIAS-DELTA,
    crash rest stub engine SETTLE,
    engine if TRAMPOLINES, trap rest TRAP, then
    go JMP,

@@ -32,6 +32,13 @@ public
 
 : SCRATCH-OFF ( -- n ) BOOT-SCRATCH-OFF ;
 
+\ DBASE is DATA's DBASE-CELL, as X64KERNEL reads it.
+: DBASE-AT ( -- mem ) DATA-REG DBASE-CELL MEM-OFF ;
+: DBASE@, ( r64 -- ) DBASE-AT ASM-SINK ENC-MOV-RM ;
+\ r = the address n bytes into the code region.
+: REGION-AT, ( r64 n -- ) {: r:r64 off:n :}
+   r DBASE@,  r r off MEM-OFF ASM-SINK ENC-LEA ;
+
 \ The code band's first free slot after boot, where the engine boot leaves CP:
 \ past the breakpoint trampolines it reserves at the band's start.
 DICT-SIZE BREAKPOINT:BYTES + constant BOOT-CP
@@ -112,7 +119,6 @@ DICT-SIZE BREAKPOINT:BYTES + constant BOOT-CP
 
 private
 
-: DBASE-REG ( -- r64 ) ENGINE-GPR:X64-DBASE >R64 ;
 : NDICT-REG ( -- r64 ) ENGINE-GPR:X64-NDICT >R64 ;
 
 \ Up to eight of the name's bytes from `at`, little-endian, zero past its end.
@@ -136,7 +142,7 @@ private
 
 public
 
-\ Seed record r14 of the dictionary at r13 + r14 * DREC as X64KERNEL's record
+\ Seed record r14 of the dictionary at DBASE + r14 * DREC as X64KERNEL's record
 \ cells name them: the flags or'd with the name's length, the name inline when
 \ it fits DNAME-INL bytes else a pointer with DNAME-EXT set, and the wid. The
 \ code cell holds the ordinal (index plus one), so a found record's code is
@@ -144,7 +150,7 @@ public
 \ Clobbers rax and rcx.
 : RECORD, ( str n n -- ) {: s:str wid:n flags:n :}
    RAX NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RAX DBASE-REG ASM-SINK ENC-ADD-RR
+   RAX DBASE-AT ASM-SINK ENC-ADD-RM
    RAX X64KERNEL:WRITE-ALIAS,
    RCX NDICT-REG 1 MEM-OFF ASM-SINK ENC-LEA
    RCX RAX X64KERNEL:REC-CODE MEM-OFF ASM-SINK ENC-MOV-MR
@@ -162,7 +168,7 @@ public
 
 : EXPECT-ROW, ( n -- ) {: ix:n :}
    0 G-POP
-   RAX DBASE-REG ASM-SINK ENC-SUB-RR
+   RAX DBASE-AT ASM-SINK ENC-SUB-RM
    ix DREC * EXPECT, ;
 
 ;using
@@ -181,14 +187,14 @@ public
 
 \ Push the address n bytes into the code region: an xt the hook rows admit.
 : PUSH-REGION, ( n -- ) {: off:n :}
-   RAX DBASE-REG off MEM-OFF ASM-SINK ENC-LEA
+   RAX off REGION-AT,
    0 G-PUSH ;
 
 : EXPECT-POP-DATA, ( n -- ) {: want:n :}
    0 G-POP  RAX DATA-REG ASM-SINK ENC-SUB-RR  want EXPECT, ;
 
 : EXPECT-POP-REGION, ( n -- ) {: want:n :}
-   0 G-POP  RAX DBASE-REG ASM-SINK ENC-SUB-RR  want EXPECT, ;
+   0 G-POP  RAX DBASE-AT ASM-SINK ENC-SUB-RM  want EXPECT, ;
 
 : EXPECT-CELL, ( n n -- ) {: want:n off:n :}
    RAX DATA-REG off MEM-OFF ASM-SINK ENC-MOV-RM
@@ -231,19 +237,19 @@ public
    RAX DATA-REG off MEM-OFF ASM-SINK ENC-MOV-MR ;
 
 : REGION-ADDR!, ( n n -- ) {: at:n off:n :}
-   RAX DBASE-REG at MEM-OFF ASM-SINK ENC-LEA
+   RAX at REGION-AT,
    RAX DATA-REG off MEM-OFF ASM-SINK ENC-MOV-MR ;
 
 : TEXT!, ( str n -- ) {: s:str off:n :}
    s STR:LEN 0 ?do  s i NAME-CELL off i + CELL!,  CELL +loop ;
 
 : EXPECT-RECORD, ( n n n -- ) {: want:n ix:n off:n :}
-   RAX DBASE-REG ix DREC * off + MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX DBASE@,  RAX RAX ix DREC * off + MEM-OFF ASM-SINK ENC-MOV-RM
    want EXPECT, ;
 
 \ Force the selected record's pages to the protection the fixture requests.
 : PROT-RECORD, ( n n -- ) {: ix:n prot:n :}
-   RDI DBASE-REG ix DREC * MEM-OFF ASM-SINK ENC-LEA
+   RDI ix DREC * REGION-AT,
    RDI STACK-ABI:PAGE-BYTES negate >IMM32 ASM-SINK ENC-AND-RI32
    RSI STACK-ABI:PAGE-BYTES 2 * IMM
    RDX prot IMM
@@ -335,25 +341,25 @@ EXPORT NAME-CELL
 \ the kernel can write the page, FAULTED when it cannot.
 : PROBE, ( n -- ) {: off:n :}
    RDI CLOCK-MONOTONIC >IMM32 ASM-SINK ENC-MOV-RI32
-   RSI DBASE-REG off MEM-OFF ASM-SINK ENC-LEA
+   RSI off REGION-AT,
    NR-CLOCK-GETTIME SYS,
    0 G-PUSH ;
 
 : PROBE-ALIAS, ( n -- ) {: off:n :}
    RDI CLOCK-MONOTONIC >IMM32 ASM-SINK ENC-MOV-RI32
-   RSI DBASE-REG off MEM-OFF ASM-SINK ENC-LEA
+   RSI off REGION-AT,
    RSI X64KERNEL:WRITE-ALIAS,
    NR-CLOCK-GETTIME SYS,
    0 G-PUSH ;
 
 : POKE, ( n -- ) {: off:n :}
    RAX -1 >IMM32 ASM-SINK ENC-MOV-RI32
-   RCX DBASE-REG off MEM-OFF ASM-SINK ENC-LEA
+   RCX off REGION-AT,
    RCX X64KERNEL:WRITE-ALIAS,
    RAX RCX MEM-AT ASM-SINK ENC-MOV-MR ;
 
 : PUSH-REGION-CELL, ( n -- ) {: off:n :}
-   RAX DBASE-REG off MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX DBASE@,  RAX RAX off MEM-OFF ASM-SINK ENC-MOV-RM
    0 G-PUSH ;
 
 : PUSH-DATA-CELL, ( n -- ) {: off:n :}

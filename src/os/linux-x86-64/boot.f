@@ -79,15 +79,17 @@ private
    C-NE bad JCC,
    dst RDI ASM-SINK ENC-MOV-RR ;
 
-\ r13 = the region, shared anonymous RX at image base + REGION-OFF; r12 = its
-\ RW alias (mremap of old size 0) - r13; r15 = past its records; r14 = 0.
+\ DBASE = the region, shared anonymous RX at image base + REGION-OFF; r15 =
+\ DBASE + DICT-SIZE, past its records; r12 = its RW alias (mremap of old size
+\ 0) - DBASE; r14 = 0.
 : CODE-REGION, ( -- )
-   DBASE-REG RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
-   RDI DBASE-REG ASM-SINK ENC-MOV-RR
+   ENGINE-GPR:X64-CP >R64 {: cp:r64 :}
+   cp RBASE-REG REGION-OFF FIXED-LAYOUT:CODE-OFF - MEM-OFF ASM-SINK ENC-LEA
+   RDI cp ASM-SINK ENC-MOV-RR
    MAP-ANON-SHARED-FIXED REGION-BAD @ >LABEL REGION-PAIR,
    DELTA-REG RDI ASM-SINK ENC-MOV-RR
-   DELTA-REG DBASE-REG ASM-SINK ENC-SUB-RR
-   ENGINE-GPR:X64-CP >R64 DBASE-REG DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
+   DELTA-REG cp ASM-SINK ENC-SUB-RR
+   cp cp DICT-SIZE MEM-OFF ASM-SINK ENC-LEA
    ENGINE-GPR:X64-NDICT >R64 ZERO-REG, ;
 
 \ The failure lines of MAP-STACK,, DATA-REGION,, OCC-INIT, and CODE-REGION,,
@@ -166,7 +168,7 @@ private
 \ Bind the signal stub at the label. It is a `void (int)` sa_handler, so the
 \ number arrives in edi; its four low bytes, pushed, are what the fd receives in
 \ one write whose result it ignores. It reads the three words by their absolute
-\ address, never through rbp, which is the interrupted thread's own DATA; the
+\ address, never through r13, which is the interrupted thread's own DATA; the
 \ locked add orders the loads after it. It costs rax rcx rdx rsi r11, the flags
 \ and a cell below its own rsp, all of which rt_sigreturn restores. Its `ret`,
 \ at the second label, enters the restorer the installer named: libc sigaction
@@ -213,8 +215,9 @@ SAMPLE-DS CELL + constant SAMPLE-FRAME
 public
 
 \ Bind the profiler's SIGALRM entry at the first label, its restorer at the
-\ second. rbp is zero under the sampler, so a DATA read faults; its true must
-\ mean the saved rbp is DATA, for the limit word.
+\ second. r13 is zero under the sampler, so a DATA read faults; its true must
+\ mean the saved r13 is DATA, for the limit word. The dictionary base it passes
+\ is the main DATA's DBASE-CELL, every thread's.
 : SAMPLE-ENTRY, ( label label -- ) {: at:label rest:label :}
    X64CODE:LBL X64CODE:LBL {: leave:label limit:label :}
    at X64CODE:LBL,
@@ -225,7 +228,8 @@ public
    RAX ZERO-REG,  RAX RSP 3 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
    RAX RSP 4 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
    RAX RDX RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 5 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
-   RAX RDX DBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 6 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX DBASE-CELL ABI-WORD-VA IMM64,  RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
+   RAX RSP 6 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
    DSTACK-REG RSP 7 CELL * MEM-OFF ASM-SINK ENC-LEA
    RBASE-REG ZERO-REG,
    RAX PROVIDED-XT:SAMPLE-CELL ABI-WORD-VA IMM64,  RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
@@ -279,7 +283,7 @@ private
 \ The breakpoint handler, the twin of src/habu/habu2.f EMIT-TRAPH, entered on
 \ SIGTRAP with rdi = the signal, rsi = the siginfo and rdx = the ucontext; int3
 \ leaves the saved rip one past itself. A trap outside the code region, where
-\ the saved rbp is not DATA, or at an address no BPTAB slot holds, is no
+\ the saved r13 is not DATA, or at an address no BPTAB slot holds, is no
 \ breakpoint: it jumps to the crash handler with rdi, rsi and rdx as the kernel
 \ gave them. A hit adds one to the slot's hits and, past its skip, writes
 \ habu-bp: and the address, the data stack's top, habu-bp-lr: and the cell at

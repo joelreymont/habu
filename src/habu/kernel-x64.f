@@ -113,11 +113,11 @@ variable REWIND-NDICT-CELL
 : REWIND-NDICT-LBL ( -- label ) REWIND-NDICT-CELL @ >LABEL ;
 : EXIT-HOOK-LBL ( -- label ) X64BOOT:LEXITHOOK @ >LABEL ;
 
-\ A BODY'S CONTRACT. rbp is DATA, rbx the data stack, r13-r15 the other VM
+\ A BODY'S CONTRACT. r13 is DATA, rbx the data stack, r14 and r15 the other VM
 \ registers and r12 the loop index, which each body restores before it returns;
-\ rax rcx rdx rsi rdi and r8-r11 are scratch. A body is entered by `call` and
-\ leaves by the `ret` PRIM appends, so it calls a helper without a frame: one
-\ definer serves where habu1.f needs FPRIM and FPRIM-L.
+\ no body writes rbp; rax rcx rdx rsi rdi and r8-r11 are scratch. A body is
+\ entered by `call` and leaves by the `ret` PRIM appends, so it calls a helper
+\ without a frame: one definer serves where habu1.f needs FPRIM and FPRIM-L.
 \
 \ The row being registered. Every body registers under a name src/habu/prims.f
 \ specifies: SPEC-CHECK checks each body, and ENGINE-PRIMS:COMPLETE rejects a
@@ -251,7 +251,7 @@ CELL 4 * constant DIAG-BYTES
 
 public
 
-\ A dictionary record's cells, from its start at r13 + index * DREC: the code
+\ A dictionary record's cells, from its start at DBASE + index * DREC: the code
 \ cell, the flags or'd with the name's length (DNAME-LEN-MASK), the name
 \ inline up to DNAME-INL bytes or, with DNAME-EXT, a pointer to its bytes, and
 \ the wid.
@@ -266,7 +266,9 @@ $41 constant FOLD-FIRST                \ A
 $5A constant FOLD-LAST                 \ Z
 $20 constant FOLD-BIT
 
-: DBASE-REG ( -- r64 ) ENGINE-GPR:X64-DBASE >R64 ;
+\ DBASE, the code region the records live in, is DATA's DBASE-CELL.
+: DBASE-AT ( -- mem ) DATA-REG DBASE-CELL MEM-OFF ;
+: DBASE@, ( r64 -- ) DBASE-CELL CELL@, ;
 : NDICT-REG ( -- r64 ) ENGINE-GPR:X64-NDICT >R64 ;
 : CP-REG ( -- r64 ) ENGINE-GPR:X64-CP >R64 ;
 
@@ -281,7 +283,7 @@ $20 constant FOLD-BIT
    X64ASM:RAX X64ASM:RAX X64CODE:ASM-SINK X64ASM:ENC-TEST-RR  X64ASM:C-E ok X64CODE:JCC,
    s" E-TASK-COMPILE"  p r FAULT-RECORD:GUARD-MSG$  X64CRASH:FAULT-OPEN,
    X64ASM:RDI X64ASM:RSP FAULT-RECORD:FAULT-FRAME X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-MOV-RM
-   X64ASM:RSI DBASE-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR
+   X64ASM:RSI DBASE@,
    X64ASM:RDX NDICT-REG X64CODE:ASM-SINK X64ASM:ENC-MOV-RR
    X64CRASH:FAULT-IN,
    h EXIT-STATUS:TASK-COMPILE X64CRASH:FAULT-STOP,
@@ -374,7 +376,7 @@ variable HEAD-ROW-CELL
 
 : ROW, ( r64 -- ) {: r:r64 :}
    r r DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   r DBASE-REG ASM-SINK ENC-ADD-RR ;
+   r DBASE-AT ASM-SINK ENC-ADD-RM ;
 
 : NAME-LEN, ( r64 r64 r64 -- ) {: row:r64 dst:r64 tmp:r64 :}
    dst row REC-FLAGS MEM-OFF ASM-SINK ENC-MOV-RM
@@ -490,10 +492,10 @@ variable HEAD-ROW-CELL
    X64CODE:LBL X64CODE:LBL X64CODE:LBL {: row:label skip:label done:label :}
    FIND-SCAN-LBL X64CODE:LBL,
    RAX ZERO-REG,  RAX ASM-SINK ENC-PUSH
-   RCX DBASE-REG ASM-SINK ENC-MOV-RR
+   RCX DBASE@,
    row X64CODE:LBL,
    RAX NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RAX DBASE-REG ASM-SINK ENC-ADD-RR
+   RAX DBASE-AT ASM-SINK ENC-ADD-RM
    RCX RAX ASM-SINK ENC-CMP-RR  C-AE done JCC,         \ past the last record
    RDX RCX REC-WID MEM-OFF ASM-SINK ENC-CMP-RM  C-NE skip JCC,
    skip SAME-ROW,
@@ -1645,7 +1647,7 @@ STACK-ABI:CATCH-BYTES CELL + constant CLOSED-ARM-OFF
    seed-done X64CODE:LBL,
    RAX RAX ASM-SINK ENC-TEST-RR  C-E seed-skip JCC,
    RDX RAX ASM-SINK ENC-MOV-RR
-   RDX DBASE-REG ASM-SINK ENC-SUB-RR
+   RDX DBASE-AT ASM-SINK ENC-SUB-RM
    SCOPE-SEED-LBL CALL,
    RDX R8 ASM-SINK ENC-CMP-RR  C-AE seed-skip JCC,
    RCX 1 >IMM8 ASM-SINK ENC-OR-RI8
@@ -1949,9 +1951,9 @@ variable SEAL-TRAP-CELL
    X64ASM:RSI X64ASM:RSI X64CODE:ASM-SINK X64ASM:ENC-TEST-RR  X64ASM:C-E SEAL-TRAP-LBL X64CODE:JCC,    \ a window of nothing
    X64ASM:RAX X64ASM:RDI X64ASM:RSI 1 0 X64ASM:MEM-IDX X64CODE:ASM-SINK X64ASM:ENC-LEA            \ rax = the span's end
    X64ASM:RAX X64ASM:RDI X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-B SEAL-TRAP-LBL X64CODE:JCC,     \ an unsigned wrap
-   X64ASM:RCX DBASE-REG DICT-SIZE X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
+   X64ASM:RCX DBASE@,  X64ASM:RCX X64ASM:RCX DICT-SIZE X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
    X64ASM:RDI X64ASM:RCX X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-B SEAL-TRAP-LBL X64CODE:JCC,     \ below the code interval
-   X64ASM:RCX DBASE-REG REGION X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
+   X64ASM:RCX X64ASM:RCX REGION DICT-SIZE - X64ASM:MEM-OFF X64CODE:ASM-SINK X64ASM:ENC-LEA
    X64ASM:RAX X64ASM:RCX X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-A SEAL-TRAP-LBL X64CODE:JCC,     \ past the region
    X64ASM:RDI cp X64CODE:ASM-SINK X64ASM:ENC-CMP-RR  X64ASM:C-NE SEAL-TRAP-LBL X64CODE:JCC,     \ not an append at CP
    X64ASM:RSP PUB-FRAME X64ASM:>IMM8 X64CODE:ASM-SINK X64ASM:ENC-SUB-RI8
@@ -2038,7 +2040,7 @@ variable SEAL-TRAP-CELL
 
 : RECORD-AT, ( r64 -- ) {: idx:r64 :}
    R8 idx DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   R8 DBASE-REG ASM-SINK ENC-ADD-RR ;
+   R8 DBASE-AT ASM-SINK ENC-ADD-RM ;
 
 \ xref-retarget ( n n n -- ): the twin of BXREFRETARGET. The index names a live
 \ record or the pending one, NDICT, and none past it; a length of 0 or above
@@ -2323,7 +2325,7 @@ private
 \ unsigned: set-check's install window. It catches a wild
 \ install, not a well-formed pointer into live code.
 : WINDOW, ( label -- ) {: bad:label :}
-   RAX DBASE-REG ASM-SINK ENC-CMP-RR  C-B bad JCC,
+   RAX DBASE-AT ASM-SINK ENC-CMP-RM  C-B bad JCC,
    RAX CP-REG ASM-SINK ENC-CMP-RR  C-AE bad JCC, ;
 
 \ set-check ( xt -- ): 0 turns checking off: an armed hook is parked with its
@@ -2389,7 +2391,7 @@ private
 : LASTC-TRIM, ( -- )
    X64CODE:LBL {: live:label :}
    RDX NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RDX DBASE-REG ASM-SINK ENC-ADD-RR
+   RDX DBASE-AT ASM-SINK ENC-ADD-RM
    RCX LASTC-CELL CELL@,
    RCX RDX ASM-SINK ENC-CMP-RR  C-B live JCC,
    RCX ZERO-REG,  RCX LASTC-CELL CELL!,
@@ -2399,8 +2401,8 @@ private
 : DEF-SELECT-BODY ( -- )
    X64CODE:LBL X64CODE:LBL {: bad:label done:label :}
    RAX POP,
-   RAX DBASE-REG ASM-SINK ENC-CMP-RR  C-B bad JCC,
-   RAX DBASE-REG ASM-SINK ENC-SUB-RR
+   RAX DBASE-AT ASM-SINK ENC-CMP-RM  C-B bad JCC,
+   RAX DBASE-AT ASM-SINK ENC-SUB-RM
    RDX ZERO-REG,  RCX DREC IMM32,  RCX ASM-SINK ENC-DIV
    RDX RDX ASM-SINK ENC-TEST-RR  C-NE bad JCC,
    RAX NDICT-REG ASM-SINK ENC-CMP-RR  C-AE bad JCC,
@@ -2422,7 +2424,7 @@ private
    R9 R8 RAX CELL CELL MEM-IDX ASM-SINK ENC-MOV-RM
    R9 R10 ASM-SINK ENC-CMP-RR  C-NE stale JCC,
    RAX RAX DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RAX DBASE-REG ASM-SINK ENC-ADD-RR
+   RAX DBASE-AT ASM-SINK ENC-ADD-RM
    RAX PUSH,  done JMP,
    stale X64CODE:LBL,
    RAX DEF-OCC:E-STALE IMM64,  THROW,
@@ -2493,7 +2495,7 @@ private
    RCX NCOMP-DISPATCH:COMP-LATCH-CELL CELL@,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E bad JCC,
    RDX RAX DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RDX DBASE-REG ASM-SINK ENC-ADD-RR                   \ rdx = record n
+   RDX DBASE-AT ASM-SINK ENC-ADD-RM                    \ rdx = record n
    RCX PEND-CELL CELL@,
    RCX RCX ASM-SINK ENC-TEST-RR  C-E bad JCC,
    RCX RDX ASM-SINK ENC-CMP-RR  C-E owner JCC,
@@ -2515,7 +2517,7 @@ private
 
 : DICT-COUNT, ( -- )
    s" cp@" [: CP-REG PUSH, ;] PRIM
-   s" dbase@" [: DBASE-REG PUSH, ;] PRIM
+   s" dbase@" [: RAX DBASE@,  RAX PUSH, ;] PRIM
    s" data-base" [: DATA-REG PUSH, ;] PRIM
    \ Linux x86-64 and Windows map 4 KiB pages.
    s" page-bytes" [: RAX 4096 IMM32,  RAX PUSH, ;] PRIM
@@ -2591,7 +2593,7 @@ private
 \ C-IMMEDIATE on ARM.
 : NEWEST-MARK-BODY ( n -- ) {: flag:n :}
    R8 NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   R8 DBASE-REG R8 1 DREC negate MEM-IDX ASM-SINK ENC-LEA
+   R8 DBASE-AT ASM-SINK ENC-ADD-RM  R8 R8 DREC negate MEM-OFF ASM-SINK ENC-LEA
    R8 WRITE-ALIAS,
    RAX flag IMM64,
    RAX R8 REC-FLAGS MEM-OFF ASM-SINK ENC-OR-MR ;
@@ -3286,8 +3288,7 @@ public
 \ The linked boot has established the VM registers and the main stacks.
 : START-RUNTIME, ( -- )
    X64ASM:RSP MAIN-STACK-TOP-CELL CELL!,
-   X64BOOT:CB-SELF,  X64ASM:RAX MAIN-THREAD-CELL CELL!,
-   DBASE-REG DBASE-CELL CELL!, ;
+   X64BOOT:CB-SELF,  X64ASM:RAX MAIN-THREAD-CELL CELL!, ;
 
 \ The rows an interpreter written in Habu publishes definitions, namespace
 \ rows, aliases and package scope through and marks a word immediate with, and
@@ -3337,7 +3338,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    RSI RSP DW-LEN MOV-LOAD,
    RSI RSI ASM-SINK ENC-TEST-RR  C-E SEAL-TRAP-LBL JCC,
    RSI DNAME-INL >IMM8 ASM-SINK ENC-CMP-RI8  C-BE fits JCC,
-   RAX DBASE-REG CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
+   RAX DBASE@,  RAX RAX CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
    CP-REG RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
    RAX CP-REG ASM-SINK ENC-SUB-RR                     \ rax = the room below it
    RSI RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,   \ the bytes alone reach it
@@ -3595,7 +3596,7 @@ $3A constant NAME-COLON                \ a qualified name's separator
    REAL-WID,
    prot OPEN-WID,
    NOT-PENDING,
-   RAX DBASE-REG CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
+   RAX DBASE@,  RAX RAX CODE-CEILING MEM-OFF ASM-SINK ENC-LEA
    CP-REG RAX ASM-SINK ENC-CMP-RR  C-AE SEAL-TRAP-LBL JCC,
    DICT-ROOM,
    NAME-SIZE,
@@ -3763,7 +3764,7 @@ variable REPLAY-TRAP-CELL
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE SEAL-TRAP-LBL JCC,
    unparked X64CODE:LBL,
    RDI NDICT-REG DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RDI DBASE-REG ASM-SINK ENC-ADD-RR  RDI WRITE-ALIAS,
+   RDI DBASE-AT ASM-SINK ENC-ADD-RM  RDI WRITE-ALIAS,
    RCX REPLAY-SCOPE:HW CELL@,  RCX NDICT-REG ASM-SINK ENC-SUB-RR
    RCX RCX DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
    ZERO-BYTES,
@@ -4092,7 +4093,7 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    RAX NDICT-REG ASM-SINK ENC-MOV-RR
    hw X64CODE:LBL,
    RAX RAX DREC >IMM8 ASM-SINK ENC-IMUL-RRI8
-   RAX DBASE-REG RAX 1 0 MEM-IDX ASM-SINK ENC-LEA      \ the end of every record ever published
+   RAX DBASE-AT ASM-SINK ENC-ADD-RM                    \ the end of every record ever published
    R10 RAX ASM-SINK ENC-CMP-RR  C-AE done JCC,
    R8 LASTC-CELL CELL@,  RCX R8 REC-CODE MOV-LOAD,      \ the patched body
    RDX R10 REC-CODE MOV-LOAD,
@@ -4164,7 +4165,7 @@ JMP-BYTES 1+ constant PATCH-SLOT       \ the jump and the return
    declared X64CODE:LBL,
    R11 NCOMP-DISPATCH:DOES-SHADOW-CELL CELL@,
    R11 R11 ASM-SINK ENC-TEST-RR  C-E noshadow JCC,
-   RAX LASTC-CELL CELL@,  RAX DBASE-REG ASM-SINK ENC-SUB-RR
+   RAX LASTC-CELL CELL@,  RAX DBASE-AT ASM-SINK ENC-SUB-RM
    RDX ZERO-REG,  RCX DREC IMM32,  RCX ASM-SINK ENC-DIV
    RAX PUSH,
    RAX RSP DP-ENTRY MOV-LOAD,  RAX PUSH,

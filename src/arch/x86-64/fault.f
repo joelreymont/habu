@@ -16,7 +16,7 @@
 \    STACK-ABI:MACHINE-REACH of the saved rsp, either side, whatever code
 \    faulted: crash.f's machine-stack record, `at` the saved rip, and exit
 \    EXIT-STATUS:STACK-BOUNDS;
-\ 2. not Habu code -- a saved rbp of 0, code interrupted on this thread's
+\ 2. not Habu code -- a saved r13 of 0, code interrupted on this thread's
 \    Linux signal stack, or a code pc in the handlers FAULT-STUBS, lays out
 \    or outside the image's text and the code region's code, or a fetch from
 \    a call to foreign code, whose return point holds its FOREIGN-MARK: where
@@ -29,7 +29,7 @@
 \    1 it left at [saved rsp], read with no bound: a fetch leaves rsp where
 \    the jumping code's stack was, as a call wrote [rsp] and a jmp or ret
 \    left rsp in the stack, and a fault reading it is row 0's;
-\ 3. FAULT-MARK-CELL set in the saved rbp's DATA, a fault while one is
+\ 3. FAULT-MARK-CELL set in the saved r13's DATA, a fault while one is
 \    delivered: where NOT-OURS sends it, as row 2;
 \ 4. the data stack's low guard page and FLOORREC-CELL set: the thread resumes
 \    at FLOORREC-CELL's entry, the underdepth throw;
@@ -44,7 +44,7 @@
 \    less 1 when the jumping call's return point holds EXEC-MARK, a
 \    primitive's call of a passed execution token (execute, catch, c2-invoke
 \    ...), and resumes the thread at LFAULTREC with rax =
-\    EXIT-STATUS:MEMORY-FAULT and every other register as it faulted, so rbp
+\    EXIT-STATUS:MEMORY-FAULT and every other register as it faulted, so r13
 \    is DATA, where the kernel's THROW, throws the code.
 \
 \ The dump writes to fd 2, one write per line: HEAD$, then sixteen lowercase
@@ -52,7 +52,7 @@
 \ registers by number and rip, then the 24 bytes from rip - 8 as three cells in
 \ memory order, each 0 unless its eight bytes lie in the code region.
 \ The region lies a fixed distance past the text, so its base comes
-\ rip-relative, never from the saved r13, and the handler reads no address it
+\ rip-relative, never from a saved register, and the handler reads no address it
 \ cannot prove mapped. Then FAULT-DIE,, as row 0 without the dump: Linux dies
 \ by the signal, Windows passes the exception on, which ends the process with
 \ its code when no later handler takes it.
@@ -297,7 +297,7 @@ $F constant NIBBLE
 
 \ Rows 0 to 6 of the handler's list. The crash handler's own code is [at,
 \ rest) and the handlers FAULT-STUBS, lays out run from at to the
-\ instruction at last; only a fault that passes row 2 has the saved rbp read,
+\ instruction at last; only a fault that passes row 2 has the saved r13 read,
 \ as its DATA. What is not Habu code's, and a fault while one is delivered, goes
 \ to theirs.
 : GUARDS, ( label label label label label -- )
@@ -323,7 +323,7 @@ $F constant NIBBLE
    RAX STACK-ABI:MACHINE-REACH 2 * >IMM32 ASM-SINK ENC-CMP-RI32  C-B mhit JCC,
    code X64CODE:LBL,
    theirs ON-SIGNAL-STACK,
-   RAX UC-REG RBP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RAX UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-E theirs JCC,
    CODE-PC,
    RCX at MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B text JCC,
@@ -347,7 +347,7 @@ $F constant NIBBLE
    marks CALL,  RCX 16 >IMM8 ASM-SINK ENC-SHR-RI8
    RCX FOREIGN-MARK >IMM32 ASM-SINK ENC-CMP-RI32  C-E theirs JCC,
    kept X64CODE:LBL,
-   RDI UC-REG RBP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
+   RDI UC-REG RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RDI FAULT-MARK-CELL MEM-OFF ASM-SINK ENC-MOV-RM
    RAX RAX ASM-SINK ENC-TEST-RR  C-NE theirs JCC,
    RSI INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-MOV-RM

@@ -61,7 +61,7 @@ private
 176 constant ARN-OWNER-TID   \ that thread's kernel handle (Mach thread port, Linux tid), 0 for none
 \ A task has its own DATA region, so the handler tells the owner's Habu code by
 \ this, not by DATA-VA.
-184 constant ARN-OWNER-DATA  \ the owner's DATA (x20 on aarch64, rbp on x86-64)
+184 constant ARN-OWNER-DATA  \ the owner's DATA (x20 on aarch64, r13 on x86-64)
 192 constant ARN-TIMER       \ the owner's timer id, held while ARN-OWNER-TID is non-zero
 32 constant PROF-ENT        \ index entry bytes
 0  constant ENT-START
@@ -941,7 +941,7 @@ host
 \ that weighs 0 moves ARN-SEQ only.
 \ The walk names callers from the word the link register returns into. On
 \ arm64 it then follows the frame records every calling word keeps, so a
-\ stale cell names no caller; on x86-64, whose rbp holds DATA, it takes every
+\ stale cell names no caller; on x86-64, which keeps none, it takes every
 \ code address in the stack's cells, but one above the index only where a call
 \ ends. Off the owner's main stack it stays in sp's 4 KiB block, which is
 \ mapped because sp is. Each word the walk names

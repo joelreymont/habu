@@ -97,8 +97,8 @@ variable SKIP-AT
 : HEAD$ ( -- str )
    S\" habu-crash regs [sig rax rcx rdx rbx rsp rbp rsi rdi r8..r15 rip] code [rip-8 rip rip+8], hex one-per-line:\n" ;
 
-\ The value a dump image gives register n, rbp the one given: the others hold
-\ $0123456789abcdef turned left n nibbles. Its nibbles all differ, so no two
+\ The value a dump image gives register n, r13, DATA, the one given: the others
+\ hold $0123456789abcdef turned left n nibbles. Its nibbles all differ, so no two
 \ registers agree and a digit out of place changes a line, and none is
 \ canonical: the top sixteen bits are never all zero or all one.
 $0123456789ABCDEF constant NIBBLES
@@ -107,12 +107,12 @@ $0123456789ABCDEF constant NIBBLES
    NIBBLES  k 0 ?do  dup 4 lshift  swap 60 rshift  or  loop ;
 
 : REG-VALUE ( n n -- n ) {: bp:n r:n :}
-   r RBP R64>N = if bp exit then
+   r DATA-REG R64>N = if bp exit then
    r TURNED ;
 
-RBP R64>N TURNED constant WILD-RBP
+DATA-REG R64>N TURNED constant WILD-DATA
 
-\ The dump for a signal, rbp's value and the rip, then the three code cells
+\ The dump for a signal, r13's value and the rip, then the three code cells
 \ from rip - 8.
 : DUMP-TEXT ( n n n n n n -- ) {: sig:n bp:n rip:n lo:n mid:n hi:n :}
    0 WANT-N !
@@ -146,7 +146,7 @@ RBP R64>N TURNED constant WILD-RBP
 \ Each emits what a child does once fd 2 is the pipe, which never comes back,
 \ and builds the text its handler must write.
 
-\ Give every register but rsp its value, rbp the one given.
+\ Give every register but rsp its value, r13 the one given.
 : REGS, ( n -- ) {: bp:n :}
    16 0 ?do
       i RSP R64>N <> if  i >R64  bp i REG-VALUE >IMM64 ASM-SINK ENC-MOV-RI64  then
@@ -169,17 +169,17 @@ $0E0D0C0A09080B0F constant CELL-B
 $1716151413121110 constant CELL-C
 
 \ A jump to a page that is never mapped, with every register but rsp distinct
-\ and rbp not canonical.
+\ and r13 not canonical.
 : CRASH-CHILD ( -- )
-   WILD-RBP REGS,  UNMAPPED JUMP,
-   SIGSEGV WILD-RBP UNMAPPED 0 0 0 DUMP-TEXT ;
+   WILD-DATA REGS,  UNMAPPED JUMP,
+   SIGSEGV WILD-DATA UNMAPPED 0 0 0 DUMP-TEXT ;
 
-\ rbp is not canonical: no guard case reads it for a SIGILL.
+\ r13 is not canonical: no guard case reads it for a SIGILL.
 : ILL-CHILD ( -- )
-   WILD-RBP REGS,
+   WILD-DATA REGS,
    X64HARNESS:POSITION {: rip:n :}
    ASM-SINK ENC-UD2
-   SIGILL WILD-RBP rip 0 0 0 DUMP-TEXT ;
+   SIGILL WILD-DATA rip 0 0 0 DUMP-TEXT ;
 
 \ The region is executable, and read-only through its own address, so the jump
 \ runs CELL-B's ud2.
@@ -228,11 +228,11 @@ $1716151413121110 constant CELL-C
    FAULT-RECORD:CRS-MACHINE$ rip BOUNDS-TEXT ;
 
 \ A jump to the first byte past the region, which nothing maps: rip one past
-\ the span whose rbp the guard cases read, so rbp, not canonical, is never
+\ the span whose r13 the guard cases read, so r13, not canonical, is never
 \ read. The cell before rip is the region's last, never written.
 : PAST-CHILD ( -- )
-   WILD-RBP REGS,  PAST-VA JUMP,
-   SIGSEGV WILD-RBP PAST-VA 0 0 0 DUMP-TEXT ;
+   WILD-DATA REGS,  PAST-VA JUMP,
+   SIGSEGV WILD-DATA PAST-VA 0 0 0 DUMP-TEXT ;
 
 \ The loop stack's guard hit from code in the region: the cell at CP holds
 \ mov [rax], rax and then ud2, which dumps should the store land, and runs with

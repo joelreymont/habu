@@ -55,7 +55,6 @@ BODY-TEXT:FIRST-CAP constant FIRST-CAP
 : TAIL ( -- n ) HEAD 16 lshift ;
 
 : DATA-REG ( -- r64 ) ENGINE-GPR:X64-RBASE >R64 ;
-: DBASE-REG ( -- r64 ) ENGINE-GPR:X64-DBASE >R64 ;
 
 \ ---- the body text block, which body-capture maps at run time --------------
 : TEXT@, ( r64 -- ) {: r:r64 :}
@@ -124,7 +123,7 @@ BODY-TEXT:FIRST-CAP constant FIRST-CAP
 
 \ Move CP n bytes into the region.
 : CP-AT, ( n -- ) {: off:n :}
-   ENGINE-GPR:X64-CP >R64 DBASE-REG off MEM-OFF ASM-SINK ENC-LEA ;
+   ENGINE-GPR:X64-CP >R64 off X64HARNESS:REGION-AT, ;
 
 : PUSH-NDICT, ( -- )
    RAX ENGINE-GPR:X64-NDICT >R64 ASM-SINK ENC-MOV-RR  0 G-PUSH ;

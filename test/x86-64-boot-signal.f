@@ -1,7 +1,7 @@
 \ x86-64-boot-signal.f - the SIGUSR1 stub src/arch/x86-64/boot.f LINK-START,
 \ emits and publishes, cross-built for an x86-64 peer. Each image installs it from
 \ SIGNAL-ABI:STUB-CELL through SIGACTION-AT,, marks it the disposition in the
-\ stubbed word and raises the signal on its own pid with rbp on a zeroed DATA
+\ stubbed word and raises the signal on its own pid with r13 on a zeroed DATA
 \ window: a stub reading its words through the DATA register instead of their
 \ absolute addresses sends the signal on and the armed image dies of it.
 require src/os/linux-x86-64/kernel.f
@@ -30,7 +30,7 @@ $800 constant O-NONBLOCK
 4 constant SIGNO-BYTES                  \ the one write the stub makes
 
 \ Scratch the harness hands out (PUSH-SCRATCH,): pipe2's two four-byte
-\ descriptors, the cell a read fills, and the window rbp names during the
+\ descriptors, the cell a read fills, and the window r13 names during the
 \ raise, whose FD-CELL slot nothing writes.
 0 constant FDS
 8 constant BUF

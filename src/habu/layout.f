@@ -31,17 +31,18 @@ public
 constant A64-MASK
 
 \ Each is the twin of the ARM64 register named beside it.
+\ DBASE has no register on x86-64: code reads DBASE-CELL in DATA.
 3 constant X64-DSTACK          \ rbx, the data stack pointer: A64-DSTACK
 12 constant X64-INDEX          \ r12, the innermost loop index: A64-INDEX
-5 constant X64-RBASE           \ rbp, the user area: XREG-RBASE, x20
-13 constant X64-DBASE          \ r13, the code region the records live in: DBASE
+13 constant X64-RBASE          \ r13, the user area: XREG-RBASE, x20
+5 constant X64-FRAME           \ rbp, kept for the frame record link: A64-FRAME
 14 constant X64-NDICT          \ r14, the dictionary record count: NDICT
 15 constant X64-CP             \ r15, the code pointer: CP
 
 1 X64-DSTACK lshift
 1 X64-RBASE lshift or
 1 X64-INDEX lshift or
-1 X64-DBASE lshift or
+1 X64-FRAME lshift or
 1 X64-NDICT lshift or
 1 X64-CP lshift or
 constant X64-MASK
@@ -820,9 +821,11 @@ $2CD0 constant FLOORREC-CELL
 \ as a throw until a catch resumes; a fault while it is set dies by the signal.
 \ A task's region starts it zero: src/lib/task.f copies only the cells it names.
 $2D48 constant FAULT-MARK-CELL
-\ DBASE-CELL: the live region's base in the main DATA, every engine thread's
-\ DBASE. An engine's boot stores it; a stripped program, which has no live
-\ region, leaves it at its mapping's zero.
+\ DBASE-CELL: the live region's base, every engine thread's DBASE. An
+\ engine's boot stores it in the main DATA and src/lib/task.f copies it to a
+\ task's region. An arm64 stripped program, which has no live region, leaves
+\ it at its mapping's zero; an x86-64 one, which keeps DBASE nowhere else,
+\ stores its text content's end there.
 $2D90 constant DBASE-CELL
 \ REJECTION-JSON-CELL: true when rejections print as JSON. Every thread
 \ reads the main DATA's cell; a task region's stays false.

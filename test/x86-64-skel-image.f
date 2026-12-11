@@ -52,7 +52,7 @@ using X64RT
 
 \ An owned task descriptor remains in fixed DATA while its private region may
 \ be unmapped concurrently. Build the same chain/region shape TASK publishes,
-\ then fetch through a separate guarded stack with an unusable saved RBP.
+\ then fetch through a separate guarded stack with an unusable saved DATA.
 DATA-START $80 + constant CHAIN-HEAD-OFF
 DATA-START $100 + constant TCB-OFF
 
@@ -98,7 +98,7 @@ DATA-START $100 + constant TCB-OFF
       RSI STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-MOV-RI32
       NR-MUNMAP SYS,
    then
-   RBP $DEAD0000 >IMM64 ASM-SINK ENC-MOV-RI64
+   root $DEAD0000 >IMM64 ASM-SINK ENC-MOV-RI64
    RAX RBX ASM-SINK ENC-MOV-RR
    mode -5 = if RAX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-ADD-RI32
       else RAX STACK-ABI:PAGE-BYTES >IMM32 ASM-SINK ENC-SUB-RI32 then
@@ -127,13 +127,13 @@ DATA-START $100 + constant TCB-OFF
       RAX ASM-SINK ENC-JMP-REG
    else
       pushes -8 = if
-         RBP $DEAD0000 >IMM64 ASM-SINK ENC-MOV-RI64
+         ENGINE-GPR:X64-RBASE REG $DEAD0000 >IMM64 ASM-SINK ENC-MOV-RI64
          RAX $500000 >IMM64 ASM-SINK ENC-MOV-RI64
          RAX ASM-SINK ENC-JMP-REG
       else pushes -4 <= if
          pushes TASK-FETCH,
       else pushes -3 = if
-         RBP $DEAD0000 >IMM64 ASM-SINK ENC-MOV-RI64
+         ENGINE-GPR:X64-RBASE REG $DEAD0000 >IMM64 ASM-SINK ENC-MOV-RI64
          RAX $DEAD1000 >IMM64 ASM-SINK ENC-MOV-RI64
          RAX ASM-SINK ENC-JMP-REG
       else pushes -1 = if
@@ -145,7 +145,8 @@ DATA-START $100 + constant TCB-OFF
          STACK-ABI:RETURN-BASE-CELL TOUCH-CELL,
          STACK-ABI:LOOP-BASE-CELL TOUCH-CELL,
          DP-CELL TOUCH-CELL,
-         ENGINE-GPR:X64-DBASE REG TOUCH-REGION,
+         RAX ENGINE-GPR:X64-RBASE REG DBASE-CELL MEM-OFF ASM-SINK ENC-MOV-RM
+         RAX TOUCH-REGION,
          ENGINE-GPR:X64-CP REG TOUCH-REGION,
          RDI ENGINE-GPR:X64-RBASE REG ARGC-CELL MEM-OFF ASM-SINK ENC-MOV-RM
          NR-EXIT-GROUP SYS,
@@ -170,10 +171,10 @@ public
 \ record on fd 2. -underflow reads below an empty data stack; the floor
 \ recovery resets its cursor and exits (no catch handler). The fetch
 \ images jump outside the image: a fetch's rip says nothing of the code that
-\ ran, so the handler dumps, reading through no RBP, and dies by the signal.
+\ ran, so the handler dumps, reading through no DATA, and dies by the signal.
 \ -guard-fetch jumps into the data stack's low guard page.
 \ -foreign-fetch faults outside every owned stack with an aligned, unmapped
-\ RBP, -gap-fetch between text and REGION with the same RBP. The task images
+\ DATA, -gap-fetch between text and REGION with the same DATA. The task images
 \ jump into the guard page below or above a task's data stack, the same with
 \ the task's region unmapped (-released-), or with the task's stack in the
 \ main DATA's cells too (-switched-).
