@@ -880,9 +880,11 @@ private
       some OF {: where:^ :} plan on where ABSORB ENDOF
    ;MATCH seen ;
 
-\ Writes the ON of r's LEFT JOIN to from, its clause made in al.
-: +ON ( ^plan ^item ^VEC:vector<binding> ^relation ^rel ^ALLOC:allocator -- )
-   {: plan it:^ cols:^ r:^ from:^ al:^ :}
+\ Writes the ON of r's LEFT JOIN to from, its clause made in al; where
+\ there is a guard, the ON also tests that its value is bound.
+: +ON ( ^plan ^item ^VEC:vector<binding> ^relation ^rel ^ALLOC:allocator
+      nullable<binding> -- )
+   {: plan it:^ cols:^ r:^ from:^ al:^ guard:nullable<binding> :}
    plan al CLAUSE-IN {: on:^ :}
    \ The table's scratch ends before +FILTERS, whose EXISTS compiles the
    \ next level; what +FILTERS reads of the table, on and seen, is in al.
@@ -892,13 +894,24 @@ private
    plan PLAN-FILTERING @ {: was :}  r NULLABLE:SOME plan PLAN-FILTERING !
    plan seen it ITEM-FILTERS @ s" " on +FILTERS
    was plan PLAN-FILTERING !
+   guard MATCH nullable
+      none OF ENDOF
+      some OF {: b:^ :}
+         plan PLAN-OUT @ {: out:^ :}
+         plan NEW-SQL {: v:^ :} v plan PLAN-OUT !
+         plan b +IS-BOUND out plan PLAN-OUT !
+         plan on v +OWN-TEST
+      ENDOF
+   ;MATCH
    from s"  ON " +TEXT
    on CLAUSE-EMPTY? if from s" true" +TEXT else plan from on +CLAUSE then ;
 
 \ LeftJoin: P LEFT JOINs the FROM, ON P meeting the scope and P's FILTERs,
-\ unless it joins branch by branch. An empty FROM is one empty row.
-: OPTIONAL-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
-   {: plan it:^ cols:^ r:^ :}
+\ unless it joins branch by branch. An empty FROM is one empty row. The ON
+\ also tests that the guard's value is bound, where there is one.
+: OPTIONAL-STEP ( ^plan ^item ^VEC:vector<binding> ^relation
+      nullable<binding> -- )
+   {: plan it:^ cols:^ r:^ guard:nullable<binding> :}
    plan it r RELATION-BINDINGS @ BY-BRANCH?
    if plan it cols r BY-BRANCH exit then
    r RELATION-FROM @ {: from:^ :}
@@ -915,9 +928,9 @@ private
    plan PLAN-REGION @ MATCH nullable
       none OF
          plan OWN-REGION {: rg:^ :}
-         plan it cols r from rg REGION-ALLOCATOR +ON rg END-REGION
+         plan it cols r from rg REGION-ALLOCATOR guard +ON rg END-REGION
       ENDOF
-      some OF drop plan it cols r from plan AL +ON ENDOF
+      some OF drop plan it cols r from plan AL guard +ON ENDOF
    ;MATCH ;
 
 \ Whether record rec reads p at a term and o at a column slot with no `key`,
@@ -1101,7 +1114,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
          plan rd 0 alias NULL-PTR g RELATION-BINDINGS @ g RELATION-WHERE @
          NULLABLE:SOME +PART-SQL
          plan g UNSUBSTITUTE
-         g it AS-IS! {: cols:^ :}  plan it cols r OPTIONAL-STEP
+         g it AS-IS! {: cols:^ :}  plan it cols r NULLABLE:NONE OPTIONAL-STEP
          plan rd alias r KEEP-ROW {: row:^ :}  true row SUBJECT-ROW-MAYBE !
          plan rd r row +ROW-OBJECT true
       ENDOF
@@ -1124,7 +1137,7 @@ defer TRAIL-OPTIONAL ( ^plan ^VEC:vector<item> n ^VEC:vector<binding>
             ENDOF
          ;MATCH
       ENDOF
-   ;MATCH plan it cols r OPTIONAL-STEP ;
+   ;MATCH plan it cols r NULLABLE:NONE OPTIONAL-STEP ;
 
 \ How the scope shares a variable with the list: 0 never, 1 on some rows, 2
 \ on every row; 1 for one the outer layers bind, which bind it maybe.

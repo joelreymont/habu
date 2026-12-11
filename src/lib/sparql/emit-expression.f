@@ -165,9 +165,6 @@ private
 defer TEST-OF+ ( ^plan n ^form -- )
 \ The SQL of VALUE-AT's value; a computed one written only here makes no rel.
 defer VALUE-OF+ ( ^plan n ^form -- )
-\ Whether b's value is bound, as SQL; +CHOOSE and ANY-PART+ call it before
-\ its definition.
-defer +IS-BOUND ( ^plan ^binding -- )
 
 : EACH+ ( ^plan n ^form n [ ^plan n ^form -- ] -- )
    {: plan expressions:n f:^ at:n q :} plan TREE {: state :}

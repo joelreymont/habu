@@ -428,6 +428,8 @@ STRUCTURE item DERIVE addr
    \ An OPTIONAL's group of one triple, not folded so that a row may give
    \ its object.
    FIELD unfolded nullable<relation>
+   \ A carrier's: its head item, then the parts of its chain; else none.
+   FIELD trail nullable<VEC:vector<item>>
    \ A union's, while its step joins it to its group's relation by an inner
    \ join: that relation, whose reads hold the subjects its branches meet.
    FIELD group nullable<relation>
@@ -1128,6 +1130,8 @@ defer TERM-OF+ ( ^plan n ^form -- )
 defer +VALUE-OF ( ^plan ^rel n -- )
 \ The binding becomes an expression's value, written by its form, FORM-OF's.
 defer VALUE-AT ( ^plan n ^form ^binding -- )
+\ Whether b's value is bound, as SQL.
+defer +IS-BOUND ( ^plan ^binding -- )
 \ A group's `{ SELECT ... }`, the node, as a joined item.
 defer SUBQUERY-ITEM ( ^plan ^VEC:vector<item> n -- )
 \ A group's relation before its FILTERs, and the FILTER nodes; the

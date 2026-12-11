@@ -243,20 +243,29 @@ STRUCTURE leaf DERIVE addr
    al r RELATION-FROM @ where bs RELATION-IN {: c:^ :}
    r RELATION-FLAGS c@ c RELATION-FLAGS c! r c TABLES-TO c ;
 
+\ The item's columns; a carrier's, its head's.
+: HEAD-COLUMNS ( ^item -- nullable<VEC:vector<binding>> )
+   {: it:^ :}
+   it ITEM-TRAIL @ MATCH nullable
+      none OF it ITEM-COLUMNS @ ENDOF
+      some OF 0 VEC:AT ITEM-COLUMNS @ ENDOF
+   ;MATCH ;
+
 \ to gets from's table and subject, and copies in the allocator of its
-\ WHERE, columns and FILTERs; from may be to. The columns keep their room,
-\ so a scope that adopts them grows in place.
-: COPY-OPTIONAL ( ^ALLOC:allocator ^item ^item -- )
-   {: al:^ from:^ to:^ :}
+\ WHERE, FILTERs and trail, with cols as its columns; from may be to. The
+\ columns keep their room, so a scope that adopts them grows in place. Each
+\ item of the trail's copy gets its kind and node, a carrier only its head's
+\ columns, so a chain's copy grows linearly with its depth.
+: COPY-FIELDS ( ^ALLOC:allocator ^item nullable<VEC:vector<binding>> ^item
+      -- )
+   {: al:^ from:^ cols:nullable<VEC:vector<binding>> to:^ :}
    from ITEM-WHERE @ MATCH nullable
       none OF NULLABLE:NONE ENDOF
       some OF al swap COPY-CLAUSE NULLABLE:SOME ENDOF
    ;MATCH to ITEM-WHERE !
-   from ITEM-COLUMNS @ MATCH nullable
+   cols MATCH nullable
       none OF NULLABLE:NONE ENDOF
-      some OF {: cols:^ :}
-         cols al cols VEC:CAP COPY-BINDINGS NULLABLE:SOME
-      ENDOF
+      some OF {: bs:^ :} bs al bs VEC:CAP COPY-BINDINGS NULLABLE:SOME ENDOF
    ;MATCH to ITEM-COLUMNS !
    from ITEM-FILTERS @ MATCH nullable
       none OF NULLABLE:NONE ENDOF
@@ -264,7 +273,22 @@ STRUCTURE leaf DERIVE addr
    ;MATCH to ITEM-FILTERS !
    from ITEM-TABLE @ to ITEM-TABLE ! from ITEM-SUBJECT @ to ITEM-SUBJECT !
    from ITEM-TABLES @ to ITEM-TABLES !
-   from ITEM-WHOLE @ to ITEM-WHOLE ! ;
+   from ITEM-WHOLE @ to ITEM-WHOLE !
+   from ITEM-TRAIL @ MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF {: xs:^ :}
+         al xs VEC:COUNT [type] item VEC:NEW {: ys:^ :}
+         xs VEC:COUNT 0 ?do
+            xs i VEC:AT {: x:^ :} ys i VEC:AT {: y:^ :}
+            x ITEM-NODE @ y ITEM-NODE ! x ITEM-KIND @ y ITEM-KIND !
+            al x x HEAD-COLUMNS y RECURSE
+         loop ys NULLABLE:SOME
+      ENDOF
+   ;MATCH to ITEM-TRAIL ! ;
+
+\ COPY-FIELDS with from's columns.
+: COPY-OPTIONAL ( ^ALLOC:allocator ^item ^item -- )
+   {: al:^ from:^ to:^ :} al from from ITEM-COLUMNS @ to COPY-FIELDS ;
 
 \ A nested group as a derived table, its columns, tables and emptiness, in a
 \ frame ended once the columns are copied out via the work arena.
@@ -1051,12 +1075,10 @@ STRUCTURE leaf DERIVE addr
    r RELATION-BINDINGS @ dup NULLABLE:SOME it ITEM-COLUMNS !
    r RELATION-TABLES @ it ITEM-TABLES ! ;
 
-\ Adds to the columns, as maybe, those of the OPTIONALs after r's triple
+\ Adds to the columns, as maybe, those of the trail's items after its first
 \ they lack.
-: +TRAIL-COLUMNS ( ^VEC:vector<binding> ^relation -- )
-   {: cols:^ r:^ :}
-   r RELATION-TRAIL @ MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH
-   {: items:^ :}
+: +TRAIL-COLUMNS ( ^VEC:vector<binding> ^VEC:vector<item> -- )
+   {: cols:^ items:^ :}
    items VEC:COUNT 1 ?do
       items i VEC:AT ITEM-COLUMNS @ MATCH nullable
          none OF ENDOF
@@ -1081,7 +1103,10 @@ STRUCTURE leaf DERIVE addr
       none OF NULLABLE:NONE ENDOF
       some OF
          plan swap UNSUBSTITUTED {: cols:^ :}
-         cols r +TRAIL-COLUMNS cols NULLABLE:SOME
+         r RELATION-TRAIL @ MATCH nullable
+            none OF ENDOF
+            some OF {: items:^ :} cols items +TRAIL-COLUMNS ENDOF
+         ;MATCH cols NULLABLE:SOME
       ENDOF
    ;MATCH it ITEM-COLUMNS !
    filters NULLABLE:SOME it ITEM-FILTERS !
