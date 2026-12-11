@@ -30,9 +30,10 @@
 \ abandons the open line, and its own TEXT+ and JSON+ run the mask again. A
 \ stated throw in the mask, even one it catches, ends the bytes of the
 \ REASON:TEXT$ that CODE+ is writing.
-\ WITH runs xt with a context, a text its caller keeps until xt ends: each line
-\ the calling task closes with ;LINE while xt runs ends with a space and the
-\ context, as TEXT+ writes it. A WITH inside another appends both, outer first.
+\ WITH ( R str [ R -- S ] -- S ) runs xt with a context, a text its caller
+\ keeps until xt ends, and passes xt the values below the text and xt's
+\ results back: each line the calling task closes with ;LINE while xt runs
+\ ends with a space and the context, as TEXT+ writes it. A WITH inside another appends both, outer first.
 \ xt's end, or its throw, rethrown, restores the contexts held before WITH. A
 \ context whose allocation is rejected loses each line closed while xt runs,
 \ which ;LINE replaces with NOTICE. NOTICE and the warn line for a bad
@@ -461,6 +462,9 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
       some OF s add MASKED-WITH ENDOF
    ;MATCH ;
 
+\ Runs WITH's xt on the values below it.
+: WITH-RUN ( R [ R -- S ] -- S )  execute ;
+
 public
 
 : ERROR ( -- level )  ERROR-N >LEVEL ;
@@ -482,11 +486,11 @@ public
 : INT+ ( n -- )  FMT:INT$ TEXT+ ;
 
 
-: WITH ( str [ -- ] -- )
+: WITH ( R str [ R -- S ] -- S )
    {: s:str run :}
    CTX-COUNT {: n:n :}
    s HELD? {: held:bool :}
-   run [: n held RESTORE ;] finally ;
+   run [: WITH-RUN ;] [: n held RESTORE ;] finally ;
 
 
 \ A code, its declared name and the given text, else its declared text:

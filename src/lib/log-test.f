@@ -915,10 +915,13 @@ HB-TARGET-WINDOWS? [if]
    s" back" CTX-LINE ;
 
 
+\ A WITH passes 5 to its quotation and its 5 10 back, kept as 510.
 : WITH-LINES ( -- )
    s" before" CTX-LINE
    s" job=7" [: OUTER-WITH ;] LOG:WITH
-   s" after" CTX-LINE ;
+   s" after" CTX-LINE
+   5 s" n=1" [: dup s" pass" CTX-LINE 2 * ;] LOG:WITH
+   swap 100 * + CODE-B ! ;
 
 
 : BEFORE-REST$ ( -- str )  S\"  warn t: before\n" ;
@@ -926,18 +929,21 @@ HB-TARGET-WINDOWS? [if]
 : IN-REST$ ( -- str )  S\"  warn t: in job=7 body=a\\x0a\n" ;
 : BACK-REST$ ( -- str )  S\"  warn t: back job=7\n" ;
 : AFTER-REST$ ( -- str )  S\"  warn t: after\n" ;
+: PASS-REST$ ( -- str )  S\"  warn t: pass n=1\n" ;
 
 
 : WITH-CASE ( -- )
-   s" lines inside nested WITHs end with their contexts until xt ends or throws" T-LABEL
-   -1 CODE-A !
+   s" WITH lines end with their contexts until xt ends or throws; values pass through" T-LABEL
+   -1 CODE-A !  -1 CODE-B !
    [: WITH-LINES ;] CAPTURED
    FILE$ {: at:str :}
-   at STR:LEN DATE:TIME-LEN 5 * BEFORE-REST$ STR:LEN + MID-REST$ STR:LEN +
-   IN-REST$ STR:LEN + BACK-REST$ STR:LEN + AFTER-REST$ STR:LEN + T=
+   at STR:LEN DATE:TIME-LEN 6 * BEFORE-REST$ STR:LEN + MID-REST$ STR:LEN +
+   IN-REST$ STR:LEN + BACK-REST$ STR:LEN + AFTER-REST$ STR:LEN +
+   PASS-REST$ STR:LEN + T=
    at BEFORE-REST$ LINE-OK MID-REST$ LINE-OK IN-REST$ LINE-OK
-   BACK-REST$ LINE-OK AFTER-REST$ LINE-OK STR:LEN 0 T=
-   CODE-A @ E-LOG-CODE T= ;
+   BACK-REST$ LINE-OK AFTER-REST$ LINE-OK PASS-REST$ LINE-OK STR:LEN 0 T=
+   CODE-A @ E-LOG-CODE T=
+   CODE-B @ 510 T= ;
 
 
 : THRESHOLD-CASES ( -- )
