@@ -594,6 +594,29 @@ public
    s" CS-L5 ( ptr<s,option<a>> -- ptr<s,option<a>> ) {: p:ptr<s,option<a>> :} p"
       CHECK-QUIET-CANDIDATE! -1 T= ;
 
+\ Text body after a pick, a nest and two quotations of different result widths.
+: TWINS$ ( str -- str ) {: body:str :}
+   SB-RESET
+   s" : CS-P2 ( a a -- a ) drop ; : CS-TW ( a -- [ a a -- ] ) drop [: 2drop ;] ; " SB-APPEND
+   s" : CS-T8 ( -- [ -- u8 ] ) [: 1 ;] ; : CS-T16 ( -- [ -- u16 ] ) [: 1 ;] ; " SB-APPEND
+   body SB-APPEND  SB$ ;
+
+\ CS-WO1 and CS-WO2 hand CS-P2 the same values, made in the other order.
+: WIDTH-ORDER ( -- )
+   s" a type variable met by quotations of different widths takes the type both fit, in either order" T-LABEL
+   s" : CS-WO1 ( -- [ [ -- u8 ] [ -- u8 ] -- ] ) CS-T16 CS-TW dup CS-T8 CS-TW CS-P2 swap CS-P2 ;"
+      TWINS$ 0 SUBJECT:EXITED? TTRUE
+   s" : CS-WO2 ( -- [ [ -- u8 ] [ -- u8 ] -- ] ) CS-T8 CS-TW CS-T16 CS-TW dup rot CS-P2 swap CS-P2 ;"
+      TWINS$ 0 SUBJECT:EXITED? TTRUE
+   s" : CS-WO3 ( -- [ [ -- u16 ] [ -- u16 ] -- ] ) CS-T16 CS-TW dup CS-T8 CS-TW CS-P2 swap CS-P2 ;"
+      TWINS$ 70
+   s" CS-WO3 ends with [ [ -- u8 ] [ -- u8 ] -- ] on the stack; its signature promises [ [ -- u16 ] [ -- u16 ] -- ]"
+      SUBJECT:REJECTED? TTRUE
+   s" : CS-WO4 ( -- [ [ -- u16 ] [ -- u16 ] -- ] ) CS-T8 CS-TW CS-T16 CS-TW dup rot CS-P2 swap CS-P2 ;"
+      TWINS$ 70
+   s" CS-WO4 ends with [ [ -- u8 ] [ -- u8 ] -- ] on the stack; its signature promises [ [ -- u16 ] [ -- u16 ] -- ]"
+      SUBJECT:REJECTED? TTRUE ;
+
 : LOCALS-UNDERFLOW ( -- )
    s" a locals group that reads below the declared inputs is an underflow" T-LABEL
    s" : CS-L7 ( -- ) 5 OPTION:SOME {: a u :} ;" 70
@@ -720,6 +743,7 @@ public
    RETURN-ROW
    ROW-QUANTIFIERS
    OPEN-WIDTH-LOCALS
+   WIDTH-ORDER
    LOCALS-UNDERFLOW
    SIGNATURE-END
    WIDE-COUNT
