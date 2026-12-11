@@ -630,6 +630,14 @@ public
    s\" error[E-INPUT-UNDERFLOW]: input underflow: the call takes more cells than the definition's declared inputs leave (needs 3, has 2)\n"
       SUBJECT:REJECTED? TTRUE ;
 
+\ A loop head pairs, unopened, with a copy of its own source then handed a rendering quotation;
+\ the back edge passes a keeper of [ -- ] as that head, so only the made twin pair reaches it.
+: TWIN-LOOP-HEAD ( -- )
+   s" a copy handed a rendering quotation reaches the keeper a back edge passes as its twin" T-LABEL
+   s" defer CS-TLR ( -- renders ) TYPED-VARIABLE CS-TL0 [ -- ] : CS-TLP ( a a -- a ) drop ; : CS-TLK ( [ -- ] -- ) CS-TL0 ! ; : CS-TL1 ( -- ) [: ( [ -- renders ] -- ) execute ;] dup 2 0 do CS-TLP [: CS-TLR ;] swap execute ['] CS-TLK [: ( [ -- renders ] -- ) drop ;] loop 2drop ;" 70
+   s" error[E-MISMATCH]: the type this quotation is passed as hands it a quotation its input type does not allow"
+      SUBJECT:REJECTED? TTRUE ;
+
 : SIGNATURE-END ( -- )
    s" tokens after the output side are a syntax error" T-LABEL
    s" CS-S1 ( n -- n -- n n ) dup" CHECK-QUIET-CANDIDATE! 0 T=
@@ -752,6 +760,7 @@ public
    OPEN-WIDTH-LOCALS
    WIDTH-ORDER
    LOCALS-UNDERFLOW
+   TWIN-LOOP-HEAD
    SIGNATURE-END
    WIDE-COUNT
    LINEAR-LATE-COPY
