@@ -1,9 +1,9 @@
 ---
-title: "Run a level's surplus tables in fenced runs"
+title: "Plan a nest of positive EXISTS as one group"
 status: open
 priority: 2
 issue-type: task
 created-at: "2026-12-08T15:01:08.589542+01:00"
 ---
 
-Problem: PostgreSQL plans one FROM level in memory that grows with the square of its tables: a 254-pattern star plans in 3.1 GB at window 8, 113 columns in 960 MB, where side-by-side fenced runs take 11 to 63 MB with equal rows (/tmp/carl-hxruns/results-table.txt). Side-by-side runs are not enough alone: exists-filters 169 already writes runs of 4 and plans in 113,487 KB, its level 8 reads and 41 runs (lane srun, /tmp/carl-srun); 13 families plan above 64 MB with one level past 8 members (star 169 149,624 KB, exists 169 346,942 KB, exists-filtered 169 729,730 KB, exists-sole 69 734,921 KB, exists-optional-filter 72, own-optionals 126, shared-optionals 168, opt-nested-bind 80, opt-nested-spread 48, opt-sibling 120, const 84, listed 46). Acceptance: no FROM level holds more than 8 members (tables, derived tables or runs), in the form that keeps the rows and is not slower than the whole level; a statement with no level past 8 tables is unchanged; minus-filters, exists-filters, shared-optionals, opt-nested-spread, met-again-guarded and a 169-triple star compile at master's sizes and plan within 64 MB, measured with KB-ON; no Zen corpus statement slower. Depends: none.
+Problem: PostgreSQL's planning of a nest of sub-SELECTs grows with the square of its depth (about 11.5 KB x d^2 on Zen's read of quad): an EXISTS nest 169 deep plans in 311,456 KB (exists) and 683,437 KB (exists-filtered), the same triples and FILTERs in one EXISTS group (exists-filters) in 63,224 KB; a level's width is not the cause (every level at 8 members or fewer plans in 85% to 110% of today's memory). Design /home/joel/carl-briefs/zen-load/lvl-design-out.md. Acceptance: a positive FILTER EXISTS that is a whole conjunct of an EXISTS group, its own group only triple patterns without paths and FILTERs, joins that group: exists and exists-filtered 169 plan within 64 MB with KB-ON on the test store and within 1.2 times exists-filters on Zen's schema; no statement without an EXISTS directly in an EXISTS changes; no Zen corpus statement slower. Depends: none.
