@@ -86,8 +86,9 @@
 \ reads is also run alone, with a do-nothing input, for escapes alone.
 \
 \ P1: a program the checker accepts is safe, and one it rejects E-LOCAL-ESCAPE
-\ lets a reader escape, unless it may join a reader with a body's input while
-\ INPUT-JOINS is false. P2: a program and its reordered
+\ lets a reader escape, unless it may join a reader with a body's input at a
+\ branch's join while BRANCH-JOINS is false, or at a type-variable join
+\ (QF-PICK2) while PICK-JOINS is false. P2: a program and its reordered
 \ form get one answer: `if A else B then` against `0= if B else A then`;
 \ `x y QF-PICK2` against `y x swap QF-PICK2`; two stores of values on the stack
 \ made in the other order; a helper's two inputs passed the other way, its body
@@ -353,6 +354,7 @@ HELPERS-CAP TYPED-BUFFER H-BODY n
 HELPERS-CAP TYPED-BUFFER H-FLIP bool
 HELPERS-CAP TYPED-BUFFER H-OUT-KNOWN bool
 HELPERS-CAP TYPED-BUFFER H-OUT-FROM n   \ bit i: the output is input i
+HELPERS-CAP TYPED-BUFFER H-OUT-PICK bool \ a QF-PICK2 in the body joined what the output is
 HELPERS-CAP TYPED-BUFFER H-PIN n        \ bit i: the body typed input i
 HELPERS-CAP TYPED-BUFFER H-KR bool       \ the body first keeps its input and runs it
 HELPERS-CAP TYPED-BUFFER H-PAIR n        \ how the body first hands one input to the other
@@ -374,7 +376,8 @@ TYPED-VARIABLE Z-LOCALS bool      \ QF-Z declares the local x
 variable Z-IN                     \ the type of QF-Z's quotation input, -1 none
 TYPED-VARIABLE LOCALS-ON bool     \ the definition being drawn declares x
 TYPED-VARIABLE NEXT-LIT bool      \ the next body drawn is a literal's
-TYPED-VARIABLE JOIN-INPUT bool    \ a reader may be joined with a body's input
+TYPED-VARIABLE JOIN-INPUT bool    \ a reader may be joined with a body's input at a branch's join
+TYPED-VARIABLE PICK-INPUT bool    \ a reader may be joined with a body's input at QF-PICK2
 
 : AS-SHAPE ( n n -- n ) {: h:n x:n :}
    x 0< if -1 exit then
@@ -390,12 +393,13 @@ VARS-CAP TYPED-BUFFER VAR-UP n
 VARS-CAP TYPED-BUFFER VAR-KNOWN bool
 VARS-CAP TYPED-BUFFER VAR-READ bool    \ it may be a literal that reads a local
 VARS-CAP TYPED-BUFFER VAR-INPUT bool   \ it may be a body's input
+VARS-CAP TYPED-BUFFER VAR-PICK bool    \ a QF-PICK2 joined it
 variable VARS-N
 
 : VAR-NEW ( bool -- n ) {: known:bool :}
    VARS-N @ {: v:n :}
    v VARS-CAP >= if E-STR-CAPACITY throw then
-   v v VAR-UP !  known v VAR-KNOWN !  false v VAR-READ !  false v VAR-INPUT !
+   v v VAR-UP !  known v VAR-KNOWN !  false v VAR-READ !  false v VAR-INPUT !  false v VAR-PICK !
    v 1+ VARS-N !  v ;
 
 : ROOT ( n -- n ) begin dup VAR-UP @ 2dup <> while nip repeat drop ;
@@ -405,15 +409,16 @@ variable VARS-N
 : READ! ( n -- ) ROOT true swap VAR-READ ! ;
 : INPUT! ( n -- ) ROOT true swap VAR-INPUT ! ;
 
-\ A join of a reader with an input sets JOIN-INPUT.
-: UNION ( n n -- n ) ROOT swap ROOT {: b:n a:n :}
+\ A join of a reader with an input sets PICK-INPUT where pick, a QF-PICK2's, else JOIN-INPUT.
+: UNION ( n n bool -- n ) {: pick:bool :} ROOT swap ROOT {: b:n a:n :}
    a b = if a exit then
    a VAR-READ @ b VAR-INPUT @ and  a VAR-INPUT @ b VAR-READ @ and  or
-   if true JOIN-INPUT ! then
+   if  pick if true PICK-INPUT ! else true JOIN-INPUT ! then  then
    a b VAR-UP !
    a VAR-KNOWN @ b VAR-KNOWN @ or a VAR-KNOWN !
    a VAR-READ @ b VAR-READ @ or a VAR-READ !
-   a VAR-INPUT @ b VAR-INPUT @ or a VAR-INPUT !  a ;
+   a VAR-INPUT @ b VAR-INPUT @ or a VAR-INPUT !
+   a VAR-PICK @ b VAR-PICK @ or pick or a VAR-PICK !  a ;
 
 \ Bit 0 VAR-READ, bit 1 VAR-INPUT, which FLOW gives another value.
 : FLAGS-OF ( n -- n ) ROOT {: r:n :}
@@ -612,7 +617,7 @@ defer GEN-BODY ( n n n n n n n -- n )
 : G-PICK ( n -- ) {: lvl:n :}
    GS-DEPTH 2 >= if
       0 GS-PICK 1 GS-PICK = if
-         K-PICK OP0+  0 GS-PICK  0 GV-PICK 1 GV-PICK UNION {: s:n v:n :}
+         K-PICK OP0+  0 GS-PICK  0 GV-PICK 1 GV-PICK true UNION {: s:n v:n :}
          GS-POP drop GS-POP drop  s v GS-PUSH exit
       then
    then
@@ -646,7 +651,7 @@ defer GEN-BODY ( n n n n n n n -- n )
    h H-DECL @ if true VAR-NEW exit then
    h H-OUT-KNOWN @ VAR-NEW
    h H-NIN @ 0 ?do
-      h H-OUT-FROM @ 1 i lshift and 0<> if h i ARG-VAR UNION then
+      h H-OUT-FROM @ 1 i lshift and 0<> if h i ARG-VAR h H-OUT-PICK @ UNION then
    loop ;
 
 : PIN-ARGS ( n -- ) {: h:n :}
@@ -723,7 +728,7 @@ defer GEN-BODY ( n n n n n n n -- n )
    m in -1 v -1 out lvl GEN-BODY {: b:n :}
    K-IF a b OP+ FLIP+  above OPS-N @ 1- OP-C !
    out 0< if exit then
-   out  va LAST-VAR @ UNION  GS-PUSH
+   out  va LAST-VAR @ false UNION  GS-PUSH
    out SH-NIN @ 0 >  2 PROP:RND% 0<> and 0= if exit then
    lvl G-EXEC
    GS-DEPTH 0= if exit then
@@ -1031,8 +1036,10 @@ GEN-INSTALL
    LAST-NOUT @ 0 > if LAST-OUT @ else -1 then h H-OUT !
    LAST-VAR @ 0< if false else LAST-VAR @ KNOWN? then h H-OUT-KNOWN !
    v0 KNOWN? if 1 else 0 then  v1 KNOWN? if 2 else 0 then  or h H-PIN !
+   false h H-OUT-PICK !
    LAST-VAR @ 0< if 0 h H-OUT-FROM ! exit then
    LAST-VAR @ ROOT {: r:n :}
+   r VAR-PICK @ h H-OUT-PICK !
    r v0 ROOT = if 1 else 0 then  r v1 ROOT = if 2 else 0 then  or
    h H-OUT-FROM ! ;
 
@@ -1102,7 +1109,7 @@ GEN-INSTALL
 
 : GEN-PROGRAM ( -- )
    AST-RESET  0 VARS-N !  0 GS-N !  0 GS-BASE !  false BOOL-LIVE !
-   false LOCALS-ON !  false NEXT-LIT !  false JOIN-INPUT !  false Z-LOCALS !  -1 Z-IN !
+   false LOCALS-ON !  false NEXT-LIT !  false JOIN-INPUT !  false PICK-INPUT !  false Z-LOCALS !  -1 Z-IN !
    0 HELPERS-N !  NO-LEAD LEAD !  1 PROGRAMS +!
    begin
       HELPERS-N @ 0= REC-FIRST @ and if true else
@@ -2008,15 +2015,19 @@ variable CALLS
    s" the checker accepted it; the model: " T+ WHY$ T+
    TEXT from + TEXT-N @ from - >str PROP:FAIL ;
 
-\ The checker rejects a reader joined with a body's input, though it is only
-\ run or dropped: `: QF-H1 ( [ -- ] -- ) 5 {: x:n :} [: x drop ;] QF-PICK2 drop ;`.
-false constant INPUT-JOINS \ true once that program loads
+\ A reader a branch joins with a body's input loads where it is only run or dropped:
+\ `f if drop [: x drop ;] then drop` with a quotation input.
+true constant BRANCH-JOINS
+\ The checker rejects a reader joined with a body's input at a type variable, though it
+\ is only run or dropped: `: QF-H1 ( [ -- ] -- ) 5 {: x:n :} [: x drop ;] QF-PICK2 drop ;`.
+false constant PICK-JOINS \ true once that program loads
 
 \ P1, for a rejection that names a reader's escape.
 : ESCAPE-JUDGED? ( -- bool )
    ACCEPTED @  ESCAPED @  or if true exit then
    DIAG$ s" error[E-LOCAL-ESCAPE]" STR:STARTS-WITH? 0= if true exit then
-   JOIN-INPUT @  INPUT-JOINS 0=  and if true exit then
+   JOIN-INPUT @  BRANCH-JOINS 0=  and if true exit then
+   PICK-INPUT @  PICK-JOINS 0=  and if true exit then
    TEXT-N @ {: from:n :}
    s" the checker rejected a reader's escape; the model lets none escape: " T+ DIAG$ T+
    TEXT from + TEXT-N @ from - >str PROP:FAIL ;

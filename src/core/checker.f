@@ -37,9 +37,9 @@
 \ Quotation pairs: each is one of these kinds, decided before its rows are paired.
 \ Invariant: demanded on both sides (a pointee, a store slot). Kept: a demanded
 \ slot that keeps the quotation (a declared output, an input a word called by
-\ name returns, a block that keeps its scope). A word returns an input when an
-\ output that does not take the input's facts shares its block part; its scope
-\ passes with it, so the quotation may still read a local. Handed: an input of
+\ name returns, a block that keeps its scope). A word returns an input when it
+\ flows into an output that does not take the input's facts; its scope passes
+\ with it, so the quotation may still read a local. Handed: an input of
 \ the open kept or stored pair's slot. Join: neither side demanded. Back edge: a
 \ loop's edge meets its start. Run: the rest.
 \
@@ -48,7 +48,8 @@
 \ it; the lacked facts, the stated ones some keeper it reaches does not state. A
 \ flow from -> to says what stands at from may come to stand at to. A pair adds
 \ got -> want, w.in -> g.in with owner w for each input pair, g.out -> w.out for
-\ each output pair; a join and an invariant pair add both directions; a back edge
+\ each output pair; a join adds only want -> got, its got the meet of both sides;
+\ an invariant pair adds both directions; a back edge
 \ adds what the pass carries -> the start, handed by the body, as the start may be
 \ its caller's; an own copy flows from its original where a value is given, back
 \ where it is taken. Where the original has an unbound variable, the own copy has a
@@ -4529,7 +4530,9 @@ variable SCOPE-STATE     \ the NSCOPE state NO-SCOPE?* raises a plain variable t
 : CEIL-SEED-AS ( n bool -- ) {: q:n stated:bool :}
    q  q Q>BLOCK T-RES dup ISVAR IF PAY NSCOPE-OF ELSE drop 0 THEN  stated CEIL-SEED-IN ;
 : CEIL-SEED ( n -- ) RES-FALSE CEIL-SEED-AS ;
-\ The type quotation q is in keeps it.
+\ The type quotation q is in keeps it. q is a term MK-QUOT just made, which nothing flows into,
+\ so no reader stands there; what is stored there later meets its block at the store's pair
+\ (BLOCK-PAIR).
 : KEEP-QUOT ( n -- ) dup NS-KEPT INFLOW-RAISE drop  CEIL-SEED ;
 
 SCRATCH{
@@ -7265,6 +7268,17 @@ TABLE-BASE SELF-LINK-P   variable SELF-LINK-CAP   variable SELF-LINK-N
    ns NS-KEPT = IF 3 SCOPE-HIT !  y Q>BLOCK T-RES v U-FAIL EXIT THEN
    ns NS-LEFT = IF DW-QUOT LEFT-CALL! THEN ;
 
+\ A join ties no blocks. At an input (ROLE-NEG) the meet's term w flows into side g, which
+\ may keep what the runner hands it: what g's block already demands reaches w and what flows
+\ into it, as a later demand would. Elsewhere g is the meet, which shares a side's block: a
+\ demand on the meet itself reaches w when it is raised. FLOW-ADD holds nothing: the meet, and
+\ an output a record saves from it, has its first side's block, whose state is that side's
+\ demand and not one on every term with the block.
+: JOIN-HOLD ( n n n -- ) {: w:n g:n role:n :}
+   role ROLE-NEG and 0= IF EXIT THEN
+   g Q>BLOCK T-RES {: b:n :}
+   b ISVAR IF w b INFLOW-HOLD THEN ;
+
 \ A hand must not limit the signature's block, which a link's input shares; LINK-BLOCKS
 \ limits the hand's at the end.
 : BLOCK-PAIR ( n n -- ) {: got:n want:n :}
@@ -7908,12 +7922,15 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
       P>REST
    REPEAT drop ;
 
-\ A join's got is the meet (CELL-COPIES), so want flows into it. A meet hands nothing and
-\ takes no owner.
+\ Whether a pair of kind is a join's, whose two sides keep their blocks apart.
+: JOIN-PAIR? ( n -- bool ) {: kind:n :}
+   kind QK-JOIN QK?  kind QK-MEET QK? or  UNIFY-KIND @ UK-JOIN = and ;
+
+\ A meet hands nothing and takes no owner.
 : QUOT-FLOWS ( n n n n -- ) {: g:n w:n kind:n owner:n :}
    \ What a loop's back edge carries the body hands to the start, which may be its caller's.
    kind QK-BACK QK? IF g w  kind QM-MET and 0 <> IF 0 ELSE -1 THEN  FLOW+ EXIT THEN
-   kind QK-JOIN QK?  kind QK-MEET QK? or  UNIFY-KIND @ UK-JOIN = and IF w g 0 FLOW+ EXIT THEN
+   kind JOIN-PAIR? IF w g 0 FLOW+ EXIT THEN
    kind Q-INV? IF
       FLOW-ROLE @ {: r:n :}   FLOW-MD @ {: md:n :}   r FLOW-INV or FLOW-ROLE !
       g w owner FLOW+
@@ -8121,7 +8138,7 @@ TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
    0 PAIR-OWNER !  g Q>ROUT w Q>ROUT role PAIR-QUOT
    md FLOW-MD !  role  kind QM-LEFT and 0 <> IF FLOW-LEFT or THEN  FLOW-ROLE !
    again 0= IF g w kind owner QUOT-FLOWS THEN  role FLOW-ROLE !
-   g w BLOCK-PAIR   base U-DRAIN-XT
+   kind JOIN-PAIR? IF w g role JOIN-HOLD ELSE g w BLOCK-PAIR THEN   base U-DRAIN-XT
    rr0 RET-ROW !  rf0 RET-FROM !  rl0 RET-ROLE !  rq0 RET-QUOT !
    kr0 KEPT-ROLE !
    UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and  again 0= and IF
@@ -17097,9 +17114,8 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    dout b BLOCK-IN?  rout b BLOCK-IN? or
    din b BLOCK-IN-INPUT? or  rin b BLOCK-IN-INPUT? or 0= ;
 
-\ Flows from input quotation q to each quotation in type or row t that has q's block, or a
-\ term flowing into it has, and that q does not yet flow into: the record keeps which outputs
-\ take q once INPUTS-APART gives q a block of its own.
+\ Flows from input quotation q to each quotation in type or row t holding q's block, itself or
+\ through an inflow, that q does not flow into yet: a record keeps no tie to a body's own terms.
 : INPUT-FLOWS* ( n n -- ) {: t:n q:n :}
    t 0= IF EXIT THEN
    t E-RES {: x:n :}
@@ -17120,8 +17136,6 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
       1 +
    REPEAT drop
    x 0 TWALK-PASS ;
-\ Each quotation of input row row whose block is a variable with no scope state flows
-\ into the outputs INPUT-FLOWS* finds for it.
 : INPUT-FLOWS ( n n n -- ) {: row:n dout:n rout:n :}
    row 0= IF EXIT THEN
    row R-RES BEGIN dup TAG S-PUSH = WHILE
@@ -17134,7 +17148,8 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    REPEAT drop ;
 
 \ Input row row of an effect, each quotation the callee only runs under a block of its
-\ own: a join in the body gives two one block, though the call stores neither.
+\ own: a join of two type variables in the body gives two one block, though the call
+\ stores neither.
 : INPUTS-APART ( n n n n n -- n ) {: row:n din:n dout:n rin:n rout:n :}
    row 0= IF 0 EXIT THEN
    row R-RES {: r:n :}

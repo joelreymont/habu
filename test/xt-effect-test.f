@@ -364,6 +364,50 @@ create XE-EMPTY 1 allot
    s" : T ( n -- n ) drop 7 throw ;" XE-LINE  s" : MK [: T ;] ;" XE-LINE
    SB$ XE-FACT-ACCEPTED ;
 
+\ The effect of a word that picks one of two forall inputs and returns it.
+: XE-PICK-SIG ( -- )
+   s" ( read-view<p,p,u8> forall<q,[ read-view<q,q,u8> -- read-view<q,q,u8> ]>" SB-APPEND
+   s"  forall<q,[ read-view<q,q,u8> -- read-view<q,q,u8> ]> n" SB-APPEND
+   s"  -- read-view<p,p,u8> [ read-view<p,p,u8> -- read-view<p,p,u8> ] )" SB-APPEND ;
+
+\ A join keeps its sides' blocks apart: a quotation that reads a local, joined with a
+\ parameter, loads while the word only drops or runs what the join gives; a hand to the
+\ join reaches the side that keeps it.
+: XE-JOIN-APART ( -- )
+   s" a reader a callee joins with a parameter is dropped or run, in either order" T-LABEL
+   SB-RESET
+   s" : P2 ( [ -- ] [ -- ] n -- [ -- ] ) 0 > IF drop ELSE nip THEN ;" XE-LINE
+   s" : W1 ( [ -- ] n -- ) {: c x:n :} [: x drop ;] c 0 P2 drop ;" XE-LINE
+   s" : W2 ( [ -- ] n -- ) {: c x:n :} c [: x drop ;] 0 P2 drop ;" XE-LINE
+   s" : W3 ( [ -- ] n -- ) {: c x:n :} [: x drop ;] c 0 P2 execute ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a reader a branch joins with a parameter is dropped or run" T-LABEL
+   SB-RESET
+   s" : W1 ( [ -- ] n -- ) {: c x:n :} x 0 > IF [: x drop ;] ELSE c THEN drop ;" XE-LINE
+   s" : W2 ( [ -- ] n -- ) {: c x:n :} x 0 > IF [: x drop ;] ELSE c THEN execute ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a reader a callee joins with a forall parameter is dropped or run" T-LABEL
+   SB-RESET  s" require src/lib/c2-memory.f" XE-LINE
+   s" : HOLDQ ( read-view<p,p,u8> [ read-view<p,p,u8> -- read-view<p,p,u8> ] -- read-view<p,p,u8> [ read-view<p,p,u8> -- read-view<p,p,u8> ] ) ;" XE-LINE
+   s" : PICK2 " SB-APPEND  XE-PICK-SIG  s"  0 > IF drop HOLDQ ELSE nip HOLDQ THEN ;" XE-LINE
+   s" : W1 " SB-APPEND  XE-PICK-SIG
+   s"  {: cb c2 x:n :} x 0 > IF [: x drop ;] c2 0 PICK2 drop [: ;] ELSE cb c2 x PICK2 THEN ;" XE-LINE
+   s" : W2 " SB-APPEND  XE-PICK-SIG
+   s"  {: cb c2 x:n :} x 0 > IF [: x drop ;] c2 0 PICK2 execute [: ;] ELSE cb c2 x PICK2 THEN ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" readers of different blocks joined and run" T-LABEL
+   SB-RESET
+   s" : P2 ( [ -- ] [ -- ] n -- [ -- ] ) 0 > IF drop ELSE nip THEN ;" XE-LINE
+   s" : W1 ( n n -- ) {: x:n y:n :} x 0 > IF 5 {: y:n :} [: x drop ;] [: y drop ;] 0 P2 execute THEN ;" XE-LINE
+   s" : W2 ( n n -- ) {: x:n y:n :} x 1 > IF [: x drop ;] ELSE [: y drop ;] THEN execute ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
+   s" a reader handed to a join whose second side keeps its input" T-LABEL
+   SB-RESET
+   s" TYPED-VARIABLE XJ [ [ -- ] -- ]" XE-LINE
+   s" : RUNH ( [ [ -- ] -- ] -- ) [: ;] swap execute ;" XE-LINE
+   s" : W ( bool -- ) 5 {: f:bool x:n :} f IF [: RUNH ;] ELSE [: XJ ! ;] THEN [: drop x drop ;] swap execute ;" XE-LINE
+   SB$ s" E-LOCAL-ESCAPE" XE-FACT-REJECTED ;
+
 \ What a pass carries may stand at the loop's start: the start's keepers judge it, its runs
 \ charge the word, and what the start's input is handed goes on to the edge's.
 : XE-LOOP-FACTS ( -- )
@@ -1717,6 +1761,7 @@ false [if] \ off until dot habu-judge-an-own-241d2213, then called by XE-MAIN
    XE-FACT-WORDS
    XE-DEFER-FACTS
    XE-KEPT-FACTS
+   XE-JOIN-APART
    XE-LOOP-FACTS
    XE-JOIN-FACTS
    XE-CLASS-FACTS

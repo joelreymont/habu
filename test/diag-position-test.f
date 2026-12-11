@@ -2691,9 +2691,8 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    s" : JOIN2 ( n bool -- n ) {: a:n f:bool :} f if GETQ else [: a ;] then execute ;" SB-APPEND LF+
    s" quot-left-kept.f" FIXTURE!
    s" --verify-only" 0 CHECK-EXIT
-   GJA-LINE# @ 5 T=
+   GJA-LINE# @ 4 T=
    2 s" RUN" 5 36 151 154 LEFT-AT
-   4 s" then" 7 65 263 267 LEFT-AT
    s" error[E-LOCAL-ESCAPE]" 70 LOADED
    s" a quotation that recurses, kept in a definition left to the run" T-LABEL
    MADE-LINES
@@ -3333,6 +3332,38 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    1 s" code" s" E-MISMATCH" FIELD=
    1 s" TIE" 4 44 187 190 AT
    s" E-MISMATCH" s" :3:43" 70 LOADED-AT
+   s" a quotation that reads a local, joined with a parameter and returned" T-LABEL
+   SB-RESET
+   s" : P2 ( [ -- ] [ -- ] n -- [ -- ] ) 0 > IF drop ELSE nip THEN ;" SB-APPEND LF+
+   s" : W ( [ -- ] n -- [ -- ] ) {: c x:n :} [: x drop ;] c 0 P2 ;" SB-APPEND LF+
+   s" returned-reader-joined.f" FIXTURE!
+   0 s" E-LOCAL-ESCAPE" s" P2" s" :2:57" 2 57 119 121 REJECTED-BOTH
+   s" the same with the reader as the second input" T-LABEL
+   SB-RESET
+   s" : P2 ( [ -- ] [ -- ] n -- [ -- ] ) 0 > IF drop ELSE nip THEN ;" SB-APPEND LF+
+   s" : W ( [ -- ] n -- [ -- ] ) {: c x:n :} c [: x drop ;] 0 P2 ;" SB-APPEND LF+
+   s" returned-reader-second.f" FIXTURE!
+   0 s" E-LOCAL-ESCAPE" s" P2" s" :2:57" 2 57 119 121 REJECTED-BOTH
+   s" a reader handed to a word that returns its parameter through a join" T-LABEL
+   SB-RESET
+   s" : P2 ( [ -- ] [ -- ] n -- [ -- ] ) 0 > IF drop ELSE nip THEN ;" SB-APPEND LF+
+   s" : W ( [ -- ] -- [ -- ] ) [: ;] swap 0 P2 ;" SB-APPEND LF+
+   s" : V ( n -- [ -- ] ) {: x:n :} [: x drop ;] W ;" SB-APPEND LF+
+   s" returned-param-joined.f" FIXTURE!
+   0 s" E-LOCAL-ESCAPE" s" W" s" :3:44" 3 44 149 150 REJECTED-BOTH
+   s" a reader a RECURSE hand returns through a join" T-LABEL
+   SB-RESET
+   s" : H ( [ -- ] [ -- ] n -- [ -- ] ) {: a b n:n :} n 0 > IF b a n 1 - RECURSE ELSE a THEN ;" SB-APPEND LF+
+   s" : V ( n -- [ -- ] ) {: x:n :} [: x drop ;] [: ;] 1 H ;" SB-APPEND LF+
+   s" returned-recurse-joined.f" FIXTURE!
+   0 s" E-LOCAL-ESCAPE" s" H" s" :2:52" 2 52 140 141 REJECTED-BOTH
+   s" a reader returned through a callee that joins its RECURSE output" T-LABEL
+   SB-RESET
+   s" : H ( [ -- ] [ -- ] n -- [ -- ] [ -- ] ) {: a b n:n :} n 0 > IF b a n 1 - RECURSE drop ELSE a THEN a ;" SB-APPEND LF+
+   s" : W2 ( [ -- ] n -- [ -- ] ) {: q n:n :} [: ;] q n H drop ;" SB-APPEND LF+
+   s" : V ( n -- [ -- ] ) {: x:n :} [: x drop ;] 1 W2 ;" SB-APPEND LF+
+   s" returned-recurse-kept.f" FIXTURE!
+   0 s" E-LOCAL-ESCAPE" s" W2" s" :3:46" 3 46 207 209 REJECTED-BOTH
    s" the same calls where each type states that it parses" T-LABEL
    SB-RESET
    s" TYPED-VARIABLE KV [ -- parses ]" SB-APPEND LF+
@@ -3437,6 +3468,18 @@ FUNCTION: MKFIFO-CALL mkfifo ( ^u8 n -- i32 ) ;FUNCTION
    0 s" expected" s" [ A -- A ]" NOTE=
    0 s" found" s" [ A -- A parses ]" NOTE=
    s" E-MISMATCH" s" :2:58" 70 LOADED-AT
+   s" the same with RECURSE in the else arm" T-LABEL
+   KV-LINE
+   s" : P ( [ -- ] n -- [ -- ] ) 0<> IF ELSE drop [: parse-name drop ;] 1 recurse THEN ;" SB-APPEND LF+
+   s" rec-kept-returned-else.f" FIXTURE!
+   0 s" recurse" 2 69 93 100 KEPT-AT
+   s" E-MISMATCH" s" :2:69" 70 LOADED-AT
+   s" the same with an empty else arm" T-LABEL
+   KV-LINE
+   s" : P ( [ -- ] n -- [ -- ] ) 0= IF drop [: parse-name drop ;] 1 recurse ELSE THEN ;" SB-APPEND LF+
+   s" rec-kept-returned-empty.f" FIXTURE!
+   0 s" recurse" 2 63 87 94 KEPT-AT
+   s" E-MISMATCH" s" :2:63" 70 LOADED-AT
    s" a quotation that runs one its keeper hands it, handed by RECURSE" T-LABEL
    SB-RESET
    s" : RUN ( [ -- ] -- ) execute ;" SB-APPEND LF+
