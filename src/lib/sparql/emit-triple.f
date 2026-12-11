@@ -2110,14 +2110,12 @@ defer ROW-LAST ( ^plan ^rel str ^VEC:vector<^reader> -- ^rel )
    plan from item last alias strict gates false +GATED
    plan where strict +READS ;
 
-\ Item at, rd's pattern over one description source's live records, and its
-\ occurrences, in the work arena: it reads its subject's row in the group,
-\ else joins it.
-: SINGLE-SQL ( ^plan ^VEC:vector<item> n n ^reader ^relation
+\ Item at, rd's pattern over a description source's live records, and its
+\ occurrences, in the work arena: it reads group's row k, else joins it.
+: SINGLE-SQL ( ^plan ^VEC:vector<item> n n ^reader n ^relation
       -- ^VEC:vector<binding> )
-   {: plan items:^ at:n to:n rd:^ group:^ :}
+   {: plan items:^ at:n to:n rd:^ k:n group:^ :}
    group RELATION-WHERE @ {: where:^ :}
-   plan rd group false FIND-ROW {: k:n :}
    group RELATION-ROWS @ MATCH nullable
       none OF ENDOF
       some OF {: rows:^ :}

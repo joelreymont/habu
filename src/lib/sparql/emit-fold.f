@@ -368,19 +368,12 @@ private
       plan it cols i VEC:AT BINDING-VAR @ INDEXED-COLUMN? ix i VEC:AT !
    loop ix ;
 
-\ The tables the item brings to r: none for a triple reading a row r keeps,
-\ one for another triple, at least one for any other item.
-: ITEM-MOST ( ^plan ^item ^relation -- n )
-   {: plan it:^ r:^ :}
+\ The tables the item brings to a relation whose row k it reads, -1 for
+\ none: a triple 0 for a row, else 1; any other item at least 1.
+: ITEM-MOST ( ^item n -- n )
+   {: it:^ k:n :}
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if it ITEM-TABLES @ 1 max exit then
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it LIVE-RECS MATCH nullable
-      none OF 1 ENDOF
-      some OF {: recs:^ :}
-         plan plan it recs READER-OF r false FIND-ROW 0< if 1 else 0 then
-      ENDOF
-   ;MATCH
-   work mark ARENA:CUT ;
+   k 0< if 1 else 0 then ;
 
 : SUB-SELECT? ( ^plan ^item -- bool )
    {: plan it:^ :}
@@ -409,7 +402,7 @@ private
    select if plan TREE dup it ITEM-NODE @ NODE-B@ N-SELECT GROUP-HOLDS?
    else false then {: nests:bool :}
    it ITEM-WHOLE @ if true r RELATION-WHOLE! then
-   plan it ITEM-TABLE @ false cols plan it r ITEM-MOST r reads
+   plan it ITEM-TABLE @ false cols it -1 ITEM-MOST r reads
    plan it cols reads INDEXED NULLABLE:NONE NULLABLE:NONE
    false false false false select nests false JOIN-LATERAL drop ;
 
@@ -569,25 +562,24 @@ private
       k -1 > if plan r bs k VEC:AT +VALUE-STAND then
    loop ;
 
-\ Joins item at, a triple of one description source, a group union or
-\ another derived table, into r less settled variables; the drivers after
-\ it before index to join this r.
-: JOIN-STEP ( ^plan ^VEC:vector<item> n n ^relation -- )
-   {: plan items:^ at:n to:n r:^ :}
+\ Joins item at into r less settled variables, the drivers after it before
+\ index to join this r; a triple through by, none for no record, at row k.
+: JOIN-STEP
+   ( ^plan ^VEC:vector<item> n n nullable<reader> n ^relation -- )
+   {: plan items:^ at:n to:n by:nullable<reader> k:n r:^ :}
    items at VEC:AT {: it:^ :}
    plan it r ARM-STANDS
    r RELATION-BINDINGS @ {: scope:^ :}
    it ITEM-KIND @ KIND-TRIPLE KIND-EQ if
       plan WORK-ARENA {: work:^ :}
       work ARENA:MARK {: mark:n :}
-      plan it LIVE-RECS MATCH nullable
+      by MATCH nullable
          \ No record: no solution, as JOIN-VALUES writes for no row.
          none OF
             plan r RELATION-WHERE @ plan TEXTS s" false" TEXT-REL +CONDITION
          ENDOF
-         some OF {: recs:^ :}
-            plan it recs READER-OF {: rd:^ :}
-            plan items at to rd r SINGLE-SQL {: occs:^ :}
+         some OF {: rd:^ :}
+            plan items at to rd k r SINGLE-SQL {: occs:^ :}
             plan scope occs SETTLED {: done :}
             plan rd occs r MEET-READ
             plan r done FORGET-ALL
@@ -2331,11 +2323,10 @@ STRUCTURE fence DERIVE addr
       then
    loop false ;
 
-\ The keys joined so far into the FROM item of the row r keeps that rd
-\ reads, none for no such row or none joined yet.
-: KEPT-KEYS ( ^plan ^reader ^relation -- nullable<VEC:vector<key-join>> )
-   {: plan rd:^ r:^ :}
-   plan rd r false FIND-ROW {: k:n :}
+\ The keys joined so far into the FROM item of r's row k, none for no
+\ row, -1, or none joined yet.
+: KEPT-KEYS ( ^relation n -- nullable<VEC:vector<key-join>> )
+   {: r:^ k:n :}
    k 0< if NULLABLE:NONE exit then
    r RELATION-ROWS @ MATCH nullable
       none OF NULLABLE:NONE exit ENDOF some OF ENDOF
@@ -2378,11 +2369,9 @@ STRUCTURE lookups DERIVE addr
    FIELD marks nullable<marks>
 ;STRUCTURE
 
-\ Item it's lookups in the work arena, none but for a triple with live
-\ records.
+\ Triple item it's lookups in the work arena, none but with live records.
 : LOOKUPS-OF ( ^plan ^item -- nullable<lookups> )
    {: plan it:^ :}
-   it ITEM-KIND @ KIND-TRIPLE KIND-EQ 0= if NULLABLE:NONE exit then
    plan it LIVE-RECS MATCH nullable
       none OF NULLABLE:NONE ENDOF
       some OF {: recs:^ :}
@@ -2393,6 +2382,16 @@ STRUCTURE lookups DERIVE addr
          plan rd 2 PART-LOOKUP ls LOOKUPS-OBJ !
          NULLABLE:NONE ls LOOKUPS-MARKS !  ls NULLABLE:SOME
       ENDOF
+   ;MATCH ;
+
+: LOOKUPS-ROW ( ^plan ^lookups ^relation -- n )
+   {: plan ls:^ r:^ :}
+   plan ls LOOKUPS-READER @ r false FIND-ROW ;
+
+: LOOKUPS>READER ( nullable<lookups> -- nullable<reader> )
+   MATCH nullable
+      none OF NULLABLE:NONE ENDOF
+      some OF LOOKUPS-READER @ NULLABLE:SOME ENDOF
    ;MATCH ;
 
 \ NEEDED of item it, its marks made at the first ask and made the
@@ -2406,14 +2405,14 @@ STRUCTURE lookups DERIVE addr
       some OF plan PLAN-MARKS ! ENDOF
    ;MATCH ;
 
-\ The `lookup` joins item it's step writes in r or fence g, if any: one per
-\ part LOOKUP-READ? holds of whose kept row, g's while g is open, lacks.
-: ITEM-LOOKUPS ( ^plan ^item nullable<lookups> ^relation nullable<relation>
-      -- n )
-   {: plan it:^ l:nullable<lookups> r:^ g:nullable<relation> :}
+\ The `lookup` joins item it's step writes in r or fence g: one per part
+\ LOOKUP-READ? holds of that row k of g, else of r, lacks.
+: ITEM-LOOKUPS ( ^plan ^item nullable<lookups> n ^relation
+      nullable<relation> -- n )
+   {: plan it:^ l:nullable<lookups> k:n r:^ g:nullable<relation> :}
    l MATCH nullable none OF 0 exit ENDOF some OF ENDOF ;MATCH {: ls:^ :}
-   plan ls LOOKUPS-READER @ g MATCH nullable none OF r ENDOF some OF ENDOF
-   ;MATCH KEPT-KEYS {: had:nullable<VEC:vector<key-join>> :}
+   g MATCH nullable none OF r ENDOF some OF ENDOF ;MATCH k KEPT-KEYS
+   {: had:nullable<VEC:vector<key-join>> :}
    ls LOOKUPS-PRED @ had UNJOINED-SLOT {: ps:nullable<slot> :}
    ls LOOKUPS-OBJ @ had UNJOINED-SLOT {: os:nullable<slot> :}
    ps MATCH nullable
@@ -2431,56 +2430,78 @@ STRUCTURE lookups DERIVE addr
       some OF {: sl:^ :} plan it 2 sl r g LOOKUP-READ? if 1+ then ENDOF
    ;MATCH ;
 
-\ A new fence that item it opens in f where GROUP-FOR places it, counting
-\ more tables against r, its lookup joins l counted there.
-: OPEN-FOR ( ^plan ^item ^fence ^relation nullable<lookups> n -- ^relation )
+\ A new fence item it opens in f where GROUP-FOR places it, more tables
+\ counted against r and l's joins there; and the row of it l's reader reads.
+: OPEN-FOR ( ^plan ^item ^fence ^relation nullable<lookups> n
+      -- ^relation n )
    {: plan it:^ f:^ r:^ l:nullable<lookups> more:n :}
    plan it f r more GROUP-FOR {: p:^ :}
    it  plan it f p more OPEN-FENCE  p FENCE-SHARE {: n:^ :}
-   plan it l p n NULLABLE:SOME ITEM-LOOKUPS n +TABLES n ;
+   l MATCH nullable
+      none OF -1 ENDOF some OF {: ls:^ :} plan ls n LOOKUPS-ROW ENDOF
+   ;MATCH {: k:n :}
+   plan it l k p n NULLABLE:SOME ITEM-LOOKUPS n +TABLES n k ;
 
-\ The relation inner item it joins, r, f's group or f's fence by the
-\ header's Fences, closing and opening fences; it counts the item's lookup
-\ joins. Where a group is open, it joins in r's place.
-: FENCE-JOIN ( ^plan ^item ^fence ^relation nullable<lookups> -- ^relation )
+\ The relation inner item it joins by the header's Fences, r or f's group in
+\ its place or f's fence, lookup joins counted; and the row l's reader reads.
+: FENCE-JOIN ( ^plan ^item ^fence ^relation nullable<lookups>
+      -- ^relation n )
    {: plan it:^ f:^ r:^ l:nullable<lookups> :}
    it f r BASE-FOR {: b:^ :}
+   l MATCH nullable
+      none OF -1 ENDOF some OF {: ls:^ :} plan ls b LOOKUPS-ROW ENDOF
+   ;MATCH {: kb:n :}
    f FENCE-OPEN @ MATCH nullable
       none OF
-         plan it l b NULLABLE:NONE ITEM-LOOKUPS {: m:n :}
-         plan it b ITEM-MOST m + {: add:n :}
+         plan it l kb b NULLABLE:NONE ITEM-LOOKUPS {: m:n :}
+         it kb ITEM-MOST m + {: add:n :}
          add 0= b RELATION-TABLES @ add + WIDEST-WINDOW > 0= or if
-            m b +TABLES b exit
+            m b +TABLES b kb exit
          then add
       ENDOF
       some OF OPEN-FENCE-REL @ {: g:^ :}
-         plan it b ITEM-MOST 0= if plan it l b NULLABLE:NONE ITEM-LOOKUPS 0= if
+         it kb ITEM-MOST 0= if plan it l kb b NULLABLE:NONE ITEM-LOOKUPS 0= if
             it ITEM-COLUMNS @ MATCH nullable
-               none OF b exit ENDOF
+               none OF b kb exit ENDOF
                some OF {: cols:^ :}
                   g RELATION-BINDINGS @ {: gs:^ :}
                   true cols VEC:COUNT 0 ?do
                      cols i VEC:AT BINDING-VAR @ {: var:n :}
                      gs var FIND-VAR -1 > if drop false leave then
-                  loop if b exit then
+                  loop if b kb exit then
                ENDOF
             ;MATCH
          then then
-         plan it l b g NULLABLE:SOME ITEM-LOOKUPS {: m:n :}
+         l MATCH nullable
+            none OF -1 ENDOF some OF {: ls:^ :} plan ls g LOOKUPS-ROW ENDOF
+         ;MATCH {: kg:n :}
+         plan it l kg b g NULLABLE:SOME ITEM-LOOKUPS {: m:n :}
          g RELATION-TABLES @ {: k:n :}
-         k 0= k plan it g ITEM-MOST + m + FENCE-TABLES > 0= or if
-            m g +TABLES it g b FENCE-SHARE exit
+         k 0= k it kg ITEM-MOST + m + FENCE-TABLES > 0= or if
+            m g +TABLES it g b FENCE-SHARE kg exit
          then
          plan f r CLOSE-INNER 1
       ENDOF
    ;MATCH {: more:n :}
    plan it f r l more OPEN-FOR ;
 
-\ FENCE-JOIN, item it's lookups read once in the work arena, cut after.
+\ FENCE-JOIN's relation for item it, which has no lookups, its work in the
+\ work arena cut after.
 : FENCE-FOR ( ^plan ^item ^fence ^relation -- ^relation )
    {: plan it:^ f:^ r:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it f r plan it LOOKUPS-OF FENCE-JOIN  work mark ARENA:CUT ;
+   plan it f r NULLABLE:NONE FENCE-JOIN drop  work mark ARENA:CUT ;
+
+\ JOIN-STEP of triple item at into FENCE-JOIN's relation, its lookups and
+\ their reader made once in the work arena, cut after.
+: FENCE-STEP ( ^plan ^VEC:vector<item> n n ^fence ^relation -- )
+   {: plan items:^ at:n end:n f:^ r:^ :}
+   items at VEC:AT {: it:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan it LOOKUPS-OF {: l:nullable<lookups> :}
+   plan it f r l FENCE-JOIN {: g:^ k:n :}
+   plan items at end l LOOKUPS>READER k g JOIN-STEP
+   work mark ARENA:CUT ;
 
 \ Joins union item it by arms into r where DISTRIBUTED? holds, f's fence and
 \ group closed first, else as one table into FENCE-FOR's relation, its group
@@ -3512,9 +3533,11 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    items at VEC:AT {: it:^ :}
    plan f r CLOSE-INNER
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
-   plan it f r plan it LOOKUPS-OF 1 OPEN-FOR {: g:^ :}
+   it ITEM-KIND @ KIND-TRIPLE KIND-EQ if plan it LOOKUPS-OF else NULLABLE:NONE
+   then {: l:nullable<lookups> :}
+   plan it f r l 1 OPEN-FOR {: g:^ k:n :}
+   plan items at end l LOOKUPS>READER k g JOIN-STEP
    work mark ARENA:CUT
-   plan items at end g JOIN-STEP
    it NULLABLE:SOME f FENCE-LAST !  true it ITEM-FOLDED !
    at it ITEM-FETCH @ + at 1+ ?do
       items i VEC:AT {: c:^ :}
@@ -3526,7 +3549,12 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
                c LATE-UNION? if
                   plan c c GROUP-BRANCHES cols f r LAST-UNION-OTHER false
                   JOIN-UNION drop
-               else plan items i end plan c f r FENCE-FOR JOIN-STEP then
+               else c ITEM-KIND @ KIND-TRIPLE KIND-EQ if
+                  plan items i end f r FENCE-STEP
+               else
+                  plan items i end NULLABLE:NONE -1 plan c f r FENCE-FOR
+                  JOIN-STEP
+               then then
             ENDOF
          ;MATCH
          c NULLABLE:SOME f FENCE-LAST !  true c ITEM-FOLDED !
@@ -3551,7 +3579,12 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
          then
          dup {: end:n :}
          it ITEM-FETCH @ 0<> if plan items i end f r FETCH-STEP else
-            plan items i end plan it f r FENCE-FOR JOIN-STEP
+            it ITEM-KIND @ KIND-TRIPLE KIND-EQ if
+               plan items i end f r FENCE-STEP
+            else
+               plan items i end NULLABLE:NONE -1 plan it f r FENCE-FOR
+               JOIN-STEP
+            then
             it NULLABLE:SOME f FENCE-LAST !  true it ITEM-FOLDED !
          then
       then

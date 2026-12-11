@@ -1305,7 +1305,7 @@ STRUCTURE grouping DERIVE addr
       plan s RELATION-WHERE @ plan TEXTS s" false" TEXT-REL +CONDITION
       exit
    then
-   plan items 0 1 s JOIN-STEP ;
+   plan items 0 1 NULLABLE:NONE -1 s JOIN-STEP ;
 
 \ The node a query's grouping reads are counted at: its GROUP BY, else its
 \ first aggregate call, which the list of calls holds last.
