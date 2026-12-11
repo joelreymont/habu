@@ -940,7 +940,8 @@ STRUCTURE plan DERIVE addr
    FIELD head-ctes ^VEC:vector<nullable<cte>>
    \ By node PARSE made, each below 65,536 in 16,384 characters.
    \ A term's parameter number, a variable or blank node's plan variable
-   \ plus 1, 0 for none.
+   \ plus 1, an aggregate call's index in its query's aggregates plus 1, 0
+   \ for none.
    FIELD numbers ^VEC:vector<u16>
    FIELD kept-places ^VEC:vector<u16>  \ its kept place plus 1, 0 for none
    \ By kept place, a triple part's or GRAPH's constant: its text's place

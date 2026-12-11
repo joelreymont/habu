@@ -675,7 +675,7 @@ STRUCTURE order-key DERIVE addr
    k a AGGREGATE-NATIVE ! ;
 
 \ The query's aggregates over the relation, into the plan, one for calls
-\ that are one.
+\ that are one; each call keeps its aggregate's index.
 : AGGREGATES ( ^plan n ^relation -- )
    {: plan query:n r:^ :}
    plan TREE {: state :}
@@ -685,7 +685,9 @@ STRUCTURE order-key DERIVE addr
    calls begin dup 0<> while
       {: list:n :} state list NODE-A@ {: call:n :}
       state call EXPRESSION-HASH {: h:n :}
-      plan call h HASHED-AGGREGATE 0< if plan query r call h +AGGREGATE then
+      plan call h HASHED-AGGREGATE {: k:n :}
+      k 0< if plan query r call h +AGGREGATE then
+      plan call k 0< if as VEC:COUNT 1- else k then KEEP-AGGREGATE
       state list NODE-B@
    repeat drop ;
 

@@ -197,10 +197,32 @@ STRUCTURE extension DERIVE addr
       then
    loop -1 ;
 
+\ Keeps index k of the plan's aggregates for the call PARSE made.
+: KEEP-AGGREGATE ( ^plan n n -- )
+   {: plan call:n k:n :}
+   plan PLAN-NUMBERS @ {: numbers:^ :}
+   call numbers VEC:COUNT < if k 1+ >U16 numbers call VEC:AT ! then ;
+
+\ The index kept for the aggregate call, or -1 where none is kept or the
+\ plan's aggregate there is not one with it: another query's index.
+: KEPT-AGGREGATE ( ^plan n -- n )
+   {: plan call:n :}
+   plan PLAN-NUMBERS @ {: numbers:^ :}
+   call numbers VEC:COUNT < 0= if -1 exit then
+   numbers call VEC:AT @ 1- {: k:n :}
+   plan PLAN-AGGREGATES @ {: as:^ :}
+   k 0< k as VEC:COUNT < 0= or if -1 exit then
+   plan TREE as k VEC:AT AGGREGATE-NODE @ call SAME-EXPRESSION?
+   if k else -1 then ;
+
 \ The index of the plan's aggregate that is one with expression e, or -1.
+\ A call no kept index answers is hashed: one equal to an aggregate of the
+\ plan but not among its query's calls.
 : FIND-AGGREGATE ( ^plan n -- n )
    {: plan e:n :}
    plan TREE e AGGREGATE-CALL? 0= if -1 exit then
+   plan e KEPT-AGGREGATE {: k:n :}
+   k -1 > if k exit then
    plan e plan TREE e EXPRESSION-HASH HASHED-AGGREGATE ;
 
 \ Whether shape k may hold a blank node: it holds any term.
