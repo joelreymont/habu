@@ -6229,6 +6229,10 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    EXPECT
    s" SELECT ?s ?k WHERE { ?s t:20 ?o { SELECT ?k WHERE { ?s a ?k FILTER(?s = t:1) } } }"
    s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:3'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:4'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:5'},'k':{'type':'uri','value':'urn:test:10'}}]}}"
+   EXPECT
+   \ The body, met by the outer ?s, sees no outer ?l: !bound(?l) holds in it.
+   s" SELECT ?s ?k WHERE { ?s rdfs:label ?l { SELECT ?s ?k WHERE { ?s a ?k FILTER(!bound(?l)) } } }"
+   s" {'head':{'vars':['s','k']},'results':{'bindings':[{'s':{'type':'uri','value':'urn:test:1'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:2'},'k':{'type':'uri','value':'urn:test:10'}},{'s':{'type':'uri','value':'urn:test:3'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:4'},'k':{'type':'uri','value':'urn:test:11'}},{'s':{'type':'uri','value':'urn:test:40'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:41'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:42'},'k':{'type':'uri','value':'urn:test:12'}},{'s':{'type':'uri','value':'urn:test:43'},'k':{'type':'uri','value':'urn:test:12'}}]}}"
    EXPECT ;
 
 : PATHS ( -- )

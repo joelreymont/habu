@@ -1449,15 +1449,49 @@ STRUCTURE chain DERIVE addr
    ok if out s"  WHERE " +SQL out plan a OK-TEST +REL then
    out s"  OFFSET 0)" +SQL out ;
 
+: WHERE-WRAPPED ( ^plan ^rel ^rel ^clause bool -- ^rel )
+   {: plan t:^ from:^ where:^ fenced:bool :}
+   where CLAUSE-EMPTY? if t exit then
+   plan NEW-SQL {: out:^ :}
+   out s" (SELECT * FROM " +TEXT out from +REL plan out where +WHERE
+   fenced if out s"  OFFSET 0" +TEXT then out s" )" +TEXT out ;
+
+\ t met inside by the scope's always binding of each of cols ix marks, which
+\ filters t's answer as SPARQL's join does whatever its body holds; in marks
+\ those met. Where nests, t's body holds a sub-SELECT: pulled up, the nest's
+\ levels flatten into one join PostgreSQL plans, past join_collapse_limit,
+\ apart from the bound value, so OFFSET 0 keeps t a subquery that reads it as
+\ a parameter. A body holding none is left to be pulled up, its tables joined
+\ in the query's own join search.
+: BOUND-INSIDE ( ^plan ^rel ^VEC:vector<binding> ^VEC:vector<binding>
+      ^VEC:vector<bool> ^VEC:vector<bool> bool -- ^rel )
+   {: plan t:^ cols:^ scope:^ ix:^ in:^ nests:bool :}
+   ix NULL-PTR = if t exit then
+   plan scope FINDER {: f :}
+   false cols VEC:COUNT 0 ?do
+      plan f scope cols i VEC:AT BINDING-VAR @ FIND-BY {: k:n :}
+      ix i VEC:AT @ k -1 > and if scope k VEC:AT BINDING-ALWAYS? else false then
+      dup in VEC:PUSH ! or
+   loop 0= if t exit then
+   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
+   plan t cols from +TABLE {: occs:^ :}
+   cols VEC:COUNT 0 ?do
+      in i VEC:AT @ if
+         plan scope plan f scope cols i VEC:AT BINDING-VAR @ FIND-BY VEC:AT
+         occs i VEC:AT where +MEETS drop
+      then
+   loop plan t from where nests WHERE-WRAPPED ;
+
 \ Joins t, its branches met by layer met, into r as JOIN-TABLE does, gated
 \ against held too, the substitution's bindings its branches leave; r's WHERE
 \ meets the substitution where outer, held's where ungated; kept: fenced
-\ where gated or many, ok inside it.
+\ where gated or many, ok inside it; select: t is a sub-SELECT, met inside
+\ by BOUND-INSIDE where ungated; nests: its body holds a sub-SELECT.
 : JOIN-LATERAL ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> nullable<layer> nullable<VEC:vector<binding>> bool bool
-      bool bool -- str )
+      bool bool bool bool -- str )
    {: plan t:^ once:bool cols:^ n:n r:^ reads:n ix:^ met held outer:bool
-      kept:bool many:bool ok:bool :}
+      kept:bool many:bool ok:bool select:bool nests:bool :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    \ A CTE's name comes before every alias its join takes.
    once if plan NAMING-ALIAS else s" " then {: name:str :}
@@ -1468,14 +1502,18 @@ STRUCTURE chain DERIVE addr
    plan NEXT-ALIAS {: alias:str :}
    plan plan WORK-AL CLAUSE-IN {: strict:^ :}
    plan WORK-AL 0 [type] bool VEC:NEW {: gated:^ :}
+   plan WORK-AL 0 [type] bool VEC:NEW {: inside:^ :}
    plan r cols reads GATE-STANDS
    plan alias cols plan scope held GATED-BY reads ix strict gated TABLE-GATES
    {: gates:^ :}
    kept gates VEC:COUNT 0<> many or and {: fence:bool :}
    gates VEC:COUNT 0= if
       fence if plan t ok FENCED else t then {: f:^ :}
-      once if plan f name ONCE-NAMED else f then {: from:^ :}
-      r met NULLABLE:SOME? if s"  CROSS JOIN LATERAL " else s"  CROSS JOIN " then
+      select if plan f cols scope ix inside nests BOUND-INSIDE else f then
+      {: g:^ :}
+      once if plan g name ONCE-NAMED else g then {: from:^ :}
+      r met NULLABLE:SOME? g f <> or
+      if s"  CROSS JOIN LATERAL " else s"  CROSS JOIN " then
       +JOIN n r +TABLES  from r RELATION-FROM @ alias +AS-OF
    else
       \ +GATED writes the table once more for each gate.
@@ -1494,7 +1532,9 @@ STRUCTURE chain DERIVE addr
       plan b alias c SET-COLUMN
       c BINDING-VAR @ {: var:n :}
       plan f scope var FIND-BY {: k:n :}
-      i gated VEC:COUNT < if gated i VEC:AT @ else false then {: g:bool :}
+      i gated VEC:COUNT < if gated i VEC:AT @ else false then
+      i inside VEC:COUNT < if inside i VEC:AT @ else false then
+      {: g:bool in:bool :}
       k 0< outer held var IN-HELD? g 0= and or and if
          plan b where reads 0<> if ix i VEC:AT @ else false then
          c BARE-COLUMN? and +OUTER
@@ -1502,7 +1542,7 @@ STRUCTURE chain DERIVE addr
       g met MATCH nullable
          none OF false ENDOF
          some OF LAYER-BINDINGS @ var FIND-VAR -1 > ENDOF
-      ;MATCH or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
+      ;MATCH or in or if NULLABLE:NONE else where NULLABLE:SOME then {: w :}
       plan scope b k w false MEET-AT
    loop plan r done FORGET-ALL
    ok fence 0= and if plan where plan alias OK-TEST +NAMED then
@@ -1513,7 +1553,8 @@ STRUCTURE chain DERIVE addr
 \ item's stay for late folds.
 : JOIN-TABLE ( ^plan ^rel bool ^VEC:vector<binding> n ^relation n
       ^VEC:vector<bool> -- str )
-   NULLABLE:NONE NULLABLE:NONE false false false false JOIN-LATERAL ;
+   NULLABLE:NONE NULLABLE:NONE false false false false false false
+   JOIN-LATERAL ;
 
 \ Whether the substitution binds the variable of one of cols.
 : OUTER-BINDS? ( ^plan ^VEC:vector<binding> -- bool )
@@ -1531,9 +1572,6 @@ STRUCTURE chain DERIVE addr
    plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
    plan t cols from +TABLE {: occs:^ :}
    occs VEC:COUNT 0 ?do plan occs i VEC:AT where false +OUTER loop
-   where CLAUSE-EMPTY? if t exit then
-   plan NEW-SQL {: out:^ :}
-   out s" (SELECT * FROM " +TEXT out from +REL plan out where +WHERE
-   out s" )" +TEXT out ;
+   plan t from where false WHERE-WRAPPED ;
 
 ;package

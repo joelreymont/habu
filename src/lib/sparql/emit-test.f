@@ -1383,6 +1383,101 @@ private
 : REVIEW-STORE ( -- str )
    s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"},\"num\":{\"in\":\"f.number\",\"out\":\"f.number_term\",\"holds\":[\"http://www.w3.org/2001/XMLSchema#integer\",\"http://www.w3.org/2001/XMLSchema#decimal\"],\"type\":\"numeric\"}},\"keys\":{\"ks\":\"bigint[]\"},\"sources\":[{\"from\":\"f.a\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:v\"}},\"o\":{\"col\":\"n\",\"shape\":\"num\"}},{\"from\":\"f.e\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:e\"}},\"o\":{\"cols\":[{\"col\":\"oi\",\"shape\":\"id\"},{\"col\":\"onum\",\"shape\":\"num\"}]}},{\"from\":\"f.q\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"col\":\"p\",\"shape\":\"id\"},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.ga\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:1\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.gb\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:1\"},\"s\":{\"col\":\"s\",\"shape\":\"id\",\"unique\":true},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.ha\",\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:2\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"},\"from\":\"(SELECT * FROM f.c WHERE ok AND sc)\"},{\"graph\":{\"type\":\"uri\",\"value\":\"urn:n:2\"},\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:c\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"},\"from\":\"(SELECT * FROM f.hc WHERE ok AND sc)\"},{\"from\":\"(SELECT d.s, l.v FROM f.d d JOIN f.lk l USING (k))\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:d\"}},\"o\":{\"col\":\"v\",\"shape\":\"id\"}}]}" ;
 
+\ A plain sub-SELECT whose column an earlier triple with a given end binds
+\ joins LATERAL, that column met inside it, unfenced: its body holds no
+\ sub-SELECT.
+: TEST-SELECT-BOUND ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" select bound" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?o ?z WHERE { <urn:n:1> <urn:a> ?o { SELECT ?o ?z WHERE { ?o <urn:b> ?z } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" AS t3 CROSS JOIN LATERAL (SELECT * FROM (SELECT t2.v1 AS v0, t2.v2 AS v3 FROM (" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" ) AS t5 WHERE t3.v0 = t5.v0) AS t4" STR:COUNT-SUB 1 T= ;
+
+\ A sub-SELECT whose variable only another sub-SELECT binds joins as a plain
+\ derived table.
+: TEST-SELECT-UNHELD ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" select unheld" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT ?x ?z WHERE { { SELECT ?x ?y WHERE { ?x <urn:a> ?y } } { SELECT ?y ?z WHERE { ?y <urn:b> ?z } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" ) AS t6 WHERE t5.v3 = t6.v3) AS t7" STR:COUNT-SUB 1 T= ;
+
+\ Each of its two predicates read from one table, by no union.
+: TWO-TABLE-STORE ( -- str )
+   s\" {\"bytes\":16777216,\"shapes\":{\"id\":{\"in\":\"f.id\",\"out\":\"f.term\",\"holds\":\"uri\",\"type\":\"bigint\"}},\"sources\":[{\"from\":\"f.a\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:a\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}},{\"from\":\"f.b\",\"graph\":null,\"s\":{\"col\":\"s\",\"shape\":\"id\"},\"p\":{\"term\":{\"type\":\"uri\",\"value\":\"urn:b\"}},\"o\":{\"col\":\"o\",\"shape\":\"id\"}}]}" ;
+
+\ A sub-SELECT joins after the triple binding its variable ?a an index
+\ reaches, met by it inside, though another binds its ?b first, each triple
+\ restricted by a given end.
+: TEST-SELECT-INDEXED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" select indexed" T-LABEL
+   TWO-TABLE-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { ?b <urn:a> <urn:n:1> . ?a <urn:a> <urn:n:2> . { SELECT ?a ?b WHERE { ?a <urn:b> ?z BIND(?z AS ?b) } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" FROM f.a AS t3 CROSS JOIN f.a AS t4 CROSS JOIN LATERAL (" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" ) AS t6 WHERE t4.s = t6.v1) AS t5" STR:COUNT-SUB 1 T= ;
+
+\ A sub-SELECT whose variable only a triple nothing restricts binds joins as a
+\ plain derived table, not probed once per row of that triple.
+: TEST-SELECT-UNRESTRICTED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" select unrestricted" T-LABEL
+   TWO-TABLE-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { ?a <urn:a> ?d { SELECT ?a ?z WHERE { ?a <urn:b> ?z } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" ) AS t3 CROSS JOIN f.a AS t4 WHERE t3.v0 = t4.s" STR:COUNT-SUB 1 T= ;
+
+\ A sub-SELECT held LATERAL holds its own nested one on a variable a triple
+\ with no given end binds, linked to a variable the outer one projects; the
+\ outer, whose body holds the inner, is fenced, the inner not.
+: TEST-SELECT-NESTED ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" select nested" T-LABEL
+   TWO-TABLE-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { <urn:n:1> <urn:a> ?o { SELECT ?o ?m WHERE { ?o <urn:b> ?m { SELECT ?m ?z WHERE { ?m <urn:b> ?z } } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL" STR:COUNT-SUB 2 T=
+   sql VEC:BYTES s" WHERE t7.o = t9.v0 OFFSET 0) AS t8" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" ) AS t6 WHERE t4.o = t6.v2) AS t5" STR:COUNT-SUB 1 T= ;
+
+\ A sub-SELECT whose variable only a union nothing restricts binds joins as a
+\ plain derived table, before that union folds.
+: TEST-SELECT-UNION-UNHELD ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" select union unheld" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { ?a <urn:a> ?d { SELECT ?a ?z WHERE { ?a <urn:b> ?z } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL" STR:COUNT-SUB 0 T=
+   sql VEC:BYTES s" FROM t4 AS t5 CROSS JOIN f.a AS u WHERE t5.v0 = u.s" STR:COUNT-SUB 1 T= ;
+
+\ In an EXISTS, a sub-SELECT whose variable the substitution binds always
+\ meets it inside and is held on no item binding that variable too.
+: TEST-SELECT-OUTER-UNHELD ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" select outer unheld" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { ?s <urn:a> ?x FILTER EXISTS { ?v <urn:b> ?x { SELECT ?x ?z WHERE { ?x <urn:b> ?z } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" LATERAL" STR:COUNT-SUB 0 T= ;
+
+\ A sub-SELECT held on ?a, which a triple with a given end binds, joins
+\ before the union binding its ?b and is met inside by ?a alone.
+: TEST-SELECT-UNION-AFTER ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" select union after" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" SELECT * WHERE { <urn:n:1> <urn:a> ?a . ?b <urn:a> ?d . { SELECT ?a ?b WHERE { ?a <urn:b> ?b { SELECT ?b ?z WHERE { ?b <urn:b> ?z } } } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" WHERE t7.v0 = t9.v0 OFFSET 0) AS t8" STR:COUNT-SUB 1 T=
+   sql VEC:BYTES s" FROM t10 AS t11 CROSS JOIN f.a AS u WHERE t11.v1 = u.s" STR:COUNT-SUB 1 T= ;
+
 \ Inside an EXISTS of two source unions, the second meets the variable the first
 \ binds in each branch, joined LATERAL; outside an EXISTS, by no LATERAL.
 : TEST-EXISTS-LATERAL ( ^ARENA:arena ^VEC:vector<u8> -- )
@@ -1552,7 +1647,7 @@ private
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: fall:str :}
    fall s"  IS TRUE" STR:COUNT-SUB 0 T=
-   fall s"  WHERE t5.v2 = t7.v2_0" STR:COUNT-SUB 1 T=
+   fall s"  WHERE t5.v2 = t8.v2_0) AS t7" STR:COUNT-SUB 1 T=
    s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { ?s <urn:b> ?c { SELECT ?c (COUNT(*) AS ?n) WHERE { ?x <urn:b> ?c } GROUP BY ?c } OPTIONAL { ?c <urn:v> ?q FILTER(?q > ?n) } FILTER(bound(?q)) } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES s"  IS TRUE" STR:COUNT-SUB 0 T= ;
@@ -2141,6 +2236,14 @@ private
    store sql TEST-ONE-SCAN
    arena sql TEST-SHARED-ROWS
    arena sql TEST-EXISTS-LATERAL
+   arena sql TEST-SELECT-BOUND
+   arena sql TEST-SELECT-UNHELD
+   arena sql TEST-SELECT-INDEXED
+   arena sql TEST-SELECT-UNRESTRICTED
+   arena sql TEST-SELECT-NESTED
+   arena sql TEST-SELECT-UNION-UNHELD
+   arena sql TEST-SELECT-UNION-AFTER
+   arena sql TEST-SELECT-OUTER-UNHELD
    arena sql TEST-EXISTS-PARTS
    arena sql TEST-EXISTS-ONE-PART
    arena sql TEST-EXISTS-KEPT

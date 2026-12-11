@@ -1900,13 +1900,50 @@ STRUCTURE leaf DERIVE addr
    state e VOLATILE? state e BUILT? or if false exit then
    false state e [: EXISTS-LEAF ;] WALK 0= ;
 
+\ Whether each expression of the list, an alias's own, is a PLAIN-VALUE?.
+: PLAIN-VALUES? ( ^syntax n -- bool )
+   {: state list:n :}
+   list begin dup 0<> while
+      {: at:n :} state at NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if state e NODE-A@ else e then
+      state swap PLAIN-VALUE? 0= if false exit then
+      state at NODE-B@
+   repeat drop true ;
+
+\ Whether the query's modifiers and projection give the same rows at each
+\ read: no ORDER BY, slice or aggregate but COUNT.
+: PLAIN-QUERY? ( ^plan n -- bool )
+   {: plan query:n :}
+   plan TREE {: state :}
+   state query NODE-D@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: m:n :} state m NODE-K {: k:n :}
+      k N-HAVING = if
+         state state m NODE-A@ PLAIN-VALUES? 0= if false exit then
+      else k N-GROUPBY <> if false exit then then
+      state list NODE-B@
+   repeat drop
+   state query READ-ORDERED? if false exit then
+   state state query QUERY-AGGREGATES PLAIN-VALUES? 0= if false exit then
+   state state query KEY-LIST PLAIN-VALUES? 0= if false exit then
+   state query NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if
+         state state e NODE-A@ PLAIN-VALUE? 0= if false exit then
+      then state list NODE-B@
+   repeat drop true ;
+
 \ Whether `=` on a column of pattern node's table may reach an index, each
-\ read giving the same rows: a triple, FILTER, BIND, group, UNION or GRAPH.
+\ read giving the same rows: a triple, FILTER, BIND, group, UNION, GRAPH or
+\ sub-SELECT.
 : PLAIN-PATTERN? ( ^plan n -- bool )
    {: plan node:n :}
    plan TREE {: state :}
    state node NODE-K {: k:n :}
    k N-TRIPLE = k N-OBJECTS = or if state state node NODE-B@ WALKED? 0= exit then
+   k N-SELECT = if
+      plan node PLAIN-QUERY? 0= if false exit then
+      plan state node NODE-B@ RECURSE exit
+   then
    k N-FILTER = if
       state state node NODE-A@ VOLATILE? 0= state node READ-ORDERED? 0= and exit
    then
@@ -1921,12 +1958,32 @@ STRUCTURE leaf DERIVE addr
       state list NODE-B@
    repeat drop true ;
 
-\ Whether a triple of each branch of pattern node names var.
+\ Whether the query projects var as itself, as a key of its GROUP BY where
+\ it groups.
+: PROJECTS-PLAIN? ( ^plan n n -- bool )
+   {: plan query:n var:n :}
+   plan TREE {: state :} plan var NAME-NUMBER {: k:n :}
+   state query NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: e:n :}
+      state e NODE-K N-ALIAS = if
+         state state e NODE-B@ k NUMBER-NAMED? if false exit then
+      then state list NODE-B@
+   repeat drop
+   plan query GROUPS? if state state query KEY-LIST k LIST-NAMED? exit then
+   plan query var PROJECTS? ;
+
+\ Whether a triple of each branch of pattern node names var, through a
+\ PLAIN-PATTERN? sub-SELECT that projects it plain too.
 : NAMES? ( ^plan n n -- bool )
    {: plan node:n var:n :}
    plan TREE {: state :}
    state node NODE-K {: k:n :}
    k N-TRIPLE = k N-OBJECTS = or if plan node var PATTERN-BINDS? exit then
+   k N-SELECT = if
+      plan node PLAIN-PATTERN? 0= if false exit then
+      plan node var PROJECTS-PLAIN? 0= if false exit then
+      plan state node NODE-B@ var RECURSE exit
+   then
    k N-GRAPH = if plan state node NODE-B@ var RECURSE exit then
    k N-UNION = if
       plan state node NODE-A@ var RECURSE

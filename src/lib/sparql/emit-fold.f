@@ -103,7 +103,16 @@
 \ object's, as such a walk is seeded from its subject where both are bound. So
 \ the solutions a walk is seeded from, a CTE, hold no item of the run that
 \ variables the items bind always do not lead to from its seed, whose rows
-\ would multiply them, unless that item's own walk folds first.
+\ would multiply them, unless that item's own walk folds first. A sub-SELECT
+\ one of whose variables an item of the run, not a sub-SELECT, binds always,
+\ `=` on its column reaching an index, where that item has a given end or a
+\ variable the bindings so far, the substitution or, in a sub-SELECT's body,
+\ that sub-SELECT's projection binds, is held on those variables alone and
+\ ranks as a walk, a waiting union binding one folding just before it;
+\ joined LATERAL, it meets inside each value bound by then, so its body reads
+\ by index at any depth. A body counts its sub-SELECT's projection as bound,
+\ as the level holding that sub-SELECT meets it inside; one held by no item
+\ meets none.
 \
 \ Fetches come last in their run, in written order, each followed by the
 \ items it carries. A fetch is a triple of one source whose constant
@@ -146,7 +155,7 @@
 \ not, folds before the first joined item, in connected order, that shares
 \ no variable with the solutions so far, whose rows would multiply the
 \ arms' CTE; any other union folds after the joined items up to the next
-\ walk or the run's end.
+\ walk, a sub-SELECT it binds as above, or the run's end.
 \
 \ A UNION of groups each holding only triples, BINDs, GRAPHs of such groups
 \ and FILTERs reading only variables its other members name joins by arms as
@@ -301,30 +310,12 @@ require src/lib/sparql/emit-walk.f
 package SPARQL
 private
 
-\ Whether the query projects var as itself, as a key of its GROUP BY where
-\ it groups.
-: PROJECTS-PLAIN? ( ^plan n n -- bool )
-   {: plan query:n var:n :}
-   plan TREE {: state :} plan var NAME-NUMBER {: k:n :}
-   state query NODE-A@ begin dup 0<> while
-      {: list:n :} state list NODE-A@ {: e:n :}
-      state e NODE-K N-ALIAS = if
-         state state e NODE-B@ k NUMBER-NAMED? if false exit then
-      then state list NODE-B@
-   repeat drop
-   plan query GROUPS? if state state query KEY-LIST k LIST-NAMED? exit then
-   plan query var PROJECTS? ;
-
 \ Whether `=` on the table item's column of var reaches an index of its
 \ text: it has reads, is no hoisted read, and NAMES? var projected plain.
 : INDEXED-COLUMN? ( ^plan ^item n -- bool )
    {: plan it:^ var:n :}
    it ITEM-READS @ 0= it ITEM-HOISTED @ or if false exit then
-   plan TREE {: state :} it ITEM-NODE @ {: node:n :}
-   state node NODE-K N-SELECT = if
-      plan node var PROJECTS-PLAIN? 0= if false exit then
-      plan state node NODE-B@ var NAMES? exit
-   then plan node var NAMES? ;
+   plan it ITEM-NODE @ var NAMES? ;
 
 \ INDEXED-COLUMN? of each of the table item's columns cols, in the work
 \ arena; NULL-PTR where reads is 0, for which TABLE-GATES makes no gate.
@@ -350,12 +341,36 @@ private
    ;MATCH
    work mark ARENA:CUT ;
 
-: TABLE-STEP ( ^plan ^item ^VEC:vector<binding> ^relation -- )
-   {: plan it:^ cols:^ r:^ :}
+: SUB-SELECT? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   it ITEM-KIND @ KIND-TABLE KIND-EQ 0= if false exit then
+   plan TREE it ITEM-NODE @ NODE-K N-SELECT = ;
+
+\ Whether the group at node top holds a node of the kind outside an EXISTS
+\ or MINUS, which PostgreSQL plans apart.
+: GROUP-HOLDS? ( ^syntax n n -- bool )
+   {: state top:n kind:n :}
+   top begin dup 0<> while
+      {: e:n :} state e NODE-K {: k:n :}
+      k kind = if true exit then
+      k N-MINUS = if false exit then
+      k N-CALL = if state e EXISTS-CALL? if false exit then then
+      state e NODE-PARTS {: one:n two:n three:n next:n :}
+      state one kind RECURSE if true exit then
+      state two kind RECURSE if true exit then
+      state three kind RECURSE if true exit then
+      next
+   repeat drop false ;
+
+: TABLE-STEP ( ^plan ^item ^VEC:vector<binding> ^relation bool -- )
+   {: plan it:^ cols:^ r:^ select:bool :}
    it ITEM-READS @ {: reads:n :}
+   select if plan TREE dup it ITEM-NODE @ NODE-B@ N-SELECT GROUP-HOLDS?
+   else false then {: nests:bool :}
    it ITEM-WHOLE @ if true r RELATION-WHOLE! then
    plan it ITEM-TABLE @ false cols plan it r ITEM-MOST r reads
-   plan it cols reads INDEXED JOIN-TABLE drop ;
+   plan it cols reads INDEXED NULLABLE:NONE NULLABLE:NONE
+   false false false false select nests JOIN-LATERAL drop ;
 
 \ Whether each member of the list is a constant.
 : ALL-CONSTANT? ( ^syntax n -- bool )
@@ -543,7 +558,7 @@ private
       none OF ENDOF
       some OF {: cols:^ :}
          it ITEM-BRANCHES @ MATCH nullable
-            none OF plan it cols r TABLE-STEP ENDOF
+            none OF plan it cols r it ITEM-HELD @ TABLE-STEP ENDOF
             some OF plan it rot cols r GROUP-UNION-STEP ENDOF
          ;MATCH
       ENDOF
@@ -2388,9 +2403,13 @@ STRUCTURE lookups DERIVE addr
       some OF plan it rot cols u GROUP-UNION-STEP ENDOF
    ;MATCH NULLABLE:NONE it ITEM-GROUP ! LAST-UNION-OTHER ;
 
-\ The inputs a stretch's waiting unions fold on: before a driver UNLINKED?
-\ holds of, and at the stretch's end.
-ENUM fold-on unlinked end ;ENUM
+\ The inputs a stretch's waiting unions fold on: before the driver that
+\ starts a stretch, one UNLINKED? holds of or another, and at its end.
+ENUM fold-on
+   VARIANT unlinked FIELD driver ^item ;VARIANT
+   VARIANT linked FIELD driver ^item ;VARIANT
+   VARIANT end ;VARIANT
+;ENUM
 
 \ Whether the union item, by arms or not, folds before an unlinked driver:
 \ the header's first two conditions. The third binds only arms, which no
@@ -2398,60 +2417,6 @@ ENUM fold-on unlinked end ;ENUM
 : UNION-EARLY? ( ^plan ^item ^relation -- bool )
    {: plan it:^ r:^ :}
    plan it r RELATION-BINDINGS @ PROBED-ALWAYS? ;
-
-\ The one place a waiting union's fold is decided: at end every one; at
-\ unlinked one UNION-EARLY? of r.
-: READY? ( ^plan ^item fold-on ^relation -- bool )
-   {: plan it:^ input:fold-on r:^ :}
-   it ITEM-FOLDED @ if false exit then
-   input MATCH fold-on
-      unlinked OF plan it r UNION-EARLY? ENDOF
-      end OF true ENDOF
-   ;MATCH ;
-
-: AT-ITEM ( ^plan ^item -- ) ITEM-NODE @ swap PLAN-NODE ! ;
-
-\ Folds the walks at items from..end of a run ending before index to;
-\ nothing else changes r's columns between two folds.
-: WALKS ( ^plan ^VEC:vector<item> n n n ^relation -- )
-   {: plan items:^ from:n end:n to:n r:^ :}
-   plan PLAN-NODE @ {: was:n :}
-   NULL-PTR end from ?do
-      {: held:^ :}
-      items i VEC:AT {: it:^ :}
-      plan it AT-ITEM
-      plan items i to r held WALK-STEP
-      true it ITEM-FOLDED !
-   loop {: last:^ :} was plan PLAN-NODE !
-   plan r last KEEP-COLUMNS ;
-
-\ Folds each union among items from..to that READY? takes on the input;
-\ nothing else changes r between two, so each starts where the last left r.
-: LATE ( ^plan ^VEC:vector<item> n n fold-on ^fence ^relation -- )
-   {: plan items:^ from:n to:n input:fold-on f:^ r:^ :}
-   plan PLAN-NODE @ {: was:n :}
-   LAST-UNION-OTHER to from ?do
-      items i VEC:AT {: it:^ :}
-      \ Path and bind items, which have no columns, are no unions.
-      it ITEM-COLUMNS @ MATCH nullable
-         none OF ENDOF
-         some OF {: cols:^ :}
-            it LATE-UNION? if
-               plan it input r READY? if
-                  {: last:last-union :}
-                  plan it AT-ITEM
-                  input MATCH fold-on
-                     unlinked OF true ENDOF
-                     end OF false ENDOF
-                  ;MATCH {: early:bool :}
-                  plan it it GROUP-BRANCHES cols f r last early JOIN-UNION
-                  it NULLABLE:SOME f FENCE-LAST !  true it ITEM-FOLDED !
-               then
-            then
-         ENDOF
-      ;MATCH
-   loop drop  plan f r CLOSE-FENCE
-   was plan PLAN-NODE ! ;
 
 \ Whether the substitution or r binds the variable always.
 : BOUND-NOW? ( ^plan ^relation n -- bool )
@@ -2684,8 +2649,142 @@ STRUCTURE ranking DERIVE addr
       h HOLDING-NEXT @
    repeat drop 0 head ! ;
 
+\ Whether a column of the item is a variable the sub-SELECT whose body
+\ compiles projects.
+: PROJECTED? ( ^plan ^item -- bool )
+   {: plan it:^ :}
+   plan PLAN-SELECTING @ {: query:n :}
+   query 0= if false exit then
+   it ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      plan query cols i VEC:AT BINDING-VAR @ PROJECTS?
+      if true unloop exit then
+   loop false ;
+
+\ Whether the item has a given end, a column r or the substitution binds
+\ always, or a column the sub-SELECT whose body compiles projects.
+: BINDER? ( ^plan ^item ^relation -- bool )
+   {: plan it:^ r:^ :}
+   plan it GIVEN-END? plan it r plan NEW-LINKS SHARES? or
+   plan it PROJECTED? or ;
+
+\ Whether an item of the run but k, no sub-SELECT, holds var always and is a
+\ BINDER? of r.
+: HELD-ELSEWHERE? ( ^plan ^ranking ^VEC:vector<place> ^relation n n -- bool )
+   {: plan rk:^ run:^ r:^ var:n k:n :}
+   rk RANKING-HEADS @ var VEC:AT @ begin dup 0 > while
+      rk RANKING-HOLDINGS @ swap 1- VEC:AT {: h:^ :}
+      h HOLDING-ITEM @ {: x:n :}
+      run x VEC:AT PLACE-ITEM @ {: it:^ :}
+      x k <> plan it SUB-SELECT? 0= and if
+         plan it r BINDER? if true exit then
+      then h HOLDING-NEXT @
+   repeat drop false ;
+
+\ Holds sub-SELECT k of the run on each variable the substitution does not
+\ bind always, which its body meets itself, whose `=` on its column reaches
+\ an index and that HELD-ELSEWHERE? holds of, ranked as a walk and marked
+\ held, where there is one; else on each it binds always.
+: HOLD-SELECT ( ^plan ^ranking ^VEC:vector<place> ^relation n
+      ^VEC:vector<n> -- )
+   {: plan rk:^ run:^ r:^ k:n held:^ :}
+   run k VEC:AT PLACE-ITEM @ {: it:^ :}
+   0 it ITEM-COLUMNS @ MATCH nullable
+      none OF ENDOF
+      some OF {: cols:^ :}
+         cols VEC:COUNT 0 ?do
+            cols i VEC:AT BINDING-VAR @ {: var:n :}
+            plan var SUBSTITUTED? 0= plan it var INDEXED-COLUMN? and
+            plan rk run r var k HELD-ELSEWHERE? and
+            if rk k var held +HOLDING 1+ then
+         loop
+      ENDOF
+   ;MATCH
+   0<> dup it ITEM-HELD ! if rk k -RANK rk k 0 +RANK
+   else plan it [: if rk k rot held +HOLDING else drop then ;] EACH-VAR then ;
+
+\ Whether item d is a held sub-SELECT and the item a BINDER? of r that binds
+\ always a variable of d that `=` on d's column reaches an index for.
+: BINDS-SELECT? ( ^plan ^item ^item ^relation -- bool )
+   {: plan it:^ d:^ r:^ :}
+   d ITEM-HELD @ 0= if false exit then
+   plan it r BINDER? 0= if false exit then
+   it ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: bs:^ :}
+   d ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   cols VEC:COUNT 0 ?do
+      cols i VEC:AT BINDING-VAR @ {: var:n :}
+      bs var FIND-VAR {: k:n :}
+      k -1 > if
+         bs k VEC:AT BINDING-ALWAYS? plan d var INDEXED-COLUMN? and
+         if true unloop exit then
+      then
+   loop false ;
+
+\ The one place a waiting union's fold is decided: at end every one; before
+\ a driver one that BINDS-SELECT? it, and one UNION-EARLY? of r where the
+\ driver is unlinked.
+: READY? ( ^plan ^item fold-on ^relation -- bool )
+   {: plan it:^ input:fold-on r:^ :}
+   it ITEM-FOLDED @ if false exit then
+   input MATCH fold-on
+      unlinked OF {: d:^ :}
+         plan it r UNION-EARLY? plan it d r BINDS-SELECT? or
+      ENDOF
+      linked OF {: d:^ :} plan it d r BINDS-SELECT? ENDOF
+      end OF true ENDOF
+   ;MATCH ;
+
+: AT-ITEM ( ^plan ^item -- ) ITEM-NODE @ swap PLAN-NODE ! ;
+
+\ Folds the walks at items from..end of a run ending before index to;
+\ nothing else changes r's columns between two folds.
+: WALKS ( ^plan ^VEC:vector<item> n n n ^relation -- )
+   {: plan items:^ from:n end:n to:n r:^ :}
+   plan PLAN-NODE @ {: was:n :}
+   NULL-PTR end from ?do
+      {: held:^ :}
+      items i VEC:AT {: it:^ :}
+      plan it AT-ITEM
+      plan items i to r held WALK-STEP
+      true it ITEM-FOLDED !
+   loop {: last:^ :} was plan PLAN-NODE !
+   plan r last KEEP-COLUMNS ;
+
+\ Folds each union among items from..to that READY? takes on the input;
+\ nothing else changes r between two, so each starts where the last left r.
+: LATE ( ^plan ^VEC:vector<item> n n fold-on ^fence ^relation -- )
+   {: plan items:^ from:n to:n input:fold-on f:^ r:^ :}
+   plan PLAN-NODE @ {: was:n :}
+   LAST-UNION-OTHER to from ?do
+      items i VEC:AT {: it:^ :}
+      \ Path and bind items, which have no columns, are no unions.
+      it ITEM-COLUMNS @ MATCH nullable
+         none OF ENDOF
+         some OF {: cols:^ :}
+            it LATE-UNION? if
+               plan it input r READY? if
+                  {: last:last-union :}
+                  plan it AT-ITEM
+                  input MATCH fold-on
+                     unlinked OF drop true ENDOF
+                     linked OF drop false ENDOF
+                     end OF false ENDOF
+                  ;MATCH {: early:bool :}
+                  plan it it GROUP-BRANCHES cols f r last early JOIN-UNION
+                  it NULLABLE:SOME f FENCE-LAST !  true it ITEM-FOLDED !
+               then
+            then
+         ENDOF
+      ;MATCH
+   loop drop  plan f r CLOSE-FENCE
+   was plan PLAN-NODE ! ;
+
 \ The ranking of the run's items, in the work arena, each variable they hold
-\ that is BOUND-NOW? raised.
+\ that is BOUND-NOW? raised; a sub-SELECT is held once the others are,
+\ whose holdings HELD-ELSEWHERE? reads.
 : NEW-RANKING ( ^plan ^VEC:vector<place> ^relation -- ^ranking )
    {: plan run:^ r:^ :}
    plan WORK-AL {: al:^ :}
@@ -2701,8 +2800,14 @@ STRUCTURE ranking DERIVE addr
    run VEC:COUNT 0 ?do
       i {: k:n :}
       rk k es k VEC:AT @ +RANK
-      plan run k VEC:AT PLACE-ITEM @
-      [: if rk k rot held +HOLDING else drop then ;] EACH-VAR
+      run k VEC:AT PLACE-ITEM @ {: it:^ :}
+      plan it SUB-SELECT? 0= if
+         plan it [: if rk k rot held +HOLDING else drop then ;] EACH-VAR
+      then
+   loop
+   run VEC:COUNT 0 ?do
+      plan run i VEC:AT PLACE-ITEM @ SUB-SELECT?
+      if plan rk run r i held HOLD-SELECT then
    loop
    held VEC:COUNT 0 ?do
       held i VEC:AT @ {: var:n :}
@@ -3103,12 +3208,25 @@ STRUCTURE ranking DERIVE addr
    loop to ;
 
 \ The end LINKED-END finds of the stretch of drivers from at, none of which
-\ but at is UNLINKED?; LATE folds first where at is.
+\ but at is UNLINKED?; LATE folds first, on whether at is.
 : STRETCH ( ^plan ^VEC:vector<item> n n n ^fence ^relation -- n )
    {: plan items:^ from:n at:n to:n f:^ r:^ :}
-   plan items at VEC:AT r plan NEW-LINKS UNLINKED? if
-      plan items from to FOLD-ON-UNLINKED f r LATE
-   then plan items at to r LINKED-END ;
+   items at VEC:AT {: d:^ :}
+   plan d r plan NEW-LINKS UNLINKED?
+   if d FOLD-ON-UNLINKED else d FOLD-ON-LINKED then {: input :}
+   plan items from to input f r LATE
+   plan items at to r LINKED-END ;
+
+\ Whether a waiting union among items from..to BINDS-SELECT? driver d.
+: SELECT-WAITS? ( ^plan ^VEC:vector<item> n n ^item ^relation -- bool )
+   {: plan items:^ from:n to:n d:^ r:^ :}
+   plan d SUB-SELECT? 0= if false exit then
+   to from ?do
+      items i VEC:AT {: x:^ :}
+      x LATE-UNION? x ITEM-FOLDED @ 0= and if
+         plan x d r BINDS-SELECT? if true unloop exit then
+      then
+   loop false ;
 
 \ Sets the union item's ITEM-READS, one per source for it and each rows union
 \ joined into its chain, and counts those past its first source's.
@@ -3293,8 +3411,9 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    loop
    plan f r CLOSE-FENCE ;
 
-\ Folds the joined items from..to: LATE before each driver UNLINKED? holds of,
-\ and at end; a fence closes before either.
+\ Folds the joined items from..to: LATE before each driver that starts a
+\ stretch, one UNLINKED? or a sub-SELECT a waiting union binds, and at end; a
+\ fence closes before either.
 : FOLD-JOINED ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    plan PLAN-NODE @ {: was:n :}
@@ -3304,7 +3423,7 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       items i VEC:AT {: it:^ :}
       it DRIVER? if
          plan it AT-ITEM
-         dup i > 0= if
+         dup i > 0= plan items from to it r SELECT-WAITS? or if
             drop plan f r CLOSE-FENCE plan items from i to f r STRETCH
          then
          dup {: end:n :}
@@ -3515,7 +3634,9 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    g ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
    ;MATCH {: cols:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
-   plan bs cols KEYS-PLAIN? 0= if plan g cols r TABLE-STEP exit then
+   plan bs cols KEYS-PLAIN? 0= if
+      plan g cols r plan g SUB-SELECT? TABLE-STEP exit
+   then
    plan NEXT-ALIAS {: alias:str :}  plan alias cols ALIASED {: gs:^ :}
    plan NEW-CLAUSE {: where:^ :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
@@ -3600,23 +3721,6 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
    ss VEC:COUNT 0 ?do
       ss i VEC:AT @ UNFOLDED-TRAIL NULLABLE:SOME? if true unloop exit then
    loop false ;
-
-\ Whether the group at node top holds a node of the kind at its own level:
-\ in its groups, UNIONs and OPTIONALs, not under an EXISTS or a MINUS.
-: GROUP-HOLDS? ( ^syntax n n -- bool )
-   {: state top:n kind:n :}
-   top begin dup 0<> while
-      {: e:n :}
-      state e NODE-K {: k:n :}
-      k kind = if true exit then
-      k N-LIST = k N-GROUP = or k N-OPTIONAL = or k N-UNION = or
-      0= if false exit then
-      state e NODE-PARTS {: one:n two:n three:n next:n :}
-      state one kind RECURSE if true exit then
-      state two kind RECURSE if true exit then
-      state three kind RECURSE if true exit then
-      next
-   repeat drop false ;
 
 \ Whether the OPTIONAL, placed as one table, opens a fence of r's; never
 \ for one PostgreSQL scans whole or whose group holds a UNION, nor in an

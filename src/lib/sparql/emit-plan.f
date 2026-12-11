@@ -457,6 +457,8 @@ STRUCTURE item DERIVE addr
    FIELD fetch u16
    \ A sub-SELECT's: its table reads the materialized CTE a reach reads.
    FIELD hoisted bool
+   \ A sub-SELECT's: joined LATERAL, met inside by the values bound by then.
+   FIELD held bool
    \ Its table is one PostgreSQL scans whole for each row a lateral gives
    \ it: a subquery it plans apart, a VALUES list, a CTE the statement holds,
    \ or a join of one.
@@ -995,6 +997,8 @@ STRUCTURE plan DERIVE addr
    FIELD rowed bool  \ a condition has a row, set as NEWEST-ROW! gives it
    FIELD serial n
    FIELD frame n  \ the variables'
+   \ The sub-SELECT whose body compiles, 0 in the query's.
+   FIELD selecting n
    FIELD graph str  \ the active graph's text, empty for the default graph
    \ The GRAPHs of a variable around the branch compiling, innermost first.
    FIELD graphs nullable<graph-var>

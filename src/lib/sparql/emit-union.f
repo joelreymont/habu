@@ -1337,6 +1337,6 @@ STRUCTURE from-run DERIVE addr
    it ITEM-READS @ {: reads:n :}
    moved if plan outer binders base POP-OUTER then
    plan t false cols 1 group reads plan cols reads ALL-INDEXED met held
-   joined kept many rows JOIN-LATERAL drop ;
+   joined kept many rows false false JOIN-LATERAL drop ;
 
 ;package
