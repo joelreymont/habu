@@ -2,13 +2,15 @@
 \ CTE.
 \
 \ A walk, of `p+`, `p*` or `p?`, is a WITH RECURSIVE CTE of p's steps from its
-\ seeds, UNION (distinct) so a cycle ends. The seeds are a constant end or one
-\ the substitution binds always, its value, else the distinct values of an end
-\ the solutions so far bind always, which are then written once, with each group
-\ FILTER those solutions settle, as a CTE both read, else every subject and
-\ object in the active graph for `*` and `?`; from none of these the first
-\ steps of `+` and `*` are all of p's, and `*`'s seeds answer only at length
-\ zero. From the object end the walk steps backwards.
+\ seeds, UNION (distinct) so a cycle ends. The seeds are a constant end, one a
+\ pending FILTER(?v = term) pins to the term, which the answer binds it to, the
+\ terms of a VALUES of the group that binds an end always, which the VALUES then
+\ meets, or one the substitution binds always, its value, else the distinct
+\ values of an end the solutions so far bind always, which are then written
+\ once, with each group FILTER those solutions settle, as a CTE both read, else
+\ every subject and object in the active graph for `*` and `?`; from none of
+\ these the first steps of `+` and `*` are all of p's, and `*`'s seeds answer
+\ only at length zero. From the object end the walk steps backwards.
 \ In an EXISTS that CTE is read whole for each outer row, with every EXISTS in
 \ it, so a nest's work multiplies by level. Where EACH-SEED? holds, the distinct
 \ solutions join instead, by LATERAL, a walk that holds its own WITH and starts
@@ -87,10 +89,74 @@ private
    seed w WALK-SEED ! far w WALK-FAR !
    inverse w WALK-INVERSE ! rest w WALK-REST ! ;
 
-\ The walk of the triple, its name left to JOIN-WALK: from a given end, else
-\ from an end r binds always, the subject first; else from every node.
-: NEW-WALK ( ^plan n ^relation -- ^walk )
-   {: plan triple:n r:^ :}
+\ The term c where x is the variable var and c an UNTYPED? constant, whose
+\ `=` is term equality; else 0.
+: PINNED-BY ( ^plan n n n -- n )
+   {: plan x:n c:n var:n :}
+   plan x FOUND-VAR var <> if 0 exit then
+   plan c UNTYPED? if c else 0 then ;
+
+\ The end where it is a constant, else the term a pending FILTER(?v = term)
+\ of the group pins it to; else 0.
+: CONSTANT-END ( ^plan n -- n )
+   {: plan end:n :}
+   plan TREE {: state :}
+   state end VARIABLE? 0= if end exit then
+   plan GROUP-FILTERS MATCH nullable none OF 0 exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan end FOUND-VAR {: var:n :}
+   var 0< if 0 exit then
+   fs VEC:COUNT 0 ?do
+      state fs i VEC:AT @ NODE-A@ {: e:n :}
+      state e OP-EQ OP? if
+         state e NODE-A@ state e NODE-B@ {: a:n b:n :}
+         plan a b var PINNED-BY plan b a var PINNED-BY max {: c:n :}
+         c 0<> if c unloop exit then
+      then
+   loop 0 ;
+
+\ The index of variable var's column in the VALUES node.
+: VALUES-COLUMN ( ^plan n n -- n )
+   {: plan node:n var:n :}
+   plan TREE {: state :}
+   0 state node NODE-A@ begin dup 0<> while
+      {: k:n list:n :}
+      plan state list NODE-A@ FOUND-VAR var = if k exit then
+      k 1+ state list NODE-B@
+   repeat 2drop -1 ;
+
+\ Whether the item is a VALUES of rows that binds var always, to terms.
+: VALUES-BINDS? ( ^plan ^item n -- bool )
+   {: plan it:^ var:n :}
+   it ITEM-KIND @ KIND-VALUES KIND-EQ 0= if false exit then
+   plan TREE it ITEM-NODE @ NODE-B@ 0= if false exit then
+   it ITEM-COLUMNS @ MATCH nullable
+      none OF false ENDOF
+      some OF plan swap var BINDS-ALWAYS? ENDOF
+   ;MATCH ;
+
+\ Whether an item VALUES-BINDS? the end, a variable not given; sets the
+\ walk's values and column to that VALUES column where one does.
+: VALUES-SEED? ( ^plan ^VEC:vector<item> n ^walk -- bool )
+   {: plan items:^ end:n w:^ :}
+   plan end FOUND-VAR {: var:n :}
+   var 0< if false exit then
+   plan end GIVEN? if false exit then
+   items VEC:COUNT 0 ?do
+      items i VEC:AT {: it:^ :}
+      plan it var VALUES-BINDS? if
+         it ITEM-NODE @ {: node:n :} node w WALK-VALUES !
+         plan node var VALUES-COLUMN w WALK-COLUMN !
+         true unloop exit
+      then
+   loop false ;
+
+\ The walk of the triple, its name left to JOIN-WALK: from a CONSTANT-END,
+\ else from the terms of a VALUES of items, so it reads no outer row; else
+\ from a given end, else from an end r binds always, the subject first;
+\ else from every node.
+: NEW-WALK ( ^plan ^VEC:vector<item> n ^relation -- ^walk )
+   {: plan items:^ triple:n r:^ :}
    plan TREE {: state :}
    plan AL [type] walk ALLOC:NEW {: w:^ :}
    triple w WALK-NODE !
@@ -98,6 +164,11 @@ private
    state path NODE-OP@ w WALK-OP !
    state path NODE-A@ w WALK-OPERAND !
    state triple NODE-A@ {: s:n :} state triple NODE-C@ {: o:n :}
+   plan s CONSTANT-END {: cs:n :} plan o CONSTANT-END {: co:n :}
+   cs 0<> if w cs o false false SEED! w exit then
+   co 0<> if w co s true false SEED! w exit then
+   plan items s w VALUES-SEED? if w s o false false SEED! w exit then
+   plan items o w VALUES-SEED? if w o s true false SEED! w exit then
    plan s GIVEN? if w s o false false SEED! w exit then
    plan o GIVEN? if w o s true false SEED! w exit then
    plan r s BOUND? if w s o false true SEED! w exit then
@@ -478,10 +549,11 @@ private
    plan v b w WALK-KIND @ +VALUE v s"  AS k" +SQL ;
 
 \ Whether the walk's first steps are all its steps: `+` or `*` from no given
-\ end and no end the solutions so far bind always.
+\ end, no VALUES and no end the solutions so far bind always.
 : PAIR-SEEDED? ( ^plan ^walk -- bool )
    {: plan w:^ :}
-   w MORE? w WALK-REST @ 0= and plan w WALK-SEED @ GIVEN? 0= and ;
+   w MORE? w WALK-REST @ 0= and w WALK-VALUES @ 0= and
+   plan w WALK-SEED @ GIVEN? 0= and ;
 
 \ Whether the walk's first steps are the steps compiled from its given end:
 \ its pairs are not a CTE.
@@ -1045,6 +1117,27 @@ STRUCTURE term-list DERIVE addr
       some OF {: c:^ :} v s" k FROM " +SQL v c +CTE-NAME ENDOF
    ;MATCH ;
 
+\ Appends `(t),...`, the terms of the walk's VALUES column, in GENERIC form.
+: +VALUES-ROWS ( ^plan ^walk ^rel -- )
+   {: plan w:^ v:^ :}
+   plan TREE {: state :} w WALK-COLUMN @ {: col:n :}
+   false state w WALK-VALUES @ NODE-B@ begin dup 0<> while
+      {: more:bool list:n :}
+      more if v s" ," +SQL then
+      state state list NODE-A@ col ROW-CELL {: t:n :}
+      v s" (" +SQL plan v plan t CONSTANT-VALUE GENERIC +VALUE v s" )" +SQL
+      true state list NODE-B@
+   repeat 2drop ;
+
+\ Appends the walk's VALUES column's terms as k; for `*` and `?`, only the
+\ graph's nodes: a variable seed answers only a node at length zero.
+: VALUES-SEEDS ( ^plan ^walk ^rel -- )
+   {: plan w:^ v:^ :}
+   GENERIC w WALK-KIND !
+   v s" k FROM (SELECT * FROM (VALUES " +TEXT plan w v +VALUES-ROWS
+   v s" ) AS v(k)" +TEXT
+   w PLUS? if v s" ) AS x" +TEXT else plan w v +NODES-ONLY then ;
+
 \ Adds to the walk's CTEs nameS, the distinct seeds k of the walk; for `+`,
 \ only where nameW joins it.
 : SEEDS ( ^plan ^walk ^relation -- )
@@ -1057,8 +1150,9 @@ STRUCTURE term-list DERIVE addr
          body s" k FROM (SELECT " +TEXT plan w body GIVEN-SEEDS
          plan w body +NODES-ONLY
       else plan w body GIVEN-SEEDS then
+   else w WALK-VALUES @ 0<> if plan w body VALUES-SEEDS
    else w WALK-REST @ if plan w r body REST-SEEDS
-   else plan w body NODE-SEEDS then then
+   else plan w body NODE-SEEDS then then then
    body s" )" +TEXT
    plan w s" s" WALK-CTE-NAME {: n:str :}
    plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN body +CTE
@@ -1334,6 +1428,16 @@ STRUCTURE term-list DERIVE addr
    list s" ," +SEP plan list b form +VALUE
    first if list s"  AS " +SQL list var +NAME then ;
 
+\ The seed's end where a FILTER pins it to the constant the walk seeds
+\ from, which the answer binds it to; else 0.
+: PINNED-END ( ^plan ^walk -- n )
+   {: plan w:^ :}
+   plan TREE {: state :}
+   w WALK-NODE @ {: triple:n :}
+   w WALK-INVERSE @ if state triple NODE-C@ else state triple NODE-A@ then
+   {: end:n :}
+   end w WALK-SEED @ = if 0 else end then ;
+
 \ Appends `SELECT ... FROM t WHERE ...`, a part of the walk's answer from k to
 \ e, the end in the form, its WHERE also holding c; answers its columns.
 : +PART ( ^plan ^walk ^cte ^binding ^binding n ^rel ^rel bool
@@ -1344,6 +1448,11 @@ STRUCTURE term-list DERIVE addr
    plan NEW-SQL {: list:^ :} plan NEW-CLAUSE {: cond:^ :}
    plan w SEED-READ? if
       plan w WALK-SEED @ k w WALK-KIND @ seen cols list cond first +END
+   then
+   plan w PINNED-END {: pin:n :}
+   pin 0<> if
+      plan pin plan w WALK-SEED @ GIVEN w WALK-KIND @ seen cols list cond
+      first +END
    then
    plan w WALK-FAR @ e form seen cols list cond first +END
    plan cond c +CONDITION
@@ -1416,8 +1525,8 @@ STRUCTURE term-list DERIVE addr
    rn 0 a WALK-VAR @ 2 * 1+ PAIRED b WALK-VAR @ 2 * 1+ = ;
 
 \ Whether shared walks a and b write one nameR, nameP, nameS and nameW,
-\ names aside: one key, and one walk from one constant, rest or none, in
-\ one graph; t is b's rest.
+\ names aside: one key, and one walk from one constant, VALUES column, rest
+\ or none, in one graph; t is b's rest.
 : SAME-WALK? ( ^plan ^walk ^walk ^rel -- bool )
    {: plan a:^ b:^ t:^ :}
    a WALK-KEY @ b WALK-KEY @ <> if false exit then
@@ -1426,6 +1535,8 @@ STRUCTURE term-list DERIVE addr
    a WALK-INVERSE @ b WALK-INVERSE @ xor if false exit then
    a WALK-REST @ b WALK-REST @ xor if false exit then
    a WALK-NODED @ b WALK-NODED @ xor if false exit then
+   a WALK-VALUES @ b WALK-VALUES @ <> if false exit then
+   a WALK-COLUMN @ b WALK-COLUMN @ <> if false exit then
    a WALK-GRAPH @ b WALK-GRAPH @ STR:= 0= if false exit then
    a WALK-SEED @ {: x:n :} b WALK-SEED @ {: y:n :}
    x y = state x VARIABLE? state y VARIABLE? and or 0= if false exit then
@@ -1458,6 +1569,7 @@ STRUCTURE term-list DERIVE addr
    w WALK-NODED @ if 4 or then
    HM:HASH64 k KEY-MIX
    w WALK-SEED @ {: x:n :} state x VARIABLE? if -1 else x then KEY-MIX
+   w WALK-VALUES @ KEY-MIX w WALK-COLUMN @ KEY-MIX
    w WALK-GRAPH @ FNV
    state swap w WALK-OPERAND @ PATH-KEY ;
 
@@ -1639,7 +1751,7 @@ STRUCTURE term-list DERIVE addr
 : JOIN-WALK ( ^plan ^VEC:vector<item> n n ^relation ^region -- ^region )
    {: plan items:^ at:n to:n r:^ held:^ :}
    items at VEC:AT {: it:^ :}
-   plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
+   plan items it ITEM-NODE @ r NEW-WALK {: w:^ :}
    \ A meet records r's columns in r's WHERE, which outlasts held.
    w WALK-REST @ if
       plan ROW-FREE? 0= plan EXISTS-ONLY? and if

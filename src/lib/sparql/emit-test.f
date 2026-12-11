@@ -4397,12 +4397,18 @@ private
 : TEST-WALK-EACH ( ^ARENA:arena -- ) {: arena:^ :}
    arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
    REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
-   s" a walk from each seed is fenced" T-LABEL
+   s" a walk from a VALUES is written once, outside the EXISTS" T-LABEL
    s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { VALUES ?m { <urn:n:4> <urn:n:3> } ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: once:str :}
+   once s" WITH RECURSIVE" STR:COUNT-SUB 1 T=
+   once s" (WITH RECURSIVE" STR:COUNT-SUB 0 T=
+   s" a walk from each seed is fenced" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: fenced:str :}
    fenced s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 1 T=
-   fenced s" FROM t6w) AS t10 OFFSET 0) AS t11 CROSS JOIN" STR:COUNT-SUB 1 T=
+   fenced s" FROM t6w) AS t10 OFFSET 0) AS t11 OFFSET 0)" STR:COUNT-SUB 1 T=
    s" a FILTER on another of the rest's variables leaves it its seed alone" T-LABEL
    s" SELECT ?s WHERE { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?x . ?x <urn:a> ?o2 . ?o2 <urn:a>+ ?w1 FILTER (?x != <urn:n:1>) FILTER (?w1 != <urn:n:1>) } }"
    store sql HEAVY-COMPILE drop TTRUE

@@ -6600,12 +6600,12 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    SPELLED-ALONE
    \ One column under a part and under its root: one EXISTS.
    s" SELECT ?v WHERE { VALUES ?v { t:7 t:999 } ?v t:91? ?v }"
-   s" FROM t8 AS u WHERE u.id = " 1
+   s" FROM t7 AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:7'}}]}}"
    SPELLED-TIMES
    \ An equal read of another graph absorbs none of o'k's: t:1 stays.
    s" SELECT ?v WHERE { VALUES ?v { t:1 t:999 } GRAPH <urn:test:o'k> { ?v t:91? ?v } }"
-   s" FROM t4 AS u WHERE u.id = " 1
+   s" FROM t3 AS u WHERE u.id = " 1
    s" {'head':{'vars':['v']},'results':{'bindings':[{'v':{'type':'uri','value':'urn:test:1'}}]}}"
    SPELLED-TIMES
    \ 30 nodes, one t:91 step: 13 node branches for 24 reads, the two constants
@@ -6649,8 +6649,8 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    \ A rooted `?` over an operand holding a walk steps once from a seed of
    \ the end's root: its P writes an but no a.
    s" SELECT ?x WHERE { ?x (t:70/t:71*/t:80)? t:1 }"
-   s" t1p AS MATERIALIZED (SELECT t5.v1 AS b,COALESCE(t7.o_id,t7.o_kind) AS an FROM"
-   s" AS a,t5.v1 AS b"
+   s" t1p AS MATERIALIZED (SELECT t5.v0 AS b,COALESCE(t7.o_id,t7.o_kind) AS an FROM"
+   s" AS a,t5.v0 AS b"
    s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:1'}},{'x':{'type':'uri','value':'urn:test:42'}}]}}"
    FACT-TYPED-ALONE
    \ SELECT * reads every variable.

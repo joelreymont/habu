@@ -586,6 +586,10 @@ STRUCTURE walk DERIVE addr
    FIELD far n
    FIELD inverse bool
    FIELD rest bool  \ the seed is an end the solutions so far bind
+   \ The VALUES node whose column, by index, binds the seed always to
+   \ terms, which are its seeds; else 0.
+   FIELD values n
+   FIELD column n
    FIELD each bool  \ it starts from each rest seed alone, its WITH its own
    FIELD op n
    FIELD operand n
