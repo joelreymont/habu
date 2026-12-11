@@ -25,9 +25,11 @@
 \ in the caller's task outside LOCK, and escape what it appended. The mask sees
 \ one text at a time: a value split across two TEXT+ or JSON+ calls is not
 \ masked. The stamp, level and tag, and the warn line for a bad HABU_LOG_LEVEL,
-\ are LOG's own and not masked. A throw from the mask loses the line, as a
-\ rejected allocation does; the unmasked text is never written. A mask that
-\ logs abandons the open line, and its own TEXT+ and JSON+ run the mask again.
+\ are not masked. A throw from the mask loses the line, as a rejected
+\ allocation does; the unmasked text is never written. A mask that logs
+\ abandons the open line, and its own TEXT+ and JSON+ run the mask again. A
+\ stated throw in the mask, even one it catches, ends the bytes of the
+\ REASON:TEXT$ that CODE+ is writing.
 \ A line fd 2 takes only in part is cut: a lone LF ends it, at once or before
 \ the next line, which is lost while fd 2 rejects that LF.
 \ A log call never throws for LOG's own failure: a line fd 2 rejects is lost,
@@ -77,8 +79,8 @@ private
 $9 constant TAB-B
 $A constant LF
 $D constant CR-B
-\ The bytes each logging task keeps between lines: the buffer's starting
-\ capacity and the most SHED leaves it or SCRATCH.
+\ The buffer's starting capacity, and the most bytes the buffer and SCRATCH
+\ each keep between lines.
 $1000 constant START-CAP
 $20 constant SPACE-B
 $7F constant DEL-B
@@ -365,8 +367,8 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    [: s [: CONTROL? ;] [: JSON-ESCAPE+ ;] ESCAPED+ ;] catch MAP-REJECTED ;
 
 
-\ SCRATCH emptied and taken out while the mask writes it, so a mask that logs
-\ makes its own and its line's SHED cannot free this one.
+\ A mask that logs gets its own SCRATCH, so neither its masking nor its line's
+\ SHED empties or frees the one this answers.
 : SCRATCH-TAKE ( -- ^VEC:vector<u8> )
    SCRATCH @  NULLABLE:NONE SCRATCH !
    MATCH nullable
@@ -380,7 +382,6 @@ NOTICE-TEXT$ STR:LEN BYTE-COPY
    NULLABLE:SOME SCRATCH ! ;
 
 
-\ The text masked into the vector; a throw from the mask loses the line.
 : MASK-INTO ( [ str ^VEC:vector<u8> -- ] str ^VEC:vector<u8> -- )
    {: mask s:str v:^ :}
    [: s v mask execute ;] catch 0<> if LOST PHASE ! then ;
