@@ -12,11 +12,13 @@
 \ conn keeps its origin, trust and room and dials again at its next SEND. Each
 \ exchange is REQUEST, HEADER+ and DEADLINES! as needed, one SEND, then NEXT
 \ until it answers `response` or `failed`; a NEXT before the first SEND or
-\ after CLOSE answers `failed` with fault `send`. NEXT-UNLESS is NEXT that a
-\ descriptor the caller gives for that one call can end with fault `woken`;
-\ SEND's waits never poll it. One task at a time uses HTTPC
-\ over https, as TLS's contract requires: the TLS library keeps process-wide
-\ state and no lock.
+\ after CLOSE answers `failed` with fault `send`. DEADLINES! may also come
+\ between SEND and NEXT, where its stall bounds each wait after it and its
+\ total does not move the exchange's end, which SEND fixed from the total set
+\ before it. NEXT-UNLESS is NEXT that a descriptor the caller gives for that
+\ one call can end with fault `woken`; SEND's waits never poll it. One task at
+\ a time uses HTTPC over https, as TLS's contract requires: the TLS library
+\ keeps process-wide state and no lock.
 \ STORAGE CLASS. CALLER-OWNED: the conn record, the origin, trust and room
 \ spans OPEN borrows until the record is dropped or OPENed again, SEND's body
 \ until SEND returns and NEXT's span until NEXT returns. The record holds its

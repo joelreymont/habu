@@ -1052,9 +1052,9 @@ variable TRUST-U
    s" localhost" s" ca.pem" BEGIN-HTTPS
    FD:PIPE-PAIR {: r:fd w:fd :}
    LINK s" GET" s" /" HTTPC:REQUEST
-   LINK TIME:FOREVER MS>N SHORT-STALL-MS HTTPC:DEADLINES!
    LINK s" " HTTPC:SEND
    SENT? 0= if w r SHUT-PIPE END-CASE exit then
+   LINK TIME:FOREVER MS>N SHORT-STALL-MS HTTPC:DEADLINES!
    s" TLS 1.3 session tickets reach the socket before any answer" T-LABEL
    AWAIT-INPUT TTRUE
    TIME:MONO-NS {: started:n :}
