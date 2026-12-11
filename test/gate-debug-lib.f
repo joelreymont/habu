@@ -136,9 +136,10 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" ;package" GE-SRC-LINE ;
 
 \ --- the SIGALRM handler reads nothing from the interrupted context's live
-\ registers: a foreign callee (libc's dlsym here) may reuse x20/x26/x27. A tick
-\ inside it is charged to the Habu word that called it and counted in the
-\ header's foreign charged to callers field. The profiler's total and limit do
+\ registers: a foreign callee (libc's dlsym here) may reuse x20/x26/x27. On
+\ arm64 a tick inside it is charged to the Habu word that called it and counted
+\ in the header's foreign charged to callers field; on x86-64, where C may use
+\ rbp for anything, it names no caller and counts as foreign. The profiler's total and limit do
 \ not share $1E0/$1E8 with GTOD-SCRATCH, so a clock query after prof-on cannot
 \ turn the next tick into an early report and exit 99.
 \ GDB-SYM-FOR calls dlsym for n ms of the monotonic clock, not a call count, so
@@ -157,17 +158,27 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    GDB-PROF-RUN
    s" profiler foreign-context ticks" GE-EXPECT-OK
    s" dlsym loop done" s" profiler foreign loop completes" GE-EXPECT-OUT-HAS
-   GT-OUT$ s" foreign charged to callers" GDB-FIELD 0 <= if
-      s" profiler charged no dlsym tick to its caller" GE-FAIL
+   HB-TARGET-ARM64? if
+      GT-OUT$ s" foreign charged to callers" GDB-FIELD 0 <= if
+         s" profiler charged no dlsym tick to its caller" GE-FAIL
+      then
+   else
+      GT-OUT$ s" foreign charged to callers" GDB-FIELD 0<> if
+         s" profiler charged a dlsym tick to a caller" GE-FAIL
+      then
+      GT-OUT$ s" foreign" GDB-FIELD 0 <= if
+         s" profiler counted no dlsym tick as foreign" GE-FAIL
+      then
    then
    GT-OUT$ -1 GDB-ACCOUNT
    s" habu-crash" s" profiler foreign no-crash" GE-EXPECT-ERR-LACKS
    s" PASS: profiler counts ticks inside foreign code instead of dying" type cr ;
 
 \ BURN-ONE's first call looks memset up and leaves a return address into
-\ FFI:FN-LOOKUP in a stack cell no later call writes. A scan of the stack, as
-\ x86-64 walks, names it as ffi-call-3's caller; arm64's frame records do not.
-\ GDB-LATE's loop runs with its own call's return address in the link register.
+\ FFI:FN-LOOKUP in a stack cell no later call writes, which the frame records
+\ do not name. GDB-LATE's loop runs with its own call's return address in the
+\ link register. A sample in memset names its callers on arm64 only: on
+\ x86-64 C names no caller.
 : GDB-PROFILER-FFI-CHAIN ( -- )
    HB-TARGET-ARM64? 0= if exit then
    GE-HB-RESET
@@ -198,8 +209,8 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" a stale stack cell named ffi-call-3's caller" GE-EXPECT-OUT-LACKS
    S\" {\"word\":\"GDBFFI:MID\",\"caller\":\"(unknown)\""
    s" a caller compiled after prof-on is not (unknown)" GE-EXPECT-OUT-HAS
-   S\" {\"word\":\"GDB-OVER\",\"caller\":\"(unknown)\""
-   s" a caller only the report names has no caller line" GE-EXPECT-OUT-HAS
+   S\" {\"word\":\"GDB-OVER\",\"caller\":\"INTERPRETER:execute-floor\""
+   s" a caller only the report names lost its own caller" GE-EXPECT-OUT-HAS
    S\" {\"word\":\"GDB-LATE\",\"caller\":\"GDBFFI:RUN\""
    s" a word compiled after prof-on lost its caller after a call" GE-EXPECT-OUT-HAS
    s" PASS: profiler charges an FFI call's samples up its caller chain" type cr ;
@@ -410,7 +421,8 @@ variable GDB-CUT      \ GDB-AFTER's cut point
    s" PASS: prof-on arms an interval of a second or more" type cr ;
 
 \ Linux's mono-ns calls libc's clock_gettime, outside Habu's code; macOS's calls
-\ no C. The phase is one word, so every sample is a word's or its caller's: new is 0.
+\ no C. The phase is one word, so every sample is a word's, its caller's or, on
+\ x86-64, foreign: new is 0.
 : GDB-PROFILER-CLOCK-CALLER ( -- )
    HB-TARGET-LINUX? 0= if exit then
    GE-HB-RESET
@@ -424,6 +436,14 @@ variable GDB-CUT      \ GDB-AFTER's cut point
       s" profiler filed a sample inside libc's clock_gettime under new" GE-FAIL
    then
    GT-OUT$ s" foreign charged to callers" GDB-FIELD {: charged:n :}
+   HB-TARGET-ARM64? 0= if
+      \ x86-64: C may use rbp for anything, so a sample there names no caller.
+      charged 0<> if s" profiler charged a clock_gettime sample to a caller" GE-FAIL then
+      GT-OUT$ s" foreign" GDB-FIELD 1 < if
+         s" profiler counted no clock_gettime sample as foreign" GE-FAIL
+      then
+      s" PASS: profiler counts a sample in C outside Habu's code as foreign" type cr exit
+   then
    charged 1 < if s" profiler charged no clock_gettime sample to its caller" GE-FAIL then
    GT-OUT$ S\" {\"word\":\"GDB-DELAY\"," GDB-AFTER S\" \"incl\":" GDB-FIELD charged < if
       s" GDB-DELAY's inclusive count lacks the clock samples charged under it" GE-FAIL

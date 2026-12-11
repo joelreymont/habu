@@ -168,7 +168,8 @@ HB-TARGET-MACOS? [if]
 : TRAP, ( label -- )
    {: text0:label :}
    text0 TEXT-BASE,  11 LTRAPH LABEL@ TEXT-AT,
-   11 SIGACT-SIGINFO C-SIGACTION-FRAME  5 INSTALL-SIGACT  C-SIGACTION-FRAME-DONE ;
+   11 SIGACT-SIGINFO C-SIGACTION-FRAME  C-SIGACTION-TICK-HELD
+   5 INSTALL-SIGACT  C-SIGACTION-FRAME-DONE ;
 
 \ The persistent breakpoints' trampolines at the live code's start, stored as
 \ BRK words through the region's RW alias (x17 = alias - base), their address in

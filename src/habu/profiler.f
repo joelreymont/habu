@@ -8,6 +8,7 @@ require src/core/exit-status.f
 require src/habu/prof-abi.f
 require src/lib/fs.f
 require src/lib/os-limit.f
+require src/compiler/native/dict.f
 HB-TARGET-LINUX? [if] require src/habu/memory-profiler.f [then]
 
 package PROFILER
@@ -34,7 +35,7 @@ private
 
 \ The arena, mapped once per process: every table sits at a build-time offset
 \ from PROF-ARENA. A dictionary walk cost 240,021 instructions per tick at ndict 15,835.
-208 constant ARN-HDR        \ arena header bytes, then the index
+224 constant ARN-HDR        \ arena header bytes, then the qualifier table
 0  constant ARN-COUNT       \ index entries
 8  constant ARN-LO          \ lowest code address in the index
 16 constant ARN-HI          \ one past the highest
@@ -42,7 +43,7 @@ private
 32 constant ARN-NEW         \ deferred samples a sync found no live record for
 40 constant ARN-DROP        \ caller edges dropped: the probe window was full
 48 constant ARN-FRAMES      \ caller frames attributed out of the machine stack
-56 constant ARN-WALK        \ cells a sample off the main stack may scan
+56 constant ARN-WALK        \ cells a sample's walk off the main stack may read
 64 constant ARN-USEC        \ sampling interval in microseconds, 0 = the 1000 default
 72 constant ARN-SPILL       \ new-code samples the deferred buffer had no room for
 80 constant ARN-DEFER       \ deferred slots waiting for the next report to name them
@@ -64,6 +65,10 @@ private
 184 constant ARN-OWNER-DATA  \ the owner's DATA (x20 on aarch64, r13 on x86-64)
 192 constant ARN-TIMER       \ the owner's timer id, held while ARN-OWNER-TID is non-zero
 200 constant ARN-FREE        \ the newest free ID plus one, 0 for none (ORD-RETIRE)
+\ The index is a mapping of its own, entries then as many for the sort's second
+\ half, sized at each build for the code units it maps.
+208 constant ARN-IDX-AT      \ the index's address, 0 before the first build
+216 constant ARN-IDX-CAP     \ the entries it has room for
 32 constant PROF-ENT        \ index entry bytes
 0  constant ENT-START
 8  constant ENT-END
@@ -78,26 +83,29 @@ DICT-CAP constant PROF-CALLER-NONE      \ no record index reaches it: the unknow
 24 constant PROF-CALL-ENT               \ key+1, the count, then the ARN-SEQ that last counted it
 8  constant PROF-CALL-PROBE
 $9E3779B97F4A7C15 constant PROF-HASH    \ golden-ratio multiplier; the top 16 bits index
-64 constant PROF-WALK-CELLS             \ off the main stack: the scan, in cells
+64 constant PROF-WALK-CELLS             \ off the main stack: the walk's reach, in cells
 $FFF constant PROF-PAGE-MASK            \ off the main stack: never past SP's 4 KiB block
 $800000 constant PROF-STACK-BYTES       \ the main stack's limit when getrlimit has none
-\ A deferred sample is four cells. A 92-second self-build at 1 kHz put 13,991
+\ A deferred sample is six cells. A 92-second self-build at 1 kHz put 13,991
 \ of 92,000 samples here, so $40000 slots hold about eighteen such builds.
-32 constant PROF-DEFER-ENT              \ pc, return address (aarch64: x30), then:
-16 constant PROF-SLOT-WEIGHT
-24 constant PROF-SLOT-FRAME             \ the first frame record's return address, 0 on x86-64
+48 constant PROF-DEFER-ENT              \ pc, then:
+8  constant PROF-SLOT-LINK              \ aarch64: x30; x86-64: [rsp]
+16 constant PROF-SLOT-NEXT              \ x86-64: [rsp + 8]; aarch64: 0
+24 constant PROF-SLOT-FRAME             \ the first frame record's return address, 0 for none
+32 constant PROF-SLOT-OUTER             \ the second's, 0 for none
+40 constant PROF-SLOT-WEIGHT
 $40000 constant PROF-DEFER-SLOTS
 64 constant PROF-ROWS                   \ rows one report prints: enough that a compiler phase's roots,
                                         \ which carry a large inclusive share on a small exclusive one, reach the report
 5  constant PROF-CALLERS                \ caller lines under each row: the top few, not every one
-DICT-CAP PROF-ENT * constant ARN-IDX-BYTES
 PROF-CALL-SLOTS PROF-CALL-ENT * constant ARN-CALL-BYTES
-ARN-HDR constant ARN-IDX                       \ the index itself
-ARN-IDX ARN-IDX-BYTES + constant ARN-SCR       \ the merge sort's second half
-ARN-IDX-BYTES CELL / constant PROF-QUAL-SLOTS
+\ The qualifier table: wids, at most two per record, at half load or less.
+DICT-CAP 4 * constant PROF-QUAL-SLOTS
 PROF-QUAL-SLOTS 1- constant PROF-QUAL-MASK
 32 constant PROF-QUAL-BITS
-ARN-SCR ARN-IDX-BYTES + constant ARN-CALL      \ the caller table
+PROF-QUAL-SLOTS cells constant ARN-QUAL-BYTES
+ARN-HDR constant ARN-QUAL
+ARN-QUAL ARN-QUAL-BYTES + constant ARN-CALL    \ the caller table
 DICT-CAP cells constant ARN-INCL-BYTES
 PROF-DEFER-SLOTS PROF-DEFER-ENT * constant ARN-DEF-BYTES
 ARN-CALL ARN-CALL-BYTES + constant ARN-INCL    \ inclusive samples, one per RECORD
@@ -168,7 +176,7 @@ target
 : ARENA+! ( n n -- ) ARENA-CELL +! ;
 
 \ Index entry i and the cell at a field offset of an entry.
-: IDX-ENTRY ( n -- n ) PROF-ENT * ARN-IDX + PROF-ARENA BAND-CELL @ + ;
+: IDX-ENTRY ( n -- n ) PROF-ENT * ARN-IDX-AT ARENA-CELL @ + ;
 : ENT-FIELD ( n n -- ^n ) + N>CELL ;
 : ENT-ID@ ( n -- n ) ENT-IDX ENT-FIELD @ ;
 
@@ -199,6 +207,80 @@ target
    pc UPPER-BOUND dup 0= if exit then
    1- IDX-ENTRY dup ENT-END ENT-FIELD @ pc > if exit then
    drop 0 ;
+
+HB-TARGET-ARM64? 0= [if]
+\ THE RETURN ADDRESS on x86-64 of the word whose indexed unit pc lies in: at
+\ [rsp] in a unit with no frame record, at its first instruction, and where
+\ pc leaves a closed record (a ret, a jump to a unit's start or a ret byte, a
+\ jump through a register right after a leave or pop rbp); at [rsp + 8] just
+\ past the push rbp; else at [rbp + 8]. While a throw moves to its catcher's
+\ rbp and rsp, for a few instructions before its jump, the walk names the
+\ catcher's callers. A return address into a unit with no record is one the
+\ crash handler pushed when that unit faulted: the unit's own is in the cell
+\ above it.
+CAST: N>U8S ( n -- ^u8 )
+$E5894855 constant RECORD-OPENS     \ push rbp; mov rbp, rsp, as a little-endian u32
+
+: BYTE@ ( n -- n ) N>U8S c@ ;
+
+\ A rel8 or rel32 jump's target.
+: JUMP-TARGET ( n -- n )
+   {: pc:n :}
+   pc BYTE@ $EB = if pc 2 +  pc 1+ BYTE@ dup $80 and 0<> if 256 - then  + exit then
+   pc 5 +  pc 1+ N>U8S LE:U32@ dup $80000000 and 0<> if $100000000 - then  + ;
+
+\ A unit's start or a ret byte.
+: EXIT-TARGET? ( n -- bool )
+   {: t:n :}
+   t FIND {: e:n :}
+   e 0<> if e ENT-START ENT-FIELD @ t = if true exit then then
+   t BYTE@ $C3 = ;
+
+\ jmp r/m64, with or without a REX prefix.
+: REG-JUMP? ( n -- bool )
+   {: pc:n :}
+   pc BYTE@ $F0 and $40 = if pc 1+ else pc then {: o:n :}
+   o BYTE@ $FF =  o 1+ BYTE@ 3 rshift 7 and 4 =  and ;
+
+\ pc leaves a closed record.
+: LEAVING? ( n -- bool )
+   {: pc:n :}
+   pc BYTE@ {: b:n :}
+   b $C3 = if true exit then
+   b $E9 =  b $EB = or if pc JUMP-TARGET EXIT-TARGET? exit then
+   pc REG-JUMP? 0= if false exit then
+   pc 1- BYTE@ {: c:n :}
+   c $5D =  c $C9 = or ;
+
+\ Whether entry e's unit opens a frame record.
+: RECORDED? ( n -- bool ) ENT-START ENT-FIELD @ N>U8S LE:U32@ RECORD-OPENS = ;
+
+\ The cell holding the return address of the word pc lies in, in entry e's
+\ unit: 0 for [rsp], 1 for [rsp + 8], 2 for [rbp + 8].
+: LINK-CELL ( n n -- n )
+   {: pc:n e:n :}
+   e RECORDED? 0= if 0 exit then
+   e ENT-START ENT-FIELD @ {: start:n :}
+   pc start = if 0 exit then
+   pc start 1+ = if 1 exit then
+   pc LEAVING? if 0 exit then
+   2 ;
+
+\ That return address: a, b and r are [rsp], [rsp + 8] and the first frame
+\ record's.
+: LINK-PICK ( n n n n n -- n )
+   {: pc:n e:n a:n b:n r:n :}
+   pc e LINK-CELL {: k:n :}
+   k 0= if a exit then
+   k 1 = if b exit then
+   r ;
+
+\ A return address into a unit with no frame record.
+: UNRECORDED? ( n -- bool )
+   1- FIND {: e:n :}
+   e 0= if false exit then
+   e RECORDED? 0= ;
+[then]
 
 \ A caller-table slot's cells.
 : SLOT-KEY ( n -- ^n ) PROF-CALL-ENT * ARN-CALL + ARENA-CELL ;
@@ -245,19 +327,20 @@ target
 : DEF-CELL ( n n -- ^n )
    swap PROF-DEFER-ENT * + ARN-DEF + ARENA-CELL ;
 
-: DEFER-PUT ( n n n n n -- )
-   {: pc:n ret:n frame:n w:n slot:n :}
+: DEFER-PUT ( n n n n n n n -- )
+   {: pc:n link:n next:n frame:n outer:n w:n slot:n :}
    pc slot 0 DEF-CELL !
-   ret slot CELL DEF-CELL !
+   link slot PROF-SLOT-LINK DEF-CELL !
+   next slot PROF-SLOT-NEXT DEF-CELL !
    frame slot PROF-SLOT-FRAME DEF-CELL !
+   outer slot PROF-SLOT-OUTER DEF-CELL !
    w slot PROF-SLOT-WEIGHT DEF-CELL ! ;
 
-: DEFER-SAMPLE ( n n n n -- )
-   ARN-DEFER ARENA@ dup PROF-DEFER-SLOTS < if
-      DEFER-PUT  1 ARN-DEFER ARENA+!
-   else
-      drop ARN-SPILL ARENA+! 2drop drop
-   then ;
+: DEFER-SAMPLE ( n n n n n n -- )
+   {: pc:n link:n next:n frame:n outer:n w:n :}
+   ARN-DEFER ARENA@ {: slot:n :}
+   slot PROF-DEFER-SLOTS >= if w ARN-SPILL ARENA+! exit then
+   pc link next frame outer w slot DEFER-PUT  1 ARN-DEFER ARENA+! ;
 
 \ The entry's inclusive count moves into its ID's ARN-INCL cell.
 : ENTRY-FOLD ( n -- )
@@ -298,18 +381,24 @@ host
 \ maps each wid to its first package record, open-addressed from the low bits
 \ of wid * PROF-HASH: a cell packs wid, low 32 bits, and its index + 1, high, and
 \ zero is empty. Names go into mmap chunks of PROF-NAME-CHUNK bytes, or one
-\ big enough for a longer name. INDEX-BUILD makes one entry per ID with code;
-\ INDEX-SORT then merges runs of 1, 2, 4, ... entries by start, between the
-\ index and the scratch half, ties taking the earlier run's entry, so
-\ records that share a start stay in dictionary order and FIND lands on the
-\ last of them. REPLAY names the deferred samples through the new index:
-\ each is the exclusive and inclusive sample of its word, and the word its
-\ return address lies in, one byte back, is its caller. A word that has made
+\ big enough for a longer name. INDEX-BUILD makes one entry per code unit
+\ of each ID with code, a definition's and each quotation's or clause's its
+\ units trailer starts (NDICT:UNITS-AT), all with the ID; it counts them
+\ first and maps the index afresh when it has less room. INDEX-SORT then
+\ merges runs of 1, 2, 4, ... entries by start, between the index and the
+\ scratch half, ties taking the earlier run's entry, so records that share a
+\ start stay in dictionary order and FIND lands on the last of them. REPLAY
+\ names the deferred samples through the new index: each is the exclusive and
+\ inclusive sample of its word, and the word its return address lies in, one
+\ byte back, is its caller. On arm64 that is x30's, but a word that has made
 \ a call can find itself there: its caller is then the word its frame record
-\ returns into, unless that is the word itself. Only a caller that starts at
-\ or above ARN-OLDHI, where the old index stopped, takes an inclusive sample
-\ here, and an edge to PROF-CALLER-NONE: the sample gave both to every frame
-\ the old index named.
+\ returns into, unless that is the word itself; on x86-64 LINK-PICK picks the
+\ cell. The sample's own walk began at the first frame record: a caller it
+\ named in the old index has its counts there; any other, one that starts at
+\ or above ARN-OLDHI, where the old index stopped, or one whose return
+\ address lies below that record, takes its inclusive sample here and its edge
+\ to its own caller, the word the next record returns into, which takes its
+\ own when new.
 private
 
 EXPORT XREF:XREF-NAME-A
@@ -342,7 +431,7 @@ target
    begin ARN-CHUNKS ARENA@ dup 0<> while CHUNK-DROP repeat drop
    DICT-CAP 0 ?do -1 i LIVE ! loop ;
 
-: QUAL-SLOT ( n -- ^n ) cells ARN-SCR + ARENA-CELL ;
+: QUAL-SLOT ( n -- ^n ) cells ARN-QUAL + ARENA-CELL ;
 : QUAL-HASH ( n -- n ) PROF-HASH * PROF-QUAL-MASK and ;
 : QUAL-NEXT ( n -- n ) 1+ PROF-QUAL-MASK and ;
 
@@ -372,7 +461,7 @@ target
    rec XREF-PKG-PRIVATE q QUAL-PUT ;
 
 : QUAL-INDEX ( -- )
-   ARN-SCR dup ARN-IDX-BYTES + CELLS-CLEAR
+   ARN-QUAL dup ARN-QUAL-BYTES + CELLS-CLEAR
    ndict@ 0 ?do i QUAL-ADD loop ;
 
 \ The package record a record's wordlist belongs to, else -1.
@@ -478,21 +567,72 @@ target
    start ARN-LO ARENA@ U< if start ARN-LO ARENA! then
    end ARN-HI ARENA@ > if end ARN-HI ARENA! then ;
 
-\ A retired ID, a package record and a record with no code have no entry.
-: ID-SPAN ( n -- )
+\ ID id's code span, 0 0 for none: a retired ID, a package record and a
+\ record with no code have none.
+: ID-CODE ( n -- n n )
    {: id:n :}
    id RID-OWNER ID-CELL @ {: owner:n :}
-   owner 0< if exit then
-   0 id RID-START ID-CELL !  0 id RID-END ID-CELL !
+   owner 0< if 0 0 exit then
    owner XREF-REC {: rec:^ :}
    rec XREF-CODE-BYTES {: len:n :}
-   len 0= if exit then
+   len 0= if 0 0 exit then
    rec XREF-START {: start:n :}
+   start 0= if 0 0 exit then
+   start  start len + ;
+
+: ID-REC ( n -- ^n ) RID-OWNER ID-CELL @ XREF-REC ;
+
+\ How many units ID id's code holds: its first, then each its units trailer
+\ starts inside the span (a does> companion shares its definer's trailer).
+: ID-UNITS ( n -- n )
+   {: id:n :}
+   id ID-CODE {: start:n end:n :}
+   start 0= if 0 exit then
+   id ID-REC NDICT:UNITS-AT {: u:n :}
+   1  u 0= if exit then
+   u NDICT:UNITS-MORE 0 ?do
+      u i NDICT:UNIT-START {: s:n :}
+      s start >  s end <  and if 1+ then
+   loop ;
+
+\ One entry per unit of ID id's code, each with id's ID.
+: ID-SPAN ( n -- )
+   {: id:n :}
+   id RID-OWNER ID-CELL @ 0< if exit then          \ a free ID's RID-END links the next
+   0 id RID-START ID-CELL !  0 id RID-END ID-CELL !
+   id ID-CODE {: start:n end:n :}
    start 0= if exit then
-   start id RID-START ID-CELL !  start len + id RID-END ID-CELL !
-   start  start len +  id ENTRY+ ;
+   start id RID-START ID-CELL !  end id RID-END ID-CELL !
+   id ID-REC NDICT:UNITS-AT {: u:n :}
+   start
+   u 0<> if
+      u NDICT:UNITS-MORE 0 ?do
+         u i NDICT:UNIT-START {: s:n :}
+         s over >  s end <  and if  s id ENTRY+  s  then
+      loop
+   then
+   end id ENTRY+ ;
+
+: IDX-MAP$ ( -- str ) s" hb: profiler cannot map its index" ;
+: IDX-FREE$ ( -- str ) s" hb: profiler cannot release its index" ;
+
+\ The bytes n entries and the sort's as many take, in whole pages.
+: IDX-BYTES ( n -- n ) PROF-ENT * 2 * PROF-PAGE-MASK + PROF-PAGE-MASK invert and ;
+
+\ Room for n entries: a fresh mapping when the index has less.
+: IDX-ROOM ( n -- )
+   {: n:n :}
+   n ARN-IDX-CAP ARENA@ <= if exit then
+   ARN-IDX-AT ARENA@ {: old:n :}
+   old 0<> if
+      old N>CELL  ARN-IDX-CAP ARENA@ IDX-BYTES  munmap 0< if IDX-FREE$ DIE then
+   then
+   n IDX-BYTES {: bytes:n :}
+   bytes map-anon 0<> if IDX-MAP$ DIE then PTR>N ARN-IDX-AT ARENA!
+   bytes PROF-ENT 2 * / ARN-IDX-CAP ARENA! ;
 
 : INDEX-BUILD ( -- )
+   0  ARN-IDS ARENA@ 0 ?do i ID-UNITS + loop  IDX-ROOM
    INDEX-CLEAR
    ARN-IDS ARENA@ 0 ?do i ID-SPAN loop
    ndict@ ARN-NDICT ARENA! ;
@@ -552,14 +692,14 @@ target
 
 : SORT-LAND ( n n -- )
    {: src:n total:n :}
-   src ARN-IDX ARENA-AT = if exit then
-   src ARN-IDX ARENA-AT total CELLS-COPY ;
+   src 0 IDX-ENTRY = if exit then
+   src 0 IDX-ENTRY total CELLS-COPY ;
 
 : INDEX-SORT ( -- )
    ARN-COUNT ARENA@ {: count:n :}
    count 1 <= if exit then
    count PROF-ENT * {: total:n :}
-   ARN-IDX ARENA-AT  ARN-SCR ARENA-AT  PROF-ENT
+   0 IDX-ENTRY  ARN-IDX-CAP ARENA@ IDX-ENTRY  PROF-ENT
    begin dup total < while total SORT-PASS repeat
    2drop total SORT-LAND ;
 
@@ -579,24 +719,56 @@ target
 \ The entry of the word a deferred slot's cell returns into, 0 for none.
 : SLOT-ENTRY ( n n -- n ) DEF-CELL @ 1- FIND ;
 
-\ The entry of the caller of ID id's deferred sample: 0 for none, id's own
-\ when the slot holds no other.
-: CALLER-ENTRY ( n n -- n )
-   {: slot:n id:n :}
-   slot CELL SLOT-ENTRY
-   dup 0= if exit then
-   dup ENT-ID@ id <> if exit then
-   drop  slot PROF-SLOT-FRAME SLOT-ENTRY ;
+HB-TARGET-ARM64? [if]
+\ The return address into a deferred sample's caller, its word in entry e of
+\ ID id: x30's, unless that is id's own, which has made a call: then its
+\ frame record's.
+: SLOT-LINK ( n n n -- n )
+   {: slot:n e:n id:n :}
+   slot PROF-SLOT-LINK SLOT-ENTRY {: c:n :}
+   c 0<> if
+      c ENT-ID@ id = if slot PROF-SLOT-FRAME DEF-CELL @ exit then
+   then
+   slot PROF-SLOT-LINK DEF-CELL @ ;
 
-\ The caller ID of a deferred sample of ID id, else PROF-CALLER-NONE.
-: REPLAY-CALLER ( n n n -- n )
-   {: slot:n id:n w:n :}
-   slot id CALLER-ENTRY {: e:n :}
-   e 0= if PROF-CALLER-NONE exit then
-   e ENT-ID@ {: cid:n :}
+[then]
+
+HB-TARGET-ARM64? 0= [if]
+: SLOT-LINK ( n n n -- n )
+   {: slot:n e:n id:n :}
+   slot 0 DEF-CELL @  e
+   slot PROF-SLOT-LINK DEF-CELL @  slot PROF-SLOT-NEXT DEF-CELL @
+   slot PROF-SLOT-FRAME DEF-CELL @  LINK-PICK ;
+
+[then]
+
+: NEW-ENTRY? ( n -- bool ) ENT-START ENT-FIELD @ ARN-OLDHI ARENA@ >= ;
+
+\ A caller the sample's own walk did not count: its inclusive sample and its
+\ edge to next, an ID or PROF-CALLER-NONE.
+: CREDIT ( n n n -- )
+   {: cid:n next:n w:n :}
+   cid w INCL+  cid next w EDGE ;
+
+\ The caller ID of a deferred sample of ID id in entry e, else
+\ PROF-CALLER-NONE. The sample's own walk began at the first frame record's
+\ return address: the caller's, when the link is that address, so the
+\ caller's caller's is the second record's; else the caller's caller's.
+: REPLAY-CALLER ( n n n n -- n )
+   {: slot:n e:n id:n w:n :}
+   slot e id SLOT-LINK {: link:n :}
+   link 1- FIND {: c:n :}
+   c 0= if PROF-CALLER-NONE exit then
+   c ENT-ID@ {: cid:n :}
    cid id = if PROF-CALLER-NONE exit then
-   e ENT-START ENT-FIELD @ ARN-OLDHI ARENA@ >= if
-      cid w INCL+  cid PROF-CALLER-NONE w EDGE
+   link slot PROF-SLOT-FRAME DEF-CELL @ = {: walked:bool :}
+   slot  walked if PROF-SLOT-OUTER else PROF-SLOT-FRAME then  SLOT-ENTRY {: d:n :}
+   d 0<> if d ENT-ID@ else PROF-CALLER-NONE then {: did:n :}
+   c NEW-ENTRY? 0=  walked did cid = or  and if cid exit then
+   did cid = if PROF-CALLER-NONE else did then {: next:n :}
+   cid next w CREDIT
+   d 0<> if
+      d NEW-ENTRY?  did id <> and  did cid <> and if did PROF-CALLER-NONE w CREDIT then
    then
    cid ;
 
@@ -608,7 +780,7 @@ target
    e 0= if w ARN-NEW ARENA+! exit then
    e ENT-ID@ {: id:n :}
    w id CNT-CELL +!  id w INCL+
-   id  slot id w REPLAY-CALLER  w EDGE ;
+   id  slot e id w REPLAY-CALLER  w EDGE ;
 
 : REPLAY ( -- )
    ARN-DEFER ARENA@ 0 ?do i REPLAY-SLOT loop
@@ -937,7 +1109,7 @@ target
 host
 
 \ THE SAMPLER. The SIGALRM entry calls SAMPLE with the interrupted pc, sp,
-\ link register and frame pointer (x30 and x29; both 0 on x86-64), region
+\ link register and frame pointer (x30 and x29; 0 and rbp on x86-64), region
 \ register and dictionary base, the region register zeroed, so SAMPLE and
 \ every word it calls keep the rules FIND keeps.
 \ Admission is spec/ProfClock.tla's handshake: PROF-ARMED, read by atomic@,
@@ -955,16 +1127,20 @@ host
 \ in ARN-TICKS nanoseconds, with ARN-CARRY's remainder: the weights sum to
 \ the time armed, however many ticks one late signal stands for. A sample
 \ that weighs 0 moves ARN-SEQ only.
-\ The walk names callers from the word the link register returns into. On
-\ arm64 it then follows the frame records every calling word keeps, so a
-\ stale cell names no caller; on x86-64, which keeps none, it takes every
-\ code address in the stack's cells, but one above the index only where a call
-\ ends. Off the owner's main stack it stays in sp's 4 KiB block, which is
-\ mapped because sp is. Each word the walk names
+\ The walk names callers from the interrupted return address, then follows
+\ the frame records from the frame pointer, each above the last and below the
+\ walk's end: the stack's top on the owner's main
+\ stack, else the end of sp's 4 KiB block, which is mapped because sp is. On
+\ arm64 the return address is x30; on x86-64 the entry passes none and
+\ LINK-PICK reads it by the interrupted unit's shape. Each word the walk names
 \ and the one it names next are an edge (callee -> caller), counted once per
 \ sample, so no edge exceeds its callee's inclusive count; a caller compiled
-\ after the index, or none at all, is PROF-CALLER-NONE. An engine helper is no
-\ word: the walk passes over it to the word that called it.
+\ after the index, or none at all, is PROF-CALLER-NONE. An engine helper with
+\ a record of its own is a row like a word's. Habu code in no indexed unit is
+\ other and C foreign: arm64 walks both from x30; on x86-64, where C may use
+\ rbp for anything, neither names a caller. A sample in code compiled after
+\ the index keeps its pc, return-address cells and weight for REPLAY, both
+\ machines alike.
 \ The timer is one-shot: a sample the owner took re-arms it ARN-TICKS ahead
 \ while still counted in, so the next tick comes an interval after this
 \ sample ends and a control word's later stop wins.
@@ -1020,6 +1196,7 @@ target
    {: sp:n :}
    sp ARN-WALK ARENA@ cells +  sp PROF-PAGE-MASK or 1+  min ;
 
+\ The walk's end: the main stack's top, else the end of sp's block.
 : SCAN-END ( n -- n )
    {: sp:n :}
    sp ARN-STACK-LOW ARENA@ >=  sp ARN-STACK-TOP ARENA@ < and if
@@ -1041,70 +1218,64 @@ target
    entry w INCL-ONCE  seed caller w EDGE
    caller ;
 
-\ NEXT-RET moves a walk's place, sp and the frame pointer at first, past the
-\ next return address below the end, and answers that address, 0 for none.
-HB-TARGET-ARM64? [if]
-
 \ A record starts at or above the last one's end, lo, so the walk ends.
 \ end - fp, not fp + 16, so a garbage fp cannot wrap past end.
 : RECORD? ( n n n -- bool )
    {: lo:n fp:n end:n :}
    lo fp <=  end fp - 2 cells >=  and ;
 
+\ NEXT-RET moves a walk's place, past the last record and the frame pointer,
+\ to the next record, and answers its return address, 0 for none.
 : NEXT-RET ( n n n -- n n n )
    {: lo:n fp:n end:n :}
    lo fp end RECORD? 0= if lo fp 0 exit then
    fp 2 cells +  fp N>CELL @  fp CELL + N>CELL @ ;
 
-\ The first frame record's return address, 0 for none.
-: RECORD-RET ( n n -- n )
+\ The first two frame records' return addresses, 0 for none.
+: RECORD-RETS ( n n -- n n )
    {: fp:n sp:n :}
-   sp fp  sp SCAN-END  NEXT-RET nip nip ;
+   sp SCAN-END {: end:n :}
+   sp fp end NEXT-RET {: lo:n next:n first:n :}
+   first 0= if 0 0 exit then
+   first  lo next end NEXT-RET nip nip ;
+
+HB-TARGET-ARM64? [if]
+: STEP ( n n n n n n -- n n n )
+   {: seed:n lo:n fp:n ret:n end:n w:n :}
+   seed ret w FRAME  lo fp ;
 [then]
 
 HB-TARGET-ARM64? 0= [if]
-
-\ Whether a cell below the code ceiling can be a return address. Code above
-\ the index is tier 0's, whose only call is E8 rel32; the dictionary's records
-\ can lie above the index too.
-: RETURNS? ( n -- bool )
-   {: ret:n :}
-   ret ARN-HI ARENA@ < if true exit then
-   ret  PROF-DBASE BAND@ DICT-SIZE +  < if false exit then
-   ret 5 - N>BYTES c@ $E8 = ;
-
-\ Cells that hold no code address are passed over inline: most are, and a
-\ call for each costs more.
-: NEXT-RET ( n n n -- n n n )
-   {: fp:n end:n :}
-   ARN-LO ARENA@ 1+ {: lo:n :}
-   PROF-DBASE BAND@ CODE-CEILING + lo - {: span:n :}
-   begin dup end < while
-      dup N>CELL @ {: ret:n :}
-      CELL +
-      ret lo - span U< if
-         ret RETURNS? if fp ret exit then
-      then
-   repeat
-   fp 0 ;
-
-: RECORD-RET ( n n -- n ) 2drop 0 ;
+\ A return address into a faulted unit with no record has the unit's own in
+\ the cell above it, lo, where the walk then goes on.
+: STEP ( n n n n n n -- n n n )
+   {: seed:n lo:n fp:n ret:n end:n w:n :}
+   seed ret w FRAME {: s:n :}
+   ret UNRECORDED? 0=  end lo - CELL <  or if s lo fp exit then
+   s  lo N>CELL @  w FRAME  lo CELL +  fp ;
 [then]
-
-: STEP ( n n n n n -- n n n )
-   {: seed:n lo:n fp:n ret:n w:n :}
-   seed ret w FRAME  lo fp ;
 
 \ Name the callers of seed from a place up to end.
 : CLIMB ( n n n n n -- )
    {: end:n w:n :}
-   begin end NEXT-RET dup 0<> while w STEP repeat
+   begin end NEXT-RET dup 0<> while end w STEP repeat
    drop 2drop  PROF-CALLER-NONE w EDGE ;
 
-\ id is the sampled word's ID, -1 when it has none.
-: WALK ( n n n n n -- )
-   {: id:n link:n fp:n sp:n w:n :}
-   id link w FRAME  sp fp  sp SCAN-END  w CLIMB ;
+\ id is the sampled word's ID, -1 when it has none; link 0 names no caller,
+\ above, when not 0, is the return address of link's word.
+: WALK ( n n n n n n -- )
+   {: id:n link:n above:n fp:n sp:n w:n :}
+   id link w FRAME  above w FRAME  sp fp  sp SCAN-END  w CLIMB ;
+
+\ The sample is the entry's word's own; answers its ID for the walk.
+: CHARGE ( n n -- n )
+   {: entry:n w:n :}
+   entry ENT-ID@ {: id:n :}
+   w id CNT-CELL +!
+   entry w INCL-ONCE
+   id ;
+
+HB-TARGET-ARM64? [if]
 
 \ The place past a foreign sample's nearest indexed word and that word's
 \ entry, 0 when the walk's bounds hold none.
@@ -1115,18 +1286,10 @@ HB-TARGET-ARM64? 0= [if]
       RET-ENTRY dup 0<> if exit then drop
    repeat ;
 
-\ The sample is the entry's word's own; answers its ID for the walk.
-: CHARGE ( n n -- n )
-   {: entry:n w:n :}
-   entry ENT-ID@ {: id:n :}
-   w id CNT-CELL +!
-   entry w INCL-ONCE
-   id ;
-
 : OTHER ( n n n n -- )
    {: link:n fp:n sp:n w:n :}
    w PROF-OTHER BAND+!
-   -1 link fp sp w WALK ;
+   -1 link 0 fp sp w WALK ;
 
 : FOREIGN ( n n n n -- )
    {: link:n fp:n sp:n w:n :}
@@ -1136,20 +1299,61 @@ HB-TARGET-ARM64? 0= [if]
    w ARN-FCALLED ARENA+!
    entry w CHARGE  lo next end w CLIMB ;
 
-\ The interrupted return address: the link register, else the cell at sp,
-\ where an x86-64 call left it.
-: RET-ADDR ( n n -- n ) over 0<> if drop exit then nip N>CELL @ ;
+\ The return address of a sample in entry e: x30; none above it.
+: LINK ( n n n n n -- n n )
+   {: pc:n sp:n link:n fp:n e:n :}
+   link 0 ;
+
+\ A deferred sample's return-address cells: x30, none, the first two
+\ records'.
+: DEFER-CELLS ( n n n -- n n n n )
+   {: link:n fp:n sp:n :}
+   link 0  fp sp RECORD-RETS ;
+[then]
+
+HB-TARGET-ARM64? 0= [if]
+
+\ Habu code in no indexed unit, or C, which may use rbp for anything: a
+\ sample there names no caller.
+: OTHER ( n n n n -- )
+   {: link:n fp:n sp:n w:n :}
+   w PROF-OTHER BAND+! ;
+
+: FOREIGN ( n n n n -- )
+   {: link:n fp:n sp:n w:n :}
+   w PROF-FOREIGN BAND+! ;
+
+\ A deferred sample's return-address cells: [rsp], [rsp + 8], the first two
+\ records'.
+: DEFER-CELLS ( n n n -- n n n n )
+   {: link:n fp:n sp:n :}
+   sp N>CELL @  sp CELL + N>CELL @  fp sp RECORD-RETS ;
+
+\ The return address of a sample in entry e, by LINK-CELL, and the one in
+\ the cell above it when it returns into a faulted unit with no record; a
+\ record's is the walk's.
+: LINK ( n n n n n -- n n )
+   {: pc:n sp:n link:n fp:n e:n :}
+   pc e LINK-CELL {: k:n :}
+   k 2 = if fp sp RECORD-RETS drop 0 exit then
+   sp k cells + {: at:n :}
+   at N>CELL @ {: ret:n :}
+   ret UNRECORDED? 0= if ret 0 exit then
+   ret  at CELL + N>CELL @ ;
+[then]
 
 : HABU-CONTEXT? ( n n -- bool )
    {: region:n dbase:n :}
    region ARN-OWNER-DATA ARENA@ =  dbase PROF-DBASE BAND@ = and ;
 
-\ True for Habu code; else C that keeps both registers.
+\ True for Habu code; else C. Code compiled after the index is deferred: the
+\ sample's walk names the callers the frame records hold, and REPLAY picks
+\ the return address, as it can only by the unit pc lies in.
 : UNNAMED ( n n n n n -- bool )
    {: pc:n link:n fp:n sp:n w:n :}
    pc NEW? if
-      pc  link sp RET-ADDR  fp sp RECORD-RET  w DEFER-SAMPLE
-      -1 link fp sp w WALK true exit
+      pc  link fp sp DEFER-CELLS  w DEFER-SAMPLE
+      -1 0 0 fp sp w WALK true exit
    then
    pc HABU? if link fp sp w OTHER true exit then
    link fp sp w FOREIGN false ;
@@ -1160,7 +1364,8 @@ HB-TARGET-ARM64? 0= [if]
    region dbase HABU-CONTEXT? 0= if link fp sp w FOREIGN false exit then
    pc FIND {: entry:n :}
    entry 0= if pc link fp sp w UNNAMED exit then
-   entry w CHARGE  link fp sp w WALK  true ;
+   pc sp link fp entry LINK {: ret:n above:n :}
+   entry w CHARGE  ret above fp sp w WALK  true ;
 
 : LIMIT? ( n bool -- bool )
    {: w:n habu:bool :}
@@ -1397,12 +1602,14 @@ target
    {: slot:n cell:n cp:n :}
    slot cell DEF-CELL @  cp  cp@ cp -  SPANS? ;
 
-\ A replay names the caller from either return address.
+\ A replay names the callers from any of its return-address cells.
 : SLOT-IN? ( n n -- bool )
    {: slot:n cp:n :}
    slot 0 cp CELL-IN?
-   slot CELL cp CELL-IN? or
-   slot PROF-SLOT-FRAME cp CELL-IN? or ;
+   slot PROF-SLOT-LINK cp CELL-IN? or
+   slot PROF-SLOT-NEXT cp CELL-IN? or
+   slot PROF-SLOT-FRAME cp CELL-IN? or
+   slot PROF-SLOT-OUTER cp CELL-IN? or ;
 
 : DEFER-IN? ( n -- bool )
    {: cp:n :}

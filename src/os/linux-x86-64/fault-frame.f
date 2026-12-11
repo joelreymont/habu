@@ -10,6 +10,7 @@ require src/arch/x86-64/asm.f
 require src/arch/x86-64/icode.f
 require src/os/linux-x86-64/sys.f
 require src/habu/boot-x64.f
+require src/habu/prof-abi.f
 
 package X64BOOT
 using X64ASM
@@ -69,16 +70,19 @@ public
 \ rcx rdx rsi rdi r10 r11 and leaves CF set when the call failed, as SYS,
 \ does: the lea that gives the frame back keeps the flags. SIGACTION-RDI,
 \ installs it for the signal rdi holds.
-: SIGACTION-RDI, ( n r64 label -- ) {: flags:n handler:r64 rest:label :}
+: SIGACTION-MASK-RDI, ( n n r64 label -- ) {: flags:n mask:n handler:r64 rest:label :}
    RSP SA-BYTES >IMM8 ASM-SINK ENC-SUB-RI8
    handler RSP SA-HANDLER MEM-OFF ASM-SINK ENC-MOV-MR
    RAX flags SA-RESTORER or IMM64,  RAX RSP SA-FLAGS MEM-OFF ASM-SINK ENC-MOV-MR
    RAX rest MOVABS,  RAX RSP SA-RESTORER-AT MEM-OFF ASM-SINK ENC-MOV-MR
-   RAX ZERO-REG,  RAX RSP SA-MASK MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX mask IMM64,  RAX RSP SA-MASK MEM-OFF ASM-SINK ENC-MOV-MR
    RSI RSP ASM-SINK ENC-MOV-RR  RDX ZERO-REG,
    R10 SIGSET-BYTES IMM64,
    NR-SIGACTION SYS,
    RSP RSP SA-BYTES MEM-OFF ASM-SINK ENC-LEA ;
+
+: SIGACTION-RDI, ( n r64 label -- ) {: flags:n handler:r64 rest:label :}
+   flags 0 handler rest SIGACTION-MASK-RDI, ;
 
 : SIGACTION-AT, ( n n r64 label -- ) {: sig:n flags:n handler:r64 rest:label :}
    RDI sig IMM64,  flags handler rest SIGACTION-RDI, ;
@@ -87,6 +91,12 @@ public
 : SIGACTION, ( n n label label -- ) {: sig:n flags:n handler:label rest:label :}
    RAX handler MOVABS,
    sig flags RAX rest SIGACTION-AT, ;
+
+\ SIGACTION, for a crash or trap handler: the profiler's SIGALRM stays blocked
+\ while it runs, so a tick lands where the thread resumes.
+: SIGACTION-TICK-HELD, ( n n label label -- ) {: sig:n flags:n handler:label rest:label :}
+   RAX handler MOVABS,  RDI sig IMM64,
+   flags  1 PROF-ABI:SIGALRM 1- lshift  RAX rest SIGACTION-MASK-RDI, ;
 
 $08000000 constant SA-ONSTACK
 

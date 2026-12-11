@@ -216,7 +216,8 @@ SAMPLE-DS CELL + constant SAMPLE-FRAME
 public
 
 \ Bind the profiler's SIGALRM entry at the first label, its restorer at the
-\ second. r13 is zero under the sampler, so a DATA read faults; its true must
+\ second. It passes the sampler the interrupted rip, rsp, no link register and
+\ rbp, the frame records' chain. r13 is zero under the sampler, so a DATA read faults; its true must
 \ mean the saved r13 is DATA, for the limit word. The dictionary base it passes
 \ is the main DATA's DBASE-CELL, every thread's.
 : SAMPLE-ENTRY, ( label label -- ) {: at:label rest:label :}
@@ -227,7 +228,7 @@ public
    RAX RDX UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP CELL MEM-OFF ASM-SINK ENC-MOV-MR
    RAX RDX RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 2 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
    RAX ZERO-REG,  RAX RSP 3 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
-   RAX RSP 4 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDX RBP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 4 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
    RAX RDX RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 5 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
    RAX DBASE-CELL ABI-WORD-VA IMM64,  RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
    RAX RSP 6 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
@@ -426,21 +427,22 @@ private
    X64CODE:DATA-AFTER, ;
 
 \ Install the handler at a label for crash.f's signals, each returning through
-\ the restorer at the other, on the alternate stack SIGNAL-STACK, registered.
+\ the restorer at the other, on the alternate stack SIGNAL-STACK, registered,
+\ with the profiler's tick held.
 \ Unchecked, as crash.f's install is: a rejected install leaves that signal's
 \ default action.
 : INSTALL-CRASH, ( label label -- ) {: at:label rest:label :}
    SA-SIGINFO SA-ONSTACK or {: flags:n :}
-   SIGILL flags at rest SIGACTION,
-   SIGTRAP flags at rest SIGACTION,
-   SIGBUS flags at rest SIGACTION,
-   SIGFPE flags at rest SIGACTION,
-   SIGSEGV flags at rest SIGACTION, ;
+   SIGILL flags at rest SIGACTION-TICK-HELD,
+   SIGTRAP flags at rest SIGACTION-TICK-HELD,
+   SIGBUS flags at rest SIGACTION-TICK-HELD,
+   SIGFPE flags at rest SIGACTION-TICK-HELD,
+   SIGSEGV flags at rest SIGACTION-TICK-HELD, ;
 
 \ SIGTRAP repointed from the crash handler at the breakpoint handler at the
 \ first label; an engine's only (a program has no breakpoints).
 : TRAP, ( label label -- ) {: trap:label rest:label :}
-   SIGTRAP SA-SIGINFO SA-ONSTACK or trap rest SIGACTION, ;
+   SIGTRAP SA-SIGINFO SA-ONSTACK or trap rest SIGACTION-TICK-HELD, ;
 
 \ Bind the crash handler at crash, its restorer at rest and the signal stub at
 \ stub, laid out together and ending at last, so GUARDS, tells them by one band.

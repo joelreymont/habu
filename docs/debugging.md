@@ -304,25 +304,24 @@ require src/habu/profiler.f
   `by inclusive`. The second section shows a phase word, such as a compiler
   pass, that does no work of its own. `prof-json` prints every attributed word
   and caller edge.
-- On arm64 a sample's callers are the word the return register returns into,
-  then the words the frame records name, followed from the interrupted frame
-  pointer; on x86-64 they are every code address a scan of the stack's cells
-  finds, in code compiled after `prof-on` only one where a call ends. The walk
-  runs to the stack's top on the main thread's stack; any other sample's walk
-  reads at most `PROF-WALK-CELLS` cells and none past its 4 KiB block
-  (`src/habu/profiler.f` SCAN-END). Each two words the walk names in a row are
-  a caller edge, counted once per sample. The walk cannot name code compiled
-  after `prof-on`: a word it called shows `(unknown)`, but a sample taken in
-  such code gets its word and that word's caller from the report. The x86-64
-  scan is conservative: every word whose return address a callee left in a
-  slot the running word has not yet written counts too, so a word's inclusive
-  count can hold samples taken after it returned.
-- A sample inside C (an FFI call, libc's `fsync`) is charged to the nearest
-  Habu return address: the interrupted return register's, else on arm64 the
-  first in the frame records and on x86-64 the first the scan finds, where a
-  stale code-shaped cell can take the sample. Its callers are
-  walked from there. The header's `foreign charged to callers` says how
-  many; `foreign` counts only the foreign samples charged to no word.
+- A sample's callers are the word its return address returns into, then the
+  words the frame records name, followed from the interrupted frame pointer
+  (x29, rbp), so every caller is a word still running, on both machines.
+  While a throw switches to its catcher's rbp and rsp, for the few
+  instructions before its jump, the walk names the catcher's callers, which
+  are on the stack. The walk runs to the stack's top on the main thread's
+  stack; any other sample's walk reads at most `PROF-WALK-CELLS` cells and
+  none past its 4 KiB block. Each two words the walk names
+  in a row are a caller edge, counted once per sample. The walk cannot name
+  code compiled after `prof-on`: a word it called shows `(unknown)`, but a
+  sample taken in such code gets its word, that word's caller and the
+  caller's caller from the report, on both machines alike.
+- A sample inside C (an FFI call, libc's `fsync`) is foreign. On arm64 it is
+  charged to the nearest Habu return address, the link register's, else the
+  first in the frame records, and its callers are walked from there; the
+  header's `foreign charged to callers` says how many. On x86-64, where C
+  may use rbp for anything, it names no caller. `foreign` counts only the
+  foreign samples charged to no word.
 - `n prof-row` prints one word's row whatever its rank.
 - Only the thread that ran `prof-on` is sampled, so a task's work shows only
   in a profile that task started. On Linux the profiler's timer signals that

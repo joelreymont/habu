@@ -782,6 +782,14 @@ public
 : C-SIGACTION-FRAME-DONE ( -- )
    SP SP $40 ADDI, ;
 
+\ The frame's sa_mask holds the profiler's SIGALRM, so a crash or trap handler
+\ runs with the tick held and the tick lands where the thread resumes: Linux's
+\ sigset follows the restorer, Darwin's u32 is the low half of the cell at +16.
+: C-SIGACTION-TICK-HELD ( -- )
+   10 1 PROF-ABI:SIGALRM 1- lshift LIT64,
+   HB-TARGET-LINUX? IF 10 SP $18 STR, exit THEN
+   10 SP $10 STRW, ;
+
 private
 \ The end of a reported crash: the process dies by the signal itself, so the
 \ parent sees it and a core (when RLIMIT_CORE allows) shows the faulting
@@ -847,6 +855,7 @@ public
 \ STACKS, reaches it from the text base through TEXT-AT,.
 : G-INSTALL-CRASH-X11 ( -- )                     \ x11 = the crash handler's address
    11 SIGACT-SIGINFO SIGACT-ONSTACK or SIGACT-NODEFER or C-SIGACTION-FRAME
+   C-SIGACTION-TICK-HELD
    HB-TARGET-LINUX? IF
       4 INSTALL-SIGACT  5 INSTALL-SIGACT  7 INSTALL-SIGACT  8 INSTALL-SIGACT  11 INSTALL-SIGACT
    ELSE
