@@ -5384,9 +5384,13 @@ variable WK-OLD     \ the id of the oldest variable or row among those keys' old
 
 \ Copy, made by RENEW* of quotation x where t stood, at polarity pol under owner own.
 : COPY-DONE ( n n n n n -- n ) {: t:n x:n copy:n pol:n own:n :}
-   \ An own term's facts are only what reached it: a copy where its value is taken has none,
-   \ but may throw.
-   COPY-MODE @ COPY-ONCE =  x Q>CAP QC-OWN and 0 <> and  pol 0 < and IF CTL-THROW copy Q-FACTS! THEN
+   \ A taken copy of an own term, or of an input with an owner, holds only what reaches it:
+   \ rule C charges the owner the hand, never what x states. It may throw.
+   COPY-MODE @ COPY-ONCE =  pol 0 < and IF
+      x Q>CAP QC-OWN and 0 <>  own 0 > or IF
+         CTL-THROW copy Q-FACTS!  copy Q>CAP QC-OWN or copy Q-CAP!
+      THEN
+   THEN
    x copy COPY-OF+
    COPY-MODE @ COPY-PLACE <> IF x copy pol own COPY-FLOW THEN
    t copy COPY-NAMED ;
@@ -8063,6 +8067,35 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
       dup 0= IF 2drop drop  -1 x EXIT THEN
       -rot LATER-FLOW swap
    REPEAT ;
+\ Whether a quotation in row r, or in the input rows of one there at any depth, holds only what
+\ reached it.
+: OWN-ROW? ( n -- bool )
+   BEGIN dup 0 <> IF dup R-RES TAG S-PUSH = ELSE RES-FALSE THEN WHILE
+      dup R-RES P>TYPE T-RES  dup TAG T-QUOT = IF
+         dup Q>CAP QC-OWN and 0 <>  over QS>DIN RECURSE or  swap QS>RIN RECURSE or
+      ELSE drop RES-FALSE THEN
+      IF drop RES-TRUE EXIT THEN
+      R-RES P>REST
+   REPEAT drop RES-FALSE ;
+: OWN-IN? ( n -- bool ) {: q:n :}  q QS>DIN OWN-ROW?  q QS>RIN OWN-ROW? or ;
+\ The term of the one flow that brought some of bits to x, if no step met it yet; 0 where none
+\ or several did, x then being where the keeping type joined them.
+: HAND-STEP ( n n -- n ) {: x:n bits:n :}
+   0  x 1 FLOW-HEAD BEGIN dup FLOW-BASE @ > WHILE
+      1 -
+      dup FACTS-FLOW?  over FLOW-FROM Q>FACTS bits and 0 <> and IF
+         over 0 <> IF 2drop 0 EXIT THEN
+         nip dup FLOW-FROM swap
+      THEN
+      1 FLOW-NEXT
+   REPEAT drop
+   dup 0 <> IF dup ORIG-SEEN? IF drop 0 THEN THEN ;
+\ What a rejection of facts bits at x names: x, or while a quotation in x's input rows holds only
+\ what reached it, the term the one flow with those facts came from, back to the keeping type's hand.
+: HAND-ORIGIN ( n n -- n ) {: x:n bits:n :}
+   ORIG-START  x BEGIN dup ORIG-SEEN+  dup OWN-IN? WHILE
+      dup bits HAND-STEP  dup 0= IF drop EXIT THEN  nip
+   REPEAT ;
 \ Names the flow that first joined what had bits to what lacks them, where a judgement at
 \ once would have failed.
 : FLOW-ORIGIN ( n n n -- n n n ) {: k:n x:n bits:n :}
@@ -8072,17 +8105,22 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    dup 0 < IF drop back THEN  dup 0 < IF drop k THEN {: at:n :}
    had Q>GOT bits and 0 <> IF
       had bits ORIGIN-OWNED {: j:n :}
-      j 0 >= IF at j LATER-FLOW  MD-FACT-UNSTATED  j FLOW-FROM EXIT THEN
+      j 0 >= IF at j LATER-FLOW  MD-FACT-UNSTATED  j FLOW-FROM bits HAND-ORIGIN EXIT THEN
    THEN
    at dup FLOW-WHY ;
 
 \ Flow k brought has to want, which admits wf: judged as a kept pair where the flow was made,
-\ for reason md naming term named.
+\ for reason md naming term named, or for unstated facts the term HAND-ORIGIN walks back to.
 : FLOW-JUDGE ( n n n n n n n -- ) {: k:n got:n want:n has:n wf:n md:n named:n :}
    UOK @ {: was:bool :}
    got want has wf QK-KEPT  named md Q-JUDGE
    {: h:n w:n due:n stated:n lacked:bool leaves:bool left:bool opaque:bool later:bool entry:bool ft:n :}
-   UOK @ 0= IF was IF k FLOW-HIT ! THEN EXIT THEN
+   UOK @ 0= IF
+      md MD-FACT-UNSTATED =  named 0 <> and  FACT-TERM @ named = and IF
+         named FACT-HIT @ HAND-ORIGIN FACT-TERM !
+      THEN
+      was IF k FLOW-HIT ! THEN EXIT
+   THEN
    opaque IF k DW-QUOT FLOW-CALL-LEFT ELSE due 0 <> IF got want h w md 0 0 DUE-PUT THEN THEN
    entry IF CTL-ENTRY k FLOW-BODY BODY-CHARGE THEN ;
 

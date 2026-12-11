@@ -1109,6 +1109,19 @@ create XE-EMPTY 1 allot
    SB-RESET  XE-RUN-LINE
    s" : MK2 ( -- [ [ -- renders ] -- ] ) [: RUN ;] ;" XE-LINE
    SB$ s" state `renders`" XE-FACT-REJECTED
+   s" a runner of an input stating renders, handed none, renders nothing, itself or a copy" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE KT [ [ -- ] -- ]" XE-LINE
+   s" : RUNR ( [ -- renders ] -- ) execute ;" XE-LINE
+   s" : W ( a -- [ a a -- ] ) drop [: 2drop ;] ;  : TKA ( a [ a a -- ] -- a ) drop ;" XE-LINE
+   s" : Z1 ( -- ) [: RUNR ;] KT ! ;  : Z2 ( -- ) ['] RUNR KT ! ;" XE-LINE
+   s" : Z3 ( -- ) [: RUNR ;] dup W TKA KT ! ;" XE-LINE
+   s" TYPED-VARIABLE K0 [ -- ]  : Z4 ( -- ) [: ;] [: RUNR ;] execute ;  : Z5 ( -- ) ['] Z4 K0 ! ;" XE-LINE
+   s" defer RW ( -- renders )  : IDR ( [ -- renders ] -- [ -- renders ] ) ;  : PASS ( a -- a ) ;" XE-LINE
+   s" TYPED-VARIABLE KQR [ [ -- ] -- [ -- renders ] ]" XE-LINE
+   s" : O3 ( -- ) [: IDR ;] dup PASS [: ;] swap execute execute KQR ! ;" XE-LINE
+   s" : O4 ( -- ) [: IDR ;] dup KQR ! PASS [: ;] swap execute execute ;" XE-LINE
+   s" : O5 ( -- ) [: IDR ;] dup [: ;] swap execute execute KQR ! ;" XE-LINE
+   SB$ XE-FACT-ACCEPTED
    s" a quotation type inside a quotation type keeps what it is handed" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
@@ -1211,6 +1224,20 @@ create XE-EMPTY 1 allot
    s" : B ( -- ) [: RUN2 ;] SB ! ;" XE-LINE
    SB$ s" it may run the `[ -- renders ]`" XE-FACT-REJECTED
    XE-ERR$ s" it may run the `[ -- parses ]`" STR:CONTAINS? TFALSE
+   s" the note names the hand the keeping type states, not what reaches the run" T-LABEL
+   SB-RESET  s" defer RW ( -- renders )  defer RP ( -- parses )" XE-LINE
+   s" TYPED-VARIABLE YB [ [ [ -- renders parses ] -- parses ] -- renders ]" XE-LINE
+   s" : RUNX ( [ [ -- renders parses ] -- renders ] -- ) [: RW RP ;] swap execute ;" XE-LINE
+   s" : Z ( -- ) [: RUNX ;] YB ! ;" XE-LINE
+   SB$ s" it may run the `[ [ -- renders parses ] -- parses ]` the type that keeps it hands it"
+   XE-FACT-REJECTED
+   s" the note names a declared input's hand, not the literal's copy of it" T-LABEL
+   SB-RESET  s" TYPED-VARIABLE XB [ [ -- ] -- renders parses ]  TYPED-VARIABLE K0 [ -- ]" XE-LINE
+   s" TYPED-VARIABLE YPR [ [ [ -- parses ] -- renders ] -- ]" XE-LINE
+   s" : H ( [ [ [ -- parses ] -- renders ] -- ] n -- ) 0= if YPR ! else" XE-LINE
+   s"    drop [: dup XB ! K0 @ swap execute ;] 0 RECURSE then ;" XE-LINE
+   SB$ s" it may run the `[ [ -- parses ] -- renders ]` the type that keeps it hands it"
+   XE-FACT-REJECTED
    s" a quotation passed one its input type does not state, kept by no type, names the passing" T-LABEL
    SB-RESET
    S\" : EVC ( -- ) s\" 1 drop\" evaluate-closed ;" XE-LINE
