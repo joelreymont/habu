@@ -1179,6 +1179,12 @@ variable FACTS-REC   variable FACTS-MARK   variable FACTS-WAS   variable FACTS-N
 : FACTS-REND ( n -- )
    NEW  0 TEXT-LEN !  REND-RECORD drop ;
 
+\ Whether record off's facts text says it, the text in TEXT from its start.
+: FACTS-SAID-AT? ( n -- bool ) FACTS-REND  RQM @ 0= ;
+
+\ Whether sym's newest record's facts text says it, as FACTS-SAID-AT?.
+: FACTS-SAID? ( n -- bool ) USIG-NEWEST 1 -  FACTS-SAID-AT? ;
+
 
 : FACTS-PARSE ( -- n n n n )
    RES-TRUE SIG-FACTS!

@@ -133,7 +133,7 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    EXIT-STATUS:REJECTED throw ;
 
 
-\ Appends sym's tags at TEXT-LEN, after the effect FACTS-SAME? left
+\ Appends sym's tags at TEXT-LEN, after the effect FACTS-SAID? left
 \ in TEXT.
 : FACTS-TAGS ( n -- )
    {: sym:n :}
@@ -186,15 +186,13 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    rec1 0= if exit then
    rec1 1 - mark < if exit then
    rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if exit then
-   sym FACTS-SAME? if
+   sym FACTS-SAID? if
       CK-LIVE-PEND? 0= if exit then
       DOES-HELD @ 0 <> if exit then
       sym FACTS-TAGS
       RQM @ 0= if TEXT TEXT-LEN @ >str ndict@ FACTS! exit then
    then
-   NMB NMU @ >str
-   RQM @ 0 <> if s" cannot say its effect" else s" reads back as another effect" then
-   FACTS-DIE ;
+   NMB NMU @ >str  s" cannot say its effect" FACTS-DIE ;
 
 
 \ Whether sym's newest effect has a facts text that says it, left in TEXT.
@@ -204,7 +202,7 @@ TCSIG-A-CELL RESERVED-PTR-U8-CELL CREATED-SIG
    sym USIG-NEWEST {: rec1:n :}
    rec1 0= if RES-FALSE exit then
    rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if RES-FALSE exit then
-   sym FACTS-SAME? 0= if RES-FALSE exit then
+   sym FACTS-SAID? 0= if RES-FALSE exit then
    sym FACTS-TAGS
    RQM @ 0= ;
 
@@ -653,23 +651,14 @@ private
       then
    loop ;
 
-\ The active primitive effects of sym after entry k: whether one is, and whether
-\ each survives its facts text (FACTS-SAME-AT?).
+\ Whether primitive entry k is an active effect of sym; MORE-EFFECTS?: whether
+\ one follows entry k.
 : EFFECT-OF? ( n n -- bool ) {: sym:n k:n :} k PE-ACTIVE?  k PE-SYM@ sym =  and ;
 
 : MORE-EFFECTS? ( n n -- bool )
    {: sym:n k:n :}
    #PE @ k 1 + ?do sym i EFFECT-OF? if RES-TRUE unloop exit then loop
    RES-FALSE ;
-
-: EFFECTS-SAY? ( n n -- bool )
-   {: sym:n k:n :}
-   #PE @ k 1 + ?do
-      sym i EFFECT-OF? if
-         sym i PE-EFF@ FACTS-SAME-AT? 0= if RES-FALSE unloop exit then
-      then
-   loop
-   RES-TRUE ;
 
 
 \ Sym's tags alone in TEXT, the facts of a primitive typed by what it
@@ -703,13 +692,17 @@ private
    first 1 - {: k:n :}
    sym k MORE-EFFECTS? {: more:bool :}
    more  sym NORET-CREATES@ 0 <>  and if RES-FALSE exit then
-   sym k EFFECTS-SAY? 0= if s" the first effect" sym EFFECTS-UNSAID then
-   sym k PE-EFF@ FACTS-SAME-AT? 0= if s" the first effect" sym EFFECTS-UNSAID then
+   k PE-EFF@ FACTS-SAID-AT? 0= if s" the first effect" sym EFFECTS-UNSAID then
    sym FACTS-TAGS
    RQM @ 0 <> if s" the tags" sym EFFECTS-UNSAID then
    more 0= if RES-TRUE exit then
-   #PE @ k 1 + ?do sym i EFFECT-OF? if i REND-OVERLOAD drop then loop
-   RQM @ 0 <> if s" the overloads" sym EFFECTS-UNSAID then
+   \ Each overload's render clears RQM (REND-PASS), so each is asked at once.
+   #PE @ k 1 + ?do
+      sym i EFFECT-OF? if
+         i REND-OVERLOAD drop
+         RQM @ 0 <> if s" the overloads" sym EFFECTS-UNSAID then
+      then
+   loop
    RES-TRUE ;
 
 
@@ -733,6 +726,57 @@ private
    {: ps:str ns:str :}
    ps SYM-PRIVATE ns CHECKER-PKG-SYM? EFFECTS-FACTS ;
 
+\ Whether sym's newest active effect has a facts text (FACTS-SAID?) that does
+\ not read back as it (FACTS-SAME?).
+: READ-BACK-MISS? ( n -- bool )
+   {: sym:n :}
+   sym USIG-NEWEST {: rec1:n :}
+   rec1 0= if RES-FALSE exit then
+   rec1 1 - E-PTR ER.ACTIVE @ EFF-ACTIVE <> if RES-FALSE exit then
+   sym FACTS-SAID? 0= if RES-FALSE exit then
+   sym FACTS-SAME? 0= ;
+
+\ Whether primitive entry k, sym's, has a facts text that does not read back
+\ as its effect.
+: PE-READ-BACK-MISS? ( n n -- bool )
+   {: sym:n k:n :}
+   k PE-EFF@ FACTS-SAID-AT? 0= if RES-FALSE exit then
+   sym  k PE-EFF@ FACTS-SAME-AT? 0= ;
+
+\ Whether a build asks sym's effects for a facts text: a package's own
+\ primitive (OWNED-FACTS) or a word of WL:PRIMITIVES (PRIMITIVE-FACTS), never a
+\ keyword's effect (`s"`), which no record holds.
+: LINKED-PRIM? ( n -- bool )
+   {: sym:n :}
+   sym SYM-PKG$ STR:LEN 0 <> if RES-TRUE exit then
+   sym SYM-NAME$ WL:PRIMITIVES CHECKER-RESOLVE:WL-PROBE MATCH nullable
+      none OF RES-FALSE ENDOF
+      some OF drop RES-TRUE ENDOF
+   ;MATCH ;
+
+\ How many of sym's primitive effects, as EFFECTS-TEXT? says them, do not read
+\ back.
+: PRIM-READ-BACK-MISSES ( n -- n )
+   {: sym:n :}
+   sym PRIM-FIRST-IDX {: first:n :}
+   first 0=  sym LINKED-PRIM? 0=  or if 0 exit then
+   first 1 - {: k:n :}
+   sym k PE-READ-BACK-MISS? if 1 else 0 then
+   #PE @ k 1 + ?do
+      sym i EFFECT-OF? if sym i PE-READ-BACK-MISS? if 1 + then then
+   loop ;
+
+public
+\ How many symbols' newest effects and linked primitives' effects have a facts
+\ text that does not read back as the effect: a renderer or parser defect. The
+\ parse-back runs only when asked, never on a definition's or a build's path.
+: FACTS-READ-BACK-MISSES ( -- n )
+   0  SYM-N @ 1 ?do
+      i READ-BACK-MISS? if 1 + then
+      i PRIM-READ-BACK-MISSES +
+   loop ;
+
+private
 \ Only the engine reads the two cells; inside a build the builder's own checker
 \ checks, so a target's never replaces it.
 : INSTALL ( -- )

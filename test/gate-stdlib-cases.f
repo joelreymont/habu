@@ -63,6 +63,10 @@ SUITE diag-position
    test/diag-position-test.f
 ;SUITE
 
+SUITE facts-read-back
+   test/facts-read-back-test.f
+;SUITE
+
 SUITE source-root-exe
    test/source-root-exe-test.f
 ;SUITE
