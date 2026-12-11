@@ -457,7 +457,7 @@ private
    {: cols:^ :}
    r RELATION-BINDINGS @ {: bs:^ :}
    cols VEC:COUNT 0 ?do
-      bs cols i VEC:AT BINDING-VAR @ FIND-VAR {: k:n :}
+      plan bs cols i VEC:AT BINDING-VAR @ FIND-PLACE {: k:n :}
       k -1 > if plan r bs k VEC:AT +VALUE-STAND then
    loop ;
 
