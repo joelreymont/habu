@@ -13,6 +13,7 @@ require src/lib/process.f
 require src/lib/task.f
 require src/lib/aio.f
 require src/lib/net/tcp4.f
+require src/lib/byte-buffer.f
 require src/lib/be.f
 require src/lib/ieee754.f
 require src/lib/string.f
@@ -897,15 +898,18 @@ variable SEEN-U
    dup s" select pg_sleep('infinity')" [: ;] WITH-RESULT ;
 
 \ The reply cannot be there at the one poll a passed bound makes, so the
-\ operation expires; a wait for the reply would never end.
-: PASSED-EXPIRY ( n -- ) {: bound:n :}
+\ operation expires; a wait for the reply would never end. CLOSE comes before
+\ the backend may have read the statement, and the backend still ends.
+: PASSED-EXPIRY ( PG:connection n -- ) {: w bound:n :}
    OPEN {: c :}
+   c BACKEND {: pid:n :}
    c bound >MS DEADLINE!
    c DEADLINE@ MS>N bound T=
    c [: ENDLESS-RESULT ;] catch {: stale code:n :}
    code E-DEADLINE T=
    c PG:LIVE? TTRUE
-   c PG:CLOSE ;
+   c PG:CLOSE
+   w pid AWAIT-GONE ;
 
 \ Each connection meant to expire gets BOUND-MS right before the operation
 \ meant to expire and runs every other operation with no bound, so only that
@@ -976,8 +980,8 @@ variable SEEN-U
    d s" select 1" EXEC-TAG TAG-ROWS T=
    d PG:CLOSE
    s" a bound of 0 or less has passed: an operation polls once and expires" T-LABEL
-   -1 PASSED-EXPIRY
-   0 PASSED-EXPIRY
+   w -1 PASSED-EXPIRY
+   w 0 PASSED-EXPIRY
    w s" drop table pqtdeadline" EXEC-OK
    w PG:CLOSE ;
 
@@ -2244,13 +2248,17 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
 : CLOSE-PEER ( TCP4:connection -- )
    TCP4:CLOSE STATUS-ERRNO 0 T= ;
 
-\ Accepts a cancel's connection, reads its CancelRequest and closes it.
-: TAKE-CANCEL ( TCP4:listener -- )
+\ Accepts a cancel's connection and reads its CancelRequest.
+: READ-CANCEL ( TCP4:listener -- TCP4:connection )
    ACCEPT-PEER {: req :}
    req STARTUP-BYTES CANCEL-LEN READ-PEER
    STARTUP-BYTES BE:U32@ CANCEL-LEN T=
    STARTUP-BYTES 4 + BE:U32@ CANCEL-CODE T=
-   req CLOSE-PEER ;
+   req ;
+
+\ Accepts a cancel's connection, reads its CancelRequest and closes it.
+: TAKE-CANCEL ( TCP4:listener -- )
+   READ-CANCEL CLOSE-PEER ;
 
 \ An ErrorResponse of SQLSTATE 57014, then ReadyForQuery.
 : CANCELLED$ ( -- str )
@@ -2287,6 +2295,46 @@ STARTUP-CAP BUFFER: STARTUP-BYTES
    lis CANCEL-QUEUED? TFALSE
    HOLD-JOIN
    c PG:ABANDON
+   peer CLOSE-PEER
+   lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
+: SILENT-JOIN ( -- )
+   SILENT-WORKER TASK:JOIN MATCH result
+      ok OF 0 T= ENDOF
+      err OF throw ENDOF
+   ;MATCH ;
+
+\ The owner's side: a statement sent, then CLOSE.
+: CLOSE-SENT ( -- )
+   LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
+   c POLL-CONNECTED drop
+   c s" select 1" SEND
+   c PG:CLOSE
+   0 TASK:RETURN ;
+
+\ Fails the statement before the second cancel's connection closes, so that
+\ dispatch returns with the result sent; any later cancel is taken until the
+\ owner has closed.
+: ANSWER-CANCEL ( TCP4:listener TCP4:connection -- ) {: lis peer :}
+   lis READ-CANCEL {: req :}
+   peer CANCELLED$ PEER-WRITE
+   req CLOSE-PEER
+   begin lis CANCEL-QUEUED? while lis TAKE-CANCEL repeat ;
+
+\ The peer drops the first CancelRequest, as PostgreSQL drops one that reaches
+\ the backend before it has read its statement, which then runs on.
+: LOST-CANCEL-CASES ( -- )
+   s" CLOSE sends its cancel again until the statement has ended" T-LABEL
+   FILL-KEYED
+   CONNS-IN-USE {: conns:n :}
+   LISTENER {: lis :}
+   ['] CLOSE-SENT SILENT-WORKER TASK:ACTIVATE
+   lis ACCEPT-PEER {: peer :}
+   peer KEYED-BYTES KEYED-LEN >str PEER-WRITE
+   lis TAKE-CANCEL
+   lis CANCEL-QUEUED? dup TTRUE if lis peer ANSWER-CANCEL then
+   SILENT-JOIN
+   CONNS-IN-USE conns T=
    peer CLOSE-PEER
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
@@ -2448,12 +2496,6 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    begin peer PEER-MESSAGE $53 = until
    peer TCP4:CLOSE STATUS-ERRNO TASK:RETURN ;
 
-: SILENT-JOIN ( -- )
-   SILENT-WORKER TASK:JOIN MATCH result
-      ok OF 0 T= ENDOF
-      err OF throw ENDOF
-   ;MATCH ;
-
 : PEER-CONNECTED ( TCP4:listener -- PG:connection TCP4:connection )
    {: lis :}
    LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
@@ -2489,6 +2531,62 @@ PIPE-MSG-CAP BUFFER: PIPE-MSG
    c PG:LIVE? TFALSE
    s" a failed send gives back its result" T-LABEL
    RESULTS-IN-USE before T=
+   lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
+
+\ Wider than the loopback socket holds while its peer reads nothing, so libpq
+\ still holds the statement's tail when CLOSE runs.
+16777216 constant UNSENT-U
+TYPED-VARIABLE UNSENT-SQL ^VEC:vector<u8>
+
+: UNSENT! ( -- )
+   HEAP:ALLOCATOR VEC:NEW-BYTES {: v:^ :}
+   s" select 1 -- " v VEC:APPEND
+   STMT-RESET
+   PIPE-FLUSH-BYTES 0 ?do $78 STMT-C+ loop
+   UNSENT-U PIPE-FLUSH-BYTES / 0 ?do STMT$ v VEC:APPEND loop
+   v UNSENT-SQL ! ;
+
+\ The owner's side: a statement libpq cannot finish sending, then CLOSE.
+: CLOSE-UNSENT ( -- )
+   LISTENER-CONNINFO$ s" " CONNECT-START {: c :}
+   c POLL-CONNECTED drop
+   c UNSENT-SQL @ VEC:BYTES SEND
+   c PG:CLOSE
+   0 TASK:RETURN ;
+
+65536 constant SINK-CAP
+SINK-CAP BUFFER: SINK-BYTES
+
+\ The bytes the peer reads up to the end of the stream.
+: READ-TO-END ( TCP4:connection -- n ) {: peer :}
+   0 begin
+      peer SINK-BYTES SINK-CAP TCP4:TRANSFER-BYTES TCP4:READ
+      MATCH TCP4:read-result
+         data OF BUF:BLEN>N + false ENDOF
+         closed OF BUF:BLEN>N + true ENDOF
+         failed OF TCP4:ERRNO>N drop E-EXEC throw ENDOF
+      ;MATCH
+   until ;
+
+\ The peer reads nothing until CLOSE has ended. Reading the connection would
+\ send libpq's rest of the statement, which a backend would then run.
+: UNSENT-CANCEL-CASES ( -- )
+   s" CLOSE cuts off a statement libpq has not finished sending" T-LABEL
+   FILL-KEYED UNSENT!
+   LISTENER {: lis :}
+   ['] CLOSE-UNSENT SILENT-WORKER TASK:ACTIVATE
+   lis ACCEPT-PEER {: peer :}
+   peer KEYED-BYTES KEYED-LEN >str PEER-WRITE
+   lis TAKE-CANCEL
+   lis CANCEL-QUEUED? dup TFALSE if lis peer ANSWER-CANCEL then
+   SILENT-JOIN
+   peer SKIP-STARTUP
+   peer PIPE-MSG 5 READ-PEER
+   PIPE-MSG c@ $50 T=
+   PIPE-MSG 1 + BE:U32@ 4 - {: len:n :}
+   peer READ-TO-END len < TTRUE
+   peer CLOSE-PEER
+   UNSENT-SQL @ VEC:DELETE
    lis TCP4:CLOSE-LISTENER STATUS-ERRNO 0 T= ;
 
 : PIPE-LOST-CASES ( -- )
@@ -3392,7 +3490,7 @@ PW-RIGHT!
    PREPARED-TYPE-CASES PREPARED-ABORT-CASES
    HALT-CONNECT-CASES BROKEN-REPLY-CASES SILENT-CANCEL-CASES
    READY-PAST-CASES
-   DROPPED-CANCEL-CASES OWN-CANCEL-CASES WAKE-CASES PIPE-PEER-CASES FAILED-SEND-CASES
+   DROPPED-CANCEL-CASES LOST-CANCEL-CASES UNSENT-CANCEL-CASES OWN-CANCEL-CASES WAKE-CASES PIPE-PEER-CASES FAILED-SEND-CASES
    PIPE-LOST-CASES KEYLESS-CLOSE-CASES
    SERVER-CASES ;
 

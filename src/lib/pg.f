@@ -239,8 +239,8 @@ $7FFFFFFF constant BINARY-MAX             \ libpq takes a value's or a copy piec
 $30 constant DIGIT-ZERO
 MEM-MAX-N constant NO-DEADLINE            \ an operation with no bound: no clock reaches it
 65535 constant PARAM-MAX                  \ a Bind message counts its parameters in 16 bits
-\ CANCEL's interval between requests: PostgreSQL drops a cancel that reaches a
-\ backend still reading its command.
+\ The interval between CANCEL's requests and between CLOSE's: PostgreSQL drops
+\ a cancel that reaches a backend still reading its command.
 variable CANCEL-REPEAT-MS
 100 CANCEL-REPEAT-MS !
 
@@ -1016,6 +1016,55 @@ CAST: N>CANCEL-REC ( n -- ^cancel-rec )
    held CANCEL-FREE ;
 
 
+\ Whether the exchange has ended, its results read and cleared: libpq has lost
+\ the connection or read its last result, or a COPY began, whose transfer the
+\ close itself cuts off.
+: EXCHANGE-ENDED? ( ^u8 -- bool ) {: pg :}
+   pg LIB-CONSUME-INPUT 0= if true exit then
+   begin pg LIB-IS-BUSY 0= while
+      pg LIB-GET-RESULT {: res :}
+      res NULL-ADDR? if true exit then
+      res LIB-RESULT-STATUS {: status:n :}
+      res LIB-CLEAR
+      status PGRES-COPY-IN = status PGRES-COPY-OUT = or
+      status PGRES-COPY-BOTH = or if true exit then
+   repeat
+   pg LIB-STATUS CONNECTION-BAD = ;
+
+
+\ Reads what the server sends until the exchange has ended or CANCEL-REPEAT-MS
+\ has passed.
+: ENDED-WITHIN? ( n -- bool ) {: slot:n :}
+   slot CONN-PG@ {: pg :}
+   mono-ns CANCEL-REPEAT-MS @ TIME:NS-PER-MS * + {: at:n :}
+   begin
+      pg EXCHANGE-ENDED? if true exit then
+      pg LIB-SOCKET {: socket:n :}
+      socket 0 < if true exit then
+      socket >FD AIO:READABLE at TIME:LEFT AIO:WAIT-READY
+      MATCH AIO:readiness
+         ready OF drop ENDOF
+         timed-out OF ENDOF
+         rejected OF drop E-EXEC throw ENDOF
+      ;MATCH
+   at mono-ns <= until
+   pg EXCHANGE-ENDED? ;
+
+
+\ PostgreSQL drops a cancel that reaches the backend before it has read its
+\ statement, which then runs on with no client, so the cancel goes again each
+\ CANCEL-REPEAT-MS until the exchange has ended. A statement libpq has not
+\ finished sending gets one cancel: reading the connection would send the
+\ rest, and the close cuts it off instead, the backend ending at end of file.
+: CANCEL-HOLD ( ^u8 n -- ) {: cancel slot:n :}
+   slot CONN-PG@ LIB-FLUSH 0= {: sent:bool :}
+   begin
+      cancel DISPATCH-CANCEL LIB-CANCEL-RESET
+      sent 0= if exit then
+      slot ENDED-WITHIN?
+   until ;
+
+
 \ PQfinish alone lets a pending statement run on after the client exits. A
 \ connection whose server sent no cancel key gets no cancel attempt, as with
 \ CANCEL: CANCEL-MAKE kept no object in its cell, and only CANCEL-DROP, which
@@ -1028,9 +1077,7 @@ CAST: N>CANCEL-REC ( n -- ^cancel-rec )
    slot CONN-PG@ LIB-STATUS CONNECTION-BAD = if slot exit then
    slot CONN-PG@ LIB-CANCEL-CREATE {: cancel :}
    cancel NULL-ADDR? if E-EXEC throw then
-   cancel ['] DISPATCH-CANCEL catch {: held code:n :}
-   cancel LIB-CANCEL-FINISH
-   code 0<> if code throw then
+   [: cancel slot CANCEL-HOLD ;] [: cancel LIB-CANCEL-FINISH ;] finally
    slot ;
 
 
@@ -1150,7 +1197,7 @@ CAST: N>CANCEL-REC ( n -- ^cancel-rec )
    n RES-HANDLE @ RETIRE-RES-SLOT ;
 
 
-\ A pending statement gets no cancel here: CLOSE-SLOT sends one first; ABANDON
+\ A pending statement gets no cancel here: CLOSE-SLOT cancels it first; ABANDON
 \ never does, nor does ABANDON-SLOT on a bounded connection. A CANCEL another
 \ task is sending goes on to its end, and that task frees the cancel object.
 : FINISH-SLOT ( n -- )
@@ -1165,9 +1212,7 @@ CAST: N>CANCEL-REC ( n -- ^cancel-rec )
 
 : CLOSE-SLOT ( n -- n )
    {: slot:n :}
-   slot ['] CANCEL-PENDING catch nip {: code:n :}
-   slot FINISH-SLOT
-   code ;
+   slot [: ['] CANCEL-PENDING catch nip ;] [: slot FINISH-SLOT ;] finally ;
 
 
 \ A close the caller did not ask for, made under another failure that stays
@@ -2072,11 +2117,17 @@ public
 
 
 \ CLOSE cancels pending SQL, clears owned results and retires the handle even
-\ when dispatch failed. The cancel may block up to the connection's
-\ connect_timeout (with none set, PG imposes no deadline) and cannot undo SQL
-\ already completed; idle and connecting handles send none. An explicit close
-\ reports a dispatch failure after cleanup; an internal close during AWAIT keeps
-\ the original wait/transport exception.
+\ when dispatch failed. PostgreSQL drops a cancel that comes before the backend
+\ has read the statement, so the cancel goes again each CANCEL-REPEAT-MS until
+\ the statement has ended and its results are read and dropped, a COPY has
+\ begun or the connection is lost: CLOSE waits as long as the statement runs
+\ past the cancel, and ABANDON is the close that does not wait. A statement
+\ libpq has not finished sending gets one cancel, and the close cuts it off.
+\ Each dispatch may block up to the connection's connect_timeout (with none
+\ set, PG imposes no deadline). It cannot undo SQL already completed; idle and
+\ connecting handles send none. An explicit close reports a failed dispatch or
+\ wait after cleanup; an internal close during AWAIT keeps the original
+\ wait/transport exception.
 : CLOSE ( connection -- ) {: handle:connection :}
    handle CONN-SLOT {: slot:n :}
    slot [: CANCEL-PENDING drop ;] [: slot FINISH-SLOT ;] finally ;
