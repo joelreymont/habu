@@ -171,8 +171,9 @@
 \
 \ Fences. A level holds at most WIDEST-WINDOW tables, counting each item's
 \ ITEM-MOST, the `lookup` joins its step writes and each EXISTS conjunct
-\ PostgreSQL pulls up from its WHERE or an OPTIONAL's ON, counted as it is
-\ written; one past it is written apart, closed by OFFSET 0. The first inner
+\ PostgreSQL pulls up from its WHERE or an OPTIONAL's ON, one that reads the
+\ enclosing row, counted as it is written; one past it is written apart,
+\ closed by OFFSET 0. The first inner
 \ item that would pass it opens a fence, which every later inner item of the
 \ stretch joins until it would pass FENCE-TABLES, when the next opens with
 \ it whatever its size. An item that brings no table joins r, unless a fence is
@@ -220,6 +221,15 @@
 \ unjoined GRAPH or sub-SELECT's projection reads one or holds an EXISTS; and
 \ no BIND whose value is no variable, builds nothing and is not volatile reads
 \ one, directly, through a BIND of the level copying one, or below an EXISTS.
+\ A positive EXISTS whose group calls nothing volatile and holds only
+\ triples, paths, UNIONs, FILTERs and groups that are no sub-SELECT is
+\ written, where a part reads no variable bound outside at any level, as the
+\ AND of an EXISTS per part, those parts first, each with its own facts:
+\ items sharing a variable or blank node the substitution binds not always
+\ are one part, and a FILTER joins the parts whose variables it reads, else
+\ the first item's that is no FILTER. PostgreSQL runs a part reading no
+\ enclosing row once per statement, as an InitPlan, while a correlated EXISTS
+\ it does not pull up is a SubPlan run again for each outer row.
 
 require src/lib/sparql/store.f
 require src/lib/map.f
@@ -3569,6 +3579,8 @@ STRUCTURE scope-walk DERIVE addr
    FIELD depth n
    FIELD top n  \ the EXISTS group whose level is walked, 0 outside any
    FIELD triples n  FIELD bound bool  FIELD bad bool
+   FIELD target n  \ the EXISTS call whose parts are walked in its place
+   FIELD parts nullable<VEC:vector<n>>  \ the target's parts' calls
 ;STRUCTURE
 
 \ The context depth of variable node's visible binding, 0 for none.
@@ -3651,6 +3663,13 @@ STRUCTURE scope-walk DERIVE addr
    if true w SCOPE-WALK-BOUND ! then
    w SCOPE-WALK-LOW @ low min w SCOPE-WALK-LOW ! ;
 
+\ The parts' calls the walk takes in place of EXISTS call node, none where
+\ it takes the call.
+: FACT-PARTS ( ^scope-walk n -- nullable<VEC:vector<n>> )
+   {: w:^ node:n :}
+   node w SCOPE-WALK-TARGET @ = if w SCOPE-WALK-PARTS @
+   else NULLABLE:NONE then ;
+
 \ Walks node, an item of the level where mode is 1, its group where 2.
 : FACT-WALK ( ^plan ^scope-walk n n -- )
    {: plan w:^ node:n mode:n :}
@@ -3671,26 +3690,36 @@ STRUCTURE scope-walk DERIVE addr
       N-VAR of plan w node FACT-READ true endof
       N-CALL of
          state node AGGREGATE? state node EXISTS-CALL? dup if
-            w SCOPE-WALK-TOP @ w SCOPE-WALK-TRIPLES @ w SCOPE-WALK-BOUND @
-            w SCOPE-WALK-BAD @ w SCOPE-WALK-WALKS @
-            {: top:n triples:n bound:bool bad:bool walks:n :}
-            w SCOPE-WALK-LOG @ VEC:COUNT w SCOPE-WALK-TICK @ {: at:n tick:n :}
-            1 w SCOPE-WALK-CALLS +!  w e 1+ FACT-DEPTH
-            state node NODE-A@ {: g:n :}
-            g w SCOPE-WALK-TOP !  0 w SCOPE-WALK-TRIPLES !
-            false w SCOPE-WALK-BOUND !  false w SCOPE-WALK-BAD !
-            plan w g 2 RECURSE
-            w SCOPE-WALK-BAD @ 0= w SCOPE-WALK-TRIPLES @ 1 = and
-            w SCOPE-WALK-WALKS @ walks = and
-            w SCOPE-WALK-HITS @ e VEC:AT @ tick > and if
-               FACT-SHAPED FACT-OWN or
-               w SCOPE-WALK-LOW @ e < if FACT-FAR or then {: bits:n :}
-               w SCOPE-WALK-FOUND @ {: found:^ :}
-               node found VEC:PUSH !  bits found VEC:PUSH !
-            then
-            top w SCOPE-WALK-TOP !  triples w SCOPE-WALK-TRIPLES !
-            bound w SCOPE-WALK-BOUND !  bad w SCOPE-WALK-BAD !
-            walks w SCOPE-WALK-WALKS !  e w SCOPE-WALK-DEPTH !  w at FACT-UNDO
+            w node FACT-PARTS {: ps :}
+            ps NULLABLE:SOME? if ps LEN else 1 then 0 ?do
+               ps MATCH nullable
+                  none OF node ENDOF
+                  some OF i VEC:AT @ ENDOF
+               ;MATCH {: call:n :}
+               w SCOPE-WALK-TOP @ w SCOPE-WALK-TRIPLES @
+               w SCOPE-WALK-BOUND @ w SCOPE-WALK-BAD @ w SCOPE-WALK-WALKS @
+               {: top:n triples:n bound:bool bad:bool walks:n :}
+               w SCOPE-WALK-LOG @ VEC:COUNT w SCOPE-WALK-TICK @
+               {: at:n tick:n :}
+               1 w SCOPE-WALK-CALLS +!  w e 1+ FACT-DEPTH
+               state call NODE-A@ {: g:n :}
+               g w SCOPE-WALK-TOP !  0 w SCOPE-WALK-TRIPLES !
+               false w SCOPE-WALK-BOUND !  false w SCOPE-WALK-BAD !
+               plan w g 2 RECURSE
+               w SCOPE-WALK-BAD @ 0= w SCOPE-WALK-TRIPLES @ 1 = and
+               w SCOPE-WALK-WALKS @ walks = and
+               w SCOPE-WALK-HITS @ e VEC:AT @ tick > and if
+                  FACT-SHAPED FACT-OWN or
+                  w SCOPE-WALK-LOW @ e < if FACT-FAR or then
+                  {: bits:n :}
+                  w SCOPE-WALK-FOUND @ {: found:^ :}
+                  call found VEC:PUSH !  bits found VEC:PUSH !
+               then
+               top w SCOPE-WALK-TOP !  triples w SCOPE-WALK-TRIPLES !
+               bound w SCOPE-WALK-BOUND !  bad w SCOPE-WALK-BAD !
+               walks w SCOPE-WALK-WALKS !  e w SCOPE-WALK-DEPTH !
+               w at FACT-UNDO
+            loop
          then or
       endof
       N-GROUP of
@@ -3808,12 +3837,11 @@ STRUCTURE scope-walk DERIVE addr
    then
    w SCOPE-WALK-LOW @ low min w SCOPE-WALK-LOW ! ;
 
-\ The facts of each EXISTS call both shaped and own, found in one walk of the
-\ statement, as PLAN-FACTS; a call it lacks is not both.
-: EXISTS-FACTS ( ^plan -- )
-   {: plan :}
+\ The shaped and own EXISTS calls and their bits, in pairs, by a walk of the
+\ statement in the work arena that takes target's parts in its place.
+: FACTS-WALK ( ^plan n nullable<VEC:vector<n>> -- ^VEC:vector<n> )
+   {: plan target:n parts :}
    plan TREE {: state :}
-   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL {: al:^ :}
    al [type] scope-walk ALLOC:NEW {: w:^ :}
    al state VAR-COUNT 1+ [type] n VEC:NEW w SCOPE-WALK-DEPTHS !
@@ -3824,8 +3852,16 @@ STRUCTURE scope-walk DERIVE addr
    0 w SCOPE-WALK-CALLS !  0 w SCOPE-WALK-BASE !
    0 w SCOPE-WALK-DEPTH !  0 w SCOPE-WALK-TOP !  0 w SCOPE-WALK-TRIPLES !
    false w SCOPE-WALK-BOUND !  false w SCOPE-WALK-BAD !
+   target w SCOPE-WALK-TARGET !  parts w SCOPE-WALK-PARTS !
    plan w state SYNTAX-ROOT @ 0 FACT-WALK
-   w SCOPE-WALK-FOUND @ {: found:^ :}
+   w SCOPE-WALK-FOUND @ ;
+
+\ The facts of each EXISTS call both shaped and own, found in one walk of the
+\ statement, as PLAN-FACTS; a call it lacks is not both.
+: EXISTS-FACTS ( ^plan -- )
+   {: plan :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan 0 NULLABLE:NONE FACTS-WALK {: found:^ :}
    \ At most half full.
    found VEC:COUNT 1 begin 2dup > while 2 * repeat nip {: cap:n :}
    plan PLAN-STATEMENT @ TEXTS-AL @ {: lasting:^ :}
@@ -3864,56 +3900,259 @@ STRUCTURE scope-walk DERIVE addr
       ENDOF
    ;MATCH ;
 
+\ Whether the conjunct tested is placed where PostgreSQL may pull up an
+\ EXISTS, and whether that is under a semi join.
+: EXISTS-PLACE ( ^plan -- bool bool )
+   {: plan :}
+   plan PLAN-LEVELS @ {: ls:^ :}
+   \ An early FILTER is placed where its group tests its late ones.
+   ls VEC:COUNT  plan EARLY-FILTER? if 1- then {: k:n :}
+   k 0= if true false exit then
+   ls k 1- VEC:AT LEVEL-KIND @ MATCH edge
+      group OF false false ENDOF
+      minus OF false false ENDOF
+      exists OF true false ENDOF
+      semi OF true true ENDOF
+      steps OF false false ENDOF
+      select OF true false ENDOF
+   ;MATCH ;
+
+\ EDGE-SEMI where a call's bits hold shaped and own, and not far where it is
+\ placed under a semi join; else EDGE-EXISTS.
+: FACTS-EDGE ( n bool -- edge )
+   {: bits:n semi:bool :}
+   bits FACT-SHAPED and 0<> bits FACT-OWN and 0<> and
+   semi 0= bits FACT-FAR and 0= or and
+   if EDGE-SEMI else EDGE-EXISTS then ;
+
 \ EDGE-SEMI where PostgreSQL surely pulls up the call's EXISTS written whole,
 \ conjunct if it is a whole WHERE conjunct, not negated; else EDGE-EXISTS.
 : JOINED-EXISTS? ( ^plan n bool -- edge )
    {: plan call:n conjunct:bool :}
    plan TREE {: state :}
    conjunct 0= state state call NODE-A@ VOLATILE? or if EDGE-EXISTS exit then
-   plan PLAN-LEVELS @ {: ls:^ :}
-   \ An early FILTER is placed where its group tests its late ones.
-   ls VEC:COUNT  plan EARLY-FILTER? if 1- then {: k:n :}
-   k 0= if true false else
-      ls k 1- VEC:AT LEVEL-KIND @ MATCH edge
-         group OF false false ENDOF
-         minus OF false false ENDOF
-         exists OF true false ENDOF
-         semi OF true true ENDOF
-         steps OF false false ENDOF
-         select OF true false ENDOF
-      ;MATCH
-   then {: placed:bool semi:bool :}
+   plan EXISTS-PLACE {: placed:bool semi:bool :}
    placed 0= if EDGE-EXISTS exit then
    plan PLAN-FACTS @ MATCH nullable
       none OF plan EXISTS-FACTS plan call conjunct RECURSE ENDOF
       some OF {: m:^ :}
          m MAP-KEYS @ m MAP-VALUES @ m MAP-CAP @ call HM:PROBE cells
-         m MAP-VALUES @ + @ {: bits:n :}
-         bits FACT-SHAPED and 0<> bits FACT-OWN and 0<> and
-         semi 0= bits FACT-FAR and 0= or and
-         if EDGE-SEMI else EDGE-EXISTS then
+         m MAP-VALUES @ + @ semi FACTS-EDGE
       ENDOF
    ;MATCH ;
 
+\ The bits of each of the parts' calls, by a walk that takes them in the
+\ split call's place, into bits.
+: PART-FACTS ( ^plan n ^VEC:vector<n> ^VEC:vector<n> -- )
+   {: plan call:n parts:^ bits:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan call parts NULLABLE:SOME FACTS-WALK {: found:^ :}
+   parts VEC:COUNT 0 ?do
+      parts i VEC:AT @ bits i VEC:AT {: part:n at:^ :}
+      found VEC:COUNT 0 ?do
+         found i VEC:AT @ part = if found i 1+ VEC:AT @ at ! then
+      2 +loop
+   loop
+   work mark ARENA:CUT ;
+
+\ Whether node is a triple, path, UNION, FILTER or group that is no sub-SELECT.
+: PART-ITEM? ( ^syntax n -- bool )
+   {: state node:n :}
+   state node NODE-K {: k:n :}
+   k N-GROUP = if
+      state node NODE-A@ {: list:n :}
+      list 0= if true exit then
+      state state list NODE-A@ NODE-K N-SELECT <> exit
+   then
+   k N-TRIPLE = k N-OBJECTS = or k N-UNION = or k N-FILTER = or ;
+
+\ Whether an EXISTS group may split: nothing volatile, each item a
+\ PART-ITEM?, and two or more items that are no FILTER.
+: EXISTS-SPLITS? ( ^syntax n -- bool )
+   {: state group:n :}
+   0 state group NODE-A@ begin dup 0<> while
+      {: count:n list:n :} state list NODE-A@ {: x:n :}
+      state x PART-ITEM? 0= if false exit then
+      state x NODE-K N-FILTER = if count else count 1+ then
+      state list NODE-B@
+   repeat drop 1 > dup if drop state group VOLATILE? 0= then ;
+
+\ EXISTS-PARTS' state. By item of the group, its label, the least item of
+\ its part, and 1 where it reads a variable the scope binds, by label once
+\ LABEL-READS has run.
+STRUCTURE split DERIVE addr
+   FIELD labels ^VEC:vector<n>  FIELD reads ^VEC:vector<n>
+   FIELD firsts ^VEC:vector<n>  \ by variable, 1 + its first item no FILTER
+   FIELD blanks ^VEC:vector<n>  \ blank node and item pairs, no FILTER's
+   FIELD first n  \ the first item no FILTER
+   FIELD joined bool  \ whether the FILTER walked joined a part
+;STRUCTURE
+
+\ Joins the parts of items a and b.
+: JOIN-PARTS ( ^split n n -- )
+   {: sp:^ a:n b:n :}
+   true sp SPLIT-JOINED !
+   sp SPLIT-LABELS @ {: ls:^ :}
+   ls a VEC:AT @ ls b VEC:AT @ {: x:n y:n :}
+   x y min x y max {: low:n high:n :}
+   ls VEC:COUNT 0 ?do ls i VEC:AT @ high = if low ls i VEC:AT ! then loop ;
+
+\ Joins item k to the first item no FILTER that reads node's variable or
+\ blank node; an item no FILTER is that first where none is.
+: +PART-LINK ( ^plan ^split n n bool -- )
+   {: plan sp:^ node:n k:n filter:bool :}
+   plan TREE {: state :}
+   state node NODE-K N-VAR = if
+      sp SPLIT-FIRSTS @ state node NODE-VALUE@ VEC:AT {: at:^ :}
+      at @ 0<> if sp at @ 1- k JOIN-PARTS exit then
+      filter 0= if k 1+ at ! then exit
+   then
+   sp SPLIT-BLANKS @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      state bs i VEC:AT @ node ONE-NAME? if
+         sp bs i 1+ VEC:AT @ k JOIN-PARTS unloop exit
+      then
+   2 +loop
+   filter 0= if node bs VEC:PUSH !  k bs VEC:PUSH ! then ;
+
+\ Links the variable or blank node at node, of item k, unless the scope
+\ binds it always; marks k where the scope binds it.
+: +PART-VAR ( ^plan ^split n n bool -- )
+   {: plan sp:^ node:n k:n filter:bool :}
+   plan node FOUND-VAR {: var:n :}
+   var 0< if NULLABLE:NONE else plan plan PLAN-SCOPE @ var BOUND-IN then MATCH nullable
+      none OF true ENDOF
+      some OF {: b:^ :}
+         1 sp SPLIT-READS @ k VEC:AT !  b BINDING-ALWAYS? 0=
+      ENDOF
+   ;MATCH if plan sp node k filter +PART-LINK then ;
+
+\ +PART-VAR of each variable and blank node at or below node top.
+: +ITEM-LINKS ( ^plan ^split n n bool -- )
+   {: plan sp:^ top:n k:n filter:bool :}
+   plan TREE {: state :}
+   top begin dup 0<> while
+      {: node:n :}
+      state node VARIABLE? if plan sp node k filter +PART-VAR then
+      state node NODE-PARTS {: one:n two:n three:n next:n :}
+      plan sp one k filter RECURSE  plan sp two k filter RECURSE
+      plan sp three k filter RECURSE  next
+   repeat drop ;
+
+\ Links the items that are no FILTER, or the FILTERs where filters says; a
+\ FILTER that joins no part joins the first item's that is no FILTER.
+: SPLIT-LINKS ( ^plan ^split ^VEC:vector<n> bool -- )
+   {: plan sp:^ items:^ filters:bool :}
+   plan TREE {: state :}
+   items VEC:COUNT 0 ?do
+      items i VEC:AT @ {: x:n :}
+      state x NODE-K N-FILTER = filters xor 0= if
+         false sp SPLIT-JOINED !
+         plan sp x i filters +ITEM-LINKS
+         filters sp SPLIT-JOINED @ 0= and
+         if sp sp SPLIT-FIRST @ i JOIN-PARTS then
+      then
+   loop ;
+
+\ Marks each part's label where an item of the part reads a variable the
+\ scope binds; a label is at or before each of its items.
+: LABEL-READS ( ^split -- )
+   {: sp:^ :}
+   sp SPLIT-LABELS @ {: ls:^ :} sp SPLIT-READS @ {: rs:^ :}
+   ls VEC:COUNT 0 ?do
+      rs i VEC:AT @ 0<> if 1 rs ls i VEC:AT @ VEC:AT ! then
+   loop ;
+
+\ Whether part l, labelled by its least item, reads a variable the scope
+\ binds.
+: PART-READS? ( ^split n -- bool )
+   swap SPLIT-READS @ swap VEC:AT @ 0<> ;
+
+\ An EXISTS call, placed at call's token, of a group of part l's items in
+\ the order written.
+: PART-CALL ( ^plan ^split ^VEC:vector<n> n n -- n )
+   {: plan sp:^ items:^ l:n call:n :}
+   plan TREE {: state :} sp SPLIT-LABELS @ {: ls:^ :}
+   0 items VEC:COUNT 0 ?do
+      items VEC:COUNT 1- i - {: k:n :}
+      ls k VEC:AT @ l = if state items k VEC:AT @ rot CONS then
+   loop {: list:n :}
+   state call NODE-TOKEN@ {: at:n :}
+   state N-GROUP ADD-NODE {: g:n :}
+   state g list NODE-A!  state g at NODE-TOKEN!
+   state N-CALL s" EXISTS" g 0 OPERATOR-NODE {: part:n :}
+   state part at NODE-TOKEN! part ;
+
+\ Adds to parts the call of each part, by least item, that reads a
+\ variable the scope binds where bound says, else of each other.
+: +PART-CALLS ( ^plan ^split ^VEC:vector<n> n bool ^VEC:vector<n> -- )
+   {: plan sp:^ items:^ call:n bound:bool parts:^ :}
+   sp SPLIT-LABELS @ {: ls:^ :}
+   items VEC:COUNT 0 ?do
+      ls i VEC:AT @ i = if
+         sp i PART-READS? bound xor 0= if
+            plan sp items i call PART-CALL parts VEC:PUSH !
+         then
+      then
+   loop ;
+
+\ The number of parts, each labelled by its least item.
+: SPLIT-COUNT ( ^split -- n )
+   SPLIT-LABELS @ {: ls:^ :}
+   0 ls VEC:COUNT 0 ?do ls i VEC:AT @ i = if 1+ then loop ;
+
+\ Whether a part reads no variable bound outside.
+: SPLIT-FREE? ( ^split -- bool )
+   {: sp:^ :}
+   sp SPLIT-LABELS @ {: ls:^ :}
+   false ls VEC:COUNT 0 ?do
+      ls i VEC:AT @ i = if sp i PART-READS? 0= or then
+   loop ;
+
+\ The calls of the parts of EXISTS call, of group, as the file header says,
+\ where there are two or more and one reads no variable bound outside, and
+\ how many come first reading none; the group EXISTS-SPLITS?.
+: EXISTS-PARTS ( ^plan n n -- nullable<VEC:vector<n>> n )
+   {: plan call:n group:n :}
+   plan TREE {: state :} plan WORK-AL {: al:^ :}
+   al 0 [type] n VEC:NEW {: items:^ :}
+   al [type] split ALLOC:NEW {: sp:^ :}
+   -1 sp SPLIT-FIRST !
+   state group NODE-A@ begin dup 0<> while
+      {: list:n :} state list NODE-A@ {: x:n :}
+      sp SPLIT-FIRST @ 0< state x NODE-K N-FILTER <> and
+      if items VEC:COUNT sp SPLIT-FIRST ! then
+      x items VEC:PUSH !  state list NODE-B@
+   repeat drop
+   items VEC:COUNT {: count:n :}
+   al count [type] n VEC:NEW sp SPLIT-LABELS !
+   al count [type] n VEC:NEW sp SPLIT-READS !
+   al state VAR-COUNT 1+ [type] n VEC:NEW sp SPLIT-FIRSTS !
+   al 0 [type] n VEC:NEW sp SPLIT-BLANKS !
+   count 0 ?do i sp SPLIT-LABELS @ i VEC:AT ! loop
+   plan sp items false SPLIT-LINKS  plan sp items true SPLIT-LINKS
+   sp LABEL-READS
+   sp SPLIT-COUNT 2 < if NULLABLE:NONE 0 exit then
+   sp SPLIT-FREE? 0= if NULLABLE:NONE 0 exit then
+   plan AL 0 [type] n VEC:NEW {: parts:^ :}
+   plan sp items call false parts +PART-CALLS  parts VEC:COUNT {: free:n :}
+   plan sp items call true parts +PART-CALLS
+   parts NULLABLE:SOME free ;
+
 \ Appends [NOT] EXISTS ([WITH] SELECT 1 ...) of the call's group to out, the
 \ scope its substitution; the group's rels but the leaves are the statement's.
-: EXISTS+ ( ^plan n -- )
-   {: plan call:n :}
+\ Conjunct and anti say whether it is a whole WHERE conjunct, not negated or
+\ negated; row whether such a conjunct reads the enclosing row; edge is its
+\ level's kind. Answers the reads counted in writing it and whether its
+\ group has no solution.
+: +EXISTS-CALL ( ^plan n n bool bool bool edge -- n bool )
+   {: plan call:n group:n conjunct:bool anti:bool row:bool edge :}
    plan PLAN-OUT @ {: out:^ :}
    plan PLAN-OUTER @ {: outer :}
    plan PLAN-REGION @ {: enclosing :}
-   plan TREE call NODE-A@ {: group:n :}
    plan TREE group FILTER-CALLS-EXISTS? {: copy:bool :}
-   plan PLAN-CONJUNCT @ {: c:n :}
    plan PLAN-SUBPLANS @ {: counted:n :}
    plan TREE call OP-NOT-EXISTS OP? {: negated:bool :}
-   c 0<> if plan TREE c WHOLE-EXISTS else 0 false then
-   {: whole:n empty:bool :}
-   \ A negated whole conjunct is kept apart: an anti join may rescan its
-   \ inner rows per row, unparameterized.
-   whole call = empty and {: anti:bool :}
-   whole call = anti 0= and {: conjunct:bool :}
-   plan call conjunct JOINED-EXISTS? {: edge :}
    plan PLAN-UNJOINED @ {: held:bool :} false plan PLAN-UNJOINED !
    plan PLAN-FILTERING @ {: level :}  NULLABLE:NONE plan PLAN-FILTERING !
    plan NESTED-REGION {: a:^ :}
@@ -3944,10 +4183,11 @@ STRUCTURE scope-walk DERIVE addr
    plan POP-LEVEL  level plan PLAN-FILTERING !
    plan outer binders base POP-OUTER was-home plan PLAN-HOME !
    plan PLAN-OUTER-GATES @ {: recs :} was-gates plan PLAN-OUTER-GATES !
-   plan PLAN-READS @ reads - {: body:n :}
+   plan PLAN-READS @ {: compiled:n :} compiled reads - {: body:n :}
    plan PLAN-UNJOINED @ {: holds:bool :}
+   r RELATION-EMPTY? {: empty:bool :}
    \ PostgreSQL plans nothing of an EXISTS written as true or false.
-   r RELATION-EMPTY? if
+   empty if
       \ The group compiled its members' subqueries, but none is written.
       held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
       negated if out s" true" +SQL else out s" false" +SQL then
@@ -3986,7 +4226,7 @@ STRUCTURE scope-walk DERIVE addr
          from EMPTY? 0= if out s"  FROM " +SQL out from +REL then
          plan out where +WHERE
          conjunct first NULLABLE:SOME? or 0= {: apart:bool :}
-         false conjunct first NULLABLE:SOME? 0= and if
+         false conjunct row and first NULLABLE:SOME? 0= and if
             level MATCH nullable
                none OF ENDOF
                some OF {: lr:^ :}
@@ -4005,6 +4245,86 @@ STRUCTURE scope-walk DERIVE addr
    then
    al plan PLAN-AL ! was plan PLAN-TEXTS !
    enclosing plan PLAN-REGION !
-   rg END-REGION ;
+   rg END-REGION  plan PLAN-READS @ compiled - empty ;
+
+\ The tables counted on the level the conjunct tested filters, 0 for none.
+: FILTERING-TABLES ( ^plan -- n )
+   PLAN-FILTERING @ MATCH nullable
+      none OF 0 ENDOF
+      some OF RELATION-TABLES @ ENDOF
+   ;MATCH ;
+
+\ Gives the level the conjunct tested filters its tables count n again.
+: FILTERING-TABLES! ( ^plan n -- )
+   {: plan n:n :}
+   plan PLAN-FILTERING @ MATCH nullable
+      none OF ENDOF
+      some OF n swap RELATION-TABLES ! ENDOF
+   ;MATCH ;
+
+\ Appends, in parentheses, the EXISTS of each of the parts' calls joined by
+\ AND, each a whole conjunct where conjunct says, as call's split, the first
+\ free reading no variable bound outside; false alone where a part's group
+\ has no solution.
+: PARTS+ ( ^plan n bool ^VEC:vector<n> n -- )
+   {: plan call:n conjunct:bool parts:^ free:n :}
+   plan AL parts VEC:COUNT [type] n VEC:NEW {: bits:^ :}
+   conjunct if plan EXISTS-PLACE else false false then
+   {: placed:bool semi:bool :}
+   placed if plan call parts bits PART-FACTS then
+   plan PLAN-UNJOINED @ plan PLAN-SUBPLANS @ {: held:bool counted:n :}
+   plan FILTERING-TABLES {: tables:n :}
+   plan PLAN-OUT @ {: out:^ :} plan NEW-SQL {: v:^ :} v plan PLAN-OUT !
+   v s" (" +SQL
+   0 false parts VEC:COUNT 0 ?do
+      {: written:n empty:bool :}
+      i 0<> if v s"  AND " +SQL then
+      placed if bits i VEC:AT @ semi FACTS-EDGE else EDGE-EXISTS then
+      {: edge :}
+      parts i VEC:AT @ {: part:n :}
+      plan part plan TREE part NODE-A@ conjunct false i free < 0= edge
+      +EXISTS-CALL
+      {: more:n none:bool :} written more + empty none or
+   loop {: written:n empty:bool :}
+   out plan PLAN-OUT !
+   empty 0= if v s" )" +SQL out v +REL exit then
+   \ As where the whole group has no solution: the parts are not written.
+   held plan PLAN-UNJOINED !  counted plan PLAN-SUBPLANS !
+   written negate plan PLAN-READS +!  plan tables FILTERING-TABLES!
+   out s" false" +SQL ;
+
+\ Appends call's positive EXISTS, of group, as the AND of its parts where
+\ it splits, each a whole conjunct where conjunct says; whether it did.
+: SPLIT+ ( ^plan n n bool -- bool )
+   {: plan call:n group:n conjunct:bool :}
+   plan TREE group EXISTS-SPLITS? 0= if false exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan call group EXISTS-PARTS  work mark ARENA:CUT {: free:n :}
+   MATCH nullable
+      none OF false ENDOF
+      some OF {: parts:^ :} plan call conjunct parts free PARTS+ true ENDOF
+   ;MATCH ;
+
+\ Appends call's EXISTS as the file header says: of its parts where it
+\ splits, else whole.
+: EXISTS+ ( ^plan n -- )
+   {: plan call:n :}
+   plan TREE {: state :}
+   state call NODE-A@ {: group:n :}
+   plan PLAN-CONJUNCT @ {: c:n :}
+   c 0<> if state c WHOLE-EXISTS else 0 false then
+   {: whole:n empty:bool :}
+   \ A negated whole conjunct is kept apart: an anti join may rescan its
+   \ inner rows per row, unparameterized.
+   whole call = empty and {: anti:bool :}
+   whole call = anti 0= and {: conjunct:bool :}
+   anti 0= state call OP-EXISTS OP? and if
+      plan call group conjunct SPLIT+ if exit then
+   then
+   plan call conjunct JOINED-EXISTS? {: edge :}
+   conjunct dup if
+      drop plan group [: plan plan PLAN-SCOPE @ rot BOUND-IN NULLABLE:SOME? ;] READS-ANY?
+   then {: row:bool :}
+   plan call group conjunct anti row edge +EXISTS-CALL 2drop ;
 
 ;package

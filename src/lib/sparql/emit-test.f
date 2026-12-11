@@ -1401,6 +1401,74 @@ private
    flat s" LATERAL" STR:COUNT-SUB 0 T=
    flat s" CROSS JOIN f.a AS u WHERE t3.v1 = u.s AND " STR:COUNT-SUB 1 T= ;
 
+\ Two UNIONs sharing ?v6, which the row leaves unbound, a triple reading
+\ ?s and a path reading ?o.
+: PARTS-QUERY ( -- str )
+   s" SELECT ?s WHERE { ?s <urn:b> ?o FILTER(EXISTS { { ?v6 <urn:a> <urn:n:1768> } UNION { <urn:n:1486> <urn:a> ?v6 } { ?v6 <urn:b> ?v9 FILTER(?v9 = <urn:n:1>) } UNION { ?v6 <urn:b> ?v6 } ?v11 <urn:a> ?s . ?o <urn:a>/<urn:b>+ ?v12 } || ?s = <urn:n:4>) }" ;
+
+\ Query q compiles to SQL holding WHERE false and no EXISTS.
+: NO-PART ( ^scoped ^VEC:vector<u8> str -- )
+   {: store:^ sql:^ q:str :}
+   q store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" AS t1 WHERE false)" STR:COUNT-SUB 1 T=
+   text s" EXISTS" STR:COUNT-SUB 0 T= ;
+
+\ An EXISTS of parts sharing no variable the row leaves unbound is an EXISTS
+\ per part, the one reading no variable of the row first, also where the
+\ group starts with a FILTER; it is false where a part has no solution.
+: TEST-EXISTS-PARTS ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists parts" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   PARTS-QUERY store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" ((EXISTS (SELECT 1 FROM (SELECT t4.v2 AS v2 FROM " STR:COUNT-SUB 1 T=
+   text s" WHERE t6.v2 = t8.v2) AND EXISTS (" STR:COUNT-SUB 1 T=
+   text s"  AND EXISTS (" STR:COUNT-SUB 2 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { FILTER(?v9 = <urn:a>) ?v6 <urn:b> ?v9 . ?v11 <urn:a> ?s } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: first:str :}
+   first s" WHERE t2.v3 = f.id($1)) AND EXISTS (" STR:COUNT-SUB 1 T=
+   first s"  AND EXISTS (" STR:COUNT-SUB 1 T=
+   store sql
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { \"x\" <urn:b> ?y . ?o <urn:b> ?z } }"
+   NO-PART
+   store sql
+   s\" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { ?y <urn:b> ?z . ?o <urn:b> \"x\" } }"
+   NO-PART ;
+
+\ Query q compiles to SQL holding n EXISTS, none after an AND.
+: ONE-PART ( ^scoped ^VEC:vector<u8> str n -- )
+   {: store:^ sql:^ q:str n:n :}
+   q store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" EXISTS (" STR:COUNT-SUB n T=
+   text s"  AND EXISTS (" STR:COUNT-SUB 0 T= ;
+
+\ Parts sharing a variable the row leaves unbound, or binds maybe, are one
+\ EXISTS; so are a NOT EXISTS's, and parts that each read a variable bound
+\ outside, here or levels out.
+: TEST-EXISTS-ONE-PART ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" exists one part" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { ?o <urn:a> ?y . ?y <urn:b> ?z } }"
+   1 ONE-PART
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o OPTIONAL { ?o <urn:b> ?m } FILTER EXISTS { ?m <urn:a> ?x . ?y <urn:a> ?m } }"
+   1 ONE-PART
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER NOT EXISTS { ?x <urn:a> ?y . ?o <urn:b> ?z } }"
+   1 ONE-PART
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { ?s <urn:a> ?x . ?o <urn:b> ?y } }"
+   1 ONE-PART
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { ?o <urn:b> ?w FILTER(EXISTS { ?s <urn:a> ?x . ?w <urn:b> ?y } || ?w = <urn:c>) } }"
+   2 ONE-PART ;
+
 \ Query q compiles to SQL holding kept once: the text of a kept EXISTS, its
 \ union meeting the enclosing row in its arms or fenced.
 : KEPT-EXISTS ( ^scoped ^VEC:vector<u8> str str -- )
@@ -2007,6 +2075,8 @@ private
    store sql TEST-ONE-SCAN
    arena sql TEST-SHARED-ROWS
    arena sql TEST-EXISTS-LATERAL
+   arena sql TEST-EXISTS-PARTS
+   arena sql TEST-EXISTS-ONE-PART
    arena sql TEST-EXISTS-KEPT
    arena sql TEST-EXISTS-HAVING
    arena sql TEST-EXISTS-HAVING-HIDDEN
@@ -5710,6 +5780,16 @@ private
    STR:COUNT-SUB 1 T=
    c s" OFFSET 0) AS t18 CROSS JOIN LATERAL (SELECT t19.o AS v17 FROM t.f AS t19 WHERE t19.p = t.id($17) AND t1.s = t19.s AND t19.o IS NOT NULL OFFSET 0) AS t20 WHERE"
    STR:COUNT-SUB 1 T= ;
+
+\ A level of seven tables holds an EXISTS conjunct reading its row beside
+\ one reading none, which PostgreSQL runs apart and so is not counted.
+: TEST-EXISTS-PARTS-WINDOW ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" an EXISTS part reading no row takes no place in the window" T-LABEL
+   s" SELECT ?x WHERE { ?x <urn:p0> ?o0 . ?x <urn:p1> ?o1 . ?x <urn:p2> ?o2 . ?x <urn:p3> ?o3 . ?x <urn:p4> ?o4 . ?x <urn:p5> ?o5 . ?x <urn:p6> ?o6 FILTER EXISTS { ?y <urn:q> ?z . ?x <urn:r> ?w } }"
+   STAR-STORE al PAIR-SQL {: a:str :}
+   a s" ) AND EXISTS (SELECT 1 FROM t.f AS t9 WHERE t9.s = t1.s AND t9.p = t.id($9) AND t9.o IS NOT NULL))" STR:COUNT-SUB 1 T=
+   a s" OFFSET 0" STR:COUNT-SUB 1 T= ;
 
 \ `?x <urn:p0> ?o0`, then an OPTIONAL `?x <urn:pK> ?oK` for K from 1 to n.
 : OPTIONALS-QUERY ( n ^ALLOC:allocator -- str ) {: n:n al:^ :}
@@ -10503,7 +10583,7 @@ private
    [: TEST-LOOKUP-SEMI ;] ARENA:WITH [: TEST-LOOKUP-UNREAD ;] ARENA:WITH
    [: TEST-LOOKUP-FENCE ;] ARENA:WITH [: TEST-ROW-NINTH ;] ARENA:WITH
    [: TEST-TABLELESS-PAST ;] ARENA:WITH [: TEST-EXISTS-PAST ;] ARENA:WITH
-   [: TEST-STAR-FENCES ;] ARENA:WITH
+   [: TEST-STAR-FENCES ;] ARENA:WITH [: TEST-EXISTS-PARTS-WINDOW ;] ARENA:WITH
    [: TEST-OPTIONAL-FENCES ;] ARENA:WITH [: TEST-NESTED-FENCES ;] ARENA:WITH
    [: TEST-SUBQUERY-OPTIONAL ;] ARENA:WITH [: TEST-WHOLE-OPTIONAL ;] ARENA:WITH
    [: TEST-FENCE-ROW ;] ARENA:WITH [: TEST-FENCE-KEPT ;] ARENA:WITH
