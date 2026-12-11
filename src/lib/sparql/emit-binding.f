@@ -2162,18 +2162,19 @@ ENUM meet-case
    ms n VEC:RESIZE ;
 
 \ COALESCED-COPY of maybe bindings b and o, made once in the statement
-\ where neither operand's rel is in scratch texts.
-: COALESCED-PAIR ( ^plan ^binding ^binding -- ^binding )
+\ where neither operand's rel is in scratch texts, and that merge's number
+\ from 1; 0 for a copy made each time.
+: COALESCED-PAIR ( ^plan ^binding ^binding -- ^binding n )
    {: plan b:^ o:^ :}
    b BINDING-SQL @ STAYS? o BINDING-SQL @ STAYS? and 0= if
-      plan b o COALESCED-COPY exit
+      plan b o COALESCED-COPY 0 exit
    then
    plan PLAN-MERGES @ {: ms:^ :}
    b BINDING-VAR @ b BINDING-SQL @ b BINDING-SHAPE @
    o BINDING-SQL @ o BINDING-SHAPE @ MERGE-DIGEST {: h:n :}
    plan PLAN-MERGE-INDEX @ ms VEC:COUNT h
    [: ms swap 1- VEC:AT b o MERGE-OF? ;] FIND-ENTRY {: k:n :}
-   k 0<> if ms k 1- VEC:AT MERGED-BINDING @ exit then
+   k 0<> if ms k 1- VEC:AT MERGED-BINDING @ k exit then
    ms VEC:PUSH {: e:^ :}
    b BINDING-VAR @ e MERGED-VAR !
    b BINDING-SQL @ e MERGED-LEFT ! b BINDING-SHAPE @ e MERGED-LEFT-SHAPE !
@@ -2183,16 +2184,17 @@ ENUM meet-case
       [: ms swap ENTRY-DIGEST ;] INDEX-NEWEST
    then
    plan [: plan b o COALESCED-COPY e MERGED-BINDING ! ;] IN-STATEMENT
-   e MERGED-BINDING @ ;
+   e MERGED-BINDING @ ms VEC:COUNT ;
 
 \ b's variable's binding once o joins it: o where MERGE takes o, b where b
-\ stays, though MERGE may narrow its shape, else COALESCED-PAIR's if merges.
-: JOINED ( ^plan ^binding ^binding bool -- ^binding )
+\ stays, though MERGE may narrow its shape, else COALESCED-PAIR's if merges;
+\ and COALESCED-PAIR's number where it pairs, else 0.
+: JOINED ( ^plan ^binding ^binding bool -- ^binding n )
    {: plan b:^ o:^ merges:bool :}
    o BINDING-ALWAYS? if
-      b BINDING-ALWAYS? 0= o RANK b RANK > or if o else b then exit
+      b BINDING-ALWAYS? 0= o RANK b RANK > or if o else b then 0 exit
    then
-   b BINDING-ALWAYS? merges 0= or if b exit then
+   b BINDING-ALWAYS? merges 0= or if b 0 exit then
    plan b o COALESCED-PAIR ;
 
 \ Variable n's binding in a layer whose bs bind it first at k, not from end
@@ -2205,20 +2207,59 @@ ENUM meet-case
       some OF
          end k ?do
             bs i VEC:AT {: o:^ :}
-            o BINDING-VAR @ var = if plan swap o merges JOINED then
+            o BINDING-VAR @ var = if plan swap o merges JOINED drop then
          loop
       ENDOF
    ;MATCH ;
 
+\ Whether merge e of the plan, from 1, is still j; 0 is none. Cuts drop
+\ from the top, so all the merges under a standing one stand.
+: MERGE-STANDS? ( ^plan n nullable<binding> -- bool )
+   {: plan e:n j :}
+   e 0= if true exit then
+   plan PLAN-MERGES @ {: ms:^ :}
+   e ms VEC:COUNT > if false exit then
+   ms e 1- VEC:AT MERGED-BINDING @ NULLABLE:SOME j = ;
+
+\ Binder x's kept fold with or without merges and the merge it rests on;
+\ none where unasked or where a cut dropped that merge.
+: KEPT-FOLD ( ^plan ^binder bool -- nullable<binding> n )
+   {: plan x:^ merges:bool :}
+   merges 0= if x BINDER-CHOSEN @ 0 exit then
+   x BINDER-JOINED @ x BINDER-ENTRY @ {: j e:n :}
+   plan e j MERGE-STANDS? if j e else NULLABLE:NONE 0 then ;
+
+\ Keeps r as binder x's fold with or without merges, resting on merge e;
+\ e -1, a copy made each time, keeps none.
+: KEEP-FOLD ( ^binder ^binding n bool -- )
+   {: x:^ r:^ e:n merges:bool :}
+   merges 0= if r NULLABLE:SOME x BINDER-CHOSEN ! exit then
+   e 0< if NULLABLE:NONE else r NULLABLE:SOME then x BINDER-JOINED !
+   e 0 max >U32 x BINDER-ENTRY ! ;
+
+\ The merge r rests on, JOINED from b, resting on merge e, with o: e where
+\ r is b, 0 where o, n where JOINED paired them, -1 for a copy.
+: FOLD-ENTRY ( ^binding n ^binding ^binding n -- n )
+   {: b:^ e:n o:^ r:^ n:n :}
+   r b = if e exit then
+   r o = if 0 exit then
+   n 0= if -1 else n then ;
+
 \ Binder n's binding JOINED onto those of the visible binders under it,
-\ lowest first, as LAYER-BINDING joins a layer's onto its under's.
-: BINDER-BINDING ( ^plan ^substitution n bool -- ^binding )
+\ lowest first, as LAYER-BINDING joins a layer's onto its under's, kept on
+\ the binder; and the merge it rests on, as KEEP-FOLD takes it.
+: BINDER-BINDING ( ^plan ^substitution n bool -- ^binding n )
    {: plan s:^ t:n merges:bool :}
    s SUBSTITUTION-BINDERS @ t 1- VEC:AT {: x:^ :}
-   x BINDER-BELOW @ {: d:n :}
+   plan x merges KEPT-FOLD {: m k:n :}
+   m MATCH nullable none OF ENDOF some OF k exit ENDOF ;MATCH
+   x BINDER-BOUND @ {: o:^ :} x BINDER-BELOW @ {: d:n :}
    d s SUBSTITUTION-BASE @ > if
-      plan plan s d merges RECURSE x BINDER-BOUND @ merges JOINED
-   else x BINDER-BOUND @ then ;
+      plan s d merges RECURSE {: b:^ e:n :}
+      plan b o merges JOINED {: j:^ n:n :}
+      j b e o j n FOLD-ENTRY
+   else o 0 then {: r:^ re:n :}
+   x r re merges KEEP-FOLD  r re ;
 
 \ SCOPE-BINDING of variable n in the substitution, through its binders.
 : OUTER-BINDING ( ^plan n bool -- nullable<binding> )
@@ -2229,7 +2270,7 @@ ENUM meet-case
          s SUBSTITUTION-TOPS @ {: tops:^ :}
          var tops VEC:COUNT < if tops var VEC:AT @ else 0 then {: t:n :}
          t s SUBSTITUTION-BASE @ > if
-            plan s t merges BINDER-BINDING NULLABLE:SOME
+            plan s t merges BINDER-BINDING drop NULLABLE:SOME
          else NULLABLE:NONE then
       ENDOF
    ;MATCH ;
@@ -2301,6 +2342,8 @@ ENUM meet-case
             else
                xs VEC:PUSH {: x:^ :}
                o x BINDER-BOUND ! t >U32 x BINDER-BELOW !
+               NULLABLE:NONE x BINDER-JOINED !
+               NULLABLE:NONE x BINDER-CHOSEN ! 0 >U32 x BINDER-ENTRY !
                always x BINDER-ALWAYS !
                xs VEC:COUNT >U32 top !
             then

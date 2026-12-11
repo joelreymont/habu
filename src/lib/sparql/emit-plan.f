@@ -920,7 +920,10 @@ ENUM folding
 \ 0 for none; always where it or one below binds on every row.
 STRUCTURE binder DERIVE addr
    FIELD bound ^binding
+   FIELD joined nullable<binding>  \ BINDER-BINDING's with merges, once asked
+   FIELD chosen nullable<binding>  \ BINDER-BINDING's without, once asked
    FIELD below u32
+   FIELD entry u32  \ the merge from 1 joined is or came up from, 0 for none
    FIELD always bool
 ;STRUCTURE
 
