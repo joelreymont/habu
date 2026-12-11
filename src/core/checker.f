@@ -55,6 +55,14 @@
 \ place that reads as the variable until it is bound and as its own copy of the bound
 \ term after (PLACES-OPEN), so no bind makes two places one term. A pair of two places
 \ of one variable adds flows that wait, and become their copies' once it is bound.
+\ An own copy holds its origin's rows until a reader opens it (Q-OPEN), which opens an
+\ unopened origin first and copies the rows as they are then; they differ from the origin's
+\ only where a pair binds them. A copy's source is its nearest origin no pair but a waiting one
+\ met (Q-SOURCE). A pair of two unopened own copies (twins) whose sources a pair of the same
+\ role, kept role, unify kind and context has paired adds only its own flows and waits: that
+\ pair paired copies of the same rows and rejected any shape they meet. It is made, in the
+\ context it was met in, when either term opens; a reader that does not open a copy reads its
+\ origin's rows.
 \ FLOW-CLOSE applies, until nothing moves:
 \ F: to takes from's facts; where to KEEPS, they are judged by what to states.
 \ B: from's cap takes to's lacked facts and RUN; a term with a fact it lacks is rejected.
@@ -1449,6 +1457,7 @@ variable QEN
 TABLE-BASE QEA-P   TABLE-BASE QXDA-P   TABLE-BASE QXRA-P
 TABLE-BASE QXBA-P   TABLE-BASE QXFA-P   TABLE-BASE QXGA-P   TABLE-BASE QXKA-P
 TABLE-BASE QXCA-P   TABLE-BASE QXHA-P   TABLE-BASE QXOA-P
+TABLE-BASE QXTA-P   TABLE-BASE QXMA-P   TABLE-BASE QXPA-P
 TABLE-BASE QXOG-P   \ the OCC-GEN of the walk that found nothing under each quotation
 TABLE-BASE QXCPG-P   \ the TWALK-GEN of the E-COPY that last copied each quotation term
 TABLE-BASE QXCPO-P   \ the node offset that copy answered
@@ -1479,6 +1488,12 @@ variable QE-CAP
 \ QXOA: an own term's copy flow plus one, times 4, plus its polarity plus one, while its rows are
 \ its original's (Q-OPEN); that negated once opened; 0 for a term whose rows were always its own.
 : QXOA ( -- ^n ) QXOA-P @ ;
+\ QXTA: an own term's waiting pairs (TWINS-WAIT), QXMA: the made pairs whose got side's source
+\ (Q-SOURCE) is this term (MADE+); each the TWINS index of its newest entry plus one, 0 for none.
+: QXTA ( -- ^n ) QXTA-P @ ;
+: QXMA ( -- ^n ) QXMA-P @ ;
+\ QXPA: -1 once an own term is paired other than waiting (Q-PAIRED!), else 0.
+: QXPA ( -- ^n ) QXPA-P @ ;
 : QXOG ( -- ^n ) QXOG-P @ ;
 : QXCPG ( -- ^n ) QXCPG-P @ ;
 : QXCPO ( -- ^n ) QXCPO-P @ ;
@@ -1498,6 +1513,9 @@ variable QE-CAP
    QXCA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCA-P !
    QXHA-P @ QE-CAP @ 3 * cells nc 3 * cells ARENA-BYTES-GROW QXHA-P !
    QXOA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXOA-P !
+   QXTA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXTA-P !
+   QXMA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXMA-P !
+   QXPA-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXPA-P !
    QXOG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXOG-P !
    QXCPG-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCPG-P !
    QXCPO-P @ QE-CAP @ cells nc cells ARENA-BYTES-GROW QXCPO-P !
@@ -1581,10 +1599,14 @@ variable BIND-STAMP
 \ A tag 9 id for cell k of array c: 0 QXHA, 1 BODY-LATE, 2 PLACES, 3 TVL, 4 RVL, 5 QXGA,
 \ 6 an open's (OPEN-CELL).
 : CELL-TRAIL-ID ( n n -- n ) swap 7 * + 4 + ;
-\ Cell k of an open (Q-OPEN), five per quotation term: its rows, then its QXOA cell.
+\ Cell k of a quotation term's trailed cells, eight per term: its rows and QXOA (Q-OPEN), then
+\ QXTA, QXMA and QXPA.
 : OPEN-CELL ( n -- ^n ) {: k:n :}
-   k 5 / {: q:n :}   k 5 mod {: j:n :}
+   k 8 / {: q:n :}   k 8 mod {: j:n :}
    j 4 = IF q cells QXOA + EXIT THEN
+   j 5 = IF q cells QXTA + EXIT THEN
+   j 6 = IF q cells QXMA + EXIT THEN
+   j 7 = IF q cells QXPA + EXIT THEN
    q 32 * j cells + QEA + ;
 
 \ Quotation term q was run or handed on at a copy of its tail var id.
@@ -1866,10 +1888,11 @@ TABLE-BASE LTNT-P   variable LTNT-CAP   variable LTNT-N
    LTNT-P @ LTNT-CAP @ cells nc cells ARENA-BYTES-GROW LTNT-P !
    nc LTNT-CAP ! ;
 
-\ TRIAL-DEPTH counts open trials, HOLD-N open QUOT-PAIR comparisons.
+\ TRIAL-DEPTH counts open trials, HOLD-N open QUOT-PAIR comparisons; HOLD-BASE and HOLD-I-BASE
+\ the first frame and HOLD-I entry they see, above the opener's in a late make (TWINS-MAKE).
 variable TRIAL-DEPTH   0 TRIAL-DEPTH !
 SCRATCH{
-variable HOLD-N
+variable HOLD-N   variable HOLD-BASE   variable HOLD-I-BASE
 }SCRATCH
 \ Cost only: every compression store is trailed, but the unwind that ends a failed
 \ trial or rejected comparison undoes it, so compression waits until both close.
@@ -1957,6 +1980,7 @@ CTL-CHARGED CTL-ACTS invert and constant CTL-CARRIED
    0 QEN @ cells QXCA + !
    0 QEN @ 3 * cells QXHA + !  0 QEN @ 3 * 1 + cells QXHA + !  0 QEN @ 3 * 2 + cells QXHA + !
    0 QEN @ cells QXOA + !
+   0 QEN @ cells QXTA + !  0 QEN @ cells QXMA + !  0 QEN @ cells QXPA + !
    FRESH MK-VAR QEN @ cells QXBA + !
    QEN @ TAG-SHIFT lshift T-QUOT or  QEN @ 1 + QEN ! ;
 \ A scheme owns one quotation term. Bound scope variables use lexical depth,
@@ -6925,7 +6949,7 @@ TABLE-BASE HOLD-KF-P   variable HOLD-KF-CAP
    {: id:n :}
    id HOLD-KF-CAP @ < 0= IF -1 EXIT THEN
    id cells HOLD-KF + @ {: f:n :}
-   f 0 >=  f HOLD-N @ < and  0= IF -1 EXIT THEN
+   f HOLD-BASE @ >=  f HOLD-N @ < and  0= IF -1 EXIT THEN
    f id HF-K? IF f ELSE -1 THEN ;
 
 
@@ -6937,7 +6961,7 @@ TABLE-BASE HOLD-KF-P   variable HOLD-KF-CAP
    at cells HOLD-I + @ id = ;
 
 
-: HOLD-I? ( n -- bool ) 0 swap HOLD-I-FROM? ;
+: HOLD-I? ( n -- bool ) HOLD-I-BASE @ swap HOLD-I-FROM? ;
 
 
 : HOLD-PUT ( n bool -- )   \ hold id rigid in the top frame, else instantiable
@@ -7132,7 +7156,7 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
 \ pair binds as it comes and the post-drain check judges it.
 : HOLD-SECOND? ( n n -- bool )   \ bind b rather than a
    {: a:n b:n :}
-   HOLD-N @ 0= IF RES-FALSE EXIT THEN
+   HOLD-N @ HOLD-BASE @ = IF RES-FALSE EXIT THEN
    a ISROW b ISROW and 0= IF RES-FALSE EXIT THEN
    a PAY {: ia:n :}   b PAY {: ib:n :}
    ib HOLD-I? IF ia HOLD-I? 0= EXIT THEN
@@ -7198,7 +7222,7 @@ TABLE-BASE OWNQ-P     variable OWNQ-CAP   variable OWNQ-N
    HOLD-N @ 1 - {: f:n :}
    f HF-IS HF @ {: from:n :}
    -1 HOLD-N +!
-   f 0= IF from HOLD-I-N ! EXIT THEN
+   f HOLD-BASE @ = IF from HOLD-I-N ! EXIT THEN
    TRAIL-N @  f 0 HF @ ?do
       i cells TRAIL + @ {: e:n :}
       e 15 and 1 = IF
@@ -7832,7 +7856,7 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
 
 \ Cell k of q's open takes v, trailed.
 : OPEN-CELL! ( n n n -- ) {: v:n q:n j:n :}
-   q PAY 5 * j + {: k:n :}
+   q PAY 8 * j + {: k:n :}
    k OPEN-CELL @  k 6 CELL-TRAIL-ID  9 TRAIL-LINK  v k OPEN-CELL ! ;
 
 \ Own copies of the original's rows, one level, replace them when first read. Their flows take the
@@ -7853,8 +7877,6 @@ TABLE-BASE ORIG-MARK-P   variable ORIG-MARK-CAP   variable ORIG-MARK     \ the w
    din q 0 OPEN-CELL!  dout q 1 OPEN-CELL!  rin q 2 OPEN-CELL!  rout q 3 OPEN-CELL!  held negate q 4 OPEN-CELL!
    k0 BEGIN dup FLOW-N @ <  UOK @ and WHILE dup FLOW-APPLY 1 + REPEAT drop
    md FLOW-MD !  role FLOW-ROLE !  body CUR-BODY !  b FAILB !  e FAILE ! ;
-: Q-OPEN-INSTALL ( -- ) [: Q-OPEN ;] is Q-OPEN-XT ;
-Q-OPEN-INSTALL
 
 \ Flows from g to each quotation in type t with g's block.
 : RETURNS-FLOW* ( n n -- ) {: t:n g:n :}
@@ -7924,10 +7946,103 @@ Q-OPEN-INSTALL
    a b  role 0  tvar role KEPT-ROLE @ PAIR-HANDS?  PAIR-KIND  role HAND-OWNER  QUOT-FLOWS
    md0 FLOW-MD !  role0 FLOW-ROLE ! ;
 
+\ CUR-ROLE takes bits 0-2, 8 (ROLE-VAR) and 9 (ROLE-MEET); bits 3-7
+\ are the flags.
+: U-CTX ( -- n )
+   CUR-ROLE @
+   POINTEE? IF 8 or THEN  CUR-QUOT @ IF 16 or THEN
+   CUR-CALL @ IF 32 or THEN  CUR-ARG @ IF 64 or THEN
+   CUR-STRICT @ STRICT-ARG = IF 128 or THEN ;
+
+\ A call pairs its stack values of unknown type after its other cells, and MOVED-LATER layouts a move var
+\ does not take yet after those, so argument order does not change its answer. CELLS-LATER counts both.
+variable CELLS-LATER   variable MOVED-LATER
+
+\ A TWINS entry: a pair waiting until either term opens (got, want, next on each term's list,
+\ TWINS-CTX!), a made pair (want's source, role, next on QXMA, UNIFY-KIND, U-CTX, KEPT-ROLE) or
+\ a saved context.
+SCRATCH{
+TABLE-BASE TWINS-P   variable TWINS-CAP   variable TWINS-N
+}SCRATCH
+29 constant TWINS-WIDTH
+: TWINS-AT ( n -- ^n ) TWINS-WIDTH * cells TWINS-P @ + ;
+\ A new entry's index plus one.
+: TWINS-NEW ( -- n )
+   TWINS-P TWINS-CAP TWINS-N @ 1 + TWINS-WIDTH ARENA-ENTRIES-ENSURE
+   1 TWINS-N +!  TWINS-N @ ;
+: TWINS-CUT ( n -- ) TWINS-N @ min TWINS-N ! ;
+
+: Q-UNOPENED? ( n -- bool ) PAY cells QXOA + @ 0 > ;
+\ Whether own term q's rows are its origin's, as no pair but a waiting one met it.
+: Q-AS-ORIGIN? ( n -- bool ) PAY {: i:n :}  i cells QXOA + @ 0 <>  i cells QXPA + @ 0= and ;
+: Q-SOURCE ( n -- n ) Q-ORIGIN BEGIN dup Q-AS-ORIGIN? WHILE Q-ORIGIN REPEAT ;
+: Q-PAIRED! ( n -- ) dup Q-AS-ORIGIN? IF -1 swap 7 OPEN-CELL! ELSE drop THEN ;
+
+\ Whether made entry e pairs want source rw in role role, unify kind uk, context ctx and
+\ kept role kr.
+: MADE-AS? ( ^n n n n n n -- bool ) {: e:^ rw:n role:n uk:n ctx:n kr:n :}
+   e @ rw =  e cell+ @ role = and  e 3 cells + @ uk = and  e 4 cells + @ ctx = and
+   e 5 cells + @ kr = and ;
+: MADE? ( n n n -- bool ) {: g:n w:n role:n :}
+   w Q-SOURCE {: rw:n :}   UNIFY-KIND @ {: uk:n :}   U-CTX {: ctx:n :}   KEPT-ROLE @ {: kr:n :}
+   g Q-SOURCE PAY cells QXMA + @
+   BEGIN dup 0 <> WHILE
+      1 - TWINS-AT  dup rw role uk ctx kr MADE-AS? IF drop RES-TRUE EXIT THEN
+      2 cells + @
+   REPEAT drop RES-FALSE ;
+: MADE+ ( n n n -- ) {: g:n w:n role:n :}
+   g Q-SOURCE {: rg:n :}
+   TWINS-NEW {: i:n :}   i 1 - TWINS-AT {: e:^ :}
+   w Q-SOURCE e !  role e cell+ !  rg PAY cells QXMA + @  e 2 cells + !
+   UNIFY-KIND @ e 3 cells + !  U-CTX e 4 cells + !  KEPT-ROLE @ e 5 cells + !
+   i rg 6 OPEN-CELL! ;
+
+\ What a pair reads where it is met, beside its terms.
+: TWINS-CTX! ( ^n -- ) {: e:^ :}
+   CUR-STRICT @ e !  CUR-UPOS @ e cell+ !  CUR-CALL @ e 2 cells + !  CUR-QUOT @ e 3 cells + !
+   CUR-ARG @ e 4 cells + !  CUR-ROLE @ e 5 cells + !  CUR-LIT @ e 6 cells + !
+   CUR-HOLD1 @ e 7 cells + !  CUR-HOLD2 @ e 8 cells + !  KEPT-ROLE @ e 9 cells + !
+   UNIFY-KIND @ e 10 cells + !  RET-ROW @ e 11 cells + !  RET-FROM @ e 12 cells + !
+   RET-ROLE @ e 13 cells + !  RET-QUOT @ e 14 cells + !  CUR-BODY @ e 15 cells + !
+   FAILB @ e 16 cells + !  FAILE @ e 17 cells + !
+   MOVE-TRY @ e 18 cells + !  CALL-MARK @ e 19 cells + !  CALL-WANT @ e 20 cells + !
+   CALL-RET @ e 21 cells + !  FORALL-INPUT-ROOT @ e 22 cells + !  FORALL-INPUT-MARK @ e 23 cells + !
+   STEP-MARK @ e 24 cells + ! ;
+: TWINS-CTX@ ( ^n -- ) {: e:^ :}
+   e @ CUR-STRICT !  e cell+ @ CUR-UPOS !  e 2 cells + @ CUR-CALL !  e 3 cells + @ CUR-QUOT !
+   e 4 cells + @ CUR-ARG !  e 5 cells + @ CUR-ROLE !  e 6 cells + @ CUR-LIT !
+   e 7 cells + @ CUR-HOLD1 !  e 8 cells + @ CUR-HOLD2 !  e 9 cells + @ KEPT-ROLE !
+   e 10 cells + @ UNIFY-KIND !  e 11 cells + @ RET-ROW !  e 12 cells + @ RET-FROM !
+   e 13 cells + @ RET-ROLE !  e 14 cells + @ RET-QUOT !  e 15 cells + @ CUR-BODY !
+   e 16 cells + @ FAILB !  e 17 cells + @ FAILE !
+   e 18 cells + @ MOVE-TRY !  e 19 cells + @ CALL-MARK !  e 20 cells + @ CALL-WANT !
+   e 21 cells + @ CALL-RET !  e 22 cells + @ FORALL-INPUT-ROOT !  e 23 cells + @ FORALL-INPUT-MARK !
+   e 24 cells + @ STEP-MARK ! ;
+
+: TWINS-WAIT ( n n -- ) {: g:n w:n :}
+   TWINS-NEW {: i:n :}   i 1 - TWINS-AT {: e:^ :}
+   g e !  w e cell+ !  g PAY cells QXTA + @  e 2 cells + !  w PAY cells QXTA + @  e 3 cells + !
+   e 4 cells + TWINS-CTX!
+   i g 5 OPEN-CELL!  i w 5 OPEN-CELL! ;
+\ The entry after waiting pair i on term t's list, and the pair's other term.
+: TWINS-NEXT ( n n -- n ) {: i:n t:n :}
+   i 1 - TWINS-AT {: e:^ :}
+   e @ t = IF e 2 cells + @ ELSE e 3 cells + @ THEN ;
+: TWINS-PARTNER ( n n -- n ) {: i:n t:n :}
+   i 1 - TWINS-AT {: e:^ :}
+   e @ t = IF e cell+ @ ELSE e @ THEN ;
+: TWINS-ON? ( n n -- bool ) {: i:n t:n :}
+   t PAY cells QXTA + @
+   BEGIN dup 0 <> WHILE
+      dup i = IF drop RES-TRUE EXIT THEN
+      t TWINS-NEXT
+   REPEAT drop RES-FALSE ;
+
 \ UNIFY-GEN moves on entry and exit, as no stamp holds what a pair changes. A ROLE-VAR pair
-\ joins: what holds the value bounds it.
-: QUOT-PAIR-AS ( n n bool -- n n n n )
-   {: got:n want:n as-kept:bool :}
+\ joins: what holds the value bounds it. again: a waiting pair made (TWINS-MAKE), whose flows
+\ were added when it was met.
+: QUOT-PAIR-AS ( n n bool bool -- n n n n )
+   {: got:n want:n as-kept:bool again:bool :}
    PAIR-ROLE {: role:n tvar:bool :}   role ROLE-FLIP {: flip:n :}
    USP @ {: base:n :}   CUR-UPOS @ {: upos:n :}
    KEPT-ROLE @ {: kr0:n :}   FLOW-MD @ {: md0:n :}   FLOW-ROLE @ {: fr0:n :}
@@ -7957,7 +8072,7 @@ Q-OPEN-INSTALL
    kind QM-MAYBE and 0 <> IF
       UOK @ {: uok:bool :}
       got want PAIR  U-TRIAL  0 FACT-HIT !
-      got want RES-TRUE RECURSE {: th:n thas:n tmd:n tterm:n :}
+      got want RES-TRUE RES-FALSE RECURSE {: th:n thas:n tmd:n tterm:n :}
       \ Keeping want is judged on the flows it moves too, a hand charged to want among them:
       \ a fact any of them rejects is the trial's rejection.
       UOK @ 0=  FACT-HIT @ 0 <> and IF
@@ -7967,6 +8082,24 @@ Q-OPEN-INSTALL
    ELSE 0 0 0 0 THEN {: kh:n khas:n kmd:n kterm:n :}
    as-kept UOK @ and {: judged:bool :}
    role kr0 KEPT-MD {: md:n :}
+   \ Twins: neither side is copied for the pair (HOLD-PUSH) where both or neither is demanded.
+   role ROLE-D1 ROLE-D2 or and {: dem:n :}
+   again 0=  as-kept 0= and  UOK @ and  dem 0=  dem ROLE-D1 ROLE-D2 or = or  and
+   dup IF got Q-UNOPENED? and THEN  dup IF want Q-UNOPENED? and THEN IF
+      got want role MADE? IF
+         md FLOW-MD !  role FLOW-ROLE !
+         got want kind owner QUOT-FLOWS  role FLOW-ROLE !
+         base U-DRAIN-XT
+         UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and IF
+            md FLOW-MD !  role FLOW-ROLE !  got RETURNS-FLOW
+         THEN
+         md0 FLOW-MD !  fr0 FLOW-ROLE !
+         got want TWINS-WAIT
+         1 UNIFY-GEN +!
+         0 got Q>FACTS md 0 EXIT
+      THEN
+      got want role MADE+
+   THEN
    kind QK-KEPT QK?  kind QK-STORED QK? or IF role KEPT-ROLE ! THEN
    \ What stands at a kept want is judged by what its type states. What a keeper hands a
    \ quotation's input flows there and is not judged by it.
@@ -7975,6 +8108,7 @@ Q-OPEN-INSTALL
          want KEPT-CAP want CAP-RAISE
       THEN
    THEN
+   got Q-PAIRED!  want Q-PAIRED!
    got want role HOLD-PUSH {: g:n w:n :}
    g Q>DOUT RET-ROW !  w Q>DIN RET-FROM !  flip RET-ROLE !  -1 RET-QUOT !
    w PAIR-OWNER !  w Q>DIN g Q>DIN flip PAIR-QUOT
@@ -7982,11 +8116,11 @@ Q-OPEN-INSTALL
    w PAIR-OWNER !  w Q>RIN g Q>RIN flip PAIR-QUOT
    0 PAIR-OWNER !  g Q>ROUT w Q>ROUT role PAIR-QUOT
    md FLOW-MD !  role  kind QM-LEFT and 0 <> IF FLOW-LEFT or THEN  FLOW-ROLE !
-   g w kind owner QUOT-FLOWS  role FLOW-ROLE !
+   again 0= IF g w kind owner QUOT-FLOWS THEN  role FLOW-ROLE !
    g w BLOCK-PAIR   base U-DRAIN-XT
    rr0 RET-ROW !  rf0 RET-FROM !  rl0 RET-ROLE !  rq0 RET-QUOT !
    kr0 KEPT-ROLE !
-   UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and IF
+   UOK @  cpos and  kind QK-MEET QK?  kind QK-BACK QK? or 0= and  again 0= and IF
       md FLOW-MD !  role FLOW-ROLE !  g RETURNS-FLOW
    THEN
    UOK @ IF HOLD-ESCAPE? IF upos CUR-UPOS !  got want U-FAIL  -1 TAIL-HIT ! THEN THEN
@@ -8008,7 +8142,38 @@ Q-OPEN-INSTALL
    ELSE 0 THEN
    has  md  fterm ;
 
-: QUOT-PAIR ( n n -- ) RES-FALSE QUOT-PAIR-AS 2drop 2drop ;
+: QUOT-PAIR ( n n -- ) RES-FALSE RES-FALSE QUOT-PAIR-AS 2drop 2drop ;
+
+\ Makes waiting pair i as met, on a worklist base, hold frames and HOLD-I of its own and no later
+\ cells (LATER-FLUSH?), which sit on the met call's worklist; a failure is the opener's.
+: TWINS-MAKE ( n -- ) {: i:n :}
+   TWINS-NEW {: s:n :}   s 1 - TWINS-AT 4 cells + TWINS-CTX!
+   FLOW-MD @ {: md:n :}   FLOW-ROLE @ {: role:n :}   UOK @ {: uok:bool :}
+   USP @ {: sp:n :}   TWALK-D @ {: depth:n :}
+   HOLD-BASE @ {: hb:n :}   HOLD-I-BASE @ {: hib:n :}
+   CELLS-LATER @ {: cl:n :}   MOVED-LATER @ {: ml:n :}
+   i 1 - TWINS-AT {: e:^ :}   e @ {: g:n :}   e cell+ @ {: w:n :}
+   e 4 cells + TWINS-CTX@
+   HOLD-N @ HOLD-BASE !  HOLD-I-N @ HOLD-I-BASE !  1 USP +!
+   0 CELLS-LATER !  0 MOVED-LATER !
+   RES-TRUE UOK !
+   g w RES-FALSE RES-TRUE QUOT-PAIR-AS 2drop 2drop
+   UOK @ uok and UOK !  sp USP !  depth TWALK-D !  md FLOW-MD !  role FLOW-ROLE !
+   hb HOLD-BASE !  hib HOLD-I-BASE !  cl CELLS-LATER !  ml MOVED-LATER !
+   s 1 - TWINS-AT 4 cells + TWINS-CTX@ ;
+
+\ Opening q makes each pair still waiting on it. Its list comes off first, so a pair, which
+\ opens q within its own comparison, is made once.
+: TWINS-OPEN ( n -- ) {: q:n :}
+   q PAY cells QXTA + @ {: list:n :}
+   list 0= IF EXIT THEN
+   0 q 5 OPEN-CELL!
+   list BEGIN dup 0 <> WHILE
+      dup q TWINS-PARTNER  over swap TWINS-ON? IF dup TWINS-MAKE THEN
+      q TWINS-NEXT
+   REPEAT drop ;
+: Q-OPEN-INSTALL ( -- ) [: dup TWINS-OPEN Q-OPEN ;] is Q-OPEN-XT ;
+Q-OPEN-INSTALL
 
 
 \ Both sides are walked, as each walk raises NSCOPE on its variables; QUOT-HIT
@@ -8019,14 +8184,6 @@ Q-OPEN-INSTALL
    okb IF qa QUOT-HIT ! THEN
    oka okb and ;
 
-
-\ CUR-ROLE takes bits 0-2, 8 (ROLE-VAR) and 9 (ROLE-MEET); bits 3-7
-\ are the flags.
-: U-CTX ( -- n )
-   CUR-ROLE @
-   POINTEE? IF 8 or THEN  CUR-QUOT @ IF 16 or THEN
-   CUR-CALL @ IF 32 or THEN  CUR-ARG @ IF 64 or THEN
-   CUR-STRICT @ STRICT-ARG = IF 128 or THEN ;
 
 \ False stamps a with this pair.
 : PARAM-REPEAT? ( n n -- bool ) {: a:n b:n :}
@@ -8529,10 +8686,6 @@ PAIRS-FORWARD constant VAR-KEEP   PAIRS-FLIPPED constant VAR-FLIP   VAR-KEEP VAR
 : UPOS-REST ( n -- n ) dup UPOS-SPINE? IF 1 - THEN ;
 : UPOS-TYPE ( n -- n ) dup UPOS-SPINE? IF negate 2 - THEN ;
 
-\ A call pairs its stack values of unknown type after its other cells, and MOVED-LATER layouts a move var
-\ does not take yet after those, so argument order does not change its answer. CELLS-LATER counts both.
-variable CELLS-LATER   variable MOVED-LATER
-
 : UWL-COPY ( n n -- ) {: from:n to:n :}
    from UWL-AT {: src:^ :}   to UWL-AT {: dst:^ :}
    UWL-WIDTH 0 ?do  src i cells + @  dst i cells + !  loop ;
@@ -8725,7 +8878,7 @@ U-DRAIN-INSTALL
    0 UF-ACT !  0 UF-EXP !  0 UF-SET !  0 TAIL-HIT !  0 LIT-HIT !  0 CYCLE-HIT !
    \ A throw out of a comparison skips its pop and the load goes on, so each
    \ UNIFY starts with no comparison open and an empty HOLD-I.
-   0 HOLD-N !  0 HOLD-I-N !  0 KEPT-ROLE !  -1 UF-POSN !  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
+   0 HOLD-N !  0 HOLD-I-N !  0 HOLD-BASE !  0 HOLD-I-BASE !  0 KEPT-ROLE !  -1 UF-POSN !  0 REBIND-N !  0 REBIND-FLOW-N !  0 FAIL-SEEN-N !
    \ The call's frame, which CALL-AGAIN takes the unify back to.
    U-TRIAL  ROOT-PAIR  0 U-DRAIN  RES-TRUE ;U-TRIAL
    UOK @ 0= IF mark STEP-MARK @ FAIL-UNWIND ELSE 0 FAIL-MARK !  0 FAIL-SEEN-N ! THEN
@@ -8899,7 +9052,7 @@ TABLE-BASE ROWMAP-P   variable ROWMAP-CAP   \ a row name's slot (SIG-ROW-SLOT)
    0 PLACES-N !
    RIGID-RESET
    0 ATOMN ! 0 TERM-NAME-N ! 0 PARAMN ! 0 PARAM-SCR-N ! 0 PARG-N !
-   NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT
+   NMAP-RESET ROWMAP-RESET  0 MEMBERS-CUT  0 TWINS-CUT
    NEW-WALK ;
 variable VSIG
 SCRATCH{
@@ -24859,7 +25012,7 @@ variable SV-SGRIN   variable SV-SGROUT
 variable SV-SGWIN  variable SV-SGWOUT  variable SV-SGWRIN  variable SV-SGWROUT
 variable SV-THDEDGES  variable SV-THREDGES  variable SV-THSET
 variable SV-PIN   variable SV-PIN-FAIL   variable SV-PIN-FROM
-variable SV-MEMBERS
+variable SV-MEMBERS   variable SV-TWINS
 variable TSEEN  variable TSOK
 \ The closest failed row's effect, how far it got, and the last trial's reach.
 variable TCLOSE  variable TBEST  variable TREACH
@@ -24870,7 +25023,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    PIN-FAIL-FROM @ SV-PIN-FROM !
    SPN @ SV-SPN !  CATCH-PF-N @ SV-PFN !  FACTS @ SV-FACTS !
    QEN @ SV-QEN !  XEDGE-N @ SV-XEDGE-N !  PTRN @ SV-PTRN !  STLN @ SV-STLN !
-   MEMBERS-N @ SV-MEMBERS !
+   MEMBERS-N @ SV-MEMBERS !  TWINS-N @ SV-TWINS !
    OK @ SV-OK !  DCUR @ SV-DCUR !  RCUR @ SV-RCUR !  UNCK @ SV-UNCK !
    FAILSET @ SV-FSET !  DEXP @ SV-DEXP !  DEND @ SV-DEND !  DACT @ SV-DACT !  DPRE @ SV-DPRE !  RSBAD @ SV-RSBAD !
    RSR-EXP @ SV-RSR-EXP !  RSR-ACT @ SV-RSR-ACT !
@@ -24906,7 +25059,7 @@ variable TCLOSE  variable TBEST  variable TREACH
    SV-FV @ FV !
    SV-SPN @ SPN !  SV-PFN @ CATCH-PF-N !  SV-FACTS @ FACTS !
    SV-QEN @ QEN !  SV-XEDGE-N @ XEDGE-N !  SV-PTRN @ PTRN !  SV-STLN @ STLN !
-   SV-MEMBERS @ MEMBERS-CUT
+   SV-MEMBERS @ MEMBERS-CUT  SV-TWINS @ TWINS-CUT
    SV-OK @ OK !  SV-DCUR @ DCUR !  SV-RCUR @ RCUR !  SV-UNCK @ UNCK !
    SV-FSET @ FAILSET !  SV-DEXP @ DEXP !  SV-DEND @ DEND !  SV-DACT @ DACT !  SV-DPRE @ DPRE !  SV-RSBAD @ RSBAD !
    SV-RSR-EXP @ RSR-EXP !  SV-RSR-ACT @ RSR-ACT !

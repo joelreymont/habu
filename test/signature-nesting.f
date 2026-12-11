@@ -14,9 +14,12 @@
 \ quotation's or an unsigned definition's) prints its found row over the cells
 \ it would take, so it is a type fault too, while one over a row the signature
 \ declares is a missing value. The tokens after a rejection check in time
-\ linear in their count. A rejection ends the load, so each rejected text runs
-\ in a child; the deepest are stored rows (`defer`). A packet is read in this
-\ process. An effect split by line breaks and tabs loads, and an unknown type
+\ linear in their count, and a body over a quotation type that holds another
+\ twice at each of n levels in time linear in n; such a type joined with one
+\ apart only in an integer width checks. A rejection ends the load, so
+\ each rejected text runs in a child; the deepest are stored rows (`defer`). A
+\ packet is read in this process. An effect split by line breaks and tabs
+\ loads, and an unknown type
 \ ending a line is rejected by name. A family nested past the unify worklist's
 \ first capacity checks. A pointer is spelled ^T: `ptr` in a signature, a stored
 \ signature or a local's annotation is an unknown type, and a `^` a blank parts
@@ -141,6 +144,40 @@ HB-TARGET-WINDOWS? 0= [if] : STRAY-CLOCK ( -- n ) TIME:THREAD-CPU-NS ; [then]
    STRAY-CLOCK  SRC$ CHECK-QUIET-CANDIDATE! VERDICT-REJECTED T=
    STRAY-CLOCK swap - ;
 
+\ A body over a quotation type that holds another twice at each of k levels
+\ (SN-TW): two copies of one value joined, copies in an if's arms, and two
+\ values built apart, joined.
+: TWINS ( n -- ) {: k:n :}
+   SRC-RESET  s" SN-TWINS ( bool -- ) >r" S+
+   s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  dup SIGNATURE-NESTING:SN-TP drop" S+
+   s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  r> if dup else dup then 2drop" S+
+   s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N
+   s"  [: ;]" S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  SIGNATURE-NESTING:SN-TP drop" S+ ;
+
+\ STRAY-CLOCK nanoseconds for one quiet check of TWINS of k levels, which accepts (-1).
+: TWINS-NS ( n -- n )
+   TWINS
+   STRAY-CLOCK  SRC$ CHECK-QUIET-CANDIDATE! -1 T=
+   STRAY-CLOCK swap - ;
+
+\ x over k levels of SN-TW, copied, then y, apart from x only in an integer width, over k
+\ levels, and tail joining them.
+: WIDTH-TWINS ( str str n str -- ) {: x:str y:str k:n tail:str :}
+   SRC-RESET  s" SN-WIDTHS ( -- )" S+
+   x S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  s"  dup" S+
+   y S+  s"  SIGNATURE-NESTING:SN-TW" k S+N  tail S+ ;
+
+\ WIDTH-TWINS of x and y over 1 to 3 levels, with each of three tails, accepts.
+: WIDTH-TWINS-CHECK ( str str -- ) {: x:str y:str :}
+   4 1 ?do
+      x y i s"  SIGNATURE-NESTING:SN-TP swap SIGNATURE-NESTING:SN-TP drop" WIDTH-TWINS
+      SRC$ CHECK-QUIET-CANDIDATE! -1 T=
+      x y i s"  SIGNATURE-NESTING:SN-TP over SIGNATURE-NESTING:SN-TP 2drop" WIDTH-TWINS
+      SRC$ CHECK-QUIET-CANDIDATE! -1 T=
+      x y i s"  SIGNATURE-NESTING:SN-TP over SIGNATURE-NESTING:SN-TP SIGNATURE-NESTING:SN-TP drop" WIDTH-TWINS
+      SRC$ CHECK-QUIET-CANDIDATE! -1 T=
+   loop ;
+
 \ A 23-parameter family nested k deep in its last slot, a word whose input it
 \ is and a caller with the same input.
 : WIDE-NEST ( n -- ) {: k:n :}
@@ -239,6 +276,17 @@ TYPED-VARIABLE JSON-WAS bool   REJECTION:JSON@ JSON-WAS !   false REJECTION:JSON
 
 public
 
+\ TWINS's levels.
+: SN-TW ( a -- [ a a -- ] ) drop [: 2drop ;] ;
+: SN-TP ( a a -- a ) drop ;
+\ WIDTH-TWINS's quotations, in pairs apart only in an integer width.
+: SN-O8 ( -- [ -- u8 ] ) [: 1 ;] ;
+: SN-OC ( -- [ -- cell ] ) [: 1 ;] ;
+: SN-L8 ( -- [ u8 -- ] ) [: drop ;] ;
+: SN-LC ( -- [ cell -- ] ) [: drop ;] ;
+: SN-N8 ( -- [ [ -- u8 ] -- ] ) [: drop ;] ;
+: SN-NC ( -- [ [ -- cell ] -- ] ) [: drop ;] ;
+
 : RUN ( -- )
    T-RESET
    s" 33 nested binders check" T-LABEL
@@ -329,6 +377,18 @@ public
    \ cost is bounded, and up to 64 when it grows with the tokens before it.
    1000 STRAY-NS {: small:n :}   8000 STRAY-NS {: big:n :}
    big  small 24 *  < TTRUE
+   s" a body over a quotation type twice at each level checks in time linear in the levels" T-LABEL
+   \ Twice the levels takes about twice the time when each level's cost is
+   \ bounded, and 2^8 as long when each level doubles the work.
+   8 TWINS-NS {: few:n :}   16 TWINS-NS {: many:n :}
+   many  few 8 *  < TTRUE
+   s" a quotation type twice at each level joined with one apart only in an integer width checks" T-LABEL
+   s"  SIGNATURE-NESTING:SN-O8" s"  SIGNATURE-NESTING:SN-OC" WIDTH-TWINS-CHECK
+   s"  SIGNATURE-NESTING:SN-OC" s"  SIGNATURE-NESTING:SN-O8" WIDTH-TWINS-CHECK
+   s"  SIGNATURE-NESTING:SN-L8" s"  SIGNATURE-NESTING:SN-LC" WIDTH-TWINS-CHECK
+   s"  SIGNATURE-NESTING:SN-LC" s"  SIGNATURE-NESTING:SN-L8" WIDTH-TWINS-CHECK
+   s"  SIGNATURE-NESTING:SN-N8" s"  SIGNATURE-NESTING:SN-NC" WIDTH-TWINS-CHECK
+   s"  SIGNATURE-NESTING:SN-NC" s"  SIGNATURE-NESTING:SN-N8" WIDTH-TWINS-CHECK
    s" a quotation's wrong input over its open input is a type fault over the same values" T-LABEL
    SRC-RESET  s" SN-QS2 ( n -- ) [: 1 SN-CF ;] execute" S+
    S\" \"code\":\"E-MISMATCH\"" S\" \"token\":\"SN-CF\""
