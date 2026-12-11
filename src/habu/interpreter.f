@@ -29,6 +29,7 @@ require src/habu/wl.f
 require src/habu/xref.f
 require src/compiler/native/dict.f
 require src/compiler/native/publish.f
+require src/compiler/native/shadow.f
 require src/habu/t0.f
 require src/habu/escape.f
 require src/core/top-row.f
@@ -3437,11 +3438,14 @@ CAST: AS-AT-MARK ( n -- [ ^u8 -- ] )
 
 \ Code runs without its record, so the records from n up are cut; a live task
 \ may read them and an open overlay owns NDICT, so then they only lose names.
+\ The shadow forgets its routines for the cut records now: a record made later
+\ at a cut slot, such as an alias, files no routine that would trim them.
 : RECORDS-CUT ( n -- ) {: mark:n :}
    ndict@ mark > 0= if exit then
    REPLAY-SCOPE:LATCH CELL@ 0<> if mark RETIRE-ABOVE exit then
    mark RETIRE-IF-TASKS if exit then
    mark ndict!
+   NSHADOW:TRIM
    STAMP-SYNC
    POLICY-NDICT-CELL CELL@ mark > if mark POLICY-NDICT-CELL CELL! then ;
 
