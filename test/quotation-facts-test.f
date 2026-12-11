@@ -38,6 +38,17 @@
 \ right in its stack shapes and executes only values whose type the checker
 \ knows, so a rejection is about facts.
 \
+\ A nest is a body's op too, its words declared with the rest: `: QF-W ( a -- [
+\ a a -- ] ) drop [: 2drop ;] ;`, `: QF-RUN2 ( a a [ a a -- ] -- ) execute ;`
+\ and the width words QF-O<w>, QF-L<w> and QF-N<w>, which give `[ -- w ]`, `[ w
+\ -- ]` and `[ [ -- w ] -- ]`, w u8, u16 or cell. It applies QF-W 0 to 3 times
+\ to the top, then runs the result with two copies of the top through its own
+\ QF-W, by `execute` or QF-RUN2, or joins it with itself; or it pushes two
+\ twins, each nested 1 to 4 times, and joins them by QF-PICK2 or runs one with
+\ both through the other's QF-W. Twins are two fetches of one level or two width
+\ words of one family, so their types differ at most in facts or an integer's
+\ width.
+\
 \ THE MODEL. A quotation value is a literal or an opaque value of a type. An
 \ opaque value of `[ ins -- F ]` run with hands does F and requires each hand to
 \ fit its input; a literal run does what its body does with the hands it is
@@ -45,7 +56,8 @@
 \ type, it does no more than F and breaks no rule; an opaque value fits when its
 \ type does: no more facts, and each input type fits the other's. A fetch gives
 \ an opaque value of the cell's type, as any code may have stored there.
-\ QF-PICK2 gives either input, as its type says; runners and helpers run their
+\ QF-PICK2 gives either input, as its type says; QF-W gives its body's
+\ `[: 2drop ;]`, so a nest does nothing; runners and helpers run their
 \ bodies where they are called, and an apply runner requires its hand to fit its
 \ type's input, then runs the value with it. A record is the value it holds. A
 \ recursive helper runs the arm its count picks, and RECURSE runs its body again
@@ -101,6 +113,7 @@
 \ is named by the last line.
 \
 \ Run: bin/hb --load test/quotation-facts-test.f [-- --count N --seed S]
+\ `-- --property P` checks only property P, 0 for P1 to 5 for P6, in this image.
 \ `-- --dump DIR N SEED` writes N programs as DIR/qNNNNN.f, the model's answer
 \ in each first line, and runs no property.
 
@@ -113,6 +126,11 @@ require src/lib/fs.f
 require src/lib/fs-mutate.f
 require src/lib/test/assert.f
 require src/lib/property.f
+require src/lib/adt/result.f
+require src/lib/process.f
+require src/lib/process-argv.f
+require src/lib/process-env.f
+require src/lib/engine-candidate.f
 
 package QUOTATION-FACTS-TEST
 private
@@ -231,6 +249,7 @@ variable SHAPES-N
 21 constant K-RECUR    \ a: the helper
 22 constant K-BOX      \ a: values above the one put in a record
 23 constant K-UNBOX    \ a: values above the one taken out
+24 constant K-NEST     \ a: its tail (NT-); b: QF-W's count; c: the twins (TWINS-OF)
 
 4096 constant OPS-CAP
 240 constant OPS-BUDGET
@@ -653,6 +672,38 @@ defer GEN-BODY ( n n n n n n n -- n )
       lvl G-STORE-TWO
    endcase ;
 
+\ A nest's tail: two twins nested alike are joined by QF-PICK2 or run, one
+\ through the other's QF-W; a nest of the top is run through its own QF-W or
+\ joined with itself.
+0 constant NT-PICK        \ x y QF-PICK2 drop
+1 constant NT-BACK        \ x dup y QF-PICK2 swap QF-PICK2 drop
+2 constant NT-OVER        \ x dup y QF-PICK2 over QF-PICK2 2drop
+3 constant NT-RUN2        \ x y over QF-W QF-RUN2
+4 constant NT-EXEC        \ x y over QF-W execute
+5 constant NT-ONE-EXEC    \ v dup dup QF-W execute
+6 constant NT-ONE-RUN2    \ v dup dup QF-W QF-RUN2
+7 constant NT-ONE-PICK    \ v dup QF-PICK2 drop
+3 constant FETCHED        \ the twins' family when they are fetches
+
+\ The twins: family 0 to 2, a word giving `[ -- w ]`, `[ w -- ]` or `[ [ -- w ]
+\ -- ]` with x and y widths 0 to 2, or FETCHED with x and y cell types.
+: TWINS-OF ( n n n -- n ) {: fam:n x:n y:n :} fam  x 2 lshift or  y 10 lshift or ;
+: TWIN-FAM ( n -- n ) 3 and ;
+: TWIN-X ( n -- n ) 2 rshift 255 and ;
+: TWIN-Y ( n -- n ) 10 rshift 255 and ;
+
+\ Nests the top, or two twins it pushes, in QF-W, then runs or joins them.
+: G-NEST ( n -- ) {: lvl:n :}
+   GS-DEPTH 0 >  2 PROP:RND% 0<> and if
+      K-NEST  3 PROP:RND% NT-ONE-EXEC +  4 PROP:RND%  OP+  GS-POP drop exit
+   then
+   4 PROP:RND% {: fam:n :}
+   fam FETCHED = if
+      3 PROP:RND% {: l:n :}  l DRAW-TYPE l DRAW-TYPE
+   else 3 PROP:RND% 3 PROP:RND% then {: x:n y:n :}
+   K-NEST  5 PROP:RND%  4 PROP:RND% 1+  OP+ FLIP+
+   fam x y TWINS-OF OPS-N @ 1- OP-C ! ;
+
 : G-STORE-OR-PUSH ( n n -- ) {: k:n lvl:n :}
    k 2 = 0 GS-PICK CELL-SHAPE? 0= and if lvl G-PUSH exit then
    k lvl G-ON-STACK ;
@@ -660,7 +711,8 @@ defer GEN-BODY ( n n n n n n n -- n )
 : GEN-OP ( n -- ) {: lvl:n :}
    GS-DEPTH 5 >= if lvl CONSUME-TOP exit then
    lvl IF-OK? if 3 PROP:RND% 0= if lvl G-IF exit then then
-   19 PROP:RND% {: k:n :}
+   20 PROP:RND% {: k:n :}
+   k 19 = if lvl G-NEST exit then
    k 17 = if lvl G-KEEP-JOIN exit then
    k 0= if lvl G-PUSH exit then
    k 1 = if G-FETCH exit then
@@ -995,6 +1047,9 @@ variable COPY-AT                  \ the copy being written, 0 the deepest
 3 TYPED-BUFFER EX-USED bool
 variable FACTS-USED
 TYPED-VARIABLE PICK-USED bool
+TYPED-VARIABLE W-USED bool
+TYPED-VARIABLE RUN2-USED bool
+variable WIDTHS-USED              \ bit 3 * family + width
 
 \ The type of level lvl that every value of its shape fits: an input does no
 \ facts, and the value and an input's input may do `renders parses`.
@@ -1006,8 +1061,21 @@ TYPED-VARIABLE PICK-USED bool
 : USE-RUNNER ( n -- ) {: t:n :}
    true t RUNNER-USED !  t TY-LEVEL 0 > if t TY-IN TY-FACTS USE-FACTS then ;
 
+: USE-TWIN ( n n -- ) {: fam:n x:n :}
+   fam FETCHED = if true x CELL-USED ! exit then
+   1 fam 3 * x + lshift WIDTHS-USED @ or WIDTHS-USED ! ;
+
+: MARK-NEST ( n -- ) {: op:n :}
+   op OP-A @ op OP-C @ {: tail:n c:n :}
+   op OP-B @ 0 >  tail NT-ONE-PICK <> or if true W-USED ! then
+   tail NT-RUN2 =  tail NT-ONE-RUN2 = or if true RUN2-USED ! then
+   tail NT-RUN2 <  tail NT-ONE-PICK = or if true PICK-USED ! then
+   tail NT-ONE-EXEC >= if exit then
+   c TWIN-FAM c TWIN-X USE-TWIN  c TWIN-FAM c TWIN-Y USE-TWIN ;
+
 : MARK-OP ( n -- ) {: op:n :}
    op OP-KIND @ {: k:n :}
+   k K-NEST = if op MARK-NEST exit then
    k K-RW = if RENDERS USE-FACTS then
    k K-RP = if PARSES USE-FACTS then
    k K-PICK = k K-PAIR = or if true PICK-USED ! then
@@ -1024,7 +1092,7 @@ TYPED-VARIABLE PICK-USED bool
 : MARK-USES ( -- )
    256 0 ?do false i CELL-USED !  false i RUNNER-USED !  false i APPLY-USED ! loop
    3 0 ?do false i EX-USED ! loop
-   0 FACTS-USED !  false PICK-USED !
+   0 FACTS-USED !  false PICK-USED !  false W-USED !  false RUN2-USED !  0 WIDTHS-USED !
    OPS-N @ DRAWN-OPS @ ?do i MARK-OP loop ;
 
 : FACT-LIT+ ( n -- ) {: f:n :}
@@ -1052,6 +1120,20 @@ TYPED-VARIABLE PICK-USED bool
 : EX-DECL+ ( n -- ) {: s:n :}
    s" : " T+ s EX-NAME+ s"  " T+ s EX-BODY+ SEP+ ;
 
+: WIDTH+ ( n -- ) {: w:n :}
+   w 0= if s" u8" else w 1 = if s" u16" else s" cell" then then T+ ;
+
+: TWIN-NAME+ ( n n -- ) {: fam:n w:n :}
+   s" QF-" T+  s" OLN" STR:DATA fam + c@ TC+
+   w 0= if s" 8" else w 1 = if s" 16" else s" C" then then T+ ;
+
+: TWIN-DECL+ ( n n -- ) {: fam:n w:n :}
+   s" : " T+ fam w TWIN-NAME+ s"  ( -- [ " T+
+   fam 0= if s" -- " T+ w WIDTH+ then
+   fam 1 = if w WIDTH+ s"  --" T+ then
+   fam 2 = if s" [ -- " T+ w WIDTH+ s"  ] --" T+ then
+   s"  ] ) " T+  fam 0= if s" [: 1 ;] ;" else s" [: drop ;] ;" then T+ SEP+ ;
+
 : ANY-BOX? ( -- bool )
    HELPERS-N @ 0 ?do i H-BOX @ 0<> if true unloop exit then loop  false ;
 
@@ -1060,6 +1142,9 @@ TYPED-VARIABLE PICK-USED bool
    FACTS-USED @ RENDERS and 0<> if s" defer QF-RW ( -- renders )" T+ SEP+ then
    FACTS-USED @ PARSES and 0<> if s" defer QF-RP ( -- parses )" T+ SEP+ then
    PICK-USED @ if s" : QF-PICK2 ( a a -- a ) drop ;" T+ SEP+ then
+   W-USED @ if s" : QF-W ( a -- [ a a -- ] ) drop [: 2drop ;] ;" T+ SEP+ then
+   RUN2-USED @ if s" : QF-RUN2 ( a a [ a a -- ] -- ) execute ;" T+ SEP+ then
+   9 0 ?do WIDTHS-USED @ 1 i lshift and 0<> if i 3 / i 3 mod TWIN-DECL+ then loop
    ANY-BOX? if s" STRUCTURE qfbox<a> FIELD v a ;STRUCTURE" T+ SEP+ then
    RUN-FORM @ BY-HELPER = if s" : QF-ID ;" T+ SEP+ then
    256 0 ?do i CELL-USED @ if i CELL-DECL+ then loop
@@ -1166,6 +1251,36 @@ defer BODY+ ( n -- )
       s" 0= if " T+ h end END-ARM+ s" else " T+ h arm REC-ARM+
    then s" then " T+ ;
 
+: WS+ ( n -- ) 0 ?do s" QF-W " T+ loop ;
+
+\ A twin, x or y of c, nested k times.
+: TWIN+ ( n n n -- ) {: fam:n x:n k:n :}
+   fam FETCHED = if x CELL-NAME+ s"  @ " T+ else fam x TWIN-NAME+ s"  " T+ then
+   k WS+ ;
+
+\ The variant pushes y first.
+: NEST+ ( n -- ) {: op:n :}
+   op OP-A @ op OP-B @ op OP-C @ {: tail:n k:n c:n :}
+   tail NT-ONE-EXEC >= if
+      k WS+
+      tail NT-ONE-EXEC = if s" dup dup QF-W " T+ 0 EXEC+ then
+      tail NT-ONE-RUN2 = if s" dup dup QF-W QF-RUN2 " T+ then
+      tail NT-ONE-PICK = if s" dup QF-PICK2 drop " T+ then
+      exit
+   then
+   tail NT-BACK =  tail NT-OVER = or {: kept:bool :}
+   op FLIPPED? if
+      c TWIN-FAM c TWIN-Y k TWIN+  c TWIN-FAM c TWIN-X k TWIN+
+      kept if s" dup rot " else s" swap " then T+
+   else
+      c TWIN-FAM c TWIN-X k TWIN+  kept if s" dup " T+ then  c TWIN-FAM c TWIN-Y k TWIN+
+   then
+   tail NT-PICK = if s" QF-PICK2 drop " T+ then
+   tail NT-BACK = if s" QF-PICK2 swap QF-PICK2 drop " T+ then
+   tail NT-OVER = if s" QF-PICK2 over QF-PICK2 2drop " T+ then
+   tail NT-RUN2 = if s" over QF-W QF-RUN2 " T+ then
+   tail NT-EXEC = if s" over QF-W " T+ 0 EXEC+ then ;
+
 : OP-TEXT+ ( n -- ) {: op:n :}
    op OP-A @ {: a:n :}
    op OP-KIND @ case
@@ -1192,6 +1307,7 @@ defer BODY+ ( n -- )
       K-RECUR of a RECUR+ endof
       K-BOX of a BOX+ endof
       K-UNBOX of a s" QFBOX:UNMAKE " UNDER-OF+ endof
+      K-NEST of op NEST+ endof
       s" drop " T+
    endcase ;
 
@@ -1244,12 +1360,20 @@ RENDER-INSTALL
    HELPERS-N @ 0 ?do i H-FLIP @ if true unloop exit then loop
    false ;
 
-: ANY-EXEC? ( -- bool )
-   OPS-N @ 0 ?do i OP-KIND @ K-EXEC = if true unloop exit then loop  false ;
+\ Whether op runs a nest's QF-W with `execute`.
+: NEST-EXEC? ( n -- bool ) {: op:n :}
+   op OP-KIND @ K-NEST = 0= if false exit then
+   op OP-A @ NT-EXEC =  op OP-A @ NT-ONE-EXEC = or ;
 
-\ Whether every value the program executes has a cell's shape.
+: ANY-EXEC? ( -- bool )
+   OPS-N @ 0 ?do
+      i OP-KIND @ K-EXEC =  i NEST-EXEC? or if true unloop exit then
+   loop  false ;
+
+\ Whether every value the program executes has a cell's shape; QF-W's never does.
 : EXECS-TYPED? ( -- bool )
    OPS-N @ 0 ?do
+      i NEST-EXEC? if false unloop exit then
       i OP-KIND @ K-EXEC =  i OP-A @ CELL-SHAPE? 0= and if false unloop exit then
    loop true ;
 
@@ -1439,6 +1563,7 @@ defer RUN-BODY ( n -- )
       K-UNDER of a M-UNDER endof
       K-ZERO of REC-COUNT @ 0= if a else b then RUN-BODY endof
       K-RECUR of a M-RECUR endof
+      K-NEST of a NT-ONE-EXEC >= if MPOP 2drop then endof
    endcase ;
 
 : RUN-BODY-NOW ( n -- )
@@ -1766,12 +1891,11 @@ false constant BOTH-WAYS \ true with dot habu-judge-an-own-241d2213
       some OF ENDOF
    ;MATCH ;
 
-\ Each definition keeps its dictionary record though the engine undoes its text: about 8000 programs
-\ fill one image, which stops the run with E-DICTIONARY-FULL.
 1500 constant CASES
 variable COUNT-ARG
 variable SEED-ARG
 variable DUMP-AT
+variable PROPERTY-AT              \ the property this run checks, -1 for all
 TYPED-VARIABLE SOUND-RUN PROP:config
 TYPED-VARIABLE ORDER-RUN PROP:config
 TYPED-VARIABLE FORM-RUN PROP:config
@@ -1780,12 +1904,13 @@ TYPED-VARIABLE UNROLL-RUN PROP:config
 TYPED-VARIABLE STORES-RUN PROP:config
 
 : READ-ARGS ( -- )
-   CASES COUNT-ARG !  PROP:DEFAULT-SEED SEED-ARG !  -1 DUMP-AT !
+   CASES COUNT-ARG !  PROP:DEFAULT-SEED SEED-ARG !  -1 DUMP-AT !  -1 PROPERTY-AT !
    SCRIPT-ARGC 0 ?do
       i SCRIPT-ARGV$ {: a:str :}
       a s" --count" STR:= if i 1+ ARG-N COUNT-ARG ! then
       a s" --seed" STR:= if i 1+ ARG-N SEED-ARG ! then
       a s" --dump" STR:= if i DUMP-AT ! then
+      a s" --property" STR:= if i 1+ ARG-N PROPERTY-AT ! then
    loop ;
 
 : CONFIGURE ( -- )
@@ -1810,23 +1935,47 @@ TYPED-VARIABLE STORES-RUN PROP:config
    s" , return " type  PAIR-RETURN PAIR-COUNT @ FMT:.INT
    s" , call " type  PAIR-CALL PAIR-COUNT @ FMT:.INT  cr ;
 
-: PROPERTIES ( -- )
+: PROPERTY ( n -- ) {: p:n :}
    T-RESET  CONFIGURE  false REC-FIRST !
    PAIRS 0 ?do 0 i PAIR-COUNT ! loop  0 PROGRAMS !
-   s" quotation facts: an accepted program is safe" T-LABEL
-   SOUND-RUN [: SOUND? ;] PROP:CHECK TTRUE
-   s" quotation facts: reordered programs get one answer" T-LABEL
-   ORDER-RUN [: ONE-ANSWER? ;] PROP:CHECK TTRUE
-   s" quotation facts: a run gets one answer whatever reaches it" T-LABEL
-   FORM-RUN [: RUNS-AGREE? ;] PROP:CHECK TTRUE
-   s" quotation facts: an unsigned helper's call and its body get one answer" T-LABEL
-   INLINE-RUN [: INLINE-AGREES? ;] PROP:CHECK TTRUE
-   s" quotation facts: RECURSE is accepted only where a call of a copy is" T-LABEL
-   true REC-FIRST !
-   UNROLL-RUN [: UNROLLED-AGREES? ;] PROP:CHECK TTRUE
-   s" quotation facts: a store through a member is accepted only where its type allows it" T-LABEL
-   STORES-RUN [: STORES-JUDGED? ;] PROP:CHECK TTRUE
-   T-LABEL-CLEAR  PAIRS.  T-REPORT ;
+   p case
+      0 of s" quotation facts: an accepted program is safe" T-LABEL
+         SOUND-RUN [: SOUND? ;] PROP:CHECK TTRUE endof
+      1 of s" quotation facts: reordered programs get one answer" T-LABEL
+         ORDER-RUN [: ONE-ANSWER? ;] PROP:CHECK TTRUE endof
+      2 of s" quotation facts: a run gets one answer whatever reaches it" T-LABEL
+         FORM-RUN [: RUNS-AGREE? ;] PROP:CHECK TTRUE endof
+      3 of s" quotation facts: an unsigned helper's call and its body get one answer" T-LABEL
+         INLINE-RUN [: INLINE-AGREES? ;] PROP:CHECK TTRUE endof
+      4 of s" quotation facts: RECURSE is accepted only where a call of a copy is" T-LABEL
+         true REC-FIRST !
+         UNROLL-RUN [: UNROLLED-AGREES? ;] PROP:CHECK TTRUE endof
+      s" quotation facts: a store through a member is accepted only where its type allows it" T-LABEL
+      STORES-RUN [: STORES-JUDGED? ;] PROP:CHECK TTRUE
+   endcase
+   T-LABEL-CLEAR  PROGRAMS @ 0 > if PAIRS. then  T-REPORT ;
+
+\ Each property runs in a child hb of its own: a checked program's definitions keep their
+\ dictionary records though the engine undoes their text, and the six properties' programs
+\ hold more records than one image has (E-DICTIONARY-FULL).
+6 constant PROPERTIES-N
+
+: PROPERTY-PASSES? ( n -- bool ) {: p:n :}
+   PROC-ARGV-ENV-RESET
+   s" --load" PROC-ARGV+  s" test/quotation-facts-test.f" PROC-ARGV+  s" --" PROC-ARGV+
+   s" --property" PROC-ARGV+  p FMT:INT$ PROC-ARGV+
+   s" --count" PROC-ARGV+  COUNT-ARG @ FMT:INT$ PROC-ARGV+
+   s" --seed" PROC-ARGV+  SEED-ARG @ FMT:INT$ PROC-ARGV+
+   PROC-ENV-INHERIT-MISSING
+   ENGINE-CANDIDATE:PATH$ -1 >FD -1 >FD -1 >FD PROC-RUN-ARGV-ENV-IO-RC MATCH result
+      ok OF drop true ENDOF
+      err OF drop false ENDOF
+   ;MATCH ;
+
+: PROPERTIES ( -- )
+   T-RESET  s" quotation facts: a property's child passes" T-LABEL
+   PROPERTIES-N 0 ?do i PROPERTY-PASSES? TTRUE loop
+   T-LABEL-CLEAR  T-REPORT ;
 
 public
 
@@ -1834,8 +1983,10 @@ public
 \ take the package's name.
 : MAIN ( -- )
    false LINES !  READ-ARGS
-   DUMP-AT @ 0< if PROPERTIES exit then
-   DUMP-AT @ 1+ SCRIPT-ARGV$  DUMP-AT @ 2 + ARG-N  DUMP-AT @ 3 + ARG-N DUMP ;
+   DUMP-AT @ 0< 0= if
+      DUMP-AT @ 1+ SCRIPT-ARGV$  DUMP-AT @ 2 + ARG-N  DUMP-AT @ 3 + ARG-N DUMP exit
+   then
+   PROPERTY-AT @ 0< if PROPERTIES else PROPERTY-AT @ PROPERTY then ;
 
 ;package
 
