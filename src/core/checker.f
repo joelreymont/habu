@@ -28488,7 +28488,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
          1 FLOW-NEXT
       REPEAT drop EXIT
    THEN
-   SGOUT @ b ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ b ROW-HOLDS-BLOCK? or THEN
+   SGOUT @ b ROW-HOLDS-BLOCK?
    IF r 4 cells + @ w CAP-RAISE THEN ;
 
 : FLOW-PIN! ( n -- ) {: k:n :}
@@ -28518,7 +28518,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    j OUT-LINK-AT @ Q>BLOCK T-RES {: bo:n :}
    bo ISVAR 0= IF bo a <> EXIT THEN
    bo OWNB-IS? IF RES-TRUE EXIT THEN
-   SGOUT @ bo ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ bo ROW-HOLDS-BLOCK? or THEN ;
+   SGOUT @ bo ROW-HOLDS-BLOCK? ;
 \ Whether link's call returns a hand of block a, given that the signature returns b, link's
 \ block: as its caller does an output out-linked to b, or always where the call has none.
 : LINK-RET? ( n n n -- bool ) {: link:n b:n a:n :}
@@ -28536,7 +28536,7 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    k FLOW-TO Q>BLOCK T-RES {: b:n :}   y Q>BLOCK T-RES {: a:n :}
    b ISVAR 0=  a b = or IF EXIT THEN
    b PAY NSCOPE-OF {: ns:n :}
-   SGOUT @ b ROW-HOLDS-BLOCK?  SGHASR @ IF SGROUT @ b ROW-HOLDS-BLOCK? or THEN
+   SGOUT @ b ROW-HOLDS-BLOCK?
    dup IF drop link b a LINK-RET? THEN {: ret:bool :}
    ns 0=  ret 0=  and IF EXIT THEN
    a ISVAR 0= IF
@@ -28575,7 +28575,9 @@ TABLE-BASE OWNB-P     variable OWNB-CAP   variable OWNB-N   \ (id, term) pairs, 
    THEN
    fresh  k 0 >= and IF k FLOW-PIN! THEN ;
 
-\ The definition's end settles each RECURSE instance's links and closes the flows.
+\ The definition's end settles each RECURSE instance's links and closes the flows. Links need
+\ a sound signature, whose return clause holds no cell (RCLAUSE-NEUTRAL?), so only its data
+\ outputs return a block.
 : RECUR-SETTLE ( -- )
    SELF-LINK-N @ 0=  OK @ 0=  or IF EXIT THEN
    LINK-BLOCKS  OK @ 0= IF EXIT THEN
