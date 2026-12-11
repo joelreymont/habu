@@ -879,7 +879,7 @@ STRUCTURE extension DERIVE addr
          f over filters swap VEC:AT ! 1+
       then
    loop filters swap VEC:RESIZE
-   plan r filters NULLABLE:SOME false +EARLY-FILTERS
+   plan r filters NULLABLE:SOME +EARLY-FILTERS
    plan r ext CLOSE-LATERAL
    plan it r 0 +STAND drop  ext STAND-MADE ;
 
@@ -926,7 +926,7 @@ STRUCTURE extension DERIVE addr
    then
    volatile builds or rereads or if
       filters VEC:COUNT {: pending:n :}
-      pending 0<> if plan r filters NULLABLE:SOME false +EARLY-FILTERS then
+      pending 0<> if plan r filters NULLABLE:SOME +EARLY-FILTERS then
       builds if
          ext SETTLED? 0= r RELATION-WHERE @ CLAUSE-EMPTY? 0= or
          filters VEC:COUNT pending <> or

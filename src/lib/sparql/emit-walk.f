@@ -1596,7 +1596,6 @@ STRUCTURE term-list DERIVE addr
    \ NODE? reads the substitution the seed is not in yet.
    plan items at to w REST-SEED
    plan PLAN-GRAPH @ {: around:str :}
-   items at VEC:AT ITEM-GRAPH @ plan PLAN-GRAPH !
    plan NEXT-ALIAS w WALK-NAME !
    plan SQL-AL NEW-CTES w WALK-CTES !
    \ r's FROM holds the texts after the regions around the walk end.
@@ -1605,6 +1604,10 @@ STRUCTURE term-list DERIVE addr
    plan plan r SEED-TABLE r RELATION-BINDINGS @ r held RETABLED {: next:^ :}
    plan r SEED-LAYER {: l:^ :} plan PLAN-OUTER @ {: outer :}
    plan l NULLABLE:SOME PUSH-OUTER {: binders:n base:n :}
+   \ A FILTER of the seed alone tests each distinct seed, read as its
+   \ substitution, before its walk.
+   plan r plan GROUP-FILTERS +EARLY-FILTERS
+   items at VEC:AT ITEM-GRAPH @ plan PLAN-GRAPH !
    plan w STEPS  plan w PAIRS-CTE  plan w r SEEDS
    plan w WRITE-STEPS  plan w WALK-CTE
    plan w ANSWER {: t:^ cols:^ :}
@@ -1628,13 +1631,13 @@ STRUCTURE term-list DERIVE addr
    \ A meet records r's columns in r's WHERE, which outlasts held.
    w WALK-REST @ if
       plan ROW-FREE? 0= if plan EXISTS-ONLY? if
-         \ A FILTER that calls EXISTS waits, to test JOIN-EACH's rows singly.
-         plan r plan GROUP-FILTERS true +EARLY-FILTERS  plan it r DROP-BEFORE
+         \ A FILTER waits: one reading another of r's variables keeps it.
+         plan it r DROP-BEFORE
          plan items w r EACH-SEED? if
             plan items at to w r held JOIN-EACH exit
          then
       then then
-      plan r plan GROUP-FILTERS false +EARLY-FILTERS
+      plan r plan GROUP-FILTERS +EARLY-FILTERS
       plan it r DROP-BEFORE plan items at to w REST-SEED
    else plan r held KEEP-COLUMNS then
    \ The group's FILTERs compile in its graph, the walk in its item's.
