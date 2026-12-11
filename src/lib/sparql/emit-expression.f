@@ -117,7 +117,9 @@
 \ its shape's `holds` where that settles them, NULL where it is unbound;
 \ DATATYPE of literals of several datatypes, none a string's, is built
 \ from its term's `datatype`. `=`, `!=`, IN and NOT IN of a term and IRIs
-\ are JSONB's own: an IRI equals a term only where it is that term.
+\ are JSONB's own: an IRI equals a term only where it is that term;
+\ `=` and `!=` of native IRIs of shapes that hold no one term, and
+\ sameTerm of any such shapes, are answered while compiling.
 \
 \ A use of a variable bound to several columns, at most one set in a row,
 \ is split at its outermost kind test, DATATYPE, LANG, text test,
@@ -1169,12 +1171,63 @@ defer +IS-BOUND ( ^plan ^binding -- )
    else out eq +REL then plan s" )" SQL+
    plan m2 m3 DROP-FORMS plan m0 m1 DROP-FORMS ;
 
+\ Whether `=`, `!=` or sameTerm e compares native operands of shapes x
+\ and y that hold no one term, IRIs alone but for sameTerm.
+: DISJOINT? ( ^plan n n n -- bool )
+   {: plan e:n x:n y:n :}
+   x 0< y 0< or if false exit then
+   plan TREE e OP-SAMETERM OP? 0= if
+      plan x IRIS? 0= if false exit then
+      plan y IRIS? 0= if false exit then
+   then
+   plan x s" " y s" " KINDS-COMPATIBLE? 0= ;
+
+\ Appends the bound tests of x and y, ANDed, leaving out an always bound
+\ one; one of them may be unbound.
+: +BOUND-TESTS ( ^plan ^binding ^binding -- )
+   {: plan x:^ y:^ :}
+   x BINDING-ALWAYS? if plan y +BINDING-BOUND exit then
+   y BINDING-ALWAYS? if plan x +BINDING-BOUND exit then
+   plan s" (" SQL+ plan x +BINDING-BOUND plan s"  AND " SQL+
+   plan y +BINDING-BOUND plan s" )" SQL+ ;
+
+\ Appends `=`, `!=` or sameTerm e of operands a and b of form f, of
+\ shapes x and y, where DISJOINT? holds; whether it did. In a condition
+\ `=` and sameTerm are false and `!=` the operands' bound test; elsewhere
+\ NULL where an operand is unbound, else false, true for `!=`.
+: +DISJOINT-EQUAL ( ^plan n n n ^form n n -- bool )
+   {: plan e:n a:n b:n f:^ x:n y:n :}
+   plan e x y DISJOINT? 0= if false exit then
+   plan TREE e OP-NE OP? {: negated:bool :}
+   plan e CONDITION? {: held:bool :}
+   negated 0= held and if plan s" false" SQL+ true exit then
+   plan a f 0 ARG-FORM WORK-VALUE {: va:^ m0:n m1:n :}
+   plan b f 1 ARG-FORM WORK-VALUE {: vb:^ m2:n m3:n :}
+   va BINDING-ALWAYS? vb BINDING-ALWAYS? and if
+      plan negated BOOL>SQL SQL+
+   else held if plan va vb +BOUND-TESTS else
+      plan s" (CASE WHEN " SQL+ plan va vb +BOUND-TESTS plan s"  THEN " SQL+
+      plan negated BOOL>SQL SQL+ plan s"  END)" SQL+
+   then then
+   plan m2 m3 DROP-FORMS plan m0 m1 DROP-FORMS true ;
+
+\ +DISJOINT-EQUAL of comparison e of form f; whether it appended. Most
+\ pairs it meets are not both native, so their shapes are tested first.
+: DISJOINT-PAIR+ ( ^plan n ^form -- bool )
+   {: plan e:n f:^ :}
+   f 0 ARG-FORM FORM-SHAPE@ dup 0< if drop false exit then
+   f 1 ARG-FORM FORM-SHAPE@ dup 0< if 2drop false exit then
+   {: x:n y:n :} plan TREE {: state :}
+   plan e state e NODE-A@ state e NODE-B@ f x y +DISJOINT-EQUAL ;
+
 \ Appends sameTerm of IRIs of one root, or of an IRI binding and an IRI;
 \ whether it did.
 : +SAME-TERM ( ^plan n ^form -- bool )
    {: plan call:n f:^ :} plan TREE {: state :}
    state call OP-SAMETERM OP? 0= if false exit then
    state call 0 ARGUMENT@ state call 1 ARGUMENT@ {: a:n b:n :}
+   plan call a b f f 0 ARG-FORM FORM-SHAPE@ f 1 ARG-FORM FORM-SHAPE@
+   +DISJOINT-EQUAL if true exit then
    plan call f SAME-IRIS? if
       plan call a f 0 ARG-FORM b f 1 ARG-FORM SAME-IRIS+ true exit
    then plan call a b false +IRI-EQUAL ;
@@ -1411,14 +1464,19 @@ defer +IS-BOUND ( ^plan ^binding -- )
    {: plan node:n f:^ :} plan TREE {: state :}
    plan node f +DATATYPE-EQUAL if exit then
    plan node f PAIR-CLASS {: c:n :}
-   c IRIS >= state node OP-EQ OP? and if
-      plan node state node NODE-A@ f 0 ARG-FORM
-      state node NODE-B@ f 1 ARG-FORM SAME-IRIS+ exit
+   \ IRIs of disjoint shapes are of one root's class or of none.
+   c IRIS >= if
+      plan node f DISJOINT-PAIR+ if exit then
+      state node OP-EQ OP? if
+         plan node state node NODE-A@ f 0 ARG-FORM
+         state node NODE-B@ f 1 ARG-FORM SAME-IRIS+ exit
+      then
    then
    c 0<> if
       state node OP-NE OP? if s" <>" else s" =" then {: op:str :}
       plan node f c op false NATIVE-PAIR+ exit
    then
+   plan node f DISJOINT-PAIR+ if exit then
    plan node KEYED-UNEQUAL+ if exit then
    plan node state node NODE-A@ state node NODE-B@
    state node OP-NE OP? +IRI-EQUAL if exit then

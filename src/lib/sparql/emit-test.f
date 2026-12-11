@@ -8086,6 +8086,36 @@ private
    s" SELECT ?s WHERE { ?s <urn:line> ?a . ?s <urn:p> ?b FILTER(?a < ?b) }"
    CHOICE-STORE al PAIR-SQL s" sparql.relation(" STR:COUNT-SUB 1 T= ;
 
+\ Subjects: t.b's and t.r's, t.r's in shape id2, whose IRIs shape id holds
+\ none of.
+: DISJOINT-STORE ( -- str )
+   s\" {\"bytes\": 1048576, \"shapes\": {\"id\": {\"in\": \"t.id\", \"out\": \"t.term\", \"holds\": \"uri\"}, \"id2\": {\"in\": \"t.id2\", \"out\": \"t.term2\", \"holds\": \"uri\"}, \"num\": {\"in\": \"t.num\", \"out\": \"t.num_term\", \"holds\": [\"http://www.w3.org/2001/XMLSchema#integer\"], \"type\": \"numeric\"}}, \"sources\": [{\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:b\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}, {\"from\": \"t.b\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id\", \"unique\": true, \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:v\"}}, \"o\": {\"col\": \"n\", \"shape\": \"num\", \"notnull\": true}}, {\"from\": \"t.r\", \"graph\": null, \"s\": {\"col\": \"s\", \"shape\": \"id2\", \"notnull\": true}, \"p\": {\"term\": {\"type\": \"uri\", \"value\": \"urn:r\"}}, \"o\": {\"col\": \"o\", \"shape\": \"id\", \"notnull\": true}}]}" ;
+
+\ The query's statement on DISJOINT-STORE holds want once and calls no
+\ sparql function to compare.
+: DECIDES-DISJOINT ( str str str ^ALLOC:allocator -- )
+   {: label:str q:str want:str al:^ :}
+   label T-LABEL
+   q DISJOINT-STORE al PAIR-SQL {: got:str :}
+   got want STR:COUNT-SUB 1 T=
+   got s" sparql.equal(" STR:COUNT-SUB 0 T=
+   got s" sparql.sameterm(" STR:COUNT-SUB 0 T= ;
+
+: TEST-DISJOINT-IRIS ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR {: al:^ :}
+   s" = of IRI columns of disjoint shapes is false"
+   s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?m <urn:v> ?v FILTER(?m != ?o) FILTER EXISTS { ?z <urn:r> ?x FILTER(?z = ?m) } } || ?o = <urn:n:1>) }"
+   s" FROM t.r AS t3 WHERE false)" al DECIDES-DISJOINT
+   s" sameTerm of columns of disjoint shapes is false"
+   s" SELECT ?s ?o WHERE { VALUES ?s { <urn:n:1> <urn:n:2> } ?s <urn:b> ?o FILTER(EXISTS { ?m <urn:v> ?v FILTER(?m != ?o) FILTER EXISTS { ?z <urn:r> ?x FILTER(sameTerm(?z, ?m)) } } || ?o = <urn:n:1>) }"
+   s" FROM t.r AS t3 WHERE false)" al DECIDES-DISJOINT
+   s" != of disjoint shapes in a condition is the operands' bound test"
+   s" SELECT ?m WHERE { ?m <urn:v> ?v OPTIONAL { ?z <urn:r> ?x } FILTER(?z != ?m) }"
+   s" WHERE (t1.s IS NOT NULL))" al DECIDES-DISJOINT
+   s" = of disjoint shapes elsewhere is NULL where an operand is unbound"
+   s" SELECT ?e WHERE { ?m <urn:v> ?v OPTIONAL { ?z <urn:r> ?x } BIND(?z = ?m AS ?e) }"
+   s" (CASE WHEN (t1.s IS NOT NULL) THEN false END)" al DECIDES-DISJOINT ;
+
 : +CELL ( ^VEC:vector<n> n -- ) swap VEC:PUSH ! ;
 
 \ Appends nodes 0 to k-1, each its packed cell, a and b.
@@ -10344,6 +10374,7 @@ private
    [: TEST-COLS-NOTNULL ;] ARENA:WITH [: TEST-NODE-COLS ;] ARENA:WITH
    [: TEST-CARRIED ;] ARENA:WITH [: TEST-CARRIED-CONSTANT ;] ARENA:WITH
    [: TEST-IRI-COMPARE ;] ARENA:WITH [: TEST-IRI-COLUMNS ;] ARENA:WITH
+   [: TEST-DISJOINT-IRIS ;] ARENA:WITH
    [: TEST-DIGEST ;] ARENA:WITH [: TEST-UNION-DIGEST ;] ARENA:WITH
    [: TEST-BOUND-DIGEST ;] ARENA:WITH [: TEST-DIGEST-HEAVY ;] ARENA:WITH
    [: TEST-UNION-HEAVY ;] ARENA:WITH
