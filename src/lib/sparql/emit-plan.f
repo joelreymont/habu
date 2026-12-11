@@ -585,7 +585,8 @@ STRUCTURE walk DERIVE addr
    FIELD seed n
    FIELD far n
    FIELD inverse bool
-   FIELD rest bool
+   FIELD rest bool  \ the seed is an end the solutions so far bind
+   FIELD each bool  \ it starts from each rest seed alone, its WITH its own
    FIELD op n
    FIELD operand n
    FIELD name str

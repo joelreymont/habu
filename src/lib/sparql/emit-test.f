@@ -1811,9 +1811,10 @@ private
    s" SELECT ?s WHERE { ?s <urn:a> ?o0 MINUS { ?o0 <urn:a> ?m . ?m <urn:a>+ ?o1 FILTER (?o1 != <urn:n:1>) } }"
    store sql HEAVY-COMPILE drop TTRUE
    sql VEC:BYTES {: text:str :}
-   text s" NOT EXISTS (WITH RECURSIVE t3r AS (" STR:COUNT-SUB 1 T=
+   text s" NOT EXISTS (SELECT 1 FROM (SELECT t4.v2 AS v2, t7.v3 AS v3 FROM (SELECT DISTINCT t2.v2 AS v2 FROM " STR:COUNT-SUB 1 T=
    text s" u.s = t1.v1" STR:COUNT-SUB 0 T=
-   text s"  AS t2 WHERE t2.v1 = t1.v1),t3s AS " STR:COUNT-SUB 1 T=
+   text s"  AS t2 WHERE t2.v1 = t1.v1" STR:COUNT-SUB 1 T=
+   text s" ) AS t4 CROSS JOIN LATERAL (WITH RECURSIVE t3w AS (" STR:COUNT-SUB 1 T=
    text s" OFFSET 0) AS t2 WHERE" STR:COUNT-SUB 0 T= ;
 
 \ From a given value such a path answers that value, which no node need be.
@@ -4297,16 +4298,41 @@ private
    src al PAIR-SQL
    s" SELECT $2||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($3,t.term(t10.v0),$4,t.term(t10.v1)))::text AS b FROM (SELECT t2.v0 AS v0, t2.v1 AS v1 FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE t1.s IS NOT NULL AND t1.o IS NOT NULL OFFSET 0) AS t2 WHERE EXISTS (WITH RECURSIVE t6r AS (SELECT t5.v3 AS v3, t5.v4 AS v4 FROM (WITH t4 AS MATERIALIZED (SELECT t3.o AS v3, sparql.struuid() AS v4 FROM t.facts AS t3 WHERE num_nulls(t2.*)>=0 AND t3.s IS NOT NULL AND t3.o IS NOT NULL) SELECT * FROM t4) AS t5),t6s AS (SELECT DISTINCT t6r.v3 AS k FROM t6r),t6w AS (SELECT s.k AS k,p.b AS e FROM t6s AS s JOIN (SELECT t7.s AS a,t7.o AS b FROM t.facts AS t7 WHERE t7.s IS NOT NULL AND t7.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t6w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t7.s AS a,t7.o AS b FROM t.facts AS t7 WHERE t7.s IS NOT NULL AND t7.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT 1 FROM t6r AS t8 CROSS JOIN (SELECT k AS v3,e AS v5 FROM t6w) AS t9 WHERE t8.v3 = t9.v3 AND (t9.v5 = t2.v1) AND (NOT sparql.equal(t8.v4,$1)))) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
-   s" a rest walk whose rest meets an outer binding writes its WITH in the EXISTS" T-LABEL
+   s" a rest walk in an EXISTS starts from each distinct seed of a rest that meets the outer row" T-LABEL
    s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z . ?o <urn:p:2> ?z } }"
    src al PAIR-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t8.v0),$3,t.term(t8.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (WITH RECURSIVE t3r AS (SELECT t2.o AS v4 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL),t3s AS (SELECT DISTINCT t3r.v4 AS k FROM t3r),t3w AS (SELECT s.k AS k,p.b AS e FROM t3s AS s JOIN (SELECT t4.o AS a,t4.s AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t4.o AS a,t4.s AS b FROM t.facts AS t4 WHERE t4.s IS NOT NULL AND t4.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT 1 FROM t3r AS t5 CROSS JOIN (SELECT k AS v4,e AS v3 FROM t3w) AS t6 CROSS JOIN t.facts AS t7 WHERE t5.v4 = t6.v4 AND t6.v3 = t7.o AND t7.s IS NOT NULL) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t8 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t10.v0),$3,t.term(t10.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t4.v4 AS v4, t7.v3 AS v3 FROM (SELECT DISTINCT t2.o AS v4 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL) AS t4 CROSS JOIN LATERAL (WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t6.s AS b FROM t.facts AS t6 WHERE t6.o = t4.v4 AND t6.s IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t5.o AS a,t5.s AS b FROM t.facts AS t5 WHERE t5.s IS NOT NULL AND t5.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v3 FROM t3w) AS t7 OFFSET 0) AS t8 CROSS JOIN t.facts AS t9 WHERE t8.v3 = t9.o AND t9.s IS NOT NULL) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$=
-   s" a rest walk whose rest holds a triple after it meeting an outer binding writes its WITH in the EXISTS" T-LABEL
-   s" SELECT * WHERE { ?s <urn:seed> ?o OPTIONAL { ?s <urn:p:2> ?q } FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z . ?n <urn:p:3> ?q FILTER(BOUND(?z)) } }"
+   s" where another column of the rest is read after the walk, its WITH in the EXISTS holds the rest" T-LABEL
+   s" SELECT * WHERE { ?s <urn:seed> ?o OPTIONAL { ?s <urn:p:2> ?q } FILTER EXISTS { ?m <urn:p:2> ?n . ?n <urn:p:1>+ ?z . ?n <urn:p:3> ?q FILTER(?z != ?m) } }"
    src al PAIR-SQL
-   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.term(t9.v1),$4,t.term(t9.v2)))::text AS b FROM (SELECT t2.s AS v0, t2.o AS v1, t1.o AS v2 FROM t.facts AS t2 LEFT JOIN t.facts AS t1 ON t2.s = t1.s AND t1.o IS NOT NULL WHERE EXISTS (WITH RECURSIVE t5r AS (SELECT t3.o AS v4 FROM t.facts AS t3 CROSS JOIN t.facts AS t4 WHERE (t1.o IS NULL OR t4.o = t1.o) AND t3.o = t4.s AND t3.s IS NOT NULL AND t4.o IS NOT NULL),t5s AS (SELECT DISTINCT t5r.v4 AS k FROM t5r),t5w AS (SELECT s.k AS k,p.b AS e FROM t5s AS s JOIN (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t5w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT 1 FROM t5r AS t7 CROSS JOIN (SELECT k AS v4,e AS v5 FROM t5w) AS t8 WHERE t7.v4 = t8.v4 AND (t8.v5 IS NOT NULL)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(56+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT jsonb_strip_nulls(jsonb_build_object($2,t.term(t9.v0),$3,t.term(t9.v1),$4,t.term(t9.v2)))::text AS b FROM (SELECT t2.s AS v0, t2.o AS v1, t1.o AS v2 FROM t.facts AS t2 LEFT JOIN t.facts AS t1 ON t2.s = t1.s AND t1.o IS NOT NULL WHERE EXISTS (WITH RECURSIVE t5r AS (SELECT t3.s AS v3, t3.o AS v4 FROM t.facts AS t3 CROSS JOIN t.facts AS t4 WHERE (t1.o IS NULL OR t4.o = t1.o) AND t3.o = t4.s AND t3.s IS NOT NULL AND t4.o IS NOT NULL),t5s AS (SELECT DISTINCT t5r.v4 AS k FROM t5r),t5w AS (SELECT s.k AS k,p.b AS e FROM t5s AS s JOIN (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p ON p.a = s.k UNION SELECT w.k,p.b FROM t5w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t6.s AS a,t6.o AS b FROM t.facts AS t6 WHERE t6.s IS NOT NULL AND t6.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT 1 FROM t5r AS t7 CROSS JOIN (SELECT k AS v4,e AS v5 FROM t5w) AS t8 WHERE t7.v4 = t8.v4 AND (t8.v5 <> t7.v3)) AND t2.s IS NOT NULL AND t2.o IS NOT NULL) AS t9 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
+   T$=
+   s" an EXISTS that reads the seed and the outer row tests the walked rows, not the rest's" T-LABEL
+   s" SELECT * WHERE { ?s <urn:seed> ?o FILTER EXISTS { ?o <urn:p:2> ?n . ?n <urn:p:1>+ ?z FILTER(?z != ?o) FILTER EXISTS { ?n <urn:p:3> ?o } } }"
+   src al PAIR-SQL
+   s" SELECT $1||coalesce(string_agg(r.b,','),'')||']}}' FROM (SELECT q.*,sparql.within(52+sum(octet_length(q.b)+1) OVER (ROWS UNBOUNDED PRECEDING),1048576) AS n FROM (SELECT (jsonb_build_object($2,t.term(t10.v0),$3,t.term(t10.v1)))::text AS b FROM (SELECT t1.s AS v0, t1.o AS v1 FROM t.facts AS t1 WHERE EXISTS (SELECT 1 FROM (SELECT t4.v2 AS v2, t7.v3 AS v3 FROM (SELECT DISTINCT t2.o AS v2 FROM t.facts AS t2 WHERE t2.s = t1.o AND t2.o IS NOT NULL) AS t4 CROSS JOIN LATERAL (WITH RECURSIVE t3w AS (SELECT p.b AS e FROM (SELECT t6.o AS b FROM t.facts AS t6 WHERE t6.s = t4.v2 AND t6.o IS NOT NULL) AS p UNION SELECT p.b FROM t3w AS w CROSS JOIN LATERAL (SELECT * FROM (SELECT t5.s AS a,t5.o AS b FROM t.facts AS t5 WHERE t5.s IS NOT NULL AND t5.o IS NOT NULL) AS p WHERE p.a = w.e OFFSET 0) AS p) SELECT e AS v3 FROM t3w) AS t7 OFFSET 0) AS t8 WHERE (t8.v3 <> t1.o) AND EXISTS (SELECT 1 FROM t.facts AS t9 WHERE t9.s = t8.v2 AND t9.o = t1.o)) AND t1.s IS NOT NULL AND t1.o IS NOT NULL) AS t10 OFFSET 0) AS q) AS r WHERE r.n IS NOT NULL"
    T$= ;
+
+\ Over the review's sources, where urn:a is a union and urn:e's object has two
+\ forms, a walk JOIN-EACH takes or leaves.
+: TEST-WALK-EACH ( ^ARENA:arena -- ) {: arena:^ :}
+   arena ARENA:ALLOCATOR 0 [type] u8 VEC:NEW {: sql:^ :}
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   s" a walk from each seed is fenced" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?o FILTER NOT EXISTS { VALUES ?m { <urn:n:4> <urn:n:3> } ?o <urn:a> ?x . ?m <urn:a>+ ?z . ?o <urn:b> ?z } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: fenced:str :}
+   fenced s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 1 T=
+   fenced s" FROM t6w) AS t10 OFFSET 0) AS t11 CROSS JOIN" STR:COUNT-SUB 1 T=
+   s" a sub-SELECT's own variable of an outer name seeds no walk per row" T-LABEL
+   s" SELECT * WHERE { ?s <urn:a> ?o . BIND(EXISTS { { SELECT ?m WHERE { ?o <urn:b> ?m } } ?m <urn:b>* ?z FILTER(?m != <urn:n:5>) FILTER(?z = ?o) } AS ?t) }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 0 T=
+   s" a seed of two forms walks no step per seed" T-LABEL
+   s" SELECT * WHERE { ?s <urn:b> ?o FILTER EXISTS { ?o <urn:a> ?y . ?y <urn:e> ?m . ?m ^<urn:e>+ ?z FILTER(?z != ?o) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s" CROSS JOIN LATERAL (WITH RECURSIVE" STR:COUNT-SUB 0 T= ;
 
 \ Whether sql holds alias tN followed by no digit.
 : NAMES-ALIAS? ( str n ^ALLOC:allocator -- bool )
@@ -10789,7 +10815,8 @@ private
    [: TEST-SCOPE-FOLLOWS ;] ARENA:WITH
    [: TEST-SCOPE-FOLLOWS-UNION ;] ARENA:WITH
    [: TEST-ONE-KEYS-IN ;] ARENA:WITH
-   [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
+   [: TEST-WRITTEN ;] ARENA:WITH [: TEST-WALK-EACH ;] ARENA:WITH
+   [: TEST-WALK-SUBSTITUTED ;] ARENA:WITH
    [: TEST-ONE-STEP ;] ARENA:WITH
    [: TEST-EXISTS-FENCE ;] ARENA:WITH
    [: TEST-REST-MET ;] ARENA:WITH

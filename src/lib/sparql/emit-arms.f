@@ -61,6 +61,7 @@ require src/lib/sparql/store.f
 require src/lib/sparql/parse.f
 require src/lib/sparql/syntax.f
 require src/lib/sparql/expression.f
+require src/lib/sparql/validate.f
 require src/lib/vector.f
 require src/lib/sort.f
 require src/lib/sparql/iri.f
@@ -316,20 +317,23 @@ private
 : EARLY? ( ^plan ^relation ^u8 n -- bool )
    {: plan r:^ names:^ f:n :} plan r RELATION-BINDINGS @ names f EARLY-OVER? ;
 
-\ Applies to r's WHERE each of the filters EARLY? holds for; keeps the
-\ others. Decides all first, so a nested EXISTS compiles without this
-\ level's names in the work arena.
-: +EARLY-FILTERS ( ^plan ^relation nullable<VEC:vector<n>> -- )
-   {: plan r:^ list :}
+\ Applies to r's WHERE each filter EARLY? holds for, with plain only one calling
+\ no EXISTS. Decides first, so a nested EXISTS compiles with the names freed.
+: +EARLY-FILTERS ( ^plan ^relation nullable<VEC:vector<n>> bool -- )
+   {: plan r:^ list plain:bool :}
    list MATCH nullable none OF exit ENDOF some OF ENDOF ;MATCH {: filters:^ :}
    filters VEC:COUNT {: pending:n :}
    pending 0= if exit then
+   plan TREE {: state :}
    plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
    plan WORK-AL pending [type] bool VEC:NEW {: early:^ :}
    work ARENA:MARK {: inner:n :}
    plan SCOPE-NAMES {: names:^ :}
    pending 0 ?do
-      plan r names filters i VEC:AT @ EARLY? early i VEC:AT !
+      filters i VEC:AT @ {: f:n :}
+      plan r names f EARLY?
+      plain if false state state f NODE-A@ [: EXISTS-LEAF ;] WALK 0= and then
+      early i VEC:AT !
    loop work inner ARENA:CUT
    plan PLAN-FILTERING @ {: was :}  r NULLABLE:SOME plan PLAN-FILTERING !
    plan PLAN-EXISTS @ if
@@ -678,7 +682,7 @@ ENUM last-union
       ^relation last-union -- last-union )
    {: plan it:^ cols:^ bs:^ r:^ last:last-union :}
    plan GROUP-FILTERS LEN {: had:n :}
-   plan r plan GROUP-FILTERS +EARLY-FILTERS
+   had 0<> if plan r plan GROUP-FILTERS false +EARLY-FILTERS then
    plan LOOP-READS {: x:^ :}
    \ Only an early FILTER compiles a group between unions; one moved changes
    \ the loop reads, found afresh then; else only the last union's columns die.
@@ -952,7 +956,7 @@ ENUM last-union
 \ branch; each joins CTE all of r, whose join a branch's own CTE would lose.
 : BY-BRANCH ( ^plan ^item ^VEC:vector<binding> ^relation -- )
    {: plan it:^ own:^ r:^ :}
-   plan r plan GROUP-FILTERS +EARLY-FILTERS
+   plan r plan GROUP-FILTERS false +EARLY-FILTERS
    plan it r DROP-BEFORE
    plan NEW-SQL {: t:^ :}
    t s" (" +TEXT plan t r s" row_number() OVER ()" +NUMBERED t s" )" +TEXT

@@ -517,18 +517,27 @@ private
 \ Whether PARSE marked node n volatile.
 : VOLATILE? ( ^syntax n -- bool ) NODE-FLAGS@ F-VOLATILE and 0<> ;
 
-\ Whether test holds of a variable at or below node top; an EXISTS group's
+\ Whether test holds of a variable at or below node top, of a sub-SELECT only
+\ the names it projects: its other variables are its own. An EXISTS group's
 \ SQL reads each one the scope binds, its substitution.
 : READS-ANY? ( ^plan n [ n -- bool ] -- bool )
    {: plan top:n test :} plan TREE {: state :}
    top begin dup 0<> while
-      {: node:n :} plan node FOUND-VAR {: var:n :}
-      var 0< 0= if var test execute if true exit then then
-      state node NODE-PARTS {: one:n two:n three:n next:n :}
-      plan one test RECURSE if true exit then
-      plan two test RECURSE if true exit then
-      plan three test RECURSE if true exit then
-      next
+      {: node:n :} state node NODE-K N-SELECT = if
+         state node QUERY-NAMES begin dup 0<> while
+            {: list:n :} plan state list NODE-A@ FOUND-VAR {: var:n :}
+            var 0< 0= if var test execute if true exit then then
+            state list NODE-B@
+         repeat drop 0
+      else
+         plan node FOUND-VAR {: var:n :}
+         var 0< 0= if var test execute if true exit then then
+         state node NODE-PARTS {: one:n two:n three:n next:n :}
+         plan one test RECURSE if true exit then
+         plan two test RECURSE if true exit then
+         plan three test RECURSE if true exit then
+         next
+      then
    repeat drop false ;
 
 \ An EXISTS call ends the walk found; any other leaf walks on.

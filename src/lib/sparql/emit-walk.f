@@ -9,6 +9,10 @@
 \ object in the active graph for `*` and `?`; from none of these the first
 \ steps of `+` and `*` are all of p's, and `*`'s seeds answer only at length
 \ zero. From the object end the walk steps backwards.
+\ In an EXISTS that CTE is read whole for each outer row, with every EXISTS in
+\ it, so a nest's work multiplies by level. Where EACH-SEED? holds, the distinct
+\ solutions join instead, by LATERAL, a walk that holds its own WITH and starts
+\ from their seed, a given end: a test stops at its first row.
 \ From a given end, unless the steps are a CTE, the first steps are the steps
 \ compiled from that end: each source meets it in its own column, and one
 \ whose column cannot hold it is left out. Only `*` and `?` write its seeds,
@@ -23,14 +27,15 @@
 \ among them, may read a materialized CTE or a join that no read from the
 \ start serves: they join plainly, read once per iteration, where a LATERAL
 \ would read them once per row.
-\ `*` and `?` add each seed as its own end, by UNION, except that `*` from no
-\ given end adds it by UNION ALL beside the walk's rows whose end is not their
-\ seed, so that a LIMIT need not wait for the whole walk; `?`'s rows, not
-\ recursive, would need a DISTINCT, which reads them all. A walk's steps, when
-\ its operand has a walk in it, are a CTE at the statement's WITH, which reads
-\ no scope, so a nested path writes each walk once; the active graph's
-\ subjects and objects are one CTE there, which the seeds of every walk from
-\ every node read.
+\ `*` and `?` add each seed as its own end: by UNION ALL in a walk from each
+\ seed, whose rows are only tested and may repeat; else by UNION, except that
+\ `*` from no given end adds it by UNION ALL beside the walk's rows whose end
+\ is not their seed, so that a LIMIT need not wait for the whole walk; `?`'s
+\ rows, not recursive, would need a DISTINCT, which reads them all.
+\ A walk's steps, when its operand has a walk in it, are a CTE at the
+\ statement's WITH, which reads no scope, so a nested path writes each walk
+\ once; the active graph's subjects and objects are one CTE there, which the
+\ seeds of every walk from every node read.
 \ The node test and the node CTE leave out a column read that implies another of
 \ the active graph (one FROM item, one column under shapes of one root, every
 \ column the other tests non-null tested too), the first of equal ones kept,
@@ -406,6 +411,21 @@ private
    plan PLAN-LEAVES @ {: leaves:^ :} ts plan PLAN-LEAVES !
    plan alias cols RELABEL leaves plan PLAN-LEAVES ! ;
 
+\ r becomes table t, its solutions of columns cols, whose rels held holds;
+\ answers the region holding r's columns.
+: RETABLED ( ^plan ^rel ^VEC:vector<binding> ^relation ^region -- ^region )
+   {: plan t:^ cols:^ r:^ held:^ :}
+   plan OWN-REGION {: next:^ :}
+   \ r's new WHERE and relabelled bindings outlive the walk's region.
+   plan AL {: al:^ :} r RELATION-WHERE @ CLAUSE-AL @ plan PLAN-AL !
+   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
+   plan t from +AS {: alias:str :}
+   plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
+   \ The table's text and the relabel read r's column rels out of held.
+   held NULL-PTR <> if held END-REGION then
+   al plan PLAN-AL !
+   from where cols r INIT-RELATION 1 r +TABLES next ;
+
 \ The plan's renaming, made at the first ask by the statement's allocator,
 \ as it outlives a region.
 : RENAMING-OF ( ^plan -- ^renaming )
@@ -438,20 +458,11 @@ private
       plan SQL-AL w WALK-CTES @ n CTE-AS-PLAIN t +CTE w WALK-R !
    then
    w WALK-R @ {: c:^ :}
-   plan OWN-REGION {: next:^ :}
-   \ r's new WHERE and relabelled bindings outlive the walk's region.
-   plan AL {: al:^ :} r RELATION-WHERE @ CLAUSE-AL @ plan PLAN-AL !
-   plan NEW-SQL {: from:^ :} plan NEW-CLAUSE {: where:^ :}
-   plan plan TEXTS c NAME-REL from +AS {: alias:str :}
    \ A column of e's nameR is named by e's variable.
    e NULLABLE:SOME? {: shared:bool :}
    shared if plan RENAMING-OF 1 cols RENAME-VARS then
-   plan alias cols next REGION-ALLOCATOR NEW-TRANSIENT RELABEL-IN
-   shared if plan RENAMING-OF 0 cols RENAME-VARS then
-   \ nameR's text and the relabel read r's column rels out of held.
-   held NULL-PTR <> if held END-REGION then
-   al plan PLAN-AL !
-   from where cols r INIT-RELATION 1 r +TABLES next ;
+   plan plan TEXTS c NAME-REL cols r held RETABLED
+   shared if plan RENAMING-OF 0 cols RENAME-VARS then ;
 
 \ The given end's value, the seeds' form its shape where it has one. A known
 \ term stays one: `*` and `?` answer it even where no shape's `in` takes it.
@@ -1005,6 +1016,11 @@ STRUCTURE term-list DERIVE addr
       then
    loop false ;
 
+\ Ends in out the seeds opened by `k FROM (SELECT `: the graph's nodes alone.
+: +NODES-ONLY ( ^plan ^walk ^rel -- )
+   {: plan w:^ out:^ :}
+   out s" ) AS x WHERE (" +TEXT out plan w NODE-SQL +REL out s" )" +TEXT ;
+
 \ Appends to out the values r binds the seed to; unless they are r's alone,
 \ only the graph's nodes: a seed answers itself at length zero.
 : REST-SEEDS ( ^plan ^walk ^relation ^rel -- )
@@ -1018,8 +1034,7 @@ STRUCTURE term-list DERIVE addr
    then
    out s" k FROM (SELECT " +TEXT
    plan out n r RELATION-BINDINGS @ var +VAR-COLUMN
-   out s"  AS k FROM " +TEXT out c +CTE-NAME out s" ) AS x" +TEXT
-   out s"  WHERE (" +TEXT out plan w NODE-SQL +REL out s" )" +TEXT ;
+   out s"  AS k FROM " +TEXT out c +CTE-NAME plan w out +NODES-ONLY ;
 
 \ Appends to the rel the active graph's nodes as k, none when no source
 \ is in the graph.
@@ -1037,7 +1052,11 @@ STRUCTURE term-list DERIVE addr
    w PLUS? plan w PAIR-SEEDED? and if w WALK-START @ w WALK-KIND ! exit then
    w PLUS? plan w GIVEN-START? and if plan w GIVEN-KIND drop exit then
    plan TEXTS s" (SELECT DISTINCT " TEXT-REL {: body:^ :}
-   plan w WALK-SEED @ GIVEN? if plan w body GIVEN-SEEDS
+   plan w WALK-SEED @ GIVEN? if
+      w WALK-EACH @ w WALK-NODED @ 0= and if
+         body s" k FROM (SELECT " +TEXT plan w body GIVEN-SEEDS
+         plan w body +NODES-ONLY
+      else plan w body GIVEN-SEEDS then
    else w WALK-REST @ if plan w r body REST-SEEDS
    else plan w body NODE-SEEDS then then
    body s" )" +TEXT
@@ -1343,6 +1362,7 @@ STRUCTURE term-list DERIVE addr
    w WALK-KIND @ {: kind:n :} w WALK-END @ {: end:n :}
    w PLUS? kind end = or if end else GENERIC then {: form:n :}
    plan NEW-SQL {: v:^ :}
+   w WALK-EACH @ if v w WALK-CTES @ CTES-FIRST @ +WITH then
    plan w PAIR-SEEDED? if w WALK-START @ else kind then {: ks:n :}
    plan ks s" k" VALUE {: k:^ :} plan end s" e" VALUE {: e:^ :}
    w PLUS? 0= w MORE? and plan w SEED-READ? and {: apart:bool :}
@@ -1351,7 +1371,8 @@ STRUCTURE term-list DERIVE addr
    plan w w WALK-W @ k e form c v true +PART
       {: cols:^ :}
    w PLUS? 0= if
-      apart if v s"  UNION ALL " +SQL else v s"  UNION " +SQL then
+      apart w WALK-EACH @ or
+      if v s"  UNION ALL " +SQL else v s"  UNION " +SQL then
       plan w w WALK-S @ plan kind s" k" VALUE
          plan kind s" k" VALUE form plan PLAN-EMPTY @ v false +PART drop
    then
@@ -1541,6 +1562,63 @@ STRUCTURE term-list DERIVE addr
    plan w WALK-SEED @ VAR {: var:n :} var w WALK-VAR !
    w PLUS? plan items var at to NODE? or w WALK-NODED ! ;
 
+\ Whether JOIN-EACH takes the walk: HELD-VARIES? holds of r, else made once is
+\ cheaper, and its seed has a native form: no index serves a step met by a term.
+: EACH-SEED? ( ^plan ^VEC:vector<item> ^walk ^relation -- bool )
+   {: plan items:^ w:^ r:^ :}
+   plan w WALK-SEED @ VAR {: seed:n :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   bs VEC:COUNT 0 ?do
+      bs i VEC:AT {: b:^ :} b BINDING-VAR @ {: var:n :}
+      var seed = if b BINDING-SHAPE @ GENERIC = else plan var SUBSTITUTED? 0= then
+      if false unloop exit then
+   loop plan items HELD-VARIES? ;
+
+\ The distinct values of r's one binding, the walk's seed, as a derived table.
+: SEED-TABLE ( ^plan ^relation -- ^rel )
+   {: plan r:^ :}
+   r RELATION-BINDINGS @ 0 VEC:AT {: b:^ :} plan NEW-SQL {: out:^ :}
+   out s" (SELECT DISTINCT" +TEXT plan out b b BINDING-SHAPE @ true +COLUMN-AS
+   plan out r +FROM-WHERE out s" )" +TEXT out ;
+
+\ A layer of r's one binding over the substitution.
+: SEED-LAYER ( ^plan ^relation -- ^layer )
+   {: plan r:^ :}
+   plan AL 1 BINDINGS-IN {: bs:^ :}
+   r RELATION-BINDINGS @ 0 VEC:AT bs COPY-BINDING
+   plan AL [type] layer ALLOC:NEW {: l:^ :}
+   bs l LAYER-BINDINGS ! plan PLAN-OUTER @ l LAYER-UNDER ! l ;
+
+\ JOIN-WALK of the walk w at index at in items, which EACH-SEED? takes.
+: JOIN-EACH ( ^plan ^VEC:vector<item> n n ^walk ^relation ^region -- ^region )
+   {: plan items:^ at:n to:n w:^ r:^ held:^ :}
+   true w WALK-EACH !
+   \ NODE? reads the substitution the seed is not in yet.
+   plan items at to w REST-SEED
+   plan PLAN-GRAPH @ {: around:str :}
+   items at VEC:AT ITEM-GRAPH @ plan PLAN-GRAPH !
+   plan NEXT-ALIAS w WALK-NAME !
+   plan SQL-AL NEW-CTES w WALK-CTES !
+   \ r's FROM holds the texts after the regions around the walk end.
+   plan TEXTS {: was:^ :} plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   plan r UNSUBSTITUTE
+   plan plan r SEED-TABLE r RELATION-BINDINGS @ r held RETABLED {: next:^ :}
+   plan r SEED-LAYER {: l:^ :} plan PLAN-OUTER @ {: outer :}
+   plan l NULLABLE:SOME PUSH-OUTER {: binders:n base:n :}
+   plan w STEPS  plan w PAIRS-CTE  plan w r SEEDS
+   plan w WRITE-STEPS  plan w WALK-CTE
+   plan w ANSWER {: t:^ cols:^ :}
+   plan t cols SUBSTITUTED {: a:^ :}
+   plan outer binders base POP-OUTER
+   was plan PLAN-TEXTS !  around plan PLAN-GRAPH !
+   plan a false cols 1 r 0 NULL-PTR l NULLABLE:SOME NULLABLE:NONE false false
+   false false false false JOIN-LATERAL drop
+   \ Behind OFFSET 0 a test reads each seed's walk as it comes, to its first
+   \ match; else PostgreSQL may hash it once as if no seed changed it.
+   plan PLAN-STATEMENT @ plan PLAN-TEXTS !
+   plan NEW-SQL {: t:^ :} t s" (" +TEXT plan t r +SELECT t s"  OFFSET 0)" +TEXT
+   plan t r RELATION-BINDINGS @ r next RETABLED  was plan PLAN-TEXTS ! ;
+
 \ Joins to r the walk at index at in items, of a run ending before index to,
 \ its ends meeting the substitution; r then drops the variables it settles.
 : JOIN-WALK ( ^plan ^VEC:vector<item> n n ^relation ^region -- ^region )
@@ -1549,7 +1627,14 @@ STRUCTURE term-list DERIVE addr
    plan it ITEM-NODE @ r NEW-WALK {: w:^ :}
    \ A meet records r's columns in r's WHERE, which outlasts held.
    w WALK-REST @ if
-      plan r plan GROUP-FILTERS +EARLY-FILTERS
+      plan ROW-FREE? 0= if plan EXISTS-ONLY? if
+         \ A FILTER that calls EXISTS waits, to test JOIN-EACH's rows singly.
+         plan r plan GROUP-FILTERS true +EARLY-FILTERS  plan it r DROP-BEFORE
+         plan items w r EACH-SEED? if
+            plan items at to w r held JOIN-EACH exit
+         then
+      then then
+      plan r plan GROUP-FILTERS false +EARLY-FILTERS
       plan it r DROP-BEFORE plan items at to w REST-SEED
    else plan r held KEEP-COLUMNS then
    \ The group's FILTERs compile in its graph, the walk in its item's.

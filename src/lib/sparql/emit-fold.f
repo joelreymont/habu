@@ -250,8 +250,8 @@
 \ bound beneath it.
 \
 \ An EXISTS that is a whole WHERE conjunct, not negated, is a semi join, one
-\ PostgreSQL pulls up, where it is tested under a semi join, an EXISTS or a
-\ query's solutions (not in the FILTER of an OPTIONAL, unmerged group, UNION
+\ PostgreSQL pulls up, where it is tested under a semi join or a query's
+\ solutions (not in the FILTER of a kept EXISTS, OPTIONAL, unmerged group, UNION
 \ branch, MINUS or walk), its group calls nothing volatile, and its facts
 \ hold: shaped, own, and where it is tested under a semi join, not far. Else
 \ it is kept. EXISTS-FACTS finds them in one walk of the statement that binds

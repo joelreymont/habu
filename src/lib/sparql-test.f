@@ -6436,6 +6436,14 @@ STRUCTURE row DERIVE addr FIELD text str ;STRUCTURE
    s" SELECT ?x ?y WHERE { ?x t:26 ?y FILTER EXISTS { ?y (t:26/t:26*)+ ?z FILTER(BOUND(?z)) } }"
    s" {'head':{'vars':['x','y']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'},'y':{'type':'uri','value':'urn:test:61'}}]}}"
    EXPECT
+   \ Each ?m an outer ?x reaches seeds a walk of its own.
+   s" SELECT ?x WHERE { ?x t:26 ?y FILTER EXISTS { ?x t:26 ?m . ?m t:26+ ?z FILTER(?z != t:61) FILTER EXISTS { ?m t:26 ?w } } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:60'}}]}}"
+   EXPECT
+   \ t:25, in no triple's subject or object, seeds no path of length zero.
+   s" SELECT ?x WHERE { ?x t:25 t:51 FILTER EXISTS { ?x ?p t:51 . ?p t:26* ?z FILTER(BOUND(?z)) } }"
+   s" {'head':{'vars':['x']},'results':{'bindings':[]}}"
+   EXPECT
    \ A BIND reads the end of the walk before it.
    s" SELECT ?x ?z WHERE { t:60 t:26+ ?x BIND(STR(?x) AS ?z) }"
    s" {'head':{'vars':['x','z']},'results':{'bindings':[{'x':{'type':'uri','value':'urn:test:61'},'z':{'type':'literal','value':'urn:test:61'}},{'x':{'type':'uri','value':'urn:test:62'},'z':{'type':'literal','value':'urn:test:62'}}]}}"
