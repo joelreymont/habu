@@ -307,15 +307,14 @@ require src/habu/profiler.f
 - A sample's callers are the word its return address returns into, then the
   words the frame records name, followed from the interrupted frame pointer
   (x29, rbp), so every caller is a word still running, on both machines.
-  While a throw switches to its catcher's rbp and rsp, for the few
-  instructions before its jump, the walk names the catcher's callers, which
-  are on the stack. The walk runs to the stack's top on the main thread's
-  stack; any other sample's walk reads at most `PROF-WALK-CELLS` cells and
-  none past its 4 KiB block. Each two words the walk names
-  in a row are a caller edge, counted once per sample. The walk cannot name
-  code compiled after `prof-on`: a word it called shows `(unknown)`, but a
-  sample taken in such code gets its word, that word's caller and the
-  caller's caller from the report, on both machines alike.
+  A sample taken while a throw moves to its catch is charged to the word
+  whose catch frame it resumes, such as `catch`. The walk runs to the
+  stack's top on the main thread's stack; any other sample's walk reads at
+  most `PROF-WALK-CELLS` cells and none past its 4 KiB block. Each two words
+  the walk names in a row are a caller edge, counted once per sample. The walk
+  cannot name code compiled after `prof-on`: a word it called shows
+  `(unknown)`, but a sample taken in such code gets its word, that word's
+  caller and the caller's caller from the report, on both machines alike.
 - A sample inside C (an FFI call, libc's `fsync`) is foreign. On arm64 it is
   charged to the nearest Habu return address, the link register's, else the
   first in the frame records, and its callers are walked from there; the

@@ -45,6 +45,10 @@ package CRASH
 public
 variable LCRASHH   variable LHEX   variable LDIE-LINE   variable LHDR   variable LSIGH
 variable LFAULTREC  variable LHANDLERS-END  variable LSAMPLEH
+\ A throw's switch to its catcher, [LSWITCH, LSWITCHED), finds the catcher's
+\ pc, x29 and x30 in these registers; a sample there reads them.
+variable LSWITCH  variable LSWITCHED
+12 constant SWITCH-PC  10 constant SWITCH-FP  15 constant SWITCH-LINK
 variable LFAULT-PUT  variable LFAULT-OWNER  variable LFAULT-DEC
 private
 create CRH 80 allot  variable CRHL
@@ -1051,9 +1055,9 @@ SAMPLE-SAVE SAMPLE-DS + constant SAMPLE-FRAME
 public
 \ LSAMPLEH, the profiler's SIGALRM entry. x20 is zero under the sampler, so a
 \ region read faults; its true must mean the saved x20 is DATA, for the limit
-\ word.
+\ word. A sample in a throw's switch passes the staged pc, x30 and x29.
 : EMIT-SAMPLE-ENTRY ( -- )
-   LBL LBL LBL {: leave:label limit:label end:label :}
+   LBL LBL LBL LBL {: leave:label limit:label end:label kept:label :}
    s" (SAMPLE-ENTRY)" LSAMPLEH LABEL@ LABEL>N end LABEL>N ENGINE-PRIMS:HELPER-REGISTER
    LSAMPLEH LABEL@ LBL,
    SP SP SAMPLE-FRAME SUBI,
@@ -1065,6 +1069,13 @@ public
    29 9 C-SAMPLE-CTX-X>R  9 XDS 8 STRPOST,
    XREG-RBASE 9 C-SAMPLE-CTX-X>R  9 XDS 8 STRPOST,
    DBASE 9 C-SAMPLE-CTX-X>R  9 XDS 8 STRPOST,
+   9 SP SAMPLE-SAVE LDR,
+   10 LSWITCH LABEL@ ADR,  9 10 CMP,  C-CC kept BCOND,
+   10 LSWITCHED LABEL@ ADR,  9 10 CMP,  C-CS kept BCOND,
+   SWITCH-PC 9 C-SAMPLE-CTX-X>R  9 SP SAMPLE-SAVE STR,
+   SWITCH-LINK 9 C-SAMPLE-CTX-X>R  9 SP SAMPLE-SAVE 16 + STR,
+   SWITCH-FP 9 C-SAMPLE-CTX-X>R  9 SP SAMPLE-SAVE 24 + STR,
+   kept LBL,
    XREG-RBASE 0 MOVZ,
    9 PROVIDED-XT:SAMPLE-CELL ABI-WORD,  9 9 0 LDR,
    9 leave CBZ,

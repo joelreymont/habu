@@ -977,9 +977,9 @@ private
    RAX ZERO-REG,
    resume ;
 
-\ Restore the execution state the frame in rdx saved, unlink it and resume
-\ where CAUGHT, left, with the code still in rax. A delivered fault ends here;
-\ abandon only a definition opened since the catch began, as BCATCH-RUN does.
+\ Restore the state the frame in rdx saved, unlink it and resume where CAUGHT,
+\ left, the code still in rax, rdx kept for the switch. A delivered fault ends
+\ here; abandon only a definition opened since the catch began.
 : RESUME, ( -- )
    X64CODE:LBL {: kept:label :}
    RCX ZERO-REG,  RCX DATA-REG FAULT-MARK-CELL MOV-STORE,
@@ -1003,13 +1003,21 @@ private
    RCX RDX CATCH-RDEPTH MOV-LOAD,  RCX DATA-REG RSP-CELL MOV-STORE,
    RCX RDX CATCH-LTOP MOV-LOAD,  RCX DATA-REG LOOPSP-CELL MOV-STORE,
    INDEX-REG RDX STACK-ABI:CATCH-IDX MOV-LOAD,
-   FRAME-REG RDX STACK-ABI:CATCH-FP MOV-LOAD,
    RCX RDX CATCH-PREV MOV-LOAD,  RCX DATA-REG HND-CELL MOV-STORE,
+   X64BOOT:SWITCH-FP RDX STACK-ABI:CATCH-FP MOV-LOAD,
+   X64BOOT:SWITCH-PC RDX CATCH-RESUME MOV-LOAD,
+   X64BOOT:LSWITCH @ >LABEL JMP, ;
+
+\ Every throw that reaches a catch ends here, the only code that moves rsp and
+\ rbp to the catcher's; rdx is its catch frame.
+: THROW-SWITCH, ( -- )
+   X64BOOT:LSWITCH @ >LABEL X64CODE:LBL,
    RCX RDX CATCH-RET MOV-LOAD,
-   RSI RDX CATCH-RESUME MOV-LOAD,
    RSP RDX CATCH-MSP MOV-LOAD,
    RCX RSP 0 MOV-STORE,
-   RSI JMP-REG, ;
+   FRAME-REG X64BOOT:SWITCH-FP ASM-SINK ENC-MOV-RR
+   X64BOOT:SWITCH-PC JMP-REG,
+   X64BOOT:LSWITCHED @ >LABEL X64CODE:LBL, ;
 
 \ No handler: run the exit actions, call the reporter xt in UNCGH-CELL, when
 \ one is installed, with the code on the data stack, and then exit with the
@@ -1927,7 +1935,8 @@ variable TEXT-ARM-CELL
    DSP DATA-REG STACK-ABI:BASE-CELL MOV-LOAD,
    RAX -9851 IMM64,  THROW,                      \ E-UNDERFLOW
    fault X64CODE:LBL,  ENTRY-OPEN,  THROW,
-   end X64CODE:LBL, ;
+   end X64CODE:LBL,
+   THROW-SWITCH, ;
 
 public
 

@@ -153,6 +153,12 @@ variable LFAULTREC
 \ The length of a throw entry's record opening, push rbp then mov rbp, rsp.
 4 constant ENTRY-OPEN-BYTES
 
+\ A throw's switch to its catcher, [LSWITCH, LSWITCHED), finds the catcher's
+\ rip and rbp in these registers; a sample there reads them.
+variable LSWITCH  variable LSWITCHED
+: SWITCH-PC ( -- r64 ) RSI ;
+: SWITCH-FP ( -- r64 ) R8 ;
+
 private
 
 \ The persistent breakpoints' trampolines, int3 at the live code's start, their

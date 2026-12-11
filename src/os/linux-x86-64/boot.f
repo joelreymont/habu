@@ -217,11 +217,12 @@ public
 
 \ Bind the profiler's SIGALRM entry at the first label, its restorer at the
 \ second. It passes the sampler the interrupted rip, rsp, no link register and
-\ rbp, the frame records' chain. r13 is zero under the sampler, so a DATA read faults; its true must
+\ rbp, the frame records' chain, but in a throw's switch the staged rip and
+\ rbp. r13 is zero under the sampler, so a DATA read faults; its true must
 \ mean the saved r13 is DATA, for the limit word. The dictionary base it passes
 \ is the main DATA's DBASE-CELL, every thread's.
 : SAMPLE-ENTRY, ( label label -- ) {: at:label rest:label :}
-   X64CODE:LBL X64CODE:LBL {: leave:label limit:label :}
+   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: leave:label limit:label kept:label :}
    at X64CODE:LBL,
    RSP SAMPLE-FRAME >IMM32 ASM-SINK ENC-SUB-RI32
    RDX RSP MEM-AT ASM-SINK ENC-MOV-MR
@@ -232,6 +233,12 @@ public
    RAX RDX RBASE-REG UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 5 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
    RAX DBASE-CELL ABI-WORD-VA IMM64,  RAX RAX MEM-AT ASM-SINK ENC-MOV-RM
    RAX RSP 6 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RSP CELL MEM-OFF ASM-SINK ENC-MOV-RM
+   RCX LSWITCH @ >LABEL MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-B kept JCC,
+   RCX LSWITCHED @ >LABEL MOVABS,  RAX RCX ASM-SINK ENC-CMP-RR  C-AE kept JCC,
+   RAX RDX SWITCH-PC UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP CELL MEM-OFF ASM-SINK ENC-MOV-MR
+   RAX RDX SWITCH-FP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM  RAX RSP 4 CELL * MEM-OFF ASM-SINK ENC-MOV-MR
+   kept X64CODE:LBL,
    DSTACK-REG RSP 7 CELL * MEM-OFF ASM-SINK ENC-LEA
    RBASE-REG ZERO-REG,
    RAX PROVIDED-XT:SAMPLE-CELL ABI-WORD-VA IMM64,  RAX RAX MEM-AT ASM-SINK ENC-MOV-RM

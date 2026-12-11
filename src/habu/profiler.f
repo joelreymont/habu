@@ -213,11 +213,9 @@ HB-TARGET-ARM64? 0= [if]
 \ [rsp] in a unit with no frame record, at its first instruction, and where
 \ pc leaves a closed record (a ret, a jump to a unit's start or a ret byte, a
 \ jump through a register right after a leave or pop rbp); at [rsp + 8] just
-\ past the push rbp; else at [rbp + 8]. While a throw moves to its catcher's
-\ rbp and rsp, for a few instructions before its jump, the walk names the
-\ catcher's callers. A return address into a unit with no record is one the
-\ crash handler pushed when that unit faulted: the unit's own is in the cell
-\ above it.
+\ past the push rbp; else at [rbp + 8]. A return address into a unit with no
+\ record is one the crash handler pushed when that unit faulted: the unit's
+\ own is in the cell above it.
 CAST: N>U8S ( n -- ^u8 )
 $E5894855 constant RECORD-OPENS     \ push rbp; mov rbp, rsp, as a little-endian u32
 
@@ -1109,7 +1107,8 @@ target
 host
 
 \ THE SAMPLER. The SIGALRM entry calls SAMPLE with the interrupted pc, sp,
-\ link register and frame pointer (x30 and x29; 0 and rbp on x86-64), region
+\ link register and frame pointer (x30 and x29; 0 and rbp on x86-64; in a
+\ throw's switch the catcher's staged pc, link and frame pointer), region
 \ register and dictionary base, the region register zeroed, so SAMPLE and
 \ every word it calls keep the rules FIND keeps.
 \ Admission is spec/ProfClock.tla's handshake: PROF-ARMED, read by atomic@,
