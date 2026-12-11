@@ -146,18 +146,18 @@ $F constant NIBBLE
 
 \ Resumes at r8's entry as if the faulting rip called it, rip + 1 below rsp;
 \ a fetch gets none, no room none and r8 + ENTRY-OPEN-BYTES. Clobbers rax rcx r8, NO-ROOM,'s.
+\ The no-room path is NO-ROOM,'s own: on an OS that always has room it would be
+\ code no branch reaches, which a program's link cuts and an engine keeps.
 : RESUME-AT, ( -- )
-   X64CODE:LBL X64CODE:LBL X64CODE:LBL {: fetch:label none:label at:label :}
-   none NO-ROOM,
+   X64CODE:LBL {: at:label :}
+   at NO-ROOM,
    RAX UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-RM
-   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-E fetch JCC,
+   RAX INFO-REG SI-ADDR MEM-OFF ASM-SINK ENC-CMP-RM  C-E at JCC,
    RAX ASM-SINK ENC-INC
    RCX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RCX CELL >IMM8 ASM-SINK ENC-SUB-RI8
    RAX RCX MEM-AT ASM-SINK ENC-MOV-MR
    RCX UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-MR
-   fetch X64CODE:LBL,  at JMP,
-   none X64CODE:LBL,  R8 ENTRY-OPEN-BYTES >IMM8 ASM-SINK ENC-ADD-RI8
    at X64CODE:LBL,  R8 UC-REG UC-RIP MEM-OFF ASM-SINK ENC-MOV-MR ;
 
 \ Row 4, rdi = DATA and rsi = the fault address: a fault in the page below the

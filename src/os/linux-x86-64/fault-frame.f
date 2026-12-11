@@ -137,14 +137,18 @@ $10 constant SI-ADDR                    \ siginfo_t._sifields._sigfault.si_addr
    RCX RDX ASM-SINK ENC-CMP-RR  C-B hit JCC,
    off X64CODE:LBL, ;
 
-\ Branch to the label when gettimeofday cannot write the 16 bytes below the
-\ saved rsp. It clobbers rax rcx rdi rsi r11.
-: NO-ROOM, ( label -- ) {: none:label :}
+\ When gettimeofday cannot write the 16 bytes below the saved rsp, move r8 past
+\ its entry's record opening and branch to the label. It clobbers rax rcx rdi
+\ rsi r11.
+: NO-ROOM, ( label -- ) {: at:label :}
+   X64CODE:LBL {: room:label :}
    RDI UC-REG RSP UC-GREG MEM-OFF ASM-SINK ENC-MOV-RM
    RDI 16 >IMM8 ASM-SINK ENC-SUB-RI8
    RSI ZERO-REG,
    NR-GETTIMEOFDAY SYS,
-   C-B none JCC, ;
+   C-AE room JCC,
+   R8 ENTRY-OPEN-BYTES >IMM8 ASM-SINK ENC-ADD-RI8  at JMP,
+   room X64CODE:LBL, ;
 
 \ The kernel enters the crash handler with rdi = the signal, rsi = the siginfo
 \ and rdx = the ucontext; the handler keeps them in its own registers.
