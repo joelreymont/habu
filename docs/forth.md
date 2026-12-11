@@ -340,7 +340,11 @@ public
   may be reused. Shadowing an outer, global or built-in word from inside a
   package is legal (a different wordlist), a word in the package's own `global`
   section included, and one tail may live in several packages (`APP:RESET`,
-  `MK:RESET`). A `does>` definer `MK`, or an `EXPORT` of one, also publishes
+  `MK:RESET`). `tools/check.f`'s file scan holds no wordlists, so it cannot
+  tell which word a use binds: it refuses a file that defines, or `undefine`s, a
+  word spelled `include`, `included`, `require`, `required` or `provided`, in
+  any case, and then uses that spelling as a loader (`E-LOADER-FORM`); name the
+  word otherwise. A `does>` definer `MK`, or an `EXPORT` of one, also publishes
   its clause as `MK;does` beside it, so another word named `MK;does` in either
   section of the package rejects `MK`, and a later `MK;does` is rejected.
 - `EXPORT NAME` inside an open package re-exports an EXISTING word into the
