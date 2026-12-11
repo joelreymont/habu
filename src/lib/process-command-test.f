@@ -36,10 +36,9 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
 50 constant SHORT-TIMEOUT-MS
 9 constant EBADF                         \ a closed fd's errno, Darwin and Linux alike
 24 constant SIGXCPU                      \ Darwin and Linux alike
-1000 constant SPIN-MS                    \ the CPU time `ulimit -S -t 1` allows
-\ Either side of SPIN-MS: the limit is checked against tick-sampled time,
-\ which runs ahead of the time a reap answers, and dd's CPU adds to it.
-200 constant CPU-SLACK-MS
+\ Four `times` fields that each round down, to a 10 ms tick at most, and
+\ the shell's exit after it printed them.
+50 constant TIMES-SLACK-MS
 65536 constant TOUCHED-KIB               \ dd's 64 MiB buffer
 
 : RESULT-CODE ( result<n,n> -- n )   \ 0 on clean exit, else the completion code
@@ -193,19 +192,43 @@ create NUL-NAME 74 c, 74 c, 0 c, 88 c,      \ J J NUL X
    s" 5" CMD:ARG+
    s" /bin/sleep" -1 >MS CMD:RUN-OUTCOME T-ENDING-TIMEOUT ;
 
-\ RLIMIT_CPU ends the spin with SIGXCPU once the shell has spent SPIN-MS of
-\ CPU; dd, a child the shell waits for, has read 64 MiB of zeros into one
-\ buffer first. The core limit keeps SIGXCPU from writing a core.
+: DIGITS>N ( str -- n )
+   {: s:str :}
+   0 s STR:LEN 0 ?do
+      10 * s STR:DATA i + c@ STR:DIGIT-VALUE +
+   loop ;
+
+\ One `times` field, XmY.Z without its s, in ms: dash prints six
+\ decimals, bash three.
+: FIELD-MS ( str -- n )
+   [char] m STR:CUT drop {: mins:str rest:str :}
+   rest [char] . STR:CUT drop {: secs:str frac:str :}
+   frac 0 3 STR:SLICE DIGITS>N secs DIGITS>N 1000 * +
+   mins DIGITS>N 60000 * + ;
+
+\ The sum of the XmY.Zs fields `times` printed, in ms.
+: TIMES-MS ( str -- n )
+   STR:LTRIM {: s:str :}
+   s STR:LEN 0= if 0 exit then
+   s [char] s STR:CUT drop {: field:str rest:str :}
+   field FIELD-MS rest RECURSE + ;
+
+\ At a second of CPU, SIGXCPU's trap prints what the shell and its waited
+\ children (dd, which read 64 MiB into one buffer) spent, then dies by it.
+\ The core limit keeps SIGXCPU from writing a core.
 : USAGE ( CMD:command -- CMD:command )
    s" -c" CMD:ARG+
-   s" dd if=/dev/zero of=/dev/null bs=67108864 count=1 2>/dev/null; ulimit -c 0; ulimit -S -t 1; while :; do :; done"
+   s" dd if=/dev/zero of=/dev/null bs=67108864 count=1 2>/dev/null; ulimit -c 0; ulimit -S -t 1; trap 'times; trap - XCPU; kill -XCPU $$' XCPU; while :; do :; done"
    CMD:ARG+
    s" /bin/sh" TIME:FOREVER CMD:RUN-OUTCOME {: o :}
    CMD:OUT$ {: out:str :}  CMD:ERR$ {: err:str :}
    s" sh" out err o SIGXCPU T-ENDING-SIGNALED=
    CMD:CPU-NS@ NS>N TIME:NS-PER-MS / {: cpu:n :}
-   s" the reap answers the CPU time the limit allowed, within the slack" T-LABEL
-   cpu SPIN-MS - abs CPU-SLACK-MS <= TTRUE
+   out TIMES-MS {: counted:n :}
+   s" the reap answers no less CPU than the shell counted" T-LABEL
+   counted cpu <= TTRUE
+   s" the reap answers the shell's count within its rounding" T-LABEL
+   cpu counted - TIMES-SLACK-MS < TTRUE
    s" the reap answers a peak no smaller than dd's buffer" T-LABEL
    CMD:PEAK-KIB@ TOUCHED-KIB >= TTRUE
    T-LABEL-CLEAR ;
