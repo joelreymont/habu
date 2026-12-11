@@ -397,6 +397,7 @@ STRUCTURE item DERIVE addr
    FIELD columns nullable<VEC:vector<binding>>
    FIELD filters nullable<VEC:vector<n>>  \ an OPTIONAL's
    FIELD choices ^VEC:vector<choice>  \ in record order
+   FIELD live nullable<VEC:vector<n>>  \ LIVE-RECS's answer, once listed
    FIELD graph str  \ the active graph's term
    \ A UNION/GRAPH chain's, a source union's read by branch, an OPTIONAL's
    \ when its group's solutions are a union's.
@@ -449,6 +450,7 @@ STRUCTURE item DERIVE addr
    FIELD reads n
    \ A MINUS's: whether its group writes an EXISTS PostgreSQL plans twice.
    FIELD unjoined bool
+   FIELD listed bool  \ live holds LIVE-RECS's answer
 ;STRUCTURE
 ;MUTUAL
 

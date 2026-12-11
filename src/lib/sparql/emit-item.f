@@ -311,12 +311,14 @@ STRUCTURE leaf DERIVE addr
    false c RELATION-EMPTY! ;
 
 \ A copy in the allocator of triple or source union item x, without its
-\ columns: its branches are built from its node and choices.
+\ columns: its branches are built from its node and choices. Nor does it
+\ keep x's live records, which x's allocator holds.
 : COPY-SOURCES ( ^ALLOC:allocator ^item -- ^item )
    {: al:^ x:^ :}
    al [type] item ALLOC:NEW {: c:^ :} x @ c !
    al x ITEM-CHOICES @ [type] choice COPY-VEC c ITEM-CHOICES !
-   NULLABLE:NONE c ITEM-COLUMNS ! c ;
+   NULLABLE:NONE c ITEM-COLUMNS !
+   NULLABLE:NONE c ITEM-LIVE !  false c ITEM-LISTED ! c ;
 
 : COPY-PROBES ( ^plan ^ALLOC:allocator ^VEC:vector<probe>
       -- ^VEC:vector<probe> )

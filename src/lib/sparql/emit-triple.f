@@ -108,15 +108,16 @@ private
    loop drop ;
 
 \ The records of the item's live choices read from description source
-\ origin, in the work arena.
+\ origin, in its choices' allocator.
 : LIVE-OF ( ^plan ^item ^origin -- nullable<VEC:vector<n>> )
    {: plan it:^ origin:^ :}
    it ITEM-CHOICES @ {: cs:^ :}
+   cs VEC:ALLOCATOR {: al:^ :}
    INDEXES cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if
          plan c ORIGIN origin = if
-            plan swap c CHOICE-SOURCE @ +WORK-INDEX
+            al swap c CHOICE-SOURCE @ +INDEX-IN
          then
       then
    loop ;
@@ -1631,15 +1632,17 @@ STRUCTURE reader DERIVE addr
    plan group row lookup JOINS-THROUGH ;
 
 \ The records of the item's live choices of its first description
-\ source, in the work arena.
+\ source, listed at the first ask and kept beside its choices: a choice
+\ dies only in NARROW, which ends before its group's fold asks.
 : LIVE-RECS ( ^plan ^item -- nullable<VEC:vector<n>> )
    {: plan x:^ :}
+   x ITEM-LISTED @ if x ITEM-LIVE @ exit then
    x ITEM-CHOICES @ {: cs:^ :}
    NULL-PTR cs VEC:COUNT 0 ?do
       cs i VEC:AT {: c:^ :}
       c CHOICE-ALIVE @ if drop plan c ORIGIN leave then
    loop {: origin:^ :}
-   plan x origin LIVE-OF ;
+   plan x origin LIVE-OF dup x ITEM-LIVE !  true x ITEM-LISTED ! ;
 
 \ The records a join step reads the item by when it is a triple not folded
 \ of one description source.
