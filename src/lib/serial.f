@@ -247,8 +247,10 @@ public
       events 0= if SERIAL-IO--RESULT:TIMEOUT exit then
       handle v capacity APPEND-RAW dup 0 > if TRANSFERRED exit then
       0= if SERIAL-IO--RESULT:CLOSED exit then
-      LAST-ERROR dup RETRY? 0= if SERIAL-IO--RESULT:FAILED exit then drop
+      \ A hang-up the wait saw answers closed before errno: Linux wakes a pty slave's
+      \ waiters before its hang-up takes effect, and a read between fails with EIO.
       events $18 and 0 <> if SERIAL-IO--RESULT:CLOSED exit then
+      LAST-ERROR dup RETRY? 0= if SERIAL-IO--RESULT:FAILED exit then drop
       deadline NS>N TIME:LEFT MS>N 0= if SERIAL-IO--RESULT:TIMEOUT exit then
    again ;
 
