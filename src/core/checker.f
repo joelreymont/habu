@@ -4356,6 +4356,11 @@ TABLE-BASE INFLOW-MARK-P   variable INFLOW-MARK-CAP   variable INFLOW-MARK   \ t
    x INFLOWS {: i0:n i1:n :}
    RES-FALSE  i1 i0 ?do  i INFLOW@ Q>BLOCK T-RES b = IF drop RES-TRUE leave THEN  loop
    i0 INFLOWS-END ;
+\ Whether q is term x or flows into x.
+: INFLOW-OF? ( n n -- bool ) {: x:n q:n :}
+   x INFLOWS {: i0:n i1:n :}
+   RES-FALSE  i1 i0 ?do  i INFLOW@ q = IF drop RES-TRUE leave THEN  loop
+   i0 INFLOWS-END ;
 \ The block of term x and of each term flowing into x takes state ns where it is a variable;
 \ the first of those terms whose block is not one, 0 for none.
 : INFLOW-RAISE ( n n -- n ) {: x:n ns:n :}
@@ -16886,7 +16891,8 @@ variable RECW   0 RECW !
 EXPORT CHECKER-EFFECT-AUTHORITY:PUBLISH
 EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
 
-\ Whether type or row t has a quotation with block b at any depth, inside quotations' rows too.
+\ Whether type or row t has a quotation with block b, or a term flowing into it with b, at any
+\ depth, inside quotations' rows too.
 : BLOCK-IN?* ( n n -- bool ) {: t:n b:n :}
    t 0= IF RES-FALSE EXIT THEN
    t E-RES {: x:n :}
@@ -16899,7 +16905,7 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    x TAG T-PTR = IF x PTR>INNER b TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-FORALL = IF x F>BODY b TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
    x TAG T-QUOT = IF
-      x Q>BLOCK T-RES b = IF RES-TRUE EXIT THEN
+      x b INFLOW-BLOCK? IF RES-TRUE EXIT THEN
       x Q>DIN b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       x Q>DOUT b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
       x Q>RIN b TWALK-DEEPER RECURSE TWALK-SHALLOWER IF RES-TRUE EXIT THEN
@@ -16934,6 +16940,42 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    dout b BLOCK-IN?  rout b BLOCK-IN? or
    din b BLOCK-IN-INPUT? or  rin b BLOCK-IN-INPUT? or 0= ;
 
+\ Flows from input quotation q to each quotation in type or row t that has q's block, or a
+\ term flowing into it has, and that q does not yet flow into: the record keeps which outputs
+\ take q once INPUTS-APART gives q a block of its own.
+: INPUT-FLOWS* ( n n -- ) {: t:n q:n :}
+   t 0= IF EXIT THEN
+   t E-RES {: x:n :}
+   x TAG S-PUSH = IF
+      x BEGIN dup TAG S-PUSH = WHILE
+         dup P>TYPE q RECURSE  P>REST R-RES
+      REPEAT drop EXIT
+   THEN
+   x TAG T-STALE = IF x STALE>INNER q TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-PTR = IF x PTR>INNER q TWALK-DEEPER RECURSE TWALK-SHALLOWER EXIT THEN
+   x TAG T-QUOT = IF
+      x q Q>BLOCK T-RES INFLOW-BLOCK?  x q INFLOW-OF? 0= and IF q x 0 0 SAVED-FLOW+ THEN EXIT
+   THEN
+   x TAG T-PARAM <> IF EXIT THEN
+   x 0 TWALK-PASSED? IF EXIT THEN
+   0 BEGIN dup x PARAM>ARGC < WHILE
+      x over PARAM>ARG q TWALK-DEEPER RECURSE TWALK-SHALLOWER
+      1 +
+   REPEAT drop
+   x 0 TWALK-PASS ;
+\ Each quotation of input row row whose block is a variable with no scope state flows
+\ into the outputs INPUT-FLOWS* finds for it.
+: INPUT-FLOWS ( n n n -- ) {: row:n dout:n rout:n :}
+   row 0= IF EXIT THEN
+   row R-RES BEGIN dup TAG S-PUSH = WHILE
+      dup P>TYPE T-RES  dup TAG T-QUOT = IF
+         dup Q>BLOCK T-RES  dup ISVAR IF PAY NSCOPE@ 0= ELSE drop RES-FALSE THEN IF
+            TWALK-RESET  dout over INPUT-FLOWS*  rout over INPUT-FLOWS*
+         THEN
+      THEN drop
+      P>REST R-RES
+   REPEAT drop ;
+
 \ Input row row of an effect, each quotation the callee only runs under a block of its
 \ own: a join in the body gives two one block, though the call stores neither.
 : INPUTS-APART ( n n n n n -- n ) {: row:n din:n dout:n rin:n rout:n :}
@@ -16956,6 +16998,7 @@ EXPORT CHECKER-QUOT-FRESH:QUOT-COPY
    hasr IF rin ROW-WIDE? or  rout ROW-WIDE? or THEN
    RECW !
    hasr IF rin rout ELSE 0 0 THEN {: ri:n ro:n :}
+   din dout ro INPUT-FLOWS  ri dout ro INPUT-FLOWS
    din din dout ri ro INPUTS-APART  dout  ri din dout ri ro INPUTS-APART  ro
    hasr save E-BUILD-AS {: off:n :}
    off 1 + DL-NEW !                     \ the record a registrar's DL-TAKE locates
