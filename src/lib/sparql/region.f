@@ -1,8 +1,12 @@
 \ region.f - a region: storage for records that end together, taken from
 \ blocks of a backing allocator, which go once the region ends on a spare
-\ list later regions take blocks from first. A block is a record followed by
-\ its payload; one of MEM-64K or more with its record is freed to the backing
-\ allocator instead: an arena maps such a block alone and unmaps it.
+\ list later regions take blocks from first. A block is a record holding the
+\ address of its payload, which follows the record but in a block of one
+\ request of CHUNK-BYTES or more: that payload is one request of the backing
+\ allocator and the record another, so an arena maps the payload in exactly
+\ the granules it asks. Such a payload of MEM-64K or more is freed to the
+\ backing allocator instead, then its record: an arena maps it alone and
+\ unmaps it.
 \ Regions nest on a stack. NEW-REGION makes the first, whose stack record
 \ and own record sit at the start of its first block; SUB-REGION makes one
 \ on a region's stack that records where the stack stood. The regions of a
@@ -24,17 +28,19 @@
 \ block being filled, whatever the last one's size: a region holding a few
 \ KiB takes two blocks, and the blocks it spares fit the statement's
 \ lasting texts.
+\ A block's class is the least power of two holding its payload and, where
+\ it comes first, its record.
 \ A block is the least spare whose payload holds the size asked for, taken
 \ whole where that payload is at most twice the size, so a later region
 \ finds its CHUNK-BYTES block whole, or where a region takes it to fill
 \ after its first block: the region fills that payload before it takes
 \ another, so a larger spare is not bytes lost. Else it is one the backing
 \ allocator makes with that payload or, above CHUNK-BYTES and once a spare
-\ of that class is too small, the least power of two holding it and its
-\ record. A resize stays in place when it shrinks, or when the record is
-\ the newest in the block being filled and the new size, below CHUNK-BYTES,
-\ fits there; else it allocates and copies, and a record of CHUNK-BYTES or
-\ more gives its block back as END-REGION does. Free does nothing.
+\ of its class is too small, its class's whole bytes. A resize stays in
+\ place when it shrinks, or when the record is the newest in the block being
+\ filled and the new size, below CHUNK-BYTES, fits there; else it allocates
+\ and copies, and a record of CHUNK-BYTES or more gives its block back as
+\ END-REGION does. Free does nothing.
 \ END-REGION gives back the blocks the stack added since the region began,
 \ zeroed where they go on the spare list, zeroes what the region took of
 \ the block then being filled and leaves the stack where it stood: nothing
@@ -61,6 +67,7 @@ private
 STRUCTURE block DERIVE addr
    FIELD next nullable<block>
    FIELD size n  \ payload bytes
+   FIELD payload ^u8
 ;STRUCTURE
 
 \ A stack of nested regions, at the start of the first one's first block,
@@ -94,18 +101,20 @@ CAST: >STACK ( ^u8 -- ^stack )
 \ n rounded up to whole cells.
 : CELL-EXTENT ( n -- n ) 1 cells 1- + 1 cells negate and ;
 
-: PAYLOAD ( ^block -- ^u8 ) BYTE-VIEW [type] block width>n + ;
+: PAYLOAD ( ^block -- ^u8 ) BLOCK-PAYLOAD @ ;
+
+: AFTER-RECORD ( ^block -- ^u8 ) BYTE-VIEW [type] block width>n + ;
 
 : ZERO-BYTES ( ^u8 n -- ) {: p:^ len:n :} 0 p len SPAN:MAKE SPAN:FILL ;
 
 \ The least power of two of at least n.
 : POWER-OF-TWO ( n -- n ) {: n:n :} 1 begin dup n < while 1 lshift repeat ;
 
-\ Whether c is the least power of two holding a block's record and
-\ payload; 0 is no block's.
+\ Whether c is b's class; 0 is no block's.
 : OF-CLASS? ( ^block n -- bool )
    {: b:^ c:n :}
-   b BLOCK-SIZE @ [type] block width>n + {: whole:n :}
+   b BLOCK-SIZE @ b PAYLOAD b AFTER-RECORD = if [type] block width>n + then
+   {: whole:n :}
    whole c <= whole c 1 rshift > and ;
 
 \ What TAKE-FIT does with a spare of more than twice the request.
@@ -125,7 +134,7 @@ ENUM large
    b BLOCK-SIZE @ n - [type] block width>n - {: rest:n :}
    rest b BLOCK-SIZE !
    b PAYLOAD rest + >BLOCK {: nb:^ :}
-   n nb BLOCK-SIZE ! nb NULLABLE:SOME ;
+   n nb BLOCK-SIZE ! nb AFTER-RECORD nb BLOCK-PAYLOAD ! nb NULLABLE:SOME ;
 
 \ TAKE-FIT's answer where b, which at links, is the least spare holding n.
 : TAKE-LARGER ( ^nullable<block> ^block n large -- nullable<block> )
@@ -178,19 +187,32 @@ ENUM large
    sb c OF-CLASS? if true exit then
    sb BLOCK-NEXT @ c RECURSE ;
 
-\ A block of at least n payload bytes, zeroed.
+\ A record's own block of n payload bytes, CHUNK-BYTES or more, its payload
+\ and its record each a request of the backing allocator.
+: TAKE-APART ( ^ALLOC:allocator ^nullable<block> n -- ^block )
+   {: al:^ cell:^ n:n :}
+   n POWER-OF-TWO {: c:n :}
+   n CHUNK-BYTES > if cell @ c CLASS-SPARE? else false then
+   if c else n then {: whole:n :}
+   al whole ALLOC:BYTES drop {: p:^ :}
+   al [type] block width>n ALLOC:BYTES drop >BLOCK {: nb:^ :}
+   p nb BLOCK-PAYLOAD ! whole nb BLOCK-SIZE ! nb ;
+
+\ A block of at least n payload bytes, zeroed. Every block but a record's
+\ own is asked for CHUNK-BYTES at most.
 : TAKE-BLOCK ( ^ALLOC:allocator ^nullable<block> n large -- ^block )
    {: al:^ cell:^ n:n use:large :}
-   [type] block width>n {: record:n :}
    cell n use TAKE-FIT MATCH nullable
       none OF ENDOF
       some OF exit ENDOF
    ;MATCH
-   n record + POWER-OF-TWO {: c:n :}
-   n CHUNK-BYTES > if cell @ c CLASS-SPARE? else false then
-   if c else n record + then {: whole:n :}
-   al whole ALLOC:BYTES drop >BLOCK {: nb:^ :}
-   whole record - nb BLOCK-SIZE ! nb ;
+   use MATCH large
+      pass OF n CHUNK-BYTES >= ENDOF
+      carve OF false ENDOF
+      whole OF false ENDOF
+   ;MATCH if al cell n TAKE-APART exit then
+   al n [type] block width>n + ALLOC:BYTES drop >BLOCK {: nb:^ :}
+   nb AFTER-RECORD nb BLOCK-PAYLOAD ! n nb BLOCK-SIZE ! nb ;
 
 \ A block of at least n payload bytes, the stack's newest.
 : NEW-BLOCK ( ^stack n large -- ^block )
@@ -263,34 +285,37 @@ ENUM large
    p old + sk b TOP-END =
    p b PAYLOAD - new + b BLOCK-SIZE @ <= and new CHUNK-BYTES < and ;
 
-\ The cell of the list from cell on linking b.
-: LINK-OF ( ^nullable<block> ^block -- nullable<nullable<block>> )
-   {: cell:^ b:^ :}
+\ Takes the block whose payload is at p off the list from cell on.
+: UNLINK ( ^nullable<block> ^u8 -- nullable<block> )
+   {: cell:^ p:^ :}
    cell @ MATCH nullable
       none OF NULLABLE:NONE ENDOF
-      some OF
-         dup b = if drop cell NULLABLE:SOME else BLOCK-NEXT b RECURSE then
+      some OF {: b:^ :}
+         b PAYLOAD p = if cell b TAKE-SPARE else b BLOCK-NEXT p RECURSE then
       ENDOF
    ;MATCH ;
 
-: MAPPED-ALONE? ( ^block -- bool )
-   BLOCK-SIZE @ [type] block width>n + MEM-64K >= ;
+\ Only a block whose payload is apart holds MEM-64K: one whose record comes
+\ first holds CHUNK-BYTES at most.
+: MAPPED-ALONE? ( ^block -- bool ) BLOCK-SIZE @ MEM-64K >= ;
 
 : GIVE-BACK ( ^ALLOC:allocator ^nullable<block> ^block n -- )
    {: al:^ cell:^ b:^ used:n :}
-   b MAPPED-ALONE? if al b BYTE-VIEW ALLOC:FREE exit then
+   b MAPPED-ALONE? if
+      al b PAYLOAD ALLOC:FREE al b BYTE-VIEW ALLOC:FREE exit
+   then
    b PAYLOAD used ZERO-BYTES
    cell @ b BLOCK-NEXT ! b NULLABLE:SOME cell ! ;
 
 \ Gives back the stack's block of the one record at p.
 : DROP-BLOCK ( ^stack ^u8 -- )
    {: sk:^ p:^ :}
-   p [type] block width>n - >BLOCK {: b:^ :}
-   sk STACK-BLOCKS b LINK-OF MATCH nullable
-      none OF exit ENDOF
-      some OF b BLOCK-NEXT @ swap ! ENDOF
-   ;MATCH
-   sk STACK-BACKING @ sk STACK-SPARE @ b b BLOCK-SIZE @ GIVE-BACK ;
+   sk STACK-BLOCKS p UNLINK MATCH nullable
+      none OF ENDOF
+      some OF {: b:^ :}
+         sk STACK-BACKING @ sk STACK-SPARE @ b b BLOCK-SIZE @ GIVE-BACK
+      ENDOF
+   ;MATCH ;
 
 : STACK-RESIZE ( ^u8 ^u8 n n -- ^u8 )
    {: st:^ p:^ old:n new:n :}
@@ -373,7 +398,8 @@ ENUM large
    sk STACK-TOP @ {: t0:n :} f BLOCK-SIZE @ t0 - {: rest:n :}
    rest FIRST-PAYLOAD record + < if al cell NEW-REGION exit then
    f PAYLOAD t0 + >BLOCK {: c:^ :}
-   rest record - c BLOCK-SIZE ! t0 f BLOCK-SIZE !
+   rest record - c BLOCK-SIZE ! c AFTER-RECORD c BLOCK-PAYLOAD !
+   t0 f BLOCK-SIZE !
    al cell c f NULLABLE:SOME FIRST-REGION {: rg:^ :}
    c NULLABLE:SOME rg REGION-BLOCKS ! rg ;
 
@@ -427,10 +453,7 @@ ENUM large
       none OF ENDOF
       some OF {: f:^ :}
          us BYTE-VIEW [type] block width>n - >BLOCK {: c:^ :}
-         us STACK-BLOCKS c LINK-OF MATCH nullable
-            none OF ENDOF
-            some OF c BLOCK-NEXT @ swap ! ENDOF
-         ;MATCH
+         us STACK-BLOCKS c PAYLOAD UNLINK drop
          is STACK-FILL @ c NULLABLE:SOME = if
             f BLOCK-SIZE @ [type] block width>n + is STACK-TOP +!
             f NULLABLE:SOME is STACK-FILL !

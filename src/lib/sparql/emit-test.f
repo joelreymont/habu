@@ -8229,6 +8229,17 @@ private
    rg END-REGION
    p MAPPED:LIVE? TFALSE ;
 
+\ 32,768 bytes are two granules where a page is 16 KiB at most: the block's
+\ record is not mapped with them.
+: TEST-REGION-GRANULES ( ^ARENA:arena -- ) {: arena:^ :}
+   s" a region's record of whole granules maps just those" T-LABEL
+   arena ARENA:ALLOCATOR {: al:^ :}
+   al [type] nullable<block> ALLOC:NEW {: spare:^ :}
+   al spare NEW-REGION {: rg:^ :}
+   arena ARENA:PEAK {: peak:n :}
+   rg REGION-ALLOCATOR 32768 ALLOC:BYTES 2drop
+   arena ARENA:PEAK peak - 32768 T= ;
+
 \ u's MEM-64K block, and one u takes once into adopts it, stay mapped until
 \ into ends, then are unmapped.
 : TEST-REGION-ADOPTS ( ^ARENA:arena -- ) {: arena:^ :}
@@ -10376,6 +10387,7 @@ private
    [: TEST-WRITTEN-ONCE ;] ARENA:WITH [: TEST-WALK-UNREAD-HEAD ;] ARENA:WITH
    [: TEST-KEPT ;] ARENA:WITH [: TEST-REGION-CLASSES ;] ARENA:WITH
    [: TEST-REGION-SPLIT ;] ARENA:WITH [: TEST-REGION-UNMAPS ;] ARENA:WITH
+   [: TEST-REGION-GRANULES ;] ARENA:WITH
    [: TEST-REGION-ADOPTS ;] ARENA:WITH [: TEST-REGION-LENT-ENDS ;] ARENA:WITH
    [: TEST-REGION-LENT-ADOPTS ;] ARENA:WITH
    [: TEST-REGION-OUTGROWN-ENDS ;] ARENA:WITH
