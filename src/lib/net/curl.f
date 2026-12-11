@@ -55,10 +55,11 @@
 \ reopens the window and resumes the transfer, and libcurl hands the kept piece
 \ back; closed, the limit cut a piece short, which ends the transfer.
 \
-\ Header lines land through a callback in a vector the handle keeps, and the
-\ final block is appended to a caller's vector. A streamed body lands through
-\ a callback in a vector the record keeps, copied from there into caller
-\ spans. The loop task wakes a stream's owner for every chunk and end. It
+\ Header lines land through a callback in a vector the handle keeps, each
+\ obs-fold unfolded onto its field line, and the final block is appended to a
+\ caller's vector. A streamed body lands through a callback in a vector the
+\ record keeps, copied from there into caller spans. The loop task wakes a
+\ stream's owner for every chunk and end. It
 \ holds CURL-LOCK to serve the table and to collect ended transfers, and parks
 \ in curl_multi_poll and drives transfers in curl_multi_perform outside it: a
 \ callback there takes it only for what another task also reads or writes.
@@ -901,8 +902,40 @@ SCRATCH-VARIABLE IMPERSONATE-DONE
 \ libcurl ends the transfer on with CURLE_WRITE_ERROR.
 CALLBACK: HEADER-WRITE ( ^u8 n n n -- n ) 0 FALLBACK ;CALLBACK
 
+: SP-HT? ( u8 -- bool )
+   dup $20 = swap $09 = or ;
+
+\ The bytes ending a block's last line: 2 for CRLF, 1 for LF, else 0.
+: EOL-LEN ( str -- n ) {: s:str :}
+   s STR:LEN {: len:n :}
+   len 0= if 0 exit then
+   s STR:DATA len 1- + c@ $0A <> if 0 exit then
+   len 1 = if 1 exit then
+   s STR:DATA len 2 - + c@ $0D = if 2 else 1 then ;
+
+\ An obs-fold: a piece led by SP or HT after a line that is not empty.
+: FOLD? ( str str -- bool ) {: piece:str block:str :}
+   piece STR:LEN 0= if false exit then
+   piece STR:DATA c@ SP-HT? 0= if false exit then
+   block STR:LEN block EOL-LEN - {: end:n :}
+   end 0 > if block STR:DATA end 1- + c@ $0A <> else false then ;
+
+\ Joins an obs-fold to the field line ending the capture with one SP, as
+\ libcurl 8.18 and later do before the callback; a blank one adds nothing.
+: UNFOLD ( str ^VEC:vector<u8> -- ) {: piece:str v:^ :}
+   v VEC:BYTES {: block:str :}
+   block EOL-LEN {: eol:n :}
+   block STR:LEN eol -
+   begin dup 0 > if block STR:DATA over 1- + c@ SP-HT? else false then
+   while 1- repeat
+   v swap VEC:RESIZE
+   piece STR:TRIM {: more:str :}
+   more STR:LEN 0<> if s"  " v VEC:APPEND more v VEC:APPEND then
+   s\" \r\n" 2 eol - eol STR:SLICE v VEC:APPEND ;
+
 : HEADER-PUT ( str n -- n ) {: src:str state:n :}
-   src state STATE-HEADERS@ VEC:APPEND
+   state STATE-HEADERS@ {: v:^ :}
+   src v VEC:BYTES FOLD? if src v UNFOLD else src v VEC:APPEND then
    src STR:LEN ;
 
 : HEADER-TAKE ( ^u8 n n n -- n ) {: src:^ size:n count:n state:n :}
@@ -2853,34 +2886,20 @@ private
    lf 0 < if -1 else lf 1+ then ;
 
 
-\ An obs-fold: a line led by SP or HT continues the field line before it.
-: FOLD-AT? ( str n -- bool ) {: block:str at:n :}
-   at 0 < if false exit then
-   at block STR:LEN < 0= if false exit then
-   block STR:DATA at + c@ dup $20 = swap $09 = or ;
-
-
 \ Appends the value of the field line at `at` and answers the next line's
-\ start or -1. RFC 9112 5.2 has a user agent replace each obs-fold with SP.
+\ start or -1.
 : FIELD-VALUE+ ( str n str ^VEC:vector<u8> -- n )
    {: block:str at:n name:str v:^ :}
-   v VEC:COUNT {: start:n :}
    block at name STR:LEN + 1+ LINE-TEXT {: text:str next:n :}
    text v VEC:APPEND
-   next begin block over FOLD-AT? while
-      block swap LINE-TEXT {: more:str after:n :}
-      more STR:LEN 0<> if
-         v VEC:COUNT start > if s"  " v VEC:APPEND then
-         more v VEC:APPEND
-      then
-      after
-   repeat ;
+   next ;
 
 public
 
 \ Appends the values of a header block's field, named without its colon and
 \ matched in any case, joined by ", " as HEADER joins them; false when the
-\ block has none, the vector untouched.
+\ block has none, the vector untouched. The capture has its obs-folds already
+\ unfolded, so a field's value is on its one line.
 : FIELD-VALUES+ ( str str ^VEC:vector<u8> -- bool )
    {: block:str name:str v:^ :}
    false 0 begin block swap name FIELD-NEXT dup 0 >= while

@@ -416,6 +416,7 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : PATH-BODIED-REDIRECT$ ( -- str ) s" /bodied-redirect" ;
 : PATH-CUT-HEAD$ ( -- str ) s" /cut-head" ;
 : PATH-CR-END$ ( -- str ) s" /cr-end" ;
+: PATH-FOLD-BLANK$ ( -- str ) s" /fold-blank" ;
 : PATH-HINT-CUT$ ( -- str ) s" /hint-cut" ;
 : PATH-BAD-CHUNK$ ( -- str ) s" /bad-chunk" ;
 : PATH-CODED$ ( -- str ) s" /coded" ;
@@ -436,6 +437,13 @@ TASK:MIN-STACK TASK:TASK GATE-TASK      \ the plain peer again, for PUBLIC-ONLY!
 : JSON$ ( -- str ) s" {}" ;
 : HEADERS$ ( -- str )
    S\" HTTP/1.0 200 OK\r\nCache-Control: max-age=60\r\nExpires: Wed, 21 Oct 2030 07:28:00 GMT\r\nAge: 7\r\nRetry-After: 9\r\nX-Duplicate: first\r\nX-Duplicate: second\r\nX-Fold: a\r\n b\r\n\tc\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
+\ HEADERS$ as the capture holds it, its obs-fold unfolded.
+: UNFOLDED$ ( -- str )
+   S\" HTTP/1.0 200 OK\r\nCache-Control: max-age=60\r\nExpires: Wed, 21 Oct 2030 07:28:00 GMT\r\nAge: 7\r\nRetry-After: 9\r\nX-Duplicate: first\r\nX-Duplicate: second\r\nX-Fold: a b c\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
+: FOLD-BLANK$ ( -- str )
+   S\" HTTP/1.0 200 OK\r\nX-Fold: a  \r\n \r\n\t b\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
+: FOLD-JOINED$ ( -- str )
+   S\" HTTP/1.0 200 OK\r\nX-Fold: a b\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
 : HEADERS-B$ ( -- str )
    S\" HTTP/1.0 200 OK\r\nX-Generation: two\r\nContent-Length: 2\r\nConnection: close\r\n\r\n" ;
 : RETRY-NOW$ ( -- str )
@@ -853,6 +861,11 @@ CURL-TEST:HOLD STREAM-U / 1+ constant PAST-COPIES
    conn SEND-RESPONSE ;
 
 
+: SERVE-FOLD-BLANK ( TCP4:connection -- ) {: conn:TCP4:connection :}
+   RES-RESET FOLD-BLANK$ RES+ JSON$ RES+
+   conn SEND-RESPONSE ;
+
+
 : REQ-HOLDS? ( TCP4:connection n -- bool ) {: conn:TCP4:connection want:n :}
    want REQ-CAP > if false exit then
    begin REQ-U @ want < while
@@ -1249,6 +1262,7 @@ HB-TARGET-WINDOWS? [if]
    PATH-CHUNKED$ PATH-IS? if conn SERVE-CHUNKED exit then
    PATH-CUT-HEAD$ PATH-IS? if conn SERVE-CUT-HEAD exit then
    PATH-CR-END$ PATH-IS? if conn SERVE-CR-END exit then
+   PATH-FOLD-BLANK$ PATH-IS? if conn SERVE-FOLD-BLANK exit then
    PATH-HINT-CUT$ PATH-IS? if conn SERVE-HINT-CUT exit then
    PATH-EMPTY$ PATH-IS? if conn SERVE-EMPTY exit then
    PATH-BAD-CHUNK$ PATH-IS? if conn SERVE-BAD-CHUNK exit then
@@ -2254,7 +2268,7 @@ HB-TARGET-WINDOWS? [if]
    s" PERFORM retains the exact status-headed block and duplicate fields" T-LABEL
    LAST-KIND @ KIND-RESPONSE T=
    BODY$ JSON$ T$=
-   subject HEADERS$ HEADER-EXACT
+   subject UNFOLDED$ HEADER-EXACT
    HEADER-TRANSCRIPT
    subject FILE-URL$ CURL:URL! EXPECT-OK
    subject BODY-CAP >LEN FETCH
@@ -2262,7 +2276,7 @@ HB-TARGET-WINDOWS? [if]
    LAST-CODE @ 1 T=
    subject HEADER-REJECTED
    subject CURL:CLEANUP
-   HEADER$ HEADERS$ T$= ;
+   HEADER$ UNFOLDED$ T$= ;
 
 
 : TEST-CUT-BODY-HEADERS ( -- )
@@ -2272,10 +2286,10 @@ HB-TARGET-WINDOWS? [if]
    LAST-KIND @ KIND-TRUNCATED T=
    LAST-LEN @ 1 T=
    BODY$ JSON$ STR:DATA 1 >str T$=
-   subject HEADERS$ HEADER-EXACT
+   subject UNFOLDED$ HEADER-EXACT
    s" HEADERS appends the block after the vector's elements" T-LABEL
    subject HEADER CURL:HEADERS
-   SB-RESET HEADERS$ SB-APPEND HEADERS$ SB-APPEND
+   SB-RESET UNFOLDED$ SB-APPEND UNFOLDED$ SB-APPEND
    HEADER$ SB$ T$=
    subject CURL:CLEANUP ;
 
@@ -2287,7 +2301,7 @@ HB-TARGET-WINDOWS? [if]
    s" FOLLOW selects only the final block past an oversized redirect" T-LABEL
    LAST-KIND @ KIND-RESPONSE T=
    BODY$ JSON$ T$=
-   subject HEADERS$ HEADER-EXACT
+   subject UNFOLDED$ HEADER-EXACT
    subject CURL:CLEANUP
    PATH-REDIRECT$ GET-READY {: direct:CURL:handle :}
    direct BODY-CAP >LEN FETCH
@@ -2441,6 +2455,14 @@ HB-TARGET-WINDOWS? [if]
    LAST-STATUS @ 200 T=
    BODY$ CR-BODY$ T$=
    subject CR-END$ HEADER-EXACT
+   subject CURL:CLEANUP ;
+
+
+: TEST-FOLD-BLANK ( -- )
+   PATH-FOLD-BLANK$ GET-READY {: subject:CURL:handle :}
+   subject BODY-CAP >LEN FETCH
+   s" a blank obs-fold adds nothing and trailing blanks go" T-LABEL
+   subject FOLD-JOINED$ HEADER-EXACT
    subject CURL:CLEANUP ;
 
 
@@ -4161,7 +4183,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
 : CASE-HEADER-REUSE ( -- )
    PATH-HEADERS$ GET-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN FETCH
-   subject HEADERS$ HEADER-EXACT
+   subject UNFOLDED$ HEADER-EXACT
    s" RETRY-AFTER answers the seconds the header names" T-LABEL
    subject CURL:RETRY-AFTER 9 T=
    subject PATH-HEADERS-B$ URL-FOR CURL:URL! EXPECT-OK
@@ -4177,7 +4199,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
    subject CURL:RETRY-AFTER -1 T=
    subject PATH-HEADERS$ URL-FOR CURL:URL! EXPECT-OK
    subject BODY-CAP >LEN FETCH
-   subject HEADERS$ HEADER-EXACT
+   subject UNFOLDED$ HEADER-EXACT
    subject CURL:CLEANUP ;
 
 
@@ -4199,7 +4221,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
    two HEADERS-B$ HEADER-EXACT
    one HEADER-REJECTED
    one AWAIT-ONE
-   one HEADERS$ HEADER-EXACT
+   one UNFOLDED$ HEADER-EXACT
    two HEADERS-B$ HEADER-EXACT
    one CURL:CLEANUP
    two CURL:CLEANUP ;
@@ -4267,7 +4289,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
 : CASE-CANCEL ( -- )
    PATH-HEADERS$ GET-READY {: subject:CURL:handle :}
    subject BODY-CAP >LEN FETCH
-   subject HEADERS$ HEADER-EXACT
+   subject UNFOLDED$ HEADER-EXACT
    subject PATH-STALL$ URL-FOR CURL:URL! EXPECT-OK
    SERVER-HITS atomic@ {: before:n :}
    RESULT-RESET
@@ -4339,7 +4361,7 @@ variable BOUNDED-MOST                    \ the most bytes the body vector held a
    0 HALT-RC !
    PATH-HEADERS$ GET-READY HALT-HANDLE !
    HALT-HANDLE @ BODY-CAP >LEN FETCH
-   HALT-HANDLE @ HEADERS$ HEADER-EXACT
+   HALT-HANDLE @ UNFOLDED$ HEADER-EXACT
    HALT-HANDLE @ PATH-STALL$ URL-FOR CURL:URL! EXPECT-OK
    SERVER-HITS atomic@ {: before:n :}
    ['] HALT-WORK HALT-TASK TASK:ACTIVATE
@@ -5145,7 +5167,7 @@ TIGHT-FILL
    SERVER-BAD @ 0 T=
    SERVER-ERRNO @ 0 T=
    SERVER-HITS atomic@
-   169 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
+   170 MANY-N MANY-ROUNDS * + CEILING-HITS @ +
    HB-TARGET-LINUX? if 1+ then T= ;
 
 
@@ -5342,6 +5364,7 @@ public
    TEST-HEADERS-ENDED
    TEST-EFFECTIVE-URL
    TEST-CR-END
+   TEST-FOLD-BLANK
    TEST-REJECTED
    TEST-OS-ERRNO
    TEST-MALFORMED
