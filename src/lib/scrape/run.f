@@ -917,6 +917,12 @@ private
    CUR RUN-HAS-LAST @ 0= if 0 exit then
    CUR RUN-LAST-END @ CUR RUN-SPACING @ NS-PER-MS * + ;
 
+\ The earlier of the monotonic instant and the run's deadline: a wait that
+\ ends there never outlasts the run.
+: BY-DEADLINE ( n -- n ) {: at:n :}
+   CUR RUN-HAS-DEADLINE @ 0= if at exit then
+   CUR RUN-DEADLINE-AT @ at min ;
+
 \ "Not now" rather than "no": 202, 408, 429 and 5xx.
 : NOT-NOW? ( n -- bool ) {: status:n :}
    status HTTP-ACCEPTED = if true exit then
@@ -989,9 +995,11 @@ ENUM pause-end go stop ;ENUM
    CUR RUN-STATUS @ r REQUEST-STATUS !
    true ;
 
-\ The pace waited out unless a HALT ends it, then the deadline read.
+\ The pace waited out unless a HALT ends it, and never past the run's
+\ deadline; then the deadline read, which ends late a request whose pace the
+\ deadline cut short.
 : PACED ( ^request -- ask-event )
-   drop PACE-END HALTED-BEFORE? if construct ask-event stop exit then
+   drop PACE-END BY-DEADLINE HALTED-BEFORE? if construct ask-event stop exit then
    OUT-OF-TIME? if construct ask-event late exit then
    construct ask-event go ;
 
@@ -1011,18 +1019,11 @@ ENUM pause-end go stop ;ENUM
    r REQUEST-BUSY @ if construct try-end not-now exit then
    construct try-end answered ;
 
-\ The instant a pause of that many milliseconds ends, or the run's deadline
-\ when that comes first.
-: PAUSE-END ( n -- n ) {: ms:n :}
-   TIME:MONO-NS ms NS-PER-MS * + {: at:n :}
-   CUR RUN-HAS-DEADLINE @ 0= if at exit then
-   CUR RUN-DEADLINE-AT @ at min ;
-
 \ The pause waited out unless a HALT ends it, and never past the run's
 \ deadline: a pause the deadline cuts short goes on to the pace, whose
 \ deadline read (PACED) ends the request late.
 : ONWARD ( ^request -- pause-end )
-   REQUEST-WAIT @ PAUSE-END HALTED-BEFORE? if
+   REQUEST-WAIT @ NS-PER-MS * TIME:MONO-NS + BY-DEADLINE HALTED-BEFORE? if
       construct pause-end stop exit
    then
    construct pause-end go ;

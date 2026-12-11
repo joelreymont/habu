@@ -223,8 +223,8 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
 5000 constant PACE-MS               \ the run's spacing in the pace case
 2000 constant STOP-MS               \ the most a stop may take to end a request
 1000 constant PAUSE-MS              \ the request's first pause
-1000 constant LATE-MS               \ the run's deadline in the late pause case
-600000 constant LONG-PAUSE-MS       \ its first pause, far past that deadline
+1000 constant LATE-MS               \ the run's deadline in the late cases
+600000 constant LONG-PAUSE-MS       \ a first pause or spacing far past it
 
 : STATUS-OK ( TCP4:status -- )
    MATCH TCP4:status
@@ -358,6 +358,22 @@ TYPED-VARIABLE HANG-URL ^VEC:vector<u8>   \ the listener's address
    s" a request ended late in its pause makes no second attempt" T-LABEL
    again TFALSE ;
 
+\ A run that has just made a request, under a spacing far past the run's
+\ deadline: the deadline ends the next request's wait, and it ends late.
+: LATE-PACE-CASE ( -- )
+   LISTENER {: lis:TCP4:listener :}
+   RUN-OPEN ASK-RUN !
+   ASK-RUN @ [: LONG-PAUSE-MS PACING!  LATE-MS DEADLINE! ;] IN-RUN
+   ASK-RUN @ [: PAGE-READ ;] IN-RUN
+   [: ASKING ;] ASK-TASK TASK:ACTIVATE
+   ASK-TASK JOINED {: code:n :}
+   lis 0 ARRIVED? {: made:bool :}
+   lis ASK-CLOSE
+   s" a deadline ends a request in its pace late" T-LABEL
+   code E-DEADLINE T=
+   s" a request ended late in its pace makes no attempt" T-LABEL
+   made TFALSE ;
+
 \ A run that has just made a request: the next waits out the run's spacing,
 \ and the stop ends the wait with no attempt.
 : STOP-PACE-CASE ( -- )
@@ -457,6 +473,7 @@ public
    STOP-ATTEMPT-CASE
    STOP-PAUSE-CASE
    LATE-PAUSE-CASE
+   LATE-PACE-CASE
    STOP-PACE-CASE
    HALT-FIRST-CASE
    RESUME-WALK-CASE
