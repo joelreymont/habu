@@ -109,6 +109,17 @@
 \ holds within twice; a join of both sides it would estimate from
 \ table-wide counts. A FILTER reading its object is written after the fence.
 \
+\ In a run of a kept EXISTS or a MINUS, a grouped sub-SELECT reading no
+\ outer row, each of whose columns is a key the run binds always or its
+\ own, read by nothing outside it but FILTERs on its columns alone, comes
+\ last and joins nothing: the run's keys are tested by `(keys) IN (WITH c
+\ AS MATERIALIZED (SELECT keys FROM G WHERE its FILTERs) SELECT * FROM c)
+\ IS TRUE`. Joined, G is computed again for each outer row; the IN is
+\ hashed once. IS TRUE keeps PostgreSQL from pulling the IN up into a
+\ join, and the CTE from copying it into each UNION ALL branch of the run,
+\ which builds G once per branch. A key pair that does not meet as two
+\ values joins G after the run instead.
+\
 \ A union that is no rows union joins by arms where the bindings so far
 \ bind always every variable it shares with them (an arm shows the CTE's
 \ value, where a maybe binding needs the first bound of the two), a branch
@@ -2387,10 +2398,8 @@ STRUCTURE ranking DERIVE addr
       plan run i VEC:AT PLACE-ITEM @ [: drop hs swap VEC:AT 1 swap +! ;] EACH-VAR
    loop hs ;
 
-\ Whether var is read outside a fence of a run ending before item to of
-\ items: r or the substitution binds it, an item from to holds it or a BIND
-\ there reads it, or so does every other item of each enclosing level, out
-\ to a sub-SELECT that does not project it.
+\ Whether var is read outside a fence of a run ending before item to: by r,
+\ the substitution, items from to or an outer group's patterns and BINDs.
 : READ-OUTSIDE? ( ^plan ^relation ^VEC:vector<item> n n -- bool )
    {: plan r:^ items:^ to:n var:n :}
    r RELATION-BINDINGS @ var FIND-VAR -1 > if true exit then
@@ -2402,6 +2411,17 @@ STRUCTURE ranking DERIVE addr
          plan state x ITEM-NODE @ NODE-A@ [: var = ;] READS-ANY?
       else plan x var ITEMS-HOLD? then
       if true unloop exit then
+      x ITEM-KIND @ KIND-OPTIONAL KIND-EQ if
+         x ITEM-FILTERS @ MATCH nullable
+            none OF ENDOF
+            some OF {: fs:^ :}
+               fs VEC:COUNT 0 ?do
+                  plan state fs i VEC:AT @ NODE-A@ [: var = ;] READS-ANY?
+                  if true unloop unloop exit then
+               loop
+            ENDOF
+         ;MATCH
+      then
    loop
    plan PLAN-LEVELS @ {: ls:^ :}
    ls VEC:COUNT 2 - begin dup 0< 0= while
@@ -2902,26 +2922,235 @@ STRUCTURE unshared DERIVE addr FIELD var n FIELD terms ^n ;STRUCTURE
       items i VEC:AT WALK-ITEM? walk xor if i unloop exit then
    loop to ;
 
+\ Whether the run's level runs once per outer row: a kept EXISTS or a
+\ MINUS.
+: PER-ROW? ( ^plan -- bool )
+   dup PLAN-LEVELS @ VEC:COUNT 2 < if drop false exit then
+   UNDER-LEVEL LEVEL-KIND @ dup EDGE-EXISTS EDGE-EQ swap EDGE-MINUS EDGE-EQ
+   or ;
+
+\ Whether the item is a grouped sub-SELECT, live and not volatile, that
+\ reads no outer row.
+: MEMBER-SHAPED? ( ^plan ^item -- bool )
+   {: plan g:^ :}
+   g ITEM-KIND @ KIND-TABLE KIND-EQ 0= if false exit then
+   plan TREE g ITEM-NODE @ {: state node:n :}
+   state node NODE-K N-SELECT <> if false exit then
+   g LIVE-COUNT 0= state node VOLATILE? or if false exit then
+   plan node GROUPS? 0= if false exit then
+   g ITEM-COLUMNS @ MATCH nullable
+      none OF false ENDOF
+      some OF plan swap OUTER-BINDS? 0= ENDOF
+   ;MATCH ;
+
+\ Whether run item x binds var always.
+: BINDS-VAR? ( ^plan ^item n -- bool )
+   {: plan x:^ var:n :}
+   x WALK-ITEM? if plan x var ITEMS-HOLD? exit then
+   x ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   cols var FIND-VAR {: k:n :}
+   k -1 > if cols k VEC:AT BINDING-ALWAYS? else false then ;
+
+\ Whether an item of from..to but g binds var always, and is no
+\ MEMBER-SHAPED? one where shaped is set; else whether it holds var.
+: OTHER-HOLDS? ( ^plan ^item ^VEC:vector<item> n n n bool -- bool )
+   {: plan g:^ items:^ from:n to:n var:n shaped:bool :}
+   to from ?do
+      items i VEC:AT {: x:^ :}
+      x g <> if
+         shaped if
+            plan x MEMBER-SHAPED? 0= if plan x var BINDS-VAR? else false then
+         else plan x var ITEMS-HOLD? then
+         if true unloop exit then
+      then
+   loop false ;
+
+\ Whether FILTER expression e may compile over G's columns cols alone: it
+\ reads no other variable, calls nothing volatile and no EXISTS.
+: MOVABLE? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan cols:^ e:n :}
+   plan TREE {: state :}
+   state e VOLATILE? if false exit then
+   false state e [: EXISTS-LEAF ;] WALK if false exit then
+   plan e [: cols swap FIND-VAR 0< ;] READS-ANY? 0= ;
+
+\ Whether each group FILTER reading var is MOVABLE? over cols.
+: FILTERS-MOVE? ( ^plan ^VEC:vector<binding> n -- bool )
+   {: plan cols:^ var:n :}
+   plan GROUP-FILTERS MATCH nullable none OF true exit ENDOF some OF ENDOF
+   ;MATCH {: fs:^ :}
+   fs VEC:COUNT 0 ?do
+      plan TREE fs i VEC:AT @ NODE-A@ {: e:n :}
+      plan e [: var = ;] READS-ANY? if
+         plan cols e MOVABLE? 0= if false unloop exit then
+      then
+   loop true ;
+
+\ Whether g of the run from..to is the header's hashed item: each column a
+\ key or g's alone, one key at least.
+: MEMBERSHIP? ( ^plan ^item ^VEC:vector<item> n n ^relation -- bool )
+   {: plan g:^ items:^ from:n to:n r:^ :}
+   plan g MEMBER-SHAPED? 0= if false exit then
+   g ITEM-COLUMNS @ MATCH nullable none OF false exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   false cols VEC:COUNT 0 ?do
+      cols i VEC:AT {: c:^ :} c BINDING-VAR @ {: var:n :}
+      c BINDING-ALWAYS? if
+         plan r var BOUND-NOW?
+         plan g items from to var true OTHER-HOLDS? or
+      else false then
+      if drop true else
+         plan g items from to var false OTHER-HOLDS?
+         plan r items to var READ-OUTSIDE? or
+         plan cols var FILTERS-MOVE? 0= or
+         if drop false unloop exit then
+      then
+   loop ;
+
+\ Gives the places from p on, in run order, the items whose mark is want.
+: +SOURCES ( ^VEC:vector<place> ^VEC:vector<bool> bool n -- n )
+   {: run:^ ms:^ want:bool p:n :}
+   p ms VEC:COUNT 0 ?do
+      ms i VEC:AT @ want xor 0= if
+         i over run swap VEC:AT PLACE-SOURCE ! 1+
+      then
+   loop ;
+
+\ Moves the run's MEMBERSHIP? items, in written order, to its end; answers
+\ where they start, to for none.
+: MEMBERS-LAST ( ^plan ^VEC:vector<item> n n ^relation -- n )
+   {: plan items:^ from:n to:n r:^ :}
+   plan PER-ROW? 0= if to exit then
+   false to from ?do plan items i VEC:AT MEMBER-SHAPED? or loop
+   0= if to exit then
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan WORK-AL to from - [type] bool VEC:NEW {: ms:^ :}
+   0 to from ?do
+      plan items i VEC:AT items from to r MEMBERSHIP?
+      dup ms i from - VEC:AT ! if 1+ then
+   loop {: count:n :}
+   count 0<> if
+      plan items from to PLACES {: run:^ :}
+      run ms true  run ms false 0 +SOURCES  +SOURCES drop
+      run plan WORK-AL [type] item ALLOC:NEW REORDER
+   then
+   work mark ARENA:CUT to count - ;
+
+\ Appends key b's value, facing o: by +NATIVE-OF where o is native and b
+\ generic, else as it is.
+: +MEMBER-KEY ( ^plan ^rel ^binding ^binding -- )
+   {: plan v:^ b:^ o:^ :}
+   plan b o MEET-FORM MATCH meet-case
+      none OF ENDOF
+      one OF ENDOF
+      keyed OF 2drop 2drop ENDOF
+      spreads OF 2drop ENDOF
+      native OF {: x:^ y:^ :}
+         b y = if plan v x BINDING-SHAPE @ b +NATIVE-OF exit then
+      ENDOF
+      plain OF 2drop ENDOF
+   ;MATCH v b +BINDING ;
+
+\ Appends, comma-separated, the keys of g's aliased columns gs, those r's
+\ bindings bs bind: r's values, or with own gs's.
+: +MEMBER-KEYS ( ^plan ^rel ^VEC:vector<binding> ^VEC:vector<binding> bool
+      -- )
+   {: plan v:^ bs:^ gs:^ own:bool :}
+   true gs VEC:COUNT 0 ?do
+      gs i VEC:AT {: o:^ :}
+      bs o BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         0= if v s" , " +SQL then false
+         bs k VEC:AT {: b:^ :}
+         own if plan v o b +MEMBER-KEY else plan v b o +MEMBER-KEY then
+      then
+   loop drop ;
+
+\ Whether each key's pair, r's binding in bs and g's column in gs, meets as
+\ two values.
+: KEYS-PLAIN? ( ^plan ^VEC:vector<binding> ^VEC:vector<binding> -- bool )
+   {: plan bs:^ gs:^ :}
+   gs VEC:COUNT 0 ?do
+      gs i VEC:AT {: o:^ :}
+      bs o BINDING-VAR @ FIND-VAR {: k:n :}
+      k -1 > if
+         plan bs k VEC:AT o MEET-FORM MATCH meet-case
+            none OF false ENDOF
+            one OF false ENDOF
+            keyed OF 2drop 2drop false ENDOF
+            spreads OF 2drop false ENDOF
+            native OF 2drop true ENDOF
+            plain OF 2drop true ENDOF
+         ;MATCH 0= if false unloop exit then
+      then
+   loop true ;
+
+\ The group FILTERs reading a column of gs that bs does not bind, in the
+\ work arena, taken out of GROUP-FILTERS.
+: MOVED-FILTERS ( ^plan ^VEC:vector<binding> ^VEC:vector<binding>
+      -- nullable<VEC:vector<n>> )
+   {: plan bs:^ gs:^ :}
+   plan GROUP-FILTERS MATCH nullable none OF NULLABLE:NONE exit ENDOF
+      some OF ENDOF
+   ;MATCH {: fs:^ :}
+   plan WORK-AL 0 [type] n VEC:NEW {: moved:^ :}
+   0 fs VEC:COUNT 0 ?do
+      fs i VEC:AT @ {: f:n :}
+      plan plan TREE f NODE-A@
+      [: dup gs swap FIND-VAR -1 > swap bs swap FIND-VAR 0< and ;] READS-ANY?
+      if f moved VEC:PUSH ! else f over fs swap VEC:AT ! 1+ then
+   loop fs swap VEC:RESIZE  moved NULLABLE:SOME ;
+
+\ Tests MEMBERSHIP? item g's keys in r's WHERE by one hash, as the header
+\ says, or joins g where a key pair is not KEYS-PLAIN?.
+: MEMBER-STEP ( ^plan ^item ^relation -- )
+   {: plan g:^ r:^ :}
+   plan g AT-ITEM  true g ITEM-FOLDED !
+   g ITEM-COLUMNS @ MATCH nullable none OF exit ENDOF some OF ENDOF
+   ;MATCH {: cols:^ :}
+   r RELATION-BINDINGS @ {: bs:^ :}
+   plan bs cols KEYS-PLAIN? 0= if plan g cols r TABLE-STEP exit then
+   plan NEXT-ALIAS {: alias:str :}  plan alias cols ALIASED {: gs:^ :}
+   plan NEW-CLAUSE {: where:^ :}
+   plan WORK-ARENA {: work:^ :} work ARENA:MARK {: mark:n :}
+   plan gs plan bs gs MOVED-FILTERS s" " where +FILTERS
+   work mark ARENA:CUT
+   plan NEW-SQL {: t:^ :}
+   t s" (SELECT " +SQL plan t bs gs true +MEMBER-KEYS t s"  FROM " +SQL
+   g ITEM-TABLE @ t alias +AS-OF plan t where +WHERE t s" )" +SQL
+   g ITEM-HOISTED @ plan TREE g ITEM-NODE @ SLICED? or
+   if t else plan t THROUGH-CTE then {: body:^ :}
+   plan NEW-SQL {: v:^ :}
+   v s" (" +SQL plan v bs gs false +MEMBER-KEYS v s" ) IN " +SQL v body +REL
+   v s"  IS TRUE" +SQL plan r RELATION-WHERE @ v +CONDITION ;
+
 \ Folds the run from..to in connected order once its rows unions are joined
-\ and its unions started.
+\ and its unions started, its MEMBERSHIP? items last.
 : RUN ( ^plan ^VEC:vector<item> n n ^relation -- )
    {: plan items:^ from:n to:n r:^ :}
    plan PLAN-NODE @ {: was:n :}
-   plan items from to r CONNECT
-   plan items from to JOIN-ROWS
-   to from ?do
+   plan items from to r MEMBERS-LAST {: last:n :}
+   plan items from last r CONNECT
+   plan items from last JOIN-ROWS
+   last from ?do
       items i VEC:AT {: it:^ :}
       it ITEM-KIND @ KIND-UNION KIND-EQ it ITEM-FOLDED @ 0= and if
          plan it AT-ITEM  plan it UNION-START
       then
    loop
    was plan PLAN-NODE !
-   from begin dup to < while
+   from begin dup last < while
       {: at:n :}
-      items at to ALIKE-END {: end:n :}
-      items at VEC:AT WALK-ITEM? if plan items at end to r WALKS
+      items at last ALIKE-END {: end:n :}
+      items at VEC:AT WALK-ITEM? if plan items at end last r WALKS
       else plan items at end r FOLD-JOINED then end
    repeat drop
+   last to < if
+      plan PLAN-NODE @
+      to last ?do plan items i VEC:AT r MEMBER-STEP loop
+      plan PLAN-NODE !
+   then
    plan r UNSUBSTITUTE ;
 
 \ Folds the OPTIONAL's group g's unfolded triple x, then the OPTIONALs

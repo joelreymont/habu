@@ -1642,17 +1642,6 @@ ENUM meet-case
       some OF {: sp:^ :} x sp MEET-CASE-SPREADS ENDOF
    ;MATCH ;
 
-\ Whether SAME-SQL meets a and o as values: by +NATIVE-OF, or `x = y`.
-: SAME-PLAIN? ( ^plan ^binding ^binding -- bool )
-   MEET-FORM MATCH meet-case
-      none OF false ENDOF
-      one OF false ENDOF
-      keyed OF 2drop 2drop false ENDOF
-      spreads OF 2drop false ENDOF
-      native OF 2drop true ENDOF
-      plain OF 2drop true ENDOF
-   ;MATCH ;
-
 \ The condition that bindings a and o, higher-ranked first, hold one term:
 \ the plan's empty rel if one, its `false` if none fits, which nothing
 \ appends to; native meets generic by its root.

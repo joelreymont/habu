@@ -1514,6 +1514,49 @@ private
    s" SELECT ?s ?b WHERE { { SELECT ?s (EXISTS { ?s <urn:a> ?o1 FILTER EXISTS { ?o1 <urn:a> ?o2 { SELECT ?v WHERE { ?v <urn:b> ?z } } } } AS ?b) WHERE { ?s <urn:a> ?o0 } VALUES ?v { <urn:n:5> } } }"
    s" FROM f.a AS u WHERE u.s = t4.v4 AND u.o IS NOT NULL" KEPT-EXISTS ;
 
+\ Query q compiles to SQL testing a grouped sub-SELECT's keys by one hash
+\ through a CTE, n times, and joining no table.
+: HASHED-MEMBER ( ^scoped ^VEC:vector<u8> str n -- )
+   {: store:^ sql:^ q:str n:n :}
+   q store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s" ) IN (WITH " STR:COUNT-SUB n T=
+   text s" ) IS TRUE" STR:COUNT-SUB n T=
+   text s" CROSS JOIN" STR:COUNT-SUB 0 T= ;
+
+\ A grouped sub-SELECT reading no outer row is a hashed test of its keys in
+\ a kept EXISTS or a MINUS; one meeting the outer row by a column joins.
+: TEST-MEMBER-HASH ( ^ARENA:arena ^VEC:vector<u8> -- )
+   {: arena:^ sql:^ :}
+   s" member hash" T-LABEL
+   REVIEW-STORE s" {}" arena SCOPED-READ {: store:^ :}
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER NOT EXISTS { ?s <urn:b> ?c { SELECT ?c (COUNT(*) AS ?n) WHERE { ?x <urn:b> ?c } GROUP BY ?c } } }"
+   1 HASHED-MEMBER
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { SELECT ?m (COUNT(?x) AS ?c) WHERE { ?m <urn:a> ?x } GROUP BY ?m } FILTER (?c > 1) } || ?o0 = <urn:n:1>) }"
+   1 HASHED-MEMBER
+   sql VEC:BYTES s"  WHERE (t7.v6 > " STR:COUNT-SUB 1 T=
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o0 FILTER (EXISTS { ?o0 <urn:a> ?m . { SELECT DISTINCT ?m WHERE { { ?m <urn:a> ?x FILTER EXISTS { ?x <urn:b> ?z } } UNION { ?x <urn:b> ?m } } } } || ?o0 = <urn:n:1>) }"
+   1 HASHED-MEMBER
+   s" SELECT ?s WHERE { ?s <urn:b> ?o0 FILTER NOT EXISTS { { SELECT ?o0 (COUNT(?y) AS ?c) { ?o0 <urn:a> ?y FILTER NOT EXISTS { ?y <urn:a> ?w } } GROUP BY ?o0 } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: text:str :}
+   text s"  IS TRUE" STR:COUNT-SUB 0 T=
+   text s"  WHERE t7.v1 = t1.v1) AS t8" STR:COUNT-SUB 1 T=
+   store sql
+   s" SELECT ?s WHERE { ?s <urn:a> ?o MINUS { ?s <urn:b> ?c { SELECT ?c (COUNT(*) AS ?n) WHERE { ?x <urn:b> ?c } GROUP BY ?c } } }"
+   1 HASHED-MEMBER
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER NOT EXISTS { ?s <urn:b> ?c { SELECT ?c (COUNT(*) AS ?k) WHERE { ?x <urn:e> ?c } GROUP BY ?c } } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES {: fall:str :}
+   fall s"  IS TRUE" STR:COUNT-SUB 0 T=
+   fall s"  WHERE t5.v2 = t7.v2_0" STR:COUNT-SUB 1 T=
+   s" SELECT ?s WHERE { ?s <urn:a> ?o FILTER EXISTS { ?s <urn:b> ?c { SELECT ?c (COUNT(*) AS ?n) WHERE { ?x <urn:b> ?c } GROUP BY ?c } OPTIONAL { ?c <urn:v> ?q FILTER(?q > ?n) } FILTER(bound(?q)) } }"
+   store sql HEAVY-COMPILE drop TTRUE
+   sql VEC:BYTES s"  IS TRUE" STR:COUNT-SUB 0 T= ;
+
 \ A HAVING EXISTS reading a GROUP BY alias meets the groups in its WHERE.
 : TEST-EXISTS-HAVING ( ^ARENA:arena ^VEC:vector<u8> -- )
    {: arena:^ sql:^ :}
@@ -2078,6 +2121,7 @@ private
    arena sql TEST-EXISTS-PARTS
    arena sql TEST-EXISTS-ONE-PART
    arena sql TEST-EXISTS-KEPT
+   arena sql TEST-MEMBER-HASH
    arena sql TEST-EXISTS-HAVING
    arena sql TEST-EXISTS-HAVING-HIDDEN
    arena sql TEST-EXISTS-EARLY
